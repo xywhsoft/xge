@@ -13,7 +13,6 @@ typedef struct xui_separator_data_t {
 	int iOrientation;
 	int iAlign;
 	int iLineStyle;
-	xui_rect_t tLayoutContent;
 } xui_separator_data_t;
 
 static uint32_t __xuiSeparatorColorAlpha(uint32_t iColor)
@@ -207,20 +206,6 @@ static int __xuiSeparatorApplyData(xui_widget pWidget, xui_separator_data_t* pDa
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	}
 	return XUI_OK;
-}
-
-static int __xuiSeparatorLayoutComplete(xui_widget pWidget, xui_rect_t tContent, void* pUser)
-{
-	xui_separator_data_t* pData = pUser;
-	xui_rect_t tPrevious = pData->tLayoutContent;
-
-	if ( tContent.fX == tPrevious.fX && tContent.fY == tPrevious.fY &&
-	     tContent.fW == tPrevious.fW && tContent.fH == tPrevious.fH ) {
-		return XUI_OK;
-	}
-	/* Layout can change padding without resizing (and thus dirtying) the cache. */
-	pData->tLayoutContent = tContent;
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
 static xui_rect_t __xuiSeparatorLineRectFromData(xui_widget pWidget, const xui_separator_data_t* pData)
@@ -556,7 +541,6 @@ XUI_API xui_widget_type xuiSeparatorGetType(xui_context pContext)
 	tDesc.onInit = __xuiSeparatorInit;
 	tDesc.onDestroy = __xuiSeparatorDestroy;
 	tDesc.onContentMeasure = __xuiSeparatorContentMeasure;
-	tDesc.onLayoutComplete = __xuiSeparatorLayoutComplete;
 	tDesc.onCacheRender = __xuiSeparatorCacheRender;
 	__xuiSeparatorDefaultLayout(&tDesc.tLayout);
 	__xuiSeparatorDefaultCachePolicy(&tDesc.tCachePolicy);

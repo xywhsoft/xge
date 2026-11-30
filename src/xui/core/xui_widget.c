@@ -3352,10 +3352,27 @@ static void* __xuiWidgetTypeVirtualUser(xui_widget_type pOwner, xui_widget pWidg
 	return pOwner->tCallbackOwner.onDrop != NULL ? pOwner->pUser : pWidget->pTypeData;
 }
 
-static int __xuiWidgetLayoutChanged(xui_widget pWidget)
+static int __xuiWidgetLayoutChangedWithFlags(xui_widget pWidget, uint32_t iFlags)
 {
 	__xuiWidgetBumpLayoutVersion(pWidget);
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_RENDER);
+	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_RENDER | iFlags);
+}
+
+static int __xuiWidgetLayoutChanged(xui_widget pWidget)
+{
+	return __xuiWidgetLayoutChangedWithFlags(pWidget, 0);
+}
+
+static int __xuiWidgetLayoutPaddingChanged(xui_widget pWidget)
+{
+	/* Mark inactive automatic states too: the first repaint consumes the
+	 * widget-wide cache flag. Subtree composition already tracks render dirt. */
+	if ( pWidget->onCacheRender != NULL ) {
+		for ( int i = 0; i < pWidget->iCacheCount; ++i ) {
+			pWidget->pCacheSlots[i].iFlags |= XUI_WIDGET_DIRTY_CACHE;
+		}
+	}
+	return __xuiWidgetLayoutChangedWithFlags(pWidget, XUI_WIDGET_DIRTY_CACHE);
 }
 
 static int __xuiWidgetBuildTrackArray(
@@ -5334,6 +5351,7 @@ XUI_API xui_rect_t xuiWidgetGetContentRect(xui_widget pWidget)
 
 XUI_API int xuiWidgetSetLayout(xui_widget pWidget, const xui_layout_t* pLayout)
 {
+	int bPaddingChanged;
 	int bStackingChanged;
 	int iRet;
 	if ( !__xuiWidgetValid(pWidget) || !__xuiLayoutStructValid(pLayout) ) {
@@ -5345,8 +5363,9 @@ XUI_API int xuiWidgetSetLayout(xui_widget pWidget, const xui_layout_t* pLayout)
 	if ( bStackingChanged ) {
 		__xuiWidgetStackingDirty(pWidget->pParent);
 	}
+	bPaddingChanged = memcmp(&pWidget->tLayout.tPadding, &pLayout->tPadding, sizeof(pLayout->tPadding)) != 0;
 	pWidget->tLayout = *pLayout;
-	iRet = __xuiWidgetLayoutChanged(pWidget);
+	iRet = bPaddingChanged ? __xuiWidgetLayoutPaddingChanged(pWidget) : __xuiWidgetLayoutChanged(pWidget);
 	if ( iRet != XUI_OK || !bStackingChanged ) return iRet;
 	return xuiWidgetInvalidate(pWidget->pParent != NULL ? pWidget->pParent : pWidget,
 		XUI_WIDGET_DIRTY_TREE | XUI_WIDGET_DIRTY_RENDER);
@@ -5836,7 +5855,7 @@ XUI_API int xuiWidgetSetPadding(xui_widget pWidget, xui_thickness_t tPadding)
 		return XUI_OK;
 	}
 	pWidget->tLayout.tPadding = tPadding;
-	return __xuiWidgetLayoutChanged(pWidget);
+	return __xuiWidgetLayoutPaddingChanged(pWidget);
 }
 
 XUI_API xui_thickness_t xuiWidgetGetPadding(xui_widget pWidget)

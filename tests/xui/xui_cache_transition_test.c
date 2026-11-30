@@ -88,6 +88,135 @@ cleanup:
 	return !iFailed;
 }
 
+typedef struct content_paint_probe {
+	int calls[2];
+	uint32_t colors[2];
+} content_paint_probe;
+
+static int paint_content_box(xui_widget widget, xui_draw_context draw, uint32_t state, void* user)
+{
+	content_paint_probe* probe = user;
+	if (state >= 2) return XUI_ERROR_INVALID_ARGUMENT;
+	probe->calls[state]++;
+	return __xuiTestSurfaceFillRect(draw->pTarget, xuiWidgetGetContentRect(widget), probe->colors[state]);
+}
+
+static int content_box_cache_states(int branch_policy, int use_layout)
+{
+	xui_proxy_t proxy = __xuiTestProxy();
+	xui_context context = NULL;
+	xui_widget root = NULL, branch = NULL, leaf = NULL, sibling = NULL;
+	xui_surface target = NULL;
+	xui_draw_context manual_draw = NULL;
+	xui_surface_desc_t desc = {0};
+	xui_cache_policy_t policy = {.iSize = sizeof(policy), .iPolicy = XUI_CACHE_POLICY_SELF,
+		.iFlags = XUI_CACHE_CLEAR_ON_UPDATE};
+	xui_rect_i_t damage = {0, 0, 64, 64};
+	xui_thickness_t padding = {8, 6, 2, 3};
+	uint32_t white = XUI_COLOR_WHITE;
+	content_paint_probe subject = {{0, 0}, {XUI_COLOR_RGBA(255, 0, 0, 255), XUI_COLOR_RGBA(0, 255, 0, 255)}};
+	content_paint_probe unrelated = {{0, 0}, {XUI_COLOR_RGBA(0, 0, 255, 255), 0}};
+	int iFailed = 0;
+	int sibling_count;
+	int initial0, initial1;
+	xui_rect_t before, after;
+
+	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
+		xuiSetViewportSize(context, 64, 64) == XUI_OK, "content box context");
+	XUI_TEST_CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK &&
+		xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK &&
+		xuiWidgetSetCachePolicy(root, &policy) == XUI_OK &&
+		xuiWidgetSetCacheRenderCallback(root, __xuiTestSolidDraw, &white) == XUI_OK, "content box root");
+	XUI_TEST_CHECK(xuiWidgetCreate(context, &branch) == XUI_OK && xuiWidgetAddChild(root, branch) == XUI_OK &&
+		xuiWidgetSetRect(branch, (xui_rect_t){6, 6, 40, 40}) == XUI_OK &&
+		xuiWidgetSetLayoutType(branch, XUI_LAYOUT_MANUAL) == XUI_OK, "content box branch");
+	XUI_TEST_CHECK(xuiWidgetCreate(context, &leaf) == XUI_OK && xuiWidgetAddChild(branch, leaf) == XUI_OK &&
+		xuiWidgetSetRect(leaf, (xui_rect_t){4, 4, 20, 20}) == XUI_OK &&
+		xuiWidgetSetCachePolicy(leaf, &policy) == XUI_OK &&
+		xuiWidgetSetCacheStateCount(leaf, 2) == XUI_OK &&
+		xuiWidgetSetCacheRenderCallback(leaf, paint_content_box, &subject) == XUI_OK, "content box subject");
+	XUI_TEST_CHECK(xuiWidgetCreate(context, &sibling) == XUI_OK && xuiWidgetAddChild(root, sibling) == XUI_OK &&
+		xuiWidgetSetRect(sibling, (xui_rect_t){48, 6, 8, 8}) == XUI_OK &&
+		xuiWidgetSetCachePolicy(sibling, &policy) == XUI_OK &&
+		xuiWidgetSetCacheRenderCallback(sibling, paint_content_box, &unrelated) == XUI_OK, "unrelated cache");
+	policy.iPolicy = branch_policy;
+	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(branch, &policy) == XUI_OK &&
+		xuiWidgetSetCacheStateCount(branch, 2) == XUI_OK, "content box branch caches");
+
+	desc.iWidth = desc.iHeight = 64;
+	desc.iKind = XUI_SURFACE_KIND_TEXTURE;
+	desc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
+	desc.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
+	XUI_TEST_CHECK(proxy.surfaceCreate(&proxy, &target, &desc) == XUI_OK, "content box target");
+	XUI_TEST_CHECK(xuiWidgetSetStateId(leaf, 1) == XUI_OK && xuiWidgetSetStateId(branch, 1) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK &&
+		__xuiPixelEquals(target->pPixels, 256, 11, 11, 0, 255, 0, 255), "warm alternate state");
+	XUI_TEST_CHECK(xuiWidgetSetStateId(leaf, 0) == XUI_OK && xuiWidgetSetStateId(branch, 0) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK &&
+		__xuiPixelEquals(target->pPixels, 256, 11, 11, 255, 0, 0, 255), "warm current state");
+	before = xuiWidgetGetWorldRect(leaf);
+	initial0 = subject.calls[0];
+	initial1 = subject.calls[1];
+	sibling_count = unrelated.calls[0];
+
+	if (use_layout) {
+		xui_layout_t layout = xuiWidgetGetLayout(leaf);
+		layout.tPadding = padding;
+		XUI_TEST_CHECK(xuiWidgetSetLayout(leaf, &layout) == XUI_OK, "replace layout with changed padding");
+	} else {
+		XUI_TEST_CHECK(xuiWidgetSetPadding(leaf, padding) == XUI_OK, "change only padding");
+	}
+	XUI_TEST_CHECK(xuiRender(context, target, &damage, 1) == XUI_OK, "paint changed content box");
+	after = xuiWidgetGetWorldRect(leaf);
+	XUI_TEST_CHECK(before.fX == after.fX && before.fY == after.fY &&
+		before.fW == after.fW && before.fH == after.fH, "outer bounds must not change");
+	printf("content box policy=%d setter=%s current paints=%d\n",
+		branch_policy, use_layout ? "layout" : "padding", subject.calls[0] - initial0);
+	XUI_TEST_CHECK(subject.calls[0] == initial0 + 1 && subject.calls[1] == initial1 &&
+		__xuiPixelEquals(target->pPixels, 256, 11, 11, 255, 255, 255, 255) &&
+		__xuiPixelEquals(target->pPixels, 256, 19, 17, 255, 0, 0, 255),
+		"padding changes pixels in current cache at a fixed outer size");
+	XUI_TEST_CHECK(xuiWidgetSetStateId(leaf, 1) == XUI_OK && xuiWidgetSetStateId(branch, 1) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK &&
+		subject.calls[1] == initial1 + 1 &&
+		__xuiPixelEquals(target->pPixels, 256, 11, 11, 255, 255, 255, 255) &&
+		__xuiPixelEquals(target->pPixels, 256, 19, 17, 0, 255, 0, 255),
+		"previously cached inactive state must pick up the new padding");
+	XUI_TEST_CHECK(xuiWidgetSetPadding(leaf, padding) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK &&
+		subject.calls[0] == initial0 + 1 && subject.calls[1] == initial1 + 1 &&
+		unrelated.calls[0] == sibling_count &&
+		__xuiPixelEquals(target->pPixels, 256, 49, 7, 0, 0, 255, 255),
+		"unchanged padding and sibling must not replay paint");
+	{
+		xui_layout_t same_layout = xuiWidgetGetLayout(leaf);
+		XUI_TEST_CHECK(xuiWidgetSetLayout(leaf, &same_layout) == XUI_OK &&
+			xuiRender(context, target, &damage, 1) == XUI_OK &&
+			subject.calls[0] == initial0 + 1 && subject.calls[1] == initial1 + 1,
+			"replacing the layout without a padding change must not replay SELF paint");
+	}
+	XUI_TEST_CHECK(xuiWidgetSetCacheRenderCallback(sibling, NULL, NULL) == XUI_OK &&
+		xuiWidgetUpdateBegin(sibling, 0, XUI_WIDGET_UPDATE_CLEAR, 0, &manual_draw) == XUI_OK,
+		"manual SELF cache begins after removing automatic paint");
+	XUI_TEST_CHECK(__xuiTestSolidDraw(sibling, manual_draw, 0, &unrelated.colors[0]) == XUI_OK,
+		"manual SELF paint");
+	{
+		int end = xuiWidgetUpdateEnd(sibling, 0, manual_draw);
+		manual_draw = NULL;
+		XUI_TEST_CHECK(end == XUI_OK, "manual SELF cache ends");
+	}
+	XUI_TEST_CHECK(xuiWidgetSetPadding(sibling, (xui_thickness_t){2, 2, 2, 2}) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK &&
+		__xuiPixelEquals(target->pPixels, 256, 49, 7, 0, 0, 255, 255),
+		"padding must not discard a caller-painted SELF cache");
+
+cleanup:
+	if (manual_draw != NULL) (void)xuiWidgetUpdateEnd(sibling, 0, manual_draw);
+	if (target != NULL) proxy.surfaceDestroy(&proxy, target);
+	if (context != NULL) xuiDestroy(context);
+	return !iFailed;
+}
+
 static int empty_edit_font_metrics(xui_proxy proxy, xui_font font, xui_font_metrics_t* metrics)
 {
 	(void)proxy;
@@ -183,6 +312,9 @@ cleanup:
 
 int main(void)
 {
+	int standalone = content_box_cache_states(XUI_CACHE_POLICY_SELF, 0);
+	int subtree = content_box_cache_states(XUI_CACHE_POLICY_SUBTREE, 1);
+	if (!standalone || !subtree) return 1;
 	if (!cache_transitions()) return 1;
 	if (!closed_window_empty_text_edit_first_paint()) return 1;
 	puts("xui_cache_transition_test: passed");
