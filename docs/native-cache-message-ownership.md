@@ -69,6 +69,12 @@ replacement. A positive handled result is normalized to success for cleanup;
 it is not passed off as an error status. The old native setter delegates to
 the owned publisher when replacing an owned registration.
 
+During a node renderer callback, `xuiMessageListSetScroll`,
+`xuiMessageListScrollBy`, `xuiMessageListEnsureVisible`, and
+`xuiMessageListScrollToEnd` return `XUI_ERROR_BUSY` for the list being drawn.
+The scroll request is not queued; defer it until rendering completes. A normal
+scroll event callback can still set the offset.
+
 ## Costs and evidence
 
 Measured on the matched x64 GCC build:

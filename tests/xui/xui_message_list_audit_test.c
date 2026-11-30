@@ -243,6 +243,7 @@ static int auditGraphemes(void)
     tState.tProxy.textShape = auditShape;
     tState.tProxy.textMeasure = auditMeasure;
     CHECK(xuiCreate(&pContext) == XUI_OK);
+    CHECK(xuiSetViewportSize(pContext, 40000, 500) == XUI_OK);
     CHECK(xuiSetProxy(pContext, &tState.tProxy) == XUI_OK);
     CHECK(tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, NULL, 0, 16, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(pContext, pFont) == XUI_OK);
@@ -444,6 +445,7 @@ static int auditDisplay(void)
     tState.tProxy.drawText = auditDisplayDraw;
     tState.tProxy.drawRectFill = auditDisplayFill;
     CHECK(xuiCreate(&pContext) == XUI_OK);
+    CHECK(xuiSetViewportSize(pContext, 530000, 500) == XUI_OK);
     CHECK(xuiSetProxy(pContext, &tState.tProxy) == XUI_OK);
     CHECK(tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, NULL, 0, 16, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(pContext, pFont) == XUI_OK);
@@ -828,6 +830,7 @@ static int auditFailedTextWrite(void)
     CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiMessageListCreate(context, &list, NULL) == XUI_OK &&
+        xuiSetViewportSize(context, 320, 180) == XUI_OK &&
         xuiWidgetSetRect(list, (xui_rect_t){0, 0, 320, 180}) == XUI_OK &&
         xuiMessageListSetNodes(list, &node, 1) == XUI_OK);
     data = __xuiMessageListGetData(list)->arrNodes;
@@ -878,6 +881,7 @@ static int auditLayouts(int iCount)
     tState.tProxy.textShape = auditShape;
     tState.tProxy.textMeasure = auditMeasure;
     CHECK(xuiCreate(&pContext) == XUI_OK);
+    CHECK(xuiSetViewportSize(pContext, 460, 400) == XUI_OK);
     CHECK(xuiSetProxy(pContext, &tState.tProxy) == XUI_OK);
     CHECK(tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, NULL, 0, 16, 0) == XUI_OK);
     CHECK(tState.tProxy.fontLoadMemory(&tState.tProxy, &pLargeFont, NULL, 0, 20, 0) == XUI_OK);
@@ -927,6 +931,8 @@ static int auditLayouts(int iCount)
     CHECK(g_tSteps.RenderNode <= 24);
     iRenderSteps = g_tSteps.RenderNode;
     tRect = pData->arrNodes[iCount - 1].tNodeRect;
+    fScroll = pData->fScrollY;
+    CHECK(xuiMessageListEnsureVisible(pWidget, iCount - 1) == XUI_OK);
     auditResetCounts();
     CHECK(xuiMessageListGetNodeAt(pWidget, tWorld.fX + tContent.fX + 1,
         tWorld.fY + tContent.fY + tRect.fY + 1 - pData->fScrollY) == iCount - 1);
@@ -934,6 +940,7 @@ static int auditLayouts(int iCount)
     iHitSteps = g_tSteps.HitNode;
     CHECK(xuiMessageListGetNodeAt(pWidget, tWorld.fX + tContent.fX + 1,
         tWorld.fY + tContent.fY + tRect.fY - 1 - pData->fScrollY) == -1);
+    CHECK(xuiMessageListSetScroll(pWidget, fScroll) == XUI_OK);
     auditResetCounts();
     tRect = pData->arrNodes[iMid + 2].tNodeRect;
     CHECK(auditResolveSelectionOffset(pWidget, pData, tWorld.fX - 10,
@@ -951,7 +958,7 @@ static int auditLayouts(int iCount)
     tRect = pData->arrNodes[iMid].tNodeRect;
     tEvent.iType = XUI_EVENT_POINTER_CLICK;
     tEvent.fX = tWorld.fX + tContent.fX + 1;
-    tEvent.fY = tWorld.fY + tContent.fY + tRect.fY + 1 - pData->fScrollY;
+    tEvent.fY = tWorld.fY + tContent.fY + tRect.fY + 14 - pData->fScrollY;
     CHECK(__xuiMessageEvent(pWidget, &tEvent, NULL) == XUI_OK && iLinkClicks == 1);
     CHECK(xuiMessageListClearTextSelection(pWidget) == XUI_OK);
     CHECK(xuiMessageListSetScroll(pWidget, pData->arrNodes[iMid].tNodeRect.fY + 7) == XUI_OK);
