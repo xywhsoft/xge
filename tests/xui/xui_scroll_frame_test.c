@@ -45,6 +45,176 @@ static void __xuiScrollFrameChanged(xui_widget pWidget, float fOffsetX, float fO
 	}
 }
 
+typedef struct xui_scroll_frame_reset_state_t {
+	float fNotifiedY;
+	int iCount;
+	int iResult;
+} xui_scroll_frame_reset_state_t;
+
+static void __xuiScrollFrameResetOnChange(xui_widget pWidget, float fOffsetX,
+	float fOffsetY, void* pUser)
+{
+	xui_scroll_frame_reset_state_t* pState = pUser;
+	pState->fNotifiedY = fOffsetY;
+	pState->iCount++;
+	pState->iResult = xuiScrollFrameSetOffset(pWidget, fOffsetX, 0.0f);
+}
+
+static int __xuiScrollFrameCheckBars(xui_widget pFrame, const char* sPhase)
+{
+	xui_widget pHBar = xuiScrollFrameGetHScrollBarWidget(pFrame);
+	xui_widget pVBar = xuiScrollFrameGetVScrollBarWidget(pFrame);
+	xui_scroll_model_t tModel;
+	float fMaxX, fMaxY, fHMax, fVMax, fHPage, fVPage;
+	if ( xuiScrollFrameGetScrollSnapshot(pFrame, &tModel) != XUI_OK ||
+	     xuiScrollModelGetMaxOffset(&tModel, &fMaxX, &fMaxY) != XUI_OK ||
+	     xuiScrollBarGetRange(pHBar, NULL, &fHMax, &fHPage) != XUI_OK ||
+	     xuiScrollBarGetRange(pVBar, NULL, &fVMax, &fVPage) != XUI_OK ) {
+		printf("%s: failed to read frame and bars\n", sPhase);
+		return 0;
+	}
+	float fHValue = xuiScrollBarGetValue(pHBar);
+	float fVValue = xuiScrollBarGetValue(pVBar);
+	if ( fHMax == fMaxX && fVMax == fMaxY && fHPage == tModel.tViewportRect.fW &&
+	     fVPage == tModel.tViewportRect.fH && fHValue == tModel.fScrollX &&
+	     fVValue == tModel.fScrollY ) return 1;
+	printf("%s: bars max=(%.9g, %.9g) value=(%.9g, %.9g), model max=(%.9g, %.9g) value=(%.9g, %.9g)\n",
+		sPhase, fHMax, fVMax, fHValue, fVValue, fMaxX, fMaxY, tModel.fScrollX, tModel.fScrollY);
+	return 0;
+}
+
+enum {
+	XUI_TEST_SCROLL_DRAG_TRANSFER,
+	XUI_TEST_SCROLL_DRAG_REPLACE_EXTENT,
+	XUI_TEST_SCROLL_DRAG_REPLACE_OFFSET,
+	XUI_TEST_SCROLL_DRAG_REPLACE_DURING_LAYOUT,
+	XUI_TEST_SCROLL_DRAG_PLAIN
+};
+
+typedef struct xui_scroll_frame_drag_state_t {
+	xui_context pContext;
+	xui_widget pFrame;
+	xui_data_object pObject;
+	int iCase;
+	int iLeaves;
+	int iContentResult;
+	int iOffsetResult;
+	int bConsistentAtLeave;
+} xui_scroll_frame_drag_state_t;
+
+static int __xuiScrollFrameDragSource(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	xui_scroll_frame_drag_state_t* pState = pUser;
+	if ( pEvent->iType != XUI_EVENT_DRAG_BEGIN ) return XUI_OK;
+	return xuiDragBegin(pState->pContext, pWidget, pState->pObject, XUI_DRAG_EFFECT_COPY, XUI_DRAG_EFFECT_COPY);
+}
+
+static int __xuiScrollFrameDropTarget(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	xui_scroll_frame_drag_state_t* pState = pUser;
+	(void)pWidget;
+	if ( pEvent->iType == XUI_EVENT_DRAG_ENTER || pEvent->iType == XUI_EVENT_DRAG_OVER )
+		return xuiDragAccept(pState->pContext, XUI_DRAG_EFFECT_COPY);
+	if ( pEvent->iType == XUI_EVENT_DRAG_LEAVE ) {
+		pState->iLeaves++;
+		pState->bConsistentAtLeave = __xuiScrollFrameCheckBars(pState->pFrame, "drag leave");
+		if ( pState->iCase == XUI_TEST_SCROLL_DRAG_REPLACE_EXTENT )
+			pState->iContentResult = xuiScrollFrameSetContentSize(pState->pFrame, 360.0f, 370.0f);
+		if ( pState->iCase == XUI_TEST_SCROLL_DRAG_REPLACE_EXTENT || pState->iCase == XUI_TEST_SCROLL_DRAG_REPLACE_OFFSET ||
+		     pState->iCase == XUI_TEST_SCROLL_DRAG_REPLACE_DURING_LAYOUT )
+			pState->iOffsetResult = xuiScrollFrameSetOffset(pState->pFrame, 125.0f, 135.0f);
+	}
+	return XUI_OK;
+}
+
+static int __xuiScrollFrameCheckDragReentry(int iCase)
+{
+	xui_scroll_frame_drag_state_t tState = {.iCase = iCase};
+	xui_scroll_frame_desc_t tDesc = {.iSize = sizeof(tDesc), .fContentWidth = 450, .fContentHeight = 460};
+	xui_widget pRoot, pBar, pTarget;
+	xui_rect_t tThumb, tWorld;
+	xui_scroll_model_t tModel;
+	const int iLeft = XUI_POINTER_BUTTON_LEFT;
+	int bTransfer = iCase != XUI_TEST_SCROLL_DRAG_PLAIN;
+	int bReplaceExtent = iCase == XUI_TEST_SCROLL_DRAG_REPLACE_EXTENT;
+	int bReplaceOffset = iCase == XUI_TEST_SCROLL_DRAG_REPLACE_OFFSET;
+	int bLayout = iCase == XUI_TEST_SCROLL_DRAG_REPLACE_DURING_LAYOUT;
+	int iX, iY, iRet;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiCreate(&tState.pContext) == XUI_OK &&
+		xuiInputViewport(tState.pContext, 400, 240) == XUI_OK &&
+		xuiWidgetCreate(tState.pContext, &pRoot) == XUI_OK && xuiSetRootWidget(tState.pContext, pRoot) == XUI_OK &&
+		xuiScrollFrameCreate(tState.pContext, &tState.pFrame, &tDesc) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, tState.pFrame) == XUI_OK &&
+		xuiWidgetSetRect(tState.pFrame, (xui_rect_t){10, 10, 140, 120}) == XUI_OK &&
+		xuiWidgetCreate(tState.pContext, &pTarget) == XUI_OK && xuiWidgetAddChild(pRoot, pTarget) == XUI_OK &&
+		xuiWidgetSetRect(pTarget, (xui_rect_t){220, 10, 100, 150}) == XUI_OK &&
+		xuiLayout(tState.pContext) == XUI_OK, "scrollbar drag fixture");
+	pBar = xuiScrollFrameGetHScrollBarWidget(tState.pFrame);
+	XUI_TEST_CHECK(xuiWidgetSetDragEnabled(pBar, bTransfer) == XUI_OK && xuiWidgetSetDropEnabled(pTarget, 1) == XUI_OK &&
+		xuiWidgetSetEventCallback(pBar, __xuiScrollFrameDragSource, &tState) == XUI_OK &&
+		xuiWidgetSetEventCallback(pTarget, __xuiScrollFrameDropTarget, &tState) == XUI_OK &&
+		xuiDataObjectCreate(&tState.pObject) == XUI_OK, "install scrollbar drag callbacks");
+	tThumb = xuiScrollBarGetThumbRect(pBar);
+	tWorld = xuiWidgetGetWorldRect(pBar);
+	iX = (int)(tWorld.fX + tThumb.fX + tThumb.fW / 2);
+	iY = (int)(tWorld.fY + tThumb.fY + tThumb.fH / 2);
+	XUI_TEST_CHECK(xuiInputPointerDown(tState.pContext, iX, iY, iLeft, iLeft) == XUI_OK &&
+		xuiDispatchPendingEvents(tState.pContext) == XUI_OK && xuiGetPointerCapture(tState.pContext) == pBar &&
+		xuiScrollBarGetActivePart(pBar) == XUI_SCROLLBAR_PART_THUMB, "press and capture scrollbar thumb");
+	XUI_TEST_CHECK(xuiScrollFrameSetContentSize(tState.pFrame, 450.0f, 460.0f) == XUI_OK &&
+		xuiGetPointerCapture(tState.pContext) == pBar, "unchanged content does not cancel capture");
+	if ( bTransfer ) {
+		XUI_TEST_CHECK(xuiInputPointerMove(tState.pContext, 240, 40, iLeft) == XUI_OK &&
+			xuiDispatchPendingEvents(tState.pContext) == XUI_OK && xuiDragIsActive(tState.pContext),
+			"start real drag transfer from captured scrollbar");
+	}
+	if ( bLayout ) {
+		iRet = xuiWidgetSetRect(tState.pFrame, (xui_rect_t){10, 10, 180, 150});
+		if ( iRet == XUI_OK ) iRet = xuiLayout(tState.pContext);
+	} else {
+		iRet = bReplaceOffset ? xuiScrollFrameSetOffset(tState.pFrame, 20.0f, 30.0f) :
+			xuiScrollFrameSetContentSize(tState.pFrame, 500.0f, 520.0f);
+	}
+	XUI_TEST_CHECK(xuiScrollFrameGetScrollSnapshot(tState.pFrame, &tModel) == XUI_OK, "read frame after drag cancellation");
+	printf("scrollbar drag case %d: status=%d leaves=%d consistent-at-leave=%d nested=(%d, %d) final=(%g, %g; %g, %g)\n",
+		iCase, iRet, tState.iLeaves, tState.bConsistentAtLeave, tState.iContentResult, tState.iOffsetResult,
+		tModel.fContentWidth, tModel.fContentHeight, tModel.fScrollX, tModel.fScrollY);
+	XUI_TEST_CHECK(tState.iLeaves == bTransfer && !xuiDragIsActive(tState.pContext) && !xuiGetPointerCapture(tState.pContext) &&
+		xuiScrollBarGetActivePart(pBar) == XUI_SCROLLBAR_PART_NONE, "drag and thumb capture cancel exactly once");
+	XUI_TEST_CHECK(__xuiScrollFrameCheckBars(tState.pFrame, "after drag cancellation") && (!bTransfer || tState.bConsistentAtLeave),
+		"drag callback observes coherent state and leaves both bars coherent");
+	if ( !bReplaceExtent && !bReplaceOffset && !bLayout ) {
+		XUI_TEST_CHECK(iRet == XUI_OK && tModel.fContentWidth == 500.0f && tModel.fContentHeight == 520.0f,
+			"ordinary drag cancellation commits the new extent");
+	} else {
+		XUI_TEST_CHECK(iRet == (bLayout ? XUI_OK : XUI_ERROR_INVALID_STATE) &&
+			tState.iContentResult == XUI_OK && tState.iOffsetResult == XUI_OK &&
+			tModel.fContentWidth == (bReplaceExtent ? 360.0f : 450.0f) &&
+			tModel.fContentHeight == (bReplaceExtent ? 370.0f : 460.0f) &&
+			tModel.fScrollX == 125.0f && tModel.fScrollY == 135.0f,
+			"nested scroll update wins over superseded outer update");
+		if ( bLayout ) {
+			tWorld = xuiWidgetGetWorldRect(xuiScrollFrameGetViewportWidget(tState.pFrame));
+			XUI_TEST_CHECK(tWorld.fW == 172.0f && tWorld.fH == 142.0f &&
+				tModel.tViewportRect.fW == tWorld.fW && tModel.tViewportRect.fH == tWorld.fH,
+				"superseded layout retries with the new viewport and nested offset");
+		}
+		xui_scroll_model_t tAfterLayout;
+		XUI_TEST_CHECK(xuiLayout(tState.pContext) == XUI_OK &&
+			xuiScrollFrameGetScrollSnapshot(tState.pFrame, &tAfterLayout) == XUI_OK &&
+			tAfterLayout.fContentWidth == tModel.fContentWidth && tAfterLayout.fContentHeight == tModel.fContentHeight &&
+			tAfterLayout.fScrollX == tModel.fScrollX && tAfterLayout.fScrollY == tModel.fScrollY &&
+			__xuiScrollFrameCheckBars(tState.pFrame, "layout after nested scroll"),
+			"layout preserves the nested winner and both bar ranges");
+	}
+cleanup:
+	if ( tState.pContext ) xuiDestroy(tState.pContext);
+	if ( tState.pObject ) xuiDataObjectRelease(tState.pObject);
+	return iFailed;
+}
+
 typedef struct xui_scroll_frame_destroy_state_t {
 	xui_widget* ppWidget;
 	int iCount;
@@ -144,6 +314,7 @@ int main(void)
 	float fMetricC;
 	int iChanged;
 	int iFailed;
+	int iAuditFailures = 0;
 	int iReset;
 	int iRet;
 
@@ -188,12 +359,17 @@ int main(void)
 	tDesc.fWheelStep = 20.0f;
 	tDesc.fViewportWidth = 120.0f;
 	tDesc.fViewportHeight = 100.0f;
+	tDesc.fOffsetX = 7.0f;
+	tDesc.fOffsetY = 11.0f;
 	pInvalid = (xui_widget)(void*)1;
 	iRet = xuiScrollFrameCreate(NULL, &pInvalid, &tDesc);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && pInvalid == NULL,
 		"reject invalid context");
 	iRet = xuiScrollFrameCreate(pContext, &pFrame, &tDesc);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFrame != NULL, "frame create");
+	iAuditFailures += !__xuiScrollFrameCheckBars(pFrame, "new frame before first layout");
+	XUI_TEST_CHECK(xuiScrollFrameSetOffset(pFrame, 0.0f, 0.0f) == XUI_OK,
+		"reset descriptor offset before remaining frame tests");
 	tAuxDesc = tDesc;
 	tAuxDesc.fContentWidth = INFINITY;
 	pInvalid = (xui_widget)(void*)1;
@@ -292,12 +468,23 @@ int main(void)
 		&fOffsetX, &fOffsetY);
 	XUI_TEST_CHECK(iRet == XUI_OK && fOffsetX == fMaxX && fOffsetY == fMaxY,
 		"wide relative scroll saturates at the content boundary");
+	iAuditFailures += !__xuiScrollFrameCheckBars(pFrame, "content growth before layout");
 	XUI_TEST_CHECK(tFrameSnapshot.fContentHeight == 220.0f && tFrameSnapshot.fScrollY != fOffsetY,
 		"frame changes do not modify the earlier snapshot");
+	iRet = xuiScrollFrameSetContentSize(pFrame, 180.0f, 150.0f);
+	XUI_TEST_CHECK(iRet == XUI_OK, "shrink content before layout");
+	XUI_TEST_CHECK(xuiScrollFrameSetContentSize(pFrame, 200.0f, INFINITY) == XUI_ERROR_INVALID_ARGUMENT &&
+		xuiScrollFrameGetScrollSnapshot(pFrame, &tFrameSnapshot) == XUI_OK &&
+		tFrameSnapshot.fContentWidth == 180.0f && tFrameSnapshot.fContentHeight == 150.0f &&
+		tFrameSnapshot.fScrollX == 76.0f && tFrameSnapshot.fScrollY == 66.0f,
+		"invalid content extent leaves both axes unchanged");
+	iAuditFailures += !__xuiScrollFrameCheckBars(pFrame, "content shrink before layout");
 	iRet = xuiScrollFrameSetContentSize(pFrame, 240.0f, 220.0f);
 	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetOffset(pFrame, 0.0f, 0.0f);
 	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "restore ordinary frame after wide scroll");
+	XUI_TEST_CHECK(__xuiScrollFrameCheckBars(pFrame, "restored frame after layout"),
+		"layout keeps bars and model in sync");
 
 	tViewportWorld = xuiWidgetGetWorldRect(xuiScrollFrameGetViewportWidget(pFrame));
 	iRet = xuiScrollFrameSetWheelStep(pFrame, 12.0f);
@@ -567,6 +754,20 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && __xuiScrollFrameNear(fOffsetY, 10.0f) &&
 		__xuiScrollFrameNear(fBeforeY, 0.0f),
 		"inner frame consumes wheel while it can scroll");
+	xui_scroll_frame_reset_state_t tWheelReset = {0};
+	iRet = xuiScrollFrameSetOffset(pInner, 0.0f, 0.0f);
+	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetChange(pInner,
+		__xuiScrollFrameResetOnChange, &tWheelReset);
+	if ( iRet == XUI_OK ) iRet = __xuiScrollFrameDispatchWheel(pContext,
+		tViewportWorld.fX + 4.0f, tViewportWorld.fY + 4.0f, -1.0f);
+	if ( iRet == XUI_OK ) iRet = xuiScrollFrameGetOffset(pInner, NULL, &fOffsetY);
+	if ( iRet == XUI_OK ) iRet = xuiScrollFrameGetOffset(pOuter, NULL, &fBeforeY);
+	XUI_TEST_CHECK(iRet == XUI_OK && tWheelReset.iCount == 1 && tWheelReset.iResult == XUI_OK &&
+		tWheelReset.fNotifiedY == 10.0f && fOffsetY == 0.0f, "wheel callback resets inner offset");
+	if ( fBeforeY != 0.0f ) {
+		printf("wheel callback reset: parent unexpectedly moved to %g\n", fBeforeY);
+		iAuditFailures++;
+	}
 	xuiWidgetDestroy(pOuter);
 	pOuter = NULL;
 	pInner = NULL;
@@ -624,6 +825,8 @@ int main(void)
 		xuiWidgetGetVisible(xuiScrollFrameGetVScrollBarWidget(pFrame)) &&
 		xuiWidgetGetVisible(xuiScrollFrameGetCornerWidget(pFrame)),
 		"always policy makes chrome widgets visible");
+	XUI_TEST_CHECK(__xuiScrollFrameCheckBars(pFrame, "always-visible bars with fitting content"),
+		"both visible bars have a zero range when content fits");
 	iRet = xuiGetLayoutStats(pContext, &tLayoutStats);
 	XUI_TEST_CHECK(iRet == XUI_OK && tLayoutStats.bStabilized,
 		"visible chrome restoration stabilizes layout");
@@ -682,7 +885,9 @@ cleanup:
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
-	if ( iFailed ) {
+	for ( int i = XUI_TEST_SCROLL_DRAG_TRANSFER; i <= XUI_TEST_SCROLL_DRAG_PLAIN; ++i )
+		iAuditFailures += __xuiScrollFrameCheckDragReentry(i);
+	if ( iFailed || iAuditFailures ) {
 		return 1;
 	}
 	printf("xui_scroll_frame_test passed\n");
