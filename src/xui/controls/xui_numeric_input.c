@@ -44,6 +44,7 @@ typedef struct xui_numeric_input_data_t {
 	uint64_t iActivePointerId;
 	int iActivePointerType;
 	int bRepeatFired;
+	int bRepeatRunning;
 	float fRepeatElapsed;
 	int iChangeCount;
 	uint32_t iTextColor;
@@ -771,6 +772,7 @@ static int __xuiNumericInputCancelPointer(xui_widget pWidget,
 	pData->iActivePointerId = 0;
 	pData->iActivePointerType = XUI_POINTER_TYPE_MOUSE;
 	pData->bRepeatFired = 0;
+	pData->bRepeatRunning = 0;
 	pData->fRepeatElapsed = 0.0f;
 	if ( bPointerActive && xuiInternalContextIsValid(pContext) &&
 	     xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType) == pWidget ) {
@@ -828,6 +830,7 @@ static int __xuiNumericInputPointerDown(xui_widget pWidget, xui_numeric_input_da
 		pData->iActivePointerId = pEvent->iPointerId;
 		pData->iActivePointerType = pEvent->iPointerType;
 		pData->bRepeatFired = 0;
+		pData->bRepeatRunning = 0;
 		pData->fRepeatElapsed = 0.0f;
 	}
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -909,15 +912,17 @@ static int __xuiNumericInputUpdate(xui_widget pWidget, float fDelta, void* pUser
 	if ( !__xuiNumericInputCanUserChange(pWidget, pData) ||
 	     pData->iHoverButton != pData->iActiveButton ||
 	     !__xuiNumericInputButtonEnabledData(pData, pData->iActiveButton) ) {
-		pData->bRepeatFired = 0;
+		/* Pause the timer without turning the eventual release back into a click. */
+		pData->bRepeatRunning = 0;
 		pData->fRepeatElapsed = 0.0f;
 		return XUI_OK;
 	}
 	if ( !isfinite(fDelta) || fDelta <= 0.0f ) return XUI_OK;
 	pData->fRepeatElapsed += fDelta;
-	if ( !pData->bRepeatFired ) {
+	if ( !pData->bRepeatRunning ) {
 		if ( pData->fRepeatElapsed < XUI_NUMERIC_INPUT_REPEAT_DELAY ) return XUI_OK;
 		pData->fRepeatElapsed -= XUI_NUMERIC_INPUT_REPEAT_DELAY;
+		pData->bRepeatRunning = 1;
 		pData->bRepeatFired = 1;
 		iDirection = (pData->iActiveButton == XUI_NUMERIC_INPUT_BUTTON_UP) ? 1 : -1;
 		iRet = __xuiNumericInputStepInternal(pWidget, pData, iDirection, 1);

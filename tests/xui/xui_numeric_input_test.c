@@ -835,10 +835,22 @@ int main(void)
 	iRet = xuiUpdate(pContext, 0.18f);
 	XUI_TEST_CHECK(iRet == XUI_OK && __xuiNumericInputNear(xuiNumericInputGetValue(pNumeric), 2.5f),
 		"spinner repeat consumes elapsed intervals in one frame");
+	iRet = xuiInputPointerMove(pContext, tWorld.fX - 8.0f, tWorld.fY - 8.0f, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiUpdate(pContext, 0.60f);
+	XUI_TEST_CHECK(iRet == XUI_OK && __xuiNumericInputNear(xuiNumericInputGetValue(pNumeric), 2.5f),
+		"active spinner repeat pauses when dragged out");
+	iRet = xuiInputPointerMove(pContext, tWorld.fX + tButton.fX + tButton.fW * 0.5f,
+		tWorld.fY + tButton.fY + tButton.fH * 0.5f, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiUpdate(pContext, 0.10f);
+	XUI_TEST_CHECK(iRet == XUI_OK && __xuiNumericInputNear(xuiNumericInputGetValue(pNumeric), 2.5f),
+		"spinner repeat uses the initial delay after reentry");
 	iRet = xuiInputPointerUp(pContext, tWorld.fX + tButton.fX + tButton.fW * 0.5f, tWorld.fY + tButton.fY + tButton.fH * 0.5f, XUI_POINTER_BUTTON_LEFT, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "spinner repeat up");
 	iRet = xuiDispatchPendingEvents(pContext);
-	XUI_TEST_CHECK(iRet == XUI_OK && __xuiNumericInputNear(xuiNumericInputGetValue(pNumeric), 2.5f), "spinner repeat release does not duplicate");
+	XUI_TEST_CHECK(iRet == XUI_OK && __xuiNumericInputNear(xuiNumericInputGetValue(pNumeric), 2.5f),
+		"spinner release does not duplicate a repeat after reentry");
 	iRet = xuiNumericInputSetValue(pNumeric, 1.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "spinner outside repeat reset value");
 	iRet = xuiInputPointerDown(pContext, tWorld.fX + tButton.fX + tButton.fW * 0.5f,
