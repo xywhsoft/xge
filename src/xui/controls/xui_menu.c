@@ -19,7 +19,10 @@ int xuiInternalPopupSetPanelColors(xui_widget pWidget, uint32_t iPanel, uint32_t
 
 #if XUI_ENABLE_MENUBAR
 void xuiInternalMenuBarReleaseMenuSelect(xui_context pContext, xui_widget pMenu);
+int xuiInternalMenuBarOwnsOpenMenu(xui_widget pBar, xui_widget pMenu);
+int xuiInternalMenuBarMenuClosed(xui_widget pBar, xui_widget pMenu);
 #endif
+int xuiInternalMenuCommitShortcut(xui_widget pMenu, int iKey, uint32_t iModifiers);
 
 typedef struct xui_menu_data_t {
 	struct xui_menu_data_t* pNext;
@@ -1437,11 +1440,12 @@ static int __xuiMenuShortcutMatch(const char* sShortcut, int iKey, uint32_t iMod
 	return (iShortcutKey == iKey) && (iShortcutModifiers == iModifiers);
 }
 
-static int __xuiMenuCommitShortcut(xui_widget pWidget, xui_menu_data_t* pData, int iKey, uint32_t iModifiers)
+int xuiInternalMenuCommitShortcut(xui_widget pWidget, int iKey, uint32_t iModifiers)
 {
+	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
 	int i;
 
-	if ( (pWidget == NULL) || (pData == NULL) ) {
+	if ( pData == NULL ) {
 		return XUI_OK;
 	}
 	for ( i = 0; i < pData->iItemCount; i++ ) {
@@ -1553,7 +1557,7 @@ static int __xuiMenuEvent(xui_widget pWidget, const xui_event_t* pEvent, void* p
 		pData->iPressed = -1;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_KEY_DOWN:
-		iRet = __xuiMenuCommitShortcut(pWidget, pData, pEvent->iKey, pEvent->iModifiers);
+		iRet = xuiInternalMenuCommitShortcut(pWidget, pEvent->iKey, pEvent->iModifiers);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( pEvent->iKey == XUI_KEY_DOWN ) {
 			iNext = __xuiMenuNextEnabled(pData, pData->iHover, 1);
@@ -1584,18 +1588,8 @@ static int __xuiMenuEvent(xui_widget pWidget, const xui_event_t* pEvent, void* p
 		}
 		if ( pEvent->iKey == XUI_KEY_LEFT ) {
 			if ( pData->pParentMenu != NULL ) {
-				xui_widget pParentMenu = pData->pParentMenu;
-				xui_context pContext = xuiWidgetGetContext(pWidget);
-				xui_menu_data_t* pParentData = __xuiMenuGetData(pParentMenu);
-				if ( pParentData != NULL ) {
-					pParentData->pOpenSubmenu = NULL;
-				}
 				iRet = xuiMenuClose(pWidget);
 				if ( iRet != XUI_OK ) return iRet;
-				if ( !xuiInternalContextDestroyPending(pContext) && xuiInternalWidgetIsValid(pParentMenu) ) {
-					iRet = xuiSetFocusWidget(pContext, pParentMenu);
-					if ( iRet != XUI_OK ) return iRet;
-				}
 			}
 			return XUI_EVENT_DISPATCH_STOP;
 		}
@@ -1641,7 +1635,6 @@ static void __xuiMenuPopupChanged(xui_widget pPopup, int bOpen, void* pUser)
 	xui_context pContext;
 	int iRet;
 
-	(void)pPopup;
 	pMenu = (xui_widget)pUser;
 	pData = __xuiMenuGetData(pMenu);
 	if ( pData == NULL ) {
@@ -1652,7 +1645,7 @@ static void __xuiMenuPopupChanged(xui_widget pPopup, int bOpen, void* pUser)
 		pParentMenu = pData->pParentMenu;
 		iRet = __xuiMenuCloseSubmenu(pMenu, pData);
 		pData = __xuiMenuGetData(pMenu);
-		if ( pData == NULL || xuiInternalContextDestroyPending(pContext) ) return;
+		if ( pData == NULL || xuiInternalContextDestroyPending(pContext) || xuiPopupIsOpen(pPopup) ) return;
 		pData->iHover = -1;
 		if ( pParentMenu != NULL ) {
 			pParentData = __xuiMenuGetData(pParentMenu);
@@ -1661,6 +1654,11 @@ static void __xuiMenuPopupChanged(xui_widget pPopup, int bOpen, void* pUser)
 			}
 		}
 		if ( iRet == XUI_OK ) iRet = xuiWidgetInvalidate(pMenu, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+#if XUI_ENABLE_MENUBAR
+		if ( iRet == XUI_OK && pParentMenu == NULL ) {
+			iRet = xuiInternalMenuBarMenuClosed(xuiPopupGetOwner(pPopup), pMenu);
+		}
+#endif
 		if ( iRet != XUI_OK ) {
 			xuiInternalReportError(pContext, pMenu, iRet, XUI_ERROR_STAGE_INPUT, 1,
 				"menu.close", "The menu could not finish closing its submenu chain.");
@@ -2020,6 +2018,12 @@ static int __xuiMenuCreatePopup(xui_widget pWidget, xui_menu_data_t* pData, cons
 	(void)xuiInternalWidgetBindPartSlot(pWidget,pPopup,&pData->pPopup);
 	iRet = xuiPopupSetChange(pPopup, __xuiMenuPopupChanged, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetFocusPolicy(pPopup, XUI_POPUP_FOCUS_CUSTOM, pWidget);
+	if ( iRet == XUI_OK ) {
+		/* The focused widget spans every row. Only the active row should be revealed. */
+		xui_widget pScrollView = xuiPopupGetScrollViewWidget(pPopup);
+		iRet = pScrollView != NULL ? xuiWidgetSetEventHandler(pScrollView, XUI_EVENT_FOCUS, NULL, NULL) :
+			XUI_ERROR_NOT_INITIALIZED;
+	}
 	if ( iRet == XUI_OK ) {
 		pContent = xuiPopupGetContentWidget(pPopup);
 		if ( pContent == NULL ) {
@@ -2572,6 +2576,34 @@ XUI_API int xuiMenuMeasure(xui_widget pWidget, float* pWidth, float* pHeight)
 	return XUI_OK;
 }
 
+static int __xuiMenuSetOpenPolicy(xui_widget pWidget, xui_menu_data_t* pData, xui_widget pOwner)
+{
+	xui_widget pPopup = pData->pPopup;
+	xui_widget pParent = pData->pParentMenu;
+	xui_widget pFocus = pWidget;
+	xui_widget pRestore = pParent != NULL ? pParent : pOwner;
+	int iOwnerPolicy = pParent != NULL ? XUI_POPUP_OWNER_PASSTHROUGH : XUI_POPUP_OWNER_CLOSE;
+	int iRet;
+
+#if XUI_ENABLE_MENUBAR
+	if ( pParent == NULL && xuiInternalMenuBarOwnsOpenMenu(pOwner, pWidget) ) {
+		/* The bar tracks its own items and owns the keyboard at the root. */
+		pFocus = pOwner;
+		iOwnerPolicy = XUI_POPUP_OWNER_PASSTHROUGH;
+	} else if ( pParent != NULL ) {
+		xui_widget pBar = xuiMenuGetOwner(pParent);
+		if ( xuiInternalMenuBarOwnsOpenMenu(pBar, pParent) ) pRestore = pBar;
+	}
+#endif
+	iRet = xuiPopupSetOwner(pPopup, pOwner);
+	if ( iRet == XUI_OK ) iRet = xuiPopupSetFocusRestore(pPopup, pRestore);
+	if ( iRet == XUI_OK ) iRet = xuiPopupSetClosePolicy(pPopup,
+		pParent != NULL ? XUI_POPUP_OUTSIDE_IGNORE : XUI_POPUP_OUTSIDE_CLOSE,
+		iOwnerPolicy, XUI_POPUP_ESCAPE_CLOSE);
+	if ( iRet == XUI_OK ) iRet = xuiPopupSetFocusPolicy(pPopup, XUI_POPUP_FOCUS_CUSTOM, pFocus);
+	return iRet;
+}
+
 XUI_API int xuiMenuOpenAt(xui_widget pWidget, xui_widget pOwner, float fX, float fY)
 {
 	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
@@ -2593,12 +2625,8 @@ XUI_API int xuiMenuOpenAt(xui_widget pWidget, xui_widget pOwner, float fX, float
 	if ( __xuiMenuGetData(pWidget) != pData ) return XUI_OK;
 	iRet = __xuiMenuApplyPopupSize(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiPopupSetOwner(pData->pPopup, pOwner);
-	if ( iRet == XUI_OK ) iRet = xuiPopupSetFocusRestore(pData->pPopup, (pData->pParentMenu != NULL) ? pData->pParentMenu : pOwner);
-	if ( iRet == XUI_OK ) iRet = xuiPopupSetClosePolicy(pData->pPopup,
-		(pData->pParentMenu != NULL) ? XUI_POPUP_OUTSIDE_IGNORE : XUI_POPUP_OUTSIDE_CLOSE,
-		(pData->pParentMenu != NULL) ? XUI_POPUP_OWNER_PASSTHROUGH : XUI_POPUP_OWNER_CLOSE,
-		XUI_POPUP_ESCAPE_CLOSE);
+	iRet = __xuiMenuSetOpenPolicy(pWidget, pData, pOwner);
+	if ( iRet != XUI_OK || __xuiMenuGetData(pWidget) != pData ) return iRet;
 	tAnchor = (xui_rect_t){fX, fY, 0.0f, 0.0f};
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetAnchorRect(pData->pPopup, tAnchor);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetAnchor(pData->pPopup, XUI_POPUP_ANCHOR_FIXED);
@@ -2616,9 +2644,6 @@ XUI_API int xuiMenuOpenAt(xui_widget pWidget, xui_widget pOwner, float fX, float
 	pData->iHover = __xuiMenuNextEnabled(pData, -1, 1);
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetOpen(pData->pPopup, 1);
-	if ( iRet == XUI_OK && xuiInternalWidgetIsValid(pWidget) && !xuiInternalContextDestroyPending(pContext) ) {
-		iRet = xuiSetFocusWidget(pContext, pWidget);
-	}
 	if ( iRet != XUI_OK && __xuiMenuGetData(pWidget) == pData ) pData->iHover = iOldHover;
 	if ( iRet == XUI_OK && __xuiMenuGetData(pWidget) == pData ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
@@ -2642,12 +2667,8 @@ XUI_API int xuiMenuOpenForOwner(xui_widget pWidget, xui_widget pOwner)
 	if ( __xuiMenuGetData(pWidget) != pData ) return XUI_OK;
 	iRet = __xuiMenuApplyPopupSize(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiPopupSetOwner(pData->pPopup, pOwner);
-	if ( iRet == XUI_OK ) iRet = xuiPopupSetFocusRestore(pData->pPopup, (pData->pParentMenu != NULL) ? pData->pParentMenu : pOwner);
-	if ( iRet == XUI_OK ) iRet = xuiPopupSetClosePolicy(pData->pPopup,
-		(pData->pParentMenu != NULL) ? XUI_POPUP_OUTSIDE_IGNORE : XUI_POPUP_OUTSIDE_CLOSE,
-		(pData->pParentMenu != NULL) ? XUI_POPUP_OWNER_PASSTHROUGH : XUI_POPUP_OWNER_CLOSE,
-		XUI_POPUP_ESCAPE_CLOSE);
+	iRet = __xuiMenuSetOpenPolicy(pWidget, pData, pOwner);
+	if ( iRet != XUI_OK || __xuiMenuGetData(pWidget) != pData ) return iRet;
 	if ( iRet == XUI_OK ) iRet = xuiPopupClearAnchorRect(pData->pPopup);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetAnchor(pData->pPopup, XUI_POPUP_ANCHOR_BOTTOM_LEFT);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetDirection(pData->pPopup, XUI_POPUP_DIRECTION_RIGHT_DOWN);
@@ -2664,9 +2685,6 @@ XUI_API int xuiMenuOpenForOwner(xui_widget pWidget, xui_widget pOwner)
 	pData->iHover = __xuiMenuNextEnabled(pData, -1, 1);
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetOpen(pData->pPopup, 1);
-	if ( iRet == XUI_OK && xuiInternalWidgetIsValid(pWidget) && !xuiInternalContextDestroyPending(pContext) ) {
-		iRet = xuiSetFocusWidget(pContext, pWidget);
-	}
 	if ( iRet != XUI_OK && __xuiMenuGetData(pWidget) == pData ) pData->iHover = iOldHover;
 	if ( iRet == XUI_OK && __xuiMenuGetData(pWidget) == pData ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
