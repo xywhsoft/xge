@@ -26,6 +26,39 @@ static void check_knob(xui_rect_t rect, float w, float h, float length, float or
 	else pixel_rect(rect, pos, (h - size) * 0.5f, size, size);
 }
 
+static void check_compact_drag(pixel_fixture_t* f, xui_widget widget, int range, int vertical)
+{
+	int orientation = vertical ? XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL;
+	xui_rect_t rect = {range ? 120 : 20, 20, vertical ? 8 : 40, vertical ? 40 : 8};
+	int startX = rect.fX + 4;
+	int startY = rect.fY + (vertical ? 36 : 4);
+	int midX = rect.fX + (vertical ? 4 : 20);
+	int midY = rect.fY + (vertical ? 20 : 4);
+
+	PIXEL_CHECK(xuiWidgetSetRect(widget, rect) == XUI_OK);
+	if (range) {
+		PIXEL_CHECK(xuiRangeSliderSetOrientation(widget, orientation) == XUI_OK);
+		PIXEL_CHECK(xuiRangeSliderSetMetrics(widget, 4.0f, 50.0f) == XUI_OK);
+		PIXEL_CHECK(xuiRangeSliderSetValues(widget, 0.0f, 1.0f) == XUI_OK);
+	} else {
+		PIXEL_CHECK(xuiSliderSetOrientation(widget, orientation) == XUI_OK);
+		PIXEL_CHECK(xuiSliderSetMetrics(widget, 4.0f, 50.0f, 0.0f) == XUI_OK);
+		PIXEL_CHECK(xuiSliderSetValue(widget, 0.0f) == XUI_OK);
+	}
+	PIXEL_CHECK(xuiLayout(f->context) == XUI_OK);
+	PIXEL_CHECK(xuiInputPointerDown(f->context, startX, startY,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	PIXEL_CHECK(xuiGetPointerCapture(f->context) == widget);
+	PIXEL_CHECK(xuiInputPointerMove(f->context, midX, midY, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	PIXEL_CHECK(xuiInputPointerUp(f->context, midX, midY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	PIXEL_CHECK(xuiGetPointerCapture(f->context) == NULL);
+	if (range) PIXEL_CHECK(xuiRangeSliderGetStart(widget) == 0.5f && xuiRangeSliderGetEnd(widget) == 1.0f);
+	else PIXEL_CHECK(xuiSliderGetValue(widget) == 0.5f);
+}
+
 int main(void)
 {
 	pixel_fixture_t f;
@@ -48,6 +81,10 @@ int main(void)
 	PIXEL_CHECK(xuiWidgetAddChild(f.root, range) == XUI_OK);
 	PIXEL_CHECK(xuiSliderSetColors(slider, TRACK_COLOR, XUI_COLOR_WHITE, XUI_COLOR_WHITE, XUI_COLOR_WHITE, XUI_COLOR_WHITE) == XUI_OK);
 	for (vertical = 0; vertical <= 1; vertical++) {
+		check_compact_drag(&f, slider, 0, vertical);
+		check_compact_drag(&f, range, 1, vertical);
+	}
+	for (vertical = 0; vertical <= 1; vertical++) {
 		int orientation = vertical ? XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL;
 		PIXEL_CHECK(xuiSliderSetOrientation(slider, orientation) == XUI_OK);
 		PIXEL_CHECK(xuiRangeSliderSetOrientation(range, orientation) == XUI_OK);
@@ -59,7 +96,7 @@ int main(void)
 				PIXEL_CHECK(xuiWidgetSetRect(range, (xui_rect_t){-5, -3, iw, ih}) == XUI_OK);
 				for (ki = 0; ki < sizeof(knobs) / sizeof(knobs[0]); ki++) {
 					float axis = (float)lengths[li], cross = (float)crosses[ci];
-					float inset = fminf(knobs[ki], axis) * 0.5f;
+					float inset = fminf(knobs[ki], fminf(axis, cross)) * 0.5f;
 					float length = fmaxf(0, axis - inset * 2);
 					float origin = (axis - length) * 0.5f;
 					float thickness = fminf(4.5f, cross), offset = (cross - thickness) * 0.5f;

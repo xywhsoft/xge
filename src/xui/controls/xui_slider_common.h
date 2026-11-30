@@ -98,6 +98,12 @@ static inline float xuiSliderCommonValueWithDelta(float fValue, float fMin,
 	return (float)fResult;
 }
 
+static inline float xuiSliderCommonEffectiveKnobSize(xui_rect_t tContent, float fKnobSize)
+{
+	return xuiSliderCommonMin((fKnobSize > 0.0f) ? fKnobSize : 14.0f,
+		xuiSliderCommonMin((float)tContent.fW, (float)tContent.fH));
+}
+
 static inline xui_slider_common_rect_t xuiSliderCommonTrackRect(
 	xui_rect_t tContent, float fTrackSize, float fKnobSize, int iOrientation)
 {
@@ -111,16 +117,15 @@ static inline xui_slider_common_rect_t xuiSliderCommonTrackRect(
 	tTrack = (xui_slider_common_rect_t){tContent.fX, tContent.fY,
 		tContent.fW, tContent.fH};
 	fCrossSize = (fTrackSize > 0.0f) ? fTrackSize : 4.0f;
+	fInset = xuiSliderCommonEffectiveKnobSize(tContent, fKnobSize) * 0.5f;
 	if ( iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
 		if ( fCrossSize > tContent.fH ) fCrossSize = tContent.fH;
-		fInset = xuiSliderCommonMin(fKnobSize * 0.5f, tContent.fW * 0.5f);
 		tTrack.fX = tContent.fX + fInset;
 		tTrack.fW = tContent.fW - fInset * 2.0f;
 		tTrack.fY = tContent.fY + (tContent.fH - fCrossSize) * 0.5f;
 		tTrack.fH = fCrossSize;
 	} else {
 		if ( fCrossSize > tContent.fW ) fCrossSize = tContent.fW;
-		fInset = xuiSliderCommonMin(fKnobSize * 0.5f, tContent.fH * 0.5f);
 		tTrack.fY = tContent.fY + fInset;
 		tTrack.fH = tContent.fH - fInset * 2.0f;
 		tTrack.fX = tContent.fX + (tContent.fW - fCrossSize) * 0.5f;
@@ -142,10 +147,8 @@ static inline xui_slider_common_rect_t xuiSliderCommonKnobRect(
 	tRect = (xui_slider_common_rect_t){0};
 	if ( (tContent.fW <= 0.0f) || (tContent.fH <= 0.0f) ) return tRect;
 	fRate = xuiSliderCommonClamp(fRate, 0.0f, 1.0f);
-	fSize = (fKnobSize > 0.0f) ? fKnobSize : 14.0f;
+	fSize = xuiSliderCommonEffectiveKnobSize(tContent, fKnobSize);
 	if ( iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
-		if ( fSize > tContent.fH ) fSize = tContent.fH;
-		if ( fSize > tContent.fW ) fSize = tContent.fW;
 		fCenter = tTrack.fX + tTrack.fW * fRate;
 		tRect.fX = fCenter - fSize * 0.5f;
 		tRect.fY = tContent.fY + (tContent.fH - fSize) * 0.5f;
@@ -155,8 +158,6 @@ static inline xui_slider_common_rect_t xuiSliderCommonKnobRect(
 		if ( tRect.fX + tRect.fW > tContent.fX + tContent.fW )
 			tRect.fX = tContent.fX + tContent.fW - tRect.fW;
 	} else {
-		if ( fSize > tContent.fW ) fSize = tContent.fW;
-		if ( fSize > tContent.fH ) fSize = tContent.fH;
 		fCenter = tTrack.fY + tTrack.fH * (1.0f - fRate);
 		tRect.fX = tContent.fX + (tContent.fW - fSize) * 0.5f;
 		tRect.fY = fCenter - fSize * 0.5f;
