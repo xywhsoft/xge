@@ -20,6 +20,7 @@ typedef struct xui_carousel_data_t {
 	xui_font pFont;
 	int iPageCount;
 	int iCurrent;
+	uint32_t iPageRevision;
 	int bLoop;
 	int bAutoPlay;
 	int bShowIndicators;
@@ -30,6 +31,7 @@ typedef struct xui_carousel_data_t {
 	int iActiveArrow;
 	int iChangeCount;
 	int bHover;
+	uint32_t iPressRevision;
 	xui_pointer_owner_t tPointerOwner;
 	float fAutoInterval;
 	float fAutoElapsed;
@@ -358,7 +360,7 @@ static void __xuiCarouselComputeRects(xui_carousel_data_t* pData,
 		fArrow,
 		fArrow
 	});
-	if ( pResolved->bShowIndicators && (pData->iPageCount > 0) ) {
+	if ( pResolved->bShowIndicators && (pData->iPageCount > 1) ) {
 		fIndicator = __xuiCarouselMaxFloat(4.0f, pResolved->fIndicatorSize);
 		fGap = __xuiCarouselMaxFloat(0.0f, pResolved->fIndicatorGap);
 		fGroupW = ((float)pData->iPageCount * fIndicator) + ((float)(pData->iPageCount - 1) * fGap) + 16.0f;
@@ -607,23 +609,42 @@ static int __xuiCarouselEnsurePage(xui_widget pCarousel, xui_carousel_data_t* pD
 
 static int __xuiCarouselSyncPages(xui_widget pCarousel, xui_carousel_data_t* pData)
 {
+	xui_context pContext;
+	uint32_t iRevision;
+	int bFocusFallback = 0;
 	int i;
 	int iRet;
 
 	if ( (pCarousel == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
+	pContext = xuiWidgetGetContext(pCarousel);
+	iRevision = pData->iPageRevision;
 	pData->iCurrent = __xuiCarouselClampInt(pData->iCurrent, 0, pData->iPageCount - 1);
 	for ( i = 0; i < XUI_CAROUSEL_MAX_PAGES; i++ ) {
-		if ( pData->arrPages[i] == NULL ) continue;
-		iRet = xuiWidgetSetVisible(pData->arrPages[i], (i < pData->iPageCount) && (i == pData->iCurrent));
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = xuiWidgetSetEnabled(pData->arrPages[i], (i < pData->iPageCount));
-		if ( iRet != XUI_OK ) return iRet;
+		xui_widget pPage = pData->arrPages[i];
+		int bShow = i < pData->iPageCount && i == pData->iCurrent;
+		if ( pPage == NULL ) continue;
+		if ( !bShow && xuiWidgetGetVisible(pPage) &&
+		     __xuiCarouselContainsWidget(pPage, xuiGetFocusWidget(pContext)) ) bFocusFallback = 1;
+		iRet = xuiWidgetSetVisible(pPage, bShow);
+		if ( iRet != XUI_OK || !__xuiCarouselWidgetAlive(pCarousel, pData) ||
+		     iRevision != pData->iPageRevision ) return iRet;
+		if ( pData->arrPages[i] != pPage ) continue;
+		iRet = xuiWidgetSetEnabled(pPage, i < pData->iPageCount);
+		if ( iRet != XUI_OK || !__xuiCarouselWidgetAlive(pCarousel, pData) ||
+		     iRevision != pData->iPageRevision ) return iRet;
 	}
 	if ( pData->pOverlay != NULL ) {
 		iRet = xuiWidgetSetVisible(pData->pOverlay, 1);
-		if ( iRet != XUI_OK ) return iRet;
+		if ( iRet != XUI_OK || !__xuiCarouselWidgetAlive(pCarousel, pData) ||
+		     iRevision != pData->iPageRevision ) return iRet;
 	}
-	return __xuiCarouselInvalidate(pCarousel, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = __xuiCarouselInvalidate(pCarousel, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	/* Hiding the outgoing page can run a child blur handler that gives focus elsewhere. */
+	if ( iRet == XUI_OK && bFocusFallback && xuiGetFocusWidget(pContext) == NULL &&
+	     xuiWidgetGetEffectiveFocusable(pCarousel) && xuiInternalInputFocusAllowed(pContext, pCarousel) ) {
+		iRet = xuiSetFocusWidget(pContext, pCarousel);
+	}
+	return iRet;
 }
 
 static int __xuiCarouselSetPageCountInternal(xui_widget pCarousel, xui_carousel_data_t* pData, int iPageCount)
@@ -639,10 +660,12 @@ static int __xuiCarouselSetPageCountInternal(xui_widget pCarousel, xui_carousel_
 	int iOldActiveIndicator;
 	float fOldAutoElapsed;
 	int iNewCurrent;
+	uint32_t iRevision;
 
 	if ( (pCarousel == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( iPageCount < 1 ) iPageCount = 1;
 	if ( iPageCount > XUI_CAROUSEL_MAX_PAGES ) return XUI_ERROR_INVALID_ARGUMENT;
+	iRevision = ++pData->iPageRevision;
 	memcpy(arrOldPages, pData->arrPages, sizeof(arrOldPages));
 	iOldPageCount = pData->iPageCount;
 	iOldCurrent = pData->iCurrent;
@@ -663,6 +686,7 @@ static int __xuiCarouselSetPageCountInternal(xui_widget pCarousel, xui_carousel_
 	if ( pData->iActiveIndicator >= iPageCount ) pData->iActiveIndicator = -1;
 	pData->fAutoElapsed = 0.0f;
 	iRet = __xuiCarouselSyncPages(pCarousel, pData);
+	if ( !__xuiCarouselWidgetAlive(pCarousel, pData) || iRevision != pData->iPageRevision ) return iRet;
 	if ( iRet != XUI_OK ) goto rollback;
 	if ( iOldCurrent != iNewCurrent ) {
 		if ( pData->iChangeCount < INT_MAX ) pData->iChangeCount++;
@@ -695,6 +719,7 @@ static int __xuiCarouselSetCurrentInternal(xui_widget pCarousel, xui_carousel_da
 	int iOld;
 	int iRet;
 	float fOldElapsed;
+	uint32_t iRevision;
 
 	if ( (pCarousel == NULL) || (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iPageCount) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -705,9 +730,11 @@ static int __xuiCarouselSetCurrentInternal(xui_widget pCarousel, xui_carousel_da
 	}
 	iOld = pData->iCurrent;
 	fOldElapsed = pData->fAutoElapsed;
+	iRevision = ++pData->iPageRevision;
 	pData->iCurrent = iIndex;
 	pData->fAutoElapsed = 0.0f;
 	iRet = __xuiCarouselSyncPages(pCarousel, pData);
+	if ( !__xuiCarouselWidgetAlive(pCarousel, pData) || iRevision != pData->iPageRevision ) return iRet;
 	if ( iRet != XUI_OK ) {
 		pData->iCurrent = iOld;
 		pData->fAutoElapsed = fOldElapsed;
@@ -742,7 +769,7 @@ static int __xuiCarouselMove(xui_widget pCarousel, xui_carousel_data_t* pData, i
 	return __xuiCarouselSetCurrentInternal(pCarousel, pData, iNext, bNotify);
 }
 
-static int __xuiCarouselHitIndicator(const xui_carousel_data_t* pData, float fX, float fY)
+static int __xuiCarouselHitIndicator(const xui_carousel_data_t* pData, xui_rect_t tClip, float fX, float fY)
 {
 	float fDX;
 	float fDY;
@@ -757,6 +784,8 @@ static int __xuiCarouselHitIndicator(const xui_carousel_data_t* pData, float fX,
 	for ( i = 0; i < pData->iPageCount; i++ ) {
 		if ( __xuiCarouselRectContains(
 			__xuiCarouselMinHitRect(pData->arrIndicatorRects[i], 16.0f), fX, fY) ) {
+			xui_rect_t tVisible = xuiInternalRectIntersect(tClip, pData->arrIndicatorRects[i]);
+			if ( tVisible.fW <= 0 || tVisible.fH <= 0 ) continue;
 			fDX = fX - (pData->arrIndicatorRects[i].fX + pData->arrIndicatorRects[i].fW * 0.5f);
 			fDY = fY - (pData->arrIndicatorRects[i].fY + pData->arrIndicatorRects[i].fH * 0.5f);
 			fDistance = fDX * fDX + fDY * fDY;
@@ -778,12 +807,13 @@ static int __xuiCarouselArrowAvailable(const xui_carousel_data_t* pData, int iAr
 	return 0;
 }
 
-static int __xuiCarouselHitArrow(const xui_carousel_data_t* pData, const xui_carousel_style_t* pResolved, float fX, float fY)
+static int __xuiCarouselHitArrow(const xui_carousel_data_t* pData, const xui_carousel_style_t* pResolved,
+	float fX, float fY, int bPressedArrow)
 {
 	int bShowArrows;
 
 	if ( (pData == NULL) || (pResolved == NULL) || (pData->iPageCount <= 1) ) return XUI_CAROUSEL_ARROW_NONE;
-	bShowArrows = !pResolved->bShowArrowsOnHover || pData->bHover || (pData->iActiveArrow != XUI_CAROUSEL_ARROW_NONE);
+	bShowArrows = !pResolved->bShowArrowsOnHover || pData->bHover || bPressedArrow;
 	if ( !bShowArrows ) return XUI_CAROUSEL_ARROW_NONE;
 	if ( __xuiCarouselArrowAvailable(pData, XUI_CAROUSEL_ARROW_PREV) &&
 	     __xuiCarouselRectContains(pData->tPrevArrowRect, fX, fY) ) return XUI_CAROUSEL_ARROW_PREV;
@@ -792,13 +822,38 @@ static int __xuiCarouselHitArrow(const xui_carousel_data_t* pData, const xui_car
 	return XUI_CAROUSEL_ARROW_NONE;
 }
 
+static int __xuiCarouselChromeAt(xui_widget pWidget, xui_carousel_data_t* pData,
+	const xui_event_t* pEvent, int bPressedArrow, int* pIndicator, int* pArrow)
+{
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	xui_rect_t tClip = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
+	xui_carousel_style_t tResolved;
+	float fX, fY;
+
+	*pIndicator = -1;
+	*pArrow = XUI_CAROUSEL_ARROW_NONE;
+	if ( !__xuiCarouselRectContains(tClip, pEvent->fX, pEvent->fY) ) return 0;
+	fX = pEvent->fX - tWorld.fX;
+	fY = pEvent->fY - tWorld.fY;
+	tClip.fX -= tWorld.fX;
+	tClip.fY -= tWorld.fY;
+	__xuiCarouselResolve(pWidget, pData, &tResolved);
+	__xuiCarouselComputeRects(pData, &tResolved, xuiWidgetGetContentRect(pWidget));
+	if ( tResolved.bShowIndicators && pData->iPageCount > 1 ) {
+		*pIndicator = __xuiCarouselHitIndicator(pData, tClip, fX, fY);
+	}
+	*pArrow = __xuiCarouselHitArrow(pData, &tResolved, fX, fY, bPressedArrow);
+	return 1;
+}
+
 static int __xuiCarouselUpdateHover(xui_widget pCarousel,
-	xui_carousel_data_t* pData, int iIndicator, int iArrow)
+	xui_carousel_data_t* pData, int bHover, int iIndicator, int iArrow)
 {
 	int bChanged;
 
 	if ( (pCarousel == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	bChanged = (pData->iHoverIndicator != iIndicator) || (pData->iHoverArrow != iArrow);
+	bChanged = (pData->bHover != bHover) || (pData->iHoverIndicator != iIndicator) || (pData->iHoverArrow != iArrow);
+	pData->bHover = bHover;
 	pData->iHoverIndicator = iIndicator;
 	pData->iHoverArrow = iArrow;
 	if ( bChanged ) {
@@ -822,8 +877,7 @@ static int __xuiCarouselCancelPress(xui_widget pWidget, xui_carousel_data_t* pDa
 		bChanged = bChanged || pData->bHover || (pData->iHoverIndicator >= 0) ||
 			(pData->iHoverArrow != XUI_CAROUSEL_ARROW_NONE);
 	}
-	iRet = xuiInternalPointerOwnerCancel(pContext, pWidget, &pData->tPointerOwner);
-	if ( !__xuiCarouselWidgetAlive(pWidget, pData) ) return iRet;
+	pData->iPressRevision++;
 	pData->iActiveIndicator = -1;
 	pData->iActiveArrow = XUI_CAROUSEL_ARROW_NONE;
 	if ( bClearHover ) {
@@ -831,6 +885,8 @@ static int __xuiCarouselCancelPress(xui_widget pWidget, xui_carousel_data_t* pDa
 		pData->iHoverIndicator = -1;
 		pData->iHoverArrow = XUI_CAROUSEL_ARROW_NONE;
 	}
+	iRet = xuiInternalPointerOwnerCancel(pContext, pWidget, &pData->tPointerOwner);
+	if ( !__xuiCarouselWidgetAlive(pWidget, pData) ) return iRet;
 	if ( !bChanged ) return iRet;
 	iInvalidateRet = __xuiCarouselInvalidate(pWidget, pData,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -840,29 +896,21 @@ static int __xuiCarouselCancelPress(xui_widget pWidget, xui_carousel_data_t* pDa
 static int __xuiCarouselEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_carousel_data_t* pData;
-	xui_carousel_style_t tResolved;
-	xui_rect_t tWorld;
-	float fX;
-	float fY;
-	int iHitIndicator;
-	int iHitArrow;
-	int iActiveIndicator;
-	int iActiveArrow;
+	int iHitIndicator = -1;
+	int iHitArrow = XUI_CAROUSEL_ARROW_NONE;
+	int bInside = 0;
 	int iCancelRet;
-	int iReleaseRet;
 	int iRet;
 
 	(void)pUser;
 	pData = __xuiCarouselGetData(pWidget);
 	if ( (pData == NULL) || (pEvent == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pEvent->pTarget != pWidget && pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
-	__xuiCarouselResolve(pWidget, pData, &tResolved);
-	__xuiCarouselComputeRects(pData, &tResolved, xuiWidgetGetContentRect(pWidget));
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	fX = pEvent->fX - tWorld.fX;
-	fY = pEvent->fY - tWorld.fY;
-	iHitIndicator = tResolved.bShowIndicators ? __xuiCarouselHitIndicator(pData, fX, fY) : -1;
-	iHitArrow = __xuiCarouselHitArrow(pData, &tResolved, fX, fY);
+	if ( pEvent->iType == XUI_EVENT_POINTER_ENTER || pEvent->iType == XUI_EVENT_POINTER_MOVE ||
+	     pEvent->iType == XUI_EVENT_POINTER_DOWN ) {
+		bInside = __xuiCarouselChromeAt(pWidget, pData, pEvent,
+			pData->iActiveArrow != XUI_CAROUSEL_ARROW_NONE, &iHitIndicator, &iHitArrow);
+	}
 
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_ENTER:
@@ -871,10 +919,7 @@ static int __xuiCarouselEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		     !xuiWidgetGetEffectiveVisible(pWidget) ) {
 			return __xuiCarouselCancelPress(pWidget, pData, 1);
 		}
-		pData->bHover = 1;
-		iRet = __xuiCarouselUpdateHover(pWidget, pData, iHitIndicator, iHitArrow);
-		if ( iRet != XUI_OK ) return iRet;
-		return __xuiCarouselInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		return __xuiCarouselUpdateHover(pWidget, pData, bInside, iHitIndicator, iHitArrow);
 	case XUI_EVENT_POINTER_MOVE:
 		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
 		     !xuiWidgetGetEffectiveVisible(pWidget) ) {
@@ -888,20 +933,16 @@ static int __xuiCarouselEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		     ((pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u) ) {
 			iRet = __xuiCarouselCancelPress(pWidget, pData, 0);
 			if ( iRet != XUI_OK || !__xuiCarouselWidgetAlive(pWidget, pData) ) return iRet;
-			iRet = __xuiCarouselUpdateHover(pWidget, pData, iHitIndicator, iHitArrow);
+			iRet = __xuiCarouselUpdateHover(pWidget, pData, bInside, iHitIndicator, iHitArrow);
 			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		pData->bHover = 1;
-		iRet = __xuiCarouselUpdateHover(pWidget, pData, iHitIndicator, iHitArrow);
+		iRet = __xuiCarouselUpdateHover(pWidget, pData, bInside, iHitIndicator, iHitArrow);
 		if ( iRet != XUI_OK ) return iRet;
 		return (pData->iHoverIndicator >= 0 || pData->iHoverArrow != XUI_CAROUSEL_ARROW_NONE) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 	case XUI_EVENT_POINTER_LEAVE:
 		if ( __xuiCarouselContainsWidget(pWidget, pEvent->pRelated) ) return XUI_OK;
-		pData->bHover = 0;
-		pData->iHoverIndicator = -1;
-		pData->iHoverArrow = XUI_CAROUSEL_ARROW_NONE;
-		return __xuiCarouselInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		return __xuiCarouselUpdateHover(pWidget, pData, 0, -1, XUI_CAROUSEL_ARROW_NONE);
 	case XUI_EVENT_POINTER_DOWN:
 		if ( xuiWidgetGetEffectiveEnabled(pWidget) && xuiWidgetGetEffectiveVisible(pWidget) &&
 		     (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) &&
@@ -930,6 +971,7 @@ static int __xuiCarouselEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 				pData->iActiveArrow = XUI_CAROUSEL_ARROW_NONE;
 				return iRet;
 			}
+			pData->iPressRevision++;
 			iRet = __xuiCarouselInvalidate(pWidget, pData,
 				XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 			if ( iRet != XUI_OK ) {
@@ -943,22 +985,36 @@ static int __xuiCarouselEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) &&
 		     ((pData->iActiveIndicator >= 0) || (pData->iActiveArrow != XUI_CAROUSEL_ARROW_NONE)) ) {
-			iActiveIndicator = pData->iActiveIndicator;
-			iActiveArrow = pData->iActiveArrow;
-			iReleaseRet = xuiInternalPointerOwnerEnd(xuiWidgetGetContext(pWidget), pWidget,
-				pEvent, &pData->tPointerOwner);
-			if ( !__xuiCarouselWidgetAlive(pWidget, pData) ) return iReleaseRet;
+			xui_context pContext = xuiWidgetGetContext(pWidget);
+			int iActiveIndicator = pData->iActiveIndicator;
+			int iActiveArrow = pData->iActiveArrow;
+			uint32_t iRevision;
+			int iReleaseRet, bInteractive;
+
+			/* A queued up can run before the capture-loss event, but after the transfer. */
+			if ( xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
+				iRet = __xuiCarouselCancelPress(pWidget, pData, 1);
+				return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+			}
+			/* Retire the old press before release can synchronously dispatch drag leave. */
+			iRevision = ++pData->iPressRevision;
 			pData->iActiveIndicator = -1;
 			pData->iActiveArrow = XUI_CAROUSEL_ARROW_NONE;
-			iRet = __xuiCarouselUpdateHover(pWidget, pData,
-				xuiWidgetGetEffectiveEnabled(pWidget) && xuiWidgetGetEffectiveVisible(pWidget) ?
-					iHitIndicator : -1,
-				xuiWidgetGetEffectiveEnabled(pWidget) && xuiWidgetGetEffectiveVisible(pWidget) ?
-					iHitArrow : XUI_CAROUSEL_ARROW_NONE);
-			if ( iRet != XUI_OK ) return iRet;
+			iReleaseRet = xuiInternalPointerOwnerEnd(pContext, pWidget, pEvent, &pData->tPointerOwner);
+			if ( !__xuiCarouselWidgetAlive(pWidget, pData) ) return iReleaseRet;
+			bInteractive = iReleaseRet == XUI_OK && pData->iPressRevision == iRevision &&
+				xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == NULL &&
+				xuiWidgetGetEffectiveEnabled(pWidget) && xuiWidgetGetEffectiveVisible(pWidget);
+			if ( bInteractive ) {
+				pData->bHover = __xuiCarouselChromeAt(pWidget, pData, pEvent,
+					iActiveArrow != XUI_CAROUSEL_ARROW_NONE, &iHitIndicator, &iHitArrow);
+				pData->iHoverIndicator = iHitIndicator;
+				pData->iHoverArrow = iHitArrow;
+			}
 			iRet = __xuiCarouselInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-			if ( iRet != XUI_OK ) return iRet;
 			if ( iReleaseRet != XUI_OK ) return iReleaseRet;
+			if ( iRet != XUI_OK ) return iRet;
+			if ( !bInteractive || pData->iPressRevision != iRevision ) return XUI_EVENT_DISPATCH_STOP;
 			iRet = XUI_OK;
 			if ( (iActiveIndicator >= 0) && (iHitIndicator == iActiveIndicator) ) {
 				iRet = __xuiCarouselSetCurrentInternal(pWidget, pData, iActiveIndicator, 1);
@@ -972,9 +1028,11 @@ static int __xuiCarouselEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		break;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
-		if ( !xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
+		if ( xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId, pEvent->iPointerType) == pWidget ||
+		     !xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
 		}
+		pData->iPressRevision++;
 		pData->iActiveIndicator = -1;
 		pData->iActiveArrow = XUI_CAROUSEL_ARROW_NONE;
 		return __xuiCarouselInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -1006,6 +1064,10 @@ static int __xuiCarouselEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		return __xuiCarouselInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	case XUI_EVENT_BLUR:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
+		if ( !pData->tPointerOwner.bActive && pData->iActiveIndicator < 0 &&
+		     pData->iActiveArrow == XUI_CAROUSEL_ARROW_NONE ) {
+			return __xuiCarouselInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		}
 		return __xuiCarouselCancelPress(pWidget, pData, 0);
 	case XUI_EVENT_ENABLED_CHANGED:
 	case XUI_EVENT_VISIBLE_CHANGED:
@@ -1087,10 +1149,10 @@ static int __xuiCarouselAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_carousel_data_t* pData = (xui_carousel_data_t*)pUser;
 	xui_carousel_style_t tResolved;
 	xui_rect_t tWorld;
+	xui_rect_t tClip;
 	xui_rect_t tIndicator;
 	int iPage;
 	int bDisabled;
-	int bOffscreen;
 
 	if ( pData == NULL || pNode == NULL || iIndex < 0 || iIndex > pData->iPageCount ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -1099,8 +1161,8 @@ static int __xuiCarouselAccessibleGet(xui_widget pWidget, int iIndex,
 	__xuiCarouselResolve(pWidget, pData, &tResolved);
 	__xuiCarouselComputeRects(pData, &tResolved, xuiWidgetGetContentRect(pWidget));
 	tWorld = xuiWidgetGetWorldRect(pWidget);
+	tClip = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
 	bDisabled = !xuiWidgetGetEffectiveEnabled(pWidget);
-	bOffscreen = !xuiWidgetGetEffectiveVisible(pWidget);
 	if ( iIndex == 0 ) {
 		(void)snprintf(pData->sAccessibleValue, sizeof(pData->sAccessibleValue),
 			"Page %d of %d", pData->iCurrent + 1, pData->iPageCount);
@@ -1110,13 +1172,13 @@ static int __xuiCarouselAccessibleGet(xui_widget pWidget, int iIndex,
 			xuiWidgetGetAccessibleName(pWidget) : "Carousel";
 		pNode->sValue = pData->sAccessibleValue;
 		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
-		pNode->tBounds = tWorld;
+		pNode->tBounds = tClip;
 		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
 		if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
 			pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
 		}
 		if ( bDisabled ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
-		if ( bOffscreen ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
+		if ( tClip.fW <= 0 || tClip.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 		pNode->iRowCount = 1;
 		pNode->iColumnCount = pData->iPageCount;
 		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
@@ -1134,8 +1196,8 @@ static int __xuiCarouselAccessibleGet(xui_widget pWidget, int iIndex,
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_BUTTON;
 	pNode->sName = pData->arrAccessiblePageNames[iPage];
 	pNode->sDescription = iPage == pData->iCurrent ? "Current page" : NULL;
-	pNode->tBounds = (xui_rect_t){tWorld.fX + tIndicator.fX, tWorld.fY + tIndicator.fY,
-		tIndicator.fW, tIndicator.fH};
+	pNode->tBounds = xuiInternalRectIntersect(tClip,
+		(xui_rect_t){tWorld.fX + tIndicator.fX, tWorld.fY + tIndicator.fY, tIndicator.fW, tIndicator.fH});
 	pNode->iRow = 0;
 	pNode->iColumn = iPage;
 	pNode->iRowCount = 1;
@@ -1148,8 +1210,7 @@ static int __xuiCarouselAccessibleGet(xui_widget pWidget, int iIndex,
 		}
 	}
 	if ( bDisabled ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
-	if ( bOffscreen || !tResolved.bShowIndicators ||
-	     tIndicator.fW <= 0.0f || tIndicator.fH <= 0.0f ) {
+	if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) {
 		pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 	}
 	pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
@@ -1441,15 +1502,21 @@ XUI_API int xuiCarouselSetChange(xui_widget pWidget, xui_carousel_change_proc on
 
 XUI_API int xuiCarouselSetPageCount(xui_widget pWidget, int iPageCount)
 {
-	xui_carousel_data_t* pData = __xuiCarouselGetData(pWidget);
+	xui_call_scope_t operation = {0};
 	int iRet;
+	xui_carousel_data_t* pData = __xuiCarouselGetData(pWidget);
 	if ( (pData == NULL) || (iPageCount < 1) || (iPageCount > XUI_CAROUSEL_MAX_PAGES) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( pData->iPageCount == iPageCount ) return XUI_OK;
+	iRet = xuiCallScopeBegin(xuiWidgetGetContext(pWidget), &operation);
+	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiCarouselCancelPress(pWidget, pData, 0);
-	if ( iRet != XUI_OK || !__xuiCarouselWidgetAlive(pWidget, pData) ) return iRet;
-	return __xuiCarouselSetPageCountInternal(pWidget, pData, iPageCount);
+	if ( iRet == XUI_OK && __xuiCarouselWidgetAlive(pWidget, pData) ) {
+		iRet = __xuiCarouselSetPageCountInternal(pWidget, pData, iPageCount);
+	}
+	xuiInternalCallScopeRecordOutcome(&operation, iRet, xrtGetError());
+	return xuiCallScopeEnd(&operation);
 }
 
 XUI_API int xuiCarouselGetPageCount(xui_widget pWidget)

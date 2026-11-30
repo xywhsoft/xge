@@ -81,6 +81,71 @@ static int __xuiPageRender(xui_context pContext, xui_surface pTarget)
 	return xuiRender(pContext, pTarget, &tFullRect, 1);
 }
 
+static int __xuiPageClippingTest(void)
+{
+	xui_test_proxy_state_t tProxy;
+	xui_context pContext = NULL;
+	xui_widget pRoot, pClip, pPage;
+	xui_page_desc_t tDesc = {.iSize = sizeof(tDesc), .iPageCount = 5};
+	xui_page_item_info_t tNext = {.iSize = sizeof(tNext)};
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	int iFailed = 0, iCases = 0;
+	int iCount, iX, iY, iCut;
+
+#define PAGE_CLIP_CASE(expr, msg) do { \
+	iCases++; \
+	if ( !(expr) ) { printf("page clipping: %s\n", (msg)); iFailed++; } \
+} while ( 0 )
+	xuiTestProxyInit(&tProxy);
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+		xuiInputViewport(pContext, 640, 100) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pClip) == XUI_OK && xuiWidgetAddChild(pRoot, pClip) == XUI_OK &&
+		xuiWidgetSetOverflow(pClip, XUI_OVERFLOW_CLIP) == XUI_OK &&
+		xuiWidgetSetRect(pClip, (xui_rect_t){0, 0, 640, 100}) == XUI_OK &&
+		xuiPageCreate(pContext, &pPage, &tDesc) == XUI_OK &&
+		xuiWidgetSetRect(pPage, (xui_rect_t){20, 20, 540, 36}) == XUI_OK &&
+		xuiWidgetAddChild(pClip, pPage) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"clipping fixture");
+	iCount = xuiPageGetItemCount(pPage);
+	XUI_TEST_CHECK(xuiPageGetItemInfo(pPage, iCount - 1, &tNext) == XUI_OK &&
+		tNext.iType == XUI_PAGE_ITEM_NEXT && tNext.tRect.fW >= 8, "clipping item geometry");
+	iX = 20 + tNext.tRect.fX;
+	iY = 20 + tNext.tRect.fY + tNext.tRect.fH / 2;
+	iCut = iX + tNext.tRect.fW / 2;
+	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){0, 0, iCut, 100}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK &&
+		xuiInputPointerDown(pContext, iCut - 2, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pPage,
+		"capture visible part of Next");
+	PAGE_CLIP_CASE(xuiInputPointerUp(pContext, iCut, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+		xuiPageGetCurrent(pPage) == 1 && xuiPageGetHoverItem(pPage) == -1,
+		"release at ancestor clip edge must not activate or hover Next");
+	PAGE_CLIP_CASE(xuiWidgetGetAccessibleNode(pPage, iCount, &tNode) == XUI_OK &&
+		tNode.tBounds.fX == iX && tNode.tBounds.fW == iCut - iX &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) == 0, "partially clipped Next bounds");
+	PAGE_CLIP_CASE(xuiWidgetGetAccessibleNode(pPage, 0, &tNode) == XUI_OK &&
+		tNode.tBounds.fW == iCut - 20, "clipped Page root bounds");
+	XUI_TEST_CHECK(xuiPageSetCurrent(pPage, 1, 0) == XUI_OK, "reset clipped page");
+	PAGE_CLIP_CASE(xuiInputPointerDown(pContext, iCut - 2, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiInputPointerUp(pContext, iCut - 2, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiPageGetCurrent(pPage) == 2,
+		"visible portion of Next remains clickable");
+	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){0, 0, iX, 100}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "fully clip Next");
+	PAGE_CLIP_CASE(xuiWidgetGetAccessibleNode(pPage, iCount, &tNode) == XUI_OK &&
+		tNode.tBounds.fW == 0 && (tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) != 0,
+		"fully clipped Next retains its node and reports offscreen");
+
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	printf("page clipping: %d/%d passed\n", iCases - iFailed, iCases);
+	return iFailed != 0;
+#undef PAGE_CLIP_CASE
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -584,7 +649,7 @@ cleanup:
 	if ( pFont != NULL ) {
 		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
 	}
-	if ( iFailed ) {
+	if ( __xuiPageClippingTest() || iFailed ) {
 		return 1;
 	}
 	printf("xui_page_test passed\n");

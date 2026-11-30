@@ -24,6 +24,7 @@ enum { SCROLL_NOTIFY_RESET, SCROLL_NOTIFY_OFFSETS, SCROLL_NOTIFY_NOOP, SCROLL_NO
     SCROLL_NOTIFY_NARROW, SCROLL_NOTIFY_RESIZE, SCROLL_NOTIFY_SHORT, SCROLL_NOTIFY_RESTORE_VERTICAL };
 enum { MAKE_NESTED_SCROLL=WM_APP+60, NESTED_SCROLL_RESET, NESTED_SCROLL_CHANGE_COUNT };
 enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PROGRESS_TEXT_STYLE };
+enum { MAKE_CLIPPED_PAGERS=WM_APP+80, CLIP_PAGERS };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY };
 enum { NESTED_KEEP, NESTED_MOVE_TARGET, NESTED_DESTROY_TARGET };
 enum { GROUP_FIRST, GROUP_SECOND, GROUP_CARD, STANDALONE, READONLY, PROBE_COUNT };
@@ -38,6 +39,8 @@ typedef struct probe_data {
     xui_widget outer_scroll, inner_scroll, nested_target;
     int outer_changes, inner_changes, nested_action;
     xui_widget progress;
+    xui_widget pager_clips[2];
+    int pager_item_x[2], pager_item_width[2];
 } probe_data;
 static const char markdown[]="# \xe6\xa0\x87\xe9\xa2\x98\n\n- [ ] todo\n\n[go](https://example.invalid)\n\n| A | B |\n| - | - |\n| x | y |\n";
 typedef struct role_probe { const char* name; int role; int control_type; } role_probe;
@@ -399,6 +402,49 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         CHECK(xuiTreeViewSetNodes(tree,rows,2)==XUI_OK);
         return xuiLayout(data->context);
     }
+    case MAKE_CLIPPED_PAGERS: {
+        static const char* names[]={"Native clipped Page","Native clipped Carousel"};
+        static const char* item_names[]={"3","Page 3"};
+        for(int i=0;i<2;++i) {
+            xui_widget *clip=&data->pager_clips[i], pager=NULL;
+            xui_accessible_node_t node={.iSize=sizeof(node)};
+            int count;
+            CHECK(xuiWidgetCreate(data->context,clip)==XUI_OK);
+            CHECK(xuiWidgetAddChild(data->radio_root,*clip)==XUI_OK);
+            CHECK(xuiWidgetSetRect(*clip,(xui_rect_t){310,330+44*i,300,42+52*i})==XUI_OK);
+            CHECK(xuiWidgetSetOverflow(*clip,XUI_OVERFLOW_CLIP)==XUI_OK);
+            if(i==0) {
+                CHECK(xuiPageCreate(data->context,&pager,NULL)==XUI_OK);
+                CHECK(xuiPageSetPageCount(pager,3)==XUI_OK);
+            } else {
+                CHECK(xuiCarouselCreate(data->context,&pager,NULL)==XUI_OK);
+                CHECK(xuiCarouselSetPageCount(pager,3)==XUI_OK);
+                CHECK(xuiCarouselSetIndicatorsVisible(pager,1)==XUI_OK);
+            }
+            CHECK(xuiWidgetAddChild(*clip,pager)==XUI_OK);
+            CHECK(xuiWidgetSetRect(pager,(xui_rect_t){4,4,280,32+52*i})==XUI_OK);
+            CHECK(xuiWidgetSetAccessibleName(pager,names[i])==XUI_OK);
+            CHECK(xuiLayout(data->context)==XUI_OK);
+            count=xuiWidgetGetAccessibleNodeCount(pager);
+            for(int index=1;index<count;++index) {
+                CHECK(xuiWidgetGetAccessibleNode(pager,index,&node)==XUI_OK);
+                if(node.sName!=NULL && strcmp(node.sName,item_names[i])==0) {
+                    data->pager_item_x[i]=node.tBounds.fX-xuiWidgetGetWorldRect(*clip).fX;
+                    data->pager_item_width[i]=node.tBounds.fW;
+                    break;
+                }
+            }
+            CHECK(data->pager_item_x[i]>4 && data->pager_item_width[i]>=4);
+        }
+        return XUI_OK;
+    }
+    case CLIP_PAGERS:
+        for(int i=0;i<2;++i) {
+            xui_rect_t rect=xuiWidgetGetRect(data->pager_clips[i]);
+            rect.fW=wp==2 ? 300 : data->pager_item_x[i]+(wp==0 ? data->pager_item_width[i]/2 : 0);
+            CHECK(xuiWidgetSetRect(data->pager_clips[i],rect)==XUI_OK);
+        }
+        return xuiLayout(data->context);
     case MAKE_SCROLL_VIEW: {
         xui_scroll_view_desc_t view={.iSize=sizeof(view),.fContentWidth=600,.fContentHeight=800,
             .fWheelStep=20,.iPolicyX=XUI_SCROLLBAR_POLICY_HIDDEN,.iPolicyY=XUI_SCROLLBAR_POLICY_HIDDEN};
@@ -747,6 +793,51 @@ static void clipped_tree_cases(IUIAutomation* client,IUIAutomationElement* host,
     IUIAutomationScrollItemPattern_Release(scroll);
     IUIAutomationElement_Release(off);IUIAutomationElement_Release(part);IUIAutomationElement_Release(tree);
     puts("Actual UIA TreeView: clipped root and row bounds; offscreen item remains discoverable");
+}
+
+static void clipped_pager_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    static const wchar_t* names[]={L"Native clipped Page",L"Native clipped Carousel"};
+    static const wchar_t* item_names[]={L"3",L"Page 3"};
+    IUIAutomationElement *pagers[2], *items[2];
+    RECT initial[2];
+    int passed[]={1,1};
+    CHECK(SendMessageW(window,MAKE_CLIPPED_PAGERS,0,0)==XUI_OK);
+    for(int i=0;i<2;++i) {
+        pagers[i]=by_name(client,host,names[i]);
+        items[i]=by_name(client,pagers[i],item_names[i]);
+        HR(IUIAutomationElement_get_CurrentBoundingRectangle(items[i],&initial[i]));
+        CHECK(initial[i].right-initial[i].left>=4 && initial[i].bottom>initial[i].top);
+    }
+    for(int mode=0;mode<3;++mode) {
+        CHECK(SendMessageW(window,CLIP_PAGERS,(WPARAM)mode,0)==XUI_OK);
+        for(int i=0;i<2;++i) {
+            IUIAutomationElement* found=by_name(client,pagers[i],item_names[i]);
+            RECT item,pager;
+            BOOL same;
+            HR(IUIAutomation_CompareElements(client,found,items[i],&same));CHECK(same);
+            HR(IUIAutomationElement_get_CurrentBoundingRectangle(found,&item));
+            HR(IUIAutomationElement_get_CurrentBoundingRectangle(pagers[i],&pager));
+            /* The native host is hidden; UIA reports everything in it offscreen. */
+            if(mode==0) {
+                passed[i] &= item.left==initial[i].left && item.right==pager.right &&
+                    item.right-item.left==(initial[i].right-initial[i].left)/2;
+            } else if(mode==1) {
+                passed[i] &= item.right==item.left && pager.right==initial[i].left;
+            } else {
+                passed[i] &= EqualRect(&initial[i],&item);
+            }
+            IUIAutomationElement_Release(found);
+        }
+    }
+    for(int i=0;i<2;++i) {
+        IUIAutomationElement_Release(items[i]);
+        IUIAutomationElement_Release(pagers[i]);
+    }
+    printf("Actual UIA clipped bounds, stable identity and restoration: Page=%s Carousel=%s\n",
+        passed[0]?"PASS":"FAIL",passed[1]?"PASS":"FAIL");
+    fflush(stdout);
+    CHECK(passed[0] && passed[1]);
 }
 
 static void scroll_percents(IUIAutomationScrollPattern* pattern,double x,double y)
@@ -1347,6 +1438,7 @@ static DWORD WINAPI client_thread(void* user)
     scroll_view_cases(client,host,data->window);
     nested_scroll_cases(client,host,data->window);
     progress_cases(client,host,data->window);
+    clipped_pager_cases(client,host,data->window);
     CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
     stale=IUIAutomationElement_get_CurrentName(document,&text); CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE); if(text)SysFreeString(text);
     puts("Actual UIA: user callback retained; destroyed widget/context unavailable; recreation has a new identity passed"); fflush(stdout);

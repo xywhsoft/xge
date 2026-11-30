@@ -72,6 +72,385 @@ static void __xuiCarouselTestChanged(xui_widget pWidget, int iOldIndex, int iNew
 	}
 }
 
+typedef struct xui_carousel_blur_test_t {
+	xui_context pContext;
+	xui_widget pCarousel;
+	xui_widget pOutside;
+	int iCalls;
+} xui_carousel_blur_test_t;
+
+static int __xuiCarouselChildBlur(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	xui_carousel_blur_test_t* pTest = (xui_carousel_blur_test_t*)pUser;
+	if ( pEvent->pTarget != pWidget ) return XUI_OK;
+	pTest->iCalls++;
+	if ( pTest->pOutside != NULL ) return xuiSetFocusWidget(pTest->pContext, pTest->pOutside);
+	return xuiCarouselSetCurrent(pTest->pCarousel, 2, 1);
+}
+
+static int __xuiCarouselPress(xui_context pContext, int iX, int iY, int bDown)
+{
+	int iRet = bDown ? xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) :
+		xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, 0);
+	return iRet == XUI_OK ? xuiDispatchPendingEvents(pContext) : iRet;
+}
+
+static xui_draw_rect_stroke_proc g_onCarouselStroke;
+static int g_iCarouselFocusStrokes;
+static const uint32_t g_iCarouselFocusColor = XUI_COLOR_RGBA(31, 85, 143, 249);
+
+static int __xuiCarouselStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect,
+	float fWidth, uint32_t iColor)
+{
+	if ( iColor == g_iCarouselFocusColor ) g_iCarouselFocusStrokes++;
+	return g_onCarouselStroke(pProxy, pDraw, tRect, fWidth, iColor);
+}
+
+#define CAROUSEL_CASE(expr, msg) do { \
+	iCases++; \
+	if ( !(expr) ) { printf("carousel container: %s\n", (msg)); iFailed++; } \
+} while ( 0 )
+
+static int __xuiCarouselContainerTest(void)
+{
+	xui_test_proxy_state_t tProxy;
+	xui_context pContext = NULL;
+	xui_widget pRoot, pClip, pCarousel, pChild, pOutside, pOutgoing, pChrome;
+	xui_surface pTarget = NULL;
+	xui_rect_i_t tFull = {0, 0, 400, 200};
+	xui_carousel_desc_t tDesc = {.iSize = sizeof(tDesc), .iPageCount = 3, .bShowIndicators = 1};
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	xui_carousel_test_state_t tChange = {0};
+	xui_carousel_blur_test_t tBlur;
+	xui_rect_t tIndicator;
+	int iCases = 0, iFailed = 0;
+	int iCut;
+
+	xuiTestProxyInit(&tProxy);
+	g_onCarouselStroke = tProxy.tProxy.drawRectStroke;
+	tProxy.tProxy.drawRectStroke = __xuiCarouselStroke;
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+		xuiInputViewport(pContext, 400, 200) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pClip) == XUI_OK && xuiWidgetAddChild(pRoot, pClip) == XUI_OK &&
+		xuiWidgetSetOverflow(pClip, XUI_OVERFLOW_CLIP) == XUI_OK &&
+		xuiWidgetSetRect(pClip, (xui_rect_t){0, 0, 225, 200}) == XUI_OK &&
+		xuiCarouselCreate(pContext, &pCarousel, &tDesc) == XUI_OK &&
+		xuiWidgetSetRect(pCarousel, (xui_rect_t){20, 20, 240, 120}) == XUI_OK &&
+		xuiWidgetAddChild(pClip, pCarousel) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"container fixture");
+	XUI_TEST_CHECK(__xuiCarouselPress(pContext, 222, 80, 1) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pCarousel, "capture visible part of next arrow");
+	CAROUSEL_CASE(__xuiCarouselPress(pContext, 225, 80, 0) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == NULL && xuiCarouselGetCurrent(pCarousel) == 0 &&
+		xuiCarouselGetHoverArrow(pCarousel) == XUI_CAROUSEL_ARROW_NONE,
+		"release at ancestor clip edge must not activate or hover next arrow");
+	CAROUSEL_CASE(xuiWidgetGetAccessibleNode(pCarousel, 0, &tNode) == XUI_OK &&
+		tNode.tBounds.fW == 205, "clipped Carousel root bounds");
+	XUI_TEST_CHECK(xuiCarouselSetCurrent(pCarousel, 0, 0) == XUI_OK, "reset clipped Carousel");
+	CAROUSEL_CASE(__xuiCarouselPress(pContext, 222, 80, 1) == XUI_OK &&
+		__xuiCarouselPress(pContext, 222, 80, 0) == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 1,
+		"visible portion of the next arrow remains clickable");
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pCarousel, 3, &tNode) == XUI_OK &&
+		tNode.tBounds.fW >= 4, "indicator geometry");
+	tIndicator = tNode.tBounds;
+	iCut = tIndicator.fX + tIndicator.fW / 2;
+	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){0, 0, iCut, 200}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "clip indicator halfway");
+	CAROUSEL_CASE(xuiWidgetGetAccessibleNode(pCarousel, 3, &tNode) == XUI_OK &&
+		tNode.tBounds.fX == tIndicator.fX && tNode.tBounds.fW == iCut - tIndicator.fX &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) == 0, "partially clipped indicator bounds");
+	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){0, 0, tIndicator.fX, 200}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "fully clip indicator");
+	CAROUSEL_CASE(xuiWidgetGetAccessibleNode(pCarousel, 3, &tNode) == XUI_OK &&
+		tNode.tBounds.fW == 0 && (tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) != 0,
+		"fully clipped indicator retains its node and reports offscreen");
+	CAROUSEL_CASE(__xuiCarouselPress(pContext, tIndicator.fX - 1, tIndicator.fY + tIndicator.fH / 2, 1) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == NULL, "fully clipped indicator has no extended target in the visible strip");
+	XUI_TEST_CHECK(__xuiCarouselPress(pContext, tIndicator.fX - 1, tIndicator.fY + tIndicator.fH / 2, 0) == XUI_OK,
+		"release beside fully clipped indicator");
+	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){0, 0, 400, 200}) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pChild) == XUI_OK &&
+		xuiWidgetSetRect(pChild, (xui_rect_t){80, 60, 100, 60}) == XUI_OK &&
+		xuiWidgetSetFocusable(pChild, 1) == XUI_OK && xuiWidgetSetTabStop(pChild, 1) == XUI_OK &&
+		xuiCarouselAddPageChild(pCarousel, 0, pChild) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pOutside) == XUI_OK && xuiWidgetSetFocusable(pOutside, 1) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pOutside) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"page child and outside focus fixtures");
+	XUI_TEST_CHECK(xuiCarouselSetCurrent(pCarousel, 0, 0) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pChild) == XUI_OK, "focus outgoing page child");
+	CAROUSEL_CASE(xuiCarouselSetCurrent(pCarousel, 1, 0) == XUI_OK &&
+		xuiGetFocusWidget(pContext) == pCarousel, "changing page falls back to Carousel focus");
+	XUI_TEST_CHECK(xuiCarouselSetCurrent(pCarousel, 0, 0) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pChild) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+		"reset before blur callback");
+	tBlur = (xui_carousel_blur_test_t){pContext, pCarousel, pOutside, 0};
+	XUI_TEST_CHECK(xuiWidgetSetEventHandler(pChild, XUI_EVENT_BLUR, __xuiCarouselChildBlur, &tBlur) == XUI_OK,
+		"install child blur handler");
+	CAROUSEL_CASE(xuiCarouselSetCurrent(pCarousel, 1, 0) == XUI_OK && tBlur.iCalls == 1 &&
+		xuiGetFocusWidget(pContext) == pOutside, "Carousel must preserve focus chosen by child blur callback");
+	XUI_TEST_CHECK(xuiCarouselSetCurrent(pCarousel, 0, 0) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pChild) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiCarouselSetChange(pCarousel, __xuiCarouselTestChanged, &tChange) == XUI_OK,
+		"reset before reentrant page change");
+	tBlur.pOutside = NULL;
+	CAROUSEL_CASE(xuiCarouselSetCurrent(pCarousel, 1, 1) == XUI_OK && tBlur.iCalls == 2 &&
+		xuiCarouselGetCurrent(pCarousel) == 2 && xuiWidgetGetVisible(xuiCarouselGetPageWidget(pCarousel, 2)) &&
+		!xuiWidgetGetVisible(xuiCarouselGetPageWidget(pCarousel, 1)) &&
+		tChange.iChanges == 1 && tChange.iNew == 2, "reentrant page change supersedes stale sync and notification");
+	XUI_TEST_CHECK(xuiWidgetSetEventHandler(pChild, XUI_EVENT_BLUR, NULL, NULL) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pOutgoing) == XUI_OK && xuiWidgetSetFocusable(pOutgoing, 1) == XUI_OK &&
+		xuiWidgetSetTabStop(pOutgoing, 1) == XUI_OK && xuiCarouselAddPageChild(pCarousel, 2, pOutgoing) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pCarousel) == XUI_OK,
+		"focus child in page to be removed");
+	CAROUSEL_CASE(xuiFocusNext(pContext, 1) == XUI_OK && xuiGetFocusWidget(pContext) == pOutgoing,
+		"Tab enters the current page and skips the hidden page's child");
+	XUI_TEST_CHECK(xuiSetFocusWidget(pContext, pOutgoing) == XUI_OK, "focus outgoing child before shrinking");
+	CAROUSEL_CASE(xuiCarouselSetPageCount(pCarousel, 1) == XUI_OK &&
+		xuiCarouselGetCurrent(pCarousel) == 0 && xuiGetFocusWidget(pContext) == pCarousel,
+		"shrinking page count moves focus out of the hidden page");
+	XUI_TEST_CHECK(xuiLayout(pContext) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pOutside) == XUI_OK, "single-page child fixture");
+	CAROUSEL_CASE(__xuiCarouselPress(pContext, 140, 113, 1) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == NULL && xuiGetFocusWidget(pContext) == pChild,
+		"undrawn single-page indicator must not steal the child press");
+	XUI_TEST_CHECK(__xuiCarouselPress(pContext, 140, 113, 0) == XUI_OK &&
+		xuiCarouselSetFocusColor(pCarousel, g_iCarouselFocusColor) == XUI_OK &&
+		xuiTestSurfaceCreate(&tProxy, &pTarget, 400, 200, XUI_SURFACE_USAGE_TARGET) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pCarousel) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+		"focus paint fixture");
+	g_iCarouselFocusStrokes = 0;
+	XUI_TEST_CHECK(xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK && g_iCarouselFocusStrokes > 0,
+		"focused Carousel renders a focus outline");
+	pChrome = xuiWidgetGetLastChild(pCarousel);
+	XUI_TEST_CHECK(pChrome != NULL && pChrome != xuiCarouselGetPageWidget(pCarousel, 0) &&
+		(xuiWidgetGetDirtyFlags(pChrome) & XUI_WIDGET_DIRTY_CACHE) == 0, "warm chrome cache");
+	CAROUSEL_CASE(xuiSetFocusWidget(pContext, pChild) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		(xuiWidgetGetDirtyFlags(pChrome) & XUI_WIDGET_DIRTY_CACHE) != 0,
+		"moving focus to a child invalidates the cached chrome");
+	CAROUSEL_CASE(xuiWidgetSetEnabled(pRoot, 0) == XUI_OK && xuiGetFocusWidget(pContext) == NULL &&
+		xuiWidgetSetEnabled(pRoot, 1) == XUI_OK && xuiGetFocusWidget(pContext) == NULL &&
+		xuiSetFocusWidget(pContext, pChild) == XUI_OK && xuiWidgetSetVisible(pRoot, 0) == XUI_OK &&
+		xuiGetFocusWidget(pContext) == NULL, "disabled and hidden ancestors do not steal focus back");
+
+cleanup:
+	if ( pTarget != NULL ) tProxy.tProxy.surfaceDestroy(&tProxy.tProxy, pTarget);
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	printf("carousel container: %d/%d passed\n", iCases - iFailed, iCases);
+	return iFailed != 0;
+}
+
+static int __xuiCarouselNestedWheelTest(void)
+{
+	xui_test_proxy_state_t tProxy;
+	xui_context pContext = NULL;
+	xui_widget pRoot, pOuter, pCarousel, pInner, pPage;
+	xui_carousel_desc_t tCarousel = {.iSize = sizeof(tCarousel), .iPageCount = 2};
+	xui_page_desc_t tPage = {.iSize = sizeof(tPage), .iPageCount = 5};
+	xui_scroll_view_desc_t tScroll = {.iSize = sizeof(tScroll), .fContentWidth = 250,
+		.fContentHeight = 500, .fWheelStep = 20, .iWheelAxis = XUI_WHEEL_AXIS_VERTICAL,
+		.iPolicyX = XUI_SCROLLBAR_POLICY_HIDDEN, .iPolicyY = XUI_SCROLLBAR_POLICY_HIDDEN};
+	const float arrInnerStart[] = {20, 400, 0};
+	const float arrWheel[] = {-1, -1, 1};
+	const float arrInnerEnd[] = {40, 400, 0};
+	const float arrOuterEnd[] = {30, 50, 10};
+	int iCases = 0, iFailed = 0;
+
+	xuiTestProxyInit(&tProxy);
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+		xuiInputViewport(pContext, 400, 240) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 400, 240}) == XUI_OK &&
+		xuiScrollViewCreate(pContext, &pOuter, &tScroll) == XUI_OK &&
+		xuiWidgetSetRect(pOuter, (xui_rect_t){20, 20, 280, 200}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pOuter) == XUI_OK &&
+		xuiCarouselCreate(pContext, &pCarousel, &tCarousel) == XUI_OK &&
+		xuiWidgetSetRect(pCarousel, (xui_rect_t){20, 50, 220, 130}) == XUI_OK &&
+		xuiWidgetAddChild(xuiScrollViewGetContentWidget(pOuter), pCarousel) == XUI_OK &&
+		xuiScrollViewCreate(pContext, &pInner, &tScroll) == XUI_OK &&
+		xuiWidgetSetRect(pInner, (xui_rect_t){10, 10, 200, 100}) == XUI_OK &&
+		xuiCarouselAddPageChild(pCarousel, 0, pInner) == XUI_OK &&
+		xuiPageCreate(pContext, &pPage, &tPage) == XUI_OK &&
+		xuiWidgetAddChild(xuiScrollViewGetContentWidget(pInner), pPage) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"nested wheel fixture");
+	for ( int i = 0; i < 3; i++ ) {
+		xui_rect_t tWorld;
+		float fOuter = -1, fInner = -1;
+		XUI_TEST_CHECK(xuiScrollViewSetOffset(pOuter, 0, 30) == XUI_OK &&
+			xuiScrollViewSetOffset(pInner, 0, arrInnerStart[i]) == XUI_OK &&
+			xuiWidgetSetRect(pPage, (xui_rect_t){10, (int)arrInnerStart[i] + 12, 180, 28}) == XUI_OK &&
+			xuiLayout(pContext) == XUI_OK, "position pagination in nested viewport");
+		tWorld = xuiWidgetGetWorldRect(pPage);
+		XUI_TEST_CHECK(xuiHitTest(pContext, tWorld.fX + 20, tWorld.fY + 10, XUI_WIDGET_HIT_DEFAULT) == pPage,
+			"wheel starts on Page inside the Carousel");
+		CAROUSEL_CASE(xuiInputPointerWheel(pContext, tWorld.fX + 20, tWorld.fY + 10, 0, arrWheel[i], 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiScrollViewGetOffset(pOuter, NULL, &fOuter) == XUI_OK &&
+			xuiScrollViewGetOffset(pInner, NULL, &fInner) == XUI_OK &&
+			fOuter == arrOuterEnd[i] && fInner == arrInnerEnd[i] &&
+			xuiPageGetCurrent(pPage) == 1 && xuiCarouselGetCurrent(pCarousel) == 0,
+			"wheel stays in inner view until its boundary, then reaches the outer view");
+	}
+
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	printf("nested wheel: %d/%d passed\n", iCases - iFailed, iCases);
+	return iFailed != 0;
+}
+
+#undef CAROUSEL_CASE
+
+typedef struct xui_container_drag_test_t {
+	xui_context pContext;
+	xui_widget pControl;
+	xui_data_object pData;
+	int bPage;
+	int iLeaves;
+} xui_container_drag_test_t;
+
+static int __xuiContainerDragEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	xui_container_drag_test_t* pTest = (xui_container_drag_test_t*)pUser;
+	if ( pEvent->pTarget != pWidget ) return XUI_OK;
+	if ( pEvent->iType == XUI_EVENT_DRAG_BEGIN ) {
+		return xuiDragBegin(pTest->pContext, pWidget, pTest->pData, XUI_DRAG_EFFECT_COPY, XUI_DRAG_EFFECT_COPY);
+	}
+	if ( pEvent->iType == XUI_EVENT_DRAG_LEAVE ) {
+		pTest->iLeaves++;
+		if ( pTest->bPage ) {
+			int iRet = xuiPageSetCurrent(pTest->pControl, 3, 0);
+			(void)xuiPageGetItemCount(pTest->pControl);
+			return iRet;
+		}
+		return xuiCarouselSetCurrent(pTest->pControl, 2, 0);
+	}
+	return XUI_OK;
+}
+
+typedef struct xui_container_recapture_test_t {
+	xui_context pContext;
+	xui_event_t tDown;
+	int iCalls;
+	int iResult;
+} xui_container_recapture_test_t;
+
+static void __xuiContainerRecapture(xui_widget pWidget, int iOld, int iNew, void* pUser)
+{
+	xui_container_recapture_test_t* pTest = (xui_container_recapture_test_t*)pUser;
+	(void)pWidget;
+	(void)iOld;
+	(void)iNew;
+	if ( ++pTest->iCalls == 1 ) pTest->iResult = xuiDispatchEvent(pTest->pContext, &pTest->tDown);
+}
+
+enum { XUI_CAPTURE_TRANSFER, XUI_CAPTURE_DRAG_LEAVE, XUI_CAPTURE_RESTART };
+
+static int __xuiContainerCaptureTest(int bPage, int iCase)
+{
+	xui_test_proxy_state_t tProxy;
+	xui_context pContext = NULL;
+	xui_widget pRoot, pControl, pOther;
+	xui_container_drag_test_t tDrag = {.bPage = bPage};
+	xui_container_recapture_test_t tRestart = {0};
+	int (*onGetCurrent)(xui_widget) = bPage ? xuiPageGetCurrent : xuiCarouselGetCurrent;
+	int (*onGetChanges)(xui_widget) = bPage ? xuiPageGetChangeCount : xuiCarouselGetChangeCount;
+	int (*onSetCurrent)(xui_widget, int, int) = bPage ? xuiPageSetCurrent : xuiCarouselSetCurrent;
+	int iX = 522, iY = 80;
+	int iFirst = bPage ? 1 : 0;
+	int iFailed = 0;
+
+	xuiTestProxyInit(&tProxy);
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+		xuiInputViewport(pContext, 760, 200) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pOther) == XUI_OK && xuiWidgetAddChild(pRoot, pOther) == XUI_OK &&
+		xuiWidgetSetRect(pOther, (xui_rect_t){610, 130, 130, 60}) == XUI_OK, "capture fixture");
+	if ( bPage ) {
+		xui_page_desc_t tDesc = {.iSize = sizeof(tDesc), .iPageCount = 5};
+		XUI_TEST_CHECK(xuiPageCreate(pContext, &pControl, &tDesc) == XUI_OK, "capture fixture Page");
+	} else {
+		xui_carousel_desc_t tDesc = {.iSize = sizeof(tDesc), .iPageCount = 5};
+		XUI_TEST_CHECK(xuiCarouselCreate(pContext, &pControl, &tDesc) == XUI_OK, "capture fixture Carousel");
+	}
+	XUI_TEST_CHECK(xuiWidgetSetRect(pControl, (xui_rect_t){20, 20, 540, 120}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pControl) == XUI_OK && xuiLayout(pContext) == XUI_OK, "capture layout");
+	if ( bPage ) {
+		xui_page_item_info_t tInfo = {.iSize = sizeof(tInfo)};
+		XUI_TEST_CHECK(xuiPageGetItemInfo(pControl, xuiPageGetItemCount(pControl) - 1, &tInfo) == XUI_OK &&
+			tInfo.iType == XUI_PAGE_ITEM_NEXT, "capture fixture Next item");
+		iX = 20 + tInfo.tRect.fX + tInfo.tRect.fW / 2;
+		iY = 20 + tInfo.tRect.fY + tInfo.tRect.fH / 2;
+	}
+	if ( iCase == XUI_CAPTURE_DRAG_LEAVE ) {
+		tDrag.pContext = pContext;
+		tDrag.pControl = pControl;
+		/* The input pump starts a drag on the hit widget, not its ancestor. */
+		XUI_TEST_CHECK(bPage || xuiWidgetSetHitTestVisible(xuiCarouselGetPageWidget(pControl, 0), 0) == XUI_OK,
+			"hit Carousel itself for drag setup");
+		XUI_TEST_CHECK(xuiDataObjectCreate(&tDrag.pData) == XUI_OK &&
+			xuiWidgetSetDragEnabled(pControl, 1) == XUI_OK && xuiWidgetSetDropEnabled(pOther, 1) == XUI_OK &&
+			xuiWidgetSetEventHandler(pControl, XUI_EVENT_DRAG_BEGIN, __xuiContainerDragEvent, &tDrag) == XUI_OK &&
+			xuiWidgetSetEventHandler(pOther, XUI_EVENT_DRAG_LEAVE, __xuiContainerDragEvent, &tDrag) == XUI_OK,
+			"capture fixture drag setup");
+	}
+	if ( iCase == XUI_CAPTURE_RESTART ) {
+		tRestart.pContext = pContext;
+		tRestart.tDown = (xui_event_t){.iSize = sizeof(tRestart.tDown), .iType = XUI_EVENT_POINTER_DOWN,
+			.pTarget = pControl, .fX = iX, .fY = iY, .iButton = XUI_POINTER_BUTTON_LEFT,
+			.iButtons = XUI_POINTER_BUTTON_LEFT, .iPointerId = XUI_POINTER_ID_MOUSE,
+			.iPointerType = XUI_POINTER_TYPE_MOUSE};
+		XUI_TEST_CHECK((bPage ? xuiPageSetChange(pControl, __xuiContainerRecapture, &tRestart) :
+			xuiCarouselSetChange(pControl, __xuiContainerRecapture, &tRestart)) == XUI_OK, "install press-restart callback");
+	}
+	XUI_TEST_CHECK(__xuiCarouselPress(pContext, iX, iY, 1) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pControl, "press Next before capture test");
+	if ( iCase == XUI_CAPTURE_DRAG_LEAVE ) {
+		/* Direct dispatch keeps the drag active until the control releases capture. */
+		xui_event_t tUp = {.iSize = sizeof(tUp), .iType = XUI_EVENT_POINTER_UP, .pTarget = pControl,
+			.fX = iX, .fY = iY, .iButton = XUI_POINTER_BUTTON_LEFT,
+			.iPointerId = XUI_POINTER_ID_MOUSE, .iPointerType = XUI_POINTER_TYPE_MOUSE};
+		XUI_TEST_CHECK(xuiInputPointerMove(pContext, 660, 155, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiDragIsActive(pContext), "arm drag before direct up");
+		XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tUp) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+			"dispatch release through reentrant drag cancel");
+		printf("%s drag-cancel release: leave=%d current=%d changes=%d control-capture=%d\n",
+			bPage ? "Page" : "Carousel", tDrag.iLeaves, onGetCurrent(pControl), onGetChanges(pControl),
+			xuiGetPointerCapture(pContext) == pControl);
+		/* Check control-local selection; reentrant subtree detach can reload core pointer state. */
+		XUI_TEST_CHECK(tDrag.iLeaves == 1 && !xuiDragIsActive(pContext) &&
+			onGetCurrent(pControl) == iFirst + 2 && onGetChanges(pControl) == 1,
+			"drag-leave selection supersedes old release");
+	} else if ( iCase == XUI_CAPTURE_RESTART ) {
+		XUI_TEST_CHECK(__xuiCarouselPress(pContext, iX, iY, 0) == XUI_OK &&
+			tRestart.iCalls == 1 && tRestart.iResult == XUI_OK && xuiGetPointerCapture(pContext) == pControl,
+			"change callback re-acquires capture before old capture loss is delivered");
+		XUI_TEST_CHECK(__xuiCarouselPress(pContext, iX, iY, 0) == XUI_OK, "release restarted press");
+		printf("%s press restarted from change callback: changes=%d\n", bPage ? "Page" : "Carousel", tRestart.iCalls);
+		XUI_TEST_CHECK(tRestart.iCalls == 2 && onGetCurrent(pControl) == iFirst + 2 &&
+			xuiGetPointerCapture(pContext) == NULL, "old capture-loss event must not clear a fresh press");
+	} else {
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiSetPointerCapture(pContext, pOther) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+			"transfer capture before queued up is dispatched");
+		printf("%s queued release after transfer: changes=%d new-capture=%d\n",
+			bPage ? "Page" : "Carousel", onGetChanges(pControl), xuiGetPointerCapture(pContext) == pOther);
+		if ( onGetCurrent(pControl) != iFirst || onGetChanges(pControl) != 0 ||
+		     xuiGetPointerCapture(pContext) != pOther || (bPage && xuiPageGetActiveItem(pControl) >= 0) ) {
+			printf("stale release must not select or disturb new capture\n");
+			iFailed = 1;
+		}
+		XUI_TEST_CHECK(xuiReleasePointerCapture(pContext, pOther) == XUI_OK &&
+			onSetCurrent(pControl, iFirst, 0) == XUI_OK && __xuiCarouselPress(pContext, iX, iY, 1) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pControl && __xuiCarouselPress(pContext, iX, iY, 0) == XUI_OK &&
+			onGetCurrent(pControl) == iFirst + 1, "fresh click still selects after transfer");
+	}
+
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( tDrag.pData != NULL ) xuiDataObjectRelease(tDrag.pData);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tProxyState;
@@ -516,6 +895,13 @@ cleanup:
 	}
 	if ( pFontAlt != NULL ) {
 		tProxyState.tProxy.fontDestroy(&tProxyState.tProxy, pFontAlt);
+	}
+	iFailed |= __xuiCarouselContainerTest();
+	iFailed |= __xuiCarouselNestedWheelTest();
+	for ( int bPage = 0; bPage <= 1; bPage++ ) {
+		for ( int iCase = XUI_CAPTURE_TRANSFER; iCase <= XUI_CAPTURE_RESTART; iCase++ ) {
+			iFailed |= __xuiContainerCaptureTest(bPage, iCase);
+		}
 	}
 	if ( iFailed ) {
 		return 1;
