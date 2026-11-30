@@ -748,6 +748,34 @@ int main(void)
 	XUI_TEST_CHECK((iRet == XUI_OK) && (xuiGetPointerCapture(pContext) == NULL), "pointer capture release failed");
 	XUI_TEST_CHECK(__xuiTestPoll(pContext, XUI_EVENT_POINTER_CAPTURE_LOST, pA, &tEvent), "capture lost event failed");
 
+	for ( int bTransfer = 0; bTransfer <= 1; ++bTransfer ) {
+		xui_widget pReleaseTarget = bTransfer ? pB : pA;
+		xuiClearEvents(pContext);
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, 12, 12, XUI_POINTER_BUTTON_LEFT,
+			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiSetPointerCapture(pContext, pA) == XUI_OK,
+			"capture a pending press");
+		xuiClearEvents(pContext);
+		iRet = bTransfer ? xuiSetPointerCapture(pContext, pB) : xuiReleasePointerCapture(pContext, pA);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiInputPointerUp(pContext, 12, 12, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK,
+			"release physical pointer after capture change");
+		XUI_TEST_CHECK(__xuiTestPoll(pContext, XUI_EVENT_POINTER_CAPTURE_LOST, pA, &tEvent) &&
+			__xuiTestPoll(pContext, XUI_EVENT_POINTER_UP, pReleaseTarget, &tEvent) && tEvent.pRelated == pA &&
+			xuiPollEvent(pContext, &tEvent) == 0,
+			"capture loss routes pointer up without synthesizing a click");
+		if ( bTransfer ) XUI_TEST_CHECK(xuiReleasePointerCapture(pContext, pB) == XUI_OK, "release transferred capture");
+	}
+	xuiClearEvents(pContext);
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 12, 12, XUI_POINTER_BUTTON_LEFT,
+		XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiSetPointerCapture(pContext, pB) == XUI_OK &&
+		xuiWidgetSetEnabled(pB, 0) == XUI_OK && xuiGetPointerCapture(pContext) == NULL,
+		"disabling a distinct capture owner revokes capture");
+	xuiClearEvents(pContext);
+	XUI_TEST_CHECK(xuiInputPointerUp(pContext, 12, 12, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		__xuiTestPoll(pContext, XUI_EVENT_POINTER_UP, pA, &tEvent) &&
+		xuiPollEvent(pContext, &tEvent) == 0,
+		"disabling the capture owner cancels the active target's click");
+	XUI_TEST_CHECK(xuiWidgetSetEnabled(pB, 1) == XUI_OK, "restore former capture owner");
+
 	xuiClearEvents(pContext);
 	memset(&tMulti, 0, sizeof(tMulti));
 	tMulti.pA = pA;

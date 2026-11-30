@@ -1055,6 +1055,20 @@ int main(void)
 	iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "dispatch move");
 	XUI_TEST_CHECK((xuiButtonGetState(pButton) & XUI_WIDGET_STATE_HOVER) != 0, "hover state");
+	iRet = xuiInputPointerDown(pContext, 40, 35, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pButton,
+		"button captures mouse before transfer");
+	iRet = xuiSetPointerCapture(pContext, pRoot);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pRoot,
+		"transfer button mouse capture to root");
+	iRet = xuiInputPointerUp(pContext, 40, 35, XUI_POINTER_BUTTON_LEFT, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiButtonGetClickCount(pButton) == 0 && iClickCount == 0,
+		"release inside after capture transfer cannot click button");
+	XUI_TEST_CHECK(xuiReleasePointerCapture(pContext, pRoot) == XUI_OK, "release root mouse capture");
+
 	iRet = xuiInputPointerDown(pContext, 40.0f, 35.0f, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
 	XUI_TEST_CHECK(iRet == XUI_OK, "pointer down");
 	iRet = xuiDispatchPendingEvents(pContext);

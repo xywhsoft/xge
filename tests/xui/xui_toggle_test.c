@@ -361,6 +361,20 @@ int main(void)
 	iRet = xuiToggleSetChange(pToggle, __xuiToggleChanged, &iChanged);
 	XUI_TEST_CHECK(iRet == XUI_OK, "set change callback");
 
+	iRet = xuiInputPointerDown(pContext, 20, 16, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pToggle,
+		"toggle captures mouse before transfer");
+	iRet = xuiSetPointerCapture(pContext, pRoot);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pRoot,
+		"transfer toggle mouse capture to root");
+	iRet = xuiInputPointerUp(pContext, 20, 16, XUI_POINTER_BUTTON_LEFT, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiToggleGetChecked(pToggle) == 0 && iChanged == 0,
+		"release inside after capture transfer cannot toggle switch");
+	XUI_TEST_CHECK(xuiReleasePointerCapture(pContext, pRoot) == XUI_OK, "release root mouse capture");
+
 	iRet = __xuiToggleClick(pContext, pToggle);
 	XUI_TEST_CHECK(iRet == XUI_OK, "pointer click");
 	XUI_TEST_CHECK(xuiToggleGetChecked(pToggle) == 1 && iChanged == 1, "pointer click toggles");

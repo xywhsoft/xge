@@ -420,7 +420,7 @@ struct xui_pointer_state_t {
 	int bContextPressMoved;
 	int bContextPressFired;
 	int bDragActive;
-	int bClickMoved;
+	int bClickCanceled;
 	double fLastClickTime;
 };
 
@@ -547,7 +547,7 @@ struct xui_context_t {
 	int bContextPressMoved;
 	int bContextPressFired;
 	int bDragActive;
-	int bClickMoved;
+	int bClickCanceled;
 	double fLastClickTime;
 	xui_data_object pTransferData;
 	xui_widget pDragSource;

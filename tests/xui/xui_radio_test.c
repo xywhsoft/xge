@@ -275,6 +275,24 @@ int main(void)
 	iGroupChanged = 0;
 	iRadioChanged = 0;
 
+	tRect = xuiWidgetGetWorldRect(pRadio[0]);
+	iRet = xuiInputPointerDown(pContext, (int)(tRect.fX + tRect.fW * 0.5f),
+		(int)(tRect.fY + tRect.fH * 0.5f), XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pRadio[0],
+		"radio captures mouse before transfer");
+	iRet = xuiSetPointerCapture(pContext, pRoot);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pRoot,
+		"transfer radio mouse capture to root");
+	iRet = xuiInputPointerUp(pContext, (int)(tRect.fX + tRect.fW * 0.5f),
+		(int)(tRect.fY + tRect.fH * 0.5f), XUI_POINTER_BUTTON_LEFT, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiRadioGroupGetSelectedIndex(pGroup) == 2 &&
+		xuiRadioGetChecked(pRadio[0]) == 0 && iGroupChanged == 0 && iRadioChanged == 0,
+		"release inside after capture transfer cannot select radio");
+	XUI_TEST_CHECK(xuiReleasePointerCapture(pContext, pRoot) == XUI_OK, "release root mouse capture");
+
 	iRet = __xuiRadioClick(pContext, pRadio[0]);
 	XUI_TEST_CHECK(iRet == XUI_OK, "pointer click option 0");
 	XUI_TEST_CHECK(xuiRadioGroupGetSelectedIndex(pGroup) == 0, "click selects option 0");

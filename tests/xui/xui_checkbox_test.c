@@ -253,6 +253,20 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "pointer move");
 	iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "dispatch pointer move");
+	iRet = xuiInputPointerDown(pContext, 20, 16, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pCheck,
+		"checkbox captures mouse before transfer");
+	iRet = xuiSetPointerCapture(pContext, pRoot);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pRoot,
+		"transfer checkbox mouse capture to root");
+	iRet = xuiInputPointerUp(pContext, 20, 16, XUI_POINTER_BUTTON_LEFT, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiCheckBoxGetChecked(pCheck) == 0 && iChanged == 0,
+		"release inside after capture transfer cannot toggle checkbox");
+	XUI_TEST_CHECK(xuiReleasePointerCapture(pContext, pRoot) == XUI_OK, "release root mouse capture");
+
 	iRet = xuiInputPointerDown(pContext, 20.0f, 16.0f, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
 	XUI_TEST_CHECK(iRet == XUI_OK, "pointer down");
 	iRet = xuiDispatchPendingEvents(pContext);
