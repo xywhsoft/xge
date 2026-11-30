@@ -748,20 +748,21 @@ XUI_API int xuiDocumentTxnSetAttributes(xui_document_transaction t, uint64_t id,
     node = doc_index_get(t->draft->index, id);
     if (!node || !attrs) return doc_txn_fail(t, XUI_ERROR_INVALID_ARGUMENT);
     if (!doc_schema_attrs(node->kind, attrs)) return doc_txn_fail(t, XUI_DOC_ERROR_SCHEMA);
-    if (doc_attributes_equal(node->attrs, attrs)) return XUI_OK;
-    if (t->draft->profile == XUI_DOCUMENT_MARKDOWN && !t->parsing) {
-        /* The default language belongs to the document, independently of
-         * Markdown source syntax. Local styles must still be representable. */
-        normalized = *attrs; normalized.sLanguage = node->attrs->sLanguage;
-        if (id != DOC_ROOT || !doc_attributes_equal(node->attrs, &normalized))
-            return doc_markdown_attributes(t, id, attrs);
-    }
-    copy = doc_node_clone(t->draft->allocator, node);
-    if (!copy) return doc_txn_fail(t, XUI_ERROR_OUT_OF_MEMORY);
     normalized = *attrs;
     if (!normalized.iRowSpan) normalized.iRowSpan = 1;
     if (!normalized.iColumnSpan) normalized.iColumnSpan = 1;
-    if (!normalized.iHeadingLevel && copy->kind == XUI_DOC_HEADING) normalized.iHeadingLevel = 1;
+    if (!normalized.iHeadingLevel && node->kind == XUI_DOC_HEADING) normalized.iHeadingLevel = 1;
+    if (doc_attributes_equal(node->attrs, &normalized)) return XUI_OK;
+    if (t->draft->profile == XUI_DOCUMENT_MARKDOWN && !t->parsing) {
+        /* The default language belongs to the document, independently of
+         * Markdown source syntax. Local styles must still be representable. */
+        xui_doc_attributes_t syntax = normalized;
+        syntax.sLanguage = node->attrs->sLanguage;
+        if (id != DOC_ROOT || !doc_attributes_equal(node->attrs, &syntax))
+            return doc_markdown_attributes(t, id, &normalized);
+    }
+    copy = doc_node_clone(t->draft->allocator, node);
+    if (!copy) return doc_txn_fail(t, XUI_ERROR_OUT_OF_MEMORY);
     result = doc_node_set_attrs(t->draft->allocator, copy, &normalized);
     if (result != XUI_OK) { doc_node_release(copy); return doc_txn_fail(t, result); }
     if (copy->kind == XUI_DOC_IMAGE && !(attrs->iMarks & XUI_DOC_LINK) &&

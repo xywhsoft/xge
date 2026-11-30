@@ -335,6 +335,11 @@ XUI_API int xuiDocumentEditorCancelComposition(xui_widget w)
     return doc_editor_api_busy(e) ? XUI_DOC_ERROR_BUSY : doc_editor_cancel_composition(e);
 }
 XUI_API int xuiDocumentEditorIsComposing(xui_widget w) { doc_editor_data* e = doc_editor_get(w); return e && e->composing; }
+static void doc_editor_clear_pending_format(doc_editor_data* e)
+{
+    e->pending_set = e->pending_clear = 0; e->has_pending_marks = 0;
+    e->pending_style_fields = 0; e->pending_clear_format = 0;
+}
 static void doc_editor_projection_changed(xui_widget w)
 {
     doc_editor_data* e = doc_editor_get(w);
@@ -344,8 +349,7 @@ static void doc_editor_projection_changed(xui_widget w)
     doc_editor_cancel_resize(e, 1);
     doc_editor_cancel_task_marker(e, 1);
     e->vertical_goal_active = 0;
-    e->pending_set = e->pending_clear = 0; e->has_pending_marks = 0;
-    e->pending_style_fields = 0; e->pending_clear_format = 0;
+    doc_editor_clear_pending_format(e);
     doc_editor_reset_caret_blink(e);
 }
 static void doc_editor_changed(xui_document d, xui_document_change_set c, void* user)
@@ -360,7 +364,13 @@ static void doc_editor_changed(xui_document d, xui_document_change_set c, void* 
         if (c && xuiDocumentMapPosition(c, &e->input_start.tCaret, &at, &mapping) == XUI_OK) e->view.selection.tCaret = at;
         doc_editor_forget_input(e);
     }
-    if (!c) { doc_editor_clear_bookmarks(e); doc_editor_cancel_composition(e); return; }
+    if (!c) {
+        doc_editor_clear_bookmarks(e);
+        doc_editor_break_group(e);
+        doc_editor_clear_pending_format(e);
+        doc_editor_cancel_composition(e);
+        return;
+    }
     if (!e->committing) doc_editor_cancel_composition(e);
     if (e->publishing && c->origin == e->origin) e->view.selection = e->publish_selection;
     else if (c->origin == e->origin) for (b = e->bookmarks; b; b = b->next) {

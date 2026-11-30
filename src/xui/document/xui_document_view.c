@@ -318,7 +318,7 @@ static int doc_view_changed(xui_document document,xui_document_change_set change
      * Do not touch view after this physical native tail. */
     return xuiCallScopeEnd(&scope);
 }
-static int doc_view_drop_document_candidate(xui_context context,xui_document document,int primary)
+static int doc_view_release_document_after_error(xui_context context,xui_document document,int primary)
 {
     xerror* first=xrtTakeError();xui_cleanup_prefix_t prefix={0};
     (void)xuiInternalCleanupPrefixBegin(context,&prefix,primary,first);
@@ -331,12 +331,13 @@ static int doc_view_set_document(xui_widget widget, xui_document document)
 {
     doc_view_data* v = doc_view_get(widget); xui_document_snapshot snapshot = NULL; uint64_t subscription; int result;
     if (!v || !document) return XUI_ERROR_INVALID_ARGUMENT;
+    xui_context context = widget->pContext;
     if (v->document == document) return XUI_OK;
     if (v->onBeforeTransition && (result = v->onBeforeTransition(widget)) != XUI_OK) return result;
     if (!xuiInternalWidgetIsValid(widget)) return XUI_ERROR_INVALID_STATE;
     result=doc_document_hold(document);if(result!=XUI_OK)return result;
     result = xuiDocumentAcquireSnapshot(document, &snapshot);
-    if (result != XUI_OK) return doc_view_drop_document_candidate(widget->pContext,document,result);
+    if (result != XUI_OK) return doc_view_release_document_after_error(context, document, result);
     result = doc_subscribe_native(document, doc_view_changed, v, &subscription);
     if (result == XUI_OK) {
         doc_view_cancel_pointer(v, !v->replaying_input);
@@ -345,32 +346,39 @@ static int doc_view_set_document(xui_widget widget, xui_document document)
         if (result != XUI_OK) doc_unsubscribe_native(document, subscription);
     }
     xuiDocumentSnapshotRelease(snapshot);
-    if (result != XUI_OK) return doc_view_drop_document_candidate(widget->pContext,document,result);
+    if (result != XUI_OK) return doc_view_release_document_after_error(context, document, result);
     doc_view_text_ranges_clear(v);
     doc_view_find_clear(v);
     doc_view_accessible_clear(v);
     if(!doc_view_data_alive(widget,v)){
         doc_unsubscribe_native(document,subscription);
-        return doc_view_drop_document_candidate(widget->pContext,document,XUI_ERROR_INVALID_STATE);
+        return doc_view_release_document_after_error(context, document, XUI_ERROR_INVALID_STATE);
     }
     xui_document old=v->document;uint64_t oldSubscription=v->subscription;
     xrtownershipscope mutation={0};if(!xrtOwnershipMutationBegin(&mutation))abort();
     v->document = document; v->subscription = subscription; v->scroll_x = v->scroll_y = 0; v->needs_sync = 0;
     doc_model_mutation_end(&mutation);
-    if(old){
-        doc_unsubscribe_native(old,oldSubscription);
-        result=doc_document_release(old);
-        if(result!=XUI_OK)xuiInternalContextRecordFailure(widget->pContext,result);
-        if(result!=XUI_OK || !doc_view_data_alive(widget,v) || v->document!=document)return result;
-    }
+    if (old) doc_unsubscribe_native(old, oldSubscription);
     /* A different Document can reuse semantic ids. Disconnect its old OS
      * providers before publishing any new selection or callback. */
     xuiInternalNativeAccessibilityResetWidget(widget);
-    doc_view_invalidate_edit(v); v->pending_edit_events |= 3;
-    doc_view_reset_selection(v);
-    if (v->onChanged) v->onChanged(document, NULL, v);
-    xuiInternalAccessibilityQueue(widget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-    return xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+    if (doc_view_data_alive(widget, v) && v->document == document) {
+        doc_view_invalidate_edit(v); v->pending_edit_events |= 3;
+        doc_view_reset_selection(v);
+        if (v->onChanged) v->onChanged(document, NULL, v);
+        if (doc_view_data_alive(widget, v) && v->document == document) {
+            xuiInternalAccessibilityQueue(widget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+            result = xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+        }
+    }
+    /* Releasing the old owner can call user code or report a cleanup error.
+     * The new binding must be usable by then and stay usable on failure. */
+    if (old) {
+        if (result != XUI_OK) return doc_view_release_document_after_error(context, old, result);
+        result = doc_document_release(old);
+        if (result != XUI_OK) xuiInternalContextRecordFailure(context, result);
+    }
+    return result;
 }
 XUI_API int xuiDocumentViewSetDocument(xui_widget widget,xui_document document)
 {
@@ -426,7 +434,7 @@ int doc_view_map_range(doc_view_data* v, uint32_t mode, xui_doc_range_t* range)
             else { p->iNodeId = DOC_ROOT; p->iKind = XUI_DOC_POSITION_SOURCE; p->iOffset = offset; }
             if (result != XUI_OK) return result;
         } else if (mode == XUI_DOC_VISUAL && p->iKind == XUI_DOC_POSITION_SOURCE) {
-            result = xuiDocumentSourceToPosition(v->renderer->snapshot, p->iOffset, p, &mapping);
+            result = xuiDocumentSourceToPositionEx(v->renderer->snapshot, p->iOffset, p->iAffinity, p, &mapping);
             if (result != XUI_OK) return result;
         }
     }
