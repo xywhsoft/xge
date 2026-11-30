@@ -16,7 +16,7 @@
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr,"UIA line %d: HRESULT %08lx: %s\n",__LINE__,(unsigned long)hr_,#c); ExitProcess(1); } } while (0)
 enum { CHANGE_MODE=WM_APP+1, UNDO_DOCUMENT, GET_ACTIVATIONS, DESTROY_EDITOR, RECREATE_EDITOR, DESTROY_CONTEXT, GET_CALLBACKS, SAME_DOCUMENT, REPLACE_DOCUMENT, MAKE_ROLE_MATRIX, GET_MATRIX_CLOSED };
 enum { MAKE_RADIOS=WM_APP+30, RADIO_SERVER_STATE, RADIO_ENABLE_GROUP, RADIO_MOVE_SECOND,
-    RADIO_DESTROY_SECOND, RADIO_ROUND_TRIP };
+    RADIO_DESTROY_SECOND, RADIO_ROUND_TRIP, MAKE_CLIPPED_TREE };
 enum { GROUP_FIRST, GROUP_SECOND, GROUP_CARD, STANDALONE, READONLY, PROBE_COUNT };
 typedef struct probe_data {
     HWND window; xui_context context; xui_widget editor, matrix; xui_document document;
@@ -312,6 +312,24 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         CHECK(xuiRadioSetChecked(data->items[STANDALONE],1)==XUI_OK);
         CHECK(xuiRadioSetChecked(data->items[STANDALONE],0)==XUI_OK);
         return xuiUpdate(data->context,0);
+    case MAKE_CLIPPED_TREE: {
+        xui_widget clip=NULL,tree=NULL;
+        const xui_tree_view_node_t rows[]={
+            {.iId=1,.iParent=-1,.sText="Partly clipped tree row",.bEnabled=1},
+            {.iId=2,.iParent=-1,.sText="Fully clipped tree row",.bEnabled=1}
+        };
+        CHECK(xuiWidgetCreate(data->context,&clip)==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->radio_root,clip)==XUI_OK);
+        CHECK(xuiWidgetSetRect(clip,(xui_rect_t){320,50,70,28})==XUI_OK);
+        CHECK(xuiWidgetSetOverflow(clip,XUI_OVERFLOW_CLIP)==XUI_OK);
+        CHECK(xuiTreeViewCreate(data->context,&tree,NULL)==XUI_OK);
+        CHECK(xuiWidgetAddChild(clip,tree)==XUI_OK);
+        CHECK(xuiWidgetSetRect(tree,(xui_rect_t){5,6,200,100})==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(tree,"Native clipped tree")==XUI_OK);
+        CHECK(xuiTreeViewSetMetrics(tree,22,18,6,1)==XUI_OK);
+        CHECK(xuiTreeViewSetNodes(tree,rows,2)==XUI_OK);
+        return xuiLayout(data->context);
+    }
     case GET_MATRIX_CLOSED: return data->matrix_closed;
     case GET_CALLBACKS: CHECK(xuiUpdate(data->context,0)==XUI_OK); return data->callbacks;
     case DESTROY_EDITOR: xuiWidgetDestroy(data->editor); data->editor=NULL; return 0;
@@ -513,6 +531,28 @@ static int different_identity(SAFEARRAY* before,SAFEARRAY* after)
         if(old_id!=new_id)return 1;
     }
     return 0;
+}
+
+static void clipped_tree_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    IUIAutomationElement *tree,*part,*off;
+    IUIAutomationScrollItemPattern* scroll=NULL;
+    RECT tree_bounds,part_bounds,off_bounds;
+    CHECK(SendMessageW(window,MAKE_CLIPPED_TREE,0,0)==XUI_OK);
+    tree=by_name(client,host,L"Native clipped tree");
+    part=by_name(client,tree,L"Partly clipped tree row");
+    off=by_name(client,tree,L"Fully clipped tree row");
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(tree,&tree_bounds));
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(part,&part_bounds));
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(off,&off_bounds));
+    CHECK(tree_bounds.right-tree_bounds.left==65 && tree_bounds.bottom-tree_bounds.top==22);
+    CHECK(part_bounds.right==tree_bounds.right && part_bounds.bottom==tree_bounds.bottom);
+    CHECK(part_bounds.left>tree_bounds.left && part_bounds.bottom>part_bounds.top);
+    CHECK(off_bounds.bottom==off_bounds.top);
+    HR(IUIAutomationElement_GetCurrentPattern(off,UIA_ScrollItemPatternId,(IUnknown**)&scroll));CHECK(scroll);
+    IUIAutomationScrollItemPattern_Release(scroll);
+    IUIAutomationElement_Release(off);IUIAutomationElement_Release(part);IUIAutomationElement_Release(tree);
+    puts("Actual UIA TreeView: clipped root and row bounds; offscreen item remains discoverable");
 }
 static void role_matrix_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window_handle)
 {
@@ -804,6 +844,7 @@ static DWORD WINAPI client_thread(void* user)
     stale=IUIAutomationElement_get_CurrentName(heading,&text);CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);if(text)SysFreeString(text);text=NULL;
     role_matrix_cases(client,host,data->window);
     radio_cases(client,host,data->window);
+    clipped_tree_cases(client,host,data->window);
     CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
     stale=IUIAutomationElement_get_CurrentName(document,&text); CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE); if(text)SysFreeString(text);
     puts("Actual UIA: user callback retained; destroyed widget/context unavailable; recreation has a new identity passed"); fflush(stdout);
