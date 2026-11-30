@@ -1013,9 +1013,13 @@ static int __xuiOwnedTooltipResolve(xui_context context, xui_widget widget, xui_
 	if ( probe->resolveCustom ) return xuiTooltipReplySetCustom(reply, &placement);
 
 	char text[] = "dynamic";
+#if XRT_MODULE_MEMORY_DEBUG
 	if ( probe->resolveWithFault ) probe->valid &= xrtMemDebugFailAfter(0);
+#endif
 	int status = xuiTooltipReplySetText(reply, (xstrview){text, sizeof(text) - 1}, &placement);
+#if XRT_MODULE_MEMORY_DEBUG
 	if ( probe->resolveWithFault ) xrtMemDebugFailClear();
+#endif
 	text[0] = 0;
 	if ( status == XUI_OK && probe->replace ) {
 		probe->valid &= xuiUpdate(context, 0) == XUI_OK;
@@ -1077,11 +1081,13 @@ static int __xuiTestOwnedTooltip(void)
 		xuiInputPointerMove(context, 9, 8, 0) == XUI_OK && xuiUpdate(context, 0) == XUI_OK &&
 		xuiWidgetTooltipIsOpen(context), "owned text reply did not survive its callback");
 	XUI_TEST_CHECK(xuiWidgetTooltipGetRect(context).fW > 20, "borrowed resolver buffer was read after return");
+#if XRT_MODULE_MEMORY_DEBUG
 	if ( !xrtMemDebugEnabled() ) XUI_TEST_CHECK(xrtMemDebugEnable(true), "resolver allocator diagnostics");
 	probe.resolveWithFault = true;
 	XUI_TEST_CHECK(xuiUpdate(context, 0) == XUI_OK && xuiWidgetTooltipIsOpen(context) && probe.valid,
 		"unchanged active text attempted allocation");
 	probe.resolveWithFault = false;
+#endif
 	probe.resolveCustom = true;
 	XUI_TEST_CHECK(xuiUpdate(context, 0) == XUI_OK && xuiWidgetTooltipIsOpen(context) &&
 		xuiWidgetTooltipGetRect(context).fW == 32 && probe.measures == 3, "resolver custom measurement");
