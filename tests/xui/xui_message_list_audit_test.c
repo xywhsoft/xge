@@ -26,16 +26,22 @@ static void* auditMessageMalloc(size_t iSize)
     return g_bFailMessageAlloc ? NULL : xrtMalloc(iSize);
 }
 
-static int auditLayoutCreate(xui_context pContext, xui_text_layout* ppLayout, const xui_text_layout_desc_t* pDesc)
+static int auditLayoutEnsure(xui_context pContext, xui_text_layout* ppLayout, const xui_text_layout_desc_t* pDesc)
 {
-    g_iLayoutCreates++;
-    return xuiTextLayoutCreate(pContext, ppLayout, pDesc);
+    xui_text_layout pBefore = *ppLayout;
+    int iRet = xuiInternalTextLayoutEnsure(pContext, ppLayout, pDesc);
+    if (iRet == XUI_OK) {
+        if (*ppLayout == pBefore) g_iLayoutResets++;
+        else g_iLayoutCreates++;
+    }
+    return iRet;
 }
 
-static int auditLayoutReset(xui_text_layout pLayout, const xui_text_layout_desc_t* pDesc)
+static int auditLayoutDestroyOwnerChecked(xui_text_layout pLayout, bool* pConsumed)
 {
-    g_iLayoutResets++;
-    return xuiTextLayoutReset(pLayout, pDesc);
+    int iRet = xuiTextLayoutDestroyOwnerChecked(pLayout, pConsumed);
+    if (*pConsumed) g_iLayoutDestroys++;
+    return iRet;
 }
 
 static void auditLayoutDestroy(xui_text_layout pLayout)
@@ -45,8 +51,8 @@ static void auditLayoutDestroy(xui_text_layout pLayout)
 }
 
 #define XUI_MESSAGE_LIST_AUDIT_STEP(name) (++g_tSteps.name)
-#define xuiTextLayoutCreate auditLayoutCreate
-#define xuiTextLayoutReset auditLayoutReset
+#define xuiInternalTextLayoutEnsure auditLayoutEnsure
+#define xuiTextLayoutDestroyOwnerChecked auditLayoutDestroyOwnerChecked
 #define xuiTextLayoutDestroy auditLayoutDestroy
 #define xuiInternalTextLayoutGetDisplayLine auditDisplayLine
 #define xrtMalloc auditMessageMalloc
@@ -63,8 +69,8 @@ static int auditResolveSelectionOffset(xui_widget widget, xui_message_list_data_
 #undef xrtRealloc
 #undef xrtMalloc
 #undef xuiInternalTextLayoutGetDisplayLine
-#undef xuiTextLayoutCreate
-#undef xuiTextLayoutReset
+#undef xuiInternalTextLayoutEnsure
+#undef xuiTextLayoutDestroyOwnerChecked
 #undef xuiTextLayoutDestroy
 #include "xui_test_proxy.h"
 
@@ -749,6 +755,101 @@ static void auditLinkClick(xui_widget pWidget, const xui_message_list_event_t* p
     (void)pWidget;
     if (pEvent->iEvent == XUI_MESSAGE_EVENT_CLICK && pEvent->pNode != NULL &&
         strstr(pEvent->pNode->sText, "https://example.tests/xge/path") != NULL) (*(int*)pUser)++;
+}
+
+static int auditFollowEnd(void)
+{
+    enum { NODE_COUNT = 24, ANCHOR = 10 };
+    xui_test_proxy_state_t proxy;
+    xui_context context = NULL;
+    xui_widget list = NULL;
+    xui_font font = NULL;
+    xui_message_node_t nodes[NODE_COUNT + 1] = {0};
+    char ids[NODE_COUNT + 1][16];
+    float anchor, middle, old_end;
+    int i, iFailed = 0;
+    unsigned failures = 0;
+
+    xuiTestProxyInit(&proxy);
+    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK &&
+        xuiSetDefaultFont(context, font) == XUI_OK);
+    CHECK(xuiMessageListCreate(context, &list, NULL) == XUI_OK &&
+        xuiWidgetSetRect(list, (xui_rect_t){0, 0, 320, 180}) == XUI_OK);
+    for (i = 0; i <= NODE_COUNT; i++) {
+        snprintf(ids[i], sizeof(ids[i]), "message-%d", i);
+        nodes[i] = (xui_message_node_t){.iSize = sizeof(nodes[i]), .iType = XUI_MESSAGE_NODE_OTHER,
+            .sId = ids[i], .sText = "Initial text"};
+    }
+    CHECK(xuiMessageListGetAutoScroll(list) && xuiMessageListSetNodes(list, nodes, NODE_COUNT) == XUI_OK);
+    old_end = xuiMessageListGetScroll(list);
+    middle = xuiMessageListGetNodeRect(list, ANCHOR).fY + 4;
+    CHECK(old_end > middle && xuiMessageListSetScroll(list, middle) == XUI_OK);
+    CHECK(xuiMessageListAddNode(list, &nodes[NODE_COUNT]) == XUI_OK);
+    if (xuiMessageListGetScroll(list) != middle) failures |= 1;
+    CHECK(xuiMessageListSetScroll(list, middle) == XUI_OK &&
+        xuiMessageListAppendNodeText(list, ids[NODE_COUNT], "\nstreaming\nmore") == XUI_OK);
+    if (xuiMessageListGetScroll(list) != middle) failures |= 2;
+    CHECK(xuiMessageListSetScroll(list, middle) == XUI_OK);
+    anchor = xuiMessageListGetNodeRect(list, ANCHOR).fY - xuiMessageListGetScroll(list);
+    CHECK(xuiMessageListUpdateNodeText(list, ids[0], "Growing\nabove\nthe viewport") == XUI_OK);
+    if (xuiMessageListGetNodeRect(list, ANCHOR).fY - xuiMessageListGetScroll(list) != anchor) failures |= 4;
+
+    CHECK(xuiMessageListScrollToEnd(list) == XUI_OK);
+    old_end = xuiMessageListGetScroll(list);
+    CHECK(xuiMessageListSetScroll(list, old_end - 0.25f) == XUI_OK &&
+        xuiMessageListAppendNodeText(list, ids[NODE_COUNT], "\nfollow this\nand this") == XUI_OK);
+    if (xuiMessageListGetScroll(list) <= old_end) failures |= 8;
+    old_end = xuiMessageListGetScroll(list);
+    CHECK(xuiMessageListScrollToEnd(list) == XUI_OK && xuiMessageListGetScroll(list) == old_end);
+    if (failures) printf("MessageList follow-end failures: 0x%x\n", failures);
+    CHECK(failures == 0);
+    puts("MessageList preserves the reading anchor away from the end and follows near the end");
+cleanup:
+    if (context) xuiDestroy(context);
+    if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    return iFailed;
+}
+
+static int auditFailedTextWrite(void)
+{
+    xui_test_proxy_state_t proxy;
+    xui_context context = NULL;
+    xui_widget list = NULL;
+    xui_font font = NULL;
+    xui_message_node_data_t* data;
+    xui_message_node_t node = {.iSize = sizeof(node), .iType = XUI_MESSAGE_NODE_OTHER,
+        .sId = "body", .sText = "Existing body"};
+    int offset, old_offset, iFailed = 0;
+    unsigned failures = 0;
+
+    xuiTestProxyInit(&proxy);
+    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK &&
+        xuiSetDefaultFont(context, font) == XUI_OK);
+    CHECK(xuiMessageListCreate(context, &list, NULL) == XUI_OK &&
+        xuiWidgetSetRect(list, (xui_rect_t){0, 0, 320, 180}) == XUI_OK &&
+        xuiMessageListSetNodes(list, &node, 1) == XUI_OK);
+    data = __xuiMessageListGetData(list)->arrNodes;
+    CHECK(auditHit(list, 0, 9, &old_offset));
+    CHECK(data->sTextLayoutSource == data->sText && data->iTextCaretCount > 0);
+    g_bFailMessageAlloc = 1;
+    CHECK(xuiMessageListUpdateNodeText(list, "body", "Replacement") == XUI_ERROR_OUT_OF_MEMORY);
+    if (data->sTextLayoutSource != data->sText || !data->iTextCaretCount) failures |= 1;
+    g_bFailMessageAlloc = 0;
+    CHECK(auditHit(list, 0, 9, &offset) && offset == old_offset);
+    g_bFailMessageAlloc = 1;
+    CHECK(xuiMessageListAppendNodeText(list, "body", " appended") == XUI_ERROR_OUT_OF_MEMORY);
+    if (data->sTextLayoutSource != data->sText || !data->iTextCaretCount) failures |= 2;
+    CHECK(strcmp(xuiMessageListGetNode(list, 0)->sText, node.sText) == 0);
+    if (failures) printf("MessageList failed-text-write cache failures: 0x%x\n", failures);
+    CHECK(failures == 0);
+    puts("MessageList preserves text, layout and caret cache on failed replacement or append");
+cleanup:
+    g_bFailMessageAlloc = 0;
+    if (context) xuiDestroy(context);
+    if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    return iFailed;
 }
 
 static int auditLayouts(int iCount)
@@ -1521,6 +1622,12 @@ int XUI_MESSAGE_AUDIT_ENTRY(int argc, char** argv)
     if (argc < 2 || strcmp(argv[1], "P2-5") == 0) {
         if (auditLayouts(128) || auditLayouts(1024) || auditLayouts(8192)) return 1;
         puts("xui_message_list_audit_test P2-5 passed");
+    }
+    if (argc < 2 || strcmp(argv[1], "FollowEnd") == 0) {
+        if (auditFollowEnd()) return 1;
+    }
+    if (argc < 2 || strcmp(argv[1], "FailedTextWrite") == 0) {
+        if (auditFailedTextWrite()) return 1;
     }
     if (argc < 2 || strcmp(argv[1], "DocumentLazy") == 0) {
         if (auditLazyDocumentMessage()) return 1;

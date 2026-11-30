@@ -1381,6 +1381,12 @@ static size_t __xuiMessageDocumentBlockAt(xui_document_renderer pRenderer, doubl
 	return iIndex < pRenderer->count ? iIndex : pRenderer->count - 1;
 }
 
+static int __xuiMessageShouldFollowEnd(const xui_message_list_data_t* pData)
+{
+	return pData->bAutoScroll && pData->fScrollY >=
+		__xuiMessageMax(0.0f, pData->fContentHeight - pData->fLayoutHeight) - 0.5f;
+}
+
 static void __xuiMessageCaptureDocumentAnchor(xui_widget pWidget,
 	xui_message_list_data_t* pData, xui_rect_t tContent,
 	xui_message_document_anchor_t* pAnchor, int bForce)
@@ -1394,8 +1400,7 @@ static void __xuiMessageCaptureDocumentAnchor(xui_widget pWidget,
 	memset(pAnchor, 0, sizeof(*pAnchor));
 	if ( pData->iDocumentNodeCount == 0 || pData->iLaidOutCount == 0 ||
 	     tContent.fH <= 0 || pData->fScrollY <= 0 ) return;
-	if ( pData->bAutoScroll && pData->fScrollY >=
-	     __xuiMessageMax(0.0f, pData->fContentHeight - pData->fLayoutHeight) - 0.5f ) return;
+	if ( __xuiMessageShouldFollowEnd(pData) ) return;
 	iIndex = __xuiMessageLowerBoundY(pData, pData->fScrollY);
 	if ( iIndex < 0 || iIndex >= pData->iLaidOutCount ) return;
 	pNode = &pData->arrNodes[iIndex];
@@ -1538,8 +1543,7 @@ static int __xuiMessageLayoutNodesForContent(xui_widget pWidget, xui_message_lis
 	iStart = bAll ? 0 : pData->iLayoutDirtyFrom;
 	if ( iStart >= pData->iNodeCount && !bAll && pData->fLayoutHeight == tContent.fH ) return XUI_OK;
 	if ( bUpdateScroll && pData->iLaidOutCount > 0 ) {
-		float fOldEnd = __xuiMessageMax(0.0f, pData->fContentHeight - pData->fLayoutHeight);
-		bPinEnd = pData->bAutoScroll && pData->fScrollY >= fOldEnd - 0.5f;
+		bPinEnd = __xuiMessageShouldFollowEnd(pData);
 		iAnchor = __xuiMessageLowerBoundY(pData, pData->fScrollY);
 		if ( iAnchor < pData->iLaidOutCount ) fAnchorOffset = pData->fScrollY - pData->arrNodes[iAnchor].tNodeRect.fY;
 		else iAnchor = -1;
@@ -4625,12 +4629,14 @@ XUI_API int xuiMessageListSetNodes(xui_widget pWidget,const xui_message_node_t* 
 static int xuiMessageListAddNodeImpl(xui_widget pWidget, const xui_message_node_t* pNode)
 {
 	xui_message_list_data_t* pData;
+	int bFollowEnd;
 	int iRet;
 	if ( pNode == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pData = __xuiMessageListGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iNodeCount == INT_MAX ) return XUI_DOC_ERROR_LIMIT;
 	if ( pData->iNextAccessibleId == UINT64_MAX ) return XUI_DOC_ERROR_LIMIT;
+	bFollowEnd = __xuiMessageShouldFollowEnd(pData);
 	iRet = __xuiMessageReserve(pData, pData->iNodeCount + 1);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiMessageCopyNode(&pData->arrNodes[pData->iNodeCount], pNode);
@@ -4644,7 +4650,7 @@ static int xuiMessageListAddNodeImpl(xui_widget pWidget, const xui_message_node_
 	pData->iNodeCount++;
 	__xuiMessageDirtyNode(pData, pData->iNodeCount - 1);
 	iRet = __xuiMessageInvalidate(pWidget, pData);
-	if ( iRet == XUI_OK && pData->bAutoScroll ) iRet = xuiMessageListScrollToEnd(pWidget);
+	if ( iRet == XUI_OK && bFollowEnd && pData->bAutoScroll ) iRet = xuiMessageListScrollToEnd(pWidget);
 	if ( iRet == XUI_OK ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	return iRet;
 }
@@ -5014,12 +5020,14 @@ static int __xuiMessageAppendText(xui_message_list_data_t* pData, char** ppText,
 
 static int __xuiMessageInvalidateAfterNodeUpdate(xui_widget pWidget, xui_message_list_data_t* pData, int iIndex)
 {
+	int bFollowEnd;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	bFollowEnd = __xuiMessageShouldFollowEnd(pData);
 	__xuiMessageDirtyNode(pData, iIndex);
 	iRet = __xuiMessageInvalidate(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( pData->bAutoScroll ) return xuiMessageListScrollToEnd(pWidget);
+	if ( bFollowEnd && pData->bAutoScroll ) return xuiMessageListScrollToEnd(pWidget);
 	return XUI_OK;
 }
 
@@ -5044,9 +5052,9 @@ static int xuiMessageListUpdateNodeTextImpl(xui_widget pWidget, const char* sId,
 	if ( iIndex < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( strcmp(__xuiMessageText(pData->arrNodes[iIndex].sText),
 		__xuiMessageText(sText)) == 0 ) return XUI_OK;
-	__xuiMessageInvalidateNodeTextLayout(&pData->arrNodes[iIndex]);
 	iRet = __xuiMessageReplace(pData, &pData->arrNodes[iIndex].sText, sText);
 	if ( iRet != XUI_OK ) return iRet;
+	__xuiMessageInvalidateNodeTextLayout(&pData->arrNodes[iIndex]);
 	__xuiMessageClampNodeSelection(pData, iIndex);
 	return __xuiMessageInvalidateAfterNodeUpdate(pWidget, pData, iIndex);
 }
@@ -5071,9 +5079,9 @@ static int xuiMessageListAppendNodeTextImpl(xui_widget pWidget, const char* sId,
 	iIndex = __xuiMessageFindNodeById(pData, sId);
 	if ( iIndex < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( sText[0] == 0 ) return XUI_OK;
-	__xuiMessageInvalidateNodeTextLayout(&pData->arrNodes[iIndex]);
 	iRet = __xuiMessageAppendText(pData, &pData->arrNodes[iIndex].sText, sText);
 	if ( iRet != XUI_OK ) return iRet;
+	__xuiMessageInvalidateNodeTextLayout(&pData->arrNodes[iIndex]);
 	__xuiMessageClampNodeSelection(pData, iIndex);
 	return __xuiMessageInvalidateAfterNodeUpdate(pWidget, pData, iIndex);
 }
