@@ -54,7 +54,9 @@ static int __xuiListViewEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	xui_list_view_event_state_t* pState = (xui_list_view_event_state_t*)pUser;
 	(void)pWidget;
 	if ( (pState == NULL) || (pEvent == NULL) ) return XUI_OK;
-	if ( pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK ) pState->iDoubleClickCount++;
+	if ( pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK && pEvent->iPhase != XUI_EVENT_PHASE_BUBBLE ) {
+		pState->iDoubleClickCount++;
+	}
 	return XUI_OK;
 }
 
@@ -169,15 +171,20 @@ static int __xuiListViewRender(xui_context pContext, xui_surface pTarget)
 	return xuiRender(pContext, pTarget, &tFullRect, 1);
 }
 
-static int __xuiListViewClick(xui_context pContext, float fX, float fY)
+static int __xuiListViewClickButton(xui_context pContext, float fX, float fY, int iButton)
 {
 	int iRet;
 
-	iRet = xuiInputPointerDown(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	iRet = xuiInputPointerDown(pContext, fX, fY, iButton, iButton);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
-	if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, 0);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, fX, fY, iButton, 0);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	return iRet;
+}
+
+static int __xuiListViewClick(xui_context pContext, float fX, float fY)
+{
+	return __xuiListViewClickButton(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT);
 }
 
 int main(void)
@@ -430,15 +437,19 @@ int main(void)
 		"accessible item activation");
 
 	tItem = xuiListViewGetItemRect(pList, 1);
-	iRet = xuiInputPointerDown(pContext, tListWorld.fX + tItem.fX + 8.0f, tListWorld.fY + tItem.fY + 8.0f, XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_RIGHT);
-	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
-	if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, tListWorld.fX + tItem.fX + 8.0f, tListWorld.fY + tItem.fY + 8.0f, XUI_POINTER_BUTTON_RIGHT, 0);
-	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	iRet = __xuiListViewClickButton(pContext, tListWorld.fX + tItem.fX + 8.0f,
+		tListWorld.fY + tItem.fY + 8.0f, XUI_POINTER_BUTTON_RIGHT);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiListViewGetSelected(pList) == 1, "right click selects");
 	XUI_TEST_CHECK(tEventState.iContextMenuCount == 1 && tEventState.iContextIndex == 1, "right click semantic callback");
+	iRet = __xuiListViewClickButton(pContext, tListWorld.fX + tItem.fX + 8.0f,
+		tListWorld.fY + tItem.fY + 8.0f, XUI_POINTER_BUTTON_RIGHT);
+	XUI_TEST_CHECK(iRet == XUI_OK && tEventState.iDoubleClickCount == 1 &&
+		tEventState.iContextMenuCount == 2 && tEventState.iContextIndex == 1,
+		"right double click preserves pointer and context events");
+	XUI_TEST_CHECK(tEventState.iActivateCount == 2, "right double click does not activate");
 	iRet = xuiInputKeyDown(pContext, XUI_KEY_CONTEXT_MENU, 0);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
-	XUI_TEST_CHECK(iRet == XUI_OK && tEventState.iContextMenuCount == 2 &&
+	XUI_TEST_CHECK(iRet == XUI_OK && tEventState.iContextMenuCount == 3 &&
 		tEventState.iContextIndex == 1 && tEventState.fContextX >= tListWorld.fX &&
 		tEventState.fContextY >= tListWorld.fY, "menu key selected item anchor");
 
@@ -446,8 +457,9 @@ int main(void)
 	iRet = __xuiListViewClick(pContext, tListWorld.fX + tItem.fX + 8.0f, tListWorld.fY + tItem.fY + 8.0f);
 	if ( iRet == XUI_OK ) iRet = __xuiListViewClick(pContext, tListWorld.fX + tItem.fX + 8.0f, tListWorld.fY + tItem.fY + 8.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiListViewGetSelected(pList) == 4 &&
-		tEventState.iDoubleClickCount >= 1 && tEventState.iActivateCount >= 3 &&
-		tEventState.iActivateIndex == 4, "double click selects and activates");
+		tEventState.iDoubleClickCount == 2 && tEventState.iActivateCount == 3 &&
+		tEventState.iActivateIndex == 4 && tEventState.iActivateButton == XUI_POINTER_BUTTON_LEFT,
+		"left double click selects and activates once");
 
 	iRet = xuiListViewEnsureVisible(pList, 15);
 	XUI_TEST_CHECK(iRet == XUI_OK, "ensure visible");

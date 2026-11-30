@@ -1108,7 +1108,8 @@ static int __xuiListViewDoubleClick(xui_widget pWidget, xui_list_view_data_t* pD
 	int iIndex;
 	int iRet;
 
-	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) || !xuiWidgetGetEffectiveEnabled(pWidget) ) return XUI_OK;
+	if ( (pEvent == NULL) || (pEvent->iButton != XUI_POINTER_BUTTON_LEFT) ||
+	     (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) || !xuiWidgetGetEffectiveEnabled(pWidget) ) return XUI_OK;
 	iIndex = __xuiListViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY);
 	if ( (iIndex < 0) || !__xuiListViewItemEnabledData(pData, iIndex) ) return XUI_OK;
 	iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);

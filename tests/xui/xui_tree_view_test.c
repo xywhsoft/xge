@@ -30,7 +30,8 @@ static void __xuiTreeViewSelected(xui_widget pWidget, int iNodeId, void* pUser)
 }
 
 typedef struct xui_tree_view_event_state_t {
-	int iDoubleClickCount;
+	int iLeftDoubleClickCount;
+	int iRightDoubleClickCount;
 	int iContextMenuCount;
 	int iContextNode;
 	int iContextVisible;
@@ -43,7 +44,10 @@ static int __xuiTreeViewEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	xui_tree_view_event_state_t* pState = (xui_tree_view_event_state_t*)pUser;
 	(void)pWidget;
 	if ( (pState == NULL) || (pEvent == NULL) ) return XUI_OK;
-	if ( pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK ) pState->iDoubleClickCount++;
+	if ( pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK && pEvent->iPhase != XUI_EVENT_PHASE_BUBBLE ) {
+		if ( pEvent->iButton == XUI_POINTER_BUTTON_LEFT ) pState->iLeftDoubleClickCount++;
+		if ( pEvent->iButton == XUI_POINTER_BUTTON_RIGHT ) pState->iRightDoubleClickCount++;
+	}
 	return XUI_OK;
 }
 
@@ -200,15 +204,20 @@ static int __xuiTreeViewRender(xui_context pContext, xui_surface pTarget)
 	return xuiRender(pContext, pTarget, &tFullRect, 1);
 }
 
-static int __xuiTreeViewClick(xui_context pContext, float fX, float fY)
+static int __xuiTreeViewClickButton(xui_context pContext, float fX, float fY, int iButton)
 {
 	int iRet;
 
-	iRet = xuiInputPointerDown(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	iRet = xuiInputPointerDown(pContext, fX, fY, iButton, iButton);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
-	if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, 0);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, fX, fY, iButton, 0);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	return iRet;
+}
+
+static int __xuiTreeViewClick(xui_context pContext, float fX, float fY)
+{
+	return __xuiTreeViewClickButton(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT);
 }
 
 static xui_tree_view_node_t __xuiTreeViewTestNode(int iId, int iParent)
@@ -857,10 +866,8 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTreeViewGetSelected(pTree) == 20, "keyboard down selects child");
 
 	tItem = xuiTreeViewGetItemRect(pTree, xuiTreeViewGetVisibleIndexOfId(pTree, 70));
-	iRet = xuiInputPointerDown(pContext, tTreeWorld.fX + tItem.fX + 72.0f, tTreeWorld.fY + tItem.fY + 10.0f, XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_RIGHT);
-	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
-	if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, tTreeWorld.fX + tItem.fX + 72.0f, tTreeWorld.fY + tItem.fY + 10.0f, XUI_POINTER_BUTTON_RIGHT, 0);
-	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	iRet = __xuiTreeViewClickButton(pContext, tTreeWorld.fX + tItem.fX + 72.0f,
+		tTreeWorld.fY + tItem.fY + 10.0f, XUI_POINTER_BUTTON_RIGHT);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTreeViewGetSelected(pTree) == 70, "right click selects");
 	XUI_TEST_CHECK(tEventState.iContextMenuCount == 1 && tEventState.iContextNode == 70,
 		"right click semantic callback");
@@ -872,9 +879,20 @@ int main(void)
 		"menu key selected node anchor");
 
 	tItem = xuiTreeViewGetItemRect(pTree, xuiTreeViewGetVisibleIndexOfId(pTree, 50));
+	XUI_TEST_CHECK(xuiTreeViewGetNodeExpanded(pTree, 50) == 0, "double click branch starts collapsed");
+	iRet = __xuiTreeViewClickButton(pContext, tTreeWorld.fX + tItem.fX + 84.0f,
+		tTreeWorld.fY + tItem.fY + 10.0f, XUI_POINTER_BUTTON_RIGHT);
+	if ( iRet == XUI_OK ) iRet = __xuiTreeViewClickButton(pContext, tTreeWorld.fX + tItem.fX + 84.0f,
+		tTreeWorld.fY + tItem.fY + 10.0f, XUI_POINTER_BUTTON_RIGHT);
+	XUI_TEST_CHECK(iRet == XUI_OK && tEventState.iRightDoubleClickCount == 1 &&
+		tEventState.iContextMenuCount == 4 && tEventState.iContextNode == 50 &&
+		xuiTreeViewGetSelected(pTree) == 50, "right double click preserves pointer and context events");
+	XUI_TEST_CHECK(xuiTreeViewGetNodeExpanded(pTree, 50) == 0, "right double click does not expand branch");
+
 	iRet = __xuiTreeViewClick(pContext, tTreeWorld.fX + tItem.fX + 84.0f, tTreeWorld.fY + tItem.fY + 10.0f);
 	if ( iRet == XUI_OK ) iRet = __xuiTreeViewClick(pContext, tTreeWorld.fX + tItem.fX + 84.0f, tTreeWorld.fY + tItem.fY + 10.0f);
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiTreeViewGetNodeExpanded(pTree, 50) == 1 && tEventState.iDoubleClickCount >= 1, "double click expands and notifies");
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiTreeViewGetNodeExpanded(pTree, 50) == 1 &&
+		tEventState.iLeftDoubleClickCount >= 1, "left double click expands and notifies");
 
 	for ( i = 0; i < 36; i++ ) {
 		snprintf(arrText[i], sizeof(arrText[i]), "Generated item %02d", i + 1);
