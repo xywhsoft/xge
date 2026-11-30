@@ -406,8 +406,8 @@ static uint32_t __xuiButtonComputeState(xui_widget pWidget, xui_button_data_t* p
 {
 	uint32_t iState;
 
-	iState = xuiWidgetGetInputState(pWidget);
-	if ( (pData != NULL) && pData->bKeyboardActive ) {
+	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
+	if ( (pData != NULL) && (pData->bKeyboardActive || pData->tPointerPress.tOwner.bActive) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	if ( (pData != NULL) && pData->bSelected ) {

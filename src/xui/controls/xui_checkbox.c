@@ -293,13 +293,13 @@ static uint32_t __xuiCheckBoxComputeState(xui_widget pWidget, xui_checkbox_data_
 {
 	uint32_t iState;
 
-	iState = xuiWidgetGetInputState(pWidget);
+	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
 	if ( (pData != NULL) && pData->iCheckState == XUI_CHECKBOX_CHECK_STATE_CHECKED ) {
 		iState |= XUI_CHECKBOX_STATE_CHECKED;
 	} else if ( (pData != NULL) && pData->iCheckState == XUI_CHECKBOX_CHECK_STATE_MIXED ) {
 		iState |= XUI_CHECKBOX_STATE_MIXED;
 	}
-	if ( (pData != NULL) && pData->iSpacePress > 0 ) {
+	if ( (pData != NULL) && (pData->iSpacePress > 0 || pData->tPointerPress.tOwner.bActive) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;

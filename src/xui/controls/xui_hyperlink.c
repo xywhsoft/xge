@@ -218,8 +218,8 @@ static uint32_t __xuiHyperlinkComputeState(xui_widget pWidget, xui_hyperlink_dat
 {
 	uint32_t iState;
 
-	iState = xuiWidgetGetInputState(pWidget);
-	if ( (pData != NULL) && pData->bKeyboardActive ) {
+	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
+	if ( (pData != NULL) && (pData->bKeyboardActive || pData->tPointerPress.tOwner.bActive) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;

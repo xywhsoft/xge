@@ -342,11 +342,11 @@ static uint32_t __xuiRadioComputeState(xui_widget pWidget, xui_radio_data_t* pDa
 {
 	uint32_t iState;
 
-	iState = xuiWidgetGetInputState(pWidget);
+	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
 	if ( (pData != NULL) && pData->bChecked ) {
 		iState |= XUI_RADIO_STATE_CHECKED;
 	}
-	if ( (pData != NULL) && pData->iSpacePress > 0 ) {
+	if ( (pData != NULL) && (pData->iSpacePress > 0 || pData->tPointerPress.tOwner.bActive) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;
