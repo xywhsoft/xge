@@ -18,11 +18,12 @@ try {
         '-Wno-unused-function', '-Wno-cast-function-type', '-DXGE_DLL', '-DXUI_DLL',
         '-DXGE_DEBUGMODE=0', '@config/includes.rsp')
     $libs = @($importLibrary, '-lm', '-lws2_32', '-liphlpapi', '-lgdi32', '-luser32',
-        '-lshell32', '-lopengl32', '-lole32', '-lwinmm', '-lavrt')
+        '-lshell32', '-lopengl32', '-lole32', '-loleaut32', '-luuid', '-lwinmm', '-lavrt')
     $tests = @('button_hyperlink_audit', 'button', 'button_pixel', 'hyperlink',
-        'text_dpi', 'accessibility', 'style_basic_buttons')
+        'hyperlink_acceptance', 'text_dpi', 'accessibility', 'style_basic_buttons')
+    if ($NativeSmoke) { $tests += 'hyperlink_win32' }
     foreach ($test in $tests) {
-        $proxy = @(if ($test -ne 'button') { 'tests/xui/xui_test_proxy.c' })
+        $proxy = @(if ($test -notin 'button', 'hyperlink_win32') { 'tests/xui/xui_test_proxy.c' })
         $exe = Join-Path $out "xui_${test}_test.exe"
         & gcc @flags "tests/xui/xui_${test}_test.c" @proxy @libs -o $exe
         if ($LASTEXITCODE -ne 0) { throw "Compile failed: $test" }
