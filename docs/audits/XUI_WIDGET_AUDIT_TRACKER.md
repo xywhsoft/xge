@@ -11,15 +11,15 @@
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
-| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop` |
-| `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `button`, `button_pixel`, `run_control_pointer_chord_test.ps1` |
-| `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `checkbox`, `indicator_pixel`, `run_control_pointer_chord_test.ps1` |
-| `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `check_card` |
-| `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `radio`, `indicator_pixel`, `run_control_pointer_chord_test.ps1` |
-| `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `radio`, `check_card` |
-| `TOGGLE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `toggle`, `indicator_pixel`, `run_control_pointer_chord_test.ps1` |
+| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `button`, `button_pixel`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `checkbox`, `indicator_pixel`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `check_card`, `native_accessibility` |
+| `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `radio`, `indicator_pixel`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `radio`, `check_card`, `native_accessibility` |
+| `TOGGLE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `toggle`, `indicator_pixel`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `LABEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `label`, `text_consumer_display`, `text_dpi`, `accessibility` |
-| `HYPERLINK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `hyperlink`, `text_consumer_display`, `text_dpi`, `run_control_pointer_chord_test.ps1` |
+| `HYPERLINK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `hyperlink`, `text_consumer_display`, `text_dpi`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `IMAGE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `image`, `image_icon_pixel`, `run_image_qrcode_audit.ps1` |
 | `QRCODE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `qrcode`, `run_image_qrcode_audit.ps1` |
 | `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `separator` |
@@ -50,9 +50,9 @@
 | `SCROLLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `scrollbar`, `scroll_pixel` |
 | `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `scroll_frame`, `scroll_pixel` |
 | `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `scroll_view`, `scroll_pixel` |
-| `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `list_view`, `list_virtual` |
+| `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `list_view`, `list_virtual`, `run_list_view_audit.ps1` |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `tree_view`, `tree_view_scale`, `tree_adapter_lifetime` |
-| `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_view`, `table_view_index`, `table_provider_lifetime` |
+| `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `table_view`, `table_view_index`, `table_view_pixel`, `table_provider_lifetime` |
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_grid`, `grid_focus` |
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `property_grid`, `grid_focus` |
 | `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `message_list`, `message_list_audit`, `message_document` |
