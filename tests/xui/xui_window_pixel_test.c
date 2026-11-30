@@ -160,6 +160,18 @@ static int capture_copy(xui_proxy p, xui_surface target, xui_surface source,
 	return originalCopy(p, target, source, src, dst, color, flags);
 }
 
+static xui_surface icon;
+static xui_rect_t iconDst;
+static int iconDraws;
+static xui_draw_surface_proc originalDraw;
+
+static int capture_icon(xui_proxy p, xui_draw_context draw, xui_surface surface,
+	xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
+{
+	if (surface == icon) { iconDst = dst; ++iconDraws; }
+	return originalDraw(p, draw, surface, src, dst, color, flags);
+}
+
 static void window_geometry(float border)
 {
 	xui_test_proxy_state_t proxy;
@@ -245,12 +257,67 @@ static void window_geometry(float border)
 	xuiDestroy(context);
 }
 
+static void window_system_geometry(void)
+{
+	xui_test_proxy_state_t proxy;
+	xui_context context = NULL;
+	xui_widget root, window, initiallyMaximized;
+	xui_window_desc_t d = { .iSize = sizeof(d), .bMaximized = 1 };
+	xui_layout_stats_t stats = { .iSize = sizeof(stats) };
+	xui_rect_t original = {17, 23, 245, 173};
+	xui_rect_t title, button;
+	xuiTestProxyInit(&proxy);
+	originalDraw = proxy.tProxy.drawSurface;
+	proxy.tProxy.drawSurface = capture_icon;
+	CHECK(xuiCreate(&context) == XUI_OK);
+	CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	CHECK(xuiSetViewportSize(context, 400, 300) == XUI_OK);
+	CHECK(xuiWidgetCreate(context, &root) == XUI_OK);
+	CHECK(xuiSetRootWidget(context, root) == XUI_OK);
+	CHECK(xuiWindowCreate(context, &window, NULL) == XUI_OK);
+	CHECK(xuiWidgetSetRect(window, original) == XUI_OK);
+	CHECK(xuiTestSurfaceCreate(&proxy, &icon, 16, 16, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
+	CHECK(xuiWindowSetIcon(window, icon, (xui_rect_t){0, 0, 16, 16}) == XUI_OK);
+	CHECK(xuiWindowSetIconSize(window, 250) == XUI_OK);
+	CHECK(xuiLayout(context) == XUI_OK);
+	iconDraws = 0;
+	CHECK(xuiRenderPrepare(context) == XUI_OK);
+	title = xuiWindowGetTitleBarRect(window);
+	button = xuiWindowGetCollapseButtonRect(window);
+	CHECK(iconDraws > 0 && inside(iconDst, title) && iconDst.fX + iconDst.fW <= button.fX);
+	CHECK(xuiWindowSetIcon(window, NULL, (xui_rect_t){0}) == XUI_OK);
+	proxy.tProxy.surfaceDestroy(&proxy.tProxy, icon);
+	icon = NULL;
+
+	CHECK(xuiWindowSetCollapsed(window, 1) == XUI_OK && xuiLayout(context) == XUI_OK);
+	CHECK(xuiWindowGetResizeEdgesAt(window, original.fX + original.fW / 2, original.fY) == 0u);
+	CHECK(xuiWindowGetResizeEdgesAt(window, original.fX, original.fY + 15) == XUI_WINDOW_EDGE_LEFT);
+	CHECK(xuiWindowSetMaximized(window, 1) == XUI_OK && !xuiWindowIsCollapsed(window));
+	CHECK(xuiWindowSetMaximized(window, 0) == XUI_OK && same(xuiWidgetGetRect(window), original));
+
+	CHECK(xuiWindowSetMaximized(window, 1) == XUI_OK && xuiWindowSetCollapsed(window, 1) == XUI_OK);
+	CHECK(xuiWindowSetMaximized(window, 0) == XUI_OK && xuiWindowIsCollapsed(window));
+	CHECK(xuiWindowSetCollapsed(window, 0) == XUI_OK && same(xuiWidgetGetRect(window), original));
+	CHECK(xuiWindowSetMaximized(window, 1) == XUI_OK && xuiSetViewportSize(context, 100, 70) == XUI_OK);
+	CHECK(xuiLayout(context) == XUI_OK);
+	CHECK(same(xuiWidgetGetWorldRect(window), (xui_rect_t){0, 0, 100, 70}));
+	CHECK(xuiSetViewportSize(context, 400, 300) == XUI_OK && xuiLayout(context) == XUI_OK);
+	CHECK(same(xuiWidgetGetWorldRect(window), (xui_rect_t){0, 0, 400, 300}));
+	CHECK(xuiGetLayoutStats(context, &stats) == XUI_OK && stats.bStabilized);
+	CHECK(xuiLayout(context) == XUI_OK && xuiGetLayoutStats(context, &stats) == XUI_OK && stats.iPassCount == 0);
+	CHECK(xuiWindowCreate(context, &initiallyMaximized, &d) == XUI_OK && xuiLayout(context) == XUI_OK);
+	CHECK(xuiWindowSetMaximized(initiallyMaximized, 0) == XUI_OK &&
+		same(xuiWidgetGetRect(initiallyMaximized), (xui_rect_t){0, 0, 300, 200}));
+	xuiDestroy(context);
+}
+
 int main(int argc, char** argv)
 {
 	frame_geometry();
 	if (argc < 2 || strcmp(argv[1], "--frame-only") != 0) {
 		window_geometry(1.75f);
 		window_geometry(1.5f);
+		window_system_geometry();
 	}
 	printf("xui_window_pixel_test: %d checks, %d failures\n", checks, failures);
 	return failures != 0;

@@ -100,7 +100,6 @@ typedef struct xui_window_resolved_t {
 	xui_font pFont;
 	float fTitleBarHeight;
 	float fBorderWidth;
-	float fResizeGrip;
 	float fButtonSize;
 	float fIconSize;
 	float fMinWidth;
@@ -370,7 +369,6 @@ static void __xuiWindowResolve(xui_widget pWidget, const xui_window_data_t* pDat
 	pResolved->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	pResolved->fTitleBarHeight = pData->fTitleBarHeight;
 	pResolved->fBorderWidth = pData->fBorderWidth;
-	pResolved->fResizeGrip = pData->fResizeGrip;
 	pResolved->fButtonSize = pData->fButtonSize;
 	pResolved->fIconSize = pData->fIconSize;
 	pResolved->fMinWidth = pData->fMinWidth;
@@ -408,7 +406,6 @@ static void __xuiWindowResolve(xui_widget pWidget, const xui_window_data_t* pDat
 	(void)__xuiWindowStyleColor(pWidget, "window.titlebar.topmost_color", &pResolved->iTopMostColor);
 	(void)__xuiWindowStyleFloat(pWidget, "window.titlebar.height", &pResolved->fTitleBarHeight);
 	(void)__xuiWindowStyleFloat(pWidget, "window.border.width", &pResolved->fBorderWidth);
-	(void)__xuiWindowStyleFloat(pWidget, "window.resize_grip", &pResolved->fResizeGrip);
 	(void)__xuiWindowStyleFloat(pWidget, "window.button.size", &pResolved->fButtonSize);
 	(void)__xuiWindowStyleFloat(pWidget, "window.icon.size", &pResolved->fIconSize);
 	(void)__xuiWindowStyleFloat(pWidget, "window.min_width", &pResolved->fMinWidth);
@@ -417,7 +414,6 @@ static void __xuiWindowResolve(xui_widget pWidget, const xui_window_data_t* pDat
 
 	if ( pResolved->fTitleBarHeight < 0.0f ) pResolved->fTitleBarHeight = 0.0f;
 	if ( pResolved->fButtonSize < 12.0f ) pResolved->fButtonSize = 12.0f;
-	if ( pResolved->fResizeGrip < 2.0f ) pResolved->fResizeGrip = 2.0f;
 }
 
 static void __xuiWindowFrameMetrics(const xui_window_data_t* pData,
@@ -426,7 +422,6 @@ static void __xuiWindowFrameMetrics(const xui_window_data_t* pData,
 	memset(pMetrics, 0, sizeof(*pMetrics));
 	pMetrics->fTitleBarHeight = pResolved->fTitleBarHeight;
 	pMetrics->fBorderWidth = pResolved->fBorderWidth;
-	pMetrics->fResizeGrip = pResolved->fResizeGrip;
 	pMetrics->fButtonSize = pResolved->fButtonSize;
 	pMetrics->fButtonGap = 4.0f;
 	pMetrics->fButtonInset = 5.0f;
@@ -473,17 +468,6 @@ static int __xuiWindowDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float f
 		return pProxy->drawRectFill(pProxy, pDraw, xuiInternalRectFromFloatNearest(fX, fY, fW, fH), iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
-}
-
-static int __xuiWindowDrawBottomSquareFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
-{
-	return __xuiWindowDrawRectFill(pProxy, pDraw, tRect, iColor);
-}
-
-static int __xuiWindowDrawBottomSquareStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iBottomFillColor, uint32_t iBorderColor)
-{
-	(void)iBottomFillColor;
-	return __xuiWindowDrawRectStroke(pProxy, pDraw, tRect, fWidth, iBorderColor);
 }
 
 static float __xuiWindowCollapsedHeight(const xui_window_data_t* pData, const xui_window_resolved_t* pResolved)
@@ -577,6 +561,11 @@ static xui_rect_t __xuiWindowClampRect(xui_widget pWidget, xui_window_data_t* pD
 	float fMinH;
 
 	tParent = __xuiWindowParentRect(pWidget);
+	if ( pData->bMaximized ) {
+		if ( pData->bCollapsed ) tParent.fH = __xuiWindowMin(tParent.fH,
+			xuiInternalSnapPixel(__xuiWindowCollapsedHeight(pData, pResolved)));
+		return tParent;
+	}
 	fMinW = __xuiWindowMinWidth(pData, pResolved);
 	fMinH = pData->bCollapsed ? __xuiWindowCollapsedHeight(pData, pResolved) : __xuiWindowMinHeight(pData, pResolved);
 	if ( pData->bCollapsed ) tRect.fH = 0;
@@ -645,6 +634,7 @@ static int __xuiWindowActivate(xui_widget pWidget, xui_window_data_t* pData, int
 {
 	xui_context pContext;
 	xui_widget pOverlayRoot;
+	xui_widget pFocus;
 	int bWasActive;
 	int iRet;
 
@@ -654,12 +644,13 @@ static int __xuiWindowActivate(xui_widget pWidget, xui_window_data_t* pData, int
 	if ( !xuiWidgetGetEffectiveVisible(pWidget) || !xuiWidgetGetEffectiveEnabled(pWidget) ) {
 		return XUI_ERROR_INVALID_STATE;
 	}
-	bWasActive = pData->bActive;
 	pContext = xuiWidgetGetContext(pWidget);
-	iRet = __xuiWindowDeactivateActive(pContext, pWidget);
-	if ( iRet != XUI_OK ) return iRet;
-	pData->bActive = 1;
-	pContext->pActiveWindow = pWidget;
+	pFocus = xuiGetFocusWidget(pContext);
+	if ( !xuiInternalInputFocusContains(pWidget, pFocus) ) pFocus = pWidget;
+	/* A blocked raise must not deactivate the window in the current modal scope. */
+	if ( !xuiInternalInputFocusAllowed(pContext, pFocus) ) return XUI_ERROR_INVALID_STATE;
+	if ( !bRaise && pContext->pActiveWindow == pWidget && pData->bActive &&
+	     pFocus == xuiGetFocusWidget(pContext) ) return XUI_OK;
 	iRet = __xuiWindowApplyLayerAndZ(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bRaise ) {
@@ -667,17 +658,24 @@ static int __xuiWindowActivate(xui_widget pWidget, xui_window_data_t* pData, int
 		if ( pWidget->pParent != pOverlayRoot ) {
 			iRet = (pWidget->pInternalOwner ? xuiInternalWidgetOverlayAttachPart((xui_widget)pWidget->pInternalOwner,NULL,pWidget,XUI_LAYER_FLOATING, pData->bTopMost ? XUI_WINDOW_Z_TOPMOST : XUI_WINDOW_Z_NORMAL) : xuiOverlayAttach(pContext,NULL,pWidget,XUI_LAYER_FLOATING, pData->bTopMost ? XUI_WINDOW_Z_TOPMOST : XUI_WINDOW_Z_NORMAL));
 			if ( iRet != XUI_OK ) return iRet;
+			if ( !__xuiWindowDataAlive(pWidget, pData) || !pData->bOpen ) return XUI_OK;
 			(void)__xuiWindowApplyLayerAndZ(pWidget, pData);
 		} else {
 			iRet = xuiOverlayBringToFront(pWidget);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
-	if ( !xuiInternalInputFocusContains(pWidget, xuiGetFocusWidget(pContext)) ) {
-		iRet = xuiSetFocusWidget(pContext, pWidget);
+	if ( xuiGetFocusWidget(pContext) != pFocus ) {
+		iRet = xuiSetFocusWidget(pContext, pFocus);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( !__xuiWindowDataAlive(pWidget, pData) ) return XUI_OK;
+	if ( !__xuiWindowDataAlive(pWidget, pData) || !pData->bOpen ||
+	     !xuiInternalInputFocusContains(pWidget, xuiGetFocusWidget(pContext)) ) return XUI_OK;
+	bWasActive = pData->bActive;
+	iRet = __xuiWindowDeactivateActive(pContext, pWidget);
+	if ( iRet != XUI_OK ) return iRet;
+	pData->bActive = 1;
+	pContext->pActiveWindow = pWidget;
 	if ( bWasActive ) return XUI_OK;
 	return __xuiWindowInvalidateChrome(pWidget, pData,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -708,58 +706,61 @@ static xui_widget __xuiWindowFindActiveInTree(xui_widget pRoot)
 }
 #endif
 
-static uint32_t __xuiWindowResizeEdgesAtData(xui_widget pWidget, xui_window_data_t* pData, const xui_window_resolved_t* pResolved, float fX, float fY)
+static uint32_t __xuiWindowResizeEdgesAtData(xui_widget pWidget, const xui_window_data_t* pData, float fX, float fY)
 {
 	xui_rect_t tWorld;
-	xui_internal_window_frame_metrics_t tMetrics;
+	xui_internal_window_frame_metrics_t tMetrics = {0};
 
-	if ( (pWidget == NULL) || (pData == NULL) || (pResolved == NULL) || !pData->bResizable || pData->bMaximized ) {
+	if ( !pData->bOpen || !pData->bResizable || pData->bMaximized ) {
 		return 0u;
 	}
 	tWorld = xuiWidgetGetWorldRect(pWidget);
-	__xuiWindowFrameMetrics(pData, pResolved, &tMetrics);
+	if ( pData->bShowTitleBar &&
+	     ((pData->bShowClose && __xuiWindowRectContains(pData->tCloseButtonRect, fX - tWorld.fX, fY - tWorld.fY)) ||
+	      (pData->bShowMaximize && __xuiWindowRectContains(pData->tMaximizeButtonRect, fX - tWorld.fX, fY - tWorld.fY)) ||
+	      (pData->bShowCollapse && __xuiWindowRectContains(pData->tCollapseButtonRect, fX - tWorld.fX, fY - tWorld.fY))) ) return 0u;
+	tMetrics.fResizeGrip = pData->fResizeGrip;
+	(void)__xuiWindowStyleFloat(pWidget, "window.resize_grip", &tMetrics.fResizeGrip);
+	tMetrics.iResizeEdges = pData->bCollapsed ?
+		pData->iResizeEdges & (XUI_WINDOW_EDGE_LEFT | XUI_WINDOW_EDGE_RIGHT) : pData->iResizeEdges;
+	tMetrics.bShowTitleBar = pData->bShowTitleBar;
+	tMetrics.bResizable = 1;
 	return xuiInternalWindowFrameResizeEdgesAt(tWorld, &tMetrics, fX, fY);
 }
 
 static int __xuiWindowQueryCursor(xui_widget pWidget, int iX, int iY, void* pUser)
 {
 	xui_window_data_t* pData = (xui_window_data_t*)pUser;
-	xui_window_resolved_t tResolved;
 	uint32_t iEdges;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_CURSOR_INHERIT;
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) return XUI_CURSOR_NOT_ALLOWED;
-	__xuiWindowResolve(pWidget, pData, &tResolved);
-	iEdges = __xuiWindowResizeEdgesAtData(pWidget, pData, &tResolved, (float)iX, (float)iY);
+	iEdges = __xuiWindowResizeEdgesAtData(pWidget, pData, (float)iX, (float)iY);
 	return xuiInternalWindowFrameResizeCursor(iEdges);
 }
 
-static int __xuiWindowHitMoveRegion(xui_widget pWidget, xui_window_data_t* pData, const xui_window_resolved_t* pResolved, const xui_event_t* pEvent)
+static xui_rect_t __xuiWindowTitleWorldRect(xui_widget pWidget, const xui_window_data_t* pData)
 {
-	xui_rect_t tWorld;
-	float fLocalX;
-	float fLocalY;
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	xui_rect_t tTitle = pData->tTitleBarRect;
+	tTitle.fX += tWorld.fX;
+	tTitle.fY += tWorld.fY;
+	return tTitle;
+}
 
-	if ( (pWidget == NULL) || (pData == NULL) || (pResolved == NULL) || (pEvent == NULL) ) {
-		return 0;
-	}
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	fLocalX = pEvent->fX - tWorld.fX;
-	fLocalY = pEvent->fY - tWorld.fY;
+static int __xuiWindowHitTitle(xui_widget pWidget, const xui_window_data_t* pData, const xui_event_t* pEvent)
+{
+	return pData->bShowTitleBar && pEvent->pTarget == pWidget &&
+		__xuiWindowRectContains(__xuiWindowTitleWorldRect(pWidget, pData), pEvent->fX, pEvent->fY);
+}
+
+static int __xuiWindowCanStartMove(xui_widget pWidget, const xui_window_data_t* pData, const xui_event_t* pEvent)
+{
+	if ( !pData->bMovable || pData->bMaximized ) return 0;
 	if ( pData->bDragAnywhere ) {
 		return (pEvent->pTarget == pWidget) || (pEvent->pTarget == pData->pClient);
 	}
-	if ( !pData->bShowTitleBar || pEvent->pTarget != pWidget ) {
-		return 0;
-	}
-	return __xuiWindowRectContains(xuiInternalRectFromFloatNearest(0.0f, 0.0f, tWorld.fW,
-		pResolved->fBorderWidth + pResolved->fTitleBarHeight), fLocalX, fLocalY);
-}
-
-static int __xuiWindowCanStartMove(xui_widget pWidget, xui_window_data_t* pData, const xui_window_resolved_t* pResolved, const xui_event_t* pEvent)
-{
-	if ( pData == NULL || !pData->bMovable || pData->bMaximized ) return 0;
-	return __xuiWindowHitMoveRegion(pWidget, pData, pResolved, pEvent);
+	return __xuiWindowHitTitle(pWidget, pData, pEvent);
 }
 
 static xui_rect_t __xuiWindowBuildInteractionRect(xui_widget pWidget, xui_window_data_t* pData, float fX, float fY)
@@ -772,7 +773,6 @@ static xui_rect_t __xuiWindowBuildInteractionRect(xui_widget pWidget, xui_window
 	float fMinW;
 	float fMinH;
 
-	__xuiWindowResolve(pWidget, pData, &tResolved);
 	tRect = pData->tDragStartRect;
 	fDX = fX - pData->fDragStartX;
 	fDY = fY - pData->fDragStartY;
@@ -780,6 +780,7 @@ static xui_rect_t __xuiWindowBuildInteractionRect(xui_widget pWidget, xui_window
 	if ( pData->iInteractionEdges == -1 ) {
 		return xuiInternalWindowFrameMove(tRect, tBounds, fDX, fDY);
 	}
+	__xuiWindowResolve(pWidget, pData, &tResolved);
 	fMinW = __xuiWindowMinWidth(pData, &tResolved);
 	fMinH = __xuiWindowMinHeight(pData, &tResolved);
 	return xuiInternalWindowFrameResize(tRect, tBounds, (uint32_t)pData->iInteractionEdges,
@@ -801,14 +802,12 @@ static xui_rect_t __xuiWindowInteractionWorldRect(xui_widget pWidget, xui_rect_t
 static int __xuiWindowUpdateInteractionAdorner(xui_widget pWidget, xui_window_data_t* pData, xui_rect_t tRect)
 {
 	xui_drag_adorner_primitive_t tPrimitive;
-	xui_window_resolved_t tResolved;
-
-	__xuiWindowResolve(pWidget, pData, &tResolved);
 	memset(&tPrimitive, 0, sizeof(tPrimitive));
 	tPrimitive.iType = XUI_DRAG_ADORNER_RECT_STROKE;
 	tPrimitive.tRect = __xuiWindowInteractionWorldRect(pWidget, tRect);
 	tPrimitive.fWidth = 2.0f;
-	tPrimitive.iColor = tResolved.iActiveBorderColor;
+	tPrimitive.iColor = pData->iActiveBorderColor;
+	(void)__xuiWindowStyleColor(pWidget, "window.border.active_color", &tPrimitive.iColor);
 	return xuiInternalDragAdornerSet(xuiWidgetGetContext(pWidget), pWidget, &tPrimitive, 1);
 }
 
@@ -944,16 +943,14 @@ static void __xuiWindowCancelButtonPress(xui_widget pWindow, xui_window_data_t* 
 
 static int __xuiWindowRequestClose(xui_widget pWidget, xui_window_data_t* pData)
 {
-	xui_window_close_proc onClose;
 	int iRet;
 
 	if ( pWidget == NULL || pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !pData->bOpen ) return XUI_OK;
-	onClose = pData->onClose;
 	iRet = xuiWindowSetOpen(pWidget, 0);
 	if ( iRet != XUI_OK || !__xuiWindowDataAlive(pWidget, pData) ) return iRet;
 	__xuiWindowIncrementCounter(&pData->iCloseCount);
-	if ( onClose != NULL ) XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onClose, xui_window_close_proc, pData->pCloseUser, pWidget);
+	XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onClose, xui_window_close_proc, pData->pCloseUser, pWidget);
 	return XUI_OK;
 }
 
@@ -1065,7 +1062,7 @@ static int __xuiWindowButtonEvent(xui_widget pButton, const xui_event_t* pEvent,
 			}
 			iRet = __xuiWindowActivate(pWindow, pData, 1);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( !__xuiWindowDataAlive(pWindow, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			if ( !__xuiWindowDataAlive(pWindow, pData) || !pData->bOpen ) return XUI_EVENT_DISPATCH_STOP;
 			iRet = __xuiWindowSetActivePart(pWindow, pData, iPart);
 			if ( iRet != XUI_OK ) {
 				(void)__xuiWindowSetActivePart(pWindow, pData, XUI_WINDOW_PART_NONE);
@@ -1158,7 +1155,7 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	uint32_t iBorder;
 	uint32_t iTitle;
 	uint32_t iTitleText;
-	uint32_t iBottomFill;
+	float fIconSize;
 	int iTextRight;
 	int iRet;
 
@@ -1180,10 +1177,9 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	iBorder = pData->bActive ? tResolved.iActiveBorderColor : tResolved.iBorderColor;
 	iTitle = pData->bActive ? tResolved.iTitleBarColor : tResolved.iInactiveTitleBarColor;
 	iTitleText = pData->bActive ? tResolved.iTitleTextColor : tResolved.iInactiveTitleTextColor;
-	iBottomFill = (pData->bCollapsed && pData->bShowTitleBar) ? iTitle : tResolved.iBackgroundColor;
-	iRet = __xuiWindowDrawBottomSquareFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
+	iRet = __xuiWindowDrawRectFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( pData->bShowTitleBar ) {
+	if ( pData->bShowTitleBar && pData->tTitleBarRect.fW > 0 && pData->tTitleBarRect.fH > 0 ) {
 		tTitle = pData->tTitleBarRect;
 		tTitle = xuiInternalSnapRect(tTitle);
 		iRet = __xuiWindowDrawRectFill(pProxy, pDraw, tTitle, iTitle);
@@ -1193,34 +1189,30 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( pData->bTopMost ) {
-			iRet = __xuiWindowDrawRectFill(pProxy, pDraw, (xui_rect_t){tTitle.fX, tTitle.fY, tTitle.fW, 2.0f}, tResolved.iTopMostColor);
+			iRet = __xuiWindowDrawRectFill(pProxy, pDraw, (xui_rect_t){tTitle.fX, tTitle.fY, tTitle.fW, tTitle.fH < 2 ? tTitle.fH : 2}, tResolved.iTopMostColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		tText = tTitle;
 		tText.fX += 8.0f;
-		tText.fW -= 16.0f;
 		iTextRight = tTitle.fX + tTitle.fW - 8;
-		if ( xuiWidgetGetVisible(pData->pCloseButton) ) iTextRight = pData->tCloseButtonRect.fX - 6;
-		if ( xuiWidgetGetVisible(pData->pMaximizeButton) && pData->tMaximizeButtonRect.fX < iTextRight ) iTextRight = pData->tMaximizeButtonRect.fX - 6;
-		if ( xuiWidgetGetVisible(pData->pCollapseButton) && pData->tCollapseButtonRect.fX < iTextRight ) iTextRight = pData->tCollapseButtonRect.fX - 6;
-		tText.fW = iTextRight - tText.fX;
-		if ( tText.fW < 0.0f ) tText.fW = 0.0f;
-		if ( pData->bHasIcon && pData->pIconSurface != NULL && pProxy->drawSurface != NULL ) {
+		if ( pData->tCloseButtonRect.fW > 0 && xuiWidgetGetVisible(pData->pCloseButton) ) iTextRight = pData->tCloseButtonRect.fX - 6;
+		if ( pData->tMaximizeButtonRect.fW > 0 && xuiWidgetGetVisible(pData->pMaximizeButton) && pData->tMaximizeButtonRect.fX < iTextRight ) iTextRight = pData->tMaximizeButtonRect.fX - 6;
+		if ( pData->tCollapseButtonRect.fW > 0 && xuiWidgetGetVisible(pData->pCollapseButton) && pData->tCollapseButtonRect.fX < iTextRight ) iTextRight = pData->tCollapseButtonRect.fX - 6;
+		fIconSize = __xuiWindowMin(tResolved.fIconSize, __xuiWindowMin(tTitle.fH, iTextRight - tText.fX));
+		if ( fIconSize > 0.0f && pData->bHasIcon && pData->pIconSurface != NULL && pProxy->drawSurface != NULL ) {
 			tIcon = xuiInternalRectFromFloatNearest(tTitle.fX + 8.0f,
-				tTitle.fY + (tTitle.fH - tResolved.fIconSize) * 0.5f,
-				tResolved.fIconSize, tResolved.fIconSize);
+				tTitle.fY + (tTitle.fH - fIconSize) * 0.5f, fIconSize, fIconSize);
 			iRet = pProxy->drawSurface(pProxy, pDraw, pData->pIconSurface, pData->tIconSrc, xuiInternalSnapRect(tIcon), XUI_COLOR_RGBA(255, 255, 255, 255), 0);
 			if ( iRet != XUI_OK ) return iRet;
 			tText.fX = tIcon.fX + tIcon.fW + 8.0f;
-			tText.fW = iTextRight - tText.fX;
-			if ( tText.fW < 0.0f ) tText.fW = 0.0f;
 		}
-		if ( (tResolved.pFont != NULL) && (pProxy->drawText != NULL) && (pData->sTitle[0] != '\0') ) {
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), iTitleText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		tText.fW = iTextRight - tText.fX;
+		if ( tText.fW > 0 && tResolved.pFont != NULL && pProxy->drawText != NULL && pData->sTitle[0] != '\0' ) {
+			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iTitleText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
-	return __xuiWindowDrawBottomSquareStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, iBottomFill, iBorder);
+	return __xuiWindowDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, iBorder);
 }
 
 static int __xuiWindowContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
@@ -1252,18 +1244,8 @@ static int __xuiWindowPrepare(xui_widget pWidget, void* pUser)
 	xui_window_data_t* pData = (xui_window_data_t*)pUser;
 	xui_window_resolved_t tResolved;
 	xui_thickness_t tPadding;
-	xui_rect_t tRect;
-	xui_rect_t tParent;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->bMaximized ) {
-		tRect = xuiWidgetGetRect(pWidget);
-		tParent = __xuiWindowParentRect(pWidget);
-		if ( !__xuiWindowRectEqual(tRect, tParent) ) {
-			iRet = __xuiWindowApplyRect(pWidget, pData, tParent);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-	}
 	__xuiWindowResolve(pWidget, pData, &tResolved);
 	tPadding.fLeft = xuiInternalSnapPixel(tResolved.fBorderWidth);
 	tPadding.fTop = xuiInternalSnapPixel(tResolved.fBorderWidth + (pData->bShowTitleBar ? tResolved.fTitleBarHeight : 0.0f));
@@ -1279,6 +1261,20 @@ static int __xuiWindowPrepare(xui_widget pWidget, void* pUser)
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetVisible(pData->pCloseButton,
 		pData->bShowTitleBar && pData->bShowClose);
 	return iRet;
+}
+
+static int __xuiWindowLayoutComplete(xui_widget pWidget, xui_rect_t tContentRect, void* pUser)
+{
+	xui_window_data_t* pData = (xui_window_data_t*)pUser;
+	xui_window_resolved_t tResolved = {0};
+	xui_rect_t tRect;
+	(void)tContentRect;
+	if ( pData == NULL || !pData->bMaximized ) return XUI_OK;
+	/* A viewport-only layout can reuse this window's prepared layout inputs.
+	 * Check the final size here and request another pass only when it changed. */
+	if ( pData->bCollapsed ) __xuiWindowResolve(pWidget, pData, &tResolved);
+	tRect = __xuiWindowClampRect(pWidget, pData, &tResolved, (xui_rect_t){0});
+	return __xuiWindowRectEqual(tRect, xuiWidgetGetRect(pWidget)) ? XUI_OK : xuiWidgetSetRect(pWidget, tRect);
 }
 
 static int __xuiWindowLayoutChildren(xui_widget pWidget, xui_rect_t tContentRect, void* pUser)
@@ -1330,7 +1326,6 @@ static int __xuiWindowLayoutChildren(xui_widget pWidget, xui_rect_t tContentRect
 static int __xuiWindowEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_window_data_t* pData;
-	xui_window_resolved_t tResolved;
 	xui_context pContext;
 	uint32_t iEdges;
 	xui_rect_t tRect;
@@ -1345,12 +1340,12 @@ static int __xuiWindowEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 	}
 	pContext = xuiWidgetGetContext(pWidget);
 	bLeftButton = (pEvent->iButton == 0) || (pEvent->iButton == XUI_POINTER_BUTTON_LEFT);
-	__xuiWindowResolve(pWidget, pData, &tResolved);
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_DOUBLE_CLICK:
-		if ( bLeftButton && pData->bResizable && pData->bMovable &&
+		if ( bLeftButton && pData->bResizable &&
 		     xuiWidgetGetEffectiveEnabled(pWidget) &&
-		     __xuiWindowHitMoveRegion(pWidget, pData, &tResolved, pEvent) ) {
+		     __xuiWindowHitTitle(pWidget, pData, pEvent) &&
+		     __xuiWindowResizeEdgesAtData(pWidget, pData, pEvent->fX, pEvent->fY) == 0u ) {
 			__xuiWindowCancelInteraction(pWidget, pData, 1);
 			iRet = xuiWindowSetMaximized(pWidget, !pData->bMaximized);
 			if ( iRet != XUI_OK ) return iRet;
@@ -1360,18 +1355,20 @@ static int __xuiWindowEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 	case XUI_EVENT_POINTER_DOWN:
 		if ( bLeftButton && xuiWidgetGetEffectiveEnabled(pWidget) &&
 		     __xuiWindowRectContains(xuiWidgetGetWorldRect(pWidget), pEvent->fX, pEvent->fY) ) {
-			iRet = __xuiWindowActivate(pWidget, pData, 1);
-			if ( iRet != XUI_OK ) return iRet;
-			if ( !__xuiWindowDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			if ( pEvent->iPhase != XUI_EVENT_PHASE_BUBBLE ) {
+				iRet = __xuiWindowActivate(pWidget, pData, 1);
+				if ( iRet != XUI_OK ) return iRet;
+				if ( !__xuiWindowDataAlive(pWidget, pData) || !pData->bOpen ) return XUI_EVENT_DISPATCH_STOP;
+			}
 			if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) {
 				return XUI_OK;
 			}
 			if ( pData->iInteractionEdges != 0 ) return XUI_EVENT_DISPATCH_STOP;
-			iEdges = __xuiWindowResizeEdgesAtData(pWidget, pData, &tResolved, pEvent->fX, pEvent->fY);
+			iEdges = __xuiWindowResizeEdgesAtData(pWidget, pData, pEvent->fX, pEvent->fY);
 			if ( iEdges != 0u ) {
 				pData->iInteractionEdges = (int)iEdges;
 				iPart = XUI_WINDOW_PART_RESIZE;
-			} else if ( __xuiWindowCanStartMove(pWidget, pData, &tResolved, pEvent) ) {
+			} else if ( __xuiWindowCanStartMove(pWidget, pData, pEvent) ) {
 				pData->iInteractionEdges = -1;
 				iPart = XUI_WINDOW_PART_TITLE_BAR;
 			} else {
@@ -1418,10 +1415,10 @@ static int __xuiWindowEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 			}
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		iEdges = __xuiWindowResizeEdgesAtData(pWidget, pData, &tResolved, pEvent->fX, pEvent->fY);
+		iEdges = __xuiWindowResizeEdgesAtData(pWidget, pData, pEvent->fX, pEvent->fY);
 		if ( iEdges != 0u ) {
 			(void)__xuiWindowSetHoverPart(pWidget, pData, XUI_WINDOW_PART_RESIZE);
-		} else if ( __xuiWindowCanStartMove(pWidget, pData, &tResolved, pEvent) ) {
+		} else if ( __xuiWindowCanStartMove(pWidget, pData, pEvent) ) {
 			(void)__xuiWindowSetHoverPart(pWidget, pData, XUI_WINDOW_PART_TITLE_BAR);
 		} else if ( pData->iHoverPart == XUI_WINDOW_PART_RESIZE || pData->iHoverPart == XUI_WINDOW_PART_TITLE_BAR ) {
 			(void)__xuiWindowSetHoverPart(pWidget, pData, XUI_WINDOW_PART_NONE);
@@ -1452,20 +1449,18 @@ static int __xuiWindowEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 		}
 		break;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
+		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		if ( __xuiWindowInteractionPointerMatches(pData, pEvent) ) {
 			__xuiWindowCancelInteraction(pWidget, pData, 0);
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_CONTEXT_MENU: {
-		xui_rect_t tWorld;
 		xui_rect_t tTitle;
 		float fX;
 		float fY;
 		if ( pData->onContext == NULL || pEvent->pTarget != pWidget || !pData->bShowTitleBar ) break;
-		tWorld = xuiWidgetGetWorldRect(pWidget);
-		tTitle = pData->tTitleBarRect;
-		tTitle.fX += tWorld.fX;
-		tTitle.fY += tWorld.fY;
+		tTitle = __xuiWindowTitleWorldRect(pWidget, pData);
+		if ( tTitle.fW <= 0 || tTitle.fH <= 0 ) break;
 		if ( pEvent->iKey != XUI_KEY_CONTEXT_MENU &&
 		     !__xuiWindowRectContains(tTitle, pEvent->fX, pEvent->fY) ) break;
 		xuiInternalContextMenuPoint(pEvent, tTitle, &fX, &fY);
@@ -1487,11 +1482,10 @@ static int __xuiWindowEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 		}
 		break;
 	case XUI_EVENT_FOCUS:
-		if ( pEvent->pTarget != pWidget ) return XUI_OK;
-		if ( xuiGetFocusWidget(pContext) == pWidget ) {
+		if ( pEvent->iPhase != XUI_EVENT_PHASE_BUBBLE && xuiGetFocusWidget(pContext) == pEvent->pTarget ) {
 			(void)__xuiWindowActivate(pWidget, pData, 0);
 		}
-		return XUI_EVENT_DISPATCH_STOP;
+		return pEvent->pTarget == pWidget ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 	case XUI_EVENT_BLUR:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -1770,6 +1764,10 @@ static int __xuiWindowInit(xui_widget pWidget, void* pTypeData, const void* pCre
 	tInitial = xuiWidgetGetRect(pWidget);
 	if ( tInitial.fW <= 0.0f ) tInitial.fW = 300.0f;
 	if ( tInitial.fH <= 0.0f ) tInitial.fH = pData->bCollapsed ? 32.0f : 200.0f;
+	if ( pData->bMaximized ) {
+		pData->tRestoreRect = tInitial;
+		if ( pData->bCollapsed ) pData->tRestoreRect.fH = pData->fExpandedHeight;
+	}
 	iRet = xuiWidgetSetRect(pWidget, tInitial);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bOpen ) {
@@ -1906,6 +1904,7 @@ XUI_API xui_widget_type xuiWindowGetType(xui_context pContext)
 		tDesc.onContentMeasure = __xuiWindowContentMeasure;
 		tDesc.onLayoutPrepare = __xuiWindowPrepare;
 		tDesc.onLayoutChildren = __xuiWindowLayoutChildren;
+		tDesc.onLayoutComplete = __xuiWindowLayoutComplete;
 		tDesc.onCacheRender = __xuiWindowCacheRender;
 		tDesc.onQueryCursor = __xuiWindowQueryCursor;
 		__xuiWindowDefaultLayout(&tDesc.tLayout);
@@ -2184,12 +2183,14 @@ static int __xuiWindowSetOpenInternal(xui_widget pWidget, xui_window_data_t* pDa
 		}
 		pData->bOpen = 1;
 		iRet = xuiWidgetSetVisible(pWidget, 1);
+		if ( !__xuiWindowDataAlive(pWidget, pData) || !pData->bOpen ) return iRet;
 		if ( iRet != XUI_OK ) goto open_failed;
 		iRet = (pWidget->pInternalOwner ? xuiInternalWidgetOverlayAttachPart((xui_widget)pWidget->pInternalOwner,NULL,pWidget,iOpenLayer, iOpenZ) : xuiOverlayAttach(xuiWidgetGetContext(pWidget),NULL,pWidget,iOpenLayer, iOpenZ));
+		if ( !__xuiWindowDataAlive(pWidget, pData) || !pData->bOpen ) return iRet;
 		if ( iRet != XUI_OK ) goto open_failed;
 		if ( xuiWidgetGetEffectiveEnabled(pWidget) ) {
 			iRet = __xuiWindowActivate(pWidget, pData, bRaise);
-			if ( !__xuiWindowDataAlive(pWidget, pData) ) return iRet;
+			if ( !__xuiWindowDataAlive(pWidget, pData) || !pData->bOpen ) return iRet;
 			if ( iRet != XUI_OK ) goto open_failed;
 		} else {
 			pData->bActive = 0;
@@ -2205,13 +2206,16 @@ static int __xuiWindowSetOpenInternal(xui_widget pWidget, xui_window_data_t* pDa
 		(void)xuiWidgetSetVisible(pWidget, 0);
 		return iRet;
 	}
-	__xuiWindowCancelInteraction(pWidget, pData, 1);
-	__xuiWindowCancelButtonPress(pWidget, pData, 1);
-	iRet = xuiWidgetSetVisible(pWidget, 0);
-	if ( iRet != XUI_OK ) return iRet;
+	/* Hiding can synchronously deliver capture-loss callbacks. Publish the
+	 * closed state before dispatch, and do not touch a destroyed window. */
 	pData->bOpen = 0;
 	pData->bActive = 0;
 	if ( pWidget->pContext->pActiveWindow == pWidget ) pWidget->pContext->pActiveWindow = NULL;
+	__xuiWindowCancelInteraction(pWidget, pData, 1);
+	__xuiWindowCancelButtonPress(pWidget, pData, 1);
+	(void)__xuiWindowSetHoverPart(pWidget, pData, XUI_WINDOW_PART_NONE);
+	iRet = xuiWidgetSetVisible(pWidget, 0);
+	if ( iRet != XUI_OK || !__xuiWindowDataAlive(pWidget, pData) ) return iRet;
 	__xuiWindowIncrementCounter(&pData->iChangeCount);
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
@@ -2219,8 +2223,14 @@ static int __xuiWindowSetOpenInternal(xui_widget pWidget, xui_window_data_t* pDa
 XUI_API int xuiWindowSetOpen(xui_widget pWidget, int bOpen)
 {
 	xui_window_data_t* pData = __xuiWindowGetData(pWidget);
+	xui_context pContext;
+	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiWindowSetOpenInternal(pWidget, pData, bOpen, 1);
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiWindowSetOpenInternal(pWidget, pData, bOpen, 1);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiWindowIsOpen(xui_widget pWidget)
@@ -2397,7 +2407,6 @@ XUI_API int xuiWindowSetCollapsed(xui_widget pWidget, int bCollapsed)
 		if ( tRect.fH > fCollapsedHeight ) pData->fExpandedHeight = tRect.fH;
 		tRect.fH = 0;
 	} else {
-		if ( pData->fExpandedHeight < fCollapsedHeight + 48.0f ) pData->fExpandedHeight = fCollapsedHeight + 96.0f;
 		tRect = xuiInternalRectFromFloatNearest(tRect.fX, tRect.fY, tRect.fW, pData->fExpandedHeight);
 	}
 	pData->bCollapsed = bCollapsed;
@@ -2463,10 +2472,14 @@ XUI_API int xuiWindowSetMaximized(xui_widget pWidget, int bMaximized)
 		pData->bMaximized = 1;
 		tRect = __xuiWindowParentRect(pWidget);
 		iRet = __xuiWindowApplyRect(pWidget, pData, tRect);
-		if ( iRet == XUI_OK ) pData->tRestoreRect = tOldRect;
+		if ( iRet == XUI_OK ) {
+			pData->tRestoreRect = tOldRect;
+			if ( bOldCollapsed ) pData->tRestoreRect.fH = xuiInternalSnapPixel(fOldExpandedHeight);
+		}
 	} else {
 		pData->bMaximized = 0;
 		if ( pData->tRestoreRect.fW > 0.0f && pData->tRestoreRect.fH > 0.0f ) {
+			pData->fExpandedHeight = pData->tRestoreRect.fH;
 			iRet = __xuiWindowApplyRect(pWidget, pData, pData->tRestoreRect);
 		} else iRet = XUI_OK;
 	}
@@ -2493,8 +2506,14 @@ XUI_API int xuiWindowIsMaximized(xui_widget pWidget)
 XUI_API int xuiWindowBringToFront(xui_widget pWidget)
 {
 	xui_window_data_t* pData = __xuiWindowGetData(pWidget);
+	xui_context pContext;
+	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiWindowActivate(pWidget, pData, 1);
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiWindowActivate(pWidget, pData, 1);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiWindowSetTopMost(xui_widget pWidget, int bTopMost)
@@ -2748,10 +2767,8 @@ XUI_API xui_rect_t xuiWindowGetCloseButtonRect(xui_widget pWidget)
 XUI_API uint32_t xuiWindowGetResizeEdgesAt(xui_widget pWidget, float fX, float fY)
 {
 	xui_window_data_t* pData = __xuiWindowGetData(pWidget);
-	xui_window_resolved_t tResolved;
 	if ( pData == NULL ) return 0u;
-	__xuiWindowResolve(pWidget, pData, &tResolved);
-	return __xuiWindowResizeEdgesAtData(pWidget, pData, &tResolved, fX, fY);
+	return __xuiWindowResizeEdgesAtData(pWidget, pData, fX, fY);
 }
 
 XUI_API int xuiWindowGetHoverPart(xui_widget pWidget)

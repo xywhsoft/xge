@@ -17,6 +17,7 @@
 typedef struct xui_window_test_events_t {
 	int iCloseCount;
 	int bDestroyOnClose;
+	int bObservedHidden;
 	xui_widget* ppWindow;
 } xui_window_test_events_t;
 
@@ -80,6 +81,7 @@ static void __xuiWindowClosed(xui_widget pWidget, void* pUser)
 	pEvents = (xui_window_test_events_t*)pUser;
 	if ( pEvents != NULL ) {
 		pEvents->iCloseCount++;
+		pEvents->bObservedHidden = !xuiWindowIsOpen(pWidget) && !xuiWidgetGetEffectiveVisible(pWidget);
 		if ( pEvents->bDestroyOnClose ) {
 			xuiWidgetDestroy(pWidget);
 			if ( pEvents->ppWindow != NULL ) *pEvents->ppWindow = NULL;
@@ -117,7 +119,7 @@ static int __xuiWindowAddFixedChild(xui_context pContext, xui_widget pWindow)
 	return xuiWidgetGetParent(pChild) == xuiWindowGetClientWidget(pWindow) ? XUI_OK : XUI_ERROR;
 }
 
-int main(void)
+static int __xuiWindowExistingTests(void)
 {
 	xui_test_proxy_state_t tState;
 	xui_window_test_events_t tEvents;
@@ -839,6 +841,230 @@ cleanup:
 	if ( iFailed ) {
 		return 1;
 	}
-	printf("xui_window_test passed\n");
 	return 0;
+}
+
+static int __xuiWindowTestContext(xui_context* ppContext, xui_test_proxy_state_t* pProxy)
+{
+	xui_widget pRoot;
+	xuiTestProxyInit(pProxy);
+	return xuiCreate(ppContext) == XUI_OK && xuiSetProxy(*ppContext, &pProxy->tProxy) == XUI_OK &&
+		xuiSetViewportSize(*ppContext, 640, 480) == XUI_OK &&
+		xuiWidgetCreate(*ppContext, &pRoot) == XUI_OK && xuiSetRootWidget(*ppContext, pRoot) == XUI_OK;
+}
+
+typedef struct xui_window_context_test_t {
+	int iCalls;
+	float fX, fY;
+} xui_window_context_test_t;
+
+static int __xuiWindowContextMenu(xui_widget pWidget, int iPart, float fX, float fY, void* pUser)
+{
+	xui_window_context_test_t* pState = (xui_window_context_test_t*)pUser;
+	if ( pWidget != NULL && iPart == XUI_WINDOW_PART_TITLE_BAR ) ++pState->iCalls;
+	pState->fX = fX;
+	pState->fY = fY;
+	return XUI_EVENT_DISPATCH_STOP;
+}
+
+#define XUI_TITLE_EXPECT(expr, msg) \
+	do { if ( !(expr) ) { printf("xui_window_test failed: %s\n", (msg)); iFailed = 1; } } while ( 0 )
+
+static int __xuiWindowTitleTest(void)
+{
+	xui_context pContext = NULL;
+	xui_test_proxy_state_t tProxy;
+	xui_widget pWindow;
+	xui_event_t tEvent = { .iSize = sizeof(tEvent), .iType = XUI_EVENT_POINTER_DOUBLE_CLICK,
+		.iButton = XUI_POINTER_BUTTON_LEFT };
+	xui_rect_t tWorld, tTitle, tButton;
+	xui_window_context_test_t tMenu = {0};
+	int bCaptured;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy), "title test context");
+	XUI_TEST_CHECK(xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
+		xuiWidgetSetRect(pWindow, (xui_rect_t){30, 40, 280, 230}) == XUI_OK &&
+		xuiWindowSetChrome(pWindow, 30, 8, 55, 20) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"title test setup");
+	tWorld = xuiWidgetGetWorldRect(pWindow);
+	tTitle = xuiWindowGetTitleBarRect(pWindow);
+	tButton = xuiWindowGetCloseButtonRect(pWindow);
+	XUI_TITLE_EXPECT(xuiWindowGetResizeEdgesAt(pWindow, tWorld.fX + tButton.fX + 2,
+		tWorld.fY + tButton.fY + 2) == 0u &&
+		xuiQueryCursor(pContext, tWorld.fX + tButton.fX + 2, tWorld.fY + tButton.fY + 2) != XUI_CURSOR_RESIZE_EW,
+		"caption button takes priority over an overlapping resize grip");
+	tEvent.pTarget = pWindow;
+	tEvent.fX = tWorld.fX + 90;
+	tEvent.fY = tWorld.fY + 4;
+	XUI_TEST_CHECK(__xuiWindowDispatchDown(pContext, tEvent.fX, tEvent.fY) == XUI_OK, "border pointer down");
+	bCaptured = xuiGetPointerCapture(pContext) != NULL;
+	XUI_TEST_CHECK(__xuiWindowDispatchUp(pContext, tEvent.fX, tEvent.fY) == XUI_OK, "border pointer up");
+	XUI_TITLE_EXPECT(!bCaptured, "top border below the resize strip is not a title drag");
+	XUI_TITLE_EXPECT(xuiDispatchEvent(pContext, &tEvent) == XUI_OK && !xuiWindowIsMaximized(pWindow),
+		"top border is not a title double-click");
+	XUI_TEST_CHECK(xuiWindowSetMaximized(pWindow, 0) == XUI_OK && xuiLayout(pContext) == XUI_OK, "reset border double-click state");
+	tEvent.fY = tWorld.fY + tTitle.fY + 5;
+	XUI_TITLE_EXPECT(xuiWindowSetShowMaximize(pWindow, 0) == XUI_OK &&
+		xuiDispatchEvent(pContext, &tEvent) == XUI_OK && xuiWindowIsMaximized(pWindow),
+		"hiding the maximize button keeps the title double-click command");
+	XUI_TEST_CHECK(xuiWindowSetMaximized(pWindow, 0) == XUI_OK && xuiLayout(pContext) == XUI_OK, "reset hidden maximize state");
+	XUI_TITLE_EXPECT(xuiWindowSetShowMaximize(pWindow, 1) == XUI_OK && xuiWindowSetMovable(pWindow, 0) == XUI_OK &&
+		xuiDispatchEvent(pContext, &tEvent) == XUI_OK && xuiWindowIsMaximized(pWindow),
+		"title double-click maximizes a resizable but non-movable window");
+	XUI_TEST_CHECK(xuiWindowSetMaximized(pWindow, 0) == XUI_OK && xuiWindowSetDragAnywhere(pWindow, 1) == XUI_OK &&
+		xuiWindowSetMovable(pWindow, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"drag-anywhere setup");
+	tEvent.pTarget = xuiWindowGetClientWidget(pWindow);
+	tEvent.fY = tWorld.fY + tTitle.fY + tTitle.fH + 5;
+	XUI_TITLE_EXPECT(xuiDispatchEvent(pContext, &tEvent) == XUI_OK && !xuiWindowIsMaximized(pWindow),
+		"drag-anywhere does not turn a client double-click into a maximize command");
+	XUI_TEST_CHECK(xuiWindowSetMaximized(pWindow, 0) == XUI_OK && xuiLayout(pContext) == XUI_OK, "reset client double-click state");
+	XUI_TEST_CHECK(xuiWindowSetContextMenu(pWindow, __xuiWindowContextMenu, &tMenu) == XUI_OK,
+		"register title context callback");
+	tEvent.pTarget = pWindow;
+	tEvent.iType = XUI_EVENT_CONTEXT_MENU;
+	XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tEvent) == XUI_OK && tMenu.iCalls == 0, "client point does not open title menu");
+	tEvent.fY = tWorld.fY + tTitle.fY;
+	XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tEvent) == XUI_OK && tMenu.iCalls == 1 &&
+		tMenu.fX == tEvent.fX && tMenu.fY == tEvent.fY, "title top pixel anchors title menu at pointer");
+	tEvent.iKey = XUI_KEY_CONTEXT_MENU;
+	XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tEvent) == XUI_OK && tMenu.iCalls == 2 &&
+		tMenu.fX == tWorld.fX + tTitle.fX && tMenu.fY == tWorld.fY + tTitle.fY + tTitle.fH,
+		"keyboard title menu anchors to the title rectangle");
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed;
+}
+#undef XUI_TITLE_EXPECT
+
+static int __xuiWindowModalTest(void)
+{
+	xui_context pContext = NULL;
+	xui_test_proxy_state_t tProxy;
+	xui_msgbox pBox = NULL, pNested = NULL;
+	xui_widget pWindow, pChild, pModal, pModalButton, pNestedWindow;
+	xui_msgbox_desc_t tDesc = { .iSize = sizeof(tDesc), .sTitle = "Modal", .sMessage = "Focus",
+		.bHasModal = 1, .bModal = 1 };
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy), "modal test context");
+	XUI_TEST_CHECK(xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pChild) == XUI_OK && xuiWidgetSetFocusable(pChild, 1) == XUI_OK &&
+		xuiWindowAddChild(pWindow, pChild) == XUI_OK && xuiSetFocusWidget(pContext, pChild) == XUI_OK,
+		"background window focus");
+	XUI_TEST_CHECK(xuiMsgBoxCreate(pContext, &pBox, &tDesc) == XUI_OK && xuiMsgBoxSetOpen(pBox, 1) == XUI_OK,
+		"open modal Window wrapper");
+	pModal = xuiMsgBoxGetWindowWidget(pBox);
+	pModalButton = xuiMsgBoxGetButtonWidget(pBox, 0);
+	XUI_TEST_CHECK(pModalButton != NULL && xuiGetFocusWidget(pContext) == pModalButton && xuiWindowGetActive(pContext) == pModal,
+		"modal owns focus and active Window");
+	XUI_TEST_CHECK(xuiWindowBringToFront(pWindow) == XUI_ERROR_INVALID_STATE && !xuiWindowIsActive(pWindow) &&
+		xuiWindowGetActive(pContext) == pModal && xuiGetFocusWidget(pContext) == pModalButton,
+		"blocked raise cannot replace modal active Window or focus");
+	XUI_TEST_CHECK(xuiMsgBoxCreate(pContext, &pNested, &tDesc) == XUI_OK && xuiMsgBoxSetOpen(pNested, 1) == XUI_OK,
+		"open nested modal Window wrapper");
+	pNestedWindow = xuiMsgBoxGetWindowWidget(pNested);
+	XUI_TEST_CHECK(xuiWindowBringToFront(pModal) == XUI_ERROR_INVALID_STATE && xuiWindowGetActive(pContext) == pNestedWindow &&
+		xuiFocusNext(pContext, 1) == XUI_OK && xuiGetFocusWidget(pContext) == xuiMsgBoxGetButtonWidget(pNested, 0),
+		"nested modal blocks lower modal raise and confines Tab focus");
+	XUI_TEST_CHECK(xuiMsgBoxSetOpen(pNested, 0) == XUI_OK && xuiSetFocusWidget(pContext, pModalButton) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiWindowGetActive(pContext) == pModal,
+		"focusing a child in the remaining modal reactivates its Window");
+	XUI_TEST_CHECK(xuiMsgBoxSetOpen(pBox, 0) == XUI_OK && xuiSetFocusWidget(pContext, pChild) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiWindowGetActive(pContext) == pWindow,
+		"focusing a background child after modal close reactivates its Window");
+cleanup:
+	if ( pNested != NULL ) xuiMsgBoxDestroy(pNested);
+	if ( pBox != NULL ) xuiMsgBoxDestroy(pBox);
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed;
+}
+
+typedef struct xui_window_hide_test_t {
+	xui_context pContext;
+	xui_widget pWindow;
+	int iCalls;
+	int bWasClosed;
+	int bDestroyContext;
+} xui_window_hide_test_t;
+
+static int __xuiWindowCaptureLost(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	xui_window_hide_test_t* pState = (xui_window_hide_test_t*)pUser;
+	if ( pEvent->pTarget != pWidget ) return XUI_OK;
+	pState->iCalls++;
+	pState->bWasClosed = !xuiWindowIsOpen(pState->pWindow) && !xuiWidgetGetEffectiveVisible(pState->pWindow);
+	if ( pState->bDestroyContext ) {
+		xuiDestroy(pState->pContext);
+		pState->pContext = NULL;
+	} else {
+		xuiWidgetDestroy(pState->pWindow);
+	}
+	return XUI_OK;
+}
+
+static int __xuiWindowHideTest(int bDestroyContext)
+{
+	xui_window_hide_test_t tState = { .bDestroyContext = bDestroyContext };
+	xui_test_proxy_state_t tProxy;
+	xui_widget pChild;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(__xuiWindowTestContext(&tState.pContext, &tProxy), "hide test context");
+	XUI_TEST_CHECK(xuiWindowCreate(tState.pContext, &tState.pWindow, NULL) == XUI_OK &&
+		xuiWidgetCreate(tState.pContext, &pChild) == XUI_OK && xuiWindowAddChild(tState.pWindow, pChild) == XUI_OK &&
+		xuiWidgetSetEventHandler(pChild, XUI_EVENT_POINTER_CAPTURE_LOST, __xuiWindowCaptureLost, &tState) == XUI_OK &&
+		xuiSetPointerCapture(tState.pContext, pChild) == XUI_OK,
+		"capture child before hiding window");
+	XUI_TEST_CHECK(xuiWindowSetOpen(tState.pWindow, 0) == XUI_OK && tState.iCalls == 1 && tState.bWasClosed &&
+		(tState.pContext == NULL || (xuiGetPointerCapture(tState.pContext) == NULL && xuiWindowGetActive(tState.pContext) == NULL)),
+		"hiding sends one synchronous child capture loss and tolerates destruction");
+cleanup:
+	if ( tState.pContext != NULL ) xuiDestroy(tState.pContext);
+	return iFailed;
+}
+
+static int __xuiWindowAccessibilityTest(void)
+{
+	xui_context pContext = NULL;
+	xui_test_proxy_state_t tProxy;
+	xui_window_test_events_t tEvents = {0};
+	xui_accessible_node_t tNode = { .iSize = sizeof(tNode) };
+	xui_widget pWindow;
+	uint32_t iCloseMask = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_CLOSE);
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy), "accessibility test context");
+	XUI_TEST_CHECK(xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK && xuiWindowSetTitle(pWindow, "Named Window") == XUI_OK &&
+		xuiWindowSetClose(pWindow, __xuiWindowClosed, &tEvents) == XUI_OK && xuiWindowSetCollapsed(pWindow, 1) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiWidgetGetAccessibleNode(pWindow, 0, &tNode) == XUI_OK &&
+		tNode.iRole == XUI_ACCESSIBLE_ROLE_WINDOW && tNode.sName != NULL && strcmp(tNode.sName, "Named Window") == 0 &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_COLLAPSED) != 0 && (tNode.iActions & iCloseMask) != 0,
+		"accessible window name, collapsed state and Close action");
+	XUI_TEST_CHECK(xuiWindowSetShowClose(pWindow, 0) == XUI_OK && xuiWidgetGetAccessibleNode(pWindow, 0, &tNode) == XUI_OK &&
+		(tNode.iActions & iCloseMask) == 0 &&
+	xuiWidgetPerformAccessibleAction(pWindow, tNode.iId, XUI_ACCESSIBLE_ACTION_CLOSE, NULL) == XUI_ERROR_UNSUPPORTED &&
+		xuiWindowIsOpen(pWindow) && tEvents.iCloseCount == 0, "disabled Close command is unavailable to accessibility");
+	XUI_TEST_CHECK(xuiInputKeyDown(pContext, XUI_KEY_F4, XUI_MOD_ALT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiWindowIsOpen(pWindow) && tEvents.iCloseCount == 0, "disabled Close command ignores Alt+F4");
+	XUI_TEST_CHECK(xuiWindowSetShowClose(pWindow, 1) == XUI_OK &&
+		xuiWidgetPerformAccessibleAction(pWindow, tNode.iId, XUI_ACCESSIBLE_ACTION_CLOSE, NULL) == XUI_OK &&
+		!xuiWindowIsOpen(pWindow) && !xuiWidgetGetVisible(pWindow) && xuiWindowGetCloseCount(pWindow) == 1 &&
+		tEvents.iCloseCount == 1 && tEvents.bObservedHidden, "accessible Close hides the window and notifies exactly once");
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed;
+}
+
+int main(void)
+{
+	int iFailed = __xuiWindowExistingTests();
+	iFailed += __xuiWindowTitleTest();
+	iFailed += __xuiWindowModalTest();
+	iFailed += __xuiWindowHideTest(0);
+	iFailed += __xuiWindowHideTest(1);
+	iFailed += __xuiWindowAccessibilityTest();
+	if ( !iFailed ) printf("xui_window_test passed\n");
+	return iFailed != 0;
 }

@@ -619,6 +619,26 @@ int main(void)
 	(void)xuiWidgetSetRect(xuiFileDialogGetWindowWidget(pDialog), (xui_rect_t){72.0f, 48.0f, 620.0f, 430.0f});
 	iRet = xuiLayout(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "dialog relayout after resize");
+	{
+		xui_widget pWindow = xuiFileDialogGetWindowWidget(pDialog);
+		xui_rect_t tRestore = xuiWidgetGetRect(pWindow);
+		xui_rect_t tTitle = xuiWindowGetTitleBarRect(pWindow);
+		xui_rect_t tWindow = xuiWidgetGetWorldRect(pWindow);
+		xui_event_t tDouble = { .iType = XUI_EVENT_POINTER_DOUBLE_CLICK, .pTarget = pWindow,
+			.iButton = XUI_POINTER_BUTTON_LEFT, .fX = tWindow.fX + tTitle.fX + 20,
+			.fY = tWindow.fY + tTitle.fY + tTitle.fH / 2 };
+		XUI_TEST_CHECK(!xuiWindowGetShowMaximize(pWindow) && xuiDispatchEvent(pContext, &tDouble) == XUI_OK &&
+			xuiWindowIsMaximized(pWindow) && xuiLayout(pContext) == XUI_OK, "title double-click maximizes file dialog without a maximize button");
+		tTitle = xuiWindowGetTitleBarRect(pWindow);
+		tWindow = xuiWidgetGetWorldRect(pWindow);
+		tDouble.fX = tWindow.fX + tTitle.fX + 20;
+		tDouble.fY = tWindow.fY + tTitle.fY + tTitle.fH / 2;
+		XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tDouble) == XUI_OK && !xuiWindowIsMaximized(pWindow) &&
+			xuiLayout(pContext) == XUI_OK, "second title double-click restores file dialog");
+		tWindow = xuiWidgetGetRect(pWindow);
+		XUI_TEST_CHECK(tWindow.fX == tRestore.fX && tWindow.fY == tRestore.fY &&
+			tWindow.fW == tRestore.fW && tWindow.fH == tRestore.fH, "dialog restores its exact pre-maximize bounds");
+	}
 	tRect = xuiWidgetGetWorldRect(xuiFileDialogGetNameInputWidget(pDialog));
 	tWorld = xuiWidgetGetWorldRect(xuiFileDialogGetFilterComboWidget(pDialog));
 	XUI_TEST_CHECK(tRect.fY == tWorld.fY && tRect.fH >= 28.0f && tRect.fW >= 120.0f && tWorld.fW >= 176.0f, "resized name filter row");
