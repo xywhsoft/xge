@@ -818,9 +818,9 @@ static xui_button_rect_t __xuiButtonZeroRect(void)
 	return (xui_button_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
 }
 
-static void __xuiButtonLayoutContent(xui_widget pWidget, xui_button_data_t* pData, const xui_button_resolved_t* pResolved, xui_button_content_t* pContent)
+static void __xuiButtonLayoutContent(xui_widget pWidget, xui_button_data_t* pData,
+	const xui_button_resolved_t* pResolved, xui_rect_t tPixelContent, xui_button_content_t* pContent)
 {
-	xui_rect_t tPixelContent;
 	xui_button_rect_t tContent;
 	xui_vec2_t tTextSize;
 	float fIconSize;
@@ -836,12 +836,7 @@ static void __xuiButtonLayoutContent(xui_widget pWidget, xui_button_data_t* pDat
 	int bVertical;
 
 	memset(pContent, 0, sizeof(*pContent));
-	tPixelContent = xuiWidgetGetContentRect(pWidget);
-	if ( (tPixelContent.fW <= 0) || (tPixelContent.fH <= 0) ) {
-		tPixelContent = xuiWidgetGetRect(pWidget);
-		tPixelContent.fX = 0;
-		tPixelContent.fY = 0;
-	}
+	if ( tPixelContent.fW <= 0.0f || tPixelContent.fH <= 0.0f ) return;
 	tContent = (xui_button_rect_t){tPixelContent.fX, tPixelContent.fY, tPixelContent.fW, tPixelContent.fH};
 	pContent->tIconRect = __xuiButtonZeroRect();
 	pContent->tTextRect = tContent;
@@ -987,6 +982,7 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	xui_button_content_t tContent;
 	xui_proxy pProxy;
 	xui_rect_t tRect;
+	xui_rect_t tContentRect;
 	xui_rect_t tSrc;
 	xui_rect_t tBadge;
 	xui_rect_t tIconRect;
@@ -1041,15 +1037,16 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 			return iRet;
 		}
 	}
-	__xuiButtonLayoutContent(pWidget, pData, &tResolved, &tContent);
+	tContentRect = xuiWidgetGetContentRect(pWidget);
+	__xuiButtonLayoutContent(pWidget, pData, &tResolved, tContentRect, &tContent);
 	tIconRect = xuiInternalRectFromFloatNearest(tContent.tIconRect.fX, tContent.tIconRect.fY,
 		tContent.tIconRect.fW, tContent.tIconRect.fH);
 	tTextRect = xuiInternalRectFromFloatNearest(tContent.tTextRect.fX, tContent.tTextRect.fY,
 		tContent.tTextRect.fW, tContent.tTextRect.fH);
 	bHasIcon = (pData->pIconSurface != NULL) && (tResolved.fIconSize > 0.0f);
-	if ( !bHasIcon ) tTextRect = xuiWidgetGetContentRect(pWidget);
+	if ( !bHasIcon ) tTextRect = tContentRect;
 	bHasText = (pData->sText != NULL) && (pData->sText[0] != '\0') && (tResolved.pFont != NULL);
-	if ( bHasIcon && (__xuiButtonColorAlpha(tResolved.iIconColor) != 0) ) {
+	if ( bHasIcon && tIconRect.fW > 0.0f && tIconRect.fH > 0.0f && (__xuiButtonColorAlpha(tResolved.iIconColor) != 0) ) {
 		tSrc = __xuiButtonSurfaceSrc(pProxy, pData->pIconSurface, pData->tIconSrc);
 		iRet = __xuiButtonDrawSurfacePiece(pProxy, pDraw, pData->pIconSurface, tSrc, tIconRect, tResolved.iIconColor);
 		if ( iRet != XUI_OK ) {
@@ -1076,7 +1073,8 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 			}
 		}
 	}
-	if ( pData->bBadgeVisible ) {
+	if ( pData->bBadgeVisible && (pData->iBadgeAnchor == XUI_BUTTON_BADGE_WIDGET_TOP_RIGHT ||
+	     (tContentRect.fW > 0.0f && tContentRect.fH > 0.0f)) ) {
 		tBadge = __xuiButtonLayoutBadge(pWidget, pData, &tContent);
 		if ( pData->pBadgeSurface != NULL ) {
 			tSrc = __xuiButtonSurfaceSrc(pProxy, pData->pBadgeSurface, pData->tBadgeSrc);
