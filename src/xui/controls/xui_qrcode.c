@@ -13,6 +13,8 @@
 #define XUI_QRCODE_DEFAULT_SIZE		160.0f
 #define XUI_QRCODE_DEFAULT_PADDING	8.0f
 #define XUI_QRCODE_QUIET_ZONE_MODULES	4
+#define XUI_QRCODE_MODULE_DARK		0x01u
+#define XUI_QRCODE_MODULE_FUNCTION	0x02u
 
 typedef struct xui_qrcode_matrix_t {
 	uint8_t arrModules[XUI_QRCODE_MAX_MODULES];
@@ -780,9 +782,9 @@ static int __xuiQrCodeEncodeMatrix(const char* sValue, int iMinVersion, int iMax
 	int iCodewordLen;
 	int iSize;
 	int iMask;
+	int i;
 	int iPenalty;
 	int iBestPenalty;
-	int iBestMask;
 	int iRet;
 	int iPayloadLen;
 
@@ -813,21 +815,20 @@ static int __xuiQrCodeEncodeMatrix(const char* sValue, int iMinVersion, int iMax
 	__xuiQrCodeDrawFunctionPatterns(arrBase, arrFunction, iVersion);
 	__xuiQrCodeDrawCodewords(arrBase, arrFunction, iSize, arrCodewords, iCodewordLen);
 	iBestPenalty = 0x7fffffff;
-	iBestMask = 0;
 	for ( iMask = 0; iMask < 8; iMask++ ) {
 		__xuiQrCodeApplyMask(arrBase, arrFunction, arrCandidate, iSize, iMask);
 		iPenalty = __xuiQrCodePenalty(arrCandidate, iSize);
 		if ( iPenalty < iBestPenalty ) {
 			iBestPenalty = iPenalty;
-			iBestMask = iMask;
 			memcpy(arrBest, arrCandidate, (size_t)(iSize * iSize));
 		}
 	}
-	(void)iBestMask;
 	memset(pMatrix, 0, sizeof(*pMatrix));
 	pMatrix->iVersion = iVersion;
 	pMatrix->iSize = iSize;
-	memcpy(pMatrix->arrModules, arrBest, (size_t)(iSize * iSize));
+	for ( i = 0; i < iSize * iSize; ++i ) {
+		pMatrix->arrModules[i] = arrBest[i] | (arrFunction[i] != 0 ? XUI_QRCODE_MODULE_FUNCTION : 0u);
+	}
 	if ( pValueLength != NULL ) *pValueLength = iPayloadLen;
 	return XUI_OK;
 }
@@ -934,6 +935,47 @@ static int __xuiQrCodeLayoutField(xui_rect_t tContent, int iModuleCount, float f
 	return 0;
 }
 
+static int __xuiQrCodeIconCoversFunction(const xui_qrcode_data_t* pData, int iModuleSize, int iSide)
+{
+	int iOffset = (pData->iModuleCount * iModuleSize - iSide) / 2;
+	int iFirst = iOffset / iModuleSize;
+	int iLast = (iOffset + iSide - 1) / iModuleSize;
+	int iX;
+	int iY;
+	for ( iY = iFirst; iY <= iLast; ++iY ) {
+		for ( iX = iFirst; iX <= iLast; ++iX ) {
+			if ( (pData->arrModules[__xuiQrCodeIndex(pData->iModuleCount, iX, iY)] &
+			      XUI_QRCODE_MODULE_FUNCTION) != 0u ) return 1;
+		}
+	}
+	return 0;
+}
+
+static int __xuiQrCodeLayoutIcon(const xui_qrcode_data_t* pData, xui_rect_t tField, int iModuleSize,
+	xui_rect_t* pIcon, xui_rect_t* pPlate)
+{
+	float fIcon = pData->fIconSize > 0.0f ? pData->fIconSize : tField.fW * 0.22f;
+	float fLimit = tField.fW * 0.32f;
+	int iPad = __xuiQrCodeAlpha(pData->iBackgroundColor) != 0 ? (iModuleSize < 4 ? iModuleSize : 4) : 0;
+	int iLow = 0;
+	int iHigh = (int)(fIcon < fLimit ? fIcon : fLimit) + iPad * 2;
+	int iOffset;
+	int iIcon;
+
+	/* The square plate and logo must both leave all encoded function modules intact. */
+	while ( iLow < iHigh ) {
+		int iMid = iLow + (iHigh - iLow + 1) / 2;
+		if ( __xuiQrCodeIconCoversFunction(pData, iModuleSize, iMid) ) iHigh = iMid - 1;
+		else iLow = iMid;
+	}
+	iIcon = iLow - iPad * 2;
+	if ( iIcon < 2 ) return 0;
+	iOffset = (tField.fW - iLow) / 2;
+	*pPlate = (xui_rect_t){tField.fX + iOffset, tField.fY + iOffset, iLow, iLow};
+	*pIcon = (xui_rect_t){pPlate->fX + iPad, pPlate->fY + iPad, iIcon, iIcon};
+	return 1;
+}
+
 static int __xuiQrCodeCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_qrcode_data_t* pData;
@@ -944,9 +986,8 @@ static int __xuiQrCodeCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	xui_rect_t tModule;
 	xui_rect_t tIcon;
 	xui_rect_t tIconSrc;
+	xui_rect_t tIconPlate;
 	float fModuleSize;
-	float fQrSize;
-	float fIconSize;
 	int iRunStart;
 	int iX;
 	int iY;
@@ -979,12 +1020,12 @@ static int __xuiQrCodeCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 		&tField, &fModuleSize) ) {
 		return XUI_OK;
 	}
-	fQrSize = tField.fW;
 	for ( iY = 0; iY < tResolved.iModuleCount; iY++ ) {
 		iRunStart = -1;
 		for ( iX = 0; iX <= tResolved.iModuleCount; iX++ ) {
 			if ( (iX < tResolved.iModuleCount) &&
-		     (tResolved.arrModules[__xuiQrCodeIndex(tResolved.iModuleCount, iX, iY)] != 0) ) {
+			     ((tResolved.arrModules[__xuiQrCodeIndex(tResolved.iModuleCount, iX, iY)] &
+			      XUI_QRCODE_MODULE_DARK) != 0u) ) {
 				if ( iRunStart < 0 ) iRunStart = iX;
 			} else if ( iRunStart >= 0 ) {
 				tModule = xuiInternalSnapRect((xui_rect_t){
@@ -998,27 +1039,14 @@ static int __xuiQrCodeCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 			}
 		}
 	}
-	if ( tResolved.pIconSurface != NULL && pProxy->drawSurface != NULL ) {
-		fIconSize = tResolved.fIconSize;
-		if ( fIconSize <= 0.0f ) {
-			fIconSize = fQrSize * 0.22f;
-		}
-		if ( fIconSize > fQrSize * 0.32f ) {
-			fIconSize = fQrSize * 0.32f;
-		}
-		if ( fIconSize > 0.0f && __xuiQrCodeSurfaceSource(pWidget, tResolved.pIconSurface, tResolved.tIconSrc, &tIconSrc) == XUI_OK ) {
-			tIcon = xuiInternalSnapRect((xui_rect_t){
-				tField.fX + (tField.fW - fIconSize) * 0.5f,
-				tField.fY + (tField.fH - fIconSize) * 0.5f,
-				fIconSize,
-				fIconSize});
-			if ( __xuiQrCodeAlpha(tResolved.iBackgroundColor) != 0 ) {
-				iRet = pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect((xui_rect_t){tIcon.fX - 4.0f, tIcon.fY - 4.0f, tIcon.fW + 8.0f, tIcon.fH + 8.0f}), tResolved.iBackgroundColor);
-				if ( iRet != XUI_OK ) return iRet;
-			}
-			iRet = pProxy->drawSurface(pProxy, pDraw, tResolved.pIconSurface, tIconSrc, tIcon, XUI_COLOR_WHITE, 0);
+	if ( tResolved.pIconSurface != NULL && pProxy->drawSurface != NULL &&
+	     __xuiQrCodeLayoutIcon(&tResolved, tField, (int)fModuleSize, &tIcon, &tIconPlate) &&
+	     __xuiQrCodeSurfaceSource(pWidget, tResolved.pIconSurface, tResolved.tIconSrc, &tIconSrc) == XUI_OK ) {
+		if ( __xuiQrCodeAlpha(tResolved.iBackgroundColor) != 0 ) {
+			iRet = pProxy->drawRectFill(pProxy, pDraw, tIconPlate, tResolved.iBackgroundColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
+		return pProxy->drawSurface(pProxy, pDraw, tResolved.pIconSurface, tIconSrc, tIcon, XUI_COLOR_WHITE, 0);
 	}
 	return XUI_OK;
 }
@@ -1429,7 +1457,7 @@ XUI_API int xuiQrCodeGetModule(xui_widget pWidget, int iX, int iY)
 	if ( pData == NULL || iX < 0 || iY < 0 || iX >= pData->iModuleCount || iY >= pData->iModuleCount ) {
 		return -1;
 	}
-	return pData->arrModules[__xuiQrCodeIndex(pData->iModuleCount, iX, iY)] != 0;
+	return (pData->arrModules[__xuiQrCodeIndex(pData->iModuleCount, iX, iY)] & XUI_QRCODE_MODULE_DARK) != 0u;
 }
 
 XUI_API int xuiQrCodeGetChangeCount(xui_widget pWidget)

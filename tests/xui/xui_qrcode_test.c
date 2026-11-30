@@ -15,6 +15,9 @@
 	} while ( 0 )
 
 static xui_draw_rect_fill_proc g_xuiQrCodeDrawRectFill;
+static xui_draw_surface_proc g_xuiQrCodeDrawSurface;
+static xui_surface g_xuiQrCodeIcon;
+static int g_xuiQrCodeIconDrawCount;
 static uint32_t g_xuiQrCodeTraceColor;
 static xui_rect_t g_xuiQrCodeTraceBounds;
 static xui_rect_t g_xuiQrCodeTraceFirstRect;
@@ -81,6 +84,13 @@ static int __xuiQrCodeTraceRectFill(xui_proxy pProxy, xui_draw_context pDraw,
 	return g_xuiQrCodeDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
+static int __xuiQrCodeTraceSurface(xui_proxy pProxy, xui_draw_context pDraw,
+	xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+{
+	if ( g_xuiQrCodeIcon != NULL && pSurface == g_xuiQrCodeIcon ) ++g_xuiQrCodeIconDrawCount;
+	return g_xuiQrCodeDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst, iColor, iFlags);
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -124,6 +134,8 @@ int main(void)
 	xuiTestProxyInit(&tState);
 	g_xuiQrCodeDrawRectFill = tState.tProxy.drawRectFill;
 	tState.tProxy.drawRectFill = __xuiQrCodeTraceRectFill;
+	g_xuiQrCodeDrawSurface = tState.tProxy.drawSurface;
+	tState.tProxy.drawSurface = __xuiQrCodeTraceSurface;
 	__xuiQrCodeTraceReset(0u);
 
 	iRet = xuiCreate(&pContext);
@@ -222,6 +234,7 @@ int main(void)
 
 	iRet = xuiTestSurfaceCreate(&tState, &pIcon, 16, 16, XUI_SURFACE_USAGE_TARGET);
 	XUI_TEST_CHECK(iRet == XUI_OK && pIcon != NULL, "icon create");
+	g_xuiQrCodeIcon = pIcon;
 	iRet = xuiQrCodeSetIcon(pQrCode, pIcon, (xui_rect_t){0.0f, 0.0f, 16.0f, 16.0f}, 28.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "set icon");
 	XUI_TEST_CHECK(xuiQrCodeGetIcon(pQrCode) == pIcon && xuiQrCodeGetIconSize(pQrCode) == 28.0f, "icon getter");
@@ -271,6 +284,12 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && tNode.iRole == XUI_ACCESSIBLE_ROLE_IMAGE &&
 		strcmp(tNode.sName, "hello") == 0 && strcmp(tNode.sValue, "hello") == 0,
 		"qrcode accessibility");
+	XUI_TEST_CHECK(tNode.iActions == 0u && !xuiWidgetGetFocusable(pQrCode) && !xuiWidgetGetTabStop(pQrCode),
+		"image is a passive accessibility and Tab node");
+	XUI_TEST_CHECK(xuiWidgetSetEnabled(pRoot, 0) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pQrCode, 0, &tNode) == XUI_OK &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_DISABLED) != 0u &&
+		xuiWidgetSetEnabled(pRoot, 1) == XUI_OK, "image inherits disabled state");
 	iAccessibilityRevision = xuiWidgetGetAccessibilityRevision(pQrCode);
 
 	XUI_TEST_CHECK(xuiQrCodeSetPadding(pQrCode, NAN) == XUI_ERROR_INVALID_ARGUMENT,
@@ -342,8 +361,10 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "layout");
 	tFullRect = (xui_rect_i_t){0, 0, 260, 220};
 	__xuiQrCodeTraceReset(XUI_COLOR_RGBA(18, 112, 214, 255));
+	g_xuiQrCodeIconDrawCount = 0;
 	iRet = xuiRender(pContext, pTarget, &tFullRect, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render");
+	XUI_TEST_CHECK(g_xuiQrCodeIconDrawCount == 1, "normal-size QR preserves its center icon");
 	pCache = xuiWidgetGetCacheSurface(pQrCode, 0);
 	XUI_TEST_CHECK(pCache != NULL, "cache surface");
 	XUI_TEST_CHECK(xuiTestSurfaceGetRectFillCount(pTarget) > 0 || xuiTestSurfaceGetDrawCount(pTarget) > 0, "draw count");
@@ -385,11 +406,14 @@ int main(void)
 	iRet = xuiLayout(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "layout minimum qrcode");
 	__xuiQrCodeTraceReset(XUI_COLOR_RGBA(18, 112, 214, 255));
+	g_xuiQrCodeIconDrawCount = 0;
 	iRet = xuiRender(pContext, pTarget, &tFullRect, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK && g_xuiQrCodeTraceCount > 0 &&
 		g_xuiQrCodeTraceFirstRect.fX == 4.0f && g_xuiQrCodeTraceFirstRect.fY == 4.0f &&
 		g_xuiQrCodeTraceFirstRect.fW == 7.0f && g_xuiQrCodeTraceFirstRect.fH == 1.0f,
 		"minimum qrcode uses one-pixel modules and four-pixel quiet zone");
+	XUI_TEST_CHECK(g_xuiQrCodeIconDrawCount == 0,
+		"minimum-size QR drops a logo that would cover function modules");
 	iRet = xuiQrCodeSetPadding(pQrCode, 6.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "restore qrcode padding");
 	iRet = xuiWidgetSetRect(pQrCode, (xui_rect_t){20.0f, 20.0f, 180.0f, 180.0f});
@@ -433,6 +457,12 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "restore version after dirty flag check");
 	iRet = xuiRender(pContext, pTarget, &tFullRect, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render after version dirty flag check");
+	XUI_TEST_CHECK(xuiQrCodeSetVersionRange(pQrCode, 7, 7) == XUI_OK, "set version with center alignment");
+	g_xuiQrCodeIconDrawCount = 0;
+	XUI_TEST_CHECK(xuiRender(pContext, pTarget, &tFullRect, 1) == XUI_OK && g_xuiQrCodeIconDrawCount == 0,
+		"center alignment pattern is not covered by the logo");
+	XUI_TEST_CHECK(xuiQrCodeSetVersionRange(pQrCode, 1, 1) == XUI_OK &&
+		xuiRender(pContext, pTarget, &tFullRect, 1) == XUI_OK, "restore version after logo geometry check");
 	xuiTestSurfaceReset(pCache);
 	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pIcon,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
@@ -442,19 +472,30 @@ int main(void)
 	iRet = xuiRender(pContext, pTarget, &tFullRect, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pCache) > 0,
 		"icon generation invalidates qrcode cache");
+	xuiTestSurfaceReset(pCache);
+	XUI_TEST_CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiTestSurfaceGetDrawCount(pCache) == 0, "unchanged icon generation does not redraw");
+	{
+		int iChildren = xuiWidgetGetChildCount(pRoot);
+		int iDestroyed = xuiTestProxyGetSurfaceDestroyCount(&tState);
+		XUI_TEST_CHECK(xuiWidgetDestroyChecked(pQrCode) == XUI_OK &&
+			xuiWidgetGetChildCount(pRoot) == iChildren - 1 &&
+			xuiTestProxyGetSurfaceDestroyCount(&tState) == iDestroyed + 1,
+			"destroy detaches the QR and releases just its cache, not the borrowed icon");
+	}
 
 cleanup:
 	if ( pBudget != NULL ) {
 		xrtAllocationBudgetFree(pBudget);
+	}
+	if ( pContext != NULL ) {
+		xuiDestroy(pContext);
 	}
 	if ( pTarget != NULL ) {
 		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
 	}
 	if ( pIcon != NULL ) {
 		tState.tProxy.surfaceDestroy(&tState.tProxy, pIcon);
-	}
-	if ( pContext != NULL ) {
-		xuiDestroy(pContext);
 	}
 	if ( iFailed ) {
 		return 1;
