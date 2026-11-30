@@ -16,6 +16,10 @@ typedef struct picker_test_t {
 	xui_surface pTarget;
 	xui_icon_id iFirst;
 	xui_icon_id iLast;
+	xui_icon_id iFirstDrawn;
+	xui_rect_t tFirstDrawRect;
+	xui_icon_id iOldChange;
+	xui_icon_id iNewChange;
 	int iDraws;
 	int iChanges;
 	int iReentryResult;
@@ -24,20 +28,23 @@ typedef struct picker_test_t {
 static int draw_icon(xui_icon pIcon, xui_painter pPainter, xui_rect_t tRect,
 	const xui_icon_draw_desc_t* pDesc, void* pUser)
 {
-	(void)pIcon;
+	picker_test_t* pTest = (picker_test_t*)pUser;
 	(void)pPainter;
-	(void)tRect;
 	(void)pDesc;
-	((picker_test_t*)pUser)->iDraws++;
+	if ( pTest->iDraws++ == 0 ) {
+		pTest->iFirstDrawn = xuiIconGetId(pIcon);
+		pTest->tFirstDrawRect = tRect;
+	}
 	return XUI_OK;
 }
 
 static void on_change(xui_widget pWidget, xui_icon_id iOld, xui_icon_id iNew, void* pUser)
 {
 	(void)pWidget;
-	(void)iOld;
-	(void)iNew;
-	((picker_test_t*)pUser)->iChanges++;
+	picker_test_t* pTest = (picker_test_t*)pUser;
+	pTest->iOldChange = iOld;
+	pTest->iNewChange = iNew;
+	pTest->iChanges++;
 }
 
 static int add_icons(picker_test_t* pTest, int iCount)
@@ -275,6 +282,183 @@ static int superseded_commit(picker_test_t* pTest)
 	return 1;
 }
 
+static void reselect_on_close(xui_widget pPopup, int bOpen, void* pUser)
+{
+	picker_test_t* pTest = (picker_test_t*)pUser;
+	(void)pPopup;
+	if ( bOpen ) return;
+	pTest->iReentryResult = xuiIconPickerSetSelectedId(pTest->pPicker, pTest->iFirst);
+	if ( pTest->iReentryResult == XUI_OK )
+		pTest->iReentryResult = xuiIconPickerSetSelectedId(pTest->pPicker, pTest->iLast);
+}
+
+static int reselected_commit(picker_test_t* pTest)
+{
+	CHECK(open_picker(pTest) && key(pTest, XUI_KEY_END, 0u));
+	CHECK(xuiPopupSetChange(xuiIconPickerGetPopupWidget(pTest->pPicker), reselect_on_close, pTest) == XUI_OK);
+	pTest->iReentryResult = XUI_ERROR_INVALID_STATE;
+	CHECK(key(pTest, XUI_KEY_ENTER, 0u));
+	CHECK(pTest->iReentryResult == XUI_OK && !xuiIconPickerIsOpen(pTest->pPicker));
+	CHECK(xuiIconPickerGetSelectedId(pTest->pPicker) == pTest->iLast && xuiGetFocusWidget(pTest->pContext) == pTest->pPicker);
+	CHECK(pTest->iChanges == 0 && xuiIconPickerGetChangeCount(pTest->pPicker) == 0);
+	return 1;
+}
+
+static int page_and_escape(picker_test_t* pTest)
+{
+	xui_widget pFrame = xuiIconPickerGetFrameWidget(pTest->pPicker);
+	float fOffset;
+	CHECK(xuiIconPickerSetSelectedId(pTest->pPicker, pTest->iFirst) == XUI_OK);
+	CHECK(open_picker(pTest) && key(pTest, XUI_KEY_RIGHT, 0u) && key(pTest, XUI_KEY_PAGE_DOWN, 0u));
+	CHECK(xuiIconPickerGetFocusIndex(pTest->pPicker) == 7);
+	CHECK(xuiScrollFrameGetOffset(pFrame, NULL, &fOffset) == XUI_OK && fOffset > 0.0f);
+	CHECK(key(pTest, XUI_KEY_PAGE_UP, 0u) && xuiIconPickerGetFocusIndex(pTest->pPicker) == 1);
+	CHECK(key(pTest, XUI_KEY_END, 0u) && xuiIconPickerGetFocusIndex(pTest->pPicker) == 16);
+	CHECK(key(pTest, XUI_KEY_ESCAPE, 0u) && !xuiIconPickerIsOpen(pTest->pPicker));
+	CHECK(xuiGetFocusWidget(pTest->pContext) == pTest->pPicker && xuiIconPickerGetSelectedId(pTest->pPicker) == pTest->iFirst);
+	CHECK(pTest->iChanges == 0 && open_picker(pTest) && xuiIconPickerGetFocusIndex(pTest->pPicker) == 0);
+	CHECK(key(pTest, XUI_KEY_SPACE, 0u) && !xuiIconPickerIsOpen(pTest->pPicker) && pTest->iChanges == 0);
+	CHECK(open_picker(pTest) && key(pTest, XUI_KEY_END, 0u) && key(pTest, XUI_KEY_ENTER, 0u));
+	CHECK(pTest->iChanges == 1 && pTest->iOldChange == pTest->iFirst && pTest->iNewChange == pTest->iLast);
+	CHECK(xuiIconPickerGetSelectedId(pTest->pPicker) == pTest->iLast && xuiGetFocusWidget(pTest->pContext) == pTest->pPicker);
+	return 1;
+}
+
+static int fractional_tail_hit(picker_test_t* pTest)
+{
+	xui_rect_t tWorld, tLast;
+	float fX, fY;
+	CHECK(xuiIconPickerSetSpacing(pTest->pPicker, 5.5f, 4.5f, 7.0f) == XUI_OK);
+	CHECK(open_picker(pTest) && xuiIconPickerEnsureVisible(pTest->pPicker, pTest->iLast) == XUI_OK);
+	tWorld = xuiWidgetGetWorldRect(xuiIconPickerGetViewportWidget(pTest->pPicker));
+	tLast = xuiIconPickerGetItemRect(pTest->pPicker, 16);
+	fX = tWorld.fX + tLast.fX;
+	fY = tWorld.fY + tLast.fY + tLast.fH * 0.5f;
+	CHECK(pointer(pTest, fX - 2, fY, 1) && pointer(pTest, fX - 2, fY, 0)); /* Gap left of the cell. */
+	CHECK(pointer(pTest, fX + tLast.fW + 12, fY, 1) && pointer(pTest, fX + tLast.fW + 12, fY, 0)); /* Empty column. */
+	CHECK(pointer(pTest, fX + 12, tWorld.fY + tLast.fY - 2, 1) && pointer(pTest, fX + 12, tWorld.fY + tLast.fY - 2, 0));
+	CHECK(xuiIconPickerIsOpen(pTest->pPicker) && pTest->iChanges == 0);
+	CHECK(pointer(pTest, fX + 12, fY, 1) && pointer(pTest, fX + 12, fY, 0));
+	CHECK(!xuiIconPickerIsOpen(pTest->pPicker) && pTest->iChanges == 1 && pTest->iNewChange == pTest->iLast);
+	return 1;
+}
+
+static int silent_scroll_draws(picker_test_t* pTest)
+{
+	xui_widget pFrame = xuiIconPickerGetFrameWidget(pTest->pPicker);
+	xui_rect_t tWorld, tItem;
+	float fX, fY;
+	float fHeight, fGap;
+	CHECK(open_picker(pTest) && render(pTest) && pTest->iFirstDrawn == pTest->iFirst);
+	CHECK(xuiIconPickerGetCellSize(pTest->pPicker, NULL, &fHeight) == XUI_OK);
+	CHECK(xuiIconPickerGetSpacing(pTest->pPicker, NULL, &fGap, NULL) == XUI_OK);
+	pTest->iDraws = 0;
+	CHECK(render(pTest) && pTest->iDraws == 0);
+	CHECK(xuiScrollFrameSetOffset(pFrame, 0.0f, 4.0f * (fHeight + fGap)) == XUI_OK);
+	CHECK(render(pTest));
+	printf("  silent scroll: %d draws, first ID %u\n", pTest->iDraws, (unsigned)pTest->iFirstDrawn);
+	CHECK(pTest->iDraws > 0 && pTest->iDraws <= 12 && pTest->iFirstDrawn == pTest->iFirst + 12u);
+	pTest->iDraws = 0;
+	CHECK(render(pTest) && pTest->iDraws == 0);
+	tWorld = xuiWidgetGetWorldRect(xuiIconPickerGetViewportWidget(pTest->pPicker));
+	tItem = xuiIconPickerGetItemRect(pTest->pPicker, 12);
+	fX = tWorld.fX + tItem.fX + tItem.fW * 0.5f;
+	fY = tWorld.fY + tItem.fY + tItem.fH * 0.5f;
+	CHECK(xuiInputPointerMove(pTest->pContext, (int)fX, (int)fY, 0u) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(pTest->pContext) == XUI_OK && xuiIconPickerGetHoverIndex(pTest->pPicker) == 12);
+	CHECK(render(pTest));
+	pTest->iDraws = 0;
+	CHECK(xuiScrollFrameSetOffset(pFrame, 0.0f, 5.0f * (fHeight + fGap)) == XUI_OK);
+	CHECK(render(pTest) && xuiIconPickerGetHoverIndex(pTest->pPicker) == -1);
+	CHECK(pTest->iDraws > 0 && pTest->iDraws <= 12 && pTest->iFirstDrawn == pTest->iFirst + 15u);
+	CHECK(pointer(pTest, fX, fY, 1) && pointer(pTest, fX, fY, 0));
+	CHECK(!xuiIconPickerIsOpen(pTest->pPicker) && pTest->iChanges == 1 && pTest->iNewChange == pTest->iFirst + 15u);
+	return 1;
+}
+
+static int horizontal_offset_hit(picker_test_t* pTest)
+{
+	xui_widget pFrame = xuiIconPickerGetFrameWidget(pTest->pPicker);
+	xui_widget pViewport = xuiIconPickerGetViewportWidget(pTest->pPicker);
+	xui_rect_t tWorld, tFirst, tSecond;
+	float fContentWidth, fContentHeight, fOffsetX, fPadding;
+	int iX, iY;
+	CHECK(xuiIconPickerSetSpacing(pTest->pPicker, 4.5f, 4.0f, 7.0f) == XUI_OK);
+	CHECK(open_picker(pTest) && render(pTest));
+	CHECK(xuiWidgetIsType(pFrame, xuiScrollFrameGetType(pTest->pContext)));
+	CHECK(xuiScrollFrameGetContentSize(pFrame, &fContentWidth, &fContentHeight) == XUI_OK);
+	/* IconPicker normally fits the grid horizontally. Expand the borrowed frame's
+	 * model to exercise clipping and the same offset through paint and input. */
+	CHECK(xuiScrollFrameSetContentSize(pFrame, fContentWidth + 64.0f, fContentHeight) == XUI_OK);
+	CHECK(xuiLayout(pTest->pContext) == XUI_OK);
+	CHECK(xuiScrollFrameSetOffset(pFrame, 24.5f, 0.0f) == XUI_OK);
+	CHECK(xuiScrollFrameGetOffset(pFrame, &fOffsetX, NULL) == XUI_OK && fOffsetX == 24.5f);
+	pTest->iDraws = 0;
+	CHECK(render(pTest) && pTest->iDraws > 0 && pTest->iFirstDrawn == pTest->iFirst);
+	tFirst = xuiIconPickerGetItemRect(pTest->pPicker, 0);
+	tSecond = xuiIconPickerGetItemRect(pTest->pPicker, 1);
+	CHECK(tFirst.fX < 0.0f && tFirst.fX + tFirst.fW > 0.0f);
+	CHECK(xuiIconPickerGetSpacing(pTest->pPicker, NULL, NULL, &fPadding) == XUI_OK);
+	CHECK(pTest->tFirstDrawRect.fX == tFirst.fX + (int)fPadding);
+	tWorld = xuiWidgetGetWorldRect(pViewport);
+	iY = tWorld.fY + tFirst.fH / 2;
+	iX = tWorld.fX + tFirst.fX + tFirst.fW - 1;
+	CHECK(xuiInputPointerMove(pTest->pContext, iX, iY, 0u) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(pTest->pContext) == XUI_OK && xuiIconPickerGetHoverIndex(pTest->pPicker) == 0);
+	iX = tWorld.fX + tSecond.fX - 1;
+	CHECK(pointer(pTest, iX, iY, 1) && pointer(pTest, iX, iY, 0));
+	CHECK(xuiIconPickerIsOpen(pTest->pPicker) && pTest->iChanges == 0);
+	iX = tWorld.fX + tSecond.fX;
+	CHECK(xuiScrollFrameGetOffset(pFrame, &fOffsetX, NULL) == XUI_OK && fOffsetX == 24.5f);
+	CHECK(xuiInputPointerMove(pTest->pContext, iX, iY, 0u) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(pTest->pContext) == XUI_OK && xuiIconPickerGetHoverIndex(pTest->pPicker) == 1);
+	CHECK(tSecond.fX == 28);
+	CHECK(pointer(pTest, iX, iY, 1) && xuiGetPointerCapture(pTest->pContext) == pViewport);
+	CHECK(xuiScrollFrameGetOffset(pFrame, &fOffsetX, NULL) == XUI_OK && fOffsetX == 24.5f);
+	CHECK(pointer(pTest, iX, iY, 0));
+	CHECK(!xuiIconPickerIsOpen(pTest->pPicker) && pTest->iChanges == 1 && pTest->iNewChange == pTest->iFirst + 1u);
+	return 1;
+}
+
+static int idle_prepare_visits(picker_test_t* pTest)
+{
+	xui_render_stats_t tClosed = {0}, tOpen = {0}, tReclosed = {0};
+	int i;
+	for ( i = 0; i < 127; ++i ) {
+		xui_widget pPicker;
+		CHECK(xuiIconPickerCreate(pTest->pContext, &pPicker, NULL) == XUI_OK);
+		CHECK(xuiWidgetSetRect(pPicker, (xui_rect_t){200 + i % 8 * 50, 10 + i / 8 * 28, 48, 26}) == XUI_OK);
+		CHECK(xuiWidgetAddChild(pTest->pRoot, pPicker) == XUI_OK);
+	}
+	for ( i = 0; i < 4; ++i ) CHECK(render(pTest));
+	CHECK(xuiGetRenderStats(pTest->pContext, &tClosed) == XUI_OK);
+	CHECK(open_picker(pTest));
+	for ( i = 0; i < 4; ++i ) CHECK(render(pTest));
+	CHECK(xuiGetRenderStats(pTest->pContext, &tOpen) == XUI_OK);
+	CHECK(xuiIconPickerClose(pTest->pPicker) == XUI_OK);
+	for ( i = 0; i < 4; ++i ) CHECK(render(pTest));
+	CHECK(xuiGetRenderStats(pTest->pContext, &tReclosed) == XUI_OK);
+	printf("  prepare visits with 128 pickers: closed=%d one open=%d reclosed=%d\n",
+		tClosed.iPrepareVisitedWidgets, tOpen.iPrepareVisitedWidgets, tReclosed.iPrepareVisitedWidgets);
+	CHECK(tClosed.iPrepareVisitedWidgets == 0 && tOpen.iPrepareVisitedWidgets <= 16 && tReclosed.iPrepareVisitedWidgets <= 16);
+	return 1;
+}
+
+static int subpixel_cells(picker_test_t* pTest)
+{
+	xui_rect_t tWorld;
+	xui_rect_t tFirst;
+	CHECK(xuiIconPickerSetSpacing(pTest->pPicker, 12.0f, 10.0f, 0.0f) == XUI_OK);
+	CHECK(xuiIconPickerSetCellSize(pTest->pPicker, 0.5f, 0.5f) == XUI_OK);
+	CHECK(open_picker(pTest) && render(pTest));
+	tWorld = xuiWidgetGetWorldRect(xuiIconPickerGetViewportWidget(pTest->pPicker));
+	tFirst = xuiIconPickerGetItemRect(pTest->pPicker, 0);
+	CHECK(tFirst.fW == 0 && tFirst.fH == 0 && pTest->iDraws == 0);
+	CHECK(xuiInputPointerMove(pTest->pContext, tWorld.fX, tWorld.fY, 0u) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(pTest->pContext) == XUI_OK && xuiIconPickerGetHoverIndex(pTest->pPicker) == -1);
+	return 1;
+}
+
 static int virtual_draws(picker_test_t* pTest)
 {
 	int iFirstDraws, iLastDraws;
@@ -307,6 +491,13 @@ int main(void)
 		{"reentrant close", 6, reentrant_close},
 		{"category ownership", 6, category_ownership},
 		{"superseded commit", 6, superseded_commit},
+		{"reselected commit", 6, reselected_commit},
+		{"Page and Escape", 17, page_and_escape},
+		{"fractional tail hit", 17, fractional_tail_hit},
+		{"silent scroll draws", 2048, silent_scroll_draws},
+		{"partial horizontal offset", 6, horizontal_offset_hit},
+		{"idle prepare visits", 6, idle_prepare_visits},
+		{"subpixel cells", 6, subpixel_cells},
 		{"virtual draws", 2048, virtual_draws}
 	};
 	int iPass = 0;
