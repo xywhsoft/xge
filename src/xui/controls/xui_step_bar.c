@@ -619,16 +619,18 @@ static int __xuiStepBarDrawHorizontalDot(xui_rect_t tContent, xui_proxy pProxy, 
 
 	__xuiStepBarGeometry(tContent, pResolved, 0, NULL, &tPrevIndicator);
 	for ( i = 1; i < pResolved->iStepCount; i++ ) {
+		int iPrevRight = tPrevIndicator.fX + tPrevIndicator.fW;
+
 		__xuiStepBarGeometry(tContent, pResolved, i, NULL, &tIndicator);
-		iCircleColor = (i <= pResolved->iCurrent) ? pResolved->iDoneColor : pResolved->iLineColor;
-		iRet = __xuiStepBarDrawLine(pProxy, pDraw,
-			tPrevIndicator.fX + tPrevIndicator.fW,
-			tPrevIndicator.fY + tPrevIndicator.fH * 0.5f,
-			tIndicator.fX,
-			tIndicator.fY + tIndicator.fH * 0.5f,
-			(pResolved->fLineWidth > 0.0f) ? pResolved->fLineWidth : 1.0f,
-			iCircleColor);
-		if ( iRet != XUI_OK ) return iRet;
+		if ( tIndicator.fX > iPrevRight ) {
+			iCircleColor = (i <= pResolved->iCurrent) ? pResolved->iDoneColor : pResolved->iLineColor;
+			iRet = __xuiStepBarDrawLine(pProxy, pDraw, iPrevRight,
+				tPrevIndicator.fY + tPrevIndicator.fH * 0.5f,
+				tIndicator.fX, tIndicator.fY + tIndicator.fH * 0.5f,
+				(pResolved->fLineWidth > 0.0f) ? pResolved->fLineWidth : 1.0f,
+				iCircleColor);
+			if ( iRet != XUI_OK ) return iRet;
+		}
 		tPrevIndicator = tIndicator;
 	}
 	for ( i = 0; i < pResolved->iStepCount; i++ ) {
@@ -690,16 +692,18 @@ static int __xuiStepBarDrawVerticalDot(xui_rect_t tContent, xui_proxy pProxy, xu
 
 	__xuiStepBarGeometry(tContent, pResolved, 0, NULL, &tPrevIndicator);
 	for ( i = 1; i < pResolved->iStepCount; i++ ) {
+		int iPrevBottom = tPrevIndicator.fY + tPrevIndicator.fH;
+
 		__xuiStepBarGeometry(tContent, pResolved, i, NULL, &tIndicator);
-		iTextColor = (i <= pResolved->iCurrent) ? pResolved->iDoneColor : pResolved->iLineColor;
-		iRet = __xuiStepBarDrawLine(pProxy, pDraw,
-			tPrevIndicator.fX + tPrevIndicator.fW * 0.5f,
-			tPrevIndicator.fY + tPrevIndicator.fH,
-			tIndicator.fX + tIndicator.fW * 0.5f,
-			tIndicator.fY,
-			(pResolved->fLineWidth > 0.0f) ? pResolved->fLineWidth : 1.0f,
-			iTextColor);
-		if ( iRet != XUI_OK ) return iRet;
+		if ( tIndicator.fY > iPrevBottom ) {
+			iTextColor = (i <= pResolved->iCurrent) ? pResolved->iDoneColor : pResolved->iLineColor;
+			iRet = __xuiStepBarDrawLine(pProxy, pDraw,
+				tPrevIndicator.fX + tPrevIndicator.fW * 0.5f, iPrevBottom,
+				tIndicator.fX + tIndicator.fW * 0.5f, tIndicator.fY,
+				(pResolved->fLineWidth > 0.0f) ? pResolved->fLineWidth : 1.0f,
+				iTextColor);
+			if ( iRet != XUI_OK ) return iRet;
+		}
 		tPrevIndicator = tIndicator;
 	}
 	for ( i = 0; i < pResolved->iStepCount; i++ ) {
@@ -788,10 +792,10 @@ static int __xuiStepBarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 	if ( pProxy == NULL ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
-	__xuiStepBarResolve(pWidget, pData, &tResolved);
 	tContent = xuiWidgetGetContentRect(pWidget);
-	if ( (tContent.fW > 0.0f) && (tContent.fH > 0.0f) &&
-	     (tResolved.iBackgroundColor & 0xffu) != 0 && pProxy->drawRectFill != NULL ) {
+	if ( tContent.fW <= 0 || tContent.fH <= 0 ) return XUI_OK;
+	__xuiStepBarResolve(pWidget, pData, &tResolved);
+	if ( (tResolved.iBackgroundColor & 0xffu) != 0 && pProxy->drawRectFill != NULL ) {
 		iRet = pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tContent), tResolved.iBackgroundColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -951,6 +955,10 @@ static int __xuiStepBarAccessibleNode(xui_widget pWidget, xui_accessible_node_t*
 	if ( (pData == NULL) || (pNode == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_PROGRESS;
 	pNode->iState |= XUI_ACCESSIBLE_STATE_READONLY;
+	pNode->tBounds = xuiInternalWidgetVisibleWorldRect(pWidget, pNode->tBounds);
+	if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) {
+		pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
+	}
 	if ( pData->iStepCount > 0 ) {
 		sTitle = __xuiStepBarTitle(pData, pData->iCurrent);
 		if ( sTitle[0] != '\0' ) {

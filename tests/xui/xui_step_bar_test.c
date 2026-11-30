@@ -16,12 +16,17 @@
 	} while ( 0 )
 
 static xui_draw_circle_stroke_proc g_onCircleStroke;
+static xui_draw_line_proc g_onDrawLine;
 static xui_draw_text_proc g_onDrawText;
 static int g_bFailCircleStroke;
 static int g_iErrorCount;
 static int g_iLastError;
 static int g_iLastErrorStage;
 static xui_widget g_pLastErrorWidget;
+
+#define XUI_TEST_STEP_LINK_COLOR XUI_COLOR_RGBA(147, 82, 213, 255)
+static int g_iStepLinkCalls;
+static int g_iStepLinksWithoutGap;
 
 static const char* const g_arrSlotTitles[2][3] = {
 	{"H0 long first title", "H1 long middle title", "H2 long last title"},
@@ -52,6 +57,16 @@ static int __xuiStepBarTestCircleStroke(xui_proxy pProxy, xui_draw_context pDraw
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
 	return g_onCircleStroke(pProxy, pDraw, fX, fY, fRadius, fWidth, iColor);
+}
+
+static int __xuiStepBarTestDrawLine(xui_proxy pProxy, xui_draw_context pDraw,
+	float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+{
+	if ( iColor == XUI_TEST_STEP_LINK_COLOR ) {
+		g_iStepLinkCalls++;
+		if ( fX1 <= fX0 && fY1 <= fY0 ) g_iStepLinksWithoutGap++;
+	}
+	return g_onDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
 }
 
 static int __xuiStepBarTestDrawText(xui_proxy pProxy, xui_draw_context pDraw,
@@ -225,6 +240,125 @@ cleanup:
 	return !iFailed;
 }
 
+static int __xuiStepBarTestClippedState(xui_context pContext, xui_widget pRoot)
+{
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	xui_step_bar_desc_t tDesc = {.iSize = sizeof(tDesc), .iStepCount = 3, .iCurrent = 1};
+	xui_widget pClip = NULL;
+	xui_widget pBar = NULL;
+	int iChanges;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pClip) == XUI_OK &&
+		xuiWidgetSetRect(pClip, (xui_rect_t){300, 180, 80, 60}) == XUI_OK &&
+		xuiWidgetSetOverflow(pClip, XUI_OVERFLOW_HIDDEN) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pClip) == XUI_OK &&
+		xuiStepBarCreate(pContext, &pBar, &tDesc) == XUI_OK &&
+		xuiWidgetAddChild(pClip, pBar) == XUI_OK &&
+		xuiWidgetSetAccessibleName(pBar, "Setup progress") == XUI_OK &&
+		xuiWidgetSetRect(pBar, (xui_rect_t){60, 4, 50, 32}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "set up partially clipped progress");
+	iChanges = xuiStepBarGetChangeCount(pBar);
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pBar, 0, &tNode) == XUI_OK &&
+		tNode.iRole == XUI_ACCESSIBLE_ROLE_PROGRESS && tNode.iActions == 0u &&
+		(tNode.iState & (XUI_ACCESSIBLE_STATE_READONLY | XUI_ACCESSIBLE_STATE_OFFSCREEN)) ==
+			XUI_ACCESSIBLE_STATE_READONLY && tNode.sName != NULL &&
+		strcmp(tNode.sName, "Setup progress") == 0 && tNode.sValue != NULL &&
+		strcmp(tNode.sValue, "2/3") == 0, "partially visible progress stays readable and passive");
+	if ( tNode.tBounds.fX != 360 || tNode.tBounds.fY != 184 ||
+	     tNode.tBounds.fW != 20 || tNode.tBounds.fH != 32 ) {
+		printf("partially clipped progress reports bounds %d,%d %dx%d; expected 360,184 20x32\n",
+			tNode.tBounds.fX, tNode.tBounds.fY, tNode.tBounds.fW, tNode.tBounds.fH);
+		iFailed = 1;
+	}
+	XUI_TEST_CHECK(xuiHitTest(pContext, 365, 190, 0) == pBar &&
+		xuiHitTest(pContext, 395, 190, 0) != pBar &&
+		xuiInputPointerDown(pContext, 365, 190, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiInputPointerUp(pContext, 395, 190, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiInputKeyDown(pContext, XUI_KEY_SPACE, 0) == XUI_OK &&
+		xuiInputKeyUp(pContext, XUI_KEY_SPACE, 0) == XUI_OK &&
+		xuiInputKeyDown(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		xuiInputKeyUp(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		xuiGetFocusWidget(pContext) != pBar && xuiStepBarGetCurrent(pBar) == 1 &&
+		xuiStepBarGetChangeCount(pBar) == iChanges &&
+		xuiWidgetPerformAccessibleAction(pBar, tNode.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) ==
+			XUI_ERROR_UNSUPPORTED, "partial clip does not make progress activatable");
+	XUI_TEST_CHECK(xuiWidgetSetEnabled(pClip, 0) == XUI_OK &&
+		xuiHitTest(pContext, 365, 190, 0) != pBar &&
+		xuiWidgetGetAccessibleNode(pBar, 0, &tNode) == XUI_OK &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_DISABLED) != 0u && tNode.iActions == 0u &&
+		xuiWidgetSetEnabled(pClip, 1) == XUI_OK, "clipped progress honors ancestor disabled state");
+	XUI_TEST_CHECK(xuiWidgetSetRect(pBar, (xui_rect_t){80, 4, 50, 32}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiHitTest(pContext, 385, 190, 0) != pBar &&
+		xuiWidgetGetAccessibleNode(pBar, 0, &tNode) == XUI_OK, "query fully clipped progress");
+	if ( (tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) == 0u ||
+	     (tNode.tBounds.fW > 0 && tNode.tBounds.fH > 0) ) {
+		printf("fully clipped progress reports on-screen bounds %dx%d\n", tNode.tBounds.fW, tNode.tBounds.fH);
+		iFailed = 1;
+	}
+	XUI_TEST_CHECK(xuiWidgetSetRect(pBar, (xui_rect_t){20, 4, 50, 32}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiWidgetGetAccessibleNode(pBar, 0, &tNode) == XUI_OK &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) == 0u && tNode.tBounds.fW == 50 &&
+		tNode.tRange.fValue == 2.0, "moving back into view restores progress bounds without changing value");
+
+cleanup:
+	if ( pBar != NULL ) (void)xuiWidgetDestroyChecked(pBar);
+	if ( pClip != NULL ) (void)xuiWidgetDestroyChecked(pClip);
+	return !iFailed;
+}
+
+static int __xuiStepBarTestDotConnectors(xui_context pContext, xui_widget pRoot)
+{
+	static const struct {
+		int iPrimary, iCross;
+		float fRadius;
+		int iLinks;
+	} arrCases[] = {{48, 0, 100.0f, 0}, {0, 32, 100.0f, 0},
+		{48, 32, 100.0f, 0}, {80, 32, 1.0f, 8}};
+	xui_step_bar_desc_t tDesc = {.iSize = sizeof(tDesc), .iStepCount = XUI_STEP_BAR_MAX_STEPS,
+		.iCurrent = 7, .iLineColor = XUI_TEST_STEP_LINK_COLOR,
+		.iBackgroundColor = XUI_COLOR_RGBA(225, 235, 245, 255)};
+	xui_widget pBar = NULL;
+	int iFailed = 0;
+	int bVertical;
+	size_t i;
+
+	XUI_TEST_CHECK(xuiStepBarCreate(pContext, &pBar, &tDesc) == XUI_OK &&
+		xuiWidgetSetPadding(pBar, (xui_thickness_t){3, 5, 7, 9}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pBar) == XUI_OK, "set up padded max-count step bar");
+	for ( bVertical = 0; bVertical <= 1; bVertical++ ) {
+		XUI_TEST_CHECK(xuiStepBarSetStyle(pBar,
+			bVertical ? XUI_STEP_BAR_STYLE_VERTICAL : XUI_STEP_BAR_STYLE_DOT) == XUI_OK, "set dot orientation");
+		for ( i = 0; i < sizeof(arrCases) / sizeof(arrCases[0]); i++ ) {
+			int iW = bVertical ? arrCases[i].iCross : arrCases[i].iPrimary;
+			int iH = bVertical ? arrCases[i].iPrimary : arrCases[i].iCross;
+			xui_surface pCache;
+			xui_rect_t tContent;
+			XUI_TEST_CHECK(xuiWidgetSetRect(pBar, (xui_rect_t){300, 180, iW + 10, iH + 14}) == XUI_OK &&
+				xuiStepBarSetMetrics(pBar, 0.0f, arrCases[i].fRadius, 0.0f) == XUI_OK &&
+				xuiLayout(pContext) == XUI_OK, "arrange constrained padded dots");
+			tContent = xuiWidgetGetContentRect(pBar);
+			XUI_TEST_CHECK(tContent.fX == 3 && tContent.fY == 5 && tContent.fW == iW && tContent.fH == iH,
+				"dot content is inset by padding and has the requested size");
+			g_iStepLinkCalls = g_iStepLinksWithoutGap = 0;
+			XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK, "render constrained padded dots");
+			pCache = xuiWidgetGetCacheSurface(pBar, 0);
+			XUI_TEST_CHECK(pCache != NULL, "padded dot widget retains its cache");
+			if ( g_iStepLinkCalls != arrCases[i].iLinks || g_iStepLinksWithoutGap != 0 ||
+			     ((xuiTestSurfaceGetDrawCount(pCache) == 0) != (iW == 0 || iH == 0)) ) {
+				printf("%s dots with content %dx%d: %d connectors (%d without gap), expected %d; %d draws\n",
+					bVertical ? "vertical" : "horizontal", iW, iH, g_iStepLinkCalls,
+					g_iStepLinksWithoutGap, arrCases[i].iLinks, xuiTestSurfaceGetDrawCount(pCache));
+				iFailed = 1;
+			}
+		}
+	}
+
+cleanup:
+	if ( pBar != NULL ) (void)xuiWidgetDestroyChecked(pBar);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -271,6 +405,8 @@ int main(void)
 	xuiTestProxyInit(&tState);
 	g_onCircleStroke = tState.tProxy.drawCircleStroke;
 	tState.tProxy.drawCircleStroke = __xuiStepBarTestCircleStroke;
+	g_onDrawLine = tState.tProxy.drawLine;
+	tState.tProxy.drawLine = __xuiStepBarTestDrawLine;
 	g_onDrawText = tState.tProxy.drawText;
 	tState.tProxy.drawText = __xuiStepBarTestDrawText;
 
@@ -590,6 +726,8 @@ int main(void)
 	XUI_TEST_CHECK(__xuiStepBarTestPassiveState(pContext, pRoot, pDot), "passive state audit");
 	XUI_TEST_CHECK(__xuiStepBarTestDotGeometry(pDot, 0) && __xuiStepBarTestDotGeometry(pVertical, 1),
 		"dot geometry matrix");
+	iFailed |= !__xuiStepBarTestClippedState(pContext, pRoot);
+	iFailed |= !__xuiStepBarTestDotConnectors(pContext, pRoot);
 	{
 		xui_style_property_t tStyle = {.iSize = sizeof(tStyle), .sName = "stepbar.style",
 			.tValue = {.iSize = sizeof(tStyle.tValue), .iType = XUI_STYLE_VALUE_INT,
