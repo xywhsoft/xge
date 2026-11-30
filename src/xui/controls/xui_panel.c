@@ -357,7 +357,7 @@ static int __xuiPanelPreparePaint(xui_widget pWidget)
 
 static int __xuiPanelDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	if ( (iColor & 0xffu) == 0u ) {
+	if ( tRect.fW <= 0 || tRect.fH <= 0 || (iColor & 0xffu) == 0u ) {
 		return XUI_OK;
 	}
 	if ( (pProxy != NULL) && (pProxy->drawRectFill != NULL) ) {
@@ -412,7 +412,7 @@ static int __xuiPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 		iRet = __xuiPanelDrawRectFill(pProxy, pDraw, tHeader, tResolved.iHeaderColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( pData->pClient != NULL ) {
+	if ( pData->pClient != NULL && xuiWidgetGetVisible(pData->pClient) ) {
 		tClient = xuiInternalSnapRect(xuiWidgetGetRect(pData->pClient));
 		iRet = __xuiPanelDrawRectFill(pProxy, pDraw, tClient, tResolved.iClientColor);
 		if ( iRet != XUI_OK ) return iRet;

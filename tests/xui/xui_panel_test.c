@@ -263,6 +263,18 @@ int main(void)
 	XUI_TEST_CHECK(pCache != NULL, "panel cache");
 	XUI_TEST_CHECK(xuiTestSurfaceGetRectFillCount(pCache) >= 4, "panel fills");
 	XUI_TEST_CHECK(xuiTestSurfaceGetLastColor(pCache) == XUI_COLOR_RGBA(70, 120, 180, 255), "border render color");
+	{
+		uint32_t iClientColor = xuiPanelGetClientColor(pPanel);
+		xuiTestSurfaceReset(pCache);
+		XUI_TEST_CHECK(xuiWidgetSetVisible(pClient, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+			"hide and repaint panel client");
+		pCache = xuiWidgetGetCacheSurface(pPanel, xuiWidgetGetStateId(pPanel));
+		XUI_TEST_CHECK(xuiTestSurfaceGetRectFillColorCount(pCache, iClientColor) == 0,
+			"a hidden client does not paint its former area");
+		XUI_TEST_CHECK(xuiWidgetSetVisible(pClient, 1) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+			xuiTestSurfaceGetRectFillColorCount(xuiWidgetGetCacheSurface(pPanel, xuiWidgetGetStateId(pPanel)),
+				iClientColor) == 1, "showing a client restores its background");
+	}
 	iRet = xuiWidgetSetEnabled(pPanel, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiWidgetGetEffectiveEnabled(pTitle) &&
 		(xuiWidgetGetDirtyFlags(pTitle) & XUI_WIDGET_DIRTY_CACHE) != 0,
