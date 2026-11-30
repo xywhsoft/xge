@@ -178,6 +178,7 @@ cleanup:
 static void fontless_case(void)
 {
     static const char raw[] = "ab\xC2\xAD" "cd\r\nE\rF\nG\vH\fI\xC2\x85" "J\xE2\x80\xA8" "K\xE2\x80\xA9";
+    const xui_context_desc_t config = {.iSize=sizeof(config), .iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED};
     xui_test_proxy_state_t proxy;
     xui_context context = NULL;
     xui_widget edit = NULL;
@@ -186,8 +187,9 @@ static void fontless_case(void)
     xui_text_edit_data_t* data;
     int start, end, i, offsets[9][2];
     xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
+    CHECK(xuiCreateEx(&config, &context) == XUI_OK);
     CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    CHECK(xuiGetDefaultFont(context) == NULL);
     CHECK(xuiSetViewportSize(context, 100, 300) == XUI_OK);
     desc.iSize = sizeof(desc); desc.sText = raw; desc.bWordWrap = 1;
     CHECK(xuiTextEditCreate(context, &edit, &desc) == XUI_OK);

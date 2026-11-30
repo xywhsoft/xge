@@ -2598,12 +2598,18 @@ static int __xuiTextEditOffsetFromPoint(xui_widget pWidget, xui_text_edit_data_t
 	if ( iRet != XUI_OK ) {
 		return pData->iCursor;
 	}
-	tContent = __xuiTextEditTextContentRect(pWidget, &tResolved);
+	tContent = pData->tScrollViewportRect;
 	if ( pData->iLineCount <= 0 ) {
 		return 0;
 	}
-	fLineQuery = fLocalY - tContent.fY + pData->fScrollY;
-	iLine = (int)(fLineQuery / pData->fLineHeight);
+	fLineQuery = fLocalY - tContent.fY;
+	if ( tContent.fH > 0.0f && fLineQuery >= tContent.fH ) {
+		/* The bottom edge is exclusive, including when it falls on a row boundary. */
+		iLine = (int)ceil(((double)pData->fScrollY + tContent.fH) / pData->fLineHeight) - 1;
+	} else {
+		if ( tContent.fH > 0.0f && fLineQuery < 0.0f ) fLineQuery = 0.0f;
+		iLine = (int)((fLineQuery + pData->fScrollY) / pData->fLineHeight);
+	}
 	if ( iLine < 0 ) iLine = 0;
 	if ( iLine >= pData->iLineCount ) iLine = pData->iLineCount - 1;
 	pLine = &pData->pLines[iLine];

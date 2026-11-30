@@ -1179,6 +1179,75 @@ int main(void)
 	iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "dispatch reenable textedit");
 
+	{
+		float fRowHeight;
+		float fOffset;
+		float fTextX;
+		float fTop;
+		float fBottom;
+		int iNarrowRows;
+		int iTopOffset;
+		int iBottomOffset;
+		int bTopMatches;
+		int bBottomMatches;
+
+		iRet = xuiWidgetSetPadding(pTextEdit, (xui_thickness_t){8.0f, 12.0f, 8.0f, 12.0f});
+		if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pTextEdit, (xui_rect_t){24.0f, 24.0f, 88.0f, 60.0f});
+		if ( iRet == XUI_OK ) iRet = xuiTextEditSetText(pTextEdit,
+			"alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau");
+		if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+		XUI_TEST_CHECK(iRet == XUI_OK, "wrapped padding narrow layout");
+		iNarrowRows = xuiTextEditGetLineCount(pTextEdit);
+		pVScrollBar = xuiTextEditGetVScrollBarWidget(pTextEdit);
+		iRet = xuiScrollBarGetSteps(pVScrollBar, &fRowHeight, NULL);
+		XUI_TEST_CHECK(iRet == XUI_OK && fRowHeight > 8.0f, "wrapped padding row height");
+		iRet = xuiWidgetSetRect(pTextEdit, (xui_rect_t){24.0f, 24.0f, 126.0f, 2.0f * fRowHeight + 24.0f});
+		if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiTextEditGetLineCount(pTextEdit) < iNarrowRows,
+			"wrapped padding resize reflows text");
+		fOffset = 2.0f * fRowHeight;
+		iRet = xuiTextEditSetScroll(pTextEdit, 0.0f, fOffset);
+		XUI_TEST_CHECK(iRet == XUI_OK, "wrapped padding scroll setup");
+		(void)xuiTextEditGetCursorRect(pTextEdit);
+		tTextRect = xuiTextEditGetTextRect(pTextEdit);
+		tWorldRect = xuiWidgetGetWorldRect(pTextEdit);
+		tScrollBarRect = xuiWidgetGetRect(pVScrollBar);
+		XUI_TEST_CHECK(xuiWidgetGetVisible(pVScrollBar) && tTextRect.fH == 2.0f * fRowHeight &&
+			tTextRect.fX + tTextRect.fW == tScrollBarRect.fX && xuiScrollBarGetValue(pVScrollBar) == fOffset,
+			"wrapped padding two full visual rows beside the vertical scrollbar");
+		fTextX = tWorldRect.fX + tTextRect.fX + 8.0f;
+		fTop = tWorldRect.fY + tTextRect.fY;
+		fBottom = fTop + tTextRect.fH;
+		iRet = __xuiTextEditTestClick(pContext, fTextX, fTop + fRowHeight * 0.5f);
+		if ( iRet == XUI_OK ) iRet = xuiTextEditGetSelection(pTextEdit, &iTopOffset, &iEnd);
+		XUI_TEST_CHECK(iRet == XUI_OK && iTopOffset == iEnd && iTopOffset > 0, "wrapped padding top row hit");
+		iRet = __xuiTextEditTestClick(pContext, fTextX, fBottom - fRowHeight * 0.5f);
+		if ( iRet == XUI_OK ) iRet = xuiTextEditGetSelection(pTextEdit, &iBottomOffset, &iEnd);
+		XUI_TEST_CHECK(iRet == XUI_OK && iBottomOffset == iEnd && iBottomOffset > iTopOffset,
+			"wrapped padding bottom row hit");
+
+		iRet = __xuiTextEditTestClick(pContext, fTextX, fTop - 2.0f);
+		if ( iRet == XUI_OK ) iRet = xuiTextEditGetSelection(pTextEdit, &iStart, &iEnd);
+		if ( iRet == XUI_OK ) iRet = xuiTextEditGetScroll(pTextEdit, NULL, &fScrollY);
+		XUI_TEST_CHECK(iRet == XUI_OK, "wrapped top padding click dispatch");
+		bTopMatches = iStart == iTopOffset && iEnd == iTopOffset && fScrollY == fOffset;
+		if ( !bTopMatches ) printf("wrapped top padding: expected offset %d at scroll %.1f, got [%d,%d] at %.1f\n",
+			iTopOffset, fOffset, iStart, iEnd, fScrollY);
+
+		iRet = xuiTextEditSetSelection(pTextEdit, iTopOffset, iTopOffset);
+		if ( iRet == XUI_OK ) iRet = xuiTextEditSetScroll(pTextEdit, 0.0f, fOffset);
+		if ( iRet == XUI_OK ) iRet = xuiInputSetModifiers(pContext, XUI_MOD_SHIFT);
+		if ( iRet == XUI_OK ) iRet = __xuiTextEditTestClick(pContext, fTextX, fBottom);
+		if ( iRet == XUI_OK ) iRet = xuiInputSetModifiers(pContext, 0);
+		if ( iRet == XUI_OK ) iRet = xuiTextEditGetSelection(pTextEdit, &iStart, &iEnd);
+		if ( iRet == XUI_OK ) iRet = xuiTextEditGetScroll(pTextEdit, NULL, &fScrollY);
+		XUI_TEST_CHECK(iRet == XUI_OK, "wrapped bottom padding shift-click dispatch");
+		bBottomMatches = iStart == iTopOffset && iEnd == iBottomOffset && fScrollY == fOffset;
+		if ( !bBottomMatches ) printf("wrapped bottom padding: expected [%d,%d] at scroll %.1f, got [%d,%d] at %.1f\n",
+			iTopOffset, iBottomOffset, fOffset, iStart, iEnd, fScrollY);
+		XUI_TEST_CHECK(bTopMatches && bBottomMatches, "wrapped padding hits stay on the visible rows");
+	}
+
 cleanup:
 	if ( pTarget != NULL ) {
 		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
