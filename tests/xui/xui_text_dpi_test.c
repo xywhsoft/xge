@@ -165,7 +165,10 @@ int main(void)
 	iDraws = xuiTestSurfaceGetTextDrawCount(pTarget);
 	CHECK(xuiTextLayoutDraw(arrLayouts[0], pTarget, tRect, XUI_COLOR_WHITE, 0) == XUI_ERROR_BACKEND_FAILED);
 	CHECK(xuiTestSurfaceGetTextDrawCount(pTarget) == iDraws);
-	CHECK(xuiTextLayoutGetText(arrLayouts[0]) == arrText[0]);
+	CHECK(xuiTextLayoutGetText(arrLayouts[0]) == NULL);
+	xstrview tFailedView = {.Data = arrText[0], .Size = 12};
+	CHECK(xuiTextLayoutGetTextView(arrLayouts[0], &tFailedView) == XUI_ERROR_BACKEND_FAILED &&
+		tFailedView.Data == NULL && tFailedView.Size == 0);
 	g_iFailure = 2;
 	CHECK(xuiTextLayoutGetLine(arrLayouts[0], 0, &tLine) == XUI_ERROR_BACKEND_FAILED);
 	g_iFailure = 0;
@@ -176,7 +179,7 @@ int main(void)
 	g_pReentry = arrLayouts[0];
 	g_iNestedResult = XUI_OK;
 	CHECK(xuiTextLayoutGetLineCount(arrLayouts[0]) == 3);
-	CHECK(g_iNestedResult == XUI_ERROR_INVALID_STATE && g_pReentry == NULL);
+	CHECK(g_iNestedResult == XUI_ERROR_BUSY && g_pReentry == NULL);
 	CHECK(xuiSetVirtualDpi(g_pContext, 1) == XUI_OK);
 	g_fChangeDpi = 2;
 	CHECK(xuiTextLayoutGetLine(arrLayouts[0], 0, &tLine) == XUI_ERROR_INVALID_STATE);
