@@ -49,7 +49,7 @@
 | `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `dock_panel`, `dock_panel_pixel` |
 | `SCROLLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `scrollbar`, `scroll_pixel`, `native_accessibility` |
 | `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `scroll_frame`, `scroll_pixel` |
-| `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十四批嵌套滚动折叠区段与输入) | `scroll_view`, `scroll_pixel`, `native_accessibility` |
+| `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `scroll_view`, `scroll_pixel`, `native_accessibility` |
 | `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `list_view`, `list_virtual`, `run_list_view_audit.ps1` |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `tree_view`, `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `table_view`, `table_view_index`, `table_view_pixel`, `table_provider_lifetime` |
@@ -62,10 +62,10 @@
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `popup`, `popup_focus`, `native_popup_matrix` |
 | `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `toolbar`, `toolbar_pixel` |
 | `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `statusbar` |
-| `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `combobox` |
+| `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `combobox`, `popup_focus` |
 | `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `cascader` |
-| `COLOR_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `color_picker` |
-| `DATE_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `date_picker`, `date_picker_pixel` |
+| `COLOR_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `color_picker` |
+| `DATE_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `date_picker`, `date_picker_pixel` |
 | `ICON_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `icon_picker` |
 | `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `file_dialog`, `run_file_dialog_session_test.ps1` |
 | `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `msgbox`, `dialog_large_tree_perf` |
