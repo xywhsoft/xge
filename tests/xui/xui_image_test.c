@@ -877,8 +877,15 @@ int main(void)
 	tRect = xuiImageGetDrawRect(pImage);
 	XUI_TEST_CHECK(__xuiImageRectEq(tRect, 0.0f, 0.0f, 0.0f, 0.0f),
 		"overflowing fractional source has safe empty draw geometry");
+	iRet = xuiImageSetSourceRect(pImage, 8.0f, 4.0f, 32.0f, 20.0f);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiImageSetMode(pImage, XUI_IMAGE_STRETCH) == XUI_OK &&
+		__xuiImageRectEq(xuiImageGetDrawRect(pImage), 0.0f, 0.0f, 100.0f, 80.0f),
+		"explicit source has draw geometry with a surface");
 	iRet = xuiImageSetSurface(pImage, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiImageGetSurface(pImage) == NULL, "surface clear");
+	XUI_TEST_CHECK(__xuiImageRectEq(xuiImageGetSource(pImage), 8.0f, 4.0f, 24.0f, 16.0f) &&
+		__xuiImageRectEq(xuiImageGetDrawRect(pImage), 0.0f, 0.0f, 0.0f, 0.0f),
+		"without a surface the configured source is retained but there is no draw geometry");
 
 cleanup:
 	if ( pSource != NULL ) {

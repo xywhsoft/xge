@@ -40,7 +40,10 @@ static void image_cases(pixel_fixture_t* f, xui_surface surface)
 	const int modes[] = {XUI_IMAGE_NATURAL, XUI_IMAGE_STRETCH, XUI_IMAGE_CONTAIN, XUI_IMAGE_COVER, XUI_IMAGE_SCALE_DOWN};
 	const int aligns[] = {XUI_ALIGN_START, XUI_ALIGN_CENTER, XUI_ALIGN_END};
 	const int sizes[] = {0, 1, 2, 17, 18, 31, 32};
-	const float sources[][4] = {{0, 0, 19, 13}, {-1.5f, 0.5f, 7, 6.25f}, {0.49f, -0.51f, 10.51f, 4.51f}, {0.5f, 0.5f, 1, 1}};
+	const float sources[][4] = {
+		{0, 0, 19, 13}, {-1.5f, 0.5f, 7, 6.25f}, {0.49f, -0.51f, 10.51f, 4.51f},
+		{0.5f, 0.5f, 1, 1}, {0.5f, 0, 1, 4}, {0, 0.5f, 4, 1}
+	};
 	size_t si, wi, hi, mi, ax, ay;
 	desc.iSize = sizeof(desc); desc.pSurface = surface;
 	PIXEL_CHECK(xuiImageCreate(f->context, &image, &desc) == XUI_OK);
@@ -49,8 +52,12 @@ static void image_cases(pixel_fixture_t* f, xui_surface surface)
 	for (si = 0; si < sizeof(sources) / sizeof(sources[0]); si++) {
 		float sx = sources[si][0], sy = sources[si][1], sw = sources[si][2] - sx, sh = sources[si][3] - sy;
 		xui_vec2_t measured = {0};
+		xui_rect_t src;
+		int bHasSourcePixels;
 		PIXEL_CHECK(xuiImageSetSourceRect(image, sx, sy, sx + sw, sy + sh) == XUI_OK);
-		pixel_rect(xuiImageGetSource(image), sx, sy, sw, sh);
+		src = xuiImageGetSource(image);
+		pixel_rect(src, sx, sy, sw, sh);
+		bHasSourcePixels = src.fW > 0 && src.fH > 0;
 		PIXEL_CHECK(xuiWidgetMeasureContent(image, (xui_vec2_t){640, 480}, &measured) == XUI_OK);
 		PIXEL_CHECK(measured.fX == sw && measured.fY == sh);
 		for (wi = 0; wi < sizeof(sizes) / sizeof(sizes[0]); wi++) for (hi = 0; hi < sizeof(sizes) / sizeof(sizes[0]); hi++) {
@@ -59,17 +66,22 @@ static void image_cases(pixel_fixture_t* f, xui_surface surface)
 				PIXEL_CHECK(xuiImageSetMode(image, modes[mi]) == XUI_OK);
 				for (ax = 0; ax < 3; ax++) for (ay = 0; ay < 3; ay++) {
 					float w = (float)sizes[wi], h = (float)sizes[hi], x, y;
+					xui_rect_t dst;
 					PIXEL_CHECK(xuiImageSetAlign(image, aligns[ax], aligns[ay]) == XUI_OK);
 					if (w == 0 || h == 0) { pixel_rect(xuiImageGetDrawRect(image), 0, 0, 0, 0); continue; }
-					fit(&w, &h, sw, sh, modes[mi]);
-					x = (sizes[wi] - w) * (ax == 1 ? 0.5f : (ax == 2 ? 1.0f : 0.0f));
-					y = (sizes[hi] - h) * (ay == 1 ? 0.5f : (ay == 2 ? 1.0f : 0.0f));
-					pixel_rect(xuiImageGetDrawRect(image), x, y, w, h);
-					if (ax == 1 && ay == 1 && si < 3) {
-						xui_rect_t dst = xuiImageGetDrawRect(image);
+					if (bHasSourcePixels) {
+						fit(&w, &h, sw, sh, modes[mi]);
+						x = (sizes[wi] - w) * (ax == 1 ? 0.5f : (ax == 2 ? 1.0f : 0.0f));
+						y = (sizes[hi] - h) * (ay == 1 ? 0.5f : (ay == 2 ? 1.0f : 0.0f));
+					} else {
+						x = y = w = h = 0;
+					}
+					dst = xuiImageGetDrawRect(image);
+					pixel_rect(dst, x, y, w, h);
+					if (ax == 1 && ay == 1) {
 						g_draws = 0;
 						pixel_paint(f, image, 0);
-						PIXEL_CHECK(g_draws == (dst.fW > 0 && dst.fH > 0));
+						PIXEL_CHECK(g_draws == (bHasSourcePixels && dst.fW > 0 && dst.fH > 0));
 						if (g_draws) { pixel_rect(g_src, sx, sy, sw, sh); pixel_rect(g_dst, x, y, w, h); }
 					}
 				}

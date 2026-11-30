@@ -231,22 +231,6 @@ static xui_image_rect_t __xuiImageSourceRect(xui_widget pWidget, const xui_image
 	return tSrc;
 }
 
-static xui_rect_t __xuiImageSourcePixelRect(xui_widget pWidget,
-	const xui_image_data_t* pData)
-{
-	xui_image_rect_t tSource;
-	xui_rect_t tRect;
-
-	memset(&tRect, 0, sizeof(tRect));
-	tSource = __xuiImageSourceRect(pWidget, pData);
-	if ( !__xuiImageSourceRectValid(tSource) ||
-	     tSource.fW <= 0.0f || tSource.fH <= 0.0f ) {
-		return tRect;
-	}
-	return xuiInternalRectFromFloatNearest(tSource.fX, tSource.fY,
-		tSource.fW, tSource.fH);
-}
-
 static xui_rect_t __xuiImageSnapRect(float fX, float fY, float fW, float fH)
 {
 	xui_image_rect_t tRect = {fX, fY, fW, fH};
@@ -299,27 +283,38 @@ static void __xuiImageResolve(xui_widget pWidget, const xui_image_data_t* pData,
 	}
 }
 
-static xui_rect_t __xuiImageDrawRectFromData(xui_widget pWidget, const xui_image_data_t* pData)
+static xui_rect_t __xuiImageDrawRectFromData(xui_widget pWidget,
+	const xui_image_data_t* pData, xui_rect_t* pSourcePixels)
 {
 	xui_rect_t tContent;
 	xui_image_rect_t tSrc;
-	xui_rect_t tDst;
+	xui_rect_t tSourcePixels;
+	xui_rect_t tEmpty = {0};
 	float fSrcW;
 	float fSrcH;
 	float fScale;
 
-	memset(&tDst, 0, sizeof(tDst));
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return tDst;
+	if ( (pWidget == NULL) || (pData == NULL) || (pData->pSurface == NULL) ) {
+		return tEmpty;
 	}
 	tContent = xuiWidgetGetContentRect(pWidget);
+	if ( (tContent.fW <= 0) || (tContent.fH <= 0) ) {
+		return tEmpty;
+	}
 	tSrc = __xuiImageSourceRect(pWidget, pData);
+	if ( !__xuiImageSourceRectValid(tSrc) ) {
+		return tEmpty;
+	}
+	tSourcePixels = xuiInternalRectFromFloatNearest(tSrc.fX, tSrc.fY, tSrc.fW, tSrc.fH);
+	if ( (tSourcePixels.fW <= 0) || (tSourcePixels.fH <= 0) ) {
+		return tEmpty;
+	}
+	if ( pSourcePixels != NULL ) {
+		*pSourcePixels = tSourcePixels;
+	}
+	/* Fit with the configured dimensions, even when sampling rounds the source edges. */
 	fSrcW = tSrc.fW;
 	fSrcH = tSrc.fH;
-	if ( (fSrcW <= 0.0f) || (fSrcH <= 0.0f) || (tContent.fW <= 0.0f) || (tContent.fH <= 0.0f) ) {
-		return tDst;
-	}
-	tDst = tContent;
 	switch ( pData->iMode ) {
 	case XUI_IMAGE_CUSTOM:
 		return __xuiImageSnapRect(pData->tDst.fX + (float)tContent.fX,
@@ -400,11 +395,7 @@ static int __xuiImageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	if ( (tResolved.pSurface == NULL) || (__xuiImageColorAlpha(tResolved.iColor) == 0) ) {
 		return XUI_OK;
 	}
-	tSrc = __xuiImageSourcePixelRect(pWidget, &tResolved);
-	if ( (tSrc.fW <= 0) || (tSrc.fH <= 0) ) {
-		return XUI_OK;
-	}
-	tDst = __xuiImageDrawRectFromData(pWidget, &tResolved);
+	tDst = __xuiImageDrawRectFromData(pWidget, &tResolved, &tSrc);
 	if ( (tDst.fW <= 0) || (tDst.fH <= 0) ) {
 		return XUI_OK;
 	}
@@ -800,7 +791,7 @@ XUI_API xui_rect_t xuiImageGetDrawRect(xui_widget pWidget)
 		return tRect;
 	}
 	__xuiImageResolve(pWidget, pData, &tResolved);
-	return __xuiImageDrawRectFromData(pWidget, &tResolved);
+	return __xuiImageDrawRectFromData(pWidget, &tResolved, NULL);
 }
 
 #endif
