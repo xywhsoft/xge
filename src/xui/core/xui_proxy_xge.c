@@ -849,7 +849,9 @@ static int __xuiProxyXgeClipboardPublish(xui_proxy proxy,const xui_clipboard_ite
      * cold stack projection needs no per-copy heap adapter allocation. */
     xge_clipboard_item_t native[64];
     for(int i=0;i<count;++i){native[i].sFormat=items[i].sFormat;native[i].pData=items[i].pData;native[i].iDataSize=items[i].iDataSize;}
-    return __xuiProxyXgeResult(services ? xgeClipboardSetItemsWithTransfer(native,count,services):xgeClipboardSetItems(native,count));
+    int result=services ? xgeClipboardSetItemsWithTransfer(native,count,services):xgeClipboardSetItems(native,count);
+    if(result==XGE_ERROR_BACKEND_FAILED)return XUI_ERROR_BACKEND_FAILED;
+    return __xuiProxyXgeResult(result);
 }
 static int __xuiProxyXgeClipboardSetItems(xui_proxy proxy,const xui_clipboard_item_t* items,int count)
 {return __xuiProxyXgeClipboardPublish(proxy,items,count,NULL);}

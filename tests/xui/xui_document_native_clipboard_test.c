@@ -53,13 +53,32 @@ static int find_text(xui_document document,const char* text,xui_doc_range_t* ran
 }
 enum { LOCKED_COPY,LOCKED_CUT,LOCKED_PASTE,EMPTY_PASTE,COPY,CUT,PASTE,CHANGED_EMPTY_PASTE };
 static xui_clipboard_get_text_proc original_get_text;
+static xui_clipboard_set_items_proc original_set_items;
+static xui_clipboard_set_text_proc original_set_text;
 static unsigned text_reads;
+static unsigned native_rich_writes,native_text_writes;
+static int native_rich_formats;
+static int observed_native_set_items(xui_proxy proxy,const xui_clipboard_item_t* items,int count)
+{
+    native_rich_writes++;
+    native_rich_formats=count==3 &&
+        !strcmp(items[0].sFormat,XUI_CLIPBOARD_FORMAT_TEXT_UTF8) &&
+        !strcmp(items[1].sFormat,XUI_CLIPBOARD_FORMAT_DOCUMENT_FRAGMENT) &&
+        !strcmp(items[2].sFormat,XUI_CLIPBOARD_FORMAT_HTML) &&
+        items[0].iDataSize && items[1].iDataSize && items[2].iDataSize;
+    return original_set_items(proxy,items,count);
+}
+static int observed_native_set_text(xui_proxy proxy,const char* text)
+{
+    native_text_writes++;
+    return original_set_text(proxy,text);
+}
 static int changed_empty_text(xui_proxy proxy,char* text,int capacity)
 {
     if (++text_reads==2) { if (capacity>0) text[0]=0; return 0; }
     return original_get_text(proxy,text,capacity);
 }
-static int exercise(xui_test_proxy_state_t* proxy,xui_proxy native,HDESK desktop,unsigned mode,unsigned operation)
+static int exercise(xui_test_proxy_state_t* proxy,xui_proxy native,HDESK desktop,unsigned mode,unsigned operation,int reverse)
 {
     const char* initial="before keep 中文 😀 tail\n"; const char* selected="keep 中文 😀";
     const char* pasted="外部 中文 😀";
@@ -69,8 +88,10 @@ static int exercise(xui_test_proxy_state_t* proxy,xui_proxy native,HDESK desktop
     clipboard_lock lock={0}; xui_proxy_t effective=proxy->tProxy;
     char seed[96],text[128],expected[256]; int result,failed=0,has_native_text=0; DWORD sequence=0;
     if (operation<=LOCKED_PASTE) {
-        effective.clipboardSetText=native->clipboardSetText;effective.clipboardGetText=native->clipboardGetText;
-        effective.clipboardSetItems=native->clipboardSetItems;effective.clipboardGetData=native->clipboardGetData;
+        original_set_items=native->clipboardSetItems;original_set_text=native->clipboardSetText;
+        native_rich_writes=native_text_writes=0;native_rich_formats=0;
+        effective.clipboardSetText=observed_native_set_text;effective.clipboardGetText=native->clipboardGetText;
+        effective.clipboardSetItems=observed_native_set_items;effective.clipboardGetData=native->clipboardGetData;
     } else if (operation==CHANGED_EMPTY_PASTE) {
         original_get_text=effective.clipboardGetText;text_reads=0;effective.clipboardGetText=changed_empty_text;
     }
@@ -88,7 +109,7 @@ static int exercise(xui_test_proxy_state_t* proxy,xui_proxy native,HDESK desktop
         CHECK(xuiDocumentViewGetSelection(editor,&selection)==XUI_OK);
         selection.tAnchor.iOffset=strlen("before ");selection.tCaret.iOffset=selection.tAnchor.iOffset+strlen(selected);
     } else CHECK(find_text(document,selected,&selection));
-    if (operation%2) { xui_doc_position_t swap=selection.tAnchor;selection.tAnchor=selection.tCaret;selection.tCaret=swap; }
+    if (reverse) { xui_doc_position_t swap=selection.tAnchor;selection.tAnchor=selection.tCaret;selection.tCaret=swap; }
     CHECK(xuiDocumentViewSetSelection(editor,&selection)==XUI_OK);
     revision=xuiDocumentGetRevision(document);
     snprintf(seed,sizeof(seed),"external-%u-%u 中文 😀\r\nsecond",mode,operation);
@@ -101,6 +122,11 @@ static int exercise(xui_test_proxy_state_t* proxy,xui_proxy native,HDESK desktop
     result=xuiDocumentEditorExecute(editor,operation==LOCKED_COPY || operation==COPY ? XUI_DOC_EDIT_COPY : operation==LOCKED_CUT || operation==CUT ? XUI_DOC_EDIT_CUT : XUI_DOC_EDIT_PASTE);
     if (operation<=LOCKED_PASTE) {
         CHECK(GetClipboardSequenceNumber()==sequence);
+        if (operation!=LOCKED_PASTE && mode<2) {
+            CHECK(native_rich_writes==1 && native_rich_formats && native_text_writes==0);
+        } else {
+            CHECK(native_rich_writes==0 && native_text_writes==(operation!=LOCKED_PASTE));
+        }
         if (operation==LOCKED_PASTE && has_native_text) {
             int read=native->clipboardGetText(native,text,sizeof(text));
             if (read!=XUI_ERROR_BACKEND_FAILED) fprintf(stderr,"native clipboard read returned %d while held open\n",read);
@@ -114,8 +140,6 @@ static int exercise(xui_test_proxy_state_t* proxy,xui_proxy native,HDESK desktop
         /* With no supported native format, Paste may be a successful no-op.
          * No current user clipboard payload is read to build this fixture. */
         if (operation==LOCKED_PASTE && !has_native_text && result==XUI_OK) required=XUI_OK;
-        if (result!=required) fprintf(stderr,"native clipboard mode %u operation %u result=%d expected=%d revision=%llu/%llu\n",mode,operation,result,required,(unsigned long long)xuiDocumentGetRevision(document),(unsigned long long)revision);
-        CHECK(result==required);
         if (operation==CHANGED_EMPTY_PASTE) CHECK(text_reads==2);
         CHECK(xuiDocumentGetRevision(document)==revision && !xuiDocumentIsDirty(document));
         CHECK(!xuiDocumentCanUndo(document) && !xuiDocumentCanRedo(document));
@@ -124,6 +148,8 @@ static int exercise(xui_test_proxy_state_t* proxy,xui_proxy native,HDESK desktop
         CHECK(find_text(document,"keep 中文 😀 tail",&after));
         if (mode) CHECK(expected_source(document,initial));
         if (operation==COPY) CHECK(effective.clipboardGetText(&effective,text,sizeof(text))==(int)strlen(selected) && !strcmp(text,selected));
+        if (result!=required) fprintf(stderr,"native clipboard mode %u operation %u result=%d expected=%d revision=%llu/%llu\n",mode,operation,result,required,(unsigned long long)xuiDocumentGetRevision(document),(unsigned long long)revision);
+        CHECK(result==required);
     } else {
         CHECK(result==XUI_OK && xuiDocumentGetRevision(document)==revision+1 && xuiDocumentIsDirty(document));
         CHECK(xuiDocumentCanUndo(document) && !xuiDocumentCanRedo(document));
@@ -145,7 +171,7 @@ done:
     if (editor) xuiWidgetDestroy(editor);
     xuiDocumentSnapshotRelease(saved);xuiDocumentRelease(document);
     if (context) xuiDestroy(context);
-    if (failed) { failures++; fprintf(stderr,"Document clipboard case mode=%u operation=%u failed.\n",mode,operation); }
+    if (failed) { failures++; fprintf(stderr,"Document clipboard case mode=%u operation=%u reverse=%d failed.\n",mode,operation,reverse); }
     return !failed;
 }
 int main(void)
@@ -160,7 +186,10 @@ int main(void)
     CHECK(xgeInit(&desc)==XGE_OK); xge_ready=1;native=xuiProxyXge();
     xuiTestProxyInit(&proxy);
     for (unsigned mode=0;mode<4;mode++) {
-        for (unsigned operation=0;operation<=CHANGED_EMPTY_PASTE;operation++) exercise(&proxy,&native,desktop,mode,operation);
+        for (unsigned operation=0;operation<=CHANGED_EMPTY_PASTE;operation++) {
+            exercise(&proxy,&native,desktop,mode,operation,operation%2);
+            if (operation<=LOCKED_CUT) exercise(&proxy,&native,desktop,mode,operation,!(operation%2));
+        }
         modes++;
     }
 done:
