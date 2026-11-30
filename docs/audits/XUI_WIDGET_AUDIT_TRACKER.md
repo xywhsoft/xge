@@ -32,11 +32,11 @@
 | `TAG_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `tag_input`, `edit_contract` |
 | `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `text_edit`, `text_edit_display`, `text_edit_lifetime`, `text_input_large_perf` |
 | `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `code_edit`, `code_edit_long_line`, `code_edit_large_perf` |
-| `TERMINAL` | 待查 | `terminal`, `terminal_history_memory`, `terminal_large_perf` |
-| `FIND` | 待查 | `find`, `code_find_session` |
-| `DOCUMENT` | 待查 | `document`, `document_context`, `document_scale` |
-| `DOCUMENT_VIEW` | 待查 | `document_view_portability`, `document_renderer` |
-| `DOCUMENT_EDITOR` | 待查 | `document_editor`, `document_native_clipboard` |
+| `TERMINAL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `terminal`, `terminal_history_memory`, `terminal_large_perf` |
+| `FIND` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `find`, `code_find_session` |
+| `DOCUMENT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `document`, `document_audit`, `document_context`, `document_scale` |
+| `DOCUMENT_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `document_audit`, `document_view_portability`, `document_renderer` |
+| `DOCUMENT_EDITOR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `document_audit`, `document_editor`, `document_native_clipboard` |
 | `BREADCRUMB` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `breadcrumb`, `chart_breadcrumb_keyboard` |
 | `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `panel` |
 | `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `canvas` |
@@ -55,8 +55,8 @@
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_view`, `table_view_index`, `table_provider_lifetime` |
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_grid`, `grid_focus` |
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `property_grid`, `grid_focus` |
-| `MESSAGE_LIST` | 待查 | `message_list`, `message_list_audit` |
-| `TIMELINE_VIEW` | 待查 | `timeline_view` |
+| `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `message_list`, `message_list_audit` |
+| `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `timeline_view` |
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `menu` |
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `menubar`, `menubar_pixel` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `popup`, `popup_focus`, `native_popup_matrix` |
@@ -66,11 +66,11 @@
 | `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `cascader` |
 | `COLOR_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `color_picker` |
 | `DATE_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `date_picker`, `date_picker_pixel` |
-| `ICON_PICKER` | 待查 | `icon_picker` |
+| `ICON_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `icon_picker` |
 | `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `file_dialog` |
-| `MSGBOX` | 待查 | `msgbox`, `dialog_large_tree_perf` |
-| `MSGTIP` | 待查 | `msgtip`, `text_consumer_display` |
-| `TOAST` | 待查 | `toast`, `text_consumer_display` |
+| `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `msgbox`, `dialog_large_tree_perf` |
+| `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `msgtip`, `text_consumer_display` |
+| `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `toast`, `text_consumer_display` |
 | `CHART` | 待查 | `chart`, `chart_breadcrumb_keyboard` |
 | `FLOW_GRAPH` | 待查 | `flow_graph_widget`, `flow_graph_scale` |
 | `WORKFLOW` | 待查 | `workflow_widget`, `workflow_interaction` |
