@@ -11,20 +11,20 @@
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
-| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop`, `cache_transition`, `render_schedule`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `button`, `button_pixel`, `run_control_pointer_chord_test.ps1 -Win32` |
-| `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `checkbox`, `indicator_pixel`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `checkbox`, `indicator_pixel`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `check_card`, `native_accessibility` |
 | `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `radio`, `indicator_pixel`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `radio`, `check_card`, `native_accessibility` |
 | `TOGGLE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `toggle`, `indicator_pixel`, `run_control_pointer_chord_test.ps1 -Win32` |
-| `LABEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `label`, `text_consumer_display`, `text_dpi`, `accessibility` |
+| `LABEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `label`, `text_consumer_display`, `text_dpi`, `accessibility` |
 | `HYPERLINK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `hyperlink`, `text_consumer_display`, `text_dpi`, `run_control_pointer_chord_test.ps1 -Win32` |
-| `IMAGE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `image`, `image_icon_pixel`, `run_image_qrcode_audit.ps1` |
-| `QRCODE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `qrcode`, `run_image_qrcode_audit.ps1` |
-| `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十批容器标题装饰线步骤和虚拟摇杆) | `separator` (含 `--native`), `widget`, `callback_lifetime` |
+| `IMAGE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `image`, `image_icon_pixel`, `run_image_qrcode_audit.ps1` |
+| `QRCODE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `qrcode`, `run_image_qrcode_audit.ps1` |
+| `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `separator` (含 `--native`), `widget`, `callback_lifetime` |
 | `PROGRESS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十四批嵌套滚动折叠区段与输入) | `progress`, `native_accessibility` |
-| `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十批容器标题装饰线步骤和虚拟摇杆) | `step_bar`, `accessibility` |
+| `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `step_bar`, `accessibility` |
 | `SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `slider`, `slider_pixel` |
 | `RANGE_SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `range_slider`, `slider_pixel` |
 | `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十四批嵌套滚动折叠区段与输入) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf` |
@@ -75,5 +75,5 @@
 | `FLOW_GRAPH` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `flow_graph_widget`, `flow_graph_scale` |
 | `WORKFLOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `workflow_widget`, `workflow_interaction` |
 | `INVENTORY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `inventory_grid`, `native_accessibility`, `run_inventory_grid_audit.ps1 -Profile round19` |
-| `VIRTUAL_JOYSTICK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十批容器标题装饰线步骤和虚拟摇杆) | `virtual_joystick` (含 `--probe-batched-cancel` 与 `--bench`), `drag_drop` |
+| `VIRTUAL_JOYSTICK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `virtual_joystick` (含 `--probe-batched-cancel` 与 `--bench`), `drag_drop` |
 | `WEBVIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `webview_widget`, `webview_capture`, `webview_disabled` |
