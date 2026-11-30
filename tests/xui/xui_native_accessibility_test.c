@@ -28,6 +28,7 @@ enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PR
 enum { MAKE_CLIPPED_PAGERS=WM_APP+80, CLIP_PAGERS };
 enum { MAKE_ACCORDION=WM_APP+90, MUTATE_ACCORDION, ACCORDION_EXPANDED_INDEX };
 enum { MAKE_INVENTORY=WM_APP+100, INVENTORY_SELECTION_STATE };
+enum { MAKE_BUTTON=WM_APP+110, BUTTON_SELECTABLE, BUTTON_ENABLED, BUTTON_CLICKS, DESTROY_BUTTON };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
 enum { PROGRESS_REFRESH_LOADING, PROGRESS_REFRESH_EQUIVALENT, PROGRESS_REFRESH_HIDDEN_EDIT,
     PROGRESS_REFRESH_DETERMINATE };
@@ -47,7 +48,7 @@ typedef struct probe_data {
     xui_widget pager_clips[2];
     int pager_item_x[2], pager_item_width[2];
     xui_widget accordion;
-    xui_widget inventory, inventory_focus;
+    xui_widget inventory, inventory_focus, button;
 } probe_data;
 static const char markdown[]="# \xe6\xa0\x87\xe9\xa2\x98\n\n- [ ] todo\n\n[go](https://example.invalid)\n\n| A | B |\n| - | - |\n| x | y |\n";
 typedef struct role_probe { const char* name; int role; int control_type; } role_probe;
@@ -648,6 +649,21 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
             xuiWidgetSetInlineStyle(data->progress,props,wp==PROGRESS_TEXT_HIDDEN ? 2 : 1))==XUI_OK);
         return xuiUpdate(data->context,0);
     }
+    case MAKE_BUTTON: {
+        const xui_button_desc_t desc={.iSize=sizeof(desc),.sText="Native action button"};
+        CHECK(xuiButtonCreate(data->context,&data->button,&desc)==XUI_OK);
+        CHECK(xuiWidgetAddChild(xuiGetRootWidget(data->context),data->button)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->button,(xui_rect_t){380,52,160,30})==XUI_OK);
+        return xuiLayout(data->context);
+    }
+    case BUTTON_SELECTABLE: return xuiButtonSetSelectable(data->button,(int)wp);
+    case BUTTON_ENABLED: return xuiWidgetSetEnabled(data->button,(int)wp);
+    case BUTTON_CLICKS: return xuiButtonGetClickCount(data->button);
+    case DESTROY_BUTTON: {
+        int status=xuiWidgetDestroyChecked(data->button);
+        data->button=NULL;
+        return status;
+    }
     case GET_MATRIX_CLOSED: return data->matrix_closed;
     case GET_CALLBACKS: CHECK(xuiUpdate(data->context,0)==XUI_OK); return data->callbacks;
     case DESTROY_EDITOR: xuiWidgetDestroy(data->editor); data->editor=NULL; return 0;
@@ -673,6 +689,47 @@ static IUIAutomationElement* by_name(IUIAutomation* client,IUIAutomationElement*
 }
 static void named(IUIAutomationElement* element,const wchar_t* expected)
 { BSTR value=NULL; HR(IUIAutomationElement_get_CurrentName(element,&value)); CHECK(value && !wcscmp(value,expected)); SysFreeString(value); }
+static void button_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    IUIAutomationElement* button;
+    IUIAutomationInvokePattern* invoke=NULL;
+    IUIAutomationTogglePattern* toggle=NULL;
+    IUnknown* pattern=NULL;
+    CONTROLTYPEID type=0;
+    enum ToggleState state=ToggleState_Indeterminate;
+    BOOL enabled=TRUE;
+    CHECK(SendMessageW(window,MAKE_BUTTON,0,0)==XUI_OK);
+    button=by_name(client,host,L"Native action button");
+    HR(IUIAutomationElement_get_CurrentControlType(button,&type));CHECK(type==UIA_ButtonControlTypeId);
+    HR(IUIAutomationElement_GetCurrentPattern(button,UIA_InvokePatternId,(IUnknown**)&invoke));CHECK(invoke);
+    HR(IUIAutomationElement_GetCurrentPattern(button,UIA_TogglePatternId,&pattern));CHECK(!pattern);
+    HR(IUIAutomationInvokePattern_Invoke(invoke));
+    CHECK(SendMessageW(window,BUTTON_CLICKS,0,0)==1);
+
+    CHECK(SendMessageW(window,BUTTON_SELECTABLE,TRUE,0)==XUI_OK);
+    HR(IUIAutomationElement_GetCurrentPattern(button,UIA_TogglePatternId,(IUnknown**)&toggle));CHECK(toggle);
+    HR(IUIAutomationTogglePattern_get_CurrentToggleState(toggle,&state));CHECK(state==ToggleState_Off);
+    HR(IUIAutomationTogglePattern_Toggle(toggle));
+    HR(IUIAutomationTogglePattern_get_CurrentToggleState(toggle,&state));CHECK(state==ToggleState_On);
+    CHECK(SendMessageW(window,BUTTON_CLICKS,0,0)==2);
+    CHECK(SendMessageW(window,BUTTON_ENABLED,FALSE,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentIsEnabled(button,&enabled));CHECK(!enabled);
+    CHECK(IUIAutomationTogglePattern_Toggle(toggle)==(HRESULT)UIA_E_ELEMENTNOTENABLED);
+    CHECK(IUIAutomationInvokePattern_Invoke(invoke)==(HRESULT)UIA_E_ELEMENTNOTENABLED);
+    CHECK(SendMessageW(window,BUTTON_CLICKS,0,0)==2);
+
+    CHECK(SendMessageW(window,BUTTON_ENABLED,TRUE,0)==XUI_OK);
+    CHECK(SendMessageW(window,BUTTON_SELECTABLE,FALSE,0)==XUI_OK);
+    HR(IUIAutomationElement_GetCurrentPattern(button,UIA_TogglePatternId,&pattern));CHECK(!pattern);
+    HR(IUIAutomationInvokePattern_Invoke(invoke));
+    CHECK(SendMessageW(window,BUTTON_CLICKS,0,0)==3);
+    CHECK(SendMessageW(window,DESTROY_BUTTON,0,0)==XUI_OK);
+    CHECK(IUIAutomationInvokePattern_Invoke(invoke)==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    IUIAutomationTogglePattern_Release(toggle);
+    IUIAutomationInvokePattern_Release(invoke);
+    IUIAutomationElement_Release(button);
+    puts("Actual UIA Button: Invoke, selectable Toggle, disabled actions and stale provider passed");
+}
 static void radio_current(IUIAutomationSelectionItemPattern* item,BOOL expected)
 {
     BOOL selected=!expected;
@@ -1655,6 +1712,7 @@ static DWORD WINAPI client_thread(void* user)
     scroll_view_cases(client,host,data->window);
     nested_scroll_cases(client,host,data->window);
     progress_cases(client,host,data->window);
+    button_cases(client,host,data->window);
     clipped_pager_cases(client,host,data->window);
     accordion_identity_cases(client,host,data->window);
     inventory_selection_cases(client,host,data->window);
