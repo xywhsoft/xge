@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_FLOW_GRAPH
 #include "xui.h"
+#include "xui_flow_graph_widget_internal.h"
 #include "xui_xrt_port.h"
 
 #include <math.h>
@@ -133,6 +134,7 @@ struct xui_flow_graph_t {
 	int iValueCallbackDepth; /* Creator-thread/external-serialization contract. */
 	xui_flow_graph pCallbackOwner; /* Borrowed logical owner of a temporary replacement graph. */
     xui_flow_owned_t* pOwned;
+	uint64_t iContentGeneration;
 };
 
 static int __xuiFlowOwnedOperationBegin(xui_flow_owned_t*,xui_flow_operation_t*);
@@ -259,6 +261,17 @@ uint32_t xuiInternalFlowGraphGetGeometryRevision(xui_flow_graph pGraph)
     return revision;
 }
 
+int xuiInternalFlowGraphGetContentGeneration(xui_flow_graph pGraph, uint64_t* pGeneration)
+{
+	if (__xuiFlowBusy(pGraph)) return XUI_ERROR_BUSY;
+	if (!pGraph || !pGeneration) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_flow_operation_t operation = {0};
+	int status = __xuiFlowOperationBegin(pGraph, &operation);
+	if (status != XUI_OK) return status;
+	*pGeneration = pGraph->iContentGeneration;
+	return __xuiFlowOperationEnd(&operation, XUI_OK, 0);
+}
+
 int xuiInternalFlowGraphSwapContents(xui_flow_graph pFirst, xui_flow_graph pSecond)
 {
 	if (__xuiFlowBusy(pFirst) || __xuiFlowBusy(pSecond)) return XUI_ERROR_BUSY;
@@ -274,14 +287,16 @@ int xuiInternalFlowGraphSwapContents(xui_flow_graph pFirst, xui_flow_graph pSeco
     status=__xuiFlowOperationBegin(pSecond,&second);
     if(status!=XUI_OK)return __xuiFlowOperationEnd(&first,status,0);
 	pFirstOwner=pFirst->pCallbackOwner;pSecondOwner=pSecond->pCallbackOwner;
-    /* pOwned is the immutable identity tail, also read by rejected callers on
-     * other threads. Never transiently overwrite it with another model's root. */
+    /* The identity tail stays with its handle. Other threads may read pOwned
+     * while rejecting a call, so never overwrite it even transiently. */
     const size_t contentsBytes=offsetof(struct xui_flow_graph_t,pOwned);
     memcpy(&tGraph,pFirst,contentsBytes);
     memcpy(pFirst,pSecond,contentsBytes);
     memcpy(pSecond,&tGraph,contentsBytes);
 	/* Callback affinity and shared identity belong to each handle, not data. */
 	pFirst->pCallbackOwner=pFirstOwner;pSecond->pCallbackOwner=pSecondOwner;
+	pFirst->iContentGeneration++;
+	pSecond->iContentGeneration++;
 	pFirst->iRevision = tGraph.iRevision;
 	pFirst->iGeometryRevision = tGraph.iGeometryRevision;
 	__xuiFlowBumpGeometryRevision(pFirst);

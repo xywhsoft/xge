@@ -3,6 +3,9 @@
 
 #include "xui.h"
 
+/* Unlike geometry revision, this changes only when contents are replaced in place. */
+int xuiInternalFlowGraphGetContentGeneration(xui_flow_graph graph, uint64_t* generation);
+
 /* Only the actual native composite may rebind its owned canvas part. */
 int xuiInternalFlowGraphWidgetSetGraph(xui_widget widget,xui_flow_graph graph,
     int ownGraph,xui_widget authority);

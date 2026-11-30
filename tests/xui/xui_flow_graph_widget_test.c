@@ -465,6 +465,45 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && xuiFlowGraphWidgetGetGraph(pWidget) == pGraph,
 		"null graph binding rejected without changing model");
 
+	/* Exercise world-to-local conversion on the offset widget at 2x zoom. */
+	tViewport.fPanX = tViewport.fPanY = 0.0f;
+	tViewport.fZoom = 2.0f;
+	XUI_TEST_CHECK(xuiFlowGraphSetViewport(pGraph, &tViewport) == XUI_OK, "set release-test zoom");
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pWidget, 1, &tAccessibleNode) == XUI_OK, "read release-test node bounds");
+	float fX = tAccessibleNode.tBounds.fX + 30.0f;
+	float fY = tAccessibleNode.tBounds.fY + 20.0f;
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pWidget,
+		"release-test node drag starts");
+	XUI_TEST_CHECK(xuiInputPointerMove(pContext, fX + 10.0f, fY + 4.0f, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiFlowGraphGetNode(pGraph, iStart, &tNodeInfo) == XUI_OK &&
+		tNodeInfo.fX == 45.0f && tNodeInfo.fY == 52.0f, "release-test node preview reaches 45,52");
+	XUI_TEST_CHECK(xuiInputPointerUp(pContext, fX + 40.0f, fY + 20.0f, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+		xuiFlowGraphGetNode(pGraph, iStart, &tNodeInfo) == XUI_OK, "release-test node drag ends");
+	if ( tNodeInfo.fX != 60.0f || tNodeInfo.fY != 60.0f ) {
+		printf("release coordinate moves node: expected 60,60, got %g,%g\n", tNodeInfo.fX, tNodeInfo.fY);
+		iFailed = 1;
+	} else {
+		XUI_TEST_CHECK(xuiFlowGraphUndo(pGraph) == XUI_OK && !xuiFlowGraphCanUndo(pGraph) &&
+			xuiFlowGraphGetNode(pGraph, iStart, &tNodeInfo) == XUI_OK && tNodeInfo.fX == 40.0f && tNodeInfo.fY == 50.0f,
+			"release-test undo is one step to original position");
+		XUI_TEST_CHECK(xuiFlowGraphRedo(pGraph) == XUI_OK && xuiFlowGraphGetNode(pGraph, iStart, &tNodeInfo) == XUI_OK &&
+			tNodeInfo.fX == 60.0f && tNodeInfo.fY == 60.0f, "release-test redo reaches final position");
+	}
+
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 34.0f, 68.0f, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pWidget,
+		"release-test marquee starts on background");
+	/* Deliberately omit MOVE entirely. */
+	XUI_TEST_CHECK(xuiInputPointerUp(pContext, fX + 70.0f, fY + 40.0f, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL,
+		"release-test marquee ends");
+	if ( xuiFlowGraphGetSelectedNodeCount(pGraph) != 1 || !xuiFlowGraphIsNodeSelected(pGraph, "start") ) {
+		printf("release coordinate extends marquee: expected start only, selected=%d\n", xuiFlowGraphGetSelectedNodeCount(pGraph));
+		iFailed = 1;
+	}
+
 cleanup:
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

@@ -60,6 +60,7 @@ int main(void)
 	xui_workflow_desc_t tDesc;
 	xui_workflow_node_type_desc_t tType;
 	xui_flow_port_desc_t tPort;
+	xui_flow_node_info_t tNode;
 	xui_surface pCache;
 	workflow_context_test_t tContextMenu;
 	int iFailed;
@@ -153,6 +154,64 @@ int main(void)
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiFlowGraphGetNodeCount(pGraphBeforeLoad) == 1,
 		"attached canvas renders reloaded workflow");
+
+	const char* arrReloadFailures[] = {
+		"reload then release leaves replacement history untouched",
+		"reload then escape preserves replacement position",
+		"reload then update drops pointer capture"
+	};
+	for ( int iEnd = 0; iEnd < 3; ++iEnd ) {
+		XUI_TEST_CHECK(xuiFlowGraphSetNodePosition(pGraphBeforeLoad, "n_start", 104.0f, 110.0f) == XUI_OK,
+			"set different pre-reload node position");
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, 134.0f, 130.0f, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pCanvas,
+			"workflow reload starts on a captured node drag");
+		XUI_TEST_CHECK(xuiInputPointerMove(pContext, 154.0f, 150.0f, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiFlowGraphGetNode(pGraphBeforeLoad, 0, &tNode) == XUI_OK &&
+			tNode.fX == 124.0f && tNode.fY == 130.0f, "pre-reload node drag preview moves existing node");
+		XUI_TEST_CHECK(xuiWorkflowLoadXValue(pWorkflow, pSavedWorkflow) == XUI_OK &&
+			xuiFlowGraphWidgetGetGraph(pCanvas) == pGraphBeforeLoad && xuiFlowGraphGetNode(pGraphBeforeLoad, 0, &tNode) == XUI_OK &&
+			tNode.fX == 64.0f && tNode.fY == 80.0f && !xuiFlowGraphCanUndo(pGraphBeforeLoad),
+			"reload replaces graph contents at the same handle with no history");
+		if ( iEnd == 1 ) {
+			XUI_TEST_CHECK(xuiInputKeyDown(pContext, XUI_KEY_ESCAPE, 0u) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+				xuiGetPointerCapture(pContext) == NULL, "escape after reload clears capture");
+		} else if ( iEnd == 2 ) {
+			XUI_TEST_CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK, "idle update after reload");
+			if ( xuiGetPointerCapture(pContext) != NULL ) {
+				printf("%s: capture still held\n", arrReloadFailures[iEnd]);
+				iFailed = 1;
+			}
+		}
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, 154.0f, 150.0f, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+			xuiFlowGraphGetNode(pGraphBeforeLoad, 0, &tNode) == XUI_OK, "pointer release after reload clears capture");
+		if ( tNode.fX != 64.0f || tNode.fY != 80.0f || xuiFlowGraphCanUndo(pGraphBeforeLoad) ) {
+			printf("%s: expected 64,80 and no undo, got %g,%g undo=%d\n", arrReloadFailures[iEnd],
+				tNode.fX, tNode.fY, xuiFlowGraphCanUndo(pGraphBeforeLoad));
+			iFailed = 1;
+		}
+	}
+
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 20.0f, 20.0f, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pCanvas &&
+		xuiInputPointerMove(pContext, 130.0f, 130.0f, XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+		"marquee is active before workflow reload");
+	XUI_TEST_CHECK(xuiWorkflowLoadXValue(pWorkflow, pSavedWorkflow) == XUI_OK && xuiFlowGraphGetSelectedNodeCount(pGraphBeforeLoad) == 0 &&
+		xuiInputPointerUp(pContext, 130.0f, 130.0f, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL, "release stale workflow marquee");
+	if ( xuiFlowGraphGetSelectedNodeCount(pGraphBeforeLoad) != 0 ) {
+		printf("reload then marquee release leaves replacement selection untouched: selected=%d\n",
+			xuiFlowGraphGetSelectedNodeCount(pGraphBeforeLoad));
+		iFailed = 1;
+	}
+	XUI_TEST_CHECK(xuiWorkflowLoadXValue(pWorkflow, pSavedWorkflow) == XUI_OK, "reset fixture before fresh drag");
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 94.0f, 100.0f, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pCanvas &&
+		xuiInputPointerMove(pContext, 114.0f, 120.0f, XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiInputPointerUp(pContext, 114.0f, 120.0f, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == NULL && xuiFlowGraphGetNode(pGraphBeforeLoad, 0, &tNode) == XUI_OK &&
+		tNode.fX == 84.0f && tNode.fY == 100.0f && xuiFlowGraphCanUndo(pGraphBeforeLoad), "fresh drag can edit replacement graph");
 	xrtValueRelease(pSavedWorkflow);
 	pSavedWorkflow = NULL;
 

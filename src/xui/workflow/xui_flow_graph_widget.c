@@ -145,6 +145,7 @@ typedef struct xui_flow_graph_widget_data_t {
 	int bDraggingConnection;
 	int bDraggingMarquee;
 	xui_pointer_owner_t tPointerOwner;
+	uint64_t iDragContentGeneration;
 	xui_flow_graph_drag_node_t* arrDragNodes;
 	int iDragNodeCount;
 	char* sDragNodeId;
@@ -236,6 +237,7 @@ static void __xuiFlowGraphWidgetPointToLocal(xui_widget pWidget, float fX, float
 }
 
 static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser);
+static int __xuiFlowGraphWidgetCancelDrag(xui_widget pWidget, xui_flow_graph_widget_data_t* pData);
 static void __xuiFlowGraphWidgetPortCenter(xui_flow_graph pGraph, int iNode, int iPort, xui_rect_t tContent, float* pX, float* pY);
 static int __xuiFlowGraphWidgetSelectOnlyNode(xui_flow_graph pGraph, const char* sId);
 static int __xuiFlowGraphWidgetSelectOnlyEdge(xui_flow_graph pGraph, const char* sId);
@@ -527,15 +529,26 @@ static void __xuiFlowGraphWidgetClearDrag(xui_flow_graph_widget_data_t* pData)
 	pData->bDragConnectionValid = 0;
 }
 
+static int __xuiFlowGraphWidgetDragReplaced(const xui_flow_graph_widget_data_t* pData, bool* pReplaced)
+{
+	uint64_t iGeneration;
+	int iRet = xuiInternalFlowGraphGetContentGeneration(pData->pGraph, &iGeneration);
+	*pReplaced = iRet == XUI_OK && iGeneration != pData->iDragContentGeneration;
+	return iRet;
+}
+
 static int __xuiFlowGraphWidgetRestoreDraggedNodes(xui_flow_graph_widget_data_t* pData)
 {
 	int i;
 	int iRet;
 	int iFirstError;
+	bool bReplaced;
 
 	if ( (pData == NULL) || !pData->bDraggingNode || (pData->pGraph == NULL) ) {
 		return XUI_OK;
 	}
+	iRet = __xuiFlowGraphWidgetDragReplaced(pData, &bReplaced);
+	if ( iRet != XUI_OK || bReplaced ) return iRet;
 	iFirstError = XUI_OK;
 	for ( i = 0; i < pData->iDragNodeCount; ++i ) {
 		if ( pData->arrDragNodes == NULL || pData->arrDragNodes[i].sId == NULL ||
@@ -1554,9 +1567,14 @@ static int __xuiFlowGraphWidgetCacheRender(xui_widget pWidget, xui_draw_context 
 	if ( iRet != XUI_OK ) goto cleanup;
 	iRet = __xuiFlowGraphWidgetDrawNodes(pWidget, pProxy, pDraw, pData->pGraph, tContent, pData);
 	if ( iRet != XUI_OK ) goto cleanup;
-	iRet = __xuiFlowGraphWidgetDrawConnectionPreview(pProxy, pDraw, pData->pGraph, tContent, pData);
-	if ( iRet != XUI_OK ) goto cleanup;
-	iRet = __xuiFlowGraphWidgetDrawMarquee(pProxy, pDraw, pData);
+	if ( pData->bDraggingConnection || pData->bDraggingMarquee ) {
+		bool bReplaced;
+		iRet = __xuiFlowGraphWidgetDragReplaced(pData, &bReplaced);
+		if ( iRet != XUI_OK || bReplaced ) goto cleanup;
+		iRet = pData->bDraggingConnection ?
+			__xuiFlowGraphWidgetDrawConnectionPreview(pProxy, pDraw, pData->pGraph, tContent, pData) :
+			__xuiFlowGraphWidgetDrawMarquee(pProxy, pDraw, pData);
+	}
 cleanup:
 	__xuiFlowGraphWidgetRestoreColors(pData, arrSavedColors);
 	return iRet;
@@ -2014,6 +2032,12 @@ static int __xuiFlowGraphWidgetUpdate(xui_widget pWidget, float fDelta, void* pU
 	pData = __xuiFlowGraphWidgetGetData(pWidget);
 	if ( (pData == NULL) || (pData->pGraph == NULL) ) {
 		return XUI_OK;
+	}
+	if ( pData->tPointerOwner.bActive ) {
+		bool bReplaced;
+		int iRet = __xuiFlowGraphWidgetDragReplaced(pData, &bReplaced);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( bReplaced ) return __xuiFlowGraphWidgetCancelDrag(pWidget, pData);
 	}
 	iRevision = xuiFlowGraphGetRevision(pData->pGraph);
 	if ( iRevision != pData->iLastGraphRevision ) {
@@ -2606,6 +2630,17 @@ static int __xuiFlowGraphWidgetSelectOnlyEdge(xui_flow_graph pGraph, const char*
 	return XUI_OK;
 }
 
+static int __xuiFlowGraphWidgetCaptureDrag(xui_widget pWidget,
+	xui_flow_graph_widget_data_t* pData, const xui_event_t* pEvent)
+{
+	int iRet = xuiInternalFlowGraphGetContentGeneration(pData->pGraph, &pData->iDragContentGeneration);
+	if ( iRet == XUI_OK ) {
+		iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pWidget), pWidget, pEvent, &pData->tPointerOwner);
+	}
+	if ( iRet != XUI_OK ) __xuiFlowGraphWidgetClearDrag(pData);
+	return iRet;
+}
+
 static int __xuiFlowGraphWidgetStartNodeDrag(xui_widget pWidget,
 	xui_flow_graph_widget_data_t* pData, const xui_flow_hit_t* pHit,
 	const xui_event_t* pEvent)
@@ -2668,15 +2703,10 @@ static int __xuiFlowGraphWidgetStartNodeDrag(xui_widget pWidget,
 	pData->bDraggingNode = 1;
 	pData->fDragStartX = pHit->fX;
 	pData->fDragStartY = pHit->fY;
-	iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pWidget), pWidget,
-		pEvent, &pData->tPointerOwner);
-	if ( iRet != XUI_OK ) {
-		__xuiFlowGraphWidgetClearDrag(pData);
-	}
-	return iRet;
+	return __xuiFlowGraphWidgetCaptureDrag(pWidget, pData, pEvent);
 }
 
-static int __xuiFlowGraphWidgetDragNode(xui_widget pWidget, xui_flow_graph_widget_data_t* pData, float fX, float fY)
+static int __xuiFlowGraphWidgetApplyNodeDrag(xui_flow_graph_widget_data_t* pData, float fX, float fY)
 {
 	xui_flow_viewport_t tViewport;
 	float fDeltaX;
@@ -2690,7 +2720,8 @@ static int __xuiFlowGraphWidgetDragNode(xui_widget pWidget, xui_flow_graph_widge
 	}
 	memset(&tViewport, 0, sizeof(tViewport));
 	tViewport.iSize = sizeof(tViewport);
-	(void)xuiFlowGraphGetViewport(pData->pGraph, &tViewport);
+	iRet = xuiFlowGraphGetViewport(pData->pGraph, &tViewport);
+	if ( iRet != XUI_OK ) return iRet;
 	fZoom = (tViewport.fZoom > 0.001f) ? tViewport.fZoom : 1.0f;
 	fDeltaX = (fX - pData->fDragStartX) / fZoom;
 	fDeltaY = (fY - pData->fDragStartY) / fZoom;
@@ -2702,10 +2733,10 @@ static int __xuiFlowGraphWidgetDragNode(xui_widget pWidget, xui_flow_graph_widge
 			return iRet;
 		}
 	}
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return XUI_OK;
 }
 
-static int __xuiFlowGraphWidgetFinishNodeDrag(xui_widget pWidget, xui_flow_graph_widget_data_t* pData)
+static int __xuiFlowGraphWidgetFinishNodeDrag(xui_flow_graph_widget_data_t* pData)
 {
 	xui_flow_move_node_record_t* pRecords;
 	xui_flow_node_info_t tNode;
@@ -2714,7 +2745,7 @@ static int __xuiFlowGraphWidgetFinishNodeDrag(xui_widget pWidget, xui_flow_graph
 	int iRecordCount;
 	int iRet;
 
-	if ( (pWidget == NULL) || (pData == NULL) || !pData->bDraggingNode || (pData->pGraph == NULL) ) {
+	if ( (pData == NULL) || !pData->bDraggingNode || (pData->pGraph == NULL) ) {
 		return XUI_OK;
 	}
 	pRecords = (xui_flow_move_node_record_t*)xrtMalloc(sizeof(*pRecords) * (size_t)pData->iDragNodeCount);
@@ -2751,18 +2782,13 @@ static int __xuiFlowGraphWidgetFinishNodeDrag(xui_widget pWidget, xui_flow_graph
 		iRet = xuiFlowGraphCommandRecordMoveNodes(pData->pGraph, pRecords, iRecordCount);
 	}
 	xrtFree(pRecords);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return iRet;
 }
 
 static int __xuiFlowGraphWidgetStartMarquee(xui_widget pWidget,
 	xui_flow_graph_widget_data_t* pData, float fX, float fY,
 	uint32_t iModifiers, const xui_event_t* pEvent)
 {
-	int iRet;
-
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pGraph == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -2773,12 +2799,7 @@ static int __xuiFlowGraphWidgetStartMarquee(xui_widget pWidget,
 	pData->fDragStartY = fY;
 	pData->fDragCurrentX = fX;
 	pData->fDragCurrentY = fY;
-	iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pWidget), pWidget,
-		pEvent, &pData->tPointerOwner);
-	if ( iRet != XUI_OK ) {
-		__xuiFlowGraphWidgetClearDrag(pData);
-	}
-	return iRet;
+	return __xuiFlowGraphWidgetCaptureDrag(pWidget, pData, pEvent);
 }
 
 static int __xuiFlowGraphWidgetUpdateMarquee(xui_widget pWidget, xui_flow_graph_widget_data_t* pData, float fX, float fY)
@@ -2875,7 +2896,7 @@ static int __xuiFlowGraphWidgetFinishMarquee(xui_widget pWidget, xui_flow_graph_
 	}
 	xrtFree(pState);
 	xrtFree(pTarget);
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return XUI_OK;
 }
 
 static int __xuiFlowGraphWidgetStartConnectionDrag(xui_widget pWidget,
@@ -2912,12 +2933,7 @@ static int __xuiFlowGraphWidgetStartConnectionDrag(xui_widget pWidget,
 	pData->fDragCurrentX = pHit->fX;
 	pData->fDragCurrentY = pHit->fY;
 	pData->bDragConnectionValid = 0;
-	iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pWidget), pWidget,
-		pEvent, &pData->tPointerOwner);
-	if ( iRet != XUI_OK ) {
-		__xuiFlowGraphWidgetClearDrag(pData);
-	}
-	return iRet;
+	return __xuiFlowGraphWidgetCaptureDrag(pWidget, pData, pEvent);
 }
 
 static int __xuiFlowGraphWidgetUpdateConnectionPreview(xui_widget pWidget, xui_flow_graph_widget_data_t* pData, float fX, float fY)
@@ -2992,11 +3008,7 @@ static int __xuiFlowGraphWidgetFinishConnectionDrag(xui_widget pWidget, xui_flow
 		tEdge.sToNode = pData->sDragNodeId;
 		tEdge.sToPort = pData->sDragPortId;
 	}
-	iRet = xuiFlowGraphCommandAddEdge(pData->pGraph, &tEdge, NULL);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return xuiFlowGraphCommandAddEdge(pData->pGraph, &tEdge, NULL);
 }
 
 static int __xuiFlowGraphWidgetDeleteSelection(xui_widget pWidget, xui_flow_graph_widget_data_t* pData)
@@ -3180,7 +3192,6 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 	xui_flow_node_info_t tNode;
 	float fLocalX;
 	float fLocalY;
-	uint32_t iStop;
 	int bPreserveSelection;
 	int iRet;
 
@@ -3199,6 +3210,17 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 	      pEvent->iType == XUI_EVENT_POINTER_LEAVE) &&
 	     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 		return 0;
+	}
+	if ( pData->tPointerOwner.bActive &&
+	     (pEvent->iType == XUI_EVENT_POINTER_MOVE ||
+	      (pEvent->iType == XUI_EVENT_POINTER_UP && pEvent->iButton == XUI_POINTER_BUTTON_LEFT)) ) {
+		bool bReplaced;
+		iRet = __xuiFlowGraphWidgetDragReplaced(pData, &bReplaced);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( bReplaced ) {
+			iRet = __xuiFlowGraphWidgetCancelDrag(pWidget, pData);
+			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+		}
 	}
 	if ( pEvent->iType == XUI_EVENT_POINTER_CAPTURE_LOST ) {
 		if ( !xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) )
@@ -3390,7 +3412,10 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 			}
 			return 0;
 		}
-		iRet = __xuiFlowGraphWidgetDragNode(pWidget, pData, fLocalX, fLocalY);
+		iRet = __xuiFlowGraphWidgetApplyNodeDrag(pData, fLocalX, fLocalY);
+		if ( iRet == XUI_OK ) {
+			iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		}
 		if ( iRet != XUI_OK ) {
 			(void)__xuiFlowGraphWidgetCancelDrag(pWidget, pData);
 		}
@@ -3398,40 +3423,31 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 	}
 	if ( pEvent->iType == XUI_EVENT_POINTER_UP ) {
 		int iReleaseRet;
+		int iInvalidateRet;
 		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) return 0;
 		if ( !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) return 0;
+		__xuiFlowGraphWidgetPointToLocal(pWidget, pEvent->fX, pEvent->fY, &fLocalX, &fLocalY);
 		if ( pData->bDraggingMarquee ) {
-			iStop = XUI_EVENT_DISPATCH_STOP;
+			pData->fDragCurrentX = fLocalX;
+			pData->fDragCurrentY = fLocalY;
 			iRet = __xuiFlowGraphWidgetFinishMarquee(pWidget, pData);
-			__xuiFlowGraphWidgetClearDrag(pData);
-			iReleaseRet = xuiInternalPointerOwnerCancel(xuiWidgetGetContext(pWidget),
-				pWidget, &pData->tPointerOwner);
-			if ( iRet == XUI_OK ) iRet = iReleaseRet;
-			return (iRet == XUI_OK) ? (int)iStop : iRet;
-		}
-		if ( pData->bDraggingConnection ) {
-			iStop = XUI_EVENT_DISPATCH_STOP;
-			__xuiFlowGraphWidgetPointToLocal(pWidget, pEvent->fX, pEvent->fY, &fLocalX, &fLocalY);
+		} else if ( pData->bDraggingConnection ) {
 			iRet = __xuiFlowGraphWidgetFinishConnectionDrag(pWidget, pData, fLocalX, fLocalY);
-			__xuiFlowGraphWidgetClearDrag(pData);
-			iReleaseRet = xuiInternalPointerOwnerCancel(xuiWidgetGetContext(pWidget),
-				pWidget, &pData->tPointerOwner);
-			if ( iRet == XUI_OK ) iRet = iReleaseRet;
-			return (iRet == XUI_OK) ? (int)iStop : iRet;
-		}
-		if ( !pData->bDraggingNode ) {
+		} else if ( pData->bDraggingNode ) {
+			iRet = __xuiFlowGraphWidgetApplyNodeDrag(pData, fLocalX, fLocalY);
+			if ( iRet == XUI_OK ) iRet = __xuiFlowGraphWidgetFinishNodeDrag(pData);
+			if ( iRet != XUI_OK ) (void)__xuiFlowGraphWidgetRestoreDraggedNodes(pData);
+		} else {
 			return 0;
 		}
-		iStop = XUI_EVENT_DISPATCH_STOP;
-		iRet = __xuiFlowGraphWidgetFinishNodeDrag(pWidget, pData);
-		if ( iRet != XUI_OK ) {
-			(void)__xuiFlowGraphWidgetRestoreDraggedNodes(pData);
-		}
+		/* Clear preview state before any native notification can redraw. */
 		__xuiFlowGraphWidgetClearDrag(pData);
 		iReleaseRet = xuiInternalPointerOwnerCancel(xuiWidgetGetContext(pWidget),
 			pWidget, &pData->tPointerOwner);
 		if ( iRet == XUI_OK ) iRet = iReleaseRet;
-		return (iRet == XUI_OK) ? (int)iStop : iRet;
+		iInvalidateRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		if ( iRet == XUI_OK ) iRet = iInvalidateRet;
+		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	return 0;
 }
