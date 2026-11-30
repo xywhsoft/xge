@@ -248,6 +248,50 @@ static int capture(fixture_t* f)
 	return 1;
 }
 
+static int bar_mixed_release(fixture_t* f)
+{
+	int bPreserved;
+	OK(mouse(f, DOWN, f->bar, 2, 0));
+	OK(mouse(f, RIGHT_DOWN, f->bar, 2, 1));
+	OK(mouse(f, RIGHT_UP, f->bar, 2, 1));
+	bPreserved = f->calls == 0 && xuiGetPointerCapture(f->context) == f->bar;
+	OK(mouse(f, UP, f->bar, 2, 0));
+	CHECK(bPreserved && f->calls == 1 && f->value == 3 && xuiGetPointerCapture(f->context) == NULL);
+	return 1;
+}
+
+static int queued_release(fixture_t* f, int bBar)
+{
+	xui_widget w = bBar ? f->bar : f->file;
+	const int index = bBar ? 2 : 0;
+	if (!bBar) OK(xuiMenuBarOpenItem(f->bar, 0));
+	const xui_rect_t r = bBar ? xuiMenuBarGetItemRect(w, index) : xuiMenuGetItemRect(w, index);
+	const xui_rect_t world = xuiWidgetGetWorldRect(w);
+	const int x = world.fX + r.fX + r.fW / 2, y = world.fY + r.fY + r.fH / 2;
+	OK(xuiInputPointerDown(f->context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+	OK(xuiDispatchPendingEvents(f->context));
+	CHECK(xuiGetPointerCapture(f->context) == w);
+	/* Queue the release through XUI in both modes, without dispatching before transfer. */
+	OK(xuiInputPointerUp(f->context, x, y, XUI_POINTER_BUTTON_LEFT, 0));
+	OK(xuiSetPointerCapture(f->context, f->root));
+	OK(xuiDispatchPendingEvents(f->context));
+	CHECK(f->calls == 0 && xuiGetPointerCapture(f->context) == f->root);
+	OK(xuiReleasePointerCapture(f->context, f->root));
+	if (!bBar) {
+		CHECK(xuiMenuIsOpen(f->file));
+		OK(xuiMenuBarClose(f->bar));
+	} else {
+		CHECK(xuiMenuBarGetActiveIndex(f->bar) == -1 && xuiGetFocusWidget(f->context) == f->root);
+	}
+	OK(mouse(f, DOWN, f->bar, 2, 0));
+	OK(mouse(f, UP, f->bar, 2, 0));
+	CHECK(f->calls == 1 && f->value == 3);
+	return 1;
+}
+
+static int menu_queued_release(fixture_t* f) { return queued_release(f, 0); }
+static int bar_queued_release(fixture_t* f) { return queued_release(f, 1); }
+
 static int keyboard(fixture_t* f)
 {
 	OK(key(f, XUI_KEY_F10));
@@ -441,6 +485,9 @@ static int run(void)
 		{"drag off a direct command does not open a dropdown or retain capture", command_drag},
 		{"Escape cancels a held command; right press dismisses without activation", command_dismissal},
 		{"mixed buttons; capture loss and recovery", capture},
+		{"right release does not activate a left-pressed bar command", bar_mixed_release},
+		{"queued menu release does not commit after capture transfers", menu_queued_release},
+		{"queued bar release does not commit after capture transfers", bar_queued_release},
 		{"three-level keyboard navigation, disabled rows and root shortcut", keyboard},
 		{"submenu falls back to parent shortcuts after global hotkeys", nested_shortcuts},
 		{"shortcut opening a submenu does not also fire a global hotkey", submenu_shortcut_consumed},

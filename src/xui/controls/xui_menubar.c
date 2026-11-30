@@ -1439,9 +1439,11 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_POINTER_UP:
+		if ( pEvent->iButton != 0 && pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) return XUI_OK;
 		if ( pData->iActive >= 0 && pData->iOpen < 0 &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
-			int iPressed = pData->iActive;
+			int iPressed = xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pWidget ?
+				pData->iActive : -1;
 			pData->iActive = -1;
 			iRet = xuiInternalPointerOwnerEnd(xuiWidgetGetContext(pWidget),
 				pWidget, pEvent, &pData->tPointerOwner);
@@ -1450,7 +1452,7 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 			__xuiMenuBarMarkChanged(pData);
 			iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( iIndex == iPressed ) {
+			if ( iPressed >= 0 && iIndex == iPressed ) {
 				iRet = __xuiMenuBarOpenItemInternal(pWidget, pData, iPressed);
 				if ( iRet != XUI_OK ) return iRet;
 			} else {

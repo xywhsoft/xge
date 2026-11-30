@@ -1536,6 +1536,12 @@ static int __xuiMenuEvent(xui_widget pWidget, const xui_event_t* pEvent, void* p
 		if ( !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
 		}
+		/* A queued release can precede the loss notification after capture moves. */
+		if ( xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
+			iRet = __xuiMenuCancelPress(pWidget, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			return XUI_EVENT_DISPATCH_STOP;
+		}
 		iRet = __xuiMenuMeasureData(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		tWorld = xuiWidgetGetWorldRect(pWidget);
