@@ -90,6 +90,155 @@ static int __xuiVirtualJoystickRender(xui_context pContext, xui_surface pTarget)
 	return xuiRender(pContext, pTarget, &tFullRect, 1);
 }
 
+static int __xuiVirtualJoystickQueuedTransfer(void)
+{
+	xui_context pContext = NULL;
+	xui_widget pRoot, pJoystick, pOther;
+	xui_virtual_joystick_state_t tJoystick = {0};
+	int iChanges = 0;
+	int iFailed = 0;
+	const int iLeft = XUI_POINTER_BUTTON_LEFT;
+	const int iTouch = XUI_POINTER_TYPE_TOUCH;
+
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK &&
+		xuiInputViewport(pContext, 320, 240) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiVirtualJoystickCreate(pContext, &pJoystick, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pJoystick) == XUI_OK &&
+		xuiWidgetSetRect(pJoystick, (xui_rect_t){10, 10, 180, 180}) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pOther) == XUI_OK && xuiWidgetAddChild(pRoot, pOther) == XUI_OK &&
+		xuiWidgetSetRect(pOther, (xui_rect_t){220, 10, 90, 180}) == XUI_OK &&
+		xuiVirtualJoystickSetChange(pJoystick, __xuiVirtualJoystickChanged, &iChanges) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "queued transfer fixture");
+	XUI_TEST_CHECK(xuiInputPointerDownEx(pContext, 71, iTouch, 130, 100, iLeft, iLeft) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, 71, iTouch) == pJoystick &&
+		iChanges == 1, "old touch owns joystick before transfer");
+	XUI_TEST_CHECK(xuiInputPointerDownEx(pContext, 72, iTouch, 70, 100, iLeft, iLeft) == XUI_OK &&
+		xuiSetPointerCaptureEx(pContext, 71, iTouch, pOther) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoystick) == XUI_OK, "deliver second touch before old loss event");
+	XUI_TEST_EXPECT(xuiGetPointerCaptureEx(pContext, 71, iTouch) == pOther &&
+		xuiGetPointerCaptureEx(pContext, 72, iTouch) == pJoystick &&
+		tJoystick.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_POINTER &&
+		tJoystick.iPointerId == 72 && tJoystick.fX < -0.4f && iChanges == 2,
+		"transferred capture cannot block a new thumb or cancel it with queued loss");
+	XUI_TEST_CHECK(xuiInputPointerUpEx(pContext, 72, iTouch, 70, 100, iLeft, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, 71, iTouch) == pOther &&
+		xuiGetPointerCaptureEx(pContext, 72, iTouch) == NULL &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoystick) == XUI_OK && !tJoystick.bActive,
+		"new thumb releases independently of transferred capture");
+	XUI_TEST_EXPECT(iChanges == 3, "queued transfer publishes only the two presses and new release");
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed;
+}
+
+enum {
+	XUI_JOYSTICK_DRAG_STEAL,
+	XUI_JOYSTICK_DRAG_RELEASE,
+	XUI_JOYSTICK_DRAG_RESET
+};
+
+typedef struct xui_joystick_drag_test_t {
+	xui_context pContext;
+	xui_widget pJoystick;
+	xui_widget pSource;
+	xui_data_object pObject;
+	int iMode;
+	int iLeaves;
+} xui_joystick_drag_test_t;
+
+static int __xuiVirtualJoystickDragBegin(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	xui_joystick_drag_test_t* pTest = pUser;
+
+	(void)pEvent;
+	return xuiDragBegin(pTest->pContext, pWidget, pTest->pObject,
+		XUI_DRAG_EFFECT_COPY, XUI_DRAG_EFFECT_COPY);
+}
+
+static int __xuiVirtualJoystickDragLeave(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	xui_joystick_drag_test_t* pTest = pUser;
+
+	(void)pWidget;
+	pTest->iLeaves++;
+	if ( pTest->iMode == XUI_JOYSTICK_DRAG_STEAL ) {
+		return xuiSetPointerCaptureEx(pTest->pContext, pEvent->iPointerId,
+			pEvent->iPointerType, pTest->pSource);
+	}
+	return xuiVirtualJoystickSetValue(pTest->pJoystick, -0.5f, 0.0f, 1);
+}
+
+static int __xuiVirtualJoystickDragReentry(int iMode)
+{
+	xui_joystick_drag_test_t t = {.iMode = iMode};
+	xui_widget pRoot, pOther, pDrag;
+	xui_virtual_joystick_state_t tJoystick = {0};
+	xui_event_t tPointer = {0};
+	int iChanges = 0;
+	int iFailed = 0;
+	const int iLeft = XUI_POINTER_BUTTON_LEFT;
+	const int iTouch = XUI_POINTER_TYPE_TOUCH;
+	const int bSteal = iMode == XUI_JOYSTICK_DRAG_STEAL;
+
+	XUI_TEST_CHECK(xuiCreate(&t.pContext) == XUI_OK &&
+		xuiInputViewport(t.pContext, 420, 240) == XUI_OK &&
+		xuiWidgetCreate(t.pContext, &pRoot) == XUI_OK && xuiSetRootWidget(t.pContext, pRoot) == XUI_OK &&
+		xuiVirtualJoystickCreate(t.pContext, &t.pJoystick, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, t.pJoystick) == XUI_OK &&
+		xuiWidgetSetRect(t.pJoystick, (xui_rect_t){10, 10, 180, 180}) == XUI_OK &&
+		xuiWidgetCreate(t.pContext, &t.pSource) == XUI_OK && xuiWidgetAddChild(pRoot, t.pSource) == XUI_OK &&
+		xuiWidgetSetRect(t.pSource, (xui_rect_t){220, 10, 80, 180}) == XUI_OK &&
+		xuiWidgetCreate(t.pContext, &pOther) == XUI_OK && xuiWidgetAddChild(pRoot, pOther) == XUI_OK &&
+		xuiWidgetSetRect(pOther, (xui_rect_t){320, 10, 90, 180}) == XUI_OK &&
+		xuiDataObjectCreate(&t.pObject) == XUI_OK &&
+		xuiVirtualJoystickSetChange(t.pJoystick, __xuiVirtualJoystickChanged, &iChanges) == XUI_OK,
+		"drag reentry fixture");
+	pDrag = bSteal ? t.pSource : t.pJoystick;
+	XUI_TEST_CHECK(xuiWidgetSetDragEnabled(pDrag, 1) == XUI_OK &&
+		xuiWidgetSetEventHandler(pDrag, XUI_EVENT_DRAG_BEGIN, __xuiVirtualJoystickDragBegin, &t) == XUI_OK &&
+		xuiWidgetSetDropEnabled(pOther, 1) == XUI_OK &&
+		xuiWidgetSetEventHandler(pOther, XUI_EVENT_DRAG_LEAVE, __xuiVirtualJoystickDragLeave, &t) == XUI_OK &&
+		xuiLayout(t.pContext) == XUI_OK &&
+		xuiInputPointerDownEx(t.pContext, 73, iTouch, bSteal ? 250 : 130, 100, iLeft, iLeft) == XUI_OK &&
+		xuiDispatchPendingEvents(t.pContext) == XUI_OK &&
+		xuiSetPointerCaptureEx(t.pContext, 73, iTouch, pDrag) == XUI_OK &&
+		xuiInputPointerMoveEx(t.pContext, 73, iTouch, 350, 100, iLeft) == XUI_OK &&
+		xuiDispatchPendingEvents(t.pContext) == XUI_OK && xuiDragIsActive(t.pContext),
+		"arm captured drag across the drop target");
+	iChanges = 0;
+	tPointer.iSize = sizeof(tPointer);
+	tPointer.iType = bSteal ? XUI_EVENT_POINTER_DOWN : XUI_EVENT_POINTER_UP;
+	tPointer.pTarget = t.pJoystick;
+	tPointer.fX = 130;
+	tPointer.fY = 100;
+	tPointer.iPointerId = 73;
+	tPointer.iPointerType = iTouch;
+	tPointer.iButton = iLeft;
+	tPointer.iButtons = bSteal ? iLeft : 0;
+	XUI_TEST_CHECK((iMode == XUI_JOYSTICK_DRAG_RESET ? xuiVirtualJoystickReset(t.pJoystick, 1) :
+		xuiDispatchEvent(t.pContext, &tPointer)) == XUI_OK && t.iLeaves == 1 && !xuiDragIsActive(t.pContext) &&
+		xuiVirtualJoystickGetState(t.pJoystick, &tJoystick) == XUI_OK, "synchronous drag leave");
+	if ( bSteal ) {
+		XUI_TEST_EXPECT(xuiGetPointerCaptureEx(t.pContext, 73, iTouch) == t.pSource &&
+			!tJoystick.bActive && iChanges == 0, "capture stolen during acquisition does not publish a phantom thumb");
+	} else {
+		XUI_TEST_EXPECT(xuiGetPointerCaptureEx(t.pContext, 73, iTouch) == NULL &&
+			tJoystick.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_PROGRAM && tJoystick.fX == -0.5f && iChanges == 1,
+			iMode == XUI_JOYSTICK_DRAG_RESET ? "outer reset preserves program value set by drag leave" :
+			"pointer release preserves program value set by drag leave");
+	}
+	XUI_TEST_CHECK(xuiDispatchPendingEvents(t.pContext) == XUI_OK, "drain drag cancellation");
+	XUI_TEST_EXPECT(iChanges == (bSteal ? 0 : 1), "queued loss does not publish extra changes");
+cleanup:
+	if ( t.pContext != NULL ) xuiDestroy(t.pContext);
+	if ( t.pObject != NULL ) xuiDataObjectRelease(t.pObject);
+	return iFailed;
+}
+
 static int __xuiVirtualJoystickBench(xui_context pContext, xui_widget pJoystick,
 	int iX, int iY, int* pChanges)
 {
@@ -121,6 +270,18 @@ static int __xuiVirtualJoystickBench(xui_context pContext, xui_widget pJoystick,
 			if ( *pChanges - iChanged != (bVary ? iMoves - 1 : (iRun != 0)) ) return 1;
 		}
 	}
+	if ( xuiInputPointerMoveEx(pContext, iPointerId, XUI_POINTER_TYPE_TOUCH,
+		iX - 10000, iY + 1, XUI_POINTER_BUTTON_LEFT) != XUI_OK ||
+		xuiDispatchPendingEvents(pContext) != XUI_OK ) return 1;
+	iChanged = *pChanges;
+	iStart = clock();
+	for ( i = 0; i < iMoves; i++ ) {
+		iRet = xuiInputPointerMoveEx(pContext, iPointerId, XUI_POINTER_TYPE_TOUCH,
+			iX - 10000, iY + ((i & 1) ? 1 : -1), XUI_POINTER_BUTTON_LEFT);
+		if ( iRet != XUI_OK || xuiDispatchPendingEvents(pContext) != XUI_OK ) return 1;
+	}
+	printf("virtual_joystick_bench angle-wrap moves=%d changes=%d ms=%.1f\n",
+		iMoves, *pChanges - iChanged, 1000.0 * (double)(clock() - iStart) / CLOCKS_PER_SEC);
 	return 0;
 }
 
@@ -338,6 +499,11 @@ int main(int argc, char** argv)
 			"batched cancel before dispatch must not leave a captured touch");
 		goto cleanup;
 	}
+
+	iFailed |= __xuiVirtualJoystickQueuedTransfer();
+	iFailed |= __xuiVirtualJoystickDragReentry(XUI_JOYSTICK_DRAG_STEAL);
+	iFailed |= __xuiVirtualJoystickDragReentry(XUI_JOYSTICK_DRAG_RELEASE);
+	iFailed |= __xuiVirtualJoystickDragReentry(XUI_JOYSTICK_DRAG_RESET);
 
 	iChanged = 0;
 	iRet = xuiVirtualJoystickSetChannel(pJoystick, XUI_VIRTUAL_JOYSTICK_CHANNEL_RIGHT, 1, 0.5f, 1);
@@ -594,6 +760,30 @@ int main(int argc, char** argv)
 		__xuiVirtualJoystickNear(tJoyState.fX, 0.7071f) &&
 		__xuiVirtualJoystickNear(tJoyState.fY, -0.7071f) && tJoyState.fMagnitude == 1.0f,
 		"captured drag outside the widget retains direction and clamps magnitude");
+	XUI_TEST_CHECK(xuiInputPointerMoveEx(pContext, 9, XUI_POINTER_TYPE_TOUCH,
+		iCenterX - 10000, iCenterY + 1, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK &&
+		tJoyState.fMagnitude == 1.0f && tJoyState.fX < -0.99f &&
+		tJoyState.fY > 0 && tJoyState.fAngle > 3.14f,
+		"leftward saturated vector starts just below positive pi");
+	g_xuiVirtualJoystickRenderCount = 0;
+	iChanged = 0;
+	for ( int i = 0; i < 8; i++ ) {
+		XUI_TEST_CHECK(xuiInputPointerMoveEx(pContext, 9, XUI_POINTER_TYPE_TOUCH,
+			iCenterX - 10000, iCenterY + ((i & 1) ? 1 : -1), XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK, "sample across the angle wrap");
+	}
+	XUI_TEST_EXPECT(iChanged == 0 && g_xuiVirtualJoystickRenderCount == 0,
+		"sub-threshold angle wrapping does not notify or rebuild the cache");
+	XUI_TEST_CHECK(xuiInputPointerMoveEx(pContext, 9, XUI_POINTER_TYPE_TOUCH,
+		iCenterX - 10000, iCenterY - 40, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK &&
+		tJoyState.fMagnitude == 1.0f && tJoyState.fY < -0.003f && tJoyState.fAngle < -3.13f,
+		"meaningful movement across the wrap still reports the new direction");
 	XUI_TEST_CHECK(xuiInputPointerUpEx(pContext, 9, XUI_POINTER_TYPE_TOUCH, iCenterX + 100, iCenterY - 100,
 		XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
 		xuiInputPointerDownEx(pContext, 9, XUI_POINTER_TYPE_TOUCH, iCenterX - 30, iCenterY,
@@ -625,6 +815,39 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(xuiVirtualJoystickReset(pJoystick, 0) == XUI_OK &&
 		xuiWidgetSetPadding(pJoystick, (xui_thickness_t){0}) == XUI_OK,
 		"restore joystick after batched touch test");
+	{
+		xui_rect_t tOriginalRect = xuiWidgetGetRect(pJoystick);
+		xui_rect_t tContent;
+
+		XUI_TEST_CHECK(xuiWidgetSetRect(pJoystick, (xui_rect_t){tOriginalRect.fX, tOriginalRect.fY, 80, 64}) == XUI_OK &&
+			xuiWidgetSetPadding(pJoystick, (xui_thickness_t){6, 8, 10, 8}) == XUI_OK &&
+			__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK, "render constrained padded joystick");
+		tContent = xuiWidgetGetContentRect(pJoystick);
+		tBase = xuiVirtualJoystickGetBaseRect(pJoystick);
+		tKnob = xuiVirtualJoystickGetKnobRect(pJoystick);
+		tWorld = xuiWidgetGetWorldRect(pJoystick);
+		iCenterX = (int)(tWorld.fX + tContent.fX + tContent.fW * 0.5f);
+		iCenterY = (int)(tWorld.fY + tContent.fY + tContent.fH * 0.5f);
+		XUI_TEST_EXPECT(tContent.fW == 64 && tContent.fH == 48 &&
+			tBase.fX == tContent.fX + 8 && tBase.fY == tContent.fY && tBase.fW == 48 && tBase.fH == 48 &&
+			tKnob.fW == 16 && tKnob.fH == 16,
+			"base and knob fit the smaller padded content proportionally");
+		XUI_TEST_CHECK(xuiInputPointerDownEx(pContext, 11, XUI_POINTER_TYPE_TOUCH, iCenterX, iCenterY,
+			XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiInputPointerMoveEx(pContext, 11, XUI_POINTER_TYPE_TOUCH, iCenterX + 16, iCenterY,
+				XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK &&
+			__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK, "move inside constrained content");
+		tKnob = xuiVirtualJoystickGetKnobRect(pJoystick);
+		XUI_TEST_EXPECT(tJoyState.fX == 1.0f && tJoyState.fY == 0.0f &&
+			tKnob.fX + tKnob.fW == tBase.fX + tBase.fW,
+			"fitted travel reaches full output with the knob at the visible rim");
+		XUI_TEST_CHECK(xuiInputPointerCancelEx(pContext, 11, XUI_POINTER_TYPE_TOUCH) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiWidgetSetPadding(pJoystick, (xui_thickness_t){0}) == XUI_OK &&
+			xuiWidgetSetRect(pJoystick, tOriginalRect) == XUI_OK, "restore layout after constrained joystick");
+	}
 
 	iRet = xuiVirtualJoystickSetMetrics(pJoystick, 64.0f, 44.0f, 0.10f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "set metrics");
