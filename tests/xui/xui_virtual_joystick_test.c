@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #define XUI_TEST_CHECK(expr, msg) \
 	do { \
@@ -11,6 +12,14 @@
 			printf("xui_virtual_joystick_test failed: %s\n", (msg)); \
 			iFailed = 1; \
 			goto cleanup; \
+		} \
+	} while ( 0 )
+
+#define XUI_TEST_EXPECT(expr, msg) \
+	do { \
+		if ( !(expr) ) { \
+			printf("xui_virtual_joystick_test failed: %s\n", (msg)); \
+			iFailed = 1; \
 		} \
 	} while ( 0 )
 
@@ -81,7 +90,41 @@ static int __xuiVirtualJoystickRender(xui_context pContext, xui_surface pTarget)
 	return xuiRender(pContext, pTarget, &tFullRect, 1);
 }
 
-int main(void)
+static int __xuiVirtualJoystickBench(xui_context pContext, xui_widget pJoystick,
+	int iX, int iY, int* pChanges)
+{
+	const int iMoves = 100000;
+	const uint64_t iPointerId = 21;
+	clock_t iStart;
+	int iChanged;
+	int i;
+	int bVary;
+	int iRun;
+	int iRet;
+
+	if ( xuiInputPointerDownEx(pContext, iPointerId, XUI_POINTER_TYPE_TOUCH,
+		iX, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) != XUI_OK ||
+		xuiDispatchPendingEvents(pContext) != XUI_OK ||
+		xuiGetPointerCaptureEx(pContext, iPointerId, XUI_POINTER_TYPE_TOUCH) != pJoystick ) return 1;
+	for ( iRun = 0; iRun < 3; iRun++ ) {
+		for ( bVary = 0; bVary <= 1; bVary++ ) {
+			iChanged = *pChanges;
+			iStart = clock();
+			for ( i = 0; i < iMoves; i++ ) {
+				iRet = xuiInputPointerMoveEx(pContext, iPointerId, XUI_POINTER_TYPE_TOUCH,
+					iX + (bVary && (i & 1) ? 10 : 0), iY, XUI_POINTER_BUTTON_LEFT);
+				if ( iRet != XUI_OK || xuiDispatchPendingEvents(pContext) != XUI_OK ) return 1;
+			}
+			printf("virtual_joystick_bench %s run=%d moves=%d changes=%d ms=%.1f\n",
+				bVary ? "alternating" : "stationary", iRun + 1, iMoves, *pChanges - iChanged,
+				1000.0 * (double)(clock() - iStart) / CLOCKS_PER_SEC);
+			if ( *pChanges - iChanged != (bVary ? iMoves - 1 : (iRun != 0)) ) return 1;
+		}
+	}
+	return 0;
+}
+
+int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t tState;
 	xui_context pContext;
@@ -108,7 +151,10 @@ int main(void)
 	float fKnob;
 	float fDeadZone;
 	float fPressed;
+	const float fTiny = 1.0f / 4096.0f;
 	uint32_t iDirtyFlags;
+	int iCenterX;
+	int iCenterY;
 	int iPressed;
 	int iChanged;
 	int iDestroyChanges;
@@ -273,6 +319,25 @@ int main(void)
 	tKnob = xuiVirtualJoystickGetKnobRect(pJoystick);
 	XUI_TEST_CHECK(tBase.fW > 120.0f && tBase.fH > 120.0f, "base rect");
 	XUI_TEST_CHECK(tKnob.fW > 40.0f && tKnob.fH > 40.0f, "knob rect");
+	tWorld = xuiWidgetGetWorldRect(pJoystick);
+	iCenterX = (int)(tWorld.fX + tBase.fX + tBase.fW * 0.5f);
+	iCenterY = (int)(tWorld.fY + tBase.fY + tBase.fH * 0.5f);
+	if ( argc == 2 && strcmp(argv[1], "--bench") == 0 ) {
+		iFailed = __xuiVirtualJoystickBench(pContext, pJoystick, iCenterX, iCenterY, &iChanged);
+		goto cleanup;
+	}
+	if ( argc == 2 && strcmp(argv[1], "--probe-batched-cancel") == 0 ) {
+		XUI_TEST_CHECK(xuiInputPointerDownEx(pContext, 21, XUI_POINTER_TYPE_TOUCH, iCenterX, iCenterY,
+			XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiInputPointerCancelEx(pContext, 21, XUI_POINTER_TYPE_TOUCH) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK,
+			"dispatch batched down and cancel");
+		XUI_TEST_CHECK(!tJoyState.bActive &&
+			xuiGetPointerCaptureEx(pContext, 21, XUI_POINTER_TYPE_TOUCH) == NULL,
+			"batched cancel before dispatch must not leave a captured touch");
+		goto cleanup;
+	}
 
 	iChanged = 0;
 	iRet = xuiVirtualJoystickSetChannel(pJoystick, XUI_VIRTUAL_JOYSTICK_CHANNEL_RIGHT, 1, 0.5f, 1);
@@ -339,6 +404,23 @@ int main(void)
 		"lower deadzone restores the current raw program value");
 	XUI_TEST_CHECK(xuiVirtualJoystickReset(pJoystick, 0) == XUI_OK,
 		"reset restored deadzone state");
+	XUI_TEST_CHECK(xuiVirtualJoystickSetMetrics(pJoystick, 70.0f, 46.0f, fTiny) == XUI_OK &&
+		xuiVirtualJoystickSetChannel(pJoystick, XUI_VIRTUAL_JOYSTICK_CHANNEL_RIGHT, 1, fTiny, 0) == XUI_OK &&
+		xuiVirtualJoystickGetMagnitude(pJoystick) == fTiny,
+		"exact radial deadzone boundary is accepted");
+	XUI_TEST_CHECK(xuiVirtualJoystickSetMetrics(pJoystick, 70.0f, 46.0f, fTiny * 2.0f) == XUI_OK &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK, "raise tiny deadzone");
+	XUI_TEST_EXPECT(tJoyState.bActive && tJoyState.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_CHANNEL &&
+		tJoyState.fX == 0.0f && tJoyState.fMagnitude == 0.0f,
+		"raising deadzone centers tiny active channel vector");
+	XUI_TEST_CHECK(xuiVirtualJoystickReset(pJoystick, 0) == XUI_OK &&
+		xuiVirtualJoystickSetChannel(pJoystick, XUI_VIRTUAL_JOYSTICK_CHANNEL_RIGHT, 1, fTiny, 0) == XUI_OK &&
+		xuiVirtualJoystickGetMagnitude(pJoystick) == 0.0f, "start active channel inside deadzone");
+	XUI_TEST_CHECK(xuiVirtualJoystickSetMetrics(pJoystick, 70.0f, 46.0f, fTiny) == XUI_OK,
+		"lower tiny deadzone");
+	XUI_TEST_EXPECT(xuiVirtualJoystickGetMagnitude(pJoystick) == fTiny,
+		"lowering deadzone restores tiny active channel vector");
+	XUI_TEST_CHECK(xuiVirtualJoystickReset(pJoystick, 0) == XUI_OK, "clear tiny channel");
 	XUI_TEST_CHECK(xuiVirtualJoystickSetMetrics(pJoystick, 70.0f, 46.0f, 0.05f) == XUI_OK,
 		"restore pointer test metrics");
 
@@ -459,6 +541,90 @@ int main(void)
 	XUI_TEST_CHECK(xuiWidgetSetVisible(pRoot, 1) == XUI_OK &&
 		xuiDispatchPendingEvents(pContext) == XUI_OK,
 		"restore ancestor visibility");
+
+	XUI_TEST_CHECK(xuiVirtualJoystickSetChannel(pJoystick, XUI_VIRTUAL_JOYSTICK_CHANNEL_RIGHT, 1, 0.5f, 0) == XUI_OK &&
+		xuiVirtualJoystickSetValue(pJoystick, -0.25f, 0.0f, 0) == XUI_OK,
+		"set a program value over a held channel before disable");
+	iChanged = 0;
+	XUI_TEST_CHECK(xuiWidgetSetEnabled(pJoystick, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiWidgetGetStateId(pJoystick) == XUI_WIDGET_STATE_DISABLED &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK,
+		"disable joystick with no pointer");
+	XUI_TEST_EXPECT(tJoyState.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_PROGRAM &&
+		tJoyState.fX == -0.25f && iChanged == 0,
+		"disable without a pointer does not resurrect a held channel");
+	XUI_TEST_CHECK(xuiInputPointerDownEx(pContext, 10, XUI_POINTER_TYPE_TOUCH,
+		tWorld.fX + tBase.fX + tBase.fW * 0.5f, tWorld.fY + tBase.fY + tBase.fH * 0.5f,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, 10, XUI_POINTER_TYPE_TOUCH) == NULL &&
+		xuiInputPointerCancelEx(pContext, 10, XUI_POINTER_TYPE_TOUCH) == XUI_OK,
+		"disabled joystick cannot capture a new touch");
+	XUI_TEST_CHECK(xuiWidgetSetEnabled(pJoystick, 1) == XUI_OK &&
+		xuiVirtualJoystickReset(pJoystick, 0) == XUI_OK,
+		"restore joystick after program value test");
+
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pJoystick, (xui_thickness_t){14, 18, 2, 4}) == XUI_OK &&
+		__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK, "render asymmetric padding");
+	tBase = xuiVirtualJoystickGetBaseRect(pJoystick);
+	tWorld = xuiWidgetGetWorldRect(pJoystick);
+	iCenterX = (int)(tWorld.fX + tBase.fX + tBase.fW * 0.5f);
+	iCenterY = (int)(tWorld.fY + tBase.fY + tBase.fH * 0.5f);
+	XUI_TEST_CHECK(iCenterX == (int)tWorld.fX + 91 && iCenterY == (int)tWorld.fY + 92,
+		"asymmetric padding moves the rendered center");
+	XUI_TEST_CHECK(xuiInputPointerDownEx(pContext, 9, XUI_POINTER_TYPE_TOUCH, iCenterX, iCenterY,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, 9, XUI_POINTER_TYPE_TOUCH) == pJoystick &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK && tJoyState.bActive &&
+		tJoyState.fX == 0.0f && tJoyState.fY == 0.0f,
+		"rendered center is neutral but keeps touch active");
+	XUI_TEST_CHECK(xuiInputPointerMoveEx(pContext, 9, XUI_POINTER_TYPE_TOUCH,
+		iCenterX + 24, iCenterY - 12, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK &&
+		__xuiVirtualJoystickNear(tJoyState.fX, 24.0f / 47.0f) &&
+		__xuiVirtualJoystickNear(tJoyState.fY, -12.0f / 47.0f),
+		"world coordinates map to the padded center and knob travel");
+	XUI_TEST_CHECK(xuiInputPointerMoveEx(pContext, 9, XUI_POINTER_TYPE_TOUCH,
+		iCenterX + 100, iCenterY - 100, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK &&
+		__xuiVirtualJoystickNear(tJoyState.fX, 0.7071f) &&
+		__xuiVirtualJoystickNear(tJoyState.fY, -0.7071f) && tJoyState.fMagnitude == 1.0f,
+		"captured drag outside the widget retains direction and clamps magnitude");
+	XUI_TEST_CHECK(xuiInputPointerUpEx(pContext, 9, XUI_POINTER_TYPE_TOUCH, iCenterX + 100, iCenterY - 100,
+		XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiInputPointerDownEx(pContext, 9, XUI_POINTER_TYPE_TOUCH, iCenterX - 30, iCenterY,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, 9, XUI_POINTER_TYPE_TOUCH) == pJoystick &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK,
+		"release and press again with the same touch id in one dispatch");
+	XUI_TEST_EXPECT(tJoyState.bActive && tJoyState.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_POINTER &&
+		tJoyState.iPointerId == 9 && tJoyState.iPointerType == XUI_POINTER_TYPE_TOUCH && tJoyState.fX < -0.6f,
+		"queued loss of old capture does not cancel the new press");
+	XUI_TEST_CHECK(xuiSetPointerCaptureEx(pContext, 9, XUI_POINTER_TYPE_PEN, pJoystick) == XUI_OK &&
+		xuiInputPointerCancelEx(pContext, 9, XUI_POINTER_TYPE_PEN) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, 9, XUI_POINTER_TYPE_PEN) == NULL &&
+		xuiGetPointerCaptureEx(pContext, 9, XUI_POINTER_TYPE_TOUCH) == pJoystick,
+		"same numeric pointer id with another type cannot clear touch capture");
+	XUI_TEST_CHECK(xuiVirtualJoystickSetChannel(pJoystick, XUI_VIRTUAL_JOYSTICK_CHANNEL_UP, 1, 0.75f, 0) == XUI_OK &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK,
+		"set channel while the touch owns capture");
+	XUI_TEST_EXPECT(tJoyState.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_POINTER,
+		"channel updates stay latent until the active touch ends");
+	XUI_TEST_CHECK(xuiInputPointerCancelEx(pContext, 9, XUI_POINTER_TYPE_TOUCH) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, 9, XUI_POINTER_TYPE_TOUCH) == NULL &&
+		xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK &&
+		tJoyState.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_CHANNEL && tJoyState.fY == -0.75f,
+		"real capture loss restores the held channel");
+	XUI_TEST_CHECK(xuiVirtualJoystickReset(pJoystick, 0) == XUI_OK &&
+		xuiWidgetSetPadding(pJoystick, (xui_thickness_t){0}) == XUI_OK,
+		"restore joystick after batched touch test");
 
 	iRet = xuiVirtualJoystickSetMetrics(pJoystick, 64.0f, 44.0f, 0.10f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "set metrics");
