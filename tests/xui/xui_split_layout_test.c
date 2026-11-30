@@ -840,6 +840,35 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && iMultiChanged == 4,
 		"cancelled drag cannot commit on later pointer up");
 
+	iRet = xuiSplitLayoutSetPaneFixedSize(pMultiSplit, 0, 132.25f);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	tDivider = xuiSplitLayoutGetDividerLayoutRect(pMultiSplit, 0);
+	tWorld = xuiWidgetGetWorldRect(pMultiSplit);
+	fX = tWorld.fX + tDivider.fX + tDivider.fW * 0.5f;
+	fY = tWorld.fY + tDivider.fY + tDivider.fH * 0.5f;
+	XUI_TEST_CHECK(iRet == XUI_OK && __xuiSplitNear(tDivider.fX, 132.0f),
+		"fractional fixed size produces a pixel-aligned divider");
+	iRet = xuiInputPointerDown(pContext, fX, fY,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	tShadow = xuiSplitLayoutGetShadowRect(pMultiSplit);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pDividerWidget &&
+		tShadow.fW > 0.0f, "no-op drag starts with capture and preview");
+	iRet = xuiInputPointerMove(pContext, fX + 16.0f, fY, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && iMultiChanged == 4 &&
+		__xuiSplitNear(xuiSplitLayoutGetShadowRect(pMultiSplit).fX, tShadow.fX + 16.0f),
+		"no-op drag can preview a different position before release");
+	iRet = xuiInputPointerUp(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, 0u);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+		xuiSplitLayoutGetActiveDivider(pMultiSplit) == -1 &&
+		xuiSplitLayoutGetShadowRect(pMultiSplit).fW == 0.0f,
+		"releasing at the starting position clears capture and preview");
+	XUI_TEST_CHECK(xuiSplitLayoutGetPaneFixedSize(pMultiSplit, 0) == 132.25f &&
+		xuiSplitLayoutGetChangeCount(pMultiSplit) == 4 && iMultiChanged == 4,
+		"releasing at the starting position preserves the pane model without a change event");
+
 	iRet = xuiSplitLayoutCreate(pContext, &pDestroySplit, &tDesc);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pDestroySplit);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pDestroySplit, (xui_rect_t){20.0f, 220.0f, 280.0f, 100.0f});

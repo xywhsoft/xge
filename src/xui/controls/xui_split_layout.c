@@ -1038,6 +1038,8 @@ static int __xuiSplitLayoutCommitAxis(xui_widget pSplit, xui_split_layout_data_t
 
 static int __xuiSplitLayoutCommitDrag(xui_widget pSplit, xui_split_layout_data_t* pData)
 {
+	/* Do not turn a click or a drag back to the start into a write of rounded sizes. */
+	if ( pData->fDragCurrentMouse == pData->fDragStartMouse ) return XUI_OK;
 	return __xuiSplitLayoutCommitAxis(pSplit, pData, pData->iActiveDivider,
 		__xuiSplitLayoutDragAxis(pData));
 }
