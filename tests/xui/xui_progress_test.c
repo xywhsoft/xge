@@ -58,6 +58,24 @@ static xui_style_property_t __xuiProgressStyleProp(const char* sName, xui_style_
 	return tProp;
 }
 
+static int (*g_onSurfaceGeneration)(xui_proxy, xui_surface, uint32_t*);
+static int g_bFailSurfaceGeneration;
+static xui_widget g_pReenterTrackPatch;
+static int g_iReenterTrackResult;
+
+static int __xuiProgressSurfaceGeneration(xui_proxy pProxy, xui_surface pSurface, uint32_t* pGeneration)
+{
+	if ( g_pReenterTrackPatch != NULL ) {
+		xui_widget pProgress = g_pReenterTrackPatch;
+		g_pReenterTrackPatch = NULL;
+		g_iReenterTrackResult = xuiProgressClearTrackPatch(pProgress);
+	}
+	if ( !g_bFailSurfaceGeneration ) return g_onSurfaceGeneration(pProxy, pSurface, pGeneration);
+	*pGeneration = 0u;
+	xrtSetErrorTake(xrtErrorCreate(XERR_STATE, "progress-test", 28, "surface generation callback failed"));
+	return XUI_OK;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -95,6 +113,8 @@ int main(void)
 	iFailed = 0;
 	xuiTestProxyInit(&tState);
 	xuiTestProxyEnableFrameClock(&tState, 0.0);
+	g_onSurfaceGeneration = tState.tProxy.surfaceGetGeneration;
+	tState.tProxy.surfaceGetGeneration = __xuiProgressSurfaceGeneration;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "context create");
@@ -141,6 +161,7 @@ int main(void)
 	iRet = xuiWidgetGetAccessibleNode(pProgress, 0, &tNode);
 	XUI_TEST_CHECK(iRet == XUI_OK && tNode.iRole == XUI_ACCESSIBLE_ROLE_PROGRESS &&
 		(tNode.iState & XUI_ACCESSIBLE_STATE_READONLY) != 0u &&
+		tNode.iActions == 0u && !xuiWidgetGetFocusable(pProgress) && !xuiWidgetGetTabStop(pProgress) &&
 		tNode.tRange.iSize == sizeof(tNode.tRange) &&
 		tNode.tRange.fMin == 0.0 && tNode.tRange.fMax == 100.0 &&
 		tNode.tRange.fValue == 25.0 && strcmp(tNode.sValue, "25%") == 0,
@@ -181,6 +202,49 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK &&
 		!__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), tRect.fX, tRect.fY, tRect.fW, tRect.fH),
 		"marquee advances during update");
+	{
+		int iFrameRequests;
+		uint32_t iSubpixelDirty;
+		iRet = xuiProgressSetIndeterminate(pProgress, 0);
+		if ( iRet == XUI_OK ) iRet = xuiProgressSetIndeterminate(pProgress, 1);
+		if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
+		XUI_TEST_CHECK(iRet == XUI_OK &&
+			__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), 35, 0, 30, 20),
+			"marquee geometry after restart");
+		xuiWidgetClearDirty(pProgress, XUI_WIDGET_DIRTY_ALL);
+		iFrameRequests = tState.iFrameRequestCount;
+		iRet = xuiUpdate(pContext, 0.001f);
+		iSubpixelDirty = xuiWidgetGetDirtyFlags(pProgress);
+		XUI_TEST_CHECK(iRet == XUI_OK && tState.iFrameRequestCount > iFrameRequests &&
+			__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), 35, 0, 30, 20),
+			"subpixel motion keeps the frame request and visible geometry");
+		iRet = xuiUpdate(pContext, 0.004f);
+		XUI_TEST_CHECK(iRet == XUI_OK &&
+			__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), 36, 0, 30, 20),
+			"marquee rounds both moving edges to the nearest pixel");
+		XUI_TEST_CHECK((iSubpixelDirty & (XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER)) == 0 &&
+			(xuiWidgetGetDirtyFlags(pProgress) & XUI_WIDGET_DIRTY_CACHE) != 0,
+			"marquee repaints only when its pixels change");
+		iRet = xuiProgressSetFillDirection(pProgress, XUI_PROGRESS_RIGHT_TO_LEFT);
+		XUI_TEST_CHECK(iRet == XUI_OK &&
+			__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), 34, 0, 30, 20),
+			"reverse marquee mirrors the snapped edges");
+		iRet = xuiProgressSetFillDirection(pProgress, XUI_PROGRESS_BOTTOM_TO_TOP);
+		if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pProgress, (xui_rect_t){10, 20, 20, 100});
+		XUI_TEST_CHECK(iRet == XUI_OK &&
+			__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), 0, 34, 20, 30),
+			"vertical marquee uses the same edge geometry");
+		iRet = xuiWidgetSetVisible(pRoot, 0);
+		iFrameRequests = tState.iFrameRequestCount;
+		if ( iRet == XUI_OK ) iRet = xuiUpdate(pContext, 0.25f);
+		XUI_TEST_CHECK(iRet == XUI_OK && tState.iFrameRequestCount == iFrameRequests &&
+			__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), 0, 34, 20, 30),
+			"hidden ancestor suspends animation and frame requests");
+		iRet = xuiWidgetSetVisible(pRoot, 1);
+		if ( iRet == XUI_OK ) iRet = xuiProgressSetFillDirection(pProgress, XUI_PROGRESS_LEFT_TO_RIGHT);
+		if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pProgress, (xui_rect_t){10, 20, 100, 20});
+		XUI_TEST_CHECK(iRet == XUI_OK, "restore horizontal progress after marquee edges");
+	}
 	iRet = xuiProgressSetMarqueeInterval(pProgress, FLT_MIN);
 	XUI_TEST_CHECK(iRet == XUI_OK, "minimum positive marquee interval");
 	iRet = xuiUpdate(pContext, FLT_MAX);
@@ -196,6 +260,7 @@ int main(void)
 		__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), 0.0f, 0.0f, 25.0f, 20.0f),
 		"restore determinate progress");
 
+	xuiTestSurfaceReset(xuiWidgetGetCacheSurface(pProgress, xuiWidgetGetStateId(pProgress)));
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render prepare");
 	pCache = xuiWidgetGetCacheSurface(pProgress, xuiWidgetGetStateId(pProgress));
@@ -246,6 +311,10 @@ int main(void)
 	XUI_TEST_CHECK(__xuiProgressRectEq(tRect, 60.0f, 0.0f, 40.0f, 20.0f), "right-to-left fill rect");
 	iRet = xuiProgressSetFillDirection(pProgress, XUI_PROGRESS_BOTTOM_TO_TOP);
 	XUI_TEST_CHECK(iRet == XUI_OK, "bottom-to-top");
+	memset(&tNode, 0, sizeof(tNode));
+	tNode.iSize = sizeof(tNode);
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_VERTICAL) != 0u, "vertical progress accessibility");
 	iRet = xuiWidgetSetRect(pProgress, (xui_rect_t){10.0f, 20.0f, 20.0f, 100.0f});
 	XUI_TEST_CHECK(iRet == XUI_OK, "vertical rect");
 	iRet = xuiWidgetMeasureContent(pProgress, (xui_vec2_t){XUI_LAYOUT_UNBOUNDED, XUI_LAYOUT_UNBOUNDED}, &tMeasured);
@@ -393,6 +462,10 @@ int main(void)
 	arrStyle[2] = __xuiProgressStyleProp("progress.fill_color", __xuiProgressStyleColor(XUI_COLOR_RGBA(70, 100, 140, 255)));
 	iRet = xuiWidgetSetInlineStyle(pProgress, arrStyle, 3);
 	XUI_TEST_CHECK(iRet == XUI_OK, "inline style");
+	memset(&tNode, 0, sizeof(tNode));
+	tNode.iSize = sizeof(tNode);
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_VERTICAL) == 0u, "style direction controls accessible orientation");
 	iRet = xuiWidgetSetRect(pProgress, (xui_rect_t){10.0f, 20.0f, 100.0f, 20.0f});
 	XUI_TEST_CHECK(iRet == XUI_OK, "style rect");
 	tRect = xuiProgressGetFillRect(pProgress);
@@ -410,8 +483,37 @@ int main(void)
 	tPatch.pSurface = pPatchSurface;
 	tPatch.iColor = XUI_COLOR_WHITE;
 	tPatch.iMode = XUI_NINE_PATCH_STRETCH;
+	{
+		xerror* pAmbient = xrtErrorCreate(XERR_STATE, "progress-test", 27, "prior operation failed");
+		xerror* pAfter;
+		int bPreserved;
+		XUI_TEST_CHECK(pAmbient != NULL, "create entry diagnostic");
+		xrtSetErrorTake(pAmbient);
+		iRet = xuiProgressSetTrackPatch(pProgress, &tPatch);
+		pAfter = xrtTakeError();
+		bPreserved = (pAfter == pAmbient);
+		xrtErrorFree(pAfter);
+		if ( iRet != XUI_OK ) printf("track patch returned %d\n", iRet);
+		XUI_TEST_CHECK(iRet == XUI_OK && bPreserved && xuiProgressHasTrackPatch(pProgress),
+			"track patch succeeds without consuming the prior diagnostic");
+	}
+	g_pReenterTrackPatch = pProgress;
 	iRet = xuiProgressSetTrackPatch(pProgress, &tPatch);
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiProgressHasTrackPatch(pProgress), "track patch");
+	XUI_TEST_CHECK(iRet == XUI_OK && g_pReenterTrackPatch == NULL &&
+		g_iReenterTrackResult == XUI_ERROR_BUSY && xuiProgressHasTrackPatch(pProgress),
+		"generation callback cannot change the same track patch while it is being checked");
+	{
+		xerror* pError;
+		int bReported;
+		g_bFailSurfaceGeneration = 1;
+		iRet = xuiProgressSetFillPatch(pProgress, &tPatch);
+		g_bFailSurfaceGeneration = 0;
+		pError = xrtTakeError();
+		bReported = (pError != NULL);
+		xrtErrorFree(pError);
+		XUI_TEST_CHECK(iRet == XUI_ERROR_CALLBACK_FAILED && bReported && !xuiProgressHasFillPatch(pProgress),
+			"fill patch refuses a new callback diagnostic without partial publication");
+	}
 	iRet = xuiProgressSetFillPatch(pProgress, &tPatch);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiProgressHasFillPatch(pProgress), "fill patch");
 	iRet = xuiProgressSetFillPatchMode(pProgress, XUI_PROGRESS_FILL_REVEAL);
@@ -536,6 +638,9 @@ int main(void)
 	pInvalid = pRoot;
 	iRet = xuiProgressCreate(pContext, &pInvalid, &tDesc);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && pInvalid == NULL, "nan descriptor rejected");
+	iRet = xuiWidgetDestroyChecked(pProgress);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiWidgetGetFirstChild(pRoot) == NULL,
+		"progress destroys its display and cache with the widget");
 
 cleanup:
 	if ( pBudget != NULL ) {
