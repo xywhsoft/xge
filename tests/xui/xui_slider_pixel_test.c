@@ -59,6 +59,201 @@ static void check_compact_drag(pixel_fixture_t* f, xui_widget widget, int range,
 	else PIXEL_CHECK(xuiSliderGetValue(widget) == 0.5f);
 }
 
+static float slider_value(xui_widget widget, int range)
+{
+	return range ? xuiRangeSliderGetStart(widget) : xuiSliderGetValue(widget);
+}
+
+static int slider_changes(xui_widget widget, int range)
+{
+	return range ? xuiRangeSliderGetChangeCount(widget) : xuiSliderGetChangeCount(widget);
+}
+
+static void set_unit_values(xui_widget widget, int range, float value)
+{
+	if (range) PIXEL_CHECK(xuiRangeSliderSetValues(widget, value, 0.8f) == XUI_OK);
+	else PIXEL_CHECK(xuiSliderSetValue(widget, value) == XUI_OK);
+}
+
+static void left_down(xui_context context, int x, int y)
+{
+	PIXEL_CHECK(xuiInputPointerDown(context, x, y, XUI_POINTER_BUTTON_LEFT,
+		XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+}
+
+static void left_up(xui_context context, int x, int y)
+{
+	PIXEL_CHECK(xuiInputPointerUp(context, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+}
+
+static void check_stationary_grabs(pixel_fixture_t* f, xui_widget widget, int range, int vertical)
+{
+	int orientation = vertical ? XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL;
+	int x0 = range ? 200 : 20, y0 = 60;
+	xui_rect_t knob;
+	int i;
+
+	PIXEL_CHECK(xuiWidgetSetRect(widget, (xui_rect_t){x0, y0,
+		vertical ? 30 : 120, vertical ? 120 : 30}) == XUI_OK);
+	if (range) {
+		PIXEL_CHECK(xuiRangeSliderSetOrientation(widget, orientation) == XUI_OK);
+		PIXEL_CHECK(xuiRangeSliderSetMetrics(widget, 4.5f, 14.5f) == XUI_OK);
+	} else {
+		PIXEL_CHECK(xuiSliderSetOrientation(widget, orientation) == XUI_OK);
+		PIXEL_CHECK(xuiSliderSetMetrics(widget, 4.5f, 14.5f, 0.0f) == XUI_OK);
+	}
+	PIXEL_CHECK(xuiLayout(f->context) == XUI_OK);
+	for (i = 0; i < 2; ++i) {
+		float value = i == 0 ? 0.2f : nextafterf(0.2f, 1.0f);
+		int x, y, changes;
+		set_unit_values(widget, range, value);
+		changes = slider_changes(widget, range);
+		knob = range ? xuiRangeSliderGetStartKnobRect(widget) : xuiSliderGetKnobRect(widget);
+		/* First hit the leading painted pixel, then test an interior float round trip. */
+		x = x0 + knob.fX + ((vertical || i == 1) ? knob.fW / 2 : 0);
+		y = y0 + knob.fY + ((!vertical || i == 1) ? knob.fH / 2 : 0);
+		left_down(f->context, x, y);
+		PIXEL_CHECK(xuiGetPointerCapture(f->context) == widget);
+		PIXEL_CHECK(xuiInputPointerMove(f->context, x + vertical, y + !vertical,
+			XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+		PIXEL_CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+		left_up(f->context, x + vertical, y + !vertical);
+		PIXEL_CHECK(xuiGetPointerCapture(f->context) == NULL);
+		PIXEL_CHECK(slider_value(widget, range) == value && slider_changes(widget, range) == changes);
+	}
+}
+
+static void root_cancel(xui_widget widget, void* user)
+{
+	(void)widget;
+	++*(int*)user;
+}
+
+typedef struct regrab_test_t {
+	xui_context context;
+	int x, y, calls;
+} regrab_test_t;
+
+static void regrab_on_change(xui_widget widget, float value, void* user)
+{
+	regrab_test_t* test = user;
+	(void)value;
+	if (++test->calls != 1) return;
+	PIXEL_CHECK(xuiGetPointerCapture(test->context) == NULL);
+	PIXEL_CHECK(xuiInputKeyDown(test->context, XUI_KEY_ESCAPE, 0) == XUI_OK);
+	left_down(test->context, test->x, test->y);
+	PIXEL_CHECK(xuiGetPointerCapture(test->context) == widget);
+}
+
+static void range_regrab_on_change(xui_widget widget, float start, float end, void* user)
+{
+	(void)end;
+	regrab_on_change(widget, start, user);
+}
+
+static void check_gesture_routing(pixel_fixture_t* f, xui_widget widget, int range)
+{
+	const int left = XUI_POINTER_BUTTON_LEFT, right = XUI_POINTER_BUTTON_RIGHT;
+	int x0 = range ? 200 : 20, y = 75, cancel_calls = 0, changes;
+	regrab_test_t regrab = {f->context, x0 + 50, y, 0};
+	xui_context context = f->context;
+
+	PIXEL_CHECK(xuiWidgetSetRect(widget, (xui_rect_t){x0, 60, 120, 30}) == XUI_OK);
+	if (range) PIXEL_CHECK(xuiRangeSliderSetOrientation(widget, XUI_ORIENTATION_HORIZONTAL) == XUI_OK);
+	else PIXEL_CHECK(xuiSliderSetOrientation(widget, XUI_ORIENTATION_HORIZONTAL) == XUI_OK);
+	PIXEL_CHECK(xuiLayout(context) == XUI_OK);
+	set_unit_values(widget, range, 0.2f);
+	PIXEL_CHECK(xuiWidgetSetCancelAction(f->root, root_cancel, &cancel_calls) == XUI_OK);
+	PIXEL_CHECK(xuiSetFocusWidget(context, widget) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+	PIXEL_CHECK(xuiInputKeyDown(context, XUI_KEY_ESCAPE, 0) == XUI_OK);
+	PIXEL_CHECK(cancel_calls == 1);
+
+	left_down(context, x0 + 28, y);
+	PIXEL_CHECK(xuiInputPointerMove(context, x0 - 5, y, left) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+	PIXEL_CHECK(slider_value(widget, range) == 0.0f);
+	changes = slider_changes(widget, range);
+	PIXEL_CHECK(xuiInputPointerDown(context, x0 + 40, y, right, left | right) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+	PIXEL_CHECK(xuiInputPointerUp(context, x0 + 40, y, right, left) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+	PIXEL_CHECK(slider_value(widget, range) == 0.0f && slider_changes(widget, range) == changes);
+	PIXEL_CHECK(xuiGetPointerCapture(context) == widget);
+	PIXEL_CHECK(xuiInputPointerMove(context, x0 + 42, y, left) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+	PIXEL_CHECK(slider_value(widget, range) > 0.0f);
+	PIXEL_CHECK(xuiInputKeyDown(context, XUI_KEY_ESCAPE, 0) == XUI_OK);
+	PIXEL_CHECK(xuiGetPointerCapture(context) == NULL && cancel_calls == 1);
+	left_up(context, x0 + 42, y);
+	PIXEL_CHECK(xuiWidgetSetCancelAction(f->root, NULL, NULL) == XUI_OK);
+
+	set_unit_values(widget, range, 0.2f);
+	left_down(context, x0 + 28, y);
+	changes = slider_changes(widget, range);
+	PIXEL_CHECK(xuiInputPointerUp(context, x0 + 50, y, left, 0) == XUI_OK);
+	PIXEL_CHECK(xuiSetPointerCapture(context, f->root) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+	PIXEL_CHECK(slider_value(widget, range) == 0.2f && slider_changes(widget, range) == changes);
+	PIXEL_CHECK(xuiGetPointerCapture(context) == f->root);
+	PIXEL_CHECK(xuiReleasePointerCapture(context, f->root) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+
+	set_unit_values(widget, range, 0.2f);
+	left_down(context, x0 + 28, y);
+	if (range) {
+		float after_move;
+		PIXEL_CHECK(xuiInputKeyDown(context, XUI_KEY_TAB, 0) == XUI_OK);
+		PIXEL_CHECK(xuiRangeSliderGetActiveThumb(widget) == XUI_RANGE_SLIDER_THUMB_END);
+		PIXEL_CHECK(xuiInputPointerMove(context, x0 + 50, y, left) == XUI_OK);
+		PIXEL_CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+		PIXEL_CHECK(xuiRangeSliderGetStart(widget) > 0.2f && xuiRangeSliderGetEnd(widget) == 0.8f);
+		PIXEL_CHECK(xuiRangeSliderGetActiveThumb(widget) == XUI_RANGE_SLIDER_THUMB_END);
+		after_move = xuiRangeSliderGetStart(widget);
+		left_up(context, x0 + 54, y);
+		PIXEL_CHECK(xuiRangeSliderGetStart(widget) > after_move && xuiRangeSliderGetEnd(widget) == 0.8f);
+		set_unit_values(widget, range, 0.2f);
+		left_down(context, x0 + 28, y);
+		PIXEL_CHECK(xuiRangeSliderSetChange(widget, range_regrab_on_change, &regrab) == XUI_OK);
+	} else {
+		PIXEL_CHECK(xuiSliderSetChange(widget, regrab_on_change, &regrab) == XUI_OK);
+	}
+	left_up(context, regrab.x, regrab.y);
+	PIXEL_CHECK(regrab.calls == 1);
+	PIXEL_CHECK(xuiGetPointerCapture(context) == widget);
+	if (range) PIXEL_CHECK(xuiRangeSliderSetChange(widget, NULL, NULL) == XUI_OK);
+	else PIXEL_CHECK(xuiSliderSetChange(widget, NULL, NULL) == XUI_OK);
+	left_up(context, regrab.x, regrab.y);
+	PIXEL_CHECK(xuiGetPointerCapture(context) == NULL);
+}
+
+static void check_stale_capture_loss(pixel_fixture_t* f, xui_widget widget, int range)
+{
+	xui_event_t down = {0};
+	down.iSize = sizeof(down);
+	down.iType = XUI_EVENT_POINTER_DOWN;
+	down.pTarget = widget;
+	down.iPointerType = XUI_POINTER_TYPE_MOUSE;
+	down.iButton = down.iButtons = XUI_POINTER_BUTTON_LEFT;
+	down.fX = range ? 228 : 48;
+	down.fY = 75;
+
+	set_unit_values(widget, range, 0.2f);
+	left_down(f->context, down.fX, down.fY);
+	PIXEL_CHECK(xuiGetPointerCapture(f->context) == widget);
+	/* Cancel queues capture loss; the new down dispatches before the old loss. */
+	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_ESCAPE, 0) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchEvent(f->context, &down) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetGetStateId(widget) == XUI_WIDGET_STATE_ACTIVE);
+	left_up(f->context, down.fX, down.fY);
+	PIXEL_CHECK(xuiGetPointerCapture(f->context) == NULL);
+	PIXEL_CHECK(xuiReleasePointerCapture(f->context, widget) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+}
+
 int main(void)
 {
 	pixel_fixture_t f;
@@ -84,6 +279,14 @@ int main(void)
 		check_compact_drag(&f, slider, 0, vertical);
 		check_compact_drag(&f, range, 1, vertical);
 	}
+	for (vertical = 0; vertical <= 1; vertical++) {
+		check_stationary_grabs(&f, slider, 0, vertical);
+		check_stationary_grabs(&f, range, 1, vertical);
+	}
+	check_gesture_routing(&f, slider, 0);
+	check_stale_capture_loss(&f, slider, 0);
+	check_gesture_routing(&f, range, 1);
+	check_stale_capture_loss(&f, range, 1);
 	for (vertical = 0; vertical <= 1; vertical++) {
 		int orientation = vertical ? XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL;
 		PIXEL_CHECK(xuiSliderSetOrientation(slider, orientation) == XUI_OK);

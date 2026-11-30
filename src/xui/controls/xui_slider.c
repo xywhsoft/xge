@@ -36,11 +36,12 @@ typedef struct xui_slider_data_t {
 	uint32_t iFocusColor;
 	uint32_t iDisabledColor;
 	int iOrientation;
-	int bDragging;
 	int bPointerActive;
 	uint64_t iActivePointerId;
 	int iActivePointerType;
 	float fDragOffset;
+	int bHasDragPoint;
+	int iDragPoint;
 	int iChangeCount;
 } xui_slider_data_t;
 
@@ -280,7 +281,7 @@ static uint32_t __xuiSliderBaseState(xui_widget pWidget, const xui_slider_data_t
 		return XUI_WIDGET_STATE_DISABLED;
 	}
 	iState &= (XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_FOCUS);
-	if ( (pData != NULL) && (pData->bDragging != 0) ) {
+	if ( (pData != NULL) && pData->bPointerActive ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;
@@ -375,12 +376,6 @@ static xui_rect_t __xuiSliderOutputRect(xui_slider_common_rect_t tRect)
 	return xuiSliderCommonOutputRect(tRect);
 }
 
-static int __xuiSliderFloatRectContains(xui_slider_common_rect_t tRect,
-	float fX, float fY)
-{
-	return xuiSliderCommonRectContains(tRect, fX, fY);
-}
-
 static float __xuiSliderValueFromLocalPoint(const xui_slider_data_t* pData,
 	xui_slider_common_rect_t tTrack, float fLocalX, float fLocalY)
 {
@@ -415,33 +410,37 @@ static int __xuiSliderSetValueInternal(xui_widget pWidget, xui_slider_data_t* pD
 	return XUI_OK;
 }
 
-static int __xuiSliderSetValueFromEvent(xui_widget pWidget, xui_slider_data_t* pData, const xui_event_t* pEvent, int bNotify)
+static int __xuiSliderDragValue(xui_widget pWidget, xui_slider_data_t* pData,
+	const xui_event_t* pEvent, float* pValue)
 {
 	xui_slider_data_t tResolved;
-	xui_slider_geometry_t tGeometry;
+	xui_slider_common_rect_t tTrack;
 	xui_rect_t tWorld;
 	float fLocalX;
 	float fLocalY;
+	int iPoint;
 
-	if ( (pWidget == NULL) || (pData == NULL) || (pEvent == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
+	iPoint = pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ? pEvent->fX : pEvent->fY;
+	/* Reproject only axis motion; rounded knob geometry cannot recover the exact value. */
+	if ( pData->bHasDragPoint && pData->iDragPoint == iPoint ) return 0;
+	pData->bHasDragPoint = 1;
+	pData->iDragPoint = iPoint;
 	__xuiSliderResolve(pWidget, pData, &tResolved);
-	__xuiSliderComputeGeometry(pWidget, &tResolved, &tGeometry);
+	tTrack = __xuiSliderTrackRect(&tResolved, xuiWidgetGetContentRect(pWidget));
 	tWorld = xuiWidgetGetWorldRect(pWidget);
-	fLocalX = pEvent->fX - tWorld.fX;
-	fLocalY = pEvent->fY - tWorld.fY;
+	fLocalX = (float)((double)pEvent->fX - tWorld.fX);
+	fLocalY = (float)((double)pEvent->fY - tWorld.fY);
 	if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
 		fLocalX -= pData->fDragOffset;
 	} else {
 		fLocalY -= pData->fDragOffset;
 	}
-	return __xuiSliderSetValueInternal(pWidget, pData,
-		__xuiSliderValueFromLocalPoint(pData, tGeometry.tTrack, fLocalX, fLocalY), bNotify);
+	*pValue = __xuiSliderValueFromLocalPoint(pData, tTrack, fLocalX, fLocalY);
+	return 1;
 }
 
-static float __xuiSliderGrabOffset(xui_widget pWidget,
-	const xui_slider_data_t* pData, const xui_event_t* pEvent)
+static int __xuiSliderGrabOffset(xui_widget pWidget,
+	const xui_slider_data_t* pData, const xui_event_t* pEvent, float* pOffset)
 {
 	xui_slider_data_t tResolved;
 	xui_slider_geometry_t tGeometry;
@@ -454,48 +453,41 @@ static float __xuiSliderGrabOffset(xui_widget pWidget,
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	fLocalX = pEvent->fX - tWorld.fX;
 	fLocalY = pEvent->fY - tWorld.fY;
-	if ( !__xuiSliderFloatRectContains(tGeometry.tKnob, fLocalX, fLocalY) ) {
-		return 0.0f;
-	}
-	if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
-		return fLocalX - (tGeometry.tKnob.fX + tGeometry.tKnob.fW * 0.5f);
-	}
-	return fLocalY - (tGeometry.tKnob.fY + tGeometry.tKnob.fH * 0.5f);
+	*pOffset = 0.0f;
+	if ( !__xuiSliderRectContains(__xuiSliderOutputRect(tGeometry.tKnob), fLocalX, fLocalY) ) return 0;
+	*pOffset = pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ?
+		fLocalX - (tGeometry.tKnob.fX + tGeometry.tKnob.fW * 0.5f) :
+		fLocalY - (tGeometry.tKnob.fY + tGeometry.tKnob.fH * 0.5f);
+	return 1;
 }
 
-static void __xuiSliderCancelDrag(xui_widget pWidget, xui_slider_data_t* pData)
+static int __xuiSliderCancelDrag(xui_widget pWidget, xui_slider_data_t* pData)
 {
 	xui_context pContext;
 	uint64_t iPointerId;
 	int iPointerType;
 	int bPointerActive;
+	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return;
+		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pContext = xuiWidgetGetContext(pWidget);
 	iPointerId = pData->iActivePointerId;
 	iPointerType = pData->iActivePointerType;
 	bPointerActive = pData->bPointerActive;
-	pData->bDragging = 0;
 	pData->bPointerActive = 0;
 	pData->iActivePointerId = 0;
 	pData->iActivePointerType = XUI_POINTER_TYPE_MOUSE;
 	pData->fDragOffset = 0.0f;
-	(void)__xuiSliderSyncState(pWidget, pData);
+	pData->bHasDragPoint = 0;
+	iRet = __xuiSliderSyncState(pWidget, pData);
 	if ( bPointerActive && xuiInternalContextIsValid(pContext) &&
 	     xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType) == pWidget ) {
-		(void)xuiReleasePointerCaptureEx(pContext, iPointerId, iPointerType, pWidget);
+		int iRelease = xuiReleasePointerCaptureEx(pContext, iPointerId, iPointerType, pWidget);
+		if ( iRet == XUI_OK ) iRet = iRelease;
 	}
-}
-
-static void __xuiSliderCancelAction(xui_widget pWidget, void* pUser)
-{
-	xui_slider_data_t* pData;
-
-	(void)pUser;
-	pData = __xuiSliderGetData(pWidget);
-	__xuiSliderCancelDrag(pWidget, pData);
+	return iRet;
 }
 
 static int __xuiSliderPointerInside(xui_widget pWidget, const xui_event_t* pEvent)
@@ -519,6 +511,8 @@ static int __xuiSliderPointerDown(xui_widget pWidget, xui_slider_data_t* pData, 
 {
 	xui_context pContext;
 	float fDragOffset;
+	float fValue;
+	int bKnobHit;
 	int iRet;
 
 	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) {
@@ -538,7 +532,7 @@ static int __xuiSliderPointerDown(xui_widget pWidget, xui_slider_data_t* pData, 
 	if ( !__xuiSliderCanInteract(pWidget) ) {
 		return XUI_EVENT_DISPATCH_STOP;
 	}
-	fDragOffset = __xuiSliderGrabOffset(pWidget, pData, pEvent);
+	bKnobHit = __xuiSliderGrabOffset(pWidget, pData, pEvent, &fDragOffset);
 	iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiSliderDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
@@ -546,7 +540,8 @@ static int __xuiSliderPointerDown(xui_widget pWidget, xui_slider_data_t* pData, 
 	pData->iActivePointerId = pEvent->iPointerId;
 	pData->iActivePointerType = pEvent->iPointerType;
 	pData->fDragOffset = fDragOffset;
-	pData->bDragging = 1;
+	pData->bHasDragPoint = bKnobHit;
+	pData->iDragPoint = pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ? pEvent->fX : pEvent->fY;
 	if ( !__xuiSliderCanInteract(pWidget) ) {
 		__xuiSliderCancelDrag(pWidget, pData);
 		return XUI_EVENT_DISPATCH_STOP;
@@ -556,7 +551,8 @@ static int __xuiSliderPointerDown(xui_widget pWidget, xui_slider_data_t* pData, 
 		__xuiSliderCancelDrag(pWidget, pData);
 		return iRet;
 	}
-	iRet = __xuiSliderSetValueFromEvent(pWidget, pData, pEvent, 1);
+	if ( !__xuiSliderDragValue(pWidget, pData, pEvent, &fValue) ) return XUI_EVENT_DISPATCH_STOP;
+	iRet = __xuiSliderSetValueInternal(pWidget, pData, fValue, 1);
 	if ( iRet != XUI_OK ) {
 		__xuiSliderCancelDrag(pWidget, pData);
 		return iRet;
@@ -571,17 +567,19 @@ static int __xuiSliderPointerDown(xui_widget pWidget, xui_slider_data_t* pData, 
 static int __xuiSliderPointerMove(xui_widget pWidget, xui_slider_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_context pContext;
+	float fValue;
 	int iRet;
 
 	if ( pData->bPointerActive && !__xuiSliderPointerMatches(pData, pEvent) ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
-	if ( (pData->bDragging != 0) &&
+	if ( pData->bPointerActive &&
 	     (xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pWidget) ) {
 		if ( !__xuiSliderCanInteract(pWidget) ) {
 			__xuiSliderCancelDrag(pWidget, pData);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		iRet = __xuiSliderSetValueFromEvent(pWidget, pData, pEvent, 1);
+		if ( !__xuiSliderDragValue(pWidget, pData, pEvent, &fValue) ) return XUI_EVENT_DISPATCH_STOP;
+		iRet = __xuiSliderSetValueInternal(pWidget, pData, fValue, 1);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiSliderDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 		if ( !__xuiSliderCanInteract(pWidget) ) {
@@ -595,7 +593,8 @@ static int __xuiSliderPointerMove(xui_widget pWidget, xui_slider_data_t* pData, 
 static int __xuiSliderPointerUp(xui_widget pWidget, xui_slider_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_context pContext;
-	int bWasDragging;
+	float fValue;
+	int bCommit;
 	int iRet;
 
 	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) {
@@ -603,22 +602,16 @@ static int __xuiSliderPointerUp(xui_widget pWidget, xui_slider_data_t* pData, co
 	}
 	if ( !__xuiSliderPointerMatches(pData, pEvent) ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
-	bWasDragging = (pData->bDragging != 0) ||
-		(xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pWidget);
-	if ( bWasDragging ) {
-		if ( __xuiSliderCanInteract(pWidget) ) {
-			iRet = __xuiSliderSetValueFromEvent(pWidget, pData, pEvent, 1);
-			if ( iRet != XUI_OK ) {
-				if ( __xuiSliderDataAlive(pWidget, pData) ) {
-					__xuiSliderCancelDrag(pWidget, pData);
-				}
-				return iRet;
-			}
-			if ( !__xuiSliderDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-		}
+	bCommit = xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pWidget &&
+		__xuiSliderCanInteract(pWidget) && __xuiSliderDragValue(pWidget, pData, pEvent, &fValue);
+	/* The callback may destroy the widget or start a new gesture. */
+	iRet = __xuiSliderCancelDrag(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( bCommit ) {
+		iRet = __xuiSliderSetValueInternal(pWidget, pData, fValue, 1);
+		if ( iRet != XUI_OK ) return iRet;
 	}
-	__xuiSliderCancelDrag(pWidget, pData);
-	return bWasDragging ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+	return XUI_EVENT_DISPATCH_STOP;
 }
 
 static int __xuiSliderWheel(xui_widget pWidget, xui_slider_data_t* pData, const xui_event_t* pEvent)
@@ -650,7 +643,9 @@ static int __xuiSliderKeyDown(xui_widget pWidget, xui_slider_data_t* pData, cons
 	}
 	switch ( pEvent->iKey ) {
 	case XUI_KEY_ESCAPE:
-		__xuiSliderCancelDrag(pWidget, pData);
+		if ( !pData->bPointerActive ) return XUI_OK;
+		iRet = __xuiSliderCancelDrag(pWidget, pData);
+		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_HOME:
 		fValue = pData->fMin;
@@ -699,19 +694,16 @@ static int __xuiSliderEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 	}
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_ENTER:
-	case XUI_EVENT_POINTER_MOVE:
-		if ( (pEvent->pTarget != pWidget) && !pData->bPointerActive ) return XUI_OK;
-		return __xuiSliderPointerMove(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_LEAVE:
-		if ( (pEvent->pTarget != pWidget) && !pData->bPointerActive ) return XUI_OK;
-		if ( pData->bDragging == 0 ) {
-			return __xuiSliderSyncState(pWidget, pData);
-		}
-		break;
+		return pEvent->pTarget == pWidget ? __xuiSliderSyncState(pWidget, pData) : XUI_OK;
+	case XUI_EVENT_POINTER_MOVE:
+		if ( pEvent->pTarget != pWidget ) return XUI_OK;
+		return __xuiSliderPointerMove(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_DOWN:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		return __xuiSliderPointerDown(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_UP:
+		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		return __xuiSliderPointerUp(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_CLICK:
 		if ( (pEvent->pTarget == pWidget) && (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) ) {
@@ -722,20 +714,15 @@ static int __xuiSliderEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		return __xuiSliderWheel(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( __xuiSliderPointerMatches(pData, pEvent) ) {
-			pData->bDragging = 0;
-			pData->bPointerActive = 0;
-			pData->iActivePointerId = 0;
-			pData->iActivePointerType = XUI_POINTER_TYPE_MOUSE;
-			pData->fDragOffset = 0.0f;
-			return __xuiSliderSyncState(pWidget, pData);
+		if ( pEvent->pTarget == pWidget && __xuiSliderPointerMatches(pData, pEvent) &&
+		     xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
+			return __xuiSliderCancelDrag(pWidget, pData);
 		}
 		return XUI_OK;
 	case XUI_EVENT_FOCUS:
-		return __xuiSliderSyncState(pWidget, pData);
+		return pEvent->pTarget == pWidget ? __xuiSliderSyncState(pWidget, pData) : XUI_OK;
 	case XUI_EVENT_BLUR:
-		__xuiSliderCancelDrag(pWidget, pData);
-		return __xuiSliderSyncState(pWidget, pData);
+		return pEvent->pTarget == pWidget ? __xuiSliderCancelDrag(pWidget, pData) : XUI_OK;
 	case XUI_EVENT_KEY_DOWN:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		return __xuiSliderKeyDown(pWidget, pData, pEvent);
@@ -1008,8 +995,7 @@ static int __xuiSliderInitEvents(xui_widget pWidget)
 {
 	int iRet;
 
-	iRet = xuiWidgetSetCancelAction(pWidget, __xuiSliderCancelAction, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_ENTER, __xuiSliderEvent, NULL);
+	iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_ENTER, __xuiSliderEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_LEAVE, __xuiSliderEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_MOVE, __xuiSliderEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOWN, __xuiSliderEvent, NULL);
