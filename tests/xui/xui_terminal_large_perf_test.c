@@ -61,10 +61,12 @@ int main(int argc, char** argv)
 	double fParseMs;
 	double fResizeMs;
 	double fFindMs;
+	double fAnchorMs;
 	double fThroughput;
 	int iMegabytes;
 	int iSize;
 	int iOffset;
+	int iAnchorLine, iAnchorColumn;
 	int iRet;
 	int iFailed;
 
@@ -134,6 +136,23 @@ int main(int argc, char** argv)
 		(tStats.iScreenMemoryBytes + tStats.iHistoryMemoryBytes + tStats.iQueueMemoryBytes) / 1024u,
 		tStats.iQueuePeakBytes);
 	XUI_PERF_CHECK(fThroughput >= 1.0, "parser throughput below 1 MiB/s");
+
+	iRet = xuiTerminalWriteText(pTerminal, "\r\nterminal-anchor-marker\r\n\x1b[40S");
+	if ( iRet == XUI_OK ) iRet = xuiTerminalFlush(pTerminal);
+	XUI_PERF_CHECK(iRet == XUI_OK, "flush history anchor marker");
+	iRet = xuiTerminalFindText(pTerminal, "terminal-anchor-marker", 0, &iAnchorLine, &iAnchorColumn);
+	XUI_PERF_CHECK(iRet == 1 && iAnchorLine >= tStats.iHistoryDisplayRows - 2 && iAnchorColumn == 0,
+		"find late history anchor");
+	fStart = __xuiTerminalPerfNowMs();
+	for ( int i = 0; i < 500; ++i ) {
+		int iLine, iColumn;
+		iRet = xuiTerminalWriteText(pTerminal, "\r");
+		if ( iRet == XUI_OK ) iRet = xuiTerminalFlush(pTerminal);
+		XUI_PERF_CHECK(iRet == XUI_OK && xuiTerminalGetFindMatch(pTerminal, &iLine, &iColumn, NULL) == 1 &&
+			iLine == iAnchorLine && iColumn == iAnchorColumn, "stable history anchor across small flushes");
+	}
+	fAnchorMs = __xuiTerminalPerfNowMs() - fStart;
+	printf("history anchor row=%d flushes=500 elapsed=%.2fms\n", iAnchorLine, fAnchorMs);
 
 cleanup:
 	if ( pContext != NULL ) xuiDestroy(pContext);

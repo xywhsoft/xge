@@ -1,0 +1,263 @@
+#include "xui.h"
+#include "xui_test_proxy.h"
+
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+	xui_context context;
+	xui_widget terminal;
+	char input[128];
+	int inputSize;
+	int x;
+	int y;
+} fixture_t;
+
+#define CHECK(expr) do { if (!(expr)) { \
+	printf("  line %d: %s\n", __LINE__, #expr); return 0; } } while (0)
+
+static void on_input(xui_widget widget, const uint8_t* data, int size, void* user)
+{
+	fixture_t* f = user;
+	(void)widget;
+	if (size > 0 && size <= (int)sizeof(f->input) - f->inputSize) {
+		memcpy(f->input + f->inputSize, data, (size_t)size);
+		f->inputSize += size;
+	}
+}
+
+static int write_output(const fixture_t* f, const char* text)
+{
+	return xuiTerminalWriteText(f->terminal, text) == XUI_OK &&
+		xuiTerminalFlush(f->terminal) == XUI_OK;
+}
+
+static int input_is(const fixture_t* f, const char* expected)
+{
+	return f->inputSize == (int)strlen(expected) &&
+		memcmp(f->input, expected, (size_t)f->inputSize) == 0;
+}
+
+static int has_offset(const fixture_t* f, float expected)
+{
+	xui_scroll_model_t scroll;
+	float offset;
+	return xuiTerminalGetScrollSnapshot(f->terminal, &scroll) == XUI_OK &&
+		xuiScrollModelGetOffset(&scroll, NULL, &offset) == XUI_OK && offset == expected;
+}
+
+static int populate_history(const fixture_t* f)
+{
+	CHECK(write_output(f, "zero\r\none\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven"));
+	CHECK(has_offset(f, 64.0f));
+	return 1;
+}
+
+static int protocol_reply_keeps_history(fixture_t* f)
+{
+	CHECK(populate_history(f));
+	CHECK(xuiTerminalSetScrollOffset(f->terminal, 5.0f) == XUI_OK);
+	CHECK(write_output(f, "\r\neight\x1b[5n\x1b[6n\x1b[c"));
+	CHECK(input_is(f, "\x1b[0n\x1b[4;6R\x1b[?1;2c"));
+	CHECK(has_offset(f, 5.0f));
+	CHECK(xuiInputKeyDown(f->context, XUI_KEY_ENTER, 0) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(input_is(f, "\x1b[0n\x1b[4;6R\x1b[?1;2c\r"));
+	CHECK(has_offset(f, 80.0f));
+	return 1;
+}
+
+static int secondary_da_has_no_nul(fixture_t* f)
+{
+	CHECK(write_output(f, "\x1b[>c\x1b[5n"));
+	CHECK(input_is(f, "\x1b[>0;1;0c\x1b[0n"));
+	return 1;
+}
+
+static int focus_report_keeps_history(fixture_t* f)
+{
+	CHECK(populate_history(f));
+	CHECK(write_output(f, "\x1b[?1004h"));
+	CHECK(xuiTerminalSetScrollOffset(f->terminal, 5.0f) == XUI_OK);
+	CHECK(xuiSetFocusWidget(f->context, NULL) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiSetFocusWidget(f->context, f->terminal) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(input_is(f, "\x1b[O\x1b[I"));
+	CHECK(has_offset(f, 5.0f));
+	return 1;
+}
+
+static int shift_wheel_scrolls_history(fixture_t* f)
+{
+	CHECK(populate_history(f));
+	CHECK(write_output(f, "\x1b[?1000h\x1b[?1006h"));
+	CHECK(xuiInputKeyDown(f->context, 'Z', XUI_MOD_SHIFT) == XUI_OK);
+	CHECK(xuiInputPointerWheel(f->context, f->x, f->y, 0.0f, 1.0f, 0) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(f->inputSize == 0);
+	CHECK(has_offset(f, 16.0f));
+	return 1;
+}
+
+static int clamped_wheel_does_not_invalidate(fixture_t* f)
+{
+	int before;
+	CHECK(populate_history(f));
+	CHECK(xuiInputPointerMove(f->context, f->x, f->y, 0) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	before = xuiTerminalGetChangeCount(f->terminal);
+	CHECK(xuiInputPointerWheel(f->context, f->x, f->y, 0.0f, -1.0f, 0) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(has_offset(f, 64.0f));
+	CHECK(xuiTerminalGetChangeCount(f->terminal) == before);
+	return 1;
+}
+
+static int application_mouse_uses_grid_cell(fixture_t* f)
+{
+	CHECK(write_output(f, "\x1b[?1000h\x1b[?1006h"));
+	CHECK(xuiTerminalGetColumns(f->terminal) == 12);
+	CHECK(xuiInputPointerDown(f->context, f->x + 95, f->y,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiInputPointerUp(f->context, f->x + 130, f->y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(input_is(f, "\x1b[<0;12;1M\x1b[<0;12;1m"));
+	return 1;
+}
+
+static int application_mouse_keeps_history(fixture_t* f)
+{
+	CHECK(populate_history(f));
+	CHECK(write_output(f, "\x1b[?1000h\x1b[?1006h"));
+	CHECK(xuiTerminalSetScrollOffset(f->terminal, 48.0f) == XUI_OK);
+	CHECK(xuiInputPointerDown(f->context, f->x, f->y + 16,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiInputPointerUp(f->context, f->x, f->y + 16, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(has_offset(f, 48.0f));
+	CHECK(input_is(f, "\x1b[<0;1;1M\x1b[<0;1;1m"));
+	return 1;
+}
+
+static int application_mouse_keeps_owning_button(fixture_t* f)
+{
+	CHECK(write_output(f, "\x1b[?1002h\x1b[?1006h"));
+	CHECK(xuiInputPointerDown(f->context, f->x, f->y,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiInputPointerDown(f->context, f->x, f->y, XUI_POINTER_BUTTON_RIGHT,
+		XUI_POINTER_BUTTON_LEFT | XUI_POINTER_BUTTON_RIGHT) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiInputPointerUp(f->context, f->x, f->y,
+		XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiGetPointerCapture(f->context) == f->terminal);
+	CHECK(input_is(f, "\x1b[<0;1;1M"));
+	CHECK(xuiInputPointerMove(f->context, f->x + 8, f->y, XUI_POINTER_BUTTON_RIGHT) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiGetPointerCapture(f->context) == NULL);
+	CHECK(input_is(f, "\x1b[<0;1;1M\x1b[<0;2;1m"));
+	return 1;
+}
+
+static int selection_reset_releases_capture(fixture_t* f, int operation)
+{
+	CHECK(write_output(f, "abcdef"));
+	CHECK(xuiInputPointerDown(f->context, f->x, f->y,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiInputPointerMove(f->context, f->x + 16, f->y, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiGetPointerCapture(f->context) == f->terminal);
+	CHECK(xuiTerminalGetSelectionText(f->terminal, NULL, 0) == 2);
+	if (operation == 0) CHECK(xuiTerminalClear(f->terminal) == XUI_OK);
+	if (operation == 1) CHECK(xuiTerminalClearScrollback(f->terminal) == XUI_OK);
+	if (operation == 2) CHECK(xuiTerminalSetScrollbackLimit(f->terminal, 4) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiGetPointerCapture(f->context) == NULL);
+	CHECK(xuiInputPointerUp(f->context, f->x + 16, f->y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiTerminalGetSelectionText(f->terminal, NULL, 0) == 0);
+	return 1;
+}
+
+static int clear_screen(fixture_t* f) { return selection_reset_releases_capture(f, 0); }
+static int clear_history(fixture_t* f) { return selection_reset_releases_capture(f, 1); }
+static int change_history_limit(fixture_t* f) { return selection_reset_releases_capture(f, 2); }
+
+static int triple_click_selects_line(fixture_t* f)
+{
+	static const char* expected[] = {"", "beta", "alpha beta"};
+	char selected[32];
+	int x = f->x + 8 * 7;
+	CHECK(write_output(f, "alpha beta\r\nsecond"));
+	for (int i = 0; i < 3; ++i) {
+		CHECK(xuiInputPointerDown(f->context, x, f->y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+		CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+		CHECK(xuiInputPointerUp(f->context, x, f->y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+		CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+		CHECK(xuiGetPointerCapture(f->context) == NULL);
+		CHECK(xuiTerminalGetSelectionText(f->terminal, selected, sizeof(selected)) == (int)strlen(expected[i]));
+		CHECK(strcmp(selected, expected[i]) == 0);
+	}
+	return 1;
+}
+
+static int setup(fixture_t* f, xui_test_proxy_state_t* proxy)
+{
+	xui_widget root;
+	xui_rect_t world, content;
+	xui_terminal_desc_t desc = {.iSize = sizeof(desc), .iColumns = 12, .iRows = 4,
+		.iScrollbackLimit = 8, .fCellWidth = 8.0f, .fCellHeight = 16.0f, .fPadding = 2.0f};
+	xuiTestProxyInit(proxy);
+	CHECK(xuiCreate(&f->context) == XUI_OK);
+	CHECK(xuiSetProxy(f->context, &proxy->tProxy) == XUI_OK);
+	CHECK(xuiWidgetCreate(f->context, &root) == XUI_OK);
+	CHECK(xuiWidgetSetRect(root, (xui_rect_t){0, 0, 200, 120}) == XUI_OK);
+	CHECK(xuiSetRootWidget(f->context, root) == XUI_OK);
+	CHECK(xuiTerminalCreate(f->context, &f->terminal, &desc) == XUI_OK);
+	CHECK(xuiWidgetSetRect(f->terminal, (xui_rect_t){10, 10, 100, 68}) == XUI_OK);
+	CHECK(xuiWidgetAddChild(root, f->terminal) == XUI_OK);
+	CHECK(xuiLayout(f->context) == XUI_OK);
+	CHECK(xuiSetFocusWidget(f->context, f->terminal) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiTerminalSetInputCallback(f->terminal, on_input, f) == XUI_OK);
+	world = xuiWidgetGetWorldRect(f->terminal);
+	content = xuiWidgetGetContentRect(f->terminal);
+	f->x = (int)(world.fX + content.fX + 3.0f);
+	f->y = (int)(world.fY + content.fY + 3.0f);
+	return 1;
+}
+
+int main(void)
+{
+	static const struct { const char* name; int (*run)(fixture_t*); } cases[] = {
+		{"protocol_reply_keeps_history", protocol_reply_keeps_history},
+		{"secondary_da_has_no_nul", secondary_da_has_no_nul},
+		{"focus_report_keeps_history", focus_report_keeps_history},
+		{"shift_wheel_scrolls_history", shift_wheel_scrolls_history},
+		{"clamped_wheel_does_not_invalidate", clamped_wheel_does_not_invalidate},
+		{"application_mouse_uses_grid_cell", application_mouse_uses_grid_cell},
+		{"application_mouse_keeps_history", application_mouse_keeps_history},
+		{"application_mouse_keeps_owning_button", application_mouse_keeps_owning_button},
+		{"clear_screen_releases_selection_capture", clear_screen},
+		{"clear_history_releases_selection_capture", clear_history},
+		{"change_history_limit_releases_selection_capture", change_history_limit},
+		{"triple_click_selects_line", triple_click_selects_line},
+	};
+	int failed = 0;
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+		fixture_t f = {0};
+		xui_test_proxy_state_t proxy = {0};
+		int passed = setup(&f, &proxy) && cases[i].run(&f);
+		printf("%s %s\n", passed ? "PASS" : "FAIL", cases[i].name);
+		if (!passed) ++failed;
+		if (f.context != NULL) xuiDestroy(f.context);
+	}
+	printf("terminal interaction audit: %zu cases, %d failed\n",
+		sizeof(cases) / sizeof(cases[0]), failed);
+	return failed != 0;
+}
