@@ -129,6 +129,31 @@ static void interaction(pixel_fixture_t* f, const control_t* control, xui_widget
 	PIXEL_CHECK(control->setClick(widget, NULL, NULL) == XUI_OK);
 }
 
+static void button_keyboard_cancel(pixel_fixture_t* f, xui_widget host, xui_widget button)
+{
+	int clicks = 0, cancels = 0;
+	uint32_t result = 0;
+	PIXEL_CHECK(xuiWidgetSetFocusScope(host, 1) == XUI_OK &&
+		xuiWidgetSetCancelAction(host, count_click, &cancels) == XUI_OK &&
+		xuiButtonSetClick(button, count_click, &clicks) == XUI_OK &&
+		xuiSetFocusWidget(f->context, button) == XUI_OK);
+	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_SPACE, 0) == XUI_OK &&
+		(xuiButtonGetState(button) & XUI_WIDGET_STATE_ACTIVE) != 0);
+	PIXEL_CHECK(xuiInputKeyDownEx(f->context, XUI_KEY_ESCAPE, 0, &result) == XUI_OK &&
+		(result & XUI_INPUT_RESULT_CONSUMED) != 0 && cancels == 1 && clicks == 0);
+	PIXEL_CHECK((xuiButtonGetState(button) & XUI_WIDGET_STATE_ACTIVE) == 0);
+	for (int repeat = 0; repeat < 4; ++repeat) {
+		PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_SPACE, 0) == XUI_OK &&
+			(xuiButtonGetState(button) & XUI_WIDGET_STATE_ACTIVE) == 0);
+	}
+	PIXEL_CHECK(xuiInputKeyUp(f->context, XUI_KEY_SPACE, 0) == XUI_OK && clicks == 0);
+	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_SPACE, 0) == XUI_OK &&
+		(xuiButtonGetState(button) & XUI_WIDGET_STATE_ACTIVE) != 0 &&
+		xuiInputKeyUp(f->context, XUI_KEY_SPACE, 0) == XUI_OK && clicks == 1 && cancels == 1);
+	PIXEL_CHECK(xuiButtonSetClick(button, NULL, NULL) == XUI_OK &&
+		xuiWidgetSetCancelAction(host, NULL, NULL) == XUI_OK && xuiWidgetSetFocusScope(host, 0) == XUI_OK);
+}
+
 static void dpi_and_cache(pixel_fixture_t* f, const control_t* control, xui_widget widget)
 {
 	const float dpi[] = {1.0f, 1.25f, 1.5f, 2.0f, 1.0f};
@@ -309,6 +334,7 @@ static void audit(const control_t* control)
 			xuiWidgetAddChild(f.root, host) == XUI_OK && xuiWidgetAddChild(host, widget) == XUI_OK);
 		PIXEL_CHECK(control->setText(widget, "Opens settings") == XUI_OK && xuiLayout(f.context) == XUI_OK);
 		interaction(&f, control, host, widget);
+		if (control->role == XUI_ACCESSIBLE_ROLE_BUTTON) button_keyboard_cancel(&f, host, widget);
 		dpi_and_cache(&f, control, widget);
 		lifetime(&f, control, host, widget);
 	}

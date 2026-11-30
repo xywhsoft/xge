@@ -19,6 +19,12 @@
 #define XUI_BUTTON_CACHE_STATE_COUNT	(XUI_BUTTON_VISUAL_COUNT + 1)
 #define XUI_BUTTON_SURFACE_DEPENDENCY_COUNT	(XUI_BUTTON_VISUAL_COUNT + 2)
 
+enum {
+	XUI_BUTTON_KEY_IDLE,
+	XUI_BUTTON_KEY_ARMED,
+	XUI_BUTTON_KEY_CANCELLED
+};
+
 typedef struct xui_button_visual_t {
 	uint32_t iFillColor;
 	uint32_t iBorderColor;
@@ -39,7 +45,7 @@ typedef struct xui_button_data_t {
 	int iSemantic;
 	int bSelectable;
 	int bSelected;
-	int bKeyboardActive;
+	int iKeyboardPress;
 	xui_pointer_press_t tPointerPress;
 	int iClickCount;
 	xui_surface pIconSurface;
@@ -411,7 +417,7 @@ static uint32_t __xuiButtonComputeState(xui_widget pWidget, xui_button_data_t* p
 	uint32_t iState;
 
 	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
-	if ( (pData != NULL) && (pData->bKeyboardActive || pData->tPointerPress.tOwner.bActive) ) {
+	if ( pData != NULL && (pData->iKeyboardPress == XUI_BUTTON_KEY_ARMED || pData->tPointerPress.tOwner.bActive) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	if ( (pData != NULL) && pData->bSelected ) {
@@ -1162,7 +1168,7 @@ static int __xuiButtonEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-		pData->bKeyboardActive = 0;
+		pData->iKeyboardPress = XUI_BUTTON_KEY_IDLE;
 		iRet = xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
 		if ( iRet != XUI_OK ) return iRet;
 		return __xuiButtonSyncState(pWidget, pData);
@@ -1178,7 +1184,7 @@ static int __xuiButtonEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 	case XUI_EVENT_BLUR:
 	case XUI_EVENT_ENABLED_CHANGED:
 	case XUI_EVENT_VISIBLE_CHANGED:
-		pData->bKeyboardActive = 0;
+		pData->iKeyboardPress = XUI_BUTTON_KEY_IDLE;
 		(void)__xuiButtonSyncState(pWidget, pData);
 		return XUI_OK;
 	case XUI_EVENT_POINTER_DOWN:
@@ -1221,16 +1227,24 @@ static int __xuiButtonEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 		}
 		break;
 	case XUI_EVENT_KEY_DOWN:
+		if ( pEvent->pTarget == pWidget && pEvent->iKey == XUI_KEY_ESCAPE &&
+		     pData->iKeyboardPress == XUI_BUTTON_KEY_ARMED ) {
+			/* Disarm Space without intercepting the focus scope's Cancel action. */
+			pData->iKeyboardPress = XUI_BUTTON_KEY_CANCELLED;
+			return __xuiButtonSyncState(pWidget, pData);
+		}
 		if ( (pEvent->pTarget == pWidget) && (pEvent->iKey == XUI_KEY_SPACE) ) {
-			pData->bKeyboardActive = 1;
+			if ( pData->iKeyboardPress != XUI_BUTTON_KEY_IDLE ) return XUI_EVENT_DISPATCH_STOP;
+			pData->iKeyboardPress = XUI_BUTTON_KEY_ARMED;
 			(void)__xuiButtonSyncState(pWidget, pData);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		break;
 	case XUI_EVENT_KEY_UP:
 		if ( (pEvent->pTarget == pWidget) && (pEvent->iKey == XUI_KEY_SPACE) ) {
-			if ( pData->bKeyboardActive ) {
-				pData->bKeyboardActive = 0;
+			int bActivate = pData->iKeyboardPress == XUI_BUTTON_KEY_ARMED;
+			pData->iKeyboardPress = XUI_BUTTON_KEY_IDLE;
+			if ( bActivate ) {
 				__xuiButtonDoClick(pWidget, pData);
 				return XUI_EVENT_DISPATCH_STOP;
 			}
