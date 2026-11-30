@@ -144,6 +144,7 @@ static int run_case(int widget_count, int balanced)
 	xui_msgbox_desc_t desc;
 	perf_sample_t cold;
 	perf_sample_t samples[SAMPLE_COUNT];
+	xui_render_stats_t initial_stats;
 	double values[SAMPLE_COUNT];
 	const char* shape = balanced ? "balanced" : "wide";
 	int i;
@@ -167,6 +168,8 @@ static int run_case(int widget_count, int balanced)
 	if ( result != XUI_OK ) goto cleanup;
 	result = xuiRender(context, target, NULL, 0);
 	if ( result != XUI_OK ) goto cleanup;
+	result = xuiGetRenderStats(context, &initial_stats);
+	if ( result != XUI_OK ) goto cleanup;
 
 	memset(&desc, 0, sizeof(desc));
 	desc.iSize = sizeof(desc);
@@ -186,8 +189,20 @@ static int run_case(int widget_count, int balanced)
 	if ( result != XUI_OK ) goto cleanup;
 
 	for ( i = 0; i < SAMPLE_COUNT; ++i ) {
+		const xui_render_stats_t* stats = &samples[i].stats;
 		result = sample_open(context, &box, &desc, &samples[i]);
 		if ( result != XUI_OK ) goto cleanup;
+		/* Only the dialog and its overlay may require structural work. Use
+		 * headroom for extra parts, but never scale the ceilings with the root. */
+		if ( stats->iRootStructureRevision != initial_stats.iRootStructureRevision ||
+			stats->iPrepareVisitedWidgets > 32 || stats->iDirtyPropagationSteps > 128 ||
+			stats->iEventMaskPropagationSteps > 32 ||
+			stats->iRenderNodesUpdated + stats->iRenderNodesInserted + stats->iRenderNodesRemoved > 48 ) {
+			print_sample(shape, widget_count, "warm", i, &samples[i]);
+			fprintf(stderr, "warm dialog exceeded the incremental work budget\n");
+			result = XUI_ERROR_INVALID_STATE;
+			goto cleanup;
+		}
 		result = sample_close(context, box, &samples[i]);
 		if ( result != XUI_OK ) goto cleanup;
 		print_sample(shape, widget_count, "warm", i, &samples[i]);

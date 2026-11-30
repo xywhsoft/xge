@@ -22,10 +22,12 @@ struct xui_msgbox_t {
 	xui_owned_manager_t tOwned;
 	xui_text_layout pParagraphLayout;
 	xui_lifetime_link_t tWindowWatch;
+	xui_lifetime_link_t tReturnFocusWatch;
 	xui_callback_owner_t tResultOwner,tWindowEventOwner;
 	bool bOwnedFont,bOwnedIcon;
 	xui_context pContext;
 	xui_widget pWindow;
+	xui_widget pReturnFocus;
 	xui_widget pPartsOwner;
 	xui_widget pContent;
 	xui_widget pBackdrop;
@@ -81,6 +83,31 @@ static int __xuiMsgBoxValid(xui_msgbox pBox)
 static const xui_owned_manager_ops_t g_xuiMsgBoxOwnedOps;
 static void __xuiMsgBoxWindowInvalidated(void*);
 static void __xuiMsgBoxInvalidated(void* raw){*(bool*)raw=false;}
+
+static void __xuiMsgBoxReturnFocusInvalidated(void* pUser)
+{
+	((xui_msgbox)pUser)->pReturnFocus = NULL;
+}
+
+static xui_widget __xuiMsgBoxTakeReturnFocus(xui_msgbox pBox)
+{
+	xui_widget pFocus = pBox->pReturnFocus;
+	xuiLifetimeUnwatch(&pBox->tReturnFocusWatch);
+	pBox->pReturnFocus = NULL;
+	return pFocus;
+}
+
+static int __xuiMsgBoxSaveReturnFocus(xui_msgbox pBox)
+{
+	xui_widget pFocus = xuiGetFocusWidget(pBox->pContext);
+	int iRet;
+	(void)__xuiMsgBoxTakeReturnFocus(pBox);
+	if ( pFocus == NULL || xuiInternalInputFocusContains(pBox->pWindow, pFocus) ) return XUI_OK;
+	iRet = xuiWidgetLifetimeWatch(pFocus, &pBox->tReturnFocusWatch, __xuiMsgBoxReturnFocusInvalidated, pBox);
+	if ( iRet == XUI_OK ) pBox->pReturnFocus = pFocus;
+	return iRet;
+}
+
 static int __xuiMsgBoxConstructorEnd(xui_call_scope_t* scope,bool styleEntered,int status,xui_lifetime_link_t* watch,bool* alive,xui_msgbox value,xui_msgbox* output)
 {
     xerror* first=xrtTakeError();if(status==XUI_OK && first)status=XUI_ERROR_CALLBACK_FAILED;
@@ -1733,6 +1760,7 @@ static void __xuiMsgBoxCloseWidgets(void* raw)
     box->pWindow=NULL;box->pBackdrop=NULL;box->pContent=NULL;box->pPartsOwner=NULL;
     for(unsigned i=0;i<XUI_MSGBOX_BUTTON_CAPACITY;++i)box->arrButtons[i]=NULL;
     xuiLifetimeUnwatch(&box->tWindowWatch);
+    (void)__xuiMsgBoxTakeReturnFocus(box);
     xui_cleanup_receipt_t receipt;xuiInternalCleanupStart(&receipt,XUI_OK);
     if(backdrop)xuiInternalCleanupAdd(&receipt,xuiInternalWidgetRequestDestroy(backdrop,owner));
     if(window)xuiInternalCleanupAdd(&receipt,xuiInternalWidgetRequestDestroy(window,NULL));
@@ -2141,14 +2169,17 @@ XUI_API int xuiMsgBoxSetOpen(xui_msgbox pBox, int bOpen)
 	if ( bOpen ) {
 		pBox->iResult = XUI_MSGBOX_RESULT_CLOSE;
 		iRet = __xuiMsgBoxLayout(pBox);
+		if ( iRet == XUI_OK ) iRet = __xuiMsgBoxSaveReturnFocus(pBox);
 		if ( iRet != XUI_OK ) XUI_MSGBOX_STATUS_RETURN((iRet));
 		pBox->bOpen = 1;
 		/* Establish the modal layer before Window activation. Otherwise a
 		 * nested message box is rejected by the currently active modal root. */
 		iRet = __xuiMsgBoxApplyOverlay(pBox);
 		if ( iRet == XUI_OK ) iRet = xuiWindowSetOpen(pBox->pWindow, 1);
+		if ( !__xuiMsgBoxValid(pBox) || !pBox->bOpen ) XUI_MSGBOX_STATUS_RETURN((iRet));
 		if ( iRet != XUI_OK ) {
 			pBox->bOpen = 0;
+			(void)__xuiMsgBoxTakeReturnFocus(pBox);
 			(void)__xuiMsgBoxApplyOverlay(pBox);
 			(void)xuiWindowSetOpen(pBox->pWindow, 0);
 			XUI_MSGBOX_STATUS_RETURN((iRet));
@@ -2157,7 +2188,7 @@ XUI_API int xuiMsgBoxSetOpen(xui_msgbox pBox, int bOpen)
 		(void)xuiSetFocusWidget(pBox->pContext, pFocus);
 	} else {
 		iRet = xuiWindowSetOpen(pBox->pWindow, 0);
-		if ( iRet != XUI_OK ) XUI_MSGBOX_STATUS_RETURN((iRet));
+		if ( iRet != XUI_OK || !__xuiMsgBoxValid(pBox) ) XUI_MSGBOX_STATUS_RETURN((iRet));
 		pBox->bOpen = 0;
 		iRet = __xuiMsgBoxApplyOverlay(pBox);
 		if ( iRet != XUI_OK ) {
@@ -2168,6 +2199,13 @@ XUI_API int xuiMsgBoxSetOpen(xui_msgbox pBox, int bOpen)
 		}
 	}
 	if ( pBox->iChangeCount < INT_MAX ) pBox->iChangeCount++;
+	if ( !bOpen ) {
+		pFocus = __xuiMsgBoxTakeReturnFocus(pBox);
+		/* The modal scope is gone; a callback may already have chosen focus. */
+		if ( pBox->bModal && xuiGetFocusWidget(pBox->pContext) == NULL &&
+		     xuiInternalInputFocusAllowed(pBox->pContext, pFocus) && xuiWidgetIsAttachedToContext(pFocus) )
+			(void)xuiSetFocusWidget(pBox->pContext, pFocus);
+	}
 	XUI_MSGBOX_STATUS_RETURN((XUI_OK));
 }
 

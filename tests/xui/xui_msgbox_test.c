@@ -178,7 +178,9 @@ int main(void)
 	xui_msgbox_destroy_result_t tDestroyResult;
 	xui_context pContext;
 	xui_widget pRoot;
+	xui_widget pInvoker;
 	xui_msgbox pBox;
+	xui_msgbox pNestedBox = NULL;
 	xui_msgbox pReuseBox;
 	xui_msgbox pOverwriteBox;
 	xui_msgbox pReuseOverwriteBox;
@@ -539,6 +541,9 @@ int main(void)
 	XUI_TEST_CHECK(xuiMsgBoxGetChangeCount(pBox) > 0, "change count");
 
 	pReuseBox = pBox;
+	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pInvoker) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pInvoker) == XUI_OK && xuiWidgetSetFocusable(pInvoker, 1) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pInvoker) == XUI_OK, "set reusable dialog invoker focus");
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.sTitle = "Reused";
@@ -557,8 +562,20 @@ int main(void)
 	iRet = xuiMsgBoxShow(pContext, &pBox, &tDesc);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_BUSY && pBox == pReuseBox,
 		"show rejects an already open reusable message box");
+	XUI_TEST_CHECK(xuiGetFocusWidget(pContext) == xuiMsgBoxGetButtonWidget(pBox, 0), "first dialog focuses first button");
+	XUI_TEST_CHECK(xuiSetFocusWidget(pContext, xuiMsgBoxGetButtonWidget(pBox, 1)) == XUI_OK &&
+		xuiMsgBoxShow(pContext, &pNestedBox, &tDesc) == XUI_OK && xuiMsgBoxSetOpen(pNestedBox, 0) == XUI_OK &&
+		xuiGetFocusWidget(pContext) == xuiMsgBoxGetButtonWidget(pBox, 1), "nested dialog restores the invoking button");
 	iRet = xuiMsgBoxSetOpen(pBox, 0);
-	XUI_TEST_CHECK(iRet == XUI_OK, "close reused message box");
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetFocusWidget(pContext) == pInvoker, "closing reused message box restores invoker focus");
+	XUI_TEST_CHECK(xuiMsgBoxShow(pContext, &pBox, NULL) == XUI_OK && xuiWidgetSetEnabled(pInvoker, 0) == XUI_OK &&
+		xuiMsgBoxSetOpen(pBox, 0) == XUI_OK && xuiGetFocusWidget(pContext) == NULL, "disabled invoker is not restored");
+	XUI_TEST_CHECK(xuiWidgetSetEnabled(pInvoker, 1) == XUI_OK && xuiSetFocusWidget(pContext, pInvoker) == XUI_OK,
+		"restore invoker before lifetime test");
+	XUI_TEST_CHECK(xuiMsgBoxShow(pContext, &pBox, NULL) == XUI_OK, "open before destroying invoker");
+	xuiWidgetDestroy(pInvoker);
+	XUI_TEST_CHECK(xuiMsgBoxSetOpen(pBox, 0) == XUI_OK && xuiGetFocusWidget(pContext) == NULL,
+		"destroyed invoker is not restored");
 
 	memset(&tFileDesc, 0, sizeof(tFileDesc));
 	tFileDesc.iSize = sizeof(tFileDesc);
@@ -627,6 +644,7 @@ int main(void)
 		"result callback may destroy msgbox");
 
 cleanup:
+	if ( pNestedBox != NULL ) xuiMsgBoxDestroy(pNestedBox);
 	if ( pCustomIcon != NULL ) {
 		tState.tProxy.surfaceDestroy(&tState.tProxy, pCustomIcon);
 	}
