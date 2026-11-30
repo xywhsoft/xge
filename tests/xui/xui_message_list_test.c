@@ -576,6 +576,50 @@ int main(void)
 		xuiWidgetGetRect(pFooter).fW == tFooterBefore.fW &&
 		xuiWidgetGetRect(pFooter).fH == tFooterBefore.fH,
 		"message content displaced the footer");
+	{
+		xui_accessible_node_t tItem = {0};
+		float fTop, fBottom, fMiddle, arrOffsets[4];
+		int iScrollFailures = 0;
+		tItem.iSize = sizeof(tItem);
+		XUI_TEST_CHECK(xuiMessageListSetAutoScroll(pMessageView, 0) == XUI_OK &&
+			xuiMessageListAppendNodeText(pMessageView, "layout-message",
+				"\nLine 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8"
+				"\nLine 9\nLine 10\nLine 11\nLine 12\nLine 13\nLine 14\nLine 15\nLine 16") == XUI_OK &&
+			xuiMessageListSetScroll(pMessageView, 0.0f) == XUI_OK,
+			"prepare oversized message");
+		tRect = xuiMessageListGetNodeRect(pMessageView, 0);
+		tContent = xuiWidgetGetContentRect(pMessageView);
+		fTop = tRect.fY;
+		fBottom = tRect.fY + tRect.fH - tContent.fH;
+		fMiddle = (fTop + fBottom) * 0.5f;
+		XUI_TEST_CHECK(fTop > 0.0f && fBottom > fTop &&
+			xuiWidgetGetAccessibleNode(pMessageView, 1, &tItem) == XUI_OK &&
+			(tItem.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW)),
+			"oversized message exposes scroll-into-view action");
+		for ( int i = 0; i < 2; ++i ) {
+			XUI_TEST_CHECK(xuiMessageListEnsureVisible(pMessageView, 0) == XUI_OK,
+				"ensure oversized message visible");
+			arrOffsets[i] = xuiMessageListGetScroll(pMessageView);
+			iScrollFailures += fabsf(arrOffsets[i] - fTop) >= 0.1f;
+		}
+		XUI_TEST_CHECK(xuiMessageListSetScroll(pMessageView, fMiddle) == XUI_OK &&
+			xuiWidgetPerformAccessibleAction(pMessageView, tItem.iId,
+				XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL) == XUI_OK,
+			"invoke the accessibility scroll action within an oversized message");
+		arrOffsets[2] = xuiMessageListGetScroll(pMessageView);
+		iScrollFailures += fabsf(arrOffsets[2] - fMiddle) >= 0.1f;
+		XUI_TEST_CHECK(xuiMessageListScrollToEnd(pMessageView) == XUI_OK &&
+			xuiMessageListGetScroll(pMessageView) > fBottom &&
+			xuiMessageListEnsureVisible(pMessageView, 0) == XUI_OK,
+			"ensure an oversized message visible from below");
+		arrOffsets[3] = xuiMessageListGetScroll(pMessageView);
+		iScrollFailures += fabsf(arrOffsets[3] - fBottom) >= 0.1f;
+		if ( iScrollFailures != 0 )
+			printf("oversized message: %d/4 failed; expected %.1f, %.1f, %.1f, %.1f; got %.1f, %.1f, %.1f, %.1f\n",
+				iScrollFailures, fTop, fTop, fMiddle, fBottom,
+				arrOffsets[0], arrOffsets[1], arrOffsets[2], arrOffsets[3]);
+		XUI_TEST_CHECK(iScrollFailures == 0, "ensure-visible keeps the nearest reading offset (4 cases)");
+	}
 
 	XUI_TEST_CHECK(xuiMessageListCreate(pContext, &pProbe, NULL) == XUI_OK && pProbe != NULL,
 		"destroy callback probe create");

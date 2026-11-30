@@ -5301,15 +5301,20 @@ XUI_API int xuiMessageListEnsureVisible(xui_widget pWidget, int iIndex)
 	xui_message_list_data_t* pData = __xuiMessageListGetData(pWidget);
 	xui_rect_t tContent;
 	xui_rect_t tRect;
+	float fBottomAligned;
+	float fOffsetY;
 	int iRet;
 	if ( pData == NULL || iIndex < 0 || iIndex >= pData->iNodeCount ) return XUI_ERROR_INVALID_ARGUMENT;
 	iRet = __xuiMessageLayoutNodes(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	tContent = xuiWidgetGetContentRect(pWidget);
 	tRect = pData->arrNodes[iIndex].tNodeRect;
-	if ( tRect.fY < pData->fScrollY ) return xuiMessageListSetScroll(pWidget, tRect.fY);
-	if ( tRect.fY + tRect.fH > pData->fScrollY + tContent.fH ) return xuiMessageListSetScroll(pWidget, tRect.fY + tRect.fH - tContent.fH);
-	return XUI_OK;
+	/* Keep any offset between the alignments: either the row fits inside the
+	 * viewport, or the viewport fits inside an oversized row. */
+	fBottomAligned = tRect.fY + tRect.fH - tContent.fH;
+	fOffsetY = __xuiMessageClamp(pData->fScrollY,
+		__xuiMessageMin(tRect.fY, fBottomAligned), __xuiMessageMax(tRect.fY, fBottomAligned));
+	return fOffsetY == pData->fScrollY ? XUI_OK : xuiMessageListSetScroll(pWidget, fOffsetY);
 }
 
 XUI_API int xuiMessageListScrollToEnd(xui_widget pWidget)
