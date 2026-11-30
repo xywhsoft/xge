@@ -23,8 +23,8 @@
 | `IMAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `image`, `image_icon_pixel` |
 | `QRCODE` | 待查 | `qrcode` |
 | `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `separator` |
-| `PROGRESS` | 待查 | `progress` |
-| `STEP_BAR` | 待查 | `step_bar` |
+| `PROGRESS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `progress` |
+| `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `step_bar` |
 | `SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `slider`, `slider_pixel` |
 | `RANGE_SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `range_slider`, `slider_pixel` |
 | `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf` |
@@ -48,13 +48,13 @@
 | `WINDOW` | 待查 | `window`, `window_pixel` |
 | `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `dock_panel`, `dock_panel_pixel` |
 | `SCROLLBAR` | 待查 | `scrollbar`, `scroll_pixel` |
-| `SCROLL_FRAME` | 待查 | `scroll_frame`, `scroll_pixel` |
+| `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `scroll_frame`, `scroll_pixel` |
 | `SCROLL_VIEW` | 待查 | `scroll_view`, `scroll_pixel` |
 | `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `list_view`, `list_virtual` |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `tree_view`, `tree_view_scale`, `tree_adapter_lifetime` |
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_view`, `table_view_index`, `table_provider_lifetime` |
-| `TABLE_GRID` | 待查 | `table_grid`, `grid_focus` |
-| `PROPERTY_GRID` | 待查 | `property_grid`, `grid_focus` |
+| `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_grid`, `grid_focus` |
+| `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `property_grid`, `grid_focus` |
 | `MESSAGE_LIST` | 待查 | `message_list`, `message_list_audit` |
 | `TIMELINE_VIEW` | 待查 | `timeline_view` |
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `menu` |
@@ -63,7 +63,7 @@
 | `TOOLBAR` | 待查 | `toolbar`, `toolbar_pixel` |
 | `STATUSBAR` | 待查 | `statusbar` |
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `combobox` |
-| `CASCADER` | 待查 | `cascader` |
+| `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `cascader` |
 | `COLOR_PICKER` | 待查 | `color_picker` |
 | `DATE_PICKER` | 待查 | `date_picker`, `date_picker_pixel` |
 | `ICON_PICKER` | 待查 | `icon_picker` |
