@@ -751,7 +751,8 @@ static int __xuiScrollFrameEvent(xui_widget pWidget, const xui_event_t* pEvent, 
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_POINTER_UP:
-		if ( !__xuiScrollFramePointerMatches(pData, pEvent) ) {
+		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ||
+		     !__xuiScrollFramePointerMatches(pData, pEvent) ) {
 			return XUI_OK;
 		}
 		if ( xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId,

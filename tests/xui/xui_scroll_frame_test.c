@@ -108,6 +108,8 @@ int main(void)
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pFrame;
+	xui_widget pHBar;
+	xui_widget pVBar;
 	xui_widget pFooter;
 	xui_widget pInvalid;
 	xui_widget pOuter;
@@ -118,6 +120,7 @@ int main(void)
 	xui_scroll_frame_desc_t tAuxDesc;
 	xui_scroll_frame_destroy_state_t tDestroy;
 	xui_event_t tEvent;
+	xui_accessible_node_t tNode = {0};
 	xui_layout_stats_t tLayoutStats;
 	xui_rect_t tViewport;
 	xui_rect_t tHBar;
@@ -309,6 +312,47 @@ int main(void)
 	iRet = xuiScrollFrameSetWheelStep(pFrame, 20.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "restore wheel step");
 
+	pHBar = xuiScrollFrameGetHScrollBarWidget(pFrame);
+	pVBar = xuiScrollFrameGetVScrollBarWidget(pFrame);
+	XUI_TEST_CHECK(!xuiWidgetGetTabStop(pFrame) &&
+		!xuiWidgetGetTabStop(xuiScrollFrameGetViewportWidget(pFrame)),
+		"frame and viewport are not tab stops");
+	iRet = xuiSetFocusWidget(pContext, pHBar);
+	if ( iRet == XUI_OK ) iRet = xuiInputKeyDown(pContext, XUI_KEY_TAB, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetFocusWidget(pContext) == pVBar,
+		"Tab reaches the frame's vertical scrollbar from its horizontal scrollbar");
+	iRet = xuiInputKeyDown(pContext, XUI_KEY_DOWN, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiScrollFrameGetOffset(pFrame, &fOffsetX, &fOffsetY);
+	XUI_TEST_CHECK(iRet == XUI_OK && fOffsetX == 0.0f && fOffsetY == 20.0f,
+		"vertical scrollbar keyboard step changes only the frame's Y offset");
+	iRet = xuiWidgetGetAccessibleNode(pVBar, 0, &tNode);
+	XUI_TEST_CHECK(iRet == XUI_OK && tNode.iRole == XUI_ACCESSIBLE_ROLE_SCROLLBAR &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_VERTICAL) != 0 &&
+		tNode.tRange.fMin == 0.0f && tNode.tRange.fMax == 136.0f &&
+		tNode.tRange.fValue == 20.0f && tNode.tRange.fStep == 20.0f,
+		"vertical scrollbar exposes the frame's accessible range and current value");
+	iRet = xuiWidgetPerformAccessibleAction(pVBar, tNode.iId, XUI_ACCESSIBLE_ACTION_INCREMENT, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiScrollFrameGetOffset(pFrame, NULL, &fOffsetY);
+	XUI_TEST_CHECK(iRet == XUI_OK && fOffsetY == 40.0f,
+		"scrollbar accessible increment updates the frame offset");
+	iRet = xuiSetFocusWidget(pContext, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiGetLayoutStats(pContext, &tLayoutStats);
+	XUI_TEST_CHECK(iRet == XUI_OK && tLayoutStats.bStabilized, "stable layout before offset-only update");
+	{
+		const uint32_t iLayoutGeneration = tLayoutStats.iGeneration;
+		const int iBeforeChange = xuiScrollFrameGetChangeCount(pFrame);
+		iRet = xuiScrollFrameSetOffset(pFrame, 10.0f, 30.0f);
+		if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetOffset(pFrame, 10.0f, 30.0f);
+		if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
+		if ( iRet == XUI_OK ) iRet = xuiGetLayoutStats(pContext, &tLayoutStats);
+		XUI_TEST_CHECK(iRet == XUI_OK && tLayoutStats.iGeneration == iLayoutGeneration &&
+			xuiScrollFrameGetChangeCount(pFrame) == iBeforeChange,
+			"programmatic offset and no-op do not lay out the frame again or notify changes");
+	}
+
 	iRet = xuiScrollFrameSetOffset(pFrame, 0.0f, 0.0f);
 	if ( iRet == XUI_OK ) iRet = xuiInputSetModifiers(pContext, XUI_MOD_SHIFT);
 	if ( iRet == XUI_OK ) iRet = __xuiScrollFrameDispatchWheel(pContext,
@@ -350,6 +394,44 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "drag dispatch");
 	iRet = xuiScrollFrameGetOffset(pFrame, &fOffsetX, &fOffsetY);
 	XUI_TEST_CHECK(iRet == XUI_OK && fOffsetX > 0.0f && fOffsetY > 20.0f, "drag offset");
+
+	{
+		const int iX = (int)tViewportWorld.fX;
+		const int iY = (int)tViewportWorld.fY;
+		const uint32_t iBoth = XUI_POINTER_BUTTON_LEFT | XUI_POINTER_BUTTON_RIGHT;
+		const int iBeforeChange = xuiScrollFrameGetChangeCount(pFrame);
+
+		iRet = xuiScrollFrameSetOffset(pFrame, 0.0f, 0.0f);
+		if ( iRet == XUI_OK ) iRet = xuiInputPointerDown(pContext, iX + 70, iY + 60,
+			XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pFrame,
+			"left mouse press captures the frame");
+		iRet = xuiInputPointerDown(pContext, iX + 70, iY + 60, XUI_POINTER_BUTTON_RIGHT, iBoth);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, iX + 60, iY + 50,
+			XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_LEFT);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		if ( iRet == XUI_OK ) iRet = xuiScrollFrameGetOffset(pFrame, &fOffsetX, &fOffsetY);
+		if ( iRet == XUI_OK && (xuiGetPointerCapture(pContext) != pFrame || fOffsetX != 0.0f || fOffsetY != 0.0f) ) {
+			printf("right release: frame captured=%d, offsets=(%g, %g)\n",
+				xuiGetPointerCapture(pContext) == pFrame, (double)fOffsetX, (double)fOffsetY);
+		}
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pFrame &&
+			fOffsetX == 0.0f && fOffsetY == 0.0f && xuiScrollFrameGetChangeCount(pFrame) == iBeforeChange,
+			"right mouse release neither samples nor ends a left content drag");
+		iRet = xuiInputPointerMove(pContext, iX + 50, iY + 40, XUI_POINTER_BUTTON_LEFT);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		if ( iRet == XUI_OK ) iRet = xuiScrollFrameGetOffset(pFrame, &fOffsetX, &fOffsetY);
+		XUI_TEST_CHECK(iRet == XUI_OK && fOffsetX == 20.0f && fOffsetY == 20.0f &&
+			xuiGetPointerCapture(pContext) == pFrame, "left drag continues after right release");
+		iRet = xuiInputPointerUp(pContext, iX - 4, iY - 5, XUI_POINTER_BUTTON_LEFT, 0);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		if ( iRet == XUI_OK ) iRet = xuiScrollFrameGetOffset(pFrame, &fOffsetX, &fOffsetY);
+		XUI_TEST_CHECK(iRet == XUI_OK && fOffsetX == 74.0f && fOffsetY == 65.0f &&
+			xuiGetPointerCapture(pContext) == NULL && xuiScrollFrameGetChangeCount(pFrame) == iBeforeChange + 2,
+			"left release outside viewport samples once and releases capture");
+	}
 
 	iRet = xuiScrollFrameSetOffset(pFrame, 0.0f, 0.0f);
 	if ( iRet == XUI_OK ) iRet = xuiInputPointerDownEx(pContext, 705u,
@@ -515,7 +597,10 @@ int main(void)
 	XUI_TEST_CHECK(!xuiWidgetGetVisible(xuiScrollFrameGetHScrollBarWidget(pFrame)) &&
 		!xuiWidgetGetVisible(xuiScrollFrameGetVScrollBarWidget(pFrame)) &&
 		!xuiWidgetGetVisible(xuiScrollFrameGetCornerWidget(pFrame)),
-		"hidden chrome is removed from input and accessibility trees");
+		"hidden chrome widgets are not visible");
+	iRet = xuiWidgetGetAccessibleNode(pVBar, 0, &tNode);
+	XUI_TEST_CHECK(iRet == XUI_OK && (tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) != 0,
+		"direct accessible queries mark the hidden scrollbar offscreen");
 	iRet = xuiGetLayoutStats(pContext, &tLayoutStats);
 	XUI_TEST_CHECK(iRet == XUI_OK && tLayoutStats.bStabilized,
 		"hidden chrome visibility stabilizes layout");
@@ -538,7 +623,7 @@ int main(void)
 	XUI_TEST_CHECK(xuiWidgetGetVisible(xuiScrollFrameGetHScrollBarWidget(pFrame)) &&
 		xuiWidgetGetVisible(xuiScrollFrameGetVScrollBarWidget(pFrame)) &&
 		xuiWidgetGetVisible(xuiScrollFrameGetCornerWidget(pFrame)),
-		"visible chrome returns to input and accessibility trees");
+		"always policy makes chrome widgets visible");
 	iRet = xuiGetLayoutStats(pContext, &tLayoutStats);
 	XUI_TEST_CHECK(iRet == XUI_OK && tLayoutStats.bStabilized,
 		"visible chrome restoration stabilizes layout");
