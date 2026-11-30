@@ -17,6 +17,8 @@
 enum { CHANGE_MODE=WM_APP+1, UNDO_DOCUMENT, GET_ACTIVATIONS, DESTROY_EDITOR, RECREATE_EDITOR, DESTROY_CONTEXT, GET_CALLBACKS, SAME_DOCUMENT, REPLACE_DOCUMENT, MAKE_ROLE_MATRIX, GET_MATRIX_CLOSED };
 enum { MAKE_RADIOS=WM_APP+30, RADIO_SERVER_STATE, RADIO_ENABLE_GROUP, RADIO_MOVE_SECOND,
     RADIO_DESTROY_SECOND, RADIO_ROUND_TRIP, MAKE_CLIPPED_TREE };
+enum { MAKE_SCROLL_VIEW=WM_APP+50, SCROLL_SERVER_ENABLE, SCROLL_SERVER_NARROW,
+    SCROLL_SERVER_CHANGE_COUNT, SCROLL_SERVER_DESTROY_ON_CHANGE };
 enum { GROUP_FIRST, GROUP_SECOND, GROUP_CARD, STANDALONE, READONLY, PROBE_COUNT };
 typedef struct probe_data {
     HWND window; xui_context context; xui_widget editor, matrix; xui_document document;
@@ -24,6 +26,8 @@ typedef struct probe_data {
     double matrix_value;
     xui_widget radio_root, group, panel, items[PROBE_COUNT];
     int group_changes, standalone_changes;
+    xui_widget scroll_view;
+    int scroll_changes, scroll_destroy_on_change;
 } probe_data;
 static const char markdown[]="# \xe6\xa0\x87\xe9\xa2\x98\n\n- [ ] todo\n\n[go](https://example.invalid)\n\n| A | B |\n| - | - |\n| x | y |\n";
 typedef struct role_probe { const char* name; int role; int control_type; } role_probe;
@@ -215,6 +219,16 @@ static void standalone_radio_changed(xui_widget widget,int checked,void* user)
     CHECK(widget==data->items[STANDALONE] && checked==xuiRadioGetChecked(widget));
     ++data->standalone_changes;
 }
+static void native_scroll_changed(xui_widget widget,float x,float y,void* user)
+{
+    probe_data* data=user;(void)x;(void)y;
+    CHECK(widget==data->scroll_view && GetCurrentThreadId()==GetWindowThreadProcessId(data->window,NULL));
+    ++data->scroll_changes;
+    if(data->scroll_destroy_on_change) {
+        data->scroll_view=NULL;
+        xuiWidgetDestroy(widget);
+    }
+}
 static void make_radios(probe_data* data)
 {
     xui_radio_desc_t desc={0};
@@ -330,6 +344,37 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         CHECK(xuiTreeViewSetNodes(tree,rows,2)==XUI_OK);
         return xuiLayout(data->context);
     }
+    case MAKE_SCROLL_VIEW: {
+        xui_scroll_view_desc_t view={.iSize=sizeof(view),.fContentWidth=600,.fContentHeight=800,
+            .fWheelStep=20,.iPolicyX=XUI_SCROLLBAR_POLICY_HIDDEN,.iPolicyY=XUI_SCROLLBAR_POLICY_HIDDEN};
+        xui_scrollbar_desc_t bar={.iSize=sizeof(bar),.iOrientation=XUI_ORIENTATION_HORIZONTAL};
+        xui_widget scrollbar=NULL, child=NULL;
+        CHECK(xuiScrollViewCreate(data->context,&data->scroll_view,&view)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(data->scroll_view,"Native scroll view")==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->radio_root,data->scroll_view)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->scroll_view,(xui_rect_t){320,100,200,160})==XUI_OK);
+        CHECK(xuiWidgetCreate(data->context,&child)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(child,"Native scroll child")==XUI_OK);
+        CHECK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(data->scroll_view),child)==XUI_OK);
+        CHECK(xuiWidgetSetRect(child,(xui_rect_t){360,450,80,24})==XUI_OK);
+        CHECK(xuiScrollBarCreate(data->context,&scrollbar,&bar)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(scrollbar,"Native horizontal scrollbar")==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->radio_root,scrollbar)==XUI_OK);
+        CHECK(xuiWidgetSetRect(scrollbar,(xui_rect_t){320,290,200,16})==XUI_OK);
+        bar.iOrientation=XUI_ORIENTATION_VERTICAL;
+        CHECK(xuiScrollBarCreate(data->context,&scrollbar,&bar)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(scrollbar,"Native vertical scrollbar")==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->radio_root,scrollbar)==XUI_OK);
+        CHECK(xuiWidgetSetRect(scrollbar,(xui_rect_t){530,100,16,160})==XUI_OK);
+        CHECK(xuiLayout(data->context)==XUI_OK);
+        return xuiScrollViewSetChange(data->scroll_view,native_scroll_changed,data);
+    }
+    case SCROLL_SERVER_ENABLE: return xuiWidgetSetEnabled(data->scroll_view,(int)wp);
+    case SCROLL_SERVER_NARROW:
+        CHECK(xuiScrollViewSetContentSize(data->scroll_view,120,800)==XUI_OK);
+        return xuiLayout(data->context);
+    case SCROLL_SERVER_CHANGE_COUNT: return data->scroll_changes;
+    case SCROLL_SERVER_DESTROY_ON_CHANGE: data->scroll_destroy_on_change=1;return XUI_OK;
     case GET_MATRIX_CLOSED: return data->matrix_closed;
     case GET_CALLBACKS: CHECK(xuiUpdate(data->context,0)==XUI_OK); return data->callbacks;
     case DESTROY_EDITOR: xuiWidgetDestroy(data->editor); data->editor=NULL; return 0;
@@ -553,6 +598,89 @@ static void clipped_tree_cases(IUIAutomation* client,IUIAutomationElement* host,
     IUIAutomationScrollItemPattern_Release(scroll);
     IUIAutomationElement_Release(off);IUIAutomationElement_Release(part);IUIAutomationElement_Release(tree);
     puts("Actual UIA TreeView: clipped root and row bounds; offscreen item remains discoverable");
+}
+
+static void scroll_percents(IUIAutomationScrollPattern* pattern,double x,double y)
+{
+    double horizontal,vertical;
+    HR(IUIAutomationScrollPattern_get_CurrentHorizontalScrollPercent(pattern,&horizontal));
+    HR(IUIAutomationScrollPattern_get_CurrentVerticalScrollPercent(pattern,&vertical));
+    CHECK(horizontal==x && vertical==y);
+}
+
+static void scroll_view_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    const wchar_t* bars[]={L"Native horizontal scrollbar",L"Native vertical scrollbar"};
+    const enum OrientationType expected[]={OrientationType_Horizontal,OrientationType_Vertical};
+    IUIAutomationElement* view;
+    IUIAutomationScrollPattern* scroll=NULL;
+    BOOL can_scroll;
+    double value;
+    VARIANT property_value;
+    CHECK(SendMessageW(window,MAKE_SCROLL_VIEW,0,0)==XUI_OK);
+    view=by_name(client,host,L"Native scroll view");
+    HR(IUIAutomationElement_GetCurrentPattern(view,UIA_ScrollPatternId,(IUnknown**)&scroll));
+    CHECK(scroll);
+    HR(IUIAutomationScrollPattern_get_CurrentHorizontallyScrollable(scroll,&can_scroll));CHECK(can_scroll);
+    HR(IUIAutomationScrollPattern_get_CurrentVerticallyScrollable(scroll,&can_scroll));CHECK(can_scroll);
+    HR(IUIAutomationScrollPattern_get_CurrentHorizontalViewSize(scroll,&value));CHECK(value>33.3 && value<33.4);
+    HR(IUIAutomationScrollPattern_get_CurrentVerticalViewSize(scroll,&value));CHECK(value==20);
+    scroll_percents(scroll,0,0);
+    HR(IUIAutomationScrollPattern_SetScrollPercent(scroll,25,50));
+    scroll_percents(scroll,25,50);
+    CHECK(SendMessageW(window,SCROLL_SERVER_CHANGE_COUNT,0,0)==1);
+    HR(IUIAutomationScrollPattern_Scroll(scroll,ScrollAmount_SmallIncrement,ScrollAmount_LargeDecrement));
+    scroll_percents(scroll,30,25);
+    CHECK(IUIAutomationScrollPattern_SetScrollPercent(scroll,10,101)==E_INVALIDARG);
+    scroll_percents(scroll,30,25);
+    CHECK(SendMessageW(window,SCROLL_SERVER_CHANGE_COUNT,0,0)==2);
+    HR(IUIAutomationScrollPattern_SetScrollPercent(scroll,-1,100));
+    scroll_percents(scroll,30,100);
+    VariantInit(&property_value);
+    HR(IUIAutomationElement_GetCurrentPropertyValue(view,UIA_ScrollVerticalScrollPercentPropertyId,&property_value));
+    CHECK(property_value.vt==VT_R8 && property_value.dblVal==100);VariantClear(&property_value);
+    {
+        IUIAutomationElement* child=by_name(client,view,L"Native scroll child");
+        IUIAutomationScrollItemPattern* item=NULL;
+        RECT bounds;
+        HR(IUIAutomationElement_get_CurrentBoundingRectangle(child,&bounds));
+        CHECK(bounds.right==bounds.left || bounds.bottom==bounds.top);
+        HR(IUIAutomationElement_GetCurrentPattern(child,UIA_ScrollItemPatternId,(IUnknown**)&item));CHECK(item);
+        HR(IUIAutomationScrollItemPattern_ScrollIntoView(item));
+        HR(IUIAutomationElement_get_CurrentBoundingRectangle(child,&bounds));
+        CHECK(bounds.right-bounds.left==80 && bounds.bottom-bounds.top==24);
+        scroll_percents(scroll,60,70.3125);
+        HR(IUIAutomationScrollPattern_SetScrollPercent(scroll,30,100));
+        IUIAutomationScrollItemPattern_Release(item);IUIAutomationElement_Release(child);
+    }
+    CHECK(SendMessageW(window,SCROLL_SERVER_ENABLE,FALSE,0)==XUI_OK);
+    HR(IUIAutomationScrollPattern_get_CurrentVerticallyScrollable(scroll,&can_scroll));CHECK(can_scroll);
+    CHECK(IUIAutomationScrollPattern_SetScrollPercent(scroll,-1,0)==(HRESULT)UIA_E_ELEMENTNOTENABLED);
+    scroll_percents(scroll,30,100);
+    CHECK(SendMessageW(window,SCROLL_SERVER_ENABLE,TRUE,0)==XUI_OK);
+    CHECK(SendMessageW(window,SCROLL_SERVER_NARROW,0,0)==XUI_OK);
+    HR(IUIAutomationScrollPattern_get_CurrentHorizontallyScrollable(scroll,&can_scroll));CHECK(!can_scroll);
+    HR(IUIAutomationScrollPattern_get_CurrentHorizontalViewSize(scroll,&value));CHECK(value==100);
+    scroll_percents(scroll,-1,100);
+    CHECK(IUIAutomationScrollPattern_SetScrollPercent(scroll,0,0)==(HRESULT)UIA_E_INVALIDOPERATION);
+    scroll_percents(scroll,-1,100);
+    HR(IUIAutomationScrollPattern_Scroll(scroll,ScrollAmount_NoAmount,ScrollAmount_SmallDecrement));
+    scroll_percents(scroll,-1,96.875);
+    for(int i=0;i<2;i++) {
+        IUIAutomationElement* bar=by_name(client,host,bars[i]);
+        IUnknown* pattern=NULL;
+        enum OrientationType orientation;
+        HR(IUIAutomationElement_get_CurrentOrientation(bar,&orientation));CHECK(orientation==expected[i]);
+        HR(IUIAutomationElement_GetCurrentPattern(bar,UIA_ScrollPatternId,&pattern));CHECK(!pattern);
+        HR(IUIAutomationElement_GetCurrentPattern(bar,UIA_RangeValuePatternId,&pattern));CHECK(pattern);
+        IUnknown_Release(pattern);IUIAutomationElement_Release(bar);
+    }
+    CHECK(SendMessageW(window,SCROLL_SERVER_DESTROY_ON_CHANGE,0,0)==XUI_OK);
+    HRESULT result=IUIAutomationScrollPattern_SetScrollPercent(scroll,-1,0);
+    CHECK(SUCCEEDED(result) || result==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    CHECK(IUIAutomationScrollPattern_SetScrollPercent(scroll,-1,0)==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    IUIAutomationScrollPattern_Release(scroll);IUIAutomationElement_Release(view);
+    puts("Actual UIA ScrollView: axes, percentages, increments, disabled state, lifetime and scrollbar orientation passed");
 }
 static void role_matrix_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window_handle)
 {
@@ -845,6 +973,7 @@ static DWORD WINAPI client_thread(void* user)
     role_matrix_cases(client,host,data->window);
     radio_cases(client,host,data->window);
     clipped_tree_cases(client,host,data->window);
+    scroll_view_cases(client,host,data->window);
     CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
     stale=IUIAutomationElement_get_CurrentName(document,&text); CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE); if(text)SysFreeString(text);
     puts("Actual UIA: user callback retained; destroyed widget/context unavailable; recreation has a new identity passed"); fflush(stdout);

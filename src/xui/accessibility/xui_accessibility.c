@@ -42,7 +42,7 @@ static int __xuiAccessibleValid(xui_widget pWidget)
 		!xuiInternalContextDestroyPending(pWidget->pContext) && !pWidget->pContext->bDestroying;
 }
 
-static int __xuiAccessibleCanAct(xui_widget pWidget)
+int xuiInternalAccessibilityCanAct(xui_widget pWidget)
 {
 	xui_widget pScan;
 	xui_widget pSlow = pWidget, pFast = pWidget, pModal;
@@ -426,7 +426,7 @@ XUI_API int xuiWidgetGetAccessibleNode(xui_widget pWidget, int iIndex, xui_acces
 		}
 		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) tNode.iState |= XUI_ACCESSIBLE_STATE_DISABLED;
 		if ( !xuiWidgetGetEffectiveVisible(pWidget) ) tNode.iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
-		if ( !__xuiAccessibleCanAct(pWidget) ) {
+		if ( !xuiInternalAccessibilityCanAct(pWidget) ) {
 			tNode.iActions = 0;
 			tNode.iState &= ~(XUI_ACCESSIBLE_STATE_FOCUSABLE | XUI_ACCESSIBLE_STATE_FOCUSED);
 		}
@@ -509,7 +509,7 @@ XUI_API int xuiWidgetPerformAccessibleAction(xui_widget pWidget, uint64_t iNodeI
 	const xui_internal_accessibility_adapter_t* pAdapter;
 	xui_accessible_node_t tNode;
 	int iRet = XUI_ERROR_UNSUPPORTED;
-	if ( !__xuiAccessibleCanAct(pWidget) || pWidget->bAccessibleActionActive ||
+	if ( !xuiInternalAccessibilityCanAct(pWidget) || pWidget->bAccessibleActionActive ||
 		pWidget->bAccessibleQueryActive )
 		return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = pWidget->pContext;
@@ -718,7 +718,7 @@ int xuiInternalAccessibilityEditNode(xui_widget pWidget, xui_accessible_node_t* 
 
 int xuiInternalAccessibilityEditAction(xui_widget pWidget, int iAction, const void* pData)
 {
-	if ( !__xuiAccessibleCanAct(__xuiAccessibleEditTarget(pWidget)) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !xuiInternalAccessibilityCanAct(__xuiAccessibleEditTarget(pWidget)) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SET_SELECTION ) {
 		const xui_accessible_selection_t* pSelection = (const xui_accessible_selection_t*)pData;
 		if ( pSelection == NULL || pSelection->iSize < sizeof(*pSelection) ||

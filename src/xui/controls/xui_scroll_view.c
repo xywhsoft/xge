@@ -188,6 +188,15 @@ static int __xuiScrollViewAlive(xui_widget pWidget, const xui_scroll_view_data_t
 	return !xuiInternalContextDestroyPending(pContext) && __xuiScrollViewGetData(pWidget) == pData;
 }
 
+static void __xuiScrollViewNotifyOffset(xui_widget pWidget, xui_scroll_view_data_t* pData,
+	float fOffsetX, float fOffsetY)
+{
+	pData->iChangeCount++;
+	if ( pData->onChange != NULL ) {
+		XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onChange, xui_scroll_view_change_proc, pData->pChangeUser, pWidget, fOffsetX, fOffsetY);
+	}
+}
+
 static void __xuiScrollViewFrameChanged(xui_widget pFrame, float fOffsetX, float fOffsetY, void* pUser)
 {
 	xui_widget pWidget = (xui_widget)pUser;
@@ -205,10 +214,7 @@ static void __xuiScrollViewFrameChanged(xui_widget pFrame, float fOffsetX, float
 	}
 	/* A descendant layout callback can synchronously scroll this view again. */
 	if ( xuiScrollFrameGetOffset(pFrame, &fOffsetX, &fOffsetY) != XUI_OK ) return;
-	pData->iChangeCount++;
-	if ( pData->onChange != NULL ) {
-		XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onChange, xui_scroll_view_change_proc, pData->pChangeUser, pWidget, fOffsetX, fOffsetY);
-	}
+	__xuiScrollViewNotifyOffset(pWidget, pData, fOffsetX, fOffsetY);
 }
 
 static int __xuiScrollViewLayoutComplete(xui_widget pWidget, xui_rect_t tContentRect, void* pUser)
@@ -394,8 +400,42 @@ static int __xuiScrollViewAccessibleNode(xui_widget pWidget, xui_accessible_node
 	return XUI_OK;
 }
 
+static int __xuiScrollViewAccessibleScrollTo(xui_widget pWidget, xui_widget pChild, float fX, float fY)
+{
+	xui_scroll_view_data_t* pData = __xuiScrollViewGetData(pWidget);
+	float fOldX, fOldY, fNewX, fNewY;
+	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	int iRet = xuiScrollViewGetOffset(pWidget, &fOldX, &fOldY);
+	if ( iRet == XUI_OK ) iRet = pChild ? xuiScrollViewEnsureChildVisible(pWidget, pChild) :
+		xuiScrollViewSetOffset(pWidget, fX, fY);
+	/* Programmatic setters are silent; assistive scrolling is user input. */
+	if ( iRet == XUI_OK && __xuiScrollViewAlive(pWidget, pData, pContext) &&
+	     xuiScrollViewGetOffset(pWidget, &fNewX, &fNewY) == XUI_OK && (fOldX != fNewX || fOldY != fNewY) ) {
+		__xuiScrollViewNotifyOffset(pWidget, pData, fNewX, fNewY);
+	}
+	xuiInternalOperationLeave(pContext);
+	return iRet;
+}
+
+static int __xuiScrollViewAccessibleSetOffset(xui_widget pWidget, float fX, float fY)
+{ return __xuiScrollViewAccessibleScrollTo(pWidget, NULL, fX, fY); }
+
+static int __xuiScrollViewAccessibleReveal(xui_widget pWidget, xui_widget pChild)
+{ return __xuiScrollViewAccessibleScrollTo(pWidget, pChild, 0, 0); }
+
+static const xui_internal_accessible_scroll_t g_xuiScrollViewAccessibleScroll = {
+	.snapshot = xuiScrollViewGetScrollSnapshot,
+	.lineStep = xuiScrollViewGetWheelStep,
+	.setOffset = __xuiScrollViewAccessibleSetOffset,
+	.content = xuiScrollViewGetContentWidget,
+	.reveal = __xuiScrollViewAccessibleReveal
+};
+
 static const xui_internal_accessibility_adapter_t g_xuiScrollViewAccessible = {
-	.getNode = __xuiScrollViewAccessibleNode
+	.getNode = __xuiScrollViewAccessibleNode,
+	.pScroll = &g_xuiScrollViewAccessibleScroll
 };
 
 XUI_API xui_widget_type xuiScrollViewGetType(xui_context pContext)

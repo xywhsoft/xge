@@ -681,13 +681,26 @@ struct xui_context_t {
 
 struct xui_internal_accessible_text_request;
 struct xui_internal_accessible_text_range;
+typedef struct xui_internal_accessible_scroll_t {
+	int (*snapshot)(xui_widget, xui_scroll_model_t*);
+	float (*lineStep)(xui_widget);
+	int (*setOffset)(xui_widget, float, float);
+	xui_widget (*content)(xui_widget);
+	int (*reveal)(xui_widget, xui_widget);
+} xui_internal_accessible_scroll_t;
 typedef struct xui_internal_accessibility_adapter_t {
 	int (*getNode)(xui_widget pWidget, xui_accessible_node_t* pNode);
 	int (*performAction)(xui_widget pWidget, int iAction, const void* pData);
 	int (*createTextRange)(xui_widget, uint64_t,
 		const struct xui_internal_accessible_text_request*,
 		struct xui_internal_accessible_text_range**);
+	const xui_internal_accessible_scroll_t* pScroll;
 } xui_internal_accessibility_adapter_t;
+
+#if defined(__GNUC__) && !defined(_WIN32)
+__attribute__((visibility("hidden")))
+#endif
+int xuiInternalAccessibilityCanAct(xui_widget pWidget);
 typedef int (*xui_internal_accessible_focus_proc)(xui_widget pWidget,
 	uint64_t* pNodeId, void* pUser);
 

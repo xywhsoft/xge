@@ -31,6 +31,7 @@ struct native_node {
     IRangeValueProvider range;
     ISelectionItemProvider selection_item;
     IExpandCollapseProvider expand;
+    IScrollProvider scroll;
     IScrollItemProvider scroll_item;
     ITextProvider text;
     ISelectionProvider selection;
@@ -79,6 +80,7 @@ static IToggleProviderVtbl toggle_vtbl;
 static IRangeValueProviderVtbl range_vtbl;
 static ISelectionItemProviderVtbl selection_item_vtbl;
 static IExpandCollapseProviderVtbl expand_vtbl;
+static IScrollProviderVtbl scroll_vtbl;
 static IScrollItemProviderVtbl scroll_item_vtbl;
 static ITextProviderVtbl text_vtbl;
 static ISelectionProviderVtbl selection_vtbl;
@@ -108,6 +110,7 @@ static HRESULT native_query(native_node* n, REFIID iid, void** out)
     else if (IsEqualIID(iid, &IID_IRangeValueProvider)) *out = &n->range;
     else if (IsEqualIID(iid, &IID_ISelectionItemProvider)) *out = &n->selection_item;
     else if (IsEqualIID(iid, &IID_IExpandCollapseProvider)) *out = &n->expand;
+    else if (IsEqualIID(iid, &IID_IScrollProvider)) *out = &n->scroll;
     else if (IsEqualIID(iid, &IID_IScrollItemProvider)) *out = &n->scroll_item;
     else if (IsEqualIID(iid, &IID_ITextProvider)) *out = &n->text;
     else if (IsEqualIID(iid, &IID_ISelectionProvider)) *out = &n->selection;
@@ -130,6 +133,7 @@ UNKNOWN_METHODS(IToggleProvider, toggle, toggle)
 UNKNOWN_METHODS(IRangeValueProvider, range, range)
 UNKNOWN_METHODS(ISelectionItemProvider, selection_item, selection_item)
 UNKNOWN_METHODS(IExpandCollapseProvider, expand, expand)
+UNKNOWN_METHODS(IScrollProvider, scroll, scroll)
 UNKNOWN_METHODS(IScrollItemProvider, scroll_item, scroll_item)
 UNKNOWN_METHODS(ITextProvider, text, text)
 UNKNOWN_METHODS(ISelectionProvider, selection, selection)
@@ -176,7 +180,8 @@ static native_node* provider(native_bridge* b, xui_widget w, uint64_t id, int ho
     n->root.lpVtbl = &root_vtbl; n->value.lpVtbl = &value_vtbl;
     n->invoke.lpVtbl = &invoke_vtbl; n->toggle.lpVtbl = &toggle_vtbl;
     n->range.lpVtbl = &range_vtbl; n->selection_item.lpVtbl = &selection_item_vtbl;
-    n->expand.lpVtbl = &expand_vtbl; n->scroll_item.lpVtbl = &scroll_item_vtbl;
+    n->expand.lpVtbl = &expand_vtbl; n->scroll.lpVtbl = &scroll_vtbl;
+    n->scroll_item.lpVtbl = &scroll_item_vtbl;
     n->text.lpVtbl = &text_vtbl;
     n->selection.lpVtbl = &selection_vtbl; n->window.lpVtbl = &window_vtbl;
     n->grid.lpVtbl = &grid_vtbl; n->grid_item.lpVtbl = &grid_item_vtbl;
@@ -304,6 +309,8 @@ static xui_widget radio_group_selection(xui_widget group)
 #endif
     return NULL;
 }
+#include "xui_native_accessibility_scroll.inl"
+
 static HRESULT STDMETHODCALLTYPE options(IRawElementProviderSimple* p, enum ProviderOptions* out)
 { (void)p; if (!out) return E_POINTER;
     *out = ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading; return S_OK; }
@@ -333,8 +340,10 @@ static HRESULT STDMETHODCALLTYPE patterns(IRawElementProviderSimple* p, PATTERNI
             (a.iActions & (XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_EXPAND) |
                            XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE))))
             hr = native_query(n, &IID_IExpandCollapseProvider, (void**)out);
+        else if (id == UIA_ScrollPatternId && scroll_container(n))
+            hr = native_query(n, &IID_IScrollProvider, (void**)out);
         else if (id == UIA_ScrollItemPatternId &&
-            (a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW)))
+            ((a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW)) || scroll_parent(n, NULL)))
             hr = native_query(n, &IID_IScrollItemProvider, (void**)out);
         else if (id == UIA_TextPatternId && text_pattern_supported(n))
             hr = native_query(n, &IID_ITextProvider, (void**)out);
@@ -368,7 +377,25 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
     case UIA_IsControlElementPropertyId: case UIA_IsContentElementPropertyId:
         out->vt = VT_BOOL; out->boolVal = VARIANT_TRUE; break;
     case UIA_IsEnabledPropertyId: out->vt = VT_BOOL; out->boolVal = (a.iState & XUI_ACCESSIBLE_STATE_DISABLED) ? VARIANT_FALSE : VARIANT_TRUE; break;
-    case UIA_IsOffscreenPropertyId: out->vt = VT_BOOL; out->boolVal = (!IsWindowVisible(n->bridge->window) || (a.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN)) ? VARIANT_TRUE : VARIANT_FALSE; break;
+    case UIA_IsOffscreenPropertyId: {
+        int offscreen = !IsWindowVisible(n->bridge->window) || (a.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN);
+        if (!offscreen && scroll_parent(n, NULL)) {
+            xui_rect_t visible = xuiInternalRectIntersect(a.tBounds,
+                xuiInternalWidgetVisibleWorldRect(n->widget, xuiWidgetGetWorldRect(n->widget)));
+            offscreen = visible.fW <= 0 || visible.fH <= 0;
+        }
+        out->vt = VT_BOOL; out->boolVal = offscreen ? VARIANT_TRUE : VARIANT_FALSE; break;
+    }
+    case UIA_OrientationPropertyId:
+        if (a.iRole == XUI_ACCESSIBLE_ROLE_SCROLLBAR) {
+            out->vt = VT_I4;
+            out->lVal = a.iState & XUI_ACCESSIBLE_STATE_VERTICAL ? OrientationType_Vertical : OrientationType_Horizontal;
+        }
+        break;
+    case UIA_ScrollHorizontallyScrollablePropertyId: case UIA_ScrollVerticallyScrollablePropertyId:
+    case UIA_ScrollHorizontalScrollPercentPropertyId: case UIA_ScrollVerticalScrollPercentPropertyId:
+    case UIA_ScrollHorizontalViewSizePropertyId: case UIA_ScrollVerticalViewSizePropertyId:
+        hr = scroll_property(n, id, out); break;
     case UIA_IsPasswordPropertyId: out->vt = VT_BOOL; out->boolVal = (a.iState & XUI_ACCESSIBLE_STATE_PROTECTED) ? VARIANT_TRUE : VARIANT_FALSE; break;
     case UIA_HasKeyboardFocusPropertyId:
         out->vt = VT_BOOL;
@@ -465,10 +492,11 @@ static HRESULT node_bounds(native_node* n, struct UiaRect* out)
     else {
         xui_size_t viewport = xuiGetViewportSize(n->bridge->context);
         xui_rect_t rect = n->bridge->window_rect;
+        xui_rect_t bounds = scroll_item_bounds(n, a.tBounds);
         double sx = viewport.iW > 0 ? rect.fW / viewport.iW : 1;
         double sy = viewport.iH > 0 ? rect.fH / viewport.iH : 1;
-        *out = (struct UiaRect){origin.x + rect.fX + a.tBounds.fX * sx,
-            origin.y + rect.fY + a.tBounds.fY * sy, a.tBounds.fW * sx, a.tBounds.fH * sy};
+        *out = (struct UiaRect){origin.x + rect.fX + bounds.fX * sx,
+            origin.y + rect.fY + bounds.fY * sy, bounds.fW * sx, bounds.fH * sy};
     }
     return S_OK;
 }
@@ -767,9 +795,17 @@ static HRESULT STDMETHODCALLTYPE expand_state(IExpandCollapseProvider* p, enum E
 }
 static HRESULT STDMETHODCALLTYPE scroll_item_action(IScrollItemProvider* p)
 {
-    native_node* n = NODE(IScrollItemProvider, scroll_item, p); xui_context context; HRESULT hr;
+    native_node* n = NODE(IScrollItemProvider, scroll_item, p); xui_context context; xui_accessible_node_t a;
+    HRESULT hr;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
-    return native_end(context, act(n, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL));
+    hr = read_node(n, &a);
+    if (SUCCEEDED(hr)) {
+        if (a.iState & XUI_ACCESSIBLE_STATE_DISABLED) hr = (HRESULT)UIA_E_ELEMENTNOTENABLED;
+        else if (a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW))
+            hr = action_result(xuiWidgetPerformAccessibleAction(n->widget, n->id, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL));
+        else hr = scroll_reveal(n);
+    }
+    return native_end(context, hr);
 }
 #include "xui_native_accessibility_patterns.inl"
 #include "xui_native_accessibility_text.inl"
