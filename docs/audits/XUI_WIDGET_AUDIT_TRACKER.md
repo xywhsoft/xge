@@ -11,13 +11,13 @@
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
-| `WIDGET` | 待查 | `widget`, `state_event`, `callback_lifetime` |
-| `BUTTON` | 待查 | `button`, `button_pixel` |
-| `CHECKBOX` | 待查 | `checkbox`, `indicator_pixel` |
+| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `widget`, `input`, `state_event`, `callback_lifetime` |
+| `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `button`, `button_pixel` |
+| `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `checkbox`, `indicator_pixel` |
 | `CHECK_CARD` | 待查 | `check_card` |
-| `RADIO` | 待查 | `radio`, `indicator_pixel` |
+| `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `radio`, `indicator_pixel` |
 | `RADIO_GROUP` | 待查 | `radio`, `check_card` |
-| `TOGGLE` | 待查 | `toggle`, `indicator_pixel` |
+| `TOGGLE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `toggle`, `indicator_pixel` |
 | `LABEL` | 待查 | `label`, `text_consumer_display` |
 | `HYPERLINK` | 待查 | `hyperlink`, `text_consumer_display` |
 | `IMAGE` | 待查 | `image`, `image_icon_pixel` |
@@ -28,10 +28,10 @@
 | `SLIDER` | 待查 | `slider`, `slider_pixel` |
 | `RANGE_SLIDER` | 待查 | `range_slider`, `slider_pixel` |
 | `INPUT` | 待查 | `input_widget`, `input_widget_lifetime` |
-| `NUMERIC_INPUT` | 待查 | `numeric_input` |
+| `NUMERIC_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `numeric_input` |
 | `TAG_INPUT` | 待查 | `tag_input` |
-| `TEXT_EDIT` | 待查 | `text_edit`, `text_edit_display`, `text_edit_lifetime` |
-| `CODE_EDIT` | 待查 | `code_edit`, `code_edit_long_line`, `code_edit_large_perf` |
+| `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `text_edit`, `text_edit_display`, `text_edit_lifetime` |
+| `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `code_edit`, `code_edit_long_line`, `code_edit_large_perf` |
 | `TERMINAL` | 待查 | `terminal`, `terminal_history_memory`, `terminal_large_perf` |
 | `FIND` | 待查 | `find`, `code_find_session` |
 | `DOCUMENT` | 待查 | `document`, `document_context`, `document_scale` |
@@ -46,7 +46,7 @@
 | `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
 | `TABS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `tabs` |
 | `WINDOW` | 待查 | `window`, `window_pixel` |
-| `DOCK_PANEL` | 待查 | `dock_panel`, `dock_panel_pixel` |
+| `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `dock_panel`, `dock_panel_pixel` |
 | `SCROLLBAR` | 待查 | `scrollbar`, `scroll_pixel` |
 | `SCROLL_FRAME` | 待查 | `scroll_frame`, `scroll_pixel` |
 | `SCROLL_VIEW` | 待查 | `scroll_view`, `scroll_pixel` |
@@ -57,9 +57,9 @@
 | `PROPERTY_GRID` | 待查 | `property_grid`, `grid_focus` |
 | `MESSAGE_LIST` | 待查 | `message_list`, `message_list_audit` |
 | `TIMELINE_VIEW` | 待查 | `timeline_view` |
-| `MENU` | 待查 | `menu` |
-| `MENUBAR` | 待查 | `menubar`, `menubar_pixel` |
-| `POPUP` | 待查 | `popup`, `popup_focus`, `native_popup_matrix` |
+| `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `menu` |
+| `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `menubar`, `menubar_pixel` |
+| `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `popup`, `popup_focus`, `native_popup_matrix` |
 | `TOOLBAR` | 待查 | `toolbar`, `toolbar_pixel` |
 | `STATUSBAR` | 待查 | `statusbar` |
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `combobox` |
