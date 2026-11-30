@@ -151,22 +151,29 @@ static int scale_case(int iRows, int bMerge)
 }
 
 /* Deliberately retain the pre-fix row-major scan as an independent owner oracle. */
-static void reference_owner(xui_widget pTable, xui_table_view_data_t* pData, int row, int column, int* pRow, int* pColumn)
+static int reference_owner(xui_widget pTable, xui_table_view_data_t* pData, int row, int column, int* pRow, int* pColumn)
 {
 	xui_table_view_cell_t tCell;
-	int r, c;
+	int r, c, iRet, iRowSpan, iColSpan;
 	*pRow = row;
 	*pColumn = column;
 	for ( r = 0; r <= row; r++ ) {
 		for ( c = 0; c <= column; c++ ) {
-			__xuiTableViewGetCell(pTable, pData, r, c, &tCell);
-			if ( (tCell.iRowSpan > 1 || tCell.iColSpan > 1) && row < r + tCell.iRowSpan && column < c + tCell.iColSpan ) {
+			xui_table_view_cell_lease_t tLease = {0};
+			iRet = __xuiTableViewGetCell(pTable, pData, r, c, &tCell, &tLease);
+			if ( iRet != XUI_OK ) return iRet;
+			iRowSpan = tCell.iRowSpan;
+			iColSpan = tCell.iColSpan;
+			iRet = __xuiTableViewLeaseEnd(&tLease, XUI_OK);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( (iRowSpan > 1 || iColSpan > 1) && row < r + iRowSpan && column < c + iColSpan ) {
 				*pRow = r;
 				*pColumn = c;
-				return;
+				return XUI_OK;
 			}
 		}
 	}
+	return XUI_OK;
 }
 
 static int overlap_cell(xui_widget pWidget, int r, int c, xui_table_view_cell_t* pCell, void* pUser)
@@ -214,7 +221,7 @@ static int overlap_case(void)
 		/* Descending queries also check that a complete cache serves earlier rows. */
 		for ( r = 31; r >= 0; r-- ) {
 			for ( c = 5; c >= 0; c-- ) {
-				reference_owner(pTable, pData, r, c, &er, &ec);
+				CHECK(reference_owner(pTable, pData, r, c, &er, &ec) == XUI_OK);
 				CHECK(__xuiTableViewMergeOwner(pTable, pData, r, c, &rr, &cc) >= 0);
 				CHECK(rr == er && cc == ec);
 			}
@@ -380,7 +387,7 @@ static int merge_failure_case(void)
 		CHECK(tRect.fX == 80.0f && tRect.fY == 0.0f && tRect.fW == 160.0f && tRect.fH == 60.0f);
 		CHECK(xuiTableViewRefresh(pTable) == XUI_OK);
 		tAdapter.bRefreshOnce = 1;
-		CHECK(xuiTableViewGetCellContentRect(pTable, 2, 2, &tRect) == XUI_ERROR_INVALID_ARGUMENT);
+		CHECK(xuiTableViewGetCellContentRect(pTable, 2, 2, &tRect) == XUI_ERROR_INVALID_STATE);
 		CHECK(pData->iMergeCount == 0 && !pData->bMergeBuilding);
 		CHECK(xuiTableViewGetCellContentRect(pTable, 2, 2, &tRect) == XUI_OK);
 		xuiWidgetDestroy(pTable);

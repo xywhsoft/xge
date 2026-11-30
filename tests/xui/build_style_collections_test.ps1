@@ -34,7 +34,7 @@ try {
     )
     $out = Join-Path $outDir "$test.exe"
     $engineLibraries = @()
-    if ($Family -eq 'message') {
+    if ($Family -eq 'message' -or ($Family -eq 'table' -and $Mode -eq 'audit')) {
         & cmd /c tools\build\ensure_xge_dll.bat
         if ($LASTEXITCODE -ne 0) { throw 'Engine build failed' }
         # Consume the authoritative generated source manifest. The legacy batch
@@ -45,7 +45,7 @@ try {
         $sources = @("tests/xui/$test.c") + $controlSources + @(
             'tests/xui/xui_test_proxy.c', 'tests/xui/xui_test_xrt_impl.c'
         ) + @($allSources | Where-Object {
-            $_ -notin @('src/xui/controls/xui_message_list.c','src/xui/core/xui_proxy_xge.c')
+            $_ -notin @("src/xui/controls/xui_${control}.c",'src/xui/core/xui_proxy_xge.c')
         })
         $engineLibraries = @('build/xge.lib')
         $env:PATH = (Join-Path (Get-Location) 'build') + ';' + $env:PATH
