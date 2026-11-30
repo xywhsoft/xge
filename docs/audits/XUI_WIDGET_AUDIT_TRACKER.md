@@ -25,8 +25,8 @@
 | `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `separator` |
 | `PROGRESS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `progress` |
 | `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `step_bar` |
-| `SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `slider`, `slider_pixel` |
-| `RANGE_SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `range_slider`, `slider_pixel` |
+| `SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `slider`, `slider_pixel` |
+| `RANGE_SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `range_slider`, `slider_pixel` |
 | `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf` |
 | `NUMERIC_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `numeric_input` |
 | `TAG_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `tag_input`, `edit_contract` |
@@ -44,12 +44,12 @@
 | `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `carousel` |
 | `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `accordion` |
 | `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
-| `TABS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `tabs` |
+| `TABS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `tabs`, `run_tabs_win32_audit.ps1` |
 | `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `window`, `window_pixel` |
 | `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `dock_panel`, `dock_panel_pixel` |
-| `SCROLLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `scrollbar`, `scroll_pixel` |
+| `SCROLLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `scrollbar`, `scroll_pixel`, `native_accessibility` |
 | `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `scroll_frame`, `scroll_pixel` |
-| `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `scroll_view`, `scroll_pixel` |
+| `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `scroll_view`, `scroll_pixel`, `native_accessibility` |
 | `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `list_view`, `list_virtual`, `run_list_view_audit.ps1` |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `tree_view`, `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `table_view`, `table_view_index`, `table_view_pixel`, `table_provider_lifetime` |
@@ -57,8 +57,8 @@
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `property_grid`, `grid_focus` |
 | `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `message_list`, `message_list_audit`, `message_document` |
 | `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `timeline_view` |
-| `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `menu` |
-| `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `menubar`, `menubar_pixel` |
+| `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `menu`, `run_menu_interaction_audit.ps1` |
+| `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `popup`, `popup_focus`, `native_popup_matrix` |
 | `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `toolbar`, `toolbar_pixel` |
 | `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `statusbar` |
