@@ -76,6 +76,7 @@ struct xui_toast_t {
 	xui_lifetime_link_t tPartsWatch;
 	bool bOwnedFont;
 	int iCallbackDepth,bDestroyPending;
+	int iHoverX,iHoverY;
 	xui_toast_close_proc onClose;
 	xui_callback_owner_t tCloseOwner;
 	void* pCloseUser;
@@ -201,6 +202,11 @@ static int __xuiToastRectSame(xui_rect_t tA, xui_rect_t tB)
 	       (tA.fW == tB.fW) && (tA.fH == tB.fH);
 }
 
+static int __xuiToastPointInRect(xui_rect_t tRect, float fX, float fY)
+{
+	return (fX >= tRect.fX) && (fY >= tRect.fY) && (fX < tRect.fX + tRect.fW) && (fY < tRect.fY + tRect.fH);
+}
+
 static void __xuiToastCountAdd(int* pCount, int iAmount)
 {
 	if ( pCount == NULL || iAmount <= 0 || *pCount >= INT_MAX ) return;
@@ -241,6 +247,13 @@ static int __xuiToastDirectionValid(int iDirection)
 	       (iDirection == XUI_TOAST_DIRECTION_UP);
 }
 
+static int __xuiToastBottomPlacement(int iPlacement)
+{
+	return iPlacement == XUI_TOAST_PLACEMENT_BOTTOM_LEFT ||
+	       iPlacement == XUI_TOAST_PLACEMENT_BOTTOM_CENTER ||
+	       iPlacement == XUI_TOAST_PLACEMENT_BOTTOM_RIGHT;
+}
+
 static int __xuiToastDirection(xui_toast_model_t* pToast)
 {
 	if ( !__xuiToastValid(pToast) ) {
@@ -249,9 +262,7 @@ static int __xuiToastDirection(xui_toast_model_t* pToast)
 	if ( pToast->iDirection == XUI_TOAST_DIRECTION_DOWN || pToast->iDirection == XUI_TOAST_DIRECTION_UP ) {
 		return pToast->iDirection;
 	}
-	if ( pToast->iPlacement == XUI_TOAST_PLACEMENT_BOTTOM_LEFT ||
-	     pToast->iPlacement == XUI_TOAST_PLACEMENT_BOTTOM_CENTER ||
-	     pToast->iPlacement == XUI_TOAST_PLACEMENT_BOTTOM_RIGHT ) {
+	if ( __xuiToastBottomPlacement(pToast->iPlacement) ) {
 		return XUI_TOAST_DIRECTION_UP;
 	}
 	return XUI_TOAST_DIRECTION_DOWN;
@@ -539,6 +550,24 @@ static int __xuiToastInvalidateActive(xui_toast_model_t* pToast)
 	return XUI_OK;
 }
 
+static void __xuiToastRefreshHover(xui_toast_model_t* pToast)
+{
+	int iSlot = pToast->iHoverItem;
+	pToast->iHoverClose = -1;
+	if ( iSlot >= 0 && iSlot < pToast->iActiveCount &&
+	     xuiWidgetGetVisible(pToast->arrWidgets[iSlot]) ) {
+		xui_rect_t tWorld = xuiWidgetGetWorldRect(pToast->arrWidgets[iSlot]);
+		int iX = pToast->pOwner->iHoverX;
+		int iY = pToast->pOwner->iHoverY;
+		if ( __xuiToastPointInRect(tWorld, iX, iY) ) {
+			if ( __xuiToastPointInRect(pToast->arrActive[iSlot].tCloseRect,
+			     iX - tWorld.fX, iY - tWorld.fY) ) pToast->iHoverClose = iSlot;
+			return;
+		}
+	}
+	pToast->iHoverItem = -1;
+}
+
 static int __xuiToastLayout(xui_toast_model_t* pToast)
 {
 	xui_toast_item_t* pItem;
@@ -593,6 +622,7 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 			if ( iRet == XUI_OK ) iRet = xuiWidgetSetHitTestVisible(pToast->arrWidgets[i], 0);
 			if ( iRet != XUI_OK ) return iRet;
 		}
+		__xuiToastRefreshHover(pToast);
 		pToast->tLayoutRootRect = tRoot;
 		return XUI_OK;
 	}
@@ -725,14 +755,13 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 	if ( fX < tRoot.fX ) fX = tRoot.fX;
 	if ( fX + fWidth > tRoot.fX + tRoot.fW ) fX = tRoot.fX + tRoot.fW - fWidth;
 	iDirection = __xuiToastDirection(pToast);
-	if ( iDirection == XUI_TOAST_DIRECTION_UP ) {
-		fY = (float)(tRoot.fY + tRoot.fH) - fMarginY - fStackH;
-	} else {
-		fY = (float)tRoot.fY + fMarginY;
-	}
-	if ( fY < tRoot.fY ) fY = tRoot.fY;
+	fY = __xuiToastBottomPlacement(pToast->iPlacement) ?
+		(float)(tRoot.fY + tRoot.fH) - fMarginY - fStackH : (float)tRoot.fY + fMarginY;
+	fY = __xuiToastMax(fY, (float)tRoot.fY);
+	if ( iDirection == XUI_TOAST_DIRECTION_UP ) fY += fStackH;
 	for ( i = 0; i < pToast->iActiveCount; i++ ) {
 		pItem = &pToast->arrActive[i];
+		if ( iDirection == XUI_TOAST_DIRECTION_UP ) fY -= pItem->fHeight;
 		pItem->tRect = xuiInternalRectFromFloatNearest(fX, fY,
 			fWidth, pItem->fHeight);
 		if ( pToast->arrWidgets[i] != NULL ) {
@@ -743,7 +772,8 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 			if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayer(pToast->arrWidgets[i], XUI_LAYER_TOOLTIP, 120 + i);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		fY += pItem->fHeight + fStackGap;
+		if ( iDirection == XUI_TOAST_DIRECTION_UP ) fY -= fStackGap;
+		else fY += pItem->fHeight + fStackGap;
 	}
 	for ( i = pToast->iActiveCount; i < XUI_TOAST_VISIBLE_CAPACITY; i++ ) {
 		if ( pToast->arrWidgets[i] != NULL ) {
@@ -754,6 +784,7 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
+	__xuiToastRefreshHover(pToast);
 	iRet = __xuiToastInvalidateActive(pToast);
 	if ( iRet == XUI_OK ) pToast->tLayoutRootRect = tRoot;
 	return iRet;
@@ -910,8 +941,9 @@ static int __xuiToastRemoveActiveAt(xui_toast_model_t* pToast, int iIndex, int i
 		__xuiToastItemMove(&pToast->arrActive[i], &pToast->arrActive[i + 1]);
 	}
 	pToast->iActiveCount--;
-	pToast->iHoverItem = -1;
-	pToast->iHoverClose = -1;
+	if ( pToast->iHoverItem == iIndex ) pToast->iHoverItem = -1;
+	else if ( pToast->iHoverItem > iIndex ) pToast->iHoverItem--;
+	if ( pToast->iHoverClose >= 0 ) pToast->iHoverClose = pToast->iHoverItem;
 	if ( iReason == XUI_TOAST_CLOSE_TIMEOUT ) {
 		__xuiToastCountAdd(&pToast->iExpireCount, 1);
 	} else {
@@ -971,8 +1003,10 @@ static int __xuiToastRequestActiveClose(xui_toast_model_t* pToast, int iIndex, i
 	pItem->iCloseReason = iReason;
 	iOldHoverItem = pToast->iHoverItem;
 	iOldHoverClose = pToast->iHoverClose;
-	pToast->iHoverItem = -1;
-	pToast->iHoverClose = -1;
+	if ( pToast->iHoverItem == iIndex ) {
+		pToast->iHoverItem = -1;
+		pToast->iHoverClose = -1;
+	}
 	if ( pToast->arrWidgets[iIndex] != NULL ) {
 		iRet = xuiWidgetInvalidate(pToast->arrWidgets[iIndex], XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		if ( iRet != XUI_OK ) {
@@ -1055,7 +1089,7 @@ static int __xuiToastProgressChanged(const xui_toast_model_t* pToast,
 static int __xuiToastUpdateService(xui_toast_model_t* pToast, float fDelta)
 {
 	int arrActiveIds[XUI_TOAST_VISIBLE_CAPACITY];
-	int iActiveCount;
+	int iActiveCount = 0;
 	int iIndex;
 	int bAlive;
 	int i;
@@ -1064,17 +1098,18 @@ static int __xuiToastUpdateService(xui_toast_model_t* pToast, float fDelta)
 	if ( !__xuiToastValid(pToast) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	/* A relayout or a deferred close can promote items during this update. */
+	if ( fDelta > 0.0f ) {
+		iActiveCount = pToast->iActiveCount;
+		for ( i = 0; i < iActiveCount; i++ ) arrActiveIds[i] = pToast->arrActive[i].iId;
+	}
 	iRet = __xuiToastSyncLayout(pToast);
 	if ( iRet != XUI_OK ) return iRet;
 	bAlive = 1;
 	iRet = __xuiToastProcessClosing(pToast, &bAlive);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !bAlive ) return XUI_OK;
-	if ( (fDelta == fDelta) && fDelta > 0.0f ) {
-		iActiveCount = pToast->iActiveCount;
-		for ( i = 0; i < iActiveCount; i++ ) {
-			arrActiveIds[i] = pToast->arrActive[i].iId;
-		}
+	if ( iActiveCount > 0 ) {
 		for ( i = 0; i < iActiveCount; i++ ) {
 			xui_toast_item_t* pItem;
 			float fOldElapsed;
@@ -1298,11 +1333,6 @@ static int __xuiToastUpdate(xui_widget pWidget, float fDelta, void* pUser)
     XUI_TOAST_NATIVE_RETURN(__xuiToastUpdateService(pView->pToast ? &pView->pToast->tModel:NULL, fDelta));
 }
 
-static int __xuiToastPointInRect(xui_rect_t tRect, float fX, float fY)
-{
-	return (fX >= tRect.fX) && (fY >= tRect.fY) && (fX < tRect.fX + tRect.fW) && (fY < tRect.fY + tRect.fH);
-}
-
 static int __xuiToastEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
     xui_manager_scope_t managerCall={0};
@@ -1329,6 +1359,8 @@ static int __xuiToastEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_ENTER:
 	case XUI_EVENT_POINTER_MOVE:
+		pToast->pOwner->iHoverX = pEvent->fX;
+		pToast->pOwner->iHoverY = pEvent->fY;
 		bClose = __xuiToastPointInRect(pItem->tCloseRect, fLocalX, fLocalY);
 		if ( (pToast->iHoverItem != pView->iSlot) || (pToast->iHoverClose != (bClose ? pView->iSlot : -1)) ) {
             iRet=__xuiToastChange(pToast);if(iRet!=XUI_OK)XUI_TOAST_NATIVE_RETURN(iRet);

@@ -425,6 +425,9 @@ int main(void)
 	tItem1 = xuiToastGetItemRect(pToast, 1);
 	iRet = xuiWidgetGetLayer(xuiToastGetItemWidget(pToast, 0), &iLayer, &iZ);
 	XUI_TEST_CHECK(iRet == XUI_OK && iLayer == XUI_LAYER_TOOLTIP && iZ >= 120, "tooltip layer");
+	pHit = xuiToastGetItemWidget(pToast, 0);
+	XUI_TEST_CHECK(xuiWidgetGetVisible(pHit) && !xuiWidgetGetFocusable(pHit) && !xuiWidgetGetTabStop(pHit),
+		"active toast is visible but not a focus or tab target");
 	pHit = xuiHitTest(pContext, 20.0f, 20.0f, XUI_WIDGET_HIT_DEFAULT);
 	XUI_TEST_CHECK(pHit == pRoot, "transparent outside hit area");
 
@@ -615,6 +618,108 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "destroy click dispatch");
 	iRet = xuiUpdate(pContext, 0.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK && pToast == NULL && tState.iDestroyCount == 2, "click callback may destroy toast");
+
+	XUI_TEST_CHECK(xuiToastCreate(pContext, &pToast, &tDesc) == XUI_OK, "audit toast create");
+	XUI_TEST_CHECK(xuiToastSetClose(pToast, __xuiToastClose, &tState) == XUI_OK, "audit close callback");
+	iId1 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Hovered", "", 0.10f, NULL, NULL);
+	iId2 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Sibling", "", 0.10f, NULL, NULL);
+	tItem0 = xuiToastGetItemRect(pToast, 0);
+	XUI_TEST_CHECK(iId1 > 0 && iId2 > 0 &&
+		__xuiToastDispatchMove(pContext, tItem0.fX + 5, tItem0.fY + 5, 0) == XUI_OK,
+		"hovered sibling regression setup");
+	XUI_TEST_CHECK(xuiUpdate(pContext, 1.0f) == XUI_OK && tState.iLastCloseId == iId2,
+		"unhovered sibling expires first");
+	if ( xuiUpdate(pContext, 1.0f) != XUI_OK || xuiToastGetActiveCount(pToast) != 1 ) {
+		puts("xui_toast_test failed: unchanged hovered toast must stay paused after its sibling expires");
+		iFailed = 1;
+	}
+	XUI_TEST_CHECK(__xuiToastDispatchMove(pContext, 0, 0, 0) == XUI_OK &&
+		xuiUpdate(pContext, 1.0f) == XUI_OK && xuiToastGetActiveCount(pToast) == 0 &&
+		tState.iLastCloseId == iId1, "hover regression cleanup and resume");
+
+	XUI_TEST_CHECK(xuiToastGetMetrics(pToast, &tMetrics) == XUI_OK, "audit metrics");
+	tMetrics.iMaxVisible = 1;
+	XUI_TEST_CHECK(xuiToastSetMetrics(pToast, &tMetrics) == XUI_OK, "one slot for click promotion");
+	iId1 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Clicked", "", 0.0f, NULL, NULL);
+	iId2 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Queued", "", 0.10f, NULL, NULL);
+	tClose = xuiToastGetCloseRect(pToast, 0);
+	XUI_TEST_CHECK(iId1 > 0 && iId2 > 0 && xuiToastGetPendingCount(pToast) == 1 &&
+		__xuiToastDispatchPointerDown(pContext, tClose.fX + 2, tClose.fY + 2) == XUI_OK &&
+		__xuiToastDispatchUp(pContext, tClose.fX + 2, tClose.fY + 2) == XUI_OK &&
+		__xuiToastDispatchMove(pContext, 0, 0, 0) == XUI_OK, "click promotion setup");
+	if ( xuiUpdate(pContext, 1.0f) != XUI_OK || xuiToastGetActiveCount(pToast) != 1 ||
+	     xuiToastGetPendingCount(pToast) != 0 || tState.iLastCloseId != iId1 ||
+	     tState.iLastReason != XUI_TOAST_CLOSE_BUTTON ) {
+		puts("xui_toast_test failed: a click-promoted toast must not consume the preceding frame");
+		iFailed = 1;
+	}
+	XUI_TEST_CHECK(xuiUpdate(pContext, 0.10f) == XUI_OK && xuiToastGetActiveCount(pToast) == 0 &&
+		tState.iLastCloseId == iId2 && tState.iLastReason == XUI_TOAST_CLOSE_TIMEOUT,
+		"click-promoted toast expires on its own timeline");
+
+	tMetrics.iMaxVisible = 2;
+	XUI_TEST_CHECK(xuiToastSetMetrics(pToast, &tMetrics) == XUI_OK &&
+		xuiToastSetPlacement(pToast, XUI_TOAST_PLACEMENT_BOTTOM_CENTER) == XUI_OK,
+		"bottom center placement setup");
+	XUI_TEST_CHECK(xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Older", "", 0.0f, NULL, NULL) > 0 &&
+		xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Newer", "", 0.0f, NULL, NULL) > 0,
+		"bottom center stack");
+	tItem0 = xuiToastGetItemRect(pToast, 0);
+	tItem1 = xuiToastGetItemRect(pToast, 1);
+	if ( tItem0.fX * 2 + tItem0.fW != 640 || tItem0.fY + tItem0.fH != 420 - tMetrics.fMargin ||
+	     tItem1.fY + tItem1.fH + tMetrics.fGap != tItem0.fY ) {
+		puts("xui_toast_test failed: automatic bottom placement stacks newer toasts above older ones");
+		iFailed = 1;
+	}
+	XUI_TEST_CHECK(xuiToastSetDirection(pToast, XUI_TOAST_DIRECTION_DOWN) == XUI_OK, "explicit down at bottom");
+	tItem0 = xuiToastGetItemRect(pToast, 0);
+	tItem1 = xuiToastGetItemRect(pToast, 1);
+	if ( tItem1.fY + tItem1.fH != 420 - tMetrics.fMargin ||
+	     tItem0.fY + tItem0.fH + tMetrics.fGap != tItem1.fY ) {
+		puts("xui_toast_test failed: explicit down does not move a bottom stack to the top");
+		iFailed = 1;
+	}
+	XUI_TEST_CHECK(xuiToastSetPlacement(pToast, XUI_TOAST_PLACEMENT_TOP_LEFT) == XUI_OK &&
+		xuiToastSetDirection(pToast, XUI_TOAST_DIRECTION_UP) == XUI_OK, "explicit up at top");
+	tItem0 = xuiToastGetItemRect(pToast, 0);
+	tItem1 = xuiToastGetItemRect(pToast, 1);
+	if ( tItem1.fX != tMetrics.fMargin || tItem1.fY != tMetrics.fMargin ||
+	     tItem1.fY + tItem1.fH + tMetrics.fGap != tItem0.fY ) {
+		puts("xui_toast_test failed: explicit up does not move a top stack to the bottom");
+		iFailed = 1;
+	}
+	XUI_TEST_CHECK(xuiToastClear(pToast) == XUI_OK &&
+		xuiToastSetDirection(pToast, XUI_TOAST_DIRECTION_AUTO) == XUI_OK, "moved hover setup");
+	iId1 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Moves away", "", 0.10f, NULL, NULL);
+	tItem0 = xuiToastGetItemRect(pToast, 0);
+	XUI_TEST_CHECK(iId1 > 0 &&
+		__xuiToastDispatchMove(pContext, tItem0.fX + 5, tItem0.fY + 5, 0) == XUI_OK &&
+		xuiToastSetPlacement(pToast, XUI_TOAST_PLACEMENT_BOTTOM_RIGHT) == XUI_OK,
+		"move toast away from stationary pointer");
+	if ( xuiUpdate(pContext, 0.10f) != XUI_OK || xuiToastGetActiveCount(pToast) != 0 ||
+	     tState.iLastCloseId != iId1 || tState.iLastReason != XUI_TOAST_CLOSE_TIMEOUT ) {
+		puts("xui_toast_test failed: moving away from a stationary pointer must resume the timeout");
+		iFailed = 1;
+	}
+	XUI_TEST_CHECK(xuiToastClear(pToast) == XUI_OK &&
+		!xuiWidgetGetVisible(xuiToastGetItemWidget(pToast, 0)) &&
+		xuiHitTest(pContext, tItem0.fX + 5, tItem0.fY + 5, XUI_WIDGET_HIT_DEFAULT) == pRoot,
+		"inactive toast slot is hidden and does not intercept hits");
+
+	XUI_TEST_CHECK(xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 640, 80}) == XUI_OK,
+		"small root for resize promotion");
+	iId1 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Sticky", "", 0.0f, NULL, NULL);
+	iId2 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Resize", "", 0.10f, NULL, NULL);
+	XUI_TEST_CHECK(iId1 > 0 && iId2 > 0 && xuiToastGetPendingCount(pToast) == 1 &&
+		xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 640, 420}) == XUI_OK, "resize promotion setup");
+	if ( xuiUpdate(pContext, 1.0f) != XUI_OK || xuiToastGetActiveCount(pToast) != 2 ||
+	     xuiToastGetPendingCount(pToast) != 0 ) {
+		puts("xui_toast_test failed: a resize-promoted toast must not consume the preceding frame");
+		iFailed = 1;
+	}
+	XUI_TEST_CHECK(xuiUpdate(pContext, 0.10f) == XUI_OK && xuiToastGetActiveCount(pToast) == 1 &&
+		tState.iLastCloseId == iId2 && tState.iLastReason == XUI_TOAST_CLOSE_TIMEOUT,
+		"resize-promoted toast expires on its own timeline");
 
 cleanup:
 	if ( pToast != NULL ) {

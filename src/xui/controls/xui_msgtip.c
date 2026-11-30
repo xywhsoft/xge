@@ -425,6 +425,7 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 	int bIcon;
 	int iTipWidth;
 	int iTipHeight;
+	int iTextX;
 	int iWrapLineCount;
 	int iRet;
 
@@ -472,8 +473,9 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 	if ( iTipWidth > (int)fAvailableWidth ) iTipWidth = (int)fAvailableWidth;
 	if ( iTipWidth < 1 ) iTipWidth = 1;
 	fWidth = (float)iTipWidth;
-	fTextLimit = __xuiMsgTipMax(0.0f,
-		fWidth - fPaddingX * 2.0f - fIconBlock);
+	/* Measure against the same snapped edges used by the draw rectangle. */
+	iTextX = xuiInternalSnapPixel(fPaddingX + fIconBlock);
+	fTextLimit = __xuiMsgTipMax(0.0f, xuiInternalSnapPixel(fWidth - fPaddingX) - iTextX);
 	if ( fTextLimit != fMeasuredTextLimit ) {
 		iRet = __xuiMsgTipMeasureText(pTip, fTextLimit,
 			XUI_LAYOUT_UNBOUNDED, &tTextSize, &iWrapLineCount);
@@ -509,9 +511,9 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 		tIconRect = (xui_rect_t){0, 0, 0, 0};
 	}
 	tTextRect = xuiInternalRectFromFloatNearest(
-		fPaddingX + fIconBlock,
+		iTextX,
 		((float)tTip.fH - tTextSize.fY) * 0.5f,
-		__xuiMsgTipMax(0.0f, (float)tTip.fW - fPaddingX * 2.0f - fIconBlock),
+		fTextLimit,
 		tTextSize.fY);
 	tOldWidgetRect = xuiWidgetGetRect(pTip->pWidget);
 	iRet = xuiWidgetSetRect(pTip->pWidget, tTip);

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #define XUI_MSGTIP_TEST_FRACTIONAL_TEXT "ADB \xE8\xBF\x9E\xE6\x8E\xA5\xE5\xA4\xB1\xE8\xB4\xA5"
+#define XUI_MSGTIP_TEST_EDGE_TEXT "12345678"
 
 #define XUI_TEST_CHECK(expr, msg) \
 	do { \
@@ -137,6 +138,22 @@ static int __xuiMsgTipTestFractionalMeasure(xui_proxy pProxy, const xui_text_ite
 	return XUI_OK;
 }
 
+static xui_text_shape_proc g_xuiMsgTipTestShape;
+
+static int __xuiMsgTipTestEdgeShape(xui_proxy pProxy, const xui_text_item_t* pItem, xui_text_shape_t* pShape)
+{
+	int iRet = g_xuiMsgTipTestShape(pProxy, pItem, pShape);
+	if ( iRet == XUI_OK && pShape->iTextSize == sizeof(XUI_MSGTIP_TEST_EDGE_TEXT) - 1 &&
+	     memcmp(pItem->sText, XUI_MSGTIP_TEST_EDGE_TEXT, pShape->iTextSize) == 0 ) {
+		pShape->fWidth = 0.0f;
+		for ( int i = 0; i < pShape->iClusterCount; ++i ) {
+			pShape->pClusters[i].fAdvance = 10.6125f;
+			pShape->fWidth += pShape->pClusters[i].fAdvance;
+		}
+	}
+	return iRet;
+}
+
 static int __xuiMsgTipRectSame(xui_rect_t tA, xui_rect_t tB)
 {
 	return tA.fX == tB.fX && tA.fY == tB.fY && tA.fW == tB.fW && tA.fH == tB.fH;
@@ -220,6 +237,8 @@ int main(void)
 	pFont = NULL;
 	iFailed = 0;
 	xuiTestProxyInit(&tState);
+	g_xuiMsgTipTestShape = tState.tProxy.textShape;
+	tState.tProxy.textShape = __xuiMsgTipTestEdgeShape;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
@@ -336,6 +355,9 @@ int main(void)
 		"restored tip uses normal width");
 	iRet = xuiWidgetGetLayer(xuiMsgTipGetWidget(pTip), &iLayer, &iZ);
 	XUI_TEST_CHECK(iRet == XUI_OK && iLayer == XUI_LAYER_TOOLTIP && iZ >= 100, "tooltip layer");
+	XUI_TEST_CHECK(xuiWidgetGetVisible(xuiMsgTipGetWidget(pTip)) &&
+		!xuiWidgetGetFocusable(xuiMsgTipGetWidget(pTip)) && !xuiWidgetGetTabStop(xuiMsgTipGetWidget(pTip)),
+		"shown tip is visible but not a focus or tab target");
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render prepare");
 	pCache = xuiWidgetGetCacheSurface(xuiMsgTipGetWidget(pTip), xuiWidgetGetStateId(xuiMsgTipGetWidget(pTip)));
@@ -353,6 +375,9 @@ int main(void)
 	iRet = xuiUpdate(pContext, 0.06f);
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiMsgTipIsOpen(pTip), "duration expires");
 	XUI_TEST_CHECK(xuiMsgTipGetExpireCount(pTip) == 1 && tClose.iCount == 1 && tClose.iExpired == 1, "expire count");
+	XUI_TEST_CHECK(!xuiWidgetGetVisible(xuiMsgTipGetWidget(pTip)) &&
+		xuiHitTest(pContext, tTip.fX + tTip.fW / 2, tTip.fY + tTip.fH / 2, XUI_WIDGET_HIT_DEFAULT) == pRoot,
+		"expired tip is hidden and does not intercept hits");
 
 	iRet = xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_WAR, "Manual close", 0.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiMsgTipIsOpen(pTip), "show sticky");
@@ -432,6 +457,25 @@ int main(void)
 	XUI_TEST_CHECK(tTip.fW >= 145.0f, "fractional tip width");
 	XUI_TEST_CHECK(tText.fW >= 85.0f, "fractional text width");
 	XUI_TEST_CHECK(xuiMsgTipGetWrapLineCount(pTip) == 1, "fractional no wrap");
+
+	XUI_TEST_CHECK(xuiMsgTipGetMetrics(pTip, &tMetrics) == XUI_OK, "fractional wrap metrics get");
+	tMetrics.fMinWidth = 118.0f;
+	tMetrics.fMaxWidth = 118.0f;
+	tMetrics.fPaddingX = 16.51f;
+	XUI_TEST_CHECK(xuiMsgTipSetMetrics(pTip, &tMetrics) == XUI_OK &&
+		xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_NONE, XUI_MSGTIP_TEST_EDGE_TEXT, 0.0f) == XUI_OK,
+		"fractional wrap setup");
+	tText = xuiMsgTipGetTextRect(pTip);
+	XUI_TEST_CHECK(tText.fW == 84, "fractional padding leaves 84 drawable pixels");
+	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK, "fractional wrap render");
+	pCache = xuiWidgetGetCacheSurface(xuiMsgTipGetWidget(pTip),
+		xuiWidgetGetStateId(xuiMsgTipGetWidget(pTip)));
+	if ( xuiMsgTipGetWrapLineCount(pTip) != 2 || pCache == NULL ||
+	     xuiTestSurfaceGetTextDrawCount(pCache) != 2 ) {
+		printf("xui_msgtip_test failed: measure and draw must wrap at the same snapped width (layout: %d, draw: %d)\n",
+			xuiMsgTipGetWrapLineCount(pTip), xuiTestSurfaceGetTextDrawCount(pCache));
+		iFailed = 1;
+	}
 
 	tDestroy.ppTip = &pTip;
 	iRet = xuiMsgTipSetClose(pTip, __xuiMsgTipDestroyClose, &tDestroy);
