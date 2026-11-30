@@ -51,6 +51,18 @@ static int run(void* u) {
     fprintf(f,"{\"width\":%d,\"height\":%d,\"lineCalls\":%d,\"horizontalPixels\":%d,\"verticalPixels\":%d,\"bodyCenter\":[%u,%u,%u,%u],\"headerCenter\":[%u,%u,%u,%u]}\n",WIDTH,HEIGHT,lines,horizontal,vertical,body[0],body[1],body[2],body[3],header[0],header[1],header[2],header[3]);fclose(f);f=NULL;
     printf("table_view_pixel: body=%dpx header=%dpx antialiased-line-calls=%d\n",horizontal,vertical,lines);
     if(strict)CHECK(horizontal==1 && vertical==1 && lines==0);
+
+    columns[1].fWidth=140;
+    CHECK(xuiTableViewSetColumns(table,columns,2)==XUI_OK &&
+        xuiTableViewSetScrollbarMode(table,XUI_SCROLLBAR_MODE_FULL)==XUI_OK &&
+        xuiWidgetSetRect(table,(xui_rect_t){0,0,WIDTH,60})==XUI_OK && xuiLayout(context)==XUI_OK);
+    xui_rect_t viewport=xuiTableViewGetViewportRect(table);
+    int cutoff=viewport.fX+viewport.fW;
+    CHECK(cutoff>10 && cutoff+3<WIDTH && xuiTableViewSetOffset(table,204-viewport.fW-3,0)==XUI_OK);
+    CHECK(proxy.surfaceClear(&proxy,target,0x303030ff)==XUI_OK &&
+        xuiRender(context,target,&clip,1)==XUI_OK && proxy.surfaceReadRGBA(&proxy,target,pixels,WIDTH*4)==XUI_OK);
+    for(int x=cutoff;x<cutoff+4;++x)CHECK(!occupied(pixels,x,12,0x30));
+    printf("table_view_pixel: header gutter clipped at x=%d (4 pixels checked)\n",cutoff);
 cleanup:
     if(f)fclose(f);
     if(context)xuiDestroy(context);

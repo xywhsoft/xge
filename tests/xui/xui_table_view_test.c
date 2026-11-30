@@ -231,6 +231,107 @@ static int __xuiTableTestClick(xui_context pContext, float fX, float fY)
 	return iRet;
 }
 
+static int __xuiTableTestKey(xui_context pContext, int iKey)
+{
+	int iRet = xuiInputKeyDown(pContext, iKey, 0);
+	return iRet == XUI_OK ? xuiDispatchPendingEvents(pContext) : iRet;
+}
+
+static int __xuiTableTestPointer(xui_context pContext, int bDown, int iX, int iY,
+	int iButton, uint32_t iButtons)
+{
+	int iRet = bDown ? xuiInputPointerDown(pContext, iX, iY, iButton, iButtons) :
+		xuiInputPointerUp(pContext, iX, iY, iButton, iButtons);
+	return iRet == XUI_OK ? xuiDispatchPendingEvents(pContext) : iRet;
+}
+
+static int __xuiTableTestAuditInteraction(xui_context pContext, xui_widget pRoot, xui_widget pTable)
+{
+	xui_widget pClip = NULL, pNested = NULL;
+	xui_rect_t tWorld;
+	xui_rect_t tView;
+	float fX, fWidth;
+	int x, y, row, column, iBefore;
+	int iFailed = 0;
+
+#define AUDIT_CHECK(expr, msg) do { if (!(expr)) { puts("xui_table_view_test failed: " msg); iFailed = 1; } } while (0)
+	AUDIT_CHECK(xuiSetFocusWidget(pContext, pTable) == XUI_OK &&
+		xuiTableViewSetOffset(pTable, 160.5f, 0) == XUI_OK &&
+		xuiTableViewSetSelectedRow(pTable, 62) == XUI_OK &&
+		__xuiTableTestKey(pContext, XUI_KEY_PAGE_DOWN) == XUI_OK &&
+		xuiTableViewGetSelectedRow(pTable) == 63 &&
+		xuiTableViewGetOffset(pTable, &fX, NULL) == XUI_OK && fX == 160.5f,
+		"Page Down reaches the last row and preserves horizontal offset");
+	iBefore = xuiTableViewGetSelectCount(pTable);
+	XUI_TEST_CHECK(__xuiTableTestKey(pContext, XUI_KEY_PAGE_DOWN) == XUI_OK &&
+		xuiTableViewGetSelectCount(pTable) == iBefore, "paging at the boundary does not notify");
+	AUDIT_CHECK(xuiTableViewSetSelectedCell(pTable, 1, 3) == XUI_OK &&
+		__xuiTableTestKey(pContext, XUI_KEY_PAGE_UP) == XUI_OK &&
+		xuiTableViewGetSelectedCell(pTable, &row, &column) == XUI_OK && row == 0 && column == 3,
+		"Page Up reaches the first cell in the current column");
+	{
+		xui_table_view_row_t rows[64] = {{0}};
+		rows[0].fHeight = 200;
+		rows[63].bDisabled = 1;
+		AUDIT_CHECK(xuiTableViewSetRows(pTable, rows, 64) == XUI_OK &&
+			xuiTableViewSetOffset(pTable, 0, 0) == XUI_OK &&
+			xuiTableViewSetSelectedRow(pTable, 0) == XUI_OK &&
+			__xuiTableTestKey(pContext, XUI_KEY_PAGE_DOWN) == XUI_OK &&
+			xuiTableViewGetSelectedRow(pTable) == 1,
+			"paging uses actual row heights and makes progress past a tall row");
+		AUDIT_CHECK(xuiTableViewSetSelectedRow(pTable, 61) == XUI_OK &&
+			__xuiTableTestKey(pContext, XUI_KEY_PAGE_DOWN) == XUI_OK &&
+			xuiTableViewGetSelectedRow(pTable) == 62,
+			"paging reaches the last enabled row when the tail is disabled");
+	}
+
+	XUI_TEST_CHECK(xuiTableViewSetOffset(pTable, 0, 0) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "reset viewport for pointer checks");
+	tWorld = xuiWidgetGetWorldRect(pTable);
+	tView = xuiTableViewGetViewportRect(pTable);
+	x = tWorld.fX + tView.fX + (int)xuiTableViewGetColumnWidth(pTable, 0);
+	y = tWorld.fY + tView.fY - 12;
+	fWidth = xuiTableViewGetColumnWidth(pTable, 0);
+	iBefore = xuiTableViewGetColumnResizeCount(pTable);
+	XUI_TEST_CHECK(__xuiTableTestPointer(pContext, 1, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		__xuiTableTestPointer(pContext, 1, x, y, XUI_POINTER_BUTTON_RIGHT,
+			XUI_POINTER_BUTTON_LEFT | XUI_POINTER_BUTTON_RIGHT) == XUI_OK &&
+		__xuiTableTestPointer(pContext, 0, x + 10, y, XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pTable && xuiTableViewGetColumnWidth(pTable, 0) == fWidth,
+		"right release neither resizes nor ends a left resize");
+	AUDIT_CHECK(__xuiTableTestPointer(pContext, 0, x + 19, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == NULL && xuiTableViewGetColumnWidth(pTable, 0) == fWidth + 19 &&
+		xuiTableViewGetColumnResizeCount(pTable) == iBefore + 1,
+		"left release applies final resize position even without a move");
+
+	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pClip) == XUI_OK && xuiWidgetAddChild(pRoot, pClip) == XUI_OK &&
+		xuiWidgetSetRect(pClip, (xui_rect_t){tWorld.fX - 15, tWorld.fY - 9, 60, tWorld.fH + 9}) == XUI_OK &&
+		xuiWidgetSetOverflow(pClip, XUI_OVERFLOW_CLIP) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pNested) == XUI_OK && xuiWidgetAddChild(pClip, pNested) == XUI_OK &&
+		xuiWidgetSetRect(pNested, (xui_rect_t){8, 5, tWorld.fW + 7, tWorld.fH + 4}) == XUI_OK &&
+		xuiWidgetRemoveFromParent(pTable) == XUI_OK &&
+		xuiWidgetAddChild(pNested, pTable) == XUI_OK &&
+		xuiWidgetSetRect(pTable, (xui_rect_t){7, 4, tWorld.fW, tWorld.fH}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "clip the table through its first header");
+	x = tWorld.fX + tView.fX + 15;
+	iBefore = xuiTableViewGetSortCount(pTable);
+	AUDIT_CHECK(__xuiTableTestPointer(pContext, 1, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pTable &&
+		__xuiTableTestPointer(pContext, 0, x + 45, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == NULL && xuiTableViewGetSortCount(pTable) == iBefore,
+		"release over the clipped part of the pressed header does not sort");
+	iBefore = xuiTableViewGetSortCount(pTable);
+	XUI_TEST_CHECK(__xuiTableTestPointer(pContext, 1, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiInputPointerCancelEx(pContext, XUI_POINTER_ID_MOUSE, XUI_POINTER_TYPE_MOUSE) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+		__xuiTableTestPointer(pContext, 0, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiTableViewGetSortCount(pTable) == iBefore && __xuiTableTestClick(pContext, x, y) == XUI_OK &&
+		xuiTableViewGetSortCount(pTable) == iBefore + 1, "capture loss cancels sort; the next press still works");
+#undef AUDIT_CHECK
+cleanup:
+	return !iFailed;
+}
+
 static int __xuiTableTestCreateTemporary(xui_context pContext, xui_widget pRoot,
 	xui_widget* ppTable)
 {
@@ -758,6 +859,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTableViewGetFirstVisible(pTable) > 0 && xuiTableViewGetPaintVisibleCount(pTable) > 0, "visible counters");
 	XUI_TEST_CHECK(__xuiTableTestCallbackDestruction(pContext, pRoot, pTarget),
 		"table callbacks tolerate widget destruction");
+	XUI_TEST_CHECK(__xuiTableTestAuditInteraction(pContext, pRoot, pTable), "table audit pointer and keyboard interaction");
 
 cleanup:
 	if ( pContext != NULL ) {

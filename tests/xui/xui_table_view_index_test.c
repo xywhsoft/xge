@@ -5,9 +5,11 @@
 
 static int iAllocationFailure = -1;
 static int iOutstandingAllocations;
+static unsigned long long iAllocationAttempts;
 static void* table_malloc(size_t iSize)
 {
 	void* pNew;
+	++iAllocationAttempts;
 	if ( iAllocationFailure == 0 ) return NULL;
 	if ( iAllocationFailure > 0 ) iAllocationFailure--;
 	pNew = xrtMalloc(iSize);
@@ -17,6 +19,7 @@ static void* table_malloc(size_t iSize)
 static void* table_realloc(void* pData, size_t iSize)
 {
 	void* pNew;
+	++iAllocationAttempts;
 	if ( iAllocationFailure == 0 ) return NULL;
 	if ( iAllocationFailure > 0 ) iAllocationFailure--;
 	pNew = xrtRealloc(pData, iSize);
@@ -533,6 +536,28 @@ static int viewport_case(int iRows, int bMerge)
 	CHECK(tAdapter.iCells - iCalls == 32);
 	CHECK(xuiTableViewGetOffset(pTable, &fX, &fY) == XUI_OK);
 	if ( bMerge ) CHECK(fX == 80.0f && fY == fAnchorTop);
+	{
+		unsigned long long iAllocationBefore = iAllocationAttempts;
+		int iExpected = base;
+		while ( iExpected + 1 < iRows && __xuiTableViewRowTop(pData, iExpected + 1) <= fAnchorTop + tView.fH ) ++iExpected;
+		iCalls = tAdapter.iCells;
+		memset(arrSteps, 0, sizeof(arrSteps));
+		CHECK(xuiSetFocusWidget(pContext, pTable) == XUI_OK);
+		CHECK(xuiTableViewSetSelectedRow(pTable, base) == XUI_OK);
+		CHECK(xuiInputKeyDown(pContext, XUI_KEY_PAGE_DOWN, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK);
+		CHECK(xuiTableViewGetSelectedRow(pTable) == iExpected);
+		CHECK(xuiTableViewSetSelectedRow(pTable, iRows - 2) == XUI_OK);
+		CHECK(xuiInputKeyDown(pContext, XUI_KEY_PAGE_DOWN, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK);
+		CHECK(xuiTableViewGetSelectedRow(pTable) == iRows - 1);
+		float fPageX;
+		CHECK(xuiTableViewGetOffset(pTable, &fPageX, NULL) == XUI_OK && fPageX == fX);
+		CHECK(tAdapter.iCells == iCalls && arrSteps[ROW_READ] == 0 && arrSteps[ROW_PROBE] > 0 && arrSteps[ROW_PROBE] <= 17);
+		CHECK(iAllocationAttempts == iAllocationBefore);
+		printf("virtual row paging: rows=%d cell_calls=%llu row_probes=%llu table_alloc_attempts=%llu\n",
+			iRows, tAdapter.iCells - iCalls, arrSteps[ROW_PROBE], iAllocationAttempts - iAllocationBefore);
+		CHECK(xuiTableViewSetSelectedCell(pTable, -1, -1) == XUI_OK);
+		CHECK(xuiTableViewSetOffset(pTable, fX, fY) == XUI_OK);
+	}
 
 	tAdapter.bMerge = 1;
 	tAdapter.iPhase = 1;
