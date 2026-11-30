@@ -11,15 +11,15 @@
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
-| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop` |
-| `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `button`, `button_pixel` |
-| `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `checkbox`, `indicator_pixel` |
+| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop` |
+| `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `button`, `button_pixel` |
+| `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `checkbox`, `indicator_pixel` |
 | `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `check_card` |
-| `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `radio`, `indicator_pixel` |
+| `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `radio`, `indicator_pixel` |
 | `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `radio`, `check_card` |
-| `TOGGLE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `toggle`, `indicator_pixel` |
+| `TOGGLE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `toggle`, `indicator_pixel` |
 | `LABEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `label`, `text_consumer_display`, `text_dpi`, `accessibility` |
-| `HYPERLINK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `hyperlink`, `text_consumer_display`, `text_dpi` |
+| `HYPERLINK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `hyperlink`, `text_consumer_display`, `text_dpi` |
 | `IMAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `image`, `image_icon_pixel` |
 | `QRCODE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `qrcode` |
 | `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `separator` |
@@ -36,7 +36,7 @@
 | `FIND` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `find`, `code_find_session` |
 | `DOCUMENT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `document`, `document_audit`, `document_context`, `document_scale` |
 | `DOCUMENT_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `document_audit`, `document_view_portability`, `document_renderer` |
-| `DOCUMENT_EDITOR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `document_audit`, `document_editor`, `document_native_clipboard` |
+| `DOCUMENT_EDITOR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `document_audit`, `document_editor`, `document_native_clipboard` |
 | `BREADCRUMB` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `breadcrumb`, `chart_breadcrumb_keyboard` |
 | `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `panel` |
 | `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `canvas` |
@@ -55,7 +55,7 @@
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_view`, `table_view_index`, `table_provider_lifetime` |
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_grid`, `grid_focus` |
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `property_grid`, `grid_focus` |
-| `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `message_list`, `message_list_audit` |
+| `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `message_list`, `message_list_audit`, `message_document` |
 | `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `timeline_view` |
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `menu` |
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `menubar`, `menubar_pixel` |
