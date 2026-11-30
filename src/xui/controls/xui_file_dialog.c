@@ -616,6 +616,16 @@ static float __xuiFileDialogMaxFloat(float fA, float fB)
 	return (fA > fB) ? fA : fB;
 }
 
+static xui_rect_t __xuiFileDialogItemIconRect(xui_rect_t tRow, float fSlotX)
+{
+	float fSlotWidth = fminf(16.0f, tRow.fX + tRow.fW - fSlotX);
+	float fSize = floorf(fminf(tRow.fH, fSlotWidth));
+	if ( fSize <= 0.0f ) return (xui_rect_t){0};
+	return xuiInternalSnapRect((xui_rect_t){
+		fSlotX + (fSlotWidth - fSize) * 0.5f,
+		tRow.fY + (tRow.fH - fSize) * 0.5f, fSize, fSize});
+}
+
 static int __xuiFileDialogSetButtonIcon(xui_file_dialog pDialog, xui_widget pButton, const char* sAsset)
 {
 	xui_surface pAtlas;
@@ -708,10 +718,12 @@ static int __xuiFileDialogDrawFileItem(xui_widget pWidget, int iIndex, xui_draw_
 		iRet = pProxy->drawRectStroke(pProxy, pDraw, tFill, 1.0f, iFocus);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
-	tIconDst = xuiInternalSnapRect((xui_rect_t){tRow.fX + 8.0f, tRow.fY + (tRow.fH - 16.0f) * 0.5f, 16.0f, 16.0f});
-	iRet = pProxy->drawSurface(pProxy, pDraw, pAtlas, tIconSrc, tIconDst,
-		__xuiFileDialogStyleColor(pWidget, "file_dialog.icon.color", XUI_COLOR_WHITE), 0);
-	if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
+	tIconDst = __xuiFileDialogItemIconRect(tRow, tRow.fX + 8.0f);
+	if ( tIconDst.fW > 0.0f ) {
+		iRet = pProxy->drawSurface(pProxy, pDraw, pAtlas, tIconSrc, tIconDst,
+			__xuiFileDialogStyleColor(pWidget, "file_dialog.icon.color", XUI_COLOR_WHITE), 0);
+		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
+	}
 	if ( (iState & XUI_LIST_ITEM_SELECTED) != 0 ) {
 		iTextColor = iSelectedText;
 	}
@@ -1285,7 +1297,21 @@ static char* __xuiFileDialogKnownFolderOrFallback(const KNOWNFOLDERID* pId,
 }
 #endif
 
-static int __xuiFileDialogBuildRoots(xui_file_dialog pDialog)
+static int __xuiFileDialogRootsUnchanged(xui_file_dialog pDialog, const xui_file_dialog_roots_t* pRoots)
+{
+	if ( pRoots->iRootCount != pDialog->tRoots.iRootCount ||
+	     pRoots->iRootCount != xuiTreeViewGetNodeCount(pDialog->pRootList) ) return 0;
+	for ( int i = 0; i < pRoots->iRootCount; ++i ) {
+		const xui_file_dialog_root_t* pNew = &pRoots->arrRoots[i];
+		const xui_file_dialog_root_t* pOld = &pDialog->tRoots.arrRoots[i];
+		const xui_tree_view_node_t* pNode = xuiTreeViewGetNode(pDialog->pRootList, i);
+		if ( pNode == NULL || pNode->iId != pNew->iNodeId || pNode->iParent != pNew->iParentId ||
+		     strcmp(pNode->sText, pNew->sName) != 0 || strcmp(pOld->sPath, pNew->sPath) != 0 ) return 0;
+	}
+	return 1;
+}
+
+static int __xuiFileDialogBuildRoots(xui_file_dialog pDialog, int* pbChanged)
 {
 	xui_file_dialog_roots_t tRootsStore;
 	xui_file_dialog_roots_t* pRoots;
@@ -1293,6 +1319,7 @@ static int __xuiFileDialogBuildRoots(xui_file_dialog pDialog)
 	size_t i;
 	int iRet = XUI_OK;
 
+	if ( pbChanged != NULL ) *pbChanged = 0;
 	if ( !__xuiFileDialogValid(pDialog) ) return XUI_ERROR_INVALID_ARGUMENT;
 	memset(&tRootsStore, 0, sizeof(tRootsStore));
 	pRoots = &tRootsStore;
@@ -1354,10 +1381,16 @@ static int __xuiFileDialogBuildRoots(xui_file_dialog pDialog)
 			xrtDirRootsFree(&tRoots);
 		}
 	}
+	/* Publishing identical nodes would reset TreeView selection, focus and scroll. */
+	if ( iRet == XUI_OK && __xuiFileDialogRootsUnchanged(pDialog, pRoots) ) {
+		__xuiFileDialogFreeRootItems(pRoots);
+		return XUI_OK;
+	}
 	if ( iRet == XUI_OK && pDialog->pRootList != NULL ) {
         iRet=__xuiFileDialogSyncRootTree(pDialog,pRoots->arrRoots,pRoots->iRootCount);
 	}
 	if ( iRet == XUI_OK ) {
+		if ( pbChanged != NULL ) *pbChanged = 1;
 		__xuiFileDialogFreeRootItems(&pDialog->tRoots);
 		pDialog->tRoots.arrRoots = pRoots->arrRoots;
 		pDialog->tRoots.iRootCount = pRoots->iRootCount;
@@ -1386,10 +1419,13 @@ static int __xuiFileDialogSyncRootTree(xui_file_dialog pDialog,const xui_file_di
 	if ( arrNodes == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
 	for ( i = 0; i < iCount; ++i ) {
 		const xui_file_dialog_root_t* pRoot = &roots[i];
+		const xui_file_dialog_root_t* pOld = __xuiFileDialogFindRoot(pDialog, pRoot->iNodeId, NULL);
+		const xui_tree_view_node_t* pNode = xuiTreeViewGetNodeById(pDialog->pRootList, pRoot->iNodeId);
 		arrNodes[i].iId = pRoot->iNodeId;
 		arrNodes[i].iParent = pRoot->iParentId;
 		arrNodes[i].sText = pRoot->sName;
-		arrNodes[i].bExpanded = pRoot->bExpanded;
+		arrNodes[i].bExpanded = pOld != NULL && pNode != NULL && strcmp(pOld->sPath, pRoot->sPath) == 0 ?
+			pNode->bExpanded : pRoot->bExpanded;
 		arrNodes[i].bEnabled = 1;
 		arrNodes[i].bIconReserved = 1;
 	}
@@ -1482,20 +1518,22 @@ static int __xuiFileDialogDrawRootItem(xui_widget pWidget, int iNodeId, int iVis
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	fSafePadding = __xuiFileDialogMaxFloat(fPadding, fBorderWidth + 2.0f);
+	float fExpanderHeight = fminf(14.0f, tRow.fH);
 	tExpander = xuiInternalSnapRect((xui_rect_t){tRow.fX + fSafePadding +
-		(float)pNode->iDepth * fIndent, tRow.fY + (tRow.fH - 14.0f) * 0.5f,
-		14.0f, 14.0f});
+		(float)pNode->iDepth * fIndent, tRow.fY + (tRow.fH - fExpanderHeight) * 0.5f,
+		14.0f, fExpanderHeight});
 	if ( (iState & XUI_TREE_ITEM_HAS_CHILDREN) != 0 ) {
 		iRet = xuiInternalDrawDisclosureChevron(pProxy, pDraw, tExpander,
 			(iState & XUI_TREE_ITEM_EXPANDED) != 0, iExpander);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
-	tIcon = xuiInternalSnapRect((xui_rect_t){tExpander.fX + tExpander.fW + 4.0f,
-		tRow.fY + (tRow.fH - 16.0f) * 0.5f, 16.0f, 16.0f});
-	iRet = pProxy->drawSurface(pProxy, pDraw, pAtlas, tIconSrc, tIcon, XUI_COLOR_WHITE, 0);
-	if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
+	tIcon = __xuiFileDialogItemIconRect(tRow, tExpander.fX + tExpander.fW + 4.0f);
+	if ( tIcon.fW > 0.0f ) {
+		iRet = pProxy->drawSurface(pProxy, pDraw, pAtlas, tIconSrc, tIcon, XUI_COLOR_WHITE, 0);
+		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
+	}
 	if ( (iState & XUI_TREE_ITEM_DISABLED) != 0 ) iText = iDisabled;
-	fTextX = tIcon.fX + tIcon.fW + 5.0f;
+	fTextX = tExpander.fX + tExpander.fW + 25.0f;
 	tText = xuiInternalSnapRect((xui_rect_t){fTextX, tRow.fY,
 		__xuiFileDialogMaxFloat(1.0f, tRow.fW - fTextX - fPadding), tRow.fH});
 	iRet = pProxy->drawText(pProxy, pDraw,
@@ -2144,9 +2182,10 @@ static int __xuiFileDialogSyncPathInput(xui_file_dialog pDialog)
 			iRet = xuiFileDialogSetDirectory(pDialog, sPath);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		(void)xuiInputSetError(pDialog->pPathInput, 0);
-		(void)__xuiFileDialogSetPathEditMode(pDialog, 0);
-		return XUI_OK;
+		iRet = xuiInputSetError(pDialog->pPathInput, 0);
+		if ( iRet == XUI_OK ) iRet = __xuiFileDialogSetPathEditMode(pDialog, 0);
+		if ( iRet == XUI_OK && pDialog->pPathTip != NULL ) iRet = xuiMsgTipClose(pDialog->pPathTip);
+		return iRet;
 	}
 	(void)__xuiFileDialogShowPathError(pDialog, sPath);
 	return XUI_ERROR_FILE_NOT_FOUND;
@@ -2213,7 +2252,15 @@ static void __xuiFileDialogDefaultAction(xui_widget pWidget, void* pUser)
 		XUI_FILE_DIALOG_VOID_RETURN();
 	}
 	if ( xuiGetFocusWidget(pDialog->pContext) == pDialog->pPathInput ) {
-		XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogCommitPathInput(pDialog));
+		int iRet = __xuiFileDialogCommitPathInput(pDialog);
+		if ( iRet == XUI_OK && __xuiFileDialogValid(pDialog) && pDialog->bOpen &&
+		     xuiGetFocusWidget(pDialog->pContext) == NULL &&
+		     xuiWidgetGetEffectiveFocusable(pDialog->pFileList) &&
+		     xuiInternalInputFocusAllowed(pDialog->pContext, pDialog->pFileList) ) {
+			iRet = xuiSetFocusWidget(pDialog->pContext, pDialog->pFileList);
+		}
+		/* Invalid user input has already been reported in the path field. */
+		if ( iRet != XUI_ERROR_FILE_NOT_FOUND ) XUI_FILE_DIALOG_VOID_CHECK(iRet);
 	} else {
 		XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogCommitNameInput(pDialog));
 	}
@@ -2447,6 +2494,13 @@ static int __xuiFileDialogWindowEvent(xui_widget pWidget, const xui_event_t* pEv
 		if ( iRet < 0 ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	if ( !xuiInternalWidgetIsValid(pWidget) || xuiInternalContextDestroyPending(pContext) ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
+	if ( (iRet & XUI_EVENT_DISPATCH_STOP) == 0 && __xuiFileDialogValid(pDialog) && pDialog->bOpen &&
+	     pEvent->iType == XUI_EVENT_KEY_DOWN && pEvent->iKey == 'D' && pEvent->iModifiers == XUI_MOD_ALT ) {
+		iRet = __xuiFileDialogSetPathEditMode(pDialog, 1);
+		if ( iRet == XUI_OK ) iRet = xuiSetFocusWidget(pContext, pDialog->pPathInput);
+		if ( iRet == XUI_OK ) iRet = xuiInputSelectAll(pDialog->pPathInput);
+		XUI_FILE_DIALOG_EVENT_RETURN(iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet);
+	}
 	if ( __xuiFileDialogValid(pDialog) && pDialog->bOpen && pDialog->bModal ) {
 		int iLayerRet = xuiInternalWidgetSetTreeLayer(pWidget, XUI_LAYER_MODAL, pDialog->iModalZ + 1);
 		if ( iLayerRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iLayerRet);
@@ -2991,6 +3045,37 @@ XUI_API xui_context xuiFileDialogGetContext(xui_file_dialog dialog)
 XUI_API int xuiFileDialogLifetimeWatch(xui_file_dialog dialog,xui_lifetime_link_t* link,xui_lifetime_invalidate_proc invalidate,void* user)
 {return __xuiFileDialogValid(dialog) ? xuiInternalManagerWatch(&dialog->tOwned,link,invalidate,user):XUI_ERROR_INVALID_ARGUMENT;}
 
+static int __xuiFileDialogShowState(xui_file_dialog pDialog, int bExpectedOpen, int iRet)
+{
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalManagerReadStatus(&pDialog->tOwned);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !xuiInternalWidgetIsValid(pDialog->pWindow) ) return XUI_ERROR_INVALID_STATE;
+	if ( pDialog->bOpen != bExpectedOpen ) return bExpectedOpen ? XUI_ERROR_INVALID_STATE : XUI_ERROR_BUSY;
+	return XUI_OK;
+}
+
+static int __xuiFileDialogCreateAndOpen(xui_context context, xui_file_dialog* output,
+	const xui_file_dialog_desc_t* desc)
+{
+	xui_call_scope_t construction = {0};
+	int status = xuiCallScopeBegin(context, &construction);
+	if ( status != XUI_OK ) return status;
+	xui_file_dialog dialog = NULL;
+	status = xuiFileDialogCreate(context, &dialog, desc);
+	if ( status != XUI_OK ) {
+		xerror* first = xrtTakeError();
+		status = xuiInternalCallScopeEndOutcome(&construction, status, &first);
+		xrtSetErrorTake(first);
+		return status;
+	}
+	xui_lifetime_link_t watch = {0};
+	bool alive = true;
+	status = xuiFileDialogLifetimeWatch(dialog, &watch, __xuiFileDialogInvalidated, &alive);
+	if ( status == XUI_OK ) status = __xuiFileDialogShowState(dialog, 1, xuiFileDialogSetOpen(dialog, 1));
+	return __xuiFileDialogConstructorEnd(&construction, status, &watch, &alive, dialog, output);
+}
+
 XUI_API int xuiFileDialogShow(xui_context pContext, xui_file_dialog* ppDialog,
 	const xui_file_dialog_desc_t* pDesc)
 {
@@ -3004,56 +3089,59 @@ XUI_API int xuiFileDialogShow(xui_context pContext, xui_file_dialog* ppDialog,
 	if ( ppDialog == NULL || !xuiInternalContextIsValid(pContext) ||
 	     !__xuiFileDialogDescValid(pDesc) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pDialog = *ppDialog;
-	if ( pDialog == NULL ) {
-		iRet = xuiFileDialogCreate(pContext, &pDialog, pDesc);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = xuiFileDialogSetOpen(pDialog, 1);
-		if ( iRet != XUI_OK ) {
-			xuiFileDialogDestroy(pDialog);
-			return iRet;
-		}
-		*ppDialog = pDialog;
-		return XUI_OK;
-	}
+	if ( pDialog == NULL ) return __xuiFileDialogCreateAndOpen(pContext, ppDialog, pDesc);
 	if ( !__xuiFileDialogValid(pDialog) || pDialog->pContext != pContext ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( xuiFileDialogIsOpen(pDialog) ) return XUI_ERROR_BUSY;
-	if ( pDesc == NULL ) return xuiFileDialogSetOpen(pDialog, 1);
+	xui_manager_scope_t managerCall = {0};
+	iRet = xuiInternalManagerScopeBegin(&pDialog->tOwned, &managerCall);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = __xuiFileDialogShowState(pDialog, 0, XUI_OK);
+	if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
+	if ( pDesc == NULL ) {
+		iRet = xuiFileDialogSetOpen(pDialog, 1);
+		XUI_FILE_DIALOG_STATUS_RETURN(__xuiFileDialogShowState(pDialog, 1, iRet));
+	}
 	iMode = pDesc->iMode != 0 ? pDesc->iMode : pDialog->iMode;
 	pFont = pDesc->pFont != NULL ? pDesc->pFont : pDialog->pFont;
-	if ( iMode != pDialog->iMode || pFont != pDialog->pFont ) return XUI_ERROR_INVALID_STATE;
+	if ( iMode != pDialog->iMode || pFont != pDialog->pFont ) XUI_FILE_DIALOG_STATUS_RETURN(XUI_ERROR_INVALID_STATE);
 	if ( pDesc->sTitle != NULL ) {
-		iRet = xuiWindowSetTitle(pDialog->pWindow, pDesc->sTitle);
-		if ( iRet != XUI_OK ) return iRet;
+		iRet = __xuiFileDialogShowState(pDialog, 0, xuiWindowSetTitle(pDialog->pWindow, pDesc->sTitle));
+		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 	}
 	if ( pDesc->sFilter != NULL ) {
-		iRet = xuiFileDialogSetFilter(pDialog, pDesc->sFilter);
-		if ( iRet != XUI_OK ) return iRet;
+		iRet = __xuiFileDialogShowState(pDialog, 0, xuiFileDialogSetFilter(pDialog, pDesc->sFilter));
+		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 	}
-	if ( pDesc->sFileName != NULL ) {
+	sNewFileName = NULL;
+	if ( pDesc->sFileName != NULL && iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
 		sNewFileName = xrtStrDup(pDesc->sFileName);
-		if ( sNewFileName == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-		iRet = __xuiFileDialogSetNameText(pDialog, pDesc->sFileName);
-		if ( iRet != XUI_OK ) {
-			xrtFree(sNewFileName);
-			return iRet;
-		}
+		if ( sNewFileName == NULL ) XUI_FILE_DIALOG_STATUS_RETURN(XUI_ERROR_OUT_OF_MEMORY);
+	}
+	/* A directory change clears the old open-file name. Install the new name after it. */
+	if ( pDesc->sInitialDir != NULL )
+		iRet = __xuiFileDialogShowState(pDialog, 0, xuiFileDialogSetDirectory(pDialog, pDesc->sInitialDir));
+	if ( iRet == XUI_OK && sNewFileName != NULL )
+		iRet = __xuiFileDialogShowState(pDialog, 0, __xuiFileDialogSetNameText(pDialog, sNewFileName));
+	if ( iRet != XUI_OK ) {
+		if ( sNewFileName != NULL ) xrtFree(sNewFileName);
+		XUI_FILE_DIALOG_STATUS_RETURN(iRet);
+	}
+	if ( sNewFileName != NULL ) {
 		sOldFileName = pDialog->sFileName;
 		pDialog->sFileName = sNewFileName;
 		if ( sOldFileName != NULL ) xrtFree(sOldFileName);
 	}
-	if ( pDesc->sInitialDir != NULL ) {
-		iRet = xuiFileDialogSetDirectory(pDialog, pDesc->sInitialDir);
-		if ( iRet != XUI_OK ) return iRet;
-	}
 	if ( pDesc->fWidth > 0.0f ) pDialog->fWidth = pDesc->fWidth;
 	if ( pDesc->fHeight > 0.0f ) pDialog->fHeight = pDesc->fHeight;
-	iRet = __xuiFileDialogLayoutInitial(pDialog);
-	if ( iRet == XUI_OK ) iRet = xuiFileDialogSetResult(pDialog, pDesc->onResult, pDesc->pResultUser);
-	if ( iRet == XUI_OK ) iRet = xuiFileDialogSetModal(pDialog, pDesc->bModal);
-	if ( iRet == XUI_OK ) iRet = xuiFileDialogSetOpen(pDialog, 1);
-	return iRet;
+	iRet = __xuiFileDialogShowState(pDialog, 0, __xuiFileDialogLayoutInitial(pDialog));
+	if ( iRet == XUI_OK )
+		iRet = __xuiFileDialogShowState(pDialog, 0, xuiFileDialogSetResult(pDialog, pDesc->onResult, pDesc->pResultUser));
+	if ( iRet == XUI_OK )
+		iRet = __xuiFileDialogShowState(pDialog, 0, xuiFileDialogSetModal(pDialog, pDesc->bModal));
+	if ( iRet == XUI_OK )
+		iRet = __xuiFileDialogShowState(pDialog, 1, xuiFileDialogSetOpen(pDialog, 1));
+	XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 }
 
 #if defined(XUI_FILE_DIALOG_TEST)
@@ -3092,13 +3180,7 @@ static int __xuiFileDialogCreateShown(xui_context context,xui_file_dialog* outpu
     if(!output)return XUI_ERROR_INVALID_ARGUMENT;
     *output=NULL;if(!__xuiFileDialogDescValid(source))return XUI_ERROR_INVALID_ARGUMENT;
     xui_file_dialog_desc_t desc=source ? *source:(xui_file_dialog_desc_t){0};desc.iSize=sizeof(desc);desc.iMode=mode;desc.bModal=1;
-    xui_call_scope_t construction={0};int status=xuiCallScopeBegin(context,&construction);if(status!=XUI_OK)return status;
-    xui_file_dialog dialog=NULL;status=xuiFileDialogCreate(context,&dialog,&desc);
-    if(status!=XUI_OK){xerror* first=xrtTakeError();status=xuiInternalCallScopeEndOutcome(&construction,status,&first);xrtSetErrorTake(first);return status;}
-    xui_lifetime_link_t watch={0};bool alive=true;
-    status=xuiFileDialogLifetimeWatch(dialog,&watch,__xuiFileDialogInvalidated,&alive);
-    if(status==XUI_OK)status=xuiFileDialogSetOpen(dialog,1);
-    return __xuiFileDialogConstructorEnd(&construction,status,&watch,&alive,dialog,output);
+    return __xuiFileDialogCreateAndOpen(context,output,&desc);
 }
 XUI_API int xuiOpenFileDialog(xui_context context,xui_file_dialog* output,const xui_file_dialog_desc_t* source)
 {return __xuiFileDialogCreateShown(context,output,source,XUI_FILE_DIALOG_MODE_OPEN_FILE);}
@@ -3122,6 +3204,7 @@ XUI_API int xuiFileDialogSetOpen(xui_file_dialog pDialog, int bOpen)
 	if ( pDialog->bOpen == bNewOpen ) {
 		if ( bNewOpen ) {
 			iRet = xuiWindowSetOpen(pDialog->pWindow, 1);
+			iRet = __xuiFileDialogShowState(pDialog, 1, iRet);
 			if ( iRet == XUI_OK ) iRet = __xuiFileDialogApplyOverlay(pDialog);
 			XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 		}
@@ -3138,7 +3221,11 @@ XUI_API int xuiFileDialogSetOpen(xui_file_dialog pDialog, int bOpen)
 		/* Prepare the modal focus scope before Window activation so nested
 		 * dialogs can receive focus above an existing modal surface. */
 		iRet = __xuiFileDialogApplyOverlay(pDialog);
+		int iState = __xuiFileDialogShowState(pDialog, 1, XUI_OK);
+		if ( iState != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet != XUI_OK ? iRet : iState);
 		if ( iRet == XUI_OK ) iRet = xuiWindowSetOpen(pDialog->pWindow, 1);
+		iState = __xuiFileDialogShowState(pDialog, 1, XUI_OK);
+		if ( iState != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet != XUI_OK ? iRet : iState);
 		if ( iRet != XUI_OK ) {
 			pDialog->bOpen = 0;
 			(void)__xuiFileDialogApplyOverlay(pDialog);
@@ -3157,9 +3244,16 @@ XUI_API int xuiFileDialogSetOpen(xui_file_dialog pDialog, int bOpen)
 			XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 		}
 	}
-	if ( bNewOpen && pDialog->iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE && pDialog->pNameInput != NULL ) {
-		iRet = xuiSetFocusWidget(pDialog->pContext, pDialog->pNameInput);
-		if ( iRet == XUI_OK ) iRet = xuiInputSelectAll(pDialog->pNameInput);
+	if ( bNewOpen ) {
+		int bSave = pDialog->iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE;
+		xui_widget pInitialFocus = bSave ? pDialog->pNameInput : pDialog->pFileList;
+		if ( xuiWidgetGetEffectiveFocusable(pInitialFocus) &&
+		     xuiInternalInputFocusAllowed(pDialog->pContext, pInitialFocus) ) {
+			iRet = xuiSetFocusWidget(pDialog->pContext, pInitialFocus);
+			int iState = __xuiFileDialogShowState(pDialog, 1, XUI_OK);
+			if ( iState != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet != XUI_OK ? iRet : iState);
+			if ( iRet == XUI_OK && bSave ) iRet = xuiInputSelectAll(pInitialFocus);
+		}
 		if ( iRet != XUI_OK ) {
 			pDialog->bOpen = 0;
 			(void)__xuiFileDialogApplyOverlay(pDialog);
@@ -3322,7 +3416,7 @@ XUI_API int xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir)
 	}
 	if ( sDir[0] != 0 && !xrtDirExists((str)sDir) ) XUI_FILE_DIALOG_STATUS_RETURN(XUI_ERROR_FILE_NOT_FOUND);
 	if ( pDialog->tRoots.iRootCount == 0 ) {
-		iRet = __xuiFileDialogBuildRoots(pDialog);
+		iRet = __xuiFileDialogBuildRoots(pDialog, NULL);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 	}
 	iRet = __xuiFileDialogBuildEntries(pDialog, sDir, &tEntries);
@@ -3401,17 +3495,20 @@ XUI_API int xuiFileDialogGoUp(xui_file_dialog pDialog)
 static int __xuiFileDialogRefreshInternal(xui_file_dialog pDialog, int bRefreshRoots)
 {
 	xui_file_dialog_t tEntries;
+	int bRootsChanged = 0;
 	int iRet;
 
 	if ( !__xuiFileDialogValid(pDialog) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( bRefreshRoots || pDialog->tRoots.iRootCount == 0 ) {
-		iRet = __xuiFileDialogBuildRoots(pDialog);
+		iRet = __xuiFileDialogBuildRoots(pDialog, &bRootsChanged);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	iRet = __xuiFileDialogSyncRootSelection(pDialog);
-	if ( iRet != XUI_OK ) return iRet;
+	if ( bRootsChanged ) {
+		iRet = __xuiFileDialogSyncRootSelection(pDialog);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	iRet = __xuiFileDialogBuildEntries(pDialog,
 		pDialog->sCurrentDir != NULL ? pDialog->sCurrentDir : "", &tEntries);
 	if ( iRet == XUI_OK ) iRet = __xuiFileDialogReplaceEntries(pDialog, &tEntries);
