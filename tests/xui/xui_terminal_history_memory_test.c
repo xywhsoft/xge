@@ -7,6 +7,8 @@
 
 static size_t gDecodeSteps;
 static size_t gCellReads;
+static size_t gViewRowsBuilt;
+static size_t gViewRowsEvicted;
 static int gFailAfter = -1;
 static void* history_realloc(void* p, size_t size)
 {
@@ -131,7 +133,7 @@ static void codec_roundtrip(void)
 			CHECK(__xuiTerminalRebuildHistoryView(&data) == XUI_OK);
 			cell = 0;
 			for (r = 0; r < data.iScrollbackCount; ++r) {
-				xui_terminal_history_view_row_t* view = &data.pHistoryView[r];
+				xui_terminal_history_view_row_t* view = __xuiTerminalGetHistoryViewRow(&data, r);
 				CHECK(view->iStart == cell && view->iEnd > cell && view->iEnd - cell <= columns);
 				if (columns > 1 && view->iEnd < line->iCellCount)
 					CHECK((reference[view->iEnd - 1].iFlags & XUI_TERMINAL_CELL_WIDE) == 0u ||
@@ -181,7 +183,7 @@ static void indexed_reads(int cells)
 	memset(row, 0, sizeof(row));
 	for (i = 0; i < 256; ++i) { row[i].iCodepoint = 'A' + i % 26; row[i].iWidth = 1; }
 	for (i = 0; i < cells; i += 256)
-		CHECK(__xuiTerminalPushScrollback(data, row, 256, 1) == XUI_OK);
+		CHECK(__xuiTerminalPushScrollback(data, row, 256, 1, NULL) == XUI_OK);
 	line = __xuiTerminalHistoryLastLine(data);
 	CHECK(line->iCellCount == cells && line->iRunCount == 1 && line->iGlyphCount == 0);
 	CHECK(line->iTextSize == cells);
@@ -356,6 +358,61 @@ static void memory_budget(void)
 	free(input);
 }
 
+static void streaming_view_work(int limit)
+{
+	fixture_t f;
+	xui_terminal_data_t* data;
+	const char* retained;
+	int i;
+	fixture_init(&f, 8, 2, limit);
+	data = __xuiTerminalGetData(f.terminal);
+	write_text(&f, "warm\r\nlive");
+	for (i = 0; i < limit; ++i) write_text(&f, "\r\nline");
+	CHECK(data->iHistoryCount == limit && data->iScrollbackCount == limit);
+	retained = __xuiTerminalGetScrollbackLine(data, limit / 2);
+	CHECK(retained != NULL);
+	gViewRowsBuilt = gViewRowsEvicted = 0;
+	for (i = 0; i < 128; ++i) {
+		write_text(&f, "\r\nline");
+		if (i == 0) CHECK(__xuiTerminalGetHistoryViewRow(data, limit / 2 - 1)->sTextCache == retained);
+	}
+	printf("streaming view: limit=%d, 128 flushes, %zu rows built, %zu rows evicted\n",
+		limit, gViewRowsBuilt, gViewRowsEvicted);
+	CHECK(gViewRowsBuilt == 128 && gViewRowsEvicted == 128);
+	CHECK(data->iHistoryCount == limit && data->iScrollbackCount == limit);
+	fixture_unit(&f);
+}
+
+static void grow_rotated_view(int failGrow)
+{
+	fixture_t f;
+	xui_terminal_data_t* data;
+	xui_terminal_cell_t row[8] = {0};
+	const char* retained;
+	int i, dropped;
+	const int capacity = XUI_TERMINAL_HISTORY_INITIAL_VIEW;
+	fixture_init(&f, 8, 2, capacity);
+	data = __xuiTerminalGetData(f.terminal);
+	for (i = 0; i < 8; ++i) { row[i].iCodepoint = 'A' + i; row[i].iWidth = 1; }
+	for (i = 0; i < capacity; ++i)
+		CHECK(__xuiTerminalPushScrollback(data, row, 8, 0, NULL) == XUI_OK);
+	retained = __xuiTerminalGetScrollbackLine(data, 2);
+	CHECK(retained != NULL);
+	CHECK(__xuiTerminalPushScrollback(data, row, 8, 1, &dropped) == XUI_OK && dropped == 1);
+	CHECK(data->iHistoryViewStart == 1 && data->iScrollbackCount == capacity);
+	for (i = 0; i < 8; ++i) row[i].iCodepoint = 'I' + i;
+	if (failGrow) gFailAfter = 1; /* Allow history text growth, fail view growth. */
+	CHECK(__xuiTerminalPushScrollback(data, row, 8, 0, &dropped) == XUI_OK && dropped == 0);
+	gFailAfter = -1;
+	CHECK(data->bHistoryViewDirty == failGrow);
+	CHECK(__xuiTerminalRebuildHistoryView(data) == XUI_OK);
+	CHECK(data->iHistoryViewStart == 0 && data->iScrollbackCount == capacity + 1);
+	if (!failGrow) CHECK(__xuiTerminalGetHistoryViewRow(data, 1)->sTextCache == retained);
+	CHECK(strcmp(__xuiTerminalGetScrollbackLine(data, capacity - 1), "ABCDEFGH") == 0);
+	CHECK(strcmp(__xuiTerminalGetScrollbackLine(data, capacity), "IJKLMNOP") == 0);
+	fixture_unit(&f);
+}
+
 int main(void)
 {
 	codec_roundtrip();
@@ -364,6 +421,10 @@ int main(void)
 	indexed_reads(1048576);
 	resize_and_public_semantics();
 	memory_budget();
+	streaming_view_work(64);
+	streaming_view_work(8192);
+	grow_rotated_view(0);
+	grow_rotated_view(1);
 	printf("xui_terminal_history_memory_test: %s (%d failures)\n",
 		gFailures ? "FAILED" : "passed", gFailures);
 	return gFailures ? 1 : 0;

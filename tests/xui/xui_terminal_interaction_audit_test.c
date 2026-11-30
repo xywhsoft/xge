@@ -53,6 +53,89 @@ static int populate_history(const fixture_t* f)
 	return 1;
 }
 
+static int populate_wrapped_history(const fixture_t* f)
+{
+	CHECK(xuiTerminalResize(f->terminal, 8, 2) == XUI_OK);
+	CHECK(xuiTerminalSetScrollbackLimit(f->terminal, 4) == XUI_OK);
+	CHECK(write_output(f, "ABCDEFGHijklmnopQRSTUV\r\none\r\ntwo\r\nthree\r\nfour\r\nfive"));
+	CHECK(has_offset(f, 96.0f));
+	return 1;
+}
+
+static int selection_is(const fixture_t* f, const char* expected)
+{
+	char selected[64];
+	int size = xuiTerminalGetSelectionText(f->terminal, selected, sizeof(selected));
+	if (size == (int)strlen(expected) && strcmp(selected, expected) == 0) return 1;
+	printf("  expected selection '%s', got '%.*s' (%d bytes)\n", expected,
+		size > 0 && size < (int)sizeof(selected) ? size : 0, selected, size);
+	return 0;
+}
+
+static int eviction_preserves_viewport(fixture_t* f)
+{
+	int line;
+	CHECK(populate_wrapped_history(f));
+	CHECK(xuiTerminalFindText(f->terminal, "two", 0, &line, NULL) == 1 && line == 4);
+	CHECK(xuiTerminalSetScrollOffset(f->terminal, 69.0f) == XUI_OK);
+	CHECK(write_output(f, "\r\nsix"));
+	/* Three display rows were evicted; keep both the top row and its pixel remainder. */
+	CHECK(has_offset(f, 21.0f));
+	CHECK(xuiTerminalGetFindMatch(f->terminal, &line, NULL, NULL) == 1 && line == 1);
+	CHECK(write_output(f, "\r\nseven\r\neight"));
+	CHECK(has_offset(f, 0.0f));
+	CHECK(xuiTerminalGetFindMatch(f->terminal, NULL, NULL, NULL) == 0);
+	return 1;
+}
+
+static int eviction_preserves_selection(fixture_t* f)
+{
+	CHECK(populate_wrapped_history(f));
+	/* Reverse selection across history and the live row that is about to enter history. */
+	CHECK(xuiTerminalSetSelectionRange(f->terminal, 6, 2, 4, 1) == XUI_OK);
+	CHECK(selection_is(f, "wo\nthree\nfo"));
+	CHECK(write_output(f, "\r\nsix"));
+	CHECK(selection_is(f, "wo\nthree\nfo"));
+	CHECK(has_offset(f, 64.0f));
+	CHECK(write_output(f, "\r\nseven\r\neight"));
+	CHECK(selection_is(f, "three\nfo"));
+	CHECK(write_output(f, "\r\nnine\r\nten"));
+	CHECK(selection_is(f, ""));
+	CHECK(has_offset(f, 64.0f));
+	return 1;
+}
+
+static int eviction_clips_wrapped_selection(fixture_t* f)
+{
+	CHECK(populate_wrapped_history(f));
+	CHECK(xuiTerminalSetSelectionRange(f->terminal, 2, 4, 4, 2) == XUI_OK);
+	CHECK(selection_is(f, "UV\none\ntw"));
+	CHECK(write_output(f, "\r\nsix"));
+	CHECK(selection_is(f, "one\ntw"));
+	return 1;
+}
+
+static int eviction_preserves_drag(fixture_t* f)
+{
+	CHECK(xuiTerminalSetScrollbackLimit(f->terminal, 4) == XUI_OK);
+	CHECK(populate_history(f));
+	CHECK(xuiTerminalSetScrollOffset(f->terminal, 32.0f) == XUI_OK);
+	CHECK(xuiInputPointerDown(f->context, f->x + 8, f->y,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	CHECK(xuiInputPointerMove(f->context, f->x + 24, f->y, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(selection_is(f, "wo"));
+	CHECK(write_output(f, "\r\neight"));
+	CHECK(xuiGetPointerCapture(f->context) == f->terminal);
+	CHECK(selection_is(f, "wo"));
+	CHECK(xuiInputPointerMove(f->context, f->x + 16, f->y, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	CHECK(xuiInputPointerUp(f->context, f->x + 16, f->y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	CHECK(xuiGetPointerCapture(f->context) == NULL);
+	CHECK(selection_is(f, "w"));
+	return 1;
+}
+
 static int protocol_reply_keeps_history(fixture_t* f)
 {
 	CHECK(populate_history(f));
@@ -247,6 +330,10 @@ int main(void)
 		{"clear_history_releases_selection_capture", clear_history},
 		{"change_history_limit_releases_selection_capture", change_history_limit},
 		{"triple_click_selects_line", triple_click_selects_line},
+		{"eviction_preserves_viewport", eviction_preserves_viewport},
+		{"eviction_preserves_selection", eviction_preserves_selection},
+		{"eviction_clips_wrapped_selection", eviction_clips_wrapped_selection},
+		{"eviction_preserves_drag", eviction_preserves_drag},
 	};
 	int failed = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {

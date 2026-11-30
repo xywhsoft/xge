@@ -343,10 +343,12 @@ typedef struct xui_terminal_data_t {
 	int iScrollbackStart;
 	int iScrollbackCount;
 	int iHistoryCount;
+	int iHistoryViewStart;
 	int iHistoryViewCapacity;
 	int iHistoryRenderCapacity;
 	int iHistoryViewColumns;
 	int bHistoryViewDirty;
+	uint64_t iPendingViewEviction;
 	uint64_t iNextHistoryId;
 	int iQueueHead;
 	int iQueueSize;
@@ -1105,17 +1107,21 @@ static void __xuiTerminalHistoryLineDestroy(xui_terminal_history_line_t* pLine)
 	xrtFree(pLine);
 }
 
+/* Map a display row into the index ring, including the next insertion slot. */
+static xui_terminal_history_view_row_t* __xuiTerminalHistoryViewAt(xui_terminal_data_t* pData, int iRow)
+{
+	int iTail = pData->iHistoryViewCapacity - pData->iHistoryViewStart;
+	return &pData->pHistoryView[iRow < iTail ? pData->iHistoryViewStart + iRow : iRow - iTail];
+}
+
 static void __xuiTerminalHistoryViewClear(xui_terminal_data_t* pData)
 {
 	int i;
 	if ( pData == NULL ) return;
-	if ( pData->pHistoryView != NULL ) {
-		for ( i = 0; i < pData->iScrollbackCount; ++i ) {
-			xrtFree(pData->pHistoryView[i].sTextCache);
-			pData->pHistoryView[i].sTextCache = NULL;
-			pData->pHistoryView[i].iTextCapacity = 0;
-		}
+	for ( i = 0; i < pData->iScrollbackCount; ++i ) {
+		xrtFree(__xuiTerminalHistoryViewAt(pData, i)->sTextCache);
 	}
+	pData->iHistoryViewStart = 0;
 	pData->iScrollbackCount = 0;
 }
 
@@ -1141,6 +1147,7 @@ static void __xuiTerminalFreeScrollback(xui_terminal_data_t* pData)
 	pData->iHistoryViewCapacity = 0;
 	pData->iHistoryViewColumns = 0;
 	pData->bHistoryViewDirty = 1;
+	pData->iPendingViewEviction = 0;
 }
 
 static int __xuiTerminalAllocScrollback(xui_terminal_data_t* pData, int iLimit)
@@ -1156,7 +1163,8 @@ static int __xuiTerminalAllocScrollback(xui_terminal_data_t* pData, int iLimit)
 	__xuiTerminalFreeScrollback(pData);
 	pData->iScrollbackLimit = iNewLimit;
 	pData->ppHistory = ppNew;
-	pData->bHistoryViewDirty = 1;
+	pData->iHistoryViewColumns = pData->iColumns;
+	pData->bHistoryViewDirty = 0;
 	return XUI_OK;
 }
 
@@ -1470,44 +1478,6 @@ static xui_terminal_history_line_t* __xuiTerminalHistoryLastLine(xui_terminal_da
 	return pData->ppHistory[idx];
 }
 
-static int __xuiTerminalPushScrollback(xui_terminal_data_t* pData,
-	const xui_terminal_cell_t* pRow, int iColumns, int bSoftWrapped)
-{
-	xui_terminal_history_line_t* pLine;
-	int idx;
-	int iRet;
-	if ( pData == NULL || pData->ppHistory == NULL || pData->iScrollbackLimit <= 0 || pRow == NULL || iColumns <= 0 ) return XUI_OK;
-	pLine = __xuiTerminalHistoryLastLine(pData);
-	if ( pLine == NULL || !pLine->bOpen ) {
-		if ( pData->iHistoryCount < pData->iScrollbackLimit ) {
-			idx = (pData->iScrollbackStart + pData->iHistoryCount) % pData->iScrollbackLimit;
-			pData->iHistoryCount++;
-			pLine = (xui_terminal_history_line_t*)xrtCalloc(1, sizeof(*pLine));
-			if ( pLine == NULL ) {
-				pData->iHistoryCount--;
-				return XUI_ERROR_OUT_OF_MEMORY;
-			}
-		} else {
-			idx = pData->iScrollbackStart;
-			pLine = pData->ppHistory[idx];
-			pData->ppHistory[idx] = NULL;
-			pData->iScrollbackStart = (pData->iScrollbackStart + 1) % pData->iScrollbackLimit;
-			if ( pLine == NULL ) {
-				pLine = (xui_terminal_history_line_t*)xrtCalloc(1, sizeof(*pLine));
-				if ( pLine == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-			} else {
-				__xuiTerminalHistoryLineReset(pLine);
-			}
-		}
-		pLine->iId = ++pData->iNextHistoryId;
-		pData->ppHistory[idx] = pLine;
-	}
-	iRet = __xuiTerminalHistoryAppendRow(pLine, pRow, iColumns, bSoftWrapped);
-	if ( iRet != XUI_OK ) return iRet;
-	pData->bHistoryViewDirty = 1;
-	return XUI_OK;
-}
-
 static int __xuiTerminalHistoryViewReserve(xui_terminal_data_t* pData, int iNeeded)
 {
 	xui_terminal_history_view_row_t* pNew;
@@ -1524,65 +1494,133 @@ static int __xuiTerminalHistoryViewReserve(xui_terminal_data_t* pData, int iNeed
 		iCapacity *= 2;
 	}
 	if ( (size_t)iCapacity > SIZE_MAX / sizeof(*pNew) ) return XUI_ERROR_OUT_OF_MEMORY;
-	pNew = (xui_terminal_history_view_row_t*)xrtRealloc(pData->pHistoryView, sizeof(*pNew) * (size_t)iCapacity);
+	pNew = (xui_terminal_history_view_row_t*)xrtRealloc(
+		pData->iHistoryViewStart == 0 ? pData->pHistoryView : NULL, sizeof(*pNew) * (size_t)iCapacity);
 	if ( pNew == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	memset(pNew + pData->iHistoryViewCapacity, 0,
-		sizeof(*pNew) * (size_t)(iCapacity - pData->iHistoryViewCapacity));
+	if ( pData->iHistoryViewStart != 0 ) {
+		int i;
+		for ( i = 0; i < pData->iScrollbackCount; ++i ) pNew[i] = *__xuiTerminalHistoryViewAt(pData, i);
+		xrtFree(pData->pHistoryView);
+		pData->iHistoryViewStart = 0;
+	}
 	pData->pHistoryView = pNew;
 	pData->iHistoryViewCapacity = iCapacity;
+	return XUI_OK;
+}
+
+static int __xuiTerminalHistoryViewEnd(const xui_terminal_history_line_t* pLine, int iStart, int iColumns)
+{
+	int iEnd = iStart + __xuiTerminalMin(iColumns, pLine->iCellCount - iStart);
+	if ( iColumns > 1 && iEnd < pLine->iCellCount &&
+	     (__xuiTerminalHistoryGlyphFlags(pLine, iEnd - 1) & XUI_TERMINAL_CELL_WIDE) != 0u &&
+	     (__xuiTerminalHistoryGlyphFlags(pLine, iEnd) & XUI_TERMINAL_CELL_WIDE_CONT) != 0u ) iEnd--;
+	return iEnd;
+}
+
+static int __xuiTerminalHistoryViewAppend(xui_terminal_data_t* pData, xui_terminal_history_line_t* pLine, int iStart)
+{
+	do {
+		int iEnd = __xuiTerminalHistoryViewEnd(pLine, iStart, pData->iColumns);
+		if ( pData->iScrollbackCount == INT_MAX ||
+		     __xuiTerminalHistoryViewReserve(pData, pData->iScrollbackCount + 1) != XUI_OK ) return XUI_ERROR_OUT_OF_MEMORY;
+		XUI_TERMINAL_HISTORY_STEP(ViewRowsBuilt);
+		*__xuiTerminalHistoryViewAt(pData, pData->iScrollbackCount++) =
+			(xui_terminal_history_view_row_t){.pLine = pLine, .iStart = iStart, .iEnd = iEnd};
+		iStart = iEnd;
+	} while ( iStart < pLine->iCellCount );
 	return XUI_OK;
 }
 
 static int __xuiTerminalRebuildHistoryView(xui_terminal_data_t* pData)
 {
 	int i;
-	int idx;
-	int iStart;
-	int iEnd;
-	int iRet;
 	if ( pData == NULL || pData->iColumns <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !pData->bHistoryViewDirty && pData->iHistoryViewColumns == pData->iColumns ) return XUI_OK;
+	pData->bHistoryViewDirty = 1;
 	__xuiTerminalHistoryViewClear(pData);
 	for ( i = 0; i < pData->iHistoryCount; ++i ) {
-		xui_terminal_history_line_t* pLine;
-		idx = (pData->iScrollbackStart + i) % pData->iScrollbackLimit;
-		pLine = pData->ppHistory != NULL ? pData->ppHistory[idx] : NULL;
-		if ( pLine == NULL ) continue;
-		if ( pLine->iCellCount <= 0 ) {
-			iRet = __xuiTerminalHistoryViewReserve(pData, pData->iScrollbackCount + 1);
-			if ( iRet != XUI_OK ) return iRet;
-			pData->pHistoryView[pData->iScrollbackCount].pLine = pLine;
-			pData->pHistoryView[pData->iScrollbackCount].iStart = 0;
-			pData->pHistoryView[pData->iScrollbackCount].iEnd = 0;
-			pData->iScrollbackCount++;
-			continue;
-		}
-		iStart = 0;
-		while ( iStart < pLine->iCellCount ) {
-			iEnd = __xuiTerminalMin(iStart + pData->iColumns, pLine->iCellCount);
-			if ( iEnd < pLine->iCellCount && iEnd > iStart &&
-			     (__xuiTerminalHistoryGlyphFlags(pLine, iEnd - 1) & XUI_TERMINAL_CELL_WIDE) != 0u &&
-			     (__xuiTerminalHistoryGlyphFlags(pLine, iEnd) & XUI_TERMINAL_CELL_WIDE_CONT) != 0u ) iEnd--;
-			if ( iEnd <= iStart ) iEnd = __xuiTerminalMin(iStart + 1, pLine->iCellCount);
-			iRet = __xuiTerminalHistoryViewReserve(pData, pData->iScrollbackCount + 1);
-			if ( iRet != XUI_OK ) return iRet;
-			pData->pHistoryView[pData->iScrollbackCount].pLine = pLine;
-			pData->pHistoryView[pData->iScrollbackCount].iStart = iStart;
-			pData->pHistoryView[pData->iScrollbackCount].iEnd = iEnd;
-			pData->pHistoryView[pData->iScrollbackCount].sTextCache = NULL;
-			pData->iScrollbackCount++;
-			iStart = iEnd;
-		}
+		int idx = (pData->iScrollbackStart + i) % pData->iScrollbackLimit;
+		xui_terminal_history_line_t* pLine = pData->ppHistory[idx];
+		if ( pLine != NULL && __xuiTerminalHistoryViewAppend(pData, pLine, 0) != XUI_OK ) return XUI_ERROR_OUT_OF_MEMORY;
 	}
 	pData->iHistoryViewColumns = pData->iColumns;
 	pData->bHistoryViewDirty = 0;
 	return XUI_OK;
 }
 
+static int __xuiTerminalPushScrollback(xui_terminal_data_t* pData,
+	const xui_terminal_cell_t* pRow, int iColumns, int bSoftWrapped, int* pEvictedRows)
+{
+	xui_terminal_history_line_t* pLine;
+	int bNewLine;
+	int bIndexed;
+	int iStart = 0;
+	int iRet;
+	if ( pEvictedRows != NULL ) *pEvictedRows = 0;
+	if ( pData == NULL || pData->ppHistory == NULL || pData->iScrollbackLimit <= 0 || pRow == NULL || iColumns <= 0 ) return XUI_OK;
+	bIndexed = !pData->bHistoryViewDirty && pData->iHistoryViewColumns == pData->iColumns;
+	pLine = __xuiTerminalHistoryLastLine(pData);
+	bNewLine = pLine == NULL || !pLine->bOpen;
+	if ( bNewLine ) {
+		int bFull = pData->iHistoryCount == pData->iScrollbackLimit;
+		int idx = bFull ? pData->iScrollbackStart : (pData->iScrollbackStart + pData->iHistoryCount) % pData->iScrollbackLimit;
+		pLine = bFull ? pData->ppHistory[idx] : NULL;
+		if ( pLine != NULL ) {
+			int iDropped = 0;
+			if ( bIndexed ) {
+				while ( pData->iScrollbackCount > 0 ) {
+					xui_terminal_history_view_row_t* pHead = __xuiTerminalHistoryViewAt(pData, 0);
+					if ( pHead->pLine != pLine ) break;
+					XUI_TERMINAL_HISTORY_STEP(ViewRowsEvicted);
+					xrtFree(pHead->sTextCache);
+					if ( ++pData->iHistoryViewStart == pData->iHistoryViewCapacity ) pData->iHistoryViewStart = 0;
+					pData->iScrollbackCount--;
+					iDropped++;
+				}
+			} else if ( pEvictedRows != NULL ) {
+				/* If allocating the index failed, only rewrap the line being evicted. */
+				int i = 0;
+				do {
+					i = __xuiTerminalHistoryViewEnd(pLine, i, pData->iColumns);
+					iDropped++;
+				} while ( i < pLine->iCellCount );
+			}
+			if ( pEvictedRows != NULL ) *pEvictedRows = iDropped;
+			__xuiTerminalHistoryLineReset(pLine);
+		} else {
+			pLine = (xui_terminal_history_line_t*)xrtCalloc(1, sizeof(*pLine));
+			if ( pLine == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+		}
+		if ( bFull ) pData->iScrollbackStart = (pData->iScrollbackStart + 1) % pData->iScrollbackLimit;
+		else pData->iHistoryCount++;
+		pLine->iId = ++pData->iNextHistoryId;
+		pData->ppHistory[idx] = pLine;
+	}
+	iRet = __xuiTerminalHistoryAppendRow(pLine, pRow, iColumns, bSoftWrapped);
+	if ( !bIndexed ) {
+		pData->bHistoryViewDirty = 1;
+		return iRet;
+	}
+	if ( !bNewLine ) {
+		/* An open logical line can only change its last indexed row and add new rows. */
+		xui_terminal_history_view_row_t* pTail = __xuiTerminalHistoryViewAt(pData, pData->iScrollbackCount - 1);
+		if ( __xuiTerminalHistoryViewEnd(pLine, pTail->iStart, pData->iColumns) == pTail->iEnd ) {
+			iStart = pTail->iEnd;
+			if ( iStart == pLine->iCellCount ) return iRet;
+		} else {
+			iStart = pTail->iStart;
+			xrtFree(pTail->sTextCache);
+			pData->iScrollbackCount--;
+		}
+	}
+	if ( __xuiTerminalHistoryViewAppend(pData, pLine, iStart) != XUI_OK ) pData->bHistoryViewDirty = 1;
+	return iRet;
+}
+
 static xui_terminal_history_view_row_t* __xuiTerminalGetHistoryViewRow(xui_terminal_data_t* pData, int iLine)
 {
 	if ( pData == NULL || __xuiTerminalRebuildHistoryView(pData) != XUI_OK || iLine < 0 || iLine >= pData->iScrollbackCount ) return NULL;
-	return &pData->pHistoryView[iLine];
+	return __xuiTerminalHistoryViewAt(pData, iLine);
 }
 
 static void __xuiTerminalHistoryCellToPublic(const xui_terminal_history_line_t* pLine,
@@ -1747,7 +1785,7 @@ static int __xuiTerminalPopScrollbackRow(xui_terminal_data_t* pData, xui_termina
 	int bWrapped;
 	if ( pData == NULL || pRow == NULL || pData->iColumns <= 0 ) return 0;
 	if ( __xuiTerminalRebuildHistoryView(pData) != XUI_OK || pData->iScrollbackCount <= 0 ) return 0;
-	pView = &pData->pHistoryView[pData->iScrollbackCount - 1];
+	pView = __xuiTerminalHistoryViewAt(pData, pData->iScrollbackCount - 1);
 	pLine = pView->pLine;
 	bWrapped = pLine->bOpen;
 	iCount = __xuiTerminalMin(pView->iEnd - pView->iStart, pData->iColumns);
@@ -1755,6 +1793,8 @@ static int __xuiTerminalPopScrollbackRow(xui_terminal_data_t* pData, xui_termina
 	for ( i = 0; i < iCount; ++i ) {
 		__xuiTerminalHistoryReaderNext(&tReader, &pRow[i]);
 	}
+	xrtFree(pView->sTextCache);
+	pData->iScrollbackCount--;
 	if ( pView->iStart > 0 ) {
 		__xuiTerminalHistoryTruncate(pLine, pView->iStart);
 	} else if ( pData->iHistoryCount > 0 ) {
@@ -1763,8 +1803,6 @@ static int __xuiTerminalPopScrollbackRow(xui_terminal_data_t* pData, xui_termina
 		pData->iHistoryCount--;
 		if ( pData->iHistoryCount == 0 ) pData->iScrollbackStart = 0;
 	}
-	pData->bHistoryViewDirty = 1;
-	(void)__xuiTerminalRebuildHistoryView(pData);
 	return bWrapped;
 }
 
@@ -2034,7 +2072,7 @@ static int __xuiTerminalResizeBuffers(xui_terminal_data_t* pData, int iColumns, 
 		for ( y = 0; y < iDropRows; ++y ) {
 			(void)__xuiTerminalPushScrollback(pData,
 				tReflow.pCells + y * iColumns, iColumns,
-				tReflow.pWrapped != NULL ? tReflow.pWrapped[y] != 0u : 0);
+				tReflow.pWrapped != NULL ? tReflow.pWrapped[y] != 0u : 0, NULL);
 		}
 		(void)__xuiTerminalRebuildHistoryView(pData);
 		iRestoreRows = (iRows > tReflow.iRows - iDropRows) ?
@@ -2147,12 +2185,15 @@ static void __xuiTerminalSyncScrollModel(xui_widget pWidget, xui_terminal_data_t
 	xui_rect_t tViewport;
 	float fContentHeight;
 	float fVisibleHeight;
+	float fOffsetX = 0.0f;
+	float fOffsetY = 0.0f;
 	int bFollowBottom;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return;
 	}
 	bFollowBottom = __xuiTerminalIsAtBottom(pData);
+	(void)xuiScrollModelGetOffset(&pData->tScroll, &fOffsetX, &fOffsetY);
 	(void)__xuiTerminalRebuildHistoryView(pData);
 	if ( pData->iSearchHistoryId != 0u ) (void)__xuiTerminalResolveFindAnchor(pData);
 	tViewport = xuiWidgetGetContentRect(pWidget);
@@ -2165,7 +2206,12 @@ static void __xuiTerminalSyncScrollModel(xui_widget pWidget, xui_terminal_data_t
 	xuiScrollModelSetContentSize(&pData->tScroll, tViewport.fW, fContentHeight);
 	if ( bFollowBottom ) {
 		(void)__xuiTerminalScrollToBottom(pData);
+	} else if ( pData->iPendingViewEviction != 0u ) {
+		/* Rebase the pre-clamp offset: a wrapped eviction can also lower max scroll. */
+		float fDropped = (float)pData->iPendingViewEviction * pData->fCellHeight;
+		(void)xuiScrollModelSetOffset(&pData->tScroll, fOffsetX, fmaxf(0.0f, fOffsetY - fDropped));
 	}
+	pData->iPendingViewEviction = 0u;
 }
 
 static int __xuiTerminalNotifyResize(xui_widget pWidget, xui_terminal_data_t* pData)
@@ -2208,6 +2254,25 @@ static void __xuiTerminalInvalidateDirty(xui_widget pWidget, xui_terminal_data_t
 	}
 }
 
+static void __xuiTerminalRebaseScrolledSelection(int* pLine, int* pColumn, int64_t iEvicted,
+	int iOldHistory, int iNewHistory, int iBottom, int iCount)
+{
+	int64_t iLine = *pLine;
+	if ( iLine < 0 ) return;
+	if ( iLine < (int64_t)iOldHistory + iCount || iNewHistory < 0 ) {
+		iLine -= iEvicted;
+	} else {
+		/* Rows still on screen move within the scroll region, not below it. */
+		iLine += iNewHistory - iOldHistory;
+		if ( (int64_t)*pLine <= (int64_t)iOldHistory + iBottom ) iLine -= iCount;
+	}
+	if ( iLine < 0 ) {
+		iLine = 0;
+		*pColumn = 0;
+	}
+	*pLine = (int)iLine;
+}
+
 static int __xuiTerminalScrollUp(xui_widget pWidget, xui_terminal_data_t* pData, int iTop, int iBottom, int iCount)
 {
 	xui_terminal_cell_t* pCells;
@@ -2230,10 +2295,23 @@ static int __xuiTerminalScrollUp(xui_widget pWidget, xui_terminal_data_t* pData,
 	iRows = iBottom - iTop + 1;
 	if ( iCount > iRows ) iCount = iRows;
 	if ( !pData->bAltScreen && iTop == 0 ) {
+		int iOldHistory = pData->iScrollbackCount;
+		int bIndexed = !pData->bHistoryViewDirty;
+		int64_t iEvicted = 0;
 		for ( i = 0; i < iCount; i++ ) {
+			int iDropped;
 			(void)__xuiTerminalPushScrollback(pData,
 				__xuiTerminalBufferRow(pData, pCells, iTop + i), pData->iColumns,
-				pWrapped != NULL ? pWrapped[iTop + i] != 0u : 0);
+				pWrapped != NULL ? pWrapped[iTop + i] != 0u : 0, &iDropped);
+			iEvicted += iDropped;
+		}
+		pData->iPendingViewEviction += (uint64_t)iEvicted;
+		if ( !pData->bSelectAll && iEvicted > 0 ) {
+			int iNewHistory = bIndexed && !pData->bHistoryViewDirty ? pData->iScrollbackCount : -1;
+			__xuiTerminalRebaseScrolledSelection(&pData->iSelectAnchorLine, &pData->iSelectAnchorColumn,
+				iEvicted, iOldHistory, iNewHistory, iBottom, iCount);
+			__xuiTerminalRebaseScrolledSelection(&pData->iSelectEndLine, &pData->iSelectEndColumn,
+				iEvicted, iOldHistory, iNewHistory, iBottom, iCount);
 		}
 		__xuiTerminalMarkFullCacheDirty(pData);
 	}
@@ -3923,7 +4001,7 @@ static int __xuiTerminalResolveFindAnchor(xui_terminal_data_t* pData)
 	hi = pData->iScrollbackCount;
 	while ( lo < hi ) {
 		int mid = lo + (hi - lo) / 2;
-		const xui_terminal_history_view_row_t* pView = &pData->pHistoryView[mid];
+		const xui_terminal_history_view_row_t* pView = __xuiTerminalHistoryViewAt(pData, mid);
 		if ( pView->pLine->iId < pData->iSearchHistoryId ||
 		     (pView->pLine->iId == pData->iSearchHistoryId && pView->iEnd <= pData->iSearchHistoryCell) ) {
 			lo = mid + 1;
@@ -3932,7 +4010,7 @@ static int __xuiTerminalResolveFindAnchor(xui_terminal_data_t* pData)
 		}
 	}
 	if ( lo < pData->iScrollbackCount ) {
-		const xui_terminal_history_view_row_t* pView = &pData->pHistoryView[lo];
+		const xui_terminal_history_view_row_t* pView = __xuiTerminalHistoryViewAt(pData, lo);
 		if ( pView->pLine->iId == pData->iSearchHistoryId && pData->iSearchHistoryCell >= pView->iStart ) {
 			pData->iSearchLine = lo;
 			pData->iSearchColumn = pData->iSearchHistoryCell - pView->iStart;
@@ -8790,8 +8868,9 @@ XUI_API int xuiTerminalGetStats(xui_widget pWidget, xui_terminal_stats_t* pStats
 			sizeof(*pLine->pCombining) * (size_t)pLine->iCombiningCapacity;
 	}
 	for ( i = 0; i < pData->iScrollbackCount; ++i ) {
-		if ( pData->pHistoryView[i].sTextCache != NULL ) {
-			iHistoryBytes += (size_t)pData->pHistoryView[i].iTextCapacity;
+		const xui_terminal_history_view_row_t* pView = __xuiTerminalHistoryViewAt(pData, i);
+		if ( pView->sTextCache != NULL ) {
+			iHistoryBytes += (size_t)pView->iTextCapacity;
 		}
 	}
 	pStats->iHistoryMemoryBytes = iHistoryBytes;
