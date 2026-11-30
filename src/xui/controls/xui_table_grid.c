@@ -395,9 +395,15 @@ static xui_widget __xuiTableGridActiveEditor(const xui_table_grid_data_t* pData)
 	}
 }
 
+static xui_rect_t __xuiTableGridOffsetRect(xui_rect_t tRect, xui_rect_t tOrigin)
+{
+	tRect.fX += tOrigin.fX;
+	tRect.fY += tOrigin.fY;
+	return tRect;
+}
+
 static int __xuiTableGridCellRectWorld(xui_widget pWidget, xui_table_grid_data_t* pData, int iRow, int iColumn, xui_rect_t* pRect)
 {
-	xui_rect_t tTable;
 	xui_rect_t tCell;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pTable == NULL) || (pRect == NULL) ) {
@@ -406,11 +412,7 @@ static int __xuiTableGridCellRectWorld(xui_widget pWidget, xui_table_grid_data_t
 	if ( xuiTableViewGetCellRect(pData->pTable, iRow, iColumn, &tCell) != XUI_OK ) {
 		return 0;
 	}
-	tTable = xuiWidgetGetWorldRect(pData->pTable);
-	tCell.fX += tTable.fX;
-	tCell.fY += tTable.fY;
-	*pRect = tCell;
-	(void)pWidget;
+	*pRect = __xuiTableGridOffsetRect(tCell, xuiWidgetGetWorldRect(pData->pTable));
 	return 1;
 }
 
@@ -447,28 +449,6 @@ static int __xuiTableGridClipEditorRect(xui_table_grid_data_t* pData, xui_rect_t
 	if ( pRect->fW < 0.0f ) pRect->fW = 0.0f;
 	if ( pRect->fH < 0.0f ) pRect->fH = 0.0f;
 	return (pRect->fW > 4.0f) && (pRect->fH > 4.0f);
-}
-
-static int __xuiTableGridEditingRect(xui_widget pWidget, xui_table_grid_data_t* pData, xui_rect_t* pRect)
-{
-	xui_rect_t tTable;
-	xui_rect_t tCell;
-
-	if ( (pWidget == NULL) || (pData == NULL) || (pData->pTable == NULL) || (pRect == NULL) ||
-	     (pData->iEditingRow < 0) || (pData->iEditingColumn < 0) ) {
-		return 0;
-	}
-	if ( xuiTableViewGetCellRect(pData->pTable, pData->iEditingRow, pData->iEditingColumn, &tCell) != XUI_OK ) {
-		return 0;
-	}
-	if ( !__xuiTableGridClipEditorRect(pData, &tCell) ) {
-		return 0;
-	}
-	tTable = xuiWidgetGetRect(pData->pTable);
-	tCell.fX += tTable.fX;
-	tCell.fY += tTable.fY;
-	*pRect = tCell;
-	return 1;
 }
 
 static int __xuiTableGridPlaceEditor(xui_widget pWidget, xui_table_grid_data_t* pData, xui_widget pEditor, xui_rect_t tRect)
@@ -934,30 +914,42 @@ static int __xuiTableGridCommitValue(xui_widget pWidget, xui_table_grid_data_t* 
 	return 1;
 }
 
-static int __xuiTableGridSyncActiveEditorRect(xui_widget pWidget, xui_table_grid_data_t* pData)
+static void __xuiTableGridSyncActiveEditorRect(xui_widget pWidget, xui_table_grid_data_t* pData)
 {
 	xui_widget pEditor;
+	xui_rect_t tCell;
 	xui_rect_t tRect;
+	int iRow;
+	int iColumn;
+	int iActiveEditor;
+	int iRet;
 
-	if ( (pData == NULL) || (pData->iEditingRow < 0) || (pData->iEditingColumn < 0) ) {
-		return 0;
-	}
+	if ( pData->pTable == NULL || pData->bStartingEdit || pData->bCommitting ) return;
+	iRow = pData->iEditingRow;
+	iColumn = pData->iEditingColumn;
+	iActiveEditor = pData->iActiveEditor;
+	if ( iRow < 0 || iColumn < 0 ) return;
 	pEditor = __xuiTableGridActiveEditor(pData);
-	if ( pEditor == NULL ) {
-		if ( (pData->iActiveEditor == XUI_TABLE_GRID_EDITOR_TEXTAREA) &&
-		     (pData->pTextPopup != NULL) &&
-		     xuiPopupIsOpen(pData->pTextPopup) &&
-		     __xuiTableGridCellRectWorld(pWidget, pData, pData->iEditingRow, pData->iEditingColumn, &tRect) ) {
-			(void)xuiPopupSetAnchorRect(pData->pTextPopup, tRect);
-		}
-		return 0;
+	if ( pEditor == NULL && (iActiveEditor != XUI_TABLE_GRID_EDITOR_TEXTAREA ||
+	     !xuiPopupIsOpen(pData->pTextPopup)) ) return;
+	iRet = xuiTableViewGetCellRect(pData->pTable, iRow, iColumn, &tCell);
+	if ( !__xuiTableGridWidgetAlive(pWidget, pData) || pData->iEditingRow != iRow ||
+	     pData->iEditingColumn != iColumn || pData->iActiveEditor != iActiveEditor ) return;
+	if ( iRet != XUI_OK ) {
+		if ( pEditor != NULL ) (void)xuiWidgetSetVisible(pEditor, 0);
+		return;
 	}
-	if ( !__xuiTableGridEditingRect(pWidget, pData, &tRect) ) {
-		(void)xuiWidgetSetVisible(pEditor, 0);
-		return 0;
+	tRect = tCell;
+	/* Hiding just the editor would leave a live draft without a keyboard target. */
+	if ( !__xuiTableGridClipEditorRect(pData, &tRect) ) {
+		(void)xuiTableGridEndEdit(pWidget, 0);
+	} else if ( pEditor != NULL ) {
+		tRect = __xuiTableGridOffsetRect(tRect, xuiWidgetGetRect(pData->pTable));
+		(void)__xuiTableGridPlaceEditor(pWidget, pData, pEditor, tRect);
+	} else if ( xuiPopupIsOpen(pData->pTextPopup) ) {
+		tRect = __xuiTableGridOffsetRect(tCell, xuiWidgetGetWorldRect(pData->pTable));
+		(void)xuiPopupSetAnchorRect(pData->pTextPopup, tRect);
 	}
-	(void)__xuiTableGridPlaceEditor(pWidget, pData, pEditor, tRect);
-	return 1;
 }
 
 static void __xuiTableGridRecordFailure(xui_context context,int status)
@@ -1634,7 +1626,7 @@ static int __xuiTableGridUpdate(xui_widget pWidget, float fDelta, void* pUser)
 	(void)pUser;
 	pData = __xuiTableGridGetData(pWidget);
 	if ( pData != NULL ) {
-		(void)__xuiTableGridSyncActiveEditorRect(pWidget, pData);
+		__xuiTableGridSyncActiveEditorRect(pWidget, pData);
 	}
 	return XUI_OK;
 }
@@ -2640,10 +2632,13 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 	if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return 0;
 	pData->iEditingRow = iRow;
 	pData->iEditingColumn = iColumn;
-	if ( !__xuiTableGridEditingRect(pWidget, pData, &tRect) ) {
+	iRet = xuiTableViewGetCellRect(pData->pTable, iRow, iColumn, &tRect);
+	if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return 0;
+	if ( iRet != XUI_OK || !__xuiTableGridClipEditorRect(pData, &tRect) ) {
 		__xuiTableGridClearEditState(pData);
 		return 0;
 	}
+	tRect = __xuiTableGridOffsetRect(tRect, xuiWidgetGetRect(pData->pTable));
 	pData->iEditingType = iType;
 	pData->iActiveEditor = XUI_TABLE_GRID_EDITOR_NONE;
 	snprintf(pData->sOriginalValue, sizeof(pData->sOriginalValue), "%s", sText != NULL ? sText : "");

@@ -283,6 +283,82 @@ static const char* cell_value(grid_test_t* pTest, int iRow)
     return pTest->bProperty ? xuiPropertyGridGetValue(pTest->pWidget, pTest->arrProperties[iRow]) : pTest->arrValues[iRow];
 }
 
+static void scroll_to(grid_test_t* pTest, float fOffset)
+{
+    int iRet = pTest->bProperty ? xuiPropertyGridSetScroll(pTest->pWidget, fOffset) :
+        xuiTableViewSetOffset(pTest->pTable, 0, fOffset);
+    CHECK(iRet == XUI_OK, "set scroll offset");
+    CHECK(xuiUpdate(pTest->pContext, 0.016f) == XUI_OK, "update scrolled editor");
+    render(pTest);
+}
+
+static void scroll_editors(grid_test_t* pTest)
+{
+    int iRow;
+    CHECK(xuiWidgetSetRect(pTest->pWidget, (xui_rect_t){20, 48, 600, 100}) == XUI_OK, "short grid rect");
+    render(pTest);
+    for (iRow = ROW_TEXT; iRow <= ROW_TEXTAREA; iRow++) {
+        int iCell = iRow + pTest->bProperty;
+        int iCancels, iCommits, iEditingRow, iEditingColumn;
+        float fOriginalOffset = 0;
+        char sOriginal[96];
+        xui_rect_t tCell = {0};
+        xui_rect_t tViewport;
+        xui_widget pEditor, pPopup = NULL;
+
+        scroll_to(pTest, 0);
+        begin(pTest, iRow);
+        pEditor = editor(pTest);
+        if (iRow >= ROW_ENUM) {
+            pPopup = open_popup(pTest, iRow);
+            CHECK(pPopup != NULL && xuiPopupIsOpen(pPopup), "scroll starts with open popup");
+        }
+        CHECK(xuiTableViewGetOffset(pTest->pTable, NULL, &fOriginalOffset) == XUI_OK, "editing offset");
+        snprintf(sOriginal, sizeof(sOriginal), "%s", cell_value(pTest, iRow));
+        iCancels = xuiTableGridGetCancelCount(pTest->pGrid);
+        iCommits = xuiTableGridGetCommitCount(pTest->pGrid);
+        if (iRow == ROW_TEXT) {
+            xui_rect_t tEditor;
+            CHECK(xuiTableViewGetCellRect(pTest->pTable, iCell, 1, &tCell) == XUI_OK, "original cell rect");
+            tViewport = xuiTableViewGetViewportRect(pTest->pTable);
+            CHECK(xuiInputSetText(pEditor, "uncommitted scroll draft") == XUI_OK, "inline draft");
+            scroll_to(pTest, fOriginalOffset + tCell.fY - tViewport.fY + 12);
+            CHECK(xuiTableViewGetCellRect(pTest->pTable, iCell, 1, &tCell) == XUI_OK, "partially clipped cell rect");
+            tViewport = xuiTableViewGetViewportRect(pTest->pTable);
+            tEditor = xuiWidgetGetRect(pEditor);
+            CHECK(tCell.fY < tViewport.fY && tCell.fY + tCell.fH > tViewport.fY &&
+                tEditor.fH > 4 && tEditor.fH < tCell.fH, "partial scroll clips the inline editor");
+            CHECK(xuiTableGridIsEditing(pTest->pGrid) && editor(pTest) == pEditor &&
+                xuiGetFocusWidget(pTest->pContext) == pEditor &&
+                strcmp(xuiInputGetText(pEditor), "uncommitted scroll draft") == 0, "partial clipping keeps draft and focus");
+        } else if (iRow == ROW_TEXTAREA) {
+            CHECK(xuiTextEditSetText(xuiGetFocusWidget(pTest->pContext), "uncommitted popup draft") == XUI_OK, "popup draft");
+        } else if (iRow == ROW_NUMBER) {
+            CHECK(xuiSetFocusWidget(pTest->pContext, pTest->pBefore) == XUI_OK, "external focus before scroll");
+        }
+
+        scroll_to(pTest, iRow <= ROW_ENUM ? 1000 : 0);
+        CHECK(xuiTableViewGetCellRect(pTest->pTable, iCell, 1, &tCell) == XUI_OK, "offscreen cell rect");
+        tViewport = xuiTableViewGetViewportRect(pTest->pTable);
+        CHECK(tCell.fY + tCell.fH <= tViewport.fY || tCell.fY >= tViewport.fY + tViewport.fH, "edited cell left the viewport");
+        CHECK(!xuiTableGridIsEditing(pTest->pGrid) && editor(pTest) == NULL, "offscreen scroll ends the edit");
+        CHECK(xuiTableGridGetEditingCell(pTest->pGrid, &iEditingRow, &iEditingColumn) == XUI_OK &&
+            iEditingRow == -1 && iEditingColumn == -1, "offscreen scroll clears editing cell");
+        if (pPopup != NULL) CHECK(!xuiPopupIsOpen(pPopup), "offscreen scroll closes popup");
+        CHECK(xuiGetFocusWidget(pTest->pContext) == (iRow == ROW_NUMBER ? pTest->pBefore : pTest->pTable),
+            "offscreen scroll restores table focus or preserves external focus");
+        CHECK(xuiTableGridGetCancelCount(pTest->pGrid) == iCancels + 1 &&
+            xuiTableGridGetCommitCount(pTest->pGrid) == iCommits &&
+            strcmp(cell_value(pTest, iRow), sOriginal) == 0, "offscreen scroll cancels once without writing");
+        key(pTest, XUI_KEY_TAB, iRow == ROW_NUMBER ? XUI_MOD_SHIFT : 0);
+        CHECK(xuiGetFocusWidget(pTest->pContext) == pTest->pAfter, "Tab leaves grid after scroll cancellation");
+        scroll_to(pTest, fOriginalOffset);
+        CHECK(!xuiTableGridIsEditing(pTest->pGrid) && editor(pTest) == NULL &&
+            xuiGetFocusWidget(pTest->pContext) == pTest->pAfter &&
+            xuiTableGridGetCancelCount(pTest->pGrid) == iCancels + 1, "scrolling back cannot resume the cancelled edit");
+    }
+}
+
 static void external_focus(grid_test_t* pTest)
 {
     int i, iSets, iChanges;
@@ -563,6 +639,7 @@ int main(void)
         }
         render(&tTest);
         focus_order(&tTest);
+        scroll_editors(&tTest);
         CHECK(xuiWidgetSetEnabled(tTest.pWidget, 0) == XUI_OK, "disable grid");
         CHECK(xuiSetFocusWidget(tTest.pContext, tTest.pBefore) == XUI_OK, "disabled before");
         key(&tTest, XUI_KEY_TAB, 0);
