@@ -192,6 +192,199 @@ static int __xuiAccordionAddFixedChild(xui_context pContext, xui_widget pAccordi
 	return XUI_OK;
 }
 
+static int __xuiAccordionCaptureTargetTest(xui_context pContext, xui_widget pRoot,
+	int bTransfer)
+{
+	xui_accordion_test_events_t tEvents = {0};
+	xui_widget pAccordion = NULL;
+	xui_widget pOther = NULL;
+	float fX;
+	float fY;
+	int iRet;
+	int iFailed = 0;
+
+	iRet = xuiAccordionCreate(pContext, &pAccordion, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pAccordion);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pAccordion, (xui_rect_t){360, 20, 240, 160});
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(pAccordion, "Header", 1001, 0, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionSetSelect(pAccordion, __xuiAccordionSelected, &tEvents);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(pContext, &pOther);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pOther);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayer(pOther, 1, 0);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pOther, (xui_rect_t){0, 0, 10, 10});
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = __xuiAccordionDispatchPress(pContext, pAccordion, 0, &fX, &fY);
+	XUI_TEST_CHECK(iRet == XUI_OK &&
+		xuiGetPointerCapture(pContext) == xuiAccordionGetHeaderWidget(pAccordion, 0),
+		"capture target setup: header holds the grab");
+
+	if ( bTransfer ) {
+		/* The up is queued before capture-lost, but ownership has already changed. */
+		iRet = xuiInputPointerUp(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, 0);
+		if ( iRet == XUI_OK ) iRet = xuiSetPointerCapture(pContext, pOther);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pOther,
+			"capture target setup: transfer after queuing release");
+		iRet = xuiDispatchPendingEvents(pContext);
+		XUI_TEST_CHECK(iRet == XUI_OK && tEvents.iSelectCount == 0 &&
+			!xuiAccordionIsExpanded(pAccordion, 0) && xuiGetPointerCapture(pContext) == pOther &&
+			xuiAccordionGetActiveIndex(pAccordion) == -1,
+			"queued header release cannot activate or release a new capture owner");
+	} else {
+		iRet = xuiWidgetSetRect(pOther, (xui_rect_t){fX, fY - 5, 20, 20});
+		if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiHitTest(pContext, fX + 5, fY,
+			XUI_WIDGET_HIT_DEFAULT) == pOther, "capture target setup: overlay covers release point");
+		iRet = xuiInputPointerMove(pContext, fX + 5, fY, XUI_POINTER_BUTTON_LEFT);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		if ( iRet == XUI_OK ) iRet = __xuiAccordionDispatchRelease(pContext, fX + 5, fY);
+		XUI_TEST_CHECK(iRet == XUI_OK && tEvents.iSelectCount == 0 &&
+			!xuiAccordionIsExpanded(pAccordion, 0) && xuiGetPointerCapture(pContext) == NULL &&
+			xuiAccordionGetActiveIndex(pAccordion) == -1 && xuiAccordionGetHoverIndex(pAccordion) == -1,
+			"occluded header neither hovers nor toggles on captured release");
+	}
+
+cleanup:
+	if ( pOther != NULL ) (void)xuiWidgetDestroy(pOther);
+	if ( pAccordion != NULL ) (void)xuiWidgetDestroy(pAccordion);
+	(void)xuiDispatchPendingEvents(pContext);
+	return iFailed;
+}
+
+typedef struct xui_accordion_blur_test_t {
+	xui_widget pAccordion;
+	xui_widget pRoot;
+	xallocationbudget* pDamageBudget;
+	xallocationscope tDamageScope;
+	int iMutation;
+	int bDamageBudgetActive;
+	int iDamageFillResult;
+	int iCalls;
+	int iResult;
+} xui_accordion_blur_test_t;
+
+enum {
+	XUI_ACCORDION_BLUR_REMOVE,
+	XUI_ACCORDION_BLUR_REPLACE,
+	XUI_ACCORDION_BLUR_SHIFT,
+	XUI_ACCORDION_BLUR_REPLACE_PEER_WITH_ERROR
+};
+
+static int __xuiAccordionRemoveOnBlur(xui_widget pChild, const xui_event_t* pEvent, void* pUser)
+{
+	xui_accordion_blur_test_t* pState = (xui_accordion_blur_test_t*)pUser;
+	int bReplacePeer = pState->iMutation == XUI_ACCORDION_BLUR_REPLACE_PEER_WITH_ERROR;
+	if ( pEvent->iPhase != XUI_EVENT_PHASE_TARGET ) return XUI_OK;
+	pState->iCalls++;
+	pState->iResult = xuiWidgetRemoveFromParent(pChild);
+	if ( pState->iResult == XUI_OK ) pState->iResult = xuiWidgetAddChild(pState->pRoot, pChild);
+	if ( pState->iResult == XUI_OK ) pState->iResult = xuiAccordionRemoveSection(pState->pAccordion, bReplacePeer ? 1 : 0);
+	if ( pState->iResult == XUI_OK && (pState->iMutation == XUI_ACCORDION_BLUR_REPLACE || bReplacePeer) ) {
+		pState->iResult = xuiAccordionAddSection(pState->pAccordion, "Replacement", 1003, 1, NULL);
+	}
+	if ( pState->iResult == XUI_OK && bReplacePeer ) {
+		pState->iResult = xuiAccordionSetExpanded(pState->pAccordion, 1, 1);
+		if ( pState->iResult != XUI_OK ) return pState->iResult;
+		xui_context pContext = xuiWidgetGetContext(pChild);
+		xuiClearDamage(pContext);
+		/* Fill the damage list away from the client so its next invalidation must grow it. */
+		pState->bDamageBudgetActive = xrtAllocationBudgetEnter(pState->pDamageBudget, &pState->tDamageScope);
+		if ( !pState->bDamageBudgetActive ) return XUI_ERROR_INVALID_STATE;
+		for ( int i = 0; i < 640 && pState->iDamageFillResult == XUI_OK; i += 4 ) {
+			pState->iDamageFillResult = xuiInvalidateRect(pContext, (xui_rect_i_t){i, 340, 1, 1});
+		}
+		xrtClearError();
+	}
+	return pState->iResult;
+}
+
+static int __xuiAccordionBlurMutationTest(xui_context pContext, xui_widget pRoot, int iMutation)
+{
+	xui_accordion_test_events_t tEvents = {0};
+	xui_accordion_blur_test_t tBlur = {.pRoot = pRoot, .iMutation = iMutation};
+	xui_widget pChild = NULL;
+	xui_widget pSurvivingHeader = NULL;
+	int iFailed = 0;
+	int iRet;
+
+	iRet = xuiAccordionCreate(pContext, &tBlur.pAccordion, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, tBlur.pAccordion);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(tBlur.pAccordion, "Original", 1002, 1, NULL);
+	if ( iRet == XUI_OK && iMutation == XUI_ACCORDION_BLUR_SHIFT ) {
+		iRet = xuiAccordionSetMode(tBlur.pAccordion, XUI_ACCORDION_MODE_SINGLE);
+		if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(tBlur.pAccordion, "Surviving", 1004, 0, NULL);
+		pSurvivingHeader = xuiAccordionGetHeaderWidget(tBlur.pAccordion, 1);
+	}
+	if ( iRet == XUI_OK && iMutation == XUI_ACCORDION_BLUR_REPLACE_PEER_WITH_ERROR ) {
+		iRet = xuiWidgetSetRect(tBlur.pAccordion, (xui_rect_t){360, 20, 240, 160});
+		if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(tBlur.pAccordion, "Old peer", 1005, 0, NULL);
+		XUI_TEST_CHECK(iRet == XUI_OK && xrtAllocationBudgetCreate(1, &tBlur.pDamageBudget),
+			"blur mutation allocation-failure setup");
+	}
+	if ( iRet == XUI_OK ) iRet = xuiAccordionSetSelect(tBlur.pAccordion, __xuiAccordionSelected, &tEvents);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(pContext, &pChild);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetFocusable(pChild, 1);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSectionChild(tBlur.pAccordion, 0, pChild);
+	if ( iRet == XUI_OK && tBlur.pDamageBudget != NULL ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiSetFocusWidget(pContext, pChild);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pChild, XUI_EVENT_BLUR,
+		__xuiAccordionRemoveOnBlur, &tBlur);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetFocusWidget(pContext) == pChild,
+		"blur mutation setup: focus belongs to section child");
+	if ( iMutation == XUI_ACCORDION_BLUR_REMOVE || tBlur.pDamageBudget != NULL ) {
+		iRet = xuiAccordionSetExpanded(tBlur.pAccordion, 0, 0);
+	} else if ( iMutation == XUI_ACCORDION_BLUR_SHIFT ) {
+		iRet = xuiWidgetPerformAccessibleAction(tBlur.pAccordion, 3, XUI_ACCESSIBLE_ACTION_EXPAND, NULL);
+	} else {
+		iRet = xuiWidgetPerformAccessibleAction(tBlur.pAccordion, 2, XUI_ACCESSIBLE_ACTION_COLLAPSE, NULL);
+	}
+	if ( tBlur.bDamageBudgetActive ) {
+		int bLeft = xrtAllocationBudgetLeave(&tBlur.tDamageScope);
+		tBlur.bDamageBudgetActive = 0;
+		xrtClearError();
+		XUI_TEST_CHECK(bLeft, "leave blur mutation allocation budget");
+	}
+	XUI_TEST_CHECK(tBlur.iCalls == 1 && tBlur.iResult == XUI_OK &&
+		xuiWidgetGetParent(pChild) == pRoot && xuiGetFocusWidget(pContext) != pChild,
+		"collapse runs blur and permits reparenting the focused child");
+	if ( tBlur.pDamageBudget != NULL ) {
+		XUI_TEST_CHECK(tBlur.iDamageFillResult == XUI_ERROR_OUT_OF_MEMORY && iRet == XUI_ERROR_OUT_OF_MEMORY,
+			"synchronization propagates damage allocation failure after blur mutation");
+		XUI_TEST_CHECK(xuiAccordionGetSectionCount(tBlur.pAccordion) == 2 &&
+			!xuiAccordionIsExpanded(tBlur.pAccordion, 0) && xuiAccordionGetSelected(tBlur.pAccordion) == 1 &&
+			xuiAccordionGetSectionId(tBlur.pAccordion, 1) == 1003 && xuiAccordionIsExpanded(tBlur.pAccordion, 1) &&
+			xuiWidgetGetVisible(xuiAccordionGetClientWidget(tBlur.pAccordion, 1)),
+			"failed outer synchronization cannot roll back the replacement peer");
+	} else if ( iMutation == XUI_ACCORDION_BLUR_REMOVE ) {
+		XUI_TEST_CHECK(iRet == XUI_OK && tEvents.iSelectCount == 0 &&
+			xuiAccordionGetSectionCount(tBlur.pAccordion) == 0 && xuiAccordionGetSelected(tBlur.pAccordion) == -1,
+			"collapse cannot restore stale selection after blur removed the section");
+	} else {
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiAccordionGetSectionCount(tBlur.pAccordion) == 1 &&
+			xuiAccordionGetSelected(tBlur.pAccordion) == 0 && xuiAccordionIsExpanded(tBlur.pAccordion, 0) &&
+			xuiWidgetGetVisible(xuiAccordionGetClientWidget(tBlur.pAccordion, 0)),
+			"blur mutation preserves the current section and its expanded client");
+		if ( iMutation == XUI_ACCORDION_BLUR_REPLACE ) {
+			XUI_TEST_CHECK(tEvents.iSelectCount == 0 && xuiAccordionGetSectionId(tBlur.pAccordion, 0) == 1003,
+				"collapse cannot notify for the replacement section");
+		} else {
+			XUI_TEST_CHECK(tEvents.iSelectCount == 1 && tEvents.iLastIndex == 0 && tEvents.iLastId == 1004 &&
+				xuiAccordionGetHeaderWidget(tBlur.pAccordion, 0) == pSurvivingHeader,
+				"expand notifies once for the original section at its new index");
+		}
+	}
+
+cleanup:
+	if ( tBlur.pDamageBudget != NULL ) xrtAllocationBudgetFree(tBlur.pDamageBudget);
+	if ( pChild != NULL ) {
+		(void)xuiWidgetSetEventHandler(pChild, XUI_EVENT_BLUR, NULL, NULL);
+		(void)xuiWidgetDestroy(pChild);
+	}
+	if ( tBlur.pAccordion != NULL ) (void)xuiWidgetDestroy(tBlur.pAccordion);
+	(void)xuiDispatchPendingEvents(pContext);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -809,6 +1002,13 @@ int main(void)
 		XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_OK && tDestroy.iCount == 1,
 		"selection callback may destroy accordion");
 	pDestroyAccordion = NULL;
+
+	iFailed |= __xuiAccordionCaptureTargetTest(pContext, pRoot, 0);
+	iFailed |= __xuiAccordionCaptureTargetTest(pContext, pRoot, 1);
+	iFailed |= __xuiAccordionBlurMutationTest(pContext, pRoot, XUI_ACCORDION_BLUR_REMOVE);
+	iFailed |= __xuiAccordionBlurMutationTest(pContext, pRoot, XUI_ACCORDION_BLUR_REPLACE);
+	iFailed |= __xuiAccordionBlurMutationTest(pContext, pRoot, XUI_ACCORDION_BLUR_SHIFT);
+	iFailed |= __xuiAccordionBlurMutationTest(pContext, pRoot, XUI_ACCORDION_BLUR_REPLACE_PEER_WITH_ERROR);
 
 cleanup:
 	if ( pTarget != NULL ) {

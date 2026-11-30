@@ -102,9 +102,12 @@ static float __xuiAccordionMaxFloat(float fA, float fB)
 	return (fA > fB) ? fA : fB;
 }
 
-static int __xuiAccordionRectContains(xui_rect_t tRect, float fX, float fY)
+static int __xuiAccordionHeaderContains(xui_widget pHeader, xui_widget pHit)
 {
-	return (fX >= tRect.fX) && (fY >= tRect.fY) && (fX < (tRect.fX + tRect.fW)) && (fY < (tRect.fY + tRect.fH));
+	for ( ; pHit != NULL; pHit = xuiWidgetGetParent(pHit) ) {
+		if ( pHit == pHeader ) return 1;
+	}
+	return 0;
 }
 
 static int __xuiAccordionModeValid(int iMode)
@@ -560,6 +563,14 @@ static int __xuiAccordionSetSelected(xui_widget pAccordion, xui_accordion_data_t
 	return XUI_OK;
 }
 
+static int __xuiAccordionSectionStillAt(xui_widget pAccordion, const xui_accordion_data_t* pData,
+	int iIndex, xui_widget pHeader)
+{
+	return pData != NULL && iIndex >= 0 && __xuiAccordionGetData(pAccordion) == pData &&
+		iIndex < pData->iSectionCount &&
+		pData->arrSections[iIndex].pHeader == pHeader;
+}
+
 static int __xuiAccordionSyncSections(xui_widget pAccordion, xui_accordion_data_t* pData)
 {
 	int iRet;
@@ -570,22 +581,23 @@ static int __xuiAccordionSyncSections(xui_widget pAccordion, xui_accordion_data_
 	}
 	for ( i = 0; i < pData->iSectionCount; i++ ) {
 		xui_accordion_section_t* pSection = &pData->arrSections[i];
+		xui_widget pHeader = pSection->pHeader;
+		/* Visibility and enable changes can run blur/capture handlers inline. */
 		if ( pSection->pSection != NULL ) {
 			iRet = xuiWidgetSetVisible(pSection->pSection, 1);
-			if ( iRet == XUI_OK ) iRet = xuiWidgetSetEnabled(pSection->pSection, pSection->bEnabled);
-			if ( iRet != XUI_OK ) return iRet;
-			if ( __xuiAccordionGetData(pAccordion) != pData ) return XUI_OK;
+			if ( iRet != XUI_OK || !__xuiAccordionSectionStillAt(pAccordion, pData, i, pHeader) ) return iRet;
+			iRet = xuiWidgetSetEnabled(pSection->pSection, pSection->bEnabled);
+			if ( iRet != XUI_OK || !__xuiAccordionSectionStillAt(pAccordion, pData, i, pHeader) ) return iRet;
 		}
-		if ( pSection->pHeader != NULL ) {
-			iRet = xuiWidgetSetEnabled(pSection->pHeader, pSection->bEnabled);
-			if ( iRet != XUI_OK ) return iRet;
-			if ( __xuiAccordionGetData(pAccordion) != pData ) return XUI_OK;
+		if ( pHeader != NULL ) {
+			iRet = xuiWidgetSetEnabled(pHeader, pSection->bEnabled);
+			if ( iRet != XUI_OK || !__xuiAccordionSectionStillAt(pAccordion, pData, i, pHeader) ) return iRet;
 		}
 		if ( pSection->pClient != NULL ) {
 			iRet = xuiWidgetSetVisible(pSection->pClient, pSection->bExpanded);
-			if ( iRet == XUI_OK ) iRet = xuiWidgetSetEnabled(pSection->pClient, pSection->bEnabled);
-			if ( iRet != XUI_OK ) return iRet;
-			if ( __xuiAccordionGetData(pAccordion) != pData ) return XUI_OK;
+			if ( iRet != XUI_OK || !__xuiAccordionSectionStillAt(pAccordion, pData, i, pHeader) ) return iRet;
+			iRet = xuiWidgetSetEnabled(pSection->pClient, pSection->bEnabled);
+			if ( iRet != XUI_OK || !__xuiAccordionSectionStillAt(pAccordion, pData, i, pHeader) ) return iRet;
 		}
 	}
 	return __xuiAccordionInvalidateAll(pAccordion, pData,
@@ -651,33 +663,30 @@ static int __xuiAccordionSetActive(xui_widget pAccordion, xui_accordion_data_t* 
 static int __xuiAccordionCancelPress(xui_widget pAccordion, xui_accordion_data_t* pData)
 {
 	xui_context pContext;
-	xui_widget pCapture;
+	xui_widget pHeader;
 	int iRet;
 
 	if ( (pAccordion == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pAccordion);
-	pCapture = NULL;
-	if ( pData->tPointerOwner.bActive ) {
-		pCapture = xuiGetPointerCaptureEx(pContext,
-			pData->tPointerOwner.iPointerId, pData->tPointerOwner.iPointerType);
-	}
-	if ( pCapture != NULL ) {
-		iRet = xuiInternalPointerOwnerCancel(pContext, pCapture,
-			&pData->tPointerOwner);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( __xuiAccordionGetData(pAccordion) != pData ) return XUI_OK;
-	} else {
-		(void)xuiInternalPointerOwnerCancel(pContext, NULL, &pData->tPointerOwner);
-	}
+	pHeader = pData->iActiveIndex >= 0 && pData->iActiveIndex < pData->iSectionCount ?
+		pData->arrSections[pData->iActiveIndex].pHeader : NULL;
+	iRet = xuiInternalPointerOwnerCancel(pContext, pHeader, &pData->tPointerOwner);
+	if ( iRet != XUI_OK || __xuiAccordionGetData(pAccordion) != pData ) return iRet;
 	return __xuiAccordionSetActive(pAccordion, pData, -1);
 }
 
 static int __xuiAccordionSetExpandedInternal(xui_widget pAccordion, xui_accordion_data_t* pData, int iIndex, int bExpanded, int bNotify)
 {
-	xui_accordion_select_proc onSelect;
-	int arrOldExpanded[XUI_ACCORDION_SECTION_CAPACITY];
+	xui_widget pHeader;
+	struct {
+		xui_widget pHeader;
+		int bExpanded;
+	} arrBefore[XUI_ACCORDION_SECTION_CAPACITY];
+	int iOldSectionCount;
+	int iOldMode;
 	int iOldSelected;
 	int iOldChangeCount;
+	int iAppliedChangeCount;
 	int iId;
 	int iRet;
 	int i;
@@ -687,8 +696,14 @@ static int __xuiAccordionSetExpandedInternal(xui_widget pAccordion, xui_accordio
 	if ( (pAccordion == NULL) || (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iSectionCount) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	pHeader = pData->arrSections[iIndex].pHeader;
 	bExpanded = bExpanded ? 1 : 0;
-	for ( i = 0; i < pData->iSectionCount; i++ ) arrOldExpanded[i] = pData->arrSections[i].bExpanded;
+	iOldSectionCount = pData->iSectionCount;
+	iOldMode = pData->iMode;
+	for ( i = 0; i < iOldSectionCount; i++ ) {
+		arrBefore[i].pHeader = pData->arrSections[i].pHeader;
+		arrBefore[i].bExpanded = pData->arrSections[i].bExpanded;
+	}
 	iOldSelected = pData->iSelected;
 	iOldChangeCount = pData->iChangeCount;
 	bChanged = 0;
@@ -710,20 +725,36 @@ static int __xuiAccordionSetExpandedInternal(xui_widget pAccordion, xui_accordio
 	bSelectionChanged = pData->iSelected != iOldSelected;
 	if ( !bChanged && !bSelectionChanged ) return XUI_OK;
 	if ( bChanged ) __xuiAccordionChange(pData);
+	iAppliedChangeCount = pData->iChangeCount;
 	iRet = __xuiAccordionSyncSections(pAccordion, pData);
+	if ( __xuiAccordionGetData(pAccordion) != pData ) return iRet;
 	if ( iRet != XUI_OK ) {
-		for ( i = 0; i < pData->iSectionCount; i++ ) pData->arrSections[i].bExpanded = arrOldExpanded[i];
+		/* A nested mutation owns its newer state, even if outer sync failed. */
+		if ( pData->iSectionCount != iOldSectionCount || pData->iMode != iOldMode ||
+		     pData->iSelected != (bExpanded ? iIndex : iOldSelected) ||
+		     pData->iChangeCount != iAppliedChangeCount ) return iRet;
+		for ( i = 0; i < iOldSectionCount; i++ ) {
+			int bApplied = i == iIndex ? bExpanded :
+				(bExpanded && iOldMode == XUI_ACCORDION_MODE_SINGLE ? 0 : arrBefore[i].bExpanded);
+			if ( pData->arrSections[i].pHeader != arrBefore[i].pHeader ||
+			     pData->arrSections[i].bExpanded != bApplied ) return iRet;
+		}
+		for ( i = 0; i < iOldSectionCount; i++ ) pData->arrSections[i].bExpanded = arrBefore[i].bExpanded;
 		pData->iSelected = iOldSelected;
 		pData->iChangeCount = iOldChangeCount;
 		(void)__xuiAccordionSyncSections(pAccordion, pData);
 		return iRet;
 	}
-	if ( __xuiAccordionGetData(pAccordion) != pData ) return XUI_OK;
 	if ( bChanged ) xuiInternalAccessibilityQueue(pAccordion, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	if ( bSelectionChanged ) xuiInternalAccessibilityQueue(pAccordion, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	onSelect = pData->onSelect;
-	iId = pData->arrSections[iIndex].iId;
-	if ( bChanged && bNotify && onSelect != NULL ) XUI_INTERNAL_CALLBACK_VOID(pAccordion, pData->onSelect, xui_accordion_select_proc, pData->pSelectUser, pAccordion, iIndex, iId);
+	if ( bChanged && bNotify && pData->onSelect != NULL ) {
+		iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
+		if ( iIndex >= 0 && pData->arrSections[iIndex].bExpanded == bExpanded ) {
+			iId = pData->arrSections[iIndex].iId;
+			XUI_INTERNAL_CALLBACK_VOID(pAccordion, pData->onSelect, xui_accordion_select_proc,
+				pData->pSelectUser, pAccordion, iIndex, iId);
+		}
+	}
 	return XUI_OK;
 }
 
@@ -738,14 +769,11 @@ static int __xuiAccordionClickSection(xui_widget pAccordion, xui_accordion_data_
 static int __xuiAccordionHeaderEvent(xui_widget pHeader, const xui_event_t* pEvent, void* pUser)
 {
 	xui_widget pAccordion;
+	xui_context pContext;
 	xui_accordion_data_t* pData;
-	xui_rect_t tWorld;
-	xui_rect_t tLocal;
-	float fX;
-	float fY;
 	int iIndex;
 	int iRet;
-	int bInside;
+	int bActivate;
 
 	pAccordion = (xui_widget)pUser;
 	pData = __xuiAccordionGetData(pAccordion);
@@ -756,15 +784,13 @@ static int __xuiAccordionHeaderEvent(xui_widget pHeader, const xui_event_t* pEve
 	if ( iIndex < 0 ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	tWorld = xuiWidgetGetWorldRect(pHeader);
-	fX = pEvent->fX - tWorld.fX;
-	fY = pEvent->fY - tWorld.fY;
-	tLocal = (xui_rect_t){0.0f, 0.0f, tWorld.fW, tWorld.fH};
+	pContext = xuiWidgetGetContext(pAccordion);
 
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_ENTER:
 	case XUI_EVENT_POINTER_MOVE:
-		if ( __xuiAccordionSectionEnabled(pData, iIndex) && __xuiAccordionRectContains(tLocal, fX, fY) ) {
+		if ( __xuiAccordionSectionEnabled(pData, iIndex) && __xuiAccordionHeaderContains(pHeader,
+			pEvent->iType == XUI_EVENT_POINTER_ENTER ? pEvent->pTarget : pEvent->pRelated) ) {
 			iRet = __xuiAccordionSetHover(pAccordion, pData, iIndex);
 		} else if ( pData->iHoverIndex == iIndex ) {
 			iRet = __xuiAccordionSetHover(pAccordion, pData, -1);
@@ -785,16 +811,18 @@ static int __xuiAccordionHeaderEvent(xui_widget pHeader, const xui_event_t* pEve
 				return xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ?
 					XUI_EVENT_DISPATCH_STOP : XUI_OK;
 			}
-			iRet = xuiSetFocusWidget(xuiWidgetGetContext(pAccordion), pAccordion);
+			iRet = xuiSetFocusWidget(pContext, pAccordion);
 			if ( iRet != XUI_OK ) return iRet;
 			pData = __xuiAccordionGetData(pAccordion);
-			if ( pData == NULL ) return XUI_EVENT_DISPATCH_STOP;
+			iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
+			if ( !__xuiAccordionSectionEnabled(pData, iIndex) ||
+			     !xuiWidgetGetEffectiveEnabled(pHeader) || !xuiWidgetGetEffectiveVisible(pHeader) ||
+			     pData->tPointerOwner.bActive ) return XUI_EVENT_DISPATCH_STOP;
 			iRet = __xuiAccordionSetSelected(pAccordion, pData, iIndex);
 			if ( iRet != XUI_OK ) return iRet;
 			iRet = __xuiAccordionSetActive(pAccordion, pData, iIndex);
 			if ( iRet != XUI_OK ) return iRet;
-			iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pAccordion),
-				pHeader, pEvent, &pData->tPointerOwner);
+			iRet = xuiInternalPointerOwnerBegin(pContext, pHeader, pEvent, &pData->tPointerOwner);
 			if ( iRet != XUI_OK ) {
 				(void)__xuiAccordionSetActive(pAccordion, pData, -1);
 				return iRet;
@@ -806,11 +834,14 @@ static int __xuiAccordionHeaderEvent(xui_widget pHeader, const xui_event_t* pEve
 		if ( (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) &&
 		     pData->iActiveIndex == iIndex &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
-			bInside = __xuiAccordionRectContains(tLocal, fX, fY);
+			/* Capture routes this event to the header even if a different widget was hit. */
+			bActivate = xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pHeader &&
+				__xuiAccordionHeaderContains(pHeader, pEvent->pRelated);
 			iRet = __xuiAccordionCancelPress(pAccordion, pData);
 			if ( iRet != XUI_OK ) return iRet;
 			pData = __xuiAccordionGetData(pAccordion);
-			if ( pData != NULL && bInside ) {
+			iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
+			if ( bActivate && iIndex >= 0 ) {
 				iRet = __xuiAccordionClickSection(pAccordion, pData, iIndex);
 				if ( iRet != XUI_OK ) return iRet;
 			}
@@ -1942,17 +1973,24 @@ XUI_API int xuiAccordionGetSectionId(xui_widget pWidget, int iIndex)
 XUI_API int xuiAccordionSetExpanded(xui_widget pWidget, int iIndex, int bExpanded)
 {
 	xui_accordion_data_t* pData;
+	xui_context pContext;
+	xui_widget pHeader;
 	int iRet;
 
 	pData = __xuiAccordionGetData(pWidget);
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iSectionCount) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	pContext = xuiWidgetGetContext(pWidget);
+	pHeader = pData->arrSections[iIndex].pHeader;
+	xuiInternalOperationEnter(pContext);
 	iRet = __xuiAccordionCancelPress(pWidget, pData);
-	if ( iRet != XUI_OK ) return iRet;
-	pData = __xuiAccordionGetData(pWidget);
-	if ( pData == NULL ) return XUI_OK;
-	return __xuiAccordionSetExpandedInternal(pWidget, pData, iIndex, bExpanded, 0);
+	if ( iRet == XUI_OK && __xuiAccordionGetData(pWidget) == pData ) {
+		iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
+		if ( iIndex >= 0 ) iRet = __xuiAccordionSetExpandedInternal(pWidget, pData, iIndex, bExpanded, 0);
+	}
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiAccordionIsExpanded(xui_widget pWidget, int iIndex)
