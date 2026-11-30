@@ -46,7 +46,7 @@ static void* treeMapGetOrAdd(xmap* pMap, xbytesview tKey, bool* pNew)
 #define xrtMalloc treeMalloc
 #define xrtRealloc treeRealloc
 #define xrtMapGetOrAdd treeMapGetOrAdd
-#include "../src/xui/controls/xui_tree_view.c"
+#include "../../src/xui/controls/xui_tree_view.c"
 #undef xrtMalloc
 #undef xrtRealloc
 #undef xrtMapGetOrAdd
@@ -202,6 +202,53 @@ cleanup:
 	return !iFailed;
 }
 
+static int treeRevealLocality(int iPrefix)
+{
+	enum { ANCHOR, BEFORE, INNER, TARGET, AFTER, OTHER, HIDDEN, SUFFIX, COUNT };
+	const int arrParents[] = {-1, ANCHOR, ANCHOR, INNER, INNER, ANCHOR, OTHER, -1};
+	xui_tree_view_data_t tData;
+	xui_tree_view_node_t tNode;
+	xui_tree_view_reveal_t tReveal = {0};
+	int i;
+	int iFailed = 0;
+	__xuiTreeViewDefaults(&tData);
+	for ( i = 0; i < iPrefix; i++ ) {
+		tNode = treeNode(treeId(i), -1, 0);
+		CHECK(__xuiTreeViewAppendNodeData(&tData, &tNode) == XUI_OK);
+	}
+	for ( i = 0; i < COUNT; i++ ) {
+		tNode = treeNode(treeId(iPrefix + i), arrParents[i] < 0 ? -1 : treeId(iPrefix + arrParents[i]), 0);
+		CHECK(__xuiTreeViewAppendNodeData(&tData, &tNode) == XUI_OK);
+	}
+	CHECK(__xuiTreeViewRebuildVisible(NULL, &tData, -1) == XUI_OK && tData.iVisibleCount == iPrefix + 2);
+	tData.iSelectedId = treeId(iPrefix - 1);
+	tData.iFocusVisible = iPrefix + 1;
+	g_iFailAllocation = 0;
+	CHECK(__xuiTreeViewPlanReveal(&tData, iPrefix + TARGET, &tReveal) == XUI_ERROR_OUT_OF_MEMORY);
+	CHECK(tReveal.arrParents == NULL && tData.iVisibleCount == iPrefix + 2 &&
+		tData.arrIndex[iPrefix + TARGET].iVisible == -1 && !tData.arrNodes[iPrefix + ANCHOR].bExpanded &&
+		!tData.arrNodes[iPrefix + INNER].bExpanded && tData.iFocusVisible == iPrefix + 1);
+	tReveal = (xui_tree_view_reveal_t){0};
+	g_iFailAllocation = -1;
+	memset(&g_tWork, 0, sizeof(g_tWork));
+	CHECK(__xuiTreeViewPlanReveal(&tData, iPrefix + TARGET, &tReveal) == XUI_OK);
+	CHECK(tReveal.iTarget == iPrefix + TARGET && tReveal.iAdded == 5 &&
+		tData.iVisibleCount == iPrefix + 2 && tData.arrIndex[iPrefix + TARGET].iVisible == -1 &&
+		!tData.arrNodes[iPrefix + ANCHOR].bExpanded && !tData.arrNodes[iPrefix + INNER].bExpanded);
+	__xuiTreeViewApplyReveal(&tData, &tReveal);
+	CHECK(tData.iVisibleCount == iPrefix + 7 && tData.iSelectedId == treeId(iPrefix - 1) &&
+		tData.iFocusVisible == iPrefix + 6 && tData.arrIndex[iPrefix + HIDDEN].iVisible == -1 &&
+		tData.arrIndex[iPrefix + SUFFIX].iVisible == iPrefix + 6 && tData.arrVisible[iPrefix + 6] == iPrefix + SUFFIX);
+	CHECK(g_tWork.iHierarchySteps == 24 && g_tWork.iVisibleWrites == 6 &&
+		g_tWork.iVisibleMoves == 1 && g_tWork.iRebuilds == 0);
+	treePrintWork("reveal-before-one-row-suffix", iPrefix);
+cleanup:
+	g_iFailAllocation = -1;
+	xrtFree(tReveal.arrParents);
+	__xuiTreeViewClearNodeStorage(&tData);
+	return !iFailed;
+}
+
 /* Independent, intentionally scan-based oracle, bounded to small random trees.
  * Its fixed stack preserves the old preorder semantics without recursion. */
 static int treeCheckReference(const xui_tree_view_data_t* pData)
@@ -252,6 +299,7 @@ static int treeRandomAndFailures(void)
 	int i;
 	int iNode;
 	int iFail;
+	int iReveals = 0;
 	__xuiTreeViewDefaults(&tData);
 	for ( i = 0; i < 4096; i++ ) {
 		iRandom = iRandom * 1664525u + 1013904223u;
@@ -265,10 +313,20 @@ static int treeRandomAndFailures(void)
 			CHECK(__xuiTreeViewAddNodeData(NULL, &tData, &tNode) == XUI_OK);
 		} else {
 			iNode = (int)((iRandom >> 8) % (unsigned int)tData.iNodeCount);
-			CHECK(__xuiTreeViewSetExpandedData(NULL, &tData, iNode, (iRandom >> 20) & 1) == XUI_OK);
+			if ( (iRandom & 3u) == 3u && tData.arrIndex[iNode].iVisible < 0 ) {
+				xui_tree_view_reveal_t tReveal = {0};
+				int iRet = __xuiTreeViewPlanReveal(&tData, iNode, &tReveal);
+				if ( iRet == XUI_OK ) __xuiTreeViewApplyReveal(&tData, &tReveal);
+				xrtFree(tReveal.arrParents);
+				CHECK(iRet == XUI_OK && tData.arrIndex[iNode].iVisible == tReveal.iTarget);
+				iReveals++;
+			} else {
+				CHECK(__xuiTreeViewSetExpandedData(NULL, &tData, iNode, (iRandom >> 20) & 1) == XUI_OK);
+			}
 		}
 		CHECK(treeCheckReference(&tData));
 	}
+	CHECK(iReveals > 0);
 	for ( iFail = 0; iFail < 5; iFail++ ) {
 		__xuiTreeViewClearNodeStorage(&tData);
 		__xuiTreeViewDefaults(&tData);
@@ -284,7 +342,7 @@ static int treeRandomAndFailures(void)
 		CHECK(treeCheckReference(&tData));
 		CHECK(__xuiTreeViewAddNodeData(NULL, &tData, &tNode) == XUI_OK && treeCheckReference(&tData));
 	}
-	printf("random-oracle: 4096 mutations passed; allocation-failure/retry: 5 sites passed\n");
+	printf("random-oracle: 4096 mutations (%d reveals) passed; add allocation-failure/retry: 5 sites passed\n", iReveals);
 cleanup:
 	g_iFailAllocation = -1;
 	__xuiTreeViewClearNodeStorage(&tData);
@@ -298,7 +356,8 @@ int main(void)
 	if ( !treeRandomAndFailures() ) return 1;
 	for ( i = 0; i < (int)(sizeof(arrSizes) / sizeof(arrSizes[0])); i++ ) {
 		if ( !treeScale(arrSizes[i], 0, 0) || !treeScale(arrSizes[i], 1, 0) ||
-		     !treeScale(arrSizes[i], 0, 1) || !treeScale(arrSizes[i], 1, 1) || !treeLocality(arrSizes[i]) ) return 1;
+		     !treeScale(arrSizes[i], 0, 1) || !treeScale(arrSizes[i], 1, 1) || !treeLocality(arrSizes[i]) ||
+		     !treeRevealLocality(arrSizes[i]) ) return 1;
 	}
 	printf("xui_tree_view_scale_test passed (operation bounds, no timing thresholds)\n");
 	return 0;

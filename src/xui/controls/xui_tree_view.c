@@ -25,6 +25,15 @@ typedef struct xui_tree_view_index_t {
 	int iVisible;
 } xui_tree_view_index_t;
 
+typedef struct xui_tree_view_reveal_t {
+	int* arrParents;
+	int iParentCount;
+	int iAnchor;
+	int iAt;
+	int iAdded;
+	int iTarget;
+} xui_tree_view_reveal_t;
+
 /* An active row snapshot borrows the original text allocation. If a
  * callback removes that row, the outermost reader inherits the allocation. */
 typedef struct xui_tree_view_text_pin_t {
@@ -971,6 +980,35 @@ static void __xuiTreeViewNormalizeVisibleState(xui_tree_view_data_t* pData,
 	pData->iFocusVisible = iVisible;
 }
 
+static int __xuiTreeViewFocusNode(const xui_tree_view_data_t* pData)
+{
+	int iFocus = pData->iFocusVisible;
+	return (iFocus >= 0 && iFocus < pData->iVisibleCount) ? pData->arrVisible[iFocus] : -1;
+}
+
+static void __xuiTreeViewNormalizeSplice(xui_tree_view_data_t* pData,
+	int iFallbackNodeId, int iOldSelectedId, int iFocusNode)
+{
+	__xuiTreeViewNormalizeVisibleState(pData, iFallbackNodeId);
+	if ( pData->iSelectedId == iOldSelectedId && iFocusNode >= 0 &&
+	     pData->arrIndex[iFocusNode].iVisible >= 0 ) {
+		pData->iFocusVisible = pData->arrIndex[iFocusNode].iVisible;
+	}
+}
+
+static void __xuiTreeViewQueueSplice(xui_widget pWidget, const xui_tree_view_data_t* pData,
+	int iOldSelectedId, int iOldFocusVisible)
+{
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
+	if ( pData->iSelectedId != iOldSelectedId ) {
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	}
+	if ( pData->iFocusVisible != iOldFocusVisible ) {
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	}
+}
+
 static int __xuiTreeViewRebuildVisible(xui_widget pWidget,
 	xui_tree_view_data_t* pData, int iFallbackNodeId)
 {
@@ -999,6 +1037,7 @@ static int __xuiTreeViewSetExpandedData(xui_widget pWidget, xui_tree_view_data_t
 	int iOldSelectedId;
 	int iOldFocusVisible;
 	int iFocusNode;
+	int iOldActive;
 	int iRet;
 	bExpanded = bExpanded ? 1 : 0;
 	if ( pData->arrNodes[iNode].bExpanded == bExpanded ) return XUI_OK;
@@ -1024,19 +1063,21 @@ static int __xuiTreeViewSetExpandedData(xui_widget pWidget, xui_tree_view_data_t
 		}
 	}
 	if ( pWidget != NULL ) {
+		int iChange = pData->iChangeCount;
 		iRet = __xuiTreeViewInvalidateLayoutRows(pWidget, pData);
-		if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiTreeViewWidgetAlive(pWidget, pData) || pData->iChangeCount != iChange ) return XUI_ERROR_INVALID_STATE;
 		if ( iNewVisibleCount != pData->iVisibleCount ) {
 			iRet = __xuiTreeViewUpdateContentSizeFor(pWidget, pData,
 				iNewVisibleCount, pData->fItemHeight);
 			if ( iRet != XUI_OK ) return iRet;
+			if ( !__xuiTreeViewWidgetAlive(pWidget, pData) || pData->iChangeCount != iChange ) return XUI_ERROR_INVALID_STATE;
 		}
-		__xuiTreeViewCancelPointer(pWidget, pData, 1);
 	}
 	iOldSelectedId = pData->iSelectedId;
 	iOldFocusVisible = pData->iFocusVisible;
-	iFocusNode = (iOldFocusVisible >= 0 && iOldFocusVisible < pData->iVisibleCount) ?
-		pData->arrVisible[iOldFocusVisible] : -1;
+	iFocusNode = __xuiTreeViewFocusNode(pData);
+	iOldActive = pData->iActiveVisible;
 	if ( iVisible >= 0 ) {
 		if ( bExpanded ) {
 			iCount = iNewVisibleCount - pData->iVisibleCount;
@@ -1053,22 +1094,15 @@ static int __xuiTreeViewSetExpandedData(xui_widget pWidget, xui_tree_view_data_t
 		}
 	}
 	pData->arrNodes[iNode].bExpanded = bExpanded;
-	__xuiTreeViewNormalizeVisibleState(pData,
-		bExpanded ? -1 : pData->arrNodes[iNode].iId);
-	if ( pData->iSelectedId == iOldSelectedId && iFocusNode >= 0 &&
-	     pData->arrIndex[iFocusNode].iVisible >= 0 ) {
-		pData->iFocusVisible = pData->arrIndex[iFocusNode].iVisible;
-	}
+	__xuiTreeViewNormalizeSplice(pData, bExpanded ? -1 : pData->arrNodes[iNode].iId,
+		iOldSelectedId, iFocusNode);
 	pData->iChangeCount++;
 	if ( pWidget != NULL ) {
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
-		if ( pData->iSelectedId != iOldSelectedId ) {
-			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-		}
-		if ( pData->iFocusVisible != iOldFocusVisible ) {
-			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
-		}
+		__xuiTreeViewQueueSplice(pWidget, pData, iOldSelectedId, iOldFocusVisible);
+		/* Release can synchronously invoke drag-leave callbacks. Cancel last,
+		 * even when the splice removed the pressed row. */
+		pData->iActiveVisible = iOldActive;
+		__xuiTreeViewCancelPointer(pWidget, pData, 1);
 	}
 	return XUI_OK;
 }
@@ -3463,11 +3497,17 @@ XUI_API int xuiTreeViewFindNode(xui_widget pWidget, int iNodeId)
 XUI_API int xuiTreeViewSetNodeExpanded(xui_widget pWidget, int iNodeId, int bExpanded)
 {
 	xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);
+	xui_context pContext;
 	int iNode;
+	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iNode = __xuiTreeViewFindNodeData(pData, iNodeId);
 	if ( iNode < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiTreeViewSetExpandedData(pWidget, pData, iNode, bExpanded);
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiTreeViewSetExpandedData(pWidget, pData, iNode, bExpanded);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiTreeViewGetNodeExpanded(xui_widget pWidget, int iNodeId)
@@ -3750,109 +3790,132 @@ XUI_API float xuiTreeViewGetScroll(xui_widget pWidget)
 	return fOffsetY;
 }
 
+static void __xuiTreeViewSetRevealPath(xui_tree_view_data_t* pData,
+	const xui_tree_view_reveal_t* pReveal, int bExpanded)
+{
+	int i;
+	for ( i = 0; i < pReveal->iParentCount; i++ ) {
+		pData->arrNodes[pReveal->arrParents[i]].bExpanded = bExpanded;
+	}
+}
+
+static int __xuiTreeViewPlanReveal(xui_tree_view_data_t* pData, int iNode, xui_tree_view_reveal_t* pReveal)
+{
+	int iParent;
+	int iCursor;
+	int i = 0;
+	/* The first visible ancestor is collapsed. Only its descendants can be
+	 * inserted, irrespective of how many visible rows precede it. */
+	for ( iParent = pData->arrIndex[iNode].iParent; iParent >= 0;
+	      iParent = pData->arrIndex[iParent].iParent ) {
+		XUI_TREE_VIEW_TEST_COUNT(iHierarchySteps, 1);
+		if ( !pData->arrNodes[iParent].bExpanded ) pReveal->iParentCount++;
+		if ( pData->arrIndex[iParent].iVisible >= 0 ) break;
+	}
+	if ( iParent < 0 || pData->arrNodes[iParent].bExpanded ) return XUI_ERROR_INVALID_STATE;
+	pReveal->iAnchor = iParent;
+	pReveal->iAt = pData->arrIndex[iParent].iVisible + 1;
+	pReveal->arrParents = (int*)xrtMalloc((size_t)pReveal->iParentCount * sizeof(int));
+	if ( pReveal->arrParents == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+	for ( iParent = pData->arrIndex[iNode].iParent; ;
+	      iParent = pData->arrIndex[iParent].iParent ) {
+		XUI_TREE_VIEW_TEST_COUNT(iHierarchySteps, 1);
+		if ( !pData->arrNodes[iParent].bExpanded ) pReveal->arrParents[i++] = iParent;
+		if ( iParent == pReveal->iAnchor ) break;
+	}
+	/* Preflight without publishing expansion flags or touching row indices. */
+	pReveal->iTarget = -1;
+	__xuiTreeViewSetRevealPath(pData, pReveal, 1);
+	iCursor = pData->arrIndex[pReveal->iAnchor].iFirstChild;
+	while ( iCursor >= 0 ) {
+		if ( iCursor == iNode ) pReveal->iTarget = pReveal->iAt + pReveal->iAdded;
+		pReveal->iAdded++;
+		iCursor = __xuiTreeViewNextVisibleNode(pData, iCursor, pReveal->iAnchor);
+	}
+	__xuiTreeViewSetRevealPath(pData, pReveal, 0);
+	return (pReveal->iTarget >= 0) ? XUI_OK : XUI_ERROR_INVALID_STATE;
+}
+
+static void __xuiTreeViewApplyReveal(xui_tree_view_data_t* pData, const xui_tree_view_reveal_t* pReveal)
+{
+	/* Node insertion already reserves space for every row. */
+	int iOldSelectedId = pData->iSelectedId;
+	int iFocusNode = __xuiTreeViewFocusNode(pData);
+	__xuiTreeViewSetRevealPath(pData, pReveal, 1);
+	__xuiTreeViewMoveVisibleTail(pData, pReveal->iAt, pReveal->iAt + pReveal->iAdded);
+	(void)__xuiTreeViewWriteVisibleNodes(pData, pData->arrIndex[pReveal->iAnchor].iFirstChild,
+		pReveal->iAnchor, pReveal->iAt);
+	__xuiTreeViewNormalizeSplice(pData, -1, iOldSelectedId, iFocusNode);
+	pData->iChangeCount++;
+}
+
+static int __xuiTreeViewRevealHidden(xui_widget pWidget, xui_tree_view_data_t* pData, int iNode)
+{
+	xui_tree_view_reveal_t tReveal = {0};
+	xui_rect_t tTarget;
+	int iOldSelectedId;
+	int iOldFocusVisible;
+	int iNewVisibleCount;
+	int iChange = pData->iChangeCount;
+	float fOldScroll;
+	int iRet = __xuiTreeViewPlanReveal(pData, iNode, &tReveal);
+	if ( iRet != XUI_OK ) goto cleanup;
+	iNewVisibleCount = pData->iVisibleCount + tReveal.iAdded;
+	if ( (double)iNewVisibleCount * (double)pData->fItemHeight > (double)XUI_LAYOUT_UNBOUNDED ) {
+		iRet = XUI_ERROR_INVALID_STATE;
+		goto cleanup;
+	}
+	iRet = __xuiTreeViewInvalidateLayoutRows(pWidget, pData);
+	if ( iRet != XUI_OK ) goto cleanup;
+	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) || pData->iChangeCount != iChange ) goto stale;
+	fOldScroll = xuiTreeViewGetScroll(pWidget);
+	iRet = __xuiTreeViewUpdateContentSizeFor(pWidget, pData,
+		iNewVisibleCount, pData->fItemHeight);
+	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) || pData->iChangeCount != iChange ) goto stale;
+	if ( iRet == XUI_OK ) {
+		tTarget = (xui_rect_t){0.0f, (float)tReveal.iTarget * pData->fItemHeight,
+			1.0f, pData->fItemHeight};
+		iRet = xuiScrollFrameEnsureRectVisible(pData->pFrame, tTarget);
+		if ( !__xuiTreeViewWidgetAlive(pWidget, pData) || pData->iChangeCount != iChange ) goto stale;
+	}
+	if ( iRet != XUI_OK ) {
+		(void)__xuiTreeViewUpdateContentSize(pWidget, pData);
+		if ( __xuiTreeViewWidgetAlive(pWidget, pData) && pData->iChangeCount == iChange ) {
+			(void)xuiTreeViewSetScroll(pWidget, fOldScroll);
+		}
+		goto cleanup;
+	}
+	iOldSelectedId = pData->iSelectedId;
+	iOldFocusVisible = pData->iFocusVisible;
+	__xuiTreeViewApplyReveal(pData, &tReveal);
+	xrtFree(tReveal.arrParents);
+	__xuiTreeViewQueueSplice(pWidget, pData, iOldSelectedId, iOldFocusVisible);
+	__xuiTreeViewCancelPointer(pWidget, pData, 1);
+	return XUI_OK;
+stale:
+	if ( iRet == XUI_OK ) iRet = XUI_ERROR_INVALID_STATE;
+cleanup:
+	xrtFree(tReveal.arrParents);
+	return iRet;
+}
+
 XUI_API int xuiTreeViewEnsureVisible(xui_widget pWidget, int iNodeId)
 {
 	xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);
-	xui_rect_t tTarget;
-	int* arrParents;
+	xui_context pContext;
 	int iNode;
-	int iParent;
 	int iVisible;
-	int iParentCount;
-	int iCursor;
-	int iNewVisibleCount;
-	int iOldSelectedId;
-	int iOldFocusVisible;
-	int i;
-	float fOldScroll;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iNode = __xuiTreeViewFindNodeData(pData, iNodeId);
 	if ( iNode < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	iVisible = pData->arrIndex[iNode].iVisible;
 	if ( iVisible >= 0 ) return __xuiTreeViewEnsureVisibleIndex(pWidget, pData, iVisible);
-	iParentCount = 0;
-	for ( iParent = pData->arrIndex[iNode].iParent; iParent >= 0;
-	      iParent = pData->arrIndex[iParent].iParent ) {
-		if ( !pData->arrNodes[iParent].bExpanded ) iParentCount++;
-	}
-	if ( iParentCount == 0 ) {
-		iVisible = pData->arrIndex[iNode].iVisible;
-		return __xuiTreeViewEnsureVisibleIndex(pWidget, pData, iVisible);
-	}
-	arrParents = (int*)xrtMalloc((size_t)iParentCount * sizeof(int));
-	if ( arrParents == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	i = 0;
-	for ( iParent = pData->arrIndex[iNode].iParent; iParent >= 0;
-	      iParent = pData->arrIndex[iParent].iParent ) {
-		if ( !pData->arrNodes[iParent].bExpanded ) arrParents[i++] = iParent;
-	}
-	iRet = __xuiTreeViewEnsureVisibleCapacity(pData, pData->iNodeCount);
-	if ( iRet != XUI_OK ) {
-		xrtFree(arrParents);
-		return iRet;
-	}
-	for ( i = 0; i < iParentCount; i++ ) pData->arrNodes[arrParents[i]].bExpanded = 1;
-	iNewVisibleCount = 0;
-	iVisible = -1;
-	iCursor = pData->iFirstRoot;
-	while ( iCursor >= 0 ) {
-		if ( iCursor == iNode ) iVisible = iNewVisibleCount;
-		iNewVisibleCount++;
-		iCursor = __xuiTreeViewNextVisibleNode(pData, iCursor, -1);
-	}
-	for ( i = 0; i < iParentCount; i++ ) pData->arrNodes[arrParents[i]].bExpanded = 0;
-	if ( iVisible < 0 ||
-	     (double)iNewVisibleCount * (double)pData->fItemHeight >
-	     (double)XUI_LAYOUT_UNBOUNDED ) {
-		xrtFree(arrParents);
-		return XUI_ERROR_INVALID_STATE;
-	}
-	iRet = __xuiTreeViewInvalidateLayoutRows(pWidget, pData);
-	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) {
-		xrtFree(arrParents);
-		return iRet;
-	}
-	fOldScroll = xuiTreeViewGetScroll(pWidget);
-	iRet = __xuiTreeViewUpdateContentSizeFor(pWidget, pData,
-		iNewVisibleCount, pData->fItemHeight);
-	if ( iRet == XUI_OK ) {
-		tTarget = (xui_rect_t){0.0f, (float)iVisible * pData->fItemHeight,
-			1.0f, pData->fItemHeight};
-		iRet = xuiScrollFrameEnsureRectVisible(pData->pFrame, tTarget);
-	}
-	if ( iRet != XUI_OK ) {
-		(void)__xuiTreeViewUpdateContentSize(pWidget, pData);
-		(void)xuiTreeViewSetScroll(pWidget, fOldScroll);
-		xrtFree(arrParents);
-		return iRet;
-	}
-	__xuiTreeViewCancelPointer(pWidget, pData, 1);
-	iOldSelectedId = pData->iSelectedId;
-	iOldFocusVisible = pData->iFocusVisible;
-	for ( i = 0; i < iParentCount; i++ ) pData->arrNodes[arrParents[i]].bExpanded = 1;
-	iRet = __xuiTreeViewRebuildVisible(pWidget, pData, -1);
-	if ( iRet != XUI_OK ) {
-		for ( i = 0; i < iParentCount; i++ ) {
-			pData->arrNodes[arrParents[i]].bExpanded = 0;
-		}
-		(void)__xuiTreeViewRebuildVisible(NULL, pData, -1);
-		(void)__xuiTreeViewUpdateContentSize(pWidget, pData);
-		(void)xuiTreeViewSetScroll(pWidget, fOldScroll);
-		xrtFree(arrParents);
-		return iRet;
-	}
-	xrtFree(arrParents);
-	pData->iChangeCount++;
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
-	if ( pData->iSelectedId != iOldSelectedId ) {
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	}
-	if ( pData->iFocusVisible != iOldFocusVisible ) {
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
-	}
-	return XUI_OK;
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiTreeViewRevealHidden(pWidget, pData, iNode);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiTreeViewSetScrollbarMode(xui_widget pWidget, int iMode)
