@@ -493,7 +493,11 @@ static int __xuiStatusBarRectFromDouble(double fX, double fY, double fW, double 
 	fBottom = fY + fH;
 	if ( fRight < -fBound || fRight > fBound ||
 	     fBottom < -fBound || fBottom > fBound ) return XUI_ERROR_INVALID_ARGUMENT;
-	*pRect = xuiInternalRectFromFloatNearest((float)fX, (float)fY, (float)fW, (float)fH);
+	/* Match xuiInternalSnapPixel's ties toward +infinity without narrowing shared edges to float. */
+	pRect->fX = (int)floor(fX + 0.5);
+	pRect->fY = (int)floor(fY + 0.5);
+	pRect->fW = (int)floor(fRight + 0.5) - pRect->fX;
+	pRect->fH = (int)floor(fBottom + 0.5) - pRect->fY;
 	return XUI_OK;
 }
 
@@ -878,6 +882,7 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	uint32_t iFill;
 	uint32_t iBorder;
 	uint32_t iText;
+	int bWidgetEnabled;
 	int bPressed;
 	int iRet;
 	int i;
@@ -891,6 +896,7 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	if ( iRet != XUI_OK ) return iRet;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
+	bWidgetEnabled = xuiWidgetGetEffectiveEnabled(pWidget);
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
@@ -915,10 +921,11 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		}
 		iFill = tResolved.tColors.iItemColor;
 		iBorder = XUI_COLOR_RGBA(0, 0, 0, 0);
-		iText = ((pData->arrItems[i].iState & XUI_STATUSBAR_ITEM_ENABLED) != 0u) ?
-			tResolved.tColors.iTextColor : tResolved.tColors.iDisabledTextColor;
+		iText = tResolved.tColors.iTextColor;
 		bPressed = 0;
-		if ( i == pData->iActive && i == pData->iHover ) {
+		if ( !bWidgetEnabled || (pData->arrItems[i].iState & XUI_STATUSBAR_ITEM_ENABLED) == 0u ) {
+			iText = tResolved.tColors.iDisabledTextColor;
+		} else if ( i == pData->iActive && i == pData->iHover ) {
 			iFill = tResolved.tColors.iActiveColor;
 			iBorder = __xuiStatusBarColorAlpha(tResolved.tColors.iActiveColor, 235);
 			iText = tResolved.iActiveTextColor;
@@ -1014,6 +1021,46 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
 	bLeftButton = (pEvent->iButton == 0) || (pEvent->iButton == XUI_POINTER_BUTTON_LEFT);
+	/* Only events that can act on an item need to measure its geometry. */
+	switch ( pEvent->iType ) {
+	case XUI_EVENT_POINTER_MOVE:
+		if ( (pEvent->pTarget != pWidget) && !pData->tPointerOwner.bActive ) return XUI_OK;
+		if ( !__xuiStatusBarCanInteract(pWidget) ) return __xuiStatusBarCancelPress(pWidget, pData, 1);
+		if ( pData->tPointerOwner.bActive &&
+		     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) return XUI_OK;
+		break;
+	case XUI_EVENT_POINTER_DOWN:
+		if ( pEvent->pTarget != pWidget || !bLeftButton || !__xuiStatusBarCanInteract(pWidget) ||
+		     (pData->tPointerOwner.bActive &&
+		      !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent)) ) return XUI_OK;
+		break;
+	case XUI_EVENT_POINTER_UP:
+		if ( !bLeftButton || !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) return XUI_OK;
+		if ( !__xuiStatusBarCanInteract(pWidget) ) return __xuiStatusBarCancelPress(pWidget, pData, 1);
+		break;
+	case XUI_EVENT_CONTEXT_MENU:
+		if ( pData->onContext == NULL ) return XUI_OK;
+		break;
+	case XUI_EVENT_KEY_DOWN:
+		if ( pEvent->pTarget != pWidget || xuiGetFocusWidget(pContext) != pWidget ) return XUI_OK;
+		/* Leave modified keys to the host shortcut and context-menu routing. */
+		if ( pEvent->iModifiers != 0u ) return XUI_OK;
+		if ( (pEvent->iKey != XUI_KEY_LEFT && pEvent->iKey != XUI_KEY_RIGHT &&
+		      pEvent->iKey != XUI_KEY_HOME && pEvent->iKey != XUI_KEY_END &&
+		      pEvent->iKey != XUI_KEY_ENTER && pEvent->iKey != XUI_KEY_SPACE) ||
+		     !__xuiStatusBarCanInteract(pWidget) ) return XUI_OK;
+		break;
+	default:
+		break;
+	}
+	/* A queued move or release may precede capture-loss notification, but not the transfer itself. */
+	if ( (pEvent->iType == XUI_EVENT_POINTER_MOVE || pEvent->iType == XUI_EVENT_POINTER_UP) &&
+	     pData->tPointerOwner.bActive &&
+	     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
+		iRet = __xuiStatusBarCancelPress(pWidget, pData, 1);
+		if ( iRet != XUI_OK ) return iRet;
+		return XUI_EVENT_DISPATCH_STOP;
+	}
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_MOVE:
 	case XUI_EVENT_POINTER_DOWN:
@@ -1023,8 +1070,7 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		__xuiStatusBarResolve(pWidget, pData, &tResolved);
 		iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1);
 		if ( iRet != XUI_OK ) {
-			if ( pEvent->iType == XUI_EVENT_POINTER_UP && bLeftButton &&
-			     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
+			if ( pEvent->iType == XUI_EVENT_POINTER_UP ) {
 				(void)__xuiStatusBarCancelPress(pWidget, pData, 1);
 			}
 			return iRet;
@@ -1033,7 +1079,7 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 			tWorld = xuiWidgetGetWorldRect(pWidget);
 			fLocalX = pEvent->fX - tWorld.fX;
 			fLocalY = pEvent->fY - tWorld.fY;
-			iIndex = __xuiStatusBarIndexAt(pData, fLocalX, fLocalY);
+			if ( pEvent->iType != XUI_EVENT_CONTEXT_MENU ) iIndex = __xuiStatusBarIndexAt(pData, fLocalX, fLocalY);
 		}
 		break;
 	default:
@@ -1042,14 +1088,6 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_MOVE:
-		if ( (pEvent->pTarget != pWidget) && !pData->tPointerOwner.bActive ) return XUI_OK;
-		if ( !__xuiStatusBarCanInteract(pWidget) ) {
-			return __xuiStatusBarCancelPress(pWidget, pData, 1);
-		}
-		if ( pData->tPointerOwner.bActive &&
-		     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
-			return XUI_OK;
-		}
 		if ( pData->iActive >= 0 ) {
 			iIndex = iIndex == pData->iActive ? pData->iActive : -1;
 		}
@@ -1066,12 +1104,8 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		if ( iRet != XUI_OK ) return iRet;
 		return pData->iActive >= 0 ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 	case XUI_EVENT_POINTER_DOWN:
-		if ( pEvent->pTarget != pWidget || !__xuiStatusBarCanInteract(pWidget) ||
-		     !bLeftButton || (iIndex < 0) ) return XUI_OK;
-		if ( pData->tPointerOwner.bActive ) {
-			return xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ?
-				XUI_EVENT_DISPATCH_STOP : XUI_OK;
-		}
+		if ( iIndex < 0 ) return XUI_OK;
+		if ( pData->tPointerOwner.bActive ) return XUI_EVENT_DISPATCH_STOP;
 		iRet = xuiSetFocusWidget(pContext, pWidget);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( __xuiStatusBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
@@ -1087,28 +1121,22 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 			return iRet;
 		}
 		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_EVENT_POINTER_UP:
-		if ( !bLeftButton || !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
-			return XUI_OK;
-		}
-		{
-			int iPressed = pData->iActive;
-			pData->iActive = -1;
-			iRet = xuiInternalPointerOwnerEnd(pContext, pWidget, pEvent,
-				&pData->tPointerOwner);
+	case XUI_EVENT_POINTER_UP: {
+		int iPressed = pData->iActive;
+		pData->iActive = -1;
+		iRet = xuiInternalPointerOwnerEnd(pContext, pWidget, pEvent, &pData->tPointerOwner);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( __xuiStatusBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
+		iRet = __xuiStatusBarSetHover(pWidget, pData, iIndex);
+		if ( iRet != XUI_OK ) return iRet;
+		iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( iPressed >= 0 && iIndex == iPressed ) {
+			iRet = __xuiStatusBarSelect(pWidget, pData, iIndex);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( __xuiStatusBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
-			iRet = __xuiStatusBarSetHover(pWidget, pData, iIndex);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-			if ( iRet != XUI_OK ) return iRet;
-			if ( iPressed >= 0 && iIndex == iPressed ) {
-				iRet = __xuiStatusBarSelect(pWidget, pData, iIndex);
-				if ( iRet != XUI_OK ) return iRet;
-				return XUI_EVENT_DISPATCH_STOP;
-			}
 		}
 		return XUI_EVENT_DISPATCH_STOP;
+	}
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
 		/* A callback can already have captured this pointer again before delivery. */
 		if ( pEvent->pTarget != pWidget ||
@@ -1126,7 +1154,6 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		float fY;
 		int iContextIndex;
 		int iValue;
-		if ( pData->onContext == NULL ) break;
 		if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU ) {
 			iContextIndex = (pData->iHover >= 0) ? pData->iHover :
 				__xuiStatusBarFindVisibleItem(pData, -1, 1, 0);
@@ -1150,8 +1177,6 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		return __xuiOwnedInvoke_xuiStatusBarSetContextMenu(pWidget,pData,onContext,pContextUser ,iContextIndex,iValue,fX,fY);
 	}
 	case XUI_EVENT_KEY_DOWN:
-		if ( pEvent->pTarget != pWidget || !__xuiStatusBarCanInteract(pWidget) ||
-		     xuiGetFocusWidget(pContext) != pWidget ) return XUI_OK;
 		if ( pEvent->iKey == XUI_KEY_LEFT || pEvent->iKey == XUI_KEY_RIGHT ||
 		     pEvent->iKey == XUI_KEY_HOME || pEvent->iKey == XUI_KEY_END ) {
 			iNext = __xuiStatusBarFindVisibleItem(pData,
@@ -1183,9 +1208,11 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	case XUI_EVENT_VISIBLE_CHANGED:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		if ( !__xuiStatusBarCanInteract(pWidget) ) {
-			return __xuiStatusBarCancelPress(pWidget, pData, 1);
+			iRet = __xuiStatusBarCancelPress(pWidget, pData, 1);
+			if ( iRet != XUI_OK || __xuiStatusBarGetData(pWidget) != pData ) return iRet;
 		}
-		return XUI_OK;
+		return pEvent->iType == XUI_EVENT_ENABLED_CHANGED ?
+			xuiInternalWidgetInvalidatePaintIfNeeded(pWidget) : XUI_OK;
 	case XUI_EVENT_FOCUS:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
@@ -1288,10 +1315,6 @@ static int __xuiStatusBarAccessibleGet(xui_widget pWidget, int iIndex,
 	int iRet;
 
 	if ( pData == NULL || pNode == NULL || iIndex < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiStatusBarResolve(pWidget, pData, &tResolved);
-	/* Publishing a selection change here invalidates the node snapshot in progress. */
-	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 0);
-	if ( iRet != XUI_OK ) return iRet;
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	if ( iIndex == 0 ) {
 		pNode->iId = 1;
@@ -1311,6 +1334,10 @@ static int __xuiStatusBarAccessibleGet(xui_widget pWidget, int iIndex,
 	}
 	iItem = __xuiStatusBarAccessibleItemAt(pData, iIndex - 1);
 	if ( iItem < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	__xuiStatusBarResolve(pWidget, pData, &tResolved);
+	/* Publishing a selection change here invalidates the node snapshot in progress. */
+	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 0);
+	if ( iRet != XUI_OK ) return iRet;
 	pItem = &pData->arrItems[iItem];
 	pNode->iId = (uint64_t)iItem + 2u;
 	pNode->iParentId = 1;
@@ -1944,33 +1971,40 @@ XUI_API int xuiStatusBarIsItemClickable(xui_widget pWidget, int iIndex)
 XUI_API int xuiStatusBarSetItemText(xui_widget pWidget, int iIndex, const char* sText)
 {
 	xui_statusbar_data_t* pData = __xuiStatusBarGetData(pWidget);
+	xui_statusbar_item_t* pItem;
 	const char* sValue = sText != NULL ? sText : "";
 	char* sCopy;
 	char* sOld;
 	const char* sOldValue;
+	uint32_t iDirty;
+	int bAutoWidth;
 	int iOldChangeCount;
 	int iRet;
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->arrItems[iIndex].sText != NULL && strcmp(pData->arrItems[iIndex].sText, sValue) == 0 ) return XUI_OK;
+	pItem = &pData->arrItems[iIndex];
+	if ( pItem->sText != NULL && strcmp(pItem->sText, sValue) == 0 ) return XUI_OK;
 	sCopy = __xuiStatusBarCopyString(sValue);
 	if ( sValue[0] != '\0' && sCopy == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
 	sOld = pData->arrOwnedTexts[iIndex];
-	sOldValue = pData->arrItems[iIndex].sText;
+	sOldValue = pItem->sText;
 	iOldChangeCount = pData->iChangeCount;
 	pData->arrOwnedTexts[iIndex] = sCopy;
-	pData->arrItems[iIndex].sText = sCopy != NULL ? sCopy : "";
+	pItem->sText = sCopy != NULL ? sCopy : "";
+	bAutoWidth = pItem->iType == XUI_STATUSBAR_ITEM_TEXT && pItem->fWidth == 0.0f && pItem->fFlex == 0.0f;
+	iDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	if ( bAutoWidth ) iDirty |= XUI_WIDGET_DIRTY_LAYOUT;
 	__xuiStatusBarMarkChanged(pData);
-	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = xuiWidgetInvalidate(pWidget, iDirty);
 	if ( iRet != XUI_OK ) {
 		pData->arrOwnedTexts[iIndex] = sOld;
-		pData->arrItems[iIndex].sText = sOldValue;
+		pItem->sText = sOldValue;
 		pData->iChangeCount = iOldChangeCount;
 		xrtFree(sCopy);
 		return iRet;
 	}
 	xrtFree(sOld);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
+	if ( bAutoWidth ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	return XUI_OK;
 }
 

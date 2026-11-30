@@ -47,6 +47,11 @@ enum {
 	STATUSBAR_PRESSED_PAINT,
 	STATUSBAR_READ_ONLY,
 	STATUSBAR_CAPTURE_LAYOUT_ERROR,
+	STATUSBAR_FRACTIONAL_FLEX,
+	STATUSBAR_CAPTURE_TRANSFER,
+	STATUSBAR_VISIBLE_UPDATE,
+	STATUSBAR_IGNORED_MEASURE,
+	STATUSBAR_HOST_SHORTCUTS,
 	STATUSBAR_CASE_COUNT
 };
 
@@ -102,6 +107,14 @@ static int __xuiStatusBarContext(xui_widget pWidget, int iIndex, int iValue,
 		if ( pEvents->bClearOnContext ) pEvents->iContextClearResult = xuiStatusBarClear(pWidget);
 	}
 	return XUI_OK;
+}
+
+static int __xuiStatusBarHostShortcut(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	(void)pWidget;
+	(void)pEvent;
+	++*(int*)pUser;
+	return XUI_EVENT_DISPATCH_STOP;
 }
 
 static int __xuiStatusBarLayoutRender(xui_context pContext, xui_surface pTarget)
@@ -849,6 +862,170 @@ static int __xuiStatusBarRegression(int iCase)
 		XUI_TEST_CHECK(xuiStatusBarGetActiveIndex(pBar) == -1 && xuiGetPointerCapture(pContext) == NULL &&
 			tEvents.iSelectCount == 0, "capture-loss cleanup is independent of layout");
 		break;
+	case STATUSBAR_FRACTIONAL_FLEX: {
+		xui_rect_t tNext;
+		xui_rect_t tLast;
+		XUI_TEST_CHECK(xuiStatusBarClear(pBar) == XUI_OK &&
+			xuiStatusBarGetMetrics(pBar, &tMetrics) == XUI_OK, "prepare fractional flex");
+		tMetrics.fPaddingX = 0.84f;
+		tMetrics.fGap = 0;
+		XUI_TEST_CHECK(xuiStatusBarSetMetrics(pBar, &tMetrics) == XUI_OK &&
+			xuiWidgetSetRect(pBar, (xui_rect_t){20, 100, 310, 28}) == XUI_OK &&
+			xuiStatusBarAddSpacer(pBar, XUI_STATUSBAR_SECTION_LEFT, 67.6f) == 0 &&
+			xuiStatusBarAddText(pBar, XUI_STATUSBAR_SECTION_LEFT, "A", 0, 1, 11) == 1 &&
+			xuiStatusBarAddText(pBar, XUI_STATUSBAR_SECTION_LEFT, "B", 0, 1, 22) == 2 &&
+			xuiStatusBarAddText(pBar, XUI_STATUSBAR_SECTION_LEFT, "C", 0, 1, 33) == 3 &&
+			xuiStatusBarSetItemFlex(pBar, 1, 1) == XUI_OK &&
+			xuiStatusBarSetItemFlex(pBar, 2, 2) == XUI_OK &&
+			xuiStatusBarSetItemFlex(pBar, 3, 9) == XUI_OK, "set weighted cells with a fractional origin");
+		tItem = xuiStatusBarGetItemRect(pBar, 1);
+		tNext = xuiStatusBarGetItemRect(pBar, 2);
+		tLast = xuiStatusBarGetItemRect(pBar, 3);
+		printf("statusbar flex boundary: end=%d next=%d hit=%d\n",
+			tItem.fX + tItem.fW, tNext.fX, xuiStatusBarGetItemAt(pBar, 88, 10));
+		XUI_TEST_CHECK(tItem.fX == 68 && tItem.fW == 20 && tNext.fX == 88 && tNext.fW == 41 &&
+			tLast.fX == 129 && tLast.fW == 180 &&
+			xuiStatusBarGetItemAt(pBar, 87, 10) == 1 && xuiStatusBarGetItemAt(pBar, 88, 10) == 2 &&
+			xuiStatusBarGetItemAt(pBar, 129, 10) == 3 && xuiStatusBarGetItemAt(pBar, 309, 10) == -1,
+			"weighted cells share snapped edges and half-open hits");
+		break;
+	}
+	case STATUSBAR_CAPTURE_TRANSFER:
+		tItem = xuiStatusBarGetItemRect(pBar, 1);
+		iX = tWorld.fX + tItem.fX + tItem.fW / 2;
+		iY = tWorld.fY + tItem.fY + tItem.fH / 2;
+		XUI_TEST_CHECK(__xuiStatusBarDispatchDown(pContext, iX, iY) == XUI_OK &&
+			xuiStatusBarGetActiveIndex(pBar) == 1 && xuiGetPointerCapture(pContext) == pBar,
+			"capture transfer starts with a pressed item");
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiSetPointerCapture(pContext, pRoot) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "transfer capture before queued up is dispatched");
+		printf("statusbar stale up after capture transfer: selects=%d\n", tEvents.iSelectCount);
+		XUI_TEST_CHECK(tEvents.iSelectCount == 0 && xuiStatusBarGetActiveIndex(pBar) == -1 &&
+			xuiGetPointerCapture(pContext) == pRoot, "stale release neither selects nor releases new capture");
+		XUI_TEST_CHECK(xuiReleasePointerCapture(pContext, pRoot) == XUI_OK &&
+			__xuiStatusBarClickItem(pContext, pBar, 1) == XUI_OK && tEvents.iSelectCount == 1,
+			"normal press can start again after capture transfer");
+		break;
+	case STATUSBAR_VISIBLE_UPDATE: {
+		xui_statusbar_colors_t tColors;
+		xui_rect_t tFill;
+		uint32_t iFirstColor;
+		XUI_TEST_CHECK(xuiStatusBarClear(pBar) == XUI_OK &&
+			xuiStatusBarAddProgress(pBar, XUI_STATUSBAR_SECTION_LEFT, 0, 100, 25, 98) == 0 &&
+			xuiStatusBarAddText(pBar, XUI_STATUSBAR_SECTION_RIGHT, "Ready", 72, 1, 1) == 1 &&
+			xuiStatusBarGetColors(pBar, &tColors) == XUI_OK &&
+			xuiTestSurfaceCreate(&tState, &pTarget, 520, 320, XUI_SURFACE_USAGE_TARGET) == XUI_OK &&
+			__xuiStatusBarLayoutRender(pContext, pTarget) == XUI_OK, "render initial status and progress");
+		pCache = xuiWidgetGetCacheSurface(pBar, xuiWidgetGetStateId(pBar));
+		XUI_TEST_CHECK(pCache != NULL && strcmp(xuiTestSurfaceGetLastText(pCache), "Ready") == 0 &&
+			xuiTestSurfaceGetLastTextColor(pCache) == tColors.iTextColor &&
+			xuiTestSurfaceGetLastRectFillColorRect(pCache, tColors.iProgressFillColor).fW == 20,
+			"initial render records normal label and 25 percent fill");
+		XUI_TEST_CHECK(xuiWidgetSetEnabled(pRoot, 0) == XUI_OK &&
+			__xuiStatusBarLayoutRender(pContext, pTarget) == XUI_OK, "render after disabling without a status change");
+		pCache = xuiWidgetGetCacheSurface(pBar, xuiWidgetGetStateId(pBar));
+		XUI_TEST_CHECK(pCache != NULL, "disabled status cache exists");
+		iFirstColor = xuiTestSurfaceGetLastTextColor(pCache);
+		XUI_TEST_CHECK((xuiWidgetGetDirtyFlags(pBar) & XUI_WIDGET_DIRTY_LAYOUT) == 0u &&
+			xuiStatusBarSetItemText(pBar, 1, "Busy") == XUI_OK, "update fixed-width status label after layout");
+		uint32_t iTextDirty = xuiWidgetGetDirtyFlags(pBar);
+		XUI_TEST_CHECK(xuiStatusBarSetProgress(pBar, 0, 75) == XUI_OK &&
+			__xuiStatusBarLayoutRender(pContext, pTarget) == XUI_OK, "render changed status while ancestor is disabled");
+		pCache = xuiWidgetGetCacheSurface(pBar, xuiWidgetGetStateId(pBar));
+		XUI_TEST_CHECK(pCache != NULL, "updated status cache exists");
+		tFill = xuiTestSurfaceGetLastRectFillColorRect(pCache, tColors.iProgressFillColor);
+		printf("statusbar disabled label: color=%08x expected=%08x updated fill=%d text layout dirty=%d\n",
+			(unsigned)iFirstColor, (unsigned)tColors.iDisabledTextColor, tFill.fW,
+			(iTextDirty & XUI_WIDGET_DIRTY_LAYOUT) != 0u);
+		XUI_TEST_CHECK(strcmp(xuiTestSurfaceGetLastText(pCache), "Busy") == 0 && tFill.fW == 60 &&
+			iFirstColor == tColors.iDisabledTextColor &&
+			xuiTestSurfaceGetLastTextColor(pCache) == tColors.iDisabledTextColor,
+			"disabled label repaints without mutation, and updated label and progress remain visible");
+		XUI_TEST_CHECK((iTextDirty & XUI_WIDGET_DIRTY_LAYOUT) == 0u,
+			"fixed-width label invalidates paint without invalidating layout");
+		XUI_TEST_CHECK(xuiWidgetSetEnabled(pRoot, 1) == XUI_OK &&
+			__xuiStatusBarLayoutRender(pContext, pTarget) == XUI_OK, "render re-enabled status");
+		pCache = xuiWidgetGetCacheSurface(pBar, xuiWidgetGetStateId(pBar));
+		XUI_TEST_CHECK(pCache != NULL && xuiTestSurfaceGetLastTextColor(pCache) == tColors.iTextColor,
+			"ancestor re-enable restores normal text paint without a status change");
+		break;
+	}
+	case STATUSBAR_IGNORED_MEASURE: {
+		xui_widget pChild = NULL;
+		xui_event_t tEvent = {.iSize = sizeof(tEvent), .iType = XUI_EVENT_POINTER_MOVE,
+			.fX = tWorld.fX + 10, .fY = tWorld.fY + 10};
+		int iIgnored;
+		int iRoot;
+		XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pChild) == XUI_OK &&
+			xuiWidgetAddChild(pBar, pChild) == XUI_OK && xuiSetFocusWidget(pContext, pBar) == XUI_OK &&
+			xuiStatusBarSetContextMenu(pBar, NULL, NULL) == XUI_OK, "prepare events without a status command");
+		xuiTestProxyResetTextCounters(&tState);
+		tEvent.pTarget = pChild;
+		XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tEvent) == XUI_OK, "unowned descendant move");
+		tEvent.pTarget = pBar;
+		tEvent.iType = XUI_EVENT_POINTER_DOWN;
+		tEvent.iButton = XUI_POINTER_BUTTON_RIGHT;
+		XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tEvent) == XUI_OK, "right down is not a press");
+		tEvent.iType = XUI_EVENT_POINTER_UP;
+		tEvent.iButton = XUI_POINTER_BUTTON_LEFT;
+		XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tEvent) == XUI_OK, "unowned left release");
+		tEvent.iType = XUI_EVENT_CONTEXT_MENU;
+		XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tEvent) == XUI_OK, "context with no callback");
+		tEvent.iType = XUI_EVENT_KEY_DOWN;
+		tEvent.iKey = XUI_KEY_ESCAPE;
+		XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tEvent) == XUI_OK, "unhandled status key");
+		iIgnored = xuiTestProxyGetTextMeasureCount(&tState);
+		xuiTestProxyResetTextCounters(&tState);
+		XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pBar, 0, &tNode) == XUI_OK && tNode.iId == 1 &&
+			tNode.iColumnCount == 3, "status group uses the widget bounds and item count");
+		iRoot = xuiTestProxyGetTextMeasureCount(&tState);
+		printf("statusbar textMeasure: ignored events=%d group node=%d\n", iIgnored, iRoot);
+		XUI_TEST_CHECK(iIgnored == 0 && iRoot == 0, "non-item paths skip natural-width measurement");
+		break;
+	}
+	case STATUSBAR_HOST_SHORTCUTS: {
+		const int arrKeys[] = {XUI_KEY_LEFT, XUI_KEY_RIGHT, XUI_KEY_HOME, XUI_KEY_END, XUI_KEY_ENTER, XUI_KEY_SPACE};
+		const uint32_t arrModifiers[] = {XUI_MOD_CTRL, XUI_MOD_ALT, XUI_MOD_SUPER, XUI_MOD_SHIFT};
+		const int iChordCount = (sizeof(arrKeys) / sizeof(*arrKeys)) * (sizeof(arrModifiers) / sizeof(*arrModifiers));
+		int iHostCalls = 0;
+		int iRouted = 0;
+		int iUnchanged = 0;
+		int iMeasures = 0;
+		int iSelectBefore;
+		XUI_TEST_CHECK(xuiSetFocusWidget(pContext, pBar) == XUI_OK, "focus statusbar before host shortcuts");
+		for ( size_t i = 0; i < sizeof(arrKeys) / sizeof(*arrKeys); ++i ) {
+			for ( size_t j = 0; j < sizeof(arrModifiers) / sizeof(*arrModifiers); ++j ) {
+				int iHostBefore = iHostCalls;
+				iSelectBefore = tEvents.iSelectCount;
+				XUI_TEST_CHECK(xuiHotKeyRegister(pContext, pRoot, arrKeys[i], arrModifiers[j],
+					__xuiStatusBarHostShortcut, &iHostCalls) == XUI_OK && xuiStatusBarSetHoverIndex(pBar, 2) == XUI_OK,
+					"register host shortcut and target middle status item");
+				xuiTestProxyResetTextCounters(&tState);
+				XUI_TEST_CHECK(xuiInputKeyDownEx(pContext, arrKeys[i], arrModifiers[j], &iResult) == XUI_OK,
+					"dispatch modified statusbar key");
+				iRouted += iHostCalls == iHostBefore + 1 &&
+					(iResult & (XUI_INPUT_RESULT_HOTKEY | XUI_INPUT_RESULT_CONSUMED)) ==
+					(XUI_INPUT_RESULT_HOTKEY | XUI_INPUT_RESULT_CONSUMED);
+				iUnchanged += xuiStatusBarGetHoverIndex(pBar) == 2 && tEvents.iSelectCount == iSelectBefore;
+				iMeasures += xuiTestProxyGetTextMeasureCount(&tState);
+			}
+		}
+		printf("statusbar modified keys: host=%d/%d status unchanged=%d/%d textMeasure=%d\n",
+			iRouted, iChordCount, iUnchanged, iChordCount, iMeasures);
+		iSelectBefore = tEvents.iSelectCount;
+		XUI_TEST_CHECK(__xuiStatusBarKey(pContext, XUI_KEY_HOME) == XUI_OK && xuiStatusBarGetHoverIndex(pBar) == 1 &&
+			__xuiStatusBarKey(pContext, XUI_KEY_RIGHT) == XUI_OK && xuiStatusBarGetHoverIndex(pBar) == 2 &&
+			__xuiStatusBarKey(pContext, XUI_KEY_END) == XUI_OK && xuiStatusBarGetHoverIndex(pBar) == 0 &&
+			__xuiStatusBarKey(pContext, XUI_KEY_LEFT) == XUI_OK && xuiStatusBarGetHoverIndex(pBar) == 2 &&
+			__xuiStatusBarKey(pContext, XUI_KEY_ENTER) == XUI_OK && tEvents.iSelectCount == iSelectBefore + 1 &&
+			__xuiStatusBarKey(pContext, XUI_KEY_SPACE) == XUI_OK && tEvents.iSelectCount == iSelectBefore + 2 &&
+			tEvents.iLastIndex == 2 && tEvents.iLastValue == 20,
+			"unmodified keys still rove and activate the visible item");
+		XUI_TEST_CHECK(iRouted == iChordCount && iUnchanged == iChordCount && iMeasures == 0,
+			"modified navigation and activation go to the host without changing or measuring status items");
+		break;
+	}
 	}
 
 cleanup:
