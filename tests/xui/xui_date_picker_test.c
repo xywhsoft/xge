@@ -318,6 +318,20 @@ static int __xuiDatePickerInputText(xui_context pContext, const char* sText)
 	return XUI_OK;
 }
 
+static int __xuiDatePickerDispatchTextPacket(xui_context pContext, xui_widget pPanel, const char* sText)
+{
+	xui_event_t tEvent = {0};
+	size_t iLen = strlen(sText);
+
+	if ( iLen >= sizeof(tEvent.sText) ) return XUI_ERROR_INVALID_ARGUMENT;
+	tEvent.iSize = sizeof(tEvent);
+	tEvent.iType = XUI_EVENT_TEXT;
+	tEvent.pTarget = pPanel;
+	tEvent.iTextSize = (int)iLen;
+	memcpy(tEvent.sText, sText, iLen + 1);
+	return xuiDispatchEvent(pContext, &tEvent);
+}
+
 static int __xuiDatePickerInputWheel(xui_context pContext, xui_widget pPanel, xui_rect_t tRect, float fWheelY)
 {
 	xui_rect_t tWorld;
@@ -907,6 +921,35 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiDatePickerIsOpen(pPicker), "time clamp ok closes");
 	XUI_TEST_CHECK(xuiDatePickerGetValue(pPicker) == __xuiDatePickerTestTime(23, 59, 59), "time edit clamps invalid values");
 
+	{
+		xui_date_picker_test_events_t tBefore = tEvents;
+		xtime tBeforeValue = __xuiDatePickerTestTime(10, 15, 30);
+		xtime tExpected = __xuiDatePickerTestTime(23, 45, 30);
+
+		XUI_TEST_CHECK(xuiDatePickerSetValue(pPicker, tBeforeValue) == XUI_OK &&
+			xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			__xuiDatePickerClickPanelRect(pContext, pPanel, xuiDatePickerGetTimeRect(pPicker, 0, 0)) == XUI_OK &&
+			__xuiDatePickerDispatchTextPacket(pContext, pPanel, "2x") == XUI_OK &&
+			__xuiDatePickerDispatchTextPacket(pContext, pPanel, "123") == XUI_OK &&
+			__xuiDatePickerDispatchTextPacket(pContext, pPanel, "66") == XUI_OK,
+			"reject malformed and overlong hour packets before accepting a valid one");
+		XUI_TEST_EXPECT(tEvents.iChanging == tBefore.iChanging && tEvents.iCommit == tBefore.iCommit &&
+			xuiDatePickerGetValue(pPicker) == tBeforeValue, "text packets do not publish a draft or commit");
+		XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK, "apply the hour edit to the draft");
+		XUI_TEST_EXPECT(tEvents.iChanging == tBefore.iChanging + 1 &&
+			tEvents.tStart == __xuiDatePickerTestTime(23, 15, 30), "valid hour packet replaces selection and clamps to 23");
+		XUI_TEST_CHECK(__xuiDatePickerClickPanelRect(pContext, pPanel, xuiDatePickerGetTimeRect(pPicker, 0, 1)) == XUI_OK &&
+			__xuiDatePickerInputText(pContext, "4") == XUI_OK &&
+			__xuiDatePickerDispatchTextPacket(pContext, pPanel, "12") == XUI_OK &&
+			__xuiDatePickerDispatchTextPacket(pContext, pPanel, "5") == XUI_OK &&
+			__xuiDatePickerClickPanelRect(pContext, pPanel, xuiDatePickerGetFooterRect(pPicker, XUI_DATE_PICKER_FOOTER_OK)) == XUI_OK,
+			"reject a packet too long for the remaining minute field and confirm after a valid append");
+		XUI_TEST_EXPECT(!xuiDatePickerIsOpen(pPicker) && xuiDatePickerGetValue(pPicker) == tExpected &&
+			tEvents.tStart == tExpected && tEvents.iChanging == tBefore.iChanging + 2 &&
+			tEvents.iChange == tBefore.iChange + 1 && tEvents.iCommit == tBefore.iCommit + 1,
+			"mixed scalar and packet time edit confirms the expected value exactly once");
+	}
+
 	iRet = xuiDatePickerSetMode(pPicker, XUI_DATE_PICKER_MODE_DATETIME);
 	XUI_TEST_CHECK(iRet == XUI_OK, "datetime mode");
 	iRet = xuiDatePickerSetValue(pPicker, __xuiDatePickerTestDateTime(2026, 5, 19, 15, 45, 30));
@@ -1146,18 +1189,24 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "year text input");
 	iRet = __xuiDatePickerInputKey(pContext, XUI_KEY_ENTER);
 	XUI_TEST_CHECK(iRet == XUI_OK, "year edit commit");
+	XUI_TEST_EXPECT(__xuiDatePickerFindDay(pPicker, 0, __xuiDatePickerTestDate(2027, 5, 19)) >= 0,
+		"scalar year input changes calendar view");
 	iRet = __xuiDatePickerClickPanelRect(pContext, pPanel, tYearRect);
 	XUI_TEST_CHECK(iRet == XUI_OK, "six digit year field click");
-	iRet = __xuiDatePickerInputText(pContext, "123456");
-	XUI_TEST_CHECK(iRet == XUI_OK, "six digit year text input");
+	XUI_TEST_CHECK(__xuiDatePickerDispatchTextPacket(pContext, pPanel, "12x456") == XUI_OK &&
+		__xuiDatePickerDispatchTextPacket(pContext, pPanel, "1234567") == XUI_OK &&
+		__xuiDatePickerDispatchTextPacket(pContext, pPanel, "123456") == XUI_OK,
+		"reject malformed and overlong year packets before accepting all six valid digits");
 	iRet = __xuiDatePickerInputKey(pContext, XUI_KEY_ENTER);
 	XUI_TEST_CHECK(iRet == XUI_OK, "six digit year edit commit");
+	XUI_TEST_EXPECT(__xuiDatePickerFindDay(pPicker, 0, __xuiDatePickerTestDate(123456, 5, 19)) >= 0,
+		"valid six digit year packet replaces the selection atomically");
 	iRet = __xuiDatePickerClickPanelRect(pContext, pPanel, tMonthRect);
 	XUI_TEST_CHECK(iRet == XUI_OK, "month field click");
 	iRet = __xuiDatePickerClickPanelRect(pContext, pPanel, __xuiDatePickerMonthOptionRect(pPicker, 0, 11));
 	XUI_TEST_CHECK(iRet == XUI_OK, "month option click");
 	iIndex = __xuiDatePickerFindDay(pPicker, 0, __xuiDatePickerTestDate(123456, 12, 19));
-	XUI_TEST_CHECK(iIndex >= 0, "six digit year month combo changes calendar view");
+	XUI_TEST_EXPECT(iIndex >= 0, "six digit year month combo changes calendar view");
 	iRet = __xuiDatePickerInputKey(pContext, XUI_KEY_ESCAPE);
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiDatePickerIsOpen(pPicker), "combo view cancel closes");
 	XUI_TEST_CHECK(xuiDatePickerGetValue(pPicker) == __xuiDatePickerTestDate(2026, 5, 19), "combo view does not commit value");

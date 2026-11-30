@@ -2707,33 +2707,40 @@ static int __xuiDatePickerPanelKeyDown(xui_widget pPanel, xui_widget pOwner, xui
 
 static int __xuiDatePickerPanelText(xui_widget pPanel, xui_widget pOwner, xui_date_picker_data_t* pData, const xui_event_t* pEvent)
 {
-	uint32_t iCodepoint;
+	const char* sInput;
+	char cDigit;
+	int iInputLen;
+	int iStart;
 	int iLimit;
+	int i;
 	int iRet;
 
 	(void)pPanel;
 	if ( (pOwner == NULL) || (pData == NULL) || (pEvent == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !__xuiDatePickerEditing(pData) || pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
-	iCodepoint = pEvent->iCodepoint;
-	if ( iCodepoint == 0 && pEvent->iTextSize > 0 ) {
-		iCodepoint = (uint32_t)(unsigned char)pEvent->sText[0];
+	if ( pEvent->iTextSize > 0 ) {
+		sInput = pEvent->sText;
+		iInputLen = pEvent->iTextSize;
+	} else {
+		if ( pEvent->iCodepoint < '0' || pEvent->iCodepoint > '9' ) return XUI_EVENT_DISPATCH_STOP;
+		cDigit = (char)pEvent->iCodepoint;
+		sInput = &cDigit;
+		iInputLen = 1;
 	}
+	iStart = pData->iEditSelectAll ? 0 : pData->iEditLen;
 	iLimit = (pData->iEditKind == XUI_DATE_PICKER_EDIT_YEAR) ? XUI_DATE_PICKER_YEAR_INPUT_LIMIT : 2;
-	if ( iCodepoint < '0' || iCodepoint > '9' ) return XUI_EVENT_DISPATCH_STOP;
-	if ( pData->iEditSelectAll ) {
-		pData->iEditLen = 0;
-		pData->sEdit[0] = '\0';
-		pData->iEditSelectAll = 0;
+	if ( iInputLen > iLimit - iStart ) return XUI_EVENT_DISPATCH_STOP;
+	for ( i = 0; i < iInputLen; i++ ) {
+		if ( sInput[i] < '0' || sInput[i] > '9' ) return XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( pData->iEditLen < iLimit ) {
-		pData->sEdit[pData->iEditLen++] = (char)iCodepoint;
-		pData->sEdit[pData->iEditLen] = '\0';
-		__xuiDatePickerClampTimeEditText(pData);
-		pData->iEditError = 0;
-		iRet = __xuiDatePickerInvalidateAll(pOwner, pData);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	return XUI_EVENT_DISPATCH_STOP;
+	memcpy(pData->sEdit + iStart, sInput, (size_t)iInputLen);
+	pData->iEditLen = iStart + iInputLen;
+	pData->sEdit[pData->iEditLen] = '\0';
+	pData->iEditSelectAll = 0;
+	__xuiDatePickerClampTimeEditText(pData);
+	pData->iEditError = 0;
+	iRet = __xuiDatePickerInvalidateAll(pOwner, pData);
+	return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 }
 
 static int __xuiDatePickerPanelEvent(xui_widget pPanel, const xui_event_t* pEvent, void* pUser)
