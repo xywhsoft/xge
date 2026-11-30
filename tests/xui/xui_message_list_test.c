@@ -107,6 +107,80 @@ static int __xuiMessageListKey(xui_context pContext, int iKey)
 	return iRet;
 }
 
+static int __xuiMessageListStreamingBody(void)
+{
+	enum { APPENDS = 4096 };
+	xui_context pContext = NULL;
+	xui_widget pList = NULL;
+	xallocationbudget* pBudget = NULL;
+	xallocationscope tScope = {0};
+	xui_message_node_t tNode = {.iSize = sizeof(tNode), .iType = XUI_MESSAGE_NODE_AUXILIARY,
+		.iFlags = XUI_MESSAGE_NODE_FLAG_COLLAPSIBLE | XUI_MESSAGE_NODE_FLAG_COLLAPSED,
+		.sId = "stream", .sText = "seed", .sTitle = "Collapsed stream"};
+	const char* sBody;
+	char sLarge[256];
+	int iReplacements = 0;
+	int iChanges;
+	int bBudgetActive = 0;
+	int iFailed = 0;
+	int iRet;
+
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK &&
+		xuiMessageListCreate(pContext, &pList, NULL) == XUI_OK &&
+		xuiMessageListSetAutoScroll(pList, 0) == XUI_OK &&
+		xuiMessageListSetNodes(pList, &tNode, 1) == XUI_OK, "streaming body setup");
+	for ( int i = 0; i < APPENDS; ++i ) {
+		uintptr_t iBefore = (uintptr_t)xuiMessageListGetNode(pList, 0)->sText;
+		XUI_TEST_CHECK(xuiMessageListAppendNodeText(pList, tNode.sId, "xy") == XUI_OK,
+			"append collapsed message chunk");
+		iReplacements += iBefore != (uintptr_t)xuiMessageListGetNode(pList, 0)->sText;
+	}
+	sBody = xuiMessageListGetNode(pList, 0)->sText;
+	XUI_TEST_CHECK(strlen(sBody) == 4 + APPENDS * 2 && memcmp(sBody, "seed", 4) == 0,
+		"all streamed chunks are present");
+	for ( int i = 0; i < APPENDS; ++i ) {
+		XUI_TEST_CHECK(sBody[4 + i * 2] == 'x' && sBody[5 + i * 2] == 'y',
+			"streamed chunks retain their order");
+	}
+	printf("MessageList stream: %d appends, %d body buffer replacements\n", APPENDS, iReplacements);
+	XUI_TEST_CHECK(xuiMessageListUpdateNodeText(pList, tNode.sId, "seed") == XUI_OK &&
+		xuiMessageListAppendNodeText(pList, tNode.sId, ":") == XUI_OK &&
+		xrtAllocationBudgetCreate(1, &pBudget), "prime shorter streaming body and allocator probe");
+	sBody = xuiMessageListGetNode(pList, 0)->sText;
+	bBudgetActive = xrtAllocationBudgetEnter(pBudget, &tScope);
+	XUI_TEST_CHECK(bBudgetActive, "enter streaming allocation budget");
+	iRet = xuiMessageListAppendNodeText(pList, tNode.sId, sBody + 1);
+	bBudgetActive = !xrtAllocationBudgetLeave(&tScope);
+	xrtClearError();
+	printf("MessageList append borrowed suffix with no allocation available: %d\n", iRet);
+	XUI_TEST_CHECK(!bBudgetActive && iRet == XUI_OK &&
+		strcmp(xuiMessageListGetNode(pList, 0)->sText, "seed:eed:") == 0,
+		"append from inside the same buffer only uses spare storage");
+	memset(sLarge, 'z', sizeof(sLarge) - 1);
+	sLarge[sizeof(sLarge) - 1] = '\0';
+	iChanges = xuiMessageListGetChangeCount(pList);
+	bBudgetActive = xrtAllocationBudgetEnter(pBudget, &tScope);
+	XUI_TEST_CHECK(bBudgetActive, "enter streaming growth failure budget");
+	iRet = xuiMessageListAppendNodeText(pList, tNode.sId, sLarge);
+	bBudgetActive = !xrtAllocationBudgetLeave(&tScope);
+	xrtClearError();
+	XUI_TEST_CHECK(!bBudgetActive && iRet == XUI_ERROR_OUT_OF_MEMORY &&
+		xuiMessageListGetChangeCount(pList) == iChanges &&
+		strcmp(xuiMessageListGetNode(pList, 0)->sText, "seed:eed:") == 0,
+		"failed body growth keeps content and change count");
+	XUI_TEST_CHECK(xuiMessageListAppendNodeText(pList, tNode.sId, sLarge) == XUI_OK &&
+		strlen(xuiMessageListGetNode(pList, 0)->sText) == 9 + sizeof(sLarge) - 1,
+		"streaming resumes after allocation failure");
+	XUI_TEST_CHECK(iReplacements <= 16, "streaming body storage grows geometrically");
+
+cleanup:
+	if ( bBudgetActive ) (void)xrtAllocationBudgetLeave(&tScope);
+	xrtAllocationBudgetFree(pBudget);
+	if ( pList != NULL ) (void)xuiWidgetDestroy(pList);
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_message_node_t arrNodes[5];
@@ -144,6 +218,7 @@ int main(void)
 	int iFailed;
 	int iRet;
 
+	if ( !__xuiMessageListStreamingBody() ) return 1;
 	pContext = NULL;
 	pRoot = NULL;
 	pDialog = NULL;
@@ -338,11 +413,17 @@ int main(void)
 	iRet = xuiMessageListCopySelection(pDialog);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestProxyGetClipboardText(&tState)[0] != 0, "copy selected text");
 	{
-		xui_message_list_copy_state_t tCopy = {&arrNodes[0], 0, 0};
+		xui_message_node_t tExpected = arrNodes[0];
+		xui_message_list_copy_state_t tCopy = {&tExpected, 0, 0};
+		char sExpected[256];
+		snprintf(sExpected, sizeof(sExpected), "%s!", arrNodes[0].sText);
+		tExpected.sText = sExpected;
+		XUI_TEST_CHECK(xuiMessageListAppendNodeText(pDialog, arrNodes[0].sId, "!") == XUI_OK,
+			"warm body storage before nested callbacks");
 		XUI_TEST_CHECK(xuiMessageListSetEvent(pDialog, __xuiMessageListNestedCopy, &tCopy) == XUI_OK &&
 			xuiMessageListCopySelection(pDialog) == XUI_OK &&
 			tCopy.iCount == 2 && tCopy.iPassed == 2,
-			"nested copy callbacks retain the same node text through replacement");
+			"nested copy callbacks retain original body through append with spare capacity and replacement");
 		XUI_TEST_CHECK(xuiMessageListSetEvent(pDialog, __xuiMessageListEvent, arrEvents) == XUI_OK &&
 			xuiMessageListUpdateNodeText(pDialog, arrNodes[0].sId, arrNodes[0].sText) == XUI_OK &&
 			xuiMessageListSetNodeTitle(pDialog, arrNodes[0].sId, arrNodes[0].sTitle) == XUI_OK,

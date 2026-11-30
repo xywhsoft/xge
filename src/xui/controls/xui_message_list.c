@@ -71,6 +71,8 @@ typedef struct xui_message_node_data_t {
 	char* sText;
 	char* sParentId;
 	char* sTitle;
+	int iTextLength;
+	uint32_t iTextCapacity;
 	xui_message_document_binding_t* pDocumentBinding;
     xui_message_document_binding_t* pWorkBinding;
 	int bDocumentSizeExact;
@@ -1028,18 +1030,33 @@ static void __xuiMessageInvalidateNodeTextLayout(xui_message_node_data_t* pNode)
 	pNode->iTextCaretCount = 0;
 }
 
+static int __xuiMessageReplaceBody(xui_message_list_data_t* pData,
+	xui_message_node_data_t* pNode, const char* sText, int iLength)
+{
+	size_t iSize = (size_t)iLength + 1u;
+	char* sCopy = (char*)xrtMalloc(iSize);
+	if ( sCopy == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+	memcpy(sCopy, __xuiMessageText(sText), iSize);
+	__xuiMessageReleaseText(pData, pNode->sText);
+	pNode->sText = sCopy;
+	pNode->iTextLength = iLength;
+	pNode->iTextCapacity = (uint32_t)iSize;
+	return XUI_OK;
+}
+
 static int __xuiMessageCopyNode(xui_message_node_data_t* pDst, const xui_message_node_t* pSrc)
 {
 	int iType;
 	int iRet;
 	int iLength;
+	int iBodyLength = 0;
 	if ( (pDst == NULL) || (pSrc == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pSrc->iSize != 0 && pSrc->iSize < offsetof(xui_message_node_t, sParentId) )
 		return XUI_ERROR_INVALID_ARGUMENT;
 	iRet = __xuiMessageStringLength(pSrc->sId, &iLength);
 	if ( iRet == XUI_OK ) iRet = __xuiMessageStringLength(pSrc->sSender, &iLength);
 	if ( iRet == XUI_OK ) iRet = __xuiMessageStringLength(pSrc->sTime, &iLength);
-	if ( iRet == XUI_OK ) iRet = __xuiMessageStringLength(pSrc->sText, &iLength);
+	if ( iRet == XUI_OK ) iRet = __xuiMessageStringLength(pSrc->sText, &iBodyLength);
 	if ( iRet == XUI_OK && __xuiMessageNodeHasExtension(pSrc) )
 		iRet = __xuiMessageStringLength(pSrc->sParentId, &iLength);
 	if ( iRet == XUI_OK && __xuiMessageNodeHasExtension(pSrc) )
@@ -1055,7 +1072,7 @@ static int __xuiMessageCopyNode(xui_message_node_data_t* pDst, const xui_message
 	iRet = __xuiMessageReplace(NULL, &pDst->sId, pSrc->sId);
 	if ( iRet == XUI_OK ) iRet = __xuiMessageReplace(NULL, &pDst->sSender, pSrc->sSender);
 	if ( iRet == XUI_OK ) iRet = __xuiMessageReplace(NULL, &pDst->sTime, pSrc->sTime);
-	if ( iRet == XUI_OK ) iRet = __xuiMessageReplace(NULL, &pDst->sText, pSrc->sText);
+	if ( iRet == XUI_OK ) iRet = __xuiMessageReplaceBody(NULL, pDst, pSrc->sText, iBodyLength);
 	if ( iRet == XUI_OK ) iRet = __xuiMessageReplace(NULL, &pDst->sParentId, __xuiMessageNodeHasExtension(pSrc) ? pSrc->sParentId : NULL);
 	if ( iRet == XUI_OK ) iRet = __xuiMessageReplace(NULL, &pDst->sTitle, __xuiMessageNodeHasExtension(pSrc) ? pSrc->sTitle : NULL);
 	if ( iRet != XUI_OK ) __xuiMessageFreeNode(NULL, pDst);
@@ -1230,7 +1247,7 @@ static int __xuiMessageEnsureNodeTextLayout(xui_widget pWidget, xui_message_list
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.sText = __xuiMessageText(pNode->sText);
-	tDesc.iTextSize = -1;
+	tDesc.iTextSize = pNode->iTextLength;
 	tDesc.pFont = pFont;
 	tDesc.fMaxWidth = fMaxWidth;
 	tDesc.fMaxHeight = XUI_LAYOUT_UNBOUNDED;
@@ -5045,26 +5062,45 @@ XUI_API int xuiMessageListGetNodeDocumentTableSelection(xui_widget pWidget,
 	return XUI_OK;
 }
 
-static int __xuiMessageAppendText(xui_message_list_data_t* pData, char** ppText, const char* sText)
+static int __xuiMessageBodyObserved(const xui_message_list_data_t* pData, const char* sBody)
 {
+	for ( const xui_message_node_scope_t* pScope = pData->pNodeScope;
+	      pScope != NULL; pScope = pScope->pPrevious ) {
+		if ( pScope->pNode->sText == sBody ) return 1;
+	}
+	return 0;
+}
+
+static int __xuiMessageAppendBody(xui_message_list_data_t* pData,
+	xui_message_node_data_t* pNode, const char* sText)
+{
+	const size_t iMaximum = (size_t)INT_MAX + 1u;
+	size_t iOldLength = (size_t)pNode->iTextLength;
+	size_t iAddLength = strlen(sText);
+	size_t iCapacity = pNode->iTextCapacity;
+	size_t iRequired;
 	char* sNew;
-	const char* sOld;
-	size_t iOldLen;
-	size_t iAddLen;
-	if ( ppText == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	sOld = __xuiMessageText(*ppText);
-	sText = __xuiMessageText(sText);
-	iOldLen = strlen(sOld);
-	iAddLen = strlen(sText);
-	if ( iOldLen > INT_MAX || iAddLen > INT_MAX ||
-	     iOldLen > (size_t)INT_MAX - iAddLen ||
-	     iOldLen > SIZE_MAX - iAddLen - 1u ) return XUI_ERROR_LIMIT_EXCEEDED;
-	sNew = (char*)xrtMalloc(iOldLen + iAddLen + 1u);
-	if ( sNew == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	memcpy(sNew, sOld, iOldLen);
-	memcpy(sNew + iOldLen, sText, iAddLen + 1u);
-	__xuiMessageReleaseText(pData, *ppText);
-	*ppText = sNew;
+
+	if ( iAddLength > (size_t)INT_MAX - iOldLength ) return XUI_ERROR_LIMIT_EXCEEDED;
+	iRequired = iOldLength + iAddLength + 1u;
+	if ( iRequired <= iCapacity && !__xuiMessageBodyObserved(pData, pNode->sText) ) {
+		/* The suffix may borrow bytes from the existing body. */
+		memmove(pNode->sText + iOldLength, sText, iAddLength + 1u);
+	} else {
+		if ( iCapacity < iRequired ) {
+			if ( iCapacity < 32u ) iCapacity = 32u;
+			else iCapacity = iCapacity <= iMaximum / 2u ? iCapacity * 2u : iMaximum;
+			if ( iCapacity < iRequired ) iCapacity = iRequired;
+		}
+		sNew = (char*)xrtMalloc(iCapacity);
+		if ( sNew == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+		memcpy(sNew, pNode->sText, iOldLength);
+		memcpy(sNew + iOldLength, sText, iAddLength + 1u);
+		__xuiMessageReleaseText(pData, pNode->sText);
+		pNode->sText = sNew;
+		pNode->iTextCapacity = (uint32_t)iCapacity;
+	}
+	pNode->iTextLength = (int)(iRequired - 1u);
 	return XUI_OK;
 }
 
@@ -5083,9 +5119,9 @@ static int __xuiMessageInvalidateAfterNodeUpdate(xui_widget pWidget, xui_message
 
 static void __xuiMessageClampNodeSelection(xui_message_list_data_t* pData, int iIndex)
 {
-	const char* sText = __xuiMessageText(pData->arrNodes[iIndex].sText);
-	int iLength;
-	if ( __xuiMessageStringLength(sText, &iLength) != XUI_OK ) return;
+	const xui_message_node_data_t* pNode = &pData->arrNodes[iIndex];
+	const char* sText = __xuiMessageText(pNode->sText);
+	int iLength = pNode->iTextLength;
 	if ( pData->iSelectionAnchorNode == iIndex )
 		pData->iSelectionAnchorOffset = xuiInternalTextGraphemeClamp(sText, iLength, pData->iSelectionAnchorOffset);
 	if ( pData->iSelectionActiveNode == iIndex )
@@ -5095,16 +5131,21 @@ static void __xuiMessageClampNodeSelection(xui_message_list_data_t* pData, int i
 static int xuiMessageListUpdateNodeTextImpl(xui_widget pWidget, const char* sId, const char* sText)
 {
 	xui_message_list_data_t* pData = __xuiMessageListGetData(pWidget);
+	xui_message_node_data_t* pNode;
 	int iIndex;
+	int iLength;
 	int iRet;
 	if ( pData == NULL || sId == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iIndex = __xuiMessageFindNodeById(pData, sId);
 	if ( iIndex < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( strcmp(__xuiMessageText(pData->arrNodes[iIndex].sText),
-		__xuiMessageText(sText)) == 0 ) return XUI_OK;
-	iRet = __xuiMessageReplace(pData, &pData->arrNodes[iIndex].sText, sText);
+	pNode = &pData->arrNodes[iIndex];
+	iRet = __xuiMessageStringLength(sText, &iLength);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiMessageInvalidateNodeTextLayout(&pData->arrNodes[iIndex]);
+	if ( iLength == pNode->iTextLength &&
+	     memcmp(__xuiMessageText(pNode->sText), __xuiMessageText(sText), (size_t)iLength) == 0 ) return XUI_OK;
+	iRet = __xuiMessageReplaceBody(pData, pNode, sText, iLength);
+	if ( iRet != XUI_OK ) return iRet;
+	__xuiMessageInvalidateNodeTextLayout(pNode);
 	__xuiMessageClampNodeSelection(pData, iIndex);
 	return __xuiMessageInvalidateAfterNodeUpdate(pWidget, pData, iIndex);
 }
@@ -5129,7 +5170,7 @@ static int xuiMessageListAppendNodeTextImpl(xui_widget pWidget, const char* sId,
 	iIndex = __xuiMessageFindNodeById(pData, sId);
 	if ( iIndex < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( sText[0] == 0 ) return XUI_OK;
-	iRet = __xuiMessageAppendText(pData, &pData->arrNodes[iIndex].sText, sText);
+	iRet = __xuiMessageAppendBody(pData, &pData->arrNodes[iIndex], sText);
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiMessageInvalidateNodeTextLayout(&pData->arrNodes[iIndex]);
 	__xuiMessageClampNodeSelection(pData, iIndex);
