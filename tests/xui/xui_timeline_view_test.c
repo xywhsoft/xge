@@ -1,6 +1,7 @@
 #include "xui.h"
 #include "xui_test_proxy.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -346,7 +347,263 @@ static int __xuiTimelineFrameRender(xui_widget pWidget, int iLayer, int iFrame, 
 	return 0;
 }
 
-int main(void)
+typedef struct timeline_audit_data_t {
+	xui_proxy pProxy;
+	xui_rect_t tPaintCell;
+	xui_timeline_hit_t tContextHit;
+	int iSeenClips;
+	int iFrames;
+	int iUnexpectedFrames;
+	int iCalls;
+	int iClicks;
+	int iResult;
+} timeline_audit_data_t;
+
+static xui_draw_line_proc onAuditDrawLine;
+static int iAuditLines;
+static int bAuditDense;
+
+static int __xuiTimelineAuditLine(xui_proxy pProxy, xui_draw_context pDraw,
+	float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+{
+	if ( bAuditDense && ++iAuditLines > 2048 ) return XUI_ERROR_INVALID_STATE;
+	return onAuditDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
+}
+
+static int __xuiTimelineAuditLayer(xui_widget pWidget, int iLayer, const xui_timeline_layer_t* pLayer,
+	xui_draw_context pDraw, xui_rect_t tRect, int iState, void* pUser)
+{
+	timeline_audit_data_t* pData = pUser;
+	xui_rect_t tClip;
+	int bClip;
+	if ( pData->pProxy->drawClipGet(pData->pProxy, pDraw, &tClip, &bClip) == XUI_OK && bClip &&
+	     tClip.fX == 0.0f && tClip.fY == 24.0f && tClip.fW == 100.0f ) pData->iSeenClips |= 1;
+	return 0;
+}
+
+static int __xuiTimelineAuditRuler(xui_widget pWidget, int iFrame,
+	xui_draw_context pDraw, xui_rect_t tRect, int iState, void* pUser)
+{
+	timeline_audit_data_t* pData = pUser;
+	xui_rect_t tClip;
+	int bClip;
+	if ( pData->pProxy->drawClipGet(pData->pProxy, pDraw, &tClip, &bClip) == XUI_OK && bClip &&
+	     tClip.fX == 100.0f && tClip.fY == 0.0f && tClip.fH == 24.0f ) pData->iSeenClips |= 2;
+	return 0;
+}
+
+static int __xuiTimelineAuditFrame(xui_widget pWidget, int iLayer, int iFrame,
+	const xui_timeline_frame_t* pFrame, xui_draw_context pDraw, xui_rect_t tRect, int iState, void* pUser)
+{
+	timeline_audit_data_t* pData = pUser;
+	pData->iFrames++;
+	pData->tPaintCell = tRect;
+	if ( iLayer != 0 || iFrame != 2 ) pData->iUnexpectedFrames++;
+	return 0;
+}
+
+static int __xuiTimelineAuditContext(xui_widget pWidget, const xui_timeline_hit_t* pHit, void* pUser)
+{
+	timeline_audit_data_t* pData = pUser;
+	pData->tContextHit = *pHit;
+	return 0;
+}
+
+static int __xuiTimelineAuditTrim(xui_widget pWidget, int iOldFrame, int iNewFrame, void* pUser)
+{
+	timeline_audit_data_t* pData = pUser;
+	pData->iCalls++;
+	pData->iResult = xuiTimeLineViewSetFrameCount(pWidget, 8);
+	return 1;
+}
+
+static void __xuiTimelineAuditRemove(xui_widget pWidget, int iOldFrame, int iNewFrame, void* pUser)
+{
+	timeline_audit_data_t* pData = pUser;
+	pData->iCalls++;
+	pData->iResult = xuiTimeLineViewRemoveLayer(pWidget, 0);
+}
+
+static void __xuiTimelineAuditClick(xui_widget pWidget, int iLayer, int iFrame,
+	int iButton, int iModifiers, void* pUser)
+{
+	timeline_audit_data_t* pData = pUser;
+	pData->iClicks++;
+}
+
+static void __xuiTimelineAuditHide(xui_widget pWidget, int iLayer, int iFrame,
+	int iButton, int iModifiers, void* pUser)
+{
+	timeline_audit_data_t* pData = pUser;
+	pData->iClicks++;
+	pData->iResult = xuiWidgetSetVisible(pWidget, 0);
+}
+
+static int __xuiTimelineRunAudit(void)
+{
+	const int iParityFrame = 10000003;
+	const xui_timeline_view_desc_t tDesc = {.iSize=sizeof(tDesc), .iFrameCount=1000,
+		.fLayerHeaderWidth=100, .fFrameWidth=10, .fRowHeight=20, .fRulerHeight=24,
+		.iScrollbarMode=XUI_SCROLLBAR_MODE_FULL};
+	xui_test_proxy_state_t tState;
+	timeline_audit_data_t tAudit = {0};
+	xui_timeline_hit_t tHit;
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL;
+	xui_widget pTimeline = NULL;
+	xui_surface pTarget = NULL;
+	int iFailed = 0;
+	int iRet;
+	int i;
+	int iMiddleLines;
+	float fOffset;
+
+#define AUDIT_EXPECT(expr, msg) do { \
+	if ( !(expr) ) { printf("timeline audit failed: %s\n", (msg)); iFailed++; } \
+} while ( 0 )
+
+	xuiTestProxyInit(&tState);
+	onAuditDrawLine = tState.tProxy.drawLine;
+	tState.tProxy.drawLine = __xuiTimelineAuditLine;
+	tAudit.pProxy = &tState.tProxy;
+	iRet = xuiCreate(&pContext);
+	if ( iRet == XUI_OK ) iRet = xuiSetProxy(pContext, &tState.tProxy);
+	if ( iRet == XUI_OK ) iRet = xuiInputViewport(pContext, 760, 420);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(pContext, &pRoot);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 760, 420});
+	if ( iRet == XUI_OK ) iRet = xuiSetRootWidget(pContext, pRoot);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewCreate(pContext, &pTimeline, &tDesc);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pTimeline, (xui_rect_t){20, 20, 320, 130});
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pTimeline);
+	for ( i = 0; i < 12 && iRet == XUI_OK; ++i ) iRet = xuiTimeLineViewAddLayer(pTimeline, "audit", NULL);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrame(pTimeline, 0, 2, XUI_TIMELINE_FRAME_KEY, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrame(pTimeline, 8, 2, XUI_TIMELINE_FRAME_KEY, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrame(pTimeline, 0, 0, XUI_TIMELINE_FRAME_KEY, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetRenderers(pTimeline, __xuiTimelineAuditLayer,
+		__xuiTimelineAuditRuler, __xuiTimelineAuditFrame, NULL, &tAudit);
+	if ( iRet == XUI_OK ) iRet = xuiTestSurfaceCreate(&tState, &pTarget, 760, 420, XUI_SURFACE_USAGE_TARGET);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetOffset(pTimeline, 15, 10);
+	XUI_TEST_CHECK(iRet == XUI_OK, "timeline audit fixture");
+	iRet = __xuiTimelineTestRender(pContext, pTarget);
+	AUDIT_EXPECT(iRet == XUI_OK && tAudit.iSeenClips == 3, "fixed headers clip their callbacks to separate regions");
+	AUDIT_EXPECT(iRet == XUI_OK && tAudit.iFrames == 1 && tAudit.iUnexpectedFrames == 0,
+		"only intersecting sparse records invoke frame renderers");
+	iRet = xuiTimeLineViewHitTest(pTimeline, 101, 24, &tHit);
+	AUDIT_EXPECT(iRet == XUI_OK && tHit.iType == XUI_TIMELINE_HIT_FRAME && tHit.iLayer == 0 && tHit.iFrame == 1,
+		"ruler bottom belongs to the frame grid");
+	iRet = xuiTimeLineViewHitTest(pTimeline, 100, 40, &tHit);
+	AUDIT_EXPECT(iRet == XUI_OK && tHit.iType == XUI_TIMELINE_HIT_FRAME && tHit.iLayer == 1 && tHit.iFrame == 1,
+		"layer header right edge belongs to the frame grid");
+	iRet = xuiTimeLineViewHitTest(pTimeline, 318, 128, &tHit);
+	AUDIT_EXPECT(iRet == XUI_OK && tHit.iType == XUI_TIMELINE_HIT_NONE,
+		"reserved scrollbar corner is not a frame cell");
+	iRet = xuiTimeLineViewSelectFrame(pTimeline, 0, 2, 1);
+	if ( iRet == XUI_OK ) iRet = __xuiTimelineTestRightClick(pContext, 155, 28);
+	AUDIT_EXPECT(iRet == XUI_OK && xuiTimeLineViewIsFrameSelected(pTimeline, 0, 2) && xuiOverlayTop(pContext) == NULL,
+		"right-clicking the ruler does not discard the frame selection");
+
+	iRet = xuiTimeLineViewSetCurrentFrame(pTimeline, 0);
+	if ( iRet == XUI_OK ) iRet = xuiSetFocusWidget(pContext, pTimeline);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetCurrentFrameCallbacks(pTimeline, __xuiTimelineAuditTrim, NULL, &tAudit);
+	if ( iRet == XUI_OK ) iRet = xuiInputKeyDown(pContext, XUI_KEY_END, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	AUDIT_EXPECT(iRet == XUI_OK && tAudit.iCalls == 1 && tAudit.iResult == XUI_OK &&
+		xuiTimeLineViewGetFrameCount(pTimeline) == 8 && xuiTimeLineViewGetCurrentFrame(pTimeline) == 0,
+		"keyboard End does not publish a frame removed by its changing callback");
+
+	iRet = xuiTimeLineViewSetCurrentFrameCallbacks(pTimeline, NULL, NULL, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrameCount(pTimeline, 1000);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetCurrentFrame(pTimeline, 0);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewClearSelection(pTimeline);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetOffset(pTimeline, 0, 0);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetCurrentFrameCallbacks(pTimeline, NULL, __xuiTimelineAuditRemove, &tAudit);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrameClick(pTimeline, __xuiTimelineAuditClick, NULL, &tAudit);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerDown(pContext, 145, 52, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	AUDIT_EXPECT(iRet == XUI_OK && tAudit.iCalls == 2 && tAudit.iResult == XUI_OK && tAudit.iClicks == 0 &&
+		xuiTimeLineViewGetSelectionCount(pTimeline) == 0 && xuiGetPointerCapture(pContext) == NULL,
+		"removing the pressed layer in a callback does not select/click its replacement or capture");
+	(void)xuiInputPointerUp(pContext, 145, 52, XUI_POINTER_BUTTON_LEFT, 0);
+	(void)xuiDispatchPendingEvents(pContext);
+
+	tAudit.iClicks = 0;
+	iRet = xuiTimeLineViewSetCurrentFrameCallbacks(pTimeline, NULL, NULL, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrameClick(pTimeline, __xuiTimelineAuditHide, NULL, &tAudit);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerDown(pContext, 155, 52, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	AUDIT_EXPECT(iRet == XUI_OK && tAudit.iClicks == 1 && tAudit.iResult == XUI_OK &&
+		xuiGetPointerCapture(pContext) == NULL, "frame click hiding the timeline does not acquire capture");
+	(void)xuiInputPointerUp(pContext, 155, 52, XUI_POINTER_BUTTON_LEFT, 0);
+	(void)xuiDispatchPendingEvents(pContext);
+
+	iRet = xuiWidgetSetVisible(pTimeline, 1);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetRenderers(pTimeline, NULL, NULL, NULL, NULL, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrameWidthRange(pTimeline, 0x1p-20f, 40);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrameWidth(pTimeline, 0x1p-20f);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrameCount(pTimeline, INT_MAX);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetOffset(pTimeline, 1500, 0);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewGetOffset(pTimeline, &fOffset, NULL);
+	XUI_TEST_CHECK(iRet == XUI_OK && fOffset == 1500, "dense timeline accepts subpixel width and a large offset");
+	iRet = xuiTimeLineViewHitTest(pTimeline, 228, 34, &tHit);
+	AUDIT_EXPECT(iRet == XUI_OK && tHit.iType == XUI_TIMELINE_HIT_FRAME && tHit.iFrame == 1707081728,
+		"dense hit test resolves a frame at a large offset");
+	bAuditDense = 1;
+	iRet = xuiWidgetInvalidate(pTimeline, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK ) iRet = __xuiTimelineTestRender(pContext, pTarget);
+	AUDIT_EXPECT(iRet == XUI_OK && iAuditLines > 500 && iAuditLines <= 2048,
+		"dense rendering emits visible grid lines within a pixel-scale budget");
+	iMiddleLines = iAuditLines;
+	iAuditLines = 0;
+	iRet = xuiTimeLineViewSetOffset(pTimeline, 3000, 0);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewGetOffset(pTimeline, &fOffset, NULL);
+	XUI_TEST_CHECK(iRet == XUI_OK && fOffset == 1836, "dense timeline scrolls to the last viewport");
+	iRet = __xuiTimelineTestRender(pContext, pTarget);
+	AUDIT_EXPECT(iRet == XUI_OK && iAuditLines > 500 && iAuditLines <= 2048,
+		"programmatic offset repaints the dense grid at the INT_MAX end");
+	printf("timeline audit: dense line calls=%d middle, %d end\n", iMiddleLines, iAuditLines);
+	iAuditLines = 0;
+	iRet = xuiTimeLineViewEnsureFrameVisible(pTimeline, 0, 0);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewGetOffset(pTimeline, &fOffset, NULL);
+	if ( iRet == XUI_OK ) iRet = __xuiTimelineTestRender(pContext, pTarget);
+	AUDIT_EXPECT(iRet == XUI_OK && fOffset == 0 && iAuditLines > 500 && iAuditLines <= 2048,
+		"ensure-frame-visible repaints the dense grid at the start");
+	printf("timeline audit: dense line calls=%d start\n", iAuditLines);
+
+	bAuditDense = 0;
+	tAudit.iFrames = 0;
+	iRet = xuiTimeLineViewSetFrameCount(pTimeline, 12000000);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrameWidth(pTimeline, 10);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrame(pTimeline, 0, iParityFrame, XUI_TIMELINE_FRAME_KEY, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetCurrentFrame(pTimeline, iParityFrame);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetRenderers(pTimeline, NULL, NULL, __xuiTimelineAuditFrame, NULL, &tAudit);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetContextMenu(pTimeline, __xuiTimelineAuditContext, NULL, &tAudit);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetOffset(pTimeline, 100000000, 0);
+	if ( iRet == XUI_OK ) iRet = xuiSetFocusWidget(pContext, pTimeline);
+	if ( iRet == XUI_OK ) iRet = __xuiTimelineTestRender(pContext, pTarget);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewHitTest(pTimeline, 135, 34, &tHit);
+	if ( iRet == XUI_OK ) iRet = xuiInputKeyDown(pContext, XUI_KEY_CONTEXT_MENU, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	AUDIT_EXPECT(iRet == XUI_OK && tAudit.iFrames == 1 && tHit.iLayer == 0 &&
+		tHit.iFrame == iParityFrame && tAudit.tContextHit.iLayer == 0 && tAudit.tContextHit.iFrame == iParityFrame &&
+		tHit.tRect.fX == 130 && tHit.tRect.fX == 100 + tAudit.tPaintCell.fX &&
+		tHit.tRect.fY == 24 + tAudit.tPaintCell.fY &&
+		tHit.tRect.fW == tAudit.tPaintCell.fW && tHit.tRect.fH == tAudit.tPaintCell.fH &&
+		tAudit.tContextHit.tRect.fX == tHit.tRect.fX && tAudit.tContextHit.tRect.fY == tHit.tRect.fY &&
+		tAudit.tContextHit.tRect.fW == tHit.tRect.fW && tAudit.tContextHit.tRect.fH == tHit.tRect.fH,
+		"keyboard context anchor, hit rect, and frame paint agree at a large offset");
+	printf("timeline audit: %d failing checks\n", iFailed);
+
+cleanup:
+	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed != 0;
+#undef AUDIT_EXPECT
+}
+
+int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t tState;
 	xui_context pContext;
@@ -394,6 +651,8 @@ int main(void)
 	float fFrameWidthBefore;
 	float fOffsetX;
 	char sLongUtf8[128];
+
+	if ( argc == 2 && strcmp(argv[1], "--audit") == 0 ) return __xuiTimelineRunAudit();
 
 	pContext = NULL;
 	pRoot = NULL;

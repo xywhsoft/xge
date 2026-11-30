@@ -35,5 +35,11 @@ if %errorlevel% neq 0 (
 	exit /b %errorlevel%
 )
 
+%OUT% --audit
+if %errorlevel% neq 0 (
+	echo [XUI] Timeline audit failed
+	exit /b %errorlevel%
+)
+
 echo [XUI] Tests passed: %OUT%
 endlocal

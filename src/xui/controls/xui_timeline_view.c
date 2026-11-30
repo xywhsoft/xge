@@ -73,6 +73,8 @@ typedef struct xui_timeline_view_data_t {
 	int bDraggingPlayhead;
 	int bDraggingSelection;
 	xui_pointer_owner_t tPointerOwner;
+	/* A callback can cancel an in-flight gesture while leaving the widget alive. */
+	uint32_t iInteractionGeneration;
 	int bDragMoved;
 	int bDragSelectingState;
 	int iDragLayer;
@@ -253,6 +255,13 @@ static int __xuiTimeLineCanInteract(xui_widget pWidget)
 {
 	return xuiWidgetGetEffectiveEnabled(pWidget) &&
 		xuiWidgetGetEffectiveVisible(pWidget);
+}
+
+static int __xuiTimeLineInteractionContinues(xui_context pContext, xui_widget pWidget,
+	const xui_timeline_view_data_t* pData, uint32_t iGeneration)
+{
+	return __xuiTimeLineAlive(pContext, pWidget, pData) && __xuiTimeLineCanInteract(pWidget) &&
+		pData->iInteractionGeneration == iGeneration;
 }
 
 static float __xuiTimeLineMax(float a, float b) { return (a > b) ? a : b; }
@@ -460,9 +469,16 @@ static xui_rect_t __xuiTimeLineLocalRect(xui_widget pWidget)
 	return tRect;
 }
 
-static xui_rect_t __xuiTimeLineFrameRect(xui_widget pWidget, const xui_timeline_view_data_t* pData)
+static xui_rect_t __xuiTimeLineViewportRect(xui_widget pWidget, const xui_timeline_view_data_t* pData)
 {
 	xui_rect_t tRect;
+	if ( pData->pFrame != NULL ) {
+		xui_rect_t tFrame = xuiWidgetGetRect(pData->pFrame);
+		tRect = xuiScrollFrameGetViewportRect(pData->pFrame);
+		tRect.fX += tFrame.fX;
+		tRect.fY += tFrame.fY;
+		return tRect;
+	}
 	tRect = __xuiTimeLineLocalRect(pWidget);
 	tRect.fX += pData->fLayerHeaderWidth;
 	tRect.fY += pData->fRulerHeight;
@@ -539,13 +555,53 @@ static int __xuiTimeLineLayerAt(const xui_timeline_view_data_t* pData, float fCo
 	return -1;
 }
 
-static int __xuiTimeLineFrameAt(const xui_timeline_view_data_t* pData, float fContentX)
+static int __xuiTimeLineFrameAt(const xui_timeline_view_data_t* pData, double fContentX)
 {
-	int iFrame;
-	if ( pData->fFrameWidth <= 0.0f ) return -1;
-	iFrame = (int)floorf(fContentX / pData->fFrameWidth);
-	if ( (iFrame < 0) || (iFrame >= pData->iTotalFrames) ) return -1;
-	return iFrame;
+	double fFrame = fContentX / pData->fFrameWidth;
+	return (fFrame >= 0.0 && fFrame < pData->iTotalFrames) ? (int)fFrame : -1;
+}
+
+static void __xuiTimeLineVisibleFrames(const xui_timeline_view_data_t* pData,
+	float fOffset, float fWidth, int* pFirst, int* pEnd)
+{
+	double fFirst = (double)fOffset / pData->fFrameWidth;
+	double fEnd = ((double)fOffset + fWidth) / pData->fFrameWidth;
+	*pFirst = fFirst >= pData->iTotalFrames ? pData->iTotalFrames : (int)fFirst;
+	*pEnd = fEnd >= pData->iTotalFrames ? pData->iTotalFrames : (int)ceil(fEnd);
+}
+
+static int __xuiTimeLineGridStep(const xui_timeline_view_data_t* pData)
+{
+	/* At subpixel zoom, sample grid lines rather than visiting every frame. */
+	double fStep = ceil(1.0 / pData->fFrameWidth);
+	return fStep >= pData->iTotalFrames ? pData->iTotalFrames : (int)fStep;
+}
+
+static int64_t __xuiTimeLineAlignFrame(int iFirst, int64_t iStep)
+{
+	return ((iFirst + iStep - 1) / iStep) * iStep;
+}
+
+static float __xuiTimeLineFrameX(const xui_timeline_view_data_t* pData, int iFrame, float fOffset)
+{
+	return (float)((double)iFrame * pData->fFrameWidth - fOffset);
+}
+
+static xui_rect_t __xuiTimeLineCellRect(const xui_timeline_view_data_t* pData, xui_rect_t tViewport,
+	int iLayer, int iFrame, float fOffsetX, float fOffsetY)
+{
+	return (xui_rect_t){
+		tViewport.fX + __xuiTimeLineFrameX(pData, iFrame, fOffsetX),
+		tViewport.fY + (__xuiTimeLineLayerTop(pData, iLayer) - fOffsetY),
+		pData->fFrameWidth,
+		__xuiTimeLineLayerHeight(pData, iLayer)
+	};
+}
+
+static int __xuiTimeLineContains(xui_rect_t tRect, float fX, float fY)
+{
+	return fX >= tRect.fX && fY >= tRect.fY &&
+		fX < tRect.fX + tRect.fW && fY < tRect.fY + tRect.fH;
 }
 
 static int __xuiTimeLineFindFrame(const xui_timeline_view_data_t* pData, int iLayer, int iFrame)
@@ -1114,7 +1170,8 @@ static int __xuiTimeLineSetCurrentFrameInternal(xui_widget pWidget, xui_timeline
 		int bAllowed;
 		XUI_INTERNAL_CALLBACK_RESULT(pWidget, pData->onCurrentChanging, xui_timeline_current_frame_changing_proc, pData->pCurrentChangingUser, bAllowed, 0, pWidget, iOld, iFrame);
 		if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_OK;
-		if ( !bAllowed || pData->iCurrentFrameChangeCount != iGeneration || pData->iCurrentFrame != iOld ) return XUI_OK;
+		if ( !bAllowed || pData->iCurrentFrameChangeCount != iGeneration ||
+		     pData->iCurrentFrame != iOld || iFrame >= pData->iTotalFrames ) return XUI_OK;
 	}
 	pData->iCurrentFrame = iFrame;
 	pData->iCurrentFrameChangeCount++;
@@ -1279,7 +1336,7 @@ static int __xuiTimeLineRenderLayers(xui_widget pWidget, xui_draw_context pDraw,
 	for ( i = 0; i < pData->iLayerCount; i++ ) {
 		fH = __xuiTimeLineLayerHeight(pData, i);
 		fY = tLayerRect.fY + arrLayerTop[i] - fOffsetY;
-		if ( (fY + fH < tLayerRect.fY) || (fY > tLayerRect.fY + tLayerRect.fH) ) continue;
+		if ( fY + fH <= tLayerRect.fY || fY >= tLayerRect.fY + tLayerRect.fH ) continue;
 		tRow = xuiInternalSnapRect((xui_rect_t){tLayerRect.fX, fY, tLayerRect.fW, fH});
 		iState = __xuiTimeLineLayerState(pData, i);
 		iFill = ((i & 1) != 0) ? pPaint->tColors.iLayerAltColor : pPaint->tColors.iLayerColor;
@@ -1333,10 +1390,12 @@ static int __xuiTimeLineRenderRuler(xui_widget pWidget, xui_draw_context pDraw, 
 	xui_rect_t tTick;
 	float fOffsetX;
 	float fX;
+	float fLabelWidth;
 	int iFrame0;
 	int iFrame1;
-	int iFrame;
-	int iStep;
+	int iGridStep;
+	int64_t iFrame;
+	int64_t iLabelStep;
 	int iRet;
 	int iGeneration;
 	int bHandled;
@@ -1346,13 +1405,17 @@ static int __xuiTimeLineRenderRuler(xui_widget pWidget, xui_draw_context pDraw, 
 	__xuiTimeLineScrollOffset(pData, &fOffsetX, NULL);
 	iRet = __xuiTimeLineDrawFill(pProxy, pDraw, tRuler, pPaint->tColors.iRulerColor);
 	if ( iRet != XUI_OK ) return iRet;
-	iFrame0 = __xuiTimeLineClampInt((int)floorf(fOffsetX / pData->fFrameWidth) - 1, 0, pData->iTotalFrames - 1);
-	iFrame1 = __xuiTimeLineClampInt((int)ceilf((fOffsetX + tRuler.fW) / pData->fFrameWidth) + 1, 0, pData->iTotalFrames - 1);
-	iStep = (pData->fFrameWidth < 8.0f) ? 10 : ((pData->fFrameWidth < 14.0f) ? 5 : 1);
-	for ( iFrame = iFrame0; iFrame <= iFrame1; iFrame++ ) {
-		fX = tRuler.fX + (float)iFrame * pData->fFrameWidth - fOffsetX;
-		if ( (iFrame % iStep) == 0 ) {
-			tTick = xuiInternalSnapRect((xui_rect_t){fX, tRuler.fY + 1.0f, pData->fFrameWidth, tRuler.fH - 2.0f});
+	__xuiTimeLineVisibleFrames(pData, fOffsetX, tRuler.fW, &iFrame0, &iFrame1);
+	iGridStep = __xuiTimeLineGridStep(pData);
+	iLabelStep = (pData->fFrameWidth < 1.0f) ? (int64_t)iGridStep * 80 :
+		(pData->fFrameWidth < 8.0f) ? 10 : (pData->fFrameWidth < 14.0f) ? 5 : 1;
+	fLabelWidth = (pData->fFrameWidth < 1.0f) ?
+		(float)((double)iLabelStep * pData->fFrameWidth) : pData->fFrameWidth;
+	for ( iFrame = __xuiTimeLineAlignFrame(iFrame0, iGridStep); iFrame < iFrame1; iFrame += iGridStep ) {
+		int bStrong = (iFrame / iGridStep % 5) == 0;
+		fX = tRuler.fX + __xuiTimeLineFrameX(pData, (int)iFrame, fOffsetX);
+		if ( (iFrame % iLabelStep) == 0 ) {
+			tTick = xuiInternalSnapRect((xui_rect_t){fX, tRuler.fY + 1.0f, fLabelWidth, tRuler.fH - 2.0f});
 			if ( pData->onRulerRender != NULL ) {
 				xui_timeline_ruler_renderer_proc onRender = pData->onRulerRender;
 				void* pUser = pData->pRulerRenderUser;
@@ -1362,21 +1425,21 @@ static int __xuiTimeLineRenderRuler(xui_widget pWidget, xui_draw_context pDraw, 
 				if ( iRet != XUI_OK ) return iRet;
 				bHandled = 0;
 				if ( pData->iChangeCount == iGeneration )
-					bHandled = onRender(pWidget, iFrame, pDraw, tTick,
+					bHandled = onRender(pWidget, (int)iFrame, pDraw, tTick,
 						(iFrame == pData->iCurrentFrame) ? XUI_TIMELINE_STATE_CURRENT : 0, pUser);
 				iRet = xuiInternalCallbackSnapshotEnd(&tSnapshot, XUI_OK);
 				if ( iRet != XUI_OK ) return iRet;
 				if ( !__xuiTimeLineAlive(pContext, pWidget, pData) || pData->iChangeCount != iGeneration ) return XUI_TIMELINE_RENDER_ABORTED;
 				if ( bHandled ) continue;
 			}
-			snprintf(sText, sizeof(sText), "%d", iFrame + 1);
+			snprintf(sText, sizeof(sText), "%d", (int)iFrame + 1);
 			iRet = __xuiTimeLineDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTick, pPaint->tColors.iMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		iRet = __xuiTimeLineDrawLine(pProxy, pDraw, fX, tRuler.fY + tRuler.fH - ((iFrame % 5) == 0 ? 9.0f : 5.0f), fX, tRuler.fY + tRuler.fH, 1.0f, ((iFrame % 5) == 0) ? pPaint->tColors.iGridStrongColor : pPaint->tColors.iGridColor);
+		iRet = __xuiTimeLineDrawLine(pProxy, pDraw, fX, tRuler.fY + tRuler.fH - (bStrong ? 9.0f : 5.0f), fX, tRuler.fY + tRuler.fH, 1.0f, bStrong ? pPaint->tColors.iGridStrongColor : pPaint->tColors.iGridColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	fX = tRuler.fX + (float)pData->iCurrentFrame * pData->fFrameWidth - fOffsetX;
+	fX = tRuler.fX + __xuiTimeLineFrameX(pData, pData->iCurrentFrame, fOffsetX);
 	if ( (fX >= tRuler.fX - 4.0f) && (fX <= tRuler.fX + tRuler.fW + 4.0f) ) {
 		iRet = __xuiTimeLineDrawLine(pProxy, pDraw, fX + 0.5f, tRuler.fY, fX + 0.5f, tRuler.fY + tRuler.fH, 2.0f, pPaint->tColors.iCurrentColor);
 		if ( iRet != XUI_OK ) return iRet;
@@ -1389,6 +1452,34 @@ static int __xuiTimeLineRenderRuler(xui_widget pWidget, xui_draw_context pDraw, 
 		}
 	}
 	iRet = __xuiTimeLineDrawLine(pProxy, pDraw, tRuler.fX, tRuler.fY + tRuler.fH - 0.5f, tRuler.fX + tRuler.fW, tRuler.fY + tRuler.fH - 0.5f, 1.0f, pPaint->tColors.iBorderColor);
+	return iRet;
+}
+
+static int __xuiTimeLineRenderHeader(xui_widget pWidget, xui_draw_context pDraw,
+	xui_timeline_view_data_t* pData, xui_proxy pProxy, const xui_timeline_paint_t* pPaint,
+	xui_rect_t tRegion, int bRuler)
+{
+	xui_rect_t tOldClip = {0};
+	xui_rect_t tClip = xuiInternalRectIntersect(tRegion, __xuiTimeLineLocalRect(pWidget));
+	int bHadClip = 0;
+	int bCanClip = pProxy->drawClipGet && pProxy->drawClipSet && pProxy->drawClipClear;
+	int iRet;
+	if ( bCanClip ) {
+		iRet = pProxy->drawClipGet(pProxy, pDraw, &tOldClip, &bHadClip);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( bHadClip ) tClip = xuiInternalRectIntersect(tClip, tOldClip);
+	}
+	if ( tClip.fW <= 0.0f || tClip.fH <= 0.0f ) return XUI_OK;
+	if ( bCanClip ) {
+		iRet = pProxy->drawClipSet(pProxy, pDraw, tClip);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	iRet = bRuler ? __xuiTimeLineRenderRuler(pWidget, pDraw, pData, pProxy, pPaint) :
+		__xuiTimeLineRenderLayers(pWidget, pDraw, pData, pProxy, pPaint);
+	if ( bCanClip ) {
+		int iRestore = bHadClip ? pProxy->drawClipSet(pProxy, pDraw, tOldClip) : pProxy->drawClipClear(pProxy, pDraw);
+		if ( iRestore != XUI_OK && (iRet == XUI_OK || iRet == XUI_TIMELINE_RENDER_ABORTED) ) return iRestore;
+	}
 	return iRet;
 }
 
@@ -1429,10 +1520,10 @@ static int __xuiTimeLineCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiTimeLineDrawFill(pProxy, pDraw, tCorner, pPaint->tColors.iCornerColor);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTimeLineRenderRuler(pWidget, pDraw, pData, pProxy, pPaint);
+	iRet = __xuiTimeLineRenderHeader(pWidget, pDraw, pData, pProxy, pPaint, __xuiTimeLineRulerRect(pWidget, pData), 1);
 	if ( iRet == XUI_TIMELINE_RENDER_ABORTED ) return XUI_OK;
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTimeLineRenderLayers(pWidget, pDraw, pData, pProxy, pPaint);
+	iRet = __xuiTimeLineRenderHeader(pWidget, pDraw, pData, pProxy, pPaint, __xuiTimeLineLayerRect(pWidget, pData), 0);
 	if ( iRet == XUI_TIMELINE_RENDER_ABORTED ) return XUI_OK;
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiTimeLineDrawLine(pProxy, pDraw, tCorner.fX, tCorner.fY + tCorner.fH - 0.5f, tCorner.fX + tCorner.fW, tCorner.fY + tCorner.fH - 0.5f, 1.0f, pPaint->tColors.iBorderColor);
@@ -1503,7 +1594,8 @@ static int __xuiTimeLineViewportRender(xui_widget pViewport, xui_draw_context pD
 	int iLayer;
 	int iFrame0;
 	int iFrame1;
-	int iFrame;
+	int iGridStep;
+	int64_t iFirstLine;
 	int i;
 	int iRet;
 	int iState;
@@ -1525,21 +1617,23 @@ static int __xuiTimeLineViewportRender(xui_widget pViewport, xui_draw_context pD
 	__xuiTimeLineScrollOffset(pData, &fOffsetX, &fOffsetY);
 	iRet = __xuiTimeLineDrawFill(pProxy, pDraw, tView, pPaint->tColors.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
-	iFrame0 = __xuiTimeLineClampInt((int)floorf(fOffsetX / pData->fFrameWidth) - 1, 0, pData->iTotalFrames - 1);
-	iFrame1 = __xuiTimeLineClampInt((int)ceilf((fOffsetX + tView.fW) / pData->fFrameWidth) + 1, 0, pData->iTotalFrames - 1);
+	if ( tView.fW <= 0.0f || tView.fH <= 0.0f ) return XUI_OK;
+	__xuiTimeLineVisibleFrames(pData, fOffsetX, tView.fW, &iFrame0, &iFrame1);
+	iGridStep = __xuiTimeLineGridStep(pData);
+	iFirstLine = __xuiTimeLineAlignFrame(iFrame0, iGridStep);
 	for ( iLayer = 0; iLayer < pData->iLayerCount; iLayer++ ) {
 		fH = __xuiTimeLineLayerHeight(pData, iLayer);
 		fY = arrLayerTop[iLayer] - fOffsetY;
-		if ( (fY + fH < 0.0f) || (fY > tView.fH) ) continue;
+		if ( fY + fH <= 0.0f || fY >= tView.fH ) continue;
 		tRow = xuiInternalSnapRect((xui_rect_t){0.0f, fY, tView.fW, fH});
 		iRowColor = ((iLayer & 1) != 0) ? pPaint->tColors.iLayerAltColor : pPaint->tColors.iBackgroundColor;
 		iRet = __xuiTimeLineDrawFill(pProxy, pDraw, tRow, iRowColor);
 		if ( iRet != XUI_OK ) return iRet;
 		iRet = __xuiTimeLineDrawLine(pProxy, pDraw, 0.0f, tRow.fY + tRow.fH - 0.5f, tView.fW, tRow.fY + tRow.fH - 0.5f, 1.0f, pPaint->tColors.iGridColor);
 		if ( iRet != XUI_OK ) return iRet;
-		for ( iFrame = iFrame0; iFrame <= iFrame1; iFrame++ ) {
-			fX = (float)iFrame * pData->fFrameWidth - fOffsetX;
-			iRet = __xuiTimeLineDrawLine(pProxy, pDraw, fX, tRow.fY, fX, tRow.fY + tRow.fH, 1.0f, ((iFrame % 5) == 0) ? pPaint->tColors.iGridStrongColor : pPaint->tColors.iGridColor);
+		for ( int64_t iFrame = iFirstLine; iFrame < iFrame1; iFrame += iGridStep ) {
+			fX = __xuiTimeLineFrameX(pData, (int)iFrame, fOffsetX);
+			iRet = __xuiTimeLineDrawLine(pProxy, pDraw, fX, tRow.fY, fX, tRow.fY + tRow.fH, 1.0f, ((iFrame / iGridStep % 5) == 0) ? pPaint->tColors.iGridStrongColor : pPaint->tColors.iGridColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -1548,14 +1642,14 @@ static int __xuiTimeLineViewportRender(xui_widget pViewport, xui_draw_context pD
 		if ( (pSpan->iLayer < 0) || (pSpan->iLayer >= pData->iLayerCount) ) continue;
 		fH = __xuiTimeLineLayerHeight(pData, pSpan->iLayer);
 		fY = arrLayerTop[pSpan->iLayer] - fOffsetY;
-		if ( (fY + fH < 0.0f) || (fY > tView.fH) ) continue;
+		if ( fY + fH <= 0.0f || fY >= tView.fH ) continue;
 		tSpan = xuiInternalSnapRect((xui_rect_t){
-			(float)pSpan->iStartFrame * pData->fFrameWidth - fOffsetX + 2.0f,
+			__xuiTimeLineFrameX(pData, pSpan->iStartFrame, fOffsetX) + 2.0f,
 			fY + 4.0f,
 			__xuiTimeLineMax(1.0f, (float)(pSpan->iEndFrame - pSpan->iStartFrame + 1) * pData->fFrameWidth - 4.0f),
 			__xuiTimeLineMax(1.0f, fH - 8.0f)
 		});
-		if ( (tSpan.fX + tSpan.fW < 0.0f) || (tSpan.fX > tView.fW) ) continue;
+		if ( tSpan.fX + tSpan.fW <= 0.0f || tSpan.fX >= tView.fW ) continue;
 		iState = __xuiTimeLineFrameState(pData, pSpan->iLayer, pSpan->iStartFrame, XUI_TIMELINE_FRAME_EMPTY, pSpan->iId);
 		if ( pData->onSpanRender != NULL ) {
 			xui_timeline_span_renderer_proc onRender = pData->onSpanRender;
@@ -1581,22 +1675,26 @@ static int __xuiTimeLineViewportRender(xui_widget pViewport, xui_draw_context pD
 	}
 	for ( i = 0; i < pData->iSelectionCount; i++ ) {
 		xui_timeline_selection_t* pSel = &pData->arrSelection[i];
-		if ( (pSel->iLayer < 0) || (pSel->iLayer >= pData->iLayerCount) || (pSel->iFrame < iFrame0) || (pSel->iFrame > iFrame1) ) continue;
+		if ( (pSel->iLayer < 0) || (pSel->iLayer >= pData->iLayerCount) || (pSel->iFrame < iFrame0) || (pSel->iFrame >= iFrame1) ) continue;
 		fH = __xuiTimeLineLayerHeight(pData, pSel->iLayer);
-		tCell = xuiInternalSnapRect((xui_rect_t){(float)pSel->iFrame * pData->fFrameWidth - fOffsetX + 1.0f, arrLayerTop[pSel->iLayer] - fOffsetY + 2.0f, __xuiTimeLineMax(1.0f, pData->fFrameWidth - 2.0f), __xuiTimeLineMax(1.0f, fH - 4.0f)});
+		fY = arrLayerTop[pSel->iLayer] - fOffsetY;
+		if ( fY + fH <= 0.0f || fY >= tView.fH ) continue;
+		tCell = xuiInternalSnapRect((xui_rect_t){__xuiTimeLineFrameX(pData, pSel->iFrame, fOffsetX) + 1.0f, fY + 2.0f, __xuiTimeLineMax(1.0f, pData->fFrameWidth - 2.0f), __xuiTimeLineMax(1.0f, fH - 4.0f)});
 		iRet = __xuiTimeLineDrawFill(pProxy, pDraw, tCell, pPaint->tColors.iSelectedColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	for ( i = 0; i < pData->iFrameRecordCount; i++ ) {
 		xui_timeline_frame_t* pFrame = &pData->arrFrames[i];
-		if ( (pFrame->iLayer < 0) || (pFrame->iLayer >= pData->iLayerCount) || (pFrame->iFrame < iFrame0) || (pFrame->iFrame > iFrame1) ) continue;
+		if ( (pFrame->iLayer < 0) || (pFrame->iLayer >= pData->iLayerCount) || (pFrame->iFrame < iFrame0) || (pFrame->iFrame >= iFrame1) ) continue;
 		fH = __xuiTimeLineLayerHeight(pData, pFrame->iLayer);
-		tCell = xuiInternalSnapRect((xui_rect_t){(float)pFrame->iFrame * pData->fFrameWidth - fOffsetX, arrLayerTop[pFrame->iLayer] - fOffsetY, pData->fFrameWidth, fH});
+		fY = arrLayerTop[pFrame->iLayer] - fOffsetY;
+		if ( fY + fH <= 0.0f || fY >= tView.fH ) continue;
+		tCell = xuiInternalSnapRect((xui_rect_t){__xuiTimeLineFrameX(pData, pFrame->iFrame, fOffsetX), fY, pData->fFrameWidth, fH});
 		iRet = __xuiTimeLineDrawFrameMarker(pWidget, pDraw, pData, pProxy, pFrame->iLayer, pFrame->iFrame, pFrame, tCell, pPaint);
 		if ( iRet == XUI_TIMELINE_RENDER_ABORTED ) return XUI_OK;
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	fX = (float)pData->iCurrentFrame * pData->fFrameWidth - fOffsetX;
+	fX = __xuiTimeLineFrameX(pData, pData->iCurrentFrame, fOffsetX);
 	if ( (fX >= -4.0f) && (fX <= tView.fW + 4.0f) ) {
 		iRet = __xuiTimeLineDrawLine(pProxy, pDraw, fX + 0.5f, 0.0f, fX + 0.5f, tView.fH, 2.0f, pPaint->tColors.iCurrentColor);
 		if ( iRet != XUI_OK ) return iRet;
@@ -1609,11 +1707,11 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 	xui_rect_t tRect;
 	xui_rect_t tRuler;
 	xui_rect_t tLayer;
-	xui_rect_t tFrame;
+	xui_rect_t tViewport;
 	xui_rect_t tBar;
 	float fOffsetX;
 	float fOffsetY;
-	float fContentX;
+	double fContentX;
 	float fContentY;
 	float fRowY;
 	float fRowH;
@@ -1629,19 +1727,20 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 	pHit->iFrame = -1;
 	pHit->iSpanId = -1;
 	tRect = __xuiTimeLineLocalRect(pWidget);
-	if ( (fX < 0.0f) || (fY < 0.0f) || (fX > tRect.fW) || (fY > tRect.fH) ) return XUI_OK;
+	if ( !__xuiTimeLineContains(tRect, fX, fY) ) return XUI_OK;
 	__xuiTimeLineScrollOffset(pData, &fOffsetX, &fOffsetY);
 	tRuler = __xuiTimeLineRulerRect(pWidget, pData);
 	tLayer = __xuiTimeLineLayerRect(pWidget, pData);
-	tFrame = __xuiTimeLineFrameRect(pWidget, pData);
+	tViewport = __xuiTimeLineViewportRect(pWidget, pData);
 	if ( pData->pFrame != NULL ) {
+		xui_rect_t tFrame = xuiWidgetGetRect(pData->pFrame);
 		if ( xuiScrollFrameIsHScrollBarVisible(pData->pFrame) ) {
 			xui_widget pBar = xuiScrollFrameGetHScrollBarWidget(pData->pFrame);
 			if ( pBar != NULL ) {
 				tBar = xuiWidgetGetRect(pBar);
 				tBar.fX += tFrame.fX;
 				tBar.fY += tFrame.fY;
-				if ( (fX >= tBar.fX) && (fY >= tBar.fY) && (fX <= tBar.fX + tBar.fW) && (fY <= tBar.fY + tBar.fH) ) {
+				if ( __xuiTimeLineContains(tBar, fX, fY) ) {
 					pHit->iType = XUI_TIMELINE_HIT_HSCROLLBAR;
 					pHit->tRect = tBar;
 					return XUI_OK;
@@ -1654,7 +1753,7 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 				tBar = xuiWidgetGetRect(pBar);
 				tBar.fX += tFrame.fX;
 				tBar.fY += tFrame.fY;
-				if ( (fX >= tBar.fX) && (fY >= tBar.fY) && (fX <= tBar.fX + tBar.fW) && (fY <= tBar.fY + tBar.fH) ) {
+				if ( __xuiTimeLineContains(tBar, fX, fY) ) {
 					pHit->iType = XUI_TIMELINE_HIT_VSCROLLBAR;
 					pHit->tRect = tBar;
 					return XUI_OK;
@@ -1662,20 +1761,20 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 			}
 		}
 	}
-	if ( (fX < pData->fLayerHeaderWidth) && (fY < pData->fRulerHeight) ) {
+	if ( fX < tRuler.fX && fY < tLayer.fY ) {
 		pHit->iType = XUI_TIMELINE_HIT_CORNER;
-		pHit->tRect = (xui_rect_t){0.0f, 0.0f, pData->fLayerHeaderWidth, pData->fRulerHeight};
+		pHit->tRect = (xui_rect_t){0.0f, 0.0f, tRuler.fX, tLayer.fY};
 		return XUI_OK;
 	}
-	if ( (fX >= tRuler.fX) && (fY >= tRuler.fY) && (fX <= tRuler.fX + tRuler.fW) && (fY <= tRuler.fY + tRuler.fH) ) {
-		iFrame = __xuiTimeLineFrameAt(pData, fX - tRuler.fX + fOffsetX);
-		fPlayheadX = tRuler.fX + (float)pData->iCurrentFrame * pData->fFrameWidth - fOffsetX;
+	if ( __xuiTimeLineContains(tRuler, fX, fY) ) {
+		iFrame = __xuiTimeLineFrameAt(pData, (double)fX - tRuler.fX + fOffsetX);
+		fPlayheadX = tRuler.fX + __xuiTimeLineFrameX(pData, pData->iCurrentFrame, fOffsetX);
 		pHit->iType = (fabsf(fX - fPlayheadX) <= 5.0f) ? XUI_TIMELINE_HIT_PLAYHEAD : XUI_TIMELINE_HIT_RULER;
 		pHit->iFrame = iFrame;
-		pHit->tRect = (xui_rect_t){tRuler.fX + (float)iFrame * pData->fFrameWidth - fOffsetX, tRuler.fY, pData->fFrameWidth, tRuler.fH};
+		pHit->tRect = iFrame >= 0 ? (xui_rect_t){tRuler.fX + __xuiTimeLineFrameX(pData, iFrame, fOffsetX), tRuler.fY, pData->fFrameWidth, tRuler.fH} : tRuler;
 		return XUI_OK;
 	}
-	if ( (fX >= tLayer.fX) && (fY >= tLayer.fY) && (fX <= tLayer.fX + tLayer.fW) && (fY <= tLayer.fY + tLayer.fH) ) {
+	if ( __xuiTimeLineContains(tLayer, fX, fY) ) {
 		fContentY = fY - tLayer.fY + fOffsetY;
 		iLayer = __xuiTimeLineLayerAt(pData, fContentY);
 		if ( iLayer >= 0 ) {
@@ -1704,9 +1803,9 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 			return XUI_OK;
 		}
 	}
-	if ( (fX >= tFrame.fX) && (fY >= tFrame.fY) && (fX <= tFrame.fX + tFrame.fW) && (fY <= tFrame.fY + tFrame.fH) ) {
-		fContentX = fX - tFrame.fX + fOffsetX;
-		fContentY = fY - tFrame.fY + fOffsetY;
+	if ( __xuiTimeLineContains(tViewport, fX, fY) ) {
+		fContentX = (double)fX - tViewport.fX + fOffsetX;
+		fContentY = fY - tViewport.fY + fOffsetY;
 		iLayer = __xuiTimeLineLayerAt(pData, fContentY);
 		iFrame = __xuiTimeLineFrameAt(pData, fContentX);
 		if ( (iLayer >= 0) && (iFrame >= 0) ) {
@@ -1714,7 +1813,7 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 			pHit->iLayer = iLayer;
 			pHit->iLayerId = pData->arrLayers[iLayer].iId;
 			pHit->iFrame = iFrame;
-			pHit->tRect = (xui_rect_t){tFrame.fX + (float)iFrame * pData->fFrameWidth - fOffsetX, tFrame.fY + __xuiTimeLineLayerTop(pData, iLayer) - fOffsetY, pData->fFrameWidth, __xuiTimeLineLayerHeight(pData, iLayer)};
+			pHit->tRect = __xuiTimeLineCellRect(pData, tViewport, iLayer, iFrame, fOffsetX, fOffsetY);
 			for ( i = pData->iSpanCount - 1; i >= 0; i-- ) {
 				xui_timeline_span_t* pSpan = &pData->arrSpans[i];
 				if ( (pSpan->iLayer == iLayer) && (iFrame >= pSpan->iStartFrame) && (iFrame <= pSpan->iEndFrame) ) {
@@ -1747,7 +1846,7 @@ static int __xuiTimeLineUpdateDrag(xui_widget pWidget, xui_timeline_view_data_t*
 		int iFrame;
 		__xuiTimeLineScrollOffset(pData, &fOffsetX, NULL);
 		iFrame = __xuiTimeLineFrameAt(pData,
-			pEvent->fX - xuiWidgetGetWorldRect(pWidget).fX - pData->fLayerHeaderWidth + fOffsetX);
+			(double)pEvent->fX - xuiWidgetGetWorldRect(pWidget).fX - __xuiTimeLineRulerRect(pWidget, pData).fX + fOffsetX);
 		return iFrame < 0 ? XUI_OK : __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, iFrame);
 	}
 	if ( !pData->bDraggingSelection ) return XUI_OK;
@@ -1787,6 +1886,7 @@ static int __xuiTimeLinePointerDown(xui_widget pWidget, xui_timeline_view_data_t
 	xui_context pContext;
 	xui_timeline_hit_t tHit;
 	xui_timeline_frame_click_proc onClick;
+	uint32_t iGeneration;
 	int iRet;
 	int bSelected;
 	if ( (pEvent == NULL) || (pEvent->iButton != XUI_POINTER_BUTTON_LEFT) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) ) return XUI_OK;
@@ -1795,16 +1895,17 @@ static int __xuiTimeLinePointerDown(xui_widget pWidget, xui_timeline_view_data_t
 		return xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ?
 			XUI_EVENT_DISPATCH_STOP : XUI_OK;
 	}
+	iGeneration = pData->iInteractionGeneration;
 	iRet = xuiSetFocusWidget(pContext, pWidget);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+	if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 	(void)__xuiTimeLineHitWorld(pWidget, pData, pEvent->fX, pEvent->fY, &tHit);
 	pData->tContextHit = tHit;
 	if ( tHit.iType == XUI_TIMELINE_HIT_RULER || tHit.iType == XUI_TIMELINE_HIT_PLAYHEAD ) {
 		if ( tHit.iFrame < 0 ) return XUI_EVENT_DISPATCH_STOP;
 		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 		pData->bDraggingPlayhead = 1;
 		iRet = xuiInternalPointerOwnerBegin(pContext, pWidget, pEvent,
 			&pData->tPointerOwner);
@@ -1834,45 +1935,47 @@ static int __xuiTimeLinePointerDown(xui_widget pWidget, xui_timeline_view_data_t
 		if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 &&
 		     __xuiTimeLineFindSelection(pData, tHit.iLayer, tHit.iFrame) < 0 &&
 		     pData->iSelectionCount >= XUI_TIMELINE_SELECTION_CAPACITY ) return XUI_ERROR_OUT_OF_MEMORY;
+		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
+		iRet = __xuiTimeLineSetActiveLayer(pWidget, pData, tHit.iLayer);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 		__xuiTimeLineStoreSelection(pData, pData->arrDragBaseSelection, &pData->iDragBaseSelectionCount);
 		pData->iDragModifiers = pEvent->iModifiers;
 		pData->bDragSelectingState = 1;
-		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-		iRet = __xuiTimeLineSetActiveLayer(pWidget, pData, tHit.iLayer);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 		if ( (pEvent->iModifiers & XUI_MOD_SHIFT) != 0 && pData->iAnchorLayer >= 0 && pData->iAnchorFrame >= 0 ) {
-			if ( __xuiTimeLineClearSelectionRaw(pData) | __xuiTimeLineSelectRangeRaw(pData, pData->iAnchorLayer, pData->iAnchorFrame, tHit.iLayer, tHit.iFrame, 1) ) {
+			int bChanged = __xuiTimeLineClearSelectionRaw(pData);
+			bChanged |= __xuiTimeLineSelectRangeRaw(pData, pData->iAnchorLayer, pData->iAnchorFrame, tHit.iLayer, tHit.iFrame, 1);
+			if ( bChanged ) {
 				iRet = __xuiTimeLineSelectionNotify(pWidget, pData);
 				if ( iRet != XUI_OK ) return iRet;
-				if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 			}
 		} else if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 ) {
 			bSelected = !xuiTimeLineViewIsFrameSelected(pWidget, tHit.iLayer, tHit.iFrame);
 			pData->bDragSelectingState = bSelected;
+			pData->iAnchorLayer = tHit.iLayer;
+			pData->iAnchorFrame = tHit.iFrame;
 			if ( __xuiTimeLineSelectFrameRaw(pData, tHit.iLayer, tHit.iFrame, bSelected) ) {
 				iRet = __xuiTimeLineSelectionNotify(pWidget, pData);
 				if ( iRet != XUI_OK ) return iRet;
-				if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 			}
+		} else {
+			int bChanged = __xuiTimeLineClearSelectionRaw(pData);
 			pData->iAnchorLayer = tHit.iLayer;
 			pData->iAnchorFrame = tHit.iFrame;
-		} else {
-			if ( __xuiTimeLineClearSelectionRaw(pData) | __xuiTimeLineSelectFrameRaw(pData, tHit.iLayer, tHit.iFrame, 1) ) {
+			bChanged |= __xuiTimeLineSelectFrameRaw(pData, tHit.iLayer, tHit.iFrame, 1);
+			if ( bChanged ) {
 				iRet = __xuiTimeLineSelectionNotify(pWidget, pData);
 				if ( iRet != XUI_OK ) return iRet;
-				if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 			}
-			pData->iAnchorLayer = tHit.iLayer;
-			pData->iAnchorFrame = tHit.iFrame;
 		}
+		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 		pData->iClickCount++;
 		onClick = pData->onFrameClick;
 		if ( onClick != NULL ) {
 			XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onFrameClick, xui_timeline_frame_click_proc, pData->pFrameClickUser, pWidget, tHit.iLayer, tHit.iFrame, pEvent->iButton, pEvent->iModifiers);
-			if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 		}
 		pData->bDraggingSelection = 1;
 		pData->bDragMoved = 0;
@@ -2025,6 +2128,7 @@ static int __xuiTimeLineCancelInteraction(xui_widget pWidget, xui_timeline_view_
 	xui_context pContext;
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
+	pData->iInteractionGeneration++;
 	pData->bDraggingPlayhead = 0;
 	__xuiTimeLineResetDragSelection(pData);
 	pData->iHoverLayer = -1;
@@ -2144,7 +2248,7 @@ static int __xuiTimeLineOpenContextMenuAt(xui_widget pWidget, xui_timeline_view_
 		int bOpen;
 		XUI_INTERNAL_CALLBACK_RESULT(pWidget, pData->onContextOpening, xui_timeline_context_opening_proc, pData->pContextOpeningUser, bOpen, 0, pWidget, &tHit);
 		if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_OK;
-		if ( !bOpen || pData->iChangeCount != iGeneration ) return XUI_OK;
+		if ( !bOpen || !__xuiTimeLineCanInteract(pWidget) || pData->iChangeCount != iGeneration ) return XUI_OK;
 	}
 	return xuiMenuOpenAt(pMenu, pWidget, fX, fY);
 }
@@ -2272,63 +2376,61 @@ static void __xuiTimeLineMenuSelect(xui_widget pMenu, int iIndex, int iValue, vo
 	(void)__xuiTimeLineRunContextCommand(pWidget, pData, iValue);
 }
 
+static int __xuiTimeLineKeyboardContextMenu(xui_widget pWidget, xui_timeline_view_data_t* pData)
+{
+	xui_timeline_hit_t tHit = {0};
+	xui_rect_t tViewport;
+	xui_rect_t tWorld;
+	float fOffsetX;
+	float fOffsetY;
+	int iRet;
+	if ( pData->iLayerCount <= 0 ) return XUI_OK;
+	tHit.iType = XUI_TIMELINE_HIT_FRAME;
+	tHit.iLayer = __xuiTimeLineClampInt(pData->iActiveLayer, 0, pData->iLayerCount - 1);
+	tHit.iLayerId = pData->arrLayers[tHit.iLayer].iId;
+	tHit.iFrame = __xuiTimeLineClampInt(pData->iCurrentFrame, 0, pData->iTotalFrames - 1);
+	tHit.iSpanId = -1;
+	__xuiTimeLineScrollOffset(pData, &fOffsetX, &fOffsetY);
+	tViewport = __xuiTimeLineViewportRect(pWidget, pData);
+	tHit.tRect = __xuiTimeLineCellRect(pData, tViewport, tHit.iLayer, tHit.iFrame, fOffsetX, fOffsetY);
+	tWorld = xuiWidgetGetWorldRect(pWidget);
+	iRet = __xuiTimeLineOpenContextMenuAt(pWidget, pData, &tHit,
+		tWorld.fX + tHit.tRect.fX, tWorld.fY + tHit.tRect.fY + tHit.tRect.fH);
+	return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+}
+
 static int __xuiTimeLineContextMenu(xui_widget pWidget, xui_timeline_view_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_context pContext;
 	xui_timeline_hit_t tHit;
-	xui_rect_t tWorld;
-	float fOffsetX;
-	float fOffsetY;
-	float fX;
-	float fY;
-	int iLayer;
-	int iFrame;
 	int iRet;
+	uint32_t iGeneration;
 	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) ) return XUI_OK;
+	if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU ) return __xuiTimeLineKeyboardContextMenu(pWidget, pData);
 	pContext = xuiWidgetGetContext(pWidget);
-	memset(&tHit, 0, sizeof(tHit));
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU && pData->iLayerCount > 0 ) {
-		iLayer = __xuiTimeLineClampInt((pData->iActiveLayer >= 0) ? pData->iActiveLayer : 0, 0, pData->iLayerCount - 1);
-		iFrame = __xuiTimeLineClampInt(pData->iCurrentFrame, 0, pData->iTotalFrames - 1);
-		__xuiTimeLineScrollOffset(pData, &fOffsetX, &fOffsetY);
-		tHit.iType = XUI_TIMELINE_HIT_FRAME;
-		tHit.iLayer = iLayer;
-		tHit.iLayerId = pData->arrLayers[iLayer].iId;
-		tHit.iFrame = iFrame;
-		tHit.iSpanId = -1;
-		tHit.tRect = (xui_rect_t){
-			pData->fLayerHeaderWidth + iFrame * pData->fFrameWidth - fOffsetX,
-			pData->fRulerHeight + __xuiTimeLineLayerTop(pData, iLayer) - fOffsetY,
-			pData->fFrameWidth,
-			__xuiTimeLineLayerHeight(pData, iLayer)
-		};
-		fX = tWorld.fX + tHit.tRect.fX;
-		fY = tWorld.fY + tHit.tRect.fY + tHit.tRect.fH;
-	} else {
-		(void)__xuiTimeLineHitWorld(pWidget, pData, pEvent->fX, pEvent->fY, &tHit);
-		fX = pEvent->fX;
-		fY = pEvent->fY;
-		if ( tHit.iLayer >= 0 && tHit.iLayer < pData->iLayerCount ) {
-			iRet = __xuiTimeLineSetActiveLayer(pWidget, pData, tHit.iLayer);
-			if ( iRet != XUI_OK ) return iRet;
-			if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( tHit.iFrame >= 0 && tHit.iFrame < pData->iTotalFrames ) {
-			iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame);
-			if ( iRet != XUI_OK ) return iRet;
-			if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-			if ( __xuiTimeLineFindSelection(pData, tHit.iLayer, tHit.iFrame) < 0 ) {
-				if ( __xuiTimeLineClearSelectionRaw(pData) |
-				     __xuiTimeLineSelectRangeRaw(pData, tHit.iLayer, tHit.iFrame, tHit.iLayer, tHit.iFrame, 1) ) {
-					iRet = __xuiTimeLineSelectionNotify(pWidget, pData);
-					if ( iRet != XUI_OK ) return iRet;
-					if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-				}
+	(void)__xuiTimeLineHitWorld(pWidget, pData, pEvent->fX, pEvent->fY, &tHit);
+	if ( __xuiTimeLineMenuForHit(pData, &tHit) == NULL ) return XUI_OK;
+	iGeneration = pData->iInteractionGeneration;
+	if ( tHit.iLayer >= 0 && tHit.iLayer < pData->iLayerCount ) {
+		iRet = __xuiTimeLineSetActiveLayer(pWidget, pData, tHit.iLayer);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
+	}
+	if ( tHit.iFrame >= 0 && tHit.iFrame < pData->iTotalFrames ) {
+		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
+		if ( __xuiTimeLineFindSelection(pData, tHit.iLayer, tHit.iFrame) < 0 ) {
+			int bChanged = __xuiTimeLineClearSelectionRaw(pData);
+			bChanged |= __xuiTimeLineSelectFrameRaw(pData, tHit.iLayer, tHit.iFrame, 1);
+			if ( bChanged ) {
+				iRet = __xuiTimeLineSelectionNotify(pWidget, pData);
+				if ( iRet != XUI_OK ) return iRet;
+				if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 			}
 		}
 	}
-	iRet = __xuiTimeLineOpenContextMenuAt(pWidget, pData, &tHit, fX, fY);
+	iRet = __xuiTimeLineOpenContextMenuAt(pWidget, pData, &tHit, pEvent->fX, pEvent->fY);
 	if ( iRet != XUI_OK ) return iRet;
 	return XUI_EVENT_DISPATCH_STOP;
 }
@@ -2343,9 +2445,11 @@ static int __xuiTimeLineKeyDown(xui_widget pWidget, xui_timeline_view_data_t* pD
 	int iRet;
 	int iRangeResult;
 	int bShift;
+	uint32_t iGeneration;
 	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( xuiGetFocusWidget(pContext) != pWidget ) return XUI_OK;
+	iGeneration = pData->iInteractionGeneration;
 	iLayer = (pData->iActiveLayer >= 0) ? pData->iActiveLayer : 0;
 	iFrame = pData->iCurrentFrame;
 	iOldLayer = iLayer;
@@ -2370,34 +2474,7 @@ static int __xuiTimeLineKeyDown(xui_widget pWidget, xui_timeline_view_data_t* pD
 		iLayer = iLayer + 1;
 		break;
 	case XUI_KEY_CONTEXT_MENU:
-		if ( pData->iLayerCount > 0 ) {
-			xui_timeline_hit_t tHit;
-			xui_rect_t tWorld;
-			float fOffsetX;
-			float fOffsetY;
-			memset(&tHit, 0, sizeof(tHit));
-			iLayer = __xuiTimeLineClampInt(iLayer, 0, pData->iLayerCount - 1);
-			iFrame = __xuiTimeLineClampInt(iFrame, 0, pData->iTotalFrames - 1);
-			__xuiTimeLineScrollOffset(pData, &fOffsetX, &fOffsetY);
-			tHit.iType = XUI_TIMELINE_HIT_FRAME;
-			tHit.iLayer = iLayer;
-			tHit.iLayerId = pData->arrLayers[iLayer].iId;
-			tHit.iFrame = iFrame;
-			tHit.iSpanId = -1;
-			tHit.tRect = (xui_rect_t){
-				pData->fLayerHeaderWidth + iFrame * pData->fFrameWidth - fOffsetX,
-				pData->fRulerHeight + __xuiTimeLineLayerTop(pData, iLayer) - fOffsetY,
-				pData->fFrameWidth,
-				__xuiTimeLineLayerHeight(pData, iLayer)
-			};
-			tWorld = xuiWidgetGetWorldRect(pWidget);
-			iRet = __xuiTimeLineOpenContextMenuAt(pWidget, pData, &tHit,
-				tWorld.fX + tHit.tRect.fX,
-				tWorld.fY + tHit.tRect.fY + tHit.tRect.fH);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		return XUI_OK;
+		return __xuiTimeLineKeyboardContextMenu(pWidget, pData);
 	default:
 		return XUI_OK;
 	}
@@ -2415,12 +2492,12 @@ static int __xuiTimeLineKeyDown(xui_widget pWidget, xui_timeline_view_data_t* pD
 	if ( iFrame != pData->iCurrentFrame ) {
 		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, iFrame);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 	}
 	if ( iLayer != pData->iActiveLayer && pData->iLayerCount > 0 ) {
 		iRet = __xuiTimeLineSetActiveLayer(pWidget, pData, iLayer);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 	}
 	if ( bShift && pData->iLayerCount > 0 && pData->iAnchorLayer >= 0 && pData->iAnchorFrame >= 0 ) {
 		iRangeResult = __xuiTimeLineClearSelectionRaw(pData);
@@ -2429,7 +2506,7 @@ static int __xuiTimeLineKeyDown(xui_widget pWidget, xui_timeline_view_data_t* pD
 		if ( iRangeResult ) {
 			iRet = __xuiTimeLineSelectionNotify(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 		}
 	}
 	if ( pData->iActiveLayer < 0 ) return XUI_EVENT_DISPATCH_STOP;
@@ -2567,21 +2644,34 @@ static int __xuiTimeLineEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	}
 }
 
-static void __xuiTimeLineFrameChanged(xui_widget pFrame, float fOffsetX, float fOffsetY, void* pUser)
+static int __xuiTimeLineOffsetChanged(xui_widget pWidget, xui_timeline_view_data_t* pData)
 {
-	xui_widget pWidget;
-	xui_timeline_view_data_t* pData;
-	(void)pFrame;
-	(void)fOffsetX;
-	(void)fOffsetY;
-	pWidget = (xui_widget)pUser;
-	pData = __xuiTimeLineViewGetData(pWidget);
-	if ( pData == NULL ) return;
 	pData->iHoverLayer = -1;
 	pData->iHoverFrame = -1;
 	pData->iHoverSpanId = -1;
-	pData->iChangeCount++;
-	(void)__xuiTimeLineInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return __xuiTimeLineChanged(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+
+static void __xuiTimeLineFrameChanged(xui_widget pFrame, float fOffsetX, float fOffsetY, void* pUser)
+{
+	xui_widget pWidget = (xui_widget)pUser;
+	xui_timeline_view_data_t* pData = __xuiTimeLineViewGetData(pWidget);
+	(void)pFrame;
+	(void)fOffsetX;
+	(void)fOffsetY;
+	if ( pData != NULL ) (void)__xuiTimeLineOffsetChanged(pWidget, pData);
+}
+
+static int __xuiTimeLineSyncOffset(xui_context pContext, xui_widget pWidget, xui_timeline_view_data_t* pData,
+	float fOldX, float fOldY, int iResult)
+{
+	float fNewX;
+	float fNewY;
+	if ( iResult != XUI_OK || !__xuiTimeLineAlive(pContext, pWidget, pData) ) return iResult;
+	__xuiTimeLineScrollOffset(pData, &fNewX, &fNewY);
+	/* Programmatic ScrollFrame changes do not notify the owner. */
+	if ( fOldX != fNewX || fOldY != fNewY ) return __xuiTimeLineOffsetChanged(pWidget, pData);
+	return XUI_OK;
 }
 
 static int __xuiTimeLineContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
@@ -4616,13 +4706,20 @@ XUI_API int xuiTimeLineViewGetColors(xui_widget pWidget, xui_timeline_view_color
 XUI_API int xuiTimeLineViewEnsureFrameVisible(xui_widget pWidget, int iLayer, int iFrame)
 {
 	xui_timeline_view_data_t* pData = __xuiTimeLineViewGetData(pWidget);
+	xui_context pContext;
 	xui_rect_t tRect;
+	float fOldX;
+	float fOldY;
+	int iRet;
 	if ( (pData == NULL) || (pData->pFrame == NULL) || (iLayer < 0) || (iLayer >= pData->iLayerCount) || (iFrame < 0) || (iFrame >= pData->iTotalFrames) ) return XUI_ERROR_INVALID_ARGUMENT;
-	tRect.fX = (float)iFrame * pData->fFrameWidth;
+	pContext = xuiWidgetGetContext(pWidget);
+	tRect.fX = __xuiTimeLineFrameX(pData, iFrame, 0.0f);
 	tRect.fY = __xuiTimeLineLayerTop(pData, iLayer);
 	tRect.fW = pData->fFrameWidth;
 	tRect.fH = __xuiTimeLineLayerHeight(pData, iLayer);
-	return xuiScrollFrameEnsureRectVisible(pData->pFrame, tRect);
+	__xuiTimeLineScrollOffset(pData, &fOldX, &fOldY);
+	iRet = xuiScrollFrameEnsureRectVisible(pData->pFrame, tRect);
+	return __xuiTimeLineSyncOffset(pContext, pWidget, pData, fOldX, fOldY, iRet);
 }
 
 XUI_API int xuiTimeLineViewHitTest(xui_widget pWidget, float fX, float fY, xui_timeline_hit_t* pHit)
@@ -4636,9 +4733,16 @@ XUI_API int xuiTimeLineViewHitTest(xui_widget pWidget, float fX, float fY, xui_t
 XUI_API int xuiTimeLineViewSetOffset(xui_widget pWidget, float fOffsetX, float fOffsetY)
 {
 	xui_timeline_view_data_t* pData = __xuiTimeLineViewGetData(pWidget);
+	xui_context pContext;
+	float fOldX;
+	float fOldY;
+	int iRet;
 	if ( (pData == NULL) || (pData->pFrame == NULL) || !__xuiTimeLineCoordinateValid(fOffsetX) ||
 	     !__xuiTimeLineCoordinateValid(fOffsetY) ) return XUI_ERROR_INVALID_ARGUMENT;
-	return xuiScrollFrameSetOffset(pData->pFrame, fOffsetX, fOffsetY);
+	pContext = xuiWidgetGetContext(pWidget);
+	__xuiTimeLineScrollOffset(pData, &fOldX, &fOldY);
+	iRet = xuiScrollFrameSetOffset(pData->pFrame, fOffsetX, fOffsetY);
+	return __xuiTimeLineSyncOffset(pContext, pWidget, pData, fOldX, fOldY, iRet);
 }
 
 XUI_API int xuiTimeLineViewGetOffset(xui_widget pWidget, float* pOffsetX, float* pOffsetY)
