@@ -232,6 +232,186 @@ static int __xuiToolbarKey(xui_context pContext, int iKey)
 	return xuiDispatchPendingEvents(pContext);
 }
 
+static int __xuiToolbarInputRegressions(xui_context pContext, xui_widget pRoot, xui_surface pTarget)
+{
+	static const xui_toolbar_item_t arrItems[] = {
+		{.sText = "First", .iState = XUI_TOOLBAR_ITEM_ENABLED, .iValue = 1},
+		{.sText = "Second", .iState = XUI_TOOLBAR_ITEM_ENABLED, .iValue = 2},
+		{.sText = "Third", .iState = XUI_TOOLBAR_ITEM_ENABLED, .iValue = 3},
+		{.sText = "Fourth", .iState = XUI_TOOLBAR_ITEM_ENABLED, .iValue = 4}
+	};
+	const xui_toolbar_desc_t tDesc = {
+		.iSize = sizeof(tDesc), .pItems = arrItems, .iItemCount = 4
+	};
+	xui_toolbar_test_events_t tEvents = {0};
+	xui_widget pClip = NULL;
+	xui_widget pBar = NULL;
+	xui_rect_t tWorld;
+	xui_rect_t arrRegions[2];
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	int iFailed = 0;
+	int i;
+
+	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pClip) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pClip) == XUI_OK &&
+		xuiWidgetSetRect(pClip, (xui_rect_t){320, 120, 180, 19}) == XUI_OK &&
+		xuiWidgetSetOverflow(pClip, XUI_OVERFLOW_HIDDEN) == XUI_OK &&
+		xuiToolbarCreate(pContext, &pBar, &tDesc) == XUI_OK &&
+		xuiWidgetAddChild(pClip, pBar) == XUI_OK &&
+		xuiWidgetSetRect(pBar, (xui_rect_t){0, 0, 164, 36}) == XUI_OK &&
+		xuiToolbarSetSelect(pBar, __xuiToolbarSelect, &tEvents) == XUI_OK &&
+		xuiToolbarSetOverflow(pBar, 1, 24, __xuiToolbarOverflow, &tEvents) == XUI_OK &&
+		__xuiToolbarLayoutRender(pContext, pTarget) == XUI_OK, "input regression fixture");
+	tWorld = xuiWidgetGetWorldRect(pBar);
+	arrRegions[0] = xuiToolbarGetItemRect(pBar, 0);
+	arrRegions[1] = xuiToolbarGetOverflowRect(pBar);
+	XUI_TEST_CHECK(xuiToolbarGetItemRect(pBar, 1).fW > 0 && arrRegions[1].fW > 0,
+		"input fixture has two visible commands and More");
+
+#define CHECK_INPUT(expr, caseName) \
+	do { if ( !(expr) ) { \
+		printf("Toolbar input regression [%s]: %s\n", i ? "More" : "item", (caseName)); \
+		++iFailed; \
+	} } while ( 0 )
+	for ( i = 0; i < 2; ++i ) {
+		int x = tWorld.fX + arrRegions[i].fX + arrRegions[i].fW / 2;
+		int y = tWorld.fY + arrRegions[i].fY + 2;
+		int clippedY = tWorld.fY + arrRegions[i].fY + arrRegions[i].fH - 2;
+		int* pCalls = i ? &tEvents.iOverflowCount : &tEvents.iSelectCount;
+		int before = *pCalls;
+		uint32_t button;
+		XUI_TEST_CHECK(xuiHitTest(pContext, x, y, XUI_WIDGET_HIT_DEFAULT) == pBar &&
+			xuiHitTest(pContext, x, clippedY, XUI_WIDGET_HIT_DEFAULT) != pBar,
+			"visible and clipped points lie in the same toolbar region");
+		for ( button = XUI_POINTER_BUTTON_RIGHT; button <= XUI_POINTER_BUTTON_MIDDLE; button <<= 1 ) {
+			before = *pCalls;
+			CHECK_INPUT(__xuiToolbarDispatchDown(pContext, x, y) == XUI_OK &&
+				xuiGetPointerCapture(pContext) == pBar, "left down captures");
+			CHECK_INPUT(xuiInputPointerDown(pContext, x, y, button, XUI_POINTER_BUTTON_LEFT | button) == XUI_OK &&
+				xuiInputPointerUp(pContext, x, y, button, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK &&
+				xuiGetPointerCapture(pContext) == pBar && *pCalls == before,
+				"another mouse button cannot release or activate left press");
+			before = *pCalls;
+			CHECK_INPUT(__xuiToolbarDispatchUp(pContext, x, y) == XUI_OK &&
+				xuiGetPointerCapture(pContext) == NULL && *pCalls == before + 1,
+				"matching left up activates once and releases capture");
+		}
+
+		before = *pCalls;
+		CHECK_INPUT(__xuiToolbarDispatchDown(pContext, x, y) == XUI_OK &&
+			__xuiToolbarDispatchDragMove(pContext, x, clippedY) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pBar &&
+			(i ? (xuiToolbarGetState(pBar) & XUI_TOOLBAR_STATE_OVERFLOW_ACTIVE) == 0 :
+				xuiToolbarGetHoverIndex(pBar) == -1), "clipped point disarms press visual");
+		CHECK_INPUT(__xuiToolbarDispatchUp(pContext, x, clippedY) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == NULL && *pCalls == before,
+			"clipped release cancels without callback");
+
+		before = *pCalls;
+		CHECK_INPUT(__xuiToolbarDispatchDown(pContext, x, y) == XUI_OK &&
+			xuiReleasePointerCapture(pContext, pBar) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			__xuiToolbarDispatchUp(pContext, x, y) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == NULL && *pCalls == before,
+			"capture loss cancels without callback");
+
+		before = *pCalls;
+		CHECK_INPUT(__xuiToolbarDispatchDown(pContext, x, y) == XUI_OK &&
+			xuiInputPointerUp(pContext, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pBar && *pCalls == before + 1,
+			"previous capture loss does not cancel the next queued press");
+		CHECK_INPUT(__xuiToolbarDispatchUp(pContext, x, y) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == NULL && *pCalls == before + 2,
+			"next queued press completes independently");
+		if ( xuiGetPointerCapture(pContext) == pBar ) {
+			XUI_TEST_CHECK(xuiReleasePointerCapture(pContext, pBar) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK, "reset capture after failed assertion");
+		}
+
+		before = *pCalls;
+		CHECK_INPUT(__xuiToolbarDispatchDown(pContext, x, y) == XUI_OK &&
+			xuiInputPointerUp(pContext, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiReleasePointerCapture(pContext, pBar) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == NULL && *pCalls == before,
+			"queued release cannot activate after capture is gone");
+
+		before = *pCalls;
+		CHECK_INPUT(__xuiToolbarDispatchDown(pContext, x, y) == XUI_OK &&
+			xuiSetPointerCapture(pContext, pRoot) == XUI_OK &&
+			xuiSetPointerCapture(pContext, pBar) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			__xuiToolbarDispatchUp(pContext, x, y) == XUI_OK && *pCalls == before,
+			"capture transfer and reassignment do not revive the old press");
+		XUI_TEST_CHECK(xuiReleasePointerCapture(pContext, pBar) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "clear explicitly reassigned capture");
+	}
+
+	for ( i = 0; i < 2; ++i ) {
+		const int x = tWorld.fX + arrRegions[0].fX + 2;
+		const int y = tWorld.fY + arrRegions[0].fY + 2;
+		const int node = i ? 5 : 2;
+		int before = i ? tEvents.iOverflowCount : tEvents.iSelectCount;
+		CHECK_INPUT(xuiSetFocusWidget(pContext, pBar) == XUI_OK &&
+			__xuiToolbarKey(pContext, i ? XUI_KEY_END : XUI_KEY_HOME) == XUI_OK &&
+			(i || __xuiToolbarKey(pContext, XUI_KEY_RIGHT) == XUI_OK) &&
+			__xuiToolbarDispatchMove(pContext, x, y) == XUI_OK &&
+			xuiWidgetGetAccessibleNode(pBar, node, &tNode) == XUI_OK &&
+			(tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED) != 0u,
+			"mouse hover does not move keyboard or accessibility focus");
+		CHECK_INPUT(__xuiToolbarKey(pContext, XUI_KEY_ENTER) == XUI_OK &&
+			(i ? tEvents.iOverflowCount == before + 1 :
+				tEvents.iSelectCount == before + 1 && tEvents.iLastValue == 2),
+			"Enter activates keyboard target, not hovered item");
+	}
+
+	XUI_TEST_CHECK(xuiWidgetSetFocusable(pBar, 0) == XUI_OK, "make toolbar non-focusable");
+	i = 0;
+	CHECK_INPUT(xuiWidgetGetAccessibleNode(pBar, 1, &tNode) == XUI_OK &&
+		(tNode.iState & (XUI_ACCESSIBLE_STATE_FOCUSABLE | XUI_ACCESSIBLE_STATE_DISABLED)) == 0u &&
+		(tNode.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS)) == 0u &&
+		(tNode.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE)) != 0u,
+		"non-focusable command still exposes activation but not Focus");
+	CHECK_INPUT(xuiWidgetPerformAccessibleAction(pBar, 2, XUI_ACCESSIBLE_ACTION_FOCUS, NULL) ==
+		XUI_ERROR_INVALID_STATE, "non-focusable command rejects accessible Focus");
+	for ( i = 0; i < 2; ++i ) {
+		int x = tWorld.fX + arrRegions[i].fX + 2;
+		int y = tWorld.fY + arrRegions[i].fY + 2;
+		int* pCalls = i ? &tEvents.iOverflowCount : &tEvents.iSelectCount;
+		int before = *pCalls;
+		int status = __xuiToolbarDispatchDown(pContext, x, y);
+		CHECK_INPUT(status == XUI_OK && xuiGetPointerCapture(pContext) == pBar &&
+			xuiGetFocusWidget(pContext) != pBar, "pointer can capture without focus");
+		CHECK_INPUT(__xuiToolbarDispatchUp(pContext, x, y) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == NULL && *pCalls == before + 1 &&
+			xuiGetFocusWidget(pContext) != pBar, "pointer activates without taking focus");
+	}
+	i = 0;
+	{
+		xui_event_t tDown = {
+			.iSize = sizeof(tDown), .iType = XUI_EVENT_POINTER_DOWN, .pTarget = pBar,
+			.fX = tWorld.fX + arrRegions[0].fX + 2, .fY = tWorld.fY + arrRegions[0].fY + 2,
+			.iButton = XUI_POINTER_BUTTON_LEFT, .iButtons = XUI_POINTER_BUTTON_LEFT,
+			.iPointerType = XUI_POINTER_TYPE_MOUSE
+		};
+		int before = tEvents.iSelectCount;
+		CHECK_INPUT(xuiWidgetSetFocusable(pBar, 1) == XUI_OK &&
+			xuiDispatchEvent(pContext, &tDown) == XUI_OK &&
+			xuiGetFocusWidget(pContext) == pBar && xuiGetPointerCapture(pContext) == pBar &&
+			__xuiToolbarDispatchUp(pContext, tDown.fX, tDown.fY) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == NULL && tEvents.iSelectCount == before + 1,
+			"direct mouse down keeps focus and activation for a focusable toolbar");
+	}
+#undef CHECK_INPUT
+cleanup:
+	if ( pBar != NULL ) xuiWidgetDestroy(pBar);
+	if ( pClip != NULL ) xuiWidgetDestroy(pClip);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -629,6 +809,10 @@ int main(void)
 	iRet = __xuiToolbarLayoutRender(pContext, pTarget);
 	XUI_TEST_CHECK(iRet == XUI_OK, "vertical render");
 	XUI_TEST_CHECK(xuiToolbarGetItemRect(pToolbar, 1).fY > xuiToolbarGetItemRect(pToolbar, 0).fY, "vertical layout");
+	XUI_TEST_CHECK(__xuiToolbarKey(pContext, XUI_KEY_HOME) == XUI_OK &&
+		__xuiToolbarKey(pContext, XUI_KEY_DOWN) == XUI_OK &&
+		__xuiToolbarKey(pContext, XUI_KEY_RIGHT) == XUI_OK &&
+		xuiToolbarGetHoverIndex(pToolbar) == 1, "vertical keyboard navigation uses its main axis");
 
 	iRet = xuiToolbarSetOrientation(pToolbar, XUI_ORIENTATION_HORIZONTAL);
 	XUI_TEST_CHECK(iRet == XUI_OK, "horizontal reset");
@@ -832,6 +1016,7 @@ int main(void)
 	XUI_TEST_CHECK(xuiToolbarGetOverflowSelectCount(pToolbar) == tEvents.iOverflowCount, "overflow count");
 	XUI_TEST_CHECK(xuiToolbarGetChangeCount(pToolbar) > 0, "change count");
 	XUI_TEST_CHECK(__xuiToolbarCheckOwnedOverflow(pToolbar), "owned overflow can clear itself while pinned");
+	XUI_TEST_CHECK(__xuiToolbarInputRegressions(pContext, pRoot, pTarget) == 0, "toolbar input regressions");
 
 cleanup:
 	if ( pContext != NULL ) {
