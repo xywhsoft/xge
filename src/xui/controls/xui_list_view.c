@@ -3,6 +3,7 @@
 #include "xui_internal.h"
 
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -18,6 +19,15 @@ struct xui_list_selection_buffer_t {
 	bool bInUse;
 	int arrFlags[];
 };
+
+typedef struct xui_list_view_double_click_t {
+	uint64_t iPointerId;
+	int iPointerType;
+	int iX;
+	int iY;
+	int iIndex;
+	bool bPending;
+} xui_list_view_double_click_t;
 
 typedef struct xui_list_view_data_t {
 	xui_widget pFrame;
@@ -41,6 +51,8 @@ typedef struct xui_list_view_data_t {
 	void* pTextUser;
 	char* sLegacyOwnedText;
 	uint64_t iSourceVersion;
+	uint64_t iPointerRevision;
+	xui_list_view_double_click_t tDoubleClick;
 	bool bSourceChanging;
 	bool bSelectionBufferChanging;
 	bool bReadingOwnedText;
@@ -111,6 +123,17 @@ static int __xuiListViewWidgetAlive(xui_widget pWidget, xui_list_view_data_t* pD
 	pContext = xuiWidgetGetContext(pWidget);
 	return xuiInternalContextIsValid(pContext) && !xuiInternalContextDestroyPending(pContext) &&
 		__xuiListViewGetData(pWidget) == pData;
+}
+
+static int __xuiListViewSourceCurrent(xui_widget pWidget, xui_list_view_data_t* pData, uint64_t iVersion)
+{
+	return __xuiListViewWidgetAlive(pWidget, pData) && pData->iSourceVersion == iVersion;
+}
+
+static void __xuiListViewCancelDoubleClick(xui_list_view_data_t* pData)
+{
+	pData->tDoubleClick.bPending = false;
+	++pData->iPointerRevision;
 }
 
 static int __xuiListViewFloatValid(float fValue)
@@ -766,9 +789,11 @@ static void __xuiListViewNotifyActivate(xui_widget pWidget, xui_list_view_data_t
 	if ( onActivate == NULL ) return;
 	void* pUser = pData->pActivateUser;
 	int iGeneration = pData->iChangeCount;
+	uint64_t iPointerRevision = pData->iPointerRevision;
 	xui_callback_snapshot_t tSnapshot = {0};
 	if ( xuiInternalCallbackSnapshotBeginReported(pWidget, &pData->onActivate, &pUser, &tSnapshot) != XUI_OK ) return;
-	if ( pData->iChangeCount == iGeneration && pData->onActivate == onActivate && pData->pActivateUser == pUser )
+	if ( __xuiListViewWidgetAlive(pWidget, pData) && pData->iChangeCount == iGeneration &&
+	     pData->iPointerRevision == iPointerRevision && pData->onActivate == onActivate && pData->pActivateUser == pUser )
 		onActivate(pWidget, iIndex, iButton, pUser);
 	(void)xuiInternalCallbackSnapshotEnd(&tSnapshot, XUI_OK);
 }
@@ -998,6 +1023,37 @@ static int __xuiListViewPointInRect(xui_rect_t tRect, float fX, float fY)
 	       (fX < (tRect.fX + tRect.fW)) && (fY < (tRect.fY + tRect.fH));
 }
 
+static xui_rect_t __xuiListViewIntersect(xui_rect_t tA, xui_rect_t tB)
+{
+	float fX = fmaxf(tA.fX, tB.fX);
+	float fY = fmaxf(tA.fY, tB.fY);
+	return (xui_rect_t){fX, fY,
+		fmaxf(0.0f, fminf(tA.fX + tA.fW, tB.fX + tB.fW) - fX),
+		fmaxf(0.0f, fminf(tA.fY + tA.fH, tB.fY + tB.fH) - fY)};
+}
+
+static xui_rect_t __xuiListViewVisibleWorld(xui_widget pWidget, xui_rect_t tWorld)
+{
+	if ( !xuiWidgetGetEffectiveVisible(pWidget) ) return (xui_rect_t){0};
+	xui_size_t tScreen = xuiGetViewportSize(xuiWidgetGetContext(pWidget));
+	xui_rect_t tClip = __xuiListViewIntersect(tWorld, (xui_rect_t){0, 0, tScreen.iW, tScreen.iH});
+	for ( xui_widget pChild = pWidget, pParent = xuiWidgetGetParent(pWidget);
+	      pParent != NULL && tClip.fW > 0 && tClip.fH > 0;
+	      pChild = pParent, pParent = xuiWidgetGetParent(pParent) ) {
+		xui_rect_t tLocal = xuiWidgetGetRect(pChild);
+		int iOverflow = xuiWidgetGetOverflow(pParent);
+		tWorld.fX -= tLocal.fX;
+		tWorld.fY -= tLocal.fY;
+		if ( iOverflow == XUI_OVERFLOW_CLIP || iOverflow == XUI_OVERFLOW_HIDDEN ) {
+			xui_rect_t tParent = xuiWidgetGetRect(pParent);
+			tParent.fX = tWorld.fX;
+			tParent.fY = tWorld.fY;
+			tClip = __xuiListViewIntersect(tClip, tParent);
+		}
+	}
+	return tClip;
+}
+
 static xui_rect_t __xuiListViewRowRect(float fX, float fY, float fWidth,
 	float fItemHeight, int iIndex, float fOffsetY)
 {
@@ -1042,7 +1098,7 @@ static int __xuiListViewHitWorld(xui_widget pWidget, xui_list_view_data_t* pData
 		return -1;
 	}
 	tViewportWorld = xuiWidgetGetWorldRect(pData->pViewport);
-	if ( !__xuiListViewPointInRect(tViewportWorld, fX, fY) ) {
+	if ( !__xuiListViewPointInRect(__xuiListViewVisibleWorld(pData->pViewport, tViewportWorld), fX, fY) ) {
 		return -1;
 	}
 	return __xuiListViewHitViewportY(pData, fY - tViewportWorld.fY, tViewportWorld.fH);
@@ -1080,10 +1136,14 @@ static int __xuiListViewPointerDown(xui_widget pWidget, xui_list_view_data_t* pD
 {
 	int iIndex;
 	int iRet;
+	uint64_t iSourceVersion;
+	uint64_t iPointerRevision;
 
 	if ( (pEvent == NULL) || (pEvent->iButton != XUI_POINTER_BUTTON_LEFT) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) ) {
 		return XUI_OK;
 	}
+	__xuiListViewCancelDoubleClick(pData);
+	iPointerRevision = pData->iPointerRevision;
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
 		return XUI_OK;
 	}
@@ -1091,15 +1151,23 @@ static int __xuiListViewPointerDown(xui_widget pWidget, xui_list_view_data_t* pD
 	if ( iIndex < 0 ) {
 		return XUI_OK;
 	}
+	iSourceVersion = pData->iSourceVersion;
 	iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+	if ( !__xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( !__xuiListViewItemEnabledData(pData, iIndex) ) {
 		return XUI_EVENT_DISPATCH_STOP;
 	}
 	iRet = __xuiListViewSetHover(pWidget, pData, iIndex);
+	if ( iRet == XUI_OK && !__xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) )
+		return XUI_EVENT_DISPATCH_STOP;
 	if ( iRet == XUI_OK ) iRet = __xuiListViewSelectIndex(pWidget, pData, iIndex, pEvent->iModifiers, 1);
 	if ( iRet != XUI_OK ) return iRet;
+	if ( pEvent->iClickCount == 2 && __xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) &&
+	     pData->iPointerRevision == iPointerRevision ) {
+		pData->tDoubleClick = (xui_list_view_double_click_t){pEvent->iPointerId, pEvent->iPointerType,
+			pEvent->fX, pEvent->fY, iIndex, true};
+	}
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
@@ -1107,18 +1175,38 @@ static int __xuiListViewDoubleClick(xui_widget pWidget, xui_list_view_data_t* pD
 {
 	int iIndex;
 	int iRet;
+	uint64_t iSourceVersion;
+	uint64_t iPointerRevision;
 
 	if ( (pEvent == NULL) || (pEvent->iButton != XUI_POINTER_BUTTON_LEFT) ||
-	     (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) || !xuiWidgetGetEffectiveEnabled(pWidget) ) return XUI_OK;
+	     (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) ) return XUI_OK;
+	/* Routed double-clicks follow their second down, which already applied selection. */
+	if ( pEvent->iClickCount == 2 ) {
+		xui_list_view_double_click_t tClick = pData->tDoubleClick;
+		if ( !tClick.bPending || tClick.iPointerId != pEvent->iPointerId || tClick.iPointerType != pEvent->iPointerType ||
+		     tClick.iX != pEvent->fX || tClick.iY != pEvent->fY ) return XUI_OK;
+		pData->tDoubleClick.bPending = false;
+		if ( !xuiWidgetGetEffectiveEnabled(pWidget) || pData->pViewport == NULL ||
+		     !__xuiListViewPointInRect(__xuiListViewVisibleWorld(pData->pViewport,
+			     xuiWidgetGetWorldRect(pData->pViewport)), pEvent->fX, pEvent->fY) ) return XUI_OK;
+		__xuiListViewNotifyActivate(pWidget, pData, tClick.iIndex, XUI_POINTER_BUTTON_LEFT);
+		return XUI_EVENT_DISPATCH_STOP;
+	}
+	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) return XUI_OK;
 	iIndex = __xuiListViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY);
 	if ( (iIndex < 0) || !__xuiListViewItemEnabledData(pData, iIndex) ) return XUI_OK;
+	iSourceVersion = pData->iSourceVersion;
+	iPointerRevision = pData->iPointerRevision;
 	iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+	if ( !__xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) ) return XUI_EVENT_DISPATCH_STOP;
 	iRet = __xuiListViewSetHover(pWidget, pData, iIndex);
+	if ( iRet == XUI_OK && !__xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) )
+		return XUI_EVENT_DISPATCH_STOP;
 	if ( iRet == XUI_OK ) iRet = __xuiListViewSelectIndex(pWidget, pData, iIndex, pEvent->iModifiers, 1);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+	if ( !__xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) || pData->iPointerRevision != iPointerRevision )
+		return XUI_EVENT_DISPATCH_STOP;
 	__xuiListViewNotifyActivate(pWidget, pData, iIndex, XUI_POINTER_BUTTON_LEFT);
 	return XUI_EVENT_DISPATCH_STOP;
 }
@@ -1324,6 +1412,7 @@ static int __xuiListViewEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	case XUI_EVENT_ENABLED_CHANGED:
 	case XUI_EVENT_VISIBLE_CHANGED:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
+		if ( pEvent->iType != XUI_EVENT_FOCUS ) __xuiListViewCancelDoubleClick(pData);
 		if ( pEvent->iType == XUI_EVENT_ENABLED_CHANGED && pData->pFrame != NULL ) {
 			iRet = xuiWidgetSetEnabled(pData->pFrame, xuiWidgetGetEffectiveEnabled(pWidget));
 			if ( iRet != XUI_OK || !__xuiListViewWidgetAlive(pWidget, pData) ) return iRet;
@@ -1516,7 +1605,6 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	float fViewportW;
 	float fViewportH;
 	int iStart;
-	int iEnd;
 	int i;
 	int iState;
 	int iHandled;
@@ -1543,18 +1631,20 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	tRect = xuiInternalSnapRect(tRect);
 	iRet = pProxy->drawRectFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( (pData->iItemCount <= 0) || (tResolved.fItemHeight <= 0.0f) ) {
+	if ( (pData->iItemCount <= 0) || (tResolved.fItemHeight <= 0.0f) || fViewportW <= 0 || fViewportH <= 0 ) {
 		return XUI_OK;
 	}
 	fOffsetY = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
-	iStart = (int)(fOffsetY / tResolved.fItemHeight);
-	if ( iStart < 0 ) iStart = 0;
-	iEnd = (int)((fOffsetY + fViewportH) / tResolved.fItemHeight) + 2;
-	if ( iEnd > pData->iItemCount ) iEnd = pData->iItemCount;
-	for ( i = iStart; i < iEnd; i++ ) {
+	double fFirst = (double)fOffsetY / tResolved.fItemHeight;
+	iStart = fFirst >= pData->iItemCount ? pData->iItemCount : (int)fFirst;
+	/* Include the preceding candidate for rounded row edges, but invoke only visible rows. */
+	if ( iStart > 0 ) --iStart;
+	for ( i = iStart; i < pData->iItemCount; i++ ) {
 		tRow = __xuiListViewRowRect(0.0f, 0.0f, fViewportW,
 			tResolved.fItemHeight, i, fOffsetY);
+		if ( tRow.fY >= fViewportH ) break;
+		if ( tRow.fW <= 0 || tRow.fH <= 0 || tRow.fY + tRow.fH <= 0 ) continue;
 		iState = 0;
 		if ( __xuiListViewItemSelectedData(pData, i) ) iState |= XUI_LIST_ITEM_SELECTED;
 		if ( pData->iHover == i ) iState |= XUI_LIST_ITEM_HOVER;
@@ -1716,14 +1806,14 @@ static int __xuiListViewAccessibleGet(xui_widget pWidget, int iIndex,
 	if ( pData == NULL || pNode == NULL || iIndex < 0 || iIndex > pData->iItemCount ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	tWorld = xuiWidgetGetWorldRect(pWidget);
 	if ( iIndex == 0 ) {
 		pNode->iId = 1;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_LIST;
 		pNode->sName = xuiWidgetGetAccessibleName(pWidget) != NULL ?
 			xuiWidgetGetAccessibleName(pWidget) : "List";
 		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
-		pNode->tBounds = tWorld;
+		pNode->tBounds = __xuiListViewVisibleWorld(pWidget, xuiWidgetGetWorldRect(pWidget));
+		if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
 		if ( pData->iSelectionMode != XUI_SELECTION_SINGLE ) {
 			pNode->iState |= XUI_ACCESSIBLE_STATE_MULTISELECTABLE;
@@ -1761,8 +1851,12 @@ static int __xuiListViewAccessibleGet(xui_widget pWidget, int iIndex,
 	}
 	__xuiListViewTextRelease(&tLabel);
 	pNode->sName = pData->sAccessibleName;
+	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tItem = xuiListViewGetItemRect(pWidget, iItem);
-	pNode->tBounds = (xui_rect_t){tWorld.fX + tItem.fX, tWorld.fY + tItem.fY, tItem.fW, tItem.fH};
+	tItem.fX += tWorld.fX;
+	tItem.fY += tWorld.fY;
+	tViewport = __xuiListViewVisibleWorld(pData->pViewport, xuiWidgetGetWorldRect(pData->pViewport));
+	pNode->tBounds = __xuiListViewIntersect(tItem, tViewport);
 	pNode->iRow = iItem;
 	pNode->iColumn = 0;
 	pNode->iRowCount = 1;
@@ -1773,9 +1867,7 @@ static int __xuiListViewAccessibleGet(xui_widget pWidget, int iIndex,
 		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
 	}
 	if ( !__xuiListViewItemEnabledData(pData, iItem) ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
-	tViewport = xuiListViewGetViewportRect(pWidget);
-	if ( tItem.fX + tItem.fW <= tViewport.fX || tItem.fY + tItem.fH <= tViewport.fY ||
-	     tItem.fX >= tViewport.fX + tViewport.fW || tItem.fY >= tViewport.fY + tViewport.fH ) {
+	if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) {
 		pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 	}
 	pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
@@ -1818,9 +1910,10 @@ static int __xuiListViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_ACTIVATE ) {
 		if ( pData->onActivate == NULL ) return XUI_ERROR_UNSUPPORTED;
+		uint64_t iSourceVersion = pData->iSourceVersion;
 		if ( !__xuiListViewItemSelectedData(pData, iItem) ) {
 			iRet = __xuiListViewSelectIndex(pWidget, pData, iItem, 0u, 1);
-			if ( iRet != XUI_OK || !__xuiListViewWidgetAlive(pWidget, pData) ) return iRet;
+			if ( iRet != XUI_OK || !__xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) ) return iRet;
 		}
 		__xuiListViewNotifyActivate(pWidget, pData, iItem, XUI_POINTER_BUTTON_LEFT);
 		return XUI_OK;
@@ -2294,6 +2387,7 @@ static void __xuiListViewCommitSource(xui_list_view_data_t* pData, xui_list_view
 		pBuffer->iActiveCount = pSource->iCount;
 	}
 	pData->iHover = -1;
+	__xuiListViewCancelDoubleClick(pData);
 	if ( pSource->bResetSelection || !__xuiListViewItemEnabledData(pData, pData->iSelected) )
 		pData->iSelected = -1;
 	pData->iFocus = pData->iSelected;
