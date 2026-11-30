@@ -474,7 +474,8 @@ int main(void)
 		"icon generation invalidates qrcode cache");
 	xuiTestSurfaceReset(pCache);
 	XUI_TEST_CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
-		xuiTestSurfaceGetDrawCount(pCache) == 0, "unchanged icon generation does not redraw");
+		xuiWidgetGetCacheSurface(pQrCode, 0) == pCache && xuiTestSurfaceGetDrawCount(pCache) == 0 &&
+		xuiTestSurfaceGetRectFillCount(pCache) == 0, "unchanged icon generation reuses the cache without drawing");
 	{
 		int iChildren = xuiWidgetGetChildCount(pRoot);
 		int iDestroyed = xuiTestProxyGetSurfaceDestroyCount(&tState);

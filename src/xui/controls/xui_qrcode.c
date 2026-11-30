@@ -13,13 +13,13 @@
 #define XUI_QRCODE_DEFAULT_SIZE		160.0f
 #define XUI_QRCODE_DEFAULT_PADDING	8.0f
 #define XUI_QRCODE_QUIET_ZONE_MODULES	4
-#define XUI_QRCODE_MODULE_DARK		0x01u
-#define XUI_QRCODE_MODULE_FUNCTION	0x02u
+#define XUI_QRCODE_MAX_RADIUS		(XUI_QRCODE_MAX_SIZE / 2)
 
 typedef struct xui_qrcode_matrix_t {
 	uint8_t arrModules[XUI_QRCODE_MAX_MODULES];
 	int iVersion;
 	int iSize;
+	int iLogoModuleLimit;
 } xui_qrcode_matrix_t;
 
 typedef struct xui_qrcode_data_t {
@@ -37,6 +37,7 @@ typedef struct xui_qrcode_data_t {
 	int iMaxVersion;
 	int iVersion;
 	int iModuleCount;
+	int iLogoModuleLimit;
 	int iChangeCount;
 	int bIconSurfaceGenerationValid;
 } xui_qrcode_data_t;
@@ -363,7 +364,8 @@ static void __xuiQrCodeRsRemainder(const uint8_t* pData, int iDataLen, const uin
 	}
 }
 
-static int __xuiQrCodeAddEccAndInterleave(int iVersion, const uint8_t* pData, uint8_t* pResult, int* pResultLen)
+static int __xuiQrCodeAddEccAndInterleave(int iVersion, const uint8_t* pData, uint8_t* pResult,
+	uint8_t* pBlocks, int* pResultLen)
 {
 	uint8_t arrGenerator[30];
 	uint8_t arrBlockData[XUI_QRCODE_MAX_BLOCKS][XUI_QRCODE_MAX_CODEWORDS];
@@ -409,12 +411,14 @@ static int __xuiQrCodeAddEccAndInterleave(int iVersion, const uint8_t* pData, ui
 	for ( i = 0; i < iMaxDataLen; i++ ) {
 		for ( iBlock = 0; iBlock < iBlockCount; iBlock++ ) {
 			if ( i < arrBlockDataLen[iBlock] ) {
+				pBlocks[iIndex] = (uint8_t)iBlock;
 				pResult[iIndex++] = arrBlockData[iBlock][i];
 			}
 		}
 	}
 	for ( i = 0; i < iEccLen; i++ ) {
 		for ( iBlock = 0; iBlock < iBlockCount; iBlock++ ) {
+			pBlocks[iIndex] = (uint8_t)iBlock;
 			pResult[iIndex++] = arrBlockEcc[iBlock][i];
 		}
 	}
@@ -617,7 +621,8 @@ static int __xuiQrCodeMask(int iMask, int iX, int iY)
 	}
 }
 
-static void __xuiQrCodeDrawCodewords(uint8_t* pModules, const uint8_t* pFunction, int iSize, const uint8_t* pCodewords, int iCodewordLen)
+static void __xuiQrCodeDrawCodewords(uint8_t* pModules, const uint8_t* pFunction, int iSize,
+	const uint8_t* pCodewords, int iCodewordLen, uint8_t* pCodewordRadii)
 {
 	int iRight;
 	int iVert;
@@ -627,6 +632,7 @@ static void __xuiQrCodeDrawCodewords(uint8_t* pModules, const uint8_t* pFunction
 	int iBitIndex;
 	int bUpward;
 	int bDark;
+	int iCenter = iSize / 2;
 
 	iBitIndex = 0;
 	bUpward = 1;
@@ -641,7 +647,13 @@ static void __xuiQrCodeDrawCodewords(uint8_t* pModules, const uint8_t* pFunction
 				if ( pFunction[__xuiQrCodeIndex(iSize, iX, iY)] == 0 ) {
 					bDark = 0;
 					if ( iBitIndex < iCodewordLen * 8 ) {
-						bDark = ((pCodewords[iBitIndex >> 3] >> (7 - (iBitIndex & 7))) & 1) != 0;
+						int iWord = iBitIndex >> 3;
+						int iRadiusX = abs(iX - iCenter);
+						int iRadiusY = abs(iY - iCenter);
+						int iRadius = iRadiusX > iRadiusY ? iRadiusX : iRadiusY;
+
+						bDark = ((pCodewords[iWord] >> (7 - (iBitIndex & 7))) & 1) != 0;
+						if ( iRadius < pCodewordRadii[iWord] ) pCodewordRadii[iWord] = (uint8_t)iRadius;
 					}
 					pModules[__xuiQrCodeIndex(iSize, iX, iY)] = (uint8_t)bDark;
 					iBitIndex++;
@@ -650,6 +662,39 @@ static void __xuiQrCodeDrawCodewords(uint8_t* pModules, const uint8_t* pFunction
 		}
 		bUpward = !bUpward;
 	}
+}
+
+static int __xuiQrCodeLogoModuleLimit(int iVersion, int iSize, const uint8_t* pFunction,
+	const uint8_t* pBlocks, const uint8_t* pCodewordRadii, int iCodewordLen)
+{
+	int arrWordsByRadius[XUI_QRCODE_MAX_RADIUS + 1][XUI_QRCODE_MAX_BLOCKS] = {{0}};
+	int arrDamagedWords[XUI_QRCODE_MAX_BLOCKS] = {0};
+	int iCenter = iSize / 2;
+	int iBlockCount = g_xuiQrCodeNumEccBlocks[iVersion];
+	/* Each changed byte costs one symbol error. Reserve half of each block's correction capacity. */
+	int iBudget = g_xuiQrCodeEccCodewordsPerBlock[iVersion] / 4;
+	int iRadius;
+
+	for ( int i = 0; i < iCodewordLen; ++i ) {
+		if ( pCodewordRadii[i] > iCenter ) return 0;
+		++arrWordsByRadius[pCodewordRadii[i]][pBlocks[i]];
+	}
+	for ( iRadius = 0; iRadius <= iCenter; ++iRadius ) {
+		int iFirst = iCenter - iRadius;
+		int iLast = iCenter + iRadius;
+		for ( int i = iFirst; i <= iLast; ++i ) {
+			if ( pFunction[__xuiQrCodeIndex(iSize, iFirst, i)] ||
+			     pFunction[__xuiQrCodeIndex(iSize, iLast, i)] ||
+			     pFunction[__xuiQrCodeIndex(iSize, i, iFirst)] ||
+			     pFunction[__xuiQrCodeIndex(iSize, i, iLast)] ) goto done;
+		}
+		for ( int i = 0; i < iBlockCount; ++i ) {
+			arrDamagedWords[i] += arrWordsByRadius[iRadius][i];
+			if ( arrDamagedWords[i] > iBudget ) goto done;
+		}
+	}
+done:
+	return iRadius > 0 ? 2 * iRadius - 1 : 0;
 }
 
 static void __xuiQrCodeApplyMask(const uint8_t* pBase, const uint8_t* pFunction, uint8_t* pOut, int iSize, int iMask)
@@ -773,6 +818,8 @@ static int __xuiQrCodeEncodeMatrix(const char* sValue, int iMinVersion, int iMax
 {
 	uint8_t arrData[XUI_QRCODE_MAX_CODEWORDS];
 	uint8_t arrCodewords[XUI_QRCODE_MAX_CODEWORDS];
+	uint8_t arrCodewordBlocks[XUI_QRCODE_MAX_CODEWORDS];
+	uint8_t arrCodewordRadii[XUI_QRCODE_MAX_CODEWORDS];
 	uint8_t arrBase[XUI_QRCODE_MAX_MODULES];
 	uint8_t arrFunction[XUI_QRCODE_MAX_MODULES];
 	uint8_t arrCandidate[XUI_QRCODE_MAX_MODULES];
@@ -782,7 +829,6 @@ static int __xuiQrCodeEncodeMatrix(const char* sValue, int iMinVersion, int iMax
 	int iCodewordLen;
 	int iSize;
 	int iMask;
-	int i;
 	int iPenalty;
 	int iBestPenalty;
 	int iRet;
@@ -805,15 +851,16 @@ static int __xuiQrCodeEncodeMatrix(const char* sValue, int iMinVersion, int iMax
 	if ( iVersion > iMaxVersion ) {
 		return XUI_ERROR_BUFFER_TOO_SMALL;
 	}
-	iRet = __xuiQrCodeAddEccAndInterleave(iVersion, arrData, arrCodewords, &iCodewordLen);
+	iRet = __xuiQrCodeAddEccAndInterleave(iVersion, arrData, arrCodewords, arrCodewordBlocks, &iCodewordLen);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
 	iSize = 21 + (iVersion - 1) * 4;
 	memset(arrBase, 0, sizeof(arrBase));
 	memset(arrFunction, 0, sizeof(arrFunction));
+	memset(arrCodewordRadii, 0xff, (size_t)iCodewordLen);
 	__xuiQrCodeDrawFunctionPatterns(arrBase, arrFunction, iVersion);
-	__xuiQrCodeDrawCodewords(arrBase, arrFunction, iSize, arrCodewords, iCodewordLen);
+	__xuiQrCodeDrawCodewords(arrBase, arrFunction, iSize, arrCodewords, iCodewordLen, arrCodewordRadii);
 	iBestPenalty = 0x7fffffff;
 	for ( iMask = 0; iMask < 8; iMask++ ) {
 		__xuiQrCodeApplyMask(arrBase, arrFunction, arrCandidate, iSize, iMask);
@@ -826,9 +873,9 @@ static int __xuiQrCodeEncodeMatrix(const char* sValue, int iMinVersion, int iMax
 	memset(pMatrix, 0, sizeof(*pMatrix));
 	pMatrix->iVersion = iVersion;
 	pMatrix->iSize = iSize;
-	for ( i = 0; i < iSize * iSize; ++i ) {
-		pMatrix->arrModules[i] = arrBest[i] | (arrFunction[i] != 0 ? XUI_QRCODE_MODULE_FUNCTION : 0u);
-	}
+	pMatrix->iLogoModuleLimit = __xuiQrCodeLogoModuleLimit(iVersion, iSize, arrFunction,
+		arrCodewordBlocks, arrCodewordRadii, iCodewordLen);
+	memcpy(pMatrix->arrModules, arrBest, (size_t)(iSize * iSize));
 	if ( pValueLength != NULL ) *pValueLength = iPayloadLen;
 	return XUI_OK;
 }
@@ -839,6 +886,7 @@ static void __xuiQrCodeApplyMatrix(xui_qrcode_data_t* pData, const xui_qrcode_ma
 		return;
 	}
 	pData->iVersion = pMatrix->iVersion;
+	pData->iLogoModuleLimit = pMatrix->iLogoModuleLimit;
 	pData->iModuleCount = pMatrix->iSize;
 	memcpy(pData->arrModules, pMatrix->arrModules, sizeof(pData->arrModules));
 }
@@ -935,43 +983,22 @@ static int __xuiQrCodeLayoutField(xui_rect_t tContent, int iModuleCount, float f
 	return 0;
 }
 
-static int __xuiQrCodeIconCoversFunction(const xui_qrcode_data_t* pData, int iModuleSize, int iSide)
-{
-	int iOffset = (pData->iModuleCount * iModuleSize - iSide) / 2;
-	int iFirst = iOffset / iModuleSize;
-	int iLast = (iOffset + iSide - 1) / iModuleSize;
-	int iX;
-	int iY;
-	for ( iY = iFirst; iY <= iLast; ++iY ) {
-		for ( iX = iFirst; iX <= iLast; ++iX ) {
-			if ( (pData->arrModules[__xuiQrCodeIndex(pData->iModuleCount, iX, iY)] &
-			      XUI_QRCODE_MODULE_FUNCTION) != 0u ) return 1;
-		}
-	}
-	return 0;
-}
-
 static int __xuiQrCodeLayoutIcon(const xui_qrcode_data_t* pData, xui_rect_t tField, int iModuleSize,
 	xui_rect_t* pIcon, xui_rect_t* pPlate)
 {
 	float fIcon = pData->fIconSize > 0.0f ? pData->fIconSize : tField.fW * 0.22f;
 	float fLimit = tField.fW * 0.32f;
 	int iPad = __xuiQrCodeAlpha(pData->iBackgroundColor) != 0 ? (iModuleSize < 4 ? iModuleSize : 4) : 0;
-	int iLow = 0;
-	int iHigh = (int)(fIcon < fLimit ? fIcon : fLimit) + iPad * 2;
+	int iSide = (int)(fIcon < fLimit ? fIcon : fLimit) + iPad * 2;
+	int iLimit = pData->iLogoModuleLimit * iModuleSize;
 	int iOffset;
 	int iIcon;
 
-	/* The square plate and logo must both leave all encoded function modules intact. */
-	while ( iLow < iHigh ) {
-		int iMid = iLow + (iHigh - iLow + 1) / 2;
-		if ( __xuiQrCodeIconCoversFunction(pData, iModuleSize, iMid) ) iHigh = iMid - 1;
-		else iLow = iMid;
-	}
-	iIcon = iLow - iPad * 2;
+	if ( iSide > iLimit ) iSide = iLimit;
+	iIcon = iSide - iPad * 2;
 	if ( iIcon < 2 ) return 0;
-	iOffset = (tField.fW - iLow) / 2;
-	*pPlate = (xui_rect_t){tField.fX + iOffset, tField.fY + iOffset, iLow, iLow};
+	iOffset = (tField.fW - iSide) / 2;
+	*pPlate = (xui_rect_t){tField.fX + iOffset, tField.fY + iOffset, iSide, iSide};
 	*pIcon = (xui_rect_t){pPlate->fX + iPad, pPlate->fY + iPad, iIcon, iIcon};
 	return 1;
 }
@@ -1024,8 +1051,7 @@ static int __xuiQrCodeCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 		iRunStart = -1;
 		for ( iX = 0; iX <= tResolved.iModuleCount; iX++ ) {
 			if ( (iX < tResolved.iModuleCount) &&
-			     ((tResolved.arrModules[__xuiQrCodeIndex(tResolved.iModuleCount, iX, iY)] &
-			      XUI_QRCODE_MODULE_DARK) != 0u) ) {
+			     tResolved.arrModules[__xuiQrCodeIndex(tResolved.iModuleCount, iX, iY)] ) {
 				if ( iRunStart < 0 ) iRunStart = iX;
 			} else if ( iRunStart >= 0 ) {
 				tModule = xuiInternalSnapRect((xui_rect_t){
@@ -1457,7 +1483,7 @@ XUI_API int xuiQrCodeGetModule(xui_widget pWidget, int iX, int iY)
 	if ( pData == NULL || iX < 0 || iY < 0 || iX >= pData->iModuleCount || iY >= pData->iModuleCount ) {
 		return -1;
 	}
-	return (pData->arrModules[__xuiQrCodeIndex(pData->iModuleCount, iX, iY)] & XUI_QRCODE_MODULE_DARK) != 0u;
+	return pData->arrModules[__xuiQrCodeIndex(pData->iModuleCount, iX, iY)] != 0u;
 }
 
 XUI_API int xuiQrCodeGetChangeCount(xui_widget pWidget)
