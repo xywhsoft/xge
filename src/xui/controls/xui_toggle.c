@@ -517,6 +517,14 @@ static float __xuiToggleEffectiveTrackWidth(const xui_toggle_data_t* pResolved,
 	return fTrackW;
 }
 
+static float __xuiToggleThumbForTrackHeight(float fThumb, float fTrackH)
+{
+	float fLimit = fTrackH - 4.0f;
+	if ( fLimit < 1.0f ) fLimit = 1.0f;
+	if ( fThumb < 1.0f ) return 1.0f;
+	return (fThumb < fLimit) ? fThumb : fLimit;
+}
+
 static void __xuiToggleLayoutContent(xui_widget pWidget,
 	xui_toggle_geometry_t* pGeometry, xui_toggle_data_t* pResolved, int bChecked)
 {
@@ -546,29 +554,24 @@ static void __xuiToggleLayoutContent(xui_widget pWidget,
 	tContent = xuiWidgetGetContentRect(pWidget);
 	if ( tContent.fW < 0.0f ) tContent.fW = 0.0f;
 	if ( tContent.fH < 0.0f ) tContent.fH = 0.0f;
-	memset(&tInnerSize, 0, sizeof(tInnerSize));
 	fTrackW = pResolved->fTrackWidth;
 	fTrackH = pResolved->fTrackHeight;
-	fThumb = pResolved->fThumbSize;
 	if ( fTrackW < 2.0f ) fTrackW = 2.0f;
 	if ( fTrackH < 2.0f ) fTrackH = 2.0f;
 	if ( fTrackW > tContent.fW ) fTrackW = tContent.fW;
 	if ( fTrackH > tContent.fH ) fTrackH = tContent.fH;
-	/* Inner labels can only grow the track, never past the content box. */
-	if ( fTrackW < tContent.fW && __xuiToggleHasInnerText(pResolved) ) {
-		tInnerSize = __xuiToggleMeasureInnerText(pWidget, pResolved);
+	fThumb = __xuiToggleThumbForTrackHeight(pResolved->fThumbSize, fTrackH);
+	if ( __xuiToggleHasInnerText(pResolved) ) {
+		/* Reserve only the thumb that fits, and measure only if there is room to grow. */
+		fTrackW = __xuiToggleEffectiveTrackWidth(pResolved, (xui_vec2_t){0}, fTrackW, fThumb);
+		if ( fTrackW < tContent.fW ) {
+			tInnerSize = __xuiToggleMeasureInnerText(pWidget, pResolved);
+			fTrackW = __xuiToggleEffectiveTrackWidth(pResolved, tInnerSize, fTrackW, fThumb);
+		}
 	}
-	fTrackW = __xuiToggleEffectiveTrackWidth(pResolved, tInnerSize, fTrackW, fThumb);
 	if ( fTrackW > tContent.fW ) fTrackW = tContent.fW;
 	fMaxThumb = fTrackH;
 	if ( fMaxThumb > fTrackW ) fMaxThumb = fTrackW;
-	if ( fTrackH > 0.0f ) {
-		float fInsetLimitedThumb = fTrackH - 4.0f;
-		if ( fInsetLimitedThumb < 1.0f ) fInsetLimitedThumb = 1.0f;
-		if ( fMaxThumb > fInsetLimitedThumb ) fMaxThumb = fInsetLimitedThumb;
-	}
-	if ( fMaxThumb < 0.0f ) fMaxThumb = 0.0f;
-	if ( fThumb < 1.0f ) fThumb = 1.0f;
 	if ( fThumb > fMaxThumb ) fThumb = fMaxThumb;
 	fInset = (fTrackH - fThumb) * 0.5f;
 	if ( fInset < 1.0f ) fInset = 1.0f;
@@ -647,6 +650,9 @@ static int __xuiToggleContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint,
 	xui_vec2_t tInnerSize;
 	float fTrackH;
 	float fThumb;
+	float fMinW;
+	float fMinH;
+	int bHasText;
 
 	(void)pUser;
 	if ( (pWidget == NULL) || (pSize == NULL) ) {
@@ -657,31 +663,37 @@ static int __xuiToggleContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint,
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	__xuiToggleResolve(pWidget, pData, &tResolved);
-	tTextSize = __xuiToggleMeasureText(pWidget, tResolved.pFont,
-		pData->sText, tResolved.iTextFlags);
 	fTrackH = tResolved.fTrackHeight;
 	if ( fTrackH < 2.0f ) {
 		fTrackH = 2.0f;
 	}
-	fThumb = tResolved.fThumbSize;
-	if ( fThumb < 1.0f ) fThumb = 1.0f;
-	if ( fThumb > fTrackH - 4.0f ) fThumb = fTrackH - 4.0f;
-	if ( fThumb < 1.0f ) fThumb = 1.0f;
+	fThumb = __xuiToggleThumbForTrackHeight(tResolved.fThumbSize, fTrackH);
+	bHasText = pData->sText != NULL && pData->sText[0] != '\0';
+	fMinW = __xuiToggleEffectiveTrackWidth(&tResolved, (xui_vec2_t){0},
+		tResolved.fTrackWidth, fThumb) + (bHasText ? tResolved.fGap : 0.0f);
+	fMinH = (fTrackH < 24.0f) ? 24.0f : fTrackH;
+	if ( tConstraint.fX >= 0.0f && tConstraint.fX <= fMinW &&
+	     tConstraint.fY >= 0.0f && tConstraint.fY <= fMinH &&
+	     tConstraint.fX < XUI_LAYOUT_UNBOUNDED && tConstraint.fY < XUI_LAYOUT_UNBOUNDED ) {
+		*pSize = tConstraint;
+		return XUI_OK;
+	}
+	if ( bHasText ) {
+		tTextSize = __xuiToggleMeasureText(pWidget, tResolved.pFont,
+			pData->sText, tResolved.iTextFlags);
+	}
 	tInnerSize = __xuiToggleMeasureInnerText(pWidget, &tResolved);
 	pSize->fX = __xuiToggleEffectiveTrackWidth(&tResolved, tInnerSize,
 		tResolved.fTrackWidth, fThumb);
-	pSize->fY = fTrackH;
+	pSize->fY = fMinH;
 	if ( __xuiToggleHasInnerText(&tResolved) && (tInnerSize.fY > pSize->fY) ) {
 		pSize->fY = tInnerSize.fY;
 	}
-	if ( (pData->sText != NULL) && (pData->sText[0] != '\0') ) {
+	if ( bHasText ) {
 		pSize->fX += tResolved.fGap + tTextSize.fX;
 		if ( tTextSize.fY > pSize->fY ) {
 			pSize->fY = tTextSize.fY;
 		}
-	}
-	if ( pSize->fY < 24.0f ) {
-		pSize->fY = 24.0f;
 	}
 	if ( (tConstraint.fX >= 0.0f) && (tConstraint.fX < XUI_LAYOUT_UNBOUNDED) &&
 	     (pSize->fX > tConstraint.fX) ) pSize->fX = tConstraint.fX;
@@ -1020,9 +1032,7 @@ static int __xuiToggleEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_ESCAPE &&
 		     pData->iSpacePress > 0 ) {
 			pData->iSpacePress = -1;
-			iRet = __xuiToggleSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
+			return __xuiToggleSyncState(pWidget, pData);
 		}
 		break;
 	case XUI_EVENT_KEY_UP:

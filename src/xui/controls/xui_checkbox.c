@@ -400,6 +400,7 @@ static int __xuiCheckBoxContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 	xui_checkbox_data_t tResolved;
 	xui_vec2_t tTextSize;
 	float fSize;
+	int bHasText;
 
 	(void)pUser;
 	if ( (pWidget == NULL) || (pSize == NULL) ) {
@@ -411,18 +412,24 @@ static int __xuiCheckBoxContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 	}
 	__xuiCheckBoxResolve(pWidget, pData, &tResolved);
 	fSize = tResolved.fIndicatorSize;
-	tTextSize = __xuiCheckBoxMeasureText(pWidget, tResolved.pFont,
-		pData->sText, tResolved.iTextFlags);
-	pSize->fX = fSize;
+	bHasText = pData->sText != NULL && pData->sText[0] != '\0';
+	pSize->fX = fSize + (bHasText ? tResolved.fGap : 0.0f);
 	pSize->fY = fSize;
-	if ( (pData->sText != NULL) && (pData->sText[0] != '\0') ) {
-		pSize->fX += tResolved.fGap + tTextSize.fX;
+	if ( pSize->fY < 24.0f ) pSize->fY = 24.0f;
+	/* Text can only increase the desired size. */
+	if ( tConstraint.fX >= 0.0f && tConstraint.fX <= pSize->fX &&
+	     tConstraint.fY >= 0.0f && tConstraint.fY <= pSize->fY &&
+	     tConstraint.fX < XUI_LAYOUT_UNBOUNDED && tConstraint.fY < XUI_LAYOUT_UNBOUNDED ) {
+		*pSize = tConstraint;
+		return XUI_OK;
+	}
+	if ( bHasText ) {
+		tTextSize = __xuiCheckBoxMeasureText(pWidget, tResolved.pFont,
+			pData->sText, tResolved.iTextFlags);
+		pSize->fX = fSize + (tResolved.fGap + tTextSize.fX);
 		if ( tTextSize.fY > pSize->fY ) {
 			pSize->fY = tTextSize.fY;
 		}
-	}
-	if ( pSize->fY < 24.0f ) {
-		pSize->fY = 24.0f;
 	}
 	if ( (tConstraint.fX >= 0.0f) && (tConstraint.fX < XUI_LAYOUT_UNBOUNDED) &&
 	     (pSize->fX > tConstraint.fX) ) pSize->fX = tConstraint.fX;
@@ -773,9 +780,7 @@ static int __xuiCheckBoxEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_ESCAPE &&
 		     pData->iSpacePress > 0 ) {
 			pData->iSpacePress = -1;
-			iRet = __xuiCheckBoxSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
+			return __xuiCheckBoxSyncState(pWidget, pData);
 		}
 		break;
 	case XUI_EVENT_KEY_UP:
