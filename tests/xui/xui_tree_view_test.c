@@ -368,10 +368,56 @@ cleanup:
 	return !iFailed;
 }
 
+static int __xuiTreeViewModalRegression(xui_context pContext, xui_widget pTree,
+	xui_surface pTarget, int* pRenderCount)
+{
+	xui_msgbox pBox = NULL;
+	xui_msgbox_desc_t tDesc = {.iSize = sizeof(tDesc), .sTitle = "TreeView scale",
+		.sMessage = "Modal over an 18,000-row tree", .iButtons = XUI_MSGBOX_BUTTON_OK,
+		.bHasModal = 1, .bModal = 1};
+	xui_render_stats_t tStats;
+	xui_render_stats_t tBefore;
+	int iSelected = xuiTreeViewGetSelected(pTree);
+	int iFocus = xuiTreeViewGetFocusIndex(pTree);
+	int iSelectCount = xuiTreeViewGetSelectCount(pTree);
+	float fScroll = xuiTreeViewGetScroll(pTree);
+	int iFailed = 0;
+	int i;
+	XUI_TEST_CHECK(xuiGetRenderStats(pContext, &tBefore) == XUI_OK, "18K modal baseline");
+	for ( i = 0; i < 4; ++i ) {
+		int iPaintBefore = *pRenderCount;
+		XUI_TEST_CHECK(xuiMsgBoxShow(pContext, &pBox, i == 0 ? &tDesc : NULL) == XUI_OK &&
+			xuiGetFocusWidget(pContext) != pTree && xuiUpdate(pContext, 0.016f) == XUI_OK &&
+			xuiRenderPrepare(pContext) == XUI_OK && xuiBuildRenderTree(pContext) == XUI_OK &&
+			xuiGetRenderStats(pContext, &tStats) == XUI_OK, "18K modal prepare and render tree");
+		if ( i > 0 ) {
+			int iNodeWork = tStats.iRenderNodesUpdated + tStats.iRenderNodesInserted + tStats.iRenderNodesRemoved;
+			printf("18K warm modal: prepare=%d render=%d dirty=%llu event=%llu\n", tStats.iPrepareVisitedWidgets,
+				iNodeWork, (unsigned long long)tStats.iDirtyPropagationSteps,
+				(unsigned long long)tStats.iEventMaskPropagationSteps);
+			XUI_TEST_CHECK(tStats.iRootStructureRevision == tBefore.iRootStructureRevision &&
+				tStats.iPrepareVisitedWidgets <= 32 && iNodeWork <= 48 &&
+				tStats.iDirtyPropagationSteps <= 128 && tStats.iEventMaskPropagationSteps <= 32,
+				"warm modal work is bounded independently of tree row count");
+		}
+		XUI_TEST_CHECK(__xuiTreeViewRender(pContext, pTarget) == XUI_OK && *pRenderCount - iPaintBefore <= 8,
+			"opening the modal paints at most one viewport of rows");
+		iPaintBefore = *pRenderCount;
+		XUI_TEST_CHECK(xuiMsgBoxSetOpen(pBox, 0) == XUI_OK && xuiUpdate(pContext, 0.016f) == XUI_OK &&
+			xuiGetFocusWidget(pContext) == pTree && xuiTreeViewGetFocusIndex(pTree) == iFocus &&
+			xuiTreeViewGetSelected(pTree) == iSelected && xuiTreeViewGetSelectCount(pTree) == iSelectCount &&
+			xuiTreeViewGetScroll(pTree) == fScroll, "modal restores tree focus without disturbing row state");
+		XUI_TEST_CHECK(__xuiTreeViewRender(pContext, pTarget) == XUI_OK && *pRenderCount - iPaintBefore <= 8,
+			"closing the modal paints at most one viewport of rows");
+	}
+cleanup:
+	if ( pBox != NULL ) xuiMsgBoxDestroy(pBox);
+	return !iFailed;
+}
+
 static int __xuiTreeViewLargeRegression(xui_context pContext, xui_widget pTree, xui_surface pTarget, int* pRenderCount)
 {
-	const int iCount = 32768;
-	xui_tree_view_node_t* pNodes = (xui_tree_view_node_t*)malloc((size_t)iCount * sizeof(*pNodes));
+	xui_tree_view_node_t* pNodes = (xui_tree_view_node_t*)malloc(32768u * sizeof(*pNodes));
 	int iFailed = 0;
 	int i;
 	int bChain;
@@ -379,6 +425,7 @@ static int __xuiTreeViewLargeRegression(xui_context pContext, xui_widget pTree, 
 	uint64_t iFocusedNodeId;
 	XUI_TEST_CHECK(pNodes != NULL, "large descriptors allocated");
 	for ( bChain = 0; bChain <= 1; bChain++ ) {
+		int iCount = bChain ? 32768 : 18000;
 		for ( i = 0; i < iCount; i++ ) pNodes[i] = __xuiTreeViewTestNode(i, (i == 0) ? -1 : (bChain ? i - 1 : 0));
 		XUI_TEST_CHECK(xuiTreeViewSetNodes(pTree, pNodes, iCount) == XUI_OK, "large public replacement");
 		XUI_TEST_CHECK(xuiTreeViewGetVisibleCount(pTree) == iCount && xuiTreeViewGetVisibleIndexOfId(pTree, iCount - 1) == iCount - 1, "large public ID/visible lookup");
@@ -392,12 +439,188 @@ static int __xuiTreeViewLargeRegression(xui_context pContext, xui_widget pTree, 
 		iBefore = *pRenderCount;
 		XUI_TEST_CHECK(__xuiTreeViewRender(pContext, pTarget) == XUI_OK, "large tree renders");
 		XUI_TEST_CHECK(*pRenderCount > iBefore && *pRenderCount - iBefore <= 16, "large tree draws only viewport rows");
+		if ( !bChain ) XUI_TEST_CHECK(__xuiTreeViewModalRegression(pContext, pTree, pTarget, pRenderCount), "18K modal regression");
 		XUI_TEST_CHECK(xuiTreeViewSetNodeExpanded(pTree, 0, 0) == XUI_OK && xuiTreeViewGetVisibleCount(pTree) == 1, "large public collapse");
 		XUI_TEST_CHECK(xuiTreeViewGetSelected(pTree) == 0 && xuiTreeViewGetScroll(pTree) == 0.0f, "collapse clamps scroll and selection");
 		XUI_TEST_CHECK(xuiTreeViewSetNodeExpanded(pTree, 0, 1) == XUI_OK && xuiTreeViewGetVisibleCount(pTree) == iCount, "large public expand");
 	}
 cleanup:
 	free(pNodes);
+	return !iFailed;
+}
+
+static int __xuiTreeViewKey(xui_context pContext, int iKey)
+{
+	int iRet = xuiInputKeyDown(pContext, iKey, 0);
+	return iRet == XUI_OK ? xuiDispatchPendingEvents(pContext) : iRet;
+}
+
+static int __xuiTreeViewKeyboardRegression(xui_context pContext, xui_widget pTree)
+{
+	xui_tree_view_node_t arrNodes[] = {
+		__xuiTreeViewTestNode(6000, -1), __xuiTreeViewTestNode(6001, 6000),
+		__xuiTreeViewTestNode(6002, 6001), __xuiTreeViewTestNode(6003, -1)
+	};
+	xui_rect_t tItem;
+	xui_rect_t tWorld;
+	uint64_t iFocusedNode;
+	int iNotices;
+	int iFailed = 0;
+	arrNodes[1].bEnabled = 0;
+	arrNodes[0].bCheckReserved = arrNodes[3].bCheckReserved = 1;
+	XUI_TEST_CHECK(xuiTreeViewSetMetrics(pTree, 22, 18, 6, 1) == XUI_OK &&
+		xuiTreeViewSetNodes(pTree, arrNodes, 4) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pTree) == XUI_OK && xuiTreeViewSetSelected(pTree, 6002) == XUI_OK,
+		"keyboard ancestry setup");
+	iNotices = xuiTreeViewGetSelectCount(pTree);
+	XUI_TEST_CHECK(__xuiTreeViewKey(pContext, XUI_KEY_LEFT) == XUI_OK &&
+		xuiTreeViewGetSelected(pTree) == 6000 && xuiTreeViewGetFocusIndex(pTree) == 0 &&
+		xuiTreeViewGetSelectCount(pTree) == iNotices + 1, "Left skips disabled parent to enabled ancestor");
+	XUI_TEST_CHECK(__xuiTreeViewKey(pContext, XUI_KEY_RIGHT) == XUI_OK &&
+		xuiTreeViewGetSelected(pTree) == 6002, "Right stays in the subtree and skips disabled rows");
+	XUI_TEST_CHECK(xuiTreeViewSetNodeEnabled(pTree, 6000, 0) == XUI_OK &&
+		__xuiTreeViewKey(pContext, XUI_KEY_LEFT) == XUI_OK && xuiTreeViewGetSelected(pTree) == 6002 &&
+		xuiTreeViewGetFocusIndex(pTree) == 2, "Left without an enabled ancestor preserves selection");
+	XUI_TEST_CHECK(xuiTreeViewSetNodeEnabled(pTree, 6000, 1) == XUI_OK &&
+		xuiTreeViewSetSelected(pTree, 6000) == XUI_OK, "select first checkable row");
+	tWorld = xuiWidgetGetWorldRect(pTree);
+	tItem = xuiTreeViewGetItemRect(pTree, 3);
+	iNotices = xuiTreeViewGetSelectCount(pTree);
+	XUI_TEST_CHECK(__xuiTreeViewClick(pContext, tWorld.fX + tItem.fX + 30, tWorld.fY + tItem.fY + 11) == XUI_OK &&
+		xuiTreeViewGetSelected(pTree) == 6000 && xuiTreeViewGetFocusIndex(pTree) == 3 &&
+		xuiTreeViewGetNodeChecked(pTree, 6003) && xuiTreeViewGetSelectCount(pTree) == iNotices &&
+		xuiInternalAccessibilityGetFocusedNode(pTree, &iFocusedNode) == XUI_OK && iFocusedNode == 5u,
+		"checking a different row moves focus without selecting it");
+	XUI_TEST_CHECK(__xuiTreeViewKey(pContext, XUI_KEY_SPACE) == XUI_OK &&
+		!xuiTreeViewGetNodeChecked(pTree, 6003) && !xuiTreeViewGetNodeChecked(pTree, 6000) &&
+		xuiTreeViewGetSelected(pTree) == 6000 && xuiTreeViewGetSelectCount(pTree) == iNotices,
+		"Space acts on the focused checkbox, not the selected row");
+	XUI_TEST_CHECK(__xuiTreeViewKey(pContext, XUI_KEY_UP) == XUI_OK && xuiTreeViewGetSelected(pTree) == 6002 &&
+		xuiTreeViewGetFocusIndex(pTree) == 2, "Up starts at the focused row");
+	XUI_TEST_CHECK(xuiTreeViewSetSelected(pTree, 6003) == XUI_OK, "select a row outside the branch");
+	tItem = xuiTreeViewGetItemRect(pTree, 0);
+	XUI_TEST_CHECK(__xuiTreeViewClick(pContext, tWorld.fX + tItem.fX + 12, tWorld.fY + tItem.fY + 11) == XUI_OK &&
+		!xuiTreeViewGetNodeExpanded(pTree, 6000) && xuiTreeViewGetSelected(pTree) == 6003 &&
+		xuiTreeViewGetFocusIndex(pTree) == 0, "expansion splice preserves the focused expander by identity");
+	XUI_TEST_CHECK(__xuiTreeViewKey(pContext, XUI_KEY_RIGHT) == XUI_OK && xuiTreeViewGetNodeExpanded(pTree, 6000) &&
+		xuiTreeViewGetSelected(pTree) == 6003 && xuiTreeViewGetFocusIndex(pTree) == 0,
+		"Right expands the focused branch without changing selection");
+	iNotices = xuiTreeViewGetSelectCount(pTree);
+	XUI_TEST_CHECK(__xuiTreeViewKey(pContext, XUI_KEY_ENTER) == XUI_OK && xuiTreeViewGetSelected(pTree) == 6000 &&
+		xuiTreeViewGetSelectCount(pTree) == iNotices + 1, "Enter activates the focused row exactly once");
+cleanup:
+	return !iFailed;
+}
+
+static void __xuiTreeViewReplaceOnSelect(xui_widget pTree, int iId, void* pUser)
+{
+	int* pStatus = pUser;
+	xui_tree_view_node_t arrNodes[] = {__xuiTreeViewTestNode(iId, -1), __xuiTreeViewTestNode(99, iId)};
+	*pStatus = xuiTreeViewSetNodes(pTree, arrNodes, 2);
+}
+
+static int __xuiTreeViewClippingRegression(xui_context pContext, xui_widget pRoot)
+{
+	xui_widget pOffset = NULL;
+	xui_widget pScroll = NULL;
+	xui_widget pClip = NULL;
+	xui_widget pTree = NULL;
+	xui_widget pViewport;
+	xui_scroll_view_desc_t tScrollDesc = {.iSize = sizeof(tScrollDesc), .fContentWidth = 400,
+		.fContentHeight = 300, .iPolicyX = XUI_SCROLLBAR_POLICY_HIDDEN, .iPolicyY = XUI_SCROLLBAR_POLICY_HIDDEN};
+	xui_tree_view_node_t arrNodes[] = {__xuiTreeViewTestNode(0, -1), __xuiTreeViewTestNode(1, 0)};
+	xui_rect_t tWorld;
+	xui_rect_t tUnscrolled;
+	xui_rect_t tItem;
+	xui_event_t tDouble = {.iType = XUI_EVENT_POINTER_DOUBLE_CLICK, .iButton = XUI_POINTER_BUTTON_LEFT};
+	float fX, fY;
+	int iReplaceStatus = XUI_ERROR_INVALID_STATE;
+	int iFailed = 0;
+	int i, iPass;
+	arrNodes[0].bCheckReserved = 1;
+	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pOffset) == XUI_OK && xuiWidgetAddChild(pRoot, pOffset) == XUI_OK &&
+		xuiWidgetSetRect(pOffset, (xui_rect_t){265, 76, 250, 180}) == XUI_OK &&
+		xuiScrollViewCreate(pContext, &pScroll, &tScrollDesc) == XUI_OK && xuiWidgetAddChild(pOffset, pScroll) == XUI_OK &&
+		xuiWidgetSetRect(pScroll, (xui_rect_t){7, 9, 226, 148}) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pClip) == XUI_OK &&
+		xuiWidgetAddChild(xuiScrollViewGetContentWidget(pScroll), pClip) == XUI_OK &&
+		xuiWidgetSetOverflow(pClip, XUI_OVERFLOW_CLIP) == XUI_OK &&
+		xuiWidgetSetRect(pClip, (xui_rect_t){35, 41, 14, 65}) == XUI_OK &&
+		xuiTreeViewCreate(pContext, &pTree, NULL) == XUI_OK && xuiWidgetAddChild(pClip, pTree) == XUI_OK &&
+		xuiWidgetSetRect(pTree, (xui_rect_t){1, 2, 180, 60}) == XUI_OK &&
+		xuiTreeViewSetMetrics(pTree, 22, 18, 6, 1) == XUI_OK &&
+		xuiTreeViewSetNodes(pTree, arrNodes, 2) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"clipped tree setup");
+	pViewport = xuiTreeViewGetViewportWidget(pTree);
+	tUnscrolled = xuiWidgetGetWorldRect(pTree);
+	for ( iPass = 0; iPass < 2; ++iPass ) {
+		XUI_TEST_CHECK(xuiScrollViewSetOffset(pScroll, 12 * iPass, 17 * iPass) == XUI_OK &&
+			xuiLayout(pContext) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK && xuiBuildRenderTree(pContext) == XUI_OK,
+			"build clipped viewport render node at both scroll offsets");
+		for ( i = xuiGetRenderNodeCount(pContext) - 1; i >= 0; --i ) {
+			xui_render_node_t tNode = {.iSize = sizeof(tNode)};
+			XUI_TEST_CHECK(xuiGetRenderNode(pContext, i, &tNode) == XUI_OK, "read render node");
+			if ( tNode.pWidget != pViewport ) continue;
+			tWorld = xuiWidgetGetWorldRect(pClip);
+			XUI_TEST_CHECK(tNode.tPaintRect.fW > 0 && tNode.tPaintRect.fW < tNode.tWorldRect.fW &&
+				tNode.tPaintRect.fX + tNode.tPaintRect.fW == tWorld.fX + tWorld.fW,
+				"composited viewport ends at the translated ancestor clip edge");
+			break;
+		}
+		XUI_TEST_CHECK(i >= 0, "visible part of clipped viewport is rendered");
+		tWorld = xuiWidgetGetWorldRect(pTree);
+		XUI_TEST_CHECK(tWorld.fX == tUnscrolled.fX - 12 * iPass && tWorld.fY == tUnscrolled.fY - 17 * iPass,
+			"outer scroll translates the tree in both axes");
+		tItem = xuiTreeViewGetItemRect(pTree, 0);
+		fX = tWorld.fX + tItem.fX;
+		fY = tWorld.fY + tItem.fY + 11;
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, fX + 8, fY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pTree,
+			"visible part of clipped expander captures");
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, fX + 17, fY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+			xuiTreeViewGetNodeExpanded(pTree, 0), "release on clipped part of same expander does not toggle");
+	}
+	/* Remove the local clip and scroll the expander through the outer viewport edge. */
+	tWorld = xuiWidgetGetWorldRect(xuiScrollViewGetViewportWidget(pScroll));
+	XUI_TEST_CHECK(xuiWidgetSetOverflow(pClip, XUI_OVERFLOW_VISIBLE) == XUI_OK &&
+		xuiScrollViewSetOffset(pScroll, tUnscrolled.fX + tItem.fX - tWorld.fX + 12, 17) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "scroll viewport clips the expander with no local clip");
+	tWorld = xuiWidgetGetWorldRect(pTree);
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, tWorld.fX + tItem.fX + 17, fY,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pTree &&
+		xuiInputPointerUp(pContext, tWorld.fX + tItem.fX + 8, fY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+		xuiTreeViewGetNodeExpanded(pTree, 0), "captured release respects the outer scroll viewport edge");
+	XUI_TEST_CHECK(xuiScrollViewSetOffset(pScroll, 12, 17) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiInputPointerDown(pContext, fX + 8, fY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pTree &&
+		xuiInputPointerUp(pContext, fX + 80, fY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiTreeViewGetNodeExpanded(pTree, 0),
+		"release on the row body does not activate its captured expander");
+	XUI_TEST_CHECK(__xuiTreeViewClick(pContext, fX + 17, fY) == XUI_OK && !xuiTreeViewGetNodeExpanded(pTree, 0),
+		"unclipped expander still toggles on matching release");
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, fX + 30, fY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pTree &&
+		xuiInputPointerUp(pContext, fX + 80, fY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && !xuiTreeViewGetNodeChecked(pTree, 0),
+		"release on the row body does not activate its captured checkbox");
+	tDouble.pTarget = pTree;
+	tDouble.fX = fX + 17;
+	tDouble.fY = fY;
+	XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tDouble) == XUI_OK && !xuiTreeViewGetNodeExpanded(pTree, 0),
+		"decoration double-click does not bypass pointer-up");
+	tDouble.fX = fX + 80;
+	XUI_TEST_CHECK(xuiTreeViewSetSelect(pTree, __xuiTreeViewReplaceOnSelect, &iReplaceStatus) == XUI_OK &&
+		xuiTreeViewSetSelected(pTree, -1) == XUI_OK && xuiDispatchEvent(pContext, &tDouble) == XUI_OK &&
+		iReplaceStatus == XUI_OK && xuiTreeViewGetNodeExpanded(pTree, 0) && xuiTreeViewGetNodeById(pTree, 99) != NULL,
+		"stale double-click cannot toggle the replacement branch with the same ID");
+cleanup:
+	if ( pTree != NULL ) xuiWidgetDestroy(pTree);
+	if ( pClip != NULL ) xuiWidgetDestroy(pClip);
+	if ( pScroll != NULL ) xuiWidgetDestroy(pScroll);
+	if ( pOffset != NULL ) xuiWidgetDestroy(pOffset);
 	return !iFailed;
 }
 
@@ -910,6 +1133,11 @@ int main(void)
 	XUI_TEST_CHECK(__xuiTreeViewPressedIndexRegression(pContext, pTree), "pressed row ID regressions");
 	XUI_TEST_CHECK(__xuiTreeViewContractRegression(pContext, pRoot, pTree, pTarget),
 		"tree contract regressions");
+	{
+		int bKeyboard = __xuiTreeViewKeyboardRegression(pContext, pTree);
+		int bClipping = __xuiTreeViewClippingRegression(pContext, pRoot);
+		XUI_TEST_CHECK(bKeyboard && bClipping, "tree keyboard and clipping regressions");
+	}
 
 cleanup:
 	if ( pContext != NULL ) {

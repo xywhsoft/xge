@@ -293,10 +293,10 @@ cleanup:
 
 int main(void)
 {
-	int arrSizes[] = {4096, 16384, 65536};
+	const int arrSizes[] = {4096, 16384, 18000, 65536};
 	int i;
 	if ( !treeRandomAndFailures() ) return 1;
-	for ( i = 0; i < 3; i++ ) {
+	for ( i = 0; i < (int)(sizeof(arrSizes) / sizeof(arrSizes[0])); i++ ) {
 		if ( !treeScale(arrSizes[i], 0, 0) || !treeScale(arrSizes[i], 1, 0) ||
 		     !treeScale(arrSizes[i], 0, 1) || !treeScale(arrSizes[i], 1, 1) || !treeLocality(arrSizes[i]) ) return 1;
 	}
