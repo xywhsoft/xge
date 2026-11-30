@@ -35,6 +35,9 @@ struct xui_msgtip_t {
 	void* pCloseUser;
 	float fDuration;
 	float fElapsed;
+	uint64_t iPressPointer;
+	int iPressPointerType;
+	int bPressed;
 	int iType;
 	int iWrapLineCount;
 	int iShowCount;
@@ -716,6 +719,7 @@ static int __xuiMsgTipCloseInternal(xui_msgtip pTip, int bExpired)
 		return iRet;
 	}
 	pTip->bOpen = 0;
+	pTip->bPressed = 0;
 	pTip->fElapsed = 0.0f;
 	if ( bExpired ) {
 		if ( pTip->iExpireCount < INT_MAX ) pTip->iExpireCount++;
@@ -777,7 +781,15 @@ static int __xuiMsgTipEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 	if ( !__xuiMsgTipValid(pTip) || (pEvent == NULL) || !pTip->bOpen ) {
 		XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
 	}
-	if ( (pEvent->iType == XUI_EVENT_POINTER_DOWN) && (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) ) {
+	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
+	if ( pEvent->iType == XUI_EVENT_POINTER_DOWN ) {
+		pTip->iPressPointer = pEvent->iPointerId;
+		pTip->iPressPointerType = pEvent->iPointerType;
+		pTip->bPressed = 1;
+		XUI_MSGTIP_NATIVE_RETURN(XUI_EVENT_DISPATCH_STOP);
+	}
+	if ( pEvent->iType == XUI_EVENT_POINTER_CLICK && pTip->bPressed &&
+	     pTip->iPressPointer == pEvent->iPointerId && pTip->iPressPointerType == pEvent->iPointerType ) {
 		int iRet = __xuiMsgTipCloseInternal(pTip, 0);
 		if ( iRet != XUI_OK ) XUI_MSGTIP_NATIVE_RETURN(iRet);
 		XUI_MSGTIP_NATIVE_RETURN(XUI_EVENT_DISPATCH_STOP);
@@ -835,6 +847,7 @@ static int __xuiMsgTipTypeInit(xui_widget pWidget, void* pTypeData, const void* 
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayer(pWidget, XUI_LAYER_TOOLTIP, 100);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCachePolicy(pWidget, &tPolicy);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOWN, __xuiMsgTipEvent, pTypeData);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CLICK, __xuiMsgTipEvent, pTypeData);
 	return iRet;
 }
 
@@ -1083,6 +1096,7 @@ XUI_API int xuiMsgTipShow(xui_msgtip pTip, int iType, const char* sText, float f
 		XUI_MSGTIP_STATUS_RETURN(iRet);
 	}
 	pTip->bOpen = 1;
+	pTip->bPressed = 0;
 	if ( pTip->iShowCount < INT_MAX ) pTip->iShowCount++;
 	if ( pTip->iChangeCount < INT_MAX ) pTip->iChangeCount++;
 	if ( sOldText != NULL ) xrtFree(sOldText);

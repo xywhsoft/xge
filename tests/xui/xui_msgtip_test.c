@@ -49,8 +49,9 @@ static int __xuiMsgTipDispatchClick(xui_context pContext, float fX, float fY)
 	int iRet;
 
 	iRet = __xuiMsgTipDispatchMove(pContext, fX, fY, 0);
-	if ( iRet != XUI_OK ) return iRet;
-	return __xuiMsgTipDispatchDown(pContext, fX, fY);
+	if ( iRet == XUI_OK ) iRet = __xuiMsgTipDispatchDown(pContext, fX, fY);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, 0);
+	return iRet == XUI_OK ? xuiDispatchPendingEvents(pContext) : iRet;
 }
 
 static void __xuiMsgTipClose(xui_msgtip pTip, int bExpired, void* pUser)
@@ -358,6 +359,19 @@ int main(void)
 	iRet = xuiUpdate(pContext, 10.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiMsgTipIsOpen(pTip), "sticky remains");
 	tTip = xuiMsgTipGetTipRect(pTip);
+	iRet = __xuiMsgTipDispatchDown(pContext, tTip.fX + tTip.fW * 0.5f, tTip.fY + tTip.fH * 0.5f);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiMsgTipIsOpen(pTip), "pointer down does not dismiss the tip");
+	iRet = __xuiMsgTipDispatchMove(pContext, 0, 0, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, 0, 0, XUI_POINTER_BUTTON_LEFT, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiMsgTipIsOpen(pTip), "dragging out cancels tip dismissal");
+	iRet = __xuiMsgTipDispatchDown(pContext, tTip.fX + tTip.fW * 0.5f, tTip.fY + tTip.fH * 0.5f);
+	if ( iRet == XUI_OK ) iRet = xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_WAR, "Replacement", 0.0f);
+	tTip = xuiMsgTipGetTipRect(pTip);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, tTip.fX + tTip.fW * 0.5f,
+		tTip.fY + tTip.fH * 0.5f, XUI_POINTER_BUTTON_LEFT, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiMsgTipIsOpen(pTip), "old press cannot dismiss a replacement tip");
 	iRet = __xuiMsgTipDispatchClick(pContext, tTip.fX + tTip.fW * 0.5f, tTip.fY + tTip.fH * 0.5f);
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiMsgTipIsOpen(pTip), "click closes");
 	XUI_TEST_CHECK(xuiMsgTipGetCloseCount(pTip) == 1 && tClose.iCount == 2 && tClose.iExpired == 0, "close count");
@@ -405,7 +419,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiMsgTipGetDuration(pTip) > 0.2f, "duration setter");
 	iRet = xuiMsgTipUseBuiltinIcon(pTip);
 	XUI_TEST_CHECK(iRet == XUI_OK, "builtin icon");
-	XUI_TEST_CHECK(xuiMsgTipGetShowCount(pTip) == 3, "show count");
+	XUI_TEST_CHECK(xuiMsgTipGetShowCount(pTip) == 4, "show count includes replacement");
 	XUI_TEST_CHECK(xuiMsgTipGetChangeCount(pTip) > 0, "change count");
 
 	tState.tProxy.textMeasure = __xuiMsgTipTestFractionalMeasure;
