@@ -52,6 +52,7 @@ struct xui_webview_data {
     HWND host;
     RECT host_rect;
     int host_visible;
+    int restore_focusable;
     RECT controller_bounds;
     int controller_bounds_valid;
     int controller_visible;
@@ -391,11 +392,21 @@ static void webview_discard_navigation(xui_webview_data* data, uint64_t generati
         data->navigation_pending_starts--;
 }
 
+static int webview_window_in_host(HWND host, HWND window)
+{
+    return host && window && (window == host || IsChild(host, window));
+}
+
+static void webview_release_host_capture(HWND host)
+{
+    if (webview_window_in_host(host, GetCapture())) ReleaseCapture();
+}
+
 static void webview_stop_backend(xui_webview_data* data)
 {
-    HWND focused = GetFocus();
     webview_advance_page(data);
-    if (data->host && focused && (focused == data->host || IsChild(data->host, focused)) &&
+    webview_release_host_capture(data->host);
+    if (webview_window_in_host(data->host, GetFocus()) &&
             data->parent && IsWindow(data->parent)) SetFocus(data->parent);
     if (data->controller && data->focus_gained_registered) {
         ICoreWebView2Controller_remove_GotFocus(data->controller, data->focus_gained_token);
@@ -459,33 +470,86 @@ static void webview_failed(xui_webview_data* data, HRESULT error)
 
 static int webview_intersect(xui_rect_t* rect, xui_rect_t clip)
 {
-    int right = rect->fX + rect->fW;
-    int bottom = rect->fY + rect->fH;
-    int clip_right = clip.fX + clip.fW;
-    int clip_bottom = clip.fY + clip.fH;
+    int64_t right = (int64_t)rect->fX + rect->fW;
+    int64_t bottom = (int64_t)rect->fY + rect->fH;
+    int64_t clip_right = (int64_t)clip.fX + clip.fW;
+    int64_t clip_bottom = (int64_t)clip.fY + clip.fH;
     if (rect->fX < clip.fX) rect->fX = clip.fX;
     if (rect->fY < clip.fY) rect->fY = clip.fY;
     if (right > clip_right) right = clip_right;
     if (bottom > clip_bottom) bottom = clip_bottom;
-    rect->fW = right - rect->fX;
-    rect->fH = bottom - rect->fY;
-    return rect->fW > 0 && rect->fH > 0;
+    if (right <= rect->fX || bottom <= rect->fY) return 0;
+    rect->fW = (int)(right - rect->fX);
+    rect->fH = (int)(bottom - rect->fY);
+    return 1;
+}
+
+static int webview_host_geometry(const xui_webview_data* data, RECT* host_rect, RECT* bounds)
+{
+    xui_widget widget = data->widget;
+    xui_rect_t world, visible;
+    RECT client;
+    if (!data->host || !widget || !GetClientRect(data->parent, &client) ||
+            !xuiWidgetIsAttachedToContext(widget) || !xuiWidgetGetEffectiveVisible(widget))
+        return 0;
+    world = xuiWidgetGetWorldRect(widget);
+    visible = world;
+    if (!webview_intersect(&visible, (xui_rect_t){0, 0, client.right, client.bottom}))
+        return 0;
+    for (xui_widget parent = xuiWidgetGetParent(widget); parent;
+            parent = xuiWidgetGetParent(parent)) {
+        int overflow = xuiWidgetGetOverflow(parent);
+        if ((overflow == XUI_OVERFLOW_HIDDEN || overflow == XUI_OVERFLOW_CLIP) &&
+                !webview_intersect(&visible, xuiWidgetGetWorldRect(parent))) return 0;
+    }
+    *host_rect = (RECT){visible.fX, visible.fY,
+        visible.fX + visible.fW, visible.fY + visible.fH};
+    bounds->left = world.fX - host_rect->left;
+    bounds->top = world.fY - host_rect->top;
+    bounds->right = bounds->left + world.fW;
+    bounds->bottom = bounds->top + world.fH;
+    return 1;
+}
+
+/* Layout may have changed since the last native host update. */
+static int webview_host_is_current(const xui_webview_data* data)
+{
+    RECT host_rect, bounds;
+    return data->host_visible && data->controller_visible && data->controller_bounds_valid &&
+        webview_host_geometry(data, &host_rect, &bounds) && IsWindowVisible(data->host) &&
+        EqualRect(&host_rect, &data->host_rect) && EqualRect(&bounds, &data->controller_bounds);
+}
+
+static int webview_move_native_focus(xui_webview_data* data)
+{
+    if (data->state != XUI_WEBVIEW_READY || !data->controller || !webview_host_is_current(data) ||
+            !xuiWidgetGetEffectiveEnabled(data->widget) ||
+            xuiGetFocusWidget(xuiWidgetGetContext(data->widget)) != data->widget)
+        return XUI_ERROR_INVALID_STATE;
+    if (webview_window_in_host(data->host, GetFocus())) return XUI_OK;
+    HRESULT hr = ICoreWebView2Controller_MoveFocus(data->controller,
+        COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    if (data->state != XUI_WEBVIEW_READY) return XUI_ERROR_INVALID_STATE;
+    data->error = (int32_t)hr;
+    if (SUCCEEDED(hr)) return XUI_OK;
+    if (data->widget && xuiGetFocusWidget(xuiWidgetGetContext(data->widget)) == data->widget)
+        (void)xuiSetFocusWidget(xuiWidgetGetContext(data->widget), NULL);
+    return XUI_ERROR_BACKEND_FAILED;
 }
 
 static void webview_sync_host(xui_webview_data* data)
 {
-    xui_rect_t world, visible, clip;
-    xui_widget parent;
-    RECT client, host_rect, bounds;
+    RECT host_rect, bounds;
     HRESULT hr;
-    int is_visible, is_enabled;
+    int is_enabled;
     if (!data->host || !data->widget || !IsWindow(data->parent)) return;
     is_enabled = xuiWidgetGetEffectiveEnabled(data->widget);
     if (!!IsWindowEnabled(data->host) != !!is_enabled) {
-        HWND focused = GetFocus();
-        if (!is_enabled && focused &&
-                (focused == data->host || IsChild(data->host, focused)))
-            SetFocus(data->parent);
+        if (!is_enabled) {
+            webview_release_host_capture(data->host);
+            if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
+            if (webview_window_in_host(data->host, GetFocus())) SetFocus(data->parent);
+        }
         if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
         EnableWindow(data->host, is_enabled);
         if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
@@ -494,30 +558,19 @@ static void webview_sync_host(xui_webview_data* data)
             (void)xuiSetFocusWidget(xuiWidgetGetContext(data->widget), NULL);
         if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
     }
-    world = xuiWidgetGetWorldRect(data->widget);
-    visible = world;
-    GetClientRect(data->parent, &client);
-    clip = (xui_rect_t){0, 0, client.right, client.bottom};
-    is_visible = xuiWidgetIsAttachedToContext(data->widget) &&
-        xuiWidgetGetEffectiveVisible(data->widget) &&
-        webview_intersect(&visible, clip);
-    for (parent = xuiWidgetGetParent(data->widget); is_visible && parent;
-            parent = xuiWidgetGetParent(parent)) {
-        int overflow = xuiWidgetGetOverflow(parent);
-        if (overflow == XUI_OVERFLOW_HIDDEN || overflow == XUI_OVERFLOW_CLIP)
-            is_visible = webview_intersect(&visible, xuiWidgetGetWorldRect(parent));
-    }
-    if (!is_visible || world.fW <= 0 || world.fH <= 0) {
+    if (!webview_host_geometry(data, &host_rect, &bounds)) {
         webview_cancel_captures(data);
-        HWND focused = GetFocus();
-        if (focused && (focused == data->host || IsChild(data->host, focused)))
-            SetFocus(data->parent);
+        webview_release_host_capture(data->host);
         if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
-        if (data->widget &&
-                xuiGetFocusWidget(xuiWidgetGetContext(data->widget)) == data->widget)
-            (void)xuiSetFocusWidget(xuiWidgetGetContext(data->widget), NULL);
+        if (webview_window_in_host(data->host, GetFocus())) SetFocus(data->parent);
+        if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
+        if (xuiWidgetGetFocusable(data->widget)) {
+            data->restore_focusable = 1;
+            (void)xuiWidgetSetFocusable(data->widget, 0);
+        }
         if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
         if (data->host_visible) ShowWindow(data->host, SW_HIDE);
+        if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
         data->host_visible = IsWindowVisible(data->host) != 0;
         if (data->controller && data->controller_visible) {
             hr = ICoreWebView2Controller_put_IsVisible(data->controller, FALSE);
@@ -527,11 +580,9 @@ static void webview_sync_host(xui_webview_data* data)
         }
         return;
     }
-    host_rect.left = visible.fX;
-    host_rect.top = visible.fY;
-    host_rect.right = visible.fX + visible.fW;
-    host_rect.bottom = visible.fY + visible.fH;
-    if (memcmp(&host_rect, &data->host_rect, sizeof(host_rect))) {
+    if (!EqualRect(&host_rect, &data->host_rect) ||
+            !EqualRect(&bounds, &data->controller_bounds)) webview_cancel_captures(data);
+    if (!EqualRect(&host_rect, &data->host_rect)) {
         if (!SetWindowPos(data->host, NULL, host_rect.left, host_rect.top,
                 host_rect.right - host_rect.left, host_rect.bottom - host_rect.top,
                 SWP_NOACTIVATE | SWP_NOZORDER)) {
@@ -550,13 +601,9 @@ static void webview_sync_host(xui_webview_data* data)
         }
         data->host_rect = host_rect;
     }
-    bounds.left = world.fX - host_rect.left;
-    bounds.top = world.fY - host_rect.top;
-    bounds.right = bounds.left + world.fW;
-    bounds.bottom = bounds.top + world.fH;
     if (data->controller) {
         if (!data->controller_bounds_valid ||
-                memcmp(&bounds, &data->controller_bounds, sizeof(bounds))) {
+                !EqualRect(&bounds, &data->controller_bounds)) {
             hr = ICoreWebView2Controller_put_Bounds(data->controller, bounds);
             if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
             if (SUCCEEDED(hr)) {
@@ -576,14 +623,18 @@ static void webview_sync_host(xui_webview_data* data)
         }
     }
     if (!data->host_visible) ShowWindow(data->host, SW_SHOWNA);
+    if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
     data->host_visible = IsWindowVisible(data->host) != 0;
+    if (data->state == XUI_WEBVIEW_READY && data->host_visible && data->controller_visible &&
+            data->restore_focusable) {
+        data->restore_focusable = 0;
+        (void)xuiWidgetSetFocusable(data->widget, 1);
+    }
     /* The HWND can gain focus without a matching controller GotFocus callback. */
     if (data->state == XUI_WEBVIEW_READY && is_enabled &&
-            xuiGetFocusWidget(xuiWidgetGetContext(data->widget)) != data->widget) {
-        HWND focused = GetFocus();
-        if (focused && (focused == data->host || IsChild(data->host, focused)))
-            (void)xuiSetFocusWidget(xuiWidgetGetContext(data->widget), data->widget);
-    }
+            xuiGetFocusWidget(xuiWidgetGetContext(data->widget)) != data->widget &&
+            webview_window_in_host(data->host, GetFocus()))
+        (void)xuiSetFocusWidget(xuiWidgetGetContext(data->widget), data->widget);
 }
 
 typedef struct webview_environment_handler {
@@ -708,18 +759,13 @@ static HRESULT STDMETHODCALLTYPE focus_invoke(ICoreWebView2FocusChangedEventHand
     xui_webview_data* data = handler->data;
     xui_widget widget = data->widget;
     xui_context context;
-    HWND focused;
     int in_browser;
     (void)sender; (void)args;
     if (data->state != XUI_WEBVIEW_READY || !widget) return S_OK;
     context = xuiWidgetGetContext(widget);
-    focused = GetFocus();
-    in_browser = data->host && focused &&
-        (focused == data->host || IsChild(data->host, focused));
+    in_browser = webview_window_in_host(data->host, GetFocus());
     if (handler->gained) {
-        if (in_browser && data->host_visible &&
-                xuiWidgetIsAttachedToContext(widget) &&
-                xuiWidgetGetEffectiveVisible(widget) &&
+        if (in_browser && webview_host_is_current(data) &&
                 xuiWidgetGetEffectiveEnabled(widget) &&
                 xuiGetFocusWidget(context) != widget)
             (void)xuiSetFocusWidget(context, widget);
@@ -1007,7 +1053,7 @@ static HRESULT STDMETHODCALLTYPE capture_invoke(ICoreWebView2CapturePreviewCompl
         InterlockedDecrement(&handler->data->inflight_captures);
     if (request->state != XUI_WEB_REQUEST_PENDING) return S_OK;
     if (handler->data->state != XUI_WEBVIEW_READY ||
-            request->epoch != handler->data->page_epoch) {
+            request->epoch != handler->data->page_epoch || !webview_host_is_current(handler->data)) {
         web_request_finish(request, XUI_WEB_REQUEST_CANCELLED, E_ABORT, NULL, 0);
         return S_OK;
     }
@@ -1197,8 +1243,9 @@ static HRESULT STDMETHODCALLTYPE controller_invoke(
     hr = webview_register_focus_handlers(data);
     if (FAILED(hr)) { webview_failed(data, hr); return S_OK; }
     data->state = XUI_WEBVIEW_READY;
+    data->restore_focusable = 1;
     webview_sync_host(data);
-    webview_emit(data, XUI_WEBVIEW_EVENT_READY, 0);
+    if (data->state == XUI_WEBVIEW_READY) webview_emit(data, XUI_WEBVIEW_EVENT_READY, 0);
     return S_OK;
 }
 
@@ -1296,42 +1343,33 @@ static void webview_release(xui_webview_data* data)
 }
 #endif
 
+#if defined(_WIN32) && defined(XUI_ENABLE_WEBVIEW2)
 static int webview_widget_event(xui_widget widget, const xui_event_t* event, void* user)
 {
     xui_webview_data* data = webview_get(widget);
     (void)user;
-#if defined(_WIN32) && defined(XUI_ENABLE_WEBVIEW2)
-    if (!data || !event || data->state != XUI_WEBVIEW_READY ||
+    if (!data || !event || event->iPhase != XUI_EVENT_PHASE_TARGET ||
+            data->state != XUI_WEBVIEW_READY ||
             !webview_on_owner_thread(data)) return XUI_OK;
-    if (event->iType == XUI_EVENT_FOCUS && data->controller && data->host_visible &&
-            xuiWidgetGetEffectiveEnabled(widget) &&
-            xuiGetFocusWidget(xuiWidgetGetContext(widget)) == widget) {
-        HWND focused = GetFocus();
-        if (!focused || (focused != data->host && !IsChild(data->host, focused))) {
-            webview_retain(data);
-            (void)ICoreWebView2Controller_MoveFocus(data->controller,
-                COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-            webview_release(data);
-        }
+    if (event->iType == XUI_EVENT_FOCUS) {
+        webview_retain(data);
+        (void)webview_move_native_focus(data);
+        webview_release(data);
     } else if (event->iType == XUI_EVENT_BLUR &&
             xuiGetFocusWidget(xuiWidgetGetContext(widget)) != widget && data->host &&
             data->parent && IsWindow(data->parent)) {
-        HWND focused = GetFocus();
-        if (focused && (focused == data->host || IsChild(data->host, focused)))
-            SetFocus(data->parent);
+        if (webview_window_in_host(data->host, GetFocus())) SetFocus(data->parent);
     }
-#else
-    (void)data; (void)event;
-#endif
     return XUI_OK;
 }
+#endif
 
 static int webview_init(xui_widget widget, void* type_data, const void* create, void* user)
 {
     const xui_webview_desc_t* desc = create;
     xui_webview_data** slot = type_data;
     xui_webview_data* data;
-    (void)user;
+    (void)widget; (void)user;
     if (!desc || desc->iSize != sizeof(*desc)) return XUI_ERROR_INVALID_ARGUMENT;
     data = calloc(1, sizeof(*data));
     if (!data) return XUI_ERROR_OUT_OF_MEMORY;
@@ -1348,13 +1386,14 @@ static int webview_init(xui_widget widget, void* type_data, const void* create, 
         if (!data->folder) { webview_release(data); return XUI_ERROR_OUT_OF_MEMORY; }
     }
     *slot = data;
-    if (xuiWidgetSetFocusable(widget, 1) != XUI_OK ||
-            xuiWidgetSetTabStop(widget, 1) != XUI_OK ||
-            xuiWidgetSetEventCallback(widget, webview_widget_event, NULL) != XUI_OK) {
+#if defined(_WIN32) && defined(XUI_ENABLE_WEBVIEW2)
+    if (xuiWidgetSetEventHandler(widget, XUI_EVENT_FOCUS, webview_widget_event, NULL) != XUI_OK ||
+            xuiWidgetSetEventHandler(widget, XUI_EVENT_BLUR, webview_widget_event, NULL) != XUI_OK) {
         *slot = NULL;
         webview_release(data);
         return XUI_ERROR_INVALID_STATE;
     }
+#endif
     return XUI_OK;
 }
 
@@ -1417,9 +1456,7 @@ static int webview_update(xui_widget widget, float delta, void* user)
         webview_retain(data);
         data->process_failed_pending = 0;
         if (data->state == XUI_WEBVIEW_FAILED) {
-            if (data->widget &&
-                xuiGetFocusWidget(xuiWidgetGetContext(data->widget)) == data->widget)
-                (void)xuiSetFocusWidget(xuiWidgetGetContext(data->widget), NULL);
+            (void)xuiWidgetSetFocusable(widget, 0);
             webview_stop_backend(data);
             webview_emit(data, XUI_WEBVIEW_EVENT_FAILED, data->error);
         }
@@ -1521,23 +1558,13 @@ XUI_API int xuiWebViewFocus(xui_widget widget)
         return XUI_ERROR_INVALID_STATE;
 #if defined(_WIN32) && defined(XUI_ENABLE_WEBVIEW2)
     int result;
-    HRESULT hr;
-    if (!webview_on_owner_thread(data) || !data->controller || !data->host_visible)
+    if (!webview_on_owner_thread(data) || !data->controller || !webview_host_is_current(data))
         return XUI_ERROR_INVALID_STATE;
     webview_retain(data);
     result = xuiSetFocusWidget(xuiWidgetGetContext(widget), widget);
-    if (result != XUI_OK || data->state != XUI_WEBVIEW_READY || !data->controller) {
-        webview_release(data);
-        return result != XUI_OK ? result : XUI_ERROR_INVALID_STATE;
-    }
-    hr = ICoreWebView2Controller_MoveFocus(data->controller,
-        COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-    if (FAILED(hr) && data->widget &&
-            xuiGetFocusWidget(xuiWidgetGetContext(data->widget)) == data->widget)
-        (void)xuiSetFocusWidget(xuiWidgetGetContext(data->widget), NULL);
-    if (data->state == XUI_WEBVIEW_READY) data->error = (int32_t)hr;
+    if (result == XUI_OK) result = webview_move_native_focus(data);
     webview_release(data);
-    return SUCCEEDED(hr) ? XUI_OK : XUI_ERROR_BACKEND_FAILED;
+    return result;
 #else
     return XUI_ERROR_UNSUPPORTED;
 #endif
@@ -1947,8 +1974,7 @@ XUI_WEBVIEW_INTERNAL_API int xuiWebViewCapturePngAsync(xui_widget widget, xui_we
     LONG width, height;
     HRESULT hr;
     if (!webview_on_owner_thread(data) || !data->view || !data->controller ||
-            !data->host_visible || !data->controller_visible ||
-            !data->page_loaded || !data->controller_bounds_valid)
+            !data->page_loaded || !webview_host_is_current(data))
         return XUI_ERROR_INVALID_STATE;
     width = data->controller_bounds.right - data->controller_bounds.left;
     height = data->controller_bounds.bottom - data->controller_bounds.top;
@@ -2104,9 +2130,8 @@ static int webview_close(xui_widget widget)
     webview_retain(data);
 #endif
     data->state = XUI_WEBVIEW_CLOSED;
+    (void)xuiWidgetSetFocusable(widget, 0);
 #if defined(_WIN32) && defined(XUI_ENABLE_WEBVIEW2)
-    if (data->widget && xuiGetFocusWidget(xuiWidgetGetContext(data->widget)) == data->widget)
-        (void)xuiSetFocusWidget(xuiWidgetGetContext(data->widget), NULL);
     webview_stop_backend(data);
 #endif
     webview_emit(data, XUI_WEBVIEW_EVENT_CLOSED, 0);

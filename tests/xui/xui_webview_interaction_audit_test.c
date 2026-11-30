@@ -1,0 +1,232 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include "xge.h"
+#include "xui.h"
+#include "src/xui/document/xui_webview_internal.h"
+
+static xui_context context;
+static xui_widget root, before, after, clip, view;
+static int failures, ready_events, closed_events, focus_events, pointer_events;
+static int (*step)(int action, RECT* rect);
+static int (*capture_png)(xui_widget widget, xui_web_request* out);
+static int (*request_state)(xui_web_request request);
+static void (*request_release)(xui_web_request request);
+
+#define REQUIRE(expr) do { if (!(expr)) { \
+    fprintf(stderr, "Fixture failed at line %d: %s\n", __LINE__, #expr); return 2; \
+} } while (0)
+
+static void check(const char* name, int actual, int expected)
+{
+    printf("%s %s: actual=%d expected=%d\n", actual == expected ? "PASS" : "FAIL", name, actual, expected);
+    failures += actual != expected;
+}
+
+static void view_event(xui_widget widget, int event, int32_t error, void* user)
+{
+    (void)widget; (void)error; (void)user;
+    ready_events += event == XUI_WEBVIEW_EVENT_READY;
+    closed_events += event == XUI_WEBVIEW_EVENT_CLOSED;
+}
+
+static int app_event(xui_widget widget, const xui_event_t* event, void* user)
+{
+    (void)widget; (void)user;
+    focus_events += event->iType == XUI_EVENT_FOCUS;
+    pointer_events += event->iType == XUI_EVENT_POINTER_DOWN;
+    return XUI_OK;
+}
+
+static int ordinary_widget(xui_widget* widget, xui_widget parent, xui_rect_t rect)
+{
+    return xuiWidgetCreate(context, widget) == XUI_OK && xuiWidgetSetRect(*widget, rect) == XUI_OK &&
+        (!parent || xuiWidgetAddChild(parent, *widget) == XUI_OK);
+}
+
+static int fixture(void)
+{
+    xui_webview_desc_t desc = {.iSize = sizeof(desc), .onEvent = view_event};
+    return xuiCreate(&context) == XUI_OK &&
+        ordinary_widget(&root, NULL, (xui_rect_t){0, 0, 500, 320}) &&
+        xuiSetRootWidget(context, root) == XUI_OK &&
+        ordinary_widget(&before, root, (xui_rect_t){10, 10, 75, 30}) &&
+        xuiWidgetSetFocusable(before, 1) == XUI_OK && xuiWidgetSetTabIndex(before, 1) == XUI_OK &&
+        ordinary_widget(&clip, root, (xui_rect_t){110, 30, 125, 125}) &&
+        xuiWidgetSetOverflow(clip, XUI_OVERFLOW_HIDDEN) == XUI_OK &&
+        xuiWebViewCreate(context, &view, &desc) == XUI_OK &&
+        xuiWidgetSetRect(view, (xui_rect_t){-20, 10, 210, 100}) == XUI_OK &&
+        xuiWidgetSetTabIndex(view, 2) == XUI_OK && xuiWidgetAddChild(clip, view) == XUI_OK &&
+        ordinary_widget(&after, root, (xui_rect_t){10, 60, 75, 30}) &&
+        xuiWidgetSetFocusable(after, 1) == XUI_OK && xuiWidgetSetTabIndex(after, 3) == XUI_OK &&
+        xuiLayout(context) == XUI_OK;
+}
+
+static int click(int x, int y)
+{
+    return xuiInputPointerDown(context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+        xuiInputPointerUp(context, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+        xuiDispatchPendingEvents(context) == XUI_OK;
+}
+
+static int tab_from_before(void)
+{
+    return xuiSetFocusWidget(context, before) == XUI_OK && xuiFocusNext(context, 1) == XUI_OK &&
+        xuiDispatchPendingEvents(context) == XUI_OK;
+}
+
+static int update(void)
+{
+    return xuiLayout(context) == XUI_OK && xuiUpdate(context, .016f) == XUI_OK &&
+        xuiDispatchPendingEvents(context) == XUI_OK;
+}
+
+static int disabled(void)
+{
+    REQUIRE(fixture());
+    check("initialize without backend", xuiWebViewInitializeAsync(view), XUI_ERROR_UNSUPPORTED);
+    check("unsupported leaves created state", xuiWebViewGetState(view), XUI_WEBVIEW_CREATED);
+    REQUIRE(tab_from_before());
+    check("unsupported view is skipped by Tab", xuiGetFocusWidget(context) == after, 1);
+    REQUIRE(click(116, 45));
+    check("placeholder click does not claim keyboard focus", xuiGetFocusWidget(context) == view, 0);
+    REQUIRE(click(18, 68));
+    check("ordinary sibling still receives pointer focus", xuiGetFocusWidget(context) == after, 1);
+    REQUIRE(xuiWebViewClose(view) == XUI_OK && xuiWebViewClose(view) == XUI_OK);
+    check("CLOSED emitted exactly once", closed_events, 1);
+    REQUIRE(tab_from_before());
+    check("closed view is skipped by Tab", xuiGetFocusWidget(context) == after, 1);
+    REQUIRE(xuiDestroyChecked(context) == XUI_OK);
+    return failures != 0;
+}
+
+static int native_cases(void)
+{
+    RECT rect;
+    const RECT expected = {-20, 0, 190, 100};
+    xui_web_request request = NULL, new_request = NULL;
+    HWND parent = (HWND)xgePlatformNativeHandle();
+    REQUIRE(parent && fixture());
+    REQUIRE(xuiWebViewInitializeAsync(view) == XUI_OK);
+    REQUIRE(tab_from_before());
+    check("initializing view is skipped by Tab", xuiGetFocusWidget(context) == after, 1);
+    REQUIRE(step(1, NULL) == 1 && ready_events == 1 && update());
+    REQUIRE(step(3, &rect) == 1);
+    check("partial clip retains full browser bounds and negative offset", EqualRect(&rect, &expected), 1);
+    HWND host = FindWindowExW(parent, NULL, L"Static", NULL);
+    REQUIRE(host && IsWindowVisible(host));
+    REQUIRE(GetWindowRect(host, &rect));
+    check("native child clips to the ancestor's visible width", rect.right - rect.left, 125);
+
+    REQUIRE(xuiWidgetSetEventCallback(view, app_event, NULL) == XUI_OK);
+    REQUIRE(xuiSetFocusWidget(context, before) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK);
+    SetFocus(parent);
+    REQUIRE(click(116, 45));
+    check("ordinary pointer reaches application callback", pointer_events, 1);
+    check("focus reaches application callback", focus_events, 1);
+    check("application callback does not replace native focus transfer", GetFocus() == host, 1);
+    REQUIRE(xuiWebViewFocus(view) == XUI_OK && xuiWebViewFocus(view) == XUI_OK);
+    check("repeat focus does not call the backend again", step(4, NULL), 1);
+    REQUIRE(click(18, 68));
+    check("ordinary sibling takes XUI focus", xuiGetFocusWidget(context) == after, 1);
+    check("ordinary sibling returns native focus to the parent", GetFocus() == parent, 1);
+
+    REQUIRE(xuiWebViewLoadHtml(view, "<p>test</p>", 11) == XUI_OK);
+    REQUIRE(capture_png(view, &request) == XUI_OK && step(2, NULL) == 1);
+    check("capture completes with stable geometry", request_state(request), XUI_WEB_REQUEST_COMPLETED);
+    request_release(request);
+    REQUIRE(capture_png(view, &request) == XUI_OK);
+    REQUIRE(xuiWidgetSetVisible(clip, 0) == XUI_OK);
+    REQUIRE(step(2, NULL) == 1);
+    check("late completion before update after hide", request_state(request), XUI_WEB_REQUEST_CANCELLED);
+    request_release(request);
+    check("new capture rejected immediately after hide", capture_png(view, &new_request), XUI_ERROR_INVALID_STATE);
+    if (new_request) { REQUIRE(step(2, NULL) == 1); request_release(new_request); }
+    REQUIRE(update() && xuiWidgetSetVisible(clip, 1) == XUI_OK && update());
+
+    REQUIRE(capture_png(view, &request) == XUI_OK);
+    REQUIRE(xuiWidgetSetRect(view, (xui_rect_t){-23, 10, 213, 100}) == XUI_OK);
+    REQUIRE(step(2, NULL) == 1);
+    check("completion after resize but before host sync", request_state(request), XUI_WEB_REQUEST_CANCELLED);
+    request_release(request);
+    check("new capture rejected before host resize", capture_png(view, &new_request), XUI_ERROR_INVALID_STATE);
+    if (new_request) { REQUIRE(step(2, NULL) == 1); request_release(new_request); }
+    REQUIRE(update());
+
+    REQUIRE(capture_png(view, &request) == XUI_OK);
+    REQUIRE(xuiWidgetSetRect(view, (xui_rect_t){-25, 10, 220, 100}) == XUI_OK && update());
+    REQUIRE(step(2, NULL) == 1);
+    check("resize cancels previous viewport capture", request_state(request), XUI_WEB_REQUEST_CANCELLED);
+    request_release(request);
+    SetCapture(host);
+    REQUIRE(GetCapture() == host);
+    REQUIRE(xuiWidgetSetRect(view, (xui_rect_t){130, 10, 210, 100}) == XUI_OK && update());
+    check("fully clipped native host is hidden", IsWindowVisible(host) != 0, 0);
+    check("fully clipped native host releases mouse capture", GetCapture() == host, 0);
+    if (GetCapture() == host) ReleaseCapture();
+    REQUIRE(tab_from_before());
+    check("fully clipped view is skipped by Tab", xuiGetFocusWidget(context) == after, 1);
+    REQUIRE(xuiWidgetSetRect(view, (xui_rect_t){-20, 10, 210, 100}) == XUI_OK && update());
+    REQUIRE(tab_from_before());
+    check("restored viewport re-enters Tab order", xuiGetFocusWidget(context) == view, 1);
+    SetCapture(host);
+    REQUIRE(GetCapture() == host);
+    REQUIRE(xuiWidgetSetEnabled(clip, 0) == XUI_OK && update());
+    check("disabled native host releases mouse capture", GetCapture() == host, 0);
+    if (GetCapture() == host) ReleaseCapture();
+    REQUIRE(xuiWidgetSetEnabled(clip, 1) == XUI_OK && update());
+    SetCapture(parent);
+    REQUIRE(GetCapture() == parent);
+    REQUIRE(xuiWidgetSetVisible(clip, 0) == XUI_OK && update());
+    check("hiding WebView leaves unrelated parent capture intact", GetCapture() == parent, 1);
+    if (GetCapture() == parent) ReleaseCapture();
+    REQUIRE(xuiWidgetSetVisible(clip, 1) == XUI_OK && update());
+
+    REQUIRE(capture_png(view, &request) == XUI_OK);
+    REQUIRE(xuiWebViewClose(view) == XUI_OK && xuiWebViewClose(view) == XUI_OK);
+    check("closing cancels pending capture", request_state(request), XUI_WEB_REQUEST_CANCELLED);
+    check("backend controller is closed exactly once", step(5, NULL), 1);
+    check("CLOSED emitted exactly once", closed_events, 1);
+    REQUIRE(step(2, NULL) == 1);
+    request_release(request);
+
+    xui_widget initializing = NULL;
+    xui_webview_desc_t late = {.iSize = sizeof(late), .onEvent = view_event};
+    REQUIRE(xuiWebViewCreate(context, &initializing, &late) == XUI_OK);
+    REQUIRE(xuiWidgetAddChild(clip, initializing) == XUI_OK);
+    REQUIRE(xuiWebViewInitializeAsync(initializing) == XUI_OK);
+    REQUIRE(xuiWebViewClose(initializing) == XUI_OK && step(1, NULL) == 1);
+    check("late initialization does not resurrect closed view", xuiWebViewGetState(initializing), XUI_WEBVIEW_CLOSED);
+    check("late initialization did not emit READY", ready_events, 1);
+    check("no controller created after close during initialization", step(5, NULL), 1);
+    REQUIRE(xuiDestroyChecked(context) == XUI_OK);
+    return failures != 0;
+}
+
+static int native_frame(void* result)
+{
+    *(int*)result = native_cases();
+    xgeQuit();
+    return XGE_OK;
+}
+
+int main(int argc, char** argv)
+{
+    if (argc == 2 && strcmp(argv[1], "disabled") == 0) return disabled();
+    HMODULE fake = GetModuleHandleW(L"WebView2Loader.dll");
+    HMODULE dll = GetModuleHandleW(L"xge.dll");
+    REQUIRE(fake && dll);
+    step = (void*)GetProcAddress(fake, "fakeWebViewStep");
+    capture_png = (void*)GetProcAddress(dll, "xuiWebViewCapturePngAsync");
+    request_state = (void*)GetProcAddress(dll, "xuiWebRequestGetState");
+    request_release = (void*)GetProcAddress(dll, "xuiWebRequestRelease");
+    REQUIRE(step && capture_png && request_state && request_release);
+    xge_desc_t desc = {.iWidth = 500, .iHeight = 320, .sTitle = "WebView fake backend audit",
+        .iRunMode = XGE_RUN_GAME_LOOP, .iTargetFPS = 60};
+    REQUIRE(xgeInit(&desc) == XGE_OK);
+    int result = 2;
+    xgeRun(native_frame, &result);
+    xgeUnit();
+    return result;
+}

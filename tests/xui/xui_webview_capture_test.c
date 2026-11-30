@@ -175,10 +175,13 @@ static int frame(void* user)
             xuiWebRequestGetState(clipped) != XUI_WEB_REQUEST_PENDING) {
         static const char second_page[] = "<!doctype html><title>second</title>"
             "<style>body{background:#ffffff}</style>";
+        xui_web_request stale = (xui_web_request)(uintptr_t)1;
         if (xuiWebRequestGetState(clipped) != XUI_WEB_REQUEST_COMPLETED ||
                 !verify_png(clipped, 0x00, 0xaa, 0x33) ||
                 xuiWidgetSetRect(webview,
                     (xui_rect_t){20, 20, 240, 120}) != XUI_OK ||
+                xuiWebViewCapturePngAsync(webview, &stale) != XUI_ERROR_INVALID_STATE || stale ||
+                xuiLayout(context) != XUI_OK || xuiUpdate(context, .016f) != XUI_OK ||
                 xuiWebViewCapturePngAsync(webview, &navigation) != XUI_OK ||
                 xuiWebViewLoadHtml(webview, second_page,
                     sizeof(second_page) - 1) != XUI_OK ||
