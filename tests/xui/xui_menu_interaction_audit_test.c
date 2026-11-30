@@ -19,6 +19,7 @@ typedef struct fixture_t {
 	xui_widget root, bar, file, edit, recent, deep;
 	xui_widget selected;
 	int calls, direct_calls, value, reentry, reentry_status, settled;
+	int owner_keys, parent_keys, hotkeys, bad_route;
 } fixture_t;
 
 static void direct_selected(xui_widget menu, int index, int value, void* user)
@@ -89,14 +90,19 @@ static int setup(fixture_t* f)
 		!xuiLayout(f->context) && !xuiSetFocusWidget(f->context, f->root);
 }
 
-static int key(fixture_t* f, int code)
+static int key_ex(fixture_t* f, int code, uint32_t mods)
 {
 #ifdef _WIN32
 	if (g_window) {
+		BYTE original[256], state[256];
 		UINT vk;
 		switch (code) {
+		case 'A': vk = 'A'; break;
 		case XUI_KEY_F2: vk = VK_F2; break;
+		case XUI_KEY_F3: vk = VK_F3; break;
 		case XUI_KEY_F10: vk = VK_F10; break;
+		case XUI_KEY_BACKSPACE: vk = VK_BACK; break;
+		case XUI_KEY_DELETE: vk = VK_DELETE; break;
 		case XUI_KEY_DOWN: vk = VK_DOWN; break;
 		case XUI_KEY_LEFT: vk = VK_LEFT; break;
 		case XUI_KEY_RIGHT: vk = VK_RIGHT; break;
@@ -107,16 +113,24 @@ static int key(fixture_t* f, int code)
 		default: return XUI_ERROR_INVALID_ARGUMENT;
 		}
 		UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
-		if (vk >= VK_END && vk <= VK_DOWN) scan |= 0x100u;
+		if ((vk >= VK_END && vk <= VK_DOWN) || vk == VK_DELETE) scan |= 0x100u;
+		if (!GetKeyboardState(original)) return XUI_ERROR_INVALID_STATE;
+		memcpy(state, original, sizeof(state));
+		state[VK_CONTROL] = (mods & XUI_MOD_CTRL) ? 0x80 : 0;
+		state[VK_SHIFT] = (mods & XUI_MOD_SHIFT) ? 0x80 : 0;
+		if (!SetKeyboardState(state)) return XUI_ERROR_INVALID_STATE;
 		SendMessageW(g_window, WM_KEYDOWN, vk, 1 | (scan << 16));
 		SendMessageW(g_window, WM_KEYUP, vk, 1 | (scan << 16) | 0xc0000000u);
+		if (!SetKeyboardState(original)) return XUI_ERROR_INVALID_STATE;
 		return xuiProxyXgePumpInput(f->context);
 	}
 #endif
-	int ret = xuiInputKeyDown(f->context, code, 0);
-	if (ret == XUI_OK) ret = xuiInputKeyUp(f->context, code, 0);
+	int ret = xuiInputKeyDown(f->context, code, mods);
+	if (ret == XUI_OK) ret = xuiInputKeyUp(f->context, code, mods);
 	return ret == XUI_OK ? xuiDispatchPendingEvents(f->context) : ret;
 }
+
+static int key(fixture_t* f, int code) { return key_ex(f, code, 0); }
 
 enum { MOVE, DOWN, UP, RIGHT_DOWN, RIGHT_UP, LOST };
 
@@ -258,6 +272,121 @@ static int keyboard(fixture_t* f)
 	return 1;
 }
 
+static int open_deep(fixture_t* f)
+{
+	OK(xuiMenuBarOpenItem(f->bar, 0));
+	OK(key(f, XUI_KEY_END));
+	OK(key(f, XUI_KEY_RIGHT));
+	OK(key(f, XUI_KEY_RIGHT));
+	CHECK(xuiMenuIsOpen(f->deep) && xuiGetFocusWidget(f->context) == f->deep);
+	return 1;
+}
+
+static int hotkey(xui_widget w, const xui_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	(void)w;
+	if (event->iKey == XUI_KEY_F2) ++f->hotkeys;
+	return XUI_EVENT_DISPATCH_STOP;
+}
+
+static int nested_shortcuts(fixture_t* f)
+{
+	CHECK(open_deep(f));
+	OK(key(f, XUI_KEY_F2));
+	CHECK(f->calls == 1 && f->selected == f->file && f->value == 10);
+	CHECK(!xuiMenuIsOpen(f->deep) && !xuiMenuBarIsOpen(f->bar) && xuiGetFocusWidget(f->context) == f->root);
+
+	OK(xuiHotKeyRegister(f->context, f->root, XUI_KEY_F2, 0, hotkey, f));
+	CHECK(open_deep(f));
+	OK(key(f, XUI_KEY_F2));
+	CHECK(f->calls == 1 && f->hotkeys == 1 && xuiMenuIsOpen(f->deep));
+	const xui_menu_item_t leaf = {.sText = "Leaf", .sShortcut = "F2", .iType = XUI_MENU_ITEM_NORMAL,
+		.iState = XUI_MENU_ITEM_ENABLED, .iValue = 76};
+	OK(xuiMenuSetItems(f->deep, &leaf, 1));
+	OK(key(f, XUI_KEY_F2));
+	CHECK(f->calls == 2 && f->hotkeys == 1 && f->selected == f->deep && f->value == 76);
+	CHECK(!xuiMenuIsOpen(f->deep) && !xuiMenuBarIsOpen(f->bar));
+
+	CHECK(open_deep(f));
+	OK(key(f, XUI_KEY_F10));
+	CHECK(!xuiMenuIsOpen(f->deep) && !xuiMenuBarIsOpen(f->bar) && xuiGetFocusWidget(f->context) == f->root);
+	return 1;
+}
+
+static int submenu_shortcut_consumed(fixture_t* f)
+{
+	const xui_menu_item_t item = {.sText = "Open submenu", .sShortcut = "F2", .iType = XUI_MENU_ITEM_SUBMENU,
+		.iState = XUI_MENU_ITEM_ENABLED, .pSubmenu = f->recent};
+	OK(xuiMenuSetItems(f->file, &item, 1));
+	OK(xuiHotKeyRegister(f->context, f->root, XUI_KEY_F2, 0, hotkey, f));
+	OK(xuiMenuOpenAt(f->file, f->root, 54, 70));
+	CHECK(xuiGetFocusWidget(f->context) == f->file);
+	OK(key(f, XUI_KEY_F2));
+	CHECK(xuiMenuIsOpen(f->recent) && xuiGetFocusWidget(f->context) == f->recent);
+	CHECK(f->hotkeys == 0 && f->calls == 0);
+	return 1;
+}
+
+static int owner_key(xui_widget w, const xui_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	if (event->iPhase != XUI_EVENT_PHASE_BUBBLE || event->pTarget != f->file ||
+	    event->pCurrentTarget != w) ++f->bad_route;
+	++f->owner_keys;
+	return event->iKey == XUI_KEY_F3 ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+}
+
+static int parent_key(xui_widget w, const xui_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	(void)w;
+	if (event->iPhase == XUI_EVENT_PHASE_BUBBLE) ++f->parent_keys;
+	return XUI_OK;
+}
+
+static int owner_shortcuts(fixture_t* f)
+{
+	xui_widget owner;
+	OK(xuiWidgetCreate(f->context, &owner));
+	OK(xuiWidgetAddChild(f->root, owner));
+	OK(xuiWidgetSetEventHandler(owner, XUI_EVENT_KEY_DOWN, owner_key, f));
+	OK(xuiWidgetSetEventHandler(f->root, XUI_EVENT_KEY_DOWN, parent_key, f));
+	OK(xuiMenuOpenAt(f->file, owner, 54, 70));
+	CHECK(xuiGetFocusWidget(f->context) == f->file);
+	OK(key(f, XUI_KEY_F3));
+	CHECK(f->owner_keys == 1 && f->parent_keys == 0 && f->bad_route == 0);
+	OK(key_ex(f, XUI_KEY_LEFT, XUI_MOD_CTRL));
+	CHECK(f->owner_keys == 2 && f->parent_keys == 1 && f->bad_route == 0);
+	OK(key_ex(f, XUI_KEY_DELETE, XUI_MOD_SHIFT));
+	CHECK(f->owner_keys == 3 && f->parent_keys == 2 && f->bad_route == 0);
+	OK(key_ex(f, 'A', XUI_MOD_SHIFT));
+	OK(key(f, XUI_KEY_BACKSPACE));
+	OK(key(f, XUI_KEY_LEFT));
+	CHECK(xuiMenuIsOpen(f->file) && f->owner_keys == 3 && f->parent_keys == 2);
+	return 1;
+}
+
+static int modal_owner_boundary(fixture_t* f)
+{
+	xui_widget modal, inside;
+	xui_popup_desc_t desc = {.iSize = sizeof(desc), .pOwner = f->root,
+		.bModal = 1, .fContentWidth = 240, .fContentHeight = 200};
+	OK(xuiPopupCreate(f->context, &modal, &desc));
+	OK(xuiWidgetCreate(f->context, &inside));
+	OK(xuiWidgetAddChild(xuiPopupGetContentWidget(modal), inside));
+	OK(xuiWidgetSetEventHandler(inside, XUI_EVENT_KEY_DOWN, owner_key, f));
+	OK(xuiWidgetSetEventHandler(f->root, XUI_EVENT_KEY_DOWN, parent_key, f));
+	OK(xuiPopupSetOpen(modal, 1));
+	OK(xuiMenuOpenAt(f->file, inside, 54, 70));
+	CHECK(xuiGetFocusWidget(f->context) == f->file);
+	OK(key_ex(f, XUI_KEY_LEFT, XUI_MOD_CTRL));
+	CHECK(f->owner_keys == 1 && f->parent_keys == 0 && f->bad_route == 0 && xuiPopupIsOpen(modal));
+	OK(key(f, XUI_KEY_ESCAPE));
+	CHECK(!xuiMenuIsOpen(f->file) && xuiPopupIsOpen(modal));
+	return 1;
+}
+
 static int dismissal(fixture_t* f)
 {
 	for (int outside = 0; outside < 2; ++outside) {
@@ -313,6 +442,10 @@ static int run(void)
 		{"Escape cancels a held command; right press dismisses without activation", command_dismissal},
 		{"mixed buttons; capture loss and recovery", capture},
 		{"three-level keyboard navigation, disabled rows and root shortcut", keyboard},
+		{"submenu falls back to parent shortcuts after global hotkeys", nested_shortcuts},
+		{"shortcut opening a submenu does not also fire a global hotkey", submenu_shortcut_consumed},
+		{"context menu forwards only unhandled shortcuts to its owner", owner_shortcuts},
+		{"owned menu shortcuts do not cross the modal boundary", modal_owner_boundary},
 		{"Escape and outside dismissal restore focus synchronously", dismissal},
 		{"leaf callback reopens the same menu without stale forwarding", reentry},
 		{"direct-command callback opens a new bar session", command_reentry},

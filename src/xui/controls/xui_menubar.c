@@ -1471,7 +1471,8 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		}
 		return XUI_OK;
 	case XUI_EVENT_KEY_DOWN:
-		if ( pData->iOpen >= 0 ) {
+		/* A shortcut bubbling from a submenu has already visited the root menu. */
+		if ( pData->iOpen >= 0 && pEvent->iPhase == XUI_EVENT_PHASE_TARGET ) {
 			pMenu = pData->arrItems[pData->iOpen].pMenu;
 			iRet = xuiInternalMenuCommitShortcut(pMenu, pEvent->iKey, pEvent->iModifiers);
 			if ( iRet != XUI_OK ) return iRet;
@@ -1487,6 +1488,7 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 				return XUI_EVENT_DISPATCH_STOP;
 			}
 		}
+		if ( (pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) != 0u ) return XUI_OK;
 		if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget && pData->iOpen < 0 ) return XUI_OK;
 		if ( pEvent->iKey == XUI_KEY_F10 && pEvent->iModifiers == 0u ) {
 			if ( pContext->pMenuBarModeOwner == pWidget ) {

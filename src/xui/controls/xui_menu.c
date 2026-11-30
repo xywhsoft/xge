@@ -1451,7 +1451,9 @@ int xuiInternalMenuCommitShortcut(xui_widget pWidget, int iKey, uint32_t iModifi
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		if ( __xuiMenuItemEnabled(&pData->arrItems[i]) &&
 		     __xuiMenuShortcutMatch(pData->arrItems[i].sShortcut, iKey, iModifiers) ) {
-			return __xuiMenuCommit(pWidget, pData, i);
+			int iRet = __xuiMenuCommit(pWidget, pData, i);
+			if ( iRet != XUI_OK ) return iRet;
+			return XUI_EVENT_DISPATCH_STOP;
 		}
 	}
 	return XUI_OK;
@@ -1559,6 +1561,7 @@ static int __xuiMenuEvent(xui_widget pWidget, const xui_event_t* pEvent, void* p
 	case XUI_EVENT_KEY_DOWN:
 		iRet = xuiInternalMenuCommitShortcut(pWidget, pEvent->iKey, pEvent->iModifiers);
 		if ( iRet != XUI_OK ) return iRet;
+		if ( (pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) != 0u ) return XUI_OK;
 		if ( pEvent->iKey == XUI_KEY_DOWN ) {
 			iNext = __xuiMenuNextEnabled(pData, pData->iHover, 1);
 			iRet = __xuiMenuSetHover(pWidget, pData, iNext);

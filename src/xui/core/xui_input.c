@@ -2081,10 +2081,13 @@ static int __xuiInputDispatchFocusKeyTarget(xui_context pContext, xui_widget pTa
 	return XUI_OK;
 }
 
-static int __xuiInputDispatchFocusKeyBubble(xui_context pContext, xui_widget pTarget, int iKey, uint32_t iModifiers, int* pFlags)
+static int __xuiInputDispatchFocusKeyBubble(xui_context pContext, xui_widget pTarget, xui_widget pModal,
+	int iKey, uint32_t iModifiers, int* pFlags)
 {
 	xui_event_t tEvent;
 	xui_widget pWidget;
+	xui_widget pNext;
+	int bMenuShortcut = 0;
 	int iRet;
 
 	if ( pTarget == NULL ) {
@@ -2094,15 +2097,26 @@ static int __xuiInputDispatchFocusKeyBubble(xui_context pContext, xui_widget pTa
 	__xuiInputInitEvent(&tEvent, XUI_EVENT_KEY_DOWN, pTarget, NULL, pContext);
 	tEvent.iKey = iKey;
 	tEvent.iModifiers = iModifiers;
-	for ( pWidget = pTarget->pParent; pWidget != NULL; pWidget = pWidget->pParent ) {
+#if XUI_ENABLE_MENU
+	/* The menu owns ordinary input. Only unhandled shortcuts follow its overlay
+	 * ownership, after the focused menu and registered hotkeys have had a turn. */
+	bMenuShortcut = ((iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) != 0u ||
+		(iKey >= XUI_KEY_F1 && iKey <= XUI_KEY_F25) ||
+		((iModifiers & XUI_MOD_SHIFT) != 0u && (iKey == XUI_KEY_INSERT || iKey == XUI_KEY_DELETE))) &&
+		xuiMenuIsOpen(pTarget);
+#endif
+	for ( pWidget = pTarget->pParent; pWidget != NULL; pWidget = pNext ) {
 		if ( xuiInternalContextDestroyPending(pContext) || pTarget != pContext->pFocusWidget ||
 			!xuiInternalInputFocusAllowed(pContext, pTarget) ) break;
+		if ( bMenuShortcut ) pNext = xuiInternalInputFocusParent(pWidget);
 		tEvent.iPhase = XUI_EVENT_PHASE_BUBBLE;
 		iRet = __xuiInputDispatchToWidget(pWidget, &tEvent);
 		if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
 		if ( (iRet != XUI_OK) || ((tEvent.iFlags & XUI_EVENT_DISPATCH_STOP) != 0) ) {
 			return iRet;
 		}
+		if ( bMenuShortcut && (pWidget == pModal || pNext != xuiInternalInputFocusParent(pWidget)) ) break;
+		if ( !bMenuShortcut ) pNext = pWidget->pParent;
 	}
 	if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
 	return XUI_OK;
@@ -2212,7 +2226,7 @@ static int __xuiInputKeyDownExOperation(xui_context pContext, int iKey, uint32_t
 	if ( pKeyTarget != pContext->pFocusWidget ||
 		!xuiInternalInputFocusAllowed(pContext, pKeyTarget) ) pKeyTarget = NULL;
 	iFlags = 0;
-	iRet = __xuiInputDispatchFocusKeyBubble(pContext, pKeyTarget, iKey, iModifiers, &iFlags);
+	iRet = __xuiInputDispatchFocusKeyBubble(pContext, pKeyTarget, pModal, iKey, iModifiers, &iFlags);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
