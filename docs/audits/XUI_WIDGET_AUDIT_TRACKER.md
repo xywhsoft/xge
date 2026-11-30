@@ -11,7 +11,7 @@
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
-| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十八批捕获复入与集合交互) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `button`, `button_pixel`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `checkbox`, `indicator_pixel`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `check_card`, `native_accessibility` |
@@ -39,7 +39,7 @@
 | `DOCUMENT_EDITOR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `document_audit`, `document_editor`, `document_native_clipboard`, `native_accessibility_xge` |
 | `BREADCRUMB` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `breadcrumb`, `chart_breadcrumb_keyboard` |
 | `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `panel` |
-| `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `canvas` |
+| `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `canvas`, `scroll_frame`, `scroll_pixel`, `state_event` |
 | `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `page`, `carousel`, `native_accessibility` |
 | `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `carousel`, `native_accessibility` |
 | `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十八批捕获复入与集合交互) | `accordion`, `native_accessibility` |
@@ -56,7 +56,7 @@
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_grid`, `grid_focus` |
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `property_grid`, `grid_focus` |
 | `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十八批捕获复入与集合交互) | `message_list`, `message_list_audit`, `message_list_interaction`, `message_document` |
-| `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十八批捕获复入与集合交互) | `timeline_view` (含 `--audit`) |
+| `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `timeline_view` (含 `--audit`), `timeline_values` |
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `menu`, `run_menu_interaction_audit.ps1` |
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix` |
@@ -69,11 +69,11 @@
 | `ICON_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `icon_picker`, `icon_picker_audit` |
 | `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `file_dialog`, `run_file_dialog_session_test.ps1` |
 | `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `msgbox`, `dialog_large_tree_perf` |
-| `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `msgtip`, `text_consumer_display` |
-| `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `toast`, `text_consumer_display` |
+| `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `msgtip`, `text_consumer_display`, `run_notification_audit.ps1` |
+| `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `toast`, `text_consumer_display`, `run_notification_audit.ps1` |
 | `CHART` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `chart`, `chart_audit`, `chart_breadcrumb_keyboard` |
 | `FLOW_GRAPH` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `flow_graph_widget`, `flow_graph_scale` |
 | `WORKFLOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `workflow_widget`, `workflow_interaction` |
-| `INVENTORY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `inventory_grid` |
+| `INVENTORY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `inventory_grid`, `native_accessibility`, `run_inventory_grid_audit.ps1 -Profile round19` |
 | `VIRTUAL_JOYSTICK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `virtual_joystick` |
 | `WEBVIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `webview_widget`, `webview_capture`, `webview_disabled` |
