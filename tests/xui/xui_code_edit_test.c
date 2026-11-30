@@ -1108,6 +1108,44 @@ int main(void)
 	}
 	iRet = xuiCodeEditSetText(pCodeEdit, "alpha\nbeta");
 	XUI_TEST_CHECK(iRet == XUI_OK, "restore text after shaped hit-test");
+	{
+		xui_rect_t tClickRect;
+		xui_rect_t tDragRect;
+
+		iRet = xuiCodeEditGetOffsetRect(pCodeEdit, 1, &tClickRect);
+		XUI_TEST_CHECK(iRet == XUI_OK, "Shift-click initial caret rect");
+		iRet = __xuiCodeEditPointerDown(pContext, tClickRect.fX, tClickRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = __xuiCodeEditPointerUp(pContext, tClickRect.fX, tClickRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = __xuiCodeEditDispatchKey(pContext, XUI_KEY_RIGHT, 0);
+		if ( iRet == XUI_OK ) iRet = xuiCodeSelectionGetState(xuiCodeEditGetSelection(pCodeEdit), &tSelection);
+		XUI_TEST_CHECK(iRet == XUI_OK && tSelection.iAnchorOffset == 2 && tSelection.iCaretOffset == 2,
+			"keyboard moves caret away from last click");
+
+		iRet = xuiCodeEditGetOffsetRect(pCodeEdit, 4, &tClickRect);
+		if ( iRet == XUI_OK ) iRet = xuiCodeEditGetOffsetRect(pCodeEdit, 8, &tDragRect);
+		if ( iRet == XUI_OK ) iRet = xuiInputSetModifiers(pContext, XUI_MOD_SHIFT);
+		if ( iRet == XUI_OK ) iRet = __xuiCodeEditPointerDown(pContext, tClickRect.fX, tClickRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = xuiCodeSelectionGetState(xuiCodeEditGetSelection(pCodeEdit), &tSelection);
+		XUI_TEST_CHECK(iRet == XUI_OK && tSelection.iAnchorOffset == 2 && tSelection.iCaretOffset == 4,
+			"Shift-click extends from the keyboard caret");
+		iRet = __xuiCodeEditPointerMove(pContext, tDragRect.fX, tDragRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = __xuiCodeEditPointerUp(pContext, tDragRect.fX, tDragRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = xuiInputSetModifiers(pContext, 0u);
+		if ( iRet == XUI_OK ) iRet = xuiCodeSelectionGetState(xuiCodeEditGetSelection(pCodeEdit), &tSelection);
+		XUI_TEST_CHECK(iRet == XUI_OK && tSelection.iAnchorOffset == 2 && tSelection.iCaretOffset == 8,
+			"drag after Shift-click keeps the same selection anchor");
+
+		iRet = xuiCodeSelectionSetRange(xuiCodeEditGetSelection(pCodeEdit),
+			xuiCodeEditGetDocument(pCodeEdit), 5, 3);
+		if ( iRet == XUI_OK ) iRet = xuiCodeEditGetOffsetRect(pCodeEdit, 1, &tClickRect);
+		if ( iRet == XUI_OK ) iRet = xuiInputSetModifiers(pContext, XUI_MOD_SHIFT);
+		if ( iRet == XUI_OK ) iRet = __xuiCodeEditPointerDown(pContext, tClickRect.fX, tClickRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = __xuiCodeEditPointerUp(pContext, tClickRect.fX, tClickRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = xuiInputSetModifiers(pContext, 0u);
+		if ( iRet == XUI_OK ) iRet = xuiCodeSelectionGetState(xuiCodeEditGetSelection(pCodeEdit), &tSelection);
+		XUI_TEST_CHECK(iRet == XUI_OK && tSelection.iAnchorOffset == 5 && tSelection.iCaretOffset == 1,
+			"Shift-click preserves an existing backward selection anchor");
+	}
 	iRet = xuiCodeEditSetText(pCodeEdit, "12345");
 	XUI_TEST_CHECK(iRet == XUI_OK, "explicit IME range seed text");
 	iRet = xuiCodeSelectionSetRange(xuiCodeEditGetSelection(pCodeEdit),

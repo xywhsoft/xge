@@ -5113,6 +5113,12 @@ static int __xuiCodeEditPointerSelect(xui_widget pWidget, xui_code_edit_data_t* 
 
 	if ( pWidget == NULL || pData == NULL || pEvent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( bExtend ) {
+		if ( pEvent->iType == XUI_EVENT_POINTER_DOWN ) {
+			xui_code_selection_t tSelection;
+			iRet = xuiCodeSelectionGetState(pData->pSelection, &tSelection);
+			if ( iRet != XUI_OK ) return iRet;
+			pData->iDragAnchor = tSelection.iAnchorOffset;
+		}
 		iRet = __xuiCodeEditAutoScrollPointer(pWidget, pData, pEvent);
 		if ( iRet != XUI_OK ) return iRet;
 	}
