@@ -23,11 +23,32 @@ typedef struct xui_statusbar_test_events_t {
 	int iContextCount;
 	int iContextIndex;
 	int iContextValue;
+	float fContextX;
+	float fContextY;
+	int bClearOnContext;
+	int iContextClearResult;
+	xui_context pRestartContext;
+	int iRestartX;
+	int iRestartY;
+	int iRestartResult;
 } xui_statusbar_test_events_t;
 
 typedef struct xui_statusbar_destroy_events_t {
 	int iCount;
 } xui_statusbar_destroy_events_t;
+
+enum {
+	STATUSBAR_MOUSE_CHORD,
+	STATUSBAR_VISUAL_NAVIGATION,
+	STATUSBAR_ACCESSIBLE_CLIP,
+	STATUSBAR_MEASURE_COUNT,
+	STATUSBAR_CONTEXT_REENTRY,
+	STATUSBAR_CAPTURE_REENTRY,
+	STATUSBAR_PRESSED_PAINT,
+	STATUSBAR_READ_ONLY,
+	STATUSBAR_CAPTURE_LAYOUT_ERROR,
+	STATUSBAR_CASE_COUNT
+};
 
 static int __xuiStatusBarNear(float fA, float fB)
 {
@@ -40,7 +61,6 @@ static void __xuiStatusBarSelect(xui_widget pWidget, int iIndex, int iValue, voi
 {
 	xui_statusbar_test_events_t* pEvents;
 
-	(void)pWidget;
 	pEvents = (xui_statusbar_test_events_t*)pUser;
 	if ( pEvents != NULL ) {
 		pEvents->iSelectCount++;
@@ -48,6 +68,14 @@ static void __xuiStatusBarSelect(xui_widget pWidget, int iIndex, int iValue, voi
 		pEvents->iLastValue = iValue;
 		if ( pEvents->bClearOnSelect ) {
 			pEvents->iClearResult = xuiStatusBarClear(pWidget);
+		}
+		if ( pEvents->pRestartContext != NULL ) {
+			xui_context pContext = pEvents->pRestartContext;
+			xui_event_t tDown = {.iSize = sizeof(tDown), .iType = XUI_EVENT_POINTER_DOWN,
+				.pTarget = pWidget, .iButton = XUI_POINTER_BUTTON_LEFT, .iButtons = XUI_POINTER_BUTTON_LEFT,
+				.iPointerType = XUI_POINTER_TYPE_MOUSE, .fX = pEvents->iRestartX, .fY = pEvents->iRestartY};
+			pEvents->pRestartContext = NULL;
+			pEvents->iRestartResult = xuiDispatchEvent(pContext, &tDown);
 		}
 	}
 }
@@ -65,13 +93,13 @@ static int __xuiStatusBarContext(xui_widget pWidget, int iIndex, int iValue,
 	float fX, float fY, void* pUser)
 {
 	xui_statusbar_test_events_t* pEvents = (xui_statusbar_test_events_t*)pUser;
-	(void)pWidget;
-	(void)fX;
-	(void)fY;
 	if ( pEvents != NULL ) {
 		pEvents->iContextCount++;
 		pEvents->iContextIndex = iIndex;
 		pEvents->iContextValue = iValue;
+		pEvents->fContextX = fX;
+		pEvents->fContextY = fY;
+		if ( pEvents->bClearOnContext ) pEvents->iContextClearResult = xuiStatusBarClear(pWidget);
 	}
 	return XUI_OK;
 }
@@ -144,7 +172,7 @@ static int __xuiStatusBarKey(xui_context pContext, int iKey)
 	return xuiDispatchPendingEvents(pContext);
 }
 
-int main(void)
+static int __xuiStatusBarExisting(void)
 {
 	xui_test_proxy_state_t tState;
 	xui_statusbar_test_events_t tEvents;
@@ -628,12 +656,213 @@ cleanup:
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
+	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
 	if ( pFont != NULL ) {
 		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
 	}
 	if ( iFailed ) {
 		return 1;
 	}
-	printf("xui_statusbar_test passed\n");
 	return 0;
+}
+
+static int __xuiStatusBarRegression(int iCase)
+{
+	xui_test_proxy_state_t tState;
+	xui_statusbar_test_events_t tEvents = {0};
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL;
+	xui_widget pBar = NULL;
+	xui_font pFont = NULL;
+	xui_surface pTarget = NULL;
+	xui_surface pCache;
+	xui_statusbar_metrics_t tMetrics;
+	xui_rect_t tWorld;
+	xui_rect_t tItem;
+	xui_rect_t tPaint;
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	xui_vec2_t tSize;
+	uint32_t iResult = 0;
+	int iFailed = 0;
+	int iRet;
+	int iX, iY;
+
+	xuiTestProxyInit(&tState);
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK &&
+		xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
+		xuiInputViewport(pContext, 520, 320) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
+		xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 520, 320}) == XUI_OK &&
+		xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, "test.ttf", 14.0f, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		xuiSetDefaultFont(pContext, pFont) == XUI_OK &&
+		xuiStatusBarCreate(pContext, &pBar, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pBar) == XUI_OK &&
+		xuiWidgetSetRect(pBar, (xui_rect_t){20, 100, 270, 28}) == XUI_OK &&
+		xuiStatusBarSetSelect(pBar, __xuiStatusBarSelect, &tEvents) == XUI_OK &&
+		xuiStatusBarSetContextMenu(pBar, __xuiStatusBarContext, &tEvents) == XUI_OK,
+		"regression fixture");
+	XUI_TEST_CHECK(xuiStatusBarAddText(pBar, XUI_STATUSBAR_SECTION_RIGHT, "Right", 54, 1, 30) == 0 &&
+		xuiStatusBarAddText(pBar, XUI_STATUSBAR_SECTION_LEFT, "Left", 0, 1, 10) == 1 &&
+		xuiStatusBarAddText(pBar, XUI_STATUSBAR_SECTION_CENTER, "Center", 70, 1, 20) == 2,
+		"interleaved section fixture");
+	tWorld = xuiWidgetGetWorldRect(pBar);
+
+	switch ( iCase ) {
+	case STATUSBAR_MOUSE_CHORD:
+		tItem = xuiStatusBarGetItemRect(pBar, 1);
+		iX = tWorld.fX + tItem.fX + tItem.fW / 2;
+		iY = tWorld.fY + tItem.fY + tItem.fH / 2;
+		XUI_TEST_CHECK(__xuiStatusBarDispatchDown(pContext, iX, iY) == XUI_OK &&
+			xuiStatusBarGetActiveIndex(pBar) == 1 && xuiGetPointerCapture(pContext) == pBar,
+			"left button owns press before right chord");
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_RIGHT,
+			XUI_POINTER_BUTTON_LEFT | XUI_POINTER_BUTTON_RIGHT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "dispatch right chord");
+		printf("statusbar right-up: active=%d capture=%d selects=%d context=%d\n",
+			xuiStatusBarGetActiveIndex(pBar), xuiGetPointerCapture(pContext) == pBar,
+			tEvents.iSelectCount, tEvents.iContextCount);
+		XUI_TEST_CHECK(xuiStatusBarGetActiveIndex(pBar) == 1 && xuiGetPointerCapture(pContext) == pBar &&
+			tEvents.iSelectCount == 0 && tEvents.iContextCount == 1 && tEvents.iContextValue == 10,
+			"right release runs context command without committing left press");
+		XUI_TEST_CHECK(__xuiStatusBarDispatchUp(pContext, iX, iY) == XUI_OK &&
+			xuiStatusBarGetActiveIndex(pBar) == -1 && xuiGetPointerCapture(pContext) == NULL &&
+			tEvents.iSelectCount == 1 && tEvents.iLastIndex == 1 && tEvents.iLastValue == 10,
+			"left release commits exactly once");
+		break;
+	case STATUSBAR_VISUAL_NAVIGATION:
+		XUI_TEST_CHECK(xuiSetFocusWidget(pContext, pBar) == XUI_OK &&
+			__xuiStatusBarKey(pContext, XUI_KEY_HOME) == XUI_OK, "dispatch Home");
+		printf("statusbar Home: index=%d (visual left=1)\n", xuiStatusBarGetHoverIndex(pBar));
+		XUI_TEST_CHECK(xuiStatusBarGetHoverIndex(pBar) == 1 &&
+			__xuiStatusBarKey(pContext, XUI_KEY_RIGHT) == XUI_OK && xuiStatusBarGetHoverIndex(pBar) == 2 &&
+			__xuiStatusBarKey(pContext, XUI_KEY_END) == XUI_OK && xuiStatusBarGetHoverIndex(pBar) == 0 &&
+			__xuiStatusBarKey(pContext, XUI_KEY_RIGHT) == XUI_OK && xuiStatusBarGetHoverIndex(pBar) == 1 &&
+			__xuiStatusBarKey(pContext, XUI_KEY_LEFT) == XUI_OK && xuiStatusBarGetHoverIndex(pBar) == 0 &&
+			__xuiStatusBarKey(pContext, XUI_KEY_ENTER) == XUI_OK && tEvents.iLastValue == 30,
+			"keyboard navigation uses visual section order and preserves command index/value");
+		break;
+	case STATUSBAR_ACCESSIBLE_CLIP:
+		XUI_TEST_CHECK(xuiStatusBarSetHoverIndex(pBar, 2) == XUI_OK && xuiStatusBarGetHoverIndex(pBar) == 2 &&
+			xuiWidgetSetRect(pBar, (xui_rect_t){20, 100, 70, 28}) == XUI_OK, "clip previously hovered item");
+		iRet = xuiWidgetGetAccessibleNode(pBar, 3, &tNode);
+		printf("statusbar first clipped node: result=%d state=%u\n", iRet, (unsigned)tNode.iState);
+		XUI_TEST_CHECK(iRet == XUI_OK && tNode.iId == 4 && tNode.iActions == 0 &&
+			(tNode.iState & (XUI_ACCESSIBLE_STATE_OFFSCREEN | XUI_ACCESSIBLE_STATE_SELECTED)) ==
+			XUI_ACCESSIBLE_STATE_OFFSCREEN, "first accessibility query returns clipped child without invalidating itself");
+		XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pBar, 4, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) ==
+			XUI_ERROR_INVALID_STATE && tEvents.iSelectCount == 0, "clipped action rejected");
+		XUI_TEST_CHECK(xuiStatusBarGetItemRect(pBar, 2).fW == 0 && xuiStatusBarGetHoverIndex(pBar) == -1,
+			"regular geometry update clears offscreen hover");
+		break;
+	case STATUSBAR_MEASURE_COUNT:
+		xuiTestProxyResetTextCounters(&tState);
+		tItem = xuiStatusBarGetItemRect(pBar, 1);
+		printf("statusbar one geometry query: textMeasure=%d\n", xuiTestProxyGetTextMeasureCount(&tState));
+		XUI_TEST_CHECK(tItem.fW == 44 && xuiTestProxyGetTextMeasureCount(&tState) == 1,
+			"automatic label measured once per geometry pass");
+		XUI_TEST_CHECK(xuiWidgetMeasureContent(pBar, (xui_vec2_t){520, 320}, &tSize) == XUI_OK &&
+			tSize.fX == 196 && tSize.fY == 26, "intrinsic width uses the same section totals");
+		XUI_TEST_CHECK(xuiStatusBarSetItemText(pBar, 1, "Longer label") == XUI_OK &&
+			xuiStatusBarGetItemRect(pBar, 1).fW > tItem.fW, "text update changes auto width");
+		break;
+	case STATUSBAR_CONTEXT_REENTRY:
+		XUI_TEST_CHECK(xuiStatusBarSetHoverIndex(pBar, 2) == XUI_OK &&
+			xuiSetFocusWidget(pContext, pBar) == XUI_OK, "focus keyboard context target");
+		tItem = xuiStatusBarGetItemRect(pBar, 2);
+		tEvents.bClearOnContext = 1;
+		XUI_TEST_CHECK(xuiInputKeyDownEx(pContext, XUI_KEY_CONTEXT_MENU, 0, &iResult) == XUI_OK &&
+			tEvents.iContextCount == 1 && tEvents.iContextIndex == 2 && tEvents.iContextValue == 20 &&
+			tEvents.fContextX == tWorld.fX + tItem.fX && tEvents.fContextY == tWorld.fY + tItem.fY + tItem.fH &&
+			tEvents.iContextClearResult == XUI_OK && xuiStatusBarGetItemCount(pBar) == 0,
+			"keyboard context callback receives item anchor and may clear the bar");
+		break;
+	case STATUSBAR_CAPTURE_REENTRY:
+		tItem = xuiStatusBarGetItemRect(pBar, 1);
+		iX = tWorld.fX + tItem.fX + tItem.fW / 2;
+		iY = tWorld.fY + tItem.fY + tItem.fH / 2;
+		XUI_TEST_CHECK(__xuiStatusBarDispatchDown(pContext, iX, iY) == XUI_OK &&
+			xuiStatusBarGetActiveIndex(pBar) == 1, "start press before reentrant select");
+		tEvents.pRestartContext = pContext;
+		tEvents.iRestartX = iX;
+		tEvents.iRestartY = iY;
+		XUI_TEST_CHECK(__xuiStatusBarDispatchUp(pContext, iX, iY) == XUI_OK &&
+			tEvents.iSelectCount == 1 && tEvents.iRestartResult == XUI_OK, "select callback starts a new press");
+		printf("statusbar reentrant press after old capture loss: active=%d capture=%d\n",
+			xuiStatusBarGetActiveIndex(pBar), xuiGetPointerCapture(pContext) == pBar);
+		XUI_TEST_CHECK(xuiStatusBarGetActiveIndex(pBar) == 1 && xuiGetPointerCapture(pContext) == pBar &&
+			__xuiStatusBarDispatchUp(pContext, iX, iY) == XUI_OK && tEvents.iSelectCount == 2 &&
+			xuiStatusBarGetActiveIndex(pBar) == -1 && xuiGetPointerCapture(pContext) == NULL,
+			"old capture-loss event cannot erase reentrant press");
+		break;
+	case STATUSBAR_PRESSED_PAINT:
+		XUI_TEST_CHECK(xuiStatusBarClear(pBar) == XUI_OK &&
+			xuiStatusBarAddText(pBar, XUI_STATUSBAR_SECTION_LEFT, "Long text", 150, 1, 10) == 0 &&
+			xuiStatusBarGetMetrics(pBar, &tMetrics) == XUI_OK, "prepare clipped paint fixture");
+		tMetrics.fItemPaddingY = 0;
+		XUI_TEST_CHECK(xuiStatusBarSetMetrics(pBar, &tMetrics) == XUI_OK &&
+			xuiWidgetSetRect(pBar, (xui_rect_t){20, 100, 70, 28}) == XUI_OK &&
+			xuiTestSurfaceCreate(&tState, &pTarget, 520, 320, XUI_SURFACE_USAGE_TARGET) == XUI_OK,
+			"set narrow width and create target");
+		tItem = xuiStatusBarGetItemRect(pBar, 0);
+		iX = tWorld.fX + tItem.fX + tItem.fW / 2;
+		iY = tWorld.fY + tItem.fY + tItem.fH / 2;
+		XUI_TEST_CHECK(tItem.fW == 54 && __xuiStatusBarDispatchDown(pContext, iX, iY) == XUI_OK &&
+			__xuiStatusBarLayoutRender(pContext, pTarget) == XUI_OK &&
+			xuiStatusBarGetActiveIndex(pBar) == 0, "render pressed, horizontally truncated item");
+		pCache = xuiWidgetGetCacheSurface(pBar, xuiWidgetGetStateId(pBar));
+		XUI_TEST_CHECK(pCache != NULL && xuiTestSurfaceGetTextDrawCount(pCache) > 0,
+			"pressed text recorded on widget cache");
+		tPaint = xuiTestSurfaceGetLastTextRect(pCache);
+		printf("statusbar pressed text: bottom=%d itemBottom=%d\n",
+			tPaint.fY + tPaint.fH, tItem.fY + tItem.fH);
+		XUI_TEST_CHECK(tPaint.fX >= tItem.fX && tPaint.fX + tPaint.fW <= tItem.fX + tItem.fW &&
+			tPaint.fY == tItem.fY + 1 && tPaint.fY + tPaint.fH == tItem.fY + tItem.fH,
+			"pressed text draw clip stays within visible part of the cell");
+		break;
+	case STATUSBAR_READ_ONLY:
+		XUI_TEST_CHECK(xuiStatusBarClear(pBar) == XUI_OK &&
+			xuiStatusBarAddText(pBar, XUI_STATUSBAR_SECTION_LEFT, "Read only", 50, 0, 10) == 0 &&
+			xuiSetFocusWidget(pContext, pBar) == XUI_OK, "focus read-only bar");
+		XUI_TEST_CHECK(xuiInputKeyDownEx(pContext, XUI_KEY_RIGHT, 0, &iResult) == XUI_OK,
+			"send arrow to read-only bar");
+		printf("statusbar read-only ArrowRight: consumed=%d\n", (iResult & XUI_INPUT_RESULT_CONSUMED) != 0u);
+		XUI_TEST_CHECK((iResult & XUI_INPUT_RESULT_CONSUMED) == 0u && xuiStatusBarGetHoverIndex(pBar) == -1,
+			"read-only status bar does not intercept navigation key");
+		break;
+	case STATUSBAR_CAPTURE_LAYOUT_ERROR:
+		tItem = xuiStatusBarGetItemRect(pBar, 1);
+		iX = tWorld.fX + tItem.fX + tItem.fW / 2;
+		iY = tWorld.fY + tItem.fY + tItem.fH / 2;
+		XUI_TEST_CHECK(__xuiStatusBarDispatchDown(pContext, iX, iY) == XUI_OK &&
+			xuiStatusBarGetActiveIndex(pBar) == 1 && xuiGetPointerCapture(pContext) == pBar &&
+			xuiStatusBarGetMetrics(pBar, &tMetrics) == XUI_OK, "start press before layout fails");
+		tMetrics.fItemPaddingX = XUI_LAYOUT_UNBOUNDED / 2;
+		XUI_TEST_CHECK(xuiStatusBarSetMetrics(pBar, &tMetrics) == XUI_OK &&
+			xuiWidgetMeasureContent(pBar, (xui_vec2_t){520, 320}, &tSize) == XUI_ERROR_INVALID_ARGUMENT,
+			"auto width exceeds layout bound");
+		XUI_TEST_CHECK(xuiReleasePointerCapture(pContext, pBar) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "deliver capture loss with invalid geometry");
+		printf("statusbar capture loss with invalid layout: active=%d\n", xuiStatusBarGetActiveIndex(pBar));
+		XUI_TEST_CHECK(xuiStatusBarGetActiveIndex(pBar) == -1 && xuiGetPointerCapture(pContext) == NULL &&
+			tEvents.iSelectCount == 0, "capture-loss cleanup is independent of layout");
+		break;
+	}
+
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pFont != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	return iFailed;
+}
+
+int main(void)
+{
+	int iFailed = __xuiStatusBarExisting();
+	int i;
+	for ( i = 0; i < STATUSBAR_CASE_COUNT; i++ ) iFailed |= __xuiStatusBarRegression(i);
+	if ( !iFailed ) printf("xui_statusbar_test passed\n");
+	return iFailed;
 }

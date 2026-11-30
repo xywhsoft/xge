@@ -50,6 +50,19 @@ typedef struct xui_statusbar_resolved_t {
 	xui_font pFont;
 } xui_statusbar_resolved_t;
 
+typedef struct xui_statusbar_section_measure_t {
+	double fWidth;
+	double fFlex;
+	int iCount;
+} xui_statusbar_section_measure_t;
+
+typedef struct xui_statusbar_measure_t {
+	double arrWidths[XUI_STATUSBAR_ITEM_CAPACITY];
+	xui_statusbar_section_measure_t arrSections[XUI_STATUSBAR_SECTION_RIGHT + 1];
+	double fWidth;
+	double fFlex;
+} xui_statusbar_measure_t;
+
 static xui_statusbar_data_t* __xuiStatusBarGetData(xui_widget pWidget);
 static int __xuiStatusBarMetricsValid(const xui_statusbar_metrics_t* pMetrics);
 static int __xuiStatusBarColorsValid(const xui_statusbar_colors_t* pColors);
@@ -439,48 +452,31 @@ static int __xuiStatusBarItemWidth(xui_widget pWidget, const xui_statusbar_item_
 	return XUI_OK;
 }
 
-static int __xuiStatusBarMeasureSection(xui_widget pWidget, const xui_statusbar_data_t* pData,
-	const xui_statusbar_resolved_t* pResolved, int iSection, double* pWidth, double* pFlex)
+static int __xuiStatusBarMeasureItems(xui_widget pWidget, const xui_statusbar_data_t* pData,
+	const xui_statusbar_resolved_t* pResolved, xui_statusbar_measure_t* pMeasure)
 {
-	double fItemWidth;
-	double fTotal;
-	double fFlex;
-	int iCount;
-	int iRet;
+	int iSections = 0;
 	int i;
 
-	if ( pWidget == NULL || pData == NULL || pResolved == NULL ||
-	     pWidth == NULL || pFlex == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	fTotal = 0.0;
-	fFlex = 0.0;
-	iCount = 0;
+	memset(pMeasure, 0, sizeof(*pMeasure));
 	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( pData->arrItems[i].iSection != iSection ) continue;
-		if ( iCount > 0 ) fTotal += (double)pResolved->tMetrics.fGap;
-		iRet = __xuiStatusBarItemWidth(pWidget, &pData->arrItems[i], pResolved, &fItemWidth);
+		const xui_statusbar_item_t* pItem = &pData->arrItems[i];
+		xui_statusbar_section_measure_t* pSection = &pMeasure->arrSections[pItem->iSection];
+		int iRet = __xuiStatusBarItemWidth(pWidget, pItem, pResolved, &pMeasure->arrWidths[i]);
 		if ( iRet != XUI_OK ) return iRet;
-		fTotal += fItemWidth;
-		if ( pData->arrItems[i].fFlex > 0.0f && pData->arrItems[i].fWidth <= 0.0f ) {
-			fFlex += pData->arrItems[i].fFlex;
-		}
-		iCount++;
+		if ( pSection->iCount++ > 0 ) pSection->fWidth += pResolved->tMetrics.fGap;
+		pSection->fWidth += pMeasure->arrWidths[i];
+		if ( pItem->fWidth <= 0.0f ) pSection->fFlex += pItem->fFlex;
 	}
-	*pWidth = fTotal;
-	*pFlex = fFlex;
+	for ( i = XUI_STATUSBAR_SECTION_LEFT; i <= XUI_STATUSBAR_SECTION_RIGHT; i++ ) {
+		const xui_statusbar_section_measure_t* pSection = &pMeasure->arrSections[i];
+		if ( pSection->iCount == 0 ) continue;
+		pMeasure->fWidth += pSection->fWidth;
+		pMeasure->fFlex += pSection->fFlex;
+		iSections++;
+	}
+	if ( iSections > 1 ) pMeasure->fWidth += (double)pResolved->tMetrics.fGap * (iSections - 1);
 	return XUI_OK;
-}
-
-static int __xuiStatusBarSectionCount(const xui_statusbar_data_t* pData, int iSection)
-{
-	int iCount;
-	int i;
-
-	if ( pData == NULL ) return 0;
-	iCount = 0;
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( pData->arrItems[i].iSection == iSection ) iCount++;
-	}
-	return iCount;
 }
 
 static int __xuiStatusBarRectFromDouble(double fX, double fY, double fW, double fH,
@@ -501,40 +497,23 @@ static int __xuiStatusBarRectFromDouble(double fX, double fY, double fW, double 
 	return XUI_OK;
 }
 
-static int __xuiStatusBarLayoutSection(xui_widget pWidget, const xui_statusbar_data_t* pData,
-	const xui_statusbar_resolved_t* pResolved, xui_rect_t* arrRects, int iSection,
+static int __xuiStatusBarLayoutSection(const xui_statusbar_data_t* pData,
+	const xui_statusbar_measure_t* pMeasure, xui_rect_t* arrRects, int iSection, double fGap,
 	double fStart, double fEnd, double fY, double fHeight)
 {
-	double fFixed;
-	double fFlexTotal;
+	double fFixed = pMeasure->arrSections[iSection].fWidth;
+	double fFlexTotal = pMeasure->arrSections[iSection].fFlex;
 	double fFlexExtra;
 	double fCursor;
 	double fWidth;
 	double fAvailable;
 	double fVisibleStart;
 	double fVisibleEnd;
-	int iCount;
 	int iRet;
 	int i;
 
-	if ( pWidget == NULL || pData == NULL || pResolved == NULL || arrRects == NULL ||
-	     fEnd < fStart || fHeight < 0.0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( fEnd < fStart || fHeight < 0.0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	fAvailable = fEnd - fStart;
-	fFixed = 0.0;
-	fFlexTotal = 0.0;
-	iCount = 0;
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( pData->arrItems[i].iSection != iSection ) continue;
-		if ( iCount > 0 ) fFixed += pResolved->tMetrics.fGap;
-		if ( pData->arrItems[i].fFlex > 0.0f && pData->arrItems[i].fWidth <= 0.0f ) {
-			fFlexTotal += pData->arrItems[i].fFlex;
-		} else {
-			iRet = __xuiStatusBarItemWidth(pWidget, &pData->arrItems[i], pResolved, &fWidth);
-			if ( iRet != XUI_OK ) return iRet;
-			fFixed += fWidth;
-		}
-		iCount++;
-	}
 	fFlexExtra = 0.0;
 	if ( (fFlexTotal > 0.0f) && (fAvailable > fFixed) ) {
 		fFlexExtra = fAvailable - fFixed;
@@ -545,8 +524,7 @@ static int __xuiStatusBarLayoutSection(xui_widget pWidget, const xui_statusbar_d
 		if ( pData->arrItems[i].fFlex > 0.0f && pData->arrItems[i].fWidth <= 0.0f && (fFlexTotal > 0.0f) ) {
 			fWidth = fFlexExtra * (pData->arrItems[i].fFlex / fFlexTotal);
 		} else {
-			iRet = __xuiStatusBarItemWidth(pWidget, &pData->arrItems[i], pResolved, &fWidth);
-			if ( iRet != XUI_OK ) return iRet;
+			fWidth = pMeasure->arrWidths[i];
 		}
 		fVisibleStart = fCursor > fStart ? fCursor : fStart;
 		if ( fVisibleStart > fEnd ) fVisibleStart = fEnd;
@@ -557,14 +535,19 @@ static int __xuiStatusBarLayoutSection(xui_widget pWidget, const xui_statusbar_d
 		iRet = __xuiStatusBarRectFromDouble(fVisibleStart, fY,
 			fVisibleEnd - fVisibleStart, fHeight, &arrRects[i]);
 		if ( iRet != XUI_OK ) return iRet;
-		fCursor += fWidth + pResolved->tMetrics.fGap;
+		fCursor += fWidth + fGap;
 	}
 	return XUI_OK;
 }
 
-static int __xuiStatusBarLayoutItems(xui_widget pWidget, xui_statusbar_data_t* pData, const xui_statusbar_resolved_t* pResolved)
+static int __xuiStatusBarLayoutItems(xui_widget pWidget, xui_statusbar_data_t* pData,
+	const xui_statusbar_resolved_t* pResolved, int bUpdateHover)
 {
 	xui_rect_t arrRects[XUI_STATUSBAR_ITEM_CAPACITY];
+	xui_statusbar_measure_t tMeasure;
+	const xui_statusbar_section_measure_t* pLeft = &tMeasure.arrSections[XUI_STATUSBAR_SECTION_LEFT];
+	const xui_statusbar_section_measure_t* pCenter = &tMeasure.arrSections[XUI_STATUSBAR_SECTION_CENTER];
+	const xui_statusbar_section_measure_t* pRight = &tMeasure.arrSections[XUI_STATUSBAR_SECTION_RIGHT];
 	xui_rect_t tContent;
 	double fStart;
 	double fEnd;
@@ -574,13 +557,8 @@ static int __xuiStatusBarLayoutItems(xui_widget pWidget, xui_statusbar_data_t* p
 	double fLeftWidth;
 	double fCenterWidth;
 	double fRightWidth;
-	double fLeftFlex;
-	double fCenterFlex;
-	double fRightFlex;
-	double fFlexTotal;
-	double fSectionGaps;
-	double fMinimumTotal;
 	double fExtra;
+	double fGap;
 	double fRightStart;
 	double fCenterStart;
 	double fCenterEnd;
@@ -591,13 +569,13 @@ static int __xuiStatusBarLayoutItems(xui_widget pWidget, xui_statusbar_data_t* p
 	int bHasLeft;
 	int bHasCenter;
 	int bHasRight;
-	int iSectionCount;
 	int bSelectionChanged;
 	int iRet;
 	int i;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (pResolved == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !__xuiStatusBarMetricsValid(&pResolved->tMetrics) ) return XUI_ERROR_INVALID_ARGUMENT;
+	fGap = pResolved->tMetrics.fGap;
 	tContent = xuiInternalSnapRect(xuiWidgetGetContentRect(pWidget));
 	if ( tContent.fX < -(int)XUI_LAYOUT_UNBOUNDED || tContent.fX > (int)XUI_LAYOUT_UNBOUNDED ||
 	     tContent.fY < -(int)XUI_LAYOUT_UNBOUNDED || tContent.fY > (int)XUI_LAYOUT_UNBOUNDED ||
@@ -612,36 +590,29 @@ static int __xuiStatusBarLayoutItems(xui_widget pWidget, xui_statusbar_data_t* p
 	fHeight = (double)tContent.fH - (double)pResolved->tMetrics.fPaddingY * 2.0;
 	if ( fHeight < 0.0 ) fHeight = 0.0;
 	fAvailable = fEnd - fStart;
-	bHasLeft = __xuiStatusBarSectionCount(pData, XUI_STATUSBAR_SECTION_LEFT) > 0;
-	bHasCenter = __xuiStatusBarSectionCount(pData, XUI_STATUSBAR_SECTION_CENTER) > 0;
-	bHasRight = __xuiStatusBarSectionCount(pData, XUI_STATUSBAR_SECTION_RIGHT) > 0;
-	iRet = __xuiStatusBarMeasureSection(pWidget, pData, pResolved,
-		XUI_STATUSBAR_SECTION_LEFT, &fLeftWidth, &fLeftFlex);
-	if ( iRet == XUI_OK ) iRet = __xuiStatusBarMeasureSection(pWidget, pData, pResolved,
-		XUI_STATUSBAR_SECTION_CENTER, &fCenterWidth, &fCenterFlex);
-	if ( iRet == XUI_OK ) iRet = __xuiStatusBarMeasureSection(pWidget, pData, pResolved,
-		XUI_STATUSBAR_SECTION_RIGHT, &fRightWidth, &fRightFlex);
+	iRet = __xuiStatusBarMeasureItems(pWidget, pData, pResolved, &tMeasure);
 	if ( iRet != XUI_OK ) return iRet;
-	iSectionCount = bHasLeft + bHasCenter + bHasRight;
-	fSectionGaps = iSectionCount > 1 ?
-		(double)pResolved->tMetrics.fGap * (double)(iSectionCount - 1) : 0.0;
-	fMinimumTotal = fLeftWidth + fCenterWidth + fRightWidth + fSectionGaps;
-	fFlexTotal = fLeftFlex + fCenterFlex + fRightFlex;
-	if ( fMinimumTotal <= fAvailable && fFlexTotal > 0.0 ) {
-		fExtra = fAvailable - fMinimumTotal;
-		fLeftWidth += fExtra * (fLeftFlex / fFlexTotal);
-		fCenterWidth += fExtra * (fCenterFlex / fFlexTotal);
-		fRightWidth += fExtra * (fRightFlex / fFlexTotal);
+	bHasLeft = pLeft->iCount > 0;
+	bHasCenter = pCenter->iCount > 0;
+	bHasRight = pRight->iCount > 0;
+	fLeftWidth = pLeft->fWidth;
+	fCenterWidth = pCenter->fWidth;
+	fRightWidth = pRight->fWidth;
+	if ( tMeasure.fWidth <= fAvailable && tMeasure.fFlex > 0.0 ) {
+		fExtra = fAvailable - tMeasure.fWidth;
+		fLeftWidth += fExtra * (pLeft->fFlex / tMeasure.fFlex);
+		fCenterWidth += fExtra * (pCenter->fFlex / tMeasure.fFlex);
+		fRightWidth += fExtra * (pRight->fFlex / tMeasure.fFlex);
 	}
 	if ( fRightWidth > fAvailable ) fRightWidth = fAvailable;
 	fRightStart = fEnd - fRightWidth;
-	fCenterEnd = fRightStart - ((bHasCenter && bHasRight) ? pResolved->tMetrics.fGap : 0.0f);
+	fCenterEnd = fRightStart - ((bHasCenter && bHasRight) ? fGap : 0.0);
 	if ( fCenterEnd < fStart ) fCenterEnd = fStart;
 	if ( fCenterWidth > fCenterEnd - fStart ) fCenterWidth = fCenterEnd - fStart;
 	if ( fCenterWidth < 0.0f ) fCenterWidth = 0.0f;
 	fCenterMaxStart = fCenterEnd - fCenterWidth;
 	fCenterMinStart = fStart + fLeftWidth +
-		((bHasLeft && bHasCenter) ? pResolved->tMetrics.fGap : 0.0f);
+		((bHasLeft && bHasCenter) ? fGap : 0.0);
 	if ( fCenterMinStart > fCenterMaxStart ) fCenterMinStart = fCenterMaxStart;
 	fCenterIdeal = (fStart + fEnd - fCenterWidth) * 0.5f;
 	fCenterStart = fCenterIdeal;
@@ -649,22 +620,22 @@ static int __xuiStatusBarLayoutItems(xui_widget pWidget, xui_statusbar_data_t* p
 	if ( fCenterStart > fCenterMaxStart ) fCenterStart = fCenterMaxStart;
 	if ( fCenterStart < fStart ) fCenterStart = fStart;
 	fLeftEnd = fStart + fLeftWidth;
-	if ( fMinimumTotal > fAvailable ) {
-		fLeftEnd = bHasCenter ? fCenterStart - (bHasLeft ? pResolved->tMetrics.fGap : 0.0f) :
-			fRightStart - ((bHasLeft && bHasRight) ? pResolved->tMetrics.fGap : 0.0f);
+	if ( tMeasure.fWidth > fAvailable ) {
+		fLeftEnd = bHasCenter ? fCenterStart - (bHasLeft ? fGap : 0.0) :
+			fRightStart - ((bHasLeft && bHasRight) ? fGap : 0.0);
 	}
 	if ( fLeftEnd < fStart ) fLeftEnd = fStart;
 	if ( fLeftEnd > fEnd ) fLeftEnd = fEnd;
-	if ( bHasLeft ) iRet = __xuiStatusBarLayoutSection(pWidget, pData, pResolved, arrRects,
-		XUI_STATUSBAR_SECTION_LEFT, fStart, fLeftEnd, fY, fHeight);
-	if ( iRet == XUI_OK && bHasCenter ) iRet = __xuiStatusBarLayoutSection(pWidget, pData,
-		pResolved, arrRects, XUI_STATUSBAR_SECTION_CENTER, fCenterStart,
+	if ( bHasLeft ) iRet = __xuiStatusBarLayoutSection(pData, &tMeasure, arrRects,
+		XUI_STATUSBAR_SECTION_LEFT, fGap, fStart, fLeftEnd, fY, fHeight);
+	if ( iRet == XUI_OK && bHasCenter ) iRet = __xuiStatusBarLayoutSection(pData,
+		&tMeasure, arrRects, XUI_STATUSBAR_SECTION_CENTER, fGap, fCenterStart,
 		fCenterStart + fCenterWidth, fY, fHeight);
-	if ( iRet == XUI_OK && bHasRight ) iRet = __xuiStatusBarLayoutSection(pWidget, pData,
-		pResolved, arrRects, XUI_STATUSBAR_SECTION_RIGHT, fRightStart, fEnd, fY, fHeight);
+	if ( iRet == XUI_OK && bHasRight ) iRet = __xuiStatusBarLayoutSection(pData,
+		&tMeasure, arrRects, XUI_STATUSBAR_SECTION_RIGHT, fGap, fRightStart, fEnd, fY, fHeight);
 	if ( iRet != XUI_OK ) return iRet;
 	bSelectionChanged = 0;
-	if ( pData->iHover >= 0 &&
+	if ( bUpdateHover && pData->iHover >= 0 &&
 	     (pData->iHover >= pData->iItemCount || arrRects[pData->iHover].fW <= 0 ||
 	      arrRects[pData->iHover].fH <= 0) ) {
 		pData->iHover = -1;
@@ -706,59 +677,34 @@ static int __xuiStatusBarVisualIndexAt(xui_statusbar_data_t* pData, float fX, fl
 	return -1;
 }
 
-static int __xuiStatusBarFirstVisibleItem(xui_statusbar_data_t* pData)
+static int __xuiStatusBarFindVisibleItem(const xui_statusbar_data_t* pData,
+	int iCurrent, int bForward, int bInteractive)
 {
+	int iDirection = bForward ? 1 : -1;
+	int iCurrentX = iCurrent >= 0 ? pData->arrItems[iCurrent].tRect.fX * iDirection : 0;
+	int iEdge = -1;
+	int iEdgeX = INT_MAX;
+	int iNext = -1;
+	int iNextX = INT_MAX;
 	int i;
 
-	if ( pData == NULL ) return -1;
 	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( pData->arrItems[i].iType != XUI_STATUSBAR_ITEM_SPACER &&
-		     pData->arrItems[i].tRect.fW > 0 && pData->arrItems[i].tRect.fH > 0 ) {
-			return i;
+		const xui_statusbar_item_t* pItem = &pData->arrItems[i];
+		int iX = pItem->tRect.fX * iDirection;
+		if ( pItem->iType == XUI_STATUSBAR_ITEM_SPACER || pItem->tRect.fW <= 0 ||
+		     pItem->tRect.fH <= 0 || (bInteractive && !__xuiStatusBarItemInteractive(pItem)) ) {
+			continue;
+		}
+		if ( iX < iEdgeX ) {
+			iEdge = i;
+			iEdgeX = iX;
+		}
+		if ( iCurrent >= 0 && iX > iCurrentX && iX < iNextX ) {
+			iNext = i;
+			iNextX = iX;
 		}
 	}
-	return -1;
-}
-
-static int __xuiStatusBarFirstInteractive(xui_statusbar_data_t* pData)
-{
-	int i;
-
-	if ( pData == NULL ) return -1;
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( __xuiStatusBarItemInteractive(&pData->arrItems[i]) &&
-		     pData->arrItems[i].tRect.fW > 0.0f && pData->arrItems[i].tRect.fH > 0.0f ) return i;
-	}
-	return -1;
-}
-
-static int __xuiStatusBarLastInteractive(xui_statusbar_data_t* pData)
-{
-	int i;
-
-	if ( pData == NULL ) return -1;
-	for ( i = pData->iItemCount - 1; i >= 0; i-- ) {
-		if ( __xuiStatusBarItemInteractive(&pData->arrItems[i]) &&
-		     pData->arrItems[i].tRect.fW > 0.0f && pData->arrItems[i].tRect.fH > 0.0f ) return i;
-	}
-	return -1;
-}
-
-static int __xuiStatusBarNextInteractive(xui_statusbar_data_t* pData, int iCurrent, int iStep)
-{
-	int iIndex;
-	int i;
-
-	if ( pData == NULL || pData->iItemCount <= 0 || iStep == 0 ) return -1;
-	iIndex = iCurrent;
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		iIndex += iStep;
-		if ( iIndex < 0 ) iIndex = pData->iItemCount - 1;
-		else if ( iIndex >= pData->iItemCount ) iIndex = 0;
-		if ( __xuiStatusBarItemInteractive(&pData->arrItems[iIndex]) &&
-		     pData->arrItems[iIndex].tRect.fW > 0.0f && pData->arrItems[iIndex].tRect.fH > 0.0f ) return iIndex;
-	}
-	return -1;
+	return iNext >= 0 ? iNext : iEdge;
 }
 
 static int __xuiStatusBarInvalidateLocalRect(xui_widget pWidget, xui_rect_t tRect)
@@ -941,7 +887,7 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	pData = __xuiStatusBarGetData(pWidget);
 	if ( (pData == NULL) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	__xuiStatusBarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved);
+	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1);
 	if ( iRet != XUI_OK ) return iRet;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
@@ -983,7 +929,11 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		}
 		if ( (pData->arrItems[i].iState & XUI_STATUSBAR_ITEM_CLICKABLE) != 0u ) {
 			tCell = __xuiStatusBarInsetRect(pData->arrItems[i].tRect, 1.0f, tResolved.tMetrics.fItemPaddingY, 1.0f, tResolved.tMetrics.fItemPaddingY);
-			if ( bPressed ) tCell.fY += 1.0f;
+			if ( bPressed && tCell.fH > 0 ) {
+				tCell.fY++;
+				/* Keep the pressed offset from extending the paint bounds. */
+				tCell.fH--;
+			}
 			if ( (tCell.fW > 0.0f) && (tCell.fH > 0.0f) ) {
 				iRet = __xuiStatusBarDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tCell), iFill);
 				if ( iRet != XUI_OK ) return iRet;
@@ -997,9 +947,12 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		} else if ( (pProxy->drawText != NULL) && (tResolved.pFont != NULL) &&
 		            (pData->arrItems[i].sText != NULL) && (pData->arrItems[i].sText[0] != '\0') ) {
 			tText = __xuiStatusBarInsetRect(pData->arrItems[i].tRect, tResolved.tMetrics.fItemPaddingX, 0.0f, tResolved.tMetrics.fItemPaddingX, 0.0f);
-			if ( bPressed ) tText.fY += 1.0f;
-			if ( tText.fW > 0.0f ) {
-				iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			if ( bPressed && tText.fH > 0 ) {
+				tText.fY++;
+				tText.fH--;
+			}
+			if ( tText.fW > 0 && tText.fH > 0 ) {
+				iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
@@ -1011,12 +964,8 @@ static int __xuiStatusBarContentMeasure(xui_widget pWidget, xui_vec2_t tConstrai
 {
 	xui_statusbar_data_t* pData;
 	xui_statusbar_resolved_t tResolved;
-	double fLeft;
-	double fCenter;
-	double fRight;
-	double fUnusedFlex;
+	xui_statusbar_measure_t tMeasure;
 	double fWidth;
-	int iSectionCount;
 	int iRet;
 
 	(void)pUser;
@@ -1024,20 +973,9 @@ static int __xuiStatusBarContentMeasure(xui_widget pWidget, xui_vec2_t tConstrai
 	pData = __xuiStatusBarGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	__xuiStatusBarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiStatusBarMeasureSection(pWidget, pData, &tResolved,
-		XUI_STATUSBAR_SECTION_LEFT, &fLeft, &fUnusedFlex);
-	if ( iRet == XUI_OK ) iRet = __xuiStatusBarMeasureSection(pWidget, pData, &tResolved,
-		XUI_STATUSBAR_SECTION_CENTER, &fCenter, &fUnusedFlex);
-	if ( iRet == XUI_OK ) iRet = __xuiStatusBarMeasureSection(pWidget, pData, &tResolved,
-		XUI_STATUSBAR_SECTION_RIGHT, &fRight, &fUnusedFlex);
+	iRet = __xuiStatusBarMeasureItems(pWidget, pData, &tResolved, &tMeasure);
 	if ( iRet != XUI_OK ) return iRet;
-	iSectionCount = (__xuiStatusBarSectionCount(pData, XUI_STATUSBAR_SECTION_LEFT) > 0) +
-		(__xuiStatusBarSectionCount(pData, XUI_STATUSBAR_SECTION_CENTER) > 0) +
-		(__xuiStatusBarSectionCount(pData, XUI_STATUSBAR_SECTION_RIGHT) > 0);
-	fWidth = (double)tResolved.tMetrics.fPaddingX * 2.0 + fLeft + fCenter + fRight;
-	if ( iSectionCount > 1 ) {
-		fWidth += (double)tResolved.tMetrics.fGap * (double)(iSectionCount - 1);
-	}
+	fWidth = (double)tResolved.tMetrics.fPaddingX * 2.0 + tMeasure.fWidth;
 	if ( fWidth > (double)XUI_LAYOUT_UNBOUNDED ) fWidth = (double)XUI_LAYOUT_UNBOUNDED;
 	pSize->fX = xuiInternalSnapSize((float)fWidth);
 	pSize->fY = xuiInternalSnapSize(tResolved.tMetrics.fHeight);
@@ -1061,10 +999,10 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	xui_statusbar_data_t* pData;
 	xui_statusbar_resolved_t tResolved;
 	xui_context pContext;
-	xui_rect_t tWorld;
-	float fLocalX;
-	float fLocalY;
-	int iIndex;
+	xui_rect_t tWorld = {0};
+	float fLocalX = 0.0f;
+	float fLocalY = 0.0f;
+	int iIndex = -1;
 	int iNext;
 	int iRet;
 	int bLeftButton;
@@ -1074,15 +1012,34 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) return XUI_OK;
 	pData = __xuiStatusBarGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiStatusBarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved);
-	if ( iRet != XUI_OK ) return iRet;
 	pContext = xuiWidgetGetContext(pWidget);
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	fLocalX = pEvent->fX - tWorld.fX;
-	fLocalY = pEvent->fY - tWorld.fY;
-	iIndex = __xuiStatusBarIndexAt(pData, fLocalX, fLocalY);
 	bLeftButton = (pEvent->iButton == 0) || (pEvent->iButton == XUI_POINTER_BUTTON_LEFT);
+	switch ( pEvent->iType ) {
+	case XUI_EVENT_POINTER_MOVE:
+	case XUI_EVENT_POINTER_DOWN:
+	case XUI_EVENT_POINTER_UP:
+	case XUI_EVENT_CONTEXT_MENU:
+	case XUI_EVENT_KEY_DOWN:
+		__xuiStatusBarResolve(pWidget, pData, &tResolved);
+		iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1);
+		if ( iRet != XUI_OK ) {
+			if ( pEvent->iType == XUI_EVENT_POINTER_UP && bLeftButton &&
+			     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
+				(void)__xuiStatusBarCancelPress(pWidget, pData, 1);
+			}
+			return iRet;
+		}
+		if ( pEvent->iType != XUI_EVENT_KEY_DOWN ) {
+			tWorld = xuiWidgetGetWorldRect(pWidget);
+			fLocalX = pEvent->fX - tWorld.fX;
+			fLocalY = pEvent->fY - tWorld.fY;
+			iIndex = __xuiStatusBarIndexAt(pData, fLocalX, fLocalY);
+		}
+		break;
+	default:
+		break;
+	}
+
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_MOVE:
 		if ( (pEvent->pTarget != pWidget) && !pData->tPointerOwner.bActive ) return XUI_OK;
@@ -1131,7 +1088,7 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_POINTER_UP:
-		if ( !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
+		if ( !bLeftButton || !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
 		}
 		{
@@ -1145,7 +1102,7 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 			if ( iRet != XUI_OK ) return iRet;
 			iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( iIndex == iPressed ) {
+			if ( iPressed >= 0 && iIndex == iPressed ) {
 				iRet = __xuiStatusBarSelect(pWidget, pData, iIndex);
 				if ( iRet != XUI_OK ) return iRet;
 				return XUI_EVENT_DISPATCH_STOP;
@@ -1153,7 +1110,10 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( !xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
+		/* A callback can already have captured this pointer again before delivery. */
+		if ( pEvent->pTarget != pWidget ||
+		     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pWidget ||
+		     !xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
 		}
 		pData->iActive = -1;
@@ -1169,7 +1129,7 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		if ( pData->onContext == NULL ) break;
 		if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU ) {
 			iContextIndex = (pData->iHover >= 0) ? pData->iHover :
-				__xuiStatusBarFirstVisibleItem(pData);
+				__xuiStatusBarFindVisibleItem(pData, -1, 1, 0);
 			if ( iContextIndex >= 0 ) {
 				tAnchor = pData->arrItems[iContextIndex].tRect;
 				tAnchor.fX += tWorld.fX;
@@ -1192,27 +1152,19 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	case XUI_EVENT_KEY_DOWN:
 		if ( pEvent->pTarget != pWidget || !__xuiStatusBarCanInteract(pWidget) ||
 		     xuiGetFocusWidget(pContext) != pWidget ) return XUI_OK;
-		if ( pEvent->iKey == XUI_KEY_LEFT || pEvent->iKey == XUI_KEY_RIGHT ) {
-			iNext = __xuiStatusBarNextInteractive(pData, pData->iHover,
-				pEvent->iKey == XUI_KEY_RIGHT ? 1 : -1);
-			if ( iNext >= 0 ) {
-				iRet = __xuiStatusBarSetHover(pWidget, pData, iNext);
-				if ( iRet != XUI_OK ) return iRet;
-			}
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( pEvent->iKey == XUI_KEY_HOME || pEvent->iKey == XUI_KEY_END ) {
-			iNext = pEvent->iKey == XUI_KEY_HOME ?
-				__xuiStatusBarFirstInteractive(pData) : __xuiStatusBarLastInteractive(pData);
-			if ( iNext >= 0 ) {
-				iRet = __xuiStatusBarSetHover(pWidget, pData, iNext);
-				if ( iRet != XUI_OK ) return iRet;
-			}
+		if ( pEvent->iKey == XUI_KEY_LEFT || pEvent->iKey == XUI_KEY_RIGHT ||
+		     pEvent->iKey == XUI_KEY_HOME || pEvent->iKey == XUI_KEY_END ) {
+			iNext = __xuiStatusBarFindVisibleItem(pData,
+				(pEvent->iKey == XUI_KEY_HOME || pEvent->iKey == XUI_KEY_END) ? -1 : pData->iHover,
+				pEvent->iKey == XUI_KEY_RIGHT || pEvent->iKey == XUI_KEY_HOME, 1);
+			if ( iNext < 0 ) return XUI_OK;
+			iRet = __xuiStatusBarSetHover(pWidget, pData, iNext);
+			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		if ( (pEvent->iKey == XUI_KEY_ENTER) || (pEvent->iKey == XUI_KEY_SPACE) ) {
 			iIndex = ((pData->iHover >= 0) && (pData->iHover < pData->iItemCount) && __xuiStatusBarItemInteractive(&pData->arrItems[pData->iHover])) ?
-				pData->iHover : __xuiStatusBarFirstInteractive(pData);
+				pData->iHover : __xuiStatusBarFindVisibleItem(pData, -1, 1, 1);
 			if ( iIndex >= 0 ) {
 				iRet = __xuiStatusBarSetHover(pWidget, pData, iIndex);
 				if ( iRet != XUI_OK ) return iRet;
@@ -1337,7 +1289,8 @@ static int __xuiStatusBarAccessibleGet(xui_widget pWidget, int iIndex,
 
 	if ( pData == NULL || pNode == NULL || iIndex < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	__xuiStatusBarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved);
+	/* Publishing a selection change here invalidates the node snapshot in progress. */
+	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	if ( iIndex == 0 ) {
@@ -1412,7 +1365,7 @@ static int __xuiStatusBarAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	iItem = (int)iNodeId - 2;
 	if ( pData->arrItems[iItem].iType == XUI_STATUSBAR_ITEM_SPACER ) return XUI_ERROR_NOT_FOUND;
 	__xuiStatusBarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved);
+	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiStatusBarItemInteractive(&pData->arrItems[iItem]) ) return XUI_ERROR_INVALID_STATE;
 	if ( pData->arrItems[iItem].tRect.fW <= 0 || pData->arrItems[iItem].tRect.fH <= 0 ) {
@@ -1884,7 +1837,7 @@ XUI_API xui_rect_t xuiStatusBarGetItemRect(xui_widget pWidget, int iIndex)
 	memset(&tRect, 0, sizeof(tRect));
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) return tRect;
 	__xuiStatusBarResolve(pWidget, pData, &tResolved);
-	if ( __xuiStatusBarLayoutItems(pWidget, pData, &tResolved) != XUI_OK ) return tRect;
+	if ( __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1) != XUI_OK ) return tRect;
 	return pData->arrItems[iIndex].tRect;
 }
 
@@ -1894,7 +1847,7 @@ XUI_API int xuiStatusBarGetItemAt(xui_widget pWidget, float fX, float fY)
 	xui_statusbar_resolved_t tResolved;
 	if ( pData == NULL ) return -1;
 	__xuiStatusBarResolve(pWidget, pData, &tResolved);
-	if ( __xuiStatusBarLayoutItems(pWidget, pData, &tResolved) != XUI_OK ) return -1;
+	if ( __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1) != XUI_OK ) return -1;
 	return __xuiStatusBarIndexAt(pData, fX, fY);
 }
 
@@ -2135,7 +2088,7 @@ XUI_API int xuiStatusBarSetHoverIndex(xui_widget pWidget, int iIndex)
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	__xuiStatusBarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved);
+	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1);
 	if ( iRet != XUI_OK ) return iRet;
 	return __xuiStatusBarSetHover(pWidget, pData, iIndex);
 }
