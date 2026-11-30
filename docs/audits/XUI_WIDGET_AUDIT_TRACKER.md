@@ -21,7 +21,7 @@
 | `LABEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `label`, `text_consumer_display`, `text_dpi` |
 | `HYPERLINK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `hyperlink`, `text_consumer_display`, `text_dpi` |
 | `IMAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `image`, `image_icon_pixel` |
-| `QRCODE` | 待查 | `qrcode` |
+| `QRCODE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `qrcode` |
 | `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `separator` |
 | `PROGRESS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `progress` |
 | `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `step_bar` |
@@ -29,7 +29,7 @@
 | `RANGE_SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `range_slider`, `slider_pixel` |
 | `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf` |
 | `NUMERIC_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `numeric_input` |
-| `TAG_INPUT` | 待查 | `tag_input` |
+| `TAG_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `tag_input`, `edit_contract` |
 | `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `text_edit`, `text_edit_display`, `text_edit_lifetime`, `text_input_large_perf` |
 | `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `code_edit`, `code_edit_long_line`, `code_edit_large_perf` |
 | `TERMINAL` | 待查 | `terminal`, `terminal_history_memory`, `terminal_large_perf` |
@@ -38,18 +38,18 @@
 | `DOCUMENT_VIEW` | 待查 | `document_view_portability`, `document_renderer` |
 | `DOCUMENT_EDITOR` | 待查 | `document_editor`, `document_native_clipboard` |
 | `BREADCRUMB` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `breadcrumb`, `chart_breadcrumb_keyboard` |
-| `PANEL` | 待查 | `panel` |
-| `CANVAS` | 待查 | `canvas` |
+| `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `panel` |
+| `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `canvas` |
 | `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `page` |
 | `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `carousel` |
 | `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `accordion` |
 | `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
 | `TABS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `tabs` |
-| `WINDOW` | 待查 | `window`, `window_pixel` |
+| `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `window`, `window_pixel` |
 | `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `dock_panel`, `dock_panel_pixel` |
-| `SCROLLBAR` | 待查 | `scrollbar`, `scroll_pixel` |
+| `SCROLLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `scrollbar`, `scroll_pixel` |
 | `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `scroll_frame`, `scroll_pixel` |
-| `SCROLL_VIEW` | 待查 | `scroll_view`, `scroll_pixel` |
+| `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `scroll_view`, `scroll_pixel` |
 | `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `list_view`, `list_virtual` |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `tree_view`, `tree_view_scale`, `tree_adapter_lifetime` |
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_view`, `table_view_index`, `table_provider_lifetime` |
@@ -64,8 +64,8 @@
 | `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `statusbar` |
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `combobox` |
 | `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `cascader` |
-| `COLOR_PICKER` | 待查 | `color_picker` |
-| `DATE_PICKER` | 待查 | `date_picker`, `date_picker_pixel` |
+| `COLOR_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `color_picker` |
+| `DATE_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `date_picker`, `date_picker_pixel` |
 | `ICON_PICKER` | 待查 | `icon_picker` |
 | `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `file_dialog` |
 | `MSGBOX` | 待查 | `msgbox`, `dialog_large_tree_perf` |
