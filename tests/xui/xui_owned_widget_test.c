@@ -78,7 +78,8 @@ static void setup_root(xui_context c,xui_widget w)
 {
     assert(xuiSetRootWidget(c,w)==XUI_OK && xuiSetViewportSize(c,100,100)==XUI_OK);
     assert(xuiWidgetSetFocusable(w,1)==XUI_OK && xuiSetFocusWidget(c,w)==XUI_OK);
-    c->pActiveWidget=w;
+    assert(xuiInputPointerDown(c,12,13,XUI_POINTER_BUTTON_LEFT,XUI_POINTER_BUTTON_LEFT)==XUI_OK);
+    assert(xuiGetActiveWidget(c)==w);
 }
 static void public_publishers(void)
 {

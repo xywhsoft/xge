@@ -1452,7 +1452,6 @@ void xuiInternalContextDestroyInput(xui_context pContext)
 	pContext->iHotkeyCapacity = XUI_CONTEXT_HOTKEY_INLINE;
 	pContext->pDragWidget = NULL;
 	pContext->bDragActive = 0;
-	pContext->pLastClickWidget = NULL;
 	memset(pContext->arrPointerStates, 0, sizeof(pContext->arrPointerStates));
 	pContext->iPointerStateCount = 0;
 	pContext->iInputPointerId = XUI_POINTER_ID_MOUSE;
@@ -1620,13 +1619,6 @@ void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget)
 		}
 		pContext->pHoverWidget = NULL;
 	}
-	if ( __xuiContextWidgetContains(pWidget, pContext->pActiveWidget) ) {
-		if ( pContext->pActiveWidget != NULL ) {
-			pContext->pActiveWidget->iInputState &= ~XUI_WIDGET_STATE_ACTIVE;
-		}
-		pContext->pActiveWidget = NULL;
-		pContext->iActiveButton = 0;
-	}
 	if ( __xuiContextWidgetContains(pWidget, pContext->pFocusWidget) ) {
 		if ( pContext->pFocusWidget != NULL ) {
 			pContext->pFocusWidget->iInputState &= ~XUI_WIDGET_STATE_FOCUS;
@@ -1648,11 +1640,6 @@ void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget)
 		pContext->bDragActive = 0;
 		pContext->iDragButton = 0;
 	}
-	if ( __xuiContextWidgetContains(pWidget, pContext->pLastClickWidget) ) {
-		pContext->pLastClickWidget = NULL;
-		pContext->iLastClickButton = 0;
-		pContext->fLastClickTime = 0.0;
-	}
 	if ( __xuiContextWidgetContains(pWidget, pContext->pContextPressWidget) ) {
 		xuiInternalContextPressCancel(pContext);
 	}
@@ -1661,25 +1648,18 @@ void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget)
 		if ( !pState->bAllocated ) {
 			continue;
 		}
+		xuiInternalInputForgetSubtreePresses(pState, pWidget);
 		if ( __xuiContextWidgetContains(pWidget, pState->pHoverWidget) ) {
 			pState->pHoverWidget = NULL;
 		}
-		if ( __xuiContextWidgetContains(pWidget, pState->pActiveWidget) ) {
-			pState->pActiveWidget = NULL;
-			pState->iActiveButton = 0;
-		}
 		if ( __xuiContextWidgetContains(pWidget, pState->pPointerCaptureWidget) ) {
 			pState->pPointerCaptureWidget = NULL;
+			pState->iCaptureButton = 0;
 		}
 		if ( __xuiContextWidgetContains(pWidget, pState->pDragWidget) ) {
 			pState->pDragWidget = NULL;
 			pState->bDragActive = 0;
 			pState->iDragButton = 0;
-		}
-		if ( __xuiContextWidgetContains(pWidget, pState->pLastClickWidget) ) {
-			pState->pLastClickWidget = NULL;
-			pState->iLastClickButton = 0;
-			pState->fLastClickTime = 0.0;
 		}
 		if ( __xuiContextWidgetContains(pWidget, pState->pContextPressWidget) ) {
 			pState->pContextPressWidget = NULL;

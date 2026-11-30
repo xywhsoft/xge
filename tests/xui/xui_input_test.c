@@ -326,7 +326,147 @@ static int __xuiTestTooltipPaint(xui_context pContext, xui_widget pWidget, xui_d
 	return XUI_OK;
 }
 
-int main(void)
+typedef struct xui_input_chord_log_t {
+	int arrClick[5];
+	int arrDown[5];
+	int arrClickCount[5];
+	xui_widget arrUpTarget[5];
+	int iContextMenu;
+	int iDragBegin;
+	int iDragEnd;
+	int iDragCancel;
+	int iDragButton;
+} xui_input_chord_log_t;
+
+static void __xuiTestReadChord(xui_context pContext, xui_input_chord_log_t* pLog)
+{
+	xui_event_t tEvent;
+	while ( xuiPollEvent(pContext, &tEvent) == 1 ) {
+		int iButton = tEvent.iButton;
+		if ( iButton < 1 || iButton > 4 ) continue;
+		switch ( tEvent.iType ) {
+		case XUI_EVENT_POINTER_DOWN: pLog->arrDown[iButton]++; break;
+		case XUI_EVENT_POINTER_UP: pLog->arrUpTarget[iButton] = tEvent.pTarget; break;
+		case XUI_EVENT_POINTER_CLICK:
+			pLog->arrClick[iButton]++;
+			pLog->arrClickCount[iButton] = tEvent.iClickCount;
+			break;
+		case XUI_EVENT_CONTEXT_MENU: pLog->iContextMenu++; break;
+		case XUI_EVENT_DRAG_BEGIN: pLog->iDragBegin++; break;
+		case XUI_EVENT_DRAG_END: pLog->iDragEnd++; pLog->iDragButton = iButton; break;
+		case XUI_EVENT_DRAG_CANCEL: pLog->iDragCancel++; break;
+		default: break;
+		}
+	}
+}
+
+static int __xuiTestMouseChords(void)
+{
+	const int left = XUI_POINTER_BUTTON_LEFT, right = XUI_POINTER_BUTTON_RIGHT;
+	const int middle = XUI_POINTER_BUTTON_MIDDLE;
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL, pA = NULL, pB = NULL;
+	xui_input_chord_log_t tLog = {0};
+	xui_interaction_policy_t tPolicy;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiInputViewport(pContext, 200, 110) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pA) == XUI_OK && xuiWidgetCreate(pContext, &pB) == XUI_OK &&
+		xuiWidgetSetRect(pA, (xui_rect_t){10, 10, 75, 85}) == XUI_OK &&
+		xuiWidgetSetRect(pB, (xui_rect_t){100, 10, 85, 85}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pA) == XUI_OK && xuiWidgetAddChild(pRoot, pB) == XUI_OK, "chord fixture");
+	xuiInteractionPolicyDefault(&tPolicy);
+	tPolicy.fDoubleClickSeconds = 10.0f;
+	XUI_TEST_CHECK(xuiSetInteractionPolicy(pContext, &tPolicy) == XUI_OK, "chord interaction policy");
+	for ( int reverse = 0; reverse < 2; reverse++ ) {
+		int first = reverse ? left : right, last = reverse ? right : left;
+		int y = 20 + 20 * reverse;
+		memset(&tLog, 0, sizeof(tLog));
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, 25, y, left, left) == XUI_OK &&
+			xuiInputPointerDown(pContext, 25, y, right, left | right) == XUI_OK &&
+			xuiInputPointerDown(pContext, 25, y, middle, left | right | middle) == XUI_OK &&
+			xuiInputPointerUp(pContext, 25, y, middle, left | right) == XUI_OK &&
+			xuiInputPointerUp(pContext, 25, y, first, last) == XUI_OK, "chord press and two releases");
+		XUI_TEST_CHECK(xuiGetActiveWidget(pContext) == pA &&
+			(xuiWidgetGetInputState(pA) & XUI_WIDGET_STATE_ACTIVE) != 0, "remaining button keeps widget active");
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, 25, y, last, 0) == XUI_OK &&
+			xuiGetActiveWidget(pContext) == NULL &&
+			(xuiWidgetGetInputState(pA) & XUI_WIDGET_STATE_ACTIVE) == 0, "last button clears active state");
+		__xuiTestReadChord(pContext, &tLog);
+		XUI_TEST_CHECK(tLog.arrClick[left] == 1 && tLog.arrClick[right] == 1 &&
+			tLog.arrClick[middle] == 1 && tLog.iContextMenu == 1, "each button completes its own click");
+	}
+	memset(&tLog, 0, sizeof(tLog));
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 70, 20, left, left) == XUI_OK &&
+		xuiInputPointerUp(pContext, 70, 20, left, 0) == XUI_OK &&
+		xuiInputPointerDown(pContext, 70, 20, right, right) == XUI_OK &&
+		xuiInputPointerDown(pContext, 70, 20, left, left | right) == XUI_OK &&
+		xuiInputPointerUp(pContext, 70, 20, right, left) == XUI_OK &&
+		xuiInputPointerUp(pContext, 70, 20, left, 0) == XUI_OK, "interleave distinct click sequences");
+	__xuiTestReadChord(pContext, &tLog);
+	XUI_TEST_CHECK(tLog.arrClick[left] == 2 && tLog.arrClickCount[left] == 2 &&
+		tLog.arrClick[right] == 1 && tLog.arrClickCount[right] == 1, "click counts belong to the completed button");
+
+	memset(&tLog, 0, sizeof(tLog));
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 25, 60, left, left) == XUI_OK &&
+		xuiInputPointerDown(pContext, 120, 60, right, left | right) == XUI_OK &&
+		(xuiWidgetGetInputState(pA) & XUI_WIDGET_STATE_ACTIVE) &&
+		(xuiWidgetGetInputState(pB) & XUI_WIDGET_STATE_ACTIVE), "each chord button has its own active target");
+	XUI_TEST_CHECK(xuiInputPointerUp(pContext, 120, 60, left, right) == XUI_OK &&
+		xuiGetActiveWidget(pContext) == pB && xuiInputPointerUp(pContext, 120, 60, right, 0) == XUI_OK,
+		"release outside left target leaves right pressed");
+	__xuiTestReadChord(pContext, &tLog);
+	XUI_TEST_CHECK(tLog.arrUpTarget[left] == pA && tLog.arrUpTarget[right] == pB &&
+		tLog.arrClick[left] == 0 && tLog.arrClick[right] == 1, "release routes to the matching press target");
+
+	memset(&tLog, 0, sizeof(tLog));
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 25, 60, left, left) == XUI_OK &&
+		xuiSetPointerCapture(pContext, pA) == XUI_OK &&
+		xuiInputPointerDown(pContext, 25, 60, right, left | right) == XUI_OK &&
+		xuiReleasePointerCapture(pContext, pA) == XUI_OK &&
+		xuiInputPointerUp(pContext, 25, 60, left, right) == XUI_OK &&
+		xuiInputPointerUp(pContext, 25, 60, right, 0) == XUI_OK, "capture loss during the chord");
+	__xuiTestReadChord(pContext, &tLog);
+	XUI_TEST_CHECK(tLog.arrClick[left] == 0 && tLog.arrClick[right] == 1, "capture loss cancels only the owning press");
+
+	memset(&tLog, 0, sizeof(tLog));
+	XUI_TEST_CHECK(xuiWidgetSetDragEnabled(pA, 1) == XUI_OK &&
+		xuiInputPointerDown(pContext, 25, 70, left, left) == XUI_OK &&
+		xuiInputPointerMove(pContext, 47, 70, left) == XUI_OK &&
+		xuiInputPointerDown(pContext, 47, 70, right, left | right) == XUI_OK &&
+		xuiInputPointerUp(pContext, 47, 70, right, left) == XUI_OK, "chord while left drag is active");
+	__xuiTestReadChord(pContext, &tLog);
+	XUI_TEST_CHECK(tLog.iDragBegin == 1 && tLog.iDragEnd == 0 && tLog.iDragCancel == 0,
+		"secondary release does not end the active drag");
+	XUI_TEST_CHECK(xuiInputPointerUp(pContext, 47, 70, left, 0) == XUI_OK, "release the owner of the drag");
+	__xuiTestReadChord(pContext, &tLog);
+	XUI_TEST_CHECK(tLog.iDragEnd == 1 && tLog.iDragButton == left && tLog.arrClick[left] == 0 &&
+		tLog.arrClick[right] == 1, "drag end and secondary click have independent buttons");
+
+	memset(&tLog, 0, sizeof(tLog));
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 60, 84, left, left) == XUI_OK &&
+		xuiInputPointerDown(pContext, 120, 84, right, left | right) == XUI_OK &&
+		xuiWidgetDestroyChecked(pB) == XUI_OK && xuiGetActiveWidget(pContext) == pA &&
+		xuiInputPointerUp(pContext, 120, 84, right, left) == XUI_OK &&
+		xuiInputPointerUp(pContext, 60, 84, left, 0) == XUI_OK, "destroy only one press target");
+	__xuiTestReadChord(pContext, &tLog);
+	XUI_TEST_CHECK(tLog.arrClick[left] == 1 && tLog.arrClick[right] == 0, "other press survives subtree destruction");
+
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 60, 84, left, left) == XUI_OK &&
+		xuiInputPointerDown(pContext, 60, 84, right, left | right) == XUI_OK &&
+		xuiInputCancelAllPointers(pContext) == XUI_OK && xuiGetActiveWidget(pContext) == NULL,
+		"cancel all clears both pressed buttons");
+	memset(&tLog, 0, sizeof(tLog));
+	__xuiTestReadChord(pContext, &tLog);
+	XUI_TEST_CHECK(tLog.arrDown[left] == 0 && tLog.arrDown[right] == 0, "unread chord presses do not survive cancellation");
+	puts("mixed mouse button regression passed");
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed;
+}
+
+int main(int argc, char** argv)
 {
 	xui_input_dispatch_log_t tLog;
 	xui_input_extended_log_t tExt;
@@ -353,6 +493,8 @@ int main(void)
 	int iRet;
 	int iFailed;
 
+	if ( argc > 1 && strcmp(argv[1], "--mouse-chord") == 0 ) return __xuiTestMouseChords();
+	if ( __xuiTestMouseChords() != 0 ) return 1;
 	memset(&tLog, 0, sizeof(tLog));
 	memset(&tExt, 0, sizeof(tExt));
 	memset(&tHotkeyOrder, 0, sizeof(tHotkeyOrder));

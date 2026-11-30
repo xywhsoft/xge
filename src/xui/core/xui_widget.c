@@ -7047,9 +7047,9 @@ static int __xuiQueryCursorOperation(xui_context pContext, int iX, int iY)
 	if ( !xuiInternalContextIsValid(pContext) ) {
 		return XUI_CURSOR_ARROW;
 	}
-	pWidget = (pContext->pPointerCaptureWidget != NULL) ? pContext->pPointerCaptureWidget :
-		((pContext->pActiveWidget != NULL) ? pContext->pActiveWidget :
-		 xuiHitTest(pContext, iX, iY, XUI_WIDGET_HIT_DEFAULT));
+	pWidget = pContext->pPointerCaptureWidget;
+	if ( pWidget == NULL ) pWidget = xuiGetActiveWidget(pContext);
+	if ( pWidget == NULL ) pWidget = xuiHitTest(pContext, iX, iY, XUI_WIDGET_HIT_DEFAULT);
 	for ( ; pWidget != NULL; pWidget = pWidget->pParent ) {
 		if ( pWidget->onQueryCursor == NULL ) {
 			continue;

@@ -387,16 +387,28 @@ struct xui_language_t {
 	int bBuiltin;
 };
 
+#define XUI_INPUT_BUTTON_COUNT 3
+
+typedef struct xui_pointer_press_state_t {
+	xui_widget pWidget;
+	xui_widget pLastClickWidget;
+	double fLastClickTime;
+	int iStartX;
+	int iStartY;
+	int iLastClickX;
+	int iLastClickY;
+	int iClickCount;
+	bool bCanceled;
+} xui_pointer_press_state_t;
+
 struct xui_pointer_state_t {
 	int bAllocated;
 	int bDown;
 	uint64_t iPointerId;
 	int iPointerType;
 	xui_widget pHoverWidget;
-	xui_widget pActiveWidget;
 	xui_widget pPointerCaptureWidget;
 	xui_widget pDragWidget;
-	xui_widget pLastClickWidget;
 	xui_widget pContextPressWidget;
 	int fPointerX;
 	int fPointerY;
@@ -407,21 +419,15 @@ struct xui_pointer_state_t {
 	int fContextPressLastY;
 	int fDragStartX;
 	int fDragStartY;
-	int fClickStartX;
-	int fClickStartY;
-	int fLastClickX;
-	int fLastClickY;
 	uint32_t iPointerButtons;
-	int iActiveButton;
+	int iPrimaryButton;
+	int iCaptureButton;
 	int iDragButton;
-	int iLastClickButton;
-	int iClickCount;
 	int bContextPressActive;
 	int bContextPressMoved;
 	int bContextPressFired;
 	int bDragActive;
-	int bClickCanceled;
-	double fLastClickTime;
+	xui_pointer_press_state_t arrPresses[XUI_INPUT_BUTTON_COUNT];
 };
 
 typedef struct xui_widget_cache_slot_t {
@@ -495,7 +501,6 @@ struct xui_context_t {
 	xui_drag_adorner_primitive_t arrDragAdornerPrimitives[XUI_DRAG_ADORNER_MAX_PRIMITIVES];
 	int iDragAdornerPrimitiveCount;
 	xui_widget pHoverWidget;
-	xui_widget pActiveWidget;
 	xui_widget pFocusWidget;
 	xui_widget pActiveWindow;
 	/* MenuBar menu-mode focus is context-owned so widget detachment can clear
@@ -510,7 +515,6 @@ struct xui_context_t {
 	void (*onMenuUnavailable)(xui_context pContext, xui_widget pMenu);
 	xui_widget pPointerCaptureWidget;
 	xui_widget pDragWidget;
-	xui_widget pLastClickWidget;
 	xui_widget pTooltipOwner;
 	xui_widget pTooltipPopupWidget;
 	xui_tooltip_desc_t tActiveTooltip;
@@ -533,22 +537,15 @@ struct xui_context_t {
 	int fContextPressLastY;
 	int fDragStartX;
 	int fDragStartY;
-	int fClickStartX;
-	int fClickStartY;
-	int fLastClickX;
-	int fLastClickY;
 	uint32_t iPointerButtons;
 	uint32_t iInputModifiers;
-	int iActiveButton;
 	int iDragButton;
-	int iLastClickButton;
-	int iClickCount;
 	int bContextPressActive;
 	int bContextPressMoved;
 	int bContextPressFired;
 	int bDragActive;
-	int bClickCanceled;
-	double fLastClickTime;
+	xui_pointer_state_t* pInputPointerState;
+	const xui_event_t* pInputDispatchEvent;
 	xui_data_object pTransferData;
 	xui_widget pDragSource;
 	xui_widget pDropTarget;
@@ -1142,6 +1139,7 @@ void xuiInternalReportError(xui_context pContext, xui_widget pWidget, int iCode,
 	int bRecoverable, const char* sOperation, const char* sMessage);
 void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget);
 int xuiInternalInputCancelSubtree(xui_context pContext, xui_widget pWidget);
+void xuiInternalInputForgetSubtreePresses(xui_pointer_state_t* pState, xui_widget pWidget);
 int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget);
 void xuiInternalAccessibilityQueue(xui_widget pWidget, int iEventType);
 void xuiInternalAccessibilityFlush(xui_context pContext);
