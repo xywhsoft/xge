@@ -72,7 +72,342 @@ static int __xuiTagInputSetTagsOomPreserves(xui_widget pWidget)
 		strcmp(xuiTagInputGetTag(pWidget, 0), "Original") == 0;
 }
 
-int main(void)
+typedef struct tag_fixture_t {
+	xui_test_proxy_state_t tProxy;
+	xui_context pContext;
+	xui_widget pRoot;
+	xui_widget pTag;
+	xui_widget pInput;
+	xui_font pFont;
+} tag_fixture_t;
+
+static int tag_fixture_init(tag_fixture_t* p)
+{
+	xuiTestProxyInit(&p->tProxy);
+	return xuiCreate(&p->pContext) == XUI_OK &&
+		xuiSetProxy(p->pContext, &p->tProxy.tProxy) == XUI_OK &&
+		xuiInputViewport(p->pContext, 600, 230) == XUI_OK &&
+		p->tProxy.tProxy.fontLoadMemory(&p->tProxy.tProxy, &p->pFont, "font", 4, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		xuiSetDefaultFont(p->pContext, p->pFont) == XUI_OK &&
+		xuiWidgetCreate(p->pContext, &p->pRoot) == XUI_OK &&
+		xuiWidgetSetRect(p->pRoot, (xui_rect_t){0, 0, 600, 230}) == XUI_OK &&
+		xuiSetRootWidget(p->pContext, p->pRoot) == XUI_OK &&
+		xuiTagInputCreate(p->pContext, &p->pTag, NULL) == XUI_OK &&
+		xuiWidgetSetRect(p->pTag, (xui_rect_t){12, 14, 230, 120}) == XUI_OK &&
+		xuiWidgetAddChild(p->pRoot, p->pTag) == XUI_OK &&
+		(p->pInput = xuiTagInputGetInputWidget(p->pTag)) != NULL;
+}
+
+static int tag_key(tag_fixture_t* p, int iKey)
+{
+	return xuiInputKeyDown(p->pContext, iKey, 0) == XUI_OK &&
+		xuiInputKeyUp(p->pContext, iKey, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(p->pContext) == XUI_OK;
+}
+
+static int tag_composition(tag_fixture_t* p, const char* sText, int bActive)
+{
+	xui_ime_composition_t t = {0};
+	t.iSize = sizeof(t);
+	t.sText = sText;
+	t.iTextSize = (int)strlen(sText);
+	t.iCursor = t.iTextSize;
+	t.bActive = bActive;
+	return xuiInputImeCompositionEx(p->pContext, &t) == XUI_OK &&
+		xuiDispatchPendingEvents(p->pContext) == XUI_OK;
+}
+
+static const char* tag_ime(tag_fixture_t* p)
+{
+	if ( xuiTagInputAddTag(p->pTag, "keep") != XUI_OK ||
+	     xuiLayout(p->pContext) != XUI_OK ||
+	     xuiSetFocusWidget(p->pContext, p->pInput) != XUI_OK ||
+	     !tag_composition(p, "\xE4\xB8\xAD,", 1) ) return "start composition";
+	if ( xuiTagInputGetText(p->pTag)[0] || xuiTagInputGetTagCount(p->pTag) != 1 )
+		return "marked delimiter must not change draft or tags";
+	if ( !tag_key(p, XUI_KEY_BACKSPACE) || xuiTagInputGetTagCount(p->pTag) != 1 )
+		return "Backspace during composition removed a tag";
+	if ( xuiTagInputSetText(p->pTag, "draft") != XUI_OK ||
+	     !tag_composition(p, "\xE4\xB8\xAD", 1) ||
+	     !tag_key(p, XUI_KEY_ENTER) ||
+	     xuiTagInputGetTagCount(p->pTag) != 1 ||
+	     strcmp(xuiTagInputGetText(p->pTag), "draft") != 0 )
+		return "Enter consumed the draft before IME finished";
+	if ( !tag_composition(p, "", 0) ||
+	     strcmp(xuiTagInputGetText(p->pTag), "draft") != 0 ||
+	     xuiTagInputSetText(p->pTag, "") != XUI_OK ||
+	     !tag_composition(p, "\xE4\xB8\xAD,", 1) ||
+	     !tag_composition(p, "\xE4\xB8\xAD,", 0) ||
+	     xuiTagInputGetTagCount(p->pTag) != 2 ||
+	     strcmp(xuiTagInputGetTag(p->pTag, 1), "\xE4\xB8\xAD") != 0 ||
+	     xuiTagInputGetText(p->pTag)[0] )
+		return "cancel or final UTF-8 IME result was not consumed exactly once";
+	if ( !tag_key(p, XUI_KEY_BACKSPACE) || xuiTagInputGetTagCount(p->pTag) != 1 )
+		return "ordinary Backspace did not resume after composition";
+	if ( !tag_composition(p, "\xE4\xB8\xAD", 1) ||
+	     xuiEditSetReadonly(p->pTag, 1) != XUI_OK || xuiEditSetReadonly(p->pTag, 0) != XUI_OK ||
+	     !tag_key(p, XUI_KEY_BACKSPACE) || xuiTagInputGetTagCount(p->pTag) != 0 )
+		return "readonly round trip left the editor stuck in composition";
+	return NULL;
+}
+
+static const char* tag_geometry(tag_fixture_t* p)
+{
+	const char* sLong = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ";
+	xui_rect_t tTag, tClose, tEdit, tCaret, tWorld;
+	float fX, fY;
+
+	if ( xuiWidgetSetRect(p->pTag, (xui_rect_t){12, 14, 58, 120}) != XUI_OK ||
+	     xuiTagInputAddTag(p->pTag, sLong) != XUI_OK || xuiLayout(p->pContext) != XUI_OK )
+		return "narrow layout setup";
+	tTag = xuiTagInputGetTagRect(p->pTag, 0);
+	tClose = xuiTagInputGetCloseRect(p->pTag, 0);
+	tEdit = xuiTagInputGetInputRect(p->pTag);
+	if ( tTag.fX + tTag.fW > 58 || tClose.fW <= 0 || tClose.fX + tClose.fW > 58 ||
+	     tEdit.fX + tEdit.fW > 58 || tEdit.fY <= tTag.fY )
+		return "long chip, close target or input overflows a narrow control";
+	tWorld = xuiWidgetGetWorldRect(p->pTag);
+	fX = tWorld.fX + tClose.fX + tClose.fW * 0.5f;
+	fY = tWorld.fY + tClose.fY + tClose.fH * 0.5f;
+	if ( xuiInputPointerDown(p->pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) != XUI_OK ||
+	     xuiDispatchPendingEvents(p->pContext) != XUI_OK || xuiGetPointerCapture(p->pContext) != p->pTag ||
+	     xuiInputPointerUp(p->pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, 0) != XUI_OK ||
+	     xuiDispatchPendingEvents(p->pContext) != XUI_OK || xuiTagInputGetTagCount(p->pTag) != 0 )
+		return "clipped chip cannot be closed on screen";
+	if ( xuiLayout(p->pContext) != XUI_OK || xuiSetFocusWidget(p->pContext, p->pInput) != XUI_OK ||
+	     xuiTagInputSetText(p->pTag, sLong) != XUI_OK || !tag_key(p, XUI_KEY_END) ||
+	     xuiRenderPrepare(p->pContext) != XUI_OK ) return "long draft setup";
+	tEdit = xuiWidgetGetContentRect(p->pInput);
+	tCaret = xuiEditGetCaretRect(p->pTag);
+	if ( tCaret.fX < tEdit.fX + tEdit.fW - 4 || tCaret.fX + tCaret.fW > tEdit.fX + tEdit.fW ||
+	     !tag_key(p, XUI_KEY_HOME) || xuiRenderPrepare(p->pContext) != XUI_OK ||
+	     xuiEditGetCaretRect(p->pTag).fX != tEdit.fX )
+		return "child caret does not follow horizontal scroll from End to Home";
+	if ( !tag_key(p, XUI_KEY_END) || xuiRenderPrepare(p->pContext) != XUI_OK )
+		return "right caret before widening";
+	tCaret = xuiEditGetCaretRect(p->pTag);
+	if ( xuiWidgetSetRect(p->pTag, (xui_rect_t){12, 14, 550, 120}) != XUI_OK ||
+	     xuiRenderPrepare(p->pContext) != XUI_OK ) return "widening setup";
+	tEdit = xuiWidgetGetContentRect(p->pInput);
+	if ( xuiEditGetCaretRect(p->pTag).fX <= tCaret.fX ||
+	     xuiEditGetCaretRect(p->pTag).fX >= tEdit.fX + tEdit.fW - 4 ||
+	     strcmp(xuiTagInputGetText(p->pTag), sLong) != 0 )
+		return "widening does not clamp scroll while retaining the draft and caret";
+	if ( xuiTagInputSetText(p->pTag, "") != XUI_OK || !tag_composition(p, sLong, 1) ||
+	     xuiWidgetSetRect(p->pTag, (xui_rect_t){12, 14, 58, 120}) != XUI_OK ||
+	     xuiRenderPrepare(p->pContext) != XUI_OK ) return "resize during IME setup";
+	tEdit = xuiWidgetGetContentRect(p->pInput);
+	tCaret = xuiEditGetCaretRect(p->pTag);
+	if ( tCaret.fX < tEdit.fX + tEdit.fW - 4 || tCaret.fX + tCaret.fW > tEdit.fX + tEdit.fW ||
+	     xuiWidgetSetRect(p->pTag, (xui_rect_t){12, 14, 550, 120}) != XUI_OK ||
+	     xuiRenderPrepare(p->pContext) != XUI_OK || xuiEditGetCaretRect(p->pTag).fX <= tCaret.fX ||
+	     xuiTagInputGetTagCount(p->pTag) != 0 || xuiTagInputGetText(p->pTag)[0] ||
+	     !tag_composition(p, sLong, 0) || strcmp(xuiTagInputGetText(p->pTag), sLong) != 0 )
+		return "resize moved the marked caret offscreen or modified uncommitted text";
+	return NULL;
+}
+
+static const char* tag_accessibility(tag_fixture_t* p)
+{
+	xui_accessible_node_t tFirst = {.iSize = sizeof(tFirst)};
+	xui_accessible_node_t tSecond = {.iSize = sizeof(tSecond)};
+	xui_accessible_node_t tAfter = {.iSize = sizeof(tAfter)};
+	xui_widget pClip = NULL;
+
+	if ( xuiTagInputAddTag(p->pTag, "same") != XUI_OK || xuiTagInputAddTag(p->pTag, "same") != XUI_OK ||
+	     xuiLayout(p->pContext) != XUI_OK || xuiWidgetGetAccessibleNode(p->pTag, 1, &tFirst) != XUI_OK ||
+	     xuiWidgetGetAccessibleNode(p->pTag, 2, &tSecond) != XUI_OK ||
+	     xuiTagInputRemoveTag(p->pTag, 0) != XUI_OK || xuiLayout(p->pContext) != XUI_OK ||
+	     xuiWidgetGetAccessibleNode(p->pTag, 1, &tAfter) != XUI_OK ) return "accessibility setup";
+	if ( tAfter.iId != tSecond.iId || tAfter.iId == tFirst.iId ||
+	     xuiWidgetPerformAccessibleAction(p->pTag, tFirst.iId, XUI_ACCESSIBLE_ACTION_CLOSE, NULL) != XUI_ERROR_NOT_FOUND )
+		return "stale accessible node can remove a different tag";
+	if ( xuiWidgetCreate(p->pContext, &pClip) != XUI_OK ||
+	     xuiWidgetSetOverflow(pClip, XUI_OVERFLOW_CLIP) != XUI_OK ||
+	     xuiWidgetSetRect(pClip, (xui_rect_t){0, 0, 25, 230}) != XUI_OK ||
+	     xuiWidgetAddChild(p->pRoot, pClip) != XUI_OK ||
+	     xuiWidgetRemoveFromParent(p->pTag) != XUI_OK || xuiWidgetAddChild(pClip, p->pTag) != XUI_OK ||
+	     xuiLayout(p->pContext) != XUI_OK || xuiWidgetGetAccessibleNode(p->pTag, 1, &tAfter) != XUI_OK ||
+	     tAfter.tBounds.fW <= 0 || tAfter.tBounds.fX + tAfter.tBounds.fW != 25 )
+		return "accessible bounds ignore the ancestor clip";
+	if ( xuiWidgetSetVisible(p->pTag, 0) != XUI_OK ||
+	     xuiWidgetGetAccessibleNode(p->pTag, 1, &tAfter) != XUI_OK ||
+	     !(tAfter.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) || tAfter.iActions != 0 ||
+	     xuiWidgetPerformAccessibleAction(p->pTag, tAfter.iId, XUI_ACCESSIBLE_ACTION_CLOSE, NULL) != XUI_ERROR_INVALID_ARGUMENT )
+		return "hidden tag advertises an unavailable Close action";
+	if ( xuiWidgetSetVisible(p->pTag, 1) != XUI_OK ||
+	     xuiWidgetPerformAccessibleAction(p->pTag, tAfter.iId, XUI_ACCESSIBLE_ACTION_CLOSE, NULL) != XUI_OK ||
+	     xuiTagInputGetTagCount(p->pTag) != 0 ) return "retained node ID no longer works";
+	return NULL;
+}
+
+static const char* tag_readonly(tag_fixture_t* p)
+{
+	xui_rect_t t, w;
+	if ( xuiTagInputAddTag(p->pTag, "keep") != XUI_OK || xuiLayout(p->pContext) != XUI_OK )
+		return "readonly pointer setup";
+	t = xuiTagInputGetCloseRect(p->pTag, 0);
+	w = xuiWidgetGetWorldRect(p->pTag);
+	t.fX += w.fX + 2;
+	t.fY += w.fY + 2;
+	if ( xuiInputPointerDown(p->pContext, t.fX, t.fY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) != XUI_OK ||
+	     xuiDispatchPendingEvents(p->pContext) != XUI_OK || xuiGetPointerCapture(p->pContext) != p->pTag ||
+	     xuiEditSetReadonly(p->pTag, 1) != XUI_OK ||
+	     xuiInputPointerUp(p->pContext, t.fX, t.fY, XUI_POINTER_BUTTON_LEFT, 0) != XUI_OK ||
+	     xuiDispatchPendingEvents(p->pContext) != XUI_OK || xuiGetPointerCapture(p->pContext) != NULL ||
+	     xuiTagInputGetTagCount(p->pTag) != 1 ) return "switching to readonly during press still removes the tag";
+	return NULL;
+}
+
+typedef struct tag_rewrite_t {
+	int iCalls, iStatus, bSawConsumed;
+	const char* sReplacement;
+} tag_rewrite_t;
+
+static void tag_rewrite(xui_widget pWidget, int iCount, void* pUser)
+{
+	tag_rewrite_t* p = (tag_rewrite_t*)pUser;
+	(void)iCount;
+	p->iCalls++;
+	p->bSawConsumed = strcmp(xuiTagInputGetText(pWidget), "first") != 0;
+	p->iStatus = xuiTagInputSetText(pWidget, p->sReplacement ? p->sReplacement : "callback draft");
+}
+
+static const char* tag_commit_reentry(tag_fixture_t* p)
+{
+	tag_rewrite_t t = {0};
+	if ( xuiTagInputSetChange(p->pTag, tag_rewrite, &t) != XUI_OK ||
+	     xuiTagInputSetText(p->pTag, "first") != XUI_OK || xuiTagInputCommit(p->pTag) != XUI_OK ||
+	     t.iCalls != 1 || t.iStatus != XUI_OK || !t.bSawConsumed ||
+	     strcmp(xuiTagInputGetText(p->pTag), "callback draft") != 0 )
+		return "explicit Commit reentry observed or overwrote the old draft";
+	return NULL;
+}
+
+static const char* tag_delimiter_reentry(tag_fixture_t* p)
+{
+	tag_rewrite_t t = {0};
+	if ( xuiTagInputSetChange(p->pTag, tag_rewrite, &t) != XUI_OK ||
+	     xuiTestProxySetClipboardText(&p->tProxy, "first;stale;tail") != XUI_OK ||
+	     xuiEditPaste(p->pTag) != XUI_OK || t.iCalls != 1 || t.iStatus != XUI_OK ||
+	     strcmp(xuiTagInputGetText(p->pTag), "callback draft") != 0 ||
+	     xuiTagInputGetTagCount(p->pTag) != 1 || strcmp(xuiTagInputGetTag(p->pTag, 0), "first") != 0 )
+		return "delimited change callback was locked out or replayed a stale remainder";
+	t = (tag_rewrite_t){.sReplacement = "stale;tail"};
+	if ( xuiTagInputClearTags(p->pTag) != XUI_OK || xuiTagInputSetText(p->pTag, "") != XUI_OK ||
+	     xuiEditPaste(p->pTag) != XUI_OK || t.iCalls != 2 || t.iStatus != XUI_OK ||
+	     strcmp(xuiTagInputGetText(p->pTag), "stale;tail") != 0 || xuiTagInputGetTagCount(p->pTag) != 1 )
+		return "delimited reentry ignored an explicit write of identical remainder bytes";
+	if ( xuiTagInputSetChange(p->pTag, NULL, NULL) != XUI_OK || xuiTagInputSetText(p->pTag, "") != XUI_OK ||
+	     xuiTestProxySetClipboardText(&p->tProxy, ",;  ,raw;  ; , next,  tail") != XUI_OK ||
+	     xuiInputPaste(p->pInput) != XUI_OK || xuiUpdate(p->pContext, 0) != XUI_OK ||
+	     xuiTagInputGetTagCount(p->pTag) != 3 || strcmp(xuiTagInputGetTag(p->pTag, 1), "raw") != 0 ||
+	     strcmp(xuiTagInputGetTag(p->pTag, 2), "next") != 0 || strcmp(xuiTagInputGetText(p->pTag), "  tail") != 0 )
+		return "direct child paste was not reconciled on the UI update";
+	return NULL;
+}
+
+static const char* tag_byte_limit(tag_fixture_t* p)
+{
+	if ( xuiTagInputSetMaxLength(p->pTag, 3) != XUI_OK || xuiLayout(p->pContext) != XUI_OK ||
+	     xuiSetFocusWidget(p->pContext, p->pInput) != XUI_OK || xuiTagInputSetText(p->pTag, "ABC") != XUI_OK ||
+	     xuiInputText(p->pContext, ';') != XUI_OK || xuiDispatchPendingEvents(p->pContext) != XUI_OK ||
+	     xuiTagInputGetTagCount(p->pTag) != 1 || strcmp(xuiTagInputGetTag(p->pTag, 0), "ABC") != 0 ||
+	     xuiTagInputGetText(p->pTag)[0] ) return "separator cannot commit a draft exactly at its byte limit";
+	return NULL;
+}
+
+typedef struct tag_owner_t {
+	size_t iRefs;
+	int iCalls;
+	int iUnbindStatus;
+	int bRetainedDuringCall;
+	xui_context* ppContext;
+} tag_owner_t;
+
+static bool tag_owner_count(const void* pRaw, size_t* pCount)
+{
+	*pCount = ((const tag_owner_t*)pRaw)->iRefs;
+	return true;
+}
+
+static bool tag_owner_trace(const void* pRaw, xrtownershipvisitor onVisit, void* pUser)
+{
+	(void)pRaw;
+	(void)onVisit;
+	(void)pUser;
+	return true;
+}
+
+static bool tag_owner_hold(const void* pRaw)
+{
+	++((tag_owner_t*)pRaw)->iRefs;
+	return true;
+}
+
+static bool tag_owner_drop(const void* pRaw)
+{
+	--((tag_owner_t*)pRaw)->iRefs;
+	return true;
+}
+
+static void tag_close_context(xui_widget pWidget, int iCount, void* pUser)
+{
+	tag_owner_t* p = (tag_owner_t*)pUser;
+	xui_context pContext = *p->ppContext;
+	(void)iCount;
+	p->iCalls++;
+	p->iUnbindStatus = xuiTagInputSetChange(pWidget, NULL, NULL);
+	*p->ppContext = NULL;
+	xuiDestroy(pContext);
+	p->bRetainedDuringCall = p->iRefs > 1;
+}
+
+static const char* tag_owned_lifetime(tag_fixture_t* p)
+{
+	static const xrtownershipops tOps = {tag_owner_count, tag_owner_trace};
+	tag_owner_t t = {.iRefs = 1, .ppContext = &p->pContext};
+	xui_callback_owner_t tOwner = {{&t, &tOps}, tag_owner_hold, tag_owner_drop};
+	int iRet;
+	if ( xuiTestProxySetClipboardText(&p->tProxy, "first;never;tail") != XUI_OK ||
+	     xuiTagInputSetChangeOwned(p->pTag, tag_close_context, &t, &tOwner) != XUI_OK )
+		return "owned callback setup";
+	iRet = xuiEditPaste(p->pTag);
+	if ( p->pContext != NULL ) {
+		(void)xuiTagInputSetChange(p->pTag, NULL, NULL);
+		return "owned callback did not close context";
+	}
+	if ( iRet != XUI_OK || t.iCalls != 1 || t.iUnbindStatus != XUI_OK ||
+	     !t.bRetainedDuringCall || t.iRefs != 1 )
+		return "owned callback was not pinned exactly through its return";
+	return NULL;
+}
+
+static int tag_regressions(const char* sFilter)
+{
+	static const struct { const char* sName; const char* (*test)(tag_fixture_t*); } arr[] = {
+		{"ime", tag_ime}, {"geometry", tag_geometry}, {"accessibility", tag_accessibility},
+		{"readonly", tag_readonly}, {"commit-reentry", tag_commit_reentry},
+		{"delimiter-reentry", tag_delimiter_reentry}, {"byte-limit", tag_byte_limit},
+		{"owned-lifetime", tag_owned_lifetime}
+	};
+	int iFailed = 0;
+	int iRan = 0;
+	for ( size_t i = 0; i < sizeof(arr) / sizeof(arr[0]); ++i ) {
+		tag_fixture_t t = {0};
+		const char* sError;
+		if ( sFilter != NULL && strcmp(sFilter, "audit") != 0 && strcmp(sFilter, arr[i].sName) != 0 ) continue;
+		iRan++;
+		sError = tag_fixture_init(&t) ? arr[i].test(&t) : "fixture creation failed";
+		if ( t.pContext != NULL ) xuiDestroy(t.pContext);
+		if ( t.pFont != NULL ) t.tProxy.tProxy.fontDestroy(&t.tProxy.tProxy, t.pFont);
+		printf("tag_input %s: %s\n", arr[i].sName, sError != NULL ? sError : "passed");
+		if ( sError != NULL ) iFailed = 1;
+	}
+	return iFailed || !iRan;
+}
+
+int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t tState;
 	xui_tag_input_edit_t tEdit;
@@ -101,6 +436,8 @@ int main(void)
 	int iFailed;
 	int iRet;
 
+	if ( argc > 1 ) return tag_regressions(argv[1]);
+	if ( tag_regressions(NULL) != 0 ) return 1;
 	pContext = NULL;
 	pRoot = NULL;
 	pTagInput = NULL;
@@ -209,7 +546,7 @@ int main(void)
 	pProbeInput = xuiTagInputGetInputWidget(pProbe);
 	XUI_TEST_CHECK(pProbeInput != NULL, "limited paste input");
 	iRet = xuiTestProxySetClipboardText(&tState, "One,Two,");
-	if ( iRet == XUI_OK ) iRet = xuiInputPaste(pProbeInput);
+	if ( iRet == XUI_OK ) iRet = xuiEditPaste(pProbe);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTagInputGetTagCount(pProbe) == 1 &&
 		strcmp(xuiTagInputGetTag(pProbe, 0), "One") == 0 &&
 		strcmp(xuiTagInputGetText(pProbe), "Two") == 0,
