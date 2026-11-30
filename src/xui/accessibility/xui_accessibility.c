@@ -616,18 +616,14 @@ XUI_API int xuiWidgetNotifyAccessibility(xui_widget widget,int type,uint64_t nod
     result=xuiInternalCallScopeEndOutcome(&scope,result,&first);xrtSetErrorTake(first);return result;
 }
 
-void xuiInternalAccessibilityQueue(xui_widget pWidget, int iEventType)
+static bool __xuiAccessibleEnqueue(xui_widget pWidget, int iEventType)
 {
-	xui_context pContext;
-	uint32_t iBit;
-	if ( !__xuiAccessibleValid(pWidget) || iEventType < XUI_ACCESSIBLE_EVENT_TREE_CHANGED ||
-		iEventType > XUI_ACCESSIBLE_EVENT_STATE_CHANGED ) return;
-	pContext = pWidget->pContext;
+	xui_context pContext = pWidget->pContext;
+	uint32_t iBit = XUI_A11Y_BIT(iEventType);
 	pWidget->iAccessibleMutationGeneration++;
-	iBit = XUI_A11Y_BIT(iEventType);
 	if ( (pWidget->iActiveAccessibilityEvents & iBit) != 0 ||
 		(pContext->bAccessibilityFlushing && pWidget->iAccessibilitySeenEpoch == pContext->iAccessibilityFlushEpoch &&
-		(pWidget->iAccessibilitySeenEvents & iBit) != 0) ) return;
+		(pWidget->iAccessibilitySeenEvents & iBit) != 0) ) return false;
 	if ( pWidget->iPendingAccessibilityEvents == 0 ) {
 		pWidget->pAccessibilityPrev = pContext->pAccessibilityTail;
 		pWidget->pAccessibilityNext = NULL;
@@ -636,11 +632,28 @@ void xuiInternalAccessibilityQueue(xui_widget pWidget, int iEventType)
 		pContext->pAccessibilityTail = pWidget;
 	}
 	pWidget->iPendingAccessibilityEvents |= iBit;
+	return true;
+}
+
+void xuiInternalAccessibilityQueue(xui_widget pWidget, int iEventType)
+{
+	if ( !__xuiAccessibleValid(pWidget) || iEventType < XUI_ACCESSIBLE_EVENT_TREE_CHANGED ||
+	     iEventType > XUI_ACCESSIBLE_EVENT_STATE_CHANGED || !__xuiAccessibleEnqueue(pWidget, iEventType) ) return;
 	if ( iEventType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED ) {
 		xui_widget pHost = xuiInternalEditHost(pWidget);
 		if ( pHost != pWidget ) xuiInternalAccessibilityQueue(pHost, iEventType);
 	}
 }
+
+#if defined(_WIN32)
+bool xuiInternalAccessibilityQueueScrollChange(xui_widget pWidget)
+{
+	return __xuiAccessibleValid(pWidget) &&
+		!(pWidget->iPendingAccessibilityEvents & XUI_A11Y_BIT(XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED)) &&
+		xuiInternalNativeAccessibilityListening(pWidget->pContext) &&
+		__xuiAccessibleEnqueue(pWidget, XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED);
+}
+#endif
 
 void xuiInternalAccessibilityQueueRadioValueChange(xui_widget pWidget, int bWasChecked)
 {
@@ -693,6 +706,14 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 			if ( (iEvents & XUI_A11Y_BIT(iType)) != 0 )
 				(void)xuiWidgetNotifyAccessibility(pWidget, iType, 1);
 		}
+#if defined(_WIN32)
+		if ( (iEvents & XUI_A11Y_BIT(XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED)) != 0 &&
+		     __xuiAccessibleValid(pWidget) ) {
+			const xui_accessibility_event_t tEvent = {sizeof(tEvent), XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED,
+				1, pWidget->iAccessibilityRevision};
+			xuiInternalNativeAccessibilityNotify(pContext, pWidget, &tEvent);
+		}
+#endif
 	}
 	pContext->bAccessibilityFlushing = 0;
 }

@@ -11,6 +11,10 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context, xui_widget,
 void xuiInternalAccessibilityQueueRadioValueChange(xui_widget, int was_checked);
 bool xuiInternalAccessibilityHasNodeProvider(xui_widget);
 #if defined(_WIN32)
+/* Last bit in the shared pending-event mask; never delivered to application observers. */
+#define XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED 32
+bool xuiInternalAccessibilityQueueScrollChange(xui_widget);
+bool xuiInternalNativeAccessibilityListening(xui_context);
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_checked);
 #endif
 #endif

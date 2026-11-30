@@ -687,6 +687,7 @@ typedef struct xui_internal_accessible_scroll_t {
 	int (*setOffset)(xui_widget, float, float);
 	xui_widget (*content)(xui_widget);
 	int (*reveal)(xui_widget, xui_widget);
+	const xui_scroll_model_t* (*previous)(xui_widget);
 } xui_internal_accessible_scroll_t;
 typedef struct xui_internal_accessibility_adapter_t {
 	int (*getNode)(xui_widget pWidget, xui_accessible_node_t* pNode);

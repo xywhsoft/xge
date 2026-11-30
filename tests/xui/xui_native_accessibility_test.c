@@ -8,6 +8,7 @@
 #include "xui_document_ui.h"
 #include "../src/xui/accessibility/xui_native_accessibility_internal.h"
 #include "xui_test_proxy.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +19,9 @@ enum { CHANGE_MODE=WM_APP+1, UNDO_DOCUMENT, GET_ACTIVATIONS, DESTROY_EDITOR, REC
 enum { MAKE_RADIOS=WM_APP+30, RADIO_SERVER_STATE, RADIO_ENABLE_GROUP, RADIO_MOVE_SECOND,
     RADIO_DESTROY_SECOND, RADIO_ROUND_TRIP, MAKE_CLIPPED_TREE };
 enum { MAKE_SCROLL_VIEW=WM_APP+50, SCROLL_SERVER_ENABLE, SCROLL_SERVER_NARROW,
-    SCROLL_SERVER_CHANGE_COUNT, SCROLL_SERVER_DESTROY_ON_CHANGE };
+    SCROLL_SERVER_CHANGE_COUNT, SCROLL_SERVER_DESTROY_ON_CHANGE, SCROLL_NOTIFY };
+enum { SCROLL_NOTIFY_RESET, SCROLL_NOTIFY_OFFSETS, SCROLL_NOTIFY_NOOP, SCROLL_NOTIFY_WHEEL,
+    SCROLL_NOTIFY_NARROW, SCROLL_NOTIFY_RESIZE, SCROLL_NOTIFY_SHORT, SCROLL_NOTIFY_RESTORE_VERTICAL };
 enum { MAKE_NESTED_SCROLL=WM_APP+60, NESTED_SCROLL_RESET, NESTED_SCROLL_CHANGE_COUNT };
 enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PROGRESS_TEXT_STYLE };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY };
@@ -65,11 +68,20 @@ static uint64_t role_id(int role)
         if(role_probes[i].role==role)return (uint64_t)i+2u;
     return 0;
 }
+enum { SCROLL_H_PERCENT, SCROLL_V_PERCENT, SCROLL_H_VIEW, SCROLL_V_VIEW,
+    SCROLL_H_ENABLED, SCROLL_V_ENABLED, SCROLL_PROPERTY_COUNT };
+static PROPERTYID scroll_event_ids[SCROLL_PROPERTY_COUNT]={
+    UIA_ScrollHorizontalScrollPercentPropertyId,UIA_ScrollVerticalScrollPercentPropertyId,
+    UIA_ScrollHorizontalViewSizePropertyId,UIA_ScrollVerticalViewSizePropertyId,
+    UIA_ScrollHorizontallyScrollablePropertyId,UIA_ScrollVerticallyScrollablePropertyId
+};
 typedef struct uia_event_probe {
     IUIAutomationEventHandler event;
     IUIAutomationPropertyChangedEventHandler property;
     LONG refs,selection_events,range_events,expand_events,radio_selected,radio_removed;
     LONG radio_property_on,radio_property_off,progress_text_events,progress_range_events;
+    LONG scroll_counts[SCROLL_PROPERTY_COUNT],scroll_bad_type;
+    LONG64 scroll_values[SCROLL_PROPERTY_COUNT];
 } uia_event_probe;
 #define EVENT_PROBE(type,member,value) ((uia_event_probe*)((char*)(value)-offsetof(uia_event_probe,member)))
 static HRESULT STDMETHODCALLTYPE event_probe_query(IUIAutomationEventHandler* value,REFIID iid,void** out)
@@ -114,6 +126,17 @@ static HRESULT STDMETHODCALLTYPE property_probe_event(IUIAutomationPropertyChang
         InterlockedIncrement(&probe->expand_events);
     if(property_id==UIA_SelectionItemIsSelectedPropertyId && new_value.vt==VT_BOOL)
         InterlockedIncrement(new_value.boolVal?&probe->radio_property_on:&probe->radio_property_off);
+    for(int i=0;i<SCROLL_PROPERTY_COUNT;i++) if(property_id==scroll_event_ids[i]) {
+        double number;
+        LONG64 bits;
+        if(i<SCROLL_H_ENABLED && new_value.vt==VT_R8) number=new_value.dblVal;
+        else if(i>=SCROLL_H_ENABLED && new_value.vt==VT_BOOL) number=new_value.boolVal!=VARIANT_FALSE;
+        else { InterlockedIncrement(&probe->scroll_bad_type); break; }
+        memcpy(&bits,&number,sizeof(bits));
+        InterlockedExchange64(&probe->scroll_values[i],bits);
+        InterlockedIncrement(&probe->scroll_counts[i]);
+        break;
+    }
     return S_OK;
 }
 static IUIAutomationEventHandlerVtbl event_probe_vtbl={event_probe_query,event_probe_addref,event_probe_release,event_probe_event};
@@ -185,7 +208,12 @@ static int role_action(xui_widget widget,uint64_t id,int action,const void* payl
 static void activated(xui_widget w, uint64_t id, const char* resource, void* user)
 { probe_data* data=user; (void)w; (void)id; CHECK(!strcmp(resource,"https://example.invalid")); data->activations++; }
 static void notified(xui_context context, xui_widget widget, const xui_accessibility_event_t* event, void* user)
-{ probe_data* data=user; (void)context; (void)widget; CHECK(event->iSize==sizeof(*event)); data->callbacks++; }
+{
+    probe_data* data=user; (void)context; (void)widget;
+    CHECK(event->iSize==sizeof(*event) && event->iType>=XUI_ACCESSIBLE_EVENT_TREE_CHANGED &&
+        event->iType<=XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+    data->callbacks++;
+}
 static void make_editor(probe_data* data)
 {
     xui_doc_editor_desc_t desc={0}; desc.iSize=sizeof(desc); desc.iMode=XUI_DOC_VISUAL;
@@ -402,6 +430,42 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         return xuiLayout(data->context);
     case SCROLL_SERVER_CHANGE_COUNT: return data->scroll_changes;
     case SCROLL_SERVER_DESTROY_ON_CHANGE: data->scroll_destroy_on_change=1;return XUI_OK;
+    case SCROLL_NOTIFY:
+        switch(wp) {
+        case SCROLL_NOTIFY_RESET:
+            CHECK(xuiScrollViewSetContentSize(data->scroll_view,600,800)==XUI_OK);
+            CHECK(xuiScrollViewSetOffset(data->scroll_view,0,0)==XUI_OK);
+            break;
+        case SCROLL_NOTIFY_OFFSETS:
+            CHECK(xuiScrollViewSetOffset(data->scroll_view,40,100)==XUI_OK);
+            CHECK(xuiScrollViewSetOffset(data->scroll_view,100,320)==XUI_OK);
+            break;
+        case SCROLL_NOTIFY_NOOP:
+            CHECK(xuiScrollViewSetOffset(data->scroll_view,110,330)==XUI_OK);
+            CHECK(xuiScrollViewSetOffset(data->scroll_view,100,320)==XUI_OK);
+            CHECK(xuiScrollViewSetOffset(data->scroll_view,100,320)==XUI_OK);
+            break;
+        case SCROLL_NOTIFY_WHEEL:
+            CHECK(xuiInputPointerWheel(data->context,350,140,0,-1,0)==XUI_OK);
+            CHECK(xuiDispatchPendingEvents(data->context)==XUI_OK);
+            break;
+        case SCROLL_NOTIFY_NARROW:
+            CHECK(xuiScrollViewSetContentSize(data->scroll_view,120,800)==XUI_OK);
+            break;
+        case SCROLL_NOTIFY_RESIZE:
+            CHECK(xuiWidgetSetRect(data->scroll_view,(xui_rect_t){320,100,200,200})==XUI_OK);
+            break;
+        case SCROLL_NOTIFY_SHORT:
+            CHECK(xuiScrollViewSetContentSize(data->scroll_view,120,160)==XUI_OK);
+            break;
+        case SCROLL_NOTIFY_RESTORE_VERTICAL:
+            CHECK(xuiScrollViewSetContentSize(data->scroll_view,120,800)==XUI_OK);
+            CHECK(xuiScrollViewSetOffset(data->scroll_view,0,150)==XUI_OK);
+            break;
+        default: CHECK(0);
+        }
+        CHECK(xuiLayout(data->context)==XUI_OK);
+        return xuiUpdate(data->context,0);
     case MAKE_NESTED_SCROLL: {
         const xui_scroll_view_desc_t desc={.iSize=sizeof(desc),.fContentWidth=1000,
             .fContentHeight=1000,.iPolicyX=XUI_SCROLLBAR_POLICY_HIDDEN,.iPolicyY=XUI_SCROLLBAR_POLICY_HIDDEN};
@@ -693,6 +757,99 @@ static void scroll_percents(IUIAutomationScrollPattern* pattern,double x,double 
     CHECK(horizontal==x && vertical==y);
 }
 
+static void scroll_wait_events(uia_event_probe* probe,const LONG expected[SCROLL_PROPERTY_COUNT],const char* phase)
+{
+    DWORD start=GetTickCount();
+    LONG counts[SCROLL_PROPERTY_COUNT];
+    for(;;) {
+        int same=1,extra=0;
+        for(int i=0;i<SCROLL_PROPERTY_COUNT;i++) {
+            counts[i]=InterlockedCompareExchange(&probe->scroll_counts[i],0,0);
+            same&=counts[i]==expected[i];
+            extra|=counts[i]>expected[i];
+        }
+        if(same) return;
+        if(extra || GetTickCount()-start>=2500) {
+            fprintf(stderr,"UIA scroll notifications %s: counts %ld,%ld,%ld,%ld,%ld,%ld\n",phase,
+                (long)counts[0],(long)counts[1],(long)counts[2],(long)counts[3],(long)counts[4],(long)counts[5]);
+            CHECK(0);
+        }
+        Sleep(10);
+    }
+}
+static void scroll_event_value(uia_event_probe* probe,int property,double expected)
+{
+    const LONG64 bits=InterlockedCompareExchange64(&probe->scroll_values[property],0,0);
+    double value;
+    memcpy(&value,&bits,sizeof(value));
+    CHECK(fabs(value-expected)<0.000001);
+}
+static void scroll_notification_cases(IUIAutomation* client,IUIAutomationElement* view,
+    IUIAutomationScrollPattern* scroll,HWND window)
+{
+    uia_event_probe events={0};
+    double wheel_percent,resized_percent;
+    events.property.lpVtbl=&property_probe_vtbl;
+    events.event.lpVtbl=&event_probe_vtbl;
+    events.refs=1;
+    CHECK(SendMessageW(window,SCROLL_NOTIFY,SCROLL_NOTIFY_RESET,0)==XUI_OK);
+    scroll_percents(scroll,0,0);
+    LRESULT changes=SendMessageW(window,SCROLL_SERVER_CHANGE_COUNT,0,0);
+    HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client,view,TreeScope_Element,NULL,
+        &events.property,scroll_event_ids,SCROLL_PROPERTY_COUNT));
+
+    CHECK(SendMessageW(window,SCROLL_NOTIFY,SCROLL_NOTIFY_OFFSETS,0)==XUI_OK);
+    scroll_wait_events(&events,(const LONG[]){1,1,0,0,0,0},"coalesced offsets");
+    scroll_event_value(&events,SCROLL_H_PERCENT,25);
+    scroll_event_value(&events,SCROLL_V_PERCENT,50);
+    CHECK(SendMessageW(window,SCROLL_SERVER_CHANGE_COUNT,0,0)==changes);
+    CHECK(SendMessageW(window,SCROLL_NOTIFY,SCROLL_NOTIFY_NOOP,0)==XUI_OK);
+    Sleep(100);
+    scroll_wait_events(&events,(const LONG[]){1,1,0,0,0,0},"reverted offsets");
+
+    CHECK(SendMessageW(window,SCROLL_NOTIFY,SCROLL_NOTIFY_WHEEL,0)==XUI_OK);
+    HR(IUIAutomationScrollPattern_get_CurrentVerticalScrollPercent(scroll,&wheel_percent));
+    CHECK(wheel_percent>50 && wheel_percent<100);
+    scroll_wait_events(&events,(const LONG[]){1,2,0,0,0,0},"wheel");
+    scroll_event_value(&events,SCROLL_V_PERCENT,wheel_percent);
+    CHECK(SendMessageW(window,SCROLL_SERVER_CHANGE_COUNT,0,0)==changes+1);
+
+    CHECK(SendMessageW(window,SCROLL_NOTIFY,SCROLL_NOTIFY_NARROW,0)==XUI_OK);
+    scroll_wait_events(&events,(const LONG[]){2,2,1,0,1,0},"axis disabled");
+    scroll_event_value(&events,SCROLL_H_PERCENT,-1);
+    scroll_event_value(&events,SCROLL_H_VIEW,100);
+    scroll_event_value(&events,SCROLL_H_ENABLED,0);
+
+    CHECK(SendMessageW(window,SCROLL_NOTIFY,SCROLL_NOTIFY_RESIZE,0)==XUI_OK);
+    HR(IUIAutomationScrollPattern_get_CurrentVerticalScrollPercent(scroll,&resized_percent));
+    CHECK(resized_percent>wheel_percent && resized_percent<100);
+    scroll_wait_events(&events,(const LONG[]){2,3,1,1,1,0},"viewport resized");
+    scroll_event_value(&events,SCROLL_V_VIEW,25);
+    scroll_event_value(&events,SCROLL_V_PERCENT,resized_percent);
+
+    HR(IUIAutomationScrollPattern_SetScrollPercent(scroll,-1,25));
+    SendMessageW(window,GET_CALLBACKS,0,0);
+    scroll_wait_events(&events,(const LONG[]){2,4,1,1,1,0},"UIA scroll");
+    scroll_event_value(&events,SCROLL_V_PERCENT,25);
+
+    CHECK(SendMessageW(window,SCROLL_NOTIFY,SCROLL_NOTIFY_SHORT,0)==XUI_OK);
+    scroll_wait_events(&events,(const LONG[]){2,5,1,2,1,1},"vertical axis disabled");
+    scroll_event_value(&events,SCROLL_V_PERCENT,-1);
+    scroll_event_value(&events,SCROLL_V_VIEW,100);
+    scroll_event_value(&events,SCROLL_V_ENABLED,0);
+
+    CHECK(SendMessageW(window,SCROLL_NOTIFY,SCROLL_NOTIFY_RESTORE_VERTICAL,0)==XUI_OK);
+    scroll_wait_events(&events,(const LONG[]){2,6,1,3,1,2},"vertical axis restored");
+    scroll_event_value(&events,SCROLL_V_PERCENT,25);
+    scroll_event_value(&events,SCROLL_V_VIEW,25);
+    scroll_event_value(&events,SCROLL_V_ENABLED,1);
+    Sleep(100);
+    scroll_wait_events(&events,(const LONG[]){2,6,1,3,1,2},"settled");
+    CHECK(SendMessageW(window,SCROLL_SERVER_CHANGE_COUNT,0,0)==changes+2);
+    CHECK(InterlockedCompareExchange(&events.scroll_bad_type,0,0)==0);
+    HR(IUIAutomation_RemovePropertyChangedEventHandler(client,view,&events.property));
+    puts("Actual UIA ScrollView notifications: offset, coalescing, wheel, axis, resizing and UIA action passed");
+}
 static void scroll_view_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
 {
     const wchar_t* bars[]={L"Native horizontal scrollbar",L"Native vertical scrollbar"};
@@ -760,6 +917,7 @@ static void scroll_view_cases(IUIAutomation* client,IUIAutomationElement* host,H
         HR(IUIAutomationElement_GetCurrentPattern(bar,UIA_RangeValuePatternId,&pattern));CHECK(pattern);
         IUnknown_Release(pattern);IUIAutomationElement_Release(bar);
     }
+    scroll_notification_cases(client,view,scroll,window);
     CHECK(SendMessageW(window,SCROLL_SERVER_DESTROY_ON_CHANGE,0,0)==XUI_OK);
     HRESULT result=IUIAutomationScrollPattern_SetScrollPercent(scroll,-1,0);
     CHECK(SUCCEEDED(result) || result==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);

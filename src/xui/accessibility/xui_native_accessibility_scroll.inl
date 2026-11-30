@@ -49,6 +49,14 @@ static xui_rect_t scroll_item_bounds(native_node* node, xui_rect_t bounds)
         xuiWidgetGetWorldRect(node->widget)));
 }
 
+static void scroll_project(const xui_scroll_model_t* model, native_scroll_metrics* m)
+{
+    m->offset[0] = model->fScrollX; m->offset[1] = model->fScrollY;
+    m->range[0] = fmaxf(0.0f, model->fContentWidth - model->tViewportRect.fW);
+    m->range[1] = fmaxf(0.0f, model->fContentHeight - model->tViewportRect.fH);
+    m->view[0] = model->tViewportRect.fW; m->view[1] = model->tViewportRect.fH;
+}
+
 static HRESULT scroll_metrics(native_node* node, const xui_internal_accessible_scroll_t* adapter,
     native_scroll_metrics* m)
 {
@@ -56,10 +64,7 @@ static HRESULT scroll_metrics(native_node* node, const xui_internal_accessible_s
     if (!adapter) return (HRESULT)UIA_E_NOTSUPPORTED;
     int result = adapter->snapshot(node->widget, &model);
     if (result != XUI_OK) return action_result(result);
-    m->offset[0] = model.fScrollX; m->offset[1] = model.fScrollY;
-    m->range[0] = fmaxf(0.0f, model.fContentWidth - model.tViewportRect.fW);
-    m->range[1] = fmaxf(0.0f, model.fContentHeight - model.tViewportRect.fH);
-    m->view[0] = model.tViewportRect.fW; m->view[1] = model.tViewportRect.fH;
+    scroll_project(&model, m);
     return S_OK;
 }
 
@@ -70,24 +75,56 @@ static double scroll_percent(const native_scroll_metrics* m, int axis)
 static double scroll_view_size(const native_scroll_metrics* m, int axis)
 { return m->range[axis] > 0 ? 100 * m->view[axis] / (m->view[axis] + m->range[axis]) : 100; }
 
+static void scroll_property_value(const native_scroll_metrics* m, PROPERTYID id, VARIANT* out)
+{
+    switch (id) {
+    case UIA_ScrollHorizontallyScrollablePropertyId: case UIA_ScrollVerticallyScrollablePropertyId:
+        out->vt = VT_BOOL;
+        out->boolVal = m->range[id == UIA_ScrollVerticallyScrollablePropertyId] > 0 ? VARIANT_TRUE : VARIANT_FALSE;
+        break;
+    case UIA_ScrollHorizontalScrollPercentPropertyId: case UIA_ScrollVerticalScrollPercentPropertyId:
+        out->vt = VT_R8; out->dblVal = scroll_percent(m, id == UIA_ScrollVerticalScrollPercentPropertyId); break;
+    case UIA_ScrollHorizontalViewSizePropertyId: case UIA_ScrollVerticalViewSizePropertyId:
+        out->vt = VT_R8; out->dblVal = scroll_view_size(m, id == UIA_ScrollVerticalViewSizePropertyId); break;
+    }
+}
+
 static HRESULT scroll_property(native_node* node, PROPERTYID id, VARIANT* out)
 {
     const xui_internal_accessible_scroll_t* adapter = scroll_container(node);
     native_scroll_metrics m;
     if (!adapter) return S_OK;
     HRESULT hr = scroll_metrics(node, adapter, &m);
-    if (FAILED(hr)) return hr;
-    switch (id) {
-    case UIA_ScrollHorizontallyScrollablePropertyId: case UIA_ScrollVerticallyScrollablePropertyId:
-        out->vt = VT_BOOL;
-        out->boolVal = m.range[id == UIA_ScrollVerticallyScrollablePropertyId] > 0 ? VARIANT_TRUE : VARIANT_FALSE;
-        break;
-    case UIA_ScrollHorizontalScrollPercentPropertyId: case UIA_ScrollVerticalScrollPercentPropertyId:
-        out->vt = VT_R8; out->dblVal = scroll_percent(&m, id == UIA_ScrollVerticalScrollPercentPropertyId); break;
-    case UIA_ScrollHorizontalViewSizePropertyId: case UIA_ScrollVerticalViewSizePropertyId:
-        out->vt = VT_R8; out->dblVal = scroll_view_size(&m, id == UIA_ScrollVerticalViewSizePropertyId); break;
+    if (SUCCEEDED(hr)) scroll_property_value(&m, id, out);
+    return hr;
+}
+
+static void scroll_raise_changes(native_node* node)
+{
+    static const PROPERTYID properties[] = {
+        UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollVerticallyScrollablePropertyId,
+        UIA_ScrollHorizontalViewSizePropertyId, UIA_ScrollVerticalViewSizePropertyId,
+        UIA_ScrollHorizontalScrollPercentPropertyId, UIA_ScrollVerticalScrollPercentPropertyId
+    };
+    const xui_internal_accessible_scroll_t* adapter = scroll_container(node);
+    native_scroll_metrics before, after;
+    if (!adapter || !adapter->previous || FAILED(scroll_metrics(node, adapter, &after))) return;
+    const xui_scroll_model_t* previous = adapter->previous(node->widget);
+    if (!previous) return;
+    scroll_project(previous, &before);
+    for (size_t i = 0; i < sizeof(properties) / sizeof(properties[0]); ++i) {
+        VARIANT old_value, new_value;
+        VariantInit(&old_value); VariantInit(&new_value);
+        scroll_property_value(&before, properties[i], &old_value);
+        scroll_property_value(&after, properties[i], &new_value);
+        if (old_value.vt == VT_BOOL ? old_value.boolVal != new_value.boolVal :
+            old_value.dblVal != new_value.dblVal) {
+            (void)uia_property(&node->simple, properties[i], old_value, new_value);
+            xui_context context = node->bridge->context;
+            if (!context || xuiInternalContextDestroyPending(context) ||
+                !xuiInternalWidgetIsValid(node->widget) || !xuiWidgetIsAttachedToContext(node->widget)) return;
+        }
     }
-    return S_OK;
 }
 
 static HRESULT scroll_action_allowed(xui_widget widget)

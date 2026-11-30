@@ -59,6 +59,7 @@ struct native_bridge {
 };
 static native_bridge* bridges;
 static DWORD owner_thread;
+static _Thread_local bool thread_has_bridge;
 static LONG next_serial;
 static LRESULT (WINAPI *uia_return)(HWND, WPARAM, LPARAM, IRawElementProviderSimple*);
 static HRESULT (WINAPI *uia_host)(HWND, IRawElementProviderSimple**);
@@ -900,7 +901,7 @@ XUI_API int xuiInternalNativeAccessibilityBind(xui_context context, void* native
         if (b->host) native_release(b->host);
         bridge_release(b); CoUninitialize(); return XUI_ERROR_OUT_OF_MEMORY;
     }
-    owner_thread = b->thread; b->next = bridges; bridges = b; return XUI_OK;
+    thread_has_bridge = true; owner_thread = b->thread; b->next = bridges; bridges = b; return XUI_OK;
 }
 XUI_API void xuiInternalNativeAccessibilityDetach(xui_context context)
 {
@@ -913,7 +914,7 @@ XUI_API void xuiInternalNativeAccessibilityDetach(xui_context context)
         n = b->nodes; b->nodes = b->host = NULL;
         while (n) { native_node* next = n->next; n->widget = NULL; uia_disconnect(&n->simple); native_release(n); n = next; }
         CoUninitialize(); bridge_release(b);
-        if (!bridges) owner_thread = 0;
+        if (!bridges) { owner_thread = 0; thread_has_bridge = false; }
         break;
     }
 }
@@ -938,6 +939,13 @@ void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget widget, int wa
         if (node) node->radio_selection_before = was_checked ? 2 : 1;
         return;
     }
+}
+bool xuiInternalNativeAccessibilityListening(xui_context context)
+{
+    if (!thread_has_bridge) return false;
+    for (native_bridge* b = bridges; b; b = b->next)
+        if (b->context == context) return uia_listening && uia_listening();
+    return false;
 }
 static native_node* event_node(native_bridge* bridge, xui_widget widget,
     const xui_accessibility_event_t* event)
@@ -1079,6 +1087,15 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
     native_bridge* b;
     if (!uia_listening || !uia_listening()) return;
     for (b = bridges; b; b = b->next) if (b->context == context) {
+        if (event->iType == XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED) {
+            if (!xuiWidgetIsAttachedToContext(widget)) return;
+            native_node* scroll = provider(b, widget, 1, 0);
+            if (!scroll) return;
+            native_addref(scroll);
+            scroll_raise_changes(scroll);
+            native_release(scroll);
+            return;
+        }
         native_node* node = event_node(b, widget, event);
         if (!node) return;
         native_addref(node);

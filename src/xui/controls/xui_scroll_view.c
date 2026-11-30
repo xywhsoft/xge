@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_SCROLL_VIEW
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 
 #include <math.h>
 #include <string.h>
@@ -16,6 +17,10 @@ typedef struct xui_scroll_view_data_t {
 	int iChangeCount;
 	uint32_t iFrameStyleHash;
 	int bFrameStyleValid;
+#if defined(_WIN32)
+	xui_scroll_model_t tAccessibleModel;
+	xui_scroll_model_t tAccessibleBefore;
+#endif
 } xui_scroll_view_data_t;
 
 static void __xuiScrollViewRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
@@ -139,53 +144,80 @@ static float __xuiScrollViewMaxFloat(float fA, float fB)
 	return (fA > fB) ? fA : fB;
 }
 
-static int __xuiScrollViewContentRect(xui_scroll_view_data_t* pData, xui_rect_t tViewport, xui_rect_t* pContent)
+static xui_rect_t __xuiScrollViewContentRect(const xui_scroll_model_t* pModel, xui_rect_t tViewport)
 {
-	xui_scroll_model_t tModel;
-	int iRet;
-
-	iRet = xuiScrollFrameGetScrollSnapshot(pData->pFrame, &tModel);
-	if ( iRet != XUI_OK ) return iRet;
 	/* Scrolling translates an already laid out pixel span; it must not resize it. */
-	*pContent = xuiInternalRectFromFloatNearest(0.0f, 0.0f,
-		__xuiScrollViewMaxFloat(tModel.fContentWidth, tViewport.fW),
-		__xuiScrollViewMaxFloat(tModel.fContentHeight, tViewport.fH));
-	pContent->fX = tViewport.fX + xuiInternalSnapPixel(-tModel.fScrollX);
-	pContent->fY = tViewport.fY + xuiInternalSnapPixel(-tModel.fScrollY);
-	return XUI_OK;
-}
-
-static int __xuiScrollViewSyncContent(xui_scroll_view_data_t* pData)
-{
-	xui_widget pViewport = xuiWidgetGetParent(pData->pContent);
-	xui_rect_t tContent;
-	xui_rect_t tOld;
-	int iRet;
-	if ( pViewport == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiScrollViewContentRect(pData, xuiWidgetGetContentRect(pViewport), &tContent);
-	if ( iRet != XUI_OK ) return iRet;
-	tOld = xuiWidgetGetRect(pData->pContent);
-	if ( pData->pContent->bArrangeValid &&
-	     ((pData->pContent->iDirtyFlags | pData->pContent->iSubtreeDirtyFlags) & XUI_WIDGET_DIRTY_LAYOUT) == 0 &&
-	     tOld.fX == tContent.fX && tOld.fY == tContent.fY && tOld.fW == tContent.fW && tOld.fH == tContent.fH )
-		return XUI_OK;
-	return xuiWidgetArrangeChild(pViewport, pData->pContent, tContent);
-}
-
-static int __xuiScrollViewLayoutContent(xui_widget pViewport, xui_rect_t tContentRect, void* pUser)
-{
-	xui_scroll_view_data_t* pData = (xui_scroll_view_data_t*)pUser;
-	xui_rect_t tContent;
-	int iRet;
-	if ( pViewport == NULL || pData == NULL || pData->pContent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiScrollViewContentRect(pData, tContentRect, &tContent);
-	if ( iRet != XUI_OK ) return iRet;
-	return xuiLayoutArrangeChild(pViewport, pData->pContent, tContent);
+	xui_rect_t tContent = xuiInternalRectFromFloatNearest(0.0f, 0.0f,
+		__xuiScrollViewMaxFloat(pModel->fContentWidth, tViewport.fW),
+		__xuiScrollViewMaxFloat(pModel->fContentHeight, tViewport.fH));
+	tContent.fX = tViewport.fX + xuiInternalSnapPixel(-pModel->fScrollX);
+	tContent.fY = tViewport.fY + xuiInternalSnapPixel(-pModel->fScrollY);
+	return tContent;
 }
 
 static int __xuiScrollViewAlive(xui_widget pWidget, const xui_scroll_view_data_t* pData, xui_context pContext)
 {
 	return !xuiInternalContextDestroyPending(pContext) && __xuiScrollViewGetData(pWidget) == pData;
+}
+
+#if defined(_WIN32)
+static void __xuiScrollViewObserveModel(xui_widget pWidget, xui_scroll_view_data_t* pData,
+	const xui_scroll_model_t* pModel)
+{
+	const xui_scroll_model_t* pOld = &pData->tAccessibleModel;
+	if ( pOld->iSize ) {
+		if ( pOld->fScrollX == pModel->fScrollX && pOld->fScrollY == pModel->fScrollY &&
+		     pOld->fContentWidth == pModel->fContentWidth && pOld->fContentHeight == pModel->fContentHeight &&
+		     pOld->tViewportRect.fW == pModel->tViewportRect.fW && pOld->tViewportRect.fH == pModel->tViewportRect.fH )
+			return;
+		if ( xuiInternalAccessibilityQueueScrollChange(pWidget) ) pData->tAccessibleBefore = *pOld;
+	}
+	pData->tAccessibleModel = *pModel;
+}
+#endif
+
+static int __xuiScrollViewSyncContent(xui_widget pWidget, xui_scroll_view_data_t* pData)
+{
+	xui_widget pViewport = xuiWidgetGetParent(pData->pContent);
+	xui_scroll_model_t tModel;
+	xui_rect_t tContent;
+	xui_rect_t tOld;
+	int iRet;
+	if ( pViewport == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	iRet = xuiScrollFrameGetScrollSnapshot(pData->pFrame, &tModel);
+	if ( iRet != XUI_OK ) return iRet;
+	tContent = __xuiScrollViewContentRect(&tModel, xuiWidgetGetContentRect(pViewport));
+	tOld = xuiWidgetGetRect(pData->pContent);
+	if ( !pData->pContent->bArrangeValid ||
+	     ((pData->pContent->iDirtyFlags | pData->pContent->iSubtreeDirtyFlags) & XUI_WIDGET_DIRTY_LAYOUT) != 0 ||
+	     tOld.fX != tContent.fX || tOld.fY != tContent.fY || tOld.fW != tContent.fW || tOld.fH != tContent.fH ) {
+#if defined(_WIN32)
+		xui_context pContext = xuiWidgetGetContext(pWidget);
+#endif
+		iRet = xuiWidgetArrangeChild(pViewport, pData->pContent, tContent);
+#if defined(_WIN32)
+		/* Arrange may synchronously change the model through a child callback. */
+		if ( iRet != XUI_OK || !__xuiScrollViewAlive(pWidget, pData, pContext) ) return iRet;
+		iRet = xuiScrollFrameGetScrollSnapshot(pData->pFrame, &tModel);
+#endif
+	}
+#if defined(_WIN32)
+	if ( iRet == XUI_OK ) __xuiScrollViewObserveModel(pWidget, pData, &tModel);
+#else
+	(void)pWidget;
+#endif
+	return iRet;
+}
+
+static int __xuiScrollViewLayoutContent(xui_widget pViewport, xui_rect_t tContentRect, void* pUser)
+{
+	xui_scroll_view_data_t* pData = (xui_scroll_view_data_t*)pUser;
+	xui_scroll_model_t tModel;
+	int iRet;
+	if ( pViewport == NULL || pData == NULL || pData->pContent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	iRet = xuiScrollFrameGetScrollSnapshot(pData->pFrame, &tModel);
+	if ( iRet != XUI_OK ) return iRet;
+	return xuiLayoutArrangeChild(pViewport, pData->pContent, __xuiScrollViewContentRect(&tModel, tContentRect));
 }
 
 static void __xuiScrollViewNotifyOffset(xui_widget pWidget, xui_scroll_view_data_t* pData,
@@ -205,7 +237,7 @@ static void __xuiScrollViewFrameChanged(xui_widget pFrame, float fOffsetX, float
 	int iRet;
 	if ( pData == NULL || pFrame != pData->pFrame ) return;
 	pContext = xuiWidgetGetContext(pWidget);
-	iRet = __xuiScrollViewSyncContent(pData);
+	iRet = __xuiScrollViewSyncContent(pWidget, pData);
 	if ( !__xuiScrollViewAlive(pWidget, pData, pContext) ) return;
 	if ( iRet != XUI_OK ) {
 		xuiInternalReportError(pContext, pWidget, iRet, XUI_ERROR_STAGE_LAYOUT, 1,
@@ -226,7 +258,7 @@ static int __xuiScrollViewLayoutComplete(xui_widget pWidget, xui_rect_t tContent
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pFrame == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	return __xuiScrollViewSyncContent(pData);
+	return __xuiScrollViewSyncContent(pWidget, pData);
 }
 
 static int __xuiScrollViewContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
@@ -383,6 +415,9 @@ static int __xuiScrollViewInit(xui_widget pWidget, void* pTypeData, const void* 
 		pData->pFrame = NULL;
 		pData->pContent = NULL;
 	}
+#if defined(_WIN32)
+	if ( iRet == XUI_OK ) (void)xuiScrollFrameGetScrollSnapshot(pData->pFrame, &pData->tAccessibleModel);
+#endif
 	return iRet;
 }
 
@@ -452,12 +487,23 @@ static int __xuiScrollViewAccessibleSetOffset(xui_widget pWidget, float fX, floa
 static int __xuiScrollViewAccessibleReveal(xui_widget pWidget, xui_widget pChild)
 { return __xuiScrollViewAccessibleScrollTo(pWidget, pChild, 0, 0); }
 
+#if defined(_WIN32)
+static const xui_scroll_model_t* __xuiScrollViewAccessiblePrevious(xui_widget pWidget)
+{
+	xui_scroll_view_data_t* pData = __xuiScrollViewGetData(pWidget);
+	return pData && pData->tAccessibleBefore.iSize ? &pData->tAccessibleBefore : NULL;
+}
+#endif
+
 static const xui_internal_accessible_scroll_t g_xuiScrollViewAccessibleScroll = {
 	.snapshot = xuiScrollViewGetScrollSnapshot,
 	.lineStep = xuiScrollViewGetWheelStep,
 	.setOffset = __xuiScrollViewAccessibleSetOffset,
 	.content = xuiScrollViewGetContentWidget,
-	.reveal = __xuiScrollViewAccessibleReveal
+	.reveal = __xuiScrollViewAccessibleReveal,
+#if defined(_WIN32)
+	.previous = __xuiScrollViewAccessiblePrevious
+#endif
 };
 
 static const xui_internal_accessibility_adapter_t g_xuiScrollViewAccessible = {
@@ -599,11 +645,11 @@ XUI_API int xuiScrollViewSetContentSize(xui_widget pWidget, float fWidth, float 
 	xuiInternalOperationEnter(pContext);
 	iRet = xuiScrollFrameSetContentSize(pData->pFrame, fWidth, fHeight);
 	if ( iRet == XUI_OK && __xuiScrollViewAlive(pWidget, pData, pContext) ) {
-		iRet = __xuiScrollViewSyncContent(pData);
+		iRet = __xuiScrollViewSyncContent(pWidget, pData);
 		if ( iRet != XUI_OK && __xuiScrollViewAlive(pWidget, pData, pContext) ) {
 			(void)xuiScrollFrameSetContentSize(pData->pFrame, tOld.fContentWidth, tOld.fContentHeight);
 			(void)xuiScrollFrameSetOffset(pData->pFrame, tOld.fScrollX, tOld.fScrollY);
-			(void)__xuiScrollViewSyncContent(pData);
+			(void)__xuiScrollViewSyncContent(pWidget, pData);
 		}
 	}
 	xuiInternalOperationLeave(pContext);
@@ -647,10 +693,10 @@ static int __xuiScrollViewFinishOffset(xui_widget pWidget, xui_scroll_view_data_
 	xui_context pContext, float fOldX, float fOldY, int iRet)
 {
 	if ( iRet == XUI_OK && __xuiScrollViewAlive(pWidget, pData, pContext) ) {
-		iRet = __xuiScrollViewSyncContent(pData);
+		iRet = __xuiScrollViewSyncContent(pWidget, pData);
 		if ( iRet != XUI_OK && __xuiScrollViewAlive(pWidget, pData, pContext) ) {
 			(void)xuiScrollFrameSetOffset(pData->pFrame, fOldX, fOldY);
-			(void)__xuiScrollViewSyncContent(pData);
+			(void)__xuiScrollViewSyncContent(pWidget, pData);
 		}
 	}
 	xuiInternalOperationLeave(pContext);
