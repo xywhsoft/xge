@@ -22,9 +22,9 @@
 | `HYPERLINK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `hyperlink`, `text_consumer_display`, `text_dpi`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `IMAGE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `image`, `image_icon_pixel`, `run_image_qrcode_audit.ps1` |
 | `QRCODE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `qrcode`, `run_image_qrcode_audit.ps1` |
-| `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `separator` |
+| `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十批容器标题装饰线步骤和虚拟摇杆) | `separator` (含 `--native`), `widget`, `callback_lifetime` |
 | `PROGRESS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十四批嵌套滚动折叠区段与输入) | `progress`, `native_accessibility` |
-| `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `step_bar` |
+| `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十批容器标题装饰线步骤和虚拟摇杆) | `step_bar`, `accessibility` |
 | `SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `slider`, `slider_pixel` |
 | `RANGE_SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `range_slider`, `slider_pixel` |
 | `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十四批嵌套滚动折叠区段与输入) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf` |
@@ -38,7 +38,7 @@
 | `DOCUMENT_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `document_audit`, `document_view_portability`, `document_renderer`, `document_accessible_text` |
 | `DOCUMENT_EDITOR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `document_audit`, `document_editor`, `document_native_clipboard`, `native_accessibility_xge` |
 | `BREADCRUMB` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `breadcrumb`, `chart_breadcrumb_keyboard` |
-| `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `panel` |
+| `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十批容器标题装饰线步骤和虚拟摇杆) | `panel`, `style_containers`, `callback_lifetime` |
 | `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `canvas`, `scroll_frame`, `scroll_pixel`, `state_event` |
 | `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `page`, `carousel`, `native_accessibility` |
 | `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `carousel`, `native_accessibility` |
@@ -75,5 +75,5 @@
 | `FLOW_GRAPH` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `flow_graph_widget`, `flow_graph_scale` |
 | `WORKFLOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `workflow_widget`, `workflow_interaction` |
 | `INVENTORY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `inventory_grid`, `native_accessibility`, `run_inventory_grid_audit.ps1 -Profile round19` |
-| `VIRTUAL_JOYSTICK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `virtual_joystick` |
+| `VIRTUAL_JOYSTICK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十批容器标题装饰线步骤和虚拟摇杆) | `virtual_joystick` (含 `--probe-batched-cancel` 与 `--bench`), `drag_drop` |
 | `WEBVIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `webview_widget`, `webview_capture`, `webview_disabled` |
