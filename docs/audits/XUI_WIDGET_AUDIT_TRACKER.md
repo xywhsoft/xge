@@ -1,0 +1,79 @@
+# XUI 逐控件审计清单
+
+以 [`include/xui_config.h`](../../include/xui_config.h) 的组件开关为清单，并纳入基础 `Widget`。`DOCUMENT` 和 `FIND` 是共享模块，分别连同实际 UI 消费者核查；WindowFrame 等内部部件归到对应公开控件。`INCREMENTAL_VERIFY` 是诊断开关，不是控件。
+
+- **待查**：尚未为本轮目标建立足够证据，不表示旧审计没有覆盖。
+- **专项**：有可复查的专项结果，尚不能结案。测试入口只是开始核查的地方，不代表已通过。
+- **验收**：需要记录已检查的交互、几何与状态、生命周期、可访问性、性能与重复代码，以及不适用项的理由；附提交、复现或针对性测试结果。没有缺陷也须说明证据。性能修复优先用稳定的操作量或分配量作门槛。
+- 功能增强只接受 Win32 SDK 控件或主流 DirectUI 框架普遍具备的能力。既有专用控件仍要审计正确性和效率。
+
+测试列为 `tests/xui/build_<名称>_test.bat` 的 `<名称>`。每个 `XUI_ENABLE_` 宏的后缀对应一行，基础控件单列为 `WIDGET`。
+
+| 组件 | 状态 | 测试入口 |
+| --- | --- | --- |
+| `WIDGET` | 待查 | `widget`, `state_event`, `callback_lifetime` |
+| `BUTTON` | 待查 | `button`, `button_pixel` |
+| `CHECKBOX` | 待查 | `checkbox`, `indicator_pixel` |
+| `CHECK_CARD` | 待查 | `check_card` |
+| `RADIO` | 待查 | `radio`, `indicator_pixel` |
+| `RADIO_GROUP` | 待查 | `radio`, `check_card` |
+| `TOGGLE` | 待查 | `toggle`, `indicator_pixel` |
+| `LABEL` | 待查 | `label`, `text_consumer_display` |
+| `HYPERLINK` | 待查 | `hyperlink`, `text_consumer_display` |
+| `IMAGE` | 待查 | `image`, `image_icon_pixel` |
+| `QRCODE` | 待查 | `qrcode` |
+| `SEPARATOR` | 待查 | `separator` |
+| `PROGRESS` | 待查 | `progress` |
+| `STEP_BAR` | 待查 | `step_bar` |
+| `SLIDER` | 待查 | `slider`, `slider_pixel` |
+| `RANGE_SLIDER` | 待查 | `range_slider`, `slider_pixel` |
+| `INPUT` | 待查 | `input_widget`, `input_widget_lifetime` |
+| `NUMERIC_INPUT` | 待查 | `numeric_input` |
+| `TAG_INPUT` | 待查 | `tag_input` |
+| `TEXT_EDIT` | 待查 | `text_edit`, `text_edit_display`, `text_edit_lifetime` |
+| `CODE_EDIT` | 待查 | `code_edit`, `code_edit_long_line`, `code_edit_large_perf` |
+| `TERMINAL` | 待查 | `terminal`, `terminal_history_memory`, `terminal_large_perf` |
+| `FIND` | 待查 | `find`, `code_find_session` |
+| `DOCUMENT` | 待查 | `document`, `document_context`, `document_scale` |
+| `DOCUMENT_VIEW` | 待查 | `document_view_portability`, `document_renderer` |
+| `DOCUMENT_EDITOR` | 待查 | `document_editor`, `document_native_clipboard` |
+| `BREADCRUMB` | 待查 | `breadcrumb`, `chart_breadcrumb_keyboard` |
+| `PANEL` | 待查 | `panel` |
+| `CANVAS` | 待查 | `canvas` |
+| `PAGE` | 待查 | `page` |
+| `CAROUSEL` | 待查 | `carousel` |
+| `ACCORDION` | 待查 | `accordion` |
+| `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
+| `TABS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `tabs` |
+| `WINDOW` | 待查 | `window`, `window_pixel` |
+| `DOCK_PANEL` | 待查 | `dock_panel`, `dock_panel_pixel` |
+| `SCROLLBAR` | 待查 | `scrollbar`, `scroll_pixel` |
+| `SCROLL_FRAME` | 待查 | `scroll_frame`, `scroll_pixel` |
+| `SCROLL_VIEW` | 待查 | `scroll_view`, `scroll_pixel` |
+| `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `list_view`, `list_virtual` |
+| `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `tree_view`, `tree_view_scale`, `tree_adapter_lifetime` |
+| `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_view`, `table_view_index`, `table_provider_lifetime` |
+| `TABLE_GRID` | 待查 | `table_grid`, `grid_focus` |
+| `PROPERTY_GRID` | 待查 | `property_grid`, `grid_focus` |
+| `MESSAGE_LIST` | 待查 | `message_list`, `message_list_audit` |
+| `TIMELINE_VIEW` | 待查 | `timeline_view` |
+| `MENU` | 待查 | `menu` |
+| `MENUBAR` | 待查 | `menubar`, `menubar_pixel` |
+| `POPUP` | 待查 | `popup`, `popup_focus`, `native_popup_matrix` |
+| `TOOLBAR` | 待查 | `toolbar`, `toolbar_pixel` |
+| `STATUSBAR` | 待查 | `statusbar` |
+| `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `combobox` |
+| `CASCADER` | 待查 | `cascader` |
+| `COLOR_PICKER` | 待查 | `color_picker` |
+| `DATE_PICKER` | 待查 | `date_picker`, `date_picker_pixel` |
+| `ICON_PICKER` | 待查 | `icon_picker` |
+| `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `file_dialog` |
+| `MSGBOX` | 待查 | `msgbox`, `dialog_large_tree_perf` |
+| `MSGTIP` | 待查 | `msgtip`, `text_consumer_display` |
+| `TOAST` | 待查 | `toast`, `text_consumer_display` |
+| `CHART` | 待查 | `chart`, `chart_breadcrumb_keyboard` |
+| `FLOW_GRAPH` | 待查 | `flow_graph_widget`, `flow_graph_scale` |
+| `WORKFLOW` | 待查 | `workflow_widget`, `workflow_interaction` |
+| `INVENTORY_GRID` | 待查 | `inventory_grid` |
+| `VIRTUAL_JOYSTICK` | 待查 | `virtual_joystick` |
+| `WEBVIEW` | 待查 | `webview_widget`, `webview_capture`, `webview_disabled` |
