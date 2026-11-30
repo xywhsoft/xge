@@ -157,6 +157,35 @@ static void collapsed_content(pixel_fixture_t* f, xui_widget button)
 	PIXEL_CHECK(g_icon_count == 1 && g_text_count == 1 && g_badge_count == 1);
 }
 
+static void styled_metrics(pixel_fixture_t* f, xui_widget button)
+{
+	xui_style_property_t style[] = {
+		{.iSize = sizeof(*style), .sName = "button.icon_size",
+			.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = 12}},
+		{.iSize = sizeof(*style), .sName = "button.icon_gap",
+			.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = 3.5f}},
+		{.iSize = sizeof(*style), .sName = "button.icon_placement",
+			.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_INT, .iInt = XUI_BUTTON_ICON_TOP}},
+		{.iSize = sizeof(*style), .sName = "button.normal_color",
+			.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_COLOR, .iColor = 0x133366FF}}
+	};
+	xui_vec2_t measured;
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(button, style, sizeof(style) / sizeof(*style)) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetMeasureContent(button, (xui_vec2_t){100, 100}, &measured) == XUI_OK &&
+		measured.fX == 23.5f && measured.fY == 27.0f);
+	g_icon_count = g_text_count = 0;
+	pixel_paint(f, button, 0);
+	PIXEL_CHECK(g_icon_count == 1 && g_text_count == 1);
+	pixel_rect(g_icon_rect, 14.0f, 1.5f, 12.0f, 12.0f);
+	pixel_rect(g_text_rect, 8.25f, 17.0f, 23.5f, 11.5f);
+	style[3].tValue.iColor = 0x337744FF;
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(button, style, sizeof(style) / sizeof(*style)) == XUI_OK);
+	g_measure_count = 0;
+	PIXEL_CHECK(xuiWidgetMeasureContent(button, (xui_vec2_t){100, 100}, &measured) == XUI_OK &&
+		measured.fX == 23.5f && measured.fY == 27.0f && g_measure_count == 0);
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(button, NULL, 0) == XUI_OK);
+}
+
 int main(void)
 {
 	pixel_fixture_t f;
@@ -190,6 +219,7 @@ int main(void)
 	}
 	compact_and_decorated(&f, button);
 	collapsed_content(&f, button);
+	styled_metrics(&f, button);
 	PIXEL_CHECK(xuiButtonSetIcon(button, NULL, (xui_rect_t){0}) == XUI_OK);
 	PIXEL_CHECK(xuiButtonSetText(button, "") == XUI_OK);
 	PIXEL_CHECK(xuiButtonSetBadgeVisible(button, 0) == XUI_OK);
