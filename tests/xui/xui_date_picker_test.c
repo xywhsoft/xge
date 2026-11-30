@@ -395,6 +395,195 @@ static int __xuiDatePickerFindDay(xui_widget pPicker, int iPanel, xtime tDay)
 	return -1;
 }
 
+typedef struct xui_date_picker_reopen_test_t {
+	xui_date_picker_test_events_t* pEvents;
+	xui_widget pPicker;
+	int bArmed;
+	int iResult;
+	int bSawOwnerFocus;
+} xui_date_picker_reopen_test_t;
+
+static void __xuiDatePickerReopenOnChanging(xui_widget pWidget, xtime tStart, xtime tEnd, int iMode, void* pUser)
+{
+	xui_date_picker_reopen_test_t* pTest = (xui_date_picker_reopen_test_t*)pUser;
+	__xuiDatePickerChanging(pWidget, tStart, tEnd, iMode, pTest->pEvents);
+	if ( !pTest->bArmed ) return;
+	pTest->bArmed = 0;
+	pTest->iResult = xuiDatePickerClose(pWidget);
+	if ( pTest->iResult == XUI_OK ) pTest->iResult = xuiDatePickerOpen(pWidget);
+}
+
+static void __xuiDatePickerReopenOnPopupClose(xui_widget pPopup, int bOpen, void* pUser)
+{
+	xui_date_picker_reopen_test_t* pTest = (xui_date_picker_reopen_test_t*)pUser;
+	if ( bOpen || !pTest->bArmed ) return;
+	pTest->bArmed = 0;
+	pTest->bSawOwnerFocus = xuiGetFocusWidget(xuiWidgetGetContext(pPopup)) == pTest->pPicker;
+	pTest->iResult = xuiDatePickerOpen(pTest->pPicker);
+}
+
+static int __xuiDatePickerTestDraftOwnership(xui_context pContext, xui_widget pRoot)
+{
+	xui_widget pPicker = NULL;
+	xui_widget pPanel;
+	xui_widget pPopup;
+	xui_date_picker_test_events_t tEvents = {0};
+	xui_date_picker_reopen_test_t tReopen = {.pEvents = &tEvents, .iResult = XUI_OK};
+	xui_date_picker_desc_t tDesc = {.iSize = sizeof(tDesc), .iMode = XUI_DATE_PICKER_MODE_DATE_RANGE};
+	xtime tMay18 = __xuiDatePickerTestDate(2026, 5, 18);
+	xtime tMay31 = __xuiDatePickerTestDate(2026, 5, 31);
+	xtime tJune5 = __xuiDatePickerTestDate(2026, 6, 5);
+	xtime tDateTime = __xuiDatePickerTestDateTime(2026, 5, 18, 14, 30, 0);
+	xtime tStart;
+	xtime tEnd;
+	xui_rect_t tWorld;
+	xui_rect_t tCell;
+	int iX;
+	int iY;
+	int iDay;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiDatePickerCreate(pContext, &pPicker, &tDesc) == XUI_OK &&
+		xuiWidgetSetRect(pPicker, (xui_rect_t){64, 72, 210, 30}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pPicker) == XUI_OK &&
+		xuiDatePickerSetChanging(pPicker, __xuiDatePickerChanging, &tEvents) == XUI_OK &&
+		xuiDatePickerSetChange(pPicker, __xuiDatePickerChange, &tEvents) == XUI_OK &&
+		xuiDatePickerSetCommit(pPicker, __xuiDatePickerCommit, &tEvents) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiSetFocusWidget(pContext, pPicker) == XUI_OK,
+		"draft ownership fixture");
+	pPanel = xuiDatePickerGetPanelWidget(pPicker);
+	pPopup = xuiDatePickerGetPopupWidget(pPicker);
+	tReopen.pPicker = pPicker;
+
+	XUI_TEST_CHECK(xuiDatePickerSetRangeValue(pPicker, tMay31, tMay31) == XUI_OK &&
+		xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiGetFocusWidget(pContext) == pPanel &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_RIGHT) == XUI_OK &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_RIGHT) == XUI_OK &&
+		xuiDatePickerGetRangeValue(pPicker, &tStart, &tEnd) == XUI_OK,
+		"move the range endpoint twice across the month boundary");
+	XUI_TEST_EXPECT(tEvents.iChanging == 2 && tEvents.tStart == tMay31 &&
+		tEvents.tEnd == __xuiDatePickerTestDate(2026, 6, 2),
+		"calendar arrows keep moving the same endpoint after range normalization swaps it");
+	XUI_TEST_EXPECT(xuiDatePickerIsOpen(pPicker) && tStart == tMay31 && tEnd == tMay31 &&
+		tEvents.iChange == 0 && tEvents.iCommit == 0, "range arrows change only the draft");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK &&
+		xuiDatePickerGetRangeValue(pPicker, &tStart, &tEnd) == XUI_OK, "confirm keyboard range");
+	XUI_TEST_EXPECT(!xuiDatePickerIsOpen(pPicker) && xuiGetFocusWidget(pContext) == pPicker &&
+		tStart == tMay31 && tEnd == __xuiDatePickerTestDate(2026, 6, 2) &&
+		tEvents.iChange == 1 && tEvents.iCommit == 1, "Enter commits the final range once and restores focus");
+
+	tEvents = (xui_date_picker_test_events_t){0};
+	XUI_TEST_CHECK(xuiDatePickerSetRangeValue(pPicker, tMay18, tMay18 + 2 * XRT_TIME_DAY) == XUI_OK &&
+		xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK, "open for lost day capture");
+	iDay = __xuiDatePickerFindDay(pPicker, 1, tJune5);
+	XUI_TEST_CHECK(iDay >= 0, "find right-hand calendar day");
+	tCell = xuiDatePickerGetDayRect(pPicker, 1, iDay);
+	tWorld = xuiWidgetGetWorldRect(pPanel);
+	iX = (int)(tWorld.fX + tCell.fX + tCell.fW * 0.5f);
+	iY = (int)(tWorld.fY + tCell.fY + tCell.fH * 0.5f);
+	XUI_TEST_CHECK(__xuiDatePickerDispatchDown(pContext, iX, iY) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pPanel &&
+		xuiReleasePointerCapture(pContext, pPanel) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK, "lose capture and then release the old day press");
+	XUI_TEST_EXPECT(tEvents.iChanging == 0 && xuiDatePickerGetActivePart(pPicker) == XUI_DATE_PICKER_PART_NONE,
+		"release after capture loss does not select a day");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_LEFT) == XUI_OK, "move range after capture loss");
+	XUI_TEST_EXPECT(tEvents.iChanging == 1 && tEvents.tStart == tMay18 - XRT_TIME_DAY &&
+		tEvents.tEnd == tMay18 + 2 * XRT_TIME_DAY,
+		"lost day press does not redirect keyboard input to the other range endpoint");
+	iDay = __xuiDatePickerFindDay(pPicker, 1, tJune5);
+	XUI_TEST_CHECK(iDay >= 0 && __xuiDatePickerClickPanelRect(pContext, pPanel,
+		xuiDatePickerGetDayRect(pPicker, 1, iDay)) == XUI_OK, "fresh click after losing capture");
+	XUI_TEST_EXPECT(xuiDatePickerIsOpen(pPicker) && tEvents.iChanging == 2 &&
+		tEvents.tEnd == tJune5 && tEvents.iChange == 0 && tEvents.iCommit == 0,
+		"fresh day press changes only the range draft");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ESCAPE) == XUI_OK &&
+		xuiDatePickerGetRangeValue(pPicker, &tStart, &tEnd) == XUI_OK &&
+		tStart == tMay18 && tEnd == tMay18 + 2 * XRT_TIME_DAY && !xuiDatePickerIsOpen(pPicker),
+		"Escape discards the unconfirmed range");
+
+	tEvents = (xui_date_picker_test_events_t){0};
+	XUI_TEST_CHECK(xuiDatePickerSetMode(pPicker, XUI_DATE_PICKER_MODE_DATE) == XUI_OK &&
+		xuiDatePickerSetValue(pPicker, tMay31) == XUI_OK && xuiDatePickerOpen(pPicker) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "open for held cell during PageDown");
+	iDay = __xuiDatePickerFindDay(pPicker, 0, tMay18);
+	XUI_TEST_CHECK(iDay >= 0, "find the day pressed before paging");
+	tCell = xuiDatePickerGetDayRect(pPicker, 0, iDay);
+	tWorld = xuiWidgetGetWorldRect(pPanel);
+	iX = (int)(tWorld.fX + tCell.fX + tCell.fW * 0.5f);
+	iY = (int)(tWorld.fY + tCell.fY + tCell.fH * 0.5f);
+	XUI_TEST_CHECK(__xuiDatePickerDispatchDown(pContext, iX, iY) == XUI_OK &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_PAGE_DOWN) == XUI_OK &&
+		xuiDatePickerGetDayValue(pPicker, 0, iDay) != tMay18 &&
+		xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK, "page the calendar and release in the same cell");
+	XUI_TEST_EXPECT(tEvents.iChanging == 1 && tEvents.tStart == __xuiDatePickerTestDate(2026, 6, 30) &&
+		xuiDatePickerGetValue(pPicker) == tMay31 && xuiDatePickerIsOpen(pPicker),
+		"reused day cell cannot overwrite the keyboard draft");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK, "confirm paged date");
+	XUI_TEST_EXPECT(xuiDatePickerGetValue(pPicker) == __xuiDatePickerTestDate(2026, 6, 30),
+		"Enter confirms the keyboard draft rather than the date under the old press");
+
+	tEvents = (xui_date_picker_test_events_t){0};
+	XUI_TEST_CHECK(xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"open before replacing the draft under a held OK");
+	tCell = xuiDatePickerGetFooterRect(pPicker, XUI_DATE_PICKER_FOOTER_OK);
+	tWorld = xuiWidgetGetWorldRect(pPanel);
+	iX = (int)(tWorld.fX + tCell.fX + tCell.fW * 0.5f);
+	iY = (int)(tWorld.fY + tCell.fY + tCell.fH * 0.5f);
+	XUI_TEST_CHECK(__xuiDatePickerDispatchDown(pContext, iX, iY) == XUI_OK &&
+		xuiDatePickerSetValue(pPicker, tMay18) == XUI_OK &&
+		xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK, "replace the draft between OK press and release");
+	XUI_TEST_EXPECT(xuiDatePickerIsOpen(pPicker) && tEvents.iChanging == 0 &&
+		tEvents.iChange == 0 && tEvents.iCommit == 0, "held OK cannot confirm a programmatically replaced draft");
+	XUI_TEST_CHECK(xuiDatePickerClose(pPicker) == XUI_OK, "close after checking held OK");
+
+	tEvents = (xui_date_picker_test_events_t){0};
+	tReopen.bArmed = 1;
+	XUI_TEST_CHECK(xuiDatePickerSetMode(pPicker, XUI_DATE_PICKER_MODE_DATETIME) == XUI_OK &&
+		xuiDatePickerSetValue(pPicker, tDateTime) == XUI_OK &&
+		xuiDatePickerSetChanging(pPicker, __xuiDatePickerReopenOnChanging, &tReopen) == XUI_OK &&
+		xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		__xuiDatePickerClickPanelRect(pContext, pPanel, xuiDatePickerGetTimeRect(pPicker, 0, 0)) == XUI_OK &&
+		__xuiDatePickerInputText(pContext, "09") == XUI_OK, "enter pending hour before clicking OK");
+	XUI_TEST_CHECK(__xuiDatePickerClickPanelRect(pContext, pPanel,
+		xuiDatePickerGetFooterRect(pPicker, XUI_DATE_PICKER_FOOTER_OK)) == XUI_OK &&
+		!tReopen.bArmed && tReopen.iResult == XUI_OK, "changing callback closes and reopens");
+	XUI_TEST_EXPECT(xuiDatePickerIsOpen(pPicker) && xuiGetFocusWidget(pContext) == pPanel &&
+		tEvents.iChanging == 1 && tEvents.tStart == __xuiDatePickerTestDateTime(2026, 5, 18, 9, 30, 0) &&
+		tEvents.iChange == 0 && tEvents.iCommit == 0 && xuiDatePickerGetValue(pPicker) == tDateTime,
+		"OK from the old popup cannot confirm or close the replacement draft");
+	XUI_TEST_CHECK(xuiDatePickerClose(pPicker) == XUI_OK &&
+		xuiDatePickerSetChanging(pPicker, __xuiDatePickerChanging, &tEvents) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pPicker) == XUI_OK &&
+		xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"open a fresh draft before popup close reentry");
+
+	tEvents = (xui_date_picker_test_events_t){0};
+	tReopen.bArmed = 1;
+	XUI_TEST_CHECK(xuiPopupSetChange(pPopup, __xuiDatePickerReopenOnPopupClose, &tReopen) == XUI_OK &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_RIGHT) == XUI_OK &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK &&
+		!tReopen.bArmed && tReopen.iResult == XUI_OK && tReopen.bSawOwnerFocus,
+		"popup close callback reopens during confirmation after focus restoration");
+	XUI_TEST_EXPECT(xuiDatePickerIsOpen(pPicker) && xuiGetFocusWidget(pContext) == pPanel &&
+		xuiDatePickerGetValue(pPicker) == tDateTime && tEvents.iChange == 0 && tEvents.iCommit == 0,
+		"superseded confirmation does not commit the replacement draft");
+	XUI_TEST_CHECK(xuiPopupSetChange(pPopup, NULL, NULL) == XUI_OK &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_RIGHT) == XUI_OK &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK, "confirm a fresh keyboard selection after reopening");
+	XUI_TEST_EXPECT(!xuiDatePickerIsOpen(pPicker) && xuiGetFocusWidget(pContext) == pPicker &&
+		xuiDatePickerGetValue(pPicker) == tDateTime + XRT_TIME_DAY &&
+		tEvents.iChange == 1 && tEvents.iCommit == 1, "fresh confirmation commits once after reentry");
+
+cleanup:
+	if ( pPicker != NULL ) xuiWidgetDestroy(pPicker);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -1087,6 +1276,8 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiDatePickerIsOpen(pSpanPicker), "overflow span picker commit");
 	iRet = xuiDatePickerGetRangeValue(pSpanPicker, &tStart, &tEnd);
 	XUI_TEST_CHECK(iRet == XUI_OK && tStart == tEnd, "overflow default span degrades to a valid zero span");
+
+	iFailed |= __xuiDatePickerTestDraftOwnership(pContext, pRoot);
 
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);

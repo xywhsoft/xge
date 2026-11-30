@@ -73,6 +73,9 @@ typedef struct xui_date_picker_data_t {
 	int iPressedPanel;
 	int iActiveIndex;
 	xui_pointer_owner_t tPointerOwner;
+	uint64_t iDraftRevision;
+	uint64_t iPressedDraftRevision;
+	xtime tPressedDay;
 	int iActiveTimePanel;
 	int iActiveTimeField;
 	int iOpenComboKind;
@@ -1802,6 +1805,7 @@ static int __xuiDatePickerPanelRender(xui_widget pPanel, xui_draw_context pDraw,
 static void __xuiDatePickerPrepareDraft(xui_date_picker_data_t* pData)
 {
 	if ( pData == NULL ) return;
+	pData->iDraftRevision++;
 	__xuiDatePickerEnsureValue(pData);
 	if ( pData->bHasValue ) {
 		pData->tDraftValue = pData->tValue;
@@ -1932,29 +1936,36 @@ static int __xuiDatePickerCloseWithReason(xui_widget pWidget, xui_date_picker_da
 	xui_context pContext;
 	xui_widget pPopup;
 	xui_widget pPanel;
+	uint64_t iRevision;
 	int iRet;
 	int bWasOpen;
+	int bWasClosingExplicit;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
 	pPopup = pData->pPopup;
 	pPanel = pData->pPanel;
+	iRevision = pData->iDraftRevision;
 	bWasOpen = (pPopup != NULL) && xuiPopupIsOpen(pPopup);
 	if ( bWasOpen ) {
 		if ( pPanel != NULL ) {
 			iRet = __xuiDatePickerPanelCancelPointer(pPanel, pData);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( !__xuiDatePickerAlive(pContext, pWidget, pData) ) return XUI_OK;
+			if ( !__xuiDatePickerAlive(pContext, pWidget, pData) ||
+			     pData->iDraftRevision != iRevision || !xuiPopupIsOpen(pPopup) ) return XUI_OK;
 		}
+		bWasClosingExplicit = pData->bClosingExplicit;
 		pData->bClosingExplicit = 1;
 		iRet = xuiPopupSetOpen(pPopup, 0);
-		if ( !__xuiDatePickerAlive(pContext, pWidget, pData) ) return (iRet == XUI_OK) ? XUI_OK : iRet;
-		pData->bClosingExplicit = 0;
+		if ( !__xuiDatePickerAlive(pContext, pWidget, pData) ) return iRet;
+		pData->bClosingExplicit = bWasClosingExplicit;
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __xuiDatePickerSyncState(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( !bWasOpen ) return XUI_OK;
+	/* Restoring focus can synchronously reopen and replace the draft. */
+	if ( !bWasOpen || !__xuiDatePickerAlive(pContext, pWidget, pData) ||
+	     pData->iDraftRevision != iRevision || xuiPopupIsOpen(pPopup) ) return XUI_OK;
 	if ( iReason == XUI_DATE_PICKER_CLOSE_CANCEL ) return __xuiDatePickerCancelDraft(pWidget, pData);
 	if ( iReason == XUI_DATE_PICKER_CLOSE_COMMIT ) return __xuiDatePickerCommitDraft(pWidget, pData);
 	if ( iReason == XUI_DATE_PICKER_CLOSE_CLEAR ) return __xuiDatePickerClearInternal(pWidget, pData);
@@ -1997,14 +2008,12 @@ static int __xuiDatePickerOpenInternal(xui_widget pWidget, xui_date_picker_data_
 	return __xuiDatePickerInvalidateAll(pWidget, pData);
 }
 
-static int __xuiDatePickerSelectDay(xui_widget pOwner, xui_date_picker_data_t* pData, int iPanel, int iIndex)
+static int __xuiDatePickerSelectDay(xui_widget pOwner, xui_date_picker_data_t* pData, int iPanel, xtime tDay)
 {
-	xtime tDay;
 	xtime tTime;
 
-	if ( (pOwner == NULL) || (pData == NULL) || (iPanel < 0) || (iPanel >= XUI_DATE_PICKER_PANEL_CAPACITY) ||
-	     (iIndex < 0) || (iIndex >= XUI_DATE_PICKER_CELL_COUNT) ) return XUI_ERROR_INVALID_ARGUMENT;
-	tDay = pData->arrDayValue[iPanel][iIndex];
+	if ( (pOwner == NULL) || (pData == NULL) || (iPanel < 0) || (iPanel >= XUI_DATE_PICKER_PANEL_CAPACITY) )
+		return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !__xuiDatePickerValueEnabled(pData, tDay) ) return XUI_OK;
 	if ( __xuiDatePickerIsRange(pData->iMode) ) {
 		if ( pData->iMode == XUI_DATE_PICKER_MODE_DATETIME_RANGE ) {
@@ -2244,6 +2253,10 @@ static int __xuiDatePickerMoveDraftDate(xui_widget pOwner, xui_date_picker_data_
 	if ( __xuiDatePickerIsRange(pData->iMode) ) {
 		if ( iPanel == 1 ) pData->tDraftEnd = tMoved;
 		else pData->tDraftStart = tMoved;
+		if ( pData->tDraftEnd < pData->tDraftStart ) {
+			iPanel = 1 - iPanel;
+			pData->iActivePanel = iPanel;
+		}
 		__xuiDatePickerNormalizeRange(pData, &pData->tDraftStart, &pData->tDraftEnd);
 	} else {
 		pData->tDraftValue = tMoved;
@@ -2325,7 +2338,7 @@ static int __xuiDatePickerHitPanel(xui_date_picker_data_t* pData, float fX, floa
 }
 
 static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_t* pData,
-	int iHit, int iPanel, int iIndex)
+	int iHit, int iPanel, int iIndex, xtime tDay)
 {
 	int64 iYear;
 	int iMonth;
@@ -2374,9 +2387,10 @@ static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_
 	}
 	if ( __xuiDatePickerEditing(pData) ) {
 		xui_context pContext = xuiWidgetGetContext(pOwner);
+		uint64_t iRevision = pData->iDraftRevision;
 		iRet = __xuiDatePickerCommitEdit(pOwner, pData, 1);
 		if ( iRet != XUI_OK ) return (iRet == XUI_ERROR_INVALID_ARGUMENT) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		if ( !__xuiDatePickerAlive(pContext, pOwner, pData) ||
+		if ( !__xuiDatePickerAlive(pContext, pOwner, pData) || pData->iDraftRevision != iRevision ||
 		     !xuiPopupIsOpen(pData->pPopup) || !xuiWidgetGetEffectiveEnabled(pOwner) ||
 		     !xuiWidgetGetEffectiveVisible(pOwner) ) return XUI_EVENT_DISPATCH_STOP;
 	}
@@ -2390,7 +2404,7 @@ static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	if ( iHit == XUI_DATE_PICKER_PART_DAY ) {
-		iRet = __xuiDatePickerSelectDay(pOwner, pData, iPanel, iIndex);
+		iRet = __xuiDatePickerSelectDay(pOwner, pData, iPanel, tDay);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	if ( iHit >= XUI_DATE_PICKER_PART_TIME_HOUR && iHit <= XUI_DATE_PICKER_PART_TIME_SECOND ) {
@@ -2441,7 +2455,8 @@ static int __xuiDatePickerPanelPointerDown(xui_widget pPanel, xui_widget pOwner,
 	pData->iActivePart = iHit;
 	pData->iPressedPanel = iPanel;
 	pData->iActiveIndex = iIndex;
-	if ( iPanel >= 0 ) pData->iActivePanel = iPanel;
+	pData->iPressedDraftRevision = pData->iDraftRevision;
+	pData->tPressedDay = (iHit == XUI_DATE_PICKER_PART_DAY) ? pData->arrDayValue[iPanel][iIndex] : 0;
 	iRet = xuiInternalPointerOwnerBegin(pContext, pPanel, pEvent,
 		&pData->tPointerOwner);
 	if ( iRet != XUI_OK ) {
@@ -2468,6 +2483,9 @@ static int __xuiDatePickerPanelPointerUp(xui_widget pPanel, xui_widget pOwner, x
 	int iActivePanel;
 	int iActiveIndex;
 	int iRet;
+	uint64_t iRevision;
+	xtime tDay;
+	xtime tPressedDay;
 
 	if ( (pPanel == NULL) || (pOwner == NULL) || (pData == NULL) || (pEvent == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT || pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
@@ -2481,6 +2499,9 @@ static int __xuiDatePickerPanelPointerUp(xui_widget pPanel, xui_widget pOwner, x
 	iActivePart = pData->iActivePart;
 	iActivePanel = pData->iPressedPanel;
 	iActiveIndex = pData->iActiveIndex;
+	iRevision = pData->iPressedDraftRevision;
+	tDay = (iHit == XUI_DATE_PICKER_PART_DAY) ? pData->arrDayValue[iPanel][iIndex] : 0;
+	tPressedDay = pData->tPressedDay;
 	pData->iActivePart = XUI_DATE_PICKER_PART_NONE;
 	pData->iPressedPanel = -1;
 	pData->iActiveIndex = -1;
@@ -2490,8 +2511,11 @@ static int __xuiDatePickerPanelPointerUp(xui_widget pPanel, xui_widget pOwner, x
 	if ( !__xuiDatePickerAlive(pContext, pOwner, pData) ) return XUI_EVENT_DISPATCH_STOP;
 	iRet = xuiWidgetInvalidate(pPanel, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( iHit != iActivePart || iPanel != iActivePanel || iIndex != iActiveIndex ) return XUI_EVENT_DISPATCH_STOP;
-	return __xuiDatePickerPanelActivate(pOwner, pData, iHit, iPanel, iIndex);
+	if ( iRevision != pData->iDraftRevision || !xuiPopupIsOpen(pData->pPopup) ||
+	     iHit != iActivePart || iPanel != iActivePanel || iIndex != iActiveIndex ||
+	     tDay != tPressedDay ) return XUI_EVENT_DISPATCH_STOP;
+	if ( iPanel >= 0 && iHit != XUI_DATE_PICKER_PART_DAY ) pData->iActivePanel = iPanel;
+	return __xuiDatePickerPanelActivate(pOwner, pData, iHit, iPanel, iIndex, tDay);
 }
 
 static int __xuiDatePickerPanelCancelPointer(xui_widget pPanel, xui_date_picker_data_t* pData)
