@@ -895,12 +895,20 @@ static int __xuiIconPickerCacheRenderBody(xui_widget pWidget, xui_draw_context p
 	        xuiIconFindById(pData->pCategory, pData->iSelectedId) : NULL;
 	sValue[0] = '\0';
 	if ( pIcon != NULL ) {
+		int bCustomText = pData->iTextMode == XUI_ICON_PICKER_TEXT_CUSTOM;
 		iRet = xuiInternalIconOperationBegin(pIcon,pScope);
 		if ( iRet != XUI_OK ) return iRet;
 		*pRetained = pIcon;
 		iRet = __xuiIconPickerFormatValue(pWidget, pData, pIcon, sValue, (int)sizeof(sValue));
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
+		/* Registry removal need not invalidate this widget. Finish the retained
+		 * preview, but repaint the current selection on the next cache pass. */
+		if ( bCustomText && pData->pCategory != NULL && pData->iSelectedId != XUI_ICON_ID_INVALID &&
+		     xuiIconFindById(pData->pCategory, pData->iSelectedId) == NULL ) {
+			iRet = xuiInternalWidgetInvalidatePaintIfNeeded(pWidget);
+			if ( iRet != XUI_OK ) return iRet;
+		}
 	}
 	if ( pIcon != NULL ) {
 		if ( sValue[0] != '\0' ) {

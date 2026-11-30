@@ -82,6 +82,12 @@ static void check(int action,int alias,int ambientPresent,int writeError)
     if(writeError){assert(status==XUI_ERROR_BACKEND_FAILED);assert(xrtGetError()==s.expected);}
     else{assert(status==XUI_OK);assert(xrtGetError()==ambient);}
     xrtClearError();xrtErrorFree(ambient);xrtErrorFree(s.expected);
+    if(action<3 && !writeError){
+        int drawn=s.drawn;
+        assert(xuiRender(s.context,target,&full,1)==XUI_OK);
+        assert(xuiIconPickerGetSelectedId(s.picker)==XUI_ICON_ID_INVALID && s.entered==1 && s.drawn==drawn);
+    }
+#ifdef XRT_FEATURE_MEMORY_DEBUG
     if(action==5){
         xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);
         for(int i=0;i<1000;++i){
@@ -96,6 +102,7 @@ static void check(int action,int alias,int ambientPresent,int writeError)
             (unsigned long long)allocations,(unsigned long long)frees);
         puts("IconPicker formatter: warm renders stay within the prior native allocation budget");
     }
+#endif
     if(action<3)assert(s.iconGone==1);
     if(!s.contextGone)xuiDestroy(s.context);
     assert(s.iconGone==1 && s.contextGone==1 && s.widgetGone==1 && s.destroyed==1);
@@ -105,11 +112,15 @@ static void check(int action,int alias,int ambientPresent,int writeError)
 }
 int main(void)
 {
+#ifdef XRT_FEATURE_MEMORY_DEBUG
     assert(xrtMemDebugEnabled() || xrtMemDebugEnable(true));
     if(getenv("XUI_ICON_PICKER_FORMAT_HEAP_ONLY")){check(5,0,0,0);return 0;}
+#endif
     for(int action=0;action<5;++action)for(int alias=0;alias<2;++alias)
         for(int ambient=0;ambient<2;++ambient)for(int error=0;error<2;++error)check(action,alias,ambient,error);
+#ifdef XRT_FEATURE_MEMORY_DEBUG
     check(5,0,0,0);
+#endif
     puts("IconPicker formatter: 40 selection/alias/removal/close/error combinations passed");
     return 0;
 }
