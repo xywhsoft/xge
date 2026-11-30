@@ -4697,6 +4697,12 @@ static int __xuiDockBeginWindowDrag(xui_widget pWidget, xui_dock_panel_data_t* p
 	return XUI_OK;
 }
 
+static int __xuiDockWithinWindowDragThreshold(const xui_dock_panel_data_t* pData, float lx, float ly)
+{
+	return __xuiDockAbs(lx - pData->fDragStartX) < XUI_DOCK_DRAG_THRESHOLD &&
+		__xuiDockAbs(ly - pData->fDragStartY) < XUI_DOCK_DRAG_THRESHOLD;
+}
+
 static int __xuiDockWidgetIsDescendantOf(xui_widget pWidget, xui_widget pAncestor)
 {
 	xui_widget pScan;
@@ -5051,11 +5057,15 @@ static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 			float dy;
 			int ret;
 			if ( w == NULL ) return XUI_EVENT_DISPATCH_STOP;
-			dx = lx - pData->fDragStartX;
-			dy = ly - pData->fDragStartY;
-			if ( __xuiDockAbs(dx) < XUI_DOCK_DRAG_THRESHOLD && __xuiDockAbs(dy) < XUI_DOCK_DRAG_THRESHOLD ) {
+			if ( __xuiDockWithinWindowDragThreshold(pData, lx, ly) ) {
+				pData->bDragFloating = 0;
+				pData->iDragInsertIndex = -1;
+				__xuiDockHideAdorner(pWidget);
+				(void)__xuiDockSetDragPreview(pWidget, pData, NULL);
 				return XUI_EVENT_DISPATCH_STOP;
 			}
+			dx = lx - pData->fDragStartX;
+			dy = ly - pData->fDragStartY;
 			{
 				xui_dock_pane_slot_t* pSourcePane = __xuiDockPaneAt(pData, pData->iDragPane);
 				int insert = -1;
@@ -5139,11 +5149,14 @@ static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 					pData->iLayoutChangeCount++;
 					__xuiDockInvalidate(pWidget, 1);
 				}
-			} else if ( pData->iDragType == XUI_DOCK_DRAG_DOCKED && pData->bDragFloating ) {
-				if ( pData->tDragPreview.bValid ) ret = __xuiDockCommitDropPreview(pWidget, pData);
-				else ret = xuiDockPanelFloatWindow(pWidget, pData->iDragWindow, pData->tDragPendingRect);
-			} else if ( pData->iDragType == XUI_DOCK_DRAG_DOCKED && pData->iDragInsertIndex >= 0 ) {
-				ret = __xuiDockPaneMoveWindow(pWidget, pData, __xuiDockPaneAt(pData, pData->iDragPane), pData->iDragSourceIndex, pData->iDragInsertIndex);
+			} else if ( pData->iDragType == XUI_DOCK_DRAG_DOCKED &&
+			            !__xuiDockWithinWindowDragThreshold(pData, lx, ly) ) {
+				if ( pData->bDragFloating ) {
+					if ( pData->tDragPreview.bValid ) ret = __xuiDockCommitDropPreview(pWidget, pData);
+					else ret = xuiDockPanelFloatWindow(pWidget, pData->iDragWindow, pData->tDragPendingRect);
+				} else if ( pData->iDragInsertIndex >= 0 ) {
+					ret = __xuiDockPaneMoveWindow(pWidget, pData, __xuiDockPaneAt(pData, pData->iDragPane), pData->iDragSourceIndex, pData->iDragInsertIndex);
+				}
 			}
 			(void)__xuiDockCancelPointerInteraction(pWidget, pData);
 			if ( ret != XUI_OK ) return ret;

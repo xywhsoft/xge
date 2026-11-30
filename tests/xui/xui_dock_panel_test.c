@@ -1633,6 +1633,33 @@ int main(void)
 	tSrcRect = tPaneInfo.tCaptionRect;
 	iRet = xuiDockPanelGetPaneInfo(pDock, docPane, &tPaneInfo);
 	XUI_TEST_CHECK(iRet == XUI_OK && tPaneInfo.tRect.fW > 0.0f, "docked tab drag target");
+	{
+		float fStartX = tDockWorld.fX + tSrcRect.fX + tSrcRect.fW * 0.5f;
+		float fStartY = tDockWorld.fY + tSrcRect.fY + tSrcRect.fH * 0.5f;
+		float fDropX = tDockWorld.fX + tPaneInfo.tRect.fX + tPaneInfo.tRect.fW * 0.5f;
+		float fDropY = tDockWorld.fY + tPaneInfo.tRect.fY + tPaneInfo.tRect.fH * 0.5f;
+		int bMoveBack;
+		for ( bMoveBack = 1; bMoveBack >= 0; bMoveBack-- ) {
+			iRet = __xuiDockTestDragMove(pContext, fStartX, fStartY, fDropX, fDropY);
+			if ( iRet == XUI_OK ) iRet = xuiDockPanelGetDragPreview(pDock, &tDrop);
+			XUI_TEST_CHECK(iRet == XUI_OK && tDrop.bValid && tDrop.iPane == docPane,
+				"caption drag has a valid drop away from its origin");
+			if ( bMoveBack ) {
+				iRet = xuiInputPointerMove(pContext, fStartX, fStartY, XUI_POINTER_BUTTON_LEFT);
+				if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+				if ( iRet == XUI_OK ) iRet = xuiDockPanelGetDragPreview(pDock, &tDrop);
+				XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pDock,
+					"returning to caption drag origin keeps capture until release");
+			}
+			iRet = __xuiDockTestDragUp(pContext, fStartX, fStartY);
+			if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+			if ( iRet == XUI_OK ) iRet = xuiDockPanelGetWindowInfo(pDock, props, &tWinInfo);
+			XUI_TEST_CHECK(iRet == XUI_OK && tWinInfo.iState == XUI_DOCK_PANEL_WINDOW_DOCKED &&
+				tWinInfo.iPane == dragPane && xuiGetPointerCapture(pContext) == NULL,
+				"caption drag released at its origin does not commit the previous drop");
+			XUI_TEST_CHECK(!bMoveBack || !tDrop.bValid, "returning to caption drag origin clears the drop preview");
+		}
+	}
 	iRet = __xuiDockTestDrag(pContext,
 		8.0f + tSrcRect.fX + tSrcRect.fW * 0.5f,
 		8.0f + tSrcRect.fY + tSrcRect.fH * 0.5f,
