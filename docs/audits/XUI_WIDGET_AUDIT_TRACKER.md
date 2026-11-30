@@ -11,7 +11,7 @@
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
-| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `widget`, `input`, `state_event`, `callback_lifetime` |
+| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop` |
 | `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `button`, `button_pixel` |
 | `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `checkbox`, `indicator_pixel` |
 | `CHECK_CARD` | 待查 | `check_card` |
@@ -20,17 +20,17 @@
 | `TOGGLE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `toggle`, `indicator_pixel` |
 | `LABEL` | 待查 | `label`, `text_consumer_display` |
 | `HYPERLINK` | 待查 | `hyperlink`, `text_consumer_display` |
-| `IMAGE` | 待查 | `image`, `image_icon_pixel` |
+| `IMAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `image`, `image_icon_pixel` |
 | `QRCODE` | 待查 | `qrcode` |
-| `SEPARATOR` | 待查 | `separator` |
+| `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `separator` |
 | `PROGRESS` | 待查 | `progress` |
 | `STEP_BAR` | 待查 | `step_bar` |
-| `SLIDER` | 待查 | `slider`, `slider_pixel` |
-| `RANGE_SLIDER` | 待查 | `range_slider`, `slider_pixel` |
-| `INPUT` | 待查 | `input_widget`, `input_widget_lifetime` |
+| `SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `slider`, `slider_pixel` |
+| `RANGE_SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `range_slider`, `slider_pixel` |
+| `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf` |
 | `NUMERIC_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `numeric_input` |
 | `TAG_INPUT` | 待查 | `tag_input` |
-| `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `text_edit`, `text_edit_display`, `text_edit_lifetime` |
+| `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `text_edit`, `text_edit_display`, `text_edit_lifetime`, `text_input_large_perf` |
 | `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `code_edit`, `code_edit_long_line`, `code_edit_large_perf` |
 | `TERMINAL` | 待查 | `terminal`, `terminal_history_memory`, `terminal_large_perf` |
 | `FIND` | 待查 | `find`, `code_find_session` |
@@ -40,9 +40,9 @@
 | `BREADCRUMB` | 待查 | `breadcrumb`, `chart_breadcrumb_keyboard` |
 | `PANEL` | 待查 | `panel` |
 | `CANVAS` | 待查 | `canvas` |
-| `PAGE` | 待查 | `page` |
-| `CAROUSEL` | 待查 | `carousel` |
-| `ACCORDION` | 待查 | `accordion` |
+| `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `page` |
+| `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `carousel` |
+| `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `accordion` |
 | `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
 | `TABS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `tabs` |
 | `WINDOW` | 待查 | `window`, `window_pixel` |
