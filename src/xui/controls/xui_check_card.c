@@ -2,6 +2,7 @@
 #if XUI_ENABLE_CHECK_CARD
 #include "xui_internal.h"
 #include "xui_choice_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 
 #include <math.h>
@@ -216,7 +217,10 @@ static int __xuiCheckCardSetCheckedInternal(xui_widget pWidget, xui_check_card_d
 		return iRet;
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	if ( __xuiCheckCardResolveRadioGroup(pWidget) != NULL )
+		xuiInternalAccessibilityQueueRadioValueChange(pWidget, bOldChecked);
+	else
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	if ( bNotify ) __xuiCheckCardNotify(pWidget, pData);
 	return XUI_OK;
 }
@@ -673,13 +677,25 @@ static int __xuiCheckCardAccessibleNode(xui_widget pWidget, xui_accessible_node_
 	pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE);
 	if ( pGroup == NULL ) {
 		pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE);
+	} else {
+		pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
+		if ( pData->bChecked ) pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
+		pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION);
 	}
 	return XUI_OK;
 }
 
+static int __xuiCheckCardAccessibleAction(xui_widget pWidget, int iAction, const void* pData)
+{
+	xui_widget pGroup = __xuiCheckCardResolveRadioGroup(pWidget);
+	if ( pGroup == NULL || iAction != XUI_ACCESSIBLE_ACTION_SET_SELECTION || pData != NULL )
+		return XUI_ERROR_UNSUPPORTED;
+	return xuiRadioGroupSetSelectedWidget(pGroup, pWidget);
+}
+
 static const xui_internal_accessibility_adapter_t g_xuiCheckCardAccessible = {
 	.getNode = __xuiCheckCardAccessibleNode,
-	.performAction = NULL
+	.performAction = __xuiCheckCardAccessibleAction
 };
 
 XUI_API xui_widget_type xuiCheckCardGetType(xui_context pContext)

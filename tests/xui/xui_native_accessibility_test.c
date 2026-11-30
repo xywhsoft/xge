@@ -15,10 +15,15 @@
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"UIA line %d: %s\n",__LINE__,#c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr,"UIA line %d: HRESULT %08lx: %s\n",__LINE__,(unsigned long)hr_,#c); ExitProcess(1); } } while (0)
 enum { CHANGE_MODE=WM_APP+1, UNDO_DOCUMENT, GET_ACTIVATIONS, DESTROY_EDITOR, RECREATE_EDITOR, DESTROY_CONTEXT, GET_CALLBACKS, SAME_DOCUMENT, REPLACE_DOCUMENT, MAKE_ROLE_MATRIX, GET_MATRIX_CLOSED };
+enum { MAKE_RADIOS=WM_APP+30, RADIO_SERVER_STATE, RADIO_ENABLE_GROUP, RADIO_MOVE_SECOND,
+    RADIO_DESTROY_SECOND, RADIO_ROUND_TRIP };
+enum { GROUP_FIRST, GROUP_SECOND, GROUP_CARD, STANDALONE, READONLY, PROBE_COUNT };
 typedef struct probe_data {
     HWND window; xui_context context; xui_widget editor, matrix; xui_document document;
     int activations, callbacks, matrix_selected, matrix_expanded, matrix_scrolled, matrix_closed;
     double matrix_value;
+    xui_widget radio_root, group, panel, items[PROBE_COUNT];
+    int group_changes, standalone_changes;
 } probe_data;
 static const char markdown[]="# \xe6\xa0\x87\xe9\xa2\x98\n\n- [ ] todo\n\n[go](https://example.invalid)\n\n| A | B |\n| - | - |\n| x | y |\n";
 typedef struct role_probe { const char* name; int role; int control_type; } role_probe;
@@ -52,7 +57,8 @@ static uint64_t role_id(int role)
 typedef struct uia_event_probe {
     IUIAutomationEventHandler event;
     IUIAutomationPropertyChangedEventHandler property;
-    LONG refs,selection_events,range_events,expand_events;
+    LONG refs,selection_events,range_events,expand_events,radio_selected,radio_removed;
+    LONG radio_property_on,radio_property_off;
 } uia_event_probe;
 #define EVENT_PROBE(type,member,value) ((uia_event_probe*)((char*)(value)-offsetof(uia_event_probe,member)))
 static HRESULT STDMETHODCALLTYPE event_probe_query(IUIAutomationEventHandler* value,REFIID iid,void** out)
@@ -73,6 +79,8 @@ static HRESULT STDMETHODCALLTYPE event_probe_event(IUIAutomationEventHandler* va
 {
     uia_event_probe* probe=EVENT_PROBE(IUIAutomationEventHandler,event,value);(void)sender;
     if(event_id==UIA_Selection_InvalidatedEventId)InterlockedIncrement(&probe->selection_events);
+    if(event_id==UIA_SelectionItem_ElementSelectedEventId)InterlockedIncrement(&probe->radio_selected);
+    if(event_id==UIA_SelectionItem_ElementRemovedFromSelectionEventId)InterlockedIncrement(&probe->radio_removed);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE property_probe_query(IUIAutomationPropertyChangedEventHandler* value,REFIID iid,void** out)
@@ -89,6 +97,8 @@ static HRESULT STDMETHODCALLTYPE property_probe_event(IUIAutomationPropertyChang
         InterlockedIncrement(&probe->range_events);
     if(property_id==UIA_ExpandCollapseExpandCollapseStatePropertyId && new_value.vt==VT_I4)
         InterlockedIncrement(&probe->expand_events);
+    if(property_id==UIA_SelectionItemIsSelectedPropertyId && new_value.vt==VT_BOOL)
+        InterlockedIncrement(new_value.boolVal?&probe->radio_property_on:&probe->radio_property_off);
     return S_OK;
 }
 static IUIAutomationEventHandlerVtbl event_probe_vtbl={event_probe_query,event_probe_addref,event_probe_release,event_probe_event};
@@ -171,6 +181,81 @@ static void make_editor(probe_data* data)
     CHECK(xuiWidgetSetRect(data->editor,(xui_rect_t){0,0,640,480})==XUI_OK);
     CHECK(xuiLayout(data->context)==XUI_OK);
 }
+static int readonly_radio_count(xui_widget widget,void* user)
+{ (void)widget;(void)user;return 1; }
+static int readonly_radio_node(xui_widget widget,int index,xui_accessible_node_t* node,void* user)
+{
+    (void)user;
+    CHECK(index==0);
+    node->iId=1;node->iRole=XUI_ACCESSIBLE_ROLE_RADIO_BUTTON;node->sName="Read-only radio";
+    node->tBounds=xuiWidgetGetWorldRect(widget);
+    node->iState|=XUI_ACCESSIBLE_STATE_READONLY|XUI_ACCESSIBLE_STATE_SELECTABLE|
+        XUI_ACCESSIBLE_STATE_SELECTED|XUI_ACCESSIBLE_STATE_CHECKED;
+    node->iActions=XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION);
+    return XUI_OK;
+}
+static int readonly_radio_action(xui_widget widget,uint64_t id,int action,const void* payload,void* user)
+{
+    (void)widget;(void)id;(void)payload;(void)user;
+    CHECK(action!=XUI_ACCESSIBLE_ACTION_SET_SELECTION);
+    return action==XUI_ACCESSIBLE_ACTION_FOCUS?XUI_OK:XUI_ERROR_UNSUPPORTED;
+}
+static void radio_group_changed(xui_widget group,xui_widget selected,int index,void* user)
+{
+    probe_data* data=user;
+    CHECK(GetCurrentThreadId()==GetWindowThreadProcessId(data->window,NULL));
+    CHECK(group==data->group && selected==xuiRadioGroupGetSelectedWidget(group));
+    CHECK(index==xuiRadioGroupGetSelectedIndex(group));
+    ++data->group_changes;
+}
+static void standalone_radio_changed(xui_widget widget,int checked,void* user)
+{
+    probe_data* data=user;
+    CHECK(GetCurrentThreadId()==GetWindowThreadProcessId(data->window,NULL));
+    CHECK(widget==data->items[STANDALONE] && checked==xuiRadioGetChecked(widget));
+    ++data->standalone_changes;
+}
+static void make_radios(probe_data* data)
+{
+    xui_radio_desc_t desc={0};
+    xui_widget card=NULL;
+    xuiWidgetDestroy(data->matrix);data->matrix=NULL;
+    CHECK(xuiWidgetCreate(data->context,&data->radio_root)==XUI_OK);
+    CHECK(xuiSetRootWidget(data->context,data->radio_root)==XUI_OK);
+    CHECK(xuiWidgetSetRect(data->radio_root,(xui_rect_t){0,0,640,480})==XUI_OK);
+    CHECK(xuiRadioGroupCreate(data->context,&data->group,NULL)==XUI_OK);
+    CHECK(xuiWidgetSetAccessibleName(data->group,"Native radio group")==XUI_OK);
+    CHECK(xuiWidgetAddChild(data->radio_root,data->group)==XUI_OK);
+    CHECK(xuiWidgetSetRect(data->group,(xui_rect_t){10,10,280,200})==XUI_OK);
+    desc.iSize=sizeof(desc);desc.sText="First group radio";desc.bChecked=1;
+    CHECK(xuiRadioGroupAddOption(data->group,&data->items[GROUP_FIRST],&desc)==XUI_OK);
+    desc.sText="Second group radio";desc.bChecked=0;
+    CHECK(xuiRadioGroupAddOption(data->group,&data->items[GROUP_SECOND],&desc)==XUI_OK);
+    CHECK(xuiCheckCardCreate(data->context,&data->items[GROUP_CARD],NULL)==XUI_OK);
+    CHECK(xuiWidgetSetAccessibleName(data->items[GROUP_CARD],"Grouped check card")==XUI_OK);
+    CHECK(xuiRadioGroupAddCheckCard(data->group,data->items[GROUP_CARD])==XUI_OK);
+    CHECK(xuiPanelCreate(data->context,&data->panel,NULL)==XUI_OK);
+    CHECK(xuiWidgetSetAccessibleName(data->panel,"Ordinary panel")==XUI_OK);
+    CHECK(xuiWidgetAddChild(data->radio_root,data->panel)==XUI_OK);
+    CHECK(xuiWidgetSetRect(data->panel,(xui_rect_t){10,220,280,200})==XUI_OK);
+    desc.sText="Standalone radio";
+    CHECK(xuiRadioCreate(data->context,&data->items[STANDALONE],&desc)==XUI_OK);
+    CHECK(xuiWidgetAddChild(data->panel,data->items[STANDALONE])==XUI_OK);
+    CHECK(xuiWidgetSetRect(data->items[STANDALONE],(xui_rect_t){0,0,200,40})==XUI_OK);
+    CHECK(xuiCheckCardCreate(data->context,&card,NULL)==XUI_OK);
+    CHECK(xuiWidgetSetAccessibleName(card,"Ungrouped check card")==XUI_OK);
+    CHECK(xuiWidgetAddChild(data->panel,card)==XUI_OK);
+    CHECK(xuiWidgetSetRect(card,(xui_rect_t){0,60,200,40})==XUI_OK);
+    CHECK(xuiWidgetCreate(data->context,&data->items[READONLY])==XUI_OK);
+    CHECK(xuiWidgetAddChild(data->radio_root,data->items[READONLY])==XUI_OK);
+    CHECK(xuiWidgetSetRect(data->items[READONLY],(xui_rect_t){10,280,200,40})==XUI_OK);
+    CHECK(xuiWidgetSetAccessibilityProvider(data->items[READONLY],readonly_radio_count,readonly_radio_node,
+        readonly_radio_action,data)==XUI_OK);
+    CHECK(xuiRadioGroupGetSelectedWidget(data->group)==data->items[GROUP_FIRST]);
+    CHECK(xuiRadioGroupSetChange(data->group,radio_group_changed,data)==XUI_OK);
+    CHECK(xuiRadioSetChange(data->items[STANDALONE],standalone_radio_changed,data)==XUI_OK);
+    CHECK(xuiUpdate(data->context,0)==XUI_OK);
+}
 static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp)
 {
     probe_data* data=(probe_data*)GetWindowLongPtrW(window,GWLP_USERDATA);
@@ -205,6 +290,28 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         CHECK(xuiLayout(data->context)==XUI_OK);
         return 0;
     case GET_ACTIVATIONS: return data->activations;
+    case MAKE_RADIOS: make_radios(data);return 0;
+    case RADIO_SERVER_STATE: {
+        int i, mask=0;
+        for(i=GROUP_FIRST;i<=STANDALONE;i++) {
+            if(data->items[i] && (i==GROUP_CARD ? xuiCheckCardGetChecked(data->items[i]) :
+                xuiRadioGetChecked(data->items[i]))) mask|=1<<i;
+        }
+        CHECK(mask==(int)wp);
+        CHECK(data->group_changes==LOWORD(lp) && data->standalone_changes==HIWORD(lp));
+        return 0;
+    }
+    case RADIO_ENABLE_GROUP: return xuiWidgetSetEnabled(data->group,(int)wp);
+    case RADIO_MOVE_SECOND:
+        if(wp) return xuiRadioGroupAddRadio(data->group,data->items[GROUP_SECOND]);
+        CHECK(xuiWidgetRemoveFromParent(data->items[GROUP_SECOND])==XUI_OK);
+        return xuiWidgetAddChild(data->panel,data->items[GROUP_SECOND]);
+    case RADIO_DESTROY_SECOND:
+        xuiWidgetDestroy(data->items[GROUP_SECOND]);data->items[GROUP_SECOND]=NULL;return 0;
+    case RADIO_ROUND_TRIP:
+        CHECK(xuiRadioSetChecked(data->items[STANDALONE],1)==XUI_OK);
+        CHECK(xuiRadioSetChecked(data->items[STANDALONE],0)==XUI_OK);
+        return xuiUpdate(data->context,0);
     case GET_MATRIX_CLOSED: return data->matrix_closed;
     case GET_CALLBACKS: CHECK(xuiUpdate(data->context,0)==XUI_OK); return data->callbacks;
     case DESTROY_EDITOR: xuiWidgetDestroy(data->editor); data->editor=NULL; return 0;
@@ -230,6 +337,169 @@ static IUIAutomationElement* by_name(IUIAutomation* client,IUIAutomationElement*
 }
 static void named(IUIAutomationElement* element,const wchar_t* expected)
 { BSTR value=NULL; HR(IUIAutomationElement_get_CurrentName(element,&value)); CHECK(value && !wcscmp(value,expected)); SysFreeString(value); }
+static void radio_current(IUIAutomationSelectionItemPattern* item,BOOL expected)
+{
+    BOOL selected=!expected;
+    HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(item,&selected));CHECK(selected==expected);
+}
+static void radio_container(IUIAutomation* client,IUIAutomationSelectionItemPattern* item,
+    IUIAutomationElement* expected)
+{
+    IUIAutomationElement* container=NULL;BOOL same=FALSE;
+    HR(IUIAutomationSelectionItemPattern_get_CurrentSelectionContainer(item,&container));
+    if(expected) {
+        CHECK(container);
+        HR(IUIAutomation_CompareElements(client,container,expected,&same));CHECK(same);
+        IUIAutomationElement_Release(container);
+    } else CHECK(!container);
+}
+static int group_selection_matches(IUIAutomation* client,IUIAutomationSelectionPattern* group,
+    IUIAutomationElement* expected)
+{
+    IUIAutomationElementArray* selected=NULL;
+    IUIAutomationElement* item=NULL;int count=0;BOOL same=FALSE;
+    HR(IUIAutomationSelectionPattern_GetCurrentSelection(group,&selected));
+    if(selected) HR(IUIAutomationElementArray_get_Length(selected,&count));
+    if(expected && count==1) {
+        HR(IUIAutomationElementArray_GetElement(selected,0,&item));CHECK(item);
+        HR(IUIAutomation_CompareElements(client,item,expected,&same));
+        IUIAutomationElement_Release(item);
+    } else same=!expected && count==0;
+    if(selected) IUIAutomationElementArray_Release(selected);
+    return same;
+}
+static void radio_server_state(HWND window,int mask,int group_changes,int solo_changes)
+{
+    CHECK(SendMessageW(window,RADIO_SERVER_STATE,(WPARAM)mask,MAKELPARAM(group_changes,solo_changes))==0);
+}
+static void radio_events(HWND window,uia_event_probe* events,LONG selected,LONG removed,LONG on,LONG off)
+{
+    DWORD started=GetTickCount();
+    (void)SendMessageW(window,GET_CALLBACKS,0,0);
+    while(InterlockedCompareExchange(&events->radio_selected,0,0)<selected ||
+          InterlockedCompareExchange(&events->radio_removed,0,0)<removed ||
+          InterlockedCompareExchange(&events->radio_property_on,0,0)<on ||
+          InterlockedCompareExchange(&events->radio_property_off,0,0)<off) {
+        if(GetTickCount()-started>=3000) break;
+        Sleep(10);
+    }
+    CHECK(InterlockedCompareExchange(&events->radio_selected,0,0)==selected);
+    CHECK(InterlockedCompareExchange(&events->radio_removed,0,0)==removed);
+    CHECK(InterlockedCompareExchange(&events->radio_property_on,0,0)==on);
+    CHECK(InterlockedCompareExchange(&events->radio_property_off,0,0)==off);
+}
+static void radio_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    static const wchar_t* names[]={L"First group radio",L"Second group radio",L"Grouped check card",
+        L"Standalone radio",L"Read-only radio"};
+    IUIAutomationElement *group,*elements[PROBE_COUNT],*card,*panel;
+    IUIAutomationSelectionItemPattern* items[PROBE_COUNT]={0};
+    IUIAutomationSelectionPattern* selection=NULL;
+    IUIAutomationInvokePattern* invoke=NULL;
+    IUnknown* pattern=NULL;
+    uia_event_probe events={0};
+    PROPERTYID property_id=UIA_SelectionItemIsSelectedPropertyId;
+    int i, present=0, initial_selection;
+    BOOL flag=TRUE;
+    CHECK(SendMessageW(window,MAKE_RADIOS,0,0)==0);
+    group=by_name(client,host,L"Native radio group");
+    panel=by_name(client,host,L"Ordinary panel");
+    card=by_name(client,panel,L"Ungrouped check card");
+    HR(IUIAutomationElement_GetCurrentPattern(group,UIA_SelectionPatternId,(IUnknown**)&selection));CHECK(selection);
+    HR(IUIAutomationSelectionPattern_get_CurrentCanSelectMultiple(selection,&flag));CHECK(!flag);
+    HR(IUIAutomationSelectionPattern_get_CurrentIsSelectionRequired(selection,&flag));CHECK(!flag);
+    for(i=0;i<PROBE_COUNT;i++) {
+        CONTROLTYPEID type=0;
+        elements[i]=by_name(client,i==STANDALONE?panel:host,names[i]);
+        HR(IUIAutomationElement_get_CurrentControlType(elements[i],&type));CHECK(type==UIA_RadioButtonControlTypeId);
+        HR(IUIAutomationElement_GetCurrentPattern(elements[i],UIA_TogglePatternId,&pattern));CHECK(!pattern);
+        HR(IUIAutomationElement_GetCurrentPattern(elements[i],UIA_SelectionItemPatternId,(IUnknown**)&items[i]));
+        present+=items[i]!=NULL;
+    }
+    HR(IUIAutomationElement_GetCurrentPattern(card,UIA_SelectionItemPatternId,&pattern));CHECK(!pattern);
+    HR(IUIAutomationElement_GetCurrentPattern(card,UIA_TogglePatternId,&pattern));CHECK(pattern);
+    IUnknown_Release(pattern);pattern=NULL;
+    HR(IUIAutomationElement_GetCurrentPattern(elements[STANDALONE],UIA_InvokePatternId,(IUnknown**)&invoke));CHECK(invoke);
+    initial_selection=group_selection_matches(client,selection,elements[GROUP_FIRST]);
+    printf("Actual UIA Radio: native SelectionItem %d/%d; initial RadioGroup selection identity %d\n",
+        present,PROBE_COUNT,initial_selection);fflush(stdout);
+    CHECK(present==PROBE_COUNT && initial_selection);
+
+    for(i=0;i<PROBE_COUNT;i++) {
+        radio_current(items[i],i==GROUP_FIRST || i==READONLY);
+        radio_container(client,items[i],i<=GROUP_CARD?group:NULL);
+    }
+    CHECK(IUIAutomationSelectionItemPattern_Select(items[READONLY])==(HRESULT)UIA_E_INVALIDOPERATION);
+    CHECK(IUIAutomationSelectionItemPattern_AddToSelection(items[READONLY])==(HRESULT)UIA_E_INVALIDOPERATION);
+    CHECK(IUIAutomationSelectionItemPattern_RemoveFromSelection(items[READONLY])==(HRESULT)UIA_E_INVALIDOPERATION);
+    events.event.lpVtbl=&event_probe_vtbl;events.property.lpVtbl=&property_probe_vtbl;events.refs=1;
+    HR(IUIAutomation_AddAutomationEventHandler(client,UIA_SelectionItem_ElementSelectedEventId,host,
+        TreeScope_Subtree,NULL,&events.event));
+    HR(IUIAutomation_AddAutomationEventHandler(client,UIA_SelectionItem_ElementRemovedFromSelectionEventId,host,
+        TreeScope_Subtree,NULL,&events.event));
+    HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client,host,TreeScope_Subtree,
+        NULL,&events.property,&property_id,1));
+    CHECK(SendMessageW(window,RADIO_ROUND_TRIP,0,0)==XUI_OK);
+    HR(IUIAutomationSelectionItemPattern_AddToSelection(items[GROUP_FIRST]));
+    HR(IUIAutomationSelectionItemPattern_Select(items[GROUP_FIRST]));
+    HR(IUIAutomationSelectionItemPattern_RemoveFromSelection(items[GROUP_SECOND]));
+    CHECK(IUIAutomationSelectionItemPattern_AddToSelection(items[GROUP_SECOND])==(HRESULT)UIA_E_INVALIDOPERATION);
+    radio_server_state(window,1<<GROUP_FIRST,0,0);
+
+    HR(IUIAutomationSelectionItemPattern_Select(items[GROUP_SECOND]));
+    radio_server_state(window,1<<GROUP_SECOND,1,0);
+    radio_current(items[GROUP_FIRST],FALSE);
+    radio_current(items[GROUP_SECOND],TRUE);
+    CHECK(group_selection_matches(client,selection,elements[GROUP_SECOND]));
+    radio_events(window,&events,1,0,1,1);
+    HR(IUIAutomationSelectionItemPattern_RemoveFromSelection(items[GROUP_SECOND]));
+    radio_server_state(window,0,2,0);
+    CHECK(group_selection_matches(client,selection,NULL));
+    radio_events(window,&events,1,1,1,2);
+    HR(IUIAutomationSelectionItemPattern_AddToSelection(items[GROUP_CARD]));
+    radio_current(items[GROUP_CARD],TRUE);
+    CHECK(group_selection_matches(client,selection,elements[GROUP_CARD]));
+    radio_events(window,&events,2,1,2,2);
+
+    CHECK(SendMessageW(window,RADIO_ENABLE_GROUP,FALSE,0)==XUI_OK);
+    CHECK(IUIAutomationSelectionItemPattern_Select(items[GROUP_FIRST])==(HRESULT)UIA_E_ELEMENTNOTENABLED);
+    CHECK(IUIAutomationSelectionItemPattern_AddToSelection(items[GROUP_FIRST])==(HRESULT)UIA_E_ELEMENTNOTENABLED);
+    CHECK(IUIAutomationSelectionItemPattern_RemoveFromSelection(items[GROUP_CARD])==(HRESULT)UIA_E_ELEMENTNOTENABLED);
+    radio_current(items[GROUP_CARD],TRUE);
+    CHECK(SendMessageW(window,RADIO_ENABLE_GROUP,TRUE,0)==XUI_OK);
+    radio_server_state(window,1<<GROUP_CARD,3,0);
+    HR(IUIAutomationSelectionItemPattern_AddToSelection(items[STANDALONE]));
+    radio_current(items[STANDALONE],TRUE);
+    CHECK(IUIAutomationSelectionItemPattern_RemoveFromSelection(items[STANDALONE])==(HRESULT)UIA_E_INVALIDOPERATION);
+    radio_server_state(window,(1<<GROUP_CARD)|(1<<STANDALONE),3,1);
+    radio_events(window,&events,3,1,3,2);
+    CHECK(SendMessageW(window,RADIO_ROUND_TRIP,0,0)==XUI_OK);
+    radio_events(window,&events,3,2,3,3);
+    HR(IUIAutomationInvokePattern_Invoke(invoke));
+    radio_server_state(window,(1<<GROUP_CARD)|(1<<STANDALONE),3,2);
+    radio_events(window,&events,4,2,4,3);
+
+    CHECK(SendMessageW(window,RADIO_MOVE_SECOND,FALSE,0)==XUI_OK);
+    radio_container(client,items[GROUP_SECOND],NULL);
+    CHECK(SendMessageW(window,RADIO_MOVE_SECOND,TRUE,0)==XUI_OK);
+    radio_container(client,items[GROUP_SECOND],group);
+    CHECK(SendMessageW(window,RADIO_DESTROY_SECOND,0,0)==0);
+    CHECK(IUIAutomationSelectionItemPattern_Select(items[GROUP_SECOND])==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+
+    HR(IUIAutomation_RemovePropertyChangedEventHandler(client,host,&events.property));
+    HR(IUIAutomation_RemoveAutomationEventHandler(client,UIA_SelectionItem_ElementSelectedEventId,host,&events.event));
+    HR(IUIAutomation_RemoveAutomationEventHandler(client,UIA_SelectionItem_ElementRemovedFromSelectionEventId,host,&events.event));
+    IUIAutomationInvokePattern_Release(invoke);
+    for(i=0;i<PROBE_COUNT;i++) {
+        IUIAutomationSelectionItemPattern_Release(items[i]);
+        IUIAutomationElement_Release(elements[i]);
+    }
+    IUIAutomationSelectionPattern_Release(selection);
+    IUIAutomationElement_Release(card);
+    IUIAutomationElement_Release(panel);
+    IUIAutomationElement_Release(group);
+    puts("Actual UIA Radio: grouped, Panel/standalone, grouped CheckCard, disabled/read-only, events and lifetime passed");
+}
 static int different_identity(SAFEARRAY* before,SAFEARRAY* after)
 {
     LONG low,high,next_low,next_high,index;
@@ -533,6 +803,7 @@ static DWORD WINAPI client_thread(void* user)
     CHECK(SendMessageW(data->window,MAKE_ROLE_MATRIX,0,0)==0);
     stale=IUIAutomationElement_get_CurrentName(heading,&text);CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);if(text)SysFreeString(text);text=NULL;
     role_matrix_cases(client,host,data->window);
+    radio_cases(client,host,data->window);
     CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
     stale=IUIAutomationElement_get_CurrentName(document,&text); CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE); if(text)SysFreeString(text);
     puts("Actual UIA: user callback retained; destroyed widget/context unavailable; recreation has a new identity passed"); fflush(stdout);

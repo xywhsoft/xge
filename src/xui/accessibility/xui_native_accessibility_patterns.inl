@@ -47,9 +47,10 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
     /* RadioGroup and similar composite widgets expose selection through their
      * child widgets instead of virtual semantic children. */
     if (SUCCEEDED(hr) && semantic_count <= 1) {
-        xui_widget child_widget;
-        for (child_widget = xuiWidgetGetFirstChild(node->widget); child_widget;
-            child_widget = xuiWidgetGetNextSibling(child_widget)) {
+        int radio_group = is_radio_group(node->widget);
+        xui_widget child_widget = radio_group ? radio_group_selection(node->widget) :
+            xuiWidgetGetFirstChild(node->widget);
+        for (; child_widget; child_widget = radio_group ? NULL : xuiWidgetGetNextSibling(child_widget)) {
             xui_accessible_node_t child = {0};
             native_node* item;
             child.iSize = sizeof(child);

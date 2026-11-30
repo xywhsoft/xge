@@ -112,7 +112,7 @@ static void __xuiAccessibleDrain(xui_context pContext)
 		!pContext->bAccessibilityFlushing ) xuiInternalStateChangeFlush(pContext);
 }
 
-static bool __xuiAccessibleHasNodeProvider(xui_widget widget)
+bool xuiInternalAccessibilityHasNodeProvider(xui_widget widget)
 {
 	return widget->onAccessibleGet || (widget->pAccessibleOwned && widget->pAccessibleOwned->onNode);
 }
@@ -224,7 +224,7 @@ XUI_API int xuiInternalAccessibilitySetFocusResolver(xui_widget pWidget,
 	xui_internal_accessible_focus_proc onFocus)
 {
 	if ( !__xuiAccessibleValid(pWidget) ||
-	     (onFocus != NULL && !__xuiAccessibleHasNodeProvider(pWidget)) ) {
+	     (onFocus != NULL && !xuiInternalAccessibilityHasNodeProvider(pWidget)) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pWidget->onAccessibleFocus = onFocus;
@@ -402,7 +402,7 @@ XUI_API int xuiWidgetGetAccessibleNode(xui_widget pWidget, int iIndex, xui_acces
 		iMutation != pWidget->iAccessibleMutationGeneration ) iRet = XUI_ERROR_INVALID_ARGUMENT;
 	if ( iRet == XUI_OK ) {
 		xui_widget pFocusTarget = __xuiAccessibleEditTarget(pWidget);
-		bool hasProvider = __xuiAccessibleHasNodeProvider(pWidget);
+		bool hasProvider = xuiInternalAccessibilityHasNodeProvider(pWidget);
 		int bRootNode = !hasProvider || iIndex == 0;
 		if ( tNode.sName == NULL ) tNode.sName = pWidget->sAccessibleName;
 		if ( tNode.sDescription == NULL ) tNode.sDescription = pWidget->sAccessibleDescription;
@@ -533,7 +533,7 @@ XUI_API int xuiWidgetPerformAccessibleAction(xui_widget pWidget, uint64_t iNodeI
 	} else if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS && (iNodeId == 0 || iNodeId == 1) ) {
 		xui_widget pTarget = __xuiAccessibleEditTarget(pWidget);
 		iRet = pTarget != NULL ? xuiSetFocusWidget(pContext, pTarget) : XUI_ERROR_INVALID_ARGUMENT;
-	} else if ( !__xuiAccessibleHasNodeProvider(pWidget) && (iNodeId == 0 || iNodeId == 1) &&
+	} else if ( !xuiInternalAccessibilityHasNodeProvider(pWidget) && (iNodeId == 0 || iNodeId == 1) &&
 		iAction >= 1 && iAction <= XUI_ACCESSIBLE_ACTION_CLOSE ) {
 		memset(&tNode, 0, sizeof(tNode));
 		tNode.iSize = sizeof(tNode);
@@ -640,6 +640,18 @@ void xuiInternalAccessibilityQueue(xui_widget pWidget, int iEventType)
 		xui_widget pHost = xuiInternalEditHost(pWidget);
 		if ( pHost != pWidget ) xuiInternalAccessibilityQueue(pHost, iEventType);
 	}
+}
+
+void xuiInternalAccessibilityQueueRadioValueChange(xui_widget pWidget, int bWasChecked)
+{
+#if defined(_WIN32)
+	if ( __xuiAccessibleValid(pWidget) &&
+		!(pWidget->iPendingAccessibilityEvents & XUI_A11Y_BIT(XUI_ACCESSIBLE_EVENT_VALUE_CHANGED)) )
+		xuiInternalNativeAccessibilityTrackRadioSelection(pWidget, bWasChecked);
+#else
+	(void)bWasChecked;
+#endif
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 }
 
 void xuiInternalAccessibilityDetach(xui_widget pWidget)

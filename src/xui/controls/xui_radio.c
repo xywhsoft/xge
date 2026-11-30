@@ -2,6 +2,7 @@
 #if XUI_ENABLE_RADIO
 #include "xui_internal.h"
 #include "xui_choice_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 #include "xui_text_internal.h"
 
@@ -726,20 +727,18 @@ int xuiInternalRadioGroupMoveSelection(xui_widget pWidget, int iDirection)
 #endif
 static int __xuiRadioSetCheckedInternal(xui_widget pWidget, xui_radio_data_t* pData, int bChecked, int bNotify, int bFromGroup)
 {
-	xui_widget pGroup;
 	int bOldChecked;
-	int iIndex;
 	int iRet;
 
 	bChecked = (bChecked != 0);
 #if XUI_ENABLE_RADIO_GROUP
 	if ( !bFromGroup ) {
-		pGroup = __xuiRadioFindGroup(pWidget);
+		xui_widget pGroup = __xuiRadioFindGroup(pWidget);
 		if ( bChecked && (pGroup != NULL) ) {
 			return __xuiRadioGroupSelectRadioInternal(pGroup, pWidget, bNotify);
 		}
 		if ( !bChecked && (pGroup != NULL) ) {
-			iIndex = __xuiRadioGroupIndexOf(pGroup, pWidget);
+			int iIndex = __xuiRadioGroupIndexOf(pGroup, pWidget);
 			if ( xuiRadioGroupGetSelectedIndex(pGroup) == iIndex ) {
 				return __xuiRadioGroupSelectRadioInternal(pGroup, NULL, bNotify);
 			}
@@ -759,7 +758,7 @@ static int __xuiRadioSetCheckedInternal(xui_widget pWidget, xui_radio_data_t* pD
 		return iRet;
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	xuiInternalAccessibilityQueueRadioValueChange(pWidget, bOldChecked);
 	if ( bNotify ) {
 		__xuiRadioNotify(pWidget, pData);
 		if ( !__xuiRadioDataAlive(pWidget, pData) ) return XUI_OK;
@@ -1153,12 +1152,24 @@ static int __xuiRadioAccessibleNode(xui_widget pWidget, xui_accessible_node_t* p
 		xuiWidgetGetAccessibleName(pWidget) : pData->sText;
 	pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
 	pNode->sValue = pData->bChecked ? "true" : "false";
-	if ( pData->bChecked ) pNode->iState |= XUI_ACCESSIBLE_STATE_CHECKED;
-	pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE);
+	pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
+	if ( pData->bChecked ) pNode->iState |= XUI_ACCESSIBLE_STATE_CHECKED | XUI_ACCESSIBLE_STATE_SELECTED;
+	pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE) |
+		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION);
 	return XUI_OK;
 }
 
-static const xui_internal_accessibility_adapter_t g_xuiRadioAccessible = {.getNode = __xuiRadioAccessibleNode, .performAction = NULL};
+static int __xuiRadioAccessibleAction(xui_widget pWidget, int iAction, const void* pData)
+{
+	xui_radio_data_t* pRadio = __xuiRadioGetData(pWidget);
+	if ( pRadio == NULL || iAction != XUI_ACCESSIBLE_ACTION_SET_SELECTION || pData != NULL )
+		return XUI_ERROR_UNSUPPORTED;
+	return __xuiRadioSetCheckedInternal(pWidget, pRadio, 1, 1, 0);
+}
+
+static const xui_internal_accessibility_adapter_t g_xuiRadioAccessible = {
+	.getNode = __xuiRadioAccessibleNode, .performAction = __xuiRadioAccessibleAction
+};
 
 XUI_API xui_widget_type xuiRadioGetType(xui_context pContext)
 {

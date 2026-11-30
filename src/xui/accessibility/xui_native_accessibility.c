@@ -43,6 +43,7 @@ struct native_node {
     uint64_t id;
     LONG serial;
     int host;
+    int radio_selection_before; /* 0 = untracked; 1 = unchecked; 2 = checked */
     native_node* next;
 };
 struct native_bridge {
@@ -277,6 +278,32 @@ static int selection_container_role(int role)
         role == XUI_ACCESSIBLE_ROLE_TABLE || role == XUI_ACCESSIBLE_ROLE_TAB_LIST ||
         role == XUI_ACCESSIBLE_ROLE_RADIO_GROUP;
 }
+static int is_radio_group(xui_widget widget)
+{
+#if XUI_ENABLE_RADIO_GROUP
+    if (widget) {
+        xui_widget_type type = xuiWidgetFindType(xuiWidgetGetContext(widget), "radiogroup");
+        return type && xuiWidgetIsType(widget, type);
+    }
+#else
+    (void)widget;
+#endif
+    return 0;
+}
+static xui_widget radio_group_parent(native_node* n)
+{
+    xui_widget parent = n->id == 1 ? xuiWidgetGetParent(n->widget) : NULL;
+    return is_radio_group(parent) ? parent : NULL;
+}
+static xui_widget radio_group_selection(xui_widget group)
+{
+#if XUI_ENABLE_RADIO_GROUP
+    if (group) return xuiRadioGroupGetSelectedWidget(group);
+#else
+    (void)group;
+#endif
+    return NULL;
+}
 static HRESULT STDMETHODCALLTYPE options(IRawElementProviderSimple* p, enum ProviderOptions* out)
 { (void)p; if (!out) return E_POINTER;
     *out = ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading; return S_OK; }
@@ -293,7 +320,7 @@ static HRESULT STDMETHODCALLTYPE patterns(IRawElementProviderSimple* p, PATTERNI
             hr = native_query(n, &IID_IValueProvider, (void**)out);
         else if (id == UIA_InvokePatternId && (a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE)))
             hr = native_query(n, &IID_IInvokeProvider, (void**)out);
-        else if (id == UIA_TogglePatternId &&
+        else if (id == UIA_TogglePatternId && a.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON &&
             (a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE)))
             hr = native_query(n, &IID_IToggleProvider, (void**)out);
         else if (id == UIA_RangeValuePatternId && a.tRange.iSize >= sizeof(a.tRange))
@@ -629,16 +656,54 @@ static HRESULT STDMETHODCALLTYPE range_large(IRangeValueProvider* p, double* out
 { return range_get(p, out, 3); }
 static HRESULT STDMETHODCALLTYPE range_small(IRangeValueProvider* p, double* out)
 { return range_get(p, out, 4); }
-static HRESULT STDMETHODCALLTYPE selection_item_select(ISelectionItemProvider* p)
+enum selection_item_operation { ITEM_SELECT, ITEM_ADD, ITEM_REMOVE };
+static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_item_operation operation)
 {
-    native_node* n = NODE(ISelectionItemProvider, selection_item, p); xui_context context; HRESULT hr;
+    native_node* n = NODE(ISelectionItemProvider, selection_item, p);
+    xui_context context;
+    xui_accessible_node_t a;
+    xui_widget group, selected;
+    HRESULT hr;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
-    return native_end(context, act(n, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL));
+    hr = read_node(n, &a);
+    if (FAILED(hr)) return native_end(context, hr);
+    if (a.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON && operation != ITEM_SELECT)
+        return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);
+    if (a.iState & XUI_ACCESSIBLE_STATE_DISABLED)
+        return native_end(context, (HRESULT)UIA_E_ELEMENTNOTENABLED);
+    if (a.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON)
+        return native_end(context, action_result(xuiWidgetPerformAccessibleAction(n->widget,
+            n->id, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL)));
+    if (a.iState & XUI_ACCESSIBLE_STATE_READONLY)
+        return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);
+    if (operation == ITEM_REMOVE ? !(a.iState & XUI_ACCESSIBLE_STATE_SELECTED) :
+        (a.iState & XUI_ACCESSIBLE_STATE_SELECTED))
+        return native_end(context, S_OK);
+    if (!(a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION)))
+        return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);
+    group = operation == ITEM_SELECT ? NULL : radio_group_parent(n);
+    selected = radio_group_selection(group);
+    if (operation == ITEM_REMOVE) {
+        /* A real RadioGroup can be cleared; a standalone radio cannot be toggled off. */
+        hr = (HRESULT)UIA_E_INVALIDOPERATION;
+#if XUI_ENABLE_RADIO_GROUP
+        if (group && selected == n->widget)
+            hr = action_result(xuiRadioGroupSetSelectedWidget(group, NULL));
+#endif
+    } else if (operation == ITEM_ADD && selected && selected != n->widget) {
+        hr = (HRESULT)UIA_E_INVALIDOPERATION;
+    } else {
+        hr = action_result(xuiWidgetPerformAccessibleAction(n->widget, n->id,
+            XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL));
+    }
+    return native_end(context, hr);
 }
+static HRESULT STDMETHODCALLTYPE selection_item_select(ISelectionItemProvider* p)
+{ return selection_item_action(p, ITEM_SELECT); }
 static HRESULT STDMETHODCALLTYPE selection_item_add(ISelectionItemProvider* p)
-{ (void)p; return (HRESULT)UIA_E_INVALIDOPERATION; }
+{ return selection_item_action(p, ITEM_ADD); }
 static HRESULT STDMETHODCALLTYPE selection_item_remove(ISelectionItemProvider* p)
-{ (void)p; return (HRESULT)UIA_E_INVALIDOPERATION; }
+{ return selection_item_action(p, ITEM_REMOVE); }
 static HRESULT STDMETHODCALLTYPE selection_item_selected(ISelectionItemProvider* p, BOOL* out)
 {
     native_node* n = NODE(ISelectionItemProvider, selection_item, p); xui_context context;
@@ -654,13 +719,22 @@ static HRESULT STDMETHODCALLTYPE selection_item_container(ISelectionItemProvider
     IRawElementProviderSimple** out)
 {
     native_node* n = NODE(ISelectionItemProvider, selection_item, p); xui_context context;
-    xui_accessible_node_t a; native_node* parent; HRESULT hr;
+    xui_accessible_node_t a; native_node* parent = NULL; HRESULT hr;
     if (!out) return E_POINTER;
     *out = NULL;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
     hr = read_node(n, &a);
     if (SUCCEEDED(hr)) {
-        parent = parent_node(n, &a);
+        if (a.iRole == XUI_ACCESSIBLE_ROLE_RADIO_BUTTON) {
+            xui_widget group = radio_group_parent(n);
+            xui_accessible_node_t container = {0};
+            container.iSize = sizeof(container);
+            if (group && xuiWidgetGetAccessibleNode(group, 0, &container) == XUI_OK &&
+                container.iRole == XUI_ACCESSIBLE_ROLE_RADIO_GROUP) {
+                parent = provider(n->bridge, group, container.iId, 0);
+                if (!parent) hr = E_OUTOFMEMORY;
+            }
+        } else parent = parent_node(n, &a);
         if (parent) { *out = &parent->simple; native_addref(parent); }
     }
     return native_end(context, hr);
@@ -806,6 +880,16 @@ XUI_API void xuiInternalNativeAccessibilityResetWidget(xui_widget widget)
         }
     }
 }
+void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget widget, int was_checked)
+{
+    native_bridge* b;
+    if (!uia_listening || !uia_listening() || xuiInternalAccessibilityHasNodeProvider(widget)) return;
+    for (b = bridges; b; b = b->next) if (b->context == widget->pContext) {
+        native_node* node = provider(b, widget, 1, 0);
+        if (node) node->radio_selection_before = was_checked ? 2 : 1;
+        return;
+    }
+}
 static native_node* event_node(native_bridge* bridge, xui_widget widget,
     const xui_accessibility_event_t* event)
 {
@@ -853,9 +937,26 @@ static void raise_double_property(native_node* node, PROPERTYID property_id, dou
     VariantInit(&value); value.vt = VT_R8; value.dblVal = value_number;
     raise_property(node, property_id, &value);
 }
+static void raise_radio_selection(native_node* node, uint32_t state, int before)
+{
+    VARIANT old_value, new_value;
+    int selected = (state & XUI_ACCESSIBLE_STATE_SELECTED) != 0;
+    if (!before || selected == (before == 2)) return;
+    VariantInit(&old_value); VariantInit(&new_value);
+    old_value.vt = new_value.vt = VT_BOOL;
+    old_value.boolVal = selected ? VARIANT_FALSE : VARIANT_TRUE;
+    new_value.boolVal = selected ? VARIANT_TRUE : VARIANT_FALSE;
+    (void)uia_property(&node->simple, UIA_SelectionItemIsSelectedPropertyId, old_value, new_value);
+    if (!node->widget || !xuiInternalWidgetIsValid(node->widget)) return;
+    if (selected)
+        (void)uia_event(&node->simple, UIA_SelectionItem_ElementSelectedEventId);
+    else if (!radio_group_selection(radio_group_parent(node)))
+        (void)uia_event(&node->simple, UIA_SelectionItem_ElementRemovedFromSelectionEventId);
+}
 static void raise_semantic_event(native_node* node, const xui_accessibility_event_t* event)
 {
     xui_accessible_node_t accessible = {0};
+    int default_radio;
     HRESULT hr;
     if (event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) {
         (void)uia_structure(&node->simple, StructureChangeType_ChildrenInvalidated, NULL, 0);
@@ -876,12 +977,18 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
     accessible.iSize = sizeof(accessible);
     hr = read_node(node, &accessible);
     if (FAILED(hr)) return;
+    default_radio = accessible.iRole == XUI_ACCESSIBLE_ROLE_RADIO_BUTTON &&
+        node->widget && !xuiInternalAccessibilityHasNodeProvider(node->widget);
     if (event->iType == XUI_ACCESSIBLE_EVENT_NODE_CHANGED) {
         raise_text_property(node, UIA_NamePropertyId, accessible.sName);
         if (node->bridge->context)
             raise_text_property(node, UIA_HelpTextPropertyId, accessible.sDescription);
     } else if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
-        if (accessible.tRange.iSize >= sizeof(accessible.tRange))
+        int selection_before = node->radio_selection_before;
+        node->radio_selection_before = 0;
+        if (default_radio)
+            raise_radio_selection(node, accessible.iState, selection_before);
+        else if (accessible.tRange.iSize >= sizeof(accessible.tRange))
             raise_double_property(node, UIA_RangeValueValuePropertyId, accessible.tRange.fValue);
         else if (!(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED))
             raise_text_property(node, UIA_ValueValuePropertyId, accessible.sValue);
@@ -892,7 +999,7 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
     } else if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED) {
         raise_bool_property(node, UIA_IsEnabledPropertyId,
             !(accessible.iState & XUI_ACCESSIBLE_STATE_DISABLED));
-        if (node->bridge->context &&
+        if (node->bridge->context && accessible.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON &&
             (accessible.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE)))
             raise_int_property(node, UIA_ToggleToggleStatePropertyId,
                 (accessible.iState & XUI_ACCESSIBLE_STATE_MIXED) ? ToggleState_Indeterminate :
@@ -904,7 +1011,8 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
                 (accessible.iState & XUI_ACCESSIBLE_STATE_EXPANDED) ? ExpandCollapseState_Expanded :
                 (accessible.iState & XUI_ACCESSIBLE_STATE_COLLAPSED) ? ExpandCollapseState_Collapsed :
                 ExpandCollapseState_LeafNode);
-        if (node->bridge->context && (accessible.iState & XUI_ACCESSIBLE_STATE_SELECTABLE))
+        if (node->bridge->context && !default_radio &&
+            (accessible.iState & XUI_ACCESSIBLE_STATE_SELECTABLE))
             raise_bool_property(node, UIA_SelectionItemIsSelectedPropertyId,
                 (accessible.iState & XUI_ACCESSIBLE_STATE_SELECTED) != 0);
     }
