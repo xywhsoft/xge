@@ -164,6 +164,284 @@ static int __xuiBreadcrumbTestSetItemsOomPreserves(xui_widget pBreadcrumb)
 		strcmp(xuiBreadcrumbGetItemText(pBreadcrumb, 0), "Workspace") == 0;
 }
 
+typedef struct breadcrumb_popup_test_t {
+	xui_widget pPopup;
+	int iCalls;
+	int iIndex;
+	int iValue;
+	float fX;
+	float fY;
+} breadcrumb_popup_test_t;
+
+static int breadcrumb_open_popup(xui_widget pWidget, int iIndex, int iValue,
+	float fX, float fY, void* pUser)
+{
+	breadcrumb_popup_test_t* pState = pUser;
+	int iRet;
+	(void)pWidget;
+	pState->iCalls++;
+	pState->iIndex = iIndex;
+	pState->iValue = iValue;
+	pState->fX = fX;
+	pState->fY = fY;
+	iRet = xuiPopupSetAnchorRect(pState->pPopup, (xui_rect_t){fX, fY, 1, 1});
+	if ( iRet == XUI_OK ) iRet = xuiPopupSetOpen(pState->pPopup, 1);
+	return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+}
+
+#define BREADCRUMB_REGRESSION(expr, msg) do { \
+	if ( !(expr) ) { printf("breadcrumb regression failed: %s\n", (msg)); iFailed = 1; } \
+} while ( 0 )
+
+static xui_rect_t breadcrumb_replace_on_focus(xui_widget pWidget, void* pUser)
+{
+	int* pArmed = pUser;
+	if ( *pArmed ) {
+		*pArmed = 0;
+		(void)xuiBreadcrumbSetItem(pWidget, 0, "First long label", 1, 44);
+	}
+	return xuiWidgetGetWorldRect(pWidget);
+}
+
+static xui_text_measure_proc g_onBreadcrumbMeasure;
+
+static int breadcrumb_invalid_measure(xui_proxy pProxy, const xui_text_item_t* pText, xui_vec2_t* pSize)
+{
+	if ( strcmp(pText->sText, "Bad metrics") != 0 ) return g_onBreadcrumbMeasure(pProxy, pText, pSize);
+	*pSize = (xui_vec2_t){NAN, INFINITY};
+	return XUI_OK;
+}
+
+static bool breadcrumb_owner_count(const void* pRaw, size_t* pCount)
+{
+	*pCount = *(const size_t*)pRaw;
+	return true;
+}
+
+static bool breadcrumb_owner_trace(const void* pRaw, xrtownershipvisitor onVisit, void* pUser)
+{
+	(void)pRaw;
+	(void)onVisit;
+	(void)pUser;
+	return true;
+}
+
+static bool breadcrumb_owner_hold(const void* pRaw)
+{
+	++*(size_t*)pRaw;
+	return true;
+}
+
+static bool breadcrumb_owner_drop(const void* pRaw)
+{
+	--*(size_t*)pRaw;
+	return true;
+}
+
+static int breadcrumb_icon_finalize(xui_proxy pProxy, void* pPayload)
+{
+	(void)pProxy;
+	++**(int**)pPayload;
+	return XUI_OK;
+}
+
+static int breadcrumb_owned_separator_regression(void)
+{
+	static const xrtownershipops tOps = {breadcrumb_owner_count, breadcrumb_owner_trace};
+	size_t iRefs = 1;
+	xui_callback_owner_t tOwner = {{&iRefs, &tOps}, breadcrumb_owner_hold, breadcrumb_owner_drop};
+	xui_test_proxy_state_t tBackend;
+	xui_context_desc_t tOptions = {.iSize=sizeof(tOptions), .iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED};
+	xui_proxy pProxy = NULL;
+	xui_context pContext = NULL;
+	xui_widget pTrail = NULL;
+	xui_surface pIcon = NULL;
+	void* pPayload;
+	int iDrops = 0, iFailed = 0, bPublished = 0, bCallerReleased = 0;
+
+	xuiTestProxyInit(&tBackend);
+	XUI_TEST_CHECK(xuiProxyCreateOwned(&tBackend.tProxy, &tOwner, &pProxy) == XUI_OK &&
+		xuiCreateOwnedEx(pProxy, &tOptions, &pContext) == XUI_OK &&
+		xuiBreadcrumbCreate(pContext, &pTrail, NULL) == XUI_OK, "create owned breadcrumb context");
+	XUI_TEST_CHECK(xuiSurfaceCreateOwned(pProxy, sizeof(int*), breadcrumb_icon_finalize, &pIcon, &pPayload) ==
+		XUI_OK, "create owned breadcrumb separator surface");
+	*(int**)pPayload = &iDrops;
+	XUI_TEST_CHECK(xuiBreadcrumbSetSeparatorIcon(pTrail, pIcon, (xui_rect_t){0, 0, 12, 12}, 12) == XUI_OK,
+		"retain separator surface in breadcrumb");
+	bPublished = 1;
+	XUI_TEST_CHECK(xuiSurfaceReleaseChecked(pIcon) == XUI_OK, "release caller separator reference");
+	bCallerReleased = 1;
+	XUI_TEST_CHECK(iDrops == 0, "separator only retained by breadcrumb slot");
+	XUI_TEST_CHECK(xuiBreadcrumbSetSeparator(pTrail, ">") == XUI_OK &&
+		xuiBreadcrumbGetSeparatorIcon(pTrail) == NULL && strcmp(xuiBreadcrumbGetSeparator(pTrail), ">") == 0,
+		"switch owned icon separator to text");
+	BREADCRUMB_REGRESSION(iDrops == 1, "switch to text retires the owned separator exactly once");
+
+cleanup:
+	if ( pTrail != NULL ) xuiWidgetDestroy(pTrail);
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( pIcon != NULL && (!bCallerReleased || (bPublished && iDrops == 0)) ) {
+		(void)xuiSurfaceReleaseChecked(pIcon);
+	}
+	if ( pProxy != NULL ) (void)xuiProxyReleaseChecked(pProxy);
+	return iFailed;
+}
+
+static int breadcrumb_desktop_regressions(xui_context pContext, xui_widget pRoot,
+	xui_test_proxy_state_t* pProxy, xui_surface pTarget, const xui_rect_i_t* pDamage)
+{
+	xui_widget pClip = NULL, pTrail = NULL, pBlur = NULL;
+	breadcrumb_popup_test_t tPopup = {0};
+	xui_breadcrumb_test_events_t tClick = {0};
+	xui_breadcrumb_item_t arrItems[] = {{"First long label", 1, 11}, {"Second", 1, 22}};
+	xui_breadcrumb_desc_t tDesc = {.iSize=sizeof(tDesc), .pItems=arrItems, .iItemCount=2};
+	xui_popup_desc_t tPopupDesc = {.iSize=sizeof(tPopupDesc), .bModal=1,
+		.fContentWidth=90, .fContentHeight=42};
+	xui_accessible_node_t tNode = {.iSize=sizeof(tNode)};
+	xui_event_t tDown = {.iSize=sizeof(tDown), .iType=XUI_EVENT_POINTER_DOWN,
+		.iButton=XUI_POINTER_BUTTON_LEFT, .iButtons=XUI_POINTER_BUTTON_LEFT,
+		.iPointerType=XUI_POINTER_TYPE_MOUSE, .iPointerId=XUI_POINTER_ID_MOUSE, .fX=345, .fY=108};
+	xui_event_t tUp;
+	xui_layout_t tLayout;
+	xui_vec2_t tSize;
+	xui_rect_t tItem;
+	uint32_t iFlags;
+	int iFailed = 0, iMeasures, iClicks, iCalls, iRet, bReplaceOnFocus = 1;
+
+	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pClip) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pClip) == XUI_OK &&
+		xuiBreadcrumbCreate(pContext, &pTrail, &tDesc) == XUI_OK &&
+		xuiWidgetAddChild(pClip, pTrail) == XUI_OK, "create desktop breadcrumb fixture");
+	tLayout = xuiWidgetGetLayout(pClip);
+	tLayout.iOverflow = XUI_OVERFLOW_HIDDEN;
+	XUI_TEST_CHECK(xuiWidgetSetLayout(pClip, &tLayout) == XUI_OK &&
+		xuiWidgetSetRect(pClip, (xui_rect_t){330, 95, 180, 70}) == XUI_OK &&
+		xuiWidgetSetRect(pTrail, (xui_rect_t){0, 0, 175, 36}) == XUI_OK &&
+		xuiBreadcrumbSetClick(pTrail, __xuiBreadcrumbTestClick, &tClick) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pTrail) == XUI_OK &&
+		xuiRender(pContext, pTarget, pDamage, 1) == XUI_OK, "prepare desktop breadcrumb fixture");
+
+	XUI_TEST_CHECK(xuiInputKeyDown(pContext, XUI_KEY_END, 0) == XUI_OK &&
+		xuiInputKeyDown(pContext, XUI_KEY_SPACE, 0) == XUI_OK &&
+		xuiBreadcrumbGetActiveIndex(pTrail) == 1 &&
+		xuiWidgetSetRect(pTrail, (xui_rect_t){0, 0, 44, 36}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK &&
+		xuiInputKeyUp(pContext, XUI_KEY_SPACE, 0) == XUI_OK, "shrink between key down and up");
+	BREADCRUMB_REGRESSION(tClick.iClickCount == 0 && xuiBreadcrumbGetActiveIndex(pTrail) == -1,
+		"key release cannot activate a newly clipped item");
+	XUI_TEST_CHECK(xuiRender(pContext, pTarget, pDamage, 1) == XUI_OK, "render narrow breadcrumb");
+	{
+		xui_surface pCache = xuiWidgetGetCacheSurface(pTrail, 0);
+		BREADCRUMB_REGRESSION(pCache != NULL && strcmp(xuiTestSurfaceGetLastText(pCache), arrItems[0].sText) == 0 &&
+			xuiTestSurfaceGetLastTextRect(pCache).fW == 44,
+			"draw the clipped label only, without drawing hidden separator or second label");
+	}
+	iClicks = tClick.iClickCount;
+	BREADCRUMB_REGRESSION(xuiInputKeyDown(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		xuiInputKeyUp(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		tClick.iClickCount == iClicks + 1 && tClick.iLastValue == 11,
+		"activation recovers to a visible item without an extra arrow key");
+	BREADCRUMB_REGRESSION(xuiInputKeyDownEx(pContext, XUI_KEY_ESCAPE, 0, &iFlags) == XUI_OK &&
+		(iFlags & XUI_INPUT_RESULT_CONSUMED) == 0, "idle Escape is not swallowed");
+	BREADCRUMB_REGRESSION(xuiInputKeyDown(pContext, XUI_KEY_ENTER, XUI_MOD_CTRL) == XUI_OK &&
+		xuiInputKeyUpEx(pContext, XUI_KEY_ENTER, XUI_MOD_CTRL, &iFlags) == XUI_OK &&
+		(iFlags & XUI_INPUT_RESULT_CONSUMED) == 0, "unhandled modified Enter release is not swallowed");
+
+	XUI_TEST_CHECK(xuiWidgetSetRect(pTrail, (xui_rect_t){-18, -6, 175, 36}) == XUI_OK &&
+		xuiWidgetSetRect(pClip, (xui_rect_t){330, 95, 70, 20}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "clip by ancestor on three edges");
+	BREADCRUMB_REGRESSION(xuiWidgetGetAccessibleNode(pTrail, 1, &tNode) == XUI_OK &&
+		strcmp(tNode.sName, arrItems[0].sText) == 0 &&
+		tNode.tBounds.fX == 330 && tNode.tBounds.fY == 95 && tNode.tBounds.fH == 20 &&
+		tNode.tBounds.fX + tNode.tBounds.fW <= 400,
+		"partial item reports visible world bounds and full accessible label");
+	tNode = (xui_accessible_node_t){.iSize=sizeof(tNode)};
+	BREADCRUMB_REGRESSION(xuiWidgetGetAccessibleNode(pTrail, 2, &tNode) == XUI_OK &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && tNode.iActions == 0 &&
+		xuiWidgetPerformAccessibleAction(pTrail, 3, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) ==
+			XUI_ERROR_INVALID_STATE, "ancestor-clipped item is offscreen and cannot activate");
+	iClicks = tClick.iClickCount;
+	XUI_TEST_CHECK(__xuiBreadcrumbTestPressAt(pContext, 335, 102) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pTrail &&
+		__xuiBreadcrumbTestReleaseAt(pContext, 326, 102) == XUI_OK,
+		"captured pointer reaches outside ancestor clip");
+	BREADCRUMB_REGRESSION(tClick.iClickCount == iClicks, "capture release on hidden pixels is not a click");
+
+	tPopupDesc.pOwner = pTrail;
+	XUI_TEST_CHECK(xuiPopupCreate(pContext, &tPopup.pPopup, &tPopupDesc) == XUI_OK &&
+		xuiOverlayAttach(pContext, pTrail, tPopup.pPopup, XUI_LAYER_POPUP, 0) == XUI_OK &&
+		xuiBreadcrumbSetContextMenu(pTrail, breadcrumb_open_popup, &tPopup) == XUI_OK,
+		"set actual popup as breadcrumb context callback");
+	BREADCRUMB_REGRESSION(xuiInputKeyDown(pContext, XUI_KEY_CONTEXT_MENU, 0) == XUI_OK &&
+		tPopup.iCalls == 1 && tPopup.iIndex == 0 && tPopup.iValue == 11 &&
+		tPopup.fX == 330 && tPopup.fY == 115 && xuiPopupIsOpen(tPopup.pPopup),
+		"Menu key opens popup at visible item edge");
+	BREADCRUMB_REGRESSION(xuiInputKeyDown(pContext, XUI_KEY_ESCAPE, 0) == XUI_OK &&
+		!xuiPopupIsOpen(tPopup.pPopup) && xuiGetFocusWidget(pContext) == pTrail,
+		"Escape closes callback popup and restores breadcrumb focus");
+	iCalls = tPopup.iCalls;
+	BREADCRUMB_REGRESSION(xuiInputKeyDown(pContext, XUI_KEY_F10, XUI_MOD_SHIFT) == XUI_OK &&
+		tPopup.iCalls == iCalls + 1 && tPopup.iIndex == 0 && xuiPopupIsOpen(tPopup.pPopup),
+		"Shift+F10 opens the same context popup once");
+	(void)xuiPopupSetOpen(tPopup.pPopup, 0);
+	iCalls = tPopup.iCalls;
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 342, 104, XUI_POINTER_BUTTON_RIGHT,
+		XUI_POINTER_BUTTON_RIGHT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiInputPointerUp(pContext, 342, 104, XUI_POINTER_BUTTON_RIGHT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK, "right-click context dispatch");
+	BREADCRUMB_REGRESSION(tPopup.iCalls == iCalls + 1 && tPopup.iIndex == 0 &&
+		tPopup.fX == 342 && tPopup.fY == 104 && xuiPopupIsOpen(tPopup.pPopup),
+		"pointer popup uses pointer coordinates, not keyboard anchor");
+	(void)xuiPopupSetOpen(tPopup.pPopup, 0);
+
+	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){330, 95, 180, 70}) == XUI_OK &&
+		xuiWidgetSetRect(pTrail, (xui_rect_t){0, 0, 175, 36}) == XUI_OK &&
+		xuiRender(pContext, pTarget, pDamage, 1) == XUI_OK, "restore desktop breadcrumb width");
+	iMeasures = xuiTestProxyGetTextMeasureCount(pProxy);
+	XUI_TEST_CHECK(xuiBreadcrumbSetItem(pTrail, 0, arrItems[0].sText, 1, 33) == XUI_OK &&
+		xuiRender(pContext, pTarget, pDamage, 1) == XUI_OK, "change only item value");
+	BREADCRUMB_REGRESSION(xuiTestProxyGetTextMeasureCount(pProxy) == iMeasures,
+		"changing only item metadata does not remeasure its text");
+	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pBlur) == XUI_OK &&
+		xuiWidgetAddChild(pClip, pBlur) == XUI_OK && xuiWidgetSetFocusable(pBlur, 1) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pBlur) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiWidgetSetImeMode(pTrail, XUI_IME_ENABLED) == XUI_OK &&
+		xuiWidgetSetImeCandidateRect(pTrail, breadcrumb_replace_on_focus, &bReplaceOnFocus) == XUI_OK,
+		"focus another widget before reentrant item replacement");
+	iClicks = tClick.iClickCount;
+	tDown.pTarget = pTrail;
+	tUp = tDown;
+	tUp.iType = XUI_EVENT_POINTER_UP;
+	tUp.iButtons = 0;
+	XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tDown) >= 0 && xuiDispatchEvent(pContext, &tUp) >= 0 &&
+		xuiBreadcrumbGetItemValue(pTrail, 0) == 44, "focus synchronously replaces the pressed item");
+	BREADCRUMB_REGRESSION(tClick.iClickCount == iClicks, "focus callback cannot transfer a press to replacement item");
+	iClicks = tClick.iClickCount;
+	BREADCRUMB_REGRESSION(xuiDispatchEvent(pContext, &tDown) >= 0 && xuiDispatchEvent(pContext, &tUp) >= 0 &&
+		tClick.iClickCount == iClicks + 1 && tClick.iLastValue == 44,
+		"a fresh press can activate the replacement item");
+	XUI_TEST_CHECK(xuiBreadcrumbSetItem(pTrail, 0, "A", 1, 33) == XUI_OK,
+		"replace the first label without rendering");
+	tItem = xuiBreadcrumbGetItemRect(pTrail, 1);
+	BREADCRUMB_REGRESSION(tItem.fX > 0 && tItem.fX < 50,
+		"geometry getter sees updated item layout without requiring a paint");
+	XUI_TEST_CHECK(xuiBreadcrumbSetItems(pTrail, arrItems, 1) == XUI_OK &&
+		xuiBreadcrumbSetSeparatorIcon(pTrail, pTarget, (xui_rect_t){0}, 100) == XUI_OK &&
+		xuiWidgetMeasureContent(pTrail, (xui_vec2_t){XUI_LAYOUT_UNBOUNDED, XUI_LAYOUT_UNBOUNDED},
+		&tSize) == XUI_OK, "measure single item with configured separator");
+	BREADCRUMB_REGRESSION(tSize.fY == 32, "undrawn separator does not inflate single-item height");
+	XUI_TEST_CHECK(xuiBreadcrumbSetItem(pTrail, 0, "Bad metrics", 1, 99) == XUI_OK &&
+		xuiBreadcrumbSetSeparator(pTrail, "/") == XUI_OK, "set up invalid measurement test");
+	iRet = xuiWidgetMeasureContent(pTrail, (xui_vec2_t){XUI_LAYOUT_UNBOUNDED, XUI_LAYOUT_UNBOUNDED}, &tSize);
+	BREADCRUMB_REGRESSION(iRet == XUI_OK && tSize.fX == 88 && tSize.fY == 32,
+		"non-finite proxy measurement falls back for both width and height");
+
+cleanup:
+	if ( tPopup.pPopup != NULL ) xuiWidgetDestroy(tPopup.pPopup);
+	if ( pClip != NULL ) xuiWidgetDestroy(pClip);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -207,6 +485,8 @@ int main(void)
 	tEvents.iLastIndex = -1;
 	tEvents.iLastValue = 0;
 	xuiTestProxyInit(&tState);
+	g_onBreadcrumbMeasure = tState.tProxy.textMeasure;
+	tState.tProxy.textMeasure = breadcrumb_invalid_measure;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
@@ -798,6 +1078,9 @@ int main(void)
 		XUI_TEST_CHECK(iRet == XUI_OK && tDestroy.iDestroyCount == 1 && tDestroy.pVictim == NULL,
 			"focus callback may destroy pressed breadcrumb");
 	}
+
+	iFailed |= breadcrumb_desktop_regressions(pContext, pRoot, &tState, pTarget, &tFullRect);
+	iFailed |= breadcrumb_owned_separator_regression();
 
 cleanup:
 	if ( pIcon != NULL ) {
