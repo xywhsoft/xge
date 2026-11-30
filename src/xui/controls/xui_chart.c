@@ -93,6 +93,7 @@ typedef struct xui_chart_data_t {
 	double fMaxX;
 	double fMinY;
 	double fMaxY;
+	int bDataRangeValid;
 	double fDataMinX;
 	double fDataMaxX;
 	double fDataMinY;
@@ -117,8 +118,6 @@ typedef struct xui_chart_data_t {
 	int bBrushing;
 	float fBrushStartX;
 	float fBrushStartY;
-	float fBrushCurrentX;
-	float fBrushCurrentY;
 	xui_path pScratchPath;
 	xui_vec2_t* pScratchPoints;
 	int iScratchPointCapacity;
@@ -543,7 +542,7 @@ static int __xuiChartPlotClipEnd(xui_proxy pProxy, xui_draw_context pDraw, xui_r
 	return bHadOldClip ? pProxy->drawClipSet(pProxy, pDraw, tOldClip) : pProxy->drawClipClear(pProxy, pDraw);
 }
 
-static void __xuiChartComputeRanges(xui_chart_data_t* pData)
+static void __xuiChartComputeDataRange(xui_chart_data_t* pData)
 {
 	double fMinX;
 	double fMaxX;
@@ -659,16 +658,8 @@ static void __xuiChartComputeRanges(xui_chart_data_t* pData)
 		}
 	}
 	if ( !bAny ) {
-		pData->fDataMinX = pData->fMinX = 0.0;
-		pData->fDataMaxX = pData->fMaxX = 1.0;
-		pData->fDataMinY = pData->fMinY = 0.0;
-		pData->fDataMaxY = pData->fMaxY = 1.0;
-		if ( pData->bViewRange ) {
-			pData->fMinX = pData->fViewMinX;
-			pData->fMaxX = pData->fViewMaxX;
-			pData->fMinY = pData->fViewMinY;
-			pData->fMaxY = pData->fViewMaxY;
-		}
+		pData->fDataMinX = pData->fDataMinY = 0.0;
+		pData->fDataMaxX = pData->fDataMaxY = 1.0;
 		return;
 	}
 	if ( bVerticalBar ) {
@@ -713,16 +704,22 @@ static void __xuiChartComputeRanges(xui_chart_data_t* pData)
 	}
 	__xuiChartExpandEqualRange(&fMinX, &fMaxX);
 	__xuiChartExpandEqualRange(&fMinY, &fMaxY);
-	pData->fDataMinX = pData->fMinX = fMinX;
-	pData->fDataMaxX = pData->fMaxX = fMaxX;
-	pData->fDataMinY = pData->fMinY = fMinY;
-	pData->fDataMaxY = pData->fMaxY = fMaxY;
-	if ( pData->bViewRange ) {
-		pData->fMinX = pData->fViewMinX;
-		pData->fMaxX = pData->fViewMaxX;
-		pData->fMinY = pData->fViewMinY;
-		pData->fMaxY = pData->fViewMaxY;
+	pData->fDataMinX = fMinX;
+	pData->fDataMaxX = fMaxX;
+	pData->fDataMinY = fMinY;
+	pData->fDataMaxY = fMaxY;
+}
+
+static void __xuiChartComputeRanges(xui_chart_data_t* pData)
+{
+	if ( !pData->bDataRangeValid ) {
+		__xuiChartComputeDataRange(pData);
+		pData->bDataRangeValid = 1;
 	}
+	pData->fMinX = pData->bViewRange ? pData->fViewMinX : pData->fDataMinX;
+	pData->fMaxX = pData->bViewRange ? pData->fViewMaxX : pData->fDataMaxX;
+	pData->fMinY = pData->bViewRange ? pData->fViewMinY : pData->fDataMinY;
+	pData->fMaxY = pData->bViewRange ? pData->fViewMaxY : pData->fDataMaxY;
 }
 
 static void __xuiChartClampPanAxis(double fDataMin, double fDataMax, double fPanMin, double fPanMax,
@@ -2099,8 +2096,7 @@ static int __xuiChartDrawSelection(xui_widget pWidget, xui_proxy pProxy, xui_dra
 			pLive->iVersion != pData->iVersion ) return XUI_OK;
 		sText[sizeof(sText) - 1u] = 0;
 		if ( sText[0] == 0 ) {
-			strncpy(sText, sDefault, sizeof(sText) - 1u);
-			sText[sizeof(sText) - 1u] = 0;
+			memcpy(sText, sDefault, strlen(sDefault) + 1u);
 		}
 		xuiInternalUtf8TrimIncomplete(sText);
 		tTip = xuiInternalSnapRect(tTip);
@@ -2146,6 +2142,7 @@ static int __xuiChartCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	}
 	iRet = __xuiChartEnsureRenderScratch(pOwnerData);
 	if ( iRet != XUI_OK ) return iRet;
+	__xuiChartComputeRanges(pOwnerData);
 	iRenderVersion = pOwnerData->iVersion;
 	tRenderData = *pOwnerData;
 	pData = &tRenderData;
@@ -2156,7 +2153,6 @@ static int __xuiChartCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	}
 	__xuiChartApplyStyleColors(pWidget, pData);
 	tContent = __xuiChartContentRect(pWidget);
-	__xuiChartComputeRanges(pData);
 	pData->tPlotRect = __xuiChartComputePlotRect(pWidget, pData);
 	__xuiChartTargetRect(pWidget, pData, &pData->tSelected);
 	__xuiChartTargetRect(pWidget, pData, &pData->tHover);
@@ -2598,6 +2594,48 @@ changed:
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
+static int __xuiChartUpdatePan(xui_widget pWidget, xui_chart_data_t* pData, float fX, float fY)
+{
+	double fDx, fDy, fMinX, fMaxX, fMinY, fMaxY;
+	int iRet;
+	if ( pData->tPlotRect.fW <= 0.0f || pData->tPlotRect.fH <= 0.0f ) return XUI_OK;
+	fDx = __xuiChartSaturatingScale(__xuiChartRangeSpan(pData->fPanMinX, pData->fPanMaxX),
+		-((double)fX - pData->fPanStartX) / pData->tPlotRect.fW);
+	fDy = __xuiChartSaturatingScale(__xuiChartRangeSpan(pData->fPanMinY, pData->fPanMaxY),
+		((double)fY - pData->fPanStartY) / pData->tPlotRect.fH);
+	fMinX = pData->fPanMinX;
+	fMaxX = pData->fPanMaxX;
+	fMinY = pData->fPanMinY;
+	fMaxY = pData->fPanMaxY;
+	if ( fDx != 0.0 ) __xuiChartClampPanAxis(pData->fDataMinX, pData->fDataMaxX, fMinX, fMaxX, fDx, &fMinX, &fMaxX);
+	if ( fDy != 0.0 ) __xuiChartClampPanAxis(pData->fDataMinY, pData->fDataMaxY, fMinY, fMaxY, fDy, &fMinY, &fMaxY);
+	if ( pData->fViewMinX == fMinX && pData->fViewMaxX == fMaxX &&
+	     pData->fViewMinY == fMinY && pData->fViewMaxY == fMaxY ) return XUI_OK;
+	iRet = __xuiChartSetViewRangeData(pData, fMinX, fMaxX, fMinY, fMaxY);
+	if ( iRet != XUI_OK ) return iRet;
+	return __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY,
+		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+
+static int __xuiChartUpdateBrush(xui_widget pWidget, xui_chart_data_t* pData, float fX, float fY)
+{
+	xui_rect_t tPlot = pData->tPlotRect;
+	double fX0, fX1, fY0, fY1;
+	float fDx, fDy;
+	if ( tPlot.fW <= 0.0f || tPlot.fH <= 0.0f ) return XUI_OK;
+	fX = fmaxf(tPlot.fX, fminf(fX, tPlot.fX + tPlot.fW));
+	fY = fmaxf(tPlot.fY, fminf(fY, tPlot.fY + tPlot.fH));
+	fDx = fX - pData->fBrushStartX;
+	fDy = fY - pData->fBrushStartY;
+	if ( fDx == 0.0f || fDy == 0.0f || fDx * fDx + fDy * fDy < 16.0f ) return XUI_OK;
+	fX0 = __xuiChartUnmapX(pData, pData->fBrushStartX);
+	fY0 = __xuiChartUnmapY(pData, pData->fBrushStartY);
+	fX1 = __xuiChartUnmapX(pData, fX);
+	fY1 = __xuiChartUnmapY(pData, fY);
+	if ( fX0 == fX1 || fY0 == fY1 ) return XUI_OK;
+	return xuiChartSetBrushRange(pWidget, fX0, fX1, fY0, fY1);
+}
+
 static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_chart_data_t* pData;
@@ -2745,8 +2783,6 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 			pData->bBrushing = 1;
 			pData->fBrushStartX = pEvent->fX;
 			pData->fBrushStartY = pEvent->fY;
-			pData->fBrushCurrentX = pEvent->fX;
-			pData->fBrushCurrentY = pEvent->fY;
 			iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pWidget),
 				pWidget, pEvent, &pData->tPointerOwner);
 			if ( iRet != XUI_OK ) {
@@ -2776,86 +2812,25 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( pEvent->iType == XUI_EVENT_POINTER_UP ) {
+	if ( pEvent->iType == XUI_EVENT_POINTER_UP && (pData->bBrushing || pData->bPanning) ) {
 		int iActionRet;
 		int iReleaseRet;
 		if ( pEvent->iButton != 0 && pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) return XUI_OK;
 		if ( !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) return XUI_OK;
+		iActionRet = pData->bBrushing ? __xuiChartUpdateBrush(pWidget, pData, pEvent->fX, pEvent->fY) :
+			__xuiChartUpdatePan(pWidget, pData, pEvent->fX, pEvent->fY);
 		pData->bPointerDown = 0;
-		if ( pData->bBrushing ) {
-			double fDataX0;
-			double fDataY0;
-			double fDataX1;
-			double fDataY1;
-			iActionRet = XUI_OK;
-			pData->bBrushing = 0;
-			pData->fBrushCurrentX = pEvent->fX;
-			pData->fBrushCurrentY = pEvent->fY;
-			fDataX0 = __xuiChartUnmapX(pData, pData->fBrushStartX);
-			fDataY0 = __xuiChartUnmapY(pData, pData->fBrushStartY);
-			fDataX1 = __xuiChartUnmapX(pData, pData->fBrushCurrentX);
-			fDataY1 = __xuiChartUnmapY(pData, pData->fBrushCurrentY);
-			if ( ((pData->fBrushStartX - pData->fBrushCurrentX) * (pData->fBrushStartX - pData->fBrushCurrentX) +
-			      (pData->fBrushStartY - pData->fBrushCurrentY) * (pData->fBrushStartY - pData->fBrushCurrentY)) >= 16.0f ) {
-				iActionRet = __xuiChartSetBrushRangeData(pData, fDataX0, fDataX1, fDataY0, fDataY1);
-			}
-			iReleaseRet = xuiInternalPointerOwnerEnd(xuiWidgetGetContext(pWidget),
-				pWidget, pEvent, &pData->tPointerOwner);
-			if ( iActionRet != XUI_OK ) return iActionRet;
-			if ( iReleaseRet != XUI_OK ) return iReleaseRet;
-			iRet = __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_OVERLAY, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( pData->bPanning ) {
-			pData->bPanning = 0;
-			iRet = xuiInternalPointerOwnerEnd(xuiWidgetGetContext(pWidget),
-				pWidget, pEvent, &pData->tPointerOwner);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-	}
-	if ( (pEvent->iType == XUI_EVENT_POINTER_MOVE) && pData->bBrushing ) {
-		double fDataX0;
-		double fDataY0;
-		double fDataX1;
-		double fDataY1;
-		pData->fBrushCurrentX = pEvent->fX;
-		pData->fBrushCurrentY = pEvent->fY;
-		fDataX0 = __xuiChartUnmapX(pData, pData->fBrushStartX);
-		fDataY0 = __xuiChartUnmapY(pData, pData->fBrushStartY);
-		fDataX1 = __xuiChartUnmapX(pData, pData->fBrushCurrentX);
-		fDataY1 = __xuiChartUnmapY(pData, pData->fBrushCurrentY);
-		iRet = __xuiChartSetBrushRangeData(pData, fDataX0, fDataX1, fDataY0, fDataY1);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_OVERLAY, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-		if ( iRet != XUI_OK ) return iRet;
+		pData->bBrushing = 0;
+		pData->bPanning = 0;
+		iReleaseRet = xuiInternalPointerOwnerEnd(xuiWidgetGetContext(pWidget), pWidget, pEvent, &pData->tPointerOwner);
+		if ( iActionRet != XUI_OK ) return iActionRet;
+		if ( iReleaseRet != XUI_OK ) return iReleaseRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( (pEvent->iType == XUI_EVENT_POINTER_MOVE) && pData->bPanning ) {
-		double fRangeX;
-		double fRangeY;
-		double fDx;
-		double fDy;
-		double fMinX;
-		double fMaxX;
-		double fMinY;
-		double fMaxY;
-		fRangeX = __xuiChartRangeSpan(pData->fPanMinX, pData->fPanMaxX);
-		fRangeY = __xuiChartRangeSpan(pData->fPanMinY, pData->fPanMaxY);
-		if ( (pData->tPlotRect.fW > 0.0f) && (pData->tPlotRect.fH > 0.0f) ) {
-			fDx = __xuiChartSaturatingScale(fRangeX,
-				-((double)pEvent->fX - (double)pData->fPanStartX) / (double)pData->tPlotRect.fW);
-			fDy = __xuiChartSaturatingScale(fRangeY,
-				((double)pEvent->fY - (double)pData->fPanStartY) / (double)pData->tPlotRect.fH);
-			__xuiChartClampPanAxis(pData->fDataMinX, pData->fDataMaxX, pData->fPanMinX, pData->fPanMaxX, fDx, &fMinX, &fMaxX);
-			__xuiChartClampPanAxis(pData->fDataMinY, pData->fDataMaxY, pData->fPanMinY, pData->fPanMaxY, fDy, &fMinY, &fMaxY);
-			iRet = __xuiChartSetViewRangeData(pData, fMinX, fMaxX, fMinY, fMaxY);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-		return XUI_EVENT_DISPATCH_STOP;
+	if ( pEvent->iType == XUI_EVENT_POINTER_MOVE && (pData->bBrushing || pData->bPanning) ) {
+		iRet = pData->bBrushing ? __xuiChartUpdateBrush(pWidget, pData, pEvent->fX, pEvent->fY) :
+			__xuiChartUpdatePan(pWidget, pData, pEvent->fX, pEvent->fY);
+		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	if ( (pEvent->iType == XUI_EVENT_POINTER_MOVE) || (pEvent->iType == XUI_EVENT_POINTER_CLICK) ) {
 		iRet = xuiChartHitTest(pWidget, pEvent->fX, pEvent->fY, &tHit);
@@ -3406,6 +3381,7 @@ XUI_API int xuiChartSetXAxis(xui_widget pWidget, int iAxisType)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iXAxisType == iAxisType ) return XUI_OK;
 	pData->iXAxisType = iAxisType;
+	pData->bDataRangeValid = 0;
 	return __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
@@ -3417,6 +3393,7 @@ XUI_API int xuiChartSetYAxis(xui_widget pWidget, int iAxisType)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iYAxisType == iAxisType ) return XUI_OK;
 	pData->iYAxisType = iAxisType;
+	pData->bDataRangeValid = 0;
 	return __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
@@ -3440,6 +3417,7 @@ XUI_API int xuiChartSetBarMode(xui_widget pWidget, int iMode)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iBarMode == iMode ) return XUI_OK;
 	pData->iBarMode = iMode;
+	pData->bDataRangeValid = 0;
 	return __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
@@ -3457,6 +3435,7 @@ XUI_API int xuiChartSetBarDirection(xui_widget pWidget, int iDirection)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iBarDirection == iDirection ) return XUI_OK;
 	pData->iBarDirection = iDirection;
+	pData->bDataRangeValid = 0;
 	return __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
@@ -3777,6 +3756,7 @@ XUI_API int xuiChartAddSeries(xui_widget pWidget, int iType, const char* sName, 
 	__xuiChartSetFixedString(pSeries->sName, XUI_CHART_NAME_CAPACITY, sName != NULL ? sName : "Series");
 	if ( pIndex != NULL ) *pIndex = pData->iSeriesCount;
 	pData->iSeriesCount++;
+	pData->bDataRangeValid = 0;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	__xuiChartStartAnimation(pData);
 	return __xuiChartInvalidateAndSyncFocus(pWidget, pData,
@@ -3796,6 +3776,7 @@ XUI_API int xuiChartClearSeries(xui_widget pWidget)
 		__xuiChartFreeSeries(&pData->arrSeries[i]);
 	}
 	pData->iSeriesCount = 0;
+	pData->bDataRangeValid = 0;
 	memset(&pData->tHover, 0, sizeof(pData->tHover));
 	memset(&pData->tSelected, 0, sizeof(pData->tSelected));
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
@@ -3868,6 +3849,7 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 	__xuiChartFreePoints(pSeries->pPoints, pSeries->iCount);
 	pSeries->pPoints = pNew;
 	pSeries->iCount = iCount;
+	pData->bDataRangeValid = 0;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	__xuiChartStartAnimation(pData);
 	return __xuiChartInvalidateAndSyncFocus(pWidget, pData,
@@ -4003,6 +3985,7 @@ XUI_API int xuiChartSetSeriesVisible(xui_widget pWidget, int iSeries, int bVisib
 	bVisible = bVisible ? 1 : 0;
 	if ( pData->arrSeries[iSeries].bVisible == bVisible ) return XUI_OK;
 	pData->arrSeries[iSeries].bVisible = bVisible;
+	pData->bDataRangeValid = 0;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	__xuiChartStartAnimation(pData);

@@ -559,7 +559,8 @@ static void test_chart_presentation_mouse(void)
 	(void)xuiInputPointerMove(t.pContext, tWorld.fX + tPlot.fX + tPlot.fW * 3 / 4,
 		tWorld.fY + tPlot.fY + tPlot.fH / 2, XUI_POINTER_BUTTON_LEFT);
 	(void)xuiDispatchPendingEvents(t.pContext);
-	pointer(&t, tPlot, 0);
+	tItem = (xui_rect_t){tPlot.fX + tPlot.fW * 3 / 4 - 1, tPlot.fY + tPlot.fH / 2 - 1, 2, 2};
+	pointer(&t, tItem, 0);
 	(void)xuiChartGetViewRange(t.pWidget, &x0, &x1, &y0, &y1);
 	CHECK(x0 < fOldMin, "all presentation options off still allow mouse pan");
 	(void)xuiChartResetViewRange(t.pWidget);
