@@ -3178,6 +3178,9 @@ static int __xuiProxyXgePumpQueuedInput(xui_context pContext,
 		case XGE_EVENT_MOUSE_LEAVE:
 			iRet = xuiInputPointerLeave(pContext);
 			break;
+		case XGE_EVENT_MOUSE_CANCEL:
+			iRet = xuiInputPointerCancelEx(pContext, XUI_POINTER_ID_MOUSE, XUI_POINTER_TYPE_MOUSE);
+			break;
 		case XGE_EVENT_WINDOW_BLUR:
 			memset(&tComposition, 0, sizeof(tComposition));
 			tComposition.iSize = sizeof(tComposition);
@@ -3288,7 +3291,8 @@ static int __xuiProxyXgePumpQueuedInput(xui_context pContext,
 			break;
 		}
 		if ( iRet != XUI_OK ) return iRet;
-		if ( tInput.iType == XGE_EVENT_MOUSE_LEAVE || tInput.iType == XGE_EVENT_WINDOW_BLUR ) {
+		if ( tInput.iType == XGE_EVENT_MOUSE_LEAVE || tInput.iType == XGE_EVENT_MOUSE_CANCEL ||
+			tInput.iType == XGE_EVENT_WINDOW_BLUR ) {
 			(void)xgeSetCursor(XGE_CURSOR_ARROW);
 		} else if ( bUpdateCursor != 0 ) {
 			(void)xgeSetCursor(__xuiProxyXgeMapCursor(xuiQueryCursor(pContext, iX, iY)));

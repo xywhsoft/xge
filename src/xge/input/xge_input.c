@@ -435,6 +435,7 @@ int xgeInputEventPost(const xge_input_event_t* pEvent)
 	case XGE_EVENT_MOUSE_UP:
 	case XGE_EVENT_MOUSE_MOVE:
 	case XGE_EVENT_MOUSE_WHEEL:
+	case XGE_EVENT_MOUSE_CANCEL:
 	case XGE_EVENT_TOUCH_BEGIN:
 	case XGE_EVENT_TOUCH_MOVE:
 	case XGE_EVENT_TOUCH_END:

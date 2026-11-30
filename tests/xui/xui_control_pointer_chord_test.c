@@ -121,7 +121,7 @@ static void expect(const control_t* control, const char* test, const step_t* ste
 #ifdef _WIN32
 static HWND native_window;
 
-static int send_native_step(xui_context context, const step_t* step)
+static int send_native_message(xui_context context, const step_t* step)
 {
 	RECT client;
 	UINT message;
@@ -139,7 +139,13 @@ static int send_native_step(xui_context context, const step_t* step)
 	LPARAM point = step->action == CANCEL ? 0 : MAKELPARAM(
 		MulDiv(step->x, client.right, viewport.iW), MulDiv(Y, client.bottom, viewport.iH));
 	SendMessageW(native_window, message, buttons, point);
-	return xuiProxyXgePumpInput(context);
+	return XUI_OK;
+}
+
+static int send_native_step(xui_context context, const step_t* step)
+{
+	int result = send_native_message(context, step);
+	return result == XUI_OK ? xuiProxyXgePumpInput(context) : result;
 }
 #endif
 
@@ -235,6 +241,136 @@ static int run_matrix(void)
 }
 
 #ifdef _WIN32
+static void run_native_capture_case(HWND other, const char* name, int pending, int cancel_mode)
+{
+	const control_t* control = &controls[0];
+	const step_t down = LEFT_DOWN, add_right = ADD_RIGHT, up = NO_ACTIVATE, right_up = RIGHT_UP;
+	const step_t loss = {.name = "capture lost"}, recovery = {.name = "fresh click"};
+	const uint64_t touch = 17;
+	pixel_fixture_t fixture;
+	xui_widget widget = NULL, sibling = NULL;
+	activation_t activation = {0}, sibling_activation = {0};
+	const LPARAM key = 1 | ((LPARAM)MapVirtualKeyW('A', MAPVK_VK_TO_VSC) << 16);
+	if (!pixel_init(&fixture) || !place_control(&fixture, control, START, &widget, &activation) ||
+		!place_control(&fixture, control, SIBLING, &sibling, &sibling_activation) ||
+		xuiLayout(fixture.context) != XUI_OK || xuiSetFocusWidget(fixture.context, widget) != XUI_OK) {
+		++g_failures;
+		fprintf(stderr, "%s: capture fixture setup failed\n", name);
+		pixel_cleanup(&fixture);
+		return;
+	}
+	xui_context context = fixture.context;
+	SendMessageW(native_window, WM_KEYDOWN, 'A', key);
+	expect(control, name, &down, "mouse down", send_native_message(context, &down), XUI_OK);
+	expect(control, name, &down, "right joins chord", send_native_message(context, &add_right), XUI_OK);
+	if (!pending) {
+		expect(control, name, &down, "pump before loss", xuiProxyXgePumpInput(context), XUI_OK);
+		expect(control, name, &down, "XUI captures mouse", xuiGetPointerCapture(context) == widget, 1);
+		expect(control, name, &down, "XUI captures touch",
+			xuiSetPointerCaptureEx(context, touch, XUI_POINTER_TYPE_TOUCH, sibling), XUI_OK);
+	}
+	expect(control, name, &down, "native capture", GetCapture() == native_window, 1);
+	expect(control, name, &down, "held key", xgeKeyDown('A'), 1);
+	if (cancel_mode) SendMessageW(native_window, WM_CANCELMODE, 0, 0);
+	else SetCapture(other);
+	expect(control, name, &loss, "native capture changed", GetCapture() == (cancel_mode ? NULL : other), 1);
+	expect(control, name, &loss, "pump loss", xuiProxyXgePumpInput(context), XUI_OK);
+	expect(control, name, &loss, "XUI mouse capture cleared", xuiGetPointerCapture(context) == NULL, 1);
+	expect(control, name, &loss, "active visual cleared", !!(xuiWidgetGetStateId(widget) & XUI_WIDGET_STATE_ACTIVE), 0);
+	expect(control, name, &loss, "active input cleared", !!(xuiWidgetGetInputState(widget) & XUI_WIDGET_STATE_ACTIVE), 0);
+	expect(control, name, &loss, "left button cleared", xgeMouseDown(XGE_MOUSE_LEFT), 0);
+	expect(control, name, &loss, "right button cleared", xgeMouseDown(XGE_MOUSE_RIGHT), 0);
+	expect(control, name, &loss, "keyboard focus preserved", xuiGetFocusWidget(context) == widget, 1);
+	expect(control, name, &loss, "held key preserved", xgeKeyDown('A'), 1);
+	if (!pending) {
+		expect(control, name, &loss, "touch capture preserved",
+			xuiGetPointerCaptureEx(context, touch, XUI_POINTER_TYPE_TOUCH) == sibling, 1);
+		expect(control, name, &loss, "clean up touch",
+			xuiInputPointerCancelEx(context, touch, XUI_POINTER_TYPE_TOUCH), XUI_OK);
+	}
+	if (GetCapture() == other) ReleaseCapture();
+	if (!pending) {
+		expect(control, name, &up, "orphan left up", send_native_step(context, &up), XUI_OK);
+		expect(control, name, &right_up, "orphan right up", send_native_step(context, &right_up), XUI_OK);
+		expect(control, name, &up, "orphan up did not activate", activation.count, 0);
+	}
+	SendMessageW(native_window, WM_KEYUP, 'A', key | (LPARAM)0xC0000000u);
+	expect(control, name, &recovery, "fresh down", send_native_step(context, &down), XUI_OK);
+	expect(control, name, &recovery, "native capture reacquired", GetCapture() == native_window, 1);
+	expect(control, name, &recovery, "fresh up", send_native_step(context, &up), XUI_OK);
+	expect(control, name, &recovery, "native capture released", GetCapture() == NULL, 1);
+	expect(control, name, &recovery, "one real click", activation.count, 1);
+	expect(control, name, &recovery, "sibling not activated", sibling_activation.count, 0);
+	if (pending) send_native_step(context, &right_up);
+	pixel_cleanup(&fixture);
+}
+
+static int native_capture_only;
+
+static void check_native_event_queue(pixel_fixture_t* fixture, const char* name, HWND other)
+{
+	const control_t* control = &controls[0];
+	const step_t down = LEFT_DOWN, right = ADD_RIGHT, partial = DROP_RIGHT, up = LEFT_UP;
+	const step_t result = {.name = "mouse event order"};
+	const int released[] = {XGE_EVENT_MOUSE_DOWN, XGE_EVENT_MOUSE_DOWN, XGE_EVENT_MOUSE_UP, XGE_EVENT_MOUSE_UP};
+	const int cancelled[] = {XGE_EVENT_MOUSE_DOWN, XGE_EVENT_MOUSE_DOWN, XGE_EVENT_MOUSE_CANCEL};
+	const int* expected = other ? cancelled : released;
+	const int count = other ? 3 : 4;
+	xge_input_event_t event;
+	int actual = 0;
+	while (xgeInputEventGet(&event) == 1) {}
+	expect(control, name, &down, "send left down", send_native_message(fixture->context, &down), XUI_OK);
+	expect(control, name, &right, "send right down", send_native_message(fixture->context, &right), XUI_OK);
+	if (other) {
+		SetCapture(other);
+		ReleaseCapture();
+	} else {
+		expect(control, name, &partial, "send right up", send_native_message(fixture->context, &partial), XUI_OK);
+		expect(control, name, &up, "send left up", send_native_message(fixture->context, &up), XUI_OK);
+	}
+	while (xgeInputEventGet(&event) == 1) {
+		if (event.iType != XGE_EVENT_MOUSE_DOWN && event.iType != XGE_EVENT_MOUSE_UP &&
+			event.iType != XGE_EVENT_MOUSE_CANCEL) continue;
+		expect(control, name, &result, "event type", event.iType, actual < count ? expected[actual] : -1);
+		if (event.iType == XGE_EVENT_MOUSE_CANCEL) {
+			expect(control, name, &result, "no changed button", event.iButton, 0);
+			expect(control, name, &result, "empty button mask", event.iButtons == 0, 1);
+			expect(control, name, &result, "mouse pointer", event.iPointerId == 0, 1);
+			expect(control, name, &result, "native source", !!(event.iFlags & XGE_INPUT_EVENT_FLAG_SYNTHETIC), 0);
+		}
+		++actual;
+	}
+	expect(control, name, &result, "event count", actual, count);
+}
+
+static int run_native_capture(void)
+{
+	g_checks = g_failures = 0;
+	HWND other = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 20, 20,
+		NULL, NULL, GetModuleHandleW(NULL), NULL);
+	if (!other) {
+		fprintf(stderr, "Could not create alternate capture HWND (%lu)\n", GetLastError());
+		return 1;
+	}
+	run_native_capture_case(other, "actual Win32 capture transfer", 0, 0);
+	run_native_capture_case(other, "actual Win32 cancel mode", 0, 1);
+	run_native_capture_case(other, "transfer before async input pump", 1, 0);
+	pixel_fixture_t fixture;
+	if (pixel_init(&fixture)) {
+		check_native_event_queue(&fixture, "normal release has no XGE cancel", NULL);
+		check_native_event_queue(&fixture, "capture transfer reports exactly one XGE cancel", other);
+		const step_t up = NO_ACTIVATE, right_up = RIGHT_UP;
+		send_native_step(fixture.context, &up);
+		send_native_step(fixture.context, &right_up);
+	} else {
+		++g_failures;
+		fprintf(stderr, "Native event queue fixture setup failed\n");
+	}
+	pixel_cleanup(&fixture);
+	DestroyWindow(other);
+	return pixel_result("xui_control_win32_capture_test");
+}
+
 static int native_frame(void* user)
 {
 	int* result = user;
@@ -244,7 +380,8 @@ static int native_frame(void* user)
 	} else {
 		ShowWindow(native_window, SW_HIDE);
 		puts("Controlled Win32 messages through XGE (test proxy renderer)");
-		*result = run_matrix();
+		*result = native_capture_only ? 0 : run_matrix();
+		if (run_native_capture() != 0) *result = 1;
 	}
 	xgeQuit();
 	return XGE_OK;
@@ -255,9 +392,10 @@ int main(int argc, char** argv)
 {
 	if (argc == 1) return run_matrix();
 #ifdef _WIN32
-	if (argc == 2 && strcmp(argv[1], "--win32") == 0) {
+	if (argc == 2 && (strcmp(argv[1], "--win32") == 0 || strcmp(argv[1], "--win32-capture") == 0)) {
 		int result = 1;
 		xge_desc_t desc = {0};
+		native_capture_only = strcmp(argv[1], "--win32-capture") == 0;
 		desc.iWidth = 640;
 		desc.iHeight = 480;
 		desc.sTitle = "XUI control chord test";

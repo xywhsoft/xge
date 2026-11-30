@@ -1915,6 +1915,12 @@ static void __xgeSokolDispatchSceneEvent(const sapp_event* pEvent)
 			tEvent.fY = pEvent->mouse_y;
 			break;
 
+		case SAPP_EVENTTYPE_MOUSE_CANCEL:
+			tEvent.iType = XGE_EVENT_MOUSE_CANCEL;
+			tEvent.fX = pEvent->mouse_x;
+			tEvent.fY = pEvent->mouse_y;
+			break;
+
 		case SAPP_EVENTTYPE_FOCUSED:
 			tEvent.iType = XGE_EVENT_WINDOW_FOCUS;
 			break;
@@ -2073,6 +2079,14 @@ static void __xgeSokolEvent(const sapp_event* pEvent)
 		case SAPP_EVENTTYPE_MOUSE_LEAVE:
 			__xgeRenderRequestInternal();
 			__xgeInputQueueSimpleEvent(XGE_EVENT_MOUSE_LEAVE);
+			break;
+
+		case SAPP_EVENTTYPE_MOUSE_CANCEL:
+			__xgeRenderRequestInternal();
+			g_xge.tPlatformRuntime.iMouseEventCount++;
+			g_xge.iMouseButtons = 0;
+			__xgeInputQueuePointerEvent(XGE_EVENT_MOUSE_CANCEL, 0u, 0, 0,
+				__xgeModifiersFromSokol(pEvent->modifiers), pEvent->mouse_x, pEvent->mouse_y, 0.0f, 0.0f);
 			break;
 
 		case SAPP_EVENTTYPE_FOCUSED:

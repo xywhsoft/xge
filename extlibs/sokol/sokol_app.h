@@ -1403,6 +1403,7 @@ typedef enum sapp_event_type {
     SAPP_EVENTTYPE_QUIT_REQUESTED,
     SAPP_EVENTTYPE_CLIPBOARD_PASTED,
     SAPP_EVENTTYPE_FILES_DROPPED,
+    SAPP_EVENTTYPE_MOUSE_CANCEL,
     _SAPP_EVENTTYPE_NUM,
     _SAPP_EVENTTYPE_FORCE_U32 = 0x7FFFFFFF
 } sapp_event_type;
@@ -9721,6 +9722,13 @@ _SOKOL_PRIVATE LRESULT CALLBACK _sapp_win32_wndproc(HWND hWnd, UINT uMsg, WPARAM
                 _sapp_win32_mouse_event(SAPP_EVENTTYPE_MOUSE_UP, SAPP_MOUSEBUTTON_MIDDLE);
                 _sapp_win32_release_mouse(1<<SAPP_MOUSEBUTTON_MIDDLE);
                 break;
+            case WM_CAPTURECHANGED:
+                // The normal last-button release clears the mask before ReleaseCapture.
+                if (_sapp.win32.mouse.capture_mask != 0) {
+                    _sapp.win32.mouse.capture_mask = 0;
+                    _sapp_win32_mouse_event(SAPP_EVENTTYPE_MOUSE_CANCEL, SAPP_MOUSEBUTTON_INVALID);
+                }
+                return 0;
             case WM_MOUSEMOVE:
                 if (!_sapp.mouse.locked) {
                     _sapp_win32_mouse_update(lParam);

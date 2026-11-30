@@ -462,6 +462,7 @@ typedef struct xge_texture_storage_info_t {
 #define XGE_EVENT_MOUSE_LEAVE		24
 #define XGE_EVENT_WINDOW_FOCUS		25
 #define XGE_EVENT_WINDOW_BLUR		26
+#define XGE_EVENT_MOUSE_CANCEL		27	/* Native capture lost before the mouse gesture ended. */
 
 #define XGE_CURSOR_ARROW			0
 #define XGE_CURSOR_IBEAM			1
