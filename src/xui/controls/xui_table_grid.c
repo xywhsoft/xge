@@ -2787,8 +2787,12 @@ static int __xuiTableGridEndEditOperation(xui_widget pWidget, int bCommit)
 	__xuiTableGridHideEditors(pData);
 	if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return 1;
 	if ( pData->pTable != NULL ) {
-		if ( xuiWidgetGetEffectiveEnabled(pWidget) && xuiWidgetGetEffectiveVisible(pWidget) )
-			(void)xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pData->pTable);
+		xui_context pContext = xuiWidgetGetContext(pWidget);
+		xui_widget pFocus = xuiGetFocusWidget(pContext);
+		/* Closing an edit must not override focus chosen outside the grid. */
+		if ( pFocus != pData->pTable && (pFocus == NULL || xuiInternalInputFocusContains(pWidget, pFocus)) &&
+		     xuiWidgetGetEffectiveEnabled(pWidget) && xuiWidgetGetEffectiveVisible(pWidget) )
+			(void)xuiSetFocusWidget(pContext, pData->pTable);
 		(void)xuiTableViewRefresh(pData->pTable);
 	}
 	return 1;

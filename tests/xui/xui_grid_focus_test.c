@@ -26,6 +26,8 @@ typedef struct grid_test_t {
     char arrValues[ROW_COUNT][96];
     int arrProperties[ROW_COUNT];
     int iCategory, bProperty, iRows, iSetCount, iSelectCount;
+    xui_widget pChangeFocus;
+    int iChangeCount, iChangeFocusStatus;
 } grid_test_t;
 
 static int count_rows(xui_widget pWidget, void* pUser)
@@ -50,9 +52,23 @@ static void set_cell(xui_widget pWidget, int iRow, int iColumn, const char* sVal
     pTest->iSetCount++;
 }
 
+static void change_focus(grid_test_t* pTest)
+{
+    pTest->iChangeCount++;
+    if (pTest->pChangeFocus != NULL)
+        pTest->iChangeFocusStatus = xuiSetFocusWidget(pTest->pContext, pTest->pChangeFocus);
+}
+
+static void table_change(xui_widget pWidget, int iRow, int iColumn, const char* sValue, int iType, void* pUser)
+{
+    change_focus(pUser);
+}
+
 static void property_change(xui_widget pWidget, int iProperty, const char* sId, const char* sValue, int iType, void* pUser)
 {
-    ((grid_test_t*)pUser)->iSetCount++;
+    grid_test_t* pTest = pUser;
+    pTest->iSetCount++;
+    change_focus(pTest);
 }
 
 static void table_select(xui_widget pWidget, int iRow, int iColumn, int iMode, void* pUser)
@@ -183,6 +199,7 @@ static int setup(grid_test_t* pTest, int bProperty)
         pTest->pGrid = pTest->pWidget;
         pTest->pTable = xuiTableGridGetTableView(pTest->pGrid);
         CHECK(xuiTableViewSetSelect(pTest->pTable, table_select, pTest) == XUI_OK, "table select");
+        CHECK(xuiTableGridSetChange(pTest->pGrid, table_change, pTest) == XUI_OK, "table change");
     }
     CHECK(xuiWidgetSetRect(pTest->pWidget, (xui_rect_t){20, 48, 600, 480}) == XUI_OK, "grid rect");
     CHECK(xuiWidgetAddChild(pTest->pRoot, pTest->pWidget) == XUI_OK, "grid add");
@@ -259,6 +276,69 @@ static xui_widget open_popup(grid_test_t* pTest, int iRow)
     if (pPopup != NULL) CHECK(xuiPopupIsOpen(pPopup), "popup open");
     render(pTest);
     return pPopup;
+}
+
+static const char* cell_value(grid_test_t* pTest, int iRow)
+{
+    return pTest->bProperty ? xuiPropertyGridGetValue(pTest->pWidget, pTest->arrProperties[iRow]) : pTest->arrValues[iRow];
+}
+
+static void external_focus(grid_test_t* pTest)
+{
+    int i, iSets, iChanges;
+    xui_widget pPopup;
+    for (i = 0; i < 2; i++) {
+        const char* sDraft = i ? "focus-tab" : "focus-enter";
+        begin(pTest, ROW_TEXT);
+        CHECK(xuiInputSetText(xuiGetFocusWidget(pTest->pContext), sDraft) == XUI_OK, "focus draft");
+        iSets = pTest->iSetCount;
+        iChanges = pTest->iChangeCount;
+        pTest->pChangeFocus = i ? pTest->pBefore : pTest->pAfter;
+        pTest->iChangeFocusStatus = XUI_ERROR_INVALID_STATE;
+        key(pTest, i ? XUI_KEY_TAB : XUI_KEY_ENTER, 0);
+        CHECK(!xuiTableGridIsEditing(pTest->pGrid) && editor(pTest) == NULL, "commit cleans up editor");
+        CHECK(pTest->iSetCount == iSets + 1 && pTest->iChangeCount == iChanges + 1 &&
+            strcmp(cell_value(pTest, ROW_TEXT), sDraft) == 0, "commit writes and notifies exactly once");
+        CHECK(pTest->iChangeFocusStatus == XUI_OK && xuiGetFocusWidget(pTest->pContext) == pTest->pChangeFocus,
+            "commit preserves external focus chosen by change callback");
+        pTest->pChangeFocus = NULL;
+    }
+    begin(pTest, ROW_TEXTAREA);
+    pPopup = open_popup(pTest, ROW_TEXTAREA);
+    CHECK(pPopup != NULL && xuiTextEditSetText(xuiGetFocusWidget(pTest->pContext), "discarded") == XUI_OK, "popup draft");
+    CHECK(xuiSetFocusWidget(pTest->pContext, pTest->pAfter) == XUI_OK &&
+        xuiGetFocusWidget(pTest->pContext) == pTest->pAfter, "external focus before API cancellation");
+    iSets = pTest->iSetCount;
+    iChanges = pTest->iChangeCount;
+    CHECK((pTest->bProperty ? xuiPropertyGridEndEdit(pTest->pWidget, 0) : xuiTableGridEndEdit(pTest->pGrid, 0)) != 0,
+        "API cancellation succeeds");
+    CHECK(pPopup != NULL && !xuiPopupIsOpen(pPopup) && !xuiTableGridIsEditing(pTest->pGrid), "cancel closes popup");
+    CHECK(pTest->iSetCount == iSets && pTest->iChangeCount == iChanges &&
+        strcmp(cell_value(pTest, ROW_TEXTAREA), g_arrValues[ROW_TEXTAREA]) == 0, "cancel neither writes nor notifies");
+    CHECK(xuiGetFocusWidget(pTest->pContext) == pTest->pAfter, "cancel preserves existing external focus");
+}
+
+static void disable_while_editing(grid_test_t* pTest)
+{
+    xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+    int iCancels, iSets, iChanges;
+    begin(pTest, ROW_TEXT);
+    CHECK(xuiInputSetText(xuiGetFocusWidget(pTest->pContext), "disabled-draft") == XUI_OK, "disabled draft");
+    iCancels = xuiTableGridGetCancelCount(pTest->pGrid);
+    iSets = pTest->iSetCount;
+    iChanges = pTest->iChangeCount;
+    CHECK(xuiWidgetSetEnabled(pTest->pWidget, 0) == XUI_OK, "disable while editing");
+    CHECK(!xuiTableGridIsEditing(pTest->pGrid) && editor(pTest) == NULL &&
+        xuiTableGridGetCancelCount(pTest->pGrid) == iCancels + 1, "disable cancels active edit once");
+    CHECK(pTest->iSetCount == iSets && pTest->iChangeCount == iChanges &&
+        strcmp(cell_value(pTest, ROW_TEXT), g_arrValues[ROW_TEXT]) == 0, "disable neither writes nor notifies");
+    CHECK(!xuiTableGridBeginEdit(pTest->pGrid, ROW_TEXT + pTest->bProperty, 1), "effectively disabled grid cannot begin edit");
+    CHECK(xuiWidgetGetAccessibleNode(pTest->pTable, 0, &tNode) == XUI_OK && tNode.iRole == XUI_ACCESSIBLE_ROLE_TABLE &&
+        (tNode.iState & (XUI_ACCESSIBLE_STATE_DISABLED | XUI_ACCESSIBLE_STATE_FOCUSED)) == XUI_ACCESSIBLE_STATE_DISABLED,
+        "inner accessible table is disabled and unfocused");
+    CHECK(xuiWidgetSetEnabled(pTest->pWidget, 1) == XUI_OK, "re-enable grid");
+    CHECK(xuiWidgetGetAccessibleNode(pTest->pTable, 0, &tNode) == XUI_OK &&
+        !(tNode.iState & XUI_ACCESSIBLE_STATE_DISABLED), "inner accessible table is re-enabled");
 }
 
 static void activation(grid_test_t* pTest)
@@ -349,7 +429,7 @@ static void edge_cases(grid_test_t* pTest)
     key(pTest, XUI_KEY_TAB, 0);
     CHECK(!xuiTableGridIsEditing(pTest->pGrid) && xuiGetFocusWidget(pTest->pContext) == pTest->pAfter, "Tab commits and exits");
     CHECK(pTest->iSetCount == iCount + 1, "Tab commit callback once");
-    CHECK(strcmp(pTest->bProperty ? xuiPropertyGridGetValue(pTest->pWidget, pTest->arrProperties[ROW_TEXT]) : pTest->arrValues[ROW_TEXT], "tabbed") == 0, "Tab stores draft value");
+    CHECK(strcmp(cell_value(pTest, ROW_TEXT), "tabbed") == 0, "Tab stores draft value");
     begin(pTest, ROW_TEXTAREA);
     pText = xuiGetFocusWidget(pTest->pContext);
     CHECK(xuiTextEditSetText(pText, "") == XUI_OK, "multiline reset");
@@ -470,6 +550,8 @@ int main(void)
         g_sCase = bProperty ? "PropertyGrid" : "TableGrid";
         if (!setup(&tTest, bProperty)) return 1;
         focus_order(&tTest);
+        disable_while_editing(&tTest);
+        external_focus(&tTest);
         activation(&tTest);
         editor_exit(&tTest);
         edge_cases(&tTest);
