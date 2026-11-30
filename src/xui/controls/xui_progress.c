@@ -1477,19 +1477,42 @@ static int __xuiProgressAccessibleTextState(xui_widget pWidget, const xui_progre
 		XUI_PROGRESS_TEXT_EXPOSED : XUI_PROGRESS_TEXT_HIDDEN;
 }
 
-static void __xuiProgressRefreshAccessibleText(xui_widget pWidget, xui_progress_data_t* pData, int bDisplayChanged)
+static void __xuiProgressTrackValue(xui_widget pWidget, const xui_progress_data_t* pData)
+{
+#if defined(_WIN32)
+	int iBefore = pData->iAccessibleTextState;
+	if ( iBefore == XUI_PROGRESS_TEXT_UNOBSERVED ) {
+		if ( !xuiInternalNativeAccessibilityListening(pWidget->pContext) ) return;
+		iBefore = __xuiProgressAccessibleTextState(pWidget, pData, NULL);
+	}
+	xuiInternalNativeAccessibilityTrackProgressValue(pWidget,
+		iBefore == XUI_PROGRESS_TEXT_EXPOSED ? pData->sDisplayText : NULL,
+		!pData->bIndeterminate, pData->fValue);
+#else
+	(void)pWidget;
+	(void)pData;
+#endif
+}
+
+static bool __xuiProgressTextNeedsNotification(int iBefore, int iAfter, int bDisplayChanged)
+{
+	return (iAfter == XUI_PROGRESS_TEXT_EXPOSED &&
+		(bDisplayChanged || iBefore == XUI_PROGRESS_TEXT_HIDDEN)) ||
+		(iBefore == XUI_PROGRESS_TEXT_EXPOSED && iAfter == XUI_PROGRESS_TEXT_HIDDEN);
+}
+
+static void __xuiProgressRefreshAccessibleText(xui_widget pWidget, xui_progress_data_t* pData)
 {
 	int iBefore = pData->iAccessibleTextState;
 	int bMarqueeOccluded = 0;
 	int iAfter = __xuiProgressAccessibleTextState(pWidget, pData, &bMarqueeOccluded);
 	/* An animated fill wrapping off the edge does not change the announced text. */
-	if ( bMarqueeOccluded && !bDisplayChanged && iBefore == XUI_PROGRESS_TEXT_EXPOSED ) return;
-	pData->iAccessibleTextState = iAfter;
-	/* The native bridge only raises a text Value for a currently exposed pattern. */
-	if ( iAfter == XUI_PROGRESS_TEXT_EXPOSED &&
-	     (bDisplayChanged || iBefore == XUI_PROGRESS_TEXT_HIDDEN) ) {
+	if ( bMarqueeOccluded && iBefore == XUI_PROGRESS_TEXT_EXPOSED ) return;
+	if ( __xuiProgressTextNeedsNotification(iBefore, iAfter, 0) ) {
+		__xuiProgressTrackValue(pWidget, pData);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	}
+	pData->iAccessibleTextState = iAfter;
 }
 
 static void __xuiProgressQueueValueChange(xui_widget pWidget, xui_progress_data_t* pData)
@@ -1502,10 +1525,18 @@ static void __xuiProgressQueueValueChange(xui_widget pWidget, xui_progress_data_
 static void __xuiProgressCommitTextChange(xui_widget pWidget, xui_progress_data_t* pData,
 	xui_progress_prepared_text_t* pPrepared)
 {
+	xui_progress_data_t tCandidate = *pData;
+	int iAfter;
+	bool bNotify;
 	int bDisplayChanged = pPrepared->sDisplay != NULL && pPrepared->sDisplay[0] != '\0' &&
 		(pData->sDisplayText == NULL || strcmp(pPrepared->sDisplay, pData->sDisplayText) != 0);
+	tCandidate.sDisplayText = pPrepared->sDisplay;
+	iAfter = __xuiProgressAccessibleTextState(pWidget, &tCandidate, NULL);
+	bNotify = __xuiProgressTextNeedsNotification(pData->iAccessibleTextState, iAfter, bDisplayChanged);
+	if ( bNotify ) __xuiProgressTrackValue(pWidget, pData);
 	__xuiProgressCommitPreparedText(pData, pPrepared);
-	__xuiProgressRefreshAccessibleText(pWidget, pData, bDisplayChanged);
+	pData->iAccessibleTextState = iAfter;
+	if ( bNotify ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 }
 
 static int __xuiProgressUpdate(xui_widget pWidget, float fDelta, void* pUser)
@@ -1547,7 +1578,7 @@ static int __xuiProgressUpdate(xui_widget pWidget, float fDelta, void* pUser)
 			pData->fMarqueePhase = (float)fPhase;
 		}
 	}
-	__xuiProgressRefreshAccessibleText(pWidget, pData, 0);
+	__xuiProgressRefreshAccessibleText(pWidget, pData);
 	if ( !bTrackChanged && !bFillChanged && !bAnimationChanged ) {
 		return XUI_OK;
 	}
@@ -1763,6 +1794,7 @@ XUI_API int xuiProgressSetRange(xui_widget pWidget, float fMin, float fMax)
 		}
 		return iRet;
 	}
+	__xuiProgressTrackValue(pWidget, pData);
 	if ( pData->bTemplateDynamic ) {
 		if ( bReuseDisplay ) {
 			iRet = __xuiProgressFormatTemplateInto(&tCandidate, sNewDisplay,
@@ -1834,6 +1866,7 @@ XUI_API int xuiProgressSetValue(xui_widget pWidget, float fValue)
 		}
 		return iRet;
 	}
+	__xuiProgressTrackValue(pWidget, pData);
 	if ( pData->bTemplateDynamic ) {
 		if ( bReuseDisplay ) {
 			iRet = __xuiProgressFormatTemplateInto(&tCandidate, sNewDisplay,
@@ -1878,6 +1911,7 @@ XUI_API int xuiProgressSetIndeterminate(xui_widget pWidget, int bIndeterminate)
 	iRet = xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
+	__xuiProgressTrackValue(pWidget, pData);
 	pData->bIndeterminate = bIndeterminate;
 	if ( bIndeterminate ) pData->fMarqueePhase = 0.5f;
 	__xuiProgressQueueValueChange(pWidget, pData);

@@ -21,6 +21,14 @@
  * cache owns a reference, so a client's Release never unlinks a live node. */
 typedef struct native_bridge native_bridge;
 typedef struct native_node native_node;
+typedef struct native_progress_value {
+    BSTR text;
+    double number;
+    bool tracked;
+    bool has_text;
+    bool has_range;
+} native_progress_value;
+
 struct native_node {
     IRawElementProviderSimple simple;
     IRawElementProviderFragment fragment;
@@ -45,6 +53,7 @@ struct native_node {
     LONG serial;
     int host;
     int radio_selection_before; /* 0 = untracked; 1 = unchecked; 2 = checked */
+    native_progress_value progress_before;
     native_node* next;
 };
 struct native_bridge {
@@ -95,7 +104,7 @@ static void bridge_release(native_bridge* b) { if (!InterlockedDecrement(&b->ref
 static ULONG native_release(native_node* n)
 {
     ULONG refs = (ULONG)InterlockedDecrement(&n->refs);
-    if (!refs) { bridge_release(n->bridge); free(n); }
+    if (!refs) { SysFreeString(n->progress_before.text); bridge_release(n->bridge); free(n); }
     return refs;
 }
 static HRESULT native_query(native_node* n, REFIID iid, void** out)
@@ -940,6 +949,26 @@ void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget widget, int wa
         return;
     }
 }
+void xuiInternalNativeAccessibilityTrackProgressValue(xui_widget widget, const char* text,
+    bool has_range, double number)
+{
+    const uint32_t bit = 1u << (XUI_ACCESSIBLE_EVENT_VALUE_CHANGED - 1);
+    xui_context context = widget->pContext;
+    if (!thread_has_bridge || ((widget->iPendingAccessibilityEvents | widget->iActiveAccessibilityEvents) & bit) ||
+        (context->bAccessibilityFlushing && widget->iAccessibilitySeenEpoch == context->iAccessibilityFlushEpoch &&
+         (widget->iAccessibilitySeenEvents & bit)) ||
+        !xuiWidgetIsAttachedToContext(widget) || xuiInternalAccessibilityHasNodeProvider(widget)) return;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
+        if (uia_listening && uia_listening()) {
+            native_node* node = provider(b, widget, 1, 0);
+            if (node && !node->progress_before.tracked) {
+                node->progress_before = (native_progress_value){
+                    text ? wide(text) : NULL, number, true, text != NULL, has_range};
+            }
+        }
+        return;
+    }
+}
 bool xuiInternalNativeAccessibilityListening(xui_context context)
 {
     if (!thread_has_bridge) return false;
@@ -994,6 +1023,57 @@ static void raise_double_property(native_node* node, PROPERTYID property_id, dou
     VariantInit(&value); value.vt = VT_R8; value.dblVal = value_number;
     raise_property(node, property_id, &value);
 }
+
+static void raise_pattern_availability(native_node* node, PROPERTYID property_id, bool available)
+{
+    VARIANT before, after;
+    VariantInit(&before);
+    VariantInit(&after);
+    before.vt = after.vt = VT_BOOL;
+    before.boolVal = available ? VARIANT_FALSE : VARIANT_TRUE;
+    after.boolVal = available ? VARIANT_TRUE : VARIANT_FALSE;
+    (void)uia_property(&node->simple, property_id, before, after);
+}
+
+static bool native_event_target_alive(native_node* node)
+{
+    return node->bridge->context && node->widget && xuiInternalWidgetIsValid(node->widget);
+}
+
+static void raise_progress_value(native_node* node, const xui_accessible_node_t* accessible,
+    const native_progress_value* before)
+{
+    bool has_text = progress_has_text_value(accessible) != 0;
+    bool has_range = accessible->tRange.iSize >= sizeof(accessible->tRange);
+    /* Copy the borrowed text before raising any event that can invalidate it. */
+    BSTR text = has_text ? wide(accessible->sValue) : NULL;
+
+    if (before->tracked && has_text != before->has_text)
+        raise_pattern_availability(node, UIA_IsValuePatternAvailablePropertyId, has_text);
+    if (text && native_event_target_alive(node) &&
+        (!before->text || SysStringLen(text) != SysStringLen(before->text) ||
+         wcscmp(text, before->text) != 0)) {
+        VARIANT old_value, new_value;
+        VariantInit(&old_value);
+        VariantInit(&new_value);
+        if (before->text) { old_value.vt = VT_BSTR; old_value.bstrVal = before->text; }
+        new_value.vt = VT_BSTR; new_value.bstrVal = text;
+        (void)uia_property(&node->simple, UIA_ValueValuePropertyId, old_value, new_value);
+    }
+    SysFreeString(text);
+    if (before->tracked && has_range != before->has_range && native_event_target_alive(node))
+        raise_pattern_availability(node, UIA_IsRangeValuePatternAvailablePropertyId, has_range);
+    if (has_range && native_event_target_alive(node) &&
+        (!before->tracked || !before->has_range || accessible->tRange.fValue != before->number)) {
+        VARIANT old_value, new_value;
+        VariantInit(&old_value);
+        VariantInit(&new_value);
+        if (before->has_range) { old_value.vt = VT_R8; old_value.dblVal = before->number; }
+        new_value.vt = VT_R8; new_value.dblVal = accessible->tRange.fValue;
+        (void)uia_property(&node->simple, UIA_RangeValueValuePropertyId, old_value, new_value);
+    }
+}
+
 static void raise_radio_selection(native_node* node, uint32_t state, int before)
 {
     VARIANT old_value, new_value;
@@ -1013,6 +1093,7 @@ static void raise_radio_selection(native_node* node, uint32_t state, int before)
 static void raise_semantic_event(native_node* node, const xui_accessibility_event_t* event)
 {
     xui_accessible_node_t accessible = {0};
+    native_progress_value progress_before = {0};
     int default_radio;
     HRESULT hr;
     if (event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) {
@@ -1031,9 +1112,13 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
         (void)uia_event(&node->simple, UIA_Selection_InvalidatedEventId);
         return;
     }
+    if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
+        progress_before = node->progress_before;
+        node->progress_before = (native_progress_value){0};
+    }
     accessible.iSize = sizeof(accessible);
     hr = read_node(node, &accessible);
-    if (FAILED(hr)) return;
+    if (FAILED(hr)) { SysFreeString(progress_before.text); return; }
     default_radio = accessible.iRole == XUI_ACCESSIBLE_ROLE_RADIO_BUTTON &&
         node->widget && !xuiInternalAccessibilityHasNodeProvider(node->widget);
     if (event->iType == XUI_ACCESSIBLE_EVENT_NODE_CHANGED) {
@@ -1045,14 +1130,8 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
         node->radio_selection_before = 0;
         if (default_radio)
             raise_radio_selection(node, accessible.iState, selection_before);
-        else if (accessible.iRole == XUI_ACCESSIBLE_ROLE_PROGRESS) {
-            /* Consume the borrowed text before raising an event that could invalidate it. */
-            if (progress_has_text_value(&accessible))
-                raise_text_property(node, UIA_ValueValuePropertyId, accessible.sValue);
-            if (node->bridge->context && node->widget && xuiInternalWidgetIsValid(node->widget) &&
-                accessible.tRange.iSize >= sizeof(accessible.tRange))
-                raise_double_property(node, UIA_RangeValueValuePropertyId, accessible.tRange.fValue);
-        }
+        else if (accessible.iRole == XUI_ACCESSIBLE_ROLE_PROGRESS)
+            raise_progress_value(node, &accessible, &progress_before);
         else if (accessible.tRange.iSize >= sizeof(accessible.tRange))
             raise_double_property(node, UIA_RangeValueValuePropertyId, accessible.tRange.fValue);
         else if (!(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED))
@@ -1081,12 +1160,26 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
             raise_bool_property(node, UIA_SelectionItemIsSelectedPropertyId,
                 (accessible.iState & XUI_ACCESSIBLE_STATE_SELECTED) != 0);
     }
+    SysFreeString(progress_before.text);
 }
 XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widget widget, const xui_accessibility_event_t* event)
 {
     native_bridge* b;
-    if (!uia_listening || !uia_listening()) return;
+    bool listening;
+    if (!thread_has_bridge) return;
+    listening = uia_listening && uia_listening();
     for (b = bridges; b; b = b->next) if (b->context == context) {
+        if (!listening) {
+            /* A client may unsubscribe after we captured the old value. */
+            if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED)
+                for (native_node* n = b->nodes; n; n = n->next)
+                    if (n->widget == widget && n->progress_before.tracked) {
+                        SysFreeString(n->progress_before.text);
+                        n->progress_before = (native_progress_value){0};
+                        break;
+                    }
+            return;
+        }
         if (event->iType == XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED) {
             if (!xuiWidgetIsAttachedToContext(widget)) return;
             native_node* scroll = provider(b, widget, 1, 0);

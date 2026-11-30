@@ -103,10 +103,11 @@ static int __xuiProgressTestAccessibleTextRefresh(xui_context pContext, xui_widg
 		"equivalent formatted value does not change accessibility");
 	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pProgress, arrHidden, 2) == XUI_OK &&
 		xuiUpdate(pContext, 0) == XUI_OK &&
+		xuiWidgetGetAccessibilityRevision(pProgress) == ++iRevision &&
 		xuiProgressSetText(pProgress, pFont, "Ready {value}") == XUI_OK && xuiUpdate(pContext, 0) == XUI_OK &&
 		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue == NULL &&
 		xuiWidgetGetAccessibilityRevision(pProgress) == iRevision,
-		"hiding text and editing a hidden template do not publish a Value");
+		"hiding notifies once, and editing while hidden remains quiet");
 	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pProgress, NULL, 0) == XUI_OK &&
 		xuiUpdate(pContext, 0) == XUI_OK && xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK &&
 		tNode.sValue != NULL && strcmp(tNode.sValue, "Ready 25") == 0 &&

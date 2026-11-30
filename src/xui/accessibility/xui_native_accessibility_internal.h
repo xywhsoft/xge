@@ -16,5 +16,7 @@ bool xuiInternalAccessibilityHasNodeProvider(xui_widget);
 bool xuiInternalAccessibilityQueueScrollChange(xui_widget);
 bool xuiInternalNativeAccessibilityListening(xui_context);
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_checked);
+void xuiInternalNativeAccessibilityTrackProgressValue(xui_widget, const char* text,
+    bool has_range, double number);
 #endif
 #endif

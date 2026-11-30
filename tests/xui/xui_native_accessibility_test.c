@@ -24,7 +24,7 @@ enum { SCROLL_NOTIFY_RESET, SCROLL_NOTIFY_OFFSETS, SCROLL_NOTIFY_NOOP, SCROLL_NO
     SCROLL_NOTIFY_NARROW, SCROLL_NOTIFY_RESIZE, SCROLL_NOTIFY_SHORT, SCROLL_NOTIFY_RESTORE_VERTICAL };
 enum { MAKE_NESTED_SCROLL=WM_APP+60, NESTED_SCROLL_RESET, NESTED_SCROLL_CHANGE_COUNT };
 enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PROGRESS_TEXT_STYLE,
-    PROGRESS_REFRESH_TEXT };
+    PROGRESS_REFRESH_TEXT, PROGRESS_ROUNDTRIP };
 enum { MAKE_CLIPPED_PAGERS=WM_APP+80, CLIP_PAGERS };
 enum { MAKE_ACCORDION=WM_APP+90, MUTATE_ACCORDION, ACCORDION_EXPANDED_INDEX };
 enum { MAKE_INVENTORY=WM_APP+100, INVENTORY_SELECTION_STATE };
@@ -91,6 +91,8 @@ typedef struct uia_event_probe {
     LONG refs,selection_events,range_events,expand_events,radio_selected,radio_removed;
     LONG radio_property_on,radio_property_off,progress_text_events,progress_range_events;
     LONG progress_value_events,progress_value_payload;
+    LONG progress_value_available_on,progress_value_available_off;
+    LONG progress_range_available_on,progress_range_available_off;
     LONG scroll_counts[SCROLL_PROPERTY_COUNT],scroll_bad_type;
     LONG64 scroll_values[SCROLL_PROPERTY_COUNT];
 } uia_event_probe;
@@ -142,6 +144,12 @@ static HRESULT STDMETHODCALLTYPE property_probe_event(IUIAutomationPropertyChang
         InterlockedExchange(&probe->progress_value_payload,payload);
         InterlockedIncrement(&probe->progress_value_events);
     }
+    if(property_id==UIA_IsValuePatternAvailablePropertyId && new_value.vt==VT_BOOL)
+        InterlockedIncrement(new_value.boolVal ? &probe->progress_value_available_on :
+            &probe->progress_value_available_off);
+    if(property_id==UIA_IsRangeValuePatternAvailablePropertyId && new_value.vt==VT_BOOL)
+        InterlockedIncrement(new_value.boolVal ? &probe->progress_range_available_on :
+            &probe->progress_range_available_off);
     if(property_id==UIA_ExpandCollapseExpandCollapseStatePropertyId && new_value.vt==VT_I4)
         InterlockedIncrement(&probe->expand_events);
     if(property_id==UIA_SelectionItemIsSelectedPropertyId && new_value.vt==VT_BOOL)
@@ -622,6 +630,12 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         CHECK(xuiProgressSetTextTemplate(data->progress,templates[wp])==XUI_OK);
         return xuiUpdate(data->context,0);
     }
+    case PROGRESS_ROUNDTRIP:
+        CHECK(xuiProgressSetTextTemplate(data->progress,"")==XUI_OK);
+        CHECK(xuiProgressSetValue(data->progress,70)==XUI_OK);
+        CHECK(xuiProgressSetValue(data->progress,60)==XUI_OK);
+        CHECK(xuiProgressSetTextTemplate(data->progress,"Done {value}")==XUI_OK);
+        return xuiUpdate(data->context,0);
     case PROGRESS_TEXT_STYLE: {
         const xui_style_property_t props[]={
             {.iSize=sizeof(props[0]),.sName="progress.text_color",
@@ -1216,19 +1230,28 @@ static void progress_refresh_cases(IUIAutomation* client,IUIAutomationElement* e
         WPARAM argument;
         const wchar_t* text;
         LONG payload;
-        int numeric;
+        double number; /* Negative means RangeValue is absent. */
+        int availability;
+        int range_events;
+        int range_availability;
     } steps[]={
-        {"template change",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_LOADING,L"Loading 50%",1,0},
-        {"identical template",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_LOADING,L"Loading 50%",0,0},
-        {"equivalent display",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_EQUIVALENT,L"Loading 50%",0,0},
-        {"visible recolor",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_OPAQUE,L"Loading 50%",0,0},
-        {"style hides Value",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_HIDDEN,NULL,0,0},
-        {"hidden template edit",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_HIDDEN_EDIT,NULL,0,0},
-        {"style reveals Value",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_DEFAULT,L"Ready 60",2,0},
-        {"identical style",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_DEFAULT,L"Ready 60",0,0},
-        {"determinate template change",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_DETERMINATE,L"Done 60",3,1}
+        {"template change",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_LOADING,L"Loading 50%",1,-1,0,0,0},
+        {"identical template",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_LOADING,L"Loading 50%",0,-1,0,0,0},
+        {"equivalent display",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_EQUIVALENT,L"Loading 50%",0,-1,0,0,0},
+        {"visible recolor",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_OPAQUE,L"Loading 50%",0,-1,0,0,0},
+        {"style hides Value",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_HIDDEN,NULL,0,-1,-1,0,0},
+        {"hidden template edit",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_HIDDEN_EDIT,NULL,0,-1,0,0,0},
+        {"style reveals Value",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_DEFAULT,L"Ready 60",2,-1,1,0,0},
+        {"identical style",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_DEFAULT,L"Ready 60",0,-1,0,0,0},
+        {"RangeValue appears",PROGRESS_MODE,0,L"Ready 60",0,60,0,1,1},
+        {"determinate template change",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_DETERMINATE,L"Done 60",3,60,0,0,0},
+        {"coalesced text and number round trip",PROGRESS_ROUNDTRIP,0,L"Done 60",0,60,0,0,0},
+        {"empty template hides Value",PROGRESS_TEXT,0,NULL,0,60,-1,0,0},
+        {"numeric-only value change",PROGRESS_VALUE,65,NULL,0,65,0,1,0},
+        {"RangeValue disappears",PROGRESS_MODE,1,NULL,0,-1,0,0,-1}
     };
-    PROPERTYID properties[]={UIA_ValueValuePropertyId,UIA_RangeValueValuePropertyId};
+    PROPERTYID properties[]={UIA_ValueValuePropertyId,UIA_RangeValueValuePropertyId,
+        UIA_IsValuePatternAvailablePropertyId,UIA_IsRangeValuePatternAvailablePropertyId};
     uia_event_probe events={0};
     int passed=1;
     events.property.lpVtbl=&property_probe_vtbl;events.event.lpVtbl=&event_probe_vtbl;events.refs=1;
@@ -1239,28 +1262,33 @@ static void progress_refresh_cases(IUIAutomation* client,IUIAutomationElement* e
     HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client,element,TreeScope_Element,
         NULL,&events.property,properties,(int)(sizeof(properties)/sizeof(properties[0]))));
     for(size_t i=0;i<sizeof(steps)/sizeof(steps[0]);i++) {
-        LONG count,payload,range;
+        LONG count,payload,range,on,off,range_on,range_off;
         DWORD start;
-        if(steps[i].numeric) {
-            CHECK(SendMessageW(window,PROGRESS_MODE,0,0)==XUI_OK);
-            SendMessageW(window,GET_CALLBACKS,0,0);
-            Sleep(150);
-            InterlockedExchange(&events.progress_value_events,0);
-            InterlockedExchange(&events.range_events,0);
-        }
         InterlockedExchange(&events.progress_value_payload,0);
         CHECK(SendMessageW(window,steps[i].message,steps[i].argument,0)==XUI_OK);
-        progress_patterns(element,steps[i].numeric,steps[i].text,60.0);
+        SendMessageW(window,GET_CALLBACKS,0,0);
+        progress_patterns(element,steps[i].number>=0,steps[i].text,steps[i].number);
         start=GetTickCount();
-        while(steps[i].payload && !InterlockedCompareExchange(&events.progress_value_events,0,0) &&
-            GetTickCount()-start<2000) Sleep(10);
+        while(GetTickCount()-start<1000 &&
+            ((steps[i].payload && !InterlockedCompareExchange(&events.progress_value_events,0,0)) ||
+             (steps[i].availability>0 && !InterlockedCompareExchange(&events.progress_value_available_on,0,0)) ||
+             (steps[i].availability<0 && !InterlockedCompareExchange(&events.progress_value_available_off,0,0)) ||
+             (steps[i].range_events && !InterlockedCompareExchange(&events.range_events,0,0)) ||
+             (steps[i].range_availability>0 && !InterlockedCompareExchange(&events.progress_range_available_on,0,0)) ||
+             (steps[i].range_availability<0 && !InterlockedCompareExchange(&events.progress_range_available_off,0,0)))) Sleep(10);
         Sleep(150);
         count=InterlockedExchange(&events.progress_value_events,0);
         payload=InterlockedCompareExchange(&events.progress_value_payload,0,0);
         range=InterlockedExchange(&events.range_events,0);
-        printf("Actual UIA Progress refresh: %s: Value=%ld payload=%ld RangeValue=%ld\n",
-            steps[i].name,(long)count,(long)payload,(long)range);
-        passed &= count==(steps[i].payload!=0) && payload==steps[i].payload && (steps[i].numeric || range==0);
+        on=InterlockedExchange(&events.progress_value_available_on,0);
+        off=InterlockedExchange(&events.progress_value_available_off,0);
+        range_on=InterlockedExchange(&events.progress_range_available_on,0);
+        range_off=InterlockedExchange(&events.progress_range_available_off,0);
+        printf("Actual UIA Progress refresh: %s: Value=%ld payload=%ld RangeValue=%ld available=%ld/%ld range available=%ld/%ld\n",
+            steps[i].name,(long)count,(long)payload,(long)range,(long)on,(long)off,(long)range_on,(long)range_off);
+        passed &= count==(steps[i].payload!=0) && payload==steps[i].payload && range==steps[i].range_events &&
+            on==(steps[i].availability>0) && off==(steps[i].availability<0) &&
+            range_on==(steps[i].range_availability>0) && range_off==(steps[i].range_availability<0);
     }
     HR(IUIAutomation_RemovePropertyChangedEventHandler(client,element,&events.property));
     fflush(stdout);
