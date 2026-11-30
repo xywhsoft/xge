@@ -26,6 +26,12 @@ typedef struct drag_log_t {
 	uint64_t iLostPointer;
 	int iCancelButton;
 	xui_widget pLostTo;
+	uint64_t iEndPointer;
+	int iEndType;
+	int iEndButton;
+	uint32_t iEndButtons;
+	int iEndX;
+	int iEndY;
 	char sText[32];
 } drag_log_t;
 
@@ -41,6 +47,12 @@ static int __sourceEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pU
 	}
 	if ( pEvent->iType == XUI_EVENT_DRAG_END ) {
 		pLog->iSourceEnd++;
+		pLog->iEndPointer = pEvent->iPointerId;
+		pLog->iEndType = pEvent->iPointerType;
+		pLog->iEndButton = pEvent->iButton;
+		pLog->iEndButtons = pEvent->iButtons;
+		pLog->iEndX = pEvent->fX;
+		pLog->iEndY = pEvent->fY;
 	}
 	if ( pEvent->iType == XUI_EVENT_DRAG_CANCEL ) {
 		pLog->iSourceCancel++;
@@ -174,6 +186,92 @@ cleanup:
 	return iFailed;
 }
 
+enum { DROP_RELOAD, DROP_OTHER_POINTER, DROP_RESTART, DROP_RESTART_TOUCH, DROP_RETRY };
+
+typedef struct drag_drop_reentry_t {
+	drag_log_t tLog;
+	xui_widget pSubtree;
+	xui_widget pSeenActive;
+	int iMode;
+	int iCalls;
+} drag_drop_reentry_t;
+
+static int __reentrantDrop(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	drag_drop_reentry_t* p = pUser;
+	xui_context pContext = p->tLog.pContext;
+	int iRet;
+	if ( pEvent->iType == XUI_EVENT_DRAG_LEAVE ) return XUI_OK;
+	iRet = xuiDragAccept(pContext, XUI_DRAG_EFFECT_COPY);
+	if ( iRet != XUI_OK || pEvent->iType != XUI_EVENT_DROP || ++p->iCalls != 1 ) return iRet;
+	p->pSeenActive = xuiGetActiveWidget(pContext);
+	if ( p->iMode == DROP_RETRY ) return XUI_ERROR_BUSY;
+	if ( p->iMode == DROP_RELOAD ) return xuiWidgetSetVisible(p->pSubtree, 0);
+	if ( p->iMode == DROP_OTHER_POINTER ) {
+		iRet = xuiInputPointerMoveEx(pContext, 202, XUI_POINTER_TYPE_TOUCH, 210, 64, 0);
+		if ( iRet != XUI_OK ) return iRet;
+		return xuiSetPointerCaptureEx(pContext, 202, XUI_POINTER_TYPE_TOUCH, pWidget);
+	}
+	return xuiInputPointerDownEx(pContext, pEvent->iPointerId, pEvent->iPointerType, 25, 35,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+}
+
+static int __dropReentryTest(int iMode)
+{
+	drag_drop_reentry_t t = {.iMode = iMode};
+	xui_context pContext = NULL;
+	xui_widget pRoot, pSource, pTarget;
+	const int iType = iMode == DROP_RESTART_TOUCH ? XUI_POINTER_TYPE_TOUCH : XUI_POINTER_TYPE_MOUSE;
+	const uint64_t iPointer = iMode == DROP_RESTART_TOUCH ? 101 : XUI_POINTER_ID_MOUSE;
+	int iFailed = 0;
+	const uint32_t iLeft = XUI_POINTER_BUTTON_LEFT;
+	CHECK(xuiCreate(&pContext) == XUI_OK, "reentrant drop context");
+	t.tLog.pContext = pContext;
+	CHECK(xuiInputViewport(pContext, 260, 140) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pSource) == XUI_OK && xuiWidgetAddChild(pRoot, pSource) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pTarget) == XUI_OK && xuiWidgetAddChild(pRoot, pTarget) == XUI_OK &&
+		xuiWidgetCreate(pContext, &t.pSubtree) == XUI_OK && xuiWidgetAddChild(pRoot, t.pSubtree) == XUI_OK &&
+		xuiWidgetSetRect(pSource, (xui_rect_t){10, 10, 60, 50}) == XUI_OK &&
+		xuiWidgetSetRect(pTarget, (xui_rect_t){125, 10, 100, 90}) == XUI_OK &&
+		xuiWidgetSetRect(t.pSubtree, (xui_rect_t){230, 105, 20, 20}) == XUI_OK,
+		"reentrant drop fixture");
+	CHECK(xuiWidgetSetDragEnabled(pSource, 1) == XUI_OK && xuiWidgetSetDropEnabled(pTarget, 1) == XUI_OK &&
+		xuiWidgetSetEventCallback(pSource, __sourceEvent, &t.tLog) == XUI_OK &&
+		xuiWidgetSetEventCallback(pTarget, __reentrantDrop, &t) == XUI_OK &&
+		xuiDataObjectCreate(&t.tLog.pData) == XUI_OK && xuiLayout(pContext) == XUI_OK, "reentrant drop handlers");
+	CHECK(xuiInputPointerDownEx(pContext, iPointer, iType, 20, 20, iLeft, iLeft) == XUI_OK && __dispatch(pContext) == XUI_OK &&
+		xuiInputPointerMoveEx(pContext, iPointer, iType, 145, 25, iLeft) == XUI_OK && __dispatch(pContext) == XUI_OK &&
+		xuiDragIsActive(pContext), "start reentrant drop");
+	if ( iMode == DROP_RETRY ) {
+		CHECK(xuiInputPointerUpEx(pContext, iPointer, iType, 162, 58, iLeft, 0) == XUI_ERROR_BUSY &&
+			xuiDragIsActive(pContext) && t.tLog.iSourceEnd == 0, "failed drop keeps its session retryable");
+	}
+	CHECK(xuiInputPointerUpEx(pContext, iPointer, iType, 162, 58, iLeft, 0) == XUI_OK && __dispatch(pContext) == XUI_OK &&
+		t.iCalls == (iMode == DROP_RETRY ? 2 : 1) && !xuiDragIsActive(pContext), "one completed drop");
+	printf("drop snapshot mode %d: active=%d end=(%llu,%d,%u,%d,%d) next-press=%d\n", iMode,
+		t.pSeenActive != NULL, (unsigned long long)t.tLog.iEndPointer, t.tLog.iEndButton,
+		(unsigned)t.tLog.iEndButtons, t.tLog.iEndX, t.tLog.iEndY, xuiGetActiveWidget(pContext) == pSource);
+	CHECK(t.pSeenActive == NULL, "drop callback sees the old press retired");
+	CHECK(t.tLog.iSourceEnd == 1 && t.tLog.iSourceCancel == 0 &&
+		t.tLog.iEndPointer == iPointer && t.tLog.iEndType == iType && t.tLog.iEndButton == (int)iLeft &&
+		t.tLog.iEndButtons == 0 && t.tLog.iEndX == 162 && t.tLog.iEndY == 58,
+		"drag end retains the actual release coordinates, buttons and pointer");
+	if ( iMode == DROP_OTHER_POINTER ) {
+		CHECK(xuiGetPointerCaptureEx(pContext, 202, XUI_POINTER_TYPE_TOUCH) == pTarget,
+			"other pointer capture is preserved after drop");
+	} else if ( iMode == DROP_RESTART || iMode == DROP_RESTART_TOUCH ) {
+		CHECK(xuiGetActiveWidget(pContext) == pSource && xuiGetHoverWidget(pContext) == pSource &&
+			xuiInputPointerMoveEx(pContext, iPointer, iType, 150, 55, iLeft) == XUI_OK && __dispatch(pContext) == XUI_OK &&
+			t.tLog.iSourceBegin == 2 && xuiDragIsActive(pContext), "nested press can start the next drag");
+	}
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( t.tLog.pData != NULL ) xuiDataObjectRelease(t.tLog.pData);
+	printf("drop reentry mode %d: %s\n", iMode, iFailed ? "FAIL" : "PASS");
+	return iFailed;
+}
+
 int main(void)
 {
 	drag_log_t tLog;
@@ -251,6 +349,7 @@ cleanup:
 	if ( tLog.pData != NULL ) xuiDataObjectRelease(tLog.pData);
 	if ( pContext != NULL ) xuiDestroy(pContext);
 	for ( int i = CANCEL_RELEASE; i <= CANCEL_DESTROY_RECIPIENT; ++i ) iFailed |= __captureCancelTest(i);
+	for ( int i = DROP_RELOAD; i <= DROP_RETRY; ++i ) iFailed |= __dropReentryTest(i);
 	if ( !iFailed ) printf("xui_drag_drop_test passed\n");
 	return iFailed ? 1 : 0;
 }

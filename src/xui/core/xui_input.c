@@ -426,6 +426,15 @@ static void __xuiInputPointerStateStore(xui_context pContext, xui_pointer_state_
 	pState->bDown = (pContext->iPointerButtons != 0) ? 1 : 0;
 }
 
+static int __xuiInputRestoreEventPointer(xui_context pContext, xui_pointer_state_t* pState,
+	const xui_event_t* pEvent)
+{
+	if ( pState == NULL || pState->iPointerId != pEvent->iPointerId ||
+	     pState->iPointerType != pEvent->iPointerType ) return 0;
+	if ( pState != pContext->pInputPointerState ) __xuiInputPointerStateLoad(pContext, pState);
+	return 1;
+}
+
 static int __xuiInputEventUsesPointerState(const xui_event_t* pEvent)
 {
 	if ( pEvent == NULL ) {
@@ -1188,6 +1197,13 @@ int xuiInternalContextPressUpdate(xui_context pContext, float fDelta)
 	return XUI_OK;
 }
 
+static void __xuiInputRetireDrag(xui_context pContext)
+{
+	pContext->pDragWidget = NULL;
+	pContext->bDragActive = 0;
+	pContext->iDragButton = 0;
+}
+
 static int __xuiInputDragCancel(xui_context pContext)
 {
 	xui_widget pDragWidget = pContext->pDragWidget;
@@ -1198,19 +1214,14 @@ static int __xuiInputDragCancel(xui_context pContext)
 	if ( pDragWidget == NULL ) return XUI_OK;
 	if ( bActive ) __xuiInputInitPointerEvent(&tCancel, pContext, XUI_EVENT_DRAG_CANCEL,
 		pDragWidget, NULL, pContext->iDragButton);
-	pContext->pDragWidget = NULL;
-	pContext->bDragActive = 0;
-	pContext->iDragButton = 0;
+	__xuiInputRetireDrag(pContext);
 	if ( !bActive ) return XUI_OK;
 	/* DRAG_LEAVE can reload this pointer or start another gesture. Retire and
 	 * publish the outgoing one first, and don't rebuild its event afterward. */
 	__xuiInputPointerStateStore(pContext, pState);
 	xuiInternalDragTransferCancel(pContext);
 	if ( xuiInternalContextDestroyPending(pContext) ) return XUI_OK;
-	if ( pState != pContext->pInputPointerState && pState != NULL &&
-	     pState->iPointerId == tCancel.iPointerId && pState->iPointerType == tCancel.iPointerType ) {
-		__xuiInputPointerStateLoad(pContext, pState);
-	}
+	(void)__xuiInputRestoreEventPointer(pContext, pState, &tCancel);
 	return xuiInternalWidgetIsValid(pDragWidget) ? __xuiInputPushEvent(pContext, &tCancel) : XUI_OK;
 }
 
@@ -1318,9 +1329,7 @@ int xuiInternalInputCancelSubtree(xui_context pContext, xui_widget pWidget)
 			pTarget = pContext->pDragWidget;
 			iButton = pContext->iDragButton;
 			bDragActive = pContext->bDragActive;
-			pContext->pDragWidget = NULL;
-			pContext->bDragActive = 0;
-			pContext->iDragButton = 0;
+			__xuiInputRetireDrag(pContext);
 			__xuiInputPointerStateStore(pContext, pState);
 			if ( bDragActive ) {
 				xuiInternalDragTransferCancel(pContext);
@@ -1403,28 +1412,44 @@ static int __xuiInputDragMove(xui_context pContext, xui_widget pRelated)
 		pContext->fPointerY, pContext->iInputModifiers);
 }
 
-static int __xuiInputDragEnd(xui_context pContext, xui_widget pRelated)
+static int __xuiInputDragEnd(xui_context pContext, xui_widget pRelated, xui_pointer_press_state_t* pPress)
 {
-	xui_widget pDragWidget;
+	xui_widget pDragWidget = pContext->pDragWidget;
+	xui_pointer_state_t* pState = pContext->pInputPointerState;
+	uint64_t iSession = pContext->iDragSessionId;
+	xui_event_t tEnd;
+	int fStartX = pContext->fDragStartX;
+	int fStartY = pContext->fDragStartY;
 	int iRet;
+	int bSamePointer;
 
-	pDragWidget = pContext->pDragWidget;
-	if ( pDragWidget == NULL ) {
-		return XUI_OK;
-	}
-	if ( pContext->bDragActive ) {
-		iRet = xuiInternalDragTransferDrop(pContext, pContext->fPointerX,
-			pContext->fPointerY, pContext->iInputModifiers);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiInputPushPointerEvent(pContext, XUI_EVENT_DRAG_END, pDragWidget, pRelated, pContext->iDragButton, 0.0f, 0.0f);
-		if ( iRet != XUI_OK ) {
-			return iRet;
+	__xuiInputInitPointerEvent(&tEnd, pContext, XUI_EVENT_DRAG_END, pDragWidget, pRelated, pContext->iDragButton);
+	pPress->iClickCount = 0;
+	/* DROP can publish fresh input for this or another pointer. Never finish
+	 * the old gesture by clearing state after that callback. */
+	__xuiInputRetireDrag(pContext);
+	__xuiInputPointerStateStore(pContext, pState);
+	iRet = xuiInternalDragTransferDrop(pContext, tEnd.fX, tEnd.fY, tEnd.iModifiers);
+	if ( xuiInternalContextDestroyPending(pContext) ) return iRet;
+	bSamePointer = __xuiInputRestoreEventPointer(pContext, pState, &tEnd);
+	if ( iRet != XUI_OK ) {
+		/* An unchanged failed transfer can still be retried. A new gesture or
+		 * transfer created by the callback takes precedence. */
+		if ( bSamePointer && pContext->pDragWidget == NULL && pContext->iPointerButtons == tEnd.iButtons &&
+		     pContext->bTransferActive && pContext->iDragSessionId == iSession &&
+		     xuiInternalWidgetIsValid(pDragWidget) && xuiWidgetGetEffectiveVisible(pDragWidget) &&
+		     xuiWidgetGetEffectiveEnabled(pDragWidget) ) {
+			pContext->pDragWidget = pDragWidget;
+			pContext->iDragButton = tEnd.iButton;
+			pContext->bDragActive = 1;
+			pContext->fDragStartX = fStartX;
+			pContext->fDragStartY = fStartY;
 		}
+		return iRet;
 	}
-	pContext->pDragWidget = NULL;
-	pContext->bDragActive = 0;
-	pContext->iDragButton = 0;
-	return XUI_OK;
+	if ( !xuiInternalWidgetIsValid(pDragWidget) ) return XUI_OK;
+	if ( tEnd.pRelated != NULL && !xuiInternalWidgetIsValid(tEnd.pRelated) ) tEnd.pRelated = NULL;
+	return __xuiInputPushEvent(pContext, &tEnd);
 }
 
 static int __xuiInputClickWithinBounds(xui_context pContext, const xui_pointer_press_state_t* pPress,
@@ -1631,6 +1656,7 @@ static int __xuiInputPointerUpCurrent(xui_context pContext, int fX, int fY, int 
 	xui_widget pHitWidget;
 	xui_widget pTargetWidget;
 	int bClick;
+	int bEndDrag;
 	int iRet;
 	int iResult = XUI_OK;
 
@@ -1654,21 +1680,24 @@ static int __xuiInputPointerUpCurrent(xui_context pContext, int fX, int fY, int 
 		pTargetWidget = pPress->pWidget != NULL ? pPress->pWidget : pHitWidget;
 	}
 	__xuiInputClickMoveUpdate(pContext, pPress);
+	bEndDrag = pContext->iDragButton == iButton && pContext->bDragActive && pContext->pDragWidget != NULL;
 	bClick = pHitWidget != NULL && pPress->pWidget == pHitWidget && !pPress->bCanceled &&
-	         !(pContext->iDragButton == iButton && pContext->bDragActive) &&
+	         !bEndDrag &&
 	         !(iButton == XUI_POINTER_BUTTON_LEFT && pContext->bContextPressFired);
 	if ( pTargetWidget != NULL ) {
 		iResult = __xuiInputPushPointerEvent(pContext, XUI_EVENT_POINTER_UP, pTargetWidget, pHitWidget, iButton, 0.0f, 0.0f);
-	}
-	if ( pContext->iDragButton == iButton ) {
-		iRet = __xuiInputDragEnd(pContext, pHitWidget);
-		__xuiInputCancelRememberError(&iResult, iRet);
 	}
 	iRet = __xuiInputSetPressWidget(pContext, pState, pPress, NULL);
 	__xuiInputCancelRememberError(&iResult, iRet);
 	if ( iButton == XUI_POINTER_BUTTON_LEFT ) {
 		xuiInternalContextPressCancel(pContext);
 	}
+	if ( bEndDrag ) {
+		iRet = __xuiInputDragEnd(pContext, pHitWidget, pPress);
+		__xuiInputCancelRememberError(&iResult, iRet);
+		return iResult;
+	}
+	if ( pContext->iDragButton == iButton ) __xuiInputRetireDrag(pContext);
 	if ( iResult == XUI_OK && bClick ) {
 		return __xuiInputHandleClickEvents(pContext, pPress, pHitWidget, iButton);
 	}
@@ -1797,7 +1826,10 @@ static int __xuiInputPointerUpExOperation(xui_context pContext, uint64_t iPointe
 	}
 	__xuiInputPointerStateLoad(pContext, pState);
 	iRet = __xuiInputPointerUpCurrent(pContext, iX, iY, iButton, iButtons);
-	if ( (iRet == XUI_OK) && (pContext->iInputPointerType != XUI_POINTER_TYPE_MOUSE) ) {
+	if ( xuiInternalContextDestroyPending(pContext) || pState != pContext->pInputPointerState ||
+	     pState->iPointerId != __xuiInputPointerIdNormalize(iPointerId, iPointerType) ||
+	     pState->iPointerType != __xuiInputPointerTypeNormalize(iPointerType) ) return iRet;
+	if ( iRet == XUI_OK && pState->iPointerType != XUI_POINTER_TYPE_MOUSE && pContext->iPointerButtons == 0u ) {
 		iRet = __xuiInputSetHoverWidget(pContext, NULL);
 	}
 	__xuiInputPointerStateStore(pContext, pState);
