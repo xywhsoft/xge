@@ -77,6 +77,7 @@ int main(void)
 	xui_style_property_t arrStyle[4];
 	xui_vec2_t tMeasured;
 	xui_rect_t tRect;
+	int iDestroyBefore;
 	int iFailed;
 	int iRet;
 
@@ -123,7 +124,8 @@ int main(void)
 	iRet = xuiWidgetGetAccessibleNode(pSeparator, 0, &tAccessible);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiWidgetGetAccessibleNodeCount(pSeparator) == 1 &&
 		tAccessible.iRole == XUI_ACCESSIBLE_ROLE_SEPARATOR &&
-		(tAccessible.iState & XUI_ACCESSIBLE_STATE_VERTICAL) == 0u,
+		(tAccessible.iState & XUI_ACCESSIBLE_STATE_VERTICAL) == 0u && tAccessible.iActions == 0u &&
+		!xuiWidgetGetFocusable(pSeparator) && !xuiWidgetGetTabStop(pSeparator),
 		"default accessibility");
 	tRect = xuiSeparatorGetLineRect(pSeparator);
 	XUI_TEST_CHECK(__xuiSeparatorRectEq(tRect, 0.0f, 7.0f, 100.0f, 1.0f), "default line rect");
@@ -263,6 +265,23 @@ int main(void)
 	pCache = xuiWidgetGetCacheSurface(pSeparator, xuiWidgetGetStateId(pSeparator));
 	XUI_TEST_CHECK(xuiTestSurfaceGetRectFillCount(pCache) == 2, "dash-dot segments clipped to line");
 
+	for ( int bVertical = 0; bVertical <= 1; ++bVertical ) {
+		iRet = xuiSeparatorSetOrientation(pSeparator, bVertical ? XUI_SEPARATOR_VERTICAL : XUI_SEPARATOR_HORIZONTAL);
+		if ( iRet == XUI_OK ) iRet = xuiSeparatorSetLineStyle(pSeparator, XUI_SEPARATOR_DOT);
+		if ( iRet == XUI_OK ) iRet = xuiSeparatorSetThickness(pSeparator, 12.0f);
+		if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pSeparator,
+			(xui_rect_t){20, 20, bVertical ? 2 : 14, bVertical ? 14 : 2});
+		XUI_TEST_CHECK(iRet == XUI_OK, "constrain dotted separator to 2 px");
+		xuiTestSurfaceReset(pCache);
+		iRet = xuiRenderPrepare(pContext);
+		pCache = xuiWidgetGetCacheSurface(pSeparator, xuiWidgetGetStateId(pSeparator));
+		XUI_TEST_CHECK(iRet == XUI_OK && pCache != NULL && xuiTestSurfaceGetRectFillCount(pCache) == 4 &&
+			__xuiSeparatorRectEq(xuiTestSurfaceGetLastRect(pCache), bVertical ? 0 : 12, bVertical ? 12 : 0, 2, 2),
+			"dot and gap are square at the effective painted thickness");
+	}
+	iRet = xuiSeparatorSetOrientation(pSeparator, XUI_SEPARATOR_HORIZONTAL);
+	XUI_TEST_CHECK(iRet == XUI_OK, "restore horizontal after compact dots");
+
 	iRet = xuiWidgetSetRect(pSeparator, (xui_rect_t){20, 20, 40000, 8});
 	XUI_TEST_CHECK(iRet == XUI_OK, "oversized pattern rect");
 	iRet = xuiSeparatorSetThickness(pSeparator, 1.0f);
@@ -330,6 +349,12 @@ int main(void)
 	iRet = xuiSeparatorCreate(pContext, &pInvalidSeparator, &tInvalidDesc);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && pInvalidSeparator == NULL,
 		"out-of-range descriptor clears output");
+
+	iDestroyBefore = xuiTestProxyGetSurfaceDestroyCount(&tState);
+	iRet = xuiWidgetDestroyChecked(pSeparator);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiWidgetGetFirstChild(pRoot) == NULL &&
+		xuiTestProxyGetSurfaceDestroyCount(&tState) > iDestroyBefore,
+		"destroy removes the separator and its cached drawing from the parent");
 
 cleanup:
 	if ( pContext != NULL ) {

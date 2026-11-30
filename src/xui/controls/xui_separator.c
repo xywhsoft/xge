@@ -298,8 +298,7 @@ static int __xuiSeparatorDrawPattern(xui_proxy pProxy, xui_draw_context pDraw, c
 	if ( pData->iLineStyle == XUI_SEPARATOR_SOLID ) {
 		return pProxy->drawRectFill(pProxy, pDraw, tLine, pData->iColor);
 	}
-	iThickness = xuiInternalSnapSize(pData->fThickness);
-	if ( iThickness < 1 ) iThickness = 1;
+	iThickness = bVertical ? tLine.fW : tLine.fH;
 	iDot = iThickness;
 	iDash = iThickness * 4;
 	iGap = iThickness * 2;
