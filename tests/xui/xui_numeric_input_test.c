@@ -323,6 +323,111 @@ static int __xuiNumericInputDispatchKey(xui_context pContext, int iKey, uint32_t
 	return xuiDispatchPendingEvents(pContext);
 }
 
+static int __xuiNumericInputFormatUnits(float fValue, char* sBuffer, int iCapacity, void* pUser)
+{
+	(void)fValue;
+	(*(int*)pUser)++;
+	return snprintf(sBuffer, (size_t)iCapacity, "units");
+}
+
+static int __xuiNumericInputCheckStepPrecision(xui_context pContext, xui_widget pRoot)
+{
+	xui_numeric_input_desc_t tDesc = {
+		.iSize = sizeof(tDesc), .fMax = 10.0f, .fValue = 1.0f, .fStep = 0.001f, .iPrecision = 2
+	};
+	xui_numeric_input_change_t tChange = {0};
+	xui_widget pWidget = NULL;
+	xui_widget pEditor;
+	int iFailed = 0;
+	int iFormats = 0;
+	int iRet = xuiNumericInputCreate(pContext, &pWidget, &tDesc);
+
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiNumericInputSetChange(pWidget, __xuiNumericInputChanged, &tChange);
+	XUI_TEST_CHECK(iRet == XUI_OK, "precision-step widget setup");
+	for ( int i = 1; i <= 3; i++ ) {
+		float fExpected = 1.0f + (float)i * 0.001f;
+		iRet = xuiNumericInputStep(pWidget, 1);
+		XUI_TEST_CHECK(iRet == XUI_OK && __xuiNumericInputNear(xuiNumericInputGetValue(pWidget), fExpected) &&
+			strcmp(xuiNumericInputGetText(pWidget), "1.00") == 0 &&
+			tChange.iCount == i && __xuiNumericInputNear(tChange.fValue, fExpected) &&
+			xuiNumericInputGetChangeCount(pWidget) == i,
+			"sub-display steps accumulate and notify once per distinct value");
+	}
+	pEditor = xuiNumericInputGetInputWidget(pWidget);
+	iRet = xuiSetFocusWidget(pContext, pEditor);
+	if ( iRet == XUI_OK ) iRet = __xuiNumericInputDispatchKey(pContext, XUI_KEY_ENTER, 0);
+	XUI_TEST_CHECK(iRet == XUI_OK && __xuiNumericInputNear(xuiNumericInputGetValue(pWidget), 1.003f) &&
+		tChange.iCount == 3, "Enter without editing does not reparse rounded display");
+	iRet = xuiNumericInputSetText(pWidget, "9.99");
+	if ( iRet == XUI_OK ) iRet = __xuiNumericInputDispatchKey(pContext, XUI_KEY_ESCAPE, 0);
+	if ( iRet == XUI_OK ) iRet = xuiNumericInputCommit(pWidget);
+	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiNumericInputGetText(pWidget), "1.00") == 0 &&
+		__xuiNumericInputNear(xuiNumericInputGetValue(pWidget), 1.003f) && tChange.iCount == 3,
+		"Escape restores a clean display without rounding the stored value");
+
+	iRet = xuiInputSelectAll(pEditor);
+	for ( const char* s = "1.00"; iRet == XUI_OK && *s != '\0'; ++s ) {
+		iRet = xuiInputText(pContext, (uint32_t)*s);
+	}
+	if ( iRet == XUI_OK ) iRet = __xuiNumericInputDispatchKey(pContext, XUI_KEY_ENTER, 0);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiNumericInputGetValue(pWidget) == 1.0f && tChange.iCount == 4,
+		"retyping the same displayed bytes still commits manual text");
+	iRet = xuiNumericInputSetValue(pWidget, 1.003f);
+	if ( iRet == XUI_OK ) iRet = xuiNumericInputSetText(pWidget, "1.00");
+	if ( iRet == XUI_OK ) iRet = xuiNumericInputCommit(pWidget);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiNumericInputGetValue(pWidget) == 1.0f && tChange.iCount == 5,
+		"explicit SetText remains pending even when it matches the display");
+
+	iRet = xuiInputSetText(pEditor, "2.123");
+	if ( iRet == XUI_OK ) iRet = __xuiNumericInputDispatchKey(pContext, XUI_KEY_UP, 0);
+	XUI_TEST_CHECK(iRet == XUI_OK && __xuiNumericInputNear(xuiNumericInputGetValue(pWidget), 2.124f) &&
+		__xuiNumericInputNear(tChange.fValue, 2.124f) && tChange.iCount == 6,
+		"key step first commits a changed child draft");
+
+	iRet = xuiNumericInputSetRange(pWidget, 0.0f, 2.125f);
+	if ( iRet == XUI_OK ) iRet = xuiNumericInputSetStep(pWidget, 0.01f);
+	if ( iRet == XUI_OK ) iRet = xuiNumericInputSetFormatter(pWidget, __xuiNumericInputFormatUnits, &iFormats);
+	if ( iRet == XUI_OK ) iRet = xuiNumericInputStep(pWidget, 1);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiNumericInputGetValue(pWidget) == 2.125f &&
+		tChange.iCount == 7 && iFormats == 2 && !xuiNumericInputGetError(pWidget),
+		"untouched custom display is not parsed and the changed value formats once");
+	int iChanges = xuiNumericInputGetChangeCount(pWidget);
+	iRet = xuiNumericInputStep(pWidget, 1);
+	if ( iRet == XUI_OK ) iRet = xuiNumericInputStep(pWidget, 1);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiNumericInputGetValue(pWidget) == 2.125f &&
+		tChange.iCount == 7 && iFormats == 2 && xuiNumericInputGetChangeCount(pWidget) == iChanges,
+		"steps clamped to the current value do not reformat or notify");
+
+cleanup:
+	if ( pWidget != NULL ) xuiWidgetDestroy(pWidget);
+	return !iFailed;
+}
+
+static int __xuiNumericInputCheckSpinnerMeasure(xui_context pContext)
+{
+	xui_widget pWidget = NULL;
+	xui_vec2_t tDefault, tVisible, tHidden, tShown;
+	const xui_vec2_t tConstraint = {400.0f, 200.0f};
+	int iFailed = 0;
+	int iRet = xuiNumericInputCreate(pContext, &pWidget, NULL);
+
+	if ( iRet == XUI_OK ) iRet = xuiWidgetMeasureContent(pWidget, tConstraint, &tDefault);
+	if ( iRet == XUI_OK ) iRet = xuiNumericInputSetSpinnerWidth(pWidget, 200.0f);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetMeasureContent(pWidget, tConstraint, &tVisible);
+	if ( iRet == XUI_OK ) iRet = xuiNumericInputSetSpinnerVisible(pWidget, 0);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetMeasureContent(pWidget, tConstraint, &tHidden);
+	if ( iRet == XUI_OK ) iRet = xuiNumericInputSetSpinnerVisible(pWidget, 1);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetMeasureContent(pWidget, tConstraint, &tShown);
+	XUI_TEST_CHECK(iRet == XUI_OK && tVisible.fX > tDefault.fX && tHidden.fX == tDefault.fX &&
+		tHidden.fY == tDefault.fY && tShown.fX == tVisible.fX,
+		"wide spinner reserves preferred width only while visible");
+
+cleanup:
+	if ( pWidget != NULL ) xuiWidgetDestroy(pWidget);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -931,6 +1036,37 @@ int main(void)
 		(int)(tWorld.fY + tButton.fY + tButton.fH * 0.5f),
 		XUI_POINTER_BUTTON_LEFT, 0u);
 	(void)xuiDispatchPendingEvents(pContext);
+
+	{
+		const int iX = (int)(tWorld.fX + tButton.fX + tButton.fW * 0.5f);
+		const int iY = (int)(tWorld.fY + tButton.fY + tButton.fH * 0.5f);
+
+		iRet = xuiInputPointerDownEx(pContext, 304u, XUI_POINTER_TYPE_TOUCH, iX, iY,
+			XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiGetFocusWidget(pContext) == pInput &&
+			xuiGetPointerCaptureEx(pContext, 304u, XUI_POINTER_TYPE_TOUCH) == pNumeric &&
+			xuiNumericInputGetActiveButton(pNumeric) == XUI_NUMERIC_INPUT_BUTTON_UP,
+			"spinner holds touch capture with editor focused");
+		iRet = xuiNumericInputSetText(pNumeric, "2.25");
+		XUI_TEST_CHECK(iRet == XUI_OK, "set pending edit while spinner is held");
+		iStartChange = tChange.iCount;
+		iRet = xuiSetFocusWidget(pContext, pDefaultInput);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiGetFocusWidget(pContext) == pDefaultInput &&
+			__xuiNumericInputNear(xuiNumericInputGetValue(pNumeric), 2.25f) &&
+			tChange.iCount == iStartChange + 1, "blur commits pending edit once during spinner hold");
+		XUI_TEST_CHECK(xuiGetPointerCaptureEx(pContext, 304u, XUI_POINTER_TYPE_TOUCH) == NULL &&
+			xuiNumericInputGetActiveButton(pNumeric) == XUI_NUMERIC_INPUT_BUTTON_NONE,
+			"blur releases spinner capture and clears active button");
+		iRet = xuiUpdate(pContext, 0.60f);
+		if ( iRet == XUI_OK ) iRet = xuiInputPointerUpEx(pContext, 304u, XUI_POINTER_TYPE_TOUCH, iX, iY,
+			XUI_POINTER_BUTTON_LEFT, 0u);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		XUI_TEST_CHECK(iRet == XUI_OK && __xuiNumericInputNear(xuiNumericInputGetValue(pNumeric), 2.25f) &&
+			tChange.iCount == iStartChange + 1, "blurred spinner neither repeats nor steps on release");
+	}
+
 	iRet = xuiNumericInputSetValue(pNumeric, 2.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "restore spinner value after repeat");
 
@@ -1039,6 +1175,8 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && tDestroy.iCount == 1 &&
 		xuiNumericInputGetInputWidget(pDestroyFormat) == NULL, "formatter callback may destroy numeric input");
 	XUI_TEST_CHECK(__xuiNumericInputCheckOwnedFormatter(pContext, &tDefaultDesc), "owned formatter contract");
+	if ( !__xuiNumericInputCheckStepPrecision(pContext, pRoot) ) iFailed = 1;
+	if ( !__xuiNumericInputCheckSpinnerMeasure(pContext) ) iFailed = 1;
 
 cleanup:
 	if ( pTarget != NULL ) {

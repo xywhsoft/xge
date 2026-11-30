@@ -72,6 +72,9 @@ typedef struct xui_numeric_input_data_t {
 	xui_rect_t tSpinnerRect;
 	xui_rect_t tButtonUpRect;
 	xui_rect_t tButtonDownRect;
+	bool bHasDisplayText;
+	int iDisplayChangeCount;
+	char sDisplayText[XUI_NUMERIC_INPUT_MAX_TEXT];
 } xui_numeric_input_data_t;
 
 static int __xuiNumericInputFloatValid(float fValue)
@@ -447,6 +450,23 @@ static int __xuiNumericInputFormatValue(xui_widget pWidget, xui_numeric_input_da
 	return iResult;
 }
 
+static int __xuiNumericInputSetDisplayText(xui_widget pWidget, xui_numeric_input_data_t* pData,
+	const char* sText, bool bNotifyEdit)
+{
+	xui_context pContext = pWidget->pContext;
+	int iResult = bNotifyEdit ? xuiEditSetText(pData->pInput, sText) : xuiInputSetText(pData->pInput, sText);
+	if ( iResult == XUI_OK && __xuiNumericInputAlive(pContext, pWidget, pData) ) {
+		const char* sApplied = xuiInputGetText(pData->pInput);
+		size_t iLength = strlen(sApplied);
+		pData->bHasDisplayText = iLength < sizeof(pData->sDisplayText);
+		if ( pData->bHasDisplayText ) {
+			memcpy(pData->sDisplayText, sApplied, iLength + 1);
+			pData->iDisplayChangeCount = xuiInputGetChangeCount(pData->pInput);
+		}
+	}
+	return iResult;
+}
+
 static int __xuiNumericInputSetInputTextFromValue(xui_widget pWidget, xui_numeric_input_data_t* pData)
 {
 	char sBuffer[XUI_NUMERIC_INPUT_MAX_TEXT];
@@ -458,7 +478,7 @@ static int __xuiNumericInputSetInputTextFromValue(xui_widget pWidget, xui_numeri
 	xui_context pContext = pWidget->pContext;
 	int iResult = __xuiNumericInputFormatValue(pWidget, pData, sBuffer, &bFormatted);
 	if ( iResult != XUI_OK || !bFormatted || !__xuiNumericInputAlive(pContext, pWidget, pData) ) return iResult;
-	return xuiInputSetText(pData->pInput, sBuffer);
+	return __xuiNumericInputSetDisplayText(pWidget, pData, sBuffer, false);
 }
 
 static int __xuiNumericInputSyncInputStyle(xui_widget pWidget, xui_numeric_input_data_t* pData)
@@ -627,6 +647,12 @@ static int __xuiNumericInputCommitInternal(xui_widget pWidget, xui_numeric_input
 	}
 	if ( pData->bFormatting ) return XUI_ERROR_BUSY;
 	sText = xuiInputGetText(pData->pInput);
+	/* The edit count catches retyping; the text also catches silent writes to the child. */
+	if ( pData->bHasDisplayText &&
+	     pData->iDisplayChangeCount == xuiInputGetChangeCount(pData->pInput) &&
+	     strcmp(sText, pData->sDisplayText) == 0 ) {
+		return __xuiNumericInputSetErrorInternal(pWidget, pData, 0);
+	}
 	if ( !__xuiNumericInputParseText(sText, &fValue) ) {
 		return __xuiNumericInputSetErrorInternal(pWidget, pData, 1);
 	}
@@ -748,8 +774,9 @@ static int __xuiNumericInputStepInternal(xui_widget pWidget, xui_numeric_input_d
 	fMin = __xuiNumericInputEffectiveMin(pData);
 	fMax = __xuiNumericInputEffectiveMax(pData);
 	fNext = (double)pData->fValue + ((iDirection > 0) ? (double)pData->fStep : -(double)pData->fStep);
-	if ( fNext <= (double)fMin ) return __xuiNumericInputSetValueInternal(pWidget, pData, fMin, bNotify);
-	if ( fNext >= (double)fMax ) return __xuiNumericInputSetValueInternal(pWidget, pData, fMax, bNotify);
+	if ( fNext < (double)fMin ) fNext = (double)fMin;
+	if ( fNext > (double)fMax ) fNext = (double)fMax;
+	if ( (float)fNext == pData->fValue ) return XUI_OK;
 	return __xuiNumericInputSetValueInternal(pWidget, pData, (float)fNext, bNotify);
 }
 
@@ -1007,7 +1034,7 @@ static int __xuiNumericInputPrepareEdit(xui_widget pWidget, xui_widget pSource,
 	iRet = __xuiNumericInputFormatValue(pWidget, pData, sBuffer, &bFormatted);
 	if ( iRet != XUI_OK || !bFormatted ) return iRet;
 	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
-	iRet = xuiEditSetText(pSource, sBuffer);
+	iRet = __xuiNumericInputSetDisplayText(pWidget, pData, sBuffer, true);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pSkipDefault != NULL ) *pSkipDefault = 1;
 	return XUI_OK;
@@ -1091,7 +1118,11 @@ static int __xuiNumericInputEvent(xui_widget pWidget, const xui_event_t* pEvent,
 		break;
 	case XUI_EVENT_BLUR:
 		if ( (pEvent->pTarget == pWidget || pEvent->pTarget == pData->pInput) &&
-		     pEvent->iPhase != XUI_EVENT_PHASE_CAPTURE ) {
+		     pEvent->iPhase != XUI_EVENT_PHASE_BUBBLE ) {
+			/* Cancel before the child editor runs its blur commit. */
+			if ( pData->bPointerActive && !__xuiNumericInputContainsWidget(pWidget, pEvent->pRelated) ) {
+				return __xuiNumericInputCancelPointer(pWidget, pData, 1);
+			}
 			return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		}
 		break;
@@ -1141,7 +1172,7 @@ static int __xuiNumericInputContentMeasure(xui_widget pWidget, xui_vec2_t tConst
 		pSize->fY = tMetrics.fLineHeight + 8.0f;
 	}
 	if ( pSize->fY < 24.0f ) pSize->fY = 24.0f;
-	if ( pSize->fX < tResolved.fSpinnerWidth + 72.0f ) {
+	if ( tResolved.bSpinnerVisible && pSize->fX < tResolved.fSpinnerWidth + 72.0f ) {
 		pSize->fX = tResolved.fSpinnerWidth + 72.0f;
 	}
 	pSize->fX = xuiInternalSnapSize(pSize->fX);
@@ -1744,7 +1775,7 @@ static int __xuiNumericInputPrepareFormatter(xui_widget pWidget, void* pUser)
 	if ( pData == NULL || pData->pInput == NULL ) return XUI_ERROR_INVALID_STATE;
 	int iResult = __xuiNumericInputFormatText(pWidget, pData, pUser, sBuffer, &bFormatted);
 	if ( iResult != XUI_OK || !bFormatted ) return iResult;
-	return xuiInputSetText(pData->pInput, sBuffer);
+	return __xuiNumericInputSetDisplayText(pWidget, pData, sBuffer, false);
 }
 
 static int __xuiNumericInputSetFormatter(xui_widget pWidget, xui_numeric_input_formatter_t tFormat,
@@ -2214,7 +2245,15 @@ XUI_API int xuiNumericInputSetText(xui_widget pWidget, const char* sText)
 	xui_numeric_input_data_t* pData = __xuiNumericInputGetData(pWidget);
 	if ( (pData == NULL) || (pData->pInput == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->bFormatting ) return XUI_ERROR_BUSY;
-	return xuiInputSetText(pData->pInput, sText);
+	xui_context pContext = pWidget->pContext;
+	xui_call_scope_t tScope = {0};
+	int iResult = xuiCallScopeBegin(pContext, &tScope);
+	if ( iResult != XUI_OK ) return iResult;
+	iResult = xuiInputSetText(pData->pInput, sText);
+	if ( iResult == XUI_OK && __xuiNumericInputAlive(pContext, pWidget, pData) ) {
+		pData->bHasDisplayText = false;
+	}
+	return xuiInternalCallScopeEndRestored(&tScope, iResult, xrtTakeError());
 }
 
 XUI_API const char* xuiNumericInputGetText(xui_widget pWidget)
