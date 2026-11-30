@@ -175,6 +175,13 @@ static void __xuiTimelineCurrentChanged(xui_widget pWidget, int iOldFrame, int i
 	if ( pData != NULL ) pData->iCurrentChanged++;
 }
 
+static void __xuiTimelineTrimOnCurrentChanged(xui_widget pWidget, int iOldFrame, int iNewFrame, void* pUser)
+{
+	(void)iOldFrame;
+	(void)iNewFrame;
+	*(int*)pUser = xuiTimeLineViewSetFrameCount(pWidget, 179);
+}
+
 static int __xuiTimelineLayerChanging(xui_widget pWidget, int iLayer, int iChange, void* pUser)
 {
 	timeline_test_data_t* pData;
@@ -380,6 +387,7 @@ int main(void)
 	int iSelectionBefore;
 	int iSpanChangeBefore;
 	int iOwnerFrame;
+	int iReleaseFailures = 0;
 	int i;
 	int iFailed;
 	int iRet;
@@ -693,11 +701,16 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTimeLineViewGetCurrentFrame(pTimeline) == 10,
 		"captured playhead drag keeps scrolled content coordinates outside widget");
 	iRet = xuiInputPointerUp(pContext,
-		20.0f + 150.0f + 10.0f * 10.0f - fOffsetX + 0.5f, 290.0f,
+		20.0f + 150.0f + 12.0f * 10.0f - fOffsetX + 0.5f, 290.0f,
 		XUI_POINTER_BUTTON_LEFT, 0);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == NULL,
 		"captured playhead drag releases after outside move");
+	if ( xuiTimeLineViewGetCurrentFrame(pTimeline) != 12 ) {
+		printf("playhead release expected frame 12, got %d\n",
+			xuiTimeLineViewGetCurrentFrame(pTimeline));
+		iReleaseFailures++;
+	}
 
 	iRet = xuiTimeLineViewSetFrameRate(pTimeline, NAN);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && xuiTimeLineViewGetFrameRate(pTimeline) == 24.0f,
@@ -830,6 +843,60 @@ int main(void)
 	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewAddLayer(pScratch, "C", NULL);
 	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "layout interaction timeline");
+	iRet = xuiTimeLineViewSetSelectionChange(pScratch, __xuiTimelineSelectionChanged, &tData);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerDown(pContext, 205, 338,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pScratch &&
+		xuiTimeLineViewGetSelectionCount(pScratch) == 1,
+		"range drag begins on layer 0, frame 3");
+	iSelectionChangedBefore = tData.iSelectionChanged;
+	iRet = xuiInputPointerUp(pContext, 225, 362, XUI_POINTER_BUTTON_LEFT, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == NULL,
+		"range drag releases pointer without an intermediate move");
+	if ( xuiTimeLineViewGetSelectionCount(pScratch) != 6 ||
+	     !xuiTimeLineViewIsFrameSelected(pScratch, 0, 3) ||
+	     !xuiTimeLineViewIsFrameSelected(pScratch, 1, 5) ||
+	     tData.iSelectionChanged != iSelectionChangedBefore + 1 ) {
+		printf("range release expected 6 cells and 1 notification, got %d cells and %d notifications\n",
+			xuiTimeLineViewGetSelectionCount(pScratch), tData.iSelectionChanged - iSelectionChangedBefore);
+		iReleaseFailures++;
+	}
+	iSelectionChangedBefore = tData.iSelectionChanged;
+	iRet = __xuiTimelineTestDrag(pContext, 205, 338, 225, 362, 0);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+		xuiTimeLineViewGetSelectionCount(pScratch) == 6,
+		"range drag with a matching final move reaches the same selection");
+	if ( tData.iSelectionChanged != iSelectionChangedBefore + 2 ) {
+		printf("range with final move expected 2 notifications, got %d\n",
+			tData.iSelectionChanged - iSelectionChangedBefore);
+		iReleaseFailures++;
+	}
+	{
+		int iTrimResult = XUI_ERROR_INVALID_STATE;
+		iRet = xuiTimeLineViewSetCurrentFrame(pScratch, 3);
+		if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetCurrentFrameCallbacks(pScratch,
+			NULL, __xuiTimelineTrimOnCurrentChanged, &iTrimResult);
+		if ( iRet == XUI_OK ) iRet = xuiInputPointerDown(pContext, 205, 308,
+			XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pScratch,
+			"playhead drag captures before a release callback cancels it");
+		iRet = xuiInputPointerUp(pContext, 225, 308, XUI_POINTER_BUTTON_LEFT, 0);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		if ( iRet != XUI_OK || iTrimResult != XUI_OK ||
+		     xuiTimeLineViewGetFrameCount(pScratch) != 179 || xuiGetPointerCapture(pContext) != NULL ) {
+			printf("release callback failed to trim timeline and cancel capture (dispatch %d, trim %d)\n",
+				iRet, iTrimResult);
+			iReleaseFailures++;
+		}
+		XUI_TEST_CHECK(xuiTimeLineViewSetCurrentFrameCallbacks(pScratch, NULL, NULL, NULL) == XUI_OK &&
+			xuiTimeLineViewSetFrameCount(pScratch, 180) == XUI_OK,
+			"restore interaction timeline after release callback");
+	}
+	if ( iReleaseFailures != 0 ) printf("timeline release: %d/4 failed\n", iReleaseFailures);
+	XUI_TEST_CHECK(iReleaseFailures == 0, "timeline release position and notifications (4 cases)");
 	iRet = __xuiTimelineTestClick(pContext,
 		20.0f + 150.0f + 3.0f * 10.0f + 5.0f,
 		300.0f + 26.0f + 12.0f);
