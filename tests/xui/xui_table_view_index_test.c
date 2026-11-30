@@ -34,11 +34,36 @@ static void table_free(void* pData)
 
 enum { ROW_READ, ROW_PROBE, MERGE_PROBE, INDEX_STEP_COUNT };
 static unsigned long long arrSteps[INDEX_STEP_COUNT];
+static unsigned long long iReadBegins, iReadEnds, iProjections;
+static int table_cell_read_begin(xui_table_view_cell_output_t* pCell)
+{
+	iReadBegins++;
+	return xuiInternalTableCellReadBegin(pCell);
+}
+
+static int table_cell_read_end(xui_table_view_cell_output_t* pCell)
+{
+	iReadEnds++;
+	return xuiInternalTableCellReadEnd(pCell);
+}
+
+static void table_cell_project(xui_table_view_cell_t* pCell, const xui_table_view_cell_output_t* pOutput)
+{
+	iProjections++;
+	xuiInternalTableCellProject(pCell, pOutput);
+}
+
 #define XUI_TABLE_VIEW_INDEX_STEP(kind) (++arrSteps[kind])
 #define xrtMalloc table_malloc
 #define xrtRealloc table_realloc
 #define xrtFree table_free
+#define xuiInternalTableCellReadBegin table_cell_read_begin
+#define xuiInternalTableCellReadEnd table_cell_read_end
+#define xuiInternalTableCellProject table_cell_project
 #include "../src/xui/controls/xui_table_view.c"
+#undef xuiInternalTableCellReadBegin
+#undef xuiInternalTableCellReadEnd
+#undef xuiInternalTableCellProject
 #undef xrtMalloc
 #undef xrtRealloc
 #undef xrtFree
@@ -93,7 +118,15 @@ static int merge_data(xui_widget pWidget, int r, int c, int* pRows, int* pColumn
 	return adapter_spans(pAdapter, r, c, pRows, pColumns);
 }
 
-static int scale_case(int iRows, int bMerge)
+static int owned_cell_data(xui_widget pWidget, int r, int c, xui_table_view_cell_output_t* pCell, void* pUser)
+{
+	table_index_adapter_t* pAdapter = (table_index_adapter_t*)pUser;
+	pAdapter->iCells++;
+	if ( pAdapter->bCellMerge ) adapter_spans(pAdapter, r, c, &pCell->iRowSpan, &pCell->iColSpan);
+	return XUI_OK;
+}
+
+static int scale_case(int iRows, int bMerge, int bOwned)
 {
 	xui_context pContext = NULL;
 	xui_widget pTable = NULL;
@@ -109,27 +142,37 @@ static int scale_case(int iRows, int bMerge)
 	memset(arrColumns, 0, sizeof(arrColumns));
 	memset(&tAdapter, 0, sizeof(tAdapter));
 	tAdapter.iRows = iRows;
-	tAdapter.bMerge = bMerge;
+	tAdapter.bMerge = bMerge || bOwned;
+	tAdapter.bCellMerge = bOwned;
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.arrColumns = arrColumns;
 	tDesc.iColumnCount = 6;
 	tDesc.onCount = count_rows;
-	tDesc.onCell = cell_data;
+	tDesc.onCell = bOwned ? NULL : cell_data;
 	tDesc.pAdapterUser = &tAdapter;
 	CHECK(xuiCreate(&pContext) == XUI_OK);
 	CHECK(xuiTableViewCreate(pContext, &pTable, &tDesc) == XUI_OK);
 	if ( pTable == NULL ) { xuiDestroy(pContext); return 1; }
+	if ( bOwned ) CHECK(xuiTableViewSetAdapterOwned(pTable, count_rows, &tAdapter, NULL, owned_cell_data, &tAdapter, NULL) == XUI_OK);
 	if ( bMerge ) CHECK(xuiTableViewSetMergeProvider(pTable, merge_data, &tAdapter) == XUI_OK);
 	pData = __xuiTableViewGetData(pTable);
+	iReadBegins = iReadEnds = iProjections = arrSteps[MERGE_PROBE] = 0;
 	CHECK(xuiTableViewGetCellContentRect(pTable, iRows - 2, 5, &tRect) == XUI_OK);
 	iCold = tAdapter.iCells;
 	CHECK(iCold == (unsigned long long)(iRows - 1) * 6 + 1);
+	CHECK(tAdapter.iMerges == (bMerge ? iCold : 0));
+	CHECK(tRect.fX == 400 && tRect.fY == (iRows - 2) * 20 && tRect.fW == 80 && tRect.fH == 20);
+	printf("cold rows=%d merge=%d owned=%d cell_calls=%llu merge_calls=%llu read_begins=%llu read_ends=%llu projections=%llu merge_probes=%llu\n",
+		iRows, bMerge, bOwned, iCold, tAdapter.iMerges, iReadBegins, iReadEnds, iProjections, arrSteps[MERGE_PROBE]);
+	CHECK(iReadBegins == (bOwned ? (bMerge ? iCold : 1) : 0) && iReadBegins == iReadEnds);
+	CHECK(iProjections == (unsigned long long)bOwned);
+	CHECK(arrSteps[MERGE_PROBE] == 0);
 	tAdapter.iCells = tAdapter.iMerges = 0;
 	memset(arrSteps, 0, sizeof(arrSteps));
 	for ( i = 0; i < 32; i++ ) {
 		CHECK(__xuiTableViewMergeOwner(pTable, pData, iRows - 2, 5, &r, &c) == 0);
 		CHECK(r == iRows - 2 && c == 5);
-		if ( bMerge ) {
+		if ( tAdapter.bMerge ) {
 			CHECK(__xuiTableViewMergeOwner(pTable, pData, iRows - 7, 2, &r, &c) == 1);
 			CHECK(r == iRows - 8 && c == 1);
 		}
@@ -143,7 +186,7 @@ static int scale_case(int iRows, int bMerge)
 	CHECK(arrSteps[ROW_READ] <= 64);
 	CHECK(arrSteps[ROW_PROBE] <= 32 * 24);
 	CHECK(arrSteps[MERGE_PROBE] <= 32 * 24);
-	CHECK(pData->iMergeCount == (bMerge ? iRows / 8 : 0));
+	CHECK(pData->iMergeCount == (tAdapter.bMerge ? iRows / 8 : 0));
 	tAdapter.iCells = 0;
 	CHECK(__xuiTableViewMergeOwner(pTable, pData, iRows - 1, 5, &r, &c) == 0);
 	CHECK(tAdapter.iCells == 6);
@@ -206,7 +249,7 @@ static int overlap_case(void)
 	xui_table_view_column_t arrColumns[6] = {{0}};
 	xui_table_view_data_t* pData;
 	int iFailed = 0;
-	int seed, r, c, rr, cc, er, ec;
+	int seed, r, c, rr, cc, er, ec, i;
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.iRowCount = 32;
 	tDesc.iColumnCount = 6;
@@ -228,6 +271,11 @@ static int overlap_case(void)
 				CHECK(__xuiTableViewMergeOwner(pTable, pData, r, c, &rr, &cc) >= 0);
 				CHECK(rr == er && cc == ec);
 			}
+		}
+		for ( i = 0; i < pData->iMergeCount; i++ ) {
+			const xui_table_view_merge_t* pMerge = &pData->arrMerges[i];
+			CHECK(reference_owner(pTable, pData, pMerge->iRow, pMerge->iColumn, &er, &ec) == XUI_OK);
+			CHECK(pMerge->bPaintable == (er == pMerge->iRow && ec == pMerge->iColumn));
 		}
 	}
 	printf("overlap oracle: 4608 owner comparisons, cell-only/provider overrides, clipping and invalid spans\n");
@@ -351,6 +399,15 @@ static int row_index_case(void)
 	CHECK(pData->arrMerges == NULL && pData->iMergeIndexedRows == 0);
 	CHECK(__xuiTableViewRowAtContentY(pData, 999999 * 27.5f + 8.0f) == 999999);
 	CHECK(arrSteps[ROW_READ] == 0 && arrSteps[ROW_PROBE] <= 20);
+	CHECK(xuiTableViewSetAdapterOwned(pTable, count_rows, &tAdapter, NULL, NULL, NULL, NULL) == XUI_OK);
+	iReadBegins = iReadEnds = iProjections = 0;
+	xui_rect_t tRect;
+	CHECK(xuiTableViewGetCellContentRect(pTable, 65535, 0, &tRect) == XUI_OK);
+	CHECK(tRect.fY == (int)(65535 * 27.5f) && tRect.fH == 27);
+	printf("owned count-only: indexed_rows=%d read_begins=%llu read_ends=%llu projections=%llu\n",
+		pData->iMergeIndexedRows, iReadBegins, iReadEnds, iProjections);
+	CHECK(pData->arrMerges == NULL && pData->iMergeIndexedRows == 0);
+	CHECK(iReadBegins == 1 && iReadEnds == 1 && iProjections == 1);
 	printf("row index: 262144 variable-height boundary hits; metric changes, shrink/grow, default tail, 1M adapter-only rows, allocation rollback\n");
 	free(arrRows);
 	xuiWidgetDestroy(pTable);
@@ -428,6 +485,66 @@ static int capture_cell(xui_widget pWidget, int r, int c, const xui_table_view_c
 		pCapture->tTarget = tRect;
 	}
 	return 1;
+}
+
+static int covered_anchor_cell(xui_widget pWidget, int r, int c, xui_table_view_cell_t* pCell, void* pUser)
+{
+	if ( (r == 0 && c == 0) || (r == 1 && c == 1) ) {
+		pCell->iRowSpan = (r == 0) ? 3 : 4;
+		pCell->iColSpan = 2;
+	}
+	return 1;
+}
+
+static int covered_paint_case(void)
+{
+	xui_test_proxy_state_t tProxy;
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL, pTable = NULL;
+	xui_surface pTarget = NULL;
+	xui_table_view_column_t arrColumns[3] = {{0}};
+	xui_table_view_desc_t tDesc = {0};
+	xui_rect_i_t tFull = {0, 0, 300, 120};
+	paint_capture_t tCapture = {0};
+	int iFailed = 0, i, r, c, iOwnerPaints = 0;
+	tDesc.iSize = sizeof(tDesc);
+	tDesc.arrColumns = arrColumns;
+	tDesc.iColumnCount = 3;
+	tDesc.iRowCount = 12;
+	tDesc.onCell = covered_anchor_cell;
+	xuiTestProxyInit(&tProxy);
+	CHECK(xuiCreate(&pContext) == XUI_OK);
+	CHECK(xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK);
+	CHECK(xuiInputViewport(pContext, 300, 120) == XUI_OK);
+	CHECK(xuiWidgetCreate(pContext, &pRoot) == XUI_OK);
+	CHECK(xuiSetRootWidget(pContext, pRoot) == XUI_OK);
+	CHECK(xuiTableViewCreate(pContext, &pTable, &tDesc) == XUI_OK);
+	CHECK(xuiWidgetAddChild(pRoot, pTable) == XUI_OK);
+	CHECK(xuiWidgetSetRect(pTable, (xui_rect_t){0, 0, 300, 120}) == XUI_OK);
+	CHECK(xuiTableViewSetCellRenderer(pTable, capture_cell, &tCapture) == XUI_OK);
+	CHECK(xuiTestSurfaceCreate(&tProxy, &pTarget, 300, 120, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
+	CHECK(xuiLayout(pContext) == XUI_OK);
+	CHECK(xuiTableViewSetOffset(pTable, 0, 24) == XUI_OK);
+	CHECK(xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK);
+	CHECK(xuiTableViewGetFirstVisible(pTable) == 1);
+	CHECK(tCapture.iCount > 1 && tCapture.iCount <= 128 && tCapture.iDuplicates == 0);
+	for ( i = 0; i < tCapture.iCount && i < 128; i++ ) {
+		r = tCapture.arrRows[i];
+		c = tCapture.arrColumns[i];
+		if ( r == 0 && c == 0 ) iOwnerPaints++;
+		else {
+			CHECK(r >= 3 || c >= 2); /* Not covered by the first anchor. */
+			CHECK(r < 1 || r >= 5 || c < 1); /* No paint from the covered anchor or its tail. */
+		}
+	}
+	CHECK(iOwnerPaints == 1);
+	/* A covered anchor must still own its uncovered tail for hit/geometry. */
+	xui_rect_t tView = xuiTableViewGetViewportRect(pTable);
+	CHECK(xuiTableViewGetItemAt(pTable, tView.fX + 161, tView.fY + 1, &r, &c) == XUI_OK);
+	CHECK(r == 1 && c == 1);
+	xuiDestroy(pContext);
+	tProxy.tProxy.surfaceDestroy(&tProxy.tProxy, pTarget);
+	return iFailed;
 }
 
 static void change_sort(xui_widget pWidget, int c, int bDescending, void* pUser)
@@ -678,14 +795,17 @@ static int viewport_case(int iRows, int bMerge)
 int main(void)
 {
 	int iFailed = 0;
-	iFailed += scale_case(4096, 0);
-	iFailed += scale_case(65536, 0);
-	iFailed += scale_case(4096, 1);
-	iFailed += scale_case(65536, 1);
+	iFailed += scale_case(4096, 0, 0);
+	iFailed += scale_case(65536, 0, 0);
+	iFailed += scale_case(4096, 1, 0);
+	iFailed += scale_case(65536, 1, 0);
+	iFailed += scale_case(65536, 0, 1);
+	iFailed += scale_case(65536, 1, 1);
 	iFailed += overlap_case();
 	iFailed += huge_merge_case();
 	iFailed += row_index_case();
 	iFailed += merge_failure_case();
+	iFailed += covered_paint_case();
 	iFailed += viewport_case(4096, 0);
 	iFailed += viewport_case(65536, 0);
 	iFailed += viewport_case(4096, 1);

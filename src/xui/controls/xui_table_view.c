@@ -246,15 +246,24 @@ typedef struct xui_table_view_data_t {
 	xui_table_view_paint_adapter_t tPaintAdapter;
 } xui_table_view_data_t;
 
+/* The enclosing operation keeps storage alive; generations reject stale callback results. */
+static int __xuiTableViewCallbackCurrent(xui_widget pWidget, const xui_table_view_data_t* pData, uint64_t iGeneration)
+{
+	return xuiInternalWidgetIsValid(pWidget) &&
+		!xuiInternalContextDestroyPending(xuiWidgetGetContext(pWidget)) &&
+		pData->iCallbackGeneration == iGeneration;
+}
+
 /* Typed native snapshot, retained through the callback's physical return.
  * Scalar arguments and caller-owned hit snapshots precede reentrant Hold. */
-static int __xuiOwnedInvoke_xuiTableViewSetMergeProvider(xui_widget widget,xui_table_view_data_t* data,xui_table_view_merge_proc selected,void* user,int iRow,int iColumn,int* pRowSpan,int* pColSpan)
+static int __xuiOwnedInvoke_xuiTableViewSetMergeProvider(xui_widget widget,xui_table_view_data_t* data,xui_table_view_merge_proc selected,void* user,int iRow,int iColumn,int* pRowSpan,int* pColSpan,uint64_t generation)
 {
     if(!widget->pEventOwners || !widget->pEventOwners->pBindings)return selected(widget,iRow,iColumn,pRowSpan,pColSpan,user);
     xui_callback_snapshot_t snapshot={0};
     int status=xuiInternalCallbackSnapshotBeginReturned(widget,&data->onMerge,&user,&snapshot);
     if(status!=XUI_OK)return status;
-    int value=selected(widget,iRow,iColumn,pRowSpan,pColSpan,user);
+    int value=__xuiTableViewCallbackCurrent(widget,data,generation)
+        ? selected(widget,iRow,iColumn,pRowSpan,pColSpan,user):XUI_ERROR_INVALID_STATE;
     status=value<0 ? value:XUI_OK;
     xerror* first=status!=XUI_OK ? xrtTakeError():NULL;
     int ended=xuiInternalCallbackSnapshotEndOutcome(&snapshot,status,first);
@@ -289,14 +298,6 @@ static int __xuiTableViewGetCell(xui_widget pWidget, xui_table_view_data_t* pDat
 static xui_rect_t __xuiTableViewCellContentRectData(xui_table_view_data_t* pData, int iRow, int iColumn, int iRowSpan, int iColSpan);
 static int __xuiTableViewCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser);
 static int __xuiTableViewViewportRender(xui_widget pViewport, xui_draw_context pDraw, uint32_t iStateId, void* pUser);
-
-/* The enclosing operation keeps storage alive; generations reject stale callback results. */
-static int __xuiTableViewCallbackCurrent(xui_widget pWidget, const xui_table_view_data_t* pData, uint64_t iGeneration)
-{
-	return xuiInternalWidgetIsValid(pWidget) &&
-		!xuiInternalContextDestroyPending(xuiWidgetGetContext(pWidget)) &&
-		pData->iCallbackGeneration == iGeneration;
-}
 
 static int __xuiTableViewInvokeHeaderRenderer(xui_widget widget,xui_table_view_data_t* data,
     int index,xui_draw_context draw,xui_rect_t visible,int state,uint64_t generation,bool owned)
@@ -1094,8 +1095,8 @@ static int __xuiTableViewLeaseEnd(xui_table_view_cell_lease_t* lease,int result)
     memset(lease,0,sizeof(*lease));
     xrtSetErrorTake(first);return result;
 }
-static int __xuiTableViewGetCell(xui_widget pWidget,xui_table_view_data_t* pData,int iRow,int iColumn,
-    xui_table_view_cell_t* pCell,xui_table_view_cell_lease_t* lease)
+static int __xuiTableViewReadCell(xui_widget pWidget,xui_table_view_data_t* pData,int iRow,int iColumn,
+    xui_table_view_cell_t* pCell,xui_table_view_cell_lease_t* lease,bool spanOnly)
 {
     xui_table_view_cell_read_t tRead,*pRead;int iRowSpan,iColSpan,iHandled,result=XUI_OK;
     uint64_t generation;
@@ -1121,15 +1122,25 @@ static int __xuiTableViewGetCell(xui_widget pWidget,xui_table_view_data_t* pData
             result=XUI_OK;
         }
         if(!__xuiTableViewCallbackCurrent(pWidget,pData,generation)){result=XUI_ERROR_INVALID_STATE;goto failed;}
-        result=xuiInternalTableCellReadBegin(&lease->output);if(result!=XUI_OK)goto failed;
-        lease->reading=true;xuiInternalTableCellProject(pCell,&lease->output);
+        /* A merge callback can reenter; keep the existing read pin across it.
+         * Without one, the native stack output has no intervening payload consumer. */
+        if(!spanOnly || pData->onMerge){
+            result=xuiInternalTableCellReadBegin(&lease->output);if(result!=XUI_OK)goto failed;
+            lease->reading=true;
+        }else if(!xuiInternalTableCellSource(&lease->output)){
+            result=XUI_ERROR_INVALID_ARGUMENT;goto failed;
+        }
+        if(spanOnly){
+            pCell->iRowSpan=lease->output.iRowSpan;
+            pCell->iColSpan=lease->output.iColSpan;
+        }else xuiInternalTableCellProject(pCell,&lease->output);
     }else if(pData->onCell){
         (void)pData->onCell(pWidget,iRow,iColumn,pCell,pData->pAdapterUser);
         if(!__xuiTableViewCallbackCurrent(pWidget,pData,generation)){result=XUI_ERROR_INVALID_STATE;goto failed;}
     }
     if(pData->onMerge){
         iRowSpan=pCell->iRowSpan;iColSpan=pCell->iColSpan;
-        iHandled=__xuiOwnedInvoke_xuiTableViewSetMergeProvider(pWidget,pData,pData->onMerge,pData->pMergeUser ,iRow,iColumn,&iRowSpan,&iColSpan);
+        iHandled=__xuiOwnedInvoke_xuiTableViewSetMergeProvider(pWidget,pData,pData->onMerge,pData->pMergeUser,iRow,iColumn,&iRowSpan,&iColSpan,generation);
         if(!__xuiTableViewCallbackCurrent(pWidget,pData,generation)){result=XUI_ERROR_INVALID_STATE;goto failed;}
         if(iHandled<0){result=iHandled;goto failed;}
         if(iHandled){pCell->iRowSpan=iRowSpan;pCell->iColSpan=iColSpan;}
@@ -1145,6 +1156,12 @@ static int __xuiTableViewGetCell(xui_widget pWidget,xui_table_view_data_t* pData
     return XUI_OK;
 failed:
     pData->pCellRead=tRead.pPrevious;memset(pCell,0,sizeof(*pCell));return __xuiTableViewLeaseEnd(lease,result);
+}
+
+static int __xuiTableViewGetCell(xui_widget pWidget,xui_table_view_data_t* pData,int iRow,int iColumn,
+    xui_table_view_cell_t* pCell,xui_table_view_cell_lease_t* lease)
+{
+    return __xuiTableViewReadCell(pWidget,pData,iRow,iColumn,pCell,lease,false);
 }
 
 static int __xuiTableViewEndGeometryRead(xui_widget pWidget, xui_table_view_data_t* pData,
@@ -1189,8 +1206,7 @@ static int __xuiTableViewIndexMerges(xui_widget pWidget, xui_table_view_data_t* 
 	xui_table_view_merge_column_t* pColumn;
 	xui_table_view_merge_band_t* pBands;
 	xui_table_view_merge_t* pMerges;
-	uint64_t iGeneration;
-	int iBand;
+	uint64_t iGeneration, iCallbackGeneration;
 	int iStart;
 	int iEnd;
 	int bPaintable;
@@ -1200,32 +1216,36 @@ static int __xuiTableViewIndexMerges(xui_widget pWidget, xui_table_view_data_t* 
 	int j;
 	int iRet = XUI_OK;
 
-	if ( (pData->onMerge == NULL && pData->onCell == NULL && !pData->bAdapterOwned) || iLastRow < pData->iMergeIndexedRows ) return XUI_OK;
+	if ( (pData->onMerge == NULL && pData->onCell == NULL && pData->onCellOwned == NULL) || iLastRow < pData->iMergeIndexedRows ) return XUI_OK;
 	if ( pData->bMergeBuilding || pData->pCellRead != NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pData->bMergeBuilding = 1;
 	iGeneration = pData->iMergeGeneration;
+	iCallbackGeneration = pData->iCallbackGeneration;
 	/* Either callback can supply spans. Discover each row once per data generation;
 	 * callers must Refresh after changing adapter spans without a count change. */
 	for ( r = pData->iMergeIndexedRows; r <= iLastRow; r++ ) {
 		for ( c = 0; c < pData->iColumnCount; c++ ) {
-			iRet = __xuiTableViewGetCell(pWidget, pData, r, c, &tCell,&lease);
-            iRet=__xuiTableViewLeaseEnd(&lease,iRet);
+			iRet = __xuiTableViewReadCell(pWidget, pData, r, c, &tCell, &lease, true);
 			if ( iRet != XUI_OK ) goto done;
-			if ( iGeneration != pData->iMergeGeneration ) {
-				iRet = XUI_ERROR_INVALID_STATE;
-				goto done;
+			if ( lease.owned ) {
+				iRet = __xuiTableViewEndGeometryRead(pWidget, pData, &lease, iCallbackGeneration);
+				if ( iRet != XUI_OK ) goto done;
 			}
 			if ( tCell.iRowSpan <= 1 && tCell.iColSpan <= 1 ) continue;
 			iEnd = r + tCell.iRowSpan;
 			bContributes = 0;
 			for ( j = c; j < c + tCell.iColSpan; j++ ) {
 				pColumn = &pData->arrMergeColumns[j];
-				if ( pColumn->iCount == 0 || pColumn->arrBands[pColumn->iCount - 1].iEnd < iEnd ) bContributes = 1;
+				if ( pColumn->iCount == 0 || pColumn->arrBands[pColumn->iCount - 1].iEnd < iEnd ) {
+					bContributes = 1;
+					break;
+				}
 			}
 			if ( !bContributes ) continue;
 			pColumn = &pData->arrMergeColumns[c];
-			iBand = __xuiTableViewMergeBandAt(pColumn, r);
-			bPaintable = (iBand == pColumn->iCount || pColumn->arrBands[iBand].iStart > r);
+			/* All discovered anchors start at or above r. A band starting below r
+			 * can only extend the preceding band without a gap. */
+			bPaintable = (pColumn->iCount == 0 || pColumn->arrBands[pColumn->iCount - 1].iEnd <= r);
 			pMerges = (xui_table_view_merge_t*)__xuiTableViewGrowIndex(pData->arrMerges, &pData->iMergeCapacity, pData->iMergeCount, sizeof(*pMerges));
 			if ( pMerges == NULL ) { iRet = XUI_ERROR_OUT_OF_MEMORY; goto done; }
 			pData->arrMerges = pMerges;
@@ -1264,7 +1284,7 @@ static int __xuiTableViewMergeOwner(xui_widget pWidget, xui_table_view_data_t* p
 	if ( pOwnerColumn != NULL ) *pOwnerColumn = iColumn;
 	if ( (pData == NULL) || (iRow < 0) || (iColumn < 0) ||
 	     (iRow >= pData->iRowCount) || (iColumn >= pData->iColumnCount) ||
-	     (pData->onMerge == NULL && pData->onCell == NULL && !pData->bAdapterOwned) ) return 0;
+	     (pData->onMerge == NULL && pData->onCell == NULL && pData->onCellOwned == NULL) ) return 0;
 	iRet = __xuiTableViewIndexMerges(pWidget, pData, iRow);
 	if ( iRet != XUI_OK ) return iRet;
 	pColumn = &pData->arrMergeColumns[iColumn];
@@ -1328,21 +1348,7 @@ static int __xuiTableViewPointInRect(xui_rect_t tRect, float fX, float fY)
 
 static int __xuiTableViewPointInVisibleWidget(xui_widget pWidget, xui_rect_t tWorld, float fX, float fY)
 {
-	xui_context pContext = xuiWidgetGetContext(pWidget);
-	if ( !(fX >= 0 && fX < pContext->fViewportWidth && fY >= 0 && fY < pContext->fViewportHeight) ||
-	     !__xuiTableViewPointInRect(tWorld, fX, fY) ) return 0;
-	for ( xui_widget pChild = pWidget, pParent = pWidget->pParent; pParent != NULL;
-	      pChild = pParent, pParent = pParent->pParent ) {
-		tWorld.fX -= pChild->tRect.fX;
-		tWorld.fY -= pChild->tRect.fY;
-		int iOverflow = pParent->tLayout.iOverflow;
-		if ( iOverflow == XUI_OVERFLOW_HIDDEN || iOverflow == XUI_OVERFLOW_CLIP ) {
-			tWorld.fW = pParent->tRect.fW;
-			tWorld.fH = pParent->tRect.fH;
-			if ( !__xuiTableViewPointInRect(tWorld, fX, fY) ) return 0;
-		}
-	}
-	return 1;
+	return __xuiTableViewPointInRect(xuiInternalWidgetVisibleWorldRect(pWidget, tWorld), fX, fY);
 }
 
 static xui_rect_t __xuiTableViewFrameRect(xui_widget pWidget, const xui_table_view_data_t* pData)

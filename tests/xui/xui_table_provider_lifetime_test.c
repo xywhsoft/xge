@@ -378,7 +378,8 @@ cleanup:
 typedef struct drop_probe_t {
     xui_widget table;
     size_t refs;
-    int action, nested, calls;
+    int action, nested, calls, clearMergeOnHold;
+    const xui_callback_owner_t* payloadOwner;
 } drop_probe_t;
 
 static bool drop_probe_count(const void* raw, size_t* refs)
@@ -394,7 +395,12 @@ static bool drop_probe_children(const void* raw, xrtownershipvisitor visit, void
 
 static bool drop_probe_hold(const void* raw)
 {
-    ++((drop_probe_t*)raw)->refs;
+    drop_probe_t* p = (drop_probe_t*)raw;
+    ++p->refs;
+    if (p->clearMergeOnHold) {
+        p->clearMergeOnHold = 0;
+        p->nested = xuiTableViewSetMergeProvider(p->table, NULL, NULL);
+    }
     return true;
 }
 
@@ -412,6 +418,7 @@ static bool drop_probe_drop(const void* raw)
         CHECK(xuiTableViewCellOutputDisposeChecked(&cell) == XUI_OK);
     }
     if (action == WIDTH) p->nested = xuiTableViewSetColumnWidth(p->table, 0, 137);
+    if (action == CHANGE_RENDERER) p->nested = xuiTableViewSetCellRenderer(p->table, replacement_render, NULL);
     return true;
 }
 
@@ -421,11 +428,65 @@ static int drop_probe_rows(xui_widget widget, void* user)
     return 7;
 }
 
+static int drop_probe_payload_render(xui_widget widget, int row, int column,
+    const xui_table_view_cell_output_t* cell, xui_draw_context draw, xui_rect_t rect, int state, void* user)
+{
+    ++((drop_probe_t*)user)->calls;
+    return 0;
+}
+
 static int drop_probe_cell(xui_widget widget, int row, int column,
     xui_table_view_cell_output_t* cell, void* user)
 {
-    ++((drop_probe_t*)user)->calls;
+    drop_probe_t* p = (drop_probe_t*)user;
+    ++p->calls;
+    if (p->payloadOwner) return xuiTableViewCellOutputSetRendererOwned(cell, drop_probe_payload_render,
+        (void*)p->payloadOwner->tReference.Data, p->payloadOwner);
     return XUI_OK;
+}
+
+static int drop_probe_merge(xui_widget widget, int row, int column, int* rows, int* columns, void* user)
+{
+    ++((drop_probe_t*)user)->calls;
+    *rows = 2;
+    return 1;
+}
+
+static void cold_owned_discovery_cases(void)
+{
+    static const xrtownershipops ops = {drop_probe_count, drop_probe_children};
+    for (int mode = 0; mode < 3; ++mode) {
+        fixture_t f = {0};
+        CHECK(setup(&f));
+        if (!f.target) { if (f.context) xuiDestroy(f.context); continue; }
+        drop_probe_t p = {.table = f.table, .refs = 1};
+        drop_probe_t payload = {.table = f.table, .refs = 1};
+        xui_callback_owner_t owner = {{&p, &ops}, drop_probe_hold, drop_probe_drop};
+        xui_callback_owner_t payloadOwner = {{&payload, &ops}, drop_probe_hold, drop_probe_drop};
+        if (mode == 0) {
+            CHECK(xuiTableViewSetMergeProviderOwned(f.table, drop_probe_merge, &p, &owner) == XUI_OK);
+            p.clearMergeOnHold = 1;
+        } else {
+            CHECK(xuiTableViewSetMergeProvider(f.table, NULL, NULL) == XUI_OK);
+            CHECK(xuiTableViewSetAdapterOwned(f.table, provider_count, &f, NULL, drop_probe_cell, &p, &owner) == XUI_OK);
+            if (mode == 1) p.action = CHANGE_RENDERER;
+            else {
+                p.payloadOwner = &payloadOwner;
+                payload.action = CHANGE_RENDERER;
+            }
+        }
+        xui_rect_t rect;
+        CHECK(xuiTableViewGetCellContentRect(f.table, 2, 1, &rect) == XUI_ERROR_INVALID_STATE);
+        CHECK(rect.fW == 0 && rect.fH == 0 && (mode == 2 ? payload.nested : p.nested) == XUI_OK);
+        CHECK(p.calls == (mode == 0 ? 0 : 1) && p.refs == (mode == 0 ? 1 : 2));
+        CHECK(payload.refs == 1 && payload.calls == 0 && payload.action == 0);
+        CHECK(xuiTableViewGetCellContentRect(f.table, 2, 1, &rect) == XUI_OK && rect.fW > 0);
+        CHECK(f.context->iOperationDepth == 0);
+        xuiDestroy(f.context);
+        CHECK(p.refs == 1 && payload.refs == 1 && payload.calls == 0 && f.destructs == 1);
+        f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, f.target);
+        ++cases;
+    }
 }
 
 static void owned_drop_cases(void)
@@ -494,7 +555,10 @@ int main(int argc, char** argv)
         if (kind == 2 && callback != COUNT) continue;
         for (action = LIVE; action <= DESTROY_CONTEXT; ++action) event_case(kind, action, callback);
     }
-    if (argc != 5) owned_drop_cases();
+    if (argc != 5) {
+        owned_drop_cases();
+        cold_owned_discovery_cases();
+    }
     printf("xui_table_provider_lifetime_test: %d cases, %d checks, %d failures\n", cases, checks, failures);
     return failures ? 1 : 0;
 }
