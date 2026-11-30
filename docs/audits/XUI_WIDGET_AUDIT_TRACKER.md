@@ -11,7 +11,7 @@
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
-| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十八批捕获复入与集合交互) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `button`, `button_pixel`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `checkbox`, `indicator_pixel`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十一批原生失捕与集合控件) | `check_card`, `native_accessibility` |
@@ -42,7 +42,7 @@
 | `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `canvas` |
 | `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `page`, `carousel`, `native_accessibility` |
 | `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `carousel`, `native_accessibility` |
-| `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十四批嵌套滚动折叠区段与输入) | `accordion` |
+| `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十八批捕获复入与集合交互) | `accordion`, `native_accessibility` |
 | `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
 | `TABS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `tabs`, `run_tabs_win32_audit.ps1` |
 | `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `window`, `window_pixel` |
@@ -55,8 +55,8 @@
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `table_view`, `table_view_index`, `table_view_pixel`, `table_provider_lifetime` |
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_grid`, `grid_focus` |
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `property_grid`, `grid_focus` |
-| `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `message_list`, `message_list_audit`, `message_document` |
-| `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `timeline_view` |
+| `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十八批捕获复入与集合交互) | `message_list`, `message_list_audit`, `message_list_interaction`, `message_document` |
+| `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十八批捕获复入与集合交互) | `timeline_view` (含 `--audit`) |
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `menu`, `run_menu_interaction_audit.ps1` |
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix` |
