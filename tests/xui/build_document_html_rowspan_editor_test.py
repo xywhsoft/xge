@@ -21,6 +21,8 @@ def sha(path):
     with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
 paths={Path(__file__).resolve(),library,config,driver,root/'src/xui/core/xui_unicode.c',root/'tests/xui/xui_test_proxy.c'}
 paths.update(root.glob('include/*.h'));paths.update(root.glob('src/**/*.h'));paths.update(root.glob('extlibs/xrt/*.h'));paths.update(root.glob('tests/xui/*.h'))
+unicode_dir=root/'src/xge/text'
+paths.update([unicode_dir/'xge_unicode_grapheme_data.inc',root/'src/xui/core/xui_unicode_word_data.inc'])
 if os.name=='nt':paths.add(build/'xge.lib')
 missing=[str(p) for p in paths if not p.is_file()]
 if missing:parser.error('Missing inputs: '+', '.join(missing))
@@ -30,7 +32,7 @@ with (folder/'inputs.json').open('x',encoding='utf-8') as stream:json.dump(input
 env=os.environ.copy();key='PATH' if os.name=='nt' else 'LD_LIBRARY_PATH'
 env[key]=str(build)+os.pathsep+env.get(key,'');env['TMPDIR']=str(folder)
 if os.name=='nt':env['TMP']=env['TEMP']=str(folder)
-flags=['-std=c11','-O2','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-DXGE_DLL','-DXUI_DLL','-I'+str(root/'include'), '-I'+str(root),'-I'+str(root/'tests/xui'),'-include',str(config)]
+flags=['-std=c11','-O2','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-DXGE_DLL','-DXUI_DLL','-I'+str(root/'include'), '-I'+str(root),'-I'+str(root/'tests/xui'),'-I'+str(unicode_dir),'-include',str(config)]
 links=([build/'xge.lib','-lm','-lws2_32','-liphlpapi'] if os.name=='nt' else [library,'-lm','-ldl','-lpthread'])
 checks=[]
 def unchanged():

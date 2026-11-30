@@ -8,9 +8,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-tests = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--source-root', type=Path, default=tests.parent)
+parser.add_argument('--source-root', type=Path, default=Path(__file__).resolve().parents[2])
 parser.add_argument('--build-dir', type=Path, required=True)
 parser.add_argument('--out-dir', type=Path, required=True, help='New output directory')
 args = parser.parse_args()
@@ -19,6 +18,7 @@ if sys.platform not in ('win32', 'linux'):
 root, build, out = (p.resolve() for p in (args.source_root, args.build_dir, args.out_dir))
 if out.exists():
     parser.error('--out-dir must be new')
+tests = root / 'tests' / 'xui'
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 library = build / ('xge.dll' if os.name == 'nt' else 'libxge.so')
 entries = [('block', 'move', 252), ('block-kind', 'block_kind_move', 243),

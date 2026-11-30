@@ -16,6 +16,7 @@ args=parser.parse_args()
 if sys.platform not in ('win32','linux'):parser.error('The permanent entries currently support Windows and Linux.')
 root,build,out=(p.resolve() for p in (args.source_root,args.build_dir,args.out_dir))
 if out.exists():parser.error('--out-dir must be new')
+tests=root/'tests'/'xui'
 entries=[('move-suite1602','build_document_move_editor_suite.py',1602),
     ('footnote168','build_document_footnote_newline_editor_test.py',168),
     ('deep-prefix672','build_document_deep_prefix_editor_test.py',672),
@@ -27,7 +28,7 @@ library=build/('xge.dll' if os.name=='nt' else 'libxge.so')
 def sha(path):
     with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
 paths={Path(__file__).resolve(),library,build/'xge_build_config.h'}
-paths.update(root/'test_xui'/script for _,script,_ in entries)
+paths.update(tests/script for _,script,_ in entries)
 if os.name=='nt':paths.add(build/'xge.lib')
 missing=[str(p) for p in paths if not p.is_file()]
 if missing:parser.error('Missing inputs: '+', '.join(missing))
@@ -57,7 +58,7 @@ save()
 try:
     for name,script,cases in entries:
         assert all(sha(p)==h for p,h in inputs.items())
-        command=[sys.executable,str(root/'test_xui'/script),'--source-root',str(root),
+        command=[sys.executable,str(tests/script),'--source-root',str(root),
             '--build-dir',str(build),'--out-dir',str(out/name)]
         log=out/(name+'.log')
         with log.open('x',encoding='utf-8') as stream:

@@ -26,13 +26,15 @@ paths.update(root.glob('src/**/*.h'))
 paths.update(root.glob('extlibs/xrt/*.h'))
 paths.update(root.glob('tests/xui/*.c'))
 paths.update(root.glob('tests/xui/*.h'))
+unicode_dir = root / 'src/xge/text'
+paths.update([unicode_dir / 'xge_unicode_grapheme_data.inc', root / 'src/xui/core/xui_unicode_word_data.inc'])
 if os.name == 'nt': paths.add(build / 'xge.lib')
 inputs = {str(p): sha(p) for p in sorted(paths)}
 folder.mkdir(parents=True, exist_ok=False)
 with (folder / 'inputs.json').open('x', encoding='utf-8') as stream:
     json.dump(inputs, stream, indent=2)
 flags = ['-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
-    '-DXGE_DLL', '-DXUI_DLL', '-I' + str(root / 'include'), '-I' + str(root), '-include', str(config)]
+    '-DXGE_DLL', '-DXUI_DLL', '-I' + str(root / 'include'), '-I' + str(root), '-I' + str(unicode_dir), '-include', str(config)]
 links = ([build / 'xge.lib', '-lm', '-lws2_32', '-liphlpapi', '-lgdi32', '-luser32', '-lshell32',
     '-lole32', '-lwinmm', '-lavrt'] if os.name == 'nt' else [library, '-lm', '-ldl', '-lpthread'])
 env = os.environ.copy()

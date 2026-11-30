@@ -23,12 +23,16 @@ paths = [Path(__file__), library, config, test_dir / 'xui_document_complex_move_
     test_dir / 'xui_document_complex_move_editor_test.c', root / 'tests/xui/xui_test_proxy.c',
     root / 'tests/xui/xui_test_proxy.h', root / 'src/xui/core/xui_unicode.c', root / 'include/xui_document.h',
     root / 'include/xui_document_ui.h', root / 'include/xui.h', root / 'include/xui_config.h', root / 'include/xge_config.h']
+unicode_dir = root / 'src/xge/text'
+paths.extend([unicode_dir / 'xge_unicode_grapheme.h', unicode_dir / 'xge_unicode_grapheme_data.inc',
+    root / 'src/xui/core/xui_unicode_word_data.inc'])
 if os.name == 'nt': paths.append(build / 'xge.lib')
 inputs = {str(p): sha(p) for p in paths}
 folder.mkdir(parents=True)
 with (folder / 'inputs.json').open('x', encoding='utf-8') as stream: json.dump(inputs, stream, indent=2)
 flags = ['-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
-    '-DXGE_DLL', '-DXUI_DLL', '-I' + str(root / 'include'), '-I' + str(root), '-I' + str(test_dir), '-include', str(config)]
+    '-DXGE_DLL', '-DXUI_DLL', '-I' + str(root / 'include'), '-I' + str(root), '-I' + str(test_dir),
+    '-I' + str(unicode_dir), '-include', str(config)]
 links = ([build / 'xge.lib', '-lm', '-lws2_32', '-liphlpapi', '-lgdi32', '-luser32', '-lshell32',
     '-lole32', '-lwinmm', '-lavrt'] if os.name == 'nt' else [library, '-lm', '-ldl', '-lpthread'])
 env = os.environ.copy()
