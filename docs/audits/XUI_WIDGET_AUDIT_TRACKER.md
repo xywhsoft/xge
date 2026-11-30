@@ -11,17 +11,17 @@
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
-| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop` |
-| `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `button`, `button_pixel` |
-| `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `checkbox`, `indicator_pixel` |
+| `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop` |
+| `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `button`, `button_pixel`, `run_control_pointer_chord_test.ps1` |
+| `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `checkbox`, `indicator_pixel`, `run_control_pointer_chord_test.ps1` |
 | `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `check_card` |
-| `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `radio`, `indicator_pixel` |
+| `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `radio`, `indicator_pixel`, `run_control_pointer_chord_test.ps1` |
 | `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `radio`, `check_card` |
-| `TOGGLE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `toggle`, `indicator_pixel` |
+| `TOGGLE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `toggle`, `indicator_pixel`, `run_control_pointer_chord_test.ps1` |
 | `LABEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `label`, `text_consumer_display`, `text_dpi`, `accessibility` |
-| `HYPERLINK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `hyperlink`, `text_consumer_display`, `text_dpi` |
-| `IMAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `image`, `image_icon_pixel` |
-| `QRCODE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `qrcode` |
+| `HYPERLINK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `hyperlink`, `text_consumer_display`, `text_dpi`, `run_control_pointer_chord_test.ps1` |
+| `IMAGE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `image`, `image_icon_pixel`, `run_image_qrcode_audit.ps1` |
+| `QRCODE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `qrcode`, `run_image_qrcode_audit.ps1` |
 | `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `separator` |
 | `PROGRESS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `progress` |
 | `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `step_bar` |
@@ -51,7 +51,7 @@
 | `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `scroll_frame`, `scroll_pixel` |
 | `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `scroll_view`, `scroll_pixel` |
 | `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `list_view`, `list_virtual` |
-| `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `tree_view`, `tree_view_scale`, `tree_adapter_lifetime` |
+| `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十批混合按键树视图与图像控件) | `tree_view`, `tree_view_scale`, `tree_adapter_lifetime` |
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_view`, `table_view_index`, `table_provider_lifetime` |
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `table_grid`, `grid_focus` |
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `property_grid`, `grid_focus` |
