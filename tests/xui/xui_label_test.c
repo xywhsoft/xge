@@ -36,6 +36,7 @@ struct xui_font_t {
 typedef struct xui_label_test_state_t {
 	xui_proxy_t tProxy;
 	int iDrawTextCount;
+	int iFontMetricCount;
 	int iTextDrawCount;
 	int iCommandCount;
 	int iUnsizedDrawCount;
@@ -519,10 +520,11 @@ static int __xuiLabelTestFontLoadMemory(xui_proxy pProxy, xui_font* ppFont, cons
 
 static int __xuiLabelTestFontGetMetrics(xui_proxy pProxy, xui_font pFont, xui_font_metrics_t* pMetrics)
 {
-	(void)pProxy;
+	xui_label_test_state_t* pState = __xuiLabelTestState(pProxy);
 	if ( !__xuiLabelTestFontValid(pFont) || (pMetrics == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	if ( pState != NULL ) ++pState->iFontMetricCount;
 	memset(pMetrics, 0, sizeof(*pMetrics));
 	pMetrics->fSize = pFont->fSize;
 	pMetrics->fAscent = pFont->fSize * 0.8f;
@@ -923,6 +925,7 @@ int main(void)
 	int iRet;
 	int iFailed;
 	int iDrawBefore;
+	int iMetricsBefore;
 
 	memset(&tState, 0, sizeof(tState));
 	memset(&tDesc, 0, sizeof(tDesc));
@@ -1051,9 +1054,14 @@ int main(void)
 	iRet = xuiWidgetMeasureContent(pLabel, (xui_vec2_t){30.0f, 20.0f}, &tMeasure);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (tMeasure.fX == 30.0f) && (tMeasure.fY == 16.0f),
 		"label measure respects finite constraints");
+	iMetricsBefore = tState.iFontMetricCount;
+	iRet = xuiWidgetMeasureContent(pLabel, (xui_vec2_t){XUI_LAYOUT_UNBOUNDED, XUI_LAYOUT_UNBOUNDED}, &tMeasure);
+	XUI_TEST_CHECK(iRet == XUI_OK && tMeasure.fX > 30.0f && tMeasure.fY == 16.0f &&
+		tState.iFontMetricCount == iMetricsBefore, "alternating constraints reuse the earlier measurement");
 	iRet = xuiWidgetMeasureContent(pLabel, (xui_vec2_t){0.0f, 0.0f}, &tMeasure);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (tMeasure.fX == 0.0f) && (tMeasure.fY == 0.0f),
 		"label measure respects zero constraints");
+	XUI_TEST_CHECK(tState.iFontMetricCount == iMetricsBefore, "zero by zero measurement does not touch the font");
 	iRet = xuiLabelSetText(pLabel, "Label migration wraps words");
 	XUI_TEST_CHECK(iRet == XUI_OK, "label text set failed");
 	iRet = xuiLabelSetWrapMode(pLabel, XUI_TEXT_WRAP_WORD);

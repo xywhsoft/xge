@@ -25,6 +25,18 @@ static void __xuiHyperlinkClicked(xui_widget pWidget, void* pUser)
 	}
 }
 
+static xui_draw_text_proc g_onDrawText;
+static int g_iUnderlinedDraws;
+static int g_iPlainDraws;
+
+static int __xuiHyperlinkTestDrawText(xui_proxy pProxy, xui_draw_context pDraw,
+	const xui_text_item_t* pText, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+{
+	if ( (iFlags & XUI_TEXT_UNDERLINE) != 0u ) ++g_iUnderlinedDraws;
+	else ++g_iPlainDraws;
+	return g_onDrawText(pProxy, pDraw, pText, tRect, iColor, iFlags);
+}
+
 typedef struct xui_hyperlink_destroy_state_t {
 	xui_widget* ppWidget;
 	int iCount;
@@ -152,6 +164,8 @@ int main(void)
 	iClickCount = 0;
 	iFailed = 0;
 	xuiTestProxyInit(&tState);
+	g_onDrawText = tState.tProxy.drawText;
+	tState.tProxy.drawText = __xuiHyperlinkTestDrawText;
 	memset(&tDestroyState, 0, sizeof(tDestroyState));
 	memset(&tTheme, 0, sizeof(tTheme));
 	tTheme.iSize = sizeof(tTheme);
@@ -238,13 +252,20 @@ int main(void)
 	iRet = xuiWidgetMeasureContent(pLink, (xui_vec2_t){30.0f, 20.0f}, &tMeasure);
 	XUI_TEST_CHECK(iRet == XUI_OK && tMeasure.fX == 30.0f && tMeasure.fY == 16.0f,
 		"hyperlink measure respects finite constraints");
+	xuiTestProxyResetTextCounters(&tState);
 	iRet = xuiWidgetMeasureContent(pLink, (xui_vec2_t){0.0f, 0.0f}, &tMeasure);
-	XUI_TEST_CHECK(iRet == XUI_OK && tMeasure.fX == 0.0f && tMeasure.fY == 0.0f,
-		"hyperlink measure respects zero constraints");
+	XUI_TEST_CHECK(iRet == XUI_OK && tMeasure.fX == 0.0f && tMeasure.fY == 0.0f &&
+		xuiTestProxyGetTextShapeCount(&tState) == 0, "zero by zero measurement does not shape text");
 	iRet = xuiLayout(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "layout");
+	xuiTestProxyResetTextCounters(&tState);
+	g_iUnderlinedDraws = g_iPlainDraws = 0;
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render prepare");
+	printf("hyperlink initial state cache: %d shape calls\n", xuiTestProxyGetTextShapeCount(&tState));
+	XUI_TEST_CHECK(xuiTestProxyGetTextShapeCount(&tState) == 1 &&
+		g_iUnderlinedDraws == 4 && g_iPlainDraws == 2,
+		"six visual states share one geometry build but keep distinct underline paint");
 	pNormalCache = xuiWidgetGetCacheSurface(pLink, 0);
 	pHoverCache = xuiWidgetGetCacheSurface(pLink, XUI_WIDGET_STATE_HOVER);
 	pActiveCache = xuiWidgetGetCacheSurface(pLink, XUI_WIDGET_STATE_ACTIVE);
@@ -277,6 +298,20 @@ int main(void)
 	XUI_TEST_CHECK(tTextRect.fY == 4 && tTextRect.fH == 17,
 		"fractional centered line keeps final pixel row");
 	XUI_TEST_CHECK(tState.iLastTextDrawSize >= 0, "bounded display text draw");
+	xuiTestProxyResetTextCounters(&tState);
+	g_iUnderlinedDraws = g_iPlainDraws = 0;
+	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && xuiTestProxyGetTextShapeCount(&tState) == 0 &&
+		g_iUnderlinedDraws == 0 && g_iPlainDraws == 0, "clean cache does not shape or paint");
+	xuiTestSurfaceReset(pFocusCache);
+	XUI_TEST_CHECK(xuiHyperlinkSetTextColor(pLink, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+		"render transparent normal text");
+	pFocusCache = xuiWidgetGetCacheSurface(pLink, XUI_WIDGET_STATE_FOCUS);
+	XUI_TEST_CHECK(xuiTestSurfaceGetTextDrawCount(pFocusCache) == 0 &&
+		xuiTestSurfaceGetLastColor(pFocusCache) == tTheme.iStateFocusColor,
+		"focus outline is independent of transparent text");
+	XUI_TEST_CHECK(xuiTestProxyGetTextShapeCount(&tState) == 1,
+		"a new paint pass refreshes geometry once even when the first state paints no text");
+	XUI_TEST_CHECK(xuiHyperlinkSetTextColor(pLink, tDesc.iTextColor) == XUI_OK, "restore link color");
 	xuiWidgetClearDirty(pLink, XUI_WIDGET_DIRTY_ALL);
 	iRet = xuiHyperlinkSetTextFlags(pLink, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE |
 		XUI_TEXT_CLIP | XUI_TEXT_RTL);

@@ -288,6 +288,7 @@ static int __xuiLabelContentMeasureImpl(xui_widget pWidget, xui_vec2_t tConstrai
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( pData->bMeasuring ) return XUI_ERROR_INVALID_STATE;
+	if ( tConstraint.fX == 0.0f && tConstraint.fY == 0.0f ) return XUI_OK;
 	__xuiLabelResolve(pWidget, pData, &tDesc, &iTextColor);
 	if ( tDesc.pFont == NULL ) {
 		return XUI_OK;

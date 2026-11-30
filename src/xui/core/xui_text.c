@@ -2437,6 +2437,23 @@ int xuiInternalTextLayoutEnsure(xui_context context,xui_text_layout* slot,const 
     }
     return *slot ? xuiTextLayoutReset(*slot,desc):xuiTextLayoutCreate(context,slot,desc);
 }
+
+int xuiInternalTextLayoutMatchesPaint(xui_text_layout pLayout, const xui_text_layout_desc_t* pDesc)
+{
+	if ( !__xuiTextLayoutValid(pLayout) || !__xuiTextDescValid(pDesc) ||
+	     pLayout->bRetiring || pLayout->bDestroying || pLayout->bRefreshing || pLayout->iCalls ||
+	     !xuiInternalContextIsValid(pLayout->pContext) || pLayout->pContext->bCloseRequested ||
+	     pLayout->iDpiGeneration != pLayout->pContext->iDpiGeneration ||
+	     pLayout->iCreatorThread != xrtThreadCurrentId() || pLayout->sText == NULL ) return 0;
+	const xui_text_layout_desc_t* pCurrent = &pLayout->tDesc;
+	return pDesc->iTextSize >= 0 && pLayout->iTextSize == pDesc->iTextSize &&
+		pCurrent->pFont == pDesc->pFont && pCurrent->fMaxWidth == pDesc->fMaxWidth &&
+		pCurrent->fMaxHeight == pDesc->fMaxHeight && pCurrent->iWrapMode == pDesc->iWrapMode &&
+		pCurrent->iFlags == pDesc->iFlags && pCurrent->fLineGap == pDesc->fLineGap &&
+		pCurrent->fParagraphGap == pDesc->fParagraphGap &&
+		memcmp(pLayout->sText, pDesc->sText, (size_t)pDesc->iTextSize) == 0;
+}
+
 bool xuiInternalTextMeasureCacheTrace(xui_context context,xrtownershipvisitor visit,void* user)
 {
     if(!context || !visit || context->bMeasureLayoutActive)return false;

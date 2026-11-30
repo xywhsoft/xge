@@ -92,6 +92,8 @@ int xuiInternalTextChunkCacheDrawSpans(xui_proxy pProxy, xui_draw_context pDraw,
  * factory may still publish a partial carrier, which stays here until its
  * checked cleanup completes; no local owner is discarded on error. */
 int xuiInternalTextLayoutEnsure(xui_context,xui_text_layout*,const xui_text_layout_desc_t*);
+/* Use only within one paint pass: a borrowed font may change between passes. */
+int xuiInternalTextLayoutMatchesPaint(xui_text_layout pLayout, const xui_text_layout_desc_t* pDesc);
 /* Raw GetText/GetLine offsets always refer to the original UTF-8 source.
  * This borrowed, NUL-terminated display string omits SHY/ZWSP/WJ/FEFF and
  * adds '-' for a selected WORD soft-hyphen break. Valid until the next
