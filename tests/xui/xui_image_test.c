@@ -22,6 +22,7 @@ struct xui_surface_t {
 	xui_surface_desc_t tDesc;
 	uint32_t iGeneration;
 	int iDrawCount;
+	xui_surface pLastSurface;
 	xui_rect_t tLastSrc;
 	xui_rect_t tLastDst;
 	uint32_t iLastColor;
@@ -280,6 +281,7 @@ static int __xuiImageTestDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, x
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pDraw->pTarget->iDrawCount++;
+	pDraw->pTarget->pLastSurface = pSurface;
 	pDraw->pTarget->tLastSrc = tSrc;
 	pDraw->pTarget->tLastDst = tDst;
 	pDraw->pTarget->iLastColor = iColor;
@@ -401,6 +403,7 @@ static int __xuiImageTestSurfaceDrawTo(xui_proxy pProxy, xui_surface pTarget, xu
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pTarget->iDrawCount++;
+	pTarget->pLastSurface = pSurface;
 	pTarget->tLastDst = tDst;
 	pTarget->iLastColor = iColor;
 	pTarget->iLastFlags = iFlags;
@@ -658,6 +661,7 @@ int main(void)
 	xui_widget pTopLeft;
 	xui_widget pInvalid;
 	xui_surface pSource;
+	xui_surface pTarget = NULL;
 	xui_surface pCache;
 	xui_surface pTopLeftCache;
 	xui_image_desc_t tDesc;
@@ -930,6 +934,56 @@ int main(void)
 		__xuiImageRectEq(xuiImageGetDrawRect(pImage), 0.0f, 0.0f, 0.0f, 0.0f),
 		"without a surface the configured source is retained but there is no draw geometry");
 	{
+		const xui_thickness_t tInitial = {4, 6, 12, 14};
+		const xui_thickness_t tShifted = {12, 14, 4, 6};
+		int iDrawCount;
+		xui_surface_desc_t tTargetDesc = {0};
+
+		tTargetDesc.iKind = XUI_SURFACE_KIND_TEXTURE;
+		tTargetDesc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
+		tTargetDesc.iFlags = XUI_SURFACE_USAGE_TARGET;
+		tTargetDesc.iWidth = 240;
+		tTargetDesc.iHeight = 160;
+		XUI_TEST_CHECK(tState.tProxy.surfaceCreate(&tState.tProxy, &pTarget, &tTargetDesc) == XUI_OK,
+			"create padding regression target");
+		XUI_TEST_CHECK(xuiWidgetSetPadding(pTopLeft, tInitial) == XUI_OK &&
+			xuiImageSetSourceRect(pTopLeft, 8, 4, 32, 20) == XUI_OK &&
+			xuiUpdate(pContext, 0.016f) == XUI_OK &&
+			xuiRender(pContext, pTarget, NULL, 0) == XUI_OK, "warm cropped image with initial padding");
+		pTopLeftCache = xuiWidgetGetCacheSurface(pTopLeft, xuiWidgetGetStateId(pTopLeft));
+		XUI_TEST_CHECK(__xuiImageRectEq(xuiWidgetGetContentRect(pTopLeft), 4, 6, 64, 40) &&
+			pTopLeftCache != NULL && pTopLeftCache->pLastSurface == pSource &&
+			__xuiImageRectEq(pTopLeftCache->tLastSrc, 8, 4, 24, 16) &&
+			__xuiImageRectEq(pTopLeftCache->tLastDst, 4, 6, 24, 16), "initial recorded crop and destination");
+		iDrawCount = pTopLeftCache->iDrawCount;
+		XUI_TEST_CHECK(xuiWidgetSetPadding(pTopLeft, tShifted) == XUI_OK &&
+			xuiRender(pContext, pTarget, NULL, 0) == XUI_OK, "render after padding-only image move");
+		XUI_TEST_CHECK(__xuiImageRectEq(xuiWidgetGetRect(pTopLeft), 130, 20, 80, 60) &&
+			__xuiImageRectEq(xuiWidgetGetContentRect(pTopLeft), 12, 14, 64, 40) &&
+			__xuiImageRectEq(xuiImageGetDrawRect(pTopLeft), 12, 14, 24, 16),
+			"padding moves the image draw rectangle without resizing outer or content rects");
+		XUI_TEST_CHECK(xuiHitTest(pContext, 131, 21, XUI_WIDGET_HIT_DEFAULT) == pTopLeft,
+			"image padding does not shrink the widget hit rectangle");
+		pTopLeftCache = xuiWidgetGetCacheSurface(pTopLeft, xuiWidgetGetStateId(pTopLeft));
+		XUI_TEST_CHECK(pTopLeftCache != NULL, "cache after padding-only image move");
+		if ( !__xuiImageRectEq(pTopLeftCache->tLastDst, 12, 14, 24, 16) ) {
+			printf("image padding paint: cache draws %d -> %d, recorded dst (%d,%d %dx%d)\n",
+				iDrawCount, pTopLeftCache->iDrawCount, pTopLeftCache->tLastDst.fX,
+				pTopLeftCache->tLastDst.fY, pTopLeftCache->tLastDst.fW, pTopLeftCache->tLastDst.fH);
+		}
+		XUI_TEST_CHECK(pTopLeftCache->pLastSurface == pSource &&
+			__xuiImageRectEq(pTopLeftCache->tLastSrc, 8, 4, 24, 16) &&
+			__xuiImageRectEq(pTopLeftCache->tLastDst, 12, 14, 24, 16),
+			"cache records the moved image with the original crop");
+		iDrawCount = pTopLeftCache->iDrawCount;
+		pTarget->pLastSurface = NULL;
+		XUI_TEST_CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK && xuiRender(pContext, pTarget, NULL, 0) == XUI_OK &&
+			xuiWidgetGetCacheSurface(pTopLeft, xuiWidgetGetStateId(pTopLeft)) == pTopLeftCache &&
+			pTopLeftCache->iDrawCount == iDrawCount && pTarget->pLastSurface == pTopLeftCache &&
+			__xuiImageRectEq(pTarget->tLastDst, 130, 20, 80, 60),
+			"static frame composites the moved image cache without recording again");
+	}
+	{
 		int iChildren = xuiWidgetGetChildCount(pRoot);
 		int iDrops = g_iSurfaceDrops;
 		XUI_TEST_CHECK(xuiWidgetDestroyChecked(pTopLeft) == XUI_OK &&
@@ -940,6 +994,9 @@ int main(void)
 cleanup:
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
+	}
+	if ( pTarget != NULL ) {
+		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
 	}
 	if ( pSource != NULL ) {
 		tState.tProxy.surfaceDestroy(&tState.tProxy, pSource);

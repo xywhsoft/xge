@@ -18,6 +18,7 @@
 static xui_draw_circle_stroke_proc g_onCircleStroke;
 static xui_draw_line_proc g_onDrawLine;
 static xui_draw_text_proc g_onDrawText;
+static xui_draw_rect_fill_proc g_onDrawRectFill;
 static int g_bFailCircleStroke;
 static int g_iErrorCount;
 static int g_iLastError;
@@ -25,8 +26,10 @@ static int g_iLastErrorStage;
 static xui_widget g_pLastErrorWidget;
 
 #define XUI_TEST_STEP_LINK_COLOR XUI_COLOR_RGBA(147, 82, 213, 255)
+#define XUI_TEST_STEP_PADDING_BACKGROUND XUI_COLOR_RGBA(33, 77, 123, 255)
 static int g_iStepLinkCalls;
 static int g_iStepLinksWithoutGap;
+static xui_rect_t g_tPaddingBackground;
 
 static const char* const g_arrSlotTitles[2][3] = {
 	{"H0 long first title", "H1 long middle title", "H2 long last title"},
@@ -67,6 +70,13 @@ static int __xuiStepBarTestDrawLine(xui_proxy pProxy, xui_draw_context pDraw,
 		if ( fX1 <= fX0 && fY1 <= fY0 ) g_iStepLinksWithoutGap++;
 	}
 	return g_onDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
+}
+
+static int __xuiStepBarTestDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw,
+	xui_rect_t tRect, uint32_t iColor)
+{
+	if ( iColor == XUI_TEST_STEP_PADDING_BACKGROUND ) g_tPaddingBackground = tRect;
+	return g_onDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
 static int __xuiStepBarTestDrawText(xui_proxy pProxy, xui_draw_context pDraw,
@@ -359,6 +369,77 @@ cleanup:
 	return !iFailed;
 }
 
+static int __xuiStepBarTestSameRect(xui_rect_t a, xui_rect_t b)
+{
+	return a.fX == b.fX && a.fY == b.fY && a.fW == b.fW && a.fH == b.fH;
+}
+
+static int __xuiStepBarTestWarmPadding(xui_context pContext, xui_widget pRoot,
+	xui_surface pTarget, int iStyle)
+{
+	const xui_rect_t tOuter = {300, 180, 144, 80};
+	const xui_rect_t tBefore = {4, 6, 120, 64};
+	const xui_rect_t tAfter = {20, 10, 120, 64};
+	xui_rect_i_t tFrame = {0, 0, 520, 320};
+	xui_step_bar_desc_t tDesc = {.iSize = sizeof(tDesc), .iStyle = iStyle, .iStepCount = 3,
+		.iCurrent = 1, .iBackgroundColor = XUI_TEST_STEP_PADDING_BACKGROUND};
+	xui_widget pBar = NULL;
+	xui_surface pCache;
+	xui_rect_t tPaint, tStep;
+	int iDraws, iFailed = 0;
+
+	g_tPaddingBackground = (xui_rect_t){0};
+	XUI_TEST_CHECK(xuiStepBarCreate(pContext, &pBar, &tDesc) == XUI_OK &&
+		xuiWidgetSetRect(pBar, tOuter) == XUI_OK &&
+		xuiWidgetSetPadding(pBar, (xui_thickness_t){4, 6, 20, 10}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pBar) == XUI_OK && xuiRender(pContext, pTarget, &tFrame, 1) == XUI_OK,
+		"warm the padded step bar cache");
+	pCache = xuiWidgetGetCacheSurface(pBar, 0);
+	XUI_TEST_CHECK(pCache != NULL && __xuiStepBarTestSameRect(tBefore, g_tPaddingBackground) &&
+		xuiTestSurfaceGetRectFillColorCount(pCache, XUI_TEST_STEP_PADDING_BACKGROUND) > 0,
+		"initial cache paints the inset background");
+	tStep = xuiStepBarGetStepRect(pBar, 1);
+	iDraws = xuiTestSurfaceGetDrawCount(pCache);
+	XUI_TEST_CHECK(xuiRender(pContext, pTarget, &tFrame, 1) == XUI_OK &&
+		xuiWidgetGetCacheSurface(pBar, 0) == pCache &&
+		xuiTestSurfaceGetDrawCount(pCache) == iDraws, "step bar cache is clean before padding changes");
+
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pBar, (xui_thickness_t){20, 10, 4, 6}) == XUI_OK &&
+		xuiRender(pContext, pTarget, &tFrame, 1) == XUI_OK &&
+		__xuiStepBarTestSameRect(tOuter, xuiWidgetGetWorldRect(pBar)) &&
+		__xuiStepBarTestSameRect(tAfter, xuiWidgetGetContentRect(pBar)),
+		"padding moves only the step bar content origin");
+	tStep.fX += tAfter.fX - tBefore.fX;
+	tStep.fY += tAfter.fY - tBefore.fY;
+	XUI_TEST_CHECK(__xuiStepBarTestSameRect(tStep, xuiStepBarGetStepRect(pBar, 1)),
+		"queried step translates with the content origin");
+	pCache = xuiWidgetGetCacheSurface(pBar, 0);
+	XUI_TEST_CHECK(pCache != NULL, "translated step bar cache exists");
+	tPaint = g_tPaddingBackground;
+	if ( !__xuiStepBarTestSameRect(tPaint, tAfter) ) {
+		printf("step bar style %d hot padding: cached background at (%d,%d), expected (%d,%d)\n",
+			iStyle, tPaint.fX, tPaint.fY, tAfter.fX, tAfter.fY);
+		iFailed = 1;
+	}
+	iDraws = xuiTestSurfaceGetDrawCount(pCache);
+	XUI_TEST_CHECK(xuiRender(pContext, pTarget, &tFrame, 1) == XUI_OK &&
+		xuiWidgetGetCacheSurface(pBar, 0) == pCache &&
+		xuiTestSurfaceGetDrawCount(pCache) == iDraws, "static translated step bar reuses the cache");
+
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pBar, (xui_thickness_t){140, 10, 4, 6}) == XUI_OK &&
+		xuiRender(pContext, pTarget, &tFrame, 1) == XUI_OK &&
+		xuiWidgetGetContentRect(pBar).fW == 0 &&
+		__xuiStepBarTestSameRect(tOuter, xuiWidgetGetWorldRect(pBar)),
+		"padding empties step bar content without resizing its outer rect");
+	pCache = xuiWidgetGetCacheSurface(pBar, 0);
+	XUI_TEST_CHECK(pCache != NULL && xuiTestSurfaceGetLastColor(pCache) == 0,
+		"empty step bar cache ends with a transparent clear, not old paint");
+
+cleanup:
+	if ( pBar != NULL ) (void)xuiWidgetDestroyChecked(pBar);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -409,6 +490,8 @@ int main(void)
 	tState.tProxy.drawLine = __xuiStepBarTestDrawLine;
 	g_onDrawText = tState.tProxy.drawText;
 	tState.tProxy.drawText = __xuiStepBarTestDrawText;
+	g_onDrawRectFill = tState.tProxy.drawRectFill;
+	tState.tProxy.drawRectFill = __xuiStepBarTestDrawRectFill;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
@@ -728,6 +811,9 @@ int main(void)
 		"dot geometry matrix");
 	iFailed |= !__xuiStepBarTestClippedState(pContext, pRoot);
 	iFailed |= !__xuiStepBarTestDotConnectors(pContext, pRoot);
+	iFailed |= !__xuiStepBarTestWarmPadding(pContext, pRoot, pTarget, XUI_STEP_BAR_STYLE_ARROW);
+	iFailed |= !__xuiStepBarTestWarmPadding(pContext, pRoot, pTarget, XUI_STEP_BAR_STYLE_DOT);
+	iFailed |= !__xuiStepBarTestWarmPadding(pContext, pRoot, pTarget, XUI_STEP_BAR_STYLE_VERTICAL);
 	{
 		xui_style_property_t tStyle = {.iSize = sizeof(tStyle), .sName = "stepbar.style",
 			.tValue = {.iSize = sizeof(tStyle.tValue), .iType = XUI_STYLE_VALUE_INT,

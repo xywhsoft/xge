@@ -38,6 +38,11 @@ static int __xuiQrCodeNearInteger(float fValue)
 	return fabsf(fValue - floorf(fValue + 0.5f)) < 0.001f;
 }
 
+static int __xuiQrCodeRectEq(xui_rect_t tRect, int iX, int iY, int iW, int iH)
+{
+	return tRect.fX == iX && tRect.fY == iY && tRect.fW == iW && tRect.fH == iH;
+}
+
 static uint32_t __xuiQrCodeMatrixHash(xui_widget pQrCode)
 {
 	uint32_t iHash;
@@ -476,6 +481,59 @@ int main(void)
 	XUI_TEST_CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
 		xuiWidgetGetCacheSurface(pQrCode, 0) == pCache && xuiTestSurfaceGetDrawCount(pCache) == 0 &&
 		xuiTestSurfaceGetRectFillCount(pCache) == 0, "unchanged icon generation reuses the cache without drawing");
+	{
+		const xui_thickness_t tInitial = {4, 6, 12, 14};
+		const xui_thickness_t tShifted = {12, 14, 4, 6};
+		xui_style_property_t tStyle = {.iSize = sizeof(tStyle), .sName = "qrcode.padding",
+			.tValue = {.iSize = sizeof(tStyle.tValue), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = 34.0f}};
+		xui_rect_t tIconDst;
+		int iFillCount;
+		int iDrawCount;
+
+		__xuiQrCodeTraceReset(xuiQrCodeGetForegroundColor(pQrCode));
+		XUI_TEST_CHECK(xuiWidgetSetPadding(pQrCode, tInitial) == XUI_OK &&
+			xuiWidgetSetInlineStyle(pQrCode, &tStyle, 1) == XUI_OK &&
+			xuiRender(pContext, pTarget, NULL, 0) == XUI_OK, "warm QR with widget padding and styled quiet zone");
+		pCache = xuiWidgetGetCacheSurface(pQrCode, 0);
+		XUI_TEST_CHECK(pCache != NULL && __xuiQrCodeRectEq(xuiWidgetGetContentRect(pQrCode), 4, 6, 164, 160) &&
+			xuiQrCodeGetPadding(pQrCode) == 6.0f &&
+			__xuiQrCodeRectEq(g_xuiQrCodeTraceFirstRect, 44, 44, 28, 4),
+			"styled quiet zone produces four-pixel modules at the initial content origin");
+		tIconDst = xuiTestSurfaceGetLastDst(pCache);
+		XUI_TEST_CHECK(tIconDst.fW > 0.0f && tIconDst.fH > 0.0f &&
+			__xuiQrCodeRectEq(xuiTestSurfaceGetLastSrc(pCache), 0, 0, 16, 16), "initial center logo crop");
+		iFillCount = xuiTestSurfaceGetRectFillCount(pCache);
+		iDrawCount = xuiTestSurfaceGetDrawCount(pCache);
+
+		__xuiQrCodeTraceReset(xuiQrCodeGetForegroundColor(pQrCode));
+		XUI_TEST_CHECK(xuiWidgetSetPadding(pQrCode, tShifted) == XUI_OK &&
+			xuiRender(pContext, pTarget, NULL, 0) == XUI_OK, "render after padding-only QR move");
+		XUI_TEST_CHECK(__xuiQrCodeRectEq(xuiWidgetGetRect(pQrCode), 20, 20, 180, 180) &&
+			__xuiQrCodeRectEq(xuiWidgetGetContentRect(pQrCode), 12, 14, 164, 160),
+			"padding moves the QR content origin without resizing outer or content rects");
+		XUI_TEST_CHECK(xuiHitTest(pContext, 21, 21, XUI_WIDGET_HIT_DEFAULT) == pQrCode,
+			"QR padding does not shrink the widget hit rectangle");
+		pCache = xuiWidgetGetCacheSurface(pQrCode, 0);
+		XUI_TEST_CHECK(pCache != NULL, "cache after padding-only QR move");
+		if ( !__xuiQrCodeRectEq(g_xuiQrCodeTraceFirstRect, 52, 52, 28, 4) ) {
+			xui_rect_t tRecordedIcon = xuiTestSurfaceGetLastDst(pCache);
+			printf("QR padding paint: cache fills %d -> %d, total draws %d -> %d, recorded logo dst (%d,%d %dx%d)\n",
+				iFillCount, xuiTestSurfaceGetRectFillCount(pCache), iDrawCount, xuiTestSurfaceGetDrawCount(pCache),
+				tRecordedIcon.fX, tRecordedIcon.fY, tRecordedIcon.fW, tRecordedIcon.fH);
+		}
+		XUI_TEST_CHECK(__xuiQrCodeRectEq(g_xuiQrCodeTraceFirstRect, 52, 52, 28, 4) &&
+			__xuiQrCodeRectEq(xuiTestSurfaceGetLastSrc(pCache), 0, 0, 16, 16) &&
+			__xuiQrCodeRectEq(xuiTestSurfaceGetLastDst(pCache), tIconDst.fX + 8, tIconDst.fY + 8,
+				tIconDst.fW, tIconDst.fH), "cache records the moved finder and center logo with the original crop");
+		iFillCount = xuiTestSurfaceGetRectFillCount(pCache);
+		iDrawCount = xuiTestSurfaceGetDrawCount(pCache);
+		xuiTestSurfaceReset(pTarget);
+		XUI_TEST_CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK && xuiRender(pContext, pTarget, NULL, 0) == XUI_OK &&
+			xuiWidgetGetCacheSurface(pQrCode, 0) == pCache && xuiTestSurfaceGetRectFillCount(pCache) == iFillCount &&
+			xuiTestSurfaceGetDrawCount(pCache) == iDrawCount && xuiTestSurfaceGetDrawCount(pTarget) > 0 &&
+			__xuiQrCodeRectEq(xuiTestSurfaceGetLastDst(pTarget), 20, 20, 180, 180),
+			"static frame composites the moved QR cache without recording again");
+	}
 	{
 		int iChildren = xuiWidgetGetChildCount(pRoot);
 		int iDestroyed = xuiTestProxyGetSurfaceDestroyCount(&tState);

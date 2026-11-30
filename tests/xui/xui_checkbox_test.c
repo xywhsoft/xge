@@ -84,12 +84,14 @@ int main(void)
 	xui_widget pInvalidWidget;
 	xui_surface pTarget;
 	xui_surface pAtlas;
+	xui_surface pCache;
 	xui_font pFont;
 	xui_checkbox_desc_t tDesc;
 	xui_checkbox_desc_t tInvalidDesc;
 	xui_checkbox_change_state_t tChangeState;
 	xui_accessible_node_t tAccessible;
 	xui_event_t tEvent;
+	xui_render_stats_t tStats = {0};
 	xui_vec2_t tMeasured;
 	xui_rect_t tRect;
 	xui_rect_t tContentRect;
@@ -98,6 +100,7 @@ int main(void)
 	xui_rect_t tLastSrc;
 	xui_rect_i_t tFullRect;
 	char sLongText[192];
+	const uint32_t iIndicatorColor = XUI_COLOR_RGBA(55, 110, 165, 255);
 	int iChanged;
 	int iDestroyChanged;
 	int iFailed;
@@ -125,6 +128,8 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
 	iRet = xuiSetProxy(pContext, &tState.tProxy);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
+	iRet = xuiSetViewportSize(pContext, 220, 80);
+	XUI_TEST_CHECK(iRet == XUI_OK, "viewport set");
 	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont,
 		"checkbox", 8, 16.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
@@ -142,6 +147,8 @@ int main(void)
 	tDesc.bChecked = 1;
 	iRet = xuiCheckBoxCreate(pContext, &pCheck, &tDesc);
 	XUI_TEST_CHECK(iRet == XUI_OK && pCheck != NULL, "checkbox create");
+	iRet = xuiCheckBoxSetColors(pCheck, iIndicatorColor, iIndicatorColor, iIndicatorColor, XUI_COLOR_WHITE);
+	XUI_TEST_CHECK(iRet == XUI_OK, "set test indicator color");
 	iRet = xuiWidgetAddChild(pRoot, pCheck);
 	XUI_TEST_CHECK(iRet == XUI_OK, "add checkbox");
 	XUI_TEST_CHECK(strcmp(xuiCheckBoxGetText(pCheck), "Accept") == 0, "text set from desc");
@@ -196,6 +203,34 @@ int main(void)
 	tTextRect = xuiCheckBoxGetTextRect(pCheck);
 	XUI_TEST_CHECK(tRect.fX >= tTextRect.fX + tTextRect.fW,
 	               "rtl checkbox mirrors indicator after text");
+	pCache = xuiWidgetGetCacheSurface(pCheck, xuiWidgetGetStateId(pCheck));
+	XUI_TEST_CHECK(pCache != NULL &&
+		__xuiCheckBoxRectEq(xuiTestSurfaceGetLastRectFillColorRect(pCache, iIndicatorColor), 138, 7, 18, 18) &&
+		__xuiCheckBoxRectEq(xuiTestSurfaceGetLastTextRect(pCache), 4, 3, 126, 26) &&
+		(tState.iLastTextDrawItemFlags & XUI_TEXT_SHAPE_RTL) != 0,
+		"warm rtl checkbox cache contains the indicator and text");
+	XUI_TEST_CHECK(xuiRender(pContext, pTarget, NULL, 0) == XUI_OK &&
+		xuiGetRenderStats(pContext, &tStats) == XUI_OK && tStats.iUpdatedCaches == 0,
+		"checkbox cache is quiescent before changing padding");
+	/* Redistribute padding without changing the widget or content dimensions. */
+	iRet = xuiWidgetSetPadding(pCheck, (xui_thickness_t){7, 5, 1, 1});
+	if ( iRet == XUI_OK ) iRet = xuiRender(pContext, pTarget, NULL, 0);
+	XUI_TEST_CHECK(iRet == XUI_OK &&
+		__xuiCheckBoxRectEq(xuiWidgetGetRect(pCheck), 0, 0, 160, 32) &&
+		__xuiCheckBoxRectEq(xuiWidgetGetContentRect(pCheck), 7, 5, 152, 26),
+		"checkbox padding moves only the content origin");
+	pCache = xuiWidgetGetCacheSurface(pCheck, xuiWidgetGetStateId(pCheck));
+	XUI_TEST_CHECK(pCache != NULL &&
+		__xuiCheckBoxRectEq(xuiTestSurfaceGetLastRectFillColorRect(pCache, iIndicatorColor), 141, 9, 18, 18) &&
+		__xuiCheckBoxRectEq(xuiTestSurfaceGetLastTextRect(pCache), 7, 5, 126, 26),
+		"padding-only update moves the cached rtl indicator and text");
+	XUI_TEST_CHECK(xuiRender(pContext, pTarget, NULL, 0) == XUI_OK &&
+		xuiGetRenderStats(pContext, &tStats) == XUI_OK && tStats.iUpdatedCaches == 0,
+		"unchanged checkbox frame reuses the updated cache");
+	XUI_TEST_CHECK(xuiHitTest(pContext, 1.0f, 1.0f, XUI_WIDGET_HIT_DEFAULT) == pCheck,
+		"checkbox padding does not shrink the hit target");
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pCheck, (xui_thickness_t){4, 3, 4, 3}) == XUI_OK,
+		"restore checkbox padding");
 	iRet = xuiCheckBoxSetTextFlags(pCheck, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
 	XUI_TEST_CHECK(iRet == XUI_OK, "restore checkbox ltr layout");
 	iRet = xuiRender(pContext, pTarget, &tFullRect, 1);

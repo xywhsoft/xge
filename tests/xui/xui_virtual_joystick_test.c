@@ -90,6 +90,69 @@ static int __xuiVirtualJoystickRender(xui_context pContext, xui_surface pTarget)
 	return xuiRender(pContext, pTarget, &tFullRect, 1);
 }
 
+static int __xuiVirtualJoystickSameRect(xui_rect_t a, xui_rect_t b)
+{
+	return a.fX == b.fX && a.fY == b.fY && a.fW == b.fW && a.fH == b.fH;
+}
+
+static int __xuiVirtualJoystickTestWarmSurfacePadding(xui_context pContext,
+	xui_widget pJoystick, xui_surface pTarget)
+{
+	xui_rect_t tOuter, tContent, tExpected, tPaint;
+	xui_surface pCache;
+	uint32_t iState;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK,
+		"warm active custom surface with initial padding");
+	iState = xuiWidgetGetStateId(pJoystick);
+	pCache = xuiWidgetGetCacheSurface(pJoystick, iState);
+	tOuter = xuiWidgetGetWorldRect(pJoystick);
+	tContent = xuiWidgetGetContentRect(pJoystick);
+	tExpected = xuiVirtualJoystickGetKnobRect(pJoystick);
+	XUI_TEST_CHECK(pCache != NULL && tExpected.fW > 0 && tExpected.fH > 0 &&
+		__xuiVirtualJoystickSameRect(tExpected, xuiTestSurfaceGetLastDst(pCache)),
+		"warm cache contains custom knob paint");
+	g_xuiVirtualJoystickRenderCount = 0;
+	XUI_TEST_CHECK(__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK &&
+		g_xuiVirtualJoystickRenderCount == 0, "custom surface cache is clean before padding changes");
+
+	tContent.fX += 12;
+	tContent.fY += 4;
+	tExpected.fX += 12;
+	tExpected.fY += 4;
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pJoystick, (xui_thickness_t){16, 10, 4, 6}) == XUI_OK &&
+		__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK &&
+		__xuiVirtualJoystickSameRect(tOuter, xuiWidgetGetWorldRect(pJoystick)) &&
+		__xuiVirtualJoystickSameRect(tContent, xuiWidgetGetContentRect(pJoystick)) &&
+		xuiWidgetGetStateId(pJoystick) == iState, "padding only moves the custom joystick content origin");
+	pCache = xuiWidgetGetCacheSurface(pJoystick, iState);
+	XUI_TEST_CHECK(pCache != NULL, "translated joystick cache exists");
+	tPaint = xuiTestSurfaceGetLastDst(pCache);
+	if ( !__xuiVirtualJoystickSameRect(tPaint, tExpected) ) {
+		printf("custom joystick hot padding: cached knob at (%d,%d), expected (%d,%d)\n",
+			tPaint.fX, tPaint.fY, tExpected.fX, tExpected.fY);
+		iFailed = 1;
+	}
+	g_xuiVirtualJoystickRenderCount = 0;
+	XUI_TEST_CHECK(__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK &&
+		g_xuiVirtualJoystickRenderCount == 0 && xuiWidgetGetCacheSurface(pJoystick, iState) == pCache,
+		"static custom joystick reuses the translated cache");
+
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pJoystick, (xui_thickness_t){166, 10, 4, 6}) == XUI_OK &&
+		__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK &&
+		xuiWidgetGetContentRect(pJoystick).fW == 0 &&
+		__xuiVirtualJoystickSameRect(tOuter, xuiWidgetGetWorldRect(pJoystick)),
+		"padding empties joystick content without resizing its outer rect");
+	pCache = xuiWidgetGetCacheSurface(pJoystick, iState);
+	XUI_TEST_CHECK(pCache != NULL && xuiTestSurfaceGetLastColor(pCache) == 0 &&
+		xuiVirtualJoystickGetBaseRect(pJoystick).fW == 0 && xuiVirtualJoystickGetKnobRect(pJoystick).fW == 0,
+		"empty joystick clears its cache and published paint bounds");
+
+cleanup:
+	return !iFailed;
+}
+
 static int __xuiVirtualJoystickQueuedTransfer(void)
 {
 	xui_context pContext = NULL;
@@ -731,14 +794,25 @@ int main(int argc, char** argv)
 		xuiVirtualJoystickReset(pJoystick, 0) == XUI_OK,
 		"restore joystick after program value test");
 
-	XUI_TEST_CHECK(xuiWidgetSetPadding(pJoystick, (xui_thickness_t){14, 18, 2, 4}) == XUI_OK &&
-		__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK, "render asymmetric padding");
-	tBase = xuiVirtualJoystickGetBaseRect(pJoystick);
+	XUI_TEST_CHECK(__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK,
+		"warm neutral joystick before asymmetric padding");
 	tWorld = xuiWidgetGetWorldRect(pJoystick);
-	iCenterX = (int)(tWorld.fX + tBase.fX + tBase.fW * 0.5f);
-	iCenterY = (int)(tWorld.fY + tBase.fY + tBase.fH * 0.5f);
-	XUI_TEST_CHECK(iCenterX == (int)tWorld.fX + 91 && iCenterY == (int)tWorld.fY + 92,
-		"asymmetric padding moves the rendered center");
+	g_xuiVirtualJoystickRenderCount = 0;
+	XUI_TEST_CHECK(xuiVirtualJoystickGetBaseRect(pJoystick).fX == 15 &&
+		__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK && g_xuiVirtualJoystickRenderCount == 0,
+		"neutral joystick cache is clean before asymmetric padding");
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pJoystick, (xui_thickness_t){14, 18, 2, 4}) == XUI_OK &&
+		__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK &&
+		__xuiVirtualJoystickSameRect(tWorld, xuiWidgetGetWorldRect(pJoystick)),
+		"render padding-only change at fixed joystick bounds");
+	tBase = xuiVirtualJoystickGetBaseRect(pJoystick);
+	iCenterX = (int)tWorld.fX + 91;
+	iCenterY = (int)tWorld.fY + 92;
+	XUI_TEST_EXPECT(tBase.fX + tBase.fW * 0.5f == 91 && tBase.fY + tBase.fH * 0.5f == 92,
+		"asymmetric padding moves the rendered center of the warmed joystick");
+	g_xuiVirtualJoystickRenderCount = 0;
+	XUI_TEST_CHECK(__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK &&
+		g_xuiVirtualJoystickRenderCount == 0, "static padded joystick does not re-record paint");
 	XUI_TEST_CHECK(xuiInputPointerDownEx(pContext, 9, XUI_POINTER_TYPE_TOUCH, iCenterX, iCenterY,
 		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
 		xuiDispatchPendingEvents(pContext) == XUI_OK &&
@@ -883,7 +957,8 @@ int main(int argc, char** argv)
 		XUI_SURFACE_USAGE_TARGET);
 	XUI_TEST_CHECK(iRet == XUI_OK && pCustomSurface != NULL,
 		"custom joystick surface create");
-	XUI_TEST_CHECK(xuiVirtualJoystickSetSurface(pJoystick,
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pJoystick, (xui_thickness_t){4, 6, 16, 10}) == XUI_OK &&
+		xuiVirtualJoystickSetSurface(pJoystick,
 		XUI_VIRTUAL_JOYSTICK_PART_BASE, pCustomSurface,
 		(xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f}) == XUI_OK &&
 		xuiVirtualJoystickSetSurface(pJoystick,
@@ -918,6 +993,7 @@ int main(int argc, char** argv)
 	if ( iRet == XUI_OK ) iRet = __xuiVirtualJoystickRender(pContext, pTarget);
 	XUI_TEST_CHECK(iRet == XUI_OK && g_xuiVirtualJoystickRenderCount > 0,
 		"borrowed joystick surface generation rebuilds cache");
+	iFailed |= !__xuiVirtualJoystickTestWarmSurfacePadding(pContext, pJoystick, pTarget);
 
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);

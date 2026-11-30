@@ -927,6 +927,7 @@ int main(void)
 	xui_accessible_node_t tAccessible;
 	xui_lifetime_link_t tWatch = {0};
 	xui_rect_t tWorld;
+	xui_rect_t tContent;
 	xui_vec2_t tMeasure;
 	xui_context pContext;
 	xui_widget pRoot;
@@ -1180,6 +1181,46 @@ int main(void)
 	iMetricsBefore = tState.iFontMetricCount;
 	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && tState.iDrawTextCount == iDrawBefore &&
 		tState.iFontMetricCount == iMetricsBefore, "warm label does not measure or redraw");
+
+	/* Fix the outer size to isolate cache changes caused by padding. */
+	iRet = xuiWidgetSetLayoutType(pRoot, XUI_LAYOUT_MANUAL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pLabel, (xui_rect_t){17, 19, 96, 40});
+	if ( iRet == XUI_OK ) iRet = xuiLabelSetText(pLabel, "first\nsecond");
+	if ( iRet == XUI_OK ) iRet = xuiLabelSetTextFlags(pLabel, XUI_TEXT_ALIGN_RIGHT);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetPadding(pLabel, (xui_thickness_t){0, 0, 12, 8});
+	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiWidgetGetCacheSurface(pLabel, xuiWidgetGetStateId(pLabel)) != NULL &&
+		strcmp(tState.sLastText, "second") == 0 && tState.tLastRect.fX == 0 &&
+		tState.tLastRect.fY == 16 && tState.tLastRect.fW == 84 && tState.tLastRect.fH == 16,
+		"warm fixed label cache draws its second line");
+	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiGetRenderStats(pContext, &tStats) == XUI_OK && tStats.iUpdatedCaches == 0,
+		"label cache is quiescent before changing padding");
+	iRet = xuiWidgetSetPadding(pLabel, (xui_thickness_t){12, 8, 0, 0});
+	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
+	tWorld = xuiWidgetGetWorldRect(pLabel);
+	tContent = xuiWidgetGetContentRect(pLabel);
+	XUI_TEST_CHECK(iRet == XUI_OK && tWorld.fX == 17 && tWorld.fY == 19 && tWorld.fW == 96 && tWorld.fH == 40 &&
+		tContent.fX == 12 && tContent.fY == 8 && tContent.fW == 84 && tContent.fH == 32,
+		"label padding moves only the content origin");
+	XUI_TEST_CHECK(strcmp(tState.sLastText, "second") == 0 && tState.tLastRect.fX == 12 &&
+		tState.tLastRect.fY == 24 && tState.tLastRect.fW == 84 && tState.tLastRect.fH == 16 &&
+		(tState.iLastFlags & (XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_CLIP)) ==
+			(XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_CLIP) &&
+		tState.iLastColor == XUI_COLOR_RGBA(30, 200, 90, 255), "padding-only update moves the styled label paint");
+	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiGetRenderStats(pContext, &tStats) == XUI_OK && tStats.iUpdatedCaches == 0,
+		"unchanged label frame reuses the shifted cache");
+	iRet = xuiWidgetSetPadding(pLabel, (xui_thickness_t){12, 8, 0, 16});
+	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
+	tContent = xuiWidgetGetContentRect(pLabel);
+	XUI_TEST_CHECK(iRet == XUI_OK && tContent.fH == 16 && xuiWidgetGetRect(pLabel).fH == 40 &&
+		strcmp(tState.sLastText, "first") == 0 && tState.tLastRect.fX == 12 && tState.tLastRect.fY == 8 &&
+		tState.tLastRect.fH == 16, "padding-only height reduction truncates the second label line");
+	iDrawBefore = tState.iDrawTextCount;
+	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiGetRenderStats(pContext, &tStats) == XUI_OK && tStats.iUpdatedCaches == 0 &&
+		tState.iDrawTextCount == iDrawBefore, "unchanged label frame reuses the truncated cache");
 
 	tDesc.sText = "Overlay label";
 	iRet = xuiLabelCreate(pContext, &pOverlay, &tDesc);
