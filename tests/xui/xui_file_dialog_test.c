@@ -713,7 +713,11 @@ int main(void)
 		"missing path opens error tip");
 	XUI_TEST_CHECK(xuiInputSetError(xuiFileDialogGetNameInputWidget(pDialog), 1) == XUI_OK,
 		"set transient name error before close");
-	iRet = xuiFileDialogSetOpen(pDialog, 0);
+	iRet = __xuiFileDialogClickWidget(pContext,
+		xuiWindowGetCloseButtonWidget(xuiFileDialogGetWindowWidget(pDialog)));
+	XUI_TEST_CHECK(iRet == XUI_OK && !xuiFileDialogIsOpen(pDialog) &&
+		tResult.iCount == 1 && tResult.iResult == XUI_FILE_DIALOG_RESULT_CANCEL,
+		"title close cancels with an invalid path edit");
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiFileDialogIsOpen(pDialog) &&
 		!xuiWidgetGetVisible(xuiFileDialogGetPathInputWidget(pDialog)) &&
 		xuiWidgetGetVisible(xuiFileDialogGetPathBreadcrumbWidget(pDialog)) &&
@@ -721,6 +725,7 @@ int main(void)
 		!xuiInputGetError(xuiFileDialogGetNameInputWidget(pDialog)) &&
 		!xuiFileDialogTestPathTipOpen(pDialog),
 		"close clears transient path session state");
+	memset(&tResult, 0, sizeof(tResult));
 	iRet = xuiFileDialogSetOpen(pDialog, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiFileDialogIsOpen(pDialog) &&
 		!xuiWidgetGetVisible(xuiFileDialogGetPathInputWidget(pDialog)) &&
@@ -843,11 +848,28 @@ int main(void)
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.sInitialDir = (const char*)sFixture;
 	tDesc.sFilter = "Text Files (*.txt)|*.txt";
-	tDesc.sFileName = "new";
 	tDesc.onResult = __xuiFileDialogTestResult;
 	tDesc.pResultUser = &tResult;
 	iRet = xuiSaveFileDialog(pContext, &pDialog, &tDesc);
 	XUI_TEST_CHECK(iRet == XUI_OK && pDialog != NULL, "directory switch save dialog");
+	iRet = __xuiFileDialogSendKey(pContext, XUI_KEY_ENTER);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiFileDialogIsOpen(pDialog) && tResult.iCount == 0 &&
+		xuiInputGetError(xuiFileDialogGetNameInputWidget(pDialog)),
+		"save still requires a name without a selection");
+	iIndex = __xuiFileDialogFindEntry(pDialog, "sub");
+	XUI_TEST_CHECK(iIndex >= 0 && xuiFileDialogSelectIndex(pDialog, iIndex) == XUI_OK &&
+		xuiInputGetText(xuiFileDialogGetNameInputWidget(pDialog))[0] == 0,
+		"save folder selection leaves an empty name unchanged");
+	iRet = __xuiFileDialogClickWidget(pContext, xuiFileDialogGetOkButtonWidget(pDialog));
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiFileDialogIsOpen(pDialog) && tResult.iCount == 0 &&
+		strcmp(xuiFileDialogGetDirectory(pDialog), (const char*)sSub) == 0 &&
+		xuiInputGetText(xuiFileDialogGetNameInputWidget(pDialog))[0] == 0 &&
+		!xuiInputGetError(xuiFileDialogGetNameInputWidget(pDialog)),
+		"save button enters selected folder without requiring a name");
+	iRet = xuiFileDialogGoUp(pDialog);
+	if ( iRet == XUI_OK ) iRet = xuiInputSetText(xuiFileDialogGetNameInputWidget(pDialog), "new");
+	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiFileDialogGetDirectory(pDialog), (const char*)sFixture) == 0,
+		"restore save fixture with a name before navigating again");
 	iIndex = __xuiFileDialogFindEntry(pDialog, "sub");
 	XUI_TEST_CHECK(iIndex >= 0, "directory switch save entry");
 	iRet = xuiFileDialogSelectIndex(pDialog, iIndex);

@@ -2190,10 +2190,12 @@ static int __xuiFileDialogCommitNameInput(xui_file_dialog pDialog)
 		(void)xuiInputSetError(pDialog->pNameInput, 0);
 		return xuiFileDialogCommit(pDialog);
 	}
-	sName = xuiInputGetText(pDialog->pNameInput);
-	if ( sName == NULL || sName[0] == 0 ) {
-		(void)xuiInputSetError(pDialog->pNameInput, 1);
-		return XUI_OK;
+	if ( pDialog->iSelectedEntry < 0 || pDialog->iSelectedEntry >= pDialog->iEntryCount ) {
+		sName = xuiInputGetText(pDialog->pNameInput);
+		if ( sName == NULL || sName[0] == 0 ) {
+			(void)xuiInputSetError(pDialog->pNameInput, 1);
+			return XUI_OK;
+		}
 	}
 	iRet = xuiFileDialogCommit(pDialog);
 	return iRet == XUI_ERROR_FILE_NOT_FOUND ? XUI_OK : iRet;
@@ -2384,6 +2386,11 @@ static int __xuiFileDialogWindowPointerEvent(xui_widget pWidget, const xui_event
 	     pEvent->iType != XUI_EVENT_POINTER_DOWN ||
 	     !bLeftButton ||
 	     !xuiWidgetGetVisible(pDialog->pPathInput) ) {
+		XUI_FILE_DIALOG_EVENT_RETURN(XUI_OK);
+	}
+	/* Invalid path edits must not block the controls that dismiss the dialog. */
+	if ( pEvent->pTarget == pDialog->pCancelButton ||
+	     pEvent->pTarget == xuiWindowGetCloseButtonWidget(pDialog->pWindow) ) {
 		XUI_FILE_DIALOG_EVENT_RETURN(XUI_OK);
 	}
 	tPath = xuiWidgetGetWorldRect(pDialog->pPathBar);
