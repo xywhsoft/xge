@@ -14,6 +14,14 @@
 		} \
 	} while ( 0 )
 
+#define XUI_TEST_EXPECT(expr, msg) \
+	do { \
+		if ( !(expr) ) { \
+			printf("xui_date_picker_test failed: %s\n", (msg)); \
+			iFailed = 1; \
+		} \
+	} while ( 0 )
+
 typedef struct xui_date_picker_test_events_t {
 	int iChanging;
 	int iChange;
@@ -160,6 +168,12 @@ static void __xuiDatePickerChanging(xui_widget pWidget, xtime tStart, xtime tEnd
 	pEvents->tStart = tStart;
 	pEvents->tEnd = tEnd;
 	pEvents->iMode = iMode;
+}
+
+static void __xuiDatePickerCloseOnChanging(xui_widget pWidget, xtime tStart, xtime tEnd, int iMode, void* pUser)
+{
+	__xuiDatePickerChanging(pWidget, tStart, tEnd, iMode, pUser);
+	(void)xuiDatePickerClose(pWidget);
 }
 
 static void __xuiDatePickerChange(xui_widget pWidget, xtime tStart, xtime tEnd, int iMode, void* pUser)
@@ -725,6 +739,40 @@ int main(void)
 		xuiDatePickerGetValue(pPicker) == __xuiDatePickerTestDateTime(2026, 5, 19, 16, 45, 30),
 		"active datetime time field consumes arrows before calendar");
 
+	{
+		xui_date_picker_test_events_t tBefore = tEvents;
+		xtime tBeforeValue = xuiDatePickerGetValue(pPicker);
+
+		XUI_TEST_CHECK(xuiInputDpi(pContext, 1.5f) == XUI_OK &&
+			xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			xuiGetFocusWidget(pContext) == pPanel, "open scaled datetime popup with panel focus");
+		XUI_TEST_CHECK(__xuiDatePickerClickPanelRect(pContext, pPanel, xuiDatePickerGetTimeRect(pPicker, 0, 0)) == XUI_OK &&
+			__xuiDatePickerInputText(pContext, "09") == XUI_OK, "enter pending hour using scaled popup coordinates");
+		XUI_TEST_CHECK(__xuiDatePickerClickPanelRect(pContext, pPanel,
+			xuiDatePickerGetFooterRect(pPicker, XUI_DATE_PICKER_FOOTER_CANCEL)) == XUI_OK,
+			"click Cancel using scaled popup coordinates");
+		XUI_TEST_EXPECT(!xuiDatePickerIsOpen(pPicker) && xuiGetFocusWidget(pContext) == pPicker &&
+			xuiDatePickerGetValue(pPicker) == tBeforeValue && tEvents.iChanging == tBefore.iChanging &&
+			tEvents.iChange == tBefore.iChange && tEvents.iCommit == tBefore.iCommit &&
+			tEvents.iCancel == tBefore.iCancel + 1, "Cancel discards pending time without a draft or commit callback");
+		XUI_TEST_CHECK(xuiDatePickerClose(pPicker) == XUI_OK && xuiInputDpi(pContext, 1.0f) == XUI_OK,
+			"restore datetime test DPI");
+
+		tBefore = tEvents;
+		XUI_TEST_CHECK(xuiDatePickerSetChanging(pPicker, __xuiDatePickerCloseOnChanging, &tEvents) == XUI_OK &&
+			xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			__xuiDatePickerClickPanelRect(pContext, pPanel, xuiDatePickerGetTimeRect(pPicker, 0, 0)) == XUI_OK &&
+			__xuiDatePickerInputText(pContext, "09") == XUI_OK, "prepare pending hour and close-on-changing callback");
+		iIndex = __xuiDatePickerFindDay(pPicker, 0, __xuiDatePickerTestDate(2026, 5, 20));
+		XUI_TEST_CHECK(iIndex >= 0 && __xuiDatePickerClickPanelRect(pContext, pPanel,
+			xuiDatePickerGetDayRect(pPicker, 0, iIndex)) == XUI_OK, "click day after pending time edit");
+		XUI_TEST_EXPECT(!xuiDatePickerIsOpen(pPicker) && xuiGetFocusWidget(pContext) == pPicker &&
+			xuiDatePickerGetValue(pPicker) == tBeforeValue && tEvents.iChanging == tBefore.iChanging + 1,
+			"draft callback closes before the same pointer event can select a day");
+		XUI_TEST_CHECK(xuiDatePickerClose(pPicker) == XUI_OK &&
+			xuiDatePickerSetChanging(pPicker, __xuiDatePickerChanging, &tEvents) == XUI_OK, "restore draft callback");
+	}
+
 	iRet = xuiDatePickerSetMode(pPicker, XUI_DATE_PICKER_MODE_DATE_RANGE);
 	XUI_TEST_CHECK(iRet == XUI_OK, "date range mode");
 	iRet = xuiDatePickerSetRangeValue(pPicker, __xuiDatePickerTestDate(2026, 5, 20), __xuiDatePickerTestDate(2026, 5, 18));
@@ -924,6 +972,24 @@ int main(void)
 	iRet = __xuiDatePickerInputKey(pContext, XUI_KEY_ESCAPE);
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiDatePickerIsOpen(pPicker), "combo view cancel closes");
 	XUI_TEST_CHECK(xuiDatePickerGetValue(pPicker) == __xuiDatePickerTestDate(2026, 5, 19), "combo view does not commit value");
+
+	{
+		int iCancelBefore = tEvents.iCancel;
+
+		XUI_TEST_CHECK(xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+			"open to cancel invalid year edit");
+		__xuiDatePickerHeaderFieldRects(pPicker, 0, &tYearRect, &tMonthRect);
+		XUI_TEST_CHECK(__xuiDatePickerClickPanelRect(pContext, pPanel, tYearRect) == XUI_OK &&
+			__xuiDatePickerInputKey(pContext, XUI_KEY_BACKSPACE) == XUI_OK, "clear year editor");
+		XUI_TEST_CHECK(__xuiDatePickerClickPanelRect(pContext, pPanel,
+			xuiDatePickerGetFooterRect(pPicker, XUI_DATE_PICKER_FOOTER_CANCEL)) == XUI_OK,
+			"click Cancel with empty year editor");
+		XUI_TEST_EXPECT(!xuiDatePickerIsOpen(pPicker) && xuiGetFocusWidget(pContext) == pPicker &&
+			tEvents.iCancel == iCancelBefore + 1 &&
+			xuiDatePickerGetValue(pPicker) == __xuiDatePickerTestDate(2026, 5, 19),
+			"invalid year does not block Cancel");
+		XUI_TEST_CHECK(xuiDatePickerClose(pPicker) == XUI_OK, "restore closed date popup");
+	}
 
 	iRet = xuiDatePickerOpen(pPicker);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiDatePickerIsOpen(pPicker), "reopen after combo view");

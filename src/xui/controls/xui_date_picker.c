@@ -13,7 +13,6 @@
 #define XUI_DATE_PICKER_TIME_INSET	12.0f
 #define XUI_DATE_PICKER_TIME_MIN_HEIGHT	84.0f
 #define XUI_DATE_PICKER_CELL_COUNT	42
-#define XUI_DATE_PICKER_CLOSE_NONE	0
 #define XUI_DATE_PICKER_CLOSE_SILENT	1
 #define XUI_DATE_PICKER_CLOSE_CANCEL	2
 #define XUI_DATE_PICKER_CLOSE_COMMIT	3
@@ -66,7 +65,6 @@ typedef struct xui_date_picker_data_t {
 	int bPopupSizeCustom;
 	int bFormatCustom;
 	int bClosingExplicit;
-	int iCloseReason;
 	int iHoverPart;
 	int iActivePart;
 	int iHoverPanel;
@@ -1949,11 +1947,9 @@ static int __xuiDatePickerCloseWithReason(xui_widget pWidget, xui_date_picker_da
 			if ( !__xuiDatePickerAlive(pContext, pWidget, pData) ) return XUI_OK;
 		}
 		pData->bClosingExplicit = 1;
-		pData->iCloseReason = iReason;
 		iRet = xuiPopupSetOpen(pPopup, 0);
 		if ( !__xuiDatePickerAlive(pContext, pWidget, pData) ) return (iRet == XUI_OK) ? XUI_OK : iRet;
 		pData->bClosingExplicit = 0;
-		pData->iCloseReason = XUI_DATE_PICKER_CLOSE_NONE;
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __xuiDatePickerSyncState(pWidget, pData);
@@ -2336,6 +2332,11 @@ static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_
 	int iRet;
 
 	if ( (pOwner == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( iHit == XUI_DATE_PICKER_PART_CANCEL ) {
+		__xuiDatePickerCancelEdit(pData);
+		iRet = __xuiDatePickerCloseWithReason(pOwner, pData, XUI_DATE_PICKER_CLOSE_CANCEL);
+		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+	}
 	if ( iHit < XUI_DATE_PICKER_PART_TIME_HOUR || iHit > XUI_DATE_PICKER_PART_TIME_SECOND ) {
 		pData->iActiveTimeField = -1;
 	}
@@ -2372,11 +2373,12 @@ static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	if ( __xuiDatePickerEditing(pData) ) {
+		xui_context pContext = xuiWidgetGetContext(pOwner);
 		iRet = __xuiDatePickerCommitEdit(pOwner, pData, 1);
 		if ( iRet != XUI_OK ) return (iRet == XUI_ERROR_INVALID_ARGUMENT) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		if ( !xuiInternalWidgetIsValid(pOwner) ) return XUI_EVENT_DISPATCH_STOP;
-		pData = __xuiDatePickerGetData(pOwner);
-		if ( pData == NULL ) return XUI_EVENT_DISPATCH_STOP;
+		if ( !__xuiDatePickerAlive(pContext, pOwner, pData) ||
+		     !xuiPopupIsOpen(pData->pPopup) || !xuiWidgetGetEffectiveEnabled(pOwner) ||
+		     !xuiWidgetGetEffectiveVisible(pOwner) ) return XUI_EVENT_DISPATCH_STOP;
 	}
 	pData->iOpenComboKind = XUI_DATE_PICKER_COMBO_NONE;
 	pData->iOpenComboPanel = -1;
@@ -2404,10 +2406,6 @@ static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_
 	}
 	if ( iHit == XUI_DATE_PICKER_PART_CLEAR ) {
 		iRet = __xuiDatePickerCloseWithReason(pOwner, pData, XUI_DATE_PICKER_CLOSE_CLEAR);
-		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-	}
-	if ( iHit == XUI_DATE_PICKER_PART_CANCEL ) {
-		iRet = __xuiDatePickerCloseWithReason(pOwner, pData, XUI_DATE_PICKER_CLOSE_CANCEL);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	if ( iHit == XUI_DATE_PICKER_PART_OK ) {
