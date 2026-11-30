@@ -96,7 +96,7 @@ static int __xuiToolbarCancelPress(xui_widget pWidget, xui_toolbar_data_t* pData
 	pData->bOverflowActive = 0;
 	iRet = xuiInternalPointerOwnerCancel(pContext, pWidget, &pData->tPointerOwner);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( __xuiToolbarGetData(pWidget) != pData ) return XUI_OK;
+	if ( __xuiToolbarGetData(pWidget) != pData || xuiInternalContextDestroyPending(pContext) ) return XUI_OK;
 	return bChanged ? xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) : XUI_OK;
 }
@@ -751,6 +751,12 @@ static int __xuiToolbarOverflowVisible(const xui_toolbar_data_t* pData)
 	return pData->iOverflowCount > 0 && pData->tOverflowRect.fW > 0 && pData->tOverflowRect.fH > 0;
 }
 
+static int __xuiToolbarPressHidden(const xui_toolbar_data_t* pData)
+{
+	return pData->tPointerOwner.bActive && (pData->bOverflowActive ?
+		!__xuiToolbarOverflowVisible(pData) : !__xuiToolbarItemAvailable(pData, pData->iActive));
+}
+
 static int __xuiToolbarFirstVisibleEnabled(xui_toolbar_data_t* pData)
 {
 	int i;
@@ -1356,8 +1362,13 @@ static int __xuiToolbarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 	case XUI_EVENT_POINTER_MOVE:
 		if ( !bOwned && (pEvent->pTarget != pWidget || pData->tPointerOwner.bActive) ) return XUI_OK;
 		break;
+	case XUI_EVENT_BOUNDS_CHANGED:
+		if ( pEvent->pTarget != pWidget || !pData->tPointerOwner.bActive ) return XUI_OK;
+		break;
 	case XUI_EVENT_KEY_DOWN:
 		if ( pEvent->pTarget != pWidget || xuiGetFocusWidget(pContext) != pWidget ) return XUI_OK;
+		/* Leave modified keys to the host shortcut and context-menu routing. */
+		if ( pEvent->iModifiers != 0u ) return XUI_OK;
 		break;
 	case XUI_EVENT_CONTEXT_MENU:
 		if ( pData->onContext == NULL ) return XUI_OK;
@@ -1371,6 +1382,20 @@ static int __xuiToolbarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		if ( pEvent->iType == XUI_EVENT_POINTER_UP ) (void)__xuiToolbarCancelPress(pWidget, pData);
 		return iRet;
 	}
+	if ( __xuiToolbarPressHidden(pData) ) {
+		iRet = __xuiToolbarCancelPress(pWidget, pData);
+		if ( iRet != XUI_OK || pEvent->iType == XUI_EVENT_BOUNDS_CHANGED ) return iRet;
+		if ( bOwned && (pEvent->iType == XUI_EVENT_POINTER_MOVE || pEvent->iType == XUI_EVENT_POINTER_UP) ) {
+			return XUI_EVENT_DISPATCH_STOP;
+		}
+		if ( xuiInternalContextDestroyPending(pContext) || __xuiToolbarGetData(pWidget) != pData ||
+		     !__xuiToolbarCanInteract(pWidget) ||
+		     (pEvent->iType == XUI_EVENT_KEY_DOWN && xuiGetFocusWidget(pContext) != pWidget) ) return XUI_OK;
+		__xuiToolbarResolve(pWidget, pData, &tResolved);
+		iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	if ( pEvent->iType == XUI_EVENT_BOUNDS_CHANGED ) return XUI_OK;
 	if ( pEvent->iType != XUI_EVENT_KEY_DOWN ) {
 		tWorld = xuiWidgetGetWorldRect(pWidget);
 		if ( pEvent->iType != XUI_EVENT_CONTEXT_MENU || pEvent->iKey != XUI_KEY_CONTEXT_MENU ) {
@@ -1578,6 +1603,7 @@ static int __xuiToolbarInitEvents(xui_widget pWidget)
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BLUR, __xuiToolbarEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_ENABLED_CHANGED, __xuiToolbarEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_VISIBLE_CHANGED, __xuiToolbarEvent, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BOUNDS_CHANGED, __xuiToolbarEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_CONTEXT_MENU, __xuiToolbarEvent, NULL);
 	return iRet;
 }
@@ -1900,6 +1926,15 @@ static int __xuiToolbarPreparePaint(xui_widget pWidget)
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		bChanged |= xuiInternalSurfaceDependencySync(pProxy,
 			pData->arrItems[i].pIcon, pData->arrIconDependencies, i);
+	}
+	if ( pData->tPointerOwner.bActive ) {
+		xui_toolbar_resolved_t tResolved;
+		int iRet;
+		__xuiToolbarResolve(pWidget, pData, &tResolved);
+		iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+		if ( iRet != XUI_OK ) return iRet;
+		/* Release may dispatch drag-leave. Let cache preparation recheck lifetime and resolve anew. */
+		if ( __xuiToolbarPressHidden(pData) ) return __xuiToolbarCancelPress(pWidget, pData);
 	}
 	return bChanged ? xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) : XUI_OK;

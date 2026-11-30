@@ -1,0 +1,396 @@
+#include "xge.h"
+#include "xui_test_proxy.h"
+
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+
+enum { WIDTH = 400, HEIGHT = 300, AXIS = 150, CROSS = 36, TOGGLE = 3, MORE = 7 };
+
+typedef struct fixture_t {
+	xui_test_proxy_state_t proxy;
+	xui_context ctx;
+	xui_widget root, bar, before, after;
+	HWND window;
+	RECT client;
+	int selected, last, overflow, first, count, hotkeys;
+	xui_draw_begin_proc draw_begin;
+	xui_draw_end_proc draw_end;
+	xui_data_object drag_data;
+	int draw_depth, drag_leaves;
+} fixture_t;
+
+static int checks, failures, ran;
+#define CHECK(expr) do { ++checks; if (!(expr)) { ++failures; \
+	fprintf(stderr, "Toolbar Win32 line %d: %s\n", __LINE__, #expr); } } while (0)
+#define OK(expr) CHECK((expr) == XUI_OK)
+
+static void select_item(xui_widget bar, int index, int value, void* user)
+{
+	fixture_t* f = user;
+	f->last = index;
+	++f->selected;
+}
+
+static void select_more(xui_widget bar, int first, int count, void* user)
+{
+	fixture_t* f = user;
+	f->first = first;
+	f->count = count;
+	++f->overflow;
+}
+
+static int shortcut(xui_widget widget, const xui_event_t* event, void* user)
+{
+	++((fixture_t*)user)->hotkeys;
+	return XUI_EVENT_DISPATCH_STOP;
+}
+
+static int draw_begin(xui_proxy proxy, xui_draw_context* draw, xui_surface surface)
+{
+	fixture_t* f = proxy->pUser;
+	int status = f->draw_begin(proxy, draw, surface);
+	if (status == XUI_OK) ++f->draw_depth;
+	return status;
+}
+
+static int draw_end(xui_proxy proxy, xui_draw_context draw)
+{
+	fixture_t* f = proxy->pUser;
+	--f->draw_depth;
+	return f->draw_end(proxy, draw);
+}
+
+static int pump(fixture_t* f)
+{
+	int status = xuiProxyXgePumpInput(f->ctx);
+	return status == XUI_OK ? xuiDispatchPendingEvents(f->ctx) : status;
+}
+
+static void key(fixture_t* f, UINT vk, UINT scan, UINT modifier)
+{
+	BYTE old[256], state[256];
+	if (!GetKeyboardState(old)) { CHECK(0); return; }
+	memcpy(state, old, sizeof(state));
+	state[VK_SHIFT] = state[VK_CONTROL] = state[VK_MENU] = state[VK_LWIN] = state[VK_RWIN] = 0;
+	if (modifier) state[modifier] = 0x80;
+	if (!SetKeyboardState(state)) { CHECK(0); return; }
+	SendMessageW(f->window, WM_KEYDOWN, vk, 1 | (scan << 16));
+	SendMessageW(f->window, WM_KEYUP, vk, 1 | (scan << 16) | 0xc0000000u);
+	CHECK(SetKeyboardState(old));
+	OK(pump(f));
+}
+
+static void mouse(fixture_t* f, UINT msg, WPARAM buttons, xui_rect_t hit)
+{
+	xui_rect_t world = xuiWidgetGetWorldRect(f->bar);
+	int x = (int)(world.fX + hit.fX + hit.fW / 2);
+	int y = (int)(world.fY + hit.fY + hit.fH / 2);
+	SendMessageW(f->window, msg, buttons,
+		MAKELPARAM(MulDiv(x, f->client.right, WIDTH), MulDiv(y, f->client.bottom, HEIGHT)));
+	OK(pump(f));
+}
+
+static int resize_bar(fixture_t* f, int vertical, int axis)
+{
+	int status = xuiWidgetSetRect(f->bar, (xui_rect_t){40, 50,
+		vertical ? CROSS : axis, vertical ? axis : CROSS});
+	return status == XUI_OK ? xuiLayout(f->ctx) : status;
+}
+
+static int focused(fixture_t* f, int child)
+{
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	return xuiGetFocusWidget(f->ctx) == f->bar &&
+		xuiWidgetGetAccessibleNode(f->bar, child, &node) == XUI_OK &&
+		(node.iState & XUI_ACCESSIBLE_STATE_FOCUSED) != 0;
+}
+
+static void keyboard(fixture_t* f, int vertical)
+{
+	const UINT next = vertical ? VK_DOWN : VK_RIGHT, prev = vertical ? VK_UP : VK_LEFT;
+	const UINT next_scan = vertical ? 0x150 : 0x14d, prev_scan = vertical ? 0x148 : 0x14b;
+	int calls, menus = f->overflow, hotkeys = f->hotkeys, checked;
+
+	OK(xuiSetFocusWidget(f->ctx, f->before));
+	key(f, VK_TAB, 0xf, 0);
+	CHECK(xuiGetFocusWidget(f->ctx) == f->bar);
+	key(f, VK_HOME, 0x147, 0);
+	CHECK(focused(f, 1));
+	key(f, next, next_scan, VK_CONTROL);
+	CHECK(f->hotkeys == hotkeys + 1 && focused(f, 1));
+	key(f, VK_HOME, 0x147, 0);
+	calls = f->selected;
+	key(f, next, next_scan, 0);
+	CHECK(focused(f, TOGGLE + 1) && f->selected == calls);
+	hotkeys = f->hotkeys;
+	checked = xuiToolbarGetItemChecked(f->bar, TOGGLE);
+	key(f, VK_SPACE, 0x39, VK_CONTROL);
+	CHECK(f->hotkeys == hotkeys + 1 && f->selected == calls &&
+		xuiToolbarGetItemChecked(f->bar, TOGGLE) == checked);
+	mouse(f, WM_MOUSEMOVE, 0, xuiToolbarGetItemRect(f->bar, 0));
+	CHECK(xuiToolbarGetHoverIndex(f->bar) == 0 && focused(f, TOGGLE + 1));
+	calls = f->selected;
+	checked = xuiToolbarGetItemChecked(f->bar, TOGGLE);
+	key(f, VK_SPACE, 0x39, 0);
+	CHECK(f->selected == calls + 1 && f->last == TOGGLE &&
+		xuiToolbarGetItemChecked(f->bar, TOGGLE) != checked);
+	key(f, next, next_scan, 0);
+	CHECK(focused(f, MORE));
+	key(f, next, next_scan, 0);
+	CHECK(focused(f, 1));
+	key(f, prev, prev_scan, 0);
+	CHECK(focused(f, MORE));
+	key(f, prev, prev_scan, 0);
+	CHECK(focused(f, TOGGLE + 1));
+	key(f, VK_END, 0x14f, 0);
+	hotkeys = f->hotkeys;
+	key(f, VK_RETURN, 0x1c, VK_CONTROL);
+	CHECK(f->hotkeys == hotkeys + 1 && focused(f, MORE) && f->overflow == menus);
+	menus = f->overflow;
+	key(f, VK_RETURN, 0x1c, 0);
+	CHECK(focused(f, MORE) && f->overflow == menus + 1 && f->first == 4 && f->count == 2);
+	key(f, VK_TAB, 0xf, 0);
+	CHECK(xuiGetFocusWidget(f->ctx) == f->after);
+	key(f, VK_TAB, 0xf, VK_SHIFT);
+	CHECK(focused(f, MORE));
+}
+
+static int pressed(fixture_t* f, int more)
+{
+	return more ? (xuiToolbarGetState(f->bar) & XUI_TOOLBAR_STATE_OVERFLOW_ACTIVE) != 0 :
+		xuiToolbarGetActiveIndex(f->bar) == TOGGLE;
+}
+
+static int style_axis_size(fixture_t* f, int vertical, float size)
+{
+	const xui_style_property_t prop = {.iSize = sizeof(prop),
+		.sName = vertical ? "toolbar.item.height" : "toolbar.item.width",
+		.tValue = {.iSize = sizeof(prop.tValue), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = size}};
+	return xuiWidgetSetInlineStyle(f->bar, &prop, 1);
+}
+
+static int same_bounds(xui_rect_t a, xui_rect_t b)
+{
+	return a.fX == b.fX && a.fY == b.fY && a.fW == b.fW && a.fH == b.fH;
+}
+
+static void capture(fixture_t* f, int vertical, int more)
+{
+	xui_rect_t hit = more ? xuiToolbarGetOverflowRect(f->bar) : xuiToolbarGetItemRect(f->bar, TOGGLE);
+	int* calls = more ? &f->overflow : &f->selected;
+	int initial = *calls;
+	CHECK(hit.fW > 0 && hit.fH > 0);
+	mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, hit);
+	CHECK(GetCapture() == f->window && xuiGetPointerCapture(f->ctx) == f->bar);
+	mouse(f, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, hit);
+	mouse(f, WM_RBUTTONUP, MK_LBUTTON, hit);
+	mouse(f, WM_MBUTTONDOWN, MK_LBUTTON | MK_MBUTTON, hit);
+	mouse(f, WM_MBUTTONUP, MK_LBUTTON, hit);
+	CHECK(GetCapture() == f->window && xuiGetPointerCapture(f->ctx) == f->bar && *calls == initial);
+	OK(resize_bar(f, vertical, AXIS - 2));
+	CHECK(xuiGetPointerCapture(f->ctx) == f->bar && pressed(f, more));
+	OK(resize_bar(f, vertical, AXIS));
+	mouse(f, WM_LBUTTONUP, 0, hit);
+	CHECK(GetCapture() == NULL && xuiGetPointerCapture(f->ctx) == NULL && *calls == initial + 1);
+
+	initial = *calls;
+	mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, hit);
+	SendMessageW(f->window, WM_CANCELMODE, 0, 0);
+	OK(pump(f));
+	CHECK(GetCapture() == NULL && xuiGetPointerCapture(f->ctx) == NULL);
+	mouse(f, WM_LBUTTONUP, 0, hit);
+	CHECK(*calls == initial);
+
+	mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, hit);
+	CHECK(xuiGetPointerCapture(f->ctx) == f->bar);
+	OK(resize_bar(f, vertical, more ? 230 : 68));
+	/* Check logical capture before any toolbar geometry query or next input. */
+	CHECK(xuiGetPointerCapture(f->ctx) == NULL && !pressed(f, more));
+	OK(resize_bar(f, vertical, AXIS));
+	mouse(f, WM_LBUTTONUP, 0, hit);
+	CHECK(*calls == initial && GetCapture() == NULL && xuiGetPointerCapture(f->ctx) == NULL);
+
+	initial = *calls;
+	mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, hit);
+	xui_rect_t bounds = xuiWidgetGetWorldRect(f->bar);
+	OK(style_axis_size(f, vertical, more ? 18 : 52));
+	OK(xuiLayout(f->ctx));
+	CHECK(same_bounds(bounds, xuiWidgetGetWorldRect(f->bar)) && xuiGetPointerCapture(f->ctx) == f->bar);
+	OK(xuiRenderPrepare(f->ctx));
+	CHECK(xuiGetPointerCapture(f->ctx) == NULL && !pressed(f, more));
+	OK(xuiWidgetSetInlineStyle(f->bar, NULL, 0));
+	OK(xuiRenderPrepare(f->ctx));
+	mouse(f, WM_LBUTTONUP, 0, hit);
+	CHECK(*calls == initial && GetCapture() == NULL && xuiGetPointerCapture(f->ctx) == NULL);
+
+	initial = *calls;
+	mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, hit);
+	mouse(f, WM_LBUTTONUP, 0, hit);
+	CHECK(*calls == initial + 1);
+}
+
+static uint32_t reflow_color(void)
+{
+	return XUI_COLOR_RGBA(12, 58, 94, 255);
+}
+
+static int drag_begin(xui_widget widget, const xui_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	return xuiDragBegin(f->ctx, widget, f->drag_data, XUI_DRAG_EFFECT_COPY, XUI_DRAG_EFFECT_COPY);
+}
+
+static int drag_leave(xui_widget widget, const xui_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	const xui_style_property_t prop = {.iSize = sizeof(prop), .sName = "toolbar.background.color",
+		.tValue = {.iSize = sizeof(prop.tValue), .iType = XUI_STYLE_VALUE_COLOR, .iColor = reflow_color()}};
+	++f->drag_leaves;
+	CHECK(f->draw_depth == 0);
+	return xuiWidgetSetInlineStyle(f->bar, &prop, 1);
+}
+
+static void style_reflow_during_drag(fixture_t* f)
+{
+	OK(xuiToolbarSetOrientation(f->bar, XUI_ORIENTATION_HORIZONTAL));
+	OK(resize_bar(f, 0, AXIS));
+	OK(xuiWidgetSetDragEnabled(f->bar, 1));
+	OK(xuiWidgetSetDropEnabled(f->after, 1));
+	OK(xuiWidgetSetEventHandler(f->bar, XUI_EVENT_DRAG_BEGIN, drag_begin, f));
+	OK(xuiWidgetSetEventHandler(f->after, XUI_EVENT_DRAG_LEAVE, drag_leave, f));
+	OK(xuiDataObjectCreate(&f->drag_data));
+	if (!f->drag_data) return;
+	const xui_rect_t bounds = xuiWidgetGetWorldRect(f->bar);
+	const xui_rect_t hit = xuiToolbarGetItemRect(f->bar, TOGGLE);
+	const xui_rect_t drop = xuiWidgetGetWorldRect(f->after);
+	const int calls = f->selected;
+	mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, hit);
+	mouse(f, WM_MOUSEMOVE, MK_LBUTTON, (xui_rect_t){drop.fX - bounds.fX, drop.fY - bounds.fY, drop.fW, drop.fH});
+	CHECK(xuiGetPointerCapture(f->ctx) == f->bar && xuiDragIsActive(f->ctx));
+	OK(style_axis_size(f, 0, 52));
+	OK(xuiRenderPrepare(f->ctx));
+	CHECK(f->drag_leaves == 1 && !xuiDragIsActive(f->ctx) && f->draw_depth == 0);
+	CHECK(xuiGetPointerCapture(f->ctx) == NULL && !pressed(f, 0));
+	CHECK(same_bounds(bounds, xuiWidgetGetWorldRect(f->bar)) &&
+		same_bounds(hit, xuiToolbarGetItemRect(f->bar, TOGGLE)));
+	xui_surface cache = xuiWidgetGetCacheSurface(f->bar, xuiWidgetGetStateId(f->bar));
+	CHECK(cache && xuiTestSurfaceGetRectFillColorCount(cache, reflow_color()) == 1);
+	mouse(f, WM_LBUTTONUP, 0, hit);
+	CHECK(f->selected == calls && xuiGetPointerCapture(f->ctx) == NULL);
+	OK(xuiWidgetSetInlineStyle(f->bar, NULL, 0));
+	OK(xuiWidgetSetDragEnabled(f->bar, 0));
+	OK(xuiWidgetSetDropEnabled(f->after, 0));
+}
+
+static void benchmark(fixture_t* f)
+{
+	enum { EVENTS = 4000, TRIALS = 5 };
+	xui_toolbar_item_t items[XUI_TOOLBAR_ITEM_CAPACITY] = {0};
+	xui_layout_stats_t stats = {.iSize = sizeof(stats)};
+	LARGE_INTEGER hz, start, end;
+	if (!QueryPerformanceFrequency(&hz)) { CHECK(0); return; }
+	for (int i = 0; i < XUI_TOOLBAR_ITEM_CAPACITY; ++i) items[i].iState = XUI_TOOLBAR_ITEM_ENABLED;
+	OK(xuiToolbarSetItems(f->bar, items, XUI_TOOLBAR_ITEM_CAPACITY));
+	OK(xuiToolbarSetOrientation(f->bar, XUI_ORIENTATION_HORIZONTAL));
+	OK(resize_bar(f, 0, AXIS));
+	OK(xuiSetFocusWidget(f->ctx, f->bar));
+	OK(pump(f));
+	for (int t = 0; t < TRIALS; ++t) {
+		int status = XUI_OK, passes = 0;
+		QueryPerformanceCounter(&start);
+		for (int i = 0; i < EVENTS && status == XUI_OK; ++i) {
+			status = xuiInputKeyDown(f->ctx, (i & 1) ? XUI_KEY_LEFT : XUI_KEY_RIGHT, 0);
+			if (status == XUI_OK) status = xuiDispatchPendingEvents(f->ctx);
+			if (status == XUI_OK) status = xuiLayout(f->ctx);
+			if (status == XUI_OK) status = xuiGetLayoutStats(f->ctx, &stats);
+			passes += stats.iPassCount;
+		}
+		QueryPerformanceCounter(&end);
+		CHECK(status == XUI_OK && passes == 0);
+		printf("roving: %.3f ms, %d arrange passes (%d events, %d items)\n",
+			(end.QuadPart - start.QuadPart) * 1000.0 / hz.QuadPart, passes, EVENTS, XUI_TOOLBAR_ITEM_CAPACITY);
+	}
+}
+
+static int add_tab_stop(fixture_t* f, xui_widget* child, int y)
+{
+	return xuiWidgetCreate(f->ctx, child) == XUI_OK &&
+		xuiWidgetSetRect(*child, (xui_rect_t){40, y, 100, 20}) == XUI_OK &&
+		xuiWidgetSetFocusable(*child, 1) == XUI_OK && xuiWidgetSetTabStop(*child, 1) == XUI_OK &&
+		xuiWidgetAddChild(f->root, *child) == XUI_OK;
+}
+
+static int frame(void* user)
+{
+	const xui_toolbar_item_t items[] = {
+		{.sText = "One", .iState = XUI_TOOLBAR_ITEM_ENABLED},
+		{.iType = XUI_TOOLBAR_ITEM_SEPARATOR},
+		{.sText = "Disabled"},
+		{.sText = "Toggle", .iType = XUI_TOOLBAR_ITEM_TOGGLE, .iState = XUI_TOOLBAR_ITEM_ENABLED},
+		{.sText = "Later", .iState = XUI_TOOLBAR_ITEM_ENABLED},
+		{.sText = "Last", .iState = XUI_TOOLBAR_ITEM_ENABLED},
+	};
+	const xui_toolbar_desc_t desc = {.iSize = sizeof(desc), .pItems = items, .iItemCount = 6};
+	fixture_t f = {0};
+	f.window = (HWND)xgePlatformNativeHandle();
+	if (f.window) ShowWindow(f.window, SW_HIDE);
+	xuiTestProxyInit(&f.proxy);
+	f.draw_begin = f.proxy.tProxy.drawBegin;
+	f.draw_end = f.proxy.tProxy.drawEnd;
+	f.proxy.tProxy.drawBegin = draw_begin;
+	f.proxy.tProxy.drawEnd = draw_end;
+	if (!f.window || IsWindowVisible(f.window) || !GetClientRect(f.window, &f.client) ||
+		f.client.right <= 0 || f.client.bottom <= 0 ||
+		xuiCreate(&f.ctx) != XUI_OK || xuiSetProxy(f.ctx, &f.proxy.tProxy) != XUI_OK ||
+		xuiSetViewportSize(f.ctx, WIDTH, HEIGHT) != XUI_OK || xuiWidgetCreate(f.ctx, &f.root) != XUI_OK ||
+		xuiSetRootWidget(f.ctx, f.root) != XUI_OK || !add_tab_stop(&f, &f.before, 5) ||
+		xuiToolbarCreate(f.ctx, &f.bar, &desc) != XUI_OK || xuiWidgetAddChild(f.root, f.bar) != XUI_OK ||
+		!add_tab_stop(&f, &f.after, 240) || xuiWidgetSetTabStop(f.bar, 1) != XUI_OK ||
+		xuiToolbarSetItemSize(f.bar, 32, 32, 8) != XUI_OK ||
+		xuiToolbarSetSelect(f.bar, select_item, &f) != XUI_OK ||
+		xuiToolbarSetOverflow(f.bar, 1, 24, select_more, &f) != XUI_OK) goto cleanup;
+	OK(xuiHotKeyRegister(f.ctx, f.root, XUI_KEY_RIGHT, XUI_MOD_CTRL, shortcut, &f));
+	OK(xuiHotKeyRegister(f.ctx, f.root, XUI_KEY_DOWN, XUI_MOD_CTRL, shortcut, &f));
+	OK(xuiHotKeyRegister(f.ctx, f.root, XUI_KEY_SPACE, XUI_MOD_CTRL, shortcut, &f));
+	OK(xuiHotKeyRegister(f.ctx, f.root, XUI_KEY_ENTER, XUI_MOD_CTRL, shortcut, &f));
+	for (int vertical = 0; vertical <= 1; ++vertical) {
+		OK(xuiToolbarSetOrientation(f.bar, vertical ? XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL));
+		OK(resize_bar(&f, vertical, AXIS));
+		OK(pump(&f));
+		CHECK(xuiToolbarGetOverflowFirst(f.bar) == 4 && xuiToolbarGetOverflowCount(f.bar) == 2);
+		keyboard(&f, vertical);
+		capture(&f, vertical, 0);
+		capture(&f, vertical, 1);
+	}
+	style_reflow_during_drag(&f);
+	benchmark(&f);
+	ran = 1;
+cleanup:
+	if (!ran) fprintf(stderr, "Toolbar Win32 fixture setup failed\n");
+	if (f.ctx) xuiDestroy(f.ctx);
+	if (f.drag_data) xuiDataObjectRelease(f.drag_data);
+	xgeQuit();
+	return XGE_OK;
+}
+
+int main(void)
+{
+	WCHAR name[64];
+	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	swprintf(name, sizeof(name) / sizeof(name[0]), L"XUI-Toolbar-Audit-%lu", GetCurrentProcessId());
+	HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	if (!desktop || !SetThreadDesktop(desktop)) {
+		fprintf(stderr, "Private Win32 desktop unavailable (%lu)\n", GetLastError());
+		if (desktop) CloseDesktop(desktop);
+		return 2;
+	}
+	const xge_desc_t desc = {.sTitle = "Toolbar Win32 audit", .iWidth = WIDTH, .iHeight = HEIGHT,
+		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
+	int status = xgeInit(&desc);
+	if (status == XGE_OK) { status = xgeRun(frame, NULL); xgeUnit(); }
+	SetThreadDesktop(original);
+	CloseDesktop(desktop);
+	printf("Toolbar Win32: %d checks, %d failures; ran=%d, status=%d\n", checks, failures, ran, status);
+	return status != XGE_OK || !ran ? 2 : failures != 0;
+}
