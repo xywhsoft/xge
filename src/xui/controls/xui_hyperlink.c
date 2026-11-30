@@ -521,6 +521,8 @@ static int __xuiHyperlinkEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	if ( (pWidget == NULL) || (pEvent == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	/* Let interactive descendants handle pointer gestures before the link. */
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) return XUI_OK;
 	pData = __xuiHyperlinkGetData(pWidget);
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -540,6 +542,7 @@ static int __xuiHyperlinkEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	case XUI_EVENT_FOCUS:
 		return __xuiHyperlinkSyncState(pWidget, pData);
 	case XUI_EVENT_BLUR:
+		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		pData->bKeyboardActive = 0;
 		return __xuiHyperlinkSyncState(pWidget, pData);
 	case XUI_EVENT_ENABLED_CHANGED:
@@ -578,6 +581,7 @@ static int __xuiHyperlinkEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		}
 		break;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
+		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		if ( !xuiInternalPointerPressCaptureLost(&pData->tPointerPress, pEvent) ) return XUI_OK;
 		return __xuiHyperlinkSyncState(pWidget, pData);
 	case XUI_EVENT_POINTER_CLICK:
@@ -591,7 +595,7 @@ static int __xuiHyperlinkEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		}
 		break;
 	case XUI_EVENT_KEY_DOWN:
-		if ( pEvent->iKey == XUI_KEY_SPACE ) {
+		if ( pEvent->pTarget == pWidget && pEvent->iKey == XUI_KEY_SPACE ) {
 			pData->bKeyboardActive = 1;
 			iRet = __xuiHyperlinkSyncState(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
@@ -599,7 +603,7 @@ static int __xuiHyperlinkEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		}
 		break;
 	case XUI_EVENT_KEY_UP:
-		if ( pEvent->iKey == XUI_KEY_SPACE ) {
+		if ( pEvent->pTarget == pWidget && pEvent->iKey == XUI_KEY_SPACE ) {
 			if ( pData->bKeyboardActive ) {
 				pData->bKeyboardActive = 0;
 				iRet = __xuiHyperlinkDoClick(pWidget, pData);

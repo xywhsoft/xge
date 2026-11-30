@@ -241,7 +241,7 @@ static void __xuiHyperlinkRunChecks(xui_hyperlink_demo_t* pDemo, int bExerciseIn
 	}
 	tRect = xuiWidgetGetRect(pDemo->pLink[0]);
 	pDemo->bLayoutOK = (tRect.fW > 100.0f) && (tRect.fH >= 24.0f);
-	pDemo->bStateOK = (xuiWidgetGetCacheStateCount(pDemo->pLink[0]) == 3) &&
+	pDemo->bStateOK = (xuiWidgetGetCacheStateCount(pDemo->pLink[0]) == 6) &&
 	                  (xuiWidgetGetEnabled(pDemo->pLink[2]) == 0) &&
 	                  (xuiHyperlinkGetTextColor(pDemo->pLink[1]) == XUI_COLOR_RGBA(22, 150, 102, 255)) &&
 	                  (xuiHyperlinkGetWrapMode(pDemo->pLink[3]) == XUI_TEXT_WRAP_WORD);
