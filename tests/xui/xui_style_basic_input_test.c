@@ -157,7 +157,9 @@ static void numeric_cases(pixel_fixture_t* f)
 	p = basic_color("numeric_input.text.color", 0x98765432u);
 	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, &p, 1) == XUI_OK);
 	basic_render(f); PIXEL_CHECK(basic_seen(BASIC_TEXT, 0x98765432u) > 0);
-	PIXEL_CHECK(xuiInputGetColors(input, NULL, &color, NULL, NULL) == XUI_OK && color == d.iTextColor);
+	/* NumericInput owns the base palette and forwards its resolved color to the child. */
+	PIXEL_CHECK(xuiNumericInputGetColors(w, NULL, &color, NULL, NULL) == XUI_OK && color == d.iTextColor);
+	PIXEL_CHECK(xuiInputGetColors(input, NULL, &color, NULL, NULL) == XUI_OK && color == p.tValue.iColor);
 	p.tValue.iColor = 0;
 	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, &p, 1) == XUI_OK);
 	basic_render(f); PIXEL_CHECK(basic_seen(BASIC_TEXT, d.iTextColor) == 0);
