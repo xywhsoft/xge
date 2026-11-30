@@ -595,6 +595,7 @@ static int __xuiButtonContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint,
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	if ( tConstraint.fX == 0.0f && tConstraint.fY == 0.0f ) return XUI_OK;
 	__xuiButtonResolve(pWidget, pData, &tResolved);
 	bHasText = (pData->sText != NULL) && (pData->sText[0] != '\0') && (tResolved.pFont != NULL);
 	bHasIcon = (pData->pIconSurface != NULL) && (tResolved.fIconSize > 0.0f);
@@ -858,26 +859,23 @@ static void __xuiButtonLayoutContent(xui_widget pWidget, xui_button_data_t* pDat
 	if ( fIconSize > tContent.fH ) {
 		fIconSize = tContent.fH;
 	}
-	fTextW = 0.0f;
-	fTextH = 0.0f;
-	if ( bHasText ) {
-		tTextSize = __xuiButtonMeasureText(pWidget, pData,
-			pResolved->pFont, pResolved->iTextFlags);
-		fTextW = tTextSize.fX;
-		fTextH = (tTextSize.fY > 0.0f) ? tTextSize.fY : tContent.fH;
-	}
 	if ( !bHasIcon ) {
-		pContent->tTextRect = tContent;
-		pContent->tGroupRect = tContent;
-		return;
-	}
-	if ( !bHasText ) {
-		pContent->tIconRect = (xui_button_rect_t){tContent.fX + (tContent.fW - fIconSize) * 0.5f, tContent.fY + (tContent.fH - fIconSize) * 0.5f, fIconSize, fIconSize};
-		pContent->tGroupRect = pContent->tIconRect;
 		return;
 	}
 	bVertical = (pResolved->iIconPlacement == XUI_BUTTON_ICON_TOP) || (pResolved->iIconPlacement == XUI_BUTTON_ICON_BOTTOM);
 	fGap = pResolved->fIconGap;
+	/* A gap only separates visible content; don't let it displace an icon
+	 * when the label has no space. */
+	if ( !bHasText || (bVertical ? tContent.fH : tContent.fW) <= fIconSize + fGap ) {
+		pContent->tIconRect = (xui_button_rect_t){tContent.fX + (tContent.fW - fIconSize) * 0.5f, tContent.fY + (tContent.fH - fIconSize) * 0.5f, fIconSize, fIconSize};
+		pContent->tGroupRect = pContent->tIconRect;
+		if ( bHasText ) pContent->tTextRect = __xuiButtonZeroRect();
+		return;
+	}
+	tTextSize = __xuiButtonMeasureText(pWidget, pData,
+		pResolved->pFont, pResolved->iTextFlags);
+	fTextW = tTextSize.fX;
+	fTextH = (tTextSize.fY > 0.0f) ? tTextSize.fY : tContent.fH;
 	if ( bVertical ) {
 		if ( fTextW > tContent.fW ) {
 			fTextW = tContent.fW;
@@ -995,6 +993,7 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	xui_rect_t tTextRect;
 	uint32_t iRenderState;
 	uint32_t iTextColor;
+	uint32_t iTextFlags;
 	int iVisual;
 	int iPatch;
 	int bHasIcon;
@@ -1048,6 +1047,7 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	tTextRect = xuiInternalRectFromFloatNearest(tContent.tTextRect.fX, tContent.tTextRect.fY,
 		tContent.tTextRect.fW, tContent.tTextRect.fH);
 	bHasIcon = (pData->pIconSurface != NULL) && (tResolved.fIconSize > 0.0f);
+	if ( !bHasIcon ) tTextRect = xuiWidgetGetContentRect(pWidget);
 	bHasText = (pData->sText != NULL) && (pData->sText[0] != '\0') && (tResolved.pFont != NULL);
 	if ( bHasIcon && (__xuiButtonColorAlpha(tResolved.iIconColor) != 0) ) {
 		tSrc = __xuiButtonSurfaceSrc(pProxy, pData->pIconSurface, pData->tIconSrc);
@@ -1056,10 +1056,21 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 			return iRet;
 		}
 	}
-	if ( bHasText ) {
+	if ( bHasText && tTextRect.fW > 0.0f && tTextRect.fH > 0.0f ) {
 		iTextColor = ((iRenderState & XUI_WIDGET_STATE_DISABLED) != 0) ? tResolved.iDisabledTextColor : tResolved.iTextColor;
 		if ( __xuiButtonColorAlpha(iTextColor) != 0 ) {
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((bHasIcon ? (XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) : tResolved.iTextFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, bHasIcon ? tTextRect : xuiWidgetGetContentRect(pWidget), iTextColor, bHasIcon ? (XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) : tResolved.iTextFlags);
+			iTextFlags = tResolved.iTextFlags;
+			if ( bHasIcon ) {
+				iTextFlags &= ~(XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_RIGHT |
+					XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_ALIGN_BOTTOM);
+				iTextFlags |= XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP;
+			}
+			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){
+				.iSize = sizeof(xui_text_item_t), .pFont = tResolved.pFont,
+				.sText = pData->sText, .iTextSize = -1,
+				.iFlags = XUI_TEXT_SHAPE_DEFAULT |
+					((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)
+			}, tTextRect, iTextColor, iTextFlags);
 			if ( iRet != XUI_OK ) {
 				return iRet;
 			}
