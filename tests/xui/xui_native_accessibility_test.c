@@ -23,16 +23,19 @@ enum { MAKE_SCROLL_VIEW=WM_APP+50, SCROLL_SERVER_ENABLE, SCROLL_SERVER_NARROW,
 enum { SCROLL_NOTIFY_RESET, SCROLL_NOTIFY_OFFSETS, SCROLL_NOTIFY_NOOP, SCROLL_NOTIFY_WHEEL,
     SCROLL_NOTIFY_NARROW, SCROLL_NOTIFY_RESIZE, SCROLL_NOTIFY_SHORT, SCROLL_NOTIFY_RESTORE_VERTICAL };
 enum { MAKE_NESTED_SCROLL=WM_APP+60, NESTED_SCROLL_RESET, NESTED_SCROLL_CHANGE_COUNT };
-enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PROGRESS_TEXT_STYLE };
+enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PROGRESS_TEXT_STYLE,
+    PROGRESS_REFRESH_TEXT };
 enum { MAKE_CLIPPED_PAGERS=WM_APP+80, CLIP_PAGERS };
 enum { MAKE_ACCORDION=WM_APP+90, MUTATE_ACCORDION, ACCORDION_EXPANDED_INDEX };
 enum { MAKE_INVENTORY=WM_APP+100, INVENTORY_SELECTION_STATE };
-enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY };
+enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
+enum { PROGRESS_REFRESH_LOADING, PROGRESS_REFRESH_EQUIVALENT, PROGRESS_REFRESH_HIDDEN_EDIT,
+    PROGRESS_REFRESH_DETERMINATE };
 enum { NESTED_KEEP, NESTED_MOVE_TARGET, NESTED_DESTROY_TARGET };
 enum { GROUP_FIRST, GROUP_SECOND, GROUP_CARD, STANDALONE, READONLY, PROBE_COUNT };
 typedef struct probe_data {
     HWND window; xui_context context; xui_widget editor, matrix; xui_document document;
-    int activations, callbacks, matrix_selected, matrix_expanded, matrix_scrolled, matrix_closed;
+    int activations, callbacks, matrix_selected, matrix_expanded, matrix_scrolled, matrix_closed, progress_only;
     double matrix_value;
     xui_widget radio_root, group, panel, items[PROBE_COUNT];
     int group_changes, standalone_changes;
@@ -87,6 +90,7 @@ typedef struct uia_event_probe {
     IUIAutomationPropertyChangedEventHandler property;
     LONG refs,selection_events,range_events,expand_events,radio_selected,radio_removed;
     LONG radio_property_on,radio_property_off,progress_text_events,progress_range_events;
+    LONG progress_value_events,progress_value_payload;
     LONG scroll_counts[SCROLL_PROPERTY_COUNT],scroll_bad_type;
     LONG64 scroll_values[SCROLL_PROPERTY_COUNT];
 } uia_event_probe;
@@ -127,8 +131,17 @@ static HRESULT STDMETHODCALLTYPE property_probe_event(IUIAutomationPropertyChang
         InterlockedIncrement(&probe->range_events);
     if(property_id==UIA_RangeValueValuePropertyId && new_value.vt==VT_R8 && new_value.dblVal==60.0)
         InterlockedIncrement(&probe->progress_range_events);
-    if(property_id==UIA_ValueValuePropertyId && new_value.vt==VT_BSTR && new_value.bstrVal &&
-        !wcscmp(new_value.bstrVal,L"50%")) InterlockedIncrement(&probe->progress_text_events);
+    if(property_id==UIA_ValueValuePropertyId) {
+        LONG payload=0;
+        if(new_value.vt==VT_BSTR && new_value.bstrVal) {
+            if(!wcscmp(new_value.bstrVal,L"50%")) InterlockedIncrement(&probe->progress_text_events);
+            if(!wcscmp(new_value.bstrVal,L"Loading 50%")) payload=1;
+            if(!wcscmp(new_value.bstrVal,L"Ready 60")) payload=2;
+            if(!wcscmp(new_value.bstrVal,L"Done 60")) payload=3;
+        }
+        InterlockedExchange(&probe->progress_value_payload,payload);
+        InterlockedIncrement(&probe->progress_value_events);
+    }
     if(property_id==UIA_ExpandCollapseExpandCollapseStatePropertyId && new_value.vt==VT_I4)
         InterlockedIncrement(&probe->expand_events);
     if(property_id==UIA_SelectionItemIsSelectedPropertyId && new_value.vt==VT_BOOL)
@@ -594,7 +607,7 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         const xui_progress_desc_t desc={.iSize=sizeof(desc),.fMin=10,.fMax=110,.fValue=35};
         CHECK(xuiProgressCreate(data->context,&data->progress,&desc)==XUI_OK);
         CHECK(xuiWidgetSetAccessibleName(data->progress,"Native progress")==XUI_OK);
-        CHECK(xuiWidgetAddChild(data->radio_root,data->progress)==XUI_OK);
+        CHECK(xuiWidgetAddChild(xuiGetRootWidget(data->context),data->progress)==XUI_OK);
         CHECK(xuiWidgetSetRect(data->progress,(xui_rect_t){360,20,200,24})==XUI_OK);
         return xuiLayout(data->context);
     }
@@ -603,15 +616,23 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
     case PROGRESS_VALUE:
         CHECK(xuiProgressSetValue(data->progress,(float)wp)==XUI_OK);
         return xuiUpdate(data->context,0);
+    case PROGRESS_REFRESH_TEXT: {
+        const char* templates[]={"Loading %1.0f%%","Loading 50%%","Ready {value}","Done {value}"};
+        CHECK(wp<sizeof(templates)/sizeof(templates[0]));
+        CHECK(xuiProgressSetTextTemplate(data->progress,templates[wp])==XUI_OK);
+        return xuiUpdate(data->context,0);
+    }
     case PROGRESS_TEXT_STYLE: {
         const xui_style_property_t props[]={
             {.iSize=sizeof(props[0]),.sName="progress.text_color",
-                .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=0}},
+                .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,
+                    .iColor=wp==PROGRESS_TEXT_OPAQUE ? 0x008844ff : 0}},
             {.iSize=sizeof(props[0]),.sName="progress.fill_text_color",
                 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=0}}
         };
-        if(wp==PROGRESS_TEXT_DEFAULT) return xuiWidgetSetInlineStyle(data->progress,NULL,0);
-        return xuiWidgetSetInlineStyle(data->progress,props,wp==PROGRESS_TEXT_HIDDEN ? 2 : 1);
+        CHECK((wp==PROGRESS_TEXT_DEFAULT ? xuiWidgetSetInlineStyle(data->progress,NULL,0) :
+            xuiWidgetSetInlineStyle(data->progress,props,wp==PROGRESS_TEXT_HIDDEN ? 2 : 1))==XUI_OK);
+        return xuiUpdate(data->context,0);
     }
     case GET_MATRIX_CLOSED: return data->matrix_closed;
     case GET_CALLBACKS: CHECK(xuiUpdate(data->context,0)==XUI_OK); return data->callbacks;
@@ -1187,6 +1208,65 @@ static void progress_patterns(IUIAutomationElement* element,int numeric,const wc
         IUIAutomationRangeValuePattern_Release(range);
     }
 }
+static void progress_refresh_cases(IUIAutomation* client,IUIAutomationElement* element,HWND window)
+{
+    const struct {
+        const char* name;
+        UINT message;
+        WPARAM argument;
+        const wchar_t* text;
+        LONG payload;
+        int numeric;
+    } steps[]={
+        {"template change",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_LOADING,L"Loading 50%",1,0},
+        {"identical template",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_LOADING,L"Loading 50%",0,0},
+        {"equivalent display",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_EQUIVALENT,L"Loading 50%",0,0},
+        {"visible recolor",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_OPAQUE,L"Loading 50%",0,0},
+        {"style hides Value",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_HIDDEN,NULL,0,0},
+        {"hidden template edit",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_HIDDEN_EDIT,NULL,0,0},
+        {"style reveals Value",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_DEFAULT,L"Ready 60",2,0},
+        {"identical style",PROGRESS_TEXT_STYLE,PROGRESS_TEXT_DEFAULT,L"Ready 60",0,0},
+        {"determinate template change",PROGRESS_REFRESH_TEXT,PROGRESS_REFRESH_DETERMINATE,L"Done 60",3,1}
+    };
+    PROPERTYID properties[]={UIA_ValueValuePropertyId,UIA_RangeValueValuePropertyId};
+    uia_event_probe events={0};
+    int passed=1;
+    events.property.lpVtbl=&property_probe_vtbl;events.event.lpVtbl=&event_probe_vtbl;events.refs=1;
+    CHECK(SendMessageW(window,PROGRESS_MODE,1,0)==XUI_OK);
+    CHECK(SendMessageW(window,PROGRESS_TEXT,1,0)==XUI_OK);
+    SendMessageW(window,GET_CALLBACKS,0,0);
+    progress_patterns(element,0,L"50%",0.0);
+    HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client,element,TreeScope_Element,
+        NULL,&events.property,properties,(int)(sizeof(properties)/sizeof(properties[0]))));
+    for(size_t i=0;i<sizeof(steps)/sizeof(steps[0]);i++) {
+        LONG count,payload,range;
+        DWORD start;
+        if(steps[i].numeric) {
+            CHECK(SendMessageW(window,PROGRESS_MODE,0,0)==XUI_OK);
+            SendMessageW(window,GET_CALLBACKS,0,0);
+            Sleep(150);
+            InterlockedExchange(&events.progress_value_events,0);
+            InterlockedExchange(&events.range_events,0);
+        }
+        InterlockedExchange(&events.progress_value_payload,0);
+        CHECK(SendMessageW(window,steps[i].message,steps[i].argument,0)==XUI_OK);
+        progress_patterns(element,steps[i].numeric,steps[i].text,60.0);
+        start=GetTickCount();
+        while(steps[i].payload && !InterlockedCompareExchange(&events.progress_value_events,0,0) &&
+            GetTickCount()-start<2000) Sleep(10);
+        Sleep(150);
+        count=InterlockedExchange(&events.progress_value_events,0);
+        payload=InterlockedCompareExchange(&events.progress_value_payload,0,0);
+        range=InterlockedExchange(&events.range_events,0);
+        printf("Actual UIA Progress refresh: %s: Value=%ld payload=%ld RangeValue=%ld\n",
+            steps[i].name,(long)count,(long)payload,(long)range);
+        passed &= count==(steps[i].payload!=0) && payload==steps[i].payload && (steps[i].numeric || range==0);
+    }
+    HR(IUIAutomation_RemovePropertyChangedEventHandler(client,element,&events.property));
+    fflush(stdout);
+    CHECK(passed);
+}
+
 static void progress_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
 {
     PROPERTYID properties[]={UIA_ValueValuePropertyId,UIA_RangeValueValuePropertyId};
@@ -1243,6 +1323,7 @@ static void progress_cases(IUIAutomation* client,IUIAutomationElement* host,HWND
     progress_patterns(element,1,L"50%",60.0);
     CHECK(SendMessageW(window,PROGRESS_TEXT,0,0)==XUI_OK);
     progress_patterns(element,1,NULL,60.0);
+    progress_refresh_cases(client,element,window);
     IUIAutomationElement_Release(element);
     puts("Actual UIA Progress: numeric, text-only, simultaneous, silent and hidden-text modes passed");
 }
@@ -1444,6 +1525,12 @@ static DWORD WINAPI client_thread(void* user)
     HR(CoInitializeEx(NULL,COINIT_MULTITHREADED));
     HR(CoCreateInstance(&CLSID_CUIAutomation,NULL,CLSCTX_INPROC_SERVER,&IID_IUIAutomation,(void**)&client));
     HR(IUIAutomation_ElementFromHandle(client,data->window,&host)); named(host,L"XUI");
+    if(data->progress_only) {
+        progress_cases(client,host,data->window);
+        CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
+        IUIAutomationElement_Release(host);IUIAutomation_Release(client);
+        CoUninitialize();return 0;
+    }
     document=by_type(client,host,UIA_DocumentControlTypeId); named(document,L"Document");
     heading=by_name(client,host,L"\x6807\x9898");
     text_pattern_cases(document,heading,&retained_text);CHECK(retained_text);
@@ -1564,10 +1651,11 @@ static DWORD WINAPI rebind_thread(void* user)
     DestroyWindow(window);
     return result==XUI_OK?0:1;
 }
-int main(void)
+int main(int argc,char** argv)
 {
     probe_data data={0}; xui_test_proxy_state_t proxy; xui_font font=NULL; xui_doc_desc_t desc={0};
     WNDCLASSW type={0}; HANDLE thread; DWORD started=GetTickCount(),result=1; MSG message;
+    data.progress_only=argc==2 && !strcmp(argv[1],"--progress");
     HR(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED));
     type.lpfnWndProc=window_proc; type.hInstance=GetModuleHandleW(NULL); type.lpszClassName=L"XUI.NativeAccessibility.Probe";
     CHECK(RegisterClassW(&type)); data.window=CreateWindowW(type.lpszClassName,L"XUI Document UIA probe",WS_OVERLAPPEDWINDOW,0,0,800,600,NULL,NULL,type.hInstance,NULL); CHECK(data.window);
@@ -1577,8 +1665,16 @@ int main(void)
     CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(data.context,font)==XUI_OK);
     CHECK(xuiSetViewportSize(data.context,640,480)==XUI_OK); desc.iSize=sizeof(desc); desc.iProfile=XUI_DOCUMENT_MARKDOWN;desc.iMarkdownDialect=XUI_MD_GFM;
-    CHECK(xuiDocumentCreate(&desc,&data.document)==XUI_OK); CHECK(xuiDocumentLoadMarkdown(data.document,markdown,sizeof(markdown)-1)==XUI_OK);
-    make_editor(&data); CHECK(xuiSetAccessibilityEventCallback(data.context,notified,&data)==XUI_OK);
+    if(data.progress_only) {
+        xui_widget root=NULL;
+        CHECK(xuiWidgetCreate(data.context,&root)==XUI_OK);
+        CHECK(xuiSetRootWidget(data.context,root)==XUI_OK);
+        CHECK(xuiWidgetSetRect(root,(xui_rect_t){0,0,640,480})==XUI_OK);
+    } else {
+        CHECK(xuiDocumentCreate(&desc,&data.document)==XUI_OK); CHECK(xuiDocumentLoadMarkdown(data.document,markdown,sizeof(markdown)-1)==XUI_OK);
+        make_editor(&data);
+    }
+    CHECK(xuiSetAccessibilityEventCallback(data.context,notified,&data)==XUI_OK);
     CHECK(xuiInternalNativeAccessibilityBind(data.context,data.window,(xui_rect_t){0,0,640,480})==XUI_OK);
     thread=CreateThread(NULL,0,client_thread,&data,0,NULL);CHECK(thread);
     while(WaitForSingleObject(thread,0)==WAIT_TIMEOUT) {
@@ -1593,7 +1689,9 @@ int main(void)
     CHECK(GetExitCodeThread(thread,&result));CloseHandle(thread);CHECK(result==0);
     puts("Native UIA bridge can rebind on a different UI thread after final detach.");
     if(data.context)xuiDestroy(data.context);
-    xuiDocumentRelease(data.document);proxy.tProxy.fontDestroy(&proxy.tProxy,font);DestroyWindow(data.window);
+    if(data.document)xuiDocumentRelease(data.document);
+    proxy.tProxy.fontDestroy(&proxy.tProxy,font);DestroyWindow(data.window);
     UnregisterClassW(type.lpszClassName,type.hInstance);CoUninitialize();
-    puts("Native UIA bridge integration including TextPattern passed; physical screen-reader acceptance remains incomplete.");return 0;
+    if(!data.progress_only) puts("Native UIA bridge integration including TextPattern passed; physical screen-reader acceptance remains incomplete.");
+    return 0;
 }

@@ -76,6 +76,60 @@ static int __xuiProgressSurfaceGeneration(xui_proxy pProxy, xui_surface pSurface
 	return XUI_OK;
 }
 
+static int __xuiProgressTestAccessibleTextRefresh(xui_context pContext, xui_widget pRoot, xui_font pFont)
+{
+	const xui_progress_desc_t tDesc = {.iSize=sizeof(tDesc), .sText="{value}",
+		.pFont=pFont, .fMax=100.0f, .fValue=25.0f};
+	xui_style_property_t arrHidden[] = {
+		__xuiProgressStyleProp("progress.text_color", __xuiProgressStyleColor(0)),
+		__xuiProgressStyleProp("progress.fill_text_color", __xuiProgressStyleColor(0))
+	};
+	xui_accessible_node_t tNode = {.iSize=sizeof(tNode)};
+	xui_widget pProgress = NULL;
+	uint32_t iRevision;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiProgressCreate(pContext, &pProgress, &tDesc) == XUI_OK &&
+		xuiWidgetSetRect(pProgress, (xui_rect_t){0, 0, 100, 20}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pProgress) == XUI_OK && xuiUpdate(pContext, 0) == XUI_OK,
+		"accessible text refresh setup");
+	iRevision = xuiWidgetGetAccessibilityRevision(pProgress);
+	XUI_TEST_CHECK(xuiProgressSetText(pProgress, pFont, "Done {value}") == XUI_OK &&
+		xuiUpdate(pContext, 0) == XUI_OK &&
+		xuiWidgetGetAccessibilityRevision(pProgress) == ++iRevision,
+		"one accessibility revision for a new display value");
+	XUI_TEST_CHECK(xuiProgressSetTextTemplate(pProgress, "Done 25") == XUI_OK &&
+		xuiUpdate(pContext, 0) == XUI_OK && xuiWidgetGetAccessibilityRevision(pProgress) == iRevision,
+		"equivalent formatted value does not change accessibility");
+	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pProgress, arrHidden, 2) == XUI_OK &&
+		xuiUpdate(pContext, 0) == XUI_OK &&
+		xuiProgressSetText(pProgress, pFont, "Ready {value}") == XUI_OK && xuiUpdate(pContext, 0) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue == NULL &&
+		xuiWidgetGetAccessibilityRevision(pProgress) == iRevision,
+		"hiding text and editing a hidden template do not publish a Value");
+	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pProgress, NULL, 0) == XUI_OK &&
+		xuiUpdate(pContext, 0) == XUI_OK && xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK &&
+		tNode.sValue != NULL && strcmp(tNode.sValue, "Ready 25") == 0 &&
+		xuiWidgetGetAccessibilityRevision(pProgress) == ++iRevision && xuiUpdate(pContext, 0) == XUI_OK &&
+		xuiWidgetGetAccessibilityRevision(pProgress) == iRevision,
+		"style reveals the current Value once");
+	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pProgress, arrHidden, 1) == XUI_OK &&
+		xuiProgressSetIndeterminate(pProgress, 1) == XUI_OK && xuiUpdate(pContext, 0) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue != NULL,
+		"fill-only marquee Value setup");
+	iRevision = xuiWidgetGetAccessibilityRevision(pProgress);
+	XUI_TEST_CHECK(xuiUpdate(pContext, 0.75f) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue == NULL &&
+		xuiUpdate(pContext, 0.75f) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue != NULL &&
+		xuiWidgetGetAccessibilityRevision(pProgress) == iRevision,
+		"marquee wrapping off the edge does not repeat the Value notification");
+
+cleanup:
+	if ( pProgress != NULL ) xuiWidgetDestroy(pProgress);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -133,6 +187,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "root set");
 	iRet = xuiWidgetSetRect(pRoot, (xui_rect_t){0.0f, 0.0f, 260.0f, 180.0f});
 	XUI_TEST_CHECK(iRet == XUI_OK, "root rect");
+	XUI_TEST_CHECK(__xuiProgressTestAccessibleTextRefresh(pContext, pRoot, pFont), "accessible text refresh");
 
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
