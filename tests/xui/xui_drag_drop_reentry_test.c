@@ -3,20 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-xui_widget xuiInternalPopupPointerPassthroughOwner(xui_context pContext,
-	xui_widget pHit, float fX, float fY)
-{
-	(void)pContext; (void)fX; (void)fY;
-	return pHit;
-}
-
-int xuiInternalPopupPrepareOwnerPress(xui_context pContext,
-	xui_widget pTarget, float fX, float fY)
-{
-	(void)pContext; (void)pTarget; (void)fX; (void)fY;
-	return XUI_OK;
-}
-
 enum {
 	ACTION_CANCEL, ACTION_REPLACE, ACTION_DESTROY_NEXT, ACTION_MOVE_NEXT,
 	ACTION_DESTROY_SOURCE, ACTION_DESTROY_TARGET, ACTION_DESTROY_ROOT,
@@ -26,7 +12,8 @@ enum {
 };
 enum {
 	CALL_MOVE, CALL_CANCEL, CALL_DROP, CALL_BEGIN, CALL_REPLACE,
-	CALL_EXTERNAL_OVER, CALL_EXTERNAL_DROP, CALL_EXTERNAL_CANCEL, CALL_SHUTDOWN
+	CALL_EXTERNAL_OVER, CALL_EXTERNAL_DROP, CALL_EXTERNAL_CANCEL, CALL_SHUTDOWN,
+	CALL_POPUP_MOVE
 };
 
 typedef struct test_case_t {
@@ -43,6 +30,7 @@ typedef struct test_state_t {
 	xui_widget pRoot;
 	xui_widget pSource;
 	xui_widget pTargets[3];
+	xui_widget pPopup;
 	xui_data_object pOld;
 	xui_data_object pNew;
 	int iOldFree;
@@ -244,6 +232,20 @@ static int setup(test_state_t* pState)
 		if ( xuiWidgetSetDropEnabled(pState->pTargets[i], 1) != XUI_OK ) return 0;
 		if ( xuiWidgetSetEventCallback(pState->pTargets[i], target_event, pState) != XUI_OK ) return 0;
 	}
+	if ( pState->pCase->iCall == CALL_POPUP_MOVE ) {
+		/* The shield blocks other targets but must pass hits through to its owner. */
+		xui_popup_desc_t tPopup = {
+			.iSize = sizeof(tPopup), .pOwner = pState->pTargets[0],
+			.fContentWidth = 60, .fContentHeight = 16,
+			.iAnchor = XUI_POPUP_ANCHOR_BOTTOM_LEFT,
+			.iDirection = XUI_POPUP_DIRECTION_RIGHT_DOWN,
+			.iOutsidePolicy = XUI_POPUP_OUTSIDE_CONSUME,
+			.iOwnerPolicy = XUI_POPUP_OWNER_PASSTHROUGH,
+			.iFocusPolicy = XUI_POPUP_FOCUS_NONE
+		};
+		if ( xuiPopupCreate(pState->pContext, &pState->pPopup, &tPopup) != XUI_OK ||
+			xuiPopupSetOpen(pState->pPopup, 1) != XUI_OK ) return 0;
+	}
 	if ( xuiDataObjectCreate(&pState->pOld) != XUI_OK ) return 0;
 	pState->bCallerOwnsOld = 1;
 	if ( xuiDataObjectSetProvider(pState->pOld, XUI_DATA_FORMAT_TEXT_UTF8,
@@ -279,6 +281,12 @@ static int run_case(const test_case_t* pCase)
 			XUI_DRAG_EFFECT_COPY, &iEffect);
 	}
 	CHECK(&tState, iRet == XUI_OK, "begin returns success");
+	if ( pCase->iCall == CALL_POPUP_MOVE ) {
+		CHECK(&tState, tState.iOldEvents[0][0] == 1 && iEffect == XUI_DRAG_EFFECT_COPY,
+			"popup shield passes ENTER through to its owner");
+		CHECK(&tState, xuiHitTest(tState.pContext, 230, 30, XUI_WIDGET_HIT_DEFAULT) ==
+			tState.pPopup, "popup shield blocks the neighboring drop target");
+	}
 	xuiDataObjectRelease(tState.pOld);
 	tState.bCallerOwnsOld = 0;
 	if ( tState.bContextDestroyed ) goto cleanup;
@@ -297,11 +305,12 @@ static int run_case(const test_case_t* pCase)
 			230, 30, 0u, tState.pOld, XUI_DRAG_EFFECT_COPY,
 			XUI_DRAG_EFFECT_COPY, &iEffect);
 	} else if ( pCase->iCall == CALL_EXTERNAL_OVER || pCase->iCall == CALL_EXTERNAL_DROP ||
-		pCase->iCall == CALL_EXTERNAL_CANCEL ) {
-		int iType = pCase->iCall == CALL_EXTERNAL_OVER ? XUI_DRAG_EXTERNAL_OVER :
+		pCase->iCall == CALL_EXTERNAL_CANCEL || pCase->iCall == CALL_POPUP_MOVE ) {
+		int bOver = pCase->iCall == CALL_EXTERNAL_OVER || pCase->iCall == CALL_POPUP_MOVE;
+		int iType = bOver ? XUI_DRAG_EXTERNAL_OVER :
 			(pCase->iCall == CALL_EXTERNAL_DROP ? XUI_DRAG_EXTERNAL_DROP : XUI_DRAG_EXTERNAL_CANCEL);
 		iRet = xuiDragExternalEvent(tState.pContext, iType,
-			pCase->iCall == CALL_EXTERNAL_OVER ? 230 : 110, 30, 0u, NULL, 0u, 0u, &iEffect);
+			bOver ? 230 : 110, 30, 0u, NULL, 0u, 0u, &iEffect);
 	} else if ( pCase->iCall == CALL_SHUTDOWN ) {
 		xuiDestroy(tState.pContext);
 		tState.bContextDestroyed = 1;
@@ -346,6 +355,11 @@ static int run_case(const test_case_t* pCase)
 	}
 	if ( pCase->iEvent == XUI_EVENT_DRAG_LEAVE && pCase->iAction != ACTION_MOVE ) {
 		CHECK(&tState, tState.iOldEvents[1][0] == 0, "no stale ENTER after LEAVE");
+	}
+	if ( pCase->iCall == CALL_POPUP_MOVE ) {
+		CHECK(&tState, tState.iOldEvents[0][2] == 1, "popup owner receives exactly one LEAVE");
+		CHECK(&tState, iEffect == XUI_DRAG_EFFECT_NONE && xuiPopupIsOpen(tState.pPopup),
+			"reentrant cancel clears the effect without closing the popup");
 	}
 	if ( pCase->iAction == ACTION_DROP ) {
 		CHECK(&tState, tState.iOldEvents[0][3] == 1, "drop delivered exactly once");
@@ -393,6 +407,7 @@ int main(int argc, char** argv)
 		{"enter_cancel", XUI_EVENT_DRAG_ENTER, ACTION_CANCEL, CALL_BEGIN, 0},
 		{"enter_replace", XUI_EVENT_DRAG_ENTER, ACTION_REPLACE, CALL_BEGIN, 1},
 		{"external_leave_cancel", XUI_EVENT_DRAG_LEAVE, ACTION_CANCEL, CALL_EXTERNAL_OVER, 0},
+		{"popup_owner_leave_cancel", XUI_EVENT_DRAG_LEAVE, ACTION_CANCEL, CALL_POPUP_MOVE, 0},
 		{"external_cancel_destroy_context", XUI_EVENT_DRAG_LEAVE, ACTION_DESTROY_CONTEXT, CALL_EXTERNAL_CANCEL, 0},
 		{"external_over_destroy_context", XUI_EVENT_DRAG_LEAVE, ACTION_DESTROY_CONTEXT, CALL_EXTERNAL_OVER, 0},
 		{"external_drop_destroy_context", XUI_EVENT_DROP, ACTION_DESTROY_CONTEXT, CALL_EXTERNAL_DROP, 0},
