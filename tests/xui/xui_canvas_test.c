@@ -420,6 +420,25 @@ int main(void)
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "release padded pen");
 
+	{
+		int x = tViewportWorld.fX + tViewportContent.fX + 20;
+		int y = tViewportWorld.fY + tViewportContent.fY + 20;
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT,
+			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pViewport, "first pen stroke owns capture");
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiInputPointerDown(pContext, x + 1, y, XUI_POINTER_BUTTON_LEFT,
+			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pViewport, "queued second stroke acquires capture");
+		iDrawCount = xuiCanvasGetDrawCount(pCanvas);
+		XUI_TEST_CHECK(xuiInputPointerMove(pContext, x + 5, y + 2, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiCanvasGetDrawCount(pCanvas) == iDrawCount + 1,
+			"late capture loss from the first stroke cannot stop the second stroke");
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, x + 8, y + 2, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiCanvasGetDrawCount(pCanvas) == iDrawCount + 2 &&
+			xuiGetPointerCapture(pContext) == NULL, "second stroke samples its release and releases capture");
+	}
+
 	iRet = xuiInputPointerDownEx(pContext, 701u, XUI_POINTER_TYPE_TOUCH,
 		(int)(tViewportWorld.fX + tViewportContent.fX + 10.0f),
 		(int)(tViewportWorld.fY + tViewportContent.fY + 10.0f),

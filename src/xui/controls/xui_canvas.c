@@ -41,6 +41,11 @@ typedef struct xui_canvas_data_t {
 	int bViewportStyleSeen;
 } xui_canvas_data_t;
 
+typedef struct xui_canvas_viewport_colors_t {
+	uint32_t iBackgroundColor;
+	uint32_t iBorderColor;
+} xui_canvas_viewport_colors_t;
+
 static int __xuiCanvasDescValid(const xui_canvas_desc_t* pDesc)
 {
 	if ( pDesc == NULL ) return 1;
@@ -148,14 +153,21 @@ static int __xuiCanvasStyleColor(xui_widget pWidget, const char* sName, uint32_t
 	return 0;
 }
 
-static void __xuiCanvasResolve(xui_widget pWidget, const xui_canvas_data_t* pData, xui_canvas_data_t* pResolved)
+static xui_canvas_viewport_colors_t __xuiCanvasResolveViewportColors(xui_widget pWidget, const xui_canvas_data_t* pData)
 {
-	*pResolved = *pData;
-	(void)__xuiCanvasStyleColor(pWidget, "canvas.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiCanvasStyleColor(pWidget, "canvas.border.color", &pResolved->iBorderColor);
+	xui_canvas_viewport_colors_t tColors = {pData->iBackgroundColor, pData->iBorderColor};
+	(void)__xuiCanvasStyleColor(pWidget, "canvas.background.color", &tColors.iBackgroundColor);
+	(void)__xuiCanvasStyleColor(pWidget, "canvas.border.color", &tColors.iBorderColor);
+	return tColors;
+}
+
+static uint32_t __xuiCanvasResolvePenColor(xui_widget pWidget, const xui_canvas_data_t* pData)
+{
+	uint32_t iColor = pData->iPenColor;
 	if ( !pData->bPenColorExplicit ) {
-		(void)__xuiCanvasStyleColor(pWidget, "canvas.pen.color", &pResolved->iPenColor);
+		(void)__xuiCanvasStyleColor(pWidget, "canvas.pen.color", &iColor);
 	}
+	return iColor;
 }
 
 static int __xuiCanvasInvalidateViewport(xui_canvas_data_t* pData)
@@ -226,10 +238,10 @@ static int __xuiCanvasGetSnappedOffset(const xui_canvas_data_t* pData,
 static int __xuiCanvasPreparePaint(xui_widget pWidget)
 {
 	xui_canvas_data_t* pData = __xuiCanvasGetData(pWidget);
-	xui_canvas_data_t tResolved;
+	xui_canvas_viewport_colors_t tResolved;
 	int bInvalidate;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiCanvasResolve(pWidget, pData, &tResolved);
+	tResolved = __xuiCanvasResolveViewportColors(pWidget, pData);
 	bInvalidate = __xuiCanvasSyncSurfaceGeneration(pWidget, pData);
 	if ( !pData->bViewportStyleSeen || pData->iViewportBackgroundColor != tResolved.iBackgroundColor ||
 	     pData->iViewportBorderColor != tResolved.iBorderColor ) {
@@ -448,7 +460,7 @@ static int __xuiCanvasViewportRenderOperation(xui_widget pViewport, xui_draw_con
 {
 	xui_widget pWidget;
 	xui_canvas_data_t* pData;
-	xui_canvas_data_t tResolved;
+	xui_canvas_viewport_colors_t tResolved;
 	xui_proxy pProxy;
 	xui_rect_t tViewport;
 	xui_rect_t tSrc;
@@ -463,7 +475,7 @@ static int __xuiCanvasViewportRenderOperation(xui_widget pViewport, xui_draw_con
 	if ( (pData == NULL) || (pViewport == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pProxy = __xuiCanvasProxy(pWidget);
 	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
-	__xuiCanvasResolve(pWidget, pData, &tResolved);
+	tResolved = __xuiCanvasResolveViewportColors(pWidget, pData);
 	tViewport = xuiWidgetGetContentRect(pViewport);
 	iRet = XUI_OK;
 	if ( (__xuiCanvasAlpha(tResolved.iBackgroundColor) != 0) && (pProxy->drawRectFill != NULL) ) {
@@ -549,7 +561,7 @@ static void __xuiCanvasCancelPen(xui_widget pWidget, xui_canvas_data_t* pData)
 }
 
 static int __xuiCanvasDrawPenTo(xui_widget pWidget, xui_canvas_data_t* pData,
-	xui_vec2_t tPoint, uint32_t iColor)
+	xui_vec2_t tPoint)
 {
 	int iRet;
 
@@ -557,7 +569,7 @@ static int __xuiCanvasDrawPenTo(xui_widget pWidget, xui_canvas_data_t* pData,
 		return XUI_OK;
 	}
 	iRet = xuiCanvasDrawLine(pWidget, pData->fLastPenX, pData->fLastPenY,
-		tPoint.fX, tPoint.fY, pData->fPenWidth, iColor);
+		tPoint.fX, tPoint.fY, pData->fPenWidth, __xuiCanvasResolvePenColor(pWidget, pData));
 	if ( iRet == XUI_OK ) {
 		pData->fLastPenX = tPoint.fX;
 		pData->fLastPenY = tPoint.fY;
@@ -609,7 +621,6 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 	xui_widget pWidget;
 	xui_context pContext;
 	xui_canvas_data_t* pData;
-	xui_canvas_data_t tResolved;
 	xui_vec2_t tPoint;
 	int iRet;
 
@@ -618,7 +629,10 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 	if ( (pData == NULL) || (pEvent == NULL) ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( pEvent->iType == XUI_EVENT_POINTER_CAPTURE_LOST ) {
-		if ( __xuiCanvasPenPointerMatches(pData, pEvent) ) {
+		/* Release notifications can be delivered after the next stroke captures. */
+		if ( pEvent->pTarget == pViewport && __xuiCanvasPenPointerMatches(pData, pEvent) &&
+		     (pEvent->pRelated != NULL || xuiGetPointerCaptureEx(pContext, pEvent->iPointerId,
+		      pEvent->iPointerType) != pViewport) ) {
 			pData->bPenDown = 0;
 			pData->iPenPointerId = 0;
 			pData->iPenPointerType = XUI_POINTER_TYPE_MOUSE;
@@ -639,7 +653,6 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 		__xuiCanvasCancelPen(pWidget, pData);
 		return XUI_OK;
 	}
-	__xuiCanvasResolve(pWidget, pData, &tResolved);
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_DOWN:
 		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT || pData->bPenDown ) return XUI_OK;
@@ -670,7 +683,8 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 		pData->iPenPointerType = pEvent->iPointerType;
 		pData->fLastPenX = tPoint.fX;
 		pData->fLastPenY = tPoint.fY;
-		iRet = xuiCanvasDrawPoint(pWidget, tPoint.fX, tPoint.fY, pData->fPenWidth, tResolved.iPenColor);
+		iRet = xuiCanvasDrawPoint(pWidget, tPoint.fX, tPoint.fY, pData->fPenWidth,
+			__xuiCanvasResolvePenColor(pWidget, pData));
 		if ( iRet != XUI_OK ) {
 			__xuiCanvasCancelPen(pWidget, pData);
 			return iRet;
@@ -692,7 +706,7 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 			__xuiCanvasCancelPen(pWidget, pData);
 			return iRet;
 		}
-		iRet = __xuiCanvasDrawPenTo(pWidget, pData, tPoint, tResolved.iPenColor);
+		iRet = __xuiCanvasDrawPenTo(pWidget, pData, tPoint);
 		if ( iRet != XUI_OK ) {
 			__xuiCanvasCancelPen(pWidget, pData);
 			return iRet;
@@ -706,8 +720,7 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 			     pEvent->iPointerType) == pViewport ) {
 				iRet = __xuiCanvasEventToContent(pData, pEvent, &tPoint);
 				if ( iRet == XUI_OK ) {
-					iRet = __xuiCanvasDrawPenTo(pWidget, pData, tPoint,
-						tResolved.iPenColor);
+					iRet = __xuiCanvasDrawPenTo(pWidget, pData, tPoint);
 				}
 			}
 			__xuiCanvasCancelPen(pWidget, pData);
