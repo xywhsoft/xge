@@ -1680,8 +1680,10 @@ int xuiInternalRadioGroupRemoveOption(xui_widget pGroup, xui_widget pOption, int
 	iRet = xuiWidgetSetTabStop(pOption, 1);
 	if ( iRet == XUI_OK ) iRet = xuiInternalRadioGroupSyncTabStops(pGroup);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iSelectionVersion++;
-	if ( bNotify && pSelected == pOption ) return __xuiRadioGroupNotify(pGroup, pData);
+	if ( pSelected == pOption ) {
+		pData->iSelectionVersion++;
+		if ( bNotify ) return __xuiRadioGroupNotify(pGroup, pData);
+	}
 	return XUI_OK;
 }
 
@@ -1690,7 +1692,7 @@ typedef struct xui_radio_group_option_snapshot_t {
 	int bChecked;
 } xui_radio_group_option_snapshot_t;
 
-static int __xuiRadioGroupSelectRadioInternal(xui_widget pGroup, xui_widget pRadio, int bNotify)
+static int __xuiRadioGroupSelectRadioOperation(xui_widget pGroup, xui_widget pRadio, int bNotify)
 {
 	xui_radio_group_data_t* pGroupData;
 	xui_radio_group_option_snapshot_t arrStack[16];
@@ -1704,6 +1706,8 @@ static int __xuiRadioGroupSelectRadioInternal(xui_widget pGroup, xui_widget pRad
 	int iOldIndex;
 	int iRollback;
 	int iRet;
+	int bSelectionMatches = 1;
+	int bSelectionCurrent = 1;
 
 	pGroupData = __xuiRadioGroupGetData(pGroup);
 	if ( pGroupData == NULL ) {
@@ -1717,13 +1721,17 @@ static int __xuiRadioGroupSelectRadioInternal(xui_widget pGroup, xui_widget pRad
 	for ( pChild = xuiWidgetGetFirstChild(pGroup); pChild != NULL; pChild = xuiWidgetGetNextSibling(pChild) ) {
 		if ( !__xuiRadioGroupIsOption(pChild) ) continue;
 		if ( pChild == pRadio ) iNewIndex = iCount;
+		if ( bSelectionMatches && __xuiRadioGroupGetOptionChecked(pChild) != (pChild == pRadio) ) {
+			bSelectionMatches = 0;
+		}
 		iCount++;
 	}
 	if ( (pRadio != NULL) && (iNewIndex < 0) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	iOldIndex = __xuiRadioGroupReconcileIndex(pGroup, pGroupData);
-	if ( iOldIndex == iNewIndex ) {
+	/* A checked insertion can take the old index while leaving its former occupant checked. */
+	if ( iOldIndex == iNewIndex && bSelectionMatches ) {
 		pGroupData->iPendingSelectedIndex = -1;
 		return xuiInternalRadioGroupSyncTabStops(pGroup);
 	}
@@ -1769,29 +1777,46 @@ static int __xuiRadioGroupSelectRadioInternal(xui_widget pGroup, xui_widget pRad
 	pGroupData->iSelectionVersion++;
 	iVersion = pGroupData->iSelectionVersion;
 	if ( bNotify ) {
+		xui_context pContext = xuiWidgetGetContext(pGroup);
 		for ( iIndex = 0; iIndex < iCount; iIndex++ ) {
 			if ( arrOptions[iIndex].bChecked == (iIndex == iNewIndex) ) continue;
 			pChild = arrOptions[iIndex].pWidget;
 			if ( xuiInternalWidgetIsValid(pChild) && xuiWidgetGetParent(pChild) == pGroup ) {
 				(void)__xuiRadioGroupNotifyOption(pChild);
 			}
-			if ( !__xuiRadioGroupDataAlive(pGroup, pGroupData) ||
+			if ( xuiInternalContextDestroyPending(pContext) ||
+			     !__xuiRadioGroupDataAlive(pGroup, pGroupData) ||
 			     pGroupData->iSelectionVersion != iVersion ) {
-				if ( arrOptions != arrStack ) xrtFree(arrOptions);
-				return XUI_OK;
+				bSelectionCurrent = 0;
+				break;
 			}
-			if ( __xuiRadioGroupReconcileIndex(pGroup, pGroupData) != iNewIndex ) {
+			/* An unrelated member move may renumber the same selected widget. */
+			if ( xuiRadioGroupGetSelectedWidget(pGroup) != pRadio ) {
 				pGroupData->iSelectionVersion++;
-				if ( arrOptions != arrStack ) xrtFree(arrOptions);
-				return XUI_OK;
+				bSelectionCurrent = 0;
+				break;
 			}
 		}
 	}
 	if ( arrOptions != arrStack ) xrtFree(arrOptions);
-	if ( bNotify && (iOldIndex != iNewIndex) ) {
+	if ( bNotify && bSelectionCurrent && (iOldIndex != iNewIndex) ) {
 		return __xuiRadioGroupNotify(pGroup, pGroupData);
 	}
 	return XUI_OK;
+}
+
+static int __xuiRadioGroupSelectRadioInternal(xui_widget pGroup, xui_widget pRadio, int bNotify)
+{
+	xui_context pContext;
+	int iRet;
+
+	if ( !bNotify ) return __xuiRadioGroupSelectRadioOperation(pGroup, pRadio, 0);
+	/* Option callbacks may destroy the group or another widget in the snapshot. */
+	pContext = xuiWidgetGetContext(pGroup);
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiRadioGroupSelectRadioOperation(pGroup, pRadio, 1);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 void xuiInternalRadioGroupOptionParentChanged(xui_widget pWidget,

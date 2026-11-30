@@ -80,6 +80,153 @@ static int __xuiRadioClick(xui_context pContext, xui_widget pWidget)
 	return xuiDispatchPendingEvents(pContext);
 }
 
+static int __xuiRadioGroupCheckedInsertTest(xui_context pContext, xui_widget pRoot)
+{
+	xui_widget pGroup = NULL;
+	xui_widget pRadio, pInsertedRadio, pCard, pOther;
+	xui_radio_desc_t tRadio = {.iSize = sizeof(tRadio), .bChecked = 1};
+	xui_check_card_desc_t tCard = {.iSize = sizeof(tCard), .bChecked = 1};
+	int iGroupChanges = 0;
+	int iRadioChanges = 0;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiRadioGroupCreate(pContext, &pGroup, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pGroup) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pOther) == XUI_OK && xuiWidgetAddChild(pGroup, pOther) == XUI_OK &&
+		xuiRadioGroupAddOption(pGroup, &pRadio, &tRadio) == XUI_OK && xuiRadioGetChecked(pRadio),
+		"create group with a checked radio after a non-option");
+	XUI_TEST_CHECK(xuiRadioGroupSetChange(pGroup, __xuiRadioGroupChanged, &iGroupChanges) == XUI_OK &&
+		xuiRadioSetChange(pRadio, __xuiRadioChanged, &iRadioChanges) == XUI_OK &&
+		xuiCheckCardCreate(pContext, &pCard, &tCard) == XUI_OK &&
+		xuiWidgetInsertBefore(pGroup, pCard, pRadio) == XUI_OK, "insert checked card before selected radio");
+	XUI_TEST_CHECK(xuiRadioGroupGetSelectedWidget(pGroup) == pCard && xuiRadioGroupGetSelectedIndex(pGroup) == 0 &&
+		xuiCheckCardGetChecked(pCard) && !xuiRadioGetChecked(pRadio) &&
+		xuiWidgetGetTabStop(pCard) && !xuiWidgetGetTabStop(pRadio),
+		"checked card at the old selected index clears the displaced radio and owns the tab stop");
+	XUI_TEST_CHECK(xuiRadioCreate(pContext, &pInsertedRadio, &tRadio) == XUI_OK &&
+		xuiWidgetInsertBefore(pGroup, pInsertedRadio, pCard) == XUI_OK &&
+		xuiRadioGroupGetSelectedWidget(pGroup) == pInsertedRadio && xuiRadioGetChecked(pInsertedRadio) &&
+		!xuiCheckCardGetChecked(pCard) && !xuiRadioGetChecked(pRadio) &&
+		xuiWidgetGetTabStop(pInsertedRadio) && !xuiWidgetGetTabStop(pCard),
+		"checked radio at the old selected index clears the displaced card");
+	XUI_TEST_CHECK(iGroupChanges == 0 && iRadioChanges == 0 && xuiCheckCardGetChangeCount(pCard) == 0,
+		"parent-change reconciliation remains silent");
+
+cleanup:
+	if ( pGroup != NULL ) xuiWidgetDestroy(pGroup);
+	return iFailed;
+}
+
+enum {
+	XUI_TEST_GROUP_MOVE_LATER,
+	XUI_TEST_GROUP_MOVE_EARLIER,
+	XUI_TEST_GROUP_RESELECT_SAME,
+	XUI_TEST_GROUP_RESELECT,
+	XUI_TEST_GROUP_DESTROY_TARGET
+};
+
+typedef struct xui_test_group_change_t {
+	xui_widget pOtherGroup;
+	xui_widget pOtherRadio;
+	xui_widget pCard;
+	xui_widget pSelected;
+	int iSelectedIndex;
+	int iMutation;
+	int iMutationResult;
+	int iGroupChanges;
+	int iCardChecks;
+} xui_test_group_change_t;
+
+static void __xuiRadioGroupMutateOnUncheck(xui_widget pWidget, int bChecked, void* pUser)
+{
+	xui_test_group_change_t* pState = (xui_test_group_change_t*)pUser;
+
+	if ( bChecked ) return;
+	if ( pState->iMutation == XUI_TEST_GROUP_RESELECT || pState->iMutation == XUI_TEST_GROUP_RESELECT_SAME ) {
+		pState->iMutationResult = xuiRadioGroupSetSelectedWidget(xuiWidgetGetParent(pWidget),
+			pState->iMutation == XUI_TEST_GROUP_RESELECT ? pState->pOtherRadio : pState->pCard);
+	} else if ( pState->iMutation == XUI_TEST_GROUP_DESTROY_TARGET ) {
+		xuiWidgetDestroy(pState->pCard);
+		pState->iMutationResult = XUI_OK;
+	} else {
+		pState->iMutationResult = xuiRadioGroupAddRadio(pState->pOtherGroup, pState->pOtherRadio);
+	}
+}
+
+static void __xuiRadioGroupRecordCardCheck(xui_widget pWidget, int bChecked, void* pUser)
+{
+	(void)pWidget;
+	if ( bChecked ) ((xui_test_group_change_t*)pUser)->iCardChecks++;
+}
+
+static void __xuiRadioGroupRecordChange(xui_widget pGroup, xui_widget pSelected, int iSelectedIndex, void* pUser)
+{
+	xui_test_group_change_t* pState = (xui_test_group_change_t*)pUser;
+
+	(void)pGroup;
+	pState->iGroupChanges++;
+	pState->pSelected = pSelected;
+	pState->iSelectedIndex = iSelectedIndex;
+}
+
+static int __xuiRadioGroupReentryTest(xui_context pContext, xui_widget pRoot, int iMutation)
+{
+	xui_test_group_change_t tState = {.iMutation = iMutation, .iMutationResult = XUI_ERROR_INVALID_STATE};
+	xui_widget pGroup = NULL;
+	xui_widget pRadio;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiRadioGroupCreate(pContext, &pGroup, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pGroup) == XUI_OK &&
+		xuiRadioGroupCreate(pContext, &tState.pOtherGroup, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, tState.pOtherGroup) == XUI_OK, "create reentry groups");
+	if ( iMutation == XUI_TEST_GROUP_MOVE_EARLIER ) {
+		XUI_TEST_CHECK(xuiRadioGroupAddOption(pGroup, &tState.pOtherRadio, NULL) == XUI_OK,
+			"add unselected option before the selection");
+	}
+	XUI_TEST_CHECK(xuiRadioGroupAddOption(pGroup, &pRadio, NULL) == XUI_OK &&
+		xuiCheckCardCreate(pContext, &tState.pCard, NULL) == XUI_OK &&
+		xuiRadioGroupAddCheckCard(pGroup, tState.pCard) == XUI_OK &&
+		xuiRadioGroupSetSelectedWidget(pGroup, pRadio) == XUI_OK, "create mixed reentry options");
+	if ( tState.pOtherRadio == NULL ) {
+		XUI_TEST_CHECK(xuiRadioGroupAddOption(pGroup, &tState.pOtherRadio, NULL) == XUI_OK,
+			"add unselected option after the selection");
+	}
+	XUI_TEST_CHECK(xuiRadioGroupSetChange(pGroup, __xuiRadioGroupRecordChange, &tState) == XUI_OK &&
+		xuiRadioSetChange(pRadio, __xuiRadioGroupMutateOnUncheck, &tState) == XUI_OK &&
+		xuiCheckCardSetChange(tState.pCard, __xuiRadioGroupRecordCardCheck, &tState) == XUI_OK &&
+		xuiRadioGroupSetSelectedWidget(pGroup, tState.pCard) == XUI_OK && tState.iMutationResult == XUI_OK,
+		"reenter from the old option callback");
+	if ( iMutation == XUI_TEST_GROUP_RESELECT ) {
+		XUI_TEST_CHECK(xuiRadioGroupGetSelectedWidget(pGroup) == tState.pOtherRadio &&
+			tState.iGroupChanges == 1 && tState.pSelected == tState.pOtherRadio &&
+			tState.iSelectedIndex == 2 && tState.iCardChecks == 0,
+			"nested selection supersedes pending outer notifications");
+	} else if ( iMutation == XUI_TEST_GROUP_DESTROY_TARGET ) {
+		XUI_TEST_CHECK(xuiRadioGroupGetSelectedWidget(pGroup) == NULL &&
+			tState.iGroupChanges == 0 && tState.iCardChecks == 0,
+			"destroyed target does not receive or publish a stale selection");
+	} else if ( iMutation == XUI_TEST_GROUP_RESELECT_SAME ) {
+		XUI_TEST_CHECK(xuiRadioGroupGetSelectedWidget(pGroup) == tState.pCard &&
+			tState.iGroupChanges == 1 && tState.pSelected == tState.pCard &&
+			tState.iSelectedIndex == 1 && tState.iCardChecks == 1,
+			"nested selection of the same target preserves one outer notification");
+	} else {
+		XUI_TEST_CHECK(xuiWidgetGetParent(tState.pOtherRadio) == tState.pOtherGroup &&
+			xuiRadioGroupGetSelectedWidget(pGroup) == tState.pCard &&
+			tState.iGroupChanges == 1 && tState.pSelected == tState.pCard &&
+			tState.iSelectedIndex == 1 && tState.iCardChecks == 1,
+			iMutation == XUI_TEST_GROUP_MOVE_EARLIER ?
+			"moving an earlier unselected member publishes the current selected index" :
+			"moving a later unselected member preserves both selection notifications");
+	}
+
+cleanup:
+	if ( pGroup != NULL ) xuiWidgetDestroy(pGroup);
+	if ( tState.pOtherGroup != NULL ) xuiWidgetDestroy(tState.pOtherGroup);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -113,6 +260,8 @@ int main(void)
 	int iRadioChanged;
 	int iGroupChanged;
 	int iDestroyChanged;
+	int iDestroyedGroupChanged = 0;
+	int iDestroyedSiblingChanged = 0;
 	int iFailed;
 	int iRet;
 
@@ -533,8 +682,12 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "destroy callback option 1");
 	iRet = xuiRadioSetChange(pDestroyRadio[0], __xuiRadioDestroyParentChanged, &iDestroyChanged);
 	XUI_TEST_CHECK(iRet == XUI_OK, "destroy callback setup");
+	XUI_TEST_CHECK(xuiRadioGroupSetChange(pDestroyGroup, __xuiRadioGroupChanged, &iDestroyedGroupChanged) == XUI_OK &&
+		xuiRadioSetChange(pDestroyRadio[1], __xuiRadioChanged, &iDestroyedSiblingChanged) == XUI_OK,
+		"record any stale notifications after group destruction");
 	iRet = xuiRadioGroupSetSelectedWidget(pDestroyGroup, pDestroyRadio[1]);
-	XUI_TEST_CHECK(iRet == XUI_OK && iDestroyChanged == 1,
+	XUI_TEST_CHECK(iRet == XUI_OK && iDestroyChanged == 1 && iDestroyedGroupChanged == 0 &&
+		iDestroyedSiblingChanged == 0,
 		"option callback may destroy radio group without stale access");
 	pDestroyGroup = NULL;
 	pDestroyRadio[0] = NULL;
@@ -574,6 +727,13 @@ int main(void)
 	iRet = xuiRadioGroupCreate(NULL, &pInvalidWidget, NULL);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && pInvalidWidget == NULL,
 		"invalid group context clears output");
+
+	iFailed |= __xuiRadioGroupCheckedInsertTest(pContext, pRoot);
+	iFailed |= __xuiRadioGroupReentryTest(pContext, pRoot, XUI_TEST_GROUP_MOVE_LATER);
+	iFailed |= __xuiRadioGroupReentryTest(pContext, pRoot, XUI_TEST_GROUP_MOVE_EARLIER);
+	iFailed |= __xuiRadioGroupReentryTest(pContext, pRoot, XUI_TEST_GROUP_RESELECT_SAME);
+	iFailed |= __xuiRadioGroupReentryTest(pContext, pRoot, XUI_TEST_GROUP_RESELECT);
+	iFailed |= __xuiRadioGroupReentryTest(pContext, pRoot, XUI_TEST_GROUP_DESTROY_TARGET);
 
 cleanup:
 	if ( pTarget != NULL ) {
