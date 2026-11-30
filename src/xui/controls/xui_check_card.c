@@ -12,6 +12,7 @@ typedef struct xui_check_card_data_t {
 	xui_check_card_change_proc onChange;
 	void* pChangeUser;
 	int bChecked;
+	/* Positive while armed, negative after Escape until that key is released. */
 	int iActivationKey;
 	xui_pointer_press_t tPointerPress;
 	int iChangeCount;
@@ -165,7 +166,7 @@ static uint32_t __xuiCheckCardComputeState(xui_widget pWidget, const xui_check_c
 
 	iState = xuiWidgetGetInputState(pWidget);
 	if ( (pData != NULL) && pData->bChecked ) iState |= XUI_CHECKCARD_STATE_CHECKED;
-	if ( (pData != NULL) && pData->iActivationKey != 0 ) iState |= XUI_WIDGET_STATE_ACTIVE;
+	if ( (pData != NULL) && pData->iActivationKey > 0 ) iState |= XUI_WIDGET_STATE_ACTIVE;
 	return iState;
 }
 
@@ -359,6 +360,12 @@ static int __xuiCheckCardEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
 		}
+		if ( pEvent->pTarget == pWidget && pEvent->iKey == XUI_KEY_ESCAPE &&
+		     pData->iActivationKey > 0 ) {
+			/* Disarm the control without consuming the focus scope's Cancel key. */
+			pData->iActivationKey = -pData->iActivationKey;
+			return __xuiCheckCardSyncState(pWidget, pData);
+		}
 #if XUI_ENABLE_RADIO_GROUP
 		if ( (pEvent->pTarget == pWidget) &&
 		     ((pEvent->iKey == XUI_KEY_LEFT) || (pEvent->iKey == XUI_KEY_UP)) ) {
@@ -377,6 +384,11 @@ static int __xuiCheckCardEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 #endif
 		break;
 	case XUI_EVENT_KEY_UP:
+		if ( pEvent->pTarget == pWidget && pData->iActivationKey < 0 &&
+		     pEvent->iKey == -pData->iActivationKey ) {
+			pData->iActivationKey = 0;
+			return XUI_EVENT_DISPATCH_STOP;
+		}
 		if ( (pEvent->pTarget == pWidget) &&
 		     pData->iActivationKey != 0 && pEvent->iKey == pData->iActivationKey ) {
 			pData->iActivationKey = 0;
@@ -807,7 +819,7 @@ XUI_API int xuiCheckCardGetChecked(xui_widget pWidget)
 	return (pData != NULL) ? pData->bChecked : 0;
 }
 
-XUI_API int xuiCheckCardSetRadioGroup(xui_widget pWidget, xui_widget pGroup)
+static int __xuiCheckCardSetRadioGroupOperation(xui_widget pWidget, xui_widget pGroup, xui_context pContext)
 {
 	xui_check_card_data_t* pData;
 	xui_widget pOldGroup;
@@ -823,7 +835,8 @@ XUI_API int xuiCheckCardSetRadioGroup(xui_widget pWidget, xui_widget pGroup)
 	if ( pGroup == NULL ) {
 		if ( pOldGroup != NULL ) {
 			iRet = xuiInternalRadioGroupRemoveOption(pOldGroup, pWidget, 1);
-			if ( iRet != XUI_OK || !__xuiCheckCardDataAlive(pWidget, pData) ) return iRet;
+			if ( iRet != XUI_OK || xuiInternalContextDestroyPending(pContext) ||
+			     !__xuiCheckCardDataAlive(pWidget, pData) ) return iRet;
 			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 		}
 		return XUI_OK;
@@ -837,11 +850,19 @@ XUI_API int xuiCheckCardSetRadioGroup(xui_widget pWidget, xui_widget pGroup)
 		if ( pOldParent != NULL ) {
 			if ( pOldGroup != NULL ) {
 				iRet = xuiInternalRadioGroupRemoveOption(pOldGroup, pWidget, 1);
-				if ( iRet != XUI_OK || !__xuiCheckCardDataAlive(pWidget, pData) ) return iRet;
-				if ( !__xuiCheckCardIsRadioGroup(pWidget, pGroup) ) return XUI_OK;
 			} else {
 				iRet = xuiWidgetRemoveFromParent(pWidget);
-				if ( iRet != XUI_OK ) return iRet;
+			}
+			if ( iRet != XUI_OK ) return iRet;
+			if ( xuiInternalContextDestroyPending(pContext) ||
+			     !__xuiCheckCardDataAlive(pWidget, pData) ) return XUI_OK;
+			if ( !__xuiCheckCardIsRadioGroup(pWidget, pGroup) ||
+			     xuiWidgetGetParent(pWidget) != NULL ) {
+				/* The removal callback can independently reparent the card. */
+				if ( (pOldGroup != NULL) != (__xuiCheckCardResolveRadioGroup(pWidget) != NULL) ) {
+					xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+				}
+				return XUI_OK;
 			}
 		}
 		iRet = xuiWidgetAddChild(pGroup, pWidget);
@@ -858,6 +879,17 @@ XUI_API int xuiCheckCardSetRadioGroup(xui_widget pWidget, xui_widget pGroup)
 	}
 	if ( pData->bChecked ) return xuiRadioGroupSetSelectedWidget(pGroup, pWidget);
 	return XUI_OK;
+}
+
+XUI_API int xuiCheckCardSetRadioGroup(xui_widget pWidget, xui_widget pGroup)
+{
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	int iRet;
+
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiCheckCardSetRadioGroupOperation(pWidget, pGroup, pContext);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API xui_widget xuiCheckCardGetRadioGroup(xui_widget pWidget)

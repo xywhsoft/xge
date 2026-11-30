@@ -682,6 +682,7 @@ int xuiInternalRadioGroupMoveSelection(xui_widget pWidget, int iDirection)
 	xui_widget pCandidate;
 	xui_widget pChild;
 	xui_widget pWrap;
+	xui_widget pOldFocus;
 	int iCurrent;
 	int iIndex;
 
@@ -699,8 +700,7 @@ int xuiInternalRadioGroupMoveSelection(xui_widget pWidget, int iDirection)
 	for ( pChild = xuiWidgetGetFirstChild(pGroup); pChild != NULL;
 	     pChild = xuiWidgetGetNextSibling(pChild) ) {
 		if ( !__xuiRadioGroupIsOption(pChild) ) continue;
-		if ( xuiWidgetGetEffectiveEnabled(pChild) &&
-		     xuiWidgetGetEffectiveVisible(pChild) ) {
+		if ( xuiWidgetGetEffectiveFocusable(pChild) ) {
 			if ( iDirection > 0 ) {
 				if ( pWrap == NULL ) pWrap = pChild;
 				if ( pCandidate == NULL && iIndex > iCurrent ) pCandidate = pChild;
@@ -712,12 +712,17 @@ int xuiInternalRadioGroupMoveSelection(xui_widget pWidget, int iDirection)
 		iIndex++;
 	}
 	if ( pCandidate == NULL ) pCandidate = pWrap;
-	if ( pCandidate == NULL || pCandidate == pWidget ) return XUI_OK;
+	if ( pCandidate == NULL || pCandidate == pWidget ||
+	     !xuiInternalInputFocusAllowed(pContext, pCandidate) ) return XUI_OK;
+	pOldFocus = xuiGetFocusWidget(pContext);
 	iIndex = __xuiRadioGroupSelectRadioInternal(pGroup, pCandidate, 1);
 	if ( iIndex != XUI_OK ) return iIndex;
-	if ( xuiInternalContextIsValid(pContext) && xuiInternalWidgetIsValid(pCandidate) &&
-	     xuiWidgetGetContext(pCandidate) == pContext &&
-	     __xuiRadioFindGroup(pCandidate) == pGroup ) {
+	/* A callback can take focus or replace the selection before the key handler resumes. */
+	if ( xuiInternalContextDestroyPending(pContext) || xuiGetFocusWidget(pContext) != pOldFocus ) {
+		return XUI_OK;
+	}
+	pCandidate = xuiRadioGroupGetSelectedWidget(pGroup);
+	if ( xuiInternalInputFocusAllowed(pContext, pCandidate) ) {
 		return xuiSetFocusWidget(pContext, pCandidate);
 	}
 	return XUI_OK;
@@ -882,10 +887,9 @@ static int __xuiRadioEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		}
 		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_ESCAPE &&
 		     pData->iSpacePress > 0 ) {
+			/* Disarm Space without consuming the focus scope's Cancel key. */
 			pData->iSpacePress = -1;
-			iRet = __xuiRadioSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
+			return __xuiRadioSyncState(pWidget, pData);
 		}
 #if XUI_ENABLE_RADIO_GROUP
 		if ( (pEvent->pTarget == pWidget) && ((pEvent->iKey == XUI_KEY_LEFT) || (pEvent->iKey == XUI_KEY_UP)) ) {
@@ -2009,7 +2013,7 @@ XUI_API int xuiRadioGroupSetChange(xui_widget pGroup, xui_radio_group_change_pro
 	return XUI_OK;
 }
 
-XUI_API int xuiRadioGroupAddRadio(xui_widget pGroup, xui_widget pRadio)
+static int __xuiRadioGroupAddRadioOperation(xui_widget pGroup, xui_widget pRadio, xui_context pContext)
 {
 	xui_radio_group_data_t* pGroupData;
 	xui_radio_data_t* pRadioData;
@@ -2038,8 +2042,12 @@ XUI_API int xuiRadioGroupAddRadio(xui_widget pGroup, xui_widget pRadio)
 			iRet = (pOldGroup != NULL) ?
 				xuiInternalRadioGroupRemoveOption(pOldGroup, pRadio, 1) :
 				xuiWidgetRemoveFromParent(pRadio);
-			if ( iRet != XUI_OK || !__xuiRadioDataAlive(pRadio, pRadioData) ) return iRet;
-			if ( !__xuiRadioGroupDataAlive(pGroup, pGroupData) ) return XUI_OK;
+			if ( iRet != XUI_OK ) return iRet;
+			/* Removal can notify app code, which may move the option again. */
+			if ( xuiInternalContextDestroyPending(pContext) ||
+			     !__xuiRadioDataAlive(pRadio, pRadioData) ||
+			     !__xuiRadioGroupDataAlive(pGroup, pGroupData) ||
+			     xuiWidgetGetParent(pRadio) != NULL ) return XUI_OK;
 		}
 		iRet = xuiWidgetAddChild(pGroup, pRadio);
 		if ( iRet != XUI_OK ) {
@@ -2058,7 +2066,18 @@ XUI_API int xuiRadioGroupAddRadio(xui_widget pGroup, xui_widget pRadio)
 	return xuiInternalRadioGroupSyncTabStops(pGroup);
 }
 
-XUI_API int xuiRadioGroupAddCheckCard(xui_widget pGroup, xui_widget pCard)
+XUI_API int xuiRadioGroupAddRadio(xui_widget pGroup, xui_widget pRadio)
+{
+	xui_context pContext = xuiWidgetGetContext(pGroup);
+	int iRet;
+
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiRadioGroupAddRadioOperation(pGroup, pRadio, pContext);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
+}
+
+static int __xuiRadioGroupAddCheckCardOperation(xui_widget pGroup, xui_widget pCard, xui_context pContext)
 {
 	xui_radio_group_data_t* pGroupData;
 	int iIndex;
@@ -2073,6 +2092,9 @@ XUI_API int xuiRadioGroupAddCheckCard(xui_widget pGroup, xui_widget pCard)
 	if ( iIndex < 0 ) {
 		iRet = xuiCheckCardSetRadioGroup(pCard, pGroup);
 		if ( iRet != XUI_OK ) return iRet;
+		if ( xuiInternalContextDestroyPending(pContext) ||
+		     !__xuiRadioGroupDataAlive(pGroup, pGroupData) ||
+		     xuiWidgetGetParent(pCard) != pGroup ) return XUI_OK;
 		iIndex = __xuiRadioGroupIndexOf(pGroup, pCard);
 	}
 	if ( xuiCheckCardGetChecked(pCard) || pGroupData->iPendingSelectedIndex == iIndex ) {
@@ -2080,6 +2102,17 @@ XUI_API int xuiRadioGroupAddCheckCard(xui_widget pGroup, xui_widget pCard)
 	}
 	(void)__xuiRadioGroupReconcileIndex(pGroup, pGroupData);
 	return xuiInternalRadioGroupSyncTabStops(pGroup);
+}
+
+XUI_API int xuiRadioGroupAddCheckCard(xui_widget pGroup, xui_widget pCard)
+{
+	xui_context pContext = xuiWidgetGetContext(pGroup);
+	int iRet;
+
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiRadioGroupAddCheckCardOperation(pGroup, pCard, pContext);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiRadioGroupAddOption(xui_widget pGroup, xui_widget* ppRadio, const xui_radio_desc_t* pDesc)
