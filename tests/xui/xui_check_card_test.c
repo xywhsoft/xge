@@ -92,6 +92,100 @@ static int __xuiCheckCardRender(xui_context pContext, xui_surface pTarget)
 	return xuiRender(pContext, pTarget, &tFullRect, 1);
 }
 
+static int __xuiCheckCardKeyboardRegression(xui_context pContext, xui_widget pCard)
+{
+	int iFailed = 0;
+	int iChangeCount = xuiCheckCardGetChangeCount(pCard);
+
+	XUI_TEST_CHECK(xuiCheckCardSetChecked(pCard, 0) == XUI_OK &&
+		xuiSetFocusWidget(pContext, NULL) == XUI_OK &&
+		xuiInputKeyDown(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pCard) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK, "hold Enter before focusing card");
+	XUI_TEST_CHECK(xuiInputKeyDown(pContext, XUI_KEY_SPACE, 0) == XUI_OK &&
+		xuiInputKeyDown(pContext, XUI_KEY_SPACE, 0) == XUI_OK &&
+		(xuiCheckCardGetState(pCard) & XUI_WIDGET_STATE_ACTIVE) != 0u,
+		"Space press and repeat arm one activation");
+	XUI_TEST_CHECK(xuiInputKeyUp(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		!xuiCheckCardGetChecked(pCard) && xuiCheckCardGetChangeCount(pCard) == iChangeCount &&
+		(xuiCheckCardGetState(pCard) & XUI_WIDGET_STATE_ACTIVE) != 0u,
+		"unrelated Enter release must not commit or cancel a held Space");
+	XUI_TEST_CHECK(xuiInputKeyUp(pContext, XUI_KEY_SPACE, 0) == XUI_OK &&
+		xuiCheckCardGetChecked(pCard) && xuiCheckCardGetChangeCount(pCard) == iChangeCount + 1 &&
+		(xuiCheckCardGetState(pCard) & XUI_WIDGET_STATE_ACTIVE) == 0u,
+		"matching Space release commits exactly once");
+	XUI_TEST_CHECK(xuiInputKeyDown(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		xuiInputKeyUp(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		!xuiCheckCardGetChecked(pCard) && xuiCheckCardGetChangeCount(pCard) == iChangeCount + 2,
+		"matching Enter release still commits");
+
+cleanup:
+	return iFailed;
+}
+
+static int __xuiCheckCardCornerRegression(xui_context pContext, xui_widget pCard, xui_surface pTarget)
+{
+	int iFailed = 0;
+	xui_rect_t tCorner;
+	xui_rect_t tCard = xuiWidgetGetRect(pCard);
+	xui_style_property_t tWidth = {
+		.iSize = sizeof(tWidth), .sName = "checkcard.border.checked_width",
+		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = 7.0f}
+	};
+
+	XUI_TEST_CHECK(xuiCheckCardSetChecked(pCard, 0) == XUI_OK &&
+		xuiCheckCardSetMetrics(pCard, 1.0f, 5.0f, 18.0f, 3.0f) == XUI_OK &&
+		__xuiCheckCardRender(pContext, pTarget) == XUI_OK, "rebuild all CheckCard cache states");
+	tCorner = xuiCheckCardGetCornerRect(pCard);
+	XUI_TEST_CHECK(tCorner.fX == tCard.fW - 19.0f && tCorner.fY == 1.0f &&
+		tCorner.fW == 18.0f && tCorner.fH == 18.0f,
+		"unchecked corner rectangle uses the current unchecked border after all caches render");
+	XUI_TEST_CHECK(xuiCheckCardSetChecked(pCard, 1) == XUI_OK, "check without rendering");
+	tCorner = xuiCheckCardGetCornerRect(pCard);
+	XUI_TEST_CHECK(tCorner.fX == tCard.fW - 23.0f && tCorner.fY == 5.0f &&
+		tCorner.fW == 18.0f && tCorner.fH == 18.0f,
+		"checked corner rectangle updates without waiting for a cache repaint");
+	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pCard, &tWidth, 1) == XUI_OK &&
+		xuiWidgetResolveStyle(pCard) == XUI_OK, "resolve checked border override");
+	tCorner = xuiCheckCardGetCornerRect(pCard);
+	XUI_TEST_CHECK(tCorner.fX == tCard.fW - 25.0f && tCorner.fY == 7.0f &&
+		tCorner.fW == 18.0f && tCorner.fH == 18.0f, "corner uses resolved style override");
+
+cleanup:
+	return iFailed;
+}
+
+static int __xuiCheckCardAccessibleActions(xui_widget pStandalone, xui_widget pGroup,
+	xui_widget pOption)
+{
+	int iFailed = 0;
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	uint64_t iNodeId;
+
+	XUI_TEST_CHECK(xuiCheckCardSetChecked(pStandalone, 0) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pStandalone, 0, &tNode) == XUI_OK, "standalone action node");
+	iNodeId = tNode.iId;
+	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pStandalone, iNodeId,
+		XUI_ACCESSIBLE_ACTION_TOGGLE, NULL) == XUI_OK && xuiCheckCardGetChecked(pStandalone),
+		"standalone accessible toggle changes value");
+	XUI_TEST_CHECK(xuiRadioGroupSetSelectedWidget(pGroup, NULL) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pOption, 0, &tNode) == XUI_OK, "grouped action node");
+	iNodeId = tNode.iId;
+	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pOption, iNodeId,
+		XUI_ACCESSIBLE_ACTION_TOGGLE, NULL) == XUI_ERROR_UNSUPPORTED &&
+		xuiRadioGroupGetSelectedWidget(pGroup) == NULL, "grouped accessible toggle is rejected");
+	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pOption, iNodeId,
+		XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_OK &&
+		xuiRadioGroupGetSelectedWidget(pGroup) == pOption && xuiCheckCardGetChecked(pOption),
+		"grouped accessible activate selects option");
+	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pOption, iNodeId,
+		XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_OK && xuiCheckCardGetChecked(pOption),
+		"second grouped accessible activate does not toggle off");
+
+cleanup:
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -467,6 +561,10 @@ int main(void)
 	iRet = xuiCheckCardCreate(NULL, &pInvalidCard, &tDesc);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && pInvalidCard == NULL,
 		"invalid context clears output");
+
+	iFailed |= __xuiCheckCardKeyboardRegression(pContext, pStandalone);
+	iFailed |= __xuiCheckCardCornerRegression(pContext, pStandalone, pTarget);
+	iFailed |= __xuiCheckCardAccessibleActions(pStandalone, pGroup, pCard[1]);
 
 cleanup:
 	if ( pContext != NULL ) xuiDestroy(pContext);

@@ -10,9 +10,8 @@
 typedef struct xui_check_card_data_t {
 	xui_check_card_change_proc onChange;
 	void* pChangeUser;
-	xui_widget pRadioGroup;
 	int bChecked;
-	int bKeyboardActive;
+	int iActivationKey;
 	xui_pointer_press_t tPointerPress;
 	int iChangeCount;
 	float fBorderWidth;
@@ -30,7 +29,6 @@ typedef struct xui_check_card_data_t {
 	uint32_t iCornerColor;
 	uint32_t iCheckColor;
 	uint32_t iFocusColor;
-	xui_rect_t tCornerRect;
 } xui_check_card_data_t;
 
 /* The enclosing native input/accessibility operation protects all control
@@ -103,18 +101,10 @@ static int __xuiCheckCardIsRadioGroup(xui_widget pWidget, xui_widget pGroup)
 	return (pType != NULL) && xuiWidgetIsType(pGroup, pType);
 }
 
-static xui_widget __xuiCheckCardResolveRadioGroup(xui_widget pWidget, xui_check_card_data_t* pData)
+static xui_widget __xuiCheckCardResolveRadioGroup(xui_widget pWidget)
 {
-	xui_widget pParent;
-
-	if ( (pData == NULL) || !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pParent = xuiWidgetGetParent(pWidget);
-	if ( __xuiCheckCardIsRadioGroup(pWidget, pParent) ) {
-		pData->pRadioGroup = pParent;
-		return pParent;
-	}
-	pData->pRadioGroup = NULL;
-	return NULL;
+	xui_widget pParent = xuiWidgetGetParent(pWidget);
+	return __xuiCheckCardIsRadioGroup(pWidget, pParent) ? pParent : NULL;
 }
 
 static int __xuiCheckCardStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
@@ -174,7 +164,7 @@ static uint32_t __xuiCheckCardComputeState(xui_widget pWidget, const xui_check_c
 
 	iState = xuiWidgetGetInputState(pWidget);
 	if ( (pData != NULL) && pData->bChecked ) iState |= XUI_CHECKCARD_STATE_CHECKED;
-	if ( (pData != NULL) && pData->bKeyboardActive ) iState |= XUI_WIDGET_STATE_ACTIVE;
+	if ( (pData != NULL) && pData->iActivationKey != 0 ) iState |= XUI_WIDGET_STATE_ACTIVE;
 	return iState;
 }
 
@@ -210,20 +200,12 @@ static void __xuiCheckCardNotify(xui_widget pWidget, xui_check_card_data_t* pDat
 	if ( onChange != NULL ) __xuiCheckCardInvokeOwnedChange(pWidget,pData,onChange,pChangeUser,bChecked);
 }
 
-static int __xuiCheckCardSetCheckedInternal(xui_widget pWidget, xui_check_card_data_t* pData, int bChecked, int bNotify, int bFromGroup)
+static int __xuiCheckCardSetCheckedInternal(xui_widget pWidget, xui_check_card_data_t* pData, int bChecked, int bNotify)
 {
-	xui_widget pGroup;
 	int bOldChecked;
 	int iRet;
 
 	bChecked = (bChecked != 0);
-	pGroup = __xuiCheckCardResolveRadioGroup(pWidget, pData);
-	if ( !bFromGroup && (pGroup != NULL) ) {
-		if ( bChecked ) return xuiRadioGroupSetSelectedWidget(pGroup, pWidget);
-		if ( xuiRadioGroupGetSelectedWidget(pGroup) == pWidget ) {
-			return xuiRadioGroupSetSelectedWidget(pGroup, NULL);
-		}
-	}
 	if ( pData->bChecked == bChecked ) return XUI_OK;
 	bOldChecked = pData->bChecked;
 	pData->bChecked = bChecked;
@@ -235,21 +217,21 @@ static int __xuiCheckCardSetCheckedInternal(xui_widget pWidget, xui_check_card_d
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	if ( bNotify ) {
-		__xuiCheckCardNotify(pWidget, pData);
-		if ( !__xuiCheckCardDataAlive(pWidget, pData) ) return XUI_OK;
-	}
+	if ( bNotify ) __xuiCheckCardNotify(pWidget, pData);
 	return XUI_OK;
 }
 
 static int __xuiCheckCardActivate(xui_widget pWidget, xui_check_card_data_t* pData)
 {
+	xui_widget pGroup;
+
 	if ( (pData == NULL) || !xuiWidgetGetEffectiveEnabled(pWidget) ||
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
 		return XUI_OK;
 	}
-	return __xuiCheckCardSetCheckedInternal(pWidget, pData,
-		__xuiCheckCardResolveRadioGroup(pWidget, pData) != NULL ? 1 : !pData->bChecked, 1, 0);
+	pGroup = __xuiCheckCardResolveRadioGroup(pWidget);
+	if ( pGroup != NULL ) return xuiRadioGroupSetSelectedWidget(pGroup, pWidget);
+	return __xuiCheckCardSetCheckedInternal(pWidget, pData, !pData->bChecked, 1);
 }
 
 static int __xuiCheckCardAcceptPointerTarget(xui_widget pWidget,
@@ -287,14 +269,14 @@ static int __xuiCheckCardEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-		pData->bKeyboardActive = 0;
+		pData->iActivationKey = 0;
 		iRet = xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
 		if ( iRet != XUI_OK ) return iRet;
 		iRet = __xuiCheckCardSyncState(pWidget, pData);
 #if XUI_ENABLE_RADIO_GROUP
 		if ( iRet == XUI_OK && (pEvent->iType == XUI_EVENT_ENABLED_CHANGED ||
 		     pEvent->iType == XUI_EVENT_VISIBLE_CHANGED) ) {
-			xui_widget pGroup = __xuiCheckCardResolveRadioGroup(pWidget, pData);
+			xui_widget pGroup = __xuiCheckCardResolveRadioGroup(pWidget);
 			if ( pGroup != NULL ) iRet = xuiInternalRadioGroupSyncTabStops(pGroup);
 		}
 #endif
@@ -307,15 +289,15 @@ static int __xuiCheckCardEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	case XUI_EVENT_FOCUS:
 		return __xuiCheckCardSyncState(pWidget, pData);
 	case XUI_EVENT_BLUR:
-		pData->bKeyboardActive = 0;
+		pData->iActivationKey = 0;
 		return __xuiCheckCardSyncState(pWidget, pData);
 	case XUI_EVENT_ENABLED_CHANGED:
 	case XUI_EVENT_VISIBLE_CHANGED:
-		pData->bKeyboardActive = 0;
+		pData->iActivationKey = 0;
 		iRet = __xuiCheckCardSyncState(pWidget, pData);
 #if XUI_ENABLE_RADIO_GROUP
 		if ( iRet == XUI_OK ) {
-			xui_widget pGroup = __xuiCheckCardResolveRadioGroup(pWidget, pData);
+			xui_widget pGroup = __xuiCheckCardResolveRadioGroup(pWidget);
 			if ( pGroup != NULL ) iRet = xuiInternalRadioGroupSyncTabStops(pGroup);
 		}
 #endif
@@ -367,7 +349,8 @@ static int __xuiCheckCardEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	case XUI_EVENT_KEY_DOWN:
 		if ( (pEvent->pTarget == pWidget) &&
 		     ((pEvent->iKey == XUI_KEY_SPACE) || (pEvent->iKey == XUI_KEY_ENTER)) ) {
-			pData->bKeyboardActive = 1;
+			if ( pData->iActivationKey != 0 ) return XUI_EVENT_DISPATCH_STOP;
+			pData->iActivationKey = pEvent->iKey;
 			iRet = __xuiCheckCardSyncState(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
@@ -391,9 +374,8 @@ static int __xuiCheckCardEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		break;
 	case XUI_EVENT_KEY_UP:
 		if ( (pEvent->pTarget == pWidget) &&
-		     ((pEvent->iKey == XUI_KEY_SPACE) || (pEvent->iKey == XUI_KEY_ENTER)) &&
-		     pData->bKeyboardActive ) {
-			pData->bKeyboardActive = 0;
+		     pData->iActivationKey != 0 && pEvent->iKey == pData->iActivationKey ) {
+			pData->iActivationKey = 0;
 			iRet = __xuiCheckCardSyncState(pWidget, pData);
 			if ( iRet == XUI_OK ) iRet = __xuiCheckCardActivate(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
@@ -418,12 +400,40 @@ static int __xuiCheckCardDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw
 	return pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 
+static xui_rect_t __xuiCheckCardLocalRect(xui_widget pWidget)
+{
+	xui_rect_t tRect = xuiWidgetGetRect(pWidget);
+	tRect.fX = 0.0f;
+	tRect.fY = 0.0f;
+	return xuiInternalSnapRect(tRect);
+}
+
+static float __xuiCheckCardClampBorderWidth(xui_rect_t tRect, float fWidth)
+{
+	float fLimit = (tRect.fW < tRect.fH) ? tRect.fW : tRect.fH;
+	if ( fLimit <= 0.0f ) return 0.0f;
+	return (fWidth < fLimit) ? fWidth : fLimit;
+}
+
+static xui_rect_t __xuiCheckCardCornerRect(xui_rect_t tRect, float fBorderWidth, float fCornerSize)
+{
+	float fLimit;
+	float fCorner;
+
+	if ( tRect.fW <= 0.0f || tRect.fH <= 0.0f ) return (xui_rect_t){0};
+	fLimit = ((tRect.fW < tRect.fH) ? tRect.fW : tRect.fH) - 2.0f * fBorderWidth;
+	if ( fLimit < 0.0f ) fLimit = 0.0f;
+	fCorner = (fCornerSize < fLimit) ? fCornerSize : fLimit;
+	return (xui_rect_t){tRect.fW - fCorner - fBorderWidth, fBorderWidth, fCorner, fCorner};
+}
+
 static int __xuiCheckCardCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_check_card_data_t* pData;
 	xui_check_card_data_t tResolved;
 	xui_proxy pProxy;
 	xui_rect_t tRect;
+	xui_rect_t tCorner;
 	xui_vec2_t tA;
 	xui_vec2_t tB;
 	xui_vec2_t tC;
@@ -431,8 +441,6 @@ static int __xuiCheckCardCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	uint32_t iBorder;
 	float fBorderWidth;
 	float fCorner;
-	float fCornerMax;
-	float fCornerInset;
 	float fCornerRight;
 	float fCornerTop;
 	float fFocusWidth;
@@ -446,15 +454,9 @@ static int __xuiCheckCardCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
+	tRect = __xuiCheckCardLocalRect(pWidget);
+	if ( tRect.fW <= 0.0f || tRect.fH <= 0.0f ) return XUI_OK;
 	__xuiCheckCardResolve(pWidget, pData, &tResolved);
-	tRect = xuiWidgetGetRect(pWidget);
-	tRect.fX = 0.0f;
-	tRect.fY = 0.0f;
-	tRect = xuiInternalSnapRect(tRect);
-	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
-		memset(&pData->tCornerRect, 0, sizeof(pData->tCornerRect));
-		return XUI_OK;
-	}
 	bChecked = ((iStateId & XUI_CHECKCARD_STATE_CHECKED) != 0);
 	iBg = bChecked ? tResolved.iCheckedBackgroundColor : tResolved.iBackgroundColor;
 	if ( (iStateId & XUI_WIDGET_STATE_ACTIVE) != 0 ) iBg = tResolved.iActiveBackgroundColor;
@@ -462,27 +464,18 @@ static int __xuiCheckCardCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	iBorder = bChecked ? tResolved.iCheckedBorderColor : tResolved.iBorderColor;
 	if ( (iStateId & XUI_WIDGET_STATE_DISABLED) != 0 ) iBorder = tResolved.iDisabledBorderColor;
 	else if ( !bChecked && ((iStateId & XUI_WIDGET_STATE_HOVER) != 0) ) iBorder = tResolved.iHoverBorderColor;
-	fBorderWidth = bChecked ? tResolved.fCheckedBorderWidth : tResolved.fBorderWidth;
-	fMetricMax = (tRect.fW < tRect.fH) ? tRect.fW : tRect.fH;
-	if ( fMetricMax < 0.0f ) fMetricMax = 0.0f;
-	if ( fBorderWidth > fMetricMax ) fBorderWidth = fMetricMax;
+	fBorderWidth = __xuiCheckCardClampBorderWidth(tRect,
+		bChecked ? tResolved.fCheckedBorderWidth : tResolved.fBorderWidth);
 	iRet = __xuiCheckCardDrawRectFill(pProxy, pDraw, tRect, iBg);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiCheckCardDrawRectStroke(pProxy, pDraw, xuiInternalInsetRect(tRect, fBorderWidth * 0.5f), fBorderWidth, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
-	fCornerInset = (fBorderWidth > 0.0f) ? fBorderWidth : 0.0f;
-	fCornerMax = tRect.fW - fCornerInset * 2.0f;
-	if ( fCornerMax > tRect.fH - fCornerInset * 2.0f ) {
-		fCornerMax = tRect.fH - fCornerInset * 2.0f;
-	}
-	if ( fCornerMax < 0.0f ) fCornerMax = 0.0f;
-	fCorner = (tResolved.fCornerSize < fCornerMax) ? tResolved.fCornerSize : fCornerMax;
-	pData->tCornerRect = (xui_rect_t){tRect.fX + tRect.fW - fCorner - fCornerInset,
-		tRect.fY + fCornerInset, fCorner, fCorner};
-	if ( bChecked && fCorner > 0.0f && pProxy->drawTriangleFill != NULL ) {
-		fCornerRight = tRect.fX + tRect.fW - fCornerInset;
-		fCornerTop = tRect.fY + fCornerInset;
-		tA = (xui_vec2_t){fCornerRight - fCorner, fCornerTop};
+	if ( bChecked && pProxy->drawTriangleFill != NULL &&
+	     (tCorner = __xuiCheckCardCornerRect(tRect, fBorderWidth, tResolved.fCornerSize)).fW > 0.0f ) {
+		fCorner = tCorner.fW;
+		fCornerRight = tCorner.fX + fCorner;
+		fCornerTop = tCorner.fY;
+		tA = (xui_vec2_t){tCorner.fX, fCornerTop};
 		tB = (xui_vec2_t){fCornerRight, fCornerTop};
 		tC = (xui_vec2_t){fCornerRight, fCornerTop + fCorner};
 		iRet = pProxy->drawTriangleFill(pProxy, pDraw, tA, tB, tC, tResolved.iCornerColor);
@@ -670,7 +663,7 @@ static int __xuiCheckCardAccessibleNode(xui_widget pWidget, xui_accessible_node_
 
 	pData = __xuiCheckCardGetData(pWidget);
 	if ( (pData == NULL) || (pNode == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pGroup = __xuiCheckCardResolveRadioGroup(pWidget, pData);
+	pGroup = __xuiCheckCardResolveRadioGroup(pWidget);
 	pNode->iRole = (pGroup != NULL) ? XUI_ACCESSIBLE_ROLE_RADIO_BUTTON : XUI_ACCESSIBLE_ROLE_CHECKBOX;
 	pNode->sName = xuiWidgetGetAccessibleName(pWidget) != NULL ?
 		xuiWidgetGetAccessibleName(pWidget) : "Check card";
@@ -765,13 +758,23 @@ XUI_API int xuiCheckCardSetChange(xui_widget pWidget, xui_check_card_change_proc
 XUI_API int xuiCheckCardSetChecked(xui_widget pWidget, int bChecked)
 {
 	xui_check_card_data_t* pData = __xuiCheckCardGetData(pWidget);
-	return (pData != NULL) ? __xuiCheckCardSetCheckedInternal(pWidget, pData, bChecked, 0, 0) : XUI_ERROR_INVALID_ARGUMENT;
+	xui_widget pGroup;
+
+	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	pGroup = __xuiCheckCardResolveRadioGroup(pWidget);
+	if ( pGroup != NULL ) {
+		if ( bChecked ) return xuiRadioGroupSetSelectedWidget(pGroup, pWidget);
+		if ( xuiRadioGroupGetSelectedWidget(pGroup) == pWidget ) {
+			return xuiRadioGroupSetSelectedWidget(pGroup, NULL);
+		}
+	}
+	return __xuiCheckCardSetCheckedInternal(pWidget, pData, bChecked, 0);
 }
 
 XUI_API int xuiCheckCardSetCheckedFromGroup(xui_widget pWidget, int bChecked, int bNotify)
 {
 	xui_check_card_data_t* pData = __xuiCheckCardGetData(pWidget);
-	return (pData != NULL) ? __xuiCheckCardSetCheckedInternal(pWidget, pData, bChecked, bNotify, 1) : XUI_ERROR_INVALID_ARGUMENT;
+	return (pData != NULL) ? __xuiCheckCardSetCheckedInternal(pWidget, pData, bChecked, bNotify) : XUI_ERROR_INVALID_ARGUMENT;
 }
 
 int xuiInternalCheckCardNotifyFromGroup(xui_widget pWidget)
@@ -799,15 +802,12 @@ XUI_API int xuiCheckCardSetRadioGroup(xui_widget pWidget, xui_widget pGroup)
 
 	pData = __xuiCheckCardGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pOldGroup = __xuiCheckCardResolveRadioGroup(pWidget, pData);
 	pOldParent = xuiWidgetGetParent(pWidget);
+	pOldGroup = __xuiCheckCardIsRadioGroup(pWidget, pOldParent) ? pOldParent : NULL;
 	if ( pGroup == NULL ) {
-		if ( (pOldGroup != NULL) && (pOldParent == pOldGroup) ) {
+		if ( pOldGroup != NULL ) {
 			iRet = xuiInternalRadioGroupRemoveOption(pOldGroup, pWidget, 1);
 			if ( iRet != XUI_OK || !__xuiCheckCardDataAlive(pWidget, pData) ) return iRet;
-		}
-		pData->pRadioGroup = NULL;
-		if ( pOldGroup != NULL ) {
 			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 		}
 		return XUI_OK;
@@ -837,7 +837,6 @@ XUI_API int xuiCheckCardSetRadioGroup(xui_widget pWidget, xui_widget pGroup)
 			return iRet;
 		}
 	}
-	pData->pRadioGroup = pGroup;
 	if ( pOldGroup != pGroup ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	}
@@ -848,7 +847,7 @@ XUI_API int xuiCheckCardSetRadioGroup(xui_widget pWidget, xui_widget pGroup)
 XUI_API xui_widget xuiCheckCardGetRadioGroup(xui_widget pWidget)
 {
 	xui_check_card_data_t* pData = __xuiCheckCardGetData(pWidget);
-	return (pData != NULL) ? __xuiCheckCardResolveRadioGroup(pWidget, pData) : NULL;
+	return (pData != NULL) ? __xuiCheckCardResolveRadioGroup(pWidget) : NULL;
 }
 
 XUI_API int xuiCheckCardSetMetrics(xui_widget pWidget, float fBorderWidth, float fCheckedBorderWidth, float fCornerSize, float fFocusWidth)
@@ -944,7 +943,18 @@ XUI_API int xuiCheckCardGetStateColors(xui_widget pWidget, uint32_t* pDisabledBo
 XUI_API xui_rect_t xuiCheckCardGetCornerRect(xui_widget pWidget)
 {
 	xui_check_card_data_t* pData = __xuiCheckCardGetData(pWidget);
-	return (pData != NULL) ? pData->tCornerRect : (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+	xui_rect_t tRect;
+	float fBorderWidth;
+	float fCornerSize;
+
+	if ( pData == NULL ) return (xui_rect_t){0};
+	tRect = __xuiCheckCardLocalRect(pWidget);
+	fBorderWidth = pData->bChecked ? pData->fCheckedBorderWidth : pData->fBorderWidth;
+	fCornerSize = pData->fCornerSize;
+	(void)__xuiCheckCardStyleFloat(pWidget,
+		pData->bChecked ? "checkcard.border.checked_width" : "checkcard.border.width", &fBorderWidth);
+	(void)__xuiCheckCardStyleFloat(pWidget, "checkcard.corner.size", &fCornerSize);
+	return __xuiCheckCardCornerRect(tRect, __xuiCheckCardClampBorderWidth(tRect, fBorderWidth), fCornerSize);
 }
 
 XUI_API uint32_t xuiCheckCardGetState(xui_widget pWidget)
