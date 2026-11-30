@@ -13,6 +13,7 @@ typedef struct xui_image_data_t {
 	xui_surface pSurface;
 	xui_image_rect_t tSrc;
 	xui_image_rect_t tDst;
+	xui_vec2_t tNaturalSize;
 	uint32_t iColor;
 	uint32_t iSurfaceGeneration;
 	int iMode;
@@ -119,6 +120,8 @@ static xui_image_data_t* __xuiImageGetData(xui_widget pWidget)
 	return (xui_image_data_t*)xuiWidgetGetTypeData(pWidget);
 }
 
+static xui_vec2_t __xuiImageNaturalSize(xui_widget pWidget, xui_surface pSurface);
+
 static int __xuiImageSetSourceData(xui_widget pWidget, xui_image_rect_t tSource)
 {
 	xui_image_data_t* pData;
@@ -134,6 +137,7 @@ static int __xuiImageSetSourceData(xui_widget pWidget, xui_image_rect_t tSource)
 		return XUI_OK;
 	}
 	pData->tSrc = tSource;
+	if ( tSource.fW == 0.0f ) pData->tNaturalSize = __xuiImageNaturalSize(pWidget, pData->pSurface);
 	return xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
@@ -209,26 +213,26 @@ static int __xuiImageSurfaceDesc(xui_widget pWidget, xui_surface pSurface, xui_s
 	return pProxy->surfaceGetDesc(pProxy, pSurface, pDesc);
 }
 
-static xui_image_rect_t __xuiImageSourceRect(xui_widget pWidget, const xui_image_data_t* pData)
+static xui_vec2_t __xuiImageNaturalSize(xui_widget pWidget, xui_surface pSurface)
 {
 	xui_surface_desc_t tDesc;
-	xui_image_rect_t tSrc;
 
-	memset(&tSrc, 0, sizeof(tSrc));
-	if ( pData == NULL ) {
-		return tSrc;
-	}
-	if ( (pData->tSrc.fW > 0.0f) && (pData->tSrc.fH > 0.0f) ) {
-		return pData->tSrc;
-	}
-	if ( __xuiImageSurfaceDesc(pWidget, pData->pSurface, &tDesc) == XUI_OK &&
+	if ( __xuiImageSurfaceDesc(pWidget, pSurface, &tDesc) == XUI_OK &&
 	     tDesc.iWidth > 0 && tDesc.iHeight > 0 &&
 	     tDesc.iWidth <= (int)XUI_CONTEXT_MAX_VIEWPORT &&
 	     tDesc.iHeight <= (int)XUI_CONTEXT_MAX_VIEWPORT ) {
-		tSrc.fW = (float)tDesc.iWidth;
-		tSrc.fH = (float)tDesc.iHeight;
+		return (xui_vec2_t){(float)tDesc.iWidth, (float)tDesc.iHeight};
 	}
-	return tSrc;
+	return (xui_vec2_t){0};
+}
+
+static xui_image_rect_t __xuiImageSourceRect(xui_widget pWidget, const xui_image_data_t* pData)
+{
+	xui_vec2_t tSize;
+
+	if ( pData->tSrc.fW > 0.0f ) return pData->tSrc;
+	tSize = __xuiImageNaturalSize(pWidget, pData->pSurface);
+	return (xui_image_rect_t){0.0f, 0.0f, tSize.fX, tSize.fY};
 }
 
 static xui_rect_t __xuiImageSnapRect(float fX, float fY, float fW, float fH)
@@ -430,6 +434,7 @@ static int __xuiImageInit(xui_widget pWidget, void* pTypeData, const void* pCrea
 	}
 	pData->bSurfaceGenerationValid = __xuiImageReadSurfaceGeneration(pWidget,
 		pData->pSurface, &pData->iSurfaceGeneration);
+	if ( pData->tSrc.fW == 0.0f ) pData->tNaturalSize = __xuiImageNaturalSize(pWidget, pData->pSurface);
 	iRet = xuiWidgetSetFocusable(pWidget, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	return xuiWidgetSetTabStop(pWidget, 0);
@@ -439,6 +444,7 @@ static int __xuiImageUpdate(xui_widget pWidget, float fDelta, void* pUser)
 {
 	xui_image_data_t* pData;
 	uint32_t iGeneration;
+	uint32_t iDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
 	int bValid;
 
 	(void)fDelta;
@@ -456,7 +462,14 @@ static int __xuiImageUpdate(xui_widget pWidget, float fDelta, void* pUser)
 	}
 	pData->iSurfaceGeneration = iGeneration;
 	pData->bSurfaceGenerationValid = 1;
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( pData->tSrc.fW == 0.0f ) {
+		xui_vec2_t tSize = __xuiImageNaturalSize(pWidget, pData->pSurface);
+		if ( tSize.fX != pData->tNaturalSize.fX || tSize.fY != pData->tNaturalSize.fY ) {
+			pData->tNaturalSize = tSize;
+			iDirty |= XUI_WIDGET_DIRTY_LAYOUT;
+		}
+	}
+	return xuiWidgetInvalidate(pWidget, iDirty);
 }
 
 static void __xuiImageDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
@@ -618,6 +631,7 @@ XUI_API int xuiImageSetSurface(xui_widget pWidget, xui_surface pSurface)
     if(surfaceStatus!=XUI_OK)return surfaceStatus;
 	pData->bSurfaceGenerationValid = __xuiImageReadSurfaceGeneration(pWidget,
 		pData->pSurface, &pData->iSurfaceGeneration);
+	if ( pData->tSrc.fW == 0.0f ) pData->tNaturalSize = __xuiImageNaturalSize(pWidget, pData->pSurface);
 	return xuiInternalSurfaceSlotEnd(&surfaceUpdate,true,xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER));
 }
 

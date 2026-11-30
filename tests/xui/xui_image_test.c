@@ -37,6 +37,8 @@ typedef struct xui_image_test_state_t {
 	xui_proxy_t tProxy;
 } xui_image_test_state_t;
 
+static int g_iSurfaceDrops;
+
 static int __xuiImageTestSurfaceValid(xui_surface pSurface)
 {
 	return (pSurface != NULL) && (pSurface->iMagic == XUI_TEST_SURFACE_MAGIC);
@@ -227,6 +229,7 @@ static void __xuiImageTestSurfaceDestroy(xui_proxy pProxy, xui_surface pSurface)
 {
 	(void)pProxy;
 	if ( __xuiImageTestSurfaceValid(pSurface) ) {
+		++g_iSurfaceDrops;
 		pSurface->iMagic = 0;
 		xrtFree(pSurface);
 	}
@@ -785,9 +788,41 @@ int main(void)
 		XUI_TEST_CHECK(iRet == XUI_OK, "source surface update");
 		iRet = xuiUpdate(pContext, 0.016f);
 		XUI_TEST_CHECK(iRet == XUI_OK, "update after source surface update");
+		XUI_TEST_CHECK((xuiWidgetGetDirtyFlags(pImage) & XUI_WIDGET_DIRTY_LAYOUT) == 0u,
+			"pixel-only source change does not invalidate layout");
 		iRet = xuiRenderPrepare(pContext);
 		XUI_TEST_CHECK(iRet == XUI_OK, "render prepare after source surface update");
 		XUI_TEST_CHECK(pCache->iDrawCount > iDrawCount, "source generation invalidates image cache");
+		iDrawCount = pCache->iDrawCount;
+		XUI_TEST_CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+			xuiWidgetGetCacheSurface(pImage, xuiWidgetGetStateId(pImage)) == pCache &&
+			pCache->iDrawCount == iDrawCount, "unchanged generation reuses the cache without drawing");
+	}
+	{
+		xui_widget pHost = NULL;
+		xui_widget pAuto = NULL;
+		const xui_vec2_t tUnbounded = {XUI_LAYOUT_UNBOUNDED, XUI_LAYOUT_UNBOUNDED};
+		XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pHost) == XUI_OK &&
+			xuiWidgetAddChild(pRoot, pHost) == XUI_OK &&
+			xuiWidgetSetRect(pHost, (xui_rect_t){0, 110, 120, 50}) == XUI_OK &&
+			xuiWidgetSetLayoutType(pHost, XUI_LAYOUT_OVERLAY) == XUI_OK &&
+			xuiImageCreate(pContext, &pAuto, &tDesc) == XUI_OK &&
+			xuiWidgetAddChild(pHost, pAuto) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			__xuiImageRectEq(xuiWidgetGetRect(pAuto), 0, 0, 64, 32), "content-sized natural image before resize");
+		pSource->tDesc.iWidth = 48;
+		pSource->tDesc.iHeight = 24;
+		++pSource->iGeneration;
+		XUI_TEST_CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK &&
+			xuiWidgetMeasureContent(pAuto, tUnbounded, &tMeasured) == XUI_OK &&
+			tMeasured.fX == 48 && tMeasured.fY == 24 && xuiLayout(pContext) == XUI_OK &&
+			__xuiImageRectEq(xuiWidgetGetRect(pAuto), 0, 0, 48, 24), "surface resize refreshes content-sized layout");
+		XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK &&
+			__xuiImageRectEq(pCache->tLastSrc, 0, 0, 48, 24), "surface resize refreshes the sampled rectangle");
+		pSource->tDesc.iWidth = 64;
+		pSource->tDesc.iHeight = 32;
+		++pSource->iGeneration;
+		XUI_TEST_CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK, "restore the source dimensions");
+		XUI_TEST_CHECK(xuiWidgetDestroyChecked(pHost) == XUI_OK, "destroy content-sized image fixture");
 	}
 
 	iRet = xuiImageSetSourceRect(pImage, 8.0f, 4.0f, 32.0f, 20.0f);
@@ -798,6 +833,14 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "render prepare source");
 	XUI_TEST_CHECK(__xuiImageRectEq(pCache->tLastSrc, 8.0f, 4.0f, 24.0f, 16.0f), "source src");
 	XUI_TEST_CHECK(__xuiImageRectEq(pCache->tLastDst, 38.0f, 32.0f, 24.0f, 16.0f), "source dst");
+	pSource->tDesc.iWidth = 48;
+	++pSource->iGeneration;
+	XUI_TEST_CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK &&
+		(xuiWidgetGetDirtyFlags(pImage) & XUI_WIDGET_DIRTY_LAYOUT) == 0u &&
+		xuiWidgetMeasureContent(pImage, (xui_vec2_t){XUI_LAYOUT_UNBOUNDED, XUI_LAYOUT_UNBOUNDED}, &tMeasured) == XUI_OK &&
+		tMeasured.fX == 24 && tMeasured.fY == 16, "surface resize does not remeasure an explicit crop");
+	pSource->tDesc.iWidth = 64;
+	++pSource->iGeneration;
 
 	iRet = xuiImageClearSource(pImage);
 	XUI_TEST_CHECK(iRet == XUI_OK, "clear source");
@@ -886,13 +929,20 @@ int main(void)
 	XUI_TEST_CHECK(__xuiImageRectEq(xuiImageGetSource(pImage), 8.0f, 4.0f, 24.0f, 16.0f) &&
 		__xuiImageRectEq(xuiImageGetDrawRect(pImage), 0.0f, 0.0f, 0.0f, 0.0f),
 		"without a surface the configured source is retained but there is no draw geometry");
+	{
+		int iChildren = xuiWidgetGetChildCount(pRoot);
+		int iDrops = g_iSurfaceDrops;
+		XUI_TEST_CHECK(xuiWidgetDestroyChecked(pTopLeft) == XUI_OK &&
+			xuiWidgetGetChildCount(pRoot) == iChildren - 1 && g_iSurfaceDrops == iDrops + 1,
+			"destroy detaches the image and releases its cache but not its borrowed surface");
+	}
 
 cleanup:
-	if ( pSource != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pSource);
-	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
+	}
+	if ( pSource != NULL ) {
+		tState.tProxy.surfaceDestroy(&tState.tProxy, pSource);
 	}
 	if ( iFailed ) {
 		return 1;
