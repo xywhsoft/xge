@@ -18,7 +18,7 @@
 | `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `radio`, `indicator_pixel` |
 | `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `radio`, `check_card` |
 | `TOGGLE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `toggle`, `indicator_pixel` |
-| `LABEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `label`, `text_consumer_display`, `text_dpi` |
+| `LABEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `label`, `text_consumer_display`, `text_dpi`, `accessibility` |
 | `HYPERLINK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `hyperlink`, `text_consumer_display`, `text_dpi` |
 | `IMAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `image`, `image_icon_pixel` |
 | `QRCODE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `qrcode` |
@@ -71,9 +71,9 @@
 | `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `msgbox`, `dialog_large_tree_perf` |
 | `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `msgtip`, `text_consumer_display` |
 | `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `toast`, `text_consumer_display` |
-| `CHART` | 待查 | `chart`, `chart_breadcrumb_keyboard` |
-| `FLOW_GRAPH` | 待查 | `flow_graph_widget`, `flow_graph_scale` |
-| `WORKFLOW` | 待查 | `workflow_widget`, `workflow_interaction` |
-| `INVENTORY_GRID` | 待查 | `inventory_grid` |
-| `VIRTUAL_JOYSTICK` | 待查 | `virtual_joystick` |
-| `WEBVIEW` | 待查 | `webview_widget`, `webview_capture`, `webview_disabled` |
+| `CHART` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `chart`, `chart_audit`, `chart_breadcrumb_keyboard` |
+| `FLOW_GRAPH` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `flow_graph_widget`, `flow_graph_scale` |
+| `WORKFLOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `workflow_widget`, `workflow_interaction` |
+| `INVENTORY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `inventory_grid` |
+| `VIRTUAL_JOYSTICK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `virtual_joystick` |
+| `WEBVIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `webview_widget`, `webview_capture`, `webview_disabled` |
