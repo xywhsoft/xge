@@ -14,12 +14,12 @@
 | `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop` |
 | `BUTTON` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `button`, `button_pixel` |
 | `CHECKBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `checkbox`, `indicator_pixel` |
-| `CHECK_CARD` | 待查 | `check_card` |
+| `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `check_card` |
 | `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `radio`, `indicator_pixel` |
-| `RADIO_GROUP` | 待查 | `radio`, `check_card` |
+| `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `radio`, `check_card` |
 | `TOGGLE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `toggle`, `indicator_pixel` |
-| `LABEL` | 待查 | `label`, `text_consumer_display` |
-| `HYPERLINK` | 待查 | `hyperlink`, `text_consumer_display` |
+| `LABEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `label`, `text_consumer_display`, `text_dpi` |
+| `HYPERLINK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `hyperlink`, `text_consumer_display`, `text_dpi` |
 | `IMAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `image`, `image_icon_pixel` |
 | `QRCODE` | 待查 | `qrcode` |
 | `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md) | `separator` |
@@ -37,7 +37,7 @@
 | `DOCUMENT` | 待查 | `document`, `document_context`, `document_scale` |
 | `DOCUMENT_VIEW` | 待查 | `document_view_portability`, `document_renderer` |
 | `DOCUMENT_EDITOR` | 待查 | `document_editor`, `document_native_clipboard` |
-| `BREADCRUMB` | 待查 | `breadcrumb`, `chart_breadcrumb_keyboard` |
+| `BREADCRUMB` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `breadcrumb`, `chart_breadcrumb_keyboard` |
 | `PANEL` | 待查 | `panel` |
 | `CANVAS` | 待查 | `canvas` |
 | `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `page` |
@@ -60,8 +60,8 @@
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `menu` |
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `menubar`, `menubar_pixel` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `popup`, `popup_focus`, `native_popup_matrix` |
-| `TOOLBAR` | 待查 | `toolbar`, `toolbar_pixel` |
-| `STATUSBAR` | 待查 | `statusbar` |
+| `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `toolbar`, `toolbar_pixel` |
+| `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `statusbar` |
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `combobox` |
 | `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `cascader` |
 | `COLOR_PICKER` | 待查 | `color_picker` |
