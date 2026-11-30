@@ -42,6 +42,27 @@ static int editor(xui_context context,xui_widget root,const char* text,xui_widge
     if(result==XUI_OK)result=xuiWidgetAddChild(root,*out);
     return result;
 }
+
+static bool rejectedScopeMove(xui_widget editor, xui_code_find_scope next)
+{
+    xallocationbudget* budget=NULL;
+    xallocationscope scope={0};
+    xallocationbudgetinfo info={.Size=sizeof(info)};
+    if(!xrtAllocationBudgetCreate(1,&budget))return false;
+    if(!xrtAllocationBudgetEnter(budget,&scope)){
+        xrtAllocationBudgetFree(budget);
+        return false;
+    }
+    int move=xuiCodeEditSetFindScope(editor,next);
+    xerror* error=xrtTakeError();
+    bool checked=xrtAllocationBudgetLeave(&scope) && xrtAllocationBudgetInfo(budget,&info);
+    xrtAllocationBudgetFree(budget);
+    bool rejected=checked && move==XUI_ERROR_OUT_OF_MEMORY && info.Rejections>0 &&
+        info.LiveCount==0 && xrtErrorKind(error)==XERR_MEMORY;
+    xrtErrorFree(error);
+    return rejected;
+}
+
 static void destroyScope(xui_code_find_scope scope,xui_widget editor,const xui_code_find_result_t* result,void* user)
 {(void)editor;(void)result;*(int*)user=0;xuiCodeFindScopeDestroy(scope);*(int*)user=result->iEnd>result->iStart;}
 
@@ -134,12 +155,7 @@ int main(void)
     CHECK(xuiCodeFindScopeGetEditor(scope,0)==a && xuiContextGetCodeFindScope(context,a)==scope);
     CHECK(xuiContextGetCodeFindScope(other,a)==NULL && xrtErrorKind(xrtGetError())==XERR_ARGUMENT);
     xrtClearError();
-    CHECK(xrtMemDebugFailAfter(0));
-    int move=xuiCodeEditSetFindScope(a,next);
-    bool allocationFailed=xrtMemDebugFailTriggered();
-    xrtMemDebugFailClear();
-    CHECK(move==XUI_ERROR_OUT_OF_MEMORY && allocationFailed && xrtErrorKind(xrtGetError())==XERR_MEMORY);
-    xrtClearError();
+    CHECK(rejectedScopeMove(a,next));
     CHECK(xuiContextGetCodeFindScope(context,a)==scope && xuiCodeFindScopeGetEditorCount(next)==0);
     CHECK(xuiCodeFindScopeSetEditorName(scope,a,"one.c")==XUI_OK && xuiCodeEditSetFindScope(a,scope)==XUI_OK &&
           !strcmp(xuiCodeFindScopeGetEditorName(scope,0),"one.c"));
