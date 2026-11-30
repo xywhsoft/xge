@@ -40,8 +40,8 @@
 | `BREADCRUMB` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `breadcrumb`, `chart_breadcrumb_keyboard` |
 | `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `panel` |
 | `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `canvas` |
-| `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `page` |
-| `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `carousel` |
+| `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `page`, `carousel`, `native_accessibility` |
+| `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `carousel`, `native_accessibility` |
 | `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十四批嵌套滚动折叠区段与输入) | `accordion` |
 | `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
 | `TABS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `tabs`, `run_tabs_win32_audit.ps1` |
@@ -57,11 +57,11 @@
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `property_grid`, `grid_focus` |
 | `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第九批基础激活消息视口和编辑器验收缺口) | `message_list`, `message_list_audit`, `message_document` |
 | `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `timeline_view` |
-| `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `menu`, `run_menu_interaction_audit.ps1` |
-| `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1` |
+| `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `menu`, `run_menu_interaction_audit.ps1` |
+| `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix` |
-| `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `toolbar`, `toolbar_pixel` |
-| `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `statusbar` |
+| `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` |
+| `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `statusbar` |
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `combobox`, `popup_focus` |
 | `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `cascader`, `cascader_interaction` |
 | `COLOR_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `color_picker` |
