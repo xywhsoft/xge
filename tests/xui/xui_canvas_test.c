@@ -31,7 +31,132 @@ static int __xuiCanvasRender(xui_context pContext, xui_surface pTarget)
 	return xuiRender(pContext, pTarget, &tFullRect, 1);
 }
 
-int main(void)
+static xui_surface_get_generation_proc onTestGeneration;
+static xui_surface pMissedGenerationSurface;
+
+enum {
+	XUI_CANVAS_TEST_PEN_BOUNDS,
+	XUI_CANVAS_TEST_FRAME_SCROLL,
+	XUI_CANVAS_TEST_GENERATION
+};
+
+static int __xuiCanvasMissGenerationOnce(xui_proxy pProxy, xui_surface pSurface, uint32_t* pGeneration)
+{
+	if ( pSurface == pMissedGenerationSurface ) {
+		pMissedGenerationSurface = NULL;
+		return XUI_ERROR_BUSY;
+	}
+	return onTestGeneration(pProxy, pSurface, pGeneration);
+}
+
+static int __xuiCanvasViewportRegression(int iCase)
+{
+	xui_test_proxy_state_t tState;
+	xui_context pContext = NULL;
+	xui_widget pRoot, pCanvas, pViewport;
+	xui_surface pSurface, pCache;
+	xui_rect_t tWorld, tSrc, tDst;
+	int iFailed = 0;
+	int iDrawCount;
+	float fX, fY;
+
+	xuiTestProxyInit(&tState);
+	onTestGeneration = tState.tProxy.surfaceGetGeneration;
+	tState.tProxy.surfaceGetGeneration = __xuiCanvasMissGenerationOnce;
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
+		xuiInputViewport(pContext, 360, 240) == XUI_OK, "viewport regression context");
+	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
+		xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetSetLayoutType(pRoot, XUI_LAYOUT_MANUAL) == XUI_OK &&
+		xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 360, 240}) == XUI_OK &&
+		xuiCanvasCreate(pContext, &pCanvas, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pCanvas) == XUI_OK &&
+		xuiWidgetSetRect(pCanvas, (xui_rect_t){12, 16, 180, 140}) == XUI_OK,
+		"viewport regression layout");
+	pViewport = xuiCanvasGetViewportWidget(pCanvas);
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pViewport, (xui_thickness_t){5, 7, 9, 11}) == XUI_OK &&
+		xuiCanvasSetPen(pCanvas, 1, 5, XUI_COLOR_WHITE) == XUI_OK &&
+		(iCase != XUI_CANVAS_TEST_PEN_BOUNDS || xuiCanvasSetCanvasSize(pCanvas, 60, 40) == XUI_OK) &&
+		xuiRenderPrepare(pContext) == XUI_OK, "prepare padded canvas viewport");
+	pSurface = xuiCanvasGetSurface(pCanvas);
+	pCache = xuiWidgetGetCacheSurface(pViewport, xuiWidgetGetStateId(pViewport));
+	XUI_TEST_CHECK(pSurface && pCache, "padded viewport has backing and cache surfaces");
+	tWorld = xuiWidgetGetWorldRect(pViewport);
+
+	if ( iCase == XUI_CANVAS_TEST_PEN_BOUNDS ) {
+		tSrc = xuiTestSurfaceGetLastSrc(pCache);
+		tDst = xuiTestSurfaceGetLastDst(pCache);
+		XUI_TEST_CHECK(tSrc.fX == 0 && tSrc.fY == 0 && tSrc.fW == 60 && tSrc.fH == 40 &&
+			tDst.fX == 5 && tDst.fY == 7 && tDst.fW == 60 && tDst.fH == 40,
+			"viewport blit stops at the backing surface edges");
+		const int points[][2] = {{4, 17}, {15, 6}, {65, 17}, {15, 47}};
+		for ( size_t i = 0; i < sizeof(points) / sizeof(points[0]); ++i ) {
+			int x = (int)tWorld.fX + points[i][0];
+			int y = (int)tWorld.fY + points[i][1];
+			iDrawCount = xuiCanvasGetDrawCount(pCanvas);
+			XUI_TEST_CHECK(xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT,
+				XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+				xuiGetPointerCapture(pContext) == NULL && xuiCanvasGetDrawCount(pCanvas) == iDrawCount,
+				"padding and blank area cannot start a pen stroke");
+			XUI_TEST_CHECK(xuiInputPointerUp(pContext, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK, "release pointer outside the backing surface");
+		}
+		int x = (int)tWorld.fX + 64, y = (int)tWorld.fY + 46;
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT,
+			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pViewport, "last visible pixel can start a stroke");
+		xuiTestProxyGetLastPoint(&tState, &fX, &fY);
+		XUI_TEST_CHECK(fX == 59 && fY == 39, "pen starts at the last backing surface pixel");
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "release pen at the backing surface edge");
+	} else if ( iCase == XUI_CANVAS_TEST_FRAME_SCROLL ) {
+		XUI_TEST_CHECK(xuiScrollFrameSetOffset(xuiCanvasGetFrameWidget(pCanvas), 20.4f, 10.6f) == XUI_OK &&
+			xuiRenderPrepare(pContext) == XUI_OK, "prepare after direct frame scroll");
+		tSrc = xuiTestSurfaceGetLastSrc(pCache);
+		tDst = xuiTestSurfaceGetLastDst(pCache);
+		XUI_TEST_CHECK(tSrc.fX == 20 && tSrc.fY == 11, "direct frame scroll updates the cached source");
+		xuiTestSurfaceReset(pCache);
+		XUI_TEST_CHECK(xuiScrollFrameSetOffset(xuiCanvasGetFrameWidget(pCanvas), 20.1f, 11.2f) == XUI_OK &&
+			xuiRenderPrepare(pContext) == XUI_OK && xuiTestSurfaceGetDrawCount(pCache) == 0,
+			"direct frame scroll within the same snapped pixel reuses the cache");
+		int x = (int)(tWorld.fX + tDst.fX) + 7, y = (int)(tWorld.fY + tDst.fY) + 9;
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT,
+			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pViewport, "pen starts over the scrolled image");
+		xuiTestProxyGetLastPoint(&tState, &fX, &fY);
+		XUI_TEST_CHECK(fX == tSrc.fX + 7 && fY == tSrc.fY + 9, "pen and image use the same snapped offset");
+		XUI_TEST_CHECK(xuiWidgetSetVisible(pRoot, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL,
+			"hiding an ancestor releases the canvas pen");
+		xuiTestSurfaceReset(pCache);
+		XUI_TEST_CHECK(xuiScrollFrameSetOffset(xuiCanvasGetFrameWidget(pCanvas), 31, 29) == XUI_OK &&
+			xuiRenderPrepare(pContext) == XUI_OK && xuiTestSurfaceGetDrawCount(pCache) == 0,
+			"hidden canvas does not repaint");
+		XUI_TEST_CHECK(xuiWidgetSetVisible(pRoot, 1) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+			"prepare canvas after showing ancestor");
+		tSrc = xuiTestSurfaceGetLastSrc(xuiWidgetGetCacheSurface(pViewport, xuiWidgetGetStateId(pViewport)));
+		XUI_TEST_CHECK(tSrc.fX == 31 && tSrc.fY == 29, "first visible frame uses the latest scrolled image");
+	} else {
+		xuiTestSurfaceReset(pCache);
+		XUI_TEST_CHECK(tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pSurface,
+			(xui_rect_i_t){0, 0, 1, 1}, NULL, 0) == XUI_OK, "external canvas mutation");
+		pMissedGenerationSurface = pSurface;
+		XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && !pMissedGenerationSurface &&
+			xuiTestSurfaceGetDrawCount(pCache) == 0, "one generation query is missed");
+		XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK &&
+			xuiTestSurfaceGetDrawCount(pCache) > 0, "recovered generation query refreshes the stale viewport");
+		xuiTestSurfaceReset(pCache);
+		XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && xuiTestSurfaceGetDrawCount(pCache) == 0,
+			"unchanged generation reuses the refreshed cache");
+	}
+
+cleanup:
+	pMissedGenerationSurface = NULL;
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed;
+}
+
+static int __xuiCanvasBasics(void)
 {
 	xui_test_proxy_state_t tState;
 	xui_context pContext;
@@ -512,6 +637,15 @@ cleanup:
 	if ( iFailed ) {
 		return 1;
 	}
-	printf("xui_canvas_test passed\n");
 	return 0;
+}
+
+int main(void)
+{
+	int iFailed = __xuiCanvasBasics();
+	iFailed |= __xuiCanvasViewportRegression(XUI_CANVAS_TEST_PEN_BOUNDS);
+	iFailed |= __xuiCanvasViewportRegression(XUI_CANVAS_TEST_FRAME_SCROLL);
+	iFailed |= __xuiCanvasViewportRegression(XUI_CANVAS_TEST_GENERATION);
+	if ( !iFailed ) printf("xui_canvas_test passed\n");
+	return iFailed;
 }

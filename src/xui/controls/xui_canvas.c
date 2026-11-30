@@ -38,6 +38,7 @@ typedef struct xui_canvas_data_t {
 	uint32_t iPenColor;
 	uint32_t iViewportBackgroundColor;
 	uint32_t iViewportBorderColor;
+	xui_vec2_t tPreparedOffset;
 	int bViewportStyleSeen;
 } xui_canvas_data_t;
 
@@ -85,11 +86,6 @@ static int __xuiCanvasDescValid(const xui_canvas_desc_t* pDesc)
 static int __xuiCanvasAlpha(uint32_t iColor)
 {
 	return (int)(iColor & 0xffu);
-}
-
-static float __xuiCanvasMaxFloat(float fA, float fB)
-{
-	return (fA > fB) ? fA : fB;
 }
 
 static int __xuiCanvasToIntSize(float fValue)
@@ -176,45 +172,20 @@ static int __xuiCanvasInvalidateViewport(xui_canvas_data_t* pData)
 	return xuiWidgetInvalidate(pData->pViewport, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
+static int __xuiCanvasReadSurfaceGeneration(xui_widget pWidget,
+	const xui_canvas_data_t* pData, uint32_t* pGeneration)
+{
+	if ( pData->pSurface == NULL ) return 0;
+	xui_proxy pProxy = __xuiCanvasProxy(pWidget);
+	return pProxy != NULL && pProxy->surfaceGetGeneration != NULL &&
+		pProxy->surfaceGetGeneration(pProxy, pData->pSurface, pGeneration) == XUI_OK;
+}
+
 static void __xuiCanvasRememberSurfaceGeneration(xui_widget pWidget,
 	xui_canvas_data_t* pData)
 {
-	xui_proxy pProxy;
-	uint32_t iGeneration;
-
-	if ( (pWidget == NULL) || (pData == NULL) || (pData->pSurface == NULL) ) {
-		if ( pData != NULL ) pData->bSurfaceGenerationValid = 0;
-		return;
-	}
-	pProxy = __xuiCanvasProxy(pWidget);
-	if ( (pProxy == NULL) || (pProxy->surfaceGetGeneration == NULL) ||
-	     (pProxy->surfaceGetGeneration(pProxy, pData->pSurface, &iGeneration) != XUI_OK) ) {
-		pData->bSurfaceGenerationValid = 0;
-		return;
-	}
-	pData->iSurfaceGeneration = iGeneration;
-	pData->bSurfaceGenerationValid = 1;
-}
-
-static int __xuiCanvasSyncSurfaceGeneration(xui_widget pWidget,
-	xui_canvas_data_t* pData)
-{
-	xui_proxy pProxy;
-	uint32_t iGeneration;
-	int bChanged;
-
-	if ( (pWidget == NULL) || (pData == NULL) || (pData->pSurface == NULL) ) return 0;
-	pProxy = __xuiCanvasProxy(pWidget);
-	if ( (pProxy == NULL) || (pProxy->surfaceGetGeneration == NULL) ||
-	     (pProxy->surfaceGetGeneration(pProxy, pData->pSurface, &iGeneration) != XUI_OK) ) {
-		pData->bSurfaceGenerationValid = 0;
-		return 0;
-	}
-	bChanged = pData->bSurfaceGenerationValid &&
-		pData->iSurfaceGeneration != iGeneration;
-	pData->iSurfaceGeneration = iGeneration;
-	pData->bSurfaceGenerationValid = 1;
-	return bChanged;
+	pData->bSurfaceGenerationValid = __xuiCanvasReadSurfaceGeneration(pWidget, pData,
+		&pData->iSurfaceGeneration);
 }
 
 static int __xuiCanvasGetSnappedOffset(const xui_canvas_data_t* pData,
@@ -239,18 +210,34 @@ static int __xuiCanvasPreparePaint(xui_widget pWidget)
 {
 	xui_canvas_data_t* pData = __xuiCanvasGetData(pWidget);
 	xui_canvas_viewport_colors_t tResolved;
-	int bInvalidate;
+	xui_vec2_t tOffset;
+	uint32_t iGeneration;
+	int bHaveGeneration;
+	int iRet;
+
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	iRet = __xuiCanvasGetSnappedOffset(pData, &tOffset.fX, &tOffset.fY);
+	if ( iRet != XUI_OK ) return iRet;
 	tResolved = __xuiCanvasResolveViewportColors(pWidget, pData);
-	bInvalidate = __xuiCanvasSyncSurfaceGeneration(pWidget, pData);
+	bHaveGeneration = __xuiCanvasReadSurfaceGeneration(pWidget, pData, &iGeneration);
+	/* Programmatic frame scrolling can change the offset without a callback. */
 	if ( !pData->bViewportStyleSeen || pData->iViewportBackgroundColor != tResolved.iBackgroundColor ||
-	     pData->iViewportBorderColor != tResolved.iBorderColor ) {
-		pData->bViewportStyleSeen = 1;
-		pData->iViewportBackgroundColor = tResolved.iBackgroundColor;
-		pData->iViewportBorderColor = tResolved.iBorderColor;
-		bInvalidate = 1;
+	     pData->iViewportBorderColor != tResolved.iBorderColor ||
+	     pData->tPreparedOffset.fX != tOffset.fX || pData->tPreparedOffset.fY != tOffset.fY ||
+	     (bHaveGeneration && (!pData->bSurfaceGenerationValid || pData->iSurfaceGeneration != iGeneration)) ) {
+		iRet = __xuiCanvasInvalidateViewport(pData);
+		if ( iRet != XUI_OK ) return iRet;
 	}
-	return bInvalidate ? __xuiCanvasInvalidateViewport(pData) : XUI_OK;
+	pData->bViewportStyleSeen = 1;
+	pData->iViewportBackgroundColor = tResolved.iBackgroundColor;
+	pData->iViewportBorderColor = tResolved.iBorderColor;
+	pData->tPreparedOffset = tOffset;
+	/* A missed query must not discard the last known generation. */
+	if ( bHaveGeneration ) {
+		pData->iSurfaceGeneration = iGeneration;
+		pData->bSurfaceGenerationValid = 1;
+	}
+	return XUI_OK;
 }
 
 static int __xuiCanvasHealth(xui_widget widget)
@@ -456,6 +443,14 @@ static void __xuiCanvasFrameChanged(xui_widget pFrame, float fOffsetX, float fOf
 	(void)__xuiCanvasInvalidateViewport(pData);
 }
 
+static xui_rect_t __xuiCanvasVisibleSource(const xui_canvas_data_t* pData,
+	xui_rect_t tViewport, float fOffsetX, float fOffsetY)
+{
+	return xuiInternalRectIntersect(
+		(xui_rect_t){fOffsetX, fOffsetY, tViewport.fW, tViewport.fH},
+		(xui_rect_t){0, 0, pData->fCanvasWidth, pData->fCanvasHeight});
+}
+
 static int __xuiCanvasViewportRenderOperation(xui_widget pViewport, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_widget pWidget;
@@ -486,15 +481,10 @@ static int __xuiCanvasViewportRenderOperation(xui_widget pViewport, xui_draw_con
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiCanvasGetSnappedOffset(pData, &fOffsetX, &fOffsetY);
 	if ( iRet != XUI_OK ) return iRet;
-	tSrc = (xui_rect_t){fOffsetX, fOffsetY, tViewport.fW, tViewport.fH};
-	tDst = tViewport;
-	if ( tSrc.fX < 0.0f ) tSrc.fX = 0.0f;
-	if ( tSrc.fY < 0.0f ) tSrc.fY = 0.0f;
-	if ( (tSrc.fX + tSrc.fW) > pData->fCanvasWidth ) tSrc.fW = __xuiCanvasMaxFloat(0.0f, pData->fCanvasWidth - tSrc.fX);
-	if ( (tSrc.fY + tSrc.fH) > pData->fCanvasHeight ) tSrc.fH = __xuiCanvasMaxFloat(0.0f, pData->fCanvasHeight - tSrc.fY);
-	if ( (tSrc.fW > 0.0f) && (tSrc.fH > 0.0f) && (pProxy->drawSurface != NULL) ) {
-		tDst.fW = tSrc.fW;
-		tDst.fH = tSrc.fH;
+	tSrc = __xuiCanvasVisibleSource(pData, tViewport, fOffsetX, fOffsetY);
+	if ( (tSrc.fW > 0) && (tSrc.fH > 0) && (pProxy->drawSurface != NULL) ) {
+		tDst = (xui_rect_t){tViewport.fX + tSrc.fX - fOffsetX,
+			tViewport.fY + tSrc.fY - fOffsetY, tSrc.fW, tSrc.fH};
 		iRet = pProxy->drawSurface(pProxy, pDraw, pData->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -514,7 +504,7 @@ static int __xuiCanvasViewportRender(xui_widget viewport,xui_draw_context draw,u
 }
 
 static int __xuiCanvasEventToContent(xui_canvas_data_t* pData,
-	const xui_event_t* pEvent, xui_vec2_t* pPoint)
+	const xui_event_t* pEvent, xui_vec2_t* pPoint, int* pInside)
 {
 	xui_rect_t tViewport;
 	xui_rect_t tContent;
@@ -530,6 +520,11 @@ static int __xuiCanvasEventToContent(xui_canvas_data_t* pData,
 	if ( iRet != XUI_OK ) return iRet;
 	*pPoint = (xui_vec2_t){pEvent->fX - tViewport.fX - tContent.fX + fOffsetX,
 		pEvent->fY - tViewport.fY - tContent.fY + fOffsetY};
+	if ( pInside != NULL ) {
+		xui_rect_t tSrc = __xuiCanvasVisibleSource(pData, tContent, fOffsetX, fOffsetY);
+		*pInside = pPoint->fX >= tSrc.fX && pPoint->fX < tSrc.fX + tSrc.fW &&
+			pPoint->fY >= tSrc.fY && pPoint->fY < tSrc.fY + tSrc.fH;
+	}
 	return XUI_OK;
 }
 
@@ -622,6 +617,7 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 	xui_context pContext;
 	xui_canvas_data_t* pData;
 	xui_vec2_t tPoint;
+	int bInside;
 	int iRet;
 
 	pWidget = (xui_widget)pUser;
@@ -656,8 +652,9 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_DOWN:
 		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT || pData->bPenDown ) return XUI_OK;
-		iRet = __xuiCanvasEventToContent(pData, pEvent, &tPoint);
+		iRet = __xuiCanvasEventToContent(pData, pEvent, &tPoint, &bInside);
 		if ( iRet != XUI_OK ) return iRet;
+		if ( !bInside ) return XUI_OK;
 		iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId,
 			pEvent->iPointerType, pViewport);
 		if ( iRet != XUI_OK ) {
@@ -701,7 +698,7 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 			__xuiCanvasCancelPen(pWidget, pData);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		iRet = __xuiCanvasEventToContent(pData, pEvent, &tPoint);
+		iRet = __xuiCanvasEventToContent(pData, pEvent, &tPoint, NULL);
 		if ( iRet != XUI_OK ) {
 			__xuiCanvasCancelPen(pWidget, pData);
 			return iRet;
@@ -718,7 +715,7 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 			iRet = XUI_OK;
 			if ( xuiGetPointerCaptureEx(pContext, pEvent->iPointerId,
 			     pEvent->iPointerType) == pViewport ) {
-				iRet = __xuiCanvasEventToContent(pData, pEvent, &tPoint);
+				iRet = __xuiCanvasEventToContent(pData, pEvent, &tPoint, NULL);
 				if ( iRet == XUI_OK ) {
 					iRet = __xuiCanvasDrawPenTo(pWidget, pData, tPoint);
 				}
