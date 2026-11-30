@@ -74,7 +74,7 @@ static xui_style_property_t __xuiPanelStyleProp(const char* sName, xui_style_val
 	return tProp;
 }
 
-static int __xuiPanelDestroyOnVisible(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+static int __xuiPanelDestroyOnEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_widget pPanel = (xui_widget)pUser;
 
@@ -89,6 +89,22 @@ static void __xuiPanelDestroyed(void* pUser)
 {
 	xui_widget* ppPanel = (xui_widget*)pUser;
 	*ppPanel = NULL;
+}
+
+typedef struct xui_panel_blur_probe_t {
+	xui_widget pPanel;
+	int iCalls;
+	int iStatus;
+} xui_panel_blur_probe_t;
+
+static int __xuiPanelResizeOnBlur(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	xui_panel_blur_probe_t* pProbe = (xui_panel_blur_probe_t*)pUser;
+	(void)pWidget;
+	if ( pEvent->iPhase != XUI_EVENT_PHASE_TARGET ) return XUI_OK;
+	pProbe->iCalls++;
+	pProbe->iStatus = xuiPanelSetHeaderHeight(pProbe->pPanel, 42.0f);
+	return pProbe->iStatus;
 }
 
 int main(void)
@@ -108,6 +124,7 @@ int main(void)
 	xui_panel_desc_t tDesc;
 	xui_panel_desc_t tInvalidDesc;
 	xui_lifetime_link_t tPanelWatch = {0};
+	xui_panel_blur_probe_t tBlur = {0};
 	xui_label_desc_t tLabelDesc;
 	xui_style_property_t arrStyle[8];
 	xui_accessible_node_t tNode;
@@ -412,18 +429,58 @@ int main(void)
 	iRet = xuiPanelSetClientClip(pPanel, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiPanelGetClientClip(pPanel) && xuiWidgetGetOverflow(pClient) == XUI_OVERFLOW_CLIP, "client clip on");
 
+	iRet = xuiPanelSetHeaderHeight(pPanel, 30.0f);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetFocusable(pTitle, 1);
+	if ( iRet == XUI_OK ) iRet = xuiSetFocusWidget(pContext, pTitle);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetFocusWidget(pContext) == pTitle,
+		"focus header before the reentrant resize");
+	tBlur.pPanel = pPanel;
+	iRet = xuiWidgetSetEventHandler(pTitle, XUI_EVENT_BLUR, __xuiPanelResizeOnBlur, &tBlur);
+	XUI_TEST_CHECK(iRet == XUI_OK, "register header blur handler");
+	iRet = xuiPanelSetHeaderHeight(pPanel, 0.0f);
+	tContentSize = xuiWidgetGetPreferredSize(xuiPanelGetHeaderWidget(pPanel));
+	printf("Panel blur resize: calls=%d status=%d visible=%d height=%.1f preferred=%.1f\n",
+		tBlur.iCalls, tBlur.iStatus, xuiWidgetGetVisible(xuiPanelGetHeaderWidget(pPanel)),
+		(double)xuiPanelGetHeaderHeight(pPanel), (double)tContentSize.fY);
+	XUI_TEST_CHECK(iRet == XUI_OK && tBlur.iCalls == 1 && tBlur.iStatus == XUI_OK &&
+		xuiWidgetGetVisible(xuiPanelGetHeaderWidget(pPanel)) &&
+		xuiPanelGetHeaderHeight(pPanel) == 42.0f && tContentSize.fY == 42.0f,
+		"header hide does not overwrite a newer resize from its blur callback");
+	iRet = xuiLayout(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiPanelGetHeaderRect(pPanel).fH == 42.0f &&
+		xuiPanelGetClientRect(pPanel).fY == 42.0f, "reentered header and client layout agree");
+
 	iRet = xuiPanelCreate(pContext, &pLifecyclePanel, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK && pLifecyclePanel != NULL, "lifecycle panel create");
 	iRet = xuiWidgetAddChild(pRoot, pLifecyclePanel);
 	XUI_TEST_CHECK(iRet == XUI_OK, "lifecycle panel add");
 	iRet = xuiWidgetSetEventHandler(xuiPanelGetHeaderWidget(pLifecyclePanel),
-		XUI_EVENT_VISIBLE_CHANGED, __xuiPanelDestroyOnVisible, pLifecyclePanel);
+		XUI_EVENT_VISIBLE_CHANGED, __xuiPanelDestroyOnEvent, pLifecyclePanel);
 	XUI_TEST_CHECK(iRet == XUI_OK, "lifecycle handler");
 	XUI_TEST_CHECK(xuiWidgetLifetimeWatch(pLifecyclePanel, &tPanelWatch, __xuiPanelDestroyed,
 		&pLifecyclePanel) == XUI_OK, "watch panel lifetime");
 	iRet = xuiPanelSetHeaderHeight(pLifecyclePanel, 0.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK && pLifecyclePanel == NULL,
 		"visible callback may destroy panel");
+
+	iRet = xuiPanelCreate(pContext, &pLifecyclePanel, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pLifecyclePanel);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	pTitle = xuiPanelGetTitleWidget(pLifecyclePanel);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetFocusable(pTitle, 1);
+	if ( iRet == XUI_OK ) iRet = xuiSetFocusWidget(pContext, pTitle);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pTitle, XUI_EVENT_BLUR,
+		__xuiPanelDestroyOnEvent, pLifecyclePanel);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetLifetimeWatch(pLifecyclePanel, &tPanelWatch,
+		__xuiPanelDestroyed, &pLifecyclePanel);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetFocusWidget(pContext) == pTitle,
+		"focus header before synchronous destruction");
+	iRet = xuiPanelSetHeaderHeight(pLifecyclePanel, 0.0f);
+	XUI_TEST_CHECK(iRet == XUI_OK && pLifecyclePanel == NULL,
+		"blur callback may destroy panel before header hide returns");
 
 cleanup:
 	xuiLifetimeUnwatch(&tPanelWatch);
