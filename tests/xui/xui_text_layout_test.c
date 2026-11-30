@@ -190,10 +190,18 @@ int main(void)
 		if ( iMode == XUI_TEXT_WRAP_CHAR ) CHECK(textLineEquals(pLayout, i, "", iOffset));
 	}
 
-	/* A failed shape/reset must not leave the old index or whitespace cache reachable. */
+	/* A failed draft must keep the last committed source and line geometry. */
+	int iOldLineCount = xuiTextLayoutGetLineCount(pLayout);
+	xui_vec2_t tOldSize = xuiTextLayoutGetSize(pLayout);
+	tDesc.sText = "replacement whose shaping fails";
 	g_bFailMeasure = 1;
 	CHECK(xuiTextLayoutReset(pLayout, &tDesc) == XUI_ERROR_BACKEND_FAILED);
-	CHECK(xuiTextLayoutGetLineCount(pLayout) == 0);
+	CHECK(strcmp(xuiTextLayoutGetText(pLayout), sMixed) == 0);
+	CHECK(xuiTextLayoutGetLineCount(pLayout) == iOldLineCount);
+	tSize = xuiTextLayoutGetSize(pLayout);
+	CHECK(tSize.fX == tOldSize.fX && tSize.fY == tOldSize.fY);
+	CHECK(textLineEquals(pLayout, 0, arrClusters[0], 0));
+	CHECK(textLineEquals(pLayout, iOldLineCount - 1, "", iOffset));
 	g_bFailMeasure = 0;
 	tDesc.sText = "x \t y";
 	tDesc.fMaxWidth = 2;

@@ -8,54 +8,15 @@
 #define ZWSP "\xe2\x80\x8b"
 #define WJ "\xe2\x81\xa0"
 #define FEFF "\xef\xbb\xbf"
-static int checks, failures, ownedAllocs, liveLayouts;
+static int checks, failures, ownedAllocs;
 static int scaleRuns, scaleAllocations;
 static const char *phase = "setup";
 #define CHECK(e) do { ++checks; if (!(e)) { if (failures < 24) { printf("FAIL %s:%d: %s\n", phase, __LINE__, #e); } ++failures; } } while (0)
 static void *owned_malloc(size_t n) { ++ownedAllocs; return xrtMalloc(n); }
 static void *owned_realloc(void *p, size_t n) { ++ownedAllocs; return xrtRealloc(p, n); }
-static struct {
-    xui_text_layout layout;
-    const char *source, *borrowed;
-    xui_text_line_t lines[128];
-    int count;
-} snapshots[8];
-static int layout_create(xui_context c, xui_text_layout *out, const xui_text_layout_desc_t *d)
-{
-    int i, ret = xuiTextLayoutCreate(c, out, d);
-    if (ret != XUI_OK) return ret;
-    CHECK(liveLayouts < 8);
-    snapshots[liveLayouts].layout = *out;
-    snapshots[liveLayouts].source = d->sText;
-    snapshots[liveLayouts].borrowed = xuiTextLayoutGetText(*out);
-    snapshots[liveLayouts].count = xuiTextLayoutGetLineCount(*out);
-    CHECK(snapshots[liveLayouts].count <= 128);
-    for (i = 0; i < snapshots[liveLayouts].count && i < 128; ++i)
-        CHECK(xuiTextLayoutGetLine(*out, i, &snapshots[liveLayouts].lines[i]) == XUI_OK);
-    ++liveLayouts;
-    return ret;
-}
-static void layout_destroy(xui_text_layout layout)
-{
-    int i;
-    xui_text_line_t line;
-    CHECK(liveLayouts > 0);
-    --liveLayouts;
-    CHECK(snapshots[liveLayouts].layout == layout);
-    CHECK(xuiTextLayoutGetText(layout) == snapshots[liveLayouts].borrowed);
-    CHECK(strcmp(xuiTextLayoutGetText(layout), snapshots[liveLayouts].source) == 0);
-    for (i = 0; i < snapshots[liveLayouts].count && i < 128; ++i) {
-        CHECK(xuiTextLayoutGetLine(layout, i, &line) == XUI_OK);
-        CHECK(line.iTextOffset == snapshots[liveLayouts].lines[i].iTextOffset);
-        CHECK(line.iTextSize == snapshots[liveLayouts].lines[i].iTextSize);
-    }
-    xuiTextLayoutDestroy(layout);
-}
 /* Count these consumers' allocations, not the separately compiled shared layout. */
 #define xrtMalloc owned_malloc
 #define xrtRealloc owned_realloc
-#define xuiTextLayoutCreate layout_create
-#define xuiTextLayoutDestroy layout_destroy
 #include "../src/xui/controls/xui_label.c"
 #include "../src/xui/controls/xui_hyperlink.c"
 #include "../src/xui/controls/xui_msgbox.c"
@@ -63,8 +24,81 @@ static void layout_destroy(xui_text_layout layout)
 #include "../src/xui/controls/xui_toast.c"
 #undef xrtMalloc
 #undef xrtRealloc
-#undef xuiTextLayoutCreate
-#undef xuiTextLayoutDestroy
+
+static void verify_source(xui_text_layout layout, const char *raw, int expectedLines)
+{
+    int length = (int)strlen(raw), end = 0;
+    const char *text = xuiTextLayoutGetText(layout);
+    int count = xuiTextLayoutGetLineCount(layout);
+    CHECK(text != NULL && text != raw && strcmp(text, raw) == 0);
+    CHECK(count == expectedLines || (expectedLines == 0 && count == 1));
+    for (int i = 0; i < count; ++i) {
+        xui_text_line_t line = {0};
+        CHECK(xuiTextLayoutGetLine(layout, i, &line) == XUI_OK);
+        CHECK(line.iTextOffset >= end && line.iTextOffset <= length &&
+            line.iTextSize >= 0 && line.iTextSize <= length - line.iTextOffset);
+        end = line.iTextOffset + line.iTextSize;
+    }
+}
+
+static void destroy_fixture_layout(xui_text_layout layout)
+{
+    bool consumed = false;
+    if (layout) CHECK(xuiTextLayoutDestroyOwnerChecked(layout, &consumed) == XUI_OK && consumed);
+}
+
+static xui_toast create_fixture_toast(xui_context context, xui_font font)
+{
+    const xui_toast_desc_t desc = {.iSize = sizeof(desc), .pFont = font,
+        .iPlacement = XUI_TOAST_PLACEMENT_TOP_RIGHT, .iDirection = XUI_TOAST_DIRECTION_AUTO};
+    xui_toast toast = NULL;
+    CHECK(xuiToastCreate(context, &toast, &desc) == XUI_OK);
+    return toast;
+}
+
+static int draw_fixture_toast(xui_toast toast, xui_draw_context draw, const char *text,
+    xui_rect_t rect, uint32_t color, int title)
+{
+    xui_toast_model_t *model = &toast->tModel;
+    xui_toast_item_t *item = &model->arrActive[0];
+    xui_toast_item_t saved = *item;
+    xui_toast_item_view_t view = {.pToast = toast, .iSlot = 0};
+    int active = model->iActiveCount;
+    *item = (xui_toast_item_t){.tRect = {0, 0, rect.fX + rect.fW, rect.fY + rect.fH}};
+    if (title) {
+        item->sTitle = (char*)text;
+        item->tTitleRect = rect;
+    } else {
+        item->sMessage = (char*)text;
+        item->tMessageRect = rect;
+    }
+    model->iActiveCount = 1;
+    model->tColors.iTextColor = model->tColors.iMutedTextColor = color;
+    int status = __xuiToastRender(NULL, draw, 0, &view);
+    *item = saved;
+    model->iActiveCount = active;
+    return status;
+}
+
+static xui_msgtip create_fixture_tip(xui_context context, xui_font font, uint32_t color)
+{
+    const xui_msgtip_desc_t desc = {.iSize = sizeof(desc), .pFont = font,
+        .iType = XUI_MSGTIP_ICON_INFO, .fDuration = 1.0f};
+    xui_msgtip tip = NULL;
+    CHECK(xuiMsgTipCreate(context, &tip, &desc) == XUI_OK);
+    if (tip) tip->tColors.iTextColor = color;
+    return tip;
+}
+
+static int draw_fixture_tip(xui_msgtip tip, xui_draw_context draw, const char *text, xui_rect_t rect)
+{
+    char *saved = tip->sText;
+    tip->sText = (char*)text;
+    tip->tTextRect = rect;
+    int status = __xuiMsgTipDrawTextLayout(tip, draw);
+    tip->sText = saved;
+    return status;
+}
 
 typedef struct test_case_t {
     const char *name, *raw;
@@ -94,7 +128,8 @@ static int capture(xui_proxy p, xui_draw_context draw, const xui_text_item_t* pT
 
     (void)p; (void)draw; (void)font;
     if (drawFail >= 0 && drawFail-- == 0) return XUI_ERROR_OUT_OF_MEMORY;
-    CHECK(drawCount < 128 && strlen(text) < 128);
+    CHECK(drawCount < 128 && text != NULL && strlen(text) < 128);
+    if (!text) return XUI_ERROR_INVALID_ARGUMENT;
     if (drawCount < 128) {
         snprintf(draws[drawCount].text, sizeof(draws[drawCount].text), "%s", text);
         draws[drawCount].rect = rect; draws[drawCount].color = color; draws[drawCount].flags = flags;
@@ -117,16 +152,24 @@ static void verify(const test_case_t *tc, uint32_t flags, uint32_t color, int mi
         CHECK(draws[i].rect.fX == 5 && draws[i].rect.fW == tc->width);
         CHECK(draws[i].rect.fY == y + i * 22 && draws[i].rect.fH == 20);
     }
-    CHECK(liveLayouts == 0);
     CHECK(ownedAllocs == 0);
 }
 static int render_widget(xui_widget w, xui_draw_context draw, int link, uint32_t state)
 {
     return link ? __xuiHyperlinkCacheRender(w, draw, state, NULL) : __xuiLabelCacheRender(w, draw, state, NULL);
 }
+static xui_text_layout widget_layout(xui_widget w, int link)
+{
+    if (link) {
+        xui_hyperlink_data_t *data = __xuiHyperlinkGetData(w);
+        return data ? data->pLayout : NULL;
+    }
+    xui_label_data_t *data = __xuiLabelGetData(w);
+    return data ? data->pLayout : NULL;
+}
 static void widget_cases(xui_context c, xui_draw_context draw, xui_font font, int link)
 {
-    xui_widget w;
+    xui_widget w = NULL;
     xui_label_desc_t ld;
     xui_hyperlink_desc_t hd;
     xui_style_property_t props[3];
@@ -141,6 +184,7 @@ static void widget_cases(xui_context c, xui_draw_context draw, xui_font font, in
     hd.iDisabledTextColor = disabled; hd.fLineGap = 2; hd.bUnderline = 1; hd.bActiveUnderline = 1;
     hd.iTextFlags = XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_BOTTOM;
     CHECK((link ? xuiHyperlinkCreate(c, &w, &hd) : xuiLabelCreate(c, &w, &ld)) == XUI_OK);
+    if (!w) return;
     CHECK(xuiWidgetSetPadding(w, (xui_thickness_t){5, 7, 3, 4}) == XUI_OK);
     for (state = 0; state < 3; ++state) {
         CHECK(xuiWidgetSetEnabled(w, state != 2) == XUI_OK);
@@ -156,6 +200,7 @@ static void widget_cases(xui_context c, xui_draw_context draw, xui_font font, in
             drawCount = ownedAllocs = 0;
             CHECK(render_widget(w, draw, link, state == 1 ? XUI_WIDGET_STATE_ACTIVE : 0) == XUI_OK);
             verify(tc, flags, color, !link, link);
+            verify_source(widget_layout(w, link), tc->raw, tc->count);
             CHECK(strcmp(link ? xuiHyperlinkGetText(w) : xuiLabelGetText(w), tc->raw) == 0);
         }
     }
@@ -164,13 +209,15 @@ static void widget_cases(xui_context c, xui_draw_context draw, xui_font font, in
     CHECK(xuiWidgetSetRect(w, (xui_rect_t){0, 0, 108, 71}) == XUI_OK);
     phase = "layout draw failure"; drawCount = ownedAllocs = 0; drawFail = 0;
     CHECK(render_widget(w, draw, link, 0) == XUI_ERROR_OUT_OF_MEMORY);
-    CHECK(drawCount == 0 && liveLayouts == 0); drawFail = -1;
+    CHECK(drawCount == 0); drawFail = -1;
+    xui_text_layout layout = widget_layout(w, link);
+    verify_source(layout, "ab" SHY "cd", 1);
     phase = "draw failure"; injectedDrawError = 1;
     CHECK(render_widget(w, draw, link, 0) == XUI_ERROR_BACKEND_FAILED);
-    CHECK(liveLayouts == 0); injectedDrawError = 0;
+    CHECK(widget_layout(w, link) == layout); injectedDrawError = 0;
     phase = "recovery"; drawCount = ownedAllocs = 0;
     CHECK(render_widget(w, draw, link, 0) == XUI_OK);
-    CHECK(drawCount == 1 && strcmp(draws[0].text, "abcd") == 0 && liveLayouts == 0);
+    CHECK(drawCount == 1 && strcmp(draws[0].text, "abcd") == 0 && widget_layout(w, link) == layout);
     phase = "inline style";
     memset(props, 0, sizeof(props));
     for (i = 0; i < 3; ++i) { props[i].iSize = sizeof(props[i]); props[i].tValue.iSize = sizeof(props[i].tValue); }
@@ -185,7 +232,7 @@ static void widget_cases(xui_context c, xui_draw_context draw, xui_font font, in
     CHECK(drawCount == 1 && strcmp(draws[0].text, "abcd") == 0);
     CHECK(draws[0].color == active && draws[0].flags == (XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP));
     CHECK(draws[0].rect.fX == 5 && draws[0].rect.fY == 7 && draws[0].rect.fW == 100 && draws[0].rect.fH == 20);
-    CHECK(ownedAllocs == 0 && liveLayouts == 0);
+    CHECK(ownedAllocs == 0 && widget_layout(w, link) == layout);
     phase = "clipped height";
     CHECK((link ? xuiHyperlinkSetWrapMode(w, XUI_TEXT_WRAP_WORD) : xuiLabelSetWrapMode(w, XUI_TEXT_WRAP_WORD)) == XUI_OK);
     for (i = 0; i < 4; ++i) {
@@ -194,7 +241,7 @@ static void widget_cases(xui_context c, xui_draw_context draw, xui_font font, in
         CHECK(xuiWidgetSetRect(w, (xui_rect_t){-17, 13, 38, heights[i] + 11}) == XUI_OK);
         drawCount = ownedAllocs = 0;
         CHECK(render_widget(w, draw, link, 0) == XUI_OK);
-        CHECK(drawCount == counts[i] && ownedAllocs == 0 && liveLayouts == 0);
+        CHECK(drawCount == counts[i] && ownedAllocs == 0 && widget_layout(w, link) == layout);
         if (drawCount > 0) {
             CHECK(strcmp(draws[0].text, "ab-") == 0);
             CHECK(draws[0].rect.fY == 7 && draws[0].rect.fH == 20);
@@ -207,81 +254,52 @@ static void widget_cases(xui_context c, xui_draw_context draw, xui_font font, in
     }
     phase = "second layout draw failure"; drawFail = 1; drawCount = ownedAllocs = 0;
     CHECK(render_widget(w, draw, link, 0) == XUI_ERROR_OUT_OF_MEMORY);
-    CHECK(drawCount == 1 && strcmp(draws[0].text, "ab-") == 0 && liveLayouts == 0);
+    CHECK(drawCount == 1 && strcmp(draws[0].text, "ab-") == 0 && widget_layout(w, link) == layout);
     drawFail = -1; drawCount = ownedAllocs = 0;
     CHECK(render_widget(w, draw, link, 0) == XUI_OK);
-    CHECK(drawCount == 2 && strcmp(draws[1].text, "cd") == 0 && liveLayouts == 0 && ownedAllocs == 0);
+    CHECK(drawCount == 2 && strcmp(draws[1].text, "cd") == 0 && widget_layout(w, link) == layout && ownedAllocs == 0);
     xuiWidgetDestroy(w);
 }
 static void message_cases(xui_context c, xui_draw_context draw, xui_font font, int consumer)
 {
-    struct xui_msgbox_t box;
-    struct xui_msgtip_t tip;
-    struct xui_toast_t toast;
-    xui_toast_item_view_t view;
-    int i, ret;
     uint32_t color = XUI_COLOR_RGBA(23, 47, 91, 255);
-    memset(&box, 0, sizeof(box)); box.iMagic = XUI_MSGBOX_MAGIC; box.pContext = c; box.pFont = font;
+    struct xui_msgbox_t box = {.iMagic = XUI_MSGBOX_MAGIC, .pContext = c, .pFont = font};
+    xui_msgtip tip = consumer == 1 ? create_fixture_tip(c, font, color) : NULL;
+    xui_toast toast = consumer >= 2 ? create_fixture_toast(c, font) : NULL;
+    if ((consumer == 1 && !tip) || (consumer >= 2 && !toast)) return;
     box.tColors.iMessageColor = color;
-    memset(&tip, 0, sizeof(tip)); tip.iMagic = XUI_MSGTIP_MAGIC; tip.pContext = c; tip.pFont = font;
-    tip.tColors.iTextColor = color;
-    memset(&toast, 0, sizeof(toast)); toast.iMagic = XUI_TOAST_MAGIC; toast.pContext = c; toast.pFont = font;
-    toast.tColors.iTextColor = toast.tColors.iMutedTextColor = color; toast.iActiveCount = 1;
-    toast.arrActive[0].tRect = (xui_rect_t){0, 0, 160, 80};
-    view.pToast = &toast; view.iSlot = 0;
-    for (i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); ++i) {
-        const test_case_t *tc = &cases[i];
-        if (consumer == 1 ? tc->mode != XUI_TEXT_WRAP_CHAR : tc->mode != XUI_TEXT_WRAP_WORD) continue;
-        phase = tc->name;
-        box.sMessage = tip.sText = toast.arrActive[0].sMessage = (char*)tc->raw;
-        box.tMessageRect = tip.tTextRect = toast.arrActive[0].tMessageRect = (xui_rect_t){5, 7, tc->width, 60};
+    xui_text_layout *slot = consumer == 0 ? &box.pParagraphLayout : consumer == 1 ?
+        &tip->pParagraphLayout : &toast->pParagraphLayout;
+    xui_text_layout retained = NULL;
+    const test_case_t *failureCase = &cases[consumer == 1 ? 7 : 0];
+    int numCases = (int)(sizeof(cases) / sizeof(cases[0]));
+    for (int i = 0; i < numCases + 3; ++i) {
+        const test_case_t *tc = i < numCases ? &cases[i] : failureCase;
+        if (tc->mode != (consumer == 1 ? XUI_TEXT_WRAP_CHAR : XUI_TEXT_WRAP_WORD)) continue;
+        int failAt = i == numCases ? 0 : i == numCases + 1 ? 1 : -1;
+        phase = failAt >= 0 ? "message layout draw failure" : (consumer == 3 ? "Toast title" : tc->name);
+        box.sMessage = (char*)tc->raw;
+        box.tMessageRect = (xui_rect_t){5, 7, tc->width, 60};
         drawCount = ownedAllocs = 0;
-        ret = consumer == 0 ? __xuiMsgBoxDrawTextLayout(&box, draw) : consumer == 1 ?
-            __xuiMsgTipDrawTextLayout(&tip, draw) : __xuiToastRender(NULL, draw, 0, &view);
-        CHECK(ret == XUI_OK);
-        verify(tc, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP, color, 0, 0);
-        CHECK(strcmp(box.sMessage, tc->raw) == 0 && strcmp(tip.sText, tc->raw) == 0 && strcmp(toast.arrActive[0].sMessage, tc->raw) == 0);
-    }
-    if (consumer == 2) {
-        toast.arrActive[0].sMessage = NULL;
-        for (i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); ++i) {
-            const test_case_t *tc = &cases[i];
-            if (tc->mode != XUI_TEXT_WRAP_WORD) continue;
-            phase = "Toast title"; toast.arrActive[0].sTitle = (char*)tc->raw;
-            toast.arrActive[0].tTitleRect = (xui_rect_t){5, 7, tc->width, 60};
-            drawCount = ownedAllocs = 0;
-            CHECK(__xuiToastRender(NULL, draw, 0, &view) == XUI_OK);
-            verify(tc, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP, color, 1, 0);
-            CHECK(strcmp(toast.arrActive[0].sTitle, tc->raw) == 0);
+        drawFail = failAt;
+        int ret = consumer == 0 ? __xuiMsgBoxDrawTextLayout(&box, draw) : consumer == 1 ?
+            draw_fixture_tip(tip, draw, tc->raw, box.tMessageRect) :
+            draw_fixture_toast(toast, draw, tc->raw, box.tMessageRect, color, consumer == 3);
+        drawFail = -1;
+        if (retained == NULL) retained = *slot;
+        CHECK(retained != NULL && *slot == retained);
+        verify_source(*slot, tc->raw, tc->count);
+        if (failAt >= 0) {
+            CHECK(ret == XUI_ERROR_OUT_OF_MEMORY && drawCount == failAt && ownedAllocs == 0);
+            if (failAt) CHECK(strcmp(draws[0].text, tc->expected[0]) == 0);
+        } else {
+            CHECK(ret == XUI_OK);
+            verify(tc, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP, color, consumer == 3, 0);
         }
     }
-    box.sMessage = tip.sText = toast.arrActive[0].sMessage = "ab" SHY "cd";
-    box.tMessageRect = tip.tTextRect = toast.arrActive[0].tMessageRect = (xui_rect_t){5, 7, consumer == 1 ? 20 : 30, 60};
-    toast.arrActive[0].sTitle = NULL;
-    for (i = 0; i < 2; ++i) {
-        phase = "message layout draw failure"; drawFail = i; drawCount = ownedAllocs = 0;
-        ret = consumer == 0 ? __xuiMsgBoxDrawTextLayout(&box, draw) : consumer == 1 ?
-            __xuiMsgTipDrawTextLayout(&tip, draw) : __xuiToastRender(NULL, draw, 0, &view);
-        CHECK(ret == XUI_ERROR_OUT_OF_MEMORY);
-        CHECK(drawCount == i && liveLayouts == 0 && ownedAllocs == 0);
-        if (i) CHECK(strcmp(draws[0].text, consumer == 1 ? "ab" : "ab-") == 0);
-        drawFail = -1;
-    }
-    phase = "message recovery"; drawCount = ownedAllocs = 0;
-    ret = consumer == 0 ? __xuiMsgBoxDrawTextLayout(&box, draw) : consumer == 1 ?
-        __xuiMsgTipDrawTextLayout(&tip, draw) : __xuiToastRender(NULL, draw, 0, &view);
-    CHECK(ret == XUI_OK);
-    verify(&cases[consumer == 1 ? 7 : 0], XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP, color, 0, 0);
-    if (consumer == 2) {
-        phase = "title layout draw failure"; drawFail = 1; drawCount = ownedAllocs = 0;
-        toast.arrActive[0].sTitle = "ab" SHY "cd"; toast.arrActive[0].sMessage = NULL;
-        toast.arrActive[0].tTitleRect = (xui_rect_t){5, 7, 30, 60};
-        CHECK(__xuiToastRender(NULL, draw, 0, &view) == XUI_ERROR_OUT_OF_MEMORY);
-        CHECK(drawCount == 1 && strcmp(draws[0].text, "ab-") == 0 && liveLayouts == 0 && ownedAllocs == 0);
-        drawFail = -1; drawCount = ownedAllocs = 0;
-        CHECK(__xuiToastRender(NULL, draw, 0, &view) == XUI_OK);
-        verify(&cases[0], XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP, color, 1, 0);
-    }
+    if (toast) CHECK(xuiToastDestroyChecked(toast) == XUI_OK);
+    else if (tip) CHECK(xuiMsgTipDestroyChecked(tip) == XUI_OK);
+    else destroy_fixture_layout(box.pParagraphLayout);
 }
 static void scale_case(xui_context c, xui_draw_context draw, xui_font font, int consumer)
 {
@@ -291,11 +309,11 @@ static void scale_case(xui_context c, xui_draw_context draw, xui_font font, int 
     xui_label_desc_t ld;
     xui_hyperlink_desc_t hd;
     struct xui_msgbox_t box;
-    struct xui_msgtip_t tip;
-    struct xui_toast_t toast;
-    xui_toast_item_view_t view;
-    xui_rect_t rect = {5, 7, consumer == 3 ? 20 : 30, 1500};
     uint32_t color = XUI_COLOR_RGBA(23, 47, 91, 255);
+    xui_msgtip tip = consumer == 3 ? create_fixture_tip(c, font, color) : NULL;
+    xui_toast toast = consumer >= 4 ? create_fixture_toast(c, font) : NULL;
+    if ((consumer == 3 && !tip) || (consumer >= 4 && !toast)) return;
+    xui_rect_t rect = {5, 7, consumer == 3 ? 20 : 30, 1500};
     uint32_t flags = XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP;
     int i, ret;
     for (i = 0; i < 32; ++i) {
@@ -319,19 +337,11 @@ static void scale_case(xui_context c, xui_draw_context draw, xui_font font, int 
     }
     memset(&box, 0, sizeof(box)); box.iMagic = XUI_MSGBOX_MAGIC; box.pContext = c;
     box.pFont = font; box.sMessage = raw; box.sTitle = raw; box.tMessageRect = rect; box.tColors.iMessageColor = color;
-    memset(&tip, 0, sizeof(tip)); tip.iMagic = XUI_MSGTIP_MAGIC; tip.pContext = c;
-    tip.pFont = font; tip.sText = raw; tip.tTextRect = rect; tip.tColors.iTextColor = color;
-    memset(&toast, 0, sizeof(toast)); toast.iMagic = XUI_TOAST_MAGIC; toast.pContext = c;
-    toast.pFont = font; toast.iActiveCount = 1; toast.tColors.iTextColor = toast.tColors.iMutedTextColor = color;
-    toast.arrActive[0].tRect = (xui_rect_t){0, 0, 100, 1500};
-    if (consumer == 5) { toast.arrActive[0].sTitle = raw; toast.arrActive[0].tTitleRect = rect; }
-    else { toast.arrActive[0].sMessage = raw; toast.arrActive[0].tMessageRect = rect; }
-    view.pToast = &toast; view.iSlot = 0;
     drawCount = ownedAllocs = 0;
     if (consumer < 2) ret = render_widget(w, draw, consumer, 0);
     else if (consumer == 2) ret = __xuiMsgBoxDrawTextLayout(&box, draw);
-    else if (consumer == 3) ret = __xuiMsgTipDrawTextLayout(&tip, draw);
-    else ret = __xuiToastRender(NULL, draw, 0, &view);
+    else if (consumer == 3) ret = draw_fixture_tip(tip, draw, raw, rect);
+    else ret = draw_fixture_toast(toast, draw, raw, rect, color, consumer == 5);
     CHECK(ret == XUI_OK && drawCount == 64);
     for (i = 0; i < drawCount && i < 64; ++i) {
         CHECK(strcmp(draws[i].text, i % 2 ? "cd" : (consumer == 3 ? "ab" : "ab-")) == 0);
@@ -340,10 +350,15 @@ static void scale_case(xui_context c, xui_draw_context draw, xui_font font, int 
         /* Soft wraps use line gap 2; hard newlines use paragraph gap 0. */
         CHECK(draws[i].rect.fY == 7 + (i / 2) * 42 + (i % 2) * 22 + (consumer == 5 ? 78 : 0));
     }
-    CHECK(ownedAllocs == 0 && liveLayouts == 0);
-    CHECK(strcmp(xuiMsgBoxGetTitle(&box), raw) == 0 && raw[n] == 0 && strlen(raw) == n);
+    xui_text_layout layout = consumer < 2 ? widget_layout(w, consumer) : consumer == 2 ?
+        box.pParagraphLayout : consumer == 3 ? tip->pParagraphLayout : toast->pParagraphLayout;
+    verify_source(layout, raw, 64);
+    CHECK(ownedAllocs == 0 && raw[n] == 0 && strlen(raw) == n);
     ++scaleRuns; scaleAllocations += ownedAllocs;
     if (w != NULL) xuiWidgetDestroy(w);
+    destroy_fixture_layout(box.pParagraphLayout);
+    if (tip) CHECK(xuiMsgTipDestroyChecked(tip) == XUI_OK);
+    if (toast) CHECK(xuiToastDestroyChecked(toast) == XUI_OK);
 }
 int main(void)
 {
@@ -361,7 +376,7 @@ int main(void)
         CHECK(xuiTestSurfaceCreate(&p, &target, 256, 256, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
         CHECK(p.tProxy.drawBegin(&p.tProxy, &draw, target) == XUI_OK);
         widget_cases(c, draw, font, 0); widget_cases(c, draw, font, 1);
-        for (consumer = 0; consumer < 3; ++consumer) message_cases(c, draw, font, consumer);
+        for (consumer = 0; consumer < 4; ++consumer) message_cases(c, draw, font, consumer);
         for (consumer = 0; consumer < 6; ++consumer) scale_case(c, draw, font, consumer);
         CHECK(p.tProxy.drawEnd(&p.tProxy, draw) == XUI_OK);
         xuiDestroy(c); p.tProxy.surfaceDestroy(&p.tProxy, target); p.tProxy.fontDestroy(&p.tProxy, font);
