@@ -41,6 +41,7 @@ typedef struct xui_label_test_state_t {
 	int iCommandCount;
 	int iUnsizedDrawCount;
 	int iLastTextSize;
+	xui_widget pDestroyWhileMeasuring;
 	uint32_t iLastColor;
 	uint32_t iLastFlags;
 	xui_rect_t tLastRect;
@@ -525,6 +526,11 @@ static int __xuiLabelTestFontGetMetrics(xui_proxy pProxy, xui_font pFont, xui_fo
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( pState != NULL ) ++pState->iFontMetricCount;
+	if ( pState != NULL && pState->pDestroyWhileMeasuring != NULL ) {
+		xui_widget pLabel = pState->pDestroyWhileMeasuring;
+		pState->pDestroyWhileMeasuring = NULL;
+		xuiWidgetDestroy(pLabel);
+	}
 	memset(pMetrics, 0, sizeof(*pMetrics));
 	pMetrics->fSize = pFont->fSize;
 	pMetrics->fAscent = pFont->fSize * 0.8f;
@@ -903,6 +909,11 @@ static int __xuiLabelTestSetTextReusesCapacity(xui_widget pLabel)
 	return bResult;
 }
 
+static void __xuiLabelTestForgetWidget(void* pUser)
+{
+	*(xui_widget*)pUser = NULL;
+}
+
 int main(void)
 {
 	xui_label_test_state_t tState;
@@ -914,6 +925,8 @@ int main(void)
 	xui_cache_stats_t tCacheStats;
 	xui_debug_widget_info_t tInfo;
 	xui_accessible_node_t tAccessible;
+	xui_lifetime_link_t tWatch = {0};
+	xui_rect_t tWorld;
 	xui_vec2_t tMeasure;
 	xui_context pContext;
 	xui_widget pRoot;
@@ -926,6 +939,7 @@ int main(void)
 	int iFailed;
 	int iDrawBefore;
 	int iMetricsBefore;
+	int iSurfacesBefore;
 
 	memset(&tState, 0, sizeof(tState));
 	memset(&tDesc, 0, sizeof(tDesc));
@@ -1087,6 +1101,10 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && tState.iDrawTextCount > 0 &&
 		tState.iLastColor == XUI_COLOR_RGBA(100, 110, 120, 255),
 		"label inherited disabled color failed");
+	tAccessible.iSize = sizeof(tAccessible);
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pLabel, 0, &tAccessible) == XUI_OK &&
+		(tAccessible.iState & XUI_ACCESSIBLE_STATE_DISABLED) != 0 && tAccessible.iActions == 0,
+		"disabled label remains a passive accessible text node");
 	iRet = xuiWidgetSetEnabled(pRoot, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "parent enable failed");
 
@@ -1154,6 +1172,14 @@ int main(void)
 	tInfo.iSize = sizeof(tInfo);
 	iRet = xuiDebugWidgetInspect(pLabel, &tInfo);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (tInfo.pWidget == pLabel) && !tInfo.bFocusable && !tInfo.bTabStop, "debug inspect failed");
+	tWorld = xuiWidgetGetWorldRect(pLabel);
+	XUI_TEST_CHECK(tWorld.fW > 2 && tWorld.fH > 2 &&
+		xuiHitTest(pContext, tWorld.fX + 1, tWorld.fY + 1, XUI_WIDGET_HIT_DEFAULT) == pRoot,
+		"label leaves pointer hit testing to its parent");
+	iDrawBefore = tState.iDrawTextCount;
+	iMetricsBefore = tState.iFontMetricCount;
+	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && tState.iDrawTextCount == iDrawBefore &&
+		tState.iFontMetricCount == iMetricsBefore, "warm label does not measure or redraw");
 
 	tDesc.sText = "Overlay label";
 	iRet = xuiLabelCreate(pContext, &pOverlay, &tDesc);
@@ -1165,8 +1191,22 @@ int main(void)
 
 	iRet = xuiGetCacheStats(pContext, &tCacheStats);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (tCacheStats.iSurfaceCount > 0), "cache stats failed");
+	iSurfacesBefore = tCacheStats.iSurfaceCount;
+	XUI_TEST_CHECK(xuiWidgetLifetimeWatch(pLabel, &tWatch, __xuiLabelTestForgetWidget, &pLabel) == XUI_OK,
+		"watch rendered label");
+	xuiWidgetDestroy(pLabel);
+	XUI_TEST_CHECK(pLabel == NULL && xuiWidgetGetFirstChild(pRoot) == NULL &&
+		xuiGetCacheStats(pContext, &tCacheStats) == XUI_OK && tCacheStats.iSurfaceCount < iSurfacesBefore,
+		"destroyed label detaches and releases its cache");
+	XUI_TEST_CHECK(xuiWidgetLifetimeWatch(pOverlay, &tWatch, __xuiLabelTestForgetWidget, &pOverlay) == XUI_OK,
+		"watch label pending measurement");
+	tState.pDestroyWhileMeasuring = pOverlay;
+	iRet = xuiWidgetMeasureContent(pOverlay, (xui_vec2_t){80, 40}, &tMeasure);
+	XUI_TEST_CHECK(iRet < 0 && pOverlay == NULL && tState.pDestroyWhileMeasuring == NULL,
+		"retiring from proxy metrics does not publish the measurement");
 
 cleanup:
+	xuiLifetimeUnwatch(&tWatch);
 	if ( pOverlay != NULL ) {
 		xuiWidgetDestroy(pOverlay);
 	}
@@ -1176,14 +1216,14 @@ cleanup:
 	if ( pRoot != NULL ) {
 		xuiWidgetDestroy(pRoot);
 	}
+	if ( pContext != NULL ) {
+		xuiDestroy(pContext);
+	}
 	if ( pBodyFont != NULL ) {
 		tState.tProxy.fontDestroy(&tState.tProxy, pBodyFont);
 	}
 	if ( pHeadlineFont != NULL ) {
 		tState.tProxy.fontDestroy(&tState.tProxy, pHeadlineFont);
-	}
-	if ( pContext != NULL ) {
-		xuiDestroy(pContext);
 	}
 	if ( iFailed ) {
 		return 1;
