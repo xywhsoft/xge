@@ -9166,6 +9166,7 @@ static int __xuiCodeEditHitTestText(xui_widget pWidget, float fContextX,
 	float fLineHeight;
 	float fSegmentStartX;
 	float fSegmentEndX;
+	float fTextViewportLeft;
 	int iOffset;
 	int iLine;
 	int iLineStart;
@@ -9220,8 +9221,9 @@ static int __xuiCodeEditHitTestText(xui_widget pWidget, float fContextX,
 		iSegmentEnd - iLineStart);
 	fMarginWidth = 0.0f;
 	(void)xuiCodeMarginModelGetTotalWidth(pData->pMargins, &fMarginWidth);
+	fTextViewportLeft = tViewport.fX + fMarginWidth;
 	pHit->tLineRect = xuiInternalRectFromFloatNearest(
-		tViewport.fX + fMarginWidth + 4.0f,
+		fTextViewportLeft + 4.0f - pData->fScrollX,
 		tViewport.fY + 4.0f + (float)iVisualRow * fLineHeight -
 			pData->fScrollY,
 		fSegmentEndX - fSegmentStartX, fLineHeight);
@@ -9230,7 +9232,7 @@ static int __xuiCodeEditHitTestText(xui_widget pWidget, float fContextX,
 		fContextX <= pHit->tLineRect.fX + pHit->tLineRect.fW &&
 		fContextY >= pHit->tLineRect.fY &&
 		fContextY < pHit->tLineRect.fY + pHit->tLineRect.fH &&
-		fContextX >= tViewport.fX && fContextX < tViewport.fX + tViewport.fW &&
+		fContextX >= fTextViewportLeft && fContextX < tViewport.fX + tViewport.fW &&
 		fContextY >= tViewport.fY && fContextY < tViewport.fY + tViewport.fH;
 	iRet = xuiCodeEditGetOffsetRect(pWidget, iOffset, &tCaret);
 	if ( iRet != XUI_OK ) return iRet;

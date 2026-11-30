@@ -55,8 +55,15 @@ int main(void)
 	xui_code_selection_model pSelection;
 	xui_code_selection_t tInputSelection;
 	xui_code_selection_t tScrollSelection;
+	xui_code_edit_text_hit_t tHit = {0};
+	xui_code_edit_text_hit_t tLeftHit = {0};
+	xui_code_edit_text_hit_t tRightHit = {0};
+	xui_code_edit_text_hit_t tGutterHit = {0};
+	xui_rect_t tLineStart;
+	xui_rect_t tLineEnd;
 	char* sText = NULL;
 	char* sScrollRepro = NULL;
+	char sHitRepro[4096 + 1 + 72 + 1];
 	char sInserted[2];
 	size_t iInitialShapeBytes;
 	size_t iPatchShapeBytes;
@@ -64,6 +71,9 @@ int main(void)
 	float fScrollX;
 	float fScrollBefore;
 	float fScrollAfter;
+	float fMarginWidth;
+	float fTextLeft;
+	float fHitY;
 	double fStartMs;
 	double fDispatchMs;
 	double fRenderMs;
@@ -71,6 +81,7 @@ int main(void)
 	double fSelectionMs;
 	double fEnsureMs;
 	int iInsertOffset;
+	int iDragAnchor;
 	int iRet;
 	int iFailed = 0;
 
@@ -198,9 +209,13 @@ int main(void)
 	CHECK(xuiDispatchPendingEvents(pContext) == XUI_OK,
 		"dispatch horizontally scrolled pointer down");
 	memset(&tScrollSelection, 0, sizeof(tScrollSelection));
-	CHECK(xuiCodeSelectionGetState(pSelection, &tScrollSelection) == XUI_OK &&
-		tScrollSelection.iCaretOffset > 2050,
-		"horizontal pointer regression must hit the unsampled long line");
+	CHECK(xuiCodeSelectionGetState(pSelection, &tScrollSelection) == XUI_OK,
+		"read horizontally scrolled pointer selection");
+	iDragAnchor = tScrollSelection.iCaretOffset;
+	CHECK(xuiCodeEditHitTestText(pCodeEdit, 450.0f, 270.0f, &tHit) == XUI_OK &&
+		tHit.iLine == 2050 && tHit.iByteOffset == iDragAnchor &&
+		iDragAnchor > 5000 && tScrollSelection.iAnchorOffset == iDragAnchor,
+		"scrolled pointer down must agree with the text hit and collapse selection");
 	CHECK(xuiCodeEditGetScroll(pCodeEdit, &fScrollAfter, NULL) == XUI_OK &&
 		fScrollAfter > fScrollBefore - 0.01f &&
 		fScrollAfter < fScrollBefore + 0.01f,
@@ -213,11 +228,51 @@ int main(void)
 	CHECK(xuiCodeEditGetScroll(pCodeEdit, &fScrollAfter, NULL) == XUI_OK &&
 		fScrollAfter > fScrollBefore,
 		"horizontal drag must advance scroll");
+	CHECK(xuiCodeSelectionGetState(pSelection, &tScrollSelection) == XUI_OK &&
+		tScrollSelection.iAnchorOffset == iDragAnchor &&
+		tScrollSelection.iCaretOffset > iDragAnchor,
+		"horizontal drag must extend the selection without moving the anchor");
 	CHECK(xuiInputPointerUp(pContext, 1200.0f, 270.0f,
 		XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK,
 		"queue horizontal drag end");
 	CHECK(xuiDispatchPendingEvents(pContext) == XUI_OK,
 		"dispatch horizontal drag end");
+
+	/* A long first row permits scrolling the shorter second row past the gutter. */
+	memset(sHitRepro, 'A', 4096);
+	sHitRepro[4096] = '\n';
+	memset(sHitRepro + 4097, 'B', 72);
+	sHitRepro[4097 + 72] = '\0';
+	CHECK(xuiCodeEditSetText(pCodeEdit, sHitRepro) == XUI_OK &&
+		xuiCodeEditSetDefaultMargins(pCodeEdit, 1, 0, 0, 0) == XUI_OK,
+		"set scrolled hit fixture with line number gutter");
+	CHECK(xuiCodeEditSetScroll(pCodeEdit, 160.0f, 0.0f) == XUI_OK,
+		"scroll the second row partially past the gutter");
+	CHECK(xuiCodeEditGetTextOffsetRect(pCodeEdit, 4097, &tLineStart) == XUI_OK &&
+		xuiCodeEditGetTextOffsetRect(pCodeEdit, 4097 + 72, &tLineEnd) == XUI_OK &&
+		xuiCodeMarginModelGetTotalWidth(xuiCodeEditGetMargins(pCodeEdit), &fMarginWidth) == XUI_OK &&
+		fMarginWidth > 2.0f, "get scrolled row and gutter geometry");
+	fTextLeft = xuiWidgetGetWorldRect(pCodeEdit).fX + fMarginWidth;
+	fHitY = tLineStart.fY + tLineStart.fH * 0.5f;
+	CHECK(tLineStart.fX < fTextLeft && tLineEnd.fX > fTextLeft + 8.0f,
+		"second row must span the left text clip boundary");
+	CHECK(xuiCodeEditHitTestText(pCodeEdit, fTextLeft + 1.0f, fHitY, &tLeftHit) == XUI_OK &&
+		xuiCodeEditHitTestText(pCodeEdit, tLineEnd.fX + 8.0f, fHitY, &tRightHit) == XUI_OK &&
+		xuiCodeEditHitTestText(pCodeEdit, fTextLeft - 2.0f, fHitY, &tGutterHit) == XUI_OK,
+		"hit visible text, trailing whitespace, and gutter on the scrolled row");
+	printf("scrolled hit: line_x=%d expected_x=%d inside_left=%d inside_right=%d inside_gutter=%d\n",
+		tLeftHit.tLineRect.fX, tLineStart.fX, tLeftHit.bInsideText,
+		tRightHit.bInsideText, tGutterHit.bInsideText);
+	CHECK(tLeftHit.iLine == 1 && tLeftHit.bInsideText &&
+		tLeftHit.iClusterStart >= 4097 && tLeftHit.iClusterEnd <= 4097 + 72 &&
+		tLeftHit.iClusterStart < tLeftHit.iClusterEnd,
+		"scrolled glyph to the left of the unscrolled origin must hit text");
+	CHECK(!tRightHit.bInsideText && tRightHit.iByteOffset == 4097 + 72,
+		"space after the visible end must be outside text and clamp to row end");
+	CHECK(!tGutterHit.bInsideText, "text hidden by gutter must not hit as visible text");
+	CHECK(tLeftHit.tLineRect.fX == tLineStart.fX &&
+		tLeftHit.tLineRect.fX + tLeftHit.tLineRect.fW == tLineEnd.fX,
+		"line bounds must use scrolled context coordinates like offset rectangles");
 cleanup:
 	if ( sScrollRepro != NULL ) xrtFree(sScrollRepro);
 	if ( sText != NULL ) xrtFree(sText);
