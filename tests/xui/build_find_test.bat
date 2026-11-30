@@ -7,7 +7,7 @@ set SRC=tests\xui\xui_find_test.c src\xui\controls\xui_find.c src\xui\core\xui_u
 set INC=@config/includes.rsp
 set FLAGS=-O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXGE_DEBUGMODE=0
 set XGE_LIB=%OUT_DIR%\xge.lib
-set LIBS=%XGE_LIB% -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -lwinmm -lavrt
+set LIBS=%XGE_LIB% -Wl,--wrap=xuiInternalTextWordBoundary -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -lwinmm -lavrt
 
 where gcc >nul 2>nul
 if %errorlevel% neq 0 (

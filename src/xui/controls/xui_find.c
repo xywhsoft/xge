@@ -376,48 +376,22 @@ static int __xuiFindPlainInRange(const char* sText, int iTextLength, const xui_f
 	xstrview tPattern;
 	xstrview tRange;
 	size_t iFound;
-	size_t iSearchStart;
+	size_t iSearchStart = 0;
 	int iOffset;
-	int iLastOffset;
+	int bBackward = (pEngine->iFlags & XUI_FIND_BACKWARD) != 0;
+	int bCase = (pEngine->iFlags & XUI_FIND_CASE_SENSITIVE) != 0;
 
 	if ( pEngine->iPatternLength <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( iStart < 0 || iEnd < iStart || iEnd > iTextLength ||
 	     pEngine->iPatternLength > iEnd - iStart ) return XUI_ERROR_UNSUPPORTED;
 	tPattern = xuiXrtText(pEngine->sPattern, (size_t)pEngine->iPatternLength);
-	if ( (pEngine->iFlags & XUI_FIND_BACKWARD) != 0 ) {
-		tRange = xuiXrtText(sText + iStart, (size_t)(iEnd - iStart));
-		if ( (pEngine->iFlags & XUI_FIND_WHOLE_WORD) == 0 ) {
-			iFound = ((pEngine->iFlags & XUI_FIND_CASE_SENSITIVE) != 0) ?
-				xrtStrRFind(tRange, tPattern) : xrtStrCaseRFind(tRange, tPattern);
-			if ( iFound == XRT_NPOS ) return XUI_ERROR_UNSUPPORTED;
-			iOffset = iStart + (int)iFound;
-		} else {
-			iSearchStart = 0u;
-			iLastOffset = -1;
-			while ( iSearchStart + (size_t)pEngine->iPatternLength <= tRange.Size ) {
-				iFound = ((pEngine->iFlags & XUI_FIND_CASE_SENSITIVE) != 0) ?
-					xrtStrFind(tRange, tPattern, iSearchStart) :
-					xrtStrCaseFind(tRange, tPattern, iSearchStart);
-				if ( iFound == XRT_NPOS ) break;
-				iOffset = iStart + (int)iFound;
-				if ( __xuiFindIsWholeWord(sText, iTextLength, iOffset,
-					iOffset + pEngine->iPatternLength) ) iLastOffset = iOffset;
-				iSearchStart = iFound + 1u;
-			}
-			if ( iLastOffset < 0 ) return XUI_ERROR_UNSUPPORTED;
-			iOffset = iLastOffset;
-		}
-		memset(pResult, 0, sizeof(*pResult));
-		pResult->iSize = sizeof(*pResult);
-		pResult->iStart = iOffset;
-		pResult->iEnd = iOffset + pEngine->iPatternLength;
-		return XUI_OK;
-	}
 	tRange = xuiXrtText(sText + iStart, (size_t)(iEnd - iStart));
-	iSearchStart = 0u;
-	while ( iSearchStart + (size_t)pEngine->iPatternLength <= tRange.Size ) {
-		iFound = ((pEngine->iFlags & XUI_FIND_CASE_SENSITIVE) != 0) ?
-			xrtStrFind(tRange, tPattern, iSearchStart) : xrtStrCaseFind(tRange, tPattern, iSearchStart);
+	while ( iSearchStart + tPattern.Size <= tRange.Size ) {
+		if ( bBackward ) {
+			iFound = bCase ? xrtStrRFind(tRange, tPattern) : xrtStrCaseRFind(tRange, tPattern);
+		} else {
+			iFound = bCase ? xrtStrFind(tRange, tPattern, iSearchStart) : xrtStrCaseFind(tRange, tPattern, iSearchStart);
+		}
 		if ( iFound == XRT_NPOS ) return XUI_ERROR_UNSUPPORTED;
 		iOffset = iStart + (int)iFound;
 		if ( (pEngine->iFlags & XUI_FIND_WHOLE_WORD) == 0 ||
@@ -428,7 +402,9 @@ static int __xuiFindPlainInRange(const char* sText, int iTextLength, const xui_f
 			pResult->iEnd = iOffset + pEngine->iPatternLength;
 			return XUI_OK;
 		}
-		iSearchStart = iFound + 1u;
+		/* Exclude only the rejected start, so an overlapping candidate remains searchable. */
+		if ( bBackward ) tRange.Size = iFound + tPattern.Size - 1u;
+		else iSearchStart = iFound + 1u;
 	}
 	return XUI_ERROR_UNSUPPORTED;
 }

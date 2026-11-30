@@ -1,7 +1,39 @@
 #include "xui.h"
+#include "xui_unicode_core.h"
 
 #include <stdio.h>
 #include <string.h>
+
+static unsigned g_iWordBoundaryChecks;
+int __real_xuiInternalTextWordBoundary(const char*, int, int, xui_internal_word_policy_t);
+
+int __wrap_xuiInternalTextWordBoundary(const char* sText, int iLength, int iOffset,
+	xui_internal_word_policy_t iPolicy)
+{
+	++g_iWordBoundaryChecks;
+	return __real_xuiInternalTextWordBoundary(sText, iLength, iOffset, iPolicy);
+}
+
+static int __xuiFindTestBackwardWholeWordCost(void)
+{
+	char sText[8194];
+	xui_find_result_t tResult;
+	unsigned i;
+	unsigned iChecks;
+	int iRet;
+	for ( i = 0; i < sizeof(sText) - 2; i += 2 ) {
+		sText[i] = 'x';
+		sText[i + 1] = ' ';
+	}
+	sText[i] = 'X';
+	sText[i + 1] = '\0';
+	g_iWordBoundaryChecks = 0;
+	iRet = xuiFindText(sText, (int)i + 1, "x", (int)i + 1, 0, -1,
+		XUI_FIND_WHOLE_WORD | XUI_FIND_BACKWARD, &tResult, NULL, 0);
+	iChecks = g_iWordBoundaryChecks;
+	printf("backward whole-word boundary checks: %u\n", iChecks);
+	return iRet == XUI_OK && tResult.iStart == (int)i && tResult.iEnd == (int)i + 1 && iChecks == 2;
+}
 
 #define XUI_TEST_CHECK(expr, msg) \
 	do { \
@@ -639,6 +671,8 @@ int main(void)
 		"regex find distinguishes allocation failure from invalid pattern");
 	XUI_TEST_CHECK(__xuiFindTestPlainProperties(),
 		"plain find matches exhaustive range and direction reference");
+	XUI_TEST_CHECK(__xuiFindTestBackwardWholeWordCost(),
+		"reverse whole-word search stops at the nearest valid candidate");
 	XUI_TEST_CHECK(__xuiFindTestCollectReplaceProperties(),
 		"plain collect and replace match exhaustive range reference");
 
