@@ -767,7 +767,7 @@ XUI_API int xuiDocumentViewInvalidateFonts(xui_widget widget)
 XUI_API int xuiDocumentViewSetMode(xui_widget widget, uint32_t mode)
 {
     doc_view_data* v = doc_view_get(widget); xui_doc_range_t mapped, mapped_scope;
-    int scope_result = XUI_OK, result;
+    int scope_result = XUI_OK, result, same_text_domain;
     if (!v || (mode != XUI_DOC_VISUAL && mode != XUI_DOC_SOURCE_TEXT && mode != XUI_DOC_LIVE_MARKDOWN)) return XUI_ERROR_INVALID_ARGUMENT;
     if (v->renderer->mode == mode) return XUI_OK;
     if (v->onBeforeTransition && (result = v->onBeforeTransition(widget)) != XUI_OK) return result;
@@ -781,6 +781,7 @@ XUI_API int xuiDocumentViewSetMode(xui_widget widget, uint32_t mode)
         mapped_scope = v->find_scope;
         scope_result = doc_view_map_range(v, mode, &mapped_scope);
     }
+    same_text_domain = v->renderer->mode != XUI_DOC_VISUAL && mode != XUI_DOC_VISUAL;
     result = xuiDocumentRendererSetMode(v->renderer, mode);
     if (result != XUI_OK) return result;
     if (scope_result == XUI_OK) {
@@ -790,7 +791,10 @@ XUI_API int xuiDocumentViewSetMode(xui_widget widget, uint32_t mode)
     v->selection = mapped; v->scroll_x = v->scroll_y = 0;
     memset(&v->table_selection, 0, sizeof(v->table_selection));
     v->table_selecting = 0;
-    doc_view_invalidate_edit(v); v->pending_edit_events |= 3;
+    /* SOURCE and LIVE share raw source text and paragraph boundaries, but not formats. */
+    if (same_text_domain) doc_view_format_cache_clear(v);
+    else doc_view_invalidate_edit(v);
+    v->pending_edit_events |= 3;
     if (v->onProjectionChanged) v->onProjectionChanged(widget);
     xuiInternalAccessibilityQueue(widget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
     return xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);

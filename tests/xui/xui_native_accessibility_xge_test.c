@@ -11,21 +11,44 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #define CHECK(c) do { if(!(c)){fprintf(stderr,"Native XGE UIA line %d: %s\n",__LINE__,#c);ExitProcess(1);} } while(0)
 #define HR(c) do { HRESULT h_=(c);if(FAILED(h_)){fprintf(stderr,"Native XGE UIA line %d: %08lx: %s\n",__LINE__,(unsigned long)h_,#c);ExitProcess(1);} } while(0)
-enum { WIDTH=800,HEIGHT=480,COMMAND_UNDO=1,COMMAND_LIVE=2 };
+enum { WIDTH=800,HEIGHT=480,COMMAND_UNDO=1,COMMAND_LIVE=2,COMMAND_LIVE_GUARDED=3 };
 static const char markdown[]="# Native Markdown\n\nShared **bold** and `code`.\n\n- First item\n- Second item\n\nOne Document kernel.\n";
 typedef struct native_probe {
-    HWND window;HANDLE worker;DWORD started;LONG command,completed,finished;
+    HWND window;HANDLE worker,phase_ready,phase_read;DWORD started;LONG command,finished;
+    LONG block_allocations,denied_allocations;
     xui_context context;xui_widget root,rich,source;xui_document rich_document,md_document;
     xui_proxy_t proxy;xui_doc_font_set_t fonts;xui_surface target;
     unsigned frames;const char* image;
 } native_probe;
 static void request(native_probe* p,LONG command)
 {
-    DWORD started=GetTickCount();InterlockedExchange(&p->completed,0);InterlockedExchange(&p->command,command);
-    while(!InterlockedCompareExchange(&p->completed,0,0)){CHECK(GetTickCount()-started<10000);Sleep(1);}
+    CHECK(InterlockedExchange(&p->command,command)==0);
+    CHECK(WaitForSingleObject(p->phase_ready,10000)==WAIT_OBJECT_0);
+}
+static void* document_alloc(void* user,size_t bytes)
+{
+    native_probe* p=user;
+    if(InterlockedCompareExchange(&p->block_allocations,0,0)) {
+        InterlockedIncrement(&p->denied_allocations);return NULL;
+    }
+    return malloc(bytes);
+}
+static void document_free(void* user,void* pointer) { (void)user;free(pointer); }
+static void expect_live_value(native_probe* p,IUIAutomationValuePattern* value,const char* phase)
+{
+    wchar_t expected[sizeof(markdown)];BSTR text=NULL;
+    int chars=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,markdown,-1,expected,sizeof(markdown));
+    HRESULT hr=IUIAutomationValuePattern_get_CurrentValue(value,&text);
+    UINT length=SysStringLen(text);
+    LONG denied=InterlockedCompareExchange(&p->denied_allocations,0,0);
+    printf("%s: UIA CurrentValue HRESULT=%08lx UTF-16 units=%u denied allocations=%ld\n",
+        phase,(unsigned long)hr,length,(long)denied);fflush(stdout);
+    CHECK(chars>0 && SUCCEEDED(hr) && text && length==(UINT)(chars-1) && !wmemcmp(text,expected,length));
+    SysFreeString(text);CHECK(SetEvent(p->phase_read));
 }
 static IUIAutomationElement* named(IUIAutomation* client,IUIAutomationElement* root,const wchar_t* name)
 {
@@ -67,7 +90,11 @@ static DWORD WINAPI client_thread(void* user)
     request(p,COMMAND_UNDO);
     HR(IUIAutomationValuePattern_get_CurrentValue(value,&text));CHECK(text && wcsstr(text,L"# Native Markdown") && wcsstr(text,L"**bold**"));SysFreeString(text);text=NULL;
     request(p,COMMAND_LIVE);
-    HR(IUIAutomationValuePattern_get_CurrentValue(value,&text));CHECK(text && wcsstr(text,L"# Native Markdown"));SysFreeString(text);
+    expect_live_value(p,value,"LIVE before layout");
+    CHECK(WaitForSingleObject(p->phase_ready,10000)==WAIT_OBJECT_0);
+    expect_live_value(p,value,"LIVE after rendering");
+    request(p,COMMAND_LIVE_GUARDED);
+    expect_live_value(p,value,"LIVE before layout with Document allocations blocked");
     puts("Actual XGE UIA: automatic binding, roles, bounds, TextPattern, UTF-16 SetValue, shared Undo and LIVE passed");fflush(stdout);
     IUIAutomationTextPattern_Release(source_text);IUIAutomationTextPattern_Release(rich_text);
     IUIAutomationValuePattern_Release(value);IUIAutomationElement_Release(heading);
@@ -84,6 +111,7 @@ static void setup(native_probe* p)
 {
     xui_surface_desc_t surface={0};xui_doc_desc_t document={0};xui_doc_editor_desc_t editor={0};xui_document_transaction transaction;uint64_t heading,paragraph;
     p->window=(HWND)xgePlatformNativeHandle();CHECK(p->window && IsWindow(p->window));ShowWindow(p->window,SW_HIDE);
+    CHECK(!IsWindowVisible(p->window));
     printf("Actual XGE GL: vendor=%s renderer=%s version=%s\n",glGetString(GL_VENDOR),glGetString(GL_RENDERER),glGetString(GL_VERSION));
     CHECK(glGetString(GL_VERSION));p->proxy=xuiProxyXge();
     CHECK(xuiCreate(&p->context)==XUI_OK);CHECK(xuiSetProxy(p->context,&p->proxy)==XUI_OK);
@@ -100,6 +128,7 @@ static void setup(native_probe* p)
     paragraph=add(transaction,1,XUI_DOC_PARAGRAPH,NULL);add(transaction,paragraph,XUI_DOC_TEXT,"Shared Document transactions, rendering and history.");
     CHECK(xuiDocumentTxnCommit(transaction,NULL)==XUI_OK);xuiDocumentTxnRelease(transaction);
     document.iSize=sizeof(document);document.iProfile=XUI_DOCUMENT_MARKDOWN;document.iMarkdownDialect=XUI_MD_GFM;
+    document.onAlloc=document_alloc;document.onFree=document_free;document.pAllocatorUser=p;
     CHECK(xuiDocumentCreate(&document,&p->md_document)==XUI_OK);CHECK(xuiDocumentLoadMarkdown(p->md_document,markdown,sizeof(markdown)-1)==XUI_OK);
     editor.iSize=sizeof(editor);editor.tView.iSize=sizeof(editor.tView);editor.tView.pDocument=p->rich_document;editor.iMode=XUI_DOC_VISUAL;
     editor.tView.tRenderer.iSize=sizeof(editor.tView.tRenderer);editor.tView.tRenderer.tFonts=p->fonts;
@@ -127,18 +156,67 @@ static void capture(native_probe* p)
     CHECK(left>500 && right>1000);CHECK(xgeImageSavePNG(p->image,WIDTH,HEIGHT,pixels,WIDTH*4)==XGE_OK);
     printf("Native XGE RGBA accepted: Rich ink=%u Markdown ink=%u frames=%u image=%s\n",left,right,p->frames,p->image);fflush(stdout);free(pixels);
 }
+static void check_projection(native_probe* p)
+{
+    xui_accessible_node_t node={0};const char* edit;
+    CHECK(xuiWidgetGetAccessibleNodeCount(p->source)==1);
+    CHECK(xuiWidgetGetAccessibleNode(p->source,0,&node)==XUI_OK);
+    CHECK(node.iId==XUI_DOCUMENT_ROOT && node.iRole==XUI_ACCESSIBLE_ROLE_TEXTBOX);
+    CHECK(node.sValue && !strcmp(node.sValue,markdown));
+    edit=xuiEditGetText(p->source);CHECK(edit && !strcmp(edit,markdown));
+}
+static void read_at_phase(native_probe* p)
+{
+    DWORD started=GetTickCount();
+    CHECK(!IsWindowVisible(p->window));CHECK(SetEvent(p->phase_ready));
+    /* Service STA calls without advancing layout/render or pre-reading the value. */
+    for(;;) {
+        MSG message;DWORD elapsed=GetTickCount()-started,wait;
+        CHECK(elapsed<10000);
+        wait=MsgWaitForMultipleObjectsEx(1,&p->phase_read,10000-elapsed,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        if(wait==WAIT_OBJECT_0)break;
+        CHECK(wait==WAIT_OBJECT_0+1);
+        if(PeekMessageW(&message,NULL,0,0,PM_REMOVE)) {
+            CHECK(message.message!=WM_QUIT);TranslateMessage(&message);DispatchMessageW(&message);
+        }
+    }
+    check_projection(p);
+}
+static void switch_live(native_probe* p,int guard)
+{
+    xui_document_snapshot snapshot;uint64_t bytes,revision;char source[sizeof(markdown)];
+    if(guard) {
+        CHECK(xuiDocumentViewSetMode(p->source,XUI_DOC_SOURCE_TEXT)==XUI_OK);
+        check_projection(p);
+    }
+    revision=xuiDocumentGetRevision(p->md_document);
+    CHECK(xuiDocumentViewSetMode(p->source,XUI_DOC_LIVE_MARKDOWN)==XUI_OK);
+    CHECK(xuiDocumentViewGetMode(p->source)==XUI_DOC_LIVE_MARKDOWN);
+    CHECK(xuiDocumentAcquireSnapshot(p->md_document,&snapshot)==XUI_OK);
+    CHECK(xuiDocumentSnapshotGetRevision(snapshot)==revision);
+    CHECK(xuiDocumentSnapshotCopySource(snapshot,source,sizeof(source),&bytes)==XUI_OK);
+    CHECK(bytes==sizeof(markdown)-1 && !memcmp(source,markdown,sizeof(markdown)));
+    xuiDocumentSnapshotRelease(snapshot);
+    InterlockedExchange(&p->block_allocations,guard);
+    read_at_phase(p);
+    InterlockedExchange(&p->block_allocations,0);
+    CHECK(!InterlockedCompareExchange(&p->denied_allocations,0,0));
+}
 static int frame(void* user)
 {
     native_probe* p=user;xui_rect_i_t damage={0,0,WIDTH,HEIGHT};LONG command;
     CHECK(GetTickCount()-p->started<60000);if(!p->context)setup(p);
     CHECK(xgeBegin()==XGE_OK);CHECK(xuiProxyXgePumpInput(p->context)==XUI_OK);
     command=InterlockedExchange(&p->command,0);
-    if(command==COMMAND_UNDO)CHECK(xuiDocumentUndo(p->md_document,NULL)==XUI_OK);
-    if(command==COMMAND_LIVE)CHECK(xuiDocumentViewSetMode(p->source,XUI_DOC_LIVE_MARKDOWN)==XUI_OK);
-    if(command)InterlockedExchange(&p->completed,1);
+    if(command==COMMAND_UNDO) {
+        CHECK(xuiDocumentUndo(p->md_document,NULL)==XUI_OK);CHECK(SetEvent(p->phase_ready));
+    }
+    if(command==COMMAND_LIVE || command==COMMAND_LIVE_GUARDED)
+        switch_live(p,command==COMMAND_LIVE_GUARDED);
     CHECK(xuiLayout(p->context)==XUI_OK);CHECK(xuiUpdate(p->context,.016f)==XUI_OK);
     CHECK(p->proxy.surfaceClear(&p->proxy,p->target,XUI_COLOR_WHITE)==XUI_OK);
     CHECK(xuiRender(p->context,p->target,&damage,1)==XUI_OK);CHECK(xgeEnd()==XGE_OK);p->frames++;
+    if(command==COMMAND_LIVE)read_at_phase(p);
     if(!p->worker){p->worker=CreateThread(NULL,0,client_thread,p,0,NULL);CHECK(p->worker);}
     if(InterlockedCompareExchange(&p->finished,0,0)){capture(p);xgeQuit();}
     return XGE_OK;
@@ -146,9 +224,11 @@ static int frame(void* user)
 int main(int argc,char** argv)
 {
     native_probe p={0};xge_desc_t desc={0};DWORD result=1;CHECK(argc==2);p.image=argv[1];p.started=GetTickCount();
+    p.phase_ready=CreateEventW(NULL,FALSE,FALSE,NULL);p.phase_read=CreateEventW(NULL,FALSE,FALSE,NULL);
+    CHECK(p.phase_ready && p.phase_read);
     desc.iWidth=WIDTH;desc.iHeight=HEIGHT;desc.sTitle="Document native UIA acceptance";desc.iFlags=XGE_INIT_OFFSCREEN;desc.iRunMode=XGE_RUN_GAME_LOOP;
     CHECK(xgeInit(&desc)==XGE_OK);CHECK(xgeRun(frame,&p)==XGE_OK);CHECK(p.worker && WaitForSingleObject(p.worker,10000)==WAIT_OBJECT_0);
-    CHECK(GetExitCodeThread(p.worker,&result) && result==0);CloseHandle(p.worker);
+    CHECK(GetExitCodeThread(p.worker,&result) && result==0);CloseHandle(p.worker);CloseHandle(p.phase_ready);CloseHandle(p.phase_read);
     p.proxy.surfaceDestroy(&p.proxy,p.target);xuiDestroy(p.context);xuiDocumentRelease(p.rich_document);xuiDocumentRelease(p.md_document);
     p.proxy.fontDestroy(&p.proxy,p.fonts.normal);p.proxy.fontDestroy(&p.proxy,p.fonts.bold);p.proxy.fontDestroy(&p.proxy,p.fonts.monospace);xgeUnit();
     puts("Native XGE automatic UIA integration including TextPattern passed; physical reader acceptance remains incomplete.");return 0;

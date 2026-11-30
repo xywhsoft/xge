@@ -1114,11 +1114,22 @@ static int doc_view_accessible_get(xui_widget w, int index, xui_accessible_node_
     if (!v || index < 0 || !out) return XUI_ERROR_INVALID_ARGUMENT;
     if (v->renderer->mode != XUI_DOC_VISUAL) {
         if (index != 0) return XUI_ERROR_NOT_FOUND;
+        /* A failed projection must not be published as an empty ValuePattern. */
+        result = doc_view_project_edit(v);
+        if (result != XUI_OK) return result;
+        if (v->edit_projection.bytes > INT_MAX) return XUI_DOC_ERROR_LIMIT;
         out->iId = DOC_ROOT; out->tBounds = xuiWidgetGetWorldRect(w);
-        result = xuiInternalAccessibilityEditNode(w, out);
-        if (result == XUI_OK && v->desc.bDisableSelection)
-            out->iActions &= ~XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION);
-        return result;
+        out->iRole = XUI_ACCESSIBLE_ROLE_TEXTBOX;
+        if (!v->desc.bDisableSelection)
+            out->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION);
+        if (xuiEditIsReadonly(w)) out->iState |= XUI_ACCESSIBLE_STATE_READONLY;
+        else {
+            out->iState |= XUI_ACCESSIBLE_STATE_EDITABLE;
+            out->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE);
+        }
+        (void)doc_view_edit_get_selection(w, &out->iTextStart, &out->iTextEnd);
+        out->sValue = v->edit_projection.text;
+        return XUI_OK;
     }
     result = doc_view_accessible_index(v); if (result != XUI_OK) return result;
     if ((uint64_t)index >= v->accessible_count) return XUI_ERROR_NOT_FOUND;

@@ -15,6 +15,72 @@
 static const char unicode[] = "\xe4\xb8\xad\xf0\x9f\x98\x80";
 static const char markdown[] = "ab \xe4\xb8\xad\xf0\x9f\x98\x80 e\xcc\x81\n\nsecond\n";
 static const char rich[] = "ab \xe4\xb8\xad\xf0\x9f\x98\x80 e\xcc\x81\nsecond";
+
+typedef struct value_allocator { int blocked, denied; } value_allocator;
+static void* value_alloc(void* user, size_t bytes)
+{
+    value_allocator* a = user;
+    if (a->blocked) { a->denied++; return NULL; }
+    return malloc(bytes);
+}
+static void value_free(void* user, void* pointer) { (void)user; free(pointer); }
+
+static void live_value_projection(void)
+{
+    xui_test_proxy_state_t proxy;
+    xui_context context;
+    xui_font font;
+    xui_document document;
+    xui_widget editor;
+    xui_accessible_node_t node = {0};
+    value_allocator allocator = {0};
+    xui_doc_desc_t desc = {.iSize = sizeof(desc), .iProfile = XUI_DOCUMENT_MARKDOWN,
+        .onAlloc = value_alloc, .onFree = value_free, .pAllocatorUser = &allocator};
+    xui_doc_editor_desc_t ed = {.iSize = sizeof(ed), .iMode = XUI_DOC_SOURCE_TEXT};
+    int result;
+
+    xuiTestProxyInit(&proxy);
+    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
+    CHECK(xuiDocumentCreate(&desc, &document) == XUI_OK);
+    CHECK(xuiDocumentLoadMarkdown(document, markdown, sizeof(markdown) - 1) == XUI_OK);
+    ed.tView.iSize = sizeof(ed.tView); ed.tView.pDocument = document;
+    CHECK(xuiDocumentEditorCreate(context, &ed, &editor) == XUI_OK);
+    CHECK(xuiSetRootWidget(context, editor) == XUI_OK);
+
+    CHECK(xuiEditSetSelection(editor, 3, 10) == XUI_OK);
+    CHECK(xuiWidgetGetAccessibleNode(editor, 0, &node) == XUI_OK);
+    CHECK(node.sValue && !strcmp(node.sValue, markdown));
+    for (int i = 0; i < 2; i++) {
+        uint32_t mode = i ? XUI_DOC_SOURCE_TEXT : XUI_DOC_LIVE_MARKDOWN;
+        CHECK(xuiDocumentViewSetMode(editor, mode) == XUI_OK && xuiDocumentViewGetMode(editor) == mode);
+        allocator.blocked = 1;
+        result = xuiWidgetGetAccessibleNode(editor, 0, &node);
+        allocator.blocked = 0;
+        if (result != XUI_OK || !node.sValue || allocator.denied)
+            fprintf(stderr, "Warm source projection, mode %u: node=%d value=%s denied=%d\n",
+                mode, result, node.sValue ? "present" : "NULL", allocator.denied);
+        CHECK(result == XUI_OK && node.sValue && !strcmp(node.sValue, markdown) && !allocator.denied);
+        CHECK(node.iTextStart == 3 && node.iTextEnd == 10);
+    }
+
+    CHECK(xuiDocumentViewSetMode(editor, XUI_DOC_VISUAL) == XUI_OK);
+    CHECK(xuiDocumentViewSetMode(editor, XUI_DOC_LIVE_MARKDOWN) == XUI_OK);
+    allocator.blocked = 1;
+    result = xuiWidgetGetAccessibleNode(editor, 0, &node);
+    allocator.blocked = 0;
+    CHECK(allocator.denied == 1 && result == XUI_ERROR_OUT_OF_MEMORY && !node.sValue);
+    CHECK(xuiWidgetGetAccessibleNode(editor, 0, &node) == XUI_OK);
+    CHECK(node.sValue && !strcmp(node.sValue, markdown));
+    CHECK(xuiDocumentLoadMarkdown(document, "", 0) == XUI_OK);
+    CHECK(xuiWidgetGetAccessibleNode(editor, 0, &node) == XUI_OK && node.sValue && !*node.sValue);
+
+    xuiDestroy(context);
+    xuiDocumentRelease(document);
+    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+}
+
 static void text(xui_internal_accessible_text_range* range, const char* expected)
 {
     char buffer[512], small[2] = {'X', 'Y'}; uint64_t bytes;
@@ -264,6 +330,7 @@ static void navigation(int profile, uint32_t mode)
 #include "xui_document_text_format_cases.h"
 int main(void)
 {
+    live_value_projection();
     text_format_cases();
     text_format_live_syntax();
     text_prepared_cases();
