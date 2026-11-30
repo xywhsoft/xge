@@ -16,11 +16,22 @@
 	} while ( 0 )
 
 static xui_draw_circle_stroke_proc g_onCircleStroke;
+static xui_draw_text_proc g_onDrawText;
 static int g_bFailCircleStroke;
 static int g_iErrorCount;
 static int g_iLastError;
 static int g_iLastErrorStage;
 static xui_widget g_pLastErrorWidget;
+
+static const char* const g_arrSlotTitles[2][3] = {
+	{"H0 long first title", "H1 long middle title", "H2 long last title"},
+	{"V0 long first title", "V1 long middle title", "V2 long last title"}
+};
+static struct {
+	xui_rect_t tRect;
+	uint32_t iFlags;
+	int iCount;
+} g_arrSlotDraws[2][3];
 
 static void __xuiStepBarTestError(xui_context pContext, const xui_error_info_t* pError, void* pUser)
 {
@@ -41,6 +52,177 @@ static int __xuiStepBarTestCircleStroke(xui_proxy pProxy, xui_draw_context pDraw
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
 	return g_onCircleStroke(pProxy, pDraw, fX, fY, fRadius, fWidth, iColor);
+}
+
+static int __xuiStepBarTestDrawText(xui_proxy pProxy, xui_draw_context pDraw,
+	const xui_text_item_t* pText, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+{
+	const char* sText = pText->sText;
+
+	if ( sText != NULL && (sText[0] == 'H' || sText[0] == 'V') &&
+	     sText[1] >= '0' && sText[1] <= '2' ) {
+		int iAxis = (sText[0] == 'V');
+		int iStep = sText[1] - '0';
+		if ( strcmp(sText, g_arrSlotTitles[iAxis][iStep]) == 0 ) {
+			g_arrSlotDraws[iAxis][iStep].tRect = tRect;
+			g_arrSlotDraws[iAxis][iStep].iFlags = iFlags;
+			g_arrSlotDraws[iAxis][iStep].iCount++;
+		}
+	}
+	return g_onDrawText(pProxy, pDraw, pText, tRect, iColor, iFlags);
+}
+
+static int __xuiStepBarTestDotSlots(xui_context pContext, xui_widget pDot, xui_widget pVertical)
+{
+	xui_widget arrBars[2] = {pDot, pVertical};
+	int iFailed = 0;
+	int iAxis;
+	int i;
+
+	XUI_TEST_CHECK(xuiWidgetSetRect(pDot, (xui_rect_t){20, 80, 185, 76}) == XUI_OK &&
+		xuiWidgetSetRect(pVertical, (xui_rect_t){20, 170, 180, 64}) == XUI_OK,
+		"set slot regression bounds");
+	XUI_TEST_CHECK(xuiStepBarSetMetrics(pDot, 0.0f, 11.0f, 0.0f) == XUI_OK &&
+		xuiStepBarSetMetrics(pVertical, 0.0f, 4.0f, 0.0f) == XUI_OK,
+		"set slot regression dot radii");
+	for ( iAxis = 0; iAxis < 2; iAxis++ ) {
+		XUI_TEST_CHECK(xuiStepBarSetSteps(arrBars[iAxis], g_arrSlotTitles[iAxis], 3) == XUI_OK,
+			"set long slot regression titles");
+	}
+	memset(g_arrSlotDraws, 0, sizeof(g_arrSlotDraws));
+	XUI_TEST_CHECK(xuiLayout(pContext) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+		"draw slot regression titles");
+	for ( iAxis = 0; iAxis < 2; iAxis++ ) {
+		int iPrevStepEnd = 0;
+		int iPrevTextEnd = 0;
+		int iExtent = (iAxis != 0) ? 64 : 185;
+
+		for ( i = 0; i < 3; i++ ) {
+			xui_rect_t tStep = xuiStepBarGetStepRect(arrBars[iAxis], i);
+			xui_rect_t tText = g_arrSlotDraws[iAxis][i].tRect;
+			int iStepStart = (iAxis != 0) ? tStep.fY : tStep.fX;
+			int iStepEnd = iStepStart + ((iAxis != 0) ? tStep.fH : tStep.fW);
+			int iTextStart = (iAxis != 0) ? tText.fY : tText.fX;
+			int iTextEnd = iTextStart + ((iAxis != 0) ? tText.fH : tText.fW);
+
+			XUI_TEST_CHECK(g_arrSlotDraws[iAxis][i].iCount == 1 &&
+				(g_arrSlotDraws[iAxis][i].iFlags & XUI_TEXT_CLIP) != 0u &&
+				iTextStart >= iStepStart && iTextEnd <= iStepEnd && iTextStart < iTextEnd,
+				"title draws exactly once and clips inside the queried step");
+			XUI_TEST_CHECK(iStepStart >= 0 && iStepEnd <= iExtent &&
+				(i != 0 || iStepStart == 0), "slot stays within the content");
+			if ( iStepStart < iPrevStepEnd || iTextStart < iPrevTextEnd ) {
+				printf("%s dot slot %d overlaps: step %d < %d, text %d < %d\n",
+					iAxis != 0 ? "vertical" : "horizontal", i, iStepStart,
+					iPrevStepEnd, iTextStart, iPrevTextEnd);
+				iFailed = 1;
+			}
+			iPrevStepEnd = iStepEnd;
+			iPrevTextEnd = iTextEnd;
+		}
+		if ( iPrevStepEnd != iExtent ) {
+			printf("%s dot last slot ends at %d instead of %d\n",
+				iAxis != 0 ? "vertical" : "horizontal", iPrevStepEnd, iExtent);
+			iFailed = 1;
+		}
+	}
+
+cleanup:
+	return !iFailed;
+}
+
+static int __xuiStepBarTestDotGeometry(xui_widget pWidget, int bVertical)
+{
+	static const int arrExtents[] = {0, 1, 2, 3, 7, 17, 20, 63, 64, 65, 101, 185, 253, 460};
+	static const int arrCounts[] = {0, 1, 2, 3, 7, XUI_STEP_BAR_MAX_STEPS};
+	static const float arrRadii[] = {0.25f, 4.0f, 11.0f, 100.0f};
+	const xui_thickness_t tPadding = {3, 5, 7, 9};
+	int iFailed = 0;
+	size_t e;
+	size_t n;
+	size_t r;
+
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pWidget, tPadding) == XUI_OK, "dot matrix padding");
+	for ( e = 0; e < sizeof(arrExtents) / sizeof(arrExtents[0]); e++ ) {
+		int iExtent = arrExtents[e];
+		xui_rect_t tBounds = bVertical ? (xui_rect_t){20, 170, 38, iExtent + 14} :
+			(xui_rect_t){20, 80, iExtent + 10, 42};
+		xui_rect_t tContent;
+		int iStart;
+		XUI_TEST_CHECK(xuiWidgetSetRect(pWidget, tBounds) == XUI_OK, "dot matrix bounds");
+		tContent = xuiWidgetGetContentRect(pWidget);
+		iStart = bVertical ? tContent.fY : tContent.fX;
+		XUI_TEST_CHECK(iStart > 0 && iExtent == (bVertical ? tContent.fH : tContent.fW),
+			"dot matrix has non-zero content origin and the requested extent");
+		for ( n = 0; n < sizeof(arrCounts) / sizeof(arrCounts[0]); n++ ) {
+			XUI_TEST_CHECK(xuiStepBarSetSteps(pWidget, NULL, arrCounts[n]) == XUI_OK, "dot matrix count");
+			for ( r = 0; r < sizeof(arrRadii) / sizeof(arrRadii[0]); r++ ) {
+				int iPrev = iStart;
+				int i;
+				XUI_TEST_CHECK(xuiStepBarSetMetrics(pWidget, 0.0f, arrRadii[r], 0.0f) == XUI_OK,
+					"dot matrix radius");
+				for ( i = 0; i < arrCounts[n]; i++ ) {
+					xui_rect_t tStep = xuiStepBarGetStepRect(pWidget, i);
+					int iStepStart = bVertical ? tStep.fY : tStep.fX;
+					int iLength = bVertical ? tStep.fH : tStep.fW;
+					if ( iExtent == 0 ) {
+						XUI_TEST_CHECK(tStep.fW == 0 && tStep.fH == 0, "empty content has no step geometry");
+						continue;
+					}
+					XUI_TEST_CHECK(iStepStart >= iPrev && iLength >= 0 &&
+						iLength <= (bVertical ? 56 : 152) && iStepStart + iLength <= iStart + iExtent,
+						"dot matrix slots are ordered, capped and inside content");
+					iPrev = iStepStart + iLength;
+				}
+			}
+			XUI_TEST_CHECK(xuiStepBarGetStepRect(pWidget, arrCounts[n]).fW == 0 &&
+				xuiStepBarGetIndicatorRect(pWidget, -1).fH == 0, "invalid indices have no geometry");
+		}
+	}
+
+cleanup:
+	return !iFailed;
+}
+
+static int __xuiStepBarTestPassiveState(xui_context pContext, xui_widget pRoot, xui_widget pWidget)
+{
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	char sTitle[260];
+	int iFailed = 0;
+	int iChanges = xuiStepBarGetChangeCount(pWidget);
+	int iCurrent = xuiStepBarGetCurrent(pWidget);
+
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNodeCount(pWidget) == 1 &&
+		xuiWidgetGetAccessibleNode(pWidget, 0, &tNode) == XUI_OK && tNode.iActions == 0u &&
+		!xuiWidgetGetFocusable(pWidget) && !xuiWidgetGetTabStop(pWidget), "passive progress node");
+	XUI_TEST_CHECK(xuiWidgetSetAccessibleNumberValue(pWidget, tNode.iId, 1.0) == XUI_ERROR_UNSUPPORTED,
+		"accessibility cannot change progress");
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 30, 90, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiInputPointerUp(pContext, 30, 90, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiInputKeyDown(pContext, XUI_KEY_TAB, 0) == XUI_OK && xuiGetFocusWidget(pContext) != pWidget &&
+		xuiStepBarGetChangeCount(pWidget) == iChanges && xuiStepBarGetCurrent(pWidget) == iCurrent,
+		"pointer and Tab do not focus or modify progress");
+	XUI_TEST_CHECK(xuiWidgetSetEnabled(pRoot, 0) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pWidget, 0, &tNode) == XUI_OK &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_DISABLED) != 0u, "progress inherits disabled state");
+	XUI_TEST_CHECK(xuiWidgetSetEnabled(pRoot, 1) == XUI_OK, "restore root enabled state");
+
+	XUI_TEST_CHECK(xuiStepBarSetSteps(pWidget, NULL, 0) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pWidget, 0, &tNode) == XUI_OK &&
+		tNode.tRange.iSize == 0 && tNode.sValue == NULL, "empty progress has no value or range");
+	memset(sTitle, 'x', sizeof(sTitle));
+	memcpy(sTitle + 250, "\xe4\xb8\xad", 3);
+	sTitle[sizeof(sTitle) - 1] = '\0';
+	XUI_TEST_CHECK(xuiStepBarSetSteps(pWidget, NULL, 1) == XUI_OK &&
+		xuiStepBarSetTitle(pWidget, 0, sTitle) == XUI_OK, "set mutable UTF-8 title");
+	sTitle[0] = 'z';
+	XUI_TEST_CHECK(xuiStepBarGetTitle(pWidget, 0)[0] == 'x' &&
+		xuiWidgetGetAccessibleNode(pWidget, 0, &tNode) == XUI_OK && tNode.sValue != NULL &&
+		strncmp(tNode.sValue, "1/1 xxx", 7u) == 0 && strlen(tNode.sValue) == 254u &&
+		tNode.sValue[253] == 'x', "title is copied and the accessible value does not end in partial UTF-8");
+
+cleanup:
+	return !iFailed;
 }
 
 int main(void)
@@ -68,6 +250,7 @@ int main(void)
 	xui_accessible_node_t tAccessible;
 	xallocationbudget* pBudget;
 	xallocationscope tScope;
+	xallocationbudgetinfo tBudgetInfo = {.Size = sizeof(tBudgetInfo)};
 	uint32_t iAccessibilityRevision;
 	float fBarHeight;
 	float fDotRadius;
@@ -88,6 +271,8 @@ int main(void)
 	xuiTestProxyInit(&tState);
 	g_onCircleStroke = tState.tProxy.drawCircleStroke;
 	tState.tProxy.drawCircleStroke = __xuiStepBarTestCircleStroke;
+	g_onDrawText = tState.tProxy.drawText;
+	tState.tProxy.drawText = __xuiStepBarTestDrawText;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
@@ -275,13 +460,16 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && pInvalid == NULL,
 		"reject out of range descriptor current");
 	memset(&tScope, 0, sizeof(tScope));
-	XUI_TEST_CHECK(xrtAllocationBudgetCreate(1u, &pBudget), "create allocation budget");
+	XUI_TEST_CHECK(xrtAllocationBudgetCreate(20u, &pBudget), "create partial replacement allocation budget");
 	XUI_TEST_CHECK(xrtAllocationBudgetEnter(pBudget, &tScope), "enter allocation budget");
 	{
 		const char* arrReplacement[2] = {"Replacement", "Other"};
 		iRet = xuiStepBarSetSteps(pArrow, arrReplacement, 2);
 	}
 	XUI_TEST_CHECK(xrtAllocationBudgetLeave(&tScope), "leave allocation budget");
+	XUI_TEST_CHECK(xrtAllocationBudgetInfo(pBudget, &tBudgetInfo) && tBudgetInfo.PeakBytes > 0u &&
+		tBudgetInfo.LiveCount == 0u && tBudgetInfo.Rejections == 1u,
+		"partial replacement releases its prepared title on allocation failure");
 	xrtAllocationBudgetFree(pBudget);
 	pBudget = NULL;
 	XUI_TEST_CHECK(iRet == XUI_ERROR_OUT_OF_MEMORY && xuiStepBarGetStepCount(pArrow) == 3 &&
@@ -397,6 +585,49 @@ int main(void)
 		g_iLastError == XUI_ERROR_OUT_OF_MEMORY && g_iLastErrorStage == XUI_ERROR_STAGE_CACHE &&
 		g_pLastErrorWidget == pDot,
 		"circle draw failure reaches recoverable error channel");
+	XUI_TEST_CHECK(__xuiStepBarTestDotSlots(pContext, pDot, pVertical),
+		"dot slots and title clips do not overlap");
+	XUI_TEST_CHECK(__xuiStepBarTestPassiveState(pContext, pRoot, pDot), "passive state audit");
+	XUI_TEST_CHECK(__xuiStepBarTestDotGeometry(pDot, 0) && __xuiStepBarTestDotGeometry(pVertical, 1),
+		"dot geometry matrix");
+	{
+		xui_style_property_t tStyle = {.iSize = sizeof(tStyle), .sName = "stepbar.style",
+			.tValue = {.iSize = sizeof(tStyle.tValue), .iType = XUI_STYLE_VALUE_INT,
+				.iInt = XUI_STEP_BAR_STYLE_DOT}};
+		const char* arrFull[XUI_STEP_BAR_MAX_STEPS];
+		xui_surface pCache;
+		int iChildren;
+		int iDestroyBefore;
+		int iDraws;
+		int i;
+
+		XUI_TEST_CHECK(xuiStepBarSetStyle(pDot, XUI_STEP_BAR_STYLE_ARROW) == XUI_OK &&
+			xuiWidgetSetInlineStyle(pDot, &tStyle, 1) == XUI_OK &&
+			xuiStepBarGetStyle(pDot) == XUI_STEP_BAR_STYLE_ARROW &&
+			xuiWidgetMeasureContent(pDot, (xui_vec2_t){1000.0f, 1000.0f}, &tMeasured) == XUI_OK &&
+			tMeasured.fY == 72.0f, "inline dot style affects measure without replacing the API setting");
+		for ( i = 0; i < XUI_STEP_BAR_MAX_STEPS; i++ ) arrFull[i] = "Step";
+		XUI_TEST_CHECK(xuiWidgetSetRect(pDot, (xui_rect_t){20, 80, 460, 76}) == XUI_OK &&
+			xuiStepBarSetMetrics(pDot, 0.0f, 11.0f, 0.0f) == XUI_OK &&
+			xuiStepBarSetSteps(pDot, arrFull, XUI_STEP_BAR_MAX_STEPS) == XUI_OK &&
+			xuiStepBarSetCurrent(pDot, 7) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+			"prepare max-count dot cache");
+		pCache = xuiWidgetGetCacheSurface(pDot, 0);
+		XUI_TEST_CHECK(pCache != NULL, "max-count dot cache exists");
+		iDraws = xuiTestSurfaceGetDrawCount(pCache);
+		XUI_TEST_CHECK(xuiTestSurfaceGetTextDrawCount(pCache) == 24 &&
+			iDraws > 0 && iDraws <= 5 * XUI_STEP_BAR_MAX_STEPS, "bounded max-count draw work");
+		xuiTestSurfaceReset(pCache);
+		XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && xuiWidgetGetCacheSurface(pDot, 0) == pCache &&
+			xuiTestSurfaceGetDrawCount(pCache) == 0, "clean cache does not redraw");
+		printf("dot geometry matrix passed; max-count draws: %d cold, 0 warm\n", iDraws);
+
+		iChildren = xuiWidgetGetChildCount(pRoot);
+		iDestroyBefore = xuiTestProxyGetSurfaceDestroyCount(&tState);
+		XUI_TEST_CHECK(xuiWidgetDestroyChecked(pDot) == XUI_OK && xuiWidgetGetChildCount(pRoot) == iChildren - 1 &&
+			xuiTestProxyGetSurfaceDestroyCount(&tState) > iDestroyBefore,
+			"checked destroy detaches the bar and releases its cache");
+	}
 
 cleanup:
 	if ( pBudget != NULL ) {
