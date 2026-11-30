@@ -863,27 +863,46 @@ XUI_API const char* xuiPanelGetTitle(xui_widget pWidget)
 
 XUI_API int xuiPanelSetFont(xui_widget pWidget, xui_font pFont)
 {
+	const uint32_t iDirtyFlags = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	xui_font_slot_update_t tFontUpdate = {0};
+	xui_panel_resolved_t tResolved;
 	xui_panel_data_t* pData;
 	xui_context pContext;
+	xui_widget pTitle;
 	int iRet;
 
 	pData = __xuiPanelGetData(pWidget);
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-    xui_font_slot_update_t fontUpdate={0};
-    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
-    if(fontStatus!=XUI_OK)return fontStatus;
-    fontUpdate.widget=pWidget;
-	fontStatus=xuiInternalFontSlotPublish(&fontUpdate);
-    if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
-	pContext = xuiWidgetGetContext(pWidget);
+	pContext = pWidget->pContext;
+	iRet = xuiInternalFontSlotPrepare(pContext, &pData->pFont, pFont,
+		pWidget->bTypeInitialized != 0, false, &tFontUpdate);
+	if ( iRet != XUI_OK ) return iRet;
+	tFontUpdate.widget = pWidget;
+	iRet = xuiInternalFontSlotPublish(&tFontUpdate);
+	if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&tFontUpdate, true, iRet);
+
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiPanelSyncResolvedMask(pWidget, pData, XUI_PANEL_SYNC_TITLE_FONT,
-		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet != XUI_OK ) (void)xuiInternalFontSlotRestore(&fontUpdate);
+	__xuiPanelResolve(pWidget, pData, &tResolved, XUI_PANEL_SYNC_TITLE_FONT);
+	pTitle = pData->pTitle;
+	if ( pTitle != NULL && xuiLabelGetFont(pTitle) != tResolved.pFont ) {
+		iRet = xuiLabelSetFont(pTitle, tResolved.pFont);
+		if ( xuiInternalWidgetIsValid(pWidget) && !xuiInternalContextDestroyPending(pContext) ) {
+			if ( iRet == XUI_OK ) {
+				iRet = xuiWidgetInvalidate(pWidget, iDirtyFlags);
+			} else if ( pData->pTitle == pTitle && xuiInternalWidgetIsValid(pTitle) ) {
+				/* Label may fail while invalidating or retiring its old font after publication. */
+				if ( xuiLabelGetFont(pTitle) != tResolved.pFont ) {
+					(void)xuiInternalFontSlotRestore(&tFontUpdate);
+				} else {
+					xuiInternalWidgetMarkDirtyFlags(pWidget, iDirtyFlags);
+				}
+			}
+		}
+	}
 	xuiInternalOperationLeave(pContext);
-	return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
+	return xuiInternalFontSlotEnd(&tFontUpdate, true, iRet);
 }
 
 XUI_API xui_font xuiPanelGetFont(xui_widget pWidget)
