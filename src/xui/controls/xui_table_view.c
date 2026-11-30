@@ -1918,6 +1918,24 @@ static int __xuiTableViewEnsureVisibleInternal(xui_widget pWidget, xui_table_vie
 	return xuiScrollFrameEnsureRectVisible(pData->pFrame, tRect);
 }
 
+static int __xuiTableViewEnsureRowVisible(xui_table_view_data_t* pData, int iRow)
+{
+	xui_scroll_model_t tModel;
+	xui_rect_t tRect = {0};
+	float fOffsetX;
+	int iRet;
+
+	iRet = xuiScrollFrameGetScrollSnapshot(pData->pFrame, &tModel);
+	if ( iRet != XUI_OK ) return iRet;
+	fOffsetX = tModel.fScrollX;
+	tRect.fY = __xuiTableViewRowTop(pData, iRow);
+	tRect.fH = (int)__xuiTableViewRowTop(pData, iRow + 1) - tRect.fY;
+	iRet = xuiScrollModelEnsureRectVisible(&tModel, tRect);
+	if ( iRet != XUI_OK ) return iRet;
+	// A row has no horizontal target; apply only the computed vertical offset.
+	return xuiScrollFrameSetOffset(pData->pFrame, fOffsetX, tModel.fScrollY);
+}
+
 static void __xuiTableViewNotifySelect(xui_widget pWidget, xui_table_view_data_t* pData)
 {
 	if ( pData == NULL ) {
@@ -1970,7 +1988,8 @@ static int __xuiTableViewSelect(xui_widget pWidget, xui_table_view_data_t* pData
 		return XUI_OK;
 	}
 	if ( iRow >= 0 ) {
-		iRet = __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, (iColumn >= 0) ? iColumn : __xuiTableViewFirstVisibleColumn(pData));
+		iRet = (iColumn >= 0) ? __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn)
+			: __xuiTableViewEnsureRowVisible(pData, iRow);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	pData->iSelectedRow = iRow;

@@ -17,6 +17,7 @@
 typedef struct table_test_data_t {
 	char arrText[72][6][64];
 	int iRows;
+	int iCellProviderCount;
 	int iSelectCallbackCount;
 	int iHoverCallbackCount;
 	int iResizeCallbackCount;
@@ -96,6 +97,7 @@ static int __xuiTableTestCell(xui_widget pWidget, int iRow, int iColumn, xui_tab
 	if ( (pData == NULL) || (pCell == NULL) || (iRow < 0) || (iColumn < 0) || (iRow >= pData->iRows) || (iColumn >= 6) ) {
 		return 0;
 	}
+	pData->iCellProviderCount++;
 	pCell->sText = pData->arrText[iRow][iColumn];
 	pCell->sTooltip = (iRow == 2 && iColumn == 1) ? "merged tooltip" : NULL;
 	if ( iColumn == 2 ) pCell->iType = XUI_TABLE_CELL_TYPE_BOOL;
@@ -378,6 +380,7 @@ int main(void)
 	int iActiveColumn;
 	int iDescending;
 	int iChangeBefore;
+	int iCellProviderBefore;
 	int iSortBefore;
 	int iSelectBefore;
 	int iFailed;
@@ -719,6 +722,33 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTableViewGetSelectCount(pTable) == iSelectBefore &&
 		xuiTableViewGetSelectedRow(pTable) == 5, "disabled ancestor blocks table interaction");
 	XUI_TEST_CHECK(xuiWidgetSetEnabled(pRoot, 1) == XUI_OK, "restore table ancestor");
+
+	XUI_TEST_CHECK(xuiTableViewSetOffset(pTable, 160.5f, 0.0f) == XUI_OK &&
+		xuiTableViewGetCellRect(pTable, 2, 3, &tCell) == XUI_OK,
+		"prepare row selection after horizontal scroll");
+	iRet = __xuiTableTestClick(pContext, tTableWorld.fX + tCell.fX + 8.0f,
+		tTableWorld.fY + tCell.fY + 8.0f);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiTableViewGetSelectedRow(pTable) == 2 &&
+		xuiTableViewGetOffset(pTable, &fOffsetX, NULL) == XUI_OK && fOffsetX == 160.5f,
+		"row click keeps the horizontal viewport");
+	iRet = xuiInputKeyDown(pContext, XUI_KEY_DOWN, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiTableViewGetSelectedRow(pTable) == 3 &&
+		xuiTableViewGetOffset(pTable, &fOffsetX, NULL) == XUI_OK && fOffsetX == 160.5f,
+		"keyboard row navigation keeps the horizontal viewport");
+	iCellProviderBefore = tData.iCellProviderCount;
+	XUI_TEST_CHECK(xuiTableViewSetSelectedRow(pTable, 63) == XUI_OK &&
+		tData.iCellProviderCount == iCellProviderBefore,
+		"selecting a row does not query its cells");
+	XUI_TEST_CHECK(xuiTableViewGetSelectedRow(pTable) == 63 &&
+		xuiTableViewGetOffset(pTable, &fOffsetX, &fOffsetY) == XUI_OK &&
+		fOffsetX == 160.5f && fOffsetY > 0.0f &&
+		xuiTableViewGetCellRect(pTable, 63, 3, &tCell) == XUI_OK &&
+		tCell.fY >= tViewport.fY && tCell.fY + tCell.fH <= tViewport.fY + tViewport.fH,
+		"selecting a distant row scrolls only vertically");
+	XUI_TEST_CHECK(xuiTableViewEnsureCellVisible(pTable, 63, 0) == XUI_OK &&
+		xuiTableViewGetOffset(pTable, &fOffsetX, NULL) == XUI_OK && fOffsetX == 0.0f,
+		"explicitly revealing a cell still scrolls horizontally");
 
 	iRet = xuiTableViewEnsureCellVisible(pTable, 63, 5);
 	XUI_TEST_CHECK(iRet == XUI_OK, "ensure visible");
