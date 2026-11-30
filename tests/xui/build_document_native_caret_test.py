@@ -14,7 +14,7 @@ import time
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 tests = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--source-root', type=Path, default=tests.parent)
+parser.add_argument('--source-root', type=Path, default=tests.parents[1])
 parser.add_argument('--build-dir', type=Path, required=True)
 parser.add_argument('--out-dir', type=Path, required=True)
 parser.add_argument('--font', type=Path)
@@ -33,7 +33,8 @@ source = tests/'xui_document_native_caret_test.c'
 compiler = shutil.which(os.environ.get('CC','gcc'))
 if not compiler:parser.error('C compiler not found')
 if args.headless and not shutil.which('xvfb-run'):parser.error('xvfb-run is required')
-paths = [Path(__file__).resolve(),source,tests/'xui_document_native_scale_test.c',font,config,library,runtime]
+paths = [Path(__file__).resolve(),source,tests/'xui_document_native_scale_test.c',
+         root/'config/includes.rsp',font,config,library,runtime]
 missing=[str(p) for p in paths if not p.is_file()]
 if missing:parser.error('Missing inputs: '+', '.join(missing))
 if out.exists():parser.error('--out-dir must be new to preserve previous results')
@@ -66,7 +67,7 @@ def run(name,command):
 executable=out/('document-native-caret.exe' if windows else 'document-native-caret')
 links=[library,'-lm','-lopengl32'] if windows else [library,'-lm','-lGL','-Wl,-rpath,'+str(build)]
 run('compile',[compiler,'-std=c11','-O2','-Wall','-Wextra','-Werror','-DXGE_DLL','-DXUI_DLL',
-    '-Wno-unused-function','-include',config,'-I'+str(root/'include'), '-I'+str(root),source,*links,'-MD','-MF',out/'document.d','-o',executable])
+    '-Wno-unused-function','-include',config,'@config/includes.rsp',source,*links,'-MD','-MF',out/'document.d','-o',executable])
 command=[executable,out,font]
 if args.headless:command=['xvfb-run','-a','-s','-screen 0 1024x768x24','env','LIBGL_ALWAYS_SOFTWARE=1',*command]
 try:

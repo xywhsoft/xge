@@ -9,6 +9,7 @@
 #include <string.h>
 
 static unsigned checks;
+#undef CHECK
 #define CHECK(e) do { checks++; if (!(e)) { fprintf(stderr,"IME bridge line %d: %s\n",__LINE__,#e); exit(1); } } while (0)
 static void pump(xui_context context)
 {

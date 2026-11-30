@@ -60,7 +60,8 @@ def main():
         command = [os.environ.get('CC', 'gcc'), *build['flags'], '-O0',
                    'tests/xui/xui_document_ime_bridge_test.c', 'tests/xui/xui_test_proxy.c',
                    *map(str, objects), '-lm', '-lws2_32', '-liphlpapi', '-lgdi32', '-luser32',
-                   '-lshell32', '-lole32', '-loleaut32', '-luuid', '-limm32', '-lwinmm', '-lavrt', '-o', str(exe)]
+                   '-lshell32', '-lole32', '-loleaut32', '-luuid', '-limm32', '-lwinmm', '-lavrt',
+                   '-ldwrite', '-o', str(exe)]
         for name, args in [('build', command), ('run', [str(exe)])]:
             row = dict(name=name, command=args, log=str(out/(name+'.log')))
             report['checks'].append(row)
