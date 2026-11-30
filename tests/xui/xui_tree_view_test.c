@@ -532,6 +532,7 @@ static int __xuiTreeViewClippingRegression(xui_context pContext, xui_widget pRoo
 	xui_rect_t tWorld;
 	xui_rect_t tUnscrolled;
 	xui_rect_t tItem;
+	xui_accessible_node_t tAccessible = {.iSize = sizeof(tAccessible)};
 	xui_event_t tDouble = {.iType = XUI_EVENT_POINTER_DOUBLE_CLICK, .iButton = XUI_POINTER_BUTTON_LEFT};
 	float fX, fY;
 	int iReplaceStatus = XUI_ERROR_INVALID_STATE;
@@ -554,6 +555,7 @@ static int __xuiTreeViewClippingRegression(xui_context pContext, xui_widget pRoo
 	pViewport = xuiTreeViewGetViewportWidget(pTree);
 	tUnscrolled = xuiWidgetGetWorldRect(pTree);
 	for ( iPass = 0; iPass < 2; ++iPass ) {
+		xui_rect_t tPaint = {0};
 		XUI_TEST_CHECK(xuiScrollViewSetOffset(pScroll, 12 * iPass, 17 * iPass) == XUI_OK &&
 			xuiLayout(pContext) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK && xuiBuildRenderTree(pContext) == XUI_OK,
 			"build clipped viewport render node at both scroll offsets");
@@ -565,6 +567,7 @@ static int __xuiTreeViewClippingRegression(xui_context pContext, xui_widget pRoo
 			XUI_TEST_CHECK(tNode.tPaintRect.fW > 0 && tNode.tPaintRect.fW < tNode.tWorldRect.fW &&
 				tNode.tPaintRect.fX + tNode.tPaintRect.fW == tWorld.fX + tWorld.fW,
 				"composited viewport ends at the translated ancestor clip edge");
+			tPaint = tNode.tPaintRect;
 			break;
 		}
 		XUI_TEST_CHECK(i >= 0, "visible part of clipped viewport is rendered");
@@ -572,6 +575,15 @@ static int __xuiTreeViewClippingRegression(xui_context pContext, xui_widget pRoo
 		XUI_TEST_CHECK(tWorld.fX == tUnscrolled.fX - 12 * iPass && tWorld.fY == tUnscrolled.fY - 17 * iPass,
 			"outer scroll translates the tree in both axes");
 		tItem = xuiTreeViewGetItemRect(pTree, 0);
+		XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pTree, 0, &tAccessible) == XUI_OK &&
+			tAccessible.tBounds.fX + tAccessible.tBounds.fW == tPaint.fX + tPaint.fW &&
+			(tAccessible.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) == 0,
+			"tree accessible root ends at the translated ancestor clip edge");
+		XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pTree, 1, &tAccessible) == XUI_OK &&
+			tAccessible.tBounds.fX == tPaint.fX && tAccessible.tBounds.fW == tPaint.fW &&
+			tAccessible.tBounds.fY == tWorld.fY + tItem.fY &&
+			(tAccessible.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) == 0,
+			"partially clipped accessible row keeps only visible pixels");
 		fX = tWorld.fX + tItem.fX;
 		fY = tWorld.fY + tItem.fY + 11;
 		XUI_TEST_CHECK(xuiInputPointerDown(pContext, fX + 8, fY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
@@ -581,6 +593,13 @@ static int __xuiTreeViewClippingRegression(xui_context pContext, xui_widget pRoo
 			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
 			xuiTreeViewGetNodeExpanded(pTree, 0), "release on clipped part of same expander does not toggle");
 	}
+	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){35, 41, 14, 15}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiWidgetGetAccessibleNode(pTree, 2, &tAccessible) == XUI_OK &&
+		(tAccessible.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) != 0 && tAccessible.tBounds.fH == 0 &&
+		(tAccessible.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW)) != 0,
+		"fully ancestor-clipped row is offscreen but remains discoverable");
+	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){35, 41, 14, 65}) == XUI_OK,
+		"restore ancestor clip for pointer tests");
 	/* Remove the local clip and scroll the expander through the outer viewport edge. */
 	tWorld = xuiWidgetGetWorldRect(xuiScrollViewGetViewportWidget(pScroll));
 	XUI_TEST_CHECK(xuiWidgetSetOverflow(pClip, XUI_OVERFLOW_VISIBLE) == XUI_OK &&

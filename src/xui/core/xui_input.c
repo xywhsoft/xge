@@ -615,23 +615,6 @@ static int __xuiInputPointInRect(int fX, int fY, xui_rect_t tRect)
 	       (fY < (tRect.fY + tRect.fH));
 }
 
-static xui_rect_t __xuiInputIntersectRect(xui_rect_t tA, xui_rect_t tB)
-{
-	xui_rect_t tRect;
-	int iRight;
-	int iBottom;
-
-	tRect.fX = (tA.fX > tB.fX) ? tA.fX : tB.fX;
-	tRect.fY = (tA.fY > tB.fY) ? tA.fY : tB.fY;
-	iRight = ((tA.fX + tA.fW) < (tB.fX + tB.fW)) ?
-		(tA.fX + tA.fW) : (tB.fX + tB.fW);
-	iBottom = ((tA.fY + tA.fH) < (tB.fY + tB.fH)) ?
-		(tA.fY + tA.fH) : (tB.fY + tB.fH);
-	tRect.fW = iRight > tRect.fX ? iRight - tRect.fX : 0;
-	tRect.fH = iBottom > tRect.fY ? iBottom - tRect.fY : 0;
-	return tRect;
-}
-
 static int __xuiInputHitTestWidget(xui_context pContext, xui_widget pWidget,
 	int fX, int fY, uint32_t iFlags, xui_rect_t tParentClip,
 	int bHasClip, xui_widget* pHitResult)
@@ -672,7 +655,7 @@ static int __xuiInputHitTestWidget(xui_context pContext, xui_widget pWidget,
 		if ( !bInsideSelf ) {
 			return XUI_OK;
 		}
-		tChildClip = bHasClip ? __xuiInputIntersectRect(tParentClip, tWorldRect) : tWorldRect;
+		tChildClip = bHasClip ? xuiInternalRectIntersect(tParentClip, tWorldRect) : tWorldRect;
 		bChildHasClip = 1;
 	}
 	if ( (iFlags & XUI_WIDGET_HIT_CHILDREN) != 0 ) {

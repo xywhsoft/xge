@@ -5294,6 +5294,28 @@ XUI_API xui_rect_t xuiWidgetGetWorldRect(xui_widget pWidget)
 	return tRect;
 }
 
+xui_rect_t xuiInternalWidgetVisibleWorldRect(xui_widget pWidget, xui_rect_t tWorld)
+{
+	if ( !__xuiWidgetValid(pWidget) || !pWidget->bVisible ) return (xui_rect_t){0};
+	xui_context pContext = pWidget->pContext;
+	xui_rect_t tClip = xuiInternalRectIntersect(tWorld,
+		(xui_rect_t){0, 0, pContext->fViewportWidth, pContext->fViewportHeight});
+	/* Reuse the known world origin instead of recomputing it for each ancestor. */
+	for ( xui_widget pChild = pWidget, pParent = pChild->pParent;
+	      pParent != NULL && tClip.fW > 0 && tClip.fH > 0;
+	      pChild = pParent, pParent = pParent->pParent ) {
+		if ( !pParent->bVisible ) return (xui_rect_t){0};
+		tWorld.fX -= pChild->tRect.fX;
+		tWorld.fY -= pChild->tRect.fY;
+		if ( pParent->tLayout.iOverflow == XUI_OVERFLOW_HIDDEN ||
+		     pParent->tLayout.iOverflow == XUI_OVERFLOW_CLIP ) {
+			tClip = xuiInternalRectIntersect(tClip,
+				(xui_rect_t){tWorld.fX, tWorld.fY, pParent->tRect.fW, pParent->tRect.fH});
+		}
+	}
+	return tClip;
+}
+
 XUI_API int xuiWidgetIsAttachedToContext(xui_widget pWidget)
 {
 	return __xuiWidgetAttachedToContext(pWidget);

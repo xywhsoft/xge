@@ -922,19 +922,6 @@ static xui_rect_t __xuiInventoryIntersectRect(xui_rect_t tA, xui_rect_t tB)
 	return xuiInternalSnapRect((xui_rect_t){fLeft, fTop, fRight - fLeft, fBottom - fTop});
 }
 
-static xui_rect_t __xuiInventoryWorldClip(xui_widget pWidget, xui_rect_t tWorld)
-{
-	xui_context pContext = pWidget->pContext;
-	xui_rect_t tClip = __xuiInventoryIntersectRect(tWorld,
-		(xui_rect_t){0, 0, pContext->fViewportWidth, pContext->fViewportHeight});
-	for ( xui_widget pParent = pWidget->pParent; pParent != NULL; pParent = pParent->pParent ) {
-		if ( pParent->tLayout.iOverflow == XUI_OVERFLOW_HIDDEN || pParent->tLayout.iOverflow == XUI_OVERFLOW_CLIP ) {
-			tClip = __xuiInventoryIntersectRect(tClip, xuiWidgetGetWorldRect(pParent));
-		}
-	}
-	return tClip;
-}
-
 static int __xuiInventoryInvalidateSlot(xui_widget pWidget, xui_inventory_grid_data_t* pData, int iSlot)
 {
 	xui_inventory_grid_style_t tResolved;
@@ -1569,7 +1556,7 @@ static int __xuiInventoryHitWorld(xui_widget pWidget, xui_inventory_grid_data_t*
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	iRet = __xuiInventoryHitLocal(pWidget, pData, &tResolved, fWorldX - tWorld.fX, fWorldY - tWorld.fY, pHit);
 	if ( iRet == XUI_OK && bClipPointer && pHit != NULL && pHit->iSlot >= 0 &&
-	     !__xuiInventoryRectContains(__xuiInventoryWorldClip(pWidget, tWorld), fWorldX, fWorldY) ) {
+	     !__xuiInventoryRectContains(xuiInternalWidgetVisibleWorldRect(pWidget, tWorld), fWorldX, fWorldY) ) {
 		pHit->iPart = XUI_INVENTORY_HIT_NONE;
 		pHit->iSlot = -1;
 		pHit->tRect = (xui_rect_t){0};
@@ -3671,8 +3658,8 @@ static int __xuiInventoryAccessibleGet(xui_widget pWidget, int iIndex,
 	iRet = __xuiInventorySyncLayout(pWidget, pData, &tResolved);
 	if ( iRet != XUI_OK ) return iRet;
 	bControlDisabled = !xuiWidgetGetEffectiveEnabled(pWidget);
-	tWorldClip = __xuiInventoryWorldClip(pWidget, tWorld);
-	bControlOffscreen = !xuiWidgetGetEffectiveVisible(pWidget) || tWorldClip.fW <= 0.0f || tWorldClip.fH <= 0.0f;
+	tWorldClip = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
+	bControlOffscreen = tWorldClip.fW <= 0 || tWorldClip.fH <= 0;
 	if ( iIndex == 0 ) {
 		pNode->iId = 1;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_LIST;

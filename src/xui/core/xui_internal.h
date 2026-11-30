@@ -1246,6 +1246,11 @@ xui_rect_t xuiInternalWindowFrameResize(xui_rect_t tRect, xui_rect_t tBounds,
 	uint32_t iEdges, float fDX, float fDY, float fMinWidth, float fMinHeight);
 
 int xuiInternalWidgetIsValid(xui_widget pWidget);
+/* Intersect a widget's world bounds with the viewport and clipping ancestors. */
+#if defined(__GNUC__) && !defined(_WIN32)
+__attribute__((visibility("hidden")))
+#endif
+xui_rect_t xuiInternalWidgetVisibleWorldRect(xui_widget pWidget, xui_rect_t tWorld);
 int xuiInternalIconCategoryBelongsToContext(xui_icon_category pCategory, xui_context pContext);
 /* Native readers spanning callbacks retain their selected Icon and Context.
  * End must follow the entire reader body, including callback output use. */
@@ -1373,6 +1378,18 @@ static xui_rect_t xuiInternalSnapRectOut(xui_rect_t tRect)
 static xui_rect_t xuiInternalSnapRectIn(xui_rect_t tRect)
 {
 	return xuiInternalSnapRect(tRect);
+}
+
+static inline xui_rect_t xuiInternalRectIntersect(xui_rect_t tA, xui_rect_t tB)
+{
+	int iLeft = tA.fX > tB.fX ? tA.fX : tB.fX;
+	int iTop = tA.fY > tB.fY ? tA.fY : tB.fY;
+	int64_t iRightA = (int64_t)tA.fX + tA.fW, iRightB = (int64_t)tB.fX + tB.fW;
+	int64_t iBottomA = (int64_t)tA.fY + tA.fH, iBottomB = (int64_t)tB.fY + tB.fH;
+	int64_t iRight = iRightA < iRightB ? iRightA : iRightB;
+	int64_t iBottom = iBottomA < iBottomB ? iBottomA : iBottomB;
+	return (xui_rect_t){iLeft, iTop, iRight > iLeft ? (int)(iRight - iLeft) : 0,
+		iBottom > iTop ? (int)(iBottom - iTop) : 0};
 }
 
 /* Disjoint pieces of rect outside cover, in the same pixel coordinate space. */

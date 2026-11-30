@@ -1328,25 +1328,9 @@ static int __xuiTreeViewHitWorld(xui_widget pWidget, xui_tree_view_data_t* pData
 		return -1;
 	}
 	tViewportWorld = xuiWidgetGetWorldRect(pData->pViewport);
-	if ( !__xuiTreeViewPointInRect(tViewportWorld, fX, fY) ) {
-		return -1;
-	}
 	/* Captured pointer events bypass the normal ancestor clip hit test. */
-	xui_size_t tScreen = xuiGetViewportSize(xuiWidgetGetContext(pWidget));
-	if ( !__xuiTreeViewPointInRect((xui_rect_t){0, 0, tScreen.iW, tScreen.iH}, fX, fY) ) return -1;
-	xui_rect_t tWorld = tViewportWorld;
-	for ( xui_widget pChild = pData->pViewport, pAncestor = xuiWidgetGetParent(pChild);
-	      pAncestor != NULL; pChild = pAncestor, pAncestor = xuiWidgetGetParent(pChild) ) {
-		xui_rect_t tLocal = xuiWidgetGetRect(pChild);
-		int iOverflow = xuiWidgetGetOverflow(pAncestor);
-		tWorld.fX -= tLocal.fX;
-		tWorld.fY -= tLocal.fY;
-		if ( iOverflow == XUI_OVERFLOW_CLIP || iOverflow == XUI_OVERFLOW_HIDDEN ) {
-			xui_rect_t tClip = xuiWidgetGetRect(pAncestor);
-			tClip.fX = tWorld.fX;
-			tClip.fY = tWorld.fY;
-			if ( !__xuiTreeViewPointInRect(tClip, fX, fY) ) return -1;
-		}
+	if ( !__xuiTreeViewPointInRect(xuiInternalWidgetVisibleWorldRect(pData->pViewport, tViewportWorld), fX, fY) ) {
+		return -1;
 	}
 	fOffsetY = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
@@ -2427,7 +2411,9 @@ static int __xuiTreeViewAccessibleGet(xui_widget pWidget, int iIndex,
 		pNode->sName = xuiWidgetGetAccessibleName(pWidget) != NULL ?
 			xuiWidgetGetAccessibleName(pWidget) : "Tree";
 		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
-		pNode->tBounds = tWorld;
+		pNode->tBounds = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
+		if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 )
+			pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE |
 			XUI_ACCESSIBLE_STATE_VERTICAL;
 		if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
@@ -2500,13 +2486,11 @@ static int __xuiTreeViewAccessibleGet(xui_widget pWidget, int iIndex,
 	}
 	if ( iVisible >= 0 ) {
 		tItem = xuiTreeViewGetItemRect(pWidget, iVisible);
-		pNode->tBounds = (xui_rect_t){tWorld.fX + tItem.fX,
-			tWorld.fY + tItem.fY, tItem.fW, tItem.fH};
-		tViewport = xuiTreeViewGetViewportRect(pWidget);
-		if ( tItem.fX + tItem.fW <= tViewport.fX ||
-		     tItem.fY + tItem.fH <= tViewport.fY ||
-		     tItem.fX >= tViewport.fX + tViewport.fW ||
-		     tItem.fY >= tViewport.fY + tViewport.fH ) {
+		tItem.fX += tWorld.fX;
+		tItem.fY += tWorld.fY;
+		tViewport = xuiInternalWidgetVisibleWorldRect(pData->pViewport, xuiWidgetGetWorldRect(pData->pViewport));
+		pNode->tBounds = xuiInternalRectIntersect(tItem, tViewport);
+		if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) {
 			pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 		}
 	} else {

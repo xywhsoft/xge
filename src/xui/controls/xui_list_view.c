@@ -3,7 +3,6 @@
 #include "xui_internal.h"
 
 #include <limits.h>
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -1023,37 +1022,6 @@ static int __xuiListViewPointInRect(xui_rect_t tRect, float fX, float fY)
 	       (fX < (tRect.fX + tRect.fW)) && (fY < (tRect.fY + tRect.fH));
 }
 
-static xui_rect_t __xuiListViewIntersect(xui_rect_t tA, xui_rect_t tB)
-{
-	float fX = fmaxf(tA.fX, tB.fX);
-	float fY = fmaxf(tA.fY, tB.fY);
-	return (xui_rect_t){fX, fY,
-		fmaxf(0.0f, fminf(tA.fX + tA.fW, tB.fX + tB.fW) - fX),
-		fmaxf(0.0f, fminf(tA.fY + tA.fH, tB.fY + tB.fH) - fY)};
-}
-
-static xui_rect_t __xuiListViewVisibleWorld(xui_widget pWidget, xui_rect_t tWorld)
-{
-	if ( !xuiWidgetGetEffectiveVisible(pWidget) ) return (xui_rect_t){0};
-	xui_size_t tScreen = xuiGetViewportSize(xuiWidgetGetContext(pWidget));
-	xui_rect_t tClip = __xuiListViewIntersect(tWorld, (xui_rect_t){0, 0, tScreen.iW, tScreen.iH});
-	for ( xui_widget pChild = pWidget, pParent = xuiWidgetGetParent(pWidget);
-	      pParent != NULL && tClip.fW > 0 && tClip.fH > 0;
-	      pChild = pParent, pParent = xuiWidgetGetParent(pParent) ) {
-		xui_rect_t tLocal = xuiWidgetGetRect(pChild);
-		int iOverflow = xuiWidgetGetOverflow(pParent);
-		tWorld.fX -= tLocal.fX;
-		tWorld.fY -= tLocal.fY;
-		if ( iOverflow == XUI_OVERFLOW_CLIP || iOverflow == XUI_OVERFLOW_HIDDEN ) {
-			xui_rect_t tParent = xuiWidgetGetRect(pParent);
-			tParent.fX = tWorld.fX;
-			tParent.fY = tWorld.fY;
-			tClip = __xuiListViewIntersect(tClip, tParent);
-		}
-	}
-	return tClip;
-}
-
 static xui_rect_t __xuiListViewRowRect(float fX, float fY, float fWidth,
 	float fItemHeight, int iIndex, float fOffsetY)
 {
@@ -1098,7 +1066,7 @@ static int __xuiListViewHitWorld(xui_widget pWidget, xui_list_view_data_t* pData
 		return -1;
 	}
 	tViewportWorld = xuiWidgetGetWorldRect(pData->pViewport);
-	if ( !__xuiListViewPointInRect(__xuiListViewVisibleWorld(pData->pViewport, tViewportWorld), fX, fY) ) {
+	if ( !__xuiListViewPointInRect(xuiInternalWidgetVisibleWorldRect(pData->pViewport, tViewportWorld), fX, fY) ) {
 		return -1;
 	}
 	return __xuiListViewHitViewportY(pData, fY - tViewportWorld.fY, tViewportWorld.fH);
@@ -1187,7 +1155,7 @@ static int __xuiListViewDoubleClick(xui_widget pWidget, xui_list_view_data_t* pD
 		     tClick.iX != pEvent->fX || tClick.iY != pEvent->fY ) return XUI_OK;
 		pData->tDoubleClick.bPending = false;
 		if ( !xuiWidgetGetEffectiveEnabled(pWidget) || pData->pViewport == NULL ||
-		     !__xuiListViewPointInRect(__xuiListViewVisibleWorld(pData->pViewport,
+		     !__xuiListViewPointInRect(xuiInternalWidgetVisibleWorldRect(pData->pViewport,
 			     xuiWidgetGetWorldRect(pData->pViewport)), pEvent->fX, pEvent->fY) ) return XUI_OK;
 		__xuiListViewNotifyActivate(pWidget, pData, tClick.iIndex, XUI_POINTER_BUTTON_LEFT);
 		return XUI_EVENT_DISPATCH_STOP;
@@ -1812,7 +1780,7 @@ static int __xuiListViewAccessibleGet(xui_widget pWidget, int iIndex,
 		pNode->sName = xuiWidgetGetAccessibleName(pWidget) != NULL ?
 			xuiWidgetGetAccessibleName(pWidget) : "List";
 		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
-		pNode->tBounds = __xuiListViewVisibleWorld(pWidget, xuiWidgetGetWorldRect(pWidget));
+		pNode->tBounds = xuiInternalWidgetVisibleWorldRect(pWidget, xuiWidgetGetWorldRect(pWidget));
 		if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
 		if ( pData->iSelectionMode != XUI_SELECTION_SINGLE ) {
@@ -1855,8 +1823,8 @@ static int __xuiListViewAccessibleGet(xui_widget pWidget, int iIndex,
 	tItem = xuiListViewGetItemRect(pWidget, iItem);
 	tItem.fX += tWorld.fX;
 	tItem.fY += tWorld.fY;
-	tViewport = __xuiListViewVisibleWorld(pData->pViewport, xuiWidgetGetWorldRect(pData->pViewport));
-	pNode->tBounds = __xuiListViewIntersect(tItem, tViewport);
+	tViewport = xuiInternalWidgetVisibleWorldRect(pData->pViewport, xuiWidgetGetWorldRect(pData->pViewport));
+	pNode->tBounds = xuiInternalRectIntersect(tItem, tViewport);
 	pNode->iRow = iItem;
 	pNode->iColumn = 0;
 	pNode->iRowCount = 1;
