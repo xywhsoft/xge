@@ -37,7 +37,7 @@
 | `DOCUMENT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `document`, `document_audit`, `document_context`, `document_scale` |
 | `DOCUMENT_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `document_audit`, `document_view_portability`, `document_renderer`, `document_accessible_text` |
 | `DOCUMENT_EDITOR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `document_audit`, `document_editor`, `document_native_clipboard`, `native_accessibility_xge` |
-| `BREADCRUMB` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `breadcrumb`, `chart_breadcrumb_keyboard` |
+| `BREADCRUMB` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `breadcrumb`, `chart_breadcrumb_keyboard` |
 | `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `panel` |
 | `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `canvas` |
 | `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `page` |
@@ -59,14 +59,14 @@
 | `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `timeline_view` |
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `menu`, `run_menu_interaction_audit.ps1` |
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十三批滚动无障碍与桌面导航) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1` |
-| `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `popup`, `popup_focus`, `native_popup_matrix` |
+| `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix` |
 | `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `toolbar`, `toolbar_pixel` |
 | `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `statusbar` |
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `combobox`, `popup_focus` |
-| `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `cascader` |
+| `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `cascader`, `cascader_interaction` |
 | `COLOR_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `color_picker` |
 | `DATE_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `date_picker`, `date_picker_pixel` |
-| `ICON_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `icon_picker` |
+| `ICON_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `icon_picker`, `icon_picker_audit` |
 | `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `file_dialog`, `run_file_dialog_session_test.ps1` |
 | `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `msgbox`, `dialog_large_tree_perf` |
 | `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `msgtip`, `text_consumer_display` |
