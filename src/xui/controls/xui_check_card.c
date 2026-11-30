@@ -164,9 +164,11 @@ static uint32_t __xuiCheckCardComputeState(xui_widget pWidget, const xui_check_c
 {
 	uint32_t iState;
 
-	iState = xuiWidgetGetInputState(pWidget);
+	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
 	if ( (pData != NULL) && pData->bChecked ) iState |= XUI_CHECKCARD_STATE_CHECKED;
-	if ( (pData != NULL) && pData->iActivationKey > 0 ) iState |= XUI_WIDGET_STATE_ACTIVE;
+	if ( pData != NULL && (pData->iActivationKey > 0 || pData->tPointerPress.tOwner.bActive) ) {
+		iState |= XUI_WIDGET_STATE_ACTIVE;
+	}
 	return iState;
 }
 

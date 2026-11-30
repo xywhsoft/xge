@@ -45,6 +45,7 @@ typedef struct control_t {
 CREATE_CONTROL(Button)
 CREATE_CONTROL(Hyperlink)
 CREATE_CONTROL(CheckBox)
+CREATE_CONTROL(CheckCard)
 CREATE_CONTROL(Radio)
 CREATE_CONTROL(Toggle)
 #undef CREATE_CONTROL
@@ -53,6 +54,7 @@ static const control_t controls[] = {
 	{"BUTTON", create_Button, bind_button, NULL, xuiButtonIsSelected},
 	{"HYPERLINK", create_Hyperlink, bind_link, NULL, NULL},
 	{"CHECKBOX", create_CheckBox, NULL, xuiCheckBoxSetChange, xuiCheckBoxGetCheckState},
+	{"CHECKCARD", create_CheckCard, NULL, xuiCheckCardSetChange, xuiCheckCardGetChecked},
 	{"RADIO", create_Radio, NULL, xuiRadioSetChange, xuiRadioGetChecked},
 	{"TOGGLE", create_Toggle, NULL, xuiToggleSetChange, xuiToggleGetChecked},
 };
