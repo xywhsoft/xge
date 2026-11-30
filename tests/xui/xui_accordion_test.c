@@ -235,6 +235,7 @@ int main(void)
 	int iFailed;
 	int iRet;
 	int iBefore;
+	int bWasExpanded;
 
 	pContext = NULL;
 	pRoot = NULL;
@@ -705,6 +706,32 @@ int main(void)
 		"owning touch toggles accordion header once");
 	iRet = __xuiAccordionLayoutRender(pContext, pTarget);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render after multi-touch header test");
+
+	iBefore = tEvents.iSelectCount;
+	bWasExpanded = xuiAccordionIsExpanded(pAccordion, 0);
+	iRet = __xuiAccordionDispatchPress(pContext, pAccordion, 0, &fPressX, &fPressY);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiAccordionGetActiveIndex(pAccordion) == 0 &&
+		xuiGetPointerCapture(pContext) == xuiAccordionGetHeaderWidget(pAccordion, 0),
+		"left mouse button owns accordion header press");
+	iRet = xuiInputPointerDown(pContext, (int)fPressX, (int)fPressY,
+		XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_LEFT | XUI_POINTER_BUTTON_RIGHT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, (int)fPressX, (int)fPressY,
+		XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && tEvents.iSelectCount == iBefore &&
+		xuiAccordionIsExpanded(pAccordion, 0) == bWasExpanded &&
+		xuiAccordionGetActiveIndex(pAccordion) == 0 &&
+		xuiGetPointerCapture(pContext) == xuiAccordionGetHeaderWidget(pAccordion, 0),
+		"right mouse release neither toggles nor releases the left header press");
+	iRet = __xuiAccordionDispatchRelease(pContext, fPressX, fPressY);
+	XUI_TEST_CHECK(iRet == XUI_OK && tEvents.iSelectCount == iBefore + 1 &&
+		xuiAccordionIsExpanded(pAccordion, 0) == !bWasExpanded &&
+		xuiAccordionGetActiveIndex(pAccordion) == -1 && xuiGetPointerCapture(pContext) == NULL,
+		"left mouse release toggles the header once and releases capture");
+
+	iRet = __xuiAccordionLayoutRender(pContext, pTarget);
+	XUI_TEST_CHECK(iRet == XUI_OK, "render after mixed mouse button test");
 	iRet = __xuiAccordionDispatchPress(pContext, pAccordion, 0, &fPressX, &fPressY);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == xuiAccordionGetHeaderWidget(pAccordion, 0), "clear capture acquired");
 	iRet = xuiAccordionClear(pAccordion);

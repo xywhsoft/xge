@@ -803,7 +803,8 @@ static int __xuiAccordionHeaderEvent(xui_widget pHeader, const xui_event_t* pEve
 		}
 		break;
 	case XUI_EVENT_POINTER_UP:
-		if ( pData->iActiveIndex == iIndex &&
+		if ( (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) &&
+		     pData->iActiveIndex == iIndex &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 			bInside = __xuiAccordionRectContains(tLocal, fX, fY);
 			iRet = __xuiAccordionCancelPress(pAccordion, pData);
