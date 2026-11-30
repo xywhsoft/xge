@@ -385,6 +385,261 @@ cleanup:
 	return iFailed;
 }
 
+static int __xuiAccordionModeMutationTest(xui_context pContext, xui_widget pRoot, int bSetMode)
+{
+	xui_widget pAccordion = NULL;
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	int iFailed = 0;
+	int iRet = xuiAccordionCreate(pContext, &pAccordion, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pAccordion);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(pAccordion, "Disabled", 90, 0, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(pAccordion, "Enabled", 91, 1, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionSetSectionEnabled(pAccordion, 0, 0);
+	if ( iRet == XUI_OK ) iRet = xuiSetFocusWidget(pContext, pAccordion);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiAccordionGetSelected(pAccordion) == 1,
+		"disabled selection mutation setup");
+	iRet = xuiAccordionSetExpanded(pAccordion, 0, 1);
+	if ( bSetMode && iRet == XUI_OK ) iRet = xuiInputKeyDown(pContext, XUI_KEY_END, 0);
+	if ( bSetMode && iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	if ( bSetMode && iRet == XUI_OK ) iRet = xuiAccordionSetMode(pAccordion, XUI_ACCORDION_MODE_SINGLE);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiAccordionGetSelected(pAccordion) == 1 &&
+		xuiWidgetGetAccessibleNode(pAccordion, 2, &tNode) == XUI_OK &&
+		(tNode.iState & (XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED)) ==
+			(XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED),
+		bSetMode ? "single mode keeps the enabled selected header" :
+			"programmatic expansion does not select a disabled header");
+	XUI_TEST_CHECK(xuiAccordionIsExpanded(pAccordion, bSetMode ? 1 : 0) &&
+		(!bSetMode || !xuiAccordionIsExpanded(pAccordion, 0)),
+		"mode collapse preserves the selected expanded section");
+cleanup:
+	xuiWidgetDestroy(pAccordion);
+	return iFailed;
+}
+
+static int __xuiAccordionRedirectOnBlur(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	if ( pEvent->pTarget != pWidget ) return XUI_OK;
+	return xuiSetFocusWidget(xuiWidgetGetContext(pWidget), (xui_widget)pUser);
+}
+
+static int __xuiAccordionFocusMutationTest(xui_context pContext, xui_widget pRoot, int iMutation)
+{
+	xui_widget pAccordion = NULL;
+	xui_widget pChild = NULL;
+	xui_widget pRedirect = NULL;
+	int bAttached = 0;
+	int iFailed = 0;
+	int iRet = xuiAccordionCreate(pContext, &pAccordion, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pAccordion);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(pAccordion, "First", 1, 1, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(pAccordion, "Second", 2, 0, NULL);
+	if ( iRet == XUI_OK && iMutation == 0 ) iRet = xuiAccordionSetExpanded(pAccordion, 1, 1);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(pContext, &pChild);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetFocusable(pChild, 1);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSectionChild(pAccordion, 0, pChild);
+	if ( iRet == XUI_OK ) bAttached = 1;
+	if ( iRet == XUI_OK ) iRet = xuiSetFocusWidget(pContext, pChild);
+	if ( iRet == XUI_OK && iMutation == 3 ) {
+		iRet = xuiWidgetCreate(pContext, &pRedirect);
+		if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pRedirect);
+		if ( iRet == XUI_OK ) iRet = xuiWidgetSetFocusable(pRedirect, 1);
+		if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pChild, XUI_EVENT_BLUR, __xuiAccordionRedirectOnBlur, pRedirect);
+	}
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetFocusWidget(pContext) == pChild,
+		"focus mutation setup");
+	if ( iMutation == 0 || iMutation == 3 ) iRet = xuiAccordionSetExpanded(pAccordion, 0, 0);
+	else if ( iMutation == 1 ) iRet = xuiAccordionSetSectionEnabled(pAccordion, 0, 0);
+	else iRet = xuiAccordionRemoveSection(pAccordion, 0);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetFocusWidget(pContext) == (iMutation == 3 ? pRedirect : pAccordion) &&
+		xuiAccordionGetSelected(pAccordion) == (iMutation == 1 ? 1 : 0),
+		iMutation == 0 ? "collapse restores focus to the header" : iMutation == 1 ?
+			"disable restores focus to an enabled header" : iMutation == 2 ?
+			"remove restores focus to the surviving header" : "collapse preserves the blur handler's redirected focus");
+	if ( iMutation == 1 ) {
+		XUI_TEST_CHECK(xuiAccordionSetSectionEnabled(pAccordion, 1, 0) == XUI_OK &&
+			xuiAccordionGetSelected(pAccordion) == -1 &&
+			xuiAccordionSetSectionEnabled(pAccordion, 0, 1) == XUI_OK &&
+			xuiAccordionGetSelected(pAccordion) == 0,
+			"re-enable restores a header for the focused accordion");
+	}
+cleanup:
+	if ( !bAttached ) xuiWidgetDestroy(pChild);
+	xuiWidgetDestroy(pAccordion);
+	xuiWidgetDestroy(pRedirect);
+	return iFailed;
+}
+
+static int __xuiAccordionIdentityTest(xui_context pContext, xui_widget pRoot)
+{
+	xui_widget pAccordion = NULL;
+	xui_accessible_node_t tOld = {.iSize = sizeof(tOld)};
+	xui_accessible_node_t tSurvivor = {.iSize = sizeof(tSurvivor)};
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	int iFailed = 0;
+	int iRet = xuiAccordionCreate(pContext, &pAccordion, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pAccordion);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(pAccordion, "Removed", 7, 0, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(pAccordion, "Survivor", 7, 0, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetGetAccessibleNode(pAccordion, 1, &tOld);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetGetAccessibleNode(pAccordion, 2, &tSurvivor);
+	XUI_TEST_CHECK(iRet == XUI_OK && tOld.iId != tSurvivor.iId, "virtual header identity setup");
+	XUI_TEST_CHECK(xuiAccordionRemoveSection(pAccordion, 0) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pAccordion, 1, &tNode) == XUI_OK &&
+		tNode.iId == tSurvivor.iId && tNode.iRow == 0 && strcmp(tNode.sName, "Survivor") == 0 &&
+		xuiWidgetPerformAccessibleAction(pAccordion, tOld.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_ERROR_NOT_FOUND &&
+		!xuiAccordionIsExpanded(pAccordion, 0) &&
+		xuiWidgetPerformAccessibleAction(pAccordion, tSurvivor.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_OK &&
+		xuiAccordionIsExpanded(pAccordion, 0), "removal preserves virtual identity and rejects stale actions");
+	XUI_TEST_CHECK(xuiAccordionClear(pAccordion) == XUI_OK &&
+		xuiAccordionAddSection(pAccordion, "New", 7, 0, NULL) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pAccordion, 1, &tNode) == XUI_OK &&
+		tNode.iId != tOld.iId && tNode.iId != tSurvivor.iId,
+		"clear does not recycle virtual header IDs");
+cleanup:
+	xuiWidgetDestroy(pAccordion);
+	return iFailed;
+}
+
+static int __xuiAccordionRevealTest(xui_context pContext, xui_widget pRoot, int iPath)
+{
+	xui_widget pOuter = NULL;
+	xui_widget pView = NULL;
+	xui_widget pAccordion = NULL;
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	xui_rect_t tViewport;
+	xui_rect_t tRaw;
+	uint64_t iHeaderId;
+	float fOffset = 0.0f;
+	int iFailed = 0;
+	int i;
+	int iRet = XUI_OK;
+	if ( iPath == 3 ) {
+		iRet = xuiScrollViewCreate(pContext, &pOuter, NULL);
+		if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pOuter);
+		if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pOuter, (xui_rect_t){355, 20, 265, 98});
+		if ( iRet == XUI_OK ) iRet = xuiScrollViewSetContentSize(pOuter, 260.0f, 300.0f);
+	}
+	if ( iRet == XUI_OK ) iRet = xuiScrollViewCreate(pContext, &pView, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pOuter != NULL ? xuiScrollViewGetContentWidget(pOuter) : pRoot, pView);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pView, pOuter != NULL ?
+		(xui_rect_t){0, 125, 245, 78} : (xui_rect_t){355, 20, 260, 78});
+	if ( iRet == XUI_OK ) iRet = xuiScrollViewSetContentSize(pView, 240.0f, 320.0f);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionCreate(pContext, &pAccordion, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(xuiScrollViewGetContentWidget(pView), pAccordion);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pAccordion, (xui_rect_t){0, 0, 240, 300});
+	for ( i = 0; i < 6 && iRet == XUI_OK; i++ ) iRet = xuiAccordionAddSection(pAccordion, "Header", i, 0, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetGetAccessibleNode(pAccordion, 6, &tNode);
+	tViewport = xuiWidgetGetWorldRect(xuiScrollViewGetViewportWidget(pView));
+	tRaw = xuiWidgetGetWorldRect(xuiAccordionGetHeaderWidget(pAccordion, 5));
+	iHeaderId = tNode.iId;
+	XUI_TEST_CHECK(iRet == XUI_OK && tViewport.fH > 30.0f && tViewport.fH < 140.0f &&
+		tRaw.fY >= tViewport.fY + tViewport.fH && tRaw.fW > 0.0f && tRaw.fH > 0.0f,
+		"scroll-clipped header setup");
+	if ( iPath == 0 || iPath == 4 ) {
+		if ( iPath == 0 ) {
+			XUI_TEST_CHECK((tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) != 0 &&
+				tNode.tBounds.fX == tRaw.fX && tNode.tBounds.fY == tRaw.fY &&
+				tNode.tBounds.fW == tRaw.fW && tNode.tBounds.fH == 0,
+				"fully clipped header reports zero-area intersection and offscreen state");
+		} else {
+			iRet = xuiScrollViewSetOffset(pView, 0.0f, tRaw.fY - tViewport.fY - tViewport.fH + tRaw.fH * 0.5f);
+			if ( iRet == XUI_OK ) iRet = xuiWidgetGetAccessibleNode(pAccordion, 6, &tNode);
+			XUI_TEST_CHECK(iRet == XUI_OK && tNode.iId == iHeaderId && tNode.iRow == 5 &&
+				!(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) &&
+				__xuiAccordionNear(tNode.tBounds.fX, tRaw.fX) && __xuiAccordionNear(tNode.tBounds.fW, tRaw.fW) &&
+				__xuiAccordionNear(tNode.tBounds.fH, tRaw.fH * 0.5f) &&
+				__xuiAccordionNear(tNode.tBounds.fY + tNode.tBounds.fH, tViewport.fY + tViewport.fH),
+				"half-clipped header reports its intersection and unchanged identity");
+		}
+		printf("accordion bounds: virtual ID %llu, %s=(%d,%d,%d,%d)\n",
+			(unsigned long long)iHeaderId, iPath == 0 ? "fully clipped" : "half clipped",
+			tNode.tBounds.fX, tNode.tBounds.fY, tNode.tBounds.fW, tNode.tBounds.fH);
+		if ( iPath == 4 ) {
+			XUI_TEST_CHECK(xuiScrollViewSetOffset(pView, 0.0f, 0.0f) == XUI_OK &&
+				xuiWidgetGetAccessibleNode(pAccordion, 6, &tNode) == XUI_OK && tNode.iId == iHeaderId &&
+				tNode.tBounds.fH == 0 && (tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN),
+				"virtual identity survives scrolling back to fully clipped");
+		}
+		goto cleanup;
+	}
+	if ( iPath == 1 ) {
+		iRet = xuiSetFocusWidget(pContext, pAccordion);
+		if ( iRet == XUI_OK ) iRet = xuiInputKeyDown(pContext, XUI_KEY_END, 0);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	} else {
+		iRet = xuiWidgetPerformAccessibleAction(pAccordion, tNode.iId, XUI_ACCESSIBLE_ACTION_FOCUS, NULL);
+	}
+	if ( iRet == XUI_OK ) iRet = xuiUpdate(pContext, 0.0f);
+	if ( iRet == XUI_OK ) iRet = xuiScrollViewGetOffset(pView, NULL, &fOffset);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetGetAccessibleNode(pAccordion, 6, &tNode);
+	tViewport = xuiWidgetGetWorldRect(xuiScrollViewGetViewportWidget(pView));
+	XUI_TEST_CHECK(iRet == XUI_OK && fOffset > 0.0f && xuiAccordionGetSelected(pAccordion) == 5 &&
+		tNode.iId == iHeaderId && __xuiAccordionNear(tNode.tBounds.fH, tRaw.fH) &&
+		tNode.tBounds.fY >= tViewport.fY && tNode.tBounds.fY + tNode.tBounds.fH <= tViewport.fY + tViewport.fH &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED) && !(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN),
+		iPath == 1 ? "End reveals the focused header" : "accessible Focus reveals the focused header");
+	if ( pOuter != NULL ) {
+		tViewport = xuiWidgetGetWorldRect(xuiScrollViewGetViewportWidget(pOuter));
+		XUI_TEST_CHECK(xuiScrollViewGetOffset(pOuter, NULL, &fOffset) == XUI_OK && fOffset > 0.0f &&
+			tNode.tBounds.fY >= tViewport.fY && tNode.tBounds.fY + tNode.tBounds.fH <= tViewport.fY + tViewport.fH,
+			"accessible Focus reveals the full header in both nested scroll viewports");
+		goto cleanup;
+	}
+	XUI_TEST_CHECK(xuiScrollViewSetOffset(pView, 0.0f, 0.0f) == XUI_OK &&
+		xuiUpdate(pContext, 0.0f) == XUI_OK &&
+		xuiScrollViewGetOffset(pView, NULL, &fOffset) == XUI_OK && fOffset == 0.0f,
+		"idle focus does not undo user scrolling");
+	XUI_TEST_CHECK(xuiAccordionRemoveSection(pAccordion, 5) == XUI_OK && xuiUpdate(pContext, 0.0f) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pAccordion, 5, &tNode) == XUI_OK && xuiAccordionGetSelected(pAccordion) == 4 &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED) && !(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN),
+		"removing a focused offscreen header reveals its new neighbor after layout");
+cleanup:
+	xuiWidgetDestroy(pView);
+	xuiWidgetDestroy(pOuter);
+	return iFailed;
+}
+
+static int __xuiAccordionLiveMutationTest(xui_context pContext, xui_widget pRoot, int iPath)
+{
+	xui_widget pAccordion = NULL;
+	xui_accordion_test_events_t tEvents = {0};
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	float fX, fY;
+	int iFailed = 0;
+	int iRet = xuiAccordionCreate(pContext, &pAccordion, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pAccordion);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pAccordion, (xui_rect_t){355, 20, 240, 150});
+	if ( iRet == XUI_OK ) iRet = xuiAccordionSetMode(pAccordion, XUI_ACCORDION_MODE_SINGLE);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(pAccordion, "Pressed", 7, 1, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(pAccordion, "Other", 8, 0, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionSetSelect(pAccordion, __xuiAccordionSelected, &tEvents);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = __xuiAccordionDispatchPress(pContext, pAccordion, 0, &fX, &fY);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == xuiAccordionGetHeaderWidget(pAccordion, 0),
+		"live mutation starts with real XUI pointer capture");
+	if ( iPath == 1 ) {
+		iRet = xuiWidgetGetAccessibleNode(pAccordion, 2, &tNode);
+		if ( iRet == XUI_OK ) iRet = xuiWidgetPerformAccessibleAction(pAccordion, tNode.iId, XUI_ACCESSIBLE_ACTION_EXPAND, NULL);
+	} else if ( iPath == 0 ) {
+		iRet = xuiAccordionAddSection(pAccordion, "Added", 9, 1, NULL);
+	} else {
+		iRet = xuiInputKeyDown(pContext, XUI_KEY_END, 0);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	}
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiAccordionGetActiveIndex(pAccordion) == -1 && xuiGetPointerCapture(pContext) == NULL,
+		iPath == 1 ? "accessible expansion cancels live header press" : iPath == 0 ?
+			"adding expanded section cancels live header press" : "keyboard navigation cancels the previous header press");
+	XUI_TEST_CHECK(__xuiAccordionDispatchRelease(pContext, fX, fY) == XUI_OK &&
+		xuiAccordionIsExpanded(pAccordion, 0) == (iPath == 2) &&
+		xuiAccordionIsExpanded(pAccordion, iPath == 0 ? 2 : 1) == (iPath != 2) &&
+		xuiAccordionGetSelected(pAccordion) == (iPath == 0 ? 2 : 1) &&
+		tEvents.iSelectCount == (iPath == 1), "stale release cannot undo the mutation or notify");
+cleanup:
+	xuiWidgetDestroy(pAccordion);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -1009,6 +1264,12 @@ int main(void)
 	iFailed |= __xuiAccordionBlurMutationTest(pContext, pRoot, XUI_ACCORDION_BLUR_REPLACE);
 	iFailed |= __xuiAccordionBlurMutationTest(pContext, pRoot, XUI_ACCORDION_BLUR_SHIFT);
 	iFailed |= __xuiAccordionBlurMutationTest(pContext, pRoot, XUI_ACCORDION_BLUR_REPLACE_PEER_WITH_ERROR);
+	iFailed |= __xuiAccordionModeMutationTest(pContext, pRoot, 0);
+	iFailed |= __xuiAccordionModeMutationTest(pContext, pRoot, 1);
+	for ( i = 0; i < 4; i++ ) iFailed |= __xuiAccordionFocusMutationTest(pContext, pRoot, i);
+	iFailed |= __xuiAccordionIdentityTest(pContext, pRoot);
+	for ( i = 0; i < 5; i++ ) iFailed |= __xuiAccordionRevealTest(pContext, pRoot, i);
+	for ( i = 0; i < 3; i++ ) iFailed |= __xuiAccordionLiveMutationTest(pContext, pRoot, i);
 
 cleanup:
 	if ( pTarget != NULL ) {

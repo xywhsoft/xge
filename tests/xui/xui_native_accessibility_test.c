@@ -25,6 +25,7 @@ enum { SCROLL_NOTIFY_RESET, SCROLL_NOTIFY_OFFSETS, SCROLL_NOTIFY_NOOP, SCROLL_NO
 enum { MAKE_NESTED_SCROLL=WM_APP+60, NESTED_SCROLL_RESET, NESTED_SCROLL_CHANGE_COUNT };
 enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PROGRESS_TEXT_STYLE };
 enum { MAKE_CLIPPED_PAGERS=WM_APP+80, CLIP_PAGERS };
+enum { MAKE_ACCORDION=WM_APP+90, MUTATE_ACCORDION, ACCORDION_EXPANDED_INDEX };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY };
 enum { NESTED_KEEP, NESTED_MOVE_TARGET, NESTED_DESTROY_TARGET };
 enum { GROUP_FIRST, GROUP_SECOND, GROUP_CARD, STANDALONE, READONLY, PROBE_COUNT };
@@ -41,6 +42,7 @@ typedef struct probe_data {
     xui_widget progress;
     xui_widget pager_clips[2];
     int pager_item_x[2], pager_item_width[2];
+    xui_widget accordion;
 } probe_data;
 static const char markdown[]="# \xe6\xa0\x87\xe9\xa2\x98\n\n- [ ] todo\n\n[go](https://example.invalid)\n\n| A | B |\n| - | - |\n| x | y |\n";
 typedef struct role_probe { const char* name; int role; int control_type; } role_probe;
@@ -445,6 +447,23 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
             CHECK(xuiWidgetSetRect(data->pager_clips[i],rect)==XUI_OK);
         }
         return xuiLayout(data->context);
+    case MAKE_ACCORDION:
+        CHECK(xuiAccordionCreate(data->context,&data->accordion,NULL)==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->radio_root,data->accordion)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->accordion,(xui_rect_t){300,140,250,130})==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(data->accordion,"Native accordion")==XUI_OK);
+        CHECK(xuiAccordionAddSection(data->accordion,"Removed header",10,0,NULL)==XUI_OK);
+        CHECK(xuiAccordionAddSection(data->accordion,"Kept header",20,0,NULL)==XUI_OK);
+        return xuiLayout(data->context);
+    case MUTATE_ACCORDION:
+        CHECK(xuiAccordionRemoveSection(data->accordion,0)==XUI_OK);
+        CHECK(xuiAccordionAddSection(data->accordion,"Replacement header",10,0,NULL)==XUI_OK);
+        return xuiLayout(data->context);
+    case ACCORDION_EXPANDED_INDEX:
+        for(int i=0;i<xuiAccordionGetSectionCount(data->accordion);++i) {
+            if(xuiAccordionIsExpanded(data->accordion,i))return i;
+        }
+        return -1;
     case MAKE_SCROLL_VIEW: {
         xui_scroll_view_desc_t view={.iSize=sizeof(view),.fContentWidth=600,.fContentHeight=800,
             .fWheelStep=20,.iPolicyX=XUI_SCROLLBAR_POLICY_HIDDEN,.iPolicyY=XUI_SCROLLBAR_POLICY_HIDDEN};
@@ -838,6 +857,38 @@ static void clipped_pager_cases(IUIAutomation* client,IUIAutomationElement* host
         passed[0]?"PASS":"FAIL",passed[1]?"PASS":"FAIL");
     fflush(stdout);
     CHECK(passed[0] && passed[1]);
+}
+
+static void accordion_identity_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    IUIAutomationElement *root,*removed,*kept,*again,*replacement;
+    IUIAutomationExpandCollapsePattern* expand=NULL;
+    BSTR name=NULL;
+    HRESULT stale;
+    BOOL kept_same,replacement_same;
+    CHECK(SendMessageW(window,MAKE_ACCORDION,0,0)==XUI_OK);
+    root=by_name(client,host,L"Native accordion");
+    removed=by_name(client,root,L"Removed header");
+    kept=by_name(client,root,L"Kept header");
+    HR(IUIAutomationElement_GetCurrentPattern(kept,UIA_ExpandCollapsePatternId,(IUnknown**)&expand));CHECK(expand);
+    CHECK(SendMessageW(window,MUTATE_ACCORDION,0,0)==XUI_OK);
+    again=by_name(client,root,L"Kept header");
+    replacement=by_name(client,root,L"Replacement header");
+    stale=IUIAutomationElement_get_CurrentName(removed,&name);
+    if(name)SysFreeString(name);
+    HR(IUIAutomation_CompareElements(client,kept,again,&kept_same));
+    HR(IUIAutomation_CompareElements(client,kept,replacement,&replacement_same));
+    printf("Actual UIA Accordion: stale=%08lx kept same=%d replacement aliases kept=%d\n",
+        (unsigned long)stale,kept_same,replacement_same);
+    fflush(stdout);
+    CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE && kept_same && !replacement_same);
+    HR(IUIAutomationExpandCollapsePattern_Expand(expand));
+    CHECK(SendMessageW(window,ACCORDION_EXPANDED_INDEX,0,0)==0);
+    HR(IUIAutomationExpandCollapsePattern_Collapse(expand));
+    CHECK(SendMessageW(window,ACCORDION_EXPANDED_INDEX,0,0)==-1);
+    IUIAutomationExpandCollapsePattern_Release(expand);
+    IUIAutomationElement_Release(replacement);IUIAutomationElement_Release(again);
+    IUIAutomationElement_Release(kept);IUIAutomationElement_Release(removed);IUIAutomationElement_Release(root);
 }
 
 static void scroll_percents(IUIAutomationScrollPattern* pattern,double x,double y)
@@ -1439,6 +1490,7 @@ static DWORD WINAPI client_thread(void* user)
     nested_scroll_cases(client,host,data->window);
     progress_cases(client,host,data->window);
     clipped_pager_cases(client,host,data->window);
+    accordion_identity_cases(client,host,data->window);
     CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
     stale=IUIAutomationElement_get_CurrentName(document,&text); CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE); if(text)SysFreeString(text);
     puts("Actual UIA: user callback retained; destroyed widget/context unavailable; recreation has a new identity passed"); fflush(stdout);

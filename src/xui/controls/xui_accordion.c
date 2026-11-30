@@ -15,6 +15,7 @@ typedef struct xui_accordion_section_t {
 	xui_widget pHeader;
 	xui_widget pClient;
 	char sTitle[XUI_ACCORDION_TITLE_CAPACITY];
+	uint64_t iAccessibleId;
 	int iId;
 	int bExpanded;
 	int bEnabled;
@@ -36,6 +37,8 @@ typedef struct xui_accordion_data_t {
 	int iHoverIndex;
 	int iActiveIndex;
 	int iChangeCount;
+	uint64_t iLastAccessibleId;
+	int bRevealPending;
 	xui_pointer_owner_t tPointerOwner;
 	uint32_t iChromeStyleVersion;
 	float fHeaderHeight;
@@ -102,10 +105,10 @@ static float __xuiAccordionMaxFloat(float fA, float fB)
 	return (fA > fB) ? fA : fB;
 }
 
-static int __xuiAccordionHeaderContains(xui_widget pHeader, xui_widget pHit)
+static int __xuiAccordionContains(xui_widget pAncestor, xui_widget pHit)
 {
 	for ( ; pHit != NULL; pHit = xuiWidgetGetParent(pHit) ) {
-		if ( pHit == pHeader ) return 1;
+		if ( pHit == pAncestor ) return 1;
 	}
 	return 0;
 }
@@ -536,6 +539,17 @@ static int __xuiAccordionStepEnabled(const xui_accordion_data_t* pData, int iSta
 	return iFallback;
 }
 
+static void __xuiAccordionSelectionChanged(xui_widget pAccordion, xui_accordion_data_t* pData)
+{
+	xuiInternalAccessibilityQueue(pAccordion, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(pAccordion)) == pAccordion ) {
+		pData->bRevealPending = 1;
+		xuiInternalAccessibilityQueue(pAccordion, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	}
+}
+
+static int __xuiAccordionCancelPress(xui_widget pAccordion, xui_accordion_data_t* pData);
+
 static int __xuiAccordionSetSelected(xui_widget pAccordion, xui_accordion_data_t* pData, int iIndex)
 {
 	int iOld;
@@ -545,6 +559,16 @@ static int __xuiAccordionSetSelected(xui_widget pAccordion, xui_accordion_data_t
 	     (iIndex < -1) || (iIndex >= pData->iSectionCount) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( iIndex >= 0 && !__xuiAccordionSectionEnabled(pData, iIndex) ) return XUI_ERROR_INVALID_STATE;
 	if ( pData->iSelected == iIndex ) return XUI_OK;
+	if ( pData->tPointerOwner.bActive && pData->iActiveIndex != iIndex ) {
+		xui_widget pHeader = iIndex >= 0 ? pData->arrSections[iIndex].pHeader : NULL;
+		iRet = __xuiAccordionCancelPress(pAccordion, pData);
+		if ( iRet != XUI_OK || __xuiAccordionGetData(pAccordion) != pData ) return iRet;
+		if ( pHeader != NULL ) {
+			iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
+			if ( !__xuiAccordionSectionEnabled(pData, iIndex) ) return XUI_OK;
+		}
+		if ( pData->iSelected == iIndex ) return XUI_OK;
+	}
 	iOld = pData->iSelected;
 	pData->iSelected = iIndex;
 	iRet = __xuiAccordionInvalidateHeader(pData, iOld,
@@ -559,7 +583,7 @@ static int __xuiAccordionSetSelected(xui_widget pAccordion, xui_accordion_data_t
 			XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		return iRet;
 	}
-	xuiInternalAccessibilityQueue(pAccordion, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	__xuiAccordionSelectionChanged(pAccordion, pData);
 	return XUI_OK;
 }
 
@@ -602,6 +626,26 @@ static int __xuiAccordionSyncSections(xui_widget pAccordion, xui_accordion_data_
 	}
 	return __xuiAccordionInvalidateAll(pAccordion, pData,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+
+static int __xuiAccordionHasChildFocus(xui_widget pAccordion, xui_context pContext)
+{
+	xui_widget pFocus = xuiGetFocusWidget(pContext);
+	return pFocus != pAccordion && __xuiAccordionContains(pAccordion, pFocus);
+}
+
+static int __xuiAccordionFinishMutation(xui_widget pAccordion, xui_accordion_data_t* pData,
+	int bHadChildFocus)
+{
+	xui_context pContext = xuiWidgetGetContext(pAccordion);
+	xui_widget pFocus = xuiGetFocusWidget(pContext);
+	if ( pFocus == pAccordion ) pData->bRevealPending = 1;
+	/* A blur handler that moved focus elsewhere owns that focus decision. */
+	if ( bHadChildFocus && pFocus == NULL && __xuiAccordionFirstEnabled(pData) >= 0 &&
+	     xuiInternalInputFocusAllowed(pContext, pAccordion) ) {
+		return xuiSetFocusWidget(pContext, pAccordion);
+	}
+	return XUI_OK;
 }
 
 static int __xuiAccordionSetHover(xui_widget pAccordion, xui_accordion_data_t* pData, int iIndex)
@@ -664,20 +708,29 @@ static int __xuiAccordionCancelPress(xui_widget pAccordion, xui_accordion_data_t
 {
 	xui_context pContext;
 	xui_widget pHeader;
+	xui_pointer_owner_t tOwner;
+	int iOldActive;
 	int iRet;
+	int iRelease;
 
 	if ( (pAccordion == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pAccordion);
-	pHeader = pData->iActiveIndex >= 0 && pData->iActiveIndex < pData->iSectionCount ?
-		pData->arrSections[pData->iActiveIndex].pHeader : NULL;
-	iRet = xuiInternalPointerOwnerCancel(pContext, pHeader, &pData->tPointerOwner);
-	if ( iRet != XUI_OK || __xuiAccordionGetData(pAccordion) != pData ) return iRet;
-	return __xuiAccordionSetActive(pAccordion, pData, -1);
+	iOldActive = pData->iActiveIndex;
+	pHeader = iOldActive >= 0 && iOldActive < pData->iSectionCount ?
+		pData->arrSections[iOldActive].pHeader : NULL;
+	tOwner = pData->tPointerOwner;
+	pData->tPointerOwner = (xui_pointer_owner_t){.iPointerType = XUI_POINTER_TYPE_MOUSE};
+	pData->iActiveIndex = -1;
+	iRet = __xuiAccordionInvalidateHeader(pData, iOldActive,
+		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRelease = xuiInternalPointerOwnerCancel(pContext, pHeader, &tOwner);
+	return iRet == XUI_OK ? iRelease : iRet;
 }
 
 static int __xuiAccordionSetExpandedInternal(xui_widget pAccordion, xui_accordion_data_t* pData, int iIndex, int bExpanded, int bNotify)
 {
 	xui_widget pHeader;
+	xui_widget pOldFocus;
 	struct {
 		xui_widget pHeader;
 		int bExpanded;
@@ -687,17 +740,30 @@ static int __xuiAccordionSetExpandedInternal(xui_widget pAccordion, xui_accordio
 	int iOldSelected;
 	int iOldChangeCount;
 	int iAppliedChangeCount;
+	int iAppliedSelected;
 	int iId;
 	int iRet;
 	int i;
 	int bChanged;
 	int bSelectionChanged;
+	int bHadChildFocus;
+	int bCollapsedFocusedClient;
 
 	if ( (pAccordion == NULL) || (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iSectionCount) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pHeader = pData->arrSections[iIndex].pHeader;
 	bExpanded = bExpanded ? 1 : 0;
+	if ( bNotify && pData->tPointerOwner.bActive ) {
+		iRet = __xuiAccordionCancelPress(pAccordion, pData);
+		if ( iRet != XUI_OK || __xuiAccordionGetData(pAccordion) != pData ) return iRet;
+		iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
+		if ( !__xuiAccordionSectionEnabled(pData, iIndex) ) return XUI_OK;
+	}
+	pOldFocus = xuiGetFocusWidget(xuiWidgetGetContext(pAccordion));
+	bHadChildFocus = pOldFocus != pAccordion && __xuiAccordionContains(pAccordion, pOldFocus);
+	bCollapsedFocusedClient = !bExpanded && pData->arrSections[iIndex].bExpanded &&
+		__xuiAccordionContains(pData->arrSections[iIndex].pClient, pOldFocus);
 	iOldSectionCount = pData->iSectionCount;
 	iOldMode = pData->iMode;
 	for ( i = 0; i < iOldSectionCount; i++ ) {
@@ -719,9 +785,10 @@ static int __xuiAccordionSetExpandedInternal(xui_widget pAccordion, xui_accordio
 		pData->arrSections[iIndex].bExpanded = bExpanded;
 		bChanged = 1;
 	}
-	if ( bExpanded ) {
+	if ( bExpanded && __xuiAccordionSectionEnabled(pData, iIndex) ) {
 		pData->iSelected = iIndex;
 	}
+	iAppliedSelected = pData->iSelected;
 	bSelectionChanged = pData->iSelected != iOldSelected;
 	if ( !bChanged && !bSelectionChanged ) return XUI_OK;
 	if ( bChanged ) __xuiAccordionChange(pData);
@@ -731,7 +798,7 @@ static int __xuiAccordionSetExpandedInternal(xui_widget pAccordion, xui_accordio
 	if ( iRet != XUI_OK ) {
 		/* A nested mutation owns its newer state, even if outer sync failed. */
 		if ( pData->iSectionCount != iOldSectionCount || pData->iMode != iOldMode ||
-		     pData->iSelected != (bExpanded ? iIndex : iOldSelected) ||
+		     pData->iSelected != iAppliedSelected ||
 		     pData->iChangeCount != iAppliedChangeCount ) return iRet;
 		for ( i = 0; i < iOldSectionCount; i++ ) {
 			int bApplied = i == iIndex ? bExpanded :
@@ -746,7 +813,15 @@ static int __xuiAccordionSetExpandedInternal(xui_widget pAccordion, xui_accordio
 		return iRet;
 	}
 	if ( bChanged ) xuiInternalAccessibilityQueue(pAccordion, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-	if ( bSelectionChanged ) xuiInternalAccessibilityQueue(pAccordion, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	if ( bSelectionChanged ) __xuiAccordionSelectionChanged(pAccordion, pData);
+	if ( bCollapsedFocusedClient && pData->iChangeCount == iAppliedChangeCount &&
+	     pData->iSelected == iAppliedSelected && xuiGetFocusWidget(xuiWidgetGetContext(pAccordion)) == NULL &&
+	     __xuiAccordionSectionEnabled(pData, iIndex) ) {
+		iRet = __xuiAccordionSetSelected(pAccordion, pData, iIndex);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	iRet = __xuiAccordionFinishMutation(pAccordion, pData, bHadChildFocus);
+	if ( iRet != XUI_OK || __xuiAccordionGetData(pAccordion) != pData ) return iRet;
 	if ( bChanged && bNotify && pData->onSelect != NULL ) {
 		iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
 		if ( iIndex >= 0 && pData->arrSections[iIndex].bExpanded == bExpanded ) {
@@ -789,7 +864,7 @@ static int __xuiAccordionHeaderEvent(xui_widget pHeader, const xui_event_t* pEve
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_ENTER:
 	case XUI_EVENT_POINTER_MOVE:
-		if ( __xuiAccordionSectionEnabled(pData, iIndex) && __xuiAccordionHeaderContains(pHeader,
+		if ( __xuiAccordionSectionEnabled(pData, iIndex) && __xuiAccordionContains(pHeader,
 			pEvent->iType == XUI_EVENT_POINTER_ENTER ? pEvent->pTarget : pEvent->pRelated) ) {
 			iRet = __xuiAccordionSetHover(pAccordion, pData, iIndex);
 		} else if ( pData->iHoverIndex == iIndex ) {
@@ -836,7 +911,7 @@ static int __xuiAccordionHeaderEvent(xui_widget pHeader, const xui_event_t* pEve
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 			/* Capture routes this event to the header even if a different widget was hit. */
 			bActivate = xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pHeader &&
-				__xuiAccordionHeaderContains(pHeader, pEvent->pRelated);
+				__xuiAccordionContains(pHeader, pEvent->pRelated);
 			iRet = __xuiAccordionCancelPress(pAccordion, pData);
 			if ( iRet != XUI_OK ) return iRet;
 			pData = __xuiAccordionGetData(pAccordion);
@@ -949,6 +1024,11 @@ static int __xuiAccordionEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		break;
 	case XUI_EVENT_FOCUS:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
+		if ( pData->iSelected < 0 ) {
+			iRet = __xuiAccordionSetSelected(pWidget, pData, __xuiAccordionFirstEnabled(pData));
+			if ( iRet != XUI_OK ) return iRet;
+		}
+		pData->bRevealPending = 1;
 		iRet = __xuiAccordionInvalidateHeader(pData, pData->iSelected,
 			XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		if ( iRet != XUI_OK ) return iRet;
@@ -973,6 +1053,7 @@ static int __xuiAccordionEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_BLUR:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
+		pData->bRevealPending = 0;
 		iRet = __xuiAccordionCancelPress(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		pData = __xuiAccordionGetData(pWidget);
@@ -1244,6 +1325,51 @@ static int __xuiAccordionLayoutComplete(xui_widget pWidget, xui_rect_t tContentR
 	return XUI_OK;
 }
 
+#if XUI_ENABLE_SCROLL_VIEW
+static int __xuiAccordionRevealCurrent(xui_widget pWidget, xui_context pContext,
+	const xui_accordion_data_t* pData, xui_widget pHeader)
+{
+	return !xuiInternalContextDestroyPending(pContext) && __xuiAccordionGetData(pWidget) == pData &&
+		xuiGetFocusWidget(pContext) == pWidget && __xuiAccordionSectionEnabled(pData, pData->iSelected) &&
+		pData->arrSections[pData->iSelected].pHeader == pHeader && xuiWidgetGetEffectiveVisible(pHeader);
+}
+
+static int __xuiAccordionUpdate(xui_widget pWidget, float fDelta, void* pUser)
+{
+	xui_accordion_data_t* pData = __xuiAccordionGetData(pWidget);
+	xui_context pContext;
+	xui_widget_type pScrollType;
+	xui_widget pHeader;
+	xui_widget pAncestor;
+	int bLayoutReady = 0;
+	int iRet;
+
+	(void)fDelta;
+	(void)pUser;
+	if ( pData == NULL || !pData->bRevealPending ) return XUI_OK;
+	pData->bRevealPending = 0;
+	pContext = xuiWidgetGetContext(pWidget);
+	if ( !__xuiAccordionSectionEnabled(pData, pData->iSelected) ) return XUI_OK;
+	pHeader = pData->arrSections[pData->iSelected].pHeader;
+	pScrollType = xuiWidgetFindType(pContext, "scrollview");
+	if ( pScrollType == NULL || !__xuiAccordionRevealCurrent(pWidget, pContext, pData, pHeader) ) return XUI_OK;
+	/* Use the post-mutation geometry and reveal inside nested viewports first. */
+	for ( pAncestor = xuiWidgetGetParent(pWidget); pAncestor != NULL; pAncestor = xuiWidgetGetParent(pAncestor) ) {
+		if ( !xuiWidgetIsType(pAncestor, pScrollType) ||
+		     !__xuiAccordionContains(xuiScrollViewGetContentWidget(pAncestor), pHeader) ) continue;
+		if ( !bLayoutReady ) {
+			iRet = xuiInternalEnsureLayout(pContext);
+			if ( iRet != XUI_OK || !__xuiAccordionRevealCurrent(pWidget, pContext, pData, pHeader) ) return iRet;
+			bLayoutReady = 1;
+			if ( !__xuiAccordionContains(xuiScrollViewGetContentWidget(pAncestor), pHeader) ) continue;
+		}
+		iRet = xuiScrollViewEnsureChildVisible(pAncestor, pHeader);
+		if ( iRet != XUI_OK || !__xuiAccordionRevealCurrent(pWidget, pContext, pData, pHeader) ) return iRet;
+	}
+	return XUI_OK;
+}
+#endif
+
 static void __xuiAccordionDefaultLayout(xui_layout_t* pLayout)
 {
 	memset(pLayout, 0, sizeof(*pLayout));
@@ -1287,13 +1413,13 @@ static int __xuiAccordionAccessibleGet(xui_widget pWidget, int iIndex,
 		pNode->sName = xuiWidgetGetAccessibleName(pWidget) != NULL ?
 			xuiWidgetGetAccessibleName(pWidget) : "Accordion";
 		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
-		pNode->tBounds = xuiWidgetGetWorldRect(pWidget);
+		pNode->tBounds = xuiInternalWidgetVisibleWorldRect(pWidget, xuiWidgetGetWorldRect(pWidget));
 		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE | XUI_ACCESSIBLE_STATE_VERTICAL;
 		if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
 			pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
 		}
 		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
-		if ( !xuiWidgetGetEffectiveVisible(pWidget) ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
+		if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 		pNode->iRowCount = pData->iSectionCount;
 		pNode->iColumnCount = 1;
 		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
@@ -1302,22 +1428,20 @@ static int __xuiAccordionAccessibleGet(xui_widget pWidget, int iIndex,
 	iSection = iIndex - 1;
 	if ( iSection < 0 || iSection >= pData->iSectionCount ) return XUI_ERROR_INVALID_ARGUMENT;
 	pSection = &pData->arrSections[iSection];
-	tWorld = pSection->pHeader != NULL ? xuiWidgetGetWorldRect(pSection->pHeader) :
-		(xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	pNode->iId = (uint64_t)iSection + 2u;
+	tWorld = xuiWidgetGetWorldRect(pSection->pHeader);
+	pNode->iId = pSection->iAccessibleId;
 	pNode->iParentId = 1;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_BUTTON;
 	pNode->sName = pSection->sTitle;
-	pNode->tBounds = tWorld;
+	pNode->tBounds = xuiInternalWidgetVisibleWorldRect(pSection->pHeader, tWorld);
 	pNode->iRow = iSection;
 	pNode->iColumn = 0;
 	pNode->iRowCount = 1;
 	pNode->iColumnCount = 1;
 	pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE | XUI_ACCESSIBLE_STATE_SELECTABLE |
 		(pSection->bExpanded ? XUI_ACCESSIBLE_STATE_EXPANDED : XUI_ACCESSIBLE_STATE_COLLAPSED);
-	if ( !pSection->bEnabled || !xuiWidgetGetEffectiveEnabled(pWidget) ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
-	if ( pSection->pHeader == NULL || !xuiWidgetGetEffectiveVisible(pSection->pHeader) ||
-	     tWorld.fW <= 0.0f || tWorld.fH <= 0.0f ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
+	if ( !pSection->bEnabled || !xuiWidgetGetEffectiveEnabled(pSection->pHeader) ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
+	if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 	if ( pData->iSelected == iSection ) {
 		pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
 		if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
@@ -1345,13 +1469,18 @@ static int __xuiAccordionAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		return iAction == XUI_ACCESSIBLE_ACTION_FOCUS ?
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) : XUI_ERROR_UNSUPPORTED;
 	}
-	if ( iNodeId < 2 || iNodeId > (uint64_t)pData->iSectionCount + 1u ) return XUI_ERROR_NOT_FOUND;
-	iSection = (int)iNodeId - 2;
-	if ( !__xuiAccordionSectionEnabled(pData, iSection) ) return XUI_ERROR_INVALID_STATE;
+	for ( iSection = 0; iSection < pData->iSectionCount; iSection++ ) {
+		if ( pData->arrSections[iSection].iAccessibleId == iNodeId ) break;
+	}
+	if ( iSection == pData->iSectionCount ) return XUI_ERROR_NOT_FOUND;
+	if ( !__xuiAccordionSectionEnabled(pData, iSection) ||
+	     !xuiWidgetGetEffectiveEnabled(pData->arrSections[iSection].pHeader) ||
+	     !xuiWidgetGetEffectiveVisible(pData->arrSections[iSection].pHeader) ) return XUI_ERROR_INVALID_STATE;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
 		iRet = __xuiAccordionSetSelected(pWidget, pData, iSection);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( __xuiAccordionGetData(pWidget) != pData ) return XUI_OK;
+		pData->bRevealPending = 1;
 		return xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_ACTIVATE || iAction == XUI_ACCESSIBLE_ACTION_TOGGLE ) {
@@ -1373,6 +1502,7 @@ static void __xuiAccordionDefaultData(xui_accordion_data_t* pData)
 	pData->iSelected = -1;
 	pData->iHoverIndex = -1;
 	pData->iActiveIndex = -1;
+	pData->iLastAccessibleId = 1u;
 	pData->fHeaderHeight = 28.0f;
 	pData->fSpacing = 4.0f;
 	pData->fContentPadding = 8.0f;
@@ -1641,6 +1771,9 @@ XUI_API xui_widget_type xuiAccordionGetType(xui_context pContext)
 	tDesc.onContentMeasure = __xuiAccordionContentMeasure;
 	tDesc.onLayoutPrepare = __xuiAccordionPrepare;
 	tDesc.onLayoutComplete = __xuiAccordionLayoutComplete;
+#if XUI_ENABLE_SCROLL_VIEW
+	tDesc.onUpdate = __xuiAccordionUpdate;
+#endif
 	tDesc.onCacheRender = __xuiAccordionCacheRender;
 	__xuiAccordionDefaultLayout(&tDesc.tLayout);
 	__xuiAccordionDefaultCachePolicy(&tPolicy);
@@ -1702,6 +1835,9 @@ XUI_API int xuiAccordionClear(xui_widget pWidget)
 {
 	xui_accordion_data_t* pData;
 	xui_context pContext;
+	xui_widget arrRemoved[XUI_ACCORDION_SECTION_CAPACITY];
+	int iRemovedCount;
+	int bSelectionChanged;
 	int iRet;
 	int i;
 
@@ -1714,11 +1850,9 @@ XUI_API int xuiAccordionClear(xui_widget pWidget)
 	if ( iRet != XUI_OK || __xuiAccordionGetData(pWidget) != pData ) goto done;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) goto done;
-	for ( i = 0; i < pData->iSectionCount; i++ ) {
-		if ( pData->arrSections[i].pSection != NULL ) {
-			(void)xuiInternalWidgetDestroyPart(pWidget,pData->arrSections[i].pSection);
-		}
-	}
+	iRemovedCount = pData->iSectionCount;
+	bSelectionChanged = pData->iSelected >= 0;
+	for ( i = 0; i < iRemovedCount; i++ ) arrRemoved[i] = pData->arrSections[i].pSection;
 	memset(pData->arrSections, 0, sizeof(pData->arrSections));
 	for ( i = 0; i < XUI_ACCORDION_SECTION_CAPACITY; i++ ) {
 		pData->arrSections[i].bEnabled = 1;
@@ -1730,7 +1864,10 @@ XUI_API int xuiAccordionClear(xui_widget pWidget)
 	pData->fContentHeight = 0.0f;
 	__xuiAccordionChange(pData);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	if ( bSelectionChanged ) __xuiAccordionSelectionChanged(pWidget, pData);
+	for ( i = 0; i < iRemovedCount && __xuiAccordionGetData(pWidget) == pData; i++ ) {
+		(void)xuiInternalWidgetDestroyPart(pWidget, arrRemoved[i]);
+	}
 
 done:
 	xuiInternalOperationLeave(pContext);
@@ -1741,9 +1878,13 @@ XUI_API int xuiAccordionAddSection(xui_widget pWidget, const char* sTitle, int i
 {
 	xui_accordion_data_t* pData;
 	xui_accordion_section_t* pSection;
+	xui_context pContext;
+	xui_widget pHeader;
 	int arrOldExpanded[XUI_ACCORDION_SECTION_CAPACITY];
 	int iOldSelected;
 	int iOldChangeCount;
+	int iAppliedChangeCount;
+	int bHadChildFocus;
 	int iIndex;
 	int iRet;
 	int i;
@@ -1751,14 +1892,30 @@ XUI_API int xuiAccordionAddSection(xui_widget pWidget, const char* sTitle, int i
 	if ( ppClient != NULL ) *ppClient = NULL;
 	pData = __xuiAccordionGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iSectionCount >= XUI_ACCORDION_SECTION_CAPACITY ) return XUI_ERROR_OUT_OF_MEMORY;
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	if ( pData->iSectionCount >= XUI_ACCORDION_SECTION_CAPACITY || pData->iLastAccessibleId == UINT64_MAX ) {
+		iRet = XUI_ERROR_OUT_OF_MEMORY;
+		goto done;
+	}
+	if ( bExpanded && pData->iMode == XUI_ACCORDION_MODE_SINGLE && pData->tPointerOwner.bActive ) {
+		iRet = __xuiAccordionCancelPress(pWidget, pData);
+		if ( iRet != XUI_OK || __xuiAccordionGetData(pWidget) != pData ) goto done;
+		if ( pData->iSectionCount >= XUI_ACCORDION_SECTION_CAPACITY || pData->iLastAccessibleId == UINT64_MAX ) {
+			iRet = XUI_ERROR_OUT_OF_MEMORY;
+			goto done;
+		}
+	}
+	bHadChildFocus = __xuiAccordionHasChildFocus(pWidget, pContext);
 	for ( i = 0; i < pData->iSectionCount; i++ ) arrOldExpanded[i] = pData->arrSections[i].bExpanded;
 	iOldSelected = pData->iSelected;
 	iOldChangeCount = pData->iChangeCount;
 	iIndex = pData->iSectionCount;
 	iRet = __xuiAccordionCreateSectionWidgets(pWidget, pData, iIndex);
-	if ( iRet != XUI_OK ) return iRet;
+	if ( iRet != XUI_OK ) goto done;
 	pSection = &pData->arrSections[iIndex];
+	pHeader = pSection->pHeader;
+	pSection->iAccessibleId = ++pData->iLastAccessibleId;
 	__xuiAccordionSetTitle(pSection, sTitle);
 	pSection->iId = iId;
 	pSection->bExpanded = bExpanded ? 1 : 0;
@@ -1767,27 +1924,37 @@ XUI_API int xuiAccordionAddSection(xui_widget pWidget, const char* sTitle, int i
 	if ( pData->iMode == XUI_ACCORDION_MODE_SINGLE && pSection->bExpanded ) {
 		for ( i = 0; i < iIndex; i++ ) pData->arrSections[i].bExpanded = 0;
 		pData->iSelected = iIndex;
-	} else if ( pSection->bExpanded && pData->iSelected < 0 ) {
+	} else if ( pData->iSelected < 0 && (pSection->bExpanded || xuiGetFocusWidget(pContext) == pWidget) ) {
 		pData->iSelected = iIndex;
 	}
 	__xuiAccordionChange(pData);
+	iAppliedChangeCount = pData->iChangeCount;
 	iRet = __xuiAccordionSyncSections(pWidget, pData);
+	if ( __xuiAccordionGetData(pWidget) != pData ) goto done;
 	if ( iRet != XUI_OK ) {
+		if ( pData->iChangeCount != iAppliedChangeCount ||
+		     !__xuiAccordionSectionStillAt(pWidget, pData, iIndex, pHeader) ) goto done;
+		xui_widget pAdded = pSection->pSection;
 		pData->iSectionCount--;
 		for ( i = 0; i < pData->iSectionCount; i++ ) pData->arrSections[i].bExpanded = arrOldExpanded[i];
 		pData->iSelected = iOldSelected;
 		pData->iChangeCount = iOldChangeCount;
-		if ( pSection->pSection != NULL ) (void)xuiInternalWidgetDestroyPart(pWidget,pSection->pSection);
 		memset(pSection, 0, sizeof(*pSection));
 		pSection->bEnabled = 1;
 		(void)__xuiAccordionSyncSections(pWidget, pData);
-		return iRet;
+		if ( __xuiAccordionGetData(pWidget) == pData ) (void)xuiInternalWidgetDestroyPart(pWidget, pAdded);
+		goto done;
 	}
-	if ( __xuiAccordionGetData(pWidget) != pData ) return XUI_OK;
-	if ( ppClient != NULL ) *ppClient = pSection->pClient;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	return XUI_OK;
+	if ( pData->iSelected != iOldSelected ) __xuiAccordionSelectionChanged(pWidget, pData);
+	iRet = __xuiAccordionFinishMutation(pWidget, pData, bHadChildFocus);
+	if ( iRet == XUI_OK && ppClient != NULL && __xuiAccordionGetData(pWidget) == pData ) {
+		iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
+		if ( iIndex >= 0 ) *ppClient = pData->arrSections[iIndex].pClient;
+	}
+done:
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiAccordionRemoveSection(xui_widget pWidget, int iIndex)
@@ -1796,13 +1963,14 @@ XUI_API int xuiAccordionRemoveSection(xui_widget pWidget, int iIndex)
 	xui_accordion_section_t arrOldSections[XUI_ACCORDION_SECTION_CAPACITY];
 	xui_accordion_section_t tRemoved;
 	xui_context pContext;
+	xui_widget pHeader;
 	float fOldContentHeight;
 	int iOldSectionCount;
 	int iOldSelected;
 	int iOldHover;
 	int iOldChangeCount;
-	int iCandidate;
 	int bSelectionChanged;
+	int bHadChildFocus;
 	int iRet;
 	int i;
 
@@ -1811,9 +1979,13 @@ XUI_API int xuiAccordionRemoveSection(xui_widget pWidget, int iIndex)
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pContext = xuiWidgetGetContext(pWidget);
+	pHeader = pData->arrSections[iIndex].pHeader;
 	xuiInternalOperationEnter(pContext);
 	iRet = __xuiAccordionCancelPress(pWidget, pData);
 	if ( iRet != XUI_OK || __xuiAccordionGetData(pWidget) != pData ) goto done;
+	iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
+	if ( iIndex < 0 ) goto done;
+	bHadChildFocus = __xuiAccordionHasChildFocus(pWidget, pContext);
 
 	memcpy(arrOldSections, pData->arrSections, sizeof(arrOldSections));
 	tRemoved = pData->arrSections[iIndex];
@@ -1835,15 +2007,16 @@ XUI_API int xuiAccordionRemoveSection(xui_widget pWidget, int iIndex)
 	bSelectionChanged = 0;
 	if ( iOldSelected == iIndex ) {
 		pData->iSelected = -1;
-		if ( pData->iSectionCount > 0 ) {
-			iCandidate = iIndex < pData->iSectionCount ? iIndex : pData->iSectionCount - 1;
-			pData->iSelected = __xuiAccordionSectionEnabled(pData, iCandidate) ?
-				iCandidate : __xuiAccordionStepEnabled(pData, iCandidate, 1);
+		for ( i = iIndex; i < pData->iSectionCount; i++ ) {
+			if ( __xuiAccordionSectionEnabled(pData, i) ) {
+				pData->iSelected = i;
+				break;
+			}
 		}
+		if ( pData->iSelected < 0 ) pData->iSelected = __xuiAccordionLastEnabled(pData);
 		bSelectionChanged = 1;
 	} else if ( iOldSelected > iIndex ) {
 		pData->iSelected = iOldSelected - 1;
-		bSelectionChanged = 1;
 	}
 	pData->fContentHeight = 0.0f;
 	__xuiAccordionChange(pData);
@@ -1861,9 +2034,10 @@ XUI_API int xuiAccordionRemoveSection(xui_widget pWidget, int iIndex)
 	if ( __xuiAccordionGetData(pWidget) != pData ) goto done;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	if ( bSelectionChanged ) {
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+		__xuiAccordionSelectionChanged(pWidget, pData);
 	}
 	(void)xuiInternalWidgetDestroyPart(pWidget,tRemoved.pSection);
+	if ( __xuiAccordionGetData(pWidget) == pData ) iRet = __xuiAccordionFinishMutation(pWidget, pData, bHadChildFocus);
 
 done:
 	xuiInternalOperationLeave(pContext);
@@ -2005,22 +2179,30 @@ XUI_API int xuiAccordionIsExpanded(xui_widget pWidget, int iIndex)
 XUI_API int xuiAccordionSetSectionEnabled(xui_widget pWidget, int iIndex, int bEnabled)
 {
 	xui_accordion_data_t* pData;
+	xui_context pContext;
+	xui_widget pHeader;
 	int iOldEnabled;
 	int iOldHover;
 	int iOldSelected;
 	int iOldChangeCount;
+	int iAppliedChangeCount;
+	int bHadChildFocus;
 	int iRet;
 
 	pData = __xuiAccordionGetData(pWidget);
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iSectionCount) ) return XUI_ERROR_INVALID_ARGUMENT;
 	bEnabled = bEnabled ? 1 : 0;
 	if ( pData->arrSections[iIndex].bEnabled == bEnabled ) return XUI_OK;
+	pContext = xuiWidgetGetContext(pWidget);
+	pHeader = pData->arrSections[iIndex].pHeader;
+	xuiInternalOperationEnter(pContext);
 	if ( !bEnabled && (pData->iActiveIndex == iIndex) ) {
 		iRet = __xuiAccordionCancelPress(pWidget, pData);
-		if ( iRet != XUI_OK ) return iRet;
-		pData = __xuiAccordionGetData(pWidget);
-		if ( pData == NULL ) return XUI_OK;
+		if ( iRet != XUI_OK || __xuiAccordionGetData(pWidget) != pData ) goto done;
+		iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
+		if ( iIndex < 0 || pData->arrSections[iIndex].bEnabled == bEnabled ) goto done;
 	}
+	bHadChildFocus = __xuiAccordionHasChildFocus(pWidget, pContext);
 	iOldEnabled = pData->arrSections[iIndex].bEnabled;
 	iOldHover = pData->iHoverIndex;
 	iOldSelected = pData->iSelected;
@@ -2029,21 +2211,29 @@ XUI_API int xuiAccordionSetSectionEnabled(xui_widget pWidget, int iIndex, int bE
 	if ( !bEnabled ) {
 		if ( pData->iHoverIndex == iIndex ) pData->iHoverIndex = -1;
 		if ( pData->iSelected == iIndex ) pData->iSelected = __xuiAccordionStepEnabled(pData, iIndex, 1);
+	} else if ( pData->iSelected < 0 && xuiGetFocusWidget(pContext) == pWidget ) {
+		pData->iSelected = iIndex;
 	}
 	__xuiAccordionChange(pData);
+	iAppliedChangeCount = pData->iChangeCount;
 	iRet = __xuiAccordionSyncSections(pWidget, pData);
+	if ( __xuiAccordionGetData(pWidget) != pData ) goto done;
 	if ( iRet != XUI_OK ) {
+		if ( pData->iChangeCount != iAppliedChangeCount ||
+		     !__xuiAccordionSectionStillAt(pWidget, pData, iIndex, pHeader) ) goto done;
 		pData->arrSections[iIndex].bEnabled = iOldEnabled;
 		pData->iHoverIndex = iOldHover;
 		pData->iSelected = iOldSelected;
 		pData->iChangeCount = iOldChangeCount;
 		(void)__xuiAccordionSyncSections(pWidget, pData);
-		return iRet;
+		goto done;
 	}
-	if ( __xuiAccordionGetData(pWidget) != pData ) return XUI_OK;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-	if ( pData->iSelected != iOldSelected ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	return XUI_OK;
+	if ( pData->iSelected != iOldSelected ) __xuiAccordionSelectionChanged(pWidget, pData);
+	iRet = __xuiAccordionFinishMutation(pWidget, pData, bHadChildFocus);
+done:
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiAccordionIsSectionEnabled(xui_widget pWidget, int iIndex)
@@ -2058,53 +2248,57 @@ XUI_API int xuiAccordionIsSectionEnabled(xui_widget pWidget, int iIndex)
 XUI_API int xuiAccordionSetMode(xui_widget pWidget, int iMode)
 {
 	xui_accordion_data_t* pData;
+	xui_context pContext;
 	int arrOldExpanded[XUI_ACCORDION_SECTION_CAPACITY];
 	int iOldMode;
 	int iOldSelected;
 	int iOldChangeCount;
+	int iAppliedChangeCount;
 	int iRet;
 	int i;
-	int bKeepFound;
+	int iKeep;
+	int bHadChildFocus;
 
 	pData = __xuiAccordionGetData(pWidget);
 	if ( (pData == NULL) || !__xuiAccordionModeValid(iMode) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iMode == iMode ) return XUI_OK;
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
 	iRet = __xuiAccordionCancelPress(pWidget, pData);
-	if ( iRet != XUI_OK ) return iRet;
-	pData = __xuiAccordionGetData(pWidget);
-	if ( pData == NULL ) return XUI_OK;
+	if ( iRet != XUI_OK || __xuiAccordionGetData(pWidget) != pData || pData->iMode == iMode ) goto done;
+	bHadChildFocus = __xuiAccordionHasChildFocus(pWidget, pContext);
 	for ( i = 0; i < pData->iSectionCount; i++ ) arrOldExpanded[i] = pData->arrSections[i].bExpanded;
 	iOldMode = pData->iMode;
 	iOldSelected = pData->iSelected;
 	iOldChangeCount = pData->iChangeCount;
 	pData->iMode = iMode;
 	if ( iMode == XUI_ACCORDION_MODE_SINGLE ) {
-		bKeepFound = 0;
-		for ( i = 0; i < pData->iSectionCount; i++ ) {
-			if ( pData->arrSections[i].bExpanded ) {
-				if ( !bKeepFound ) {
-					bKeepFound = 1;
-					pData->iSelected = i;
-				} else {
-					pData->arrSections[i].bExpanded = 0;
-				}
-			}
+		iKeep = (iOldSelected >= 0 && arrOldExpanded[iOldSelected]) ? iOldSelected : -1;
+		for ( i = 0; iKeep < 0 && i < pData->iSectionCount; i++ ) {
+			if ( arrOldExpanded[i] ) iKeep = i;
 		}
+		for ( i = 0; i < pData->iSectionCount; i++ ) pData->arrSections[i].bExpanded = i == iKeep;
+		if ( iOldSelected < 0 && __xuiAccordionSectionEnabled(pData, iKeep) ) pData->iSelected = iKeep;
 	}
 	__xuiAccordionChange(pData);
+	iAppliedChangeCount = pData->iChangeCount;
 	iRet = __xuiAccordionSyncSections(pWidget, pData);
+	if ( __xuiAccordionGetData(pWidget) != pData ) goto done;
 	if ( iRet != XUI_OK ) {
+		if ( pData->iChangeCount != iAppliedChangeCount ) goto done;
 		pData->iMode = iOldMode;
 		pData->iSelected = iOldSelected;
 		pData->iChangeCount = iOldChangeCount;
 		for ( i = 0; i < pData->iSectionCount; i++ ) pData->arrSections[i].bExpanded = arrOldExpanded[i];
 		(void)__xuiAccordionSyncSections(pWidget, pData);
-		return iRet;
+		goto done;
 	}
-	if ( __xuiAccordionGetData(pWidget) != pData ) return XUI_OK;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-	if ( pData->iSelected != iOldSelected ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	return XUI_OK;
+	if ( pData->iSelected != iOldSelected ) __xuiAccordionSelectionChanged(pWidget, pData);
+	iRet = __xuiAccordionFinishMutation(pWidget, pData, bHadChildFocus);
+done:
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiAccordionGetMode(xui_widget pWidget)
