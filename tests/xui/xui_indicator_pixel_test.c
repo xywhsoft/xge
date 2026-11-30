@@ -1,5 +1,135 @@
 #include "xui_control_pixel_test.h"
 
+static void keyboard_cases(pixel_fixture_t* f, xui_widget widget,
+	int (*get_checked)(xui_widget), uint32_t (*get_state)(xui_widget))
+{
+	uint32_t result = 0;
+
+	PIXEL_CHECK(xuiSetFocusWidget(f->context, widget) == XUI_OK);
+	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_SPACE, 0) == XUI_OK);
+	PIXEL_CHECK((get_state(widget) & XUI_WIDGET_STATE_ACTIVE) != 0);
+	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_SPACE, 0) == XUI_OK);
+	PIXEL_CHECK(!get_checked(widget));
+	PIXEL_CHECK(xuiInputKeyDownEx(f->context, XUI_KEY_ESCAPE, 0, &result) == XUI_OK);
+	PIXEL_CHECK((result & XUI_INPUT_RESULT_CONSUMED) != 0);
+	PIXEL_CHECK((get_state(widget) & XUI_WIDGET_STATE_ACTIVE) == 0);
+	/* A repeat from the same held key must not rearm the canceled press. */
+	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_SPACE, 0) == XUI_OK);
+	PIXEL_CHECK((get_state(widget) & XUI_WIDGET_STATE_ACTIVE) == 0);
+	PIXEL_CHECK(xuiInputKeyUp(f->context, XUI_KEY_SPACE, 0) == XUI_OK);
+	PIXEL_CHECK(!get_checked(widget));
+	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_SPACE, 0) == XUI_OK);
+	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_SPACE, 0) == XUI_OK);
+	PIXEL_CHECK(!get_checked(widget));
+	PIXEL_CHECK(xuiInputKeyUp(f->context, XUI_KEY_SPACE, 0) == XUI_OK);
+	PIXEL_CHECK(get_checked(widget));
+	PIXEL_CHECK(xuiSetFocusWidget(f->context, NULL) == XUI_OK);
+}
+
+static void toggle_layout_cases(pixel_fixture_t* f, xui_widget toggle)
+{
+	xui_surface surface = NULL;
+	xui_vec2_t constraint = {500, 100}, with_text, without_text;
+	xui_rect_t src = {0, 0, 8, 8};
+
+	/* Manual layout fixes the child's size, so use a measuring parent here. */
+	PIXEL_CHECK(xuiWidgetSetLayoutType(f->root, XUI_LAYOUT_COLUMN) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetSizeMode(toggle, XUI_SIZE_CONTENT, XUI_SIZE_CONTENT) == XUI_OK);
+	PIXEL_CHECK(xuiToggleSetInnerText(toggle, "Long inner label", "On") == XUI_OK);
+	PIXEL_CHECK(xuiWidgetMeasure(toggle, constraint, &with_text) == XUI_OK);
+	PIXEL_CHECK(xuiToggleUseBuiltinAtlas(toggle, 1) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetMeasure(toggle, constraint, &without_text) == XUI_OK);
+	PIXEL_CHECK(without_text.fX < with_text.fX);
+	PIXEL_CHECK(xuiToggleUseBuiltinAtlas(toggle, 0) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetMeasure(toggle, constraint, &without_text) == XUI_OK);
+	PIXEL_CHECK(without_text.fX == with_text.fX);
+
+	PIXEL_CHECK(xuiTestSurfaceCreate(&f->proxy, &surface, 8, 8, 0) == XUI_OK);
+	if (surface) {
+		PIXEL_CHECK(xuiToggleSetIndicatorSurface(toggle, surface, src, NULL, src) == XUI_OK);
+		PIXEL_CHECK(xuiWidgetMeasure(toggle, constraint, &without_text) == XUI_OK);
+		PIXEL_CHECK(without_text.fX < with_text.fX);
+		PIXEL_CHECK(xuiToggleSetIndicatorSurface(toggle, NULL, src, NULL, src) == XUI_OK);
+		PIXEL_CHECK(xuiWidgetMeasure(toggle, constraint, &without_text) == XUI_OK);
+		PIXEL_CHECK(without_text.fX == with_text.fX);
+		f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, surface);
+	}
+
+	PIXEL_CHECK(xuiWidgetSetLayoutType(f->root, XUI_LAYOUT_MANUAL) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetRect(toggle, (xui_rect_t){0, 0, 32, 25}) == XUI_OK);
+	xuiTestProxyResetTextCounters(&f->proxy);
+	pixel_paint(f, toggle, 0);
+	PIXEL_CHECK(xuiTestProxyGetTextMeasureCount(&f->proxy) == 0);
+	pixel_rect(xuiToggleGetTrackRect(toggle), 0, 1.25f, 32, 22.5f);
+	PIXEL_CHECK(xuiWidgetSetRect(toggle, (xui_rect_t){0, 0, 300, 25}) == XUI_OK);
+	xuiTestProxyResetTextCounters(&f->proxy);
+	pixel_paint(f, toggle, 0);
+	PIXEL_CHECK(xuiTestProxyGetTextMeasureCount(&f->proxy) == 2);
+	PIXEL_CHECK(xuiToggleGetTrackRect(toggle).fW > 64);
+}
+
+static void dpi_cases(pixel_fixture_t* f, xui_widget checkbox, xui_widget radio, xui_widget toggle)
+{
+	const float dpis[] = {1.0f, 1.25f, 1.5f, 2.0f, 1.0f};
+	xui_rect_i_t damage = {0, 0, 640, 480};
+	xui_surface target = NULL;
+	size_t i;
+
+	PIXEL_CHECK(xuiTestSurfaceCreate(&f->proxy, &target, 640, 480, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
+	if (!target) return;
+	PIXEL_CHECK(xuiCheckBoxSetIndicatorSize(checkbox, 17.5f) == XUI_OK);
+	PIXEL_CHECK(xuiRadioSetIndicatorSize(radio, 17.5f) == XUI_OK);
+	PIXEL_CHECK(xuiToggleSetChecked(toggle, 1) == XUI_OK);
+	PIXEL_CHECK(xuiToggleSetInnerText(toggle, "0", "1") == XUI_OK);
+	PIXEL_CHECK(xuiCheckBoxSetTextFlags(checkbox, XUI_TEXT_RTL) == XUI_OK);
+	PIXEL_CHECK(xuiRadioSetTextFlags(radio, XUI_TEXT_RTL) == XUI_OK);
+	PIXEL_CHECK(xuiToggleSetTextFlags(toggle, XUI_TEXT_RTL) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetRect(toggle, (xui_rect_t){0, 80, 120, 34}) == XUI_OK);
+	for (i = 0; i < sizeof(dpis) / sizeof(dpis[0]); ++i) {
+		PIXEL_CHECK(xuiInputDpi(f->context, dpis[i]) == XUI_OK);
+		PIXEL_CHECK(xuiGetVirtualDpi(f->context) == dpis[i]);
+		PIXEL_CHECK(xuiRender(f->context, target, &damage, 1) == XUI_OK);
+		pixel_rect(xuiCheckBoxGetIndicatorRect(checkbox), 102.5f, 8.25f, 17.5f, 17.5f);
+		pixel_rect(xuiCheckBoxGetTextRect(checkbox), 0, 0, 102, 34);
+		pixel_rect(xuiRadioGetIndicatorRect(radio), 102.5f, 8.25f, 17.5f, 17.5f);
+		pixel_rect(xuiRadioGetTextRect(radio), 0, 0, 102, 34);
+		pixel_rect(xuiToggleGetTrackRect(toggle), 55.5f, 5.75f, 64.5f, 22.5f);
+		pixel_rect(xuiToggleGetThumbRect(toggle), 60, 10.25f, 13.5f, 13.5f);
+		pixel_rect(xuiToggleGetInnerTextRect(toggle), 75, 5.75f, 42.5f, 22.5f);
+		pixel_rect(xuiToggleGetTextRect(toggle), 0, 0, 55, 34);
+	}
+	f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, target);
+}
+
+static void cache_error(xui_context context, const xui_error_info_t* error, void* user)
+{
+	xui_widget* failed = user;
+	PIXEL_CHECK(error->iCode == XUI_ERROR_OUT_OF_MEMORY);
+	PIXEL_CHECK(error->iStage == XUI_ERROR_STAGE_CACHE && error->bRecoverable);
+	*failed = error->pWidget;
+}
+
+static void cache_failure_case(pixel_fixture_t* f, xui_widget widget)
+{
+	xui_rect_t bounds = xuiWidgetGetRect(widget);
+	uint32_t state = xuiWidgetGetStateId(widget);
+	xui_widget failed = NULL;
+	xui_surface cache;
+	bounds.fW += 5;
+	PIXEL_CHECK(xuiWidgetSetRect(widget, bounds) == XUI_OK);
+	PIXEL_CHECK(xuiSetErrorCallback(f->context, cache_error, &failed) == XUI_OK);
+	xuiTestProxyFailNextSurfaceCreate(&f->proxy, XUI_ERROR_OUT_OF_MEMORY);
+	PIXEL_CHECK(xuiRenderPrepare(f->context) == XUI_OK);
+	PIXEL_CHECK(failed == widget);
+	PIXEL_CHECK(xuiWidgetGetStateId(widget) == state);
+	failed = NULL;
+	PIXEL_CHECK(xuiRenderPrepare(f->context) == XUI_OK);
+	PIXEL_CHECK(failed == NULL);
+	PIXEL_CHECK(xuiSetErrorCallback(f->context, NULL, NULL) == XUI_OK);
+	cache = xuiWidgetGetCacheSurface(widget, state);
+	PIXEL_CHECK(cache != NULL && xuiTestSurfaceGetDrawCount(cache) > 0);
+}
+
 int main(void)
 {
 	pixel_fixture_t f;
@@ -97,6 +227,20 @@ int main(void)
 			}
 		}
 	}
+	PIXEL_CHECK(xuiToggleSetChecked(toggle, 0) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetRect(checkbox, (xui_rect_t){0, 0, 120, 34}) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetRect(radio, (xui_rect_t){0, 40, 120, 34}) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetRect(toggle, (xui_rect_t){0, 80, 120, 34}) == XUI_OK);
+	PIXEL_CHECK(xuiLayout(f.context) == XUI_OK);
+	keyboard_cases(&f, checkbox, xuiCheckBoxGetChecked, xuiCheckBoxGetState);
+	keyboard_cases(&f, radio, xuiRadioGetChecked, xuiRadioGetState);
+	keyboard_cases(&f, toggle, xuiToggleGetChecked, xuiToggleGetState);
+	PIXEL_CHECK(xuiToggleSetChecked(toggle, 0) == XUI_OK);
+	toggle_layout_cases(&f, toggle);
+	dpi_cases(&f, checkbox, radio, toggle);
+	cache_failure_case(&f, checkbox);
+	cache_failure_case(&f, radio);
+	cache_failure_case(&f, toggle);
 	pixel_cleanup(&f);
 	return pixel_result("xui_indicator_pixel_test");
 }

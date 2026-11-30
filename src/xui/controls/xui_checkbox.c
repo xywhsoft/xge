@@ -61,7 +61,8 @@ typedef struct xui_checkbox_data_t {
 	float fFocusWidth;
 	int iCheckState;
 	int bAutoThreeState;
-	int bKeyboardActive;
+	/* Idle (0), armed (1), or canceled until Space is released (-1). */
+	int iSpacePress;
 	xui_pointer_press_t tPointerPress;
 	int bUseBuiltinAtlas;
 	xui_surface pUncheckedSurface;
@@ -298,7 +299,7 @@ static uint32_t __xuiCheckBoxComputeState(xui_widget pWidget, xui_checkbox_data_
 	} else if ( (pData != NULL) && pData->iCheckState == XUI_CHECKBOX_CHECK_STATE_MIXED ) {
 		iState |= XUI_CHECKBOX_STATE_MIXED;
 	}
-	if ( (pData != NULL) && pData->bKeyboardActive ) {
+	if ( (pData != NULL) && pData->iSpacePress > 0 ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;
@@ -703,7 +704,7 @@ static int __xuiCheckBoxEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-		pData->bKeyboardActive = 0;
+		pData->iSpacePress = 0;
 		iRet = xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
 		if ( iRet != XUI_OK ) return iRet;
 		return __xuiCheckBoxSyncState(pWidget, pData);
@@ -718,7 +719,7 @@ static int __xuiCheckBoxEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	case XUI_EVENT_BLUR:
 	case XUI_EVENT_ENABLED_CHANGED:
 	case XUI_EVENT_VISIBLE_CHANGED:
-		pData->bKeyboardActive = 0;
+		pData->iSpacePress = 0;
 		return __xuiCheckBoxSyncState(pWidget, pData);
 	case XUI_EVENT_POINTER_DOWN:
 		if ( (pEvent->pTarget == pWidget) && bLeftButton ) {
@@ -763,7 +764,15 @@ static int __xuiCheckBoxEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		break;
 	case XUI_EVENT_KEY_DOWN:
 		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_SPACE ) {
-			pData->bKeyboardActive = 1;
+			if ( pData->iSpacePress != 0 ) return XUI_EVENT_DISPATCH_STOP;
+			pData->iSpacePress = 1;
+			iRet = __xuiCheckBoxSyncState(pWidget, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			return XUI_EVENT_DISPATCH_STOP;
+		}
+		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_ESCAPE &&
+		     pData->iSpacePress > 0 ) {
+			pData->iSpacePress = -1;
 			iRet = __xuiCheckBoxSyncState(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
@@ -771,15 +780,13 @@ static int __xuiCheckBoxEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		break;
 	case XUI_EVENT_KEY_UP:
 		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_SPACE ) {
-			if ( pData->bKeyboardActive ) {
-				pData->bKeyboardActive = 0;
+			int bActivate = (pData->iSpacePress > 0);
+			pData->iSpacePress = 0;
+			if ( bActivate ) {
 				iRet = __xuiCheckBoxSyncState(pWidget, pData);
 				if ( iRet == XUI_OK ) iRet = __xuiCheckBoxSetCheckStateInternal(pWidget, pData, __xuiCheckBoxNextCheckState(pData), 1);
 				if ( iRet != XUI_OK ) return iRet;
-				return XUI_EVENT_DISPATCH_STOP;
 			}
-			iRet = __xuiCheckBoxSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		break;

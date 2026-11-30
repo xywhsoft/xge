@@ -76,7 +76,8 @@ typedef struct xui_toggle_data_t {
 	float fInnerTextPadding;
 	float fInnerTextGap;
 	int bChecked;
-	int bKeyboardActive;
+	/* Idle (0), armed (1), or canceled until Space is released (-1). */
+	int iSpacePress;
 	xui_pointer_press_t tPointerPress;
 	int iChangeCount;
 	int bUseBuiltinAtlas;
@@ -391,7 +392,7 @@ static uint32_t __xuiToggleComputeState(xui_widget pWidget, xui_toggle_data_t* p
 	if ( (pData != NULL) && pData->bChecked ) {
 		iState |= XUI_TOGGLE_STATE_CHECKED;
 	}
-	if ( (pData != NULL) && pData->bKeyboardActive ) {
+	if ( (pData != NULL) && pData->iSpacePress > 0 ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;
@@ -456,13 +457,24 @@ static int __xuiToggleHasSurfaceIndicator(const xui_toggle_data_t* pData)
 	       ((pData->pCheckedSurface != NULL) || (pData->pUncheckedSurface != NULL) || pData->bUseBuiltinAtlas);
 }
 
+static int __xuiToggleHasInnerLabels(const xui_toggle_data_t* pData)
+{
+	return (pData != NULL) &&
+	       (((pData->sUncheckedText != NULL) && (pData->sUncheckedText[0] != '\0')) ||
+	        ((pData->sCheckedText != NULL) && (pData->sCheckedText[0] != '\0')));
+}
+
 static int __xuiToggleHasInnerText(const xui_toggle_data_t* pData)
 {
-	if ( (pData == NULL) || __xuiToggleHasSurfaceIndicator(pData) ) {
-		return 0;
-	}
-	return ((pData->sUncheckedText != NULL) && (pData->sUncheckedText[0] != '\0')) ||
-	       ((pData->sCheckedText != NULL) && (pData->sCheckedText[0] != '\0'));
+	return !__xuiToggleHasSurfaceIndicator(pData) && __xuiToggleHasInnerLabels(pData);
+}
+
+static uint32_t __xuiToggleIndicatorDirty(const xui_toggle_data_t* pData, int bSurfaceIndicator)
+{
+	uint32_t iDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	if ( bSurfaceIndicator != __xuiToggleHasSurfaceIndicator(pData) &&
+	     __xuiToggleHasInnerLabels(pData) ) iDirty |= XUI_WIDGET_DIRTY_LAYOUT;
+	return iDirty;
 }
 
 static xui_vec2_t __xuiToggleMeasureInnerText(xui_widget pWidget, xui_toggle_data_t* pResolved)
@@ -542,7 +554,8 @@ static void __xuiToggleLayoutContent(xui_widget pWidget,
 	if ( fTrackH < 2.0f ) fTrackH = 2.0f;
 	if ( fTrackW > tContent.fW ) fTrackW = tContent.fW;
 	if ( fTrackH > tContent.fH ) fTrackH = tContent.fH;
-	if ( __xuiToggleHasInnerText(pResolved) ) {
+	/* Inner labels can only grow the track, never past the content box. */
+	if ( fTrackW < tContent.fW && __xuiToggleHasInnerText(pResolved) ) {
 		tInnerSize = __xuiToggleMeasureInnerText(pWidget, pResolved);
 	}
 	fTrackW = __xuiToggleEffectiveTrackWidth(pResolved, tInnerSize, fTrackW, fThumb);
@@ -938,7 +951,7 @@ static int __xuiToggleEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-		pData->bKeyboardActive = 0;
+		pData->iSpacePress = 0;
 		iRet = xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
 		if ( iRet != XUI_OK ) return iRet;
 		return __xuiToggleSyncState(pWidget, pData);
@@ -953,7 +966,7 @@ static int __xuiToggleEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 	case XUI_EVENT_BLUR:
 	case XUI_EVENT_ENABLED_CHANGED:
 	case XUI_EVENT_VISIBLE_CHANGED:
-		pData->bKeyboardActive = 0;
+		pData->iSpacePress = 0;
 		return __xuiToggleSyncState(pWidget, pData);
 	case XUI_EVENT_POINTER_DOWN:
 		if ( (pEvent->pTarget == pWidget) && bLeftButton ) {
@@ -998,7 +1011,15 @@ static int __xuiToggleEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 		break;
 	case XUI_EVENT_KEY_DOWN:
 		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_SPACE ) {
-			pData->bKeyboardActive = 1;
+			if ( pData->iSpacePress != 0 ) return XUI_EVENT_DISPATCH_STOP;
+			pData->iSpacePress = 1;
+			iRet = __xuiToggleSyncState(pWidget, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			return XUI_EVENT_DISPATCH_STOP;
+		}
+		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_ESCAPE &&
+		     pData->iSpacePress > 0 ) {
+			pData->iSpacePress = -1;
 			iRet = __xuiToggleSyncState(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
@@ -1006,15 +1027,13 @@ static int __xuiToggleEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 		break;
 	case XUI_EVENT_KEY_UP:
 		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_SPACE ) {
-			if ( pData->bKeyboardActive ) {
-				pData->bKeyboardActive = 0;
+			int bActivate = (pData->iSpacePress > 0);
+			pData->iSpacePress = 0;
+			if ( bActivate ) {
 				iRet = __xuiToggleSyncState(pWidget, pData);
 				if ( iRet == XUI_OK ) iRet = __xuiToggleSetCheckedInternal(pWidget, pData, !pData->bChecked, 1);
 				if ( iRet != XUI_OK ) return iRet;
-				return XUI_EVENT_DISPATCH_STOP;
 			}
-			iRet = __xuiToggleSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		break;
@@ -1682,7 +1701,8 @@ XUI_API int xuiToggleSetIndicatorSurface(xui_widget pWidget, xui_surface pUnchec
     xui_surface values[]={pUncheckedSurface,pCheckedSurface};
     iRet=xuiInternalSurfaceSlotsPrepare(pWidget,2,slots,values,surfaces);
     if(iRet!=XUI_OK)return iRet;
-	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = xuiWidgetInvalidate(pWidget, __xuiToggleIndicatorDirty(pData,
+		pUncheckedSurface != NULL || pCheckedSurface != NULL || pData->bUseBuiltinAtlas));
 	if ( iRet != XUI_OK ) return xuiInternalSurfaceSlotsEnd(surfaces,2,false,iRet);
     iRet=xuiInternalSurfaceSlotsPublish(surfaces,2);
     if(iRet!=XUI_OK)return xuiInternalSurfaceSlotsEnd(surfaces,2,false,iRet);
@@ -1711,7 +1731,8 @@ XUI_API int xuiToggleUseBuiltinAtlas(xui_widget pWidget, int bEnable)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bEnable = (bEnable != 0);
 	if ( pData->bUseBuiltinAtlas == bEnable ) return XUI_OK;
-	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = xuiWidgetInvalidate(pWidget, __xuiToggleIndicatorDirty(pData,
+		pData->pUncheckedSurface != NULL || pData->pCheckedSurface != NULL || bEnable));
 	if ( iRet != XUI_OK ) return iRet;
 	pData->bUseBuiltinAtlas = bEnable;
 	return XUI_OK;

@@ -57,7 +57,8 @@ typedef struct xui_radio_data_t {
 	float fFocusWidth;
 	float fDotScale;
 	int bChecked;
-	int bKeyboardActive;
+	/* Idle (0), armed (1), or canceled until Space is released (-1). */
+	int iSpacePress;
 	xui_pointer_press_t tPointerPress;
 	int iChangeCount;
 	int bUseBuiltinAtlas;
@@ -345,7 +346,7 @@ static uint32_t __xuiRadioComputeState(xui_widget pWidget, xui_radio_data_t* pDa
 	if ( (pData != NULL) && pData->bChecked ) {
 		iState |= XUI_RADIO_STATE_CHECKED;
 	}
-	if ( (pData != NULL) && pData->bKeyboardActive ) {
+	if ( (pData != NULL) && pData->iSpacePress > 0 ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;
@@ -797,7 +798,7 @@ static int __xuiRadioEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-		pData->bKeyboardActive = 0;
+		pData->iSpacePress = 0;
 		iRet = xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
 		if ( iRet != XUI_OK ) return iRet;
 		iRet = __xuiRadioSyncState(pWidget, pData);
@@ -818,11 +819,11 @@ static int __xuiRadioEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	case XUI_EVENT_FOCUS:
 		return __xuiRadioSyncState(pWidget, pData);
 	case XUI_EVENT_BLUR:
-		pData->bKeyboardActive = 0;
+		pData->iSpacePress = 0;
 		return __xuiRadioSyncState(pWidget, pData);
 	case XUI_EVENT_ENABLED_CHANGED:
 	case XUI_EVENT_VISIBLE_CHANGED:
-		pData->bKeyboardActive = 0;
+		pData->iSpacePress = 0;
 		iRet = __xuiRadioSyncState(pWidget, pData);
 #if XUI_ENABLE_RADIO_GROUP
 		if ( iRet == XUI_OK ) {
@@ -874,7 +875,15 @@ static int __xuiRadioEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		break;
 	case XUI_EVENT_KEY_DOWN:
 		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_SPACE ) {
-			pData->bKeyboardActive = 1;
+			if ( pData->iSpacePress != 0 ) return XUI_EVENT_DISPATCH_STOP;
+			pData->iSpacePress = 1;
+			iRet = __xuiRadioSyncState(pWidget, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			return XUI_EVENT_DISPATCH_STOP;
+		}
+		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_ESCAPE &&
+		     pData->iSpacePress > 0 ) {
+			pData->iSpacePress = -1;
 			iRet = __xuiRadioSyncState(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
@@ -897,15 +906,13 @@ static int __xuiRadioEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		break;
 	case XUI_EVENT_KEY_UP:
 		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_SPACE ) {
-			if ( pData->bKeyboardActive ) {
-				pData->bKeyboardActive = 0;
+			int bActivate = (pData->iSpacePress > 0);
+			pData->iSpacePress = 0;
+			if ( bActivate ) {
 				iRet = __xuiRadioSyncState(pWidget, pData);
 				if ( iRet == XUI_OK ) iRet = __xuiRadioSetCheckedInternal(pWidget, pData, 1, 1, 0);
 				if ( iRet != XUI_OK ) return iRet;
-				return XUI_EVENT_DISPATCH_STOP;
 			}
-			iRet = __xuiRadioSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		break;
