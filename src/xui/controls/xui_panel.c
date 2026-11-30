@@ -878,7 +878,7 @@ XUI_API int xuiPanelSetFont(xui_widget pWidget, xui_font pFont)
 	xuiInternalOperationEnter(pContext);
 	iRet = __xuiPanelSyncResolvedMask(pWidget, pData, XUI_PANEL_SYNC_TITLE_FONT,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet != XUI_OK ) if(xuiInternalFontSlotRestore(&fontUpdate)!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
+	if ( iRet != XUI_OK ) (void)xuiInternalFontSlotRestore(&fontUpdate);
 	xuiInternalOperationLeave(pContext);
 	return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
 }
