@@ -990,16 +990,20 @@ static int __xuiProgressDrawRevealPatch(xui_proxy pProxy, xui_draw_context pDraw
 	if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
-	if ( iDirection == XUI_PROGRESS_RIGHT_TO_LEFT ) {
-		tSrc.fX += tSrc.fW * (1.0f - fRate);
-		tSrc.fW *= fRate;
-	} else if ( iDirection == XUI_PROGRESS_BOTTOM_TO_TOP ) {
-		tSrc.fY += tSrc.fH * (1.0f - fRate);
-		tSrc.fH *= fRate;
-	} else if ( iDirection == XUI_PROGRESS_TOP_TO_BOTTOM ) {
-		tSrc.fH *= fRate;
-	} else {
-		tSrc.fW *= fRate;
+	if ( fRate < 1.0f ) {
+		int bVertical = __xuiProgressDirectionVertical(iDirection);
+		int iLength = bVertical ? tSrc.fH : tSrc.fW;
+		int iCrop = (int)((double)iLength * fRate + 0.5);
+
+		/* A nonempty destination needs a texel; anchor the rounded crop to the fill edge. */
+		if ( iCrop < 1 ) iCrop = 1;
+		if ( bVertical ) {
+			if ( iDirection == XUI_PROGRESS_BOTTOM_TO_TOP ) tSrc.fY += iLength - iCrop;
+			tSrc.fH = iCrop;
+		} else {
+			if ( iDirection == XUI_PROGRESS_RIGHT_TO_LEFT ) tSrc.fX += iLength - iCrop;
+			tSrc.fW = iCrop;
+		}
 	}
 	return __xuiProgressDrawSurfacePiece(pProxy, pDraw, pPatch->pSurface, tSrc, tFill, pPatch->iColor);
 }

@@ -234,11 +234,22 @@ int main(void)
 		XUI_TEST_CHECK(iRet == XUI_OK &&
 			__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), 0, 34, 20, 30),
 			"vertical marquee uses the same edge geometry");
+		iRet = xuiWidgetSetEnabled(pRoot, 0);
+		iFrameRequests = tState.iFrameRequestCount;
+		if ( iRet == XUI_OK ) iRet = xuiUpdate(pContext, 0.0f);
+		XUI_TEST_CHECK(iRet == XUI_OK && tState.iFrameRequestCount > iFrameRequests &&
+			xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK &&
+			(tNode.iState & XUI_ACCESSIBLE_STATE_DISABLED) != 0u &&
+			tNode.iActions == 0u && tNode.tRange.iSize == 0u,
+			"disabled ancestor affects accessibility without stopping passive animation");
+		XUI_TEST_CHECK(xuiWidgetSetEnabled(pRoot, 1) == XUI_OK, "re-enable progress ancestor");
 		iRet = xuiWidgetSetVisible(pRoot, 0);
 		iFrameRequests = tState.iFrameRequestCount;
 		if ( iRet == XUI_OK ) iRet = xuiUpdate(pContext, 0.25f);
 		XUI_TEST_CHECK(iRet == XUI_OK && tState.iFrameRequestCount == iFrameRequests &&
-			__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), 0, 34, 20, 30),
+			__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), 0, 34, 20, 30) &&
+			xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK &&
+			(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) != 0u,
 			"hidden ancestor suspends animation and frame requests");
 		iRet = xuiWidgetSetVisible(pRoot, 1);
 		if ( iRet == XUI_OK ) iRet = xuiProgressSetFillDirection(pProgress, XUI_PROGRESS_LEFT_TO_RIGHT);
@@ -259,6 +270,10 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiProgressGetIndeterminate(pProgress) &&
 		__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), 0.0f, 0.0f, 25.0f, 20.0f),
 		"restore determinate progress");
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_READONLY) != 0u && tNode.iActions == 0u &&
+		tNode.tRange.iSize == sizeof(tNode.tRange) && tNode.tRange.fValue == 25.0,
+		"restoring determinate mode restores the read-only range");
 
 	xuiTestSurfaceReset(xuiWidgetGetCacheSurface(pProgress, xuiWidgetGetStateId(pProgress)));
 	iRet = xuiRenderPrepare(pContext);
@@ -528,6 +543,63 @@ int main(void)
 	XUI_TEST_CHECK(__xuiProgressRectEq(xuiTestSurfaceGetLastSrc(pCache), 8.0f, 0.0f, 8.0f, 8.0f), "reveal patch src");
 	XUI_TEST_CHECK(__xuiProgressRectEq(xuiTestSurfaceGetLastDst(pCache), 50.0f, 0.0f, 50.0f, 20.0f), "reveal patch dst");
 	{
+		static const struct {
+			int iDirection;
+			float fValue;
+			xui_rect_t tSrc;
+			xui_rect_t tDst;
+		} arrReveal[] = {
+			{XUI_PROGRESS_LEFT_TO_RIGHT, 2.0f, {3, 2, 1, 4}, {0, 0, 2, 100}},
+			{XUI_PROGRESS_RIGHT_TO_LEFT, 2.0f, {10, 2, 1, 4}, {98, 0, 2, 100}},
+			{XUI_PROGRESS_TOP_TO_BOTTOM, 2.0f, {3, 2, 8, 1}, {0, 0, 100, 2}},
+			{XUI_PROGRESS_BOTTOM_TO_TOP, 2.0f, {3, 5, 8, 1}, {0, 98, 100, 2}},
+			{XUI_PROGRESS_RIGHT_TO_LEFT, 20.0f, {9, 2, 2, 4}, {80, 0, 20, 100}},
+			{XUI_PROGRESS_BOTTOM_TO_TOP, 100.0f, {3, 2, 8, 4}, {0, 0, 100, 100}},
+			{XUI_PROGRESS_LEFT_TO_RIGHT, 0.0f, {0, 0, 16, 8}, {0, 0, 100, 100}}
+		};
+		xui_nine_patch_t tRevealPatch = tPatch;
+		size_t iPassed = 0u;
+		tRevealPatch.tSrc = (xui_rect_t){3, 2, 8, 4};
+		XUI_TEST_CHECK(xuiWidgetSetRect(pProgress, (xui_rect_t){10, 20, 100, 100}) == XUI_OK &&
+			xuiProgressSetFillPatch(pProgress, &tRevealPatch) == XUI_OK, "set up reveal crop cases");
+		for ( size_t i = 0u; i < sizeof(arrReveal) / sizeof(arrReveal[0]); i++ ) {
+			xui_rect_t tSrc = arrReveal[i].tSrc;
+			xui_rect_t tDst = arrReveal[i].tDst;
+			arrStyle[0].tValue = __xuiProgressStyleInt(arrReveal[i].iDirection);
+			XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pProgress, arrStyle, 3) == XUI_OK &&
+				xuiProgressSetValue(pProgress, arrReveal[i].fValue) == XUI_OK, "set reveal crop case");
+			xuiTestSurfaceReset(xuiWidgetGetCacheSurface(pProgress, xuiWidgetGetStateId(pProgress)));
+			XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK, "render reveal crop case");
+			pCache = xuiWidgetGetCacheSurface(pProgress, xuiWidgetGetStateId(pProgress));
+			if ( xuiTestSurfaceGetDrawCount(pCache) == (arrReveal[i].fValue > 0.0f ? 2 : 1) &&
+			     __xuiProgressRectEq(xuiTestSurfaceGetLastSrc(pCache), tSrc.fX, tSrc.fY, tSrc.fW, tSrc.fH) &&
+			     __xuiProgressRectEq(xuiTestSurfaceGetLastDst(pCache), tDst.fX, tDst.fY, tDst.fW, tDst.fH) ) {
+				iPassed++;
+			} else {
+				printf("reveal crop mismatch: direction %d at %.0f%% (%d surface draws)\n",
+					arrReveal[i].iDirection, arrReveal[i].fValue, xuiTestSurfaceGetDrawCount(pCache));
+			}
+		}
+		printf("reveal crop cases: %zu/%zu passed\n", iPassed, sizeof(arrReveal) / sizeof(arrReveal[0]));
+		if ( iPassed != sizeof(arrReveal) / sizeof(arrReveal[0]) ) iFailed = 1;
+		xuiTestSurfaceReset(pCache);
+		XUI_TEST_CHECK(xuiProgressSetIndeterminate(pProgress, 1) == XUI_OK &&
+			xuiRenderPrepare(pContext) == XUI_OK, "render marquee with reveal patch");
+		pCache = xuiWidgetGetCacheSurface(pProgress, xuiWidgetGetStateId(pProgress));
+		XUI_TEST_CHECK(xuiTestSurfaceGetDrawCount(pCache) == 2 &&
+			__xuiProgressRectEq(xuiTestSurfaceGetLastSrc(pCache), 3, 2, 8, 4) &&
+			__xuiProgressRectEq(xuiTestSurfaceGetLastDst(pCache), 35, 0, 30, 100),
+			"marquee draws the full reveal patch independently of the numeric value");
+		arrStyle[0].tValue = __xuiProgressStyleInt(XUI_PROGRESS_RIGHT_TO_LEFT);
+		XUI_TEST_CHECK(xuiProgressSetIndeterminate(pProgress, 0) == XUI_OK &&
+			xuiWidgetSetInlineStyle(pProgress, arrStyle, 3) == XUI_OK &&
+			xuiWidgetSetRect(pProgress, (xui_rect_t){10, 20, 100, 20}) == XUI_OK &&
+			xuiProgressSetFillPatch(pProgress, &tPatch) == XUI_OK &&
+			xuiProgressSetValue(pProgress, 50.0f) == XUI_OK &&
+			xuiRenderPrepare(pContext) == XUI_OK, "restore reveal patch setup");
+		pCache = xuiWidgetGetCacheSurface(pProgress, xuiWidgetGetStateId(pProgress));
+	}
+	{
 		int iDrawCount = xuiTestSurfaceGetDrawCount(pCache);
 		tPatch.iSize = 0;
 		XUI_TEST_CHECK(xuiProgressSetTrackPatch(pProgress, &tPatch) == XUI_OK &&
@@ -638,9 +710,14 @@ int main(void)
 	pInvalid = pRoot;
 	iRet = xuiProgressCreate(pContext, &pInvalid, &tDesc);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && pInvalid == NULL, "nan descriptor rejected");
-	iRet = xuiWidgetDestroyChecked(pProgress);
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiWidgetGetFirstChild(pRoot) == NULL,
-		"progress destroys its display and cache with the widget");
+	XUI_TEST_CHECK(xuiProgressSetIndeterminate(pProgress, 1) == XUI_OK &&
+		xuiWidgetDestroyChecked(pProgress) == XUI_OK && xuiWidgetGetFirstChild(pRoot) == NULL,
+		"destroy progress with an active marquee");
+	{
+		int iFrameRequests = tState.iFrameRequestCount;
+		XUI_TEST_CHECK(xuiUpdate(pContext, 0.25f) == XUI_OK && tState.iFrameRequestCount == iFrameRequests,
+			"destroyed marquee does not request another frame");
+	}
 
 cleanup:
 	if ( pBudget != NULL ) {
