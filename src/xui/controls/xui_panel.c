@@ -636,7 +636,7 @@ static int __xuiPanelInit(xui_widget pWidget, void* pTypeData, const void* pCrea
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
-	return XUI_OK;
+	return xuiWidgetSetTabStop(pWidget, 0);
 }
 
 static void __xuiPanelDestroy(xui_widget pWidget, void* pTypeData, void* pUser)

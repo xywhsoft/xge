@@ -85,6 +85,12 @@ static int __xuiPanelDestroyOnVisible(xui_widget pWidget, const xui_event_t* pEv
 	return XUI_OK;
 }
 
+static void __xuiPanelDestroyed(void* pUser)
+{
+	xui_widget* ppPanel = (xui_widget*)pUser;
+	*ppPanel = NULL;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -101,6 +107,7 @@ int main(void)
 	xui_font pFont;
 	xui_panel_desc_t tDesc;
 	xui_panel_desc_t tInvalidDesc;
+	xui_lifetime_link_t tPanelWatch = {0};
 	xui_label_desc_t tLabelDesc;
 	xui_style_property_t arrStyle[8];
 	xui_accessible_node_t tNode;
@@ -196,6 +203,8 @@ int main(void)
 	iRet = xuiWidgetGetAccessibleNode(pPanel, 0, &tNode);
 	XUI_TEST_CHECK(iRet == XUI_OK && tNode.iRole == XUI_ACCESSIBLE_ROLE_GROUP &&
 		strcmp(tNode.sName, "Settings") == 0, "panel accessibility title");
+	XUI_TEST_CHECK(tNode.iActions == 0u && !xuiWidgetGetFocusable(pPanel) && !xuiWidgetGetTabStop(pPanel),
+		"panel is a passive group; its children own interaction");
 	iAccessibilityRevision = xuiWidgetGetAccessibilityRevision(pPanel);
 	iRet = xuiPanelSetTitle(pPanel, "Preferences");
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiPanelGetTitle(pPanel), "Preferences") == 0,
@@ -225,6 +234,10 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && pLabel != NULL, "label create");
 	iRet = xuiPanelAddChild(pPanel, pLabel);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiWidgetGetParent(pLabel) == pClient, "panel add child to client");
+	XUI_TEST_CHECK(xuiWidgetDestroyChecked(pClient) == XUI_ERROR_INVALID_STATE &&
+		xuiWidgetRemoveFromParent(pTitle) == XUI_ERROR_INVALID_STATE &&
+		xuiWidgetGetParent(pLabel) == pClient, "owned panel parts cannot be destroyed or detached independently");
+	xrtClearError();
 
 	iRet = xuiLayout(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "layout");
@@ -274,6 +287,10 @@ int main(void)
 		XUI_TEST_CHECK(xuiWidgetSetVisible(pClient, 1) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
 			xuiTestSurfaceGetRectFillColorCount(xuiWidgetGetCacheSurface(pPanel, xuiWidgetGetStateId(pPanel)),
 				iClientColor) == 1, "showing a client restores its background");
+		pCache = xuiWidgetGetCacheSurface(pPanel, xuiWidgetGetStateId(pPanel));
+		xuiTestSurfaceReset(pCache);
+		XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && xuiTestSurfaceGetDrawCount(pCache) == 0,
+			"unchanged panel does not repaint its cache");
 	}
 	iRet = xuiWidgetSetEnabled(pPanel, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiWidgetGetEffectiveEnabled(pTitle) &&
@@ -402,12 +419,14 @@ int main(void)
 	iRet = xuiWidgetSetEventHandler(xuiPanelGetHeaderWidget(pLifecyclePanel),
 		XUI_EVENT_VISIBLE_CHANGED, __xuiPanelDestroyOnVisible, pLifecyclePanel);
 	XUI_TEST_CHECK(iRet == XUI_OK, "lifecycle handler");
+	XUI_TEST_CHECK(xuiWidgetLifetimeWatch(pLifecyclePanel, &tPanelWatch, __xuiPanelDestroyed,
+		&pLifecyclePanel) == XUI_OK, "watch panel lifetime");
 	iRet = xuiPanelSetHeaderHeight(pLifecyclePanel, 0.0f);
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiPanelGetClientWidget(pLifecyclePanel) == NULL,
+	XUI_TEST_CHECK(iRet == XUI_OK && pLifecyclePanel == NULL,
 		"visible callback may destroy panel");
-	pLifecyclePanel = NULL;
 
 cleanup:
+	xuiLifetimeUnwatch(&tPanelWatch);
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
