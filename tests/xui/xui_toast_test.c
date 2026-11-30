@@ -469,6 +469,40 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiToastGetActiveCount(pToast) == 0, "body click processed");
 	XUI_TEST_CHECK(tState.iClickCount == 1 && tState.iLastClickId == iId3 && tState.iLastReason == XUI_TOAST_CLOSE_CLICK, "body click callback");
 
+	iId1 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "First", "First slot", 0.0f, __xuiToastClick, &tState);
+	iId2 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Second", "Same size!", 0.0f, __xuiToastClick, &tState);
+	XUI_TEST_CHECK(iId1 > 0 && iId2 > 0 && xuiToastGetActiveCount(pToast) == 2, "click identity setup");
+	tItem0 = xuiToastGetItemRect(pToast, 0);
+	iRet = __xuiToastDispatchPointerDown(pContext, tItem0.fX + tItem0.fW * 0.5f, tItem0.fY + tItem0.fH * 0.5f);
+	if ( iRet == XUI_OK ) iRet = xuiToastClose(pToast, iId1);
+	if ( iRet == XUI_OK ) iRet = __xuiToastDispatchUp(pContext, tItem0.fX + tItem0.fW * 0.5f, tItem0.fY + tItem0.fH * 0.5f);
+	if ( iRet == XUI_OK ) iRet = xuiUpdate(pContext, 0.0f);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiToastGetActiveCount(pToast) == 1 && tState.iClickCount == 1,
+		"release cannot activate a different toast moved into the same slot");
+	tClose = xuiToastGetCloseRect(pToast, 0);
+	iRet = __xuiToastDispatchPointerDown(pContext, tClose.fX - 1, tClose.fY + tClose.fH * 0.5f);
+	if ( iRet == XUI_OK ) iRet = __xuiToastDispatchUp(pContext, tClose.fX, tClose.fY + tClose.fH * 0.5f);
+	if ( iRet == XUI_OK ) iRet = xuiUpdate(pContext, 0.0f);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiToastGetActiveCount(pToast) == 1 && tState.iClickCount == 1,
+		"body press cannot commit the adjacent close button");
+	XUI_TEST_CHECK(xuiToastClose(pToast, iId2) == XUI_OK, "close second toast via API");
+
+	XUI_TEST_CHECK(__xuiToastDispatchMove(pContext, 0, 0, 0) == XUI_OK, "pointer outside progress test");
+	iId1 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Progress", "A long timeout", 1000.0f, NULL, NULL);
+	XUI_TEST_CHECK(iId1 > 0 && xuiRenderPrepare(pContext) == XUI_OK, "render initial countdown");
+	pHit = xuiToastGetItemWidget(pToast, 0);
+	pCache = xuiWidgetGetCacheSurface(pHit, xuiWidgetGetStateId(pHit));
+	XUI_TEST_CHECK(pCache != NULL, "countdown cache");
+	xuiTestSurfaceReset(pCache);
+	for ( i = 0; i < 64; ++i ) {
+		XUI_TEST_CHECK(xuiUpdate(pContext, 0.001f) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+			"advance countdown within the same pixel");
+	}
+	XUI_TEST_CHECK(xuiTestSurfaceGetDrawCount(pCache) == 0, "unchanged countdown pixel reuses its cache");
+	XUI_TEST_CHECK(xuiUpdate(pContext, 10.0f) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiTestSurfaceGetDrawCount(pCache) > 0, "countdown redraws when its pixel width changes");
+	XUI_TEST_CHECK(xuiToastClose(pToast, iId1) == XUI_OK, "close countdown toast");
+
 	iRet = xuiToastGetMetrics(pToast, &tMetrics);
 	XUI_TEST_CHECK(iRet == XUI_OK, "metrics get");
 	tMetrics.fWidth = tMetrics.fMinWidth - 1.0f;

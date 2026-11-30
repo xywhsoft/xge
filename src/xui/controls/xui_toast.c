@@ -34,7 +34,11 @@ typedef struct xui_toast_item_t {
 
 typedef struct xui_toast_item_view_t {
 	xui_toast pToast;
+	uint64_t iPressPointer;
 	int iSlot;
+	int iPressPointerType;
+	int iPressedId;
+	int bPressedClose;
 } xui_toast_item_view_t;
 
 typedef struct xui_toast_model_t {
@@ -1029,6 +1033,25 @@ static int __xuiToastProcessClosing(xui_toast_model_t* pToast, int* pAlive)
 	return XUI_OK;
 }
 
+static int __xuiToastProgressWidth(float fWidth, float fDuration, float fElapsed)
+{
+	if ( fWidth <= 4.0f || fDuration <= 0.0f ) return 0;
+	return xuiInternalSnapPixel((fWidth - 4.0f) *
+		__xuiToastClamp(1.0f - fElapsed / fDuration, 0.0f, 1.0f));
+}
+
+static int __xuiToastProgressChanged(const xui_toast_model_t* pToast,
+	const xui_toast_item_t* pItem, float fOldElapsed)
+{
+	float fWidth = (float)xuiInternalSnapSize(pItem->tRect.fW);
+	if ( pToast->tMetrics.fProgressHeight <= 0.0f ) return 0;
+	/* The resolved shadow can reduce the painted width by two pixels. */
+	return __xuiToastProgressWidth(fWidth, pItem->fDuration, fOldElapsed) !=
+		__xuiToastProgressWidth(fWidth, pItem->fDuration, pItem->fElapsed) ||
+		__xuiToastProgressWidth(fWidth - 2.0f, pItem->fDuration, fOldElapsed) !=
+		__xuiToastProgressWidth(fWidth - 2.0f, pItem->fDuration, pItem->fElapsed);
+}
+
 static int __xuiToastUpdateService(xui_toast_model_t* pToast, float fDelta)
 {
 	int arrActiveIds[XUI_TOAST_VISIBLE_CAPACITY];
@@ -1053,6 +1076,8 @@ static int __xuiToastUpdateService(xui_toast_model_t* pToast, float fDelta)
 			arrActiveIds[i] = pToast->arrActive[i].iId;
 		}
 		for ( i = 0; i < iActiveCount; i++ ) {
+			xui_toast_item_t* pItem;
+			float fOldElapsed;
 			iIndex = __xuiToastFindActiveById(pToast, arrActiveIds[i]);
 			if ( iIndex < 0 || pToast->arrActive[iIndex].bClosing ||
 			     pToast->arrActive[iIndex].fDuration <= 0.0f ||
@@ -1068,9 +1093,11 @@ static int __xuiToastUpdateService(xui_toast_model_t* pToast, float fDelta)
 				if ( iRet != XUI_OK ) return iRet;
 				continue;
 			}
+			pItem = &pToast->arrActive[iIndex];
+			fOldElapsed = pItem->fElapsed;
             iRet=__xuiToastChange(pToast);if(iRet!=XUI_OK)return iRet;
-			pToast->arrActive[iIndex].fElapsed += fDelta;
-			if ( pToast->arrWidgets[iIndex] != NULL ) {
+			pItem->fElapsed += fDelta;
+			if ( pToast->arrWidgets[iIndex] != NULL && __xuiToastProgressChanged(pToast, pItem, fOldElapsed) ) {
 				iRet = xuiWidgetInvalidate(pToast->arrWidgets[iIndex],
 					XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 				if ( iRet != XUI_OK ) return iRet;
@@ -1165,7 +1192,7 @@ static int __xuiToastRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t
 	uint32_t iTypeColor;
 	uint32_t iCloseColor;
 	float fIconInset;
-	float fProgress;
+	int iProgressWidth;
 	int iRet;
 
 	(void)iStateId;
@@ -1241,18 +1268,11 @@ static int __xuiToastRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t
 		if ( iRet == XUI_OK ) iRet = pProxy->drawLine(pProxy, pDraw, tClose.fX + tClose.fW, tClose.fY, tClose.fX, tClose.fY + tClose.fH, 1.0f, iCloseColor);
 		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 	}
-	if ( (pProxy->drawRectFill != NULL) && (pItem->fDuration > 0.0f) &&
-	     (pToast->tMetrics.fProgressHeight > 0.0f) && (tRect.fW > 4) ) {
-		float fProgressHeight;
-		fProgress = 1.0f - (pItem->fElapsed / pItem->fDuration);
-		if ( fProgress < 0.0f ) fProgress = 0.0f;
-		if ( fProgress > 1.0f ) fProgress = 1.0f;
-		fProgressHeight = __xuiToastMin(pToast->tMetrics.fProgressHeight,
-			(float)tRect.fH);
-		tProgress = xuiInternalRectFromFloatNearest(4.0f,
-			(float)tRect.fH - fProgressHeight,
-			((float)tRect.fW - 4.0f) * fProgress, fProgressHeight);
-		if ( tProgress.fW > 0 && tProgress.fH > 0 ) {
+	iProgressWidth = __xuiToastProgressWidth(tRect.fW, pItem->fDuration, pItem->fElapsed);
+	if ( pProxy->drawRectFill != NULL && iProgressWidth > 0 && pToast->tMetrics.fProgressHeight > 0.0f ) {
+		float fProgressHeight = __xuiToastMin(pToast->tMetrics.fProgressHeight, tRect.fH);
+		tProgress = xuiInternalRectFromFloatNearest(4.0f, tRect.fH - fProgressHeight, (float)iProgressWidth, fProgressHeight);
+		if ( tProgress.fH > 0 ) {
 			iRet = pProxy->drawRectFill(pProxy, pDraw, tProgress,
 				__xuiToastStyleColor(pWidget, "toast.progress.color",
 					__xuiToastColorWithAlpha(iTypeColor, 96)));
@@ -1326,11 +1346,27 @@ static int __xuiToastEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 			(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		}
 		XUI_TOAST_NATIVE_RETURN(XUI_OK);
+	case XUI_EVENT_POINTER_DOWN:
+		if ( pEvent->iButton == XUI_POINTER_BUTTON_LEFT ) {
+			pView->iPressedId = pItem->bClosing ? 0 : pItem->iId;
+			pView->iPressPointer = pEvent->iPointerId;
+			pView->iPressPointerType = pEvent->iPointerType;
+			pView->bPressedClose = __xuiToastPointInRect(pItem->tCloseRect, fLocalX, fLocalY);
+		}
+		XUI_TOAST_NATIVE_RETURN(XUI_OK);
 	case XUI_EVENT_POINTER_CLICK:
-		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT || pItem->bClosing ) {
+		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ||
+		     pView->iPressPointer != pEvent->iPointerId || pView->iPressPointerType != pEvent->iPointerType ) {
 			XUI_TOAST_NATIVE_RETURN(XUI_EVENT_DISPATCH_STOP);
 		}
+		/* Slot widgets outlive their data; another item can be in this slot on release. */
+		if ( pView->iPressedId != pItem->iId || pItem->bClosing ) {
+			pView->iPressedId = 0;
+			XUI_TOAST_NATIVE_RETURN(XUI_EVENT_DISPATCH_STOP);
+		}
+		pView->iPressedId = 0;
 		bClose = __xuiToastPointInRect(pItem->tCloseRect, fLocalX, fLocalY);
+		if ( bClose != pView->bPressedClose ) XUI_TOAST_NATIVE_RETURN(XUI_EVENT_DISPATCH_STOP);
 		iRet = __xuiToastRequestActiveClose(pToast, pView->iSlot, bClose ? XUI_TOAST_CLOSE_BUTTON : XUI_TOAST_CLOSE_CLICK);
 		if ( iRet < 0 ) XUI_TOAST_NATIVE_RETURN(iRet);
 		XUI_TOAST_NATIVE_RETURN(XUI_EVENT_DISPATCH_STOP);
@@ -1372,6 +1408,7 @@ static int __xuiToastTypeInit(xui_widget pWidget, void* pTypeData, const void* p
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_ENTER, __xuiToastEvent, pTypeData);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_LEAVE, __xuiToastEvent, pTypeData);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_MOVE, __xuiToastEvent, pTypeData);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOWN, __xuiToastEvent, pTypeData);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CLICK, __xuiToastEvent, pTypeData);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CAPTURE_LOST, __xuiToastEvent, pTypeData);
 	return iRet;
