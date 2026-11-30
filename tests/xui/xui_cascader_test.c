@@ -202,6 +202,8 @@ int main(void)
 	xui_widget pCascader;
 	xui_widget pPanel;
 	xui_widget pPopup;
+	xui_widget pTabPrev;
+	xui_widget pTabNext;
 	xui_widget pBlockedCascader;
 	xui_widget pFocusDestroyCascader;
 	xui_widget pFocusDestroyPanel;
@@ -234,6 +236,7 @@ int main(void)
 	float fMaxBefore;
 	float fItemBefore;
 	float fBorderBefore;
+	uint32_t iInputResult;
 	uint32_t iState;
 	int iChangeBefore;
 	int iFailed;
@@ -244,6 +247,8 @@ int main(void)
 	pCascader = NULL;
 	pPanel = NULL;
 	pPopup = NULL;
+	pTabPrev = NULL;
+	pTabNext = NULL;
 	pBlockedCascader = NULL;
 	pFocusDestroyCascader = NULL;
 	pFocusDestroyPanel = NULL;
@@ -526,12 +531,45 @@ int main(void)
 	               xuiCascaderIsOpen(pCascader) && xuiCascaderGetColumnCount(pCascader) == 3 &&
 	               xuiWidgetGetRect(pPanel).fW == 384.0f,
 	               "programmatic selection resizes an open popup to its active path");
+	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pTabPrev) == XUI_OK &&
+	               xuiWidgetSetFocusable(pTabPrev, 1) == XUI_OK && xuiWidgetSetTabIndex(pTabPrev, 1) == XUI_OK &&
+	               xuiWidgetSetRect(pTabPrev, (xui_rect_t){4.0f, 32.0f, 30.0f, 30.0f}) == XUI_OK &&
+	               xuiWidgetAddChild(pRoot, pTabPrev) == XUI_OK &&
+	               xuiWidgetCreate(pContext, &pTabNext) == XUI_OK && xuiWidgetSetFocusable(pTabNext, 1) == XUI_OK &&
+	               xuiWidgetSetRect(pTabNext, (xui_rect_t){450.0f, 32.0f, 30.0f, 30.0f}) == XUI_OK &&
+	               xuiWidgetAddChild(pRoot, pTabNext) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+	               "attach previous and next sibling focus targets for Tab traversal");
+	XUI_TEST_CHECK(xuiInputKeyDownEx(pContext, XUI_KEY_TAB, XUI_MOD_CTRL, &iInputResult) == XUI_OK &&
+	               xuiDispatchPendingEvents(pContext) == XUI_OK && iInputResult == 0u,
+	               "Ctrl+Tab passes through as an unhandled shortcut");
+	XUI_TEST_CHECK(xuiCascaderIsOpen(pCascader), "Ctrl+Tab leaves the popup open");
+	XUI_TEST_CHECK(xuiGetFocusWidget(pContext) == pPanel, "Ctrl+Tab keeps panel focus");
+	XUI_TEST_CHECK(xuiInputKeyDownEx(pContext, XUI_KEY_TAB, XUI_MOD_CTRL | XUI_MOD_SHIFT, &iInputResult) == XUI_OK &&
+	               xuiDispatchPendingEvents(pContext) == XUI_OK && iInputResult == 0u &&
+	               xuiCascaderIsOpen(pCascader) && xuiGetFocusWidget(pContext) == pPanel,
+	               "Ctrl+Shift+Tab passes through without closing the popup or moving focus");
 	XUI_TEST_CHECK(xuiInputKeyDown(pContext, XUI_KEY_TAB, 0) == XUI_OK &&
-	               xuiDispatchPendingEvents(pContext) == XUI_OK && !xuiCascaderIsOpen(pCascader),
-	               "Tab closes popup without trapping focus");
+	               xuiDispatchPendingEvents(pContext) == XUI_OK && !xuiCascaderIsOpen(pCascader) &&
+	               xuiGetFocusWidget(pContext) == pTabNext,
+	               "Tab closes the popup and advances focus to the next sibling");
+	XUI_TEST_CHECK(xuiSetFocusWidget(pContext, pCascader) == XUI_OK && xuiCascaderOpen(pCascader) == XUI_OK &&
+	               xuiInputKeyDown(pContext, XUI_KEY_TAB, XUI_MOD_SHIFT) == XUI_OK &&
+	               xuiDispatchPendingEvents(pContext) == XUI_OK && !xuiCascaderIsOpen(pCascader) &&
+	               xuiGetFocusWidget(pContext) == pTabPrev,
+	               "Shift+Tab closes the popup and moves focus to the previous sibling");
+	xuiWidgetDestroy(pTabNext);
+	xuiWidgetDestroy(pTabPrev);
+	XUI_TEST_CHECK(xuiSetFocusWidget(pContext, pCascader) == XUI_OK && xuiCascaderOpen(pCascader) == XUI_OK &&
+	               xuiInputKeyDown(pContext, XUI_KEY_END, 0) == XUI_OK &&
+	               xuiInputKeyDownEx(pContext, XUI_KEY_ESCAPE, 0, &iInputResult) == XUI_OK &&
+	               xuiDispatchPendingEvents(pContext) == XUI_OK &&
+	               (iInputResult & XUI_INPUT_RESULT_CONSUMED) != 0u && !xuiCascaderIsOpen(pCascader) &&
+	               xuiGetFocusWidget(pContext) == pCascader && xuiCascaderGetSelectedLeaf(pCascader) == 5 &&
+	               tChange.iCount == 0,
+	               "Escape cancels keyboard navigation, restores owner focus and preserves selection");
 	XUI_TEST_CHECK(xuiCascaderOpen(pCascader) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
 	               __xuiCascaderRender(pContext, pTarget) == XUI_OK,
-	               "reopen after Tab");
+	               "reopen after Escape");
 	XUI_TEST_CHECK(xuiInputKeyDown(pContext, XUI_KEY_END, 0) == XUI_OK &&
 	               xuiDispatchPendingEvents(pContext) == XUI_OK &&
 	               xuiInputKeyDown(pContext, XUI_KEY_HOME, 0) == XUI_OK &&

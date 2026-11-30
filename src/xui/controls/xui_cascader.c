@@ -1595,8 +1595,9 @@ static int __xuiCascaderPanelKeyDown(xui_widget pPanel, xui_widget pOwner, xui_c
 	}
 	switch ( pEvent->iKey ) {
 	case XUI_KEY_TAB:
-		iRet = __xuiCascaderCloseInternal(pOwner, pData);
-		return (iRet == XUI_OK) ? XUI_OK : iRet;
+		/* Match core focus traversal, which leaves Ctrl+Tab to shortcuts. */
+		if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0u ) return XUI_OK;
+		return __xuiCascaderCloseInternal(pOwner, pData);
 	case XUI_KEY_ESCAPE:
 		iRet = __xuiCascaderCloseInternal(pOwner, pData);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
