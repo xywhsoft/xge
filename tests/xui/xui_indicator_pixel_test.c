@@ -1,17 +1,25 @@
 #include "xui_control_pixel_test.h"
 
+static void count_cancel(xui_widget widget, void* user)
+{
+	(void)widget;
+	++*(int*)user;
+}
+
 static void keyboard_cases(pixel_fixture_t* f, xui_widget widget,
 	int (*get_checked)(xui_widget), uint32_t (*get_state)(xui_widget))
 {
 	uint32_t result = 0;
+	int cancels = 0;
 
+	PIXEL_CHECK(xuiWidgetSetCancelAction(f->root, count_cancel, &cancels) == XUI_OK);
 	PIXEL_CHECK(xuiSetFocusWidget(f->context, widget) == XUI_OK);
 	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_SPACE, 0) == XUI_OK);
 	PIXEL_CHECK((get_state(widget) & XUI_WIDGET_STATE_ACTIVE) != 0);
 	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_SPACE, 0) == XUI_OK);
 	PIXEL_CHECK(!get_checked(widget));
 	PIXEL_CHECK(xuiInputKeyDownEx(f->context, XUI_KEY_ESCAPE, 0, &result) == XUI_OK);
-	PIXEL_CHECK((result & XUI_INPUT_RESULT_CONSUMED) != 0);
+	PIXEL_CHECK((result & XUI_INPUT_RESULT_CONSUMED) != 0 && cancels == 1);
 	PIXEL_CHECK((get_state(widget) & XUI_WIDGET_STATE_ACTIVE) == 0);
 	/* A repeat from the same held key must not rearm the canceled press. */
 	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_SPACE, 0) == XUI_OK);
@@ -24,6 +32,7 @@ static void keyboard_cases(pixel_fixture_t* f, xui_widget widget,
 	PIXEL_CHECK(xuiInputKeyUp(f->context, XUI_KEY_SPACE, 0) == XUI_OK);
 	PIXEL_CHECK(get_checked(widget));
 	PIXEL_CHECK(xuiSetFocusWidget(f->context, NULL) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetCancelAction(f->root, NULL, NULL) == XUI_OK);
 }
 
 static void toggle_layout_cases(pixel_fixture_t* f, xui_widget toggle)
