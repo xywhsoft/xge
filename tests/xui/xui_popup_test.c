@@ -80,6 +80,105 @@ static int __xuiPopupDispatchUp(xui_context pContext, float fX, float fY)
 	return xuiDispatchPendingEvents(pContext);
 }
 
+static int __xuiPopupPointer(xui_context pContext, uint64_t iId, int iType, int iDown,
+	int iX, int iY, int iButton, uint32_t iButtons)
+{
+	int iRet = iDown ? xuiInputPointerDownEx(pContext, iId, iType, iX, iY, iButton, iButtons) :
+		xuiInputPointerUpEx(pContext, iId, iType, iX, iY, iButton, iButtons);
+	return iRet == XUI_OK ? xuiDispatchPendingEvents(pContext) : iRet;
+}
+
+static int __xuiPopupCheckCaptureClose(xui_proxy pProxy)
+{
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL, pOwner = NULL, pPopup = NULL, pPanel, pNested = NULL, pNestedPanel;
+	xui_popup_desc_t tDesc = {.iSize = sizeof(tDesc), .iOutsidePolicy = XUI_POPUP_OUTSIDE_CLOSE,
+		.iOwnerPolicy = XUI_POPUP_OWNER_TOGGLE, .iEscapePolicy = XUI_POPUP_ESCAPE_CLOSE};
+	xui_rect_t tPanel;
+	int iOwnerDown = 0, iX, iY, iFailed = 0;
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, pProxy) == XUI_OK &&
+		xuiSetViewportSize(pContext, 360, 260) == XUI_OK && xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
+		xuiSetRootWidget(pContext, pRoot) == XUI_OK && xuiWidgetCreate(pContext, &pOwner) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pOwner) == XUI_OK &&
+		xuiWidgetSetRect(pOwner, (xui_rect_t){36, 28, 80, 24}) == XUI_OK &&
+		xuiWidgetSetEventHandler(pOwner, XUI_EVENT_POINTER_DOWN, __xuiPopupOwnerEvent, &iOwnerDown) == XUI_OK,
+		"popup capture fixture");
+	tDesc.pOwner = pOwner;
+	XUI_TEST_CHECK(xuiPopupCreate(pContext, &pPopup, &tDesc) == XUI_OK &&
+		xuiPopupSetContentSize(pPopup, 100, 60) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiPopupSetOpen(pPopup, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK, "open capture fixture");
+	pPanel = xuiPopupGetPanelWidget(pPopup);
+	XUI_TEST_CHECK(xuiWidgetSetFocusable(pPanel, 1) == XUI_OK, "focusable capture target");
+	tPanel = xuiPopupGetPopupRect(pPopup);
+	iX = tPanel.fX + tPanel.fW / 2;
+	iY = tPanel.fY + tPanel.fH / 2;
+#define BTN(id, type, down, x, y, button, buttons) (__xuiPopupPointer(pContext, id, type, down, x, y, button, buttons) == XUI_OK)
+#define TOUCH(id, down, x, y) BTN(id, XUI_POINTER_TYPE_TOUCH, down, x, y, XUI_POINTER_BUTTON_LEFT, down)
+	XUI_TEST_CHECK(TOUCH(21, 1, iX, iY) &&
+		xuiSetPointerCaptureEx(pContext, 21, XUI_POINTER_TYPE_TOUCH, pPanel) == XUI_OK, "capture first touch");
+	XUI_TEST_CHECK(TOUCH(22, 1, 300, 200) && TOUCH(22, 0, 300, 200) && xuiPopupIsOpen(pPopup) &&
+		xuiGetPointerCaptureEx(pContext, 21, XUI_POINTER_TYPE_TOUCH) == pPanel,
+		"outside second touch preserves the first capture");
+	XUI_TEST_CHECK(TOUCH(23, 1, 40, 32) && TOUCH(23, 0, 40, 32) && xuiPopupIsOpen(pPopup) &&
+		iOwnerDown == 0, "second touch over toggle owner neither closes nor activates it");
+	XUI_TEST_CHECK(TOUCH(21, 0, iX, iY) &&
+		xuiReleasePointerCaptureEx(pContext, 21, XUI_POINTER_TYPE_TOUCH, pPanel) == XUI_OK &&
+		TOUCH(24, 1, 300, 200) && TOUCH(24, 0, 300, 200) && !xuiPopupIsOpen(pPopup),
+		"new outside touch closes after capture ends");
+
+	XUI_TEST_CHECK(xuiPopupSetOpen(pPopup, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		__xuiPopupDispatchDown(pContext, iX, iY) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pPanel) == XUI_OK &&
+		xuiSetPointerCaptureEx(pContext, XUI_POINTER_ID_MOUSE, XUI_POINTER_TYPE_MOUSE, pPanel) == XUI_OK,
+		"capture left mouse button");
+	XUI_TEST_CHECK(BTN(XUI_POINTER_ID_MOUSE, XUI_POINTER_TYPE_MOUSE, 1, 300, 200,
+		XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_LEFT | XUI_POINTER_BUTTON_RIGHT) &&
+		BTN(XUI_POINTER_ID_MOUSE, XUI_POINTER_TYPE_MOUSE, 0, 300, 200,
+		XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_LEFT) &&
+		xuiInputPointerWheel(pContext, 300, 200, 0, -1, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiPopupIsOpen(pPopup) &&
+		xuiGetPointerCapture(pContext) == pPanel && xuiGetFocusWidget(pContext) == pPanel,
+		"secondary mouse button and wheel preserve left drag and focus");
+	XUI_TEST_CHECK(__xuiPopupDispatchUp(pContext, iX, iY) == XUI_OK &&
+		xuiReleasePointerCaptureEx(pContext, XUI_POINTER_ID_MOUSE, XUI_POINTER_TYPE_MOUSE, pPanel) == XUI_OK &&
+		__xuiPopupDispatchDown(pContext, 40, 32) == XUI_OK && !xuiPopupIsOpen(pPopup) && iOwnerDown == 1,
+		"owner toggle works after left drag ends");
+	XUI_TEST_CHECK(__xuiPopupDispatchUp(pContext, 40, 32) == XUI_OK &&
+		xuiPopupSetOpen(pPopup, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiSetPointerCaptureEx(pContext, 25, XUI_POINTER_TYPE_TOUCH, pPanel) == XUI_OK &&
+		TOUCH(26, 1, 300, 200) && TOUCH(26, 0, 300, 200) && !xuiPopupIsOpen(pPopup),
+		"buttonless capture does not block ordinary dismissal");
+
+	XUI_TEST_CHECK(TOUCH(27, 1, 230, 130) &&
+		xuiSetPointerCaptureEx(pContext, 27, XUI_POINTER_TYPE_TOUCH, pRoot) == XUI_OK &&
+		xuiPopupSetOpen(pPopup, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		TOUCH(28, 1, 300, 200) && TOUCH(28, 0, 300, 200) && !xuiPopupIsOpen(pPopup) &&
+		xuiGetPointerCaptureEx(pContext, 27, XUI_POINTER_TYPE_TOUCH) == pRoot &&
+		TOUCH(27, 0, 230, 130) && xuiReleasePointerCaptureEx(pContext, 27, XUI_POINTER_TYPE_TOUCH, pRoot) == XUI_OK,
+		"outside capture does not block dismissal or get released by the popup");
+
+	tDesc.pOwner = pPanel;
+	tDesc.iOutsidePolicy = XUI_POPUP_OUTSIDE_IGNORE;
+	tDesc.iOwnerPolicy = XUI_POPUP_OWNER_PASSTHROUGH;
+	XUI_TEST_CHECK(xuiPopupSetOpen(pPopup, 1) == XUI_OK && xuiPopupCreate(pContext, &pNested, &tDesc) == XUI_OK &&
+		xuiPopupSetContentSize(pNested, 60, 40) == XUI_OK && xuiPopupSetOpen(pNested, 1) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "open logically owned popup");
+	pNestedPanel = xuiPopupGetPanelWidget(pNested);
+	tPanel = xuiPopupGetPopupRect(pNested);
+	iX = tPanel.fX + tPanel.fW / 2;
+	iY = tPanel.fY + tPanel.fH / 2;
+	XUI_TEST_CHECK(TOUCH(29, 1, iX, iY) &&
+		xuiSetPointerCaptureEx(pContext, 29, XUI_POINTER_TYPE_TOUCH, pNestedPanel) == XUI_OK &&
+		TOUCH(30, 1, 300, 200) && TOUCH(30, 0, 300, 200) && xuiPopupIsOpen(pPopup) && xuiPopupIsOpen(pNested) &&
+		xuiGetPointerCaptureEx(pContext, 29, XUI_POINTER_TYPE_TOUCH) == pNestedPanel,
+		"capture in an owned overlay also protects the parent popup");
+#undef TOUCH
+#undef BTN
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -124,6 +223,7 @@ int main(void)
 	iFailed = 0;
 	xuiTestProxyInit(&tState);
 
+	XUI_TEST_CHECK(__xuiPopupCheckCaptureClose(&tState.tProxy), "popup capture ownership");
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
 	iRet = xuiSetProxy(pContext, &tState.tProxy);

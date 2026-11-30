@@ -1172,6 +1172,7 @@ int xuiInternalInputFocusAllowed(xui_context pContext, xui_widget pWidget);
 #if XUI_ENABLE_POPUP
 xui_widget xuiInternalPopupPointerPassthroughOwner(xui_context pContext,
 	xui_widget pHit, float fX, float fY);
+int xuiInternalPopupBlocksDismissFocus(xui_widget pTarget, float fX, float fY);
 int xuiInternalPopupPrepareOwnerPress(xui_context pContext,
 	xui_widget pTarget, float fX, float fY);
 int xuiInternalPopupSetSizing(xui_widget pWidget, float fContentWidth,

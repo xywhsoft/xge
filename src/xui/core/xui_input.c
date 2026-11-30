@@ -1582,7 +1582,11 @@ static int __xuiInputPointerDownCurrent(xui_context pContext, int fX, int fY, in
 		pContext->fDragStartX = fX;
 		pContext->fDragStartY = fY;
 	}
-	if ( __xuiInputPointerCanChangeFocus(pContext) ) {
+	if ( __xuiInputPointerCanChangeFocus(pContext)
+#if XUI_ENABLE_POPUP
+	     && !xuiInternalPopupBlocksDismissFocus(pHitWidget, (float)fX, (float)fY)
+#endif
+	     ) {
 		pFocusWidget = __xuiInputFindFocusable(pHitWidget);
 		__xuiInputPointerStateStore(pContext, pState);
 		iRet = xuiSetFocusWidget(pContext, pFocusWidget);

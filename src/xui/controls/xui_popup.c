@@ -881,6 +881,35 @@ static int __xuiPopupContainsPhysical(xui_widget pRoot, xui_widget pWidget)
 	return 0;
 }
 
+static int __xuiPopupProtectsDismissal(const xui_popup_data_t* pData, int bOwner)
+{
+	xui_widget pPopup = pData->pWidget;
+	xui_context pContext = pPopup->pContext;
+	if ( bOwner ? (pData->iOwnerPolicy != XUI_POPUP_OWNER_CLOSE && pData->iOwnerPolicy != XUI_POPUP_OWNER_TOGGLE) :
+	     pData->iOutsidePolicy != XUI_POPUP_OUTSIDE_CLOSE ) return 0;
+	for ( int i = 0; i < XUI_POINTER_MAX; ++i ) {
+		const xui_pointer_state_t* pState = &pContext->arrPointerStates[i];
+		/* Keep the gesture through the queued release, but ignore buttonless capture. */
+		if ( !pState->bAllocated || pState->iCaptureButton == 0 ) continue;
+		xui_widget pCapture = pState == pContext->pInputPointerState ? pContext->pPointerCaptureWidget :
+			pState->pPointerCaptureWidget;
+		if ( xuiInternalInputFocusContains(pPopup, pCapture) ) return 1;
+	}
+	return 0;
+}
+
+int xuiInternalPopupBlocksDismissFocus(xui_widget pTarget, float fX, float fY)
+{
+	if ( !xuiInternalWidgetIsValid(pTarget) || pTarget->pParent == NULL ||
+	     pTarget->pParent != pTarget->pContext->pOverlayRoot ) return 0;
+	xui_popup_data_t* pData = __xuiPopupGetData(pTarget);
+	if ( pData == NULL || !pData->bOpen || !pData->bShield ||
+	     __xuiPopupRectContains(pData->tPopupRect, fX, fY) ) return 0;
+	int bOwner = pData->pOwner != NULL && xuiInternalWidgetIsValid(pData->pOwner) &&
+		__xuiPopupRectContains(xuiWidgetGetWorldRect(pData->pOwner), fX, fY);
+	return __xuiPopupProtectsDismissal(pData, bOwner);
+}
+
 xui_widget xuiInternalPopupPointerPassthroughOwner(xui_context pContext,
 	xui_widget pHit, float fX, float fY)
 {
@@ -896,7 +925,10 @@ xui_widget xuiInternalPopupPointerPassthroughOwner(xui_context pContext,
 		     __xuiPopupRectContains(pData->tPopupRect, fX, fY) ||
 		     !__xuiPopupOwnerAvailable(pData) || pData->pOwner == NULL ) continue;
 		tOwnerRect = xuiWidgetGetWorldRect(pData->pOwner);
-		if ( __xuiPopupRectContains(tOwnerRect, fX, fY) ) return pData->pOwner;
+		if ( __xuiPopupRectContains(tOwnerRect, fX, fY) ) {
+			if ( pData->iOwnerPolicy == XUI_POPUP_OWNER_TOGGLE && __xuiPopupProtectsDismissal(pData, 1) ) return NULL;
+			return pData->pOwner;
+		}
 	}
 	return NULL;
 }
@@ -924,6 +956,7 @@ int xuiInternalPopupPrepareOwnerPress(xui_context pContext,
 			     !__xuiPopupContainsPhysical(pData->pOwner, pTarget) ) continue;
 			tOwnerRect = xuiWidgetGetWorldRect(pData->pOwner);
 			if ( !__xuiPopupRectContains(tOwnerRect, fX, fY) ) continue;
+			if ( __xuiPopupProtectsDismissal(pData, 1) ) return XUI_OK;
 			return __xuiPopupSetOpenInternal(pData->pWidget, pData, 0, 1);
 		}
 	}
@@ -1157,6 +1190,7 @@ static int __xuiPopupEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		bOwner = __xuiPopupRectContains(tOwnerRect, pEvent->fX, pEvent->fY);
 	}
 	bPress = __xuiPopupPointerPress(pEvent->iType);
+	if ( bPress && __xuiPopupProtectsDismissal(pData, bOwner) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( bOwner ) {
 		if ( bPress && ((pData->iOwnerPolicy == XUI_POPUP_OWNER_CLOSE) || (pData->iOwnerPolicy == XUI_POPUP_OWNER_TOGGLE)) ) {
 			iOwnerPolicy = pData->iOwnerPolicy;
