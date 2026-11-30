@@ -697,8 +697,294 @@ static void __xuiInventoryGridTestSlot(xui_inventory_slot_t* pSlot, int iSlotId,
 	}
 }
 
-int main(void)
+static int __xuiInventoryAuditCreate(xui_context* context, xui_widget* grid, int count,
+	float width, float height, int columns, const xui_proxy_t* proxy)
 {
+	xui_inventory_grid_desc_t desc = {.iSize = sizeof(desc), .iSlotCount = count};
+	xui_inventory_grid_layout_t layout;
+	if (xuiCreate(context) != XUI_OK || (proxy != NULL && xuiSetProxy(*context, proxy) != XUI_OK) ||
+		xuiInventoryGridCreate(*context, grid, &desc) != XUI_OK ||
+		xuiInventoryGridGetLayout(*grid, &layout) != XUI_OK) return 0;
+	layout.iColumns = columns;
+	return xuiSetRootWidget(*context, *grid) == XUI_OK && xuiSetViewportSize(*context, width, height) == XUI_OK &&
+		xuiWidgetSetRect(*grid, (xui_rect_t){0, 0, width, height}) == XUI_OK &&
+		xuiInventoryGridSetLayout(*grid, &layout) == XUI_OK &&
+		xuiInventoryGridSetMetrics(*grid, 20, 4, 0, 2, 1) == XUI_OK;
+}
+
+static int __xuiInventoryAuditDrop(void)
+{
+	xui_context context = NULL;
+	xui_widget grid = NULL;
+	xui_inventory_grid_test_state_t state = {.iDropAccept = 1};
+	xui_inventory_slot_t slot;
+	int iFailed = 0;
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 4, 100, 40, 4, NULL) &&
+		xuiInventoryGridSetDropCallback(grid, __xuiInventoryGridTestDrop, &state) == XUI_OK &&
+		xuiLayout(context) == XUI_OK, "set up audit drag");
+	__xuiInventoryGridTestSlot(&slot, 3, 3, 1, "Disabled", NULL, 0);
+	slot.iFlags |= XUI_INVENTORY_SLOT_DISABLED;
+	XUI_TEST_CHECK(xuiInventoryGridSetSlot(grid, 3, &slot) == XUI_OK, "disable a possible drop target");
+	const int releaseX[] = {56, 45, 101, 80, 8};
+	for (int i = 0; i < (int)(sizeof(releaseX) / sizeof(releaseX[0])); ++i) {
+		XUI_TEST_CHECK(xuiInputPointerDown(context, 8, 8, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			__xuiInventoryGridTestDispatch(context) == XUI_OK &&
+			xuiInputPointerMove(context, 32, 8, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			__xuiInventoryGridTestDispatch(context) == XUI_OK &&
+			xuiInventoryGridGetDropTarget(grid) == 1, "drag previews the last move");
+		XUI_TEST_CHECK(xuiInputPointerUp(context, releaseX[i], 8, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			__xuiInventoryGridTestDispatch(context) == XUI_OK, "release without an intervening move");
+		XUI_TEST_CHECK(state.iDropCalls == 1 && state.iLastDropTo == 2 &&
+			xuiInventoryGridGetActiveSlot(grid) == -1 && xuiGetPointerCapture(context) == NULL,
+			"drop uses release position and rejects outside, gap, disabled and source slots");
+	}
+cleanup:
+	if (context != NULL) (void)xuiDestroyChecked(context);
+	return !iFailed;
+}
+
+static int __xuiInventoryAuditKeyboard(void)
+{
+	xui_context context = NULL;
+	xui_widget grid = NULL;
+	int iFailed = 0;
+	xui_inventory_slot_t slot;
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 8, 100, 80, 4, NULL) &&
+		xuiLayout(context) == XUI_OK && xuiSetFocusWidget(context, grid) == XUI_OK,
+		"set up audit keyboard");
+	__xuiInventoryGridTestSlot(&slot, 7, 7, 1, "Disabled", NULL, 0);
+	slot.iFlags |= XUI_INVENTORY_SLOT_DISABLED;
+	XUI_TEST_CHECK(xuiInventoryGridSetSlot(grid, 7, &slot) == XUI_OK &&
+		xuiInventoryGridSetCurrent(grid, 1, 0) == XUI_OK &&
+		xuiInputKeyDown(context, XUI_KEY_PAGE_DOWN, 0) == XUI_OK &&
+		__xuiInventoryGridTestDispatch(context) == XUI_OK &&
+		xuiInventoryGridGetCurrent(grid) == 6, "page down reaches the last enabled slot");
+	__xuiInventoryGridTestSlot(&slot, 0, 0, 1, "Disabled", NULL, 0);
+	slot.iFlags |= XUI_INVENTORY_SLOT_DISABLED;
+	XUI_TEST_CHECK(xuiInventoryGridSetSlot(grid, 0, &slot) == XUI_OK &&
+		xuiInputKeyDown(context, XUI_KEY_PAGE_UP, 0) == XUI_OK &&
+		__xuiInventoryGridTestDispatch(context) == XUI_OK &&
+		xuiInventoryGridGetCurrent(grid) == 1, "page up reaches the first enabled slot");
+cleanup:
+	if (context != NULL) (void)xuiDestroyChecked(context);
+	return !iFailed;
+}
+
+typedef struct inventory_clip_probe_t {
+	xui_proxy proxy;
+	xui_rect_t expected;
+	int calls;
+	int badClips;
+} inventory_clip_probe_t;
+
+static xui_draw_begin_proc g_inventoryAuditDrawBegin;
+static xui_rect_t g_inventoryAuditInitialClip;
+
+static int __xuiInventoryAuditDrawBegin(xui_proxy proxy, xui_draw_context* draw, xui_surface target)
+{
+	int status = g_inventoryAuditDrawBegin(proxy, draw, target);
+	if (status == XUI_OK && g_inventoryAuditInitialClip.fW > 0) {
+		status = proxy->drawClipSet(proxy, *draw, g_inventoryAuditInitialClip);
+		if (status != XUI_OK) {
+			(void)proxy->drawEnd(proxy, *draw);
+			*draw = NULL;
+		}
+	}
+	return status;
+}
+
+static int __xuiInventoryAuditPaint(xui_widget grid, int slot, const xui_inventory_slot_t* item,
+	xui_draw_context draw, xui_rect_t rect, uint32_t state, void* user)
+{
+	inventory_clip_probe_t* probe = user;
+	xui_rect_t clip;
+	int active = 0;
+	probe->calls++;
+	if (probe->proxy->drawClipGet(probe->proxy, draw, &clip, &active) != XUI_OK || !active ||
+		clip.fX != probe->expected.fX || clip.fY != probe->expected.fY ||
+		clip.fW != probe->expected.fW || clip.fH != probe->expected.fH) probe->badClips++;
+	return XUI_OK;
+}
+
+static int __xuiInventoryAuditClip(void)
+{
+	xui_context context = NULL;
+	xui_widget grid = NULL;
+	xui_test_proxy_state_t proxy;
+	xuiTestProxyInit(&proxy);
+	g_inventoryAuditDrawBegin = proxy.tProxy.drawBegin;
+	proxy.tProxy.drawBegin = __xuiInventoryAuditDrawBegin;
+	inventory_clip_probe_t probe = {.proxy = &proxy.tProxy};
+	int iFailed = 0;
+	int callbacks = 0;
+	const float scales[] = {1, 1.25f, 2};
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 10000, 90, 55, 4, &proxy.tProxy) &&
+		xuiWidgetSetPadding(grid, (xui_thickness_t){7, 5, 11, 8}) == XUI_OK &&
+		xuiInventoryGridSetRenderCallback(grid, __xuiInventoryAuditPaint, &probe) == XUI_OK,
+		"set up audit paint clip");
+	for (int i = 0; i < 3; ++i) {
+		XUI_TEST_CHECK(xuiSetVirtualDpi(context, scales[i]) == XUI_OK && xuiLayout(context) == XUI_OK &&
+			xuiInventoryGridSetScrollOffset(grid, 5.25f, 11.5f + i) == XUI_OK, "arrange fractional scroll and scale");
+		probe.expected = xuiWidgetGetContentRect(grid);
+		probe.calls = probe.badClips = 0;
+		const int before = proxy.iDrawClipClearCount;
+		XUI_TEST_CHECK(xuiRenderPrepare(context) == XUI_OK &&
+			probe.calls > 0 && probe.calls <= 12 && probe.badClips == 0 &&
+			proxy.iDrawClipClearCount > before, "partial slots use and restore the content clip at each DPI");
+		xui_inventory_hit_t hit;
+		XUI_TEST_CHECK(xuiInventoryGridHitTest(grid, probe.expected.fX + 1, probe.expected.fY + 1, &hit) == XUI_OK &&
+			hit.iSlot == 0 && xuiInventoryGridHitTest(grid, probe.expected.fX - 1, probe.expected.fY + 1, &hit) == XUI_OK &&
+			hit.iSlot == -1, "hit uses the same pixel viewport at each DPI");
+		callbacks = probe.calls;
+		printf("InventoryGrid DPI %.2f: %d slot callbacks for 10000 slots\n", scales[i], probe.calls);
+	}
+	probe.calls = probe.badClips = 0;
+	XUI_TEST_CHECK(xuiInventoryGridSetSlotCount(grid, 100) == XUI_OK && xuiLayout(context) == XUI_OK &&
+		xuiRenderPrepare(context) == XUI_OK && probe.calls == callbacks && probe.badClips == 0,
+		"slot painter work is unchanged between 100 and 10000 slots");
+	printf("InventoryGrid DPI 2.00: %d slot callbacks for 100 slots\n", probe.calls);
+
+	g_inventoryAuditInitialClip = (xui_rect_t){10, 0, 40, 26};
+	probe.expected = (xui_rect_t){10, 5, 40, 21};
+	probe.calls = probe.badClips = 0;
+	XUI_TEST_CHECK(xuiInventoryGridSetScrollOffset(grid, 5.25f, 13) == XUI_OK &&
+		xuiRenderPrepare(context) == XUI_OK && probe.calls > 0 && probe.badClips == 0 &&
+		proxy.bLastDrawClipActive && proxy.tLastDrawClip.fX == 10 && proxy.tLastDrawClip.fY == 0 &&
+		proxy.tLastDrawClip.fW == 40 && proxy.tLastDrawClip.fH == 26, "intersect and restore an existing draw clip");
+cleanup:
+	g_inventoryAuditInitialClip = (xui_rect_t){0};
+	if (context != NULL) (void)xuiDestroyChecked(context);
+	return !iFailed;
+}
+
+static int __xuiInventoryAuditRange(void)
+{
+	xui_context context = NULL;
+	xui_widget grid = NULL;
+	xui_inventory_visible_range_t range;
+	int iFailed = 0;
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 10001, 15, 50, 4, NULL) &&
+		xuiLayout(context) == XUI_OK &&
+		xuiInventoryGridSetScrollOffset(grid, 25, XUI_LAYOUT_UNBOUNDED) == XUI_OK,
+		"arrange final short row and horizontal scroll");
+	XUI_TEST_CHECK(xuiInventoryGridGetVisibleRange(grid, &range) == XUI_OK &&
+		range.iTotalRows == 2501 && range.iFirstRow == 2498 && range.iLastRow == 2499 &&
+		range.iRowCount == 2 && range.iFirstColumn == 1 && range.iLastColumn == 1 &&
+		range.iSlotCount == 2 && range.iLastSlot == 9997, "trailing row has no slot in the visible column");
+	XUI_TEST_CHECK(xuiWidgetSetPadding(grid, (xui_thickness_t){5, 0, 10, 0}) == XUI_OK &&
+		xuiLayout(context) == XUI_OK && xuiInventoryGridSetScrollOffset(grid, 26, 0) == XUI_OK &&
+		xuiInventoryGridGetVisibleRange(grid, &range) == XUI_OK && range.iSlotCount == 0,
+		"zero-width content has no visible slots");
+cleanup:
+	if (context != NULL) (void)xuiDestroyChecked(context);
+	return !iFailed;
+}
+
+static int __xuiInventoryAuditA11y(void)
+{
+	xui_context context = NULL;
+	xui_widget grid = NULL;
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	int iFailed = 0;
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 16, 96, 30, 4, NULL) &&
+		xuiLayout(context) == XUI_OK && xuiInventoryGridSetCurrent(grid, 12, 0) == XUI_OK &&
+		xuiInventoryGridSetScrollOffset(grid, 0, 0) == XUI_OK, "set up scrolled-away current slot");
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(grid, 13, &node) == XUI_OK &&
+		(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) != 0, "current slot starts offscreen");
+	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(grid, 14, XUI_ACCESSIBLE_ACTION_FOCUS, NULL) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(grid, 13, &node) == XUI_OK &&
+		(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) == 0 &&
+		(node.iState & XUI_ACCESSIBLE_STATE_FOCUSED) != 0, "focusing the current slot brings it back onscreen");
+cleanup:
+	if (context != NULL) (void)xuiDestroyChecked(context);
+	return !iFailed;
+}
+
+static int __xuiInventoryAuditAncestor(void)
+{
+	xui_context context = NULL;
+	xui_widget grid = NULL;
+	xui_widget root = NULL;
+	xui_widget clip = NULL;
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	xui_inventory_grid_test_state_t state = {.iDropAccept = 1};
+	int iFailed = 0;
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 4, 100, 40, 4, NULL) &&
+		xuiWidgetCreate(context, &root) == XUI_OK && xuiWidgetCreate(context, &clip) == XUI_OK &&
+		xuiSetRootWidget(context, root) == XUI_OK && xuiWidgetAddChild(root, clip) == XUI_OK &&
+		xuiWidgetAddChild(clip, grid) == XUI_OK && xuiWidgetSetOverflow(clip, XUI_OVERFLOW_CLIP) == XUI_OK &&
+		xuiWidgetSetRect(clip, (xui_rect_t){0, 0, 55, 40}) == XUI_OK && xuiLayout(context) == XUI_OK,
+		"set up ancestor-clipped grid");
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(grid, 3, &node) == XUI_OK &&
+		(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) == 0 && node.tBounds.fX == 48 && node.tBounds.fW == 7 &&
+		xuiWidgetGetAccessibleNode(grid, 4, &node) == XUI_OK &&
+		(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) != 0 && node.tBounds.fW == 0,
+		"accessible bounds honor ancestor clipping");
+	XUI_TEST_CHECK(xuiInventoryGridSetDropCallback(grid, __xuiInventoryGridTestDrop, &state) == XUI_OK &&
+		xuiInputPointerDown(context, 8, 8, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		__xuiInventoryGridTestDispatch(context) == XUI_OK &&
+		xuiInputPointerMove(context, 32, 8, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		__xuiInventoryGridTestDispatch(context) == XUI_OK && xuiInventoryGridGetDropTarget(grid) == 1 &&
+		xuiInputPointerMove(context, 65, 8, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		__xuiInventoryGridTestDispatch(context) == XUI_OK && xuiInventoryGridGetDropTarget(grid) == -1 &&
+		xuiInputPointerUp(context, 65, 8, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		__xuiInventoryGridTestDispatch(context) == XUI_OK && state.iDropCalls == 0,
+		"captured drag cannot preview or drop onto ancestor-clipped pixels");
+cleanup:
+	if (context != NULL) (void)xuiDestroyChecked(context);
+	return !iFailed;
+}
+
+typedef struct inventory_split_probe_t {
+	int calls;
+	int nestedStatus;
+	int openStatus;
+} inventory_split_probe_t;
+
+static void __xuiInventoryAuditReopenSplit(xui_widget grid, int slot, int count, void* user)
+{
+	inventory_split_probe_t* probe = user;
+	if (++probe->calls != 1) return;
+	probe->nestedStatus = xuiInventoryGridCommitSplitPopup(grid);
+	probe->openStatus = xuiInventoryGridOpenSplitPopup(grid, 1, 24, 4);
+}
+
+static int __xuiInventoryAuditSplit(void)
+{
+	xui_context context = NULL;
+	xui_widget grid = NULL;
+	xui_inventory_slot_t slot;
+	inventory_split_probe_t probe = {.openStatus = XUI_ERROR_INVALID_STATE};
+	int iFailed = 0;
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 2, 320, 180, 2, NULL) &&
+		xuiLayout(context) == XUI_OK, "set up audit split");
+	__xuiInventoryGridTestSlot(&slot, 0, 10, 8, "First", NULL, 0);
+	XUI_TEST_CHECK(xuiInventoryGridSetSlot(grid, 0, &slot) == XUI_OK, "add first stack");
+	__xuiInventoryGridTestSlot(&slot, 1, 11, 6, "Second", NULL, 0);
+	XUI_TEST_CHECK(xuiInventoryGridSetSlot(grid, 1, &slot) == XUI_OK &&
+		xuiInventoryGridSetSplitCallback(grid, __xuiInventoryAuditReopenSplit, &probe) == XUI_OK &&
+		xuiInventoryGridOpenSplitPopup(grid, 0, 8, 4) == XUI_OK &&
+		xuiInventoryGridCommitSplitPopup(grid) == XUI_OK &&
+		probe.calls == 1 && probe.nestedStatus == XUI_ERROR_INVALID_STATE && probe.openStatus == XUI_OK &&
+		xuiInventoryGridIsSplitPopupOpen(grid) && xuiInventoryGridGetSplitSlot(grid) == 1 &&
+		xuiInventoryGridGetSplitCount(grid) == 3, "split rejects recursive commit and keeps the callback's replacement");
+cleanup:
+	if (context != NULL) (void)xuiDestroyChecked(context);
+	return !iFailed;
+}
+
+int main(int argc, char** argv)
+{
+	if (argc == 2 && strcmp(argv[1], "existing") != 0) {
+		if (strcmp(argv[1], "drop") == 0) return !__xuiInventoryAuditDrop();
+		if (strcmp(argv[1], "keyboard") == 0) return !__xuiInventoryAuditKeyboard();
+		if (strcmp(argv[1], "clip") == 0) return !__xuiInventoryAuditClip();
+		if (strcmp(argv[1], "range") == 0) return !__xuiInventoryAuditRange();
+		if (strcmp(argv[1], "a11y") == 0) return !__xuiInventoryAuditA11y();
+		if (strcmp(argv[1], "ancestor") == 0) return !__xuiInventoryAuditAncestor();
+		if (strcmp(argv[1], "split") == 0) return !__xuiInventoryAuditSplit();
+		return 2;
+	}
 	xui_test_proxy_state_t tProxyState;
 	xui_inventory_grid_test_state_t tState;
 	xui_context pContext;
@@ -1838,6 +2124,9 @@ cleanup:
 	if ( !__xuiInventoryCheckOwnedIcons() ) return 1;
 	if ( !__xuiInventoryCheckSlotPainters() ) return 1;
 	if ( !__xuiInventoryCheckScrollSnapshot() ) return 1;
+	if ( argc == 1 && (!__xuiInventoryAuditDrop() || !__xuiInventoryAuditKeyboard() ||
+	     !__xuiInventoryAuditClip() || !__xuiInventoryAuditRange() || !__xuiInventoryAuditA11y() ||
+	     !__xuiInventoryAuditAncestor() || !__xuiInventoryAuditSplit()) ) return 1;
 	printf("xui_inventory_grid_test passed\n");
 	return 0;
 }
