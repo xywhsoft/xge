@@ -1,6 +1,10 @@
 #include "xui.h"
 #include "xui_test_proxy.h"
 
+#if defined(_WIN32)
+#include "xge.h"
+#endif
+
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -63,7 +67,7 @@ static xui_style_property_t __xuiSeparatorStyleProp(const char* sName, xui_style
 	return tProp;
 }
 
-int main(void)
+static int __xuiSeparatorExisting(void)
 {
 	xui_test_proxy_state_t tState;
 	xui_context pContext;
@@ -363,6 +367,239 @@ cleanup:
 	if ( iFailed ) {
 		return 1;
 	}
-	printf("xui_separator_test passed\n");
+	printf("xui_separator_test: existing coverage passed\n");
 	return 0;
+}
+
+static int __xuiSeparatorAudit(void)
+{
+	static const struct {
+		int iStyle;
+		int iCount;
+		int iLastStart;
+		int iLastLength;
+	} arrPatterns[] = {
+		{XUI_SEPARATOR_SOLID, 1, 0, 15},
+		{XUI_SEPARATOR_DOT, 8, 14, 1},
+		{XUI_SEPARATOR_DASH, 3, 12, 3},
+		{XUI_SEPARATOR_DASH_DOT, 3, 9, 4}
+	};
+	xui_test_proxy_state_t tState;
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL, pBehind = NULL, pSeparator = NULL;
+	xui_surface pCache;
+	xui_style_property_t arrStyle[5];
+	xui_rect_t tRect, tPaint;
+	xui_vec2_t tMeasured;
+	int iChecks = 0, iFailures = 0, iFailed = 0;
+
+#define XUI_AUDIT_CHECK(expr, msg) do { \
+	++iChecks; \
+	if ( !(expr) ) { printf("xui_separator_test audit: %s\n", (msg)); ++iFailures; } \
+} while ( 0 )
+
+	xuiTestProxyInit(&tState);
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK &&
+		xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
+		xuiInputViewport(pContext, 64, 64) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
+		xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pBehind) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pBehind) == XUI_OK &&
+		xuiSeparatorCreate(pContext, &pSeparator, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pSeparator) == XUI_OK, "audit fixture");
+	XUI_TEST_CHECK(xuiSeparatorSetThickness(pSeparator, 3) == XUI_OK &&
+		xuiWidgetSetSizeMode(pBehind, XUI_SIZE_FIXED, XUI_SIZE_FIXED) == XUI_OK &&
+		xuiWidgetSetSizeMode(pSeparator, XUI_SIZE_FIXED, XUI_SIZE_FIXED) == XUI_OK, "fractional size modes");
+	for ( int bVertical = 0; bVertical <= 1; ++bVertical ) {
+		XUI_TEST_CHECK(xuiSeparatorSetOrientation(pSeparator, bVertical) == XUI_OK &&
+			xuiWidgetSetLayoutType(pRoot, bVertical ? XUI_LAYOUT_COLUMN : XUI_LAYOUT_ROW) == XUI_OK &&
+			xuiWidgetSetPreferredSize(pBehind, (xui_vec2_t){0.75f, 0.75f}) == XUI_OK &&
+			xuiWidgetSetPreferredSize(pSeparator, bVertical ? (xui_vec2_t){0.75f, 15.5f} :
+				(xui_vec2_t){15.5f, 0.75f}) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+			"fractional fixture");
+		tRect = xuiWidgetGetRect(pSeparator);
+		XUI_AUDIT_CHECK(bVertical ? __xuiSeparatorRectEq(tRect, 0, 1, 1, 15) :
+			__xuiSeparatorRectEq(tRect, 1, 0, 15, 1), "fractional layout rounds shared edges, not the extent");
+		for ( size_t i = 0; i < sizeof(arrPatterns) / sizeof(arrPatterns[0]); ++i ) {
+			XUI_TEST_CHECK(xuiSeparatorSetLineStyle(pSeparator, arrPatterns[i].iStyle) == XUI_OK &&
+				xuiRenderPrepare(pContext) == XUI_OK, "paint fractional fixture");
+			pCache = xuiWidgetGetCacheSurface(pSeparator, xuiWidgetGetStateId(pSeparator));
+			tRect = xuiSeparatorGetLineRect(pSeparator);
+			tPaint = xuiTestSurfaceGetLastRect(pCache);
+			int iBefore = iFailures;
+			XUI_AUDIT_CHECK(bVertical ? __xuiSeparatorRectEq(tRect, 0, 0, 1, 15) :
+				__xuiSeparatorRectEq(tRect, 0, 0, 15, 1), "fractional layout retains a one-pixel clipped line");
+			XUI_AUDIT_CHECK(xuiTestSurfaceGetRectFillCount(pCache) == arrPatterns[i].iCount &&
+				(bVertical ? __xuiSeparatorRectEq(tPaint, 0, arrPatterns[i].iLastStart, 1, arrPatterns[i].iLastLength) :
+					__xuiSeparatorRectEq(tPaint, arrPatterns[i].iLastStart, 0, arrPatterns[i].iLastLength, 1)),
+				"fractional paint uses the same pixel bounds and clips the last segment");
+			if ( iFailures != iBefore ) {
+				xui_rect_t tContent = xuiWidgetGetContentRect(pSeparator);
+				printf("  vertical=%d style=%d content=(%d,%d,%d,%d) line=(%d,%d,%d,%d) paint=(%d,%d,%d,%d) fills=%d\n",
+					bVertical, arrPatterns[i].iStyle, tContent.fX, tContent.fY, tContent.fW, tContent.fH,
+					tRect.fX, tRect.fY, tRect.fW, tRect.fH, tPaint.fX, tPaint.fY, tPaint.fW, tPaint.fH,
+					xuiTestSurfaceGetRectFillCount(pCache));
+			}
+			xuiTestSurfaceReset(pCache);
+		}
+	}
+	XUI_TEST_CHECK(xuiWidgetSetLayoutType(pRoot, XUI_LAYOUT_MANUAL) == XUI_OK &&
+		xuiWidgetSetRect(pBehind, (xui_rect_t){8, 8, 16, 16}) == XUI_OK &&
+		xuiWidgetSetRect(pSeparator, (xui_rect_t){8, 8, 4, 16}) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "overlapping separator fixture");
+	XUI_AUDIT_CHECK(xuiHitTest(pContext, 10, 10, 0) == pBehind, "decorative separator passes hits through");
+	XUI_TEST_CHECK(xuiWidgetSetHitTestVisible(pSeparator, 1) == XUI_OK, "opt in to separator hit testing");
+	XUI_AUDIT_CHECK(xuiHitTest(pContext, 10, 10, 0) == pSeparator, "explicit widget hit-test opt-in still works");
+	XUI_TEST_CHECK(xuiWidgetSetHitTestVisible(pSeparator, 0) == XUI_OK, "restore decorative hit testing");
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pSeparator, (xui_thickness_t){0}) == XUI_OK &&
+		xuiWidgetSetSizeMode(pSeparator, XUI_SIZE_CONTENT, XUI_SIZE_CONTENT) == XUI_OK &&
+		xuiSeparatorSetLineStyle(pSeparator, XUI_SEPARATOR_SOLID) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "prime padding cache");
+	pCache = xuiWidgetGetCacheSurface(pSeparator, xuiWidgetGetStateId(pSeparator));
+	XUI_TEST_CHECK(pCache != NULL, "padding cache surface");
+	xuiTestSurfaceReset(pCache);
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pSeparator, (xui_thickness_t){.fTop = 3}) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "prepare after padding-only edit");
+	pCache = xuiWidgetGetCacheSurface(pSeparator, xuiWidgetGetStateId(pSeparator));
+	XUI_AUDIT_CHECK(xuiTestSurfaceGetRectFillCount(pCache) == 1 &&
+		__xuiSeparatorRectEq(xuiTestSurfaceGetLastRect(pCache), 1, 3, 3, 13),
+		"padding-only edit repaints a same-size cache");
+	xuiTestSurfaceReset(pCache);
+	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK, "prepare unchanged cache");
+	XUI_AUDIT_CHECK(xuiTestSurfaceGetRectFillCount(pCache) == 0, "unchanged layout does not repaint");
+
+	arrStyle[0] = __xuiSeparatorStyleProp("separator.orientation", __xuiSeparatorStyleInt(XUI_SEPARATOR_HORIZONTAL));
+	arrStyle[1] = __xuiSeparatorStyleProp("separator.thickness", __xuiSeparatorStyleFloat(2));
+	arrStyle[2] = __xuiSeparatorStyleProp("separator.color", __xuiSeparatorStyleColor(0));
+	arrStyle[3] = __xuiSeparatorStyleProp("separator.align", __xuiSeparatorStyleInt(XUI_ALIGN_START));
+	arrStyle[4] = __xuiSeparatorStyleProp("separator.line_style", __xuiSeparatorStyleInt(99));
+	XUI_TEST_CHECK(xuiWidgetSetRect(pSeparator, (xui_rect_t){8, 8, 14, 16}) == XUI_OK &&
+		xuiWidgetSetInlineStyle(pSeparator, arrStyle, 5) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "prepare transparent style");
+	pCache = xuiWidgetGetCacheSurface(pSeparator, xuiWidgetGetStateId(pSeparator));
+	XUI_AUDIT_CHECK(__xuiSeparatorRectEq(xuiSeparatorGetLineRect(pSeparator), 0, 3, 14, 2) &&
+		xuiTestSurfaceGetRectFillCount(pCache) == 0, "transparent style preserves geometry without drawing");
+	XUI_TEST_CHECK(xuiWidgetMeasureContent(pSeparator, (xui_vec2_t){64, 0.75f}, &tMeasured) == XUI_OK,
+		"measure with fractional constraint");
+	XUI_AUDIT_CHECK(tMeasured.fX == 0 && tMeasured.fY == 0.75f, "style measurement honors fractional constraint");
+	xuiWidgetClearDirty(pSeparator, XUI_WIDGET_DIRTY_ALL);
+	XUI_TEST_CHECK(xuiSeparatorSetThickness(pSeparator, 4) == XUI_OK, "store masked thickness");
+	XUI_AUDIT_CHECK(xuiSeparatorGetThickness(pSeparator) == 4 && xuiWidgetGetDirtyFlags(pSeparator) == 0,
+		"masked setter stores base thickness without repaint");
+	arrStyle[2] = __xuiSeparatorStyleProp("separator.color", __xuiSeparatorStyleColor(XUI_COLOR_WHITE));
+	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pSeparator, arrStyle, 5) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "prepare opaque style");
+	pCache = xuiWidgetGetCacheSurface(pSeparator, xuiWidgetGetStateId(pSeparator));
+	XUI_AUDIT_CHECK(xuiTestSurfaceGetRectFillCount(pCache) == 1 &&
+		__xuiSeparatorRectEq(xuiTestSurfaceGetLastRect(pCache), 0, 3, 14, 2),
+		"invalid line style falls back to the base solid");
+	xuiTestSurfaceReset(pCache);
+	arrStyle[4] = __xuiSeparatorStyleProp("separator.line_style", __xuiSeparatorStyleInt(XUI_SEPARATOR_DOT));
+	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pSeparator, arrStyle, 5) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "prepare styled dots");
+	pCache = xuiWidgetGetCacheSurface(pSeparator, xuiWidgetGetStateId(pSeparator));
+	XUI_AUDIT_CHECK(xuiTestSurfaceGetRectFillCount(pCache) == 4 &&
+		__xuiSeparatorRectEq(xuiTestSurfaceGetLastRect(pCache), 12, 3, 2, 2),
+		"valid line style overrides the base solid");
+
+	XUI_TEST_CHECK(xuiWidgetSetPadding(pSeparator, (xui_thickness_t){0}) == XUI_OK &&
+		xuiWidgetSetLayoutType(pRoot, XUI_LAYOUT_ROW) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"measure separator in a managed row");
+	tRect = xuiWidgetGetRect(pSeparator);
+	XUI_AUDIT_CHECK(tRect.fW == 0 && tRect.fH == 2, "row consumes the styled intrinsic size");
+	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pSeparator, NULL, 0) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"clear style in a managed row");
+	tRect = xuiWidgetGetRect(pSeparator);
+	XUI_AUDIT_CHECK(tRect.fW == 4 && tRect.fH == 0, "style removal remeasures the row with base orientation and thickness");
+
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	printf("xui_separator_test audit: %d checks, %d failures\n", iChecks, iFailures);
+#undef XUI_AUDIT_CHECK
+	return iFailed || iFailures != 0;
+}
+
+#if defined(_WIN32)
+static int __xuiSeparatorNativeRead(xui_context pContext, xui_widget pSeparator, xui_proxy pProxy,
+	unsigned char* pPixels)
+{
+	xui_surface pCache;
+	int iRet = xuiRenderPrepare(pContext);
+	if ( iRet != XUI_OK ) return iRet;
+	pCache = xuiWidgetGetCacheSurface(pSeparator, xuiWidgetGetStateId(pSeparator));
+	return pCache != NULL ? pProxy->surfaceReadRGBA(pProxy, pCache, pPixels, 16 * 4) : XUI_ERROR_INVALID_STATE;
+}
+
+static int __xuiSeparatorNativeFrame(void* pUser)
+{
+	xui_proxy_t tProxy = xuiProxyXge();
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL, pSeparator = NULL;
+	xui_style_property_t tTransparent = __xuiSeparatorStyleProp("separator.color", __xuiSeparatorStyleColor(0));
+	unsigned char arrPixels[16 * 4 * 4];
+	int* pFailures = pUser;
+	int iFailed = 0, iFrame = 0, iMismatches = 0;
+
+	XUI_TEST_CHECK(xgeBegin() == XGE_OK, "begin native frame");
+	iFrame = 1;
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK &&
+		xuiSetProxy(pContext, &tProxy) == XUI_OK &&
+		xuiInputViewport(pContext, 64, 64) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
+		xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiSeparatorCreate(pContext, &pSeparator, NULL) == XUI_OK &&
+		xuiWidgetSetRect(pSeparator, (xui_rect_t){8, 8, 16, 4}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pSeparator) == XUI_OK &&
+		xuiSeparatorSetColor(pSeparator, XUI_COLOR_WHITE) == XUI_OK &&
+		xuiSeparatorSetLineStyle(pSeparator, XUI_SEPARATOR_DOT) == XUI_OK &&
+		xuiSeparatorSetThickness(pSeparator, 2.75f) == XUI_OK, "native fixture");
+
+	for ( int iPass = 0; iPass < 3; ++iPass ) {
+		if ( iPass == 1 ) {
+			XUI_TEST_CHECK(xuiWidgetSetPadding(pSeparator, (xui_thickness_t){.fTop = 2, .fRight = 1, .fBottom = 1}) == XUI_OK,
+				"native padding-only clip");
+		} else if ( iPass == 2 ) {
+			XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pSeparator, &tTransparent, 1) == XUI_OK, "native transparent style");
+		}
+		XUI_TEST_CHECK(__xuiSeparatorNativeRead(pContext, pSeparator, &tProxy, arrPixels) == XUI_OK, "read native cache");
+		for ( int y = 0; y < 4; ++y ) {
+			for ( int x = 0; x < 16; ++x ) {
+				int bPainted = iPass == 0 ? (y >= 1 && x % 6 < 3) :
+					(iPass == 1 && y == 2 && x < 15 && x % 2 == 0);
+				if ( arrPixels[4 * (y * 16 + x) + 3] != (bPainted ? 255 : 0) ) ++iMismatches;
+			}
+		}
+	}
+
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( iFrame && xgeEnd() != XGE_OK ) iFailed = 1;
+	printf("xui_separator_test native: %d pixel mismatches\n", iMismatches);
+	*pFailures += iFailed + iMismatches;
+	xgeQuit();
+	return XGE_OK;
+}
+#endif
+
+int main(int argc, char** argv)
+{
+	int iFailed;
+#if defined(_WIN32)
+	if ( argc == 2 && strcmp(argv[1], "--native") == 0 ) {
+		xge_desc_t tDesc = {.iWidth = 64, .iHeight = 64, .iFlags = XGE_INIT_OFFSCREEN,
+			.iRunMode = XGE_RUN_GAME_LOOP, .sTitle = "xui_separator_test"};
+		int iRet = xgeInit(&tDesc);
+		iFailed = 0;
+		if ( iRet == XGE_OK ) iRet = xgeRun(__xuiSeparatorNativeFrame, &iFailed);
+		xgeUnit();
+		printf("xui_separator_test native: backend=%d\n", iRet);
+		return iFailed || iRet != XGE_OK;
+	}
+#else
+	(void)argv;
+#endif
+	if ( argc != 1 ) return 2;
+	iFailed = __xuiSeparatorExisting();
+	return __xuiSeparatorAudit() || iFailed;
 }
