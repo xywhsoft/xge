@@ -719,6 +719,16 @@ static int __xuiInventorySyncLayout(xui_widget pWidget, xui_inventory_grid_data_
 	return XUI_OK;
 }
 
+static int __xuiInventorySlotAxisStart(int iIndex, float fStride, float fPadding)
+{
+	return (int)(fPadding + (float)iIndex * fStride);
+}
+
+static int __xuiInventorySlotAxisLocalStart(int iContentStart, float fOrigin)
+{
+	return (int)(iContentStart + fOrigin);
+}
+
 static xui_rect_t __xuiInventorySlotContentRect(const xui_inventory_grid_data_t* pData, const xui_inventory_grid_style_t* pResolved, int iSlot)
 {
 	float fStride;
@@ -735,8 +745,8 @@ static xui_rect_t __xuiInventorySlotContentRect(const xui_inventory_grid_data_t*
 	iColumn = iSlot % iColumns;
 	fStride = pResolved->tLayout.fSlotSize + pResolved->tLayout.fSlotGap;
 	return xuiInternalSnapRect((xui_rect_t){
-		pResolved->tLayout.fPadding + (float)iColumn * fStride,
-		pResolved->tLayout.fPadding + (float)iRow * fStride,
+		__xuiInventorySlotAxisStart(iColumn, fStride, pResolved->tLayout.fPadding),
+		__xuiInventorySlotAxisStart(iRow, fStride, pResolved->tLayout.fPadding),
 		pResolved->tLayout.fSlotSize,
 		pResolved->tLayout.fSlotSize
 	});
@@ -754,8 +764,8 @@ static xui_rect_t __xuiInventorySlotLocalRect(xui_widget pWidget, xui_inventory_
 	fOffsetX = 0.0f;
 	fOffsetY = 0.0f;
 	(void)xuiScrollModelGetOffset(&pData->tScroll, &fOffsetX, &fOffsetY);
-	tSlot.fX += tViewport.fX - fOffsetX;
-	tSlot.fY += tViewport.fY - fOffsetY;
+	tSlot.fX = __xuiInventorySlotAxisLocalStart(tSlot.fX, tViewport.fX - fOffsetX);
+	tSlot.fY = __xuiInventorySlotAxisLocalStart(tSlot.fY, tViewport.fY - fOffsetY);
 	return xuiInternalSnapRect(tSlot);
 }
 
@@ -1460,6 +1470,25 @@ static int __xuiInventorySuggestedDropMode(const xui_inventory_slot_t* pFrom, co
 	return XUI_INVENTORY_DROP_SWAP;
 }
 
+static int __xuiInventoryHitAxis(double fPoint, float fOrigin, float fPadding, int iSize, float fStride, int iCount)
+{
+	if ( iCount <= 0 ) return -1;
+	double fEstimate = ((double)fPoint - fOrigin - fPadding) / fStride;
+	int iIndex = fEstimate >= iCount - 1 ? iCount - 1 : (fEstimate > 0.0 ? (int)fEstimate : 0);
+	int iFirst = 0;
+	int iEnd = iCount;
+
+	/* The inverse is only a guess: resolve the same integer edges as the slot rect. */
+	while ( iFirst < iEnd ) {
+		int iStart = __xuiInventorySlotAxisLocalStart(__xuiInventorySlotAxisStart(iIndex, fStride, fPadding), fOrigin);
+		if ( fPoint < iStart ) iEnd = iIndex;
+		else if ( fPoint >= (double)iStart + iSize ) iFirst = iIndex + 1;
+		else return iIndex;
+		iIndex = iFirst + (iEnd - iFirst) / 2;
+	}
+	return -1;
+}
+
 static int __xuiInventoryHitLocal(xui_widget pWidget, xui_inventory_grid_data_t* pData, const xui_inventory_grid_style_t* pResolved, float fLocalX, float fLocalY, xui_inventory_hit_t* pHit)
 {
 	xui_rect_t tViewport;
@@ -1469,8 +1498,6 @@ static int __xuiInventoryHitLocal(xui_widget pWidget, xui_inventory_grid_data_t*
 	xui_rect_t tHotkey;
 	float fOffsetX;
 	float fOffsetY;
-	float fContentX;
-	float fContentY;
 	float fStride;
 	int iColumn;
 	int iRow;
@@ -1497,25 +1524,16 @@ static int __xuiInventoryHitLocal(xui_widget pWidget, xui_inventory_grid_data_t*
 	fOffsetX = 0.0f;
 	fOffsetY = 0.0f;
 	(void)xuiScrollModelGetOffset(&pData->tScroll, &fOffsetX, &fOffsetY);
-	fContentX = fLocalX - tViewport.fX + fOffsetX - pResolved->tLayout.fPadding;
-	fContentY = fLocalY - tViewport.fY + fOffsetY - pResolved->tLayout.fPadding;
-	if ( (fContentX < 0.0f) || (fContentY < 0.0f) ) {
-		return XUI_OK;
-	}
 	fStride = pResolved->tLayout.fSlotSize + pResolved->tLayout.fSlotGap;
 	if ( fStride <= 0.0f ) {
 		return XUI_OK;
 	}
-	iColumn = (int)(fContentX / fStride);
-	iRow = (int)(fContentY / fStride);
-	if ( (iColumn < 0) || (iColumn >= pData->iResolvedColumns) ||
-	     (iRow < 0) || (iRow >= pData->iResolvedRows) ) {
-		return XUI_OK;
-	}
-	if ( (fContentX - (float)iColumn * fStride) >= pResolved->tLayout.fSlotSize ||
-	     (fContentY - (float)iRow * fStride) >= pResolved->tLayout.fSlotSize ) {
-		return XUI_OK;
-	}
+	iColumn = __xuiInventoryHitAxis(fLocalX, tViewport.fX - fOffsetX, pResolved->tLayout.fPadding,
+		pResolved->tLayout.fSlotSize, fStride, pData->iResolvedColumns);
+	if ( iColumn < 0 ) return XUI_OK;
+	iRow = __xuiInventoryHitAxis(fLocalY, tViewport.fY - fOffsetY, pResolved->tLayout.fPadding,
+		pResolved->tLayout.fSlotSize, fStride, pData->iResolvedRows);
+	if ( iRow < 0 ) return XUI_OK;
 	iSlot = iRow * pData->iResolvedColumns;
 	if ( iColumn >= pData->iSlotCount - iSlot ) {
 		return XUI_OK;
@@ -2341,6 +2359,11 @@ static int __xuiInventoryPointerMatches(const xui_inventory_grid_data_t* pData, 
 	       (pData->iActivePointerType == pEvent->iPointerType);
 }
 
+static int __xuiInventoryHasEventCapture(xui_widget pWidget, const xui_event_t* pEvent)
+{
+	return xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId, pEvent->iPointerType) == pWidget;
+}
+
 static int __xuiInventoryCancelPointer(xui_widget pWidget, xui_inventory_grid_data_t* pData, int bReleaseCapture)
 {
 	xui_context pContext;
@@ -2402,6 +2425,10 @@ static int __xuiInventoryPointerMove(xui_widget pWidget, xui_inventory_grid_data
 	if ( pData->bPointerDown && !__xuiInventoryPointerMatches(pData, pEvent) ) {
 		return XUI_EVENT_DISPATCH_STOP;
 	}
+	if ( pData->bPointerDown && !__xuiInventoryHasEventCapture(pWidget, pEvent) ) {
+		iRet = __xuiInventoryCancelPointer(pWidget, pData, 0);
+		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+	}
 	if ( pData->bPointerDown && (pData->iActivePointerType == XUI_POINTER_TYPE_MOUSE) &&
 	     ((pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u) ) {
 		iRet = __xuiInventoryCancelPointer(pWidget, pData, 1);
@@ -2420,11 +2447,16 @@ static int __xuiInventoryPointerMove(xui_widget pWidget, xui_inventory_grid_data
 					bCanDrag, 0, pWidget, pData->iActiveSlot);
 			}
 			if ( !__xuiInventoryDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			if ( !__xuiInventoryPointerMatches(pData, pEvent) ) return XUI_EVENT_DISPATCH_STOP;
+			if ( !__xuiInventoryHasEventCapture(pWidget, pEvent) ) {
+				iRet = __xuiInventoryCancelPointer(pWidget, pData, 0);
+				return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+			}
 			if ( !__xuiInventoryCanInteract(pWidget) ) {
 				iRet = __xuiInventoryCancelPointer(pWidget, pData, 1);
 				return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 			}
-			if ( bCanDrag && __xuiInventoryPointerMatches(pData, pEvent) &&
+			if ( bCanDrag &&
 			     (pData->iActiveSlot >= 0) && (pData->iActiveSlot < pData->iSlotCount) &&
 			     __xuiInventorySlotEnabled(&pData->arrSlots[pData->iActiveSlot]) ) {
 				pData->bDragging = 1;
@@ -2481,7 +2513,8 @@ static int __xuiInventoryPointerDown(xui_widget pWidget, xui_inventory_grid_data
 		}
 		iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pWidget);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiInventoryDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+		if ( !__xuiInventoryDataAlive(pWidget, pData) ||
+		     !__xuiInventoryHasEventCapture(pWidget, pEvent) ) return XUI_EVENT_DISPATCH_STOP;
 		if ( !__xuiInventoryCanInteract(pWidget) ||
 		     (tHit.iSlot < 0) || (tHit.iSlot >= pData->iSlotCount) ) {
 			iCleanupRet = xuiReleasePointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pWidget);
@@ -2516,6 +2549,11 @@ static int __xuiInventoryPointerDown(xui_widget pWidget, xui_inventory_grid_data
 				return (iCleanupRet != XUI_OK) ? iCleanupRet : iRet;
 			}
 			if ( !__xuiInventoryDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			if ( !__xuiInventoryPointerMatches(pData, pEvent) ) return XUI_EVENT_DISPATCH_STOP;
+			if ( !__xuiInventoryHasEventCapture(pWidget, pEvent) ) {
+				iCleanupRet = __xuiInventoryCancelPointer(pWidget, pData, 0);
+				return (iCleanupRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iCleanupRet;
+			}
 			if ( !__xuiInventoryCanInteract(pWidget) ) {
 				iCleanupRet = __xuiInventoryCancelPointer(pWidget, pData, 1);
 				return (iCleanupRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iCleanupRet;
@@ -2565,6 +2603,11 @@ static int __xuiInventoryPointerUp(xui_widget pWidget, xui_inventory_grid_data_t
 		return XUI_OK;
 	}
 	if ( (pEvent->iButton != XUI_POINTER_BUTTON_LEFT) || !__xuiInventoryPointerMatches(pData, pEvent) ) return XUI_OK;
+	/* Capture-lost can still be queued behind a release addressed to the old owner. */
+	if ( !__xuiInventoryHasEventCapture(pWidget, pEvent) ) {
+		iRet = __xuiInventoryCancelPointer(pWidget, pData, 0);
+		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+	}
 	if ( !__xuiInventoryCanInteract(pWidget) ) {
 		iRet = __xuiInventoryCancelPointer(pWidget, pData, 1);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
@@ -2586,6 +2629,10 @@ static int __xuiInventoryPointerUp(xui_widget pWidget, xui_inventory_grid_data_t
 	}
 	if ( !__xuiInventoryDataAlive(pWidget, pData) ) goto stop;
 	if ( !__xuiInventoryPointerMatches(pData, pEvent) ) goto stop;
+	if ( !__xuiInventoryHasEventCapture(pWidget, pEvent) ) {
+		iRet = __xuiInventoryCancelPointer(pWidget, pData, 0);
+		goto done;
+	}
 	iRet = __xuiInventoryCancelPointer(pWidget, pData, 1);
 	if ( iRet != XUI_OK ) goto done;
 	if ( !__xuiInventoryDataAlive(pWidget, pData) || !__xuiInventoryCanInteract(pWidget) ) goto stop;
@@ -3648,6 +3695,7 @@ static int __xuiInventoryAccessibleGet(xui_widget pWidget, int iIndex,
 	int iSlot;
 	int bControlDisabled;
 	int bControlOffscreen;
+	int bControlFocusable;
 	int iRet;
 
 	if ( !__xuiInventoryDataAlive(pWidget, pData) || pNode == NULL || iIndex < 0 || iIndex > pData->iSlotCount ) {
@@ -3658,6 +3706,7 @@ static int __xuiInventoryAccessibleGet(xui_widget pWidget, int iIndex,
 	iRet = __xuiInventorySyncLayout(pWidget, pData, &tResolved);
 	if ( iRet != XUI_OK ) return iRet;
 	bControlDisabled = !xuiWidgetGetEffectiveEnabled(pWidget);
+	bControlFocusable = xuiWidgetGetEffectiveFocusable(pWidget);
 	tWorldClip = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
 	bControlOffscreen = tWorldClip.fW <= 0 || tWorldClip.fH <= 0;
 	if ( iIndex == 0 ) {
@@ -3667,7 +3716,6 @@ static int __xuiInventoryAccessibleGet(xui_widget pWidget, int iIndex,
 			xuiWidgetGetAccessibleName(pWidget) : "Inventory";
 		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
 		pNode->tBounds = tWorldClip;
-		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
 		if ( pData->tLayout.iSelectionMode == XUI_INVENTORY_SELECTION_MULTI ) {
 			pNode->iState |= XUI_ACCESSIBLE_STATE_MULTISELECTABLE;
 		}
@@ -3676,7 +3724,8 @@ static int __xuiInventoryAccessibleGet(xui_widget pWidget, int iIndex,
 		}
 		if ( bControlDisabled ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
 		if ( bControlOffscreen ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
-		if ( !bControlDisabled && !bControlOffscreen ) {
+		if ( !bControlDisabled && !bControlOffscreen && bControlFocusable ) {
+			pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
 			pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
 		}
 		pNode->iRowCount = pData->iResolvedRows;
@@ -3723,9 +3772,11 @@ static int __xuiInventoryAccessibleGet(xui_widget pWidget, int iIndex,
 		pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 	}
 	if ( !bControlDisabled && !bControlOffscreen && __xuiInventorySlotEnabled(pSlot) ) {
-		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
-			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW) |
+		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW) |
 			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE);
+		if ( bControlFocusable ) {
+			pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
+		}
 		if ( pData->tLayout.iSelectionMode != XUI_INVENTORY_SELECTION_NONE ) {
 			pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION);
 		}
@@ -3766,11 +3817,13 @@ static int __xuiInventoryAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SET_SELECTION ) {
 		if ( pData->tLayout.iSelectionMode == XUI_INVENTORY_SELECTION_NONE ) return XUI_ERROR_UNSUPPORTED;
-		iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
-		if ( iRet != XUI_OK || !__xuiInventoryDataAlive(pWidget, pData) ) return iRet;
-		if ( !__xuiInventoryCanInteract(pWidget) || iSlot >= pData->iSlotCount ||
-		     !__xuiInventorySlotEnabled(&pData->arrSlots[iSlot]) ) {
-			return XUI_ERROR_INVALID_STATE;
+		if ( xuiWidgetGetEffectiveFocusable(pWidget) ) {
+			iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
+			if ( iRet != XUI_OK || !__xuiInventoryDataAlive(pWidget, pData) ) return iRet;
+			if ( !__xuiInventoryCanInteract(pWidget) || iSlot >= pData->iSlotCount ||
+			     !__xuiInventorySlotEnabled(&pData->arrSlots[iSlot]) ) {
+				return XUI_ERROR_INVALID_STATE;
+			}
 		}
 		return __xuiInventorySelectSlot(pWidget, pData, iSlot, 0u, 1);
 	}

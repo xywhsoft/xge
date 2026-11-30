@@ -1,13 +1,15 @@
 param(
     [Parameter(Mandatory = $true)][string]$BaselineDllDir,
-    [Parameter(Mandatory = $true)][string]$FixedDllDir
+    [Parameter(Mandatory = $true)][string]$FixedDllDir,
+    [ValidateSet('original', 'round19')][string]$Profile = 'original',
+    [string]$OutputRoot = [System.IO.Path]::GetTempPath()
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $baseline = (Resolve-Path -LiteralPath $BaselineDllDir).Path
 $fixed = (Resolve-Path -LiteralPath $FixedDllDir).Path
-$regressions = [ordered]@{
+$originalRegressions = [ordered]@{
     drop = 'drop uses release position and rejects outside, gap, disabled and source slots'
     keyboard = 'page down reaches the last enabled slot'
     clip = 'partial slots use and restore the content clip at each DPI'
@@ -16,10 +18,24 @@ $regressions = [ordered]@{
     ancestor = 'accessible bounds honor ancestor clipping'
     split = "split rejects recursive commit and keeps the callback's replacement"
 }
+$regressions = $originalRegressions
+$cases = @('existing') + @($originalRegressions.Keys)
+if ($Profile -eq 'round19') {
+    $regressions = [ordered]@{
+        'fractional-hit' = 'fractional hit uses the half-open slot rectangle on both axes'
+        'queued-capture' = 'a queued release cannot commit after capture transfers'
+        'select-capture' = 'capture transfer in a callback clears the gesture without undoing selection'
+        'drag-capture' = 'capture transfer in a callback clears the gesture without undoing selection'
+        'unfocusable-metadata' = 'non-focusable inventory exposes selection but not focus'
+        'unfocusable-selection' = 'accessible selection reveals the slot without forcing keyboard focus'
+    }
+    $cases += @($regressions.Keys) + @('native-pixels')
+}
 
+$outputParent = (Resolve-Path -LiteralPath $OutputRoot).Path
 Push-Location (Join-Path $PSScriptRoot '../..')
 try {
-    $out = (New-Item -ItemType Directory -Path ('build/inventory-grid-run-' + [guid]::NewGuid().ToString('N'))).FullName
+    $out = (New-Item -ItemType Directory -Path (Join-Path $outputParent ('inventory-grid-run-' + [guid]::NewGuid().ToString('N')))).FullName
     $exeName = 'xui_inventory_grid_test.exe'
     $exe = Join-Path $out $exeName
     Write-Host "InventoryGrid audit logs: $out"
@@ -40,13 +56,13 @@ try {
         Write-Host "[$variant] DLL SHA256: $((Get-FileHash -LiteralPath $dll).Hash)"
         Push-Location $runDir
         try {
-            foreach ($case in (@('existing') + @($regressions.Keys))) {
+            foreach ($case in $cases) {
                 $log = Join-Path $runDir "$case.log"
                 & (Join-Path $runDir $exeName) $case 2>&1 | Tee-Object -FilePath $log
                 $status = $LASTEXITCODE
                 $expected = $variant -eq 'baseline' -and $regressions.Contains($case)
                 $matched = $status -eq 1 -and $expected -and
-                    (Get-Content -Raw -LiteralPath $log).Trim() -eq "xui_inventory_grid_test failed: $($regressions[$case])"
+                    (Get-Content -LiteralPath $log | Select-Object -Last 1) -eq "xui_inventory_grid_test failed: $($regressions[$case])"
                 Write-Host "[$variant] $case exit=$status"
                 if (($expected -and !$matched) -or (!$expected -and $status -ne 0)) {
                     $failures += "$variant $case ($status)"

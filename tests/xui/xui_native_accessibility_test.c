@@ -26,6 +26,7 @@ enum { MAKE_NESTED_SCROLL=WM_APP+60, NESTED_SCROLL_RESET, NESTED_SCROLL_CHANGE_C
 enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PROGRESS_TEXT_STYLE };
 enum { MAKE_CLIPPED_PAGERS=WM_APP+80, CLIP_PAGERS };
 enum { MAKE_ACCORDION=WM_APP+90, MUTATE_ACCORDION, ACCORDION_EXPANDED_INDEX };
+enum { MAKE_INVENTORY=WM_APP+100, INVENTORY_SELECTION_STATE };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY };
 enum { NESTED_KEEP, NESTED_MOVE_TARGET, NESTED_DESTROY_TARGET };
 enum { GROUP_FIRST, GROUP_SECOND, GROUP_CARD, STANDALONE, READONLY, PROBE_COUNT };
@@ -43,6 +44,7 @@ typedef struct probe_data {
     xui_widget pager_clips[2];
     int pager_item_x[2], pager_item_width[2];
     xui_widget accordion;
+    xui_widget inventory, inventory_focus;
 } probe_data;
 static const char markdown[]="# \xe6\xa0\x87\xe9\xa2\x98\n\n- [ ] todo\n\n[go](https://example.invalid)\n\n| A | B |\n| - | - |\n| x | y |\n";
 typedef struct role_probe { const char* name; int role; int control_type; } role_probe;
@@ -464,6 +466,28 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
             if(xuiAccordionIsExpanded(data->accordion,i))return i;
         }
         return -1;
+    case MAKE_INVENTORY: {
+        xui_inventory_grid_layout_t layout={.iSize=sizeof(layout)};
+        CHECK(xuiInventoryGridCreate(data->context,&data->inventory,NULL)==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->radio_root,data->inventory)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->inventory,(xui_rect_t){315,265,180,70})==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(data->inventory,"Native non-focusable inventory")==XUI_OK);
+        CHECK(xuiInventoryGridGetLayout(data->inventory,&layout)==XUI_OK);
+        layout.iColumns=4;layout.fSlotSize=32;layout.fSlotGap=4;
+        layout.iSelectionMode=XUI_INVENTORY_SELECTION_SINGLE;
+        CHECK(xuiInventoryGridSetLayout(data->inventory,&layout)==XUI_OK);
+        CHECK(xuiInventoryGridSetSlotCount(data->inventory,16)==XUI_OK);
+        CHECK(xuiWidgetSetFocusable(data->inventory,0)==XUI_OK);
+        CHECK(xuiWidgetCreate(data->context,&data->inventory_focus)==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->radio_root,data->inventory_focus)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->inventory_focus,(xui_rect_t){565,265,40,30})==XUI_OK);
+        CHECK(xuiWidgetSetFocusable(data->inventory_focus,1)==XUI_OK);
+        CHECK(xuiLayout(data->context)==XUI_OK);
+        return xuiSetFocusWidget(data->context,data->inventory_focus);
+    }
+    case INVENTORY_SELECTION_STATE:
+        return xuiGetFocusWidget(data->context)==data->inventory_focus &&
+            xuiInventoryGridGetCurrent(data->inventory)==12 && xuiInventoryGridGetSelected(data->inventory,12);
     case MAKE_SCROLL_VIEW: {
         xui_scroll_view_desc_t view={.iSize=sizeof(view),.fContentWidth=600,.fContentHeight=800,
             .fWheelStep=20,.iPolicyX=XUI_SCROLLBAR_POLICY_HIDDEN,.iPolicyY=XUI_SCROLLBAR_POLICY_HIDDEN};
@@ -889,6 +913,33 @@ static void accordion_identity_cases(IUIAutomation* client,IUIAutomationElement*
     IUIAutomationExpandCollapsePattern_Release(expand);
     IUIAutomationElement_Release(replacement);IUIAutomationElement_Release(again);
     IUIAutomationElement_Release(kept);IUIAutomationElement_Release(removed);IUIAutomationElement_Release(root);
+}
+
+static void inventory_selection_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    IUIAutomationElement *grid,*item;
+    IUIAutomationSelectionItemPattern* selection=NULL;
+    BOOL focusable,selected;
+    RECT before,after;
+    HRESULT status;
+    CHECK(SendMessageW(window,MAKE_INVENTORY,0,0)==XUI_OK);
+    grid=by_name(client,host,L"Native non-focusable inventory");
+    item=by_name(client,grid,L"Slot 13");
+    HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(grid,&focusable));
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(item,&before));
+    CHECK(before.bottom==before.top);
+    HR(IUIAutomationElement_GetCurrentPattern(item,UIA_SelectionItemPatternId,(IUnknown**)&selection));CHECK(selection);
+    status=IUIAutomationSelectionItemPattern_Select(selection);
+    printf("Actual UIA non-focusable InventoryGrid: keyboard focusable=%d Select=%08lx\n",
+        focusable,(unsigned long)status);
+    fflush(stdout);
+    CHECK(!focusable && status==S_OK);
+    HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(selection,&selected));CHECK(selected);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(item,&after));
+    CHECK(after.right>after.left && after.bottom>after.top);
+    CHECK(SendMessageW(window,INVENTORY_SELECTION_STATE,0,0)==1);
+    IUIAutomationSelectionItemPattern_Release(selection);
+    IUIAutomationElement_Release(item);IUIAutomationElement_Release(grid);
 }
 
 static void scroll_percents(IUIAutomationScrollPattern* pattern,double x,double y)
@@ -1491,6 +1542,7 @@ static DWORD WINAPI client_thread(void* user)
     progress_cases(client,host,data->window);
     clipped_pager_cases(client,host,data->window);
     accordion_identity_cases(client,host,data->window);
+    inventory_selection_cases(client,host,data->window);
     CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
     stale=IUIAutomationElement_get_CurrentName(document,&text); CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE); if(text)SysFreeString(text);
     puts("Actual UIA: user callback retained; destroyed widget/context unavailable; recreation has a new identity passed"); fflush(stdout);

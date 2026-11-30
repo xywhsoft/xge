@@ -1,3 +1,4 @@
+#include "xge.h"
 #include "xui.h"
 #include "src/xui/core/xui_xrt_port.h"
 #include "xui_test_proxy.h"
@@ -7,6 +8,11 @@
 #include <string.h>
 #include <math.h>
 #include <float.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 #define XUI_TEST_CHECK(expr, msg) \
 	do { \
@@ -935,6 +941,287 @@ cleanup:
 	return !iFailed;
 }
 
+static int __xuiInventoryAuditFractionalHit(void)
+{
+	xui_context context = NULL;
+	xui_widget grid = NULL;
+	int iFailed = 0;
+	const float scales[] = {1.0f, 1.25f, 2.0f};
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 25, 85, 85, 5, NULL) &&
+		xuiInventoryGridSetMetrics(grid, 20.1f, 1.3f, 0.1f, 2, 1) == XUI_OK,
+		"set up fractional hit geometry");
+	for (int i = 0; i < 3; ++i) {
+		float offset = i == 0 ? 0.1f : (i == 1 ? 1.25f : 5.5f);
+		XUI_TEST_CHECK(xuiSetVirtualDpi(context, scales[i]) == XUI_OK && xuiLayout(context) == XUI_OK &&
+			xuiInventoryGridSetScrollOffset(grid, offset, offset) == XUI_OK,
+			"apply fractional hit scroll and DPI");
+		xui_rect_t rects[25];
+		for (int slot = 0; slot < 25; ++slot) {
+			XUI_TEST_CHECK(xuiInventoryGridGetSlotRect(grid, slot, &rects[slot]) == XUI_OK, "read fractional slot rect");
+		}
+		for (int slot = 6; slot <= 18; ++slot) {
+			if (slot % 5 == 0 || slot % 5 == 4) continue;
+			xui_rect_t r = rects[slot];
+			xui_inventory_hit_t hit;
+			float x = r.fX + r.fW / 2.0f, y = r.fY + r.fH / 2.0f;
+			float right = r.fX + r.fW, bottom = r.fY + r.fH;
+			const float points[][2] = {
+				{r.fX, y}, {nextafterf(right, -INFINITY), y},
+				{x, r.fY}, {x, nextafterf(bottom, -INFINITY)},
+				{nextafterf(r.fX, -INFINITY), y}, {right, y},
+				{x, nextafterf(r.fY, -INFINITY)}, {x, bottom}
+			};
+			for (int j = 0; j < 8; ++j) {
+				int expected = -1;
+				for (int k = 0; k < 25; ++k) {
+					xui_rect_t t = rects[k];
+					if (points[j][0] >= t.fX && points[j][0] < t.fX + t.fW &&
+					    points[j][1] >= t.fY && points[j][1] < t.fY + t.fH) {
+						expected = k;
+						break;
+					}
+				}
+				int status = xuiInventoryGridHitTest(grid, points[j][0], points[j][1], &hit);
+				if (status != XUI_OK || hit.iSlot != expected) {
+					printf("DPI %.2f slot %d rect (%d,%d %dx%d) point (%.9g,%.9g): hit %d, expected %d, status %d\n",
+						scales[i], slot, r.fX, r.fY, r.fW, r.fH, points[j][0], points[j][1],
+						status == XUI_OK ? hit.iSlot : -1, expected, status);
+					XUI_TEST_CHECK(0, "fractional hit uses the half-open slot rectangle on both axes");
+				}
+			}
+		}
+	}
+	XUI_TEST_CHECK(xuiInventoryGridSetScrollOffset(grid, 0.1f, 0.1f) == XUI_OK, "reset pointer hit geometry");
+	xui_rect_t r;
+	XUI_TEST_CHECK(xuiInventoryGridGetSlotRect(grid, 6, &r) == XUI_OK &&
+		xuiInputPointerDown(context, r.fX, r.fY + r.fH / 2, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		__xuiInventoryGridTestDispatch(context) == XUI_OK &&
+		xuiInventoryGridGetSelected(grid, 6) && xuiInventoryGridGetActiveSlot(grid) == 6 &&
+		xuiGetPointerCapture(context) == grid &&
+		xuiInputPointerUp(context, r.fX, r.fY + r.fH / 2, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		__xuiInventoryGridTestDispatch(context) == XUI_OK && xuiGetPointerCapture(context) == NULL,
+		"an integer edge press selects and captures the painted slot");
+cleanup:
+	if (context != NULL) (void)xuiDestroyChecked(context);
+	return !iFailed;
+}
+
+typedef struct inventory_capture_probe_t {
+	xui_widget next;
+	int calls;
+	int status;
+} inventory_capture_probe_t;
+
+static int __xuiInventoryAuditTransferOnDrag(xui_widget grid, int slot, void* user)
+{
+	inventory_capture_probe_t* probe = user;
+	probe->calls++;
+	probe->status = xuiSetPointerCapture(xuiWidgetGetContext(grid), probe->next);
+	return 1;
+}
+
+static void __xuiInventoryAuditTransferOnSelect(xui_widget grid, int slot, void* user)
+{
+	(void)__xuiInventoryAuditTransferOnDrag(grid, slot, user);
+}
+
+static int __xuiInventoryAuditCapture(int transfer)
+{
+	xui_context context = NULL;
+	xui_widget grid = NULL, root = NULL;
+	inventory_capture_probe_t probe = {0};
+	xui_inventory_grid_test_state_t state = {.iDropAccept = 1};
+	int iFailed = 0;
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 4, 100, 40, 4, NULL) &&
+		xuiWidgetCreate(context, &root) == XUI_OK && xuiWidgetCreate(context, &probe.next) == XUI_OK &&
+		xuiSetRootWidget(context, root) == XUI_OK && xuiWidgetAddChild(root, grid) == XUI_OK &&
+		xuiWidgetAddChild(root, probe.next) == XUI_OK &&
+		xuiWidgetSetRect(probe.next, (xui_rect_t){0, 30, 100, 10}) == XUI_OK &&
+		xuiInventoryGridSetActivateCallback(grid, __xuiInventoryGridTestActivate, &state) == XUI_OK &&
+		xuiInventoryGridSetDropCallback(grid, __xuiInventoryGridTestDrop, &state) == XUI_OK &&
+		xuiLayout(context) == XUI_OK, "set up capture transfer");
+	if (transfer == 1) {
+		XUI_TEST_CHECK(xuiInventoryGridSetSelectCallback(grid, __xuiInventoryAuditTransferOnSelect, &probe) == XUI_OK,
+			"register capture-transferring selection callback");
+	} else if (transfer == 2) {
+		XUI_TEST_CHECK(xuiInventoryGridSetDragCallback(grid, __xuiInventoryAuditTransferOnDrag, &probe) == XUI_OK,
+			"register capture-transferring drag callback");
+	}
+	if (transfer != 0) {
+		xui_event_t event = {.iSize = sizeof(event), .pTarget = grid,
+			.iType = XUI_EVENT_POINTER_DOWN, .iPointerType = XUI_POINTER_TYPE_MOUSE,
+			.iButton = XUI_POINTER_BUTTON_LEFT, .iButtons = XUI_POINTER_BUTTON_LEFT, .fX = 8, .fY = 8};
+		XUI_TEST_CHECK(xuiDispatchEvent(context, &event) == XUI_OK, "dispatch callback capture press");
+		if (transfer == 2) {
+			XUI_TEST_CHECK(xuiGetPointerCapture(context) == grid && xuiInventoryGridGetActiveSlot(grid) == 0,
+				"grid owns capture before drag callback");
+			event.iType = XUI_EVENT_POINTER_MOVE;
+			event.iButton = 0;
+			event.fX = 32;
+			XUI_TEST_CHECK(xuiDispatchEvent(context, &event) == XUI_OK, "dispatch callback capture move");
+		}
+		XUI_TEST_CHECK(probe.calls == 1 && probe.status == XUI_OK && xuiGetPointerCapture(context) == probe.next &&
+			xuiInventoryGridGetCurrent(grid) == 0 && xuiInventoryGridGetSelected(grid, 0) &&
+			xuiInventoryGridGetActiveSlot(grid) == -1 && xuiInventoryGridGetDragSource(grid) == -1 &&
+			xuiInventoryGridGetDropTarget(grid) == -1,
+			"capture transfer in a callback clears the gesture without undoing selection");
+	} else {
+		XUI_TEST_CHECK(xuiInputPointerDown(context, 8, 8, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			__xuiInventoryGridTestDispatch(context) == XUI_OK && xuiGetPointerCapture(context) == grid &&
+			xuiInputPointerMove(context, 32, 8, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			__xuiInventoryGridTestDispatch(context) == XUI_OK && xuiInventoryGridGetDropTarget(grid) == 1 &&
+			xuiInputPointerUp(context, 32, 8, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiSetPointerCapture(context, probe.next) == XUI_OK &&
+			__xuiInventoryGridTestDispatch(context) == XUI_OK, "queue a release before capture transfers");
+		XUI_TEST_CHECK(state.iActivates == 0 && state.iDropCalls == 0 &&
+			xuiInventoryGridGetActiveSlot(grid) == -1 && xuiInventoryGridGetDragSource(grid) == -1 &&
+			xuiGetPointerCapture(context) == probe.next, "a queued release cannot commit after capture transfers");
+	}
+cleanup:
+	if (context != NULL) (void)xuiDestroyChecked(context);
+	return !iFailed;
+}
+
+static int __xuiInventoryAuditUnfocusable(int metadata)
+{
+	xui_context context = NULL;
+	xui_widget grid = NULL;
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	xui_inventory_grid_test_state_t state = {0};
+	int iFailed = 0;
+	const uint32_t focus = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 16, 96, 30, 4, NULL) &&
+		xuiLayout(context) == XUI_OK && xuiWidgetSetFocusable(grid, 0) == XUI_OK &&
+		xuiInventoryGridSetSelectCallback(grid, __xuiInventoryGridTestSelect, &state) == XUI_OK,
+		"set up non-focusable inventory");
+	if (metadata) {
+		XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(grid, 0, &node) == XUI_OK &&
+			(node.iState & XUI_ACCESSIBLE_STATE_FOCUSABLE) == 0 && (node.iActions & focus) == 0 &&
+			xuiWidgetGetAccessibleNode(grid, 13, &node) == XUI_OK &&
+			(node.iState & XUI_ACCESSIBLE_STATE_FOCUSABLE) == 0 && (node.iActions & focus) == 0 &&
+			(node.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION)) != 0,
+			"non-focusable inventory exposes selection but not focus");
+	} else {
+		XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(grid, 14, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL) == XUI_OK &&
+			xuiGetFocusWidget(context) == NULL && xuiInventoryGridGetCurrent(grid) == 12 &&
+			xuiInventoryGridGetSelected(grid, 12) && state.iSelects == 1 && state.iLastSelect == 12 &&
+			xuiWidgetGetAccessibleNode(grid, 13, &node) == XUI_OK &&
+			(node.iState & XUI_ACCESSIBLE_STATE_SELECTED) != 0 &&
+			(node.iState & (XUI_ACCESSIBLE_STATE_FOCUSED | XUI_ACCESSIBLE_STATE_OFFSCREEN)) == 0,
+			"accessible selection reveals the slot without forcing keyboard focus");
+	}
+cleanup:
+	if (context != NULL) (void)xuiDestroyChecked(context);
+	return !iFailed;
+}
+
+enum { INVENTORY_PIXEL_W = 85, INVENTORY_PIXEL_H = 60 };
+
+static int __xuiInventoryAuditReadPixels(void)
+{
+	xui_context context = NULL;
+	xui_widget grid = NULL;
+	xui_surface surface = NULL;
+	xui_proxy_t proxy = xuiProxyXge();
+	int iFailed = 0;
+	const float scales[] = {1.0f, 1.25f, 2.0f};
+	const unsigned char color[] = {32, 184, 92, 255};
+	xui_inventory_grid_colors_t colors = {.iSize = sizeof(colors),
+		.iEmptyColor = XUI_COLOR_RGBA(32, 184, 92, 255)};
+	xui_surface_desc_t desc = {XUI_SURFACE_KIND_TEXTURE, XUI_SURFACE_FORMAT_RGBA8,
+		INVENTORY_PIXEL_W, INVENTORY_PIXEL_H, XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
+	xui_rect_i_t clip = {0, 0, INVENTORY_PIXEL_W, INVENTORY_PIXEL_H};
+	unsigned char pixels[INVENTORY_PIXEL_H][INVENTORY_PIXEL_W][4];
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 20, INVENTORY_PIXEL_W, INVENTORY_PIXEL_H, 5, &proxy) &&
+		xuiWidgetSetPadding(grid, (xui_thickness_t){7, 5, 11, 8}) == XUI_OK &&
+		xuiInventoryGridSetMetrics(grid, 20.1f, 4.3f, 0.1f, 2, 0) == XUI_OK &&
+		xuiInventoryGridSetColors(grid, &colors) == XUI_OK &&
+		proxy.surfaceCreate(&proxy, &surface, &desc) == XUI_OK, "set up native inventory readback");
+	for (int i = 0; i < 3; ++i) {
+		XUI_TEST_CHECK(xuiSetVirtualDpi(context, scales[i]) == XUI_OK && xuiLayout(context) == XUI_OK &&
+			xuiInventoryGridSetScrollOffset(grid, 5.25f, 10.5f + i) == XUI_OK &&
+			proxy.surfaceClear(&proxy, surface, 0) == XUI_OK &&
+			xuiRender(context, surface, &clip, 1) == XUI_OK &&
+			proxy.surfaceReadRGBA(&proxy, surface, pixels, INVENTORY_PIXEL_W * 4) == XUI_OK,
+			"read native grid pixels after fractional scrolling");
+		xui_rect_t rects[20];
+		for (int k = 0; k < 20; ++k) {
+			XUI_TEST_CHECK(xuiInventoryGridGetSlotRect(grid, k, &rects[k]) == XUI_OK, "read native slot rect");
+		}
+		xui_rect_t viewport = xuiWidgetGetContentRect(grid);
+		int painted = 0;
+		for (int y = 0; y < INVENTORY_PIXEL_H; ++y) {
+			for (int x = 0; x < INVENTORY_PIXEL_W; ++x) {
+				int expected = 0;
+				if (x >= viewport.fX && x < viewport.fX + viewport.fW &&
+				    y >= viewport.fY && y < viewport.fY + viewport.fH) {
+					for (int k = 0; k < 20; ++k) {
+						xui_rect_t t = rects[k];
+						if (x >= t.fX && x < t.fX + t.fW && y >= t.fY && y < t.fY + t.fH) {
+							expected = 1;
+							break;
+						}
+					}
+				}
+				int actual = memcmp(pixels[y][x], color, sizeof(color)) == 0;
+				if (actual != expected) {
+					printf("Native DPI %.2f pixel (%d,%d): rgba=%u,%u,%u,%u, expected slot=%d\n",
+						scales[i], x, y, pixels[y][x][0], pixels[y][x][1], pixels[y][x][2], pixels[y][x][3], expected);
+					XUI_TEST_CHECK(0, "native slot pixels match the clipped half-open geometry");
+				}
+				painted += actual;
+			}
+		}
+		XUI_TEST_CHECK(painted > 0, "native readback has visible slots");
+		printf("InventoryGrid native DPI %.2f: %d of %d pixels are visible slots\n",
+			scales[i], painted, INVENTORY_PIXEL_W * INVENTORY_PIXEL_H);
+	}
+cleanup:
+	if (context != NULL) (void)xuiDestroyChecked(context);
+	if (surface != NULL) proxy.surfaceDestroy(&proxy, surface);
+	return !iFailed;
+}
+
+static int __xuiInventoryAuditNativeFrame(void* user)
+{
+	int status = xgeBegin();
+	if (status == XGE_OK) {
+		*(int*)user = __xuiInventoryAuditReadPixels();
+		status = xgeEnd();
+	}
+	xgeQuit();
+	return status;
+}
+
+static int __xuiInventoryAuditNativePixels(void)
+{
+#ifdef _WIN32
+	char name[64];
+	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	snprintf(name, sizeof(name), "XUI-Inventory-Audit-%lu", GetCurrentProcessId());
+	HDESK desktop = CreateDesktopA(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	if (desktop == NULL || !SetThreadDesktop(desktop)) {
+		fprintf(stderr, "Private Win32 desktop unavailable (%lu)\n", GetLastError());
+		if (desktop != NULL) CloseDesktop(desktop);
+		return 2;
+	}
+#endif
+	xge_desc_t desc = {.iWidth = INVENTORY_PIXEL_W, .iHeight = INVENTORY_PIXEL_H,
+		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP, .sTitle = "InventoryGrid readback"};
+	int passed = 0;
+	int status = xgeInit(&desc);
+	if (status == XGE_OK) {
+		status = xgeRun(__xuiInventoryAuditNativeFrame, &passed);
+		xgeUnit();
+	}
+#ifdef _WIN32
+	SetThreadDesktop(original);
+	CloseDesktop(desktop);
+#endif
+	if (status != XGE_OK) fprintf(stderr, "InventoryGrid native backend status=%d\n", status);
+	return status != XGE_OK ? 2 : !passed;
+}
+
 typedef struct inventory_split_probe_t {
 	int calls;
 	int nestedStatus;
@@ -983,6 +1270,13 @@ int main(int argc, char** argv)
 		if (strcmp(argv[1], "a11y") == 0) return !__xuiInventoryAuditA11y();
 		if (strcmp(argv[1], "ancestor") == 0) return !__xuiInventoryAuditAncestor();
 		if (strcmp(argv[1], "split") == 0) return !__xuiInventoryAuditSplit();
+		if (strcmp(argv[1], "fractional-hit") == 0) return !__xuiInventoryAuditFractionalHit();
+		if (strcmp(argv[1], "queued-capture") == 0) return !__xuiInventoryAuditCapture(0);
+		if (strcmp(argv[1], "select-capture") == 0) return !__xuiInventoryAuditCapture(1);
+		if (strcmp(argv[1], "drag-capture") == 0) return !__xuiInventoryAuditCapture(2);
+		if (strcmp(argv[1], "unfocusable-metadata") == 0) return !__xuiInventoryAuditUnfocusable(1);
+		if (strcmp(argv[1], "unfocusable-selection") == 0) return !__xuiInventoryAuditUnfocusable(0);
+		if (strcmp(argv[1], "native-pixels") == 0) return __xuiInventoryAuditNativePixels();
 		return 2;
 	}
 	xui_test_proxy_state_t tProxyState;
