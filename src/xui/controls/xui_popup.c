@@ -1009,6 +1009,8 @@ static int __xuiPopupSetOpenOperation(xui_widget pWidget, xui_popup_data_t* pDat
 	if ( pContext == NULL || pContext->bDestroyPending || pContext->bDestroying ) return XUI_OK;
 	bOpen = bOpen ? 1 : 0;
 	pData->bCloseOnDetach = 0;
+	/* A close reentered while hiding the popup must not skip focus restoration. */
+	if ( !bOpen && !pData->bOpen && pData->bFocusRestorePending ) return XUI_OK;
 	iRevision = ++pData->iOpenRevision;
 	if ( pData->bOpen == bOpen ) {
 		if ( bOpen ) {

@@ -15,6 +15,7 @@ typedef struct focus_test_t {
 	xui_widget pNested;
 	int iFailed;
 	int iCallbacks;
+	int iCloseNotifications;
 	int iBackgroundKeys;
 	int bDestroyed;
 } focus_test_t;
@@ -113,10 +114,19 @@ static int blur_reentry(xui_widget pWidget, const xui_event_t* pEvent, void* pUs
 		if ( strcmp(pState->sName, "close_blur_destroy_owner") == 0 ) xuiWidgetDestroy(pState->pOwner);
 	} else if ( strcmp(pState->sName, "close_blur_open_new") == 0 ) {
 		CHECK(pState, xuiPopupSetOpen(pState->pNested, 1) == XUI_OK, "open new modal during close BLUR");
+	} else if ( strcmp(pState->sName, "close_blur_repeat_escape") == 0 ) {
+		CHECK(pState, xuiPopupSetOpen(pState->pPopup, 0) == XUI_OK, "repeat close during BLUR");
 	} else {
 		CHECK(pState, xuiPopupSetOpen(pState->pPopup, 1) == XUI_OK, "reopen during close BLUR");
 	}
 	return XUI_OK;
+}
+
+static void count_close(xui_widget pWidget, int bOpen, void* pUser)
+{
+	focus_test_t* pState = (focus_test_t*)pUser;
+	(void)pWidget;
+	if ( !bOpen ) pState->iCloseNotifications++;
 }
 
 static int key_open_modal(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
@@ -390,16 +400,28 @@ static int run_case(const char* sName)
 		CHECK(&tState, xuiPopupSetOwner(pPopup, pOther) != XUI_OK, "reject transitive popup owner cycle");
 		(void)xuiPopupSetOwner(pPopup, tState.pOwner);
 	} else if ( strncmp(sName, "close_blur_", 11) == 0 ) {
+		int bRepeatClose = strcmp(sName, "close_blur_repeat_escape") == 0;
 		if ( strcmp(sName, "close_blur_open_new") == 0 ) {
 			tState.pNested = popup_create(&tState, tState.pBackground, 1);
 		}
 		(void)xuiSetFocusWidget(pContext, tState.pChild[0]);
 		xuiClearEvents(pContext);
 		(void)xuiWidgetSetEventHandler(tState.pChild[0], XUI_EVENT_BLUR, blur_reentry, &tState);
-		iRet = xuiPopupSetOpen(pPopup, 0);
+		if ( bRepeatClose ) {
+			CHECK(&tState, xuiPopupSetChange(pPopup, count_close, &tState) == XUI_OK, "observe close notifications");
+			CHECK(&tState, xuiGetFocusWidget(pContext) == tState.pChild[0], "popup child focused before Escape");
+			iRet = xuiInputKeyDown(pContext, XUI_KEY_ESCAPE, 0);
+			if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		} else {
+			iRet = xuiPopupSetOpen(pPopup, 0);
+		}
 		CHECK(&tState, iRet == XUI_OK, "close returns safely after BLUR reentry");
 		CHECK(&tState, tState.iCallbacks == 1, "BLUR callback once");
-		if ( !tState.bDestroyed && strcmp(sName, "close_blur_reopen") == 0 ) {
+		if ( bRepeatClose ) {
+			CHECK(&tState, !xuiPopupIsOpen(pPopup), "Escape closes the popup");
+			CHECK(&tState, xuiGetFocusWidget(pContext) == tState.pOwner, "repeated close does not skip focus restore");
+			CHECK(&tState, tState.iCloseNotifications == 1, "repeated close does not lose or duplicate notification");
+		} else if ( !tState.bDestroyed && strcmp(sName, "close_blur_reopen") == 0 ) {
 			CHECK(&tState, xuiPopupIsOpen(pPopup), "old close cannot overwrite reopen");
 			check_modal_focus(&tState, pPopup);
 		} else if ( strcmp(sName, "close_blur_destroy_popup") == 0 ) {
@@ -429,7 +451,7 @@ int main(int argc, char** argv)
 		"restore_hidden_ancestor", "modal_null_escape", "key_opens_modal", "close_blur_destroy_owner",
 		"close_blur_open_new", "ime_open_new", "ime_destroy_target", "ime_destroy_context",
 		"colors_ime_destroy_context", "content_layout_destroy_context", "restore_ime_open_new",
-		"escape_opens_modal", "close_rebind_unavailable"
+		"escape_opens_modal", "close_rebind_unavailable", "close_blur_repeat_escape"
 	};
 	size_t i;
 	int iRun = 0;
