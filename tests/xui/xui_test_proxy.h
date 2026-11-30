@@ -39,6 +39,8 @@ typedef struct xui_test_proxy_state_t {
 	int iLastTextDrawSize;
 	int iTextShapeRangeDrawCount;
 	int bRetainedText;
+	size_t iRetainedPaintCreated;
+	size_t iRetainedPaintFreed;
 	double fClockSeconds;
 	float fLastFrameDelay;
 	int iFrameRequestCount;

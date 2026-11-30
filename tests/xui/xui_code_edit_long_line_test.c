@@ -53,12 +53,14 @@ int main(void)
 	xui_font pFont = NULL;
 	xui_code_document pDocument;
 	xui_code_selection_model pSelection;
+	xui_code_selection_t tInputSelection;
 	xui_code_selection_t tScrollSelection;
 	char* sText = NULL;
 	char* sScrollRepro = NULL;
 	char sInserted[2];
 	size_t iInitialShapeBytes;
 	size_t iPatchShapeBytes;
+	size_t iPaintFreedBefore;
 	float fScrollX;
 	float fScrollBefore;
 	float fScrollAfter;
@@ -130,22 +132,31 @@ int main(void)
 		"move caret into long line");
 	CHECK(xuiSetFocusWidget(pContext, pCodeEdit) == XUI_OK, "focus code edit");
 	xuiTestProxyResetTextCounters(&tState);
+	iPaintFreedBefore = tState.iRetainedPaintFreed;
 	fStartMs = __nowMs();
-	CHECK(xuiInputText(pContext, (uint32_t)'Z') == XUI_OK, "queue input");
-	CHECK(xuiDispatchPendingEvents(pContext) == XUI_OK, "dispatch input");
+	iRet = xuiInputText(pContext, (uint32_t)'Z');
 	fDispatchMs = __nowMs() - fStartMs;
+	if ( iRet != XUI_OK ) printf("xuiInputText returned %d\n", iRet);
+	CHECK(iRet == XUI_OK, "dispatch text input synchronously");
+	CHECK(xuiCodeDocumentGetLength(pDocument) == LONG_LINE_BYTES + 1,
+		"input must update document length before returning");
+	CHECK(xuiCodeDocumentCopyRange(pDocument, iInsertOffset,
+		iInsertOffset + 1, sInserted, (int)sizeof(sInserted), NULL) == XUI_OK &&
+		sInserted[0] == 'Z', "inserted text must be preserved");
+	CHECK(xuiCodeSelectionGetState(pSelection, &tInputSelection) == XUI_OK &&
+		tInputSelection.iAnchorOffset == iInsertOffset + 1 &&
+		tInputSelection.iCaretOffset == iInsertOffset + 1,
+		"input must advance the collapsed selection");
+	CHECK(tState.iRetainedPaintFreed > iPaintFreedBefore, "input must release replaced retained paint");
 	fStartMs = __nowMs();
 	CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK, "edit update");
 	CHECK(xuiRender(pContext, pTarget, NULL, 0) == XUI_OK, "edit render");
 	fRenderMs = __nowMs() - fStartMs;
-	CHECK(xuiCodeDocumentGetLength(pDocument) == LONG_LINE_BYTES + 1,
-		"insert must update document length");
-	CHECK(xuiCodeDocumentCopyRange(pDocument, iInsertOffset,
-		iInsertOffset + 1, sInserted, (int)sizeof(sInserted), NULL) == XUI_OK &&
-		sInserted[0] == 'Z', "inserted text must be preserved");
 	iPatchShapeBytes = xuiTestProxyGetTextShapeBytes(&tState);
 	CHECK(iPatchShapeBytes > 0u && iPatchShapeBytes < PATCH_SHAPE_LIMIT,
 		"editing one location must reshape only neighbouring chunks");
+	CHECK(xuiTestProxyGetTextShapeRangeDrawCount(&tState) > 0,
+		"edit render must draw retained chunk ranges");
 	fStartMs = __nowMs();
 	CHECK(xuiCodeDocumentInsert(pDocument, iInsertOffset + 1, "Q") == XUI_OK,
 		"direct document insert");
@@ -207,18 +218,24 @@ int main(void)
 		"queue horizontal drag end");
 	CHECK(xuiDispatchPendingEvents(pContext) == XUI_OK,
 		"dispatch horizontal drag end");
-
-
-	printf("xui_code_edit_long_line_test passed: initial_shape_bytes=%zu patch_shape_bytes=%zu scroll_x=%.1f dispatch_ms=%.3f render_ms=%.3f document_ms=%.3f selection_ms=%.3f ensure_ms=%.3f\n",
-		iInitialShapeBytes, iPatchShapeBytes, fScrollX, fDispatchMs, fRenderMs,
-		fDocumentMs, fSelectionMs, fEnsureMs);
-
 cleanup:
 	if ( sScrollRepro != NULL ) xrtFree(sScrollRepro);
 	if ( sText != NULL ) xrtFree(sText);
 	if ( pTarget != NULL && tState.tProxy.surfaceDestroy != NULL ) {
 		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
 	}
-	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( pContext != NULL ) {
+		iRet = xuiDestroyChecked(pContext);
+		if ( !iFailed && (iRet != XUI_OK || tState.iRetainedPaintCreated != tState.iRetainedPaintFreed) ) {
+			printf("xui_code_edit_long_line_test failed: context close=%d, retained paint created=%zu freed=%zu\n",
+				iRet, tState.iRetainedPaintCreated, tState.iRetainedPaintFreed);
+			return 1;
+		}
+	}
+	if ( !iFailed ) {
+		printf("xui_code_edit_long_line_test passed: initial_shape_bytes=%zu patch_shape_bytes=%zu scroll_x=%.1f dispatch_ms=%.3f render_ms=%.3f document_ms=%.3f selection_ms=%.3f ensure_ms=%.3f retained_paint=%zu\n",
+			iInitialShapeBytes, iPatchShapeBytes, fScrollX, fDispatchMs, fRenderMs,
+			fDocumentMs, fSelectionMs, fEnsureMs, tState.iRetainedPaintFreed);
+	}
 	return iFailed ? 1 : 0;
 }

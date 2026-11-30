@@ -934,6 +934,13 @@ static int __xuiTestFontCreateSized(xui_proxy pProxy, xui_font* ppFont, xui_font
 	return __xuiTestFontLoadFile(pProxy, ppFont, NULL, fSize, 0);
 }
 
+static void __xuiTestRetainedPaintFree(void* pPaint)
+{
+	xui_test_proxy_state_t* pState = *(xui_test_proxy_state_t**)pPaint;
+	pState->iRetainedPaintFreed++;
+	xrtFree(pPaint);
+}
+
 static int __xuiTestTextShape(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_text_shape_t* pShape)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
@@ -983,7 +990,19 @@ static int __xuiTestTextShape(xui_proxy pProxy, const xui_text_item_t* pTextItem
 		pShape->fWidth += pShape->pClusters[i].fAdvance;
 	}
 	if ( pState != NULL && pState->bRetainedText &&
-	     (iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT) != 0 ) pShape->pPaint = pShape;
+	     (iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT) != 0 ) {
+		xui_test_proxy_state_t** ppPaintOwner = xrtMalloc(sizeof(*ppPaintOwner));
+		if ( ppPaintOwner == NULL ) {
+			xrtFree(pShape->pClusters);
+			memset(pShape, 0, sizeof(*pShape));
+			return XUI_ERROR_OUT_OF_MEMORY;
+		}
+		*ppPaintOwner = pState;
+		pShape->pPaint = ppPaintOwner;
+		pShape->iPaintBytes = sizeof(*ppPaintOwner);
+		pShape->paintFree = __xuiTestRetainedPaintFree;
+		pState->iRetainedPaintCreated++;
+	}
 	return XUI_OK;
 }
 
