@@ -3038,6 +3038,7 @@ static int __xuiInputEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		pData->pActiveDecoration = NULL;
 		return XUI_OK;
 	case XUI_EVENT_POINTER_DOUBLE_CLICK:
+		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT && pEvent->iButton != 0 ) return XUI_OK;
 		pDecoration = __xuiInputDecorationHit(pWidget, pData, pEvent->fX, pEvent->fY);
 		if ( __xuiInputDecorationCanClick(pWidget, pData, pDecoration) ) {
 			return XUI_EVENT_DISPATCH_STOP;

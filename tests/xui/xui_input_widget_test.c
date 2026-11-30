@@ -158,30 +158,27 @@ static int __xuiInputWidgetDispatchImeRange(xui_context pContext, const char* sT
 	return xuiDispatchPendingEvents(pContext);
 }
 
-static int __xuiInputWidgetRightClick(xui_context pContext, float fX, float fY)
+static int __xuiInputWidgetClickButton(xui_context pContext, float fX, float fY, int iButton)
 {
 	int iRet;
 
-	iRet = xuiInputPointerDown(pContext, fX, fY, XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_RIGHT);
+	iRet = xuiInputPointerDown(pContext, fX, fY, iButton, (uint32_t)iButton);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiDispatchPendingEvents(pContext);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInputPointerUp(pContext, fX, fY, XUI_POINTER_BUTTON_RIGHT, 0);
+	iRet = xuiInputPointerUp(pContext, fX, fY, iButton, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	return xuiDispatchPendingEvents(pContext);
 }
 
+static int __xuiInputWidgetRightClick(xui_context pContext, float fX, float fY)
+{
+	return __xuiInputWidgetClickButton(pContext, fX, fY, XUI_POINTER_BUTTON_RIGHT);
+}
+
 static int __xuiInputWidgetClick(xui_context pContext, float fX, float fY)
 {
-	int iRet;
-
-	iRet = xuiInputPointerDown(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiDispatchPendingEvents(pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInputPointerUp(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT, 0);
-	if ( iRet != XUI_OK ) return iRet;
-	return xuiDispatchPendingEvents(pContext);
+	return __xuiInputWidgetClickButton(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT);
 }
 
 static int __xuiInputWidgetDrag(xui_context pContext, float fX0, float fY0, float fX1, float fY1)
@@ -545,6 +542,34 @@ int main(void)
 	iRet = xuiInputGetSelection(pInput, &iStart, &iEnd);
 	XUI_TEST_CHECK(iRet == XUI_OK && iStart == 3 && iEnd == 5, "double click selects word");
 	XUI_TEST_CHECK(iSelectionEvents == 1, "double click reports one selection change");
+	{
+		xui_event_t tDouble = {0};
+		int bRightUnchanged, bMiddleUnchanged;
+		tDouble.iSize = sizeof(tDouble);
+		tDouble.iType = XUI_EVENT_POINTER_DOUBLE_CLICK;
+		tDouble.pTarget = pInput;
+		tDouble.iButton = XUI_POINTER_BUTTON_RIGHT;
+		tDouble.iPointerType = XUI_POINTER_TYPE_MOUSE;
+		tDouble.iClickCount = 2;
+		tDouble.fX = tWorldRect.fX + tTextRect.fX + 25;
+		tDouble.fY = tWorldRect.fY + tTextRect.fY + tTextRect.fH / 2;
+		XUI_TEST_CHECK(xuiInputSetSelection(pInput, 0, 2) == XUI_OK, "select text before auxiliary clicks");
+		iSelectionEvents = 0;
+		XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tDouble) == XUI_OK, "dispatch right double click");
+		bRightUnchanged = xuiInputGetSelection(pInput, &iStart, &iEnd) == XUI_OK &&
+			iStart == 0 && iEnd == 2 && iSelectionEvents == 0;
+		XUI_TEST_CHECK(xuiInputSetSelection(pInput, 0, 2) == XUI_OK, "reset selection before middle clicks");
+		iSelectionEvents = 0;
+		for ( int i = 0; i < 2; ++i ) {
+			XUI_TEST_CHECK(__xuiInputWidgetClickButton(pContext, tDouble.fX, tDouble.fY,
+				XUI_POINTER_BUTTON_MIDDLE) == XUI_OK, "feed middle double click");
+		}
+		bMiddleUnchanged = xuiInputGetSelection(pInput, &iStart, &iEnd) == XUI_OK &&
+			iStart == 0 && iEnd == 2 && iSelectionEvents == 0;
+		if ( !bRightUnchanged ) puts("right double click changed selection");
+		if ( !bMiddleUnchanged ) puts("middle double click changed selection");
+		XUI_TEST_CHECK(bRightUnchanged && bMiddleUnchanged, "auxiliary double clicks preserve selection");
+	}
 	iRet = xuiInputSetSelection(pInput, 5, 5);
 	XUI_TEST_CHECK(iRet == XUI_OK, "cursor after double click");
 	iRet = __xuiInputWidgetDispatchKey(pContext, XUI_KEY_LEFT, XUI_MOD_CTRL);
