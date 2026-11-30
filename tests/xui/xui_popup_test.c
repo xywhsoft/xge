@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #define XUI_TEST_CHECK(expr, msg) \
 	do { \
@@ -179,7 +180,46 @@ cleanup:
 	return !iFailed;
 }
 
-int main(void)
+static int __xuiPopupBenchmark(xui_proxy pProxy, int iCount)
+{
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL, pOwner = NULL;
+	xui_popup_desc_t tDesc = {.iSize = sizeof(tDesc), .iOutsidePolicy = XUI_POPUP_OUTSIDE_IGNORE,
+		.iOwnerPolicy = XUI_POPUP_OWNER_TOGGLE};
+	int iFailed = 0;
+	const int iPresses = 512;
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, pProxy) == XUI_OK &&
+		xuiSetViewportSize(pContext, 360, 260) == XUI_OK && xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
+		xuiSetRootWidget(pContext, pRoot) == XUI_OK && xuiWidgetCreate(pContext, &pOwner) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pOwner) == XUI_OK &&
+		xuiWidgetSetRect(pOwner, (xui_rect_t){16, 16, 80, 24}) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"benchmark fixture");
+	tDesc.pOwner = pOwner;
+	for ( int i = 0; i < iCount; ++i ) {
+		xui_widget pPopup = NULL;
+		XUI_TEST_CHECK(xuiPopupCreate(pContext, &pPopup, &tDesc) == XUI_OK &&
+			xuiPopupSetContentSize(pPopup, 50, 40) == XUI_OK && xuiPopupSetOpen(pPopup, 1) == XUI_OK &&
+			xuiPopupIsOpen(pPopup) && xuiPopupSetOpen(pPopup, 0) == XUI_OK && !xuiPopupIsOpen(pPopup),
+			"benchmark populate inactive popup shells");
+	}
+	XUI_TEST_CHECK(xuiLayout(pContext) == XUI_OK &&
+		__xuiPopupDispatchDown(pContext, 300, 200) == XUI_OK &&
+		__xuiPopupDispatchUp(pContext, 300, 200) == XUI_OK, "benchmark warmup");
+	for ( int iRun = 0; iRun < 5; ++iRun ) {
+		clock_t tStart = clock();
+		for ( int i = 0; i < iPresses; ++i ) {
+			XUI_TEST_CHECK(__xuiPopupDispatchDown(pContext, 300, 200) == XUI_OK &&
+				__xuiPopupDispatchUp(pContext, 300, 200) == XUI_OK, "benchmark outside input");
+		}
+		printf("popup owner routing: %d inactive shells, %d clicks, run %d: %.3f ms\n",
+			iCount, iPresses, iRun + 1, 1000.0 * (clock() - tStart) / CLOCKS_PER_SEC);
+	}
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return !iFailed;
+}
+
+int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t tState;
 	xui_context pContext;
@@ -222,6 +262,10 @@ int main(void)
 	iOwnerDown = 0;
 	iFailed = 0;
 	xuiTestProxyInit(&tState);
+	if ( argc == 2 && strcmp(argv[1], "--benchmark") == 0 ) {
+		return __xuiPopupBenchmark(&tState.tProxy, 0) && __xuiPopupBenchmark(&tState.tProxy, 64) &&
+			__xuiPopupBenchmark(&tState.tProxy, 512) ? 0 : 1;
+	}
 
 	XUI_TEST_CHECK(__xuiPopupCheckCaptureClose(&tState.tProxy), "popup capture ownership");
 	iRet = xuiCreate(&pContext);

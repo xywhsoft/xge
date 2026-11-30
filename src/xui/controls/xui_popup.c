@@ -913,24 +913,18 @@ int xuiInternalPopupBlocksDismissFocus(xui_widget pTarget, float fX, float fY)
 xui_widget xuiInternalPopupPointerPassthroughOwner(xui_context pContext,
 	xui_widget pHit, float fX, float fY)
 {
-	xui_popup_data_t* pData;
-	xui_rect_t tOwnerRect;
-
-	if ( !xuiInternalContextIsValid(pContext) || pHit == NULL ) return NULL;
-	for ( pData = pContext->pPopupList; pData != NULL; pData = pData->pNext ) {
-		if ( !pData->bOpen || !pData->bShield ||
-		     (pData->iOwnerPolicy != XUI_POPUP_OWNER_PASSTHROUGH &&
-		      pData->iOwnerPolicy != XUI_POPUP_OWNER_TOGGLE) ||
-		     !__xuiPopupContainsPhysical(pData->pWidget, pHit) ||
-		     __xuiPopupRectContains(pData->tPopupRect, fX, fY) ||
-		     !__xuiPopupOwnerAvailable(pData) || pData->pOwner == NULL ) continue;
-		tOwnerRect = xuiWidgetGetWorldRect(pData->pOwner);
-		if ( __xuiPopupRectContains(tOwnerRect, fX, fY) ) {
-			if ( pData->iOwnerPolicy == XUI_POPUP_OWNER_TOGGLE && __xuiPopupProtectsDismissal(pData, 1) ) return NULL;
-			return pData->pOwner;
-		}
-	}
-	return NULL;
+	if ( !xuiInternalContextIsValid(pContext) || pContext->pOverlayRoot == NULL ) return NULL;
+	/* Open popup shells are direct overlay children; the hit has at most one physical shell. */
+	xui_widget pShell = pHit;
+	while ( pShell != NULL && pShell->pParent != pContext->pOverlayRoot ) pShell = pShell->pParent;
+	xui_popup_data_t* pData = __xuiPopupGetData(pShell);
+	if ( pData == NULL || pData->pWidget != pShell || !pData->bOpen || !pData->bShield ||
+	     (pData->iOwnerPolicy != XUI_POPUP_OWNER_PASSTHROUGH && pData->iOwnerPolicy != XUI_POPUP_OWNER_TOGGLE) ||
+	     __xuiPopupRectContains(pData->tPopupRect, fX, fY) || pData->pOwner == NULL ||
+	     !__xuiPopupOwnerAvailable(pData) ||
+	     !__xuiPopupRectContains(xuiWidgetGetWorldRect(pData->pOwner), fX, fY) ||
+	     (pData->iOwnerPolicy == XUI_POPUP_OWNER_TOGGLE && __xuiPopupProtectsDismissal(pData, 1)) ) return NULL;
+	return pData->pOwner;
 }
 
 int xuiInternalPopupPrepareOwnerPress(xui_context pContext,
@@ -938,27 +932,28 @@ int xuiInternalPopupPrepareOwnerPress(xui_context pContext,
 {
 	xui_popup_data_t* pData;
 	const xui_widget* ppChildren;
-	xui_rect_t tOwnerRect;
+	xui_widget_type pType;
 	int iChildCount;
 	int i;
 	int iRet;
 
 	if ( !xuiInternalContextIsValid(pContext) || pTarget == NULL ||
-	     pContext->pOverlayRoot == NULL ) return XUI_OK;
+	     pContext->pOverlayRoot == NULL || pContext->pPopupList == NULL ) return XUI_OK;
 	iRet = xuiInternalStackingChildren(pContext->pOverlayRoot, &ppChildren, &iChildCount);
 	if ( iRet != XUI_OK ) return iRet;
+	pType = xuiWidgetFindType(pContext, "popup");
+	if ( pType == NULL ) return XUI_OK;
 	for ( i = iChildCount - 1; i >= 0; i-- ) {
-		for ( pData = pContext->pPopupList; pData != NULL; pData = pData->pNext ) {
-			if ( pData->pWidget != ppChildren[i] || !pData->bOpen || !pData->bShield ||
-			     pData->iOwnerPolicy != XUI_POPUP_OWNER_TOGGLE ||
-			     __xuiPopupRectContains(pData->tPopupRect, fX, fY) ||
-			     !__xuiPopupOwnerAvailable(pData) || pData->pOwner == NULL ||
-			     !__xuiPopupContainsPhysical(pData->pOwner, pTarget) ) continue;
-			tOwnerRect = xuiWidgetGetWorldRect(pData->pOwner);
-			if ( !__xuiPopupRectContains(tOwnerRect, fX, fY) ) continue;
-			if ( __xuiPopupProtectsDismissal(pData, 1) ) return XUI_OK;
-			return __xuiPopupSetOpenInternal(pData->pWidget, pData, 0, 1);
-		}
+		xui_widget pShell = ppChildren[i];
+		if ( !pShell->bVisible || !xuiWidgetIsType(pShell, pType) ) continue;
+		pData = (xui_popup_data_t*)xuiWidgetGetTypeData(pShell);
+		if ( pData == NULL || pData->pWidget != pShell || !pData->bOpen || !pData->bShield ||
+		     pData->iOwnerPolicy != XUI_POPUP_OWNER_TOGGLE ||
+		     __xuiPopupRectContains(pData->tPopupRect, fX, fY) || pData->pOwner == NULL ||
+		     !__xuiPopupOwnerAvailable(pData) || !__xuiPopupContainsPhysical(pData->pOwner, pTarget) ||
+		     !__xuiPopupRectContains(xuiWidgetGetWorldRect(pData->pOwner), fX, fY) ) continue;
+		if ( __xuiPopupProtectsDismissal(pData, 1) ) return XUI_OK;
+		return __xuiPopupSetOpenInternal(pShell, pData, 0, 1);
 	}
 	return XUI_OK;
 }
