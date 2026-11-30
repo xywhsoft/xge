@@ -416,10 +416,9 @@ static int __xuiContainerCaptureTest(int bPage, int iCase)
 		printf("%s drag-cancel release: leave=%d current=%d changes=%d control-capture=%d\n",
 			bPage ? "Page" : "Carousel", tDrag.iLeaves, onGetCurrent(pControl), onGetChanges(pControl),
 			xuiGetPointerCapture(pContext) == pControl);
-		/* Check control-local selection; reentrant subtree detach can reload core pointer state. */
 		XUI_TEST_CHECK(tDrag.iLeaves == 1 && !xuiDragIsActive(pContext) &&
-			onGetCurrent(pControl) == iFirst + 2 && onGetChanges(pControl) == 1,
-			"drag-leave selection supersedes old release");
+			onGetCurrent(pControl) == iFirst + 2 && onGetChanges(pControl) == 1 &&
+			xuiGetPointerCapture(pContext) == NULL, "drag-leave selection supersedes release without reviving capture");
 	} else if ( iCase == XUI_CAPTURE_RESTART ) {
 		XUI_TEST_CHECK(__xuiCarouselPress(pContext, iX, iY, 0) == XUI_OK &&
 			tRestart.iCalls == 1 && tRestart.iResult == XUI_OK && xuiGetPointerCapture(pContext) == pControl,

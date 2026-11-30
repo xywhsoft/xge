@@ -20,6 +20,12 @@ typedef struct drag_log_t {
 	int iDrop;
 	int iSourceBegin;
 	int iSourceEnd;
+	int iSourceCancel;
+	int iCaptureLost;
+	uint64_t iCancelPointer;
+	uint64_t iLostPointer;
+	int iCancelButton;
+	xui_widget pLostTo;
 	char sText[32];
 } drag_log_t;
 
@@ -35,6 +41,16 @@ static int __sourceEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pU
 	}
 	if ( pEvent->iType == XUI_EVENT_DRAG_END ) {
 		pLog->iSourceEnd++;
+	}
+	if ( pEvent->iType == XUI_EVENT_DRAG_CANCEL ) {
+		pLog->iSourceCancel++;
+		pLog->iCancelPointer = pEvent->iPointerId;
+		pLog->iCancelButton = pEvent->iButton;
+	}
+	if ( pEvent->iType == XUI_EVENT_POINTER_CAPTURE_LOST ) {
+		pLog->iCaptureLost++;
+		pLog->iLostPointer = pEvent->iPointerId;
+		pLog->pLostTo = pEvent->pRelated;
 	}
 	return XUI_OK;
 }
@@ -68,6 +84,94 @@ static int __targetEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pU
 static int __dispatch(xui_context pContext)
 {
 	return xuiDispatchPendingEvents(pContext);
+}
+
+enum { CANCEL_RELEASE, CANCEL_TRANSFER, CANCEL_RECAPTURE, CANCEL_CROSS_POINTER, CANCEL_HIDE_SOURCE,
+	CANCEL_DESTROY_RECIPIENT };
+
+typedef struct drag_cancel_test_t {
+	drag_log_t tLog;
+	xui_widget pSource;
+	xui_widget pTarget;
+	xui_widget pOther;
+	xui_widget pExpectedCapture;
+	xui_widget pFoundBefore;
+	xui_widget pFoundAfter;
+	uint64_t iPointer;
+	int iType;
+	int iMode;
+} drag_cancel_test_t;
+
+static int __reentrantLeave(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	drag_cancel_test_t* p = pUser;
+	xui_context pContext = p->tLog.pContext;
+	int iRet;
+	if ( pEvent->iType != XUI_EVENT_DRAG_LEAVE ) return __targetEvent(pWidget, pEvent, &p->tLog);
+	if ( ++p->tLog.iLeave != 1 ) return XUI_ERROR_INVALID_STATE;
+	p->pFoundBefore = xuiGetPointerCaptureEx(pContext, p->iPointer, p->iType);
+	if ( p->iMode == CANCEL_DESTROY_RECIPIENT ) {
+		xuiWidgetDestroy(p->pTarget);
+	} else {
+		iRet = xuiWidgetSetVisible(p->iMode == CANCEL_HIDE_SOURCE ? p->pSource : p->pOther, 0);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	p->pFoundAfter = xuiGetPointerCaptureEx(pContext, p->iPointer, p->iType);
+	if ( p->iMode == CANCEL_RECAPTURE ) return xuiSetPointerCaptureEx(pContext, p->iPointer, p->iType, p->pSource);
+	if ( p->iMode == CANCEL_CROSS_POINTER ) return xuiSetPointerCaptureEx(pContext, 202, XUI_POINTER_TYPE_TOUCH, p->pTarget);
+	return XUI_OK;
+}
+
+static int __captureCancelTest(int iMode)
+{
+	drag_cancel_test_t t = {.iMode = iMode, .iPointer = XUI_POINTER_ID_MOUSE, .iType = XUI_POINTER_TYPE_MOUSE};
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL;
+	xui_widget pFinalCapture;
+	const uint32_t iLeft = XUI_POINTER_BUTTON_LEFT;
+	const int bTransfer = iMode == CANCEL_TRANSFER || iMode == CANCEL_DESTROY_RECIPIENT;
+	int iFailed = 0;
+	if ( iMode == CANCEL_TRANSFER ) { t.iPointer = 101; t.iType = XUI_POINTER_TYPE_TOUCH; }
+	CHECK(xuiCreate(&pContext) == XUI_OK, "capture cancel context");
+	t.tLog.pContext = pContext;
+	CHECK(xuiInputViewport(pContext, 280, 120) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetCreate(pContext, &t.pSource) == XUI_OK && xuiWidgetAddChild(pRoot, t.pSource) == XUI_OK &&
+		xuiWidgetCreate(pContext, &t.pTarget) == XUI_OK && xuiWidgetAddChild(pRoot, t.pTarget) == XUI_OK &&
+		xuiWidgetCreate(pContext, &t.pOther) == XUI_OK && xuiWidgetAddChild(pRoot, t.pOther) == XUI_OK &&
+		xuiWidgetSetRect(t.pSource, (xui_rect_t){10, 10, 60, 50}) == XUI_OK &&
+		xuiWidgetSetRect(t.pTarget, (xui_rect_t){130, 10, 80, 70}) == XUI_OK &&
+		xuiWidgetSetRect(t.pOther, (xui_rect_t){235, 10, 28, 30}) == XUI_OK, "capture cancel fixture");
+	CHECK(xuiWidgetSetDragEnabled(t.pSource, 1) == XUI_OK && xuiWidgetSetDropEnabled(t.pTarget, 1) == XUI_OK &&
+		xuiWidgetSetEventCallback(t.pSource, __sourceEvent, &t.tLog) == XUI_OK &&
+		xuiWidgetSetEventCallback(t.pTarget, __reentrantLeave, &t) == XUI_OK &&
+		xuiDataObjectCreate(&t.tLog.pData) == XUI_OK && xuiLayout(pContext) == XUI_OK, "capture cancel handlers");
+	if ( bTransfer ) t.pExpectedCapture = t.pTarget;
+	CHECK(xuiInputPointerDownEx(pContext, t.iPointer, t.iType, 20, 20, iLeft, iLeft) == XUI_OK &&
+		__dispatch(pContext) == XUI_OK &&
+		xuiSetPointerCaptureEx(pContext, t.iPointer, t.iType, t.pSource) == XUI_OK &&
+		xuiInputPointerMoveEx(pContext, t.iPointer, t.iType, 145, 25, iLeft) == XUI_OK &&
+		__dispatch(pContext) == XUI_OK && t.tLog.iEnter == 1 && xuiDragIsActive(pContext), "arm captured drag");
+	if ( bTransfer ) {
+		CHECK(xuiSetPointerCaptureEx(pContext, t.iPointer, t.iType, t.pTarget) == XUI_OK, "transfer capture during drag");
+	} else {
+		CHECK(xuiReleasePointerCaptureEx(pContext, t.iPointer, t.iType, t.pSource) == XUI_OK, "release during drag");
+	}
+	CHECK(__dispatch(pContext) == XUI_OK && !xuiDragIsActive(pContext) && t.tLog.iLeave == 1, "one drag leave");
+	pFinalCapture = iMode == CANCEL_DESTROY_RECIPIENT ? NULL : t.pExpectedCapture;
+	CHECK(t.pFoundBefore == t.pExpectedCapture && t.pFoundAfter == pFinalCapture, "capture visible before and after nested subtree update");
+	CHECK(xuiGetPointerCaptureEx(pContext, t.iPointer, t.iType) == (iMode == CANCEL_RECAPTURE ? t.pSource : pFinalCapture),
+		"nested change wins without reviving the old capture");
+	CHECK(iMode != CANCEL_CROSS_POINTER || xuiGetPointerCaptureEx(pContext, 202, XUI_POINTER_TYPE_TOUCH) == t.pTarget,
+		"other pointer's capture is independent");
+	CHECK(t.tLog.iSourceCancel == 1 && t.tLog.iCancelPointer == t.iPointer && t.tLog.iCancelButton == (int)iLeft &&
+		t.tLog.iCaptureLost == 1 && t.tLog.iLostPointer == t.iPointer && t.tLog.pLostTo == pFinalCapture,
+		"cancel and capture-lost retain the original pointer and are delivered once");
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( t.tLog.pData != NULL ) xuiDataObjectRelease(t.tLog.pData);
+	printf("capture cancel mode %d: %s\n", iMode, iFailed ? "FAIL" : "PASS");
+	return iFailed;
 }
 
 int main(void)
@@ -146,6 +250,7 @@ cleanup:
 	if ( pExternal != NULL ) xuiDataObjectRelease(pExternal);
 	if ( tLog.pData != NULL ) xuiDataObjectRelease(tLog.pData);
 	if ( pContext != NULL ) xuiDestroy(pContext);
+	for ( int i = CANCEL_RELEASE; i <= CANCEL_DESTROY_RECIPIENT; ++i ) iFailed |= __captureCancelTest(i);
 	if ( !iFailed ) printf("xui_drag_drop_test passed\n");
 	return iFailed ? 1 : 0;
 }
