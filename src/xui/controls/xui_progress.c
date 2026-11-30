@@ -1551,16 +1551,33 @@ static void __xuiProgressRegisterStyleProperties(xui_context pContext, xui_widge
 static int __xuiProgressAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)
 {
 	xui_progress_data_t* pData;
+	int iDirection;
 
 	pData = __xuiProgressGetData(pWidget);
 	if ( (pData == NULL) || (pNode == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_PROGRESS;
 	pNode->iState |= XUI_ACCESSIBLE_STATE_READONLY;
-	if ( __xuiProgressDirectionVertical(__xuiProgressResolveDirection(pWidget, pData->iFillDirection)) ) {
-		pNode->iState |= XUI_ACCESSIBLE_STATE_VERTICAL;
+	if ( pData->sDisplayText != NULL && pData->sDisplayText[0] != '\0' ) {
+		xui_progress_resolved_t tResolved;
+		xui_proxy pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
+		__xuiProgressResolve(pWidget, pData, &tResolved);
+		iDirection = tResolved.iFillDirection;
+		if ( tResolved.pFont != NULL && pProxy != NULL && pProxy->drawText != NULL ) {
+			if ( __xuiProgressColorAlpha(tResolved.iTextColor) != 0 ) {
+				pNode->sValue = pData->sDisplayText;
+			} else if ( __xuiProgressColorAlpha(tResolved.iFillTextColor) != 0 &&
+			            (pData->bHasFillPatch || __xuiProgressColorAlpha(tResolved.iFillColor) != 0) ) {
+				xui_rect_t tFill = pData->bIndeterminate ?
+					__xuiProgressMarqueeRect(__xuiProgressContentRect(pWidget), pData->fMarqueePhase, iDirection) :
+					__xuiProgressFillRectFromData(pWidget, pData, iDirection);
+				if ( tFill.fW > 0 && tFill.fH > 0 ) pNode->sValue = pData->sDisplayText;
+			}
+		}
+	} else {
+		iDirection = __xuiProgressResolveDirection(pWidget, pData->iFillDirection);
 	}
-	if ( (pData->sDisplayText != NULL) && (pData->sDisplayText[0] != '\0') ) {
-		pNode->sValue = pData->sDisplayText;
+	if ( __xuiProgressDirectionVertical(iDirection) ) {
+		pNode->iState |= XUI_ACCESSIBLE_STATE_VERTICAL;
 	}
 	if ( !pData->bIndeterminate ) {
 		pNode->tRange.iSize = sizeof(pNode->tRange);

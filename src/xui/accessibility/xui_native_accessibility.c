@@ -311,6 +311,11 @@ static xui_widget radio_group_selection(xui_widget group)
 }
 #include "xui_native_accessibility_scroll.inl"
 
+static int progress_has_text_value(const xui_accessible_node_t* node)
+{
+    return node->iRole == XUI_ACCESSIBLE_ROLE_PROGRESS && node->sValue && *node->sValue &&
+        !(node->iState & XUI_ACCESSIBLE_STATE_PROTECTED);
+}
 static HRESULT STDMETHODCALLTYPE options(IRawElementProviderSimple* p, enum ProviderOptions* out)
 { (void)p; if (!out) return E_POINTER;
     *out = ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading; return S_OK; }
@@ -323,7 +328,8 @@ static HRESULT STDMETHODCALLTYPE patterns(IRawElementProviderSimple* p, PATTERNI
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
     hr = read_node(n, &a);
     if (SUCCEEDED(hr)) {
-        if (id == UIA_ValuePatternId && a.iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX && a.sValue && !(a.iState & XUI_ACCESSIBLE_STATE_PROTECTED))
+        if (id == UIA_ValuePatternId && (progress_has_text_value(&a) ||
+            (a.iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX && a.sValue && !(a.iState & XUI_ACCESSIBLE_STATE_PROTECTED))))
             hr = native_query(n, &IID_IValueProvider, (void**)out);
         else if (id == UIA_InvokePatternId && (a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE)))
             hr = native_query(n, &IID_IInvokeProvider, (void**)out);
@@ -524,6 +530,8 @@ static HRESULT act(native_node* n, int action, const void* data)
     xui_accessible_node_t a; HRESULT hr = read_node(n, &a);
     if (FAILED(hr)) return hr;
     if (a.iState & XUI_ACCESSIBLE_STATE_DISABLED) return (HRESULT)UIA_E_ELEMENTNOTENABLED;
+    if (action == XUI_ACCESSIBLE_ACTION_SET_VALUE && a.iRole == XUI_ACCESSIBLE_ROLE_PROGRESS)
+        return (HRESULT)UIA_E_INVALIDOPERATION;
     return action_result(xuiWidgetPerformAccessibleAction(n->widget, n->id, action, data));
 }
 static HRESULT STDMETHODCALLTYPE set_focus(IRawElementProviderFragment* p)
@@ -588,6 +596,8 @@ static HRESULT STDMETHODCALLTYPE get_value(IValueProvider* p, BSTR* out)
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
     hr = read_node(n, &a);
     if (SUCCEEDED(hr) && (a.iState & XUI_ACCESSIBLE_STATE_PROTECTED)) hr = E_ACCESSDENIED;
+    if (SUCCEEDED(hr) && a.iRole == XUI_ACCESSIBLE_ROLE_PROGRESS && !progress_has_text_value(&a))
+        hr = (HRESULT)UIA_E_NOTSUPPORTED;
     if (SUCCEEDED(hr)) { *out = wide(a.sValue); if (!*out) hr = E_OUTOFMEMORY; }
     return native_end(context, hr);
 }
@@ -597,7 +607,9 @@ static HRESULT STDMETHODCALLTYPE value_readonly(IValueProvider* p, BOOL* out)
     if (!out) return E_POINTER;
     *out = TRUE;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
-    hr = read_node(n, &a); if (SUCCEEDED(hr)) *out = !(a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE));
+    hr = read_node(n, &a);
+    if (SUCCEEDED(hr)) *out = a.iRole == XUI_ACCESSIBLE_ROLE_PROGRESS ||
+        !(a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE));
     return native_end(context, hr);
 }
 static HRESULT STDMETHODCALLTYPE set_value(IValueProvider* p, LPCWSTR value)
@@ -673,7 +685,8 @@ static HRESULT STDMETHODCALLTYPE range_readonly(IRangeValueProvider* p, BOOL* ou
     *out = TRUE;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
     hr = read_node(n, &a);
-    if (SUCCEEDED(hr)) *out = !(a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE));
+    if (SUCCEEDED(hr)) *out = a.iRole == XUI_ACCESSIBLE_ROLE_PROGRESS ||
+        !(a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE));
     return native_end(context, hr);
 }
 static HRESULT STDMETHODCALLTYPE range_max(IRangeValueProvider* p, double* out)
@@ -1024,6 +1037,14 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
         node->radio_selection_before = 0;
         if (default_radio)
             raise_radio_selection(node, accessible.iState, selection_before);
+        else if (accessible.iRole == XUI_ACCESSIBLE_ROLE_PROGRESS) {
+            /* Consume the borrowed text before raising an event that could invalidate it. */
+            if (progress_has_text_value(&accessible))
+                raise_text_property(node, UIA_ValueValuePropertyId, accessible.sValue);
+            if (node->bridge->context && node->widget && xuiInternalWidgetIsValid(node->widget) &&
+                accessible.tRange.iSize >= sizeof(accessible.tRange))
+                raise_double_property(node, UIA_RangeValueValuePropertyId, accessible.tRange.fValue);
+        }
         else if (accessible.tRange.iSize >= sizeof(accessible.tRange))
             raise_double_property(node, UIA_RangeValueValuePropertyId, accessible.tRange.fValue);
         else if (!(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED))

@@ -20,6 +20,8 @@ enum { MAKE_RADIOS=WM_APP+30, RADIO_SERVER_STATE, RADIO_ENABLE_GROUP, RADIO_MOVE
 enum { MAKE_SCROLL_VIEW=WM_APP+50, SCROLL_SERVER_ENABLE, SCROLL_SERVER_NARROW,
     SCROLL_SERVER_CHANGE_COUNT, SCROLL_SERVER_DESTROY_ON_CHANGE };
 enum { MAKE_NESTED_SCROLL=WM_APP+60, NESTED_SCROLL_RESET, NESTED_SCROLL_CHANGE_COUNT };
+enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PROGRESS_TEXT_STYLE };
+enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY };
 enum { NESTED_KEEP, NESTED_MOVE_TARGET, NESTED_DESTROY_TARGET };
 enum { GROUP_FIRST, GROUP_SECOND, GROUP_CARD, STANDALONE, READONLY, PROBE_COUNT };
 typedef struct probe_data {
@@ -32,6 +34,7 @@ typedef struct probe_data {
     int scroll_changes, scroll_destroy_on_change;
     xui_widget outer_scroll, inner_scroll, nested_target;
     int outer_changes, inner_changes, nested_action;
+    xui_widget progress;
 } probe_data;
 static const char markdown[]="# \xe6\xa0\x87\xe9\xa2\x98\n\n- [ ] todo\n\n[go](https://example.invalid)\n\n| A | B |\n| - | - |\n| x | y |\n";
 typedef struct role_probe { const char* name; int role; int control_type; } role_probe;
@@ -66,7 +69,7 @@ typedef struct uia_event_probe {
     IUIAutomationEventHandler event;
     IUIAutomationPropertyChangedEventHandler property;
     LONG refs,selection_events,range_events,expand_events,radio_selected,radio_removed;
-    LONG radio_property_on,radio_property_off;
+    LONG radio_property_on,radio_property_off,progress_text_events,progress_range_events;
 } uia_event_probe;
 #define EVENT_PROBE(type,member,value) ((uia_event_probe*)((char*)(value)-offsetof(uia_event_probe,member)))
 static HRESULT STDMETHODCALLTYPE event_probe_query(IUIAutomationEventHandler* value,REFIID iid,void** out)
@@ -103,6 +106,10 @@ static HRESULT STDMETHODCALLTYPE property_probe_event(IUIAutomationPropertyChang
     uia_event_probe* probe=EVENT_PROBE(IUIAutomationPropertyChangedEventHandler,property,value);(void)sender;
     if(property_id==UIA_RangeValueValuePropertyId && new_value.vt==VT_R8)
         InterlockedIncrement(&probe->range_events);
+    if(property_id==UIA_RangeValueValuePropertyId && new_value.vt==VT_R8 && new_value.dblVal==60.0)
+        InterlockedIncrement(&probe->progress_range_events);
+    if(property_id==UIA_ValueValuePropertyId && new_value.vt==VT_BSTR && new_value.bstrVal &&
+        !wcscmp(new_value.bstrVal,L"50%")) InterlockedIncrement(&probe->progress_text_events);
     if(property_id==UIA_ExpandCollapseExpandCollapseStatePropertyId && new_value.vt==VT_I4)
         InterlockedIncrement(&probe->expand_events);
     if(property_id==UIA_SelectionItemIsSelectedPropertyId && new_value.vt==VT_BOOL)
@@ -430,6 +437,29 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         data->nested_action=(int)wp;
         return XUI_OK;
     case NESTED_SCROLL_CHANGE_COUNT: return wp ? data->outer_changes : data->inner_changes;
+    case MAKE_PROGRESS: {
+        const xui_progress_desc_t desc={.iSize=sizeof(desc),.fMin=10,.fMax=110,.fValue=35};
+        CHECK(xuiProgressCreate(data->context,&data->progress,&desc)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(data->progress,"Native progress")==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->radio_root,data->progress)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->progress,(xui_rect_t){360,20,200,24})==XUI_OK);
+        return xuiLayout(data->context);
+    }
+    case PROGRESS_MODE: return xuiProgressSetIndeterminate(data->progress,(int)wp);
+    case PROGRESS_TEXT: return xuiProgressSetTextTemplate(data->progress,wp ? "%1.0f%%" : "");
+    case PROGRESS_VALUE:
+        CHECK(xuiProgressSetValue(data->progress,(float)wp)==XUI_OK);
+        return xuiUpdate(data->context,0);
+    case PROGRESS_TEXT_STYLE: {
+        const xui_style_property_t props[]={
+            {.iSize=sizeof(props[0]),.sName="progress.text_color",
+                .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=0}},
+            {.iSize=sizeof(props[0]),.sName="progress.fill_text_color",
+                .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=0}}
+        };
+        if(wp==PROGRESS_TEXT_DEFAULT) return xuiWidgetSetInlineStyle(data->progress,NULL,0);
+        return xuiWidgetSetInlineStyle(data->progress,props,wp==PROGRESS_TEXT_HIDDEN ? 2 : 1);
+    }
     case GET_MATRIX_CLOSED: return data->matrix_closed;
     case GET_CALLBACKS: CHECK(xuiUpdate(data->context,0)==XUI_OK); return data->callbacks;
     case DESTROY_EDITOR: xuiWidgetDestroy(data->editor); data->editor=NULL; return 0;
@@ -777,6 +807,94 @@ static void nested_scroll_cases(IUIAutomation* client,IUIAutomationElement* host
     IUIAutomationScrollItemPattern_Release(item);IUIAutomationElement_Release(target);
     puts("Actual UIA nested scrolling: both views reveal, oversized bounds stay clipped, callback move/destruction stops propagation");
 }
+static void progress_patterns(IUIAutomationElement* element,int numeric,const wchar_t* text,
+    double number)
+{
+    IUIAutomationValuePattern* value=NULL;
+    IUIAutomationRangeValuePattern* range=NULL;
+    BOOL readonly=FALSE;
+    BSTR current=NULL;
+    double minimum=0,maximum=0,actual=0;
+    HR(IUIAutomationElement_GetCurrentPattern(element,UIA_ValuePatternId,(IUnknown**)&value));
+    HR(IUIAutomationElement_GetCurrentPattern(element,UIA_RangeValuePatternId,(IUnknown**)&range));
+    CHECK((value!=NULL)==(text!=NULL) && (range!=NULL)==numeric);
+    if(value) {
+        HR(IUIAutomationValuePattern_get_CurrentIsReadOnly(value,&readonly));CHECK(readonly);
+        CHECK(FAILED(IUIAutomationValuePattern_SetValue(value,L"client edit")));
+        HR(IUIAutomationValuePattern_get_CurrentValue(value,&current));
+        CHECK(current && !wcscmp(current,text));SysFreeString(current);
+        IUIAutomationValuePattern_Release(value);
+    }
+    if(range) {
+        readonly=FALSE;
+        HR(IUIAutomationRangeValuePattern_get_CurrentIsReadOnly(range,&readonly));CHECK(readonly);
+        CHECK(FAILED(IUIAutomationRangeValuePattern_SetValue(range,100.0)));
+        HR(IUIAutomationRangeValuePattern_get_CurrentMinimum(range,&minimum));
+        HR(IUIAutomationRangeValuePattern_get_CurrentMaximum(range,&maximum));
+        HR(IUIAutomationRangeValuePattern_get_CurrentValue(range,&actual));
+        CHECK(minimum==10.0 && maximum==110.0 && actual==number);
+        IUIAutomationRangeValuePattern_Release(range);
+    }
+}
+static void progress_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    PROPERTYID properties[]={UIA_ValueValuePropertyId,UIA_RangeValueValuePropertyId};
+    IUIAutomationElement* element;
+    IUIAutomationValuePattern* before=NULL;
+    uia_event_probe events={0};
+    CONTROLTYPEID type=0;
+    BSTR hidden=NULL;
+    DWORD started;
+    LONG text_events,range_events;
+    events.property.lpVtbl=&property_probe_vtbl;events.event.lpVtbl=&event_probe_vtbl;events.refs=1;
+    CHECK(SendMessageW(window,MAKE_PROGRESS,0,0)==XUI_OK);
+    element=by_name(client,host,L"Native progress");
+    HR(IUIAutomationElement_get_CurrentControlType(element,&type));CHECK(type==UIA_ProgressBarControlTypeId);
+    progress_patterns(element,1,NULL,35.0);
+    CHECK(SendMessageW(window,PROGRESS_MODE,1,0)==XUI_OK);
+    progress_patterns(element,0,NULL,0.0);
+    CHECK(SendMessageW(window,PROGRESS_MODE,0,0)==XUI_OK);
+    CHECK(SendMessageW(window,PROGRESS_TEXT,1,0)==XUI_OK);
+    SendMessageW(window,GET_CALLBACKS,0,0);
+    HR(IUIAutomationElement_GetCurrentPattern(element,UIA_ValuePatternId,(IUnknown**)&before));
+    if(before) progress_patterns(element,1,L"25%",35.0);
+    HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client,element,TreeScope_Element,
+        NULL,&events.property,properties,(int)(sizeof(properties)/sizeof(properties[0]))));
+    CHECK(SendMessageW(window,PROGRESS_VALUE,60,0)==XUI_OK);
+    started=GetTickCount();
+    do {
+        text_events=InterlockedCompareExchange(&events.progress_text_events,0,0);
+        range_events=InterlockedCompareExchange(&events.progress_range_events,0,0);
+        if(text_events && range_events) break;
+        Sleep(10);
+    } while(GetTickCount()-started<3000);
+    HR(IUIAutomation_RemovePropertyChangedEventHandler(client,element,&events.property));
+    printf("Actual UIA Progress: initial Value %s; server update text events %ld, range events %ld\n",
+        before ? "present" : "missing",(long)text_events,(long)range_events);
+    fflush(stdout);
+    CHECK(before && text_events==1 && range_events==1);
+    progress_patterns(element,1,L"50%",60.0);
+    CHECK(SendMessageW(window,PROGRESS_MODE,1,0)==XUI_OK);
+    progress_patterns(element,0,L"50%",0.0);
+    CHECK(SendMessageW(window,PROGRESS_MODE,0,0)==XUI_OK);
+    CHECK(SendMessageW(window,PROGRESS_TEXT_STYLE,PROGRESS_TEXT_HIDDEN,0)==XUI_OK);
+    progress_patterns(element,1,NULL,60.0);
+    (void)IUIAutomationValuePattern_get_CurrentValue(before,&hidden);
+    CHECK(!hidden || !*hidden);SysFreeString(hidden);
+    IUIAutomationValuePattern_Release(before);
+    CHECK(SendMessageW(window,PROGRESS_TEXT_STYLE,PROGRESS_TEXT_FILL_ONLY,0)==XUI_OK);
+    CHECK(SendMessageW(window,PROGRESS_VALUE,110,0)==XUI_OK);
+    progress_patterns(element,1,L"100%",110.0);
+    CHECK(SendMessageW(window,PROGRESS_VALUE,10,0)==XUI_OK);
+    progress_patterns(element,1,NULL,10.0);
+    CHECK(SendMessageW(window,PROGRESS_TEXT_STYLE,PROGRESS_TEXT_DEFAULT,0)==XUI_OK);
+    CHECK(SendMessageW(window,PROGRESS_VALUE,60,0)==XUI_OK);
+    progress_patterns(element,1,L"50%",60.0);
+    CHECK(SendMessageW(window,PROGRESS_TEXT,0,0)==XUI_OK);
+    progress_patterns(element,1,NULL,60.0);
+    IUIAutomationElement_Release(element);
+    puts("Actual UIA Progress: numeric, text-only, simultaneous, silent and hidden-text modes passed");
+}
 static void role_matrix_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window_handle)
 {
     IUIAutomationElement *root=by_name(client,host,L"Role matrix"),*focused=NULL;
@@ -1070,6 +1188,7 @@ static DWORD WINAPI client_thread(void* user)
     clipped_tree_cases(client,host,data->window);
     scroll_view_cases(client,host,data->window);
     nested_scroll_cases(client,host,data->window);
+    progress_cases(client,host,data->window);
     CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
     stale=IUIAutomationElement_get_CurrentName(document,&text); CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE); if(text)SysFreeString(text);
     puts("Actual UIA: user callback retained; destroyed widget/context unavailable; recreation has a new identity passed"); fflush(stdout);
