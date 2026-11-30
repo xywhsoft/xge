@@ -343,7 +343,7 @@ static HRESULT STDMETHODCALLTYPE patterns(IRawElementProviderSimple* p, PATTERNI
         else if (id == UIA_ScrollPatternId && scroll_container(n))
             hr = native_query(n, &IID_IScrollProvider, (void**)out);
         else if (id == UIA_ScrollItemPatternId &&
-            ((a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW)) || scroll_parent(n, NULL)))
+            ((a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW)) || scroll_parent(n)))
             hr = native_query(n, &IID_IScrollItemProvider, (void**)out);
         else if (id == UIA_TextPatternId && text_pattern_supported(n))
             hr = native_query(n, &IID_ITextProvider, (void**)out);
@@ -379,7 +379,7 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
     case UIA_IsEnabledPropertyId: out->vt = VT_BOOL; out->boolVal = (a.iState & XUI_ACCESSIBLE_STATE_DISABLED) ? VARIANT_FALSE : VARIANT_TRUE; break;
     case UIA_IsOffscreenPropertyId: {
         int offscreen = !IsWindowVisible(n->bridge->window) || (a.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN);
-        if (!offscreen && scroll_parent(n, NULL)) {
+        if (!offscreen && scroll_parent(n)) {
             xui_rect_t visible = xuiInternalRectIntersect(a.tBounds,
                 xuiInternalWidgetVisibleWorldRect(n->widget, xuiWidgetGetWorldRect(n->widget)));
             offscreen = visible.fW <= 0 || visible.fH <= 0;

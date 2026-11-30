@@ -16,24 +16,35 @@ static const xui_internal_accessible_scroll_t* scroll_adapter(xui_widget widget)
 static const xui_internal_accessible_scroll_t* scroll_container(native_node* node)
 { return !node->host && node->id == 1 ? scroll_adapter(node->widget) : NULL; }
 
-static const xui_internal_accessible_scroll_t* scroll_parent(native_node* node, xui_widget* owner)
+static int scroll_content_contains(xui_widget owner, const xui_internal_accessible_scroll_t* adapter,
+    xui_widget widget)
 {
-    if (node->host || node->id != 1 || !xuiInternalWidgetIsValid(node->widget)) return NULL;
-    for (xui_widget p = node->widget->pParent; p; p = p->pParent) {
+    xui_widget content = adapter->content(owner);
+    for (xui_widget child = widget->pParent; child && child != owner; child = child->pParent)
+        if (child == content) return 1;
+    return 0;
+}
+
+static const xui_internal_accessible_scroll_t* scroll_owner(xui_widget widget, xui_widget* owner)
+{
+    if (owner) *owner = NULL;
+    if (!xuiInternalWidgetIsValid(widget)) return NULL;
+    for (xui_widget p = widget->pParent; p; p = p->pParent) {
         const xui_internal_accessible_scroll_t* adapter = scroll_adapter(p);
-        if (adapter) {
-            xui_widget content = adapter->content(p);
-            for (xui_widget child = node->widget->pParent; child && child != p; child = child->pParent) {
-                if (child == content) { if (owner) *owner = p; return adapter; }
-            }
+        if (adapter && scroll_content_contains(p, adapter, widget)) {
+            if (owner) *owner = p;
+            return adapter;
         }
     }
     return NULL;
 }
 
+static const xui_internal_accessible_scroll_t* scroll_parent(native_node* node)
+{ return !node->host && node->id == 1 ? scroll_owner(node->widget, NULL) : NULL; }
+
 static xui_rect_t scroll_item_bounds(native_node* node, xui_rect_t bounds)
 {
-    if (!scroll_parent(node, NULL)) return bounds;
+    if (!scroll_parent(node)) return bounds;
     return xuiInternalRectIntersect(bounds, xuiInternalWidgetVisibleWorldRect(node->widget,
         xuiWidgetGetWorldRect(node->widget)));
 }
@@ -89,15 +100,44 @@ static HRESULT scroll_action_allowed(xui_widget widget)
 
 static HRESULT scroll_reveal(native_node* node)
 {
-    xui_widget owner = NULL;
-    const xui_internal_accessible_scroll_t* adapter = scroll_parent(node, &owner);
+    if (node->host || node->id != 1) return (HRESULT)UIA_E_NOTSUPPORTED;
+    xui_widget target = node->widget, owner;
+    const xui_internal_accessible_scroll_t* adapter = scroll_owner(target, &owner);
     if (!adapter) return (HRESULT)UIA_E_NOTSUPPORTED;
-    HRESULT hr = scroll_action_allowed(node->widget);
-    if (SUCCEEDED(hr)) hr = scroll_action_allowed(owner);
+    HRESULT hr = scroll_action_allowed(target);
     if (FAILED(hr)) return hr;
-    owner->bAccessibleActionActive = 1;
-    hr = action_result(adapter->reveal(owner, node->widget));
-    owner->bAccessibleActionActive = 0;
+    xui_context context = target->pContext;
+    target->bAccessibleActionActive = 1;
+    while (adapter) {
+        hr = scroll_action_allowed(owner);
+        if (FAILED(hr)) break;
+        xui_widget next_owner, current_owner;
+        (void)scroll_owner(owner, &next_owner);
+        owner->bAccessibleActionActive = 1;
+        int result = adapter->reveal(owner, target);
+        owner->bAccessibleActionActive = 0;
+        /* An inner change callback may destroy or move the target or its container. */
+        if (xuiInternalContextDestroyPending(context) || !xuiInternalWidgetIsValid(target) ||
+            !xuiInternalWidgetIsValid(owner)) {
+            hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+            break;
+        }
+        hr = result == XUI_ERROR_INVALID_STATE ? (HRESULT)UIA_E_INVALIDOPERATION : action_result(result);
+        if (FAILED(hr)) break;
+        const xui_internal_accessible_scroll_t* next_adapter = scroll_owner(owner, &current_owner);
+        if (current_owner != next_owner || !scroll_content_contains(owner, adapter, target)) {
+            hr = (HRESULT)UIA_E_INVALIDOPERATION;
+            break;
+        }
+        if (next_adapter && !xuiInternalAccessibilityCanAct(target)) {
+            hr = xuiWidgetGetEffectiveEnabled(target) ? (HRESULT)UIA_E_INVALIDOPERATION :
+                (HRESULT)UIA_E_ELEMENTNOTENABLED;
+            break;
+        }
+        owner = next_owner;
+        adapter = next_adapter;
+    }
+    target->bAccessibleActionActive = 0;
     return hr;
 }
 

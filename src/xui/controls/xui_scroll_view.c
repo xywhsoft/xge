@@ -246,7 +246,7 @@ static int __xuiScrollViewContentMeasure(xui_widget pWidget, xui_vec2_t tConstra
 	return XUI_OK;
 }
 
-static int __xuiScrollViewChildRect(xui_widget pContent, xui_widget pChild, xui_rect_t* pRect)
+static int __xuiScrollViewChildRect(xui_widget pContent, xui_widget pChild, int bClip, xui_rect_t* pRect)
 {
 	xui_widget pScan;
 	xui_rect_t tRect = xuiWidgetGetRect(pChild);
@@ -254,6 +254,10 @@ static int __xuiScrollViewChildRect(xui_widget pContent, xui_widget pChild, xui_
 	tRect.fY = 0.0f;
 	for ( pScan = pChild; pScan != NULL && pScan != pContent; pScan = xuiWidgetGetParent(pScan) ) {
 		xui_rect_t tLocal = xuiWidgetGetRect(pScan);
+		if ( bClip && pScan != pChild &&
+		     (pScan->tLayout.iOverflow == XUI_OVERFLOW_HIDDEN || pScan->tLayout.iOverflow == XUI_OVERFLOW_CLIP) ) {
+			tRect = xuiInternalRectIntersect(tRect, (xui_rect_t){0, 0, tLocal.fW, tLocal.fH});
+		}
 		tRect.fX += tLocal.fX;
 		tRect.fY += tLocal.fY;
 	}
@@ -270,7 +274,7 @@ static int __xuiScrollViewFocus(xui_widget pWidget, const xui_event_t* pEvent, v
 	/* Bubble after any nested view has revealed the same focused descendant. */
 	if ( pEvent->iPhase != XUI_EVENT_PHASE_BUBBLE || !xuiInternalWidgetIsValid(pChild) ||
 	     xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pChild ||
-	     !__xuiScrollViewChildRect(pData->pContent, pChild, &tRect) )
+	     !__xuiScrollViewChildRect(pData->pContent, pChild, 0, &tRect) )
 		return XUI_OK;
 	return xuiScrollViewEnsureRectVisible(pWidget, tRect);
 }
@@ -400,19 +404,42 @@ static int __xuiScrollViewAccessibleNode(xui_widget pWidget, xui_accessible_node
 	return XUI_OK;
 }
 
+static void __xuiScrollViewAccessibleFitAxis(int* pStart, int* pSize, int iViewport, float fOffset)
+{
+	if ( *pSize <= iViewport ) return;
+	/* Keep a viewport-sized slice of an oversized item to avoid alternating between its edges. */
+	int iOffset = -xuiInternalSnapPixel(-fOffset);
+	int64_t iLast = (int64_t)*pStart + *pSize - iViewport;
+	if ( iOffset > *pStart ) *pStart = iOffset < iLast ? iOffset : (int)iLast;
+	*pSize = iViewport;
+}
+
 static int __xuiScrollViewAccessibleScrollTo(xui_widget pWidget, xui_widget pChild, float fX, float fY)
 {
 	xui_scroll_view_data_t* pData = __xuiScrollViewGetData(pWidget);
-	float fOldX, fOldY, fNewX, fNewY;
+	xui_scroll_model_t tOld;
+	float fNewX, fNewY;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
-	int iRet = xuiScrollViewGetOffset(pWidget, &fOldX, &fOldY);
-	if ( iRet == XUI_OK ) iRet = pChild ? xuiScrollViewEnsureChildVisible(pWidget, pChild) :
-		xuiScrollViewSetOffset(pWidget, fX, fY);
+	int iRet = xuiScrollViewGetScrollSnapshot(pWidget, &tOld);
+	if ( iRet == XUI_OK && pChild ) {
+		xui_rect_t tRect;
+		/* An outer view only needs to reveal the pixels visible inside an inner view. */
+		if ( !__xuiScrollViewChildRect(pData->pContent, pChild, 1, &tRect) ) iRet = XUI_ERROR_INVALID_ARGUMENT;
+		else if ( tRect.fW <= 0 || tRect.fH <= 0 || tOld.tViewportRect.fW <= 0 || tOld.tViewportRect.fH <= 0 )
+			iRet = XUI_ERROR_INVALID_STATE;
+		else {
+			__xuiScrollViewAccessibleFitAxis(&tRect.fX, &tRect.fW, tOld.tViewportRect.fW, tOld.fScrollX);
+			__xuiScrollViewAccessibleFitAxis(&tRect.fY, &tRect.fH, tOld.tViewportRect.fH, tOld.fScrollY);
+			iRet = xuiScrollViewEnsureRectVisible(pWidget, tRect);
+		}
+	} else if ( iRet == XUI_OK ) {
+		iRet = xuiScrollViewSetOffset(pWidget, fX, fY);
+	}
 	/* Programmatic setters are silent; assistive scrolling is user input. */
 	if ( iRet == XUI_OK && __xuiScrollViewAlive(pWidget, pData, pContext) &&
-	     xuiScrollViewGetOffset(pWidget, &fNewX, &fNewY) == XUI_OK && (fOldX != fNewX || fOldY != fNewY) ) {
+	     xuiScrollViewGetOffset(pWidget, &fNewX, &fNewY) == XUI_OK && (tOld.fScrollX != fNewX || tOld.fScrollY != fNewY) ) {
 		__xuiScrollViewNotifyOffset(pWidget, pData, fNewX, fNewY);
 	}
 	xuiInternalOperationLeave(pContext);
@@ -691,7 +718,7 @@ XUI_API int xuiScrollViewEnsureChildVisible(xui_widget pWidget, xui_widget pChil
 	xui_rect_t tContentRect;
 
 	if ( pData == NULL || !xuiInternalWidgetIsValid(pChild) ||
-	     !__xuiScrollViewChildRect(pData->pContent, pChild, &tContentRect) ) {
+	     !__xuiScrollViewChildRect(pData->pContent, pChild, 0, &tContentRect) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	return xuiScrollViewEnsureRectVisible(pWidget, tContentRect);

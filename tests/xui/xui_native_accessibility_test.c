@@ -19,6 +19,8 @@ enum { MAKE_RADIOS=WM_APP+30, RADIO_SERVER_STATE, RADIO_ENABLE_GROUP, RADIO_MOVE
     RADIO_DESTROY_SECOND, RADIO_ROUND_TRIP, MAKE_CLIPPED_TREE };
 enum { MAKE_SCROLL_VIEW=WM_APP+50, SCROLL_SERVER_ENABLE, SCROLL_SERVER_NARROW,
     SCROLL_SERVER_CHANGE_COUNT, SCROLL_SERVER_DESTROY_ON_CHANGE };
+enum { MAKE_NESTED_SCROLL=WM_APP+60, NESTED_SCROLL_RESET, NESTED_SCROLL_CHANGE_COUNT };
+enum { NESTED_KEEP, NESTED_MOVE_TARGET, NESTED_DESTROY_TARGET };
 enum { GROUP_FIRST, GROUP_SECOND, GROUP_CARD, STANDALONE, READONLY, PROBE_COUNT };
 typedef struct probe_data {
     HWND window; xui_context context; xui_widget editor, matrix; xui_document document;
@@ -28,6 +30,8 @@ typedef struct probe_data {
     int group_changes, standalone_changes;
     xui_widget scroll_view;
     int scroll_changes, scroll_destroy_on_change;
+    xui_widget outer_scroll, inner_scroll, nested_target;
+    int outer_changes, inner_changes, nested_action;
 } probe_data;
 static const char markdown[]="# \xe6\xa0\x87\xe9\xa2\x98\n\n- [ ] todo\n\n[go](https://example.invalid)\n\n| A | B |\n| - | - |\n| x | y |\n";
 typedef struct role_probe { const char* name; int role; int control_type; } role_probe;
@@ -229,6 +233,22 @@ static void native_scroll_changed(xui_widget widget,float x,float y,void* user)
         xuiWidgetDestroy(widget);
     }
 }
+static void native_nested_scroll_changed(xui_widget widget,float x,float y,void* user)
+{
+    probe_data* data=user;(void)x;(void)y;
+    if (widget==data->outer_scroll) ++data->outer_changes;
+    else {
+        CHECK(widget==data->inner_scroll);
+        ++data->inner_changes;
+        if(data->nested_action==NESTED_MOVE_TARGET) {
+            CHECK(xuiWidgetRemoveFromParent(data->nested_target)==XUI_OK);
+            CHECK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(data->outer_scroll),data->nested_target)==XUI_OK);
+        } else if(data->nested_action==NESTED_DESTROY_TARGET) {
+            xuiWidgetDestroy(data->nested_target);
+            data->nested_target=NULL;
+        }
+    }
+}
 static void make_radios(probe_data* data)
 {
     xui_radio_desc_t desc={0};
@@ -375,6 +395,41 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         return xuiLayout(data->context);
     case SCROLL_SERVER_CHANGE_COUNT: return data->scroll_changes;
     case SCROLL_SERVER_DESTROY_ON_CHANGE: data->scroll_destroy_on_change=1;return XUI_OK;
+    case MAKE_NESTED_SCROLL: {
+        const xui_scroll_view_desc_t desc={.iSize=sizeof(desc),.fContentWidth=1000,
+            .fContentHeight=1000,.iPolicyX=XUI_SCROLLBAR_POLICY_HIDDEN,.iPolicyY=XUI_SCROLLBAR_POLICY_HIDDEN};
+        xui_widget wide=NULL;
+        CHECK(xuiScrollViewCreate(data->context,&data->outer_scroll,&desc)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(data->outer_scroll,"Outer native scroll view")==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->radio_root,data->outer_scroll)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->outer_scroll,(xui_rect_t){260,140,180,140})==XUI_OK);
+        CHECK(xuiScrollViewCreate(data->context,&data->inner_scroll,&desc)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(data->inner_scroll,"Inner native scroll view")==XUI_OK);
+        CHECK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(data->outer_scroll),data->inner_scroll)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->inner_scroll,(xui_rect_t){500,520,220,160})==XUI_OK);
+        CHECK(xuiWidgetCreate(data->context,&data->nested_target)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(data->nested_target,"Nested scroll target")==XUI_OK);
+        CHECK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(data->inner_scroll),data->nested_target)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->nested_target,(xui_rect_t){480,530,70,24})==XUI_OK);
+        CHECK(xuiWidgetCreate(data->context,&wide)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(wide,"Oversized scroll target")==XUI_OK);
+        CHECK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(data->inner_scroll),wide)==XUI_OK);
+        CHECK(xuiWidgetSetRect(wide,(xui_rect_t){230,300,400,300})==XUI_OK);
+        CHECK(xuiScrollViewSetChange(data->inner_scroll,native_nested_scroll_changed,data)==XUI_OK);
+        CHECK(xuiScrollViewSetChange(data->outer_scroll,native_nested_scroll_changed,data)==XUI_OK);
+        return xuiLayout(data->context);
+    }
+    case NESTED_SCROLL_RESET:
+        if(data->nested_action==NESTED_MOVE_TARGET) {
+            CHECK(xuiWidgetRemoveFromParent(data->nested_target)==XUI_OK);
+            CHECK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(data->inner_scroll),data->nested_target)==XUI_OK);
+        }
+        CHECK(xuiScrollViewSetOffset(data->inner_scroll,0,0)==XUI_OK);
+        CHECK(xuiScrollViewSetOffset(data->outer_scroll,0,0)==XUI_OK);
+        data->inner_changes=data->outer_changes=0;
+        data->nested_action=(int)wp;
+        return XUI_OK;
+    case NESTED_SCROLL_CHANGE_COUNT: return wp ? data->outer_changes : data->inner_changes;
     case GET_MATRIX_CLOSED: return data->matrix_closed;
     case GET_CALLBACKS: CHECK(xuiUpdate(data->context,0)==XUI_OK); return data->callbacks;
     case DESTROY_EDITOR: xuiWidgetDestroy(data->editor); data->editor=NULL; return 0;
@@ -682,6 +737,46 @@ static void scroll_view_cases(IUIAutomation* client,IUIAutomationElement* host,H
     IUIAutomationScrollPattern_Release(scroll);IUIAutomationElement_Release(view);
     puts("Actual UIA ScrollView: axes, percentages, increments, disabled state, lifetime and scrollbar orientation passed");
 }
+static void nested_scroll_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    IUIAutomationScrollItemPattern *item=NULL,*wide_item=NULL;
+    IUIAutomationElement *target,*wide;
+    RECT bounds;
+    CHECK(SendMessageW(window,MAKE_NESTED_SCROLL,0,0)==XUI_OK);
+    target=by_name(client,host,L"Nested scroll target");
+    wide=by_name(client,host,L"Oversized scroll target");
+    HR(IUIAutomationElement_GetCurrentPattern(target,UIA_ScrollItemPatternId,(IUnknown**)&item));CHECK(item);
+    HR(IUIAutomationElement_GetCurrentPattern(wide,UIA_ScrollItemPatternId,(IUnknown**)&wide_item));CHECK(wide_item);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(target,&bounds));
+    CHECK(bounds.right==bounds.left || bounds.bottom==bounds.top);
+    HR(IUIAutomationScrollItemPattern_ScrollIntoView(item));
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(target,&bounds));
+    CHECK(bounds.right-bounds.left==70 && bounds.bottom-bounds.top==24);
+    HR(IUIAutomationScrollItemPattern_ScrollIntoView(item));
+    CHECK(SendMessageW(window,NESTED_SCROLL_CHANGE_COUNT,0,0)==1);
+    CHECK(SendMessageW(window,NESTED_SCROLL_CHANGE_COUNT,1,0)==1);
+
+    CHECK(SendMessageW(window,NESTED_SCROLL_RESET,NESTED_KEEP,0)==XUI_OK);
+    HR(IUIAutomationScrollItemPattern_ScrollIntoView(wide_item));
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(wide,&bounds));
+    CHECK(bounds.right-bounds.left==180 && bounds.bottom-bounds.top==140);
+    HR(IUIAutomationScrollItemPattern_ScrollIntoView(wide_item));
+    CHECK(SendMessageW(window,NESTED_SCROLL_CHANGE_COUNT,0,0)==1);
+    CHECK(SendMessageW(window,NESTED_SCROLL_CHANGE_COUNT,1,0)==1);
+
+    CHECK(SendMessageW(window,NESTED_SCROLL_RESET,NESTED_MOVE_TARGET,0)==XUI_OK);
+    CHECK(IUIAutomationScrollItemPattern_ScrollIntoView(item)==(HRESULT)UIA_E_INVALIDOPERATION);
+    CHECK(SendMessageW(window,NESTED_SCROLL_CHANGE_COUNT,0,0)==1);
+    CHECK(SendMessageW(window,NESTED_SCROLL_CHANGE_COUNT,1,0)==0);
+
+    CHECK(SendMessageW(window,NESTED_SCROLL_RESET,NESTED_DESTROY_TARGET,0)==XUI_OK);
+    CHECK(IUIAutomationScrollItemPattern_ScrollIntoView(item)==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    CHECK(SendMessageW(window,NESTED_SCROLL_CHANGE_COUNT,0,0)==1);
+    CHECK(SendMessageW(window,NESTED_SCROLL_CHANGE_COUNT,1,0)==0);
+    IUIAutomationScrollItemPattern_Release(wide_item);IUIAutomationElement_Release(wide);
+    IUIAutomationScrollItemPattern_Release(item);IUIAutomationElement_Release(target);
+    puts("Actual UIA nested scrolling: both views reveal, oversized bounds stay clipped, callback move/destruction stops propagation");
+}
 static void role_matrix_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window_handle)
 {
     IUIAutomationElement *root=by_name(client,host,L"Role matrix"),*focused=NULL;
@@ -974,6 +1069,7 @@ static DWORD WINAPI client_thread(void* user)
     radio_cases(client,host,data->window);
     clipped_tree_cases(client,host,data->window);
     scroll_view_cases(client,host,data->window);
+    nested_scroll_cases(client,host,data->window);
     CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
     stale=IUIAutomationElement_get_CurrentName(document,&text); CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE); if(text)SysFreeString(text);
     puts("Actual UIA: user callback retained; destroyed widget/context unavailable; recreation has a new identity passed"); fflush(stdout);
