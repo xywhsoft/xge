@@ -4316,13 +4316,12 @@ static void document_toolbar_cases(xui_context context)
     xui_toolbar_desc_t toolbar_desc = {0};
     xui_doc_range_t selection = {0};
     xui_doc_node_info_t info = {0};
-    xui_event_t pointer = {0};
     xui_rect_t item_rect, world;
     xui_widget root = NULL, editor = NULL, toolbar = NULL;
     xui_language custom_language = NULL;
     uint64_t paragraph, leaf, list, count = 0;
     uint32_t common = 0, mixed = 0;
-    int bold, undo, center, separator, bullet, number, task, indent;
+    int bold, undo, center, separator, bullet, number, task, indent, click_x, click_y;
     char english[128];
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
@@ -4370,16 +4369,17 @@ static void document_toolbar_cases(xui_context context)
     item_rect = xuiToolbarGetItemRect(toolbar, bold);
     world = xuiWidgetGetWorldRect(toolbar);
     CHECK(item_rect.fW > 0 && item_rect.fH > 0);
-    pointer.iSize = sizeof(pointer); pointer.pTarget = toolbar;
-    pointer.iPointerId = 51; pointer.iPointerType = XUI_POINTER_TYPE_MOUSE;
-    pointer.iButton = pointer.iButtons = XUI_POINTER_BUTTON_LEFT;
-    pointer.fX = world.fX + item_rect.fX + item_rect.fW * 0.5f;
-    pointer.fY = world.fY + item_rect.fY + item_rect.fH * 0.5f;
-    pointer.iType = XUI_EVENT_POINTER_DOWN;
-    CHECK(xuiDispatchEvent(context, &pointer) == XUI_OK);
-    pointer.iType = XUI_EVENT_POINTER_UP; pointer.iButtons = 0;
-    CHECK(xuiDispatchEvent(context, &pointer) == XUI_OK &&
-        document_toolbar_selections == 1 && xuiToolbarGetItemChecked(toolbar, bold));
+    click_x = (int)(world.fX + item_rect.fX + item_rect.fW * 0.5f);
+    click_y = (int)(world.fY + item_rect.fY + item_rect.fH * 0.5f);
+    /* The router supplies the release hit in pRelated, even during capture. */
+    CHECK(xuiInputPointerDown(context, click_x, click_y, XUI_POINTER_BUTTON_LEFT,
+        XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK);
+    CHECK(xuiGetPointerCapture(context) == toolbar && document_toolbar_selections == 0 &&
+        !xuiToolbarGetItemChecked(toolbar, bold));
+    CHECK(xuiInputPointerUp(context, click_x, click_y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+        xuiDispatchPendingEvents(context) == XUI_OK);
+    CHECK(xuiGetPointerCapture(context) == NULL && document_toolbar_selections == 1 &&
+        xuiToolbarGetItemChecked(toolbar, bold));
     CHECK(xuiDocumentViewGetSelection(editor, &selection) == XUI_OK &&
         xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
         xuiDocumentSnapshotQueryMarks(snapshot, &selection, &common, &mixed) == XUI_OK &&
