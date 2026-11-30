@@ -1844,6 +1844,36 @@ XUI_API int xuiInputPointerWheelEx(xui_context pContext, uint64_t iPointerId, in
 	return iRet;
 }
 
+static void __xuiInputDiscardPendingPress(xui_context pContext, const xui_pointer_state_t* pState)
+{
+	uint32_t iButtons = pState->iPointerButtons;
+	int i;
+
+	/* An earlier release ends the search for that button, preserving completed presses. */
+	for ( i = pContext->iEventCount; i > pContext->iEventRead && iButtons != 0; ) {
+		xui_event_t* pEvent = &pContext->pEvents[--i];
+		if ( pEvent->iPointerId != pState->iPointerId || pEvent->iPointerType != pState->iPointerType ) {
+			continue;
+		}
+		switch ( pEvent->iType ) {
+		case XUI_EVENT_POINTER_UP:
+			iButtons &= ~(uint32_t)pEvent->iButton;
+			break;
+		case XUI_EVENT_POINTER_DOWN:
+		case XUI_EVENT_POINTER_DOUBLE_CLICK:
+		case XUI_EVENT_DRAG_BEGIN:
+		case XUI_EVENT_DRAG_MOVE:
+			if ( (iButtons & (uint32_t)pEvent->iButton) != 0 ) pEvent->iType = XUI_EVENT_NONE;
+			break;
+		case XUI_EVENT_POINTER_MOVE:
+			if ( (iButtons & pEvent->iButtons) != 0 ) pEvent->iType = XUI_EVENT_NONE;
+			break;
+		default:
+			break;
+		}
+	}
+}
+
 static int __xuiInputPointerCancelExOperation(xui_context pContext, uint64_t iPointerId, int iPointerType)
 {
 	xui_pointer_state_t* pState;
@@ -1856,6 +1886,7 @@ static int __xuiInputPointerCancelExOperation(xui_context pContext, uint64_t iPo
 	if ( pState == NULL ) {
 		return XUI_OK;
 	}
+	__xuiInputDiscardPendingPress(pContext, pState);
 	__xuiInputPointerStateLoad(pContext, pState);
 	iRet = xuiSetPointerCaptureEx(pContext, pContext->iInputPointerId, pContext->iInputPointerType, NULL);
 	if ( iRet == XUI_OK ) {
@@ -1868,6 +1899,11 @@ static int __xuiInputPointerCancelExOperation(xui_context pContext, uint64_t iPo
 		iRet = __xuiInputSetHoverWidget(pContext, NULL);
 	}
 	xuiInternalContextPressCancel(pContext);
+	if ( pContext->iPointerButtons != 0 ) {
+		pContext->pLastClickWidget = NULL;
+		pContext->iLastClickButton = 0;
+		pContext->iClickCount = 0;
+	}
 	pContext->iPointerButtons = 0;
 	__xuiInputPointerStateStore(pContext, pState);
 	pState->bDown = 0;
@@ -2507,6 +2543,10 @@ XUI_API int xuiPollEvent(xui_context pContext, xui_event_t* pEvent)
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	memset(pEvent, 0, sizeof(*pEvent));
+	while ( pContext->iEventRead < pContext->iEventCount &&
+	        pContext->pEvents[pContext->iEventRead].iType == XUI_EVENT_NONE ) {
+		pContext->iEventRead++;
+	}
 	if ( pContext->iEventRead >= pContext->iEventCount ) {
 		pContext->iEventRead = 0;
 		pContext->iEventCount = 0;

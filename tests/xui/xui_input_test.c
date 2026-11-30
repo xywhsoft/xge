@@ -854,6 +854,41 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK &&
 		(xuiWidgetGetInputState(pA) & XUI_WIDGET_STATE_ACTIVE) == 0,
 		"last touch release clears shared target active state");
+	{
+		int iDown = 0, iUp = 0, iClick = 0, iDoubleClick = 0, iMove = 0, iPenDown = 0, iLaterDown = 0;
+		const uint64_t iBatchedId = 707;
+		XUI_TEST_CHECK(xuiInputPointerDownEx(pContext, iBatchedId, XUI_POINTER_TYPE_TOUCH, 12, 12,
+			XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiInputPointerUpEx(pContext, iBatchedId, XUI_POINTER_TYPE_TOUCH, 12, 12,
+				XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK, "enqueue a completed touch click");
+		XUI_TEST_CHECK(xuiInputPointerDownEx(pContext, iBatchedId, XUI_POINTER_TYPE_TOUCH, 12, 12,
+			XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiInputPointerMoveEx(pContext, iBatchedId, XUI_POINTER_TYPE_TOUCH, 24, 12,
+				XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiInputPointerDownEx(pContext, iBatchedId, XUI_POINTER_TYPE_PEN, 65, 55,
+				XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK,
+			"enqueue unfinished touch and independent pen with the same id");
+		XUI_TEST_CHECK(xuiInputPointerCancelEx(pContext, iBatchedId, XUI_POINTER_TYPE_TOUCH) == XUI_OK &&
+			xuiInputPointerDownEx(pContext, iBatchedId, XUI_POINTER_TYPE_TOUCH, 12, 12,
+				XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK, "cancel then restart before polling");
+		while ( (iRet = xuiPollEvent(pContext, &tEvent)) == 1 ) {
+			if ( tEvent.iPointerId != iBatchedId ) continue;
+			if ( tEvent.iPointerType == XUI_POINTER_TYPE_PEN && tEvent.iType == XUI_EVENT_POINTER_DOWN ) ++iPenDown;
+			if ( tEvent.iPointerType != XUI_POINTER_TYPE_TOUCH ) continue;
+			if ( tEvent.iType == XUI_EVENT_POINTER_DOWN ) {
+				++iDown;
+				if ( iDown == 2 && tEvent.iClickCount == 1 ) ++iLaterDown;
+			} else if ( tEvent.iType == XUI_EVENT_POINTER_UP ) ++iUp;
+			else if ( tEvent.iType == XUI_EVENT_POINTER_CLICK ) ++iClick;
+			else if ( tEvent.iType == XUI_EVENT_POINTER_DOUBLE_CLICK ) ++iDoubleClick;
+			else if ( tEvent.iType == XUI_EVENT_POINTER_MOVE ) ++iMove;
+		}
+		XUI_TEST_CHECK(iRet == 0 && iDown == 2 && iUp == 1 && iClick == 1 && iDoubleClick == 0 && iMove == 0 &&
+			iLaterDown == 1 && iPenDown == 1, "cancel discards only the unread unfinished touch press and move");
+		XUI_TEST_CHECK(xuiInputPointerCancelEx(pContext, iBatchedId, XUI_POINTER_TYPE_TOUCH) == XUI_OK &&
+			xuiInputPointerCancelEx(pContext, iBatchedId, XUI_POINTER_TYPE_PEN) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "clear batched cancel fixture");
+	}
 	(void)xuiWidgetSetEventHandler(pA, XUI_EVENT_POINTER_DOWN, NULL, NULL);
 	(void)xuiWidgetSetEventHandler(pA, XUI_EVENT_POINTER_MOVE, NULL, NULL);
 	(void)xuiWidgetSetEventHandler(pA, XUI_EVENT_POINTER_UP, NULL, NULL);
