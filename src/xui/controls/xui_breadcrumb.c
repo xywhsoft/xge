@@ -72,6 +72,7 @@ typedef struct xui_breadcrumb_data_t {
 	int iHoverIndex;
 	int iActiveIndex;
 	int iFocusIndex;
+	int iCachedFocusIndex;
 	int iActiveKey;
 	int iClickCount;
 	xui_pointer_owner_t tPointerOwner;
@@ -643,6 +644,21 @@ static int __xuiBreadcrumbVisibleFocus(const xui_breadcrumb_data_t* pData, xui_r
 	return __xuiBreadcrumbStepVisible(tClip, pData, -1, 1);
 }
 
+static int __xuiBreadcrumbLayoutComplete(xui_widget pWidget, xui_rect_t tContent, void* pUser)
+{
+	xui_breadcrumb_data_t* pData = pUser;
+
+	(void)tContent;
+	/* The ancestor clip can change without dirtying the breadcrumb's own cache. */
+	if ( pData->bGeometryValid && !(pWidget->iDirtyFlags & XUI_WIDGET_DIRTY_CACHE) &&
+	     xuiGetFocusWidget(pWidget->pContext) == pWidget && xuiWidgetGetEffectiveEnabled(pWidget) &&
+	     pData->iCachedFocusIndex != __xuiBreadcrumbVisibleFocus(pData,
+		__xuiBreadcrumbVisibleContent(pWidget, xuiWidgetGetWorldRect(pWidget))) ) {
+		return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	}
+	return XUI_OK;
+}
+
 static int __xuiBreadcrumbHitItem(xui_widget pWidget, xui_breadcrumb_data_t* pData,
 	float fX, float fY, int bClickableOnly)
 {
@@ -810,6 +826,7 @@ static int __xuiBreadcrumbCacheRender(xui_widget pWidget, xui_draw_context pDraw
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
+	pData->iCachedFocusIndex = iFocus;
 	return XUI_OK;
 }
 
@@ -917,8 +934,8 @@ static int __xuiBreadcrumbEvent(xui_widget pWidget, const xui_event_t* pEvent, v
 		}
 		if ( pEvent->iKey == XUI_KEY_HOME ) iHit = __xuiBreadcrumbStepVisible(tClip, pData, -1, 1);
 		else if ( pEvent->iKey == XUI_KEY_END ) iHit = __xuiBreadcrumbStepVisible(tClip, pData, pData->iItemCount, -1);
-		else if ( pEvent->iKey == XUI_KEY_LEFT ) iHit = __xuiBreadcrumbStepVisible(tClip, pData, pData->iFocusIndex, -1);
-		else iHit = __xuiBreadcrumbStepVisible(tClip, pData, pData->iFocusIndex, 1);
+		else if ( pEvent->iKey == XUI_KEY_LEFT ) iHit = __xuiBreadcrumbStepVisible(tClip, pData, iFocus, -1);
+		else iHit = __xuiBreadcrumbStepVisible(tClip, pData, iFocus, 1);
 		if ( pData->iActiveKey != 0 ) {
 			pData->iActiveKey = 0;
 			pData->iActiveIndex = -1;
@@ -970,6 +987,8 @@ static int __xuiBreadcrumbEvent(xui_widget pWidget, const xui_event_t* pEvent, v
 				     __xuiBreadcrumbHitItem(pWidget, pData, pEvent->fX, pEvent->fY, 1) != iHit ) {
 					return XUI_EVENT_DISPATCH_STOP;
 				}
+				/* The synchronous focus callback may already have started another press. */
+				if ( pData->tPointerOwner.bActive || pData->iActiveKey != 0 ) return XUI_EVENT_DISPATCH_STOP;
 				__xuiBreadcrumbSetFocusIndex(pWidget, pData, iHit);
 				pData->iActiveIndex = iHit;
 				iRet = xuiInternalPointerOwnerBegin(pContext, pWidget, pEvent,
@@ -1008,7 +1027,10 @@ static int __xuiBreadcrumbEvent(xui_widget pWidget, const xui_event_t* pEvent, v
 		}
 		break;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( !xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
+		/* A queued loss from an earlier press can arrive after capture is reacquired. */
+		if ( pEvent->pTarget != pWidget ||
+		     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pWidget ||
+		     !xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
 		}
 		pData->iActiveIndex = -1;
@@ -1045,6 +1067,7 @@ static void __xuiBreadcrumbDefaults(xui_breadcrumb_data_t* pData)
 	pData->iHoverIndex = -1;
 	pData->iActiveIndex = -1;
 	pData->iFocusIndex = -1;
+	pData->iCachedFocusIndex = -1;
 	pData->bSeparatorMeasureDirty = 1;
 	{
 		int i;
@@ -1345,6 +1368,7 @@ XUI_API xui_widget_type xuiBreadcrumbGetType(xui_context pContext)
 	tDesc.onInit = __xuiBreadcrumbInit;
 	tDesc.onDestroy = __xuiBreadcrumbDestroy;
 	tDesc.onContentMeasure = __xuiBreadcrumbContentMeasure;
+	tDesc.onLayoutComplete = __xuiBreadcrumbLayoutComplete;
 	tDesc.onCacheRender = __xuiBreadcrumbCacheRender;
 	tDesc.onUpdate = __xuiBreadcrumbUpdate;
 	tDesc.onQueryCursor = __xuiBreadcrumbQueryCursor;

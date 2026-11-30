@@ -442,6 +442,210 @@ cleanup:
 	return iFailed;
 }
 
+static int breadcrumb_overflow_navigation(xui_context pContext, xui_widget pRoot)
+{
+	const uint32_t iRingColor = XUI_COLOR_RGBA(18, 52, 86, 255);
+	xui_breadcrumb_item_t arrItems[] = {{"First", 1, 11}, {"Second", 1, 22}, {"Third", 1, 33}};
+	xui_breadcrumb_desc_t tDesc = {.iSize=sizeof(tDesc), .pItems=arrItems, .iItemCount=3,
+		.iActiveTextColor=iRingColor};
+	xui_breadcrumb_test_events_t tClick = {0};
+	xui_accessible_node_t tNode = {.iSize=sizeof(tNode)};
+	xui_widget pClip = NULL, pTrail = NULL;
+	xui_layout_t tLayout;
+	xui_rect_t tFirst, tSecond, tThird;
+	xui_surface pCache;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pClip) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pClip) == XUI_OK &&
+		xuiBreadcrumbCreate(pContext, &pTrail, &tDesc) == XUI_OK &&
+		xuiWidgetAddChild(pClip, pTrail) == XUI_OK, "create overflow navigation fixture");
+	tLayout = xuiWidgetGetLayout(pClip);
+	tLayout.iOverflow = XUI_OVERFLOW_CLIP;
+	XUI_TEST_CHECK(xuiWidgetSetLayout(pClip, &tLayout) == XUI_OK &&
+		xuiWidgetSetRect(pClip, (xui_rect_t){330, 95, 240, 36}) == XUI_OK &&
+		xuiWidgetSetRect(pTrail, (xui_rect_t){0, 0, 240, 36}) == XUI_OK &&
+		xuiBreadcrumbSetClick(pTrail, __xuiBreadcrumbTestClick, &tClick) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiSetFocusWidget(pContext, pTrail) == XUI_OK &&
+		xuiInputKeyDown(pContext, XUI_KEY_END, 0) == XUI_OK, "focus last crumb before clipping");
+
+	tFirst = xuiBreadcrumbGetItemRect(pTrail, 0);
+	tSecond = xuiBreadcrumbGetItemRect(pTrail, 1);
+	tThird = xuiBreadcrumbGetItemRect(pTrail, 2);
+	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK &&
+		(pCache = xuiWidgetGetCacheSurface(pTrail, 0)) != NULL &&
+		xuiTestSurfaceGetLastRectFillColorRect(pCache, iRingColor).fX == tThird.fX,
+		"cache contains focus ring on the third crumb");
+	XUI_TEST_CHECK(tSecond.fW > 4 && tThird.fX > tSecond.fX + 4 &&
+		xuiWidgetSetRect(pClip, (xui_rect_t){330, 95, tSecond.fX + 4, 36}) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "clip third crumb and leave four pixels of second");
+	pCache = xuiWidgetGetCacheSurface(pTrail, 0);
+	BREADCRUMB_REGRESSION(pCache != NULL && xuiTestSurfaceGetLastRectFillOrder(pCache, iRingColor) > 0 &&
+		xuiTestSurfaceGetLastRectFillColorRect(pCache, iRingColor).fX == tFirst.fX,
+		"ancestor-only clipping refreshes the cached ring on the fallback crumb");
+	BREADCRUMB_REGRESSION(xuiWidgetGetAccessibleNode(pTrail, 1, &tNode) == XUI_OK &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED), "clipping falls back to the first visible crumb");
+	tNode = (xui_accessible_node_t){.iSize=sizeof(tNode)};
+	BREADCRUMB_REGRESSION(xuiWidgetGetAccessibleNode(pTrail, 2, &tNode) == XUI_OK &&
+		tNode.tBounds.fW == 4, "partially clipped second crumb is still visible");
+	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){330, 95, 240, 36}) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "expand ancestor with no keyboard navigation");
+	pCache = xuiWidgetGetCacheSurface(pTrail, 0);
+	BREADCRUMB_REGRESSION(pCache != NULL &&
+		xuiTestSurfaceGetLastRectFillColorRect(pCache, iRingColor).fX == tThird.fX,
+		"ancestor expansion restores the cached ring on the original crumb");
+	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){330, 95, tSecond.fX + 4, 36}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "clip to exercise arrow navigation");
+	BREADCRUMB_REGRESSION(xuiInputKeyDown(pContext, XUI_KEY_RIGHT, 0) == XUI_OK &&
+		xuiInputKeyDown(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		xuiInputKeyUp(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		tClick.iClickCount == 1 && tClick.iLastValue == 22,
+		"Right steps from the visible focus to the partially visible second crumb");
+
+	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){330, 95, 240, 36}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiInputKeyDown(pContext, XUI_KEY_END, 0) == XUI_OK &&
+		xuiWidgetSetRect(pClip, (xui_rect_t){330, 95, tSecond.fX + 4, 36}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "restore and clip last crumb again");
+	BREADCRUMB_REGRESSION(xuiInputKeyDown(pContext, XUI_KEY_LEFT, 0) == XUI_OK &&
+		xuiInputKeyDown(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		xuiInputKeyUp(pContext, XUI_KEY_ENTER, 0) == XUI_OK &&
+		tClick.iClickCount == 2 && tClick.iLastValue == 11,
+		"Left does not jump forward from the first visible crumb");
+
+cleanup:
+	if ( pClip != NULL ) xuiWidgetDestroy(pClip);
+	return iFailed;
+}
+
+typedef struct breadcrumb_nested_press_t {
+	xui_event_t tDown;
+	int bArmed;
+	int iDispatch;
+	xui_breadcrumb_test_events_t tClick;
+	int iReplace;
+} breadcrumb_nested_press_t;
+
+static xui_rect_t breadcrumb_press_on_focus(xui_widget pWidget, void* pUser)
+{
+	breadcrumb_nested_press_t* pState = pUser;
+	if ( pState->bArmed ) {
+		pState->bArmed = 0;
+		pState->iDispatch = xuiDispatchEvent(xuiWidgetGetContext(pWidget), &pState->tDown);
+	}
+	return xuiWidgetGetWorldRect(pWidget);
+}
+
+static void breadcrumb_replace_on_click(xui_widget pWidget, int iIndex, int iValue, void* pUser)
+{
+	breadcrumb_nested_press_t* pState = pUser;
+	static const xui_breadcrumb_item_t tReplacement = {"New trail", 1, 99};
+	__xuiBreadcrumbTestClick(pWidget, iIndex, iValue, &pState->tClick);
+	if ( pState->tClick.iClickCount == 1 ) {
+		pState->iReplace = xuiBreadcrumbSetItems(pWidget, &tReplacement, 1);
+	}
+}
+
+static int breadcrumb_nested_press(xui_context pContext, xui_widget pRoot)
+{
+	xui_breadcrumb_item_t arrItems[] = {{"First", 1, 11}, {"Second", 1, 22}};
+	xui_breadcrumb_desc_t tDesc = {.iSize=sizeof(tDesc), .pItems=arrItems, .iItemCount=2};
+	xui_widget pTrail = NULL;
+	breadcrumb_nested_press_t tState = {.bArmed=1, .iDispatch=-1, .iReplace=-1};
+	xui_event_t tMouse = {.iSize=sizeof(tMouse), .iType=XUI_EVENT_POINTER_DOWN,
+		.iButton=XUI_POINTER_BUTTON_LEFT, .iButtons=XUI_POINTER_BUTTON_LEFT,
+		.iPointerId=XUI_POINTER_ID_MOUSE, .iPointerType=XUI_POINTER_TYPE_MOUSE, .fX=335, .fY=108};
+	xui_rect_t tSecond;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiBreadcrumbCreate(pContext, &pTrail, &tDesc) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pTrail) == XUI_OK &&
+		xuiWidgetSetRect(pTrail, (xui_rect_t){330, 95, 220, 36}) == XUI_OK &&
+		xuiBreadcrumbSetClick(pTrail, breadcrumb_replace_on_click, &tState) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiSetFocusWidget(pContext, NULL) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK, "prepare nested press fixture");
+	tSecond = xuiBreadcrumbGetItemRect(pTrail, 1);
+	tMouse.pTarget = pTrail;
+	tState.tDown = tMouse;
+	tState.tDown.iPointerId = 42;
+	tState.tDown.iPointerType = XUI_POINTER_TYPE_TOUCH;
+	tState.tDown.fX = 330 + tSecond.fX + 2;
+	XUI_TEST_CHECK(xuiWidgetSetImeMode(pTrail, XUI_IME_ENABLED) == XUI_OK &&
+		xuiWidgetSetImeCandidateRect(pTrail, breadcrumb_press_on_focus, &tState) == XUI_OK,
+		"dispatch a touch press from the mouse press's focus callback");
+	BREADCRUMB_REGRESSION(xuiDispatchEvent(pContext, &tMouse) >= 0 && tState.iDispatch >= 0,
+		"outer press leaves the nested capture without reporting an error");
+	XUI_TEST_CHECK(xuiGetPointerCaptureEx(pContext, 42, XUI_POINTER_TYPE_TOUCH) == pTrail &&
+		xuiGetPointerCaptureEx(pContext, XUI_POINTER_ID_MOUSE, XUI_POINTER_TYPE_MOUSE) == NULL &&
+		xuiBreadcrumbGetActiveIndex(pTrail) == 1, "only the nested touch owns the second crumb");
+	tMouse.iType = XUI_EVENT_POINTER_UP;
+	tMouse.iButtons = 0;
+	BREADCRUMB_REGRESSION(xuiDispatchEvent(pContext, &tMouse) >= 0 && tState.tClick.iClickCount == 0 &&
+		xuiBreadcrumbGetActiveIndex(pTrail) == 1 &&
+		xuiGetPointerCaptureEx(pContext, 42, XUI_POINTER_TYPE_TOUCH) == pTrail,
+		"unrelated mouse release neither activates nor cancels the touch");
+	tState.tDown.iType = XUI_EVENT_POINTER_UP;
+	tState.tDown.iButtons = 0;
+	BREADCRUMB_REGRESSION(xuiDispatchEvent(pContext, &tState.tDown) >= 0 &&
+		tState.tClick.iClickCount == 1 && tState.tClick.iLastIndex == 1 && tState.tClick.iLastValue == 22 &&
+		xuiGetPointerCaptureEx(pContext, 42, XUI_POINTER_TYPE_TOUCH) == NULL &&
+		xuiBreadcrumbGetActiveIndex(pTrail) == -1 && tState.iReplace == XUI_OK &&
+		xuiBreadcrumbGetItemCount(pTrail) == 1, "owned release selects the original crumb and may replace all items");
+	tMouse.iType = XUI_EVENT_POINTER_DOWN;
+	tMouse.iButtons = XUI_POINTER_BUTTON_LEFT;
+	BREADCRUMB_REGRESSION(xuiDispatchEvent(pContext, &tMouse) >= 0 &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiBreadcrumbGetActiveIndex(pTrail) == 0,
+		"queued loss for the old touch does not cancel a fresh mouse press");
+	tMouse.iType = XUI_EVENT_POINTER_UP;
+	tMouse.iButtons = 0;
+	BREADCRUMB_REGRESSION(xuiDispatchEvent(pContext, &tMouse) >= 0 &&
+		tState.tClick.iClickCount == 2 && tState.tClick.iLastValue == 99,
+		"a fresh press can select the replacement crumb");
+
+cleanup:
+	if ( pTrail != NULL ) xuiWidgetDestroy(pTrail);
+	return iFailed;
+}
+
+static int breadcrumb_queued_capture_loss(xui_context pContext, xui_widget pRoot)
+{
+	xui_breadcrumb_item_t tItem = {"Crumb", 1, 11};
+	xui_breadcrumb_desc_t tDesc = {.iSize=sizeof(tDesc), .pItems=&tItem, .iItemCount=1};
+	xui_breadcrumb_test_events_t tClick = {0};
+	xui_widget pTrail = NULL;
+	int iFailed = 0, iClicks;
+
+	XUI_TEST_CHECK(xuiBreadcrumbCreate(pContext, &pTrail, &tDesc) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pTrail) == XUI_OK &&
+		xuiWidgetSetRect(pTrail, (xui_rect_t){330, 95, 220, 36}) == XUI_OK &&
+		xuiBreadcrumbSetClick(pTrail, __xuiBreadcrumbTestClick, &tClick) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+		"prepare queued capture loss fixture");
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 335, 108, XUI_POINTER_BUTTON_LEFT,
+		XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiInputPointerUp(pContext, 335, 108, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiInputPointerDown(pContext, 335, 108, XUI_POINTER_BUTTON_LEFT,
+			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+		"dispatch two mouse presses with the first release between them");
+	BREADCRUMB_REGRESSION(tClick.iClickCount == 1 && xuiGetPointerCapture(pContext) == pTrail &&
+		xuiBreadcrumbGetActiveIndex(pTrail) == 0, "old mouse capture loss does not cancel a newer mouse press");
+	BREADCRUMB_REGRESSION(__xuiBreadcrumbTestReleaseAt(pContext, 335, 108) == XUI_OK &&
+		tClick.iClickCount == 2 && xuiGetPointerCapture(pContext) == NULL,
+		"newer mouse press selects and releases capture");
+
+	iClicks = tClick.iClickCount;
+	XUI_TEST_CHECK(__xuiBreadcrumbTestPressAt(pContext, 335, 108) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pTrail && xuiSetPointerCapture(pContext, pRoot) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK, "steal breadcrumb capture");
+	BREADCRUMB_REGRESSION(xuiBreadcrumbGetActiveIndex(pTrail) == -1 &&
+		__xuiBreadcrumbTestReleaseAt(pContext, 335, 108) == XUI_OK && tClick.iClickCount == iClicks,
+		"actual capture loss cancels the press");
+
+cleanup:
+	if ( pTrail != NULL ) xuiWidgetDestroy(pTrail);
+	if ( xuiGetPointerCapture(pContext) == pRoot ) (void)xuiReleasePointerCapture(pContext, pRoot);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -1080,6 +1284,9 @@ int main(void)
 	}
 
 	iFailed |= breadcrumb_desktop_regressions(pContext, pRoot, &tState, pTarget, &tFullRect);
+	iFailed |= breadcrumb_overflow_navigation(pContext, pRoot);
+	iFailed |= breadcrumb_nested_press(pContext, pRoot);
+	iFailed |= breadcrumb_queued_capture_loss(pContext, pRoot);
 	iFailed |= breadcrumb_owned_separator_regression();
 
 cleanup:
