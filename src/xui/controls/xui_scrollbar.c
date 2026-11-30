@@ -42,15 +42,17 @@ typedef struct xui_scrollbar_data_t {
 	int iActivePart;
 	int bDraggingThumb;
 	int bPointerActive;
+	int bPressFocused;
 	uint64_t iActivePointerId;
 	int iActivePointerType;
 	int iRepeatPart;
 	int iRepeatDirection;
 	float fDragStartMouse;
 	float fDragStartValue;
-	float fRepeatMouse;
-	float fRepeatElapsed;
-	float fRepeatNext;
+	float fDragTravel;
+	float fRepeatX;
+	float fRepeatY;
+	double fRepeatRemaining;
 	int iChangeCount;
 	xui_rect_t tTrackRect;
 	xui_rect_t tThumbRect;
@@ -126,11 +128,6 @@ static int __xuiScrollBarPartValid(int iPart)
 static float __xuiScrollBarClampFloat(float fValue, float fMin, float fMax)
 {
 	return xuiSliderCommonClamp(fValue, fMin, fMax);
-}
-
-static float __xuiScrollBarAbsFloat(float fValue)
-{
-	return xuiSliderCommonAbs(fValue);
 }
 
 static float __xuiScrollBarMinFloat(float fA, float fB)
@@ -273,17 +270,19 @@ static int __xuiScrollBarStyleFloat(xui_widget pWidget, const char* sName, float
 	return 0;
 }
 
-static void __xuiScrollBarResolve(xui_widget pWidget, const xui_scrollbar_data_t* pData, xui_scrollbar_data_t* pResolved)
+static void __xuiScrollBarResolve(xui_widget pWidget, const xui_scrollbar_data_t* pData, xui_scrollbar_data_t* pResolved, int bPaint)
 {
 	*pResolved = *pData;
-	(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.track.color", &pResolved->iTrackColor);
-	(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.thumb.color", &pResolved->iThumbColor);
-	(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.thumb.hover_color", &pResolved->iHoverColor);
-	(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.thumb.active_color", &pResolved->iActiveColor);
-	(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.focus.color", &pResolved->iFocusColor);
-	(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.disabled.color", &pResolved->iDisabledColor);
-	(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.button.color", &pResolved->iButtonColor);
-	(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.button.icon_color", &pResolved->iButtonIconColor);
+	if ( bPaint ) {
+		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.track.color", &pResolved->iTrackColor);
+		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.thumb.color", &pResolved->iThumbColor);
+		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.thumb.hover_color", &pResolved->iHoverColor);
+		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.thumb.active_color", &pResolved->iActiveColor);
+		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.focus.color", &pResolved->iFocusColor);
+		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.disabled.color", &pResolved->iDisabledColor);
+		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.button.color", &pResolved->iButtonColor);
+		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.button.icon_color", &pResolved->iButtonIconColor);
+	}
 	(void)__xuiScrollBarStyleFloat(pWidget, "scrollbar.thickness", &pResolved->fThickness);
 	(void)__xuiScrollBarStyleFloat(pWidget, "scrollbar.min_thumb_size", &pResolved->fMinThumbSize);
 	(void)__xuiScrollBarStyleFloat(pWidget, "scrollbar.button_size", &pResolved->fButtonSize);
@@ -650,14 +649,6 @@ static int __xuiScrollBarTrackDirectionAtAxis(xui_scrollbar_data_t* pData, float
 	return 0;
 }
 
-static int __xuiScrollBarTrackDirection(xui_scrollbar_data_t* pData, float fLocalX, float fLocalY)
-{
-	if ( pData == NULL ) {
-		return 0;
-	}
-	return __xuiScrollBarTrackDirectionAtAxis(pData, __xuiScrollBarAxisPoint(pData, fLocalX, fLocalY));
-}
-
 static int __xuiScrollBarSetParts(xui_widget pWidget, xui_scrollbar_data_t* pData, int iHoverPart, int iActivePart)
 {
 	int iOldHoverPart;
@@ -727,81 +718,52 @@ static void __xuiScrollBarStopRepeat(xui_scrollbar_data_t* pData)
 	}
 	pData->iRepeatPart = XUI_SCROLLBAR_PART_NONE;
 	pData->iRepeatDirection = 0;
-	pData->fRepeatMouse = 0.0f;
-	pData->fRepeatElapsed = 0.0f;
-	pData->fRepeatNext = 0.0f;
+	pData->fRepeatRemaining = 0.0;
 }
 
-static void __xuiScrollBarStartRepeat(xui_scrollbar_data_t* pData, int iPart, int iDirection, float fMouse)
+static void __xuiScrollBarStartRepeat(xui_scrollbar_data_t* pData, int iPart, int iDirection, const xui_event_t* pEvent)
 {
-	if ( pData == NULL ) {
-		return;
-	}
-	if ( ((iPart != XUI_SCROLLBAR_PART_DECREASE) &&
-	      (iPart != XUI_SCROLLBAR_PART_INCREASE) &&
-	      (iPart != XUI_SCROLLBAR_PART_TRACK)) ||
-	     (iDirection == 0) ) {
-		__xuiScrollBarStopRepeat(pData);
-		return;
-	}
 	pData->iRepeatPart = iPart;
-	pData->iRepeatDirection = (iDirection < 0) ? -1 : 1;
-	pData->fRepeatMouse = fMouse;
-	pData->fRepeatElapsed = 0.0f;
-	pData->fRepeatNext = XUI_SCROLLBAR_REPEAT_DELAY;
+	pData->iRepeatDirection = iDirection;
+	pData->fRepeatX = pEvent->fX;
+	pData->fRepeatY = pEvent->fY;
+	pData->fRepeatRemaining = XUI_SCROLLBAR_REPEAT_DELAY;
 }
 
 static int __xuiScrollBarRepeatOnce(xui_widget pWidget, xui_scrollbar_data_t* pData)
 {
 	xui_scrollbar_data_t tResolved;
-	float fBefore;
-	int iDirection;
-	int iRet;
+	xui_rect_t tWorld;
+	float fAxis;
+	float fStep;
+	float fValue;
+	int iHit;
 
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiScrollBarResolve(pWidget, pData, &tResolved);
-	if ( pData->iRepeatPart == XUI_SCROLLBAR_PART_DECREASE ) {
-		if ( pData->iHoverPart != XUI_SCROLLBAR_PART_DECREASE ) return XUI_OK;
-		fBefore = pData->fValue;
-		iRet = __xuiScrollBarStepValue(pWidget, pData,
-			-(double)__xuiScrollBarSmallStep(&tResolved));
-		if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_OK;
-		if ( (iRet == XUI_OK) && (pData->fValue == fBefore) ) {
-			__xuiScrollBarStopRepeat(pData);
-		}
-		return iRet;
-	}
-	if ( pData->iRepeatPart == XUI_SCROLLBAR_PART_INCREASE ) {
-		if ( pData->iHoverPart != XUI_SCROLLBAR_PART_INCREASE ) return XUI_OK;
-		fBefore = pData->fValue;
-		iRet = __xuiScrollBarStepValue(pWidget, pData,
-			(double)__xuiScrollBarSmallStep(&tResolved));
-		if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_OK;
-		if ( (iRet == XUI_OK) && (pData->fValue == fBefore) ) {
-			__xuiScrollBarStopRepeat(pData);
-		}
-		return iRet;
-	}
+	__xuiScrollBarResolve(pWidget, pData, &tResolved, 0);
+	iHit = __xuiScrollBarHitPart(pWidget, pData, &tResolved, pData->fRepeatX, pData->fRepeatY);
 	if ( pData->iRepeatPart == XUI_SCROLLBAR_PART_TRACK ) {
-		__xuiScrollBarUpdateRects(pWidget, pData, &tResolved);
-		iDirection = __xuiScrollBarTrackDirectionAtAxis(pData, pData->fRepeatMouse);
-		if ( (iDirection == 0) || (iDirection != pData->iRepeatDirection) ) {
+		if ( iHit != XUI_SCROLLBAR_PART_TRACK && iHit != XUI_SCROLLBAR_PART_THUMB ) return XUI_OK;
+		tWorld = xuiWidgetGetWorldRect(pWidget);
+		fAxis = __xuiScrollBarAxisPoint(pData, pData->fRepeatX - tWorld.fX, pData->fRepeatY - tWorld.fY);
+		if ( __xuiScrollBarTrackDirectionAtAxis(pData, fAxis) != pData->iRepeatDirection ) {
 			__xuiScrollBarStopRepeat(pData);
 			return XUI_OK;
 		}
-		fBefore = pData->fValue;
-		iRet = __xuiScrollBarStepValue(pWidget, pData, __xuiScrollBarLargeStep(&tResolved) * (float)iDirection);
-		if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_OK;
-		if ( (iRet == XUI_OK) && (pData->fValue == fBefore) ) {
-			__xuiScrollBarStopRepeat(pData);
-		}
-		return iRet;
+		fStep = __xuiScrollBarLargeStep(pData);
+	} else {
+		if ( iHit != pData->iRepeatPart ) return XUI_OK;
+		fStep = __xuiScrollBarSmallStep(pData);
 	}
-	__xuiScrollBarStopRepeat(pData);
-	return XUI_OK;
+	fValue = xuiSliderCommonValueWithDelta(pData->fValue, pData->fMin, pData->fMax,
+		(double)fStep * pData->iRepeatDirection);
+	if ( fValue == pData->fValue ) {
+		__xuiScrollBarStopRepeat(pData);
+		return XUI_OK;
+	}
+	return __xuiScrollBarSetValueInternal(pWidget, pData, fValue, 1);
 }
+
+static void __xuiScrollBarCancelDrag(xui_widget pWidget, xui_scrollbar_data_t* pData);
 
 static int __xuiScrollBarUpdateRepeat(xui_widget pWidget, xui_scrollbar_data_t* pData, float fDelta)
 {
@@ -816,29 +778,28 @@ static int __xuiScrollBarUpdateRepeat(xui_widget pWidget, xui_scrollbar_data_t* 
 		return XUI_OK;
 	}
 	pContext = xuiWidgetGetContext(pWidget);
-	if ( !pData->bPointerActive ||
-	     (xuiGetPointerCaptureEx(pContext, pData->iActivePointerId, pData->iActivePointerType) != pWidget) ||
-	     !xuiWidgetGetEffectiveEnabled(pWidget) ||
-	     !xuiWidgetGetEffectiveVisible(pWidget) ||
-	     (pData->bDraggingThumb != 0) ) {
-		__xuiScrollBarStopRepeat(pData);
-		return XUI_OK;
-	}
-	pData->fRepeatElapsed += fDelta;
+	pData->fRepeatRemaining -= fDelta;
 	iSteps = 0;
 	while ( (pData->iRepeatPart != XUI_SCROLLBAR_PART_NONE) &&
-	        (pData->fRepeatElapsed >= pData->fRepeatNext) &&
+	        (pData->fRepeatRemaining <= 0.0) &&
 	        (iSteps < XUI_SCROLLBAR_REPEAT_MAX_STEPS) ) {
+		if ( !pData->bPointerActive ||
+		     xuiGetPointerCaptureEx(pContext, pData->iActivePointerId, pData->iActivePointerType) != pWidget ||
+		     (pData->bPressFocused && xuiGetFocusWidget(pContext) != pWidget) ||
+		     !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) ) {
+			__xuiScrollBarCancelDrag(pWidget, pData);
+			return XUI_OK;
+		}
+		pData->fRepeatRemaining += XUI_SCROLLBAR_REPEAT_INTERVAL;
 		iRet = __xuiScrollBarRepeatOnce(pWidget, pData);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}
 		if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_OK;
-		pData->fRepeatNext += XUI_SCROLLBAR_REPEAT_INTERVAL;
 		iSteps++;
 	}
-	if ( (pData->iRepeatPart != XUI_SCROLLBAR_PART_NONE) && (iSteps >= XUI_SCROLLBAR_REPEAT_MAX_STEPS) ) {
-		pData->fRepeatNext = pData->fRepeatElapsed + XUI_SCROLLBAR_REPEAT_INTERVAL;
+	if ( pData->iRepeatPart != XUI_SCROLLBAR_PART_NONE && pData->fRepeatRemaining <= 0.0 ) {
+		pData->fRepeatRemaining = XUI_SCROLLBAR_REPEAT_INTERVAL;
 	}
 	return XUI_OK;
 }
@@ -850,34 +811,34 @@ static int __xuiScrollBarUpdate(xui_widget pWidget, float fDelta, void* pUser)
 
 static int __xuiScrollBarDragValue(xui_widget pWidget, xui_scrollbar_data_t* pData, const xui_event_t* pEvent)
 {
-	xui_scrollbar_data_t tResolved;
-	xui_rect_t tTrack;
 	float fMouse;
-	float fTrackLen;
-	float fThumbLen;
-	float fTravel;
 	double fRange;
 	double fValue;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (pEvent == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiScrollBarResolve(pWidget, pData, &tResolved);
-	__xuiScrollBarUpdateRects(pWidget, pData, &tResolved);
-	tTrack = pData->tTrackRect;
-	fTrackLen = __xuiScrollBarAxisLen(&tResolved, tTrack);
-	fThumbLen = __xuiScrollBarAxisLen(&tResolved, pData->tThumbRect);
-	fTravel = fTrackLen - fThumbLen;
 	fRange = __xuiScrollBarRange(pData);
-	if ( (fTravel <= 0.0f) || (fRange <= 0.0f) ) {
+	if ( (pData->fDragTravel <= 0.0f) || (fRange <= 0.0f) ) {
 		return XUI_OK;
 	}
 	fMouse = __xuiScrollBarEventAxis(pWidget, pData, pEvent);
 	fValue = (double)pData->fDragStartValue +
-		((double)fMouse - (double)pData->fDragStartMouse) / (double)fTravel * fRange;
+		((double)fMouse - (double)pData->fDragStartMouse) / pData->fDragTravel * fRange;
 	if ( fValue <= (double)pData->fMin ) return __xuiScrollBarSetValueInternal(pWidget, pData, pData->fMin, 1);
 	if ( fValue >= (double)pData->fMax ) return __xuiScrollBarSetValueInternal(pWidget, pData, pData->fMax, 1);
 	return __xuiScrollBarSetValueInternal(pWidget, pData, (float)fValue, 1);
+}
+
+static int __xuiScrollBarResetDrag(xui_widget pWidget, xui_scrollbar_data_t* pData)
+{
+	pData->bDraggingThumb = 0;
+	pData->bPointerActive = 0;
+	pData->bPressFocused = 0;
+	pData->iActivePointerId = 0;
+	pData->iActivePointerType = XUI_POINTER_TYPE_MOUSE;
+	__xuiScrollBarStopRepeat(pData);
+	return __xuiScrollBarSetParts(pWidget, pData, pData->iHoverPart, XUI_SCROLLBAR_PART_NONE);
 }
 
 static void __xuiScrollBarCancelDrag(xui_widget pWidget, xui_scrollbar_data_t* pData)
@@ -886,18 +847,13 @@ static void __xuiScrollBarCancelDrag(xui_widget pWidget, xui_scrollbar_data_t* p
 	uint64_t iPointerId;
 	int iPointerType;
 
-	if ( (pWidget == NULL) || (pData == NULL) ) {
+	if ( pData == NULL || !pData->bPointerActive ) {
 		return;
 	}
 	pContext = xuiWidgetGetContext(pWidget);
 	iPointerId = pData->iActivePointerId;
 	iPointerType = pData->iActivePointerType;
-	pData->bDraggingThumb = 0;
-	pData->bPointerActive = 0;
-	pData->iActivePointerId = 0;
-	pData->iActivePointerType = XUI_POINTER_TYPE_MOUSE;
-	__xuiScrollBarStopRepeat(pData);
-	(void)__xuiScrollBarSetParts(pWidget, pData, pData->iHoverPart, XUI_SCROLLBAR_PART_NONE);
+	(void)__xuiScrollBarResetDrag(pWidget, pData);
 	if ( xuiInternalContextIsValid(pContext) &&
 	     xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType) == pWidget ) {
 		(void)xuiReleasePointerCaptureEx(pContext, iPointerId, iPointerType, pWidget);
@@ -917,13 +873,11 @@ static int __xuiScrollBarPointerDown(xui_widget pWidget, xui_scrollbar_data_t* p
 {
 	xui_scrollbar_data_t tResolved;
 	xui_context pContext;
-	xui_rect_t tWorld;
 	int iPart;
 	int iDirection;
 	int iRet;
-	float fLocalX;
-	float fLocalY;
-	float fRepeatMouse;
+	float fAxis;
+	float fStep;
 
 	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) {
 		return XUI_OK;
@@ -932,107 +886,69 @@ static int __xuiScrollBarPointerDown(xui_widget pWidget, xui_scrollbar_data_t* p
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
 		return XUI_OK;
 	}
-	__xuiScrollBarResolve(pWidget, pData, &tResolved);
+	if ( pData->bPointerActive ) {
+		return __xuiScrollBarPointerMatches(pData, pEvent) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+	}
+	if ( pData->fMin == pData->fMax ) return XUI_OK;
+	__xuiScrollBarResolve(pWidget, pData, &tResolved, 0);
 	iPart = __xuiScrollBarHitPart(pWidget, pData, &tResolved, pEvent->fX, pEvent->fY);
 	if ( iPart == XUI_SCROLLBAR_PART_NONE ) {
 		__xuiScrollBarStopRepeat(pData);
 		(void)__xuiScrollBarSetParts(pWidget, pData, XUI_SCROLLBAR_PART_NONE, XUI_SCROLLBAR_PART_NONE);
 		return XUI_OK;
 	}
-	if ( pData->bPointerActive ) {
-		return __xuiScrollBarPointerMatches(pData, pEvent) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
-	}
 	pContext = xuiWidgetGetContext(pWidget);
-	iRet = xuiSetFocusWidget(pContext, pWidget);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-	     !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_EVENT_DISPATCH_STOP;
+	if ( xuiWidgetGetEffectiveFocusable(pWidget) && xuiGetFocusWidget(pContext) != pWidget ) {
+		iRet = xuiSetFocusWidget(pContext, pWidget);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+		if ( !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) ||
+		     pData->bPointerActive || pData->fMin == pData->fMax ) return XUI_EVENT_DISPATCH_STOP;
+		__xuiScrollBarResolve(pWidget, pData, &tResolved, 0);
+		iPart = __xuiScrollBarHitPart(pWidget, pData, &tResolved, pEvent->fX, pEvent->fY);
+		if ( iPart == XUI_SCROLLBAR_PART_NONE ) return XUI_EVENT_DISPATCH_STOP;
+	}
 	iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pWidget);
-	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 	pData->bPointerActive = 1;
+	pData->bPressFocused = xuiGetFocusWidget(pContext) == pWidget;
 	pData->iActivePointerId = pEvent->iPointerId;
 	pData->iActivePointerType = pEvent->iPointerType;
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
+	if ( iRet != XUI_OK || !xuiWidgetGetEffectiveEnabled(pWidget) ||
 	     !xuiWidgetGetEffectiveVisible(pWidget) ||
 	     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId,
 	      pEvent->iPointerType) != pWidget ) {
 		__xuiScrollBarCancelDrag(pWidget, pData);
-		return XUI_EVENT_DISPATCH_STOP;
+		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	iRet = __xuiScrollBarSetParts(pWidget, pData, iPart, iPart);
 	if ( iRet != XUI_OK ) {
 		__xuiScrollBarCancelDrag(pWidget, pData);
 		return iRet;
 	}
+	fAxis = __xuiScrollBarEventAxis(pWidget, pData, pEvent);
 	if ( iPart == XUI_SCROLLBAR_PART_THUMB ) {
 		__xuiScrollBarStopRepeat(pData);
 		pData->bDraggingThumb = 1;
-		pData->fDragStartMouse = __xuiScrollBarEventAxis(pWidget, pData, pEvent);
+		pData->fDragStartMouse = fAxis;
 		pData->fDragStartValue = pData->fValue;
+		/* Snapped thumb length can vary by a pixel as it moves. */
+		pData->fDragTravel = __xuiScrollBarAxisLen(pData, pData->tTrackRect) -
+			__xuiScrollBarAxisLen(pData, pData->tThumbRect);
 		return XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( iPart == XUI_SCROLLBAR_PART_DECREASE ) {
-		fRepeatMouse = __xuiScrollBarEventAxis(pWidget, pData, pEvent);
-		iRet = __xuiScrollBarStepValue(pWidget, pData, -__xuiScrollBarSmallStep(&tResolved));
+	iDirection = (iPart == XUI_SCROLLBAR_PART_TRACK) ? __xuiScrollBarTrackDirectionAtAxis(pData, fAxis) :
+		(iPart == XUI_SCROLLBAR_PART_DECREASE ? -1 : 1);
+	if ( iDirection != 0 ) {
+		fStep = (iPart == XUI_SCROLLBAR_PART_TRACK) ? __xuiScrollBarLargeStep(pData) : __xuiScrollBarSmallStep(pData);
+		__xuiScrollBarStartRepeat(pData, iPart, iDirection, pEvent);
+		iRet = __xuiScrollBarStepValue(pWidget, pData, (double)fStep * iDirection);
 		if ( iRet != XUI_OK ) {
 			__xuiScrollBarCancelDrag(pWidget, pData);
 			return iRet;
 		}
-		if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-		     !xuiWidgetGetEffectiveVisible(pWidget) ||
-		     !__xuiScrollBarPointerMatches(pData, pEvent) ||
-		     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		__xuiScrollBarStartRepeat(pData, iPart, -1, fRepeatMouse);
-		return XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( iPart == XUI_SCROLLBAR_PART_INCREASE ) {
-		fRepeatMouse = __xuiScrollBarEventAxis(pWidget, pData, pEvent);
-		iRet = __xuiScrollBarStepValue(pWidget, pData, __xuiScrollBarSmallStep(&tResolved));
-		if ( iRet != XUI_OK ) {
-			__xuiScrollBarCancelDrag(pWidget, pData);
-			return iRet;
-		}
-		if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-		     !xuiWidgetGetEffectiveVisible(pWidget) ||
-		     !__xuiScrollBarPointerMatches(pData, pEvent) ||
-		     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		__xuiScrollBarStartRepeat(pData, iPart, 1, fRepeatMouse);
-		return XUI_EVENT_DISPATCH_STOP;
-	}
-	if ( iPart == XUI_SCROLLBAR_PART_TRACK ) {
-		tWorld = xuiWidgetGetWorldRect(pWidget);
-		fLocalX = pEvent->fX - tWorld.fX;
-		fLocalY = pEvent->fY - tWorld.fY;
-		iDirection = __xuiScrollBarTrackDirection(pData, fLocalX, fLocalY);
-		if ( iDirection != 0 ) {
-			fRepeatMouse = __xuiScrollBarAxisPoint(pData, fLocalX, fLocalY);
-			iRet = __xuiScrollBarStepValue(pWidget, pData, __xuiScrollBarLargeStep(&tResolved) * (float)iDirection);
-			if ( iRet != XUI_OK ) {
-				__xuiScrollBarCancelDrag(pWidget, pData);
-				return iRet;
-			}
-			if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-			if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-			     !xuiWidgetGetEffectiveVisible(pWidget) ||
-			     !__xuiScrollBarPointerMatches(pData, pEvent) ||
-			     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
-				return XUI_EVENT_DISPATCH_STOP;
-			}
-			__xuiScrollBarStartRepeat(pData, iPart, iDirection, fRepeatMouse);
-		} else {
-			__xuiScrollBarStopRepeat(pData);
-		}
-		return XUI_EVENT_DISPATCH_STOP;
-	}
-	return XUI_OK;
+	return XUI_EVENT_DISPATCH_STOP;
 }
 
 static int __xuiScrollBarPointerMove(xui_widget pWidget, xui_scrollbar_data_t* pData, const xui_event_t* pEvent)
@@ -1060,18 +976,20 @@ static int __xuiScrollBarPointerMove(xui_widget pWidget, xui_scrollbar_data_t* p
 			__xuiScrollBarCancelDrag(pWidget, pData);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		__xuiScrollBarResolve(pWidget, pData, &tResolved);
+		if ( !__xuiScrollBarPointerMatches(pData, pEvent) ) return XUI_EVENT_DISPATCH_STOP;
+		__xuiScrollBarResolve(pWidget, pData, &tResolved, 0);
 		iPart = __xuiScrollBarHitPart(pWidget, pData, &tResolved,
 			pEvent->fX, pEvent->fY);
 		iRet = __xuiScrollBarSetParts(pWidget, pData, iPart, pData->iActivePart);
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( (pData->iRepeatPart == XUI_SCROLLBAR_PART_TRACK) &&
+	if ( (pData->iRepeatPart != XUI_SCROLLBAR_PART_NONE) &&
 	     (xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pWidget) ) {
-		pData->fRepeatMouse = __xuiScrollBarEventAxis(pWidget, pData, pEvent);
+		pData->fRepeatX = pEvent->fX;
+		pData->fRepeatY = pEvent->fY;
 	}
-	__xuiScrollBarResolve(pWidget, pData, &tResolved);
+	__xuiScrollBarResolve(pWidget, pData, &tResolved, 0);
 	iPart = __xuiScrollBarHitPart(pWidget, pData, &tResolved, pEvent->fX, pEvent->fY);
 	return __xuiScrollBarSetParts(pWidget, pData, iPart, pData->iActivePart);
 }
@@ -1098,13 +1016,17 @@ static int __xuiScrollBarPointerUp(xui_widget pWidget, xui_scrollbar_data_t* pDa
 	     xuiWidgetGetEffectiveEnabled(pWidget) &&
 	     xuiWidgetGetEffectiveVisible(pWidget) ) {
 		iRet = __xuiScrollBarDragValue(pWidget, pData, pEvent);
-		if ( iRet != XUI_OK ) return iRet;
+		if ( iRet != XUI_OK ) {
+			__xuiScrollBarCancelDrag(pWidget, pData);
+			return iRet;
+		}
 		if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+		if ( !__xuiScrollBarPointerMatches(pData, pEvent) ) return XUI_EVENT_DISPATCH_STOP;
 	}
 	iHoverPart = XUI_SCROLLBAR_PART_NONE;
 	if ( xuiWidgetGetEffectiveEnabled(pWidget) &&
 	     xuiWidgetGetEffectiveVisible(pWidget) ) {
-		__xuiScrollBarResolve(pWidget, pData, &tResolved);
+		__xuiScrollBarResolve(pWidget, pData, &tResolved, 0);
 		iHoverPart = __xuiScrollBarHitPart(pWidget, pData, &tResolved,
 			pEvent->fX, pEvent->fY);
 	}
@@ -1120,7 +1042,6 @@ static int __xuiScrollBarPointerUp(xui_widget pWidget, xui_scrollbar_data_t* pDa
 
 static int __xuiScrollBarWheel(xui_widget pWidget, xui_scrollbar_data_t* pData, const xui_event_t* pEvent)
 {
-	xui_scrollbar_data_t tResolved;
 	float fDelta;
 	float fOldValue;
 	float fStep;
@@ -1130,12 +1051,13 @@ static int __xuiScrollBarWheel(xui_widget pWidget, xui_scrollbar_data_t* pData, 
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
 		return XUI_OK;
 	}
-	fDelta = (__xuiScrollBarAbsFloat(pEvent->fWheelY) >= __xuiScrollBarAbsFloat(pEvent->fWheelX)) ? pEvent->fWheelY : pEvent->fWheelX;
+	fDelta = pEvent->fWheelY;
+	if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL && pEvent->fWheelX != 0.0f )
+		fDelta = pEvent->fWheelX;
 	if ( !isfinite(fDelta) || fDelta == 0.0f ) {
 		return XUI_OK;
 	}
-	__xuiScrollBarResolve(pWidget, pData, &tResolved);
-	fStep = __xuiScrollBarSmallStep(&tResolved);
+	fStep = __xuiScrollBarSmallStep(pData);
 	fOldValue = pData->fValue;
 	iRet = __xuiScrollBarStepValue(pWidget, pData,
 		-(double)fDelta * (double)fStep);
@@ -1146,7 +1068,6 @@ static int __xuiScrollBarWheel(xui_widget pWidget, xui_scrollbar_data_t* pData, 
 
 static int __xuiScrollBarKeyDown(xui_widget pWidget, xui_scrollbar_data_t* pData, const xui_event_t* pEvent)
 {
-	xui_scrollbar_data_t tResolved;
 	float fStep;
 	int iRet;
 
@@ -1154,9 +1075,10 @@ static int __xuiScrollBarKeyDown(xui_widget pWidget, xui_scrollbar_data_t* pData
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
 		return XUI_OK;
 	}
-	__xuiScrollBarResolve(pWidget, pData, &tResolved);
+	if ( pData->fMin == pData->fMax ) return XUI_OK;
 	switch ( pEvent->iKey ) {
 	case XUI_KEY_ESCAPE:
+		if ( !pData->bPointerActive ) return XUI_OK;
 		__xuiScrollBarCancelDrag(pWidget, pData);
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_HOME:
@@ -1168,22 +1090,22 @@ static int __xuiScrollBarKeyDown(xui_widget pWidget, xui_scrollbar_data_t* pData
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_PAGE_UP:
-		iRet = __xuiScrollBarStepValue(pWidget, pData, -__xuiScrollBarLargeStep(&tResolved));
+		iRet = __xuiScrollBarStepValue(pWidget, pData, -__xuiScrollBarLargeStep(pData));
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_PAGE_DOWN:
-		iRet = __xuiScrollBarStepValue(pWidget, pData, __xuiScrollBarLargeStep(&tResolved));
+		iRet = __xuiScrollBarStepValue(pWidget, pData, __xuiScrollBarLargeStep(pData));
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_UP:
 	case XUI_KEY_LEFT:
-		fStep = -__xuiScrollBarSmallStep(&tResolved);
+		fStep = -__xuiScrollBarSmallStep(pData);
 		iRet = __xuiScrollBarStepValue(pWidget, pData, fStep);
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_DOWN:
 	case XUI_KEY_RIGHT:
-		fStep = __xuiScrollBarSmallStep(&tResolved);
+		fStep = __xuiScrollBarSmallStep(pData);
 		iRet = __xuiScrollBarStepValue(pWidget, pData, fStep);
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
@@ -1213,6 +1135,7 @@ static int __xuiScrollBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		return __xuiScrollBarPointerMove(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_LEAVE:
 		if ( (pEvent->pTarget != pWidget) && !pData->bPointerActive ) return XUI_OK;
+		if ( pData->bPointerActive && !__xuiScrollBarPointerMatches(pData, pEvent) ) return XUI_OK;
 		return __xuiScrollBarSetParts(pWidget, pData,
 			XUI_SCROLLBAR_PART_NONE, pData->iActivePart);
 	case XUI_EVENT_POINTER_DOWN:
@@ -1221,7 +1144,8 @@ static int __xuiScrollBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	case XUI_EVENT_POINTER_UP:
 		return __xuiScrollBarPointerUp(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_CLICK:
-		if ( (pEvent->pTarget == pWidget) && (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) ) {
+		if ( (pEvent->pTarget == pWidget) && (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) &&
+		     pData->fMin != pData->fMax ) {
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		break;
@@ -1230,12 +1154,7 @@ static int __xuiScrollBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		return __xuiScrollBarWheel(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
 		if ( __xuiScrollBarPointerMatches(pData, pEvent) ) {
-			pData->bPointerActive = 0;
-			pData->bDraggingThumb = 0;
-			pData->iActivePointerId = 0;
-			pData->iActivePointerType = XUI_POINTER_TYPE_MOUSE;
-			__xuiScrollBarStopRepeat(pData);
-			return __xuiScrollBarSetParts(pWidget, pData, pData->iHoverPart, XUI_SCROLLBAR_PART_NONE);
+			return __xuiScrollBarResetDrag(pWidget, pData);
 		}
 		return XUI_OK;
 	case XUI_EVENT_FOCUS:
@@ -1367,7 +1286,7 @@ static int __xuiScrollBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	if ( pProxy == NULL ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
-	__xuiScrollBarResolve(pWidget, pData, &tResolved);
+	__xuiScrollBarResolve(pWidget, pData, &tResolved, 1);
 	__xuiScrollBarUpdateRects(pWidget, pData, &tResolved);
 	tContent = xuiWidgetGetContentRect(pWidget);
 	tTrackVisual = __xuiScrollBarVisualTrackRect(&tResolved, pData->tTrackRect, tContent);
@@ -1414,7 +1333,6 @@ static int __xuiScrollBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 static int __xuiScrollBarContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
 {
 	xui_scrollbar_data_t* pData;
-	xui_scrollbar_data_t tResolved;
 	float fThickness;
 	float fLong;
 
@@ -1426,15 +1344,16 @@ static int __xuiScrollBarContentMeasure(xui_widget pWidget, xui_vec2_t tConstrai
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiScrollBarResolve(pWidget, pData, &tResolved);
-	fThickness = (tResolved.fThickness > 0.0f) ? tResolved.fThickness : ((tResolved.iMode == XUI_SCROLLBAR_MODE_COMPACT) ? 8.0f : 18.0f);
+	fThickness = pData->fThickness;
+	(void)__xuiScrollBarStyleFloat(pWidget, "scrollbar.thickness", &fThickness);
+	if ( fThickness <= 0.0f ) fThickness = (pData->iMode == XUI_SCROLLBAR_MODE_COMPACT) ? 8.0f : 18.0f;
 	fLong = fThickness * 6.0f;
 	if ( fLong < 96.0f ) {
 		fLong = 96.0f;
 	}
 	if ( fThickness > XUI_LAYOUT_UNBOUNDED ) fThickness = XUI_LAYOUT_UNBOUNDED;
 	if ( fLong > XUI_LAYOUT_UNBOUNDED ) fLong = XUI_LAYOUT_UNBOUNDED;
-	if ( tResolved.iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
+	if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
 		*pSize = (xui_vec2_t){fLong, fThickness};
 	} else {
 		*pSize = (xui_vec2_t){fThickness, fLong};
@@ -1647,9 +1566,14 @@ static int __xuiScrollBarAccessibleNode(xui_widget pWidget, xui_accessible_node_
 	pNode->tRange.fStep = __xuiScrollBarSmallStep(pData);
 	pNode->tRange.fPageStep = __xuiScrollBarLargeStep(pData);
 	if ( pData->iOrientation == XUI_ORIENTATION_VERTICAL ) pNode->iState |= XUI_ACCESSIBLE_STATE_VERTICAL;
-	pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE) |
-		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_INCREMENT) |
-		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_DECREMENT);
+	if ( pData->fMin == pData->fMax ) {
+		pNode->iState |= XUI_ACCESSIBLE_STATE_READONLY;
+		pNode->iActions = 0;
+	} else {
+		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE) |
+			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_INCREMENT) |
+			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_DECREMENT);
+	}
 	return XUI_OK;
 }
 
@@ -1658,6 +1582,7 @@ static int __xuiScrollBarAccessibleAction(xui_widget pWidget, int iAction, const
 	xui_scrollbar_data_t* pData = __xuiScrollBarGetData(pWidget);
 	double fValue;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->fMin == pData->fMax ) return XUI_ERROR_UNSUPPORTED;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SET_VALUE ) {
 		const xui_accessible_value_t* pValue = (const xui_accessible_value_t*)pPayload;
 		if ( pValue == NULL || pValue->iSize < sizeof(*pValue) || pValue->iType != XUI_ACCESSIBLE_VALUE_NUMBER )
@@ -1783,13 +1708,15 @@ XUI_API int xuiScrollBarSetRange(xui_widget pWidget, float fMin, float fMax, flo
 
 	pData = __xuiScrollBarGetData(pWidget);
 	if ( pData == NULL || !isfinite(fMin) || !isfinite(fMax) || !isfinite(fPage) ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiScrollBarNormalizeRange(&fMin, &fMax, &fPage);
+	/* A composite's [0, 0] means the content fits, not a default unit range. */
+	if ( pWidget->pInternalOwner == NULL || fMin != 0.0f || fMax != 0.0f )
+		__xuiScrollBarNormalizeRange(&fMin, &fMax, &fPage);
+	else if ( fPage < 0.0f ) fPage = 0.0f;
 	if ( pData->fMin == fMin && pData->fMax == fMax && pData->fPage == fPage ) return XUI_OK;
 	fValue = __xuiScrollBarClampFloat(pData->fValue, fMin, fMax);
 	bValueChanged = (pData->fValue != fValue);
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiScrollBarCancelDrag(pWidget, pData);
 	pData->fMin = fMin;
 	pData->fMax = fMax;
 	pData->fPage = fPage;
@@ -1799,6 +1726,7 @@ XUI_API int xuiScrollBarSetRange(xui_widget pWidget, float fMin, float fMax, flo
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	__xuiScrollBarCancelDrag(pWidget, pData);
 	return XUI_OK;
 }
 
@@ -1820,9 +1748,9 @@ XUI_API int xuiScrollBarSetPage(xui_widget pWidget, float fPage)
 	if ( pData->fPage == fPage ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiScrollBarCancelDrag(pWidget, pData);
 	pData->fPage = fPage;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	__xuiScrollBarCancelDrag(pWidget, pData);
 	return XUI_OK;
 }
 
@@ -1880,9 +1808,9 @@ XUI_API int xuiScrollBarSetOrientation(xui_widget pWidget, int iOrientation)
 	if ( pData->iOrientation == iOrientation ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiScrollBarCancelDrag(pWidget, pData);
 	pData->iOrientation = iOrientation;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	__xuiScrollBarCancelDrag(pWidget, pData);
 	return XUI_OK;
 }
 
@@ -1900,8 +1828,8 @@ XUI_API int xuiScrollBarSetMode(xui_widget pWidget, int iMode)
 	if ( pData->iMode == iMode ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiScrollBarCancelDrag(pWidget, pData);
 	pData->iMode = iMode;
+	__xuiScrollBarCancelDrag(pWidget, pData);
 	return XUI_OK;
 }
 
@@ -1919,8 +1847,8 @@ XUI_API int xuiScrollBarSetButtonMode(xui_widget pWidget, int iButtonMode)
 	if ( pData->iButtonMode == iButtonMode ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiScrollBarCancelDrag(pWidget, pData);
 	pData->iButtonMode = iButtonMode;
+	__xuiScrollBarCancelDrag(pWidget, pData);
 	return XUI_OK;
 }
 
@@ -1942,10 +1870,10 @@ XUI_API int xuiScrollBarSetMetrics(xui_widget pWidget, float fThickness, float f
 	     pData->fButtonSize == fButtonSize ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiScrollBarCancelDrag(pWidget, pData);
 	pData->fThickness = fThickness;
 	pData->fMinThumbSize = fMinThumbSize;
 	pData->fButtonSize = fButtonSize;
+	__xuiScrollBarCancelDrag(pWidget, pData);
 	return XUI_OK;
 }
 
@@ -2022,7 +1950,7 @@ static xui_rect_t __xuiScrollBarGetComputedRect(xui_widget pWidget, int iWhich)
 	memset(&tZero, 0, sizeof(tZero));
 	pData = __xuiScrollBarGetData(pWidget);
 	if ( pData == NULL ) return tZero;
-	__xuiScrollBarResolve(pWidget, pData, &tResolved);
+	__xuiScrollBarResolve(pWidget, pData, &tResolved, 0);
 	__xuiScrollBarUpdateRects(pWidget, pData, &tResolved);
 	if ( iWhich == XUI_SCROLLBAR_PART_TRACK ) return pData->tTrackRect;
 	if ( iWhich == XUI_SCROLLBAR_PART_THUMB ) return pData->tThumbRect;
