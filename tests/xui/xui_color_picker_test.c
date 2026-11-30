@@ -64,6 +64,12 @@ static void __xuiColorPickerCloseOnChange(xui_widget pWidget, uint32_t iColor, v
 	(void)xuiColorPickerClose(pWidget);
 }
 
+static void __xuiColorPickerReopenOnChange(xui_widget pWidget, uint32_t iColor, void* pUser)
+{
+	__xuiColorPickerChanged(pWidget, iColor, pUser);
+	if ( xuiColorPickerClose(pWidget) == XUI_OK ) (void)xuiColorPickerOpen(pWidget);
+}
+
 static int __xuiColorPickerDestroyVictimOnEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_color_picker_test_event_destroy_t* pDestroy = (xui_color_picker_test_event_destroy_t*)pUser;
@@ -131,6 +137,18 @@ static int __xuiColorPickerDispatchKeyMods(xui_context pContext, int iKey, uint3
 	iRet = xuiInputKeyDown(pContext, iKey, iModifiers);
 	if ( iRet != XUI_OK ) return iRet;
 	return xuiDispatchPendingEvents(pContext);
+}
+
+static int __xuiColorPickerDispatchTextPacket(xui_context pContext, xui_widget pPanel, const char* sText)
+{
+	xui_event_t tEvent = {0};
+
+	tEvent.iSize = sizeof(tEvent);
+	tEvent.iType = XUI_EVENT_TEXT;
+	tEvent.pTarget = pPanel;
+	tEvent.iTextSize = (int)strlen(sText);
+	memcpy(tEvent.sText, sText, (size_t)tEvent.iTextSize + 1);
+	return xuiDispatchEvent(pContext, &tEvent);
 }
 
 static int __xuiColorPickerDispatchKey(xui_context pContext, int iKey)
@@ -699,6 +717,122 @@ int main(void)
 	XUI_TEST_CHECK(xuiColorPickerSetChange(pPicker, __xuiColorPickerChanged, &tChange) == XUI_OK,
 		"restore color change callback");
 
+	XUI_TEST_CHECK(xuiColorPickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"open for text packet and popup replacement tests");
+	iCountBefore = tChange.iCount;
+	tRect = xuiColorPickerGetHexRect(pPicker);
+	XUI_TEST_CHECK(__xuiColorPickerClickPanelRectFull(pContext, pPanel, tRect) == XUI_OK &&
+		__xuiColorPickerDispatchTextPacket(pContext, pPanel, "#12ab34cd") == XUI_OK &&
+		__xuiColorPickerDispatchKey(pContext, XUI_KEY_ENTER) == XUI_OK, "submit hex packet");
+	XUI_TEST_EXPECT(strcmp(xuiColorPickerGetHex(pPicker), "#12AB34CD") == 0 &&
+		tChange.iCount == iCountBefore + 1, "full hex packet commits once");
+	XUI_TEST_CHECK(xuiColorPickerClose(pPicker) == XUI_OK &&
+		xuiColorPickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"reset after hex packet");
+	iCountBefore = tChange.iCount;
+	iColor = xuiColorPickerGetColor(pPicker);
+	XUI_TEST_CHECK(__xuiColorPickerDispatchKey(pContext, XUI_KEY_TAB) == XUI_OK &&
+		__xuiColorPickerDispatchKey(pContext, XUI_KEY_TAB) == XUI_OK &&
+		__xuiColorPickerDispatchKey(pContext, XUI_KEY_TAB) == XUI_OK &&
+		__xuiColorPickerDispatchKey(pContext, XUI_KEY_TAB) == XUI_OK &&
+		__xuiColorPickerDispatchKey(pContext, XUI_KEY_ENTER) == XUI_OK &&
+		__xuiColorPickerDispatchTextPacket(pContext, pPanel, "12x") == XUI_OK &&
+		__xuiColorPickerDispatchTextPacket(pContext, pPanel, "1234") == XUI_OK &&
+		__xuiColorPickerDispatchKey(pContext, XUI_KEY_ENTER) == XUI_OK, "submit rejected decimal packets");
+	XUI_TEST_EXPECT(xuiColorPickerGetColor(pPicker) == iColor && tChange.iCount == iCountBefore,
+		"malformed or overlong packets do not partially replace a field");
+	iCountBefore = tChange.iCount;
+	XUI_TEST_CHECK(__xuiColorPickerDispatchKey(pContext, XUI_KEY_ENTER) == XUI_OK &&
+		__xuiColorPickerDispatchTextPacket(pContext, pPanel, "207") == XUI_OK &&
+		__xuiColorPickerDispatchKey(pContext, XUI_KEY_ENTER) == XUI_OK, "submit decimal packet");
+	XUI_TEST_EXPECT(xuiColorPickerGetRGBA(pPicker, &iR, NULL, NULL, NULL) == XUI_OK &&
+		iR == 207 && tChange.iCount == iCountBefore + 1, "full decimal packet commits once");
+
+	memset(&tChange, 0, sizeof(tChange));
+	XUI_TEST_CHECK(xuiColorPickerSetChange(pPicker, __xuiColorPickerReopenOnChange, &tChange) == XUI_OK &&
+		__xuiColorPickerClickPanelRectFull(pContext, pPanel, xuiColorPickerGetHexRect(pPicker)) == XUI_OK &&
+		__xuiColorPickerDispatchText(pContext, "CAFE1234") == XUI_OK &&
+		__xuiColorPickerClickPanelRectFull(pContext, pPanel, xuiColorPickerGetPaletteRect(pPicker, 0)) == XUI_OK,
+		"commit callback replaces popup while handling another part");
+	XUI_TEST_EXPECT(xuiColorPickerIsOpen(pPicker) && xuiGetFocusWidget(pContext) == pPanel &&
+		tChange.iCount == 1 && strcmp(xuiColorPickerGetHex(pPicker), "#CAFE1234") == 0,
+		"the original press must not select a palette color in the reopened popup");
+	XUI_TEST_CHECK(xuiColorPickerSetChange(pPicker, __xuiColorPickerChanged, &tChange) == XUI_OK &&
+		xuiColorPickerClose(pPicker) == XUI_OK, "reset after popup replacement");
+
+	{
+		const uint32_t iChecker = 0x0a1b2cffu;
+		const uint32_t iTransparentChecker = 0xa1b2c300u;
+		const uint32_t iOverlay = 0xa6c7e880u;
+		xui_style_property_t arrChecker[2] = {
+			{.iSize = sizeof(xui_style_property_t), .sName = "colorpicker.checker.dark_color",
+				.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_COLOR, .iColor = iChecker}},
+			{.iSize = sizeof(xui_style_property_t), .sName = "colorpicker.checker.light_color",
+				.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_COLOR, .iColor = iTransparentChecker}}
+		};
+		xui_surface pPanelCache;
+
+		XUI_TEST_CHECK(xuiColorPickerSetColor(pPicker, 0x16375900u) == XUI_OK &&
+			xuiColorPickerSetPalette(pPicker, NULL, 0) == XUI_OK &&
+			xuiWidgetSetInlineStyle(pPicker, arrChecker, 2) == XUI_OK &&
+			xuiColorPickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			__xuiColorPickerRender(pContext, pTarget) == XUI_OK, "render transparent old and new swatches");
+		pPanelCache = xuiWidgetGetCacheSurface(pPanel, xuiWidgetGetStateId(pPanel));
+		XUI_TEST_CHECK(pPanelCache != NULL, "open ColorPicker has a panel cache");
+		XUI_TEST_EXPECT(xuiTestSurfaceGetRectFillColorCount(pPanelCache, iChecker) > 0 &&
+			xuiTestSurfaceGetRectFillColorCount(pPanelCache, iTransparentChecker) == 0 &&
+			xuiTestSurfaceGetRectFillColorCount(pPanelCache, 0x16375900u) == 0,
+			"panel cache paints the checker but skips transparent fills");
+		xuiTestSurfaceReset(pPanelCache);
+		XUI_TEST_CHECK(xuiColorPickerSetColor(pPicker, iOverlay) == XUI_OK &&
+			(xuiWidgetGetDirtyFlags(pPanel) & XUI_WIDGET_DIRTY_CACHE) != 0u &&
+			__xuiColorPickerRender(pContext, pTarget) == XUI_OK, "repaint the panel cache after a color change");
+		pPanelCache = xuiWidgetGetCacheSurface(pPanel, xuiWidgetGetStateId(pPanel));
+		XUI_TEST_EXPECT(xuiTestSurfaceGetRectFillColorCount(pPanelCache, iOverlay) == 1 &&
+			xuiTestSurfaceGetLastRectFillOrder(pPanelCache, iOverlay) >
+			xuiTestSurfaceGetLastRectFillOrder(pPanelCache, iChecker),
+			"cached new swatch fills once over the checker with the supplied alpha");
+		XUI_TEST_CHECK(xuiColorPickerClose(pPicker) == XUI_OK &&
+			xuiWidgetSetInlineStyle(pPicker, NULL, 0) == XUI_OK &&
+			xuiColorPickerSetPalette(pPicker, arrPalette, 5) == XUI_OK, "restore swatch style and palette");
+	}
+
+	XUI_TEST_CHECK(xuiInputViewport(pContext, 220, 170) == XUI_OK &&
+		xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 220, 170}) == XUI_OK &&
+		xuiColorPickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"open in a clipped viewport");
+	tRect = xuiPopupGetViewportRect(pPopup);
+	XUI_TEST_CHECK(tRect.fW < xuiWidgetGetRect(pPanel).fW && tRect.fH < xuiWidgetGetRect(pPanel).fH,
+		"fixture clips both popup axes");
+	XUI_TEST_CHECK(xuiPopupSetScroll(pPopup, 0, 0) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"reset clipped popup scroll before keyboard navigation");
+	tRect = xuiColorPickerGetPaletteRect(pPicker, xuiColorPickerGetPaletteCount(pPicker) - 1);
+	tWorld = xuiWidgetGetWorldRect(pPanel);
+	XUI_TEST_CHECK(xuiHitTest(pContext, tWorld.fX + tRect.fX + tRect.fW / 2,
+		tWorld.fY + tRect.fY + tRect.fH / 2, XUI_WIDGET_HIT_DEFAULT) != pPanel,
+		"last palette item is initially clipped");
+	XUI_TEST_CHECK(__xuiColorPickerDispatchKeyMods(pContext, XUI_KEY_TAB, XUI_MOD_SHIFT) == XUI_OK &&
+		__xuiColorPickerDispatchKey(pContext, XUI_KEY_END) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "focus last palette item in clipped viewport");
+	{
+		xui_rect_t tViewport = xuiWidgetGetWorldRect(xuiPopupGetViewportWidget(pPopup));
+		int iX;
+		int iY;
+		tRect = xuiColorPickerGetPaletteRect(pPicker, xuiColorPickerGetPaletteCount(pPicker) - 1);
+		tWorld = xuiWidgetGetWorldRect(pPanel);
+		iX = tWorld.fX + tRect.fX + tRect.fW / 2;
+		iY = tWorld.fY + tRect.fY + tRect.fH / 2;
+		XUI_TEST_EXPECT(iX >= tViewport.fX && iX < tViewport.fX + tViewport.fW &&
+			iY >= tViewport.fY && iY < tViewport.fY + tViewport.fH,
+			"clipped keyboard palette focus scrolls into the visible viewport");
+		XUI_TEST_EXPECT(xuiHitTest(pContext, iX, iY, XUI_WIDGET_HIT_DEFAULT) == pPanel,
+			"palette item is hittable after keyboard navigation");
+	}
+	XUI_TEST_CHECK(xuiColorPickerClose(pPicker) == XUI_OK && xuiPopupSetScroll(pPopup, 0, 0) == XUI_OK &&
+		xuiInputViewport(pContext, 520, 560) == XUI_OK &&
+		xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 520, 560}) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"restore the full viewport");
+
 	XUI_TEST_CHECK(xuiSetFocusWidget(pContext, pFocusTarget) == XUI_OK,
 		"focus target before closed panel event");
 	iColor = xuiColorPickerGetColor(pPicker);
@@ -806,6 +940,24 @@ int main(void)
 	iRet = __xuiColorPickerDispatchDown(pContext, tWorld.fX + tRect.fX + 2.0f, tWorld.fY + tRect.fY + tRect.fH * 0.5f);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pPanel &&
 		xuiColorPickerGetActivePart(pPicker) == XUI_COLOR_PICKER_PART_ALPHA, "alpha slider acquires capture with public part id");
+	{
+		int iX = tWorld.fX + tRect.fX + 2.0f;
+		int iY = tWorld.fY + tRect.fY + tRect.fH * 0.5f;
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_RIGHT,
+			XUI_POINTER_BUTTON_LEFT | XUI_POINTER_BUTTON_RIGHT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "release chord button during primary drag");
+		XUI_TEST_EXPECT(xuiGetPointerCapture(pContext) == pPanel &&
+			xuiColorPickerGetActivePart(pPicker) == XUI_COLOR_PICKER_PART_ALPHA,
+			"right-button release cannot cancel the mouse's left-button drag");
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, 500, 500, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+			xuiColorPickerGetActivePart(pPicker) == XUI_COLOR_PICKER_PART_NONE && xuiColorPickerIsOpen(pPicker),
+			"left release outside ends capture without dismissing popup");
+		XUI_TEST_CHECK(__xuiColorPickerDispatchDown(pContext, iX, iY) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pPanel, "reacquire capture before close");
+	}
 	iRet = xuiColorPickerClose(pPicker);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) != pPanel &&
 		xuiColorPickerGetActivePart(pPicker) == XUI_COLOR_PICKER_PART_NONE, "close cancels hidden slider capture");

@@ -35,6 +35,7 @@ typedef struct xui_color_picker_data_t {
 	int iKeyboardPart;
 	int iKeyboardPalette;
 	int iChangeCount;
+	uint64_t iPopupRevision;
 	float fHue;
 	float fSaturation;
 	float fValue;
@@ -1675,6 +1676,7 @@ static int __xuiColorPickerPanelPointerDown(xui_widget pPanel, xui_widget pOwner
 {
 	xui_context pContext;
 	xui_rect_t tWorld;
+	uint64_t iPopupRevision;
 	float fX;
 	float fY;
 	int i;
@@ -1707,16 +1709,21 @@ static int __xuiColorPickerPanelPointerDown(xui_widget pPanel, xui_widget pOwner
 		iSliderChannel = -1;
 	}
 	pContext = xuiWidgetGetContext(pOwner);
+	iPopupRevision = pData->iPopupRevision;
 	iRet = xuiSetFocusWidget(pContext, pPanel);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiColorPickerAlive(pContext, pOwner, pData) ||
-	     !__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) ) return XUI_EVENT_DISPATCH_STOP;
+	     !__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) ||
+	     pData->iPopupRevision != iPopupRevision || xuiGetFocusWidget(pContext) != pPanel )
+		return XUI_EVENT_DISPATCH_STOP;
 	bSameEditTarget = (pData->bEditingHex && iHit == XUI_COLOR_PICKER_PART_HEX) ||
 	                  (pData->iEditingChannel >= 0 && iFieldChannel == pData->iEditingChannel);
 	if ( __xuiColorPickerEditing(pData) && !bSameEditTarget ) {
 		iRet = __xuiColorPickerCommitEdit(pOwner, pData);
 		if ( !__xuiColorPickerAlive(pContext, pOwner, pData) ||
-		     !__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) ) return XUI_EVENT_DISPATCH_STOP;
+		     !__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) ||
+		     pData->iPopupRevision != iPopupRevision || xuiGetFocusWidget(pContext) != pPanel )
+			return XUI_EVENT_DISPATCH_STOP;
 		if ( iRet == XUI_ERROR_INVALID_ARGUMENT ) iRet = __xuiColorPickerCancelEdit(pData);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -1923,6 +1930,7 @@ static int __xuiColorPickerPanelKeyboardAdjust(xui_widget pPanel, xui_widget pOw
 static int __xuiColorPickerPanelKeyDown(xui_widget pPanel, xui_widget pOwner, xui_color_picker_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_context pContext;
+	uint64_t iPopupRevision;
 	int iRet;
 
 	pContext = xuiWidgetGetContext(pOwner);
@@ -1941,11 +1949,14 @@ static int __xuiColorPickerPanelKeyDown(xui_widget pPanel, xui_widget pOwner, xu
 			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
 		if ( pEvent->iKey == XUI_KEY_TAB ) {
+			iPopupRevision = pData->iPopupRevision;
 			iRet = __xuiColorPickerCommitEdit(pOwner, pData);
 			if ( iRet == XUI_ERROR_INVALID_ARGUMENT ) return XUI_EVENT_DISPATCH_STOP;
 			if ( iRet != XUI_OK ) return iRet;
 			if ( !__xuiColorPickerAlive(pContext, pOwner, pData) ||
-			     !__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			     !__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) ||
+			     pData->iPopupRevision != iPopupRevision || xuiGetFocusWidget(pContext) != pPanel )
+				return XUI_EVENT_DISPATCH_STOP;
 			iRet = __xuiColorPickerMoveKeyboardPart(pPanel, pData,
 				(pEvent->iModifiers & XUI_MOD_SHIFT) != 0u ? -1 : 1);
 			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
@@ -2011,46 +2022,50 @@ static int __xuiColorPickerPanelKeyDown(xui_widget pPanel, xui_widget pOwner, xu
 static int __xuiColorPickerPanelText(xui_widget pPanel, xui_color_picker_data_t* pData, const xui_event_t* pEvent)
 {
 	uint32_t iCodepoint;
+	const char* sInput;
+	char cInput;
+	int iInputLen;
+	int iStart;
 	int iLimit;
+	int i;
 	int iRet;
 
 	if ( (pData == NULL) || !__xuiColorPickerEditing(pData) || (pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE) ) {
 		return XUI_OK;
 	}
-	iCodepoint = pEvent->iCodepoint;
-	if ( iCodepoint == 0 && pEvent->iTextSize > 0 ) {
-		iCodepoint = (uint32_t)(unsigned char)pEvent->sText[0];
+	if ( pEvent->iTextSize > 0 ) {
+		sInput = pEvent->sText;
+		iInputLen = pEvent->iTextSize;
+	} else {
+		iCodepoint = pEvent->iCodepoint;
+		if ( iCodepoint > 0x7fu ) return XUI_EVENT_DISPATCH_STOP;
+		cInput = (char)iCodepoint;
+		sInput = &cInput;
+		iInputLen = 1;
 	}
+	iStart = pData->bEditSelectAll ? 0 : pData->iEditLen;
+	if ( pData->bEditingHex && iStart == 0 && iInputLen > 1 && sInput[0] == '#' ) {
+		sInput++;
+		iInputLen--;
+	}
+	/* Reject the whole packet before replacing the selection or appending digits. */
 	iLimit = pData->bEditingHex ? (pData->bAlphaEnabled ? 8 : 6) : 3;
-	if ( pData->bEditingHex && __xuiColorPickerHexChar(iCodepoint) &&
-	     (pData->bEditSelectAll || pData->iEditLen < iLimit) ) {
-		if ( pData->bEditSelectAll ) {
-			pData->iEditLen = 0;
-			pData->sEdit[0] = '\0';
-			pData->bEditSelectAll = 0;
-		}
-		if ( iCodepoint >= 'a' && iCodepoint <= 'f' ) {
-			iCodepoint = iCodepoint - 'a' + 'A';
-		}
-		pData->sEdit[pData->iEditLen++] = (char)iCodepoint;
-		pData->sEdit[pData->iEditLen] = '\0';
-		pData->bEditError = 0;
-		iRet = xuiWidgetInvalidate(pPanel, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-	} else if ( !pData->bEditingHex && iCodepoint >= '0' && iCodepoint <= '9' &&
-	            (pData->bEditSelectAll || pData->iEditLen < iLimit) ) {
-		if ( pData->bEditSelectAll ) {
-			pData->iEditLen = 0;
-			pData->sEdit[0] = '\0';
-			pData->bEditSelectAll = 0;
-		}
-		pData->sEdit[pData->iEditLen++] = (char)iCodepoint;
-		pData->sEdit[pData->iEditLen] = '\0';
-		pData->bEditError = 0;
-		iRet = xuiWidgetInvalidate(pPanel, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+	if ( iInputLen > iLimit - iStart ) return XUI_EVENT_DISPATCH_STOP;
+	for ( i = 0; i < iInputLen; i++ ) {
+		iCodepoint = (unsigned char)sInput[i];
+		if ( pData->bEditingHex ? !__xuiColorPickerHexChar(iCodepoint) :
+		     (iCodepoint < '0' || iCodepoint > '9') ) return XUI_EVENT_DISPATCH_STOP;
 	}
-	return XUI_EVENT_DISPATCH_STOP;
+	for ( i = 0; i < iInputLen; i++ ) {
+		cInput = sInput[i];
+		pData->sEdit[iStart + i] = (cInput >= 'a' && cInput <= 'f') ? cInput - 'a' + 'A' : cInput;
+	}
+	pData->iEditLen = iStart + iInputLen;
+	pData->sEdit[pData->iEditLen] = '\0';
+	pData->bEditSelectAll = 0;
+	pData->bEditError = 0;
+	iRet = xuiWidgetInvalidate(pPanel, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 }
 
 static int __xuiColorPickerPanelWheel(xui_widget pPanel, xui_widget pOwner, xui_color_picker_data_t* pData, const xui_event_t* pEvent)
@@ -2137,6 +2152,7 @@ static int __xuiColorPickerPanelEvent(xui_widget pPanel, const xui_event_t* pEve
 		}
 		return XUI_OK;
 	case XUI_EVENT_POINTER_UP:
+		if ( pEvent->iButton != 0 && pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) return XUI_OK;
 		if ( pData->tPointerOwner.bActive &&
 		     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
@@ -2339,6 +2355,7 @@ static void __xuiColorPickerPopupChanged(xui_widget pPopup, int bOpen, void* pUs
 		return;
 	}
 	pContext = xuiWidgetGetContext(pOwner);
+	pData->iPopupRevision++;
 	if ( !bOpen ) {
 		if ( pData->pPanel != NULL ) (void)__xuiColorPickerCancelPointer(pData->pPanel, pData);
 		if ( !__xuiColorPickerAlive(pContext, pOwner, pData) ) return;
