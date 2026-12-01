@@ -1445,27 +1445,44 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
     }
     SysFreeString(value_before.text);
 }
+static native_node* virtual_value_event_target(xui_context context, xui_widget widget, uint64_t id)
+{
+    if (!thread_has_bridge || !uia_listening || !uia_listening()) return NULL;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
+        native_node* node = provider(b, widget, id, 0);
+        if (node) native_addref(node);
+        return node;
+    }
+    return NULL;
+}
 void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context context, xui_widget widget, uint64_t id,
     const char* previous, const char* current)
 {
-    if (!thread_has_bridge || !uia_listening || !uia_listening()) return;
-    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
-        native_node* node = provider(b, widget, id, 0);
-        if (!node) return;
-        native_addref(node);
-        VARIANT old_value = {.vt = VT_BSTR}, new_value = {.vt = VT_BSTR};
-        old_value.bstrVal = wide(previous);
-        new_value.bstrVal = wide(current);
-        if (new_value.bstrVal) {
-            if (!old_value.bstrVal) old_value.vt = VT_EMPTY;
-            (void)uia_property(&node->simple, UIA_ValueValuePropertyId, old_value, new_value);
-        }
-        VariantClear(&new_value);
-        VariantClear(&old_value);
-        if (native_event_target_alive(node)) (void)uia_event(&node->simple, UIA_Text_TextChangedEventId);
-        native_release(node);
-        return;
+    native_node* node = virtual_value_event_target(context, widget, id);
+    if (!node) return;
+    VARIANT old_value = {.vt = VT_BSTR}, new_value = {.vt = VT_BSTR};
+    old_value.bstrVal = wide(previous);
+    new_value.bstrVal = wide(current);
+    if (new_value.bstrVal) {
+        if (!old_value.bstrVal) old_value.vt = VT_EMPTY;
+        (void)uia_property(&node->simple, UIA_ValueValuePropertyId, old_value, new_value);
     }
+    VariantClear(&new_value);
+    VariantClear(&old_value);
+    if (native_event_target_alive(node)) (void)uia_event(&node->simple, UIA_Text_TextChangedEventId);
+    native_release(node);
+}
+void xuiInternalNativeAccessibilityNotifyVirtualNumberValue(xui_context context, xui_widget widget, uint64_t id,
+    double previous, double current)
+{
+    if (previous == current) return;
+    native_node* node = virtual_value_event_target(context, widget, id);
+    if (!node) return;
+    VARIANT old_value = {.vt = VT_R8}, new_value = {.vt = VT_R8};
+    old_value.dblVal = previous;
+    new_value.dblVal = current;
+    (void)uia_property(&node->simple, UIA_RangeValueValuePropertyId, old_value, new_value);
+    native_release(node);
 }
 
 XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widget widget, const xui_accessibility_event_t* event)

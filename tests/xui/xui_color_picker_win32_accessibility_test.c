@@ -3,7 +3,9 @@
 #include <windows.h>
 #include <oleauto.h>
 #include <uiautomation.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -13,8 +15,9 @@
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "ColorPicker UIA line %d: %s\n", __LINE__, #expr); ExitProcess(1); } } while (0)
 #define HR(expr) do { HRESULT hr = (expr); if (FAILED(hr)) { fprintf(stderr, "ColorPicker UIA line %d: %08lx (%s)\n", __LINE__, (unsigned long)hr, #expr); ExitProcess(1); } } while (0)
 
-enum { AUDIT_SYNC = WM_APP + 1, AUDIT_COLOR, AUDIT_KEY, AUDIT_NO_ALPHA, AUDIT_PALETTE, AUDIT_DRAFT };
-enum { AUDIT_CORE, PALETTE_DIRECT, PALETTE_CALLBACK };
+enum { AUDIT_SYNC = WM_APP + 1, AUDIT_COLOR, AUDIT_KEY, AUDIT_NO_ALPHA, AUDIT_PALETTE, AUDIT_DRAFT,
+	AUDIT_SET_COLOR, AUDIT_TYPE, AUDIT_CALLBACK, AUDIT_ENABLE_ALPHA };
+enum { AUDIT_CORE, PALETTE_DIRECT, PALETTE_CALLBACK, VALUE_EVENTS };
 static xui_context context;
 static xui_widget picker;
 static const uint32_t initial_palette[] = {0x11223344u, 0x88776655u};
@@ -25,6 +28,16 @@ static void replace_palette_on_change(xui_widget widget, uint32_t color, void* u
 	(void)color;
 	(void)user;
 	CHECK(xuiColorPickerSetPalette(widget, replacement_palette, 2) == XUI_OK);
+}
+
+static void retire_on_change(xui_widget widget, uint32_t color, void* user)
+{
+	(void)color;
+	if (user) {
+		CHECK(xuiColorPickerClose(widget) == XUI_OK && xuiColorPickerOpen(widget) == XUI_OK);
+	} else {
+		CHECK(xuiColorPickerSetAlphaEnabled(widget, 0) == XUI_OK);
+	}
 }
 
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
@@ -49,6 +62,18 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 		for (const char* text = "456789AB"; *text; ++text)
 			CHECK(xuiInputText(context, (uint32_t)*text) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK);
 		CHECK(xuiColorPickerSetChange(picker, replace_palette_on_change, NULL) == XUI_OK);
+		return 0;
+	case AUDIT_SET_COLOR:
+		CHECK(xuiColorPickerSetColor(picker, (uint32_t)wp) == XUI_OK);
+		return 0;
+	case AUDIT_TYPE:
+		CHECK(xuiInputText(context, (uint32_t)wp) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK);
+		return 0;
+	case AUDIT_CALLBACK:
+		CHECK(xuiColorPickerSetChange(picker, wp ? retire_on_change : NULL, lp ? picker : NULL) == XUI_OK);
+		return 0;
+	case AUDIT_ENABLE_ALPHA:
+		CHECK(xuiColorPickerSetAlphaEnabled(picker, 1) == XUI_OK && xuiLayout(context) == XUI_OK);
 		return 0;
 	}
 	return DefWindowProcW(hwnd, message, wp, lp);
@@ -151,6 +176,215 @@ typedef struct client_args_t {
 	int scenario;
 } client_args_t;
 
+enum { HEX, RED, GREEN, BLUE, ALPHA, HUE, FIELD_COUNT };
+static const wchar_t* const field_names[] = {L"Hex color", L"Red", L"Green", L"Blue", L"Alpha", L"Hue"};
+
+typedef struct value_probe_t {
+	IUIAutomationPropertyChangedEventHandler handler;
+	SRWLOCK lock;
+	LONG refs;
+	int field, count, invalid;
+	wchar_t text[16];
+	double number;
+} value_probe_t;
+
+static ULONG STDMETHODCALLTYPE probe_addref(IUIAutomationPropertyChangedEventHandler* handler)
+{
+	return (ULONG)InterlockedIncrement(&((value_probe_t*)handler)->refs);
+}
+
+static ULONG STDMETHODCALLTYPE probe_release(IUIAutomationPropertyChangedEventHandler* handler)
+{
+	return (ULONG)InterlockedDecrement(&((value_probe_t*)handler)->refs);
+}
+
+static HRESULT STDMETHODCALLTYPE probe_query(IUIAutomationPropertyChangedEventHandler* handler, REFIID id, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(id, &IID_IUnknown) && !IsEqualIID(id, &IID_IUIAutomationPropertyChangedEventHandler)) return E_NOINTERFACE;
+	*out = handler;
+	probe_addref(handler);
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE probe_changed(IUIAutomationPropertyChangedEventHandler* handler,
+	IUIAutomationElement* sender, PROPERTYID id, VARIANT value)
+{
+	value_probe_t* probe = (value_probe_t*)handler;
+	(void)sender;
+	AcquireSRWLockExclusive(&probe->lock);
+	if (probe->field == HUE && id == UIA_RangeValueValuePropertyId && value.vt == VT_R8) {
+		probe->number = value.dblVal;
+	} else if (probe->field != HUE && id == UIA_ValueValuePropertyId && value.vt == VT_BSTR &&
+		value.bstrVal && SysStringLen(value.bstrVal) < sizeof(probe->text) / sizeof(probe->text[0])) {
+		wcscpy(probe->text, value.bstrVal);
+	} else {
+		++probe->invalid;
+	}
+	++probe->count;
+	ReleaseSRWLockExclusive(&probe->lock);
+	return S_OK;
+}
+
+static IUIAutomationPropertyChangedEventHandlerVtbl probe_vtbl = {probe_query, probe_addref, probe_release, probe_changed};
+
+/* UIA delivers property notifications asynchronously to the other process. */
+static int expect_event_counts(const char* step, value_probe_t* probes, const wchar_t* const expected[HUE],
+	int hex_count, int hue_count, double hue)
+{
+	DWORD start = GetTickCount();
+	int ready, passed = 1;
+	do {
+		ready = 1;
+		for (int i = 0; i < FIELD_COUNT; ++i) {
+			AcquireSRWLockShared(&probes[i].lock);
+			ready &= probes[i].count >= (i == HUE ? hue_count : i == HEX ? hex_count : !!expected[i]);
+			ReleaseSRWLockShared(&probes[i].lock);
+		}
+		if (!ready) Sleep(10);
+	} while (!ready && GetTickCount() - start < 800);
+	Sleep(100);
+	fprintf(stderr, "ColorPicker UIA %s [Hex,R,G,B,A,Hue]:", step);
+	for (int i = 0; i < FIELD_COUNT; ++i) {
+		value_probe_t* probe = &probes[i];
+		int count = i == HUE ? hue_count : i == HEX ? hex_count : !!expected[i];
+		AcquireSRWLockExclusive(&probe->lock);
+		fprintf(stderr, " %d/%d", probe->count, count);
+		if (probe->count) {
+			if (i == HUE) fprintf(stderr, "(%.3f)", probe->number);
+			else fprintf(stderr, "(%ls)", probe->text);
+		}
+		passed &= probe->count == count && !probe->invalid && (!count ||
+			(i == HUE ? fabs(probe->number - hue) < 0.001 : wcscmp(probe->text, expected[i]) == 0));
+		probe->count = probe->invalid = 0;
+		ReleaseSRWLockExclusive(&probe->lock);
+	}
+	fprintf(stderr, "%s\n", passed ? "" : " FAILED");
+	return passed;
+}
+
+static int expect_events(const char* step, value_probe_t* probes, const wchar_t* const expected[HUE],
+	int hue_count, double hue)
+{
+	return expect_event_counts(step, probes, expected, !!expected[HEX], hue_count, hue);
+}
+
+static void check_value_events(HWND window, IUIAutomation* client, IUIAutomationElement* host)
+{
+	IUIAutomationElement* owner = find_named(client, host, L"Color picker");
+	IUIAutomationExpandCollapsePattern* expand = (IUIAutomationExpandCollapsePattern*)pattern(owner, UIA_ExpandCollapsePatternId);
+	IUIAutomationElement *panel, *fields[FIELD_COUNT], *palette, *fresh;
+	IUIAutomationValuePattern *hex, *red, *alpha;
+	IUIAutomationRangeValuePattern* hue;
+	IUIAutomationInvokePattern* invoke;
+	/* Keep handlers valid until process exit, including any in-flight COM callbacks at unsubscribe. */
+	static value_probe_t probes[FIELD_COUNT];
+	int passed = 1;
+	double number;
+
+	HR(IUIAutomationExpandCollapsePattern_Expand(expand));
+	SendMessageW(window, AUDIT_SYNC, 0, 0);
+	panel = find_named(client, host, L"Color picker panel");
+	CHECK(panel);
+	for (int i = 0; i < FIELD_COUNT; ++i) {
+		PROPERTYID property = i == HUE ? UIA_RangeValueValuePropertyId : UIA_ValueValuePropertyId;
+		fields[i] = find_named(client, panel, field_names[i]);
+		CHECK(fields[i]);
+		probes[i].handler.lpVtbl = &probe_vtbl;
+		probes[i].refs = 1;
+		probes[i].field = i;
+		HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, fields[i], TreeScope_Element, NULL,
+			&probes[i].handler, &property, 1));
+	}
+	hex = (IUIAutomationValuePattern*)pattern(fields[HEX], UIA_ValuePatternId);
+	red = (IUIAutomationValuePattern*)pattern(fields[RED], UIA_ValuePatternId);
+	alpha = (IUIAutomationValuePattern*)pattern(fields[ALPHA], UIA_ValuePatternId);
+	hue = (IUIAutomationRangeValuePattern*)pattern(fields[HUE], UIA_RangeValuePatternId);
+	palette = find_named(client, panel, L"Palette color #11223344");
+	invoke = (IUIAutomationInvokePattern*)pattern(palette, UIA_InvokePatternId);
+	SendMessageW(window, AUDIT_SET_COLOR, 0x80808080u, 0);
+	passed &= expect_events("SetColor", probes, (const wchar_t*[]){L"#80808080", L"128", L"128", L"128", NULL}, 0, 0);
+	HR(IUIAutomationRangeValuePattern_SetValue(hue, 120));
+	SendMessageW(window, AUDIT_COLOR, 0x80808080u, 0);
+	passed &= expect_events("gray Hue", probes, (const wchar_t*[]){0, 0, 0, 0, 0}, 1, 120);
+	HR(IUIAutomationRangeValuePattern_SetValue(hue, 120));
+	CHECK(FAILED(IUIAutomationValuePattern_SetValue(red, L"256")));
+	HR(IUIAutomationValuePattern_SetValue(red, L"128"));
+	passed &= expect_events("no-op/invalid", probes, (const wchar_t*[]){0, 0, 0, 0, 0}, 0, 0);
+	HR(IUIAutomationValuePattern_SetValue(red, L"129"));
+	passed &= expect_events("UIA Red", probes, (const wchar_t*[]){L"#81808080", L"129", 0, 0, 0}, 1, 0);
+	HR(IUIAutomationValuePattern_SetValue(hex, L"#7F809040"));
+	HR(IUIAutomationRangeValuePattern_get_CurrentValue(hue, &number));
+	passed &= expect_events("UIA Hex", probes, (const wchar_t*[]){L"#7F809040", L"127", 0, L"144", L"64"}, 1, number);
+	/* Establish the notification regression before exercising retired providers. */
+	CHECK(passed);
+	HR(IUIAutomationElement_SetFocus(fields[GREEN]));
+	SendMessageW(window, AUDIT_KEY, XUI_KEY_RIGHT, 0);
+	HR(IUIAutomationRangeValuePattern_get_CurrentValue(hue, &number));
+	passed &= expect_events("keyboard Green", probes, (const wchar_t*[]){L"#7F819040", 0, L"129", 0, 0}, 1, number);
+	HR(IUIAutomationElement_SetFocus(fields[HEX]));
+	SendMessageW(window, AUDIT_KEY, XUI_KEY_ENTER, 0);
+	passed &= expect_events("begin Hex draft", probes, (const wchar_t*[]){L"7F819040", 0, 0, 0, 0}, 0, 0);
+	SendMessageW(window, AUDIT_TYPE, '1', 0);
+	passed &= expect_events("type Hex draft", probes, (const wchar_t*[]){L"1", 0, 0, 0, 0}, 0, 0);
+	SendMessageW(window, AUDIT_KEY, XUI_KEY_ESCAPE, 0);
+	passed &= expect_events("cancel Hex draft", probes, (const wchar_t*[]){L"#7F819040", 0, 0, 0, 0}, 0, 0);
+	SendMessageW(window, AUDIT_KEY, XUI_KEY_ENTER, 0);
+	passed &= expect_events("begin palette-triggered edit", probes, (const wchar_t*[]){L"7F819040", 0, 0, 0, 0}, 0, 0);
+	SendMessageW(window, AUDIT_DRAFT, 0, 0);
+	passed &= expect_event_counts("complete draft text", probes, (const wchar_t*[]){L"456789AB", 0, 0, 0, 0}, 8, 0, 0);
+	CHECK(FAILED(IUIAutomationInvokePattern_Invoke(invoke)));
+	HR(IUIAutomationRangeValuePattern_get_CurrentValue(hue, &number));
+	passed &= expect_events("commit before stale palette Invoke", probes,
+		(const wchar_t*[]){L"#456789AB", L"69", L"103", L"137", L"171"}, 1, number);
+	SendMessageW(window, AUDIT_CALLBACK, 1, 0);
+	HR(IUIAutomationValuePattern_SetValue(alpha, L"64"));
+	CHECK(find_named(client, panel, L"Alpha") == NULL);
+	passed &= expect_events("callback removes Alpha", probes, (const wchar_t*[]){L"#456789", 0, 0, 0, 0}, 0, 0);
+	SendMessageW(window, AUDIT_ENABLE_ALPHA, 0, 0);
+	passed &= expect_events("restore Alpha field", probes, (const wchar_t*[]){L"#456789FF", 0, 0, 0, 0}, 0, 0);
+	{
+		IUIAutomationElement* fresh_alpha = find_named(client, panel, L"Alpha");
+		IUIAutomationValuePattern* fresh_value = (IUIAutomationValuePattern*)pattern(fresh_alpha, UIA_ValuePatternId);
+		BOOL same = TRUE;
+		HRESULT comparison = IUIAutomation_CompareElements(client, fields[ALPHA], fresh_alpha, &same);
+		SendMessageW(window, AUDIT_CALLBACK, 0, 0);
+		HRESULT stale = IUIAutomationValuePattern_SetValue(alpha, L"254");
+		fprintf(stderr, "ColorPicker UIA retired Alpha: SetValue=%08lx CompareElements=%08lx equal=%d\n",
+			(unsigned long)stale, (unsigned long)comparison, (int)same);
+		CHECK(FAILED(comparison) || !same);
+		check_value(fresh_value, L"255");
+		IUIAutomationValuePattern_Release(fresh_value);
+		IUIAutomationElement_Release(fresh_alpha);
+	}
+	SendMessageW(window, AUDIT_CALLBACK, 1, 1);
+	HR(IUIAutomationValuePattern_SetValue(hex, L"#01020340"));
+	passed &= expect_events("callback replaces popup", probes, (const wchar_t*[]){0, 0, 0, 0, 0}, 0, 0);
+	SendMessageW(window, AUDIT_SYNC, 0, 0);
+	CHECK(FAILED(IUIAutomationValuePattern_SetValue(hex, L"#04050640")));
+	fresh = find_named(client, panel, L"Hex color");
+	CHECK(fresh);
+	IUIAutomationValuePattern_Release(hex);
+	hex = (IUIAutomationValuePattern*)pattern(fresh, UIA_ValuePatternId);
+	check_value(hex, L"#01020340");
+	IUIAutomationValuePattern_Release(hex);
+	IUIAutomationElement_Release(fresh);
+	IUIAutomationValuePattern_Release(red);
+	IUIAutomationValuePattern_Release(alpha);
+	IUIAutomationRangeValuePattern_Release(hue);
+	IUIAutomationInvokePattern_Release(invoke);
+	IUIAutomationElement_Release(palette);
+	for (int i = 0; i < FIELD_COUNT; ++i) {
+		HR(IUIAutomation_RemovePropertyChangedEventHandler(client, fields[i], &probes[i].handler));
+		IUIAutomationElement_Release(fields[i]);
+	}
+	IUIAutomationElement_Release(panel);
+	IUIAutomationExpandCollapsePattern_Release(expand);
+	IUIAutomationElement_Release(owner);
+	CHECK(passed);
+}
+
 static DWORD WINAPI client_thread(void* arg)
 {
 	const client_args_t* args = arg;
@@ -171,6 +405,10 @@ static DWORD WINAPI client_thread(void* arg)
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	CHECK(host != NULL);
+	if (args->scenario == VALUE_EVENTS) {
+		check_value_events(window, client, host);
+		goto cleanup;
+	}
 	if (args->scenario != AUDIT_CORE) {
 		check_palette_identity(window, client, host, args->scenario);
 		goto cleanup;
@@ -268,7 +506,21 @@ cleanup:
 	return 0;
 }
 
-static void run_scenario(const WNDCLASSW* wc, int scenario)
+static HANDLE start_remote_client(HWND window, wchar_t* desktop_name)
+{
+	wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
+	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
+	PROCESS_INFORMATION child;
+	DWORD length = GetModuleFileNameW(NULL, executable, MAX_PATH);
+	CHECK(length > 0 && length < MAX_PATH);
+	CHECK(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --value-event-client %llu",
+		executable, (unsigned long long)(UINT_PTR)window) > 0);
+	CHECK(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+	CloseHandle(child.hThread);
+	return child.hProcess;
+}
+
+static void run_scenario(const WNDCLASSW* wc, int scenario, wchar_t* desktop_name)
 {
 	xui_color_picker_desc_t desc = {.iSize = sizeof(desc), .iColor = 0xff000080u,
 		.arrPalette = initial_palette, .iPaletteCount = 2, .bAlphaEnabled = 1};
@@ -292,14 +544,20 @@ static void run_scenario(const WNDCLASSW* wc, int scenario)
 		xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 740, 470}) == XUI_OK);
 	started = GetTickCount();
 	args = (client_args_t){.window = window, .scenario = scenario};
-	thread = CreateThread(NULL, 0, client_thread, &args, 0, NULL);
+	if (scenario == VALUE_EVENTS) ShowWindow(window, SW_SHOWNOACTIVATE);
+	thread = scenario == VALUE_EVENTS ? start_remote_client(window, desktop_name) :
+		CreateThread(NULL, 0, client_thread, &args, 0, NULL);
 	CHECK(thread != NULL);
 	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
-		CHECK(GetTickCount() - started < 20000);
+		if (GetTickCount() - started >= (scenario == VALUE_EVENTS ? 60000u : 20000u)) {
+			if (scenario == VALUE_EVENTS) (void)TerminateProcess(thread, 1);
+			CHECK(0 && "UIA client timed out");
+		}
 		(void)MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
-	CHECK(GetExitCodeThread(thread, &result) && result == 0);
+	if (scenario == VALUE_EVENTS) CHECK(GetExitCodeProcess(thread, &result) && result == 0);
+	else CHECK(GetExitCodeThread(thread, &result) && result == 0);
 	CloseHandle(thread);
 	xuiDestroy(context);
 	DestroyWindow(window);
@@ -307,6 +565,10 @@ static void run_scenario(const WNDCLASSW* wc, int scenario)
 
 int main(int argc, char** argv)
 {
+	if (argc == 3 && strcmp(argv[1], "--value-event-client") == 0) {
+		client_args_t args = {.window = (HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), .scenario = VALUE_EVENTS};
+		return (int)client_thread(&args);
+	}
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.ColorPicker.UIA.Probe"};
 	HDESK original = GetThreadDesktop(GetCurrentThreadId()), desktop;
@@ -317,6 +579,7 @@ int main(int argc, char** argv)
 	if (argc == 2) {
 		if (strcmp(argv[1], "--palette-direct") == 0) first = last = PALETTE_DIRECT;
 		else if (strcmp(argv[1], "--palette-callback") == 0) first = last = PALETTE_CALLBACK;
+		else if (strcmp(argv[1], "--value-events") == 0) first = last = VALUE_EVENTS;
 		else CHECK(0);
 	}
 	swprintf(name, 64, L"XUI-ColorPicker-UIA-%lu", GetCurrentProcessId());
@@ -324,7 +587,7 @@ int main(int argc, char** argv)
 	CHECK(desktop && SetThreadDesktop(desktop));
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	CHECK(RegisterClassW(&wc));
-	for (int scenario = first; scenario <= last; ++scenario) run_scenario(&wc, scenario);
+	for (int scenario = first; scenario <= last; ++scenario) run_scenario(&wc, scenario, name);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
 	SetThreadDesktop(original);

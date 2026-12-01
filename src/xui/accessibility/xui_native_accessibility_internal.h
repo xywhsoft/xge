@@ -30,6 +30,8 @@ bool xuiInternalNativeAccessibilityListening(xui_context);
 /* Both values and the live virtual text field ID are already known to the control. */
 void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context, xui_widget, uint64_t,
     const char* previous, const char* current);
+void xuiInternalNativeAccessibilityNotifyVirtualNumberValue(xui_context, xui_widget, uint64_t,
+    double previous, double current);
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_checked);
 void xuiInternalNativeAccessibilityTrackDualValue(xui_widget, const char* text,
     bool has_range, double number);
