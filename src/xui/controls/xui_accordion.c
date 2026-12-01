@@ -1016,6 +1016,7 @@ static int __xuiAccordionEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 				iNext = __xuiAccordionFirstEnabled(pData);
 			}
 			if ( iNext >= 0 ) {
+				if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
 				iRet = __xuiAccordionClickSection(pWidget, pData, iNext);
 				if ( iRet != XUI_OK ) return iRet;
 				return XUI_EVENT_DISPATCH_STOP;
