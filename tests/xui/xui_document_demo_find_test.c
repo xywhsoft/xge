@@ -41,6 +41,11 @@ static xui_widget child(xui_widget parent,xui_widget_type type,int ordinal)
         if(xuiWidgetIsType(widget,type) && ordinal--==0)return widget;
     return NULL;
 }
+static xui_widget find_body(xui_widget window)
+{
+    xui_widget client=xuiWindowGetClientWidget(window);
+    return xuiScrollViewGetContentWidget(child(client,xuiScrollViewGetType(app.context),0));
+}
 static xui_widget toolbar(const char* name)
 {
     xui_widget widget;
@@ -53,7 +58,7 @@ static xui_widget toolbar(const char* name)
 static xui_widget control(xui_widget window,int text_id,int checkbox)
 {
     xui_widget widget; const char* wanted=xuiTranslate(app.context,text_id);
-    for(widget=xuiWidgetGetFirstChild(xuiWindowGetClientWidget(window));widget;widget=xuiWidgetGetNextSibling(widget)) {
+    for(widget=xuiWidgetGetFirstChild(find_body(window));widget;widget=xuiWidgetGetNextSibling(widget)) {
         const char* text=checkbox?xuiCheckBoxGetText(widget):xuiButtonGetText(widget);
         if(text && !strcmp(text,wanted))return widget;
     }
@@ -86,7 +91,7 @@ static int query(xui_widget editor,xui_widget input,xui_widget window,const char
     REQUIRE(xuiInputSetText(input,text)==XUI_OK);
     REQUIRE(ui_click(control(window,XUI_TR_FIND_ALL,0))==XUI_OK);
     REQUIRE(xuiDocumentViewGetFindResultCount(editor,&count)==XUI_OK && count==expected);
-    REQUIRE(xuiTableViewGetRowCount(child(xuiWindowGetClientWidget(window),xuiTableViewGetType(app.context),0))==(int)expected);
+    REQUIRE(xuiTableViewGetRowCount(child(find_body(window),xuiTableViewGetType(app.context),0))==(int)expected);
     return XUI_OK;
 }
 static int run_find(void)
@@ -109,9 +114,9 @@ static int run_find(void)
     REQUIRE(ui_click(toolbar("Find"))==XUI_OK);
     window=xuiDocumentEditorGetFindWindow(editor);
     REQUIRE(window && xuiWindowIsOpen(window));
-    input=child(xuiWindowGetClientWidget(window),xuiInputGetType(app.context),0);
-    replacement=child(xuiWindowGetClientWidget(window),xuiInputGetType(app.context),1);
-    status=child(xuiWindowGetClientWidget(window),xuiLabelGetType(app.context),0);
+    input=child(find_body(window),xuiInputGetType(app.context),0);
+    replacement=child(find_body(window),xuiInputGetType(app.context),1);
+    status=child(find_body(window),xuiLabelGetType(app.context),0);
     case_box=control(window,XUI_TR_FIND_CASE,1);word_box=control(window,XUI_TR_FIND_WORD,1);regex_box=control(window,XUI_TR_FIND_REGEX,1);
     REQUIRE(input && replacement && status && case_box && word_box && regex_box);
     REQUIRE(xuiGetFocusWidget(app.context)==input);

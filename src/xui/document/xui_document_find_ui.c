@@ -3,6 +3,7 @@
 #include "xui_document_find_ui.h"
 #include "xui_document_view_internal.h"
 #include "xui_internal.h"
+#include "xui_find_layout_internal.h"
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,10 +14,12 @@
 struct doc_find_ui {
     xui_widget editor, window, find, replacement, previous, next, all;
     xui_widget replace_one, replace_all, case_sensitive, whole_word, regex;
-    xui_widget selection_only, results, status;
+    xui_widget selection_only, results, status, scroll;
+    xui_font layout_font;
     uint64_t count, revision, identity, language_revision;
-    uint32_t mode;
-    int replace_mode, dirty, invalid_pattern, viewport_width, viewport_height;
+    uint32_t mode, layout_dpi, layout_style;
+    int replace_mode, dirty, invalid_pattern, layout_valid, position_width;
+    xui_size_t layout_viewport;
     char position[48], preview[192];
 };
 
@@ -52,13 +55,20 @@ static void doc_find_ui_status(doc_find_ui* ui, int result, uint64_t count, int 
     (void)xuiLabelSetText(ui->status, message);
 }
 
+static void doc_find_ui_title(doc_find_ui* ui)
+{
+    xui_context c = xuiWidgetGetContext(ui->editor);
+    (void)xuiWindowSetTitle(ui->window, xuiTranslate(c,
+        ui->replace_mode ? XUI_TR_REPLACE_TITLE : XUI_TR_FIND_TITLE));
+}
+
 static void doc_find_ui_language(doc_find_ui* ui)
 {
     xui_context c = xuiWidgetGetContext(ui->editor);
     xui_table_view_column_t columns[2] = {0};
     ui->language_revision = xuiGetLanguageRevision(c);
-    (void)xuiWindowSetTitle(ui->window, xuiTranslate(c,
-        ui->replace_mode ? XUI_TR_REPLACE_TITLE : XUI_TR_FIND_TITLE));
+    ui->layout_valid = 0;
+    doc_find_ui_title(ui);
     (void)xuiInputSetPlaceholder(ui->find, xuiTranslate(c, XUI_TR_FIND_PLACEHOLDER));
     (void)xuiInputSetPlaceholder(ui->replacement, xuiTranslate(c, XUI_TR_REPLACE_PLACEHOLDER));
     (void)xuiButtonSetText(ui->previous, xuiTranslate(c, XUI_TR_FIND_PREVIOUS));
@@ -71,9 +81,13 @@ static void doc_find_ui_language(doc_find_ui* ui)
     (void)xuiCheckBoxSetText(ui->regex, xuiTranslate(c, XUI_TR_FIND_REGEX));
     (void)xuiCheckBoxSetText(ui->selection_only, xuiTranslate(c, XUI_TR_FIND_SELECTION));
     columns[0].sTitle = xuiTranslate(c, XUI_TR_FIND_COL_POSITION);
-    columns[0].fWidth = 88; columns[0].fMinWidth = 64;
+    columns[0].fWidth = xuiTableViewGetColumnWidth(ui->results, 0);
+    if (columns[0].fWidth < 64) columns[0].fWidth = ui->position_width;
+    columns[0].fMinWidth = 64;
     columns[1].sTitle = xuiTranslate(c, XUI_TR_FIND_COL_CONTENT);
-    columns[1].fWidth = 480; columns[1].fMinWidth = 160;
+    columns[1].fWidth = xuiTableViewGetColumnWidth(ui->results, 1);
+    if (columns[1].fWidth < 160) columns[1].fWidth = 480;
+    columns[1].fMinWidth = 160;
     columns[0].bVisibleSet = columns[1].bVisibleSet = 1;
     columns[0].bVisible = columns[1].bVisible = 1;
     (void)xuiTableViewSetColumns(ui->results, columns, 2);
@@ -101,54 +115,116 @@ static xui_rect_t doc_find_ui_fit(doc_find_ui* ui, xui_rect_t rect)
     return rect;
 }
 
-static void doc_find_ui_layout(doc_find_ui* ui)
+static int doc_find_ui_line_height(xui_context c, xui_font font)
 {
-    xui_size_t viewport = xuiGetViewportSize(xuiWidgetGetContext(ui->editor));
-    float options_y = ui->replace_mode ? 92.0f : 52.0f;
-    float y, table_height, scale;
-    xui_rect_t rect = xuiWidgetGetRect(ui->window);
-    rect.fW = 640; rect.fH = ui->replace_mode ? 388 : 348;
-    ui->viewport_width = viewport.iW; ui->viewport_height = viewport.iH;
-    if (viewport.iW > 32 && rect.fW > viewport.iW - 32) rect.fW = viewport.iW - 32;
-    if (viewport.iH > 32 && rect.fH > viewport.iH - 32) rect.fH = viewport.iH - 32;
-    rect = doc_find_ui_fit(ui, rect);
-    (void)xuiWidgetSetRect(ui->window, rect);
+    xui_proxy proxy = xuiInternalContextGetProxy(c);
+    xui_font_metrics_t metrics = {0};
+    if (font && proxy && proxy->fontGetMetrics &&
+        proxy->fontGetMetrics(proxy, font, &metrics) == XUI_OK &&
+        isfinite(metrics.fLineHeight) && metrics.fLineHeight >= 1 &&
+        metrics.fLineHeight <= XUI_LAYOUT_UNBOUNDED)
+        return (int)ceilf(metrics.fLineHeight);
+    return 16;
+}
+
+static int doc_find_ui_table_metrics(doc_find_ui* ui, xui_context c, int line)
+{
+    int row = (int)fmaxf(22, line + 6), header = (int)fmaxf(24, line + 8);
+    float old_row = 0, old_header = 0;
+    int result = xuiTableViewGetDefaultMetrics(ui->results, NULL, &old_row, &old_header);
+    if (result == XUI_OK && (old_row != row || old_header != header))
+        result = xuiTableViewSetDefaultMetrics(ui->results, 0, row, header);
+    if (result == XUI_OK && xuiTableViewGetColumnWidth(ui->results, 0) == ui->position_width) {
+        xui_font font = xuiTableViewGetFont(ui->results);
+        xui_vec2_t size = {0};
+        xui_text_layout_desc_t text = {.iSize = sizeof(text),
+            .sText = xuiTranslate(c, XUI_TR_FIND_COL_POSITION), .iTextSize = -1,
+            .pFont = font ? font : xuiGetDefaultFont(c)};
+        if (text.pFont) (void)xuiTextMeasureLayout(c, &text, &size);
+        int width = (int)ceilf(fmaxf(88, fmaxf(line * 4.0f, size.fX + 20)));
+        if (width != ui->position_width) {
+            result = xuiTableViewSetColumnWidth(ui->results, 0, width);
+            if (result == XUI_OK) ui->position_width = width;
+        }
+    }
+    return result;
+}
+
+static int doc_find_ui_layout(doc_find_ui* ui)
+{
+    xui_context c = xuiWidgetGetContext(ui->editor);
+    if (ui->language_revision != xuiGetLanguageRevision(c)) doc_find_ui_language(ui);
+    xui_font font = xuiGetDefaultFont(c);
+    xui_size_t viewport = xuiGetViewportSize(c);
+    if (ui->layout_valid && ui->layout_font == font && ui->layout_dpi == c->iDpiGeneration &&
+        ui->layout_style == c->iStyleGeneration && ui->layout_viewport.iW == viewport.iW &&
+        ui->layout_viewport.iH == viewport.iH) return XUI_OK;
+
+    int line = doc_find_ui_line_height(c, font), row = (int)fmaxf(28, line + 12);
+    xui_find_layout_item_t query[] = {{.pWidget=ui->find}, xuiFindLayoutMeasure(ui->previous, 74, row),
+        xuiFindLayoutMeasure(ui->next, 74, row), xuiFindLayoutMeasure(ui->all, 92, row)};
+    xui_find_layout_item_t replacement[] = {{.pWidget=ui->replacement},
+        xuiFindLayoutMeasure(ui->replace_one, 92, row), xuiFindLayoutMeasure(ui->replace_all, 116, row)};
+    xui_find_layout_item_t options[] = {xuiFindLayoutMeasure(ui->case_sensitive, 0, 24),
+        xuiFindLayoutMeasure(ui->whole_word, 0, 24), xuiFindLayoutMeasure(ui->regex, 0, 24),
+        xuiFindLayoutMeasure(ui->selection_only, 0, 24)};
+    int widest = 1, option_height = 24;
+    for (int i = 1; i <= 3; ++i) {
+        if (query[i].iWidth > widest) widest = query[i].iWidth;
+        if (query[i].iHeight > row) row = query[i].iHeight;
+    }
+    if (ui->replace_mode) for (int i = 1; i <= 2; ++i) {
+        if (replacement[i].iWidth > widest) widest = replacement[i].iWidth;
+        if (replacement[i].iHeight > row) row = replacement[i].iHeight;
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (options[i].iWidth > widest) widest = options[i].iWidth;
+        if (options[i].iHeight > option_height) option_height = options[i].iHeight;
+    }
+    for (int i = 0; i < 4; ++i) options[i].iHeight = option_height;
+
+    float border, grip, button, scrollbar;
+    (void)xuiWindowGetChrome(ui->window, NULL, &border, &grip, &button);
+    (void)xuiScrollViewGetMetrics(ui->scroll, &scrollbar, NULL, NULL);
+    int title = (int)fmaxf(28, line + 8);
+    int result = xuiWindowSetChrome(ui->window, title, border, grip, button);
+    if (result != XUI_OK) return result;
+    border = xuiFindLayoutChrome(ui->window, "window.border.width", border);
+    int frame = (int)ceilf(xuiFindLayoutChrome(ui->window, "window.titlebar.height", title) + 2 * border);
+    int reserved = (int)ceilf(2 * border + scrollbar) + 2 * XUI_FIND_LAYOUT_INSET;
+    int max_width = viewport.iW > 32 ? viewport.iW - 32 : viewport.iW > 0 ? viewport.iW : 640;
+    int max_height = viewport.iH > 32 ? viewport.iH - 32 : viewport.iH > 0 ? viewport.iH : INT_MAX;
+    int width = (int)fminf(max_width, fmaxf(640, widest + reserved));
+    int inner_width = (int)fmaxf(widest, width - reserved);
+    int y = xuiFindLayoutPlaceQuery(query, 4, inner_width, XUI_FIND_LAYOUT_INSET, row);
     (void)xuiWidgetSetVisible(ui->replacement, ui->replace_mode);
     (void)xuiWidgetSetVisible(ui->replace_one, ui->replace_mode);
     (void)xuiWidgetSetVisible(ui->replace_all, ui->replace_mode);
-    if (rect.fW >= 430) {
-        (void)xuiWidgetSetRect(ui->find, (xui_rect_t){12, 12, rect.fW - 350, 28});
-        (void)xuiWidgetSetRect(ui->previous, (xui_rect_t){rect.fW - 328, 12, 86, 28});
-        (void)xuiWidgetSetRect(ui->next, (xui_rect_t){rect.fW - 236, 12, 80, 28});
-        (void)xuiWidgetSetRect(ui->all, (xui_rect_t){rect.fW - 150, 12, 128, 28});
-        if (ui->replace_mode) {
-            (void)xuiWidgetSetRect(ui->replacement, (xui_rect_t){12, 52, rect.fW - 350, 28});
-            (void)xuiWidgetSetRect(ui->replace_one, (xui_rect_t){rect.fW - 328, 52, 126, 28});
-            (void)xuiWidgetSetRect(ui->replace_all, (xui_rect_t){rect.fW - 196, 52, 174, 28});
-        }
-    } else {
-        float third = (rect.fW - 38) / 3, half = (rect.fW - 32) / 2;
-        options_y = ui->replace_mode ? 172 : 92;
-        (void)xuiWidgetSetRect(ui->find, (xui_rect_t){12, 12, rect.fW - 26, 28});
-        (void)xuiWidgetSetRect(ui->previous, (xui_rect_t){12, 52, third, 28});
-        (void)xuiWidgetSetRect(ui->next, (xui_rect_t){18 + third, 52, third, 28});
-        (void)xuiWidgetSetRect(ui->all, (xui_rect_t){24 + 2 * third, 52, third, 28});
-        if (ui->replace_mode) {
-            (void)xuiWidgetSetRect(ui->replacement, (xui_rect_t){12, 92, rect.fW - 26, 28});
-            (void)xuiWidgetSetRect(ui->replace_one, (xui_rect_t){12, 132, half, 28});
-            (void)xuiWidgetSetRect(ui->replace_all, (xui_rect_t){18 + half, 132, half, 28});
-        }
+    if (ui->replace_mode) y = xuiFindLayoutPlaceQuery(replacement, 3, inner_width, y, row);
+    y = xuiFindLayoutPlaceRow(options, 4, inner_width, y + 2);
+    int status_height = (int)fmaxf(24, line + 6);
+    int table_height = (int)fmaxf(110, line * 4 + 28);
+    xui_rect_t rect = xuiWidgetGetRect(ui->window);
+    int natural_height = frame + y + table_height + XUI_FIND_LAYOUT_GAP + status_height + XUI_FIND_LAYOUT_INSET;
+    int preferred_height = ui->replace_mode ? 388 : 348;
+    if (natural_height < preferred_height) {
+        table_height += preferred_height - natural_height;
+        natural_height = preferred_height;
     }
-    scale = (rect.fW - 34) / 606.0f;
-    (void)xuiWidgetSetRect(ui->case_sensitive, (xui_rect_t){12, options_y, 150 * scale, 24});
-    (void)xuiWidgetSetRect(ui->whole_word, (xui_rect_t){12 + 156 * scale, options_y, 126 * scale, 24});
-    (void)xuiWidgetSetRect(ui->regex, (xui_rect_t){12 + 288 * scale, options_y, 110 * scale, 24});
-    (void)xuiWidgetSetRect(ui->selection_only, (xui_rect_t){12 + 404 * scale, options_y, 202 * scale, 24});
-    y = options_y + 32;
-    table_height = rect.fH - y - 70;
-    if (table_height < 1) table_height = 1;
-    (void)xuiWidgetSetRect(ui->results, (xui_rect_t){12, y, rect.fW - 34, table_height});
-    (void)xuiWidgetSetRect(ui->status, (xui_rect_t){12, y + table_height + 8, rect.fW - 34, 24});
+    (void)xuiWidgetSetRect(ui->results, (xui_rect_t){XUI_FIND_LAYOUT_INSET, y, inner_width, table_height});
+    y += table_height + XUI_FIND_LAYOUT_GAP;
+    (void)xuiWidgetSetRect(ui->status, (xui_rect_t){XUI_FIND_LAYOUT_INSET, y, inner_width, status_height});
+    rect.fW = width;
+    rect.fH = max_height < natural_height ? max_height : natural_height;
+    result = xuiWindowSetMinSize(ui->window, fminf(160, rect.fW), fminf(72, rect.fH));
+    if (result == XUI_OK) result = xuiWidgetSetRect(ui->window, doc_find_ui_fit(ui, rect));
+    if (result == XUI_OK) result = xuiScrollViewSetContentSize(ui->scroll, inner_width + 2 * XUI_FIND_LAYOUT_INSET, natural_height - frame);
+    if (result == XUI_OK) result = doc_find_ui_table_metrics(ui, c, line);
+    if (result == XUI_OK) {
+        ui->layout_font = font; ui->layout_dpi = c->iDpiGeneration; ui->layout_style = c->iStyleGeneration;
+        ui->layout_viewport = viewport; ui->layout_valid = 1;
+    }
+    return result;
 }
 
 static void doc_find_ui_readonly(doc_find_ui* ui)
@@ -294,7 +370,13 @@ static int doc_find_ui_key(xui_widget widget, const xui_event_t* event, void* us
     if (key >= 'a' && key <= 'z') key += 'A' - 'a';
     if (event->iModifiers & XUI_MOD_CTRL) {
         if (key == 'F' || key == 'H') {
-            ui->replace_mode = key == 'H'; doc_find_ui_layout(ui); doc_find_ui_language(ui);
+            if (ui->replace_mode != (key == 'H')) {
+                ui->replace_mode = key == 'H';
+                ui->layout_valid = 0;
+                doc_find_ui_title(ui);
+            }
+            int result = doc_find_ui_layout(ui);
+            if (result != XUI_OK) return result;
             (void)xuiSetFocusWidget(xuiWidgetGetContext(ui->editor), ui->find);
             return XUI_EVENT_DISPATCH_STOP;
         }
@@ -422,10 +504,13 @@ static void doc_find_ui_action(doc_find_ui* ui, xui_widget button)
     } else doc_find_ui_status(ui, result, 0, 0);
 }
 
-static int doc_find_ui_add(xui_widget window, xui_widget child)
+static int doc_find_ui_add(xui_widget parent, xui_widget* child)
 {
-    int result = xuiWindowAddChild(window, child);
-    if (result != XUI_OK) xuiWidgetDestroy(child);
+    int result = xuiWidgetAddChild(parent, *child);
+    if (result != XUI_OK) {
+        xuiWidgetDestroy(*child);
+        *child = NULL;
+    }
     return result;
 }
 
@@ -433,10 +518,10 @@ static int doc_find_ui_button(doc_find_ui* ui, xui_widget* out, int text_id)
 {
     xui_context c = xuiWidgetGetContext(ui->editor);
     xui_button_desc_t desc = {0}; int result;
-    desc.iSize = sizeof(desc); desc.pFont = xuiGetDefaultFont(c);
+    desc.iSize = sizeof(desc);
     desc.sText = xuiTranslate(c, text_id); desc.fBorderWidth = 1;
     result = xuiButtonCreate(c, out, &desc);
-    if (result == XUI_OK) result = doc_find_ui_add(ui->window, *out);
+    if (result == XUI_OK) result = doc_find_ui_add(xuiScrollViewGetContentWidget(ui->scroll), out);
     if (result == XUI_OK) result = xuiButtonSetClick(*out, doc_find_ui_click, ui);
     return result;
 }
@@ -446,28 +531,37 @@ static int doc_find_ui_checkbox(doc_find_ui* ui, xui_widget* out,
 {
     xui_context c = xuiWidgetGetContext(ui->editor);
     xui_checkbox_desc_t desc = {0}; int result;
-    desc.iSize = sizeof(desc); desc.pFont = xuiGetDefaultFont(c);
+    desc.iSize = sizeof(desc);
     desc.sText = xuiTranslate(c, text_id); desc.bChecked = checked;
     desc.fIndicatorSize = 14; desc.fGap = 4;
     result = xuiCheckBoxCreate(c, out, &desc);
-    if (result == XUI_OK) result = doc_find_ui_add(ui->window, *out);
+    if (result == XUI_OK) result = doc_find_ui_add(xuiScrollViewGetContentWidget(ui->scroll), out);
     if (result == XUI_OK) result = xuiCheckBoxSetChange(*out,
         doc_find_ui_option_change, ui);
     return result;
 }
 
+static int doc_find_ui_layout_complete(xui_widget client, xui_rect_t content, void* user)
+{
+    doc_find_ui* ui = user;
+    (void)client; (void)content;
+    return xuiWindowIsOpen(ui->window) ? doc_find_ui_layout(ui) : XUI_OK;
+}
+
 static int doc_find_ui_create(xui_widget editor, doc_find_ui** out)
 {
     xui_context c = xuiWidgetGetContext(editor);
-    xui_widget root = xuiGetRootWidget(c), client;
+    xui_widget root = xuiGetRootWidget(c), client, body;
     xui_window_desc_t wd = {0}; xui_input_desc_t id = {0};
     xui_table_view_desc_t td = {0}; xui_label_desc_t ld = {0};
+    const xui_scroll_view_desc_t sd = {.iSize=sizeof(sd),
+        .iPolicyX=XUI_SCROLLBAR_POLICY_AUTO, .iPolicyY=XUI_SCROLLBAR_POLICY_AUTO};
     doc_find_ui* ui; int result;
     if (!root) return XUI_ERROR_NOT_INITIALIZED;
     ui = calloc(1, sizeof(*ui)); if (!ui) return XUI_ERROR_OUT_OF_MEMORY;
-    ui->editor = editor; ui->dirty = 1;
+    ui->editor = editor; ui->dirty = 1; ui->position_width = 88;
     wd.iSize = sizeof(wd); wd.sTitle = xuiTranslate(c, XUI_TR_FIND_TITLE);
-    wd.pFont = xuiGetDefaultFont(c); wd.bClosed = 1; wd.bTopMost = 1;
+    wd.bClosed = 1; wd.bTopMost = 1;
     wd.bHideCollapse = wd.bHideMaximize = wd.bNotResizable = 1;
     wd.fTitleBarHeight = 28; wd.fBorderWidth = 1; wd.fButtonSize = 18;
     result = xuiWindowCreate(c, &ui->window, &wd);
@@ -475,20 +569,27 @@ static int doc_find_ui_create(xui_widget editor, doc_find_ui** out)
     result = xuiWidgetAddChild(root, ui->window);
     if (result != XUI_OK) goto fail;
     client = xuiWindowGetClientWidget(ui->window);
-    (void)xuiWidgetSetLayoutType(client, XUI_LAYOUT_MANUAL);
-    (void)xuiWidgetSetFlowMode(client, XUI_FLOW_ABSOLUTE);
+    (void)xuiWidgetSetLayoutType(client, XUI_LAYOUT_COLUMN);
     (void)xuiWidgetSetPadding(client, (xui_thickness_t){0, 0, 0, 0});
     (void)xuiWidgetSetGap(client, 0);
     (void)xuiWindowSetClose(ui->window, doc_find_ui_close, ui);
     (void)xuiWidgetSetEventHandler(client, XUI_EVENT_KEY_DOWN, doc_find_ui_key, ui);
-    id.iSize = sizeof(id); id.pFont = xuiGetDefaultFont(c); id.fBorderWidth = 1;
+    result = xuiScrollViewCreate(c, &ui->scroll, &sd);
+    if (result == XUI_OK) result = doc_find_ui_add(client, &ui->scroll);
+    if (result != XUI_OK) goto fail;
+    body = xuiScrollViewGetContentWidget(ui->scroll);
+    result = xuiWidgetSetSizeMode(ui->scroll, XUI_SIZE_FILL, XUI_SIZE_FILL);
+    if (result == XUI_OK) result = xuiWidgetSetFlex(ui->scroll, 1, 1);
+    if (result == XUI_OK) result = xuiWidgetSetLayoutType(body, XUI_LAYOUT_MANUAL);
+    if (result != XUI_OK) goto fail;
+    id.iSize = sizeof(id); id.fBorderWidth = 1;
     id.sPlaceholder = xuiTranslate(c, XUI_TR_FIND_PLACEHOLDER);
     result = xuiInputCreate(c, &ui->find, &id);
-    if (result == XUI_OK) result = doc_find_ui_add(ui->window, ui->find);
+    if (result == XUI_OK) result = doc_find_ui_add(body, &ui->find);
     if (result != XUI_OK) goto fail;
     id.sPlaceholder = xuiTranslate(c, XUI_TR_REPLACE_PLACEHOLDER);
     result = xuiInputCreate(c, &ui->replacement, &id);
-    if (result == XUI_OK) result = doc_find_ui_add(ui->window, ui->replacement);
+    if (result == XUI_OK) result = doc_find_ui_add(body, &ui->replacement);
     if (result != XUI_OK) goto fail;
     (void)xuiInputSetChange(ui->find, doc_find_ui_change, ui);
     result = doc_find_ui_button(ui, &ui->previous, XUI_TR_FIND_PREVIOUS);
@@ -508,22 +609,23 @@ static int doc_find_ui_create(xui_widget editor, doc_find_ui** out)
     { xui_doc_range_t scope;
       if (xuiDocumentViewGetFindScope(editor, &scope) == XUI_OK)
           (void)xuiCheckBoxSetChecked(ui->selection_only, 1); }
-    td.iSize = sizeof(td); td.pFont = xuiGetDefaultFont(c);
+    td.iSize = sizeof(td);
     td.fDefaultRowHeight = 22; td.fHeaderHeight = 24;
     td.iSelectionMode = XUI_TABLE_VIEW_SELECTION_ROW;
     td.onCount = doc_find_ui_count; td.onCell = doc_find_ui_cell; td.pAdapterUser = ui;
     result = xuiTableViewCreate(c, &ui->results, &td);
-    if (result == XUI_OK) result = doc_find_ui_add(ui->window, ui->results);
+    if (result == XUI_OK) result = doc_find_ui_add(body, &ui->results);
     if (result != XUI_OK) goto fail;
     (void)xuiTableViewSetSelect(ui->results, doc_find_ui_select, ui);
-    ld.iSize = sizeof(ld); ld.pFont = xuiGetDefaultFont(c); ld.sText = "";
+    ld.iSize = sizeof(ld); ld.sText = "";
     ld.iTextColor = XUI_COLOR_RGBA(90, 105, 124, 255);
     ld.iTextFlags = XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP;
     result = xuiLabelCreate(c, &ui->status, &ld);
-    if (result == XUI_OK) result = doc_find_ui_add(ui->window, ui->status);
+    if (result == XUI_OK) result = doc_find_ui_add(body, &ui->status);
+    if (result == XUI_OK) result = xuiWidgetSetLayoutCompleteCallback(client, doc_find_ui_layout_complete, ui);
     if (result != XUI_OK) goto fail;
     (void)xuiWidgetSetRect(ui->window, (xui_rect_t){32, 32, 640, 316});
-    doc_find_ui_language(ui); doc_find_ui_layout(ui); doc_find_ui_readonly(ui);
+    doc_find_ui_language(ui); doc_find_ui_readonly(ui);
     *out = ui; return XUI_OK;
 fail:
     doc_find_ui_destroy(ui); return result;
@@ -546,7 +648,13 @@ int doc_find_ui_open(xui_widget editor, doc_find_ui** slot, int replace)
         result = doc_find_ui_create(editor, slot);
         if (result != XUI_OK) return result;
     }
-    ui = *slot; ui->replace_mode = !!replace;
+    ui = *slot;
+    replace = !!replace;
+    if (ui->replace_mode != replace) {
+        ui->replace_mode = replace;
+        ui->layout_valid = 0;
+        doc_find_ui_title(ui);
+    }
     if (xuiDocumentViewGetSelection(editor, &selection) == XUI_OK &&
         xuiDocumentAcquireSnapshot(xuiDocumentViewGetDocument(editor), &snapshot) == XUI_OK &&
         xuiDocumentSnapshotComparePositions(snapshot, &selection.tAnchor,
@@ -558,12 +666,15 @@ int doc_find_ui_open(xui_widget editor, doc_find_ui** slot, int replace)
     }
     xuiDocumentFreeBuffer(selected); xuiDocumentSnapshotRelease(snapshot);
     if (!xuiInternalWidgetIsValid(editor)) return XUI_ERROR_INVALID_STATE;
-    doc_find_ui_language(ui); doc_find_ui_layout(ui);
+    if (!xuiWindowIsOpen(ui->window)) {
+        owner = xuiWidgetGetWorldRect(editor); rect = xuiWidgetGetRect(ui->window);
+        rect.fX = owner.fX + 16; rect.fY = owner.fY + 16;
+        (void)xuiWidgetSetRect(ui->window, rect);
+        ui->layout_valid = 0;
+    }
+    result = doc_find_ui_layout(ui);
+    if (result != XUI_OK) return result;
     doc_find_ui_readonly(ui);
-    owner = xuiWidgetGetWorldRect(editor); rect = xuiWidgetGetRect(ui->window);
-    rect.fX = owner.fX + 16; rect.fY = owner.fY + 16;
-    rect = doc_find_ui_fit(ui, rect);
-    (void)xuiWidgetSetRect(ui->window, rect);
     (void)xuiWindowSetOpen(ui->window, 1);
     (void)xuiWindowBringToFront(ui->window);
     (void)xuiSetFocusWidget(xuiWidgetGetContext(editor), ui->find);
@@ -575,14 +686,9 @@ int doc_find_ui_open(xui_widget editor, doc_find_ui** slot, int replace)
 void doc_find_ui_update(doc_find_ui* ui)
 {
     xui_document document;
-    xui_size_t viewport;
     if (!ui || !xuiInternalWidgetIsValid(ui->editor) ||
         !xuiInternalWidgetIsValid(ui->window)) return;
-    viewport = xuiGetViewportSize(xuiWidgetGetContext(ui->editor));
-    if (xuiWindowIsOpen(ui->window) && (viewport.iW != ui->viewport_width || viewport.iH != ui->viewport_height))
-        doc_find_ui_layout(ui);
-    if (ui->language_revision != xuiGetLanguageRevision(xuiWidgetGetContext(ui->editor)))
-        doc_find_ui_language(ui);
+    if (xuiWindowIsOpen(ui->window)) (void)doc_find_ui_layout(ui);
     doc_find_ui_readonly(ui);
     document = xuiDocumentViewGetDocument(ui->editor);
     if (!document) return;
@@ -603,7 +709,10 @@ void doc_find_ui_destroy(doc_find_ui* ui)
     if (ui->window && xuiInternalWidgetIsValid(ui->window)) {
         xui_widget client = xuiWindowGetClientWidget(ui->window);
         (void)xuiWindowSetClose(ui->window, NULL, NULL);
-        if (client) (void)xuiWidgetSetEventHandler(client, XUI_EVENT_KEY_DOWN, NULL, NULL);
+        if (client) {
+            (void)xuiWidgetSetEventHandler(client, XUI_EVENT_KEY_DOWN, NULL, NULL);
+            (void)xuiWidgetSetLayoutCompleteCallback(client, NULL, NULL);
+        }
         if (ui->find && xuiInternalWidgetIsValid(ui->find))
             (void)xuiInputSetChange(ui->find, NULL, NULL);
         if (ui->case_sensitive && xuiInternalWidgetIsValid(ui->case_sensitive))

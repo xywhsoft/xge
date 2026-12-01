@@ -6609,10 +6609,15 @@ static void document_menu_cases(xui_context context)
     xuiWidgetDestroy(editor); xuiDocumentRelease(markdown); xuiDocumentRelease(document);
     puts("DocumentEditor Menu: right-click selection, keyboard, commands, read-only, locale and Markdown modes passed");
 }
+static xui_widget document_find_body(xui_widget window)
+{
+    xui_widget client = xuiWindowGetClientWidget(window);
+    return xuiScrollViewGetContentWidget(xuiWidgetGetFirstChild(client));
+}
 static xui_widget document_find_child(xui_widget window, xui_widget_type type, int ordinal)
 {
     xui_widget child;
-    for (child = xuiWidgetGetFirstChild(xuiWindowGetClientWidget(window)); child;
+    for (child = xuiWidgetGetFirstChild(document_find_body(window)); child;
          child = xuiWidgetGetNextSibling(child)) {
         if (xuiWidgetIsType(child, type) && ordinal-- == 0) return child;
     }
@@ -6622,7 +6627,7 @@ static xui_widget document_find_button(xui_context context, xui_widget window, i
 {
     xui_widget child;
     const char* text = xuiTranslate(context, text_id);
-    for (child = xuiWidgetGetFirstChild(xuiWindowGetClientWidget(window)); child;
+    for (child = xuiWidgetGetFirstChild(document_find_body(window)); child;
          child = xuiWidgetGetNextSibling(child)) {
         if (xuiWidgetIsType(child, xuiButtonGetType(context)) &&
             !strcmp(xuiButtonGetText(child), text)) return child;
@@ -6634,7 +6639,7 @@ static xui_widget document_find_checkbox(xui_context context,
 {
     xui_widget child;
     const char* text = xuiTranslate(context, text_id);
-    for (child = xuiWidgetGetFirstChild(xuiWindowGetClientWidget(window)); child;
+    for (child = xuiWidgetGetFirstChild(document_find_body(window)); child;
          child = xuiWidgetGetNextSibling(child)) {
         if (xuiWidgetIsType(child, xuiCheckBoxGetType(context)) &&
             !strcmp(xuiCheckBoxGetText(child), text)) return child;
