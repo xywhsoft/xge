@@ -14,6 +14,15 @@ typedef struct xui_combobox_data_t {
 	xui_widget pInput;
 	xui_widget_event_proc onMenuKey;
 	void* pMenuKeyUser;
+	xui_widget_event_proc onInputKey;
+	void* pInputKeyUser;
+	xui_widget_event_proc onInputText;
+	void* pInputTextUser;
+	xui_widget_event_proc onInputIme;
+	void* pInputImeUser;
+	uint64_t iActivationFocus;
+	int iMenuActivationKey;
+	int bSuppressInputSpace;
 	xui_font pFont;
 	xui_combobox_item_t arrItems[XUI_COMBOBOX_ITEM_CAPACITY];
 	char* arrItemTextStorage[XUI_COMBOBOX_ITEM_CAPACITY];
@@ -1113,21 +1122,97 @@ static int __xuiComboBoxToggleKey(const xui_event_t* pEvent)
 	        (pEvent->iKey == XUI_KEY_UP || pEvent->iKey == XUI_KEY_DOWN));
 }
 
+static void __xuiComboBoxClearActivation(xui_combobox_data_t* pData)
+{
+	pData->iMenuActivationKey = 0;
+	pData->bSuppressInputSpace = 0;
+}
+
+static int __xuiComboBoxActivationCurrent(xui_widget pWidget, const xui_combobox_data_t* pData)
+{
+	/* Input rotates its IME owner synchronously on every focus handoff. */
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	return pData->iMenuActivationKey != 0 && pContext != NULL &&
+	       pContext->iImeOwner == pData->iActivationFocus;
+}
+
+static int __xuiComboBoxActivationKeyUp(xui_widget pPart, const xui_event_t* pEvent, void* pUser)
+{
+	xui_combobox_data_t* pData = __xuiComboBoxGetData((xui_widget)pUser);
+	if ( pData != NULL && pEvent->iPhase == XUI_EVENT_PHASE_TARGET && pEvent->pTarget == pPart &&
+	     pEvent->iKey == pData->iMenuActivationKey ) __xuiComboBoxClearActivation(pData);
+	return XUI_OK;
+}
+
+static int __xuiComboBoxInputKeyDown(xui_widget pInput, const xui_event_t* pEvent, void* pUser)
+{
+	xui_combobox_data_t* pData = __xuiComboBoxGetData((xui_widget)pUser);
+	if ( pData == NULL || pInput != pData->pInput ) return XUI_OK;
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET && pData->iMenuActivationKey != 0 ) {
+		if ( (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) == 0u ||
+		     !__xuiComboBoxActivationCurrent(pInput, pData) ) {
+			__xuiComboBoxClearActivation(pData);
+		} else if ( pEvent->iKey == pData->iMenuActivationKey ) {
+			if ( pEvent->iKey == XUI_KEY_SPACE ) pData->bSuppressInputSpace = 1;
+			return XUI_EVENT_DISPATCH_STOP;
+		}
+	}
+	return pData->onInputKey != NULL ? pData->onInputKey(pInput, pEvent, pData->pInputKeyUser) : XUI_OK;
+}
+
+static int __xuiComboBoxInputText(xui_widget pInput, const xui_event_t* pEvent, void* pUser)
+{
+	xui_combobox_data_t* pData = __xuiComboBoxGetData((xui_widget)pUser);
+	int bSuppress;
+
+	if ( pData == NULL || pInput != pData->pInput ) return XUI_OK;
+	if ( pEvent->iType == XUI_EVENT_IME_COMPOSITION ) {
+		if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET ) __xuiComboBoxClearActivation(pData);
+		return pData->onInputIme != NULL ? pData->onInputIme(pInput, pEvent, pData->pInputImeUser) : XUI_OK;
+	}
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET ) {
+		bSuppress = pData->bSuppressInputSpace && __xuiComboBoxActivationCurrent(pInput, pData);
+		pData->bSuppressInputSpace = 0;
+		if ( bSuppress && pEvent->iTextSize == 0 && pEvent->iCodepoint == ' ' )
+			return XUI_EVENT_DISPATCH_STOP;
+	}
+	return pData->onInputText != NULL ? pData->onInputText(pInput, pEvent, pData->pInputTextUser) : XUI_OK;
+}
+
 static int __xuiComboBoxMenuKeyDown(xui_widget pMenu, const xui_event_t* pEvent, void* pUser)
 {
 	xui_widget pCombo = (xui_widget)pUser;
 	xui_combobox_data_t* pData = __xuiComboBoxGetData(pCombo);
+	xui_context pContext;
+	int bActivation = 0;
 	int iRet;
 
-	if ( pData == NULL ) return XUI_OK;
-	/* The open menu gets keys first and normally treats even Alt+arrows as row navigation. */
-	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET && __xuiComboBoxToggleKey(pEvent) &&
-	     xuiMenuIsOpen(pMenu) ) {
-		iRet = xuiComboBoxClose(pCombo);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
+	if ( pData == NULL || pMenu != pData->pMenu ) return XUI_OK;
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET && xuiMenuIsOpen(pMenu) ) {
+		if ( __xuiComboBoxToggleKey(pEvent) ) {
+			if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
+			iRet = xuiComboBoxClose(pCombo);
+			if ( iRet != XUI_OK ) return iRet;
+			return XUI_EVENT_DISPATCH_STOP;
+		}
+		bActivation = (pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_SPACE ||
+			pEvent->iKey == XUI_KEY_ESCAPE) &&
+			(pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) == 0u;
+		if ( bActivation && (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) )
+			return XUI_EVENT_DISPATCH_STOP;
 	}
-	return pData->onMenuKey != NULL ? pData->onMenuKey(pMenu, pEvent, pData->pMenuKeyUser) : XUI_OK;
+	pContext = xuiWidgetGetContext(pCombo);
+	iRet = pData->onMenuKey != NULL ? pData->onMenuKey(pMenu, pEvent, pData->pMenuKeyUser) : XUI_OK;
+	if ( bActivation && iRet == XUI_EVENT_DISPATCH_STOP && __xuiComboBoxAlive(pContext, pCombo, pData) ) {
+		xui_widget pFocus = xuiGetFocusWidget(pContext);
+		/* Only claim the key tail if focus actually came back to this control. */
+		if ( !xuiMenuIsOpen(pMenu) && (pFocus == pCombo || (pFocus != NULL && pFocus == pData->pInput)) ) {
+			pData->iActivationFocus = pContext->iImeOwner;
+			pData->iMenuActivationKey = pEvent->iKey;
+			pData->bSuppressInputSpace = pFocus == pData->pInput && pEvent->iKey == XUI_KEY_SPACE;
+		}
+	}
+	return iRet;
 }
 
 static int __xuiComboBoxKeyDown(xui_widget pWidget, xui_combobox_data_t* pData, const xui_event_t* pEvent)
@@ -1145,6 +1230,7 @@ static int __xuiComboBoxKeyDown(xui_widget pWidget, xui_combobox_data_t* pData, 
 	bToggle = __xuiComboBoxToggleKey(pEvent);
 	if ( bInputBubble && !bToggle && pEvent->iKey != XUI_KEY_ESCAPE ) return XUI_OK;
 	if ( bToggle ) {
+		if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
 		if ( (pData->pMenu != NULL) && xuiMenuIsOpen(pData->pMenu) ) {
 			iRet = xuiComboBoxClose(pWidget);
 		} else {
@@ -1156,6 +1242,7 @@ static int __xuiComboBoxKeyDown(xui_widget pWidget, xui_combobox_data_t* pData, 
 	switch ( pEvent->iKey ) {
 	case XUI_KEY_ENTER:
 	case XUI_KEY_SPACE:
+		if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
 		if ( (pData->pMenu != NULL) && xuiMenuIsOpen(pData->pMenu) ) {
 			iRet = xuiComboBoxClose(pWidget);
 		} else {
@@ -1176,6 +1263,10 @@ static int __xuiComboBoxKeyDown(xui_widget pWidget, xui_combobox_data_t* pData, 
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_ESCAPE:
+		if ( (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) == 0u )
+			__xuiComboBoxClearActivation(pData);
+		else if ( pData->iMenuActivationKey == XUI_KEY_ESCAPE && __xuiComboBoxActivationCurrent(pWidget, pData) )
+			return XUI_EVENT_DISPATCH_STOP;
 		if ( (pData->pMenu != NULL) && xuiMenuIsOpen(pData->pMenu) ) {
 			iRet = xuiComboBoxClose(pWidget);
 			if ( iRet != XUI_OK ) return iRet;
@@ -1503,6 +1594,7 @@ static int __xuiComboBoxInitEvents(xui_widget pWidget)
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CLICK, __xuiComboBoxEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_CONTEXT_MENU, __xuiComboBoxEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_KEY_DOWN, __xuiComboBoxEvent, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_KEY_UP, __xuiComboBoxActivationKeyUp, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_FOCUS, __xuiComboBoxEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BLUR, __xuiComboBoxEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BOUNDS_CHANGED, __xuiComboBoxEvent, NULL);
@@ -1538,6 +1630,20 @@ static int __xuiComboBoxCreateInputChild(xui_widget pWidget, xui_combobox_data_t
 	iRet = xuiInternalInputCreatePart(pWidget,&pData->pInput,&tDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInputSetChange(pData->pInput, __xuiComboBoxInputChanged, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetGetEventHandler(pData->pInput, XUI_EVENT_KEY_DOWN,
+		&pData->onInputKey, &pData->pInputKeyUser);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pData->pInput, XUI_EVENT_KEY_DOWN,
+		__xuiComboBoxInputKeyDown, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetGetEventHandler(pData->pInput, XUI_EVENT_TEXT,
+		&pData->onInputText, &pData->pInputTextUser);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pData->pInput, XUI_EVENT_TEXT,
+		__xuiComboBoxInputText, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetGetEventHandler(pData->pInput, XUI_EVENT_IME_COMPOSITION,
+		&pData->onInputIme, &pData->pInputImeUser);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pData->pInput, XUI_EVENT_IME_COMPOSITION,
+		__xuiComboBoxInputText, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pData->pInput, XUI_EVENT_KEY_UP,
+		__xuiComboBoxActivationKeyUp, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pWidget,pWidget,pData->pInput,NULL);
 	if ( iRet == XUI_OK && pData->iMode == XUI_COMBOBOX_MODE_EDIT ) {
 		iRet = xuiInternalEditDelegate(pWidget, pData->pInput);
