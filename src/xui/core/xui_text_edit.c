@@ -120,6 +120,7 @@ typedef struct xui_text_edit_data_t {
 	xui_widget pRegexCheck;
 	xui_widget pEscapeCheck;
 	xui_widget pSelectionCheck;
+	xui_font pFindFontOverride;
 	int bFindWindowReplace;
 	uint32_t iFindLanguageRevision;
 	xui_widget pMenu;
@@ -5430,6 +5431,35 @@ static int __xuiTextEditCreateFindCheck(xui_context pContext, xui_widget* ppChec
 	return iRet;
 }
 
+static int __xuiTextEditFindWindowSyncFont(xui_text_edit_data_t* pData)
+{
+	xui_font pFont = pData->pFont;
+	if ( pData->pFindFontOverride == pFont ) return XUI_OK;
+	int iRet = xuiWindowSetFont(pData->pFindWindow, pFont);
+	if ( iRet == XUI_OK ) iRet = xuiInputSetFont(pData->pFindInput, pFont);
+	if ( iRet == XUI_OK ) iRet = xuiInputSetFont(pData->pReplaceInput, pFont);
+	xui_widget buttons[] = {pData->pFindPrevButton, pData->pFindNextButton,
+		pData->pReplaceButton, pData->pReplaceAllButton};
+	xui_widget checks[] = {pData->pCaseCheck, pData->pWordCheck, pData->pRegexCheck,
+		pData->pEscapeCheck, pData->pSelectionCheck};
+	for ( size_t i = 0; i < sizeof(buttons)/sizeof(buttons[0]) && iRet == XUI_OK; ++i )
+		iRet = xuiButtonSetFont(buttons[i], pFont);
+	for ( size_t i = 0; i < sizeof(checks)/sizeof(checks[0]) && iRet == XUI_OK; ++i )
+		iRet = xuiCheckBoxSetFont(checks[i], pFont);
+	if ( iRet == XUI_OK ) iRet = xuiLabelSetFont(pData->pFindStatus, pFont);
+	if ( iRet == XUI_OK ) pData->pFindFontOverride = pFont;
+	return iRet;
+}
+
+static int __xuiTextEditFindWindowUpdate(xui_widget pWindow, float fDelta, void* pUser)
+{
+	xui_text_edit_data_t* pData = __xuiTextEditGetData((xui_widget)pUser);
+	(void)fDelta;
+	if ( pData == NULL || pData->pFindWindow != pWindow || !xuiWindowIsOpen(pWindow) )
+		return XUI_OK;
+	return __xuiTextEditFindWindowSyncFont(pData);
+}
+
 static int __xuiTextEditCreateFindWindow(xui_widget pTextEdit, xui_text_edit_data_t* pData)
 {
 	xui_context pContext;
@@ -5445,7 +5475,7 @@ static int __xuiTextEditCreateFindWindow(xui_widget pTextEdit, xui_text_edit_dat
 	pContext = xuiWidgetGetContext(pTextEdit);
 	pRoot = xuiGetRootWidget(pContext);
 	if ( pRoot == NULL ) return XUI_ERROR_NOT_INITIALIZED;
-	pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(pContext);
+	pFont = pData->pFont;
 	memset(&tWindow, 0, sizeof(tWindow));
 	tWindow.iSize = sizeof(tWindow);
 	tWindow.sTitle = xuiTranslate(pContext, XUI_TR_FIND_TITLE);
@@ -5506,8 +5536,10 @@ static int __xuiTextEditCreateFindWindow(xui_widget pTextEdit, xui_text_edit_dat
 	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pEscapeCheck,NULL);
 	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pSelectionCheck,NULL);
 	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pFindStatus,NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetUpdateCallback(pData->pFindWindow, __xuiTextEditFindWindowUpdate, pTextEdit);
 	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,pRoot,pData->pFindWindow,NULL);
 	if ( iRet != XUI_OK ) return iRet;
+	pData->pFindFontOverride = pFont;
 	(void)xuiWidgetSetRect(pData->pFindWindow, (xui_rect_t){32.0f, 32.0f, 560.0f, 150.0f});
 	__xuiTextEditFindWindowApplyLanguage(pTextEdit, pData);
 	return __xuiTextEditFindWindowLayout(pTextEdit, 0);
@@ -5527,6 +5559,9 @@ static int __xuiTextEditOpenFindWindow(xui_widget pWidget, int bReplace)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->pFindWindow == NULL ) {
 		iRet = __xuiTextEditCreateFindWindow(pWidget, pData);
+		if ( iRet != XUI_OK ) return iRet;
+	} else {
+		iRet = __xuiTextEditFindWindowSyncFont(pData);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	pData->bFindWindowReplace = bReplace ? 1 : 0;

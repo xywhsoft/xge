@@ -436,11 +436,33 @@ static float __xuiCodeFindStackHeight(xui_widget widget)
     for(xui_widget c=xuiWidgetGetFirstChild(widget);c;c=xuiWidgetGetNextSibling(c))if(xuiWidgetGetVisible(c)){h+=xuiWidgetGetPreferredSize(c).fY;if(count++)h+=xuiWidgetGetGap(widget);}
     return h;
 }
+
+static int __xuiCodeFindWindowSyncResultFont(xui_code_find_window_t* ui, xui_font override, xui_font inherited)
+{
+    xui_font font=override!=NULL ? override:inherited;
+    if(override==NULL && ui->pLayoutResultFont!=font) {
+        /* TableView's header and viewport cache separately. Do not refresh the adapter. */
+        const uint32_t flags=XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+        int result=xuiWidgetInvalidate(ui->pFindResultList,flags);
+        if(result==XUI_OK)
+            result=xuiWidgetInvalidate(xuiTableViewGetViewportWidget(ui->pFindResultList),flags);
+        if(result!=XUI_OK)return result;
+    }
+    ui->pLayoutResultFont=font;
+    return XUI_OK;
+}
+
 static int __xuiCodeEditFindWindowLayout(xui_widget owner,int replace)
 {
     xui_code_find_window_t* ui=__xuiCodeFindWindowGetData(owner);
     if(!ui || !ui->pFindWindow || !ui->pBody)return XUI_ERROR_INVALID_ARGUMENT;
-    xui_rect_t root=xuiWidgetGetWorldRect(xuiGetRootWidget(xuiWidgetGetContext(owner))),r=xuiWidgetGetRect(ui->pFindWindow);
+    xui_context context=xuiWidgetGetContext(owner);
+    xui_font font=xuiWindowGetFont(ui->pFindWindow);
+    xui_font resultFont=xuiTableViewGetFont(ui->pFindResultList);
+    xui_font inherited=(font==NULL || resultFont==NULL) ? xuiGetDefaultFont(context):NULL;
+    int result=__xuiCodeFindWindowSyncResultFont(ui,resultFont,inherited);
+    if(result!=XUI_OK)return result;
+    xui_rect_t root=xuiWidgetGetWorldRect(xuiGetRootWidget(context)),r=xuiWidgetGetRect(ui->pFindWindow);
     float maxW=fmaxf(1,root.fW-16),maxH=fmaxf(1,root.fH-16);
     if(r.fW>maxW)r.fW=maxW;
     if(r.fH>maxH)r.fH=maxH;
@@ -450,9 +472,8 @@ static int __xuiCodeEditFindWindowLayout(xui_widget owner,int replace)
     if(r.fY<0)r.fY=0;
     xui_rect_t old=xuiWidgetGetRect(ui->pFindWindow);
     if(memcmp(&r,&old,sizeof(r))!=0)(void)xuiWidgetSetRect(ui->pFindWindow,r);
-    xui_font font=xuiWindowGetFont(ui->pFindWindow);
+    if(font==NULL)font=inherited;
     if(ui->fLayoutWidth==r.fW && ui->fLayoutHeight==r.fH && ui->pLayoutFont==font && ui->iLayoutReplace==replace)return XUI_OK;
-    ui->fLayoutWidth=r.fW;ui->fLayoutHeight=r.fH;ui->pLayoutFont=font;ui->iLayoutReplace=replace;
     float height=28,width=112;
     xui_widget buttons[]={ui->pFindPrevButton,ui->pFindNextButton,ui->pFindAllButton,ui->pReplaceButton,ui->pReplaceAllButton,ui->pCloseButton};
     for(size_t i=0;i<sizeof(buttons)/sizeof(buttons[0]);++i){xui_vec2_t m={0};if(xuiWidgetMeasureContent(buttons[i],(xui_vec2_t){XUI_LAYOUT_UNBOUNDED,XUI_LAYOUT_UNBOUNDED},&m)==XUI_OK){height=fmaxf(height,m.fY+4);width=fmaxf(width,m.fX+12);}}
@@ -464,11 +485,31 @@ static int __xuiCodeEditFindWindowLayout(xui_widget owner,int replace)
     xui_widget checks[]={ui->pCaseCheck,ui->pWordCheck,ui->pRegexCheck,ui->pEscapeCheck,ui->pSelectionCheck};
     for(size_t i=0;i<sizeof(checks)/sizeof(checks[0]);++i){(void)xuiWidgetSetSizeMode(checks[i],XUI_SIZE_FILL,XUI_SIZE_FILL);(void)xuiWidgetSetFlex(checks[i],1,1);}
     int columns=r.fW-44>=3*width ? 3:2,visible=0;
-    for(size_t i=0;i<sizeof(buttons)/sizeof(buttons[0]);++i){int row=xuiWidgetGetVisible(buttons[i]) ? 2+visible++/columns:4;(void)xuiInternalWidgetDetachPart(owner,buttons[i]);(void)xuiInternalWidgetInsertPart(owner,ui->pRows[row],buttons[i],NULL);(void)xuiWidgetSetSizeMode(buttons[i],XUI_SIZE_FILL,XUI_SIZE_FILL);(void)xuiWidgetSetFlex(buttons[i],1,1);}
+    int rows[sizeof(buttons)/sizeof(buttons[0])];
+    xui_widget before[5]={0},focus=xuiGetFocusWidget(context);
+    int restoreFocus=0;
+    for(size_t i=0;i<sizeof(buttons)/sizeof(buttons[0]);++i)
+        rows[i]=xuiWidgetGetVisible(buttons[i]) ? 2+visible++/columns:4;
+    /* Keep controls in the same row attached; detaching drops focus and capture. */
+    for(size_t i=sizeof(buttons)/sizeof(buttons[0]);i-- > 0;) {
+        int row=rows[i];
+        if(xuiWidgetGetParent(buttons[i])!=ui->pRows[row]) {
+            result=xuiInternalWidgetDetachPart(owner,buttons[i]);
+            if(result==XUI_OK)result=xuiInternalWidgetInsertPart(owner,ui->pRows[row],buttons[i],before[row]);
+            if(result!=XUI_OK)return result;
+            if(buttons[i]==focus && xuiWidgetGetVisible(focus))restoreFocus=1;
+        }
+        before[row]=buttons[i];
+        (void)xuiWidgetSetSizeMode(buttons[i],XUI_SIZE_FILL,XUI_SIZE_FILL);
+        (void)xuiWidgetSetFlex(buttons[i],1,1);
+    }
     for(int i=2;i<5;++i)(void)xuiWidgetSetVisible(ui->pRows[i],i<2+(visible+columns-1)/columns);
+    if(restoreFocus && xuiGetFocusWidget(context)==NULL)(void)xuiSetFocusWidget(context,focus);
     (void)xuiWidgetSetSizeMode(ui->pFooter,XUI_SIZE_FILL,XUI_SIZE_FIXED);(void)xuiWidgetSetPreferredSize(ui->pFooter,(xui_vec2_t){0,__xuiCodeFindStackHeight(ui->pFooter)});
     (void)xuiWidgetSetSizeMode(ui->pFindResultList,XUI_SIZE_FILL,XUI_SIZE_FIXED);(void)xuiWidgetSetPreferredSize(ui->pFindResultList,(xui_vec2_t){0,fmaxf(160,height*6)});
-    return xuiScrollViewSetContentSize(ui->pScroll,fmaxf(1,r.fW-4),__xuiCodeFindStackHeight(ui->pBody));
+    result=xuiScrollViewSetContentSize(ui->pScroll,fmaxf(1,r.fW-4),__xuiCodeFindStackHeight(ui->pBody));
+    if(result==XUI_OK){ui->fLayoutWidth=r.fW;ui->fLayoutHeight=r.fH;ui->pLayoutFont=font;ui->iLayoutReplace=replace;}
+    return result;
 }
 
 static int __xuiCodeEditCreateFindButton(xui_context pContext, xui_widget* ppButton, xui_font pFont, const char* sText, xui_widget pCodeEdit)
@@ -519,8 +560,8 @@ static int __xuiCodeEditCreateFindWindow(xui_widget pCodeEdit, xui_code_find_win
 	pContext = xuiWidgetGetContext(pCodeEdit);
 	pRoot = xuiGetRootWidget(pContext);
 	if ( pRoot == NULL ) return XUI_ERROR_NOT_INITIALIZED;
-	pFont = xuiGetDefaultFont(pContext);
-	if ( pFont == NULL && pData->pEditor != NULL ) pFont = xuiCodeEditGetFont(pData->pEditor);
+	/* A shared dialog belongs to the scope, not to its current search target. */
+	pFont = pData->pFindScope == NULL ? xuiCodeEditGetFont(pData->pEditor) : NULL;
 	memset(&tWindow, 0, sizeof(tWindow));
 	tWindow.iSize = sizeof(tWindow);
 	tWindow.sTitle = xuiTranslate(pContext, XUI_TR_FIND_TITLE);
@@ -615,7 +656,7 @@ static int __xuiCodeEditCreateFindWindow(xui_widget pCodeEdit, xui_code_find_win
 
 static void __xuiCodeFindWindowSetFont(xui_code_find_window_t* pUi, xui_font pFont)
 {
-	if (pUi == NULL || pUi->pFindWindow == NULL) return;
+	if (pUi == NULL || pUi->pFindWindow == NULL || pUi->pFindScope != NULL) return;
 	(void)xuiWindowSetFont(pUi->pFindWindow, pFont);
 	(void)xuiInputSetFont(pUi->pFindInput, pFont);
 	(void)xuiInputSetFont(pUi->pReplaceInput, pFont);
@@ -625,7 +666,6 @@ static void __xuiCodeFindWindowSetFont(xui_code_find_window_t* pUi, xui_font pFo
 	for (size_t i=0;i<sizeof(checks)/sizeof(checks[0]);++i) (void)xuiCheckBoxSetFont(checks[i],pFont);
 	(void)xuiTableViewSetFont(pUi->pFindResultList,pFont);
 	(void)xuiLabelSetFont(pUi->pFindStatus,pFont);
-	pUi->pLayoutFont=NULL;
 }
 
 static void __xuiCodeFindWindowOwnerDestroy(xui_widget pOwner, void* pTypeData, void* pUser)
