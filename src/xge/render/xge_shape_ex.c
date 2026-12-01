@@ -173,6 +173,8 @@ typedef struct xge_shape_ex_flat_path_t {
 	xge_shape_ex_flat_contour_t* pContours;
 	int iContourCount;
 	int iContourCapacity;
+	int bBorrowedPoints;
+	int bBorrowedContours;
 } xge_shape_ex_flat_path_t;
 
 struct xge_shape_ex_path_measure_t {
@@ -2168,9 +2170,14 @@ static int __xgeShapeExFlatReservePoints(xge_shape_ex_flat_path_t* pFlat, int iN
 		}
 		iCapacity *= 2;
 	}
-	pPoints = (xge_vec2_t*)xrtRealloc(pFlat->pPoints, (size_t)iCapacity * sizeof(*pPoints));
+	pPoints = (xge_vec2_t*)xrtRealloc(pFlat->bBorrowedPoints ? NULL : pFlat->pPoints,
+		(size_t)iCapacity * sizeof(*pPoints));
 	if ( pPoints == NULL ) {
 		return XGE_ERROR_OUT_OF_MEMORY;
+	}
+	if ( pFlat->bBorrowedPoints ) {
+		memcpy(pPoints, pFlat->pPoints, (size_t)pFlat->iPointCount * sizeof(*pPoints));
+		pFlat->bBorrowedPoints = 0;
 	}
 	pFlat->pPoints = pPoints;
 	pFlat->iPointCapacity = iCapacity;
@@ -2195,9 +2202,14 @@ static int __xgeShapeExFlatReserveContours(xge_shape_ex_flat_path_t* pFlat, int 
 		}
 		iCapacity *= 2;
 	}
-	pContours = (xge_shape_ex_flat_contour_t*)xrtRealloc(pFlat->pContours, (size_t)iCapacity * sizeof(*pContours));
+	pContours = (xge_shape_ex_flat_contour_t*)xrtRealloc(pFlat->bBorrowedContours ? NULL : pFlat->pContours,
+		(size_t)iCapacity * sizeof(*pContours));
 	if ( pContours == NULL ) {
 		return XGE_ERROR_OUT_OF_MEMORY;
+	}
+	if ( pFlat->bBorrowedContours ) {
+		memcpy(pContours, pFlat->pContours, (size_t)pFlat->iContourCount * sizeof(*pContours));
+		pFlat->bBorrowedContours = 0;
 	}
 	pFlat->pContours = pContours;
 	pFlat->iContourCapacity = iCapacity;
@@ -2225,6 +2237,13 @@ static int __xgeShapeExFlatBeginContour(xge_shape_ex_flat_path_t* pFlat, xge_vec
 	return XGE_OK;
 }
 
+static int __xgeShapeExFlatSkipPoint(xge_vec2_t tPrevious, xge_vec2_t tPoint, int iContourPoints)
+{
+	return iContourPoints > 1 &&
+		fabsf(tPrevious.fX - tPoint.fX) <= XGE_SHAPE_EX_EPSILON &&
+		fabsf(tPrevious.fY - tPoint.fY) <= XGE_SHAPE_EX_EPSILON;
+}
+
 static int __xgeShapeExFlatAddPoint(xge_shape_ex_flat_path_t* pFlat, xge_vec2_t tPoint)
 {
 	xge_shape_ex_flat_contour_t* pContour;
@@ -2237,11 +2256,8 @@ static int __xgeShapeExFlatAddPoint(xge_shape_ex_flat_path_t* pFlat, xge_vec2_t 
 	pContour = &pFlat->pContours[pFlat->iContourCount - 1];
 	if ( pContour->iCount > 0 ) {
 		tPrev = pFlat->pPoints[pContour->iStart + pContour->iCount - 1];
-		if ( (fabsf(tPrev.fX - tPoint.fX) <= XGE_SHAPE_EX_EPSILON) &&
-		     (fabsf(tPrev.fY - tPoint.fY) <= XGE_SHAPE_EX_EPSILON) ) {
-			if ( pContour->iCount != 1 ) {
-				return XGE_OK;
-			}
+		if ( __xgeShapeExFlatSkipPoint(tPrev, tPoint, pContour->iCount) ) {
+			return XGE_OK;
 		}
 	}
 	iRet = __xgeShapeExFlatReservePoints(pFlat, pFlat->iPointCount + 1);
@@ -2269,8 +2285,8 @@ static void __xgeShapeExFlatFree(xge_shape_ex_flat_path_t* pFlat)
 	if ( pFlat == NULL ) {
 		return;
 	}
-	xrtFree(pFlat->pPoints);
-	xrtFree(pFlat->pContours);
+	if ( !pFlat->bBorrowedPoints ) xrtFree(pFlat->pPoints);
+	if ( !pFlat->bBorrowedContours ) xrtFree(pFlat->pContours);
 	memset(pFlat, 0, sizeof(*pFlat));
 }
 
@@ -2397,7 +2413,8 @@ static xge_vec2_t __xgeShapeExCubicPointUniform(xge_vec2_t tP0, xge_vec2_t tP1, 
 	};
 }
 
-static int __xgeShapeExFlattenInternal(xge_shape_ex pShape, xge_shape_ex_matrix_t tMatrix, float fTolerance, int bAdaptive, xge_shape_ex_flat_path_t* pFlat)
+static int __xgeShapeExFlattenInto(xge_shape_ex pShape, xge_shape_ex_matrix_t tMatrix,
+	float fTolerance, int bAdaptive, xge_shape_ex_flat_path_t* pFlat)
 {
 	xge_vec2_t tCurrent;
 	xge_vec2_t tStart;
@@ -2413,7 +2430,6 @@ static int __xgeShapeExFlattenInternal(xge_shape_ex pShape, xge_shape_ex_matrix_
 	if ( fTolerance <= 0.0f ) {
 		fTolerance = XGE_SHAPE_EX_DEFAULT_TOLERANCE;
 	}
-	memset(pFlat, 0, sizeof(*pFlat));
 	memset(&tCurrent, 0, sizeof(tCurrent));
 	memset(&tStart, 0, sizeof(tStart));
 	bHasCurrent = 0;
@@ -2538,10 +2554,19 @@ static int __xgeShapeExFlattenInternal(xge_shape_ex pShape, xge_shape_ex_matrix_
 			__xgeShapeExFlatCloseContour(pFlat);
 			tCurrent = tStart;
 		} else {
+			__xgeShapeExFlatFree(pFlat);
 			return XGE_ERROR_INVALID_ARGUMENT;
 		}
 	}
 	return XGE_OK;
+}
+
+static int __xgeShapeExFlattenInternal(xge_shape_ex pShape, xge_shape_ex_matrix_t tMatrix,
+	float fTolerance, int bAdaptive, xge_shape_ex_flat_path_t* pFlat)
+{
+	if ( pFlat == NULL ) return XGE_ERROR_INVALID_ARGUMENT;
+	memset(pFlat, 0, sizeof(*pFlat));
+	return __xgeShapeExFlattenInto(pShape, tMatrix, fTolerance, bAdaptive, pFlat);
 }
 
 static int __xgeShapeExFlatten(xge_shape_ex pShape, xge_shape_ex_matrix_t tMatrix, float fTolerance, xge_shape_ex_flat_path_t* pFlat)
@@ -3331,6 +3356,53 @@ static xge_rect_t __xgeShapeExFlatBounds(const xge_shape_ex_flat_path_t* pFlat)
 	if ( tBounds.fW < 0.0f ) tBounds.fW = 0.0f;
 	if ( tBounds.fH < 0.0f ) tBounds.fH = 0.0f;
 	return tBounds;
+}
+
+/* Stream the points that flattening would keep, including the effect of
+ * CLOSE on the last accepted point before a subsequent LINE. */
+static int __xgeShapeExLineBounds(xge_shape_ex pShape, xge_shape_ex_matrix_t tMatrix,
+	xge_rect_t* pBounds)
+{
+	xge_rect_t tBounds = {0};
+	xge_vec2_t tStart = {0};
+	xge_vec2_t tPrevious = {0};
+	int iContourPoints = 0;
+	int iPoint = 0;
+	for ( int i = 0; i < pShape->iCommandCount; ++i ) {
+		uint8_t iCommand = pShape->pCommands[i];
+		xge_vec2_t tPoint;
+		if ( iCommand == XGE_SHAPE_EX_CMD_CLOSE ) {
+			if ( !iContourPoints ) continue;
+			tPoint = tStart;
+		} else {
+			if ( iCommand != XGE_SHAPE_EX_CMD_MOVE_TO && iCommand != XGE_SHAPE_EX_CMD_LINE_TO )
+				return 0;
+			if ( iPoint >= pShape->iPointCount ) return 0;
+			tPoint = __xgeShapeExMatrixPoint(tMatrix, pShape->pPoints[iPoint++]);
+			if ( iCommand == XGE_SHAPE_EX_CMD_MOVE_TO || !iContourPoints ) {
+				iContourPoints = 0;
+				tStart = tPoint;
+			}
+		}
+		if ( __xgeShapeExFlatSkipPoint(tPrevious, tPoint, iContourPoints) ) continue;
+		tPrevious = tPoint;
+		if ( iContourPoints < 2 ) ++iContourPoints;
+		if ( iPoint == 1 && iContourPoints == 1 )
+			tBounds = (xge_rect_t){tPoint.fX, tPoint.fY, tPoint.fX, tPoint.fY};
+		else {
+			if ( tPoint.fX < tBounds.fX ) tBounds.fX = tPoint.fX;
+			if ( tPoint.fY < tBounds.fY ) tBounds.fY = tPoint.fY;
+			if ( tPoint.fX > tBounds.fW ) tBounds.fW = tPoint.fX;
+			if ( tPoint.fY > tBounds.fH ) tBounds.fH = tPoint.fY;
+		}
+	}
+	if ( iPoint != pShape->iPointCount ) return 0;
+	tBounds.fW -= tBounds.fX;
+	tBounds.fH -= tBounds.fY;
+	if ( tBounds.fW < 0.0f ) tBounds.fW = 0.0f;
+	if ( tBounds.fH < 0.0f ) tBounds.fH = 0.0f;
+	*pBounds = tBounds;
+	return 1;
 }
 
 static xge_rect_t __xgeShapeExFlatMappedBounds(
@@ -12292,6 +12364,8 @@ static int __xgeShapeExGetBoundsInternalEx(
 	int iDepth
 )
 {
+	xge_vec2_t aPoints[64];
+	xge_shape_ex_flat_contour_t aContours[8];
 	xge_shape_ex_flat_path_t tFlat;
 	xge_shape_ex_matrix_t tMatrix;
 	int iRet;
@@ -12306,21 +12380,31 @@ static int __xgeShapeExGetBoundsInternalEx(
 		fTolerance = XGE_SHAPE_EX_DEFAULT_TOLERANCE;
 	}
 	tMatrix = __xgeShapeExMatrixMul(tParent, pShape->tTransform);
+	const int bStroke = pShape->fStrokeWidth > 0.0f &&
+		__xgeShapeExStrokeVisible(pShape, pShape->iStrokeColor);
+	if ( !pShape->bTrimPath && !bStroke &&
+	     (!bIncludeDecorations || (!pShape->bClipRect && !pShape->iClipShapeCount &&
+		pShape->iMaskTargetType == XGE_SHAPE_EX_MASK_TARGET_NONE)) &&
+	     __xgeShapeExLineBounds(pShape, tMatrix, pBounds) ) return XGE_OK;
 	if ( pShape->bTrimPath ) {
 		iRet = __xgeShapeExFlattenTrimmedPath(
 			pShape, tMatrix, fTolerance, 1, &tFlat
 		);
 	} else {
-		iRet = __xgeShapeExFlatten(pShape, tMatrix, fTolerance, &tFlat);
+		tFlat = (xge_shape_ex_flat_path_t){
+			.pPoints = aPoints, .iPointCapacity = sizeof(aPoints) / sizeof(*aPoints),
+			.pContours = aContours, .iContourCapacity = sizeof(aContours) / sizeof(*aContours),
+			.bBorrowedPoints = 1, .bBorrowedContours = 1
+		};
+		iRet = __xgeShapeExFlattenInto(pShape, tMatrix, fTolerance, 1, &tFlat);
 	}
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
 	*pBounds = __xgeShapeExFlatBounds(&tFlat);
-	if ( (tFlat.iPointCount > 0) && (pShape->fStrokeWidth > 0.0f) &&
-	     __xgeShapeExStrokeVisible(pShape, pShape->iStrokeColor) ) {
+	if ( tFlat.iPointCount > 0 && bStroke ) {
 		xge_rect_t tStrokeBounds = __xgeShapeExExpandBoundsForStroke(
-			pShape, &tFlat, __xgeShapeExFlatBounds(&tFlat), tMatrix,
+			pShape, &tFlat, *pBounds, tMatrix,
 			!bIncludeDecorations
 		);
 

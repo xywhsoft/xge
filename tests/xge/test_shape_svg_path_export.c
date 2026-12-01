@@ -19,6 +19,46 @@ static void set_decimal_comma(void)
     assert(!"a decimal-comma test locale must be available");
 }
 
+static void test_bounds_scratch(void)
+{
+    xge_shape_ex shape;
+    xge_rect_t bounds;
+    xmemdebugsnapshot before, after;
+    assert(xgeShapeExCreate(&shape) == XGE_OK);
+    assert(xgeShapeExAppendSvgPath(shape,"M1 1 L3 2 L3.000001 2 Z L0.999999 1 M-2 -3 L-1 -3") == XGE_OK);
+    assert(xgeShapeExTransformTranslate(shape,10,-10) == XGE_OK);
+    xrtMemDebugSnapshot(&before);
+    assert(xrtMemDebugFailAfter(0));
+    assert(xgeShapeExGetBounds(shape,0.25f,&bounds) == XGE_OK);
+    assert(bounds.fX == 8 && bounds.fY == -13 && bounds.fW == 5 && bounds.fH == 5);
+    assert(xrtMemDebugFailAfter(-1));
+    xrtMemDebugSnapshot(&after);
+    assert(before.AllocCount == after.AllocCount && before.ReallocCount == after.ReallocCount);
+
+    assert(xgeShapeExReset(shape) == XGE_OK);
+    assert(xgeShapeExTransformIdentity(shape) == XGE_OK);
+    assert(xgeShapeExAppendSvgPath(shape,"M0 0 Q2 4 4 0") == XGE_OK);
+    assert(xrtMemDebugFailAfter(0));
+    assert(xgeShapeExGetBounds(shape,0.25f,&bounds) == XGE_OK);
+    assert(bounds.fX == 0 && bounds.fY == 0 && bounds.fW == 4 && bounds.fH == 2);
+    assert(xrtMemDebugFailAfter(-1));
+
+    for (int i = 0; i < 24; ++i) {
+        assert(xgeShapeExMoveTo(shape,0,(float)i) == XGE_OK);
+        assert(xgeShapeExQuadTo(shape,2,(float)i+4,4,(float)i) == XGE_OK);
+    }
+    xrtMemDebugSnapshot(&before);
+    assert(xrtMemDebugFailAfter(1));
+    assert(xgeShapeExGetBounds(shape,0.25f,&bounds) == XGE_ERROR_OUT_OF_MEMORY);
+    assert(xrtMemDebugFailAfter(-1));
+    xrtClearError();
+    xrtMemDebugSnapshot(&after);
+    assert(before.LiveCount == after.LiveCount && before.LiveBytes == after.LiveBytes);
+    assert(xgeShapeExGetBounds(shape,0.25f,&bounds) == XGE_OK);
+    assert(bounds.fX == 0 && bounds.fY == 0 && bounds.fW == 4 && bounds.fH == 25);
+    xgeShapeExDestroy(shape);
+}
+
 int main(void)
 {
     const char svg_path[] = "M1.5 2.25 Q3 4 5.5 6 C2 3 4 5 6 7 L1.5 6 Z";
@@ -29,6 +69,7 @@ int main(void)
     size_t measured = 1;
     int required = -1;
     assert(xrtMemDebugEnabled() || xrtMemDebugEnable(true));
+    test_bounds_scratch();
     set_decimal_comma();
     assert(xgeShapeExCreate(&shape) == XGE_OK);
     assert(xgeShapeExCreate(&copy) == XGE_OK);
