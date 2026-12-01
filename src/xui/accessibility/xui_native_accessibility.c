@@ -1116,17 +1116,37 @@ XUI_API void xuiInternalNativeAccessibilityDetach(xui_context context)
         break;
     }
 }
-XUI_API void xuiInternalNativeAccessibilityResetWidget(xui_widget widget)
+static void retire_widget_nodes(xui_widget widget, uint64_t first, uint64_t last)
 {
-    native_bridge* b;
-    for (b = bridges; b; b = b->next) {
+    native_node* retired = NULL;
+    for (native_bridge* b = bridges; b; b = b->next) {
         native_node** link = &b->nodes;
-        while (*link) { native_node* n = *link;
-            if (!n->host && n->widget == widget) { *link = n->next; n->widget = NULL;
-                uia_disconnect(&n->simple); native_release(n); }
-            else link = &n->next;
+        while (*link) {
+            native_node* n = *link;
+            if (!n->host && n->widget == widget && n->id >= first && n->id <= last) {
+                *link = n->next;
+                n->widget = NULL;
+                n->next = retired;
+                retired = n;
+            } else link = &n->next;
         }
     }
+    /* Disconnect can reenter COM. Only iterate detached, still-owned nodes. */
+    while (retired) {
+        native_node* n = retired;
+        retired = n->next;
+        uia_disconnect(&n->simple);
+        native_release(n);
+    }
+}
+XUI_API void xuiInternalNativeAccessibilityResetWidget(xui_widget widget)
+{
+    retire_widget_nodes(widget, 0, UINT64_MAX);
+}
+void xuiInternalNativeAccessibilityRetireVirtualNodes(xui_widget widget, uint64_t first, uint64_t last)
+{
+    if (thread_has_bridge && widget && first <= last)
+        retire_widget_nodes(widget, first, last);
 }
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget widget, int was_checked)
 {

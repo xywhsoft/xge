@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_ICON_PICKER
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 
 #include <limits.h>
@@ -1610,6 +1611,10 @@ static void __xuiIconPickerPopupChanged(xui_widget pPopup, int bOpen, void* pUse
 	pWidget = (xui_widget)pUser;
 	pData = __xuiIconPickerGetData(pWidget);
 	if ( pData == NULL || pData->pPopup != pPopup ) return;
+#if defined(_WIN32)
+	xui_widget pViewport = pData->pViewport;
+	uint64_t iSession = (uint64_t)pData->iAccessibleSession << 32;
+#endif
 	if ( bOpen ) {
 		__xuiIconPickerAdvanceAccessibleSession(pData);
 	} else {
@@ -1620,6 +1625,10 @@ static void __xuiIconPickerPopupChanged(xui_widget pPopup, int bOpen, void* pUse
 	}
 	xuiInternalAccessibilityQueue(pData->pViewport, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	(void)__xuiIconPickerSyncState(pWidget, pData);
+#if defined(_WIN32)
+	if ( !bOpen && iSession != 0 )
+		xuiInternalNativeAccessibilityRetireVirtualNodes(pViewport, iSession, iSession | UINT32_MAX);
+#endif
 }
 
 static int __xuiIconPickerPointerDown(xui_widget pWidget, xui_icon_picker_data_t* pData, const xui_event_t* pEvent)

@@ -19,6 +19,7 @@ static xui_icon_category source, replacement;
 static xui_icon_id ids[12], replacement_id;
 static int change_count;
 enum { LARGE_ICON_COUNT = 1024 };
+enum { CACHE_SESSIONS = 24 };
 
 static void changed(xui_widget widget, xui_icon_id old_id, xui_icon_id new_id, void* user)
 {
@@ -201,8 +202,8 @@ static DWORD WINAPI client_thread(void* argument)
 	CHECK(IUIAutomationInvokePattern_Invoke(stale_session) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 	new_first = find_named(client, grid, L"First icon");
 	focus_is(new_first, TRUE);
-	HR(IUIAutomation_CompareElements(client, first, new_first, &flag));
-	CHECK(!flag);
+	HRESULT compared = IUIAutomation_CompareElements(client, first, new_first, &flag);
+	CHECK(compared == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE || (SUCCEEDED(compared) && !flag));
 	CHECK(IUIAutomationElement_SetFocus(first) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 	CHECK(IUIAutomationScrollItemPattern_ScrollIntoView(reveal) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 	stale_source = pattern(new_first, UIA_InvokePatternId);
@@ -282,8 +283,67 @@ static DWORD WINAPI client_thread_large(void* argument)
 		printf("IconPicker UIA traversal %d: %d named icons in %llu ms\n",
 			pass, LARGE_ICON_COUNT, (unsigned long long)(GetTickCount64() - start));
 		IUIAutomationElement_Release(grid);
+		start = GetTickCount64();
 		HR(IUIAutomationExpandCollapsePattern_Collapse(expand_pattern));
+		printf("IconPicker UIA close %d: %llu ms\n", pass,
+			(unsigned long long)(GetTickCount64() - start));
 	}
+	IUIAutomationExpandCollapsePattern_Release(expand_pattern);
+	IUIAutomationElement_Release(combo);
+	IUIAutomationTreeWalker_Release(walker);
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(client);
+	CoUninitialize();
+	return 0;
+}
+
+static DWORD WINAPI client_thread_cache(void* argument)
+{
+	HWND window = argument;
+	typedef unsigned (*cache_live_proc)(void);
+	FARPROC symbol = GetProcAddress(GetModuleHandleW(L"xge.dll"), "xuiTestNativeCacheLive");
+	cache_live_proc cache_live;
+	CHECK(symbol != NULL);
+	_Static_assert(sizeof(cache_live) == sizeof(symbol), "Windows function pointer size");
+	memcpy(&cache_live, &symbol, sizeof(cache_live));
+	IUIAutomation* client = NULL;
+	IUIAutomationTreeWalker* walker = NULL;
+	IUIAutomationElement *host = NULL, *combo, *grid, *item, *next;
+	IUIAutomationExpandCollapsePattern* expand_pattern;
+	IUIAutomationInvokePattern* retired = NULL;
+	unsigned warmed = 0, last;
+
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	HR(IUIAutomation_ElementFromHandle(client, window, &host));
+	CHECK(host != NULL);
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	combo = find_named(client, host, L"Select an icon");
+	expand_pattern = pattern(combo, UIA_ExpandCollapsePatternId);
+	for (int pass = 0; pass <= CACHE_SESSIONS; ++pass) {
+		expand(window, expand_pattern);
+		grid = find_named(client, host, L"Icons");
+		CHECK(grid != NULL);
+		HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, grid, &item));
+		for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+			CHECK(item != NULL);
+			if (i == 0 && pass == 0) retired = pattern(item, UIA_InvokePatternId);
+			HR(IUIAutomationTreeWalker_GetNextSiblingElement(walker, item, &next));
+			IUIAutomationElement_Release(item);
+			item = next;
+		}
+		CHECK(item == NULL);
+		HR(IUIAutomationExpandCollapsePattern_Collapse(expand_pattern));
+		IUIAutomationElement_Release(grid);
+		if (!pass) warmed = cache_live();
+	}
+	CHECK(FAILED(IUIAutomationInvokePattern_Invoke(retired)));
+	IUIAutomationInvokePattern_Release(retired);
+	last = cache_live();
+	printf("IconPicker native cache after warm close and %d further sessions: %u -> %u live allocations\n",
+		CACHE_SESSIONS, warmed, last);
+	/* The HWND and its reusable providers stay bound throughout the test. */
+	CHECK(warmed > 0 && last <= warmed + 4);
 	IUIAutomationExpandCollapsePattern_Release(expand_pattern);
 	IUIAutomationElement_Release(combo);
 	IUIAutomationTreeWalker_Release(walker);
@@ -305,7 +365,8 @@ int main(int argc, char** argv)
 	MSG message;
 	DWORD started, result;
 	int large = argc == 2 && strcmp(argv[1], "--large") == 0;
-	CHECK(argc == 1 || large);
+	int cache = argc == 2 && strcmp(argv[1], "--cache-lifetime") == 0;
+	CHECK(argc == 1 || large || cache);
 	xui_test_proxy_state_t proxy;
 	xui_widget root;
 	xui_icon_picker_desc_t desc = {.iSize = sizeof(desc), .sPlaceholder = "Select an icon",
@@ -341,11 +402,12 @@ int main(int argc, char** argv)
 	CHECK(xuiInternalNativeAccessibilityBind(context, window,
 		(xui_rect_t){0, 0, client_rect.right, client_rect.bottom}) == XUI_OK);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
-	thread = CreateThread(NULL, 0, large ? client_thread_large : client_thread, window, 0, NULL);
+	thread = CreateThread(NULL, 0, large ? client_thread_large : cache ? client_thread_cache : client_thread,
+		window, 0, NULL);
 	CHECK(thread != NULL);
 	started = GetTickCount();
 	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
-		CHECK(GetTickCount() - started < (large ? 60000 : 20000));
+		CHECK(GetTickCount() - started < (large || cache ? 60000 : 20000));
 		(void)MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
@@ -357,6 +419,6 @@ int main(int argc, char** argv)
 	CoUninitialize();
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
-	if (!large) puts("IconPicker UIA: cells, clipping, focus, actions, mutation and popup lifecycle passed");
+	if (!large && !cache) puts("IconPicker UIA: cells, clipping, focus, actions, mutation and popup lifecycle passed");
 	return 0;
 }
