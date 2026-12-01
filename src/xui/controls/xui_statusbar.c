@@ -1053,10 +1053,11 @@ static int __xuiStatusBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	default:
 		break;
 	}
-	/* A queued move or release may precede capture-loss notification, but not the transfer itself. */
+	/* Capture can transfer before its notification; a mouse move can also disclose a missed release. */
 	if ( (pEvent->iType == XUI_EVENT_POINTER_MOVE || pEvent->iType == XUI_EVENT_POINTER_UP) &&
 	     pData->tPointerOwner.bActive &&
-	     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
+	     (xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ||
+	      xuiInternalPointerMissedMouseRelease(pEvent)) ) {
 		iRet = __xuiStatusBarCancelPress(pWidget, pData, 1);
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;

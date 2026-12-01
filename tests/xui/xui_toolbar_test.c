@@ -308,6 +308,28 @@ static int __xuiToolbarInputRegressions(xui_context pContext, xui_widget pRoot, 
 			xuiGetPointerCapture(pContext) == NULL && *pCalls == before,
 			"clipped release cancels without callback");
 
+		for ( button = 0u; button <= XUI_POINTER_BUTTON_RIGHT; button += XUI_POINTER_BUTTON_RIGHT ) {
+			int bCaptured, bActive;
+			before = *pCalls;
+			CHECK_INPUT(__xuiToolbarDispatchDown(pContext, x, y) == XUI_OK &&
+				xuiGetPointerCapture(pContext) == pBar &&
+				xuiInputPointerMove(pContext, x, y, button) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK, "move after an undelivered left release");
+			bCaptured = xuiGetPointerCapture(pContext) == pBar;
+			bActive = i ? (xuiToolbarGetState(pBar) & XUI_TOOLBAR_STATE_OVERFLOW_ACTIVE) != 0u :
+				xuiToolbarGetActiveIndex(pBar) >= 0;
+			CHECK_INPUT(xuiInputPointerUp(pContext, x, y, XUI_POINTER_BUTTON_LEFT, button) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK, "deliver stale release after its move");
+			printf("toolbar %s missing mouse release: buttons=%u active=%d captured=%d stale actions=%d\n",
+				i ? "More" : "item", (unsigned)button, bActive, bCaptured, *pCalls - before);
+			CHECK_INPUT(!bActive && !bCaptured && *pCalls == before,
+				"missing mouse release cancels without command or overflow activation");
+			before = *pCalls;
+			CHECK_INPUT(__xuiToolbarDispatchDown(pContext, x, y) == XUI_OK &&
+				__xuiToolbarDispatchUp(pContext, x, y) == XUI_OK && *pCalls == before + 1,
+				"fresh press after missing release activates once");
+		}
+
 		before = *pCalls;
 		CHECK_INPUT(__xuiToolbarDispatchDown(pContext, x, y) == XUI_OK &&
 			xuiReleasePointerCapture(pContext, pBar) == XUI_OK &&

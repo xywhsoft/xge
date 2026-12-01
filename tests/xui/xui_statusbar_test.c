@@ -49,6 +49,8 @@ enum {
 	STATUSBAR_CAPTURE_LAYOUT_ERROR,
 	STATUSBAR_FRACTIONAL_FLEX,
 	STATUSBAR_CAPTURE_TRANSFER,
+	STATUSBAR_MOUSE_RELEASE_MISSING,
+	STATUSBAR_MOUSE_RELEASE_MISSING_RIGHT_HELD,
 	STATUSBAR_VISIBLE_UPDATE,
 	STATUSBAR_IGNORED_MEASURE,
 	STATUSBAR_HOST_SHORTCUTS,
@@ -130,11 +132,11 @@ static int __xuiStatusBarLayoutRender(xui_context pContext, xui_surface pTarget)
 	return xuiRender(pContext, pTarget, &tFullRect, 1);
 }
 
-static int __xuiStatusBarDispatchMove(xui_context pContext, float fX, float fY)
+static int __xuiStatusBarDispatchMove(xui_context pContext, float fX, float fY, uint32_t iButtons)
 {
 	int iRet;
 
-	iRet = xuiInputPointerMove(pContext, fX, fY, 0);
+	iRet = xuiInputPointerMove(pContext, fX, fY, iButtons);
 	if ( iRet != XUI_OK ) return iRet;
 	return xuiDispatchPendingEvents(pContext);
 }
@@ -169,7 +171,7 @@ static int __xuiStatusBarClickItem(xui_context pContext, xui_widget pStatusBar, 
 	tItem = xuiStatusBarGetItemRect(pStatusBar, iIndex);
 	fX = tWorld.fX + tItem.fX + tItem.fW * 0.5f;
 	fY = tWorld.fY + tItem.fY + tItem.fH * 0.5f;
-	iRet = __xuiStatusBarDispatchMove(pContext, fX, fY);
+	iRet = __xuiStatusBarDispatchMove(pContext, fX, fY, 0u);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiStatusBarDispatchDown(pContext, fX, fY);
 	if ( iRet != XUI_OK ) return iRet;
@@ -404,16 +406,16 @@ static int __xuiStatusBarExisting(void)
 	tCenter = xuiStatusBarGetItemRect(pStatusBar, 4);
 	iBefore = tEvents.iSelectCount;
 	iRet = __xuiStatusBarDispatchMove(pContext,
-		tWorld.fX + tItem0.fX + 2.0f, tWorld.fY + tItem0.fY + 2.0f);
+		tWorld.fX + tItem0.fX + 2.0f, tWorld.fY + tItem0.fY + 2.0f, 0u);
 	if ( iRet == XUI_OK ) iRet = __xuiStatusBarDispatchDown(pContext,
 		tWorld.fX + tItem0.fX + 2.0f, tWorld.fY + tItem0.fY + 2.0f);
 	if ( iRet == XUI_OK ) iRet = __xuiStatusBarDispatchMove(pContext,
-		tWorld.fX + tCenter.fX + 2.0f, tWorld.fY + tCenter.fY + 2.0f);
+		tWorld.fX + tCenter.fX + 2.0f, tWorld.fY + tCenter.fY + 2.0f, XUI_POINTER_BUTTON_LEFT);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiStatusBarGetActiveIndex(pStatusBar) == 0 &&
 		xuiStatusBarGetHoverIndex(pStatusBar) == -1 && tEvents.iSelectCount == iBefore,
 		"dragging outside pressed item clears pressed hover");
 	iRet = __xuiStatusBarDispatchMove(pContext,
-		tWorld.fX + tItem0.fX + 2.0f, tWorld.fY + tItem0.fY + 2.0f);
+		tWorld.fX + tItem0.fX + 2.0f, tWorld.fY + tItem0.fY + 2.0f, XUI_POINTER_BUTTON_LEFT);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiStatusBarGetActiveIndex(pStatusBar) == 0 &&
 		xuiStatusBarGetHoverIndex(pStatusBar) == 0,
 		"dragging back into pressed item restores pressed hover");
@@ -425,7 +427,7 @@ static int __xuiStatusBarExisting(void)
 	iRet = __xuiStatusBarDispatchDown(pContext,
 		tWorld.fX + tItem0.fX + 2.0f, tWorld.fY + tItem0.fY + 2.0f);
 	if ( iRet == XUI_OK ) iRet = __xuiStatusBarDispatchMove(pContext,
-		tWorld.fX + tCenter.fX + 2.0f, tWorld.fY + tCenter.fY + 2.0f);
+		tWorld.fX + tCenter.fX + 2.0f, tWorld.fY + tCenter.fY + 2.0f, XUI_POINTER_BUTTON_LEFT);
 	if ( iRet == XUI_OK ) iRet = __xuiStatusBarDispatchUp(pContext,
 		tWorld.fX + tCenter.fX + 2.0f, tWorld.fY + tCenter.fY + 2.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK && tEvents.iSelectCount == iBefore &&
@@ -907,6 +909,33 @@ static int __xuiStatusBarRegression(int iCase)
 			__xuiStatusBarClickItem(pContext, pBar, 1) == XUI_OK && tEvents.iSelectCount == 1,
 			"normal press can start again after capture transfer");
 		break;
+	case STATUSBAR_MOUSE_RELEASE_MISSING:
+	case STATUSBAR_MOUSE_RELEASE_MISSING_RIGHT_HELD: {
+		const uint32_t iButtons = iCase == STATUSBAR_MOUSE_RELEASE_MISSING ? 0u : XUI_POINTER_BUTTON_RIGHT;
+		int iBefore = tEvents.iSelectCount;
+		int iActiveAfterMove, bCapturedAfterMove;
+		tItem = xuiStatusBarGetItemRect(pBar, 1);
+		iX = tWorld.fX + tItem.fX + tItem.fW / 2;
+		iY = tWorld.fY + tItem.fY + tItem.fH / 2;
+		XUI_TEST_CHECK(__xuiStatusBarDispatchDown(pContext, iX, iY) == XUI_OK &&
+			xuiStatusBarGetActiveIndex(pBar) == 1 && xuiGetPointerCapture(pContext) == pBar,
+			"press before an undelivered mouse release");
+		XUI_TEST_CHECK(__xuiStatusBarDispatchMove(pContext, iX, iY, iButtons) == XUI_OK,
+			"move after an undelivered mouse release");
+		iActiveAfterMove = xuiStatusBarGetActiveIndex(pBar);
+		bCapturedAfterMove = xuiGetPointerCapture(pContext) == pBar;
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, iButtons) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "deliver stale release");
+		printf("statusbar missing mouse release: buttons=%u active=%d captured=%d stale selections=%d\n",
+			(unsigned)iButtons, iActiveAfterMove, bCapturedAfterMove, tEvents.iSelectCount - iBefore);
+		XUI_TEST_CHECK(iActiveAfterMove == -1 && !bCapturedAfterMove &&
+			tEvents.iSelectCount == iBefore, "missing release cancels press without activating even if up arrives late");
+		XUI_TEST_CHECK(__xuiStatusBarDispatchDown(pContext, iX, iY) == XUI_OK &&
+			__xuiStatusBarDispatchUp(pContext, iX, iY) == XUI_OK &&
+			tEvents.iSelectCount == iBefore + 1 && tEvents.iLastIndex == 1,
+			"fresh mouse click activates once after recovery");
+		break;
+	}
 	case STATUSBAR_VISIBLE_UPDATE: {
 		xui_statusbar_colors_t tColors;
 		xui_rect_t tFill;

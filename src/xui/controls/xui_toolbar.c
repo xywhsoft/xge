@@ -1361,6 +1361,11 @@ static int __xuiToolbarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		break;
 	case XUI_EVENT_POINTER_MOVE:
 		if ( !bOwned && (pEvent->pTarget != pWidget || pData->tPointerOwner.bActive) ) return XUI_OK;
+		if ( bOwned && xuiInternalPointerMissedMouseRelease(pEvent) ) {
+			iRet = __xuiToolbarCancelPress(pWidget, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			return XUI_EVENT_DISPATCH_STOP;
+		}
 		break;
 	case XUI_EVENT_BOUNDS_CHANGED:
 		if ( pEvent->pTarget != pWidget || !pData->tPointerOwner.bActive ) return XUI_OK;

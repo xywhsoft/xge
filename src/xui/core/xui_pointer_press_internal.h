@@ -26,6 +26,12 @@ static int xuiInternalPointerOwnerMatches(const xui_pointer_owner_t* pOwner,
 		(pOwner->iPointerType == pEvent->iPointerType);
 }
 
+static inline int xuiInternalPointerMissedMouseRelease(const xui_event_t* pEvent)
+{
+	return pEvent->iType == XUI_EVENT_POINTER_MOVE && pEvent->iPointerType == XUI_POINTER_TYPE_MOUSE &&
+		(pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u;
+}
+
 static int xuiInternalPointerOwnerBegin(xui_context pContext, xui_widget pCapture,
 	const xui_event_t* pEvent, xui_pointer_owner_t* pOwner)
 {
