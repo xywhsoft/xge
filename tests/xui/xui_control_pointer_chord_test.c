@@ -309,6 +309,82 @@ static void run_native_capture_case(HWND other, const char* name, int pending, i
 
 static int native_capture_only;
 
+static int send_native_key(xui_context context, UINT message, UINT key, UINT state)
+{
+	UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
+	if ( !scan ) return XUI_ERROR_INVALID_STATE;
+	SendMessageW(native_window, message, key, (LPARAM)(state | (scan << 16) | 1u));
+	return xuiProxyXgePumpInput(context);
+}
+
+static void run_native_key_repeat_case(const control_t* control)
+{
+	const char* name = "Space repeat after refocus";
+	const step_t press = {.name = "press"}, repeat = {.name = "repeat"}, release = {.name = "release"};
+	pixel_fixture_t f;
+	xui_widget target = NULL, other = NULL;
+	activation_t actions = {0}, other_actions = {0};
+	if (!pixel_init(&f) || !place_control(&f, control, START, &target, &actions) ||
+		!place_control(&f, control, SIBLING, &other, &other_actions) ||
+		xuiLayout(f.context) != XUI_OK || xuiSetFocusWidget(f.context, target) != XUI_OK) {
+		++g_failures;
+		fprintf(stderr, "%s / %s: fixture setup failed\n", control->name, name);
+		goto done;
+	}
+	expect(control, name, &press, "key down", send_native_key(f.context, WM_KEYDOWN, VK_SPACE, 0), XUI_OK);
+	expect(control, name, &press, "initial visual pressed", !!(xuiWidgetGetStateId(target) & XUI_WIDGET_STATE_ACTIVE), 1);
+	expect(control, name, &repeat, "focus away", xuiSetFocusWidget(f.context, other), XUI_OK);
+	expect(control, name, &repeat, "repeat on different target", send_native_key(f.context, WM_KEYDOWN, VK_SPACE, 0x40000000u), XUI_OK);
+	expect(control, name, &repeat, "different target not pressed", !!(xuiWidgetGetStateId(other) & XUI_WIDGET_STATE_ACTIVE), 0);
+	expect(control, name, &repeat, "focus back", xuiSetFocusWidget(f.context, target), XUI_OK);
+	expect(control, name, &repeat, "repeat on original target", send_native_key(f.context, WM_KEYDOWN, VK_SPACE, 0x40000000u), XUI_OK);
+	expect(control, name, &repeat, "original target not rearmed", !!(xuiWidgetGetStateId(target) & XUI_WIDGET_STATE_ACTIVE), 0);
+	expect(control, name, &release, "key up", send_native_key(f.context, WM_KEYUP, VK_SPACE, 0xC0000000u), XUI_OK);
+	expect(control, name, &release, "no stale activation", actions.count + other_actions.count, 0);
+	expect(control, name, &press, "fresh key down", send_native_key(f.context, WM_KEYDOWN, VK_SPACE, 0), XUI_OK);
+	expect(control, name, &repeat, "hold repeat", send_native_key(f.context, WM_KEYDOWN, VK_SPACE, 0x40000000u), XUI_OK);
+	expect(control, name, &release, "fresh key up", send_native_key(f.context, WM_KEYUP, VK_SPACE, 0xC0000000u), XUI_OK);
+	expect(control, name, &release, "only fresh press activates", actions.count, 1);
+done:
+	pixel_cleanup(&f);
+}
+
+static int count_native_navigation(xui_widget widget, const xui_event_t* event, void* user)
+{
+	(void)widget;
+	if ( event->iType == XUI_EVENT_KEY_DOWN && event->iKey == XUI_KEY_RIGHT ) ++*(int*)user;
+	return XUI_OK;
+}
+
+static int run_native_key_repeat(void)
+{
+	const step_t navigation = {.name = "queued Right repeat"};
+	pixel_fixture_t f;
+	xui_widget child = NULL;
+	int target = 0, parent = 0;
+	g_checks = g_failures = 0;
+	for (size_t i = 0; i < sizeof(controls) / sizeof(*controls); ++i)
+		run_native_key_repeat_case(&controls[i]);
+	if (pixel_init(&f)) {
+		PIXEL_CHECK(xuiWidgetCreate(f.context, &child) == XUI_OK &&
+			xuiWidgetSetRect(child, (xui_rect_t){20, 10, 100, 40}) == XUI_OK &&
+			xuiWidgetAddChild(f.root, child) == XUI_OK && xuiWidgetSetFocusable(child, 1) == XUI_OK &&
+			xuiLayout(f.context) == XUI_OK && xuiSetFocusWidget(f.context, child) == XUI_OK &&
+			xuiGetFocusWidget(f.context) == child);
+		PIXEL_CHECK(xuiWidgetSetEventHandler(child, XUI_EVENT_KEY_DOWN, count_native_navigation, &target) == XUI_OK &&
+			xuiWidgetSetEventHandler(f.root, XUI_EVENT_KEY_DOWN, count_native_navigation, &parent) == XUI_OK);
+		xge_input_event_t key = {.iSize = sizeof(key), .iType = XGE_EVENT_KEY_DOWN,
+			.iKey = XGE_KEY_RIGHT, .iFlags = XGE_INPUT_EVENT_FLAG_SYNTHETIC};
+		PIXEL_CHECK(xgeInputEventPost(&key) == XGE_OK);
+		key.iFlags |= XGE_INPUT_EVENT_FLAG_REPEAT;
+		PIXEL_CHECK(xgeInputEventPost(&key) == XGE_OK && xuiProxyXgePumpInput(f.context) == XUI_OK);
+		expect(&controls[0], "navigation", &navigation, "focused key downs", target, 2);
+		expect(&controls[0], "navigation", &navigation, "ancestor key downs", parent, 2);
+	} else PIXEL_CHECK(0 && "native repeat fixture setup");
+	pixel_cleanup(&f);
+	return pixel_result("xui_control_win32_key_repeat_test");
+}
+
 static void check_native_event_queue(pixel_fixture_t* fixture, const char* name, HWND other)
 {
 	const control_t* control = &controls[0];
@@ -384,6 +460,7 @@ static int native_frame(void* user)
 		puts("Controlled Win32 messages through XGE (test proxy renderer)");
 		*result = native_capture_only ? 0 : run_matrix();
 		if (run_native_capture() != 0) *result = 1;
+		if (!native_capture_only && run_native_key_repeat() != 0) *result = 1;
 	}
 	xgeQuit();
 	return XGE_OK;

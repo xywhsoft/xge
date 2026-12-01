@@ -3212,7 +3212,8 @@ static int __xuiProxyXgePumpQueuedInput(xui_context pContext,
 			iMapped = __xuiProxyXgeMapKey(tInput.iKey);
 			if ( iMapped == 0 ) break;
 			iResult = 0u;
-			iRet = xuiInputKeyDownEx(pContext, iMapped, iModifiers, &iResult);
+			iRet = xuiInternalInputNativeKeyDown(pContext, iMapped, iModifiers,
+				(tInput.iFlags & XGE_INPUT_EVENT_FLAG_REPEAT) != 0u, &iResult);
 			if ( iRet != XUI_OK ) return iRet;
 			if ( (iResult & XUI_INPUT_RESULT_CONSUMED) != 0u ) xgeInputConsumeKey(tInput.iKey);
 			break;

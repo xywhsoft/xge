@@ -356,7 +356,8 @@ static int __xuiCheckCardEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	case XUI_EVENT_KEY_DOWN:
 		if ( (pEvent->pTarget == pWidget) &&
 		     ((pEvent->iKey == XUI_KEY_SPACE) || (pEvent->iKey == XUI_KEY_ENTER)) ) {
-			if ( pData->iActivationKey != 0 ) return XUI_EVENT_DISPATCH_STOP;
+			if ( pData->iActivationKey != 0 || (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) )
+				return XUI_EVENT_DISPATCH_STOP;
 			pData->iActivationKey = pEvent->iKey;
 			iRet = __xuiCheckCardSyncState(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;

@@ -1234,7 +1234,8 @@ static int __xuiButtonEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 			return __xuiButtonSyncState(pWidget, pData);
 		}
 		if ( (pEvent->pTarget == pWidget) && (pEvent->iKey == XUI_KEY_SPACE) ) {
-			if ( pData->iKeyboardPress != XUI_BUTTON_KEY_IDLE ) return XUI_EVENT_DISPATCH_STOP;
+			if ( pData->iKeyboardPress != XUI_BUTTON_KEY_IDLE || (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) )
+				return XUI_EVENT_DISPATCH_STOP;
 			pData->iKeyboardPress = XUI_BUTTON_KEY_ARMED;
 			(void)__xuiButtonSyncState(pWidget, pData);
 			return XUI_EVENT_DISPATCH_STOP;

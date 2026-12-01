@@ -2106,7 +2106,8 @@ static int __xuiInputInvokeAction(xui_widget pWidget, int bDefault)
 	return 0;
 }
 
-static int __xuiInputDispatchFocusKeyTarget(xui_context pContext, xui_widget pTarget, int iKey, uint32_t iModifiers, int* pFlags)
+static int __xuiInputDispatchFocusKeyTarget(xui_context pContext, xui_widget pTarget,
+	int iKey, uint32_t iModifiers, int bRepeat, int* pFlags)
 {
 	xui_event_t tEvent;
 	int iRet;
@@ -2118,6 +2119,7 @@ static int __xuiInputDispatchFocusKeyTarget(xui_context pContext, xui_widget pTa
 	__xuiInputInitEvent(&tEvent, XUI_EVENT_KEY_DOWN, pTarget, NULL, pContext);
 	tEvent.iKey = iKey;
 	tEvent.iModifiers = iModifiers;
+	if ( bRepeat ) tEvent.iFlags |= XUI_INTERNAL_EVENT_KEY_REPEAT;
 	tEvent.iPhase = XUI_EVENT_PHASE_TARGET;
 	iRet = __xuiInputDispatchToWidget(pTarget, &tEvent);
 	if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
@@ -2126,7 +2128,7 @@ static int __xuiInputDispatchFocusKeyTarget(xui_context pContext, xui_widget pTa
 }
 
 static int __xuiInputDispatchFocusKeyBubble(xui_context pContext, xui_widget pTarget, xui_widget pModal,
-	int iKey, uint32_t iModifiers, int* pFlags)
+	int iKey, uint32_t iModifiers, int bRepeat, int* pFlags)
 {
 	xui_event_t tEvent;
 	xui_widget pWidget;
@@ -2141,6 +2143,7 @@ static int __xuiInputDispatchFocusKeyBubble(xui_context pContext, xui_widget pTa
 	__xuiInputInitEvent(&tEvent, XUI_EVENT_KEY_DOWN, pTarget, NULL, pContext);
 	tEvent.iKey = iKey;
 	tEvent.iModifiers = iModifiers;
+	if ( bRepeat ) tEvent.iFlags |= XUI_INTERNAL_EVENT_KEY_REPEAT;
 #if XUI_ENABLE_MENU
 	/* The menu owns ordinary input. Only unhandled shortcuts follow its overlay
 	 * ownership, after the focused menu and registered hotkeys have had a turn. */
@@ -2219,7 +2222,8 @@ cleanup: {
 }
 }
 
-static int __xuiInputKeyDownExOperation(xui_context pContext, int iKey, uint32_t iModifiers, uint32_t* pResult)
+static int __xuiInputKeyDownExOperation(xui_context pContext, int iKey, uint32_t iModifiers,
+	int bRepeat, uint32_t* pResult)
 {
 	xui_event_t tEvent;
 	int iFlags;
@@ -2249,7 +2253,7 @@ static int __xuiInputKeyDownExOperation(xui_context pContext, int iKey, uint32_t
 	if ( !xuiInternalInputFocusAllowed(pContext, pKeyTarget) ) pKeyTarget = NULL;
 	/* Focus target first. A focused editor can reserve any key for itself. */
 	iFlags = 0;
-	iRet = __xuiInputDispatchFocusKeyTarget(pContext, pKeyTarget, iKey, iModifiers, &iFlags);
+	iRet = __xuiInputDispatchFocusKeyTarget(pContext, pKeyTarget, iKey, iModifiers, bRepeat, &iFlags);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
@@ -2270,7 +2274,7 @@ static int __xuiInputKeyDownExOperation(xui_context pContext, int iKey, uint32_t
 	if ( pKeyTarget != pContext->pFocusWidget ||
 		!xuiInternalInputFocusAllowed(pContext, pKeyTarget) ) pKeyTarget = NULL;
 	iFlags = 0;
-	iRet = __xuiInputDispatchFocusKeyBubble(pContext, pKeyTarget, pModal, iKey, iModifiers, &iFlags);
+	iRet = __xuiInputDispatchFocusKeyBubble(pContext, pKeyTarget, pModal, iKey, iModifiers, bRepeat, &iFlags);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
@@ -2331,13 +2335,19 @@ static int __xuiInputKeyDownExOperation(xui_context pContext, int iKey, uint32_t
 	return XUI_OK;
 }
 
-XUI_API int xuiInputKeyDownEx(xui_context pContext, int iKey, uint32_t iModifiers, uint32_t* pResult)
+int xuiInternalInputNativeKeyDown(xui_context pContext, int iKey, uint32_t iModifiers,
+	int bRepeat, uint32_t* pResult)
 {
 	int iRet;
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiInputKeyDownExOperation(pContext, iKey, iModifiers, pResult);
+	iRet = __xuiInputKeyDownExOperation(pContext, iKey, iModifiers, bRepeat, pResult);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
+}
+
+XUI_API int xuiInputKeyDownEx(xui_context pContext, int iKey, uint32_t iModifiers, uint32_t* pResult)
+{
+	return xuiInternalInputNativeKeyDown(pContext, iKey, iModifiers, 0, pResult);
 }
 
 XUI_API int xuiInputKeyDown(xui_context pContext, int iKey, uint32_t iModifiers)

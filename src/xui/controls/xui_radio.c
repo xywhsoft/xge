@@ -879,7 +879,8 @@ static int __xuiRadioEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		break;
 	case XUI_EVENT_KEY_DOWN:
 		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_SPACE ) {
-			if ( pData->iSpacePress != 0 ) return XUI_EVENT_DISPATCH_STOP;
+			if ( pData->iSpacePress != 0 || (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) )
+				return XUI_EVENT_DISPATCH_STOP;
 			pData->iSpacePress = 1;
 			iRet = __xuiRadioSyncState(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
