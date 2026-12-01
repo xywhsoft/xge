@@ -326,6 +326,112 @@ static const char* tag_readonly(tag_fixture_t* p)
 	return NULL;
 }
 
+static const char* tag_missed_release(tag_fixture_t* p)
+{
+	xui_context context = p->pContext;
+	if ( xuiTagInputAddTag(p->pTag, "keep") != XUI_OK || xuiLayout(context) != XUI_OK )
+		return "missed-release setup";
+	xui_rect_t close = xuiTagInputGetCloseRect(p->pTag, 0);
+	xui_rect_t world = xuiWidgetGetWorldRect(p->pTag);
+	int x = world.fX + close.fX + close.fW / 2;
+	int y = world.fY + close.fY + close.fH / 2;
+	const int left = XUI_POINTER_BUTTON_LEFT;
+	if ( xuiInputPointerDown(context, x, y, left, left) != XUI_OK ||
+	     xuiDispatchPendingEvents(context) != XUI_OK || xuiGetPointerCapture(context) != p->pTag )
+		return "close press failed to capture";
+	if ( xuiInputPointerMove(context, x, y, 0) != XUI_OK || xuiDispatchPendingEvents(context) != XUI_OK )
+		return "move reporting no buttons failed";
+	int bReleased = xuiGetPointerCapture(context) == NULL;
+	if ( xuiInputPointerUp(context, x, y, left, 0) != XUI_OK || xuiDispatchPendingEvents(context) != XUI_OK ||
+	     xuiTagInputGetTagCount(p->pTag) != 1 || !bReleased )
+		return "late mouse-up activated a press whose button was already released";
+	if ( xuiInputPointerDown(context, x, y, left, left) != XUI_OK ||
+	     xuiDispatchPendingEvents(context) != XUI_OK || xuiGetPointerCapture(context) != p->pTag ||
+	     xuiInputPointerUp(context, x, y, left, 0) != XUI_OK || xuiDispatchPendingEvents(context) != XUI_OK ||
+	     xuiTagInputGetTagCount(p->pTag) != 0 || xuiGetPointerCapture(context) != NULL )
+		return "fresh click failed after canceling the stale press";
+	return NULL;
+}
+
+typedef struct tag_drag_case_t {
+	tag_fixture_t* fixture;
+	xui_data_object data;
+	int leaves;
+} tag_drag_case_t;
+
+static int tag_drag_event(xui_widget widget, const xui_event_t* event, void* user)
+{
+	tag_drag_case_t* t = user;
+	if ( event->pTarget != widget ) return XUI_OK;
+	if ( event->iType == XUI_EVENT_DRAG_BEGIN )
+		return xuiDragBegin(t->fixture->pContext, widget, t->data, XUI_DRAG_EFFECT_COPY, XUI_DRAG_EFFECT_COPY);
+	if ( event->iType == XUI_EVENT_DRAG_LEAVE ) {
+		++t->leaves;
+		return xuiTagInputRemoveTag(t->fixture->pTag, 0);
+	}
+	return XUI_OK;
+}
+
+static const char* tag_capture_change(tag_fixture_t* p, int mode)
+{
+	const char* tags[] = {"Alpha", "Bravo", "Charlie"};
+	tag_drag_case_t t = {.fixture = p};
+	xui_widget other = NULL;
+	xui_context context = p->pContext;
+	const int left = XUI_POINTER_BUTTON_LEFT;
+	const char* error = "capture fixture setup";
+	if ( xuiTagInputSetTags(p->pTag, tags, 3) != XUI_OK ||
+	     xuiWidgetCreate(context, &other) != XUI_OK || xuiWidgetAddChild(p->pRoot, other) != XUI_OK ||
+	     xuiWidgetSetRect(other, (xui_rect_t){380, 60, 110, 80}) != XUI_OK || xuiLayout(context) != XUI_OK )
+		goto done;
+	if ( mode > 0 && (xuiDataObjectCreate(&t.data) != XUI_OK ||
+	     xuiWidgetSetDragEnabled(p->pTag, 1) != XUI_OK || xuiWidgetSetDropEnabled(other, 1) != XUI_OK ||
+	     xuiWidgetSetEventHandler(p->pTag, XUI_EVENT_DRAG_BEGIN, tag_drag_event, &t) != XUI_OK ||
+	     xuiWidgetSetEventHandler(other, XUI_EVENT_DRAG_LEAVE, tag_drag_event, &t) != XUI_OK) ) goto done;
+	xui_rect_t close = xuiTagInputGetCloseRect(p->pTag, 1), world = xuiWidgetGetWorldRect(p->pTag);
+	int x = world.fX + close.fX + close.fW / 2, y = world.fY + close.fY + close.fH / 2;
+	if ( xuiInputPointerDown(context, x, y, left, left) != XUI_OK ||
+	     xuiDispatchPendingEvents(context) != XUI_OK || xuiGetPointerCapture(context) != p->pTag ) goto done;
+	if ( mode == 0 ) {
+		error = "old release removed a tag or disturbed the new capture";
+		if ( xuiInputPointerUp(context, x, y, left, 0) == XUI_OK &&
+		     xuiSetPointerCapture(context, other) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK &&
+		     xuiGetPointerCapture(context) == other && xuiTagInputGetTagCount(p->pTag) == 3 ) error = NULL;
+		goto done;
+	}
+	error = "drag leave fixture did not begin a transfer";
+	if ( xuiInputPointerMove(context, 410, 90, left) != XUI_OK || xuiDispatchPendingEvents(context) != XUI_OK ||
+	     !xuiDragIsActive(context) ) goto done;
+	if ( mode == 1 ) {
+		/* Direct dispatch lets the control's capture release trigger the synchronous DragLeave. */
+		xui_event_t up = {.iSize = sizeof(up), .iType = XUI_EVENT_POINTER_UP, .pTarget = p->pTag,
+			.fX = x, .fY = y, .iButton = left, .iPointerId = XUI_POINTER_ID_MOUSE,
+			.iPointerType = XUI_POINTER_TYPE_MOUSE};
+		error = "old pointer release removed the chip now occupying the captured slot";
+		if ( xuiDispatchEvent(context, &up) != XUI_OK || xuiDispatchPendingEvents(context) != XUI_OK ||
+		     t.leaves != 1 || xuiGetPointerCapture(context) != NULL ||
+		     xuiTagInputGetTagCount(p->pTag) != 2 || strcmp(xuiTagInputGetTag(p->pTag, 0), "Bravo") != 0 ||
+		     strcmp(xuiTagInputGetTag(p->pTag, 1), "Charlie") != 0 ) goto done;
+	} else {
+		error = "explicit removes follow an obsolete index through synchronous DragLeave";
+		if ( xuiTagInputRemoveTag(p->pTag, 1) != XUI_OK || xuiDispatchPendingEvents(context) != XUI_OK ||
+		     t.leaves != 1 || xuiGetPointerCapture(context) != NULL ||
+		     xuiTagInputGetTagCount(p->pTag) != 1 || strcmp(xuiTagInputGetTag(p->pTag, 0), "Charlie") != 0 )
+			goto done;
+	}
+	error = NULL;
+done:
+	if ( t.data != NULL ) {
+		(void)xuiDragCancel(context);
+		xuiDataObjectRelease(t.data);
+	}
+	return error;
+}
+
+static const char* tag_capture_transfer(tag_fixture_t* p) { return tag_capture_change(p, 0); }
+static const char* tag_close_reentry(tag_fixture_t* p) { return tag_capture_change(p, 1); }
+static const char* tag_remove_reentry(tag_fixture_t* p) { return tag_capture_change(p, 2); }
+
 typedef struct tag_rewrite_t {
 	int iCalls, iStatus, bSawConsumed;
 	const char* sReplacement;
@@ -485,7 +591,8 @@ static int tag_regressions(const char* sFilter)
 {
 	static const struct { const char* sName; const char* (*test)(tag_fixture_t*); } arr[] = {
 		{"ime", tag_ime}, {"geometry", tag_geometry}, {"accessibility", tag_accessibility},
-		{"readonly", tag_readonly}, {"commit-reentry", tag_commit_reentry},
+		{"readonly", tag_readonly}, {"missed-release", tag_missed_release}, {"commit-reentry", tag_commit_reentry},
+		{"capture-transfer", tag_capture_transfer}, {"close-reentry", tag_close_reentry}, {"remove-reentry", tag_remove_reentry},
 		{"delimiter-reentry", tag_delimiter_reentry}, {"disable-during-paste", tag_disable_during_paste},
 		{"keyboard-context-menu", tag_keyboard_context_menu}, {"byte-limit", tag_byte_limit},
 		{"owned-lifetime", tag_owned_lifetime}
