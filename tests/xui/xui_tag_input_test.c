@@ -357,7 +357,14 @@ typedef struct tag_drag_case_t {
 	tag_fixture_t* fixture;
 	xui_data_object data;
 	int leaves;
+	int destroy;
+	int retired;
 } tag_drag_case_t;
+
+static void tag_drag_retired(void* user)
+{
+	++((tag_drag_case_t*)user)->retired;
+}
 
 static int tag_drag_event(xui_widget widget, const xui_event_t* event, void* user)
 {
@@ -367,6 +374,7 @@ static int tag_drag_event(xui_widget widget, const xui_event_t* event, void* use
 		return xuiDragBegin(t->fixture->pContext, widget, t->data, XUI_DRAG_EFFECT_COPY, XUI_DRAG_EFFECT_COPY);
 	if ( event->iType == XUI_EVENT_DRAG_LEAVE ) {
 		++t->leaves;
+		if ( t->destroy ) return xuiWidgetDestroyChecked(t->fixture->pTag);
 		return xuiTagInputRemoveTag(t->fixture->pTag, 0);
 	}
 	return XUI_OK;
@@ -375,7 +383,8 @@ static int tag_drag_event(xui_widget widget, const xui_event_t* event, void* use
 static const char* tag_capture_change(tag_fixture_t* p, int mode)
 {
 	const char* tags[] = {"Alpha", "Bravo", "Charlie"};
-	tag_drag_case_t t = {.fixture = p};
+	tag_drag_case_t t = {.fixture = p, .destroy = mode >= 3};
+	xui_lifetime_link_t watch = {0};
 	xui_widget other = NULL;
 	xui_context context = p->pContext;
 	const int left = XUI_POINTER_BUTTON_LEFT;
@@ -388,6 +397,7 @@ static const char* tag_capture_change(tag_fixture_t* p, int mode)
 	     xuiWidgetSetDragEnabled(p->pTag, 1) != XUI_OK || xuiWidgetSetDropEnabled(other, 1) != XUI_OK ||
 	     xuiWidgetSetEventHandler(p->pTag, XUI_EVENT_DRAG_BEGIN, tag_drag_event, &t) != XUI_OK ||
 	     xuiWidgetSetEventHandler(other, XUI_EVENT_DRAG_LEAVE, tag_drag_event, &t) != XUI_OK) ) goto done;
+	if ( t.destroy && xuiWidgetLifetimeWatch(p->pTag, &watch, tag_drag_retired, &t) != XUI_OK ) goto done;
 	xui_rect_t close = xuiTagInputGetCloseRect(p->pTag, 1), world = xuiWidgetGetWorldRect(p->pTag);
 	int x = world.fX + close.fX + close.fW / 2, y = world.fY + close.fY + close.fH / 2;
 	if ( xuiInputPointerDown(context, x, y, left, left) != XUI_OK ||
@@ -412,15 +422,26 @@ static const char* tag_capture_change(tag_fixture_t* p, int mode)
 		     t.leaves != 1 || xuiGetPointerCapture(context) != NULL ||
 		     xuiTagInputGetTagCount(p->pTag) != 2 || strcmp(xuiTagInputGetTag(p->pTag, 0), "Bravo") != 0 ||
 		     strcmp(xuiTagInputGetTag(p->pTag, 1), "Charlie") != 0 ) goto done;
-	} else {
+	} else if ( mode == 2 ) {
 		error = "explicit removes follow an obsolete index through synchronous DragLeave";
 		if ( xuiTagInputRemoveTag(p->pTag, 1) != XUI_OK || xuiDispatchPendingEvents(context) != XUI_OK ||
 		     t.leaves != 1 || xuiGetPointerCapture(context) != NULL ||
 		     xuiTagInputGetTagCount(p->pTag) != 1 || strcmp(xuiTagInputGetTag(p->pTag, 0), "Charlie") != 0 )
 			goto done;
+	} else {
+		int result;
+		if ( mode == 3 ) result = xuiTagInputClearTags(p->pTag);
+		else if ( mode == 4 ) result = xuiTagInputSetTags(p->pTag, tags, 2);
+		else result = xuiTagInputSetMaxLength(p->pTag, 2);
+		printf("tag input capture teardown: mode=%d leaves=%d retired=%d status=%d\n",
+			mode, t.leaves, t.retired, result);
+		error = "tag setter continued after synchronous retirement";
+		if ( t.leaves != 1 || t.retired != 1 || result != XUI_ERROR_NOT_FOUND ||
+		     xuiDispatchPendingEvents(context) != XUI_OK || xuiGetPointerCapture(context) != NULL ) goto done;
 	}
 	error = NULL;
 done:
+	xuiLifetimeUnwatch(&watch);
 	if ( t.data != NULL ) {
 		(void)xuiDragCancel(context);
 		xuiDataObjectRelease(t.data);
@@ -431,6 +452,9 @@ done:
 static const char* tag_capture_transfer(tag_fixture_t* p) { return tag_capture_change(p, 0); }
 static const char* tag_close_reentry(tag_fixture_t* p) { return tag_capture_change(p, 1); }
 static const char* tag_remove_reentry(tag_fixture_t* p) { return tag_capture_change(p, 2); }
+static const char* tag_clear_retired(tag_fixture_t* p) { return tag_capture_change(p, 3); }
+static const char* tag_set_retired(tag_fixture_t* p) { return tag_capture_change(p, 4); }
+static const char* tag_limit_retired(tag_fixture_t* p) { return tag_capture_change(p, 5); }
 
 typedef struct tag_rewrite_t {
 	int iCalls, iStatus, bSawConsumed;
@@ -593,6 +617,7 @@ static int tag_regressions(const char* sFilter)
 		{"ime", tag_ime}, {"geometry", tag_geometry}, {"accessibility", tag_accessibility},
 		{"readonly", tag_readonly}, {"missed-release", tag_missed_release}, {"commit-reentry", tag_commit_reentry},
 		{"capture-transfer", tag_capture_transfer}, {"close-reentry", tag_close_reentry}, {"remove-reentry", tag_remove_reentry},
+		{"clear-retired", tag_clear_retired}, {"set-retired", tag_set_retired}, {"limit-retired", tag_limit_retired},
 		{"delimiter-reentry", tag_delimiter_reentry}, {"disable-during-paste", tag_disable_during_paste},
 		{"keyboard-context-menu", tag_keyboard_context_menu}, {"byte-limit", tag_byte_limit},
 		{"owned-lifetime", tag_owned_lifetime}

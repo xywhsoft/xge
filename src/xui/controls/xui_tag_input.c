@@ -477,6 +477,13 @@ static int __xuiTagInputFindTagId(const xui_tag_input_data_t* pData, uint64_t iT
 	return -1;
 }
 
+static int __xuiTagInputCancelForMutation(xui_context pContext, xui_widget pWidget, xui_tag_input_data_t* pData)
+{
+	/* Releasing capture can synchronously call a drag target that mutates the tags. */
+	int iRet = __xuiTagInputCancelPointer(pWidget, pData, 0);
+	return iRet == XUI_OK && !__xuiTagInputAlive(pContext, pWidget, pData) ? XUI_ERROR_NOT_FOUND : iRet;
+}
+
 static int __xuiTagInputRemoveAt(xui_widget pWidget, xui_tag_input_data_t* pData, int iIndex, int bNotify)
 {
 	xui_context pContext;
@@ -490,11 +497,9 @@ static int __xuiTagInputRemoveAt(xui_widget pWidget, xui_tag_input_data_t* pData
 	pContext = xuiWidgetGetContext(pWidget);
 	iTagId = pData->arrTagIds[iIndex];
 	xuiInternalOperationEnter(pContext);
-	/* Releasing capture can synchronously call a drag target that mutates the tags. */
-	iRet = __xuiTagInputCancelPointer(pWidget, pData, 0);
+	iRet = __xuiTagInputCancelForMutation(pContext, pWidget, pData);
 	if ( iRet != XUI_OK ) goto done;
-	if ( !__xuiTagInputAlive(pContext, pWidget, pData) ||
-	     (iIndex = __xuiTagInputFindTagId(pData, iTagId)) < 0 ) {
+	if ( (iIndex = __xuiTagInputFindTagId(pData, iTagId)) < 0 ) {
 		iRet = XUI_ERROR_NOT_FOUND;
 		goto done;
 	}
@@ -1882,14 +1887,17 @@ XUI_API int xuiTagInputRemoveTag(xui_widget pWidget, int iIndex)
 XUI_API int xuiTagInputClearTags(xui_widget pWidget)
 {
 	xui_tag_input_data_t* pData;
+	xui_context pContext;
 	int i;
 	int iRet;
 
 	pData = __xuiTagInputGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iTagCount == 0 ) return XUI_OK;
-	iRet = __xuiTagInputCancelPointer(pWidget, pData, 0);
-	if ( iRet != XUI_OK ) return iRet;
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiTagInputCancelForMutation(pContext, pWidget, pData);
+	if ( iRet != XUI_OK ) goto done;
 	for ( i = 0; i < pData->iTagCount; i++ ) {
 		if ( pData->arrTags[i] != NULL ) {
 			xrtFree(pData->arrTags[i]);
@@ -1899,19 +1907,21 @@ XUI_API int xuiTagInputClearTags(xui_widget pWidget)
 	pData->iTagCount = 0;
 	pData->iHoverClose = -1;
 	pData->iActiveClose = -1;
-	return __xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, 1);
+	iRet = __xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, 1);
+done:
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
-XUI_API int xuiTagInputSetTags(xui_widget pWidget, const char* const* ppTags, int iCount)
+static int __xuiTagInputSetTags(xui_context pContext, xui_widget pWidget, xui_tag_input_data_t* pData,
+	const char* const* ppTags, int iCount)
 {
-	xui_tag_input_data_t* pData;
 	char* arrNew[XUI_TAG_INPUT_TAG_CAPACITY];
 	int i;
 	int iNewCount;
 	int iRet;
 
-	pData = __xuiTagInputGetData(pWidget);
-	if ( (pData == NULL) || (iCount < 0) || (iCount > XUI_TAG_INPUT_TAG_CAPACITY) ||
+	if ( (iCount < 0) || (iCount > XUI_TAG_INPUT_TAG_CAPACITY) ||
 	     (iCount > 0 && ppTags == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	memset(arrNew, 0, sizeof(arrNew));
 	iNewCount = 0;
@@ -1946,7 +1956,7 @@ XUI_API int xuiTagInputSetTags(xui_widget pWidget, const char* const* ppTags, in
 			return XUI_OK;
 		}
 	}
-	iRet = __xuiTagInputCancelPointer(pWidget, pData, 0);
+	iRet = __xuiTagInputCancelForMutation(pContext, pWidget, pData);
 	if ( iRet != XUI_OK ) goto failed;
 	for ( i = 0; i < pData->iTagCount; i++ ) {
 		if ( pData->arrTags[i] != NULL ) xrtFree(pData->arrTags[i]);
@@ -1966,6 +1976,17 @@ failed:
 	for ( i = 0; i < XUI_TAG_INPUT_TAG_CAPACITY; i++ ) {
 		if ( arrNew[i] != NULL ) xrtFree(arrNew[i]);
 	}
+	return iRet;
+}
+
+XUI_API int xuiTagInputSetTags(xui_widget pWidget, const char* const* ppTags, int iCount)
+{
+	xui_tag_input_data_t* pData = __xuiTagInputGetData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	int iRet = __xuiTagInputSetTags(pContext, pWidget, pData, ppTags, iCount);
+	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
 
@@ -2122,6 +2143,7 @@ XUI_API int xuiTagInputGetMaxTags(xui_widget pWidget)
 XUI_API int xuiTagInputSetMaxLength(xui_widget pWidget, int iMaxLength)
 {
 	xui_tag_input_data_t* pData;
+	xui_context pContext;
 	char* sTag;
 	size_t iOldLength;
 	int iOldMaxLength;
@@ -2134,15 +2156,21 @@ XUI_API int xuiTagInputSetMaxLength(xui_widget pWidget, int iMaxLength)
 	pData = __xuiTagInputGetData(pWidget);
 	if ( pData == NULL || iMaxLength < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iMaxLength == iMaxLength ) return XUI_OK;
-	iRet = __xuiTagInputCancelPointer(pWidget, pData, 0);
-	if ( iRet != XUI_OK ) return iRet;
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiTagInputCancelForMutation(pContext, pWidget, pData);
+	if ( iRet != XUI_OK ) goto done;
 	iOldMaxLength = pData->iMaxLength;
 	pData->iMaxLength = iMaxLength;
 	iRet = __xuiTagInputSyncInputStyle(pWidget, pData);
+	if ( !__xuiTagInputAlive(pContext, pWidget, pData) ) {
+		if ( iRet == XUI_OK ) iRet = XUI_ERROR_NOT_FOUND;
+		goto done;
+	}
 	if ( iRet != XUI_OK ) {
 		pData->iMaxLength = iOldMaxLength;
 		(void)__xuiTagInputSyncInputStyle(pWidget, pData);
-		return iRet;
+		goto done;
 	}
 	iOldTagCount = pData->iTagCount;
 	iNewTagCount = 0;
@@ -2161,12 +2189,15 @@ XUI_API int xuiTagInputSetMaxLength(xui_widget pWidget, int iMaxLength)
 	}
 	for ( i = iNewTagCount; i < iOldTagCount; i++ ) pData->arrTags[i] = NULL;
 	pData->iTagCount = iNewTagCount;
-	if ( !bTagsChanged ) return XUI_OK;
+	if ( !bTagsChanged ) goto done;
 	pData->iHoverClose = -1;
 	pData->iActiveClose = -1;
-	return __xuiTagInputTagsChanged(pWidget, pData,
+	iRet = __xuiTagInputTagsChanged(pWidget, pData,
 		iNewTagCount == iOldTagCount ? XUI_ACCESSIBLE_EVENT_NODE_CHANGED :
 		XUI_ACCESSIBLE_EVENT_TREE_CHANGED, 1);
+done:
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiTagInputGetMaxLength(xui_widget pWidget)
