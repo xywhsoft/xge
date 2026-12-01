@@ -574,17 +574,17 @@ static int __xuiNumericInputSetValueInternal(xui_widget pWidget, xui_numeric_inp
 	}
 	bChanged = (pData->fValue != fValue);
 	iRevision = pData->iWriteRevision;
-	iRet = __xuiNumericInputSetErrorInternal(pWidget, pData, 0);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
 	/* Keep the previous number observable until both the formatter and editor
 	 * have accepted the write. Nested writes (including an explicit same value)
 	 * supersede the outer request. */
-	if ( pData->iWriteRevision != iRevision ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK || !__xuiNumericInputAlive(pContext, pWidget, pData) ||
 	     pData->iWriteRevision != iRevision ) return iRet;
 	iRet = __xuiNumericInputSetInputTextFromValue(pWidget, pData, fValue);
+	if ( iRet != XUI_OK || !__xuiNumericInputAlive(pContext, pWidget, pData) ||
+	     pData->iWriteRevision != iRevision ) return iRet;
+	/* Validation callbacks may reenter, but must not run for a rejected display. */
+	iRet = __xuiNumericInputSetErrorInternal(pWidget, pData, 0);
 	if ( iRet != XUI_OK || !__xuiNumericInputAlive(pContext, pWidget, pData) ||
 	     pData->iWriteRevision != iRevision ) return iRet;
 	pData->iWriteRevision++;
