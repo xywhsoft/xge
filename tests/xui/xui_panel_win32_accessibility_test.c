@@ -72,7 +72,7 @@ static DWORD WINAPI clientThread(void* raw)
 {
 	HWND window = raw;
 	IUIAutomation* client = NULL;
-	IUIAutomationElement *host = NULL, *panel, *header, *content;
+	IUIAutomationElement *host = NULL, *panel, *header, *content, *restoredHeader;
 	CONTROLTYPEID role;
 	BOOL focused, offscreen;
 	RECT before, collapsed, restored;
@@ -95,18 +95,21 @@ static DWORD WINAPI clientThread(void* raw)
 	CHECK(before.bottom > before.top);
 
 	CHECK(SendMessageW(window, AUDIT_COLLAPSE, 1, 0));
-	HR(IUIAutomationElement_get_CurrentIsOffscreen(header, &offscreen));
-	CHECK(offscreen);
-	HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(header, &focused));
-	CHECK(!focused);
-	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(header, &focused));
-	CHECK(!focused);
+	CHECK(findNamed(client, panel, L"Header action") == NULL);
+	CHECK(IUIAutomationElement_get_CurrentIsOffscreen(header, &offscreen) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	CHECK(IUIAutomationElement_get_CurrentIsKeyboardFocusable(header, &focused) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	CHECK(IUIAutomationElement_SetFocus(header) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(content, &focused));
 	CHECK(focused);
 	HR(IUIAutomationElement_get_CurrentBoundingRectangle(content, &collapsed));
 	CHECK(collapsed.top < before.top && collapsed.bottom - collapsed.top == before.bottom - before.top);
 
 	CHECK(SendMessageW(window, AUDIT_COLLAPSE, 0, 0));
+	restoredHeader = findNamed(client, panel, L"Header action");
+	CHECK(restoredHeader != NULL);
+	HR(IUIAutomation_CompareElements(client, restoredHeader, header, &focused));
+	CHECK(focused);
+	IUIAutomationElement_Release(restoredHeader);
 	HR(IUIAutomationElement_get_CurrentIsOffscreen(header, &offscreen));
 	CHECK(!offscreen);
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(header, &focused));
@@ -115,7 +118,7 @@ static DWORD WINAPI clientThread(void* raw)
 	CHECK(focused);
 	HR(IUIAutomationElement_get_CurrentBoundingRectangle(content, &restored));
 	CHECK(EqualRect(&restored, &before));
-	printf("PASS HWND/UIA: header focus -> content focus, header offscreen only while collapsed, content top=%ld/%ld/%ld\n",
+	printf("PASS HWND/UIA: header focus -> content focus, hidden header unavailable until restored, content top=%ld/%ld/%ld\n",
 		before.top, collapsed.top, restored.top);
 	IUIAutomationElement_Release(header);
 	IUIAutomationElement_Release(content);

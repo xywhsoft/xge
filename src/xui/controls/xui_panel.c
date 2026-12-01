@@ -913,15 +913,18 @@ XUI_API int xuiPanelSetFont(xui_widget pWidget, xui_font pFont)
 			(tResolved.pFont != NULL ? tResolved.pFont : pDefault);
 		iRet = xuiLabelSetFont(pTitle, tResolved.pFont);
 		if ( xuiInternalWidgetIsValid(pWidget) && !xuiInternalContextDestroyPending(pContext) ) {
-			if ( iRet == XUI_OK ) {
-				if ( bEffectiveChanged ) iRet = xuiWidgetInvalidate(pWidget, iDirtyFlags);
-			} else if ( pData->pTitle == pTitle && xuiInternalWidgetIsValid(pTitle) ) {
+			int bPublished = iRet == XUI_OK;
+			if ( !bPublished && pData->pTitle == pTitle && xuiInternalWidgetIsValid(pTitle) ) {
 				/* Label may fail while invalidating or retiring its old font after publication. */
-				if ( xuiInternalLabelGetFontOverride(pTitle) != tResolved.pFont ) {
-					(void)xuiInternalFontSlotRestore(&tFontUpdate);
-				} else if ( bEffectiveChanged ) {
-					xuiInternalWidgetMarkDirtyFlags(pWidget, iDirtyFlags);
-				}
+				bPublished = xuiInternalLabelGetFontOverride(pTitle) == tResolved.pFont;
+				if ( !bPublished ) (void)xuiInternalFontSlotRestore(&tFontUpdate);
+			}
+			if ( bPublished && bEffectiveChanged ) {
+				if ( iRet == XUI_OK ) iRet = xuiWidgetInvalidate(pWidget, iDirtyFlags);
+				else xuiInternalWidgetMarkDirtyFlags(pWidget, iDirtyFlags);
+				/* The new font is already live. Full damage reuses an existing slot
+				 * if growing the damage list failed, without replacing the error. */
+				if ( iRet == XUI_ERROR_OUT_OF_MEMORY ) (void)xuiInvalidateAll(pContext);
 			}
 		}
 	}

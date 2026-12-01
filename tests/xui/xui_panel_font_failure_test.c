@@ -5,11 +5,16 @@
 #include "xui_test_proxy.h"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 typedef struct panel_fixture_t {
 	xui_test_proxy_state_t tBackend;
 	xui_proxy pProxy;
 	xui_context pContext;
+	xui_widget pRoot;
 	xui_widget pPanel;
 	xui_widget pTitle;
 	size_t iOwnerRefs;
@@ -21,9 +26,12 @@ typedef struct font_probe_t {
 	xui_font pReplacement;
 	xui_font pObservedPanel;
 	xui_font pObservedTitle;
+	xui_context pDestroyContext;
+	bool bDestroyPanel;
 	xerror* pError;
 	int iStatus;
 	int iNestedStatus;
+	int iDestroyStatus;
 	int iCalls;
 } font_probe_t;
 
@@ -65,6 +73,8 @@ static int finalizeFont(xui_proxy pProxy, void* pRaw)
 		pProbe->iNestedStatus = xuiPanelSetFont(pProbe->pPanel, pProbe->pReplacement);
 		pProbe->pObservedPanel = xuiPanelGetFont(pProbe->pPanel);
 		pProbe->pObservedTitle = xuiLabelGetFont(pProbe->pTitle);
+		if ( pProbe->bDestroyPanel ) pProbe->iDestroyStatus = xuiWidgetDestroyChecked(pProbe->pPanel);
+		if ( pProbe->pDestroyContext != NULL ) xuiDestroy(pProbe->pDestroyContext);
 	}
 	if ( pProbe->pError != NULL ) xrtSetErrorTake(xrtErrorRef(pProbe->pError));
 	return pProbe->iStatus;
@@ -105,10 +115,24 @@ static void setup(panel_fixture_t* pFixture)
 
 static void teardown(panel_fixture_t* pFixture)
 {
-	assert(xuiDestroyChecked(pFixture->pContext) == XUI_OK);
+	if ( pFixture->pContext != NULL ) assert(xuiDestroyChecked(pFixture->pContext) == XUI_OK);
 	assert(xuiProxyReleaseChecked(pFixture->pProxy) == XUI_OK);
 	assert(pFixture->iOwnerRefs == 1);
 	assert(!xrtGetError());
+}
+
+static void attachPanel(panel_fixture_t* pFixture)
+{
+	assert(xuiInputViewport(pFixture->pContext, 360, 250) == XUI_OK);
+	assert(xuiWidgetCreate(pFixture->pContext, &pFixture->pRoot) == XUI_OK);
+	assert(xuiSetRootWidget(pFixture->pContext, pFixture->pRoot) == XUI_OK);
+	assert(xuiWidgetSetRect(pFixture->pPanel, (xui_rect_t){20, 30, 240, 160}) == XUI_OK);
+	assert(xuiWidgetAddChild(pFixture->pRoot, pFixture->pPanel) == XUI_OK);
+}
+
+static void countDestroyed(void* pUser)
+{
+	++*(int*)pUser;
 }
 
 static void rejectedAndNested(void)
@@ -195,13 +219,265 @@ static bool cleanupFailure(bool bDiagnostic, bool bClear)
 	return bPass;
 }
 
-int main(void)
+static bool destroyDuringCleanup(bool bTitle, bool bContext, bool bDiagnostic)
+{
+	panel_fixture_t tFixture = {0};
+	font_probe_t tPanel = {0}, tTitle = {0}, tCandidate = {0};
+	xui_lifetime_link_t tPanelWatch = {0}, tTitleWatch = {0}, tRootWatch = {0};
+	int iPanelDestroyed = 0, iTitleDestroyed = 0, iRootDestroyed = 0;
+	font_probe_t* pFirst = bTitle ? &tTitle : &tPanel;
+	setup(&tFixture);
+	attachPanel(&tFixture);
+	assert(xuiWidgetLifetimeWatch(tFixture.pPanel, &tPanelWatch, countDestroyed, &iPanelDestroyed) == XUI_OK);
+	assert(xuiWidgetLifetimeWatch(tFixture.pTitle, &tTitleWatch, countDestroyed, &iTitleDestroyed) == XUI_OK);
+	assert(xuiWidgetLifetimeWatch(tFixture.pRoot, &tRootWatch, countDestroyed, &iRootDestroyed) == XUI_OK);
+	xui_font pPanelFont = createFont(tFixture.pProxy, &tPanel);
+	xui_font pTitleFont = createFont(tFixture.pProxy, &tTitle);
+	xui_font pCandidate = createFont(tFixture.pProxy, &tCandidate);
+	assert(xuiPanelSetFont(tFixture.pPanel, pPanelFont) == XUI_OK);
+	assert(xuiLabelSetFont(tFixture.pTitle, pTitleFont) == XUI_OK);
+	assert(xuiFontReleaseChecked(pPanelFont) == XUI_OK && xuiFontReleaseChecked(pTitleFont) == XUI_OK);
+	assert(tPanel.iCalls == 0 && tTitle.iCalls == 0);
+	pFirst->pPanel = tFixture.pPanel;
+	pFirst->pTitle = tFixture.pTitle;
+	pFirst->pReplacement = pCandidate;
+	pFirst->bDestroyPanel = !bContext;
+	pFirst->pDestroyContext = bContext ? tFixture.pContext : NULL;
+	pFirst->iDestroyStatus = XUI_ERROR_INVALID_STATE;
+	if ( bDiagnostic ) {
+		pFirst->iStatus = XUI_ERROR_BACKEND_FAILED;
+		xrtSetErrorKind(XERR_TYPE);
+		pFirst->pError = xrtTakeError();
+		assert(pFirst->pError != NULL);
+	}
+	/* When the Label finalizer goes first, the Panel finalizer still runs.
+	 * Its different error must not replace the earlier callback's receipt. */
+	if ( bTitle && bDiagnostic ) {
+		tPanel.iStatus = XUI_ERROR_INVALID_STATE;
+		xrtSetErrorKind(XERR_RANGE);
+		tPanel.pError = xrtTakeError();
+		assert(tPanel.pError != NULL);
+	}
+	int iStatus = xuiPanelSetFont(tFixture.pPanel, pCandidate);
+	bool bPrimary = iStatus == pFirst->iStatus && xrtGetError() == pFirst->pError;
+	xrtClearError();
+	bool bPublished = pFirst->pObservedPanel == pCandidate && pFirst->pObservedTitle == pCandidate;
+	bool bDestroyed = iPanelDestroyed == 1 && iTitleDestroyed == 1 && iRootDestroyed == bContext;
+	if ( !bContext ) bDestroyed = bDestroyed && pFirst->iDestroyStatus == XUI_OK && xuiWidgetGetFirstChild(tFixture.pRoot) == NULL;
+	if ( bContext ) tFixture.pContext = NULL; /* The callback relinquished its owner. */
+	size_t iRefs = fontRefs(pCandidate);
+	bool bCandidateHeld = tCandidate.iCalls == 0;
+	assert(xuiFontReleaseChecked(pCandidate) == XUI_OK);
+	teardown(&tFixture);
+	bool bPass = bPrimary && bPublished && bDestroyed && pFirst->iNestedStatus == XUI_ERROR_BUSY &&
+		iPanelDestroyed == 1 && iTitleDestroyed == 1 && iRootDestroyed == 1 &&
+		tPanel.iCalls == 1 && tTitle.iCalls == 1 && iRefs == 1 && bCandidateHeld && tCandidate.iCalls == 1;
+	printf("%s destroy from old %s font (%s, diagnostic=%d): status=%d primary=%d published=%d destroyed=%d busy=%d old=%d/%d newRefs=%zu\n",
+		bPass ? "PASS" : "FAIL", bTitle ? "Label" : "Panel", bContext ? "Context" : "Panel",
+		bDiagnostic, iStatus, bPrimary, bPublished, bDestroyed, pFirst->iNestedStatus, tPanel.iCalls, tTitle.iCalls, iRefs);
+	xrtErrorFree(tTitle.pError);
+	xrtErrorFree(tPanel.pError);
+	return bPass;
+}
+
+#ifdef _WIN32
+typedef unsigned (*damage_fault_proc)(size_t, unsigned);
+
+static void fillDamageList(xui_context pContext)
+{
+	/* Fill the eight inline slots with disjoint damage away from the Panel. */
+	xuiClearDamage(pContext);
+	for ( int i = 0; i < 8; ++i )
+		assert(xuiInvalidateRect(pContext, (xui_rect_i_t){i * 4, 0, 1, 1}) == XUI_OK);
+	assert(xuiGetDamageRects(pContext, NULL, 0) == 8);
+}
+
+static bool damageAllocationFailure(damage_fault_proc onFault, bool bTitle, bool bClear, bool bCleanupFailure)
+{
+	panel_fixture_t tFixture = {0};
+	font_probe_t tOld = {0}, tOldTitle = {0}, tCandidate = {0};
+	setup(&tFixture);
+	attachPanel(&tFixture);
+	if ( !bTitle ) assert(xuiPanelSetHeaderHeight(tFixture.pPanel, 0) == XUI_OK);
+	assert(xuiLayout(tFixture.pContext) == XUI_OK);
+	xui_rect_t tTitle = xuiWidgetGetWorldRect(tFixture.pTitle);
+	assert(!bTitle || (tTitle.fW > 0 && tTitle.fH > 0));
+	if ( !bTitle ) {
+		/* Make the hidden Label's invalidation allocation-free. */
+		assert(xuiWidgetSetRect(tFixture.pTitle, (xui_rect_t){0}) == XUI_OK);
+		tTitle = xuiWidgetGetWorldRect(tFixture.pTitle);
+		assert(tTitle.fW == 0 && tTitle.fH == 0);
+	}
+	xui_font pOld = createFont(tFixture.pProxy, &tOld);
+	xui_font pCandidate = bClear ? NULL : createFont(tFixture.pProxy, &tCandidate);
+	assert(xuiPanelSetFont(tFixture.pPanel, pOld) == XUI_OK);
+	if ( bCleanupFailure ) {
+		xui_font pOldTitle = createFont(tFixture.pProxy, &tOldTitle);
+		assert(xuiLabelSetFont(tFixture.pTitle, pOldTitle) == XUI_OK);
+		assert(xuiFontReleaseChecked(pOldTitle) == XUI_OK && tOldTitle.iCalls == 0);
+		tOldTitle.iStatus = XUI_ERROR_BACKEND_FAILED;
+		xrtSetErrorKind(XERR_TYPE);
+		tOldTitle.pError = xrtTakeError();
+		assert(tOldTitle.pError != NULL);
+	}
+	assert(xuiFontReleaseChecked(pOld) == XUI_OK && tOld.iCalls == 0);
+	fillDamageList(tFixture.pContext);
+	/* A second attempt to grow the same list would fail too. */
+	assert(onFault(16 * sizeof(xui_rect_i_t), 2) == 0);
+	int iStatus = xuiPanelSetFont(tFixture.pPanel, pCandidate);
+	unsigned iFired = onFault(0, 0);
+	bool bPrimary = iStatus == XUI_ERROR_OUT_OF_MEMORY && xrtGetError() == NULL;
+	xrtClearError();
+	bool bPublished = xuiPanelGetFont(tFixture.pPanel) == pCandidate && xuiLabelGetFont(tFixture.pTitle) == pCandidate;
+	size_t iRefs = pCandidate != NULL ? fontRefs(pCandidate) : 0;
+	int iBeforeRetry = xuiGetDamageRects(tFixture.pContext, NULL, 0);
+	assert(xuiPanelSetFont(tFixture.pPanel, pCandidate) == XUI_OK && !xrtGetError());
+	xui_rect_i_t aDamage[16];
+	int iDamage = xuiGetDamageRects(tFixture.pContext, aDamage, 16);
+	xui_rect_t tPanel = xuiWidgetGetWorldRect(tFixture.pPanel);
+	bool bCovered = false;
+	for ( int i = 0; i < iDamage && i < 16; ++i ) {
+		xui_rect_i_t tRect = aDamage[i];
+		if ( tRect.iX <= tPanel.fX && tRect.iY <= tPanel.fY &&
+			 tRect.iX + tRect.iW >= tPanel.fX + tPanel.fW && tRect.iY + tRect.iH >= tPanel.fY + tPanel.fH ) bCovered = true;
+	}
+	bool bPass = iFired == 1 && bPrimary && bPublished && bCovered && iBeforeRetry == iDamage &&
+		tOld.iCalls == 1 && tOldTitle.iCalls == bCleanupFailure && iRefs == (bClear ? 0u : 3u);
+	printf("%s damage allocation (%s, clear=%d cleanupFailure=%d): faults=%u status=%d primary=%d published=%d damage=%d/%d coversPanel=%d old=%d/%d newRefs=%zu\n",
+		bPass ? "PASS" : "FAIL", bTitle ? "Label" : "Panel", bClear, bCleanupFailure, iFired, iStatus, bPrimary,
+		bPublished, iBeforeRetry, iDamage, bCovered, tOld.iCalls, tOldTitle.iCalls, iRefs);
+	if ( pCandidate != NULL ) assert(xuiFontReleaseChecked(pCandidate) == XUI_OK);
+	teardown(&tFixture);
+	assert(tOld.iCalls == 1 && tCandidate.iCalls == !bClear);
+	xrtErrorFree(tOldTitle.pError);
+	return bPass;
+}
+
+typedef struct title_render_probe_t {
+	xui_test_proxy_state_t tBackend;
+	xui_draw_text_proc onDraw;
+	xui_surface_draw_to_proc onCompose;
+	xui_font pDrawFont;
+	xui_surface pTarget;
+	xui_surface pComposed[32];
+	unsigned iTitleDraws;
+	unsigned iComposed;
+} title_render_probe_t;
+
+static const char sFaultTitle[] = "Fault title";
+
+static int trackTitleDraw(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pItem,
+	xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+{
+	title_render_probe_t* pProbe = pProxy->pUser;
+	int iRet = pProbe->onDraw(pProxy, pDraw, pItem, tRect, iColor, iFlags);
+	if ( iRet == XUI_OK && pItem->iTextSize == sizeof(sFaultTitle) - 1 &&
+		 memcmp(pItem->sText, sFaultTitle, sizeof(sFaultTitle) - 1) == 0 ) {
+		pProbe->pDrawFont = pItem->pFont;
+		++pProbe->iTitleDraws;
+	}
+	return iRet;
+}
+
+static int trackTitleCompose(xui_proxy pProxy, xui_surface pTarget, xui_surface pSource,
+	xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+{
+	title_render_probe_t* pProbe = pProxy->pUser;
+	int iRet = pProbe->onCompose(pProxy, pTarget, pSource, tSrc, tDst, iColor, iFlags);
+	if ( iRet == XUI_OK && pTarget == pProbe->pTarget ) {
+		assert(pProbe->iComposed < sizeof(pProbe->pComposed) / sizeof(pProbe->pComposed[0]));
+		pProbe->pComposed[pProbe->iComposed++] = pSource;
+	}
+	return iRet;
+}
+
+static bool composedTitle(const title_render_probe_t* pProbe, xui_widget pTitle)
+{
+	xui_surface pCache = xuiWidgetGetCacheSurface(pTitle, xuiWidgetGetStateId(pTitle));
+	assert(pCache != NULL);
+	for ( unsigned i = 0; i < pProbe->iComposed; ++i ) {
+		if ( pProbe->pComposed[i] == pCache ) return true;
+	}
+	return false;
+}
+
+static bool renderAfterDamageFailure(damage_fault_proc onFault, bool bClear)
+{
+	panel_fixture_t tFixture = {0};
+	title_render_probe_t tRender = {0};
+	xui_font pOld = NULL, pNew = NULL;
+	xuiTestProxyInit(&tRender.tBackend);
+	xui_proxy pProxy = &tRender.tBackend.tProxy;
+	tRender.onDraw = pProxy->drawText;
+	tRender.onCompose = pProxy->surfaceDrawTo;
+	pProxy->drawText = trackTitleDraw;
+	pProxy->surfaceDrawTo = trackTitleCompose;
+	assert(xuiCreate(&tFixture.pContext) == XUI_OK && xuiSetProxy(tFixture.pContext, pProxy) == XUI_OK);
+	assert(xuiPanelCreate(tFixture.pContext, &tFixture.pPanel, NULL) == XUI_OK);
+	tFixture.pTitle = xuiPanelGetTitleWidget(tFixture.pPanel);
+	attachPanel(&tFixture);
+	assert(xuiPanelSetTitle(tFixture.pPanel, sFaultTitle) == XUI_OK);
+	assert(pProxy->fontLoadMemory(pProxy, &pOld, "old", 3, 12, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	assert(pProxy->fontLoadMemory(pProxy, &pNew, "new", 3, 20, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	if ( bClear ) assert(xuiSetDefaultFont(tFixture.pContext, pNew) == XUI_OK);
+	assert(xuiPanelSetFont(tFixture.pPanel, pOld) == XUI_OK);
+	assert(xuiTestSurfaceCreate(&tRender.tBackend, &tRender.pTarget, 360, 250, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
+	assert(xuiRender(tFixture.pContext, tRender.pTarget, NULL, 0) == XUI_OK);
+	assert(tRender.iTitleDraws == 1 && tRender.pDrawFont == pOld && composedTitle(&tRender, tFixture.pTitle));
+
+	fillDamageList(tFixture.pContext);
+	tRender.iTitleDraws = tRender.iComposed = 0;
+	tRender.pDrawFont = NULL;
+	assert(onFault(16 * sizeof(xui_rect_i_t), 2) == 0);
+	int iSet = xuiPanelSetFont(tFixture.pPanel, bClear ? NULL : pNew);
+	unsigned iFired = onFault(0, 0);
+	bool bFault = iFired == 1 && iSet == XUI_ERROR_OUT_OF_MEMORY && !xrtGetError();
+	/* No retry, layout call, or extra damage before the ordinary frame. */
+	int iRender = xuiRender(tFixture.pContext, tRender.pTarget, NULL, 0);
+	bool bDraw = bFault && iRender == XUI_OK && tRender.iTitleDraws == 1 && tRender.pDrawFont == pNew;
+	bool bCompose = composedTitle(&tRender, tFixture.pTitle);
+	printf("%s first title cache draw (clear=%d): faults=%u set=%d render=%d draws=%u newFont=%d\n",
+		bDraw ? "PASS" : "FAIL", bClear, iFired, iSet, iRender, tRender.iTitleDraws, tRender.pDrawFont == pNew);
+	printf("%s first title cache composition (clear=%d): titleComposed=%d targetBlits=%u\n",
+		bCompose ? "PASS" : "FAIL", bClear, bCompose, tRender.iComposed);
+
+	assert(xuiDestroyChecked(tFixture.pContext) == XUI_OK);
+	pProxy->surfaceDestroy(pProxy, tRender.pTarget);
+	pProxy->fontDestroy(pProxy, pNew);
+	pProxy->fontDestroy(pProxy, pOld);
+	return bDraw && bCompose;
+}
+#endif
+
+int main(int argc, char** argv)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
+	if ( argc != 1 && (argc != 2 || strcmp(argv[1], "--alloc-fault") != 0) ) return 2;
 	rejectedAndNested();
 	bool bPass = true;
 	for ( int i = 0; i < 4; ++i ) {
 		if ( !cleanupFailure((i & 1) != 0, (i & 2) != 0) ) bPass = false;
+	}
+	for ( int i = 0; i < 8; ++i ) {
+		if ( !destroyDuringCleanup((i & 1) != 0, (i & 2) != 0, (i & 4) != 0) ) bPass = false;
+	}
+	if ( argc == 2 ) {
+#ifdef _WIN32
+		damage_fault_proc onFault = (damage_fault_proc)GetProcAddress(GetModuleHandleA("xge.dll"), "xuiPanelTestDamageAllocationFault");
+		if ( onFault == NULL ) {
+#endif
+			fputs("--alloc-fault requires the Panel allocator wrap relink\n", stderr);
+			return 2;
+#ifdef _WIN32
+		}
+		for ( int i = 0; i < 4; ++i ) {
+			if ( !damageAllocationFailure(onFault, (i & 1) != 0, (i & 2) != 0, false) ) bPass = false;
+		}
+		if ( !damageAllocationFailure(onFault, true, false, true) ) bPass = false;
+		if ( !damageAllocationFailure(onFault, true, true, true) ) bPass = false;
+		if ( !renderAfterDamageFailure(onFault, false) ) bPass = false;
+		if ( !renderAfterDamageFailure(onFault, true) ) bPass = false;
+#endif
 	}
 	puts("PASS owned font and proxy teardown balances");
 	return bPass ? 0 : 1;
