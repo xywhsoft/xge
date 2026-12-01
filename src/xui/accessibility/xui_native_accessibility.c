@@ -29,6 +29,12 @@ typedef struct native_progress_value {
     bool has_range;
 } native_progress_value;
 
+typedef struct native_range_slider_values {
+    float values[2];
+    uint32_t generation;
+    bool tracked;
+} native_range_slider_values;
+
 struct native_node {
     IRawElementProviderSimple simple;
     IRawElementProviderFragment fragment;
@@ -55,6 +61,7 @@ struct native_node {
     int radio_selection_before; /* 0 = untracked; 1 = unchecked; 2 = checked */
     unsigned window_state_before;
     native_progress_value progress_before;
+    native_range_slider_values range_slider_before;
     native_node* next;
 };
 struct native_bridge {
@@ -1046,15 +1053,20 @@ void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget widget, int wa
         return;
     }
 }
-void xuiInternalNativeAccessibilityTrackProgressValue(xui_widget widget, const char* text,
-    bool has_range, double number)
+static bool should_track_value_before(xui_widget widget)
 {
     const uint32_t bit = 1u << (XUI_ACCESSIBLE_EVENT_VALUE_CHANGED - 1);
     xui_context context = widget->pContext;
-    if (!thread_has_bridge || ((widget->iPendingAccessibilityEvents | widget->iActiveAccessibilityEvents) & bit) ||
-        (context->bAccessibilityFlushing && widget->iAccessibilitySeenEpoch == context->iAccessibilityFlushEpoch &&
-         (widget->iAccessibilitySeenEvents & bit)) ||
-        !xuiWidgetIsAttachedToContext(widget) || xuiInternalAccessibilityHasNodeProvider(widget)) return;
+    return thread_has_bridge && !((widget->iPendingAccessibilityEvents | widget->iActiveAccessibilityEvents) & bit) &&
+        !(context->bAccessibilityFlushing && widget->iAccessibilitySeenEpoch == context->iAccessibilityFlushEpoch &&
+          (widget->iAccessibilitySeenEvents & bit)) && xuiWidgetIsAttachedToContext(widget);
+}
+
+void xuiInternalNativeAccessibilityTrackProgressValue(xui_widget widget, const char* text,
+    bool has_range, double number)
+{
+    xui_context context = widget->pContext;
+    if (!should_track_value_before(widget) || xuiInternalAccessibilityHasNodeProvider(widget)) return;
     for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
         if (uia_listening && uia_listening()) {
             native_node* node = provider(b, widget, 1, 0);
@@ -1062,6 +1074,19 @@ void xuiInternalNativeAccessibilityTrackProgressValue(xui_widget widget, const c
                 node->progress_before = (native_progress_value){
                     text ? wide(text) : NULL, number, true, text != NULL, has_range};
             }
+        }
+        return;
+    }
+}
+void xuiInternalNativeAccessibilityTrackRangeSliderValues(xui_widget widget, float start, float end)
+{
+    xui_context context = widget->pContext;
+    if (!should_track_value_before(widget)) return;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
+        if (uia_listening && uia_listening()) {
+            native_node* node = provider(b, widget, XUI_RANGE_SLIDER_ACCESSIBLE_ROOT_ID, 0);
+            if (node) node->range_slider_before = (native_range_slider_values){
+                {start, end}, widget->iAccessibleProviderGeneration, true};
         }
         return;
     }
@@ -1150,6 +1175,27 @@ static void raise_pattern_availability(native_node* node, PROPERTYID property_id
 static bool native_event_target_alive(native_node* node)
 {
     return node->bridge->context && node->widget && xuiInternalWidgetIsValid(node->widget);
+}
+
+static void raise_range_slider_values(native_node* root, const native_range_slider_values* before)
+{
+    static const uint64_t ids[] = {XUI_RANGE_SLIDER_ACCESSIBLE_START_ID, XUI_RANGE_SLIDER_ACCESSIBLE_END_ID};
+    for (int i = 0; i < 2; ++i) {
+        xui_accessible_node_t element = {.iSize = sizeof(element)};
+        if (!native_event_target_alive(root) || root->widget->iAccessibleProviderGeneration != before->generation) return;
+        if (xuiWidgetGetAccessibleNode(root->widget, i + 1, &element) != XUI_OK ||
+            element.iId != ids[i] || element.tRange.iSize < sizeof(element.tRange) ||
+            element.tRange.fValue == before->values[i]) continue;
+        if (!native_event_target_alive(root)) return;
+        native_node* thumb = provider(root->bridge, root->widget, ids[i], 0);
+        if (!thumb) continue;
+        VARIANT old_value = {.vt = VT_R8}, new_value = {.vt = VT_R8};
+        old_value.dblVal = before->values[i];
+        new_value.dblVal = element.tRange.fValue;
+        native_addref(thumb);
+        (void)uia_property(&thumb->simple, UIA_RangeValueValuePropertyId, old_value, new_value);
+        native_release(thumb);
+    }
 }
 
 static void raise_progress_value(native_node* node, const xui_accessible_node_t* accessible,
@@ -1320,9 +1366,10 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
             /* A client may unsubscribe after we captured the old value. */
             if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED)
                 for (native_node* n = b->nodes; n; n = n->next)
-                    if (n->widget == widget && n->progress_before.tracked) {
+                    if (n->widget == widget && (n->progress_before.tracked || n->range_slider_before.tracked)) {
                         SysFreeString(n->progress_before.text);
                         n->progress_before = (native_progress_value){0};
+                        n->range_slider_before = (native_range_slider_values){0};
                         break;
                     }
             if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED)
@@ -1341,8 +1388,14 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
         }
         native_node* node = event_node(b, widget, event);
         if (!node) return;
+        native_range_slider_values range_before = {0};
+        if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
+            range_before = node->range_slider_before;
+            node->range_slider_before = (native_range_slider_values){0};
+        }
         native_addref(node);
         raise_semantic_event(node, event);
+        if (range_before.tracked) raise_range_slider_values(node, &range_before);
         native_release(node);
         return;
     }

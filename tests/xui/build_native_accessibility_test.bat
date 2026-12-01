@@ -11,4 +11,6 @@ build\document\xui_native_accessibility_test.exe
 if errorlevel 1 exit /b %errorlevel%
 rem Start a fresh process for the global UI Automation focus subscription.
 build\document\xui_native_accessibility_test.exe --sliders
+if errorlevel 1 exit /b %errorlevel%
+build\document\xui_native_accessibility_test.exe --range-values
 exit /b %errorlevel%

@@ -37,8 +37,10 @@ enum { MAKE_NATIVE_WINDOW=WM_APP+130, COLLAPSE_NATIVE_WINDOW, NATIVE_WINDOW_CHRO
     NATIVE_WINDOW_ROUND_TRIP, NATIVE_WINDOW_MODAL };
 enum { MAKE_NATIVE_LIST=WM_APP+150, NATIVE_LIST_HIDE_FOCUS, NATIVE_LIST_FOCUS, NATIVE_LIST_SCROLL, NATIVE_LIST_FINISH };
 enum { MAKE_NATIVE_SLIDERS=WM_APP+160, NATIVE_SLIDER_FOCUS, NATIVE_SLIDER_TAB, NATIVE_SLIDER_NO_FOCUS,
-    NATIVE_SLIDER_FINISH };
-enum { PROBE_ALL, PROBE_PROGRESS, PROBE_LIST, PROBE_SLIDERS };
+    NATIVE_SLIDER_FINISH, NATIVE_RANGE_VALUE_TEST };
+enum { PROBE_ALL, PROBE_PROGRESS, PROBE_LIST, PROBE_SLIDERS, PROBE_RANGE_VALUES };
+enum { RANGE_VALUES_FIRST, RANGE_VALUES_COALESCE, RANGE_VALUES_BOTH, RANGE_VALUES_CLAMP,
+    RANGE_VALUES_LIMIT, RANGE_VALUES_UNLIMIT, RANGE_VALUES_REVERT, RANGE_VALUES_FLUSH, RANGE_VALUES_KEY };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
 enum { PROGRESS_REFRESH_LOADING, PROGRESS_REFRESH_EQUIVALENT, PROGRESS_REFRESH_HIDDEN_EDIT,
     PROGRESS_REFRESH_DETERMINATE };
@@ -106,6 +108,7 @@ typedef struct uia_event_probe {
     IUIAutomationEventHandler event;
     IUIAutomationPropertyChangedEventHandler property;
     LONG refs,selection_events,range_events,expand_events,radio_selected,radio_removed;
+    LONG64 range_latest;
     LONG radio_property_on,radio_property_off,progress_text_events,progress_range_events;
     LONG progress_value_events,progress_value_payload;
     LONG progress_value_available_on,progress_value_available_off;
@@ -148,8 +151,12 @@ static HRESULT STDMETHODCALLTYPE property_probe_event(IUIAutomationPropertyChang
     IUIAutomationElement* sender,PROPERTYID property_id,VARIANT new_value)
 {
     uia_event_probe* probe=EVENT_PROBE(IUIAutomationPropertyChangedEventHandler,property,value);(void)sender;
-    if(property_id==UIA_RangeValueValuePropertyId && new_value.vt==VT_R8)
+    if(property_id==UIA_RangeValueValuePropertyId && new_value.vt==VT_R8) {
+        LONG64 bits;
+        memcpy(&bits,&new_value.dblVal,sizeof(bits));
+        InterlockedExchange64(&probe->range_latest,bits);
         InterlockedIncrement(&probe->range_events);
+    }
     if(property_id==UIA_RangeValueValuePropertyId && new_value.vt==VT_R8 && new_value.dblVal==60.0)
         InterlockedIncrement(&probe->progress_range_events);
     if(property_id==UIA_ValueValuePropertyId) {
@@ -492,7 +499,7 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         ShowWindow(window,SW_HIDE);
         return xuiWidgetDestroyChecked(data->list);
     case MAKE_NATIVE_SLIDERS: {
-        const xui_range_slider_desc_t desc={.iSize=sizeof(desc),.fMin=0,.fMax=100,.fStart=50,.fEnd=85};
+        const xui_range_slider_desc_t desc={.iSize=sizeof(desc),.fMin=0,.fMax=100,.fStart=50,.fEnd=85,.fStep=1};
         xui_widget root=xuiGetRootWidget(data->context),slider=NULL;
         CHECK(SetWindowPos(window,HWND_TOP,0,0,0,0,
             SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW));
@@ -525,6 +532,41 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
     case NATIVE_SLIDER_FINISH:
         ShowWindow(window,SW_HIDE);
         return xuiWidgetDestroyChecked(data->slider_clip);
+    case NATIVE_RANGE_VALUE_TEST:
+        switch(wp) {
+        case RANGE_VALUES_FIRST:
+            CHECK(xuiRangeSliderSetValues(data->range_slider,60,85)==XUI_OK);
+            break;
+        case RANGE_VALUES_COALESCE:
+            CHECK(xuiRangeSliderSetValues(data->range_slider,55,75)==XUI_OK);
+            CHECK(xuiRangeSliderSetValues(data->range_slider,65,85)==XUI_OK);
+            break;
+        case RANGE_VALUES_BOTH:
+            CHECK(xuiRangeSliderSetValues(data->range_slider,55,75)==XUI_OK);
+            break;
+        case RANGE_VALUES_CLAMP:
+            CHECK(xuiRangeSliderSetRange(data->range_slider,0,70)==XUI_OK);
+            break;
+        case RANGE_VALUES_LIMIT:
+            CHECK(xuiRangeSliderSetIntervalLimits(data->range_slider,20,0)==XUI_OK);
+            break;
+        case RANGE_VALUES_UNLIMIT:
+            CHECK(xuiRangeSliderSetIntervalLimits(data->range_slider,0,0)==XUI_OK);
+            break;
+        case RANGE_VALUES_REVERT:
+            CHECK(xuiRangeSliderSetValues(data->range_slider,52,64)==XUI_OK);
+            CHECK(xuiRangeSliderSetValues(data->range_slider,50,67)==XUI_OK);
+            break;
+        case RANGE_VALUES_FLUSH: break;
+        case RANGE_VALUES_KEY:
+            CHECK(xuiSetFocusWidget(data->context,data->range_slider)==XUI_OK);
+            CHECK(xuiInputKeyDown(data->context,XUI_KEY_RIGHT,0)==XUI_OK);
+            CHECK(xuiDispatchPendingEvents(data->context)==XUI_OK);
+            CHECK(xuiInputKeyUp(data->context,XUI_KEY_RIGHT,0)==XUI_OK);
+            break;
+        default: CHECK(0);
+        }
+        return xuiUpdate(data->context,0);
     case MAKE_CLIPPED_PAGERS: {
         static const char* names[]={"Native clipped Page","Native clipped Carousel"};
         static const char* item_names[]={"3","Page 3"};
@@ -1220,6 +1262,70 @@ static void slider_cases(IUIAutomation* client,IUIAutomationElement* host,HWND w
     IUIAutomationElement_Release(range);IUIAutomationElement_Release(slider);
     CHECK(SendMessageW(window,NATIVE_SLIDER_FINISH,0,0)==XUI_OK);
     puts("Actual UIA sliders: clipped bounds, thumb focus events, and nonfocusable RangeValue passed");
+}
+
+static void range_value_expected(uia_event_probe* probes,const LONG counts[2],const double values[2])
+{
+    DWORD start=GetTickCount();
+    while((InterlockedCompareExchange(&probes[0].range_events,0,0)<counts[0] ||
+           InterlockedCompareExchange(&probes[1].range_events,0,0)<counts[1]) && GetTickCount()-start<2000)Sleep(5);
+    Sleep(60);
+    for(int i=0;i<2;++i) {
+        const LONG count=InterlockedCompareExchange(&probes[i].range_events,0,0);
+        const LONG64 bits=InterlockedCompareExchange64(&probes[i].range_latest,0,0);
+        double value;
+        memcpy(&value,&bits,sizeof(value));
+        printf("Range thumb %d: %ld event(s), last=%g (expected %ld/%g)\n",i,count,value,counts[i],values[i]);
+        CHECK(count==counts[i] && (!count || value==values[i]));
+    }
+}
+
+static void range_value_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    static const struct { WPARAM op; LONG counts[2]; double values[2]; } steps[]={
+        {RANGE_VALUES_FIRST, {1,0}, {60,85}},
+        {RANGE_VALUES_COALESCE, {2,0}, {65,85}},
+        {RANGE_VALUES_BOTH, {3,1}, {55,75}},
+        {RANGE_VALUES_CLAMP, {3,2}, {55,70}},
+        {RANGE_VALUES_LIMIT, {4,2}, {50,70}},
+        {RANGE_VALUES_UNLIMIT, {4,2}, {50,70}},
+        {RANGE_VALUES_FLUSH, {4,3}, {50,67}},
+        {RANGE_VALUES_REVERT, {4,3}, {50,67}},
+        {RANGE_VALUES_KEY, {4,4}, {50,68}},
+    };
+    PROPERTYID property=UIA_RangeValueValuePropertyId;
+    IUIAutomationElement *root,*thumbs[2];
+    IUIAutomationRangeValuePattern* ranges[2]={0};
+    uia_event_probe probes[2]={0};
+    CHECK(SendMessageW(window,MAKE_NATIVE_SLIDERS,0,0)==XUI_OK);
+    root=by_name(client,host,L"Native range slider");
+    thumbs[0]=by_name(client,root,L"Start");thumbs[1]=by_name(client,root,L"End");
+    for(int i=0;i<2;++i) {
+        HR(IUIAutomationElement_GetCurrentPattern(thumbs[i],UIA_RangeValuePatternId,(IUnknown**)&ranges[i]));
+        CHECK(ranges[i]);
+        probes[i].event.lpVtbl=&event_probe_vtbl;
+        probes[i].property.lpVtbl=&property_probe_vtbl;
+        probes[i].refs=1;
+        HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client,thumbs[i],TreeScope_Element,NULL,
+            &probes[i].property,&property,1));
+    }
+    for(size_t step=0;step<sizeof(steps)/sizeof(steps[0]);++step) {
+        if(steps[step].op==RANGE_VALUES_FLUSH)HR(IUIAutomationRangeValuePattern_SetValue(ranges[1],67));
+        CHECK(SendMessageW(window,NATIVE_RANGE_VALUE_TEST,steps[step].op,0)==XUI_OK);
+        for(int i=0;i<2;++i) {
+            double value;
+            HR(IUIAutomationRangeValuePattern_get_CurrentValue(ranges[i],&value));
+            CHECK(value==steps[step].values[i]);
+        }
+        range_value_expected(probes,steps[step].counts,steps[step].values);
+    }
+    for(int i=0;i<2;++i) {
+        HR(IUIAutomation_RemovePropertyChangedEventHandler(client,thumbs[i],&probes[i].property));
+        IUIAutomationRangeValuePattern_Release(ranges[i]);IUIAutomationElement_Release(thumbs[i]);
+    }
+    IUIAutomationElement_Release(root);
+    CHECK(SendMessageW(window,NATIVE_SLIDER_FINISH,0,0)==XUI_OK);
+    puts("Actual UIA RangeSlider: per-thumb numeric notifications and coalescing passed");
 }
 
 static void clipped_pager_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
@@ -2107,7 +2213,8 @@ static DWORD WINAPI client_thread(void* user)
     if(data->only!=PROBE_ALL) {
         if(data->only==PROBE_PROGRESS) progress_cases(client,host,data->window);
         else if(data->only==PROBE_LIST) list_focus_case(client,host,data->window);
-        else slider_cases(client,host,data->window);
+        else if(data->only==PROBE_SLIDERS) slider_cases(client,host,data->window);
+        else range_value_cases(client,host,data->window);
         CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
         IUIAutomationElement_Release(host);IUIAutomation_Release(client);
         CoUninitialize();return 0;
@@ -2244,6 +2351,7 @@ int main(int argc,char** argv)
         if(!strcmp(argv[1],"--progress"))data.only=PROBE_PROGRESS;
         else if(!strcmp(argv[1],"--list-focus"))data.only=PROBE_LIST;
         else if(!strcmp(argv[1],"--sliders"))data.only=PROBE_SLIDERS;
+        else if(!strcmp(argv[1],"--range-values"))data.only=PROBE_RANGE_VALUES;
     }
     HR(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED));
     type.lpfnWndProc=window_proc; type.hInstance=GetModuleHandleW(NULL); type.lpszClassName=L"XUI.NativeAccessibility.Probe";

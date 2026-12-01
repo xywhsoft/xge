@@ -10,6 +10,9 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context, xui_widget,
 /* Preserve the pre-update value for coalesced radio selection events. */
 void xuiInternalAccessibilityQueueRadioValueChange(xui_widget, int was_checked);
 bool xuiInternalAccessibilityHasNodeProvider(xui_widget);
+#define XUI_RANGE_SLIDER_ACCESSIBLE_ROOT_ID 1u
+#define XUI_RANGE_SLIDER_ACCESSIBLE_START_ID 2u
+#define XUI_RANGE_SLIDER_ACCESSIBLE_END_ID 3u
 #if defined(_WIN32)
 enum {
     XUI_NATIVE_WINDOW_PRESENT = 1u,
@@ -27,5 +30,6 @@ bool xuiInternalNativeAccessibilityListening(xui_context);
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_checked);
 void xuiInternalNativeAccessibilityTrackProgressValue(xui_widget, const char* text,
     bool has_range, double number);
+void xuiInternalNativeAccessibilityTrackRangeSliderValues(xui_widget, float start, float end);
 #endif
 #endif

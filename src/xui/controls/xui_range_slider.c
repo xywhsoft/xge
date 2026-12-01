@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_RANGE_SLIDER
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_slider_common.h"
 
 #include <float.h>
@@ -8,10 +9,6 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-
-#define XUI_RANGE_SLIDER_ACCESSIBLE_ROOT_ID 1u
-#define XUI_RANGE_SLIDER_ACCESSIBLE_START_ID 2u
-#define XUI_RANGE_SLIDER_ACCESSIBLE_END_ID 3u
 
 typedef struct xui_range_slider_data_t {
 	xui_range_slider_change_proc onChange;
@@ -524,6 +521,23 @@ static void __xuiRangeSliderNormalizeValues(float* pStart, float* pEnd, float fM
 	}
 }
 
+#if defined(_WIN32)
+static int __xuiRangeSliderAccessibleGet(xui_widget pWidget, int iIndex,
+	xui_accessible_node_t* pNode, void* pUser);
+#endif
+
+static void __xuiRangeSliderPublishValues(xui_widget pWidget, xui_range_slider_data_t* pData, float fStart, float fEnd)
+{
+#if defined(_WIN32)
+	if ( pWidget->onAccessibleGet == __xuiRangeSliderAccessibleGet )
+		xuiInternalNativeAccessibilityTrackRangeSliderValues(pWidget, pData->fStart, pData->fEnd);
+#endif
+	pData->fStart = fStart;
+	pData->fEnd = fEnd;
+	__xuiRangeSliderIncrementCounter(&pData->iChangeCount);
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+}
+
 static int __xuiRangeSliderSetValuesInternal(xui_widget pWidget, xui_range_slider_data_t* pData, float fStart, float fEnd, int bNotify)
 {
 	xui_range_slider_change_proc onChange;
@@ -539,10 +553,7 @@ static int __xuiRangeSliderSetValuesInternal(xui_widget pWidget, xui_range_slide
 	}
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->fStart = fStart;
-	pData->fEnd = fEnd;
-	__xuiRangeSliderIncrementCounter(&pData->iChangeCount);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	__xuiRangeSliderPublishValues(pWidget, pData, fStart, fEnd);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	onChange = pData->onChange;
 	pChangeUser = pData->pChangeUser;
@@ -1546,14 +1557,9 @@ XUI_API int xuiRangeSliderSetRange(xui_widget pWidget, float fMin, float fMax)
 	__xuiRangeSliderCancelDrag(pWidget, pData);
 	pData->fMin = fMin;
 	pData->fMax = fMax;
-	pData->fStart = fStart;
-	pData->fEnd = fEnd;
+	if ( bValuesChanged ) __xuiRangeSliderPublishValues(pWidget, pData, fStart, fEnd);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
-	if ( bValuesChanged ) {
-		__xuiRangeSliderIncrementCounter(&pData->iChangeCount);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	}
 	return XUI_OK;
 }
 
@@ -1654,12 +1660,9 @@ XUI_API int xuiRangeSliderSetIntervalLimits(xui_widget pWidget, float fMinInterv
 	__xuiRangeSliderCancelDrag(pWidget, pData);
 	pData->fMinInterval = fMinInterval;
 	pData->fMaxInterval = fMaxInterval;
-	pData->fStart = fStart;
-	pData->fEnd = fEnd;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	if ( bValuesChanged ) {
-		__xuiRangeSliderIncrementCounter(&pData->iChangeCount);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+		__xuiRangeSliderPublishValues(pWidget, pData, fStart, fEnd);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	}
 	return XUI_OK;
