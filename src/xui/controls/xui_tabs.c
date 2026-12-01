@@ -705,11 +705,13 @@ static void __xuiTabsEnsureVisibleInternal(xui_tabs_data_t* pData, int iIndex)
 	pData->fScrollX = __xuiTabsClampFloat(pData->fScrollX, 0.0f, pData->fMaxScroll);
 }
 
-static int __xuiTabsScrollWindow(xui_widget pTabs, xui_tabs_data_t* pData, int iDirection)
+static int __xuiTabsScrollWindow(xui_widget pTabs, xui_tabs_data_t* pData, int iDirection,
+	int* pbMoved)
 {
 	xui_internal_tab_strip_window_t tWindow;
 	int iFirst;
 
+	if ( pbMoved != NULL ) *pbMoved = 0;
 	if ( pTabs == NULL || pData == NULL || !pData->bScrollable || iDirection == 0 ) {
 		return XUI_OK;
 	}
@@ -723,6 +725,7 @@ static int __xuiTabsScrollWindow(xui_widget pTabs, xui_tabs_data_t* pData, int i
 	if ( iFirst == tWindow.iFirst ) return XUI_OK;
 	pData->bRevealSelected = 0;
 	pData->fScrollX = (float)iFirst * __xuiTabsTabStep(pData);
+	if ( pbMoved != NULL ) *pbMoved = 1;
 	return __xuiTabsInvalidateAll(pTabs, pData,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
@@ -859,6 +862,12 @@ static int __xuiTabsButtonEvent(xui_widget pButton, const xui_event_t* pEvent, v
 		if ( pData->tPointerOwner.bActive &&
 		     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
+		}
+		if ( pData->tPointerOwner.bActive && pData->iActiveIndex == iIndex &&
+		     xuiInternalPointerMissedMouseRelease(pEvent) ) {
+			iRet = __xuiTabsClearInteraction(pTabs, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			return XUI_EVENT_DISPATCH_STOP;
 		}
 		if ( __xuiTabsItemEnabled(pData, iIndex) ) {
 			iRet = __xuiTabsSetHover(pTabs, pData, iIndex);
@@ -1123,16 +1132,22 @@ static int __xuiTabsTabBarEvent(xui_widget pTabBar, const xui_event_t* pEvent, v
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( pEvent->iType == XUI_EVENT_POINTER_WHEEL ) {
-		if ( !pData->bScrollable ) {
+		xui_widget pHit = pEvent->pRelated;
+		int bMoved;
+
+		if ( !pData->bScrollable || pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) {
 			return XUI_OK;
 		}
+		/* Capture controls dispatch, but only a physical hit on the strip scrolls it. */
+		while ( pHit != NULL && pHit != pTabBar ) pHit = xuiWidgetGetParent(pHit);
+		if ( pHit == NULL ) return XUI_OK;
 		fDelta = (pEvent->fWheelX != 0.0f) ? pEvent->fWheelX : -pEvent->fWheelY;
 		if ( fDelta == 0.0f ) {
 			return XUI_OK;
 		}
-		iRet = __xuiTabsScrollWindow(pTabs, pData, fDelta > 0.0f ? 1 : -1);
+		iRet = __xuiTabsScrollWindow(pTabs, pData, fDelta > 0.0f ? 1 : -1, &bMoved);
 		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
+		return bMoved ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 	}
 	iHit = __xuiTabsChromeHit(pTabs, pData, pEvent);
 	switch ( pEvent->iType ) {
@@ -1141,6 +1156,12 @@ static int __xuiTabsTabBarEvent(xui_widget pTabBar, const xui_event_t* pEvent, v
 		if ( pData->tPointerOwner.bActive &&
 		     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
+		}
+		if ( pData->tPointerOwner.bActive && pEvent->pTarget == pTabBar &&
+		     pData->iActiveIndex < 0 && xuiInternalPointerMissedMouseRelease(pEvent) ) {
+			iRet = __xuiTabsClearInteraction(pTabs, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			return XUI_EVENT_DISPATCH_STOP;
 		}
 		iRet = __xuiTabsSetChromeHover(pTabs, pData, iHit);
 		if ( iRet != XUI_OK ) return iRet;
@@ -1193,7 +1214,7 @@ static int __xuiTabsTabBarEvent(xui_widget pTabBar, const xui_event_t* pEvent, v
 					iRet = __xuiTabsOpenOverflowMenu(pTabs, pData);
 				} else {
 					iRet = __xuiTabsScrollWindow(pTabs, pData,
-						iActive == XUI_TABS_SCROLL_BACKWARD ? -1 : 1);
+						iActive == XUI_TABS_SCROLL_BACKWARD ? -1 : 1, NULL);
 				}
 				if ( iRet != XUI_OK ) return iRet;
 			}
