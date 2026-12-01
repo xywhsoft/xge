@@ -11262,19 +11262,40 @@ int xgeShapeExGetSvgPathData(xge_shape_ex pShape, char* sBuffer, int iBufferSize
 	return XGE_OK;
 }
 
+int xgeShapeExGetSvgPathSize(xge_shape_ex pShape, size_t* pTextBytes)
+{
+	int iRequired;
+	if ( pTextBytes == NULL ) return XGE_ERROR_INVALID_ARGUMENT;
+	*pTextBytes = 0;
+	int iRet = xgeShapeExGetSvgPathData(pShape, NULL, 0, &iRequired);
+	if ( iRet == XGE_OK ) *pTextBytes = (size_t)iRequired - 1;
+	return iRet;
+}
+
 int xgeShapeExExportSvgPathData(xge_shape_ex pShape, char** ppText, size_t* pTextBytes)
 {
 	if ( ppText == NULL || pTextBytes == NULL ) return XGE_ERROR_INVALID_ARGUMENT;
 	*ppText = NULL;
 	*pTextBytes = 0;
 
-	int iRequired;
-	int iRet = xgeShapeExGetSvgPathData(pShape, NULL, 0, &iRequired);
-	if ( iRet != XGE_OK ) return iRet;
-	char* sText = xrtMalloc((size_t)iRequired);
+	if ( !__xgeShapeExValid(pShape) ) return XGE_ERROR_INVALID_ARGUMENT;
+
+	/* Both serializers use at most 32 bytes per coordinate including its
+	 * separator, plus two bytes per command. Bound slack for large paths. */
+	const uint64_t iBound = UINT64_C(1) + (uint64_t)pShape->iPointCount * 64u +
+		(uint64_t)pShape->iCommandCount * 2u;
+	int iCapacity;
+	int iRet;
+	if ( iBound <= 16u * 1024u ) {
+		iCapacity = (int)iBound;
+	} else {
+		iRet = xgeShapeExGetSvgPathData(pShape, NULL, 0, &iCapacity);
+		if ( iRet != XGE_OK ) return iRet;
+	}
+	char* sText = xrtMalloc((size_t)iCapacity);
 	if ( sText == NULL ) return XGE_ERROR_OUT_OF_MEMORY;
 	int iWritten;
-	iRet = xgeShapeExGetSvgPathData(pShape, sText, iRequired, &iWritten);
+	iRet = xgeShapeExGetSvgPathData(pShape, sText, iCapacity, &iWritten);
 	if ( iRet != XGE_OK ) {
 		xrtFree(sText);
 		return iRet;

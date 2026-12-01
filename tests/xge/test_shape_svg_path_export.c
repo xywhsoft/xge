@@ -26,11 +26,15 @@ int main(void)
     xge_shape_ex shape = NULL, copy = NULL;
     char* text = NULL;
     size_t bytes = 0;
+    size_t measured = 1;
     int required = -1;
     assert(xrtMemDebugEnabled() || xrtMemDebugEnable(true));
     set_decimal_comma();
     assert(xgeShapeExCreate(&shape) == XGE_OK);
     assert(xgeShapeExCreate(&copy) == XGE_OK);
+    assert(xgeShapeExGetSvgPathSize(NULL,&measured) == XGE_ERROR_INVALID_ARGUMENT && measured == 0);
+    assert(xgeShapeExGetSvgPathSize(shape,NULL) == XGE_ERROR_INVALID_ARGUMENT);
+    assert(xgeShapeExGetSvgPathSize(shape,&measured) == XGE_OK && measured == 0);
     assert(xgeShapeExExportSvgPathData(shape,&text,&bytes) == XGE_OK && text && !bytes && !*text);
     xrtFree(text);
     assert(xgeShapeExAppendSvgPath(shape,svg_path) == XGE_OK);
@@ -76,6 +80,7 @@ int main(void)
     char* rejected = text;
     size_t rejected_size = 9;
     assert(xrtMemDebugFailAfter(0));
+    assert(xgeShapeExGetSvgPathSize(shape,&measured) == XGE_OK && measured == sizeof(svg_path)-1);
     assert(xgeShapeExExportSvgPathData(shape,&rejected,&rejected_size) == XGE_ERROR_OUT_OF_MEMORY);
     assert(rejected == NULL && rejected_size == 0);
     assert(xrtMemDebugFailAfter(-1));
@@ -102,6 +107,11 @@ int main(void)
     assert(xgeShapeExGetPath(copy,NULL,NULL,&b,&nb) == XGE_OK && nb == 2);
     assert(b[0].fX == FLT_MAX && b[0].fY == -FLT_MAX);
     assert(b[1].fX == FLT_TRUE_MIN && b[1].fY == 0 && signbit(b[1].fY));
+    xrtFree(text);
+    for (int i = 0; i < 512; ++i) assert(xgeShapeExLineTo(shape,(float)i,(float)-i) == XGE_OK);
+    assert(xgeShapeExGetSvgPathSize(shape,&measured) == XGE_OK);
+    assert(xgeShapeExExportSvgPathData(shape,&text,&bytes) == XGE_OK);
+    assert(bytes == measured && strlen(text) == measured);
     xgeShapeExDestroy(shape);
     xgeShapeExDestroy(copy);
     xrtFree(text);
