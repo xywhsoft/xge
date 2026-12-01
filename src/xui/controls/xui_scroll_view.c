@@ -303,10 +303,11 @@ static int __xuiScrollViewFocus(xui_widget pWidget, const xui_event_t* pEvent, v
 	xui_scroll_view_data_t* pData = (xui_scroll_view_data_t*)pUser;
 	xui_widget pChild = pEvent->pTarget;
 	xui_rect_t tRect;
-	/* Bubble after any nested view has revealed the same focused descendant. */
+	/* Use only the portion exposed by intervening clips after nested views scroll. */
 	if ( pEvent->iPhase != XUI_EVENT_PHASE_BUBBLE || !xuiInternalWidgetIsValid(pChild) ||
 	     xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pChild ||
-	     !__xuiScrollViewChildRect(pData->pContent, pChild, 0, &tRect) )
+	     !__xuiScrollViewChildRect(pData->pContent, pChild, 1, &tRect) ||
+	     tRect.fW <= 0 || tRect.fH <= 0 )
 		return XUI_OK;
 	return xuiScrollViewEnsureRectVisible(pWidget, tRect);
 }
