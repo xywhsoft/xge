@@ -187,7 +187,126 @@ static int __xuiListViewClick(xui_context pContext, float fX, float fY)
 	return __xuiListViewClickButton(pContext, fX, fY, XUI_POINTER_BUTTON_LEFT);
 }
 
-int main(void)
+static int __xuiListViewPressKey(xui_context pContext, int iKey, uint32_t iModifiers)
+{
+	return xuiInputKeyDown(pContext, iKey, iModifiers) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiInputKeyUp(pContext, iKey, iModifiers) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK;
+}
+
+enum { CHECK_HOME_FOCUS, CHECK_CLICK_FOCUS, CHECK_REPEAT_KEY, CHECK_REPEAT_FOCUS_ACTION };
+
+static int __xuiListViewNavigationCase(int iCase, int iMode, int iKey, uint32_t iModifiers, int bNotifyRepeat)
+{
+	enum { COUNT = 40, FIRST = 1, LAST = COUNT - 2 };
+	const char* arrItems[COUNT];
+	int arrEnabled[COUNT];
+	xui_test_proxy_state_t tProxy;
+	xui_context pContext = NULL;
+	xui_widget pList = NULL;
+	xui_list_view_event_state_t tEventState = {0};
+	int iSelectCount = 0;
+	int iFailed = 0;
+	xui_list_view_desc_t tDesc = {
+		.iSize = sizeof(tDesc), .arrItems = arrItems, .arrEnabled = arrEnabled,
+		.iItemCount = COUNT, .iSelectionMode = iMode, .iSelected = FIRST,
+		.fItemHeight = 20.0f, .bNotifyRepeatSelect = bNotifyRepeat
+	};
+	for ( int i = 0; i < COUNT; ++i ) {
+		arrItems[i] = "List row";
+		arrEnabled[i] = i >= FIRST && i <= LAST;
+	}
+	xuiTestProxyInit(&tProxy);
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+		xuiInputViewport(pContext, 200, 100) == XUI_OK && xuiListViewCreate(pContext, &pList, &tDesc) == XUI_OK &&
+		xuiWidgetSetRect(pList, (xui_rect_t){0, 0, 200, 100}) == XUI_OK &&
+		xuiSetRootWidget(pContext, pList) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pList) == XUI_OK &&
+		xuiListViewSetSelect(pList, __xuiListViewSelected, &iSelectCount) == XUI_OK &&
+		xuiListViewSetActivate(pList, __xuiListViewActivate, &tEventState) == XUI_OK, "navigation fixture");
+
+	if ( iCase == CHECK_HOME_FOCUS || iCase == CHECK_CLICK_FOCUS ) {
+		int iMove = iCase == CHECK_HOME_FOCUS ? XUI_KEY_END : XUI_KEY_DOWN;
+		XUI_TEST_CHECK(__xuiListViewPressKey(pContext, iMove, XUI_MOD_CTRL) &&
+			xuiListViewGetSelected(pList) == FIRST && xuiListViewGetFocusIndex(pList) != FIRST,
+			"Ctrl navigation moves focus only");
+		const int iCtrlFocus = xuiListViewGetFocusIndex(pList);
+		const float fCtrlScroll = xuiListViewGetScroll(pList);
+		XUI_TEST_CHECK(xuiListViewSetSelected(pList, FIRST) == XUI_OK &&
+			xuiListViewGetFocusIndex(pList) == iCtrlFocus && xuiListViewGetScroll(pList) == fCtrlScroll &&
+			iSelectCount == 0, "a programmatic repeat selection is still a no-op");
+		if ( iCase == CHECK_HOME_FOCUS ) {
+			XUI_TEST_CHECK(__xuiListViewPressKey(pContext, XUI_KEY_HOME, 0), "Home accepted");
+		} else {
+			xui_rect_t tRow = xuiListViewGetItemRect(pList, FIRST);
+			XUI_TEST_CHECK(__xuiListViewClick(pContext, tRow.fX + 12, tRow.fY + 10) == XUI_OK, "selected row clicked");
+		}
+		XUI_TEST_CHECK(__xuiListViewPressKey(pContext, XUI_KEY_ENTER, 0) &&
+			tEventState.iActivateCount == 1 && tEventState.iActivateIndex == FIRST &&
+			xuiListViewGetFocusIndex(pList) == FIRST && xuiListViewGetSelected(pList) == FIRST &&
+			iSelectCount == 0 && xuiListViewGetScroll(pList) <= 20,
+			"returning to the selected row restores the row activated by Enter");
+	} else {
+		const int iTarget = iKey == XUI_KEY_HOME ? FIRST : LAST;
+		const int bFocusOnly = (iModifiers & XUI_MOD_CTRL) != 0 || iCase == CHECK_REPEAT_FOCUS_ACTION;
+		if ( iCase == CHECK_REPEAT_FOCUS_ACTION ) {
+			XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pList, iTarget + 2u,
+				XUI_ACCESSIBLE_ACTION_FOCUS, NULL) == XUI_OK, "initial accessible focus");
+		} else {
+			XUI_TEST_CHECK(__xuiListViewPressKey(pContext, iKey == XUI_KEY_HOME ? iKey : XUI_KEY_END, iModifiers),
+				"initial navigation");
+		}
+		const int iOldSelectCount = iSelectCount;
+		XUI_TEST_CHECK(xuiListViewSetScroll(pList, iTarget == FIRST ? 800.0f : 0.0f) == XUI_OK,
+			"scroll away from the focused row");
+		xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+		XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pList, iTarget + 1, &tNode) == XUI_OK &&
+			(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN), "target starts offscreen");
+		if ( iCase == CHECK_REPEAT_FOCUS_ACTION ) {
+			XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pList, iTarget + 2u,
+				XUI_ACCESSIBLE_ACTION_FOCUS, NULL) == XUI_OK, "repeat accessible focus");
+		} else {
+			XUI_TEST_CHECK(__xuiListViewPressKey(pContext, iKey, iModifiers), "repeat navigation");
+		}
+		XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pList, iTarget + 1, &tNode) == XUI_OK &&
+			!(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && (tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED) &&
+			xuiListViewGetFocusIndex(pList) == iTarget, "existing focus must be revealed");
+		XUI_TEST_CHECK(xuiListViewGetSelected(pList) == (bFocusOnly ? FIRST : iTarget) &&
+			iSelectCount == iOldSelectCount + bNotifyRepeat &&
+			xuiListViewIsItemSelected(pList, 10) == ((iModifiers & XUI_MOD_SHIFT) != 0) &&
+			!xuiListViewIsItemSelected(pList, 0) && !xuiListViewIsItemSelected(pList, COUNT - 1),
+			"revealing the current row preserves selection and notification policy");
+	}
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed;
+}
+
+static int __xuiListViewRunNavigationAudit(void)
+{
+	const struct { const char* sName; int iCase, iMode, iKey; uint32_t iModifiers; int bNotifyRepeat; } arrCases[] = {
+		{"Home then Enter", CHECK_HOME_FOCUS, XUI_SELECTION_SINGLE, 0, 0, 0},
+		{"selected-row click then Enter", CHECK_CLICK_FOCUS, XUI_SELECTION_SINGLE, 0, 0, 0},
+		{"single End with repeat notification", CHECK_REPEAT_KEY, XUI_SELECTION_SINGLE, XUI_KEY_END, 0, 1},
+		{"single PageDown at last row", CHECK_REPEAT_KEY, XUI_SELECTION_SINGLE, XUI_KEY_PAGE_DOWN, 0, 0},
+		{"single Down at last row", CHECK_REPEAT_KEY, XUI_SELECTION_SINGLE, XUI_KEY_DOWN, 0, 0},
+		{"multi Home", CHECK_REPEAT_KEY, XUI_SELECTION_MULTI, XUI_KEY_HOME, 0, 0},
+		{"range Shift+End", CHECK_REPEAT_KEY, XUI_SELECTION_RANGE, XUI_KEY_END, XUI_MOD_SHIFT, 0},
+		{"multi Ctrl+End", CHECK_REPEAT_KEY, XUI_SELECTION_MULTI, XUI_KEY_END, XUI_MOD_CTRL, 0},
+		{"existing accessible focus", CHECK_REPEAT_FOCUS_ACTION, XUI_SELECTION_SINGLE, XUI_KEY_END, 0, 0}
+	};
+	int iFail = 0;
+	for ( size_t i = 0; i < sizeof(arrCases) / sizeof(arrCases[0]); ++i ) {
+		int iRet = __xuiListViewNavigationCase(arrCases[i].iCase, arrCases[i].iMode,
+			arrCases[i].iKey, arrCases[i].iModifiers, arrCases[i].bNotifyRepeat);
+		printf("%s: %s\n", iRet ? "FAIL" : "PASS", arrCases[i].sName);
+		iFail += iRet;
+	}
+	return iFail != 0;
+}
+
+int main(int argc, char** argv)
 {
 	static const char* arrItems[] = {
 		"Scene", "Map", "Disabled layer", "Player", "Camera", "Light",
@@ -242,6 +361,7 @@ int main(void)
 	int iFailed;
 	int iRet;
 
+	if ( argc == 2 && strcmp(argv[1], "--keyboard-audit") == 0 ) return __xuiListViewRunNavigationAudit();
 	pContext = NULL;
 	pRoot = NULL;
 	pList = NULL;
@@ -724,6 +844,7 @@ cleanup:
 	if ( iFailed ) {
 		return 1;
 	}
+	if ( __xuiListViewRunNavigationAudit() != 0 ) return 1;
 	printf("xui_list_view_test passed\n");
 	return 0;
 }

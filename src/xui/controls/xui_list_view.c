@@ -797,6 +797,22 @@ static void __xuiListViewNotifyActivate(xui_widget pWidget, xui_list_view_data_t
 	(void)xuiInternalCallbackSnapshotEnd(&tSnapshot, XUI_OK);
 }
 
+static int __xuiListViewMoveFocus(xui_widget pWidget, xui_list_view_data_t* pData, int iIndex);
+
+static int __xuiListViewRepeatSelection(xui_widget pWidget, xui_list_view_data_t* pData,
+	int iIndex, int bNotify, int bRepeat)
+{
+	if ( !bNotify ) return XUI_OK;
+	/* Input can return to the selected row after moving the focus independently. */
+	uint64_t iVersion = pData->iSourceVersion;
+	int iRet = __xuiListViewMoveFocus(pWidget, pData, iIndex);
+	if ( iRet == XUI_OK && __xuiListViewSourceCurrent(pWidget, pData, iVersion) &&
+	     (iIndex < 0 || pData->iFocus == iIndex) && (bRepeat || pData->bNotifyRepeatSelect) ) {
+		__xuiListViewNotifySelect(pWidget, pData, iIndex);
+	}
+	return iRet;
+}
+
 static int __xuiListViewSetSelectedInternal(xui_widget pWidget, xui_list_view_data_t* pData, int iIndex, int bNotify, int bRepeat)
 {
 	int iOld;
@@ -812,10 +828,7 @@ static int __xuiListViewSetSelectedInternal(xui_widget pWidget, xui_list_view_da
 	if ( (iOld == iIndex) &&
 	     (pData->iSelectionMode == XUI_SELECTION_SINGLE ||
 	      (iIndex >= 0 && __xuiListViewItemSelectedData(pData, iIndex))) ) {
-		if ( bNotify && (bRepeat || pData->bNotifyRepeatSelect) ) {
-			__xuiListViewNotifySelect(pWidget, pData, iIndex);
-		}
-		return XUI_OK;
+		return __xuiListViewRepeatSelection(pWidget, pData, iIndex, bNotify, bRepeat);
 	}
 	iRet = xuiListViewEnsureVisible(pWidget, iIndex);
 	if ( iRet == XUI_OK ) iRet = __xuiListViewInvalidateRows(pWidget, pData);
@@ -863,10 +876,7 @@ static int __xuiListViewSelectRange(xui_widget pWidget, xui_list_view_data_t* pD
 	iStart = (iFrom < iTo) ? iFrom : iTo;
 	iEnd = (iFrom < iTo) ? iTo : iFrom;
 	if ( __xuiListViewSelectionMatchesRange(pData, iStart, iEnd, iTo) ) {
-		if ( bNotify && pData->bNotifyRepeatSelect ) {
-			__xuiListViewNotifySelect(pWidget, pData, iTo);
-		}
-		return XUI_OK;
+		return __xuiListViewRepeatSelection(pWidget, pData, iTo, bNotify, 0);
 	}
 	iRet = xuiListViewEnsureVisible(pWidget, iTo);
 	if ( iRet == XUI_OK ) iRet = __xuiListViewInvalidateRows(pWidget, pData);
@@ -911,10 +921,7 @@ static int __xuiListViewSelectIndex(xui_widget pWidget, xui_list_view_data_t* pD
 		return __xuiListViewSelectRange(pWidget, pData, pData->iAnchor, iIndex, bNotify);
 	}
 	if ( !bCtrl && __xuiListViewSelectionMatchesOnly(pData, iIndex) ) {
-		if ( bNotify && pData->bNotifyRepeatSelect ) {
-			__xuiListViewNotifySelect(pWidget, pData, iIndex);
-		}
-		return XUI_OK;
+		return __xuiListViewRepeatSelection(pWidget, pData, iIndex, bNotify, 0);
 	}
 	iRet = xuiListViewEnsureVisible(pWidget, iIndex);
 	if ( iRet == XUI_OK ) iRet = __xuiListViewInvalidateRows(pWidget, pData);
@@ -945,17 +952,18 @@ static int __xuiListViewSelectIndex(xui_widget pWidget, xui_list_view_data_t* pD
 static int __xuiListViewMoveFocus(xui_widget pWidget, xui_list_view_data_t* pData, int iIndex)
 {
 	int iOldFocus;
+	uint64_t iVersion;
 	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !__xuiListViewItemEnabledData(pData, iIndex) ) return XUI_OK;
 	iOldFocus = pData->iFocus;
-	if ( iOldFocus == iIndex ) return XUI_OK;
+	iVersion = pData->iSourceVersion;
 	iRet = xuiListViewEnsureVisible(pWidget, iIndex);
-	if ( iRet != XUI_OK ) return iRet;
+	if ( iRet != XUI_OK || iOldFocus == iIndex || !__xuiListViewSourceCurrent(pWidget, pData, iVersion) ||
+	     pData->iFocus != iOldFocus ) return iRet;
 	iRet = __xuiListViewInvalidateHoverRows(pWidget, pData, iOldFocus, iIndex);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_OK;
+	if ( iRet != XUI_OK || !__xuiListViewSourceCurrent(pWidget, pData, iVersion) ) return iRet;
 	pData->iFocus = iIndex;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	return XUI_OK;
@@ -1264,19 +1272,22 @@ static int __xuiListViewKeyDown(xui_widget pWidget, xui_list_view_data_t* pData,
 		}
 		break;
 	case XUI_KEY_UP:
-		iTarget = (iCurrent >= 0) ? __xuiListViewFindEnabled(pData, iCurrent - 1, -1) : __xuiListViewFindEnabled(pData, 0, 1);
+	case XUI_KEY_DOWN: {
+		int iStep = pEvent->iKey == XUI_KEY_UP ? -1 : 1;
+		iTarget = (iCurrent >= 0) ? __xuiListViewFindEnabled(pData, iCurrent + iStep, iStep) : __xuiListViewFindEnabled(pData, 0, 1);
 		if ( iTarget >= 0 ) {
 			iRet = __xuiListViewMoveKeyboard(pWidget, pData, iTarget, pEvent->iModifiers);
 			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
-		break;
-	case XUI_KEY_DOWN:
-		iTarget = (iCurrent >= 0) ? __xuiListViewFindEnabled(pData, iCurrent + 1, 1) : __xuiListViewFindEnabled(pData, 0, 1);
-		if ( iTarget >= 0 ) {
-			iRet = __xuiListViewMoveKeyboard(pWidget, pData, iTarget, pEvent->iModifiers);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+		if ( iCurrent >= 0 ) {
+			float fBefore = xuiListViewGetScroll(pWidget);
+			iRet = xuiListViewEnsureVisible(pWidget, iCurrent);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( __xuiListViewWidgetAlive(pWidget, pData) && fBefore != xuiListViewGetScroll(pWidget) )
+				return XUI_EVENT_DISPATCH_STOP;
 		}
 		break;
+	}
 	case XUI_KEY_PAGE_UP:
 		tViewport = xuiListViewGetViewportRect(pWidget);
 		iRows = (pData->fItemHeight > 0.0f) ? (int)(tViewport.fH / pData->fItemHeight) : 1;

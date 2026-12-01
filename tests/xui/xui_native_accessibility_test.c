@@ -35,6 +35,7 @@ enum { MAKE_NATIVE_WINDOW=WM_APP+130, COLLAPSE_NATIVE_WINDOW, NATIVE_WINDOW_CHRO
     MAKE_COVER_WINDOW, HIDE_COVER_WINDOW, DESTROY_COVER_WINDOW, NATIVE_WINDOW_PROJECTION,
     NATIVE_WINDOW_MAX_POLICY, NATIVE_WINDOW_TOPMOST, NATIVE_WINDOW_ENABLE,
     NATIVE_WINDOW_ROUND_TRIP, NATIVE_WINDOW_MODAL };
+enum { MAKE_NATIVE_LIST=WM_APP+150, NATIVE_LIST_HIDE_FOCUS, NATIVE_LIST_FOCUS, NATIVE_LIST_SCROLL, NATIVE_LIST_FINISH };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
 enum { PROGRESS_REFRESH_LOADING, PROGRESS_REFRESH_EQUIVALENT, PROGRESS_REFRESH_HIDDEN_EDIT,
     PROGRESS_REFRESH_DETERMINATE };
@@ -42,7 +43,7 @@ enum { NESTED_KEEP, NESTED_MOVE_TARGET, NESTED_DESTROY_TARGET };
 enum { GROUP_FIRST, GROUP_SECOND, GROUP_CARD, STANDALONE, READONLY, PROBE_COUNT };
 typedef struct probe_data {
     HWND window; xui_context context; xui_widget editor, matrix; xui_document document;
-    int activations, callbacks, matrix_selected, matrix_expanded, matrix_scrolled, matrix_closed, progress_only;
+    int activations, callbacks, matrix_selected, matrix_expanded, matrix_scrolled, matrix_closed, progress_only, list_only;
     double matrix_value;
     xui_widget radio_root, group, panel, items[PROBE_COUNT];
     int group_changes, standalone_changes;
@@ -55,6 +56,7 @@ typedef struct probe_data {
     int pager_item_x[2], pager_item_width[2];
     xui_widget accordion;
     xui_widget inventory, inventory_focus, button, breadcrumb;
+    xui_widget list;
     int breadcrumb_clicks;
     xui_widget xui_window, cover_window;
     xui_msgbox modal_box;
@@ -462,6 +464,29 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         CHECK(xuiTreeViewSetNodes(tree,rows,2)==XUI_OK);
         return xuiLayout(data->context);
     }
+    case MAKE_NATIVE_LIST: {
+        const char* rows[32];
+        xui_widget root=xuiGetRootWidget(data->context);
+        /* The bridge marks all elements in a hidden native host as offscreen. */
+        CHECK(SetWindowPos(window,HWND_TOP,0,0,0,0,
+            SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW));
+        for(int i=0;i<32;++i) rows[i]="List row";
+        rows[0]="Native list selection";
+        rows[31]="Native list focus target";
+        const xui_list_view_desc_t desc={.iSize=sizeof(desc),.arrItems=rows,.iItemCount=32,
+            .iSelected=0,.fItemHeight=20};
+        CHECK(xuiListViewCreate(data->context,&data->list,&desc)==XUI_OK);
+        CHECK(xuiWidgetAddChild(root,data->list)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->list,(xui_rect_t){12,12,200,100})==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(data->list,"Native focus list")==XUI_OK);
+        return xuiLayout(data->context);
+    }
+    case NATIVE_LIST_HIDE_FOCUS: return xuiListViewSetScroll(data->list,0);
+    case NATIVE_LIST_FOCUS: return xuiListViewGetFocusIndex(data->list);
+    case NATIVE_LIST_SCROLL: return (LRESULT)xuiListViewGetScroll(data->list);
+    case NATIVE_LIST_FINISH:
+        ShowWindow(window,SW_HIDE);
+        return xuiWidgetDestroyChecked(data->list);
     case MAKE_CLIPPED_PAGERS: {
         static const char* names[]={"Native clipped Page","Native clipped Carousel"};
         static const char* item_names[]={"3","Page 3"};
@@ -1029,6 +1054,35 @@ static void clipped_tree_cases(IUIAutomation* client,IUIAutomationElement* host,
     IUIAutomationScrollItemPattern_Release(scroll);
     IUIAutomationElement_Release(off);IUIAutomationElement_Release(part);IUIAutomationElement_Release(tree);
     puts("Actual UIA TreeView: clipped root and row bounds; offscreen item remains discoverable");
+}
+
+static void list_focus_case(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    IUIAutomationElement *list,*first,*last;
+    IUIAutomationSelectionItemPattern* selection=NULL;
+    BOOL selected=FALSE,offscreen=FALSE;
+    RECT bounds;
+    CHECK(SendMessageW(window,MAKE_NATIVE_LIST,0,0)==XUI_OK);
+    list=by_name(client,host,L"Native focus list");
+    first=by_name(client,list,L"Native list selection");
+    last=by_name(client,list,L"Native list focus target");
+    HR(IUIAutomationElement_GetCurrentPattern(first,UIA_SelectionItemPatternId,(IUnknown**)&selection));
+    CHECK(selection);
+    HR(IUIAutomationElement_SetFocus(last));
+    CHECK(SendMessageW(window,NATIVE_LIST_FOCUS,0,0)==31);
+    CHECK(SendMessageW(window,NATIVE_LIST_HIDE_FOCUS,0,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentIsOffscreen(last,&offscreen));CHECK(offscreen);
+    HR(IUIAutomationElement_SetFocus(last));
+    HR(IUIAutomationElement_get_CurrentIsOffscreen(last,&offscreen));
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(last,&bounds));
+    printf("Native ListView repeated focus: scroll=%ld offscreen=%d height=%ld\n",
+        (long)SendMessageW(window,NATIVE_LIST_SCROLL,0,0),(int)offscreen,(long)(bounds.bottom-bounds.top));
+    CHECK(!offscreen && bounds.bottom-bounds.top==20);
+    HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(selection,&selected));CHECK(selected);
+    IUIAutomationSelectionItemPattern_Release(selection);
+    IUIAutomationElement_Release(last);IUIAutomationElement_Release(first);IUIAutomationElement_Release(list);
+    CHECK(SendMessageW(window,NATIVE_LIST_FINISH,0,0)==XUI_OK);
+    puts("Actual UIA ListView: repeated SetFocus reveals the row without changing the selection");
 }
 
 static void clipped_pager_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
@@ -1913,8 +1967,9 @@ static DWORD WINAPI client_thread(void* user)
     HR(CoInitializeEx(NULL,COINIT_MULTITHREADED));
     HR(CoCreateInstance(&CLSID_CUIAutomation,NULL,CLSCTX_INPROC_SERVER,&IID_IUIAutomation,(void**)&client));
     HR(IUIAutomation_ElementFromHandle(client,data->window,&host)); named(host,L"XUI");
-    if(data->progress_only) {
-        progress_cases(client,host,data->window);
+    if(data->progress_only || data->list_only) {
+        if(data->progress_only) progress_cases(client,host,data->window);
+        else list_focus_case(client,host,data->window);
         CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
         IUIAutomationElement_Release(host);IUIAutomation_Release(client);
         CoUninitialize();return 0;
@@ -2012,6 +2067,7 @@ static DWORD WINAPI client_thread(void* user)
     role_matrix_cases(client,host,data->window);
     radio_cases(client,host,data->window);
     clipped_tree_cases(client,host,data->window);
+    list_focus_case(client,host,data->window);
     scroll_view_cases(client,host,data->window);
     nested_scroll_cases(client,host,data->window);
     progress_cases(client,host,data->window);
@@ -2047,6 +2103,7 @@ int main(int argc,char** argv)
     probe_data data={0}; xui_test_proxy_state_t proxy; xui_font font=NULL; xui_doc_desc_t desc={0};
     WNDCLASSW type={0}; HANDLE thread; DWORD started=GetTickCount(),result=1; MSG message;
     data.progress_only=argc==2 && !strcmp(argv[1],"--progress");
+    data.list_only=argc==2 && !strcmp(argv[1],"--list-focus");
     HR(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED));
     type.lpfnWndProc=window_proc; type.hInstance=GetModuleHandleW(NULL); type.lpszClassName=L"XUI.NativeAccessibility.Probe";
     CHECK(RegisterClassW(&type)); data.window=CreateWindowW(type.lpszClassName,L"XUI Document UIA probe",WS_OVERLAPPEDWINDOW,0,0,800,600,NULL,NULL,type.hInstance,NULL); CHECK(data.window);
@@ -2056,7 +2113,7 @@ int main(int argc,char** argv)
     CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(data.context,font)==XUI_OK);
     CHECK(xuiSetViewportSize(data.context,640,480)==XUI_OK); desc.iSize=sizeof(desc); desc.iProfile=XUI_DOCUMENT_MARKDOWN;desc.iMarkdownDialect=XUI_MD_GFM;
-    if(data.progress_only) {
+    if(data.progress_only || data.list_only) {
         xui_widget root=NULL;
         CHECK(xuiWidgetCreate(data.context,&root)==XUI_OK);
         CHECK(xuiSetRootWidget(data.context,root)==XUI_OK);
@@ -2083,6 +2140,6 @@ int main(int argc,char** argv)
     if(data.document)xuiDocumentRelease(data.document);
     proxy.tProxy.fontDestroy(&proxy.tProxy,font);DestroyWindow(data.window);
     UnregisterClassW(type.lpszClassName,type.hInstance);CoUninitialize();
-    if(!data.progress_only) puts("Native UIA bridge integration including TextPattern passed; physical screen-reader acceptance remains incomplete.");
+    if(!data.progress_only && !data.list_only) puts("Native UIA bridge integration including TextPattern passed; physical screen-reader acceptance remains incomplete.");
     return 0;
 }
