@@ -55,6 +55,8 @@ Label、Button、Hyperlink、Checkbox、Toggle、Panel 标题、Breadcrumb、Too
 
 Window 标题、FileDialog、MsgBox 以及 ListView 和 TreeView 的行，在未显式指定字体时继承当前 Context。更换字体不改变 Window 配置的标题栏高度；`xuiWindowGetFont()` 仍返回原始覆盖值，`NULL` 表示继承。单编辑器的查找窗口沿用编辑器的显式设置或继承 Context，共享的 CodeEdit 查找窗口则独立于当前搜索目标，使用 Context 字体。
 
+NumericInput 的编辑器和右键菜单继承当前字体，TableView 的表头和可见单元格也会更新。已显示的 Toast 在下一次 `xuiUpdate()` 时重新排版，原来的消失计时不变。TextEdit 的内置查找窗口会按新字体和当前视口排布输入框、按钮和搜索选项。
+
 ```c
 /* AUTO，但是在任何控件读取默认字体之前设置应用字体。 */
 xui_context context = NULL;
