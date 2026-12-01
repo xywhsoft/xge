@@ -10,6 +10,8 @@ typedef struct xui_panel_data_t {
 	xui_widget pTitle;
 	xui_widget pClient;
 	xui_font pFont;
+	xui_rect_t tPreparedHeader;
+	xui_rect_t tPreparedClient;
 	uint32_t iChromeStyleVersion;
 	uint32_t iHeaderHeightRevision;
 	uint32_t iTitleColor;
@@ -62,6 +64,15 @@ static int __xuiPanelRectEqual(xui_rect_t tA, xui_rect_t tB)
 {
 	return (tA.fX == tB.fX) && (tA.fY == tB.fY) &&
 	       (tA.fW == tB.fW) && (tA.fH == tB.fH);
+}
+
+static xui_rect_t __xuiPanelPartPaintRect(xui_widget pPart)
+{
+	if ( pPart != NULL && xuiWidgetGetVisible(pPart) ) {
+		xui_rect_t tRect = xuiInternalSnapRect(xuiWidgetGetRect(pPart));
+		if ( tRect.fW > 0 && tRect.fH > 0 ) return tRect;
+	}
+	return (xui_rect_t){0};
 }
 
 static int __xuiPanelIconSourceValid(xui_rect_t tRect)
@@ -345,6 +356,19 @@ static int __xuiPanelPreparePaint(xui_widget pWidget)
 	xui_panel_resolved_t tResolved;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	/* The SELF cache paints these parts, even when only a child was arranged. */
+	xui_rect_t tHeader = __xuiPanelPartPaintRect(pData->pHeader);
+	xui_rect_t tClient = __xuiPanelPartPaintRect(pData->pClient);
+	if ( !__xuiPanelRectEqual(tHeader, pData->tPreparedHeader) ||
+	     !__xuiPanelRectEqual(tClient, pData->tPreparedClient) ) {
+		pData->tPreparedHeader = tHeader;
+		pData->tPreparedClient = tClient;
+		for ( int i = 0; i < pWidget->iCacheCount; ++i ) {
+			pWidget->pCacheSlots[i].iFlags |= XUI_WIDGET_DIRTY_CACHE;
+		}
+		iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	if ( pData->pTitle == NULL ) return XUI_OK;
 	if ( pData->iChromeStyleVersion != pWidget->iStyleVersion ) {
 		/* Refresh the inherited title palette after a parent-only style change. */
@@ -410,16 +434,12 @@ static int __xuiPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	tRect = xuiInternalSnapRect(tRect);
 	iRet = __xuiPanelDrawRectFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( (pData->pHeader != NULL) && xuiWidgetGetVisible(pData->pHeader) ) {
-		tHeader = xuiInternalSnapRect(xuiWidgetGetRect(pData->pHeader));
-		iRet = __xuiPanelDrawRectFill(pProxy, pDraw, tHeader, tResolved.iHeaderColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	if ( pData->pClient != NULL && xuiWidgetGetVisible(pData->pClient) ) {
-		tClient = xuiInternalSnapRect(xuiWidgetGetRect(pData->pClient));
-		iRet = __xuiPanelDrawRectFill(pProxy, pDraw, tClient, tResolved.iClientColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	tHeader = __xuiPanelPartPaintRect(pData->pHeader);
+	iRet = __xuiPanelDrawRectFill(pProxy, pDraw, tHeader, tResolved.iHeaderColor);
+	if ( iRet != XUI_OK ) return iRet;
+	tClient = __xuiPanelPartPaintRect(pData->pClient);
+	iRet = __xuiPanelDrawRectFill(pProxy, pDraw, tClient, tResolved.iClientColor);
+	if ( iRet != XUI_OK ) return iRet;
 	return __xuiPanelDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, tResolved.iBorderColor);
 }
 
@@ -999,6 +1019,11 @@ XUI_API int xuiPanelSetIcon(xui_widget pWidget, xui_surface pSurface, xui_rect_t
 {
 	xui_panel_data_t* pData;
 	xui_context pContext;
+	xui_widget pIcon;
+	xui_surface pOldSurface;
+	xui_call_scope_t tScope = {0};
+	int bGuardOld;
+	int bHeldOld;
 	int iRet;
 
 	if ( !__xuiPanelIconSourceValid(tSrc) ) {
@@ -1008,19 +1033,49 @@ XUI_API int xuiPanelSetIcon(xui_widget pWidget, xui_surface pSurface, xui_rect_t
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( (xuiImageGetSurface(pData->pIcon) == pSurface) &&
-	     __xuiPanelRectEqual(xuiImageGetSource(pData->pIcon), tSrc) &&
-	     (xuiWidgetGetVisible(pData->pIcon) == (pSurface != NULL)) ) {
+	pIcon = pData->pIcon;
+	pOldSurface = xuiImageGetSurface(pIcon);
+	if ( (pOldSurface == pSurface) &&
+	     __xuiPanelRectEqual(xuiImageGetSource(pIcon), tSrc) &&
+	     (xuiWidgetGetVisible(pIcon) == (pSurface != NULL)) ) {
 		return XUI_OK;
 	}
 	pContext = xuiWidgetGetContext(pWidget);
-	xuiInternalOperationEnter(pContext);
-	iRet = xuiImageSetSurface(pData->pIcon, pSurface);
-	if ( iRet == XUI_OK ) iRet = xuiImageSetSource(pData->pIcon, tSrc);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetVisible(pData->pIcon, pSurface != NULL);
-	if ( iRet == XUI_OK ) {
+	bGuardOld = pContext->pOwnedProxy != NULL && pOldSurface != NULL && pOldSurface != pSurface;
+	bHeldOld = 0;
+	iRet = XUI_OK;
+	if ( bGuardOld ) {
+		iRet = xuiCallScopeBegin(pContext, &tScope);
+		if ( iRet != XUI_OK ) return iRet;
+		/* The Image owns the slot, but the Panel publishes source and visibility as well. */
+		iRet = xuiInternalSurfaceAdmit(pContext, pOldSurface);
+		bHeldOld = iRet == XUI_OK;
+	} else {
+		xuiInternalOperationEnter(pContext);
+	}
+	if ( iRet == XUI_OK ) iRet = xuiImageSetSurface(pIcon, pSurface);
+	if ( iRet == XUI_OK && xuiInternalWidgetIsValid(pIcon) && !xuiInternalContextDestroyPending(pContext) ) {
+		iRet = xuiImageSetSource(pIcon, tSrc);
+		if ( iRet == XUI_OK && xuiInternalWidgetIsValid(pIcon) && !xuiInternalContextDestroyPending(pContext) ) {
+			iRet = xuiWidgetSetVisible(pIcon, pSurface != NULL);
+		}
+	}
+	if ( iRet == XUI_OK && xuiInternalWidgetIsValid(pWidget) && !xuiInternalContextDestroyPending(pContext) ) {
 		iRet = xuiWidgetInvalidate(pWidget,
 			XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	}
+	if ( bGuardOld ) {
+		xerror* pFirst = xrtTakeError();
+		if ( iRet == XUI_OK && pFirst != NULL ) iRet = XUI_ERROR_CALLBACK_FAILED;
+		if ( bHeldOld ) {
+			xui_cleanup_prefix_t tPrefix = {0};
+			(void)xuiInternalCleanupPrefixBegin(pContext, &tPrefix, iRet, pFirst);
+			xuiInternalContextCleanupOutcome(pContext, xuiInternalSurfaceRelease(pContext, pOldSurface), &iRet, &pFirst);
+			(void)xuiInternalCleanupPrefixEnd(&tPrefix);
+		}
+		iRet = xuiInternalCallScopeEndOutcome(&tScope, iRet, &pFirst);
+		xrtSetErrorTake(pFirst);
+		return iRet;
 	}
 	xuiInternalOperationLeave(pContext);
 	return iRet;
