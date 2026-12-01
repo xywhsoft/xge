@@ -17,16 +17,23 @@
 #define HR(c) do { HRESULT hr = (c); if (FAILED(hr)) { fprintf(stderr, "Accordion UIA line %d: %#lx: %s\n", __LINE__, (unsigned long)hr, #c); exit(1); } } while (0)
 #define OK(c) CHECK((c) == XUI_OK)
 #define STALE(c) CHECK((c) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE)
+#define EXPECT_CLIP(c) do { if (!(c)) { fprintf(stderr, "Clip audit line %d: %s\n", __LINE__, #c); failed = 1; } } while (0)
 
 enum { AUDIT_OP = WM_APP + 1 };
 enum { FLUSH, HIDE, SHOW, CLIP, UNCLIP, REMOVE_FIRST, CLEAR_REPLACE, DESTROY,
-	SET_MULTI, SET_SINGLE, ADD_OPEN, SET_EXPANDED, REJECT_ADD, PERFORM_XUI_ACTION };
+	SET_MULTI, SET_SINGLE, ADD_OPEN, SET_EXPANDED, REJECT_ADD, PERFORM_XUI_ACTION,
+	MAKE_CLIP_FIXTURE, SET_FIXTURE_CLIP, CLOSE_POPUP, SNAP_LAYOUT, CHECK_LAYOUT };
 enum { WIDTH = 400, HEIGHT = 250 };
+static const xui_rect_t scaled_view = {16, 12, WIDTH * 5 / 4, HEIGHT * 3 / 2};
 
 typedef struct fixture {
 	xui_context context;
 	xui_widget accordion;
 	xui_widget clip;
+	xui_widget popup;
+	xui_test_proxy_state_t* proxy;
+	xui_layout_stats_t stats;
+	int measures;
 	int select_count;
 	int last_index;
 	int last_id;
@@ -52,6 +59,61 @@ static void addSection(fixture* f, const char* title, const char* content, int e
 	OK(xuiAccordionAddSectionChild(f->accordion, index, child));
 }
 
+static int appNodeCount(xui_widget widget, void* user)
+{
+	(void)widget; (void)user;
+	return 3;
+}
+
+static int appNode(xui_widget widget, int index, xui_accessible_node_t* node, void* user)
+{
+	(void)user;
+	const xui_rect_t world = xuiWidgetGetWorldRect(widget);
+	static const char* const names[] = {"App provider", "App overflow item", "App offscreen item"};
+	CHECK(index >= 0 && index < 3);
+	node->iId = 41 + index;
+	node->iParentId = index ? 41 : 0;
+	node->iRole = index ? XUI_ACCESSIBLE_ROLE_BUTTON : XUI_ACCESSIBLE_ROLE_GROUP;
+	node->sName = names[index];
+	node->tBounds = index ? (xui_rect_t){world.fX + 13, world.fY + 3, 84, 12} : world;
+	if ( index == 2 ) node->iState = XUI_ACCESSIBLE_STATE_OFFSCREEN;
+	return XUI_OK;
+}
+
+static void makeClipFixture(fixture* f, HWND window)
+{
+	xui_widget inner, app, frame, action;
+	xui_widget root = xuiGetRootWidget(f->context);
+	const xui_window_desc_t frameDesc = {.iSize = sizeof(frameDesc), .sTitle = "Clip audit Window"};
+	const xui_button_desc_t button = {.iSize = sizeof(button), .sText = "Popup action"};
+	OK(xuiInternalNativeAccessibilityBind(f->context, window, scaled_view));
+	OK(xuiWidgetSetRect(f->clip, (xui_rect_t){24, 24, 125, 54}));
+	OK(xuiWidgetCreate(f->context, &inner));
+	OK(xuiWidgetAddChild(f->clip, inner));
+	OK(xuiWidgetSetRect(inner, (xui_rect_t){10, 0, 94, 50}));
+	OK(xuiWidgetSetOverflow(inner, XUI_OVERFLOW_HIDDEN));
+	OK(xuiWidgetCreate(f->context, &app));
+	OK(xuiWidgetAddChild(inner, app));
+	OK(xuiWidgetSetRect(app, (xui_rect_t){5, 5, 20, 20}));
+	OK(xuiWidgetSetAccessibilityProvider(app, appNodeCount, appNode, NULL, NULL));
+	OK(xuiWidgetCreate(f->context, &action));
+	OK(xuiWidgetAddChild(root, action));
+	OK(xuiWidgetSetRect(action, (xui_rect_t){392, 144, 32, 24}));
+	OK(xuiWidgetSetAccessibleName(action, "Viewport edge"));
+	OK(xuiWindowCreate(f->context, &frame, &frameDesc));
+	OK(xuiWidgetSetRect(frame, (xui_rect_t){212, 20, 140, 108}));
+	const xui_popup_desc_t popupDesc = {.iSize = sizeof(popupDesc), .pOwner = app,
+		.fContentWidth = 80, .fContentHeight = 28, .iAnchor = XUI_POPUP_ANCHOR_FIXED,
+		.iOutsidePolicy = XUI_POPUP_OUTSIDE_IGNORE, .iFocusPolicy = XUI_POPUP_FOCUS_NONE};
+	OK(xuiPopupCreate(f->context, &f->popup, &popupDesc));
+	OK(xuiWidgetSetAccessibleName(f->popup, "Clip audit Popup"));
+	OK(xuiPopupSetAnchorRect(f->popup, (xui_rect_t){232, 26, 0, 0}));
+	OK(xuiButtonCreate(f->context, &action, &button));
+	OK(xuiWidgetAddChild(xuiPopupGetContentWidget(f->popup), action));
+	OK(xuiWidgetSetRect(action, (xui_rect_t){0, 0, 80, 28}));
+	OK(xuiPopupSetOpen(f->popup, 1));
+}
+
 static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
 	fixture* f = (fixture*)GetWindowLongPtrW(window, GWLP_USERDATA);
@@ -62,8 +124,22 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM 
 	case SHOW: OK(xuiWidgetSetVisible(f->accordion, 1)); break;
 	case CLIP:
 	case UNCLIP:
-		OK(xuiWidgetSetRect(f->clip, (xui_rect_t){20, 20, wp == CLIP ? 60 : 310, 190}));
+		OK(xuiWidgetSetRect(f->clip, (xui_rect_t){20, 20, wp == CLIP ? (lp ? 0 : 60) : 310, 190}));
 		break;
+	case MAKE_CLIP_FIXTURE: makeClipFixture(f, window); break;
+	case SET_FIXTURE_CLIP:
+		OK(xuiWidgetSetRect(f->clip, (xui_rect_t){24, 24, (int)lp, 54}));
+		break;
+	case CLOSE_POPUP: OK(xuiPopupSetOpen(f->popup, 0)); break;
+	case SNAP_LAYOUT:
+		OK(xuiGetLayoutStats(f->context, &f->stats));
+		f->measures = f->proxy->iTextMeasureCount;
+		return 1;
+	case CHECK_LAYOUT: {
+		xui_layout_stats_t stats;
+		OK(xuiGetLayoutStats(f->context, &stats));
+		return stats.iGeneration == f->stats.iGeneration && f->proxy->iTextMeasureCount == f->measures;
+	}
 	case REMOVE_FIRST: OK(xuiAccordionRemoveSection(f->accordion, 0)); break;
 	case CLEAR_REPLACE:
 		OK(xuiAccordionClear(f->accordion));
@@ -186,6 +262,128 @@ static int sameElement(IUIAutomation* client, IUIAutomationElement* first, IUIAu
 	return same != FALSE;
 }
 
+static void checkFound(IUIAutomation* client, IUIAutomationElement* parent, const wchar_t* name,
+	IUIAutomationElement* expected)
+{
+	IUIAutomationElement* found = findNamed(client, parent, name);
+	if ( expected ) CHECK(sameElement(client, found, expected));
+	else CHECK(found == NULL);
+	if ( found ) IUIAutomationElement_Release(found);
+}
+
+static BOOL offscreen(IUIAutomationElement* element)
+{
+	BOOL value;
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(element, &value));
+	return value;
+}
+
+static int hitMatches(IUIAutomation* client, POINT point, IUIAutomationElement* target)
+{
+	IUIAutomationElement* hit = NULL;
+	HR(IUIAutomation_ElementFromPoint(client, point, &hit));
+	int same = hit && sameElement(client, hit, target);
+	if ( hit ) IUIAutomationElement_Release(hit);
+	return same;
+}
+
+static RECT boundingRect(IUIAutomationElement* element)
+{
+	RECT rect;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(element, &rect));
+	return rect;
+}
+
+static int emptyRect(RECT rect)
+{
+	return rect.left == rect.right && rect.top == rect.bottom;
+}
+
+static POINT scaledPoint(POINT origin, int x, int y)
+{
+	return (POINT){origin.x + scaled_view.fX + 5*x/4, origin.y + scaled_view.fY + 3*y/2};
+}
+
+static int checkSharedClip(IUIAutomation* client, IUIAutomationElement* host, HWND window)
+{
+	RECT hostBefore = boundingRect(host);
+	CHECK(SendMessageW(window, AUDIT_OP, MAKE_CLIP_FIXTURE, 0));
+	RECT hostAfter = boundingRect(host);
+	CHECK(EqualRect(&hostBefore, &hostAfter) && !offscreen(host));
+	IUIAutomationElement* app = findNamed(client, host, L"App provider");
+	CHECK(app);
+	IUIAutomationElement* item = findNamed(client, app, L"App overflow item");
+	IUIAutomationElement* hidden = findNamed(client, app, L"App offscreen item");
+	IUIAutomationElement* edge = findNamed(client, host, L"Viewport edge");
+	IUIAutomationElement* frame = findNamed(client, host, L"Clip audit Window");
+	IUIAutomationElement* popup = findNamed(client, host, L"Clip audit Popup");
+	CHECK(item && hidden && edge && frame && popup);
+	IUIAutomationElement* action = findNamed(client, popup, L"Popup action");
+	CHECK(action);
+	POINT origin = {0};
+	CHECK(ClientToScreen(window, &origin));
+	const POINT inside = scaledPoint(origin, 64, 36), clippedPoint = scaledPoint(origin, 96, 36);
+	const POINT outsideInner = scaledPoint(origin, 132, 36);
+	const POINT itemStart = scaledPoint(origin, 52, 32), itemEnd = scaledPoint(origin, 128, 44);
+	const POINT edgeStart = scaledPoint(origin, 392, 144), edgeEnd = scaledPoint(origin, 400, 168);
+	const RECT expected = {itemStart.x, itemStart.y, itemEnd.x, itemEnd.y};
+	const RECT expectedEdge = {edgeStart.x, edgeStart.y, edgeEnd.x, edgeEnd.y};
+	CHECK(SendMessageW(window, AUDIT_OP, SNAP_LAYOUT, 0));
+	RECT full = boundingRect(item), edgeBounds = boundingRect(edge);
+	int failed = 0;
+	EXPECT_CLIP(EqualRect(&expected, &full));
+	EXPECT_CLIP(!offscreen(item) && offscreen(hidden));
+	EXPECT_CLIP(hitMatches(client, inside, item));
+	EXPECT_CLIP(!hitMatches(client, outsideInner, item));
+	EXPECT_CLIP(EqualRect(&expectedEdge, &edgeBounds) && !offscreen(edge));
+	EXPECT_CLIP(hitMatches(client, scaledPoint(origin, 396, 152), edge));
+	EXPECT_CLIP(!hitMatches(client, scaledPoint(origin, 406, 152), edge));
+	CHECK(SendMessageW(window, AUDIT_OP, CHECK_LAYOUT, 0));
+	CHECK(SendMessageW(window, AUDIT_OP, SET_FIXTURE_CLIP, 48));
+	RECT partial = boundingRect(item), expectedPartial = expected;
+	expectedPartial.right = scaledPoint(origin, 72, 32).x;
+	EXPECT_CLIP(EqualRect(&expectedPartial, &partial) && !offscreen(item));
+	EXPECT_CLIP(hitMatches(client, inside, item));
+	EXPECT_CLIP(!hitMatches(client, clippedPoint, item));
+	CHECK(SendMessageW(window, AUDIT_OP, SET_FIXTURE_CLIP, 24));
+	RECT empty = boundingRect(item);
+	EXPECT_CLIP(emptyRect(empty) && offscreen(item));
+	EXPECT_CLIP(!hitMatches(client, inside, item));
+	checkFound(client, app, L"App overflow item", item);
+	CHECK(SendMessageW(window, AUDIT_OP, SET_FIXTURE_CLIP, 125));
+	RECT restored = boundingRect(item);
+	EXPECT_CLIP(EqualRect(&expected, &restored) && !offscreen(item));
+	EXPECT_CLIP(hitMatches(client, clippedPoint, item));
+	printf("Scaled app item width %ld -> %ld -> %ld -> %ld (expected 95 -> 25 -> 0 -> 95); viewport edge width %ld (expected 10)\n",
+		full.right - full.left, partial.right - partial.left, empty.right - empty.left, restored.right - restored.left,
+		edgeBounds.right - edgeBounds.left);
+
+	RECT frameBounds = boundingRect(frame), popupBounds = boundingRect(popup), actionBounds = boundingRect(action);
+	CHECK(frameBounds.right - frameBounds.left == 175 && frameBounds.bottom - frameBounds.top == 162);
+	CHECK(!offscreen(frame) && !offscreen(popup) && !offscreen(action) && !emptyRect(actionBounds));
+	POINT actionPoint = {(actionBounds.left + actionBounds.right) / 2, (actionBounds.top + actionBounds.bottom) / 2};
+	CHECK(actionPoint.x > popupBounds.left && actionPoint.x < popupBounds.right &&
+		actionPoint.y > popupBounds.top && actionPoint.y < popupBounds.bottom &&
+		actionPoint.x > frameBounds.left && actionPoint.x < frameBounds.right &&
+		actionPoint.y > frameBounds.top && actionPoint.y < frameBounds.bottom);
+	CHECK(hitMatches(client, actionPoint, action));
+	CHECK(SendMessageW(window, AUDIT_OP, SET_FIXTURE_CLIP, 24));
+	RECT ownerClipped = boundingRect(popup);
+	CHECK(EqualRect(&popupBounds, &ownerClipped) && !offscreen(popup) && hitMatches(client, actionPoint, action));
+	CHECK(SendMessageW(window, AUDIT_OP, CLOSE_POPUP, 0));
+	checkFound(client, host, L"Clip audit Popup", NULL);
+	CHECK(hitMatches(client, scaledPoint(origin, 228, 28), frame));
+	puts("PASS host bounds, Window/Popup overlay geometry and stacking, and no query-time layout or text measurement");
+	IUIAutomationElement_Release(action);
+	IUIAutomationElement_Release(popup);
+	IUIAutomationElement_Release(frame);
+	IUIAutomationElement_Release(edge);
+	IUIAutomationElement_Release(hidden);
+	IUIAutomationElement_Release(item);
+	IUIAutomationElement_Release(app);
+	return failed;
+}
+
 static IUIAutomationElement* sectionBranch(IUIAutomation* client, IUIAutomationTreeWalker* walker,
 	IUIAutomationElement* accordion, IUIAutomationElement* element)
 {
@@ -272,15 +470,6 @@ static void checkStale(IUIAutomationElement* element)
 	STALE(IUIAutomationElement_SetFocus(element));
 }
 
-static void checkFound(IUIAutomation* client, IUIAutomationElement* accordion, const wchar_t* name,
-	IUIAutomationElement* expected)
-{
-	IUIAutomationElement* found = findNamed(client, accordion, name);
-	if ( expected ) CHECK(sameElement(client, found, expected));
-	else CHECK(found == NULL);
-	if ( found ) IUIAutomationElement_Release(found);
-}
-
 static void checkEvents(HWND window, event_probe probes[3], LONG previous[5], LONG firstUp, LONG firstDown,
 	LONG secondUp, LONG secondDown, LONG tree, int mayDuplicate, int* failed)
 {
@@ -318,7 +507,7 @@ static int runClient(HWND window, int inProcess)
 	IUIAutomationExpandCollapsePattern* pattern[2] = {NULL, NULL};
 	static event_probe probes[3];
 	PROPERTYID property = UIA_ExpandCollapseExpandCollapseStatePropertyId;
-	RECT before, clipped, restored, childBefore, childClipped;
+	RECT before, childBefore;
 	SAFEARRAY *oldHeaderId = NULL, *oldContentId = NULL;
 	LONG previous[5] = {0};
 	int failed = 0;
@@ -369,15 +558,31 @@ static int runClient(HWND window, int inProcess)
 
 	CHECK(SendMessageW(window, AUDIT_OP, CLIP, 0));
 	checkFound(client, accordion, L"First action", content[0]);
-	HR(IUIAutomationElement_get_CurrentBoundingRectangle(content[0], &childClipped));
-	HR(IUIAutomationElement_get_CurrentBoundingRectangle(header[0], &clipped));
+	RECT clipped = boundingRect(header[0]), childClipped = boundingRect(content[0]);
+	POINT kept = {childBefore.left + 5, childBefore.top + 5};
+	POINT removed = {childBefore.right - 5, childBefore.top + 5};
+	EXPECT_CLIP(clipped.left == before.left && clipped.right > clipped.left && clipped.right < before.right);
+	EXPECT_CLIP(childClipped.left == childBefore.left && childClipped.right == clipped.right &&
+		childClipped.top == childBefore.top && childClipped.bottom == childBefore.bottom);
+	EXPECT_CLIP(!offscreen(content[0]) && !offscreen(header[0]));
+	EXPECT_CLIP(hitMatches(client, kept, content[0]));
+	EXPECT_CLIP(!hitMatches(client, removed, content[0]));
+	CHECK(SendMessageW(window, AUDIT_OP, CLIP, 1));
+	RECT childEmpty = boundingRect(content[0]);
+	EXPECT_CLIP(emptyRect(childEmpty));
+	EXPECT_CLIP(offscreen(content[0]) && offscreen(header[0]));
+	EXPECT_CLIP(!hitMatches(client, kept, content[0]));
+	checkFound(client, accordion, L"First action", content[0]);
+	checkFound(client, accordion, L"First header", header[0]);
 	CHECK(SendMessageW(window, AUDIT_OP, UNCLIP, 0));
-	HR(IUIAutomationElement_get_CurrentBoundingRectangle(header[0], &restored));
-	printf("UIA clipped header native width %ld -> %ld -> %ld; generic child width %ld -> %ld\n",
+	RECT restored = boundingRect(header[0]), childRestored = boundingRect(content[0]);
+	EXPECT_CLIP(EqualRect(&before, &restored) && EqualRect(&childBefore, &childRestored));
+	EXPECT_CLIP(!offscreen(content[0]) && !offscreen(header[0]));
+	EXPECT_CLIP(hitMatches(client, removed, content[0]));
+	printf("UIA clipped header width %ld -> %ld -> %ld; generic child width %ld -> %ld -> %ld -> %ld\n",
 		before.right - before.left, clipped.right - clipped.left, restored.right - restored.left,
-		childBefore.right - childBefore.left, childClipped.right - childClipped.left);
-	failed |= clipped.left != before.left || clipped.right <= clipped.left ||
-		clipped.right >= before.right || !EqualRect(&before, &restored);
+		childBefore.right - childBefore.left, childClipped.right - childClipped.left,
+		childEmpty.right - childEmpty.left, childRestored.right - childRestored.left);
 
 	HR(IUIAutomationElement_SetFocus(content[0]));
 	checkFocus(content[0], TRUE);
@@ -478,6 +683,7 @@ static int runClient(HWND window, int inProcess)
 	checkStale(replacement);
 	checkStale(newContent);
 	puts("PASS native UIA traversal, header focus handoff, hide/show, remove, clear/replacement, and destroy");
+	failed |= checkSharedClip(client, host, window);
 
 	IUIAutomationElement_Release(newContent);
 	IUIAutomationElement_Release(replacement);
@@ -534,7 +740,7 @@ int main(int argc, char** argv)
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	CHECK(RegisterClassW(&wc));
 	HWND window = CreateWindowW(wc.lpszClassName, L"Accordion accessibility audit", WS_OVERLAPPEDWINDOW,
-		0, 0, WIDTH + 40, HEIGHT + 60, NULL, NULL, wc.hInstance, NULL);
+		0, 0, 560, 445, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window);
 	SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)&f);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -542,6 +748,7 @@ int main(int argc, char** argv)
 	CHECK(GetFocus() == window);
 
 	xuiTestProxyInit(&proxy);
+	f.proxy = &proxy;
 	OK(xuiCreate(&f.context));
 	OK(xuiSetProxy(f.context, &proxy.tProxy));
 	OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT));

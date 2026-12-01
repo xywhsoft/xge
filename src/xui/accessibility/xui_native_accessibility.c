@@ -336,6 +336,33 @@ static xui_widget radio_group_selection(xui_widget group)
 }
 #include "xui_native_accessibility_scroll.inl"
 
+static xui_rect_t widget_ancestor_clip(xui_widget widget)
+{
+    xui_context context = widget->pContext;
+    /* Use render ancestry, not the semantic parent or an overlay's logical owner.
+     * A provider may deliberately place a node outside its own widget's rect. */
+    for (xui_widget parent = widget->pParent; parent; parent = parent->pParent) {
+        if (parent->tLayout.iOverflow == XUI_OVERFLOW_HIDDEN ||
+            parent->tLayout.iOverflow == XUI_OVERFLOW_CLIP)
+            return xuiInternalWidgetVisibleWorldRect(parent, xuiWidgetGetWorldRect(parent));
+    }
+    return (xui_rect_t){0, 0, context->fViewportWidth, context->fViewportHeight};
+}
+
+static xui_rect_t node_world_bounds(xui_widget widget, xui_rect_t bounds)
+{
+    if (bounds.fW > 0 && bounds.fH > 0) {
+        bounds = xuiInternalRectIntersect(bounds, widget_ancestor_clip(widget));
+        if (bounds.fW > 0 && bounds.fH > 0) return bounds;
+    }
+    return (xui_rect_t){0};
+}
+
+static int host_offscreen(native_bridge* bridge)
+{
+    return !IsWindowVisible(bridge->window) || IsIconic(bridge->window);
+}
+
 static int progress_has_text_value(const xui_accessible_node_t* node)
 {
     return node->iRole == XUI_ACCESSIBLE_ROLE_PROGRESS && node->sValue && *node->sValue &&
@@ -409,12 +436,8 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
         out->vt = VT_BOOL; out->boolVal = VARIANT_TRUE; break;
     case UIA_IsEnabledPropertyId: out->vt = VT_BOOL; out->boolVal = (a.iState & XUI_ACCESSIBLE_STATE_DISABLED) ? VARIANT_FALSE : VARIANT_TRUE; break;
     case UIA_IsOffscreenPropertyId: {
-        int offscreen = !IsWindowVisible(n->bridge->window) || (a.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN);
-        if (!offscreen && scroll_parent(n)) {
-            xui_rect_t visible = xuiInternalRectIntersect(a.tBounds,
-                xuiInternalWidgetVisibleWorldRect(n->widget, xuiWidgetGetWorldRect(n->widget)));
-            offscreen = visible.fW <= 0 || visible.fH <= 0;
-        }
+        int offscreen = host_offscreen(n->bridge) || (a.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN);
+        if (!offscreen && !n->host) offscreen = node_world_bounds(n->widget, a.tBounds).fW == 0;
         out->vt = VT_BOOL; out->boolVal = offscreen ? VARIANT_TRUE : VARIANT_FALSE; break;
     }
     case UIA_OrientationPropertyId:
@@ -592,9 +615,10 @@ static HRESULT node_bounds(native_node* n, struct UiaRect* out)
     else {
         xui_size_t viewport = xuiGetViewportSize(n->bridge->context);
         xui_rect_t rect = n->bridge->window_rect;
-        xui_rect_t bounds = scroll_item_bounds(n->widget, n->id, a.tBounds);
+        xui_rect_t bounds = node_world_bounds(n->widget, a.tBounds);
         double sx = viewport_scale(rect.fW, viewport.iW);
         double sy = viewport_scale(rect.fH, viewport.iH);
+        if (!bounds.fW) { *out = (struct UiaRect){0}; return S_OK; }
         *out = (struct UiaRect){origin.x + rect.fX + bounds.fX * sx,
             origin.y + rect.fY + bounds.fY * sy, bounds.fW * sx, bounds.fH * sy};
     }
@@ -693,7 +717,8 @@ static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, 
     if (!out) return E_POINTER;
     *out = NULL;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
-    if (FAILED(node_bounds(n, &rect)) || x < rect.left || y < rect.top || x >= rect.left + rect.width || y >= rect.top + rect.height)
+    if (host_offscreen(n->bridge) || FAILED(node_bounds(n, &rect)) ||
+        x < rect.left || y < rect.top || x >= rect.left + rect.width || y >= rect.top + rect.height)
         return native_end(context, S_OK);
     xui_size_t viewport = xuiGetViewportSize(context);
     xui_rect_t area = n->bridge->window_rect;
@@ -708,11 +733,14 @@ static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, 
     w = branch;
     while (w && !xuiInternalContextDestroyPending(context)) {
         int count = xuiWidgetGetEffectiveVisible(w) ? xuiWidgetGetAccessibleNodeCount(w) : 0;
+        int clip_checked = 0;
         for (int i = 0; i < count; i++) {
             xui_accessible_node_t a = {.iSize = sizeof(a)};
             if (xuiWidgetGetAccessibleNode(w, i, &a) != XUI_OK) break;
             if (!(a.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) &&
-                contains_point(scroll_item_bounds(w, a.iId, a.tBounds), x, y)) {
+                contains_point(a.tBounds, x, y)) {
+                if (!clip_checked && !contains_point(widget_ancestor_clip(w), x, y)) break;
+                clip_checked = 1;
                 hit = w;
                 hit_id = a.iId;
             }
