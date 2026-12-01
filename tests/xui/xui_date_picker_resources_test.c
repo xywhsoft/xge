@@ -87,11 +87,12 @@ cleanup:
 	return failed;
 }
 
-enum mutation { OPEN, RESIZE, RANGE, VALUE, CLEAR_VALUE };
+enum mutation { OPEN, RESIZE, RANGE, VALUE, CLEAR_VALUE, LIMITS, CLEAR_LIMITS, FORMAT, SEPARATOR, PRECISION, WEEK_START };
 
-static const char* const mutation_names[] = {"open", "resize", "range", "value", "clear value"};
+static const char* const mutation_names[] = {"open", "resize", "range", "value", "clear value", "limits", "clear limits",
+	"format", "separator", "precision", "week start"};
 
-static int mutate(xui_widget picker, enum mutation kind, float width, float height, xtime start, xtime end)
+static int mutate(xui_widget picker, enum mutation kind, float width, float height, xtime start, xtime end, int week_start)
 {
 	switch (kind) {
 	case OPEN: return xuiDatePickerOpen(picker);
@@ -99,15 +100,29 @@ static int mutate(xui_widget picker, enum mutation kind, float width, float heig
 	case RANGE: return xuiDatePickerSetRangeValue(picker, start, end);
 	case VALUE: return xuiDatePickerSetValue(picker, start);
 	case CLEAR_VALUE: return xuiDatePickerClearValue(picker);
+	case LIMITS: return xuiDatePickerSetLimits(picker, start, end);
+	case CLEAR_LIMITS: return xuiDatePickerClearLimits(picker);
+	case FORMAT: return xuiDatePickerSetFormat(picker, "dd/mm/yyyy hh:nn");
+	case SEPARATOR: return xuiDatePickerSetRangeSeparator(picker, " / ");
+	case PRECISION: return xuiDatePickerSetShowSecond(picker, 1);
+	case WEEK_START: return xuiDatePickerSetFirstDayOfWeek(picker, week_start);
 	}
 	return XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static void value_event(xui_context context, xui_widget widget, const xui_accessibility_event_t* event, void* user)
+typedef struct mutation_events_t {
+	xui_widget picker;
+	xui_widget panel;
+	int values;
+	int trees;
+} mutation_events_t;
+
+static void mutation_event(xui_context context, xui_widget widget, const xui_accessibility_event_t* event, void* user)
 {
 	(void)context;
-	(void)widget;
-	if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) ++*(int*)user;
+	mutation_events_t* events = user;
+	if (widget == events->picker && event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) ++events->values;
+	if (widget == events->panel && event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) ++events->trees;
 }
 
 static int start_hour(xui_widget panel, xui_accessible_node_t* node)
@@ -128,20 +143,24 @@ static int mutation_failure(xui_context context, xui_widget root, enum mutation 
 	xallocationscope scope = {0};
 	xallocationbudgetinfo info = {.Size = sizeof(info)};
 	xtime date;
-	int active = 0, failed = 0, status, events = 0;
+	int active = 0, failed = 0, status, has_min = 0, has_max = 0;
 	float width = 0, height = 0, check_width, check_height;
-	xtime check_start, check_end;
+	xtime check_start, check_end, check_min, check_max;
 	CHECK(xrtDate(2026, 5, 18, &date));
 	const xtime start = date + 9 * XRT_TIME_HOUR, end = date + XRT_TIME_DAY + 10 * XRT_TIME_HOUR;
 	const xtime new_start = start + 7 * XRT_TIME_DAY, new_end = end + 7 * XRT_TIME_DAY;
+	const xtime old_min = start - 28 * XRT_TIME_DAY, old_max = end + 28 * XRT_TIME_DAY;
 
 	CHECK(attach_picker(context, root, &picker));
+	CHECK(xuiDatePickerSetLimits(picker, old_min, old_max) == XUI_OK);
+	CHECK(xuiDatePickerSetShowSecond(picker, 0) == XUI_OK);
 	CHECK(xuiDatePickerSetRangeValue(picker, start, end) == XUI_OK);
 	CHECK(xuiDatePickerGetRangeValue(picker, &check_start, &check_end) == XUI_OK &&
 		check_start == start && check_end == end);
 	CHECK(xuiDatePickerGetPopupSize(picker, &width, &height) == XUI_OK);
 	xui_widget popup = xuiDatePickerGetPopupWidget(picker);
 	xui_widget panel = xuiDatePickerGetPanelWidget(picker);
+	mutation_events_t events = {.picker = picker, .panel = panel};
 	CHECK(popup && panel);
 	CHECK(xuiSetFocusWidget(context, picker) == XUI_OK);
 	if (kind != OPEN) CHECK(xuiDatePickerOpen(picker) == XUI_OK && xuiLayout(context) == XUI_OK);
@@ -154,8 +173,8 @@ static int mutation_failure(xui_context context, xui_widget root, enum mutation 
 		CHECK(xuiWidgetPerformAccessibleAction(panel, hour_id, XUI_ACCESSIBLE_ACTION_SET_VALUE, &edit) == XUI_OK);
 		CHECK(start_hour(panel, &hour) && hour.iId == hour_id && hour.sValue && strcmp(hour.sValue, "13") == 0);
 	}
-	CHECK(xuiSetAccessibilityEventCallback(context, value_event, &events) == XUI_OK && xuiUpdate(context, 0) == XUI_OK);
-	events = 0;
+	CHECK(xuiSetAccessibilityEventCallback(context, mutation_event, &events) == XUI_OK && xuiUpdate(context, 0) == XUI_OK);
+	events.values = events.trees = 0;
 	const xui_rect_t panel_rect = xuiWidgetGetWorldRect(panel);
 	xuiClearDamage(context);
 	for (int i = 0; i < context->iDamageCapacity; ++i) {
@@ -166,12 +185,15 @@ static int mutation_failure(xui_context context, xui_widget root, enum mutation 
 	const int changes = xuiDatePickerGetChangeCount(picker);
 	const int commits = xuiDatePickerGetCommitCount(picker);
 	const int drafts = xuiDatePickerGetChangingCount(picker);
-	char text[256];
+	char text[256], format[64], separator[32];
 	snprintf(text, sizeof(text), "%s", xuiDatePickerGetText(picker));
+	snprintf(format, sizeof(format), "%s", xuiDatePickerGetFormat(picker));
+	snprintf(separator, sizeof(separator), "%s", xuiDatePickerGetRangeSeparator(picker));
+	const int week_start = xuiDatePickerGetFirstDayOfWeek(picker), new_week_start = (week_start + 1) % 7;
 
 	CHECK(xrtAllocationBudgetCreate(1, &budget));
 	CHECK((active = xrtAllocationBudgetEnter(budget, &scope)));
-	status = mutate(picker, kind, width, height, new_start, new_end);
+	status = mutate(picker, kind, width, height, new_start, new_end, new_week_start);
 	CHECK(xrtAllocationBudgetLeave(&scope));
 	active = 0;
 	CHECK(xrtAllocationBudgetInfo(budget, &info) && info.Rejections > 0);
@@ -183,6 +205,11 @@ static int mutation_failure(xui_context context, xui_widget root, enum mutation 
 		xuiDatePickerGetChangingCount(picker) == drafts);
 	EXPECT(xuiDatePickerHasValue(picker) && xuiDatePickerGetRangeValue(picker, &check_start, &check_end) == XUI_OK &&
 		check_start == start && check_end == end && strcmp(text, xuiDatePickerGetText(picker)) == 0);
+	EXPECT(xuiDatePickerGetLimitRange(picker, &has_min, &check_min, &has_max, &check_max) == XUI_OK &&
+		has_min && check_min == old_min && has_max && check_max == old_max);
+	EXPECT(strcmp(format, xuiDatePickerGetFormat(picker)) == 0 &&
+		strcmp(separator, xuiDatePickerGetRangeSeparator(picker)) == 0 &&
+		!xuiDatePickerGetShowSecond(picker) && xuiDatePickerGetFirstDayOfWeek(picker) == week_start);
 	EXPECT(xuiDatePickerIsOpen(picker) == (kind != OPEN));
 	EXPECT(xuiWidgetGetVisible(popup) == (kind != OPEN));
 	EXPECT(xuiGetFocusWidget(context) == (kind == OPEN ? picker : panel));
@@ -191,7 +218,7 @@ static int mutation_failure(xui_context context, xui_widget root, enum mutation 
 	EXPECT(xuiPopupGetContentSize(popup, &check_width, &check_height) == XUI_OK &&
 		check_width == width && check_height == height);
 	CHECK(xuiUpdate(context, 0) == XUI_OK && xuiLayout(context) == XUI_OK);
-	EXPECT(events == 0);
+	EXPECT(events.values == 0 && (kind < RANGE || events.trees == 0));
 	if (kind >= RANGE) {
 		EXPECT(start_hour(panel, &hour) && hour.iId == hour_id && hour.sValue && strcmp(hour.sValue, "13") == 0);
 	}
@@ -201,7 +228,7 @@ static int mutation_failure(xui_context context, xui_widget root, enum mutation 
 	}
 
 	xuiClearDamage(context);
-	CHECK(mutate(picker, kind, width, height, new_start, new_end) == XUI_OK);
+	CHECK(mutate(picker, kind, width, height, new_start, new_end, new_week_start) == XUI_OK);
 	EXPECT(xuiHasDamage(context));
 	if (kind == OPEN) {
 		CHECK(xuiDatePickerIsOpen(picker) && xuiGetFocusWidget(context) == panel);
@@ -213,15 +240,36 @@ static int mutation_failure(xui_context context, xui_widget root, enum mutation 
 			check_start == new_start && check_end == (kind == RANGE ? new_end : new_start));
 	} else if (kind == CLEAR_VALUE) {
 		EXPECT(!xuiDatePickerHasValue(picker) && xuiDatePickerGetText(picker)[0] == '\0');
+	} else if (kind == LIMITS) {
+		EXPECT(xuiDatePickerGetLimitRange(picker, &has_min, &check_min, &has_max, &check_max) == XUI_OK &&
+			has_min && check_min == new_start && has_max && check_max == new_end);
+		EXPECT(xuiDatePickerGetRangeValue(picker, &check_start, &check_end) == XUI_OK &&
+			check_start == new_start && check_end == new_start);
+	} else if (kind == CLEAR_LIMITS) {
+		EXPECT(xuiDatePickerGetLimitRange(picker, &has_min, &check_min, &has_max, &check_max) == XUI_OK &&
+			!has_min && check_min == old_min && !has_max && check_max == old_max);
+	} else if (kind == FORMAT) {
+		EXPECT(strcmp(xuiDatePickerGetFormat(picker), "dd/mm/yyyy hh:nn") == 0);
+	} else if (kind == SEPARATOR) {
+		EXPECT(strcmp(xuiDatePickerGetRangeSeparator(picker), " / ") == 0);
+	} else if (kind == PRECISION) {
+		EXPECT(xuiDatePickerGetShowSecond(picker));
+	} else if (kind == WEEK_START) {
+		EXPECT(xuiDatePickerGetFirstDayOfWeek(picker) == new_week_start);
 	}
 	CHECK(xuiUpdate(context, 0) == XUI_OK);
 	if (kind >= RANGE) {
-		EXPECT(events == 1);
+		const int changes_text = kind != CLEAR_LIMITS && kind != WEEK_START;
+		const int resets_draft = kind <= CLEAR_LIMITS || kind == PRECISION;
+		const int changes_tree = resets_draft || kind == WEEK_START;
+		EXPECT(events.values == changes_text && events.trees == changes_tree);
+		EXPECT(start_hour(panel, &hour) && (resets_draft ? hour.iId != hour_id :
+			(hour.iId == hour_id && hour.sValue && strcmp(hour.sValue, "13") == 0)));
 		xuiClearDamage(context);
-		CHECK(mutate(picker, kind, width, height, new_start, new_end) == XUI_OK);
+		CHECK(mutate(picker, kind, width, height, new_start, new_end, new_week_start) == XUI_OK);
 		EXPECT(!xuiHasDamage(context));
 		CHECK(xuiUpdate(context, 0) == XUI_OK);
-		EXPECT(events == 1);
+		EXPECT(events.values == changes_text && events.trees == changes_tree);
 	}
 	CHECK(xuiDatePickerClose(picker) == XUI_OK && !xuiDatePickerIsOpen(picker));
 	CHECK(xuiGetFocusWidget(context) == picker);
@@ -253,6 +301,6 @@ cleanup:
 int main(void)
 {
 	int failed = 0;
-	for (int kind = -1; kind <= CLEAR_VALUE; ++kind) failed |= run_case(kind);
+	for (int kind = -1; kind <= WEEK_START; ++kind) failed |= run_case(kind);
 	return failed;
 }

@@ -4252,6 +4252,8 @@ XUI_API int xuiDatePickerSetLimitRange(xui_widget pWidget, int bHasMin, xtime tM
 	     (!bHasMin || pData->tMin == tMin) && (!bHasMax || pData->tMax == tMax) ) {
 		return XUI_OK;
 	}
+	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	tOldValue = pData->tValue;
 	tOldStart = pData->tStart;
 	tOldEnd = pData->tEnd;
@@ -4262,10 +4264,9 @@ XUI_API int xuiDatePickerSetLimitRange(xui_widget pWidget, int bHasMin, xtime tM
 	__xuiDatePickerEnsureValue(pData);
 	if ( pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) __xuiDatePickerPrepareDraft(pData);
 	__xuiDatePickerSyncText(pData);
-	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
-	if ( iRet == XUI_OK && (tOldValue != pData->tValue || tOldStart != pData->tStart || tOldEnd != pData->tEnd) )
+	if ( tOldValue != pData->tValue || tOldStart != pData->tStart || tOldEnd != pData->tEnd )
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	return iRet;
+	return XUI_OK;
 }
 
 XUI_API int xuiDatePickerGetLimitRange(xui_widget pWidget, int* pHasMin, xtime* pMin, int* pHasMax, xtime* pMax)
@@ -4284,10 +4285,12 @@ XUI_API int xuiDatePickerClearLimits(xui_widget pWidget)
 	xui_date_picker_data_t* pData = __xuiDatePickerGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !pData->bHasMin && !pData->bHasMax ) return XUI_OK;
+	int iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->bHasMin = 0;
 	pData->bHasMax = 0;
 	if ( pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) __xuiDatePickerPrepareDraft(pData);
-	return __xuiDatePickerInvalidateAll(pWidget, pData);
+	return XUI_OK;
 }
 
 XUI_API int xuiDatePickerSetFormat(xui_widget pWidget, const char* sFormat)
@@ -4305,14 +4308,15 @@ XUI_API int xuiDatePickerSetFormat(xui_widget pWidget, const char* sFormat)
 		pData->bFormatCustom = bNewCustom;
 		return XUI_OK;
 	}
+	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	memcpy(sOldText, pData->sText, sizeof(sOldText));
 	pData->bFormatCustom = bNewCustom;
 	memcpy(pData->sFormat, sNewFormat, sizeof(pData->sFormat));
 	__xuiDatePickerSyncText(pData);
-	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
-	if ( iRet == XUI_OK && strcmp(sOldText, pData->sText) != 0 )
+	if ( strcmp(sOldText, pData->sText) != 0 )
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	return iRet;
+	return XUI_OK;
 }
 
 XUI_API const char* xuiDatePickerGetFormat(xui_widget pWidget)
@@ -4331,13 +4335,14 @@ XUI_API int xuiDatePickerSetRangeSeparator(xui_widget pWidget, const char* sSepa
 	__xuiDatePickerCopyText(sNewSeparator, (int)sizeof(sNewSeparator),
 		(sSeparator != NULL) ? sSeparator : " - ");
 	if ( strcmp(pData->sRangeSeparator, sNewSeparator) == 0 ) return XUI_OK;
+	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	memcpy(sOldText, pData->sText, sizeof(sOldText));
 	memcpy(pData->sRangeSeparator, sNewSeparator, sizeof(pData->sRangeSeparator));
 	__xuiDatePickerSyncText(pData);
-	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
-	if ( iRet == XUI_OK && strcmp(sOldText, pData->sText) != 0 )
+	if ( strcmp(sOldText, pData->sText) != 0 )
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	return iRet;
+	return XUI_OK;
 }
 
 XUI_API const char* xuiDatePickerGetRangeSeparator(xui_widget pWidget)
@@ -4357,16 +4362,17 @@ XUI_API int xuiDatePickerSetShowSecond(xui_widget pWidget, int bShowSecond)
 	if ( pData->bShowSecond == iNewShowSecond ) return XUI_OK;
 	if ( !__xuiDatePickerLimitsValid(pData->iMode, iNewShowSecond, pData->bHasMin, pData->tMin, pData->bHasMax, pData->tMax) )
 		return XUI_ERROR_INVALID_ARGUMENT;
+	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	memcpy(sOldText, pData->sText, sizeof(sOldText));
 	pData->bShowSecond = iNewShowSecond;
 	__xuiDatePickerSyncDefaultFormat(pData);
 	__xuiDatePickerEnsureValue(pData);
 	if ( pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) __xuiDatePickerPrepareDraft(pData);
 	__xuiDatePickerSyncText(pData);
-	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
-	if ( iRet == XUI_OK && strcmp(sOldText, pData->sText) != 0 )
+	if ( strcmp(sOldText, pData->sText) != 0 )
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	return iRet;
+	return XUI_OK;
 }
 
 XUI_API int xuiDatePickerGetShowSecond(xui_widget pWidget)
@@ -4380,8 +4386,12 @@ XUI_API int xuiDatePickerSetFirstDayOfWeek(xui_widget pWidget, int iFirstDayOfWe
 	xui_date_picker_data_t* pData = __xuiDatePickerGetData(pWidget);
 	if ( (pData == NULL) || (iFirstDayOfWeek < 0) || (iFirstDayOfWeek > 6) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iFirstDayOfWeek == iFirstDayOfWeek ) return XUI_OK;
+	int iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->iFirstDayOfWeek = iFirstDayOfWeek;
-	return __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( __xuiDatePickerHasDate(pData->iMode) && pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) )
+		__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+	return XUI_OK;
 }
 
 XUI_API int xuiDatePickerGetFirstDayOfWeek(xui_widget pWidget)
