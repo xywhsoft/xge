@@ -1358,7 +1358,8 @@ static int __xuiInventorySetCurrentInternal(xui_widget pWidget, xui_inventory_gr
 	return XUI_OK;
 }
 
-static int __xuiInventorySelectRange(xui_widget pWidget, xui_inventory_grid_data_t* pData, int iFrom, int iTo, int bNotify)
+static int __xuiInventorySelectRange(xui_widget pWidget, xui_inventory_grid_data_t* pData,
+	int iFrom, int iTo, bool bRevealUnchanged)
 {
 	int iStart;
 	int iEnd;
@@ -1377,7 +1378,7 @@ static int __xuiInventorySelectRange(xui_widget pWidget, xui_inventory_grid_data
 	iStart = (iFrom < iTo) ? iFrom : iTo;
 	iEnd = (iFrom < iTo) ? iTo : iFrom;
 	if ( (pData->iCurrent == iTo) && __xuiInventorySelectionMatchesRange(pData, iStart, iEnd) ) {
-		return XUI_OK;
+		return bRevealUnchanged ? xuiInventoryGridEnsureSlotVisible(pWidget, iTo) : XUI_OK;
 	}
 	iRet = __xuiInventoryPrepareVisualChange(pWidget, pData, iTo);
 	if ( iRet != XUI_OK ) return iRet;
@@ -1391,13 +1392,12 @@ static int __xuiInventorySelectRange(xui_widget pWidget, xui_inventory_grid_data
 	__xuiInventoryIncrementCounter(&pData->iChangeCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
-	if ( bNotify ) {
-		__xuiInventoryNotifySelect(pWidget, pData, iTo);
-	}
+	__xuiInventoryNotifySelect(pWidget, pData, iTo);
 	return XUI_OK;
 }
 
-static int __xuiInventorySelectSlot(xui_widget pWidget, xui_inventory_grid_data_t* pData, int iSlot, uint32_t iModifiers, int bNotify)
+static int __xuiInventorySelectSlot(xui_widget pWidget, xui_inventory_grid_data_t* pData,
+	int iSlot, uint32_t iModifiers, bool bRevealUnchanged)
 {
 	int bCtrl;
 	int bShift;
@@ -1410,11 +1410,14 @@ static int __xuiInventorySelectSlot(xui_widget pWidget, xui_inventory_grid_data_
 		return XUI_OK;
 	}
 	if ( pData->tLayout.iSelectionMode == XUI_INVENTORY_SELECTION_NONE ) {
-		return __xuiInventorySetCurrentInternal(pWidget, pData, iSlot, bNotify);
+		if ( bRevealUnchanged && pData->iCurrent == iSlot ) return xuiInventoryGridEnsureSlotVisible(pWidget, iSlot);
+		return __xuiInventorySetCurrentInternal(pWidget, pData, iSlot, 1);
 	}
 	if ( pData->tLayout.iSelectionMode == XUI_INVENTORY_SELECTION_SINGLE ) {
 		if ( (pData->iCurrent == iSlot) && (pData->iAnchorSlot == iSlot) &&
-		     __xuiInventorySelectionMatchesRange(pData, iSlot, iSlot) ) return XUI_OK;
+		     __xuiInventorySelectionMatchesRange(pData, iSlot, iSlot) ) {
+			return bRevealUnchanged ? xuiInventoryGridEnsureSlotVisible(pWidget, iSlot) : XUI_OK;
+		}
 		iRet = __xuiInventoryPrepareVisualChange(pWidget, pData, iSlot);
 		if ( iRet != XUI_OK ) return iRet;
 		__xuiInventoryClearSelectionData(pData);
@@ -1424,16 +1427,18 @@ static int __xuiInventorySelectSlot(xui_widget pWidget, xui_inventory_grid_data_
 		__xuiInventoryIncrementCounter(&pData->iChangeCount);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
-		if ( bNotify ) __xuiInventoryNotifySelect(pWidget, pData, iSlot);
+		__xuiInventoryNotifySelect(pWidget, pData, iSlot);
 		return XUI_OK;
 	}
 	bCtrl = ((iModifiers & XUI_MOD_CTRL) != 0);
 	bShift = ((iModifiers & XUI_MOD_SHIFT) != 0);
 	if ( bShift && (pData->iAnchorSlot >= 0) ) {
-		return __xuiInventorySelectRange(pWidget, pData, pData->iAnchorSlot, iSlot, bNotify);
+		return __xuiInventorySelectRange(pWidget, pData, pData->iAnchorSlot, iSlot, bRevealUnchanged);
 	}
 	if ( !bCtrl && (pData->iCurrent == iSlot) && (pData->iAnchorSlot == iSlot) &&
-	     __xuiInventorySelectionMatchesRange(pData, iSlot, iSlot) ) return XUI_OK;
+	     __xuiInventorySelectionMatchesRange(pData, iSlot, iSlot) ) {
+		return bRevealUnchanged ? xuiInventoryGridEnsureSlotVisible(pWidget, iSlot) : XUI_OK;
+	}
 	iRet = __xuiInventoryPrepareVisualChange(pWidget, pData, iSlot);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bCtrl ) {
@@ -1451,7 +1456,7 @@ static int __xuiInventorySelectSlot(xui_widget pWidget, xui_inventory_grid_data_
 	__xuiInventoryIncrementCounter(&pData->iChangeCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
-	if ( bNotify ) __xuiInventoryNotifySelect(pWidget, pData, iSlot);
+	__xuiInventoryNotifySelect(pWidget, pData, iSlot);
 	return XUI_OK;
 }
 
@@ -2543,7 +2548,7 @@ static int __xuiInventoryPointerDown(xui_widget pWidget, xui_inventory_grid_data
 			return (iCleanupRet != XUI_OK) ? iCleanupRet : iRet;
 		}
 		if ( tHit.iSlot >= 0 ) {
-			iRet = __xuiInventorySelectSlot(pWidget, pData, tHit.iSlot, pEvent->iModifiers, 1);
+			iRet = __xuiInventorySelectSlot(pWidget, pData, tHit.iSlot, pEvent->iModifiers, false);
 			if ( iRet != XUI_OK ) {
 				iCleanupRet = __xuiInventoryCancelPointer(pWidget, pData, 1);
 				return (iCleanupRet != XUI_OK) ? iCleanupRet : iRet;
@@ -2576,7 +2581,7 @@ static int __xuiInventoryPointerDown(xui_widget pWidget, xui_inventory_grid_data
 		iRet = __xuiInventoryHitWorld(pWidget, pData, pEvent->fX, pEvent->fY, true, &tHit);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( tHit.iSlot >= 0 ) {
-			iRet = __xuiInventorySelectSlot(pWidget, pData, tHit.iSlot, 0, 1);
+			iRet = __xuiInventorySelectSlot(pWidget, pData, tHit.iSlot, 0, false);
 			if ( iRet != XUI_OK ) return iRet;
 			if ( !__xuiInventoryDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 		}
@@ -2698,7 +2703,7 @@ static int __xuiInventoryContextMenu(xui_widget pWidget, xui_inventory_grid_data
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( (tHit.iSlot >= 0) && !__xuiInventorySelected(&pData->arrSlots[tHit.iSlot]) ) {
-		iRet = __xuiInventorySelectSlot(pWidget, pData, tHit.iSlot, 0, 1);
+		iRet = __xuiInventorySelectSlot(pWidget, pData, tHit.iSlot, 0, false);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiInventoryDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 		if ( !__xuiInventoryCanInteract(pWidget) ) {
@@ -2750,15 +2755,16 @@ static int __xuiInventoryMoveKeyboard(xui_widget pWidget, xui_inventory_grid_dat
 	int iSlot, uint32_t iModifiers)
 {
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	/* Navigation can reveal the current slot even after scrolling without changing selection. */
 	if ( pData->tLayout.iSelectionMode == XUI_INVENTORY_SELECTION_MULTI ) {
 		if ( (iModifiers & XUI_MOD_SHIFT) != 0u && pData->iAnchorSlot >= 0 ) {
-			return __xuiInventorySelectRange(pWidget, pData, pData->iAnchorSlot, iSlot, 1);
+			return __xuiInventorySelectRange(pWidget, pData, pData->iAnchorSlot, iSlot, true);
 		}
 		if ( (iModifiers & XUI_MOD_CTRL) != 0u ) {
 			return __xuiInventoryMoveFocus(pWidget, pData, iSlot);
 		}
 	}
-	return __xuiInventorySelectSlot(pWidget, pData, iSlot, 0u, 1);
+	return __xuiInventorySelectSlot(pWidget, pData, iSlot, 0u, true);
 }
 
 static int __xuiInventorySelectAll(xui_widget pWidget, xui_inventory_grid_data_t* pData, int bNotify)
@@ -2932,7 +2938,7 @@ static int __xuiInventoryGamepadSetTarget(xui_widget pWidget, xui_inventory_grid
 		iModifiers = 0u;
 	}
 	if ( (pData->tGamepadProfile.iFlags & XUI_INVENTORY_GAMEPAD_SELECT_ON_MOVE) != 0u ) {
-		return __xuiInventorySelectSlot(pWidget, pData, iTarget, iModifiers, 1);
+		return __xuiInventorySelectSlot(pWidget, pData, iTarget, iModifiers, false);
 	}
 	return __xuiInventorySetCurrentInternal(pWidget, pData, iTarget, 1);
 }
@@ -3036,7 +3042,7 @@ static int __xuiInventoryGamepadOpenContext(xui_widget pWidget, xui_inventory_gr
 		return XUI_OK;
 	}
 	if ( !__xuiInventorySelected(&pData->arrSlots[iSlot]) ) {
-		iRet = __xuiInventorySelectSlot(pWidget, pData, iSlot, 0u, 1);
+		iRet = __xuiInventorySelectSlot(pWidget, pData, iSlot, 0u, false);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiInventoryDataAlive(pWidget, pData) ) return XUI_OK;
 		if ( !__xuiInventoryCanInteract(pWidget) ) return XUI_OK;
@@ -3114,7 +3120,7 @@ static int __xuiInventoryKeyDown(xui_widget pWidget, xui_inventory_grid_data_t* 
 			if ( pEvent->iKey == XUI_KEY_SPACE &&
 			     (pEvent->iModifiers & XUI_MOD_CTRL) != 0u &&
 			     pData->tLayout.iSelectionMode == XUI_INVENTORY_SELECTION_MULTI ) {
-				iRet = __xuiInventorySelectSlot(pWidget, pData, pData->iCurrent, XUI_MOD_CTRL, 1);
+				iRet = __xuiInventorySelectSlot(pWidget, pData, pData->iCurrent, XUI_MOD_CTRL, false);
 				return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 			}
 			__xuiInventoryNotifyActivate(pWidget, pData, pData->iCurrent, XUI_POINTER_BUTTON_LEFT);
@@ -3825,7 +3831,7 @@ static int __xuiInventoryAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 				return XUI_ERROR_INVALID_STATE;
 			}
 		}
-		return __xuiInventorySelectSlot(pWidget, pData, iSlot, 0u, 1);
+		return __xuiInventorySelectSlot(pWidget, pData, iSlot, 0u, false);
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_ACTIVATE ) {
 		__xuiInventoryNotifyActivate(pWidget, pData, iSlot, XUI_POINTER_BUTTON_LEFT);
