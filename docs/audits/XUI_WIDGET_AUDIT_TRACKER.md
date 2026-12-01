@@ -38,7 +38,7 @@
 | `DOCUMENT_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `document_audit`, `document_view_portability`, `document_renderer`, `document_accessible_text` |
 | `DOCUMENT_EDITOR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十四批表格编辑树节点展开与滚动同步) | `document_audit`, `document_editor`, `build_document_editor_suite.py`, `document_native_clipboard`, `native_accessibility_xge` |
 | `BREADCRUMB` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `breadcrumb`, `chart_breadcrumb_keyboard` |
-| `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十三批原生进度通知编辑视口与回调故障) | `panel`, `panel_font_failure`, `style_containers`, `callback_lifetime` |
+| `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十六批运行时默认字体继承) | `panel`, `panel_font_failure`, `style_containers`, `callback_lifetime`, `default_font_controls` |
 | `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `canvas`, `scroll_frame`, `scroll_pixel`, `state_event` |
 | `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `page`, `carousel`, `native_accessibility` |
 | `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `carousel`, `native_accessibility` |
