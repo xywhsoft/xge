@@ -241,6 +241,9 @@ typedef struct xui_table_view_data_t {
 	uint32_t iPickerBackgroundColor;
 	uint32_t iPickerBorderColor;
 	uint32_t iPreparedStyleHash;
+	xui_rect_t tPreparedHeaderRect;
+	float fPreparedOffsetX;
+	float fPreparedOffsetY;
 	int bPaintStylePrepared;
 	char sAccessibleName[256];
 	xui_table_view_paint_adapter_t tPaintAdapter;
@@ -1351,33 +1354,16 @@ static int __xuiTableViewPointInVisibleWidget(xui_widget pWidget, xui_rect_t tWo
 	return __xuiTableViewPointInRect(xuiInternalWidgetVisibleWorldRect(pWidget, tWorld), fX, fY);
 }
 
-static xui_rect_t __xuiTableViewFrameRect(xui_widget pWidget, const xui_table_view_data_t* pData)
-{
-	xui_rect_t tRect;
-	xui_rect_t tFrame;
-	float fBorder;
-
-	tRect = xuiWidgetGetRect(pWidget);
-	fBorder = (pData != NULL) ? pData->fBorderWidth : 1.0f;
-	tFrame.fX = fBorder;
-	tFrame.fY = fBorder + ((pData != NULL) ? pData->fHeaderHeight : XUI_TABLE_VIEW_DEFAULT_HEADER_HEIGHT);
-	tFrame.fW = tRect.fW - fBorder * 2.0f;
-	tFrame.fH = tRect.fH - fBorder * 2.0f - ((pData != NULL) ? pData->fHeaderHeight : XUI_TABLE_VIEW_DEFAULT_HEADER_HEIGHT);
-	if ( tFrame.fW < 0.0f ) tFrame.fW = 0.0f;
-	if ( tFrame.fH < 0.0f ) tFrame.fH = 0.0f;
-	return tFrame;
-}
-
 static xui_rect_t __xuiTableViewViewportRectLocal(xui_widget pWidget, xui_table_view_data_t* pData)
 {
 	xui_rect_t tFrame;
 	xui_rect_t tViewport;
 
-	if ( (pWidget == NULL) || (pData == NULL) || (pData->pFrame == NULL) ) {
+	if ( (pWidget == NULL) || (pData == NULL) || (pData->pFrame == NULL) || (pData->pViewport == NULL) ) {
 		return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
 	}
 	tFrame = xuiWidgetGetRect(pData->pFrame);
-	tViewport = xuiScrollFrameGetViewportRect(pData->pFrame);
+	tViewport = xuiWidgetGetRect(pData->pViewport);
 	tViewport.fX += tFrame.fX;
 	tViewport.fY += tFrame.fY;
 	return tViewport;
@@ -1386,21 +1372,13 @@ static xui_rect_t __xuiTableViewViewportRectLocal(xui_widget pWidget, xui_table_
 static xui_rect_t __xuiTableViewHeaderRect(xui_widget pWidget, xui_table_view_data_t* pData)
 {
 	xui_rect_t tViewport;
-	xui_rect_t tRect;
-	float fBorder;
 
-	if ( (pWidget == NULL) || (pData == NULL) ) {
+	if ( (pWidget == NULL) || (pData == NULL) || (pData->pViewport == NULL) ) {
 		return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
 	}
 	tViewport = __xuiTableViewViewportRectLocal(pWidget, pData);
-	tRect = xuiWidgetGetRect(pWidget);
-	fBorder = pData->fBorderWidth;
-	if ( tViewport.fW <= 0.0f ) {
-		tViewport.fX = fBorder;
-		tViewport.fW = __xuiTableViewMaxFloat(0.0f, tRect.fW - fBorder * 2.0f);
-	}
-	tViewport.fY = fBorder;
-	tViewport.fH = pData->fHeaderHeight;
+	tViewport.fH = xuiInternalSnapSize(pData->fHeaderHeight);
+	tViewport.fY -= tViewport.fH;
 	return tViewport;
 }
 
@@ -2172,7 +2150,6 @@ static int __xuiTableViewApplyFrameStyle(xui_widget pWidget, xui_table_view_data
 	xui_table_view_data_t tResolved;
 	int iRet;
 
-	(void)pWidget;
 	if ( (pData == NULL) || (pData->pFrame == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -2181,7 +2158,6 @@ static int __xuiTableViewApplyFrameStyle(xui_widget pWidget, xui_table_view_data
 	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetWheelStep(pData->pFrame, pData->fDefaultRowHeight * 3.0f);
 	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetContentDragEnabled(pData->pFrame, 0);
 	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetCornerMode(pData->pFrame, XUI_SCROLL_FRAME_CORNER_AUTO);
-	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetMetrics(pData->pFrame, 8.0f, 18.0f, 0.0f);
 	__xuiTableViewResolve(pWidget, pData, &tResolved);
 	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetColors(pData->pFrame, tResolved.iBarColor, tResolved.iThumbColor, tResolved.iScrollbarHoverColor, tResolved.iScrollbarActiveColor, tResolved.iScrollbarFocusColor, tResolved.iScrollbarDisabledColor);
 	return iRet;
@@ -2726,6 +2702,11 @@ static int __xuiTableViewPrepare(xui_widget pWidget, void* pUser)
 	     !__xuiTableViewDimensionsValid(pData->arrColumns, pData->iColumnCount,
 	      tResolved.fDefaultColumnWidth, pData->arrRowPrefix, pData->iRowStateCount,
 	      pData->iRowCount, tResolved.fDefaultRowHeight) ) return XUI_ERROR_INVALID_ARGUMENT;
+	/* The Context dirties the host, but the rows are retained by the viewport. */
+	if ( pData->pFont == NULL && (pWidget->iDirtyFlags & XUI_WIDGET_DIRTY_LAYOUT) != 0 ) {
+		iRet = xuiInternalWidgetInvalidatePaintIfNeeded(pData->pViewport);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	fOldDefaultColumnWidth = pData->fDefaultColumnWidth;
 	fOldDefaultRowHeight = pData->fDefaultRowHeight;
 	fOldHeaderHeight = pData->fHeaderHeight;
@@ -2761,30 +2742,41 @@ static int __xuiTableViewPrepare(xui_widget pWidget, void* pUser)
 	return XUI_OK;
 }
 
-static int __xuiTableViewLayoutComplete(xui_widget pWidget, xui_rect_t tContentRect, void* pUser)
-{
-	xui_table_view_data_t* pData;
-	int iRet;
-	(void)tContentRect;
-	pData = (xui_table_view_data_t*)pUser;
-	if ( (pWidget == NULL) || (pData == NULL) || (pData->pFrame == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiTableViewUpdateContentSize(pWidget, pData);
-	return iRet;
-}
-
 static int __xuiTableViewPreparePaint(xui_widget pWidget)
 {
 	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
-	xui_table_view_data_t tResolved;
+	xui_rect_t tHeader;
+	float fOffsetX = 0.0f, fOffsetY = 0.0f;
+	uint32_t iStyleHash;
+	int bStyleChanged, bOffsetXChanged;
 	int iRet;
 	if ( pData == NULL || pData->pFrame == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->bPaintStylePrepared && pData->iPreparedStyleHash == xuiWidgetGetStyleHash(pWidget) ) return XUI_OK;
-	__xuiTableViewResolve(pWidget, pData, &tResolved);
-	iRet = xuiScrollFrameSetColors(pData->pFrame, tResolved.iBarColor, tResolved.iThumbColor, tResolved.iScrollbarHoverColor, tResolved.iScrollbarActiveColor, tResolved.iScrollbarFocusColor, tResolved.iScrollbarDisabledColor);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalWidgetInvalidatePaintIfNeeded(pData->pViewport);
-	if ( iRet != XUI_OK ) return iRet;
-	pData->iPreparedStyleHash = xuiWidgetGetStyleHash(pWidget);
+	iStyleHash = xuiWidgetGetStyleHash(pWidget);
+	bStyleChanged = !pData->bPaintStylePrepared || pData->iPreparedStyleHash != iStyleHash;
+	tHeader = __xuiTableViewHeaderRect(pWidget, pData);
+	(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY);
+	bOffsetXChanged = fOffsetX != pData->fPreparedOffsetX;
+	if ( bStyleChanged ) {
+		xui_table_view_data_t tResolved;
+		__xuiTableViewResolve(pWidget, pData, &tResolved);
+		iRet = xuiScrollFrameSetColors(pData->pFrame, tResolved.iBarColor, tResolved.iThumbColor, tResolved.iScrollbarHoverColor, tResolved.iScrollbarActiveColor, tResolved.iScrollbarFocusColor, tResolved.iScrollbarDisabledColor);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	/* Child arrangement can move the header edge or clamp scrolling without a change callback. */
+	if ( bOffsetXChanged || tHeader.fX != pData->tPreparedHeaderRect.fX ||
+	     tHeader.fY != pData->tPreparedHeaderRect.fY || tHeader.fW != pData->tPreparedHeaderRect.fW ||
+	     tHeader.fH != pData->tPreparedHeaderRect.fH ) {
+		iRet = xuiInternalWidgetInvalidatePaintIfNeeded(pWidget);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	if ( bStyleChanged || bOffsetXChanged || fOffsetY != pData->fPreparedOffsetY ) {
+		iRet = xuiInternalWidgetInvalidatePaintIfNeeded(pData->pViewport);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	pData->tPreparedHeaderRect = tHeader;
+	pData->fPreparedOffsetX = fOffsetX;
+	pData->fPreparedOffsetY = fOffsetY;
+	pData->iPreparedStyleHash = iStyleHash;
 	pData->bPaintStylePrepared = 1;
 	return XUI_OK;
 }
@@ -2829,8 +2821,8 @@ static int __xuiTableViewCacheRenderOperation(xui_widget pWidget, xui_draw_conte
 	tRect = xuiInternalSnapRect(tRect);
 	iRet = __xuiTableViewDrawFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
-	tHeader = __xuiTableViewHeaderRect(pWidget, &tResolved);
-	if ( tHeader.fH > 0.0f ) {
+	tHeader = __xuiTableViewHeaderRect(pWidget, pData);
+	if ( tHeader.fW > 0 && tHeader.fH > 0 ) {
 		iRet = __xuiTableViewDrawFill(pProxy, pDraw, tHeader, tResolved.iHeaderColor);
 		if ( iRet != XUI_OK ) return iRet;
 		fOffsetX = 0.0f;
@@ -3733,7 +3725,6 @@ XUI_API xui_widget_type xuiTableViewGetType(xui_context pContext)
 	tDesc.onDestroy = __xuiTableViewDestroy;
 	tDesc.onContentMeasure = __xuiTableViewContentMeasure;
 	tDesc.onLayoutPrepare = __xuiTableViewPrepare;
-	tDesc.onLayoutComplete = __xuiTableViewLayoutComplete;
 	tDesc.onCacheRender = __xuiTableViewCacheRender;
 	tDesc.onQueryCursor = __xuiTableViewQueryCursor;
 	__xuiTableViewDefaultLayout(&tLayout);
@@ -3748,6 +3739,7 @@ XUI_API xui_widget_type xuiTableViewGetType(xui_context pContext)
 	pType->onPreparePaint = __xuiTableViewPreparePaint;
 	    static const size_t fontOffsets[]={offsetof(xui_table_view_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     return pType;
 }
 

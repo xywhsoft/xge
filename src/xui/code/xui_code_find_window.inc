@@ -437,31 +437,13 @@ static float __xuiCodeFindStackHeight(xui_widget widget)
     return h;
 }
 
-static int __xuiCodeFindWindowSyncResultFont(xui_code_find_window_t* ui, xui_font override, xui_font inherited)
-{
-    xui_font font=override!=NULL ? override:inherited;
-    if(override==NULL && ui->pLayoutResultFont!=font) {
-        /* TableView's header and viewport cache separately. Do not refresh the adapter. */
-        const uint32_t flags=XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-        int result=xuiWidgetInvalidate(ui->pFindResultList,flags);
-        if(result==XUI_OK)
-            result=xuiWidgetInvalidate(xuiTableViewGetViewportWidget(ui->pFindResultList),flags);
-        if(result!=XUI_OK)return result;
-    }
-    ui->pLayoutResultFont=font;
-    return XUI_OK;
-}
-
 static int __xuiCodeEditFindWindowLayout(xui_widget owner,int replace)
 {
     xui_code_find_window_t* ui=__xuiCodeFindWindowGetData(owner);
     if(!ui || !ui->pFindWindow || !ui->pBody)return XUI_ERROR_INVALID_ARGUMENT;
     xui_context context=xuiWidgetGetContext(owner);
     xui_font font=xuiWindowGetFont(ui->pFindWindow);
-    xui_font resultFont=xuiTableViewGetFont(ui->pFindResultList);
-    xui_font inherited=(font==NULL || resultFont==NULL) ? xuiGetDefaultFont(context):NULL;
-    int result=__xuiCodeFindWindowSyncResultFont(ui,resultFont,inherited);
-    if(result!=XUI_OK)return result;
+    int result;
     xui_rect_t root=xuiWidgetGetWorldRect(xuiGetRootWidget(context)),r=xuiWidgetGetRect(ui->pFindWindow);
     float maxW=fmaxf(1,root.fW-16),maxH=fmaxf(1,root.fH-16);
     if(r.fW>maxW)r.fW=maxW;
@@ -472,7 +454,7 @@ static int __xuiCodeEditFindWindowLayout(xui_widget owner,int replace)
     if(r.fY<0)r.fY=0;
     xui_rect_t old=xuiWidgetGetRect(ui->pFindWindow);
     if(memcmp(&r,&old,sizeof(r))!=0)(void)xuiWidgetSetRect(ui->pFindWindow,r);
-    if(font==NULL)font=inherited;
+    if(font==NULL)font=xuiGetDefaultFont(context);
     if(ui->fLayoutWidth==r.fW && ui->fLayoutHeight==r.fH && ui->pLayoutFont==font && ui->iLayoutReplace==replace)return XUI_OK;
     float height=28,width=112;
     xui_widget buttons[]={ui->pFindPrevButton,ui->pFindNextButton,ui->pFindAllButton,ui->pReplaceButton,ui->pReplaceAllButton,ui->pCloseButton};

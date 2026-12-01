@@ -87,7 +87,7 @@ typedef struct xui_code_find_window_t {
 	char sFindResultPreview[160];
 	xui_widget pBody,pScroll,pFooter,pRows[5],pCloseButton;
 	float fLayoutWidth,fLayoutHeight;
-	xui_font pLayoutFont, pLayoutResultFont;
+	xui_font pLayoutFont;
 	int iLayoutReplace;
 	xui_widget pFindWindow;
 	xui_widget pFindInput;
