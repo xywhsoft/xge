@@ -891,7 +891,9 @@ static int __xuiPageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 		iRet = __xuiPageDrawRectFill(pProxy, pDraw, (xui_rect_t){pData->arrItems[i].tRect.fX, tGroup.fY, 1.0f, tGroup.fH}, tResolved.iBorderColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && ((iStateId & XUI_WIDGET_STATE_DISABLED) == 0) ) {
+	/* Hover and active win the cache state, but do not clear keyboard focus. */
+	if ( ((iStateId & XUI_WIDGET_STATE_DISABLED) == 0) &&
+	     ((xuiWidgetGetInputState(pWidget) & XUI_WIDGET_STATE_FOCUS) != 0) ) {
 		iRet = __xuiPageDrawRectStroke(pProxy, pDraw, tGroup, 1.0f, tResolved.iFocusColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
