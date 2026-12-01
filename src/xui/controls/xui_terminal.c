@@ -394,6 +394,7 @@ typedef struct xui_terminal_data_t {
 	int iActivePointerType;
 	int iCursorStyle;
 	int bLastCaretBlinkVisible;
+	int iMenuFontMode; /* -1 retries a failed sync; 0 inherits; 1 overrides. */
 	int bBracketedPaste;
 	int bLigaturesEnabled;
 	int bImeActive;
@@ -5963,7 +5964,8 @@ static int __xuiTerminalInitMenu(xui_widget pWidget, xui_terminal_data_t* pData)
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.pOwner = pWidget;
-	tDesc.pFont = pData->pFont;
+	tDesc.pFont = pData->pBaseFont;
+	pData->iMenuFontMode = tDesc.pFont != NULL;
 	iRet = xuiInternalMenuCreatePart(pWidget,&pData->pMenu,&tDesc);
 	if ( iRet != XUI_OK ) {
 		pData->pMenu = NULL;
@@ -6011,23 +6013,25 @@ static int __xuiTerminalStyleFloat(xui_widget pWidget, const char* sName, float*
 	return 0;
 }
 
-static xui_font __xuiTerminalStyleFont(xui_widget pWidget, xui_font pBaseFont)
+static xui_font __xuiTerminalBaseFont(xui_widget pWidget, const xui_terminal_data_t* pData)
+{
+	return pData->pBaseFont != NULL ? pData->pBaseFont : xuiGetDefaultFont(pWidget->pContext);
+}
+
+static xui_font __xuiTerminalStyleFont(xui_widget pWidget)
 {
 	xui_style_property_t tProperty;
-	xui_font pFont;
 	int iRet;
 
-	if ( pWidget == NULL ) return pBaseFont;
 	memset(&tProperty, 0, sizeof(tProperty));
 	tProperty.iSize = sizeof(tProperty);
 	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
 	if ( (iRet == XUI_OK) &&
 	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
 	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) return pFont;
+		return xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
 	}
-	return pBaseFont;
+	return NULL;
 }
 
 static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* pData)
@@ -6046,11 +6050,17 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 	uint32_t iOldDisabledFocus;
 	uint32_t iOldLink;
 	xui_font pOldFont;
+	xui_font pStyleFont;
+	xui_font pMenuFont;
+	xui_font pSelectedFont;
+	xui_font_slot_update_t fontUpdate = {0};
 	float fOldCellWidth;
 	float fOldCellHeight;
 	float fOldCursorHeight;
 	float fOldPadding;
 	char sName[64];
+	int iMenuFontMode;
+	int iRet;
 	int i;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) return;
@@ -6070,12 +6080,17 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 	fOldCursorHeight = pData->fCursorHeight;
 	fOldPadding = pData->fPadding;
 
-    xui_font selectedFont=__xuiTerminalStyleFont(pWidget,(pData->pBaseFont!=NULL) ? pData->pBaseFont:xuiGetDefaultFont(pWidget->pContext));
-    xui_font_slot_update_t fontUpdate={0};
-    if(selectedFont!=pData->pFont){
-        int fontStatus=xuiInternalFontSlotBegin(pWidget->pContext,&pData->pFont,selectedFont,pWidget->bTypeInitialized!=0,&fontUpdate);
-        if(fontStatus!=XUI_OK){xuiInternalContextRecordFailure(pWidget->pContext,fontStatus);return;}
-    }
+	pStyleFont = __xuiTerminalStyleFont(pWidget);
+	pMenuFont = pStyleFont != NULL ? pStyleFont : pData->pBaseFont;
+	pSelectedFont = pStyleFont != NULL ? pStyleFont : __xuiTerminalBaseFont(pWidget, pData);
+	if ( pSelectedFont != pOldFont ) {
+		iRet = xuiInternalFontSlotBegin(pWidget->pContext, &pData->pFont, pSelectedFont,
+			pWidget->bTypeInitialized != 0, &fontUpdate);
+		if ( iRet != XUI_OK ) {
+			xuiInternalContextRecordFailure(pWidget->pContext, iRet);
+			return;
+		}
+	}
 	pData->iBackgroundColor = pData->iBaseBackgroundColor;
 	pData->iForegroundColor = pData->iBaseForegroundColor;
 	pData->iCursorColor = pData->iBaseCursorColor;
@@ -6141,8 +6156,13 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 	if ( pData->fCursorHeight < 1.0f ) pData->fCursorHeight = 1.0f;
 	pData->fCursorHeight = (float)xuiInternalSnapSize(pData->fCursorHeight);
 
-	if ( (pData->pMenu != NULL) && (pOldFont != pData->pFont) ) {
-		(void)xuiMenuSetFont(pData->pMenu, pData->pFont);
+	/* The menu can inherit the context directly unless Terminal supplies an override. */
+	iMenuFontMode = pMenuFont != NULL;
+	if ( pData->pMenu != NULL && (pData->iMenuFontMode != iMenuFontMode ||
+	     (iMenuFontMode && pOldFont != pData->pFont)) ) {
+		iRet = xuiMenuSetFont(pData->pMenu, pMenuFont);
+		pData->iMenuFontMode = iRet == XUI_OK ? iMenuFontMode : -1;
+		if ( iRet != XUI_OK ) xuiInternalContextRecordFailure(pWidget->pContext, iRet);
 	}
 	if ( (pOldFont != pData->pFont) ||
 	     (fOldCellWidth != pData->fCellWidth) ||
@@ -6161,7 +6181,7 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 	     (memcmp(arrOldPalette, pData->arrPalette, sizeof(arrOldPalette)) != 0) ) {
 		__xuiTerminalMarkFullCacheDirty(pData);
 	}
-    (void)xuiInternalFontSlotEnd(&fontUpdate,true,XUI_OK);
+	(void)xuiInternalFontSlotEnd(&fontUpdate, true, XUI_OK);
 }
 
 static int __xuiTerminalContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
@@ -6798,7 +6818,6 @@ static int __xuiTerminalInit(xui_widget pWidget, void* pTypeData, const void* pC
 {
 	xui_terminal_data_t* pData;
 	const xui_terminal_desc_t* pDesc;
-	xui_context pContext;
 	int iRet;
 	int iColumns;
 	int iRows;
@@ -6810,8 +6829,7 @@ static int __xuiTerminalInit(xui_widget pWidget, void* pTypeData, const void* pC
 	memset(pData, 0, sizeof(*pData));
 	pData->bLastCaretBlinkVisible = -1;
 	pData->iActivePointerType = XUI_POINTER_TYPE_MOUSE;
-	pContext = xuiWidgetGetContext(pWidget);
-	pData->pBaseFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pData->pBaseFont = pDesc != NULL ? pDesc->pFont : NULL;
 	pData->pFont = pData->pBaseFont;
 	pData->iBaseBackgroundColor = (pDesc != NULL && pDesc->iBackgroundColor != 0u) ? pDesc->iBackgroundColor : XUI_COLOR_RGBA(18, 24, 32, 255);
 	pData->iBaseForegroundColor = (pDesc != NULL && pDesc->iForegroundColor != 0u) ? pDesc->iForegroundColor : XUI_COLOR_RGBA(220, 230, 240, 255);
@@ -7011,9 +7029,13 @@ XUI_API xui_widget_type xuiTerminalGetType(xui_context pContext)
 	iRet = xuiWidgetRegisterType(pContext, &pType, &tDesc);
 	if ( iRet != XUI_OK ) return NULL;
 	__xuiTerminalRegisterStyleProperties(pContext, pType);
-	    static const size_t fontOffsets[]={offsetof(xui_terminal_data_t,pBaseFont),offsetof(xui_terminal_data_t,pFont)};
-    pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
-    return pType;
+	static const size_t fontOffsets[] = {
+		offsetof(xui_terminal_data_t, pBaseFont), offsetof(xui_terminal_data_t, pFont)
+	};
+	pType->pFontOffsets = fontOffsets;
+	pType->iFontSlotCount = sizeof(fontOffsets) / sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
+	return pType;
 }
 
 XUI_API int xuiTerminalCreate(xui_context pContext, xui_widget* ppWidget, const xui_terminal_desc_t* pDesc)
@@ -7237,7 +7259,7 @@ XUI_API int xuiTerminalSetFont(xui_widget pWidget, xui_font pFont)
 XUI_API xui_font xuiTerminalGetFont(xui_widget pWidget)
 {
 	xui_terminal_data_t* pData = __xuiTerminalGetData(pWidget);
-	return (pData != NULL) ? pData->pBaseFont : NULL;
+	return pData != NULL ? __xuiTerminalBaseFont(pWidget, pData) : NULL;
 }
 
 XUI_API int xuiTerminalSetMetrics(xui_widget pWidget, float fCellWidth, float fCellHeight, float fPadding)
@@ -7361,6 +7383,7 @@ XUI_API int xuiTerminalFit(xui_widget pWidget)
 	iColumns = (fColumns <= 1.0) ? 1 : ((fColumns >= 1000.0) ? 1000 : (int)fColumns);
 	iRows = (fRows <= 1.0) ? 1 : ((fRows >= 1000.0) ? 1000 : (int)fRows);
 	if ( iColumns == pData->iColumns && iRows == pData->iRows ) {
+		__xuiTerminalSyncScrollModel(pWidget, pData);
 		xuiInternalOperationLeave(pContext);
 		return XUI_OK;
 	}
