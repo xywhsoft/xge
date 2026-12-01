@@ -1237,7 +1237,6 @@ static int __xuiBreadcrumbInit(xui_widget pWidget, void* pTypeData, const void* 
 		iRet = __xuiBreadcrumbStringSet(&pData->sSeparator, "/");
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( pData->pFont == NULL ) pData->pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	iRet = __xuiBreadcrumbSyncFocus(pWidget, pData,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet == XUI_OK ) iRet = __xuiBreadcrumbInitEvents(pWidget);
@@ -1379,6 +1378,7 @@ XUI_API xui_widget_type xuiBreadcrumbGetType(xui_context pContext)
 	__xuiBreadcrumbRegisterStyleProperties(pContext, pType);
 	    static const size_t fontOffsets[]={offsetof(xui_breadcrumb_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
 
 	    static const size_t surfaceOffsets[]={offsetof(xui_breadcrumb_data_t,pSeparatorIcon)};
     pType->pSurfaceOffsets=surfaceOffsets;pType->iSurfaceSlotCount=sizeof(surfaceOffsets)/sizeof(surfaceOffsets[0]);
@@ -1690,7 +1690,8 @@ XUI_API xui_font xuiBreadcrumbGetFont(xui_widget pWidget)
 	xui_breadcrumb_data_t* pData;
 
 	pData = __xuiBreadcrumbGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	if ( pData == NULL ) return NULL;
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 XUI_API int xuiBreadcrumbSetTextColors(xui_widget pWidget, uint32_t iNormal, uint32_t iHover, uint32_t iActive, uint32_t iDisabled)

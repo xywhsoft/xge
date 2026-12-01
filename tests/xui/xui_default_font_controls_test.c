@@ -163,6 +163,79 @@ cleanup:
 	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
 }
 
+static void breadcrumb_font_case(void)
+{
+	static const xui_breadcrumb_item_t items[] = {
+		{.sText = "inherited font", .bClickable = 1}, {.sText = "Second folder", .bClickable = 1}
+	};
+	const xui_breadcrumb_desc_t desc = {.iSize = sizeof(desc), .pItems = items, .iItemCount = 2};
+	const xui_style_property_t style = {.iSize = sizeof(style), .sName = "font.name",
+		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_STRING,
+			.sText = "breadcrumb-override"}};
+	pixel_fixture_t f;
+	xui_widget trail = NULL;
+	xui_font large = NULL;
+	xui_theme_t theme = {.iSize = sizeof(theme)};
+	xui_rect_t initial_first, initial_second, initial_separator;
+	int before = g_failures;
+	if ( !pixel_init_proxy(&f, configure) ) {
+		PIXEL_CHECK(0 && "breadcrumb font fixture");
+		goto cleanup;
+	}
+	PIXEL_CHECK(f.proxy.tProxy.fontLoadMemory(&f.proxy.tProxy, &large, "large", 5, 30,
+		XUI_FONT_FORMAT_TTF) == XUI_OK && large);
+	PIXEL_CHECK(xuiBreadcrumbCreate(f.context, &trail, &desc) == XUI_OK && trail);
+	if ( !large || !trail ) goto cleanup;
+	PIXEL_CHECK(xuiWidgetSetRect(trail, (xui_rect_t){10, 10, 460, 44}) == XUI_OK &&
+		xuiWidgetAddChild(f.root, trail) == XUI_OK);
+	observed[0] = NULL;
+	PIXEL_CHECK(xuiLayout(f.context) == XUI_OK && xuiRenderPrepare(f.context) == XUI_OK);
+	PIXEL_CHECK(observed[0] == f.font && xuiBreadcrumbGetFont(trail) == f.font);
+	initial_first = xuiBreadcrumbGetItemRect(trail, 0);
+	initial_second = xuiBreadcrumbGetItemRect(trail, 1);
+	initial_separator = xuiBreadcrumbGetSeparatorRect(trail, 0);
+	PIXEL_CHECK(initial_first.fW > 0 && initial_separator.fW > 0);
+
+	observed[0] = NULL;
+	PIXEL_CHECK(xuiSetDefaultFont(f.context, large) == XUI_OK && xuiLayout(f.context) == XUI_OK &&
+		xuiRenderPrepare(f.context) == XUI_OK);
+	PIXEL_CHECK(observed[0] == large && xuiBreadcrumbGetFont(trail) == large);
+	PIXEL_CHECK(xuiBreadcrumbGetItemRect(trail, 0).fW > initial_first.fW &&
+		xuiBreadcrumbGetSeparatorRect(trail, 0).fW > initial_separator.fW &&
+		xuiBreadcrumbGetItemRect(trail, 1).fX > initial_second.fX);
+	observed[0] = NULL;
+	PIXEL_CHECK(xuiSetDefaultFont(f.context, large) == XUI_OK && xuiRenderPrepare(f.context) == XUI_OK && !observed[0]);
+	PIXEL_CHECK(xuiBreadcrumbSetFont(trail, f.font) == XUI_OK && xuiLayout(f.context) == XUI_OK &&
+		xuiRenderPrepare(f.context) == XUI_OK && observed[0] == f.font);
+	observed[0] = NULL;
+	PIXEL_CHECK(xuiSetDefaultFont(f.context, f.font) == XUI_OK && xuiLayout(f.context) == XUI_OK &&
+		xuiRenderPrepare(f.context) == XUI_OK && !observed[0]);
+	PIXEL_CHECK(xuiBreadcrumbGetItemRect(trail, 1).fX == initial_second.fX &&
+		xuiBreadcrumbGetFont(trail) == f.font);
+
+	PIXEL_CHECK(xuiBreadcrumbSetFont(trail, NULL) == XUI_OK && xuiLayout(f.context) == XUI_OK &&
+		xuiRenderPrepare(f.context) == XUI_OK && xuiGetTheme(f.context, &theme) == XUI_OK);
+	theme.pFont = large;
+	observed[0] = NULL;
+	PIXEL_CHECK(xuiSetTheme(f.context, &theme) == XUI_OK && xuiLayout(f.context) == XUI_OK &&
+		xuiRenderPrepare(f.context) == XUI_OK);
+	PIXEL_CHECK(observed[0] == large && xuiBreadcrumbGetFont(trail) == large);
+	PIXEL_CHECK(xuiBreadcrumbGetItemRect(trail, 1).fX > initial_second.fX);
+
+	observed[0] = NULL;
+	PIXEL_CHECK(xuiRegisterFont(f.context, "breadcrumb-override", f.font) == XUI_OK &&
+		xuiWidgetSetInlineStyle(trail, &style, 1) == XUI_OK && xuiLayout(f.context) == XUI_OK &&
+		xuiRenderPrepare(f.context) == XUI_OK);
+	PIXEL_CHECK(observed[0] == f.font && xuiBreadcrumbGetItemRect(trail, 1).fX == initial_second.fX);
+	observed[0] = NULL;
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(trail, NULL, 0) == XUI_OK && xuiLayout(f.context) == XUI_OK &&
+		xuiRenderPrepare(f.context) == XUI_OK && observed[0] == large);
+cleanup:
+	pixel_cleanup(&f);
+	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
+	printf("Breadcrumb font and geometry: %d failures\n", g_failures - before);
+}
+
 static bool owner_hold(const void* payload)
 {
 	++*(size_t*)payload;
@@ -210,7 +283,7 @@ static void owned_font_case(void)
 	xui_test_proxy_state_t backend;
 	xui_proxy proxy = NULL;
 	xui_context context = NULL;
-	xui_widget fixed = NULL;
+	xui_widget fixed = NULL, trail_before = NULL, trail_after = NULL;
 	xui_font first = NULL, second = NULL;
 	size_t owner_refs = 1;
 	int drops[2] = {0};
@@ -227,13 +300,20 @@ static void owned_font_case(void)
 	PIXEL_CHECK(new_owned_font(proxy, &drops[0], &first) == XUI_OK && first);
 	PIXEL_CHECK(new_owned_font(proxy, &drops[1], &second) == XUI_OK && second);
 	if ( !first || !second ) goto cleanup;
+	PIXEL_CHECK(xuiBreadcrumbCreate(context, &trail_before, NULL) == XUI_OK && trail_before &&
+		xuiBreadcrumbGetFont(trail_before) == NULL);
 	PIXEL_CHECK(xuiSetDefaultFont(context, first) == XUI_OK);
+	PIXEL_CHECK(trail_before && xuiBreadcrumbGetFont(trail_before) == first);
+	PIXEL_CHECK(xuiBreadcrumbCreate(context, &trail_after, NULL) == XUI_OK && trail_after &&
+		xuiBreadcrumbGetFont(trail_after) == first);
 	for ( size_t i = 0; i < sizeof(controls) / sizeof(*controls); ++i ) {
 		xui_widget inherited = NULL;
 		PIXEL_CHECK(controls[i].create(context, &inherited) == XUI_OK && inherited &&
 			controls[i].get_font(inherited) == first);
 	}
 	PIXEL_CHECK(xuiSetDefaultFont(context, second) == XUI_OK);
+	PIXEL_CHECK(trail_before && trail_after && xuiBreadcrumbGetFont(trail_before) == second &&
+		xuiBreadcrumbGetFont(trail_after) == second);
 	status = xuiFontReleaseChecked(first);
 	if ( status == XUI_OK ) first = NULL;
 	PIXEL_CHECK(status == XUI_OK && drops[0] == 1);
@@ -259,6 +339,7 @@ int main(void)
 	for ( size_t i = 0; i < sizeof(controls) / sizeof(*controls); ++i )
 		font_case(&controls[i]);
 	panel_font_case();
+	breadcrumb_font_case();
 	owned_font_case();
 	return pixel_result("xui_default_font_controls_test");
 }
