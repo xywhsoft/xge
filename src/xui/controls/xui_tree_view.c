@@ -1428,8 +1428,6 @@ static int __xuiTreeViewHitExpander(xui_widget pWidget, xui_tree_view_data_t* pD
 	xui_rect_t tExpander;
 	xui_rect_t tWorld;
 	xui_tree_view_node_t* pNode;
-	float fX0;
-	float fW;
 
 	if ( (pData == NULL) || (iVisible < 0) || (iVisible >= pData->iVisibleCount) ) {
 		return 0;
@@ -1443,9 +1441,11 @@ static int __xuiTreeViewHitExpander(xui_widget pWidget, xui_tree_view_data_t* pD
 	tRow.fX += tWorld.fX;
 	tRow.fY += tWorld.fY;
 	tExpander = __xuiTreeViewExpanderRect(pData, pNode, tRow);
-	fX0 = tExpander.fX - 2.0f;
-	fW = __xuiTreeViewMaxFloat(22.0f, pData->fIndent + 4.0f);
-	return (fX >= fX0) && (fX < fX0 + fW) && (fY >= tRow.fY) && (fY < tRow.fY + tRow.fH);
+	tExpander.fX -= 2.0f;
+	tExpander.fW += 4.0f;
+	tExpander.fY = tRow.fY;
+	tExpander.fH = tRow.fH;
+	return __xuiTreeViewPointInRect(tExpander, fX, fY);
 }
 
 static int __xuiTreeViewHitCheck(xui_widget pWidget, xui_tree_view_data_t* pData, int iVisible, float fX, float fY)
@@ -1477,8 +1477,9 @@ static int __xuiTreeViewHitCheck(xui_widget pWidget, xui_tree_view_data_t* pData
 static int __xuiTreeViewHitPart(xui_widget pWidget, xui_tree_view_data_t* pData,
 	int iVisible, float fX, float fY)
 {
-	if ( __xuiTreeViewHitExpander(pWidget, pData, iVisible, fX, fY) ) return XUI_TREE_VIEW_ACTIVE_EXPANDER;
+	/* Give the checkbox the shared edge of the padded decoration targets. */
 	if ( __xuiTreeViewHitCheck(pWidget, pData, iVisible, fX, fY) ) return XUI_TREE_VIEW_ACTIVE_CHECK;
+	if ( __xuiTreeViewHitExpander(pWidget, pData, iVisible, fX, fY) ) return XUI_TREE_VIEW_ACTIVE_EXPANDER;
 	return XUI_TREE_VIEW_ACTIVE_ROW;
 }
 

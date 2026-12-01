@@ -232,6 +232,61 @@ static xui_tree_view_node_t __xuiTreeViewTestNode(int iId, int iParent)
 	return tNode;
 }
 
+static int __xuiTreeViewDecorationHitRegression(xui_context pContext, xui_widget pTree)
+{
+	const float arrIndent[] = {18.0f, 40.0f};
+	xui_tree_view_node_t arrNodes[24];
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pTree);
+	int iFailed = 0;
+	int i;
+	int j;
+
+	for ( i = 0; i < 24; i++ ) {
+		arrNodes[i] = __xuiTreeViewTestNode(4100 + i, i == 0 ? -1 : 4100);
+	}
+	arrNodes[10].bExpanded = 0;
+	arrNodes[10].bCheckReserved = 1;
+	arrNodes[11].iParent = 4110;
+	for ( j = 0; j < 2; j++ ) {
+		xui_rect_t tItem;
+		float fExpanderX;
+		float fY;
+		int iSelectCount;
+		XUI_TEST_CHECK(xuiTreeViewSetMetrics(pTree, 22.0f, arrIndent[j], 8.0f, 1.0f) == XUI_OK &&
+			xuiTreeViewSetNodes(pTree, arrNodes, 24) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			xuiTreeViewSetSelected(pTree, -1) == XUI_OK && xuiTreeViewSetScroll(pTree, 181.0f) == XUI_OK,
+			"layout a scrolled tree with a collapsed checkable branch");
+		XUI_TEST_CHECK(xuiTreeViewGetVisibleIndexOfId(pTree, 4110) == 10 &&
+			xuiTreeViewGetVisibleIndexOfId(pTree, 4111) == -1 &&
+			__xuiTreeViewNear(xuiTreeViewGetScroll(pTree), 181.0f), "collapsed branch and scroll fixture");
+		tItem = xuiTreeViewGetItemRect(pTree, 10);
+		fY = tWorld.fY + tItem.fY + 11.0f;
+		fExpanderX = tWorld.fX + tItem.fX + 8.0f + arrIndent[j];
+		iSelectCount = xuiTreeViewGetSelectCount(pTree);
+
+		/* The checkbox starts 19 px after the disclosure origin; its label starts at 37 px. */
+		XUI_TEST_CHECK(__xuiTreeViewClick(pContext, fExpanderX + 19.0f, fY) == XUI_OK &&
+			xuiTreeViewGetNodeChecked(pTree, 4110) && !xuiTreeViewGetNodeExpanded(pTree, 4110) &&
+			xuiTreeViewGetSelected(pTree) == -1 && xuiGetPointerCapture(pContext) == NULL,
+			"checkbox left edge checks without expanding or selecting the branch");
+		XUI_TEST_CHECK(__xuiTreeViewClick(pContext, fExpanderX + 38.0f, fY) == XUI_OK &&
+			xuiTreeViewGetSelected(pTree) == 4110 && xuiTreeViewGetSelectCount(pTree) == iSelectCount + 1 &&
+			xuiTreeViewGetNodeChecked(pTree, 4110) && !xuiTreeViewGetNodeExpanded(pTree, 4110),
+			"branch label selects without toggling either decoration");
+		XUI_TEST_CHECK(__xuiTreeViewClick(pContext, fExpanderX + 7.0f, fY) == XUI_OK &&
+			xuiTreeViewGetNodeExpanded(pTree, 4110) && xuiTreeViewGetVisibleIndexOfId(pTree, 4111) == 11 &&
+			xuiTreeViewGetNodeChecked(pTree, 4110) && xuiTreeViewGetSelectCount(pTree) == iSelectCount + 1,
+			"disclosure still expands and inserts the child without selecting again");
+		XUI_TEST_CHECK(__xuiTreeViewClick(pContext, fExpanderX + 7.0f, fY) == XUI_OK &&
+			!xuiTreeViewGetNodeExpanded(pTree, 4110) && xuiTreeViewGetVisibleIndexOfId(pTree, 4111) == -1 &&
+			xuiTreeViewGetSelected(pTree) == 4110 && xuiGetPointerCapture(pContext) == NULL,
+			"disclosure still collapses the branch and releases capture");
+	}
+
+cleanup:
+	return !iFailed;
+}
+
 static int __xuiTreeViewExpectOrder(xui_widget pTree, const int* pIds, int iCount)
 {
 	int i;
@@ -1157,6 +1212,7 @@ int main(void)
 		int bClipping = __xuiTreeViewClippingRegression(pContext, pRoot);
 		XUI_TEST_CHECK(bKeyboard && bClipping, "tree keyboard and clipping regressions");
 	}
+	XUI_TEST_CHECK(__xuiTreeViewDecorationHitRegression(pContext, pTree), "tree decoration hit regressions");
 
 cleanup:
 	if ( pContext != NULL ) {
