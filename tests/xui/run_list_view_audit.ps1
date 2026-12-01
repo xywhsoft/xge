@@ -23,7 +23,8 @@ try {
         '-DXGE_DEBUGMODE=0', '@config/includes.rsp')
     $libs = @((Join-Path $library 'xge.lib'), '-lm', '-lws2_32', '-liphlpapi', '-lgdi32',
         '-luser32', '-lshell32', '-lopengl32', '-lole32', '-lwinmm', '-lavrt')
-    $tests = @('xui_list_view_test', 'xui_list_virtual_test', 'xui_list_view_native_test')
+    $tests = @('xui_list_view_test', 'xui_list_virtual_test', 'xui_list_view_native_test',
+        'xui_list_view_repeat_reentry_test')
     foreach ($test in $tests) {
         $proxy = @(if ($test -ne 'xui_list_view_native_test') { 'tests/xui/xui_test_proxy.c' })
         & gcc @flags "tests/xui/${test}.c" @proxy @libs -o (Join-Path $compiled "$test.exe")

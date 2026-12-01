@@ -195,7 +195,16 @@ static int __xuiListViewPressKey(xui_context pContext, int iKey, uint32_t iModif
 		xuiDispatchPendingEvents(pContext) == XUI_OK;
 }
 
-enum { CHECK_HOME_FOCUS, CHECK_CLICK_FOCUS, CHECK_REPEAT_KEY, CHECK_REPEAT_FOCUS_ACTION };
+enum { CHECK_HOME_FOCUS, CHECK_CLICK_FOCUS, CHECK_REPEAT_KEY, CHECK_REPEAT_FOCUS_ACTION,
+	CHECK_BOUNDARY_BUBBLE, CHECK_PARTIAL_DOUBLE_CLICK };
+
+static int __xuiListViewCountBoundaryKey(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	(void)pWidget;
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE && pEvent->iType == XUI_EVENT_KEY_DOWN &&
+	     pEvent->iKey == XUI_KEY_DOWN ) ++*(int*)pUser;
+	return XUI_OK;
+}
 
 static int __xuiListViewNavigationCase(int iCase, int iMode, int iKey, uint32_t iModifiers, int bNotifyRepeat)
 {
@@ -205,8 +214,10 @@ static int __xuiListViewNavigationCase(int iCase, int iMode, int iKey, uint32_t 
 	xui_test_proxy_state_t tProxy;
 	xui_context pContext = NULL;
 	xui_widget pList = NULL;
+	xui_widget pRoot = NULL;
 	xui_list_view_event_state_t tEventState = {0};
 	int iSelectCount = 0;
+	int iBoundaryKeys = 0;
 	int iFailed = 0;
 	xui_list_view_desc_t tDesc = {
 		.iSize = sizeof(tDesc), .arrItems = arrItems, .arrEnabled = arrEnabled,
@@ -220,8 +231,16 @@ static int __xuiListViewNavigationCase(int iCase, int iMode, int iKey, uint32_t 
 	xuiTestProxyInit(&tProxy);
 	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
 		xuiInputViewport(pContext, 200, 100) == XUI_OK && xuiListViewCreate(pContext, &pList, &tDesc) == XUI_OK &&
-		xuiWidgetSetRect(pList, (xui_rect_t){0, 0, 200, 100}) == XUI_OK &&
-		xuiSetRootWidget(pContext, pList) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiWidgetSetRect(pList, (xui_rect_t){0, 0, 200, 100}) == XUI_OK, "navigation fixture");
+	if ( iCase == CHECK_BOUNDARY_BUBBLE ) {
+		XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
+			xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 200, 100}) == XUI_OK &&
+			xuiWidgetSetEventCallback(pRoot, __xuiListViewCountBoundaryKey, &iBoundaryKeys) == XUI_OK &&
+			xuiWidgetAddChild(pRoot, pList) == XUI_OK, "navigation parent");
+	} else {
+		pRoot = pList;
+	}
+	XUI_TEST_CHECK(xuiSetRootWidget(pContext, pRoot) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
 		xuiSetFocusWidget(pContext, pList) == XUI_OK &&
 		xuiListViewSetSelect(pList, __xuiListViewSelected, &iSelectCount) == XUI_OK &&
 		xuiListViewSetActivate(pList, __xuiListViewActivate, &tEventState) == XUI_OK, "navigation fixture");
@@ -247,6 +266,21 @@ static int __xuiListViewNavigationCase(int iCase, int iMode, int iKey, uint32_t 
 			xuiListViewGetFocusIndex(pList) == FIRST && xuiListViewGetSelected(pList) == FIRST &&
 			iSelectCount == 0 && xuiListViewGetScroll(pList) <= 20,
 			"returning to the selected row restores the row activated by Enter");
+	} else if ( iCase == CHECK_PARTIAL_DOUBLE_CLICK ) {
+		XUI_TEST_CHECK(__xuiListViewPressKey(pContext, XUI_KEY_END, 0) &&
+			xuiListViewSetScroll(pList, xuiListViewGetScroll(pList) - 8) == XUI_OK,
+			"position the selected final row partly below the viewport");
+		const xui_rect_t tRow = xuiListViewGetItemRect(pList, LAST);
+		const xui_rect_t tView = xuiListViewGetViewportRect(pList);
+		const int iX = tRow.fX + 12;
+		const int iY = tRow.fY + 3;
+		XUI_TEST_CHECK(iY < tView.fY + tView.fH && tRow.fY + tRow.fH > tView.fY + tView.fH,
+			"the double-click starts in the visible portion");
+		const int iBefore = iSelectCount;
+		XUI_TEST_CHECK(__xuiListViewClick(pContext, iX, iY) == XUI_OK &&
+			__xuiListViewClick(pContext, iX, iY) == XUI_OK && xuiListViewGetSelected(pList) == LAST &&
+			tEventState.iActivateCount == 1 && tEventState.iActivateIndex == LAST && iSelectCount == iBefore,
+			"a partly visible repeat click activates the intended row exactly once");
 	} else {
 		const int iTarget = iKey == XUI_KEY_HOME ? FIRST : LAST;
 		const int bFocusOnly = (iModifiers & XUI_MOD_CTRL) != 0 || iCase == CHECK_REPEAT_FOCUS_ACTION;
@@ -277,6 +311,10 @@ static int __xuiListViewNavigationCase(int iCase, int iMode, int iKey, uint32_t 
 			xuiListViewIsItemSelected(pList, 10) == ((iModifiers & XUI_MOD_SHIFT) != 0) &&
 			!xuiListViewIsItemSelected(pList, 0) && !xuiListViewIsItemSelected(pList, COUNT - 1),
 			"revealing the current row preserves selection and notification policy");
+		if ( iCase == CHECK_BOUNDARY_BUBBLE ) {
+			XUI_TEST_CHECK(iBoundaryKeys == 0 && __xuiListViewPressKey(pContext, iKey, iModifiers) &&
+				iBoundaryKeys == 1, "the parent sees the boundary key only once no reveal is needed");
+		}
 	}
 cleanup:
 	if ( pContext != NULL ) xuiDestroy(pContext);
@@ -290,7 +328,8 @@ static int __xuiListViewRunNavigationAudit(void)
 		{"selected-row click then Enter", CHECK_CLICK_FOCUS, XUI_SELECTION_SINGLE, 0, 0, 0},
 		{"single End with repeat notification", CHECK_REPEAT_KEY, XUI_SELECTION_SINGLE, XUI_KEY_END, 0, 1},
 		{"single PageDown at last row", CHECK_REPEAT_KEY, XUI_SELECTION_SINGLE, XUI_KEY_PAGE_DOWN, 0, 0},
-		{"single Down at last row", CHECK_REPEAT_KEY, XUI_SELECTION_SINGLE, XUI_KEY_DOWN, 0, 0},
+		{"single Down at last row", CHECK_BOUNDARY_BUBBLE, XUI_SELECTION_SINGLE, XUI_KEY_DOWN, 0, 0},
+		{"partly visible selected row double-click", CHECK_PARTIAL_DOUBLE_CLICK, XUI_SELECTION_SINGLE, 0, 0, 0},
 		{"multi Home", CHECK_REPEAT_KEY, XUI_SELECTION_MULTI, XUI_KEY_HOME, 0, 0},
 		{"range Shift+End", CHECK_REPEAT_KEY, XUI_SELECTION_RANGE, XUI_KEY_END, XUI_MOD_SHIFT, 0},
 		{"multi Ctrl+End", CHECK_REPEAT_KEY, XUI_SELECTION_MULTI, XUI_KEY_END, XUI_MOD_CTRL, 0},

@@ -800,14 +800,20 @@ static void __xuiListViewNotifyActivate(xui_widget pWidget, xui_list_view_data_t
 static int __xuiListViewMoveFocus(xui_widget pWidget, xui_list_view_data_t* pData, int iIndex);
 
 static int __xuiListViewRepeatSelection(xui_widget pWidget, xui_list_view_data_t* pData,
-	int iIndex, int bNotify, int bRepeat)
+	int iIndex, int bNotify, int bRepeat, int iRangeStart, int iRangeEnd)
 {
-	if ( !bNotify ) return XUI_OK;
+	if ( !bNotify || iIndex < 0 ) return XUI_OK;
 	/* Input can return to the selected row after moving the focus independently. */
+	if ( !bRepeat && !pData->bNotifyRepeatSelect ) return __xuiListViewMoveFocus(pWidget, pData, iIndex);
 	uint64_t iVersion = pData->iSourceVersion;
+	float fOffset = xuiListViewGetScroll(pWidget);
 	int iRet = __xuiListViewMoveFocus(pWidget, pData, iIndex);
 	if ( iRet == XUI_OK && __xuiListViewSourceCurrent(pWidget, pData, iVersion) &&
-	     (iIndex < 0 || pData->iFocus == iIndex) && (bRepeat || pData->bNotifyRepeatSelect) ) {
+	     pData->iFocus == iIndex && pData->iSelected == iIndex &&
+	     __xuiListViewItemSelectedData(pData, iIndex) && (bRepeat || pData->bNotifyRepeatSelect) ) {
+		/* A changed offset can cancel thumb capture and run a selection-changing callback. */
+		if ( iRangeStart >= 0 && fOffset != xuiListViewGetScroll(pWidget) &&
+		     !__xuiListViewSelectionMatchesRange(pData, iRangeStart, iRangeEnd, iIndex) ) return XUI_OK;
 		__xuiListViewNotifySelect(pWidget, pData, iIndex);
 	}
 	return iRet;
@@ -828,7 +834,7 @@ static int __xuiListViewSetSelectedInternal(xui_widget pWidget, xui_list_view_da
 	if ( (iOld == iIndex) &&
 	     (pData->iSelectionMode == XUI_SELECTION_SINGLE ||
 	      (iIndex >= 0 && __xuiListViewItemSelectedData(pData, iIndex))) ) {
-		return __xuiListViewRepeatSelection(pWidget, pData, iIndex, bNotify, bRepeat);
+		return __xuiListViewRepeatSelection(pWidget, pData, iIndex, bNotify, bRepeat, -1, -1);
 	}
 	iRet = xuiListViewEnsureVisible(pWidget, iIndex);
 	if ( iRet == XUI_OK ) iRet = __xuiListViewInvalidateRows(pWidget, pData);
@@ -876,7 +882,7 @@ static int __xuiListViewSelectRange(xui_widget pWidget, xui_list_view_data_t* pD
 	iStart = (iFrom < iTo) ? iFrom : iTo;
 	iEnd = (iFrom < iTo) ? iTo : iFrom;
 	if ( __xuiListViewSelectionMatchesRange(pData, iStart, iEnd, iTo) ) {
-		return __xuiListViewRepeatSelection(pWidget, pData, iTo, bNotify, 0);
+		return __xuiListViewRepeatSelection(pWidget, pData, iTo, bNotify, 0, iStart, iEnd);
 	}
 	iRet = xuiListViewEnsureVisible(pWidget, iTo);
 	if ( iRet == XUI_OK ) iRet = __xuiListViewInvalidateRows(pWidget, pData);
@@ -921,7 +927,7 @@ static int __xuiListViewSelectIndex(xui_widget pWidget, xui_list_view_data_t* pD
 		return __xuiListViewSelectRange(pWidget, pData, pData->iAnchor, iIndex, bNotify);
 	}
 	if ( !bCtrl && __xuiListViewSelectionMatchesOnly(pData, iIndex) ) {
-		return __xuiListViewRepeatSelection(pWidget, pData, iIndex, bNotify, 0);
+		return __xuiListViewRepeatSelection(pWidget, pData, iIndex, bNotify, 0, iIndex, iIndex);
 	}
 	iRet = xuiListViewEnsureVisible(pWidget, iIndex);
 	if ( iRet == XUI_OK ) iRet = __xuiListViewInvalidateRows(pWidget, pData);
