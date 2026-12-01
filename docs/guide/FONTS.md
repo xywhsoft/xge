@@ -49,7 +49,9 @@ if (xuiCreateEx(&desc, &context) != XUI_OK) {
 
 `AUTO` 的关键内存语义是：如果应用在第一次文字使用前调用 `xuiSetDefaultFont()`，系统字体不会被加载。自动加载成功后，字体由 context 持有；应用随后替换默认字体不会造成泄漏，context 销毁时会释放自动字体。应用自己交给非 Owned context 的字体仍由应用释放。
 
-Label、Button、Hyperlink、Checkbox、Toggle、Panel 标题、Breadcrumb、Toolbar、StatusBar、StepBar、TagInput、DockPanel 和 TimelineView 未指定控件字体时会继承 Context。运行时通过 `xuiSetDefaultFont()` 或 `xuiSetTheme()` 更换默认字体后，这些控件会重新测量和绘制。显式的控件字体不会随 Context 变更；将控件字体设为 `NULL` 可恢复继承。`font.name` 样式仍可覆盖字体。TagInput 的内部编辑器在布局时与标签字体同步；DockPanel 的公开菜单可以独立指定字体。
+Label、Button、Hyperlink、Checkbox、Toggle、Panel 标题、Breadcrumb、Toolbar、StatusBar、StepBar、TagInput、DockPanel、TimelineView、Menu、MenuBar、Input 和 MessageList 未指定控件字体时会继承 Context。运行时通过 `xuiSetDefaultFont()` 或 `xuiSetTheme()` 更换默认字体后，这些控件会重新测量和绘制。显式的控件字体不会随 Context 变更，即使它恰好等于当前默认字体；将控件字体设为 `NULL` 可恢复继承。支持 `font.name` 的控件保留原有覆盖规则。
+
+打开的菜单链会随新字体重新计算尺寸和锚点，无需关闭重开；显式指定字体的子菜单仍保留自己的字体。TagInput 的内置编辑器与标签共用字体覆盖规则。Input 和 MessageList 的内置右键菜单跟随所属控件；DockPanel 的公开菜单仍可独立指定字体。
 
 ```c
 /* AUTO，但是在任何控件读取默认字体之前设置应用字体。 */
@@ -85,4 +87,4 @@ xuiSetDefaultFont(context, appFont);
 - `examples/xui/xui_input`：使用 `DISABLED`，只保留应用显式选择的字体。
 - `tests/xge/build_system_font_test.bat`：验证平台字体能加载并返回有效度量。
 - `tests/xui/build_system_font_policy_test.bat`：验证三种策略、惰性加载、失败回滚及资源释放。
-- `tests/xui/build_default_font_controls_test.bat [SDK目录]`：用四组测试验证基础和组合控件的运行时字体继承、显式覆盖、布局与缓存，以及字体所有权。可传入已构建的完整组件 SDK 目录。
+- `tests/xui/build_default_font_controls_test.bat [SDK目录]`：用八组测试验证基础和组合控件的运行时字体继承、显式覆盖、布局与缓存，以及字体所有权。可传入已构建的完整组件 SDK 目录。

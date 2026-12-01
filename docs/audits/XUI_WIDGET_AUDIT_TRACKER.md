@@ -27,9 +27,9 @@
 | `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `step_bar`, `accessibility`, `default_font_controls` |
 | `SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#滑块捕获与原生键盘重复) | `slider`, `slider_pixel`, `slider_capture_boundary` |
 | `RANGE_SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#滑块捕获与原生键盘重复) | `range_slider`, `slider_pixel`, `slider_capture_boundary` |
-| `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十四批嵌套滚动折叠区段与输入) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf` |
+| `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf`, `default_font_controls` |
 | `NUMERIC_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `numeric_input`, `style_basic_input`, `edit_contract`, `run_control_boundary_audit.ps1 -Test numeric_input_repeat_stop` |
-| `TAG_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `tag_input`, `edit_contract`, `default_font_controls` |
+| `TAG_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `tag_input`, `edit_contract`, `default_font_controls` |
 | `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十三批原生进度通知编辑视口与回调故障) | `text_edit`, `text_edit_display`, `text_edit_lifetime`, `text_input_large_perf` |
 | `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十二批终端历史编辑命中进度通知与流式消息) | `code_edit`, `code_edit_long_line`, `code_edit_large_perf` |
 | `TERMINAL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十二批终端历史编辑命中进度通知与流式消息) | `terminal`, `terminal_history_memory`, `terminal_interaction_audit`, `terminal_large_perf` |
@@ -55,11 +55,11 @@
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `table_view`, `table_view_index`, `table_view_pixel`, `table_provider_lifetime` |
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十四批表格编辑树节点展开与滚动同步) | `table_grid`, `grid_focus` |
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十四批表格编辑树节点展开与滚动同步) | `property_grid`, `grid_focus` |
-| `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十二批终端历史编辑命中进度通知与流式消息) | `message_list`, `message_list_audit`, `message_list_interaction`, `message_document` |
+| `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `message_list`, `message_list_audit`, `message_list_interaction`, `message_document`, `default_font_controls` |
 | `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `timeline_view` (含 `--audit`), `timeline_values`, `default_font_controls` |
-| `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `menu`, `run_menu_interaction_audit.ps1` |
-| `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1` |
-| `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix` |
+| `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menu`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
+| `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
+| `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix`, `default_font_controls` |
 | `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit`, `default_font_controls` |
 | `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `statusbar`, `default_font_controls` |
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `combobox`, `popup_focus` |
