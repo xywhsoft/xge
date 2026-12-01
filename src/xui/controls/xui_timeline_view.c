@@ -596,10 +596,15 @@ static int __xuiTimeLineLayerAt(const xui_timeline_view_data_t* pData, float fCo
 	return -1;
 }
 
-static int __xuiTimeLineFrameAt(const xui_timeline_view_data_t* pData, double fContentX)
+static int __xuiTimeLineFrameAt(const xui_timeline_view_data_t* pData, double fContentX, int bClamp)
 {
 	double fFrame = fContentX / pData->fFrameWidth;
-	return (fFrame >= 0.0 && fFrame < pData->iTotalFrames) ? (int)fFrame : -1;
+	if ( fFrame >= 0.0 && fFrame < pData->iTotalFrames ) return (int)fFrame;
+	if ( bClamp ) {
+		if ( fFrame < 0.0 ) return 0;
+		if ( fFrame >= pData->iTotalFrames ) return pData->iTotalFrames - 1;
+	}
+	return -1;
 }
 
 static void __xuiTimeLineVisibleFrames(const xui_timeline_view_data_t* pData,
@@ -1849,7 +1854,7 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 		return XUI_OK;
 	}
 	if ( __xuiTimeLineContains(tRuler, fX, fY) ) {
-		iFrame = __xuiTimeLineFrameAt(pData, (double)fX - tRuler.fX + fOffsetX);
+		iFrame = __xuiTimeLineFrameAt(pData, (double)fX - tRuler.fX + fOffsetX, 0);
 		fPlayheadX = tRuler.fX + __xuiTimeLineFrameX(pData, pData->iCurrentFrame, fOffsetX);
 		pHit->iType = (fabsf(fX - fPlayheadX) <= 5.0f) ? XUI_TIMELINE_HIT_PLAYHEAD : XUI_TIMELINE_HIT_RULER;
 		pHit->iFrame = iFrame;
@@ -1889,7 +1894,7 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 		fContentX = (double)fX - tViewport.fX + fOffsetX;
 		fContentY = fY - tViewport.fY + fOffsetY;
 		iLayer = __xuiTimeLineLayerAt(pData, fContentY);
-		iFrame = __xuiTimeLineFrameAt(pData, fContentX);
+		iFrame = __xuiTimeLineFrameAt(pData, fContentX, 0);
 		if ( (iLayer >= 0) && (iFrame >= 0) ) {
 			pHit->iType = XUI_TIMELINE_HIT_FRAME;
 			pHit->iLayer = iLayer;
@@ -1928,7 +1933,7 @@ static int __xuiTimeLineUpdateDrag(xui_widget pWidget, xui_timeline_view_data_t*
 		int iFrame;
 		__xuiTimeLineScrollOffset(pData, &fOffsetX, NULL);
 		iFrame = __xuiTimeLineFrameAt(pData,
-			(double)pEvent->fX - xuiWidgetGetWorldRect(pWidget).fX - __xuiTimeLineRulerRect(pWidget, pData).fX + fOffsetX);
+			(double)pEvent->fX - xuiWidgetGetWorldRect(pWidget).fX - __xuiTimeLineRulerRect(pWidget, pData).fX + fOffsetX, 1);
 		return iFrame < 0 ? XUI_OK : __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, iFrame);
 	}
 	if ( !pData->bDraggingSelection ) return XUI_OK;
