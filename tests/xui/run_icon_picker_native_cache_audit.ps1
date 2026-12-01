@@ -51,6 +51,13 @@ try {
                 throw 'Baseline must fail specifically at the cache growth check.'
             }
         } elseif ($result -ne 0) { throw "Diagnostic candidate failed: $result" }
+        & "$run/$test" --focus-dispatch 2>&1 | Tee-Object -FilePath "$run/focus.log"
+        $result = $LASTEXITCODE
+        if ($run -eq "$out/baseline") {
+            if ($result -ne 1 -or !(Select-String -LiteralPath "$run/focus.log" -Quiet -Pattern 'opened == 1 && closed == 1')) {
+                throw 'Baseline must fail specifically at the focus dispatch check.'
+            }
+        } elseif ($result -ne 0) { throw "Diagnostic focus candidate failed: $result" }
     }
 } finally {
     Pop-Location

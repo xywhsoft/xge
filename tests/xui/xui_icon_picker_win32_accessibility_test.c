@@ -12,12 +12,13 @@
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "IconPicker UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr = (c); if (FAILED(hr)) { fprintf(stderr, "IconPicker UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr, #c); ExitProcess(1); } } while (0)
 
-enum { AUDIT_KEY = WM_APP + 1, AUDIT_LAYOUT, AUDIT_STATE, AUDIT_REMOVE, AUDIT_SWITCH, AUDIT_FRACTIONAL_OFFSET };
+enum { AUDIT_KEY = WM_APP + 1, AUDIT_LAYOUT, AUDIT_STATE, AUDIT_REMOVE, AUDIT_SWITCH, AUDIT_FRACTIONAL_OFFSET, AUDIT_DRAIN };
 static xui_context context;
 static xui_widget picker;
 static xui_icon_category source, replacement;
 static xui_icon_id ids[12], replacement_id;
 static int change_count;
+static int audit_focus;
 enum { LARGE_ICON_COUNT = 1024 };
 enum { CACHE_SESSIONS = 24 };
 
@@ -46,6 +47,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		return 0;
 	case AUDIT_LAYOUT:
 		CHECK(xuiLayout(context) == XUI_OK);
+		return 0;
+	case AUDIT_DRAIN:
+		CHECK(xuiUpdate(context, 0.0f) == XUI_OK);
 		return 0;
 	case AUDIT_STATE:
 		CHECK(xuiIconPickerGetSelectedId(picker) == (xui_icon_id)wp);
@@ -301,17 +305,25 @@ static DWORD WINAPI client_thread_cache(void* argument)
 {
 	HWND window = argument;
 	typedef unsigned (*cache_live_proc)(void);
+	typedef unsigned (*focus_audit_proc)(int);
 	FARPROC symbol = GetProcAddress(GetModuleHandleW(L"xge.dll"), "xuiTestNativeCacheLive");
 	cache_live_proc cache_live;
+	focus_audit_proc focus_probe = NULL;
 	CHECK(symbol != NULL);
 	_Static_assert(sizeof(cache_live) == sizeof(symbol), "Windows function pointer size");
 	memcpy(&cache_live, &symbol, sizeof(cache_live));
+	if (audit_focus) {
+		symbol = GetProcAddress(GetModuleHandleW(L"xge.dll"), "xuiTestNativeCacheFocusAudit");
+		CHECK(symbol != NULL);
+		_Static_assert(sizeof(focus_probe) == sizeof(symbol), "Windows function pointer size");
+		memcpy(&focus_probe, &symbol, sizeof(focus_probe));
+	}
 	IUIAutomation* client = NULL;
 	IUIAutomationTreeWalker* walker = NULL;
 	IUIAutomationElement *host = NULL, *combo, *grid, *item, *next;
 	IUIAutomationExpandCollapsePattern* expand_pattern;
 	IUIAutomationInvokePattern* retired = NULL;
-	unsigned warmed = 0, last;
+	unsigned warmed = 0, last, opened = 0, closed = 0;
 
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
@@ -320,8 +332,14 @@ static DWORD WINAPI client_thread_cache(void* argument)
 	HR(IUIAutomation_get_RawViewWalker(client, &walker));
 	combo = find_named(client, host, L"Select an icon");
 	expand_pattern = pattern(combo, UIA_ExpandCollapsePatternId);
-	for (int pass = 0; pass <= CACHE_SESSIONS; ++pass) {
+	for (int pass = 0; pass <= (focus_probe ? 1 : CACHE_SESSIONS); ++pass) {
+		if (focus_probe) (void)focus_probe(1);
 		expand(window, expand_pattern);
+		if (focus_probe) {
+			SendMessageW(window, AUDIT_DRAIN, 0, 0);
+			opened = focus_probe(-1);
+			(void)focus_probe(0);
+		}
 		grid = find_named(client, host, L"Icons");
 		CHECK(grid != NULL);
 		HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, grid, &item));
@@ -333,17 +351,28 @@ static DWORD WINAPI client_thread_cache(void* argument)
 			item = next;
 		}
 		CHECK(item == NULL);
+		if (focus_probe) (void)focus_probe(1);
 		HR(IUIAutomationExpandCollapsePattern_Collapse(expand_pattern));
+		if (focus_probe) {
+			SendMessageW(window, AUDIT_DRAIN, 0, 0);
+			closed = focus_probe(-1);
+			(void)focus_probe(0);
+		}
 		IUIAutomationElement_Release(grid);
 		if (!pass) warmed = cache_live();
 	}
 	CHECK(FAILED(IUIAutomationInvokePattern_Invoke(retired)));
 	IUIAutomationInvokePattern_Release(retired);
 	last = cache_live();
-	printf("IconPicker native cache after warm close and %d further sessions: %u -> %u live allocations\n",
-		CACHE_SESSIONS, warmed, last);
-	/* The HWND and its reusable providers stay bound throughout the test. */
-	CHECK(warmed > 0 && last <= warmed + 4);
+	if (focus_probe) {
+		printf("Native focus dispatch calls: open=%u close=%u\n", opened, closed);
+		CHECK(opened == 1 && closed == 1);
+	} else {
+		printf("IconPicker native cache after warm close and %d further sessions: %u -> %u live allocations\n",
+			CACHE_SESSIONS, warmed, last);
+		/* The HWND and its reusable providers stay bound throughout the test. */
+		CHECK(warmed > 0 && last <= warmed + 4);
+	}
 	IUIAutomationExpandCollapsePattern_Release(expand_pattern);
 	IUIAutomationElement_Release(combo);
 	IUIAutomationTreeWalker_Release(walker);
@@ -366,6 +395,8 @@ int main(int argc, char** argv)
 	DWORD started, result;
 	int large = argc == 2 && strcmp(argv[1], "--large") == 0;
 	int cache = argc == 2 && strcmp(argv[1], "--cache-lifetime") == 0;
+	audit_focus = argc == 2 && strcmp(argv[1], "--focus-dispatch") == 0;
+	cache = cache || audit_focus;
 	CHECK(argc == 1 || large || cache);
 	xui_test_proxy_state_t proxy;
 	xui_widget root;

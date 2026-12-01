@@ -1267,8 +1267,13 @@ static native_node* event_node(native_bridge* bridge, xui_widget widget,
     const xui_accessibility_event_t* event)
 {
     int i, count;
-    if (event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED)
-        return focused_node(bridge, bridge->context);
+    if (event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED) {
+        xui_context context = bridge->context;
+        /* Blur and edit-host propagation are for XUI observers. Only the
+         * current focus widget owns the queued native focus event. */
+        if (context->bAccessibilityFlushing && widget != xuiGetFocusWidget(context)) return NULL;
+        return focused_node(bridge, context);
+    }
     if (event->iNodeId <= 1) return widget_root(bridge, widget);
     count = xuiWidgetGetAccessibleNodeCount(widget);
     for (i = 0; i < count; i++) {
