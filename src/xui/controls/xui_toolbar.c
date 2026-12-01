@@ -1801,8 +1801,7 @@ static int __xuiToolbarInit(xui_widget pWidget, void* pTypeData, const void* pCr
 	pData->iKeyboardTarget = -1;
 	pData->iActive = -1;
 	pData->iOverflowFirst = -1;
-	pData->pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	if ( (pDesc != NULL) && (pDesc->pFont != NULL) ) pData->pFont = pDesc->pFont;
+	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	if ( (pDesc != NULL) && pDesc->bHasMetrics ) {
 		if ( !__xuiToolbarMetricsValid(&pDesc->tMetrics) ) return XUI_ERROR_INVALID_ARGUMENT;
 		pData->tMetrics = pDesc->tMetrics;
@@ -1976,10 +1975,12 @@ XUI_API xui_widget_type xuiToolbarGetType(xui_context pContext)
 	if ( iRet != XUI_OK ) return NULL;
 	__xuiToolbarRegisterStyleProperties(pContext, pType);
 	pType->onPreparePaint = __xuiToolbarPreparePaint;
-	    static const size_t fontOffsets[]={offsetof(xui_toolbar_data_t,pFont)};
-    pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
-    pType->onSurfaceSlots=__xuiToolbarSurfaceSlots;
-    return pType;
+	static const size_t fontOffsets[] = {offsetof(xui_toolbar_data_t, pFont)};
+	pType->pFontOffsets = fontOffsets;
+	pType->iFontSlotCount = sizeof(fontOffsets) / sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
+	pType->onSurfaceSlots = __xuiToolbarSurfaceSlots;
+	return pType;
 }
 
 XUI_API int xuiToolbarCreate(xui_context pContext, xui_widget* ppWidget, const xui_toolbar_desc_t* pDesc)
@@ -2649,7 +2650,8 @@ XUI_API int xuiToolbarSetFont(xui_widget pWidget, xui_font pFont)
 XUI_API xui_font xuiToolbarGetFont(xui_widget pWidget)
 {
 	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	if ( pData == NULL ) return NULL;
+	return (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 XUI_API int xuiToolbarSetMetrics(xui_widget pWidget, const xui_toolbar_metrics_t* pMetrics)

@@ -1424,8 +1424,7 @@ static int __xuiStatusBarInit(xui_widget pWidget, void* pTypeData, const void* p
 	__xuiStatusBarDefaultColors(&pData->tColors);
 	pData->iHover = -1;
 	pData->iActive = -1;
-	pData->pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	if ( (pDesc != NULL) && (pDesc->pFont != NULL) ) pData->pFont = pDesc->pFont;
+	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	if ( (pDesc != NULL) && pDesc->bHasMetrics ) {
 		if ( !__xuiStatusBarMetricsValid(&pDesc->tMetrics) ) return XUI_ERROR_INVALID_ARGUMENT;
 		pData->tMetrics = pDesc->tMetrics;
@@ -1548,8 +1547,10 @@ XUI_API xui_widget_type xuiStatusBarGetType(xui_context pContext)
 	iRet = xuiWidgetRegisterType(pContext, &pType, &tDesc);
 	if ( iRet != XUI_OK ) return NULL;
 	__xuiStatusBarRegisterStyleProperties(pContext, pType);
-	    static const size_t fontOffsets[]={offsetof(xui_statusbar_data_t,pFont)};
-    pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	static const size_t fontOffsets[] = {offsetof(xui_statusbar_data_t, pFont)};
+	pType->pFontOffsets = fontOffsets;
+	pType->iFontSlotCount = sizeof(fontOffsets) / sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     return pType;
 }
 
@@ -2162,7 +2163,8 @@ XUI_API int xuiStatusBarSetFont(xui_widget pWidget, xui_font pFont)
 XUI_API xui_font xuiStatusBarGetFont(xui_widget pWidget)
 {
 	xui_statusbar_data_t* pData = __xuiStatusBarGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	if ( pData == NULL ) return NULL;
+	return (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 XUI_API int xuiStatusBarSetMetrics(xui_widget pWidget, const xui_statusbar_metrics_t* pMetrics)
