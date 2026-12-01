@@ -737,6 +737,12 @@ static int __xuiRangeSliderPointerMove(xui_widget pWidget, xui_range_slider_data
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( pData->bPointerActive &&
 	     (xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pWidget) ) {
+		if ( pEvent->iPointerType == XUI_POINTER_TYPE_MOUSE &&
+		     (pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u ) {
+			iRet = __xuiRangeSliderCancelDrag(pWidget, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			return XUI_EVENT_DISPATCH_STOP;
+		}
 		if ( !__xuiRangeSliderCanInteract(pWidget) ) {
 			__xuiRangeSliderCancelDrag(pWidget, pData);
 			return XUI_EVENT_DISPATCH_STOP;
