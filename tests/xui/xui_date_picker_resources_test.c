@@ -134,6 +134,8 @@ typedef struct mutation_events_t {
 	xui_widget panel;
 	int values;
 	int trees;
+	int nodes;
+	int focus;
 } mutation_events_t;
 
 static void mutation_event(xui_context context, xui_widget widget, const xui_accessibility_event_t* event, void* user)
@@ -142,17 +144,24 @@ static void mutation_event(xui_context context, xui_widget widget, const xui_acc
 	mutation_events_t* events = user;
 	if (widget == events->picker && event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) ++events->values;
 	if (widget == events->panel && event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) ++events->trees;
+	if (widget == events->picker && event->iType == XUI_ACCESSIBLE_EVENT_NODE_CHANGED) ++events->nodes;
+	if (widget == events->panel && event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED) ++events->focus;
 }
 
-static int start_hour(xui_widget panel, xui_accessible_node_t* node)
+static int find_hour(xui_widget panel, const char* name, xui_accessible_node_t* node)
 {
 	int count = xuiWidgetGetAccessibleNodeCount(panel);
 	for (int i = 0; i < count; ++i) {
 		*node = (xui_accessible_node_t){.iSize = sizeof(*node)};
 		if (xuiWidgetGetAccessibleNode(panel, i, node) == XUI_OK &&
-		    node->sName && strcmp(node->sName, "Start hour") == 0) return 1;
+		    node->sName && strcmp(node->sName, name) == 0) return 1;
 	}
 	return 0;
+}
+
+static int start_hour(xui_widget panel, xui_accessible_node_t* node)
+{
+	return find_hour(panel, "Start hour", node);
 }
 
 static int mutation_failure(xui_context context, xui_widget root, enum mutation kind)
@@ -314,7 +323,162 @@ cleanup:
 	return failed;
 }
 
-static int run_case(int kind)
+enum popup_mutation { MODE, MODE_WITH_PRESS, NULLABLE, POPUP_COLORS };
+
+static int read_popup_colors(xui_widget picker, uint32_t colors[11])
+{
+	return xuiDatePickerGetPopupColors(picker, &colors[0], &colors[1], &colors[2], &colors[3], &colors[4],
+		&colors[5], &colors[6], &colors[7], &colors[8], &colors[9], &colors[10]);
+}
+
+static int mutate_popup(xui_widget picker, enum popup_mutation kind)
+{
+	if (kind == MODE || kind == MODE_WITH_PRESS) return xuiDatePickerSetMode(picker, XUI_DATE_PICKER_MODE_DATETIME_RANGE);
+	if (kind == NULLABLE) return xuiDatePickerSetNullable(picker, 0);
+	return xuiDatePickerSetPopupColors(picker, new_colors[0], new_colors[1], new_colors[2], new_colors[3], new_colors[4],
+		new_colors[5], new_colors[6], new_colors[7], new_colors[8], new_colors[9], new_colors[10]);
+}
+
+static int rect_same(xui_rect_t a, xui_rect_t b)
+{
+	return a.fX == b.fX && a.fY == b.fY && a.fW == b.fW && a.fH == b.fH;
+}
+
+static int popup_mutation_failure(xui_context context, xui_widget root, enum popup_mutation kind)
+{
+	static const char* const names[] = {"mode (owned resize)", "mode (held press)", "nullable", "popup colors"};
+	xui_widget picker = NULL;
+	xallocationbudget* budget = NULL;
+	xallocationscope scope = {0};
+	xallocationbudgetinfo info = {.Size = sizeof(info)};
+	int active = 0, failed = 0;
+	const int mode = kind == NULLABLE ? XUI_DATE_PICKER_MODE_TIME : XUI_DATE_PICKER_MODE_DATETIME;
+	const xui_date_picker_desc_t config = {.iSize = sizeof(config), .iMode = mode, .bNullable = 1};
+	xui_accessible_value_t edit = {.iSize = sizeof(edit), .iType = XUI_ACCESSIBLE_VALUE_TEXT, .sText = "13"};
+	xui_accessible_node_t hour;
+	uint32_t colors[11], popup_colors[4], check_colors[11];
+	float width, height, check_width, check_height;
+	float press_x = 0, press_y = 0;
+	xtime date, value;
+	char text[256], format[64];
+	CHECK(xrtDate(2026, 5, 18, &date));
+	value = date + 9 * XRT_TIME_HOUR;
+	CHECK(xuiSetViewportSize(context, 1024, 900) == XUI_OK);
+	CHECK(xuiDatePickerCreate(context, &picker, &config) == XUI_OK && picker);
+	CHECK(xuiWidgetAddChild(root, picker) == XUI_OK);
+	CHECK(xuiWidgetSetRect(picker, (xui_rect_t){250, 460, 230, 28}) == XUI_OK && xuiLayout(context) == XUI_OK);
+	if (kind != NULLABLE) CHECK(xuiDatePickerSetValue(picker, value) == XUI_OK);
+	CHECK(xuiDatePickerOpen(picker) == XUI_OK && xuiLayout(context) == XUI_OK);
+	xui_widget popup = xuiDatePickerGetPopupWidget(picker), panel = xuiDatePickerGetPanelWidget(picker);
+	CHECK(popup && panel && xuiGetFocusWidget(context) == panel);
+	CHECK(find_hour(panel, "Hour", &hour));
+	if (kind == NULLABLE && hour.sValue && strcmp(hour.sValue, edit.sText) == 0) edit.sText = "14";
+	const uint64_t hour_id = hour.iId;
+	CHECK(xuiWidgetPerformAccessibleAction(panel, hour_id, XUI_ACCESSIBLE_ACTION_SET_VALUE, &edit) == XUI_OK);
+	CHECK(find_hour(panel, "Hour", &hour) && hour.iId == hour_id && hour.sValue && strcmp(hour.sValue, edit.sText) == 0);
+	if (kind == MODE_WITH_PRESS) {
+		const xui_rect_t ok = xuiDatePickerGetFooterRect(picker, XUI_DATE_PICKER_FOOTER_OK);
+		const xui_rect_t world = xuiWidgetGetWorldRect(panel);
+		press_x = world.fX + ok.fX + ok.fW / 2;
+		press_y = world.fY + ok.fY + ok.fH / 2;
+		CHECK(xuiInputPointerDown(context, press_x, press_y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+		CHECK(xuiDispatchPendingEvents(context) == XUI_OK && xuiGetPointerCapture(context) == panel);
+	}
+	mutation_events_t events = {.picker = picker, .panel = panel};
+	CHECK(xuiSetAccessibilityEventCallback(context, mutation_event, &events) == XUI_OK && xuiUpdate(context, 0) == XUI_OK);
+	events = (mutation_events_t){.picker = picker, .panel = panel};
+	CHECK(xuiDatePickerGetPopupSize(picker, &width, &height) == XUI_OK);
+	CHECK(read_popup_colors(picker, colors) == XUI_OK);
+	CHECK(xuiPopupGetColors(popup, &popup_colors[0], &popup_colors[1], &popup_colors[2], &popup_colors[3]) == XUI_OK);
+	const xui_rect_t panel_rect = xuiWidgetGetWorldRect(panel), popup_rect = xuiPopupGetPopupRect(popup);
+	const int changes = xuiDatePickerGetChangeCount(picker), drafts = xuiDatePickerGetChangingCount(picker);
+	const int commits = xuiDatePickerGetCommitCount(picker), cancels = xuiDatePickerGetCancelCount(picker);
+	snprintf(text, sizeof(text), "%s", xuiDatePickerGetText(picker));
+	snprintf(format, sizeof(format), "%s", xuiDatePickerGetFormat(picker));
+	xuiClearDamage(context);
+	if (kind == MODE || kind == POPUP_COLORS) {
+		/* The owner can repaint, while the owned Popup's old area must allocate. */
+		CHECK(xuiInvalidateRect(context, (xui_rect_i_t){250, 460, 230, 28}) == XUI_OK);
+	}
+	const int slots = context->iDamageCapacity - context->iDamageCount;
+	for (int i = 0; i < slots; ++i)
+		CHECK(xuiInvalidateRect(context, (xui_rect_i_t){2 + i * 3, 2, 1, 1}) == XUI_OK);
+	CHECK(context->iDamageCount == context->iDamageCapacity);
+	CHECK(xrtAllocationBudgetCreate(1, &budget));
+	CHECK((active = xrtAllocationBudgetEnter(budget, &scope)));
+	const int status = mutate_popup(picker, kind);
+	CHECK(xrtAllocationBudgetLeave(&scope));
+	active = 0;
+	CHECK(xrtAllocationBudgetInfo(budget, &info) && info.Rejections > 0);
+	printf("DatePicker %s: %zu XRT rejections, status %d\n", names[kind], info.Rejections, status);
+	EXPECT(status == XUI_ERROR_OUT_OF_MEMORY && info.LiveBytes == 0 && info.LiveCount == 0);
+	EXPECT(xuiDatePickerGetMode(picker) == mode && xuiDatePickerGetNullable(picker));
+	EXPECT(xuiDatePickerHasValue(picker) == (kind != NULLABLE));
+	if (kind != NULLABLE) EXPECT(xuiDatePickerGetValue(picker) == value);
+	EXPECT(strcmp(text, xuiDatePickerGetText(picker)) == 0 && strcmp(format, xuiDatePickerGetFormat(picker)) == 0);
+	EXPECT(xuiDatePickerGetChangeCount(picker) == changes && xuiDatePickerGetChangingCount(picker) == drafts &&
+		xuiDatePickerGetCommitCount(picker) == commits && xuiDatePickerGetCancelCount(picker) == cancels);
+	EXPECT(xuiDatePickerIsOpen(picker) && xuiWidgetGetVisible(popup) && xuiGetFocusWidget(context) == panel);
+	EXPECT(xuiGetPointerCapture(context) == (kind == MODE_WITH_PRESS ? panel : NULL));
+	EXPECT(xuiDatePickerGetPopupSize(picker, &check_width, &check_height) == XUI_OK && check_width == width && check_height == height);
+	EXPECT(xuiPopupGetContentSize(popup, &check_width, &check_height) == XUI_OK && check_width == width && check_height == height);
+	EXPECT(rect_same(panel_rect, xuiWidgetGetWorldRect(panel)) && rect_same(popup_rect, xuiPopupGetPopupRect(popup)));
+	EXPECT(read_popup_colors(picker, check_colors) == XUI_OK && memcmp(colors, check_colors, sizeof(colors)) == 0);
+	EXPECT(xuiPopupGetColors(popup, &check_colors[0], &check_colors[1], &check_colors[2], &check_colors[3]) == XUI_OK &&
+		memcmp(popup_colors, check_colors, sizeof(popup_colors)) == 0);
+	xuiClearDamage(context);
+	CHECK(xuiUpdate(context, 0) == XUI_OK && xuiLayout(context) == XUI_OK);
+	printf("DatePicker %s failure events: value=%d node=%d tree=%d focus=%d\n", names[kind],
+		events.values, events.nodes, events.trees, events.focus);
+	EXPECT(events.values == 0 && events.nodes == 0 && events.trees == 0 && events.focus == 0);
+	EXPECT(find_hour(panel, "Hour", &hour) && hour.iId == hour_id && hour.sValue && strcmp(hour.sValue, edit.sText) == 0);
+	EXPECT(rect_same(panel_rect, xuiWidgetGetWorldRect(panel)) && rect_same(popup_rect, xuiPopupGetPopupRect(popup)));
+	if (kind == MODE_WITH_PRESS) {
+		CHECK(xuiInputPointerUp(context, press_x, press_y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+		CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+		EXPECT(xuiDatePickerGetCommitCount(picker) == commits + 1 && !xuiDatePickerIsOpen(picker));
+		EXPECT(xuiDatePickerGetValue(picker) == date + 13 * XRT_TIME_HOUR);
+		goto cleanup;
+	}
+	xuiClearDamage(context);
+	CHECK(mutate_popup(picker, kind) == XUI_OK && xuiHasDamage(context));
+	CHECK(xuiUpdate(context, 0) == XUI_OK && xuiLayout(context) == XUI_OK);
+	printf("DatePicker %s retry events: value=%d node=%d tree=%d focus=%d\n", names[kind],
+		events.values, events.nodes, events.trees, events.focus);
+	if (kind == POPUP_COLORS) {
+		EXPECT(read_popup_colors(picker, check_colors) == XUI_OK && memcmp(new_colors, check_colors, sizeof(colors)) == 0);
+		EXPECT(xuiPopupGetColors(popup, &check_colors[0], &check_colors[1], &check_colors[2], &check_colors[3]) == XUI_OK &&
+			memcmp(new_colors, check_colors, 3 * sizeof(*new_colors)) == 0 && check_colors[3] == popup_colors[3]);
+		EXPECT(find_hour(panel, "Hour", &hour) && hour.iId == hour_id && hour.sValue && strcmp(hour.sValue, "13") == 0);
+		EXPECT(events.values == 0 && events.nodes == 0 && events.trees == 0 && events.focus == 0);
+	} else {
+		EXPECT(events.values == 1 && events.nodes == 1 && events.trees == 1 && events.focus == 1);
+		EXPECT(find_hour(panel, kind == MODE ? "Start hour" : "Hour", &hour) && hour.iId != hour_id);
+		EXPECT(xuiDatePickerGetPopupSize(picker, &check_width, &check_height) == XUI_OK && check_width != width);
+		EXPECT(xuiPopupGetContentSize(popup, &width, &height) == XUI_OK && width == check_width && height == check_height);
+		if (kind == MODE) {
+			xtime start, end;
+			EXPECT(xuiDatePickerGetMode(picker) == XUI_DATE_PICKER_MODE_DATETIME_RANGE);
+			EXPECT(xuiDatePickerGetRangeValue(picker, &start, &end) == XUI_OK && start == value && end == value);
+			EXPECT(!rect_same(popup_rect, xuiPopupGetPopupRect(popup)));
+		} else EXPECT(!xuiDatePickerGetNullable(picker) && xuiDatePickerHasValue(picker));
+	}
+	const mutation_events_t notified = events;
+	xuiClearDamage(context);
+	CHECK(mutate_popup(picker, kind) == XUI_OK);
+	EXPECT(!xuiHasDamage(context));
+	CHECK(xuiUpdate(context, 0) == XUI_OK);
+	EXPECT(events.values == notified.values && events.nodes == notified.nodes &&
+		events.trees == notified.trees && events.focus == notified.focus);
+cleanup:
+	if (active) (void)xrtAllocationBudgetLeave(&scope);
+	(void)xuiSetAccessibilityEventCallback(context, NULL, NULL);
+	if (picker) xuiWidgetDestroy(picker);
+	if (budget) xrtAllocationBudgetFree(budget);
+	return failed;
+}
+
+static int run_case(int kind, int popup_mutation)
 {
 	xui_test_proxy_state_t proxy;
 	xui_context context = NULL;
@@ -325,7 +489,8 @@ static int run_case(int kind)
 	CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK && xuiSetViewportSize(context, 1024, 768) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
-	failed = kind < 0 ? constructor_failures(context, root) : mutation_failure(context, root, (enum mutation)kind);
+	failed = popup_mutation ? popup_mutation_failure(context, root, (enum popup_mutation)kind) :
+		(kind < 0 ? constructor_failures(context, root) : mutation_failure(context, root, (enum mutation)kind));
 cleanup:
 	if (context) xuiDestroy(context);
 	return failed;
@@ -334,6 +499,7 @@ cleanup:
 int main(void)
 {
 	int failed = 0;
-	for (int kind = -1; kind <= ARROW_COLORS; ++kind) failed |= run_case(kind);
+	for (int kind = -1; kind <= ARROW_COLORS; ++kind) failed |= run_case(kind, 0);
+	for (int kind = MODE; kind <= POPUP_COLORS; ++kind) failed |= run_case(kind, 1);
 	return failed;
 }

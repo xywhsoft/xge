@@ -4146,18 +4146,11 @@ XUI_API int xuiDatePickerSetMode(xui_widget pWidget, int iMode)
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pContext = xuiWidgetGetContext(pWidget);
-	if ( pData->pPanel != NULL ) {
-		iRet = __xuiDatePickerPanelCancelPointer(pData->pPanel, pData);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiDatePickerAlive(pContext, pWidget, pData) ) return XUI_OK;
-	}
 	tOld = *pData;
 	pData->iMode = iMode;
 	__xuiDatePickerSyncDefaultFormat(pData);
 	__xuiDatePickerUpdatePopupSizeForMode(pData);
 	__xuiDatePickerEnsureValue(pData);
-	if ( pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) __xuiDatePickerPrepareDraft(pData);
-	__xuiDatePickerInitViewMonth(pData);
 	__xuiDatePickerSyncText(pData);
 	iRet = (pData->pPopup != NULL) ? __xuiDatePickerApplyPopupStyle(pWidget, pData) : XUI_OK;
 	if ( !__xuiDatePickerAlive(pContext, pWidget, pData) ) return XUI_OK;
@@ -4166,6 +4159,13 @@ XUI_API int xuiDatePickerSetMode(xui_widget pWidget, int iMode)
 		*pData = tOld;
 		if ( pData->pPopup != NULL ) (void)__xuiDatePickerApplyPopupStyle(pWidget, pData);
 	} else {
+		/* Keep the live gesture and draft until popup style and damage succeed. */
+		if ( pData->pPanel != NULL ) {
+			iRet = __xuiDatePickerPanelCancelPointer(pData->pPanel, pData);
+			if ( !__xuiDatePickerAlive(pContext, pWidget, pData) ) return iRet;
+		}
+		if ( pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) __xuiDatePickerPrepareDraft(pData);
+		else __xuiDatePickerInitViewMonth(pData);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 		if ( strcmp(tOld.sText, pData->sText) != 0 )
 			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
@@ -4184,8 +4184,6 @@ XUI_API int xuiDatePickerSetNullable(xui_widget pWidget, int bNullable)
 	xui_date_picker_data_t* pData = __xuiDatePickerGetData(pWidget);
 	xui_date_picker_data_t tOld;
 	xui_context pContext;
-	float fMinWidth;
-	float fMinHeight;
 	int iNewNullable;
 	int iRet;
 
@@ -4199,14 +4197,8 @@ XUI_API int xuiDatePickerSetNullable(xui_widget pWidget, int bNullable)
 	pContext = xuiWidgetGetContext(pWidget);
 	tOld = *pData;
 	pData->bNullable = iNewNullable;
-	if ( !pData->bPopupSizeCustom ) {
-		__xuiDatePickerPreferredPopupSize(pData->iMode, &pData->fPopupWidth, &pData->fPopupHeight);
-		__xuiDatePickerMinimumPopupSize(pData->iMode, pData->bNullable, &fMinWidth, &fMinHeight);
-		if ( pData->fPopupWidth < fMinWidth ) pData->fPopupWidth = fMinWidth;
-		if ( pData->fPopupHeight < fMinHeight ) pData->fPopupHeight = fMinHeight;
-	}
+	__xuiDatePickerUpdatePopupSizeForMode(pData);
 	__xuiDatePickerEnsureValue(pData);
-	if ( pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) __xuiDatePickerPrepareDraft(pData);
 	__xuiDatePickerSyncText(pData);
 	iRet = (pData->pPopup != NULL) ? __xuiDatePickerApplyPopupStyle(pWidget, pData) : XUI_OK;
 	if ( !__xuiDatePickerAlive(pContext, pWidget, pData) ) return XUI_OK;
@@ -4215,6 +4207,7 @@ XUI_API int xuiDatePickerSetNullable(xui_widget pWidget, int bNullable)
 		*pData = tOld;
 		if ( pData->pPopup != NULL ) (void)__xuiDatePickerApplyPopupStyle(pWidget, pData);
 	} else {
+		if ( pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) __xuiDatePickerPrepareDraft(pData);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 		if ( strcmp(tOld.sText, pData->sText) != 0 )
 			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
