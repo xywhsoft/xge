@@ -343,6 +343,82 @@ static void __xuiContainerRecapture(xui_widget pWidget, int iOld, int iNew, void
 	if ( ++pTest->iCalls == 1 ) pTest->iResult = xuiDispatchEvent(pTest->pContext, &pTest->tDown);
 }
 
+typedef struct xui_carousel_resource_test_t {
+	xui_test_proxy_state_t tState;
+	xui_surface_create_proc onCreate;
+	int iCreated;
+} xui_carousel_resource_test_t;
+
+static int __xuiCarouselCountSurfaceCreate(xui_proxy pProxy, xui_surface* ppSurface, const xui_surface_desc_t* pDesc)
+{
+	xui_carousel_resource_test_t* pTest = (xui_carousel_resource_test_t*)pProxy->pUser;
+	int iRet = pTest->onCreate(pProxy, ppSurface, pDesc);
+	if ( iRet == XUI_OK && *ppSurface != NULL ) pTest->iCreated++;
+	return iRet;
+}
+
+static int __xuiCarouselResourceTest(void)
+{
+	enum { STEADY = 32 };
+	xui_carousel_resource_test_t tTest;
+	xui_context pContext = NULL;
+	xui_widget pRoot, pCarousel, pPage, pChild;
+	xui_surface pTarget = NULL;
+	xui_font pFont = NULL;
+	xui_carousel_desc_t tDesc = {.iSize = sizeof(tDesc), .iPageCount = 3, .bShowIndicators = 1};
+	xui_surface_desc_t tTarget = {.iWidth = 400, .iHeight = 200, .iKind = XUI_SURFACE_KIND_TEXTURE,
+		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET};
+	xui_rect_i_t tFull = {0, 0, 400, 200};
+	int iCreated, iDestroyed, iFailed = 0;
+
+	xuiTestProxyInit(&tTest.tState);
+	xui_proxy pProxy = &tTest.tState.tProxy;
+	tTest.iCreated = 0;
+	tTest.onCreate = pProxy->surfaceCreate;
+	pProxy->surfaceCreate = __xuiCarouselCountSurfaceCreate;
+	XUI_TEST_CHECK(pProxy->fontLoadMemory(pProxy, &pFont, "carousel", 8, 14.0f, XUI_FONT_FORMAT_TTF) == XUI_OK,
+		"load borrowed carousel font");
+	tDesc.pFont = pFont;
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, pProxy) == XUI_OK &&
+		xuiSetViewportSize(pContext, 400, 200) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiCarouselCreate(pContext, &pCarousel, &tDesc) == XUI_OK && xuiWidgetAddChild(pRoot, pCarousel) == XUI_OK &&
+		xuiWidgetSetRect(pCarousel, (xui_rect_t){20, 20, 300, 140}) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pChild) == XUI_OK && xuiCarouselAddPageChild(pCarousel, 2, pChild) == XUI_OK &&
+		pProxy->surfaceCreate(pProxy, &pTarget, &tTarget) == XUI_OK && xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK,
+		"warm carousel resource fixture");
+	XUI_TEST_CHECK(xuiWidgetGetCacheSurface(pCarousel, 0) != NULL, "carousel cache exists");
+	iCreated = tTest.iCreated;
+	iDestroyed = tTest.tState.iSurfaceDestroyCount;
+	for ( int i = 0; i < STEADY; i++ ) {
+		XUI_TEST_CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK && xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK,
+			"steady carousel frame");
+	}
+	printf("Carousel %d steady renders: %d surface creates, %d destroys\n", STEADY,
+		tTest.iCreated - iCreated, tTest.tState.iSurfaceDestroyCount - iDestroyed);
+	XUI_TEST_CHECK(tTest.iCreated == iCreated && tTest.tState.iSurfaceDestroyCount == iDestroyed,
+		"no steady surface churn");
+	pPage = xuiCarouselGetPageWidget(pCarousel, 2);
+	XUI_TEST_CHECK(pPage != NULL && xuiCarouselSetCurrent(pCarousel, 2, 1) == XUI_OK &&
+		xuiWidgetGetEffectiveVisible(pChild) && xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK &&
+		xuiCarouselSetPageCount(pCarousel, 1) == XUI_OK && xuiCarouselGetPageWidget(pCarousel, 2) == NULL &&
+		!xuiWidgetGetEffectiveVisible(pChild) && xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK &&
+		xuiCarouselSetPageCount(pCarousel, 3) == XUI_OK && xuiCarouselGetPageWidget(pCarousel, 2) == pPage &&
+		xuiWidgetGetParent(pChild) == pPage && xuiCarouselSetCurrent(pCarousel, 2, 1) == XUI_OK &&
+		xuiWidgetGetEffectiveVisible(pChild) && xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK,
+		"shrink/regrow reuses the page and owned child");
+	xuiWidgetDestroy(pCarousel);
+	XUI_TEST_CHECK(tTest.tState.iFontDestroyCount == 0, "carousel leaves the borrowed font alive");
+
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( pTarget != NULL ) pProxy->surfaceDestroy(pProxy, pTarget);
+	if ( pFont != NULL && tTest.tState.iFontDestroyCount == 0 ) pProxy->fontDestroy(pProxy, pFont);
+	printf("Carousel resource teardown: %d/%d surfaces created/destroyed; %d font destroys\n",
+		tTest.iCreated, tTest.tState.iSurfaceDestroyCount, tTest.tState.iFontDestroyCount);
+	return iFailed || tTest.iCreated != tTest.tState.iSurfaceDestroyCount || tTest.tState.iFontDestroyCount != 1;
+}
+
 enum { XUI_CAPTURE_TRANSFER, XUI_CAPTURE_DRAG_LEAVE, XUI_CAPTURE_RESTART };
 
 static int __xuiContainerCaptureTest(int bPage, int iCase)
@@ -590,17 +666,22 @@ int main(void)
 	}
 	memset(&tAccessible, 0, sizeof(tAccessible));
 	tAccessible.iSize = sizeof(tAccessible);
-	XUI_TEST_CHECK(xuiWidgetGetAccessibleNodeCount(pCarousel) == 5 &&
+	if (!(xuiWidgetGetAccessibleNodeCount(pCarousel) == 5 &&
 		xuiWidgetGetAccessibleNode(pCarousel, 0, &tAccessible) == XUI_OK &&
-		tAccessible.iRole == XUI_ACCESSIBLE_ROLE_GROUP &&
-		strcmp(tAccessible.sValue, "Page 3 of 4") == 0,
-		"carousel accessibility root");
+		tAccessible.iRole == XUI_ACCESSIBLE_ROLE_TAB_LIST &&
+		(tAccessible.iState & XUI_ACCESSIBLE_STATE_SELECTION_REQUIRED) != 0 &&
+		strcmp(tAccessible.sValue, "Page 3 of 4") == 0)) {
+		puts("carousel accessibility root");
+		iFailed = 1;
+	}
 	memset(&tAccessible, 0, sizeof(tAccessible));
 	tAccessible.iSize = sizeof(tAccessible);
-	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pCarousel, 3, &tAccessible) == XUI_OK &&
-		tAccessible.iRole == XUI_ACCESSIBLE_ROLE_BUTTON &&
-		(tAccessible.iState & XUI_ACCESSIBLE_STATE_SELECTED) != 0,
-		"carousel accessibility current page");
+	if (!(xuiWidgetGetAccessibleNode(pCarousel, 3, &tAccessible) == XUI_OK &&
+		tAccessible.iRole == XUI_ACCESSIBLE_ROLE_TAB &&
+		(tAccessible.iState & XUI_ACCESSIBLE_STATE_SELECTED) != 0)) {
+		puts("carousel accessibility current page");
+		iFailed = 1;
+	}
 
 	iRet = xuiWidgetCreate(pContext, &pChild);
 	XUI_TEST_CHECK(iRet == XUI_OK && pChild != NULL, "child create");
@@ -897,6 +978,7 @@ cleanup:
 	}
 	iFailed |= __xuiCarouselContainerTest();
 	iFailed |= __xuiCarouselNestedWheelTest();
+	iFailed |= __xuiCarouselResourceTest();
 	for ( int bPage = 0; bPage <= 1; bPage++ ) {
 		for ( int iCase = XUI_CAPTURE_TRANSFER; iCase <= XUI_CAPTURE_RESTART; iCase++ ) {
 			iFailed |= __xuiContainerCaptureTest(bPage, iCase);

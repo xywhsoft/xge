@@ -124,6 +124,97 @@ cleanup:
 	printf("Carousel Win32 keyboard and active-child lifetime: %s\n", failures == started ? "passed" : "failed");
 }
 
+static int mouse(xui_context context, UINT message, int x, int y)
+{
+	SendMessageW(window, message, message == WM_LBUTTONDOWN ? MK_LBUTTON : 0, MAKELPARAM(x, y));
+	return pump(context);
+}
+
+static int select_on_focus(xui_widget widget, const xui_event_t* event, void* user)
+{
+	(void)user;
+	return event->pTarget == widget ? xuiCarouselSetCurrent(widget, 0, 1) : XUI_OK;
+}
+
+static void carousel_keyboard_capture(void)
+{
+	xui_proxy_t proxy = xuiProxyXge();
+	xui_context context = NULL;
+	xui_widget root, carousel;
+	xui_carousel_desc_t desc = {.iSize = sizeof(desc), .iPageCount = 4};
+	int started = failures, changes;
+
+	REQUIRE(setup(&context, &root, &proxy));
+	REQUIRE(xuiCarouselCreate(context, &carousel, &desc) == XUI_OK &&
+		xuiWidgetAddChild(root, carousel) == XUI_OK &&
+		xuiWidgetSetRect(carousel, (xui_rect_t){20, 20, 300, 140}) == XUI_OK && xuiLayout(context) == XUI_OK);
+	REQUIRE(mouse(context, WM_LBUTTONDOWN, 284, 90) == XUI_OK && xuiGetPointerCapture(context) == carousel);
+	CHECK(key(context, VK_HOME, 0x147, 0, 0) == XUI_OK && xuiGetPointerCapture(context) == carousel);
+	CHECK(key(context, VK_RIGHT, 0x14d, 0, 1) == XUI_OK && xuiGetPointerCapture(context) == carousel);
+	CHECK(key(context, VK_RIGHT, 0x14d, 0, 0) == XUI_OK && xuiCarouselGetCurrent(carousel) == 1 &&
+		xuiGetPointerCapture(context) == NULL);
+	CHECK(mouse(context, WM_LBUTTONUP, 284, 90) == XUI_OK && xuiCarouselGetCurrent(carousel) == 1 &&
+		xuiCarouselGetChangeCount(carousel) == 1 && GetCapture() != window);
+	REQUIRE(xuiCarouselSetCurrent(carousel, 1, 0) == XUI_OK);
+	changes = xuiCarouselGetChangeCount(carousel);
+	REQUIRE(mouse(context, WM_LBUTTONDOWN, 284, 90) == XUI_OK && xuiGetPointerCapture(context) == carousel);
+	CHECK(key(context, VK_ESCAPE, 0x001, 0, 0) == XUI_OK && xuiGetPointerCapture(context) == NULL);
+	CHECK(mouse(context, WM_LBUTTONUP, 284, 90) == XUI_OK && xuiCarouselGetCurrent(carousel) == 1 &&
+		xuiCarouselGetChangeCount(carousel) == changes);
+	REQUIRE(mouse(context, WM_LBUTTONDOWN, 284, 90) == XUI_OK && xuiGetPointerCapture(context) == carousel);
+	CHECK(mouse(context, WM_LBUTTONUP, 284, 90) == XUI_OK && xuiCarouselGetCurrent(carousel) == 2 &&
+		xuiCarouselGetChangeCount(carousel) == changes + 1 && xuiGetPointerCapture(context) == NULL);
+	changes = xuiCarouselGetChangeCount(carousel);
+	/* Route the press before the queued focus handler selects a different page. */
+	REQUIRE(xuiSetFocusWidget(context, NULL) == XUI_OK &&
+		xuiWidgetSetEventHandler(carousel, XUI_EVENT_FOCUS, select_on_focus, NULL) == XUI_OK);
+	xui_event_t press = {.iSize = sizeof(press), .iType = XUI_EVENT_POINTER_DOWN, .pTarget = carousel,
+		.iPointerId = XUI_POINTER_ID_MOUSE, .iPointerType = XUI_POINTER_TYPE_MOUSE, .fX = 284, .fY = 90,
+		.iButton = XUI_POINTER_BUTTON_LEFT, .iButtons = XUI_POINTER_BUTTON_LEFT};
+	CHECK(xuiDispatchEvent(context, &press) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK &&
+		xuiCarouselGetCurrent(carousel) == 0 &&
+		xuiGetPointerCapture(context) == NULL);
+	press.iType = XUI_EVENT_POINTER_UP;
+	press.iButtons = 0;
+	CHECK(xuiDispatchEvent(context, &press) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK &&
+		xuiCarouselGetCurrent(carousel) == 0 &&
+		xuiCarouselGetChangeCount(carousel) == changes + 1);
+
+cleanup:
+	if (context) xuiDestroy(context);
+	printf("Carousel keyboard during native mouse capture: %d failures\n", failures - started);
+}
+
+static void carousel_idle_updates(void)
+{
+	enum { WARMUP = 1000, TICKS = 200000, TRIALS = 3 };
+	xui_proxy_t proxy = xuiProxyXge();
+	xui_context context = NULL;
+	xui_widget root, carousel;
+	xui_carousel_desc_t desc = {.iSize = sizeof(desc), .iPageCount = 4};
+	LARGE_INTEGER frequency, begin, end;
+	uint32_t revision;
+	int trial, tick;
+
+	REQUIRE(setup(&context, &root, &proxy));
+	REQUIRE(xuiCarouselCreate(context, &carousel, &desc) == XUI_OK &&
+		xuiWidgetAddChild(root, carousel) == XUI_OK && xuiLayout(context) == XUI_OK);
+	for (tick = 0; tick < WARMUP; ++tick) REQUIRE(xuiUpdate(context, 0.016f) == XUI_OK);
+	revision = xuiWidgetGetAccessibilityRevision(carousel);
+	REQUIRE(QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0);
+	for (trial = 0; trial < TRIALS; ++trial) {
+		REQUIRE(QueryPerformanceCounter(&begin));
+		for (tick = 0; tick < TICKS; ++tick) REQUIRE(xuiUpdate(context, 0.016f) == XUI_OK);
+		REQUIRE(QueryPerformanceCounter(&end));
+		printf("Carousel idle updates: %d ticks in %.3f ms\n", TICKS,
+			(double)(end.QuadPart - begin.QuadPart) * 1000.0 / frequency.QuadPart);
+	}
+	CHECK(xuiCarouselGetCurrent(carousel) == 0 && xuiCarouselGetChangeCount(carousel) == 0 &&
+		xuiWidgetGetAccessibilityRevision(carousel) == revision);
+cleanup:
+	if (context) xuiDestroy(context);
+}
+
 static int color_center(const unsigned char* pixels, unsigned char r, unsigned char g, unsigned char b,
 	int* x, int* y)
 {
@@ -250,7 +341,6 @@ cleanup:
 static int frame(void* user)
 {
 	int result;
-	(void)user;
 	window = (HWND)xgePlatformNativeHandle();
 	if (window && IsWindow(window)) ShowWindow(window, SW_HIDE);
 	if (!window || !IsWindow(window) || IsWindowVisible(window)) {
@@ -258,8 +348,14 @@ static int frame(void* user)
 		xgeQuit();
 		return XUI_ERROR_INVALID_STATE;
 	}
+	if (user) {
+		carousel_idle_updates();
+		xgeQuit();
+		return XUI_OK;
+	}
 	page_keyboard();
 	carousel_keyboard();
+	carousel_keyboard_capture();
 	result = xgeBegin();
 	if (result == XGE_OK) {
 		carousel_draw_hit();
@@ -269,7 +365,7 @@ static int frame(void* user)
 	return result;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
 	WCHAR name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
@@ -287,7 +383,7 @@ int main(void)
 	}
 	result = xgeInit(&desc);
 	if (result == XGE_OK) {
-		result = xgeRun(frame, NULL);
+		result = xgeRun(frame, argc == 2 && strcmp(argv[1], "--steady") == 0 ? argv[1] : NULL);
 		xgeUnit();
 	} else fprintf(stderr, "xgeInit returned %d\n", result);
 	SetThreadDesktop(original);
