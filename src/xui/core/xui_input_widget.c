@@ -533,13 +533,18 @@ static xui_font __xuiInputStyleFont(xui_widget pWidget, xui_font pBaseFont)
 	return pBaseFont;
 }
 
+static xui_font __xuiInputBaseFont(xui_widget pWidget, xui_input_data_t* pData)
+{
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+}
+
 static void __xuiInputResolve(xui_widget pWidget, xui_input_data_t* pData, xui_input_data_t* pResolved)
 {
 	xui_widget pParent;
 	xui_widget_type pNumericType;
 
 	*pResolved = *pData;
-	pResolved->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+	pResolved->pFont = __xuiInputBaseFont(pWidget, pData);
 	(void)__xuiInputStyleColor(pWidget, "text.color", &pResolved->iTextColor);
 	(void)__xuiInputStyleColor(pWidget, "text.disabled_color", &pResolved->iDisabledTextColor);
 	(void)__xuiInputStyleColor(pWidget, "input.text.color", &pResolved->iTextColor);
@@ -1143,7 +1148,7 @@ static float __xuiInputDecorationWidth(xui_widget pWidget, xui_input_data_t* pDa
 	if ( (pDecoration->iKind == XUI_INPUT_DECORATION_TEXT) &&
 	     (pDecoration->sText != NULL) &&
 	     (pDecoration->sText[0] != '\0') ) {
-		tSize = __xuiInputMeasureText(pWidget, pData->pFont, pDecoration->sText);
+		tSize = __xuiInputMeasureText(pWidget, __xuiInputBaseFont(pWidget, pData), pDecoration->sText);
 		return tSize.fX + pDecoration->fPadding * 2.0f;
 	}
 	return XUI_INPUT_DECORATION_DEFAULT_WIDTH;
@@ -2207,10 +2212,11 @@ static int __xuiInputDecorationDrawOne(xui_widget pWidget, xui_draw_context pDra
 			XUI_OK;
 	}
 	if ( pDecoration->iKind == XUI_INPUT_DECORATION_TEXT ) {
-		if ( (pProxy->drawText != NULL) && (pData->pFont != NULL) &&
+		xui_font pFont = __xuiInputBaseFont(pWidget, pData);
+		if ( (pProxy->drawText != NULL) && (pFont != NULL) &&
 		     (pDecoration->sText != NULL) && (pDecoration->sText[0] != '\0') &&
 		     (__xuiInputAlpha(iColor) != 0) ) {
-			return pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=pDecoration->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(pDecoration->tRect), iColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			return pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pDecoration->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(pDecoration->tRect), iColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		}
 		return XUI_OK;
 	}
@@ -2428,7 +2434,7 @@ static int __xuiInputImplCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiInputDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiInputDecorationLayout(pWidget, pData, NULL, NULL);
+	__xuiInputEnsureCursorVisible(pWidget, pData);
 	iRet = __xuiInputDecorationDrawList(pWidget, pDraw, pProxy, pData, pData->pLeadingDecoration);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiInputDecorationDrawList(pWidget, pDraw, pProxy, pData, pData->pTrailingDecoration);
@@ -2439,7 +2445,6 @@ static int __xuiInputImplCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		return XUI_OK;
 	}
 	pData->tTextRect = tContent;
-	__xuiInputEnsureCursorVisible(pWidget, pData);
 	sDisplay = pData->bImeComposing ? __xuiInputImeDisplay(pData) : __xuiInputDisplayAll(pData);
 	iLen = (!pData->bImeComposing && !pData->bPassword) ? pData->iTextLength :
 		((sDisplay != NULL) ? (int)strlen(sDisplay) : 0);
@@ -3275,9 +3280,7 @@ static int __xuiInputInit(xui_widget pWidget, void* pTypeData, const void* pCrea
 	xui_input_data_t* pData;
 	const xui_input_desc_t* pDesc;
 	xui_edit_behavior_t tEditBehavior;
-	xui_theme_t tTheme;
 	xui_thickness_t tPadding;
-	xui_context pContext;
 	int iRet;
 
 	(void)pUser;
@@ -3286,11 +3289,7 @@ static int __xuiInputInit(xui_widget pWidget, void* pTypeData, const void* pCrea
 	if ( (pWidget == NULL) || (pData == NULL) || !__xuiInputDescValid(pDesc) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pContext = xuiWidgetGetContext(pWidget);
-	memset(&tTheme, 0, sizeof(tTheme));
-	tTheme.iSize = sizeof(tTheme);
-	(void)xuiGetTheme(pContext, &tTheme);
-	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pData->pFont = pDesc != NULL ? pDesc->pFont : NULL;
 	pData->iMaxLength = (pDesc != NULL) ? pDesc->iMaxLength : 0;
 	pData->iTextAlign = (pDesc != NULL) ? pDesc->iTextAlign : XUI_INPUT_ALIGN_LEFT;
 	pData->bPassword = (pDesc != NULL) ? (pDesc->bPassword != 0) : 0;
@@ -3571,6 +3570,7 @@ XUI_API xui_widget_type xuiInputGetType(xui_context pContext)
 	    static const size_t fontOffsets[]={offsetof(xui_input_data_t,pFont)};
     pType->onTraceOwnership=__xuiInputTraceOwnership;pType->onDestroyReady=__xuiInputDestroyReady;pType->onDestroyPrepare=__xuiInputDestroyPrepare;
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     return pType;
 }
 
@@ -3658,32 +3658,51 @@ XUI_API const char* xuiInputGetPlaceholder(xui_widget pWidget)
 	return (pData != NULL && pData->sPlaceholder != NULL) ? pData->sPlaceholder : "";
 }
 
-static int __xuiInputImplSetFont(xui_widget pWidget,xui_input_data_t* pData,xui_font pFont)
+static int __xuiInputImplSetFont(xui_widget pWidget, xui_input_data_t* pData, xui_font pFont)
 {
-	xui_font pNewFont;
+	const uint32_t iDirtyFlags = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	xui_font_slot_update_t tUpdate = {0};
+	xui_context pContext = pWidget->pContext;
+	xui_font pDefault;
+	xui_widget pMenu;
+	int bChanged;
 	int iRet;
-	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pNewFont = (pFont != NULL) ? pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	if ( pData->pFont == pNewFont ) return XUI_OK;
-    xui_font_slot_update_t fontUpdate={0};
-    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pNewFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
-    if(fontStatus!=XUI_OK)return fontStatus;
-    fontUpdate.widget=pWidget;
-    fontStatus=__xuiInputTextShapeDirty(pWidget,pData);
-    if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
-	if ( pData->pMenu != NULL ) {
-		iRet = xuiMenuSetFont(pData->pMenu, pNewFont);
-		if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
+
+	iRet = xuiInternalFontSlotPrepare(pContext, &pData->pFont, pFont,
+		pWidget->bTypeInitialized != 0, false, &tUpdate);
+	if ( iRet != XUI_OK ) return iRet;
+	tUpdate.widget = pWidget;
+	pDefault = pContext->pDefaultFont;
+	bChanged = (pData->pFont != NULL ? pData->pFont : pDefault) != (pFont != NULL ? pFont : pDefault);
+	if ( bChanged ) {
+		iRet = __xuiInputTextShapeDirty(pWidget, pData);
+		if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&tUpdate, false, iRet);
 	}
-	fontStatus=xuiInternalFontSlotPublish(&fontUpdate);
-    if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
-	return xuiInternalFontSlotEnd(&fontUpdate,true,__xuiInputInvalidateText(pWidget));
+	iRet = xuiInternalFontSlotPublish(&tUpdate);
+	if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&tUpdate, false, iRet);
+	pMenu = pData->pMenu;
+	if ( pMenu != NULL ) {
+		iRet = xuiMenuSetFont(pMenu, pFont);
+		if ( iRet != XUI_OK ) {
+			/* A failure retiring the old Menu font can arrive after publication. */
+			if ( !xuiInternalWidgetIsValid(pMenu) || xuiInternalMenuGetFontOverride(pMenu) != pFont )
+				return xuiInternalFontSlotEnd(&tUpdate, false, iRet);
+			if ( bChanged && xuiInternalWidgetIsValid(pWidget) ) {
+				xerror* pError = xrtTakeError();
+				(void)xuiWidgetInvalidate(pWidget, iDirtyFlags);
+				xrtSetErrorTake(pError);
+			}
+			return xuiInternalFontSlotEnd(&tUpdate, true, iRet);
+		}
+	}
+	if ( bChanged ) iRet = __xuiInputInvalidateText(pWidget);
+	return xuiInternalFontSlotEnd(&tUpdate, true, iRet);
 }
 
 XUI_API int xuiInputSetFont(xui_widget pWidget,xui_font pFont)
 {
     xui_input_data_t* pData=__xuiInputGetData(pWidget);if(!pData)return XUI_ERROR_INVALID_ARGUMENT;
-    xui_font resolved=pFont ? pFont:xuiGetDefaultFont(pWidget->pContext);if(pData->pFont==resolved)return XUI_OK;
+    if(pData->pFont==pFont)return XUI_OK;
     xui_call_scope_t scope={0};int status=__xuiInputTextEditBegin(pWidget,pData,&scope);if(status!=XUI_OK)return status;
     status=__xuiInputImplSetFont(pWidget,pData,pFont);
     return __xuiInputTextEditEnd(pWidget,pData,&scope,status);
@@ -3692,7 +3711,13 @@ XUI_API int xuiInputSetFont(xui_widget pWidget,xui_font pFont)
 XUI_API xui_font xuiInputGetFont(xui_widget pWidget)
 {
 	xui_input_data_t* pData = __xuiInputGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	return (pData != NULL) ? __xuiInputBaseFont(pWidget, pData) : NULL;
+}
+
+xui_font xuiInternalInputGetFontOverride(xui_widget pWidget)
+{
+	xui_input_data_t* pData = __xuiInputGetData(pWidget);
+	return pData != NULL ? pData->pFont : NULL;
 }
 
 static int __xuiInputImplSetMaxLength(xui_widget pWidget, int iMaxLength)

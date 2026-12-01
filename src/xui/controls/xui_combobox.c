@@ -789,7 +789,7 @@ static int __xuiComboBoxSyncInputStyle(xui_widget pWidget, xui_combobox_data_t* 
 	iRet = xuiInputSetTextAlign(pInput, XUI_INPUT_ALIGN_LEFT);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) return XUI_OK;
-	if ( xuiInputGetFont(pInput) != tResolved.pFont ) {
+	if ( xuiInternalInputGetFontOverride(pInput) != tResolved.pFont ) {
 		iRet = xuiInputSetFont(pInput, tResolved.pFont);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) return XUI_OK;

@@ -146,11 +146,11 @@ static xui_vec2_t measure(xui_widget widget)
 	return size;
 }
 
-static int style_font(xui_widget widget, int enabled)
+static int style_font(xui_widget widget, const char* name)
 {
 	const xui_style_property_t prop = {.iSize = sizeof(prop), .sName = "font.name",
-		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_STRING, .sText = "audit-style"}};
-	return xuiWidgetSetInlineStyle(widget, enabled ? &prop : NULL, enabled);
+		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_STRING, .sText = name}};
+	return xuiWidgetSetInlineStyle(widget, name != NULL ? &prop : NULL, name != NULL);
 }
 
 static void step_case(const char* name, int mode)
@@ -180,10 +180,10 @@ static void step_case(const char* name, int mode)
 	CHECK(size.fX == initial.fX && size.fY == initial.fY);
 
 	phase = "style overrides explicit A";
-	CHECK(style_font(fixed, 1) == XUI_OK);
+	CHECK(style_font(fixed, "audit-style") == XUI_OK);
 	prepare(&f);
 	CHECK(saw(drawn, STEP_FIXED, f.style));
-	CHECK(style_font(fixed, 0) == XUI_OK);
+	CHECK(style_font(fixed, NULL) == XUI_OK);
 	prepare(&f);
 	CHECK(saw(drawn, STEP_FIXED, f.a));
 
@@ -251,12 +251,12 @@ static void tag_case(void)
 		drawn[TAG_FIXED].count == 0 && drawn[EDIT_FIXED].count == 0);
 
 	phase = "style overrides explicit A";
-	CHECK(style_font(fixed, 1) == XUI_OK);
+	CHECK(style_font(fixed, "audit-style") == XUI_OK);
 	prepare(&f);
 	CHECK(saw(measured, TAG_FIXED, f.style));
 	CHECK(saw(drawn, TAG_FIXED, f.style) && saw(drawn, EDIT_FIXED, f.style));
 	CHECK(xuiTagInputGetTagRect(fixed, 0).fW > fixed_a.fW);
-	CHECK(style_font(fixed, 0) == XUI_OK);
+	CHECK(style_font(fixed, NULL) == XUI_OK);
 	prepare(&f);
 	CHECK(saw(drawn, TAG_FIXED, f.a) && saw(drawn, EDIT_FIXED, f.a));
 	CHECK(xuiTagInputGetTagRect(fixed, 0).fW == fixed_a.fW);
@@ -270,6 +270,31 @@ static void tag_case(void)
 	CHECK(saw(drawn, TAG_INHERITED, f.a) && saw(drawn, EDIT_INHERITED, f.a));
 	CHECK(saw(drawn, TAG_FIXED, f.a) && saw(drawn, EDIT_FIXED, f.a));
 	CHECK(xuiInputGetFont(fixed_child) == f.a && xuiTagInputGetTagRect(fixed, 0).fW == fixed_a.fW);
+
+	phase = "pin current default through the setter or a named style";
+	CHECK(xuiRegisterFont(f.context, "audit-current", f.a) == XUI_OK);
+	CHECK(xuiTagInputSetFont(inherited, f.a) == XUI_OK);
+	CHECK(style_font(fixed, "audit-current") == XUI_OK);
+	prepare(&f);
+	CHECK(xuiSetDefaultFont(f.context, f.b) == XUI_OK);
+	CHECK(xuiInputGetFont(child) == f.a && xuiInputGetFont(fixed_child) == f.a);
+	prepare(&f);
+	CHECK(xuiTagInputGetTagRect(inherited, 0).fW == chip_a.fW &&
+		xuiTagInputGetTagRect(fixed, 0).fW == fixed_a.fW);
+	CHECK(!saw(drawn, EDIT_INHERITED, f.b) && !saw(drawn, EDIT_FIXED, f.b));
+
+	phase = "clear the overrides and inherit again";
+	CHECK(xuiTagInputSetFont(inherited, NULL) == XUI_OK);
+	CHECK(style_font(fixed, NULL) == XUI_OK);
+	prepare(&f);
+	CHECK(xuiInputGetFont(child) == f.b && xuiInputGetFont(fixed_child) == f.b);
+	CHECK(saw(drawn, TAG_INHERITED, f.b) && saw(drawn, EDIT_INHERITED, f.b));
+	CHECK(saw(drawn, TAG_FIXED, f.b) && saw(drawn, EDIT_FIXED, f.b));
+	CHECK(xuiSetDefaultFont(f.context, f.a) == XUI_OK);
+	CHECK(xuiInputGetFont(child) == f.a && xuiInputGetFont(fixed_child) == f.a);
+	prepare(&f);
+	CHECK(xuiEditGetSelection(inherited, &start, &end) == XUI_OK && start == 1 && end == 3 &&
+		strcmp(xuiInputGetText(child), texts[EDIT_INHERITED]) == 0);
 done:
 	cleanup(&f);
 	printf("TagInput: %d failures\n", failures - before);

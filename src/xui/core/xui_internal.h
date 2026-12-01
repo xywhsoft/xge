@@ -47,6 +47,7 @@ int xuiInternalScrollBarCreatePart(xui_widget pOwner,xui_widget* ppWidget,const 
 int xuiInternalScrollFrameCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_scroll_frame_desc_t* pDesc);
 int xuiInternalScrollViewCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_scroll_view_desc_t* pDesc);
 int xuiInternalInputCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_input_desc_t* pDesc);
+xui_font xuiInternalInputGetFontOverride(xui_widget pWidget);
 int xuiInternalNumericInputCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_numeric_input_desc_t* pDesc);
 int xuiInternalComboBoxCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_combobox_desc_t* pDesc);
 int xuiInternalColorPickerCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_color_picker_desc_t* pDesc);

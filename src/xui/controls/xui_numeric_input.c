@@ -506,7 +506,7 @@ static int __xuiNumericInputSyncInputStyle(xui_widget pWidget, xui_numeric_input
 	if ( iRet == XUI_OK ) iRet = xuiInputSetReadonly(pData->pInput, tResolved.bReadonly);
 	if ( iRet == XUI_OK ) iRet = xuiInputSetError(pData->pInput, tResolved.bError);
 	if ( iRet == XUI_OK ) iRet = xuiInputSetTextAlign(pData->pInput, XUI_INPUT_ALIGN_RIGHT);
-	if ( iRet == XUI_OK && xuiInputGetFont(pData->pInput) != tResolved.pFont ) {
+	if ( iRet == XUI_OK && xuiInternalInputGetFontOverride(pData->pInput) != tResolved.pFont ) {
 		iRet = xuiInputSetFont(pData->pInput, tResolved.pFont);
 	}
 	return iRet;
