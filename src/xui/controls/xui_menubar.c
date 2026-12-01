@@ -1798,7 +1798,7 @@ static int __xuiMenuBarInit(xui_widget pWidget, void* pTypeData, const void* pCr
 	pData = (xui_menubar_data_t*)pTypeData;
 	__xuiMenuBarDefaultMetrics(&pData->tMetrics);
 	__xuiMenuBarDefaultColors(&pData->tColors);
-	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	pData->iHover = -1;
 	pData->iActive = -1;
 	pData->iOpen = -1;
@@ -1935,9 +1935,11 @@ XUI_API xui_widget_type xuiMenuBarGetType(xui_context pContext)
 	if ( iRet != XUI_OK ) return NULL;
 	__xuiMenuBarRegisterStyleProperties(pContext, pType);
 	pContext->onMenuUnavailable = __xuiMenuBarMenuUnavailable;
-	    static const size_t fontOffsets[]={offsetof(xui_menubar_data_t,pFont)};
-    pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
-    return pType;
+	static const size_t fontOffsets[] = {offsetof(xui_menubar_data_t, pFont)};
+	pType->pFontOffsets = fontOffsets;
+	pType->iFontSlotCount = sizeof(fontOffsets) / sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
+	return pType;
 }
 
 XUI_API int xuiMenuBarCreate(xui_context pContext, xui_widget* ppWidget, const xui_menubar_desc_t* pDesc)
@@ -2338,7 +2340,8 @@ XUI_API int xuiMenuBarSetFont(xui_widget pWidget, xui_font pFont)
 XUI_API xui_font xuiMenuBarGetFont(xui_widget pWidget)
 {
 	xui_menubar_data_t* pData = __xuiMenuBarGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	if ( pData == NULL ) return NULL;
+	return (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 XUI_API int xuiMenuBarSetMetrics(xui_widget pWidget, const xui_menubar_metrics_t* pMetrics)
