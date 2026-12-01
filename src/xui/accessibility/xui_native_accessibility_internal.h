@@ -38,5 +38,8 @@ void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_check
 void xuiInternalNativeAccessibilityTrackDualValue(xui_widget, const char* text,
     bool has_range, double number);
 void xuiInternalNativeAccessibilityTrackRangeSliderValues(xui_widget, float start, float end);
+void xuiInternalNativeAccessibilityTrackRangeProperties(xui_widget, double min, double max,
+    double small_change, double large_change);
+void xuiInternalNativeAccessibilityTrackValueReadonly(xui_widget, bool was_readonly);
 #endif
 #endif

@@ -29,6 +29,10 @@ typedef struct xui_numeric_input_data_t {
 	void* pErrorUser;
 	xui_numeric_input_formatter_t tFormat;
 	bool bFormatting;
+#if defined(_WIN32)
+	bool bTrackingRangeProperties;
+	bool bTrackingReadonly;
+#endif
 	float fMin;
 	float fMax;
 	float fValue;
@@ -227,6 +231,33 @@ static int __xuiNumericInputAlive(xui_context pContext, xui_widget pWidget,
 	return xuiInternalContextIsValid(pContext) && !xuiInternalContextDestroyPending(pContext) &&
 		xuiInternalWidgetIsValid(pWidget) && __xuiNumericInputGetData(pWidget) == pExpected;
 }
+
+#if defined(_WIN32)
+typedef struct xui_numeric_input_range_before_t {
+	float fMin, fMax, fStep;
+	bool bOuter;
+} xui_numeric_input_range_before_t;
+
+static xui_numeric_input_range_before_t __xuiNumericInputBeginRangeProperties(xui_numeric_input_data_t* pData)
+{
+	if ( pData->bTrackingRangeProperties ) return (xui_numeric_input_range_before_t){0};
+	pData->bTrackingRangeProperties = true;
+	return (xui_numeric_input_range_before_t){
+		__xuiNumericInputEffectiveMin(pData), __xuiNumericInputEffectiveMax(pData), pData->fStep, true};
+}
+
+static void __xuiNumericInputEndRangeProperties(xui_widget pWidget, xui_numeric_input_data_t* pData,
+	xui_numeric_input_range_before_t tBefore)
+{
+	if ( !tBefore.bOuter || __xuiNumericInputGetData(pWidget) != pData ) return;
+	pData->bTrackingRangeProperties = false;
+	if ( tBefore.fMin != __xuiNumericInputEffectiveMin(pData) ||
+	     tBefore.fMax != __xuiNumericInputEffectiveMax(pData) || tBefore.fStep != pData->fStep ) {
+		xuiInternalNativeAccessibilityTrackRangeProperties(pWidget, tBefore.fMin, tBefore.fMax,
+			tBefore.fStep, tBefore.fStep);
+	}
+}
+#endif
 
 static int __xuiNumericInputPointerMatches(const xui_numeric_input_data_t* pData,
 	const xui_event_t* pEvent)
@@ -691,6 +722,13 @@ static int __xuiNumericInputCanUserChange(xui_widget pWidget, const xui_numeric_
 	       xuiWidgetGetEffectiveVisible(pWidget) &&
 	       !pData->bReadonly;
 }
+
+#if defined(_WIN32)
+static bool __xuiNumericInputAccessibleReadonly(xui_widget pWidget, const xui_numeric_input_data_t* pData)
+{
+	return !__xuiNumericInputCanUserChange(pWidget, pData) || xuiInputIsReadonly(pData->pInput);
+}
+#endif
 
 static int __xuiNumericInputSpinnerWidth(const xui_numeric_input_data_t* pResolved)
 {
@@ -1878,6 +1916,10 @@ XUI_API int xuiNumericInputSetRange(xui_widget pWidget, float fMin, float fMax)
 	xui_call_scope_t tScope = {0};
 	iRet = xuiCallScopeBegin(pWidget->pContext, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
+#if defined(_WIN32)
+	/* Nested setters can see tentative bounds while the formatter runs. */
+	xui_numeric_input_range_before_t tBefore = __xuiNumericInputBeginRangeProperties(pData);
+#endif
 	fOldMin = pData->fMin;
 	fOldMax = pData->fMax;
 	pData->fMin = fMin;
@@ -1887,6 +1929,9 @@ XUI_API int xuiNumericInputSetRange(xui_widget pWidget, float fMin, float fMax)
 		pData->fMin = fOldMin;
 		pData->fMax = fOldMax;
 	}
+#if defined(_WIN32)
+	__xuiNumericInputEndRangeProperties(pWidget, pData, tBefore);
+#endif
 	if ( iRet == XUI_OK && __xuiNumericInputGetData(pWidget) == pData ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	}
@@ -1908,7 +1953,13 @@ XUI_API int xuiNumericInputSetStep(xui_widget pWidget, float fStep)
 	if ( (pData == NULL) || !__xuiNumericInputFloatValid(fStep) || (fStep < 0.0f) ) return XUI_ERROR_INVALID_ARGUMENT;
 	fStep = (fStep > 0.0f) ? fStep : 1.0f;
 	if ( pData->fStep == fStep ) return XUI_OK;
+#if defined(_WIN32)
+	xui_numeric_input_range_before_t tBefore = __xuiNumericInputBeginRangeProperties(pData);
+#endif
 	pData->fStep = fStep;
+#if defined(_WIN32)
+	__xuiNumericInputEndRangeProperties(pWidget, pData, tBefore);
+#endif
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	return XUI_OK;
 }
@@ -1932,10 +1983,16 @@ XUI_API int xuiNumericInputSetInteger(xui_widget pWidget, int bInteger)
 	xui_call_scope_t tScope = {0};
 	iRet = xuiCallScopeBegin(pWidget->pContext, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
+#if defined(_WIN32)
+	xui_numeric_input_range_before_t tBefore = __xuiNumericInputBeginRangeProperties(pData);
+#endif
 	bOldInteger = pData->bInteger;
 	pData->bInteger = bInteger;
 	iRet = __xuiNumericInputSetValueInternal(pWidget, pData, pData->fValue, 0);
 	if ( iRet != XUI_OK && __xuiNumericInputGetData(pWidget) == pData ) pData->bInteger = bOldInteger;
+#if defined(_WIN32)
+	__xuiNumericInputEndRangeProperties(pWidget, pData, tBefore);
+#endif
 	if ( iRet == XUI_OK && __xuiNumericInputGetData(pWidget) == pData ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	}
@@ -2006,27 +2063,39 @@ XUI_API xui_font xuiNumericInputGetFont(xui_widget pWidget)
 XUI_API int xuiNumericInputSetReadonly(xui_widget pWidget, int bReadonly)
 {
 	xui_numeric_input_data_t* pData = __xuiNumericInputGetData(pWidget);
-	int bOldReadonly;
-	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bReadonly = bReadonly ? 1 : 0;
 	if ( pData->bReadonly == bReadonly ) return XUI_OK;
-	bOldReadonly = pData->bReadonly;
-	if ( bReadonly ) {
-		iRet = __xuiNumericInputCancelPointer(pWidget, pData, 0);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	xui_context pContext = pWidget->pContext;
+	xui_call_scope_t tScope = {0};
+	int iRet = xuiCallScopeBegin(pContext, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->bReadonly = bReadonly;
-	iRet = __xuiNumericInputSyncInputStyle(pWidget, pData);
-	if ( iRet != XUI_OK ) {
-		pData->bReadonly = bOldReadonly;
-		(void)__xuiNumericInputSyncInputStyle(pWidget, pData);
-		return iRet;
+#if defined(_WIN32)
+	const bool bOuter = !pData->bTrackingReadonly;
+	const bool bOldAccessibleReadonly = bOuter && __xuiNumericInputAccessibleReadonly(pWidget, pData);
+	pData->bTrackingReadonly = true;
+#endif
+	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK && bReadonly ) iRet = __xuiNumericInputCancelPointer(pWidget, pData, 0);
+	if ( iRet == XUI_OK && __xuiNumericInputAlive(pContext, pWidget, pData) ) {
+		const int bOldReadonly = pData->bReadonly;
+		pData->bReadonly = bReadonly;
+		iRet = __xuiNumericInputSyncInputStyle(pWidget, pData);
+		if ( iRet != XUI_OK && __xuiNumericInputAlive(pContext, pWidget, pData) ) {
+			pData->bReadonly = bOldReadonly;
+			(void)__xuiNumericInputSyncInputStyle(pWidget, pData);
+		}
 	}
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-	return XUI_OK;
+#if defined(_WIN32)
+	if ( bOuter && __xuiNumericInputGetData(pWidget) == pData ) {
+		pData->bTrackingReadonly = false;
+		if ( bOldAccessibleReadonly != __xuiNumericInputAccessibleReadonly(pWidget, pData) )
+			xuiInternalNativeAccessibilityTrackValueReadonly(pWidget, bOldAccessibleReadonly);
+	}
+#endif
+	if ( iRet == XUI_OK && __xuiNumericInputAlive(pContext, pWidget, pData) )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	return xuiInternalCallScopeEndRestored(&tScope, iRet, xrtTakeError());
 }
 
 XUI_API int xuiNumericInputIsReadonly(xui_widget pWidget)
@@ -2038,20 +2107,21 @@ XUI_API int xuiNumericInputIsReadonly(xui_widget pWidget)
 XUI_API int xuiNumericInputSetSpinnerVisible(xui_widget pWidget, int bVisible)
 {
 	xui_numeric_input_data_t* pData = __xuiNumericInputGetData(pWidget);
-	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bVisible = bVisible ? 1 : 0;
 	if ( pData->bSpinnerVisible == bVisible ) return XUI_OK;
-	if ( !bVisible ) {
-		iRet = __xuiNumericInputCancelPointer(pWidget, pData, 0);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	xui_context pContext = pWidget->pContext;
+	xui_call_scope_t tScope = {0};
+	int iRet = xuiCallScopeBegin(pContext, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet != XUI_OK ) return iRet;
-	pData->bSpinnerVisible = bVisible;
-	pData->iHoverButton = XUI_NUMERIC_INPUT_BUTTON_NONE;
-	return XUI_OK;
+	if ( iRet == XUI_OK && !bVisible ) iRet = __xuiNumericInputCancelPointer(pWidget, pData, 0);
+	if ( iRet == XUI_OK && __xuiNumericInputAlive(pContext, pWidget, pData) ) {
+		pData->bSpinnerVisible = bVisible;
+		pData->iHoverButton = XUI_NUMERIC_INPUT_BUTTON_NONE;
+	}
+	return xuiInternalCallScopeEndRestored(&tScope, iRet, xrtTakeError());
 }
 
 XUI_API int xuiNumericInputGetSpinnerVisible(xui_widget pWidget)

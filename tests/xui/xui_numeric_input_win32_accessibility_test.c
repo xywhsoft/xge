@@ -19,7 +19,10 @@
 
 enum { AUDIT_KEY = WM_APP + 1, AUDIT_TEXT, AUDIT_SPINNER, AUDIT_FOCUS, AUDIT_READONLY, AUDIT_ENABLE,
 	AUDIT_SET, AUDIT_REENTER, AUDIT_REENTER_FORMAT, AUDIT_DESTROY_ON_CHANGE, AUDIT_CHANGES, AUDIT_TICK, AUDIT_PUMP_INPUT,
-	AUDIT_FORMAT, AUDIT_DRAFT, AUDIT_BATCH, AUDIT_PASSWORD };
+	AUDIT_FORMAT, AUDIT_DRAFT, AUDIT_BATCH, AUDIT_PASSWORD, AUDIT_RANGE_PROPERTIES };
+
+enum { PROPS_CHANGE, PROPS_NOOP, PROPS_REENTER, PROPS_ROUND_TRIP, PROPS_INTEGER_OFF, PROPS_RESET,
+	PROPS_READONLY_ON, PROPS_READONLY_OFF, PROPS_CLAMP };
 
 typedef struct change_state {
 	int calls, count, mismatches;
@@ -29,12 +32,17 @@ typedef struct change_state {
 static xui_context context;
 static xui_widget numeric, editor, other, container;
 static change_state changes;
-static int checks, failures, replace_on_clear, replace_on_format, destroy_on_change;
+static int checks, failures, replace_on_clear, replace_on_format, change_props_on_format, destroy_on_change;
 static char fixed_text[2][6] = {"fixed", "fixed"};
 static float value_seen_in_formatter;
 
 static int format_units(float value, char* text, int capacity, void* user)
 {
+	if (user && change_props_on_format) {
+		change_props_on_format = 0;
+		OK(xuiNumericInputSetRange(numeric, 2.5f, 8.5f));
+		OK(xuiNumericInputSetStep(numeric, 6));
+	}
 	if (user && replace_on_format) {
 		int keep_current = replace_on_format == 2;
 		replace_on_format = 0;
@@ -116,6 +124,51 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		OK(xuiInputSetPassword(editor, wp != 0));
 		if (wp) OK(xuiNumericInputSetText(numeric, "private"));
 		return 0;
+	case AUDIT_RANGE_PROPERTIES: {
+		xui_call_scope_t scope = {0};
+		OK(xuiCallScopeBegin(context, &scope));
+		switch (wp) {
+		case PROPS_CHANGE:
+			OK(xuiWidgetSetAccessibleDescription(numeric, "Range audit"));
+			OK(xuiNumericInputSetRange(numeric, 2.25f, 8.75f));
+			OK(xuiNumericInputSetStep(numeric, 3));
+			OK(xuiNumericInputSetStep(numeric, 4));
+			break;
+		case PROPS_NOOP:
+			OK(xuiNumericInputSetRange(numeric, 8.5f, 2.5f));
+			OK(xuiNumericInputSetStep(numeric, 4));
+			OK(xuiNumericInputSetInteger(numeric, 1));
+			OK(xuiNumericInputSetReadonly(numeric, 0));
+			REQUIRE(xuiNumericInputSetRange(numeric, 3.25f, 3.75f) == XUI_ERROR_INVALID_ARGUMENT);
+			REQUIRE(xuiNumericInputSetStep(numeric, -1) == XUI_ERROR_INVALID_ARGUMENT);
+			break;
+		case PROPS_REENTER:
+			change_props_on_format = 1;
+			OK(xuiNumericInputSetRange(numeric, 1, 10));
+			REQUIRE(!change_props_on_format);
+			break;
+		case PROPS_ROUND_TRIP:
+			OK(xuiNumericInputSetRange(numeric, 1, 10));
+			OK(xuiNumericInputSetStep(numeric, 2));
+			OK(xuiNumericInputSetReadonly(numeric, 1));
+			OK(xuiNumericInputSetRange(numeric, 2.5f, 8.5f));
+			OK(xuiNumericInputSetStep(numeric, 6));
+			OK(xuiNumericInputSetReadonly(numeric, 0));
+			break;
+		case PROPS_INTEGER_OFF: OK(xuiNumericInputSetInteger(numeric, 0)); break;
+		case PROPS_RESET:
+			OK(xuiNumericInputSetInteger(numeric, 1));
+			OK(xuiNumericInputSetRange(numeric, 1.25f, 9.75f));
+			OK(xuiNumericInputSetStep(numeric, 2));
+			break;
+		case PROPS_READONLY_ON: OK(xuiNumericInputSetReadonly(numeric, 1)); break;
+		case PROPS_READONLY_OFF: OK(xuiNumericInputSetReadonly(numeric, 0)); break;
+		case PROPS_CLAMP: OK(xuiNumericInputSetRange(numeric, 2, 4)); break;
+		default: REQUIRE(0);
+		}
+		OK(xuiCallScopeEnd(&scope));
+		return 0;
+	}
 	case AUDIT_BATCH: {
 		xui_call_scope_t scope = {0};
 		OK(xuiCallScopeBegin(context, &scope));
@@ -171,14 +224,20 @@ static void check_value(IUIAutomationValuePattern* value, IUIAutomationRangeValu
 	CHECK(number == expected_number);
 }
 
+enum { PROP_MIN, PROP_MAX, PROP_SMALL, PROP_LARGE, PROP_RANGE_READONLY, PROP_VALUE_READONLY, PROP_COUNT };
+static const PROPERTYID setting_ids[PROP_COUNT] = {UIA_RangeValueMinimumPropertyId, UIA_RangeValueMaximumPropertyId,
+	UIA_RangeValueSmallChangePropertyId, UIA_RangeValueLargeChangePropertyId,
+	UIA_RangeValueIsReadOnlyPropertyId, UIA_ValueIsReadOnlyPropertyId};
+
 typedef struct property_probe {
 	IUIAutomationPropertyChangedEventHandler iface;
 	LONG64 range_bits;
 	LONG refs, range_events, text_events, bad_payload;
 	wchar_t text[32];
+	struct { int count; double value; } settings[PROP_COUNT];
 } property_probe;
 
-static SRWLOCK text_lock = SRWLOCK_INIT;
+static SRWLOCK payload_lock = SRWLOCK_INIT;
 
 static ULONG STDMETHODCALLTYPE probe_addref(IUIAutomationPropertyChangedEventHandler* iface)
 { return (ULONG)InterlockedIncrement(&((property_probe*)iface)->refs); }
@@ -211,11 +270,23 @@ static HRESULT STDMETHODCALLTYPE probe_event(IUIAutomationPropertyChangedEventHa
 	}
 	if (property == UIA_ValueValuePropertyId) {
 		if (value.vt == VT_BSTR && value.bstrVal && SysStringLen(value.bstrVal) < 32) {
-			AcquireSRWLockExclusive(&text_lock);
+			AcquireSRWLockExclusive(&payload_lock);
 			wcscpy(probe->text, value.bstrVal);
-			ReleaseSRWLockExclusive(&text_lock);
+			ReleaseSRWLockExclusive(&payload_lock);
 		} else InterlockedIncrement(&probe->bad_payload);
 		InterlockedIncrement(&probe->text_events);
+	}
+	for (int i = 0; i < PROP_COUNT; ++i) {
+		if (property != setting_ids[i]) continue;
+		AcquireSRWLockExclusive(&payload_lock);
+		if (i < PROP_RANGE_READONLY && value.vt == VT_R8)
+			probe->settings[i].value = value.dblVal;
+		else if (i >= PROP_RANGE_READONLY && value.vt == VT_BOOL)
+			probe->settings[i].value = value.boolVal != VARIANT_FALSE;
+		else InterlockedIncrement(&probe->bad_payload);
+		++probe->settings[i].count;
+		ReleaseSRWLockExclusive(&payload_lock);
+		break;
 	}
 	return S_OK;
 }
@@ -242,13 +313,87 @@ static void check_value_events(HWND window, int expected, double number, const w
 	}
 	CHECK(InterlockedExchange(&events.text_events, 0) == (text != NULL));
 	if (text) {
-		AcquireSRWLockShared(&text_lock);
+		AcquireSRWLockShared(&payload_lock);
 		if (wcscmp(events.text, text) != 0)
 			fprintf(stderr, "  Value event: expected '%ls', got '%ls'\n", text, events.text);
 		CHECK(wcscmp(events.text, text) == 0);
-		ReleaseSRWLockShared(&text_lock);
+		ReleaseSRWLockShared(&payload_lock);
 	}
 	CHECK(!InterlockedCompareExchange(&events.bad_payload, 0, 0));
+}
+
+static void check_setting_events(HWND window, const char* label, unsigned mask, const double* expected)
+{
+	DWORD started = GetTickCount();
+	unsigned seen;
+	SendMessageW(window, AUDIT_TICK, 0, 0);
+	do {
+		seen = 0;
+		AcquireSRWLockShared(&payload_lock);
+		for (int i = 0; i < PROP_COUNT; ++i)
+			if (events.settings[i].count) seen |= 1u << i;
+		ReleaseSRWLockShared(&payload_lock);
+		if ((seen & mask) == mask) break;
+		Sleep(10);
+	} while (GetTickCount() - started < 600);
+	Sleep(100);
+	AcquireSRWLockExclusive(&payload_lock);
+	for (int i = 0; i < PROP_COUNT; ++i) {
+		int wanted = (mask >> i) & 1u;
+		int correct = events.settings[i].count == wanted && (!wanted || events.settings[i].value == expected[i]);
+		if (!correct)
+			fprintf(stderr, "  %s property %d: expected %d event(s), value %g; got %d, value %g\n",
+				label, (int)setting_ids[i], wanted, expected[i], events.settings[i].count, events.settings[i].value);
+		CHECK(correct);
+	}
+	memset(events.settings, 0, sizeof(events.settings));
+	ReleaseSRWLockExclusive(&payload_lock);
+	CHECK(!InterlockedCompareExchange(&events.bad_payload, 0, 0));
+}
+
+static void check_range_properties(HWND window, IUIAutomationValuePattern* value, IUIAutomationRangeValuePattern* range)
+{
+	const unsigned bounds = (1u << PROP_MIN) | (1u << PROP_MAX);
+	const unsigned steps = (1u << PROP_SMALL) | (1u << PROP_LARGE);
+	const unsigned readonly = (1u << PROP_RANGE_READONLY) | (1u << PROP_VALUE_READONLY);
+	const struct {
+		WPARAM command;
+		const char* label;
+		unsigned mask;
+		double expected[PROP_COUNT];
+	} cases[] = {
+		{PROPS_CHANGE, "range/step coalesced", bounds | steps, {3, 8, 4, 4, 0, 0}},
+		{PROPS_NOOP, "effective no-op/rejected", 0, {3, 8, 4, 4, 0, 0}},
+		{PROPS_REENTER, "formatter reentry", steps, {3, 8, 6, 6, 0, 0}},
+		{PROPS_ROUND_TRIP, "round trip", 0, {3, 8, 6, 6, 0, 0}},
+		{PROPS_INTEGER_OFF, "fractional bounds", bounds, {2.5, 8.5, 6, 6, 0, 0}},
+		{PROPS_RESET, "restore original range/step", bounds | steps, {2, 9, 2, 2, 0, 0}},
+		{PROPS_READONLY_ON, "readonly on", readonly, {2, 9, 2, 2, 1, 1}},
+		{PROPS_READONLY_OFF, "readonly off", readonly, {2, 9, 2, 2, 0, 0}},
+		{PROPS_CLAMP, "clamp maximum", 1u << PROP_MAX, {2, 4, 2, 2, 0, 0}},
+		{PROPS_RESET, "restore bounds", 1u << PROP_MAX, {2, 9, 2, 2, 0, 0}},
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+		double number;
+		BOOL flag;
+		const double* expected = cases[i].expected;
+		SendMessageW(window, AUDIT_RANGE_PROPERTIES, cases[i].command, 0);
+		HR(IUIAutomationRangeValuePattern_get_CurrentMinimum(range, &number)); CHECK(number == expected[PROP_MIN]);
+		HR(IUIAutomationRangeValuePattern_get_CurrentMaximum(range, &number)); CHECK(number == expected[PROP_MAX]);
+		HR(IUIAutomationRangeValuePattern_get_CurrentSmallChange(range, &number)); CHECK(number == expected[PROP_SMALL]);
+		HR(IUIAutomationRangeValuePattern_get_CurrentLargeChange(range, &number)); CHECK(number == expected[PROP_LARGE]);
+		HR(IUIAutomationRangeValuePattern_get_CurrentIsReadOnly(range, &flag)); CHECK(!!flag == expected[PROP_RANGE_READONLY]);
+		HR(IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &flag)); CHECK(!!flag == expected[PROP_VALUE_READONLY]);
+		check_setting_events(window, cases[i].label, cases[i].mask, expected);
+		if (cases[i].command == PROPS_CLAMP) {
+			check_value(value, range, L"4 units", 4);
+			check_value_events(window, 1, 4, L"4 units");
+		} else {
+			check_value_events(window, 0, 0, NULL);
+		}
+	}
+	SendMessageW(window, AUDIT_SET, 5, 0);
+	check_value_events(window, 1, 5, L"5 units");
 }
 
 static change_state read_changes(HWND window)
@@ -265,7 +410,7 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationElement *host = NULL, *edit, *child, *next;
 	IUIAutomationValuePattern* value = NULL;
 	IUIAutomationRangeValuePattern* range = NULL;
-	PROPERTYID properties[] = {UIA_RangeValueValuePropertyId, UIA_ValueValuePropertyId};
+	PROPERTYID properties[2 + PROP_COUNT] = {UIA_RangeValueValuePropertyId, UIA_ValueValuePropertyId};
 	CONTROLTYPEID role;
 	change_state before, after;
 	BOOL flag;
@@ -383,6 +528,12 @@ static DWORD WINAPI client_thread(void* user)
 	check_value(value, range, L"5 units", 5);
 	check_value_events(window, 0, 0, NULL);
 	SendMessageW(window, AUDIT_ENABLE, 1, 0);
+
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, edit, &events.iface));
+	memcpy(properties + 2, setting_ids, sizeof(setting_ids));
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, edit, TreeScope_Element,
+		NULL, &events.iface, properties, 2 + PROP_COUNT));
+	check_range_properties(window, value, range);
 
 	SendMessageW(window, AUDIT_REENTER, 0, 0);
 	check_value_events(window, 0, 0, L"bad");

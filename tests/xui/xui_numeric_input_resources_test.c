@@ -372,9 +372,69 @@ cleanup:
 	return failed;
 }
 
+static int spinner_mode_failure(xui_context context, xui_widget root, bool readonly)
+{
+	const char* name = readonly ? "readonly/damage" : "spinner visibility/damage";
+	xui_widget numeric = NULL;
+	xallocationbudget* budget = NULL;
+	xallocationscope scope = {0};
+	xallocationbudgetinfo info = {.Size = sizeof(info)};
+	int active = 0, failed = 0;
+	CHECK(xuiNumericInputCreate(context, &numeric, &desc) == XUI_OK && numeric);
+	CHECK(xuiWidgetAddChild(root, numeric) == XUI_OK);
+	CHECK(xuiWidgetSetRect(numeric, (xui_rect_t){32, 32, 240, 28}) == XUI_OK && xuiLayout(context) == XUI_OK);
+	xui_widget editor = xuiNumericInputGetInputWidget(numeric);
+	CHECK(editor);
+	const xui_rect_t world = xuiWidgetGetWorldRect(numeric);
+	const xui_rect_t button = xuiNumericInputGetButtonRect(numeric, XUI_NUMERIC_INPUT_BUTTON_UP);
+	CHECK(button.fW > 0 && button.fH > 0);
+	const int x = (int)(world.fX + button.fX + button.fW * 0.5f);
+	const int y = (int)(world.fY + button.fY + button.fH * 0.5f);
+	CHECK(xuiInputPointerDown(context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+	CHECK(xuiGetPointerCapture(context) == numeric);
+	CHECK(xuiNumericInputGetActiveButton(numeric) == XUI_NUMERIC_INPUT_BUTTON_UP);
+
+	xuiClearDamage(context);
+	const int capacity = context->iDamageCapacity;
+	for (int i = 0; i < capacity; ++i)
+		CHECK(xuiInvalidateRect(context, (xui_rect_i_t){(i % 200) * 3, 2 + (i / 200) * 3, 1, 1}) == XUI_OK);
+	CHECK(capacity > 0 && context->iDamageCount == capacity);
+	CHECK(xrtAllocationBudgetCreate(1, &budget));
+	CHECK((active = xrtAllocationBudgetEnter(budget, &scope)));
+	const int status = readonly ? xuiNumericInputSetReadonly(numeric, 1) : xuiNumericInputSetSpinnerVisible(numeric, 0);
+	CHECK(xrtAllocationBudgetLeave(&scope));
+	active = 0;
+	CHECK(xrtAllocationBudgetInfo(budget, &info));
+	const int captured = xuiGetPointerCapture(context) == numeric;
+	const int button_active = xuiNumericInputGetActiveButton(numeric);
+	printf("NumericInput %s: status=%d hits=%zu visible=%d readonly=%d/%d captured=%d active=%d\n",
+		name, status, info.Rejections, xuiNumericInputGetSpinnerVisible(numeric),
+		xuiNumericInputIsReadonly(numeric), xuiInputIsReadonly(editor), captured, button_active);
+	EXPECT(status == XUI_ERROR_OUT_OF_MEMORY && info.Rejections > 0 && info.LiveBytes == 0);
+	EXPECT(xuiNumericInputGetSpinnerVisible(numeric) && !xuiNumericInputIsReadonly(numeric) &&
+		!xuiInputIsReadonly(editor) && captured && button_active == XUI_NUMERIC_INPUT_BUTTON_UP);
+	xuiClearDamage(context);
+	CHECK((readonly ? xuiNumericInputSetReadonly(numeric, 1) : xuiNumericInputSetSpinnerVisible(numeric, 0)) == XUI_OK);
+	EXPECT(!!xuiNumericInputGetSpinnerVisible(numeric) == readonly &&
+		!!xuiNumericInputIsReadonly(numeric) == readonly && !!xuiInputIsReadonly(editor) == readonly &&
+		xuiGetPointerCapture(context) == NULL && xuiNumericInputGetActiveButton(numeric) == XUI_NUMERIC_INPUT_BUTTON_NONE);
+	CHECK(xuiInputPointerUp(context, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+	EXPECT(xuiNumericInputGetValue(numeric) == desc.fValue);
+cleanup:
+	if (active) (void)xrtAllocationBudgetLeave(&scope);
+	if (numeric) xuiWidgetDestroy(numeric);
+	if (budget) xrtAllocationBudgetFree(budget);
+	return failed;
+}
+
+enum { READONLY_DAMAGE = -3, SPINNER_DAMAGE, CONSTRUCTOR };
+
 static int run_case(int kind)
 {
-	const char* name = kind < 0 ? "warm constructor" : mutation_names[kind];
+	const char* name = kind == READONLY_DAMAGE ? "readonly/damage" : kind == SPINNER_DAMAGE ? "spinner visibility/damage" :
+		kind == CONSTRUCTOR ? "warm constructor" : mutation_names[kind];
 	xui_test_proxy_state_t proxy;
 	xui_context context = NULL;
 	xui_widget root = NULL;
@@ -384,7 +444,9 @@ static int run_case(int kind)
 	CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK && xuiSetViewportSize(context, 640, 480) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
-	failed = kind < 0 ? constructor_failures(context, root) : mutation_failure(context, root, (enum mutation)kind);
+	if (kind < CONSTRUCTOR) failed = spinner_mode_failure(context, root, kind == READONLY_DAMAGE);
+	else if (kind == CONSTRUCTOR) failed = constructor_failures(context, root);
+	else failed = mutation_failure(context, root, (enum mutation)kind);
 cleanup:
 	if (context) xuiDestroy(context);
 	return failed;
@@ -393,7 +455,7 @@ cleanup:
 int main(void)
 {
 	int failed = 0;
-	for (int kind = -1; kind <= PRECISION_CALLBACK; ++kind) failed |= run_case(kind);
+	for (int kind = READONLY_DAMAGE; kind <= PRECISION_CALLBACK; ++kind) failed |= run_case(kind);
 	printf("NumericInput resources: %d assertions, %d failures\n", assertions, assertion_failures);
 	return failed;
 }

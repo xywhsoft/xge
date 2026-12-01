@@ -35,6 +35,10 @@ typedef struct native_range_slider_values {
     bool tracked;
 } native_range_slider_values;
 
+typedef struct native_range_properties {
+    double min, max, small_change, large_change;
+} native_range_properties;
+
 struct native_node {
     IRawElementProviderSimple simple;
     IRawElementProviderFragment fragment;
@@ -63,6 +67,8 @@ struct native_node {
     unsigned window_state_before;
     native_dual_value value_before;
     native_range_slider_values range_slider_before;
+    native_range_properties* range_properties_before;
+    int readonly_before; /* 0 = untracked; 1 = writable; 2 = readonly */
     native_node* next;
 };
 struct native_bridge {
@@ -113,7 +119,12 @@ static void bridge_release(native_bridge* b) { if (!InterlockedDecrement(&b->ref
 static ULONG native_release(native_node* n)
 {
     ULONG refs = (ULONG)InterlockedDecrement(&n->refs);
-    if (!refs) { SysFreeString(n->value_before.text); bridge_release(n->bridge); free(n); }
+    if (!refs) {
+        SysFreeString(n->value_before.text);
+        free(n->range_properties_before);
+        bridge_release(n->bridge);
+        free(n);
+    }
     return refs;
 }
 static HRESULT native_query(native_node* n, REFIID iid, void** out)
@@ -1158,13 +1169,47 @@ void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget widget, int wa
         return;
     }
 }
+static bool can_track_before(xui_widget widget, int type)
+{
+    const uint32_t bit = 1u << (type - 1);
+    xui_context context = widget->pContext;
+    return thread_has_bridge && !(widget->iActiveAccessibilityEvents & bit) &&
+        !(context->bAccessibilityFlushing && widget->iAccessibilitySeenEpoch == context->iAccessibilityFlushEpoch &&
+          (widget->iAccessibilitySeenEvents & bit)) && xuiWidgetIsAttachedToContext(widget);
+}
+
 static bool should_track_value_before(xui_widget widget)
 {
     const uint32_t bit = 1u << (XUI_ACCESSIBLE_EVENT_VALUE_CHANGED - 1);
-    xui_context context = widget->pContext;
-    return thread_has_bridge && !((widget->iPendingAccessibilityEvents | widget->iActiveAccessibilityEvents) & bit) &&
-        !(context->bAccessibilityFlushing && widget->iAccessibilitySeenEpoch == context->iAccessibilityFlushEpoch &&
-          (widget->iAccessibilitySeenEvents & bit)) && xuiWidgetIsAttachedToContext(widget);
+    return !(widget->iPendingAccessibilityEvents & bit) &&
+        can_track_before(widget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+}
+
+static native_node* track_default_root(xui_widget widget, int type)
+{
+    if (!can_track_before(widget, type) || xuiInternalAccessibilityHasNodeProvider(widget)) return NULL;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == widget->pContext)
+        return uia_listening && uia_listening() ? provider(b, widget, 1, 0) : NULL;
+    return NULL;
+}
+
+void xuiInternalNativeAccessibilityTrackRangeProperties(xui_widget widget, double min, double max,
+    double small_change, double large_change)
+{
+    native_node* node = track_default_root(widget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+    if (node && !node->range_properties_before) {
+        native_range_properties* before = malloc(sizeof(*before));
+        if (before) {
+            *before = (native_range_properties){min, max, small_change, large_change};
+            node->range_properties_before = before;
+        }
+    }
+}
+
+void xuiInternalNativeAccessibilityTrackValueReadonly(xui_widget widget, bool was_readonly)
+{
+    native_node* node = track_default_root(widget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+    if (node && !node->readonly_before) node->readonly_before = was_readonly ? 2 : 1;
 }
 
 void xuiInternalNativeAccessibilityTrackDualValue(xui_widget widget, const char* text,
@@ -1282,6 +1327,36 @@ static bool native_event_target_alive(native_node* node)
     return node->bridge->context && node->widget && xuiInternalWidgetIsValid(node->widget);
 }
 
+static void raise_range_properties(native_node* node, const xui_accessible_node_t* a,
+    const native_range_properties* before)
+{
+    static const PROPERTYID ids[] = {UIA_RangeValueMinimumPropertyId, UIA_RangeValueMaximumPropertyId,
+        UIA_RangeValueSmallChangePropertyId, UIA_RangeValueLargeChangePropertyId};
+    const double old_values[] = {before->min, before->max, before->small_change, before->large_change};
+    const double new_values[] = {a->tRange.fMin, a->tRange.fMax, a->tRange.fStep, a->tRange.fPageStep};
+    if (a->tRange.iSize < sizeof(a->tRange)) return;
+    for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]) && native_event_target_alive(node); ++i) {
+        if (old_values[i] == new_values[i]) continue;
+        VARIANT previous = {.vt = VT_R8}, current = {.vt = VT_R8};
+        previous.dblVal = old_values[i];
+        current.dblVal = new_values[i];
+        (void)uia_property(&node->simple, ids[i], previous, current);
+    }
+}
+
+static void raise_value_readonly(native_node* node, const xui_accessible_node_t* a, int before)
+{
+    const bool readonly = !(a->iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE));
+    if (!before || readonly == (before == 2) || !native_event_target_alive(node)) return;
+    VARIANT previous = {.vt = VT_BOOL}, current = {.vt = VT_BOOL};
+    previous.boolVal = readonly ? VARIANT_FALSE : VARIANT_TRUE;
+    current.boolVal = readonly ? VARIANT_TRUE : VARIANT_FALSE;
+    if (a->iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX && a->sValue && !(a->iState & XUI_ACCESSIBLE_STATE_PROTECTED))
+        (void)uia_property(&node->simple, UIA_ValueIsReadOnlyPropertyId, previous, current);
+    if (a->tRange.iSize >= sizeof(a->tRange) && native_event_target_alive(node))
+        (void)uia_property(&node->simple, UIA_RangeValueIsReadOnlyPropertyId, previous, current);
+}
+
 static void raise_range_slider_values(native_node* root, const native_range_slider_values* before)
 {
     static const uint64_t ids[] = {XUI_RANGE_SLIDER_ACCESSIBLE_START_ID, XUI_RANGE_SLIDER_ACCESSIBLE_END_ID};
@@ -1385,7 +1460,9 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
 {
     xui_accessible_node_t accessible = {0};
     native_dual_value value_before = {0};
+    native_range_properties* range_properties_before = NULL;
     unsigned window_before = 0;
+    int readonly_before = 0;
     int default_radio;
     HRESULT hr;
     if (event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) {
@@ -1408,19 +1485,30 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
         value_before = node->value_before;
         node->value_before = (native_dual_value){0};
     }
+    if (event->iType == XUI_ACCESSIBLE_EVENT_NODE_CHANGED) {
+        range_properties_before = node->range_properties_before;
+        node->range_properties_before = NULL;
+    }
     if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED) {
         window_before = node->window_state_before;
         node->window_state_before = 0;
+        readonly_before = node->readonly_before;
+        node->readonly_before = 0;
     }
     accessible.iSize = sizeof(accessible);
     hr = read_node(node, &accessible);
-    if (FAILED(hr)) { SysFreeString(value_before.text); return; }
+    if (FAILED(hr)) {
+        free(range_properties_before);
+        SysFreeString(value_before.text);
+        return;
+    }
     default_radio = accessible.iRole == XUI_ACCESSIBLE_ROLE_RADIO_BUTTON &&
         node->widget && !xuiInternalAccessibilityHasNodeProvider(node->widget);
     if (event->iType == XUI_ACCESSIBLE_EVENT_NODE_CHANGED) {
         raise_text_property(node, UIA_NamePropertyId, accessible.sName);
         if (node->bridge->context)
             raise_text_property(node, UIA_HelpTextPropertyId, accessible.sDescription);
+        if (range_properties_before) raise_range_properties(node, &accessible, range_properties_before);
     } else if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
         int selection_before = node->radio_selection_before;
         bool text_changed = true;
@@ -1447,6 +1535,7 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
         const int default_window = accessible.iRole == XUI_ACCESSIBLE_ROLE_WINDOW && native_window_state(node) != 0;
         raise_bool_property(node, UIA_IsEnabledPropertyId,
             !(accessible.iState & XUI_ACCESSIBLE_STATE_DISABLED));
+        raise_value_readonly(node, &accessible, readonly_before);
         if (window_before && native_event_target_alive(node)) raise_window_state(node, window_before, has_expand);
         if (node->bridge->context && accessible.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON &&
             (accessible.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE)))
@@ -1463,6 +1552,7 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
             raise_bool_property(node, UIA_SelectionItemIsSelectedPropertyId,
                 (accessible.iState & XUI_ACCESSIBLE_STATE_SELECTED) != 0);
     }
+    free(range_properties_before);
     SysFreeString(value_before.text);
 }
 static native_node* virtual_value_event_target(xui_context context, xui_widget widget, uint64_t id)
@@ -1522,9 +1612,16 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
                         n->range_slider_before = (native_range_slider_values){0};
                         break;
                     }
-            if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED)
-                for (native_node* n = b->nodes; n; n = n->next)
-                    if (n->widget == widget && n->window_state_before) { n->window_state_before = 0; break; }
+            if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED || event->iType == XUI_ACCESSIBLE_EVENT_NODE_CHANGED)
+                for (native_node* n = b->nodes; n; n = n->next) if (n->widget == widget) {
+                    if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED) {
+                        n->window_state_before = 0;
+                        n->readonly_before = 0;
+                    } else if (n->range_properties_before) {
+                        free(n->range_properties_before);
+                        n->range_properties_before = NULL;
+                    }
+                }
             return;
         }
         if (event->iType == XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED) {
