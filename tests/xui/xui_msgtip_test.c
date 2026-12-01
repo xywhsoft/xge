@@ -27,6 +27,12 @@ typedef struct xui_msgtip_test_destroy_t {
 	int iCount;
 } xui_msgtip_test_destroy_t;
 
+typedef struct xui_msgtip_test_reopen_t {
+	size_t iReferences;
+	int iCount;
+	int bReopened;
+} xui_msgtip_test_reopen_t;
+
 static int __xuiMsgTipDispatchMove(xui_context pContext, float fX, float fY, uint32_t iButtons)
 {
 	int iRet;
@@ -75,6 +81,41 @@ static void __xuiMsgTipDestroyClose(xui_msgtip pTip, int bExpired, void* pUser)
 	pDestroy->iCount++;
 	xuiMsgTipDestroy(pTip);
 	if ( pDestroy->ppTip != NULL ) *pDestroy->ppTip = NULL;
+}
+
+static bool __xuiMsgTipOwnerHold(const void* pOwner)
+{
+	++((xui_msgtip_test_reopen_t*)pOwner)->iReferences;
+	return true;
+}
+
+static bool __xuiMsgTipOwnerDrop(const void* pOwner)
+{
+	--((xui_msgtip_test_reopen_t*)pOwner)->iReferences;
+	return true;
+}
+
+static bool __xuiMsgTipOwnerCount(const void* pOwner, size_t* pCount)
+{
+	*pCount = ((const xui_msgtip_test_reopen_t*)pOwner)->iReferences;
+	return true;
+}
+
+static bool __xuiMsgTipOwnerTrace(const void* pOwner, xrtownershipvisitor pVisit, void* pUser)
+{
+	(void)pOwner;
+	(void)pVisit;
+	(void)pUser;
+	return true;
+}
+
+static void __xuiMsgTipReopenClose(xui_msgtip pTip, int bExpired, void* pUser)
+{
+	xui_msgtip_test_reopen_t* pReopen = pUser;
+	++pReopen->iCount;
+	pReopen->bReopened = !bExpired && !xuiMsgTipIsOpen(pTip) && pReopen->iReferences == 3 &&
+		xuiMsgTipSetClose(pTip, NULL, NULL) == XUI_OK && pReopen->iReferences == 2 &&
+		xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_INFO, "Reopened from pointer close", 0) == XUI_OK;
 }
 
 static int __xuiMsgTipTestUtf8Count(const char* sText)
@@ -159,6 +200,47 @@ static int __xuiMsgTipRectSame(xui_rect_t tA, xui_rect_t tB)
 	return tA.fX == tB.fX && tA.fY == tB.fY && tA.fW == tB.fW && tA.fH == tB.fH;
 }
 
+static int __xuiMsgTipNarrowViewport(xui_context pContext, xui_widget pRoot, xui_msgtip pTip)
+{
+	static const struct { int iViewport, iMinTip, iMaxTip; } arrWidths[] = {
+		{1, 1, 1}, {24, 24, 24}, {25, 25, 25}, {80, 80, 80},
+		{92, 92, 92}, {116, 92, 92}, {140, 116, 116}, {640, 117, 140}
+	};
+	xui_msgtip_metrics_t tMetrics;
+	int bPassed = 1;
+
+	if ( xuiMsgTipGetMetrics(pTip, &tMetrics) != XUI_OK ) return 0;
+	tMetrics.fMinWidth = 92;
+	tMetrics.fMaxWidth = 140;
+	tMetrics.fPaddingX = 16;
+	if ( xuiMsgTipSetMetrics(pTip, &tMetrics) != XUI_OK ||
+	     xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_INFO,
+		"Narrow viewport text should still be drawn with its icon.", 0.0f) != XUI_OK ) return 0;
+	for ( size_t i = 0; i < sizeof(arrWidths) / sizeof(arrWidths[0]); ++i ) {
+		int iWidth = arrWidths[i].iViewport;
+		xui_widget pWidget = xuiMsgTipGetWidget(pTip);
+		if ( xuiInputViewport(pContext, iWidth, 420) != XUI_OK ||
+		     (pRoot && xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, iWidth, 420}) != XUI_OK) ||
+		     xuiUpdate(pContext, 0.0f) != XUI_OK || xuiRenderPrepare(pContext) != XUI_OK ) return 0;
+		xui_rect_t tTip = xuiMsgTipGetTipRect(pTip);
+		xui_rect_t tText = xuiMsgTipGetTextRect(pTip);
+		xui_surface pCache = xuiWidgetGetCacheSurface(pWidget, xuiWidgetGetStateId(pWidget));
+		int iTextDraws = pCache ? xuiTestSurfaceGetTextDrawCount(pCache) : 0;
+		if ( tTip.fW < arrWidths[i].iMinTip || tTip.fW > arrWidths[i].iMaxTip ||
+		     tTip.fX < 0 || tTip.fX + tTip.fW > iWidth ||
+		     !__xuiMsgTipRectSame(tTip, xuiWidgetGetRect(pWidget)) ||
+		     xuiHitTest(pContext, tTip.fX + tTip.fW * 0.5f, tTip.fY + tTip.fH * 0.5f,
+			XUI_WIDGET_HIT_DEFAULT) != pWidget ||
+		     (iWidth >= 80 && (tText.fW <= 0 || iTextDraws <= 0)) ) {
+			printf("%s viewport %d: tip x %d, width %d (expected %d..%d), text width %d, text draws %d\n",
+				pRoot ? "rooted" : "rootless", iWidth, tTip.fX, tTip.fW,
+				arrWidths[i].iMinTip, arrWidths[i].iMaxTip, tText.fW, iTextDraws);
+			bPassed = 0;
+		}
+	}
+	return bPassed;
+}
+
 static int __xuiMsgTipLayoutOomPreserves(xui_msgtip pTip)
 {
 	xallocationbudget* pBudget;
@@ -204,9 +286,12 @@ static int __xuiMsgTipLayoutOomPreserves(xui_msgtip pTip)
 
 int main(void)
 {
+	static const xrtownershipops tOwnerOps = {__xuiMsgTipOwnerCount, __xuiMsgTipOwnerTrace};
 	xui_test_proxy_state_t tState;
 	xui_msgtip_test_close_t tClose;
 	xui_msgtip_test_destroy_t tDestroy;
+	xui_msgtip_test_reopen_t tReopen = {1, 0, 0};
+	const xui_callback_owner_t tCloseOwner = {{&tReopen, &tOwnerOps}, __xuiMsgTipOwnerHold, __xuiMsgTipOwnerDrop};
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_msgtip pTip;
@@ -477,6 +562,32 @@ int main(void)
 		iFailed = 1;
 	}
 
+	if ( !__xuiMsgTipNarrowViewport(pContext, pRoot, pTip) ) {
+		printf("xui_msgtip_test failed: narrow viewport geometry\n");
+		iFailed = 1;
+	}
+	XUI_TEST_CHECK(xuiSetRootWidget(pContext, NULL) == XUI_OK, "detach main root for overlay-only layout");
+	int bRootlessViewport = __xuiMsgTipNarrowViewport(pContext, NULL, pTip);
+	XUI_TEST_CHECK(xuiSetRootWidget(pContext, pRoot) == XUI_OK, "reattach main root");
+	if ( !bRootlessViewport ) {
+		printf("xui_msgtip_test failed: rootless viewport geometry\n");
+		iFailed = 1;
+	}
+
+	iRet = xuiMsgTipSetCloseOwned(pTip, __xuiMsgTipReopenClose, &tReopen, &tCloseOwner);
+	XUI_TEST_CHECK(iRet == XUI_OK && tReopen.iReferences == 2, "owned callback registration holds one reference");
+	tTip = xuiMsgTipGetTipRect(pTip);
+	iRet = __xuiMsgTipDispatchClick(pContext, tTip.fX + tTip.fW / 2, tTip.fY + tTip.fH / 2);
+	XUI_TEST_CHECK(iRet == XUI_OK && tReopen.iCount == 1 && tReopen.bReopened && tReopen.iReferences == 1 &&
+		xuiMsgTipIsOpen(pTip) && strcmp(xuiMsgTipGetText(pTip), "Reopened from pointer close") == 0,
+		"pointer close retains its cleared callback through return and preserves the reentrant show");
+	tTip = xuiMsgTipGetTipRect(pTip);
+	iRet = __xuiMsgTipDispatchClick(pContext, tTip.fX + tTip.fW / 2, tTip.fY + tTip.fH / 2);
+	XUI_TEST_CHECK(iRet == XUI_OK && !xuiMsgTipIsOpen(pTip) && tReopen.iCount == 1 && tReopen.iReferences == 1,
+		"next pointer click closes the reopened tip without invoking the cleared callback");
+
+	iRet = xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_INFO, "Close then destroy", 0);
+	XUI_TEST_CHECK(iRet == XUI_OK, "show for destruction on close");
 	tDestroy.ppTip = &pTip;
 	iRet = xuiMsgTipSetClose(pTip, __xuiMsgTipDestroyClose, &tDestroy);
 	XUI_TEST_CHECK(iRet == XUI_OK, "destroying close callback set");

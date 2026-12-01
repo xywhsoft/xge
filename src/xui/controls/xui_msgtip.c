@@ -337,9 +337,9 @@ static xui_rect_t __xuiMsgTipRootRect(xui_msgtip pTip)
 	if ( pRoot != NULL ) {
 		tRect = xuiWidgetGetRect(pRoot);
 	}
-	if ( (tRect.fW <= 1.0f) || (tRect.fH <= 1.0f) ) {
+	if ( pRoot == NULL || tRect.fW <= 1 || tRect.fH <= 1 ) {
 		tViewport = xuiGetViewportSize(pTip->pContext);
-		if ( (tViewport.iW > 1) && (tViewport.iH > 1) ) {
+		if ( tViewport.iW > 0 && tViewport.iH > 0 ) {
 			tRect = (xui_rect_t){0, 0, tViewport.iW, tViewport.iH};
 		}
 	}
@@ -452,7 +452,9 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 		pTip->pLayoutFont = pFont;
 		return XUI_OK;
 	}
-	fAvailableWidth = (tRoot.fW > 24) ? (float)(tRoot.fW - 24) : (float)tRoot.fW;
+	/* Yield the side gutters before squeezing the tip below its minimum. */
+	fAvailableWidth = __xuiMsgTipMax(tRoot.fW - 24.0f,
+		__xuiMsgTipMin(tRoot.fW, pTip->tMetrics.fMinWidth));
 	fAvailableHeight = (float)tRoot.fH;
 	if ( fAvailableWidth < 1.0f ) fAvailableWidth = 1.0f;
 	if ( fAvailableHeight < 1.0f ) fAvailableHeight = 1.0f;
