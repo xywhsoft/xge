@@ -14,9 +14,9 @@
 | `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop`, `cache_transition`, `render_schedule`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `BUTTON` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_button_hyperlink_audit.ps1 -NativeSmoke`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
 | `CHECKBOX` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
-| `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
-| `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
-| `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `native_accessibility` |
+| `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test radio_group_attach_failure` |
 | `TOGGLE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
 | `LABEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `label`, `text_consumer_display`, `text_dpi`, `accessibility`, `default_font_controls` |
 | `HYPERLINK` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_button_hyperlink_audit.ps1 -NativeSmoke`, `text_consumer_display`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
@@ -28,7 +28,7 @@
 | `SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#滑块捕获与原生键盘重复) | `slider`, `slider_pixel`, `slider_capture_boundary` |
 | `RANGE_SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#滑块捕获与原生键盘重复) | `range_slider`, `slider_pixel`, `slider_capture_boundary` |
 | `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十四批嵌套滚动折叠区段与输入) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf` |
-| `NUMERIC_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十四批嵌套滚动折叠区段与输入) | `numeric_input`, `style_basic_input`, `edit_contract` |
+| `NUMERIC_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `numeric_input`, `style_basic_input`, `edit_contract`, `run_control_boundary_audit.ps1 -Test numeric_input_repeat_stop` |
 | `TAG_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `tag_input`, `edit_contract` |
 | `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十三批原生进度通知编辑视口与回调故障) | `text_edit`, `text_edit_display`, `text_edit_lifetime`, `text_input_large_perf` |
 | `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十二批终端历史编辑命中进度通知与流式消息) | `code_edit`, `code_edit_long_line`, `code_edit_large_perf` |
@@ -48,8 +48,8 @@
 | `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六批窗口滚动复合输入与绘制) | `window`, `window_pixel` |
 | `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `dock_panel`, `dock_panel_pixel` |
 | `SCROLLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#滑块捕获与原生键盘重复) | `scrollbar`, `scroll_frame`, `scroll_pixel`, `native_accessibility` |
-| `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十四批表格编辑树节点展开与滚动同步) | `scroll_frame`, `scroll_pixel` |
-| `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `scroll_view`, `scroll_pixel`, `native_accessibility` |
+| `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `scroll_frame`, `scroll_pixel`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
+| `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `scroll_view`, `scroll_pixel`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `list_view`, `list_virtual`, `run_list_view_audit.ps1` |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十四批表格编辑树节点展开与滚动同步) | `tree_view` (含展开定位回归), `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `table_view`, `table_view_index`, `table_view_pixel`, `table_provider_lifetime` |
@@ -60,8 +60,8 @@
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `menu`, `run_menu_interaction_audit.ps1` |
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix` |
-| `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` |
-| `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十七批菜单快捷键工具栏和分页容器) | `statusbar` |
+| `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` |
+| `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `statusbar` |
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `combobox`, `popup_focus` |
 | `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `cascader`, `cascader_interaction` |
 | `COLOR_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `color_picker` |
