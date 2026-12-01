@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_NUMERIC_INPUT
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 
 #include <ctype.h>
@@ -48,6 +49,7 @@ typedef struct xui_numeric_input_data_t {
 	int bRepeatRunning;
 	float fRepeatElapsed;
 	uint64_t iValueRevision;
+	uint64_t iWriteRevision;
 	uint32_t iTextColor;
 	uint32_t iPlaceholderColor;
 	uint32_t iDisabledTextColor;
@@ -386,12 +388,11 @@ static int __xuiNumericInputDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, 
 }
 
 static int __xuiNumericInputFormatText(xui_widget pWidget, xui_numeric_input_data_t* pData,
-	const xui_numeric_input_formatter_t* pFormat, char* sBuffer, bool* pFormatted)
+	const xui_numeric_input_formatter_t* pFormat, float fValue, char* sBuffer, bool* pFormatted)
 {
 	char sFormat[4];
 	xui_context pContext = pWidget->pContext;
 	size_t iOutputSize;
-	float fValue = pData->fValue;
 	int bInteger = pData->bInteger;
 	int iPrecision = pData->iPrecision;
 
@@ -434,17 +435,17 @@ static int __xuiNumericInputFormatText(xui_widget pWidget, xui_numeric_input_dat
 }
 
 static int __xuiNumericInputFormatValue(xui_widget pWidget, xui_numeric_input_data_t* pData,
-	char* sBuffer, bool* pFormatted)
+	float fValue, char* sBuffer, bool* pFormatted)
 {
 	if ( pData->bFormatting ) return XUI_ERROR_BUSY;
 	xui_numeric_input_formatter_t tFormat = pData->tFormat;
-	if ( tFormat.onOwned == NULL ) return __xuiNumericInputFormatText(pWidget, pData, &tFormat, sBuffer, pFormatted);
+	if ( tFormat.onOwned == NULL ) return __xuiNumericInputFormatText(pWidget, pData, &tFormat, fValue, sBuffer, pFormatted);
 
 	xui_callback_snapshot_t tSnapshot = {0};
 	pData->bFormatting = true;
 	int iResult = xuiInternalCallbackSnapshotBeginReturned(pWidget, &pData->tFormat, &tFormat.pUser, &tSnapshot);
 	if ( iResult == XUI_OK ) {
-		iResult = __xuiNumericInputFormatText(pWidget, pData, &tFormat, sBuffer, pFormatted);
+		iResult = __xuiNumericInputFormatText(pWidget, pData, &tFormat, fValue, sBuffer, pFormatted);
 		iResult = xuiInternalCallbackSnapshotEnd(&tSnapshot, iResult);
 	}
 	pData->bFormatting = false;
@@ -468,7 +469,7 @@ static int __xuiNumericInputSetDisplayText(xui_widget pWidget, xui_numeric_input
 	return iResult;
 }
 
-static int __xuiNumericInputSetInputTextFromValue(xui_widget pWidget, xui_numeric_input_data_t* pData)
+static int __xuiNumericInputSetInputTextFromValue(xui_widget pWidget, xui_numeric_input_data_t* pData, float fValue)
 {
 	char sBuffer[XUI_NUMERIC_INPUT_MAX_TEXT];
 	bool bFormatted;
@@ -477,11 +478,23 @@ static int __xuiNumericInputSetInputTextFromValue(xui_widget pWidget, xui_numeri
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	xui_context pContext = pWidget->pContext;
-	uint64_t iRevision = pData->iValueRevision;
-	int iResult = __xuiNumericInputFormatValue(pWidget, pData, sBuffer, &bFormatted);
+	uint64_t iRevision = pData->iWriteRevision;
+	int iResult = __xuiNumericInputFormatValue(pWidget, pData, fValue, sBuffer, &bFormatted);
 	if ( iResult != XUI_OK || !bFormatted || !__xuiNumericInputAlive(pContext, pWidget, pData) ) return iResult;
-	if ( pData->iValueRevision != iRevision ) return XUI_OK;
+	if ( pData->iWriteRevision != iRevision ) return XUI_OK;
 	return __xuiNumericInputSetDisplayText(pWidget, pData, sBuffer, false);
+}
+
+static void __xuiNumericInputBeforeEditorText(xui_widget pOwner, xui_widget pInput, const char* sBefore)
+{
+	xui_numeric_input_data_t* pData = __xuiNumericInputGetData(pOwner);
+	if ( pData == NULL || pData->pInput != pInput ) return;
+#if defined(_WIN32)
+	xuiInternalNativeAccessibilityTrackDualValue(pOwner, sBefore, true, pData->fValue);
+#else
+	(void)sBefore;
+#endif
+	xuiInternalAccessibilityQueue(pOwner, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 }
 
 static int __xuiNumericInputSyncInputStyle(xui_widget pWidget, xui_numeric_input_data_t* pData)
@@ -544,7 +557,6 @@ static int __xuiNumericInputSetValueInternal(xui_widget pWidget, xui_numeric_inp
 	int bChanged;
 	xui_numeric_input_change_proc onChange;
 	xui_context pContext;
-	float fOldValue;
 	uint64_t iRevision;
 	int iRet;
 
@@ -561,25 +573,32 @@ static int __xuiNumericInputSetValueInternal(xui_widget pWidget, xui_numeric_inp
 		fValue = __xuiNumericInputClampFloat(fValue, pData->fMin, pData->fMax);
 	}
 	bChanged = (pData->fValue != fValue);
-	fOldValue = pData->fValue;
-	iRevision = pData->iValueRevision;
-	pData->fValue = fValue;
+	iRevision = pData->iWriteRevision;
 	iRet = __xuiNumericInputSetErrorInternal(pWidget, pData, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
-	/* A nested write from the error or formatter callback supersedes this one. */
-	if ( pData->iValueRevision != iRevision ) return XUI_OK;
-	iRet = __xuiNumericInputSetInputTextFromValue(pWidget, pData);
-	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) || pData->iValueRevision != iRevision ) return iRet;
-	if ( iRet != XUI_OK ) {
-		pData->fValue = fOldValue;
-		return iRet;
-	}
-	if ( bChanged ) pData->iValueRevision++;
-	onChange = pData->onChange;
+	/* Keep the previous number observable until both the formatter and editor
+	 * have accepted the write. Nested writes (including an explicit same value)
+	 * supersede the outer request. */
+	if ( pData->iWriteRevision != iRevision ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( bChanged ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	if ( iRet != XUI_OK || !__xuiNumericInputAlive(pContext, pWidget, pData) ||
+	     pData->iWriteRevision != iRevision ) return iRet;
+	iRet = __xuiNumericInputSetInputTextFromValue(pWidget, pData, fValue);
+	if ( iRet != XUI_OK || !__xuiNumericInputAlive(pContext, pWidget, pData) ||
+	     pData->iWriteRevision != iRevision ) return iRet;
+	pData->iWriteRevision++;
+	if ( bChanged ) {
+#if defined(_WIN32)
+		/* If the editor also changed it has already saved the pre-write text. */
+		xuiInternalNativeAccessibilityTrackDualValue(pWidget,
+			xuiInputIsPassword(pData->pInput) ? NULL : xuiInputGetText(pData->pInput), true, pData->fValue);
+#endif
+		pData->fValue = fValue;
+		pData->iValueRevision++;
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	}
+	onChange = pData->onChange;
 	if ( bChanged && bNotify && onChange != NULL ) XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onChange, xui_numeric_input_change_proc, pData->pChangeUser, pWidget, fValue);
 	return XUI_OK;
 }
@@ -1016,6 +1035,7 @@ static int __xuiNumericInputPrepareEdit(xui_widget pWidget, xui_widget pSource,
 	xui_numeric_input_data_t* pData;
 	const xui_edit_behavior_t* pBehavior;
 	xui_context pContext;
+	uint64_t iRevision;
 	int iRet;
 
 	pData = (xui_numeric_input_data_t*)pUser;
@@ -1033,12 +1053,19 @@ static int __xuiNumericInputPrepareEdit(xui_widget pWidget, xui_widget pSource,
 	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
 	pBehavior = xuiInternalEditBehavior(pSource);
 	if ( pBehavior == NULL || pBehavior->iEscapeBehavior != XUI_EDIT_ESCAPE_REVERT ) return XUI_OK;
+	iRevision = pData->iWriteRevision;
 	iRet = __xuiNumericInputSetErrorInternal(pWidget, pData, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
-	iRet = __xuiNumericInputFormatValue(pWidget, pData, sBuffer, &bFormatted);
-	if ( iRet != XUI_OK || !bFormatted ) return iRet;
-	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
+	if ( pData->iWriteRevision == iRevision ) {
+		iRet = __xuiNumericInputFormatValue(pWidget, pData, pData->fValue, sBuffer, &bFormatted);
+		if ( iRet != XUI_OK || !bFormatted ) return iRet;
+		if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
+	}
+	if ( pData->iWriteRevision != iRevision ) {
+		if ( pSkipDefault != NULL ) *pSkipDefault = 1;
+		return XUI_OK;
+	}
 	iRet = __xuiNumericInputSetDisplayText(pWidget, pData, sBuffer, true);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pSkipDefault != NULL ) *pSkipDefault = 1;
@@ -1435,6 +1462,7 @@ static int __xuiNumericInputCreateInputChild(xui_widget pWidget, xui_numeric_inp
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAlign(pData->pInput, XUI_ALIGN_STRETCH, XUI_ALIGN_STRETCH);
 	if ( iRet == XUI_OK ) iRet = xuiInternalEditDelegate(pWidget, pData->pInput);
 	if ( iRet == XUI_OK ) iRet = xuiInternalEditSetPrepare(pWidget, __xuiNumericInputPrepareEdit, pData);
+	if ( iRet == XUI_OK ) iRet = xuiInternalInputSetTextChanging(pData->pInput, __xuiNumericInputBeforeEditorText);
 	if ( iRet == XUI_OK ) {
 		xui_edit_behavior_t tBehavior;
 		memset(&tBehavior, 0, sizeof(tBehavior));
@@ -1447,7 +1475,7 @@ static int __xuiNumericInputCreateInputChild(xui_widget pWidget, xui_numeric_inp
 	}
 	if ( iRet == XUI_OK ) iRet = __xuiNumericInputSyncInputStyle(pWidget, pData);
 	if ( iRet == XUI_OK ) {
-		iRet = __xuiNumericInputSetInputTextFromValue(pWidget, pData);
+		iRet = __xuiNumericInputSetInputTextFromValue(pWidget, pData, pData->fValue);
 	}
 	if ( iRet != XUI_OK ) {
 		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pInput);
@@ -1784,7 +1812,7 @@ static int __xuiNumericInputPrepareFormatter(xui_widget pWidget, void* pUser)
 	char sBuffer[XUI_NUMERIC_INPUT_MAX_TEXT];
 	bool bFormatted;
 	if ( pData == NULL || pData->pInput == NULL ) return XUI_ERROR_INVALID_STATE;
-	int iResult = __xuiNumericInputFormatText(pWidget, pData, pUser, sBuffer, &bFormatted);
+	int iResult = __xuiNumericInputFormatText(pWidget, pData, pUser, pData->fValue, sBuffer, &bFormatted);
 	if ( iResult != XUI_OK || !bFormatted ) return iResult;
 	return __xuiNumericInputSetDisplayText(pWidget, pData, sBuffer, false);
 }
@@ -1806,11 +1834,8 @@ static int __xuiNumericInputSetFormatter(xui_widget pWidget, xui_numeric_input_f
 	if ( tFormat.onOwned == NULL && pData->tFormat.onOwned == NULL && pOwner == NULL ) {
 		xui_numeric_input_formatter_t tOld = pData->tFormat;
 		pData->tFormat = tFormat;
-		iResult = __xuiNumericInputSetInputTextFromValue(pWidget, pData);
-		if ( __xuiNumericInputAlive(pContext, pWidget, pData) ) {
-			if ( iResult == XUI_OK ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-			else pData->tFormat = tOld;
-		}
+		iResult = __xuiNumericInputSetInputTextFromValue(pWidget, pData, pData->fValue);
+		if ( iResult != XUI_OK && __xuiNumericInputAlive(pContext, pWidget, pData) ) pData->tFormat = tOld;
 		return xuiInternalCallScopeEndRestored(&tScope, iResult, xrtTakeError());
 	}
 	pData->bFormatting = true;
@@ -1821,7 +1846,6 @@ static int __xuiNumericInputSetFormatter(xui_widget pWidget, xui_numeric_input_f
 	if ( iResult == XUI_OK ) {
 		pData->tFormat = tFormat;
 		xuiInternalCallbackUpdatePublish(&tUpdate);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 		iResult = xuiInternalCallbackUpdateEnd(&tUpdate, XUI_OK);
 	}
 	return xuiInternalCallScopeEndRestored(&tScope, iResult, xrtTakeError());
@@ -1938,11 +1962,8 @@ XUI_API int xuiNumericInputSetPrecision(xui_widget pWidget, int iPrecision)
 	if ( iRet != XUI_OK ) return iRet;
 	iOldPrecision = pData->iPrecision;
 	pData->iPrecision = iPrecision;
-	iRet = __xuiNumericInputSetInputTextFromValue(pWidget, pData);
+	iRet = __xuiNumericInputSetInputTextFromValue(pWidget, pData, pData->fValue);
 	if ( iRet != XUI_OK && __xuiNumericInputGetData(pWidget) == pData ) pData->iPrecision = iOldPrecision;
-	if ( iRet == XUI_OK && __xuiNumericInputGetData(pWidget) == pData ) {
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	}
 	return xuiInternalCallScopeEndRestored(&tScope, iRet, xrtTakeError());
 }
 

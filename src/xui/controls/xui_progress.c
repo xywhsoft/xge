@@ -1557,7 +1557,7 @@ static void __xuiProgressTrackValue(xui_widget pWidget, const xui_progress_data_
 		if ( !xuiInternalNativeAccessibilityListening(pWidget->pContext) ) return;
 		iBefore = __xuiProgressAccessibleTextState(pWidget, pData, NULL);
 	}
-	xuiInternalNativeAccessibilityTrackProgressValue(pWidget,
+	xuiInternalNativeAccessibilityTrackDualValue(pWidget,
 		iBefore == XUI_PROGRESS_TEXT_EXPOSED ? pData->sDisplayText : NULL,
 		!pData->bIndeterminate, pData->fValue);
 #else

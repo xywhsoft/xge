@@ -31,7 +31,7 @@ bool xuiInternalNativeAccessibilityListening(xui_context);
 void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context, xui_widget, uint64_t,
     const char* previous, const char* current);
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_checked);
-void xuiInternalNativeAccessibilityTrackProgressValue(xui_widget, const char* text,
+void xuiInternalNativeAccessibilityTrackDualValue(xui_widget, const char* text,
     bool has_range, double number);
 void xuiInternalNativeAccessibilityTrackRangeSliderValues(xui_widget, float start, float end);
 #endif

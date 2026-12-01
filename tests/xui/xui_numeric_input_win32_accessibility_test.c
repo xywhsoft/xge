@@ -18,7 +18,8 @@
 #define CHECK(c) do { ++checks; if (!(c)) { fprintf(stderr, "NumericInput UIA line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
 enum { AUDIT_KEY = WM_APP + 1, AUDIT_TEXT, AUDIT_SPINNER, AUDIT_FOCUS, AUDIT_READONLY, AUDIT_ENABLE,
-	AUDIT_SET, AUDIT_REENTER, AUDIT_REENTER_FORMAT, AUDIT_DESTROY_ON_CHANGE, AUDIT_CHANGES, AUDIT_TICK, AUDIT_PUMP_INPUT };
+	AUDIT_SET, AUDIT_REENTER, AUDIT_REENTER_FORMAT, AUDIT_DESTROY_ON_CHANGE, AUDIT_CHANGES, AUDIT_TICK, AUDIT_PUMP_INPUT,
+	AUDIT_FORMAT, AUDIT_DRAFT, AUDIT_BATCH, AUDIT_PASSWORD };
 
 typedef struct change_state {
 	int calls, count, mismatches;
@@ -29,15 +30,25 @@ static xui_context context;
 static xui_widget numeric, editor, other, container;
 static change_state changes;
 static int checks, failures, replace_on_clear, replace_on_format, destroy_on_change;
+static char fixed_text[2][6] = {"fixed", "fixed"};
+static float value_seen_in_formatter;
 
 static int format_units(float value, char* text, int capacity, void* user)
 {
 	if (user && replace_on_format) {
+		int keep_current = replace_on_format == 2;
 		replace_on_format = 0;
-		OK(xuiNumericInputSetText(numeric, "7"));
+		value_seen_in_formatter = xuiNumericInputGetValue(numeric);
+		OK(xuiNumericInputSetText(numeric, keep_current ? "5" : "7"));
 		OK(xuiNumericInputCommit(numeric));
 	}
 	return snprintf(text, (size_t)capacity, "%.0f units", (double)value);
+}
+
+static int format_constant(float value, char* text, int capacity, void* user)
+{
+	(void)value;
+	return snprintf(text, (size_t)capacity, "%s", (const char*)user);
 }
 
 static void changed(xui_widget widget, float value, void* user)
@@ -96,17 +107,35 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	case AUDIT_READONLY: OK(xuiNumericInputSetReadonly(numeric, wp != 0)); return 0;
 	case AUDIT_ENABLE: OK(xuiWidgetSetEnabled(container, wp != 0)); return 0;
 	case AUDIT_SET: OK(xuiNumericInputSetValue(numeric, (float)wp)); return 0;
+	case AUDIT_FORMAT:
+		if (wp) OK(xuiNumericInputSetFormatter(numeric, format_constant, fixed_text[wp == 1 ? 0 : 1]));
+		else OK(xuiNumericInputSetFormatter(numeric, format_units, numeric));
+		return 0;
+	case AUDIT_DRAFT: OK(xuiNumericInputSetText(numeric, "05")); return 0;
+	case AUDIT_PASSWORD:
+		OK(xuiInputSetPassword(editor, wp != 0));
+		if (wp) OK(xuiNumericInputSetText(numeric, "private"));
+		return 0;
+	case AUDIT_BATCH: {
+		xui_call_scope_t scope = {0};
+		OK(xuiCallScopeBegin(context, &scope));
+		OK(xuiNumericInputSetValue(numeric, 8));
+		OK(xuiNumericInputSetValue(numeric, (float)wp));
+		OK(xuiCallScopeEnd(&scope));
+		return 0;
+	}
 	case AUDIT_REENTER:
 		OK(xuiNumericInputSetText(numeric, "bad"));
 		OK(xuiNumericInputCommit(numeric));
 		REQUIRE(xuiNumericInputGetError(numeric));
 		replace_on_clear = 1;
 		return 0;
-	case AUDIT_REENTER_FORMAT: replace_on_format = 1; return 0;
+	case AUDIT_REENTER_FORMAT: replace_on_format = wp ? (int)wp : 1; return 0;
 	case AUDIT_DESTROY_ON_CHANGE: destroy_on_change = 1; return 0;
 	case AUDIT_CHANGES:
 		*(change_state*)lp = changes;
 		((change_state*)lp)->count = numeric ? xuiNumericInputGetChangeCount(numeric) : -1;
+		if (wp) return (LRESULT)value_seen_in_formatter;
 		return 0;
 	case AUDIT_TICK: OK(xuiUpdate(context, 0.0f)); return 0;
 	case AUDIT_PUMP_INPUT: OK(xuiDispatchPendingEvents(context)); return 0;
@@ -146,7 +175,10 @@ typedef struct property_probe {
 	IUIAutomationPropertyChangedEventHandler iface;
 	LONG64 range_bits;
 	LONG refs, range_events, text_events, bad_payload;
+	wchar_t text[32];
 } property_probe;
+
+static SRWLOCK text_lock = SRWLOCK_INIT;
 
 static ULONG STDMETHODCALLTYPE probe_addref(IUIAutomationPropertyChangedEventHandler* iface)
 { return (ULONG)InterlockedIncrement(&((property_probe*)iface)->refs); }
@@ -177,7 +209,14 @@ static HRESULT STDMETHODCALLTYPE probe_event(IUIAutomationPropertyChangedEventHa
 		} else InterlockedIncrement(&probe->bad_payload);
 		InterlockedIncrement(&probe->range_events);
 	}
-	if (property == UIA_ValueValuePropertyId) InterlockedIncrement(&probe->text_events);
+	if (property == UIA_ValueValuePropertyId) {
+		if (value.vt == VT_BSTR && value.bstrVal && SysStringLen(value.bstrVal) < 32) {
+			AcquireSRWLockExclusive(&text_lock);
+			wcscpy(probe->text, value.bstrVal);
+			ReleaseSRWLockExclusive(&text_lock);
+		} else InterlockedIncrement(&probe->bad_payload);
+		InterlockedIncrement(&probe->text_events);
+	}
 	return S_OK;
 }
 
@@ -186,11 +225,12 @@ static IUIAutomationPropertyChangedEventHandlerVtbl probe_vtbl = {
 };
 static property_probe events = {.iface = {&probe_vtbl}, .refs = 1};
 
-static void check_range_event(HWND window, int expected, double number)
+static void check_value_events(HWND window, int expected, double number, const wchar_t* text)
 {
 	DWORD started = GetTickCount();
 	SendMessageW(window, AUDIT_TICK, 0, 0);
-	while (expected && !InterlockedCompareExchange(&events.range_events, 0, 0) && GetTickCount() - started < 1000)
+	while (((expected && !InterlockedCompareExchange(&events.range_events, 0, 0)) ||
+	        (text && !InterlockedCompareExchange(&events.text_events, 0, 0))) && GetTickCount() - started < 600)
 		Sleep(10);
 	Sleep(100);
 	CHECK(InterlockedExchange(&events.range_events, 0) == expected);
@@ -199,6 +239,14 @@ static void check_range_event(HWND window, int expected, double number)
 		double actual;
 		memcpy(&actual, &bits, sizeof(actual));
 		CHECK(actual == number);
+	}
+	CHECK(InterlockedExchange(&events.text_events, 0) == (text != NULL));
+	if (text) {
+		AcquireSRWLockShared(&text_lock);
+		if (wcscmp(events.text, text) != 0)
+			fprintf(stderr, "  Value event: expected '%ls', got '%ls'\n", text, events.text);
+		CHECK(wcscmp(events.text, text) == 0);
+		ReleaseSRWLockShared(&text_lock);
 	}
 	CHECK(!InterlockedCompareExchange(&events.bad_payload, 0, 0));
 }
@@ -267,15 +315,13 @@ static DWORD WINAPI client_thread(void* user)
 	before = read_changes(window);
 	HR(IUIAutomationValuePattern_SetValue(value, L"5"));
 	check_value(value, range, L"5 units", 5);
-	check_range_event(window, 1, 5);
+	check_value_events(window, 1, 5, L"5 units");
 	after = read_changes(window);
 	CHECK(after.calls == before.calls + 1 && after.count == before.count + 1 && after.last == 5);
-	printf("NumericInput UIA owner Value property events for a committed write: %ld\n",
-		(long)InterlockedCompareExchange(&events.text_events, 0, 0));
 
 	HR(IUIAutomationRangeValuePattern_SetValue(range, 9));
 	check_value(value, range, L"9 units", 9);
-	check_range_event(window, 1, 9);
+	check_value_events(window, 1, 9, L"9 units");
 	before = read_changes(window);
 	HR(IUIAutomationRangeValuePattern_SetValue(range, 9));
 	CHECK(IUIAutomationValuePattern_SetValue(value, L"bad") == E_INVALIDARG);
@@ -286,10 +332,39 @@ static DWORD WINAPI client_thread(void* user)
 	check_value(value, range, L"9 units", 9);
 	after = read_changes(window);
 	CHECK(after.calls == before.calls && after.count == before.count);
-	check_range_event(window, 0, 0);
+	check_value_events(window, 0, 0, NULL);
+
+	SendMessageW(window, AUDIT_FORMAT, 1, 0);
+	check_value(value, range, L"fixed", 9);
+	check_value_events(window, 0, 0, L"fixed");
+	SendMessageW(window, AUDIT_FORMAT, 2, 0);
+	check_value_events(window, 0, 0, NULL);
+	SendMessageW(window, AUDIT_SET, 5, 0);
+	check_value(value, range, L"fixed", 5);
+	check_value_events(window, 1, 5, NULL);
+	SendMessageW(window, AUDIT_FORMAT, 0, 0);
+	check_value_events(window, 0, 0, L"5 units");
+	SendMessageW(window, AUDIT_DRAFT, 0, 0);
+	check_value(value, range, L"05", 5);
+	check_value_events(window, 0, 0, L"05");
+	SendMessageW(window, AUDIT_KEY, XUI_KEY_ENTER, 0);
+	check_value(value, range, L"5 units", 5);
+	check_value_events(window, 0, 0, L"5 units");
+	SendMessageW(window, AUDIT_KEY, 'A', XUI_MOD_CTRL);
+	SendMessageW(window, AUDIT_TEXT, '6', 0);
+	check_value(value, range, L"6", 5);
+	check_value_events(window, 0, 0, L"6");
+	HR(IUIAutomationElement_SetFocus(next));
+	SendMessageW(window, AUDIT_PUMP_INPUT, 0, 0);
+	check_value_events(window, 1, 6, L"6 units");
+	HR(IUIAutomationElement_SetFocus(edit));
+	SendMessageW(window, AUDIT_BATCH, 6, 0);
+	check_value_events(window, 0, 0, NULL);
+	SendMessageW(window, AUDIT_BATCH, 7, 0);
+	check_value_events(window, 1, 7, L"7 units");
 
 	SendMessageW(window, AUDIT_SET, 5, 0);
-	check_range_event(window, 1, 5);
+	check_value_events(window, 1, 5, L"5 units");
 	SendMessageW(window, AUDIT_READONLY, 1, 0);
 	HR(IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &flag)); CHECK(flag);
 	HR(IUIAutomationRangeValuePattern_get_CurrentIsReadOnly(range, &flag)); CHECK(flag);
@@ -306,28 +381,49 @@ static DWORD WINAPI client_thread(void* user)
 	CHECK(FAILED(IUIAutomationRangeValuePattern_SetValue(range, 2)));
 	SendMessageW(window, AUDIT_SPINNER, XUI_NUMERIC_INPUT_BUTTON_UP, 0);
 	check_value(value, range, L"5 units", 5);
-	check_range_event(window, 0, 0);
+	check_value_events(window, 0, 0, NULL);
 	SendMessageW(window, AUDIT_ENABLE, 1, 0);
 
 	SendMessageW(window, AUDIT_REENTER, 0, 0);
+	check_value_events(window, 0, 0, L"bad");
 	before = read_changes(window);
 	HR(IUIAutomationRangeValuePattern_SetValue(range, 6));
 	check_value(value, range, L"7 units", 7);
-	check_range_event(window, 1, 7);
+	check_value_events(window, 1, 7, L"7 units");
 	after = read_changes(window);
 	CHECK(after.calls == before.calls + 1 && after.count == before.count + 1);
 	CHECK(after.last == 7 && after.mismatches == 0);
 
 	SendMessageW(window, AUDIT_SET, 5, 0);
-	check_range_event(window, 1, 5);
+	check_value_events(window, 1, 5, L"5 units");
 	SendMessageW(window, AUDIT_REENTER_FORMAT, 0, 0);
 	before = read_changes(window);
 	HR(IUIAutomationRangeValuePattern_SetValue(range, 6));
 	check_value(value, range, L"7 units", 7);
-	check_range_event(window, 1, 7);
+	check_value_events(window, 1, 7, L"7 units");
 	after = read_changes(window);
 	CHECK(after.calls == before.calls + 1 && after.count == before.count + 1);
 	CHECK(after.last == 7 && after.mismatches == 0);
+	CHECK(SendMessageW(window, AUDIT_CHANGES, 1, (LPARAM)&after) == 5);
+
+	SendMessageW(window, AUDIT_SET, 5, 0);
+	check_value_events(window, 1, 5, L"5 units");
+	SendMessageW(window, AUDIT_REENTER_FORMAT, 2, 0);
+	before = read_changes(window);
+	HR(IUIAutomationRangeValuePattern_SetValue(range, 6));
+	check_value(value, range, L"5 units", 5);
+	check_value_events(window, 0, 0, NULL);
+	after = read_changes(window);
+	CHECK(after.calls == before.calls && after.count == before.count);
+
+	SendMessageW(window, AUDIT_PASSWORD, 1, 0);
+	HR(IUIAutomationElement_get_CurrentIsPassword(edit, &flag)); CHECK(flag);
+	check_value_events(window, 0, 0, NULL);
+	SendMessageW(window, AUDIT_SET, 7, 0);
+	HR(IUIAutomationRangeValuePattern_get_CurrentValue(range, &number)); CHECK(number == 7);
+	check_value_events(window, 1, 7, NULL);
+	SendMessageW(window, AUDIT_PASSWORD, 0, 0);
+	check_value(value, range, L"7 units", 7);
 
 	SendMessageW(window, AUDIT_DESTROY_ON_CHANGE, 0, 0);
 	result = IUIAutomationRangeValuePattern_SetValue(range, 8);
@@ -337,7 +433,7 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationElement* removed = find_named(client, host, L"Audit numeric");
 	CHECK(removed == NULL);
 	if (removed) IUIAutomationElement_Release(removed);
-	check_range_event(window, 0, 0);
+	check_value_events(window, 0, 0, NULL);
 	(void)IUIAutomation_RemovePropertyChangedEventHandler(client, edit, &events.iface);
 
 	IUIAutomationRangeValuePattern_Release(range);

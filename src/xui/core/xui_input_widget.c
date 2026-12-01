@@ -95,6 +95,7 @@ typedef struct xui_input_data_t {
 	xui_font pFont;
 	xui_input_change_proc onChange;
 	void* pChangeUser;
+	xui_internal_input_text_changing_proc onTextChanging;
 	int iChangeCount;
 	int iCursor;
 	int iAnchor;
@@ -730,6 +731,14 @@ static int __xuiInputTextChunkEnsure(xui_widget pWidget, xui_input_data_t* pData
 		pWidget->pContext->iDpiGeneration);
 }
 
+static void __xuiInputTextChanging(xui_widget pWidget, xui_input_data_t* pData,
+	int iStart, int iLength, const char* sInsert, int iInsertLength)
+{
+	if ( pData->onTextChanging != NULL && pWidget->pEditOwner != NULL &&
+	     (iLength != iInsertLength || (iLength > 0 && memcmp(pData->sText + iStart, sInsert, (size_t)iLength) != 0)) )
+		pData->onTextChanging(pWidget->pEditOwner, pWidget, pData->bPassword ? NULL : pData->sText);
+}
+
 static int __xuiInputImplAssignTextBytes(xui_widget pWidget,xui_input_data_t* pData,const char* sText,int iSize,int iLimit)
 {
 	int iRet;
@@ -753,6 +762,7 @@ static int __xuiInputImplAssignTextBytes(xui_widget pWidget,xui_input_data_t* pD
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
+	__xuiInputTextChanging(pWidget, pData, 0, pData->iTextLength, sText, iSize);
 	if ( iSize > 0 ) {
 		memmove(pData->sText, sText, (size_t)iSize);
 	}
@@ -1607,6 +1617,7 @@ static int __xuiInputImplDeleteRange(xui_widget pWidget, xui_input_data_t* pData
 		iRet = __xuiInputHistoryBegin(pData, &tHistory, iStart, iEnd, NULL, 0);
         if(iRet!=XUI_OK){xuiInternalTextChunkCacheCancelEdit(&pData->tTextChunks);return iRet;}
 	}
+	__xuiInputTextChanging(pWidget, pData, iStart, iEnd - iStart, NULL, 0);
 	iMove = iLen - iEnd + 1;
 	memmove(pData->sText + iStart, pData->sText + iEnd, (size_t)iMove);
 	pData->iTextLength = iLen - (iEnd - iStart);
@@ -1688,6 +1699,7 @@ static int __xuiInputImplInsertText(xui_widget pWidget, xui_input_data_t* pData,
 			sInsert, iInsertSize);
 		if(iRet!=XUI_OK){xuiInternalTextChunkCacheCancelEdit(&pData->tTextChunks);return iRet;}
 	}
+	__xuiInputTextChanging(pWidget, pData, iStart, iSelected, sInsert, iInsertSize);
 	memmove(pData->sText + iStart + iInsertSize, pData->sText + iEnd, (size_t)(iLen - iEnd + 1));
 	memcpy(pData->sText + iStart, sInsert, (size_t)iInsertSize);
 	pData->iTextLength = iNewLen;
@@ -1768,6 +1780,8 @@ static int __xuiInputImplMoveSelectionToCursor(xui_widget pWidget, xui_input_dat
 	}
 	iRet = __xuiInputHistoryBegin(pData, &tHistory, iHistoryStart,
 		iHistoryEnd, sHistoryInserted, iHistorySize);
+	if ( iRet == XUI_OK )
+		__xuiInputTextChanging(pWidget, pData, iHistoryStart, iHistorySize, sHistoryInserted, iHistorySize);
 	xrtFree(sHistoryInserted);
 	if ( iRet != XUI_OK ) {
 		return iRet;
@@ -3635,6 +3649,14 @@ XUI_API int xuiInputSetText(xui_widget pWidget, const char* sText)
 	return __xuiInputSetTextInternal(pWidget, pData, sText, 0, 0);
 }
 
+int xuiInternalInputSetTextChanging(xui_widget pWidget, xui_internal_input_text_changing_proc onChanging)
+{
+	xui_input_data_t* pData = __xuiInputGetData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	pData->onTextChanging = onChanging;
+	return XUI_OK;
+}
+
 XUI_API const char* xuiInputGetText(xui_widget pWidget)
 {
 	xui_input_data_t* pData = __xuiInputGetData(pWidget);
@@ -3948,6 +3970,7 @@ static int __xuiInputApplyHistoryState(xui_widget pWidget,
 		iNewLength + 1);
 	if ( iRet != XUI_OK ) return iRet;
 	iOldEnd = pState->iStart + iRemoveLength;
+	__xuiInputTextChanging(pWidget, pData, pState->iStart, iRemoveLength, sInsert, iInsertLength);
 	memmove(pData->sText + pState->iStart + iInsertLength,
 		pData->sText + iOldEnd,
 		(size_t)(pData->iTextLength - iOldEnd + 1));
