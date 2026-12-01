@@ -1285,15 +1285,17 @@ static int __xuiStatusBarAccessibleItemCount(const xui_statusbar_data_t* pData)
 
 static int __xuiStatusBarAccessibleItemAt(const xui_statusbar_data_t* pData, int iOrdinal)
 {
-	int iCurrent;
+	int iSection;
 	int i;
 
 	if ( pData == NULL || iOrdinal < 0 ) return -1;
-	iCurrent = 0;
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( pData->arrItems[i].iType == XUI_STATUSBAR_ITEM_SPACER ) continue;
-		if ( iCurrent == iOrdinal ) return i;
-		iCurrent++;
+	/* Match visual reading order while retaining descriptor indices as node IDs. */
+	for ( iSection = XUI_STATUSBAR_SECTION_LEFT; iSection <= XUI_STATUSBAR_SECTION_RIGHT; iSection++ ) {
+		for ( i = 0; i < pData->iItemCount; i++ ) {
+			const xui_statusbar_item_t* pItem = &pData->arrItems[i];
+			if ( pItem->iSection != iSection || pItem->iType == XUI_STATUSBAR_ITEM_SPACER ) continue;
+			if ( iOrdinal-- == 0 ) return i;
+		}
 	}
 	return -1;
 }

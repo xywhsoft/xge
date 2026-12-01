@@ -41,6 +41,7 @@ enum {
 	STATUSBAR_MOUSE_CHORD,
 	STATUSBAR_VISUAL_NAVIGATION,
 	STATUSBAR_ACCESSIBLE_CLIP,
+	STATUSBAR_ACCESSIBLE_ORDER,
 	STATUSBAR_MEASURE_COUNT,
 	STATUSBAR_CONTEXT_REENTRY,
 	STATUSBAR_CAPTURE_REENTRY,
@@ -762,7 +763,11 @@ static int __xuiStatusBarRegression(int iCase)
 	case STATUSBAR_ACCESSIBLE_CLIP:
 		XUI_TEST_CHECK(xuiStatusBarSetHoverIndex(pBar, 2) == XUI_OK && xuiStatusBarGetHoverIndex(pBar) == 2 &&
 			xuiWidgetSetRect(pBar, (xui_rect_t){20, 100, 70, 28}) == XUI_OK, "clip previously hovered item");
-		iRet = xuiWidgetGetAccessibleNode(pBar, 3, &tNode);
+		iRet = XUI_ERROR_NOT_FOUND;
+		for ( int i = 1; i < xuiWidgetGetAccessibleNodeCount(pBar); i++ ) {
+			iRet = xuiWidgetGetAccessibleNode(pBar, i, &tNode);
+			if ( iRet != XUI_OK || tNode.iId == 4 ) break;
+		}
 		printf("statusbar first clipped node: result=%d state=%u\n", iRet, (unsigned)tNode.iState);
 		XUI_TEST_CHECK(iRet == XUI_OK && tNode.iId == 4 && tNode.iActions == 0 &&
 			(tNode.iState & (XUI_ACCESSIBLE_STATE_OFFSCREEN | XUI_ACCESSIBLE_STATE_SELECTED)) ==
@@ -772,6 +777,32 @@ static int __xuiStatusBarRegression(int iCase)
 		XUI_TEST_CHECK(xuiStatusBarGetItemRect(pBar, 2).fW == 0 && xuiStatusBarGetHoverIndex(pBar) == -1,
 			"regular geometry update clears offscreen hover");
 		break;
+	case STATUSBAR_ACCESSIBLE_ORDER: {
+		const uint64_t arrIds[] = {3, 6, 4, 2};
+		const char* arrNames[] = {"Left", "Left second", "Center", "Right"};
+		xui_accessible_node_t arrNodes[4] = {0};
+		XUI_TEST_CHECK(xuiStatusBarAddSpacer(pBar, XUI_STATUSBAR_SECTION_LEFT, 8) == 3 &&
+			xuiStatusBarAddText(pBar, XUI_STATUSBAR_SECTION_LEFT, "Left second", 38, 1, 40) == 4 &&
+			xuiWidgetGetAccessibleNodeCount(pBar) == 5, "interleave accessible children and a spacer");
+		for ( int i = 0; i < 4; i++ ) {
+			arrNodes[i].iSize = sizeof(arrNodes[i]);
+			XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pBar, i + 1, &arrNodes[i]) == XUI_OK,
+				"query status child by ordinal");
+		}
+		printf("statusbar accessible child order: %s, %s, %s, %s\n",
+			arrNodes[0].sName, arrNodes[1].sName, arrNodes[2].sName, arrNodes[3].sName);
+		for ( int i = 0; i < 4; i++ ) {
+			XUI_TEST_CHECK(arrNodes[i].iId == arrIds[i] && arrNodes[i].iParentId == 1 &&
+				arrNodes[i].iColumn == i && strcmp(arrNodes[i].sName, arrNames[i]) == 0 &&
+				(i == 0 || arrNodes[i - 1].tBounds.fX < arrNodes[i].tBounds.fX),
+				"accessible children and columns follow visual order without changing item IDs");
+		}
+		XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pBar, arrNodes[1].iId,
+			XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_OK && tEvents.iSelectCount == 1 &&
+			tEvents.iLastIndex == 4 && tEvents.iLastValue == 40,
+			"accessible node ID still activates the descriptor index and value");
+		break;
+	}
 	case STATUSBAR_MEASURE_COUNT:
 		xuiTestProxyResetTextCounters(&tState);
 		tItem = xuiStatusBarGetItemRect(pBar, 1);
