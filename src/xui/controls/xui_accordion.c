@@ -1839,6 +1839,7 @@ XUI_API int xuiAccordionClear(xui_widget pWidget)
 	xui_widget arrRemoved[XUI_ACCORDION_SECTION_CAPACITY];
 	int iRemovedCount;
 	int bSelectionChanged;
+	int bHadChildFocus;
 	int iRet;
 	int i;
 
@@ -1851,6 +1852,7 @@ XUI_API int xuiAccordionClear(xui_widget pWidget)
 	if ( iRet != XUI_OK || __xuiAccordionGetData(pWidget) != pData ) goto done;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) goto done;
+	bHadChildFocus = __xuiAccordionHasChildFocus(pWidget, pContext);
 	iRemovedCount = pData->iSectionCount;
 	bSelectionChanged = pData->iSelected >= 0;
 	for ( i = 0; i < iRemovedCount; i++ ) arrRemoved[i] = pData->arrSections[i].pSection;
@@ -1869,6 +1871,8 @@ XUI_API int xuiAccordionClear(xui_widget pWidget)
 	for ( i = 0; i < iRemovedCount && __xuiAccordionGetData(pWidget) == pData; i++ ) {
 		(void)xuiInternalWidgetDestroyPart(pWidget, arrRemoved[i]);
 	}
+	/* A child blur callback may have added a replacement section. */
+	if ( __xuiAccordionGetData(pWidget) == pData ) iRet = __xuiAccordionFinishMutation(pWidget, pData, bHadChildFocus);
 
 done:
 	xuiInternalOperationLeave(pContext);
