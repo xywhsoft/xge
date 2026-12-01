@@ -56,17 +56,17 @@
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `table_grid`, `grid_focus`, `default_font_controls` |
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `property_grid`, `grid_focus`, `default_font_controls` |
 | `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `message_list`, `message_list_audit`, `message_list_interaction`, `message_document`, `default_font_controls` |
-| `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `timeline_view` (含 `--audit`), `timeline_values`, `default_font_controls` |
+| `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `timeline_view` (含 `--audit`), `timeline_values`, `default_font_controls`, `selection_navigation` |
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menu`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix`, `default_font_controls` |
 | `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit`, `default_font_controls` |
 | `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `statusbar`, `default_font_controls` |
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `combobox`, `popup_focus`, `style_pickers` |
-| `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十六批弹层手势与复杂导航) | `cascader`, `cascader_interaction`, `style_pickers` |
+| `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `cascader`, `cascader_interaction`, `style_pickers`, `selection_navigation` |
 | `COLOR_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `color_picker`, `style_pickers`, `default_font_controls` |
 | `DATE_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `date_picker`, `date_picker_pixel`, `style_pickers`, `default_font_controls` |
-| `ICON_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十三批原生进度通知编辑视口与回调故障) | `icon_picker`, `icon_picker_audit`, `build_icon_picker_formatter_test.ps1`, `style_pickers` |
+| `ICON_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `icon_picker`, `icon_picker_audit`, `build_icon_picker_formatter_test.ps1`, `style_pickers`, `selection_navigation` |
 | `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十一批对话框字体与原生弹层访问) | `file_dialog`, `run_file_dialog_session_test.ps1`, `default_font_controls` |
 | `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十一批对话框字体与原生弹层访问) | `msgbox`, `dialog_large_tree_perf`, `default_font_controls` |
 | `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `msgtip`, `text_consumer_display`, `run_notification_audit.ps1` |
@@ -74,6 +74,6 @@
 | `CHART` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `chart`, `chart_audit`, `chart_breadcrumb_keyboard` |
 | `FLOW_GRAPH` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `flow_graph_widget`, `flow_graph_scale` |
 | `WORKFLOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `workflow_widget`, `workflow_interaction` |
-| `INVENTORY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `inventory_grid`, `native_accessibility`, `run_inventory_grid_audit.ps1 -Profile round19` |
+| `INVENTORY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `inventory_grid`, `native_accessibility`, `run_inventory_grid_audit.ps1 -Profile round19`, `selection_navigation` |
 | `VIRTUAL_JOYSTICK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `virtual_joystick` (含 `--probe-batched-cancel` 与 `--bench`), `drag_drop` |
 | `WEBVIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `webview_widget`, `webview_capture`, `webview_disabled` |
