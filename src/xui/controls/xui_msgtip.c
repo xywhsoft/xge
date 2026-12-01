@@ -22,6 +22,7 @@ struct xui_msgtip_t {
 	xui_widget pWidget;
 	char* sText;
 	xui_font pFont;
+	xui_font pLayoutFont;
 	xui_surface pIconSurface;
 	xui_surface_dependency_t tIconDependency;
 	xui_rect_t tIconSrc;
@@ -345,12 +346,20 @@ static xui_rect_t __xuiMsgTipRootRect(xui_msgtip pTip)
 	return tRect;
 }
 
-static int __xuiMsgTipMeasureText(xui_msgtip pTip, float fWidth,
+static int __xuiMsgTipClearParagraph(xui_msgtip pTip)
+{
+	bool bConsumed = false;
+	if ( pTip->pParagraphLayout == NULL ) return XUI_OK;
+	int iRet = xuiTextLayoutDestroyOwnerChecked(pTip->pParagraphLayout, &bConsumed);
+	if ( bConsumed ) pTip->pParagraphLayout = NULL;
+	return iRet;
+}
+
+static int __xuiMsgTipMeasureText(xui_msgtip pTip, xui_font pFont, float fWidth,
 	float fHeight, xui_vec2_t* pSize, int* pLineCount)
 {
 	xui_text_layout_desc_t tDesc;
 	xui_text_layout pLayout;
-	xui_font pFont;
 	const char* sText;
 	int iRet;
 
@@ -366,7 +375,6 @@ static int __xuiMsgTipMeasureText(xui_msgtip pTip, float fWidth,
 	if ( fWidth <= 0.0f || fHeight <= 0.0f || sText[0] == '\0' ) {
 		return XUI_OK;
 	}
-	pFont = __xuiMsgTipFont(pTip);
 	if ( pFont == NULL ) {
 		pSize->fX = __xuiMsgTipMin((float)strlen(sText) * 7.0f, fWidth);
 		pSize->fY = __xuiMsgTipMin(18.0f, fHeight);
@@ -403,6 +411,7 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 	xui_rect_t tTextRect;
 	xui_rect_t tOldWidgetRect;
 	xui_vec2_t tTextSize;
+	xui_font pFont;
 	float fAvailableWidth;
 	float fAvailableHeight;
 	float fMaxWidth;
@@ -432,9 +441,15 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 	if ( !__xuiMsgTipValid(pTip) || (pTip->pWidget == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	pFont = __xuiMsgTipFont(pTip);
+	if ( pFont == NULL ) {
+		iRet = __xuiMsgTipClearParagraph(pTip);
+		if ( iRet != XUI_OK ) return iRet == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : iRet;
+	}
 	tRoot = __xuiMsgTipRootRect(pTip);
 	if ( tRoot.fW <= 0 || tRoot.fH <= 0 ) {
 		pTip->tLayoutRootRect = tRoot;
+		pTip->pLayoutFont = pFont;
 		return XUI_OK;
 	}
 	fAvailableWidth = (tRoot.fW > 24) ? (float)(tRoot.fW - 24) : (float)tRoot.fW;
@@ -462,7 +477,7 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 		fMaxWidth - fPaddingX * 2.0f - fIconBlock);
 	fMeasuredTextLimit = fTextLimit;
 	iWrapLineCount = 0;
-	iRet = __xuiMsgTipMeasureText(pTip, fTextLimit,
+	iRet = __xuiMsgTipMeasureText(pTip, pFont, fTextLimit,
 		XUI_LAYOUT_UNBOUNDED, &tTextSize, &iWrapLineCount);
 	if ( iRet != XUI_OK ) return iRet;
 	fTextW = __xuiMsgTipMin(__xuiMsgTipPixelCeil(tTextSize.fX), fTextLimit);
@@ -477,7 +492,7 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 	iTextX = xuiInternalSnapPixel(fPaddingX + fIconBlock);
 	fTextLimit = __xuiMsgTipMax(0.0f, xuiInternalSnapPixel(fWidth - fPaddingX) - iTextX);
 	if ( fTextLimit != fMeasuredTextLimit ) {
-		iRet = __xuiMsgTipMeasureText(pTip, fTextLimit,
+		iRet = __xuiMsgTipMeasureText(pTip, pFont, fTextLimit,
 			XUI_LAYOUT_UNBOUNDED, &tTextSize, &iWrapLineCount);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -492,7 +507,7 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 	fMaxContentH = __xuiMsgTipMax(0.0f, fHeight - fPaddingY * 2.0f);
 	fIconSize = __xuiMsgTipMin(fIconSize, fMaxContentH);
 	if ( tTextSize.fY > fMaxContentH ) {
-		iRet = __xuiMsgTipMeasureText(pTip, fTextLimit, fMaxContentH,
+		iRet = __xuiMsgTipMeasureText(pTip, pFont, fTextLimit, fMaxContentH,
 			&tTextSize, &iWrapLineCount);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -528,6 +543,7 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 	pTip->tIconRect = tIconRect;
 	pTip->tTextRect = tTextRect;
 	pTip->tLayoutRootRect = tRoot;
+	pTip->pLayoutFont = pFont;
 	pTip->iWrapLineCount = iWrapLineCount;
 	return XUI_OK;
 }
@@ -538,7 +554,8 @@ static int __xuiMsgTipSyncLayout(xui_msgtip pTip)
 
 	if ( !__xuiMsgTipValid(pTip) || !pTip->bOpen ) return XUI_OK;
 	tRoot = __xuiMsgTipRootRect(pTip);
-	if ( __xuiMsgTipRectSame(tRoot, pTip->tLayoutRootRect) ) return XUI_OK;
+	if ( __xuiMsgTipRectSame(tRoot, pTip->tLayoutRootRect) &&
+	     __xuiMsgTipFont(pTip) == pTip->pLayoutFont ) return XUI_OK;
 	return __xuiMsgTipLayout(pTip);
 }
 
@@ -928,7 +945,7 @@ XUI_API int xuiMsgTipCreate(xui_context pContext, xui_msgtip* ppTip, const xui_m
     iRet=xuiInternalManagerRegister(pContext,&pTip->tOwned,&g_xuiMsgTipOwnedOps,pTip);
     if(iRet!=XUI_OK){xrtFree(pTip);xerror* first=xrtTakeError();int ended=xuiInternalCallScopeEndOutcome(&construction,iRet,&first);xrtSetErrorTake(first);return ended;}
     if(xuiInternalManagerWatch(&pTip->tOwned,&constructionWatch,__xuiMsgTipInvalidated,&constructionAlive)!=XUI_OK)abort();
-	pTip->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pTip->pFont = pDesc != NULL ? pDesc->pFont : NULL;
     iRet=xuiInternalFontAdmit(pContext,pTip->pFont);
     if(iRet!=XUI_OK)return __xuiMsgTipConstructorEnd(&construction,iRet,&constructionWatch,&constructionAlive,pTip,ppTip);
     pTip->bOwnedFont=pContext->pOwnedProxy && pTip->pFont;
@@ -981,9 +998,7 @@ static int __xuiMsgTipReady(const void* raw)
 {const struct xui_msgtip_t* tip=raw;return tip->pParagraphLayout ? xuiInternalTextLayoutDestroyReady(tip->pParagraphLayout):XUI_OK;}
 static int __xuiMsgTipPrepare(void* raw,bool* complete)
 {
-    xui_msgtip tip=raw;*complete=tip->pParagraphLayout==NULL;if(*complete)return XUI_OK;
-    bool consumed=false;int status=xuiTextLayoutDestroyOwnerChecked(tip->pParagraphLayout,&consumed);
-    if(consumed)tip->pParagraphLayout=NULL;
+    xui_msgtip tip=raw;int status=__xuiMsgTipClearParagraph(tip);
     *complete=tip->pParagraphLayout==NULL;return status;
 }
 static void __xuiMsgTipCloseParts(void* raw)

@@ -403,8 +403,8 @@ static void __xuiComboBoxApplyDesc(xui_combobox_data_t* pData, const xui_combobo
 static void __xuiComboBoxResolve(xui_widget pWidget, xui_combobox_data_t* pData, xui_combobox_data_t* pResolved)
 {
 	*pResolved = *pData;
-	pResolved->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	pResolved->pFont = __xuiComboBoxStyleFont(pWidget, pResolved->pFont);
+	pResolved->pFont = __xuiComboBoxStyleFont(pWidget, pData->pFont);
+	if ( pResolved->pFont == NULL ) pResolved->pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	(void)__xuiComboBoxStyleColor(pWidget, "combobox.text.color", &pResolved->iTextColor);
 	(void)__xuiComboBoxStyleColor(pWidget, "combobox.text.disabled_color", &pResolved->iDisabledTextColor);
 	(void)__xuiComboBoxStyleColor(pWidget, "combobox.background.color", &pResolved->iBackgroundColor);
@@ -648,7 +648,6 @@ static int __xuiComboBoxApplyMenuColors(xui_widget pWidget, xui_combobox_data_t*
 
 static int __xuiComboBoxApplyMenuStyle(xui_widget pWidget, xui_combobox_data_t* pData)
 {
-	xui_combobox_data_t tResolved;
 	xui_menu_metrics_t tMetrics;
 	xui_widget pPopup;
 	xui_rect_t tRect;
@@ -659,7 +658,6 @@ static int __xuiComboBoxApplyMenuStyle(xui_widget pWidget, xui_combobox_data_t* 
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pMenu == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiComboBoxResolve(pWidget, pData, &tResolved);
 	iRet = xuiMenuGetMetrics(pData->pMenu, &tMetrics);
 	if ( iRet != XUI_OK ) return iRet;
 	tRect = xuiWidgetGetWorldRect(pWidget);
@@ -686,7 +684,7 @@ static int __xuiComboBoxApplyMenuStyle(xui_widget pWidget, xui_combobox_data_t* 
 
 	iRet = __xuiComboBoxApplyMenuColors(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiMenuSetFont(pData->pMenu, tResolved.pFont);
+	iRet = xuiMenuSetFont(pData->pMenu, __xuiComboBoxStyleFont(pWidget, pData->pFont));
 	if ( iRet != XUI_OK ) return iRet;
 	pPopup = xuiMenuGetPopupWidget(pData->pMenu);
 	if ( pPopup != NULL ) {
@@ -764,9 +762,9 @@ static int __xuiComboBoxApplyInputColors(xui_widget pWidget, xui_combobox_data_t
 
 static int __xuiComboBoxSyncInputStyle(xui_widget pWidget, xui_combobox_data_t* pData)
 {
-	xui_combobox_data_t tResolved;
 	xui_context pContext;
 	xui_widget pInput;
+	xui_font pFont;
 	int bEdit, bEnabled;
 	int iMaxLength;
 	int iRet;
@@ -776,7 +774,7 @@ static int __xuiComboBoxSyncInputStyle(xui_widget pWidget, xui_combobox_data_t* 
 	}
 	pContext = xuiWidgetGetContext(pWidget);
 	pInput = pData->pInput;
-	__xuiComboBoxResolve(pWidget, pData, &tResolved);
+	pFont = __xuiComboBoxStyleFont(pWidget, pData->pFont);
 	bEdit = (pData->iMode == XUI_COMBOBOX_MODE_EDIT);
 	bEnabled = xuiWidgetGetEffectiveEnabled(pWidget);
 	iMaxLength = pData->iMaxLength;
@@ -789,8 +787,8 @@ static int __xuiComboBoxSyncInputStyle(xui_widget pWidget, xui_combobox_data_t* 
 	iRet = xuiInputSetTextAlign(pInput, XUI_INPUT_ALIGN_LEFT);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) return XUI_OK;
-	if ( xuiInternalInputGetFontOverride(pInput) != tResolved.pFont ) {
-		iRet = xuiInputSetFont(pInput, tResolved.pFont);
+	if ( xuiInternalInputGetFontOverride(pInput) != pFont ) {
+		iRet = xuiInputSetFont(pInput, pFont);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) return XUI_OK;
 	}
@@ -1456,7 +1454,8 @@ static int __xuiComboBoxCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	} else {
 		sText = "";
 	}
-	if ( (pProxy->drawText != NULL) && (__xuiComboBoxAlpha(iText) != 0) ) {
+	if ( pProxy->drawText != NULL && tResolved.pFont != NULL && sText[0] != '\0' &&
+	     __xuiComboBoxAlpha(iText) != 0 ) {
 		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -1834,6 +1833,7 @@ XUI_API xui_widget_type xuiComboBoxGetType(xui_context pContext)
 	pType->pAccessibleAdapter = &g_xuiComboBoxAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_combobox_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+    pType->iDefaultFontSlot = 1;
     return pType;
 }
 
