@@ -436,12 +436,33 @@ static HRESULT STDMETHODCALLTYPE host_provider(IRawElementProviderSimple* p, IRa
     hr = n->host ? uia_host(n->bridge->window, out) : S_OK;
     return native_end(context, hr);
 }
-static native_node* parent_node(native_node* n, const xui_accessible_node_t* a)
+static xui_widget visible_overlay(xui_widget widget, int forward)
+{
+    while (widget && !xuiWidgetGetEffectiveVisible(widget))
+        widget = forward ? xuiWidgetGetNextSibling(widget) : xuiWidgetGetPrevSibling(widget);
+    return widget;
+}
+
+static xui_widget widget_sibling(xui_context context, xui_widget widget, int forward)
+{
+    xui_widget root = xuiGetRootWidget(context);
+    xui_widget overlay = context->pOverlayRoot;
+    xui_widget sibling;
+    /* The render-only overlay container is not a node in the native tree. */
+    if (widget == root)
+        return forward ? visible_overlay(xuiWidgetGetFirstChild(overlay), 1) : NULL;
+    sibling = forward ? xuiWidgetGetNextSibling(widget) : xuiWidgetGetPrevSibling(widget);
+    if (!overlay || xuiWidgetGetParent(widget) != overlay) return sibling;
+    sibling = visible_overlay(sibling, forward);
+    return !sibling && !forward ? root : sibling;
+}
+
+static native_node* parent_node(native_node* n, const xui_accessible_node_t* a, xui_context context)
 {
     native_node* root = widget_root(n->bridge, n->widget);
     if (root == n) {
         xui_widget parent = xuiWidgetGetParent(n->widget);
-        return parent ? widget_root(n->bridge, parent) : n->bridge->host;
+        return parent && parent != context->pOverlayRoot ? widget_root(n->bridge, parent) : n->bridge->host;
     }
     return a->iParentId ? provider(n->bridge, n->widget, a->iParentId, 0) : root;
 }
@@ -454,9 +475,15 @@ static HRESULT STDMETHODCALLTYPE navigate(IRawElementProviderFragment* p, enum N
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
     hr = read_node(n, &a);
     if (SUCCEEDED(hr) && n->host) {
-        if (direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild)
-            result = widget_root(n->bridge, xuiGetRootWidget(context));
-    } else if (SUCCEEDED(hr) && direction == NavigateDirection_Parent) result = parent_node(n, &a);
+        xui_widget edge = xuiGetRootWidget(context);
+        if (direction == NavigateDirection_FirstChild) {
+            if (!edge) edge = visible_overlay(xuiWidgetGetFirstChild(context->pOverlayRoot), 1);
+            result = widget_root(n->bridge, edge);
+        } else if (direction == NavigateDirection_LastChild) {
+            xui_widget last = visible_overlay(xuiWidgetGetLastChild(context->pOverlayRoot), 0);
+            result = widget_root(n->bridge, last ? last : edge);
+        }
+    } else if (SUCCEEDED(hr) && direction == NavigateDirection_Parent) result = parent_node(n, &a, context);
     else if (SUCCEEDED(hr)) {
         uint64_t previous = 0, candidate = 0; int found = 0;
         int children = direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild;
@@ -480,8 +507,8 @@ static HRESULT STDMETHODCALLTYPE navigate(IRawElementProviderFragment* p, enum N
             result = widget_root(n->bridge, direction == NavigateDirection_FirstChild ?
                 xuiWidgetGetFirstChild(n->widget) : xuiWidgetGetLastChild(n->widget));
         if (!children && widget_root(n->bridge, n->widget) == n)
-            result = widget_root(n->bridge, direction == NavigateDirection_NextSibling ?
-                xuiWidgetGetNextSibling(n->widget) : xuiWidgetGetPrevSibling(n->widget));
+            result = widget_root(n->bridge, widget_sibling(context, n->widget,
+                direction == NavigateDirection_NextSibling));
     }
     if (SUCCEEDED(hr)) hr = fragment_out(result, out);
     return native_end(context, hr);
@@ -508,7 +535,7 @@ static HRESULT node_bounds(native_node* n, struct UiaRect* out)
     else {
         xui_size_t viewport = xuiGetViewportSize(n->bridge->context);
         xui_rect_t rect = n->bridge->window_rect;
-        xui_rect_t bounds = scroll_item_bounds(n, a.tBounds);
+        xui_rect_t bounds = scroll_item_bounds(n->widget, n->id, a.tBounds);
         double sx = viewport.iW > 0 ? rect.fW / viewport.iW : 1;
         double sy = viewport.iH > 0 ? rect.fH / viewport.iH : 1;
         *out = (struct UiaRect){origin.x + rect.fX + bounds.fX * sx,
@@ -572,31 +599,79 @@ static HRESULT STDMETHODCALLTYPE get_focus(IRawElementProviderFragmentRoot* p, I
     hr = fragment_out(focused_node(n->bridge, context), out);
     return native_end(context, hr);
 }
+
+static int contains_point(xui_rect_t bounds, double x, double y)
+{
+    return x >= bounds.fX && y >= bounds.fY && x < (double)bounds.fX + bounds.fW &&
+        y < (double)bounds.fY + bounds.fH;
+}
+
+static HRESULT point_branch(xui_context context, double x, double y, xui_widget* out)
+{
+    const xui_widget* children;
+    int count, status;
+    *out = xuiGetRootWidget(context);
+    if (!context->pOverlayRoot) return S_OK;
+    status = xuiInternalStackingChildren(context->pOverlayRoot, &children, &count);
+    if (status != XUI_OK) return action_result(status);
+    /* Select the painted overlay before asking providers for semantic nodes. */
+    for (int i = count - 1; i >= 0; --i) {
+        xui_widget widget = children[i];
+        if (!xuiWidgetGetEffectiveVisible(widget)) continue;
+        xui_rect_t bounds = xuiInternalWidgetVisibleWorldRect(widget, xuiWidgetGetWorldRect(widget));
+        if (contains_point(bounds, x, y)) {
+            *out = widget;
+            break;
+        }
+    }
+    return S_OK;
+}
+
 static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, double x, double y, IRawElementProviderFragment** out)
 {
     native_node* n = NODE(IRawElementProviderFragmentRoot, root, p), *found = n;
-    xui_context context; HRESULT hr; xui_widget w; struct UiaRect rect;
+    xui_context context; HRESULT hr; xui_widget branch, w; struct UiaRect rect;
+    xui_widget hit = NULL;
+    uint64_t hit_id = 0;
     if (!out) return E_POINTER;
     *out = NULL;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
     if (FAILED(node_bounds(n, &rect)) || x < rect.left || y < rect.top || x >= rect.left + rect.width || y >= rect.top + rect.height)
         return native_end(context, S_OK);
+    xui_size_t viewport = xuiGetViewportSize(context);
+    xui_rect_t area = n->bridge->window_rect;
+    double sx = viewport.iW > 0 ? area.fW / (double)viewport.iW : 1.0;
+    double sy = viewport.iH > 0 ? area.fH / (double)viewport.iH : 1.0;
+    if (sx <= 0.0 || sy <= 0.0) return native_end(context, fragment_out(found, out));
+    x = (x - rect.left - area.fX) / sx;
+    y = (y - rect.top - area.fY) / sy;
+    hr = point_branch(context, x, y, &branch);
+    if (FAILED(hr)) return native_end(context, hr);
     /* Iterative widget walk: deeply nested documents never consume C stack. */
-    w = xuiGetRootWidget(context);
+    w = branch;
     while (w && !xuiInternalContextDestroyPending(context)) {
-        int i, count = xuiWidgetGetAccessibleNodeCount(w);
-        if (xuiWidgetGetEffectiveVisible(w)) for (i = 0; i < count; i++) {
-            xui_accessible_node_t a = {0}; native_node* candidate; a.iSize = sizeof(a);
+        int count = xuiWidgetGetEffectiveVisible(w) ? xuiWidgetGetAccessibleNodeCount(w) : 0;
+        for (int i = 0; i < count; i++) {
+            xui_accessible_node_t a = {.iSize = sizeof(a)};
             if (xuiWidgetGetAccessibleNode(w, i, &a) != XUI_OK) break;
-            candidate = provider(n->bridge, w, a.iId, 0); if (!candidate) { hr = E_OUTOFMEMORY; break; }
-            if (!(a.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && SUCCEEDED(node_bounds(candidate, &rect)) &&
-                x >= rect.left && y >= rect.top && x < rect.left + rect.width && y < rect.top + rect.height) found = candidate;
+            if (!(a.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) &&
+                contains_point(scroll_item_bounds(w, a.iId, a.tBounds), x, y)) {
+                hit = w;
+                hit_id = a.iId;
+            }
         }
         if (xuiWidgetGetFirstChild(w)) w = xuiWidgetGetFirstChild(w);
-        else { while (w && !xuiWidgetGetNextSibling(w)) w = xuiWidgetGetParent(w); if (w) w = xuiWidgetGetNextSibling(w); }
+        else {
+            while (w && w != branch && !xuiWidgetGetNextSibling(w)) w = xuiWidgetGetParent(w);
+            w = w && w != branch ? xuiWidgetGetNextSibling(w) : NULL;
+        }
     }
-    if (SUCCEEDED(hr)) hr = fragment_out(found, out);
-    return native_end(context, hr);
+    if (xuiInternalContextDestroyPending(context)) return native_end(context, (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    if (hit && xuiInternalWidgetIsValid(hit)) {
+        found = provider(n->bridge, hit, hit_id, 0);
+        if (!found) return native_end(context, E_OUTOFMEMORY);
+    }
+    return native_end(context, fragment_out(found, out));
 }
 static HRESULT STDMETHODCALLTYPE get_value(IValueProvider* p, BSTR* out)
 {
@@ -785,7 +860,7 @@ static HRESULT STDMETHODCALLTYPE selection_item_container(ISelectionItemProvider
                 parent = provider(n->bridge, group, container.iId, 0);
                 if (!parent) hr = E_OUTOFMEMORY;
             }
-        } else parent = parent_node(n, &a);
+        } else parent = parent_node(n, &a, context);
         if (parent) { *out = &parent->simple; native_addref(parent); }
     }
     return native_end(context, hr);

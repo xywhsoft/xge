@@ -30,6 +30,9 @@ enum { MAKE_ACCORDION=WM_APP+90, MUTATE_ACCORDION, ACCORDION_EXPANDED_INDEX };
 enum { MAKE_INVENTORY=WM_APP+100, INVENTORY_SELECTION_STATE };
 enum { MAKE_BUTTON=WM_APP+110, BUTTON_SELECTABLE, BUTTON_ENABLED, BUTTON_CLICKS, DESTROY_BUTTON };
 enum { MAKE_BREADCRUMB=WM_APP+120, CLIP_BREADCRUMB, BREADCRUMB_CLICKS, DESTROY_BREADCRUMB };
+enum { MAKE_NATIVE_WINDOW=WM_APP+130, COLLAPSE_NATIVE_WINDOW, NATIVE_WINDOW_CHROME,
+    NATIVE_WINDOW_SHOW_CLOSE, NATIVE_WINDOW_CLOSES, DESTROY_NATIVE_WINDOW,
+    MAKE_COVER_WINDOW, HIDE_COVER_WINDOW, DESTROY_COVER_WINDOW };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
 enum { PROGRESS_REFRESH_LOADING, PROGRESS_REFRESH_EQUIVALENT, PROGRESS_REFRESH_HIDDEN_EDIT,
     PROGRESS_REFRESH_DETERMINATE };
@@ -51,6 +54,8 @@ typedef struct probe_data {
     xui_widget accordion;
     xui_widget inventory, inventory_focus, button, breadcrumb;
     int breadcrumb_clicks;
+    xui_widget xui_window, cover_window;
+    int window_closes;
 } probe_data;
 static const char markdown[]="# \xe6\xa0\x87\xe9\xa2\x98\n\n- [ ] todo\n\n[go](https://example.invalid)\n\n| A | B |\n| - | - |\n| x | y |\n";
 typedef struct role_probe { const char* name; int role; int control_type; } role_probe;
@@ -363,6 +368,13 @@ static void make_radios(probe_data* data)
     CHECK(xuiRadioSetChange(data->items[STANDALONE],standalone_radio_changed,data)==XUI_OK);
     CHECK(xuiUpdate(data->context,0)==XUI_OK);
 }
+static void native_window_closed(xui_widget widget,void* user)
+{
+    probe_data* data=(probe_data*)user;
+    CHECK(widget==data->xui_window && !xuiWindowIsOpen(widget));
+    ++data->window_closes;
+}
+
 static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp)
 {
     probe_data* data=(probe_data*)GetWindowLongPtrW(window,GWLP_USERDATA);
@@ -692,6 +704,35 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         return xuiLayout(data->context);
     case BREADCRUMB_CLICKS: return data->breadcrumb_clicks;
     case DESTROY_BREADCRUMB: return xuiWidgetDestroyChecked(data->breadcrumb);
+    case MAKE_NATIVE_WINDOW: {
+        const xui_window_desc_t desc={.iSize=sizeof(desc),.sTitle="Native XUI frame"};
+        /* ElementFromPoint requires a visible native host, unlike tree queries. */
+        CHECK(SetWindowPos(window,HWND_TOPMOST,0,0,0,0,
+            SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW));
+        CHECK(xuiWindowCreate(data->context,&data->xui_window,&desc)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->xui_window,(xui_rect_t){34,40,250,180})==XUI_OK);
+        CHECK(xuiWindowSetClose(data->xui_window,native_window_closed,data)==XUI_OK);
+        return xuiLayout(data->context);
+    }
+    case COLLAPSE_NATIVE_WINDOW:
+        CHECK(xuiWindowSetCollapsed(data->xui_window,(int)wp)==XUI_OK);
+        return xuiLayout(data->context);
+    case NATIVE_WINDOW_CHROME:
+        CHECK(xuiWindowSetChrome(data->xui_window,50.0f,2.0f,6.0f,20.0f)==XUI_OK);
+        return xuiLayout(data->context);
+    case NATIVE_WINDOW_SHOW_CLOSE: return xuiWindowSetShowClose(data->xui_window,(int)wp);
+    case NATIVE_WINDOW_CLOSES: return data->window_closes;
+    case DESTROY_NATIVE_WINDOW:
+        ShowWindow(window,SW_HIDE);
+        return xuiWidgetDestroyChecked(data->xui_window);
+    case MAKE_COVER_WINDOW: {
+        const xui_window_desc_t desc={.iSize=sizeof(desc),.sTitle="Native covering frame",.bTopMost=1};
+        CHECK(xuiWindowCreate(data->context,&data->cover_window,&desc)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->cover_window,(xui_rect_t){34,40,240,170})==XUI_OK);
+        return xuiLayout(data->context);
+    }
+    case HIDE_COVER_WINDOW: return xuiWidgetSetVisible(data->cover_window,0);
+    case DESTROY_COVER_WINDOW: return xuiWidgetDestroyChecked(data->cover_window);
     case DESTROY_CONTEXT: xuiDestroy(data->context); data->context=NULL; data->editor=NULL; return 0;
     default: break;
     }
@@ -1096,6 +1137,60 @@ static void breadcrumb_cases(IUIAutomation* client,IUIAutomationElement* host,HW
     IUIAutomationInvokePattern_Release(invoke);
     IUIAutomationElement_Release(text);IUIAutomationElement_Release(link);IUIAutomationElement_Release(root);
     puts("Actual UIA breadcrumb: link Invoke, read-only text, clipping and stale provider passed");
+}
+
+static void native_window_cases(IUIAutomation* client,IUIAutomationElement* host,HWND hwnd)
+{
+    IUIAutomationElement *window,*hit=NULL,*cover=NULL,*hidden=NULL;
+    IUIAutomationCondition* condition=NULL;
+    IUIAutomationWindowPattern* pattern=NULL;
+    CONTROLTYPEID type;
+    RECT full,collapsed,grown,restored;
+    BSTR title=NULL;
+    POINT point;
+    VARIANT query;
+    CHECK(SendMessageW(hwnd,MAKE_NATIVE_WINDOW,0,0)==XUI_OK);
+    window=by_name(client,host,L"Native XUI frame");
+    HR(IUIAutomationElement_get_CurrentControlType(window,&type));CHECK(type==UIA_WindowControlTypeId);
+    HR(IUIAutomationElement_GetCurrentPattern(window,UIA_WindowPatternId,(IUnknown**)&pattern));CHECK(pattern);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(window,&full));
+    point=(POINT){full.left+25,full.top+10};
+    CHECK(SendMessageW(hwnd,MAKE_COVER_WINDOW,0,0)==XUI_OK);
+    cover=by_name(client,host,L"Native covering frame");
+    HR(IUIAutomation_ElementFromPoint(client,point,&hit));CHECK(hit);
+    named(hit,L"Native covering frame");
+    IUIAutomationElement_Release(hit);hit=NULL;
+    CHECK(SendMessageW(hwnd,HIDE_COVER_WINDOW,0,0)==XUI_OK);
+    VariantInit(&query);query.vt=VT_BSTR;query.bstrVal=SysAllocString(L"Native covering frame");CHECK(query.bstrVal);
+    HR(IUIAutomation_CreatePropertyCondition(client,UIA_NamePropertyId,query,&condition));
+    VariantClear(&query);
+    HR(IUIAutomationElement_FindFirst(host,TreeScope_Descendants,condition,&hidden));CHECK(!hidden);
+    IUIAutomationCondition_Release(condition);
+    HR(IUIAutomation_ElementFromPoint(client,point,&hit));CHECK(hit);
+    named(hit,L"Native XUI frame");
+    IUIAutomationElement_Release(hit);
+    IUIAutomationElement_Release(cover);
+    CHECK(SendMessageW(hwnd,DESTROY_COVER_WINDOW,0,0)==XUI_OK);
+    CHECK(SendMessageW(hwnd,COLLAPSE_NATIVE_WINDOW,1,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(window,&collapsed));
+    CHECK(collapsed.top==full.top && collapsed.bottom<full.bottom);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_CHROME,0,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(window,&grown));
+    CHECK(grown.top==collapsed.top && grown.bottom>collapsed.bottom && grown.bottom<full.bottom);
+    CHECK(SendMessageW(hwnd,COLLAPSE_NATIVE_WINDOW,0,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(window,&restored));
+    CHECK(EqualRect(&full,&restored));
+
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_SHOW_CLOSE,0,0)==XUI_OK);
+    CHECK(FAILED(IUIAutomationWindowPattern_Close(pattern)) && SendMessageW(hwnd,NATIVE_WINDOW_CLOSES,0,0)==0);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_SHOW_CLOSE,1,0)==XUI_OK);
+    HR(IUIAutomationWindowPattern_Close(pattern));CHECK(SendMessageW(hwnd,NATIVE_WINDOW_CLOSES,0,0)==1);
+    CHECK(SendMessageW(hwnd,DESTROY_NATIVE_WINDOW,0,0)==XUI_OK);
+    CHECK(IUIAutomationElement_get_CurrentName(window,&title)==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    SysFreeString(title);
+    IUIAutomationWindowPattern_Release(pattern);
+    IUIAutomationElement_Release(window);
+    puts("Actual UIA Window: overlay traversal, stacked point hits, caption bounds, Close and stale provider passed");
 }
 
 static void scroll_percents(IUIAutomationScrollPattern* pattern,double x,double y)
@@ -1781,6 +1876,7 @@ static DWORD WINAPI client_thread(void* user)
     accordion_identity_cases(client,host,data->window);
     inventory_selection_cases(client,host,data->window);
     breadcrumb_cases(client,host,data->window);
+    native_window_cases(client,host,data->window);
     CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
     stale=IUIAutomationElement_get_CurrentName(document,&text); CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE); if(text)SysFreeString(text);
     puts("Actual UIA: user callback retained; destroyed widget/context unavailable; recreation has a new identity passed"); fflush(stdout);

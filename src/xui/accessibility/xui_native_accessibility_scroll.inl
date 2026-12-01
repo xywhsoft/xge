@@ -42,11 +42,11 @@ static const xui_internal_accessible_scroll_t* scroll_owner(xui_widget widget, x
 static const xui_internal_accessible_scroll_t* scroll_parent(native_node* node)
 { return !node->host && node->id == 1 ? scroll_owner(node->widget, NULL) : NULL; }
 
-static xui_rect_t scroll_item_bounds(native_node* node, xui_rect_t bounds)
+static xui_rect_t scroll_item_bounds(xui_widget widget, uint64_t id, xui_rect_t bounds)
 {
-    if (!scroll_parent(node)) return bounds;
-    return xuiInternalRectIntersect(bounds, xuiInternalWidgetVisibleWorldRect(node->widget,
-        xuiWidgetGetWorldRect(node->widget)));
+    if (id != 1 || !scroll_owner(widget, NULL)) return bounds;
+    return xuiInternalRectIntersect(bounds, xuiInternalWidgetVisibleWorldRect(widget,
+        xuiWidgetGetWorldRect(widget)));
 }
 
 static void scroll_project(const xui_scroll_model_t* model, native_scroll_metrics* m)
