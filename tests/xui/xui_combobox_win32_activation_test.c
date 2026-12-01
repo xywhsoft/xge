@@ -15,6 +15,7 @@ typedef struct fixture_t {
 	xui_widget pCombo;
 	xui_widget pReturn;
 	xui_widget pMenu;
+	xui_widget pOutside;
 	int iSelections;
 	int iTextChanges;
 	int iDefaults;
@@ -24,6 +25,7 @@ typedef struct fixture_t {
 	int iCompositions;
 	int iLastIndex;
 	int bReopenOnSelect;
+	int bFocusOutsideOnSelect;
 } fixture_t;
 
 static int iChecks, iFailures, bRan;
@@ -38,6 +40,9 @@ static void selected(xui_widget pWidget, int iIndex, int iValue, void* pUser)
 	p->iLastIndex = iIndex;
 	CHECK(iValue == iIndex && xuiComboBoxGetSelected(pWidget) == iIndex);
 	CHECK(!xuiComboBoxIsOpen(pWidget) && xuiGetFocusWidget(p->pContext) == p->pReturn);
+	if ( p->bFocusOutsideOnSelect ) {
+		CHECK(xuiSetFocusWidget(p->pContext, p->pOutside) == XUI_OK);
+	}
 	if ( p->bReopenOnSelect ) {
 		p->bReopenOnSelect = 0;
 		CHECK(xuiComboBoxOpen(pWidget) == XUI_OK);
@@ -97,6 +102,7 @@ static void reset(fixture_t* p)
 	p->iEditCommits = p->iEditCancels = p->iCompositions = 0;
 	p->iLastIndex = -1;
 	p->bReopenOnSelect = 0;
+	p->bFocusOutsideOnSelect = 0;
 }
 
 static void check_toggles(fixture_t* p)
@@ -303,6 +309,101 @@ static void check_clipped_release(fixture_t* p)
 	CHECK(xuiComboBoxGetSelected(p->pCombo) == 1 && p->iSelections == 1);
 }
 
+static void open_for_external_focus(fixture_t* p)
+{
+	reset(p);
+	p->bFocusOutsideOnSelect = 1;
+	CHECK(xuiInputSetText(p->pOutside, "Outside") == XUI_OK);
+	CHECK(xuiInputSetSelection(p->pOutside, 7, 7) == XUI_OK);
+	CHECK(xuiComboBoxOpen(p->pCombo) == XUI_OK);
+	CHECK(xuiMenuSetHoverIndex(p->pMenu, 1) == XUI_OK);
+}
+
+static void translated_space(fixture_t* p, unsigned iSpaceScan)
+{
+	MSG tMessage;
+	BYTE arrOriginal[256], arrKeyboard[256] = {0};
+	int bKey, bText;
+	if ( !GetKeyboardState(arrOriginal) ) {
+		CHECK(0);
+		return;
+	}
+	CHECK(SetKeyboardState(arrKeyboard));
+	CHECK(PostMessageW(p->pWindow, WM_KEYDOWN, VK_SPACE, (LPARAM)((iSpaceScan << 16) | KEY_FIRST)));
+	bKey = PeekMessageW(&tMessage, p->pWindow, WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE);
+	CHECK(bKey);
+	if ( bKey ) {
+		TranslateMessage(&tMessage);
+		DispatchMessageW(&tMessage);
+	}
+	bText = PeekMessageW(&tMessage, p->pWindow, WM_CHAR, WM_CHAR, PM_REMOVE);
+	CHECK(bText);
+	if ( bText ) {
+		CHECK(tMessage.wParam == ' ' && ((HIWORD(tMessage.lParam) & 0x1ffu) == iSpaceScan));
+		DispatchMessageW(&tMessage);
+	}
+	CHECK(SetKeyboardState(arrOriginal));
+	key(p, VK_SPACE, iSpaceScan, KEY_RELEASE);
+}
+
+static void check_external_focus(fixture_t* p, xui_widget pRoot)
+{
+	const xui_input_desc_t tDesc = {.iSize=sizeof(tDesc), .sText="Outside"};
+	const unsigned iSpaceScan = 0x39u;
+	int iRet = xuiInputCreate(p->pContext, &p->pOutside, &tDesc);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(p->pOutside, (xui_rect_t){24, 144, 176, 30});
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, p->pOutside);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(p->pContext);
+	CHECK(iRet == XUI_OK);
+	if ( iRet != XUI_OK ) return;
+
+	open_for_external_focus(p);
+	key(p, VK_SPACE, iSpaceScan, KEY_FIRST);
+	CHECK(p->iSelections == 1 && p->iLastIndex == 1 && xuiGetFocusWidget(p->pContext) == p->pOutside);
+	CHECK(strcmp(xuiInputGetText(p->pOutside), "Outside") == 0);
+	key(p, VK_SPACE, iSpaceScan, KEY_REPEAT);
+	key(p, VK_SPACE, iSpaceScan, KEY_RELEASE);
+	CHECK(strcmp(xuiInputGetText(p->pOutside), "Outside") == 0);
+	key(p, VK_SPACE, iSpaceScan, KEY_FIRST);
+	key(p, VK_SPACE, iSpaceScan, KEY_RELEASE);
+	CHECK(strcmp(xuiInputGetText(p->pOutside), "Outside ") == 0);
+
+	/* TranslateMessage may post the character after an already queued key-up. */
+	open_for_external_focus(p);
+	SendMessageW(p->pWindow, WM_KEYDOWN, VK_SPACE, (LPARAM)((iSpaceScan << 16) | KEY_FIRST));
+	CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+	key(p, VK_SPACE, iSpaceScan, KEY_RELEASE);
+	CHECK(p->iSelections == 1 && xuiGetFocusWidget(p->pContext) == p->pOutside);
+	SendMessageW(p->pWindow, WM_CHAR, ' ', (LPARAM)KEY_FIRST);
+	SendMessageW(p->pWindow, WM_CHAR, ' ', (LPARAM)((0x1eu << 16) | KEY_FIRST));
+	xge_input_event_t tSynthetic = {.iSize=sizeof(tSynthetic), .iType=XGE_EVENT_TEXT,
+		.iCodepoint=' ', .iScanCode=(int)iSpaceScan};
+	CHECK(xgeInputEventPost(&tSynthetic) == XGE_OK);
+	CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+	CHECK(strcmp(xuiInputGetText(p->pOutside), "Outside   ") == 0);
+	SendMessageW(p->pWindow, WM_CHAR, ' ', (LPARAM)((iSpaceScan << 16) | KEY_FIRST));
+	CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+	CHECK(strcmp(xuiInputGetText(p->pOutside), "Outside   ") == 0);
+	key(p, VK_SPACE, iSpaceScan, KEY_FIRST);
+	key(p, VK_SPACE, iSpaceScan, KEY_RELEASE);
+	CHECK(strcmp(xuiInputGetText(p->pOutside), "Outside    ") == 0);
+
+	open_for_external_focus(p);
+	SendMessageW(p->pWindow, WM_KEYDOWN, VK_SPACE, (LPARAM)((iSpaceScan << 16) | KEY_FIRST));
+	key(p, VK_SPACE, iSpaceScan, KEY_RELEASE);
+	key(p, VK_SPACE, iSpaceScan, KEY_FIRST);
+	key(p, VK_SPACE, iSpaceScan, KEY_RELEASE);
+	CHECK(p->iSelections == 1 && strcmp(xuiInputGetText(p->pOutside), "Outside ") == 0);
+
+	open_for_external_focus(p);
+	translated_space(p, iSpaceScan);
+	CHECK(p->iSelections == 1 && xuiGetFocusWidget(p->pContext) == p->pOutside &&
+		strcmp(xuiInputGetText(p->pOutside), "Outside") == 0);
+	xuiWidgetDestroy(p->pOutside);
+	p->pOutside = NULL;
+	p->bFocusOutsideOnSelect = 0;
+}
+
 static void check_mode(fixture_t* p, xui_widget pRoot, int iMode)
 {
 	const char* arrItems[] = {"First", "Second", "Third"};
@@ -324,7 +425,10 @@ static void check_mode(fixture_t* p, xui_widget pRoot, int iMode)
 		check_escape(p);
 		check_pointer(p);
 		check_clipped_release(p);
-		if ( bEdit ) check_input_boundaries(p);
+		if ( bEdit ) {
+			check_input_boundaries(p);
+			check_external_focus(p, pRoot);
+		}
 	}
 	if ( p->pCombo != NULL ) xuiWidgetDestroy(p->pCombo);
 	p->pCombo = NULL;

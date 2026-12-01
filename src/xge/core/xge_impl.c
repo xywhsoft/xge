@@ -2023,6 +2023,7 @@ static void __xgeSokolEvent(const sapp_event* pEvent)
 				tInput.iType = XGE_EVENT_KEY_DOWN;
 				tInput.iFlags = pEvent->key_repeat ? XGE_INPUT_EVENT_FLAG_REPEAT : 0u;
 				tInput.iKey = iKey;
+				tInput.iScanCode = (int)pEvent->key_scan_code;
 				tInput.iModifiers = __xgeModifiersFromSokol(pEvent->modifiers);
 				(void)__xgeInputEventQueuePush(&tInput);
 			}
@@ -2042,6 +2043,7 @@ static void __xgeSokolEvent(const sapp_event* pEvent)
 				tInput.iSize = sizeof(tInput);
 				tInput.iType = XGE_EVENT_KEY_UP;
 				tInput.iKey = iKey;
+				tInput.iScanCode = (int)pEvent->key_scan_code;
 				tInput.iModifiers = __xgeModifiersFromSokol(pEvent->modifiers);
 				(void)__xgeInputEventQueuePush(&tInput);
 			}
@@ -2058,6 +2060,7 @@ static void __xgeSokolEvent(const sapp_event* pEvent)
 				tInput.iType = XGE_EVENT_TEXT;
 				tInput.iFlags = pEvent->key_repeat ? XGE_INPUT_EVENT_FLAG_REPEAT : 0u;
 				tInput.iCodepoint = pEvent->char_code;
+				tInput.iScanCode = (int)pEvent->key_scan_code;
 				tInput.iModifiers = __xgeModifiersFromSokol(pEvent->modifiers);
 				(void)__xgeInputEventQueuePush(&tInput);
 			}

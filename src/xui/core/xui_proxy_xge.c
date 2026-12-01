@@ -2461,6 +2461,50 @@ static xui_proxy_xge_ime_ui_t g_xuiProxyXgeImeUi;
 static char* g_xuiProxyXgeImeSnapshotText;
 static int g_xuiProxyXgeImeSnapshotCapacity;
 
+#ifdef _WIN32
+/* XGE has one native input queue. The route belongs to its bound XUI context. */
+typedef struct xui_proxy_xge_space_route_t {
+	int iScanCode;
+	bool bHeld;
+	uint32_t arrPending[2];
+} xui_proxy_xge_space_route_t;
+
+static xui_proxy_xge_space_route_t g_xuiProxyXgeSpaceRoute;
+
+static void __xuiProxyXgeResetSpaceRoute(void)
+{
+	g_xuiProxyXgeSpaceRoute = (xui_proxy_xge_space_route_t){0};
+}
+
+static bool __xuiProxyXgeHasNativeScan(const xge_input_event_t* pEvent)
+{
+	return pEvent->iScanCode > 0 && !(pEvent->iFlags & XGE_INPUT_EVENT_FLAG_SYNTHETIC);
+}
+
+static bool __xuiProxyXgeSpaceRepeat(const xge_input_event_t* pEvent)
+{
+	return (pEvent->iFlags & XGE_INPUT_EVENT_FLAG_REPEAT) != 0u;
+}
+
+static void __xuiProxyXgeRememberSpace(const xge_input_event_t* pEvent)
+{
+	uint32_t* pPending = &g_xuiProxyXgeSpaceRoute.arrPending[__xuiProxyXgeSpaceRepeat(pEvent)];
+	g_xuiProxyXgeSpaceRoute.iScanCode = pEvent->iScanCode;
+	g_xuiProxyXgeSpaceRoute.bHeld = true;
+	if ( *pPending != UINT32_MAX ) ++*pPending;
+}
+
+static bool __xuiProxyXgeConsumeSpaceText(const xge_input_event_t* pEvent)
+{
+	if ( !__xuiProxyXgeHasNativeScan(pEvent) ||
+	     pEvent->iScanCode != g_xuiProxyXgeSpaceRoute.iScanCode ) return false;
+	uint32_t* pPending = &g_xuiProxyXgeSpaceRoute.arrPending[__xuiProxyXgeSpaceRepeat(pEvent)];
+	if ( *pPending == 0 ) return false;
+	--*pPending;
+	return pEvent->iCodepoint == ' ';
+}
+#endif
+
 static void __xuiProxyXgeImeFocusChanged(xui_context context)
 {
 	if (g_xuiProxyXgeImeTextContext == context)
@@ -2819,6 +2863,9 @@ cleanup:
 static void __xuiProxyXgeDetachIme(xui_context pContext)
 {
 	if ( g_xuiProxyXgeImeTextContext == pContext ) {
+#ifdef _WIN32
+		__xuiProxyXgeResetSpaceRoute();
+#endif
 		(void)xgeImeSetCandidatePresenterReady(0);
 		(void)xgeImeSetTextClient(NULL);
 		pContext->onImeFocusChanged = NULL;
@@ -3081,6 +3128,9 @@ static int __xuiProxyXgeBindImeTextClient(xui_context pContext)
 			(void)xgeImeSetCandidatePresenterReady(0);
 			(void)xuiInternalContextSetImeDetach(previous, NULL);
 		}
+#ifdef _WIN32
+		__xuiProxyXgeResetSpaceRoute();
+#endif
 		g_xuiProxyXgeImeTextContext = pContext;
 		pContext->onImeFocusChanged = __xuiProxyXgeImeFocusChanged;
 		xuiInternalInputInvalidateImeOwner(pContext);
@@ -3182,6 +3232,9 @@ static int __xuiProxyXgePumpQueuedInput(xui_context pContext,
 			iRet = xuiInputPointerCancelEx(pContext, XUI_POINTER_ID_MOUSE, XUI_POINTER_TYPE_MOUSE);
 			break;
 		case XGE_EVENT_WINDOW_BLUR:
+#ifdef _WIN32
+			if ( g_xuiProxyXgeImeTextContext == pContext ) __xuiProxyXgeResetSpaceRoute();
+#endif
 			memset(&tComposition, 0, sizeof(tComposition));
 			tComposition.iSize = sizeof(tComposition);
 			tComposition.sText = "";
@@ -3208,24 +3261,58 @@ static int __xuiProxyXgePumpQueuedInput(xui_context pContext,
 		case XGE_EVENT_TOUCH_CANCEL:
 			iRet = xuiInputPointerCancelEx(pContext, tInput.iPointerId, XUI_POINTER_TYPE_TOUCH);
 			break;
-		case XGE_EVENT_KEY_DOWN:
+		case XGE_EVENT_KEY_DOWN: {
 			iMapped = __xuiProxyXgeMapKey(tInput.iKey);
 			if ( iMapped == 0 ) break;
+#ifdef _WIN32
+			const bool bNativeSpace = g_xuiProxyXgeImeTextContext == pContext &&
+				iMapped == XUI_KEY_SPACE && __xuiProxyXgeHasNativeScan(&tInput);
+			const uint64_t iFocusOwner = pContext->iImeOwner;
+			if ( bNativeSpace ) {
+				if ( !__xuiProxyXgeSpaceRepeat(&tInput) ) {
+					__xuiProxyXgeResetSpaceRoute();
+				} else if ( g_xuiProxyXgeSpaceRoute.bHeld &&
+				            g_xuiProxyXgeSpaceRoute.iScanCode == tInput.iScanCode ) {
+					__xuiProxyXgeRememberSpace(&tInput);
+					xgeInputConsumeKey(tInput.iKey);
+					break;
+				}
+			}
+#endif
 			iResult = 0u;
 			iRet = xuiInternalInputNativeKeyDown(pContext, iMapped, iModifiers,
 				(tInput.iFlags & XGE_INPUT_EVENT_FLAG_REPEAT) != 0u, &iResult);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( (iResult & XUI_INPUT_RESULT_CONSUMED) != 0u ) xgeInputConsumeKey(tInput.iKey);
+			if ( (iResult & XUI_INPUT_RESULT_CONSUMED) != 0u ) {
+				xgeInputConsumeKey(tInput.iKey);
+#ifdef _WIN32
+				/* Activations can refocus a different editor before WM_CHAR is dequeued. */
+				if ( bNativeSpace && (iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) == 0u &&
+				     g_xuiProxyXgeImeTextContext == pContext && iFocusOwner != pContext->iImeOwner )
+					__xuiProxyXgeRememberSpace(&tInput);
+#endif
+			}
 			break;
+		}
 		case XGE_EVENT_KEY_UP:
 			iMapped = __xuiProxyXgeMapKey(tInput.iKey);
 			if ( iMapped == 0 ) break;
+#ifdef _WIN32
+			/* Key-up may already have been queued when TranslateMessage posts the character. */
+			if ( g_xuiProxyXgeImeTextContext == pContext &&
+			     iMapped == XUI_KEY_SPACE && __xuiProxyXgeHasNativeScan(&tInput) &&
+			     g_xuiProxyXgeSpaceRoute.iScanCode == tInput.iScanCode )
+				g_xuiProxyXgeSpaceRoute.bHeld = false;
+#endif
 			iResult = 0u;
 			iRet = xuiInputKeyUpEx(pContext, iMapped, iModifiers, &iResult);
 			if ( iRet != XUI_OK ) return iRet;
 			if ( (iResult & XUI_INPUT_RESULT_CONSUMED) != 0u ) xgeInputConsumeKey(tInput.iKey);
 			break;
 		case XGE_EVENT_TEXT:
+#ifdef _WIN32
+			if ( g_xuiProxyXgeImeTextContext == pContext && __xuiProxyXgeConsumeSpaceText(&tInput) ) break;
+#endif
 			if ( (iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT)) != 0u ) break;
 			iRet = xuiInputTextEx(pContext, tInput.iCodepoint, NULL);
 			if ( iRet != XUI_OK ) return iRet;

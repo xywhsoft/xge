@@ -8,7 +8,8 @@
     XGE FORK:
     The Win32 message loop supports SOKOL_WIN32_PRETRANSLATE_MESSAGE so XGE
     can hand keyboard messages to TSF before TranslateMessage generates
-    WM_CHAR. Keep this hook when synchronizing with upstream sokol_app.h.
+    WM_CHAR. Win32 keyboard events also retain their message scan code.
+    Keep these extensions when synchronizing with upstream sokol_app.h.
 
     Project URL: https://github.com/floooh/sokol
 
@@ -1616,6 +1617,7 @@ typedef struct sapp_event {
     sapp_keycode key_code;              // the virtual key code, only valid in KEY_UP, KEY_DOWN
     uint32_t char_code;                 // the UTF-32 character code, only valid in CHAR events
     bool key_repeat;                    // true if this is a key-repeat event, valid in KEY_UP, KEY_DOWN and CHAR
+    uint32_t key_scan_code;             // Win32 message scan code (0 when unavailable)
     uint32_t modifiers;                 // current modifier keys, valid in all key-, char- and mouse-events
     sapp_mousebutton mouse_button;      // mouse button that was pressed or released, valid in MOUSE_DOWN, MOUSE_UP
     float mouse_x;                      // current horizontal mouse position in pixels, always valid except during mouse lock
@@ -9487,6 +9489,7 @@ _SOKOL_PRIVATE void _sapp_win32_key_event(sapp_event_type type, int vk, bool rep
         _sapp.event.modifiers = _sapp_win32_mods();
         _sapp.event.key_code = _sapp.keycodes[vk];
         _sapp.event.key_repeat = repeat;
+        _sapp.event.key_scan_code = (uint32_t)vk;
         _sapp_call_event(&_sapp.event);
         /* check if a CLIPBOARD_PASTED event must be sent too */
         if (_sapp.clipboard.enabled &&
@@ -9500,7 +9503,7 @@ _SOKOL_PRIVATE void _sapp_win32_key_event(sapp_event_type type, int vk, bool rep
     }
 }
 
-_SOKOL_PRIVATE void _sapp_win32_char_event(uint32_t c, bool repeat) {
+_SOKOL_PRIVATE void _sapp_win32_char_event(uint32_t c, bool repeat, uint32_t scan_code) {
     if (_sapp_events_enabled() && (c >= 32)) {
         if (c >= 0xD800 && c <= 0xDBFF) {
             _sapp.win32.surrogate = (WCHAR)c - 0xD800;
@@ -9514,6 +9517,7 @@ _SOKOL_PRIVATE void _sapp_win32_char_event(uint32_t c, bool repeat) {
             _sapp.event.modifiers = _sapp_win32_mods();
             _sapp.event.char_code = c;
             _sapp.event.key_repeat = repeat;
+            _sapp.event.key_scan_code = scan_code;
             _sapp_call_event(&_sapp.event);
         }
     }
@@ -9802,7 +9806,7 @@ _SOKOL_PRIVATE LRESULT CALLBACK _sapp_win32_wndproc(HWND hWnd, UINT uMsg, WPARAM
                 _sapp_win32_scroll_event(-(float)GET_WHEEL_DELTA_WPARAM(wParam) / (float)WHEEL_DELTA, 0.0f);
                 break;
             case WM_CHAR:
-                _sapp_win32_char_event((uint32_t)wParam, !!(lParam&0x40000000));
+                _sapp_win32_char_event((uint32_t)wParam, !!(lParam&0x40000000), (uint32_t)(HIWORD(lParam)&0x1FF));
                 break;
             case WM_KEYDOWN:
             case WM_SYSKEYDOWN:
