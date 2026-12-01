@@ -561,7 +561,10 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiPageGetPageCount(pPage) == 1 && xuiPageGetCurrent(pPage) == 1, "large equal total avoids overflow");
 	iRet = xuiPageSetPageCount(pPage, INT_MAX);
 	if ( iRet == XUI_OK ) iRet = xuiPageSetCurrent(pPage, INT_MAX, 0);
-	if ( iRet == XUI_OK ) iRet = xuiPageGetItemCount(pPage) > 0 ? XUI_OK : XUI_ERROR_INVALID_STATE;
+	if ( iRet == XUI_OK ) {
+		int iMaxItems = xuiPageGetItemCount(pPage);
+		iRet = iMaxItems > 0 && iMaxItems <= 32 ? XUI_OK : XUI_ERROR_INVALID_STATE;
+	}
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiPageGetCurrent(pPage) == INT_MAX,
 		"maximum page builds a bounded item window without overflow");
 	iNextIndex = xuiPageGetItemCount(pPage) - 1;
@@ -583,6 +586,11 @@ int main(void)
 	}
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiPageGetCurrent(pPage) == INT_MAX,
 		"accessible increment saturates at the maximum page");
+	iRet = xuiPageSetCurrent(pPage, INT_MAX - 1, 0);
+	if ( iRet == XUI_OK ) iRet = xuiInputKeyDown(pContext, XUI_KEY_RIGHT, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiPageGetCurrent(pPage) == INT_MAX,
+		"right key reaches the last page from its neighbor");
 	iRet = xuiPageSetCurrent(pPage, 1, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "restore current after maximum page checks");
 	iRet = xuiPageSetTotal(pPage, 101, 10);

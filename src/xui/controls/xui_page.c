@@ -443,7 +443,7 @@ static float __xuiPageBuildItems(xui_page_data_t* pData, const xui_page_style_t*
 	if ( iStart < 1 ) iStart = 1;
 	iMaxStart = pData->iPageCount - iWindowSize + 1;
 	if ( iStart > iMaxStart ) iStart = iMaxStart;
-	iEnd = iStart + iWindowSize - 1;
+	iEnd = iStart + (iWindowSize - 1);
 	if ( iStart > 1 ) {
 		__xuiPageAddItem(pData, pStyle, XUI_PAGE_ITEM_ELLIPSIS, 0, "...", 0, tContent, &fX);
 	}
