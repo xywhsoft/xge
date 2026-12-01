@@ -28,7 +28,7 @@
 | `SLIDER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `slider`, `slider_pixel`, `slider_capture_boundary`, `slider_accessibility`, `native_accessibility` (含 `--sliders`) |
 | `RANGE_SLIDER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第三十八批虚拟条目通知与捕获边界) | `range_slider`, `slider_pixel`, `slider_capture_boundary`, `slider_accessibility`, `native_accessibility` (含 `--sliders`、`--range-values`) |
 | `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf`, `default_font_controls` |
-| `NUMERIC_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十二批查找排版数值步进表格与通知) | `numeric_input`, `style_basic_input`, `edit_contract`, `default_font_controls`, `run_control_boundary_audit.ps1 -Test numeric_input_repeat_stop` |
+| `NUMERIC_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十六批滚动平移与输入资源边界) | `numeric_input`, `numeric_input_font_geometry`, `style_basic_input`, `edit_contract`, `default_font_controls`, `run_control_boundary_audit.ps1 -Test numeric_input_repeat_stop` (含丢失抬起和后续捕获) |
 | `TAG_INPUT` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十四批复合编辑滚动焦点与原生操作) | `tag_input` (含捕获、重入销毁和模拟 IME), `tag_input_win32_accessibility`, `edit_contract`, `tag_step_default_font`, `composite_controls_audit` |
 | `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十二批查找排版数值步进表格与通知) | `text_edit`, `text_edit_display`, `text_edit_lifetime`, `text_input_large_perf`, `default_font_controls`, `native_editor_font` |
 | `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十批编辑器字体与原生字形回归) | `code_edit`, `code_edit_long_line`, `code_edit_large_perf`, `style_code_edit`, `default_font_controls`, `native_editor_font` |
@@ -49,7 +49,7 @@
 | `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `dock_panel`, `dock_panel_pixel`, `default_font_controls` |
 | `SCROLLBAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十批原生按键来源与控件补验) | `scrollbar`, `scrollbar_win32` (含捕获映射和两轴键盘), `scroll_frame`, `scroll_pixel`, `native_accessibility` (含 `--scrollbar-drag`) |
 | `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `scroll_frame`, `scroll_pixel`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
-| `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十五批滚动命中原生边界与对话控件) | `scroll_view`, `scroll_view_win32` (含焦点后待布局、滚轮、嵌套捕获和部分可见滑块), `scroll_view_resources` (构造回滚和大内容偏移), `scroll_pixel`, `focus_visibility`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
+| `SCROLL_VIEW` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十六批滚动平移与输入资源边界) | `scroll_view`, `scroll_view_win32` (含焦点后待布局、滚轮、嵌套捕获和部分可见滑块), `scroll_view_resources` (构造回滚和大内容平移), `scroll_view_translation` (裁剪、像素、通知和重入), `scroll_pixel`, `focus_visibility`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `list_view` (含 `--keyboard-audit`), `list_virtual`, `list_virtual_owned`, `native_accessibility` (含 `--list-focus`), `run_list_view_audit.ps1` |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `tree_view` (含展开定位和装饰区命中回归), `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `table_view` (含分数行高滚入回归), `table_view_index`, `table_view_pixel`, `table_provider_lifetime`, `default_font_controls` |
@@ -65,7 +65,7 @@
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十批原生按键来源与控件补验) | `combobox`, `combobox_win32_activation` (含长按激活、跨编辑器焦点转移、真实字符翻译和裁剪命中), `popup_focus`, `style_pickers` |
 | `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `cascader`, `cascader_interaction`, `style_pickers`, `selection_navigation` |
 | `COLOR_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `color_picker`, `style_pickers`, `default_font_controls` |
-| `DATE_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十五批滚动命中原生边界与对话控件) | `date_picker` (含时间限值、精度和年月键盘焦点), `date_picker_pixel`, `date_picker_win32_accessibility` (含双面板重复日期、时间字段、日期页眉和底部命令), `style_pickers`, `default_font_controls` |
+| `DATE_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十六批滚动平移与输入资源边界) | `date_picker` (含时间限值、精度和年月键盘焦点), `date_picker_resources` (值、草稿和构造失败), `date_picker_pixel`, `date_picker_win32_accessibility` (双面板、时间字段、日期页眉和底部命令), `style_pickers`, `default_font_controls` |
 | `ICON_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `icon_picker`, `icon_picker_audit`, `build_icon_picker_formatter_test.ps1`, `style_pickers`, `selection_navigation` |
 | `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十一批对话框字体与原生弹层访问) | `file_dialog`, `run_file_dialog_session_test.ps1`, `default_font_controls` |
 | `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十一批对话框字体与原生弹层访问) | `msgbox`, `dialog_large_tree_perf`, `default_font_controls` |
