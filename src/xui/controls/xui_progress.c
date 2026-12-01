@@ -1386,7 +1386,7 @@ static int __xuiProgressInit(xui_widget pWidget, void* pTypeData, const void* pC
 		fMax = 1.0f;
 	}
 	__xuiProgressNormalizeRange(&fMin, &fMax);
-	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	pData->fMin = fMin;
 	pData->fMax = fMax;
 	pData->fValue = __xuiProgressClampFloat((pDesc != NULL) ? pDesc->fValue : 0.0f, pData->fMin, pData->fMax);
@@ -1730,6 +1730,7 @@ XUI_API xui_widget_type xuiProgressGetType(xui_context pContext)
 	pType->pAccessibleAdapter = &g_xuiProgressAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_progress_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
 
 	    static const size_t surfaceOffsets[]={offsetof(xui_progress_data_t,tTrackPatch.pSurface),offsetof(xui_progress_data_t,tFillPatch.pSurface)};
     pType->pSurfaceOffsets=surfaceOffsets;pType->iSurfaceSlotCount=sizeof(surfaceOffsets)/sizeof(surfaceOffsets[0]);
@@ -2057,7 +2058,8 @@ XUI_API xui_font xuiProgressGetFont(xui_widget pWidget)
 	xui_progress_data_t* pData;
 
 	pData = __xuiProgressGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	if ( pData == NULL ) return NULL;
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 XUI_API int xuiProgressSetTextColor(xui_widget pWidget, uint32_t iColor)
