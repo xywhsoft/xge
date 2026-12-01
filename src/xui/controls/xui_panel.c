@@ -917,7 +917,17 @@ XUI_API int xuiPanelSetFont(xui_widget pWidget, xui_font pFont)
 			if ( !bPublished && pData->pTitle == pTitle && xuiInternalWidgetIsValid(pTitle) ) {
 				/* Label may fail while invalidating or retiring its old font after publication. */
 				bPublished = xuiInternalLabelGetFontOverride(pTitle) == tResolved.pFont;
-				if ( !bPublished ) (void)xuiInternalFontSlotRestore(&tFontUpdate);
+				if ( !bPublished ) {
+					xerror* pFirst = xrtTakeError();
+					if ( xuiInternalFontSlotRestore(&tFontUpdate) != XUI_OK ) {
+						/* The Panel slot is still live. Reconcile the title during layout
+						 * without replacing the original failure with a recovery error. */
+						xrtClearError();
+						if ( xuiWidgetInvalidate(pWidget, iDirtyFlags) == XUI_ERROR_OUT_OF_MEMORY )
+							(void)xuiInvalidateAll(pContext);
+					}
+					xrtSetErrorTake(pFirst);
+				}
 			}
 			if ( bPublished && bEffectiveChanged ) {
 				if ( iRet == XUI_OK ) iRet = xuiWidgetInvalidate(pWidget, iDirtyFlags);

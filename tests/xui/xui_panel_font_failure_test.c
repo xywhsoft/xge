@@ -282,6 +282,8 @@ static bool destroyDuringCleanup(bool bTitle, bool bContext, bool bDiagnostic)
 
 #ifdef _WIN32
 typedef unsigned (*damage_fault_proc)(size_t, unsigned);
+typedef unsigned (*slot_fault_proc)(unsigned);
+enum { FAIL_TITLE = 1u, FAIL_RESTORE = 2u, TITLE_DIAGNOSTIC = 4u };
 
 static void fillDamageList(xui_context pContext)
 {
@@ -290,6 +292,76 @@ static void fillDamageList(xui_context pContext)
 	for ( int i = 0; i < 8; ++i )
 		assert(xuiInvalidateRect(pContext, (xui_rect_i_t){i * 4, 0, 1, 1}) == XUI_OK);
 	assert(xuiGetDamageRects(pContext, NULL, 0) == 8);
+}
+
+static bool coversPanel(xui_context pContext, xui_widget pPanel)
+{
+	xui_rect_i_t aDamage[16];
+	int iDamage = xuiGetDamageRects(pContext, aDamage, 16);
+	xui_rect_t tPanel = xuiWidgetGetWorldRect(pPanel);
+	for ( int i = 0; i < iDamage && i < 16; ++i ) {
+		xui_rect_i_t tRect = aDamage[i];
+		if ( tRect.iX <= tPanel.fX && tRect.iY <= tPanel.fY &&
+			tRect.iX + tRect.iW >= tPanel.fX + tPanel.fW && tRect.iY + tRect.iH >= tPanel.fY + tPanel.fH )
+			return true;
+	}
+	return false;
+}
+
+static bool sharedSlotFailure(slot_fault_proc onSlotFault, damage_fault_proc onDamageFault,
+	bool bRestoreFails, bool bDiagnostic, bool bDamageFails)
+{
+	panel_fixture_t tFixture = {0};
+	font_probe_t tOld = {0}, tDefault = {0};
+	const xui_cache_policy_t tCache = {.iSize = sizeof(tCache), .iPolicy = XUI_CACHE_POLICY_NONE};
+	setup(&tFixture);
+	attachPanel(&tFixture);
+	/* The CPU fixture's mock surfaces are borrowed, not owned cache resources. */
+	assert(xuiWidgetSetCachePolicy(tFixture.pPanel, &tCache) == XUI_OK);
+	assert(xuiWidgetSetCachePolicy(tFixture.pTitle, &tCache) == XUI_OK);
+	xui_font pOld = createFont(tFixture.pProxy, &tOld);
+	xui_font pDefault = createFont(tFixture.pProxy, &tDefault);
+	assert(xuiSetDefaultFont(tFixture.pContext, pDefault) == XUI_OK);
+	assert(xuiPanelSetFont(tFixture.pPanel, pOld) == XUI_OK);
+	assert(xuiRenderPrepare(tFixture.pContext) == XUI_OK);
+	assert(xuiFontReleaseChecked(pOld) == XUI_OK && fontRefs(pOld) == 2);
+	assert(fontRefs(pDefault) == 2 && !xrtGetError());
+	xuiClearDamage(tFixture.pContext);
+	if ( bDamageFails ) {
+		fillDamageList(tFixture.pContext);
+		assert(onDamageFault(16 * sizeof(xui_rect_i_t), 2) == 0);
+	}
+
+	unsigned iExpectedHits = FAIL_TITLE | (bRestoreFails ? FAIL_RESTORE : 0u);
+	assert(onSlotFault(iExpectedHits | (bDiagnostic ? TITLE_DIAGNOSTIC : 0u)) == 0);
+	int iStatus = xuiPanelSetFont(tFixture.pPanel, NULL);
+	const xerror* pError = xrtGetError();
+	bool bPrimary = iStatus == XUI_ERROR_INVALID_STATE &&
+		(bDiagnostic ? pError != NULL && xrtErrorKind(pError) == XERR_TYPE : pError == NULL);
+	xrtClearError();
+	unsigned iHits = onSlotFault(0);
+	unsigned iDamageHits = onDamageFault(0, 0);
+	bool bPanel = xuiPanelGetFont(tFixture.pPanel) == (bRestoreFails ? NULL : pOld);
+	bool bTitleOld = xuiLabelGetFont(tFixture.pTitle) == pOld;
+	size_t iOldRefs = fontRefs(pOld);
+	bool bDamaged = coversPanel(tFixture.pContext, tFixture.pPanel);
+	int iDamage = xuiGetDamageRects(tFixture.pContext, NULL, 0);
+	assert(tOld.iCalls == 0 && tDefault.iCalls == 0);
+	/* Neither a retry nor an unrelated layout mutation may repair a failed restore. */
+	assert(xuiRenderPrepare(tFixture.pContext) == XUI_OK);
+	bool bPrepared = xuiLabelGetFont(tFixture.pTitle) == (bRestoreFails ? pDefault : pOld);
+	int iRetired = tOld.iCalls;
+	bool bPass = iHits == iExpectedHits && iDamageHits == (unsigned)bDamageFails && bPrimary &&
+		bPanel && bTitleOld && iOldRefs == (bRestoreFails ? 1u : 2u) && bDamaged == bRestoreFails &&
+		iDamage == (bRestoreFails ? 1 : 0) && bPrepared && iRetired == bRestoreFails && fontRefs(pDefault) == 2;
+	printf("%s shared slot (restoreFails=%d diagnostic=%d damageFails=%d): hits=%u/%u damageFaults=%u "
+		"status=%d primary=%d panel=%d oldTitle=%d oldRefs=%zu damage=%d coversPanel=%d prepared=%d retired=%d\n",
+		bPass ? "PASS" : "FAIL", bRestoreFails, bDiagnostic, bDamageFails, iHits, iExpectedHits,
+		iDamageHits, iStatus, bPrimary, bPanel, bTitleOld, iOldRefs, iDamage, bDamaged, bPrepared, iRetired);
+	assert(xuiFontReleaseChecked(pDefault) == XUI_OK && tDefault.iCalls == 0);
+	teardown(&tFixture);
+	assert(tOld.iCalls == 1 && tDefault.iCalls == 1);
+	return bPass;
 }
 
 static bool damageAllocationFailure(damage_fault_proc onFault, bool bTitle, bool bClear, bool bCleanupFailure)
@@ -332,15 +404,8 @@ static bool damageAllocationFailure(damage_fault_proc onFault, bool bTitle, bool
 	size_t iRefs = pCandidate != NULL ? fontRefs(pCandidate) : 0;
 	int iBeforeRetry = xuiGetDamageRects(tFixture.pContext, NULL, 0);
 	assert(xuiPanelSetFont(tFixture.pPanel, pCandidate) == XUI_OK && !xrtGetError());
-	xui_rect_i_t aDamage[16];
-	int iDamage = xuiGetDamageRects(tFixture.pContext, aDamage, 16);
-	xui_rect_t tPanel = xuiWidgetGetWorldRect(tFixture.pPanel);
-	bool bCovered = false;
-	for ( int i = 0; i < iDamage && i < 16; ++i ) {
-		xui_rect_i_t tRect = aDamage[i];
-		if ( tRect.iX <= tPanel.fX && tRect.iY <= tPanel.fY &&
-			 tRect.iX + tRect.iW >= tPanel.fX + tPanel.fW && tRect.iY + tRect.iH >= tPanel.fY + tPanel.fH ) bCovered = true;
-	}
+	int iDamage = xuiGetDamageRects(tFixture.pContext, NULL, 0);
+	bool bCovered = coversPanel(tFixture.pContext, tFixture.pPanel);
 	bool bPass = iFired == 1 && bPrimary && bPublished && bCovered && iBeforeRetry == iDamage &&
 		tOld.iCalls == 1 && tOldTitle.iCalls == bCleanupFailure && iRefs == (bClear ? 0u : 3u);
 	printf("%s damage allocation (%s, clear=%d cleanupFailure=%d): faults=%u status=%d primary=%d published=%d damage=%d/%d coversPanel=%d old=%d/%d newRefs=%zu\n",
@@ -463,8 +528,10 @@ int main(int argc, char** argv)
 	}
 	if ( argc == 2 ) {
 #ifdef _WIN32
-		damage_fault_proc onFault = (damage_fault_proc)GetProcAddress(GetModuleHandleA("xge.dll"), "xuiPanelTestDamageAllocationFault");
-		if ( onFault == NULL ) {
+		HMODULE pDll = GetModuleHandleA("xge.dll");
+		damage_fault_proc onFault = (damage_fault_proc)GetProcAddress(pDll, "xuiPanelTestDamageAllocationFault");
+		slot_fault_proc onSlotFault = (slot_fault_proc)GetProcAddress(pDll, "xuiPanelTestFontSlotFault");
+		if ( onFault == NULL || onSlotFault == NULL ) {
 #endif
 			fputs("--alloc-fault requires the Panel allocator wrap relink\n", stderr);
 			return 2;
@@ -477,6 +544,10 @@ int main(int argc, char** argv)
 		if ( !damageAllocationFailure(onFault, true, true, true) ) bPass = false;
 		if ( !renderAfterDamageFailure(onFault, false) ) bPass = false;
 		if ( !renderAfterDamageFailure(onFault, true) ) bPass = false;
+		for ( int i = 0; i < 4; ++i ) {
+			if ( !sharedSlotFailure(onSlotFault, onFault, (i & 1) != 0, (i & 2) != 0, false) ) bPass = false;
+		}
+		if ( !sharedSlotFailure(onSlotFault, onFault, true, true, true) ) bPass = false;
 #endif
 	}
 	puts("PASS owned font and proxy teardown balances");
