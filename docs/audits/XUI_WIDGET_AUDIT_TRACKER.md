@@ -23,7 +23,7 @@
 | `IMAGE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `image`, `image_icon_pixel`, `run_image_qrcode_audit.ps1` |
 | `QRCODE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `qrcode`, `run_image_qrcode_audit.ps1` |
 | `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `separator` (含 `--native`), `widget`, `callback_lifetime` |
-| `PROGRESS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `progress`, `indicator_pixel`, `native_accessibility` (含 `--progress`), `default_font_controls` |
+| `PROGRESS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十九批分页极值弹层按键与滚动捕获) | `progress` (含同像素、自定义祖先缓存), `indicator_pixel`, `native_accessibility` (含 `--progress`), `default_font_controls`, 托管 `xui_owned_surfaces_test` |
 | `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `step_bar`, `accessibility`, `default_font_controls` |
 | `SLIDER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `slider`, `slider_pixel`, `slider_capture_boundary`, `slider_accessibility`, `native_accessibility` (含 `--sliders`) |
 | `RANGE_SLIDER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第三十八批虚拟条目通知与捕获边界) | `range_slider`, `slider_pixel`, `slider_capture_boundary`, `slider_accessibility`, `native_accessibility` (含 `--sliders`、`--range-values`) |
@@ -39,15 +39,15 @@
 | `DOCUMENT_EDITOR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `document_audit`, `document_editor`, `build_document_editor_suite.py`, `build_document_demo_find_test.py`, `document_native_clipboard`, `native_accessibility_xge` |
 | `BREADCRUMB` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `breadcrumb`, `chart_breadcrumb_keyboard`, `default_font_controls`, `native_accessibility` |
 | `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `panel`, `panel_font_failure`, `style_containers`, `callback_lifetime`, `default_font_controls`, `composite_controls_audit` |
-| `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十八批虚拟条目通知与捕获边界) | `canvas` (含视口变化的捕获回归), `scroll_frame`, `scroll_pixel`, `state_event` |
-| `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `page`, `carousel`, `focus_visibility`, `native_accessibility` |
-| `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `carousel`, `native_accessibility` |
+| `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十八批虚拟条目通知与捕获边界) | `canvas` (含视口变化的捕获回归), `scroll_frame`, `scroll_pixel`, `state_event`, 第 39 批托管 `xui_owned_canvas_test` |
+| `PAGE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第三十九批分页极值弹层按键与滚动捕获) | `page` (含 `INT_MAX` 和固定条目容量), `page_carousel_win32`, `focus_visibility`, `native_accessibility` |
+| `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十九批分页极值弹层按键与滚动捕获) | `carousel`, `page_carousel_win32` (含内边距命中和活动子项状态), `native_accessibility` |
 | `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `accordion`, `native_accessibility`, `composite_controls_audit` |
 | `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
 | `TABS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `tabs`, `run_tabs_win32_audit.ps1`, `default_font_controls` |
 | `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `window`, `window_pixel`, `native_accessibility`, `default_font_controls` |
 | `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `dock_panel`, `dock_panel_pixel`, `default_font_controls` |
-| `SCROLLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#滑块捕获与原生键盘重复) | `scrollbar`, `scroll_frame`, `scroll_pixel`, `native_accessibility` |
+| `SCROLLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十九批分页极值弹层按键与滚动捕获) | `scrollbar`, `scrollbar_win32` (含捕获映射和两轴键盘), `scroll_frame`, `scroll_pixel`, `native_accessibility` |
 | `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `scroll_frame`, `scroll_pixel`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `scroll_view`, `scroll_pixel`, `focus_visibility`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `list_view` (含 `--keyboard-audit`), `list_virtual`, `list_virtual_owned`, `native_accessibility` (含 `--list-focus`), `run_list_view_audit.ps1` |
@@ -62,7 +62,7 @@
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix`, `default_font_controls` |
 | `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十八批虚拟条目通知与捕获边界) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` (含菜单路由与溢出菜单回焦), `default_font_controls` |
 | `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十八批虚拟条目通知与捕获边界) | `statusbar`, `statusbar_win32_accessibility`, `default_font_controls` |
-| `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十五批弹层表单与滚动通知) | `combobox`, `popup_focus`, `style_pickers` |
+| `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十九批分页极值弹层按键与滚动捕获) | `combobox`, `combobox_win32_activation` (含长按激活、编辑回焦和裁剪命中), `popup_focus`, `style_pickers` |
 | `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `cascader`, `cascader_interaction`, `style_pickers`, `selection_navigation` |
 | `COLOR_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `color_picker`, `style_pickers`, `default_font_controls` |
 | `DATE_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `date_picker`, `date_picker_pixel`, `style_pickers`, `default_font_controls` |
