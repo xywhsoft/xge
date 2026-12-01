@@ -47,7 +47,7 @@ typedef struct xui_numeric_input_data_t {
 	int bRepeatFired;
 	int bRepeatRunning;
 	float fRepeatElapsed;
-	int iChangeCount;
+	uint64_t iValueRevision;
 	uint32_t iTextColor;
 	uint32_t iPlaceholderColor;
 	uint32_t iDisabledTextColor;
@@ -185,11 +185,6 @@ static int __xuiNumericInputPrecision(int iPrecision)
 	if ( iPrecision < 0 ) return 0;
 	if ( iPrecision > 9 ) return 9;
 	return iPrecision;
-}
-
-static void __xuiNumericInputChange(xui_numeric_input_data_t* pData)
-{
-	if ( pData != NULL && pData->iChangeCount < INT_MAX ) pData->iChangeCount++;
 }
 
 static int __xuiNumericInputRectContains(xui_rect_t tRect, float fX, float fY)
@@ -482,8 +477,10 @@ static int __xuiNumericInputSetInputTextFromValue(xui_widget pWidget, xui_numeri
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	xui_context pContext = pWidget->pContext;
+	uint64_t iRevision = pData->iValueRevision;
 	int iResult = __xuiNumericInputFormatValue(pWidget, pData, sBuffer, &bFormatted);
 	if ( iResult != XUI_OK || !bFormatted || !__xuiNumericInputAlive(pContext, pWidget, pData) ) return iResult;
+	if ( pData->iValueRevision != iRevision ) return XUI_OK;
 	return __xuiNumericInputSetDisplayText(pWidget, pData, sBuffer, false);
 }
 
@@ -548,6 +545,7 @@ static int __xuiNumericInputSetValueInternal(xui_widget pWidget, xui_numeric_inp
 	xui_numeric_input_change_proc onChange;
 	xui_context pContext;
 	float fOldValue;
+	uint64_t iRevision;
 	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) || !__xuiNumericInputFloatValid(fValue) ) {
@@ -564,19 +562,20 @@ static int __xuiNumericInputSetValueInternal(xui_widget pWidget, xui_numeric_inp
 	}
 	bChanged = (pData->fValue != fValue);
 	fOldValue = pData->fValue;
+	iRevision = pData->iValueRevision;
 	pData->fValue = fValue;
 	iRet = __xuiNumericInputSetErrorInternal(pWidget, pData, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
+	/* A nested write from the error or formatter callback supersedes this one. */
+	if ( pData->iValueRevision != iRevision ) return XUI_OK;
 	iRet = __xuiNumericInputSetInputTextFromValue(pWidget, pData);
+	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) || pData->iValueRevision != iRevision ) return iRet;
 	if ( iRet != XUI_OK ) {
-		if ( __xuiNumericInputAlive(pContext, pWidget, pData) ) pData->fValue = fOldValue;
+		pData->fValue = fOldValue;
 		return iRet;
 	}
-	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
-	if ( bChanged ) {
-		__xuiNumericInputChange(pData);
-	}
+	if ( bChanged ) pData->iValueRevision++;
 	onChange = pData->onChange;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
@@ -1635,17 +1634,19 @@ static int __xuiNumericInputAccessibleAction(xui_widget pWidget, int iAction, co
 		if ( pValue == NULL || pValue->iSize < sizeof(*pValue) ) return XUI_ERROR_INVALID_ARGUMENT;
 		if ( pValue->iType == XUI_ACCESSIBLE_VALUE_NUMBER ) {
 			fValue = pValue->fNumber;
-			if ( !isfinite(fValue) || fValue > (double)FLT_MAX || fValue < -(double)FLT_MAX ) {
+			/* Validate the caller's double before rounding to the control's float. */
+			if ( !isfinite(fValue) || fValue < (double)__xuiNumericInputEffectiveMin(pData) ||
+			     fValue > (double)__xuiNumericInputEffectiveMax(pData) ) {
 				return XUI_ERROR_INVALID_ARGUMENT;
 			}
 			fParsed = (float)fValue;
 		} else if ( pValue->iType == XUI_ACCESSIBLE_VALUE_TEXT && pValue->sText != NULL ) {
-			if ( !__xuiNumericInputParseText(pValue->sText, &fParsed) ) return XUI_ERROR_INVALID_ARGUMENT;
+			if ( !__xuiNumericInputParseText(pValue->sText, &fParsed) ||
+			     fParsed < __xuiNumericInputEffectiveMin(pData) ||
+			     fParsed > __xuiNumericInputEffectiveMax(pData) ) return XUI_ERROR_INVALID_ARGUMENT;
 		} else {
 			return XUI_ERROR_INVALID_ARGUMENT;
 		}
-		if ( fParsed < __xuiNumericInputEffectiveMin(pData) ||
-		     fParsed > __xuiNumericInputEffectiveMax(pData) ) return XUI_ERROR_INVALID_ARGUMENT;
 		return __xuiNumericInputSetValueInternal(pWidget, pData, fParsed, 1);
 	}
 	return xuiInternalAccessibilityEditAction(pWidget, iAction, pPayload);
@@ -2365,7 +2366,8 @@ XUI_API uint32_t xuiNumericInputGetState(xui_widget pWidget)
 XUI_API int xuiNumericInputGetChangeCount(xui_widget pWidget)
 {
 	xui_numeric_input_data_t* pData = __xuiNumericInputGetData(pWidget);
-	return (pData != NULL) ? pData->iChangeCount : 0;
+	if ( pData == NULL ) return 0;
+	return pData->iValueRevision < INT_MAX ? (int)pData->iValueRevision : INT_MAX;
 }
 
 #endif
