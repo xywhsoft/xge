@@ -10,10 +10,14 @@ enum { WIDTH = 400, HEIGHT = 300, AXIS = 150, CROSS = 36, TOGGLE = 3, MORE = 7 }
 typedef struct fixture_t {
 	xui_test_proxy_state_t proxy;
 	xui_context ctx;
-	xui_widget root, bar, before, after;
+	xui_widget root, bar, before, after, overflow_menu;
 	HWND window;
 	RECT client;
 	int selected, last, overflow, first, count, hotkeys;
+	int menus, menu_index, menu_value, bubbled_menus;
+	int overflow_commits, overflow_index, overflow_value;
+	float menu_x, menu_y;
+	xui_widget menu_target;
 	xui_draw_begin_proc draw_begin;
 	xui_draw_end_proc draw_end;
 	xui_data_object drag_data;
@@ -38,6 +42,27 @@ static void select_more(xui_widget bar, int first, int count, void* user)
 	f->first = first;
 	f->count = count;
 	++f->overflow;
+}
+
+static int context_item(xui_widget bar, int index, int value, float x, float y, void* user)
+{
+	fixture_t* f = user;
+	++f->menus;
+	f->menu_index = index;
+	f->menu_value = value;
+	f->menu_x = x;
+	f->menu_y = y;
+	return XUI_EVENT_DISPATCH_STOP;
+}
+
+static int context_bubble(xui_widget widget, const xui_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	if (event->iPhase == XUI_EVENT_PHASE_BUBBLE) {
+		++f->bubbled_menus;
+		f->menu_target = event->pTarget;
+	}
+	return XUI_OK;
 }
 
 static int shortcut(xui_widget widget, const xui_event_t* event, void* user)
@@ -106,6 +131,97 @@ static int focused(fixture_t* f, int child)
 		(node.iState & XUI_ACCESSIBLE_STATE_FOCUSED) != 0;
 }
 
+static void open_overflow_menu(xui_widget bar, int first, int count, void* user)
+{
+	fixture_t* f = user;
+	xui_menu_item_t items[XUI_TOOLBAR_ITEM_CAPACITY] = {0};
+	const xui_rect_t world = xuiWidgetGetWorldRect(bar), more = xuiToolbarGetOverflowRect(bar);
+	select_more(bar, first, count, user);
+	if (count <= 0 || count > XUI_TOOLBAR_ITEM_CAPACITY) { CHECK(0); return; }
+	for (int i = 0; i < count; ++i) {
+		const xui_toolbar_item_t* item = xuiToolbarGetItem(bar, first + i);
+		if (!item) { CHECK(0); return; }
+		items[i].sText = item->sText;
+		items[i].iValue = item->iValue;
+		items[i].iType = item->iType == XUI_TOOLBAR_ITEM_SEPARATOR ? XUI_MENU_ITEM_SEPARATOR :
+			item->iType == XUI_TOOLBAR_ITEM_TOGGLE ? XUI_MENU_ITEM_CHECK : XUI_MENU_ITEM_NORMAL;
+		if (item->iState & XUI_TOOLBAR_ITEM_ENABLED) items[i].iState |= XUI_MENU_ITEM_ENABLED;
+		if (item->iState & XUI_TOOLBAR_ITEM_CHECKED) items[i].iState |= XUI_MENU_ITEM_CHECKED;
+	}
+	int status = xuiMenuSetItems(f->overflow_menu, items, count);
+	OK(status);
+	if (status == XUI_OK)
+		OK(xuiMenuOpenAt(f->overflow_menu, bar, world.fX + more.fX, world.fY + more.fY + more.fH));
+}
+
+static void commit_overflow_item(xui_widget menu, int index, int value, void* user)
+{
+	fixture_t* f = user;
+	++f->overflow_commits;
+	f->overflow_index = index;
+	f->overflow_value = value;
+	CHECK(!xuiMenuIsOpen(menu) && focused(f, MORE));
+}
+
+static void overflow_menu_acceptance(fixture_t* f)
+{
+	xui_surface target = NULL;
+	OK(xuiMenuCreate(f->ctx, &f->overflow_menu, NULL));
+	if (!f->overflow_menu) return;
+	OK(xuiMenuSetSelect(f->overflow_menu, commit_overflow_item, f));
+	OK(xuiToolbarSetOverflow(f->bar, 1, 24, open_overflow_menu, f));
+	OK(xuiTestSurfaceCreate(&f->proxy, &target, WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET));
+	for (int vertical = 0; vertical <= 1; ++vertical) {
+		const int opens = f->overflow, commits = f->overflow_commits, selections = f->selected;
+		OK(xuiToolbarSetOrientation(f->bar, vertical ? XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL));
+		OK(resize_bar(f, vertical, 88));
+		CHECK(xuiToolbarGetOverflowFirst(f->bar) == 1 && xuiToolbarGetOverflowCount(f->bar) == 5);
+		OK(xuiSetFocusWidget(f->ctx, f->bar));
+		key(f, VK_END, 0x14f, 0);
+		CHECK(focused(f, MORE));
+		key(f, VK_RETURN, 0x1c, 0);
+		CHECK(f->overflow == opens + 1 && f->first == 1 && f->count == 5);
+		const xui_widget menu = f->overflow_menu, popup = xuiMenuGetPopupWidget(menu);
+		CHECK(popup && xuiPopupIsOpen(popup) && xuiMenuIsOpen(menu) && xuiMenuGetOwner(menu) == f->bar);
+		CHECK(xuiGetFocusWidget(f->ctx) == menu && xuiWidgetGetEffectiveVisible(menu));
+		CHECK(xuiMenuGetItemCount(menu) == 5 && xuiMenuGetHoverIndex(menu) == 2);
+		OK(xuiRenderPrepare(f->ctx));
+		const xui_rect_t world = xuiWidgetGetWorldRect(menu), row = xuiMenuGetItemRect(menu, 2);
+		const float x = world.fX + row.fX + row.fW / 2, y = world.fY + row.fY + row.fH / 2;
+		CHECK(row.fW > 0 && row.fH > 0 && xuiHitTest(f->ctx, x, y, XUI_WIDGET_HIT_DEFAULT) == menu);
+		if (target) {
+			OK(xuiRender(f->ctx, target, NULL, 0));
+			const xui_surface cache = xuiWidgetGetCacheSurface(menu, xuiWidgetGetStateId(menu));
+			CHECK(cache && xuiTestSurfaceGetDrawCount(cache) > 0);
+		}
+		key(f, VK_DOWN, 0x150, 0);
+		CHECK(xuiMenuGetHoverIndex(menu) == 3 && xuiGetFocusWidget(f->ctx) == menu);
+		key(f, VK_UP, 0x148, 0);
+		CHECK(xuiMenuGetHoverIndex(menu) == 2);
+		key(f, VK_UP, 0x148, 0);
+		CHECK(xuiMenuGetHoverIndex(menu) == 4 && f->overflow_commits == commits);
+		key(f, VK_ESCAPE, 0x01, 0);
+		CHECK(!xuiMenuIsOpen(menu) && !xuiWidgetGetEffectiveVisible(menu) && focused(f, MORE));
+		CHECK(xuiHitTest(f->ctx, x, y, XUI_WIDGET_HIT_DEFAULT) != menu && f->overflow_commits == commits);
+
+		const xui_rect_t more = xuiToolbarGetOverflowRect(f->bar);
+		mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, more);
+		mouse(f, WM_LBUTTONUP, 0, more);
+		CHECK(f->overflow == opens + 2 && xuiMenuIsOpen(menu) && xuiGetFocusWidget(f->ctx) == menu);
+		CHECK(xuiMenuGetHoverIndex(menu) == 2 && xuiGetPointerCapture(f->ctx) == NULL);
+		key(f, VK_END, 0x14f, 0);
+		CHECK(xuiMenuGetHoverIndex(menu) == 4);
+		key(f, VK_RETURN, 0x1c, 0);
+		CHECK(f->overflow_commits == commits + 1 && f->overflow_index == 4 && f->overflow_value == 105);
+		CHECK(!xuiMenuIsOpen(menu) && focused(f, MORE) && f->selected == selections);
+		key(f, VK_TAB, 0xf, 0);
+		CHECK(xuiGetFocusWidget(f->ctx) == f->after);
+	}
+	if (target) f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, target);
+	OK(xuiToolbarSetOverflow(f->bar, 1, 24, select_more, f));
+	OK(xuiWidgetDestroyChecked(f->overflow_menu));
+}
+
 static void keyboard(fixture_t* f, int vertical)
 {
 	const UINT next = vertical ? VK_DOWN : VK_RIGHT, prev = vertical ? VK_UP : VK_LEFT;
@@ -154,6 +270,52 @@ static void keyboard(fixture_t* f, int vertical)
 	CHECK(xuiGetFocusWidget(f->ctx) == f->after);
 	key(f, VK_TAB, 0xf, VK_SHIFT);
 	CHECK(focused(f, MORE));
+}
+
+static void context_menus(fixture_t* f)
+{
+	xui_widget child = NULL;
+	const xui_rect_t world = xuiWidgetGetWorldRect(f->bar);
+	const xui_rect_t first = xuiToolbarGetItemRect(f->bar, 0);
+	const xui_rect_t toggle = xuiToolbarGetItemRect(f->bar, TOGGLE);
+	const xui_rect_t more = xuiToolbarGetOverflowRect(f->bar);
+	const int menus = f->menus, bubbled = f->bubbled_menus;
+	const int selected = f->selected, overflow = f->overflow;
+
+	OK(xuiSetFocusWidget(f->ctx, f->bar));
+	OK(xuiToolbarSetHoverIndex(f->bar, TOGGLE));
+	mouse(f, WM_MOUSEMOVE, 0, first);
+	key(f, VK_APPS, 0x15d, 0);
+	CHECK(f->menus == menus + 1 && f->menu_index == TOGGLE && f->menu_value == 103 &&
+		f->menu_x == world.fX + toggle.fX && f->menu_y == world.fY + toggle.fY + toggle.fH &&
+		xuiToolbarGetHoverIndex(f->bar) == 0 && focused(f, TOGGLE + 1));
+	key(f, VK_END, 0x14f, 0);
+	key(f, VK_APPS, 0x15d, 0);
+	CHECK(f->menus == menus + 2 && f->menu_index == -1 && f->menu_value == 0 &&
+		f->menu_x == world.fX + more.fX && f->menu_y == world.fY + more.fY + more.fH && focused(f, MORE));
+	mouse(f, WM_RBUTTONDOWN, MK_RBUTTON, first);
+	mouse(f, WM_RBUTTONUP, 0, first);
+	CHECK(f->menus == menus + 3 && f->menu_index == 0 && f->menu_value == 100 &&
+		f->menu_x >= world.fX + first.fX && f->menu_x < world.fX + first.fX + first.fW &&
+		f->menu_y >= world.fY + first.fY && f->menu_y < world.fY + first.fY + first.fH);
+	CHECK(f->bubbled_menus == bubbled);
+
+	OK(xuiWidgetCreate(f->ctx, &child));
+	if (!child) return;
+	OK(xuiWidgetSetRect(child, first));
+	OK(xuiWidgetSetFocusable(child, 1));
+	OK(xuiWidgetAddChild(f->bar, child));
+	OK(xuiLayout(f->ctx));
+	CHECK(xuiHitTest(f->ctx, world.fX + first.fX + first.fW / 2,
+		world.fY + first.fY + first.fH / 2, XUI_WIDGET_HIT_DEFAULT) == child);
+	OK(xuiSetFocusWidget(f->ctx, child));
+	key(f, VK_APPS, 0x15d, 0);
+	CHECK(f->menus == menus + 3 && f->bubbled_menus == bubbled + 1 && f->menu_target == child);
+	mouse(f, WM_RBUTTONDOWN, MK_RBUTTON, first);
+	mouse(f, WM_RBUTTONUP, 0, first);
+	CHECK(f->menus == menus + 3 && f->bubbled_menus == bubbled + 2 && f->menu_target == child);
+	CHECK(f->selected == selected && f->overflow == overflow && xuiGetPointerCapture(f->ctx) == NULL);
+	OK(xuiWidgetDestroyChecked(child));
 }
 
 static int pressed(fixture_t* f, int more)
@@ -324,12 +486,12 @@ static int add_tab_stop(fixture_t* f, xui_widget* child, int y)
 static int frame(void* user)
 {
 	const xui_toolbar_item_t items[] = {
-		{.sText = "One", .iState = XUI_TOOLBAR_ITEM_ENABLED},
+		{.sText = "One", .iState = XUI_TOOLBAR_ITEM_ENABLED, .iValue = 100},
 		{.iType = XUI_TOOLBAR_ITEM_SEPARATOR},
 		{.sText = "Disabled"},
-		{.sText = "Toggle", .iType = XUI_TOOLBAR_ITEM_TOGGLE, .iState = XUI_TOOLBAR_ITEM_ENABLED},
+		{.sText = "Toggle", .iType = XUI_TOOLBAR_ITEM_TOGGLE, .iState = XUI_TOOLBAR_ITEM_ENABLED, .iValue = 103},
 		{.sText = "Later", .iState = XUI_TOOLBAR_ITEM_ENABLED},
-		{.sText = "Last", .iState = XUI_TOOLBAR_ITEM_ENABLED},
+		{.sText = "Last", .iState = XUI_TOOLBAR_ITEM_ENABLED, .iValue = 105},
 	};
 	const xui_toolbar_desc_t desc = {.iSize = sizeof(desc), .pItems = items, .iItemCount = 6};
 	fixture_t f = {0};
@@ -354,6 +516,8 @@ static int frame(void* user)
 	OK(xuiHotKeyRegister(f.ctx, f.root, XUI_KEY_DOWN, XUI_MOD_CTRL, shortcut, &f));
 	OK(xuiHotKeyRegister(f.ctx, f.root, XUI_KEY_SPACE, XUI_MOD_CTRL, shortcut, &f));
 	OK(xuiHotKeyRegister(f.ctx, f.root, XUI_KEY_ENTER, XUI_MOD_CTRL, shortcut, &f));
+	OK(xuiToolbarSetContextMenu(f.bar, context_item, &f));
+	OK(xuiWidgetSetEventHandler(f.root, XUI_EVENT_CONTEXT_MENU, context_bubble, &f));
 	for (int vertical = 0; vertical <= 1; ++vertical) {
 		OK(xuiToolbarSetOrientation(f.bar, vertical ? XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL));
 		OK(resize_bar(&f, vertical, AXIS));
@@ -362,7 +526,11 @@ static int frame(void* user)
 		keyboard(&f, vertical);
 		capture(&f, vertical, 0);
 		capture(&f, vertical, 1);
+		context_menus(&f);
 	}
+	const int prior_checks = checks, prior_failures = failures;
+	overflow_menu_acceptance(&f);
+	printf("Toolbar overflow menu: %d checks, %d failures\n", checks - prior_checks, failures - prior_failures);
 	style_reflow_during_drag(&f);
 	benchmark(&f);
 	ran = 1;

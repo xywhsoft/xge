@@ -1376,7 +1376,8 @@ static int __xuiToolbarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		if ( pEvent->iModifiers != 0u ) return XUI_OK;
 		break;
 	case XUI_EVENT_CONTEXT_MENU:
-		if ( pData->onContext == NULL ) return XUI_OK;
+		/* Item menus belong to the toolbar surface, not to an embedded child. */
+		if ( pEvent->pTarget != pWidget || pData->onContext == NULL ) return XUI_OK;
 		break;
 	default:
 		return XUI_OK;
