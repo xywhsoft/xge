@@ -112,6 +112,99 @@ static int __xuiScrollBarUpdateFrame(xui_context pContext, float fDelta)
 	return xuiDispatchPendingEvents(pContext);
 }
 
+typedef struct xui_scrollbar_drag_update_t {
+	int iCalls;
+	int iRangeResult;
+	int iValueResult;
+	float fFirstValue;
+} xui_scrollbar_drag_update_t;
+
+static void __xuiScrollBarUpdateOnDrag(xui_widget pBar, float fValue, void* pUser)
+{
+	xui_scrollbar_drag_update_t* pUpdate = (xui_scrollbar_drag_update_t*)pUser;
+
+	if ( ++pUpdate->iCalls != 1 ) return;
+	pUpdate->fFirstValue = fValue;
+	pUpdate->iRangeResult = xuiScrollBarSetRange(pBar, 0.0f, 200.0f, 200.0f);
+	pUpdate->iValueResult = xuiScrollBarSetValue(pBar, 80.0f);
+}
+
+static int __xuiScrollBarTestDragUpdates(void)
+{
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL, pBar = NULL;
+	xui_scrollbar_drag_update_t tUpdate = {0};
+	const int iLeft = XUI_POINTER_BUTTON_LEFT;
+	float fMin, fMax, fPage, fAfterMove;
+	int i, iActive, iFailed = 0;
+
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK, "drag updates: context");
+	XUI_TEST_CHECK(xuiSetViewportSize(pContext, 240, 80) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetSetLayoutType(pRoot, XUI_LAYOUT_MANUAL) == XUI_OK, "drag updates: root");
+	XUI_TEST_CHECK(xuiScrollBarCreate(pContext, &pBar, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pBar) == XUI_OK &&
+		xuiWidgetSetRect(pBar, (xui_rect_t){10, 10, 200, 20}) == XUI_OK &&
+		xuiScrollBarSetOrientation(pBar, XUI_ORIENTATION_HORIZONTAL) == XUI_OK &&
+		xuiScrollBarSetButtonMode(pBar, XUI_SCROLLBAR_BUTTONS_OFF) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "drag updates: horizontal bar");
+
+	for ( i = 0; i < 3; ++i ) {
+		XUI_TEST_CHECK(xuiScrollBarSetRange(pBar, 0.0f, 100.0f, 100.0f) == XUI_OK &&
+			xuiScrollBarSetValue(pBar, 20.0f) == XUI_OK &&
+			xuiInputPointerDown(pContext, 80, 20, iLeft, iLeft) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pBar &&
+			xuiScrollBarGetActivePart(pBar) == XUI_SCROLLBAR_PART_THUMB, "drag updates: start drag");
+		if ( i == 2 ) break;
+		XUI_TEST_CHECK((i == 0 ? xuiScrollBarSetValue(pBar, 85.0f) :
+			xuiScrollBarSetRange(pBar, 0.0f, 15.0f, 15.0f)) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == NULL, "drag updates: programmatic change cancels drag");
+		XUI_TEST_CHECK(xuiInputPointerMove(pContext, 90, 20, iLeft) == XUI_OK &&
+			xuiInputPointerUp(pContext, 90, 20, iLeft, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiScrollBarGetValue(pBar) == (i == 0 ? 85.0f : 15.0f),
+			"drag updates: old move/up do not overwrite programmatic value or range clamp");
+	}
+	printf("Scrollbar programmatic changes: value 85 and range-clamped value 15 preserved\n");
+	XUI_TEST_CHECK(xuiScrollBarSetChange(pBar, __xuiScrollBarUpdateOnDrag, &tUpdate) == XUI_OK,
+		"drag updates: install reentrant callback");
+	/* The move's callback queues capture loss behind the already queued up and new down. */
+	XUI_TEST_CHECK(xuiInputPointerMove(pContext, 90, 20, iLeft) == XUI_OK &&
+		xuiInputPointerUp(pContext, 90, 20, iLeft, 0) == XUI_OK &&
+		xuiInputPointerDown(pContext, 100, 20, iLeft, iLeft) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK, "drag updates: dispatch move, up and re-press");
+	XUI_TEST_CHECK(xuiScrollBarGetRange(pBar, &fMin, &fMax, &fPage) == XUI_OK &&
+		fMin == 0.0f && fMax == 200.0f && fPage == 200.0f && xuiScrollBarGetValue(pBar) == 80.0f &&
+		tUpdate.iRangeResult == XUI_OK && tUpdate.iValueResult == XUI_OK &&
+		tUpdate.iCalls == 1 && tUpdate.fFirstValue == 30.0f && xuiGetPointerCapture(pContext) == pBar,
+		"drag updates: callback settings applied without recursion, new press acquired capture");
+	iActive = xuiScrollBarGetActivePart(pBar);
+	XUI_TEST_CHECK(xuiInputPointerMove(pContext, 115, 20, iLeft) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK, "drag updates: move new drag");
+	fAfterMove = xuiScrollBarGetValue(pBar);
+	XUI_TEST_CHECK(xuiInputPointerUp(pContext, 115, 20, iLeft, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK, "drag updates: release new drag");
+	printf("Scrollbar reentry: range=%g..%g page=%g value=80, new thumb active=%d, "
+		"value after move=%g (expected 110), callbacks=%d (expected 2), capture after up=%d (expected 0)\n",
+		fMin, fMax, fPage, iActive == XUI_SCROLLBAR_PART_THUMB, fAfterMove, tUpdate.iCalls,
+		xuiGetPointerCapture(pContext) == pBar);
+	XUI_TEST_CHECK(iActive == XUI_SCROLLBAR_PART_THUMB && fAfterMove == 110.0f &&
+		xuiScrollBarGetValue(pBar) == fAfterMove && tUpdate.iCalls == 2 &&
+		xuiGetPointerCapture(pContext) == NULL && xuiScrollBarGetActivePart(pBar) == XUI_SCROLLBAR_PART_NONE,
+		"drag updates: stale capture loss must not cancel the new drag");
+
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 115, 20, iLeft, iLeft) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pBar &&
+		xuiScrollBarGetActivePart(pBar) == XUI_SCROLLBAR_PART_THUMB &&
+		xuiSetPointerCapture(pContext, pRoot) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pRoot && xuiScrollBarGetActivePart(pBar) == XUI_SCROLLBAR_PART_NONE,
+		"drag updates: real capture transfer still clears the active drag");
+
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -722,6 +815,7 @@ cleanup:
 	if ( iFailed ) {
 		return 1;
 	}
+	if ( !__xuiScrollBarTestDragUpdates() ) return 1;
 	printf("xui_scrollbar_test passed\n");
 	return 0;
 }

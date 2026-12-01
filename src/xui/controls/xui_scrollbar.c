@@ -1153,7 +1153,9 @@ static int __xuiScrollBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		return __xuiScrollBarWheel(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( __xuiScrollBarPointerMatches(pData, pEvent) ) {
+		/* A queued loss can arrive after another press has already captured this pointer. */
+		if ( __xuiScrollBarPointerMatches(pData, pEvent) &&
+		     xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
 			return __xuiScrollBarResetDrag(pWidget, pData);
 		}
 		return XUI_OK;
