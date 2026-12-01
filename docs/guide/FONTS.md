@@ -57,6 +57,8 @@ Window 标题、FileDialog、MsgBox 以及 ListView 和 TreeView 的行，在未
 
 NumericInput 的编辑器和右键菜单继承当前字体，TableView 的表头和可见单元格也会更新。已显示的 Toast 在下一次 `xuiUpdate()` 时重新排版，原来的消失计时不变。TextEdit 的内置查找窗口会按新字体和当前视口排布输入框、按钮和搜索选项。
 
+DocumentEditor 的独立查找窗口使用 Context 的界面字体，不改变文档内的文字样式。Tabs 的标签和标签列表，以及 ColorPicker、DatePicker 的表单和弹层，在未显式指定字体时使用当前 Context 字体；作为表格内编辑器时同样适用。PropertyGrid 的分类、名称、值和说明也会更新。
+
 ```c
 /* AUTO，但是在任何控件读取默认字体之前设置应用字体。 */
 xui_context context = NULL;
