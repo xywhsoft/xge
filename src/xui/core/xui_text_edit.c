@@ -108,6 +108,7 @@ typedef struct xui_text_edit_data_t {
 	int iFindRangeStart;
 	int iFindRangeEnd;
 	xui_widget pFindWindow;
+	xui_widget pFindScroll;
 	xui_widget pFindInput;
 	xui_widget pReplaceInput;
 	xui_widget pFindStatus;
@@ -121,6 +122,11 @@ typedef struct xui_text_edit_data_t {
 	xui_widget pEscapeCheck;
 	xui_widget pSelectionCheck;
 	xui_font pFindFontOverride;
+	xui_font pFindLayoutFont;
+	xui_size_t tFindLayoutViewport;
+	uint32_t iFindLayoutDpi;
+	uint32_t iFindLayoutStyle;
+	int bFindLayoutValid;
 	int bFindWindowReplace;
 	uint32_t iFindLanguageRevision;
 	xui_widget pMenu;
@@ -5168,6 +5174,7 @@ static void __xuiTextEditFindWindowApplyLanguage(xui_widget pTextEdit, xui_text_
 	if ( pTextEdit == NULL || pData == NULL || pData->pFindWindow == NULL ) return;
 	pContext = xuiWidgetGetContext(pTextEdit);
 	pData->iFindLanguageRevision = xuiGetLanguageRevision(pContext);
+	pData->bFindLayoutValid = 0;
 	(void)xuiWindowSetTitle(pData->pFindWindow, xuiTranslate(pContext, pData->bFindWindowReplace ? XUI_TR_REPLACE_TITLE : XUI_TR_FIND_TITLE));
 	if ( pData->pFindInput != NULL ) (void)xuiInputSetPlaceholder(pData->pFindInput, xuiTranslate(pContext, XUI_TR_FIND_PLACEHOLDER));
 	if ( pData->pReplaceInput != NULL ) (void)xuiInputSetPlaceholder(pData->pReplaceInput, xuiTranslate(pContext, XUI_TR_REPLACE_PLACEHOLDER));
@@ -5355,48 +5362,139 @@ static int __xuiTextEditFindWindowKeyDown(xui_widget pWidget, const xui_event_t*
 	return XUI_OK;
 }
 
-static int __xuiTextEditFindWindowLayout(xui_widget pTextEdit, int bReplace)
-{
-	xui_text_edit_data_t* pData;
-	xui_rect_t tWindow;
-	float fHeight;
-	float fOptionY;
-	float fStatusY;
+enum { TEXT_FIND_INSET = 12, TEXT_FIND_GAP = 8, TEXT_FIND_WIDTH = 560 };
 
-	pData = __xuiTextEditGetData(pTextEdit);
-	if ( pData == NULL || pData->pFindWindow == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	fHeight = bReplace ? 190.0f : 150.0f;
-	fOptionY = bReplace ? 86.0f : 50.0f;
-	fStatusY = fOptionY + 32.0f;
-	tWindow = xuiWidgetGetRect(pData->pFindWindow);
-	if ( tWindow.fW < 560.0f ) tWindow.fW = 560.0f;
-	tWindow.fH = fHeight;
-	(void)xuiWidgetSetRect(pData->pFindWindow, tWindow);
-	if ( pData->pFindInput != NULL ) (void)xuiWidgetSetRect(pData->pFindInput, (xui_rect_t){12.0f, 12.0f, 280.0f, 28.0f});
-	if ( pData->pFindPrevButton != NULL ) (void)xuiWidgetSetRect(pData->pFindPrevButton, (xui_rect_t){304.0f, 12.0f, 74.0f, 28.0f});
-	if ( pData->pFindNextButton != NULL ) (void)xuiWidgetSetRect(pData->pFindNextButton, (xui_rect_t){386.0f, 12.0f, 74.0f, 28.0f});
-	if ( pData->pReplaceInput != NULL ) {
-		(void)xuiWidgetSetRect(pData->pReplaceInput, (xui_rect_t){12.0f, 48.0f, 280.0f, 28.0f});
-		(void)xuiWidgetSetVisible(pData->pReplaceInput, bReplace);
-		(void)xuiWidgetSetEnabled(pData->pReplaceInput, bReplace);
+typedef struct xui_text_find_item_t {
+	xui_widget pWidget;
+	int iWidth;
+	int iHeight;
+} xui_text_find_item_t;
+
+static xui_text_find_item_t __xuiTextEditFindMeasure(xui_widget pWidget, int iMinWidth, int iMinHeight)
+{
+	xui_vec2_t tSize = {0};
+	(void)xuiWidgetMeasureContent(pWidget, (xui_vec2_t){XUI_LAYOUT_UNBOUNDED, XUI_LAYOUT_UNBOUNDED}, &tSize);
+	return (xui_text_find_item_t){pWidget, (int)ceilf(fmaxf(iMinWidth, tSize.fX + 4)),
+		(int)ceilf(fmaxf(iMinHeight, tSize.fY + 4))};
+}
+
+static int __xuiTextEditFindPlaceRow(xui_text_find_item_t* pItems, size_t iCount, int iWidth, int iY)
+{
+	int iX = 0, iHeight = 0;
+	for ( size_t i = 0; i < iCount; ++i ) {
+		if ( iX > 0 && iX + pItems[i].iWidth > iWidth ) {
+			iY += iHeight + TEXT_FIND_GAP;
+			iX = 0;
+			iHeight = 0;
+		}
+		(void)xuiWidgetSetRect(pItems[i].pWidget,
+			(xui_rect_t){iX + TEXT_FIND_INSET, iY, pItems[i].iWidth, pItems[i].iHeight});
+		iX += pItems[i].iWidth + TEXT_FIND_GAP;
+		if ( pItems[i].iHeight > iHeight ) iHeight = pItems[i].iHeight;
 	}
-	if ( pData->pReplaceButton != NULL ) {
-		(void)xuiWidgetSetRect(pData->pReplaceButton, (xui_rect_t){304.0f, 48.0f, 92.0f, 28.0f});
-		(void)xuiWidgetSetVisible(pData->pReplaceButton, bReplace);
-		(void)xuiWidgetSetEnabled(pData->pReplaceButton, bReplace);
+	return iY + iHeight + TEXT_FIND_GAP;
+}
+
+static int __xuiTextEditFindPlaceQuery(xui_widget pInput, const xui_text_find_item_t* pButtons,
+	int iWidth, int iY, int iHeight)
+{
+	int iInputWidth = iWidth - pButtons[0].iWidth - pButtons[1].iWidth - 2 * TEXT_FIND_GAP;
+	xui_text_find_item_t items[] = {{pInput, iInputWidth >= 160 ? iInputWidth : iWidth, iHeight}, pButtons[0], pButtons[1]};
+	items[1].iHeight = items[2].iHeight = iHeight;
+	return __xuiTextEditFindPlaceRow(items, sizeof(items) / sizeof(items[0]), iWidth, iY);
+}
+
+static float __xuiTextEditFindChrome(xui_widget pWindow, const char* sName, float fFallback)
+{
+	xui_style_property_t tProperty = {.iSize = sizeof(tProperty)};
+	if ( xuiWidgetGetResolvedStyleProperty(pWindow, sName, &tProperty) == XUI_OK &&
+	     tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT &&
+	     isfinite(tProperty.tValue.fFloat) && tProperty.tValue.fFloat >= 0 &&
+	     tProperty.tValue.fFloat <= XUI_LAYOUT_UNBOUNDED ) return tProperty.tValue.fFloat;
+	return fFallback;
+}
+
+static int __xuiTextEditFindWindowLayout(xui_widget pTextEdit, xui_text_edit_data_t* pData)
+{
+	xui_context pContext = xuiWidgetGetContext(pTextEdit);
+	xui_widget pWindow = pData->pFindWindow;
+	xui_font pFont = pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(pContext);
+	xui_size_t tViewport = xuiGetViewportSize(pContext);
+	int bReplace = pData->bFindWindowReplace;
+	if ( pData->bFindLayoutValid && pData->pFindLayoutFont == pFont &&
+	     pData->iFindLayoutDpi == pContext->iDpiGeneration && pData->iFindLayoutStyle == pContext->iStyleGeneration &&
+	     pData->tFindLayoutViewport.iW == tViewport.iW && pData->tFindLayoutViewport.iH == tViewport.iH )
+		return XUI_OK;
+
+	int iLine = (int)ceilf(__xuiTextEditLineHeight(pTextEdit, pFont, 0));
+	int iRowHeight = (int)fmaxf(28, iLine + 12);
+	xui_text_find_item_t buttons[] = {
+		__xuiTextEditFindMeasure(pData->pFindPrevButton, 74, iRowHeight),
+		__xuiTextEditFindMeasure(pData->pFindNextButton, 74, iRowHeight),
+		__xuiTextEditFindMeasure(pData->pReplaceButton, 92, iRowHeight),
+		__xuiTextEditFindMeasure(pData->pReplaceAllButton, 116, iRowHeight),
+	};
+	xui_text_find_item_t checks[] = {
+		__xuiTextEditFindMeasure(pData->pCaseCheck, 0, 24),
+		__xuiTextEditFindMeasure(pData->pWordCheck, 0, 24),
+		__xuiTextEditFindMeasure(pData->pRegexCheck, 0, 24),
+		__xuiTextEditFindMeasure(pData->pEscapeCheck, 0, 24),
+		__xuiTextEditFindMeasure(pData->pSelectionCheck, 0, 24),
+	};
+	int iCheckHeight = 24, iWidest = 1;
+	for ( int i = 0; i < (bReplace ? 4 : 2); ++i ) {
+		if ( buttons[i].iHeight > iRowHeight ) iRowHeight = buttons[i].iHeight;
+		if ( buttons[i].iWidth > iWidest ) iWidest = buttons[i].iWidth;
 	}
-	if ( pData->pReplaceAllButton != NULL ) {
-		(void)xuiWidgetSetRect(pData->pReplaceAllButton, (xui_rect_t){404.0f, 48.0f, 132.0f, 28.0f});
-		(void)xuiWidgetSetVisible(pData->pReplaceAllButton, bReplace);
-		(void)xuiWidgetSetEnabled(pData->pReplaceAllButton, bReplace);
+	for ( size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); ++i ) {
+		if ( checks[i].iHeight > iCheckHeight ) iCheckHeight = checks[i].iHeight;
+		if ( checks[i].iWidth > iWidest ) iWidest = checks[i].iWidth;
 	}
-	if ( pData->pCaseCheck != NULL ) (void)xuiWidgetSetRect(pData->pCaseCheck, (xui_rect_t){12.0f, fOptionY, 116.0f, 24.0f});
-	if ( pData->pWordCheck != NULL ) (void)xuiWidgetSetRect(pData->pWordCheck, (xui_rect_t){132.0f, fOptionY, 112.0f, 24.0f});
-	if ( pData->pRegexCheck != NULL ) (void)xuiWidgetSetRect(pData->pRegexCheck, (xui_rect_t){248.0f, fOptionY, 86.0f, 24.0f});
-	if ( pData->pEscapeCheck != NULL ) (void)xuiWidgetSetRect(pData->pEscapeCheck, (xui_rect_t){338.0f, fOptionY, 88.0f, 24.0f});
-	if ( pData->pSelectionCheck != NULL ) (void)xuiWidgetSetRect(pData->pSelectionCheck, (xui_rect_t){430.0f, fOptionY, 106.0f, 24.0f});
-	if ( pData->pFindStatus != NULL ) (void)xuiWidgetSetRect(pData->pFindStatus, (xui_rect_t){12.0f, fStatusY, 524.0f, 24.0f});
-	return XUI_OK;
+	for ( size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); ++i ) checks[i].iHeight = iCheckHeight;
+
+	float fBorder, fGrip, fButton, fScrollbar;
+	(void)xuiWindowGetChrome(pWindow, NULL, &fBorder, &fGrip, &fButton);
+	(void)xuiScrollViewGetMetrics(pData->pFindScroll, &fScrollbar, NULL, NULL);
+	int iTitle = (int)fmaxf(28, iLine + 8);
+	int iRet = xuiWindowSetChrome(pWindow, iTitle, fBorder, fGrip, fButton);
+	if ( iRet != XUI_OK ) return iRet;
+	float fTitle = __xuiTextEditFindChrome(pWindow, "window.titlebar.height", iTitle);
+	fBorder = __xuiTextEditFindChrome(pWindow, "window.border.width", fBorder);
+	int iFrameHeight = (int)ceilf(fTitle + 2 * fBorder);
+	/* Reserve scrollbar space before wrapping, so vertical overflow cannot cause a second reflow. */
+	int iReserved = (int)ceilf(2 * fBorder + fScrollbar) + 2 * TEXT_FIND_INSET;
+	int iMaxW = tViewport.iW > 0 ? tViewport.iW : TEXT_FIND_WIDTH;
+	int iWindowWidth = (int)fminf(iMaxW, fmaxf(TEXT_FIND_WIDTH, iWidest + iReserved));
+	int iWidth = (int)fmaxf(iWidest, iWindowWidth - iReserved);
+	int iY = __xuiTextEditFindPlaceQuery(pData->pFindInput, buttons, iWidth, TEXT_FIND_INSET, iRowHeight);
+	xui_widget replace[] = {pData->pReplaceInput, pData->pReplaceButton, pData->pReplaceAllButton};
+	for ( size_t i = 0; i < sizeof(replace) / sizeof(replace[0]); ++i ) {
+		(void)xuiWidgetSetVisible(replace[i], bReplace);
+		(void)xuiWidgetSetEnabled(replace[i], bReplace);
+	}
+	if ( bReplace ) iY = __xuiTextEditFindPlaceQuery(pData->pReplaceInput, buttons + 2, iWidth, iY, iRowHeight);
+	iY = __xuiTextEditFindPlaceRow(checks, sizeof(checks) / sizeof(checks[0]), iWidth, iY + 2);
+	int iStatusHeight = (int)fmaxf(24, iLine + 6);
+	(void)xuiWidgetSetRect(pData->pFindStatus, (xui_rect_t){TEXT_FIND_INSET, iY, iWidth, iStatusHeight});
+	int iBodyHeight = iY + iStatusHeight + TEXT_FIND_INSET;
+	int iWindowHeight = iBodyHeight + iFrameHeight;
+	if ( tViewport.iH > 0 && iWindowHeight > tViewport.iH ) iWindowHeight = tViewport.iH;
+	xui_rect_t tWindow = xuiWidgetGetRect(pWindow);
+	tWindow.fW = iWindowWidth;
+	tWindow.fH = iWindowHeight;
+	if ( tViewport.iW > 0 ) tWindow.fX = (int)fmaxf(0, fminf(tWindow.fX, tViewport.iW - iWindowWidth));
+	if ( tViewport.iH > 0 ) tWindow.fY = (int)fmaxf(0, fminf(tWindow.fY, tViewport.iH - iWindowHeight));
+	iRet = xuiWindowSetMinSize(pWindow, fminf(iWindowWidth, 160), fminf(iWindowHeight, 72));
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pWindow, tWindow);
+	if ( iRet == XUI_OK ) iRet = xuiScrollViewSetContentSize(pData->pFindScroll, iWidth + 2 * TEXT_FIND_INSET, iBodyHeight);
+	if ( iRet == XUI_OK ) {
+		pData->pFindLayoutFont = pFont;
+		pData->iFindLayoutDpi = pContext->iDpiGeneration;
+		pData->iFindLayoutStyle = pContext->iStyleGeneration;
+		pData->tFindLayoutViewport = tViewport;
+		pData->bFindLayoutValid = 1;
+	}
+	return iRet;
 }
 
 static int __xuiTextEditCreateFindButton(xui_context pContext, xui_widget* ppButton, xui_font pFont, const char* sText, xui_widget pTextEdit)
@@ -5453,25 +5551,43 @@ static int __xuiTextEditFindWindowSyncFont(xui_text_edit_data_t* pData)
 
 static int __xuiTextEditFindWindowUpdate(xui_widget pWindow, float fDelta, void* pUser)
 {
-	xui_text_edit_data_t* pData = __xuiTextEditGetData((xui_widget)pUser);
+	xui_widget pTextEdit = (xui_widget)pUser;
+	xui_text_edit_data_t* pData = __xuiTextEditGetData(pTextEdit);
 	(void)fDelta;
 	if ( pData == NULL || pData->pFindWindow != pWindow || !xuiWindowIsOpen(pWindow) )
 		return XUI_OK;
-	return __xuiTextEditFindWindowSyncFont(pData);
+	if ( pData->iFindLanguageRevision != xuiGetLanguageRevision(xuiWidgetGetContext(pTextEdit)) )
+		__xuiTextEditFindWindowApplyLanguage(pTextEdit, pData);
+	int iRet = __xuiTextEditFindWindowSyncFont(pData);
+	return iRet == XUI_OK ? __xuiTextEditFindWindowLayout(pTextEdit, pData) : iRet;
+}
+
+static int __xuiTextEditFindWindowLayoutComplete(xui_widget pClient, xui_rect_t tContent, void* pUser)
+{
+	xui_text_edit_data_t* pData = __xuiTextEditGetData((xui_widget)pUser);
+	(void)pClient;
+	(void)tContent;
+	return pData != NULL ? __xuiTextEditFindWindowUpdate(pData->pFindWindow, 0, pUser) : XUI_OK;
 }
 
 static int __xuiTextEditCreateFindWindow(xui_widget pTextEdit, xui_text_edit_data_t* pData)
 {
 	xui_context pContext;
 	xui_widget pRoot;
-	xui_widget pClient;
+	xui_widget pClient, pBody;
 	xui_window_desc_t tWindow;
 	xui_input_desc_t tInput;
 	xui_label_desc_t tLabel;
+	const xui_scroll_view_desc_t tScroll = {.iSize = sizeof(tScroll),
+		.iPolicyX = XUI_SCROLLBAR_POLICY_AUTO, .iPolicyY = XUI_SCROLLBAR_POLICY_AUTO};
 	xui_font pFont;
 	int iRet;
 
 	if ( pTextEdit == NULL || pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_widget* parts[] = {&pData->pFindInput, &pData->pFindPrevButton, &pData->pFindNextButton,
+		&pData->pReplaceInput, &pData->pReplaceButton, &pData->pReplaceAllButton,
+		&pData->pCaseCheck, &pData->pWordCheck, &pData->pRegexCheck, &pData->pEscapeCheck,
+		&pData->pSelectionCheck, &pData->pFindStatus, &pData->pFindScroll, &pData->pFindWindow};
 	pContext = xuiWidgetGetContext(pTextEdit);
 	pRoot = xuiGetRootWidget(pContext);
 	if ( pRoot == NULL ) return XUI_ERROR_NOT_INITIALIZED;
@@ -5492,8 +5608,7 @@ static int __xuiTextEditCreateFindWindow(xui_widget pTextEdit, xui_text_edit_dat
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiWindowSetClose(pData->pFindWindow, __xuiTextEditFindWindowClose, pTextEdit);
 	pClient = xuiWindowGetClientWidget(pData->pFindWindow);
-	(void)xuiWidgetSetLayoutType(pClient, XUI_LAYOUT_MANUAL);
-	(void)xuiWidgetSetFlowMode(pClient, XUI_FLOW_ABSOLUTE);
+	(void)xuiWidgetSetLayoutType(pClient, XUI_LAYOUT_COLUMN);
 	(void)xuiWidgetSetPadding(pClient, (xui_thickness_t){0.0f, 0.0f, 0.0f, 0.0f});
 	(void)xuiWidgetSetGap(pClient, 0.0f);
 	(void)xuiWidgetSetEventHandler(pClient, XUI_EVENT_KEY_DOWN, __xuiTextEditFindWindowKeyDown, pTextEdit);
@@ -5521,28 +5636,35 @@ static int __xuiTextEditCreateFindWindow(xui_widget pTextEdit, xui_text_edit_dat
 	tLabel.iTextColor = XUI_COLOR_RGBA(90, 105, 124, 255);
 	tLabel.iTextFlags = XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP;
 	if ( iRet == XUI_OK ) iRet = xuiInternalLabelCreatePart(pTextEdit,&pData->pFindStatus,&tLabel);
-	if ( iRet != XUI_OK ) return iRet;
+	if ( iRet != XUI_OK ) goto rollback;
 	(void)xuiInputSetChange(pData->pFindInput, __xuiTextEditFindInputChange, pTextEdit);
 	(void)xuiInputSetChange(pData->pReplaceInput, __xuiTextEditFindInputChange, pTextEdit);
-	iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pFindInput,NULL);
-	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pReplaceInput,NULL);
-	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pFindPrevButton,NULL);
-	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pFindNextButton,NULL);
-	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pReplaceButton,NULL);
-	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pReplaceAllButton,NULL);
-	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pCaseCheck,NULL);
-	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pWordCheck,NULL);
-	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pRegexCheck,NULL);
-	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pEscapeCheck,NULL);
-	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pSelectionCheck,NULL);
-	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,xuiWindowGetClientWidget(pData->pFindWindow),pData->pFindStatus,NULL);
+	iRet = xuiInternalScrollViewCreatePart(pTextEdit, &pData->pFindScroll, &tScroll);
+	if ( iRet != XUI_OK ) goto rollback;
+	pBody = xuiScrollViewGetContentWidget(pData->pFindScroll);
+	iRet = xuiWidgetSetLayoutType(pBody, XUI_LAYOUT_MANUAL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetPadding(pBody, (xui_thickness_t){0, 0, 0, 0});
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetSizeMode(pData->pFindScroll, XUI_SIZE_FILL, XUI_SIZE_FILL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetFlex(pData->pFindScroll, 1, 1);
+	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit, pClient, pData->pFindScroll, NULL);
+	for ( size_t i = 0; parts[i] != &pData->pFindScroll && iRet == XUI_OK; ++i )
+		iRet = xuiInternalWidgetInsertPart(pTextEdit, pBody, *parts[i], NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayoutCompleteCallback(pClient, __xuiTextEditFindWindowLayoutComplete, pTextEdit);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetUpdateCallback(pData->pFindWindow, __xuiTextEditFindWindowUpdate, pTextEdit);
 	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pTextEdit,pRoot,pData->pFindWindow,NULL);
-	if ( iRet != XUI_OK ) return iRet;
+	if ( iRet != XUI_OK ) goto rollback;
 	pData->pFindFontOverride = pFont;
-	(void)xuiWidgetSetRect(pData->pFindWindow, (xui_rect_t){32.0f, 32.0f, 560.0f, 150.0f});
-	__xuiTextEditFindWindowApplyLanguage(pTextEdit, pData);
-	return __xuiTextEditFindWindowLayout(pTextEdit, 0);
+	return XUI_OK;
+
+rollback: {
+		xerror* pError = xrtTakeError();
+		for ( size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i ) {
+			(void)xuiInternalWidgetDestroyPart(pTextEdit, *parts[i]);
+			*parts[i] = NULL;
+		}
+		xrtSetErrorTake(pError);
+		return iRet;
+	}
 }
 
 static int __xuiTextEditOpenFindWindow(xui_widget pWidget, int bReplace)
@@ -5564,7 +5686,12 @@ static int __xuiTextEditOpenFindWindow(xui_widget pWidget, int bReplace)
 		iRet = __xuiTextEditFindWindowSyncFont(pData);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	pData->bFindWindowReplace = bReplace ? 1 : 0;
+	bReplace = bReplace != 0;
+	if ( !pData->bFindLayoutValid || pData->bFindWindowReplace != bReplace ||
+	     pData->iFindLanguageRevision != xuiGetLanguageRevision(xuiWidgetGetContext(pWidget)) ) {
+		pData->bFindWindowReplace = bReplace;
+		__xuiTextEditFindWindowApplyLanguage(pWidget, pData);
+	}
 	__xuiTextEditSelectionRange(pData, &iStart, &iEnd);
 	pData->iFindRangeStart = 0;
 	pData->iFindRangeEnd = 0;
@@ -5588,13 +5715,16 @@ static int __xuiTextEditOpenFindWindow(xui_widget pWidget, int bReplace)
 	if ( pData->pSelectionCheck != NULL ) {
 		(void)xuiCheckBoxSetChecked(pData->pSelectionCheck, (iEnd > iStart && (pData->iFindFlags & XUI_FIND_SELECTION) != 0));
 	}
-	__xuiTextEditFindWindowApplyLanguage(pWidget, pData);
-	(void)__xuiTextEditFindWindowLayout(pWidget, bReplace);
-	tOwner = xuiWidgetGetWorldRect(pWidget);
-	tWindow = xuiWidgetGetRect(pData->pFindWindow);
-	tWindow.fX = tOwner.fX + 16.0f;
-	tWindow.fY = tOwner.fY + 16.0f;
-	(void)xuiWidgetSetRect(pData->pFindWindow, tWindow);
+	if ( !xuiWindowIsOpen(pData->pFindWindow) ) {
+		tOwner = xuiWidgetGetWorldRect(pWidget);
+		tWindow = xuiWidgetGetRect(pData->pFindWindow);
+		tWindow.fX = tOwner.fX + 16;
+		tWindow.fY = tOwner.fY + 16;
+		(void)xuiWidgetSetRect(pData->pFindWindow, tWindow);
+		pData->bFindLayoutValid = 0;
+	}
+	iRet = __xuiTextEditFindWindowLayout(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiWindowSetOpen(pData->pFindWindow, 1);
 	(void)xuiWindowBringToFront(pData->pFindWindow);
 	(void)xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pData->pFindInput);
