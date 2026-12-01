@@ -216,6 +216,7 @@ typedef struct xui_code_edit_data_t {
 	int bInputDispatch;
 	xui_widget pAssistPopup;
 	xui_widget pAssistContent;
+	xui_font pAssistPaintFont;
 	uint32_t arrAssistColors[3];
 	int iAssistKind;
 	bool bPointerHoverEnabled;
@@ -251,6 +252,7 @@ typedef struct xui_code_edit_data_t {
 	uint32_t iMaxLineLengthVersion;
 	int iMaxLineLengthTabColumns;
 	int iCachedMaxLineLength;
+	xui_font pMaxLineLengthFont;
 	xui_code_edit_line_layout_t* pLineLayouts;
 	int iLineLayoutCount;
 	int iLineLayoutCapacity;
@@ -1230,6 +1232,16 @@ static void __xuiCodeEditVisibleByteRange(xui_proxy pProxy, xui_font pFont,
 	if ( iEnd < iStart ) iEnd = iStart;
 	if ( pStart != NULL ) *pStart = iStart;
 	if ( pEnd != NULL ) *pEnd = iEnd;
+}
+
+static void __xuiCodeEditSyncWidthFont(xui_code_edit_data_t* pData, xui_font pFont)
+{
+	if ( pData->pMaxLineLengthFont == pFont ) return;
+	pData->pMaxLineLengthFont = pFont;
+	/* Observed shaped widths are stored in units of the previous font's M. */
+	pData->iMaxLineLengthVersion = 0;
+	pData->iMaxLineLengthTabColumns = 0;
+	pData->iCachedMaxLineLength = 0;
 }
 
 static int __xuiCodeEditMaxLineLength(xui_code_edit_data_t* pData)
@@ -3032,13 +3044,16 @@ static int __xuiCodeEditQueryCursor(xui_widget pWidget, int iX, int iY, void* pU
 	return XUI_CURSOR_IBEAM;
 }
 
-static void __xuiCodeEditSyncAssistColors(xui_widget pWidget, xui_code_edit_data_t* pData)
+static void __xuiCodeEditSyncAssistPaint(xui_widget pWidget, xui_code_edit_data_t* pData)
 {
 	uint32_t arrColors[3];
+	xui_font pFont = __xuiCodeEditResolveFont(pWidget, pData);
 	arrColors[0] = __xuiCodeEditColor(pWidget, "codeedit.assist.active_color", XUI_COLOR_RGBA(219,234,254,255));
 	arrColors[1] = __xuiCodeEditColor(pWidget, "codeedit.assist.text.color", XUI_COLOR_RGBA(15,23,42,255));
 	arrColors[2] = __xuiCodeEditColor(pWidget, "codeedit.assist.documentation.color", XUI_COLOR_RGBA(71,85,105,255));
-	if ( memcmp(arrColors, pData->arrAssistColors, sizeof(arrColors)) == 0 ) return;
+	if ( pData->pAssistPaintFont == pFont &&
+	     memcmp(arrColors, pData->arrAssistColors, sizeof(arrColors)) == 0 ) return;
+	pData->pAssistPaintFont = pFont;
 	memcpy(pData->arrAssistColors, arrColors, sizeof(arrColors));
 	/* The assist content lives in the overlay tree, outside the editor's cache. */
 	if ( pData->pAssistContent != NULL )
@@ -3066,7 +3081,7 @@ static int __xuiCodeEditAssistCacheRender(xui_widget pWidget, xui_draw_context p
 	if ( pWidget == NULL || pDraw == NULL || pData == NULL || pData->sAssistLabel == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiCodeEditSyncAssistColors(pCodeEdit, pData);
+	__xuiCodeEditSyncAssistPaint(pCodeEdit, pData);
 	pContext = xuiWidgetGetContext(pCodeEdit);
 	pProxy = xuiInternalContextGetProxy(pContext);
 	pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(pContext);
@@ -3433,6 +3448,7 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 		fContentHeight = tRect.fH;
 		pData->fScrollX = 0.0f;
 	} else {
+		__xuiCodeEditSyncWidthFont(pData, __xuiCodeEditResolveFont(pWidget, pData));
 		(void)__xuiCodeEditMaxLineLength(pData);
 		__xuiCodeEditObserveVisibleLineLengths(pWidget, pData,
 			fColumnWidth, fLineHeight,
@@ -7276,7 +7292,7 @@ static int __xuiCodeEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 	pContext = xuiWidgetGetContext(pWidget);
 	pProxy = xuiInternalContextGetProxy(pContext);
 	if ( pProxy == NULL ) return XUI_OK;
-	__xuiCodeEditSyncAssistColors(pWidget, pData);
+	__xuiCodeEditSyncAssistPaint(pWidget, pData);
 	(void)__xuiCodeEditSyncBracketMatch(pData, NULL);
 	iRet = __xuiCodeEditUpdateScrollModel(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
@@ -7788,6 +7804,7 @@ XUI_API xui_widget_type xuiCodeEditGetType(xui_context pContext)
 	    static const size_t fontOffsets[]={offsetof(xui_code_edit_data_t,pFont)};
     pType->onTraceOwnership=__xuiCodeEditTraceOwnership;pType->onDestroyReady=__xuiCodeEditDestroyReady;pType->onDestroyPrepare=__xuiCodeEditDestroyPrepare;
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     return pType;
 }
 
@@ -10398,7 +10415,7 @@ static int __xuiCodeEditUpdate(xui_widget pWidget, float fDelta, void* pUser)
 	(void)pUser;
 	pData = __xuiCodeEditGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiCodeEditSyncAssistColors(pWidget, pData);
+	__xuiCodeEditSyncAssistPaint(pWidget, pData);
 	iVersion = xuiCodeDocumentGetVersion(pData->pDocument);
 	memset(&tSelection, 0, sizeof(tSelection));
 	bSelectionChanged = xuiCodeSelectionGetState(pData->pSelection, &tSelection) == XUI_OK &&
@@ -10656,6 +10673,7 @@ XUI_API int xuiCodeEditEnsureCaretVisible(xui_widget pWidget)
 	pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(pContext);
 	fColumnWidth = __xuiCodeEditColumnWidth(pWidget, pData);
 	if ( !pData->bWordWrap ) {
+		__xuiCodeEditSyncWidthFont(pData, pFont);
 		pLayout = __xuiCodeEditLineLayoutEnsure(pProxy, pFont, pData,
 			sText, iEnd - iStart, fColumnWidth);
 		if ( pLayout != NULL && fColumnWidth > 0.0f ) {
