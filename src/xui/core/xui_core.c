@@ -2564,6 +2564,8 @@ XUI_API int xuiSetTheme(xui_context pContext, const xui_theme_t* pTheme)
                 pContext->tTheme=theme;
                 xuiInternalStylePublishScalarTokens(pContext,tokens,count);
                 published=true;
+                if(fontUpdate.previous!=fontUpdate.current)
+                    status=xuiInternalWidgetInvalidateDefaultFont(pContext);
             }
             status=xuiInternalStyleEndOutcome(pContext,status);
         }
@@ -2644,7 +2646,8 @@ XUI_API int xuiSetDefaultFont(xui_context pContext, xui_font pFont)
     if(result!=XUI_OK)return result;
 	pContext->tTheme.pFont = pFont;
 	xuiInternalContextBumpGeneration(pContext);
-	return xuiInternalFontSlotEnd(&update,true,XUI_OK);
+	if ( update.previous != update.current ) result = xuiInternalWidgetInvalidateDefaultFont(pContext);
+	return xuiInternalFontSlotEnd(&update,true,result);
 }
 
 XUI_API xui_font xuiGetDefaultFont(xui_context pContext)

@@ -758,6 +758,8 @@ struct xui_widget_type_t {
 	int bStylePropertiesReady;
 	xui_lifetime_link_t* pLifetimeLinks;
 	xui_callback_owner_t tCallbackOwner;
+	/* One-based index into pFontOffsets; NULL in that slot inherits the context. */
+	size_t iDefaultFontSlot;
 };
 
 typedef struct xui_internal_edit_adapter_t {
@@ -1148,6 +1150,7 @@ void xuiInternalCaretBlinkReset(xui_context pContext);
 int xuiInternalCaretBlinkVisible(xui_widget pWidget);
 int xuiInternalContextInvalidateRect(xui_context pContext, xui_rect_i_t tRect);
 int xuiInternalContextInvalidateAll(xui_context pContext);
+int xuiInternalWidgetInvalidateDefaultFont(xui_context pContext);
 void xuiInternalContextBumpGeneration(xui_context pContext);
 void xuiInternalReportError(xui_context pContext, xui_widget pWidget, int iCode, int iStage,
 	int bRecoverable, const char* sOperation, const char* sMessage);

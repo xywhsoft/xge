@@ -896,7 +896,6 @@ static int __xuiCheckBoxInit(xui_widget pWidget, void* pTypeData, const void* pC
 {
 	xui_checkbox_data_t* pData;
 	const xui_checkbox_desc_t* pDesc;
-	xui_context pContext;
 	xui_thickness_t tPadding;
 	int iRet;
 
@@ -906,8 +905,7 @@ static int __xuiCheckBoxInit(xui_widget pWidget, void* pTypeData, const void* pC
 	if ( (pWidget == NULL) || (pData == NULL) || !__xuiCheckBoxDescValid(pDesc) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	pData->iTextColor = (pDesc != NULL && pDesc->iTextColor != 0) ? pDesc->iTextColor : XUI_COLOR_RGBA(31, 41, 55, 255);
 	pData->iDisabledTextColor = (pDesc != NULL && pDesc->iDisabledTextColor != 0) ? pDesc->iDisabledTextColor : XUI_COLOR_RGBA(156, 163, 175, 255);
 	pData->iTextFlags = ((pDesc != NULL && pDesc->iTextFlags != 0) ? pDesc->iTextFlags : (XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE)) | XUI_TEXT_CLIP;
@@ -1104,6 +1102,7 @@ XUI_API xui_widget_type xuiCheckBoxGetType(xui_context pContext)
 	pType->pAccessibleAdapter = &g_xuiCheckBoxAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_checkbox_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
 
 	    static const size_t surfaceOffsets[]={offsetof(xui_checkbox_data_t,pUncheckedSurface),offsetof(xui_checkbox_data_t,pCheckedSurface),offsetof(xui_checkbox_data_t,pMixedSurface)};
     pType->pSurfaceOffsets=surfaceOffsets;pType->iSurfaceSlotCount=sizeof(surfaceOffsets)/sizeof(surfaceOffsets[0]);
@@ -1224,7 +1223,8 @@ XUI_API xui_font xuiCheckBoxGetFont(xui_widget pWidget)
 	xui_checkbox_data_t* pData;
 
 	pData = __xuiCheckBoxGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	if ( pData == NULL ) return NULL;
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 XUI_API int xuiCheckBoxSetTextFlags(xui_widget pWidget, uint32_t iTextFlags)

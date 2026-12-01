@@ -2955,6 +2955,24 @@ static int __xuiStyleCommitChange(xui_context pContext)
 
 static xui_font __xuiTypeFont(xui_widget widget,xui_widget_type type,size_t index)
 {return *(xui_font*)((char*)widget->pTypeData+type->pFontOffsets[index]);}
+
+int xuiInternalWidgetInvalidateDefaultFont(xui_context pContext)
+{
+	const uint32_t iFlags = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	int bHasAttached = 0;
+	for ( xui_widget pWidget = pContext->pAllWidgets; pWidget != NULL; pWidget = pWidget->pContextNext ) {
+		if ( !__xuiWidgetValid(pWidget) || !pWidget->bTypeInitialized ) continue;
+		for ( xui_widget_type pType = pWidget->pType; pType != NULL; pType = pType->pParent ) {
+			if ( pType->iDefaultFontSlot == 0 || __xuiTypeFont(pWidget, pType, pType->iDefaultFontSlot - 1) != NULL )
+				continue;
+			__xuiWidgetMarkDirtyOnly(pWidget, iFlags);
+			if ( !bHasAttached ) bHasAttached = __xuiWidgetIsAttached(pWidget);
+			break;
+		}
+	}
+	return bHasAttached ? xuiInternalContextInvalidateAll(pContext) : XUI_OK;
+}
+
 static xui_surface __xuiTypeSurface(xui_widget widget,xui_widget_type type,size_t index)
 {return *(xui_surface*)((char*)widget->pTypeData+type->pSurfaceOffsets[index]);}
 typedef struct xui_type_resource_view_t {

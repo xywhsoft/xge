@@ -433,7 +433,7 @@ static int __xuiLabelInit(xui_widget pWidget, void* pTypeData, const void* pCrea
 	memset(&tTheme, 0, sizeof(tTheme));
 	tTheme.iSize = sizeof(tTheme);
 	(void)xuiGetTheme(pContext, &tTheme);
-	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	pData->iTextColor = (pDesc != NULL && pDesc->iTextColor != 0) ? pDesc->iTextColor : tTheme.iTextColor;
 	pData->iDisabledTextColor = (pDesc != NULL && pDesc->iDisabledTextColor != 0) ? pDesc->iDisabledTextColor : tTheme.iStateDisabledColor;
 	pData->iTextFlags = ((pDesc != NULL && pDesc->iTextFlags != 0) ? pDesc->iTextFlags : (XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP)) | XUI_TEXT_CLIP;
@@ -590,6 +590,7 @@ XUI_API xui_widget_type xuiLabelGetType(xui_context pContext)
 	pType->pAccessibleAdapter = &g_xuiLabelAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_label_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     pType->onTraceOwnership=__xuiLabelTrace;pType->onDestroyReady=__xuiLabelReady;pType->onDestroyPrepare=__xuiLabelPrepare;
     return pType;
 }
@@ -681,7 +682,8 @@ XUI_API xui_font xuiLabelGetFont(xui_widget pWidget)
 	xui_label_data_t* pData;
 
 	pData = __xuiLabelGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	if ( pData == NULL ) return NULL;
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 XUI_API int xuiLabelSetTextColor(xui_widget pWidget, uint32_t iColor)

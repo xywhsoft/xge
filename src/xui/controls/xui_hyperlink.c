@@ -726,7 +726,7 @@ static int __xuiHyperlinkInit(xui_widget pWidget, void* pTypeData, const void* p
 	memset(&tTheme, 0, sizeof(tTheme));
 	tTheme.iSize = sizeof(tTheme);
 	(void)xuiGetTheme(pContext, &tTheme);
-	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	pData->iTextColor = (pDesc != NULL && pDesc->iTextColor != 0) ? pDesc->iTextColor : tTheme.iAccentColor;
 	pData->iHoverTextColor = (pDesc != NULL && pDesc->iHoverTextColor != 0) ? pDesc->iHoverTextColor : XUI_COLOR_RGBA(28, 110, 214, 255);
 	pData->iActiveTextColor = (pDesc != NULL && pDesc->iActiveTextColor != 0) ? pDesc->iActiveTextColor : XUI_COLOR_RGBA(16, 78, 172, 255);
@@ -893,6 +893,7 @@ XUI_API xui_widget_type xuiHyperlinkGetType(xui_context pContext)
 	pType->pAccessibleAdapter = &g_xuiHyperlinkAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_hyperlink_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     pType->onTraceOwnership=__xuiHyperlinkTrace;pType->onDestroyReady=__xuiHyperlinkReady;pType->onDestroyPrepare=__xuiHyperlinkPrepare;
     return pType;
 }
@@ -996,7 +997,8 @@ XUI_API xui_font xuiHyperlinkGetFont(xui_widget pWidget)
 	xui_hyperlink_data_t* pData;
 
 	pData = __xuiHyperlinkGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	if ( pData == NULL ) return NULL;
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 static int __xuiHyperlinkSetOneColor(xui_widget pWidget, uint32_t* pSlot, uint32_t iColor)

@@ -1137,7 +1137,6 @@ static int __xuiToggleInit(xui_widget pWidget, void* pTypeData, const void* pCre
 {
 	xui_toggle_data_t* pData;
 	const xui_toggle_desc_t* pDesc;
-	xui_context pContext;
 	xui_thickness_t tPadding;
 	int iRet;
 
@@ -1147,8 +1146,7 @@ static int __xuiToggleInit(xui_widget pWidget, void* pTypeData, const void* pCre
 	if ( (pWidget == NULL) || (pData == NULL) || !__xuiToggleDescValid(pDesc) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	pData->iTextColor = (pDesc != NULL && pDesc->iTextColor != 0) ? pDesc->iTextColor : XUI_COLOR_RGBA(31, 41, 55, 255);
 	pData->iDisabledTextColor = (pDesc != NULL && pDesc->iDisabledTextColor != 0) ? pDesc->iDisabledTextColor : XUI_COLOR_RGBA(156, 163, 175, 255);
 	pData->iUncheckedTextColor = (pDesc != NULL && pDesc->iUncheckedTextColor != 0) ? pDesc->iUncheckedTextColor : XUI_COLOR_RGBA(112, 126, 140, 255);
@@ -1358,6 +1356,7 @@ XUI_API xui_widget_type xuiToggleGetType(xui_context pContext)
 	pType->pAccessibleAdapter = &g_xuiToggleAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_toggle_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
 
 	    static const size_t surfaceOffsets[]={offsetof(xui_toggle_data_t,pUncheckedSurface),offsetof(xui_toggle_data_t,pCheckedSurface)};
     pType->pSurfaceOffsets=surfaceOffsets;pType->iSurfaceSlotCount=sizeof(surfaceOffsets)/sizeof(surfaceOffsets[0]);
@@ -1525,7 +1524,8 @@ XUI_API int xuiToggleSetFont(xui_widget pWidget, xui_font pFont)
 XUI_API xui_font xuiToggleGetFont(xui_widget pWidget)
 {
 	xui_toggle_data_t* pData = __xuiToggleGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	if ( pData == NULL ) return NULL;
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 XUI_API int xuiToggleSetTextFlags(xui_widget pWidget, uint32_t iTextFlags)

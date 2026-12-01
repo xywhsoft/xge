@@ -1363,7 +1363,7 @@ static int __xuiButtonInit(xui_widget pWidget, void* pTypeData, const void* pCre
 	tTheme.iSize = sizeof(tTheme);
 	(void)xuiGetTheme(pContext, &tTheme);
 	__xuiButtonApplyThemeDefaults(pData, &tTheme, pDesc);
-	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	pData->iTextColor = (pDesc != NULL && pDesc->iTextColor != 0) ? pDesc->iTextColor : tTheme.iTextColor;
 	pData->iDisabledTextColor = (pDesc != NULL && pDesc->iDisabledTextColor != 0) ? pDesc->iDisabledTextColor : __xuiButtonColorWithAlpha(tTheme.iTextColor, 128);
 	pData->iTextFlags = ((pDesc != NULL && pDesc->iTextFlags != 0) ? pDesc->iTextFlags : (XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE)) | XUI_TEXT_CLIP;
@@ -1544,6 +1544,7 @@ XUI_API xui_widget_type xuiButtonGetType(xui_context pContext)
 	pType->pAccessibleAdapter = &g_xuiButtonAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_button_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
 
 	    static const size_t surfaceOffsets[]={offsetof(xui_button_data_t,pIconSurface),offsetof(xui_button_data_t,pBadgeSurface),offsetof(xui_button_data_t,arrPatch[0].pSurface),offsetof(xui_button_data_t,arrPatch[1].pSurface),offsetof(xui_button_data_t,arrPatch[2].pSurface),offsetof(xui_button_data_t,arrPatch[3].pSurface),offsetof(xui_button_data_t,arrPatch[4].pSurface),offsetof(xui_button_data_t,arrPatch[5].pSurface)};
     _Static_assert(XUI_BUTTON_VISUAL_COUNT==6,"Update Button Surface ownership slots");
@@ -1670,7 +1671,8 @@ XUI_API xui_font xuiButtonGetFont(xui_widget pWidget)
 	xui_button_data_t* pData;
 
 	pData = __xuiButtonGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	if ( pData == NULL ) return NULL;
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 XUI_API int xuiButtonSetTextFlags(xui_widget pWidget, uint32_t iTextFlags)
