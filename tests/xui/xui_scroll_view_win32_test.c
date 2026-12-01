@@ -146,6 +146,75 @@ static void native_axes_and_capture(void)
 	offsets("clipped bar cannot capture", 0, 60, 60, 60);
 }
 
+static void native_partial_thumb(int is_vertical)
+{
+	xui_widget bar = is_vertical ? vertical : horizontal;
+	float ox = is_vertical ? 60 : 20;
+	float oy = is_vertical ? 20 : 60;
+	for (int already_focused = 0; already_focused <= 1; ++already_focused) {
+		OK(xuiScrollViewSetOffset(outer, 60, 60));
+		OK(xuiScrollViewSetOffset(inner, 60, 60));
+		OK(xuiSetFocusWidget(ui, already_focused ? bar : first));
+		pump();
+		OK(xuiScrollViewSetOffset(outer, ox, oy));
+		xui_rect_t thumb = xuiScrollBarGetThumbRect(bar);
+		xui_rect_t bounds = xuiWidgetGetWorldRect(bar);
+		xui_rect_t view = xuiWidgetGetWorldRect(xuiScrollViewGetViewportWidget(outer));
+		CHECK(is_vertical ? bounds.fY + bounds.fH > view.fY + view.fH :
+			bounds.fX + bounds.fW > view.fX + view.fW);
+		POINT at = local_point(bar, thumb.fX + thumb.fW / 2, thumb.fY + thumb.fH / 2);
+		CHECK(xuiHitTest(ui, at.x, at.y, XUI_WIDGET_HIT_DEFAULT) == bar);
+		CHECK(xuiGetFocusWidget(ui) == (already_focused ? bar : first));
+		printf("Partial %s thumb: already focused=%d, press=(%ld,%ld)\n",
+			is_vertical ? "vertical" : "horizontal", already_focused, at.x, at.y);
+		mouse(WM_LBUTTONDOWN, MK_LBUTTON, at);
+		CHECK(xuiGetFocusWidget(ui) == bar);
+		CHECK(xuiGetPointerCapture(ui) == bar && GetCapture() == window);
+		CHECK(xuiScrollBarGetActivePart(bar) == XUI_SCROLLBAR_PART_THUMB);
+		offsets("partial thumb down preserves offsets", ox, oy, 60, 60);
+		mouse(WM_LBUTTONUP, 0, at);
+		CHECK(!xuiGetPointerCapture(ui) && GetCapture() == NULL);
+		offsets("stationary thumb up preserves offsets", ox, oy, 60, 60);
+	}
+
+	OK(xuiSetFocusWidget(ui, first));
+	pump();
+	xui_rect_t thumb = xuiScrollBarGetThumbRect(bar);
+	POINT at = local_point(bar, thumb.fX + thumb.fW / 2, thumb.fY + thumb.fH / 2);
+	mouse(WM_LBUTTONDOWN, MK_LBUTTON, at);
+	if (is_vertical) at.y += 8;
+	else at.x += 8;
+	mouse(WM_MOUSEMOVE, MK_LBUTTON, at);
+	float first_x, first_y, drag_x, drag_y;
+	OK(xuiScrollViewGetOffset(inner, &first_x, &first_y));
+	CHECK(is_vertical ? first_y > 60 && first_x == 60 : first_x > 60 && first_y == 60);
+	CHECK(xuiScrollBarGetActivePart(bar) == XUI_SCROLLBAR_PART_THUMB);
+	mouse(WM_LBUTTONUP, 0, at);
+	CHECK(!xuiGetPointerCapture(ui) && GetCapture() == NULL);
+	offsets("partial thumb drag keeps outer position", ox, oy, first_x, first_y);
+
+	OK(xuiScrollViewSetOffset(inner, 60, 60));
+	OK(xuiSetFocusWidget(ui, first));
+	pump();
+	thumb = xuiScrollBarGetThumbRect(bar);
+	at = local_point(bar, is_vertical ? thumb.fX + thumb.fW / 2 : thumb.fX + thumb.fW + 5,
+		is_vertical ? thumb.fY + thumb.fH + 5 : thumb.fY + thumb.fH / 2);
+	CHECK(xuiHitTest(ui, at.x, at.y, XUI_WIDGET_HIT_DEFAULT) == bar);
+	mouse(WM_LBUTTONDOWN, MK_LBUTTON, at);
+	CHECK(xuiScrollBarGetActivePart(bar) != XUI_SCROLLBAR_PART_THUMB);
+	OK(xuiScrollViewGetOffset(inner, &drag_x, &drag_y));
+	CHECK(is_vertical ? drag_y == 148 && drag_x == 60 : drag_x == 168 && drag_y == 60);
+	mouse(WM_LBUTTONUP, 0, at);
+	offsets("track click still pages", ox, oy, drag_x, drag_y);
+
+	OK(xuiSetFocusWidget(ui, first));
+	pump();
+	OK(xuiSetFocusWidget(ui, bar));
+	pump();
+	offsets("programmatic focus still reveals the bar", is_vertical ? 60 : 48,
+		is_vertical ? 48 : 60, drag_x, drag_y);
+}
+
 static void native_focus(void)
 {
 	OK(xuiScrollViewSetOffset(outer, 0, 0));
@@ -244,6 +313,8 @@ static int frame(void* user)
 	ran = 1;
 	pump();
 	native_axes_and_capture();
+	native_partial_thumb(0);
+	native_partial_thumb(1);
 	native_focus();
 done:
 	if (ui) xuiDestroy(ui);

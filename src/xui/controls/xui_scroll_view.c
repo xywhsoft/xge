@@ -304,6 +304,8 @@ static int __xuiScrollViewFocus(xui_widget pWidget, const xui_event_t* pEvent, v
 	xui_widget pChild = pEvent->pTarget;
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	xui_rect_t tRect;
+	/* The press already hit visible content. Moving it before pointer-down would change its meaning. */
+	if ( pEvent->iFlags & XUI_INTERNAL_EVENT_FOCUS_POINTER ) return XUI_OK;
 	if ( pEvent->iPhase != XUI_EVENT_PHASE_BUBBLE || !xuiInternalWidgetIsValid(pChild) ||
 	     xuiGetFocusWidget(pContext) != pChild ||
 	     !__xuiScrollViewChildRect(pData->pContent, pChild, 1, &tRect) )

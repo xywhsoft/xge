@@ -16,6 +16,7 @@ typedef struct xui_input_focus_item_t {
 } xui_input_focus_item_t;
 
 static int __xuiInputDispatchEventWithFlags(xui_context pContext, const xui_event_t* pEvent, int* pFlags);
+static int __xuiInputSetFocusWidget(xui_context pContext, xui_widget pWidget, uint32_t iFlags);
 
 static int __xuiInputFloatValid(float fValue)
 {
@@ -1624,7 +1625,7 @@ static int __xuiInputPointerDownCurrent(xui_context pContext, int fX, int fY, in
 	     ) {
 		pFocusWidget = __xuiInputFindFocusable(pHitWidget);
 		__xuiInputPointerStateStore(pContext, pState);
-		iRet = xuiSetFocusWidget(pContext, pFocusWidget);
+		iRet = __xuiInputSetFocusWidget(pContext, pFocusWidget, XUI_INTERNAL_EVENT_FOCUS_POINTER);
 		if ( iRet != XUI_OK || xuiInternalContextDestroyPending(pContext) ) return iRet;
 		__xuiInputPointerStateLoad(pContext, pState);
 	}
@@ -3075,7 +3076,7 @@ XUI_API int xuiFocusNext(xui_context pContext, int iForward)
 	return iRet;
 }
 
-static int __xuiSetFocusWidgetOperation(xui_context pContext, xui_widget pWidget)
+static int __xuiSetFocusWidgetOperation(xui_context pContext, xui_widget pWidget, uint32_t iFlags)
 {
 	xui_widget pOldWidget;
 	xui_event_t tEvent;
@@ -3127,6 +3128,7 @@ static int __xuiSetFocusWidgetOperation(xui_context pContext, xui_widget pWidget
 			return iRet;
 		}
 		__xuiInputInitEvent(&tEvent, XUI_EVENT_FOCUS, pWidget, pOldWidget, pContext);
+		tEvent.iFlags |= iFlags;
 		iRet = __xuiInputPushEvent(pContext, &tEvent);
 		if ( iRet != XUI_OK ) {
 			return iRet;
@@ -3135,13 +3137,18 @@ static int __xuiSetFocusWidgetOperation(xui_context pContext, xui_widget pWidget
 	return XUI_OK;
 }
 
-XUI_API int xuiSetFocusWidget(xui_context pContext, xui_widget pWidget)
+static int __xuiInputSetFocusWidget(xui_context pContext, xui_widget pWidget, uint32_t iFlags)
 {
 	int iRet;
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiSetFocusWidgetOperation(pContext, pWidget);
+	iRet = __xuiSetFocusWidgetOperation(pContext, pWidget, iFlags);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
+}
+
+XUI_API int xuiSetFocusWidget(xui_context pContext, xui_widget pWidget)
+{
+	return __xuiInputSetFocusWidget(pContext, pWidget, 0);
 }
 
 static int __xuiInputReserveHotkeys(xui_context pContext, int iCapacity)

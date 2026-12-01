@@ -1159,6 +1159,7 @@ void xuiInternalReportError(xui_context pContext, xui_widget pWidget, int iCode,
 	int bRecoverable, const char* sOperation, const char* sMessage);
 void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget);
 #define XUI_INTERNAL_EVENT_KEY_REPEAT 0x01000000u
+#define XUI_INTERNAL_EVENT_FOCUS_POINTER 0x02000000u
 int xuiInternalInputNativeKeyDown(xui_context pContext, int iKey, uint32_t iModifiers,
 	int bRepeat, uint32_t* pResult);
 int xuiInternalInputCancelSubtree(xui_context pContext, xui_widget pWidget);
