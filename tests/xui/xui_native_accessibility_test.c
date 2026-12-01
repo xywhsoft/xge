@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <oleauto.h>
 #include <uiautomation.h>
+#include "xge.h"
 #include "xui_document_ui.h"
 #include "../src/xui/accessibility/xui_native_accessibility_internal.h"
 #include "xui_test_proxy.h"
@@ -12,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"UIA line %d: %s\n",__LINE__,#c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr,"UIA line %d: HRESULT %08lx: %s\n",__LINE__,(unsigned long)hr_,#c); ExitProcess(1); } } while (0)
@@ -107,7 +109,7 @@ static PROPERTYID scroll_event_ids[SCROLL_PROPERTY_COUNT]={
 typedef struct uia_event_probe {
     IUIAutomationEventHandler event;
     IUIAutomationPropertyChangedEventHandler property;
-    LONG refs,selection_events,range_events,expand_events,radio_selected,radio_removed;
+    LONG refs,selection_events,range_events,range_bad_type,expand_events,radio_selected,radio_removed;
     LONG64 range_latest;
     LONG radio_property_on,radio_property_off,progress_text_events,progress_range_events;
     LONG progress_value_events,progress_value_payload;
@@ -151,11 +153,13 @@ static HRESULT STDMETHODCALLTYPE property_probe_event(IUIAutomationPropertyChang
     IUIAutomationElement* sender,PROPERTYID property_id,VARIANT new_value)
 {
     uia_event_probe* probe=EVENT_PROBE(IUIAutomationPropertyChangedEventHandler,property,value);(void)sender;
-    if(property_id==UIA_RangeValueValuePropertyId && new_value.vt==VT_R8) {
-        LONG64 bits;
-        memcpy(&bits,&new_value.dblVal,sizeof(bits));
-        InterlockedExchange64(&probe->range_latest,bits);
-        InterlockedIncrement(&probe->range_events);
+    if(property_id==UIA_RangeValueValuePropertyId) {
+        if(new_value.vt==VT_R8) {
+            LONG64 bits;
+            memcpy(&bits,&new_value.dblVal,sizeof(bits));
+            InterlockedExchange64(&probe->range_latest,bits);
+            InterlockedIncrement(&probe->range_events);
+        } else InterlockedIncrement(&probe->range_bad_type);
     }
     if(property_id==UIA_RangeValueValuePropertyId && new_value.vt==VT_R8 && new_value.dblVal==60.0)
         InterlockedIncrement(&probe->progress_range_events);
@@ -2370,11 +2374,298 @@ static DWORD WINAPI rebind_thread(void* user)
     DestroyWindow(window);
     return result==XUI_OK?0:1;
 }
+
+enum { BAR_CREATE=WM_APP+1, BAR_CENTER, BAR_SNAPSHOT, BAR_MOUSE, BAR_DESTROY };
+typedef struct native_bar_probe {
+    HDESK desktop;
+    HWND window,server;
+    HANDLE worker;
+    xui_context context;
+    xui_widget holder,bar;
+    int changes;
+    float last;
+} native_bar_probe;
+typedef struct native_bar_state {
+    HWND win_capture;
+    int xui_capture,active_part,changes;
+    float value,last;
+} native_bar_state;
+typedef struct native_bar_mouse_command {
+    UINT message;
+    POINT point;
+    native_bar_state state;
+} native_bar_mouse_command;
+
+static void native_bar_changed(xui_widget widget,float value,void* user)
+{
+    native_bar_probe* p=user;
+    CHECK(widget==p->bar && xuiScrollBarGetValue(widget)==value);
+    ++p->changes;
+    p->last=value;
+}
+
+static void native_bar_read_state(native_bar_probe* p,native_bar_state* state,int pump)
+{
+    if(pump) {
+        CHECK(xuiProxyXgePumpInput(p->context)==XUI_OK);
+        CHECK(xuiDispatchPendingEvents(p->context)==XUI_OK);
+        CHECK(xuiUpdate(p->context,0)==XUI_OK);
+    }
+    CHECK(!xuiGetPointerCapture(p->context) || xuiGetPointerCapture(p->context)==p->bar);
+    *state=(native_bar_state){GetCapture(),xuiGetPointerCapture(p->context)==p->bar,
+        xuiScrollBarGetActivePart(p->bar),p->changes,xuiScrollBarGetValue(p->bar),p->last};
+}
+
+/* Commands and capture observations run on the XGE window's owning STA. */
+static LRESULT CALLBACK native_bar_server(HWND window,UINT message,WPARAM wp,LPARAM lp)
+{
+    native_bar_probe* p=(native_bar_probe*)GetWindowLongPtrW(window,GWLP_USERDATA);
+    if(p) switch(message) {
+    case BAR_CREATE: {
+        const xui_scrollbar_desc_t desc={.iSize=sizeof(desc),.fMax=100,.fPage=100,.fValue=40,
+            .fSmallStep=5,.fLargeStep=25,.iOrientation=(int)wp,.iButtonMode=XUI_SCROLLBAR_BUTTONS_OFF};
+        const xui_rect_t rect=wp==XUI_ORIENTATION_VERTICAL ? (xui_rect_t){10,10,20,200} : (xui_rect_t){10,10,200,20};
+        p->changes=0;p->last=0;
+        CHECK(xuiScrollBarCreate(p->context,&p->bar,&desc)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(p->bar,"Standalone scrollbar")==XUI_OK);
+        CHECK(xuiWidgetAddChild(p->holder,p->bar)==XUI_OK);
+        CHECK(xuiWidgetSetRect(p->bar,rect)==XUI_OK);
+        CHECK(xuiScrollBarSetChange(p->bar,native_bar_changed,p)==XUI_OK);
+        CHECK(xuiLayout(p->context)==XUI_OK);
+        return xuiUpdate(p->context,0);
+    }
+    case BAR_CENTER: {
+        POINT* point=(POINT*)lp;
+        xui_rect_t world=xuiWidgetGetWorldRect(p->bar),thumb=xuiScrollBarGetThumbRect(p->bar);
+        *point=(POINT){(LONG)(world.fX+thumb.fX+thumb.fW/2),(LONG)(world.fY+thumb.fY+thumb.fH/2)};
+        return XUI_OK;
+    }
+    case BAR_SNAPSHOT:
+        native_bar_read_state(p,(native_bar_state*)lp,(int)wp);
+        return XUI_OK;
+    case BAR_MOUSE: {
+        native_bar_mouse_command* command=(native_bar_mouse_command*)lp;
+        SendMessageW(p->window,command->message,command->message==WM_LBUTTONUP?0:MK_LBUTTON,
+            MAKELPARAM(command->point.x,command->point.y));
+        native_bar_read_state(p,&command->state,1);
+        return XUI_OK;
+    }
+    case BAR_DESTROY:
+        CHECK(xuiWidgetDestroyChecked(p->bar)==XUI_OK);p->bar=NULL;
+        return xuiUpdate(p->context,0);
+    default: break;
+    }
+    return DefWindowProcW(window,message,wp,lp);
+}
+
+static native_bar_state native_bar_snapshot(const native_bar_probe* p,int pump)
+{
+    native_bar_state state;
+    CHECK(SendMessageW(p->server,BAR_SNAPSHOT,pump,(LPARAM)&state)==XUI_OK);
+    return state;
+}
+
+static native_bar_state native_bar_mouse(const native_bar_probe* p,UINT message,POINT point,int vertical,int delta)
+{
+    if(vertical)point.y+=delta;else point.x+=delta;
+    native_bar_mouse_command command={.message=message,.point=point};
+    CHECK(SendMessageW(p->server,BAR_MOUSE,0,(LPARAM)&command)==XUI_OK);
+    return command.state;
+}
+
+static void native_bar_events(uia_event_probe* probe,LONG expected,double value)
+{
+    DWORD started=GetTickCount();
+    while(InterlockedCompareExchange(&probe->range_events,0,0)<expected && GetTickCount()-started<2000)Sleep(5);
+    Sleep(60);
+    const LONG count=InterlockedCompareExchange(&probe->range_events,0,0);
+    const LONG64 bits=InterlockedCompareExchange64(&probe->range_latest,0,0);
+    double last;
+    memcpy(&last,&bits,sizeof(last));
+    printf("  RangeValue events %ld, last VT_R8=%g (expected %ld/%g)\n",count,last,expected,value);
+    fflush(stdout);
+    CHECK(count==expected && (!count || last==value) && !InterlockedCompareExchange(&probe->range_bad_type,0,0));
+}
+
+static double native_bar_range_value(IUIAutomationRangeValuePattern* range)
+{
+    double value;
+    HR(IUIAutomationRangeValuePattern_get_CurrentValue(range,&value));
+    return value;
+}
+
+static void native_bar_expect_value(double value,native_bar_state state,
+    HWND win_capture,int dragging,int changes,double expected)
+{
+    const int active=dragging?XUI_SCROLLBAR_PART_THUMB:XUI_SCROLLBAR_PART_NONE;
+    if(state.value!=expected || value!=expected || state.changes!=changes || (changes && state.last!=expected) ||
+        state.win_capture!=win_capture || state.xui_capture!=dragging || state.active_part!=active)
+        fprintf(stderr,"ScrollBar: model/UIA=%g/%g callbacks=%d last=%g Win32/XUI capture=%p/%d active=%d (expected %g, %d, %p/%d, %d)\n",
+            state.value,value,state.changes,state.last,(void*)state.win_capture,state.xui_capture,state.active_part,
+            expected,changes,(void*)win_capture,dragging,active);
+    CHECK(state.value==expected && value==expected && state.changes==changes && (!changes || state.last==expected));
+    CHECK(state.win_capture==win_capture && state.xui_capture==dragging);
+    CHECK(state.active_part==active);
+}
+
+static void native_bar_expect(IUIAutomationRangeValuePattern* range,native_bar_state state,
+    HWND win_capture,int dragging,int changes,double expected)
+{
+    native_bar_expect_value(native_bar_range_value(range),state,win_capture,dragging,changes,expected);
+}
+
+static void native_bar_drag_case(IUIAutomation* client,IUIAutomationElement* host,const native_bar_probe* p,int vertical)
+{
+    PROPERTYID property=UIA_RangeValueValuePropertyId;
+    /* Keep each sink alive through process exit, including late COM releases. */
+    static uia_event_probe probes[2];
+    uia_event_probe* probe=&probes[vertical];
+    IUIAutomationRangeValuePattern* range=NULL;
+    IUIAutomationElement* bar;
+    POINT thumb;
+    double value;
+    BOOL readonly;
+    CONTROLTYPEID type;
+    enum OrientationType orientation;
+    CHECK(SendMessageW(p->server,BAR_CREATE,vertical?XUI_ORIENTATION_VERTICAL:XUI_ORIENTATION_HORIZONTAL,0)==XUI_OK);
+    bar=by_name(client,host,L"Standalone scrollbar");
+    HR(IUIAutomationElement_get_CurrentControlType(bar,&type));CHECK(type==UIA_ScrollBarControlTypeId);
+    HR(IUIAutomationElement_get_CurrentOrientation(bar,&orientation));
+    CHECK(orientation==(vertical?OrientationType_Vertical:OrientationType_Horizontal));
+    HR(IUIAutomationElement_GetCurrentPattern(bar,UIA_RangeValuePatternId,(IUnknown**)&range));CHECK(range);
+    HR(IUIAutomationRangeValuePattern_get_CurrentIsReadOnly(range,&readonly));CHECK(!readonly);
+    HR(IUIAutomationRangeValuePattern_get_CurrentMinimum(range,&value));CHECK(value==0);
+    HR(IUIAutomationRangeValuePattern_get_CurrentMaximum(range,&value));CHECK(value==100);
+    HR(IUIAutomationRangeValuePattern_get_CurrentSmallChange(range,&value));CHECK(value==5);
+    HR(IUIAutomationRangeValuePattern_get_CurrentLargeChange(range,&value));CHECK(value==25);
+    probe->event.lpVtbl=&event_probe_vtbl;probe->property.lpVtbl=&property_probe_vtbl;probe->refs=1;
+    HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client,bar,TreeScope_Element,NULL,&probe->property,&property,1));
+
+    printf("Actual UIA ScrollBar %s:\n",vertical?"vertical":"horizontal");
+    CHECK(SendMessageW(p->server,BAR_CENTER,0,(LPARAM)&thumb)==XUI_OK);
+    native_bar_expect(range,native_bar_mouse(p,WM_LBUTTONDOWN,thumb,vertical,0),p->window,1,0,40);
+    CHECK(IUIAutomationRangeValuePattern_SetValue(range,101)==E_INVALIDARG);
+    native_bar_expect(range,native_bar_snapshot(p,0),p->window,1,0,40);
+    HR(IUIAutomationRangeValuePattern_SetValue(range,40));
+    native_bar_expect(range,native_bar_snapshot(p,1),p->window,1,0,40);
+    native_bar_events(probe,0,0);
+    native_bar_expect(range,native_bar_mouse(p,WM_MOUSEMOVE,thumb,vertical,10),p->window,1,1,50);
+    native_bar_events(probe,1,50);
+
+    HR(IUIAutomationRangeValuePattern_SetValue(range,70));
+    native_bar_state adjusted=native_bar_snapshot(p,0);
+    double adjusted_value=native_bar_range_value(range);
+    (void)native_bar_snapshot(p,1);
+    native_bar_events(probe,2,70);
+    /* Keep the stale points on the original trajectory, not on the relocated thumb. */
+    native_bar_state moved=native_bar_mouse(p,WM_MOUSEMOVE,thumb,vertical,22);
+    double moved_value=native_bar_range_value(range);
+    native_bar_state released=native_bar_mouse(p,WM_LBUTTONUP,thumb,vertical,25);
+    double released_value=native_bar_range_value(range);
+    printf("  SetValue / old move / old up: model=%g/%g/%g, UIA=%g/%g/%g, callbacks=%d/%d/%d, Win32 capture=%d/%d/%d, XUI capture=%d/%d/%d\n",
+        adjusted.value,moved.value,released.value,adjusted_value,moved_value,released_value,
+        adjusted.changes,moved.changes,released.changes,adjusted.win_capture==p->window,moved.win_capture==p->window,
+        released.win_capture==p->window,adjusted.xui_capture,moved.xui_capture,released.xui_capture);
+    fflush(stdout);
+    /* XUI cancels the drag at SetValue; Win32 still holds the native button press until up. */
+    native_bar_expect_value(released_value,released,NULL,0,2,70);
+    native_bar_expect_value(moved_value,moved,p->window,0,2,70);
+    native_bar_expect_value(adjusted_value,adjusted,p->window,0,2,70);
+    native_bar_events(probe,2,70);
+
+    CHECK(SendMessageW(p->server,BAR_CENTER,0,(LPARAM)&thumb)==XUI_OK);
+    native_bar_expect(range,native_bar_mouse(p,WM_LBUTTONDOWN,thumb,vertical,0),p->window,1,2,70);
+    native_bar_expect(range,native_bar_mouse(p,WM_MOUSEMOVE,thumb,vertical,10),p->window,1,3,80);
+    native_bar_events(probe,3,80);
+    native_bar_expect(range,native_bar_mouse(p,WM_LBUTTONUP,thumb,vertical,10),NULL,0,3,80);
+    native_bar_events(probe,3,80);
+
+    HR(IUIAutomation_RemovePropertyChangedEventHandler(client,bar,&probe->property));
+    CHECK(SendMessageW(p->server,BAR_DESTROY,0,0)==XUI_OK);
+    HRESULT stale=IUIAutomationRangeValuePattern_SetValue(range,50);
+    printf("  Retained RangeValue SetValue after destroy: %08lx\n",(unsigned long)stale);
+    fflush(stdout);
+    CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE || stale==(HRESULT)UIA_E_INVALIDOPERATION);
+    IUIAutomationRangeValuePattern_Release(range);IUIAutomationElement_Release(bar);
+}
+
+static DWORD WINAPI native_bar_client(void* user)
+{
+    const native_bar_probe* p=user;
+    IUIAutomation* client=NULL;
+    IUIAutomationElement* host=NULL;
+    CHECK(SetThreadDesktop(p->desktop));
+    HR(CoInitializeEx(NULL,COINIT_MULTITHREADED));
+    HR(CoCreateInstance(&CLSID_CUIAutomation,NULL,CLSCTX_INPROC_SERVER,&IID_IUIAutomation,(void**)&client));
+    HR(IUIAutomation_ElementFromHandle(client,p->window,&host));named(host,L"XUI");
+    native_bar_drag_case(client,host,p,0);
+    native_bar_drag_case(client,host,p,1);
+    IUIAutomationElement_Release(host);IUIAutomation_Release(client);
+    CoUninitialize();return 0;
+}
+
+static int native_bar_frame(void* user)
+{
+    native_bar_probe* p=user;
+    if(!p->worker) {
+        WNDCLASSW type={.lpfnWndProc=native_bar_server,.hInstance=GetModuleHandleW(NULL),.lpszClassName=L"XUI.Scrollbar.Probe"};
+        xui_widget root=NULL;
+        RECT client;
+        p->window=(HWND)xgePlatformNativeHandle();CHECK(p->window && IsWindow(p->window));
+        ShowWindow(p->window,SW_HIDE);
+        CHECK(GetClientRect(p->window,&client) && client.right==320 && client.bottom==300);
+        CHECK(RegisterClassW(&type));
+        p->server=CreateWindowW(type.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,NULL,type.hInstance,NULL);CHECK(p->server);
+        SetWindowLongPtrW(p->server,GWLP_USERDATA,(LONG_PTR)p);
+        CHECK(xuiCreate(&p->context)==XUI_OK && xuiSetViewportSize(p->context,320,300)==XUI_OK);
+        CHECK(xuiWidgetCreate(p->context,&root)==XUI_OK && xuiSetRootWidget(p->context,root)==XUI_OK);
+        CHECK(xuiWidgetSetLayoutType(root,XUI_LAYOUT_MANUAL)==XUI_OK);
+        CHECK(xuiWidgetCreate(p->context,&p->holder)==XUI_OK && xuiWidgetAddChild(root,p->holder)==XUI_OK);
+        CHECK(xuiWidgetSetLayoutType(p->holder,XUI_LAYOUT_MANUAL)==XUI_OK);
+        CHECK(xuiWidgetSetRect(p->holder,(xui_rect_t){40,40,250,250})==XUI_OK);
+        CHECK(xuiProxyXgePumpInput(p->context)==XUI_OK);
+        p->worker=CreateThread(NULL,0,native_bar_client,p,0,NULL);CHECK(p->worker);
+    } else if(WaitForSingleObject(p->worker,0)==WAIT_OBJECT_0) {
+        xuiDestroy(p->context);DestroyWindow(p->server);xgeQuit();
+    }
+    return XGE_OK;
+}
+
+static DWORD WINAPI native_bar_run(void* user)
+{
+    native_bar_probe* p=user;
+    xge_desc_t desc={.sTitle="Native UIA ScrollBar drag",.iWidth=320,.iHeight=300,
+        .iFlags=XGE_INIT_OFFSCREEN,.iRunMode=XGE_RUN_GAME_LOOP};
+    DWORD result;
+    CHECK(SetThreadDesktop(p->desktop));
+    HR(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED));
+    CHECK(xgeInit(&desc)==XGE_OK);CHECK(xgeRun(native_bar_frame,p)==XGE_OK);
+    CHECK(p->worker && GetExitCodeThread(p->worker,&result) && result==0);CloseHandle(p->worker);
+    xgeUnit();CoUninitialize();
+    return 0;
+}
+
+static int native_bar_main(void)
+{
+    native_bar_probe p={0};
+    wchar_t name[64];
+    DWORD result;
+    swprintf(name,sizeof(name)/sizeof(name[0]),L"XUI-UIA-ScrollBar-%lu",GetCurrentProcessId());
+    p.desktop=CreateDesktopW(name,NULL,NULL,0,GENERIC_ALL,NULL);CHECK(p.desktop);
+    HANDLE owner=CreateThread(NULL,0,native_bar_run,&p,0,NULL);CHECK(owner);
+    CHECK(WaitForSingleObject(owner,60000)==WAIT_OBJECT_0);
+    CHECK(GetExitCodeThread(owner,&result) && result==0);CloseHandle(owner);
+    CHECK(CloseDesktop(p.desktop));
+    puts("Actual UIA ScrollBar: native capture, RangeValue rejection/no-op/write, event payloads and fresh drag passed");
+    return 0;
+}
+
 int main(int argc,char** argv)
 {
     probe_data data={0}; xui_test_proxy_state_t proxy; xui_font font=NULL; xui_doc_desc_t desc={0};
     WNDCLASSW type={0}; HANDLE thread; DWORD started=GetTickCount(),result=1; MSG message;
     if(argc==2) {
+        if(!strcmp(argv[1],"--scrollbar-drag"))return native_bar_main();
         if(!strcmp(argv[1],"--progress"))data.only=PROBE_PROGRESS;
         else if(!strcmp(argv[1],"--list-focus"))data.only=PROBE_LIST;
         else if(!strcmp(argv[1],"--sliders"))data.only=PROBE_SLIDERS;
