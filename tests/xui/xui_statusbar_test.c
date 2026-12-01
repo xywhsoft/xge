@@ -1095,11 +1095,145 @@ cleanup:
 	return iFailed;
 }
 
+enum { STATUSBAR_MEASURE_NORMAL, STATUSBAR_MEASURE_FAILURE, STATUSBAR_MEASURE_REPLACE, STATUSBAR_MEASURE_DESTROY };
+
+static struct {
+	int (*onMeasure)(xui_proxy, const xui_text_item_t*, xui_vec2_t*);
+	xui_widget pBar;
+	int iMode;
+	int iReplaceResult;
+	bool bRetained;
+} g_tStatusBarMeasureTest;
+
+static int __xuiStatusBarTestMeasure(xui_proxy pProxy, const xui_text_item_t* pItem, xui_vec2_t* pSize)
+{
+	int iMode = g_tStatusBarMeasureTest.iMode;
+	g_tStatusBarMeasureTest.iMode = STATUSBAR_MEASURE_NORMAL;
+	if ( iMode == STATUSBAR_MEASURE_FAILURE ) return XUI_ERROR_UNSUPPORTED;
+	if ( iMode == STATUSBAR_MEASURE_REPLACE ) {
+		g_tStatusBarMeasureTest.iReplaceResult = xuiStatusBarSetItemText(g_tStatusBarMeasureTest.pBar, 0,
+			"a much longer replacement made during proxy measurement");
+		g_tStatusBarMeasureTest.bRetained = strcmp(pItem->sText, "replace me") == 0;
+	} else if ( iMode == STATUSBAR_MEASURE_DESTROY ) {
+		xuiWidgetDestroy(g_tStatusBarMeasureTest.pBar);
+		g_tStatusBarMeasureTest.pBar = NULL;
+		g_tStatusBarMeasureTest.bRetained = strcmp(pItem->sText, "destroy me") == 0;
+	}
+	return g_tStatusBarMeasureTest.onMeasure(pProxy, pItem, pSize);
+}
+
+static int __xuiStatusBarMeasurementTraversal(void)
+{
+	xui_test_proxy_state_t tState;
+	const xui_context_desc_t tDesc = {.iSize=sizeof(tDesc), .iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED};
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL;
+	xui_widget pBar = NULL;
+	xui_font pFont = NULL;
+	xui_font pSecondFont = NULL;
+	xui_statusbar_item_t arrItems[XUI_STATUSBAR_ITEM_CAPACITY] = {0};
+	xui_accessible_node_t tNode = {.iSize=sizeof(tNode)};
+	int iMeasured;
+	int iFailed = 0;
+
+	xuiTestProxyInit(&tState);
+	g_tStatusBarMeasureTest.onMeasure = tState.tProxy.textMeasure;
+	tState.tProxy.textMeasure = __xuiStatusBarTestMeasure;
+	XUI_TEST_CHECK(xuiCreateEx(&tDesc, &pContext) == XUI_OK &&
+		xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
+		xuiSetViewportSize(pContext, 2200, 100) == XUI_OK &&
+		tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "body", 4, 16,
+			XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		xuiSetDefaultFont(pContext, pFont) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
+		xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiStatusBarCreate(pContext, &pBar, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pBar) == XUI_OK &&
+		xuiWidgetSetRect(pBar, (xui_rect_t){0, 40, 2200, 28}) == XUI_OK, "measurement traversal setup");
+	for ( int i = 0; i < XUI_STATUSBAR_ITEM_CAPACITY; ++i ) {
+		arrItems[i].sText = "abcdef";
+		arrItems[i].iType = XUI_STATUSBAR_ITEM_TEXT;
+		arrItems[i].iSection = XUI_STATUSBAR_SECTION_LEFT;
+		arrItems[i].iState = XUI_STATUSBAR_ITEM_ENABLED;
+	}
+	XUI_TEST_CHECK(xuiStatusBarSetItems(pBar, arrItems, XUI_STATUSBAR_ITEM_CAPACITY) == XUI_OK &&
+		xuiWidgetGetAccessibleNodeCount(pBar) == 1 + XUI_STATUSBAR_ITEM_CAPACITY,
+		"populate all automatic-width status bar items");
+	xuiTestProxyResetTextCounters(&tState);
+	for ( int i = 1; i <= XUI_STATUSBAR_ITEM_CAPACITY; ++i ) {
+		XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pBar, i, &tNode) == XUI_OK &&
+			tNode.tBounds.fW > 0 && tNode.tBounds.fX < 2200, "walk automatic-width status items");
+	}
+	iMeasured = xuiTestProxyGetTextMeasureCount(&tState);
+	printf("StatusBar 32-node traversal: %d proxy measurements\n", iMeasured);
+	XUI_TEST_CHECK(iMeasured == XUI_STATUSBAR_ITEM_CAPACITY, "one batch of text measurements for the whole traversal");
+	xuiTestProxyResetTextCounters(&tState);
+	for ( int i = 1; i <= XUI_STATUSBAR_ITEM_CAPACITY; ++i ) {
+		XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pBar, i, &tNode) == XUI_OK, "repeat status item traversal");
+	}
+	printf("StatusBar warm 32-node traversal: %d proxy measurements\n",
+		xuiTestProxyGetTextMeasureCount(&tState));
+	XUI_TEST_CHECK(xuiTestProxyGetTextMeasureCount(&tState) == 0, "warm traversal performs no proxy measurements");
+	{
+		xui_rect_t tBefore = xuiStatusBarGetItemRect(pBar, 0);
+		XUI_TEST_CHECK(xuiStatusBarSetItemText(pBar, 0, "longer status text") == XUI_OK &&
+			xuiStatusBarGetItemRect(pBar, 0).fW > tBefore.fW &&
+			xuiTestProxyGetTextMeasureCount(&tState) == XUI_STATUSBAR_ITEM_CAPACITY,
+			"automatic-width text replacement invalidates the measurements");
+	}
+	xuiTestProxyResetTextCounters(&tState);
+	XUI_TEST_CHECK(xuiInputDpi(pContext, 1.5f) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pBar, 1, &tNode) == XUI_OK &&
+		xuiTestProxyGetTextMeasureCount(&tState) == XUI_STATUSBAR_ITEM_CAPACITY,
+		"DPI change invalidates cached measurements");
+	XUI_TEST_CHECK(tState.tProxy.fontLoadMemory(&tState.tProxy, &pSecondFont, "second", 6, 20,
+		XUI_FONT_FORMAT_TTF) == XUI_OK, "alternate default status font");
+	xuiTestProxyResetTextCounters(&tState);
+	XUI_TEST_CHECK(xuiSetDefaultFont(pContext, NULL) == XUI_OK &&
+		xuiStatusBarGetItemRect(pBar, 0).fW > 0 && xuiTestProxyGetTextMeasureCount(&tState) == 0,
+		"missing font retains fallback geometry without invoking the proxy");
+	XUI_TEST_CHECK(xuiSetDefaultFont(pContext, pSecondFont) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pBar, 1, &tNode) == XUI_OK &&
+		xuiTestProxyGetTextMeasureCount(&tState) == XUI_STATUSBAR_ITEM_CAPACITY,
+		"dynamic default font replacement invalidates cached measurements");
+	XUI_TEST_CHECK(xuiStatusBarSetItemText(pBar, 0, "retry after temporary proxy measurement error") == XUI_OK,
+		"rebuild after a transient measurement error");
+	g_tStatusBarMeasureTest.iMode = STATUSBAR_MEASURE_FAILURE;
+	XUI_TEST_CHECK(xuiStatusBarGetItemRect(pBar, 0).fW > 0, "transient failure still falls back to visible geometry");
+	xuiTestProxyResetTextCounters(&tState);
+	XUI_TEST_CHECK(xuiStatusBarGetItemRect(pBar, 0).fW > 0 &&
+		xuiTestProxyGetTextMeasureCount(&tState) == XUI_STATUSBAR_ITEM_CAPACITY,
+		"transient fallback is retried rather than cached");
+	xuiTestProxyResetTextCounters(&tState);
+	XUI_TEST_CHECK(xuiStatusBarGetItemRect(pBar, 0).fW > 0 && xuiTestProxyGetTextMeasureCount(&tState) == 0,
+		"successful retry is cached");
+	XUI_TEST_CHECK(xuiStatusBarSetItemText(pBar, 0, "replace me") == XUI_OK, "prepare reentrant replacement");
+	g_tStatusBarMeasureTest.pBar = pBar;
+	g_tStatusBarMeasureTest.iMode = STATUSBAR_MEASURE_REPLACE;
+	g_tStatusBarMeasureTest.bRetained = false;
+	XUI_TEST_CHECK(xuiStatusBarGetItemRect(pBar, 0).fW == 0 && g_tStatusBarMeasureTest.bRetained &&
+		g_tStatusBarMeasureTest.iReplaceResult == XUI_OK &&
+		xuiStatusBarGetItemRect(pBar, 0).fW > 120, "replacement retires text after the callback and discards stale widths");
+	XUI_TEST_CHECK(xuiStatusBarSetItemText(pBar, 0, "destroy me") == XUI_OK, "prepare reentrant destruction");
+	g_tStatusBarMeasureTest.iMode = STATUSBAR_MEASURE_DESTROY;
+	g_tStatusBarMeasureTest.bRetained = false;
+	XUI_TEST_CHECK(xuiStatusBarGetItemRect(pBar, 0).fW == 0 && g_tStatusBarMeasureTest.bRetained &&
+		g_tStatusBarMeasureTest.pBar == NULL, "destruction during measurement does not publish stale geometry");
+
+cleanup:
+	g_tStatusBarMeasureTest.iMode = STATUSBAR_MEASURE_NORMAL;
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( pFont != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	if ( pSecondFont != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pSecondFont);
+	return iFailed;
+}
+
 int main(void)
 {
 	int iFailed = __xuiStatusBarExisting();
 	int i;
 	for ( i = 0; i < STATUSBAR_CASE_COUNT; i++ ) iFailed |= __xuiStatusBarRegression(i);
+	iFailed |= __xuiStatusBarMeasurementTraversal();
 	if ( !iFailed ) printf("xui_statusbar_test passed\n");
 	return iFailed;
 }

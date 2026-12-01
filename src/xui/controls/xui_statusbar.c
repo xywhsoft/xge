@@ -9,6 +9,27 @@
 
 #define XUI_STATUSBAR_ITEM_STATE_MASK (XUI_STATUSBAR_ITEM_ENABLED | XUI_STATUSBAR_ITEM_CLICKABLE)
 
+typedef struct xui_statusbar_section_measure_t {
+	double fWidth;
+	double fFlex;
+	int iCount;
+} xui_statusbar_section_measure_t;
+
+typedef struct xui_statusbar_measure_t {
+	double arrWidths[XUI_STATUSBAR_ITEM_CAPACITY];
+	xui_statusbar_section_measure_t arrSections[XUI_STATUSBAR_SECTION_RIGHT + 1];
+	double fWidth;
+	double fFlex;
+} xui_statusbar_measure_t;
+
+typedef struct xui_statusbar_measure_key_t {
+	uintptr_t iFont;
+	uint32_t iContentGeneration;
+	uint32_t iDpiGeneration;
+	float fItemPaddingX;
+	float fGap;
+} xui_statusbar_measure_key_t;
+
 typedef struct xui_statusbar_data_t {
 	xui_statusbar_item_t arrItems[XUI_STATUSBAR_ITEM_CAPACITY];
 	char* arrOwnedTexts[XUI_STATUSBAR_ITEM_CAPACITY];
@@ -19,6 +40,12 @@ typedef struct xui_statusbar_data_t {
 	xui_statusbar_context_proc onContext;
 	void* pContextUser;
 	xui_font pFont;
+	xui_statusbar_measure_t tMeasure;
+	xui_statusbar_measure_key_t tMeasureKey;
+	const char* sMeasuredText;
+	bool bRetireMeasuredText;
+	bool bMeasuring;
+	bool bMeasureValid;
 	int iItemCount;
 	int iHover;
 	int iActive;
@@ -50,19 +77,6 @@ typedef struct xui_statusbar_resolved_t {
 	xui_font pFont;
 } xui_statusbar_resolved_t;
 
-typedef struct xui_statusbar_section_measure_t {
-	double fWidth;
-	double fFlex;
-	int iCount;
-} xui_statusbar_section_measure_t;
-
-typedef struct xui_statusbar_measure_t {
-	double arrWidths[XUI_STATUSBAR_ITEM_CAPACITY];
-	xui_statusbar_section_measure_t arrSections[XUI_STATUSBAR_SECTION_RIGHT + 1];
-	double fWidth;
-	double fFlex;
-} xui_statusbar_measure_t;
-
 static xui_statusbar_data_t* __xuiStatusBarGetData(xui_widget pWidget);
 static int __xuiStatusBarMetricsValid(const xui_statusbar_metrics_t* pMetrics);
 static int __xuiStatusBarColorsValid(const xui_statusbar_colors_t* pColors);
@@ -82,13 +96,20 @@ static char* __xuiStatusBarCopyString(const char* sText)
 	return sText != NULL && sText[0] != '\0' ? xrtStrDup(sText) : NULL;
 }
 
-static void __xuiStatusBarFreeStrings(char** arrTexts, int iCount)
+static void __xuiStatusBarReleaseText(xui_statusbar_data_t* pData, char* sText)
+{
+	if ( sText == NULL ) return;
+	if ( pData != NULL && sText == pData->sMeasuredText ) pData->bRetireMeasuredText = true;
+	else xrtFree(sText);
+}
+
+static void __xuiStatusBarFreeStrings(xui_statusbar_data_t* pData, char** arrTexts, int iCount)
 {
 	int i;
 
 	if ( arrTexts == NULL ) return;
 	for ( i = 0; i < iCount; i++ ) {
-		xrtFree(arrTexts[i]);
+		__xuiStatusBarReleaseText(pData, arrTexts[i]);
 		arrTexts[i] = NULL;
 	}
 }
@@ -311,29 +332,34 @@ static void __xuiStatusBarDefaultColors(xui_statusbar_colors_t* pColors)
 	pColors->iProgressFillColor = XUI_COLOR_RGBA(47, 128, 214, 255);
 }
 
-static xui_vec2_t __xuiStatusBarMeasureText(xui_widget pWidget, xui_font pFont, const char* sText)
+static float __xuiStatusBarMeasureTextWidth(xui_widget pWidget, xui_statusbar_data_t* pData,
+	xui_font pFont, const char* sText, bool* pStable)
 {
-	xui_vec2_t tSize;
-	xui_proxy pProxy;
-	double fFallbackWidth;
+	xui_vec2_t tSize = {0};
+	xui_proxy pProxy = xuiInternalContextGetProxy(pWidget->pContext);
+	bool bMeasured = false;
 
-	tSize.fX = 0.0f;
-	tSize.fY = 16.0f;
-	if ( (sText == NULL) || (sText[0] == '\0') ) return tSize;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) &&
-	     (pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK) &&
-	     __xuiStatusBarNonNegativeFloatValid(tSize.fX) &&
-	     __xuiStatusBarNonNegativeFloatValid(tSize.fY) ) {
-		return tSize;
+	if ( pProxy != NULL && pProxy->textMeasure != NULL && pFont != NULL ) {
+		int iRet;
+		/* Reentrant setters may replace this item while its text is borrowed. */
+		pData->sMeasuredText = sText;
+		iRet = pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),
+			.pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
+		bMeasured = iRet == XUI_OK && __xuiStatusBarNonNegativeFloatValid(tSize.fX) &&
+			__xuiStatusBarNonNegativeFloatValid(tSize.fY);
 	}
-	fFallbackWidth = (double)strlen(sText) * 7.0;
-	if ( fFallbackWidth > (double)XUI_LAYOUT_UNBOUNDED ) {
-		fFallbackWidth = (double)XUI_LAYOUT_UNBOUNDED;
+	if ( !bMeasured ) {
+		*pStable = false;
+		tSize.fX = (float)fmin((double)strlen(sText) * 7.0, (double)XUI_LAYOUT_UNBOUNDED);
 	}
-	tSize.fX = (float)fFallbackWidth;
-	tSize.fY = 16.0f;
-	return tSize;
+	if ( pData->sMeasuredText != NULL ) {
+		pData->sMeasuredText = NULL;
+		if ( pData->bRetireMeasuredText ) {
+			pData->bRetireMeasuredText = false;
+			xrtFree((void*)sText);
+		}
+	}
+	return tSize.fX;
 }
 
 static int __xuiStatusBarStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
@@ -424,10 +450,10 @@ static void __xuiStatusBarResolve(xui_widget pWidget, const xui_statusbar_data_t
 	pOut->tMetrics.iSize = sizeof(pOut->tMetrics);
 }
 
-static int __xuiStatusBarItemWidth(xui_widget pWidget, const xui_statusbar_item_t* pItem,
-	const xui_statusbar_resolved_t* pResolved, double* pWidth)
+static int __xuiStatusBarItemWidth(xui_widget pWidget, xui_statusbar_data_t* pData,
+	const xui_statusbar_item_t* pItem, const xui_statusbar_resolved_t* pResolved,
+	double* pWidth, bool* pStable)
 {
-	xui_vec2_t tSize;
 	double fWidth;
 
 	if ( pWidget == NULL || pItem == NULL || pResolved == NULL || pWidth == NULL ) {
@@ -440,8 +466,8 @@ static int __xuiStatusBarItemWidth(xui_widget pWidget, const xui_statusbar_item_
 	else {
 		fWidth = 36.0;
 		if ( pItem->sText != NULL && pItem->sText[0] != '\0' ) {
-			tSize = __xuiStatusBarMeasureText(pWidget, pResolved->pFont, pItem->sText);
-			fWidth = (double)tSize.fX + (double)pResolved->tMetrics.fItemPaddingX * 2.0;
+			fWidth = (double)__xuiStatusBarMeasureTextWidth(pWidget, pData,
+				pResolved->pFont, pItem->sText, pStable) + (double)pResolved->tMetrics.fItemPaddingX * 2.0;
 		}
 		if ( fWidth < 12.0 ) fWidth = 12.0;
 	}
@@ -452,22 +478,58 @@ static int __xuiStatusBarItemWidth(xui_widget pWidget, const xui_statusbar_item_
 	return XUI_OK;
 }
 
-static int __xuiStatusBarMeasureItems(xui_widget pWidget, const xui_statusbar_data_t* pData,
+static bool __xuiStatusBarMeasureKeyEqual(const xui_statusbar_measure_key_t* pLeft,
+	const xui_statusbar_measure_key_t* pRight)
+{
+	return pLeft->iFont == pRight->iFont && pLeft->iContentGeneration == pRight->iContentGeneration &&
+		pLeft->iDpiGeneration == pRight->iDpiGeneration && pLeft->fItemPaddingX == pRight->fItemPaddingX &&
+		pLeft->fGap == pRight->fGap;
+}
+
+static int __xuiStatusBarMeasureItems(xui_widget pWidget, xui_statusbar_data_t* pData,
 	const xui_statusbar_resolved_t* pResolved, xui_statusbar_measure_t* pMeasure)
 {
+	xui_context pContext;
+	xui_statusbar_measure_key_t tKey;
+	bool bStable = true;
 	int iSections = 0;
+	int iRet = XUI_OK;
 	int i;
 
+	if ( !xuiInternalWidgetIsValid(pWidget) ) return XUI_ERROR_INVALID_STATE;
+	pContext = pWidget->pContext;
+	if ( xuiInternalContextDestroyPending(pContext) ) return XUI_ERROR_INVALID_STATE;
+	tKey = (xui_statusbar_measure_key_t){
+		.iFont = (uintptr_t)pResolved->pFont,
+		.iContentGeneration = pWidget->iContentMeasureGeneration,
+		.iDpiGeneration = pContext->iDpiGeneration,
+		.fItemPaddingX = pResolved->tMetrics.fItemPaddingX,
+		.fGap = pResolved->tMetrics.fGap
+	};
+	if ( pData->bMeasureValid && __xuiStatusBarMeasureKeyEqual(&pData->tMeasureKey, &tKey) ) {
+		*pMeasure = pData->tMeasure;
+		return XUI_OK;
+	}
+	if ( pData->bMeasuring ) return XUI_ERROR_BUSY;
+	pData->bMeasuring = true;
 	memset(pMeasure, 0, sizeof(*pMeasure));
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		const xui_statusbar_item_t* pItem = &pData->arrItems[i];
 		xui_statusbar_section_measure_t* pSection = &pMeasure->arrSections[pItem->iSection];
-		int iRet = __xuiStatusBarItemWidth(pWidget, pItem, pResolved, &pMeasure->arrWidths[i]);
-		if ( iRet != XUI_OK ) return iRet;
+		iRet = __xuiStatusBarItemWidth(pWidget, pData, pItem, pResolved, &pMeasure->arrWidths[i], &bStable);
+		if ( iRet != XUI_OK ) break;
+		if ( !xuiInternalWidgetIsValid(pWidget) || xuiInternalContextDestroyPending(pContext) ||
+		     pWidget->iContentMeasureGeneration != tKey.iContentGeneration ||
+		     pContext->iDpiGeneration != tKey.iDpiGeneration ) {
+			iRet = XUI_ERROR_BUSY;
+			break;
+		}
 		if ( pSection->iCount++ > 0 ) pSection->fWidth += pResolved->tMetrics.fGap;
 		pSection->fWidth += pMeasure->arrWidths[i];
 		if ( pItem->fWidth <= 0.0f ) pSection->fFlex += pItem->fFlex;
 	}
+	pData->bMeasuring = false;
+	if ( iRet != XUI_OK ) return iRet;
 	for ( i = XUI_STATUSBAR_SECTION_LEFT; i <= XUI_STATUSBAR_SECTION_RIGHT; i++ ) {
 		const xui_statusbar_section_measure_t* pSection = &pMeasure->arrSections[i];
 		if ( pSection->iCount == 0 ) continue;
@@ -476,6 +538,11 @@ static int __xuiStatusBarMeasureItems(xui_widget pWidget, const xui_statusbar_da
 		iSections++;
 	}
 	if ( iSections > 1 ) pMeasure->fWidth += (double)pResolved->tMetrics.fGap * (iSections - 1);
+	if ( bStable ) {
+		pData->tMeasureKey = tKey;
+		pData->tMeasure = *pMeasure;
+		pData->bMeasureValid = true;
+	}
 	return XUI_OK;
 }
 
@@ -1462,7 +1529,7 @@ static void __xuiStatusBarDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 			xuiWidgetGetContext(pWidget), pWidget, &pData->tPointerOwner);
 	}
 	if ( pData != NULL ) {
-		__xuiStatusBarFreeStrings(pData->arrOwnedTexts, XUI_STATUSBAR_ITEM_CAPACITY);
+		__xuiStatusBarFreeStrings(pData, pData->arrOwnedTexts, XUI_STATUSBAR_ITEM_CAPACITY);
 		memset(pData, 0, sizeof(*pData));
 	}
 }
@@ -1629,18 +1696,18 @@ XUI_API int xuiStatusBarSetItems(xui_widget pWidget, const xui_statusbar_item_t*
 		memset(&arrNew[i].tRect, 0, sizeof(arrNew[i].tRect));
 		arrNewTexts[i] = __xuiStatusBarCopyString(arrNew[i].sText);
 		if ( arrNew[i].sText != NULL && arrNew[i].sText[0] != '\0' && arrNewTexts[i] == NULL ) {
-			__xuiStatusBarFreeStrings(arrNewTexts, i + 1);
+			__xuiStatusBarFreeStrings(NULL, arrNewTexts, i + 1);
 			return XUI_ERROR_OUT_OF_MEMORY;
 		}
 		arrNew[i].sText = arrNewTexts[i] != NULL ? arrNewTexts[i] : "";
 	}
 	iRet = __xuiStatusBarCancelPress(pWidget, pData, 1);
 	if ( iRet != XUI_OK ) {
-		__xuiStatusBarFreeStrings(arrNewTexts, iCount);
+		__xuiStatusBarFreeStrings(NULL, arrNewTexts, iCount);
 		return iRet;
 	}
 	if ( __xuiStatusBarGetData(pWidget) != pData ) {
-		__xuiStatusBarFreeStrings(arrNewTexts, iCount);
+		__xuiStatusBarFreeStrings(NULL, arrNewTexts, iCount);
 		return XUI_OK;
 	}
 	memcpy(arrOld, pData->arrItems, sizeof(arrOld));
@@ -1663,10 +1730,10 @@ XUI_API int xuiStatusBarSetItems(xui_widget pWidget, const xui_statusbar_item_t*
 		pData->iHover = iOldHover;
 		pData->iActive = iOldActive;
 		pData->iChangeCount = iOldChangeCount;
-		__xuiStatusBarFreeStrings(arrNewTexts, iCount);
+		__xuiStatusBarFreeStrings(NULL, arrNewTexts, iCount);
 		return iRet;
 	}
-	__xuiStatusBarFreeStrings(arrOldTexts, iOldCount);
+	__xuiStatusBarFreeStrings(pData, arrOldTexts, iOldCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	return XUI_OK;
@@ -1803,7 +1870,7 @@ XUI_API int xuiStatusBarClear(xui_widget pWidget)
 		pData->iChangeCount = iOldChangeCount;
 		return iRet;
 	}
-	__xuiStatusBarFreeStrings(arrOldTexts, iOldCount);
+	__xuiStatusBarFreeStrings(pData, arrOldTexts, iOldCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	return XUI_OK;
@@ -1863,23 +1930,33 @@ XUI_API xui_rect_t xuiStatusBarGetItemRect(xui_widget pWidget, int iIndex)
 {
 	xui_statusbar_data_t* pData = __xuiStatusBarGetData(pWidget);
 	xui_statusbar_resolved_t tResolved;
-	xui_rect_t tRect;
+	xui_rect_t tRect = {0};
+	xui_context pContext;
 
-	memset(&tRect, 0, sizeof(tRect));
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) return tRect;
+	pContext = pWidget->pContext;
+	xuiInternalOperationEnter(pContext);
 	__xuiStatusBarResolve(pWidget, pData, &tResolved);
-	if ( __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1) != XUI_OK ) return tRect;
-	return pData->arrItems[iIndex].tRect;
+	if ( __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1) == XUI_OK &&
+	     iIndex < pData->iItemCount ) tRect = pData->arrItems[iIndex].tRect;
+	xuiInternalOperationLeave(pContext);
+	return tRect;
 }
 
 XUI_API int xuiStatusBarGetItemAt(xui_widget pWidget, float fX, float fY)
 {
 	xui_statusbar_data_t* pData = __xuiStatusBarGetData(pWidget);
 	xui_statusbar_resolved_t tResolved;
+	xui_context pContext;
+	int iIndex = -1;
 	if ( pData == NULL ) return -1;
+	pContext = pWidget->pContext;
+	xuiInternalOperationEnter(pContext);
 	__xuiStatusBarResolve(pWidget, pData, &tResolved);
-	if ( __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1) != XUI_OK ) return -1;
-	return __xuiStatusBarIndexAt(pData, fX, fY);
+	if ( __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1) == XUI_OK )
+		iIndex = __xuiStatusBarIndexAt(pData, fX, fY);
+	xuiInternalOperationLeave(pContext);
+	return iIndex;
 }
 
 XUI_API int xuiStatusBarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnabled)
@@ -2006,7 +2083,7 @@ XUI_API int xuiStatusBarSetItemText(xui_widget pWidget, int iIndex, const char* 
 		xrtFree(sCopy);
 		return iRet;
 	}
-	xrtFree(sOld);
+	__xuiStatusBarReleaseText(pData, sOld);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	if ( bAutoWidth ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	return XUI_OK;
@@ -2123,12 +2200,16 @@ XUI_API int xuiStatusBarSetHoverIndex(xui_widget pWidget, int iIndex)
 {
 	xui_statusbar_data_t* pData = __xuiStatusBarGetData(pWidget);
 	xui_statusbar_resolved_t tResolved;
+	xui_context pContext;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	pContext = pWidget->pContext;
+	xuiInternalOperationEnter(pContext);
 	__xuiStatusBarResolve(pWidget, pData, &tResolved);
 	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1);
-	if ( iRet != XUI_OK ) return iRet;
-	return __xuiStatusBarSetHover(pWidget, pData, iIndex);
+	if ( iRet == XUI_OK ) iRet = __xuiStatusBarSetHover(pWidget, pData, iIndex);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiStatusBarGetActiveIndex(xui_widget pWidget)
