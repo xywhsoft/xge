@@ -36,6 +36,8 @@ typedef struct xui_color_picker_data_t {
 	int iKeyboardPalette;
 	int iChangeCount;
 	uint64_t iPopupRevision;
+	uint64_t iPaletteRevision;
+	uint64_t iPressRevision;
 	float fHue;
 	float fSaturation;
 	float fValue;
@@ -44,6 +46,7 @@ typedef struct xui_color_picker_data_t {
 	int iPopupPlacement;
 	char sHex[16];
 	char sEdit[16];
+	char sAccessiblePart[24];
 	int iEditLen;
 	int bEditingHex;
 	int iEditingChannel;
@@ -102,6 +105,10 @@ static xui_color_picker_data_t* __xuiColorPickerGetData(xui_widget pWidget);
 static int __xuiColorPickerApplyPopupStyle(xui_widget pWidget, xui_color_picker_data_t* pData);
 static int __xuiColorPickerPanelAcceptsInput(xui_widget pPanel, xui_widget pOwner, xui_color_picker_data_t* pData);
 static int __xuiColorPickerPlacementValid(int iPlacement);
+static int __xuiColorPickerPanelAccessibleCount(xui_widget pPanel, void* pUser);
+static int __xuiColorPickerPanelAccessibleGet(xui_widget pPanel, int iIndex, xui_accessible_node_t* pNode, void* pUser);
+static int __xuiColorPickerPanelAccessibleAction(xui_widget pPanel, uint64_t iId, int iAction, const void* pPayload, void* pUser);
+static int __xuiColorPickerPanelAccessibleFocus(xui_widget pPanel, uint64_t* pId, void* pUser);
 
 static int __xuiColorPickerMetricValid(float fValue)
 {
@@ -677,6 +684,13 @@ static void __xuiColorPickerSyncSelectedPalette(xui_color_picker_data_t* pData)
 	}
 }
 
+static void __xuiColorPickerAccessibleColorChanged(xui_widget pWidget, xui_color_picker_data_t* pData)
+{
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	if ( pData->pPanel != NULL && xuiPopupIsOpen(pData->pPopup) )
+		xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+}
+
 static int __xuiColorPickerInvalidateAll(xui_widget pWidget, xui_color_picker_data_t* pData)
 {
 	int iRet;
@@ -728,7 +742,7 @@ static int __xuiColorPickerSetColorInternal(xui_widget pWidget, xui_color_picker
 	__xuiColorPickerSyncSelectedPalette(pData);
 	iRet = __xuiColorPickerInvalidateAll(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	__xuiColorPickerAccessibleColorChanged(pWidget, pData);
 	if ( bNotify ) {
 		__xuiColorPickerNotify(pWidget, pData);
 	}
@@ -760,6 +774,8 @@ static int __xuiColorPickerSetHsvInternal(xui_widget pWidget, xui_color_picker_d
 	pData->fSaturation = fNewSaturation;
 	pData->fValue = fNewValue;
 	if ( pData->iColor == iColor ) {
+		if ( bHsvChanged && pData->pPanel != NULL && xuiPopupIsOpen(pData->pPopup) )
+			xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 		return bHsvChanged ? __xuiColorPickerInvalidateAll(pWidget, pData) : XUI_OK;
 	}
 	pData->iColor = iColor;
@@ -767,7 +783,7 @@ static int __xuiColorPickerSetHsvInternal(xui_widget pWidget, xui_color_picker_d
 	__xuiColorPickerSyncSelectedPalette(pData);
 	iRet = __xuiColorPickerInvalidateAll(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	__xuiColorPickerAccessibleColorChanged(pWidget, pData);
 	if ( bNotify ) __xuiColorPickerNotify(pWidget, pData);
 	return XUI_OK;
 }
@@ -1560,6 +1576,8 @@ static int __xuiColorPickerSetKeyboardPart(xui_widget pPanel, xui_color_picker_d
 		pData->iKeyboardPalette = pData->iSelectedPalette >= 0 ? pData->iSelectedPalette : 0;
 		bChanged = 1;
 	}
+	if ( bChanged && xuiGetFocusWidget(xuiWidgetGetContext(pPanel)) == pPanel )
+		xuiInternalAccessibilityQueue(pPanel, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	return bChanged ? xuiWidgetInvalidate(pPanel, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) : XUI_OK;
 }
 
@@ -1676,11 +1694,37 @@ static int __xuiColorPickerCancelPointer(xui_widget pPanel, xui_color_picker_dat
 	return bChanged ? xuiWidgetInvalidate(pPanel, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) : XUI_OK;
 }
 
+static int __xuiColorPickerDragTo(xui_widget pPanel, xui_widget pOwner,
+	xui_color_picker_data_t* pData, float fX, float fY)
+{
+	int iRet;
+
+	if ( pData->iActivePart == XUI_COLOR_PICKER_PART_SV )
+		iRet = __xuiColorPickerPickSv(pOwner, pData, fX, fY);
+	else if ( pData->iActivePart == XUI_COLOR_PICKER_PART_HUE )
+		iRet = __xuiColorPickerPickHue(pOwner, pData, fY);
+	else
+		iRet = __xuiColorPickerPickChannel(pOwner, pData, pData->iActiveChannel, fX);
+	/* Pick only returns errors before invoking the user change callback. */
+	if ( iRet != XUI_OK ) (void)__xuiColorPickerCancelPointer(pPanel, pData);
+	return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+}
+
+static int __xuiColorPickerPressCurrent(xui_context pContext, xui_widget pPanel, xui_widget pOwner,
+	xui_color_picker_data_t* pData, uint64_t iPopupRevision, uint64_t iPressRevision)
+{
+	return __xuiColorPickerAlive(pContext, pOwner, pData) &&
+		__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) &&
+		pData->iPopupRevision == iPopupRevision && pData->iPressRevision == iPressRevision &&
+		xuiGetFocusWidget(pContext) == pPanel;
+}
+
 static int __xuiColorPickerPanelPointerDown(xui_widget pPanel, xui_widget pOwner, xui_color_picker_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_context pContext;
 	xui_rect_t tWorld;
 	uint64_t iPopupRevision;
+	uint64_t iPressRevision;
 	float fX;
 	float fY;
 	int i;
@@ -1700,6 +1744,7 @@ static int __xuiColorPickerPanelPointerDown(xui_widget pPanel, xui_widget pOwner
 		return xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ?
 			XUI_EVENT_DISPATCH_STOP : XUI_OK;
 	}
+	iPressRevision = ++pData->iPressRevision;
 	tWorld = xuiWidgetGetWorldRect(pPanel);
 	fX = pEvent->fX - tWorld.fX;
 	fY = pEvent->fY - tWorld.fY;
@@ -1716,23 +1761,22 @@ static int __xuiColorPickerPanelPointerDown(xui_widget pPanel, xui_widget pOwner
 	iPopupRevision = pData->iPopupRevision;
 	iRet = xuiSetFocusWidget(pContext, pPanel);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiColorPickerAlive(pContext, pOwner, pData) ||
-	     !__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) ||
-	     pData->iPopupRevision != iPopupRevision || xuiGetFocusWidget(pContext) != pPanel )
+	if ( !__xuiColorPickerPressCurrent(pContext, pPanel, pOwner, pData, iPopupRevision, iPressRevision) )
 		return XUI_EVENT_DISPATCH_STOP;
 	bSameEditTarget = (pData->bEditingHex && iHit == XUI_COLOR_PICKER_PART_HEX) ||
 	                  (pData->iEditingChannel >= 0 && iFieldChannel == pData->iEditingChannel);
 	if ( __xuiColorPickerEditing(pData) && !bSameEditTarget ) {
 		iRet = __xuiColorPickerCommitEdit(pOwner, pData);
-		if ( !__xuiColorPickerAlive(pContext, pOwner, pData) ||
-		     !__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) ||
-		     pData->iPopupRevision != iPopupRevision || xuiGetFocusWidget(pContext) != pPanel )
+		if ( !__xuiColorPickerPressCurrent(pContext, pPanel, pOwner, pData, iPopupRevision, iPressRevision) )
 			return XUI_EVENT_DISPATCH_STOP;
 		if ( iRet == XUI_ERROR_INVALID_ARGUMENT ) iRet = __xuiColorPickerCancelEdit(pData);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	pData->iKeyboardPart = (iFieldChannel >= 0 || iHit == XUI_COLOR_PICKER_PART_HEX) ?
-		iHit : XUI_COLOR_PICKER_PART_NONE;
+	if ( !pData->bAlphaEnabled && iHit == XUI_COLOR_PICKER_PART_ALPHA ) return XUI_EVENT_DISPATCH_STOP;
+	iRet = __xuiColorPickerSetKeyboardPart(pPanel, pData,
+		(iFieldChannel >= 0 || iSliderChannel >= 0 || iHit == XUI_COLOR_PICKER_PART_HEX ||
+		 iHit == XUI_COLOR_PICKER_PART_HUE) ? iHit : XUI_COLOR_PICKER_PART_NONE);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->iActivePart = iHit;
 	pData->iActiveChannel = -1;
 	if ( iFieldChannel >= 0 ) {
@@ -1745,41 +1789,24 @@ static int __xuiColorPickerPanelPointerDown(xui_widget pPanel, xui_widget pOwner
 		iRet = __xuiColorPickerBeginChannelEdit(pData, iFieldChannel);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
-	if ( iHit == XUI_COLOR_PICKER_PART_SV ) {
-		iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pPanel), pPanel,
-			pEvent, &pData->tPointerOwner);
-		if ( iRet != XUI_OK ) {
-			pData->iActivePart = XUI_COLOR_PICKER_PART_NONE;
-			return iRet;
+	if ( iHit == XUI_COLOR_PICKER_PART_SV || iHit == XUI_COLOR_PICKER_PART_HUE || iSliderChannel >= 0 ) {
+		xui_pointer_owner_t tDragOwner = {0};
+		iRet = xuiInternalPointerOwnerBegin(pContext, pPanel, pEvent, &tDragOwner);
+		if ( !__xuiColorPickerPressCurrent(pContext, pPanel, pOwner, pData, iPopupRevision, iPressRevision) ) {
+			if ( __xuiColorPickerAlive(pContext, pOwner, pData) && xuiInternalWidgetIsValid(pPanel) &&
+			     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) )
+				(void)xuiReleasePointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pPanel);
+			return XUI_EVENT_DISPATCH_STOP;
 		}
-		iRet = __xuiColorPickerPickSv(pOwner, pData, fX, fY);
-		if ( iRet != XUI_OK ) (void)__xuiColorPickerCancelPointer(pPanel, pData);
-		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-	}
-	if ( iHit == XUI_COLOR_PICKER_PART_HUE ) {
-		iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pPanel), pPanel,
-			pEvent, &pData->tPointerOwner);
-		if ( iRet != XUI_OK ) {
+		if ( iRet != XUI_OK || xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pPanel ) {
 			pData->iActivePart = XUI_COLOR_PICKER_PART_NONE;
-			return iRet;
+			(void)xuiReleasePointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pPanel);
+			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
-		iRet = __xuiColorPickerPickHue(pOwner, pData, fY);
-		if ( iRet != XUI_OK ) (void)__xuiColorPickerCancelPointer(pPanel, pData);
-		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-	}
-	if ( iSliderChannel >= 0 ) {
+		pData->iActivePart = iHit;
 		pData->iActiveChannel = iSliderChannel;
-		pData->iActivePart = __xuiColorPickerChannelPart(iSliderChannel);
-		iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pPanel), pPanel,
-			pEvent, &pData->tPointerOwner);
-		if ( iRet != XUI_OK ) {
-			pData->iActivePart = XUI_COLOR_PICKER_PART_NONE;
-			pData->iActiveChannel = -1;
-			return iRet;
-		}
-		iRet = __xuiColorPickerPickChannel(pOwner, pData, pData->iActiveChannel, fX);
-		if ( iRet != XUI_OK ) (void)__xuiColorPickerCancelPointer(pPanel, pData);
-		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+		pData->tPointerOwner = tDragOwner;
+		return __xuiColorPickerDragTo(pPanel, pOwner, pData, fX, fY);
 	}
 	if ( iHit == XUI_COLOR_PICKER_PART_OLD ) {
 		iRet = __xuiColorPickerSetColorInternal(pOwner, pData, pData->iOldColor, 1);
@@ -1814,29 +1841,19 @@ static int __xuiColorPickerPanelPointerMove(xui_widget pPanel, xui_widget pOwner
 	float fY;
 	int iHit;
 
-	if ( pData->tPointerOwner.bActive &&
-	     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
-		return XUI_OK;
+	if ( pData->tPointerOwner.bActive ) {
+		if ( !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) return XUI_OK;
+		if ( xuiInternalPointerMissedMouseRelease(pEvent) ||
+		     xuiGetPointerCaptureEx(xuiWidgetGetContext(pPanel), pEvent->iPointerId, pEvent->iPointerType) != pPanel ) {
+			iHit = __xuiColorPickerCancelPointer(pPanel, pData);
+			return iHit == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iHit;
+		}
 	}
 	tWorld = xuiWidgetGetWorldRect(pPanel);
 	fX = pEvent->fX - tWorld.fX;
 	fY = pEvent->fY - tWorld.fY;
 	__xuiColorPickerUpdatePanelRects(pData);
-	if ( pData->iActivePart == XUI_COLOR_PICKER_PART_SV ) {
-		iHit = __xuiColorPickerPickSv(pOwner, pData, fX, fY);
-		if ( iHit != XUI_OK ) (void)__xuiColorPickerCancelPointer(pPanel, pData);
-		return (iHit == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iHit;
-	}
-	if ( pData->iActivePart == XUI_COLOR_PICKER_PART_HUE ) {
-		iHit = __xuiColorPickerPickHue(pOwner, pData, fY);
-		if ( iHit != XUI_OK ) (void)__xuiColorPickerCancelPointer(pPanel, pData);
-		return (iHit == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iHit;
-	}
-	if ( pData->iActiveChannel >= 0 ) {
-		iHit = __xuiColorPickerPickChannel(pOwner, pData, pData->iActiveChannel, fX);
-		if ( iHit != XUI_OK ) (void)__xuiColorPickerCancelPointer(pPanel, pData);
-		return (iHit == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iHit;
-	}
+	if ( pData->tPointerOwner.bActive ) return __xuiColorPickerDragTo(pPanel, pOwner, pData, fX, fY);
 	iHit = __xuiColorPickerHitPanel(pData, fX, fY);
 	if ( pData->iHoverPart != iHit ) {
 		pData->iHoverPart = iHit;
@@ -1926,6 +1943,7 @@ static int __xuiColorPickerPanelKeyboardAdjust(xui_widget pPanel, xui_widget pOw
 		if ( iTarget >= pData->iPaletteCount ) iTarget = pData->iPaletteCount - 1;
 		if ( iTarget == pData->iKeyboardPalette ) return XUI_OK;
 		pData->iKeyboardPalette = iTarget;
+		xuiInternalAccessibilityQueue(pPanel, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 		return xuiWidgetInvalidate(pPanel, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
 	return XUI_OK;
@@ -2166,7 +2184,9 @@ static int __xuiColorPickerPanelEvent(xui_widget pPanel, const xui_event_t* pEve
 			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( !xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
+		/* A queued loss can arrive after a new drag has captured the same pointer. */
+		if ( !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ||
+		     xuiGetPointerCaptureEx(xuiWidgetGetContext(pPanel), pEvent->iPointerId, pEvent->iPointerType) == pPanel ) {
 			return XUI_OK;
 		}
 		{
@@ -2360,6 +2380,8 @@ static void __xuiColorPickerPopupChanged(xui_widget pPopup, int bOpen, void* pUs
 	}
 	pContext = xuiWidgetGetContext(pOwner);
 	pData->iPopupRevision++;
+	pData->iPaletteRevision++;
+	if ( pData->pPanel != NULL ) xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	if ( !bOpen ) {
 		if ( pData->pPanel != NULL ) (void)__xuiColorPickerCancelPointer(pData->pPanel, pData);
 		if ( !__xuiColorPickerAlive(pContext, pOwner, pData) ) return;
@@ -2513,6 +2535,10 @@ static int __xuiColorPickerCreatePopup(xui_widget pWidget, xui_color_picker_data
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCachePolicy(pData->pPanel, &tPolicy);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCacheRenderCallback(pData->pPanel, __xuiColorPickerPanelRender, pWidget);
 	if ( iRet == XUI_OK ) iRet = __xuiColorPickerInitPanelEvents(pData->pPanel, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAccessibilityProvider(pData->pPanel,
+		__xuiColorPickerPanelAccessibleCount, __xuiColorPickerPanelAccessibleGet,
+		__xuiColorPickerPanelAccessibleAction, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiInternalAccessibilitySetFocusResolver(pData->pPanel, __xuiColorPickerPanelAccessibleFocus);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetChange(pData->pPopup, __xuiColorPickerPopupChanged, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetFocusPolicy(pData->pPopup, XUI_POPUP_FOCUS_CUSTOM, pData->pPanel);
 	if ( iRet == XUI_OK ) iRet = __xuiColorPickerApplyPopupStyle(pWidget, pData);
@@ -2716,6 +2742,193 @@ static xui_color_picker_data_t* __xuiColorPickerGetData(xui_widget pWidget)
 	return (xui_color_picker_data_t*)xuiWidgetGetTypeData(pWidget);
 }
 
+enum { XUI_COLOR_PICKER_ACCESSIBLE_PALETTE = 128 };
+
+static xui_color_picker_data_t* __xuiColorPickerAccessiblePanel(xui_widget pPanel, xui_widget pOwner)
+{
+	xui_color_picker_data_t* pData = __xuiColorPickerGetData(pOwner);
+	return pData != NULL && pData->pPanel == pPanel && xuiPopupIsOpen(pData->pPopup) ? pData : NULL;
+}
+
+static uint64_t __xuiColorPickerAccessiblePartId(const xui_color_picker_data_t* pData, int iPart, int iPalette)
+{
+	if ( iPart == XUI_COLOR_PICKER_PART_NONE ) return 1;
+	if ( iPart == XUI_COLOR_PICKER_PART_PALETTE )
+		return (pData->iPaletteRevision << 8) | (uint64_t)(XUI_COLOR_PICKER_ACCESSIBLE_PALETTE + iPalette);
+	return (pData->iPopupRevision << 8) | (uint64_t)iPart;
+}
+
+static int __xuiColorPickerPanelAccessibleCount(xui_widget pPanel, void* pUser)
+{
+	xui_color_picker_data_t* pData = __xuiColorPickerAccessiblePanel(pPanel, pUser);
+	return pData == NULL ? 1 : 8 + pData->bAlphaEnabled + pData->iPaletteCount;
+}
+
+static int __xuiColorPickerPanelAccessibleGet(xui_widget pPanel, int iIndex, xui_accessible_node_t* pNode, void* pUser)
+{
+	static const char* const asChannels[] = {"Red", "Green", "Blue", "Alpha"};
+	xui_color_picker_data_t* pData = __xuiColorPickerAccessiblePanel(pPanel, pUser);
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pPanel);
+	xui_rect_t tVisible = xuiInternalWidgetVisibleWorldRect(pPanel, tWorld);
+	xui_rect_t tPart;
+	int arrParts[9], iPart, iChannel, iPalette = -1, iFixedCount;
+	if ( iIndex == 0 ) {
+		pNode->iId = 1;
+		pNode->iRole = XUI_ACCESSIBLE_ROLE_GROUP;
+		pNode->sName = "Color picker panel";
+		pNode->tBounds = tVisible;
+		return XUI_OK;
+	}
+	if ( iIndex < 1 || pData == NULL || iIndex >= __xuiColorPickerPanelAccessibleCount(pPanel, pUser) )
+		return XUI_ERROR_NOT_FOUND;
+	__xuiColorPickerUpdatePanelRects(pData);
+	iFixedCount = __xuiColorPickerKeyboardParts(pData, arrParts, 9) - (pData->iPaletteCount > 0);
+	iPart = iIndex <= iFixedCount ? arrParts[iIndex - 1] : XUI_COLOR_PICKER_PART_PALETTE;
+	iChannel = __xuiColorPickerPartChannel(iPart);
+	pNode->iParentId = 1;
+	pNode->iState = XUI_ACCESSIBLE_STATE_FOCUSABLE;
+	pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
+	if ( iChannel >= 0 || iPart == XUI_COLOR_PICKER_PART_HEX ) {
+		pNode->iRole = XUI_ACCESSIBLE_ROLE_TEXTBOX;
+		pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE);
+		if ( iChannel >= 0 ) {
+			int arrValues[] = {__xuiColorPickerR(pData->iColor), __xuiColorPickerG(pData->iColor),
+				__xuiColorPickerB(pData->iColor), __xuiColorPickerA(pData->iColor)};
+			tPart = pData->arrFieldRect[iChannel];
+			pNode->sName = asChannels[iChannel];
+			snprintf(pData->sAccessiblePart, sizeof(pData->sAccessiblePart), "%d", arrValues[iChannel]);
+			pNode->sValue = pData->iEditingChannel == iChannel ? pData->sEdit : pData->sAccessiblePart;
+		} else {
+			tPart = pData->tHexRect;
+			pNode->sName = "Hex color";
+			pNode->sValue = pData->bEditingHex ? pData->sEdit : pData->sHex;
+		}
+	} else if ( iPart == XUI_COLOR_PICKER_PART_SV ) {
+		tPart = pData->tSvRect;
+		pNode->iRole = XUI_ACCESSIBLE_ROLE_GROUP;
+		pNode->sName = "Saturation and value";
+	} else if ( iPart == XUI_COLOR_PICKER_PART_HUE ) {
+		tPart = pData->tHueRect;
+		pNode->iRole = XUI_ACCESSIBLE_ROLE_SLIDER;
+		pNode->sName = "Hue";
+		pNode->iState |= XUI_ACCESSIBLE_STATE_VERTICAL;
+		pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE);
+		pNode->tRange = (xui_accessible_range_t){.iSize = sizeof(pNode->tRange), .fValue = pData->fHue * 360.0,
+			.fMin = 0, .fMax = 360, .fStep = 1, .fPageStep = 10};
+	} else {
+		pNode->iRole = XUI_ACCESSIBLE_ROLE_BUTTON;
+		pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE);
+		if ( iPart == XUI_COLOR_PICKER_PART_OLD ) {
+			tPart = pData->tOldRect;
+			pNode->sName = "Restore previous color";
+		} else {
+			iPalette = iIndex - iFixedCount - 1;
+			tPart = pData->arrPaletteRect[iPalette];
+			snprintf(pData->sAccessiblePart, sizeof(pData->sAccessiblePart), "Palette color #%08X",
+				(unsigned int)__xuiColorPickerNormalizeColor(pData, pData->arrPalette[iPalette]));
+			pNode->sName = pData->sAccessiblePart;
+			if ( iPalette == pData->iSelectedPalette ) pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
+		}
+	}
+	pNode->iId = __xuiColorPickerAccessiblePartId(pData, iPart, iPalette);
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(pPanel)) == pPanel && pData->iKeyboardPart == iPart &&
+	     (iPalette < 0 || iPalette == pData->iKeyboardPalette) ) pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
+	tPart.fX += tWorld.fX;
+	tPart.fY += tWorld.fY;
+	pNode->tBounds = xuiInternalRectIntersect(tVisible, tPart);
+	if ( pNode->tBounds.fW <= 0.0f || pNode->tBounds.fH <= 0.0f ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
+	return XUI_OK;
+}
+
+static int __xuiColorPickerPanelAccessibleFocus(xui_widget pPanel, uint64_t* pId, void* pUser)
+{
+	xui_color_picker_data_t* pData = __xuiColorPickerAccessiblePanel(pPanel, pUser);
+	*pId = pData == NULL ? 1 :
+		__xuiColorPickerAccessiblePartId(pData, pData->iKeyboardPart, pData->iKeyboardPalette);
+	return XUI_OK;
+}
+
+static int __xuiColorPickerPanelAccessibleAction(xui_widget pPanel, uint64_t iId, int iAction,
+	const void* pPayload, void* pUser)
+{
+	xui_widget pOwner = pUser;
+	xui_color_picker_data_t* pData = __xuiColorPickerAccessiblePanel(pPanel, pOwner);
+	xui_context pContext = xuiWidgetGetContext(pPanel);
+	const xui_accessible_value_t* pValue = pPayload;
+	int arrParts[9], iPart = (int)(iId & 255), iPalette = -1, iChannel, i, iCount, iRet, iValue = 0;
+	uint32_t iColor = 0;
+	int bSameEdit;
+
+	if ( !__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) ) return XUI_ERROR_NOT_FOUND;
+	if ( (iId == 0 || iId == 1) && iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) return xuiSetFocusWidget(pContext, pPanel);
+	if ( iPart >= XUI_COLOR_PICKER_ACCESSIBLE_PALETTE ) {
+		iPalette = iPart - XUI_COLOR_PICKER_ACCESSIBLE_PALETTE;
+		iPart = XUI_COLOR_PICKER_PART_PALETTE;
+		if ( iPalette >= pData->iPaletteCount ) return XUI_ERROR_NOT_FOUND;
+	}
+	if ( iId != __xuiColorPickerAccessiblePartId(pData, iPart, iPalette) ) return XUI_ERROR_NOT_FOUND;
+	iCount = __xuiColorPickerKeyboardParts(pData, arrParts, 9);
+	for ( i = 0; i < iCount && arrParts[i] != iPart; ++i ) {}
+	if ( i == iCount || (iPart == XUI_COLOR_PICKER_PART_PALETTE && iPalette < 0) ) return XUI_ERROR_NOT_FOUND;
+	iChannel = __xuiColorPickerPartChannel(iPart);
+	if ( iAction == XUI_ACCESSIBLE_ACTION_SET_VALUE ) {
+		if ( pValue == NULL || pValue->iSize < sizeof(*pValue) ) return XUI_ERROR_INVALID_ARGUMENT;
+		if ( iPart == XUI_COLOR_PICKER_PART_HUE ) {
+			if ( pValue->iType != XUI_ACCESSIBLE_VALUE_NUMBER || !(pValue->fNumber >= 0 && pValue->fNumber <= 360) )
+				return XUI_ERROR_INVALID_ARGUMENT;
+		} else if ( iPart == XUI_COLOR_PICKER_PART_HEX || iChannel >= 0 ) {
+			const char* sText = pValue->sText;
+			if ( pValue->iType != XUI_ACCESSIBLE_VALUE_TEXT || sText == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+			if ( iChannel < 0 ) {
+				if ( __xuiColorPickerParseHex(sText, &iColor) != XUI_OK ) return XUI_ERROR_INVALID_ARGUMENT;
+			} else {
+				for ( i = 0; i < 3 && sText[i] >= '0' && sText[i] <= '9'; ++i ) iValue = iValue * 10 + sText[i] - '0';
+				if ( i == 0 || sText[i] != '\0' || iValue > 255 ) return XUI_ERROR_INVALID_ARGUMENT;
+			}
+		} else return XUI_ERROR_UNSUPPORTED;
+	} else if ( iAction != XUI_ACCESSIBLE_ACTION_FOCUS &&
+	            !(iAction == XUI_ACCESSIBLE_ACTION_ACTIVATE && (iPart == XUI_COLOR_PICKER_PART_OLD || iPalette >= 0)) ) {
+		return XUI_ERROR_UNSUPPORTED;
+	}
+	bSameEdit = (iPart == XUI_COLOR_PICKER_PART_HEX && pData->bEditingHex) ||
+		(iChannel >= 0 && pData->iEditingChannel == iChannel);
+	if ( __xuiColorPickerEditing(pData) && !bSameEdit ) {
+		iRet = __xuiColorPickerCommitEdit(pOwner, pData);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiColorPickerAlive(pContext, pOwner, pData) || !__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) ||
+		     iId != __xuiColorPickerAccessiblePartId(pData, iPart, iPalette) ) return XUI_ERROR_NOT_FOUND;
+		if ( __xuiColorPickerEditing(pData) ) return XUI_ERROR_INVALID_STATE;
+	}
+	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
+		iRet = xuiSetFocusWidget(pContext, pPanel);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiColorPickerAlive(pContext, pOwner, pData) || !__xuiColorPickerPanelAcceptsInput(pPanel, pOwner, pData) ||
+		     iId != __xuiColorPickerAccessiblePartId(pData, iPart, iPalette) ) return XUI_ERROR_NOT_FOUND;
+		if ( xuiGetFocusWidget(pContext) != pPanel ) return XUI_ERROR_INVALID_STATE;
+	}
+	if ( (iPalette >= 0 && iPalette >= pData->iPaletteCount) ||
+	     (iPart == XUI_COLOR_PICKER_PART_ALPHA && !pData->bAlphaEnabled) ) return XUI_ERROR_NOT_FOUND;
+	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
+		if ( iPalette >= 0 && pData->iKeyboardPalette != iPalette ) {
+			pData->iKeyboardPalette = iPalette;
+			xuiInternalAccessibilityQueue(pPanel, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+			iRet = xuiWidgetInvalidate(pPanel, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+		return __xuiColorPickerSetKeyboardPart(pPanel, pData, iPart);
+	}
+	if ( iAction == XUI_ACCESSIBLE_ACTION_ACTIVATE )
+		return __xuiColorPickerSetColorInternal(pOwner, pData, iPalette < 0 ? pData->iOldColor : pData->arrPalette[iPalette], 1);
+	if ( bSameEdit ) {
+		iRet = __xuiColorPickerCancelEdit(pData);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	if ( iPart == XUI_COLOR_PICKER_PART_HUE )
+		return __xuiColorPickerSetHsvInternal(pOwner, pData, (float)(pValue->fNumber / 360.0), pData->fSaturation, pData->fValue, 1);
+	if ( iChannel >= 0 ) return __xuiColorPickerSetChannelInternal(pOwner, pData, iChannel, iValue, 1);
+	return __xuiColorPickerSetColorInternal(pOwner, pData, iColor, 1);
+}
+
 static int __xuiColorPickerAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)
 {
 	xui_color_picker_data_t* pData = __xuiColorPickerGetData(pWidget);
@@ -2904,6 +3117,7 @@ XUI_API int xuiColorPickerSetAlphaEnabled(xui_widget pWidget, int bEnabled)
 	pData->bAlphaEnabled = iEnabled;
 	if ( !iEnabled && pData->iKeyboardPart == XUI_COLOR_PICKER_PART_ALPHA ) {
 		pData->iKeyboardPart = XUI_COLOR_PICKER_PART_HEX;
+		xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	}
 	pData->iColor = __xuiColorPickerNormalizeColor(pData, pData->iColor);
 	__xuiColorPickerFormatHex(pData);
@@ -2911,6 +3125,7 @@ XUI_API int xuiColorPickerSetAlphaEnabled(xui_widget pWidget, int bEnabled)
 	iRet = __xuiColorPickerInvalidateAll(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	if ( pData->iColor != iOldColor )
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	return XUI_OK;
@@ -2955,6 +3170,7 @@ XUI_API int xuiColorPickerSetPalette(xui_widget pWidget, const uint32_t* arrColo
 	memset(pData->arrPalette, 0, sizeof(pData->arrPalette));
 	pData->iPaletteCount = iCount;
 	if ( iCount > 0 ) memcpy(pData->arrPalette, arrCopy, (size_t)iCount * sizeof(arrCopy[0]));
+	pData->iPaletteRevision++;
 	if ( iCount <= 0 ) {
 		pData->iKeyboardPalette = -1;
 		if ( pData->iKeyboardPart == XUI_COLOR_PICKER_PART_PALETTE ) {
@@ -2969,6 +3185,7 @@ XUI_API int xuiColorPickerSetPalette(xui_widget pWidget, const uint32_t* arrColo
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	return XUI_OK;
 }
 

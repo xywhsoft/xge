@@ -189,6 +189,32 @@ static int __xuiColorPickerClickPanelRectFull(xui_context pContext, xui_widget p
 	return __xuiColorPickerDispatchClick(pContext, tWorld.fX + tRect.fX + tRect.fW * 0.5f, tWorld.fY + tRect.fY + tRect.fH * 0.5f);
 }
 
+static int __xuiColorPickerSendMouse(xui_context pContext, xui_widget pPanel, int iType,
+	float fX, float fY, uint32_t iButtons)
+{
+	xui_event_t tEvent = {.iSize = sizeof(tEvent), .iType = iType, .pTarget = pPanel,
+		.iPointerType = XUI_POINTER_TYPE_MOUSE, .fX = fX, .fY = fY, .iButtons = iButtons,
+		.iButton = iType == XUI_EVENT_POINTER_MOVE ? 0 : XUI_POINTER_BUTTON_LEFT};
+	return xuiDispatchEvent(pContext, &tEvent);
+}
+
+typedef struct xui_color_picker_test_nested_drag_t {
+	xui_widget pPanel;
+	float fX, fY;
+	int iCount, iResult;
+} xui_color_picker_test_nested_drag_t;
+
+static void __xuiColorPickerStartNestedDrag(xui_widget pWidget, uint32_t iColor, void* pUser)
+{
+	xui_color_picker_test_nested_drag_t* pDrag = pUser;
+
+	(void)iColor;
+	if ( ++pDrag->iCount == 1 ) {
+		pDrag->iResult = __xuiColorPickerSendMouse(xuiWidgetGetContext(pWidget), pDrag->pPanel,
+			XUI_EVENT_POINTER_DOWN, pDrag->fX, pDrag->fY, XUI_POINTER_BUTTON_LEFT);
+	}
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -961,6 +987,74 @@ int main(void)
 	iRet = xuiColorPickerClose(pPicker);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) != pPanel &&
 		xuiColorPickerGetActivePart(pPicker) == XUI_COLOR_PICKER_PART_NONE, "close cancels hidden slider capture");
+
+	{
+		const uint32_t arrMoves[] = {0, XUI_POINTER_BUTTON_RIGHT};
+		float fStart, fEnd, fY;
+		xui_color_picker_test_nested_drag_t tNested = {.pPanel = pPanel};
+		int i;
+
+		XUI_TEST_CHECK(xuiColorPickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			xuiColorPickerSetHex(pPicker, "#10203040") == XUI_OK, "open drag boundary fixture");
+		tRect = xuiColorPickerGetAlphaRect(pPicker);
+		tWorld = xuiWidgetGetWorldRect(pPanel);
+		fStart = tWorld.fX + tRect.fX + tRect.fW / 4.0f;
+		fEnd = fStart + tRect.fW / 2.0f;
+		fY = tWorld.fY + tRect.fY + tRect.fH / 2.0f;
+		for ( i = 0; i < 2; ++i ) {
+			XUI_TEST_CHECK(__xuiColorPickerDispatchDown(pContext, fStart, fY) == XUI_OK &&
+				xuiGetPointerCapture(pContext) == pPanel, "capture before missed left release");
+			iColor = xuiColorPickerGetColor(pPicker);
+			iCountBefore = tChange.iCount;
+			XUI_TEST_CHECK(xuiInputPointerMove(pContext, fEnd, fY, arrMoves[i]) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK, "dispatch move without the left button");
+			XUI_TEST_EXPECT(xuiColorPickerGetColor(pPicker) == iColor && tChange.iCount == iCountBefore &&
+				xuiGetPointerCapture(pContext) == NULL && xuiColorPickerGetActivePart(pPicker) == XUI_COLOR_PICKER_PART_NONE,
+				"missed left release ends the drag without updating color");
+			XUI_TEST_CHECK(xuiInputPointerUp(pContext, fEnd, fY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK, "dispatch eventual left release");
+		}
+		XUI_TEST_CHECK(__xuiColorPickerDispatchDown(pContext, fStart, fY) == XUI_OK &&
+			__xuiColorPickerSendMouse(pContext, pPanel, XUI_EVENT_POINTER_UP, fStart, fY, 0) == XUI_OK &&
+			__xuiColorPickerSendMouse(pContext, pPanel, XUI_EVENT_POINTER_DOWN, fStart, fY,
+				XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pPanel && xuiDispatchPendingEvents(pContext) == XUI_OK,
+			"reacquire before dispatching queued loss from the first drag");
+		iColor = xuiColorPickerGetColor(pPicker);
+		XUI_TEST_CHECK(xuiInputPointerMove(pContext, fEnd, fY, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "move after delivery of stale capture loss");
+		XUI_TEST_EXPECT(xuiColorPickerGetColor(pPicker) != iColor &&
+			xuiColorPickerGetActivePart(pPicker) == XUI_COLOR_PICKER_PART_ALPHA,
+			"stale capture loss must not clear the new drag");
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, fEnd, fY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "dispatch the new drag's left release");
+		XUI_TEST_EXPECT(xuiGetPointerCapture(pContext) == NULL,
+			"reentrant drag releases capture normally");
+		XUI_TEST_CHECK(xuiReleasePointerCapture(pContext, pPanel) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "isolate the keyboard check from leftover capture");
+
+		XUI_TEST_CHECK(__xuiColorPickerDispatchClick(pContext, fStart, fY) == XUI_OK &&
+			__xuiColorPickerDispatchKey(pContext, XUI_KEY_END) == XUI_OK,
+			"adjust clicked alpha track by keyboard");
+		XUI_TEST_EXPECT(xuiColorPickerGetColor(pPicker) == 0x102030ffu, "End adjusts alpha, not the SV plane");
+
+		tNested.fX = fStart;
+		tNested.fY = fY;
+		XUI_TEST_CHECK(__xuiColorPickerClickPanelRectFull(pContext, pPanel, xuiColorPickerGetHexRect(pPicker)) == XUI_OK &&
+			__xuiColorPickerDispatchText(pContext, "456789AB") == XUI_OK &&
+			xuiColorPickerSetChange(pPicker, __xuiColorPickerStartNestedDrag, &tNested) == XUI_OK,
+			"prepare edit to commit while its callback starts a nested drag");
+		iRet = __xuiColorPickerSendMouse(pContext, pPanel, XUI_EVENT_POINTER_DOWN,
+			tWorld.fX + 20.0f, tWorld.fY + 20.0f, XUI_POINTER_BUTTON_LEFT);
+		iColor = xuiColorPickerGetColor(pPicker);
+		XUI_TEST_EXPECT(iRet == XUI_OK && tNested.iCount == 2 && tNested.iResult == XUI_OK &&
+			(iColor & 0xffffff00u) == 0x45678900u && (iColor & 255u) >= 60u && (iColor & 255u) <= 66u &&
+			xuiGetPointerCapture(pContext) == pPanel &&
+			xuiColorPickerGetActivePart(pPicker) == XUI_COLOR_PICKER_PART_ALPHA,
+			"older pointer down must not overwrite the nested drag");
+		XUI_TEST_CHECK(xuiColorPickerSetChange(pPicker, __xuiColorPickerChanged, &tChange) == XUI_OK &&
+			xuiColorPickerClose(pPicker) == XUI_OK, "restore after drag boundary fixture");
+	}
 
 	iRet = xuiColorPickerOpen(pPicker);
 	XUI_TEST_CHECK(iRet == XUI_OK, "open for destroy callback");
