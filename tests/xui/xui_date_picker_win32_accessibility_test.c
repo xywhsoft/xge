@@ -4,17 +4,32 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include <stdio.h>
+#include <string.h>
 #include "xui_native_accessibility_internal.h"
 #include "xui_test_proxy.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "DatePicker UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr = (c); if (FAILED(hr)) { fprintf(stderr, "DatePicker UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr, #c); ExitProcess(1); } } while (0)
 
-enum { AUDIT_STATE = WM_APP + 1, AUDIT_RANGE_STATE, AUDIT_REFLOW, AUDIT_BROWSE_LEFT, AUDIT_REOPEN };
+enum { AUDIT_STATE = WM_APP + 1, AUDIT_RANGE_STATE, AUDIT_REFLOW, AUDIT_BROWSE_LEFT, AUDIT_REOPEN,
+	AUDIT_TOOLBAR_STATE, AUDIT_TODAY, AUDIT_NULLABLE, AUDIT_SECONDS, AUDIT_TEXT, AUDIT_CLOCK_STATE,
+	AUDIT_REPLACE_DRAFT, AUDIT_NOW, AUDIT_CLICK_TODAY };
+enum { SINGLE, DATE_RANGE, DATETIME_RANGE, TOOLBAR, CLOCK, CLOCK_RANGE, TODAY_POINTER };
 static xui_context context;
 static xui_widget picker;
 static xtime committed, minimum;
 static xtime range_end, selected_start, selected_end, draft_start, draft_end;
+static int replace_draft;
+
+typedef struct clock_state_t {
+	int open, changing, commits, cancels;
+	xtime value, end, draft, draft_end;
+} clock_state_t;
+
+static xtime clock_time(int hour, int minute, int second)
+{
+	return hour * XRT_TIME_HOUR + minute * XRT_TIME_MINUTE + second * XRT_TIME_SECOND;
+}
 
 static void on_changing(xui_widget widget, xtime start, xtime end, int mode, void* user)
 {
@@ -22,6 +37,11 @@ static void on_changing(xui_widget widget, xtime start, xtime end, int mode, voi
 	CHECK(widget == picker && mode == xuiDatePickerGetMode(picker));
 	draft_start = start;
 	draft_end = end;
+	if (replace_draft) {
+		replace_draft = 0;
+		CHECK(xuiDatePickerClose(picker) == XUI_OK && xuiDatePickerOpen(picker) == XUI_OK &&
+			xuiLayout(context) == XUI_OK);
+	}
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -36,12 +56,12 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	if (message == AUDIT_RANGE_STATE) {
 		xtime start, end;
 		CHECK(xuiDatePickerGetRangeValue(picker, &start, &end) == XUI_OK);
-		CHECK(xuiDatePickerIsOpen(picker) == (wp == 0));
+		CHECK(xuiDatePickerIsOpen(picker) == (wp == 0 || wp == 3));
 		CHECK(start == (wp ? selected_start : committed) && end == (wp ? selected_end : range_end));
 		CHECK(xuiDatePickerGetChangingCount(picker) == lp);
 		CHECK(xuiDatePickerGetChangeCount(picker) == (wp > 0));
 		CHECK(xuiDatePickerGetCommitCount(picker) == (wp > 0));
-		CHECK(xuiDatePickerGetCancelCount(picker) == (wp == 2));
+		CHECK(xuiDatePickerGetCancelCount(picker) == (wp >= 2));
 		if (lp >= 1 && lp <= 3) {
 			CHECK(draft_start == selected_start && draft_end == (lp == 1 ? range_end : selected_end));
 		} else if (lp == 4) {
@@ -53,11 +73,12 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		CHECK(xuiDatePickerSetFirstDayOfWeek(picker, 1) == XUI_OK && xuiLayout(context) == XUI_OK);
 		return 0;
 	}
-	if (message == AUDIT_BROWSE_LEFT) {
+	if (message == AUDIT_BROWSE_LEFT || message == AUDIT_CLICK_TODAY) {
 		xui_rect_t panel = xuiWidgetGetWorldRect(xuiDatePickerGetPanelWidget(picker));
-		xui_rect_t prev = xuiDatePickerGetPrevRect(picker, 0);
-		int x = (int)(panel.fX + prev.fX + prev.fW / 2);
-		int y = (int)(panel.fY + prev.fY + prev.fH / 2);
+		xui_rect_t button = message == AUDIT_BROWSE_LEFT ? xuiDatePickerGetPrevRect(picker, 0) :
+			xuiDatePickerGetFooterRect(picker, XUI_DATE_PICKER_FOOTER_TODAY);
+		int x = (int)(panel.fX + button.fX + button.fW / 2);
+		int y = (int)(panel.fY + button.fY + button.fH / 2);
 
 		CHECK(xuiInputPointerDown(context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
 			xuiDispatchPendingEvents(context) == XUI_OK &&
@@ -67,6 +88,60 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	}
 	if (message == AUDIT_REOPEN) {
 		CHECK(xuiDatePickerOpen(picker) == XUI_OK && xuiLayout(context) == XUI_OK);
+		return 0;
+	}
+	if (message == AUDIT_TOOLBAR_STATE) {
+		CHECK(xuiDatePickerIsOpen(picker) == (wp != 2));
+		CHECK(xuiDatePickerHasValue(picker) == (wp != 2) && xuiDatePickerGetClearCount(picker) == (wp == 2));
+		if (wp != 2) CHECK(xuiDatePickerGetValue(picker) == committed);
+		CHECK(xuiDatePickerGetCommitCount(picker) == 0 && xuiDatePickerGetChangingCount(picker) == (int)lp);
+		return 0;
+	}
+	if (message == AUDIT_TODAY) {
+		xdatetime parts;
+		CHECK(xrtTimeSplit(draft_start, &parts));
+		swprintf((wchar_t*)lp, 32, L"%04lld-%02d-%02d", (long long)parts.Year, parts.Month, parts.Day);
+		return 0;
+	}
+	if (message == AUDIT_NULLABLE) {
+		CHECK(xuiDatePickerSetNullable(picker, (int)wp) == XUI_OK && xuiLayout(context) == XUI_OK);
+		return 0;
+	}
+	if (message == AUDIT_SECONDS) {
+		CHECK(xuiDatePickerSetShowSecond(picker, (int)wp) == XUI_OK && xuiLayout(context) == XUI_OK);
+		return 0;
+	}
+	if (message == AUDIT_TEXT) {
+		CHECK(xuiInputText(context, (uint32_t)wp) == XUI_OK && xuiInputText(context, (uint32_t)lp) == XUI_OK &&
+			xuiDispatchPendingEvents(context) == XUI_OK);
+		return 0;
+	}
+	if (message == AUDIT_REPLACE_DRAFT) {
+		replace_draft = 1;
+		return 0;
+	}
+	if (message == AUDIT_NOW) {
+		CHECK(xuiDatePickerIsOpen(picker) && xuiDatePickerGetCommitCount(picker) == 1 &&
+			xuiDatePickerGetChangingCount(picker) == 4 && xuiDatePickerGetValue(picker) == clock_time(12, 45, 0));
+		CHECK(draft_start >= minimum && draft_start < XRT_TIME_DAY && draft_start % XRT_TIME_SECOND == 0);
+		return 0;
+	}
+	if (message == AUDIT_CLOCK_STATE) {
+		const clock_state_t* state = (const clock_state_t*)lp;
+		int changing = xuiDatePickerGetChangingCount(picker);
+		int commits = xuiDatePickerGetCommitCount(picker);
+		int cancels = xuiDatePickerGetCancelCount(picker);
+		CHECK(xuiDatePickerIsOpen(picker) == state->open && xuiDatePickerGetValue(picker) == state->value);
+		if (changing != state->changing || commits != state->commits || cancels != state->cancels)
+			fprintf(stderr, "Clock counts changing/commit/cancel: %d/%d/%d, expected %d/%d/%d (step %llu, draft %lld)\n",
+				changing, commits, cancels, state->changing, state->commits, state->cancels,
+				(unsigned long long)wp, (long long)draft_start);
+		CHECK(changing == state->changing && commits == state->commits && cancels == state->cancels);
+		if (state->changing) CHECK(draft_start == state->draft && draft_end == state->draft_end);
+		if (state->end) {
+			xtime start, end;
+			CHECK(xuiDatePickerGetRangeValue(picker, &start, &end) == XUI_OK && start == state->value && end == state->end);
+		}
 		return 0;
 	}
 	return DefWindowProcW(window, message, wp, lp);
@@ -186,6 +261,233 @@ static void compare(IUIAutomation* client, IUIAutomationElement* a, IUIAutomatio
 	CHECK(flag == same);
 }
 
+static IUIAutomationInvokePattern* button(IUIAutomation* client, IUIAutomationElement* parent, const wchar_t* name)
+{
+	IUIAutomationElement* element = find_named(client, parent, name);
+	IUIAutomationInvokePattern* pattern;
+	CONTROLTYPEID role;
+	if (!element) fprintf(stderr, "Missing UIA button: %ls\n", name);
+	CHECK(element != NULL);
+	HR(IUIAutomationElement_get_CurrentControlType(element, &role));
+	CHECK(role == UIA_ButtonControlTypeId);
+	(void)visible_bounds(element);
+	pattern = invoke_pattern(element);
+	CHECK(pattern != NULL);
+	IUIAutomationElement_Release(element);
+	return pattern;
+}
+
+static IUIAutomationValuePattern* edit(IUIAutomation* client, IUIAutomationElement* parent,
+	const wchar_t* name, IUIAutomationElement** out)
+{
+	IUIAutomationElement* element = find_named(client, parent, name);
+	IUIAutomationValuePattern* pattern = NULL;
+	CONTROLTYPEID role;
+	BOOL flag;
+	if (!element) fprintf(stderr, "Missing UIA time edit: %ls\n", name);
+	CHECK(element != NULL);
+	HR(IUIAutomationElement_get_CurrentControlType(element, &role));
+	HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(element, &flag));
+	CHECK(role == UIA_EditControlTypeId && flag);
+	(void)visible_bounds(element);
+	HR(IUIAutomationElement_GetCurrentPattern(element, UIA_ValuePatternId, (IUnknown**)&pattern));
+	CHECK(pattern != NULL);
+	HR(IUIAutomationValuePattern_get_CurrentIsReadOnly(pattern, &flag));
+	CHECK(!flag);
+	if (out) *out = element;
+	else IUIAutomationElement_Release(element);
+	return pattern;
+}
+
+static void check_value(IUIAutomationValuePattern* pattern, const wchar_t* expected)
+{
+	BSTR value = NULL;
+	HR(IUIAutomationValuePattern_get_CurrentValue(pattern, &value));
+	CHECK(value && wcscmp(value, expected) == 0);
+	SysFreeString(value);
+}
+
+static void check_stale_value(IUIAutomationElement* element, IUIAutomationValuePattern* pattern)
+{
+	RECT rect;
+	HRESULT state = IUIAutomationElement_get_CurrentBoundingRectangle(element, &rect);
+	HRESULT write = IUIAutomationValuePattern_SetValue(pattern, L"12");
+	printf("Stale UIA time field: bounds %08lx, write %08lx\n", (unsigned long)state, (unsigned long)write);
+	CHECK(state == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && FAILED(write));
+}
+
+static void check_today_choice(HWND window, IUIAutomation* client, IUIAutomationElement* calendar)
+{
+	IUIAutomationElement* day;
+	wchar_t today_name[32];
+	SendMessageW(window, AUDIT_TOOLBAR_STATE, 0, 1);
+	SendMessageW(window, AUDIT_TODAY, 0, (LPARAM)today_name);
+	day = find_named(client, calendar, today_name);
+	if (!day) fprintf(stderr, "Today draft %ls is not shown in the calendar\n", today_name);
+	CHECK(day != NULL);
+	check_focused(day, TRUE);
+	IUIAutomationElement_Release(day);
+}
+
+static void check_toolbar(HWND window, IUIAutomation* client, IUIAutomationElement* calendar)
+{
+	IUIAutomationInvokePattern* next = button(client, calendar, L"Next month");
+	IUIAutomationInvokePattern* prev = button(client, calendar, L"Previous month");
+	IUIAutomationInvokePattern* today = button(client, calendar, L"Today");
+	IUIAutomationInvokePattern* clear = button(client, calendar, L"Clear");
+	IUIAutomationElement* day = find_named(client, calendar, L"2026-05-20");
+	IUIAutomationInvokePattern* old_day = invoke_pattern(day);
+
+	CHECK(old_day != NULL);
+	HR(IUIAutomationInvokePattern_Invoke(next));
+	CHECK(IUIAutomationInvokePattern_Invoke(old_day) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	HR(IUIAutomationInvokePattern_Invoke(next));
+	CHECK(find_named(client, calendar, L"2026-06-12") == NULL);
+	HR(IUIAutomationInvokePattern_Invoke(prev));
+	HR(IUIAutomationInvokePattern_Invoke(prev));
+	IUIAutomationElement_Release(day);
+	day = find_named(client, calendar, L"2026-05-20");
+	CHECK(day != NULL);
+	IUIAutomationElement_Release(day);
+	SendMessageW(window, AUDIT_TOOLBAR_STATE, 0, 0);
+
+	HR(IUIAutomationInvokePattern_Invoke(today));
+	check_today_choice(window, client, calendar);
+
+	SendMessageW(window, AUDIT_NULLABLE, 0, 0);
+	CHECK(find_named(client, calendar, L"Clear") == NULL);
+	CHECK(IUIAutomationInvokePattern_Invoke(clear) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	SendMessageW(window, AUDIT_NULLABLE, 1, 0);
+	CHECK(IUIAutomationInvokePattern_Invoke(clear) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	IUIAutomationInvokePattern_Release(clear);
+	clear = button(client, calendar, L"Clear");
+	HR(IUIAutomationInvokePattern_Invoke(clear));
+	SendMessageW(window, AUDIT_TOOLBAR_STATE, 2, 1);
+	CHECK(IUIAutomationInvokePattern_Invoke(clear) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	IUIAutomationInvokePattern_Release(clear);
+	IUIAutomationInvokePattern_Release(today);
+	IUIAutomationInvokePattern_Release(prev);
+	IUIAutomationInvokePattern_Release(next);
+	IUIAutomationInvokePattern_Release(old_day);
+}
+
+static void check_clock(HWND window, IUIAutomation* client, IUIAutomationElement* panel)
+{
+	IUIAutomationElement* second_element;
+	IUIAutomationValuePattern* hour = edit(client, panel, L"Hour", NULL);
+	IUIAutomationValuePattern* minute = edit(client, panel, L"Minute", NULL);
+	IUIAutomationValuePattern* second = edit(client, panel, L"Second", &second_element);
+	IUIAutomationInvokePattern* cancel = button(client, panel, L"Cancel");
+	IUIAutomationInvokePattern* now = button(client, panel, L"Now");
+	IUIAutomationInvokePattern* ok;
+
+	CHECK(find_named(client, panel, L"Previous month") == NULL && find_named(client, panel, L"Clear") == NULL);
+	check_value(hour, L"12");
+	check_value(minute, L"15");
+	check_value(second, L"30");
+	SendMessageW(window, AUDIT_CLOCK_STATE, 1, (LPARAM)&(clock_state_t){.open = 1, .value = committed});
+	CHECK(IUIAutomationValuePattern_SetValue(hour, L"24") == E_INVALIDARG);
+	SendMessageW(window, AUDIT_CLOCK_STATE, 2, (LPARAM)&(clock_state_t){.open = 1, .value = committed});
+	CHECK(IUIAutomationValuePattern_SetValue(minute, L"-1") == E_INVALIDARG);
+	SendMessageW(window, AUDIT_CLOCK_STATE, 3, (LPARAM)&(clock_state_t){.open = 1, .value = committed});
+	CHECK(IUIAutomationValuePattern_SetValue(minute, L"600") == E_INVALIDARG);
+	SendMessageW(window, AUDIT_CLOCK_STATE, 4, (LPARAM)&(clock_state_t){.open = 1, .value = committed});
+	CHECK(IUIAutomationValuePattern_SetValue(second, L"") == E_INVALIDARG);
+	SendMessageW(window, AUDIT_CLOCK_STATE, 5, (LPARAM)&(clock_state_t){.open = 1, .value = committed});
+	HR(IUIAutomationValuePattern_SetValue(hour, L"1"));
+	check_value(hour, L"12");
+	check_value(minute, L"10");
+	check_value(second, L"05");
+	SendMessageW(window, AUDIT_CLOCK_STATE, 0, (LPARAM)&(clock_state_t){.open = 1, .value = committed,
+		.changing = 1, .draft = minimum});
+
+	HR(IUIAutomationElement_SetFocus(second_element));
+	check_focused(second_element, TRUE);
+	SendMessageW(window, AUDIT_TEXT, '3', '7');
+	HR(IUIAutomationElement_SetFocus(second_element));
+	check_value(second, L"37");
+	HR(IUIAutomationInvokePattern_Invoke(cancel));
+	SendMessageW(window, AUDIT_CLOCK_STATE, 0, (LPARAM)&(clock_state_t){.cancels = 1, .value = committed,
+		.changing = 1, .draft = minimum});
+	check_stale_value(second_element, second);
+	SendMessageW(window, AUDIT_REOPEN, 0, 0);
+	CHECK(IUIAutomationInvokePattern_Invoke(cancel) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	CHECK(IUIAutomationInvokePattern_Invoke(now) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	check_stale_value(second_element, second);
+	IUIAutomationElement_Release(second_element);
+	IUIAutomationValuePattern_Release(second);
+	second = edit(client, panel, L"Second", &second_element);
+	SendMessageW(window, AUDIT_SECONDS, 0, 0);
+	CHECK(find_named(client, panel, L"Second") == NULL);
+	check_stale_value(second_element, second);
+	SendMessageW(window, AUDIT_SECONDS, 1, 0);
+	check_stale_value(second_element, second);
+	IUIAutomationElement_Release(second_element);
+	IUIAutomationValuePattern_Release(second);
+	second = edit(client, panel, L"Second", &second_element);
+	check_value(second, L"00");
+
+	HR(IUIAutomationElement_SetFocus(second_element));
+	SendMessageW(window, AUDIT_TEXT, '3', '7');
+	SendMessageW(window, AUDIT_REPLACE_DRAFT, 0, 0);
+	ok = button(client, panel, L"OK");
+	HR(IUIAutomationInvokePattern_Invoke(ok));
+	SendMessageW(window, AUDIT_CLOCK_STATE, 0, (LPARAM)&(clock_state_t){.open = 1, .cancels = 1,
+		.value = clock_time(12, 15, 0), .changing = 2, .draft = clock_time(12, 15, 37)});
+	CHECK(IUIAutomationInvokePattern_Invoke(ok) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	IUIAutomationInvokePattern_Release(ok);
+	IUIAutomationValuePattern_Release(minute);
+	minute = edit(client, panel, L"Minute", NULL);
+	HR(IUIAutomationValuePattern_SetValue(minute, L"45"));
+	ok = button(client, panel, L"OK");
+	HR(IUIAutomationInvokePattern_Invoke(ok));
+	SendMessageW(window, AUDIT_CLOCK_STATE, 0, (LPARAM)&(clock_state_t){.commits = 1, .cancels = 1,
+		.value = clock_time(12, 45, 0), .changing = 3, .draft = clock_time(12, 45, 0)});
+	IUIAutomationInvokePattern_Release(ok);
+	IUIAutomationInvokePattern_Release(now);
+	SendMessageW(window, AUDIT_REOPEN, 0, 0);
+	now = button(client, panel, L"Now");
+	HR(IUIAutomationInvokePattern_Invoke(now));
+	SendMessageW(window, AUDIT_NOW, 0, 0);
+	IUIAutomationInvokePattern_Release(now);
+	IUIAutomationInvokePattern_Release(cancel);
+	IUIAutomationElement_Release(second_element);
+	IUIAutomationValuePattern_Release(second);
+	IUIAutomationValuePattern_Release(minute);
+	IUIAutomationValuePattern_Release(hour);
+}
+
+static void check_clock_range(HWND window, IUIAutomation* client, IUIAutomationElement* panel)
+{
+	IUIAutomationElement *start_element, *end_element;
+	IUIAutomationValuePattern* start = edit(client, panel, L"Start hour", &start_element);
+	IUIAutomationValuePattern* end = edit(client, panel, L"End hour", &end_element);
+	IUIAutomationValuePattern* minute = edit(client, panel, L"End minute", NULL);
+	IUIAutomationInvokePattern* ok = button(client, panel, L"OK");
+	clock_state_t state = {.open = 1, .value = committed, .end = range_end, .changing = 2,
+		.draft = clock_time(9, 0, 0), .draft_end = clock_time(18, 25, 0)};
+
+	compare(client, start_element, end_element, FALSE);
+	CHECK(find_named(client, panel, L"Start second") == NULL && find_named(client, panel, L"End second") == NULL);
+	check_value(start, L"08");
+	check_value(end, L"18");
+	HR(IUIAutomationValuePattern_SetValue(minute, L"25"));
+	HR(IUIAutomationValuePattern_SetValue(start, L"9"));
+	SendMessageW(window, AUDIT_CLOCK_STATE, 0, (LPARAM)&state);
+	HR(IUIAutomationInvokePattern_Invoke(ok));
+	state.open = 0;
+	state.commits = 1;
+	state.value = state.draft;
+	state.end = state.draft_end;
+	SendMessageW(window, AUDIT_CLOCK_STATE, 0, (LPARAM)&state);
+	IUIAutomationInvokePattern_Release(ok);
+	IUIAutomationValuePattern_Release(minute);
+	IUIAutomationValuePattern_Release(end);
+	IUIAutomationValuePattern_Release(start);
+	IUIAutomationElement_Release(end_element);
+	IUIAutomationElement_Release(start_element);
+}
+
 static void check_range(HWND window, IUIAutomation* client, IUIAutomationElement* host, IUIAutomationElement* calendar)
 {
 	IUIAutomationElement *left, *right, *new_left, *new_right, *ok, *cancel, *other;
@@ -263,9 +565,67 @@ static void check_range(HWND window, IUIAutomation* client, IUIAutomationElement
 	IUIAutomationElement_Release(calendar);
 }
 
+static void check_datetime_field(HWND window, IUIAutomation* client, IUIAutomationElement* calendar)
+{
+	IUIAutomationValuePattern* minute;
+	IUIAutomationInvokePattern* cancel;
+	clock_state_t state = {.open = 1, .changing = 2, .commits = 1, .value = minimum,
+		.draft = minimum + 30 * XRT_TIME_MINUTE};
+
+	SendMessageW(window, AUDIT_REOPEN, 0, 0);
+	minute = edit(client, calendar, L"Minute", NULL);
+	check_value(minute, L"15");
+	CHECK(find_named(client, calendar, L"Second") == NULL);
+	HR(IUIAutomationValuePattern_SetValue(minute, L"45"));
+	SendMessageW(window, AUDIT_CLOCK_STATE, 0, (LPARAM)&state);
+	cancel = button(client, calendar, L"Cancel");
+	HR(IUIAutomationInvokePattern_Invoke(cancel));
+	state.open = 0;
+	state.cancels = 1;
+	SendMessageW(window, AUDIT_CLOCK_STATE, 0, (LPARAM)&state);
+	IUIAutomationInvokePattern_Release(cancel);
+	IUIAutomationValuePattern_Release(minute);
+}
+
+static void check_dual_toolbar(HWND window, IUIAutomation* client, IUIAutomationElement* calendar, int datetime)
+{
+	IUIAutomationInvokePattern *next, *prev, *start_next, *start_prev;
+	IUIAutomationElement* day;
+
+	SendMessageW(window, AUDIT_REOPEN, 0, 0);
+	next = button(client, calendar, L"Next end month");
+	prev = button(client, calendar, L"Previous end month");
+	start_next = button(client, calendar, L"Next start month");
+	start_prev = button(client, calendar, L"Previous start month");
+	HR(IUIAutomationInvokePattern_Invoke(next));
+	CHECK(find_named(client, calendar, L"2026-07-20") == NULL);
+	day = find_named(client, calendar, L"2026-08-20");
+	CHECK(day != NULL);
+	IUIAutomationElement_Release(day);
+	HR(IUIAutomationInvokePattern_Invoke(prev));
+	HR(IUIAutomationInvokePattern_Invoke(start_prev));
+	day = find_named(client, calendar, L"2026-05-20");
+	CHECK(day != NULL);
+	IUIAutomationElement_Release(day);
+	HR(IUIAutomationInvokePattern_Invoke(start_next));
+	SendMessageW(window, AUDIT_RANGE_STATE, 3, 4);
+	if (datetime) {
+		IUIAutomationValuePattern* start = edit(client, calendar, L"Start hour", NULL);
+		IUIAutomationValuePattern* end = edit(client, calendar, L"End hour", NULL);
+		check_value(start, L"09");
+		check_value(end, L"16");
+		IUIAutomationValuePattern_Release(start);
+		IUIAutomationValuePattern_Release(end);
+	}
+	IUIAutomationInvokePattern_Release(start_prev);
+	IUIAutomationInvokePattern_Release(start_next);
+	IUIAutomationInvokePattern_Release(prev);
+	IUIAutomationInvokePattern_Release(next);
+}
+
 typedef struct client_args_t {
 	HWND window;
-	int range;
+	int scenario;
 } client_args_t;
 
 static DWORD WINAPI client_thread(void* argument)
@@ -273,15 +633,39 @@ static DWORD WINAPI client_thread(void* argument)
 	const client_args_t* args = (const client_args_t*)argument;
 	IUIAutomation* client = NULL;
 	IUIAutomationElement *host = NULL, *calendar;
+	int clock = args->scenario == CLOCK || args->scenario == CLOCK_RANGE;
 
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
 	HR(IUIAutomation_ElementFromHandle(client, args->window, &host));
 	CHECK(host != NULL);
-	calendar = find_named(client, host, L"Calendar");
+	calendar = find_named(client, host, clock ? L"Time picker panel" : L"Calendar");
+	if (!calendar && clock) calendar = find_named(client, host, L"Date picker panel");
 	CHECK(calendar != NULL);
-	if (args->range) check_range(args->window, client, host, calendar);
-	else check_single(args->window, client, calendar);
+	switch (args->scenario) {
+	case SINGLE:
+		check_single(args->window, client, calendar);
+		check_datetime_field(args->window, client, calendar);
+		break;
+	case DATE_RANGE:
+	case DATETIME_RANGE:
+		check_range(args->window, client, host, calendar);
+		check_dual_toolbar(args->window, client, calendar, args->scenario == DATETIME_RANGE);
+		break;
+	case TOOLBAR:
+		check_toolbar(args->window, client, calendar);
+		break;
+	case CLOCK:
+		check_clock(args->window, client, calendar);
+		break;
+	case CLOCK_RANGE:
+		check_clock_range(args->window, client, calendar);
+		break;
+	case TODAY_POINTER:
+		SendMessageW(args->window, AUDIT_CLICK_TODAY, 0, 0);
+		check_today_choice(args->window, client, calendar);
+		break;
+	}
 	IUIAutomationElement_Release(calendar);
 	IUIAutomationElement_Release(host);
 	IUIAutomation_Release(client);
@@ -289,12 +673,10 @@ static DWORD WINAPI client_thread(void* argument)
 	return 0;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.DatePicker.UIA.Probe"};
-	xui_date_picker_desc_t desc = {.iSize = sizeof(desc), .iMode = XUI_DATE_PICKER_MODE_DATETIME,
-		.bHasMin = 1, .bHasValue = 1};
 	xui_test_proxy_state_t proxy;
 	xui_widget root;
 	HWND window;
@@ -305,23 +687,43 @@ int main(void)
 	DWORD started, result;
 	client_args_t args;
 	const int modes[] = {XUI_DATE_PICKER_MODE_DATETIME, XUI_DATE_PICKER_MODE_DATE_RANGE,
-		XUI_DATE_PICKER_MODE_DATETIME_RANGE};
+		XUI_DATE_PICKER_MODE_DATETIME_RANGE, XUI_DATE_PICKER_MODE_DATE, XUI_DATE_PICKER_MODE_TIME,
+		XUI_DATE_PICKER_MODE_TIME_RANGE, XUI_DATE_PICKER_MODE_DATE};
+	const char* names[] = {"datetime", "date-range", "datetime-range", "toolbar", "clock", "clock-range", "today-pointer"};
 	unsigned int i;
+	int ran = 0;
 
-	CHECK(xrtDateTime(2026, 5, 20, 9, 0, 0, 0, &committed));
-	CHECK(xrtDateTime(2026, 5, 12, 12, 15, 0, 0, &minimum));
-	desc.tValue = committed;
-	desc.tMin = minimum;
+	CHECK(argc <= 2);
 	swprintf(desktop_name, sizeof(desktop_name) / sizeof(desktop_name[0]), L"XUI-DatePicker-UIA-%lu", GetCurrentProcessId());
 	desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
 	CHECK(desktop != NULL && SetThreadDesktop(desktop));
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	CHECK(RegisterClassW(&wc));
 	for (i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
-		int date_only = modes[i] == XUI_DATE_PICKER_MODE_DATE_RANGE;
-		desc.iMode = modes[i];
-		if (i != 0) {
+		xui_date_picker_desc_t desc = {.iSize = sizeof(desc), .iMode = modes[i], .bHasValue = 1};
+		int date_only = i == DATE_RANGE || i == TOOLBAR;
+		if (argc == 2 && strcmp(argv[1], names[i]) != 0) continue;
+		++ran;
+		if (i == CLOCK || i == CLOCK_RANGE) {
+			committed = i == CLOCK ? clock_time(12, 15, 30) : clock_time(8, 0, 0);
+			minimum = clock_time(12, 10, 5);
+			desc.bHasMin = desc.bShowSecond = i == CLOCK;
+			if (i == CLOCK_RANGE) {
+				desc.tStart = committed;
+				desc.tEnd = range_end = clock_time(18, 0, 0);
+				desc.bHasRangeValue = 1;
+			}
+		} else if (i == TODAY_POINTER) {
+			CHECK(xrtTimeAdd(xrtDatePart(xrtNow()), -6, XTIME_UNIT_MONTH, &committed));
+		} else {
 			CHECK(xrtDateTime(2026, 5, 20, date_only ? 0 : 9, 0, 0, 0, &committed));
+			CHECK(xrtDateTime(2026, 5, 12, 12, 15, 0, 0, &minimum));
+			desc.bHasMin = i != TOOLBAR;
+			desc.bNullable = i == TOOLBAR;
+		}
+		desc.tValue = committed;
+		desc.tMin = minimum;
+		if (i == DATE_RANGE || i == DATETIME_RANGE) {
 			CHECK(xrtDateTime(2026, 6, 4, date_only ? 0 : 16, 0, 0, 0, &range_end));
 			CHECK(xrtDateTime(2026, 6, 2, date_only ? 0 : 9, 0, 0, 0, &selected_start));
 			CHECK(xrtDateTime(2026, 6, 2, date_only ? 0 : 16, 0, 0, 0, &selected_end));
@@ -343,7 +745,7 @@ int main(void)
 			xuiDatePickerSetChanging(picker, on_changing, NULL) == XUI_OK && xuiLayout(context) == XUI_OK &&
 			xuiDatePickerOpen(picker) == XUI_OK && xuiLayout(context) == XUI_OK &&
 			xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 740, 470}) == XUI_OK);
-		args = (client_args_t){.window = window, .range = i != 0};
+		args = (client_args_t){.window = window, .scenario = i};
 		started = GetTickCount();
 		thread = CreateThread(NULL, 0, client_thread, &args, 0, NULL);
 		CHECK(thread != NULL);
@@ -356,12 +758,13 @@ int main(void)
 		CloseHandle(thread);
 		xuiDestroy(context);
 		DestroyWindow(window);
-		printf("DatePicker UIA mode %d passed\n", modes[i]);
+		printf("DatePicker UIA %s (mode %d) passed\n", names[i], modes[i]);
 	}
+	CHECK(ran != 0);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
-	puts("DatePicker UIA: single calendar and both dual-panel range modes; duplicate identities, reflow, draft/commit/cancel, and stale providers passed");
+	printf("DatePicker UIA: %d scenario(s) passed\n", ran);
 	return 0;
 }
