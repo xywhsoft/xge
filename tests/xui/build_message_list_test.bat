@@ -20,7 +20,7 @@ if not exist %OUT_DIR% (
 call tools\build\ensure_xge_dll.bat
 if %errorlevel% neq 0 exit /b %errorlevel%
 
-for %%T in (xui_message_list_test xui_message_list_interaction_test) do (
+for %%T in (xui_message_list_test xui_message_list_interaction_test xui_message_list_round36_header_button_test) do (
 	echo [XUI] Building %%T...
 	gcc %FLAGS% %INC% -o "%OUT_DIR%\%%T.exe" "tests\xui\%%T.c" tests\xui\xui_test_proxy.c %LIBS%
 	if errorlevel 1 exit /b 1

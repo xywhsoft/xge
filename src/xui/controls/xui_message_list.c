@@ -3600,7 +3600,8 @@ static int __xuiMessageEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 			tContent = xuiWidgetGetContentRect(pWidget);
 			tWorld = xuiWidgetGetWorldRect(pWidget);
 			tHeader = pNode->tHeaderRect;
-			if ( pNode->iType == XUI_MESSAGE_NODE_AUXILIARY &&
+			if ( pEvent->iButton == XUI_POINTER_BUTTON_LEFT &&
+			     pNode->iType == XUI_MESSAGE_NODE_AUXILIARY &&
 			     (pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSIBLE) != 0 &&
 			     __xuiMessagePointInRect(tHeader,
 			         pEvent->fX - tWorld.fX - tContent.fX,
