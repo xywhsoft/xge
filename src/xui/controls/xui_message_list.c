@@ -136,7 +136,6 @@ typedef struct xui_message_list_data_t {
 	int iNodeCapacity;
 	int iDocumentNodeCount;
 	xui_font pFont;
-	int bUseDefaultFont;
 	xui_message_list_metrics_t tMetrics;
 	xui_message_list_colors_t tColors;
 	xui_message_list_event_proc onEvent;
@@ -309,6 +308,7 @@ static int __xuiMessageDocumentNodeActivatable(const xui_doc_node_info_t* pInfo)
 static void __xuiMessageCaptureDocumentAnchor(xui_widget pWidget,
 	xui_message_list_data_t* pData, xui_rect_t tContent,
 	xui_message_document_anchor_t* pAnchor, int bForce);
+static xui_font __xuiMessageFont(xui_widget pWidget, xui_message_list_data_t* pData);
 
 static int __xuiMessageStyleAffectsMetrics(xui_message_document_binding_t* pBinding,
 	xui_document_change_set pChanges)
@@ -527,8 +527,7 @@ static void __xuiMessageDocumentRendererDesc(xui_message_document_binding_t* pBi
 	xui_message_paint_t tPaint;
 	*pDesc = pBinding->tDesc.tRenderer;
 	if ( pDesc->iSize == 0 ) { memset(pDesc, 0, sizeof(*pDesc)); pDesc->iSize = sizeof(*pDesc); }
-	if ( pDesc->tFonts.normal == NULL ) pDesc->tFonts.normal = pData->bUseDefaultFont ?
-		xuiGetDefaultFont(xuiWidgetGetContext(pBinding->pList)) : pData->pFont;
+	if ( pDesc->tFonts.normal == NULL ) pDesc->tFonts.normal = __xuiMessageFont(pBinding->pList, pData);
 	if ( pDesc->iTextColor == 0 ) {
 		int iType = pData->arrNodes[pBinding->iIndex].iType;
 		__xuiMessageResolvePaint(pBinding->pList, pData, &tPaint);
@@ -1177,7 +1176,7 @@ static void __xuiMessageClearData(xui_message_list_data_t* pData)
 static xui_font __xuiMessageFont(xui_widget pWidget, xui_message_list_data_t* pData)
 {
 	if ( pData == NULL ) return NULL;
-	return pData->bUseDefaultFont ? xuiGetDefaultFont(xuiWidgetGetContext(pWidget)) : pData->pFont;
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 static xui_message_node_t __xuiMessagePublicNode(const xui_message_node_data_t* pNode)
@@ -4340,7 +4339,7 @@ static int __xuiMessageInitContextMenu(xui_widget pWidget, xui_message_list_data
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.pOwner = pWidget;
-	tDesc.pFont = __xuiMessageFont(pWidget, pData);
+	tDesc.pFont = pData->pFont;
 	iRet = xuiInternalMenuCreatePart(pWidget,&pData->pContextMenu,&tDesc);
 	if ( iRet != XUI_OK ) {
 		pData->pContextMenu = NULL;
@@ -4365,8 +4364,7 @@ static int __xuiMessageInit(xui_widget pWidget, void* pTypeData, const void* pCr
 	pData->iNextAccessibleId = 1;
 	__xuiMessageDefaultMetrics(&pData->tMetrics);
 	__xuiMessageDefaultColors(&pData->tColors);
-	pData->bUseDefaultFont = pDesc == NULL || pDesc->pFont == NULL;
-	pData->pFont = pData->bUseDefaultFont ? xuiGetDefaultFont(xuiWidgetGetContext(pWidget)) : pDesc->pFont;
+	pData->pFont = pDesc != NULL ? pDesc->pFont : NULL;
 	pData->iResourceRegistryGeneration = xuiResourceGetRegistryGeneration(xuiWidgetGetContext(pWidget));
 	if ( pDesc != NULL && pDesc->bHasMetrics ) {
 		if ( !__xuiMessageMetricsValid(&pDesc->tMetrics) ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -4563,6 +4561,7 @@ XUI_API xui_widget_type xuiMessageListGetType(xui_context pContext)
 	    static const size_t fontOffsets[]={offsetof(xui_message_list_data_t,pFont)};
     pType->onTraceOwnership=__xuiMessageTraceOwnership;pType->onDestroyReady=__xuiMessageDestroyReady;pType->onDestroyPrepare=__xuiMessageDestroyPrepare;
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     return pType;
 }
 
@@ -5465,38 +5464,28 @@ XUI_API int xuiMessageListGetAutoScroll(xui_widget pWidget)
 static int xuiMessageListSetFontImpl(xui_widget pWidget, xui_font pFont)
 {
 	xui_message_list_data_t* pData = __xuiMessageListGetData(pWidget);
-	xui_font pOldFont;
-	int bOldUseDefault;
-	int bUseDefault;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	bUseDefault = pFont == NULL;
-	if ( bUseDefault ) pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	if ( pData->pFont == pFont && pData->bUseDefaultFont == bUseDefault ) return XUI_OK;
-    xui_font_slot_update_t fontUpdate={0};
-    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
-    if(fontStatus!=XUI_OK)return fontStatus;
-    fontUpdate.widget=pWidget;
-	if ( pData->pContextMenu != NULL ) {
-		iRet = xuiMenuSetFont(pData->pContextMenu, pFont);
-		if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
-	}
-	pOldFont = pData->pFont;
-	bOldUseDefault = pData->bUseDefaultFont;
-	fontStatus=xuiInternalFontSlotPublish(&fontUpdate);
-    if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
-	pData->bUseDefaultFont = bUseDefault;
-	pData->bLayoutValid = 0;
-	iRet = __xuiMessageInvalidate(pWidget, pData);
+	if ( pData->pFont == pFont ) return XUI_OK;
+	xui_font_slot_update_t fontUpdate = {0};
+	iRet = xuiInternalFontSlotPrepare(pWidget->pContext, &pData->pFont, pFont,
+		pWidget->bTypeInitialized != 0, false, &fontUpdate);
+	if ( iRet != XUI_OK ) return iRet;
+	fontUpdate.widget = pWidget;
+	iRet = xuiInternalFontSlotPublish(&fontUpdate);
+	if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&fontUpdate, true, iRet);
+	if ( pData->pContextMenu != NULL ) iRet = xuiMenuSetFont(pData->pContextMenu, pFont);
+	if ( iRet == XUI_OK ) iRet = __xuiMessageInvalidate(pWidget, pData);
 	if ( iRet != XUI_OK ) {
-		if(xuiInternalFontSlotRestore(&fontUpdate)!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
-		pData->bUseDefaultFont = bOldUseDefault;
-		pData->bLayoutValid = 0;
-		if ( pData->pContextMenu != NULL )
-			(void)xuiMenuSetFont(pData->pContextMenu,
-				bOldUseDefault ? xuiGetDefaultFont(xuiWidgetGetContext(pWidget)) : pOldFont);
+		xerror* error = xrtTakeError();
+		if ( xuiInternalFontSlotRestore(&fontUpdate) == XUI_OK ) {
+			pData->bLayoutValid = 0;
+			/* The private menu mirrors the list's raw override, including NULL. */
+			if ( pData->pContextMenu != NULL ) (void)xuiMenuSetFont(pData->pContextMenu, fontUpdate.previous);
+		}
+		xrtSetErrorTake(error);
 	}
-	return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
+	return xuiInternalFontSlotEnd(&fontUpdate, true, iRet);
 }
 XUI_API int xuiMessageListSetFont(xui_widget pWidget,xui_font pFont)
 {
