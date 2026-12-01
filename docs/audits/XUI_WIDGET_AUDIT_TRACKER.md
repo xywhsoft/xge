@@ -41,8 +41,8 @@
 | `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `panel`, `panel_font_failure`, `style_containers`, `callback_lifetime`, `default_font_controls`, `composite_controls_audit` |
 | `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十八批虚拟条目通知与捕获边界) | `canvas` (含视口变化的捕获回归), `scroll_frame`, `scroll_pixel`, `state_event`, 第 39 批托管 `xui_owned_canvas_test` |
 | `PAGE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第三十九批分页极值弹层按键与滚动捕获) | `page` (含 `INT_MAX` 和固定条目容量), `page_carousel_win32`, `focus_visibility`, `native_accessibility` |
-| `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十九批分页极值弹层按键与滚动捕获) | `carousel`, `page_carousel_win32` (含内边距命中和活动子项状态), `native_accessibility` |
-| `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `accordion`, `native_accessibility`, `composite_controls_audit` |
+| `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十一批状态测量分区焦点与提示视口) | `carousel`, `page_carousel_win32` (含内边距命中、子项与捕获), `carousel_win32_accessibility`, `native_accessibility` |
+| `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十一批状态测量分区焦点与提示视口) | `accordion`, `native_accessibility`, `composite_controls_audit` (含真实 HWND 焦点、捕获和结构变更) |
 | `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
 | `TABS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `tabs`, `run_tabs_win32_audit.ps1`, `default_font_controls` |
 | `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `window`, `window_pixel`, `native_accessibility`, `default_font_controls` |
@@ -61,7 +61,7 @@
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix`, `default_font_controls` |
 | `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十八批虚拟条目通知与捕获边界) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` (含菜单路由与溢出菜单回焦), `default_font_controls` |
-| `STATUSBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十八批虚拟条目通知与捕获边界) | `statusbar`, `statusbar_win32_accessibility`, `default_font_controls` |
+| `STATUSBAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十一批状态测量分区焦点与提示视口) | `statusbar` (含 32 项测量预算与代理重入), `statusbar_win32_accessibility`, `default_font_controls` |
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十批原生按键来源与控件补验) | `combobox`, `combobox_win32_activation` (含长按激活、跨编辑器焦点转移、真实字符翻译和裁剪命中), `popup_focus`, `style_pickers` |
 | `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `cascader`, `cascader_interaction`, `style_pickers`, `selection_navigation` |
 | `COLOR_PICKER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `color_picker`, `style_pickers`, `default_font_controls` |
@@ -70,7 +70,7 @@
 | `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十一批对话框字体与原生弹层访问) | `file_dialog`, `run_file_dialog_session_test.ps1`, `default_font_controls` |
 | `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十一批对话框字体与原生弹层访问) | `msgbox`, `dialog_large_tree_perf`, `default_font_controls` |
 | `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十批原生按键来源与控件补验) | `msgtip` (含窄视口、无根控件和回调重入), `text_consumer_display`, `run_notification_audit.ps1` |
-| `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十二批查找排版数值步进表格与通知) | `toast`, `text_consumer_display`, `default_font_controls`, `run_notification_audit.ps1` |
+| `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十一批状态测量分区焦点与提示视口) | `toast`, `toast_bounds` (含极小视口、多指针及重入计时), `text_consumer_display`, `default_font_controls`, `run_notification_audit.ps1` |
 | `CHART` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `chart`, `chart_audit`, `chart_breadcrumb_keyboard` |
 | `FLOW_GRAPH` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `flow_graph_widget`, `flow_graph_scale` |
 | `WORKFLOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `workflow_widget`, `workflow_interaction` |
