@@ -500,6 +500,91 @@ cleanup:
 	return iFailed;
 }
 
+static int __xuiAccordionMeasureAndRollbackTest(xui_context pContext, xui_widget pRoot,
+	xui_test_proxy_state_t* pProxy)
+{
+	static const float arrWidths[] = {0, 120, 500, XUI_LAYOUT_UNBOUNDED};
+	static const float arrExpected[] = {0, 120, 320, 320};
+	xui_widget pAccordion = NULL, pClient = NULL, pFirst;
+	xallocationbudget* pBudget = NULL;
+	xallocationscope tScope = {0};
+	xallocationbudgetinfo tInfo = {.Size = sizeof(tInfo)};
+	xui_accessible_node_t tOriginal = {.iSize = sizeof(tOriginal)};
+	int iFailed = 0, bActive = 0, iChanges, iFailures = 0, iMeasures, iShapes;
+	size_t iLimit = 1, iFailedPeak = 0;
+	int iRet = xuiAccordionCreate(pContext, &pAccordion, NULL);
+
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pAccordion, (xui_rect_t){360, 20, 220, 180});
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pAccordion);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionSetMode(pAccordion, XUI_ACCORDION_MODE_SINGLE);
+	if ( iRet == XUI_OK ) iRet = xuiAccordionAddSection(pAccordion, "Existing", 27, 1, &pClient);
+	if ( iRet == XUI_OK ) iRet = __xuiAccordionAddFixedChild(pContext, pAccordion, 0, 34);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetGetAccessibleNode(pAccordion, 1, &tOriginal);
+	XUI_TEST_CHECK(iRet == XUI_OK && pClient != NULL, "measure/fault fixture");
+	pFirst = pClient;
+	iChanges = xuiAccordionGetChangeCount(pAccordion);
+	iMeasures = xuiTestProxyGetTextMeasureCount(pProxy);
+	iShapes = xuiTestProxyGetTextShapeCount(pProxy);
+	XUI_TEST_CHECK(xrtAllocationBudgetCreate(1, &pBudget), "measure quota create");
+	bActive = xrtAllocationBudgetEnter(pBudget, &tScope);
+	XUI_TEST_CHECK(bActive, "measure quota enter");
+	for ( int i = 0; i < 128; i++ ) {
+		const int iWidth = i % 4;
+		xui_vec2_t tMeasured = {-1, -1};
+		iRet = xuiWidgetMeasureContent(pAccordion, (xui_vec2_t){arrWidths[iWidth], (float)i}, &tMeasured);
+		XUI_TEST_CHECK(iRet == XUI_OK && tMeasured.fX == arrExpected[iWidth] && tMeasured.fY == 0,
+			"repeat intrinsic measure at alternating constraints");
+	}
+	XUI_TEST_CHECK(xrtAllocationBudgetLeave(&tScope), "measure quota leave");
+	bActive = 0;
+	XUI_TEST_CHECK(xrtAllocationBudgetInfo(pBudget, &tInfo) && tInfo.PeakBytes == 0 &&
+		tInfo.Rejections == 0 && xuiAccordionGetChangeCount(pAccordion) == iChanges &&
+		xuiTestProxyGetTextMeasureCount(pProxy) == iMeasures &&
+		xuiTestProxyGetTextShapeCount(pProxy) == iShapes,
+		"128 repeat measurements use no XRT allocation or proxy text work and do not mutate");
+	xrtAllocationBudgetFree(pBudget);
+	pBudget = NULL;
+	printf("accordion measure: 128 calls, XRT peak=%zu bytes, zero proxy measure/shape calls\n", tInfo.PeakBytes);
+
+	for ( ; iLimit <= 512u * 1024u; iLimit *= 2 ) {
+		xui_accessible_node_t tStill = {.iSize = sizeof(tStill)};
+		pClient = pFirst;
+		XUI_TEST_CHECK(xrtAllocationBudgetCreate(iLimit, &pBudget), "section fault quota create");
+		bActive = xrtAllocationBudgetEnter(pBudget, &tScope);
+		XUI_TEST_CHECK(bActive, "section fault quota enter");
+		iRet = xuiAccordionAddSection(pAccordion, "Extra", 27, 1, &pClient);
+		XUI_TEST_CHECK(xrtAllocationBudgetLeave(&tScope), "section fault quota leave");
+		bActive = 0;
+		XUI_TEST_CHECK(xrtAllocationBudgetInfo(pBudget, &tInfo), "section fault quota receipt");
+		if ( iRet == XUI_OK ) break;
+		XUI_TEST_CHECK(iRet == XUI_ERROR_OUT_OF_MEMORY && tInfo.Rejections > 0 &&
+			tInfo.LiveBytes == 0 && tInfo.LiveCount == 0 && pClient == NULL,
+			"section construction failure frees charged parts and clears output");
+		XUI_TEST_CHECK(xuiWidgetGetChildCount(pAccordion) == 1 &&
+			xuiAccordionGetSectionCount(pAccordion) == 1 && xuiAccordionGetSelected(pAccordion) == 0 &&
+			xuiAccordionGetChangeCount(pAccordion) == iChanges && xuiAccordionIsExpanded(pAccordion, 0) &&
+			xuiAccordionGetClientWidget(pAccordion, 0) == pFirst && xuiWidgetGetVisible(pFirst) &&
+			xuiWidgetGetAccessibleNode(pAccordion, 1, &tStill) == XUI_OK && tStill.iId == tOriginal.iId,
+			"failed add rolls back model, tree, selection, expansion and accessibility identity");
+		iFailures++;
+		if ( tInfo.PeakBytes > iFailedPeak ) iFailedPeak = tInfo.PeakBytes;
+		xrtAllocationBudgetFree(pBudget);
+		pBudget = NULL;
+	}
+	XUI_TEST_CHECK(iRet == XUI_OK && pClient != NULL && iFailures > 0 && iFailedPeak > 0 &&
+		xuiAccordionGetSectionCount(pAccordion) == 2 && !xuiAccordionIsExpanded(pAccordion, 0) &&
+		xuiAccordionIsExpanded(pAccordion, 1), "add recovers after faults including partial allocations");
+	printf("accordion add rollback: %d rejected budgets, largest failed peak=%zu bytes, success budget=%zu bytes\n",
+		iFailures, iFailedPeak, iLimit);
+
+cleanup:
+	if ( bActive ) (void)xrtAllocationBudgetLeave(&tScope);
+	if ( pAccordion != NULL ) xuiWidgetDestroy(pAccordion);
+	if ( pBudget != NULL ) xrtAllocationBudgetFree(pBudget);
+	return iFailed;
+}
+
 static int __xuiAccordionRevealTest(xui_context pContext, xui_widget pRoot, int iPath)
 {
 	xui_widget pOuter = NULL;
@@ -1268,6 +1353,7 @@ int main(void)
 	iFailed |= __xuiAccordionModeMutationTest(pContext, pRoot, 1);
 	for ( i = 0; i < 4; i++ ) iFailed |= __xuiAccordionFocusMutationTest(pContext, pRoot, i);
 	iFailed |= __xuiAccordionIdentityTest(pContext, pRoot);
+	iFailed |= __xuiAccordionMeasureAndRollbackTest(pContext, pRoot, &tState);
 	for ( i = 0; i < 5; i++ ) iFailed |= __xuiAccordionRevealTest(pContext, pRoot, i);
 	for ( i = 0; i < 3; i++ ) iFailed |= __xuiAccordionLiveMutationTest(pContext, pRoot, i);
 

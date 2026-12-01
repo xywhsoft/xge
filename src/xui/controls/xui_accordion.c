@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_ACCORDION
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 
 #include <limits.h>
@@ -18,6 +19,7 @@ typedef struct xui_accordion_section_t {
 	uint64_t iAccessibleId;
 	int iId;
 	int bExpanded;
+	int bAccessibleExpanded;
 	int bEnabled;
 	xui_rect_t tSectionRect;
 	xui_rect_t tHeaderRect;
@@ -548,6 +550,41 @@ static void __xuiAccordionSelectionChanged(xui_widget pAccordion, xui_accordion_
 	}
 }
 
+static void __xuiAccordionPublishExpansion(xui_widget pAccordion, xui_accordion_data_t* pData)
+{
+	int bChanged = 0;
+#if defined(_WIN32)
+	xui_context pContext = xuiWidgetGetContext(pAccordion);
+	uint64_t arrChanged[XUI_ACCORDION_SECTION_CAPACITY];
+	int iChangedCount = 0;
+#endif
+
+	for ( int i = 0; i < pData->iSectionCount; i++ ) {
+		xui_accordion_section_t* pSection = &pData->arrSections[i];
+		if ( pSection->bAccessibleExpanded == pSection->bExpanded ) continue;
+		pSection->bAccessibleExpanded = pSection->bExpanded;
+		bChanged = 1;
+#if defined(_WIN32)
+		arrChanged[iChangedCount++] = pSection->iAccessibleId;
+#endif
+	}
+	if ( !bChanged ) return;
+	xuiInternalAccessibilityQueue(pAccordion, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+#if defined(_WIN32)
+	if ( !xuiInternalNativeAccessibilityListening(pContext) ) return;
+	/* The deferred queue addresses the root; native ExpandCollapse lives on the
+	 * virtual headers. Publish their committed IDs without inline app callbacks. */
+	const int iChangeCount = pData->iChangeCount;
+	for ( int i = 0; i < iChangedCount && __xuiAccordionGetData(pAccordion) == pData &&
+	      !xuiInternalContextDestroyPending(pContext) && pData->iChangeCount == iChangeCount &&
+	      xuiWidgetGetEffectiveVisible(pAccordion) && xuiWidgetIsAttachedToContext(pAccordion); i++ ) {
+		const xui_accessibility_event_t tEvent = {sizeof(tEvent), XUI_ACCESSIBLE_EVENT_STATE_CHANGED,
+			arrChanged[i], xuiWidgetGetAccessibilityRevision(pAccordion)};
+		xuiInternalNativeAccessibilityNotify(pContext, pAccordion, &tEvent);
+	}
+#endif
+}
+
 static int __xuiAccordionCancelPress(xui_widget pAccordion, xui_accordion_data_t* pData);
 
 static int __xuiAccordionSetSelected(xui_widget pAccordion, xui_accordion_data_t* pData, int iIndex)
@@ -821,6 +858,7 @@ static int __xuiAccordionSetExpandedInternal(xui_widget pAccordion, xui_accordio
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __xuiAccordionFinishMutation(pAccordion, pData, bHadChildFocus);
+	if ( bChanged && __xuiAccordionGetData(pAccordion) == pData ) __xuiAccordionPublishExpansion(pAccordion, pData);
 	if ( iRet != XUI_OK || __xuiAccordionGetData(pAccordion) != pData ) return iRet;
 	if ( bChanged && bNotify && pData->onSelect != NULL ) {
 		iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
@@ -1924,6 +1962,7 @@ XUI_API int xuiAccordionAddSection(xui_widget pWidget, const char* sTitle, int i
 	__xuiAccordionSetTitle(pSection, sTitle);
 	pSection->iId = iId;
 	pSection->bExpanded = bExpanded ? 1 : 0;
+	pSection->bAccessibleExpanded = pSection->bExpanded;
 	pSection->bEnabled = 1;
 	pData->iSectionCount++;
 	if ( pData->iMode == XUI_ACCORDION_MODE_SINGLE && pSection->bExpanded ) {
@@ -1953,6 +1992,7 @@ XUI_API int xuiAccordionAddSection(xui_widget pWidget, const char* sTitle, int i
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	if ( pData->iSelected != iOldSelected ) __xuiAccordionSelectionChanged(pWidget, pData);
 	iRet = __xuiAccordionFinishMutation(pWidget, pData, bHadChildFocus);
+	if ( __xuiAccordionGetData(pWidget) == pData ) __xuiAccordionPublishExpansion(pWidget, pData);
 	if ( iRet == XUI_OK && ppClient != NULL && __xuiAccordionGetData(pWidget) == pData ) {
 		iIndex = __xuiAccordionHeaderIndex(pData, pHeader);
 		if ( iIndex >= 0 ) *ppClient = pData->arrSections[iIndex].pClient;
@@ -2301,6 +2341,7 @@ XUI_API int xuiAccordionSetMode(xui_widget pWidget, int iMode)
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	if ( pData->iSelected != iOldSelected ) __xuiAccordionSelectionChanged(pWidget, pData);
 	iRet = __xuiAccordionFinishMutation(pWidget, pData, bHadChildFocus);
+	if ( __xuiAccordionGetData(pWidget) == pData ) __xuiAccordionPublishExpansion(pWidget, pData);
 done:
 	xuiInternalOperationLeave(pContext);
 	return iRet;
