@@ -24,7 +24,7 @@ enum { SCROLL_NOTIFY_RESET, SCROLL_NOTIFY_OFFSETS, SCROLL_NOTIFY_NOOP, SCROLL_NO
     SCROLL_NOTIFY_NARROW, SCROLL_NOTIFY_RESIZE, SCROLL_NOTIFY_SHORT, SCROLL_NOTIFY_RESTORE_VERTICAL };
 enum { MAKE_NESTED_SCROLL=WM_APP+60, NESTED_SCROLL_RESET, NESTED_SCROLL_CHANGE_COUNT };
 enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PROGRESS_TEXT_STYLE,
-    PROGRESS_REFRESH_TEXT, PROGRESS_ROUNDTRIP };
+    PROGRESS_REFRESH_TEXT, PROGRESS_ROUNDTRIP, PROGRESS_SUBPIXEL_VALUE, PROGRESS_SUBPIXEL_CLAMP };
 enum { MAKE_CLIPPED_PAGERS=WM_APP+80, CLIP_PAGERS };
 enum { MAKE_ACCORDION=WM_APP+90, MUTATE_ACCORDION, ACCORDION_EXPANDED_INDEX };
 enum { MAKE_INVENTORY=WM_APP+100, INVENTORY_SELECTION_STATE };
@@ -764,6 +764,24 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
     case PROGRESS_VALUE:
         CHECK(xuiProgressSetValue(data->progress,(float)wp)==XUI_OK);
         return xuiUpdate(data->context,0);
+    case PROGRESS_SUBPIXEL_VALUE: {
+        const xui_rect_t before=xuiProgressGetFillRect(data->progress);
+        CHECK(xuiProgressSetValue(data->progress,(float)wp/8.0f)==XUI_OK);
+        const xui_rect_t after=xuiProgressGetFillRect(data->progress);
+        CHECK(before.fW>0 && before.fX==after.fX && before.fY==after.fY &&
+            before.fW==after.fW && before.fH==after.fH);
+        return xuiUpdate(data->context,0);
+    }
+    case PROGRESS_SUBPIXEL_CLAMP: {
+        const xui_rect_t before=xuiProgressGetFillRect(data->progress);
+        CHECK(before.fW>0 && xuiProgressGetValue(data->progress)==110);
+        CHECK(xuiProgressSetRange(data->progress,10,109.875f)==XUI_OK);
+        CHECK(xuiProgressGetValue(data->progress)==109.875f);
+        CHECK(xuiProgressSetRange(data->progress,10,110)==XUI_OK);
+        const xui_rect_t after=xuiProgressGetFillRect(data->progress);
+        CHECK(before.fX==after.fX && before.fY==after.fY && before.fW==after.fW && before.fH==after.fH);
+        return xuiUpdate(data->context,0);
+    }
     case PROGRESS_REFRESH_TEXT: {
         const char* templates[]={"Loading %1.0f%%","Loading 50%%","Ready {value}","Done {value}"};
         CHECK(wp<sizeof(templates)/sizeof(templates[0]));
@@ -1905,6 +1923,9 @@ static void progress_refresh_cases(IUIAutomation* client,IUIAutomationElement* e
         {"coalesced text and number round trip",PROGRESS_ROUNDTRIP,0,L"Done 60",0,60,0,0,0},
         {"empty template hides Value",PROGRESS_TEXT,0,NULL,0,60,-1,0,0},
         {"numeric-only value change",PROGRESS_VALUE,65,NULL,0,65,0,1,0},
+        {"same-pixel numeric value change",PROGRESS_SUBPIXEL_VALUE,521,NULL,0,65.125,0,1,0},
+        {"move to upper edge",PROGRESS_VALUE,110,NULL,0,110,0,1,0},
+        {"same-pixel range clamp",PROGRESS_SUBPIXEL_CLAMP,0,NULL,0,109.875,0,1,0},
         {"RangeValue disappears",PROGRESS_MODE,1,NULL,0,-1,0,0,-1}
     };
     PROPERTYID properties[]={UIA_ValueValuePropertyId,UIA_RangeValueValuePropertyId,
@@ -1946,6 +1967,12 @@ static void progress_refresh_cases(IUIAutomation* client,IUIAutomationElement* e
         passed &= count==(steps[i].payload!=0) && payload==steps[i].payload && range==steps[i].range_events &&
             on==(steps[i].availability>0) && off==(steps[i].availability<0) &&
             range_on==(steps[i].range_availability>0) && range_off==(steps[i].range_availability<0);
+        if(steps[i].message==PROGRESS_SUBPIXEL_VALUE || steps[i].message==PROGRESS_SUBPIXEL_CLAMP) {
+            LONG64 bits=InterlockedCompareExchange64(&events.range_latest,0,0);
+            double latest;
+            memcpy(&latest,&bits,sizeof(latest));
+            passed &= latest==steps[i].number;
+        }
     }
     HR(IUIAutomation_RemovePropertyChangedEventHandler(client,element,&events.property));
     fflush(stdout);

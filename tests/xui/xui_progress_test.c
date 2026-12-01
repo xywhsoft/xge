@@ -131,6 +131,166 @@ cleanup:
 	return !iFailed;
 }
 
+static int __xuiProgressCustomCache(xui_widget pWidget, xui_draw_context pDraw,
+	uint32_t iState, void* pUser)
+{
+	(void)pWidget;
+	(void)pDraw;
+	(void)iState;
+	++*(int*)pUser;
+	return XUI_OK;
+}
+
+static int __xuiProgressTestStablePixels(xui_test_proxy_state_t* pProxyState,
+	xui_context pContext, xui_widget pRoot)
+{
+	const xui_progress_desc_t tDesc = {.iSize=sizeof(tDesc), .sText="Working",
+		.fMax=1000.0f, .fValue=250.0f};
+	xui_accessible_node_t tNode = {.iSize=sizeof(tNode)};
+	xui_widget pProgress = NULL;
+	xui_surface pCache;
+	xui_surface pTexture = NULL;
+	xui_nine_patch_t tPatch = {.iSize=sizeof(tPatch), .iMode=XUI_NINE_PATCH_STRETCH};
+	xui_rect_t tOldSrc;
+	unsigned iRevision;
+	int iDraws;
+	int iCustomDraws = 0;
+	int i;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiProgressCreate(pContext, &pProgress, &tDesc) == XUI_OK &&
+		xuiWidgetSetRect(pProgress, (xui_rect_t){0, 0, 100, 20}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pProgress) == XUI_OK &&
+		xuiUpdate(pContext, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+		"same-pixel progress setup");
+	pCache = xuiWidgetGetCacheSurface(pProgress, xuiWidgetGetStateId(pProgress));
+	XUI_TEST_CHECK(pCache != NULL, "same-pixel progress cache");
+	iDraws = xuiTestSurfaceGetRectFillCount(pCache);
+	iRevision = xuiWidgetGetAccessibilityRevision(pProgress);
+	for ( i = 1; i <= 128; i++ ) {
+		XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 250.0f + i / 128.0f) == XUI_OK &&
+			xuiUpdate(pContext, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+			"same-pixel progress frame");
+	}
+	printf("128 same-pixel progress changes: %d extra fill calls\n",
+		xuiTestSurfaceGetRectFillCount(pCache) - iDraws);
+	XUI_TEST_CHECK(xuiWidgetGetCacheSurface(pProgress, xuiWidgetGetStateId(pProgress)) == pCache &&
+		xuiTestSurfaceGetRectFillCount(pCache) == iDraws,
+		"128 same-pixel value changes rebuild no progress cache");
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK &&
+		tNode.tRange.fValue == 251.0f &&
+		xuiWidgetGetAccessibilityRevision(pProgress) == iRevision + 128,
+		"unchanged pixels still publish exact numeric changes");
+	XUI_TEST_CHECK(xuiProgressSetRange(pProgress, 0, 1001.0f) == XUI_OK &&
+		xuiUpdate(pContext, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK &&
+		tNode.tRange.fMax == 1001.0f && xuiTestSurfaceGetRectFillCount(pCache) == iDraws,
+		"range-only changes with stable pixels still publish the range");
+	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 268.0f) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiTestSurfaceGetRectFillCount(pCache) > iDraws &&
+		xuiProgressGetFillRect(pProgress).fW == 27,
+		"crossing a pixel rebuilds the progress cache");
+	XUI_TEST_CHECK(xuiProgressSetTextTemplate(pProgress, "{value}") == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "dynamic data setup");
+	iDraws = xuiTestSurfaceGetRectFillCount(pCache);
+	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 269.0f) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiTestSurfaceGetRectFillCount(pCache) > iDraws &&
+		strcmp(xuiProgressGetDisplayText(pProgress), "269") == 0,
+		"text-only visual change rebuilds the progress cache");
+	XUI_TEST_CHECK(xuiProgressSetTextTemplate(pProgress, "Working") == XUI_OK &&
+		xuiTestSurfaceCreate(pProxyState, &pTexture, 4096, 4, XUI_SURFACE_ALPHA_PREMULTIPLIED) == XUI_OK,
+		"texture with finer increments than the progress track");
+	tPatch.pSurface = pTexture;
+	XUI_TEST_CHECK(xuiProgressSetFillPatch(pProgress, &tPatch) == XUI_OK &&
+		xuiProgressSetFillPatchMode(pProgress, XUI_PROGRESS_FILL_REVEAL) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "textured progress cache setup");
+	tOldSrc = xuiTestSurfaceGetLastSrc(pCache);
+	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 270.0f) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK && xuiProgressGetFillRect(pProgress).fW == 27 &&
+		xuiTestSurfaceGetLastSrc(pCache).fW > tOldSrc.fW,
+		"revealed texels can change even when the destination stays put");
+	XUI_TEST_CHECK(xuiProgressClearFillPatch(pProgress) == XUI_OK &&
+		xuiWidgetSetCacheRenderCallback(pProgress, __xuiProgressCustomCache,
+			&iCustomDraws) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		iCustomDraws > 0, "custom progress cache setup");
+	iDraws = iCustomDraws;
+	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 271.0f) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK && iCustomDraws > iDraws,
+		"custom rendering still observes every value change");
+	puts("128 same-pixel progress changes: no cache rebuilds; numeric revisions preserved");
+
+cleanup:
+	if ( pProgress != NULL ) xuiWidgetDestroy(pProgress);
+	if ( pTexture != NULL ) pProxyState->tProxy.surfaceDestroy(&pProxyState->tProxy, pTexture);
+	return !iFailed;
+}
+
+typedef struct xui_progress_parent_paint_t {
+	xui_widget pProgress;
+	float fValue;
+	float fMax;
+	int iDraws;
+} xui_progress_parent_paint_t;
+
+static int __xuiProgressAncestorCache(xui_widget pWidget, xui_draw_context pDraw,
+	uint32_t iState, void* pUser)
+{
+	xui_progress_parent_paint_t* pPaint = (xui_progress_parent_paint_t*)pUser;
+	(void)pWidget;
+	(void)pDraw;
+	(void)iState;
+	pPaint->iDraws++;
+	pPaint->fValue = xuiProgressGetValue(pPaint->pProgress);
+	return xuiProgressGetRange(pPaint->pProgress, NULL, &pPaint->fMax);
+}
+
+static int __xuiProgressTestAncestorPixels(xui_test_proxy_state_t* pProxyState,
+	xui_context pContext, xui_widget pRoot)
+{
+	const xui_progress_desc_t tDesc = {.iSize=sizeof(tDesc), .fMax=1000, .fValue=250};
+	xui_cache_policy_t tPolicy = {.iSize=sizeof(tPolicy), .iPolicy=XUI_CACHE_POLICY_SUBTREE};
+	xui_progress_parent_paint_t tPaint = {0};
+	xui_widget pParent = NULL;
+	xui_surface pTarget = NULL;
+	int iDraws;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiTestSurfaceCreate(pProxyState, &pTarget, 260, 180,
+		XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pParent) == XUI_OK &&
+		xuiWidgetSetRect(pParent, (xui_rect_t){0, 0, 104, 24}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pParent) == XUI_OK &&
+		xuiProgressCreate(pContext, &tPaint.pProgress, &tDesc) == XUI_OK &&
+		xuiWidgetSetRect(tPaint.pProgress, (xui_rect_t){0, 0, 100, 20}) == XUI_OK &&
+		xuiWidgetAddChild(pParent, tPaint.pProgress) == XUI_OK &&
+		xuiWidgetSetCacheRenderCallback(pParent, __xuiProgressAncestorCache, &tPaint) == XUI_OK &&
+		xuiWidgetSetCachePolicy(pParent, &tPolicy) == XUI_OK &&
+		xuiRender(pContext, pTarget, NULL, 0) == XUI_OK && tPaint.iDraws > 0 &&
+		tPaint.fValue == 250 && tPaint.fMax == 1000, "ancestor subtree painter setup");
+	iDraws = tPaint.iDraws;
+	xuiClearDamage(pContext);
+	XUI_TEST_CHECK(xuiProgressSetValue(tPaint.pProgress, 251) == XUI_OK && xuiHasDamage(pContext) &&
+		xuiRender(pContext, pTarget, NULL, 0) == XUI_OK && tPaint.iDraws > iDraws && tPaint.fValue == 251 &&
+		xuiProgressGetFillRect(tPaint.pProgress).fW == 25,
+		"ancestor subtree painter sees stable-pixel value change");
+	tPolicy.iPolicy = XUI_CACHE_POLICY_AUTO;
+	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(pParent, &tPolicy) == XUI_OK &&
+		xuiRender(pContext, pTarget, NULL, 0) == XUI_OK, "automatic ancestor subtree painter setup");
+	iDraws = tPaint.iDraws;
+	xuiClearDamage(pContext);
+	XUI_TEST_CHECK(xuiProgressSetRange(tPaint.pProgress, 0, 1001) == XUI_OK && xuiHasDamage(pContext) &&
+		xuiRender(pContext, pTarget, NULL, 0) == XUI_OK && tPaint.iDraws > iDraws && tPaint.fMax == 1001 &&
+		xuiProgressGetFillRect(tPaint.pProgress).fW == 25,
+		"automatic ancestor subtree painter sees stable-pixel range change");
+
+cleanup:
+	if ( pParent != NULL ) xuiWidgetDestroy(pParent);
+	if ( pTarget != NULL ) pProxyState->tProxy.surfaceDestroy(&pProxyState->tProxy, pTarget);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -189,6 +349,8 @@ int main(void)
 	iRet = xuiWidgetSetRect(pRoot, (xui_rect_t){0.0f, 0.0f, 260.0f, 180.0f});
 	XUI_TEST_CHECK(iRet == XUI_OK, "root rect");
 	XUI_TEST_CHECK(__xuiProgressTestAccessibleTextRefresh(pContext, pRoot, pFont), "accessible text refresh");
+	XUI_TEST_CHECK(__xuiProgressTestAncestorPixels(&tState, pContext, pRoot), "ancestor painter regression");
+	XUI_TEST_CHECK(__xuiProgressTestStablePixels(&tState, pContext, pRoot), "same-pixel progress regression");
 
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
