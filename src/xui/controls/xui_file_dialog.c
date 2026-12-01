@@ -112,7 +112,7 @@ struct xui_file_dialog_t {
 	xui_widget pPathLabel;
 	xui_widget pNameLabel;
 	xui_msgtip pPathTip;
-	xui_font pFont;
+	xui_font pFont; /* Raw override; NULL inherits the Context default. */
 	xui_widget_event_proc onPathInputBlur;
 	void* pPathInputBlurUser;
 	xui_widget_event_proc onWindowEvent;
@@ -649,6 +649,11 @@ static int __xuiFileDialogSetButtonIcon(xui_file_dialog pDialog, xui_widget pBut
 	return iRet;
 }
 
+static xui_font __xuiFileDialogRowFont(xui_widget pWidget, xui_font pOverride)
+{
+	return pOverride != NULL ? pOverride : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+}
+
 static int __xuiFileDialogDrawFileItem(xui_widget pWidget, int iIndex, xui_draw_context pDraw, xui_rect_t tRow, int iState, void* pUser)
 {
 	xui_file_dialog pDialog;
@@ -728,9 +733,10 @@ static int __xuiFileDialogDrawFileItem(xui_widget pWidget, int iIndex, xui_draw_
 		iTextColor = iSelectedText;
 	}
 	if ( (iState & XUI_LIST_ITEM_DISABLED) != 0 ) iTextColor = iDisabled;
-	if ( pDialog->pFont != NULL ) {
+	xui_font pFont = __xuiFileDialogRowFont(pWidget, xuiListViewGetFont(pWidget));
+	if ( pFont != NULL ) {
 		tText = xuiInternalSnapRect((xui_rect_t){tRow.fX + 30.0f, tRow.fY, __xuiFileDialogMaxFloat(1.0f, tRow.fW - 38.0f), tRow.fH});
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pDialog->pFont, .sText=pEntry->sName != NULL ? pEntry->sName : "", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pEntry->sName != NULL ? pEntry->sName : "", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	XUI_FILE_DIALOG_EVENT_RETURN(1);
@@ -1532,15 +1538,18 @@ static int __xuiFileDialogDrawRootItem(xui_widget pWidget, int iNodeId, int iVis
 		iRet = pProxy->drawSurface(pProxy, pDraw, pAtlas, tIconSrc, tIcon, XUI_COLOR_WHITE, 0);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
-	if ( (iState & XUI_TREE_ITEM_DISABLED) != 0 ) iText = iDisabled;
-	fTextX = tExpander.fX + tExpander.fW + 25.0f;
-	tText = xuiInternalSnapRect((xui_rect_t){fTextX, tRow.fY,
-		__xuiFileDialogMaxFloat(1.0f, tRow.fW - fTextX - fPadding), tRow.fH});
-	iRet = pProxy->drawText(pProxy, pDraw,
-		&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pDialog->pFont,
-		.sText=pRoot->sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT},
-		tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-	if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
+	xui_font pFont = __xuiFileDialogRowFont(pWidget, xuiTreeViewGetFont(pWidget));
+	if ( pFont != NULL ) {
+		if ( (iState & XUI_TREE_ITEM_DISABLED) != 0 ) iText = iDisabled;
+		fTextX = tExpander.fX + tExpander.fW + 25.0f;
+		tText = xuiInternalSnapRect((xui_rect_t){fTextX, tRow.fY,
+			__xuiFileDialogMaxFloat(1.0f, tRow.fW - fTextX - fPadding), tRow.fH});
+		iRet = pProxy->drawText(pProxy, pDraw,
+			&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont,
+			.sText=pRoot->sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT},
+			tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
+	}
 	XUI_FILE_DIALOG_EVENT_RETURN(1);
 }
 
@@ -2696,7 +2705,7 @@ XUI_API int xuiFileDialogCreate(xui_context pContext, xui_file_dialog* ppDialog,
     iRet=xuiInternalManagerRegister(pContext,&pDialog->tOwned,&g_xuiFileDialogOwnedOps,pDialog);
     if(iRet!=XUI_OK){xrtFree(pDialog);xerror* first=xrtTakeError();int ended=xuiInternalCallScopeEndOutcome(&construction,iRet,&first);xrtSetErrorTake(first);return ended;}
     if(xuiInternalManagerWatch(&pDialog->tOwned,&constructionWatch,__xuiFileDialogInvalidated,&constructionAlive)!=XUI_OK)abort();
-	pDialog->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pDialog->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
     iRet=xuiInternalFontAdmit(pContext,pDialog->pFont);
     if(iRet!=XUI_OK)return __xuiFileDialogConstructorEnd(&construction,iRet,&constructionWatch,&constructionAlive,pDialog,ppDialog);
     pDialog->bOwnedFont=pContext->pOwnedProxy && pDialog->pFont;
