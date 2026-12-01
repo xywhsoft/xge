@@ -87,10 +87,24 @@ cleanup:
 	return failed;
 }
 
-enum mutation { OPEN, RESIZE, RANGE, VALUE, CLEAR_VALUE, LIMITS, CLEAR_LIMITS, FORMAT, SEPARATOR, PRECISION, WEEK_START };
+enum mutation { OPEN, RESIZE, RANGE, VALUE, CLEAR_VALUE, LIMITS, CLEAR_LIMITS, FORMAT, SEPARATOR, PRECISION, WEEK_START,
+	METRICS, COLORS, BORDER_COLORS, ARROW_COLORS };
 
 static const char* const mutation_names[] = {"open", "resize", "range", "value", "clear value", "limits", "clear limits",
-	"format", "separator", "precision", "week start"};
+	"format", "separator", "precision", "week start", "metrics", "colors", "border colors", "arrow colors"};
+
+static const uint32_t new_colors[] = {
+	0x112233ffu, 0x223344ffu, 0x334455ffu, 0x445566ffu, 0x556677ffu, 0x667788ffu,
+	0x778899ffu, 0x8899aaffu, 0x99aabbffu, 0x223355ffu, 0x335577ffu,
+};
+
+static int read_style(xui_widget picker, float* border, uint32_t values[11])
+{
+	return xuiDatePickerGetMetrics(picker, border) == XUI_OK &&
+		xuiDatePickerGetColors(picker, &values[0], &values[1], &values[2], &values[3], &values[4], &values[5]) == XUI_OK &&
+		xuiDatePickerGetBorderColors(picker, &values[6], &values[7], &values[8]) == XUI_OK &&
+		xuiDatePickerGetArrowColors(picker, &values[9], &values[10]) == XUI_OK;
+}
 
 static int mutate(xui_widget picker, enum mutation kind, float width, float height, xtime start, xtime end, int week_start)
 {
@@ -106,6 +120,11 @@ static int mutate(xui_widget picker, enum mutation kind, float width, float heig
 	case SEPARATOR: return xuiDatePickerSetRangeSeparator(picker, " / ");
 	case PRECISION: return xuiDatePickerSetShowSecond(picker, 1);
 	case WEEK_START: return xuiDatePickerSetFirstDayOfWeek(picker, week_start);
+	case METRICS: return xuiDatePickerSetMetrics(picker, 3);
+	case COLORS: return xuiDatePickerSetColors(picker, new_colors[0], new_colors[1], new_colors[2], new_colors[3],
+		new_colors[4], new_colors[5]);
+	case BORDER_COLORS: return xuiDatePickerSetBorderColors(picker, new_colors[6], new_colors[7], new_colors[8]);
+	case ARROW_COLORS: return xuiDatePickerSetArrowColors(picker, new_colors[9], new_colors[10]);
 	}
 	return XUI_ERROR_INVALID_ARGUMENT;
 }
@@ -145,6 +164,8 @@ static int mutation_failure(xui_context context, xui_widget root, enum mutation 
 	xtime date;
 	int active = 0, failed = 0, status, has_min = 0, has_max = 0;
 	float width = 0, height = 0, check_width, check_height;
+	float border, check_border;
+	uint32_t colors[11], check_colors[11];
 	xtime check_start, check_end, check_min, check_max;
 	CHECK(xrtDate(2026, 5, 18, &date));
 	const xtime start = date + 9 * XRT_TIME_HOUR, end = date + XRT_TIME_DAY + 10 * XRT_TIME_HOUR;
@@ -158,6 +179,7 @@ static int mutation_failure(xui_context context, xui_widget root, enum mutation 
 	CHECK(xuiDatePickerGetRangeValue(picker, &check_start, &check_end) == XUI_OK &&
 		check_start == start && check_end == end);
 	CHECK(xuiDatePickerGetPopupSize(picker, &width, &height) == XUI_OK);
+	CHECK(read_style(picker, &border, colors));
 	xui_widget popup = xuiDatePickerGetPopupWidget(picker);
 	xui_widget panel = xuiDatePickerGetPanelWidget(picker);
 	mutation_events_t events = {.picker = picker, .panel = panel};
@@ -210,6 +232,8 @@ static int mutation_failure(xui_context context, xui_widget root, enum mutation 
 	EXPECT(strcmp(format, xuiDatePickerGetFormat(picker)) == 0 &&
 		strcmp(separator, xuiDatePickerGetRangeSeparator(picker)) == 0 &&
 		!xuiDatePickerGetShowSecond(picker) && xuiDatePickerGetFirstDayOfWeek(picker) == week_start);
+	EXPECT(read_style(picker, &check_border, check_colors) && check_border == border &&
+		memcmp(colors, check_colors, sizeof(colors)) == 0);
 	EXPECT(xuiDatePickerIsOpen(picker) == (kind != OPEN));
 	EXPECT(xuiWidgetGetVisible(popup) == (kind != OPEN));
 	EXPECT(xuiGetFocusWidget(context) == (kind == OPEN ? picker : panel));
@@ -257,9 +281,18 @@ static int mutation_failure(xui_context context, xui_widget root, enum mutation 
 	} else if (kind == WEEK_START) {
 		EXPECT(xuiDatePickerGetFirstDayOfWeek(picker) == new_week_start);
 	}
+	if (kind >= METRICS) {
+		CHECK(read_style(picker, &check_border, check_colors));
+		EXPECT(check_border == (kind == METRICS ? 3 : border));
+		for (int i = 0; i < 11; ++i) {
+			const int changed = (kind == COLORS && i < 6) || (kind == BORDER_COLORS && i >= 6 && i < 9) ||
+				(kind == ARROW_COLORS && i >= 9);
+			EXPECT(check_colors[i] == (changed ? new_colors[i] : colors[i]));
+		}
+	}
 	CHECK(xuiUpdate(context, 0) == XUI_OK);
 	if (kind >= RANGE) {
-		const int changes_text = kind != CLEAR_LIMITS && kind != WEEK_START;
+		const int changes_text = kind <= PRECISION && kind != CLEAR_LIMITS;
 		const int resets_draft = kind <= CLEAR_LIMITS || kind == PRECISION;
 		const int changes_tree = resets_draft || kind == WEEK_START;
 		EXPECT(events.values == changes_text && events.trees == changes_tree);
@@ -301,6 +334,6 @@ cleanup:
 int main(void)
 {
 	int failed = 0;
-	for (int kind = -1; kind <= WEEK_START; ++kind) failed |= run_case(kind);
+	for (int kind = -1; kind <= ARROW_COLORS; ++kind) failed |= run_case(kind);
 	return failed;
 }

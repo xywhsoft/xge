@@ -4631,8 +4631,10 @@ XUI_API int xuiDatePickerSetMetrics(xui_widget pWidget, float fBorderWidth)
 	xui_date_picker_data_t* pData = __xuiDatePickerGetData(pWidget);
 	if ( (pData == NULL) || !__xuiDatePickerMetricValid(fBorderWidth) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->fBorderWidth == fBorderWidth ) return XUI_OK;
+	int iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->fBorderWidth = fBorderWidth;
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return XUI_OK;
 }
 
 XUI_API int xuiDatePickerGetMetrics(xui_widget pWidget, float* pBorderWidth)
@@ -4652,13 +4654,15 @@ XUI_API int xuiDatePickerSetColors(xui_widget pWidget, uint32_t iText, uint32_t 
 	     pData->iOpenBackgroundColor == iOpenBackground && pData->iDisabledBackgroundColor == iDisabledBackground ) {
 		return XUI_OK;
 	}
+	int iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->iTextColor = iText;
 	pData->iDisabledTextColor = iDisabledText;
 	pData->iBackgroundColor = iBackground;
 	pData->iHoverBackgroundColor = iHoverBackground;
 	pData->iOpenBackgroundColor = iOpenBackground;
 	pData->iDisabledBackgroundColor = iDisabledBackground;
-	return __xuiDatePickerInvalidateAll(pWidget, pData);
+	return XUI_OK;
 }
 
 XUI_API int xuiDatePickerGetColors(xui_widget pWidget, uint32_t* pText, uint32_t* pDisabledText, uint32_t* pBackground, uint32_t* pHoverBackground, uint32_t* pOpenBackground, uint32_t* pDisabledBackground)
@@ -4680,10 +4684,12 @@ XUI_API int xuiDatePickerSetBorderColors(xui_widget pWidget, uint32_t iBorder, u
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iBorderColor == iBorder && pData->iHoverBorderColor == iHoverBorder &&
 	     pData->iFocusBorderColor == iFocusBorder ) return XUI_OK;
+	int iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->iBorderColor = iBorder;
 	pData->iHoverBorderColor = iHoverBorder;
 	pData->iFocusBorderColor = iFocusBorder;
-	return __xuiDatePickerInvalidateAll(pWidget, pData);
+	return XUI_OK;
 }
 
 XUI_API int xuiDatePickerGetBorderColors(xui_widget pWidget, uint32_t* pBorder, uint32_t* pHoverBorder, uint32_t* pFocusBorder)
@@ -4701,9 +4707,11 @@ XUI_API int xuiDatePickerSetArrowColors(xui_widget pWidget, uint32_t iArrow, uin
 	xui_date_picker_data_t* pData = __xuiDatePickerGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iArrowColor == iArrow && pData->iDisabledArrowColor == iDisabledArrow ) return XUI_OK;
+	int iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->iArrowColor = iArrow;
 	pData->iDisabledArrowColor = iDisabledArrow;
-	return __xuiDatePickerInvalidateAll(pWidget, pData);
+	return XUI_OK;
 }
 
 XUI_API int xuiDatePickerGetArrowColors(xui_widget pWidget, uint32_t* pArrow, uint32_t* pDisabledArrow)
