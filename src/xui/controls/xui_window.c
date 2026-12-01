@@ -97,7 +97,6 @@ static int __xuiOwnedInvoke_xuiWindowSetContextMenu(xui_widget widget,xui_window
 typedef struct xui_window_resolved_t {
 	uint32_t iCloseIconColor;
 	uint32_t iTopMostColor;
-	xui_font pFont;
 	float fTitleBarHeight;
 	float fBorderWidth;
 	float fButtonSize;
@@ -343,7 +342,7 @@ static int __xuiWindowStyleFloat(xui_widget pWidget, const char* sName, float* p
 	return 0;
 }
 
-static xui_font __xuiWindowStyleFont(xui_widget pWidget, xui_font pBaseFont)
+static xui_font __xuiWindowTitleFont(xui_widget pWidget, const xui_window_data_t* pData)
 {
 	xui_style_property_t tProperty;
 	xui_font pFont;
@@ -360,13 +359,12 @@ static xui_font __xuiWindowStyleFont(xui_widget pWidget, xui_font pBaseFont)
 			return pFont;
 		}
 	}
-	return pBaseFont;
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 static void __xuiWindowResolve(xui_widget pWidget, const xui_window_data_t* pData, xui_window_resolved_t* pResolved)
 {
 	memset(pResolved, 0, sizeof(*pResolved));
-	pResolved->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	pResolved->fTitleBarHeight = pData->fTitleBarHeight;
 	pResolved->fBorderWidth = pData->fBorderWidth;
 	pResolved->fButtonSize = pData->fButtonSize;
@@ -410,7 +408,6 @@ static void __xuiWindowResolve(xui_widget pWidget, const xui_window_data_t* pDat
 	(void)__xuiWindowStyleFloat(pWidget, "window.icon.size", &pResolved->fIconSize);
 	(void)__xuiWindowStyleFloat(pWidget, "window.min_width", &pResolved->fMinWidth);
 	(void)__xuiWindowStyleFloat(pWidget, "window.min_height", &pResolved->fMinHeight);
-	pResolved->pFont = __xuiWindowStyleFont(pWidget, pResolved->pFont);
 
 	if ( pResolved->fTitleBarHeight < 0.0f ) pResolved->fTitleBarHeight = 0.0f;
 	if ( pResolved->fButtonSize < 12.0f ) pResolved->fButtonSize = 12.0f;
@@ -1207,9 +1204,15 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 			tText.fX = tIcon.fX + tIcon.fW + 8.0f;
 		}
 		tText.fW = iTextRight - tText.fX;
-		if ( tText.fW > 0 && tResolved.pFont != NULL && pProxy->drawText != NULL && pData->sTitle[0] != '\0' ) {
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iTitleText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-			if ( iRet != XUI_OK ) return iRet;
+		if ( tText.fW > 0 && pProxy->drawText != NULL && pData->sTitle[0] != '\0' ) {
+			xui_font pFont = __xuiWindowTitleFont(pWidget, pData);
+			if ( pFont != NULL ) {
+				iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){
+					.iSize = sizeof(xui_text_item_t), .pFont = pFont, .sText = pData->sTitle,
+					.iTextSize = -1, .iFlags = XUI_TEXT_SHAPE_DEFAULT},
+					tText, iTitleText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				if ( iRet != XUI_OK ) return iRet;
+			}
 		}
 	}
 	return __xuiWindowDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, iBorder);
@@ -1267,14 +1270,16 @@ static int __xuiWindowLayoutComplete(xui_widget pWidget, xui_rect_t tContentRect
 {
 	xui_window_data_t* pData = (xui_window_data_t*)pUser;
 	xui_window_resolved_t tResolved = {0};
+	xui_rect_t tCurrent;
 	xui_rect_t tRect;
 	(void)tContentRect;
-	if ( pData == NULL || !pData->bMaximized ) return XUI_OK;
+	if ( pData == NULL || (!pData->bMaximized && !pData->bCollapsed) ) return XUI_OK;
 	/* A viewport-only layout can reuse this window's prepared layout inputs.
-	 * Check the final size here and request another pass only when it changed. */
+	 * Keep maximized bounds and the collapsed chrome in sync with final metrics. */
 	if ( pData->bCollapsed ) __xuiWindowResolve(pWidget, pData, &tResolved);
-	tRect = __xuiWindowClampRect(pWidget, pData, &tResolved, (xui_rect_t){0});
-	return __xuiWindowRectEqual(tRect, xuiWidgetGetRect(pWidget)) ? XUI_OK : xuiWidgetSetRect(pWidget, tRect);
+	tCurrent = xuiWidgetGetRect(pWidget);
+	tRect = __xuiWindowClampRect(pWidget, pData, &tResolved, tCurrent);
+	return __xuiWindowRectEqual(tRect, tCurrent) ? XUI_OK : xuiWidgetSetRect(pWidget, tRect);
 }
 
 static int __xuiWindowLayoutChildren(xui_widget pWidget, xui_rect_t tContentRect, void* pUser)
@@ -1916,6 +1921,7 @@ XUI_API xui_widget_type xuiWindowGetType(xui_context pContext)
 		pType->pAccessibleAdapter = &g_xuiWindowAccessible;
 		    static const size_t fontOffsets[]={offsetof(xui_window_data_t,pFont)};
 	    pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	    pType->iDefaultFontSlot = 1;
 
 		    static const size_t surfaceOffsets[]={offsetof(xui_window_data_t,pIconSurface)};
 	    pType->pSurfaceOffsets=surfaceOffsets;pType->iSurfaceSlotCount=sizeof(surfaceOffsets)/sizeof(surfaceOffsets[0]);
@@ -2096,20 +2102,23 @@ XUI_API const char* xuiWindowGetTitle(xui_widget pWidget)
 XUI_API int xuiWindowSetFont(xui_widget pWidget, xui_font pFont)
 {
 	xui_window_data_t* pData = __xuiWindowGetData(pWidget);
+	xui_font_slot_update_t tUpdate = {0};
+	xui_font pDefault;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pFont = (pFont != NULL) ? pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	if ( pData->pFont == pFont ) return XUI_OK;
-    xui_font_slot_update_t fontUpdate={0};
-    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
-    if(fontStatus!=XUI_OK)return fontStatus;
-    fontUpdate.widget=pWidget;
-	iRet = xuiWidgetInvalidate(pWidget,
-		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
-	fontStatus=xuiInternalFontSlotPublish(&fontUpdate);
-    if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
-	return xuiInternalFontSlotEnd(&fontUpdate,true,XUI_OK);
+	iRet = xuiInternalFontSlotPrepare(pWidget->pContext, &pData->pFont, pFont,
+		pWidget->bTypeInitialized != 0, false, &tUpdate);
+	if ( iRet != XUI_OK ) return iRet;
+	tUpdate.widget = pWidget;
+	pDefault = pWidget->pContext->pDefaultFont;
+	if ( (pData->pFont != NULL ? pData->pFont : pDefault) != (pFont != NULL ? pFont : pDefault) ) {
+		iRet = xuiWidgetInvalidate(pWidget,
+			XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&tUpdate, false, iRet);
+	}
+	iRet = xuiInternalFontSlotPublish(&tUpdate);
+	return xuiInternalFontSlotEnd(&tUpdate, iRet == XUI_OK, iRet);
 }
 
 XUI_API xui_font xuiWindowGetFont(xui_widget pWidget)
