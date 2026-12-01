@@ -35,6 +35,7 @@ typedef struct xui_tabs_data_t {
 	xui_widget pOverflowMenu;
 	xui_tabs_page_t arrPages[XUI_TABS_PAGE_CAPACITY];
 	xui_font pFont;
+	xui_font pChromeFont;
 	int iPageCount;
 	int iSelected;
 	int iPlacement;
@@ -323,6 +324,11 @@ static void __xuiTabsResolve(xui_widget pWidget, xui_tabs_data_t* pData)
 	if ( pData->fResolvedTabHeight < 18.0f ) {
 		pData->fResolvedTabHeight = 18.0f;
 	}
+}
+
+static xui_font __xuiTabsResolveFont(xui_widget pWidget, const xui_tabs_data_t* pData)
+{
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
 static void __xuiTabsResolveColors(xui_widget pWidget, const xui_tabs_data_t* pData, xui_tabs_data_t* pOut)
@@ -1826,7 +1832,7 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 		}
 	}
 	if ( iRet != XUI_OK ) return iRet;
-	pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pTabs));
+	pFont = __xuiTabsResolveFont(pTabs, pData);
 	if ( pPage->pIcon != NULL && pProxy->drawSurface != NULL ) {
 		tIcon = pPage->tIconRect;
 		tIcon.fX -= pPage->tTabRect.fX;
@@ -2460,7 +2466,7 @@ static int __xuiTabsInit(xui_widget pWidget, void* pTypeData, const void* pCreat
 		pData->fResolvedTabHeight = pData->fTabHeight;
 		pData->bScrollable = pDesc->bScrollable ? 1 : 0;
 		pData->bCloseButtons = pDesc->bCloseButtons ? 1 : 0;
-		pData->pFont = (pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+		pData->pFont = pDesc->pFont;
 		if ( pDesc->iItemCount > 0 && pDesc->iSelected >= 0 ) pData->iSelected = pDesc->iSelected;
 		if ( __xuiTabsAlpha(pDesc->iBackgroundColor) != 0 ) pData->iBackgroundColor = pDesc->iBackgroundColor;
 		if ( __xuiTabsAlpha(pDesc->iTabColor) != 0 ) pData->iTabColor = pDesc->iTabColor;
@@ -2541,6 +2547,7 @@ static void __xuiTabsRegisterStyleProperty(xui_context pContext, xui_widget_type
 static int __xuiTabsPreparePaint(xui_widget pWidget)
 {
 	xui_tabs_data_t* pData = __xuiTabsGetData(pWidget);
+	xui_font pFont;
 	xui_proxy pProxy;
 	int iRet;
 	int i;
@@ -2554,9 +2561,14 @@ static int __xuiTabsPreparePaint(xui_widget pWidget)
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
-	if ( pData->iChromeStyleVersion == pWidget->iStyleVersion ) return XUI_OK;
+	/* Default-font invalidation reaches Tabs, but the labels are cached by its button parts. */
+	pFont = pData->pFont != NULL ? pData->pFont : pWidget->pContext->pDefaultFont;
+	if ( pData->iChromeStyleVersion == pWidget->iStyleVersion && pData->pChromeFont == pFont ) return XUI_OK;
+	iRet = __xuiTabsInvalidateAll(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->iChromeStyleVersion = pWidget->iStyleVersion;
-	return __xuiTabsInvalidateAll(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	pData->pChromeFont = pFont;
+	return XUI_OK;
 }
 
 static void __xuiTabsRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
@@ -2625,6 +2637,7 @@ XUI_API xui_widget_type xuiTabsGetType(xui_context pContext)
 	__xuiTabsRegisterStyleProperties(pContext, pType);
 	    static const size_t fontOffsets[]={offsetof(xui_tabs_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     pType->onSurfaceSlots=__xuiTabsSurfaceSlots;
     return pType;
 }
@@ -3141,18 +3154,16 @@ XUI_API int xuiTabsSetIcons(xui_widget pWidget, xui_surface* arrIcons, const xui
 XUI_API int xuiTabsSetFont(xui_widget pWidget, xui_font pFont)
 {
 	xui_tabs_data_t* pData;
-	xui_font pNewFont;
 	int iRet;
 
 	pData = __xuiTabsGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pNewFont = (pFont != NULL) ? pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	if ( pData->pFont == pNewFont ) return XUI_OK;
+	if ( pData->pFont == pFont ) return XUI_OK;
     xui_font_slot_update_t fontUpdate={0};
-    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pNewFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
+    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
     if(fontStatus!=XUI_OK)return fontStatus;
     fontUpdate.widget=pWidget;
-	iRet = (pData->pOverflowMenu != NULL) ? xuiMenuSetFont(pData->pOverflowMenu, pNewFont) : XUI_OK;
+	iRet = (pData->pOverflowMenu != NULL) ? xuiMenuSetFont(pData->pOverflowMenu, pFont) : XUI_OK;
 	if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
 	fontStatus=xuiInternalFontSlotPublish(&fontUpdate);
     if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
@@ -3164,7 +3175,7 @@ XUI_API xui_font xuiTabsGetFont(xui_widget pWidget)
 	xui_tabs_data_t* pData;
 
 	pData = __xuiTabsGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	return (pData != NULL) ? __xuiTabsResolveFont(pWidget, pData) : NULL;
 }
 
 XUI_API int xuiTabsSetSelected(xui_widget pWidget, int iIndex)
