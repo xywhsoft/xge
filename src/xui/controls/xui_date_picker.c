@@ -155,6 +155,7 @@ typedef struct xui_date_picker_data_t {
 	uint32_t iErrorBorderColor;
 	uint32_t iOptionHoverColor;
 	uint32_t iChildStyleHash;
+	xui_font pChildDefaultFont;
 	int bChildStyleSynced;
 } xui_date_picker_data_t;
 
@@ -1332,13 +1333,17 @@ static int __xuiDatePickerDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, xu
 static int __xuiDatePickerSyncStyle(xui_widget pWidget)
 {
 	xui_date_picker_data_t* pData = __xuiDatePickerGetData(pWidget);
-	xui_date_picker_data_t tResolved;
+	xui_context pContext;
 	uint32_t iHash = xuiWidgetGetStyleHash(pWidget);
-	int iRet;
+	int iRet, bStyleChanged;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->bChildStyleSynced && pData->iChildStyleHash == iHash ) return XUI_OK;
-	__xuiDatePickerResolve(pWidget, pData, &tResolved);
-	if ( pData->pPopup != NULL ) {
+	pContext = xuiWidgetGetContext(pWidget);
+	bStyleChanged = !pData->bChildStyleSynced || pData->iChildStyleHash != iHash;
+	if ( !bStyleChanged && pData->pChildDefaultFont == (pData->pFont == NULL ? pContext->pDefaultFont : NULL) )
+		return XUI_OK;
+	if ( bStyleChanged && pData->pPopup != NULL ) {
+		xui_date_picker_data_t tResolved;
+		__xuiDatePickerResolve(pWidget, pData, &tResolved);
 		iRet = xuiPopupSetColors(pData->pPopup, tResolved.iPopupPanelColor,
 			tResolved.iPopupBorderColor, tResolved.iPopupShadowColor, 0u);
 		if ( iRet != XUI_OK ) return iRet;
@@ -1348,6 +1353,7 @@ static int __xuiDatePickerSyncStyle(xui_widget pWidget)
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	pData->iChildStyleHash = iHash;
+	pData->pChildDefaultFont = pData->pFont == NULL ? pContext->pDefaultFont : NULL;
 	pData->bChildStyleSynced = 1;
 	return XUI_OK;
 }
@@ -3285,6 +3291,7 @@ XUI_API xui_widget_type xuiDatePickerGetType(xui_context pContext)
 	pType->pAccessibleAdapter = &g_xuiDatePickerAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_date_picker_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     return pType;
 }
 
