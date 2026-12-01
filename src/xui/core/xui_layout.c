@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <string.h>
 
+static _Thread_local int g_xuiLayoutArrangeDepth;
+
 static int __xuiLayoutConstraintValid(float value)
 {
 	return isfinite(value) && value >= 0.0f && value <= XUI_LAYOUT_UNBOUNDED;
@@ -579,14 +581,18 @@ int xuiInternalLayoutArrange(xui_widget widget, xui_rect_t rect)
 	int result;
 	if ( !xuiInternalWidgetIsValid(widget) || widget->pParent != NULL
 		|| !__xuiLayoutRectValid(rect) ) return XUI_ERROR_INVALID_ARGUMENT;
+	++g_xuiLayoutArrangeDepth;
 	result = __xuiLayoutSyncNode(widget, NULL, 0u);
-	if ( result != XUI_OK ) return result;
-	if ( !xLayoutArrange(widget->pContext->pLayoutContext, widget->iLayoutNode,
-		(xlayout_rect_t){ rect.fX, rect.fY, rect.fW, rect.fH }) ) return XUI_ERROR_OUT_OF_MEMORY;
-	return __xuiLayoutApply(widget, &rect);
+	if ( result == XUI_OK ) {
+		result = xLayoutArrange(widget->pContext->pLayoutContext, widget->iLayoutNode,
+			(xlayout_rect_t){ rect.fX, rect.fY, rect.fW, rect.fH }) ?
+			__xuiLayoutApply(widget, &rect) : XUI_ERROR_OUT_OF_MEMORY;
+	}
+	--g_xuiLayoutArrangeDepth;
+	return result;
 }
 
-int xuiInternalLayoutArrangeChild(xui_widget parent, xui_widget child, xui_rect_t rect)
+static int __xuiLayoutArrangeChild(xui_widget parent, xui_widget child, xui_rect_t rect)
 {
 	xui_rect_t parent_world;
 	xlayout_rect_t global_rect;
@@ -609,6 +615,64 @@ int xuiInternalLayoutArrangeChild(xui_widget parent, xui_widget child, xui_rect_
 	global_rect = (xlayout_rect_t){parent_world.fX + rect.fX, parent_world.fY + rect.fY, rect.fW, rect.fH};
 	if ( !xLayoutArrange(child->pContext->pLayoutContext, child->iLayoutNode, global_rect) ) return XUI_ERROR_OUT_OF_MEMORY;
 	return __xuiLayoutApply(child, &rect);
+}
+
+int xuiInternalLayoutArrangeChild(xui_widget parent, xui_widget child, xui_rect_t rect)
+{
+	++g_xuiLayoutArrangeDepth;
+	int result = __xuiLayoutArrangeChild(parent, child, rect);
+	--g_xuiLayoutArrangeDepth;
+	return result;
+}
+
+static void __xuiLayoutCompleteTranslation(xui_widget widget, xui_context context)
+{
+	if ( !xuiInternalWidgetIsValid(widget) || !widget->bVisible ) return;
+	for ( xui_widget child = widget->pFirstChild; child != NULL; ) {
+		xui_widget next = child->pNextSibling;
+		if ( child->pParent == widget ) __xuiLayoutCompleteTranslation(child, context);
+		if ( xuiInternalContextDestroyPending(context) || !xuiInternalWidgetIsValid(widget) ) return;
+		child = next;
+	}
+	if ( widget->onLayoutComplete != NULL ) {
+		int result = xuiInternalInvokeLayoutComplete(widget, xuiWidgetGetContentRect(widget));
+		if ( result != XUI_OK ) {
+			xuiInternalReportError(context, widget, result, XUI_ERROR_STAGE_LAYOUT, 1,
+				"layout.complete", "Layout completion failed; the computed layout was preserved.");
+		}
+	}
+}
+
+int xuiInternalLayoutTranslateClippedChild(xui_widget parent, xui_widget child, xui_rect_t rect, bool* translated)
+{
+	*translated = false;
+	if ( g_xuiLayoutArrangeDepth != 0 || !xuiInternalWidgetIsValid(parent) || !xuiInternalWidgetIsValid(child) ||
+	     child->pParent != parent || !child->bArrangeValid || !parent->bArrangeValid ||
+	     ((child->iDirtyFlags | child->iSubtreeDirtyFlags | parent->iDirtyFlags) & XUI_WIDGET_DIRTY_LAYOUT) ||
+	     child->onLayoutPrepare != NULL || child->onLayoutChildren != NULL ||
+	     (parent->tLayout.iOverflow != XUI_OVERFLOW_HIDDEN && parent->tLayout.iOverflow != XUI_OVERFLOW_CLIP) ||
+	     !__xuiLayoutRectValid(rect) || child->tRect.fW != rect.fW || child->tRect.fH != rect.fH ) return XUI_OK;
+
+	if ( xuiWidgetIsAttachedToContext(parent) ) {
+		xui_rect_t clip = xuiInternalWidgetVisibleWorldRect(parent, xuiWidgetGetWorldRect(parent));
+		if ( clip.fW > 0 && clip.fH > 0 ) {
+			int result = xuiInternalContextInvalidateRect(parent->pContext, xuiInternalRectToDamage(clip));
+			if ( result != XUI_OK ) return result;
+		}
+	}
+	/* Descendant XUI rectangles stay parent-local. The next real arrangement
+	 * computes fresh absolute xlayout results before applying them. */
+	xuiInternalStateRecordClippedBoundsTree(child);
+	child->tRect = rect;
+	child->bRenderGeometryDirty = 1;
+	xuiInternalWidgetMarkDirtyFlags(child, XUI_WIDGET_DIRTY_RENDER);
+	/* Existing completion callbacks observe the new world position, and can
+	 * request another arrangement or retire the scrolled content. */
+	++g_xuiLayoutArrangeDepth;
+	__xuiLayoutCompleteTranslation(child, parent->pContext);
+	--g_xuiLayoutArrangeDepth;
+	*translated = true;
+	return XUI_OK;
 }
 
 int xuiLayoutArrangeChild(xui_widget parent, xui_widget child, xui_rect_t rect)

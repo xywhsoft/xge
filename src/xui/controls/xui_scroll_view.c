@@ -194,7 +194,9 @@ static int __xuiScrollViewSyncContent(xui_widget pWidget, xui_scroll_view_data_t
 #if defined(_WIN32)
 		xui_context pContext = xuiWidgetGetContext(pWidget);
 #endif
-		iRet = xuiWidgetArrangeChild(pViewport, pData->pContent, tContent);
+		bool bTranslated;
+		iRet = xuiInternalLayoutTranslateClippedChild(pViewport, pData->pContent, tContent, &bTranslated);
+		if ( iRet == XUI_OK && !bTranslated ) iRet = xuiWidgetArrangeChild(pViewport, pData->pContent, tContent);
 #if defined(_WIN32)
 		/* Arrange may synchronously change the model through a child callback. */
 		if ( iRet != XUI_OK || !__xuiScrollViewAlive(pWidget, pData, pContext) ) return iRet;

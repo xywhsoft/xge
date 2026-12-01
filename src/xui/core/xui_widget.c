@@ -163,6 +163,7 @@ static int __xuiWidgetAttachedToContext(xui_widget pWidget)
 #define XUI_STATE_CHANGE_BOUNDS  0x00000001u
 #define XUI_STATE_CHANGE_VISIBLE 0x00000002u
 #define XUI_STATE_CHANGE_ENABLED 0x00000004u
+#define XUI_STATE_DAMAGE_COVERED 0x00000008u
 
 static int __xuiWidgetRectEqual(xui_rect_t tA, xui_rect_t tB)
 {
@@ -219,27 +220,39 @@ static void __xuiWidgetStateUnqueue(xui_widget pWidget)
 	pWidget->iPendingStateChanges = 0u;
 }
 
-static void __xuiWidgetStateRecordBoundsTreeAt(xui_widget pWidget, xui_rect_t tOldWorldRect)
+static void __xuiWidgetStateRecordBoundsTreeAt(xui_widget pWidget, xui_rect_t tOldWorldRect, bool bDamageCovered)
 {
 	xui_widget pChild;
 	xui_rect_t tChildWorldRect;
 
-	if ( !__xuiWidgetValid(pWidget) ||
-	     ((pWidget->iPendingStateChanges & XUI_STATE_CHANGE_BOUNDS) != 0u) ) return;
-	__xuiWidgetStateEnsureQueued(pWidget, &tOldWorldRect);
-	pWidget->iPendingStateChanges |= XUI_STATE_CHANGE_BOUNDS;
+	if ( !__xuiWidgetValid(pWidget) ) return;
+	if ( pWidget->iPendingStateChanges & XUI_STATE_CHANGE_BOUNDS ) {
+		if ( bDamageCovered || !(pWidget->iPendingStateChanges & XUI_STATE_DAMAGE_COVERED) ) return;
+		/* An ordinary move can leave the clip that covered an earlier scroll. */
+		pWidget->iPendingStateChanges &= ~XUI_STATE_DAMAGE_COVERED;
+	} else {
+		const bool bOnlyClippedMove = bDamageCovered && pWidget->iPendingStateChanges == 0u;
+		__xuiWidgetStateEnsureQueued(pWidget, &tOldWorldRect);
+		pWidget->iPendingStateChanges |= XUI_STATE_CHANGE_BOUNDS | (bOnlyClippedMove ? XUI_STATE_DAMAGE_COVERED : 0u);
+	}
 	for ( pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
 		tChildWorldRect = pChild->tRect;
 		tChildWorldRect.fX += tOldWorldRect.fX;
 		tChildWorldRect.fY += tOldWorldRect.fY;
-		__xuiWidgetStateRecordBoundsTreeAt(pChild, tChildWorldRect);
+		__xuiWidgetStateRecordBoundsTreeAt(pChild, tChildWorldRect, bDamageCovered);
 	}
 }
 
 void xuiInternalStateRecordBoundsTree(xui_widget pWidget)
 {
 	if ( !__xuiWidgetValid(pWidget) ) return;
-	__xuiWidgetStateRecordBoundsTreeAt(pWidget, xuiWidgetGetWorldRect(pWidget));
+	__xuiWidgetStateRecordBoundsTreeAt(pWidget, xuiWidgetGetWorldRect(pWidget), false);
+}
+
+void xuiInternalStateRecordClippedBoundsTree(xui_widget pWidget)
+{
+	if ( !__xuiWidgetValid(pWidget) ) return;
+	__xuiWidgetStateRecordBoundsTreeAt(pWidget, xuiWidgetGetWorldRect(pWidget), true);
 }
 
 static void __xuiWidgetStateDamageBounds(xui_widget pWidget)
@@ -247,7 +260,8 @@ static void __xuiWidgetStateDamageBounds(xui_widget pWidget)
 	xui_rect_t tWorldRect;
 	int bVisible;
 	int iRet = XUI_OK;
-	if ( !__xuiWidgetMemoryValid(pWidget) || pWidget->iPendingStateChanges == 0u ) return;
+	if ( !__xuiWidgetMemoryValid(pWidget) || pWidget->iPendingStateChanges == 0u ||
+	     (pWidget->iPendingStateChanges & XUI_STATE_DAMAGE_COVERED) ) return;
 	tWorldRect = xuiWidgetGetWorldRect(pWidget);
 	bVisible = __xuiWidgetEffectiveVisible(pWidget) && __xuiWidgetAttachedToContext(pWidget) &&
 		tWorldRect.fW > 0 && tWorldRect.fH > 0;
@@ -306,6 +320,7 @@ void xuiInternalStateRecordVisible(xui_widget pWidget)
 	if ( !__xuiWidgetValid(pWidget) ||
 	     ((pWidget->iPendingStateChanges & XUI_STATE_CHANGE_VISIBLE) != 0u) ) return;
 	__xuiWidgetStateEnsureQueued(pWidget, NULL);
+	pWidget->iPendingStateChanges &= ~XUI_STATE_DAMAGE_COVERED;
 	pWidget->iPendingStateChanges |= XUI_STATE_CHANGE_VISIBLE;
 	for ( pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
 		xuiInternalStateRecordVisible(pChild);
@@ -318,6 +333,7 @@ void xuiInternalStateRecordEnabled(xui_widget pWidget)
 	if ( !__xuiWidgetValid(pWidget) ||
 	     ((pWidget->iPendingStateChanges & XUI_STATE_CHANGE_ENABLED) != 0u) ) return;
 	__xuiWidgetStateEnsureQueued(pWidget, NULL);
+	pWidget->iPendingStateChanges &= ~XUI_STATE_DAMAGE_COVERED;
 	pWidget->iPendingStateChanges |= XUI_STATE_CHANGE_ENABLED;
 	for ( pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
 		xuiInternalStateRecordEnabled(pChild);
@@ -329,6 +345,13 @@ static void __xuiWidgetDispatchStateEvent(xui_context pContext, xui_widget pWidg
 {
 	xui_event_t tEvent;
 	int iRet;
+
+	/* State events still reach capture/bubble and catch-all handlers. Do not
+	 * construct an event and dispatch path when none can observe this event. */
+	xui_widget pScan = pWidget;
+	while ( pScan != NULL && pScan->onEvent == NULL && pScan->arrEventHandlers[iEventType] == NULL )
+		pScan = pScan->pParent;
+	if ( pScan == NULL && pContext->pDeferredDestroyHead == NULL ) return;
 
 	memset(&tEvent, 0, sizeof(tEvent));
 	tEvent.iSize = sizeof(tEvent);

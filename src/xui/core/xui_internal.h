@@ -1122,6 +1122,7 @@ static inline int xuiInternalInvokeUpdateCallback(xui_widget widget,float delta)
 
 int xuiInternalContextDestroyPending(xui_context pContext);
 void xuiInternalStateRecordBoundsTree(xui_widget pWidget);
+void xuiInternalStateRecordClippedBoundsTree(xui_widget pWidget);
 void xuiInternalStateDamageFlush(xui_context pContext);
 void xuiInternalStateRecordVisible(xui_widget pWidget);
 void xuiInternalStateRecordEnabled(xui_widget pWidget);
@@ -1140,6 +1141,7 @@ int xuiInternalListViewSetVirtualItemsResetSelection(xui_widget pWidget, int iCo
 int xuiInternalLayoutMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pMeasured);
 int xuiInternalLayoutArrange(xui_widget pWidget, xui_rect_t tRect);
 int xuiInternalLayoutArrangeChild(xui_widget pParent, xui_widget pChild, xui_rect_t tRect);
+int xuiInternalLayoutTranslateClippedChild(xui_widget pParent, xui_widget pChild, xui_rect_t tRect, bool* pTranslated);
 int xuiInternalEnsureLayout(xui_context pContext);
 int xuiInternalContextHasProxy(xui_context pContext);
 xui_proxy xuiInternalContextGetProxy(xui_context pContext);

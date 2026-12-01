@@ -2,6 +2,7 @@
 #include "xui_test_proxy.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #define CHECK(expr) do { if (!(expr)) { \
 	fprintf(stderr, "ScrollView resources line %d: %s\n", __LINE__, #expr); \
@@ -72,13 +73,28 @@ static int count_layout(xui_widget widget, xui_rect_t rect, void* user)
 	return XUI_OK;
 }
 
-static int hot_scroll(xui_context context, xui_widget root, xui_test_proxy_state_t* proxy, int count)
+typedef struct layout_probe_t {
+	xui_widget child;
+	int calls;
+} layout_probe_t;
+
+static int arrange_probe(xui_widget widget, xui_rect_t rect, void* user)
+{
+	(void)rect;
+	layout_probe_t* probe = user;
+	++probe->calls;
+	return xuiLayoutArrangeChild(widget, probe->child, (xui_rect_t){1, 1, 2, 2});
+}
+
+static int hot_scroll(xui_context context, xui_widget root, xui_test_proxy_state_t* proxy, int count,
+	int report_only)
 {
 	xui_widget view = NULL, sample = NULL;
 	xallocationbudget* budget = NULL;
 	xallocationscope scope = {0};
 	xallocationbudgetinfo info = {.Size = sizeof(info)};
-	int active = 0, failed = 0, layouts = 0;
+	layout_probe_t probe = {0};
+	int active = 0, failed = 0, completions = 0;
 	enum { ITERATIONS = 256 };
 	CHECK(xuiScrollViewCreate(context, &view, &desc) == XUI_OK && view);
 	CHECK(xuiWidgetAddChild(root, view) == XUI_OK);
@@ -90,16 +106,19 @@ static int hot_scroll(xui_context context, xui_widget root, xui_test_proxy_state
 		CHECK(xuiWidgetCreate(context, &child) == XUI_OK && child);
 		CHECK(xuiWidgetAddChild(content, child) == XUI_OK);
 		CHECK(xuiWidgetSetRect(child, (xui_rect_t){32 + i % 40 * 10, 32 + i % 40 * 10, 8, 8}) == XUI_OK);
-		CHECK(xuiWidgetSetLayoutCompleteCallback(child, count_layout, &layouts) == XUI_OK);
+		CHECK(xuiWidgetSetLayoutCompleteCallback(child, count_layout, &completions) == XUI_OK);
 		if (!sample) sample = child;
 	}
-	CHECK(xuiLayout(context) == XUI_OK && layouts >= count);
+	CHECK(xuiWidgetCreate(context, &probe.child) == XUI_OK && xuiWidgetAddChild(sample, probe.child) == XUI_OK);
+	CHECK(xuiWidgetSetLayoutChildrenCallback(sample, arrange_probe, &probe) == XUI_OK);
+	CHECK(xuiLayout(context) == XUI_OK && completions >= count && probe.calls > 0);
 	CHECK(xuiScrollViewSetOffset(view, 0, 0) == XUI_OK);
 	CHECK(xuiScrollViewSetOffset(view, 16, 16) == XUI_OK);
 	xui_rect_t before = xuiWidgetGetWorldRect(sample);
 	int measures = xuiTestProxyGetTextMeasureCount(proxy);
 	int shapes = xuiTestProxyGetTextShapeCount(proxy);
-	layouts = 0;
+	completions = 0;
+	probe.calls = 0;
 	CHECK(xrtAllocationBudgetCreate(1, &budget));
 	active = xrtAllocationBudgetEnter(budget, &scope);
 	CHECK(active);
@@ -114,7 +133,7 @@ static int hot_scroll(xui_context context, xui_widget root, xui_test_proxy_state
 	CHECK(xrtAllocationBudgetLeave(&scope));
 	active = 0;
 	CHECK(xrtAllocationBudgetInfo(budget, &info) && info.PeakBytes == 0 && info.Rejections == 0);
-	CHECK(layouts == 0 && xuiTestProxyGetTextMeasureCount(proxy) == measures &&
+	CHECK(completions == 0 && probe.calls == 0 && xuiTestProxyGetTextMeasureCount(proxy) == measures &&
 		xuiTestProxyGetTextShapeCount(proxy) == shapes);
 	printf("ScrollView same-pixel offsets: %d children, %d changes, %.3f ms, zero layout callbacks, allocations or text calls\n",
 		count, ITERATIONS, same_pixel_ms);
@@ -126,8 +145,11 @@ static int hot_scroll(xui_context context, xui_widget root, xui_test_proxy_state
 		xui_rect_t after = xuiWidgetGetWorldRect(sample);
 		CHECK(after.fX == before.fX + 16 - offset && after.fY == before.fY + 16 - offset);
 	}
-	printf("ScrollView whole-pixel translations: %d children, %d changes, %.3f ms, %d layout callbacks\n",
-		count, ITERATIONS, (xrtTimer() - start) * 1000, layouts);
+	printf("ScrollView whole-pixel translations: %d children, %d changes, %.3f ms, %d arrangements, %d completion callbacks\n",
+		count, ITERATIONS, (xrtTimer() - start) * 1000, probe.calls, completions);
+	CHECK(completions == count * ITERATIONS);
+	CHECK(report_only || (probe.calls == 0 && xuiTestProxyGetTextMeasureCount(proxy) == measures &&
+		xuiTestProxyGetTextShapeCount(proxy) == shapes));
 cleanup:
 	if (active) (void)xrtAllocationBudgetLeave(&scope);
 	if (view) xuiWidgetDestroy(view);
@@ -135,20 +157,22 @@ cleanup:
 	return failed;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t proxy;
 	xui_context context = NULL;
 	xui_widget root = NULL;
 	int failed = 0;
+	int report_only = argc == 2 && strcmp(argv[1], "--report-only") == 0;
+	CHECK(argc == 1 || report_only);
 	xuiTestProxyInit(&proxy);
 	CHECK(xuiCreate(&context) == XUI_OK && context);
 	CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK && xuiSetViewportSize(context, 360, 270) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
 	CHECK(!constructor_failures(context, root));
-	CHECK(!hot_scroll(context, root, &proxy, 1000));
-	CHECK(!hot_scroll(context, root, &proxy, 10000));
+	CHECK(!hot_scroll(context, root, &proxy, 1000, report_only));
+	CHECK(!hot_scroll(context, root, &proxy, 10000, report_only));
 cleanup:
 	if (context) xuiDestroy(context);
 	return failed;
