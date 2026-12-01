@@ -526,6 +526,11 @@ static HRESULT STDMETHODCALLTYPE runtime_id(IRawElementProviderFragment* p, SAFE
     }
     return native_end(context, hr);
 }
+static double viewport_scale(int physical, int logical)
+{
+    return logical > 0 ? physical / (double)logical : 1.0;
+}
+
 static HRESULT node_bounds(native_node* n, struct UiaRect* out)
 {
     xui_accessible_node_t a; HRESULT hr; POINT origin = {0};
@@ -536,8 +541,8 @@ static HRESULT node_bounds(native_node* n, struct UiaRect* out)
         xui_size_t viewport = xuiGetViewportSize(n->bridge->context);
         xui_rect_t rect = n->bridge->window_rect;
         xui_rect_t bounds = scroll_item_bounds(n->widget, n->id, a.tBounds);
-        double sx = viewport.iW > 0 ? rect.fW / viewport.iW : 1;
-        double sy = viewport.iH > 0 ? rect.fH / viewport.iH : 1;
+        double sx = viewport_scale(rect.fW, viewport.iW);
+        double sy = viewport_scale(rect.fH, viewport.iH);
         *out = (struct UiaRect){origin.x + rect.fX + bounds.fX * sx,
             origin.y + rect.fY + bounds.fY * sy, bounds.fW * sx, bounds.fH * sy};
     }
@@ -640,8 +645,8 @@ static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, 
         return native_end(context, S_OK);
     xui_size_t viewport = xuiGetViewportSize(context);
     xui_rect_t area = n->bridge->window_rect;
-    double sx = viewport.iW > 0 ? area.fW / (double)viewport.iW : 1.0;
-    double sy = viewport.iH > 0 ? area.fH / (double)viewport.iH : 1.0;
+    double sx = viewport_scale(area.fW, viewport.iW);
+    double sy = viewport_scale(area.fH, viewport.iH);
     if (sx <= 0.0 || sy <= 0.0) return native_end(context, fragment_out(found, out));
     x = (x - rect.left - area.fX) / sx;
     y = (y - rect.top - area.fY) / sy;

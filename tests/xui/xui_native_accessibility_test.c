@@ -32,7 +32,7 @@ enum { MAKE_BUTTON=WM_APP+110, BUTTON_SELECTABLE, BUTTON_ENABLED, BUTTON_CLICKS,
 enum { MAKE_BREADCRUMB=WM_APP+120, CLIP_BREADCRUMB, BREADCRUMB_CLICKS, DESTROY_BREADCRUMB };
 enum { MAKE_NATIVE_WINDOW=WM_APP+130, COLLAPSE_NATIVE_WINDOW, NATIVE_WINDOW_CHROME,
     NATIVE_WINDOW_SHOW_CLOSE, NATIVE_WINDOW_CLOSES, DESTROY_NATIVE_WINDOW,
-    MAKE_COVER_WINDOW, HIDE_COVER_WINDOW, DESTROY_COVER_WINDOW };
+    MAKE_COVER_WINDOW, HIDE_COVER_WINDOW, DESTROY_COVER_WINDOW, NATIVE_WINDOW_PROJECTION };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
 enum { PROGRESS_REFRESH_LOADING, PROGRESS_REFRESH_EQUIVALENT, PROGRESS_REFRESH_HIDDEN_EDIT,
     PROGRESS_REFRESH_DETERMINATE };
@@ -722,6 +722,9 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         return xuiLayout(data->context);
     case NATIVE_WINDOW_SHOW_CLOSE: return xuiWindowSetShowClose(data->xui_window,(int)wp);
     case NATIVE_WINDOW_CLOSES: return data->window_closes;
+    case NATIVE_WINDOW_PROJECTION:
+        return xuiInternalNativeAccessibilityBind(data->context,window,
+            wp ? (xui_rect_t){9,13,800,600} : (xui_rect_t){0,0,640,480});
     case DESTROY_NATIVE_WINDOW:
         ShowWindow(window,SW_HIDE);
         return xuiWidgetDestroyChecked(data->xui_window);
@@ -1145,7 +1148,7 @@ static void native_window_cases(IUIAutomation* client,IUIAutomationElement* host
     IUIAutomationCondition* condition=NULL;
     IUIAutomationWindowPattern* pattern=NULL;
     CONTROLTYPEID type;
-    RECT full,collapsed,grown,restored;
+    RECT full,scaled,collapsed,grown,restored;
     BSTR title=NULL;
     POINT point;
     VARIANT query;
@@ -1171,6 +1174,16 @@ static void native_window_cases(IUIAutomation* client,IUIAutomationElement* host
     IUIAutomationElement_Release(hit);
     IUIAutomationElement_Release(cover);
     CHECK(SendMessageW(hwnd,DESTROY_COVER_WINDOW,0,0)==XUI_OK);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_PROJECTION,1,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(window,&scaled));
+    CHECK(abs((scaled.right-scaled.left)*4-(full.right-full.left)*5)<=4);
+    CHECK(abs((scaled.bottom-scaled.top)*4-(full.bottom-full.top)*5)<=4);
+    CHECK(scaled.left>full.left && scaled.top>full.top);
+    point=(POINT){scaled.left+25,scaled.top+10};
+    HR(IUIAutomation_ElementFromPoint(client,point,&hit));CHECK(hit);
+    named(hit,L"Native XUI frame");
+    IUIAutomationElement_Release(hit);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_PROJECTION,0,0)==XUI_OK);
     CHECK(SendMessageW(hwnd,COLLAPSE_NATIVE_WINDOW,1,0)==XUI_OK);
     HR(IUIAutomationElement_get_CurrentBoundingRectangle(window,&collapsed));
     CHECK(collapsed.top==full.top && collapsed.bottom<full.bottom);
@@ -1190,7 +1203,7 @@ static void native_window_cases(IUIAutomation* client,IUIAutomationElement* host
     SysFreeString(title);
     IUIAutomationWindowPattern_Release(pattern);
     IUIAutomationElement_Release(window);
-    puts("Actual UIA Window: overlay traversal, stacked point hits, caption bounds, Close and stale provider passed");
+    puts("Actual UIA Window: overlay traversal, stacked point hits, 125% projection, caption bounds, Close and stale provider passed");
 }
 
 static void scroll_percents(IUIAutomationScrollPattern* pattern,double x,double y)
