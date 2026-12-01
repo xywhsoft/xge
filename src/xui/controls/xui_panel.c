@@ -195,9 +195,8 @@ static void __xuiPanelResolve(xui_widget pWidget, const xui_panel_data_t* pData,
 	xui_panel_resolved_t* pResolved, uint32_t iMask)
 {
 	if ( (iMask & XUI_PANEL_SYNC_TITLE_FONT) != 0u ) {
-		xui_font pFont = pData->pFont != NULL ? pData->pFont :
-			xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-		pResolved->pFont = __xuiPanelStyleFont(pWidget, pFont);
+		/* Leave an inherited title font unset in the child Label. */
+		pResolved->pFont = __xuiPanelStyleFont(pWidget, pData->pFont);
 	}
 	if ( (iMask & XUI_PANEL_SYNC_TITLE_COLOR) != 0u ) {
 		pResolved->iTitleColor = pData->iTitleColor;
@@ -280,7 +279,7 @@ static int __xuiPanelSyncChildrenMask(xui_widget pWidget, xui_panel_data_t* pDat
 	}
 	if ( pData->pTitle != NULL ) {
 		if ( ((iMask & XUI_PANEL_SYNC_TITLE_FONT) != 0u) &&
-		     (xuiLabelGetFont(pData->pTitle) != pResolved->pFont) ) {
+		     (xuiInternalLabelGetFontOverride(pData->pTitle) != pResolved->pFont) ) {
 			iRet = xuiLabelSetFont(pData->pTitle, pResolved->pFont);
 			if ( iRet != XUI_OK ) return iRet;
 			bChanged = 1;
@@ -886,16 +885,20 @@ XUI_API int xuiPanelSetFont(xui_widget pWidget, xui_font pFont)
 	xuiInternalOperationEnter(pContext);
 	__xuiPanelResolve(pWidget, pData, &tResolved, XUI_PANEL_SYNC_TITLE_FONT);
 	pTitle = pData->pTitle;
-	if ( pTitle != NULL && xuiLabelGetFont(pTitle) != tResolved.pFont ) {
+	xui_font pOldOverride = xuiInternalLabelGetFontOverride(pTitle);
+	if ( pTitle != NULL && pOldOverride != tResolved.pFont ) {
+		xui_font pDefault = pContext->pDefaultFont;
+		int bEffectiveChanged = (pOldOverride != NULL ? pOldOverride : pDefault) !=
+			(tResolved.pFont != NULL ? tResolved.pFont : pDefault);
 		iRet = xuiLabelSetFont(pTitle, tResolved.pFont);
 		if ( xuiInternalWidgetIsValid(pWidget) && !xuiInternalContextDestroyPending(pContext) ) {
 			if ( iRet == XUI_OK ) {
-				iRet = xuiWidgetInvalidate(pWidget, iDirtyFlags);
+				if ( bEffectiveChanged ) iRet = xuiWidgetInvalidate(pWidget, iDirtyFlags);
 			} else if ( pData->pTitle == pTitle && xuiInternalWidgetIsValid(pTitle) ) {
 				/* Label may fail while invalidating or retiring its old font after publication. */
-				if ( xuiLabelGetFont(pTitle) != tResolved.pFont ) {
+				if ( xuiInternalLabelGetFontOverride(pTitle) != tResolved.pFont ) {
 					(void)xuiInternalFontSlotRestore(&tFontUpdate);
-				} else {
+				} else if ( bEffectiveChanged ) {
 					xuiInternalWidgetMarkDirtyFlags(pWidget, iDirtyFlags);
 				}
 			}

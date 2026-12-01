@@ -674,7 +674,18 @@ XUI_API int xuiLabelSetFont(xui_widget pWidget, xui_font pFont)
 	xui_font_slot_update_t fontUpdate={0};
     int fontStatus=xuiInternalFontSlotBegin(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,&fontUpdate);
     if(fontStatus!=XUI_OK)return fontStatus;
-	return xuiInternalFontSlotEnd(&fontUpdate,true,xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER));
+	xui_font pDefault = pWidget->pContext->pDefaultFont;
+	xui_font pPrevious = fontUpdate.previous != NULL ? fontUpdate.previous : pDefault;
+	xui_font pCurrent = pFont != NULL ? pFont : pDefault;
+	if ( pPrevious != pCurrent )
+		fontStatus = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
+}
+
+xui_font xuiInternalLabelGetFontOverride(xui_widget pWidget)
+{
+	xui_label_data_t* pData = __xuiLabelGetData(pWidget);
+	return pData != NULL ? pData->pFont : NULL;
 }
 
 XUI_API xui_font xuiLabelGetFont(xui_widget pWidget)

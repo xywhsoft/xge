@@ -49,7 +49,7 @@ if (xuiCreateEx(&desc, &context) != XUI_OK) {
 
 `AUTO` 的关键内存语义是：如果应用在第一次文字使用前调用 `xuiSetDefaultFont()`，系统字体不会被加载。自动加载成功后，字体由 context 持有；应用随后替换默认字体不会造成泄漏，context 销毁时会释放自动字体。应用自己交给非 Owned context 的字体仍由应用释放。
 
-Label、Button、Hyperlink、Checkbox 和 Toggle 未指定控件字体时会继承 Context。运行时通过 `xuiSetDefaultFont()` 或 `xuiSetTheme()` 更换默认字体后，这些控件会重新测量和绘制。显式的控件字体不会随 Context 变更；将控件字体设为 `NULL` 可恢复继承。`font.name` 样式仍可覆盖字体。其他组合控件可能独立管理子控件的字体。
+Label、Button、Hyperlink、Checkbox、Toggle 和 Panel 的标题未指定控件字体时会继承 Context。运行时通过 `xuiSetDefaultFont()` 或 `xuiSetTheme()` 更换默认字体后，这些控件会重新测量和绘制。显式的控件字体不会随 Context 变更；将控件字体设为 `NULL` 可恢复继承。`font.name` 样式仍可覆盖字体。其他组合控件可能独立管理子控件的字体。
 
 ```c
 /* AUTO，但是在任何控件读取默认字体之前设置应用字体。 */

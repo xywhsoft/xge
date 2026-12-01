@@ -128,6 +128,41 @@ cleanup:
 	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
 }
 
+static void panel_font_case(void)
+{
+	pixel_fixture_t f;
+	xui_font large = NULL;
+	xui_widget panel = NULL, title;
+	int before = g_failures;
+	if ( !pixel_init_proxy(&f, configure) ) {
+		PIXEL_CHECK(0 && "panel fixture");
+		pixel_cleanup(&f);
+		return;
+	}
+	PIXEL_CHECK(f.proxy.tProxy.fontLoadMemory(&f.proxy.tProxy, &large, "large", 5,
+		30, XUI_FONT_FORMAT_TTF) == XUI_OK && large);
+	PIXEL_CHECK(xuiPanelCreate(f.context, &panel, NULL) == XUI_OK && panel);
+	if ( !large || !panel ) goto cleanup;
+	PIXEL_CHECK(xuiPanelSetTitle(panel, texts[0]) == XUI_OK);
+	title = xuiPanelGetTitleWidget(panel);
+	PIXEL_CHECK(title != NULL);
+	PIXEL_CHECK(xuiWidgetSetRect(panel, (xui_rect_t){10, 10, 300, 100}) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetAddChild(f.root, panel) == XUI_OK && xuiLayout(f.context) == XUI_OK);
+	PIXEL_CHECK(xuiPanelSetFont(panel, f.font) == XUI_OK);
+	PIXEL_CHECK(xuiSetDefaultFont(f.context, large) == XUI_OK && xuiLayout(f.context) == XUI_OK);
+	PIXEL_CHECK(xuiLabelGetFont(title) == f.font);
+	PIXEL_CHECK(xuiPanelSetFont(panel, NULL) == XUI_OK && xuiLabelGetFont(title) == large);
+	PIXEL_CHECK(xuiRenderPrepare(f.context) == XUI_OK);
+	observed[0] = NULL;
+	PIXEL_CHECK(xuiSetDefaultFont(f.context, f.font) == XUI_OK && xuiLayout(f.context) == XUI_OK &&
+		xuiRenderPrepare(f.context) == XUI_OK);
+	PIXEL_CHECK(xuiLabelGetFont(title) == f.font && observed[0] == f.font);
+cleanup:
+	printf("Panel title font: %d failures\n", g_failures - before);
+	pixel_cleanup(&f);
+	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
+}
+
 static bool owner_hold(const void* payload)
 {
 	++*(size_t*)payload;
@@ -223,6 +258,7 @@ int main(void)
 {
 	for ( size_t i = 0; i < sizeof(controls) / sizeof(*controls); ++i )
 		font_case(&controls[i]);
+	panel_font_case();
 	owned_font_case();
 	return pixel_result("xui_default_font_controls_test");
 }
