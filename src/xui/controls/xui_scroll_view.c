@@ -302,13 +302,25 @@ static int __xuiScrollViewFocus(xui_widget pWidget, const xui_event_t* pEvent, v
 {
 	xui_scroll_view_data_t* pData = (xui_scroll_view_data_t*)pUser;
 	xui_widget pChild = pEvent->pTarget;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
 	xui_rect_t tRect;
-	/* Use only the portion exposed by intervening clips after nested views scroll. */
 	if ( pEvent->iPhase != XUI_EVENT_PHASE_BUBBLE || !xuiInternalWidgetIsValid(pChild) ||
-	     xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pChild ||
-	     !__xuiScrollViewChildRect(pData->pContent, pChild, 1, &tRect) ||
-	     tRect.fW <= 0 || tRect.fH <= 0 )
+	     xuiGetFocusWidget(pContext) != pChild ||
+	     !__xuiScrollViewChildRect(pData->pContent, pChild, 1, &tRect) )
 		return XUI_OK;
+	/* Target focus handlers can invalidate geometry before the event reaches this view. */
+	xui_widget pRoot = pContext->pRoot;
+	xui_widget pOverlay = pContext->pOverlayRoot;
+	if ( (pRoot && ((pRoot->iDirtyFlags | pRoot->iSubtreeDirtyFlags) & XUI_WIDGET_DIRTY_LAYOUT)) ||
+	     (pOverlay && ((pOverlay->iDirtyFlags | pOverlay->iSubtreeDirtyFlags) & XUI_WIDGET_DIRTY_LAYOUT)) ) {
+		int iRet = xuiLayout(pContext);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiScrollViewAlive(pWidget, pData, pContext) || xuiGetFocusWidget(pContext) != pChild ||
+		     !xuiInternalWidgetIsValid(pChild) || !__xuiScrollViewChildRect(pData->pContent, pChild, 1, &tRect) )
+			return XUI_OK;
+	}
+	/* Use only the portion exposed by intervening clips after nested views scroll. */
+	if ( tRect.fW <= 0 || tRect.fH <= 0 ) return XUI_OK;
 	return xuiScrollViewEnsureRectVisible(pWidget, tRect);
 }
 
