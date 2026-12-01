@@ -9,6 +9,11 @@
 #define XUI_CANVAS_DEFAULT_HEIGHT 480.0f
 #define XUI_CANVAS_MAX_SURFACE_SIZE 32767.0f
 
+typedef struct xui_canvas_pen_view_t {
+	xui_rect_t tWorldContent;
+	xui_vec2_t tOffset;
+} xui_canvas_pen_view_t;
+
 typedef struct xui_canvas_data_t {
 	xui_widget pFrame;
 	xui_widget pViewport;
@@ -23,6 +28,7 @@ typedef struct xui_canvas_data_t {
 	float fPenWidth;
 	float fLastPenX;
 	float fLastPenY;
+	xui_canvas_pen_view_t tPenView;
 	uint64_t iPenPointerId;
 	int iPenPointerType;
 	int bPenEnabled;
@@ -206,6 +212,33 @@ static int __xuiCanvasGetSnappedOffset(const xui_canvas_data_t* pData,
 	return XUI_OK;
 }
 
+static xui_canvas_pen_view_t __xuiCanvasPenView(xui_widget pViewport, xui_vec2_t tOffset)
+{
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pViewport);
+	xui_rect_t tContent = xuiWidgetGetContentRect(pViewport);
+	tContent.fX += tWorld.fX;
+	tContent.fY += tWorld.fY;
+	return (xui_canvas_pen_view_t){tContent, tOffset};
+}
+
+static int __xuiCanvasPenViewMatches(const xui_canvas_data_t* pData, xui_canvas_pen_view_t tView)
+{
+	const xui_canvas_pen_view_t* pStart = &pData->tPenView;
+	return pStart->tOffset.fX == tView.tOffset.fX && pStart->tOffset.fY == tView.tOffset.fY &&
+	       pStart->tWorldContent.fX == tView.tWorldContent.fX && pStart->tWorldContent.fY == tView.tWorldContent.fY &&
+	       pStart->tWorldContent.fW == tView.tWorldContent.fW && pStart->tWorldContent.fH == tView.tWorldContent.fH;
+}
+
+static void __xuiCanvasCancelPen(xui_widget pWidget, xui_canvas_data_t* pData);
+
+static int __xuiCanvasHealth(xui_widget widget)
+{
+	if (!xuiInternalWidgetIsValid(widget) || widget->pContext->bCloseRequested) return XUI_ERROR_INVALID_STATE;
+	if (widget->pContext->pCallScopes && widget->pContext->pCallScopes->iResult != XUI_OK)
+		return widget->pContext->pCallScopes->iResult;
+	return xrtGetError() ? XUI_ERROR_CALLBACK_FAILED : XUI_OK;
+}
+
 static int __xuiCanvasPreparePaint(xui_widget pWidget)
 {
 	xui_canvas_data_t* pData = __xuiCanvasGetData(pWidget);
@@ -218,6 +251,12 @@ static int __xuiCanvasPreparePaint(xui_widget pWidget)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iRet = __xuiCanvasGetSnappedOffset(pData, &tOffset.fX, &tOffset.fY);
 	if ( iRet != XUI_OK ) return iRet;
+	/* Layout and direct frame scrolling can both change the mapping without notifying Canvas. */
+	if ( pData->bPenDown && !__xuiCanvasPenViewMatches(pData, __xuiCanvasPenView(pData->pViewport, tOffset)) ) {
+		__xuiCanvasCancelPen(pWidget, pData);
+		iRet = __xuiCanvasHealth(pWidget);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	tResolved = __xuiCanvasResolveViewportColors(pWidget, pData);
 	bHaveGeneration = __xuiCanvasReadSurfaceGeneration(pWidget, pData, &iGeneration);
 	/* Programmatic frame scrolling can change the offset without a callback. */
@@ -238,14 +277,6 @@ static int __xuiCanvasPreparePaint(xui_widget pWidget)
 		pData->bSurfaceGenerationValid = 1;
 	}
 	return XUI_OK;
-}
-
-static int __xuiCanvasHealth(xui_widget widget)
-{
-	if (!xuiInternalWidgetIsValid(widget) || widget->pContext->bCloseRequested) return XUI_ERROR_INVALID_STATE;
-	if (widget->pContext->pCallScopes && widget->pContext->pCallScopes->iResult != XUI_OK)
-		return widget->pContext->pCallScopes->iResult;
-	return xrtGetError() ? XUI_ERROR_CALLBACK_FAILED : XUI_OK;
 }
 
 static int __xuiCanvasReleaseSurface(xui_widget widget,xui_surface* slot)
@@ -396,8 +427,6 @@ static int __xuiCanvasEnsureSurface(xui_widget pWidget, xui_canvas_data_t* pData
 	return XUI_OK;
 }
 
-static void __xuiCanvasCancelPen(xui_widget pWidget, xui_canvas_data_t* pData);
-
 static int __xuiCanvasWithDraw(xui_widget pWidget, int (*onDraw)(xui_proxy, xui_draw_context, void*), void* pUser)
 {
 	xui_canvas_data_t* pData;
@@ -503,29 +532,19 @@ static int __xuiCanvasViewportRender(xui_widget viewport,xui_draw_context draw,u
 	return scope.pSelf ? __xuiCanvasOperationEnd(widget,data,&scope,status):status;
 }
 
-static int __xuiCanvasEventToContent(xui_canvas_data_t* pData,
-	const xui_event_t* pEvent, xui_vec2_t* pPoint, int* pInside)
+static int __xuiCanvasReadPenView(const xui_canvas_data_t* pData, xui_canvas_pen_view_t* pView)
 {
-	xui_rect_t tViewport;
-	xui_rect_t tContent;
-	float fOffsetX;
-	float fOffsetY;
-	int iRet;
-
-	if ( (pData == NULL) || (pEvent == NULL) || (pPoint == NULL) ||
-	     (pData->pViewport == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	tViewport = xuiWidgetGetWorldRect(pData->pViewport);
-	tContent = xuiWidgetGetContentRect(pData->pViewport);
-	iRet = __xuiCanvasGetSnappedOffset(pData, &fOffsetX, &fOffsetY);
+	xui_vec2_t tOffset;
+	int iRet = __xuiCanvasGetSnappedOffset(pData, &tOffset.fX, &tOffset.fY);
 	if ( iRet != XUI_OK ) return iRet;
-	*pPoint = (xui_vec2_t){pEvent->fX - tViewport.fX - tContent.fX + fOffsetX,
-		pEvent->fY - tViewport.fY - tContent.fY + fOffsetY};
-	if ( pInside != NULL ) {
-		xui_rect_t tSrc = __xuiCanvasVisibleSource(pData, tContent, fOffsetX, fOffsetY);
-		*pInside = pPoint->fX >= tSrc.fX && pPoint->fX < tSrc.fX + tSrc.fW &&
-			pPoint->fY >= tSrc.fY && pPoint->fY < tSrc.fY + tSrc.fH;
-	}
+	*pView = __xuiCanvasPenView(pData->pViewport, tOffset);
 	return XUI_OK;
+}
+
+static xui_vec2_t __xuiCanvasEventToContent(xui_canvas_pen_view_t tView, const xui_event_t* pEvent)
+{
+	return (xui_vec2_t){pEvent->fX - tView.tWorldContent.fX + tView.tOffset.fX,
+		pEvent->fY - tView.tWorldContent.fY + tView.tOffset.fY};
 }
 
 static int __xuiCanvasPenPointerMatches(const xui_canvas_data_t* pData,
@@ -572,6 +591,19 @@ static int __xuiCanvasDrawPenTo(xui_widget pWidget, xui_canvas_data_t* pData,
 	return iRet;
 }
 
+static int __xuiCanvasContinuePen(xui_widget pWidget, xui_canvas_data_t* pData,
+	const xui_event_t* pEvent)
+{
+	xui_canvas_pen_view_t tView;
+	int iRet = __xuiCanvasReadPenView(pData, &tView);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiCanvasPenViewMatches(pData, tView) ) {
+		__xuiCanvasCancelPen(pWidget, pData);
+		return XUI_OK;
+	}
+	return __xuiCanvasDrawPenTo(pWidget, pData, __xuiCanvasEventToContent(tView, pEvent));
+}
+
 static int __xuiCanvasFinishScroll(xui_widget pWidget, xui_canvas_data_t* pData,
 	float fOldX, float fOldY)
 {
@@ -616,8 +648,9 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 	xui_widget pWidget;
 	xui_context pContext;
 	xui_canvas_data_t* pData;
+	xui_canvas_pen_view_t tView;
 	xui_vec2_t tPoint;
-	int bInside;
+	xui_rect_t tSrc;
 	int iRet;
 
 	pWidget = (xui_widget)pUser;
@@ -652,9 +685,12 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_DOWN:
 		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT || pData->bPenDown ) return XUI_OK;
-		iRet = __xuiCanvasEventToContent(pData, pEvent, &tPoint, &bInside);
+		iRet = __xuiCanvasReadPenView(pData, &tView);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( !bInside ) return XUI_OK;
+		tPoint = __xuiCanvasEventToContent(tView, pEvent);
+		tSrc = __xuiCanvasVisibleSource(pData, tView.tWorldContent, tView.tOffset.fX, tView.tOffset.fY);
+		if ( tPoint.fX < tSrc.fX || tPoint.fX >= tSrc.fX + tSrc.fW ||
+		     tPoint.fY < tSrc.fY || tPoint.fY >= tSrc.fY + tSrc.fH ) return XUI_OK;
 		iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId,
 			pEvent->iPointerType, pViewport);
 		if ( iRet != XUI_OK ) {
@@ -678,6 +714,7 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 		pData->bPenDown = 1;
 		pData->iPenPointerId = pEvent->iPointerId;
 		pData->iPenPointerType = pEvent->iPointerType;
+		pData->tPenView = tView;
 		pData->fLastPenX = tPoint.fX;
 		pData->fLastPenY = tPoint.fY;
 		iRet = xuiCanvasDrawPoint(pWidget, tPoint.fX, tPoint.fY, pData->fPenWidth,
@@ -698,12 +735,7 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 			__xuiCanvasCancelPen(pWidget, pData);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		iRet = __xuiCanvasEventToContent(pData, pEvent, &tPoint, NULL);
-		if ( iRet != XUI_OK ) {
-			__xuiCanvasCancelPen(pWidget, pData);
-			return iRet;
-		}
-		iRet = __xuiCanvasDrawPenTo(pWidget, pData, tPoint);
+		iRet = __xuiCanvasContinuePen(pWidget, pData, pEvent);
 		if ( iRet != XUI_OK ) {
 			__xuiCanvasCancelPen(pWidget, pData);
 			return iRet;
@@ -715,10 +747,7 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 			iRet = XUI_OK;
 			if ( xuiGetPointerCaptureEx(pContext, pEvent->iPointerId,
 			     pEvent->iPointerType) == pViewport ) {
-				iRet = __xuiCanvasEventToContent(pData, pEvent, &tPoint, NULL);
-				if ( iRet == XUI_OK ) {
-					iRet = __xuiCanvasDrawPenTo(pWidget, pData, tPoint);
-				}
+				iRet = __xuiCanvasContinuePen(pWidget, pData, pEvent);
 			}
 			__xuiCanvasCancelPen(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;

@@ -37,7 +37,14 @@ static xui_surface pMissedGenerationSurface;
 enum {
 	XUI_CANVAS_TEST_PEN_BOUNDS,
 	XUI_CANVAS_TEST_FRAME_SCROLL,
-	XUI_CANVAS_TEST_GENERATION
+	XUI_CANVAS_TEST_GENERATION,
+	XUI_CANVAS_TEST_PAN_BEFORE_MOVE,
+	XUI_CANVAS_TEST_PAN_BEFORE_UP,
+	XUI_CANVAS_TEST_PAN_BEFORE_PAINT,
+	XUI_CANVAS_TEST_VIEWPORT_MOVE,
+	XUI_CANVAS_TEST_SAME_PIXEL_PAN,
+	XUI_CANVAS_TEST_ACCESSIBLE_PAN,
+	XUI_CANVAS_TEST_ANCESTOR_CLIP
 };
 
 static int __xuiCanvasMissGenerationOnce(xui_proxy pProxy, xui_surface pSurface, uint32_t* pGeneration)
@@ -53,7 +60,7 @@ static int __xuiCanvasViewportRegression(int iCase)
 {
 	xui_test_proxy_state_t tState;
 	xui_context pContext = NULL;
-	xui_widget pRoot, pCanvas, pViewport;
+	xui_widget pRoot, pHost, pCanvas, pViewport;
 	xui_surface pSurface, pCache;
 	xui_rect_t tWorld, tSrc, tDst;
 	int iFailed = 0;
@@ -67,10 +74,18 @@ static int __xuiCanvasViewportRegression(int iCase)
 		xuiInputViewport(pContext, 360, 240) == XUI_OK, "viewport regression context");
 	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
 		xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
-		xuiWidgetSetLayoutType(pRoot, XUI_LAYOUT_MANUAL) == XUI_OK &&
-		xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 360, 240}) == XUI_OK &&
-		xuiCanvasCreate(pContext, &pCanvas, NULL) == XUI_OK &&
-		xuiWidgetAddChild(pRoot, pCanvas) == XUI_OK &&
+		xuiWidgetSetLayoutType(pRoot, XUI_LAYOUT_MANUAL) == XUI_OK, "viewport regression root");
+	pHost = pRoot;
+	if ( iCase == XUI_CANVAS_TEST_ANCESTOR_CLIP ) {
+		XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pHost) == XUI_OK &&
+			xuiWidgetSetLayoutType(pHost, XUI_LAYOUT_MANUAL) == XUI_OK &&
+			xuiWidgetSetOverflow(pHost, XUI_OVERFLOW_CLIP) == XUI_OK &&
+			xuiWidgetAddChild(pRoot, pHost) == XUI_OK &&
+			xuiWidgetSetRect(pHost, (xui_rect_t){0, 0, 36, 100}) == XUI_OK,
+			"clip the right side of the canvas with an ancestor");
+	}
+	XUI_TEST_CHECK(xuiCanvasCreate(pContext, &pCanvas, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pHost, pCanvas) == XUI_OK &&
 		xuiWidgetSetRect(pCanvas, (xui_rect_t){12, 16, 180, 140}) == XUI_OK,
 		"viewport regression layout");
 	pViewport = xuiCanvasGetViewportWidget(pCanvas);
@@ -136,7 +151,7 @@ static int __xuiCanvasViewportRegression(int iCase)
 			"prepare canvas after showing ancestor");
 		tSrc = xuiTestSurfaceGetLastSrc(xuiWidgetGetCacheSurface(pViewport, xuiWidgetGetStateId(pViewport)));
 		XUI_TEST_CHECK(tSrc.fX == 31 && tSrc.fY == 29, "first visible frame uses the latest scrolled image");
-	} else {
+	} else if ( iCase == XUI_CANVAS_TEST_GENERATION ) {
 		xuiTestSurfaceReset(pCache);
 		XUI_TEST_CHECK(tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pSurface,
 			(xui_rect_i_t){0, 0, 1, 1}, NULL, 0) == XUI_OK, "external canvas mutation");
@@ -148,6 +163,75 @@ static int __xuiCanvasViewportRegression(int iCase)
 		xuiTestSurfaceReset(pCache);
 		XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && xuiTestSurfaceGetDrawCount(pCache) == 0,
 			"unchanged generation reuses the refreshed cache");
+	} else {
+		xui_widget pFrame = xuiCanvasGetFrameWidget(pCanvas);
+		xui_widget pAfterMove = NULL;
+		const int bSamePixel = iCase == XUI_CANVAS_TEST_SAME_PIXEL_PAN;
+		const int bClipped = iCase == XUI_CANVAS_TEST_ANCESTOR_CLIP;
+		const int bContinues = bSamePixel || bClipped;
+		const int x = tWorld.fX + 16, y = tWorld.fY + 20;
+		XUI_TEST_CHECK(xuiCanvasSetOffset(pCanvas, 20.1f, 10.1f) == XUI_OK &&
+			xuiRenderPrepare(pContext) == XUI_OK, "start test with a nonzero snapped pan");
+		if ( bClipped ) {
+			iDrawCount = xuiCanvasGetDrawCount(pCanvas);
+			XUI_TEST_CHECK(xuiInputPointerDown(pContext, x + 10, y, XUI_POINTER_BUTTON_LEFT,
+				XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+				xuiGetPointerCapture(pContext) == NULL && xuiCanvasGetDrawCount(pCanvas) == iDrawCount &&
+				xuiInputPointerUp(pContext, x + 10, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK, "clipped image pixels cannot start a stroke");
+		}
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT,
+			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pViewport, "visible image starts the stroke");
+		xuiTestProxyGetLastPoint(&tState, &fX, &fY);
+		XUI_TEST_CHECK(fX == 31 && fY == 23, "initial stroke uses the padded and panned origin");
+		iDrawCount = xuiCanvasGetDrawCount(pCanvas);
+		if ( iCase == XUI_CANVAS_TEST_VIEWPORT_MOVE ) {
+			XUI_TEST_CHECK(xuiWidgetSetRect(pCanvas, (xui_rect_t){20, 18, 180, 140}) == XUI_OK &&
+				xuiRenderPrepare(pContext) == XUI_OK && xuiWidgetGetWorldRect(pViewport).fX == tWorld.fX + 8,
+				"move the viewport under a captured pointer");
+		} else if ( iCase == XUI_CANVAS_TEST_ACCESSIBLE_PAN ) {
+			xui_widget pBar = xuiScrollFrameGetHScrollBarWidget(pFrame);
+			xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+			XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pBar, 0, &tNode) == XUI_OK &&
+				tNode.iRole == XUI_ACCESSIBLE_ROLE_SCROLLBAR &&
+				xuiWidgetSetAccessibleNumberValue(pBar, tNode.iId, 51) == XUI_OK &&
+				xuiCanvasGetOffset(pCanvas, &fX, &fY) == XUI_OK && fX == 51 &&
+				xuiGetPointerCapture(pContext) == NULL, "accessible scrollbar pan immediately ends pen capture");
+		} else if ( !bClipped ) {
+			XUI_TEST_CHECK(xuiScrollFrameSetOffset(pFrame, bSamePixel ? 20.4f : 51.0f, 10.1f) == XUI_OK,
+				"pan the exposed frame while the pen is down");
+			if ( iCase == XUI_CANVAS_TEST_PAN_BEFORE_PAINT ) {
+				XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL,
+					"preparing the panned image releases the stale pen before more input");
+			}
+		}
+		if ( iCase != XUI_CANVAS_TEST_PAN_BEFORE_UP ) {
+			XUI_TEST_CHECK(xuiInputPointerMove(pContext, x + 2, y, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK, "move the pointer after the viewport update");
+			pAfterMove = xuiGetPointerCapture(pContext);
+		}
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, x + 2, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL,
+			"release the pointer after the viewport update");
+		if ( xuiCanvasGetDrawCount(pCanvas) != iDrawCount + bContinues ) {
+			printf("  viewport case %d: %d post-update marks\n", iCase,
+				xuiCanvasGetDrawCount(pCanvas) - iDrawCount);
+		}
+		XUI_TEST_CHECK(xuiCanvasGetDrawCount(pCanvas) == iDrawCount + bContinues,
+			"only an unchanged mapping can extend the captured stroke");
+		XUI_TEST_CHECK(iCase == XUI_CANVAS_TEST_PAN_BEFORE_UP || pAfterMove == (bContinues ? pViewport : NULL),
+			"only an unchanged mapping retains capture after a move");
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT,
+			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pViewport, "next stroke reacquires capture");
+		xuiTestProxyGetLastPoint(&tState, &fX, &fY);
+		float fExpectedX = bContinues ? 31 : (iCase == XUI_CANVAS_TEST_VIEWPORT_MOVE ? 23 : 62);
+		XUI_TEST_CHECK(fX == fExpectedX && fY == (iCase == XUI_CANVAS_TEST_VIEWPORT_MOVE ? 21 : 23),
+			"next stroke uses the updated mapping");
+		XUI_TEST_CHECK(xuiInputPointerUp(pContext, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL,
+			"next stroke releases capture");
 	}
 
 cleanup:
@@ -646,6 +730,9 @@ int main(void)
 	iFailed |= __xuiCanvasViewportRegression(XUI_CANVAS_TEST_PEN_BOUNDS);
 	iFailed |= __xuiCanvasViewportRegression(XUI_CANVAS_TEST_FRAME_SCROLL);
 	iFailed |= __xuiCanvasViewportRegression(XUI_CANVAS_TEST_GENERATION);
+	for ( int iCase = XUI_CANVAS_TEST_PAN_BEFORE_MOVE; iCase <= XUI_CANVAS_TEST_ANCESTOR_CLIP; ++iCase ) {
+		iFailed |= __xuiCanvasViewportRegression(iCase);
+	}
 	if ( !iFailed ) printf("xui_canvas_test passed\n");
 	return iFailed;
 }
