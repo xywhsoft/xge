@@ -52,6 +52,7 @@ struct xui_msgbox_t {
 	xui_widget_event_proc onWindowEvent;
 	void* pWindowEventUser;
 	xui_font pFont;
+	xui_font pLayoutFont;
 	xui_surface pIconSurface;
 	xui_surface_dependency_t tIconDependency;
 	xui_rect_t tIconSrc;
@@ -619,25 +620,45 @@ static int __xuiMsgBoxRectSame(xui_rect_t tA, xui_rect_t tB)
 	       tA.fW == tB.fW && tA.fH == tB.fH;
 }
 
-static int __xuiMsgBoxMeasureText(xui_msgbox pBox, float fWidth,
+static int __xuiMsgBoxEnsureParagraph(xui_msgbox pBox, xui_font pFont,
+	float fWidth, float fHeight, uint32_t iFlags)
+{
+	size_t iLength = strlen(pBox->sMessage);
+	if ( iLength > INT_MAX ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_text_layout_desc_t tDesc = {
+		.iSize = sizeof(tDesc),
+		.sText = pBox->sMessage,
+		.iTextSize = (int)iLength,
+		.pFont = pFont,
+		.fMaxWidth = fWidth,
+		.fMaxHeight = fHeight,
+		.iWrapMode = XUI_TEXT_WRAP_WORD,
+		.iFlags = XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | iFlags,
+		.fLineGap = 2.0f
+	};
+	if ( xuiInternalTextLayoutMatchesPaint(pBox->pParagraphLayout, &tDesc) ) return XUI_OK;
+	return xuiInternalTextLayoutEnsure(pBox->pContext, &pBox->pParagraphLayout, &tDesc);
+}
+
+static int __xuiMsgBoxClearParagraph(xui_msgbox pBox)
+{
+	bool bConsumed = false;
+	int iRet;
+	if ( pBox->pParagraphLayout == NULL ) return XUI_OK;
+	iRet = xuiTextLayoutDestroyOwnerChecked(pBox->pParagraphLayout, &bConsumed);
+	if ( bConsumed ) pBox->pParagraphLayout = NULL;
+	return iRet;
+}
+
+static int __xuiMsgBoxMeasureText(xui_msgbox pBox, xui_font pFont, float fWidth,
 	float fHeight, xui_vec2_t* pSize, int* pLineCount)
 {
-	xui_text_layout_desc_t tDesc;
-	xui_text_layout pLayout;
-	xui_font pFont;
 	int iRet;
 
-	if ( (pBox == NULL) || (pSize == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pSize->fX = 0.0f;
-	pSize->fY = 0.0f;
-	if ( pLineCount != NULL ) {
-		*pLineCount = 0;
-	}
-	pFont = __xuiMsgBoxFont(pBox);
+	*pSize = (xui_vec2_t){0};
+	if ( pLineCount != NULL ) *pLineCount = 0;
 	if ( pFont == NULL ) {
-		if ( pBox->sMessage != NULL && pBox->sMessage[0] != '\0' && fHeight > 0.0f ) {
+		if ( pBox->sMessage[0] != '\0' && fHeight > 0.0f ) {
 			pSize->fX = __xuiMsgBoxMin((float)strlen(pBox->sMessage) * 7.0f, fWidth);
 			pSize->fY = __xuiMsgBoxMin(18.0f, fHeight);
 			if ( pLineCount != NULL ) *pLineCount = 1;
@@ -645,25 +666,11 @@ static int __xuiMsgBoxMeasureText(xui_msgbox pBox, float fWidth,
 		return XUI_OK;
 	}
 	if ( fWidth <= 0.0f || fHeight <= 0.0f ) return XUI_OK;
-	memset(&tDesc, 0, sizeof(tDesc));
-	tDesc.iSize = sizeof(tDesc);
-	tDesc.sText = (pBox->sMessage != NULL) ? pBox->sMessage : "";
-	tDesc.iTextSize = -1;
-	tDesc.pFont = pFont;
-	tDesc.fMaxWidth = fWidth;
-	tDesc.fMaxHeight = fHeight;
-	tDesc.iWrapMode = XUI_TEXT_WRAP_WORD;
-	tDesc.iFlags = XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP;
-	tDesc.fLineGap = 2.0f;
-	iRet = pBox->pParagraphLayout ? xuiTextLayoutReset(pBox->pParagraphLayout,&tDesc)
-        : xuiTextLayoutCreate(pBox->pContext,&pBox->pParagraphLayout,&tDesc);
-	pLayout=pBox->pParagraphLayout;
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	*pSize = xuiTextLayoutGetSize(pLayout);
+	iRet = __xuiMsgBoxEnsureParagraph(pBox, pFont, fWidth, fHeight, 0);
+	if ( iRet != XUI_OK ) return iRet;
+	*pSize = xuiTextLayoutGetSize(pBox->pParagraphLayout);
 	if ( pLineCount != NULL ) {
-		*pLineCount = xuiTextLayoutGetLineCount(pLayout);
+		*pLineCount = xuiTextLayoutGetLineCount(pBox->pParagraphLayout);
 	}
 	return XUI_OK;
 }
@@ -728,8 +735,7 @@ static int __xuiMsgBoxApplyButtonVisual(xui_msgbox pBox)
 		if ( pBox->arrButtons[i] == NULL ) {
 			continue;
 		}
-		iRet = xuiButtonSetFont(pBox->arrButtons[i], __xuiMsgBoxFont(pBox));
-		if ( iRet == XUI_OK ) iRet = xuiButtonSetBorder(pBox->arrButtons[i], 1.0f, XUI_COLOR_RGBA(166, 196, 224, 255));
+		iRet = xuiButtonSetBorder(pBox->arrButtons[i], 1.0f, XUI_COLOR_RGBA(166, 196, 224, 255));
 		if ( iRet == XUI_OK ) iRet = xuiButtonSetDisabledTextColor(pBox->arrButtons[i], pBox->tColors.iMutedTextColor);
 		if ( pBox->arrButtonSemantic[i] == XUI_BUTTON_SEMANTIC_DEFAULT ) {
 			if ( iRet == XUI_OK ) iRet = xuiButtonSetColors(pBox->arrButtons[i],
@@ -771,12 +777,21 @@ static float __xuiMsgBoxMeasureButtonWidth(xui_msgbox pBox, int iIndex)
 	return (float)xuiInternalPixelCeil(fWidth);
 }
 
-static int __xuiMsgBoxLayout(xui_msgbox pBox)
+static xui_rect_t __xuiMsgBoxCenteredRect(xui_rect_t tRoot, int iWidth, int iHeight)
+{
+	return xuiInternalRectFromFloatNearest(
+		(float)tRoot.fX + ((float)tRoot.fW - (float)iWidth) * 0.5f,
+		(float)tRoot.fY + ((float)tRoot.fH - (float)iHeight) * 0.5f,
+		(float)iWidth, (float)iHeight);
+}
+
+static int __xuiMsgBoxLayoutPositioned(xui_msgbox pBox, const xui_rect_t* pPosition)
 {
 	xui_rect_t tRoot;
 	xui_rect_t tWin;
 	xui_rect_t tContent;
 	xui_vec2_t tTextSize;
+	xui_font pFont;
 	float arrButtonWidth[XUI_MSGBOX_BUTTON_CAPACITY];
 	float fTitleBar;
 	float fBorder;
@@ -820,6 +835,11 @@ static int __xuiMsgBoxLayout(xui_msgbox pBox)
 
 	if ( !__xuiMsgBoxValid(pBox) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
+	}
+	pFont = __xuiMsgBoxFont(pBox);
+	if ( pFont == NULL ) {
+		iRet = __xuiMsgBoxClearParagraph(pBox);
+		if ( iRet != XUI_OK ) return iRet == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : iRet;
 	}
 	tRoot = __xuiMsgBoxRootRect(pBox);
 	fTitleBar = 30.0f;
@@ -880,8 +900,8 @@ static int __xuiMsgBoxLayout(xui_msgbox pBox)
 	fMinWidth = __xuiMsgBoxMin(pBox->tMetrics.fMinWidth, fMaxWidth);
 	fMessageW = __xuiMsgBoxMax(1.0f, fMaxWidth - fBorder * 2.0f -
 		fPaddingX * 2.0f - fIconBlock);
-	iRet = __xuiMsgBoxMeasureText(pBox, fMessageW,
-		XUI_LAYOUT_UNBOUNDED, &tTextSize, &pBox->iWrapLineCount);
+	iRet = __xuiMsgBoxMeasureText(pBox, pFont, fMessageW,
+		XUI_LAYOUT_UNBOUNDED, &tTextSize, NULL);
 	if ( iRet != XUI_OK ) return iRet;
 	fWidth = __xuiMsgBoxMax(
 		fBorder * 2.0f + fPaddingX * 2.0f + fIconBlock + tTextSize.fX,
@@ -895,7 +915,7 @@ static int __xuiMsgBoxLayout(xui_msgbox pBox)
 	fClientW = __xuiMsgBoxMax(1.0f, fWidth - fBorder * 2.0f);
 	fMessageW = __xuiMsgBoxMax(0.0f, fClientW -
 		fPaddingX * 2.0f - fIconBlock);
-	iRet = __xuiMsgBoxMeasureText(pBox, fMessageW, fMaxRowH,
+	iRet = __xuiMsgBoxMeasureText(pBox, pFont, fMessageW, fMaxRowH,
 		&tTextSize, &pBox->iWrapLineCount);
 	if ( iRet != XUI_OK ) return iRet;
 	fMessageH = __xuiMsgBoxMax(tTextSize.fY,
@@ -908,10 +928,13 @@ static int __xuiMsgBoxLayout(xui_msgbox pBox)
 	if ( iWindowHeight > (int)fRootAvailableHeight )
 		iWindowHeight = (int)fRootAvailableHeight;
 	if ( iWindowHeight < 1 ) iWindowHeight = 1;
-	tWin = xuiInternalRectFromFloatNearest(
-		(float)tRoot.fX + ((float)tRoot.fW - (float)iWindowWidth) * 0.5f,
-		(float)tRoot.fY + ((float)tRoot.fH - (float)iWindowHeight) * 0.5f,
-		(float)iWindowWidth, (float)iWindowHeight);
+	tWin = __xuiMsgBoxCenteredRect(tRoot, iWindowWidth, iWindowHeight);
+	if ( pPosition != NULL ) {
+		tWin.fX = (int)__xuiMsgBoxClamp((float)pPosition->fX, (float)tRoot.fX,
+			(float)tRoot.fX + tRoot.fW - tWin.fW);
+		tWin.fY = (int)__xuiMsgBoxClamp((float)pPosition->fY, (float)tRoot.fY,
+			(float)tRoot.fY + tRoot.fH - tWin.fH);
+	}
 	iRet = xuiWindowSetMinSize(pBox->pWindow,
 		__xuiMsgBoxMin(pBox->tMetrics.fMinWidth, (float)tWin.fW),
 		__xuiMsgBoxMin(120.0f, (float)tWin.fH));
@@ -979,17 +1002,10 @@ static int __xuiMsgBoxLayout(xui_msgbox pBox)
 			fButtonX += arrButtonWidth[i] + fButtonGap;
 			if ( pBox->arrButtons[i] != NULL ) {
 				iRet = xuiWidgetSetRect(pBox->arrButtons[i], pBox->arrButtonRect[i]);
-				if ( iRet == XUI_OK ) iRet = xuiWidgetSetVisible(pBox->arrButtons[i], 1);
-				if ( iRet == XUI_OK ) iRet = xuiWidgetSetEnabled(pBox->arrButtons[i], 1);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		} else {
 			pBox->arrButtonRect[i] = (xui_rect_t){0, 0, 0, 0};
-			if ( pBox->arrButtons[i] != NULL ) {
-				iRet = xuiWidgetSetVisible(pBox->arrButtons[i], 0);
-				if ( iRet == XUI_OK ) iRet = xuiWidgetSetEnabled(pBox->arrButtons[i], 0);
-				if ( iRet != XUI_OK ) return iRet;
-			}
 		}
 	}
 	pBox->tBackdropRect = tRoot;
@@ -997,7 +1013,13 @@ static int __xuiMsgBoxLayout(xui_msgbox pBox)
 	if ( iRet == XUI_OK ) iRet = xuiWidgetInvalidate(pBox->pWindow, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetInvalidate(pBox->pContent, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetInvalidate(pBox->pBackdrop, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK ) pBox->pLayoutFont = pFont;
 	return iRet;
+}
+
+static int __xuiMsgBoxLayout(xui_msgbox pBox)
+{
+	return __xuiMsgBoxLayoutPositioned(pBox, NULL);
 }
 
 static int __xuiMsgBoxSyncLayout(xui_msgbox pBox)
@@ -1009,9 +1031,22 @@ static int __xuiMsgBoxSyncLayout(xui_msgbox pBox)
 	}
 	tRoot = __xuiMsgBoxRootRect(pBox);
 	if ( __xuiMsgBoxRectSame(tRoot, pBox->tBackdropRect) ) {
-		return XUI_OK;
+		xui_rect_t tWindow, tCentered;
+		if ( __xuiMsgBoxFont(pBox) == pBox->pLayoutFont ) return XUI_OK;
+		tWindow = xuiWidgetGetRect(pBox->pWindow);
+		tCentered = __xuiMsgBoxCenteredRect(tRoot, tWindow.fW, tWindow.fH);
+		if ( tWindow.fX != tCentered.fX || tWindow.fY != tCentered.fY )
+			return __xuiMsgBoxLayoutPositioned(pBox, &tWindow);
 	}
 	return __xuiMsgBoxLayout(pBox);
+}
+
+static int __xuiMsgBoxClientLayoutComplete(xui_widget pWidget, xui_rect_t tContent, void* pUser)
+{
+	(void)pWidget;
+	(void)tContent;
+	/* Sync after all client children have received their current layout results. */
+	return __xuiMsgBoxSyncLayout((xui_msgbox)pUser);
 }
 
 static void __xuiMsgBoxStyleButtons(xui_msgbox pBox)
@@ -1142,8 +1177,6 @@ static int __xuiMsgBoxWindowUpdate(xui_widget pWidget, float fDelta, void* pUser
 
 static int __xuiMsgBoxDrawTextLayout(xui_msgbox pBox, xui_draw_context pDraw)
 {
-	xui_text_layout_desc_t tDesc;
-	xui_text_layout pLayout;
 	xui_proxy pProxy;
 	xui_font pFont;
 	int iRet;
@@ -1153,23 +1186,12 @@ static int __xuiMsgBoxDrawTextLayout(xui_msgbox pBox, xui_draw_context pDraw)
 	if ( (pProxy == NULL) || (pProxy->drawText == NULL) || (pDraw == NULL) || (pFont == NULL) ) {
 		return XUI_OK;
 	}
-	memset(&tDesc, 0, sizeof(tDesc));
-	tDesc.iSize = sizeof(tDesc);
-	tDesc.sText = (pBox->sMessage != NULL) ? pBox->sMessage : "";
-	tDesc.iTextSize = -1;
-	tDesc.pFont = pFont;
-	tDesc.fMaxWidth = pBox->tMessageRect.fW;
-	tDesc.fMaxHeight = pBox->tMessageRect.fH;
-	tDesc.iWrapMode = XUI_TEXT_WRAP_WORD;
-	tDesc.iFlags = XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP;
-	tDesc.fLineGap = 2.0f;
-	iRet = pBox->pParagraphLayout ? xuiTextLayoutReset(pBox->pParagraphLayout,&tDesc)
-        : xuiTextLayoutCreate(pBox->pContext,&pBox->pParagraphLayout,&tDesc);
-	pLayout=pBox->pParagraphLayout;
+	iRet = __xuiMsgBoxEnsureParagraph(pBox, pFont, pBox->tMessageRect.fW,
+		pBox->tMessageRect.fH, XUI_TEXT_CLIP);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	iRet = xuiInternalTextLayoutDrawContext(pLayout, pDraw,
+	iRet = xuiInternalTextLayoutDrawContext(pBox->pParagraphLayout, pDraw,
 		pBox->tMessageRect,
 		__xuiMsgBoxColor(pBox, "msgbox.text.color",
 			pBox->tColors.iMessageColor), 0);
@@ -1502,7 +1524,7 @@ XUI_API int xuiMsgBoxCreate(xui_context pContext, xui_msgbox* ppBox, const xui_m
 	constructionAlive=true;
 	iRet=xuiInternalManagerWatch(&pBox->tOwned,&constructionWatch,__xuiMsgBoxInvalidated,&constructionAlive);
 	if(iRet!=XUI_OK)return __xuiMsgBoxConstructorEnd(&construction,styleEntered,(iRet),&constructionWatch,&constructionAlive,pBox,ppBox);
-	pBox->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pBox->pFont = pDesc != NULL ? pDesc->pFont : NULL;
 	iRet=xuiInternalFontAdmit(pContext,pBox->pFont);if(iRet!=XUI_OK)return __xuiMsgBoxConstructorEnd(&construction,styleEntered,(iRet),&constructionWatch,&constructionAlive,pBox,ppBox);
 	pBox->bOwnedFont=pContext->pOwnedProxy && pBox->pFont;
 	__xuiMsgBoxDefaultMetrics(&pBox->tMetrics);
@@ -1589,6 +1611,7 @@ XUI_API int xuiMsgBoxCreate(xui_context pContext, xui_msgbox* ppBox, const xui_m
 		return __xuiMsgBoxConstructorEnd(&construction,styleEntered,(XUI_ERROR_NOT_INITIALIZED),&constructionWatch,&constructionAlive,pBox,ppBox);
 	}
 	iRet = xuiWidgetSetCacheRenderCallback(pClient, __xuiMsgBoxClientRender, pBox);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayoutCompleteCallback(pClient, __xuiMsgBoxClientLayoutComplete, pBox);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayoutType(pClient, XUI_LAYOUT_MANUAL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetFlowMode(pClient, XUI_FLOW_ABSOLUTE);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetPadding(pClient, (xui_thickness_t){0.0f, 0.0f, 0.0f, 0.0f});
@@ -1749,8 +1772,7 @@ static int __xuiMsgBoxPrepare(void* raw,bool* complete)
 {
     xui_msgbox box=raw;*complete=box->pParagraphLayout==NULL;
     if(*complete)return XUI_OK;
-    bool consumed=false;int status=xuiTextLayoutDestroyOwnerChecked(box->pParagraphLayout,&consumed);
-    if(consumed)box->pParagraphLayout=NULL;
+    int status=__xuiMsgBoxClearParagraph(box);
     *complete=box->pParagraphLayout==NULL;return status;
 }
 static void __xuiMsgBoxCloseWidgets(void* raw)
