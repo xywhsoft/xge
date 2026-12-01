@@ -748,6 +748,119 @@ cleanup:
 	return iFailed;
 }
 
+static int __xuiDatePickerTestTimeLimits(xui_context pContext, xui_widget pRoot)
+{
+	xui_date_picker_desc_t tDesc = {.iSize = sizeof(tDesc), .iMode = XUI_DATE_PICKER_MODE_TIME,
+		.bHasValue = 1, .bHasMin = 1, .bHasMax = 1};
+	xui_date_picker_test_events_t tEvents = {0};
+	xui_widget pPicker = NULL, pRejected = NULL, pPanel;
+	xtime tPast = __xuiDatePickerTestDate(1800, 1, 1);
+	xtime tFuture = __xuiDatePickerTestDate(2026, 5, 12);
+	xtime tMin = __xuiDatePickerTestTime(9, 15, 20);
+	xtime tMax = __xuiDatePickerTestTime(10, 30, 40);
+	xtime tLastMinute = XRT_TIME_DAY - XRT_TIME_MINUTE;
+	xtime tStart, tEnd;
+	int bHasMin, bHasMax, iFailed = 0;
+
+	tDesc.tMin = tFuture + tMin;
+	tDesc.tMax = tPast + tMax;
+	tDesc.tValue = tPast + XRT_TIME_HOUR;
+	XUI_TEST_CHECK(xuiDatePickerCreate(pContext, &pPicker, &tDesc) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pPicker) == XUI_OK &&
+		xuiWidgetSetRect(pPicker, (xui_rect_t){20, 20, 200, 30}) == XUI_OK,
+		"create minute clock with dates ignored even when raw serial bounds are reversed");
+	XUI_TEST_EXPECT(xuiDatePickerGetValue(pPicker) == __xuiDatePickerTestTime(9, 16, 0),
+		"time lower bound rounds up to the first representable minute");
+	XUI_TEST_CHECK(xuiDatePickerSetValue(pPicker, tFuture + 20 * XRT_TIME_HOUR) == XUI_OK,
+		"set a dated clock value above the maximum");
+	XUI_TEST_EXPECT(xuiDatePickerGetValue(pPicker) == __xuiDatePickerTestTime(10, 30, 0),
+		"time upper bound rounds down to the last representable minute");
+	XUI_TEST_EXPECT(xuiDatePickerSetLimits(pPicker, tDesc.tMin, tDesc.tMin + XRT_TIME_SECOND) ==
+		XUI_ERROR_INVALID_ARGUMENT, "reject a time interval with no representable minute");
+	XUI_TEST_EXPECT(xuiDatePickerSetLimits(pPicker, tPast + tMax, tFuture + tMin) ==
+		XUI_ERROR_INVALID_ARGUMENT, "ordered wall-clock bounds do not wrap across midnight");
+	XUI_TEST_EXPECT(xuiDatePickerGetLimitRange(pPicker, &bHasMin, &tStart, &bHasMax, &tEnd) == XUI_OK &&
+		bHasMin && bHasMax && tStart == tDesc.tMin && tEnd == tDesc.tMax &&
+		xuiDatePickerGetValue(pPicker) == __xuiDatePickerTestTime(10, 30, 0),
+		"rejected time limits retain the raw dated serial bounds and current value");
+	XUI_TEST_EXPECT(xuiDatePickerSetLimitRange(pPicker, 1, tPast + tLastMinute + XRT_TIME_SECOND, 0, 0) ==
+		XUI_ERROR_INVALID_ARGUMENT, "a one-sided minimum cannot round into tomorrow");
+	XUI_TEST_CHECK(xuiDatePickerSetLimitRange(pPicker, 1, tLastMinute, 0, 0) == XUI_OK,
+		"the exact last representable minute is legal as a one-sided minimum");
+	XUI_TEST_EXPECT(xuiDatePickerGetValue(pPicker) == tLastMinute,
+		"valid end-of-day minimum does not wrap");
+	XUI_TEST_CHECK(xuiDatePickerSetLimitRange(pPicker, 0, 0, 1, tPast + XRT_TIME_SECOND) == XUI_OK,
+		"a one-sided upper bound just after midnight is legal");
+	XUI_TEST_EXPECT(xuiDatePickerGetValue(pPicker) == 0, "midnight is a representable clock value");
+	XUI_TEST_CHECK(xuiDatePickerSetShowSecond(pPicker, 1) == XUI_OK &&
+		xuiDatePickerSetLimits(pPicker, tFuture + tMin + 1, tPast + tMin + 2 * XRT_TIME_SECOND - 1) == XUI_OK,
+		"dated subsecond limits contain a single whole second");
+	XUI_TEST_EXPECT(xuiDatePickerGetValue(pPicker) == tMin + XRT_TIME_SECOND,
+		"time precision also rounds the lower bound up to a whole second");
+	XUI_TEST_EXPECT(xuiDatePickerSetValue(pPicker, XRT_TIME_HOUR * 20) == XUI_OK &&
+		xuiDatePickerGetValue(pPicker) == tMin + XRT_TIME_SECOND,
+		"time precision also rounds the upper bound down to a whole second");
+	XUI_TEST_EXPECT(xuiDatePickerSetShowSecond(pPicker, 0) == XUI_ERROR_INVALID_ARGUMENT &&
+		xuiDatePickerGetShowSecond(pPicker) && xuiDatePickerGetValue(pPicker) == tMin + XRT_TIME_SECOND,
+		"hiding seconds rejects a time interval without minutes atomically");
+
+	tDesc.iMode = XUI_DATE_PICKER_MODE_TIME_RANGE;
+	tDesc.tMin = tFuture + tLastMinute + 1;
+	tDesc.bHasMax = 0;
+	XUI_TEST_EXPECT(xuiDatePickerCreate(pContext, &pRejected, &tDesc) == XUI_ERROR_INVALID_ARGUMENT && pRejected == NULL,
+		"a time range descriptor rejects a one-sided unrepresentable minute minimum");
+	if ( pRejected != NULL ) {
+		xuiWidgetDestroy(pRejected);
+		pRejected = NULL;
+	}
+	tDesc.bShowSecond = 1;
+	tDesc.tMin = tPast + XRT_TIME_DAY - 1;
+	XUI_TEST_EXPECT(xuiDatePickerCreate(pContext, &pRejected, &tDesc) == XUI_ERROR_INVALID_ARGUMENT && pRejected == NULL,
+		"a time range descriptor rejects a one-sided unrepresentable second minimum");
+	if ( pRejected != NULL ) {
+		xuiWidgetDestroy(pRejected);
+		pRejected = NULL;
+	}
+
+	XUI_TEST_CHECK(xuiDatePickerClearLimits(pPicker) == XUI_OK && xuiDatePickerSetShowSecond(pPicker, 0) == XUI_OK &&
+		xuiDatePickerSetMode(pPicker, XUI_DATE_PICKER_MODE_DATE_RANGE) == XUI_OK &&
+		xuiDatePickerSetLimits(pPicker, tFuture + tMin, tFuture + tMin + XRT_TIME_SECOND) == XUI_OK,
+		"a date range can hold bounds that fall within one calendar day");
+	XUI_TEST_EXPECT(xuiDatePickerSetMode(pPicker, XUI_DATE_PICKER_MODE_TIME_RANGE) == XUI_ERROR_INVALID_ARGUMENT &&
+		xuiDatePickerGetMode(pPicker) == XUI_DATE_PICKER_MODE_DATE_RANGE,
+		"switching to a clock range with no representable value keeps the old mode");
+	XUI_TEST_CHECK(xuiDatePickerClearLimits(pPicker) == XUI_OK &&
+		xuiDatePickerSetMode(pPicker, XUI_DATE_PICKER_MODE_TIME_RANGE) == XUI_OK &&
+		xuiDatePickerSetLimits(pPicker, tFuture + tMin, tPast + tMax) == XUI_OK &&
+		xuiDatePickerSetRangeValue(pPicker, tPast + 21 * XRT_TIME_HOUR, tFuture + 2 * XRT_TIME_HOUR) == XUI_OK &&
+		xuiDatePickerGetRangeValue(pPicker, &tStart, &tEnd) == XUI_OK,
+		"set a clock range with reversed time-of-day endpoints");
+	XUI_TEST_EXPECT(tStart == __xuiDatePickerTestTime(9, 16, 0) && tEnd == __xuiDatePickerTestTime(10, 30, 0),
+		"time range is ordered after stripping dates and rounding both bounds inward");
+	XUI_TEST_CHECK(xuiDatePickerSetRangeValue(pPicker, 10 * XRT_TIME_HOUR, 10 * XRT_TIME_HOUR) == XUI_OK &&
+		xuiDatePickerSetChanging(pPicker, __xuiDatePickerChanging, &tEvents) == XUI_OK &&
+		xuiDatePickerSetCommit(pPicker, __xuiDatePickerCommit, &tEvents) == XUI_OK &&
+		xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK, "open bounded time range for editing");
+	pPanel = xuiDatePickerGetPanelWidget(pPicker);
+	XUI_TEST_CHECK(__xuiDatePickerClickPanelRect(pContext, pPanel, xuiDatePickerGetTimeRect(pPicker, 0, 0)) == XUI_OK &&
+		__xuiDatePickerDispatchTextPacket(pContext, pPanel, "08") == XUI_OK &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK, "apply a typed hour below the minimum to the draft");
+	XUI_TEST_EXPECT(tEvents.iChanging == 1 && tEvents.tStart == __xuiDatePickerTestTime(9, 16, 0) &&
+		tEvents.tEnd == 10 * XRT_TIME_HOUR && xuiDatePickerGetValue(pPicker) == 10 * XRT_TIME_HOUR,
+		"draft callback reports the first legal minute without changing the committed range");
+	XUI_TEST_CHECK(__xuiDatePickerClickPanelRect(pContext, pPanel,
+		xuiDatePickerGetFooterRect(pPicker, XUI_DATE_PICKER_FOOTER_OK)) == XUI_OK &&
+		xuiDatePickerGetRangeValue(pPicker, &tStart, &tEnd) == XUI_OK, "confirm time range draft");
+	XUI_TEST_EXPECT(tStart == __xuiDatePickerTestTime(9, 16, 0) && tEnd == 10 * XRT_TIME_HOUR &&
+		tEvents.iCommit == 1 && tEvents.tStart == tStart && tEvents.tEnd == tEnd && !xuiDatePickerIsOpen(pPicker),
+		"time range confirmation publishes the same legal draft exactly once");
+
+cleanup:
+	if ( pRejected != NULL ) xuiWidgetDestroy(pRejected);
+	if ( pPicker != NULL ) xuiWidgetDestroy(pPicker);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -1478,6 +1591,7 @@ int main(void)
 
 	iFailed |= __xuiDatePickerTestDraftOwnership(pContext, pRoot);
 	iFailed |= __xuiDatePickerTestCalendarItems(pContext, pRoot);
+	iFailed |= __xuiDatePickerTestTimeLimits(pContext, pRoot);
 
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);

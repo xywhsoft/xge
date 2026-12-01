@@ -355,19 +355,11 @@ static int __xuiDatePickerPopupSizeValid(int iMode, int bNullable, float fWidth,
 	return 1;
 }
 
-static xtime __xuiDatePickerLimitValueForMode(int iMode, xtime tValue)
-{
-	if ( iMode == XUI_DATE_PICKER_MODE_TIME || iMode == XUI_DATE_PICKER_MODE_TIME_RANGE ) {
-		return xrtTimePart(tValue);
-	}
-	return tValue;
-}
-
-static int __xuiDatePickerDateTimeLimit(int bShowSecond, xtime tLimit, int bMin, xtime* pResult)
+static int __xuiDatePickerAlignTime(int bShowSecond, xtime tLimit, int bRoundUp, xtime* pResult)
 {
 	xtime tStep = bShowSecond ? XRT_TIME_SECOND : XRT_TIME_MINUTE;
 	xtime tRemainder = xrtTimePart(tLimit) % tStep;
-	xtime tDelta = bMin && tRemainder != 0 ? tStep - tRemainder : -tRemainder;
+	xtime tDelta = bRoundUp && tRemainder != 0 ? tStep - tRemainder : -tRemainder;
 
 	if ( (tDelta > 0 && tLimit > INT64_MAX - tDelta) ||
 	     (tDelta < 0 && tLimit < INT64_MIN - tDelta) ) return 0;
@@ -375,15 +367,26 @@ static int __xuiDatePickerDateTimeLimit(int bShowSecond, xtime tLimit, int bMin,
 	return 1;
 }
 
+static int __xuiDatePickerTimeLimit(int iMode, int bShowSecond, xtime tLimit, int bMin, xtime* pResult)
+{
+	int bTimeOnly = !__xuiDatePickerHasDate(iMode);
+
+	/* A clock bound ignores its serial date; rounding must not wrap through midnight. */
+	if ( bTimeOnly ) tLimit = xrtTimePart(tLimit);
+	if ( !__xuiDatePickerAlignTime(bShowSecond, tLimit, bMin, &tLimit) ||
+	     (bTimeOnly && tLimit >= XRT_TIME_DAY) ) return 0;
+	*pResult = tLimit;
+	return 1;
+}
+
 static int __xuiDatePickerLimitsValid(int iMode, int bShowSecond, int bHasMin, xtime tMin, int bHasMax, xtime tMax)
 {
-	if ( iMode == XUI_DATE_PICKER_MODE_DATETIME || iMode == XUI_DATE_PICKER_MODE_DATETIME_RANGE ) {
+	if ( __xuiDatePickerHasTime(iMode) ) {
 		/* The stored value must be representable without rounding outside either bound. */
-		if ( bHasMin && !__xuiDatePickerDateTimeLimit(bShowSecond, tMin, 1, &tMin) ) return 0;
-		if ( bHasMax && !__xuiDatePickerDateTimeLimit(bShowSecond, tMax, 0, &tMax) ) return 0;
+		if ( bHasMin && !__xuiDatePickerTimeLimit(iMode, bShowSecond, tMin, 1, &tMin) ) return 0;
+		if ( bHasMax && !__xuiDatePickerTimeLimit(iMode, bShowSecond, tMax, 0, &tMax) ) return 0;
 	}
-	return !bHasMin || !bHasMax ||
-		__xuiDatePickerLimitValueForMode(iMode, tMin) <= __xuiDatePickerLimitValueForMode(iMode, tMax);
+	return !bHasMin || !bHasMax || tMin <= tMax;
 }
 
 static void __xuiDatePickerCopyText(char* sDst, int iDstSize, const char* sSrc)
@@ -447,8 +450,8 @@ static xtime __xuiDatePickerNormalizeValue(const xui_date_picker_data_t* pData, 
 	if ( (pData->iMode == XUI_DATE_PICKER_MODE_TIME) || (pData->iMode == XUI_DATE_PICKER_MODE_TIME_RANGE) ) {
 		return __xuiDatePickerNormalizeTimePart(pData, tValue);
 	}
-	if ( !__xuiDatePickerDateTimeLimit(pData->bShowSecond, tValue, 0, &tNormalized) )
-		(void)__xuiDatePickerDateTimeLimit(pData->bShowSecond, tValue, 1, &tNormalized);
+	if ( !__xuiDatePickerAlignTime(pData->bShowSecond, tValue, 0, &tNormalized) )
+		(void)__xuiDatePickerAlignTime(pData->bShowSecond, tValue, 1, &tNormalized);
 	return tNormalized;
 }
 
@@ -458,9 +461,8 @@ static xtime __xuiDatePickerEffectiveLimit(const xui_date_picker_data_t* pData, 
 
 	if ( pData->iMode == XUI_DATE_PICKER_MODE_DATE || pData->iMode == XUI_DATE_PICKER_MODE_DATE_RANGE )
 		return xrtDatePart(tLimit);
-	if ( __xuiDatePickerHasDate(pData->iMode) )
-		(void)__xuiDatePickerDateTimeLimit(pData->bShowSecond, tLimit, bMin, &tLimit);
-	return __xuiDatePickerLimitValueForMode(pData->iMode, tLimit);
+	(void)__xuiDatePickerTimeLimit(pData->iMode, pData->bShowSecond, tLimit, bMin, &tLimit);
+	return tLimit;
 }
 
 static xtime __xuiDatePickerClampValue(const xui_date_picker_data_t* pData, xtime tValue)
@@ -470,9 +472,9 @@ static xtime __xuiDatePickerClampValue(const xui_date_picker_data_t* pData, xtim
 	if ( pData == NULL ) return tValue;
 	tValue = __xuiDatePickerNormalizeValue(pData, tValue);
 	if ( pData->bHasMin && tValue < (tLimit = __xuiDatePickerEffectiveLimit(pData, 1)) )
-		tValue = __xuiDatePickerNormalizeValue(pData, tLimit);
+		tValue = tLimit;
 	if ( pData->bHasMax && tValue > (tLimit = __xuiDatePickerEffectiveLimit(pData, 0)) )
-		tValue = __xuiDatePickerNormalizeValue(pData, tLimit);
+		tValue = tLimit;
 	return tValue;
 }
 
