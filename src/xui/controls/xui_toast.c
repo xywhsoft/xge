@@ -59,6 +59,7 @@ typedef struct xui_toast_model_t {
 	int iHoverItem;
 	int iHoverClose;
 	xui_rect_t tLayoutRootRect;
+	xui_font pLayoutFont; /* Identity only; the Context or explicit slot owns the font. */
 	int iShowCount;
 	int iCloseCount;
 	int iExpireCount;
@@ -389,8 +390,7 @@ static int __xuiToastDescValid(const xui_toast_desc_t* pDesc)
 
 static xui_font __xuiToastFont(xui_toast_model_t* pToast)
 {
-	if ( pToast == NULL ) return NULL;
-	return (pToast->pFont != NULL) ? pToast->pFont : xuiGetDefaultFont(pToast->pContext);
+	return pToast->pFont != NULL ? pToast->pFont : pToast->pContext->pDefaultFont;
 }
 
 static uint32_t __xuiToastTypeColor(const xui_toast_colors_t* pColors, int iType)
@@ -447,12 +447,11 @@ static xui_rect_t __xuiToastRootRect(xui_toast_model_t* pToast)
 	return tRect;
 }
 
-static int __xuiToastMeasureText(xui_toast_model_t* pToast, const char* sText,
+static int __xuiToastMeasureText(xui_toast_model_t* pToast, xui_font pFont, const char* sText,
 	float fWidth, float fHeight, xui_vec2_t* pSize, int* pLineCount)
 {
 	xui_text_layout_desc_t tDesc;
 	xui_text_layout pLayout;
-	xui_font pFont;
 	int iRet;
 
     if(!__xuiToastModelCurrent(pToast))return XUI_ERROR_BUSY;
@@ -467,7 +466,6 @@ static int __xuiToastMeasureText(xui_toast_model_t* pToast, const char* sText,
 	if ( fWidth <= 0.0f || fHeight <= 0.0f || sText[0] == 0 ) {
 		return XUI_OK;
 	}
-	pFont = __xuiToastFont(pToast);
 	if ( pFont == NULL ) {
 		pSize->fX = __xuiToastMin((float)strlen(sText) * 7.0f, fWidth);
 		pSize->fY = __xuiToastMin(18.0f, fHeight);
@@ -572,6 +570,8 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 {
 	xui_toast_item_t* pItem;
 	xui_rect_t tRoot;
+	xui_font pFont;
+	uint64_t iRevision;
 	xui_vec2_t tTitleSize;
 	xui_vec2_t tMessageSize;
 	float fAfterClose;
@@ -624,8 +624,14 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 		}
 		__xuiToastRefreshHover(pToast);
 		pToast->tLayoutRootRect = tRoot;
+		pToast->pLayoutFont = __xuiToastFont(pToast);
 		return XUI_OK;
 	}
+	/* Resolve the font once for the entire measurement pass. */
+	iRevision = pToast->pOwner->iRevision;
+	pFont = __xuiToastFont(pToast);
+	if ( pFont == NULL && pToast->iActiveCount > 0 ) pFont = xuiGetDefaultFont(pToast->pContext);
+	if ( !__xuiToastModelCurrent(pToast) || iRevision != pToast->pOwner->iRevision ) return XUI_ERROR_BUSY;
 	fMarginX = ((float)tRoot.fW > pToast->tMetrics.fMargin * 2.0f + 1.0f) ?
 		pToast->tMetrics.fMargin : 0.0f;
 	fMarginY = ((float)tRoot.fH > pToast->tMetrics.fMargin * 2.0f + 1.0f) ?
@@ -676,9 +682,10 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 		fTitleGap = 0.0f;
 		if ( (pItem->sTitle != NULL) && (pItem->sTitle[0] != 0) &&
 		     fTextW > 0.0f && fMaxContentH > 0.0f ) {
-			iRet = __xuiToastMeasureText(pToast, pItem->sTitle, fTextW,
+			iRet = __xuiToastMeasureText(pToast, pFont, pItem->sTitle, fTextW,
 				fMaxContentH, &tTitleSize, NULL);
 			if ( iRet != XUI_OK ) return iRet;
+			if ( pFont != __xuiToastFont(pToast) ) return XUI_ERROR_BUSY;
 			fTitleH = __xuiToastMin(__xuiToastMax(tTitleSize.fY, 16.0f),
 				fMaxContentH);
 		}
@@ -689,10 +696,11 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 		}
 		if ( (pItem->sMessage != NULL) && (pItem->sMessage[0] != 0) &&
 		     fTextW > 0.0f && fMaxContentH > fTitleH + fTitleGap ) {
-			iRet = __xuiToastMeasureText(pToast, pItem->sMessage, fTextW,
+			iRet = __xuiToastMeasureText(pToast, pFont, pItem->sMessage, fTextW,
 				fMaxContentH - fTitleH - fTitleGap,
 				&tMessageSize, &pItem->iMessageLineCount);
 			if ( iRet != XUI_OK ) return iRet;
+			if ( pFont != __xuiToastFont(pToast) ) return XUI_ERROR_BUSY;
 			fMessageH = tMessageSize.fY;
 		} else {
 			pItem->iMessageLineCount = 0;
@@ -786,7 +794,10 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 	}
 	__xuiToastRefreshHover(pToast);
 	iRet = __xuiToastInvalidateActive(pToast);
-	if ( iRet == XUI_OK ) pToast->tLayoutRootRect = tRoot;
+	if ( iRet == XUI_OK ) {
+		pToast->tLayoutRootRect = tRoot;
+		pToast->pLayoutFont = pFont;
+	}
 	return iRet;
 }
 
@@ -915,7 +926,8 @@ static int __xuiToastSyncLayout(xui_toast_model_t* pToast)
 
 	if ( !__xuiToastValid(pToast) ) return XUI_ERROR_INVALID_ARGUMENT;
 	tRoot = __xuiToastRootRect(pToast);
-	if ( __xuiToastRectSame(tRoot, pToast->tLayoutRootRect) ) return XUI_OK;
+	if ( __xuiToastRectSame(tRoot, pToast->tLayoutRootRect) &&
+	     __xuiToastFont(pToast) == pToast->pLayoutFont ) return XUI_OK;
 	tCandidate = *pToast;
 	tCandidate.iExpectedRevision=pToast->pOwner->iRevision;
 	if ( __xuiToastPromotePending(&tCandidate) < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -1147,7 +1159,6 @@ static int __xuiToastDrawTextLayout(xui_toast_model_t* pToast, xui_draw_context 
 {
 	xui_text_layout_desc_t tDesc;
 	xui_text_layout pLayout;
-	xui_proxy pProxy;
 	xui_font pFont;
 	int iRet;
 
@@ -1158,11 +1169,8 @@ static int __xuiToastDrawTextLayout(xui_toast_model_t* pToast, xui_draw_context 
 	     (tRect.fW <= 0) || (tRect.fH <= 0) ) {
 		return XUI_OK;
 	}
-	pProxy = xuiInternalContextGetProxy(pToast->pContext);
 	pFont = __xuiToastFont(pToast);
-	if ( (pProxy == NULL) || (pProxy->drawText == NULL) || (pFont == NULL) ) {
-		return XUI_OK;
-	}
+	if ( pFont == NULL ) return XUI_OK;
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.sText = sText;
@@ -1283,7 +1291,7 @@ static int __xuiToastRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t
 			if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 		}
 	}
-	if ( (pProxy->drawText != NULL) && (__xuiToastFont(pToast) != NULL) ) {
+	if ( pProxy->drawText != NULL ) {
 		if ( (pItem->sTitle != NULL) && (pItem->sTitle[0] != 0) ) {
 			iRet = __xuiToastDrawTextLayout(pToast, pDraw, pItem->sTitle, pItem->tTitleRect,
 				tColors.iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
@@ -1556,7 +1564,7 @@ XUI_API int xuiToastCreate(xui_context pContext, xui_toast* ppToast, const xui_t
 	constructionAlive=true;
 	iRet=xuiInternalManagerWatch(&owner->tOwned,&constructionWatch,__xuiToastInvalidated,&constructionAlive);
 	if(iRet!=XUI_OK)goto constructorDone;
-	pToast->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pToast->pFont = pDesc != NULL ? pDesc->pFont : NULL;
 	pToast->iNextId = 1;
 	pToast->iPlacement = (pDesc != NULL) ? pDesc->iPlacement : XUI_TOAST_PLACEMENT_TOP_RIGHT;
 	pToast->iDirection = (pDesc != NULL) ? pDesc->iDirection : XUI_TOAST_DIRECTION_AUTO;
@@ -1949,7 +1957,7 @@ XUI_API int xuiToastSetFont(xui_toast pOwner, xui_font pFont)
     if(pToast->pFont==pFont)XUI_TOAST_STATUS_RETURN(XUI_OK);
     bool previousOwned=pOwner->bOwnedFont;
     xui_font_slot_update_t update={0};
-    int status=xuiInternalFontSlotBegin(pToast->pContext,&pToast->pFont,pFont,previousOwned,&update);
+    int status=xuiInternalFontSlotBegin(pToast->pContext,&pToast->pFont,pFont,true,&update);
     if(status!=XUI_OK)XUI_TOAST_STATUS_RETURN(status);
     pOwner->bOwnedFont=pToast->pContext->pOwnedProxy && pFont;
     xui_toast_model_t candidate=*pToast;
@@ -1967,7 +1975,7 @@ XUI_API xui_font xuiToastGetFont(xui_toast pOwner)
     int readStatus=xuiInternalManagerReadStatus(pOwner ? &pOwner->tOwned:NULL);
     if(readStatus!=XUI_OK)return (xui_font){0};
 	xui_toast_model_t* pToast=pOwner ? &pOwner->tModel:NULL;
-	return (__xuiToastValid(pToast) ? pToast->pFont : NULL);
+	return (__xuiToastValid(pToast) ? __xuiToastFont(pToast) : NULL);
 }
 
 XUI_API int xuiToastSetCloseOwned(xui_toast owner,xui_toast_close_proc callback,void* user,const xui_callback_owner_t* incoming)
