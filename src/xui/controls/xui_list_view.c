@@ -1457,6 +1457,11 @@ static int __xuiListViewPrepare(xui_widget pWidget, void* pUser)
 	__xuiListViewResolve(pWidget, pData, &tResolved);
 	if ( (double)pData->iItemCount * (double)tResolved.fItemHeight >
 	     (double)XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
+	/* Context font invalidation marks the host; the viewport owns the row cache. */
+	if ( pData->pFont == NULL && (pWidget->iDirtyFlags & XUI_WIDGET_DIRTY_LAYOUT) != 0 ) {
+		iRet = xuiInternalWidgetInvalidatePaintIfNeeded(pData->pViewport);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	tOldMargin = xuiWidgetGetMargin(pData->pFrame);
 	tMargin = (xui_thickness_t){tResolved.fBorderWidth, tResolved.fBorderWidth, tResolved.fBorderWidth, tResolved.fBorderWidth};
 	iRet = xuiWidgetSetMargin(pData->pFrame, tMargin);
@@ -2144,6 +2149,7 @@ XUI_API xui_widget_type xuiListViewGetType(xui_context pContext)
 	pType->onPreparePaint = __xuiListViewPreparePaint;
 	    static const size_t fontOffsets[]={offsetof(xui_list_view_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     return pType;
 }
 
