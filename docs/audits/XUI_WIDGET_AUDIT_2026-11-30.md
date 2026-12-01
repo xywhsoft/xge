@@ -403,3 +403,9 @@ Panel 的字体同步双失败、VirtualJoystick 的捕获队列分配失败、�
 从 `c4946190` 干净快照重编六个变更的生产翻译单元并链接。合并 DLL 通过 106 个不重复的测试入口，包含 FileDialog 的 133 项会话检查和 MsgBox 的 1,000/10,000/50,000 Widget 基准。MsgBox 覆盖确认原本要求所在目录有 `build/xge.dll`；在干净快照补上同一 DLL 作为测试夹具后，原 EXE 通过。另通过 2,309 项受控 Win32 鼠标混按、92 项实际捕获检查、两项原生范例、Win32 菜单和 TimelineView 附加专项。6,575 个 DLL 导出名称及序号不变。
 
 Button、Hyperlink、Checkbox、Toggle 记录为 Windows 自动化验收。Radio/RadioGroup/CheckCard 保留专项状态，后续补大组选项的分配失败、原生 CheckCard 像素和跨焦点按压。未验收实际跨屏 DPI、实体读屏或 Checkbox/Toggle 的原生 UIA 属性事件序列。
+
+## 第二十六批：运行时默认字体继承
+
+Label、Button、Hyperlink、Checkbox 和 Toggle 不再把创建时的 Context 字体保存为显式字体。未指定字体时，`xuiSetDefaultFont()` 和 `xuiSetTheme()` 更新既有控件的测量和绘制；设置控件字体为 `NULL` 恢复继承。共享实现按实际字体槽识别继承控件，字体对象不变时不标记缓存。显式控件字体不随默认值变更，已有样式字体解析优先级不变。 `02cdf4fd`
+
+同一 EXE 的 179 项检查，`235de555` 基线失败 26 项，修复版全过。覆盖测量、实际缓存绘制的字体身份、显式覆盖、恢复继承、同值无重绘和 Owned 默认字体的释放。复用的对象重新链接后，未改动对照 DLL 的 `.text` 和第 25 批 DLL 完全一致，且复现全部 26 项失败。重新编译七个翻译单元后，Windows 原生 UIA、Button/Hyperlink、选择控件、Panel 字体清理故障、缓存、布局和对话框等合计 30 个测试入口通过，另有两项原生范例通过。6,575 个 DLL 导出名称及序号不变。整库冷编在 `single/xge.c` 遇到内存不足，本次未完成冷编，也未把五种控件的结论扩展到其他组合控件或平台。

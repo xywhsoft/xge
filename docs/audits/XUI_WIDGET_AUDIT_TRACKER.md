@@ -12,14 +12,14 @@
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
 | `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop`, `cache_transition`, `render_schedule`, `run_control_pointer_chord_test.ps1 -Win32` |
-| `BUTTON` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_button_hyperlink_audit.ps1 -NativeSmoke`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
-| `CHECKBOX` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `BUTTON` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_button_hyperlink_audit.ps1 -NativeSmoke`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
+| `CHECKBOX` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
 | `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `native_accessibility` |
-| `TOGGLE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `run_control_pointer_chord_test.ps1 -Win32` |
-| `LABEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `label`, `text_consumer_display`, `text_dpi`, `accessibility` |
-| `HYPERLINK` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_button_hyperlink_audit.ps1 -NativeSmoke`, `text_consumer_display`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `TOGGLE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
+| `LABEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `label`, `text_consumer_display`, `text_dpi`, `accessibility`, `default_font_controls` |
+| `HYPERLINK` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_button_hyperlink_audit.ps1 -NativeSmoke`, `text_consumer_display`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
 | `IMAGE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `image`, `image_icon_pixel`, `run_image_qrcode_audit.ps1` |
 | `QRCODE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `qrcode`, `run_image_qrcode_audit.ps1` |
 | `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `separator` (含 `--native`), `widget`, `callback_lifetime` |
