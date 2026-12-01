@@ -151,6 +151,18 @@ static int __xuiCaptureRun(xui_context pContext, xui_proxy pProxy)
 			iFailed |= __xuiNonMouseCaptureCase(pContext, pRange, 1, 85, arrPointerTypes[i], bCancel);
 		}
 	}
+	XUI_TEST_OK(xuiRenderPrepare(pContext));
+	int iWarmCacheUpdates = 0;
+	for ( int i = 0; i < 128; ++i ) {
+		xui_render_stats_t tStats = {.iSize = sizeof(tStats)};
+		XUI_TEST_OK(xuiSliderSetValue(pSlider, xuiSliderGetValue(pSlider)));
+		XUI_TEST_OK(xuiRangeSliderSetValues(pRange, xuiRangeSliderGetStart(pRange), xuiRangeSliderGetEnd(pRange)));
+		XUI_TEST_OK(xuiRenderPrepare(pContext));
+		XUI_TEST_OK(xuiGetRenderStats(pContext, &tStats));
+		iWarmCacheUpdates += tStats.iUpdatedCaches;
+	}
+	printf("Slider and RangeSlider: %d cache updates in 128 unchanged frames\n", iWarmCacheUpdates);
+	iFailed |= iWarmCacheUpdates != 0;
 	return iFailed;
 }
 

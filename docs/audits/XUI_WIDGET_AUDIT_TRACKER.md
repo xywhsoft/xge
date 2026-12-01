@@ -25,11 +25,11 @@
 | `SEPARATOR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `separator` (含 `--native`), `widget`, `callback_lifetime` |
 | `PROGRESS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `progress`, `indicator_pixel`, `native_accessibility` (含 `--progress`), `default_font_controls` |
 | `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `step_bar`, `accessibility`, `default_font_controls` |
-| `SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#滑块捕获与原生键盘重复) | `slider`, `slider_pixel`, `slider_capture_boundary` |
-| `RANGE_SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#滑块捕获与原生键盘重复) | `range_slider`, `slider_pixel`, `slider_capture_boundary` |
+| `SLIDER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `slider`, `slider_pixel`, `slider_capture_boundary`, `slider_accessibility`, `native_accessibility` (含 `--sliders`) |
+| `RANGE_SLIDER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `range_slider`, `slider_pixel`, `slider_capture_boundary`, `slider_accessibility`, `native_accessibility` (含 `--sliders`) |
 | `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf`, `default_font_controls` |
 | `NUMERIC_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十二批查找排版数值步进表格与通知) | `numeric_input`, `style_basic_input`, `edit_contract`, `default_font_controls`, `run_control_boundary_audit.ps1 -Test numeric_input_repeat_stop` |
-| `TAG_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `tag_input`, `edit_contract`, `default_font_controls` |
+| `TAG_INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `tag_input`, `edit_contract`, `default_font_controls`, `composite_controls_audit` |
 | `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十二批查找排版数值步进表格与通知) | `text_edit`, `text_edit_display`, `text_edit_lifetime`, `text_input_large_perf`, `default_font_controls`, `native_editor_font` |
 | `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十批编辑器字体与原生字形回归) | `code_edit`, `code_edit_long_line`, `code_edit_large_perf`, `style_code_edit`, `default_font_controls`, `native_editor_font` |
 | `TERMINAL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十批编辑器字体与原生字形回归) | `terminal`, `terminal_history_memory`, `terminal_interaction_audit`, `terminal_large_perf`, `default_font_controls`, `native_editor_font` |
@@ -38,11 +38,11 @@
 | `DOCUMENT_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `document_audit`, `document_view_portability`, `document_renderer`, `document_accessible_text` |
 | `DOCUMENT_EDITOR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `document_audit`, `document_editor`, `build_document_editor_suite.py`, `build_document_demo_find_test.py`, `document_native_clipboard`, `native_accessibility_xge` |
 | `BREADCRUMB` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `breadcrumb`, `chart_breadcrumb_keyboard`, `default_font_controls`, `native_accessibility` |
-| `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十六批运行时默认字体继承) | `panel`, `panel_font_failure`, `style_containers`, `callback_lifetime`, `default_font_controls` |
+| `PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `panel`, `panel_font_failure`, `style_containers`, `callback_lifetime`, `default_font_controls`, `composite_controls_audit` |
 | `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十九批拖放复入库存网格与通知绘制) | `canvas`, `scroll_frame`, `scroll_pixel`, `state_event` |
 | `PAGE` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `page`, `carousel`, `focus_visibility`, `native_accessibility` |
 | `CAROUSEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `carousel`, `native_accessibility` |
-| `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十八批捕获复入与集合交互) | `accordion`, `native_accessibility` |
+| `ACCORDION` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `accordion`, `native_accessibility`, `composite_controls_audit` |
 | `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
 | `TABS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `tabs`, `run_tabs_win32_audit.ps1`, `default_font_controls` |
 | `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `window`, `window_pixel`, `native_accessibility`, `default_font_controls` |

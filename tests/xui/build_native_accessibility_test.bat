@@ -8,4 +8,7 @@ gcc -std=c11 -O2 -g -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-param
 if errorlevel 1 exit /b %errorlevel%
 set PATH=%CD%\build;%PATH%
 build\document\xui_native_accessibility_test.exe
+if errorlevel 1 exit /b %errorlevel%
+rem Start a fresh process for the global UI Automation focus subscription.
+build\document\xui_native_accessibility_test.exe --sliders
 exit /b %errorlevel%

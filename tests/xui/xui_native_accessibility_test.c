@@ -516,7 +516,8 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
     case NATIVE_SLIDER_TAB:
         CHECK(xuiInputKeyDown(data->context,XUI_KEY_TAB,(unsigned)wp)==XUI_OK);
         CHECK(xuiDispatchPendingEvents(data->context)==XUI_OK);
-        CHECK(xuiInputKeyUp(data->context,XUI_KEY_TAB,(unsigned)wp)==XUI_OK);
+        /* The synthetic gesture ends with no modifiers held. */
+        CHECK(xuiInputKeyUp(data->context,XUI_KEY_TAB,0)==XUI_OK);
         return xuiUpdate(data->context,0);
     case NATIVE_SLIDER_NO_FOCUS:
         CHECK(xuiWidgetSetFocusable(data->range_slider,0)==XUI_OK);
@@ -1189,15 +1190,19 @@ static void slider_cases(IUIAutomation* client,IUIAutomationElement* host,HWND w
         start_bounds.right==range_bounds.right && start_bounds.right>start_bounds.left &&
         end_bounds.right==end_bounds.left && offscreen;
 
-    CHECK(SendMessageW(window,NATIVE_SLIDER_FOCUS,0,0)==XUI_OK);
-    HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(start,&focused));CHECK(focused);
     HR(IUIAutomation_CreateCacheRequest(client,&cache));
     HR(IUIAutomationCacheRequest_AddProperty(cache,UIA_NamePropertyId));
     HR(IUIAutomationCacheRequest_AddProperty(cache,UIA_ProcessIdPropertyId));
     HR(IUIAutomation_AddFocusChangedEventHandler(client,cache,&probe.handler));
+    CHECK(SendMessageW(window,NATIVE_SLIDER_FOCUS,0,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(start,&focused));CHECK(focused);
+    /* Establish that the subscription is live before measuring intra-widget changes. */
+    CHECK(wait_thumb_focus(&probe.start)==1);
+    InterlockedExchange(&probe.start,0);
     CHECK(SendMessageW(window,NATIVE_SLIDER_TAB,0,0)==XUI_OK);
     HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(end,&focused));CHECK(focused);
     const LONG end_events=wait_thumb_focus(&probe.end);
+    InterlockedExchange(&probe.start,0);
     CHECK(SendMessageW(window,NATIVE_SLIDER_TAB,XUI_MOD_SHIFT,0)==XUI_OK);
     HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(start,&focused));CHECK(focused);
     const LONG start_events=wait_thumb_focus(&probe.start);
@@ -2201,7 +2206,6 @@ static DWORD WINAPI client_thread(void* user)
     radio_cases(client,host,data->window);
     clipped_tree_cases(client,host,data->window);
     list_focus_case(client,host,data->window);
-    slider_cases(client,host,data->window);
     scroll_view_cases(client,host,data->window);
     nested_scroll_cases(client,host,data->window);
     progress_cases(client,host,data->window);
