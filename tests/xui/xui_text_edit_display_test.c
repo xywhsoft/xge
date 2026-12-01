@@ -145,10 +145,10 @@ static void run_case(const char* raw, int width, int wrap, const char* first,
     __xuiTextEditMarkLinesDirty(data);
     normal = data->tTextLayout.pLayout;
     failAllocation = 0;
-    CHECK(__xuiTextEditBuildLines(edit, data, font, (float)width + 1) == XUI_ERROR_OUT_OF_MEMORY);
+    CHECK(__xuiTextEditBuildLines(edit, data, font, data->fLineGap, (float)width + 1) == XUI_ERROR_OUT_OF_MEMORY);
     failAllocation = -1;
     CHECK(data->tTextLayout.pLayout == normal && data->bLinesDirty);
-    CHECK(__xuiTextEditBuildLines(edit, data, font, (float)width) == XUI_OK);
+    CHECK(__xuiTextEditBuildLines(edit, data, font, data->fLineGap, (float)width) == XUI_OK);
     CHECK(xuiSetVirtualDpi(context, 1.5f) == XUI_OK);
     CHECK(xuiLayout(context) == XUI_OK);
     CHECK(xuiTextEditGetLineCount(edit) > 0);

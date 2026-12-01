@@ -48,6 +48,7 @@ typedef struct xui_text_edit_layout_cache_t {
 	xui_text_layout pLayout;
 	xui_font pFont;
 	uint32_t iDpiGeneration;
+	float fLineGap;
 } xui_text_edit_layout_cache_t;
 
 typedef struct xui_text_edit_paint_cache_t {
@@ -640,10 +641,15 @@ static xui_font __xuiTextEditStyleFont(xui_widget pWidget, xui_font pBaseFont)
 	return pBaseFont;
 }
 
+static xui_font __xuiTextEditBaseFont(xui_widget pWidget, const xui_text_edit_data_t* pData)
+{
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+}
+
 static void __xuiTextEditResolve(xui_widget pWidget, xui_text_edit_data_t* pData, xui_text_edit_data_t* pResolved)
 {
 	*pResolved = *pData;
-	pResolved->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+	pResolved->pFont = __xuiTextEditBaseFont(pWidget, pData);
 	(void)__xuiTextEditStyleColor(pWidget, "textedit.text.color", "input.text.color", &pResolved->iTextColor);
 	(void)__xuiTextEditStyleColor(pWidget, "textedit.placeholder.color", "input.placeholder.color", &pResolved->iPlaceholderColor);
 	(void)__xuiTextEditStyleColor(pWidget, "textedit.text.disabled_color", "input.text.disabled_color", &pResolved->iDisabledTextColor);
@@ -1456,7 +1462,7 @@ static int __xuiTextEditNextVisualCaret(xui_text_edit_data_t* pData, int iEnd, i
 	return xuiInternalTextGraphemeNext(pData->sText, iEnd, iOffset);
 }
 
-static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t* pData, xui_font pFont, float fWrapWidth)
+static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t* pData, xui_font pFont, float fLineGap, float fWrapWidth)
 {
 	xui_text_edit_paint_cache_t* pEntry;
 	xui_text_layout_desc_t tDesc = {0};
@@ -1468,7 +1474,11 @@ static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t*
 	if ( pWidget == NULL || pData == NULL || pData->sText == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iDpi = pWidget->pContext->iDpiGeneration;
 	if ( !pData->bLinesDirty && (!pData->bWordWrap || pData->fLastLayoutWidth == fWrapWidth) &&
-	     pData->tTextLayout.pFont == pFont && pData->tTextLayout.iDpiGeneration == iDpi ) return XUI_OK;
+	     pData->tTextLayout.pFont == pFont && pData->tTextLayout.iDpiGeneration == iDpi &&
+	     pData->tTextLayout.fLineGap == fLineGap ) return XUI_OK;
+	if ( pData->tTextLayout.pFont != pFont || pData->tTextLayout.iDpiGeneration != iDpi ) {
+		pData->bPreferredCaretX = 0;
+	}
 	pData->bLinesDirty = 1;
 	iRet=__xuiTextEditPaintCacheClear(pData);
 	if(iRet!=XUI_OK)return iRet==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:iRet;
@@ -1476,7 +1486,7 @@ static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t*
 	if ( iTextSize == 0 ) {
 		iRet = __xuiTextEditLineReserve(pData, 1);
 		if ( iRet != XUI_OK ) return iRet;
-		pData->fLineHeight = __xuiTextEditLineHeight(pWidget, pFont, pData->fLineGap);
+		pData->fLineHeight = __xuiTextEditLineHeight(pWidget, pFont, fLineGap);
 		pData->pLines[0].iStart = 0;
 		pData->pLines[0].iEnd = 0;
 		pData->pLines[0].iPhysicalLine = 1;
@@ -1486,6 +1496,7 @@ static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t*
         iRet=__xuiTextEditLayoutDrop(&pData->pWorkLayout);if(iRet!=XUI_OK)return iRet;
 		pData->tTextLayout.pFont = pFont;
 		pData->tTextLayout.iDpiGeneration = iDpi;
+		pData->tTextLayout.fLineGap = fLineGap;
 		pData->iLineCount = 1;
 		pData->bDirectLayout = 1;
 		pData->fContentWidth = 0.0f;
@@ -1500,7 +1511,7 @@ static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t*
 	     xuiInternalTextCopyDisplay(pData->sText, iTextSize, NULL) == iTextSize ) {
 		iRet = __xuiTextEditLineReserve(pData, 1);
 		if ( iRet != XUI_OK ) return iRet;
-		pData->fLineHeight = __xuiTextEditLineHeight(pWidget, pFont, pData->fLineGap);
+		pData->fLineHeight = __xuiTextEditLineHeight(pWidget, pFont, fLineGap);
 		pData->pLines[0].iStart = 0;
 		pData->pLines[0].iEnd = iTextSize;
 		pData->pLines[0].iPhysicalLine = 1;
@@ -1510,6 +1521,7 @@ static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t*
         iRet=__xuiTextEditLayoutDrop(&pData->pWorkLayout);if(iRet!=XUI_OK)return iRet;
 		pData->tTextLayout.pFont = pFont;
 		pData->tTextLayout.iDpiGeneration = iDpi;
+		pData->tTextLayout.fLineGap = fLineGap;
 		pData->iLineCount = 1;
 		pData->bDirectLayout = 1;
 		if ( pFont != NULL ) {
@@ -1548,7 +1560,7 @@ static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t*
 	if ( iCount <= 0 ) { return XUI_ERROR_INVALID_STATE; }
 	iRet = __xuiTextEditLineReserve(pData, iCount);
 	if ( iRet != XUI_OK ) { return iRet; }
-	pData->fLineHeight = __xuiTextEditLineHeight(pWidget, pFont, pData->fLineGap);
+	pData->fLineHeight = __xuiTextEditLineHeight(pWidget, pFont, fLineGap);
 	for ( i = 0; i < iCount; i++ ) {
 		xui_text_edit_line_t* pLine = &pData->pLines[i];
 		if ( pLayout != NULL ) {
@@ -1582,6 +1594,7 @@ static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t*
      * of a stack-local carrier. It also owns the resolved Font cache key. */
 	pData->tTextLayout.pFont = pFont;
 	pData->tTextLayout.iDpiGeneration = iDpi;
+	pData->tTextLayout.fLineGap = fLineGap;
 	pData->iLineCount = iCount;
 	pData->fContentWidth = fContentWidth;
 	pData->fContentHeight = (float)iCount * pData->fLineHeight;
@@ -1589,12 +1602,12 @@ static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t*
 	pData->bLinesDirty = 0;
 	return XUI_OK;
 }
-static int __xuiTextEditBuildLines(xui_widget pWidget,xui_text_edit_data_t* pData,xui_font pFont,float fWrapWidth)
+static int __xuiTextEditBuildLines(xui_widget pWidget,xui_text_edit_data_t* pData,xui_font pFont,float fLineGap,float fWrapWidth)
 {
     if(!pData || pData->bBuildingLines)return XUI_ERROR_BUSY;
     bool ownActivity=pData->iCacheActivity==0;xui_call_scope_t scope={0};
     if(ownActivity){int status=xuiCallScopeBegin(pWidget->pContext,&scope);if(status!=XUI_OK)return status;pData->iCacheActivity=2;}
-    pData->bBuildingLines=1;int status=__xuiTextEditBuildLinesImpl(pWidget,pData,pFont,fWrapWidth);pData->bBuildingLines=0;
+    pData->bBuildingLines=1;int status=__xuiTextEditBuildLinesImpl(pWidget,pData,pFont,fLineGap,fWrapWidth);pData->bBuildingLines=0;
     if(ownActivity){pData->iCacheActivity=0;xerror* error=xrtTakeError();status=xuiInternalCallScopeEndRestored(&scope,status,error);}
     return status;
 }
@@ -1644,7 +1657,7 @@ static int __xuiTextEditUpdateScrollModel(xui_widget pWidget, xui_text_edit_data
 	for ( i = 0; i < 4; i++ ) {
 		tViewport = __xuiTextEditViewportFromRaw(tRaw, bShowH, bShowV);
 		fWrapWidth = (tViewport.fW > 1.0f) ? tViewport.fW : 1.0f;
-		iRet = __xuiTextEditBuildLines(pWidget, pData, tResolved.pFont, fWrapWidth);
+		iRet = __xuiTextEditBuildLines(pWidget, pData, tResolved.pFont, tResolved.fLineGap, fWrapWidth);
 		if ( iRet != XUI_OK ) return iRet;
 		bNextH = (!pData->bWordWrap && (pData->fContentWidth + 4.0f > tViewport.fW + 0.01f)) ? 1 : 0;
 		bNextV = (pData->fContentHeight > tViewport.fH + 0.01f) ? 1 : 0;
@@ -1654,7 +1667,7 @@ static int __xuiTextEditUpdateScrollModel(xui_widget pWidget, xui_text_edit_data
 	}
 	tViewport = __xuiTextEditViewportFromRaw(tRaw, bShowH, bShowV);
 	fWrapWidth = (tViewport.fW > 1.0f) ? tViewport.fW : 1.0f;
-	iRet = __xuiTextEditBuildLines(pWidget, pData, tResolved.pFont, fWrapWidth);
+	iRet = __xuiTextEditBuildLines(pWidget, pData, tResolved.pFont, tResolved.fLineGap, fWrapWidth);
 	if ( iRet != XUI_OK ) return iRet;
 	pData->bShowHScrollBar = bShowH;
 	pData->bShowVScrollBar = bShowV;
@@ -4254,7 +4267,7 @@ static int __xuiTextEditInit(xui_widget pWidget, void* pTypeData, const void* pC
 	memset(&tTheme, 0, sizeof(tTheme));
 	tTheme.iSize = sizeof(tTheme);
 	(void)xuiGetTheme(pContext, &tTheme);
-	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
+	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	pData->iMaxLength = (pDesc != NULL) ? pDesc->iMaxLength : 0;
 	pData->bReadonly = (pDesc != NULL) ? (pDesc->bReadonly != 0) : 0;
 	pData->bWordWrap = (pDesc != NULL) ? (pDesc->bWordWrap != 0) : 1;
@@ -4509,6 +4522,7 @@ XUI_API xui_widget_type xuiTextEditGetType(xui_context pContext)
 	    static const size_t fontOffsets[]={offsetof(xui_text_edit_data_t,pFont)};
     pType->onTraceOwnership=__xuiTextEditTraceOwnership;pType->onDestroyReady=__xuiTextEditDestroyReady;pType->onDestroyPrepare=__xuiTextEditDestroyPrepare;
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+    pType->iDefaultFontSlot=1;
     return pType;
 }
 
@@ -4606,24 +4620,45 @@ XUI_API const char* xuiTextEditGetPlaceholder(xui_widget pWidget)
 static int xuiTextEditSetFontImpl(xui_widget pWidget, xui_font pFont)
 {
 	xui_text_edit_data_t* pData = __xuiTextEditGetData(pWidget);
-	xui_font pNewFont;
+	xui_context pContext = pWidget->pContext;
+	xui_font_slot_update_t tUpdate = {0};
+	xui_font pDefault;
+	xui_widget pMenu;
+	int bChanged;
 	int iRet;
-	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pNewFont = (pFont != NULL) ? pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	if ( pData->pFont == pNewFont ) return XUI_OK;
-    xui_font_slot_update_t fontUpdate={0};
-    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pNewFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
-    if(fontStatus!=XUI_OK)return fontStatus;
-    fontUpdate.widget=pWidget;
-    int cacheStatus=__xuiTextEditContentPrepare(pData,-1,0,0,0);
-    if(cacheStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,false,cacheStatus);
-	if ( pData->pMenu != NULL ) {
-		iRet = xuiMenuSetFont(pData->pMenu, pNewFont);
-		if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
+	if ( pData->pFont == pFont ) return XUI_OK;
+
+	iRet = xuiInternalFontSlotPrepare(pContext, &pData->pFont, pFont,
+		pWidget->bTypeInitialized != 0, false, &tUpdate);
+	if ( iRet != XUI_OK ) return iRet;
+	tUpdate.widget = pWidget;
+	pDefault = pContext->pDefaultFont;
+	bChanged = (pData->pFont != NULL ? pData->pFont : pDefault) != (pFont != NULL ? pFont : pDefault);
+	if ( bChanged ) {
+		/* A failed retirement may already have consumed some layout owners. */
+		pData->bLinesDirty = 1;
+		iRet = __xuiTextEditContentPrepare(pData, -1, 0, 0, 0);
+		if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&tUpdate, false, iRet);
 	}
-	fontStatus=xuiInternalFontSlotPublish(&fontUpdate);
-    if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
-	return xuiInternalFontSlotEnd(&fontUpdate,true,__xuiTextEditInvalidateText(pWidget));
+	iRet = xuiInternalFontSlotPublish(&tUpdate);
+	if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&tUpdate, false, iRet);
+	pMenu = pData->pMenu;
+	if ( pMenu != NULL ) {
+		iRet = xuiMenuSetFont(pMenu, pFont);
+		if ( iRet != XUI_OK ) {
+			/* Menu may report a finalizer error after publishing its new slot. */
+			if ( !xuiInternalWidgetIsValid(pMenu) || xuiInternalMenuGetFontOverride(pMenu) != pFont )
+				return xuiInternalFontSlotEnd(&tUpdate, false, iRet);
+			if ( bChanged && xuiInternalWidgetIsValid(pWidget) ) {
+				xerror* pError = xrtTakeError();
+				(void)__xuiTextEditInvalidateText(pWidget);
+				xrtSetErrorTake(pError);
+			}
+			return xuiInternalFontSlotEnd(&tUpdate, true, iRet);
+		}
+	}
+	if ( bChanged ) iRet = __xuiTextEditInvalidateText(pWidget);
+	return xuiInternalFontSlotEnd(&tUpdate, true, iRet);
 }
 XUI_API int xuiTextEditSetFont(xui_widget pWidget,xui_font pFont)
 {
@@ -4640,7 +4675,7 @@ XUI_API int xuiTextEditSetFont(xui_widget pWidget,xui_font pFont)
 XUI_API xui_font xuiTextEditGetFont(xui_widget pWidget)
 {
 	xui_text_edit_data_t* pData = __xuiTextEditGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	return (pData != NULL) ? __xuiTextEditBaseFont(pWidget, pData) : NULL;
 }
 
 static int xuiTextEditSetMaxLengthImpl(xui_widget pWidget, int iMaxLength)
