@@ -24,6 +24,8 @@ typedef struct table_test_data_t {
 	int iSortCallbackCount;
 	int iHeaderRenderCount;
 	int iCellRenderCount;
+	xui_rect_t tRowOnePaintRect;
+	int bPaintedRowOne;
 	int iContextCount;
 	int iContextPart;
 	int iContextRow;
@@ -201,14 +203,17 @@ static int __xuiTableTestCellRender(xui_widget pWidget, int iRow, int iColumn, c
 	table_test_data_t* pData;
 
 	(void)pWidget;
-	(void)iRow;
-	(void)iColumn;
 	(void)pCell;
 	(void)pDraw;
-	(void)tRect;
 	(void)iState;
 	pData = (table_test_data_t*)pUser;
-	if ( pData != NULL ) pData->iCellRenderCount++;
+	if ( pData != NULL ) {
+		pData->iCellRenderCount++;
+		if ( iRow == 1 && iColumn == 1 ) {
+			pData->tRowOnePaintRect = tRect;
+			pData->bPaintedRowOne = 1;
+		}
+	}
 	return 0;
 }
 
@@ -245,7 +250,8 @@ static int __xuiTableTestPointer(xui_context pContext, int bDown, int iX, int iY
 	return iRet == XUI_OK ? xuiDispatchPendingEvents(pContext) : iRet;
 }
 
-static int __xuiTableTestAuditInteraction(xui_context pContext, xui_widget pRoot, xui_widget pTable)
+static int __xuiTableTestAuditInteraction(xui_context pContext, xui_widget pRoot, xui_widget pTable,
+	xui_surface pTarget, table_test_data_t* pData)
 {
 	xui_widget pClip = NULL, pNested = NULL;
 	xui_rect_t tWorld;
@@ -283,6 +289,61 @@ static int __xuiTableTestAuditInteraction(xui_context pContext, xui_widget pRoot
 			__xuiTableTestKey(pContext, XUI_KEY_PAGE_DOWN) == XUI_OK &&
 			xuiTableViewGetSelectedRow(pTable) == 62,
 			"paging reaches the last enabled row when the tail is disabled");
+	}
+	{
+		xui_table_view_row_t tRow = {0};
+		xui_rect_t tBefore;
+		float fDefaultHeight, fHeaderHeight, fY;
+		int iPaintBottom;
+		XUI_TEST_CHECK(xuiTableViewGetDefaultMetrics(pTable, NULL, &fDefaultHeight, &fHeaderHeight) == XUI_OK &&
+			xuiTableViewSetDefaultMetrics(pTable, 0, 22.75f, fHeaderHeight) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+			"set a fractional adapter-only row height");
+		tView = xuiTableViewGetViewportRect(pTable);
+		tRow.fHeight = tView.fH - 10.25f;
+		XUI_TEST_CHECK(xuiTableViewSetRows(pTable, &tRow, 1) == XUI_OK &&
+			xuiTableViewGetRowCount(pTable) == 64 && xuiLayout(pContext) == XUI_OK &&
+			xuiTableViewSetSelectedRow(pTable, 0) == XUI_OK &&
+			xuiTableViewSetOffset(pTable, 160.5f, 0) == XUI_OK, "prepare the fractional row prefix");
+		pData->bPaintedRowOne = 0;
+		XUI_TEST_CHECK(__xuiTableTestRender(pContext, pTarget) == XUI_OK && pData->bPaintedRowOne,
+			"record the first adapter-only row's paint bounds");
+		tBefore = pData->tRowOnePaintRect;
+		XUI_TEST_CHECK(xuiTableViewGetViewportRect(pTable).fH == tView.fH &&
+			tBefore.fY == tView.fH - 11 && tBefore.fH == 22,
+			"painted adapter-only row starts 11 pixels above the bottom and extends 11 past it");
+		/* The logical bottom is 12.5 past the viewport, but paint stops at 11. */
+		iBefore = xuiTableViewGetSelectCount(pTable);
+		XUI_TEST_CHECK(__xuiTableTestKey(pContext, XUI_KEY_DOWN) == XUI_OK &&
+			xuiTableViewGetSelectedRow(pTable) == 1 && xuiTableViewGetSelectCount(pTable) == iBefore + 1 &&
+			xuiTableViewGetOffset(pTable, &fX, &fY) == XUI_OK && fX == 160.5f,
+			"Down selects the adapter-only row once and preserves horizontal offset");
+		pData->bPaintedRowOne = 0;
+		XUI_TEST_CHECK(__xuiTableTestRender(pContext, pTarget) == XUI_OK && pData->bPaintedRowOne,
+			"record the row's Down reveal");
+		iPaintBottom = pData->tRowOnePaintRect.fY + pData->tRowOnePaintRect.fH;
+		if ( fY != tBefore.fY + tBefore.fH - tView.fH || iPaintBottom != tView.fH ) {
+			printf("xui_table_view_test failed: Down aligns the painted bottom (offset %g, bottom %d, viewport bottom %d)\n",
+				fY, iPaintBottom, tView.fH);
+			iFailed = 1;
+		}
+
+		XUI_TEST_CHECK(xuiTableViewSetSelectedRow(pTable, 2) == XUI_OK &&
+			xuiTableViewSetOffset(pTable, 160.5f, tBefore.fY + 2.0f) == XUI_OK,
+			"position the same row partly above the viewport");
+		pData->bPaintedRowOne = 0;
+		XUI_TEST_CHECK(__xuiTableTestRender(pContext, pTarget) == XUI_OK && pData->bPaintedRowOne &&
+			pData->tRowOnePaintRect.fY == -2, "painted row straddles the viewport top");
+		iBefore = xuiTableViewGetSelectCount(pTable);
+		XUI_TEST_CHECK(__xuiTableTestKey(pContext, XUI_KEY_UP) == XUI_OK &&
+			xuiTableViewGetSelectedRow(pTable) == 1 && xuiTableViewGetSelectCount(pTable) == iBefore + 1 &&
+			xuiTableViewGetOffset(pTable, &fX, &fY) == XUI_OK && fX == 160.5f && fY == tBefore.fY,
+			"Up selects the adapter-only row once and reveals its painted top without scrolling horizontally");
+		pData->bPaintedRowOne = 0;
+		XUI_TEST_CHECK(__xuiTableTestRender(pContext, pTarget) == XUI_OK && pData->bPaintedRowOne &&
+			pData->tRowOnePaintRect.fY == 0 && pData->tRowOnePaintRect.fH == tBefore.fH,
+			"the revealed row starts at the viewport top at its full painted height");
+		XUI_TEST_CHECK(xuiTableViewSetDefaultMetrics(pTable, 0, fDefaultHeight, fHeaderHeight) == XUI_OK,
+			"restore the default row height");
 	}
 
 	XUI_TEST_CHECK(xuiTableViewSetOffset(pTable, 0, 0) == XUI_OK &&
@@ -859,7 +920,8 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTableViewGetFirstVisible(pTable) > 0 && xuiTableViewGetPaintVisibleCount(pTable) > 0, "visible counters");
 	XUI_TEST_CHECK(__xuiTableTestCallbackDestruction(pContext, pRoot, pTarget),
 		"table callbacks tolerate widget destruction");
-	XUI_TEST_CHECK(__xuiTableTestAuditInteraction(pContext, pRoot, pTable), "table audit pointer and keyboard interaction");
+	XUI_TEST_CHECK(__xuiTableTestAuditInteraction(pContext, pRoot, pTable, pTarget, &tData),
+		"table audit pointer and keyboard interaction");
 
 cleanup:
 	if ( pContext != NULL ) {

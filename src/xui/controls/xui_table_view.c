@@ -1322,6 +1322,13 @@ static float __xuiTableViewSpanHeight(const xui_table_view_data_t* pData, int iR
 	return (float)(__xuiTableViewRowOffset(pData, iRow + iRowSpan) - __xuiTableViewRowOffset(pData, iRow));
 }
 
+static void __xuiTableViewSetRowRect(const xui_table_view_data_t* pData, int iRow, int iRowSpan, xui_rect_t* pRect)
+{
+	/* Paint and reveal truncate the top and height independently, not the bottom edge. */
+	pRect->fY = (int)__xuiTableViewRowTop(pData, iRow);
+	pRect->fH = (int)__xuiTableViewSpanHeight(pData, iRow, iRowSpan);
+}
+
 static xui_rect_t __xuiTableViewCellContentRectData(xui_table_view_data_t* pData, int iRow, int iColumn, int iRowSpan, int iColSpan)
 {
 	xui_rect_t tRect;
@@ -1331,9 +1338,8 @@ static xui_rect_t __xuiTableViewCellContentRectData(xui_table_view_data_t* pData
 		return tRect;
 	}
 	tRect.fX = __xuiTableViewColumnLeft(pData, iColumn);
-	tRect.fY = __xuiTableViewRowTop(pData, iRow);
 	tRect.fW = __xuiTableViewSpanWidth(pData, iColumn, iColSpan);
-	tRect.fH = __xuiTableViewSpanHeight(pData, iRow, iRowSpan);
+	__xuiTableViewSetRowRect(pData, iRow, iRowSpan, &tRect);
 	return tRect;
 }
 
@@ -1946,8 +1952,7 @@ static int __xuiTableViewEnsureRowVisible(xui_table_view_data_t* pData, int iRow
 	iRet = xuiScrollFrameGetScrollSnapshot(pData->pFrame, &tModel);
 	if ( iRet != XUI_OK ) return iRet;
 	fOffsetX = tModel.fScrollX;
-	tRect.fY = __xuiTableViewRowTop(pData, iRow);
-	tRect.fH = (int)__xuiTableViewRowTop(pData, iRow + 1) - tRect.fY;
+	__xuiTableViewSetRowRect(pData, iRow, 1, &tRect);
 	iRet = xuiScrollModelEnsureRectVisible(&tModel, tRect);
 	if ( iRet != XUI_OK ) return iRet;
 	// A row has no horizontal target; apply only the computed vertical offset.
