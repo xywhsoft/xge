@@ -48,6 +48,9 @@ typedef struct xui_dock_window_slot_t {
 	float fMinWidth;
 	float fMinHeight;
 	char sTitle[XUI_DOCK_PANEL_TITLE_CAPACITY];
+	xui_font pTitleWidthFont;
+	uint32_t iTitleWidthDpiGeneration;
+	float fTitleWidth;
 	xui_widget pPanelWidget;
 	xui_widget pHostWidget;
 	xui_widget pClientWidget;
@@ -64,6 +67,7 @@ typedef struct xui_dock_window_slot_t {
 	xui_rect_t tTabCloseRect;
 	xui_rect_t tAutoHideRect;
 	xui_surface pAutoHideLabelSurface;
+	xui_font pAutoHideLabelFont;
 	int iAutoHideLabelWidth;
 	int iAutoHideLabelHeight;
 	int bAutoHideLabelDirty;
@@ -134,6 +138,9 @@ struct xui_dock_panel_data_t {
 	xlayout_node_t arrRegionLayoutAreas[XUI_DOCK_PANEL_REGION_COUNT];
 	xlayout_node_t arrRegionLayoutSplitters[4];
 	xui_font pFont;
+	xui_font pMenuFont;
+	int bOptionMenuFontOverride;
+	int bOverflowMenuFontOverride;
 	xui_dock_panel_metrics_t tMetrics;
 	xui_dock_panel_colors_t tColors;
 	xui_widget pWidget;
@@ -345,6 +352,42 @@ static const xui_dock_panel_colors_t* __xuiDockColors(xui_dock_panel_data_t* pDa
 	return &pData->tPaintColors;
 }
 
+static xui_font __xuiDockResolveFont(xui_widget pWidget, xui_font pOverride)
+{
+	xui_style_property_t tProperty = {.iSize = sizeof(tProperty)};
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	if ( xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty) == XUI_OK &&
+	     tProperty.tValue.iType == XUI_STYLE_VALUE_STRING && tProperty.tValue.sText != NULL ) {
+		xui_font pFont = xuiFindFont(pContext, tProperty.tValue.sText);
+		if ( pFont != NULL ) return pFont;
+	}
+	return pOverride != NULL ? pOverride : xuiGetDefaultFont(pContext);
+}
+
+static int __xuiDockSyncMenuFonts(xui_dock_panel_data_t* pData, xui_font pFont, int bForce)
+{
+	xui_font pOptionFont = xuiMenuGetFont(pData->pOptionMenu);
+	xui_font pOverflowFont = xuiMenuGetFont(pData->pOverflowMenu);
+	int bOption;
+	int bOverflow;
+	int iRet;
+	/* The public menu widgets may have fonts selected independently of the panel. */
+	if ( pOptionFont != pData->pMenuFont ) pData->bOptionMenuFontOverride = 1;
+	if ( pOverflowFont != pData->pMenuFont ) pData->bOverflowMenuFontOverride = 1;
+	bOption = pData->pOptionMenu != NULL && (bForce || !pData->bOptionMenuFontOverride);
+	bOverflow = pData->pOverflowMenu != NULL && (bForce || !pData->bOverflowMenuFontOverride);
+	iRet = bOption ? xuiMenuSetFont(pData->pOptionMenu, pFont) : XUI_OK;
+	if ( iRet == XUI_OK && bOverflow ) {
+		iRet = xuiMenuSetFont(pData->pOverflowMenu, pFont);
+		if ( iRet != XUI_OK && bOption ) (void)xuiMenuSetFont(pData->pOptionMenu, pOptionFont);
+	}
+	if ( iRet == XUI_OK ) {
+		pData->pMenuFont = pFont;
+		if ( bForce ) pData->bOptionMenuFontOverride = pData->bOverflowMenuFontOverride = 0;
+	}
+	return iRet;
+}
+
 static void __xuiDockRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
 	static const char* arrExtraNames[] = {
@@ -357,6 +400,12 @@ static void __xuiDockRegisterStyleProperties(xui_context pContext, xui_widget_ty
 	};
 	xui_style_property_info_t tInfo;
 	size_t i, iCount = sizeof(__xuiDockColorProperties) / sizeof(__xuiDockColorProperties[0]);
+	if ( xuiStyleFindProperty(pContext, "font.name") == 0 ) {
+		tInfo = (xui_style_property_info_t){.iSize = sizeof(tInfo), .sName = "font.name",
+			.iValueType = XUI_STYLE_VALUE_STRING, .iFlags = XUI_STYLE_PROPERTY_INHERITED,
+			.iDirtyFlags = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER};
+		(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
+	}
 	for ( i = 0; i < iCount + sizeof(arrExtraNames) / sizeof(arrExtraNames[0]); ++i ) {
 		const char* sName = i < iCount ? __xuiDockColorProperties[i].sName : arrExtraNames[i - iCount];
 		if ( xuiStyleFindProperty(pContext, sName) != 0 ) continue;
@@ -467,6 +516,23 @@ static float __xuiDockStringWidthGuess(const char* s)
 		}
 	}
 	return w;
+}
+
+static float __xuiDockMeasureTitle(xui_proxy pProxy, xui_font pFont, uint32_t iDpiGeneration,
+	xui_dock_window_slot_t* pWin)
+{
+	xui_text_item_t tItem = {.iSize = sizeof(tItem), .pFont = pFont, .sText = pWin->sTitle,
+		.iTextSize = -1, .iFlags = XUI_TEXT_SHAPE_DEFAULT};
+	xui_vec2_t tSize;
+	if ( pFont == NULL || pProxy == NULL || pProxy->textMeasure == NULL ) return __xuiDockStringWidthGuess(pWin->sTitle);
+	if ( pWin->pTitleWidthFont == pFont && pWin->iTitleWidthDpiGeneration == iDpiGeneration ) return pWin->fTitleWidth;
+	if ( pProxy->textMeasure(pProxy, &tItem, &tSize) == XUI_OK && isfinite(tSize.fX) && tSize.fX >= 0.0f ) {
+		pWin->pTitleWidthFont = pFont;
+		pWin->iTitleWidthDpiGeneration = iDpiGeneration;
+		pWin->fTitleWidth = tSize.fX;
+		return tSize.fX;
+	}
+	return __xuiDockStringWidthGuess(pWin->sTitle);
 }
 
 static int __xuiDockRectContains(xui_rect_t r, float x, float y)
@@ -791,6 +857,7 @@ static int __xuiDockReleaseAutoHideLabel(xui_proxy pProxy, xui_dock_window_slot_
     if(!consumed)return status==XUI_OK ? XUI_ERROR_BUSY:status;
 	pWin->iAutoHideLabelWidth = 0;
 	pWin->iAutoHideLabelHeight = 0;
+	pWin->pAutoHideLabelFont = NULL;
 	pWin->bAutoHideLabelDirty = 1;
     return status;
 }
@@ -803,12 +870,13 @@ static int __xuiDockPrepareAutoHideLabel(xui_proxy pProxy, xui_font pFont, xui_d
 	int iHeight;
 	int iRet;
 
-	if ( pProxy == NULL || pFont == NULL || pWin == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pProxy == NULL || pWin == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
     if(xuiProxyIsOwned(pProxy) && !xuiInternalProxyCreator(pProxy))return XUI_ERROR_BUSY;
     if(pWin->bAutoHideLabelUpdating)return XUI_ERROR_BUSY;
 	if ( pWin->iState != XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ||
 	     (__xuiDockWindowAutoHideRegion(pWin) != XUI_DOCK_PANEL_REGION_LEFT &&
 	      __xuiDockWindowAutoHideRegion(pWin) != XUI_DOCK_PANEL_REGION_RIGHT) ) return XUI_OK;
+	if ( pFont == NULL ) return pWin->pAutoHideLabelSurface != NULL ? __xuiDockReleaseAutoHideLabel(pProxy, pWin) : XUI_OK;
 	if ( pProxy->surfaceCreate == NULL || pProxy->surfaceDestroy == NULL ||
 	     pProxy->surfaceClear == NULL || pProxy->textDraw == NULL ) return XUI_ERROR_UNSUPPORTED;
 	iWidth = xuiInternalPixelCeil(__xuiDockMax(0.0f, pWin->tAutoHideRect.fH - 26.0f));
@@ -838,7 +906,7 @@ static int __xuiDockPrepareAutoHideLabel(xui_proxy pProxy, xui_font pFont, xui_d
 		pWin->iAutoHideLabelHeight = iHeight;
 		pWin->bAutoHideLabelDirty = 1;
 	}
-	if ( !pWin->bAutoHideLabelDirty ) return XUI_OK;
+	if ( !pWin->bAutoHideLabelDirty && pWin->pAutoHideLabelFont == pFont ) return XUI_OK;
     pWin->bAutoHideLabelUpdating=1;
 	iRet = pProxy->surfaceClear(pProxy, pWin->pAutoHideLabelSurface, XUI_COLOR_RGBA(0, 0, 0, 0));
 	if ( iRet == XUI_OK ) {
@@ -852,6 +920,7 @@ static int __xuiDockPrepareAutoHideLabel(xui_proxy pProxy, xui_font pFont, xui_d
 		return iRet;
 	}
 	pWin->bAutoHideLabelDirty = 0;
+	pWin->pAutoHideLabelFont = pFont;
 	return XUI_OK;
 }
 
@@ -3314,6 +3383,9 @@ static void __xuiDockLayoutPane(xui_dock_panel_data_t* pData, int iPane, xui_rec
 static void __xuiDockLayoutTabs(xui_dock_panel_data_t* pData, xui_dock_pane_slot_t* pPane)
 {
 	xui_internal_tab_strip_window_t window;
+	xui_context pContext;
+	xui_font pFont;
+	xui_proxy pProxy;
 	xui_rect_t strip;
 	xui_dock_panel_metrics_t* m;
 	float widths[XUI_DOCK_PANEL_PANE_WINDOW_CAPACITY];
@@ -3341,6 +3413,9 @@ static void __xuiDockLayoutTabs(xui_dock_panel_data_t* pData, xui_dock_pane_slot
 		}
 	}
 	if ( !__xuiDockPaneUsesTabs(pPane) || (strip.fW <= 0.0f) || (strip.fH <= 0.0f) ) return;
+	pFont = __xuiDockResolveFont(pData->pWidget, pData->pFont);
+	pContext = xuiWidgetGetContext(pData->pWidget);
+	pProxy = xuiInternalContextGetProxy(pContext);
 	right = strip.fX + strip.fW - 3.0f;
 	if ( pPane->tCloseRect.fW > 0.0f && pPane->tCloseRect.fX < right ) right = pPane->tCloseRect.fX - 3.0f;
 	if ( pPane->tPinRect.fW > 0.0f && pPane->tPinRect.fX < right ) right = pPane->tPinRect.fX - 3.0f;
@@ -3350,7 +3425,7 @@ static void __xuiDockLayoutTabs(xui_dock_panel_data_t* pData, xui_dock_pane_slot
 	for ( i = 0; i < pPane->iWindowCount; i++ ) {
 		xui_dock_window_slot_t* win = __xuiDockWindowAt(pData, pPane->arrWindows[i]);
 		float closeW = (win != NULL && win->bClosable) ? (m->fButtonSize + 6.0f) : 0.0f;
-		float nw = (win != NULL) ? (__xuiDockStringWidthGuess(win->sTitle) + m->fTabPaddingX * 2.0f + closeW + 8.0f) : m->fTabMinWidth;
+		float nw = (win != NULL) ? (__xuiDockMeasureTitle(pProxy, pFont, pContext->iDpiGeneration, win) + m->fTabPaddingX * 2.0f + closeW + 8.0f) : m->fTabMinWidth;
 		widths[i] = __xuiDockClamp(nw, m->fTabMinWidth, m->fTabMaxWidth);
 	}
 	button = __xuiDockMin(m->fButtonSize, __xuiDockMax(0.0f, strip.fH - 4.0f));
@@ -3892,6 +3967,9 @@ static xui_rect_t __xuiDockAutoHideContentRect(const xui_dock_panel_data_t* pDat
 
 static void __xuiDockLayoutAutoHide(xui_dock_panel_data_t* pData, xui_rect_t r)
 {
+	xui_context pContext = xuiWidgetGetContext(pData->pWidget);
+	xui_font pFont = __xuiDockResolveFont(pData->pWidget, pData->pFont);
+	xui_proxy pProxy = xuiInternalContextGetProxy(pContext);
 	float s = pData->tMetrics.fAutoHideStripSize;
 	const float labelGap = 3.0f;
 	float panel;
@@ -3913,7 +3991,8 @@ static void __xuiDockLayoutAutoHide(xui_dock_panel_data_t* pData, xui_rect_t r)
 		w->tAutoHideRect = __xuiDockRect(0.0f, 0.0f, 0.0f, 0.0f);
 		if ( !w->bUsed || w->iState != XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) continue;
 		iAutoHideRegion = __xuiDockWindowAutoHideRegion(w);
-		labelLength = __xuiDockClamp(__xuiDockStringWidthGuess(w->sTitle) + 34.0f, s, 160.0f);
+		labelLength = (iAutoHideRegion == XUI_DOCK_PANEL_REGION_LEFT || iAutoHideRegion == XUI_DOCK_PANEL_REGION_RIGHT) ?
+			__xuiDockClamp(__xuiDockMeasureTitle(pProxy, pFont, pContext->iDpiGeneration, w) + 34.0f, s, 160.0f) : 118.0f;
 		switch ( iAutoHideRegion ) {
 		case XUI_DOCK_PANEL_REGION_LEFT:
 			w->tAutoHideRect = __xuiDockRect(r.fX, yLeft, s, __xuiDockMin(labelLength, __xuiDockMax(0.0f, content.fY + content.fH - yLeft)));
@@ -3924,12 +4003,12 @@ static void __xuiDockLayoutAutoHide(xui_dock_panel_data_t* pData, xui_rect_t r)
 			yRight += w->tAutoHideRect.fH + labelGap;
 			break;
 		case XUI_DOCK_PANEL_REGION_TOP:
-			w->tAutoHideRect = __xuiDockRect(xTop, r.fY, __xuiDockMin(118.0f, __xuiDockMax(0.0f, content.fX + content.fW - xTop)), s);
+			w->tAutoHideRect = __xuiDockRect(xTop, r.fY, __xuiDockMin(labelLength, __xuiDockMax(0.0f, content.fX + content.fW - xTop)), s);
 			xTop += w->tAutoHideRect.fW + labelGap;
 			break;
 		case XUI_DOCK_PANEL_REGION_BOTTOM:
 		default:
-			w->tAutoHideRect = __xuiDockRect(xBottom, r.fY + r.fH - s, __xuiDockMin(118.0f, __xuiDockMax(0.0f, content.fX + content.fW - xBottom)), s);
+			w->tAutoHideRect = __xuiDockRect(xBottom, r.fY + r.fH - s, __xuiDockMin(labelLength, __xuiDockMax(0.0f, content.fX + content.fW - xBottom)), s);
 			xBottom += w->tAutoHideRect.fW + labelGap;
 			break;
 		}
@@ -4082,16 +4161,18 @@ static int __xuiDockPanelLayoutComplete(xui_widget pWidget, xui_rect_t tContentR
 {
 	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
 	xui_proxy pProxy;
+	xui_font pFont;
 	int i;
 	(void)tContentRect;
 	(void)pUser;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
+	pFont = __xuiDockResolveFont(pWidget, pData->pFont);
 	for ( i = 0; i < XUI_DOCK_PANEL_WINDOW_CAPACITY; ++i ) {
 		xui_dock_window_slot_t* pWin = &pData->arrWindows[i];
 		if ( !pWin->bUsed || pWin->pHostWidget == NULL ) continue;
 		if ( pWin->iState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) {
-			(void)__xuiDockPrepareAutoHideLabel(pProxy, pData->pFont, pWin);
+			(void)__xuiDockPrepareAutoHideLabel(pProxy, pFont, pWin);
 		}
 		__xuiDockSetHostLayer(pWin);
 		(void)xuiWidgetInvalidate(pWin->pHostWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -4510,8 +4591,12 @@ static const char* __xuiDockTooltipTextForId(xui_context pContext, xui_dock_pane
 
 static int __xuiDockMenuOpenAtLocal(xui_widget pWidget, xui_widget pMenu, xui_rect_t tLocal)
 {
+	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
 	xui_rect_t world;
-	if ( (pWidget == NULL) || (pMenu == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
+	int iRet;
+	if ( (pData == NULL) || (pMenu == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
+	iRet = __xuiDockSyncMenuFonts(pData, __xuiDockResolveFont(pWidget, pData->pFont), 0);
+	if ( iRet != XUI_OK ) return iRet;
 	world = xuiWidgetGetWorldRect(pWidget);
 	return xuiMenuOpenAt(pMenu, pWidget, world.fX + tLocal.fX, world.fY + tLocal.fY + tLocal.fH);
 }
@@ -6032,6 +6117,7 @@ static int __xuiDockHostRender(xui_widget pHost, xui_draw_context pDraw, uint32_
 	xui_dock_window_slot_t* w = (xui_dock_window_slot_t*)pUser;
 	xui_dock_panel_data_t* pData;
 	xui_proxy pProxy;
+	xui_font pFont;
 	xui_rect_t r;
 	xui_rect_t title;
 	xui_rect_t text;
@@ -6056,6 +6142,7 @@ static int __xuiDockHostRender(xui_widget pHost, xui_draw_context pDraw, uint32_
 	bAutoHide = w->iState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE &&
 		pData->iAutoHideExpandWindow == w->iWindow;
 	if ( !bFloating && !bAutoHide ) return XUI_OK;
+	pFont = __xuiDockResolveFont(pData->pWidget, pData->pFont);
 	bActive = bAutoHide || (pData->iFloatCount > 0 &&
 		pData->arrFloatOrder[pData->iFloatCount - 1] == w->iWindow);
 	titleColor = bActive ? (bAutoHide ? __xuiDockColors(pData)->iActiveCaptionColor :
@@ -6093,7 +6180,7 @@ static int __xuiDockHostRender(xui_widget pHost, xui_draw_context pDraw, uint32_
 		text.fX = icon.fX + icon.fW + 6.0f;
 		text.fW = __xuiDockMax(0.0f, textRight - text.fX);
 	}
-	ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, text, titleTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, text, titleTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	if ( ret != XUI_OK ) return ret;
 	return __xuiDockDrawRectStroke(pProxy, pDraw, r, borderWidth, borderColor);
 }
@@ -6104,11 +6191,13 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 	xui_dock_panel_metrics_t* m = &pData->tMetrics;
 	xui_rect_t activeTab;
 	xui_rect_t line;
+	xui_font pFont;
 	int activeWindow;
 	int bTabs;
 	int ret;
 	int i;
 	if ( (pPane == NULL) || !pPane->bUsed ) return XUI_OK;
+	pFont = __xuiDockResolveFont(pWidget, pData->pFont);
 	activeWindow = __xuiDockPaneActiveWindow(pPane);
 	bTabs = __xuiDockPaneUsesTabs(pPane);
 	ret = __xuiDockDrawFill(pProxy, pDraw, pPane->tRect, c->iPaneColor);
@@ -6127,7 +6216,7 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 		ret = __xuiDockDrawFill(pProxy, pDraw, caption, c->iCaptionColor);
 		if ( ret != XUI_OK ) return ret;
 		if ( active != NULL ) {
-			ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=active->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(caption.fX + 8.0f, caption.fY, __xuiDockMax(0.0f, textRight - caption.fX - 8.0f), caption.fH), c->iCaptionTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=active->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(caption.fX + 8.0f, caption.fY, __xuiDockMax(0.0f, textRight - caption.fX - 8.0f), caption.fH), c->iCaptionTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( ret != XUI_OK ) return ret;
 		}
 		ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockRect(caption.fX, caption.fY + caption.fH - 1.0f, caption.fW, 1.0f), c->iBorderColor);
@@ -6189,7 +6278,7 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 		close = w->tTabCloseRect;
 		textRight = tab.fX + tab.fW - m->fTabPaddingX;
 		if ( __xuiDockRectRenderable(close) && close.fX < textRight ) textRight = close.fX - 3.0f;
-		ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(tab.fX + m->fTabPaddingX, tab.fY, __xuiDockMax(0.0f, textRight - tab.fX - m->fTabPaddingX), tab.fH), text, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(tab.fX + m->fTabPaddingX, tab.fY, __xuiDockMax(0.0f, textRight - tab.fX - m->fTabPaddingX), tab.fH), text, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( ret != XUI_OK ) return ret;
 		ret = __xuiDockDrawTabCloseButton(pProxy, pDraw, pData, close, text, pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_TAB_CLOSE && pData->iHoverWindow == w->iWindow);
 		if ( ret != XUI_OK ) return ret;
@@ -6207,7 +6296,7 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 			xui_rect_t close = active->tTabCloseRect;
 			float textRight = activeTab.fX + activeTab.fW - m->fTabPaddingX;
 			if ( __xuiDockRectRenderable(close) && close.fX < textRight ) textRight = close.fX - 3.0f;
-			ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=active->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(activeTab.fX + m->fTabPaddingX, activeTab.fY + 2.0f, __xuiDockMax(0.0f, textRight - activeTab.fX - m->fTabPaddingX), __xuiDockMax(0.0f, activeTab.fH - 2.0f)), c->iActiveTabTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=active->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(activeTab.fX + m->fTabPaddingX, activeTab.fY + 2.0f, __xuiDockMax(0.0f, textRight - activeTab.fX - m->fTabPaddingX), __xuiDockMax(0.0f, activeTab.fH - 2.0f)), c->iActiveTabTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( ret != XUI_OK ) return ret;
 			ret = __xuiDockDrawTabCloseButton(pProxy, pDraw, pData, close, c->iActiveTabTextColor, pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_TAB_CLOSE && pData->iHoverWindow == active->iWindow);
 			if ( ret != XUI_OK ) return ret;
@@ -6239,6 +6328,7 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 
 static int __xuiDockDrawAutoHide(xui_widget pWidget, xui_draw_context pDraw, xui_dock_panel_data_t* pData, xui_proxy pProxy)
 {
+	xui_font pFont = __xuiDockResolveFont(pWidget, pData->pFont);
 	int i;
 	int ret;
 	for ( i = 0; i < XUI_DOCK_PANEL_WINDOW_CAPACITY; i++ ) {
@@ -6283,12 +6373,13 @@ static int __xuiDockDrawAutoHide(xui_widget pWidget, xui_draw_context pDraw, xui
 			if ( ret != XUI_OK ) return ret;
 		}
 		if ( iRegion == XUI_DOCK_PANEL_REGION_LEFT || iRegion == XUI_DOCK_PANEL_REGION_RIGHT ) {
+			if ( pFont == NULL || w->bAutoHideLabelDirty || w->pAutoHideLabelFont != pFont ) continue;
 			ret = __xuiDockDrawAutoHideSideTitle(pProxy, pDraw, w, iRegion, __xuiDockColors(pData)->iTabTextColor);
 			if ( ret != XUI_OK ) return ret;
 		} else {
 			text = __xuiDockRect(w->tAutoHideRect.fX + 22.0f, w->tAutoHideRect.fY, __xuiDockMax(0.0f, w->tAutoHideRect.fW - 26.0f), w->tAutoHideRect.fH);
 			if ( text.fW > 8.0f ) {
-				ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, text, __xuiDockColors(pData)->iTabTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, text, __xuiDockColors(pData)->iTabTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( ret != XUI_OK ) return ret;
 			}
 		}
@@ -6367,9 +6458,24 @@ static int __xuiDockPreparePaint(xui_widget pWidget)
 {
 	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
 	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xui_font pFont;
+	int bFontChanged;
+	int iRet;
 	if ( pData == NULL ) return XUI_OK;
+	pFont = __xuiDockResolveFont(pWidget, pData->pFont);
+	bFontChanged = pFont != pData->pMenuFont;
+	iRet = __xuiDockSyncMenuFonts(pData, pFont, 0);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( bFontChanged ) {
+		xui_proxy pProxy = xuiInternalContextGetProxy(pContext);
+		for ( int i = 0; i < XUI_DOCK_PANEL_WINDOW_CAPACITY; ++i ) {
+			xui_dock_window_slot_t* pWin = &pData->arrWindows[i];
+			if ( pWin->bUsed && pWin->iState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE )
+				(void)__xuiDockPrepareAutoHideLabel(pProxy, pFont, pWin);
+		}
+	}
 	(void)__xuiDockColors(pData);
-	if ( !pData->bChromeColorsDirty ) return XUI_OK;
+	if ( !bFontChanged && !pData->bChromeColorsDirty ) return XUI_OK;
 	__xuiDockInvalidate(pWidget, 0);
 	/* Detached overlays are prepared after the owner's root, not as child caches. */
 	if ( pData->pDragOverlayWidget != NULL )
@@ -6501,7 +6607,7 @@ static int __xuiDockPanelInitMenus(xui_widget pWidget, xui_dock_panel_data_t* pD
 	memset(&desc, 0, sizeof(desc));
 	desc.iSize = sizeof(desc);
 	desc.pOwner = pWidget;
-	desc.pFont = pData->pFont;
+	pData->pMenuFont = desc.pFont = __xuiDockResolveFont(pWidget, pData->pFont);
 	ret = xuiInternalMenuCreatePart(pWidget,&pData->pOptionMenu,&desc);
 	if ( ret != XUI_OK ) return ret;
 	ret = xuiMenuSetSelect(pData->pOptionMenu, __xuiDockMenuSelect, pWidget);
@@ -6561,7 +6667,6 @@ static int __xuiDockPanelInit(xui_widget pWidget, void* pTypeData, const void* p
 	pData->pWidget = pWidget;
 	pData->pLayoutContext = pWidget->pContext->pLayoutContext;
 	__xuiDockApplyDesc(pData, (const xui_dock_panel_desc_t*)pCreateData);
-	if ( pData->pFont == NULL ) pData->pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	(void)xuiWidgetSetLayoutType(pWidget, XUI_LAYOUT_OVERLAY);
 	(void)xuiWidgetSetFlowMode(pWidget, XUI_FLOW_ABSOLUTE);
 	(void)xuiWidgetSetOverflow(pWidget, XUI_OVERFLOW_CLIP);
@@ -6816,6 +6921,8 @@ XUI_API xui_widget_type xuiDockPanelGetType(xui_context pContext)
 	__xuiDockRegisterStyleProperties(pContext, pType);
 	    static const size_t fontOffsets[]={offsetof(xui_dock_panel_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	/* Pane and window titles all use this slot. The public menus are synced separately. */
+	pType->iDefaultFontSlot = 1;
     pType->onSurfaceSlots=__xuiDockSurfaceSlots;
     pType->onTraceOwnership=__xuiDockTraceCaches;
     pType->onDestroyReady=__xuiDockDestroyReady;
@@ -6839,6 +6946,9 @@ static int __xuiDockClear(xui_widget pWidget, xui_dock_panel_data_t* pData, xval
 	xui_proxy pProxy;
 	xlayout_context_t* pLayoutContext;
 	xui_font pFont;
+	xui_font pMenuFont;
+	int bOptionMenuFontOverride;
+	int bOverflowMenuFontOverride;
 	xui_dock_panel_metrics_t metrics;
 	xui_dock_panel_colors_t colors;
 	xui_dock_window_state_proc onStateChanged;
@@ -6881,6 +6991,9 @@ static int __xuiDockClear(xui_widget pWidget, xui_dock_panel_data_t* pData, xval
     }
 	pLayoutContext = pData->pLayoutContext;
 	pFont = pData->pFont;
+	pMenuFont = pData->pMenuFont;
+	bOptionMenuFontOverride = pData->bOptionMenuFontOverride;
+	bOverflowMenuFontOverride = pData->bOverflowMenuFontOverride;
 	metrics = pData->tMetrics;
 	colors = pData->tColors;
 	onStateChanged = pData->onStateChanged;
@@ -6938,6 +7051,9 @@ static int __xuiDockClear(xui_widget pWidget, xui_dock_panel_data_t* pData, xval
 	pData->pWidget = pWidget;
 	pData->pLayoutContext = pLayoutContext;
 	pData->pFont = pFont;
+	pData->pMenuFont = pMenuFont;
+	pData->bOptionMenuFontOverride = bOptionMenuFontOverride;
+	pData->bOverflowMenuFontOverride = bOverflowMenuFontOverride;
 	pData->tMetrics = metrics;
 	pData->tColors = colors;
 	pData->onStateChanged = onStateChanged;
@@ -7199,6 +7315,7 @@ XUI_API int xuiDockPanelSetWindowTitle(xui_widget pWidget, int iWindow, const ch
 	__xuiDockCopy(sNewTitle, XUI_DOCK_PANEL_TITLE_CAPACITY, sTitle);
 	if ( strcmp(w->sTitle, sNewTitle) == 0 ) return XUI_OK;
 	memcpy(w->sTitle, sNewTitle, sizeof(w->sTitle));
+	w->pTitleWidthFont = NULL;
 	w->bAutoHideLabelDirty = 1;
 	if ( w->pHostWidget != NULL ) (void)xuiWidgetInvalidate(w->pHostWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	__xuiDockInvalidate(pWidget, 1);
@@ -7439,29 +7556,17 @@ XUI_API int xuiDockPanelGetWindowValue(xui_widget pWidget, int iWindow, xvalue**
 XUI_API int xuiDockPanelSetFont(xui_widget pWidget, xui_font pFont)
 {
 	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
-	xui_font pOldFont;
-	xui_font pNewFont;
-	int i;
 	int ret;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pOldFont = pData->pFont;
-	pNewFont = (pFont != NULL) ? pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	if ( pNewFont == pOldFont ) return XUI_OK;
+	if ( pFont == pData->pFont ) return XUI_OK;
     xui_font_slot_update_t fontUpdate={0};
-    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pNewFont,pWidget->bTypeInitialized!=0,true,&fontUpdate);
+    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,true,&fontUpdate);
     if(fontStatus!=XUI_OK)return fontStatus;
     fontUpdate.widget=pWidget;
-	ret = (pData->pOptionMenu != NULL) ? xuiMenuSetFont(pData->pOptionMenu, pNewFont) : XUI_OK;
-	if ( ret == XUI_OK && pData->pOverflowMenu != NULL ) {
-		ret = xuiMenuSetFont(pData->pOverflowMenu, pNewFont);
-		if ( ret != XUI_OK && pData->pOptionMenu != NULL ) (void)xuiMenuSetFont(pData->pOptionMenu, pOldFont);
-	}
+	ret = __xuiDockSyncMenuFonts(pData, __xuiDockResolveFont(pWidget, pFont), 1);
 	if ( ret != XUI_OK ) return xuiInternalFontSlotEnd(&fontUpdate,true,ret);
 	fontStatus=xuiInternalFontSlotPublish(&fontUpdate);
     if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
-	for ( i = 0; i < XUI_DOCK_PANEL_WINDOW_CAPACITY; i++ ) {
-		if ( pData->arrWindows[i].bUsed ) pData->arrWindows[i].bAutoHideLabelDirty = 1;
-	}
 	__xuiDockInvalidate(pWidget, 1);
 	return xuiInternalFontSlotEnd(&fontUpdate,true,XUI_OK);
 }
@@ -7469,7 +7574,7 @@ XUI_API int xuiDockPanelSetFont(xui_widget pWidget, xui_font pFont)
 XUI_API xui_font xuiDockPanelGetFont(xui_widget pWidget)
 {
 	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	return pData == NULL ? NULL : (pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget)));
 }
 
 XUI_API int xuiDockPanelDockWindow(xui_widget pWidget, int iWindow, int iRegion, int iSide, float fRatio, int* pPane)

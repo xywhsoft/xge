@@ -17,6 +17,7 @@
 #define XUI_TIMELINE_DEFAULT_ROW_HEIGHT 22.0f
 #define XUI_TIMELINE_DEFAULT_RULER_HEIGHT 24.0f
 #define XUI_TIMELINE_MENU_TITLE_COUNT 14
+#define XUI_TIMELINE_RULER_WIDTH_CACHE 256
 #define XUI_TIMELINE_RENDER_ABORTED 1
 
 typedef struct xui_timeline_value_t {
@@ -37,6 +38,11 @@ typedef struct xui_timeline_retirement_t {
 	xui_timeline_value_t* pRetired;
 } xui_timeline_retirement_t;
 
+typedef struct xui_timeline_ruler_width_t {
+	int iLabel;
+	float fWidth;
+} xui_timeline_ruler_width_t;
+
 typedef struct xui_timeline_view_data_t {
 	xui_timeline_values_t* pValues;
 	xui_widget pFrame;
@@ -51,6 +57,10 @@ typedef struct xui_timeline_view_data_t {
 	unsigned char arrLayerCustomColor[XUI_TIMELINE_LAYER_CAPACITY];
 	unsigned char arrSpanCustomColor[XUI_TIMELINE_SPAN_CAPACITY];
 	uint32_t iPreparedStyleHash;
+	xui_font pPreparedFont;
+	xui_font pRulerWidthFont;
+	uint32_t iRulerWidthDpiGeneration;
+	xui_timeline_ruler_width_t arrRulerWidths[XUI_TIMELINE_RULER_WIDTH_CACHE];
 	int bPaintStylePrepared;
 	xui_timeline_selection_t arrSelection[XUI_TIMELINE_SELECTION_CAPACITY];
 	xui_timeline_selection_t arrDragBaseSelection[XUI_TIMELINE_SELECTION_CAPACITY];
@@ -142,7 +152,31 @@ typedef struct xui_timeline_view_data_t {
 typedef struct xui_timeline_paint_t {
     xui_timeline_view_colors_t tColors;
     uint32_t iLayerAccentColor;
+    xui_font pFont;
 } xui_timeline_paint_t;
+
+static xui_font __xuiTimeLineResolveFont(xui_widget pWidget, xui_font pOverride)
+{
+	xui_style_property_t tProperty = {.iSize = sizeof(tProperty)};
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	if ( xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty) == XUI_OK &&
+	     tProperty.tValue.iType == XUI_STYLE_VALUE_STRING && tProperty.tValue.sText != NULL ) {
+		xui_font pFont = xuiFindFont(pContext, tProperty.tValue.sText);
+		if ( pFont != NULL ) return pFont;
+	}
+	return pOverride != NULL ? pOverride : xuiGetDefaultFont(pContext);
+}
+
+static int __xuiTimeLineSyncMenuFonts(xui_timeline_view_data_t* pData, xui_font pFont)
+{
+	xui_font pOldFont = xuiMenuGetFont(pData->pLayerMenu);
+	int iRet = pData->pLayerMenu != NULL ? xuiMenuSetFont(pData->pLayerMenu, pFont) : XUI_OK;
+	if ( iRet == XUI_OK && pData->pFrameMenu != NULL ) {
+		iRet = xuiMenuSetFont(pData->pFrameMenu, pFont);
+		if ( iRet != XUI_OK && pData->pLayerMenu != NULL ) (void)xuiMenuSetFont(pData->pLayerMenu, pOldFont);
+	}
+	return iRet;
+}
 
 static void __xuiTimeLineStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
 {
@@ -156,6 +190,7 @@ static void __xuiTimeLineStyleColor(xui_widget pWidget, const char* sName, uint3
 static void __xuiTimeLineResolvePaint(xui_widget pWidget, const xui_timeline_view_data_t* pData, xui_timeline_paint_t* pPaint)
 {
     pPaint->tColors = pData->tColors;
+    pPaint->pFont = __xuiTimeLineResolveFont(pWidget, pData->pFont);
     pPaint->iLayerAccentColor = XUI_COLOR_RGBA(74, 144, 226, 255);
     __xuiTimeLineStyleColor(pWidget, "timelineview.background.color", &pPaint->tColors.iBackgroundColor);
     __xuiTimeLineStyleColor(pWidget, "timelineview.corner.color", &pPaint->tColors.iCornerColor);
@@ -225,6 +260,12 @@ static void __xuiTimeLineRegisterStyleProperties(xui_context pContext, xui_widge
     };
     xui_style_property_info_t tInfo;
     size_t i;
+    if ( xuiStyleFindProperty(pContext, "font.name") == 0 ) {
+        tInfo = (xui_style_property_info_t){.iSize = sizeof(tInfo), .sName = "font.name",
+            .iValueType = XUI_STYLE_VALUE_STRING, .iFlags = XUI_STYLE_PROPERTY_INHERITED,
+            .iDirtyFlags = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER};
+        (void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
+    }
     for ( i = 0; i < sizeof(arrKeys) / sizeof(arrKeys[0]); i++ ) {
         if ( xuiStyleFindProperty(pContext, arrKeys[i]) != 0 ) continue;
         memset(&tInfo, 0, sizeof(tInfo));
@@ -1364,7 +1405,7 @@ static int __xuiTimeLineRenderLayers(xui_widget pWidget, xui_draw_context pDraw,
 		iRet = __xuiTimeLineDrawFill(pProxy, pDraw, (xui_rect_t){tRow.fX, tRow.fY, 3.0f, tRow.fH}, pData->arrLayerCustomColor[i] ? pData->arrLayers[i].iColor : pPaint->iLayerAccentColor);
 		if ( iRet != XUI_OK ) return iRet;
 		tText = xuiInternalSnapRect((xui_rect_t){tRow.fX + 10.0f, tRow.fY, __xuiTimeLineMax(0.0f, __xuiTimeLineLayerTextRight(pData) - 10.0f), tRow.fH});
-		iRet = __xuiTimeLineDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=pData->arrLayers[i].sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, !xuiWidgetGetEffectiveEnabled(pWidget) ? pPaint->tColors.iDisabledColor : (((iState & XUI_TIMELINE_STATE_HIDDEN) != 0) ? pPaint->tColors.iMutedTextColor : pPaint->tColors.iTextColor), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = __xuiTimeLineDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pPaint->pFont, .sText=pData->arrLayers[i].sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, !xuiWidgetGetEffectiveEnabled(pWidget) ? pPaint->tColors.iDisabledColor : (((iState & XUI_TIMELINE_STATE_HIDDEN) != 0) ? pPaint->tColors.iMutedTextColor : pPaint->tColors.iTextColor), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( pData->bShowLockFeature ) {
 			tIcon = __xuiTimeLineLayerIconRect(pData, XUI_TIMELINE_HIT_LAYER_LOCK, tRow.fY, tRow.fH);
@@ -1381,6 +1422,21 @@ static int __xuiTimeLineRenderLayers(xui_widget pWidget, xui_draw_context pDraw,
 	}
 	iRet = __xuiTimeLineDrawLine(pProxy, pDraw, tLayerRect.fX + tLayerRect.fW - 0.5f, tLayerRect.fY, tLayerRect.fX + tLayerRect.fW - 0.5f, tLayerRect.fY + tLayerRect.fH, 1.0f, pPaint->tColors.iBorderColor);
 	return iRet;
+}
+
+static float __xuiTimeLineMeasureRulerLabel(xui_timeline_view_data_t* pData, xui_proxy pProxy,
+	const xui_text_item_t* pItem, int iLabel, int64_t iLabelStep)
+{
+	xui_timeline_ruler_width_t* pWidth = &pData->arrRulerWidths[((iLabel - 1) / iLabelStep) % XUI_TIMELINE_RULER_WIDTH_CACHE];
+	xui_vec2_t tSize;
+	if ( pWidth->iLabel == iLabel ) return pWidth->fWidth;
+	if ( pItem->pFont != NULL && pProxy->textMeasure != NULL &&
+	     pProxy->textMeasure(pProxy, pItem, &tSize) == XUI_OK && isfinite(tSize.fX) && tSize.fX >= 0.0f ) {
+		pWidth->iLabel = iLabel;
+		pWidth->fWidth = tSize.fX;
+		return tSize.fX;
+	}
+	return 0.0f;
 }
 
 static int __xuiTimeLineRenderRuler(xui_widget pWidget, xui_draw_context pDraw, xui_timeline_view_data_t* pData, xui_proxy pProxy, const xui_timeline_paint_t* pPaint)
@@ -1401,6 +1457,11 @@ static int __xuiTimeLineRenderRuler(xui_widget pWidget, xui_draw_context pDraw, 
 	int bHandled;
 	char sText[32];
 	pContext = xuiWidgetGetContext(pWidget);
+	if ( pData->pRulerWidthFont != pPaint->pFont || pData->iRulerWidthDpiGeneration != pContext->iDpiGeneration ) {
+		memset(pData->arrRulerWidths, 0, sizeof(pData->arrRulerWidths));
+		pData->pRulerWidthFont = pPaint->pFont;
+		pData->iRulerWidthDpiGeneration = pContext->iDpiGeneration;
+	}
 	tRuler = __xuiTimeLineRulerRect(pWidget, pData);
 	__xuiTimeLineScrollOffset(pData, &fOffsetX, NULL);
 	iRet = __xuiTimeLineDrawFill(pProxy, pDraw, tRuler, pPaint->tColors.iRulerColor);
@@ -1433,7 +1494,17 @@ static int __xuiTimeLineRenderRuler(xui_widget pWidget, xui_draw_context pDraw, 
 				if ( bHandled ) continue;
 			}
 			snprintf(sText, sizeof(sText), "%d", (int)iFrame + 1);
-			iRet = __xuiTimeLineDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTick, pPaint->tColors.iMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			xui_text_item_t tItem = {.iSize = sizeof(tItem), .pFont = pPaint->pFont, .sText = sText,
+				.iTextSize = -1, .iFlags = XUI_TEXT_SHAPE_DEFAULT};
+			float fRoom = __xuiTimeLineMin((float)((double)iLabelStep * pData->fFrameWidth),
+				tRuler.fX + tRuler.fW - tTick.fX);
+			/* Use the spare width before the next label without moving ticks or custom renderers. */
+			if ( fRoom > tTick.fW ) {
+				float fWidth = __xuiTimeLineMeasureRulerLabel(pData, pProxy, &tItem, (int)iFrame + 1, iLabelStep);
+				if ( fWidth > tTick.fW ) tTick.fW = __xuiTimeLineMin(fRoom, ceilf(fWidth));
+			}
+			iRet = __xuiTimeLineDrawText(pProxy, pDraw, &tItem, tTick, pPaint->tColors.iMutedTextColor,
+				XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		iRet = __xuiTimeLineDrawLine(pProxy, pDraw, fX, tRuler.fY + tRuler.fH - (bStrong ? 9.0f : 5.0f), fX, tRuler.fY + tRuler.fH, 1.0f, bStrong ? pPaint->tColors.iGridStrongColor : pPaint->tColors.iGridColor);
@@ -1487,13 +1558,24 @@ static int __xuiTimeLinePreparePaint(xui_widget pWidget)
 {
 	xui_timeline_view_data_t* pData = __xuiTimeLineViewGetData(pWidget);
 	xui_timeline_paint_t tResolved;
+	xui_font pFont;
+	uint32_t iStyleHash;
+	int bStyleChanged;
 	int iRet;
 	if ( pData == NULL || pData->pFrame == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->bPaintStylePrepared && pData->iPreparedStyleHash == xuiWidgetGetStyleHash(pWidget) ) return XUI_OK;
-	__xuiTimeLineResolvePaint(pWidget, pData, &tResolved);
-	iRet = xuiScrollFrameSetColors(pData->pFrame, tResolved.tColors.iTrackColor, tResolved.tColors.iThumbColor, tResolved.tColors.iScrollbarHoverColor, tResolved.tColors.iScrollbarActiveColor, tResolved.tColors.iScrollbarFocusColor, tResolved.tColors.iScrollbarDisabledColor);
+	pFont = __xuiTimeLineResolveFont(pWidget, pData->pFont);
+	iStyleHash = xuiWidgetGetStyleHash(pWidget);
+	bStyleChanged = !pData->bPaintStylePrepared || pData->iPreparedStyleHash != iStyleHash;
+	if ( !bStyleChanged && pData->pPreparedFont == pFont ) return XUI_OK;
+	if ( bStyleChanged ) {
+		__xuiTimeLineResolvePaint(pWidget, pData, &tResolved);
+		iRet = xuiScrollFrameSetColors(pData->pFrame, tResolved.tColors.iTrackColor, tResolved.tColors.iThumbColor, tResolved.tColors.iScrollbarHoverColor, tResolved.tColors.iScrollbarActiveColor, tResolved.tColors.iScrollbarFocusColor, tResolved.tColors.iScrollbarDisabledColor);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	iRet = __xuiTimeLineSyncMenuFonts(pData, pFont);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iPreparedStyleHash = xuiWidgetGetStyleHash(pWidget);
+	pData->pPreparedFont = pFont;
+	pData->iPreparedStyleHash = iStyleHash;
 	pData->bPaintStylePrepared = 1;
 	return xuiWidgetInvalidate(pData->pViewport, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
@@ -1670,7 +1752,7 @@ static int __xuiTimeLineViewportRender(xui_widget pViewport, xui_draw_context pD
 		}
 		iRet = __xuiTimeLineDrawRectFill(pProxy, pDraw, tSpan, (pData->arrSpanCustomColor[i] && pSpan->iColor != 0) ? pSpan->iColor : pPaint->tColors.iSpanColor);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiTimeLineDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=pSpan->sLabel, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tSpan.fX + 6.0f, tSpan.fY, __xuiTimeLineMax(0.0f, tSpan.fW - 12.0f), tSpan.fH}, pPaint->tColors.iSpanTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = __xuiTimeLineDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pPaint->pFont, .sText=pSpan->sLabel, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tSpan.fX + 6.0f, tSpan.fY, __xuiTimeLineMax(0.0f, tSpan.fW - 12.0f), tSpan.fH}, pPaint->tColors.iSpanTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	for ( i = 0; i < pData->iSelectionCount; i++ ) {
@@ -2235,6 +2317,8 @@ static int __xuiTimeLineOpenContextMenuAt(xui_widget pWidget, xui_timeline_view_
 	pMenu = __xuiTimeLineMenuForHit(pData, pHit);
 	(void)__xuiTimeLineCloseMenus(pData);
 	if ( pMenu == NULL ) return XUI_OK;
+	iRet = __xuiTimeLineSyncMenuFonts(pData, __xuiTimeLineResolveFont(pWidget, pData->pFont));
+	if ( iRet != XUI_OK ) return iRet;
 	pData->tContextHit = tHit;
 	if ( pMenu == pData->pLayerMenu ) {
 		iRet = __xuiTimeLineBuildLayerMenu(pWidget, pData, pHit);
@@ -2836,7 +2920,7 @@ static int __xuiTimeLineInitMenus(xui_widget pWidget, xui_timeline_view_data_t* 
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.pOwner = pWidget;
-	tDesc.pFont = pData->pFont;
+	tDesc.pFont = __xuiTimeLineResolveFont(pWidget, pData->pFont);
 	iRet = xuiInternalMenuCreatePart(pWidget,&pData->pLayerMenu,&tDesc);
 	if ( iRet == XUI_OK ) iRet = xuiMenuSetSelect(pData->pLayerMenu, __xuiTimeLineMenuSelect, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiInternalMenuCreatePart(pWidget,&pData->pFrameMenu,&tDesc);
@@ -2879,7 +2963,6 @@ static int __xuiTimeLineInit(xui_widget pWidget, void* pTypeData, const void* pC
 	if ( (pWidget == NULL) || (pData == NULL) || !__xuiTimeLineDescValid(pDesc) ) return XUI_ERROR_INVALID_ARGUMENT;
 	__xuiTimeLineDefaults(pData);
 	__xuiTimeLineApplyDesc(pData, pDesc);
-	if ( pData->pFont == NULL ) pData->pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	(void)xuiWidgetSetLayoutType(pWidget, XUI_LAYOUT_OVERLAY);
 	(void)xuiWidgetSetFlowMode(pWidget, XUI_FLOW_ABSOLUTE);
 	(void)xuiWidgetSetOverflow(pWidget, XUI_OVERFLOW_CLIP);
@@ -2974,6 +3057,7 @@ XUI_API xui_widget_type xuiTimeLineViewGetType(xui_context pContext)
 	pType->onDestroyPrepare = __xuiTimeLineDestroyPrepare;
 	    static const size_t fontOffsets[]={offsetof(xui_timeline_view_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     return pType;
 }
 
@@ -3062,22 +3146,14 @@ XUI_API int xuiTimeLineViewClear(xui_widget pWidget)
 XUI_API int xuiTimeLineViewSetFont(xui_widget pWidget, xui_font pFont)
 {
 	xui_timeline_view_data_t* pData = __xuiTimeLineViewGetData(pWidget);
-	xui_font pOldFont;
-	xui_font pNewFont;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pOldFont = pData->pFont;
-	pNewFont = (pFont != NULL) ? pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	if ( pNewFont == pOldFont ) return XUI_OK;
+	if ( pFont == pData->pFont ) return XUI_OK;
     xui_font_slot_update_t fontUpdate={0};
-    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pNewFont,pWidget->bTypeInitialized!=0,true,&fontUpdate);
+    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,true,&fontUpdate);
     if(fontStatus!=XUI_OK)return fontStatus;
     fontUpdate.widget=pWidget;
-	iRet = (pData->pLayerMenu != NULL) ? xuiMenuSetFont(pData->pLayerMenu, pNewFont) : XUI_OK;
-	if ( iRet == XUI_OK && pData->pFrameMenu != NULL ) {
-		iRet = xuiMenuSetFont(pData->pFrameMenu, pNewFont);
-		if ( iRet != XUI_OK && pData->pLayerMenu != NULL ) (void)xuiMenuSetFont(pData->pLayerMenu, pOldFont);
-	}
+	iRet = __xuiTimeLineSyncMenuFonts(pData, __xuiTimeLineResolveFont(pWidget, pFont));
 	if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
 	fontStatus=xuiInternalFontSlotPublish(&fontUpdate);
     if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
@@ -3087,7 +3163,7 @@ XUI_API int xuiTimeLineViewSetFont(xui_widget pWidget, xui_font pFont)
 XUI_API xui_font xuiTimeLineViewGetFont(xui_widget pWidget)
 {
 	xui_timeline_view_data_t* pData = __xuiTimeLineViewGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	return pData == NULL ? NULL : (pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget)));
 }
 
 XUI_API int xuiTimeLineViewSetFrameCount(xui_widget pWidget, int iFrameCount)
