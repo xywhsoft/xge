@@ -29,6 +29,7 @@ enum { MAKE_CLIPPED_PAGERS=WM_APP+80, CLIP_PAGERS };
 enum { MAKE_ACCORDION=WM_APP+90, MUTATE_ACCORDION, ACCORDION_EXPANDED_INDEX };
 enum { MAKE_INVENTORY=WM_APP+100, INVENTORY_SELECTION_STATE };
 enum { MAKE_BUTTON=WM_APP+110, BUTTON_SELECTABLE, BUTTON_ENABLED, BUTTON_CLICKS, DESTROY_BUTTON };
+enum { MAKE_BREADCRUMB=WM_APP+120, CLIP_BREADCRUMB, BREADCRUMB_CLICKS, DESTROY_BREADCRUMB };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
 enum { PROGRESS_REFRESH_LOADING, PROGRESS_REFRESH_EQUIVALENT, PROGRESS_REFRESH_HIDDEN_EDIT,
     PROGRESS_REFRESH_DETERMINATE };
@@ -48,7 +49,8 @@ typedef struct probe_data {
     xui_widget pager_clips[2];
     int pager_item_x[2], pager_item_width[2];
     xui_widget accordion;
-    xui_widget inventory, inventory_focus, button;
+    xui_widget inventory, inventory_focus, button, breadcrumb;
+    int breadcrumb_clicks;
 } probe_data;
 static const char markdown[]="# \xe6\xa0\x87\xe9\xa2\x98\n\n- [ ] todo\n\n[go](https://example.invalid)\n\n| A | B |\n| - | - |\n| x | y |\n";
 typedef struct role_probe { const char* name; int role; int control_type; } role_probe;
@@ -313,6 +315,13 @@ static void native_nested_scroll_changed(xui_widget widget,float x,float y,void*
         }
     }
 }
+static void breadcrumb_click(xui_widget widget,int index,int value,void* user)
+{
+    probe_data* data=user;
+    CHECK(widget==data->breadcrumb && index==0 && value==42);
+    ++data->breadcrumb_clicks;
+}
+
 static void make_radios(probe_data* data)
 {
     xui_radio_desc_t desc={0};
@@ -668,6 +677,21 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
     case GET_CALLBACKS: CHECK(xuiUpdate(data->context,0)==XUI_OK); return data->callbacks;
     case DESTROY_EDITOR: xuiWidgetDestroy(data->editor); data->editor=NULL; return 0;
     case RECREATE_EDITOR: make_editor(data); return 0;
+    case MAKE_BREADCRUMB: {
+        const xui_breadcrumb_item_t items[]={{"Native parent folder",1,42},{"Native current folder",0,43}};
+        const xui_breadcrumb_desc_t desc={.iSize=sizeof(desc),.pItems=items,.iItemCount=2,.fPaddingX=8};
+        CHECK(xuiBreadcrumbCreate(data->context,&data->breadcrumb,&desc)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(data->breadcrumb,"Native breadcrumb")==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->radio_root,data->breadcrumb)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->breadcrumb,(xui_rect_t){310,380,300,38})==XUI_OK);
+        CHECK(xuiBreadcrumbSetClick(data->breadcrumb,breadcrumb_click,data)==XUI_OK);
+        return xuiLayout(data->context);
+    }
+    case CLIP_BREADCRUMB:
+        CHECK(xuiWidgetSetRect(data->breadcrumb,(xui_rect_t){310,380,wp==1 ? 1 : wp==2 ? 46 : 300,38})==XUI_OK);
+        return xuiLayout(data->context);
+    case BREADCRUMB_CLICKS: return data->breadcrumb_clicks;
+    case DESTROY_BREADCRUMB: return xuiWidgetDestroyChecked(data->breadcrumb);
     case DESTROY_CONTEXT: xuiDestroy(data->context); data->context=NULL; data->editor=NULL; return 0;
     default: break;
     }
@@ -1032,6 +1056,46 @@ static void inventory_selection_cases(IUIAutomation* client,IUIAutomationElement
     CHECK(SendMessageW(window,INVENTORY_SELECTION_STATE,0,0)==1);
     IUIAutomationSelectionItemPattern_Release(selection);
     IUIAutomationElement_Release(item);IUIAutomationElement_Release(grid);
+}
+
+static void breadcrumb_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    IUIAutomationElement *root,*link,*text;
+    IUIAutomationInvokePattern* invoke=NULL;
+    VARIANT available;
+    BSTR name=NULL;
+    CONTROLTYPEID type;
+    RECT bounds, full;
+    BOOL offscreen;
+    CHECK(SendMessageW(window,MAKE_BREADCRUMB,0,0)==XUI_OK);
+    root=by_name(client,host,L"Native breadcrumb");
+    link=by_name(client,root,L"Native parent folder");
+    text=by_name(client,root,L"Native current folder");
+    HR(IUIAutomationElement_get_CurrentControlType(link,&type));CHECK(type==UIA_HyperlinkControlTypeId);
+    HR(IUIAutomationElement_get_CurrentControlType(text,&type));CHECK(type==UIA_TextControlTypeId);
+    VariantInit(&available);
+    HR(IUIAutomationElement_GetCurrentPropertyValue(text,UIA_IsInvokePatternAvailablePropertyId,&available));
+    CHECK(available.vt==VT_BOOL && available.boolVal==VARIANT_FALSE);
+    VariantClear(&available);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(link,&full));CHECK(full.right>full.left);
+    HR(IUIAutomationElement_GetCurrentPattern(link,UIA_InvokePatternId,(IUnknown**)&invoke));CHECK(invoke);
+    HR(IUIAutomationInvokePattern_Invoke(invoke));CHECK(SendMessageW(window,BREADCRUMB_CLICKS,0,0)==1);
+
+    CHECK(SendMessageW(window,CLIP_BREADCRUMB,2,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(link,&bounds));
+    CHECK(bounds.left==full.left && bounds.right>bounds.left && bounds.right<full.right);
+    CHECK(SendMessageW(window,CLIP_BREADCRUMB,1,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentIsOffscreen(link,&offscreen));CHECK(offscreen);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(link,&bounds));CHECK(bounds.right==bounds.left);
+    CHECK(FAILED(IUIAutomationInvokePattern_Invoke(invoke)) && SendMessageW(window,BREADCRUMB_CLICKS,0,0)==1);
+    CHECK(SendMessageW(window,CLIP_BREADCRUMB,0,0)==XUI_OK);
+    HR(IUIAutomationInvokePattern_Invoke(invoke));CHECK(SendMessageW(window,BREADCRUMB_CLICKS,0,0)==2);
+    CHECK(SendMessageW(window,DESTROY_BREADCRUMB,0,0)==XUI_OK);
+    CHECK(IUIAutomationElement_get_CurrentName(link,&name)==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    SysFreeString(name);
+    IUIAutomationInvokePattern_Release(invoke);
+    IUIAutomationElement_Release(text);IUIAutomationElement_Release(link);IUIAutomationElement_Release(root);
+    puts("Actual UIA breadcrumb: link Invoke, read-only text, clipping and stale provider passed");
 }
 
 static void scroll_percents(IUIAutomationScrollPattern* pattern,double x,double y)
@@ -1716,6 +1780,7 @@ static DWORD WINAPI client_thread(void* user)
     clipped_pager_cases(client,host,data->window);
     accordion_identity_cases(client,host,data->window);
     inventory_selection_cases(client,host,data->window);
+    breadcrumb_cases(client,host,data->window);
     CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
     stale=IUIAutomationElement_get_CurrentName(document,&text); CHECK(stale==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE); if(text)SysFreeString(text);
     puts("Actual UIA: user callback retained; destroyed widget/context unavailable; recreation has a new identity passed"); fflush(stdout);
