@@ -50,12 +50,12 @@
 | `SCROLLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#滑块捕获与原生键盘重复) | `scrollbar`, `scroll_frame`, `scroll_pixel`, `native_accessibility` |
 | `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `scroll_frame`, `scroll_pixel`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `SCROLL_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `scroll_view`, `scroll_pixel`, `focus_visibility`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
-| `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第十二批集合裁剪与编辑文件对话框专项) | `list_view`, `list_virtual`, `run_list_view_audit.ps1` |
-| `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十四批表格编辑树节点展开与滚动同步) | `tree_view` (含展开定位回归), `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
-| `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十二批查找排版数值步进表格与通知) | `table_view`, `table_view_index`, `table_view_pixel`, `table_provider_lifetime`, `default_font_controls` |
+| `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `list_view` (含 `--keyboard-audit`), `list_virtual`, `list_virtual_owned`, `native_accessibility` (含 `--list-focus`), `run_list_view_audit.ps1` |
+| `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `tree_view` (含展开定位和装饰区命中回归), `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
+| `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `table_view` (含分数行高滚入回归), `table_view_index`, `table_view_pixel`, `table_provider_lifetime`, `default_font_controls` |
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `table_grid`, `grid_focus`, `default_font_controls` |
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `property_grid`, `grid_focus`, `default_font_controls` |
-| `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `message_list`, `message_list_audit`, `message_list_interaction`, `message_document`, `default_font_controls` |
+| `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `message_list` (含辅助标题鼠标回归), `message_list_audit`, `message_list_interaction`, `message_document`, `default_font_controls` |
 | `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `timeline_view` (含 `--audit`), `timeline_values`, `default_font_controls`, `selection_navigation` |
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menu`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
