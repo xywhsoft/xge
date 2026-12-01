@@ -2019,6 +2019,32 @@ XUI_API int xuiPopupSetContentSize(xui_widget pWidget, float fWidth, float fHeig
 	return iRet;
 }
 
+/* Layout callbacks run inside arrangement. Apply queued geometry in the popup pass. */
+int xuiInternalPopupRequestLayout(xui_widget pWidget, const xui_rect_t* pAnchor,
+	const xui_vec2_t* pContentSize)
+{
+	xui_popup_data_t* pData = __xuiPopupGetData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pAnchor != NULL && (!__xuiPopupFloatValid(pAnchor->fX) || !__xuiPopupFloatValid(pAnchor->fY) ||
+	     !__xuiPopupFloatValid(pAnchor->fW) || !__xuiPopupFloatValid(pAnchor->fH) ||
+	     pAnchor->fW < 0 || pAnchor->fH < 0) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pContentSize != NULL && (!__xuiPopupFloatValid(pContentSize->fX) ||
+	     !__xuiPopupFloatValid(pContentSize->fY) || pContentSize->fX < 0 || pContentSize->fY < 0) )
+		return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pAnchor != NULL && (!pData->bAnchorRectSet || !__xuiPopupRectSame(pData->tAnchorRect, *pAnchor)) ) {
+		pData->tAnchorRect = *pAnchor;
+		pData->bAnchorRectSet = 1;
+		pData->bPlacementValid = 0;
+	}
+	if ( pContentSize != NULL && (pData->fContentWidth != pContentSize->fX ||
+	     pData->fContentHeight != pContentSize->fY) ) {
+		pData->fContentWidth = pContentSize->fX;
+		pData->fContentHeight = pContentSize->fY;
+		pData->bPlacementValid = 0;
+	}
+	return XUI_OK;
+}
+
 int xuiInternalPopupSetSizing(xui_widget pWidget, float fContentWidth,
 	float fContentHeight, float fMaxWidth, float fMaxHeight)
 {

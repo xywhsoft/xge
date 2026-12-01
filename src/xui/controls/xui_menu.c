@@ -58,7 +58,9 @@ typedef struct xui_menu_data_t {
 	int bLastPointer;
 	int bAimActive;
 	int bMeasureDirty;
+	int bPopupSizeDirty;
 	uint32_t iMeasureDpiGeneration;
+	xui_font pMeasuredFont;
 } xui_menu_data_t;
 
 static xui_menu_data_t* __xuiMenuGetData(xui_widget pWidget);
@@ -499,9 +501,9 @@ static int __xuiMenuMeasureData(xui_widget pWidget, xui_menu_data_t* pData)
 	}
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( !xuiInternalContextIsValid(pContext) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( !pData->bMeasureDirty &&
-	     pData->iMeasureDpiGeneration == pContext->iDpiGeneration ) return XUI_OK;
 	pFont = __xuiMenuResolveFont(pWidget, pData);
+	if ( !pData->bMeasureDirty && pData->pMeasuredFont == pFont &&
+	     pData->iMeasureDpiGeneration == pContext->iDpiGeneration ) return XUI_OK;
 	fTextW = 0.0f;
 	fShortcutW = 0.0f;
 	fHeight = pData->tMetrics.fPaddingY * 2.0f;
@@ -536,8 +538,11 @@ static int __xuiMenuMeasureData(xui_widget pWidget, xui_menu_data_t* pData)
 	if ( fWidth < (double)pData->tMetrics.fMinWidth ) fWidth = pData->tMetrics.fMinWidth;
 	if ( fWidth > (double)XUI_LAYOUT_UNBOUNDED ||
 	     fHeight > (double)XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
-	pData->fContentW = (float)xuiInternalSnapSize((float)fWidth);
-	pData->fContentH = (float)xuiInternalSnapSize((float)fHeight);
+	fWidth = xuiInternalSnapSize((float)fWidth);
+	fHeight = xuiInternalSnapSize((float)fHeight);
+	if ( pData->fContentW != fWidth || pData->fContentH != fHeight ) pData->bPopupSizeDirty = 1;
+	pData->fContentW = (float)fWidth;
+	pData->fContentH = (float)fHeight;
 	fHeight = pData->tMetrics.fPaddingY;
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		fItemH = (pData->arrItems[i].iType == XUI_MENU_ITEM_SEPARATOR) ?
@@ -556,6 +561,7 @@ static int __xuiMenuMeasureData(xui_widget pWidget, xui_menu_data_t* pData)
 		memset(&pData->arrItemRect[i], 0, sizeof(pData->arrItemRect[i]));
 	}
 	pData->bMeasureDirty = 0;
+	pData->pMeasuredFont = pFont;
 	pData->iMeasureDpiGeneration = pContext->iDpiGeneration;
 	return XUI_OK;
 }
@@ -1061,6 +1067,7 @@ static int __xuiMenuSyncOpenSubmenuPlacement(xui_widget pWidget, xui_menu_data_t
 {
 	xui_menu_data_t* pSubData;
 	xui_widget pSubmenu;
+	xui_rect_t tAnchor;
 	int iIndex;
 	int iRet;
 
@@ -1079,18 +1086,28 @@ static int __xuiMenuSyncOpenSubmenuPlacement(xui_widget pWidget, xui_menu_data_t
 	}
 	iRet = __xuiMenuMeasureData(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
-	return xuiPopupSetAnchorRect(pSubData->pPopup,
-		__xuiMenuSubmenuAnchorRect(pWidget, pData, iIndex));
+	tAnchor = __xuiMenuSubmenuAnchorRect(pWidget, pData, iIndex);
+	return xuiInternalPopupRequestLayout(pSubData->pPopup, &tAnchor, NULL);
 }
 
 static int __xuiMenuLayoutComplete(xui_widget pWidget, xui_rect_t tContentRect, void* pUser)
 {
-	xui_menu_data_t* pData;
-
+	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
+	int iRet;
 	(void)tContentRect;
 	(void)pUser;
-	pData = __xuiMenuGetData(pWidget);
-	return (pData != NULL) ? __xuiMenuSyncOpenSubmenuPlacement(pWidget, pData) : XUI_OK;
+	if ( pData == NULL || pData->pPopup == NULL || !xuiPopupIsOpen(pData->pPopup) ) return XUI_OK;
+	iRet = __xuiMenuMeasureData(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
+	/* Queries can refresh item measurements before layout applies the new popup size. */
+	if ( pData->bPopupSizeDirty ) {
+		xui_vec2_t tSize = {pData->fContentW, pData->fContentH};
+		iRet = xuiWidgetSetRect(pWidget, (xui_rect_t){0, 0, pData->fContentW, pData->fContentH});
+		if ( iRet == XUI_OK ) iRet = xuiInternalPopupRequestLayout(pData->pPopup, NULL, &tSize);
+		if ( iRet != XUI_OK ) return iRet;
+		pData->bPopupSizeDirty = 0;
+	}
+	return __xuiMenuSyncOpenSubmenuPlacement(pWidget, pData);
 }
 
 static xui_widget __xuiMenuResolveSelect(xui_widget pWidget, xui_menu_select_proc* pOnSelect, void** ppUser, const void** ppSlot)
@@ -1851,7 +1868,7 @@ static int __xuiMenuInit(xui_widget pWidget, void* pTypeData, const void* pCreat
 	pData = (xui_menu_data_t*)pTypeData;
 	__xuiMenuDefaultMetrics(&pData->tMetrics);
 	__xuiMenuDefaultColors(&pData->tColors);
-	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+	pData->pFont = pDesc != NULL ? pDesc->pFont : NULL;
 	pData->iHover = -1;
 	pData->iPressed = -1;
 	pData->iPendingSubmenu = -1;
@@ -2073,7 +2090,9 @@ static int __xuiMenuApplyPopupSize(xui_widget pWidget, xui_menu_data_t* pData)
 		iRet = __xuiMenuApplyPopupColors(pData, &tColors);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK ) pData->bPopupSizeDirty = 0;
+	return iRet;
 }
 
 XUI_API xui_widget_type xuiMenuGetType(xui_context pContext)
@@ -2113,6 +2132,7 @@ XUI_API xui_widget_type xuiMenuGetType(xui_context pContext)
 	pType->onPreparePaint = __xuiMenuPreparePaint;
 	    static const size_t fontOffsets[]={offsetof(xui_menu_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     return pType;
 }
 
@@ -2503,6 +2523,12 @@ XUI_API int xuiMenuSetFont(xui_widget pWidget, xui_font pFont)
 }
 
 XUI_API xui_font xuiMenuGetFont(xui_widget pWidget)
+{
+	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
+	return pData != NULL ? __xuiMenuResolveFont(pWidget, pData) : NULL;
+}
+
+xui_font xuiInternalMenuGetFontOverride(xui_widget pWidget)
 {
 	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
 	return (pData != NULL) ? pData->pFont : NULL;

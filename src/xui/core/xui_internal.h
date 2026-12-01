@@ -61,6 +61,7 @@ int xuiInternalLabelCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_
 xui_font xuiInternalLabelGetFontOverride(xui_widget pWidget);
 int xuiInternalImageCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_image_desc_t* pDesc);
 int xuiInternalMenuCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_menu_desc_t* pDesc);
+xui_font xuiInternalMenuGetFontOverride(xui_widget pWidget);
 int xuiInternalWindowCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_window_desc_t* pDesc);
 int xuiInternalCheckBoxCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_checkbox_desc_t* pDesc);
 
@@ -1184,6 +1185,8 @@ int xuiInternalPopupPrepareOwnerPress(xui_context pContext,
 	xui_widget pTarget, float fX, float fY);
 int xuiInternalPopupSetSizing(xui_widget pWidget, float fContentWidth,
 	float fContentHeight, float fMaxWidth, float fMaxHeight);
+int xuiInternalPopupRequestLayout(xui_widget pWidget, const xui_rect_t* pAnchor,
+	const xui_vec2_t* pContentSize);
 #endif
 #if XUI_ENABLE_MENU
 int xuiInternalMenuIsLive(xui_context pContext, xui_widget pWidget);

@@ -366,8 +366,8 @@ static xui_font __xuiDockResolveFont(xui_widget pWidget, xui_font pOverride)
 
 static int __xuiDockSyncMenuFonts(xui_dock_panel_data_t* pData, xui_font pFont, int bForce)
 {
-	xui_font pOptionFont = xuiMenuGetFont(pData->pOptionMenu);
-	xui_font pOverflowFont = xuiMenuGetFont(pData->pOverflowMenu);
+	xui_font pOptionFont = xuiInternalMenuGetFontOverride(pData->pOptionMenu);
+	xui_font pOverflowFont = xuiInternalMenuGetFontOverride(pData->pOverflowMenu);
 	int bOption;
 	int bOverflow;
 	int iRet;

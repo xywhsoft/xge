@@ -169,7 +169,7 @@ static xui_font __xuiTimeLineResolveFont(xui_widget pWidget, xui_font pOverride)
 
 static int __xuiTimeLineSyncMenuFonts(xui_timeline_view_data_t* pData, xui_font pFont)
 {
-	xui_font pOldFont = xuiMenuGetFont(pData->pLayerMenu);
+	xui_font pOldFont = xuiInternalMenuGetFontOverride(pData->pLayerMenu);
 	int iRet = pData->pLayerMenu != NULL ? xuiMenuSetFont(pData->pLayerMenu, pFont) : XUI_OK;
 	if ( iRet == XUI_OK && pData->pFrameMenu != NULL ) {
 		iRet = xuiMenuSetFont(pData->pFrameMenu, pFont);
