@@ -27,6 +27,9 @@ void xuiInternalNativeAccessibilityTrackWindowState(xui_widget, unsigned before)
 #define XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED 32
 bool xuiInternalAccessibilityQueueScrollChange(xui_widget);
 bool xuiInternalNativeAccessibilityListening(xui_context);
+/* Both values and the live virtual text field ID are already known to the control. */
+void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context, xui_widget, uint64_t,
+    const char* previous, const char* current);
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_checked);
 void xuiInternalNativeAccessibilityTrackProgressValue(xui_widget, const char* text,
     bool has_range, double number);

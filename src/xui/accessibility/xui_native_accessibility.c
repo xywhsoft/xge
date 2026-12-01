@@ -1427,6 +1427,29 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
     }
     SysFreeString(progress_before.text);
 }
+void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context context, xui_widget widget, uint64_t id,
+    const char* previous, const char* current)
+{
+    if (!thread_has_bridge || !uia_listening || !uia_listening()) return;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
+        native_node* node = provider(b, widget, id, 0);
+        if (!node) return;
+        native_addref(node);
+        VARIANT old_value = {.vt = VT_BSTR}, new_value = {.vt = VT_BSTR};
+        old_value.bstrVal = wide(previous);
+        new_value.bstrVal = wide(current);
+        if (new_value.bstrVal) {
+            if (!old_value.bstrVal) old_value.vt = VT_EMPTY;
+            (void)uia_property(&node->simple, UIA_ValueValuePropertyId, old_value, new_value);
+        }
+        VariantClear(&new_value);
+        VariantClear(&old_value);
+        if (native_event_target_alive(node)) (void)uia_event(&node->simple, UIA_Text_TextChangedEventId);
+        native_release(node);
+        return;
+    }
+}
+
 XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widget widget, const xui_accessibility_event_t* event)
 {
     native_bridge* b;

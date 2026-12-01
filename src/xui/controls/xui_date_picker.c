@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_DATE_PICKER
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 
 #include <limits.h>
@@ -1050,6 +1051,12 @@ static int __xuiDatePickerHeaderStop(int iPanel, int iPart)
 static int __xuiDatePickerIsHeaderField(int iPart)
 {
 	return iPart == XUI_DATE_PICKER_PART_YEAR_FIELD || iPart == XUI_DATE_PICKER_PART_MONTH_FIELD;
+}
+
+static uint64_t __xuiDatePickerCommandId(const xui_date_picker_data_t* pData, int iPart, int iPanel)
+{
+	int iCode = __xuiDatePickerIsHeaderField(iPart) ? 12 + (iPart == XUI_DATE_PICKER_PART_MONTH_FIELD) : iPart;
+	return (pData->iDraftRevision << 8) | ((uint64_t)iCode << 4) | ((uint64_t)(iPanel == 1) << 3) | 1u;
 }
 
 static int __xuiDatePickerFocusHeader(xui_date_picker_data_t* pData, int iStop)
@@ -2196,6 +2203,77 @@ static int __xuiDatePickerDraftTimeField(const xui_date_picker_data_t* pData, in
 	return arrTime[iField];
 }
 
+static void __xuiDatePickerTimeFieldText(const xui_date_picker_data_t* pData, int iPanel, int iField, char sText[3])
+{
+	if ( __xuiDatePickerEditingTimeField(pData, iPanel, iField) ) {
+		sText[0] = pData->sEdit[0];
+		sText[1] = sText[0] != '\0' ? pData->sEdit[1] : '\0';
+	} else {
+		int iValue = __xuiDatePickerDraftTimeField(pData, iPanel, iField);
+		sText[0] = (char)('0' + iValue / 10);
+		sText[1] = (char)('0' + iValue % 10);
+	}
+	sText[2] = '\0';
+}
+
+#if defined(_WIN32)
+typedef struct xui_date_picker_time_events_t {
+	struct xui_date_picker_time_events_t* pOuter;
+	xui_widget pOwner;
+	uint64_t iRevision;
+	char arrText[XUI_DATE_PICKER_PANEL_CAPACITY][3][3];
+} xui_date_picker_time_events_t;
+
+static _Thread_local xui_date_picker_time_events_t* g_xuiDatePickerTimeEvents;
+
+static bool __xuiDatePickerTimeEventsBegin(xui_date_picker_time_events_t* pEvents, xui_context pContext,
+	xui_widget pOwner, const xui_date_picker_data_t* pData)
+{
+	if ( pData == NULL || !__xuiDatePickerHasTime(pData->iMode) || pData->iOpenComboKind != XUI_DATE_PICKER_COMBO_NONE ||
+	     !xuiPopupIsOpen(pData->pPopup) || !xuiInternalNativeAccessibilityListening(pContext) ) return false;
+	for ( xui_date_picker_time_events_t* pScan = g_xuiDatePickerTimeEvents; pScan != NULL; pScan = pScan->pOuter ) {
+		if ( pScan->pOwner == pOwner && pScan->iRevision == pData->iDraftRevision ) return false;
+	}
+	pEvents->pOwner = pOwner;
+	pEvents->iRevision = pData->iDraftRevision;
+	pEvents->pOuter = g_xuiDatePickerTimeEvents;
+	g_xuiDatePickerTimeEvents = pEvents;
+	for ( int i = 0; i < __xuiDatePickerPanelCount(pData->iMode); i++ ) {
+		for ( int j = 0; j < (pData->bShowSecond ? 3 : 2); j++ )
+			__xuiDatePickerTimeFieldText(pData, i, j, pEvents->arrText[i][j]);
+	}
+	return true;
+}
+
+static bool __xuiDatePickerTimeEventsCurrent(const xui_date_picker_time_events_t* pEvents, xui_context pContext,
+	xui_widget pPanel, const xui_date_picker_data_t* pData)
+{
+	return __xuiDatePickerAlive(pContext, pEvents->pOwner, pData) && pData->iDraftRevision == pEvents->iRevision &&
+		pData->pPanel == pPanel && xuiWidgetIsAttachedToContext(pPanel) && xuiWidgetGetEffectiveVisible(pPanel) &&
+		xuiPopupIsOpen(pData->pPopup) && pData->iOpenComboKind == XUI_DATE_PICKER_COMBO_NONE;
+}
+
+static void __xuiDatePickerTimeEventsEnd(xui_date_picker_time_events_t* pEvents, xui_context pContext,
+	xui_widget pPanel, const xui_date_picker_data_t* pData, int iResult)
+{
+	g_xuiDatePickerTimeEvents = pEvents->pOuter;
+	if ( iResult < XUI_OK || !__xuiDatePickerTimeEventsCurrent(pEvents, pContext, pPanel, pData) ) return;
+	/* Compare the published draft, including uncommitted text and changes to
+	 * either endpoint after normalization. Only native clients use these IDs. */
+	int iPanels = __xuiDatePickerPanelCount(pData->iMode), iFields = pData->bShowSecond ? 3 : 2;
+	for ( int i = 0; i < iPanels; i++ ) {
+		for ( int j = 0; j < iFields; j++ ) {
+			char sText[3];
+			if ( !__xuiDatePickerTimeEventsCurrent(pEvents, pContext, pPanel, pData) ) return;
+			__xuiDatePickerTimeFieldText(pData, i, j, sText);
+			if ( strcmp(sText, pEvents->arrText[i][j]) == 0 ) continue;
+			xuiInternalNativeAccessibilityNotifyVirtualTextValue(pContext, pPanel,
+				__xuiDatePickerCommandId(pData, XUI_DATE_PICKER_PART_TIME_HOUR + j, i), pEvents->arrText[i][j], sText);
+		}
+	}
+}
+#endif
+
 static void __xuiDatePickerBeginYearEdit(xui_date_picker_data_t* pData, int iPanel)
 {
 	int64 iYear;
@@ -2982,7 +3060,7 @@ static int __xuiDatePickerPanelText(xui_widget pPanel, xui_widget pOwner, xui_da
 	return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 }
 
-static int __xuiDatePickerPanelEvent(xui_widget pPanel, const xui_event_t* pEvent, void* pUser)
+static int __xuiDatePickerPanelEventCore(xui_widget pPanel, const xui_event_t* pEvent, void* pUser)
 {
 	xui_widget pOwner;
 	xui_date_picker_data_t* pData;
@@ -3026,6 +3104,24 @@ static int __xuiDatePickerPanelEvent(xui_widget pPanel, const xui_event_t* pEven
 	default:
 		return XUI_OK;
 	}
+}
+
+static int __xuiDatePickerPanelEvent(xui_widget pPanel, const xui_event_t* pEvent, void* pUser)
+{
+#if defined(_WIN32)
+	if ( pEvent != NULL && (pEvent->iType == XUI_EVENT_POINTER_WHEEL || pEvent->iType == XUI_EVENT_POINTER_UP ||
+	     pEvent->iType == XUI_EVENT_KEY_DOWN || pEvent->iType == XUI_EVENT_TEXT) ) {
+		xui_context pContext = xuiWidgetGetContext(pPanel);
+		xui_date_picker_data_t* pData = __xuiDatePickerGetData((xui_widget)pUser);
+		xui_date_picker_time_events_t tEvents;
+		if ( __xuiDatePickerTimeEventsBegin(&tEvents, pContext, (xui_widget)pUser, pData) ) {
+			int iRet = __xuiDatePickerPanelEventCore(pPanel, pEvent, pUser);
+			__xuiDatePickerTimeEventsEnd(&tEvents, pContext, pPanel, pData, iRet);
+			return iRet;
+		}
+	}
+#endif
+	return __xuiDatePickerPanelEventCore(pPanel, pEvent, pUser);
 }
 
 static int __xuiDatePickerPointerDown(xui_widget pWidget, xui_date_picker_data_t* pData, const xui_event_t* pEvent)
@@ -3362,10 +3458,7 @@ static int __xuiDatePickerAccessibleItem(xui_date_picker_data_t* pData, int iInd
 command:
 	pItem->iPanel = iPanel;
 	/* Low bits 0/1 are outside the day/option ID space. Retire commands with the draft. */
-	iIndex = __xuiDatePickerIsHeaderField(pItem->iPart) ?
-		12 + (pItem->iPart == XUI_DATE_PICKER_PART_MONTH_FIELD) : pItem->iPart;
-	pItem->iId = (pData->iDraftRevision << 8) | ((uint64_t)iIndex << 4) |
-		((uint64_t)(iPanel == 1) << 3) | 1u;
+	pItem->iId = __xuiDatePickerCommandId(pData, pItem->iPart, iPanel);
 	return XUI_OK;
 }
 
@@ -3403,13 +3496,8 @@ static int __xuiDatePickerAccessibleCalendarGet(xui_widget pPanel, int iIndex,
 		};
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_TEXTBOX;
 		pNode->sName = arrNames[__xuiDatePickerIsRange(pData->iMode) ? 1 + tItem.iPanel : 0][tItem.iIndex];
-		if ( __xuiDatePickerEditingTimeField(pData, tItem.iPanel, tItem.iIndex) ) {
-			pNode->sValue = pData->sEdit;
-		} else {
-			snprintf(pData->sAccessibleItem, sizeof(pData->sAccessibleItem), "%02d",
-				__xuiDatePickerDraftTimeField(pData, tItem.iPanel, tItem.iIndex));
-			pNode->sValue = pData->sAccessibleItem;
-		}
+		__xuiDatePickerTimeFieldText(pData, tItem.iPanel, tItem.iIndex, pData->sAccessibleItem);
+		pNode->sValue = pData->sAccessibleItem;
 	} else if ( tItem.iPart == XUI_DATE_PICKER_PART_PREV || tItem.iPart == XUI_DATE_PICKER_PART_NEXT ) {
 		static const char* const arrNames[][2] = {
 			{"Previous month", "Next month"}, {"Previous start month", "Next start month"},
@@ -3507,7 +3595,7 @@ static int __xuiDatePickerAccessibleTimeValue(const void* pPayload, int iField, 
 	return XUI_OK;
 }
 
-static int __xuiDatePickerAccessibleCalendarAction(xui_widget pPanel, uint64_t iId, int iAction,
+static int __xuiDatePickerAccessibleCalendarActionCore(xui_widget pPanel, uint64_t iId, int iAction,
 	const void* pPayload, void* pUser)
 {
 	xui_widget pOwner = (xui_widget)pUser;
@@ -3581,6 +3669,22 @@ static int __xuiDatePickerAccessibleCalendarAction(xui_widget pPanel, uint64_t i
 	}
 	iRet = __xuiDatePickerPanelActivate(pOwner, pData, tItem.iPart, tItem.iPanel, tItem.iIndex, tItem.tDate, 0);
 	return iRet == XUI_EVENT_DISPATCH_STOP ? XUI_OK : iRet;
+}
+
+static int __xuiDatePickerAccessibleCalendarAction(xui_widget pPanel, uint64_t iId, int iAction,
+	const void* pPayload, void* pUser)
+{
+#if defined(_WIN32)
+	xui_context pContext = xuiWidgetGetContext(pPanel);
+	xui_date_picker_data_t* pData = __xuiDatePickerAccessibleCalendar(pPanel, pUser);
+	xui_date_picker_time_events_t tEvents;
+	if ( __xuiDatePickerTimeEventsBegin(&tEvents, pContext, (xui_widget)pUser, pData) ) {
+		int iRet = __xuiDatePickerAccessibleCalendarActionCore(pPanel, iId, iAction, pPayload, pUser);
+		__xuiDatePickerTimeEventsEnd(&tEvents, pContext, pPanel, pData, iRet);
+		return iRet;
+	}
+#endif
+	return __xuiDatePickerAccessibleCalendarActionCore(pPanel, iId, iAction, pPayload, pUser);
 }
 
 static int __xuiDatePickerCreatePopup(xui_widget pWidget, xui_date_picker_data_t* pData)

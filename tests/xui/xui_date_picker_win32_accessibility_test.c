@@ -4,6 +4,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "xui_native_accessibility_internal.h"
 #include "xui_test_proxy.h"
@@ -13,8 +14,8 @@
 
 enum { AUDIT_STATE = WM_APP + 1, AUDIT_RANGE_STATE, AUDIT_REFLOW, AUDIT_BROWSE_LEFT, AUDIT_REOPEN,
 	AUDIT_TOOLBAR_STATE, AUDIT_TODAY, AUDIT_NULLABLE, AUDIT_SECONDS, AUDIT_TEXT, AUDIT_CLOCK_STATE,
-	AUDIT_REPLACE_DRAFT, AUDIT_NOW, AUDIT_CLICK_TODAY, AUDIT_CLOSE };
-enum { SINGLE, DATE_RANGE, DATETIME_RANGE, TOOLBAR, CLOCK, CLOCK_RANGE, TODAY_POINTER, SELECTORS };
+	AUDIT_REPLACE_DRAFT, AUDIT_NOW, AUDIT_CLICK_TODAY, AUDIT_CLOSE, AUDIT_TIME_KEY, AUDIT_TIME_WHEEL };
+enum { SINGLE, DATE_RANGE, DATETIME_RANGE, TOOLBAR, CLOCK, CLOCK_RANGE, TODAY_POINTER, SELECTORS, TIME_EVENTS };
 static xui_context context;
 static xui_widget picker;
 static xtime committed, minimum;
@@ -116,7 +117,20 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		return 0;
 	}
 	if (message == AUDIT_TEXT) {
-		CHECK(xuiInputText(context, (uint32_t)wp) == XUI_OK && xuiInputText(context, (uint32_t)lp) == XUI_OK &&
+		CHECK(xuiInputText(context, (uint32_t)wp) == XUI_OK && (!lp || xuiInputText(context, (uint32_t)lp) == XUI_OK) &&
+			xuiDispatchPendingEvents(context) == XUI_OK);
+		return 0;
+	}
+	if (message == AUDIT_TIME_KEY) {
+		CHECK(xuiInputKeyDown(context, (int)wp, 0) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK &&
+			xuiInputKeyUp(context, (int)wp, 0) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK);
+		return 0;
+	}
+	if (message == AUDIT_TIME_WHEEL) {
+		xui_rect_t panel = xuiWidgetGetWorldRect(xuiDatePickerGetPanelWidget(picker));
+		xui_rect_t field = xuiDatePickerGetTimeRect(picker, (int)wp, (int)lp);
+		CHECK(field.fW > 0 && field.fH > 0 && xuiInputPointerWheel(context,
+			panel.fX + field.fX + field.fW / 2, panel.fY + field.fY + field.fH / 2, 0, 1, 0) == XUI_OK &&
 			xuiDispatchPendingEvents(context) == XUI_OK);
 		return 0;
 	}
@@ -677,12 +691,143 @@ typedef struct client_args_t {
 	int scenario;
 } client_args_t;
 
+typedef struct time_probe_t {
+	IUIAutomationPropertyChangedEventHandler handler;
+	LONG refs, count, value, unexpected;
+} time_probe_t;
+
+static ULONG STDMETHODCALLTYPE time_probe_addref(IUIAutomationPropertyChangedEventHandler* handler)
+{
+	return (ULONG)InterlockedIncrement(&((time_probe_t*)handler)->refs);
+}
+
+static ULONG STDMETHODCALLTYPE time_probe_release(IUIAutomationPropertyChangedEventHandler* handler)
+{
+	return (ULONG)InterlockedDecrement(&((time_probe_t*)handler)->refs);
+}
+
+static HRESULT STDMETHODCALLTYPE time_probe_query(IUIAutomationPropertyChangedEventHandler* handler, REFIID id, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(id, &IID_IUnknown) && !IsEqualIID(id, &IID_IUIAutomationPropertyChangedEventHandler)) return E_NOINTERFACE;
+	*out = handler;
+	time_probe_addref(handler);
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE time_probe_changed(IUIAutomationPropertyChangedEventHandler* handler,
+	IUIAutomationElement* sender, PROPERTYID id, VARIANT value)
+{
+	(void)sender;
+	time_probe_t* probe = (time_probe_t*)handler;
+	if (id != UIA_ValueValuePropertyId || value.vt != VT_BSTR || !value.bstrVal || SysStringLen(value.bstrVal) > 2) {
+		InterlockedIncrement(&probe->unexpected);
+		return S_OK;
+	}
+	InterlockedExchange(&probe->value, value.bstrVal[0] | (value.bstrVal[0] ? value.bstrVal[1] << 16 : 0));
+	InterlockedIncrement(&probe->count);
+	return S_OK;
+}
+
+static IUIAutomationPropertyChangedEventHandlerVtbl time_probe_vtbl = {
+	time_probe_query, time_probe_addref, time_probe_release, time_probe_changed,
+};
+
+static void expect_time_events(time_probe_t* probes, const int expected[6])
+{
+	DWORD start = GetTickCount();
+	int found;
+	do {
+		found = 1;
+		for (int i = 0; i < 6; ++i) found &= InterlockedCompareExchange(&probes[i].count, 0, 0) >= expected[i];
+		if (!found) Sleep(10);
+	} while (!found && GetTickCount() - start < 2000);
+	Sleep(100);
+	for (int i = 0; i < 6; ++i) {
+		LONG count = InterlockedCompareExchange(&probes[i].count, 0, 0);
+		if (count != expected[i]) fprintf(stderr, "DatePicker time field %d: received %ld value events, expected %d\n", i, count, expected[i]);
+		CHECK(count == expected[i] && InterlockedCompareExchange(&probes[i].unexpected, 0, 0) == 0);
+	}
+}
+
+static void expect_time_payload(time_probe_t* probe, const wchar_t* text)
+{
+	LONG packed = text[0] | (text[0] ? text[1] << 16 : 0);
+	CHECK(InterlockedCompareExchange(&probe->value, 0, 0) == packed);
+}
+
+static void check_time_events(HWND window, IUIAutomation* client, IUIAutomationElement* panel)
+{
+	static const wchar_t* const names[] = {L"Start hour", L"Start minute", L"Start second", L"End hour", L"End minute", L"End second"};
+	static time_probe_t probes[6];
+	IUIAutomationElement* fields[6];
+	IUIAutomationValuePattern* patterns[6];
+	PROPERTYID property = UIA_ValueValuePropertyId;
+
+	for (int i = 0; i < 6; ++i) {
+		patterns[i] = edit(client, panel, names[i], &fields[i]);
+		probes[i].handler.lpVtbl = &time_probe_vtbl;
+		probes[i].refs = 1;
+		HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, fields[i], TreeScope_Element, NULL,
+			&probes[i].handler, &property, 1));
+	}
+	HR(IUIAutomationElement_SetFocus(fields[0]));
+	expect_time_events(probes, (int[6]){0});
+	SendMessageW(window, AUDIT_TEXT, '1', 0);
+	expect_time_events(probes, (int[6]){1});
+	expect_time_payload(&probes[0], L"1");
+	SendMessageW(window, AUDIT_TEXT, '2', 0);
+	expect_time_events(probes, (int[6]){2});
+	expect_time_payload(&probes[0], L"12");
+	SendMessageW(window, AUDIT_TIME_KEY, XUI_KEY_ENTER, 0);
+	expect_time_events(probes, (int[6]){2});
+	HR(IUIAutomationElement_SetFocus(fields[0]));
+	SendMessageW(window, AUDIT_TEXT, '1', 0);
+	expect_time_events(probes, (int[6]){3});
+	SendMessageW(window, AUDIT_TIME_KEY, XUI_KEY_ESCAPE, 0);
+	expect_time_events(probes, (int[6]){4});
+	expect_time_payload(&probes[0], L"12");
+
+	SendMessageW(window, AUDIT_TIME_WHEEL, 1, 1);
+	expect_time_events(probes, (int[6]){4, 0, 0, 0, 1});
+	expect_time_payload(&probes[4], L"01");
+	HR(IUIAutomationValuePattern_SetValue(patterns[4], L"25"));
+	HR(IUIAutomationValuePattern_SetValue(patterns[5], L"07"));
+	expect_time_events(probes, (int[6]){4, 0, 0, 0, 2, 1});
+	expect_time_payload(&probes[4], L"25");
+	expect_time_payload(&probes[5], L"07");
+	HR(IUIAutomationValuePattern_SetValue(patterns[4], L"25"));
+	expect_time_events(probes, (int[6]){4, 0, 0, 0, 2, 1});
+	HR(IUIAutomationValuePattern_SetValue(patterns[0], L"23"));
+	expect_time_events(probes, (int[6]){5, 1, 1, 1, 3, 2});
+	const wchar_t* const promoted[] = {L"18", L"25", L"07", L"23", L"00", L"00"};
+	for (int i = 0; i < 6; ++i) {
+		expect_time_payload(&probes[i], promoted[i]);
+		check_value(patterns[i], promoted[i]);
+	}
+
+	SendMessageW(window, AUDIT_REPLACE_DRAFT, 0, 0);
+	HR(IUIAutomationValuePattern_SetValue(patterns[4], L"09"));
+	expect_time_events(probes, (int[6]){5, 1, 1, 1, 3, 2});
+	check_stale_value(fields[4], patterns[4]);
+	for (int i = 0; i < 6; ++i) {
+		HR(IUIAutomation_RemovePropertyChangedEventHandler(client, fields[i], &probes[i].handler));
+		IUIAutomationValuePattern_Release(patterns[i]);
+		IUIAutomationElement_Release(fields[i]);
+	}
+	IUIAutomationValuePattern* fresh = edit(client, panel, L"Start hour", NULL);
+	check_value(fresh, L"08");
+	IUIAutomationValuePattern_Release(fresh);
+	puts("DatePicker time events: keyboard, wheel, UIA, range normalization and retired draft passed");
+}
+
 static DWORD WINAPI client_thread(void* argument)
 {
 	const client_args_t* args = (const client_args_t*)argument;
 	IUIAutomation* client = NULL;
 	IUIAutomationElement *host = NULL, *calendar;
-	int clock = args->scenario == CLOCK || args->scenario == CLOCK_RANGE;
+	int clock = args->scenario == CLOCK || args->scenario == CLOCK_RANGE || args->scenario == TIME_EVENTS;
 
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
@@ -717,6 +862,9 @@ static DWORD WINAPI client_thread(void* argument)
 	case SELECTORS:
 		check_header_selectors(args->window, client, calendar);
 		break;
+	case TIME_EVENTS:
+		check_time_events(args->window, client, calendar);
+		break;
 	}
 	IUIAutomationElement_Release(calendar);
 	IUIAutomationElement_Release(host);
@@ -725,8 +873,26 @@ static DWORD WINAPI client_thread(void* argument)
 	return 0;
 }
 
+static HANDLE start_remote_client(HWND window, wchar_t* desktop_name)
+{
+	wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
+	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
+	PROCESS_INFORMATION child;
+	DWORD length = GetModuleFileNameW(NULL, executable, MAX_PATH);
+	CHECK(length > 0 && length < MAX_PATH);
+	CHECK(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --time-event-client %llu",
+		executable, (unsigned long long)(UINT_PTR)window) > 0);
+	CHECK(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+	CloseHandle(child.hThread);
+	return child.hProcess;
+}
+
 int main(int argc, char** argv)
 {
+	if (argc == 3 && strcmp(argv[1], "--time-event-client") == 0) {
+		client_args_t args = {.window = (HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), .scenario = TIME_EVENTS};
+		return (int)client_thread(&args);
+	}
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.DatePicker.UIA.Probe"};
 	xui_test_proxy_state_t proxy;
@@ -740,8 +906,9 @@ int main(int argc, char** argv)
 	client_args_t args;
 	const int modes[] = {XUI_DATE_PICKER_MODE_DATETIME, XUI_DATE_PICKER_MODE_DATE_RANGE,
 		XUI_DATE_PICKER_MODE_DATETIME_RANGE, XUI_DATE_PICKER_MODE_DATE, XUI_DATE_PICKER_MODE_TIME,
-		XUI_DATE_PICKER_MODE_TIME_RANGE, XUI_DATE_PICKER_MODE_DATE, XUI_DATE_PICKER_MODE_DATE};
-	const char* names[] = {"datetime", "date-range", "datetime-range", "toolbar", "clock", "clock-range", "today-pointer", "selectors"};
+		XUI_DATE_PICKER_MODE_TIME_RANGE, XUI_DATE_PICKER_MODE_DATE, XUI_DATE_PICKER_MODE_DATE, XUI_DATE_PICKER_MODE_TIME_RANGE};
+	const char* names[] = {"datetime", "date-range", "datetime-range", "toolbar", "clock", "clock-range", "today-pointer", "selectors",
+		"time-events"};
 	unsigned int i;
 	int ran = 0;
 
@@ -754,13 +921,16 @@ int main(int argc, char** argv)
 	for (i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
 		xui_date_picker_desc_t desc = {.iSize = sizeof(desc), .iMode = modes[i], .bHasValue = 1};
 		int date_only = i == DATE_RANGE || i == TOOLBAR || i == SELECTORS;
+		/* Run the cross-process subscriber in a fresh UIA/COM session. */
+		if (argc == 1 && i == TIME_EVENTS) continue;
 		if (argc == 2 && strcmp(argv[1], names[i]) != 0) continue;
 		++ran;
-		if (i == CLOCK || i == CLOCK_RANGE) {
+		if (i == CLOCK || i == CLOCK_RANGE || i == TIME_EVENTS) {
 			committed = i == CLOCK ? clock_time(12, 15, 30) : clock_time(8, 0, 0);
 			minimum = clock_time(12, 10, 5);
-			desc.bHasMin = desc.bShowSecond = i == CLOCK;
-			if (i == CLOCK_RANGE) {
+			desc.bHasMin = i == CLOCK;
+			desc.bShowSecond = i == CLOCK || i == TIME_EVENTS;
+			if (i != CLOCK) {
 				desc.tStart = committed;
 				desc.tEnd = range_end = clock_time(18, 0, 0);
 				desc.bHasRangeValue = 1;
@@ -799,14 +969,18 @@ int main(int argc, char** argv)
 			xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 740, 470}) == XUI_OK);
 		args = (client_args_t){.window = window, .scenario = i};
 		started = GetTickCount();
-		thread = CreateThread(NULL, 0, client_thread, &args, 0, NULL);
+		if (i == TIME_EVENTS) ShowWindow(window, SW_SHOWNOACTIVATE);
+		thread = i == TIME_EVENTS ? start_remote_client(window, desktop_name) : CreateThread(NULL, 0, client_thread, &args, 0, NULL);
 		CHECK(thread != NULL);
 		while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
-			CHECK(GetTickCount() - started < 20000);
+			if (GetTickCount() - started >= 20000) {
+				if (i == TIME_EVENTS) (void)TerminateProcess(thread, 1);
+				CHECK(0 && "UIA client timed out");
+			}
 			(void)MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
 			while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 		}
-		CHECK(GetExitCodeThread(thread, &result) && result == 0);
+		CHECK((i == TIME_EVENTS ? GetExitCodeProcess(thread, &result) : GetExitCodeThread(thread, &result)) && result == 0);
 		CloseHandle(thread);
 		xuiDestroy(context);
 		DestroyWindow(window);
