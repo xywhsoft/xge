@@ -292,6 +292,11 @@ static int __xuiStepBarStyleFloat(xui_widget pWidget, const char* sName, float* 
 	return 0;
 }
 
+static xui_font __xuiStepBarFont(xui_widget pWidget, const xui_step_bar_data_t* pData)
+{
+	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+}
+
 static xui_font __xuiStepBarStyleFont(xui_widget pWidget, xui_font pBaseFont)
 {
 	xui_style_property_t tProperty;
@@ -317,7 +322,7 @@ static void __xuiStepBarResolve(xui_widget pWidget, const xui_step_bar_data_t* p
 	int iStyle;
 
 	*pResolved = *pData;
-	pResolved->pFont = __xuiStepBarStyleFont(pWidget, (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget)));
+	pResolved->pFont = __xuiStepBarStyleFont(pWidget, __xuiStepBarFont(pWidget, pData));
 	(void)__xuiStepBarStyleColor(pWidget, "stepbar.done.color", &pResolved->iDoneColor);
 	(void)__xuiStepBarStyleColor(pWidget, "stepbar.active.color", &pResolved->iActiveColor);
 	(void)__xuiStepBarStyleColor(pWidget, "stepbar.pending.color", &pResolved->iPendingColor);
@@ -860,9 +865,6 @@ static int __xuiStepBarInit(xui_widget pWidget, void* pTypeData, const void* pCr
 		iRet = __xuiStepBarSetTitlesData(pData, pDesc->ppTitles, pDesc->iStepCount);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( pData->pFont == NULL ) {
-		pData->pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	}
 	iRet = xuiWidgetSetFocusable(pWidget, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiWidgetSetTabStop(pWidget, 0);
@@ -1019,6 +1021,7 @@ XUI_API xui_widget_type xuiStepBarGetType(xui_context pContext)
 	pType->pAccessibleAdapter = &g_xuiStepBarAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_step_bar_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     return pType;
 }
 
@@ -1193,7 +1196,7 @@ XUI_API xui_font xuiStepBarGetFont(xui_widget pWidget)
 	xui_step_bar_data_t* pData;
 
 	pData = __xuiStepBarGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	return pData != NULL ? __xuiStepBarFont(pWidget, pData) : NULL;
 }
 
 XUI_API int xuiStepBarSetColors(xui_widget pWidget, uint32_t iDone, uint32_t iActive, uint32_t iPending, uint32_t iLine)

@@ -319,7 +319,7 @@ static int __xuiTagInputStyleFloat(xui_widget pWidget, const char* sName, float*
 	return 0;
 }
 
-static xui_font __xuiTagInputStyleFont(xui_widget pWidget, xui_font pBaseFont)
+static xui_font __xuiTagInputResolveFont(xui_widget pWidget, xui_tag_input_data_t* pData)
 {
 	xui_style_property_t tProperty;
 	xui_font pFont;
@@ -336,7 +336,7 @@ static xui_font __xuiTagInputStyleFont(xui_widget pWidget, xui_font pBaseFont)
 			return pFont;
 		}
 	}
-	return pBaseFont;
+	return __xuiTagInputFont(pWidget, pData);
 }
 
 static void __xuiTagInputResolve(xui_widget pWidget, xui_tag_input_data_t* pData, xui_tag_input_data_t* pResolved)
@@ -345,7 +345,7 @@ static void __xuiTagInputResolve(xui_widget pWidget, xui_tag_input_data_t* pData
 		return;
 	}
 	*pResolved = *pData;
-	pResolved->pFont = __xuiTagInputStyleFont(pWidget, __xuiTagInputFont(pWidget, pData));
+	pResolved->pFont = __xuiTagInputResolveFont(pWidget, pData);
 	(void)__xuiTagInputStyleColor(pWidget, "taginput.text.color", &pResolved->iTextColor);
 	(void)__xuiTagInputStyleColor(pWidget, "taginput.placeholder.color", &pResolved->iPlaceholderColor);
 	(void)__xuiTagInputStyleColor(pWidget, "taginput.text.disabled_color", &pResolved->iDisabledTextColor);
@@ -842,7 +842,7 @@ static int __xuiTagInputContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 	if ( (pWidget == NULL) || (pData == NULL) || (pSize == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pFont = __xuiTagInputStyleFont(pWidget, __xuiTagInputFont(pWidget, pData));
+	pFont = __xuiTagInputResolveFont(pWidget, pData);
 	fTagHeight = pData->fTagHeight;
 	(void)__xuiTagInputStyleFloat(pWidget, "taginput.tag.height", &fTagHeight);
 	fWidth = tConstraint.fX;
@@ -877,7 +877,7 @@ static int __xuiTagInputLayoutChildren(xui_widget pWidget, xui_rect_t tContentRe
 	if ( pData->pInput == NULL ) {
 		return XUI_OK;
 	}
-	pFont = __xuiTagInputStyleFont(pWidget, __xuiTagInputFont(pWidget, pData));
+	pFont = __xuiTagInputResolveFont(pWidget, pData);
 	fTagHeight = pData->fTagHeight;
 	(void)__xuiTagInputStyleFloat(pWidget, "taginput.tag.height", &fTagHeight);
 	__xuiTagInputLayoutRects(pWidget, pData, pFont, fTagHeight, tContentRect, 1);
@@ -1391,14 +1391,17 @@ static int __xuiTagInputSyncInputStyle(xui_widget pWidget, xui_tag_input_data_t*
 		xuiWidgetGetEffectiveVisible(pWidget);
 	iRet = __xuiTagInputSyncInputColors(pData->pInput, &tResolved);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInputSetBorderWidth(pData->pInput, 0.0f);
-	if ( iRet != XUI_OK ) return iRet;
+	if ( xuiInputGetBorderWidth(pData->pInput) != 0.0f ) {
+		iRet = xuiInputSetBorderWidth(pData->pInput, 0.0f);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	if ( strcmp(xuiInputGetPlaceholder(pData->pInput),
 	     (pData->sPlaceholder != NULL) ? pData->sPlaceholder : "") != 0 ) {
 		iRet = xuiInputSetPlaceholder(pData->pInput,
 			(pData->sPlaceholder != NULL) ? pData->sPlaceholder : "");
 		if ( iRet != XUI_OK ) return iRet;
 	}
+	/* Input stores a concrete font; refresh it before arranging the editor. */
 	if ( xuiInputGetFont(pData->pInput) != tResolved.pFont ) {
 		iRet = xuiInputSetFont(pData->pInput, tResolved.pFont);
 		if ( iRet != XUI_OK ) return iRet;
@@ -1424,7 +1427,7 @@ static int __xuiTagInputCreateInputChild(xui_widget pWidget, xui_tag_input_data_
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.sText = (pDesc != NULL) ? pDesc->sText : "";
 	tDesc.sPlaceholder = (pData->sPlaceholder != NULL) ? pData->sPlaceholder : "";
-	tDesc.pFont = pData->pFont;
+	tDesc.pFont = pData->pFont; /* Forward only an explicit font, not the resolved default. */
 	tDesc.iMaxLength = pData->iMaxLength;
 	tDesc.iTextAlign = XUI_INPUT_ALIGN_LEFT;
 	tDesc.iTextColor = pData->iTextColor;
@@ -1590,9 +1593,6 @@ static int __xuiTagInputInit(xui_widget pWidget, void* pTypeData, const void* pC
 	}
 	__xuiTagInputDefaults(pData);
 	__xuiTagInputApplyDesc(pData, pDesc);
-	if ( pData->pFont == NULL ) {
-		pData->pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	}
 	pData->sPlaceholder = __xuiTagInputDuplicateRange((pDesc != NULL) ? pDesc->sPlaceholder : "", -1);
 	if ( pData->sPlaceholder == NULL ) { iRet = XUI_ERROR_OUT_OF_MEMORY; goto failed; }
 	if ( (pDesc != NULL) && (pDesc->ppTags != NULL) ) {
@@ -1746,6 +1746,7 @@ XUI_API xui_widget_type xuiTagInputGetType(xui_context pContext)
 	__xuiTagInputRegisterStyleProperties(pContext, pType);
 	    static const size_t fontOffsets[]={offsetof(xui_tag_input_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
     return pType;
 }
 
@@ -2031,7 +2032,6 @@ XUI_API int xuiTagInputSetFont(xui_widget pWidget, xui_font pFont)
 
 	pData = __xuiTagInputGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pFont = (pFont != NULL) ? pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	if ( pData->pFont == pFont ) return XUI_OK;
     xui_font_slot_update_t fontUpdate={0};
     int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
@@ -2053,7 +2053,7 @@ XUI_API xui_font xuiTagInputGetFont(xui_widget pWidget)
 	xui_tag_input_data_t* pData;
 
 	pData = __xuiTagInputGetData(pWidget);
-	return (pData != NULL) ? pData->pFont : NULL;
+	return pData != NULL ? __xuiTagInputFont(pWidget, pData) : NULL;
 }
 
 XUI_API int xuiTagInputSetMaxTags(xui_widget pWidget, int iMaxTags)
