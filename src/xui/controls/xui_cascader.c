@@ -1183,12 +1183,22 @@ static int __xuiCascaderOwnerPointerDown(xui_widget pWidget, xui_cascader_data_t
 	return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 }
 
+static int __xuiCascaderIsActivationRepeat(const xui_event_t* pEvent)
+{
+	/* Opening and committing move focus between the owner and the panel. */
+	if ( (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) == 0u ) return 0;
+	if ( pEvent->iKey == XUI_KEY_F4 ) return pEvent->iModifiers == 0u;
+	return (pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_SPACE) &&
+		(pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) == 0u;
+}
+
 static int __xuiCascaderOwnerKeyDown(xui_widget pWidget, xui_cascader_data_t* pData, const xui_event_t* pEvent)
 {
 	int iRet;
 
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ||
 	     !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_OK;
+	if ( __xuiCascaderIsActivationRepeat(pEvent) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( pEvent->iKey != XUI_KEY_BACKSPACE && pEvent->iKey != XUI_KEY_DELETE &&
 	     pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) {
 		return __xuiCascaderPanelKeyDown(pWidget, pData, pEvent);
@@ -1584,6 +1594,7 @@ static int __xuiCascaderPanelKeyDown(xui_widget pOwner, xui_cascader_data_t* pDa
 	int iRet = XUI_OK;
 
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
+	if ( __xuiCascaderIsActivationRepeat(pEvent) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( (pEvent->iKey == XUI_KEY_F4 && pEvent->iModifiers == 0u) ||
 	     (pEvent->iKey == XUI_KEY_UP && pEvent->iModifiers == XUI_MOD_ALT) ) {
 		iRet = __xuiCascaderCloseInternal(pOwner, pData);
