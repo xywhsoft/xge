@@ -4133,6 +4133,9 @@ XUI_API int xuiDatePickerSetValue(xui_widget pWidget, xtime tValue)
 	if ( pData->bHasValue && pData->tValue == tValue && pData->tStart == tValue && pData->tEnd == tValue ) {
 		return XUI_OK;
 	}
+	/* Reserve damage before replacing the committed value or an in-progress draft. */
+	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->tValue = tValue;
 	pData->tStart = pData->tValue;
 	pData->tEnd = pData->tValue;
@@ -4140,9 +4143,8 @@ XUI_API int xuiDatePickerSetValue(xui_widget pWidget, xtime tValue)
 	if ( pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) __xuiDatePickerPrepareDraft(pData);
 	__xuiDatePickerInitViewMonth(pData);
 	__xuiDatePickerSyncText(pData);
-	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
-	if ( iRet == XUI_OK ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	return iRet;
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	return XUI_OK;
 }
 
 XUI_API xtime xuiDatePickerGetValue(xui_widget pWidget)
@@ -4164,21 +4166,32 @@ XUI_API int xuiDatePickerClearValue(xui_widget pWidget)
 	xui_date_picker_data_t* pData = __xuiDatePickerGetData(pWidget);
 	int bOldHasValue;
 	xtime tOldValue;
+	xtime tOldStart;
+	xtime tOldEnd;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bOldHasValue = pData->bHasValue;
 	tOldValue = pData->tValue;
+	tOldStart = pData->tStart;
+	tOldEnd = pData->tEnd;
 	if ( !pData->bNullable ) {
 		__xuiDatePickerEnsureValue(pData);
 	} else {
 		pData->bHasValue = 0;
 	}
 	if ( pData->bHasValue == bOldHasValue && pData->tValue == tOldValue ) return XUI_OK;
+	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) {
+		pData->bHasValue = bOldHasValue;
+		pData->tValue = tOldValue;
+		pData->tStart = tOldStart;
+		pData->tEnd = tOldEnd;
+		return iRet;
+	}
 	if ( pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) __xuiDatePickerPrepareDraft(pData);
 	__xuiDatePickerSyncText(pData);
-	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
-	if ( iRet == XUI_OK ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	return iRet;
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	return XUI_OK;
 }
 
 XUI_API int xuiDatePickerSetRangeValue(xui_widget pWidget, xtime tStart, xtime tEnd)
@@ -4190,6 +4203,8 @@ XUI_API int xuiDatePickerSetRangeValue(xui_widget pWidget, xtime tStart, xtime t
 	if ( pData->bHasValue && pData->tStart == tStart && pData->tEnd == tEnd && pData->tValue == tStart ) {
 		return XUI_OK;
 	}
+	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->tStart = tStart;
 	pData->tEnd = tEnd;
 	pData->tValue = tStart;
@@ -4197,9 +4212,8 @@ XUI_API int xuiDatePickerSetRangeValue(xui_widget pWidget, xtime tStart, xtime t
 	if ( pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) __xuiDatePickerPrepareDraft(pData);
 	__xuiDatePickerInitViewMonth(pData);
 	__xuiDatePickerSyncText(pData);
-	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
-	if ( iRet == XUI_OK ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	return iRet;
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	return XUI_OK;
 }
 
 XUI_API int xuiDatePickerGetRangeValue(xui_widget pWidget, xtime* pStart, xtime* pEnd)
