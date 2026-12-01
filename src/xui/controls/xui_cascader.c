@@ -795,12 +795,12 @@ static void __xuiCascaderSyncActiveFromSelected(xui_cascader_data_t* pData)
 		__xuiCascaderSetActivePath(pData, pData->arrSelected, pData->iSelectedDepth);
 		pData->iHoverColumn = pData->iSelectedDepth - 1;
 		pData->iHoverItem = pData->iSelectedLeaf;
-		__xuiCascaderEnsureItemVisible(pData, pData->iHoverColumn, pData->iHoverItem);
 	} else {
 		__xuiCascaderSetActivePath(pData, NULL, 0);
 		pData->iHoverColumn = 0;
 		pData->iHoverItem = __xuiCascaderFirstEnabledChild(pData, -1);
 	}
+	__xuiCascaderEnsureItemVisible(pData, pData->iHoverColumn, pData->iHoverItem);
 }
 
 static int __xuiCascaderCancelPanelPress(xui_widget pOwner, xui_cascader_data_t* pData)
