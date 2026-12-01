@@ -117,6 +117,73 @@ static int tag_composition(tag_fixture_t* p, const char* sText, int bActive)
 		xuiDispatchPendingEvents(p->pContext) == XUI_OK;
 }
 
+typedef struct tag_context_menu_t {
+	xui_widget pTarget;
+	xui_widget pFocusTarget;
+	int iCalls;
+	int iIndex;
+	int iResult;
+	float fX, fY;
+} tag_context_menu_t;
+
+static int tag_record_context_menu(xui_widget pWidget, int iIndex, float fX, float fY, void* pUser)
+{
+	tag_context_menu_t* p = (tag_context_menu_t*)pUser;
+	p->pTarget = pWidget;
+	p->iCalls++;
+	p->iIndex = iIndex;
+	p->fX = fX;
+	p->fY = fY;
+	if ( p->pFocusTarget != NULL ) {
+		return xuiSetFocusWidget(xuiWidgetGetContext(pWidget), p->pFocusTarget);
+	}
+	return p->iResult;
+}
+
+static const char* tag_keyboard_context_menu(tag_fixture_t* p)
+{
+	tag_context_menu_t t = {.iResult = XUI_EVENT_DISPATCH_STOP};
+	xui_widget pMenu;
+	xui_rect_t tWorld, tTag, tInput;
+	float fX, fY;
+
+	if ( xuiTagInputAddTag(p->pTag, "first") != XUI_OK ||
+	     xuiTagInputAddTag(p->pTag, "last") != XUI_OK ||
+	     xuiTagInputSetContextMenu(p->pTag, tag_record_context_menu, &t) != XUI_OK ||
+	     xuiLayout(p->pContext) != XUI_OK || !tag_key(p, XUI_KEY_TAB) ||
+	     xuiGetFocusWidget(p->pContext) != p->pInput )
+		return "Tab did not focus the embedded editor";
+	tWorld = xuiWidgetGetWorldRect(p->pTag);
+	tTag = xuiTagInputGetTagRect(p->pTag, 1);
+	if ( !tag_key(p, XUI_KEY_CONTEXT_MENU) || t.iCalls != 1 || t.pTarget != p->pTag ||
+	     t.iIndex != 1 || t.fX != tWorld.fX + tTag.fX || t.fY != tWorld.fY + tTag.fY + tTag.fH )
+		return "menu key did not invoke the TagInput callback at the last tag";
+	if ( xuiMenuIsOpen(xuiInputGetMenuWidget(p->pInput)) )
+		return "handled menu key also opened the stock editor menu";
+
+	t.iResult = XUI_OK;
+	if ( !tag_key(p, XUI_KEY_CONTEXT_MENU) || t.iCalls != 2 ||
+	     (pMenu = xuiInputGetMenuWidget(p->pInput)) == NULL || !xuiMenuIsOpen(pMenu) ||
+	     xuiMenuClose(pMenu) != XUI_OK )
+		return "unhandled keyboard request did not fall back to the editor menu";
+
+	tInput = xuiWidgetGetWorldRect(p->pInput);
+	fX = tInput.fX + tInput.fW * 0.5f;
+	fY = tInput.fY + tInput.fH * 0.5f;
+	if ( xuiInputPointerDown(p->pContext, fX, fY, XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_RIGHT) != XUI_OK ||
+	     xuiInputPointerUp(p->pContext, fX, fY, XUI_POINTER_BUTTON_RIGHT, 0) != XUI_OK ||
+	     xuiDispatchPendingEvents(p->pContext) != XUI_OK || t.iCalls != 2 || !xuiMenuIsOpen(pMenu) )
+		return "right-click in the editor no longer opens only its stock menu";
+
+	if ( xuiMenuClose(pMenu) != XUI_OK || xuiWidgetCreate(p->pContext, &t.pFocusTarget) != XUI_OK ||
+	     xuiWidgetAddChild(p->pRoot, t.pFocusTarget) != XUI_OK ||
+	     xuiWidgetSetFocusable(t.pFocusTarget, 1) != XUI_OK ||
+	     xuiSetFocusWidget(p->pContext, p->pInput) != XUI_OK || !tag_key(p, XUI_KEY_CONTEXT_MENU) ||
+	     t.iCalls != 3 || xuiGetFocusWidget(p->pContext) != t.pFocusTarget || xuiMenuIsOpen(pMenu) )
+		return "stock menu stole focus back after the callback moved it";
+	return NULL;
+}
+
 static const char* tag_ime(tag_fixture_t* p)
 {
 	if ( xuiTagInputAddTag(p->pTag, "keep") != XUI_OK ||
@@ -307,6 +374,37 @@ static const char* tag_delimiter_reentry(tag_fixture_t* p)
 	return NULL;
 }
 
+typedef struct tag_disable_on_change_t {
+	xui_widget pDisabled;
+	int iCalls, iStatus;
+} tag_disable_on_change_t;
+
+static void tag_disable_on_change(xui_widget pWidget, int iCount, void* pUser)
+{
+	tag_disable_on_change_t* p = (tag_disable_on_change_t*)pUser;
+	(void)pWidget;
+	(void)iCount;
+	if ( ++p->iCalls == 1 ) p->iStatus = xuiWidgetSetEnabled(p->pDisabled, 0);
+}
+
+static const char* tag_disable_during_paste(tag_fixture_t* p)
+{
+	tag_disable_on_change_t t = {.pDisabled = p->pRoot};
+	if ( xuiTagInputSetChange(p->pTag, tag_disable_on_change, &t) != XUI_OK ||
+	     xuiTestProxySetClipboardText(&p->tProxy, "first;second;tail") != XUI_OK ||
+	     xuiEditPaste(p->pTag) != XUI_OK || t.iStatus != XUI_OK ||
+	     xuiWidgetGetEffectiveEnabled(p->pTag) )
+		return "disable from the change callback failed";
+	if ( t.iCalls != 1 || xuiTagInputGetTagCount(p->pTag) != 1 ||
+	     strcmp(xuiTagInputGetTag(p->pTag, 0), "first") != 0 ||
+	     strcmp(xuiTagInputGetText(p->pTag), "second;tail") != 0 )
+		return "paste continued committing tags after effective disable";
+	if ( xuiWidgetSetEnabled(p->pRoot, 1) != XUI_OK || xuiUpdate(p->pContext, 0) != XUI_OK ||
+	     t.iCalls != 1 || strcmp(xuiTagInputGetText(p->pTag), "second;tail") != 0 )
+		return "re-enabling silently resumed the interrupted paste";
+	return NULL;
+}
+
 static const char* tag_byte_limit(tag_fixture_t* p)
 {
 	if ( xuiTagInputSetMaxLength(p->pTag, 3) != XUI_OK || xuiLayout(p->pContext) != XUI_OK ||
@@ -388,7 +486,8 @@ static int tag_regressions(const char* sFilter)
 	static const struct { const char* sName; const char* (*test)(tag_fixture_t*); } arr[] = {
 		{"ime", tag_ime}, {"geometry", tag_geometry}, {"accessibility", tag_accessibility},
 		{"readonly", tag_readonly}, {"commit-reentry", tag_commit_reentry},
-		{"delimiter-reentry", tag_delimiter_reentry}, {"byte-limit", tag_byte_limit},
+		{"delimiter-reentry", tag_delimiter_reentry}, {"disable-during-paste", tag_disable_during_paste},
+		{"keyboard-context-menu", tag_keyboard_context_menu}, {"byte-limit", tag_byte_limit},
 		{"owned-lifetime", tag_owned_lifetime}
 	};
 	int iFailed = 0;

@@ -15,7 +15,8 @@
 #define XUI_TAG_INPUT_MIN_INPUT_WIDTH	72.0f
 
 static const int g_xuiTagInputChildEvents[] = {
-	XUI_EVENT_KEY_DOWN, XUI_EVENT_TEXT, XUI_EVENT_IME_COMPOSITION, XUI_EVENT_BLUR
+	XUI_EVENT_KEY_DOWN, XUI_EVENT_TEXT, XUI_EVENT_IME_COMPOSITION,
+	XUI_EVENT_BLUR, XUI_EVENT_CONTEXT_MENU
 };
 #define XUI_TAG_INPUT_CHILD_EVENT_COUNT (sizeof(g_xuiTagInputChildEvents) / sizeof(g_xuiTagInputChildEvents[0]))
 
@@ -561,7 +562,7 @@ static int __xuiTagInputFlushDelimited(xui_widget pWidget, xui_tag_input_data_t*
 		iRet = __xuiTagInputAddPrepared(pWidget, pData, sTag, 1);
 		if ( iRet != XUI_OK || !__xuiTagInputAlive(pContext, pWidget, pData) ||
 		     pData->iDraftRevision != iRevision || pData->bImeComposing ||
-		     xuiInputIsReadonly(pData->pInput) ) break;
+		     xuiInputIsReadonly(pData->pInput) || !xuiWidgetGetEffectiveEnabled(pWidget) ) break;
 	}
 	xrtFree(sStable);
 	return iRet;
@@ -967,6 +968,29 @@ static int __xuiTagInputPointerInside(xui_widget pWidget, const xui_event_t* pEv
 	       (pEvent->fX < tWorld.fX + tWorld.fW) && (pEvent->fY < tWorld.fY + tWorld.fH);
 }
 
+static int __xuiTagInputContextMenu(xui_widget pWidget, xui_tag_input_data_t* pData,
+	const xui_event_t* pEvent)
+{
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	xui_rect_t tAnchor = tWorld;
+	float fX, fY;
+	int iHit;
+
+	if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU ) {
+		iHit = pData->iTagCount - 1;
+		if ( iHit >= 0 && pData->bRectsValid ) {
+			tAnchor = pData->arrTagRect[iHit];
+			tAnchor.fX += tWorld.fX;
+			tAnchor.fY += tWorld.fY;
+		}
+	} else {
+		iHit = __xuiTagInputHit(pWidget, pData, pData->arrTagRect, pEvent->fX, pEvent->fY);
+	}
+	xuiInternalContextMenuPoint(pEvent, tAnchor, &fX, &fY);
+	return __xuiOwnedInvoke_xuiTagInputSetContextMenu(pWidget, pData, pData->onContext,
+		pData->pContextUser, iHit, fX, fY);
+}
+
 static int __xuiTagInputEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_tag_input_data_t* pData;
@@ -1110,27 +1134,9 @@ static int __xuiTagInputEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
 		break;
-	case XUI_EVENT_CONTEXT_MENU: {
-		xui_rect_t tWorld;
-		xui_rect_t tAnchor;
-		float fX;
-		float fY;
+	case XUI_EVENT_CONTEXT_MENU:
 		if ( pData->onContext == NULL || pEvent->pTarget != pWidget ) break;
-		tWorld = xuiWidgetGetWorldRect(pWidget);
-		tAnchor = tWorld;
-		if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU ) {
-			iHit = pData->iTagCount - 1;
-			if ( iHit >= 0 && pData->bRectsValid ) {
-				tAnchor = pData->arrTagRect[iHit];
-				tAnchor.fX += tWorld.fX;
-				tAnchor.fY += tWorld.fY;
-			}
-		} else {
-			iHit = __xuiTagInputHit(pWidget, pData, pData->arrTagRect, pEvent->fX, pEvent->fY);
-		}
-		xuiInternalContextMenuPoint(pEvent, tAnchor, &fX, &fY);
-		return __xuiOwnedInvoke_xuiTagInputSetContextMenu(pWidget,pData,pData->onContext,pData->pContextUser ,iHit,fX,fY);
-	}
+		return __xuiTagInputContextMenu(pWidget, pData, pEvent);
 	default:
 		break;
 	}
@@ -1154,6 +1160,18 @@ static int __xuiTagInputChildEvent(xui_widget pInput, const xui_event_t* pEvent,
 		if ( g_xuiTagInputChildEvents[i] == pEvent->iType ) break;
 	}
 	if ( i == XUI_TAG_INPUT_CHILD_EVENT_COUNT ) return XUI_OK;
+	if ( pEvent->iType == XUI_EVENT_CONTEXT_MENU ) {
+		/* Keyboard focus belongs to the editor, but the composite's menu gets first refusal. */
+		if ( pEvent->pTarget == pInput && pEvent->iKey == XUI_KEY_CONTEXT_MENU && pData->onContext != NULL ) {
+			iRet = __xuiTagInputContextMenu(pTagInput, pData, pEvent);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( !__xuiTagInputAlive(pContext, pTagInput, pData) || xuiGetFocusWidget(pContext) != pInput ) {
+				return XUI_EVENT_DISPATCH_STOP;
+			}
+		}
+		return pData->arrInputEvents[i] != NULL ?
+			pData->arrInputEvents[i](pInput, pEvent, pData->arrInputEventUsers[i]) : XUI_OK;
+	}
 	bReadonly = xuiInputIsReadonly(pInput);
 	if ( pEvent->iType == XUI_EVENT_IME_COMPOSITION ) {
 		pData->bImeComposing = !bReadonly && pEvent->bCompositionActive;
