@@ -419,7 +419,8 @@ int main(void)
 	XUI_TEST_CHECK(xuiGetFocusWidget(pContext) == pViewport, "viewport focus");
 	XUI_TEST_CHECK((xuiIconPickerGetState(pPicker) & XUI_ICON_PICKER_STATE_OPEN) != 0u, "open state");
 	XUI_TEST_CHECK(xuiScrollFrameGetScrollbarPolicy(pFrame, &iPolicyX, &iPolicyY) == XUI_OK, "scroll policy");
-	XUI_TEST_CHECK(iPolicyX == XUI_SCROLLBAR_POLICY_HIDDEN && iPolicyY == XUI_SCROLLBAR_POLICY_AUTO, "vertical only");
+	XUI_TEST_CHECK(iPolicyX == XUI_SCROLLBAR_POLICY_AUTO && iPolicyY == XUI_SCROLLBAR_POLICY_AUTO, "automatic scrollbars");
+	XUI_TEST_CHECK(xuiScrollFrameGetHScrollBarRect(pFrame).fH == 0, "unclipped grid has no horizontal scrollbar");
 	tPopupRect = xuiPopupGetPopupRect(pPopup);
 	tViewportRect = xuiScrollFrameGetViewportRect(pFrame);
 	XUI_TEST_CHECK(tPopupRect.fW >= 145.0f, "popup reserves scrollbar width");

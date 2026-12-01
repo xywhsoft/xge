@@ -1264,12 +1264,36 @@ static void __xuiIconPickerFrameChanged(xui_widget pFrame, float fOffsetX, float
 	(void)__xuiIconPickerSetHover(pWidget, pData, -1);
 }
 
+static int __xuiIconPickerMoveRows(const xui_icon_picker_data_t* pData, int iCurrent, int iRows)
+{
+	const int iColumns = pData->iVisibleColumns;
+	const int iCurrentRow = iCurrent / iColumns;
+	int64_t iRow = (int64_t)iCurrentRow + iRows;
+	const int iLastRow = __xuiIconPickerTotalRows(pData) - 1;
+	if ( iRow < 0 ) iRow = 0;
+	if ( iRow > iLastRow ) iRow = iLastRow;
+
+	/* Keep the column at grid edges. Only use the nearest cell when the
+	 * destination is a shorter final row. */
+	const int iStart = (int)iRow * iColumns;
+	const int iLastColumn = pData->iIconCount - 1 - iStart;
+	const int iColumn = iCurrent % iColumns;
+	return iStart + (iColumn <= iLastColumn ? iColumn : iLastColumn);
+}
+
+static int __xuiIconPickerPageRows(const xui_icon_picker_data_t* pData)
+{
+	const xui_rect_t tViewport = xuiScrollFrameGetViewportRect(pData->pFrame);
+	const double fRows = ((double)tViewport.fH + pData->fGapY) / ((double)pData->fCellHeight + pData->fGapY);
+	if ( fRows < 1.0 ) return 1;
+	return fRows >= pData->iVisibleRows ? pData->iVisibleRows : (int)fRows;
+}
+
 static int __xuiIconPickerViewportKeyDown(xui_widget pWidget, xui_icon_picker_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_context pContext;
 	int iCurrent;
 	int iTarget;
-	int iPage;
 	int iRet;
 
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
@@ -1301,17 +1325,17 @@ static int __xuiIconPickerViewportKeyDown(xui_widget pWidget, xui_icon_picker_da
 	iRet = __xuiIconPickerSyncItems(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) || !xuiIconPickerIsOpen(pWidget) ) return XUI_EVENT_DISPATCH_STOP;
+	if ( pData->iIconCount <= 0 ) return XUI_EVENT_DISPATCH_STOP;
 	iCurrent = pData->iFocusIndex;
-	if ( iCurrent < 0 && pData->iIconCount > 0 ) iCurrent = 0;
+	if ( iCurrent < 0 ) iCurrent = 0;
 	iTarget = iCurrent;
-	iPage = pData->iVisibleRows * pData->iVisibleColumns;
 	switch ( pEvent->iKey ) {
 	case XUI_KEY_LEFT: iTarget = iCurrent - 1; break;
 	case XUI_KEY_RIGHT: iTarget = iCurrent + 1; break;
-	case XUI_KEY_UP: iTarget = iCurrent - pData->iVisibleColumns; break;
-	case XUI_KEY_DOWN: iTarget = iCurrent + pData->iVisibleColumns; break;
-	case XUI_KEY_PAGE_UP: iTarget = iCurrent - iPage; break;
-	case XUI_KEY_PAGE_DOWN: iTarget = iCurrent + iPage; break;
+	case XUI_KEY_UP: iTarget = __xuiIconPickerMoveRows(pData, iCurrent, -1); break;
+	case XUI_KEY_DOWN: iTarget = __xuiIconPickerMoveRows(pData, iCurrent, 1); break;
+	case XUI_KEY_PAGE_UP: iTarget = __xuiIconPickerMoveRows(pData, iCurrent, -__xuiIconPickerPageRows(pData)); break;
+	case XUI_KEY_PAGE_DOWN: iTarget = __xuiIconPickerMoveRows(pData, iCurrent, __xuiIconPickerPageRows(pData)); break;
 	case XUI_KEY_HOME: iTarget = 0; break;
 	case XUI_KEY_END: iTarget = pData->iIconCount - 1; break;
 	case XUI_KEY_ENTER:
@@ -1321,13 +1345,11 @@ static int __xuiIconPickerViewportKeyDown(xui_widget pWidget, xui_icon_picker_da
 	default:
 		return XUI_OK;
 	}
-	if ( pData->iIconCount > 0 ) {
-		if ( iTarget < 0 ) iTarget = 0;
-		if ( iTarget >= pData->iIconCount ) iTarget = pData->iIconCount - 1;
-		iRet = __xuiIconPickerSetFocusIndex(pWidget, pData, iTarget);
-		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-	}
-	return XUI_OK;
+	if ( iTarget < 0 ) iTarget = 0;
+	if ( iTarget >= pData->iIconCount ) iTarget = pData->iIconCount - 1;
+	iRet = (iTarget == pData->iFocusIndex) ? __xuiIconPickerEnsureItemVisible(pWidget, pData, iTarget) :
+		__xuiIconPickerSetFocusIndex(pWidget, pData, iTarget);
+	return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 }
 
 static int __xuiIconPickerViewportEvent(xui_widget pViewport, const xui_event_t* pEvent, void* pUser)
@@ -1770,6 +1792,47 @@ static int __xuiIconPickerCreateFrame(xui_widget pWidget, xui_widget* ppFrame,
 	return xuiInternalWidgetCreatePart(pWidget, pType, ppFrame, pDesc);
 }
 
+static int __xuiIconPickerArrangeFrame(xui_widget pWidget, xui_icon_picker_data_t* pData, xui_rect_t tFrame)
+{
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xui_widget pFrame = pData->pFrame;
+	int iRet = xuiWidgetSetRect(pFrame, tFrame);
+	if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ) return iRet;
+	return xuiWidgetArrangeChild(pData->pPanel, pFrame, tFrame);
+}
+
+static int __xuiIconPickerPopupLayout(xui_widget pPopup, xui_rect_t tContent, void* pUser)
+{
+	xui_widget pWidget = (xui_widget)pUser;
+	xui_icon_picker_data_t* pData = __xuiIconPickerGetData(pWidget);
+	xui_context pContext;
+	xui_widget pScrollView;
+	xui_rect_t tViewport, tOld, tFrame;
+	float fContentW, fContentH;
+	int iRet;
+
+	(void)tContent;
+	if ( pData == NULL || pPopup != pData->pPopup || !xuiPopupIsOpen(pPopup) ) return XUI_OK;
+	pContext = xuiWidgetGetContext(pWidget);
+	tViewport = xuiPopupGetViewportRect(pPopup);
+	tOld = xuiWidgetGetRect(pData->pFrame);
+	tFrame = (xui_rect_t){0.0f, 0.0f, tViewport.fW, tViewport.fH};
+	/* Keep the popup's preferred size, but only the inner grid may scroll. */
+	pScrollView = xuiPopupGetScrollViewWidget(pPopup);
+	iRet = xuiScrollViewGetContentSize(pScrollView, &fContentW, &fContentH);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( fContentW != tFrame.fW || fContentH != tFrame.fH ) {
+		iRet = xuiScrollViewSetContentSize(pScrollView, tFrame.fW, tFrame.fH);
+		if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ) return iRet;
+	}
+	if ( tOld.fW == tFrame.fW && tOld.fH == tFrame.fH ) return XUI_OK;
+	iRet = __xuiIconPickerArrangeFrame(pWidget, pData, tFrame);
+	if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ) return iRet;
+	if ( pData->iFocusIndex >= 0 && xuiGetFocusWidget(pContext) == pData->pViewport )
+		iRet = __xuiIconPickerEnsureItemVisible(pWidget, pData, pData->iFocusIndex);
+	return iRet;
+}
+
 static int __xuiIconPickerCreatePopup(xui_widget pWidget, xui_icon_picker_data_t* pData)
 {
 	xui_popup_desc_t tPopupDesc;
@@ -1809,7 +1872,7 @@ static int __xuiIconPickerCreatePopup(xui_widget pWidget, xui_icon_picker_data_t
 	if ( iRet != XUI_OK ) return iRet;
 	memset(&tFrameDesc, 0, sizeof(tFrameDesc));
 	tFrameDesc.iSize = sizeof(tFrameDesc);
-	tFrameDesc.iPolicyX = XUI_SCROLLBAR_POLICY_HIDDEN;
+	tFrameDesc.iPolicyX = XUI_SCROLLBAR_POLICY_AUTO;
 	tFrameDesc.iPolicyY = XUI_SCROLLBAR_POLICY_AUTO;
 	tFrameDesc.iScrollbarMode = XUI_SCROLLBAR_MODE_COMPACT;
 	tFrameDesc.iWheelAxis = XUI_WHEEL_AXIS_VERTICAL;
@@ -1827,6 +1890,7 @@ static int __xuiIconPickerCreatePopup(xui_widget pWidget, xui_icon_picker_data_t
 	iRet = xuiScrollFrameSetChange(pData->pFrame, __xuiIconPickerFrameChanged, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetChange(pData->pPopup, __xuiIconPickerPopupChanged, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetFocusPolicy(pData->pPopup, XUI_POPUP_FOCUS_CUSTOM, pData->pViewport);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayoutCompleteCallback(pData->pPopup, __xuiIconPickerPopupLayout, pWidget);
 	return iRet;
 }
 
@@ -1834,15 +1898,12 @@ static int __xuiIconPickerApplyPopup(xui_widget pWidget, xui_icon_picker_data_t*
 {
 	xui_context pContext;
 	xui_widget pPopup;
-	xui_widget pPanel;
 	xui_widget pFrame;
 	xui_widget pViewport;
-	xui_rect_t tFrame;
 	float fGridWidth;
 	float fVisibleHeight;
 	float fContentHeight;
 	float fOuterContentWidth;
-	int bNeedScrollbar;
 	int iIconCount;
 	int iRet;
 
@@ -1852,11 +1913,10 @@ static int __xuiIconPickerApplyPopup(xui_widget pWidget, xui_icon_picker_data_t*
 	}
 	pContext = xuiWidgetGetContext(pWidget);
 	pPopup = pData->pPopup;
-	pPanel = pData->pPanel;
 	pFrame = pData->pFrame;
 	pViewport = pData->pViewport;
 	iRet = __xuiIconPickerSyncCategory(pWidget, pData);
-	if ( iRet != XUI_OK ) return iRet;
+	if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ) return iRet;
 	iIconCount = pData->iIconCount;
 	if ( !__xuiIconPickerGeometryValid(pData->iVisibleRows, pData->iVisibleColumns,
 		pData->iIconCount, pData->fCellWidth, pData->fCellHeight, pData->fGapX,
@@ -1864,8 +1924,7 @@ static int __xuiIconPickerApplyPopup(xui_widget pWidget, xui_icon_picker_data_t*
 	fGridWidth = __xuiIconPickerGridWidth(pData);
 	fVisibleHeight = __xuiIconPickerVisibleHeight(pData);
 	fContentHeight = __xuiIconPickerContentHeight(pData);
-	bNeedScrollbar = __xuiIconPickerNeedScrollbar(pData);
-	fOuterContentWidth = fGridWidth + (bNeedScrollbar ? pData->fScrollbarSize : 0.0f);
+	fOuterContentWidth = fGridWidth + (__xuiIconPickerNeedScrollbar(pData) ? pData->fScrollbarSize : 0.0f);
 	iRet = xuiPopupSetOwner(pPopup, pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
@@ -1904,17 +1963,6 @@ static int __xuiIconPickerApplyPopup(xui_widget pWidget, xui_icon_picker_data_t*
 	iRet = xuiPopupClearAnchorRect(pPopup);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
-	iRet = xuiWidgetSetRect(pPanel, (xui_rect_t){0.0f, 0.0f, fOuterContentWidth, fVisibleHeight});
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
-	tFrame = (xui_rect_t){0.0f, 0.0f, fOuterContentWidth, fVisibleHeight};
-	iRet = xuiWidgetSetRect(pFrame, tFrame);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
-	iRet = xuiScrollFrameSetScrollbarPolicy(pFrame, XUI_SCROLLBAR_POLICY_HIDDEN,
-		bNeedScrollbar ? XUI_SCROLLBAR_POLICY_AUTO : XUI_SCROLLBAR_POLICY_HIDDEN);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
 	iRet = xuiScrollFrameSetMetrics(pFrame, pData->fScrollbarSize, 18.0f, 0.0f);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
@@ -1924,7 +1972,10 @@ static int __xuiIconPickerApplyPopup(xui_widget pWidget, xui_icon_picker_data_t*
 	iRet = xuiScrollFrameSetContentSize(pFrame, fGridWidth, fContentHeight);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
-	iRet = xuiWidgetArrangeChild(pPanel, pFrame, tFrame);
+	if ( !xuiPopupIsOpen(pPopup) ) {
+		iRet = __xuiIconPickerArrangeFrame(pWidget, pData,
+			(xui_rect_t){0.0f, 0.0f, fOuterContentWidth, fVisibleHeight});
+	}
 	if ( iRet == XUI_OK && __xuiIconPickerAlive(pContext, pWidget, pData) && pData->iIconCount == iIconCount )
 		pData->bCategoryLayoutDirty = 0;
 	return iRet;
@@ -2629,6 +2680,17 @@ static int __xuiIconPickerOpen(xui_widget pWidget, xui_icon_picker_data_t* pData
 
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_OK;
 	bAlreadyOpen = xuiIconPickerIsOpen(pWidget);
+	if ( bAlreadyOpen ) {
+		iRet = __xuiIconPickerSyncItems(pWidget, pData);
+		if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ||
+		     !xuiIconPickerIsOpen(pWidget) ) return iRet;
+		if ( pData->iFocusIndex >= 0 ) {
+			iRet = __xuiIconPickerEnsureItemVisible(pWidget, pData, pData->iFocusIndex);
+			if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ||
+			     !xuiIconPickerIsOpen(pWidget) ) return iRet;
+		}
+		return xuiSetFocusWidget(pContext, pData->pViewport);
+	}
 	iRet = __xuiIconPickerApplyPopup(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
@@ -2645,13 +2707,7 @@ static int __xuiIconPickerOpen(xui_widget pWidget, xui_icon_picker_data_t* pData
 		if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return (iRet == XUI_OK) ? XUI_OK : iRet;
 		if ( iRet != XUI_OK ) goto fail_open;
 	}
-	/* Popup focuses its custom target on the first open. Do not undo a
-	 * focus change requested by an open callback. */
-	if ( bAlreadyOpen && xuiPopupIsOpen(pPopup) ) {
-		iRet = xuiSetFocusWidget(pContext, pData->pViewport);
-		if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return iRet;
-		if ( iRet != XUI_OK ) goto fail_open;
-	}
+	/* Popup already focused the custom target; honor changes made by its open callback. */
 	iRet = __xuiIconPickerSyncState(pWidget, pData);
 	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return (iRet == XUI_OK) ? XUI_OK : iRet;
 	if ( iRet != XUI_OK ) goto fail_open;
