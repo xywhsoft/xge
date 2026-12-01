@@ -3,6 +3,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define XUI_MSGTIP_TEST_FRACTIONAL_TEXT "ADB \xE8\xBF\x9E\xE6\x8E\xA5\xE5\xA4\xB1\xE8\xB4\xA5"
@@ -239,6 +240,110 @@ static int __xuiMsgTipNarrowViewport(xui_context pContext, xui_widget pRoot, xui
 		}
 	}
 	return bPassed;
+}
+
+static int __xuiMsgTipViewportTransition(xui_context pContext, xui_widget pRoot, xui_msgtip pTip)
+{
+	xui_widget pWidget = xuiMsgTipGetWidget(pTip);
+	int bPassed = 1;
+	if ( xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_INFO, "Resize before the root is laid out", 0) != XUI_OK ||
+	     xuiInputViewport(pContext, 8, 10) != XUI_OK || xuiUpdate(pContext, 0) != XUI_OK ) return 0;
+	xui_rect_t tTip = xuiMsgTipGetTipRect(pTip);
+	if ( tTip.fX < 0 || tTip.fY < 0 || tTip.fW != 8 || tTip.fH <= 0 || tTip.fY + tTip.fH > 10 ||
+	     !__xuiMsgTipRectSame(tTip, xuiWidgetGetRect(pWidget)) ||
+	     xuiHitTest(pContext, 4, tTip.fY, XUI_WIDGET_HIT_DEFAULT) != pWidget ) {
+		printf("viewport resize with stale root: tip (%d,%d %dx%d)\n", tTip.fX, tTip.fY, tTip.fW, tTip.fH);
+		bPassed = 0;
+	}
+	if ( xuiWidgetSetRect(pRoot, (xui_rect_t){100, 0, 400, 420}) != XUI_OK ||
+	     xuiUpdate(pContext, 0) != XUI_OK ) return 0;
+	tTip = xuiMsgTipGetTipRect(pTip);
+	if ( tTip.fW != 0 || tTip.fH != 0 || !__xuiMsgTipRectSame(tTip, xuiWidgetGetRect(pWidget)) ||
+	     !xuiMsgTipIsOpen(pTip) || xuiHitTest(pContext, 4, 4, XUI_WIDGET_HIT_DEFAULT) == pWidget ) {
+		printf("root outside viewport: tip (%d,%d %dx%d)\n", tTip.fX, tTip.fY, tTip.fW, tTip.fH);
+		bPassed = 0;
+	}
+	if ( xuiSetViewportSize(pContext, 0, 0) != XUI_OK || xuiUpdate(pContext, 0) != XUI_OK ) return 0;
+	tTip = xuiMsgTipGetTipRect(pTip);
+	if ( tTip.fW != 0 || tTip.fH != 0 || !xuiMsgTipIsOpen(pTip) ) {
+		printf("empty viewport preserves open state but not geometry\n");
+		bPassed = 0;
+	}
+	if ( xuiWidgetSetRect(pRoot, (xui_rect_t){40, 20, 400, 300}) != XUI_OK ||
+	     xuiInputViewport(pContext, 300, 220) != XUI_OK || xuiUpdate(pContext, 0) != XUI_OK ) return 0;
+	tTip = xuiMsgTipGetTipRect(pTip);
+	if ( tTip.fX < 40 || tTip.fY < 20 || tTip.fX + tTip.fW > 300 || tTip.fY + tTip.fH > 220 ||
+	     abs((tTip.fX * 2 + tTip.fW) - 340) > 1 ) {
+		printf("root partially inside viewport: tip (%d,%d %dx%d)\n", tTip.fX, tTip.fY, tTip.fW, tTip.fH);
+		bPassed = 0;
+	}
+	int iExpireCount = xuiMsgTipGetExpireCount(pTip);
+	if ( xuiSetViewportSize(pContext, 0, 0) != XUI_OK ||
+	     xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_INFO, "Open while view is empty", 0.25f) != XUI_OK ||
+	     xuiUpdate(pContext, 0.375f) != XUI_OK ) return 0;
+	tTip = xuiMsgTipGetTipRect(pTip);
+	if ( xuiMsgTipIsOpen(pTip) || xuiMsgTipGetExpireCount(pTip) != iExpireCount + 1 || tTip.fW != 0 || tTip.fH != 0 ) {
+		printf("tip opened in empty viewport: open=%d rect %dx%d\n", xuiMsgTipIsOpen(pTip), tTip.fW, tTip.fH);
+		bPassed = 0;
+	}
+	return xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 640, 420}) == XUI_OK &&
+		xuiInputViewport(pContext, 640, 420) == XUI_OK && xuiUpdate(pContext, 0) == XUI_OK && bPassed;
+}
+
+static int __xuiMsgTipIndependentPresses(xui_context pContext, xui_msgtip pTip)
+{
+	const int touch = XUI_POINTER_TYPE_TOUCH;
+	const int left = XUI_POINTER_BUTTON_LEFT;
+	xui_widget pWidget = xuiMsgTipGetWidget(pTip);
+	int iCloseCount = xuiMsgTipGetCloseCount(pTip);
+	if ( xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_INFO, "A valid release should close", 0) != XUI_OK ) return 0;
+	xui_rect_t tTip = xuiMsgTipGetTipRect(pTip);
+	int iX = tTip.fX + tTip.fW / 2, iY = tTip.fY + tTip.fH / 2;
+	if ( xuiInputPointerDownEx(pContext, 41, touch, iX, iY, left, left) != XUI_OK ||
+	     xuiInputPointerDownEx(pContext, 42, touch, iX + 1, iY, left, left) != XUI_OK ||
+	     xuiDispatchPendingEvents(pContext) != XUI_OK ||
+	     xuiSetPointerCaptureEx(pContext, 42, touch, pWidget) != XUI_OK ||
+	     xuiInputPointerCancelEx(pContext, 42, touch) != XUI_OK ||
+	     xuiDispatchPendingEvents(pContext) != XUI_OK ||
+	     xuiGetPointerCaptureEx(pContext, 42, touch) != NULL ||
+	     xuiInputPointerUpEx(pContext, 41, touch, iX, iY, left, 0) != XUI_OK ||
+	     xuiDispatchPendingEvents(pContext) != XUI_OK ) return 0;
+	int bPassed = !xuiMsgTipIsOpen(pTip) && xuiMsgTipGetCloseCount(pTip) == iCloseCount + 1;
+	printf("independent tip contacts: valid release %s\n", bPassed ? "dismissed" : "ignored");
+	return bPassed;
+}
+
+typedef struct xui_msgtip_test_timer_t {
+	xui_context pContext;
+	int iCallbacks;
+	int iShowResult;
+	int iUpdateResult;
+} xui_msgtip_test_timer_t;
+
+static void __xuiMsgTipExpireReopen(xui_msgtip pTip, int bExpired, void* pUser)
+{
+	xui_msgtip_test_timer_t* pTimer = pUser;
+	if ( ++pTimer->iCallbacks == 1 && bExpired ) {
+		pTimer->iShowResult = xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_INFO, "A newly opened tip", 0.25f);
+		pTimer->iUpdateResult = xuiUpdate(pTimer->pContext, 1.0f);
+	}
+}
+
+static int __xuiMsgTipNestedTimer(xui_context pContext, xui_msgtip pTip)
+{
+	xui_msgtip_test_timer_t tTimer = {pContext, 0, XUI_ERROR_INVALID_STATE, XUI_ERROR_INVALID_STATE};
+	int iExpireCount = xuiMsgTipGetExpireCount(pTip);
+	if ( xuiMsgTipSetClose(pTip, __xuiMsgTipExpireReopen, &tTimer) != XUI_OK ) return 0;
+	int bSetup = xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_INFO, "Expires on first update", 0.25f) == XUI_OK;
+	int iStatus = bSetup ? xuiUpdate(pContext, 1.0f) : XUI_ERROR_INVALID_STATE;
+	int bPassed = iStatus == XUI_OK && tTimer.iCallbacks == 1 && tTimer.iShowResult == XUI_OK &&
+		tTimer.iUpdateResult == XUI_OK && xuiMsgTipIsOpen(pTip) &&
+		xuiMsgTipGetExpireCount(pTip) == iExpireCount + 1;
+	printf("nested update: outer=%d nested=%d callbacks=%d open=%d\n",
+		iStatus, tTimer.iUpdateResult, tTimer.iCallbacks, xuiMsgTipIsOpen(pTip));
+	return xuiMsgTipSetClose(pTip, NULL, NULL) == XUI_OK && bPassed &&
+		xuiUpdate(pContext, 0.375f) == XUI_OK && !xuiMsgTipIsOpen(pTip) &&
+		xuiMsgTipGetExpireCount(pTip) == iExpireCount + 2;
 }
 
 static int __xuiMsgTipLayoutOomPreserves(xui_msgtip pTip)
@@ -585,6 +690,10 @@ int main(void)
 	iRet = __xuiMsgTipDispatchClick(pContext, tTip.fX + tTip.fW / 2, tTip.fY + tTip.fH / 2);
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiMsgTipIsOpen(pTip) && tReopen.iCount == 1 && tReopen.iReferences == 1,
 		"next pointer click closes the reopened tip without invoking the cleared callback");
+
+	if ( !__xuiMsgTipViewportTransition(pContext, pRoot, pTip) ) iFailed = 1;
+	if ( !__xuiMsgTipIndependentPresses(pContext, pTip) ) iFailed = 1;
+	if ( !__xuiMsgTipNestedTimer(pContext, pTip) ) iFailed = 1;
 
 	iRet = xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_INFO, "Close then destroy", 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "show for destruction on close");

@@ -10,6 +10,12 @@
 
 #define XUI_MSGTIP_MAGIC 0x584D5354u
 
+typedef struct xui_msgtip_press_t {
+	uint64_t iPointerId;
+	int iPointerType;
+	bool bPressed;
+} xui_msgtip_press_t;
+
 struct xui_msgtip_t {
 	uint32_t iMagic;
     xui_owned_manager_t tOwned;
@@ -36,9 +42,8 @@ struct xui_msgtip_t {
 	void* pCloseUser;
 	float fDuration;
 	float fElapsed;
-	uint64_t iPressPointer;
-	int iPressPointerType;
-	int bPressed;
+	xui_msgtip_press_t arrPresses[XUI_POINTER_MAX];
+	bool bUpdating;
 	int iType;
 	int iWrapLineCount;
 	int iShowCount;
@@ -325,25 +330,14 @@ static int __xuiMsgTipHasIcon(xui_msgtip pTip)
 
 static xui_rect_t __xuiMsgTipRootRect(xui_msgtip pTip)
 {
-	xui_size_t tViewport;
-	xui_widget pRoot;
-	xui_rect_t tRect;
-
-	tRect = (xui_rect_t){0.0f, 0.0f, 640.0f, 420.0f};
-	if ( !__xuiMsgTipValid(pTip) ) {
-		return tRect;
-	}
-	pRoot = xuiGetRootWidget(pTip->pContext);
+	xui_size_t tViewport = xuiGetViewportSize(pTip->pContext);
+	xui_rect_t tBounds = {0, 0, tViewport.iW, tViewport.iH};
+	xui_widget pRoot = xuiGetRootWidget(pTip->pContext);
 	if ( pRoot != NULL ) {
-		tRect = xuiWidgetGetRect(pRoot);
+		xui_rect_t tRoot = xuiWidgetGetRect(pRoot);
+		if ( tRoot.fW > 0 && tRoot.fH > 0 ) return xuiInternalRectIntersect(tRoot, tBounds);
 	}
-	if ( pRoot == NULL || tRect.fW <= 1 || tRect.fH <= 1 ) {
-		tViewport = xuiGetViewportSize(pTip->pContext);
-		if ( tViewport.iW > 0 && tViewport.iH > 0 ) {
-			tRect = (xui_rect_t){0, 0, tViewport.iW, tViewport.iH};
-		}
-	}
-	return tRect;
+	return tBounds;
 }
 
 static int __xuiMsgTipClearParagraph(xui_msgtip pTip)
@@ -403,13 +397,34 @@ static int __xuiMsgTipMeasureText(xui_msgtip pTip, xui_font pFont, float fWidth,
 	return XUI_OK;
 }
 
+static int __xuiMsgTipPublishGeometry(xui_msgtip pTip, xui_font pFont, xui_rect_t tRoot,
+	xui_rect_t tTip, xui_rect_t tIcon, xui_rect_t tText, int iLines)
+{
+	xui_rect_t tOldRect = xuiWidgetGetRect(pTip->pWidget);
+	int iRet = xuiWidgetSetRect(pTip->pWidget, tTip);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiWidgetInvalidate(pTip->pWidget,
+		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet != XUI_OK ) {
+		(void)xuiWidgetSetRect(pTip->pWidget, tOldRect);
+		return iRet;
+	}
+	pTip->tTipRect = tTip;
+	pTip->tIconRect = tIcon;
+	pTip->tTextRect = tText;
+	pTip->tLayoutRootRect = tRoot;
+	pTip->pLayoutFont = pFont;
+	pTip->iWrapLineCount = iLines;
+	if ( tTip.fW <= 0 || tTip.fH <= 0 ) memset(pTip->arrPresses, 0, sizeof(pTip->arrPresses));
+	return XUI_OK;
+}
+
 static int __xuiMsgTipLayout(xui_msgtip pTip)
 {
 	xui_rect_t tRoot;
 	xui_rect_t tTip;
 	xui_rect_t tIconRect;
 	xui_rect_t tTextRect;
-	xui_rect_t tOldWidgetRect;
 	xui_vec2_t tTextSize;
 	xui_font pFont;
 	float fAvailableWidth;
@@ -448,9 +463,8 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 	}
 	tRoot = __xuiMsgTipRootRect(pTip);
 	if ( tRoot.fW <= 0 || tRoot.fH <= 0 ) {
-		pTip->tLayoutRootRect = tRoot;
-		pTip->pLayoutFont = pFont;
-		return XUI_OK;
+		const xui_rect_t tEmpty = {0};
+		return __xuiMsgTipPublishGeometry(pTip, pFont, tRoot, tEmpty, tEmpty, tEmpty, 0);
 	}
 	/* Yield the side gutters before squeezing the tip below its minimum. */
 	fAvailableWidth = __xuiMsgTipMax(tRoot.fW - 24.0f,
@@ -532,22 +546,7 @@ static int __xuiMsgTipLayout(xui_msgtip pTip)
 		((float)tTip.fH - tTextSize.fY) * 0.5f,
 		fTextLimit,
 		tTextSize.fY);
-	tOldWidgetRect = xuiWidgetGetRect(pTip->pWidget);
-	iRet = xuiWidgetSetRect(pTip->pWidget, tTip);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiWidgetInvalidate(pTip->pWidget,
-		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet != XUI_OK ) {
-		(void)xuiWidgetSetRect(pTip->pWidget, tOldWidgetRect);
-		return iRet;
-	}
-	pTip->tTipRect = tTip;
-	pTip->tIconRect = tIconRect;
-	pTip->tTextRect = tTextRect;
-	pTip->tLayoutRootRect = tRoot;
-	pTip->pLayoutFont = pFont;
-	pTip->iWrapLineCount = iWrapLineCount;
-	return XUI_OK;
+	return __xuiMsgTipPublishGeometry(pTip, pFont, tRoot, tTip, tIconRect, tTextRect, iWrapLineCount);
 }
 
 static int __xuiMsgTipSyncLayout(xui_msgtip pTip)
@@ -740,7 +739,7 @@ static int __xuiMsgTipCloseInternal(xui_msgtip pTip, int bExpired)
 		return iRet;
 	}
 	pTip->bOpen = 0;
-	pTip->bPressed = 0;
+	memset(pTip->arrPresses, 0, sizeof(pTip->arrPresses));
 	pTip->fElapsed = 0.0f;
 	if ( bExpired ) {
 		if ( pTip->iExpireCount < INT_MAX ) pTip->iExpireCount++;
@@ -760,6 +759,17 @@ static int __xuiMsgTipCloseInternal(xui_msgtip pTip, int bExpired)
 	return XUI_OK;
 }
 
+static int __xuiMsgTipTick(xui_msgtip pTip, float fDelta)
+{
+	int iRet = __xuiMsgTipSyncLayout(pTip);
+	if ( iRet != XUI_OK || !__xuiMsgTipValid(pTip) || !pTip->bOpen ) return iRet;
+	if ( pTip->fDuration <= 0.0f || !(fDelta > 0.0f) ) return XUI_OK;
+	if ( pTip->fElapsed >= pTip->fDuration || fDelta >= pTip->fDuration - pTip->fElapsed )
+		return __xuiMsgTipCloseInternal(pTip, 1);
+	pTip->fElapsed += fDelta;
+	return XUI_OK;
+}
+
 static int __xuiMsgTipUpdate(xui_widget pWidget, float fDelta, void* pUser)
 {
 	xui_msgtip* ppTip;
@@ -769,23 +779,18 @@ static int __xuiMsgTipUpdate(xui_widget pWidget, float fDelta, void* pUser)
 	(void)pWidget;
 	ppTip = (xui_msgtip*)pUser;
 	pTip = (ppTip != NULL) ? *ppTip : NULL;
+	/* An expiry callback may reopen the tip and call xuiUpdate recursively. */
+	if ( pTip != NULL && pTip->bUpdating ) return XUI_OK;
     xui_manager_scope_t managerCall={0};bool managerBusiness=true;
     int admission=__xuiMsgTipScopeBegin(pTip,&managerCall,managerBusiness);
     if(admission!=XUI_OK)return admission;
 	if ( !__xuiMsgTipValid(pTip) || !pTip->bOpen ) {
 		XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
 	}
-	iRet = __xuiMsgTipSyncLayout(pTip);
-	if ( iRet != XUI_OK ) XUI_MSGTIP_NATIVE_RETURN(iRet);
-	if ( pTip->fDuration <= 0.0f || (fDelta != fDelta) || fDelta <= 0.0f ) {
-		XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
-	}
-	if ( pTip->fElapsed >= pTip->fDuration ||
-	     fDelta >= pTip->fDuration - pTip->fElapsed ) {
-		XUI_MSGTIP_NATIVE_RETURN(__xuiMsgTipCloseInternal(pTip, 1));
-	}
-	pTip->fElapsed += fDelta;
-	XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
+	pTip->bUpdating = true;
+	iRet = __xuiMsgTipTick(pTip, fDelta);
+	pTip->bUpdating = false;
+	XUI_MSGTIP_NATIVE_RETURN(iRet);
 }
 
 static int __xuiMsgTipEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
@@ -802,15 +807,22 @@ static int __xuiMsgTipEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 	if ( !__xuiMsgTipValid(pTip) || (pEvent == NULL) || !pTip->bOpen ) {
 		XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
 	}
+	const xui_pointer_state_t* pPointer = pTip->pContext->pInputPointerState;
+	if ( pPointer == NULL || pPointer->iPointerId != pEvent->iPointerId ||
+	     pPointer->iPointerType != pEvent->iPointerType ) XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
+	xui_msgtip_press_t* pPress = &pTip->arrPresses[pPointer - pTip->pContext->arrPointerStates];
+	bool bMatches = pPress->iPointerId == pEvent->iPointerId && pPress->iPointerType == pEvent->iPointerType;
+	if ( pEvent->iType == XUI_EVENT_POINTER_CAPTURE_LOST ) {
+		if ( bMatches ) pPress->bPressed = false;
+		XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
+	}
 	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
 	if ( pEvent->iType == XUI_EVENT_POINTER_DOWN ) {
-		pTip->iPressPointer = pEvent->iPointerId;
-		pTip->iPressPointerType = pEvent->iPointerType;
-		pTip->bPressed = 1;
+		*pPress = (xui_msgtip_press_t){pEvent->iPointerId, pEvent->iPointerType, true};
 		XUI_MSGTIP_NATIVE_RETURN(XUI_EVENT_DISPATCH_STOP);
 	}
-	if ( pEvent->iType == XUI_EVENT_POINTER_CLICK && pTip->bPressed &&
-	     pTip->iPressPointer == pEvent->iPointerId && pTip->iPressPointerType == pEvent->iPointerType ) {
+	if ( pEvent->iType == XUI_EVENT_POINTER_CLICK && bMatches && pPress->bPressed ) {
+		pPress->bPressed = false;
 		int iRet = __xuiMsgTipCloseInternal(pTip, 0);
 		if ( iRet != XUI_OK ) XUI_MSGTIP_NATIVE_RETURN(iRet);
 		XUI_MSGTIP_NATIVE_RETURN(XUI_EVENT_DISPATCH_STOP);
@@ -869,6 +881,7 @@ static int __xuiMsgTipTypeInit(xui_widget pWidget, void* pTypeData, const void* 
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCachePolicy(pWidget, &tPolicy);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOWN, __xuiMsgTipEvent, pTypeData);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CLICK, __xuiMsgTipEvent, pTypeData);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CAPTURE_LOST, __xuiMsgTipEvent, pTypeData);
 	return iRet;
 }
 
@@ -1115,7 +1128,7 @@ XUI_API int xuiMsgTipShow(xui_msgtip pTip, int iType, const char* sText, float f
 		XUI_MSGTIP_STATUS_RETURN(iRet);
 	}
 	pTip->bOpen = 1;
-	pTip->bPressed = 0;
+	memset(pTip->arrPresses, 0, sizeof(pTip->arrPresses));
 	if ( pTip->iShowCount < INT_MAX ) pTip->iShowCount++;
 	if ( pTip->iChangeCount < INT_MAX ) pTip->iChangeCount++;
 	if ( sOldText != NULL ) xrtFree(sOldText);
