@@ -468,6 +468,8 @@ static int __xuiRangeSliderSetActiveThumb(xui_widget pWidget,
 	if ( iRet != XUI_OK ) return iRet;
 	pData->iActiveThumb = iThumb;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	return XUI_OK;
 }
 
@@ -1141,6 +1143,21 @@ static int __xuiRangeSliderAccessibleCount(xui_widget pWidget, void* pUser)
 	return __xuiRangeSliderGetData(pWidget) == (xui_range_slider_data_t*)pUser ? 3 : 0;
 }
 
+static uint64_t __xuiRangeSliderAccessibleThumbId(int iThumb)
+{
+	return iThumb == XUI_RANGE_SLIDER_THUMB_START ? XUI_RANGE_SLIDER_ACCESSIBLE_START_ID :
+		(iThumb == XUI_RANGE_SLIDER_THUMB_END ? XUI_RANGE_SLIDER_ACCESSIBLE_END_ID : XUI_RANGE_SLIDER_ACCESSIBLE_ROOT_ID);
+}
+
+static int __xuiRangeSliderAccessibleFocus(xui_widget pWidget, uint64_t* pNodeId, void* pUser)
+{
+	xui_range_slider_data_t* pData = (xui_range_slider_data_t*)pUser;
+	if ( pData == NULL || __xuiRangeSliderGetData(pWidget) != pData || pNodeId == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	*pNodeId = xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ?
+		__xuiRangeSliderAccessibleThumbId(pData->iActiveThumb) : XUI_RANGE_SLIDER_ACCESSIBLE_ROOT_ID;
+	return XUI_OK;
+}
+
 static void __xuiRangeSliderAccessibleBounds(const xui_range_slider_data_t* pData,
 	int iThumb, double* pMin, double* pMax)
 {
@@ -1168,15 +1185,19 @@ static int __xuiRangeSliderAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_range_slider_data_t tResolved;
 	xui_range_slider_geometry_t tGeometry;
 	xui_rect_t tWorld;
+	xui_rect_t tVisible;
 	xui_rect_t tKnob;
 	char* sValue;
 	double fMin;
 	double fMax;
 	int iThumb;
+	uint32_t iFocusAction;
 
 	if ( (pNode == NULL) || (iIndex < 0) || (iIndex > 2) ||
 	     (__xuiRangeSliderGetData(pWidget) != pData) ) return XUI_ERROR_INVALID_ARGUMENT;
 	tWorld = xuiWidgetGetWorldRect(pWidget);
+	tVisible = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
+	iFocusAction = xuiWidgetGetEffectiveFocusable(pWidget) ? XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) : 0;
 	if ( iIndex == 0 ) {
 		(void)snprintf(pData->sAccessibleRootValue, sizeof(pData->sAccessibleRootValue),
 			"%.9g - %.9g", (double)pData->fStart, (double)pData->fEnd);
@@ -1186,12 +1207,12 @@ static int __xuiRangeSliderAccessibleGet(xui_widget pWidget, int iIndex,
 			xuiWidgetGetAccessibleName(pWidget) : "Range slider";
 		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
 		pNode->sValue = pData->sAccessibleRootValue;
-		pNode->tBounds = tWorld;
+		pNode->tBounds = tVisible;
 		pNode->iColumnCount = 2;
-		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
+		if ( tVisible.fW <= 0 || tVisible.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 		if ( pData->iOrientation == XUI_ORIENTATION_VERTICAL )
 			pNode->iState |= XUI_ACCESSIBLE_STATE_VERTICAL;
-		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
+		pNode->iActions = iFocusAction;
 		return XUI_OK;
 	}
 	iThumb = iIndex == 1 ? XUI_RANGE_SLIDER_THUMB_START : XUI_RANGE_SLIDER_THUMB_END;
@@ -1205,17 +1226,16 @@ static int __xuiRangeSliderAccessibleGet(xui_widget pWidget, int iIndex,
 	(void)snprintf(sValue, 48u, "%.9g",
 		(double)(iThumb == XUI_RANGE_SLIDER_THUMB_START ? pData->fStart : pData->fEnd));
 	__xuiRangeSliderAccessibleBounds(pData, iThumb, &fMin, &fMax);
-	pNode->iId = iThumb == XUI_RANGE_SLIDER_THUMB_START ?
-		XUI_RANGE_SLIDER_ACCESSIBLE_START_ID : XUI_RANGE_SLIDER_ACCESSIBLE_END_ID;
+	pNode->iId = __xuiRangeSliderAccessibleThumbId(iThumb);
 	pNode->iParentId = XUI_RANGE_SLIDER_ACCESSIBLE_ROOT_ID;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_SLIDER;
 	pNode->sName = iThumb == XUI_RANGE_SLIDER_THUMB_START ? "Start" : "End";
 	pNode->sValue = sValue;
-	pNode->tBounds = (xui_rect_t){tWorld.fX + tKnob.fX, tWorld.fY + tKnob.fY,
-		tKnob.fW, tKnob.fH};
+	pNode->tBounds = xuiInternalRectIntersect((xui_rect_t){tWorld.fX + tKnob.fX, tWorld.fY + tKnob.fY,
+		tKnob.fW, tKnob.fH}, tVisible);
 	pNode->iColumn = iIndex - 1;
 	pNode->iColumnCount = 1;
-	pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
+	if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 	if ( pData->iOrientation == XUI_ORIENTATION_VERTICAL )
 		pNode->iState |= XUI_ACCESSIBLE_STATE_VERTICAL;
 	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget &&
@@ -1227,7 +1247,7 @@ static int __xuiRangeSliderAccessibleGet(xui_widget pWidget, int iIndex,
 	pNode->tRange.fMax = fMax;
 	pNode->tRange.fStep = __xuiRangeSliderSmallStep(pData);
 	pNode->tRange.fPageStep = __xuiRangeSliderPageStep(pData);
-	pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
+	pNode->iActions = iFocusAction |
 		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE) |
 		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_INCREMENT) |
 		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_DECREMENT);
@@ -1258,6 +1278,7 @@ static int __xuiRangeSliderAccessibleAction(xui_widget pWidget, uint64_t iNodeId
 		 XUI_RANGE_SLIDER_THUMB_NONE);
 	if ( iThumb == XUI_RANGE_SLIDER_THUMB_NONE ) return XUI_ERROR_NOT_FOUND;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
+		if ( !xuiInternalInputFocusAllowed(xuiWidgetGetContext(pWidget), pWidget) ) return XUI_ERROR_INVALID_STATE;
 		iRet = __xuiRangeSliderSetActiveThumb(pWidget, pData, iThumb);
 		if ( iRet != XUI_OK ) return iRet;
 		return xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
@@ -1305,6 +1326,7 @@ static int __xuiRangeSliderInitEvents(xui_widget pWidget)
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAccessibilityProvider(pWidget,
 		__xuiRangeSliderAccessibleCount, __xuiRangeSliderAccessibleGet,
 		__xuiRangeSliderAccessibleAction, __xuiRangeSliderGetData(pWidget));
+	if ( iRet == XUI_OK ) iRet = xuiInternalAccessibilitySetFocusResolver(pWidget, __xuiRangeSliderAccessibleFocus);
 	return iRet;
 }
 

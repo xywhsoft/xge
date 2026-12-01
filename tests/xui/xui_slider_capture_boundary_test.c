@@ -77,6 +77,46 @@ static int __xuiCaptureCase(xui_context pContext, xui_widget pSlider, int bRange
 	return fAfter != fBefore || bCapture || bActive || fAfterUp != fBefore || !bUpCleared;
 }
 
+static int __xuiNonMouseCaptureCase(xui_context pContext, xui_widget pSlider, int bRange,
+	int iY, int iPointerType, int bCancel)
+{
+	const uint64_t iOwner = 31, iOther = 32;
+	float fDragged;
+	if ( bRange ) {
+		XUI_TEST_OK(xuiRangeSliderSetValues(pSlider, 25.0f, 75.0f));
+	} else {
+		XUI_TEST_OK(xuiSliderSetValue(pSlider, 25.0f));
+	}
+	XUI_TEST_OK(xuiInputPointerDownEx(pContext, iOwner, iPointerType, 75, iY,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+	XUI_TEST_OK(xuiDispatchPendingEvents(pContext));
+	if ( xuiGetPointerCaptureEx(pContext, iOwner, iPointerType) != pSlider || !__xuiCaptureActive(pSlider, bRange) )
+		return 1;
+	XUI_TEST_OK(xuiInputPointerMoveEx(pContext, iOther, iPointerType, 130, iY, 0));
+	XUI_TEST_OK(xuiDispatchPendingEvents(pContext));
+	if ( __xuiCaptureValue(pSlider, bRange) != 25.0f ||
+	     xuiGetPointerCaptureEx(pContext, iOwner, iPointerType) != pSlider ) return 1;
+	XUI_TEST_OK(xuiInputPointerMoveEx(pContext, iOwner, iPointerType, 100, iY, 0));
+	XUI_TEST_OK(xuiDispatchPendingEvents(pContext));
+	fDragged = __xuiCaptureValue(pSlider, bRange);
+	if ( fDragged <= 25.0f || fDragged >= 75.0f ||
+	     xuiGetPointerCaptureEx(pContext, iOwner, iPointerType) != pSlider || !__xuiCaptureActive(pSlider, bRange) )
+		return 1;
+	if ( bCancel ) {
+		XUI_TEST_OK(xuiInputPointerCancelEx(pContext, iOwner, iPointerType));
+	} else {
+		XUI_TEST_OK(xuiInputPointerUpEx(pContext, iOwner, iPointerType, 100, iY, XUI_POINTER_BUTTON_LEFT, 0));
+	}
+	XUI_TEST_OK(xuiInputPointerCancelEx(pContext, iOther, iPointerType));
+	XUI_TEST_OK(xuiDispatchPendingEvents(pContext));
+	int bPass = xuiGetPointerCaptureEx(pContext, iOwner, iPointerType) == NULL &&
+		!__xuiCaptureActive(pSlider, bRange) && __xuiCaptureValue(pSlider, bRange) == fDragged;
+	printf("%s %s %s: %s (value=%g)\n", bRange ? "RangeSlider" : "Slider",
+		iPointerType == XUI_POINTER_TYPE_PEN ? "pen" : "touch", bCancel ? "cancel" : "release",
+		bPass ? "PASS" : "FAIL", __xuiCaptureValue(pSlider, bRange));
+	return !bPass;
+}
+
 static int __xuiCaptureRun(xui_context pContext, xui_proxy pProxy)
 {
 	xui_widget pRoot = NULL;
@@ -104,6 +144,13 @@ static int __xuiCaptureRun(xui_context pContext, xui_proxy pProxy)
 	iFailed |= __xuiCaptureCase(pContext, pSlider, 0, 35, XUI_POINTER_BUTTON_RIGHT);
 	iFailed |= __xuiCaptureCase(pContext, pRange, 1, 85, 0);
 	iFailed |= __xuiCaptureCase(pContext, pRange, 1, 85, XUI_POINTER_BUTTON_RIGHT);
+	const int arrPointerTypes[] = {XUI_POINTER_TYPE_TOUCH, XUI_POINTER_TYPE_PEN};
+	for ( int i = 0; i < 2; ++i ) {
+		for ( int bCancel = 0; bCancel < 2; ++bCancel ) {
+			iFailed |= __xuiNonMouseCaptureCase(pContext, pSlider, 0, 35, arrPointerTypes[i], bCancel);
+			iFailed |= __xuiNonMouseCaptureCase(pContext, pRange, 1, 85, arrPointerTypes[i], bCancel);
+		}
+	}
 	return iFailed;
 }
 

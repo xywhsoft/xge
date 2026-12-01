@@ -36,6 +36,9 @@ enum { MAKE_NATIVE_WINDOW=WM_APP+130, COLLAPSE_NATIVE_WINDOW, NATIVE_WINDOW_CHRO
     NATIVE_WINDOW_MAX_POLICY, NATIVE_WINDOW_TOPMOST, NATIVE_WINDOW_ENABLE,
     NATIVE_WINDOW_ROUND_TRIP, NATIVE_WINDOW_MODAL };
 enum { MAKE_NATIVE_LIST=WM_APP+150, NATIVE_LIST_HIDE_FOCUS, NATIVE_LIST_FOCUS, NATIVE_LIST_SCROLL, NATIVE_LIST_FINISH };
+enum { MAKE_NATIVE_SLIDERS=WM_APP+160, NATIVE_SLIDER_FOCUS, NATIVE_SLIDER_TAB, NATIVE_SLIDER_NO_FOCUS,
+    NATIVE_SLIDER_FINISH };
+enum { PROBE_ALL, PROBE_PROGRESS, PROBE_LIST, PROBE_SLIDERS };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
 enum { PROGRESS_REFRESH_LOADING, PROGRESS_REFRESH_EQUIVALENT, PROGRESS_REFRESH_HIDDEN_EDIT,
     PROGRESS_REFRESH_DETERMINATE };
@@ -43,7 +46,7 @@ enum { NESTED_KEEP, NESTED_MOVE_TARGET, NESTED_DESTROY_TARGET };
 enum { GROUP_FIRST, GROUP_SECOND, GROUP_CARD, STANDALONE, READONLY, PROBE_COUNT };
 typedef struct probe_data {
     HWND window; xui_context context; xui_widget editor, matrix; xui_document document;
-    int activations, callbacks, matrix_selected, matrix_expanded, matrix_scrolled, matrix_closed, progress_only, list_only;
+    int activations, callbacks, matrix_selected, matrix_expanded, matrix_scrolled, matrix_closed, only;
     double matrix_value;
     xui_widget radio_root, group, panel, items[PROBE_COUNT];
     int group_changes, standalone_changes;
@@ -57,6 +60,7 @@ typedef struct probe_data {
     xui_widget accordion;
     xui_widget inventory, inventory_focus, button, breadcrumb;
     xui_widget list;
+    xui_widget slider_clip, range_slider;
     int breadcrumb_clicks;
     xui_widget xui_window, cover_window;
     xui_msgbox modal_box;
@@ -487,6 +491,39 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
     case NATIVE_LIST_FINISH:
         ShowWindow(window,SW_HIDE);
         return xuiWidgetDestroyChecked(data->list);
+    case MAKE_NATIVE_SLIDERS: {
+        const xui_range_slider_desc_t desc={.iSize=sizeof(desc),.fMin=0,.fMax=100,.fStart=50,.fEnd=85};
+        xui_widget root=xuiGetRootWidget(data->context),slider=NULL;
+        CHECK(SetWindowPos(window,HWND_TOP,0,0,0,0,
+            SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW));
+        CHECK(xuiWidgetCreate(data->context,&data->slider_clip)==XUI_OK);
+        CHECK(xuiWidgetAddChild(root,data->slider_clip)==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->slider_clip,(xui_rect_t){35,55,90,90})==XUI_OK);
+        CHECK(xuiWidgetSetOverflow(data->slider_clip,XUI_OVERFLOW_CLIP)==XUI_OK);
+        CHECK(xuiSliderCreate(data->context,&slider,NULL)==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->slider_clip,slider)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(slider,"Native clipped slider")==XUI_OK);
+        CHECK(xuiWidgetSetRect(slider,(xui_rect_t){10,10,160,26})==XUI_OK);
+        CHECK(xuiRangeSliderCreate(data->context,&data->range_slider,&desc)==XUI_OK);
+        CHECK(xuiWidgetAddChild(data->slider_clip,data->range_slider)==XUI_OK);
+        CHECK(xuiWidgetSetAccessibleName(data->range_slider,"Native range slider")==XUI_OK);
+        CHECK(xuiWidgetSetRect(data->range_slider,(xui_rect_t){10,50,160,26})==XUI_OK);
+        return xuiLayout(data->context);
+    }
+    case NATIVE_SLIDER_FOCUS:
+        CHECK(xuiSetFocusWidget(data->context,data->range_slider)==XUI_OK);
+        return xuiUpdate(data->context,0);
+    case NATIVE_SLIDER_TAB:
+        CHECK(xuiInputKeyDown(data->context,XUI_KEY_TAB,(unsigned)wp)==XUI_OK);
+        CHECK(xuiDispatchPendingEvents(data->context)==XUI_OK);
+        CHECK(xuiInputKeyUp(data->context,XUI_KEY_TAB,(unsigned)wp)==XUI_OK);
+        return xuiUpdate(data->context,0);
+    case NATIVE_SLIDER_NO_FOCUS:
+        CHECK(xuiWidgetSetFocusable(data->range_slider,0)==XUI_OK);
+        return xuiUpdate(data->context,0);
+    case NATIVE_SLIDER_FINISH:
+        ShowWindow(window,SW_HIDE);
+        return xuiWidgetDestroyChecked(data->slider_clip);
     case MAKE_CLIPPED_PAGERS: {
         static const char* names[]={"Native clipped Page","Native clipped Carousel"};
         static const char* item_names[]={"3","Page 3"};
@@ -1083,6 +1120,101 @@ static void list_focus_case(IUIAutomation* client,IUIAutomationElement* host,HWN
     IUIAutomationElement_Release(last);IUIAutomationElement_Release(first);IUIAutomationElement_Release(list);
     CHECK(SendMessageW(window,NATIVE_LIST_FINISH,0,0)==XUI_OK);
     puts("Actual UIA ListView: repeated SetFocus reveals the row without changing the selection");
+}
+
+typedef struct slider_focus_probe {
+    IUIAutomationFocusChangedEventHandler handler;
+    LONG refs,start,end;
+} slider_focus_probe;
+
+static ULONG STDMETHODCALLTYPE slider_focus_addref(IUIAutomationFocusChangedEventHandler* handler)
+{ return (ULONG)InterlockedIncrement(&((slider_focus_probe*)handler)->refs); }
+static ULONG STDMETHODCALLTYPE slider_focus_release(IUIAutomationFocusChangedEventHandler* handler)
+{ return (ULONG)InterlockedDecrement(&((slider_focus_probe*)handler)->refs); }
+static HRESULT STDMETHODCALLTYPE slider_focus_query(IUIAutomationFocusChangedEventHandler* handler,REFIID iid,void** out)
+{
+    if(!out)return E_POINTER;
+    *out=NULL;
+    if(!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_IUIAutomationFocusChangedEventHandler))
+        return E_NOINTERFACE;
+    *out=handler;slider_focus_addref(handler);return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE slider_focus_changed(IUIAutomationFocusChangedEventHandler* handler,IUIAutomationElement* sender)
+{
+    slider_focus_probe* probe=(slider_focus_probe*)handler;
+    BSTR name=NULL;
+    int pid=0;
+    if(sender && SUCCEEDED(IUIAutomationElement_get_CachedProcessId(sender,&pid)) &&
+       (DWORD)pid==GetCurrentProcessId() &&
+       SUCCEEDED(IUIAutomationElement_get_CachedName(sender,&name)) && name) {
+        if(!lstrcmpW(name,L"Start"))InterlockedIncrement(&probe->start);
+        else if(!lstrcmpW(name,L"End"))InterlockedIncrement(&probe->end);
+    }
+    SysFreeString(name);
+    return S_OK;
+}
+static IUIAutomationFocusChangedEventHandlerVtbl slider_focus_vtbl={
+    slider_focus_query,slider_focus_addref,slider_focus_release,slider_focus_changed
+};
+
+static LONG wait_thumb_focus(LONG* count)
+{
+    DWORD start=GetTickCount();
+    LONG result;
+    while((result=InterlockedCompareExchange(count,0,0))==0 && GetTickCount()-start<2000)Sleep(5);
+    return result;
+}
+
+static void slider_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    IUIAutomationElement *slider,*range,*start,*end;
+    IUIAutomationRangeValuePattern* end_value=NULL;
+    IUIAutomationCacheRequest* cache=NULL;
+    slider_focus_probe probe={{&slider_focus_vtbl},1,0,0};
+    BOOL focused=FALSE,focusable=TRUE,offscreen=FALSE;
+    RECT slider_bounds,range_bounds,start_bounds,end_bounds;
+    double value=0;
+    CHECK(SendMessageW(window,MAKE_NATIVE_SLIDERS,0,0)==XUI_OK);
+    slider=by_name(client,host,L"Native clipped slider");range=by_name(client,host,L"Native range slider");
+    start=by_name(client,range,L"Start");end=by_name(client,range,L"End");
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(slider,&slider_bounds));
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(range,&range_bounds));
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(start,&start_bounds));
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(end,&end_bounds));
+    HR(IUIAutomationElement_get_CurrentIsOffscreen(end,&offscreen));
+    printf("Actual UIA slider bounds: slider=%ld range=%ld start=%ld end=%ld offscreen=%d\n",
+        slider_bounds.right-slider_bounds.left,range_bounds.right-range_bounds.left,
+        start_bounds.right-start_bounds.left,end_bounds.right-end_bounds.left,(int)offscreen);
+    const int bounds_match=slider_bounds.right-slider_bounds.left==80 && range_bounds.right-range_bounds.left==80 &&
+        start_bounds.right==range_bounds.right && start_bounds.right>start_bounds.left &&
+        end_bounds.right==end_bounds.left && offscreen;
+
+    CHECK(SendMessageW(window,NATIVE_SLIDER_FOCUS,0,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(start,&focused));CHECK(focused);
+    HR(IUIAutomation_CreateCacheRequest(client,&cache));
+    HR(IUIAutomationCacheRequest_AddProperty(cache,UIA_NamePropertyId));
+    HR(IUIAutomationCacheRequest_AddProperty(cache,UIA_ProcessIdPropertyId));
+    HR(IUIAutomation_AddFocusChangedEventHandler(client,cache,&probe.handler));
+    CHECK(SendMessageW(window,NATIVE_SLIDER_TAB,0,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(end,&focused));CHECK(focused);
+    const LONG end_events=wait_thumb_focus(&probe.end);
+    CHECK(SendMessageW(window,NATIVE_SLIDER_TAB,XUI_MOD_SHIFT,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(start,&focused));CHECK(focused);
+    const LONG start_events=wait_thumb_focus(&probe.start);
+    HR(IUIAutomation_RemoveFocusChangedEventHandler(client,&probe.handler));
+    CHECK(SendMessageW(window,NATIVE_SLIDER_NO_FOCUS,0,0)==XUI_OK);
+    HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(end,&focusable));
+    printf("Actual UIA range focus events: start=%ld end=%ld; keyboard focusable=%d\n",
+        start_events,end_events,(int)focusable);
+    HR(IUIAutomationElement_GetCurrentPattern(end,UIA_RangeValuePatternId,(IUnknown**)&end_value));CHECK(end_value);
+    HR(IUIAutomationRangeValuePattern_SetValue(end_value,80));
+    HR(IUIAutomationRangeValuePattern_get_CurrentValue(end_value,&value));CHECK(value==80);
+    CHECK(bounds_match && start_events==1 && end_events==1 && !focusable);
+    IUIAutomationRangeValuePattern_Release(end_value);IUIAutomationCacheRequest_Release(cache);
+    IUIAutomationElement_Release(end);IUIAutomationElement_Release(start);
+    IUIAutomationElement_Release(range);IUIAutomationElement_Release(slider);
+    CHECK(SendMessageW(window,NATIVE_SLIDER_FINISH,0,0)==XUI_OK);
+    puts("Actual UIA sliders: clipped bounds, thumb focus events, and nonfocusable RangeValue passed");
 }
 
 static void clipped_pager_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
@@ -1967,9 +2099,10 @@ static DWORD WINAPI client_thread(void* user)
     HR(CoInitializeEx(NULL,COINIT_MULTITHREADED));
     HR(CoCreateInstance(&CLSID_CUIAutomation,NULL,CLSCTX_INPROC_SERVER,&IID_IUIAutomation,(void**)&client));
     HR(IUIAutomation_ElementFromHandle(client,data->window,&host)); named(host,L"XUI");
-    if(data->progress_only || data->list_only) {
-        if(data->progress_only) progress_cases(client,host,data->window);
-        else list_focus_case(client,host,data->window);
+    if(data->only!=PROBE_ALL) {
+        if(data->only==PROBE_PROGRESS) progress_cases(client,host,data->window);
+        else if(data->only==PROBE_LIST) list_focus_case(client,host,data->window);
+        else slider_cases(client,host,data->window);
         CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
         IUIAutomationElement_Release(host);IUIAutomation_Release(client);
         CoUninitialize();return 0;
@@ -2068,6 +2201,7 @@ static DWORD WINAPI client_thread(void* user)
     radio_cases(client,host,data->window);
     clipped_tree_cases(client,host,data->window);
     list_focus_case(client,host,data->window);
+    slider_cases(client,host,data->window);
     scroll_view_cases(client,host,data->window);
     nested_scroll_cases(client,host,data->window);
     progress_cases(client,host,data->window);
@@ -2102,8 +2236,11 @@ int main(int argc,char** argv)
 {
     probe_data data={0}; xui_test_proxy_state_t proxy; xui_font font=NULL; xui_doc_desc_t desc={0};
     WNDCLASSW type={0}; HANDLE thread; DWORD started=GetTickCount(),result=1; MSG message;
-    data.progress_only=argc==2 && !strcmp(argv[1],"--progress");
-    data.list_only=argc==2 && !strcmp(argv[1],"--list-focus");
+    if(argc==2) {
+        if(!strcmp(argv[1],"--progress"))data.only=PROBE_PROGRESS;
+        else if(!strcmp(argv[1],"--list-focus"))data.only=PROBE_LIST;
+        else if(!strcmp(argv[1],"--sliders"))data.only=PROBE_SLIDERS;
+    }
     HR(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED));
     type.lpfnWndProc=window_proc; type.hInstance=GetModuleHandleW(NULL); type.lpszClassName=L"XUI.NativeAccessibility.Probe";
     CHECK(RegisterClassW(&type)); data.window=CreateWindowW(type.lpszClassName,L"XUI Document UIA probe",WS_OVERLAPPEDWINDOW,0,0,800,600,NULL,NULL,type.hInstance,NULL); CHECK(data.window);
@@ -2113,7 +2250,7 @@ int main(int argc,char** argv)
     CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(data.context,font)==XUI_OK);
     CHECK(xuiSetViewportSize(data.context,640,480)==XUI_OK); desc.iSize=sizeof(desc); desc.iProfile=XUI_DOCUMENT_MARKDOWN;desc.iMarkdownDialect=XUI_MD_GFM;
-    if(data.progress_only || data.list_only) {
+    if(data.only!=PROBE_ALL) {
         xui_widget root=NULL;
         CHECK(xuiWidgetCreate(data.context,&root)==XUI_OK);
         CHECK(xuiSetRootWidget(data.context,root)==XUI_OK);
@@ -2140,6 +2277,6 @@ int main(int argc,char** argv)
     if(data.document)xuiDocumentRelease(data.document);
     proxy.tProxy.fontDestroy(&proxy.tProxy,font);DestroyWindow(data.window);
     UnregisterClassW(type.lpszClassName,type.hInstance);CoUninitialize();
-    if(!data.progress_only && !data.list_only) puts("Native UIA bridge integration including TextPattern passed; physical screen-reader acceptance remains incomplete.");
+    if(data.only==PROBE_ALL) puts("Native UIA bridge integration including TextPattern passed; physical screen-reader acceptance remains incomplete.");
     return 0;
 }

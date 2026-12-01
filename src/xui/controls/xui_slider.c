@@ -1128,6 +1128,8 @@ static int __xuiSliderAccessibleNode(xui_widget pWidget, xui_accessible_node_t* 
 	xui_slider_data_t* pData = __xuiSliderGetData(pWidget);
 	if ( (pData == NULL) || (pNode == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_SLIDER;
+	pNode->tBounds = xuiInternalWidgetVisibleWorldRect(pWidget, pNode->tBounds);
+	if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 	(void)snprintf(pWidget->sAccessibleValue, sizeof(pWidget->sAccessibleValue), "%.9g", (double)pData->fValue);
 	pNode->sValue = pWidget->sAccessibleValue;
 	pNode->tRange.iSize = sizeof(pNode->tRange);
