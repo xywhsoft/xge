@@ -589,6 +589,7 @@ static int __xuiPanelInitChildren(xui_widget pWidget, xui_panel_data_t* pData)
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetSizeMode(pIcon, XUI_SIZE_FIXED, XUI_SIZE_FIXED);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetPreferredSize(pIcon, (xui_vec2_t){pData->fIconSize, pData->fIconSize});
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAlign(pIcon, XUI_ALIGN_START, XUI_ALIGN_CENTER);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetHitTestVisible(pIcon, 0);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetVisible(pIcon, 0);
 
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetSizeMode(pTitle, XUI_SIZE_FILL, XUI_SIZE_FILL);
