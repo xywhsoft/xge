@@ -40,7 +40,7 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
             break;
         }
         if (!(child.iState & XUI_ACCESSIBLE_STATE_SELECTED)) continue;
-        item = provider(node->bridge, node->widget, child.iId, 0);
+        item = provider_at(node->bridge, node->widget, child.iId, i);
         if (!item) hr = E_OUTOFMEMORY;
         else hr = selection_append(&selected, &count, &capacity, item);
     }
@@ -57,7 +57,7 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
             if (xuiWidgetGetAccessibleNode(child_widget, 0, &child) != XUI_OK)
                 continue;
             if (!(child.iState & XUI_ACCESSIBLE_STATE_SELECTED)) continue;
-            item = provider(node->bridge, child_widget, child.iId, 0);
+            item = provider_at(node->bridge, child_widget, child.iId, 0);
             if (!item) hr = E_OUTOFMEMORY;
             else hr = selection_append(&selected, &count, &capacity, item);
             if (FAILED(hr)) break;
@@ -147,7 +147,7 @@ static HRESULT STDMETHODCALLTYPE grid_get_item(IGridProvider* p, int row, int co
         column_span = cell.iColumnCount > 0 ? cell.iColumnCount : 1;
         if (cell.iRow < 0 || cell.iColumn < 0 || row < cell.iRow || column < cell.iColumn ||
             row - cell.iRow >= row_span || column - cell.iColumn >= column_span) continue;
-        result = provider(node->bridge, node->widget, cell.iId, 0);
+        result = provider_at(node->bridge, node->widget, cell.iId, i);
         if (!result) hr = E_OUTOFMEMORY;
         else { *out = &result->simple; native_addref(result); }
         break;
@@ -211,7 +211,7 @@ static HRESULT STDMETHODCALLTYPE grid_item_containing_grid(IGridItemProvider* p,
         if (FAILED(hr)) break;
         if (!found) { hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE; break; }
         if (parent.iRole == XUI_ACCESSIBLE_ROLE_TABLE) {
-            native_node* result = provider(node->bridge, node->widget, parent.iId, 0);
+            native_node* result = provider_at(node->bridge, node->widget, parent.iId, i);
             if (!result) hr = E_OUTOFMEMORY;
             else { *out = &result->simple; native_addref(result); }
             break;

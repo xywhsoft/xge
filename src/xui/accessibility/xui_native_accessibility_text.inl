@@ -523,8 +523,8 @@ static HRESULT STDMETHODCALLTYPE text_range_children(ITextRangeProvider* p,
             break;
         }
         if (start <= 0 && end >= 0) {
-            native_node* provider_node = provider(owner->bridge, owner->widget,
-                node.iId, 0);
+            native_node* provider_node = provider_at(owner->bridge, owner->widget,
+                node.iId, i);
             if (!provider_node) {
                 hr = E_OUTOFMEMORY;
                 break;
