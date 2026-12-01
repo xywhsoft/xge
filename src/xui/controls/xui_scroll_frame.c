@@ -411,11 +411,16 @@ static int __xuiScrollFrameSyncBarModel(xui_widget pWidget, xui_scroll_frame_dat
 	const xui_widget arrBars[] = {pData->pHBar, pData->pVBar};
 	const float arrPage[] = {pModel->tViewportRect.fW, pModel->tViewportRect.fH};
 	const float arrValue[] = {pModel->fScrollX, pModel->fScrollY};
+	const int arrOriginChanged[] = {
+		pModel->tViewportRect.fX != pData->tModel.tViewportRect.fX,
+		pModel->tViewportRect.fY != pData->tModel.tViewportRect.fY
+	};
 	struct {
 		float fMin, fMax, fPage, fValue;
 	} arrOld[2];
 	float arrMax[2] = {0};
 	int arrChanged[2];
+	int arrCancel[2];
 	int i;
 	int iRet;
 
@@ -429,8 +434,10 @@ static int __xuiScrollFrameSyncBarModel(xui_widget pWidget, xui_scroll_frame_dat
 		arrOld[i].fValue = xuiScrollBarGetValue(arrBars[i]);
 		arrChanged[i] = arrOld[i].fValue != arrValue[i] ||
 			(bSyncRange && (arrOld[i].fMin != 0.0f || arrOld[i].fMax != arrMax[i] || arrOld[i].fPage != arrPage[i]));
+		/* Each bar shares the viewport's origin along its drag axis. */
+		arrCancel[i] = arrChanged[i] || (bSyncRange && arrOriginChanged[i]);
 	}
-	iRet = __xuiScrollFramePrepareBarUpdate(pWidget, pData, arrBars, arrChanged);
+	iRet = __xuiScrollFramePrepareBarUpdate(pWidget, pData, arrBars, arrCancel);
 	if ( iRet != XUI_OK ) return iRet;
 	for ( i = 0; i < 2; ++i ) {
 		if ( !arrChanged[i] ) continue;
