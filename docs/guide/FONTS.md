@@ -51,7 +51,9 @@ if (xuiCreateEx(&desc, &context) != XUI_OK) {
 
 Label、Button、Hyperlink、Checkbox、Toggle、Panel 标题、Breadcrumb、Toolbar、StatusBar、StepBar、TagInput、DockPanel、TimelineView、Menu、MenuBar、Input、MessageList、TextEdit、CodeEdit 和 Terminal 未指定控件字体时会继承 Context。运行时通过 `xuiSetDefaultFont()` 或 `xuiSetTheme()` 更换默认字体后，这些控件会重新测量和绘制。显式的控件字体不会随 Context 变更，即使它恰好等于当前默认字体；将控件字体设为 `NULL` 可恢复继承。支持 `font.name` 的控件保留原有覆盖规则。
 
-打开的菜单链会随新字体重新计算尺寸和锚点，无需关闭重开；显式指定字体的子菜单仍保留自己的字体。TagInput 的内置编辑器与标签共用字体覆盖规则。编辑控件的内置右键菜单会随其字体更新，CodeEdit 打开的签名提示也会重绘；这里不包含独立布局的查找窗口。DockPanel 的公开菜单仍可独立指定字体。
+打开的菜单链会随新字体重新计算尺寸和锚点，无需关闭重开；显式指定字体的子菜单仍保留自己的字体。TagInput 的内置编辑器与标签共用字体覆盖规则。编辑控件的内置右键菜单会随其字体更新，CodeEdit 打开的签名提示也会重绘。DockPanel 的公开菜单仍可独立指定字体。
+
+Window 标题、FileDialog、MsgBox 以及 ListView 和 TreeView 的行，在未显式指定字体时继承当前 Context。更换字体不改变 Window 配置的标题栏高度；`xuiWindowGetFont()` 仍返回原始覆盖值，`NULL` 表示继承。单编辑器的查找窗口沿用编辑器的显式设置或继承 Context，共享的 CodeEdit 查找窗口则独立于当前搜索目标，使用 Context 字体。
 
 ```c
 /* AUTO，但是在任何控件读取默认字体之前设置应用字体。 */

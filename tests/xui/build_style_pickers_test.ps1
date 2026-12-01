@@ -34,7 +34,7 @@ try {
         '-lole32', '-loleaut32', '-luuid', '-limm32', '-lwinmm', '-lavrt')
     $objects = [ordered]@{}
     $headers = Get-ChildItem -Path 'include', 'src/xui', 'extlibs/xrt', 'modules/xlayout' -Recurse -File |
-        Where-Object { $_.Extension -in '.h', '.inc' }
+        Where-Object { $_.Extension -in '.h', '.inc', '.inl' }
     $headers += Get-Item $PSCommandPath, 'config/includes.rsp', 'config/modules.json', 'tests/xui/xui_test_proxy.h'
     $latestHeader = ($headers | Measure-Object -Property LastWriteTimeUtc -Maximum).Maximum
     foreach ($source in $sources) {

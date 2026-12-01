@@ -20,6 +20,11 @@ for %%T in (
     xui_text_edit_default_font_test
     xui_code_edit_default_font_test
     xui_terminal_default_font_test
+    xui_window_default_font_test
+    xui_find_default_font_test
+    xui_file_dialog_default_font_test
+    xui_msgbox_default_font_test
+    xui_dialog_dependency_font_test
 ) do (
     gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%runtime%\%%T.exe" tests\xui\%%T.c tests\xui\xui_test_proxy.c "%runtime%\xge.lib" -lm -luser32 -lole32
     if errorlevel 1 exit /b 1
