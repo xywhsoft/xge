@@ -186,7 +186,7 @@ Entry point: `tests/xui/build_style_pickers_test.bat`. With no arguments it runs
 all five picker cases and is discovered automatically by the existing
 `tests/xui/run_all_tests.bat` glob, `build_*_test.bat`.
 
-Run from the repository root in Windows PowerShell with GCC on `PATH`:
+Run from the repository root in Windows PowerShell with GCC and Python on `PATH`:
 
 ```powershell
 .\tests\xui\build_style_pickers_test.bat
@@ -195,16 +195,20 @@ Run from the repository root in Windows PowerShell with GCC on `PATH`:
 
 The optional `-OverlayRef` comparison argument compiles only `src/xui/controls/xui_menu.c`
 and `src/xui/controls/xui_popup.c` from a specified Git revision via compiler standard input.
-All other sources, including core, come from the current checkout. The
+The revision must match the private Menu and Popup interfaces used by the
+current checkout. All other sources, including core, come from the current checkout. The
 no-argument command tests the combined current sources and is the integration
 entry point. `-Family combobox` (or another family name from
 the source filenames) narrows a local run. `-Legacy` runs the five existing
 behavioral suites instead of the new style suites.
 
-The builder compiles core from source, including `src/xui/accessibility/xui_accessibility.c`, and
-does not link a prebuilt XUI DLL. Objects are stored under `build/style_pickers`;
-source/common-header timestamp changes rebuild them. Each test includes its
-owned control source to inspect base/effective fields and arrange focused states.
+The builder selects XUI sources with the release build manifest, uses the fake
+proxy, and disables the unrelated document controls that need the engine image
+backend. It does not link a prebuilt XUI DLL. Objects are cached under
+`build/style_pickers/objects`; source and shared-header changes rebuild them.
+Each white-box test includes its own control source to inspect base/effective
+fields and arrange focused states; the separate object for that control is
+linked only in other tests and in `-Legacy` runs.
 Actual production painters execute through the real cache-preparation path and
 the test proxy records their colors and target cache surfaces. These are draw
 command/cache tests, not GPU pixel or screenshot tests.

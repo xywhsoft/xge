@@ -10,12 +10,31 @@ static int count;
 static xui_draw_text_proc baseText;
 static int (*baseFill)(xui_proxy,xui_draw_context,xui_rect_t,uint32_t);
 static xui_draw_text_spans_proc baseSpans;
+static xui_draw_line_proc baseLine;
+static xui_draw_surface_proc baseSurface;
+static xui_surface infoAtlas;
+static xui_rect_t infoSource;
+static int infoIcons;
 static int has(uint32_t c) { int i; for(i=0;i<count;i++) if(colors[i]==c) return 1; return 0; }
 static int text(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
 {
  if(count<4096) { rects[count]=r; colors[count++]=c; } return baseText(p, d, pTextItem, r, c, flags); }
 static int fill(xui_proxy p,xui_draw_context d,xui_rect_t r,uint32_t c)
 { if(count<4096) { rects[count]=r; colors[count++]=c; } return baseFill(p,d,r,c); }
+static int line(xui_proxy p, xui_draw_context d, float x0, float y0, float x1, float y1,
+	float width, uint32_t color)
+{
+	if (count < 4096) { rects[count]=(xui_rect_t){x0,y0,x1-x0,y1-y0}; colors[count++]=color; }
+	return baseLine(p,d,x0,y0,x1,y1,width,color);
+}
+static int surface(xui_proxy p, xui_draw_context d, xui_surface asset, xui_rect_t src,
+	xui_rect_t dst, uint32_t color, uint32_t flags)
+{
+	if (asset == infoAtlas && src.fX == infoSource.fX && src.fY == infoSource.fY &&
+		src.fW == infoSource.fW && src.fH == infoSource.fH && dst.fW > 0 && dst.fH > 0)
+		++infoIcons;
+	return baseSurface(p,d,asset,src,dst,color,flags);
+}
 static int spans(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags, const xui_text_paint_span_t* paints, int n)
 {
 
@@ -54,7 +73,11 @@ int main(void)
 	baseText=proxy.tProxy.drawText; proxy.tProxy.drawText=text;
 	baseFill=proxy.tProxy.drawRectFill; proxy.tProxy.drawRectFill=fill;
 	baseSpans=proxy.tProxy.drawTextSpans; proxy.tProxy.drawTextSpans=spans;
+	baseLine=proxy.tProxy.drawLine; proxy.tProxy.drawLine=line;
+	baseSurface=proxy.tProxy.drawSurface; proxy.tProxy.drawSurface=surface;
 	CHECK(xuiCreate(&ctx)==XUI_OK && xuiSetProxy(ctx,&proxy.tProxy)==XUI_OK,"context");
+	CHECK(xuiBuiltinAssetGetAtlas(ctx,&infoAtlas)==XUI_OK && infoAtlas &&
+		xuiBuiltinAssetGetRect("msgbox_info",&infoSource)==XUI_OK,"info diagnostic atlas cell");
 	CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK,"font");
 	CHECK(xuiSetDefaultFont(ctx,font)==XUI_OK && xuiInputViewport(ctx,640,480)==XUI_OK,"viewport");
 	CHECK(xuiTestSurfaceCreate(&proxy,&target,640,480,XUI_SURFACE_USAGE_TARGET)==XUI_OK,"target");
@@ -79,14 +102,15 @@ int main(void)
 	CHECK(xuiStyleSetDefault(ctx,props,11)==XUI_OK,"default stylesheet");
 	CHECK(xuiRender(ctx,target,&damage,1)==XUI_OK,"render margins");
 	for(i=0;i<6;i++) CHECK(has(props[i].tValue.iColor),keys[i]);
-	CHECK(has(props[9].tValue.iColor),"diagnostic margin preserves info severity theme");
+	CHECK(infoIcons==1,"diagnostic margin draws the built-in info icon");
+	CHECK(has(props[9].tValue.iColor),"diagnostic underline preserves info severity theme");
 	CHECK(xuiCodeProviderSetSignature(xuiCodeEditGetProviders(edit),signature,NULL)==XUI_OK,"provider");
 	CHECK(xuiCodeEditRequestSignatureHelp(edit)==XUI_OK && xuiCodeEditIsSignatureHelpOpen(edit),"open assist");
 	count=0;
 	CHECK(xuiLayout(ctx)==XUI_OK && xuiRender(ctx,target,&damage,1)==XUI_OK,"assist render");
 	for(i=6;i<9;i++) CHECK(has(props[i].tValue.iColor),keys[i]);
 	CHECK(has(props[10].tValue.iColor),"detached assist popup uses theme on its first visible frame");
-	count=0;
+	count=0; infoIcons=0;
 	CHECK(xuiRender(ctx,target,&damage,1)==XUI_OK,"warm render");
 	if(count!=0) {
 		xui_render_stats_t stats={0};
@@ -98,7 +122,7 @@ int main(void)
 			rects[i].fX,rects[i].fY,rects[i].fW,rects[i].fH);
 		puts("");
 	}
-	CHECK(count==0,"warm editor and assist keep paint caches");
+	CHECK(count==0 && infoIcons==0,"warm editor and assist keep paint caches");
 	props[7].tValue.iColor=0xb72745ffu;
 	CHECK(xuiStyleSetDefault(ctx,props,11)==XUI_OK,"live theme");
 	count=0;
