@@ -138,6 +138,57 @@ static int checkOtherStops(repeat_test_t* pTest)
 	return 0;
 }
 
+static int checkMissedMouseRelease(repeat_test_t* pTest, uint32_t iButtons, int bRepeating)
+{
+	xui_context pContext = pTest->pContext;
+	xui_widget pNumeric = pTest->pNumeric;
+	float fBefore, fAfterWait, fAfterUp;
+	int bCaptured, iActive, iChanges;
+
+	pTest->iTransferOnChange = 0;
+	pTest->iChanges = 0;
+	CHECK(xuiNumericInputSetValue(pNumeric, 0) == XUI_OK);
+	CHECK(press(pTest) == 0);
+	if ( iButtons != 0 ) {
+		xui_rect_t tEditor = xuiWidgetGetWorldRect(xuiNumericInputGetInputWidget(pNumeric));
+		CHECK(xuiInputPointerDown(pContext, (int)(tEditor.fX + tEditor.fW / 2), pTest->iY,
+			XUI_POINTER_BUTTON_RIGHT, XUI_POINTER_BUTTON_LEFT | iButtons) == XUI_OK);
+		CHECK(xuiInputPointerMove(pContext, pTest->iX, pTest->iY,
+			XUI_POINTER_BUTTON_LEFT | iButtons) == XUI_OK);
+		CHECK(xuiDispatchPendingEvents(pContext) == XUI_OK);
+		CHECK(xuiGetPointerCapture(pContext) == pNumeric);
+	}
+	if ( bRepeating ) CHECK(xuiUpdate(pContext, 0.41f) == XUI_OK);
+	fBefore = xuiNumericInputGetValue(pNumeric);
+	CHECK(fBefore == (float)bRepeating && pTest->iChanges == bRepeating);
+
+	/* The move has the current mouse mask, but no left-button up was delivered. */
+	CHECK(xuiInputPointerMove(pContext, pTest->iX, pTest->iY, iButtons) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(pContext) == XUI_OK);
+	bCaptured = (xuiGetPointerCapture(pContext) == pNumeric);
+	iActive = xuiNumericInputGetActiveButton(pNumeric);
+	if ( iButtons == 0 || bRepeating ) CHECK(xuiUpdate(pContext, 0.60f) == XUI_OK);
+	fAfterWait = xuiNumericInputGetValue(pNumeric);
+	CHECK(xuiInputPointerUp(pContext, pTest->iX, pTest->iY,
+		XUI_POINTER_BUTTON_LEFT, iButtons) == XUI_OK);
+	CHECK(xuiDispatchPendingEvents(pContext) == XUI_OK);
+	fAfterUp = xuiNumericInputGetValue(pNumeric);
+	iChanges = pTest->iChanges - bRepeating;
+	if ( iButtons != 0 ) {
+		CHECK(xuiInputPointerUp(pContext, 0, 0, XUI_POINTER_BUTTON_RIGHT, 0) == XUI_OK);
+		CHECK(xuiDispatchPendingEvents(pContext) == XUI_OK);
+	}
+	CHECK(press(pTest) == 0 && release(pTest) == 0);
+	CHECK(xuiNumericInputGetValue(pNumeric) == fAfterUp + 1 &&
+		pTest->iChanges == bRepeating + iChanges + 1 && xuiGetPointerCapture(pContext) == NULL);
+	printf("missed left release (%s, %s): capture=%d active=%d value=%g -> %g -> %g extra changes=%d\n",
+		iButtons != 0 ? "right held" : "no buttons", bRepeating ? "repeating" : "before delay",
+		bCaptured, iActive, fBefore, fAfterWait, fAfterUp, iChanges);
+	CHECK(!bCaptured && iActive == XUI_NUMERIC_INPUT_BUTTON_NONE);
+	CHECK(fAfterWait == fBefore && fAfterUp == fBefore && iChanges == 0);
+	return 0;
+}
+
 static int run(xui_context pContext, xui_proxy pProxy)
 {
 	repeat_test_t tTest = {.pContext = pContext};
@@ -145,7 +196,7 @@ static int run(xui_context pContext, xui_proxy pProxy)
 	xui_rect_t tWorld;
 	xui_rect_t tButton;
 	xui_numeric_input_desc_t tDesc = {.iSize = sizeof(tDesc), .fMax = 20, .fStep = 1};
-	int iFirst, iSecond, iOther;
+	int iFirst, iSecond, iOther, iMissed;
 
 	CHECK(xuiSetProxy(pContext, pProxy) == XUI_OK);
 	CHECK(xuiInputViewport(pContext, 240, 160) == XUI_OK);
@@ -170,8 +221,11 @@ static int run(xui_context pContext, xui_proxy pProxy)
 	iFirst = checkStopAfterTransfer(&tTest, 1);
 	iSecond = checkStopAfterTransfer(&tTest, 2);
 	iOther = checkOtherStops(&tTest);
+	iMissed = checkMissedMouseRelease(&tTest, 0, 0);
+	iMissed |= checkMissedMouseRelease(&tTest, XUI_POINTER_BUTTON_RIGHT, 0);
+	iMissed |= checkMissedMouseRelease(&tTest, XUI_POINTER_BUTTON_RIGHT, 1);
 	CHECK(xuiNumericInputSetChange(tTest.pNumeric, NULL, NULL) == XUI_OK);
-	return iFirst | iSecond | iOther;
+	return iFirst | iSecond | iOther | iMissed;
 }
 
 int main(void)

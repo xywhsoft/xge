@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_NUMERIC_INPUT
 #include "xui_internal.h"
+#include "xui_pointer_press_internal.h"
 
 #include <ctype.h>
 #include <float.h>
@@ -875,6 +876,11 @@ static int __xuiNumericInputPointerMove(xui_widget pWidget, xui_numeric_input_da
 	}
 	bOldInside = pData->bPointerInside;
 	iButton = __xuiNumericInputEventButton(pWidget, pData, pEvent);
+	if ( pData->bPointerActive && xuiInternalPointerMissedMouseRelease(pEvent) ) {
+		pData->iHoverButton = iButton;
+		int iRet = __xuiNumericInputCancelPointer(pWidget, pData, 1);
+		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+	}
 	if ( pData->iHoverButton != iButton || bOldInside != pData->bPointerInside ) {
 		pData->iHoverButton = iButton;
 		return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
