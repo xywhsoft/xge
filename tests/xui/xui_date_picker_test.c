@@ -1,4 +1,5 @@
 #include "xui.h"
+#include "xui_internal.h"
 #include "xui_test_proxy.h"
 
 #include <math.h>
@@ -610,6 +611,118 @@ static int __xuiDatePickerFindAccessible(xui_widget pPanel, const char* sName,
 		     strcmp(pNode->sName, sName) == 0 ) return 1;
 	}
 	return 0;
+}
+
+static int __xuiDatePickerTestHeaderSelectors(xui_context pContext, xui_widget pRoot)
+{
+	static const char* const arrNames[] = {"Choose start year", "Choose start month",
+		"Choose end year", "Choose end month"};
+	xui_date_picker_desc_t tDesc = {.iSize = sizeof(tDesc), .iMode = XUI_DATE_PICKER_MODE_DATE_RANGE,
+		.bHasRangeValue = 1};
+	xui_widget pPicker = NULL;
+	xui_widget pPanel;
+	xui_rect_t tBefore;
+	xui_rect_t tPress;
+	xui_accessible_node_t tNode;
+	xui_event_t tRepeat = {.iSize = sizeof(tRepeat), .iType = XUI_EVENT_KEY_DOWN,
+		.iKey = XUI_KEY_ENTER, .iFlags = XUI_INTERNAL_EVENT_KEY_REPEAT};
+	uint64_t arrIds[4];
+	xtime tStart, tEnd;
+	int i, j;
+	int iFailed = 0;
+
+	tDesc.tStart = __xuiDatePickerTestDate(2026, 5, 20);
+	tDesc.tEnd = __xuiDatePickerTestDate(2026, 6, 4);
+	XUI_TEST_CHECK(xuiDatePickerCreate(pContext, &pPicker, &tDesc) == XUI_OK &&
+		xuiWidgetSetRect(pPicker, (xui_rect_t){16, 16, 200, 30}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pPicker) == XUI_OK &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_F4) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"open range picker without the pointer");
+	pPanel = xuiDatePickerGetPanelWidget(pPicker);
+	tRepeat.pTarget = pPanel;
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_TAB) == XUI_OK &&
+		xuiGetFocusWidget(pContext) == pPanel && __xuiDatePickerFindAccessible(pPanel, arrNames[0], &tNode) &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED), "Tab reaches the start year launcher");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK &&
+		xuiDispatchEvent(pContext, &tRepeat) == XUI_OK &&
+		__xuiDatePickerFindAccessible(pPanel, "2026", &tNode) &&
+		__xuiDatePickerInputText(pContext, "2025") == XUI_OK &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK &&
+		__xuiDatePickerFindDay(pPicker, 0, __xuiDatePickerTestDate(2025, 5, 20)) >= 0 &&
+		__xuiDatePickerFindDay(pPicker, 1, tDesc.tEnd) >= 0,
+		"keyboard year edit survives autorepeat and browses just the start calendar");
+	for ( i = 0; i < 4; ++i ) {
+		if ( i != 0 ) XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_TAB) == XUI_OK, "next header stop");
+		XUI_TEST_CHECK(__xuiDatePickerFindAccessible(pPanel, arrNames[i], &tNode) &&
+			tNode.iRole == XUI_ACCESSIBLE_ROLE_BUTTON && (tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED),
+			"each header stop has a unique focused accessibility button");
+		arrIds[i] = tNode.iId;
+		for ( j = 0; j < i; ++j ) XUI_TEST_EXPECT(arrIds[i] != arrIds[j], "launcher IDs do not alias");
+	}
+	tBefore = tNode.tBounds;
+	XUI_TEST_CHECK(xuiDatePickerSetPopupSize(pPicker, 700, 330) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		__xuiDatePickerFindAccessible(pPanel, arrNames[3], &tNode) && tNode.iId == arrIds[3] &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED) && tNode.tBounds.fW > 0.0f &&
+		tNode.tBounds.fX > tBefore.fX, "range launcher bounds reflow without losing identity or focus");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_SPACE) == XUI_OK &&
+		__xuiDatePickerFindAccessible(pPanel, "2026-06", &tNode) && (tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED) &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_RIGHT) == XUI_OK &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK &&
+		__xuiDatePickerFindDay(pPicker, 1, __xuiDatePickerTestDate(2026, 7, 20)) >= 0 &&
+		__xuiDatePickerFindDay(pPicker, 0, __xuiDatePickerTestDate(2025, 5, 20)) >= 0,
+		"keyboard month chooser browses just the end calendar");
+	XUI_TEST_EXPECT(xuiDatePickerGetRangeValue(pPicker, &tStart, &tEnd) == XUI_OK &&
+		tStart == tDesc.tStart && tEnd == tDesc.tEnd && xuiDatePickerGetChangingCount(pPicker) == 0 &&
+		xuiDatePickerGetCommitCount(pPicker) == 0, "header browsing changes neither draft nor committed range");
+
+	/* A warmed focus-only cycle should not request layout for either widget. */
+	xuiWidgetClearDirty(pPicker, XUI_WIDGET_DIRTY_ALL);
+	xuiWidgetClearDirty(pPanel, XUI_WIDGET_DIRTY_ALL);
+	for ( i = 0; i < 128; ++i ) {
+		XUI_TEST_CHECK(xuiInputKeyDown(pContext, XUI_KEY_TAB, XUI_MOD_SHIFT) == XUI_OK &&
+			__xuiDatePickerInputKey(pContext, XUI_KEY_TAB) == XUI_OK, "repeat keyboard header traversal");
+	}
+	XUI_TEST_EXPECT(!((xuiWidgetGetDirtyFlags(pPicker) | xuiWidgetGetDirtyFlags(pPanel)) & XUI_WIDGET_DIRTY_LAYOUT) &&
+		__xuiDatePickerFindAccessible(pPanel, arrNames[3], &tNode) && (tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED),
+		"256 warmed focus steps stay on the panel without dirtying layout");
+
+	tPress = tNode.tBounds;
+	XUI_TEST_CHECK(__xuiDatePickerClick(pContext, tPress.fX + tPress.fW / 2, tPress.fY + tPress.fH / 2) == XUI_OK &&
+		__xuiDatePickerFindAccessible(pPanel, "2026-07", &tNode), "native launcher geometry hits the same pointer target");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ESCAPE) == XUI_OK && xuiDatePickerIsOpen(pPicker),
+		"Escape dismisses only the open month chooser");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK && !xuiDatePickerIsOpen(pPicker) &&
+		xuiDatePickerGetRangeValue(pPicker, &tStart, &tEnd) == XUI_OK &&
+		tStart == tDesc.tStart && tEnd == tDesc.tEnd && xuiDatePickerGetCommitCount(pPicker) == 1 &&
+		xuiDatePickerGetChangeCount(pPicker) == 0, "confirming after browsing commits the untouched draft");
+	XUI_TEST_CHECK(xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		__xuiDatePickerFindAccessible(pPanel, arrNames[3], &tNode), "restore a fresh range draft before holding a press");
+	arrIds[3] = tNode.iId;
+	tPress = tNode.tBounds;
+	XUI_TEST_CHECK(__xuiDatePickerDispatchDown(pContext, tPress.fX + tPress.fW / 2, tPress.fY + tPress.fH / 2) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pPanel && xuiDatePickerClose(pPicker) == XUI_OK &&
+		xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiInputPointerUp(pContext, (int)(tPress.fX + tPress.fW / 2), (int)(tPress.fY + tPress.fH / 2),
+			XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+		"reopen while a launcher press is held, then release");
+	XUI_TEST_EXPECT(xuiGetPointerCapture(pContext) == NULL &&
+		xuiWidgetPerformAccessibleAction(pPanel, arrIds[3], XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) != XUI_OK &&
+		__xuiDatePickerFindAccessible(pPanel, arrNames[3], &tNode) && tNode.iId != arrIds[3] &&
+		!(tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED) && xuiDatePickerGetCommitCount(pPicker) == 1,
+		"a reopened draft rejects both a stale release and an old launcher command");
+	XUI_TEST_CHECK(__xuiDatePickerDispatchDown(pContext, tPress.fX + tPress.fW / 2, tPress.fY + tPress.fH / 2) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pPanel, "hold a launcher on the fresh draft");
+	xuiWidgetDestroy(pPicker);
+	pPicker = NULL;
+	XUI_TEST_EXPECT(xuiGetPointerCapture(pContext) == NULL &&
+		xuiInputPointerUp(pContext, (int)(tPress.fX + tPress.fW / 2), (int)(tPress.fY + tPress.fH / 2),
+			XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+		"destroying the picker retires its captured launcher");
+
+cleanup:
+	if ( pPicker != NULL ) xuiWidgetDestroy(pPicker);
+	return iFailed;
 }
 
 static int __xuiDatePickerTestCalendarItems(xui_context pContext, xui_widget pRoot)
@@ -1591,6 +1704,7 @@ int main(void)
 
 	iFailed |= __xuiDatePickerTestDraftOwnership(pContext, pRoot);
 	iFailed |= __xuiDatePickerTestCalendarItems(pContext, pRoot);
+	iFailed |= __xuiDatePickerTestHeaderSelectors(pContext, pRoot);
 	iFailed |= __xuiDatePickerTestTimeLimits(pContext, pRoot);
 
 	memset(&tDesc, 0, sizeof(tDesc));

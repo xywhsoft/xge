@@ -13,8 +13,8 @@
 
 enum { AUDIT_STATE = WM_APP + 1, AUDIT_RANGE_STATE, AUDIT_REFLOW, AUDIT_BROWSE_LEFT, AUDIT_REOPEN,
 	AUDIT_TOOLBAR_STATE, AUDIT_TODAY, AUDIT_NULLABLE, AUDIT_SECONDS, AUDIT_TEXT, AUDIT_CLOCK_STATE,
-	AUDIT_REPLACE_DRAFT, AUDIT_NOW, AUDIT_CLICK_TODAY };
-enum { SINGLE, DATE_RANGE, DATETIME_RANGE, TOOLBAR, CLOCK, CLOCK_RANGE, TODAY_POINTER };
+	AUDIT_REPLACE_DRAFT, AUDIT_NOW, AUDIT_CLICK_TODAY, AUDIT_CLOSE };
+enum { SINGLE, DATE_RANGE, DATETIME_RANGE, TOOLBAR, CLOCK, CLOCK_RANGE, TODAY_POINTER, SELECTORS };
 static xui_context context;
 static xui_widget picker;
 static xtime committed, minimum;
@@ -88,6 +88,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	}
 	if (message == AUDIT_REOPEN) {
 		CHECK(xuiDatePickerOpen(picker) == XUI_OK && xuiLayout(context) == XUI_OK);
+		return 0;
+	}
+	if (message == AUDIT_CLOSE) {
+		CHECK(xuiDatePickerClose(picker) == XUI_OK && xuiLayout(context) == XUI_OK);
 		return 0;
 	}
 	if (message == AUDIT_TOOLBAR_STATE) {
@@ -623,6 +627,51 @@ static void check_dual_toolbar(HWND window, IUIAutomation* client, IUIAutomation
 	IUIAutomationInvokePattern_Release(next);
 }
 
+static void check_header_selectors(HWND window, IUIAutomation* client, IUIAutomationElement* calendar)
+{
+	IUIAutomationElement* year = find_named(client, calendar, L"Choose year");
+	IUIAutomationElement* month = find_named(client, calendar, L"Choose month");
+	IUIAutomationInvokePattern *year_invoke, *month_invoke, *option;
+	RECT year_bounds, month_bounds;
+	CHECK(year != NULL && month != NULL);
+	year_invoke = invoke_pattern(year);
+	month_invoke = invoke_pattern(month);
+	year_bounds = visible_bounds(year);
+	month_bounds = visible_bounds(month);
+	CHECK(year_invoke != NULL && month_invoke != NULL && year_bounds.right <= month_bounds.left &&
+		year_bounds.top == month_bounds.top && year_bounds.bottom == month_bounds.bottom);
+	HR(IUIAutomationElement_SetFocus(year));
+	check_focused(year, TRUE);
+	HR(IUIAutomationInvokePattern_Invoke(year_invoke));
+	option = button(client, calendar, L"2028");
+	HR(IUIAutomationInvokePattern_Invoke(option));
+	IUIAutomationInvokePattern_Release(option);
+	IUIAutomationInvokePattern_Release(month_invoke);
+	IUIAutomationElement_Release(month);
+	month = find_named(client, calendar, L"Choose month");
+	month_invoke = invoke_pattern(month);
+	CHECK(month_invoke != NULL);
+	HR(IUIAutomationInvokePattern_Invoke(month_invoke));
+	option = button(client, calendar, L"2028-11");
+	HR(IUIAutomationInvokePattern_Invoke(option));
+	IUIAutomationInvokePattern_Release(option);
+	{
+		IUIAutomationElement* day = find_named(client, calendar, L"2028-11-20");
+		CHECK(day != NULL);
+		IUIAutomationElement_Release(day);
+	}
+	SendMessageW(window, AUDIT_STATE, 0, 0);
+	SendMessageW(window, AUDIT_CLOSE, 0, 0);
+	SendMessageW(window, AUDIT_REOPEN, 0, 0);
+	CHECK(IUIAutomationInvokePattern_Invoke(year_invoke) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE &&
+		IUIAutomationInvokePattern_Invoke(month_invoke) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	SendMessageW(window, AUDIT_STATE, 0, 0);
+	IUIAutomationInvokePattern_Release(year_invoke);
+	IUIAutomationInvokePattern_Release(month_invoke);
+	IUIAutomationElement_Release(year);
+	IUIAutomationElement_Release(month);
+}
+
 typedef struct client_args_t {
 	HWND window;
 	int scenario;
@@ -665,6 +714,9 @@ static DWORD WINAPI client_thread(void* argument)
 		SendMessageW(args->window, AUDIT_CLICK_TODAY, 0, 0);
 		check_today_choice(args->window, client, calendar);
 		break;
+	case SELECTORS:
+		check_header_selectors(args->window, client, calendar);
+		break;
 	}
 	IUIAutomationElement_Release(calendar);
 	IUIAutomationElement_Release(host);
@@ -688,8 +740,8 @@ int main(int argc, char** argv)
 	client_args_t args;
 	const int modes[] = {XUI_DATE_PICKER_MODE_DATETIME, XUI_DATE_PICKER_MODE_DATE_RANGE,
 		XUI_DATE_PICKER_MODE_DATETIME_RANGE, XUI_DATE_PICKER_MODE_DATE, XUI_DATE_PICKER_MODE_TIME,
-		XUI_DATE_PICKER_MODE_TIME_RANGE, XUI_DATE_PICKER_MODE_DATE};
-	const char* names[] = {"datetime", "date-range", "datetime-range", "toolbar", "clock", "clock-range", "today-pointer"};
+		XUI_DATE_PICKER_MODE_TIME_RANGE, XUI_DATE_PICKER_MODE_DATE, XUI_DATE_PICKER_MODE_DATE};
+	const char* names[] = {"datetime", "date-range", "datetime-range", "toolbar", "clock", "clock-range", "today-pointer", "selectors"};
 	unsigned int i;
 	int ran = 0;
 
@@ -701,7 +753,7 @@ int main(int argc, char** argv)
 	CHECK(RegisterClassW(&wc));
 	for (i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
 		xui_date_picker_desc_t desc = {.iSize = sizeof(desc), .iMode = modes[i], .bHasValue = 1};
-		int date_only = i == DATE_RANGE || i == TOOLBAR;
+		int date_only = i == DATE_RANGE || i == TOOLBAR || i == SELECTORS;
 		if (argc == 2 && strcmp(argv[1], names[i]) != 0) continue;
 		++ran;
 		if (i == CLOCK || i == CLOCK_RANGE) {
