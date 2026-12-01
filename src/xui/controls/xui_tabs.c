@@ -10,6 +10,7 @@
 typedef struct xui_tabs_page_t {
 	xui_widget pButton;
 	xui_widget pPage;
+	uint64_t iAccessibleId;
 	char sTitle[XUI_TABS_TITLE_CAPACITY];
 	xui_surface pIcon;
 	xui_rect_t tIconSrc;
@@ -34,6 +35,7 @@ typedef struct xui_tabs_data_t {
 	xui_widget pClient;
 	xui_widget pOverflowMenu;
 	xui_tabs_page_t arrPages[XUI_TABS_PAGE_CAPACITY];
+	uint64_t iLastAccessibleId;
 	xui_font pFont;
 	xui_font pChromeFont;
 	int iPageCount;
@@ -483,6 +485,30 @@ static int __xuiTabsItemEnabled(const xui_tabs_data_t* pData, int iIndex)
 	       (pData->arrPages[iIndex].bEnabled != 0);
 }
 
+static uint64_t __xuiTabsSelectedAccessibleId(const xui_tabs_data_t* pData)
+{
+	return pData->iSelected >= 0 && pData->iSelected < pData->iPageCount ?
+		pData->arrPages[pData->iSelected].iAccessibleId : 0;
+}
+
+static int __xuiTabsFindAccessibleTab(const xui_tabs_data_t* pData, uint64_t iId)
+{
+	if ( iId > 1 ) {
+		for ( int i = 0; i < pData->iPageCount; ++i ) {
+			if ( pData->arrPages[i].iAccessibleId == iId ) return i;
+		}
+	}
+	return -1;
+}
+
+static void __xuiTabsAccessibleSelectionChanged(xui_widget pTabs, const xui_tabs_data_t* pData, uint64_t iPrevious)
+{
+	if ( iPrevious == __xuiTabsSelectedAccessibleId(pData) ) return;
+	xuiInternalAccessibilityQueue(pTabs, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(pTabs)) == pTabs )
+		xuiInternalAccessibilityQueue(pTabs, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+}
+
 static int __xuiTabsFirstEnabled(const xui_tabs_data_t* pData)
 {
 	int i;
@@ -781,6 +807,7 @@ static int __xuiTabsSyncPages(xui_widget pTabs, xui_tabs_data_t* pData)
 static int __xuiTabsSelectInternal(xui_widget pTabs, xui_tabs_data_t* pData, int iIndex, int bNotify)
 {
 	float fOldScroll;
+	uint64_t iOldSelectedId;
 	int iOldSelected;
 	int iOldChangeCount;
 	int iRet;
@@ -804,6 +831,7 @@ static int __xuiTabsSelectInternal(xui_widget pTabs, xui_tabs_data_t* pData, int
 	iRet = __xuiTabsCloseOverflowMenu(pData);
 	if ( iRet != XUI_OK || !__xuiTabsWidgetAlive(pTabs, pData) ) return iRet;
 	iOldSelected = pData->iSelected;
+	iOldSelectedId = __xuiTabsSelectedAccessibleId(pData);
 	iOldChangeCount = pData->iChangeCount;
 	fOldScroll = pData->fScrollX;
 	pData->iSelected = iIndex;
@@ -820,7 +848,7 @@ static int __xuiTabsSelectInternal(xui_widget pTabs, xui_tabs_data_t* pData, int
 		return iRet;
 	}
 	pData->bRevealSelected = 1;
-	xuiInternalAccessibilityQueue(pTabs, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	__xuiTabsAccessibleSelectionChanged(pTabs, pData, iOldSelectedId);
 	if ( bNotify && (pData->onSelect != NULL) ) {
 		XUI_INTERNAL_CALLBACK_VOID(pTabs, pData->onSelect, xui_tabs_select_proc, pData->pSelectUser, pTabs, iIndex);
 	}
@@ -1479,6 +1507,7 @@ static int __xuiTabsApplyItems(xui_widget pTabs, xui_tabs_data_t* pData, const c
 	xui_tabs_page_t arrOldPages[XUI_TABS_PAGE_CAPACITY];
 	char arrNewTitles[XUI_TABS_PAGE_CAPACITY][XUI_TABS_TITLE_CAPACITY];
 	float fOldScroll;
+	uint64_t iOldSelectedId;
 	int iOldPageCount;
 	int iOldSelected;
 	int iOldChangeCount;
@@ -1505,7 +1534,10 @@ static int __xuiTabsApplyItems(xui_widget pTabs, xui_tabs_data_t* pData, const c
 	if ( iRet != XUI_OK || !__xuiTabsWidgetAlive(pTabs, pData) ) return iRet;
 	memcpy(arrOldPages, pData->arrPages, sizeof(arrOldPages));
 	iOldPageCount = pData->iPageCount;
+	if ( iItemCount > iOldPageCount && UINT64_MAX - pData->iLastAccessibleId < (uint64_t)(iItemCount - iOldPageCount) )
+		return XUI_ERROR_OUT_OF_MEMORY;
 	iOldSelected = pData->iSelected;
+	iOldSelectedId = __xuiTabsSelectedAccessibleId(pData);
 	iOldChangeCount = pData->iChangeCount;
 	iOldHoverIndex = pData->iHoverIndex;
 	iOldActiveIndex = pData->iActiveIndex;
@@ -1515,6 +1547,7 @@ static int __xuiTabsApplyItems(xui_widget pTabs, xui_tabs_data_t* pData, const c
 	for ( i = 0; i < iItemCount; i++ ) {
 		iRet = __xuiTabsCreatePage(pTabs, pData, i);
 		if ( iRet != XUI_OK ) goto rollback;
+		if ( i >= iOldPageCount ) pData->arrPages[i].iAccessibleId = ++pData->iLastAccessibleId;
 		__xuiTabsSetTitle(&pData->arrPages[i], arrNewTitles[i]);
 	}
 	pData->iPageCount = iItemCount;
@@ -1536,9 +1569,7 @@ static int __xuiTabsApplyItems(xui_widget pTabs, xui_tabs_data_t* pData, const c
 	if ( iRet != XUI_OK ) goto rollback;
 	if ( iOldPageCount == 0 || iOldSelected != pData->iSelected ) pData->bRevealSelected = 1;
 	xuiInternalAccessibilityQueue(pTabs, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-	if ( iOldSelected != pData->iSelected ) {
-		xuiInternalAccessibilityQueue(pTabs, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	}
+	__xuiTabsAccessibleSelectionChanged(pTabs, pData, iOldSelectedId);
 	return XUI_OK;
 
 rollback:
@@ -2277,7 +2308,7 @@ static int __xuiTabsAccessibleGet(xui_widget pWidget, int iIndex,
 		}
 		if ( __xuiTabsVertical(pData->iPlacement) ) pNode->iState |= XUI_ACCESSIBLE_STATE_VERTICAL;
 		if ( bWidgetOffscreen ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
-		if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
+		if ( pData->iSelected < 0 && xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
 			pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
 		}
 		pNode->iRowCount = __xuiTabsVertical(pData->iPlacement) ? pData->iPageCount : 1;
@@ -2292,7 +2323,7 @@ static int __xuiTabsAccessibleGet(xui_widget pWidget, int iIndex,
 	}
 	iTab = iIndex - 1;
 	tTab = pData->arrPages[iTab].tTabRect;
-	pNode->iId = (uint64_t)iTab + 2u;
+	pNode->iId = pData->arrPages[iTab].iAccessibleId;
 	pNode->iParentId = 1;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_TAB;
 	pNode->sName = pData->arrPages[iTab].sTitle;
@@ -2327,6 +2358,15 @@ static int __xuiTabsAccessibleGet(xui_widget pWidget, int iIndex,
 	return XUI_OK;
 }
 
+static int __xuiTabsAccessibleFocus(xui_widget pWidget, uint64_t* pId, void* pUser)
+{
+	const xui_tabs_data_t* pData = pUser;
+	uint64_t iSelectedId = __xuiTabsSelectedAccessibleId(pData);
+	(void)pWidget;
+	*pId = iSelectedId ? iSelectedId : 1;
+	return XUI_OK;
+}
+
 static int __xuiTabsAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)
 {
@@ -2343,19 +2383,21 @@ static int __xuiTabsAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		return iAction == XUI_ACCESSIBLE_ACTION_FOCUS ?
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) : XUI_ERROR_UNSUPPORTED;
 	}
-	if ( iNodeId < 2 || iNodeId > (uint64_t)pData->iPageCount + 1u ) return XUI_ERROR_NOT_FOUND;
-	iTab = (int)iNodeId - 2;
+	iTab = __xuiTabsFindAccessibleTab(pData, iNodeId);
+	if ( iTab < 0 ) return XUI_ERROR_NOT_FOUND;
 	if ( !__xuiTabsItemEnabled(pData, iTab) ) return XUI_ERROR_INVALID_STATE;
-	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) {
-		__xuiTabsEnsureVisibleInternal(pData, iTab);
-		return __xuiTabsInvalidateAll(pWidget, pData,
-			XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	}
+	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) return xuiTabsEnsureVisible(pWidget, iTab);
 	if ( iAction != XUI_ACCESSIBLE_ACTION_FOCUS &&
 	     iAction != XUI_ACCESSIBLE_ACTION_SET_SELECTION &&
 	     iAction != XUI_ACCESSIBLE_ACTION_ACTIVATE ) return XUI_ERROR_UNSUPPORTED;
 	iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
-	if ( iRet != XUI_OK || !__xuiTabsWidgetAlive(pWidget, pData) ) return iRet;
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiTabsWidgetAlive(pWidget, pData) ) return XUI_ERROR_NOT_FOUND;
+	/* A synchronous focus backend hook can insert or remove pages. */
+	iTab = __xuiTabsFindAccessibleTab(pData, iNodeId);
+	if ( iTab < 0 ) return XUI_ERROR_NOT_FOUND;
+	if ( !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) ||
+	     !__xuiTabsItemEnabled(pData, iTab) ) return XUI_ERROR_INVALID_STATE;
 	return __xuiTabsSelectInternal(pWidget, pData, iTab,
 		iAction != XUI_ACCESSIBLE_ACTION_FOCUS);
 }
@@ -2388,6 +2430,7 @@ static void __xuiTabsDefaultData(xui_tabs_data_t* pData)
 	memset(pData, 0, sizeof(*pData));
 	pData->iPageCount = 0;
 	pData->iSelected = -1;
+	pData->iLastAccessibleId = 1;
 	pData->iPlacement = XUI_TABS_PLACEMENT_TOP;
 	pData->iHoverIndex = -1;
 	pData->iActiveIndex = -1;
@@ -2523,6 +2566,7 @@ static int __xuiTabsInit(xui_widget pWidget, void* pTypeData, const void* pCreat
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAccessibilityProvider(pWidget,
 		__xuiTabsAccessibleCount, __xuiTabsAccessibleGet,
 		__xuiTabsAccessibleAction, pData);
+	if ( iRet == XUI_OK ) iRet = xuiInternalAccessibilitySetFocusResolver(pWidget, __xuiTabsAccessibleFocus);
 	if ( iRet != XUI_OK ) return iRet;
 	return __xuiTabsSyncPages(pWidget, pData);
 }
@@ -2760,6 +2804,7 @@ static int __xuiTabsAddPage(xui_widget pWidget, xui_tabs_data_t* pData, const ch
 	xui_tabs_page_t tOldPage;
 	xui_widget pNewButton;
 	xui_widget pNewPage;
+	uint64_t iOldSelectedId;
 	int iIndex;
 	int iOldSelected;
 	int iOldChangeCount;
@@ -2769,13 +2814,17 @@ static int __xuiTabsAddPage(xui_widget pWidget, xui_tabs_data_t* pData, const ch
 	if ( pData->iPageCount >= XUI_TABS_PAGE_CAPACITY ) return XUI_ERROR_OUT_OF_MEMORY;
 	iRet = __xuiTabsCloseOverflowMenu(pData);
 	if ( iRet != XUI_OK || !__xuiTabsWidgetAlive(pWidget, pData) ) return iRet;
+	if ( pData->iPageCount >= XUI_TABS_PAGE_CAPACITY || pData->iLastAccessibleId == UINT64_MAX )
+		return XUI_ERROR_OUT_OF_MEMORY;
 	iIndex = pData->iPageCount;
 	tOldPage = pData->arrPages[iIndex];
 	iOldSelected = pData->iSelected;
+	iOldSelectedId = __xuiTabsSelectedAccessibleId(pData);
 	iOldChangeCount = pData->iChangeCount;
 	bCreated = tOldPage.pButton == NULL;
 	iRet = __xuiTabsCreatePage(pWidget, pData, iIndex);
 	if ( iRet != XUI_OK ) return iRet;
+	pData->arrPages[iIndex].iAccessibleId = ++pData->iLastAccessibleId;
 	__xuiTabsSetTitle(&pData->arrPages[iIndex], sTitle);
 	pData->arrPages[iIndex].bEnabled = 1;
 	pData->arrPages[iIndex].bDirty = 0;
@@ -2803,8 +2852,8 @@ static int __xuiTabsAddPage(xui_widget pWidget, xui_tabs_data_t* pData, const ch
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	if ( iOldSelected != pData->iSelected ) {
 		pData->bRevealSelected = 1;
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	}
+	__xuiTabsAccessibleSelectionChanged(pWidget, pData, iOldSelectedId);
 	return XUI_OK;
 }
 
@@ -2872,6 +2921,7 @@ XUI_API int xuiTabsRemovePage(xui_widget pWidget, int iIndex)
 	float fOldScroll;
 	int iOldPageCount;
 	int iOldSelected;
+	uint64_t iOldSelectedId;
 	int iOldChangeCount;
 	int bSelectionChanged;
 	int iCandidate;
@@ -2896,6 +2946,7 @@ XUI_API int xuiTabsRemovePage(xui_widget pWidget, int iIndex)
 	tRemoved = pData->arrPages[iIndex];
 	iOldPageCount = pData->iPageCount;
 	iOldSelected = pData->iSelected;
+	iOldSelectedId = __xuiTabsSelectedAccessibleId(pData);
 	iOldChangeCount = pData->iChangeCount;
 	fOldScroll = pData->fScrollX;
     memcpy(arrNewPages,arrOldPages,sizeof(arrNewPages));
@@ -2966,8 +3017,8 @@ XUI_API int xuiTabsRemovePage(xui_widget pWidget, int iIndex)
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	if ( bSelectionChanged ) {
 		pData->bRevealSelected = 1;
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	}
+	__xuiTabsAccessibleSelectionChanged(pWidget, pData, iOldSelectedId);
     committed=true;
 
 done:
@@ -3054,6 +3105,7 @@ static int __xuiTabsSetEnabledItems(xui_widget pWidget, xui_tabs_data_t* pData, 
 {
 	int arrOldEnabled[XUI_TABS_PAGE_CAPACITY];
 	int iOldSelected;
+	uint64_t iOldSelectedId;
 	int iOldChangeCount;
 	int bClearInteraction;
 	int i;
@@ -3083,6 +3135,7 @@ static int __xuiTabsSetEnabledItems(xui_widget pWidget, xui_tabs_data_t* pData, 
 		if ( iRet != XUI_OK || !__xuiTabsWidgetAlive(pWidget, pData) ) return iRet;
 	}
 	iOldSelected = pData->iSelected;
+	iOldSelectedId = __xuiTabsSelectedAccessibleId(pData);
 	iOldChangeCount = pData->iChangeCount;
 	for ( i = 0; i < pData->iPageCount; i++ ) {
 		arrOldEnabled[i] = pData->arrPages[i].bEnabled;
@@ -3109,8 +3162,8 @@ static int __xuiTabsSetEnabledItems(xui_widget pWidget, xui_tabs_data_t* pData, 
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	if ( iOldSelected != pData->iSelected ) {
 		pData->bRevealSelected = 1;
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	}
+	__xuiTabsAccessibleSelectionChanged(pWidget, pData, iOldSelectedId);
 	return XUI_OK;
 }
 
