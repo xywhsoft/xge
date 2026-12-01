@@ -1722,14 +1722,13 @@ static int __xuiRadioGroupSelectRadioOperation(xui_widget pGroup, xui_widget pRa
 	xui_radio_group_option_snapshot_t* arrOptions;
 	xui_widget pChild;
 	uint32_t iVersion;
-	int iCount;
-	int iDesired;
+	int iOptionIndex;
+	int iChangedCount;
 	int iIndex;
 	int iNewIndex;
 	int iOldIndex;
 	int iRollback;
 	int iRet;
-	int bSelectionMatches = 1;
 	int bSelectionCurrent = 1;
 
 	pGroupData = __xuiRadioGroupGetData(pGroup);
@@ -1739,49 +1738,57 @@ static int __xuiRadioGroupSelectRadioOperation(xui_widget pGroup, xui_widget pRa
 	if ( pGroupData->bSyncing ) {
 		return XUI_OK;
 	}
-	iCount = 0;
+	iOptionIndex = 0;
+	iChangedCount = 0;
 	iNewIndex = -1;
+	arrOptions = arrStack;
 	for ( pChild = xuiWidgetGetFirstChild(pGroup); pChild != NULL; pChild = xuiWidgetGetNextSibling(pChild) ) {
+		int bChecked;
 		if ( !__xuiRadioGroupIsOption(pChild) ) continue;
-		if ( pChild == pRadio ) iNewIndex = iCount;
-		if ( bSelectionMatches && __xuiRadioGroupGetOptionChecked(pChild) != (pChild == pRadio) ) {
-			bSelectionMatches = 0;
+		if ( pChild == pRadio ) iNewIndex = iOptionIndex;
+		iOptionIndex++;
+		bChecked = __xuiRadioGroupGetOptionChecked(pChild);
+		if ( bChecked != (pChild == pRadio) ) {
+			if ( iChangedCount < (int)(sizeof(arrStack) / sizeof(arrStack[0])) ) {
+				arrStack[iChangedCount].pWidget = pChild;
+				arrStack[iChangedCount].bChecked = bChecked;
+			}
+			iChangedCount++;
 		}
-		iCount++;
 	}
 	if ( (pRadio != NULL) && (iNewIndex < 0) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	iOldIndex = __xuiRadioGroupReconcileIndex(pGroup, pGroupData);
 	/* A checked insertion can take the old index while leaving its former occupant checked. */
-	if ( iOldIndex == iNewIndex && bSelectionMatches ) {
+	if ( iOldIndex == iNewIndex && iChangedCount == 0 ) {
 		pGroupData->iPendingSelectedIndex = -1;
 		return xuiInternalRadioGroupSyncTabStops(pGroup);
 	}
-	arrOptions = arrStack;
-	if ( iCount > (int)(sizeof(arrStack) / sizeof(arrStack[0])) ) {
+	/* Size the snapshot by changes, not by membership. A checked attachment
+	 * must reconcile after parent linkage without allocating in a valid group. */
+	if ( iChangedCount > (int)(sizeof(arrStack) / sizeof(arrStack[0])) ) {
 		arrOptions = (xui_radio_group_option_snapshot_t*)xrtMalloc(
-			(size_t)iCount * sizeof(xui_radio_group_option_snapshot_t));
+			(size_t)iChangedCount * sizeof(xui_radio_group_option_snapshot_t));
 		if ( arrOptions == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	}
-	iIndex = 0;
-	for ( pChild = xuiWidgetGetFirstChild(pGroup); pChild != NULL; pChild = xuiWidgetGetNextSibling(pChild) ) {
-		if ( !__xuiRadioGroupIsOption(pChild) ) continue;
-		arrOptions[iIndex].pWidget = pChild;
-		arrOptions[iIndex].bChecked = __xuiRadioGroupGetOptionChecked(pChild);
-		iIndex++;
+		iIndex = 0;
+		for ( pChild = xuiWidgetGetFirstChild(pGroup); pChild != NULL; pChild = xuiWidgetGetNextSibling(pChild) ) {
+			int bChecked;
+			if ( !__xuiRadioGroupIsOption(pChild) ) continue;
+			bChecked = __xuiRadioGroupGetOptionChecked(pChild);
+			if ( bChecked == (pChild == pRadio) ) continue;
+			arrOptions[iIndex].pWidget = pChild;
+			arrOptions[iIndex].bChecked = bChecked;
+			iIndex++;
+		}
 	}
 	pGroupData->bSyncing = 1;
-	for ( iIndex = 0; iIndex < iCount; iIndex++ ) {
-		iDesired = (iIndex == iNewIndex);
-		if ( arrOptions[iIndex].bChecked == iDesired ) continue;
-		iRet = __xuiRadioGroupSetOptionChecked(arrOptions[iIndex].pWidget, iDesired, 0);
+	for ( iIndex = 0; iIndex < iChangedCount; iIndex++ ) {
+		iRet = __xuiRadioGroupSetOptionChecked(arrOptions[iIndex].pWidget, !arrOptions[iIndex].bChecked, 0);
 		if ( iRet != XUI_OK ) {
 			for ( iRollback = 0; iRollback < iIndex; iRollback++ ) {
-				if ( arrOptions[iRollback].bChecked != (iRollback == iNewIndex) ) {
-					(void)__xuiRadioGroupSetOptionChecked(arrOptions[iRollback].pWidget,
-						arrOptions[iRollback].bChecked, 0);
-				}
+				(void)__xuiRadioGroupSetOptionChecked(arrOptions[iRollback].pWidget,
+					arrOptions[iRollback].bChecked, 0);
 			}
 			pGroupData->bSyncing = 0;
 			pGroupData->iSelectedIndex = iOldIndex;
@@ -1801,8 +1808,7 @@ static int __xuiRadioGroupSelectRadioOperation(xui_widget pGroup, xui_widget pRa
 	iVersion = pGroupData->iSelectionVersion;
 	if ( bNotify ) {
 		xui_context pContext = xuiWidgetGetContext(pGroup);
-		for ( iIndex = 0; iIndex < iCount; iIndex++ ) {
-			if ( arrOptions[iIndex].bChecked == (iIndex == iNewIndex) ) continue;
+		for ( iIndex = 0; iIndex < iChangedCount; iIndex++ ) {
 			pChild = arrOptions[iIndex].pWidget;
 			if ( xuiInternalWidgetIsValid(pChild) && xuiWidgetGetParent(pChild) == pGroup ) {
 				(void)__xuiRadioGroupNotifyOption(pChild);
