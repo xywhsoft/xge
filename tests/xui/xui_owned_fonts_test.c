@@ -71,6 +71,8 @@ static int measure(xui_proxy proxy,const xui_text_item_t* item,xui_vec2_t* out)
 static xui_proxy proxyCreate(xui_test_proxy_state_t* state,Owner* owner)
 {
     xuiTestProxyInit(state);state->tProxy.fontGetMetrics=metrics;state->tProxy.textMeasure=measure;
+    /* The generic test loader returns raw fonts, not owned-proxy resources. */
+    state->tProxy.fontLoadSystem=NULL;
     xui_callback_owner_t binding=ownerRef(owner);xui_proxy proxy=NULL;
     assert(xuiProxyCreateOwned(&state->tProxy,&binding,&proxy)==XUI_OK);return proxy;
 }
