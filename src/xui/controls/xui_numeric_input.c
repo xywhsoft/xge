@@ -293,7 +293,6 @@ static xui_font __xuiNumericInputStyleFont(xui_widget pWidget, xui_font pBaseFon
 static void __xuiNumericInputResolve(xui_widget pWidget, const xui_numeric_input_data_t* pData, xui_numeric_input_data_t* pResolved)
 {
 	*pResolved = *pData;
-	pResolved->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.text.color", &pResolved->iTextColor);
 	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.text.disabled_color", &pResolved->iDisabledTextColor);
 	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.placeholder.color", &pResolved->iPlaceholderColor);
@@ -319,6 +318,7 @@ static void __xuiNumericInputResolve(xui_widget pWidget, const xui_numeric_input
 	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.spinner.icon_disabled_color", &pResolved->iSpinnerDisabledIconColor);
 	(void)__xuiNumericInputStyleFloat(pWidget, "numeric_input.border.width", &pResolved->fBorderWidth);
 	(void)__xuiNumericInputStyleFloat(pWidget, "numeric_input.spinner.width", &pResolved->fSpinnerWidth);
+	/* Keep a null override so the editor and its menu inherit the Context font. */
 	pResolved->pFont = __xuiNumericInputStyleFont(pWidget, pResolved->pFont);
 	if ( pResolved->fBorderWidth < 0.0f ) pResolved->fBorderWidth = 0.0f;
 	if ( pResolved->fSpinnerWidth < 0.0f ) pResolved->fSpinnerWidth = 0.0f;
@@ -355,15 +355,18 @@ static int __xuiNumericInputDrawLine(xui_proxy pProxy, xui_draw_context pDraw, f
 
 static int __xuiNumericInputDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int iUp, uint32_t iColor)
 {
-	xui_vec2_t tA;
-	xui_vec2_t tB;
-	xui_vec2_t tC;
 	float fCX;
 	float fCY;
 	float fW;
 	float fH;
+	int iLeft;
+	int iRight;
+	int iTop;
+	int iBottom;
+	int iCenter;
 
-	if ( (__xuiNumericInputAlpha(iColor) == 0) || (pProxy->drawTriangleFill == NULL) ) {
+	if ( (__xuiNumericInputAlpha(iColor) == 0) || (pProxy->drawTriangleFill == NULL) ||
+	     (tRect.fW < 3) || (tRect.fH < 2) ) {
 		return XUI_OK;
 	}
 	fCX = tRect.fX + tRect.fW * 0.5f;
@@ -372,16 +375,18 @@ static int __xuiNumericInputDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, 
 	fH = __xuiNumericInputMinFloat(tRect.fH * 0.28f, 4.0f);
 	if ( fW < 3.0f ) fW = 3.0f;
 	if ( fH < 2.0f ) fH = 2.0f;
-	if ( iUp ) {
-		tA = (xui_vec2_t){xuiInternalSnapPixel(fCX), xuiInternalSnapPixel(fCY - fH * 0.55f)};
-		tB = (xui_vec2_t){xuiInternalSnapPixel(fCX - fW), xuiInternalSnapPixel(fCY + fH * 0.55f)};
-		tC = (xui_vec2_t){xuiInternalSnapPixel(fCX + fW), xuiInternalSnapPixel(fCY + fH * 0.55f)};
-	} else {
-		tA = (xui_vec2_t){xuiInternalSnapPixel(fCX - fW), xuiInternalSnapPixel(fCY - fH * 0.55f)};
-		tB = (xui_vec2_t){xuiInternalSnapPixel(fCX + fW), xuiInternalSnapPixel(fCY - fH * 0.55f)};
-		tC = (xui_vec2_t){xuiInternalSnapPixel(fCX), xuiInternalSnapPixel(fCY + fH * 0.55f)};
-	}
-	return pProxy->drawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
+	iCenter = xuiInternalSnapPixel(fCX);
+	iLeft = xuiInternalSnapPixel(fCX - fW);
+	iRight = xuiInternalSnapPixel(fCX + fW);
+	iTop = xuiInternalSnapPixel(fCY - fH * 0.55f);
+	iBottom = xuiInternalSnapPixel(fCY + fH * 0.55f);
+	if ( iLeft < tRect.fX ) iLeft = tRect.fX;
+	if ( iRight >= tRect.fX + tRect.fW ) iRight = tRect.fX + tRect.fW - 1;
+	if ( iTop < tRect.fY ) iTop = tRect.fY;
+	if ( iBottom >= tRect.fY + tRect.fH ) iBottom = tRect.fY + tRect.fH - 1;
+	int iBase = iUp ? iBottom : iTop;
+	return pProxy->drawTriangleFill(pProxy, pDraw, (xui_vec2_t){iLeft, iBase},
+		(xui_vec2_t){iRight, iBase}, (xui_vec2_t){iCenter, iUp ? iTop : iBottom}, iColor);
 }
 
 static int __xuiNumericInputFormatText(xui_widget pWidget, xui_numeric_input_data_t* pData,
@@ -668,34 +673,21 @@ static int __xuiNumericInputCanUserChange(xui_widget pWidget, const xui_numeric_
 	       !pData->bReadonly;
 }
 
-static void __xuiNumericInputUpdateRects(xui_widget pWidget, xui_numeric_input_data_t* pData, const xui_numeric_input_data_t* pResolved, xui_rect_t* pInputRect)
+static int __xuiNumericInputSpinnerWidth(const xui_numeric_input_data_t* pResolved)
 {
-	xui_rect_t tContent;
-	xui_rect_t tInput;
-	float fSpinnerW;
-	float fHalf;
+	return pResolved->bSpinnerVisible ? xuiInternalSnapSize(pResolved->fSpinnerWidth) : 0;
+}
 
-	if ( (pWidget == NULL) || (pData == NULL) || (pResolved == NULL) ) {
-		return;
-	}
-	tContent = xuiWidgetGetContentRect(pWidget);
-	fSpinnerW = (pResolved->bSpinnerVisible != 0) ? pResolved->fSpinnerWidth : 0.0f;
-	if ( fSpinnerW < 0.0f ) fSpinnerW = 0.0f;
-	if ( fSpinnerW > tContent.fW ) fSpinnerW = tContent.fW;
-	pData->tSpinnerRect = (xui_rect_t){tContent.fX + tContent.fW - fSpinnerW, tContent.fY, fSpinnerW, tContent.fH};
-	fHalf = pData->tSpinnerRect.fH * 0.5f;
-	pData->tButtonUpRect = (xui_rect_t){pData->tSpinnerRect.fX, pData->tSpinnerRect.fY, pData->tSpinnerRect.fW, fHalf};
-	pData->tButtonDownRect = (xui_rect_t){pData->tSpinnerRect.fX, pData->tSpinnerRect.fY + fHalf, pData->tSpinnerRect.fW, pData->tSpinnerRect.fH - fHalf};
-	tInput = tContent;
-	tInput.fW -= fSpinnerW;
-	if ( tInput.fW < 0.0f ) tInput.fW = 0.0f;
-	tInput = xuiInternalSnapRect(tInput);
-	pData->tSpinnerRect = xuiInternalSnapRect(pData->tSpinnerRect);
-	pData->tButtonUpRect = xuiInternalSnapRect(pData->tButtonUpRect);
-	pData->tButtonDownRect = xuiInternalSnapRect(pData->tButtonDownRect);
-	if ( pInputRect != NULL ) {
-		*pInputRect = tInput;
-	}
+static void __xuiNumericInputUpdateRects(xui_numeric_input_data_t* pData,
+	const xui_numeric_input_data_t* pResolved, xui_rect_t tContent)
+{
+	int iWidth = __xuiNumericInputSpinnerWidth(pResolved);
+	int iUpHeight = tContent.fH / 2;
+	if ( iWidth > tContent.fW ) iWidth = tContent.fW;
+	int iLeft = tContent.fX + tContent.fW - iWidth;
+	pData->tSpinnerRect = (xui_rect_t){iLeft, tContent.fY, iWidth, tContent.fH};
+	pData->tButtonUpRect = (xui_rect_t){iLeft, tContent.fY, iWidth, iUpHeight};
+	pData->tButtonDownRect = (xui_rect_t){iLeft, tContent.fY + iUpHeight, iWidth, tContent.fH - iUpHeight};
 }
 
 static int __xuiNumericInputButtonAtLocal(xui_numeric_input_data_t* pData, float fLocalX, float fLocalY)
@@ -715,6 +707,7 @@ static int __xuiNumericInputButtonAtLocal(xui_numeric_input_data_t* pData, float
 static int __xuiNumericInputEventButton(xui_widget pWidget, xui_numeric_input_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_numeric_input_data_t tResolved;
+	xui_rect_t tContent;
 	xui_rect_t tWorld;
 	float fLocalX;
 	float fLocalY;
@@ -723,11 +716,12 @@ static int __xuiNumericInputEventButton(xui_widget pWidget, xui_numeric_input_da
 		return XUI_NUMERIC_INPUT_BUTTON_NONE;
 	}
 	__xuiNumericInputResolve(pWidget, pData, &tResolved);
-	__xuiNumericInputUpdateRects(pWidget, pData, &tResolved, NULL);
+	tContent = xuiWidgetGetContentRect(pWidget);
+	__xuiNumericInputUpdateRects(pData, &tResolved, tContent);
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	fLocalX = pEvent->fX - tWorld.fX;
 	fLocalY = pEvent->fY - tWorld.fY;
-	pData->bPointerInside = __xuiNumericInputRectContains(xuiWidgetGetContentRect(pWidget), fLocalX, fLocalY);
+	pData->bPointerInside = __xuiNumericInputRectContains(tContent, fLocalX, fLocalY);
 	return __xuiNumericInputButtonAtLocal(pData, fLocalX, fLocalY);
 }
 
@@ -1162,6 +1156,7 @@ static int __xuiNumericInputContentMeasure(xui_widget pWidget, xui_vec2_t tConst
 	xui_numeric_input_data_t* pData;
 	xui_numeric_input_data_t tResolved;
 	xui_font_metrics_t tMetrics;
+	xui_font pFont;
 	xui_proxy pProxy;
 
 	pData = (xui_numeric_input_data_t*)pUser;
@@ -1172,15 +1167,14 @@ static int __xuiNumericInputContentMeasure(xui_widget pWidget, xui_vec2_t tConst
 	pSize->fX = 128.0f;
 	pSize->fY = 26.0f;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (tResolved.pFont != NULL) &&
-	     (pProxy->fontGetMetrics(pProxy, tResolved.pFont, &tMetrics) == XUI_OK) &&
+	pFont = tResolved.pFont != NULL ? tResolved.pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (pFont != NULL) &&
+	     (pProxy->fontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK) &&
 	     (tMetrics.fLineHeight > 0.0f) ) {
 		pSize->fY = tMetrics.fLineHeight + 8.0f;
 	}
 	if ( pSize->fY < 24.0f ) pSize->fY = 24.0f;
-	if ( tResolved.bSpinnerVisible && pSize->fX < tResolved.fSpinnerWidth + 72.0f ) {
-		pSize->fX = tResolved.fSpinnerWidth + 72.0f;
-	}
+	pSize->fX = __xuiNumericInputMaxFloat(pSize->fX, __xuiNumericInputSpinnerWidth(&tResolved) + 72.0f);
 	pSize->fX = xuiInternalSnapSize(pSize->fX);
 	pSize->fY = xuiInternalSnapSize(pSize->fY);
 	if ( (tConstraint.fX >= 0.0f) &&
@@ -1203,8 +1197,7 @@ static int __xuiNumericInputLayoutPrepare(xui_widget pWidget, void* pUser)
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	__xuiNumericInputResolve(pWidget, pData, &tResolved);
-	tMargin = (xui_thickness_t){0.0f, 0.0f,
-		(tResolved.bSpinnerVisible != 0) ? tResolved.fSpinnerWidth : 0.0f, 0.0f};
+	tMargin = (xui_thickness_t){0, 0, __xuiNumericInputSpinnerWidth(&tResolved), 0};
 	return xuiWidgetSetMargin(pData->pInput, tMargin);
 }
 
@@ -1213,13 +1206,12 @@ static int __xuiNumericInputLayoutComplete(xui_widget pWidget, xui_rect_t tConte
 	xui_numeric_input_data_t* pData;
 	xui_numeric_input_data_t tResolved;
 
-	(void)tContentRect;
 	pData = (xui_numeric_input_data_t*)pUser;
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pInput == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	__xuiNumericInputResolve(pWidget, pData, &tResolved);
-	__xuiNumericInputUpdateRects(pWidget, pData, &tResolved, NULL);
+	__xuiNumericInputUpdateRects(pData, &tResolved, tContentRect);
 	return XUI_OK;
 }
 
@@ -1301,7 +1293,7 @@ static int __xuiNumericInputCacheRender(xui_widget pWidget, xui_draw_context pDr
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	__xuiNumericInputResolve(pWidget, pData, &tResolved);
-	__xuiNumericInputUpdateRects(pWidget, pData, &tResolved, NULL);
+	__xuiNumericInputUpdateRects(pData, &tResolved, xuiWidgetGetContentRect(pWidget));
 	iState = __xuiNumericInputState(pWidget, pData);
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
@@ -1323,15 +1315,19 @@ static int __xuiNumericInputCacheRender(xui_widget pWidget, xui_draw_context pDr
 	}
 	iRet = __xuiNumericInputDrawRectFill(pProxy, pDraw, tRect, iBackground);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( pData->bSpinnerVisible && pData->tSpinnerRect.fW > 0.0f ) {
+	if ( pData->tSpinnerRect.fW > 0 && pData->tSpinnerRect.fH > 0 ) {
 		iRet = __xuiNumericInputDrawSpinnerButton(pWidget, pDraw, pProxy, pData, &tResolved, XUI_NUMERIC_INPUT_BUTTON_UP);
 		if ( iRet != XUI_OK ) return iRet;
 		iRet = __xuiNumericInputDrawSpinnerButton(pWidget, pDraw, pProxy, pData, &tResolved, XUI_NUMERIC_INPUT_BUTTON_DOWN);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiNumericInputDrawLine(pProxy, pDraw, pData->tSpinnerRect.fX, pData->tSpinnerRect.fY + 1.0f, pData->tSpinnerRect.fX, pData->tSpinnerRect.fY + pData->tSpinnerRect.fH - 1.0f, tResolved.iSpinnerBorderColor);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiNumericInputDrawLine(pProxy, pDraw, pData->tButtonDownRect.fX + 1.0f, pData->tButtonDownRect.fY, pData->tButtonDownRect.fX + pData->tButtonDownRect.fW - 1.0f, pData->tButtonDownRect.fY, tResolved.iSpinnerBorderColor);
-		if ( iRet != XUI_OK ) return iRet;
+		if ( pData->tSpinnerRect.fH > 2 ) {
+			iRet = __xuiNumericInputDrawLine(pProxy, pDraw, pData->tSpinnerRect.fX, pData->tSpinnerRect.fY + 1.0f, pData->tSpinnerRect.fX, pData->tSpinnerRect.fY + pData->tSpinnerRect.fH - 1.0f, tResolved.iSpinnerBorderColor);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+		if ( pData->tSpinnerRect.fW > 2 && pData->tButtonUpRect.fH > 0 ) {
+			iRet = __xuiNumericInputDrawLine(pProxy, pDraw, pData->tButtonDownRect.fX + 1.0f, pData->tButtonDownRect.fY, pData->tButtonDownRect.fX + pData->tButtonDownRect.fW - 1.0f, pData->tButtonDownRect.fY, tResolved.iSpinnerBorderColor);
+			if ( iRet != XUI_OK ) return iRet;
+		}
 	}
 	iRet = __xuiNumericInputDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
@@ -1692,9 +1688,11 @@ XUI_API xui_widget_type xuiNumericInputGetType(xui_context pContext)
 	pType->onPreparePaint = __xuiNumericInputPreparePaint;
 	pType->pAccessibleAdapter = &g_xuiNumericInputAccessible;
 	__xuiNumericInputRegisterStyleProperties(pContext, pType);
-	    static const size_t fontOffsets[]={offsetof(xui_numeric_input_data_t,pFont)};
-    pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
-    return pType;
+	static const size_t fontOffsets[] = {offsetof(xui_numeric_input_data_t, pFont)};
+	pType->pFontOffsets = fontOffsets;
+	pType->iFontSlotCount = sizeof(fontOffsets) / sizeof(fontOffsets[0]);
+	pType->iDefaultFontSlot = 1;
+	return pType;
 }
 
 static int __xuiNumericInputCreateWithOwner(xui_context pContext, xui_widget* ppWidget, const xui_numeric_input_desc_t* pDesc,xui_widget pNativeOwner)
@@ -1952,7 +1950,6 @@ XUI_API int xuiNumericInputSetFont(xui_widget pWidget, xui_font pFont)
 	xui_numeric_input_data_t* pData = __xuiNumericInputGetData(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pFont = (pFont != NULL) ? pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	if ( pData->pFont == pFont ) return XUI_OK;
     xui_font_slot_update_t fontUpdate={0};
     int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
@@ -2311,7 +2308,7 @@ XUI_API xui_rect_t xuiNumericInputGetSpinnerRect(xui_widget pWidget)
 	xui_numeric_input_data_t tResolved;
 	if ( pData == NULL ) return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
 	__xuiNumericInputResolve(pWidget, pData, &tResolved);
-	__xuiNumericInputUpdateRects(pWidget, pData, &tResolved, NULL);
+	__xuiNumericInputUpdateRects(pData, &tResolved, xuiWidgetGetContentRect(pWidget));
 	return pData->tSpinnerRect;
 }
 
@@ -2321,7 +2318,7 @@ XUI_API xui_rect_t xuiNumericInputGetButtonRect(xui_widget pWidget, int iButton)
 	xui_numeric_input_data_t tResolved;
 	if ( pData == NULL ) return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
 	__xuiNumericInputResolve(pWidget, pData, &tResolved);
-	__xuiNumericInputUpdateRects(pWidget, pData, &tResolved, NULL);
+	__xuiNumericInputUpdateRects(pData, &tResolved, xuiWidgetGetContentRect(pWidget));
 	if ( iButton == XUI_NUMERIC_INPUT_BUTTON_UP ) return pData->tButtonUpRect;
 	if ( iButton == XUI_NUMERIC_INPUT_BUTTON_DOWN ) return pData->tButtonDownRect;
 	return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
