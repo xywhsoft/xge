@@ -555,6 +555,23 @@ static int __xuiCarouselConfigurePage(xui_widget pPage)
 	return iRet;
 }
 
+static int __xuiCarouselOverlayAccessibleCount(xui_widget pWidget, void* pUser)
+{
+	(void)pWidget;
+	(void)pUser;
+	return 0;
+}
+
+static int __xuiCarouselOverlayAccessibleGet(xui_widget pWidget, int iIndex,
+	xui_accessible_node_t* pNode, void* pUser)
+{
+	(void)pWidget;
+	(void)iIndex;
+	(void)pNode;
+	(void)pUser;
+	return XUI_ERROR_NOT_FOUND;
+}
+
 static int __xuiCarouselConfigureOverlay(xui_widget pOverlay, xui_widget pCarousel)
 {
 	xui_cache_policy_t tPolicy;
@@ -577,6 +594,9 @@ static int __xuiCarouselConfigureOverlay(xui_widget pOverlay, xui_widget pCarous
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetTabStop(pOverlay, 0);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetHitTestVisible(pOverlay, 0);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayer(pOverlay, XUI_LAYER_NORMAL, 10);
+	/* This paints chrome whose indicator semantics already belong to the Carousel. */
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAccessibilityProvider(pOverlay,
+		__xuiCarouselOverlayAccessibleCount, __xuiCarouselOverlayAccessibleGet, NULL, NULL);
 	return iRet;
 }
 
@@ -763,6 +783,7 @@ static int __xuiCarouselSetCurrentInternal(xui_widget pCarousel, xui_carousel_da
 		pData->iHoverArrow = XUI_CAROUSEL_ARROW_NONE;
 	}
 	if ( pData->iChangeCount < INT_MAX ) pData->iChangeCount++;
+	xuiInternalAccessibilityQueue(pCarousel, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	__xuiCarouselQueueSelection(pCarousel);
 	if ( bNotify && (pData->onChange != NULL) ) {
 		__xuiCarouselInvokeOwnedChange(pCarousel,pData,pData->onChange,pData->pChangeUser,iOld,iIndex);

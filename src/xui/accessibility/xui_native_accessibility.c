@@ -159,6 +159,13 @@ UNKNOWN_METHODS(IWindowProvider, window, window)
 UNKNOWN_METHODS(IGridProvider, grid, grid)
 UNKNOWN_METHODS(IGridItemProvider, grid_item, grid_item)
 
+static int widget_exposed(xui_widget widget)
+{
+    /* Clipping does not remove an otherwise visible widget from the fragment tree. */
+    return widget && xuiInternalWidgetIsValid(widget) &&
+        xuiWidgetGetEffectiveVisible(widget) && xuiWidgetIsAttachedToContext(widget);
+}
+
 static HRESULT native_begin(native_node* n, xui_context* context)
 {
     native_bridge* b = n->bridge;
@@ -167,7 +174,7 @@ static HRESULT native_begin(native_node* n, xui_context* context)
     if (GetCurrentThreadId() != b->thread) return RPC_E_WRONG_THREAD;
     if (xuiInternalContextDestroyPending(b->context) || b->context->bDestroying)
         return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
-    if (!n->host && (!n->widget || !xuiInternalWidgetIsValid(n->widget))) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+    if (!n->host && !widget_exposed(n->widget)) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     *context = b->context; xuiInternalOperationEnter(*context); return S_OK;
 }
 static HRESULT native_end(xui_context context, HRESULT result)
@@ -266,7 +273,7 @@ static native_node* focused_node(native_bridge* b, xui_context context)
     native_node* result;
     uint64_t focused_id = 0;
     int i, count;
-    if (!widget) return NULL;
+    if (!widget_exposed(widget)) return NULL;
     result = widget_root(b, widget);
     if (xuiInternalAccessibilityGetFocusedNode(widget, &focused_id) == XUI_OK && focused_id != 0) {
         native_node* candidate = provider(b, widget, focused_id, 0);
@@ -444,25 +451,29 @@ static HRESULT STDMETHODCALLTYPE host_provider(IRawElementProviderSimple* p, IRa
     hr = n->host ? uia_host(n->bridge->window, out) : S_OK;
     return native_end(context, hr);
 }
-static xui_widget visible_overlay(xui_widget widget, int forward)
+static native_node* widget_edge(native_bridge* bridge, xui_widget widget, int forward)
 {
-    while (widget && !xuiWidgetGetEffectiveVisible(widget))
-        widget = forward ? xuiWidgetGetNextSibling(widget) : xuiWidgetGetPrevSibling(widget);
-    return widget;
+    for (; widget; widget = forward ? xuiWidgetGetNextSibling(widget) : xuiWidgetGetPrevSibling(widget)) {
+        if (widget_exposed(widget)) {
+            native_node* node = widget_root(bridge, widget);
+            if (node) return node;
+        }
+    }
+    return NULL;
 }
 
-static xui_widget widget_sibling(xui_context context, xui_widget widget, int forward)
+static native_node* widget_sibling(native_bridge* bridge, xui_context context, xui_widget widget, int forward)
 {
     xui_widget root = xuiGetRootWidget(context);
     xui_widget overlay = context->pOverlayRoot;
-    xui_widget sibling;
+    native_node* sibling;
     /* The render-only overlay container is not a node in the native tree. */
     if (widget == root)
-        return forward ? visible_overlay(xuiWidgetGetFirstChild(overlay), 1) : NULL;
-    sibling = forward ? xuiWidgetGetNextSibling(widget) : xuiWidgetGetPrevSibling(widget);
-    if (!overlay || xuiWidgetGetParent(widget) != overlay) return sibling;
-    sibling = visible_overlay(sibling, forward);
-    return !sibling && !forward ? root : sibling;
+        return forward ? widget_edge(bridge, xuiWidgetGetFirstChild(overlay), 1) : NULL;
+    sibling = widget_edge(bridge, forward ? xuiWidgetGetNextSibling(widget) : xuiWidgetGetPrevSibling(widget), forward);
+    if (!sibling && !forward && overlay && xuiWidgetGetParent(widget) == overlay && widget_exposed(root))
+        sibling = widget_root(bridge, root);
+    return sibling;
 }
 
 static native_node* parent_node(native_node* n, const xui_accessible_node_t* a, xui_context context)
@@ -474,49 +485,82 @@ static native_node* parent_node(native_node* n, const xui_accessible_node_t* a, 
     }
     return a->iParentId ? provider(n->bridge, n->widget, a->iParentId, 0) : root;
 }
+
+static HRESULT semantic_edge(native_node* parent, int forward, native_node** out)
+{
+    int count = xuiWidgetGetAccessibleNodeCount(parent->widget);
+    for (int i = forward ? 1 : count - 1; i > 0 && i < count; i += forward ? 1 : -1) {
+        xui_accessible_node_t child = {.iSize = sizeof(child)};
+        if (xuiWidgetGetAccessibleNode(parent->widget, i, &child) != XUI_OK)
+            return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+        if (child.iParentId == parent->id) {
+            *out = provider(parent->bridge, parent->widget, child.iId, 0);
+            return *out ? S_OK : E_OUTOFMEMORY;
+        }
+    }
+    return S_OK;
+}
+
 static HRESULT STDMETHODCALLTYPE navigate(IRawElementProviderFragment* p, enum NavigateDirection direction, IRawElementProviderFragment** out)
 {
     native_node* n = NODE(IRawElementProviderFragment, fragment, p), *result = NULL;
-    xui_context context; xui_accessible_node_t a, child; HRESULT hr; int i, count;
+    xui_context context; xui_accessible_node_t a; HRESULT hr;
     if (!out) return E_POINTER;
     *out = NULL;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
     hr = read_node(n, &a);
-    if (SUCCEEDED(hr) && n->host) {
-        xui_widget edge = xuiGetRootWidget(context);
+    if (FAILED(hr)) return native_end(context, hr);
+    if (n->host) {
+        xui_widget root = xuiGetRootWidget(context);
         if (direction == NavigateDirection_FirstChild) {
-            if (!edge) edge = visible_overlay(xuiWidgetGetFirstChild(context->pOverlayRoot), 1);
-            result = widget_root(n->bridge, edge);
+            if (widget_exposed(root)) result = widget_root(n->bridge, root);
+            if (!result) result = widget_edge(n->bridge, xuiWidgetGetFirstChild(context->pOverlayRoot), 1);
         } else if (direction == NavigateDirection_LastChild) {
-            xui_widget last = visible_overlay(xuiWidgetGetLastChild(context->pOverlayRoot), 0);
-            result = widget_root(n->bridge, last ? last : edge);
+            result = widget_edge(n->bridge, xuiWidgetGetLastChild(context->pOverlayRoot), 0);
+            if (!result && widget_exposed(root)) result = widget_root(n->bridge, root);
         }
-    } else if (SUCCEEDED(hr) && direction == NavigateDirection_Parent) result = parent_node(n, &a, context);
-    else if (SUCCEEDED(hr)) {
-        uint64_t previous = 0, candidate = 0; int found = 0;
-        int children = direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild;
-        count = xuiWidgetGetAccessibleNodeCount(n->widget);
-        for (i = 1; i < count; i++) {
-            child.iSize = sizeof(child);
-            if (xuiWidgetGetAccessibleNode(n->widget, i, &child) != XUI_OK) { hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE; break; }
-            if (children && child.iParentId == n->id) {
-                candidate = child.iId; if (direction == NavigateDirection_FirstChild) break;
-            } else if (!children && child.iParentId == a.iParentId) {
+    } else if (direction == NavigateDirection_Parent) {
+        result = parent_node(n, &a, context);
+    } else {
+        native_node* root = widget_root(n->bridge, n->widget);
+        /* Virtual children and exposed widget children form one ordered sibling list. */
+        if (direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild) {
+            int forward = direction == NavigateDirection_FirstChild;
+            if (!forward && root == n)
+                result = widget_edge(n->bridge, xuiWidgetGetLastChild(n->widget), 0);
+            if (!result) hr = semantic_edge(n, forward, &result);
+            if (SUCCEEDED(hr) && !result && forward && root == n)
+                result = widget_edge(n->bridge, xuiWidgetGetFirstChild(n->widget), 1);
+        } else if (root == n) {
+            int forward = direction == NavigateDirection_NextSibling;
+            result = widget_sibling(n->bridge, context, n->widget, forward);
+            if (!result && !forward) {
+                native_node* parent = parent_node(n, &a, context);
+                if (parent && !parent->host) hr = semantic_edge(parent, 0, &result);
+            }
+        } else {
+            uint64_t previous = 0, candidate = 0;
+            int found = 0, forward = direction == NavigateDirection_NextSibling;
+            int count = xuiWidgetGetAccessibleNodeCount(n->widget);
+            for (int i = 1; i < count; i++) {
+                xui_accessible_node_t child = {.iSize = sizeof(child)};
+                if (xuiWidgetGetAccessibleNode(n->widget, i, &child) != XUI_OK) {
+                    hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+                    break;
+                }
+                if (child.iParentId != a.iParentId) continue;
                 if (child.iId == n->id) {
+                    if (!forward) { candidate = previous; break; }
                     found = 1;
-                    if (direction == NavigateDirection_PreviousSibling) { candidate = previous; break; }
-                } else if (found && direction == NavigateDirection_NextSibling) { candidate = child.iId; break; }
+                } else if (found) { candidate = child.iId; break; }
                 previous = child.iId;
             }
+            if (SUCCEEDED(hr) && candidate) {
+                result = provider(n->bridge, n->widget, candidate, 0);
+                if (!result) hr = E_OUTOFMEMORY;
+            } else if (SUCCEEDED(hr) && found && forward && root && a.iParentId == root->id)
+                result = widget_edge(n->bridge, xuiWidgetGetFirstChild(n->widget), 1);
         }
-        if (candidate) result = provider(n->bridge, n->widget, candidate, 0);
-        /* Widget children follow the semantic children of the widget root. */
-        if (!candidate && children && widget_root(n->bridge, n->widget) == n)
-            result = widget_root(n->bridge, direction == NavigateDirection_FirstChild ?
-                xuiWidgetGetFirstChild(n->widget) : xuiWidgetGetLastChild(n->widget));
-        if (!children && widget_root(n->bridge, n->widget) == n)
-            result = widget_root(n->bridge, widget_sibling(context, n->widget,
-                direction == NavigateDirection_NextSibling));
     }
     if (SUCCEEDED(hr)) hr = fragment_out(result, out);
     return native_end(context, hr);
