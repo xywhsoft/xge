@@ -14,6 +14,9 @@
 #define XUI_ICON_PICKER_DEFAULT_GAP		4.0f
 #define XUI_ICON_PICKER_DEFAULT_ICON_PAD		7.0f
 #define XUI_ICON_PICKER_POPUP_PADDING		4.0f
+#define XUI_ICON_PICKER_A11Y_ITEMS_CHANGED	1u
+#define XUI_ICON_PICKER_A11Y_FOCUS_CHANGED	2u
+#define XUI_ICON_PICKER_A11Y_SELECTION_CHANGED	4u
 
 typedef struct xui_icon_picker_data_t {
 	xui_widget pPopup;
@@ -27,6 +30,8 @@ typedef struct xui_icon_picker_data_t {
 	uint32_t iCategoryGeneration;
 	int bCategoryLayoutDirty;
 	int bCategoryFocusDirty;
+	unsigned iCategoryAccessibilityChanges;
+	uint32_t iAccessibleSession;
 	xui_icon_id iSelectedId;
 	uint64_t iSelectionRevision;
 	int iSelectedIndex;
@@ -95,6 +100,11 @@ static int __xuiIconPickerSyncCategory(xui_widget pWidget, xui_icon_picker_data_
 static int __xuiIconPickerInvalidate(xui_widget pWidget, xui_icon_picker_data_t* pData);
 static int __xuiIconPickerEnsureItemVisible(xui_widget pWidget, xui_icon_picker_data_t* pData, int iIndex);
 static void __xuiIconPickerDestroy(xui_widget pWidget, void* pTypeData, void* pUser);
+static int __xuiIconPickerGridAccessibleCount(xui_widget pViewport, void* pUser);
+static int __xuiIconPickerGridAccessibleGet(xui_widget pViewport, int iIndex, xui_accessible_node_t* pNode, void* pUser);
+static int __xuiIconPickerGridAccessibleAction(xui_widget pViewport, uint64_t iId, int iAction,
+	const void* pPayload, void* pUser);
+static int __xuiIconPickerGridAccessibleFocus(xui_widget pViewport, uint64_t* pId, void* pUser);
 
 static int __xuiIconPickerAlive(xui_context pContext, xui_widget pWidget,
 	const xui_icon_picker_data_t* pExpected)
@@ -389,11 +399,17 @@ static int __xuiIconPickerSetPlaceholderData(xui_icon_picker_data_t* pData, cons
 	return XUI_OK;
 }
 
+static void __xuiIconPickerAdvanceAccessibleSession(xui_icon_picker_data_t* pData)
+{
+	if ( ++pData->iAccessibleSession == 0 ) ++pData->iAccessibleSession;
+}
+
 static void __xuiIconPickerTakeCategory(xui_icon_picker_data_t* pData, xui_icon_category pCategory)
 {
 	xui_icon_category pOldCategory = pData->pCategory;
 	pData->pCategory = pCategory;
 	pData->iCategoryGeneration = 0u;
+	__xuiIconPickerAdvanceAccessibleSession(pData);
 	++pData->iSelectionRevision;
 	if ( pOldCategory != NULL ) (void)xuiIconCategoryRelease(pOldCategory);
 }
@@ -500,6 +516,23 @@ static int __xuiIconPickerCancelPress(xui_widget pWidget, xui_icon_picker_data_t
 	return xuiInternalPointerOwnerCancel(pContext, pData->pViewport, &pData->tPointerOwner);
 }
 
+static void __xuiIconPickerQueueCategoryAccessibility(xui_icon_picker_data_t* pData)
+{
+	xui_widget pViewport = pData->pViewport;
+	unsigned iChanges = pData->iCategoryAccessibilityChanges;
+	/* A passive query can discover a category change. Publish the viewport's
+	 * events on the next control update, outside its guarded query. */
+	if ( !iChanges || pViewport == NULL || pViewport->bAccessibleQueryActive ) return;
+	pData->iCategoryAccessibilityChanges = 0;
+	if ( !xuiPopupIsOpen(pData->pPopup) ) return;
+	if ( iChanges & XUI_ICON_PICKER_A11Y_ITEMS_CHANGED )
+		xuiInternalAccessibilityQueue(pViewport, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+	if ( (iChanges & XUI_ICON_PICKER_A11Y_FOCUS_CHANGED) && xuiGetFocusWidget(xuiWidgetGetContext(pViewport)) == pViewport )
+		xuiInternalAccessibilityQueue(pViewport, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	if ( iChanges & XUI_ICON_PICKER_A11Y_SELECTION_CHANGED )
+		xuiInternalAccessibilityQueue(pViewport, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+}
+
 static int __xuiIconPickerSyncCategory(xui_widget pWidget, xui_icon_picker_data_t* pData)
 {
 	xui_context pContext;
@@ -517,7 +550,10 @@ static int __xuiIconPickerSyncCategory(xui_widget pWidget, xui_icon_picker_data_
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	iGeneration = (pData->pCategory != NULL) ? xuiIconCategoryGetGeneration(pData->pCategory) : 0u;
 	iCount = (pData->pCategory != NULL) ? xuiIconCategoryGetIconCount(pData->pCategory) : 0;
-	if ( iGeneration == pData->iCategoryGeneration && iCount == pData->iIconCount ) return XUI_OK;
+	if ( iGeneration == pData->iCategoryGeneration && iCount == pData->iIconCount ) {
+		__xuiIconPickerQueueCategoryAccessibility(pData);
+		return XUI_OK;
+	}
 	pContext = xuiWidgetGetContext(pWidget);
 	iOldFocusIndex = pData->iFocusIndex;
 	iOldFocusId = (iOldFocusIndex >= 0 && iOldFocusIndex < pData->iIconCount) ?
@@ -559,6 +595,11 @@ static int __xuiIconPickerSyncCategory(xui_widget pWidget, xui_icon_picker_data_
 	}
 	if ( pData->iFocusIndex >= 0 && (pData->iFocusIndex != iOldFocusIndex ||
 	     pData->arrIds[pData->iFocusIndex] != iOldFocusId) ) pData->bCategoryFocusDirty = 1;
+	pData->iCategoryAccessibilityChanges |= XUI_ICON_PICKER_A11Y_ITEMS_CHANGED;
+	if ( iOldFocusId != (pData->iFocusIndex >= 0 ? pData->arrIds[pData->iFocusIndex] : XUI_ICON_ID_INVALID) )
+		pData->iCategoryAccessibilityChanges |= XUI_ICON_PICKER_A11Y_FOCUS_CHANGED;
+	if ( iOldSelectedId != pData->iSelectedId )
+		pData->iCategoryAccessibilityChanges |= XUI_ICON_PICKER_A11Y_SELECTION_CHANGED;
 	pData->iHoverIndex = -1;
 	if ( bHadHover ) {
 		xuiInternalTooltipCancel(pContext);
@@ -570,6 +611,7 @@ static int __xuiIconPickerSyncCategory(xui_widget pWidget, xui_icon_picker_data_
 		if ( iRet == XUI_OK ) iRet = iInvalidateRet;
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	__xuiIconPickerQueueCategoryAccessibility(pData);
 	if ( iOldSelectedId != pData->iSelectedId ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
@@ -1169,6 +1211,7 @@ static int __xuiIconPickerEnsureItemVisible(xui_widget pWidget, xui_icon_picker_
 	iRet = xuiScrollFrameGetOffset(pData->pFrame, &fNewX, &fNewY);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( fOldX != fNewX || fOldY != fNewY ) {
+		xuiInternalAccessibilityQueue(pData->pViewport, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 		xuiInternalTooltipCancel(pContext);
 		if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
 		return __xuiIconPickerSetHover(pWidget, pData, -1);
@@ -1198,7 +1241,10 @@ static int __xuiIconPickerSetFocusIndex(xui_widget pWidget, xui_icon_picker_data
 			return iRet;
 		}
 	}
-	return __xuiIconPickerInvalidate(pWidget, pData);
+	iRet = __xuiIconPickerInvalidate(pWidget, pData);
+	if ( iRet == XUI_OK && xuiGetFocusWidget(pContext) == pData->pViewport )
+		xuiInternalAccessibilityQueue(pData->pViewport, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	return iRet;
 }
 
 static void __xuiIconPickerNotify(xui_widget pWidget, xui_icon_picker_data_t* pData, xui_icon_id iOldId, xui_icon_id iNewId)
@@ -1261,6 +1307,11 @@ static int __xuiIconPickerSetSelectedInternal(xui_widget pWidget, xui_icon_picke
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	if ( bOpen && xuiIconPickerIsOpen(pWidget) ) {
+		xuiInternalAccessibilityQueue(pData->pViewport, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+		if ( iOldFocusIndex != pData->iFocusIndex && xuiGetFocusWidget(pContext) == pData->pViewport )
+			xuiInternalAccessibilityQueue(pData->pViewport, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	}
 	if ( bNotify ) __xuiIconPickerNotify(pWidget, pData, iOldId, iId);
 	return XUI_OK;
 }
@@ -1305,6 +1356,7 @@ static void __xuiIconPickerFrameChanged(xui_widget pFrame, float fOffsetX, float
 	pWidget = (xui_widget)pUser;
 	pData = __xuiIconPickerGetData(pWidget);
 	if ( pData == NULL ) return;
+	xuiInternalAccessibilityQueue(pData->pViewport, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	xuiInternalTooltipCancel(xuiWidgetGetContext(pWidget));
 	(void)__xuiIconPickerSetHover(pWidget, pData, -1);
 }
@@ -1555,16 +1607,18 @@ static void __xuiIconPickerPopupChanged(xui_widget pPopup, int bOpen, void* pUse
 	xui_widget pWidget;
 	xui_icon_picker_data_t* pData;
 
-	(void)pPopup;
 	pWidget = (xui_widget)pUser;
 	pData = __xuiIconPickerGetData(pWidget);
-	if ( pData == NULL ) return;
-	if ( !bOpen ) {
+	if ( pData == NULL || pData->pPopup != pPopup ) return;
+	if ( bOpen ) {
+		__xuiIconPickerAdvanceAccessibleSession(pData);
+	} else {
 		(void)__xuiIconPickerCancelPress(pWidget, pData);
 		pData->iHoverIndex = -1;
 		pData->iFocusIndex = pData->iSelectedIndex;
 		pData->bCategoryFocusDirty = 0;
 	}
+	xuiInternalAccessibilityQueue(pData->pViewport, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	(void)__xuiIconPickerSyncState(pWidget, pData);
 }
 
@@ -1806,6 +1860,9 @@ static int __xuiIconPickerInitViewport(xui_widget pWidget, xui_icon_picker_data_
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pData->pViewport, XUI_EVENT_FOCUS, __xuiIconPickerViewportEvent, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pData->pViewport, XUI_EVENT_BLUR, __xuiIconPickerViewportEvent, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetTooltipResolver(pData->pViewport, __xuiIconPickerTooltipResolve, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAccessibilityProvider(pData->pViewport, __xuiIconPickerGridAccessibleCount,
+		__xuiIconPickerGridAccessibleGet, __xuiIconPickerGridAccessibleAction, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiInternalAccessibilitySetFocusResolver(pData->pViewport, __xuiIconPickerGridAccessibleFocus);
 	return iRet;
 }
 
@@ -2145,6 +2202,140 @@ static xui_icon_picker_data_t* __xuiIconPickerGetData(xui_widget pWidget)
 	pType = xuiWidgetFindType(pContext, "iconpicker");
 	if ( pType == NULL || !xuiWidgetIsType(pWidget, pType) ) return NULL;
 	return (xui_icon_picker_data_t*)xuiWidgetGetTypeData(pWidget);
+}
+
+static xui_icon_picker_data_t* __xuiIconPickerAccessibleGrid(xui_widget pViewport, xui_widget pWidget)
+{
+	xui_icon_picker_data_t* pData = __xuiIconPickerGetData(pWidget);
+	return pData != NULL && pData->pViewport == pViewport && xuiPopupIsOpen(pData->pPopup) ? pData : NULL;
+}
+
+static uint64_t __xuiIconPickerAccessibleItemId(const xui_icon_picker_data_t* pData, int iIndex)
+{
+	/* An icon slot is stable within a category; a new popup session must not
+	 * revive held providers, even if the new source also uses that slot. */
+	return ((uint64_t)pData->iAccessibleSession << 32) | pData->arrIds[iIndex];
+}
+
+static int __xuiIconPickerAccessibleSync(xui_widget pViewport, xui_widget pWidget, xui_icon_picker_data_t* pData)
+{
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	int iRet = __xuiIconPickerSyncCategory(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
+	return __xuiIconPickerAlive(pContext, pWidget, pData) &&
+		__xuiIconPickerAccessibleGrid(pViewport, pWidget) == pData ? XUI_OK : XUI_ERROR_NOT_FOUND;
+}
+
+static int __xuiIconPickerGridAccessibleCount(xui_widget pViewport, void* pUser)
+{
+	xui_widget pWidget = (xui_widget)pUser;
+	xui_icon_picker_data_t* pData = __xuiIconPickerAccessibleGrid(pViewport, pWidget);
+	int iRet;
+
+	if ( pData == NULL ) return 1;
+	iRet = __xuiIconPickerAccessibleSync(pViewport, pWidget, pData);
+	return iRet == XUI_OK ? pData->iIconCount + 1 : iRet;
+}
+
+static int __xuiIconPickerGridAccessibleGet(xui_widget pViewport, int iIndex, xui_accessible_node_t* pNode, void* pUser)
+{
+	xui_widget pWidget = (xui_widget)pUser;
+	xui_icon_picker_data_t* pData;
+	xui_rect_t tViewport;
+	xui_rect_t tCell;
+	xui_icon pIcon;
+	float fOffsetX, fOffsetY;
+	int iRet;
+
+	if ( iIndex == 0 ) {
+		pNode->iId = 1;
+		pNode->iRole = XUI_ACCESSIBLE_ROLE_LIST;
+		pNode->sName = "Icons";
+		pNode->tBounds = xuiWidgetGetWorldRect(pViewport);
+		return XUI_OK;
+	}
+	pData = __xuiIconPickerAccessibleGrid(pViewport, pWidget);
+	if ( pData == NULL ) return XUI_ERROR_NOT_FOUND;
+	iRet = __xuiIconPickerAccessibleSync(pViewport, pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( --iIndex < 0 || iIndex >= pData->iIconCount ) return XUI_ERROR_NOT_FOUND;
+	pIcon = xuiIconFindById(pData->pCategory, pData->arrIds[iIndex]);
+	if ( pIcon == NULL ) return XUI_ERROR_NOT_FOUND;
+
+	iRet = xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY);
+	if ( iRet != XUI_OK ) return iRet;
+	tViewport = xuiWidgetGetWorldRect(pViewport);
+	tCell = __xuiIconPickerItemViewportRect(pData, iIndex, (int)fOffsetX, (int)fOffsetY);
+	tCell.fX += tViewport.fX;
+	tCell.fY += tViewport.fY;
+	pNode->tBounds = xuiInternalRectIntersect(tCell, tViewport);
+	if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
+	pNode->iId = __xuiIconPickerAccessibleItemId(pData, iIndex);
+	pNode->iParentId = 1;
+	pNode->iRole = XUI_ACCESSIBLE_ROLE_LIST_ITEM;
+	pNode->sName = xuiIconGetDisplayName(pIcon);
+	if ( pNode->sName == NULL || pNode->sName[0] == '\0' ) pNode->sName = xuiIconGetName(pIcon);
+	pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
+	if ( iIndex == pData->iSelectedIndex ) pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
+	if ( iIndex == pData->iFocusIndex && xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pViewport )
+		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
+	pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
+		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE) |
+		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION) |
+		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW);
+	return XUI_OK;
+}
+
+static int __xuiIconPickerGridAccessibleFocus(xui_widget pViewport, uint64_t* pId, void* pUser)
+{
+	xui_widget pWidget = (xui_widget)pUser;
+	xui_icon_picker_data_t* pData = __xuiIconPickerAccessibleGrid(pViewport, pWidget);
+
+	*pId = 1;
+	if ( pData != NULL && __xuiIconPickerAccessibleSync(pViewport, pWidget, pData) == XUI_OK &&
+	     pData->iFocusIndex >= 0 && pData->iFocusIndex < pData->iIconCount )
+		*pId = __xuiIconPickerAccessibleItemId(pData, pData->iFocusIndex);
+	return XUI_OK;
+}
+
+static int __xuiIconPickerGridAccessibleAction(xui_widget pViewport, uint64_t iId, int iAction,
+	const void* pPayload, void* pUser)
+{
+	xui_widget pWidget = (xui_widget)pUser;
+	xui_icon_picker_data_t* pData = __xuiIconPickerAccessibleGrid(pViewport, pWidget);
+	xui_context pContext;
+	int iIndex, iRet;
+
+	(void)pPayload;
+	if ( pData == NULL ) return XUI_ERROR_NOT_FOUND;
+	pContext = xuiWidgetGetContext(pWidget);
+	if ( iId <= 1 ) return iAction == XUI_ACCESSIBLE_ACTION_FOCUS ?
+		xuiSetFocusWidget(pContext, pViewport) : XUI_ERROR_UNSUPPORTED;
+	if ( iId >> 32 != pData->iAccessibleSession ) return XUI_ERROR_NOT_FOUND;
+	iRet = __xuiIconPickerSyncItems(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) || __xuiIconPickerAccessibleGrid(pViewport, pWidget) != pData ||
+	     iId >> 32 != pData->iAccessibleSession ) return XUI_ERROR_NOT_FOUND;
+	iIndex = __xuiIconPickerFindIndex(pData, (xui_icon_id)iId);
+	if ( iIndex < 0 || xuiIconFindById(pData->pCategory, (xui_icon_id)iId) == NULL ) return XUI_ERROR_NOT_FOUND;
+	switch ( iAction ) {
+	case XUI_ACCESSIBLE_ACTION_FOCUS:
+		iRet = iIndex == pData->iFocusIndex ? __xuiIconPickerEnsureItemVisible(pWidget, pData, iIndex) :
+			__xuiIconPickerSetFocusIndex(pWidget, pData, iIndex);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiIconPickerAlive(pContext, pWidget, pData) || __xuiIconPickerAccessibleGrid(pViewport, pWidget) != pData ||
+		     iId >> 32 != pData->iAccessibleSession || xuiIconFindById(pData->pCategory, (xui_icon_id)iId) == NULL )
+			return XUI_ERROR_NOT_FOUND;
+		return xuiSetFocusWidget(pContext, pViewport);
+	case XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW:
+		return __xuiIconPickerEnsureItemVisible(pWidget, pData, iIndex);
+	case XUI_ACCESSIBLE_ACTION_SET_SELECTION:
+		return __xuiIconPickerSetSelectedInternal(pWidget, pData, (xui_icon_id)iId, 1);
+	case XUI_ACCESSIBLE_ACTION_ACTIVATE:
+		return __xuiIconPickerCommitIndex(pWidget, pData, iIndex);
+	default:
+		return XUI_ERROR_UNSUPPORTED;
+	}
 }
 
 static int __xuiIconPickerAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)
