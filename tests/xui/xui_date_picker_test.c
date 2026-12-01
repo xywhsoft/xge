@@ -598,6 +598,156 @@ cleanup:
 	return iFailed;
 }
 
+static int __xuiDatePickerFindAccessible(xui_widget pPanel, const char* sName,
+	xui_accessible_node_t* pNode)
+{
+	int iCount = xuiWidgetGetAccessibleNodeCount(pPanel);
+	int i;
+
+	for ( i = 1; i < iCount; i++ ) {
+		*pNode = (xui_accessible_node_t){.iSize = sizeof(*pNode)};
+		if ( xuiWidgetGetAccessibleNode(pPanel, i, pNode) == XUI_OK && pNode->sName != NULL &&
+		     strcmp(pNode->sName, sName) == 0 ) return 1;
+	}
+	return 0;
+}
+
+static int __xuiDatePickerTestCalendarItems(xui_context pContext, xui_widget pRoot)
+{
+	xui_date_picker_desc_t tDesc = {.iSize = sizeof(tDesc), .iMode = XUI_DATE_PICKER_MODE_DATETIME,
+		.bHasValue = 1, .bHasMin = 1, .bHasMax = 1};
+	xui_widget pPicker = NULL;
+	xui_widget pPanel;
+	xui_accessible_node_t tNode;
+	xui_rect_t tMonth;
+	xui_rect_t tOption;
+	xui_rect_t tWorld;
+	uint64_t iNodeId = 0;
+	int iFailed = 0;
+	int iBefore;
+	int iDay;
+
+	tDesc.tValue = __xuiDatePickerTestDateTime(2026, 5, 20, 9, 0, 0);
+	tDesc.tMin = __xuiDatePickerTestDateTime(2026, 5, 12, 12, 15, 20);
+	tDesc.tMax = __xuiDatePickerTestDateTime(2026, 6, 26, 16, 30, 40);
+	XUI_TEST_CHECK(xuiDatePickerCreate(pContext, &pPicker, &tDesc) == XUI_OK &&
+		xuiWidgetSetRect(pPicker, (xui_rect_t){16, 16, 200, 30}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pPicker) == XUI_OK && xuiDatePickerOpen(pPicker) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "open bounded datetime calendar");
+	pPanel = xuiDatePickerGetPanelWidget(pPicker);
+	iBefore = xuiDatePickerGetChangingCount(pPicker);
+	iDay = __xuiDatePickerFindDay(pPicker, 0, tDesc.tMin - XRT_TIME_DAY);
+	XUI_TEST_CHECK(iDay >= 0 && __xuiDatePickerClickPanelRect(pContext, pPanel,
+		xuiDatePickerGetDayRect(pPicker, 0, iDay)) == XUI_OK, "click day outside minimum");
+	XUI_TEST_EXPECT(xuiDatePickerGetChangingCount(pPicker) == iBefore, "out-of-bounds day cannot change draft");
+	iDay = __xuiDatePickerFindDay(pPicker, 0, tDesc.tMin);
+	XUI_TEST_CHECK(iDay >= 0 && __xuiDatePickerClickPanelRect(pContext, pPanel,
+		xuiDatePickerGetDayRect(pPicker, 0, iDay)) == XUI_OK, "click the day containing a midday minimum");
+	XUI_TEST_EXPECT(xuiDatePickerGetChangingCount(pPicker) == iBefore + 1 &&
+		xuiDatePickerGetValue(pPicker) == tDesc.tValue && xuiDatePickerIsOpen(pPicker),
+		"partial minimum day changes only the draft");
+	XUI_TEST_EXPECT(__xuiDatePickerFindAccessible(pPanel, "2026-05-12", &tNode) &&
+		tNode.iRole == XUI_ACCESSIBLE_ROLE_CELL && tNode.tBounds.fW > 0 &&
+		(tNode.iState & (XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED)) ==
+		(XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED), "active calendar day has a named focused cell");
+	XUI_TEST_EXPECT(__xuiDatePickerFindAccessible(pPanel, "2026-05-11", &tNode) &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_DISABLED) &&
+		!(tNode.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE)),
+		"out-of-bounds day is exposed but cannot be activated");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK,
+		"confirm partial minimum day");
+	XUI_TEST_EXPECT(xuiDatePickerGetValue(pPicker) == tDesc.tMin + 40 * XRT_TIME_SECOND &&
+		xuiDatePickerGetCommitCount(pPicker) == 1, "confirmation clamps time on the selected boundary day");
+
+	XUI_TEST_CHECK(xuiDatePickerSetValue(pPicker, tDesc.tValue) == XUI_OK &&
+		xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK, "reopen in May");
+	__xuiDatePickerHeaderFieldRects(pPicker, 0, NULL, &tMonth);
+	iBefore = xuiDatePickerGetChangingCount(pPicker);
+	XUI_TEST_CHECK(__xuiDatePickerClickPanelRect(pContext, pPanel, tMonth) == XUI_OK &&
+		__xuiDatePickerInputKey(pContext, XUI_KEY_RIGHT) == XUI_OK, "move within open month chooser");
+	XUI_TEST_EXPECT(xuiDatePickerGetChangingCount(pPicker) == iBefore,
+		"open month chooser owns arrows instead of editing the draft");
+	XUI_TEST_EXPECT(__xuiDatePickerFindAccessible(pPanel, "2026-06", &tNode) &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSED), "month chooser exposes its keyboard target");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ENTER) == XUI_OK, "accept keyboard month option");
+	XUI_TEST_EXPECT(xuiDatePickerIsOpen(pPicker) && __xuiDatePickerFindDay(pPicker, 0, tDesc.tMax) >= 0 &&
+		xuiDatePickerGetChangingCount(pPicker) == iBefore && xuiDatePickerGetValue(pPicker) == tDesc.tValue,
+		"month Enter browses June without editing or confirming the date");
+	XUI_TEST_CHECK(__xuiDatePickerClickPanelRect(pContext, pPanel, tMonth) == XUI_OK, "open month chooser again");
+	tOption = __xuiDatePickerMonthOptionRect(pPicker, 0, 6);
+	tWorld = xuiWidgetGetWorldRect(pPanel);
+	tWorld.fX += tOption.fX + tOption.fW * 0.5f;
+	tWorld.fY += tOption.fY + tOption.fH * 0.5f;
+	XUI_TEST_CHECK(__xuiDatePickerDispatchDown(pContext, tWorld.fX, tWorld.fY) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pPanel,
+		"hold a month option under capture");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ESCAPE) == XUI_OK, "dismiss only the month chooser");
+	XUI_TEST_EXPECT(xuiGetPointerCapture(pContext) == NULL && xuiDatePickerIsOpen(pPicker),
+		"month Escape releases capture without closing calendar");
+	XUI_TEST_CHECK(xuiInputPointerUp(pContext, (int)(tWorld.fX + 0.5f), (int)(tWorld.fY + 0.5f),
+		XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+		"release the dismissed month press");
+	XUI_TEST_EXPECT(xuiDatePickerGetChangingCount(pPicker) == iBefore &&
+		__xuiDatePickerFindDay(pPicker, 0, tDesc.tMax) >= 0, "stale month release cannot select a day or change the view");
+	if ( __xuiDatePickerFindAccessible(pPanel, "2026-06-26", &tNode) ) {
+		iNodeId = tNode.iId;
+		XUI_TEST_EXPECT(xuiWidgetPerformAccessibleAction(pPanel, iNodeId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_OK &&
+			xuiDatePickerGetChangingCount(pPicker) == iBefore + 1 && xuiDatePickerIsOpen(pPicker) &&
+			xuiDatePickerGetValue(pPicker) == tDesc.tValue, "accessible day action uses the draft selection path");
+	} else {
+		XUI_TEST_EXPECT(0, "named June day is available after leaving the chooser");
+	}
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ESCAPE) == XUI_OK, "cancel the current calendar session");
+	XUI_TEST_EXPECT(!xuiDatePickerIsOpen(pPicker) && xuiDatePickerGetValue(pPicker) == tDesc.tValue &&
+		xuiDatePickerGetCommitCount(pPicker) == 1 && xuiDatePickerGetCancelCount(pPicker) == 1 &&
+		xuiWidgetGetAccessibleNodeCount(pPanel) <= 1, "cancel restores value and hides calendar items");
+	if ( iNodeId != 0 ) {
+		XUI_TEST_EXPECT(xuiWidgetPerformAccessibleAction(pPanel, iNodeId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) != XUI_OK,
+			"a closed calendar rejects an old accessible action");
+	}
+	XUI_TEST_EXPECT(xuiDatePickerSetLimits(pPicker, tDesc.tMin, tDesc.tMin + XRT_TIME_SECOND) ==
+		XUI_ERROR_INVALID_ARGUMENT && xuiDatePickerGetValue(pPicker) == tDesc.tValue,
+		"reject a datetime interval with no representable minute without changing the value");
+	XUI_TEST_CHECK(xuiDatePickerSetLimits(pPicker, tDesc.tMin, tDesc.tMax) == XUI_OK &&
+		xuiDatePickerSetValue(pPicker, tDesc.tMax + XRT_TIME_DAY) == XUI_OK, "clamp a programmatic datetime to the maximum");
+	XUI_TEST_EXPECT(xuiDatePickerGetValue(pPicker) == tDesc.tMax - 40 * XRT_TIME_SECOND,
+		"maximum with hidden seconds floors to the last legal minute");
+	XUI_TEST_CHECK(xuiDatePickerSetShowSecond(pPicker, 1) == XUI_OK &&
+		xuiDatePickerSetLimits(pPicker, tDesc.tMin, tDesc.tMin + XRT_TIME_SECOND) == XUI_OK,
+		"seconds make the narrow datetime interval representable");
+	XUI_TEST_EXPECT(xuiDatePickerSetShowSecond(pPicker, 0) == XUI_ERROR_INVALID_ARGUMENT &&
+		xuiDatePickerGetShowSecond(pPicker) && xuiDatePickerGetValue(pPicker) == tDesc.tMin + XRT_TIME_SECOND,
+		"cannot hide seconds if it would put every value outside the bounds");
+
+	XUI_TEST_CHECK(xuiDatePickerClearLimits(pPicker) == XUI_OK &&
+		xuiDatePickerSetMode(pPicker, XUI_DATE_PICKER_MODE_DATE) == XUI_OK &&
+		xuiDatePickerSetLimits(pPicker, tDesc.tMin, tDesc.tMax) == XUI_OK &&
+		xuiDatePickerSetValue(pPicker, tDesc.tValue) == XUI_OK &&
+		xuiDatePickerOpen(pPicker) == XUI_OK && xuiLayout(pContext) == XUI_OK, "open date-only calendar with timestamp bounds");
+	iBefore = xuiDatePickerGetChangingCount(pPicker);
+	iDay = __xuiDatePickerFindDay(pPicker, 0, tDesc.tMin);
+	XUI_TEST_CHECK(iDay >= 0 && __xuiDatePickerClickPanelRect(pContext, pPanel,
+		xuiDatePickerGetDayRect(pPicker, 0, iDay)) == XUI_OK, "click date-only minimum");
+	XUI_TEST_EXPECT(xuiDatePickerGetChangingCount(pPicker) == iBefore + 1,
+		"date-only calendar permits the minimum calendar date regardless of time");
+	tOption = xuiDatePickerGetNextRect(pPicker, 0);
+	tWorld = xuiWidgetGetWorldRect(pPanel);
+	tWorld.fX += tOption.fX + tOption.fW * 0.5f;
+	tWorld.fY += tOption.fY + tOption.fH * 0.5f;
+	XUI_TEST_CHECK(__xuiDatePickerDispatchDown(pContext, tWorld.fX, tWorld.fY) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pPanel && __xuiDatePickerInputKey(pContext, XUI_KEY_PAGE_DOWN) == XUI_OK &&
+		xuiInputPointerUp(pContext, (int)(tWorld.fX + 0.5f), (int)(tWorld.fY + 0.5f),
+			XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+		"hold Next while Page Down changes the visible month");
+	XUI_TEST_EXPECT(__xuiDatePickerFindDay(pPicker, 0, __xuiDatePickerTestDate(2026, 6, 12)) >= 0 &&
+		xuiGetPointerCapture(pContext) == NULL, "release cannot activate Next for a different visible month");
+	XUI_TEST_CHECK(__xuiDatePickerInputKey(pContext, XUI_KEY_ESCAPE) == XUI_OK, "close date-only test calendar");
+
+cleanup:
+	if ( pPicker != NULL ) xuiWidgetDestroy(pPicker);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -1327,6 +1477,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && tStart == tEnd, "overflow default span degrades to a valid zero span");
 
 	iFailed |= __xuiDatePickerTestDraftOwnership(pContext, pRoot);
+	iFailed |= __xuiDatePickerTestCalendarItems(pContext, pRoot);
 
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);

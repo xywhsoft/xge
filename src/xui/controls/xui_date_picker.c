@@ -27,6 +27,7 @@
 #define XUI_DATE_PICKER_COMBO_NONE	0
 #define XUI_DATE_PICKER_COMBO_YEAR	1
 #define XUI_DATE_PICKER_COMBO_MONTH	2
+#define XUI_DATE_PICKER_MONTH_COUNT	12
 #define XUI_DATE_PICKER_YEAR_OPTION_COUNT	9
 #define XUI_DATE_PICKER_YEAR_INPUT_LIMIT	6
 #define XUI_DATE_PICKER_YEAR_MIN		1LL
@@ -75,11 +76,12 @@ typedef struct xui_date_picker_data_t {
 	xui_pointer_owner_t tPointerOwner;
 	uint64_t iDraftRevision;
 	uint64_t iPressedDraftRevision;
-	xtime tPressedDay;
+	xtime tPressedDate;
 	int iActiveTimePanel;
 	int iActiveTimeField;
 	int iOpenComboKind;
 	int iOpenComboPanel;
+	int iOpenMonthIndex;
 	int iEditKind;
 	int iEditPanel;
 	int iEditField;
@@ -100,6 +102,11 @@ typedef struct xui_date_picker_data_t {
 	xtime tMin;
 	xtime tMax;
 	xtime tDefaultRangeSpan;
+	struct {
+		float fWidth, fHeight;
+		int iMode, bNullable, bShowSecond, iFirstDayOfWeek;
+		xtime tMonth[XUI_DATE_PICKER_PANEL_CAPACITY];
+	} tPanelGeometry;
 	xui_rect_t tButtonRect;
 	xui_rect_t tTextRect;
 	xui_rect_t tCalendarRect[XUI_DATE_PICKER_PANEL_CAPACITY];
@@ -117,6 +124,7 @@ typedef struct xui_date_picker_data_t {
 	char sEdit[16];
 	int iEditLen;
 	char sText[216];
+	char sAccessibleItem[32];
 	char sFormat[64];
 	char sRangeSeparator[24];
 	float fPopupWidth;
@@ -355,8 +363,25 @@ static xtime __xuiDatePickerLimitValueForMode(int iMode, xtime tValue)
 	return tValue;
 }
 
-static int __xuiDatePickerLimitsValid(int iMode, int bHasMin, xtime tMin, int bHasMax, xtime tMax)
+static int __xuiDatePickerDateTimeLimit(int bShowSecond, xtime tLimit, int bMin, xtime* pResult)
 {
+	xtime tStep = bShowSecond ? XRT_TIME_SECOND : XRT_TIME_MINUTE;
+	xtime tRemainder = xrtTimePart(tLimit) % tStep;
+	xtime tDelta = bMin && tRemainder != 0 ? tStep - tRemainder : -tRemainder;
+
+	if ( (tDelta > 0 && tLimit > INT64_MAX - tDelta) ||
+	     (tDelta < 0 && tLimit < INT64_MIN - tDelta) ) return 0;
+	*pResult = tLimit + tDelta;
+	return 1;
+}
+
+static int __xuiDatePickerLimitsValid(int iMode, int bShowSecond, int bHasMin, xtime tMin, int bHasMax, xtime tMax)
+{
+	if ( iMode == XUI_DATE_PICKER_MODE_DATETIME || iMode == XUI_DATE_PICKER_MODE_DATETIME_RANGE ) {
+		/* The stored value must be representable without rounding outside either bound. */
+		if ( bHasMin && !__xuiDatePickerDateTimeLimit(bShowSecond, tMin, 1, &tMin) ) return 0;
+		if ( bHasMax && !__xuiDatePickerDateTimeLimit(bShowSecond, tMax, 0, &tMax) ) return 0;
+	}
 	return !bHasMin || !bHasMax ||
 		__xuiDatePickerLimitValueForMode(iMode, tMin) <= __xuiDatePickerLimitValueForMode(iMode, tMax);
 }
@@ -413,6 +438,8 @@ static xtime __xuiDatePickerNormalizeTimePart(const xui_date_picker_data_t* pDat
 
 static xtime __xuiDatePickerNormalizeValue(const xui_date_picker_data_t* pData, xtime tValue)
 {
+	xtime tNormalized = tValue;
+
 	if ( pData == NULL ) return tValue;
 	if ( (pData->iMode == XUI_DATE_PICKER_MODE_DATE) || (pData->iMode == XUI_DATE_PICKER_MODE_DATE_RANGE) ) {
 		return xrtDatePart(tValue);
@@ -420,44 +447,40 @@ static xtime __xuiDatePickerNormalizeValue(const xui_date_picker_data_t* pData, 
 	if ( (pData->iMode == XUI_DATE_PICKER_MODE_TIME) || (pData->iMode == XUI_DATE_PICKER_MODE_TIME_RANGE) ) {
 		return __xuiDatePickerNormalizeTimePart(pData, tValue);
 	}
-	return xrtDatePart(tValue) + __xuiDatePickerNormalizeTimePart(pData, tValue);
+	if ( !__xuiDatePickerDateTimeLimit(pData->bShowSecond, tValue, 0, &tNormalized) )
+		(void)__xuiDatePickerDateTimeLimit(pData->bShowSecond, tValue, 1, &tNormalized);
+	return tNormalized;
 }
 
-static xtime __xuiDatePickerLimitValue(const xui_date_picker_data_t* pData, xtime tValue)
+static xtime __xuiDatePickerEffectiveLimit(const xui_date_picker_data_t* pData, int bMin)
 {
-	return __xuiDatePickerLimitValueForMode((pData != NULL) ? pData->iMode : XUI_DATE_PICKER_MODE_DATE, tValue);
+	xtime tLimit = bMin ? pData->tMin : pData->tMax;
+
+	if ( pData->iMode == XUI_DATE_PICKER_MODE_DATE || pData->iMode == XUI_DATE_PICKER_MODE_DATE_RANGE )
+		return xrtDatePart(tLimit);
+	if ( __xuiDatePickerHasDate(pData->iMode) )
+		(void)__xuiDatePickerDateTimeLimit(pData->bShowSecond, tLimit, bMin, &tLimit);
+	return __xuiDatePickerLimitValueForMode(pData->iMode, tLimit);
 }
 
 static xtime __xuiDatePickerClampValue(const xui_date_picker_data_t* pData, xtime tValue)
 {
-	xtime tCompare;
+	xtime tLimit;
 
 	if ( pData == NULL ) return tValue;
 	tValue = __xuiDatePickerNormalizeValue(pData, tValue);
-	tCompare = __xuiDatePickerLimitValue(pData, tValue);
-	if ( pData->bHasMin && (tCompare < __xuiDatePickerLimitValue(pData, pData->tMin)) ) {
-		tValue = ((pData->iMode == XUI_DATE_PICKER_MODE_TIME) || (pData->iMode == XUI_DATE_PICKER_MODE_TIME_RANGE)) ?
-			__xuiDatePickerNormalizeValue(pData, __xuiDatePickerLimitValue(pData, pData->tMin)) :
-			__xuiDatePickerNormalizeValue(pData, pData->tMin);
-		tCompare = __xuiDatePickerLimitValue(pData, tValue);
-	}
-	if ( pData->bHasMax && (tCompare > __xuiDatePickerLimitValue(pData, pData->tMax)) ) {
-		tValue = ((pData->iMode == XUI_DATE_PICKER_MODE_TIME) || (pData->iMode == XUI_DATE_PICKER_MODE_TIME_RANGE)) ?
-			__xuiDatePickerNormalizeValue(pData, __xuiDatePickerLimitValue(pData, pData->tMax)) :
-			__xuiDatePickerNormalizeValue(pData, pData->tMax);
-	}
-	return __xuiDatePickerNormalizeValue(pData, tValue);
+	if ( pData->bHasMin && tValue < (tLimit = __xuiDatePickerEffectiveLimit(pData, 1)) )
+		tValue = __xuiDatePickerNormalizeValue(pData, tLimit);
+	if ( pData->bHasMax && tValue > (tLimit = __xuiDatePickerEffectiveLimit(pData, 0)) )
+		tValue = __xuiDatePickerNormalizeValue(pData, tLimit);
+	return tValue;
 }
 
-static int __xuiDatePickerValueEnabled(const xui_date_picker_data_t* pData, xtime tValue)
+static int __xuiDatePickerDayEnabled(const xui_date_picker_data_t* pData, xtime tDay)
 {
-	xtime tCompare;
-
-	if ( pData == NULL ) return 0;
-	tCompare = __xuiDatePickerLimitValue(pData, __xuiDatePickerNormalizeValue(pData, tValue));
-	if ( pData->bHasMin && (tCompare < __xuiDatePickerLimitValue(pData, pData->tMin)) ) return 0;
-	if ( pData->bHasMax && (tCompare > __xuiDatePickerLimitValue(pData, pData->tMax)) ) return 0;
-	return 1;
+	/* Calendar cells represent an entire day, not just its midnight. */
+	return (!pData->bHasMin || tDay >= xrtDatePart(__xuiDatePickerEffectiveLimit(pData, 1))) &&
+		(!pData->bHasMax || tDay <= xrtDatePart(__xuiDatePickerEffectiveLimit(pData, 0)));
 }
 
 static xtime __xuiDatePickerDefaultSpan(const xui_date_picker_data_t* pData)
@@ -756,7 +779,7 @@ static int __xuiDatePickerDescValid(const xui_date_picker_desc_t* pDesc)
 	if ( (pDesc->iFirstDayOfWeek < 0) || (pDesc->iFirstDayOfWeek > 6) ) return 0;
 	if ( pDesc->tDefaultRangeSpan < 0 || !__xuiDatePickerMetricValid(pDesc->fBorderWidth) ) return 0;
 	if ( !__xuiDatePickerPopupSizeValid(pDesc->iMode, pDesc->bNullable, pDesc->fPopupWidth, pDesc->fPopupHeight) ) return 0;
-	if ( !__xuiDatePickerLimitsValid(pDesc->iMode, pDesc->bHasMin, pDesc->tMin, pDesc->bHasMax, pDesc->tMax) ) return 0;
+	if ( !__xuiDatePickerLimitsValid(pDesc->iMode, pDesc->bShowSecond, pDesc->bHasMin, pDesc->tMin, pDesc->bHasMax, pDesc->tMax) ) return 0;
 	return 1;
 }
 
@@ -999,6 +1022,14 @@ static int __xuiDatePickerInvalidateAll(xui_widget pWidget, xui_date_picker_data
 	return (iRet != XUI_OK) ? iRet : iPanelRet;
 }
 
+static void __xuiDatePickerCalendarAccessibleChanged(xui_date_picker_data_t* pData, int iEvent)
+{
+	if ( pData->pPanel == NULL || !__xuiDatePickerHasDate(pData->iMode) ) return;
+	xuiInternalAccessibilityQueue(pData->pPanel, iEvent);
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(pData->pPanel)) == pData->pPanel )
+		xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+}
+
 static int __xuiDatePickerNotifyDraft(xui_widget pWidget, xui_date_picker_data_t* pData)
 {
 	xui_date_picker_proc proc;
@@ -1015,6 +1046,7 @@ static int __xuiDatePickerNotifyDraft(xui_widget pWidget, xui_date_picker_data_t
 	tEnd = __xuiDatePickerIsRange(iMode) ? pData->tDraftEnd : 0;
 	iRet = __xuiDatePickerInvalidateAll(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
+	__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	if ( proc != NULL ) XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onChanging, xui_date_picker_proc, pData->pChangingUser, pWidget, tStart, tEnd, iMode);
 	return XUI_OK;
 }
@@ -1217,6 +1249,20 @@ static void __xuiDatePickerUpdatePanelRects(xui_date_picker_data_t* pData)
 	if ( pData == NULL ) return;
 	fW = pData->fPopupWidth;
 	fH = pData->fPopupHeight;
+	if ( pData->tPanelGeometry.fWidth == fW && pData->tPanelGeometry.fHeight == fH &&
+	     pData->tPanelGeometry.iMode == pData->iMode && pData->tPanelGeometry.bNullable == pData->bNullable &&
+	     pData->tPanelGeometry.bShowSecond == pData->bShowSecond &&
+	     pData->tPanelGeometry.iFirstDayOfWeek == pData->iFirstDayOfWeek &&
+	     pData->tPanelGeometry.tMonth[0] == pData->tViewMonth[0] &&
+	     pData->tPanelGeometry.tMonth[1] == pData->tViewMonth[1] ) return;
+	pData->tPanelGeometry.fWidth = fW;
+	pData->tPanelGeometry.fHeight = fH;
+	pData->tPanelGeometry.iMode = pData->iMode;
+	pData->tPanelGeometry.bNullable = pData->bNullable;
+	pData->tPanelGeometry.bShowSecond = pData->bShowSecond;
+	pData->tPanelGeometry.iFirstDayOfWeek = pData->iFirstDayOfWeek;
+	pData->tPanelGeometry.tMonth[0] = pData->tViewMonth[0];
+	pData->tPanelGeometry.tMonth[1] = pData->tViewMonth[1];
 	fPad = XUI_DATE_PICKER_PAD;
 	fFooterH = 28.0f;
 	fFooterY = fH - fPad - fFooterH;
@@ -1476,7 +1522,7 @@ static xui_rect_t __xuiDatePickerMonthOptionRect(const xui_date_picker_data_t* p
 	float fCellW;
 	float fCellH;
 
-	if ( iIndex < 0 || iIndex >= 12 ) return (xui_rect_t){0};
+	if ( iIndex < 0 || iIndex >= XUI_DATE_PICKER_MONTH_COUNT ) return (xui_rect_t){0};
 	tDrop = __xuiDatePickerComboPopupRect(pData, XUI_DATE_PICKER_COMBO_MONTH, iPanel);
 	fCellW = tDrop.fW / 3.0f;
 	fCellH = tDrop.fH / 4.0f;
@@ -1593,7 +1639,7 @@ static int __xuiDatePickerDrawCalendar(xui_widget pOwner, xui_date_picker_data_t
 		tDay = pData->arrDayValue[iPanel][i];
 		xuiXrtDecodeSerial(tDay, NULL, &iCellMonth, &iDay, NULL, NULL, NULL, NULL, NULL);
 		bCurrentMonth = (iCellMonth == iMonth);
-		bEnabled = __xuiDatePickerValueEnabled(pData, tDay);
+		bEnabled = __xuiDatePickerDayEnabled(pData, tDay);
 		bSelected = 0;
 		bInRange = 0;
 		if ( __xuiDatePickerIsRange(pData->iMode) ) {
@@ -1708,7 +1754,6 @@ static int __xuiDatePickerDrawComboPopup(xui_date_picker_data_t* pData, const xu
 	xui_rect_t tItem;
 	xtime tMonth;
 	int64 iYear;
-	int iMonth;
 	int iPanel;
 	int i;
 	int64 iValue;
@@ -1727,7 +1772,7 @@ static int __xuiDatePickerDrawComboPopup(xui_date_picker_data_t* pData, const xu
 	iRet = __xuiDatePickerDrawStroke(pProxy, pDraw, tDrop, 1.0f, pResolved->iAccentColor);
 	if ( iRet != XUI_OK ) return iRet;
 	tMonth = pData->tViewMonth[iPanel];
-	xuiXrtDecodeSerial(tMonth, &iYear, &iMonth, NULL, NULL, NULL, NULL, NULL, NULL);
+	xuiXrtDecodeSerial(tMonth, &iYear, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 	if ( pData->iOpenComboKind == XUI_DATE_PICKER_COMBO_YEAR ) {
 		for ( i = 0; i < XUI_DATE_PICKER_YEAR_OPTION_COUNT; i++ ) {
 			iValue = __xuiDatePickerYearOptionValue(pData, iPanel, i);
@@ -1746,9 +1791,9 @@ static int __xuiDatePickerDrawComboPopup(xui_date_picker_data_t* pData, const xu
 			}
 		}
 	} else {
-		for ( i = 0; i < 12; i++ ) {
+		for ( i = 0; i < XUI_DATE_PICKER_MONTH_COUNT; i++ ) {
 			tItem = __xuiDatePickerInsetRect(__xuiDatePickerMonthOptionRect(pData, iPanel, i), 2.0f);
-			bSelected = (i + 1 == iMonth);
+			bSelected = (i == pData->iOpenMonthIndex);
 			iFill = bSelected ? pResolved->iAccentColor : ((pData->iHoverPart == XUI_DATE_PICKER_PART_MONTH_OPTION && pData->iHoverPanel == iPanel && pData->iHoverIndex == i) ? pResolved->iOptionHoverColor : 0);
 			iText = bSelected ? pResolved->iSelectedTextColor : pResolved->iPopupTextColor;
 			if ( __xuiDatePickerAlpha(iFill) != 0 ) {
@@ -1828,6 +1873,7 @@ static void __xuiDatePickerPrepareDraft(xui_date_picker_data_t* pData)
 	pData->iOpenComboPanel = -1;
 	__xuiDatePickerCancelEdit(pData);
 	__xuiDatePickerInitViewMonth(pData);
+	__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 }
 
 static int __xuiDatePickerCommitDraft(xui_widget pWidget, xui_date_picker_data_t* pData)
@@ -2020,7 +2066,7 @@ static int __xuiDatePickerSelectDay(xui_widget pOwner, xui_date_picker_data_t* p
 
 	if ( (pOwner == NULL) || (pData == NULL) || (iPanel < 0) || (iPanel >= XUI_DATE_PICKER_PANEL_CAPACITY) )
 		return XUI_ERROR_INVALID_ARGUMENT;
-	if ( !__xuiDatePickerValueEnabled(pData, tDay) ) return XUI_OK;
+	if ( !__xuiDatePickerDayEnabled(pData, tDay) ) return XUI_OK;
 	if ( __xuiDatePickerIsRange(pData->iMode) ) {
 		if ( pData->iMode == XUI_DATE_PICKER_MODE_DATETIME_RANGE ) {
 			tTime = xrtTimePart((iPanel == 1) ? pData->tDraftEnd : pData->tDraftStart);
@@ -2144,6 +2190,7 @@ static void __xuiDatePickerSetViewMonth(xui_widget pOwner, xui_date_picker_data_
 	iYear = __xuiDatePickerClampYear(iYear);
 	iMonth = __xuiDatePickerClampInt(iMonth, 1, 12);
 	tMonth = xuiXrtDateSerial(iYear, iMonth, 1);
+	if ( pData->tViewMonth[iPanel] == tMonth ) return;
 	pData->tViewMonth[iPanel] = tMonth;
 	if ( __xuiDatePickerIsRange(pData->iMode) ) {
 		if ( iPanel == 0 && pData->tViewMonth[1] <= pData->tViewMonth[0] ) {
@@ -2154,6 +2201,7 @@ static void __xuiDatePickerSetViewMonth(xui_widget pOwner, xui_date_picker_data_
 	} else if ( iPanel == 0 ) {
 		pData->tViewMonth[1] = xuiXrtDateAddMonth(0, 1, pData->tViewMonth[0]);
 	}
+	__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 }
 
 static int __xuiDatePickerCommitEdit(xui_widget pOwner, xui_date_picker_data_t* pData, int bNotify)
@@ -2179,6 +2227,9 @@ static int __xuiDatePickerCommitEdit(xui_widget pOwner, xui_date_picker_data_t* 
 		(void)iYear;
 		__xuiDatePickerSetViewMonth(pOwner, pData, pData->iEditPanel, iEditYear, iMonth);
 		__xuiDatePickerCancelEdit(pData);
+		pData->iOpenComboKind = XUI_DATE_PICKER_COMBO_NONE;
+		pData->iOpenComboPanel = -1;
+		__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 		return __xuiDatePickerInvalidateAll(pOwner, pData);
 	}
 	if ( pData->iEditKind == XUI_DATE_PICKER_EDIT_TIME ) {
@@ -2205,6 +2256,7 @@ static int __xuiDatePickerSetDraftNow(xui_widget pOwner, xui_date_picker_data_t*
 	pData->tDraftStart = tStart;
 	pData->tDraftEnd = tEnd;
 	__xuiDatePickerInitViewMonth(pData);
+	__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	return __xuiDatePickerNotifyDraft(pOwner, pData);
 }
 
@@ -2255,7 +2307,6 @@ static int __xuiDatePickerMoveDraftDate(xui_widget pOwner, xui_date_picker_data_
 	tMoved = tValue;
 	if ( !xrtTimeAdd(tValue, iAmount, iUnit, &tMoved) ) return XUI_EVENT_DISPATCH_STOP;
 	tMoved = __xuiDatePickerClampValue(pData, tMoved);
-	if ( !__xuiDatePickerValueEnabled(pData, tMoved) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( __xuiDatePickerIsRange(pData->iMode) ) {
 		if ( iPanel == 1 ) pData->tDraftEnd = tMoved;
 		else pData->tDraftStart = tMoved;
@@ -2291,7 +2342,7 @@ static int __xuiDatePickerHitPanel(xui_date_picker_data_t* pData, float fX, floa
 		}
 	}
 	if ( pData->iOpenComboKind == XUI_DATE_PICKER_COMBO_MONTH && pData->iOpenComboPanel >= 0 ) {
-		for ( j = 0; j < 12; j++ ) {
+		for ( j = 0; j < XUI_DATE_PICKER_MONTH_COUNT; j++ ) {
 			if ( __xuiDatePickerRectContains(__xuiDatePickerMonthOptionRect(pData, pData->iOpenComboPanel, j), fX, fY) ) {
 				if ( pPanel != NULL ) *pPanel = pData->iOpenComboPanel;
 				if ( pIndex != NULL ) *pIndex = j;
@@ -2365,6 +2416,7 @@ static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_
 		pData->iOpenComboKind = XUI_DATE_PICKER_COMBO_NONE;
 		pData->iOpenComboPanel = -1;
 		__xuiDatePickerSetViewMonth(pOwner, pData, iPanel, __xuiDatePickerYearOptionValue(pData, iPanel, iIndex), iMonth);
+		__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 		iRet = __xuiDatePickerInvalidateAll(pOwner, pData);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
@@ -2374,6 +2426,7 @@ static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_
 		pData->iOpenComboKind = XUI_DATE_PICKER_COMBO_NONE;
 		pData->iOpenComboPanel = -1;
 		__xuiDatePickerSetViewMonth(pOwner, pData, iPanel, iYear, iIndex + 1);
+		__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 		iRet = __xuiDatePickerInvalidateAll(pOwner, pData);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
@@ -2381,6 +2434,7 @@ static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_
 		pData->iOpenComboKind = XUI_DATE_PICKER_COMBO_YEAR;
 		pData->iOpenComboPanel = iPanel;
 		__xuiDatePickerBeginYearEdit(pData, iPanel);
+		__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 		iRet = __xuiDatePickerInvalidateAll(pOwner, pData);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
@@ -2388,6 +2442,9 @@ static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_
 		__xuiDatePickerCancelEdit(pData);
 		pData->iOpenComboKind = XUI_DATE_PICKER_COMBO_MONTH;
 		pData->iOpenComboPanel = iPanel;
+		xuiXrtDecodeSerial(pData->tViewMonth[iPanel], NULL, &iMonth, NULL, NULL, NULL, NULL, NULL, NULL);
+		pData->iOpenMonthIndex = iMonth - 1;
+		__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 		iRet = __xuiDatePickerInvalidateAll(pOwner, pData);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
@@ -2400,11 +2457,14 @@ static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_
 		     !xuiPopupIsOpen(pData->pPopup) || !xuiWidgetGetEffectiveEnabled(pOwner) ||
 		     !xuiWidgetGetEffectiveVisible(pOwner) ) return XUI_EVENT_DISPATCH_STOP;
 	}
-	pData->iOpenComboKind = XUI_DATE_PICKER_COMBO_NONE;
-	pData->iOpenComboPanel = -1;
+	if ( pData->iOpenComboKind != XUI_DATE_PICKER_COMBO_NONE ) {
+		pData->iOpenComboKind = XUI_DATE_PICKER_COMBO_NONE;
+		pData->iOpenComboPanel = -1;
+		__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+	}
 	if ( iHit == XUI_DATE_PICKER_PART_PREV || iHit == XUI_DATE_PICKER_PART_NEXT ) {
-		pData->tViewMonth[iPanel] = xuiXrtDateAddMonth(0, (iHit == XUI_DATE_PICKER_PART_PREV) ? -1 : 1, pData->tViewMonth[iPanel]);
-		xuiXrtDecodeSerial(pData->tViewMonth[iPanel], &iYear, &iMonth, NULL, NULL, NULL, NULL, NULL, NULL);
+		xtime tMonth = xuiXrtDateAddMonth(0, (iHit == XUI_DATE_PICKER_PART_PREV) ? -1 : 1, pData->tViewMonth[iPanel]);
+		xuiXrtDecodeSerial(tMonth, &iYear, &iMonth, NULL, NULL, NULL, NULL, NULL, NULL);
 		__xuiDatePickerSetViewMonth(pOwner, pData, iPanel, iYear, iMonth);
 		iRet = __xuiDatePickerInvalidateAll(pOwner, pData);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
@@ -2435,6 +2495,15 @@ static int __xuiDatePickerPanelActivate(xui_widget pOwner, xui_date_picker_data_
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
+static xtime __xuiDatePickerPressDate(const xui_date_picker_data_t* pData, int iPart, int iPanel, int iIndex)
+{
+	if ( iPart == XUI_DATE_PICKER_PART_DAY ) return pData->arrDayValue[iPanel][iIndex];
+	if ( iPart == XUI_DATE_PICKER_PART_MONTH_OPTION || iPart == XUI_DATE_PICKER_PART_YEAR_OPTION ||
+	     iPart == XUI_DATE_PICKER_PART_PREV || iPart == XUI_DATE_PICKER_PART_NEXT )
+		return pData->tViewMonth[iPanel];
+	return 0;
+}
+
 static int __xuiDatePickerPanelPointerDown(xui_widget pPanel, xui_widget pOwner, xui_date_picker_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_context pContext;
@@ -2462,7 +2531,7 @@ static int __xuiDatePickerPanelPointerDown(xui_widget pPanel, xui_widget pOwner,
 	pData->iPressedPanel = iPanel;
 	pData->iActiveIndex = iIndex;
 	pData->iPressedDraftRevision = pData->iDraftRevision;
-	pData->tPressedDay = (iHit == XUI_DATE_PICKER_PART_DAY) ? pData->arrDayValue[iPanel][iIndex] : 0;
+	pData->tPressedDate = __xuiDatePickerPressDate(pData, iHit, iPanel, iIndex);
 	iRet = xuiInternalPointerOwnerBegin(pContext, pPanel, pEvent,
 		&pData->tPointerOwner);
 	if ( iRet != XUI_OK ) {
@@ -2490,24 +2559,18 @@ static int __xuiDatePickerPanelPointerUp(xui_widget pPanel, xui_widget pOwner, x
 	int iActiveIndex;
 	int iRet;
 	uint64_t iRevision;
-	xtime tDay;
-	xtime tPressedDay;
+	xtime tDate;
+	xtime tPressedDate;
 
 	if ( (pPanel == NULL) || (pOwner == NULL) || (pData == NULL) || (pEvent == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT || pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
 	if ( !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pPanel);
-	tWorld = xuiWidgetGetWorldRect(pPanel);
-	fX = pEvent->fX - tWorld.fX;
-	fY = pEvent->fY - tWorld.fY;
-	__xuiDatePickerUpdatePanelRects(pData);
-	iHit = __xuiDatePickerHitPanel(pData, fX, fY, &iPanel, &iIndex);
 	iActivePart = pData->iActivePart;
 	iActivePanel = pData->iPressedPanel;
 	iActiveIndex = pData->iActiveIndex;
 	iRevision = pData->iPressedDraftRevision;
-	tDay = (iHit == XUI_DATE_PICKER_PART_DAY) ? pData->arrDayValue[iPanel][iIndex] : 0;
-	tPressedDay = pData->tPressedDay;
+	tPressedDate = pData->tPressedDate;
 	pData->iActivePart = XUI_DATE_PICKER_PART_NONE;
 	pData->iPressedPanel = -1;
 	pData->iActiveIndex = -1;
@@ -2518,10 +2581,18 @@ static int __xuiDatePickerPanelPointerUp(xui_widget pPanel, xui_widget pOwner, x
 	iRet = xuiWidgetInvalidate(pPanel, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( iRevision != pData->iDraftRevision || !xuiPopupIsOpen(pData->pPopup) ||
-	     iHit != iActivePart || iPanel != iActivePanel || iIndex != iActiveIndex ||
-	     tDay != tPressedDay ) return XUI_EVENT_DISPATCH_STOP;
+	     !xuiWidgetGetEffectiveEnabled(pOwner) || !xuiWidgetGetEffectiveVisible(pOwner) )
+		return XUI_EVENT_DISPATCH_STOP;
+	tWorld = xuiWidgetGetWorldRect(pPanel);
+	fX = pEvent->fX - tWorld.fX;
+	fY = pEvent->fY - tWorld.fY;
+	__xuiDatePickerUpdatePanelRects(pData);
+	iHit = __xuiDatePickerHitPanel(pData, fX, fY, &iPanel, &iIndex);
+	tDate = __xuiDatePickerPressDate(pData, iHit, iPanel, iIndex);
+	if ( iHit != iActivePart || iPanel != iActivePanel || iIndex != iActiveIndex ||
+	     tDate != tPressedDate ) return XUI_EVENT_DISPATCH_STOP;
 	if ( iPanel >= 0 && iHit != XUI_DATE_PICKER_PART_DAY ) pData->iActivePanel = iPanel;
-	return __xuiDatePickerPanelActivate(pOwner, pData, iHit, iPanel, iIndex, tDay);
+	return __xuiDatePickerPanelActivate(pOwner, pData, iHit, iPanel, iIndex, tDate);
 }
 
 static int __xuiDatePickerPanelCancelPointer(xui_widget pPanel, xui_date_picker_data_t* pData)
@@ -2629,12 +2700,60 @@ static int __xuiDatePickerPanelWheel(xui_widget pPanel, xui_widget pOwner, xui_d
 	return XUI_OK;
 }
 
+static int __xuiDatePickerMonthKey(xui_widget pPanel, xui_widget pOwner,
+	xui_date_picker_data_t* pData, int iKey)
+{
+	xui_context pContext;
+	uint64_t iRevision;
+	int iPanel;
+	int iIndex = pData->iOpenMonthIndex;
+	int iRet;
+
+	switch ( iKey ) {
+	case XUI_KEY_LEFT: --iIndex; break;
+	case XUI_KEY_RIGHT: ++iIndex; break;
+	case XUI_KEY_UP: iIndex -= 3; break;
+	case XUI_KEY_DOWN: iIndex += 3; break;
+	case XUI_KEY_HOME: iIndex = 0; break;
+	case XUI_KEY_END: iIndex = XUI_DATE_PICKER_MONTH_COUNT - 1; break;
+	case XUI_KEY_ESCAPE:
+	case XUI_KEY_ENTER:
+	case XUI_KEY_SPACE:
+		pContext = xuiWidgetGetContext(pPanel);
+		iRevision = pData->iDraftRevision;
+		iPanel = pData->iOpenComboPanel;
+		iRet = __xuiDatePickerPanelCancelPointer(pPanel, pData);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiDatePickerAlive(pContext, pOwner, pData) || pData->iDraftRevision != iRevision ||
+		     !xuiPopupIsOpen(pData->pPopup) || pData->iOpenComboKind != XUI_DATE_PICKER_COMBO_MONTH ||
+		     pData->iOpenComboPanel != iPanel ) return XUI_EVENT_DISPATCH_STOP;
+		if ( iKey != XUI_KEY_ESCAPE )
+			return __xuiDatePickerPanelActivate(pOwner, pData, XUI_DATE_PICKER_PART_MONTH_OPTION,
+				iPanel, pData->iOpenMonthIndex, 0);
+		pData->iOpenComboKind = XUI_DATE_PICKER_COMBO_NONE;
+		pData->iOpenComboPanel = -1;
+		__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+		iRet = __xuiDatePickerInvalidateAll(pOwner, pData);
+		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+	case XUI_KEY_PAGE_UP:
+	case XUI_KEY_PAGE_DOWN:
+		return XUI_EVENT_DISPATCH_STOP;
+	default:
+		return XUI_OK;
+	}
+	iIndex = __xuiDatePickerClampInt(iIndex, 0, XUI_DATE_PICKER_MONTH_COUNT - 1);
+	if ( iIndex == pData->iOpenMonthIndex ) return XUI_EVENT_DISPATCH_STOP;
+	pData->iOpenMonthIndex = iIndex;
+	__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	iRet = xuiWidgetInvalidate(pPanel, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+}
+
 static int __xuiDatePickerPanelKeyDown(xui_widget pPanel, xui_widget pOwner, xui_date_picker_data_t* pData, const xui_event_t* pEvent)
 {
 	int iDelta;
 	int iRet;
 
-	(void)pPanel;
 	if ( (pOwner == NULL) || (pData == NULL) || (pEvent == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
 	if ( (pEvent->iKey == XUI_KEY_F4 && pEvent->iModifiers == 0u) ||
@@ -2659,6 +2778,7 @@ static int __xuiDatePickerPanelKeyDown(xui_widget pPanel, xui_widget pOwner, xui
 			__xuiDatePickerCancelEdit(pData);
 			pData->iOpenComboKind = XUI_DATE_PICKER_COMBO_NONE;
 			pData->iOpenComboPanel = -1;
+			__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 			iRet = __xuiDatePickerInvalidateAll(pOwner, pData);
 			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
@@ -2684,14 +2804,8 @@ static int __xuiDatePickerPanelKeyDown(xui_widget pPanel, xui_widget pOwner, xui
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( pData->iOpenComboKind != XUI_DATE_PICKER_COMBO_NONE ) {
-		if ( pEvent->iKey == XUI_KEY_ESCAPE || pEvent->iKey == XUI_KEY_ENTER ) {
-			pData->iOpenComboKind = XUI_DATE_PICKER_COMBO_NONE;
-			pData->iOpenComboPanel = -1;
-			iRet = __xuiDatePickerInvalidateAll(pOwner, pData);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-	}
+	if ( pData->iOpenComboKind == XUI_DATE_PICKER_COMBO_MONTH )
+		return __xuiDatePickerMonthKey(pPanel, pOwner, pData, pEvent->iKey);
 	if ( pEvent->iKey == XUI_KEY_ESCAPE ) {
 		iRet = __xuiDatePickerCloseWithReason(pOwner, pData, XUI_DATE_PICKER_CLOSE_CANCEL);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
@@ -2899,6 +3013,7 @@ static void __xuiDatePickerPopupChanged(xui_widget pPopup, int bOpen, void* pUse
 	pContext = xuiWidgetGetContext(pOwner);
 	if ( pData->pPanel != NULL ) (void)__xuiDatePickerPanelCancelPointer(pData->pPanel, pData);
 	if ( !__xuiDatePickerAlive(pContext, pOwner, pData) ) return;
+	__xuiDatePickerCalendarAccessibleChanged(pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	if ( pData->bClosingExplicit ) return;
 	(void)__xuiDatePickerSyncState(pOwner, pData);
 	if ( !__xuiDatePickerAlive(pContext, pOwner, pData) ) return;
@@ -3001,6 +3116,193 @@ static int __xuiDatePickerInitPanelEvents(xui_widget pPanel, xui_widget pOwner)
 	return iRet;
 }
 
+static xui_date_picker_data_t* __xuiDatePickerAccessibleCalendar(xui_widget pPanel, void* pUser)
+{
+	xui_date_picker_data_t* pData = __xuiDatePickerGetData((xui_widget)pUser);
+	return pData != NULL && pData->pPanel == pPanel && __xuiDatePickerHasDate(pData->iMode) &&
+		xuiPopupIsOpen(pData->pPopup) ? pData : NULL;
+}
+
+static int __xuiDatePickerAccessibleCalendarCount(xui_widget pPanel, void* pUser)
+{
+	xui_date_picker_data_t* pData = __xuiDatePickerAccessibleCalendar(pPanel, pUser);
+
+	if ( pData == NULL ) return 1;
+	if ( pData->iOpenComboKind == XUI_DATE_PICKER_COMBO_YEAR ) return 1 + XUI_DATE_PICKER_YEAR_OPTION_COUNT;
+	if ( pData->iOpenComboKind == XUI_DATE_PICKER_COMBO_MONTH ) return 1 + XUI_DATE_PICKER_MONTH_COUNT;
+	return 3 + __xuiDatePickerPanelCount(pData->iMode) * XUI_DATE_PICKER_CELL_COUNT;
+}
+
+typedef struct xui_date_picker_accessible_item_t {
+	uint64_t iId;
+	int iPart, iPanel, iIndex, bEnabled, bSelected, bActive;
+	xtime tDate;
+	xui_rect_t tRect;
+} xui_date_picker_accessible_item_t;
+
+static int __xuiDatePickerAccessibleItem(xui_date_picker_data_t* pData, int iIndex,
+	xui_date_picker_accessible_item_t* pItem)
+{
+	int iPanel = pData->iOpenComboPanel;
+	int64 iYear;
+	int iMonth;
+	int iDayCount = __xuiDatePickerPanelCount(pData->iMode) * XUI_DATE_PICKER_CELL_COUNT;
+	xtime tDay;
+
+	*pItem = (xui_date_picker_accessible_item_t){.iIndex = iIndex, .bEnabled = 1};
+	if ( pData->iOpenComboKind == XUI_DATE_PICKER_COMBO_MONTH ) {
+		pItem->iPart = XUI_DATE_PICKER_PART_MONTH_OPTION;
+		xuiXrtDecodeSerial(pData->tViewMonth[iPanel], &iYear, &iMonth, NULL, NULL, NULL, NULL, NULL, NULL);
+		if ( !xrtDate(iYear, iIndex + 1, 1, &pItem->tDate) ) return XUI_ERROR_NOT_FOUND;
+		pItem->tRect = __xuiDatePickerMonthOptionRect(pData, iPanel, iIndex);
+		pItem->bSelected = (iIndex + 1 == iMonth);
+		pItem->bActive = (iIndex == pData->iOpenMonthIndex);
+	} else if ( pData->iOpenComboKind == XUI_DATE_PICKER_COMBO_YEAR ) {
+		pItem->iPart = XUI_DATE_PICKER_PART_YEAR_OPTION;
+		xuiXrtDecodeSerial(pData->tViewMonth[iPanel], &iYear, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+		if ( !xrtDate(__xuiDatePickerYearOptionValue(pData, iPanel, iIndex), 1, 1, &pItem->tDate) )
+			return XUI_ERROR_NOT_FOUND;
+		pItem->tRect = __xuiDatePickerYearOptionRect(pData, iPanel, iIndex);
+		pItem->bSelected = (iYear == __xuiDatePickerYearOptionValue(pData, iPanel, iIndex));
+	} else if ( iIndex >= iDayCount ) {
+		pItem->iPart = iIndex == iDayCount ? XUI_DATE_PICKER_PART_CANCEL : XUI_DATE_PICKER_PART_OK;
+		pItem->iPanel = -1;
+		pItem->iId = iIndex == iDayCount ? 8 : 16;
+		pItem->tRect = pData->arrFooterRect[iIndex == iDayCount ?
+			XUI_DATE_PICKER_FOOTER_CANCEL : XUI_DATE_PICKER_FOOTER_OK];
+		return XUI_OK;
+	} else {
+		pItem->iPart = XUI_DATE_PICKER_PART_DAY;
+		iPanel = iIndex / XUI_DATE_PICKER_CELL_COUNT;
+		pItem->iIndex = iIndex % XUI_DATE_PICKER_CELL_COUNT;
+		tDay = pData->arrDayValue[iPanel][pItem->iIndex];
+		pItem->tDate = tDay;
+		pItem->tRect = pData->arrDayRect[iPanel][pItem->iIndex];
+		pItem->bEnabled = __xuiDatePickerDayEnabled(pData, tDay);
+		pItem->bSelected = __xuiDatePickerIsRange(pData->iMode) ?
+			tDay == xrtDatePart(pData->tDraftStart) || tDay == xrtDatePart(pData->tDraftEnd) :
+			tDay == xrtDatePart(pData->tDraftValue);
+		pItem->bActive = !__xuiDatePickerEditing(pData) && pData->iActiveTimeField < 0 &&
+			iPanel == pData->iActivePanel && tDay == xrtDatePart(__xuiDatePickerDraftForPanel(pData, iPanel));
+	}
+	pItem->iPanel = iPanel;
+	/* The serial and panel identify the item across grid reflow, not its current slot. */
+	pItem->iId = ((uint64_t)(pItem->tDate / XRT_TIME_DAY) << 3) |
+		(uint64_t)(2 + iPanel + 2 * pData->iOpenComboKind);
+	return XUI_OK;
+}
+
+static int __xuiDatePickerAccessibleCalendarGet(xui_widget pPanel, int iIndex,
+	xui_accessible_node_t* pNode, void* pUser)
+{
+	xui_date_picker_data_t* pData = __xuiDatePickerAccessibleCalendar(pPanel, pUser);
+	xui_date_picker_accessible_item_t tItem;
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pPanel);
+	xui_rect_t tVisible = xuiInternalWidgetVisibleWorldRect(pPanel, tWorld);
+	int64 iYear;
+	int iMonth, iDay;
+	int iRet;
+
+	if ( iIndex < 0 || iIndex >= __xuiDatePickerAccessibleCalendarCount(pPanel, pUser) )
+		return XUI_ERROR_NOT_FOUND;
+	if ( iIndex == 0 ) {
+		pNode->iId = 1;
+		pNode->iRole = XUI_ACCESSIBLE_ROLE_GROUP;
+		pNode->sName = pData != NULL ? "Calendar" : "Date picker panel";
+		pNode->tBounds = tVisible;
+		return XUI_OK;
+	}
+	__xuiDatePickerUpdatePanelRects(pData);
+	iRet = __xuiDatePickerAccessibleItem(pData, iIndex - 1, &tItem);
+	if ( iRet != XUI_OK ) return iRet;
+	pNode->iId = tItem.iId;
+	pNode->iParentId = 1;
+	pNode->iRole = XUI_ACCESSIBLE_ROLE_BUTTON;
+	if ( tItem.iPart == XUI_DATE_PICKER_PART_CANCEL || tItem.iPart == XUI_DATE_PICKER_PART_OK ) {
+		pNode->sName = tItem.iPart == XUI_DATE_PICKER_PART_CANCEL ? "Cancel" : "OK";
+	} else {
+		xuiXrtDecodeSerial(tItem.tDate, &iYear, &iMonth, &iDay, NULL, NULL, NULL, NULL, NULL);
+		if ( tItem.iPart == XUI_DATE_PICKER_PART_DAY ) {
+			pNode->iRole = XUI_ACCESSIBLE_ROLE_CELL;
+			snprintf(pData->sAccessibleItem, sizeof(pData->sAccessibleItem), "%04lld-%02d-%02d", (long long)iYear, iMonth, iDay);
+		} else if ( tItem.iPart == XUI_DATE_PICKER_PART_MONTH_OPTION ) {
+			snprintf(pData->sAccessibleItem, sizeof(pData->sAccessibleItem), "%04lld-%02d", (long long)iYear, iMonth);
+		} else {
+			snprintf(pData->sAccessibleItem, sizeof(pData->sAccessibleItem), "%04lld", (long long)iYear);
+		}
+		pNode->sName = pData->sAccessibleItem;
+	}
+	tItem.tRect.fX += tWorld.fX;
+	tItem.tRect.fY += tWorld.fY;
+	pNode->tBounds = xuiInternalRectIntersect(tVisible, tItem.tRect);
+	if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
+	if ( !tItem.bEnabled || !xuiWidgetGetEffectiveEnabled((xui_widget)pUser) ) {
+		pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
+	} else {
+		if ( tItem.bSelected ) pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
+		if ( tItem.bActive && xuiGetFocusWidget(xuiWidgetGetContext(pPanel)) == pPanel )
+			pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE | XUI_ACCESSIBLE_STATE_FOCUSED;
+		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE);
+	}
+	return XUI_OK;
+}
+
+static int __xuiDatePickerAccessibleCalendarFind(xui_widget pPanel, void* pUser, uint64_t iId,
+	xui_date_picker_accessible_item_t* pItem)
+{
+	xui_date_picker_data_t* pData = __xuiDatePickerAccessibleCalendar(pPanel, pUser);
+	int iCount = __xuiDatePickerAccessibleCalendarCount(pPanel, pUser) - 1;
+	int i;
+
+	if ( pData == NULL ) return XUI_ERROR_NOT_FOUND;
+	__xuiDatePickerUpdatePanelRects(pData);
+	for ( i = 0; i < iCount; ++i ) {
+		if ( __xuiDatePickerAccessibleItem(pData, i, pItem) == XUI_OK &&
+		     (iId != 0 ? pItem->iId == iId : pItem->bEnabled && pItem->bActive) )
+			return XUI_OK;
+	}
+	return XUI_ERROR_NOT_FOUND;
+}
+
+static int __xuiDatePickerAccessibleCalendarFocus(xui_widget pPanel, uint64_t* pId, void* pUser)
+{
+	xui_date_picker_accessible_item_t tItem;
+	*pId = xuiGetFocusWidget(xuiWidgetGetContext(pPanel)) == pPanel &&
+		__xuiDatePickerAccessibleCalendarFind(pPanel, pUser, 0, &tItem) == XUI_OK ? tItem.iId : 1;
+	return XUI_OK;
+}
+
+static int __xuiDatePickerAccessibleCalendarAction(xui_widget pPanel, uint64_t iId, int iAction,
+	const void* pPayload, void* pUser)
+{
+	xui_widget pOwner = (xui_widget)pUser;
+	xui_date_picker_data_t* pData = __xuiDatePickerAccessibleCalendar(pPanel, pUser);
+	xui_context pContext = xuiWidgetGetContext(pPanel);
+	xui_date_picker_accessible_item_t tItem;
+	uint64_t iRevision;
+	int iRet;
+
+	(void)pPayload;
+	if ( (iId == 0 || iId == 1) && iAction == XUI_ACCESSIBLE_ACTION_FOCUS )
+		return xuiSetFocusWidget(pContext, pPanel);
+	if ( iAction != XUI_ACCESSIBLE_ACTION_ACTIVATE ) return XUI_ERROR_UNSUPPORTED;
+	if ( iId <= 1 ) return XUI_ERROR_UNSUPPORTED;
+	if ( pData == NULL || !xuiInternalAccessibilityCanAct(pOwner) ) return XUI_ERROR_INVALID_STATE;
+	iRet = __xuiDatePickerAccessibleCalendarFind(pPanel, pUser, iId, &tItem);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !tItem.bEnabled ) return XUI_ERROR_INVALID_STATE;
+	iRevision = pData->iDraftRevision;
+	iRet = __xuiDatePickerPanelCancelPointer(pPanel, pData);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiDatePickerAlive(pContext, pOwner, pData) || pData->iDraftRevision != iRevision ||
+	     !xuiInternalAccessibilityCanAct(pOwner) ) return XUI_ERROR_INVALID_STATE;
+	iRet = __xuiDatePickerAccessibleCalendarFind(pPanel, pUser, iId, &tItem);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !tItem.bEnabled ) return XUI_ERROR_INVALID_STATE;
+	iRet = __xuiDatePickerPanelActivate(pOwner, pData, tItem.iPart, tItem.iPanel, tItem.iIndex, tItem.tDate);
+	return iRet == XUI_EVENT_DISPATCH_STOP ? XUI_OK : iRet;
+}
+
 static int __xuiDatePickerCreatePopup(xui_widget pWidget, xui_date_picker_data_t* pData)
 {
 	xui_popup_desc_t tDesc;
@@ -3043,6 +3345,9 @@ static int __xuiDatePickerCreatePopup(xui_widget pWidget, xui_date_picker_data_t
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCachePolicy(pData->pPanel, &tPolicy);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCacheRenderCallback(pData->pPanel, __xuiDatePickerPanelRender, pWidget);
 	if ( iRet == XUI_OK ) iRet = __xuiDatePickerInitPanelEvents(pData->pPanel, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAccessibilityProvider(pData->pPanel, __xuiDatePickerAccessibleCalendarCount,
+		__xuiDatePickerAccessibleCalendarGet, __xuiDatePickerAccessibleCalendarAction, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiInternalAccessibilitySetFocusResolver(pData->pPanel, __xuiDatePickerAccessibleCalendarFocus);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetChange(pData->pPopup, __xuiDatePickerPopupChanged, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetFocusPolicy(pData->pPopup, XUI_POPUP_FOCUS_CUSTOM, pData->pPanel);
 	if ( iRet == XUI_OK ) iRet = __xuiDatePickerApplyPopupStyle(pWidget, pData);
@@ -3450,7 +3755,7 @@ XUI_API int xuiDatePickerSetMode(xui_widget pWidget, int iMode)
 
 	if ( (pData == NULL) || !__xuiDatePickerModeValid(iMode) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iMode == iMode ) return XUI_OK;
-	if ( !__xuiDatePickerLimitsValid(iMode, pData->bHasMin, pData->tMin, pData->bHasMax, pData->tMax) ) {
+	if ( !__xuiDatePickerLimitsValid(iMode, pData->bShowSecond, pData->bHasMin, pData->tMin, pData->bHasMax, pData->tMax) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( pData->bPopupSizeCustom && !__xuiDatePickerPopupSizeValid(iMode, pData->bNullable, pData->fPopupWidth, pData->fPopupHeight) ) {
@@ -3646,7 +3951,7 @@ XUI_API int xuiDatePickerSetLimitRange(xui_widget pWidget, int bHasMin, xtime tM
 	xtime tOldEnd;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( !__xuiDatePickerLimitsValid(pData->iMode, bHasMin, tMin, bHasMax, tMax) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !__xuiDatePickerLimitsValid(pData->iMode, pData->bShowSecond, bHasMin, tMin, bHasMax, tMax) ) return XUI_ERROR_INVALID_ARGUMENT;
 	bHasMin = bHasMin ? 1 : 0;
 	bHasMax = bHasMax ? 1 : 0;
 	if ( pData->bHasMin == bHasMin && pData->bHasMax == bHasMax &&
@@ -3756,6 +4061,8 @@ XUI_API int xuiDatePickerSetShowSecond(xui_widget pWidget, int bShowSecond)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iNewShowSecond = bShowSecond ? 1 : 0;
 	if ( pData->bShowSecond == iNewShowSecond ) return XUI_OK;
+	if ( !__xuiDatePickerLimitsValid(pData->iMode, iNewShowSecond, pData->bHasMin, pData->tMin, pData->bHasMax, pData->tMax) )
+		return XUI_ERROR_INVALID_ARGUMENT;
 	memcpy(sOldText, pData->sText, sizeof(sOldText));
 	pData->bShowSecond = iNewShowSecond;
 	__xuiDatePickerSyncDefaultFormat(pData);
