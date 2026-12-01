@@ -11,6 +11,15 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context, xui_widget,
 void xuiInternalAccessibilityQueueRadioValueChange(xui_widget, int was_checked);
 bool xuiInternalAccessibilityHasNodeProvider(xui_widget);
 #if defined(_WIN32)
+enum {
+    XUI_NATIVE_WINDOW_PRESENT = 1u,
+    XUI_NATIVE_WINDOW_CAN_MAXIMIZE = 2u,
+    XUI_NATIVE_WINDOW_MAXIMIZED = 4u,
+    XUI_NATIVE_WINDOW_TOPMOST = 8u,
+    XUI_NATIVE_WINDOW_COLLAPSED = 16u
+};
+unsigned xuiInternalWindowAccessibilityState(xui_widget);
+void xuiInternalNativeAccessibilityTrackWindowState(xui_widget, unsigned before);
 /* Last bit in the shared pending-event mask; never delivered to application observers. */
 #define XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED 32
 bool xuiInternalAccessibilityQueueScrollChange(xui_widget);

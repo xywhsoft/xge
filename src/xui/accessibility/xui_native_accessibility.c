@@ -53,6 +53,7 @@ struct native_node {
     LONG serial;
     int host;
     int radio_selection_before; /* 0 = untracked; 1 = unchecked; 2 = checked */
+    unsigned window_state_before;
     native_progress_value progress_before;
     native_node* next;
 };
@@ -910,6 +911,22 @@ static HRESULT STDMETHODCALLTYPE scroll_item_action(IScrollItemProvider* p)
     }
     return native_end(context, hr);
 }
+static unsigned native_window_state(native_node* node)
+{
+#if XUI_ENABLE_WINDOW
+    if (node->id == 1 && node->widget && !xuiInternalAccessibilityHasNodeProvider(node->widget))
+        return xuiInternalWindowAccessibilityState(node->widget);
+#else
+    (void)node;
+#endif
+    return 0;
+}
+
+static enum WindowVisualState native_window_visual(unsigned state)
+{
+    return (state & XUI_NATIVE_WINDOW_MAXIMIZED) ? WindowVisualState_Maximized : WindowVisualState_Normal;
+}
+
 #include "xui_native_accessibility_patterns.inl"
 #include "xui_native_accessibility_text.inl"
 static IRawElementProviderSimpleVtbl simple_vtbl = {simple_query, simple_addref, simple_release, options, patterns, property, host_provider};
@@ -1049,6 +1066,21 @@ void xuiInternalNativeAccessibilityTrackProgressValue(xui_widget widget, const c
         return;
     }
 }
+void xuiInternalNativeAccessibilityTrackWindowState(xui_widget widget, unsigned before)
+{
+    const uint32_t bit = 1u << (XUI_ACCESSIBLE_EVENT_STATE_CHANGED - 1);
+    xui_context context = widget->pContext;
+    if (!thread_has_bridge || !uia_listening || !uia_listening() ||
+        (widget->iActiveAccessibilityEvents & bit) ||
+        (context->bAccessibilityFlushing && widget->iAccessibilitySeenEpoch == context->iAccessibilityFlushEpoch &&
+         (widget->iAccessibilitySeenEvents & bit)) ||
+        !xuiWidgetIsAttachedToContext(widget) || xuiInternalAccessibilityHasNodeProvider(widget)) return;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
+        native_node* node = provider(b, widget, 1, 0);
+        if (node && !node->window_state_before) node->window_state_before = before;
+        return;
+    }
+}
 bool xuiInternalNativeAccessibilityListening(xui_context context)
 {
     if (!thread_has_bridge) return false;
@@ -1170,10 +1202,39 @@ static void raise_radio_selection(native_node* node, uint32_t state, int before)
     else if (!radio_group_selection(radio_group_parent(node)))
         (void)uia_event(&node->simple, UIA_SelectionItem_ElementRemovedFromSelectionEventId);
 }
+static void raise_window_state(native_node* node, unsigned before, int can_collapse)
+{
+    const unsigned after = native_window_state(node);
+    const unsigned changed = before ^ after;
+    if (!before || !after) return;
+    if (changed & XUI_NATIVE_WINDOW_MAXIMIZED) {
+        VARIANT old_value = {.vt = VT_I4}, new_value = {.vt = VT_I4};
+        old_value.lVal = native_window_visual(before);
+        new_value.lVal = native_window_visual(after);
+        (void)uia_property(&node->simple, UIA_WindowWindowVisualStatePropertyId, old_value, new_value);
+    }
+    if (can_collapse && (changed & XUI_NATIVE_WINDOW_COLLAPSED) && native_event_target_alive(node)) {
+        VARIANT old_value = {.vt = VT_I4}, new_value = {.vt = VT_I4};
+        old_value.lVal = (before & XUI_NATIVE_WINDOW_COLLAPSED) ? ExpandCollapseState_Collapsed : ExpandCollapseState_Expanded;
+        new_value.lVal = (after & XUI_NATIVE_WINDOW_COLLAPSED) ? ExpandCollapseState_Collapsed : ExpandCollapseState_Expanded;
+        (void)uia_property(&node->simple, UIA_ExpandCollapseExpandCollapseStatePropertyId, old_value, new_value);
+    }
+    const unsigned flags[] = {XUI_NATIVE_WINDOW_CAN_MAXIMIZE, XUI_NATIVE_WINDOW_TOPMOST};
+    const PROPERTYID properties[] = {UIA_WindowCanMaximizePropertyId, UIA_WindowIsTopmostPropertyId};
+    for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]) && native_event_target_alive(node); ++i) {
+        if (changed & flags[i]) {
+            VARIANT old_value = {.vt = VT_BOOL}, new_value = {.vt = VT_BOOL};
+            old_value.boolVal = (before & flags[i]) ? VARIANT_TRUE : VARIANT_FALSE;
+            new_value.boolVal = (after & flags[i]) ? VARIANT_TRUE : VARIANT_FALSE;
+            (void)uia_property(&node->simple, properties[i], old_value, new_value);
+        }
+    }
+}
 static void raise_semantic_event(native_node* node, const xui_accessibility_event_t* event)
 {
     xui_accessible_node_t accessible = {0};
     native_progress_value progress_before = {0};
+    unsigned window_before = 0;
     int default_radio;
     HRESULT hr;
     if (event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) {
@@ -1195,6 +1256,10 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
     if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
         progress_before = node->progress_before;
         node->progress_before = (native_progress_value){0};
+    }
+    if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED) {
+        window_before = node->window_state_before;
+        node->window_state_before = 0;
     }
     accessible.iSize = sizeof(accessible);
     hr = read_node(node, &accessible);
@@ -1221,16 +1286,18 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
              accessible.iRole == XUI_ACCESSIBLE_ROLE_DOCUMENT))
             (void)uia_event(&node->simple, UIA_Text_TextChangedEventId);
     } else if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED) {
+        const int has_expand = (accessible.iActions & (XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_EXPAND) |
+                                                        XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE))) != 0;
+        const int default_window = accessible.iRole == XUI_ACCESSIBLE_ROLE_WINDOW && native_window_state(node) != 0;
         raise_bool_property(node, UIA_IsEnabledPropertyId,
             !(accessible.iState & XUI_ACCESSIBLE_STATE_DISABLED));
+        if (window_before && native_event_target_alive(node)) raise_window_state(node, window_before, has_expand);
         if (node->bridge->context && accessible.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON &&
             (accessible.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE)))
             raise_int_property(node, UIA_ToggleToggleStatePropertyId,
                 (accessible.iState & XUI_ACCESSIBLE_STATE_MIXED) ? ToggleState_Indeterminate :
                 (accessible.iState & XUI_ACCESSIBLE_STATE_CHECKED) ? ToggleState_On : ToggleState_Off);
-        if (node->bridge->context &&
-            (accessible.iActions & (XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_EXPAND) |
-                                    XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE))))
+        if (node->bridge->context && has_expand && !default_window)
             raise_int_property(node, UIA_ExpandCollapseExpandCollapseStatePropertyId,
                 (accessible.iState & XUI_ACCESSIBLE_STATE_EXPANDED) ? ExpandCollapseState_Expanded :
                 (accessible.iState & XUI_ACCESSIBLE_STATE_COLLAPSED) ? ExpandCollapseState_Collapsed :
@@ -1258,6 +1325,9 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
                         n->progress_before = (native_progress_value){0};
                         break;
                     }
+            if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED)
+                for (native_node* n = b->nodes; n; n = n->next)
+                    if (n->widget == widget && n->window_state_before) { n->window_state_before = 0; break; }
             return;
         }
         if (event->iType == XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED) {

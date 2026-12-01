@@ -232,7 +232,18 @@ static HRESULT STDMETHODCALLTYPE window_visual_set(IWindowProvider* p,
         state != WindowVisualState_Minimized) return E_INVALIDARG;
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
-    hr = state == WindowVisualState_Normal ? S_OK : (HRESULT)UIA_E_INVALIDOPERATION;
+    unsigned window = native_window_state(node);
+    hr = (HRESULT)UIA_E_INVALIDOPERATION;
+    if (state == WindowVisualState_Normal && !(window & XUI_NATIVE_WINDOW_PRESENT)) hr = S_OK;
+#if XUI_ENABLE_WINDOW
+    if ((window & XUI_NATIVE_WINDOW_PRESENT) && state != WindowVisualState_Minimized) {
+        if (!xuiWidgetGetEffectiveEnabled(node->widget))
+            hr = (HRESULT)UIA_E_ELEMENTNOTENABLED;
+        else if (xuiWindowIsOpen(node->widget) && xuiInternalAccessibilityCanAct(node->widget) &&
+                 (state == WindowVisualState_Normal || (window & XUI_NATIVE_WINDOW_CAN_MAXIMIZE)))
+            hr = action_result(xuiWindowSetMaximized(node->widget, state == WindowVisualState_Maximized));
+    }
+#endif
     return native_end(context, hr);
 }
 static HRESULT STDMETHODCALLTYPE window_close(IWindowProvider* p)
@@ -260,7 +271,7 @@ static HRESULT STDMETHODCALLTYPE window_wait(IWindowProvider* p, int millisecond
     *out = TRUE;
     return native_end(context, S_OK);
 }
-static HRESULT window_false(IWindowProvider* p, WINBOOL* out)
+static HRESULT window_flag(IWindowProvider* p, WINBOOL* out, unsigned flag)
 {
     native_node* node = NODE(IWindowProvider, window, p);
     xui_context context;
@@ -269,14 +280,15 @@ static HRESULT window_false(IWindowProvider* p, WINBOOL* out)
     *out = FALSE;
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
+    *out = (native_window_state(node) & flag) ? TRUE : FALSE;
     return native_end(context, S_OK);
 }
 static HRESULT STDMETHODCALLTYPE window_can_maximize(IWindowProvider* p, WINBOOL* out)
-{ return window_false(p, out); }
+{ return window_flag(p, out, XUI_NATIVE_WINDOW_CAN_MAXIMIZE); }
 static HRESULT STDMETHODCALLTYPE window_can_minimize(IWindowProvider* p, WINBOOL* out)
-{ return window_false(p, out); }
+{ return window_flag(p, out, 0); }
 static HRESULT STDMETHODCALLTYPE window_topmost(IWindowProvider* p, WINBOOL* out)
-{ return window_false(p, out); }
+{ return window_flag(p, out, XUI_NATIVE_WINDOW_TOPMOST); }
 static HRESULT STDMETHODCALLTYPE window_modal(IWindowProvider* p, WINBOOL* out)
 {
     native_node* node = NODE(IWindowProvider, window, p);
@@ -302,6 +314,7 @@ static HRESULT STDMETHODCALLTYPE window_visual(IWindowProvider* p,
     *out = WindowVisualState_Normal;
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
+    *out = native_window_visual(native_window_state(node));
     return native_end(context, S_OK);
 }
 static HRESULT STDMETHODCALLTYPE window_interaction(IWindowProvider* p,
@@ -314,5 +327,8 @@ static HRESULT STDMETHODCALLTYPE window_interaction(IWindowProvider* p,
     *out = WindowInteractionState_ReadyForUserInteraction;
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
+    xui_widget modal = xuiInternalInputModalRoot(context);
+    if (modal && node->widget && !xuiInternalInputFocusContains(modal, node->widget))
+        *out = WindowInteractionState_BlockedByModalWindow;
     return native_end(context, S_OK);
 }

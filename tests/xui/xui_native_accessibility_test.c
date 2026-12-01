@@ -32,7 +32,9 @@ enum { MAKE_BUTTON=WM_APP+110, BUTTON_SELECTABLE, BUTTON_ENABLED, BUTTON_CLICKS,
 enum { MAKE_BREADCRUMB=WM_APP+120, CLIP_BREADCRUMB, BREADCRUMB_CLICKS, DESTROY_BREADCRUMB };
 enum { MAKE_NATIVE_WINDOW=WM_APP+130, COLLAPSE_NATIVE_WINDOW, NATIVE_WINDOW_CHROME,
     NATIVE_WINDOW_SHOW_CLOSE, NATIVE_WINDOW_CLOSES, DESTROY_NATIVE_WINDOW,
-    MAKE_COVER_WINDOW, HIDE_COVER_WINDOW, DESTROY_COVER_WINDOW, NATIVE_WINDOW_PROJECTION };
+    MAKE_COVER_WINDOW, HIDE_COVER_WINDOW, DESTROY_COVER_WINDOW, NATIVE_WINDOW_PROJECTION,
+    NATIVE_WINDOW_MAX_POLICY, NATIVE_WINDOW_TOPMOST, NATIVE_WINDOW_ENABLE,
+    NATIVE_WINDOW_ROUND_TRIP, NATIVE_WINDOW_MODAL };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
 enum { PROGRESS_REFRESH_LOADING, PROGRESS_REFRESH_EQUIVALENT, PROGRESS_REFRESH_HIDDEN_EDIT,
     PROGRESS_REFRESH_DETERMINATE };
@@ -55,6 +57,7 @@ typedef struct probe_data {
     xui_widget inventory, inventory_focus, button, breadcrumb;
     int breadcrumb_clicks;
     xui_widget xui_window, cover_window;
+    xui_msgbox modal_box;
     int window_closes;
 } probe_data;
 static const char markdown[]="# \xe6\xa0\x87\xe9\xa2\x98\n\n- [ ] todo\n\n[go](https://example.invalid)\n\n| A | B |\n| - | - |\n| x | y |\n";
@@ -103,6 +106,8 @@ typedef struct uia_event_probe {
     LONG progress_range_available_on,progress_range_available_off;
     LONG scroll_counts[SCROLL_PROPERTY_COUNT],scroll_bad_type;
     LONG64 scroll_values[SCROLL_PROPERTY_COUNT];
+    LONG window_maximized, window_restored, window_topmost, window_not_topmost;
+    LONG window_can_maximize, window_cannot_maximize;
 } uia_event_probe;
 #define EVENT_PROBE(type,member,value) ((uia_event_probe*)((char*)(value)-offsetof(uia_event_probe,member)))
 static HRESULT STDMETHODCALLTYPE event_probe_query(IUIAutomationEventHandler* value,REFIID iid,void** out)
@@ -162,6 +167,14 @@ static HRESULT STDMETHODCALLTYPE property_probe_event(IUIAutomationPropertyChang
         InterlockedIncrement(&probe->expand_events);
     if(property_id==UIA_SelectionItemIsSelectedPropertyId && new_value.vt==VT_BOOL)
         InterlockedIncrement(new_value.boolVal?&probe->radio_property_on:&probe->radio_property_off);
+    if(property_id==UIA_WindowWindowVisualStatePropertyId && new_value.vt==VT_I4) {
+        if(new_value.lVal==WindowVisualState_Maximized)InterlockedIncrement(&probe->window_maximized);
+        if(new_value.lVal==WindowVisualState_Normal)InterlockedIncrement(&probe->window_restored);
+    }
+    if(property_id==UIA_WindowIsTopmostPropertyId && new_value.vt==VT_BOOL)
+        InterlockedIncrement(new_value.boolVal?&probe->window_topmost:&probe->window_not_topmost);
+    if(property_id==UIA_WindowCanMaximizePropertyId && new_value.vt==VT_BOOL)
+        InterlockedIncrement(new_value.boolVal?&probe->window_can_maximize:&probe->window_cannot_maximize);
     for(int i=0;i<SCROLL_PROPERTY_COUNT;i++) if(property_id==scroll_event_ids[i]) {
         double number;
         LONG64 bits;
@@ -725,6 +738,26 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
     case NATIVE_WINDOW_PROJECTION:
         return xuiInternalNativeAccessibilityBind(data->context,window,
             wp ? (xui_rect_t){9,13,800,600} : (xui_rect_t){0,0,640,480});
+    case NATIVE_WINDOW_MAX_POLICY:
+        CHECK(xuiWindowSetShowMaximize(data->xui_window,(wp&1)!=0)==XUI_OK);
+        CHECK(xuiWindowSetResizable(data->xui_window,(wp&2)!=0)==XUI_OK);
+        CHECK(xuiWindowSetShowTitleBar(data->xui_window,(wp&4)!=0)==XUI_OK);
+        return XUI_OK;
+    case NATIVE_WINDOW_TOPMOST: return xuiWindowSetTopMost(data->xui_window,(int)wp);
+    case NATIVE_WINDOW_ENABLE: return xuiWidgetSetEnabled(data->xui_window,(int)wp);
+    case NATIVE_WINDOW_ROUND_TRIP:
+        CHECK(xuiWindowSetMaximized(data->xui_window,1)==XUI_OK);
+        return xuiWindowSetMaximized(data->xui_window,0);
+    case NATIVE_WINDOW_MODAL:
+        if (wp) {
+            const xui_msgbox_desc_t desc={.iSize=sizeof(desc),.sTitle="Native modal message",
+                .sMessage="Blocks the underlying XUI window.",.bHasModal=1,.bModal=1};
+            CHECK(xuiMsgBoxShow(data->context,&data->modal_box,&desc)==XUI_OK);
+            return xuiLayout(data->context);
+        }
+        CHECK(xuiMsgBoxDestroyChecked(data->modal_box)==XUI_OK);
+        data->modal_box=NULL;
+        return xuiLayout(data->context);
     case DESTROY_NATIVE_WINDOW:
         ShowWindow(window,SW_HIDE);
         return xuiWidgetDestroyChecked(data->xui_window);
@@ -1142,6 +1175,103 @@ static void breadcrumb_cases(IUIAutomation* client,IUIAutomationElement* host,HW
     puts("Actual UIA breadcrumb: link Invoke, read-only text, clipping and stale provider passed");
 }
 
+static void window_event_count(HWND hwnd,LONG* value,LONG expected,const char* name)
+{
+    DWORD start=GetTickCount();
+    (void)SendMessageW(hwnd,GET_CALLBACKS,0,0);
+    while(InterlockedCompareExchange(value,0,0)<expected && GetTickCount()-start<1500)Sleep(10);
+    if(InterlockedCompareExchange(value,0,0)!=expected)
+        fprintf(stderr,"Window property %s: got %ld, expected %ld\n",name,(long)InterlockedCompareExchange(value,0,0),(long)expected);
+    CHECK(InterlockedCompareExchange(value,0,0)==expected);
+}
+#define WINDOW_EVENTS(member, count) window_event_count(hwnd,&events.member,(count),#member)
+
+static void native_window_pattern_cases(IUIAutomation* client,IUIAutomationElement* host,HWND hwnd,
+    IUIAutomationElement* window,IUIAutomationWindowPattern* pattern,RECT full)
+{
+    PROPERTYID ids[]={UIA_WindowWindowVisualStatePropertyId,UIA_WindowIsTopmostPropertyId,
+        UIA_WindowCanMaximizePropertyId,UIA_ExpandCollapseExpandCollapseStatePropertyId};
+    uia_event_probe events={.event={&event_probe_vtbl},.property={&property_probe_vtbl},.refs=1};
+    IUIAutomationExpandCollapsePattern* expand=NULL;
+    enum ExpandCollapseState expanded;
+    enum WindowVisualState visual;
+    enum WindowInteractionState interaction;
+    BOOL value;
+    RECT actual;
+
+    HR(IUIAutomationWindowPattern_get_CurrentCanMaximize(pattern,&value));CHECK(value);
+    HR(IUIAutomationWindowPattern_get_CurrentCanMinimize(pattern,&value));CHECK(!value);
+    CHECK(FAILED(IUIAutomationWindowPattern_SetWindowVisualState(pattern,WindowVisualState_Minimized)));
+    HR(IUIAutomationWindowPattern_get_CurrentIsTopmost(pattern,&value));CHECK(!value);
+    HR(IUIAutomationElement_GetCurrentPattern(window,UIA_ExpandCollapsePatternId,(IUnknown**)&expand));CHECK(expand);
+    (void)SendMessageW(hwnd,GET_CALLBACKS,0,0);
+    HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client,window,TreeScope_Element,
+        NULL,&events.property,ids,(int)(sizeof(ids)/sizeof(ids[0]))));
+
+    HR(IUIAutomationWindowPattern_SetWindowVisualState(pattern,WindowVisualState_Maximized));
+    HR(IUIAutomationWindowPattern_get_CurrentWindowVisualState(pattern,&visual));CHECK(visual==WindowVisualState_Maximized);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(window,&actual));
+    CHECK(actual.right-actual.left>full.right-full.left && actual.bottom-actual.top>full.bottom-full.top);
+    WINDOW_EVENTS(window_maximized,1);
+    HR(IUIAutomationWindowPattern_SetWindowVisualState(pattern,WindowVisualState_Maximized));
+    HR(IUIAutomationExpandCollapsePattern_Collapse(expand));
+    HR(IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(expand,&expanded));CHECK(expanded==ExpandCollapseState_Collapsed);
+    HR(IUIAutomationWindowPattern_get_CurrentWindowVisualState(pattern,&visual));CHECK(visual==WindowVisualState_Maximized);
+    WINDOW_EVENTS(expand_events,1);
+    HR(IUIAutomationExpandCollapsePattern_Expand(expand));
+    WINDOW_EVENTS(expand_events,2);
+    HR(IUIAutomationWindowPattern_SetWindowVisualState(pattern,WindowVisualState_Normal));
+    HR(IUIAutomationWindowPattern_get_CurrentWindowVisualState(pattern,&visual));CHECK(visual==WindowVisualState_Normal);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(window,&actual));CHECK(EqualRect(&full,&actual));
+    WINDOW_EVENTS(window_restored,1);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_ROUND_TRIP,0,0)==XUI_OK);
+    (void)SendMessageW(hwnd,GET_CALLBACKS,0,0);
+    Sleep(125);
+    WINDOW_EVENTS(window_maximized,1);
+    WINDOW_EVENTS(window_restored,1);
+
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_TOPMOST,1,0)==XUI_OK);
+    HR(IUIAutomationWindowPattern_get_CurrentIsTopmost(pattern,&value));CHECK(value);
+    WINDOW_EVENTS(window_topmost,1);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_TOPMOST,0,0)==XUI_OK);
+    HR(IUIAutomationWindowPattern_get_CurrentIsTopmost(pattern,&value));CHECK(!value);
+    WINDOW_EVENTS(window_not_topmost,1);
+
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_MAX_POLICY,6,0)==XUI_OK);
+    HR(IUIAutomationWindowPattern_get_CurrentCanMaximize(pattern,&value));CHECK(value);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_MAX_POLICY,4,0)==XUI_OK);
+    HR(IUIAutomationWindowPattern_get_CurrentCanMaximize(pattern,&value));CHECK(!value);
+    CHECK(FAILED(IUIAutomationWindowPattern_SetWindowVisualState(pattern,WindowVisualState_Maximized)));
+    WINDOW_EVENTS(window_cannot_maximize,1);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_MAX_POLICY,5,0)==XUI_OK);
+    HR(IUIAutomationWindowPattern_get_CurrentCanMaximize(pattern,&value));CHECK(value);
+    WINDOW_EVENTS(window_can_maximize,1);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_MAX_POLICY,7,0)==XUI_OK);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_ENABLE,0,0)==XUI_OK);
+    CHECK(IUIAutomationWindowPattern_SetWindowVisualState(pattern,WindowVisualState_Maximized)==(HRESULT)UIA_E_ELEMENTNOTENABLED);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_ENABLE,1,0)==XUI_OK);
+    HR(IUIAutomation_RemovePropertyChangedEventHandler(client,window,&events.property));
+    IUIAutomationExpandCollapsePattern_Release(expand);
+
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_MODAL,1,0)==XUI_OK);
+    IUIAutomationElement* dialog=by_name(client,host,L"Native modal message");
+    IUIAutomationWindowPattern* modal=NULL;
+    HR(IUIAutomationElement_GetCurrentPattern(dialog,UIA_WindowPatternId,(IUnknown**)&modal));CHECK(modal);
+    HR(IUIAutomationWindowPattern_get_CurrentIsModal(modal,&value));CHECK(value);
+    HR(IUIAutomationWindowPattern_get_CurrentWindowInteractionState(modal,&interaction));
+    CHECK(interaction==WindowInteractionState_ReadyForUserInteraction);
+    HR(IUIAutomationWindowPattern_get_CurrentWindowInteractionState(pattern,&interaction));
+    CHECK(interaction==WindowInteractionState_BlockedByModalWindow);
+    CHECK(FAILED(IUIAutomationWindowPattern_SetWindowVisualState(pattern,WindowVisualState_Maximized)));
+    IUIAutomationWindowPattern_Release(modal);
+    IUIAutomationElement_Release(dialog);
+    CHECK(SendMessageW(hwnd,NATIVE_WINDOW_MODAL,0,0)==XUI_OK);
+    HR(IUIAutomationWindowPattern_get_CurrentWindowInteractionState(pattern,&interaction));
+    CHECK(interaction==WindowInteractionState_ReadyForUserInteraction);
+    puts("Actual UIA WindowPattern: maximize, restore, coalesced properties, topmost, expand and modal gating passed");
+}
+#undef WINDOW_EVENTS
+
 static void native_window_cases(IUIAutomation* client,IUIAutomationElement* host,HWND hwnd)
 {
     IUIAutomationElement *window,*hit=NULL,*cover=NULL,*hidden=NULL;
@@ -1193,6 +1323,7 @@ static void native_window_cases(IUIAutomation* client,IUIAutomationElement* host
     CHECK(SendMessageW(hwnd,COLLAPSE_NATIVE_WINDOW,0,0)==XUI_OK);
     HR(IUIAutomationElement_get_CurrentBoundingRectangle(window,&restored));
     CHECK(EqualRect(&full,&restored));
+    native_window_pattern_cases(client,host,hwnd,window,pattern,full);
 
     CHECK(SendMessageW(hwnd,NATIVE_WINDOW_SHOW_CLOSE,0,0)==XUI_OK);
     CHECK(FAILED(IUIAutomationWindowPattern_Close(pattern)) && SendMessageW(hwnd,NATIVE_WINDOW_CLOSES,0,0)==0);

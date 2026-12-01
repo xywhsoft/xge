@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_WINDOW
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -1872,6 +1873,10 @@ static int __xuiWindowAccessibleNode(xui_widget pWidget, xui_accessible_node_t* 
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_WINDOW;
 	pNode->sName = pData->sTitle;
 	pNode->iState |= pData->bCollapsed ? XUI_ACCESSIBLE_STATE_COLLAPSED : XUI_ACCESSIBLE_STATE_EXPANDED;
+	if ( pData->bOpen && pWidget->bModalFocus ) pNode->iState |= XUI_ACCESSIBLE_STATE_MODAL;
+	if ( pData->bShowTitleBar && pData->bShowCollapse )
+		pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_EXPAND) |
+			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE);
 	if ( pData->bShowClose ) pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_CLOSE);
 	return XUI_OK;
 }
@@ -1881,8 +1886,46 @@ static int __xuiWindowAccessibleAction(xui_widget pWidget, int iAction, const vo
 	xui_window_data_t* pData = __xuiWindowGetData(pWidget);
 	(void)pPayload;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( iAction != XUI_ACCESSIBLE_ACTION_CLOSE || !pData->bShowClose ) return XUI_ERROR_UNSUPPORTED;
-	return __xuiWindowRequestClose(pWidget, pData);
+	if ( iAction == XUI_ACCESSIBLE_ACTION_CLOSE && pData->bShowClose )
+		return __xuiWindowRequestClose(pWidget, pData);
+	if ( pData->bShowTitleBar && pData->bShowCollapse &&
+	     (iAction == XUI_ACCESSIBLE_ACTION_EXPAND || iAction == XUI_ACCESSIBLE_ACTION_COLLAPSE) )
+		return xuiWindowSetCollapsed(pWidget, iAction == XUI_ACCESSIBLE_ACTION_COLLAPSE);
+	return XUI_ERROR_UNSUPPORTED;
+}
+
+static unsigned __xuiWindowAccessibilityState(const xui_window_data_t* pData)
+{
+#if defined(_WIN32)
+	return XUI_NATIVE_WINDOW_PRESENT |
+		(pData->bShowTitleBar && (pData->bShowMaximize || pData->bResizable) ? XUI_NATIVE_WINDOW_CAN_MAXIMIZE : 0u) |
+		(pData->bMaximized ? XUI_NATIVE_WINDOW_MAXIMIZED : 0u) |
+		(pData->bTopMost ? XUI_NATIVE_WINDOW_TOPMOST : 0u) |
+		(pData->bCollapsed ? XUI_NATIVE_WINDOW_COLLAPSED : 0u);
+#else
+	(void)pData;
+	return 0;
+#endif
+}
+
+#if defined(_WIN32)
+unsigned xuiInternalWindowAccessibilityState(xui_widget pWidget)
+{
+	const xui_window_data_t* pData = __xuiWindowGetData(pWidget);
+	return pData != NULL ? __xuiWindowAccessibilityState(pData) : 0;
+}
+#endif
+
+static void __xuiWindowNotifyState(xui_widget pWidget, const xui_window_data_t* pData, unsigned iBefore)
+{
+#if defined(_WIN32)
+	if ( iBefore != __xuiWindowAccessibilityState(pData) )
+		xuiInternalNativeAccessibilityTrackWindowState(pWidget, iBefore);
+#else
+	(void)pData;
+	(void)iBefore;
+#endif
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 }
 
 static const xui_internal_accessibility_adapter_t g_xuiWindowAccessible = {
@@ -2254,11 +2297,13 @@ XUI_API int xuiWindowSetShowTitleBar(xui_widget pWidget, int bShow)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bShow = bShow ? 1 : 0;
 	if ( pData->bShowTitleBar == bShow ) return XUI_OK;
+	unsigned iBefore = __xuiWindowAccessibilityState(pData);
 	__xuiWindowCancelInteraction(pWidget, pData, 1);
 	__xuiWindowCancelButtonPress(pWidget, pData, 1);
 	pData->bShowTitleBar = bShow;
 	__xuiWindowApplyDefaultResizeEdges(pData);
 	__xuiWindowIncrementCounter(&pData->iChangeCount);
+	__xuiWindowNotifyState(pWidget, pData, iBefore);
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
@@ -2309,8 +2354,10 @@ XUI_API int xuiWindowSetResizable(xui_widget pWidget, int bEnabled)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bEnabled = bEnabled ? 1 : 0;
 	if ( pData->bResizable == bEnabled ) return XUI_OK;
+	unsigned iBefore = __xuiWindowAccessibilityState(pData);
 	__xuiWindowCancelInteraction(pWidget, pData, 1);
 	pData->bResizable = bEnabled;
+	__xuiWindowNotifyState(pWidget, pData, iBefore);
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
@@ -2362,8 +2409,10 @@ XUI_API int xuiWindowSetShowMaximize(xui_widget pWidget, int bShow)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bShow = bShow ? 1 : 0;
 	if ( pData->bShowMaximize == bShow ) return XUI_OK;
+	unsigned iBefore = __xuiWindowAccessibilityState(pData);
 	__xuiWindowCancelButtonPress(pWidget, pData, 1);
 	pData->bShowMaximize = bShow;
+	__xuiWindowNotifyState(pWidget, pData, iBefore);
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
@@ -2404,6 +2453,7 @@ XUI_API int xuiWindowSetCollapsed(xui_widget pWidget, int bCollapsed)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bCollapsed = bCollapsed ? 1 : 0;
 	if ( pData->bCollapsed == bCollapsed ) return XUI_OK;
+	unsigned iBefore = __xuiWindowAccessibilityState(pData);
 	__xuiWindowCancelInteraction(pWidget, pData, 1);
 	__xuiWindowCancelButtonPress(pWidget, pData, 1);
 	__xuiWindowResolve(pWidget, pData, &tResolved);
@@ -2426,7 +2476,7 @@ XUI_API int xuiWindowSetCollapsed(xui_widget pWidget, int bCollapsed)
 		(void)__xuiWindowApplyRect(pWidget, pData, tOldRect);
 		return iRet;
 	}
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	__xuiWindowNotifyState(pWidget, pData, iBefore);
 	__xuiWindowIncrementCounter(&pData->iChangeCount);
 	return __xuiWindowInvalidateChrome(pWidget, pData,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -2451,6 +2501,7 @@ XUI_API int xuiWindowSetMaximized(xui_widget pWidget, int bMaximized)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bMaximized = bMaximized ? 1 : 0;
 	if ( pData->bMaximized == bMaximized && !(bMaximized && pData->bCollapsed) ) return XUI_OK;
+	unsigned iBefore = __xuiWindowAccessibilityState(pData);
 	__xuiWindowCancelInteraction(pWidget, pData, 1);
 	__xuiWindowCancelButtonPress(pWidget, pData, 1);
 	tOldRect = xuiWidgetGetRect(pWidget);
@@ -2470,7 +2521,7 @@ XUI_API int xuiWindowSetMaximized(xui_widget pWidget, int bMaximized)
 				return iRet;
 			}
 			__xuiWindowIncrementCounter(&pData->iChangeCount);
-			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+			__xuiWindowNotifyState(pWidget, pData, iBefore);
 			return __xuiWindowInvalidateChrome(pWidget, pData,
 				XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		}
@@ -2501,7 +2552,7 @@ XUI_API int xuiWindowSetMaximized(xui_widget pWidget, int bMaximized)
 		return iRet;
 	}
 	__xuiWindowIncrementCounter(&pData->iChangeCount);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	__xuiWindowNotifyState(pWidget, pData, iBefore);
 	return __xuiWindowInvalidateChrome(pWidget, pData,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
@@ -2533,6 +2584,7 @@ XUI_API int xuiWindowSetTopMost(xui_widget pWidget, int bTopMost)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bTopMost = bTopMost ? 1 : 0;
 	if ( pData->bTopMost == bTopMost ) return XUI_OK;
+	unsigned iBefore = __xuiWindowAccessibilityState(pData);
 	bOldTopMost = pData->bTopMost;
 	pData->bTopMost = bTopMost;
 	iRet = __xuiWindowApplyLayerAndZ(pWidget, pData);
@@ -2545,6 +2597,7 @@ XUI_API int xuiWindowSetTopMost(xui_widget pWidget, int bTopMost)
 		return iRet;
 	}
 	__xuiWindowIncrementCounter(&pData->iChangeCount);
+	__xuiWindowNotifyState(pWidget, pData, iBefore);
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
