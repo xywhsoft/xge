@@ -39,6 +39,12 @@ typedef struct native_range_properties {
     double min, max, small_change, large_change;
 } native_range_properties;
 
+typedef struct native_virtual_selection {
+    uint64_t before;
+    uint64_t current;
+    int index;
+} native_virtual_selection;
+
 struct native_node {
     IRawElementProviderSimple simple;
     IRawElementProviderFragment fragment;
@@ -68,6 +74,7 @@ struct native_node {
     native_dual_value value_before;
     native_range_slider_values range_slider_before;
     native_range_properties* range_properties_before;
+    native_virtual_selection* virtual_selection;
     int readonly_before; /* 0 = untracked; 1 = writable; 2 = readonly */
     native_node* next;
 };
@@ -122,6 +129,7 @@ static ULONG native_release(native_node* n)
     if (!refs) {
         SysFreeString(n->value_before.text);
         free(n->range_properties_before);
+        free(n->virtual_selection);
         bridge_release(n->bridge);
         free(n);
     }
@@ -191,25 +199,32 @@ static HRESULT native_begin(native_node* n, xui_context* context)
 }
 static HRESULT native_end(xui_context context, HRESULT result)
 { xuiInternalOperationLeave(context); return result; }
-static HRESULT read_node_position(native_node* n, xui_accessible_node_t* out, int* node_count)
+static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint, xui_accessible_node_t* out, int* node_count)
 {
     int i, count;
     memset(out, 0, sizeof(*out)); out->iSize = sizeof(*out);
-    if (n->host) { out->iRole = XUI_ACCESSIBLE_ROLE_ROOT; out->sName = "XUI"; return S_OK; }
-    if (!xuiInternalWidgetIsValid(n->widget)) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
-    count = xuiWidgetGetAccessibleNodeCount(n->widget);
+    if (!xuiInternalWidgetIsValid(widget)) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+    count = xuiWidgetGetAccessibleNodeCount(widget);
     if (node_count) *node_count = count;
     /* The position is only a hint: provider identity belongs to the ID. */
-    if (n->index_hint >= 0 && n->index_hint < count &&
-        xuiWidgetGetAccessibleNode(n->widget, n->index_hint, out) == XUI_OK && out->iId == n->id)
+    if (*hint >= 0 && *hint < count &&
+        xuiWidgetGetAccessibleNode(widget, *hint, out) == XUI_OK && out->iId == id)
         return S_OK;
-    n->index_hint = -1;
+    *hint = -1;
     for (i = 0; i < count; i++) {
-        if (xuiWidgetGetAccessibleNode(n->widget, i, out) != XUI_OK)
+        if (xuiWidgetGetAccessibleNode(widget, i, out) != XUI_OK)
             return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
-        if (out->iId == n->id) { n->index_hint = i; return S_OK; }
+        if (out->iId == id) { *hint = i; return S_OK; }
     }
     return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+}
+static HRESULT read_node_position(native_node* n, xui_accessible_node_t* out, int* node_count)
+{
+    if (n->host) {
+        *out = (xui_accessible_node_t){.iSize = sizeof(*out), .iRole = XUI_ACCESSIBLE_ROLE_ROOT, .sName = "XUI"};
+        return S_OK;
+    }
+    return read_widget_node(n->widget, n->id, &n->index_hint, out, node_count);
 }
 static HRESULT read_node(native_node* n, xui_accessible_node_t* out)
 { return read_node_position(n, out, NULL); }
@@ -1154,6 +1169,13 @@ static void retire_widget_nodes(xui_widget widget, uint64_t first, uint64_t last
         native_node** link = &b->nodes;
         while (*link) {
             native_node* n = *link;
+            if (n->widget == widget && n->virtual_selection) {
+                uint64_t selected = n->virtual_selection->current ? n->virtual_selection->current : n->virtual_selection->before;
+                if (selected >= first && selected <= last) {
+                    free(n->virtual_selection);
+                    n->virtual_selection = NULL;
+                }
+            }
             if (!n->host && n->widget == widget && n->id >= first && n->id <= last) {
                 *link = n->next;
                 n->widget = NULL;
@@ -1211,6 +1233,28 @@ static native_node* track_default_root(xui_widget widget, int type)
     for (native_bridge* b = bridges; b; b = b->next) if (b->context == widget->pContext)
         return uia_listening && uia_listening() ? provider(b, widget, 1, 0) : NULL;
     return NULL;
+}
+
+void xuiInternalNativeAccessibilityTrackVirtualSelection(xui_widget widget, uint64_t before, uint64_t current,
+    int index)
+{
+    if (!can_track_before(widget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED)) return;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == widget->pContext) {
+        if (!uia_listening || !uia_listening()) return;
+        native_node* node = provider(b, widget, 1, 0);
+        if (!node) return;
+        if (node->virtual_selection) {
+            node->virtual_selection->current = current;
+            node->virtual_selection->index = index;
+        } else if (before != current) {
+            native_virtual_selection* change = malloc(sizeof(*change));
+            if (change) {
+                *change = (native_virtual_selection){before, current, index};
+                node->virtual_selection = change;
+            }
+        }
+        return;
+    }
 }
 
 void xuiInternalNativeAccessibilityTrackRangeProperties(xui_widget widget, double min, double max,
@@ -1350,6 +1394,20 @@ static void raise_pattern_availability(native_node* node, PROPERTYID property_id
 static bool native_event_target_alive(native_node* node)
 {
     return node->bridge->context && node->widget && xuiInternalWidgetIsValid(node->widget);
+}
+
+static void raise_virtual_selection(native_node* container, native_virtual_selection change)
+{
+    xui_accessible_node_t a;
+    if (!change.current || change.current == change.before || !native_event_target_alive(container)) return;
+    if (FAILED(read_widget_node(container->widget, change.current, &change.index, &a, NULL)) ||
+        a.iParentId != container->id || !(a.iState & XUI_ACCESSIBLE_STATE_SELECTED) ||
+        !native_event_target_alive(container)) return;
+    native_node* item = provider_at(container->bridge, container->widget, change.current, change.index);
+    if (!item) return;
+    native_addref(item);
+    (void)uia_event(&item->simple, UIA_SelectionItem_ElementSelectedEventId);
+    native_release(item);
 }
 
 static void raise_range_properties(native_node* node, const xui_accessible_node_t* a,
@@ -1503,7 +1561,14 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
         return;
     }
     if (event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED) {
+        native_virtual_selection change = {0};
+        if (node->virtual_selection) {
+            change = *node->virtual_selection;
+            free(node->virtual_selection);
+            node->virtual_selection = NULL;
+        }
         (void)uia_event(&node->simple, UIA_Selection_InvalidatedEventId);
+        raise_virtual_selection(node, change);
         return;
     }
     if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
@@ -1647,6 +1712,13 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
                         n->range_properties_before = NULL;
                     }
                 }
+            if (event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED)
+                for (native_node* n = b->nodes; n; n = n->next)
+                    if (n->widget == widget && n->virtual_selection) {
+                        free(n->virtual_selection);
+                        n->virtual_selection = NULL;
+                        break;
+                    }
             return;
         }
         if (event->iType == XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED) {

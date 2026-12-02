@@ -1256,6 +1256,7 @@ static int __xuiIconPickerSetSelectedInternal(xui_widget pWidget, xui_icon_picke
 	xui_icon_id iOldId;
 	uint64_t iRevision;
 	uint32_t iGeneration;
+	uint32_t iSession;
 	int iOldSelectedIndex;
 	int iOldFocusIndex;
 	int iIndex;
@@ -1281,6 +1282,7 @@ static int __xuiIconPickerSetSelectedInternal(xui_widget pWidget, xui_icon_picke
 	iOldSelectedIndex = pData->iSelectedIndex;
 	iOldFocusIndex = pData->iFocusIndex;
 	bOpen = xuiIconPickerIsOpen(pWidget);
+	iSession = pData->iAccessibleSession;
 	iRevision = ++pData->iSelectionRevision;
 	pData->iSelectedId = iId;
 	pData->iSelectedIndex = iIndex;
@@ -1300,6 +1302,16 @@ static int __xuiIconPickerSetSelectedInternal(xui_widget pWidget, xui_icon_picke
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	if ( bOpen && xuiIconPickerIsOpen(pWidget) ) {
+#if defined(_WIN32)
+		if ( iSession == pData->iAccessibleSession ) {
+			uint64_t iBase = (uint64_t)iSession << 32;
+			xuiInternalNativeAccessibilityTrackVirtualSelection(pData->pViewport,
+				iOldId != XUI_ICON_ID_INVALID ? iBase | iOldId : 0,
+				iId != XUI_ICON_ID_INVALID ? iBase | iId : 0, iIndex + 1);
+		}
+#else
+		(void)iSession;
+#endif
 		xuiInternalAccessibilityQueue(pData->pViewport, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 		if ( iOldFocusIndex != pData->iFocusIndex && xuiGetFocusWidget(pContext) == pData->pViewport )
 			xuiInternalAccessibilityQueue(pData->pViewport, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);

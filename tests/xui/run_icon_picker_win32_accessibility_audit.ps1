@@ -1,6 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$BaselineDir,
-    [Parameter(Mandatory)][string]$OutDir
+    [Parameter(Mandatory)][string]$OutDir,
+    [string]$CandidateDir,
+    [switch]$BaselineHasGrid
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,31 +20,40 @@ Copy-Item -LiteralPath "$sdk/xge.dll" -Destination $baseline
 
 $flags = @('-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unused-function',
            '-Wno-cast-function-type', '-DXGE_DLL', '-DXUI_DLL', '-DXGE_DEBUGMODE=0', '@config/includes.rsp')
-$object = 'src_xui_core_xui_icon_picker.c.o'
+$sources = @('src/xui/core/xui_icon_picker.c', 'src/xui/accessibility/xui_native_accessibility.c')
+$objects = @($sources | ForEach-Object { $_.Replace('/', '_') + '.o' })
 Push-Location (Join-Path $PSScriptRoot '../..')
 try {
-    & gcc @flags -DXGE_BUILD_DLL -DXUI_BUILD_DLL -DBUILD_DLL -DXGE_BUILD_PROFILE=0 -DXGE_ENABLE_HARFBUZZ=1 `
-        -c src/xui/core/xui_icon_picker.c -o "$candidate/$object"
-    if ($LASTEXITCODE -ne 0) { throw 'IconPicker object build failed' }
-
-    $rsp = Get-Content -LiteralPath "$sdk/link.rsp"
-    $replaced = 0
-    $rsp = foreach ($line in $rsp) {
-        if ($line -match ('[/\\]' + [regex]::Escape($object) + '"$')) {
-            '"{0}/{1}"' -f $candidate, $object
-            ++$replaced
-        } elseif ($line -eq ('"{0}/xge.dll"' -f $sdk)) {
-            '"{0}/xge.dll"' -f $candidate
-            ++$replaced
-        } elseif ($line -eq ('"-Wl,--out-implib,{0}/xge.lib"' -f $sdk)) {
-            '"-Wl,--out-implib,{0}/xge.lib"' -f $candidate
-            ++$replaced
-        } else { $line }
+    if ($CandidateDir) {
+        $candidateSdk = (Resolve-Path -LiteralPath $CandidateDir).Path
+        Copy-Item -LiteralPath (Join-Path $candidateSdk 'xge.dll') -Destination $candidate
+    } else {
+        for ($i = 0; $i -lt $sources.Count; $i++) {
+            & gcc @flags -DXGE_BUILD_DLL -DXUI_BUILD_DLL -DBUILD_DLL -DXGE_BUILD_PROFILE=0 -DXGE_ENABLE_HARFBUZZ=1 `
+                -c $sources[$i] -o "$candidate/$($objects[$i])"
+            if ($LASTEXITCODE -ne 0) { throw "Object build failed: $($sources[$i])" }
+        }
+        $seen = @{}
+        $rsp = foreach ($line in Get-Content -LiteralPath "$sdk/link.rsp") {
+            $leaf = [IO.Path]::GetFileName($line.Trim('"'))
+            if ($leaf -in $objects) {
+                $seen[$leaf]++
+                '"{0}/{1}"' -f $candidate, $leaf
+            } elseif ($line -eq ('"{0}/xge.dll"' -f $sdk)) {
+                $seen['dll']++
+                '"{0}/xge.dll"' -f $candidate
+            } elseif ($line -eq ('"-Wl,--out-implib,{0}/xge.lib"' -f $sdk)) {
+                $seen['lib']++
+                '"-Wl,--out-implib,{0}/xge.lib"' -f $candidate
+            } else { $line }
+        }
+        foreach ($entry in ($objects + @('dll', 'lib'))) {
+            if ($seen[$entry] -ne 1) { throw "Expected exactly one baseline link entry for $entry" }
+        }
+        Set-Content -LiteralPath "$candidate/link.rsp" -Value $rsp -Encoding ascii
+        & gcc "@$candidate/link.rsp"
+        if ($LASTEXITCODE -ne 0) { throw 'Candidate link failed' }
     }
-    if ($replaced -ne 3) { throw "Unexpected baseline response file layout; matched $replaced of 3 expected lines" }
-    Set-Content -LiteralPath "$candidate/link.rsp" -Value $rsp -Encoding ascii
-    & gcc "@$candidate/link.rsp"
-    if ($LASTEXITCODE -ne 0) { throw 'Candidate link failed' }
 
     $native = 'xui_icon_picker_win32_accessibility_test'
     $names = @($native, 'xui_icon_picker_audit_test', 'xui_icon_picker_test',
@@ -58,7 +69,7 @@ try {
             & "$run/$name.exe" 2>&1 | Tee-Object -FilePath "$run/$name.log"
             $code = $LASTEXITCODE
             Write-Host "$run/$name exit=$code"
-            if ($run -eq $baseline -and $name -eq $native) {
+            if (!$BaselineHasGrid -and $run -eq $baseline -and $name -eq $native) {
                 if ($code -ne 1 -or -not (Select-String -LiteralPath "$run/$name.log" -Quiet -Pattern ': grid != NULL$')) {
                     $failed = $true
                 }

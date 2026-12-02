@@ -35,6 +35,8 @@ void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context, xui_widge
 void xuiInternalNativeAccessibilityNotifyVirtualNumberValue(xui_context, xui_widget, uint64_t,
     double previous, double current);
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_checked);
+/* Track the first and final child IDs for the next container selection event. */
+void xuiInternalNativeAccessibilityTrackVirtualSelection(xui_widget, uint64_t before, uint64_t current, int index);
 void xuiInternalNativeAccessibilityTrackDualValue(xui_widget, const char* text,
     bool has_range, double number);
 void xuiInternalNativeAccessibilityTrackRangeSliderValues(xui_widget, float start, float end);
