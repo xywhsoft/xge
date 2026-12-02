@@ -235,6 +235,18 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint, xui_a
     if (!xuiInternalWidgetIsValid(widget)) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     count = xuiWidgetGetAccessibleNodeCount(widget);
     if (node_count) *node_count = count;
+#if XUI_ENABLE_LIST_VIEW
+    int index;
+    int status = xuiInternalListViewAccessibleNodeIndex(widget, id, &index);
+    if (status != XUI_ERROR_UNSUPPORTED) {
+        if (status == XUI_OK && index < count &&
+            xuiWidgetGetAccessibleNode(widget, index, out) == XUI_OK && out->iId == id) {
+            *hint = index;
+            return S_OK;
+        }
+        return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+    }
+#endif
     /* The position is only a hint: provider identity belongs to the ID. */
     if (*hint >= 0 && *hint < count &&
         xuiWidgetGetAccessibleNode(widget, *hint, out) == XUI_OK && out->iId == id)

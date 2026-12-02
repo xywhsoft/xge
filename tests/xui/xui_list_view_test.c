@@ -324,8 +324,10 @@ static int __xuiListViewNavigationCase(int iCase, int iMode, int iKey, uint32_t 
 	} else {
 		const int iTarget = iKey == XUI_KEY_HOME ? FIRST : LAST;
 		const int bFocusOnly = (iModifiers & XUI_MOD_CTRL) != 0 || iCase == CHECK_REPEAT_FOCUS_ACTION;
+		xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
 		if ( iCase == CHECK_REPEAT_FOCUS_ACTION ) {
-			XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pList, iTarget + 2u,
+			XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pList, iTarget + 1, &tNode) == XUI_OK &&
+				xuiWidgetPerformAccessibleAction(pList, tNode.iId,
 				XUI_ACCESSIBLE_ACTION_FOCUS, NULL) == XUI_OK, "initial accessible focus");
 		} else {
 			XUI_TEST_CHECK(__xuiListViewPressKey(pContext, iKey == XUI_KEY_HOME ? iKey : XUI_KEY_END, iModifiers),
@@ -334,11 +336,10 @@ static int __xuiListViewNavigationCase(int iCase, int iMode, int iKey, uint32_t 
 		const int iOldSelectCount = iSelectCount;
 		XUI_TEST_CHECK(xuiListViewSetScroll(pList, iTarget == FIRST ? 800.0f : 0.0f) == XUI_OK,
 			"scroll away from the focused row");
-		xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
 		XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pList, iTarget + 1, &tNode) == XUI_OK &&
 			(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN), "target starts offscreen");
 		if ( iCase == CHECK_REPEAT_FOCUS_ACTION ) {
-			XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pList, iTarget + 2u,
+			XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pList, tNode.iId,
 				XUI_ACCESSIBLE_ACTION_FOCUS, NULL) == XUI_OK, "repeat accessible focus");
 		} else {
 			XUI_TEST_CHECK(__xuiListViewPressKey(pContext, iKey, iModifiers), "repeat navigation");
@@ -594,7 +595,7 @@ int main(int argc, char** argv)
 	tAccessible.iSize = sizeof(tAccessible);
 	iRet = xuiWidgetGetAccessibleNode(pList, 3, &tAccessible);
 	XUI_TEST_CHECK(iRet == XUI_OK && (tAccessible.iState & XUI_ACCESSIBLE_STATE_DISABLED) != 0u &&
-		xuiWidgetPerformAccessibleAction(pList, 4u, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_ERROR_INVALID_STATE,
+		xuiWidgetPerformAccessibleAction(pList, tAccessible.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_ERROR_INVALID_STATE,
 		"accessible disabled item");
 
 	tListWorld = xuiWidgetGetWorldRect(pList);
@@ -630,10 +631,11 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(iRet == XUI_OK && tEventState.iActivateCount == 1 &&
 		tEventState.iActivateIndex == 0 && tEventState.iActivateButton == XUI_POINTER_BUTTON_LEFT,
 		"enter activates focused item");
-	iRet = xuiWidgetPerformAccessibleAction(pList, 5u, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL);
+	iRet = xuiWidgetGetAccessibleNode(pList, 4, &tAccessible);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetPerformAccessibleAction(pList, tAccessible.iId, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiListViewGetSelected(pList) == 3,
 		"accessible item selection");
-	iRet = xuiWidgetPerformAccessibleAction(pList, 5u, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL);
+	iRet = xuiWidgetPerformAccessibleAction(pList, tAccessible.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK && tEventState.iActivateCount == 2 && tEventState.iActivateIndex == 3,
 		"accessible item activation");
 
@@ -893,8 +895,16 @@ int main(int argc, char** argv)
 		XUI_TEST_CHECK(xuiListViewSetSelected(pVirtualList, 9999) == XUI_OK &&
 			xuiSetFocusWidget(pContext, pVirtualList) == XUI_OK &&
 			xuiInternalAccessibilityGetFocusedNode(pVirtualList, &iFocusedNodeId) == XUI_OK &&
-			iFocusedNodeId == 10001u,
+			iFocusedNodeId == tAccessible.iId,
 			"large virtual list resolves focused accessible node directly");
+		XUI_TEST_CHECK(xuiListViewSetVirtualItems(pVirtualList, -1, __xuiListViewVirtualText, NULL) == XUI_ERROR_INVALID_ARGUMENT &&
+			xuiWidgetGetAccessibleNode(pVirtualList, 10000, &tAccessible) == XUI_OK && tAccessible.iId == iFocusedNodeId,
+			"failed source replacement preserves row identity");
+		XUI_TEST_CHECK(xuiListViewSetVirtualItems(pVirtualList, 10000, __xuiListViewVirtualText, NULL) == XUI_OK &&
+			xuiWidgetGetAccessibleNode(pVirtualList, 10000, &tAccessible) == XUI_OK && tAccessible.iId != iFocusedNodeId &&
+			xuiWidgetPerformAccessibleAction(pVirtualList, iFocusedNodeId, XUI_ACCESSIBLE_ACTION_FOCUS, NULL) == XUI_ERROR_NOT_FOUND &&
+			xuiWidgetPerformAccessibleAction(pVirtualList, tAccessible.iId, XUI_ACCESSIBLE_ACTION_FOCUS, NULL) == XUI_OK,
+			"publishing a virtual source retires the old ID even when its callback and count are unchanged");
 	}
 	xuiWidgetDestroy(pVirtualList);
 	pVirtualList = NULL;
@@ -909,7 +919,8 @@ int main(int argc, char** argv)
 	if ( iRet == XUI_OK ) iRet = xuiListViewSetActivate(pActivateDestroyList,
 		__xuiListViewDestroyOnActivate, &tActivateDestroy);
 	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetPerformAccessibleAction(pActivateDestroyList, 2u,
+	if ( iRet == XUI_OK ) iRet = xuiWidgetGetAccessibleNode(pActivateDestroyList, 1, &tAccessible);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetPerformAccessibleAction(pActivateDestroyList, tAccessible.iId,
 		XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK && pActivateDestroyList == NULL && tActivateDestroy.iCount == 1,
 		"activation callback may destroy listview");

@@ -13,17 +13,18 @@
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "ListView UIA line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 #define OK(c) CHECK((c) == XUI_OK)
 
-enum { ROWS = 64, TARGET = 52, TOUCH = 42, PREPARE = WM_APP + 1, READ_STATE, SELECT_ROW };
-enum { SELECTED, FOCUSED, NOTICES, CANCELS };
+enum { ROWS = 1024, TARGET = 52, TOUCH = 42, PREPARE = WM_APP + 1, READ_STATE, SELECT_ROW, REPLACE_NOW };
+enum { SELECTED, FOCUSED, NOTICES, CANCELS, TEXT_READS };
 
 static xui_context context;
 static xui_widget list, bar;
-static int calls, cancels, replacement;
+static int calls, cancels, replacement, text_reads;
 
 static const char* row_text(xui_widget widget, int index, void* user)
 {
 	(void)widget;
 	CHECK(index >= 0 && index < ROWS);
+	++text_reads;
 	return index == TARGET ? (user ? "Replacement target" : "Original target") : "Other row";
 }
 
@@ -50,12 +51,17 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		OK(xuiWidgetGetAccessibleNode(list, TARGET + 1, &node));
 		return xuiWidgetPerformAccessibleAction(list, node.iId, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL);
 	}
+	if (message == REPLACE_NOW) {
+		OK(xuiListViewSetVirtualItems(list, ROWS, row_text, &replacement));
+		return XUI_OK;
+	}
 	if (message == READ_STATE) {
 		switch (wp) {
 		case SELECTED: return xuiListViewGetSelected(list);
 		case FOCUSED: return xuiListViewGetFocusIndex(list);
 		case NOTICES: return calls;
 		case CANCELS: return cancels;
+		case TEXT_READS: return text_reads;
 		}
 	}
 	if (message == PREPARE) {
@@ -98,13 +104,19 @@ static IUIAutomationElement* named(IUIAutomation* client, IUIAutomationElement* 
 	return element;
 }
 
-static HRESULT select_target(IUIAutomationElement* target, BOOL* selected)
+static IUIAutomationSelectionItemPattern* selection_pattern(IUIAutomationElement* target)
 {
 	IUIAutomationSelectionItemPattern* item = NULL;
 	HR(IUIAutomationElement_GetCurrentPattern(target, UIA_SelectionItemPatternId, (IUnknown**)&item));
 	CHECK(item);
+	return item;
+}
+
+static HRESULT select_target(IUIAutomationElement* target, BOOL* selected)
+{
+	IUIAutomationSelectionItemPattern* item = selection_pattern(target);
 	HRESULT hr = IUIAutomationSelectionItemPattern_Select(item);
-	HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(item, selected));
+	if (SUCCEEDED(hr)) HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(item, selected));
 	IUIAutomationSelectionItemPattern_Release(item);
 	return hr;
 }
@@ -163,7 +175,36 @@ static DWORD WINAPI client_thread(void* user)
 
 		OK(SendMessageW(window, PREPARE, modes[i], 1));
 		int status = (int)SendMessageW(window, SELECT_ROW, 0, 0);
-		if (!interrupted_unchanged(window, mode, "XUI selection action", status) || status != XUI_OK) ++failures;
+		if (!interrupted_unchanged(window, mode, "XUI selection action", status) || status != XUI_ERROR_NOT_FOUND) ++failures;
+
+		OK(SendMessageW(window, PREPARE, modes[i], 1));
+		target = named(client, view, L"Original target");
+		IUIAutomationSelectionItemPattern* item = selection_pattern(target);
+		hr = IUIAutomationSelectionItemPattern_Select(item);
+		if (!interrupted_unchanged(window, mode, "UIA SelectionItem.Select", hr) || hr != (HRESULT)UIA_E_ELEMENTNOTAVAILABLE) ++failures;
+		IUIAutomationSelectionItemPattern_Release(item);
+		IUIAutomationElement_Release(target);
+		target = named(client, view, L"Replacement target");
+		HR(select_target(target, &selected));
+		CHECK(selected && SendMessageW(window, READ_STATE, SELECTED, 0) == TARGET &&
+			SendMessageW(window, READ_STATE, FOCUSED, 0) == TARGET);
+		IUIAutomationElement_Release(target);
+
+		OK(SendMessageW(window, PREPARE, modes[i], 0));
+		target = named(client, view, L"Original target");
+		item = selection_pattern(target);
+		OK(SendMessageW(window, REPLACE_NOW, 0, 0));
+		int before = (int)SendMessageW(window, READ_STATE, TEXT_READS, 0);
+		hr = IUIAutomationSelectionItemPattern_get_CurrentIsSelected(item, &selected);
+		HRESULT action = IUIAutomationSelectionItemPattern_Select(item);
+		int reads = (int)SendMessageW(window, READ_STATE, TEXT_READS, 0) - before;
+		printf("%s committed replacement: query=%08lx select=%08lx virtual reads=%d\n",
+			mode, (unsigned long)hr, (unsigned long)action, reads);
+		/* Windows may use its own cached property value after provider disconnection. */
+		if ((FAILED(hr) && hr != (HRESULT)UIA_E_ELEMENTNOTAVAILABLE) ||
+			action != (HRESULT)UIA_E_ELEMENTNOTAVAILABLE || reads != 0) ++failures;
+		IUIAutomationSelectionItemPattern_Release(item);
+		IUIAutomationElement_Release(target);
 	}
 	IUIAutomationElement_Release(view);
 	IUIAutomationElement_Release(host);

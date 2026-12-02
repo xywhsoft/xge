@@ -288,13 +288,15 @@ static void run_case(void)
 
 	f.replaceOnSelect = 1;
 	count = f.activations;
-	REQUIRE(xuiWidgetPerformAccessibleAction(f.list, 4, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL));
+	REQUIRE(xuiWidgetGetAccessibleNode(f.list, 3, &node));
+	REQUIRE(xuiWidgetPerformAccessibleAction(f.list, node.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL));
 	CHECK(f.replaceResult == XUI_OK && xuiListViewGetItemCount(f.list) == 4 &&
 		strcmp(xuiListViewGetItemText(f.list, 2), "New two") == 0);
 	printf("dpi=%.2f accessible replacement activations=%d\n", g_dpi, f.activations - count);
 	CHECK(f.activations == count);
 	count = f.activations;
-	REQUIRE(xuiWidgetPerformAccessibleAction(f.list, 4, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL));
+	REQUIRE(xuiWidgetGetAccessibleNode(f.list, 3, &node));
+	REQUIRE(xuiWidgetPerformAccessibleAction(f.list, node.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL));
 	CHECK(f.activated == 2);
 	CHECK(f.activations == count + 1);
 
