@@ -645,6 +645,17 @@ static xui_rect_t __xuiTimeLineCellRect(const xui_timeline_view_data_t* pData, x
 	};
 }
 
+static xui_rect_t __xuiTimeLineSpanRect(const xui_timeline_view_data_t* pData, const xui_timeline_span_t* pSpan,
+	float fOffsetX, float fRowY, float fRowH)
+{
+	return xuiInternalSnapRect((xui_rect_t){
+		__xuiTimeLineFrameX(pData, pSpan->iStartFrame, fOffsetX) + 2.0f,
+		fRowY + 4.0f,
+		__xuiTimeLineMax(1.0f, (float)(pSpan->iEndFrame - pSpan->iStartFrame + 1) * pData->fFrameWidth - 4.0f),
+		__xuiTimeLineMax(1.0f, fRowH - 8.0f)
+	});
+}
+
 static int __xuiTimeLineContains(xui_rect_t tRect, float fX, float fY)
 {
 	return fX >= tRect.fX && fY >= tRect.fY &&
@@ -1731,12 +1742,7 @@ static int __xuiTimeLineViewportRender(xui_widget pViewport, xui_draw_context pD
 		fH = __xuiTimeLineLayerHeight(pData, pSpan->iLayer);
 		fY = arrLayerTop[pSpan->iLayer] - fOffsetY;
 		if ( fY + fH <= 0.0f || fY >= tView.fH ) continue;
-		tSpan = xuiInternalSnapRect((xui_rect_t){
-			__xuiTimeLineFrameX(pData, pSpan->iStartFrame, fOffsetX) + 2.0f,
-			fY + 4.0f,
-			__xuiTimeLineMax(1.0f, (float)(pSpan->iEndFrame - pSpan->iStartFrame + 1) * pData->fFrameWidth - 4.0f),
-			__xuiTimeLineMax(1.0f, fH - 8.0f)
-		});
+		tSpan = __xuiTimeLineSpanRect(pData, pSpan, fOffsetX, fY, fH);
 		if ( tSpan.fX + tSpan.fW <= 0.0f || tSpan.fX >= tView.fW ) continue;
 		iState = __xuiTimeLineFrameState(pData, pSpan->iLayer, pSpan->iStartFrame, XUI_TIMELINE_FRAME_EMPTY, pSpan->iId);
 		if ( pData->onSpanRender != NULL ) {
@@ -1790,6 +1796,37 @@ static int __xuiTimeLineViewportRender(xui_widget pViewport, xui_draw_context pD
 	return XUI_OK;
 }
 
+static int __xuiTimeLineHitSpan(const xui_timeline_view_data_t* pData, xui_rect_t tViewport,
+	float fOffsetX, float fOffsetY, float fX, float fY, xui_timeline_hit_t* pHit)
+{
+	float arrLayerTop[XUI_TIMELINE_LAYER_CAPACITY + 1];
+	if ( pData->iSpanCount == 0 ) return 0;
+	__xuiTimeLineBuildLayerTops(pData, arrLayerTop);
+	/* Walk backwards so an overlap targets the last-painted span. */
+	for ( int i = pData->iSpanCount - 1; i >= 0; --i ) {
+		const xui_timeline_span_t* pSpan = &pData->arrSpans[i];
+		int iLayer = pSpan->iLayer;
+		if ( iLayer < 0 || iLayer >= pData->iLayerCount ) continue;
+		float fRowY = arrLayerTop[iLayer] - fOffsetY;
+		float fRowH = __xuiTimeLineLayerHeight(pData, iLayer);
+		if ( fRowY + fRowH <= 0.0f || fRowY >= tViewport.fH ) continue;
+		xui_rect_t tSpan = __xuiTimeLineSpanRect(pData, pSpan, fOffsetX, fRowY, fRowH);
+		tSpan.fX += tViewport.fX;
+		tSpan.fY += tViewport.fY;
+		if ( !__xuiTimeLineContains(tSpan, fX, fY) ) continue;
+		pHit->iType = XUI_TIMELINE_HIT_SPAN;
+		pHit->iLayer = iLayer;
+		pHit->iLayerId = pData->arrLayers[iLayer].iId;
+		/* At small zoom a minimum-width span can paint beyond its frame range. */
+		pHit->iFrame = __xuiTimeLineClampInt(__xuiTimeLineFrameAt(pData, (double)fX - tViewport.fX + fOffsetX, 1),
+			pSpan->iStartFrame, pSpan->iEndFrame);
+		pHit->iSpanId = pSpan->iId;
+		pHit->tRect = tSpan;
+		return 1;
+	}
+	return 0;
+}
+
 static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* pData, float fX, float fY, xui_timeline_hit_t* pHit)
 {
 	xui_rect_t tRect;
@@ -1806,7 +1843,6 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 	float fPlayheadX;
 	int iLayer;
 	int iFrame;
-	int i;
 	if ( (pWidget == NULL) || (pData == NULL) || (pHit == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	memset(pHit, 0, sizeof(*pHit));
 	pHit->iType = XUI_TIMELINE_HIT_NONE;
@@ -1893,6 +1929,7 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 		}
 	}
 	if ( __xuiTimeLineContains(tViewport, fX, fY) ) {
+		if ( __xuiTimeLineHitSpan(pData, tViewport, fOffsetX, fOffsetY, fX, fY, pHit) ) return XUI_OK;
 		fContentX = (double)fX - tViewport.fX + fOffsetX;
 		fContentY = fY - tViewport.fY + fOffsetY;
 		iLayer = __xuiTimeLineLayerAt(pData, fContentY);
@@ -1903,15 +1940,7 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 			pHit->iLayerId = pData->arrLayers[iLayer].iId;
 			pHit->iFrame = iFrame;
 			pHit->tRect = __xuiTimeLineCellRect(pData, tViewport, iLayer, iFrame, fOffsetX, fOffsetY);
-			for ( i = pData->iSpanCount - 1; i >= 0; i-- ) {
-				xui_timeline_span_t* pSpan = &pData->arrSpans[i];
-				if ( (pSpan->iLayer == iLayer) && (iFrame >= pSpan->iStartFrame) && (iFrame <= pSpan->iEndFrame) ) {
-					pHit->iType = XUI_TIMELINE_HIT_SPAN;
-					pHit->iSpanId = pSpan->iId;
-					break;
-				}
-			}
-			if ( (pHit->iType == XUI_TIMELINE_HIT_FRAME) && (__xuiTimeLineFindSelection(pData, iLayer, iFrame) >= 0) ) {
+			if ( __xuiTimeLineFindSelection(pData, iLayer, iFrame) >= 0 ) {
 				pHit->iType = XUI_TIMELINE_HIT_SELECTION;
 			}
 			return XUI_OK;

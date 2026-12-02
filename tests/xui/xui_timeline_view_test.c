@@ -1,6 +1,12 @@
 #include "xui.h"
 #include "xui_test_proxy.h"
 
+#ifdef _WIN32
+#include "xge.h"
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -603,6 +609,195 @@ cleanup:
 #undef AUDIT_EXPECT
 }
 
+typedef struct timeline_span_hit_audit_t {
+	int arrIds[2];
+	int iPainted;
+	int iContextCalls;
+	xui_rect_t arrPaint[2];
+	xui_timeline_hit_t tContextHit;
+} timeline_span_hit_audit_t;
+
+static int __xuiTimelineSpanHitPaint(xui_widget pWidget, int iLayer, int iSpanId,
+	const xui_timeline_span_t* pSpan, xui_draw_context pDraw, xui_rect_t tRect, int iState, void* pUser)
+{
+	timeline_span_hit_audit_t* pAudit = pUser;
+	for ( int i = 0; i < 2; ++i ) {
+		if ( pAudit->arrIds[i] != iSpanId ) continue;
+		pAudit->arrPaint[i] = tRect;
+		pAudit->iPainted |= 1 << i;
+	}
+	return 0;
+}
+
+static int __xuiTimelineSpanHitContext(xui_widget pWidget, const xui_timeline_hit_t* pHit, void* pUser)
+{
+	timeline_span_hit_audit_t* pAudit = pUser;
+	pAudit->iContextCalls++;
+	pAudit->tContextHit = *pHit;
+	return 0;
+}
+
+static int __xuiTimelineSpanHitRightClick(xui_context pContext, void* pNativeWindow, float fX, float fY)
+{
+#ifdef _WIN32
+	if ( pNativeWindow != NULL ) {
+		HWND pWindow = pNativeWindow;
+		const LPARAM iPoint = MAKELPARAM((int)fX, (int)fY);
+		const xui_rect_t tClient = {0, 0, 600, 340};
+		int iRet;
+		SendMessageW(pWindow, WM_RBUTTONDOWN, MK_RBUTTON, iPoint);
+		iRet = xuiProxyXgePumpInputRect(pContext, tClient);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		SendMessageW(pWindow, WM_RBUTTONUP, 0, iPoint);
+		if ( iRet == XUI_OK ) iRet = xuiProxyXgePumpInputRect(pContext, tClient);
+		return iRet == XUI_OK ? xuiDispatchPendingEvents(pContext) : iRet;
+	}
+#endif
+	return __xuiTimelineTestRightClick(pContext, fX, fY);
+}
+
+static int __xuiTimelineRunSpanHitAudit(void* pNativeWindow)
+{
+	const xui_timeline_view_desc_t tDesc = {.iSize=sizeof(tDesc), .iFrameCount=100,
+		.fLayerHeaderWidth=100, .fFrameWidth=10, .fRowHeight=20, .fRulerHeight=24,
+		.iScrollbarMode=XUI_SCROLLBAR_MODE_FULL};
+	xui_test_proxy_state_t tState;
+	timeline_span_hit_audit_t tAudit = {0};
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL;
+	xui_widget pTimeline = NULL;
+	xui_surface pTarget = NULL;
+	xui_rect_t tViewport;
+	xui_rect_t tTop;
+	xui_timeline_hit_t tHit;
+	xui_timeline_span_t tSpan;
+	float fX, fY;
+	int iChecks = 0;
+	int iFailed = 0;
+	int iRet;
+
+#define SPAN_EXPECT(expr, msg) do { \
+	iChecks++; \
+	if ( !(expr) ) { printf("timeline span hit failed: %s\n", (msg)); iFailed++; } \
+} while ( 0 )
+
+	xuiTestProxyInit(&tState);
+	iRet = xuiCreate(&pContext);
+	if ( iRet == XUI_OK ) iRet = xuiSetProxy(pContext, &tState.tProxy);
+	if ( iRet == XUI_OK ) iRet = xuiInputViewport(pContext, 600, 340);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(pContext, &pRoot);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 600, 340});
+	if ( iRet == XUI_OK ) iRet = xuiSetRootWidget(pContext, pRoot);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewCreate(pContext, &pTimeline, &tDesc);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pTimeline, (xui_rect_t){20, 20, 320, 130});
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pTimeline);
+	for ( int i = 0; i < 8 && iRet == XUI_OK; ++i ) iRet = xuiTimeLineViewAddLayer(pTimeline, "span audit", NULL);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewAddSpan(pTimeline, 1, 2, 8, XUI_TIMELINE_SPAN_HOLD, "lower", &tAudit.arrIds[0]);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewAddSpan(pTimeline, 1, 4, 6, XUI_TIMELINE_SPAN_HOLD, "upper", &tAudit.arrIds[1]);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetRenderers(pTimeline, NULL, NULL, NULL, __xuiTimelineSpanHitPaint, &tAudit);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetContextMenu(pTimeline, __xuiTimelineSpanHitContext, NULL, &tAudit);
+	if ( iRet == XUI_OK ) iRet = xuiTestSurfaceCreate(&tState, &pTarget, 600, 340, XUI_SURFACE_USAGE_TARGET);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetOffset(pTimeline, 25.5f, 9.5f);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSelectFrame(pTimeline, 1, 5, 1);
+	if ( iRet == XUI_OK ) iRet = __xuiTimelineTestRender(pContext, pTarget);
+	XUI_TEST_CHECK(iRet == XUI_OK && tAudit.iPainted == 3 && tAudit.arrPaint[0].fX < 0.0f, "scrolled span hit fixture");
+	tViewport = xuiWidgetGetWorldRect(xuiTimeLineViewGetViewportWidget(pTimeline));
+	tTop = tAudit.arrPaint[1];
+	tTop.fX += tViewport.fX - 20.0f;
+	tTop.fY += tViewport.fY - 20.0f;
+	fX = tTop.fX + tTop.fW / 2;
+	fY = tTop.fY + tTop.fH / 2;
+	SPAN_EXPECT(xuiTimeLineViewHitTest(pTimeline, tTop.fX - 1, fY, &tHit) == XUI_OK &&
+		tHit.iType == XUI_TIMELINE_HIT_SPAN && tHit.iSpanId == tAudit.arrIds[0] && tHit.iFrame == 4,
+		"left inset hits the visible lower span, not the unpainted upper span");
+	SPAN_EXPECT(xuiTimeLineViewHitTest(pTimeline, tTop.fX, fY, &tHit) == XUI_OK &&
+		tHit.iType == XUI_TIMELINE_HIT_SPAN && tHit.iSpanId == tAudit.arrIds[1] && tHit.iFrame == 4,
+		"left edge hits the topmost painted span");
+	SPAN_EXPECT(tHit.tRect.fX == tTop.fX && tHit.tRect.fY == tTop.fY &&
+		tHit.tRect.fW == tTop.fW && tHit.tRect.fH == tTop.fH, "reported span bounds match its renderer");
+	SPAN_EXPECT(xuiTimeLineViewHitTest(pTimeline, tTop.fX + tTop.fW, fY, &tHit) == XUI_OK &&
+		tHit.iType == XUI_TIMELINE_HIT_SPAN && tHit.iSpanId == tAudit.arrIds[0] && tHit.iFrame == 6,
+		"right edge excludes the upper span");
+	SPAN_EXPECT(xuiTimeLineViewHitTest(pTimeline, fX, tTop.fY - 1, &tHit) == XUI_OK &&
+		tHit.iType == XUI_TIMELINE_HIT_SELECTION && tHit.iSpanId == -1 && tHit.iFrame == 5,
+		"unpainted row top preserves the selected-cell hit");
+	SPAN_EXPECT(xuiTimeLineViewHitTest(pTimeline, fX, tTop.fY + tTop.fH, &tHit) == XUI_OK &&
+		tHit.iType == XUI_TIMELINE_HIT_SELECTION && tHit.iSpanId == -1 && tHit.iFrame == 5,
+		"bottom edge excludes the span");
+	SPAN_EXPECT(xuiTimeLineViewHitTest(pTimeline, tViewport.fX - 20, fY, &tHit) == XUI_OK &&
+		tHit.iType == XUI_TIMELINE_HIT_SPAN && tHit.iSpanId == tAudit.arrIds[0], "left-clipped span stays hittable inside the viewport");
+	SPAN_EXPECT(xuiTimeLineViewHitTest(pTimeline, tViewport.fX - 21, fY, &tHit) == XUI_OK &&
+		tHit.iSpanId == -1 && tHit.iFrame == -1, "left-clipped span is not hittable in the fixed header");
+	iRet = __xuiTimelineSpanHitRightClick(pContext, pNativeWindow, 20 + tTop.fX - 1, 20 + fY);
+	SPAN_EXPECT(iRet == XUI_OK && tAudit.iContextCalls == 1 && tAudit.tContextHit.iSpanId == tAudit.arrIds[0],
+		"right-click context targets the visible lower span");
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewRunContextCommand(pTimeline, XUI_TIMELINE_MENU_SPAN_CLEAR);
+	SPAN_EXPECT(iRet == XUI_OK && xuiTimeLineViewGetSpan(pTimeline, tAudit.arrIds[0], &tSpan) != XUI_OK &&
+		xuiTimeLineViewGetSpan(pTimeline, tAudit.arrIds[1], &tSpan) == XUI_OK, "clear removes only the visibly targeted span");
+
+	tAudit.iPainted = 0;
+	iRet = xuiTimeLineViewSetFrameWidthRange(pTimeline, 0.5f, 40);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrameWidth(pTimeline, 0.5f);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewAddSpan(pTimeline, 1, 99, 99, XUI_TIMELINE_SPAN_HOLD, "last", &tAudit.arrIds[0]);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetOffset(pTimeline, 0, 0);
+	if ( iRet == XUI_OK ) iRet = __xuiTimelineTestRender(pContext, pTarget);
+	XUI_TEST_CHECK(iRet == XUI_OK && (tAudit.iPainted & 1) && tAudit.arrPaint[0].fX >= 50.0f, "minimum-width span paint fixture");
+	fX = tViewport.fX - 20 + tAudit.arrPaint[0].fX;
+	fY = tViewport.fY - 20 + tAudit.arrPaint[0].fY + tAudit.arrPaint[0].fH / 2;
+	SPAN_EXPECT(xuiTimeLineViewHitTest(pTimeline, fX, fY, &tHit) == XUI_OK &&
+		tHit.iType == XUI_TIMELINE_HIT_SPAN && tHit.iSpanId == tAudit.arrIds[0] && tHit.iFrame == 99,
+		"the minimum-width span can be hit past the logical end of the last frame");
+	SPAN_EXPECT(xuiTimeLineViewHitTest(pTimeline, fX + tAudit.arrPaint[0].fW, fY, &tHit) == XUI_OK &&
+		tHit.iType == XUI_TIMELINE_HIT_NONE, "blank space beyond that painted span is still blank");
+	printf("timeline span hit (%s): %d/%d checks passed\n", pNativeWindow ? "Win32" : "offscreen", iChecks - iFailed, iChecks);
+
+cleanup:
+	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed != 0;
+#undef SPAN_EXPECT
+}
+
+#ifdef _WIN32
+static int __xuiTimelineSpanHitWin32Frame(void* pUser)
+{
+	HWND pWindow = xgePlatformNativeHandle();
+	if ( pWindow != NULL && IsWindow(pWindow) ) {
+		ShowWindow(pWindow, SW_HIDE);
+		*(int*)pUser = __xuiTimelineRunSpanHitAudit(pWindow);
+	}
+	xgeQuit();
+	return XGE_OK;
+}
+
+static int __xuiTimelineRunSpanHitWin32Audit(void)
+{
+	const xge_desc_t tDesc = {.iWidth=600, .iHeight=340, .iFlags=XGE_INIT_OFFSCREEN,
+		.iRunMode=XGE_RUN_GAME_LOOP, .sTitle="TimelineView span hit test"};
+	char sName[64];
+	HDESK pDesktop;
+	int iRet;
+	int iResult = 2;
+
+	/* This one-shot process keeps its desktop until exit; it never switches input desktops. */
+	snprintf(sName, sizeof(sName), "XUI-TimelineView-SpanHit-%lu", GetCurrentProcessId());
+	pDesktop = CreateDesktopA(sName, NULL, NULL, 0, GENERIC_ALL, NULL);
+	if ( pDesktop == NULL || !SetThreadDesktop(pDesktop) ) {
+		fprintf(stderr, "Private Win32 desktop unavailable (%lu)\n", GetLastError());
+		if ( pDesktop != NULL ) CloseDesktop(pDesktop);
+		return 2;
+	}
+	iRet = xgeInit(&tDesc);
+	if ( iRet == XGE_OK ) {
+		iRet = xgeRun(__xuiTimelineSpanHitWin32Frame, &iResult);
+		xgeUnit();
+	}
+	if ( iRet != XGE_OK ) fprintf(stderr, "Win32 TimelineView host failed (%d)\n", iRet);
+	return iRet == XGE_OK ? iResult : 2;
+}
+#endif
+
 int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t tState;
@@ -653,6 +848,10 @@ int main(int argc, char** argv)
 	char sLongUtf8[128];
 
 	if ( argc == 2 && strcmp(argv[1], "--audit") == 0 ) return __xuiTimelineRunAudit();
+	if ( argc == 2 && strcmp(argv[1], "--span-hit-audit") == 0 ) return __xuiTimelineRunSpanHitAudit(NULL);
+#ifdef _WIN32
+	if ( argc == 2 && strcmp(argv[1], "--span-hit-win32-audit") == 0 ) return __xuiTimelineRunSpanHitWin32Audit();
+#endif
 
 	pContext = NULL;
 	pRoot = NULL;

@@ -41,5 +41,10 @@ if %errorlevel% neq 0 (
 	exit /b %errorlevel%
 )
 
+%OUT% --span-hit-audit
+if errorlevel 1 exit /b 1
+%OUT% --span-hit-win32-audit
+if errorlevel 1 exit /b 1
+
 echo [XUI] Tests passed: %OUT%
 endlocal
