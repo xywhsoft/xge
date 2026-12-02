@@ -1851,7 +1851,8 @@ static int __xuiTextEditDirectPatchPrepare(xui_text_edit_data_t* pData,
 	int iPhysicalLine;
 	if ( pLine == NULL ) return 0;
 	*pLine = -1;
-	if ( pData == NULL || !pData->bDirectLayout || pData->bLinesDirty ||
+	/* Programmatic edits may arrive during preedit; restart the committed layout. */
+	if ( pData == NULL || pData->bImeActive || !pData->bDirectLayout || pData->bLinesDirty ||
 	     pData->tTextLayout.pLayout != NULL || pData->iLineCount <= 0 ) return 0;
 	for ( i = iStart; i < iEnd; i++ ) {
 		if ( pData->sText[i] == '\r' || pData->sText[i] == '\n' ) return 0;

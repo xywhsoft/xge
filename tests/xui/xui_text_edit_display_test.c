@@ -120,7 +120,7 @@ static void run_case(const char* raw, int width, int wrap, const char* first,
     }
     if (joined == 2) {
         for (i = 1; i < 20; i += 8) {
-            int start, end;
+            int start = -1, end = -1;
             int offset = __xuiTextEditOffsetFromPoint(edit, data, content.fX + i,
                 content.fY + data->fLineHeight * 0.5f, 1);
             CHECK(__xuiTextEditSelectWordAt(edit, data, offset) == XUI_OK);
@@ -289,6 +289,17 @@ static void long_wrap_case(xui_proxy native, const char* fontPath)
     CHECK(strcmp(xuiTextEditGetText(edit), raw) == 0);
     check_long_wrap(context, edit, font, true);
     CHECK(xuiTextEditRedo(edit) == XUI_OK);
+    check_long_wrap(context, edit, font, true);
+    xui_text_edit_data_t* data = __xuiTextEditGetData(edit);
+    CHECK(xuiSetFocusWidget(context, edit) == XUI_OK);
+    CHECK(xuiTextEditSetSelection(edit, 4099, 4100) == XUI_OK);
+    CHECK(xuiInputImeComposition(context, "a", 1, 0, 1) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(context) == XUI_OK && data->bImeActive);
+    CHECK(xuiTextEditGetLineCount(edit) > 0 && data->tWrapText.tChunks.bValid);
+    CHECK(xuiTextEditDeleteSelection(edit) == XUI_OK);
+    CHECK(data->tWrapText.tChunks.iPreparation == 0);
+    CHECK(xuiInputImeComposition(context, "", 0, 0, 0) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(context) == XUI_OK && !data->bImeActive);
     check_long_wrap(context, edit, font, true);
     const int tail = (int)strlen(xuiTextEditGetText(edit));
     CHECK(xuiTextEditSetSelection(edit, tail, tail) == XUI_OK);
