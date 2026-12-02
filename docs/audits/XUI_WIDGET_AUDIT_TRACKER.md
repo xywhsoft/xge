@@ -31,7 +31,7 @@
 | `NUMERIC_INPUT` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十批弹层原生对象生命周期与数值通知) | `numeric_input`, `numeric_input_font_geometry`, `numeric_input_resources` (构造、格式化、编辑、重绘与捕获回滚), `numeric_input_win32_accessibility` (数值、文本、范围、步长、只读和重入), `style_basic_input`, `edit_contract`, `default_font_controls`, `run_control_boundary_audit.ps1 -Test numeric_input_repeat_stop` |
 | `TAG_INPUT` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十二批原生选择通知与编辑状态回滚) | `tag_input` (含捕获、重入销毁、模拟 IME、重绘故障和虚拟 DPI), `tag_input_win32_accessibility`, `edit_contract`, `tag_step_default_font`, `composite_controls_audit` |
 | `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十二批toast-播报与键盘编辑器内边距和测试) | `text_edit` (纵向滑块捕获与布局), `text_edit_display`, `text_edit_lifetime` (恢复静态构建), `text_input_large_perf`, `default_font_controls`, `native_editor_font` |
-| `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十二批toast-播报与键盘编辑器内边距和测试) | `code_edit` (带内边距的双轴滑块), `code_edit_padding` (正文、边栏、诊断和 minimap), `code_edit_long_line`, `code_edit_large_perf`, `style_code_edit`, `default_font_controls`, `native_editor_font` |
+| `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十九批编辑器空白边栏列表菜单摇杆中心与画布) | `code_edit` (带内边距的双轴滑块、空白边栏和折叠命中), `code_edit_padding` (正文、边栏、诊断和 minimap), `code_edit_long_line`, `code_edit_large_perf`, `style_code_edit`, `default_font_controls`, `native_editor_font` |
 | `TERMINAL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十三批toast-原生动作终端命中和对话框重开) | `terminal`, `terminal_history_memory`, `terminal_interaction_audit`, `run_terminal_viewport_hit_audit.ps1` (非整行滚动、网格空白和捕获), `terminal_large_perf`, `default_font_controls`, `native_editor_font` |
 | `FIND` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `find`, `code_find_session`, `build_document_demo_find_test.py`, `default_font_controls` |
 | `DOCUMENT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `document`, `document_audit`, `document_context`, `document_scale` |
@@ -39,7 +39,7 @@
 | `DOCUMENT_EDITOR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `document_audit`, `document_editor`, `build_document_editor_suite.py`, `build_document_demo_find_test.py`, `document_native_clipboard`, `native_accessibility_xge` |
 | `BREADCRUMB` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `breadcrumb`, `chart_breadcrumb_keyboard`, `default_font_controls`, `native_accessibility` |
 | `PANEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十五批滚动命中原生边界与对话控件) | `panel`, `panel_round42` (含折叠时的原生 UIA、命中、捕获及测量), `panel_font_failure`, `panel_font_pixel`, `run_panel_font_fault_audit.ps1 -InjectAllocationFailure`, `style_containers`, `callback_lifetime`, `default_font_controls` |
-| `CANVAS` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十五批原生单选与桌面交互) | `canvas`, `canvas_win32` (滚轮、绘制捕获、blit 和视口变化), `scroll_frame`, `scroll_pixel`, `state_event`, 第 39 批托管 `xui_owned_canvas_test` |
+| `CANVAS` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第六十九批编辑器空白边栏列表菜单摇杆中心与画布) | `canvas`, `canvas_win32` (滚轮、捕获、实测像素与缩放裁剪、双轴无障碍动作), `native_accessibility --scroll-frame`, `scroll_pixel`, `state_event`, 托管 `xui_owned_canvas_test` |
 | `PAGE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第三十九批分页极值弹层按键与滚动捕获) | `page` (含 `INT_MAX` 和固定条目容量), `page_carousel_win32`, `focus_visibility`, `native_accessibility` |
 | `CAROUSEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十三批活动页无障碍与字体故障恢复) | `carousel`, `page_carousel_win32` (含内边距命中、子项与捕获), `carousel_win32_accessibility` (含原生活动页遍历、保留句柄及命中), `native_accessibility`, 托管部件与字体测试 |
 | `ACCORDION` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十五批滚动命中原生边界与对话控件) | `accordion` (含热测量和分配回滚), `accordion_win32_accessibility` (含跨进程展开通知、节点身份和真实子控件裁剪), `native_accessibility`, `composite_controls_audit` |
@@ -50,7 +50,7 @@
 | `SCROLLBAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十批原生按键来源与控件补验) | `scrollbar`, `scrollbar_win32` (含捕获映射和两轴键盘), `scroll_frame`, `scroll_pixel`, `native_accessibility` (含 `--scrollbar-drag`) |
 | `SCROLL_FRAME` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十八批独立滚动容器列表与消息框) | `scroll_frame`, `scroll_frame_win32` (双轴、Shift+滚轮、坐标、键盘和捕获), `scroll_frame_resources` (构造、双轴分配与 10,000 子控件暖态预算), `native_accessibility --scroll-frame`, `scroll_pixel`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `SCROLL_VIEW` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十六批滚动平移与输入资源边界) | `scroll_view`, `scroll_view_win32` (含焦点后待布局、滚轮、嵌套捕获和部分可见滑块), `scroll_view_resources` (构造回滚和大内容平移), `scroll_view_translation` (裁剪、像素、通知和重入), `scroll_pixel`, `focus_visibility`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
-| `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十八批独立滚动容器列表与消息框) | `list_view` (含 `--keyboard-audit`、行启用状态变更时的焦点和范围选区), `list_virtual`, `list_virtual_owned`, `native_accessibility` (含 `--list-focus`), `run_list_view_audit.ps1` |
+| `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十九批编辑器空白边栏列表菜单摇杆中心与画布) | `list_view` (含 `--keyboard-audit`、行启用状态变更时的焦点和范围选区), `list_virtual`, `list_virtual_owned`, `native_accessibility` (含 `--list-focus`), `run_list_view_audit.ps1` (键盘菜单焦点、滚入和捕获回调重入) |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十八批被动提示焦点消息框正文与树刷新) | `tree_view` (含展开定位、装饰区命中和拖拽回调重入), `run_tree_view_round68_audit.ps1` (刷新后独立焦点和失效回退), `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十一批编辑器滚动表格原生动作窗口与通知) | `table_view` (含分数行高滚入回归), `table_view_win32` (双轴导航、表头裁剪及分数偏移), `table_view_column_visibility` (选区、提供者重入、草稿), `table_view_win32_accessibility` (隐藏列、禁用及可见虚拟单元格), `table_view_index`, `table_view_pixel`, `table_provider_lifetime`, `default_font_controls` |
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十五批菜单栏焦点表格编辑目标图表捕获与通知诊断) | `table_grid`, `run_table_grid_target_audit.ps1` (隐藏列、编辑草稿、提交后重新检查目标), `grid_focus`, `default_font_controls` |
@@ -75,5 +75,5 @@
 | `FLOW_GRAPH` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `flow_graph_widget`, `flow_graph_scale` |
 | `WORKFLOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十六批通知事件交付时间轴拖动流程图回调与工具栏台架) | `workflow_widget`, `workflow_interaction` (含托管菜单回调替换及重载模型), `workflow_schema`, `workflow_xson` |
 | `INVENTORY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十七批toast-可见上限窗口按钮消息提示与物品格焦点) | `inventory_grid`, `native_accessibility`, `run_inventory_grid_audit.ps1 -Profile round67` (槽位可用性、焦点及原有命中/像素), `selection_navigation` |
-| `VIRTUAL_JOYSTICK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `virtual_joystick` (含 `--probe-batched-cancel` 与 `--bench`), `drag_drop` |
+| `VIRTUAL_JOYSTICK` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十九批编辑器空白边栏列表菜单摇杆中心与画布) | `virtual_joystick` (含 `--probe-pixel-neutral`、`--probe-batched-cancel` 与 `--bench`), `drag_drop` |
 | `WEBVIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `webview_widget`, `webview_capture`, `webview_disabled` |
