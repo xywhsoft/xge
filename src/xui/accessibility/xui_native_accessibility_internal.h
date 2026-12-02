@@ -80,5 +80,6 @@ void xuiInternalNativeAccessibilityTrackRangeSliderValues(xui_widget, float star
 void xuiInternalNativeAccessibilityTrackRangeProperties(xui_widget, double min, double max,
     double small_change, double large_change);
 void xuiInternalNativeAccessibilityTrackValueReadonly(xui_widget, bool was_readonly);
+void xuiInternalNativeAccessibilityTrackPassword(xui_widget, bool was_password);
 #endif
 #endif

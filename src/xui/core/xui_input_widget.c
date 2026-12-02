@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_INPUT
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 #include "xui_text_internal.h"
 
@@ -122,6 +123,9 @@ typedef struct xui_input_data_t {
 	int iTextAlign;
 	int bPassword;
 	int bReadonly;
+#if defined(_WIN32)
+	bool bTrackingReadonly;
+#endif
 	int bError;
 	xui_input_history_t tUndo;
 	xui_input_history_t tRedo;
@@ -3797,6 +3801,7 @@ static int __xuiInputImplSetPassword(xui_widget pWidget,xui_input_data_t* pData,
 {
 	int bChanged;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
 	bChanged = pData->bPassword != (bPassword != 0);
     if(bChanged){int status=__xuiInputTextShapeDirty(pWidget,pData);if(status!=XUI_OK)return status;}
 	pData->bPassword = (bPassword != 0);
@@ -3804,7 +3809,13 @@ static int __xuiInputImplSetPassword(xui_widget pWidget,xui_input_data_t* pData,
 		if ( pData->bPassword && pData->bImeComposing ) __xuiInputImeReset(pData);
 	}
 	__xuiInputSyncImeMode(pWidget, pData);
-	if ( bChanged ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	if ( !__xuiInputAlive(pContext, pWidget, pData) ) return XUI_OK;
+	if ( bChanged ) {
+#if defined(_WIN32)
+		xuiInternalNativeAccessibilityTrackPassword(pWidget, !pData->bPassword);
+#endif
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	}
 	return __xuiInputInvalidatePaint(pWidget);
 }
 
@@ -3825,27 +3836,45 @@ XUI_API int xuiInputIsPassword(xui_widget pWidget)
 XUI_API int xuiInputSetReadonly(xui_widget pWidget, int bReadonly)
 {
 	xui_input_data_t* pData = __xuiInputGetData(pWidget);
+	xui_call_scope_t tScope = {0};
 	xui_context pContext;
-	int bChanged;
+	int bOldReadonly;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	bChanged = pData->bReadonly != (bReadonly != 0);
-	if ( !bChanged ) return XUI_OK;
-	pData->bReadonly = (bReadonly != 0);
+	bReadonly = bReadonly != 0;
+	bOldReadonly = pData->bReadonly;
+	if ( bOldReadonly == bReadonly ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
+	iRet = xuiCallScopeBegin(pContext, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+#if defined(_WIN32)
+	const bool bOuter = !pData->bTrackingReadonly;
+	pData->bTrackingReadonly = true;
+#endif
+	pData->bReadonly = bReadonly;
 	if ( pData->bReadonly ) {
 		iRet = __xuiInputCancelPointer(pWidget, pData);
-		if ( iRet != XUI_OK ) {
-			pData->bReadonly = 0;
-			return iRet;
-		}
-		if ( !__xuiInputAlive(pContext, pWidget, pData) ) return XUI_OK;
-		pData->pHoverDecoration = NULL;
-		if ( pData->bImeComposing ) __xuiInputImeReset(pData);
 	}
-	__xuiInputSyncImeMode(pWidget, pData);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-	return __xuiInputInvalidatePaint(pWidget);
+	if ( __xuiInputAlive(pContext, pWidget, pData) ) {
+		if ( iRet != XUI_OK ) pData->bReadonly = bOldReadonly;
+#if defined(_WIN32)
+		if ( bOuter ) {
+			pData->bTrackingReadonly = false;
+			if ( pData->bReadonly != bOldReadonly )
+				xuiInternalNativeAccessibilityTrackValueReadonly(pWidget, bOldReadonly != 0);
+		}
+#endif
+		if ( iRet == XUI_OK ) {
+			if ( bReadonly ) {
+				pData->pHoverDecoration = NULL;
+				if ( pData->bImeComposing ) __xuiInputImeReset(pData);
+			}
+			__xuiInputSyncImeMode(pWidget, pData);
+			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+			iRet = __xuiInputInvalidatePaint(pWidget);
+		}
+	}
+	return xuiInternalCallScopeEndRestored(&tScope, iRet, xrtTakeError());
 }
 
 XUI_API int xuiInputIsReadonly(xui_widget pWidget)

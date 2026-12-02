@@ -87,6 +87,7 @@ struct native_node {
     native_range_properties* range_properties_before;
     native_virtual_selection* virtual_selection;
     int readonly_before; /* 0 = untracked; 1 = writable; 2 = readonly */
+    int password_before; /* 0 = untracked; 1 = plain; 2 = protected */
     uint32_t invoked_sequence;
     native_invoked_sender* invoked_sender;
     native_node* next;
@@ -1590,6 +1591,12 @@ void xuiInternalNativeAccessibilityTrackValueReadonly(xui_widget widget, bool wa
     if (node && !node->readonly_before) node->readonly_before = was_readonly ? 2 : 1;
 }
 
+void xuiInternalNativeAccessibilityTrackPassword(xui_widget widget, bool was_password)
+{
+    native_node* node = track_default_root(widget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+    if (node && !node->password_before) node->password_before = was_password ? 2 : 1;
+}
+
 void xuiInternalNativeAccessibilityTrackDualValue(xui_widget widget, const char* text,
     bool has_range, double number)
 {
@@ -1949,7 +1956,7 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
     native_dual_value value_before = {0};
     native_range_properties* range_properties_before = NULL;
     unsigned window_before = 0;
-    int readonly_before = 0, toggle_before = 0;
+    int readonly_before = 0, toggle_before = 0, password_before = 0;
     int default_radio;
     HRESULT hr;
     if (event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) {
@@ -1982,6 +1989,8 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
     if (event->iType == XUI_ACCESSIBLE_EVENT_NODE_CHANGED) {
         range_properties_before = node->range_properties_before;
         node->range_properties_before = NULL;
+        password_before = node->password_before;
+        node->password_before = 0;
     }
     if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED) {
         window_before = node->window_state_before;
@@ -2001,10 +2010,17 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
     default_radio = accessible.iRole == XUI_ACCESSIBLE_ROLE_RADIO_BUTTON &&
         node->widget && !xuiInternalAccessibilityHasNodeProvider(node->widget);
     if (event->iType == XUI_ACCESSIBLE_EVENT_NODE_CHANGED) {
+        const bool password = (accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED) != 0;
         raise_text_property(node, UIA_NamePropertyId, accessible.sName);
         if (node->bridge->context)
             raise_text_property(node, UIA_HelpTextPropertyId, accessible.sDescription);
         if (range_properties_before) raise_range_properties(node, &accessible, range_properties_before);
+        if (password_before && password != (password_before == 2) && native_event_target_alive(node)) {
+            VARIANT previous = {.vt = VT_BOOL}, current = {.vt = VT_BOOL};
+            previous.boolVal = password ? VARIANT_FALSE : VARIANT_TRUE;
+            current.boolVal = password ? VARIANT_TRUE : VARIANT_FALSE;
+            (void)uia_property(&node->simple, UIA_IsPasswordPropertyId, previous, current);
+        }
     } else if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
         int selection_before = node->radio_selection_before;
         bool text_changed = true;
@@ -2180,7 +2196,8 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
                     if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED) {
                         n->window_state_before = 0;
                         n->readonly_before = 0;
-                    } else if (n->range_properties_before) {
+                    } else {
+                        n->password_before = 0;
                         free(n->range_properties_before);
                         n->range_properties_before = NULL;
                     }
