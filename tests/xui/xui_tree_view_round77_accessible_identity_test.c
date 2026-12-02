@@ -1,4 +1,4 @@
-/* Retain UIA elements and a Toggle pattern across adapter publications. */
+/* Retain UIA identities across adapter publications, or audit focus versus selection. */
 #define COBJMACROS
 #define INITGUID
 #include <windows.h>
@@ -17,12 +17,14 @@
 #define OK(c) CHECK((c) == XUI_OK)
 
 enum { PARENT = 0, TARGET = INT_MAX, SIBLING = 87, REPLACEMENT = 125,
-	REFRESH = WM_APP + 1, CHECKED, DIRECT_ACTION, SEED_FOCUS };
+	REFRESH = WM_APP + 1, CHECKED, DIRECT_ACTION, SEED_FOCUS, SET_SELECTION, QUERY_SELECTION,
+	QUERY_SELECT_COUNT };
 
 typedef struct fixture_t {
 	xui_context context;
 	xui_widget tree;
 	int phase;
+	int focus_mode;
 	uint64_t target_id, parent_id;
 } fixture_t;
 
@@ -44,7 +46,7 @@ static int adapter_node(xui_widget tree, int index, xui_tree_view_node_t* node, 
 		.iParent = (id == TARGET || id == REPLACEMENT) ? PARENT : -1,
 		.sText = id == PARENT ? "Parent" : id == TARGET ? "Target" :
 			id == SIBLING ? "Sibling" : "Replacement",
-		.bExpanded = id == PARENT, .bEnabled = 1, .bCheckReserved = id != SIBLING};
+		.bExpanded = id == PARENT && !f->focus_mode, .bEnabled = 1, .bCheckReserved = id != SIBLING};
 	return XUI_OK;
 }
 
@@ -85,6 +87,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		OK(xuiSetFocusWidget(f->context, f->tree));
 		return 0;
 	}
+	if (message == SET_SELECTION) return xuiTreeViewSetSelected(f->tree, (int)wp);
+	if (message == QUERY_SELECTION) return xuiTreeViewGetSelected(f->tree);
+	if (message == QUERY_SELECT_COUNT) return xuiTreeViewGetSelectCount(f->tree);
 	return DefWindowProcW(window, message, wp, lp);
 }
 
@@ -105,7 +110,56 @@ static IUIAutomationElement* named(IUIAutomation* client, IUIAutomationElement* 
 typedef struct client_args_t {
 	HWND window;
 	HDESK desktop;
+	int focus_mode;
 } client_args_t;
+
+static int focus_case(HWND window, IUIAutomationElement* element, const char* label,
+	int expected_selection, int target, int select)
+{
+	IUIAutomationSelectionItemPattern* selection = NULL;
+	BOOL focused = FALSE, selected = FALSE, offscreen = TRUE;
+	const int before = (int)SendMessageW(window, QUERY_SELECTION, 0, 0);
+	const int notices = (int)SendMessageW(window, QUERY_SELECT_COUNT, 0, 0);
+	HR(IUIAutomationElement_GetCurrentPattern(element, UIA_SelectionItemPatternId, (IUnknown**)&selection));
+	CHECK(selection);
+	if (select) HR(IUIAutomationSelectionItemPattern_Select(selection));
+	else HR(IUIAutomationElement_SetFocus(element));
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(element, &focused));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(element, &offscreen));
+	HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(selection, &selected));
+	IUIAutomationSelectionItemPattern_Release(selection);
+	const int after = (int)SendMessageW(window, QUERY_SELECTION, 0, 0);
+	const int delta = (int)SendMessageW(window, QUERY_SELECT_COUNT, 0, 0) - notices;
+	const int passed = focused && !offscreen && after == expected_selection &&
+		!!selected == (target == expected_selection) && delta == select;
+	printf("%s %s: selected=%d->%d expected=%d native-selected=%d focused=%d offscreen=%d notices=%d\n",
+		passed ? "PASS" : "FAIL", label, before, after, expected_selection,
+		(int)selected, (int)focused, (int)offscreen, delta);
+	return !passed;
+}
+
+static int focus_selection(HWND window, IUIAutomation* client, IUIAutomationElement* view)
+{
+	IUIAutomationElement* sibling = named(client, view, L"Sibling");
+	IUIAutomationElement* target = named(client, view, L"Target");
+	BOOL offscreen = FALSE;
+	int failures = 0;
+	OK(SendMessageW(window, SET_SELECTION, PARENT, 0));
+	failures += focus_case(window, sibling, "visible focus preserves selection", PARENT, SIBLING, 0);
+	OK(SendMessageW(window, SET_SELECTION, PARENT, 0));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(target, &offscreen));
+	CHECK(offscreen);
+	failures += focus_case(window, target, "collapsed child focus reveals without selecting", PARENT, TARGET, 0);
+	const int selection = (int)SendMessageW(window, QUERY_SELECTION, 0, 0);
+	failures += focus_case(window, target, "repeated focus is idempotent", selection, TARGET, 0);
+	OK(SendMessageW(window, SET_SELECTION, (WPARAM)-1, 0));
+	failures += focus_case(window, sibling, "focus preserves empty selection", -1, SIBLING, 0);
+	failures += focus_case(window, target, "explicit selection still selects and notifies", TARGET, TARGET, 1);
+	IUIAutomationElement_Release(target);
+	IUIAutomationElement_Release(sibling);
+	printf("TreeView UIA focus: %d/5 passed, %d failed\n", 5 - failures, failures);
+	return failures ? 1 : 0;
+}
 
 static DWORD WINAPI client_thread(void* user)
 {
@@ -121,6 +175,14 @@ static DWORD WINAPI client_thread(void* user)
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	CHECK(host);
 	view = named(client, host, L"Round 77 TreeView");
+	if (args->focus_mode) {
+		const int result = focus_selection(window, client, view);
+		IUIAutomationElement_Release(view);
+		IUIAutomationElement_Release(host);
+		IUIAutomation_Release(client);
+		CoUninitialize();
+		return result;
+	}
 	target = named(client, view, L"Target");
 	HR(IUIAutomationElement_GetCurrentPattern(target, UIA_TogglePatternId, (IUnknown**)&toggle));
 	CHECK(toggle);
@@ -180,12 +242,18 @@ static DWORD WINAPI client_thread(void* user)
 	return failures ? 1 : 0;
 }
 
+typedef struct owner_args_t {
+	HDESK desktop;
+	int focus_mode;
+} owner_args_t;
+
 static DWORD WINAPI owner_thread(void* user)
 {
-	HDESK desktop = user;
+	const owner_args_t* owner = user;
+	HDESK desktop = owner->desktop;
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.TreeView.Round77"};
-	fixture_t f = {0};
+	fixture_t f = {.focus_mode = owner->focus_mode};
 	xui_test_proxy_state_t proxy;
 	CHECK(SetThreadDesktop(desktop));
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
@@ -214,7 +282,7 @@ static DWORD WINAPI owner_thread(void* user)
 	f.parent_id = parent.iId;
 	OK(xuiInternalNativeAccessibilityBind(f.context, window, (xui_rect_t){0, 0, rect.right, rect.bottom}));
 	ShowWindow(window, SW_SHOWNOACTIVATE);
-	client_args_t args = {.window = window, .desktop = desktop};
+	client_args_t args = {.window = window, .desktop = desktop, .focus_mode = f.focus_mode};
 	HANDLE thread = CreateThread(NULL, 0, client_thread, &args, 0, NULL);
 	CHECK(thread);
 	DWORD started = GetTickCount(), result;
@@ -233,15 +301,17 @@ static DWORD WINAPI owner_thread(void* user)
 	return result;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
 	wchar_t desktop_name[72];
 	DWORD result;
+	CHECK(argc == 1 || (argc == 2 && strcmp(argv[1], "--focus") == 0));
 	setvbuf(stdout, NULL, _IONBF, 0);
 	swprintf(desktop_name, ARRAYSIZE(desktop_name), L"XUI.TreeView.Round77.%lu", GetCurrentProcessId());
 	HDESK desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
 	CHECK(desktop);
-	HANDLE owner = CreateThread(NULL, 0, owner_thread, desktop, 0, NULL);
+	owner_args_t args = {.desktop = desktop, .focus_mode = argc == 2};
+	HANDLE owner = CreateThread(NULL, 0, owner_thread, &args, 0, NULL);
 	CHECK(owner && WaitForSingleObject(owner, 20000) == WAIT_OBJECT_0);
 	CHECK(GetExitCodeThread(owner, &result));
 	CloseHandle(owner);

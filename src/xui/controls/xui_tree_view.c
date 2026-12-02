@@ -2634,6 +2634,16 @@ static int __xuiTreeViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	iNode = __xuiTreeViewFindNodeData(pData, iNodeValue);
 	iVisible = (iNode >= 0) ? pData->arrIndex[iNode].iVisible : -1;
 	if ( iVisible < 0 ) return XUI_ERROR_INVALID_STATE;
+	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
+		if ( !__xuiTreeViewNodeEnabledData(pData, iNode) ||
+		     xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget ) return XUI_ERROR_INVALID_STATE;
+		if ( pData->iFocusVisible == iVisible ) return XUI_OK;
+		iRet = __xuiTreeViewInvalidateRows(pWidget, pData);
+		if ( iRet != XUI_OK ) return iRet;
+		pData->iFocusVisible = iVisible;
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+		return XUI_OK;
+	}
 	iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iVisible,
 		iAction == XUI_ACCESSIBLE_ACTION_SET_SELECTION);
 	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
