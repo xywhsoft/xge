@@ -1847,6 +1847,14 @@ static int __xuiChartSameTarget(const xui_chart_hit_t* pA, const xui_chart_hit_t
 	return pA->iPart == pB->iPart && pA->iSeries == pB->iSeries && pA->iItem == pB->iItem;
 }
 
+static int __xuiChartSelectTarget(xui_widget pWidget, xui_chart_data_t* pData, xui_chart_hit_t tHit)
+{
+	int bChanged = !__xuiChartSameTarget(&pData->tSelected, &tHit);
+	pData->tSelected = tHit;
+	if ( bChanged ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	return bChanged;
+}
+
 /* A single tab stop traverses data in series/item order, then every legend entry. */
 static int __xuiChartStepTarget(const xui_chart_data_t* pData, const xui_chart_hit_t* pCurrent,
 	int iStep, xui_chart_hit_t* pNext)
@@ -1996,6 +2004,18 @@ static void __xuiChartTargetRect(xui_widget pWidget, xui_chart_data_t* pData, xu
 	pHit->fY = py;
 	pHit->tRect = __xuiChartDrawablePoint(px, py) ?
 		xuiInternalRectFromFloatNearest(px - 6.0f, py - 6.0f, 12.0f, 12.0f) : (xui_rect_t){0, 0, 0, 0};
+}
+
+/* Keep navigation coordinates intact; clip only the screen-facing target rectangle. */
+static xui_rect_t __xuiChartVisibleTargetWorldRect(const xui_chart_data_t* pData,
+	const xui_chart_hit_t* pHit, xui_rect_t tWorld, xui_rect_t tVisibleWorld)
+{
+	xui_rect_t tRect = pHit->tRect;
+	if ( pHit->iPart == XUI_CHART_HIT_SERIES ) tRect = __xuiChartIntersectRect(tRect, pData->tPlotRect);
+	if ( tRect.fW <= 0 || tRect.fH <= 0 ) return (xui_rect_t){0};
+	tRect.fX += tWorld.fX;
+	tRect.fY += tWorld.fY;
+	return __xuiChartIntersectRect(tRect, tVisibleWorld);
 }
 
 static int __xuiChartReadTooltip(xui_widget pWidget, xui_chart_data_t* pData, int iSeries, int iItem,
@@ -2403,30 +2423,38 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, float fX, float fY, xui_
 static int __xuiChartActivate(xui_widget pWidget, xui_chart_data_t* pData, xui_chart_hit_t tHit)
 {
 	__xuiChartTargetRect(pWidget, pData, &tHit);
-	pData->tSelected = tHit;
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	int bChanged = __xuiChartSelectTarget(pWidget, pData, tHit);
 	if ( tHit.iPart == XUI_CHART_HIT_LEGEND ) {
 		return xuiChartSetSeriesVisible(pWidget, tHit.iSeries, !pData->arrSeries[tHit.iSeries].bVisible);
 	}
+	if ( !bChanged ) return XUI_OK;
 	return __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_OVERLAY,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
-static void __xuiChartEnsureTargetVisible(xui_chart_data_t* pData)
+static int __xuiChartEnsureTargetVisible(xui_chart_data_t* pData, const xui_chart_hit_t* pHit)
 {
 	double x, y, dx = 0.0, dy = 0.0;
 	double fMinX, fMaxX, fMinY, fMaxY;
-	if ( !pData->bViewRange || pData->tSelected.iPart != XUI_CHART_HIT_SERIES || __xuiChartHasVisiblePie(pData) ) return;
-	x = __xuiChartUnmapX(pData, pData->tSelected.fX);
-	y = __xuiChartUnmapY(pData, pData->tSelected.fY);
+	if ( !pData->bViewRange || pHit->iPart != XUI_CHART_HIT_SERIES || __xuiChartHasVisiblePie(pData) ) return 0;
+	const xui_chart_series_t* pSeries = &pData->arrSeries[pHit->iSeries];
+	if ( pSeries->iType == XUI_CHART_SERIES_BAR ) {
+		x = __xuiChartUnmapX(pData, pHit->fX);
+		y = __xuiChartUnmapY(pData, pHit->fY);
+	} else {
+		x = __xuiChartSeriesPointX(pData, pSeries, pHit->iItem);
+		y = pSeries->pPoints[pHit->iItem].y;
+	}
 	if ( x < pData->fMinX ) dx = x - pData->fMinX;
 	else if ( x > pData->fMaxX ) dx = x - pData->fMaxX;
 	if ( y < pData->fMinY ) dy = y - pData->fMinY;
 	else if ( y > pData->fMaxY ) dy = y - pData->fMaxY;
-	if ( dx == 0.0 && dy == 0.0 ) return;
+	if ( dx == 0.0 && dy == 0.0 ) return 0;
 	__xuiChartClampPanAxis(pData->fDataMinX, pData->fDataMaxX, pData->fMinX, pData->fMaxX, dx, &fMinX, &fMaxX);
 	__xuiChartClampPanAxis(pData->fDataMinY, pData->fDataMaxY, pData->fMinY, pData->fMaxY, dy, &fMinY, &fMaxY);
-	(void)__xuiChartSetViewRangeData(pData, fMinX, fMaxX, fMinY, fMaxY);
+	if ( pData->fMinX == fMinX && pData->fMaxX == fMaxX &&
+	     pData->fMinY == fMinY && pData->fMaxY == fMaxY ) return 0;
+	return __xuiChartSetViewRangeData(pData, fMinX, fMaxX, fMinY, fMaxY) == XUI_OK;
 }
 
 static int __xuiChartKey(xui_widget pWidget, xui_chart_data_t* pData, const xui_event_t* pEvent)
@@ -2437,6 +2465,7 @@ static int __xuiChartKey(xui_widget pWidget, xui_chart_data_t* pData, const xui_
 	int bArrow = iKey == XUI_KEY_LEFT || iKey == XUI_KEY_RIGHT || iKey == XUI_KEY_UP || iKey == XUI_KEY_DOWN;
 	int iStep = (iKey == XUI_KEY_LEFT || iKey == XUI_KEY_UP || iKey == XUI_KEY_END) ? -1 : 1;
 	int iRet;
+	uint32_t iDirty = XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY;
 	if ( xuiGetFocusWidget(pContext) != pWidget || !xuiWidgetGetEffectiveFocusable(pWidget) ) return XUI_OK;
 	if ( pEvent->iType == XUI_EVENT_KEY_UP ) {
 		if ( iKey != XUI_KEY_ENTER && iKey != XUI_KEY_SPACE ) return XUI_OK;
@@ -2448,13 +2477,16 @@ static int __xuiChartKey(xui_widget pWidget, xui_chart_data_t* pData, const xui_
 		return XUI_EVENT_DISPATCH_STOP;
 	}
 	if ( iKey == XUI_KEY_ESCAPE ) {
+		int bOverlay = pData->bBrushRange || pData->tHover.iPart != XUI_CHART_HIT_NONE;
 		pData->iActiveKey = 0;
 		pData->bKeyboardBrush = 0;
 		pData->bBrushRange = 0;
-		pData->tSelected = tNone;
+		bOverlay |= __xuiChartSelectTarget(pWidget, pData, tNone);
 		pData->tHover = tNone;
 		iRet = __xuiChartCancelPointer(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
+		if ( !bOverlay ) return XUI_EVENT_DISPATCH_STOP;
+		iDirty = XUI_CHART_DIRTY_OVERLAY;
 		goto changed;
 	}
 	if ( (pEvent->iModifiers & ~(XUI_MOD_CTRL | XUI_MOD_SHIFT)) != 0 ) return XUI_OK;
@@ -2498,18 +2530,23 @@ static int __xuiChartKey(xui_widget pWidget, xui_chart_data_t* pData, const xui_
 	if ( iKey == XUI_KEY_ENTER || iKey == XUI_KEY_SPACE ) {
 		if ( pEvent->iModifiers != 0 ) return XUI_OK;
 		if ( pData->iActiveKey == 0 && !pData->bPointerDown ) {
-			if ( !__xuiChartTargetValid(pData, &pData->tSelected) && __xuiChartStepTarget(pData, &tNone, 1, &tNext) ) pData->tSelected = tNext;
+			if ( !__xuiChartTargetValid(pData, &pData->tSelected) && __xuiChartStepTarget(pData, &tNone, 1, &tNext) ) {
+				(void)__xuiChartSelectTarget(pWidget, pData, tNext);
+				iRet = __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_OVERLAY,
+					XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+				if ( iRet != XUI_OK ) return iRet;
+			}
 			pData->iActiveKey = iKey;
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	}
 	if ( !bArrow && iKey != XUI_KEY_HOME && iKey != XUI_KEY_END ) return XUI_OK;
 	tCurrent = pData->tSelected;
+	iDirty = 0;
 	if ( __xuiChartStepTarget(pData, (iKey == XUI_KEY_HOME || iKey == XUI_KEY_END) ? &tNone : &tCurrent, iStep, &tNext) ) {
-		pData->tSelected = tNext;
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-		__xuiChartTargetRect(pWidget, pData, &pData->tSelected);
-		if ( (pEvent->iModifiers & XUI_MOD_SHIFT) != 0 && !__xuiChartHasVisiblePie(pData) &&
+		__xuiChartTargetRect(pWidget, pData, &tNext);
+		if ( __xuiChartSelectTarget(pWidget, pData, tNext) ) iDirty = XUI_CHART_DIRTY_OVERLAY;
+		if ( iDirty && (pEvent->iModifiers & XUI_MOD_SHIFT) != 0 && !__xuiChartHasVisiblePie(pData) &&
 			tCurrent.iPart == XUI_CHART_HIT_SERIES && tNext.iPart == XUI_CHART_HIT_SERIES ) {
 			double x = __xuiChartUnmapX(pData, pData->tSelected.fX);
 			double y = __xuiChartUnmapY(pData, pData->tSelected.fY);
@@ -2526,14 +2563,15 @@ static int __xuiChartKey(xui_widget pWidget, xui_chart_data_t* pData, const xui_
 				fmax(x, pData->fKeyboardBrushX) + fPadX, fmin(y, pData->fKeyboardBrushY) - fPadY,
 				fmax(y, pData->fKeyboardBrushY) + fPadY);
 			if ( iRet != XUI_OK ) return iRet;
-		} else {
+		} else if ( iDirty || (pEvent->iModifiers & XUI_MOD_SHIFT) == 0 ) {
 			pData->bKeyboardBrush = 0;
 		}
-		__xuiChartEnsureTargetVisible(pData);
+		if ( __xuiChartEnsureTargetVisible(pData, &tNext) ) iDirty |= XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY;
 	}
 changed:
 	pData->iActiveKey = 0;
-	iRet = __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY,
+	if ( !iDirty ) return XUI_EVENT_DISPATCH_STOP;
+	iRet = __xuiChartInvalidate(pWidget, pData, iDirty,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
 	return XUI_EVENT_DISPATCH_STOP;
@@ -2627,17 +2665,23 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		__xuiChartTargetRect(pWidget, pData, &pData->tHover);
 		if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU ) {
 			tHit = (pData->tSelected.iPart != XUI_CHART_HIT_NONE) ? pData->tSelected : pData->tHover;
-			if ( tHit.iPart != XUI_CHART_HIT_NONE && tHit.tRect.fW > 0.0f && tHit.tRect.fH > 0.0f ) {
-				tAnchor = tHit.tRect;
-				tAnchor.fX += tWorld.fX;
-				tAnchor.fY += tWorld.fY;
+			tAnchor = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
+			if ( tAnchor.fW <= 0 || tAnchor.fH <= 0 ) return XUI_OK;
+			if ( tHit.iPart != XUI_CHART_HIT_NONE ) {
+				xui_rect_t tVisible = __xuiChartVisibleTargetWorldRect(pData, &tHit, tWorld, tAnchor);
+				tHit.tRect = tVisible;
+				if ( tVisible.fW > 0 && tVisible.fH > 0 ) {
+					tAnchor = tVisible;
+					tHit.tRect.fX -= tWorld.fX;
+					tHit.tRect.fY -= tWorld.fY;
+				}
 			}
 		} else {
 			iRet = xuiChartHitTest(pWidget, pEvent->fX - tWorld.fX, pEvent->fY - tWorld.fY, &tHit);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( tHit.iPart != XUI_CHART_HIT_NONE ) {
-				pData->tSelected = tHit;
-				iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+			if ( tHit.iPart != XUI_CHART_HIT_NONE && __xuiChartSelectTarget(pWidget, pData, tHit) ) {
+				iRet = __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_OVERLAY,
+					XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
@@ -2905,14 +2949,16 @@ static int __xuiChartAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_chart_series_t* pSeries;
 	xui_chart_point_t* pPoint;
 	xui_rect_t tWorld;
+	xui_rect_t tVisible;
 	int bDisabled;
-	int bOffscreen;
+	int bVisible;
 
 	if ( (pNode == NULL) || (iIndex < 0) || (__xuiChartGetData(pWidget) != pData) )
 		return XUI_ERROR_INVALID_ARGUMENT;
 	tWorld = xuiWidgetGetWorldRect(pWidget);
+	tVisible = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
 	bDisabled = !xuiWidgetGetEffectiveEnabled(pWidget);
-	bOffscreen = !xuiWidgetGetEffectiveVisible(pWidget);
+	bVisible = xuiWidgetGetEffectiveVisible(pWidget);
 	if ( iIndex == 0 ) {
 		pNode->iId = XUI_CHART_ACCESSIBLE_ROOT_ID;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_GROUP;
@@ -2920,14 +2966,14 @@ static int __xuiChartAccessibleGet(xui_widget pWidget, int iIndex,
 			xuiWidgetGetAccessibleName(pWidget) :
 			((pData->sTitle != NULL && pData->sTitle[0] != 0) ? pData->sTitle : "Chart");
 		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
-		pNode->tBounds = tWorld;
+		pNode->tBounds = __xuiChartIntersectRect(tWorld, tVisible);
 		pNode->iRowCount = pData->iSeriesCount;
 		if ( pData->bAutoFocusable ) pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
 		if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget )
 			pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
 		if ( bDisabled ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
-		if ( bOffscreen ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
-		if ( !bDisabled && pData->bAutoFocusable )
+		if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
+		if ( !bDisabled && bVisible && pData->bAutoFocusable )
 			pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
 		return XUI_OK;
 	}
@@ -2937,9 +2983,7 @@ static int __xuiChartAccessibleGet(xui_widget pWidget, int iIndex,
 	__xuiChartTargetRect(pWidget, pData, &tHit);
 	pNode->iId = __xuiChartAccessibleId(tHit.iPart, tHit.iSeries, tHit.iItem);
 	pNode->iParentId = XUI_CHART_ACCESSIBLE_ROOT_ID;
-	pNode->tBounds = tHit.tRect;
-	pNode->tBounds.fX += tWorld.fX;
-	pNode->tBounds.fY += tWorld.fY;
+	pNode->tBounds = __xuiChartVisibleTargetWorldRect(pData, &tHit, tWorld, tVisible);
 	pNode->iColumn = tHit.iSeries;
 	pNode->iColumnCount = 1;
 	pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE | XUI_ACCESSIBLE_STATE_SELECTABLE;
@@ -2949,14 +2993,14 @@ static int __xuiChartAccessibleGet(xui_widget pWidget, int iIndex,
 			pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
 	}
 	if ( bDisabled ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
-	if ( bOffscreen || pNode->tBounds.fW <= 0.0f || pNode->tBounds.fH <= 0.0f )
+	if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 )
 		pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 	if ( tHit.iPart == XUI_CHART_HIT_LEGEND ) {
 		pSeries = &pData->arrSeries[tHit.iSeries];
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_CHECKBOX;
 		pNode->sName = pSeries->sName;
 		if ( pSeries->bVisible ) pNode->iState |= XUI_ACCESSIBLE_STATE_CHECKED;
-		if ( !bDisabled ) {
+		if ( !bDisabled && bVisible ) {
 			pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
 				XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION) |
 				XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE) |
@@ -2984,9 +3028,7 @@ static int __xuiChartAccessibleGet(xui_widget pWidget, int iIndex,
 		pNode->tRange.fMin = pData->fDataMinY;
 		pNode->tRange.fMax = pData->fDataMaxY;
 	}
-	if ( !__xuiChartPointInRect(pData->tPlotRect, tHit.fX, tHit.fY) )
-		pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
-	if ( !bDisabled ) {
+	if ( !bDisabled && bVisible ) {
 		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
 			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION) |
 			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW) |
@@ -3050,10 +3092,10 @@ static int __xuiChartAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	__xuiChartComputeRanges(pData);
 	pData->tPlotRect = __xuiChartComputePlotRect(pWidget, pData);
 	__xuiChartTargetRect(pWidget, pData, &tHit);
-	pData->tSelected = tHit;
-	__xuiChartEnsureTargetVisible(pData);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	return __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY,
+	int bSelectionChanged = iAction != XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW && __xuiChartSelectTarget(pWidget, pData, tHit);
+	int bViewChanged = __xuiChartEnsureTargetVisible(pData, &tHit);
+	if ( !bSelectionChanged && !bViewChanged ) return XUI_OK;
+	return __xuiChartInvalidate(pWidget, pData, (bViewChanged ? XUI_CHART_DIRTY_PLOT : 0) | XUI_CHART_DIRTY_OVERLAY,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 

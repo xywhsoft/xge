@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 enum { WIDTH = 360, HEIGHT = 256 };
 static const uint32_t marker = XUI_COLOR_RGBA(219, 31, 103, 255);
@@ -16,6 +17,7 @@ static const xui_chart_point_t points[] = {
 };
 static unsigned char pixels[HEIGHT][WIDTH][4];
 static int checks, failures, setup_failures, ran;
+static int selection_only;
 
 typedef struct fixture_t {
 	HWND window;
@@ -24,6 +26,7 @@ typedef struct fixture_t {
 	xui_proxy_t proxy;
 	xui_surface target;
 	int menus;
+	int selection_events;
 	xui_chart_hit_t hit;
 	float menu_x, menu_y;
 } fixture_t;
@@ -48,7 +51,7 @@ static int context_menu(xui_widget widget, const xui_chart_hit_t* hit, float x, 
 static int pump(fixture_t* f)
 {
 	return OK(xuiProxyXgePumpInputRect(f->ui, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
-		OK(xuiDispatchPendingEvents(f->ui));
+		OK(xuiDispatchPendingEvents(f->ui)) && (!selection_only || OK(xuiUpdate(f->ui, 0)));
 }
 
 static int mouse(fixture_t* f, UINT msg, WPARAM keys, POINT at)
@@ -60,6 +63,23 @@ static int mouse(fixture_t* f, UINT msg, WPARAM keys, POINT at)
 static int right_click(fixture_t* f, POINT at)
 {
 	return mouse(f, WM_RBUTTONDOWN, MK_RBUTTON, at) && mouse(f, WM_RBUTTONUP, 0, at);
+}
+
+static int key(fixture_t* f, UINT vk, int repeats)
+{
+	const unsigned scan = vk == VK_LEFT ? 0x14b : vk == VK_RIGHT ? 0x14d : vk == VK_HOME ? 0x147 :
+		vk == VK_END ? 0x14f : vk == VK_APPS ? 0x15d : vk == VK_ESCAPE ? 0x001 : 0;
+	BYTE original[256], neutral[256] = {0};
+	if (!scan || !GetKeyboardState(original) || !SetKeyboardState(neutral)) return 0;
+	const LPARAM down = 1 | ((LPARAM)scan << 16);
+	SendMessageW(f->window, WM_KEYDOWN, vk, down);
+	int ok = pump(f);
+	for (int i = 0; i < repeats; ++i) {
+		SendMessageW(f->window, WM_KEYDOWN, vk, down | 0x40000000);
+		ok &= pump(f);
+	}
+	SendMessageW(f->window, WM_KEYUP, vk, down | (LPARAM)0xc0000000u);
+	return pump(f) && SetKeyboardState(original) && ok;
 }
 
 static int read_pixels(fixture_t* f)
@@ -261,6 +281,145 @@ static void gestures(fixture_t* f)
 	CHECK(mouse(f, WM_LBUTTONUP, 0, displaced) && !GetCapture() && !xuiGetPointerCapture(f->ui));
 }
 
+static void accessibility_event(xui_context ui, xui_widget widget, const xui_accessibility_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	(void)ui;
+	if (widget == f->chart && event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED) ++f->selection_events;
+}
+
+static int cache_updates(fixture_t* f)
+{
+	const xui_rect_i_t full = {0, 0, WIDTH, HEIGHT};
+	xui_render_stats_t stats = {0};
+	return OK(xuiRender(f->ui, f->target, &full, 1)) && OK(xuiGetRenderStats(f->ui, &stats)) ?
+		stats.iUpdatedCaches : -1;
+}
+
+static int selected(fixture_t* f, int index)
+{
+	int count = xuiWidgetGetAccessibleNodeCount(f->chart);
+	for (int i = 1; i < count; ++i) {
+		xui_accessible_node_t node = {.iSize = sizeof(node)};
+		const unsigned mask = XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED;
+		if (!OK(xuiWidgetGetAccessibleNode(f->chart, i, &node)) ||
+			(node.iState & mask) != (i == index ? mask : 0)) return 0;
+	}
+	return count > index;
+}
+
+static int empty_bounds(xui_accessible_node_t node)
+{
+	return (node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && node.tBounds.fW == 0 && node.tBounds.fH == 0;
+}
+
+static void selection_and_clipping(fixture_t* f)
+{
+	const int last = (int)(sizeof(points) / sizeof(points[0]));
+	const xui_rect_t parent = xuiWidgetGetRect(f->parent);
+	const xui_rect_t parent_world = xuiWidgetGetWorldRect(f->parent);
+	const xui_rect_t world = xuiWidgetGetWorldRect(f->chart);
+	xui_accessible_node_t first = {.iSize = sizeof(first)}, third = first, node = first;
+	int series = -1;
+	REQUIRE(OK(xuiChartAddSeries(f->chart, XUI_CHART_SERIES_SCATTER, "Scatter", &series)) &&
+		OK(xuiChartSetSeriesData(f->chart, series, points, last)) &&
+		OK(xuiChartSetViewRange(f->chart, -1, 5, 0, 100)) &&
+		OK(xuiSetAccessibilityEventCallback(f->ui, accessibility_event, f)) &&
+		OK(xuiSetFocusWidget(f->ui, f->chart)) && pump(f) && cache_updates(f) > 0);
+	REQUIRE(OK(xuiWidgetGetAccessibleNode(f->chart, 1, &first)) &&
+		OK(xuiWidgetGetAccessibleNode(f->chart, 3, &third)) && selected(f, 1));
+
+	int events = f->selection_events;
+	CHECK(key(f, VK_LEFT, 5) && selected(f, 1) && f->selection_events == events);
+	int left_updates = cache_updates(f);
+	CHECK(left_updates == 0);
+	CHECK(key(f, VK_END, 0) && selected(f, last));
+	CHECK(cache_updates(f) > 0);
+	CHECK(f->selection_events == events + 1);
+	events = f->selection_events;
+	CHECK(key(f, VK_END, 5) && key(f, VK_RIGHT, 5) && selected(f, last));
+	int end_updates = cache_updates(f);
+	CHECK(f->selection_events == events && end_updates == 0);
+
+	const POINT at = to_world(f, project(f, 2, points[2].y));
+	CHECK(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, at) && mouse(f, WM_LBUTTONUP, 0, at) && selected(f, 3));
+	CHECK(cache_updates(f) > 0);
+	CHECK(f->selection_events == events + 1);
+	events = f->selection_events;
+	CHECK(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, at) && mouse(f, WM_LBUTTONUP, 0, at) && selected(f, 3));
+	int click_updates = cache_updates(f);
+	CHECK(f->selection_events == events);
+
+	const POINT start = to_world(f, project(f, 0, points[0].y));
+	CHECK(right_click(f, start) && selected(f, 1) && f->menu_x == start.x && f->menu_y == start.y);
+	CHECK(cache_updates(f) > 0);
+	CHECK(f->selection_events == events + 1);
+	events = f->selection_events;
+	CHECK(right_click(f, start) && selected(f, 1) && f->selection_events == events);
+	CHECK(key(f, VK_ESCAPE, 0) && selected(f, 0));
+	CHECK(cache_updates(f) > 0);
+	CHECK(f->selection_events == events + 1);
+	CHECK(key(f, VK_HOME, 0) && selected(f, 1));
+
+	CHECK(OK(xuiChartSetViewRange(f->chart, 0, 2, 10, 80)) && cache_updates(f) > 0);
+	const xui_rect_t plot = xuiChartGetPlotRect(f->chart);
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, 3, &node)) &&
+		!(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && node.tBounds.fW > 0 &&
+		node.tBounds.fX + node.tBounds.fW == world.fX + plot.fX + plot.fW);
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, last, &node)) && empty_bounds(node));
+	const uint64_t last_id = node.iId;
+	events = f->selection_events;
+	CHECK(OK(xuiWidgetPerformAccessibleAction(f->chart, last_id, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL)) && pump(f) && selected(f, 1));
+	CHECK(cache_updates(f) > 0);
+	CHECK(f->selection_events == events);
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, last, &node)) && !(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN));
+	CHECK(OK(xuiWidgetPerformAccessibleAction(f->chart, last_id, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL)) && pump(f) &&
+		selected(f, 1) && f->selection_events == events && cache_updates(f) == 0);
+	CHECK(OK(xuiWidgetPerformAccessibleAction(f->chart, last_id, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL)) && pump(f) && selected(f, last));
+	CHECK(cache_updates(f) > 0);
+	CHECK(f->selection_events == events + 1);
+	CHECK(OK(xuiWidgetPerformAccessibleAction(f->chart, last_id, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL)) && pump(f) &&
+		selected(f, last) && f->selection_events == events + 1 && cache_updates(f) == 0);
+	REQUIRE(OK(xuiChartSetViewRange(f->chart, -1, 5, 0, 100)) && key(f, VK_HOME, 0) &&
+		key(f, VK_RIGHT, 0) && key(f, VK_RIGHT, 0) && selected(f, 3));
+
+	/* The visible sliver, not the offscreen center, anchors the native Menu key. */
+	const float edge = at.x - 1;
+	REQUIRE(OK(xuiWidgetSetRect(f->parent, (xui_rect_t){parent.fX, parent.fY, edge - parent_world.fX, parent.fH})) &&
+		OK(xuiLayout(f->ui)));
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, 3, &node)) && node.iId == third.iId &&
+		!(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && node.tBounds.fX == third.tBounds.fX &&
+		node.tBounds.fW > 0 && node.tBounds.fX + node.tBounds.fW == edge);
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, last, &node)) && node.iId == last_id && empty_bounds(node));
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, 0, &node)) && node.tBounds.fX + node.tBounds.fW == edge);
+	int menus = f->menus;
+	CHECK(key(f, VK_APPS, 0) && f->menus == ++menus && f->hit.iItem == 2 &&
+		f->menu_x == third.tBounds.fX && f->menu_y == third.tBounds.fY + third.tBounds.fH &&
+		f->hit.tRect.fX + f->hit.tRect.fW + world.fX == edge);
+	CHECK(key(f, VK_END, 0) && selected(f, last));
+	CHECK(key(f, VK_APPS, 0) && f->menus == ++menus && f->hit.iItem == last - 1 &&
+		f->hit.tRect.fW == 0 && f->hit.tRect.fH == 0 && f->menu_x == world.fX && f->menu_y == world.fY + world.fH);
+	CHECK(OK(xuiChartSetLegendVisible(f->chart, 1)) &&
+		OK(xuiWidgetGetAccessibleNode(f->chart, last + 1, &node)) && node.iRole == XUI_ACCESSIBLE_ROLE_CHECKBOX &&
+		(node.iState & XUI_ACCESSIBLE_STATE_CHECKED) && empty_bounds(node));
+	CHECK(OK(xuiWidgetSetRect(f->parent, parent)) && OK(xuiLayout(f->ui)) &&
+		OK(xuiWidgetGetAccessibleNode(f->chart, last + 1, &node)) && !(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN));
+	CHECK(OK(xuiWidgetSetEnabled(f->parent, 0)) && pump(f) &&
+		OK(xuiWidgetGetAccessibleNode(f->chart, 1, &node)) && node.iId == first.iId &&
+		(node.iState & XUI_ACCESSIBLE_STATE_DISABLED) && !(node.iState & XUI_ACCESSIBLE_STATE_FOCUSED) && node.iActions == 0 &&
+		xuiWidgetPerformAccessibleAction(f->chart, node.iId, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL) != XUI_OK);
+	CHECK(OK(xuiWidgetSetEnabled(f->parent, 1)) && OK(xuiWidgetSetVisible(f->parent, 0)) && pump(f) &&
+		OK(xuiWidgetGetAccessibleNode(f->chart, 0, &node)) && empty_bounds(node) && node.iActions == 0 &&
+		OK(xuiWidgetGetAccessibleNode(f->chart, 1, &node)) && empty_bounds(node) && node.iActions == 0);
+	CHECK(OK(xuiWidgetSetVisible(f->parent, 1)) && OK(xuiChartSetSeriesVisible(f->chart, series, 0)) && pump(f) &&
+		xuiWidgetGetAccessibleNodeCount(f->chart) == 2 &&
+		xuiWidgetPerformAccessibleAction(f->chart, first.iId, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL) == XUI_ERROR_NOT_FOUND);
+	printf("  warm cache updates: first-arrow=%d repeated-end/arrow=%d repeated-click=%d\n",
+		left_updates, end_updates, click_updates);
+cleanup:
+	return;
+}
+
 static void run(HWND window, float scale)
 {
 	fixture_t f = {.window = window, .proxy = xuiProxyXge()};
@@ -285,6 +444,10 @@ static void run(HWND window, float scale)
 		OK(xuiChartSetContextMenu(f.chart, context_menu, &f)) &&
 		OK(xuiLayout(f.ui)) && OK(f.proxy.surfaceCreate(&f.proxy, &f.target, &surface)) && pump(&f));
 	printf("Chart Win32 %.2fx\n", scale);
+	if (selection_only) {
+		selection_and_clipping(&f);
+		goto cleanup;
+	}
 	for (int direction = XUI_CHART_BAR_VERTICAL; direction <= XUI_CHART_BAR_HORIZONTAL; ++direction) {
 		for (int mode = XUI_CHART_BAR_GROUPED; mode <= XUI_CHART_BAR_STACKED; ++mode) {
 			bar_geometry(&f, direction, mode);
@@ -325,8 +488,10 @@ static int frame(void* user)
 	return status;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+	if (argc > 1 && strcmp(argv[1], "--selection") != 0) return 2;
+	selection_only = argc > 1;
 	char name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	snprintf(name, sizeof(name), "XUI-Chart-Test-%lu", GetCurrentProcessId());
@@ -345,7 +510,8 @@ int main(void)
 	}
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
-	printf("Chart Win32 projection: %d checks, %d failures, %d setup failures; frame=%d status=%d\n",
+	printf("Chart Win32 %s: %d checks, %d failures, %d setup failures; frame=%d status=%d\n",
+		selection_only ? "selection" : "projection",
 		checks, failures, setup_failures, ran, status);
 	return status != XGE_OK || !ran || setup_failures ? 2 : failures != 0;
 }
