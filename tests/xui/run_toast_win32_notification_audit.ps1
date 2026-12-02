@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$LibraryDir,
     [Parameter(Mandatory)][string]$OutputDir,
     [string]$ReferenceDir,
-    [switch]$RequireAnnouncements
+    [switch]$RequireAnnouncements,
+    [switch]$RequireActions
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,7 +48,10 @@ $result = foreach ($name in $variants.Keys) {
     $dllHash = (Get-FileHash -LiteralPath (Join-Path $dir 'xge.dll')).Hash
     $sourceHash = (Get-FileHash -LiteralPath (Join-Path $variants[$name] 'xge.dll')).Hash
     if ($dllHash -ne $sourceHash) { throw "SDK copy mismatch: $name" }
-    $mode = @(if ($RequireAnnouncements) { '--require-announcements' })
+    $mode = @(
+        if ($RequireAnnouncements) { '--require-announcements' }
+        if ($RequireActions) { '--require-actions' }
+    )
     Push-Location $dir
     try {
         & ".\$exe" @mode 2>&1 | Tee-Object -FilePath 'notification.log' | Out-Host
@@ -62,5 +66,5 @@ foreach ($file in $inputs) {
 }
 if ($result | Where-Object { $_.ExitCode -notin 0, 1 }) { throw 'Toast Win32 probe failed to complete; see notification.log' }
 if ($result | Where-Object { $_.Variant -eq 'current' -and $_.ExitCode -ne 0 }) {
-    throw 'Current DLL failed the Toast announcement contract; see notification.log'
+    throw 'Current DLL failed the requested Toast contract; see notification.log'
 }

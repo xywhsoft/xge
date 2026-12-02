@@ -15,6 +15,7 @@
 typedef struct xui_toast_item_t {
 	int iId;
 	int iType;
+	uint64_t iAccessibleBase;
 	char* sTitle;
 	char* sMessage;
 	float fDuration;
@@ -88,6 +89,8 @@ struct xui_toast_t {
 	bool bUpdating;
 	xui_toast_press_t arrPresses[XUI_POINTER_MAX];
 	int arrLayoutIds[XUI_TOAST_VISIBLE_CAPACITY];
+	uint64_t arrAccessibleBases[XUI_TOAST_VISIBLE_CAPACITY];
+	unsigned iAccessibleCloseMask;
 	xui_widget pKeyboardWidget;
 	xui_widget pKeyboardReturn;
 	xui_lifetime_link_t tKeyboardReturnWatch;
@@ -893,6 +896,51 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 	return iRet;
 }
 
+static int __xuiToastHasAccessibleClose(const xui_toast_item_t* pItem)
+{
+	return pItem->tCloseRect.fW > 0 && pItem->tCloseRect.fH > 0;
+}
+
+static void __xuiToastSyncAccessibility(xui_toast_model_t* pToast)
+{
+	xui_toast pOwner = pToast->pOwner;
+#if defined(_WIN32)
+	xui_widget arrRetired[XUI_TOAST_VISIBLE_CAPACITY];
+	uint64_t arrRetiredFirst[XUI_TOAST_VISIBLE_CAPACITY];
+	uint64_t arrRetiredLast[XUI_TOAST_VISIBLE_CAPACITY];
+	int iRetired = 0;
+	bool bChanged = false;
+#endif
+	for ( int i = 0; i < XUI_TOAST_VISIBLE_CAPACITY; ++i ) {
+		xui_widget pWidget = pToast->arrWidgets[i];
+		uint64_t iBase = i < pToast->iActiveCount && pOwner->arrLayoutIds[i] == pToast->arrActive[i].iId
+			? pToast->arrActive[i].iAccessibleBase : 0;
+		uint64_t iOldBase = pOwner->arrAccessibleBases[i];
+		unsigned iCloseBit = 1u << i;
+		int bClose = iBase && __xuiToastHasAccessibleClose(&pToast->arrActive[i]);
+		int bOldClose = (pOwner->iAccessibleCloseMask & iCloseBit) != 0;
+		if ( iBase == iOldBase && bClose == bOldClose ) continue;
+		pOwner->arrAccessibleBases[i] = iBase;
+		if ( bClose ) pOwner->iAccessibleCloseMask |= iCloseBit;
+		else pOwner->iAccessibleCloseMask &= ~iCloseBit;
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+#if defined(_WIN32)
+		bChanged = true;
+		if ( iOldBase && pWidget && (iOldBase != iBase || bOldClose) ) {
+			arrRetired[iRetired] = pWidget;
+			arrRetiredFirst[iRetired] = iOldBase != iBase ? iOldBase : iOldBase + 2;
+			arrRetiredLast[iRetired++] = iOldBase + 2;
+		}
+#endif
+	}
+#if defined(_WIN32)
+	if ( bChanged ) xuiInternalNativeAccessibilityQueueOverlayChange(pToast->pContext);
+	/* Publish all identities before disconnecting providers, which can reenter. */
+	for ( int i = 0; i < iRetired; ++i )
+		xuiInternalNativeAccessibilityRetireVirtualNodes(arrRetired[i], arrRetiredFirst[i], arrRetiredLast[i]);
+#endif
+}
+
 static void __xuiToastAnnounceVisible(xui_toast_model_t* pToast)
 {
 #if defined(_WIN32)
@@ -924,7 +972,10 @@ static int __xuiToastCommitLayoutCandidate(xui_toast_model_t* pToast,
 	}
 	iRet = __xuiToastLayout(pCandidate);
 	if ( iRet == XUI_OK ) iRet=__xuiToastPublishCandidate(pToast,pCandidate);
-	if ( iRet == XUI_OK ) __xuiToastAnnounceVisible(pToast);
+	if ( iRet == XUI_OK ) {
+		__xuiToastSyncAccessibility(pToast);
+		if ( __xuiToastValid(pToast) ) __xuiToastAnnounceVisible(pToast);
+	}
 	return iRet;
 }
 
@@ -1074,6 +1125,7 @@ static int __xuiToastRemoveActiveAt(xui_toast_model_t* pToast, int iIndex, int i
 	__xuiToastCountAdd(&pToast->iChangeCount, 1);
 	(void)__xuiToastPromotePending(pToast);
 	iRet = __xuiToastLayout(pToast);
+	if ( iRet == XUI_OK ) __xuiToastSyncAccessibility(pToast);
     iRet=__xuiToastItemRetire(pToast,&retired,iRet);
 	if ( iRet == XUI_OK && __xuiToastValid(pToast) ) __xuiToastAnnounceVisible(pToast);
 	if ( !__xuiToastNotifyClose(pToast, iToastId, iReason) && pAlive != NULL ) *pAlive = 0;
@@ -1592,6 +1644,89 @@ static int __xuiToastEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	XUI_TOAST_NATIVE_RETURN(XUI_OK);
 }
 
+static const xui_toast_item_t* __xuiToastAccessibleItem(xui_widget pWidget, const xui_toast_item_view_t* pView)
+{
+	if ( pView == NULL || pView->pToast == NULL ) return NULL;
+	xui_toast_model_t* pToast = &pView->pToast->tModel;
+	int i = pView->iSlot;
+	if ( !__xuiToastValid(pToast) || i < 0 || i >= pToast->iActiveCount ||
+	     pToast->arrWidgets[i] != pWidget || !xuiWidgetGetEffectiveVisible(pWidget) ||
+	     pView->pToast->arrAccessibleBases[i] != pToast->arrActive[i].iAccessibleBase ) return NULL;
+	return &pToast->arrActive[i];
+}
+
+static int __xuiToastAccessibleCount(xui_widget pWidget, void* pUser)
+{
+	const xui_toast_item_t* pItem = __xuiToastAccessibleItem(pWidget, pUser);
+	return pItem ? 1 + (pItem->onClick != NULL) + __xuiToastHasAccessibleClose(pItem) : 0;
+}
+
+static int __xuiToastAccessibleGet(xui_widget pWidget, int iIndex,
+	xui_accessible_node_t* pNode, void* pUser)
+{
+	const xui_toast_item_t* pItem = __xuiToastAccessibleItem(pWidget, pUser);
+	if ( pItem == NULL || iIndex < 0 ) return XUI_ERROR_NOT_FOUND;
+	int bClose = __xuiToastHasAccessibleClose(pItem);
+	int bAction = pItem->onClick != NULL;
+	if ( iIndex > bAction + bClose ) return XUI_ERROR_NOT_FOUND;
+	int bEnabled = !pItem->bClosing && xuiWidgetGetEffectiveEnabled(pWidget);
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	pNode->iId = pItem->iAccessibleBase;
+	pNode->tBounds = tWorld;
+	if ( !bEnabled ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
+	if ( iIndex == 0 ) {
+		int bTitle = pItem->sTitle[0] != 0;
+		pNode->iRole = XUI_ACCESSIBLE_ROLE_GROUP;
+		pNode->sName = xuiWidgetGetAccessibleName(pWidget);
+		if ( !pNode->sName ) pNode->sName = bTitle ? pItem->sTitle :
+			(pItem->sMessage[0] ? pItem->sMessage : "Notification");
+		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
+		if ( !pNode->sDescription && bTitle ) pNode->sDescription = pItem->sMessage;
+		if ( bEnabled && xuiInternalInputFocusAllowed(xuiWidgetGetContext(pWidget), pWidget) )
+			pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
+		return XUI_OK;
+	}
+	pNode->iParentId = pItem->iAccessibleBase;
+	pNode->iRole = XUI_ACCESSIBLE_ROLE_BUTTON;
+	if ( bEnabled ) pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE);
+	if ( bAction && iIndex == 1 ) {
+		pNode->iId += 1;
+		pNode->sName = "Activate";
+		if ( bClose ) pNode->tBounds.fW = pItem->tCloseRect.fX;
+	} else {
+		pNode->iId += 2;
+		pNode->sName = "Close";
+		pNode->tBounds = pItem->tCloseRect;
+		pNode->tBounds.fX += tWorld.fX;
+		pNode->tBounds.fY += tWorld.fY;
+	}
+	if ( pNode->tBounds.fW <= 0 || pNode->tBounds.fH <= 0 ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
+	return XUI_OK;
+}
+
+static int __xuiToastAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
+	int iAction, const void* pPayload, void* pUser)
+{
+	xui_toast_item_view_t* pView = pUser;
+	const xui_toast_item_t* pItem = __xuiToastAccessibleItem(pWidget, pView);
+	(void)pPayload;
+	if ( pItem == NULL || iNodeId < pItem->iAccessibleBase || iNodeId > pItem->iAccessibleBase + 2 )
+		return XUI_ERROR_NOT_FOUND;
+	if ( pItem->bClosing || !xuiWidgetGetEffectiveEnabled(pWidget) ) return XUI_ERROR_INVALID_STATE;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS && iNodeId == pItem->iAccessibleBase )
+		return xuiInternalInputFocusAllowed(pContext, pWidget) ? xuiSetFocusWidget(pContext, pWidget) : XUI_ERROR_UNSUPPORTED;
+	if ( iAction != XUI_ACCESSIBLE_ACTION_ACTIVATE ) return XUI_ERROR_UNSUPPORTED;
+	int iReason;
+	if ( iNodeId == pItem->iAccessibleBase + 1 && pItem->onClick ) iReason = XUI_TOAST_CLOSE_CLICK;
+	else if ( iNodeId == pItem->iAccessibleBase + 2 && __xuiToastHasAccessibleClose(pItem) ) iReason = XUI_TOAST_CLOSE_BUTTON;
+	else return XUI_ERROR_NOT_FOUND;
+	xui_manager_scope_t managerCall = {0};
+	int iRet = xuiInternalManagerScopeBegin(&pView->pToast->tOwned, &managerCall);
+	if ( iRet != XUI_OK ) return iRet;
+	XUI_TOAST_STATUS_RETURN(__xuiToastRequestActiveClose(&pView->pToast->tModel, pView->iSlot, iReason));
+}
+
 static int __xuiToastTypeInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser)
 {
 	xui_cache_policy_t tPolicy;
@@ -1623,6 +1758,8 @@ static int __xuiToastTypeInit(xui_widget pWidget, void* pTypeData, const void* p
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetHitTestVisible(pWidget, 0);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayer(pWidget, XUI_LAYER_TOOLTIP, 120 + pView->iSlot);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCachePolicy(pWidget, &tPolicy);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAccessibilityProvider(pWidget, __xuiToastAccessibleCount,
+		__xuiToastAccessibleGet, __xuiToastAccessibleAction, pView);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_ENTER, __xuiToastEvent, pTypeData);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_LEAVE, __xuiToastEvent, pTypeData);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_MOVE, __xuiToastEvent, pTypeData);
@@ -1878,10 +2015,12 @@ XUI_API int xuiToastShowOwned(xui_toast pOwner,int iType,const char* sTitle,cons
 	tCandidate.iExpectedRevision=pToast->pOwner->iRevision;
 	memset(&tDropped, 0, sizeof(tDropped));
 	iId = __xuiToastAllocateId(&tCandidate);
-	if ( iId <= 0 ) {
+	if ( iId <= 0 || tCandidate.iExpectedRevision >= (UINT64_MAX >> 2) ) {
 		XUI_TOAST_STATUS_RETURN(__xuiToastItemRetire(pToast,&tItem,XUI_ERROR_LIMIT_EXCEEDED));
 	}
 	tItem.iId = iId;
+	/* Reserve three IDs per committed item, independent of the wrapping public ID. */
+	tItem.iAccessibleBase = (tCandidate.iExpectedRevision + 1) << 2;
 	tItem.iType = iType;
 	tItem.fDuration = fDuration;
 	tItem.onClick = onClick;
@@ -1975,6 +2114,7 @@ XUI_API int xuiToastClear(xui_toast pOwner)
 	__xuiToastCountAdd(&pToast->iCloseCount, iCount);
 	__xuiToastCountAdd(&pToast->iChangeCount, 1);
 	iRet = __xuiToastLayout(pToast);
+	if ( iRet == XUI_OK ) __xuiToastSyncAccessibility(pToast);
     for(i=0;i<iCount;++i)iRet=__xuiToastItemRetire(pToast,&retired[i],iRet);
 	for ( i = 0; i < iCount; i++ ) {
 		if ( !__xuiToastNotifyClose(pToast, arrIds[i], XUI_TOAST_CLOSE_CLEAR) ) XUI_TOAST_STATUS_RETURN(iRet);

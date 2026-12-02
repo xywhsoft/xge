@@ -15,7 +15,8 @@
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "Toast Win32 line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Toast Win32 line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(2); } } while (0)
 enum { WIDTH = 640, HEIGHT = 380, DELIVERY_MS = 700 };
-enum phase { POSITIVE = 1, SHOW, QUEUE, COUNTDOWN, REFLOW, KEYBOARD, PROMOTE, ACTION, STACK, CLEAR };
+enum phase { POSITIVE = 1, SHOW, QUEUE, COUNTDOWN, REFLOW, KEYBOARD, PROMOTE, ACTION, STACK, CLEAR,
+	SHOW_ACTIONS, HIDE_CLOSE, SHOW_CLOSE, DISABLE_ACTIONS, ENABLE_ACTIONS, FLUSH_ACTIVATION, FLUSH_DISMISSAL };
 
 #define FIRST_TITLE "Toast audit first"
 #define FIRST_BODY "First notification body"
@@ -38,6 +39,7 @@ typedef struct probe_wire {
 	LONG command;
 	xui_rect_t visible;
 	int require_announcements;
+	int require_actions;
 } probe_wire;
 
 typedef struct probe {
@@ -50,6 +52,7 @@ typedef struct probe {
 	xui_widget root, before, after;
 	int first_id, next_id, cancelled_id, clicks, clicked_id, closes, closed_id, reason;
 	int button_clicks, escape_keys;
+	float close_size;
 } probe;
 
 static LONG read_count(LONG* value) { return InterlockedCompareExchange(value, 0, 0); }
@@ -134,7 +137,7 @@ static void request(probe_wire* p, enum phase step)
 	CHECK(WaitForSingleObject(p->ready, 10000) == WAIT_OBJECT_0);
 }
 
-static IUIAutomationElement* named(IUIAutomation* client, IUIAutomationElement* host, const wchar_t* name)
+static IUIAutomationElement* named_optional(IUIAutomation* client, IUIAutomationElement* host, const wchar_t* name)
 {
 	VARIANT value = {.vt = VT_BSTR, .bstrVal = SysAllocString(name)};
 	IUIAutomationCondition* cond = NULL;
@@ -144,6 +147,12 @@ static IUIAutomationElement* named(IUIAutomation* client, IUIAutomationElement* 
 	VariantClear(&value);
 	HR(IUIAutomationElement_FindFirst(host, TreeScope_Descendants, cond, &element));
 	IUIAutomationCondition_Release(cond);
+	return element;
+}
+
+static IUIAutomationElement* named(IUIAutomation* client, IUIAutomationElement* host, const wchar_t* name)
+{
+	IUIAutomationElement* element = named_optional(client, host, name);
 	CHECK(element);
 	return element;
 }
@@ -213,6 +222,79 @@ static int delivery(const char* phase, int first, int second)
 	return n + l == first + second && a == first && b == second;
 }
 
+static IUIAutomationInvokePattern* invoke_pattern(IUIAutomationElement* button)
+{
+	CONTROLTYPEID role;
+	IUIAutomationInvokePattern* pattern = NULL;
+	HR(IUIAutomationElement_get_CurrentControlType(button, &role));
+	CHECK(role == UIA_ButtonControlTypeId);
+	HR(IUIAutomationElement_GetCurrentPatternAs(button, UIA_InvokePatternId,
+		&IID_IUIAutomationInvokePattern, (void**)&pattern));
+	CHECK(pattern);
+	return pattern;
+}
+
+static int exercise_actions(probe_wire* p, IUIAutomation* client, IUIAutomationElement* host,
+	IUIAutomationElement* destination)
+{
+	request(p, SHOW_ACTIONS);
+	IUIAutomationElement* group = named_optional(client, host, WIDE(FIRST_TITLE));
+	if (!group) {
+		puts("Toast action contract NOT met: visible item has no named group");
+		return 0;
+	}
+	CONTROLTYPEID role;
+	BSTR help = NULL;
+	HR(IUIAutomationElement_get_CurrentControlType(group, &role));
+	HR(IUIAutomationElement_get_CurrentHelpText(group, &help));
+	CHECK(role == UIA_GroupControlTypeId && help && !wcscmp(help, WIDE(FIRST_BODY)));
+	SysFreeString(help);
+	IUIAutomationElement* body = named(client, group, L"Activate");
+	IUIAutomationElement* close = named(client, group, L"Close");
+	IUIAutomationInvokePattern* invoke_body = invoke_pattern(body);
+	IUIAutomationInvokePattern* invoke_close = invoke_pattern(close);
+	RECT body_bounds, close_bounds, overlap;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(body, &body_bounds));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(close, &close_bounds));
+	CHECK(!IsRectEmpty(&body_bounds) && !IsRectEmpty(&close_bounds) && !IntersectRect(&overlap, &body_bounds, &close_bounds));
+	request(p, HIDE_CLOSE);
+	CHECK(named_optional(client, group, L"Close") == NULL);
+	CHECK(IUIAutomationInvokePattern_Invoke(invoke_close) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	IUIAutomationInvokePattern_Release(invoke_close);
+	IUIAutomationElement_Release(close);
+	request(p, SHOW_CLOSE);
+	close = named(client, group, L"Close");
+	invoke_close = invoke_pattern(close);
+	request(p, DISABLE_ACTIONS);
+	CHECK(IUIAutomationInvokePattern_Invoke(invoke_body) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
+	request(p, ENABLE_ACTIONS);
+	HR(IUIAutomationInvokePattern_Invoke(invoke_body));
+	CHECK(FAILED(IUIAutomationInvokePattern_Invoke(invoke_close)));
+	request(p, FLUSH_ACTIVATION);
+
+	IUIAutomationElement* promoted = named(client, host, WIDE(NEXT_TITLE));
+	CHECK(named_optional(client, promoted, L"Activate") == NULL);
+	IUIAutomationElement* promoted_close = named(client, promoted, L"Close");
+	IUIAutomationInvokePattern* invoke_promoted = invoke_pattern(promoted_close);
+	CHECK(IUIAutomationInvokePattern_Invoke(invoke_body) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	CHECK(IUIAutomationInvokePattern_Invoke(invoke_close) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	HR(IUIAutomationInvokePattern_Invoke(invoke_promoted));
+	request(p, FLUSH_DISMISSAL);
+	BOOL focused;
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(destination, &focused));
+	CHECK(focused);
+	IUIAutomationInvokePattern_Release(invoke_promoted);
+	IUIAutomationElement_Release(promoted_close);
+	IUIAutomationElement_Release(promoted);
+	IUIAutomationInvokePattern_Release(invoke_close);
+	IUIAutomationInvokePattern_Release(invoke_body);
+	IUIAutomationElement_Release(close);
+	IUIAutomationElement_Release(body);
+	IUIAutomationElement_Release(group);
+	puts("Toast action contract met: hidden, disabled, deferred, stale-slot and passive close");
+	return 1;
+}
+
 static int run_client(probe_wire* p)
 {
 	IUIAutomation* client = NULL;
@@ -268,6 +350,7 @@ static int run_client(probe_wire* p)
 	delivered &= delivery("two pending items become visible in one layout", 1, 1);
 	request(p, CLEAR);
 	delivered &= delivery("clearing a visible stack", 0, 0);
+	int actions = !p->require_actions || exercise_actions(p, client, host, destination);
 
 	HR(IUIAutomation_RemoveAllEventHandlers(client));
 	IUIAutomationElement_Release(destination);
@@ -277,7 +360,7 @@ static int run_client(probe_wire* p)
 	IUIAutomation_Release(client);
 	CoUninitialize();
 	puts(delivered ? "Toast announcement contract met" : "Toast announcement contract NOT met");
-	return p->require_announcements && !delivered;
+	return (p->require_announcements && !delivered) || !actions;
 }
 
 static void toast_action(xui_toast toast, int id, void* user)
@@ -467,6 +550,47 @@ static int frame(void* user)
 	case CLEAR:
 		CHECK(xuiToastClear(p->toast) == XUI_OK && xuiToastGetActiveCount(p->toast) == 0);
 		break;
+	case SHOW_ACTIONS: {
+		xui_toast_metrics_t metrics = {0};
+		CHECK(xuiToastGetMetrics(p->toast, &metrics) == XUI_OK);
+		metrics.iMaxVisible = 1;
+		p->close_size = metrics.fCloseSize;
+		CHECK(xuiToastSetMetrics(p->toast, &metrics) == XUI_OK);
+		p->clicks = p->closes = 0;
+		p->first_id = xuiToastShow(p->toast, XUI_TOAST_TYPE_INFO, FIRST_TITLE, FIRST_BODY, 0, toast_action, p);
+		p->next_id = xuiToastShow(p->toast, XUI_TOAST_TYPE_SUCCESS, NEXT_TITLE, NEXT_BODY, 0, NULL, NULL);
+		CHECK(p->first_id > 0 && p->next_id > 0 && xuiToastGetActiveCount(p->toast) == 1);
+		visible(p);
+		break;
+	}
+	case HIDE_CLOSE:
+	case SHOW_CLOSE: {
+		xui_toast_metrics_t metrics = {0};
+		CHECK(xuiToastGetMetrics(p->toast, &metrics) == XUI_OK);
+		metrics.fCloseSize = command == SHOW_CLOSE ? p->close_size : 0;
+		CHECK(xuiToastSetMetrics(p->toast, &metrics) == XUI_OK);
+		break;
+	}
+	case DISABLE_ACTIONS:
+		CHECK(xuiWidgetSetEnabled(xuiToastGetItemWidget(p->toast, 0), 0) == XUI_OK);
+		break;
+	case ENABLE_ACTIONS:
+		CHECK(p->clicks == 0 && p->closes == 0);
+		CHECK(xuiWidgetSetEnabled(xuiToastGetItemWidget(p->toast, 0), 1) == XUI_OK);
+		break;
+	case FLUSH_ACTIVATION:
+		CHECK(p->clicks == 0 && p->closes == 0 && xuiToastGetActiveCount(p->toast) == 1);
+		CHECK(xuiUpdate(p->context, 0) == XUI_OK);
+		CHECK(p->clicks == 1 && p->clicked_id == p->first_id && p->closes == 1 &&
+			p->closed_id == p->first_id && p->reason == XUI_TOAST_CLOSE_CLICK &&
+			xuiToastGetActiveCount(p->toast) == 1 && xuiToastGetPendingCount(p->toast) == 0);
+		break;
+	case FLUSH_DISMISSAL:
+		CHECK(p->clicks == 1 && p->closes == 1);
+		CHECK(xuiUpdate(p->context, 0) == XUI_OK);
+		CHECK(p->clicks == 1 && p->closes == 2 && p->closed_id == p->next_id &&
+			p->reason == XUI_TOAST_CLOSE_BUTTON && xuiToastGetActiveCount(p->toast) == 0);
+		break;
 	}
 	if (command) { fflush(stdout); CHECK(SetEvent(p->wire->ready)); }
 	if (!p->worker) start_client(p);
@@ -492,13 +616,16 @@ int main(int argc, char** argv)
 	probe p = {0};
 	xge_desc_t desc = {.iWidth = WIDTH, .iHeight = HEIGHT, .sTitle = "Toast Win32 notification audit",
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
-	CHECK(argc == 1 || (argc == 2 && !strcmp(argv[1], "--require-announcements")));
 	SECURITY_ATTRIBUTES inherited = {.nLength = sizeof(inherited), .bInheritHandle = TRUE};
 	p.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &inherited, PAGE_READWRITE, 0, sizeof(probe_wire), NULL);
 	CHECK(p.mapping);
 	p.wire = MapViewOfFile(p.mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(*p.wire));
 	CHECK(p.wire);
-	p.wire->require_announcements = argc == 2;
+	for (int i = 1; i < argc; ++i) {
+		if (!strcmp(argv[i], "--require-announcements")) p.wire->require_announcements = 1;
+		else if (!strcmp(argv[i], "--require-actions")) p.wire->require_actions = 1;
+		else CHECK(!"Unexpected probe argument");
+	}
 	CHECK(p.wire->ready = CreateEventW(&inherited, FALSE, FALSE, NULL));
 	p.started = GetTickCount();
 	CHECK(xgeInit(&desc) == XGE_OK && xgeRun(frame, &p) == XGE_OK);

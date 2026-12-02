@@ -379,6 +379,40 @@ cleanup:
 	dispose(&f);
 }
 
+static void accessible_query_budget(void)
+{
+	fixture_t f = {0};
+	xui_accessible_node_t group = {.iSize = sizeof(group)}, action = {.iSize = sizeof(action)};
+	xui_layout_stats_t layout = {.iSize = sizeof(layout)};
+	REQUIRE(open_fixture(&f, 640, 420, 1));
+	REQUIRE(show(&f, 0, clicked) > 0 && xuiUpdate(f.context, 0) == XUI_OK);
+	xui_widget slot = xuiToastGetItemWidget(f.toast, 0);
+	REQUIRE(xuiWidgetGetAccessibleNodeCount(slot) == 3 &&
+		xuiWidgetGetAccessibleNode(slot, 0, &group) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(slot, 1, &action) == XUI_OK && action.iParentId == group.iId);
+	uint64_t group_id = group.iId, action_id = action.iId;
+	REQUIRE(xuiToastSetPlacement(f.toast, XUI_TOAST_PLACEMENT_TOP_LEFT) == XUI_OK &&
+		xuiUpdate(f.context, 0) == XUI_OK && xuiGetLayoutStats(f.context, &layout) == XUI_OK);
+	uint32_t generation = layout.iGeneration;
+	int measured = xuiTestProxyGetTextMeasureCount(&f.proxy);
+	for (int i = 0; i < 256; ++i) {
+		REQUIRE(xuiWidgetGetAccessibleNodeCount(slot) == 3 &&
+			xuiWidgetGetAccessibleNode(slot, 0, &group) == XUI_OK && group.iId == group_id &&
+			xuiWidgetGetAccessibleNode(slot, 1, &action) == XUI_OK && action.iId == action_id &&
+			xuiWidgetGetAccessibleNode(slot, 2, &action) == XUI_OK && action.iParentId == group_id);
+	}
+	REQUIRE(xuiGetLayoutStats(f.context, &layout) == XUI_OK && layout.iGeneration == generation &&
+		xuiTestProxyGetTextMeasureCount(&f.proxy) == measured);
+	puts("256 accessibility enumeration cycles: no layout or text measurement");
+	REQUIRE(xuiToastClear(f.toast) == XUI_OK && show(&f, 0, clicked) > 0);
+	REQUIRE(xuiToastGetItemWidget(f.toast, 0) == slot && xuiWidgetGetAccessibleNode(slot, 0, &group) == XUI_OK &&
+		group.iId != group_id && xuiWidgetPerformAccessibleAction(slot, action_id,
+		XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_ERROR_NOT_FOUND);
+	CHECK(xuiUpdate(f.context, 0) == XUI_OK && f.clicks == 0 && xuiToastGetActiveCount(f.toast) == 1);
+cleanup:
+	dispose(&f);
+}
+
 int main(void)
 {
 	puts("geometry"); geometry(); rooted_geometry();
@@ -388,6 +422,7 @@ int main(void)
 	puts("hovered timeout reflow"); hover_during_timeout_reflow();
 	puts("stationary pointer entered by timeout reflow"); hover_entered_by_timeout_reflow();
 	puts("stationary pointer covered by another overlay"); stationary_pointer_cover();
+	puts("accessible query budget and slot reuse"); accessible_query_budget();
 	printf("xui_toast_bounds_test: %d failure(s)\n", failures);
 	return failures != 0;
 }
