@@ -729,6 +729,73 @@ static void capture(fixture_t* f, int vertical, int more)
 	CHECK(*calls == initial + 1);
 }
 
+static void overflow_capture_range(fixture_t* f, int vertical)
+{
+	enum { RELEASE, PREPARE, RESIZE, RESIZE_BY = 20 };
+	const int start_checks = checks, start_failures = failures;
+	const xui_rect_t more = xuiToolbarGetOverflowRect(f->bar);
+	const int first = xuiToolbarGetOverflowFirst(f->bar);
+	const int count = xuiToolbarGetOverflowCount(f->bar);
+	const int selected = f->selected;
+	const int first_open = f->overflow;
+	const int first_commit = xuiToolbarGetOverflowSelectCount(f->bar);
+	int stale_opens = 0;
+	CHECK(more.fW > 0 && more.fH > 0 && first == 4 && count == 2);
+
+	/* A layout that keeps the same hidden commands must not cancel the press. */
+	mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, more);
+	OK(style_axis_size(f, vertical, 34));
+	OK(xuiRenderPrepare(f->ctx));
+	CHECK(same_bounds(more, xuiToolbarGetOverflowRect(f->bar)) &&
+		xuiToolbarGetOverflowFirst(f->bar) == first && xuiToolbarGetOverflowCount(f->bar) == count);
+	CHECK(GetCapture() == f->window && xuiGetPointerCapture(f->ctx) == f->bar && pressed(f, 1));
+	mouse(f, WM_LBUTTONUP, 0, more);
+	CHECK(f->overflow == first_open + 1 && f->first == first && f->count == count);
+	CHECK(xuiToolbarGetOverflowSelectCount(f->bar) == first_commit + 1);
+	OK(xuiWidgetSetInlineStyle(f->bar, NULL, 0));
+	OK(xuiRenderPrepare(f->ctx));
+
+	for (int mode = RELEASE; mode <= RESIZE; ++mode) {
+		const int opens = f->overflow;
+		const int commits = xuiToolbarGetOverflowSelectCount(f->bar);
+		xui_rect_t hit = more;
+		/* The first four pixels of the old button overlap the shrunken button. */
+		if (mode == RESIZE) {
+			if (vertical) hit.fH -= RESIZE_BY;
+			else hit.fW -= RESIZE_BY;
+		}
+		mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, hit);
+		CHECK(GetCapture() == f->window && xuiGetPointerCapture(f->ctx) == f->bar && pressed(f, 1));
+		if (mode == RESIZE) OK(resize_bar(f, vertical, AXIS - RESIZE_BY));
+		else OK(style_axis_size(f, vertical, 40));
+		if (mode != RELEASE) {
+			if (mode == PREPARE) OK(xuiRenderPrepare(f->ctx));
+			CHECK(xuiGetPointerCapture(f->ctx) == NULL && !pressed(f, 1));
+		}
+		mouse(f, WM_LBUTTONUP, 0, hit);
+		stale_opens += f->overflow - opens;
+		CHECK(f->overflow == opens && xuiToolbarGetOverflowSelectCount(f->bar) == commits);
+		CHECK(GetCapture() == NULL && xuiGetPointerCapture(f->ctx) == NULL && !pressed(f, 1));
+		xui_rect_t moved = more;
+		if (mode == RESIZE) {
+			if (vertical) moved.fY -= RESIZE_BY;
+			else moved.fX -= RESIZE_BY;
+		}
+		CHECK(same_bounds(moved, xuiToolbarGetOverflowRect(f->bar)));
+		CHECK(xuiToolbarGetOverflowFirst(f->bar) == first - 1 && xuiToolbarGetOverflowCount(f->bar) == count + 1);
+		const int fresh_opens = f->overflow;
+		mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, hit);
+		mouse(f, WM_LBUTTONUP, 0, hit);
+		CHECK(f->overflow == fresh_opens + 1 && f->first == first - 1 && f->count == count + 1);
+		if (mode == RESIZE) OK(resize_bar(f, vertical, AXIS));
+		else OK(xuiWidgetSetInlineStyle(f->bar, NULL, 0));
+		OK(xuiRenderPrepare(f->ctx));
+	}
+	CHECK(f->selected == selected);
+	printf("Toolbar %s More capture range: %d checks, %d failures (%d stale opens)\n",
+		vertical ? "vertical" : "horizontal", checks - start_checks, failures - start_failures, stale_opens);
+}
+
 static void overflow_resize_child(fixture_t* f, int vertical)
 {
 	xui_widget button = NULL;
@@ -961,6 +1028,7 @@ static int frame(void* user)
 		keyboard(&f, vertical);
 		capture(&f, vertical, 0);
 		capture(&f, vertical, 1);
+		overflow_capture_range(&f, vertical);
 		overflow_resize_child(&f, vertical);
 		context_menus(&f);
 	}

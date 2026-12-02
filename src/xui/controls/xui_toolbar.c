@@ -33,6 +33,8 @@ typedef struct xui_toolbar_data_t {
 	int bOverflowEnabled;
 	int bOverflowFocused; /* Hover/press visual; keyboard focus uses iKeyboardTarget. */
 	int bOverflowActive;
+	int iPressedOverflowFirst;
+	int iPressedOverflowCount;
 	int iOverflowFirst;
 	int iOverflowCount;
 	xui_rect_t tOverflowRect;
@@ -761,10 +763,13 @@ static int __xuiToolbarOverflowVisible(const xui_toolbar_data_t* pData)
 	return pData->iOverflowCount > 0 && pData->tOverflowRect.fW > 0 && pData->tOverflowRect.fH > 0;
 }
 
-static int __xuiToolbarPressHidden(const xui_toolbar_data_t* pData)
+static int __xuiToolbarPressInvalid(const xui_toolbar_data_t* pData)
 {
+	/* More can stay in place while reflow changes the commands it represents. */
 	return pData->tPointerOwner.bActive && (pData->bOverflowActive ?
-		!__xuiToolbarOverflowVisible(pData) : !__xuiToolbarItemAvailable(pData, pData->iActive));
+		!__xuiToolbarOverflowVisible(pData) || pData->iPressedOverflowFirst != pData->iOverflowFirst ||
+		pData->iPressedOverflowCount != pData->iOverflowCount :
+		!__xuiToolbarItemAvailable(pData, pData->iActive));
 }
 
 static int __xuiToolbarFirstVisibleEnabled(xui_toolbar_data_t* pData)
@@ -1518,7 +1523,7 @@ static int __xuiToolbarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		if ( pEvent->iType == XUI_EVENT_POINTER_UP ) (void)__xuiToolbarCancelPress(pWidget, pData);
 		return iRet;
 	}
-	if ( __xuiToolbarPressHidden(pData) ) {
+	if ( __xuiToolbarPressInvalid(pData) ) {
 		iRet = __xuiToolbarCancelPress(pWidget, pData);
 		if ( iRet != XUI_OK || pEvent->iType == XUI_EVENT_BOUNDS_CHANGED ) return iRet;
 		if ( bOwned && (pEvent->iType == XUI_EVENT_POINTER_MOVE || pEvent->iType == XUI_EVENT_POINTER_UP) ) {
@@ -1577,6 +1582,10 @@ static int __xuiToolbarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		if ( iRet != XUI_OK ) return iRet;
 		pData->bOverflowActive = iTarget == XUI_TOOLBAR_TARGET_OVERFLOW;
 		pData->iActive = pData->bOverflowActive ? -1 : iTarget;
+		if ( pData->bOverflowActive ) {
+			pData->iPressedOverflowFirst = pData->iOverflowFirst;
+			pData->iPressedOverflowCount = pData->iOverflowCount;
+		}
 		iRet = __xuiToolbarInvalidateTarget(pWidget, pData, iTarget);
 		if ( iRet != XUI_OK ) {
 			(void)__xuiToolbarCancelPress(pWidget, pData);
@@ -2081,7 +2090,7 @@ static int __xuiToolbarPreparePaint(xui_widget pWidget)
 		iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
 		if ( iRet != XUI_OK ) return iRet;
 		/* Release may dispatch drag-leave. Let cache preparation recheck lifetime and resolve anew. */
-		if ( __xuiToolbarPressHidden(pData) ) return __xuiToolbarCancelPress(pWidget, pData);
+		if ( __xuiToolbarPressInvalid(pData) ) return __xuiToolbarCancelPress(pWidget, pData);
 	}
 	return bChanged ? xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) : XUI_OK;
