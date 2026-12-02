@@ -4155,6 +4155,8 @@ static int __xuiCodeEditHitOffsetEx(xui_widget pWidget, xui_code_edit_data_t* pD
 	int iEnd;
 	int iLine;
 	int iByteOffset;
+	int iSegmentStart = -1;
+	int iSegmentEnd = -1;
 	int iLineCount;
 	int iVisualRow;
 
@@ -4191,7 +4193,7 @@ static int __xuiCodeEditHitOffsetEx(xui_widget pWidget, xui_code_edit_data_t* pD
 	fSegmentStartX = 0.0f;
 	if ( pData->bWordWrap && !__xuiCodeEditVisibleRowIsInlineCompletion(pData, iVisualRow) ) {
 		if ( __xuiCodeEditWrapVisualSegment(pWidget, pData, iVisualRow,
-			&iLine, NULL, NULL, NULL,
+			&iLine, NULL, &iSegmentStart, &iSegmentEnd,
 			&fSegmentStartX) != XUI_OK ) return XUI_ERROR_UNSUPPORTED;
 		fTextLocalX += fSegmentStartX;
 	}
@@ -4219,6 +4221,11 @@ static int __xuiCodeEditHitOffsetEx(xui_widget pWidget, xui_code_edit_data_t* pD
 	if ( iByteOffset < 0 ) iByteOffset = 0;
 	if ( iByteOffset > iEnd - iStart ) iByteOffset = iEnd - iStart;
 	*pOffset = iStart + iByteOffset;
+	/* The nearest stop on the logical line may be on another wrapped row. */
+	if ( iSegmentStart >= 0 ) {
+		if ( *pOffset < iSegmentStart ) *pOffset = iSegmentStart;
+		if ( *pOffset > iSegmentEnd ) *pOffset = iSegmentEnd;
+	}
 	return XUI_OK;
 }
 
@@ -9173,8 +9180,6 @@ static int __xuiCodeEditHitTestText(xui_widget pWidget, float fContextX,
 	xui_code_edit_data_t* pData = __xuiCodeEditGetData(pWidget);
 	xui_code_edit_line_layout_t* pLayout;
 	xui_rect_t tViewport;
-	xui_rect_t tCaret;
-	xui_rect_t tClusterEnd;
 	xui_context pContext;
 	xui_proxy pProxy;
 	xui_font pFont;
@@ -9185,6 +9190,11 @@ static int __xuiCodeEditHitTestText(xui_widget pWidget, float fContextX,
 	float fSegmentStartX;
 	float fSegmentEndX;
 	float fTextViewportLeft;
+	float fSegmentX;
+	float fSegmentY;
+	float fOffsetX;
+	float fClusterStartX;
+	float fClusterWidth;
 	int iOffset;
 	int iLine;
 	int iLineStart;
@@ -9237,10 +9247,9 @@ static int __xuiCodeEditHitTestText(xui_widget pWidget, float fContextX,
 	fMarginWidth = 0.0f;
 	(void)xuiCodeMarginModelGetTotalWidth(pData->pMargins, &fMarginWidth);
 	fTextViewportLeft = tViewport.fX + fMarginWidth;
-	pHit->tLineRect = xuiInternalRectFromFloatNearest(
-		fTextViewportLeft + 4.0f - pData->fScrollX,
-		tViewport.fY + 4.0f + (float)iVisualRow * fLineHeight -
-			pData->fScrollY,
+	fSegmentX = fTextViewportLeft + 4.0f - pData->fScrollX;
+	fSegmentY = tViewport.fY + 4.0f + (float)iVisualRow * fLineHeight - pData->fScrollY;
+	pHit->tLineRect = xuiInternalRectFromFloatNearest(fSegmentX, fSegmentY,
 		fSegmentEndX - fSegmentStartX, fLineHeight);
 	if ( pHit->tLineRect.fW < 0.0f ) pHit->tLineRect.fW = 0.0f;
 	pHit->bInsideText = fContextX >= pHit->tLineRect.fX &&
@@ -9249,9 +9258,9 @@ static int __xuiCodeEditHitTestText(xui_widget pWidget, float fContextX,
 		fContextY < pHit->tLineRect.fY + pHit->tLineRect.fH &&
 		fContextX >= fTextViewportLeft && fContextX < tViewport.fX + tViewport.fW &&
 		fContextY >= tViewport.fY && fContextY < tViewport.fY + tViewport.fH;
-	iRet = xuiCodeEditGetOffsetRect(pWidget, iOffset, &tCaret);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( iOffset > iSegmentStart && fContextX < tCaret.fX ) {
+	/* A wrap offset belongs to both rows. Use the hit row, not the caret's row. */
+	fOffsetX = __xuiCodeEditLineLayoutOffsetX(pLayout, iOffset - iLineStart) - fSegmentStartX;
+	if ( iOffset > iSegmentStart && fContextX < xuiInternalSnapPixel(fSegmentX + fOffsetX) ) {
 		iClusterStart = xuiInternalTextGraphemePrev(sText,
 			iLineEnd - iLineStart, iOffset - iLineStart) + iLineStart;
 		iClusterEnd = iOffset;
@@ -9264,14 +9273,11 @@ static int __xuiCodeEditHitTestText(xui_widget pWidget, float fContextX,
 	}
 	if ( iClusterStart < iSegmentStart ) iClusterStart = iSegmentStart;
 	if ( iClusterEnd > iSegmentEnd ) iClusterEnd = iSegmentEnd;
-	iRet = xuiCodeEditGetOffsetRect(pWidget, iClusterStart,
-		&pHit->tCharacterRect);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( iClusterEnd > iClusterStart &&
-		xuiCodeEditGetOffsetRect(pWidget, iClusterEnd, &tClusterEnd) == XUI_OK &&
-		tClusterEnd.fY == pHit->tCharacterRect.fY ) {
-		pHit->tCharacterRect.fW = tClusterEnd.fX - pHit->tCharacterRect.fX;
-	}
+	fClusterStartX = __xuiCodeEditLineLayoutOffsetX(pLayout, iClusterStart - iLineStart);
+	fClusterWidth = (iClusterEnd > iClusterStart) ?
+		__xuiCodeEditLineLayoutOffsetX(pLayout, iClusterEnd - iLineStart) - fClusterStartX : 2.0f;
+	pHit->tCharacterRect = xuiInternalRectFromFloatNearest(fSegmentX + (fClusterStartX - fSegmentStartX),
+		fSegmentY, fClusterWidth, fLineHeight);
 	if ( pHit->tCharacterRect.fW < 1.0f ) pHit->tCharacterRect.fW = 1.0f;
 	iColumn = 0;
 	if ( countColumn ) {
