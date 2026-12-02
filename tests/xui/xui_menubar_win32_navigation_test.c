@@ -63,15 +63,20 @@ static void mouse(fixture_t* f, UINT message, int x, int y)
 	CHECK(pump(f) == XUI_OK);
 }
 
-static void bar_mouse(fixture_t* f, UINT message, int item)
+static POINT bar_point(fixture_t* f, int item)
 {
 	xui_rect_t world = xuiWidgetGetWorldRect(f->bar);
 	xui_rect_t hit = item == BLANK ? (xui_rect_t){world.fW - 14, 4, 10, 20} :
 		xuiMenuBarGetItemRect(f->bar, item);
-	int x = (int)(world.fX + hit.fX + hit.fW / 2);
-	int y = (int)(world.fY + hit.fY + hit.fH / 2);
-	CHECK(hit.fW > 0 && hit.fH > 0 && xuiHitTest(f->context, x, y, XUI_WIDGET_HIT_DEFAULT) == f->bar);
-	mouse(f, message, x, y);
+	POINT point = {(int)(world.fX + hit.fX + hit.fW / 2), (int)(world.fY + hit.fY + hit.fH / 2)};
+	CHECK(hit.fW > 0 && hit.fH > 0 && xuiHitTest(f->context, point.x, point.y, XUI_WIDGET_HIT_DEFAULT) == f->bar);
+	return point;
+}
+
+static void bar_mouse(fixture_t* f, UINT message, int item)
+{
+	POINT point = bar_point(f, item);
+	mouse(f, message, point.x, point.y);
 }
 
 static void click(fixture_t* f, int item)
@@ -497,6 +502,71 @@ static void test_open_heading_mutation(fixture_t* f)
 	CHECK(!xuiMenuBarIsOpen(f->bar) && xuiGetFocusWidget(f->context) == f->before && f->selects == selects);
 }
 
+static void test_command_press_focus_transfer(fixture_t* f)
+{
+	int selects = f->selects;
+
+	bar_mouse(f, WM_LBUTTONDOWN, COMMAND);
+	CHECK(xuiGetFocusWidget(f->context) == f->bar && xuiGetPointerCapture(f->context) == f->bar &&
+		xuiMenuBarGetActiveIndex(f->bar) == COMMAND && f->selects == selects);
+	CHECK(xuiSetFocusWidget(f->context, f->before) == XUI_OK && pump(f) == XUI_OK);
+	printf("Command after blur: capture=%d, active=%d\n", xuiGetPointerCapture(f->context) == f->bar,
+		xuiMenuBarGetActiveIndex(f->bar));
+	CHECK(xuiGetFocusWidget(f->context) == f->before && xuiGetPointerCapture(f->context) == NULL &&
+		xuiMenuBarGetActiveIndex(f->bar) == -1 && xuiMenuBarGetHoverIndex(f->bar) == -1);
+	bar_mouse(f, WM_LBUTTONUP, COMMAND);
+	printf("Command release after blur: callbacks=%d\n", f->selects - selects);
+	CHECK(f->selects == selects && xuiGetFocusWidget(f->context) == f->before && !xuiMenuBarIsOpen(f->bar));
+
+	/* Both focus changes are queued before dispatch: checking current focus alone misses the blur. */
+	selects = f->selects;
+	bar_mouse(f, WM_LBUTTONDOWN, COMMAND);
+	CHECK(xuiSetFocusWidget(f->context, f->before) == XUI_OK);
+	CHECK(xuiSetFocusWidget(f->context, f->bar) == XUI_OK && pump(f) == XUI_OK);
+	bar_mouse(f, WM_LBUTTONUP, COMMAND);
+	printf("Command release after queued focus round trip: callbacks=%d\n", f->selects - selects);
+	CHECK(f->selects == selects && xuiGetFocusWidget(f->context) == f->bar &&
+		xuiMenuBarGetActiveIndex(f->bar) == -1 && xuiGetPointerCapture(f->context) == NULL);
+
+	CHECK(xuiSetFocusWidget(f->context, f->before) == XUI_OK && pump(f) == XUI_OK);
+	selects = f->selects;
+	click(f, COMMAND);
+	CHECK(f->selects == selects + 1 && f->index == COMMAND && f->value == 10 &&
+		xuiGetFocusWidget(f->context) == f->before && xuiGetPointerCapture(f->context) == NULL);
+}
+
+static void test_command_press_mutation(fixture_t* f)
+{
+	const xui_menubar_item_t replacement = {
+		.sText = "&First replacement", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 90
+	};
+	int selects = f->selects;
+
+	bar_mouse(f, WM_LBUTTONDOWN, COMMAND);
+	CHECK(xuiGetPointerCapture(f->context) == f->bar && xuiMenuBarGetActiveIndex(f->bar) == COMMAND);
+	CHECK(xuiMenuBarOpenItem(f->bar, MIDDLE) == XUI_OK && pump(f) == XUI_OK);
+	CHECK(xuiGetPointerCapture(f->context) == NULL && xuiMenuBarGetOpenMenu(f->bar) == f->middle_menu);
+	bar_mouse(f, WM_LBUTTONUP, COMMAND);
+	CHECK(f->selects == selects && xuiMenuBarGetOpenMenu(f->bar) == f->middle_menu &&
+		xuiGetFocusWidget(f->context) == f->bar);
+	CHECK(xuiMenuBarClose(f->bar) == XUI_OK && pump(f) == XUI_OK && xuiGetFocusWidget(f->context) == f->before);
+
+	POINT press = bar_point(f, COMMAND);
+	mouse(f, WM_LBUTTONDOWN, press.x, press.y);
+	CHECK(xuiGetPointerCapture(f->context) == f->bar && xuiMenuBarGetActiveIndex(f->bar) == COMMAND);
+	CHECK(xuiMenuBarSetItems(f->bar, &replacement, 1) == XUI_OK && xuiLayout(f->context) == XUI_OK && pump(f) == XUI_OK);
+	CHECK(xuiGetPointerCapture(f->context) == NULL && xuiMenuBarGetActiveIndex(f->bar) == -1 &&
+		xuiGetFocusWidget(f->context) == f->before);
+	xui_rect_t bar = xuiWidgetGetWorldRect(f->bar), title = xuiMenuBarGetItemRect(f->bar, COMMAND);
+	CHECK(press.x >= bar.fX + title.fX && press.x < bar.fX + title.fX + title.fW &&
+		press.y >= bar.fY + title.fY && press.y < bar.fY + title.fY + title.fH);
+	mouse(f, WM_LBUTTONUP, press.x, press.y);
+	CHECK(f->selects == selects && !xuiMenuBarIsOpen(f->bar));
+	click(f, COMMAND);
+	CHECK(f->selects == selects + 1 && f->index == COMMAND && f->value == replacement.iValue &&
+		xuiGetFocusWidget(f->context) == f->before && xuiGetPointerCapture(f->context) == NULL);
+}
+
 static int frame(void* user)
 {
 	fixture_t f = {0};
@@ -509,6 +579,8 @@ static int frame(void* user)
 		test_switch_recovery(&f);
 		test_submenu_routing(&f);
 		test_open_heading_mutation(&f);
+		test_command_press_focus_transfer(&f);
+		test_command_press_mutation(&f);
 	}
 	else fprintf(stderr, "MenuBar Win32 fixture setup failed\n");
 	if (f.context) xuiDestroy(f.context);
@@ -520,6 +592,10 @@ int main(void)
 {
 	WCHAR name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	if (!original) {
+		fprintf(stderr, "Cannot get original Win32 desktop (%lu)\n", GetLastError());
+		return 2;
+	}
 	swprintf(name, sizeof(name) / sizeof(name[0]), L"XUI-MenuBar-Audit-%lu", GetCurrentProcessId());
 	HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
 	if (!desktop || !SetThreadDesktop(desktop)) {
@@ -531,8 +607,10 @@ int main(void)
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
 	int status = xgeInit(&desc);
 	if (status == XGE_OK) { status = xgeRun(frame, NULL); xgeUnit(); }
-	SetThreadDesktop(original);
-	CloseDesktop(desktop);
+	if (!SetThreadDesktop(original) || !CloseDesktop(desktop)) {
+		fprintf(stderr, "Cannot release private Win32 desktop (%lu)\n", GetLastError());
+		return 2;
+	}
 	printf("MenuBar Win32 navigation: %d checks, %d failures; ran=%d, status=%d\n",
 		checks, failures, ran, status);
 	return status != XGE_OK || !ran ? 2 : failures != 0;

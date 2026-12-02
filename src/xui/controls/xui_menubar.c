@@ -1630,6 +1630,15 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		}
 		break;
 	case XUI_EVENT_BLUR:
+		/* A command release must not outlive its focus, even when focus returns
+		 * before the queued blur runs. An open dropdown has its own session. */
+		if ( pEvent->pTarget == pWidget && pData->iOpen < 0 && pData->tPointerOwner.bActive ) {
+			iRet = __xuiMenuBarCloseOpen(pWidget, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( __xuiMenuBarGetData(pWidget) != pData || xuiInternalContextDestroyPending(pContext) ) {
+				return XUI_EVENT_DISPATCH_STOP;
+			}
+		}
 		if ( pData->iOpen < 0 && pContext->pMenuBarModeOwner == pWidget &&
 		     xuiGetFocusWidget(pContext) != pWidget ) {
 			if ( __xuiMenuBarGetData(xuiGetFocusWidget(pContext)) == NULL ) {
