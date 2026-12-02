@@ -846,3 +846,20 @@ Win32 的选择通知定义和单选冲突规则参见 [AddToSelection](https://
 累计验收仍为 26/66。Cascader 的原生 `AddToSelection` / `RemoveFromSelection` 尚未验证；通用弹层本批覆盖成员增删，不覆盖仅调整叠放顺序。Toolbar 未验原生 UIA 客户端或应用延迟打开的菜单；显式替换通用的单槽布局回调且不调用原回调，将绕过该检查。Chart 未验祖先裁剪下的原生像素、边界内的标记命中容差及密集曲线悬停性能。未做实体跨屏或读屏实测。
 
 合并审计 DLL 重编五个生产翻译单元，6,576 个 DLL 命名导出和序号未变。完整 Windows 原生 UIA、64 项通用无障碍、43 项弹层焦点、1,280 张弹层像素、状态事件和 821 项 Toolbar Win32 用例复验通过。参见 [Win32 UIA 结构事件](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiaraisestructurechangedevent)。
+
+## 第五十五批：原生单选与桌面交互
+
+三个子智能体并行处理 CheckCard、Canvas 和 FileDialog；主线完成 Cascader 与共享 Windows UIA 的单选核查。Windows 旧版对照为第 54 批 `69d3121f` 审计 DLL。
+
+| 控件 | 缺陷与修复 | Windows 验证 |
+| --- | --- | --- |
+| Cascader、共享 Windows UIA | 原生 `AddToSelection` 能从空选中加入一项，但不覆盖另一个已提交选项；移除已选项保留展开列及行的身份，重复和冲突操作不发事件。普通 `Select` 仍提交并关闭。列表读取直接复用控件的选中索引和列位置，不再枚举所有行。 `163824a0` | 同一跨进程客户端旧版 10 项失败、修复版 0 项；覆盖单选及可空属性、容器身份、真实选中与移除事件、旧对象、150% 虚拟 DPI。128 项、8 层下 64 次预热查询的底层行读取从 8,384 降到 192，稳态不增加布局。用 `run_cascader_win32_events_audit.ps1 -SelectionCost` 可按同一 DLL 对照复跑；计数仅在诊断 DLL 启用。 |
+| CheckCard | 悬停与按下使用各自的填充，并保留已配置的焦点框；禁用状态仍隐藏焦点框。 `40d7ce12` | 同一个真实渲染后端的离屏探针从 16 项失败 8 项到 0 项，含选中/未选中、Tab、Space、Esc、拖出释放和祖先禁用。CheckCard 392 项 Win32 按键和指针组合、混合 RadioGroup 530 项、默认样式及原生 `Toggle`/`SelectionItem` 模式均通过。 |
+| Canvas | 画笔命中和 blit 共用取整后的偏移；原始偏移变化但图像仍在同一像素时保留捕获和笔划，像素或视口几何确实变化才取消。 `6debe711` | 同一 Win32 消息客户端 160 项，旧版失败 3 项，合并版 0 项。覆盖竖向和横向滚轮、`CanvasScrollBy`、边界、改一个像素及视口缩放后的捕获、画点和 blit 坐标。普通 Canvas 和样式专项通过。 |
+| FileDialog | 保存列表中的 Enter、小键盘 Enter 和双击走与保存按钮相同的覆盖确认；第一下 Enter 打开确认后，同一按键的自动重复不能接受确认。 `cb4e1745` | 同一个会话客户端 193 项，旧版失败 3 项，修复版 0 项；独立版与基线各重复三次。第一次仅接通确认的实现失败两项长按用例，最终均通过。取消保持选中，重新确认后只返回一次选中文件路径，目录导航不变。单独的默认字体测试 84 项通过。 |
+
+Cascader 达到 Windows 控件级自动化验收，累计 **27/66**。结合此前及本批复验，已覆盖键鼠、捕获和回焦、缩放后的行裁剪和滚入、分支导航、旧行对象退役、构造与替换故障回滚、托管回调和热查询。原生单选事件规则参见 [Win32 SelectionItem 模式](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingselectionitem)。
+
+其余三项仍为专项：CheckCard 独立项的原生切换属性通知和按下时隐藏未验；Canvas 未验物理触笔和原生 GPU 像素；FileDialog 未验实时网络/可移除盘和物理输入。未跑完整 CI，也未做读屏或实体跨屏验证。
+
+合并审计 DLL 重编五个生产翻译单元，6,576 个命名导出及序号不变。Windows 原生 UIA、64 项通用无障碍、43 项弹层焦点、1,280 张弹层像素与四个控件的合并专项均通过。共享桥亦复验 IconPicker 的跨进程单选和旧对象；此次隔离运行未收到全局焦点正向对照，不计为焦点事件验证。
