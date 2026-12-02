@@ -80,7 +80,7 @@ static int frame(void* user)
 	int document_id = -1;
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_dock_window_info_t info = {.iSize = sizeof(info)};
-	POINT rail, edge, end, pin, second;
+	POINT rail, edge, preview, end, pin, second;
 	xui_rect_t dock, before, after, client_before, client_after;
 
 	ran = 1;
@@ -124,22 +124,38 @@ static int frame(void* user)
 	client_before = xuiWidgetGetWorldRect(f.client);
 	edge = (POINT){(LONG)(dock.fX + before.fX + before.fW - 2),
 		(LONG)(dock.fY + before.fY + before.fH * 0.5f)};
+	preview = (POINT){edge.x + 12, edge.y};
 	end = (POINT){edge.x + 32, edge.y};
 	REQUIRE(xuiQueryCursor(f.context, edge.x, edge.y) == XUI_CURSOR_RESIZE_EW &&
-		press(&f, edge) && xuiGetPointerCapture(f.context) == info.pHostWidget &&
-		mouse(&f, WM_MOUSEMOVE, MK_LBUTTON, end) && mouse(&f, WM_LBUTTONUP, 0, end) &&
+		press(&f, edge) && xuiGetPointerCapture(f.context) == info.pHostWidget && GetCapture() == f.window &&
+		mouse(&f, WM_MOUSEMOVE, MK_LBUTTON, preview) && ReleaseCapture() && pump(&f));
+	CHECK(!GetCapture() && !xuiGetPointerCapture(f.context));
+	REQUIRE(mouse(&f, WM_LBUTTONUP, 0, end) && OK(xuiLayout(f.context)) && pump(&f));
+	after = xuiDockPanelGetAutoHideExpandRect(f.dock);
+	printf("capture loss: width %d -> %d, expanded=%d\n", (int)before.fW, (int)after.fW,
+		xuiDockPanelGetAutoHideExpandedWindow(f.dock) == f.tool_id);
+	CHECK(after.fX == before.fX && after.fW == before.fW &&
+		xuiDockPanelGetAutoHideExpandedWindow(f.dock) == f.tool_id && xuiGetFocusWidget(f.context) == f.second);
+
+	REQUIRE(press(&f, edge) && xuiGetPointerCapture(f.context) == info.pHostWidget && GetCapture() == f.window &&
+		mouse(&f, WM_MOUSEMOVE, MK_LBUTTON, preview));
+	CHECK(xuiDockPanelGetAutoHideExpandRect(f.dock).fW == before.fW &&
+		xuiWidgetGetWorldRect(f.client).fW == client_before.fW);
+	/* A queued button-up can carry a newer coordinate than the last move. */
+	REQUIRE(mouse(&f, WM_LBUTTONUP, 0, end) &&
 		OK(xuiLayout(f.context)) && pump(&f));
 	after = xuiDockPanelGetAutoHideExpandRect(f.dock);
 	client_after = xuiWidgetGetWorldRect(f.client);
-	printf("resize: width %d -> %d, client width %d -> %d, capture released=%d\n",
+	printf("resize (+12 move, +32 release): width %d -> %d, client width %d -> %d, capture released=%d\n",
 		(int)before.fW, (int)after.fW, (int)client_before.fW, (int)client_after.fW,
-		xuiGetPointerCapture(f.context) == NULL);
+		!GetCapture() && !xuiGetPointerCapture(f.context));
 	CHECK(after.fW == before.fW + 32 && after.fX == before.fX &&
 		client_after.fW == client_before.fW + 32 && client_after.fX == client_before.fX &&
-		!xuiGetPointerCapture(f.context));
+		!GetCapture() && !xuiGetPointerCapture(f.context));
 	REQUIRE(type_char(&f, 'r'));
 	check_typed(&f, "after resize", "ar");
 
+	end.x = (LONG)(dock.fX + after.fX + after.fW - 2);
 	REQUIRE(OK(xuiDockPanelSetWindowResizable(f.dock, f.tool_id, 0)) && OK(xuiLayout(f.context)));
 	CHECK(xuiHitTest(f.context, end.x, end.y, 0) == f.client &&
 		xuiQueryCursor(f.context, end.x, end.y) != XUI_CURSOR_RESIZE_EW);

@@ -5784,11 +5784,15 @@ static int __xuiDockHostEvent(xui_widget pHost, const xui_event_t* pEvent, void*
 		if ( left && (pData->iDragType == XUI_DOCK_DRAG_AUTO_HIDE_RESIZE) &&
 		     (pData->iDragWindow == w->iWindow) &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
+			/* The release can carry a newer position than the last preview. */
+			xui_rect_t final = __xuiDockResizeAutoHideRect(w->pPanelWidget, pData, w,
+				pData->tDragStartRect, pData->iDragRegion,
+				pEvent->fX - pData->fDragStartX, pEvent->fY - pData->fDragStartY);
 			if ( pData->iDragRegion == XUI_DOCK_PANEL_REGION_LEFT ||
 			     pData->iDragRegion == XUI_DOCK_PANEL_REGION_RIGHT ) {
-				w->tLastDockRect.fW = pData->tDragPendingRect.fW;
+				w->tLastDockRect.fW = final.fW;
 			} else {
-				w->tLastDockRect.fH = pData->tDragPendingRect.fH;
+				w->tLastDockRect.fH = final.fH;
 			}
 			pData->iChangeCount++;
 			pData->iLayoutChangeCount++;
