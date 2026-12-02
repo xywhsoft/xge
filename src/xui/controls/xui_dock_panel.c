@@ -5803,7 +5803,8 @@ static int __xuiDockHostEvent(xui_widget pHost, const xui_event_t* pEvent, void*
 		if ( left && (pData->iDragType == XUI_DOCK_DRAG_FLOAT_RESIZE) &&
 		     (pData->iDragWindow == w->iWindow) &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
-			w->tFloatRect = pData->tDragPendingRect;
+			w->tFloatRect = __xuiDockResizeFloatRect(w->pPanelWidget, w, pData->tDragStartRect,
+				pData->iDragSide, pEvent->fX - pData->fDragStartX, pEvent->fY - pData->fDragStartY);
 			pData->iChangeCount++;
 			pData->iLayoutChangeCount++;
 			__xuiDockInvalidate(w->pPanelWidget, 1);
