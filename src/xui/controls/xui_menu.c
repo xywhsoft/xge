@@ -13,6 +13,7 @@
 #define XUI_MENU_SUBMENU_HOVER_DELAY 0.20f
 #define XUI_MENU_SUBMENU_AIM_DELAY 0.30f
 #define XUI_MENU_ITEM_STATE_MASK (XUI_MENU_ITEM_ENABLED | XUI_MENU_ITEM_CHECKED | XUI_MENU_ITEM_DEFAULT | XUI_MENU_ITEM_DANGER)
+#define XUI_MENU_MAX_ITEMS_GENERATION ((UINT64_MAX - 1u) / XUI_MENU_ITEM_CAPACITY - 1u)
 
 /* Private bridge between these two overlay implementations, not a public API. */
 int xuiInternalPopupSetPanelColors(xui_widget pWidget, uint32_t iPanel, uint32_t iBorder, uint32_t iShadow);
@@ -42,6 +43,7 @@ typedef struct xui_menu_data_t {
 	float fContentW;
 	float fContentH;
 	int iItemCount;
+	uint64_t iItemsGeneration;
 	int iHover;
 	int iPressed;
 	xui_pointer_owner_t tPointerOwner;
@@ -297,25 +299,26 @@ static int __xuiMenuStringEqual(const char* sA, const char* sB)
 	return strcmp(sA, sB) == 0;
 }
 
-static int __xuiMenuItemsEqual(const xui_menu_data_t* pData,
-	const xui_menu_item_t* pItems, int iCount)
+static int __xuiMenuItemsMatch(const xui_menu_data_t* pData,
+	const xui_menu_item_t* pItems, int iCount, int* pbSameState)
 {
 	const xui_menu_item_t* pCurrent;
 	const xui_menu_item_t* pNext;
 	int i;
 
-	if ( pData == NULL || pData->iItemCount != iCount ) return 0;
+	*pbSameState = 1;
+	if ( pData->iItemCount != iCount ) return 0;
 	for ( i = 0; i < iCount; i++ ) {
 		pCurrent = &pData->arrItems[i];
 		pNext = &pItems[i];
 		if ( !__xuiMenuStringEqual(pCurrent->sText, pNext->sText) ||
 		     !__xuiMenuStringEqual(pCurrent->sShortcut, pNext->sShortcut) ||
 		     pCurrent->iType != pNext->iType ||
-		     pCurrent->iState != pNext->iState ||
 		     pCurrent->iValue != pNext->iValue ||
 		     pCurrent->iIcon != pNext->iIcon ||
 		     pCurrent->pSubmenu != pNext->pSubmenu ||
 		     pCurrent->pUser != pNext->pUser ) return 0;
+		if ( pCurrent->iState != pNext->iState ) *pbSameState = 0;
 	}
 	return 1;
 }
@@ -1742,6 +1745,12 @@ static int __xuiMenuAccessibleCount(xui_widget pWidget, void* pUser)
 	return (pData != NULL) ? pData->iItemCount + 1 : 0;
 }
 
+static uint64_t __xuiMenuAccessibleFirstItemId(const xui_menu_data_t* pData)
+{
+	/* A retained provider must never resolve to a different command in the same slot. */
+	return 2u + pData->iItemsGeneration * XUI_MENU_ITEM_CAPACITY;
+}
+
 static int __xuiMenuAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser)
 {
@@ -1754,8 +1763,8 @@ static int __xuiMenuAccessibleGet(xui_widget pWidget, int iIndex,
 	if ( (pData == NULL) || (pNode == NULL) || (iIndex < 0) || (iIndex > pData->iItemCount) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pNode->iId = (uint64_t)iIndex + 1u;
 	if ( iIndex == 0 ) {
+		pNode->iId = 1;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_MENU;
 		pNode->sName = xuiWidgetGetAccessibleName(pWidget) != NULL ?
 			xuiWidgetGetAccessibleName(pWidget) : "Menu";
@@ -1768,6 +1777,7 @@ static int __xuiMenuAccessibleGet(xui_widget pWidget, int iIndex,
 		return XUI_OK;
 	}
 	iItem = iIndex - 1;
+	pNode->iId = __xuiMenuAccessibleFirstItemId(pData) + (uint64_t)iItem;
 	pItem = &pData->arrItems[iItem];
 	pNode->iParentId = 1;
 	pNode->iRole = (pItem->iType == XUI_MENU_ITEM_SEPARATOR) ?
@@ -1805,6 +1815,7 @@ static int __xuiMenuAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)
 {
 	xui_menu_data_t* pData = (xui_menu_data_t*)pUser;
+	uint64_t iFirstItemId;
 	int iIndex;
 	int iRet;
 
@@ -1814,8 +1825,9 @@ static int __xuiMenuAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		return (iAction == XUI_ACCESSIBLE_ACTION_FOCUS) ?
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) : XUI_ERROR_UNSUPPORTED;
 	}
-	if ( iNodeId < 2 || iNodeId > (uint64_t)pData->iItemCount + 1u ) return XUI_ERROR_NOT_FOUND;
-	iIndex = (int)iNodeId - 2;
+	iFirstItemId = __xuiMenuAccessibleFirstItemId(pData);
+	if ( iNodeId < iFirstItemId || iNodeId - iFirstItemId >= (uint64_t)pData->iItemCount ) return XUI_ERROR_NOT_FOUND;
+	iIndex = (int)(iNodeId - iFirstItemId);
 	if ( !__xuiMenuItemEnabled(&pData->arrItems[iIndex]) ) return XUI_ERROR_INVALID_STATE;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
 		iRet = __xuiMenuSetHover(pWidget, pData, iIndex);
@@ -2184,6 +2196,8 @@ XUI_API int xuiMenuSetItems(xui_widget pWidget, const xui_menu_item_t* pItems, i
 	xui_menu_item_t arrOld[XUI_MENU_ITEM_CAPACITY];
 	int iOldCount;
 	int iOldHover;
+	int bSameRows;
+	int bSameState;
 	int iRet;
 	int i;
 
@@ -2195,7 +2209,9 @@ XUI_API int xuiMenuSetItems(xui_widget pWidget, const xui_menu_item_t* pItems, i
 			return XUI_ERROR_INVALID_ARGUMENT;
 		}
 	}
-	if ( __xuiMenuItemsEqual(pData, pItems, iCount) ) return XUI_OK;
+	bSameRows = __xuiMenuItemsMatch(pData, pItems, iCount, &bSameState);
+	if ( bSameRows && bSameState ) return XUI_OK;
+	if ( !bSameRows && pData->iItemsGeneration >= XUI_MENU_MAX_ITEMS_GENERATION ) return XUI_ERROR_INVALID_STATE;
 	iRet = __xuiMenuCopyItems(arrNew, pItems, iCount);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiMenuCancelPress(pWidget, pData);
@@ -2232,6 +2248,7 @@ XUI_API int xuiMenuSetItems(xui_widget pWidget, const xui_menu_item_t* pItems, i
 		(void)__xuiMenuApplyPopupSize(pWidget, pData);
 		return iRet;
 	}
+	if ( !bSameRows ) ++pData->iItemsGeneration;
 	__xuiMenuFreeItemStrings(arrOld, iOldCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
@@ -2308,6 +2325,7 @@ XUI_API int xuiMenuClear(xui_widget pWidget)
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	if ( pData->iItemCount > 0 && pData->iItemsGeneration >= XUI_MENU_MAX_ITEMS_GENERATION ) return XUI_ERROR_INVALID_STATE;
 	iRet = __xuiMenuCancelPress(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( __xuiMenuGetData(pWidget) != pData ) return XUI_OK;
@@ -2331,6 +2349,7 @@ XUI_API int xuiMenuClear(xui_widget pWidget)
 		(void)__xuiMenuApplyPopupSize(pWidget, pData);
 		return iRet;
 	}
+	if ( iOldCount > 0 ) ++pData->iItemsGeneration;
 	__xuiMenuFreeItemStrings(arrOld, iOldCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	if ( iOldHover >= 0 ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);

@@ -169,6 +169,7 @@ int main(void)
 	xui_rect_t tMenuWorld;
 	xui_rect_t tSubAnchor;
 	xui_accessible_node_t tAccessible;
+	uint64_t iNormalId, iCheckId, iSubmenuId;
 	const char* sWideText;
 	const char* sWideShortcut;
 	const char* sScrollLabel;
@@ -361,15 +362,22 @@ int main(void)
 		(tAccessible.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE)) &&
 		(tAccessible.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS)),
 		"menu accessibility checked item");
-	iRet = xuiWidgetPerformAccessibleAction(pMenu, 2u, XUI_ACCESSIBLE_ACTION_TOGGLE, NULL);
+	iCheckId = tAccessible.iId;
+	iRet = xuiWidgetGetAccessibleNode(pMenu, 1, &tAccessible);
+	XUI_TEST_CHECK(iRet == XUI_OK, "menu accessibility normal item");
+	iNormalId = tAccessible.iId;
+	iRet = xuiWidgetGetAccessibleNode(pMenu, 6, &tAccessible);
+	XUI_TEST_CHECK(iRet == XUI_OK, "menu accessibility submenu item");
+	iSubmenuId = tAccessible.iId;
+	iRet = xuiWidgetPerformAccessibleAction(pMenu, iNormalId, XUI_ACCESSIBLE_ACTION_TOGGLE, NULL);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_UNSUPPORTED && xuiMenuIsOpen(pMenu),
 		"normal item rejects accessibility toggle");
-	iRet = xuiWidgetPerformAccessibleAction(pMenu, 3u, XUI_ACCESSIBLE_ACTION_EXPAND, NULL);
+	iRet = xuiWidgetPerformAccessibleAction(pMenu, iCheckId, XUI_ACCESSIBLE_ACTION_EXPAND, NULL);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_UNSUPPORTED && xuiMenuIsOpen(pMenu),
 		"check item rejects accessibility expand");
-	iRet = xuiWidgetPerformAccessibleAction(pMenu, 7u, XUI_ACCESSIBLE_ACTION_COLLAPSE, NULL);
+	iRet = xuiWidgetPerformAccessibleAction(pMenu, iSubmenuId, XUI_ACCESSIBLE_ACTION_COLLAPSE, NULL);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_STATE, "collapsed submenu rejects accessibility collapse");
-	iRet = xuiWidgetPerformAccessibleAction(pMenu, 7u, XUI_ACCESSIBLE_ACTION_EXPAND, NULL);
+	iRet = xuiWidgetPerformAccessibleAction(pMenu, iSubmenuId, XUI_ACCESSIBLE_ACTION_EXPAND, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiMenuIsOpen(pSubmenu), "accessibility expands submenu");
 	memset(&tAccessible, 0, sizeof(tAccessible));
 	tAccessible.iSize = sizeof(tAccessible);
@@ -378,7 +386,7 @@ int main(void)
 		(tAccessible.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE)) &&
 		!(tAccessible.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_EXPAND)),
 		"expanded submenu exposes collapse only");
-	iRet = xuiWidgetPerformAccessibleAction(pMenu, 7u, XUI_ACCESSIBLE_ACTION_COLLAPSE, NULL);
+	iRet = xuiWidgetPerformAccessibleAction(pMenu, iSubmenuId, XUI_ACCESSIBLE_ACTION_COLLAPSE, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiMenuIsOpen(pSubmenu), "accessibility collapses submenu");
 	pMenuCache = xuiWidgetGetCacheSurface(pMenu, xuiWidgetGetStateId(pMenu));
 	XUI_TEST_CHECK(pMenuCache != NULL, "menu cache surface");

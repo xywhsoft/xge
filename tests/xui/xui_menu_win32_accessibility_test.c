@@ -13,7 +13,7 @@
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Menu UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 
 enum { EXPORT, PIN, RADIO_A, RADIO_B, DISABLED, BRANCH, ROWS };
-enum { READ_STATE = WM_APP + 1, PROBE_READY };
+enum { READ_STATE = WM_APP + 1, PROBE_READY, MUTATE_ROWS };
 enum { OPENS, COMMITS, LAST_INDEX, LAST_VALUE, MENU_OPEN, SUBMENU_OPEN, CHECK_FLAGS, REFS };
 
 static xui_context context;
@@ -54,15 +54,11 @@ static void select_row(xui_widget widget, int index, int value, void* user)
 	}
 }
 
-static void open_overflow(xui_widget widget, int first, int count, void* user)
+static void populate_overflow_rows(xui_widget widget, int first, int count, int revised, int append)
 {
 	static const int types[ROWS] = {XUI_MENU_ITEM_NORMAL, XUI_MENU_ITEM_CHECK, XUI_MENU_ITEM_RADIO,
 		XUI_MENU_ITEM_RADIO, XUI_MENU_ITEM_NORMAL, XUI_MENU_ITEM_SUBMENU};
-	struct menu_probe* p = user;
 	xui_menu_item_t rows[ROWS] = {0};
-	const xui_rect_t world = xuiWidgetGetWorldRect(widget), more = xuiToolbarGetOverflowRect(widget);
-	CHECK(p == &probe && p->refs > 3 && widget == toolbar && first == 1 && count == ROWS);
-	++p->opens;
 	for (int i = 0; i < count; ++i) {
 		const xui_toolbar_item_t* entry = xuiToolbarGetItem(widget, first + i);
 		CHECK(entry != NULL);
@@ -73,13 +69,40 @@ static void open_overflow(xui_widget widget, int first, int count, void* user)
 		if (entry->iState & XUI_TOOLBAR_ITEM_CHECKED) rows[i].iState |= XUI_MENU_ITEM_CHECKED;
 	}
 	rows[BRANCH].pSubmenu = submenu;
-	CHECK(xuiMenuSetItems(menu, rows, count) == XUI_OK);
+	if (revised) {
+		rows[EXPORT].sText = "Delete draft";
+		rows[EXPORT].iValue = 130;
+	}
+	if (append) {
+		for (int i = 0; i < count; ++i) CHECK(xuiMenuAddItem(menu, &rows[i]) == XUI_OK);
+	} else {
+		CHECK(xuiMenuSetItems(menu, rows, count) == XUI_OK);
+	}
+}
+
+static void open_overflow(xui_widget widget, int first, int count, void* user)
+{
+	struct menu_probe* p = user;
+	const xui_rect_t world = xuiWidgetGetWorldRect(widget), more = xuiToolbarGetOverflowRect(widget);
+	CHECK(p == &probe && p->refs > 3 && widget == toolbar && first == 1 && count == ROWS);
+	populate_overflow_rows(widget, first, count, ++p->opens >= 4, 0);
 	CHECK(xuiMenuOpenAt(menu, widget, world.fX + more.fX, world.fY + more.fY + more.fH) == XUI_OK);
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
 	if (message == PROBE_READY) return 1;
+	if (message == MUTATE_ROWS) {
+		const xui_menu_item_t appended = {.sText = "Appended command", .iType = XUI_MENU_ITEM_NORMAL,
+			.iState = XUI_MENU_ITEM_ENABLED};
+		if (wp) {
+			CHECK(xuiMenuClear(menu) == XUI_OK);
+			populate_overflow_rows(toolbar, 1, ROWS, 1, 1);
+		} else {
+			CHECK(xuiMenuAddItem(menu, &appended) == XUI_OK);
+		}
+		return 1;
+	}
 	if (message == READ_STATE) {
 		switch (wp) {
 		case OPENS: return probe.opens;
@@ -131,6 +154,50 @@ static void verify_commit(HWND window, IUIAutomationElement* more, int calls, in
 	CHECK(focused);
 }
 
+static int verify_revisited_menu(HWND window, IUIAutomation* client, IUIAutomationElement* popup,
+	IUIAutomationElement* more, IUIAutomationInvokePattern* open, IUIAutomationInvokePattern* old_export)
+{
+	IUIAutomationElement *replacement, *appended;
+	IUIAutomationInvokePattern* invoke;
+	HRESULT hr;
+
+	HR(IUIAutomationInvokePattern_Invoke(open));
+	CHECK(state(window, OPENS) == 4 && state(window, MENU_OPEN));
+	replacement = find(client, popup, L"Delete draft", TreeScope_Children);
+	hr = IUIAutomationInvokePattern_Invoke(old_export);
+	if (hr == S_OK) {
+		verify_commit(window, more, 4, EXPORT, 130, 1 << RADIO_A);
+		puts("Menu UIA: stale Export Invoke ran Delete draft (value=130)");
+		IUIAutomationElement_Release(replacement);
+		return 2;
+	}
+	CHECK(hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	CHECK(state(window, COMMITS) == 3 && state(window, MENU_OPEN));
+
+	/* Appending must not retire an existing row, but clearing and repopulating must. */
+	CHECK(SendMessageW(window, MUTATE_ROWS, 0, 0) == 1);
+	appended = find(client, popup, L"Appended command", TreeScope_Children);
+	IUIAutomationElement_Release(appended);
+	HR(IUIAutomationElement_SetFocus(replacement));
+	invoke = pattern(replacement, UIA_InvokePatternId);
+	CHECK(invoke != NULL);
+	CHECK(SendMessageW(window, MUTATE_ROWS, 1, 0) == 1);
+	CHECK(IUIAutomationInvokePattern_Invoke(invoke) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	CHECK(state(window, COMMITS) == 3 && state(window, MENU_OPEN));
+	IUIAutomationInvokePattern_Release(invoke);
+	IUIAutomationElement_Release(replacement);
+
+	replacement = find(client, popup, L"Delete draft", TreeScope_Children);
+	invoke = pattern(replacement, UIA_InvokePatternId);
+	CHECK(invoke != NULL);
+	HR(IUIAutomationInvokePattern_Invoke(invoke));
+	verify_commit(window, more, 4, EXPORT, 130, 1 << RADIO_A);
+	IUIAutomationInvokePattern_Release(invoke);
+	IUIAutomationElement_Release(replacement);
+	puts("Menu UIA: replacement and clear retired old Invoke patterns; append preserved the row; fresh Invoke ran value=130");
+	return 0;
+}
+
 static IUIAutomationElement* connect_host(IUIAutomation* client, HWND window)
 {
 	for (int attempt = 1; ; ++attempt) {
@@ -165,6 +232,7 @@ static DWORD WINAPI client_thread(void* user)
 	enum ToggleState toggle;
 	unsigned selection_mask = 0;
 	HRESULT invoke_hr, check_hr, radio_hr;
+	int result = 1;
 
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
@@ -236,6 +304,10 @@ static DWORD WINAPI client_thread(void* user)
 
 	printf("Menu UIA: selection-mask=%02x Invoke=%08lx Check.Toggle=%08lx Radio.Toggle=%08lx; 3 callbacks, More focus restored\n",
 		selection_mask, (unsigned long)invoke_hr, (unsigned long)check_hr, (unsigned long)radio_hr);
+	if (!selection_mask && invoke_hr == S_OK && check_hr == S_OK && radio_hr == S_OK)
+		result = verify_revisited_menu(window, client, popup, more, open, invoke);
+	else if (selection_mask == (1u << ROWS) - 1u && invoke_hr == E_INVALIDARG &&
+		check_hr == E_INVALIDARG && radio_hr == E_INVALIDARG) result = 2;
 	IUIAutomationTogglePattern_Release(radio);
 	IUIAutomationTogglePattern_Release(check);
 	IUIAutomationInvokePattern_Release(invoke);
@@ -248,10 +320,7 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationElement_Release(host);
 	IUIAutomation_Release(client);
 	CoUninitialize();
-	if (!selection_mask && invoke_hr == S_OK && check_hr == S_OK && radio_hr == S_OK) return 0;
-	if (selection_mask == (1u << ROWS) - 1u && invoke_hr == E_INVALIDARG &&
-		check_hr == E_INVALIDARG && radio_hr == E_INVALIDARG) return 2;
-	return 1;
+	return (DWORD)result;
 }
 
 int main(void)
