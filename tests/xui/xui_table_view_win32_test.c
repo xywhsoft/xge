@@ -151,15 +151,15 @@ static int edge_cell(xui_widget widget, int row, int column, xui_table_view_cell
 static void expect_key_cell(UINT vk, UINT scan, int ctrl, int row, int column)
 {
 	BYTE saved[256], keys[256] = {0};
-	int before = xuiTableViewGetSelectCount(table), actual_row, actual_column;
+	int before = xuiTableViewGetSelectCount(table), actual_row = -2, actual_column = -2;
 	if (!GetKeyboardState(saved)) { FAIL(GetKeyboardState(saved)); return; }
 	keys[VK_CONTROL] = keys[VK_LCONTROL] = ctrl ? 0x80 : 0;
 	if (!SetKeyboardState(keys)) { FAIL(SetKeyboardState(keys)); return; }
 	key(vk, scan);
 	CHECK(SetKeyboardState(saved));
 	OK(xuiTableViewGetSelectedCell(table, &actual_row, &actual_column));
-	printf("%s%s: expected=(%d,%d) selected=(%d,%d) notifications=%d\n", ctrl ? "Ctrl+" : "",
-		vk == VK_HOME ? "Home" : "End", row, column, actual_row, actual_column,
+	printf("%sVK 0x%02x: expected=(%d,%d) selected=(%d,%d) notifications=%d\n", ctrl ? "Ctrl+" : "",
+		(unsigned)vk, row, column, actual_row, actual_column,
 		xuiTableViewGetSelectCount(table) - before);
 	CHECK(actual_row == row && actual_column == column);
 	CHECK(xuiTableViewGetSelectCount(table) == before + (row >= 0));
@@ -188,6 +188,35 @@ static void keyboard_edges(void)
 	OK(xuiTableViewSetSelectedCell(table, -1, -1));
 	expect_key_cell(VK_HOME, 0x147, 1, -1, -1);
 	expect_key_cell(VK_END, 0x14f, 1, -1, -1);
+	OK(xuiTableViewSetAdapter(table, NULL, NULL, NULL));
+}
+
+static int keyboard_merge_cell(xui_widget widget, int row, int column, xui_table_view_cell_t* cell, void* user)
+{
+	(void)widget;
+	(void)user;
+	cell->sText = "Keyboard merge";
+	if ((row == 5 && column == 2) || (row == 19 && column == 3)) cell->iColSpan = 2;
+	if (row == 9 && column == 2) cell->iRowSpan = 3;
+	return XUI_OK;
+}
+
+static void keyboard_merges(void)
+{
+	OK(xuiTableViewSetAdapter(table, adapter_rows, keyboard_merge_cell, NULL));
+	OK(xuiTableViewSetSelectedCell(table, 5, 2));
+	expect_key_cell(VK_RIGHT, 0x14d, 0, 5, 4);
+	expect_key_cell(VK_LEFT, 0x14b, 0, 5, 2);
+	OK(xuiTableViewSetSelectedCell(table, 9, 2));
+	expect_key_cell(VK_DOWN, 0x150, 0, 12, 2);
+	expect_key_cell(VK_UP, 0x148, 0, 9, 2);
+	const int page = (int)(xuiTableViewGetViewportRect(table).fH / ROW_HEIGHT);
+	CHECK(page >= 2 && page <= 10);
+	OK(xuiTableViewSetSelectedCell(table, 10 - page, 2));
+	expect_key_cell(VK_NEXT, 0x151, 0, 9, 2);
+	OK(xuiTableViewSetSelectedCell(table, 6, 3));
+	expect_key_cell(VK_UP, 0x148, 0, 5, 2);
+	expect_key_cell(VK_END, 0x14f, 1, 19, 3);
 	OK(xuiTableViewSetAdapter(table, NULL, NULL, NULL));
 }
 
@@ -330,6 +359,7 @@ static int frame(void* user)
 	pump();
 	keyboard();
 	keyboard_edges();
+	keyboard_merges();
 	headers(clip);
 	fractional_rows(&proxy);
 done:
