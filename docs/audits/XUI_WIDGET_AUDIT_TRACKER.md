@@ -15,8 +15,8 @@
 | `BUTTON` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_button_hyperlink_audit.ps1 -NativeSmoke`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
 | `CHECKBOX` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
 | `CHECK_CARD` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十六批切换通知滚轮与键盘交互) | `check_card`, `check_card_focus` (离屏像素), `run_choice_controls_audit.ps1`, `native_accessibility --check-card-events` (属性通知、禁用、显隐、旧按压和旧句柄), `run_control_pointer_chord_test.ps1 -Win32` |
-| `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
-| `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test radio_group_attach_failure` |
+| `RADIO` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十九批单选焦点输入法与原生菜单动作) | `run_choice_controls_audit.ps1` (聚焦资格、构造分配、缓存及混合组), `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `RADIO_GROUP` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十九批单选焦点输入法与原生菜单动作) | `run_choice_controls_audit.ps1` (正反向 Tab、512 项暖态开销、构造故障), `native_accessibility`, `run_control_boundary_audit.ps1 -Test radio_group_attach_failure` |
 | `TOGGLE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
 | `LABEL` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `label`, `text_consumer_display`, `text_dpi`, `accessibility`, `default_font_controls` |
 | `HYPERLINK` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_button_hyperlink_audit.ps1 -NativeSmoke`, `text_consumer_display`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
@@ -27,7 +27,7 @@
 | `STEP_BAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `step_bar`, `accessibility`, `default_font_controls` |
 | `SLIDER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第三十七批滑块无障碍容器缓存与键盘复合控件) | `slider`, `slider_pixel`, `slider_capture_boundary`, `slider_accessibility`, `native_accessibility` (含 `--sliders`) |
 | `RANGE_SLIDER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第三十八批虚拟条目通知与捕获边界) | `range_slider`, `slider_pixel`, `slider_capture_boundary`, `slider_accessibility`, `native_accessibility` (含 `--sliders`、`--range-values`) |
-| `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `input_widget`, `input_widget_lifetime`, `text_input_large_perf`, `default_font_controls` |
+| `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十九批单选焦点输入法与原生菜单动作) | `input_widget`, `input_widget_lifetime`, `edit_contract` (失焦先结束组合再提交), `text_input_large_perf`, `default_font_controls` |
 | `NUMERIC_INPUT` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十批弹层原生对象生命周期与数值通知) | `numeric_input`, `numeric_input_font_geometry`, `numeric_input_resources` (构造、格式化、编辑、重绘与捕获回滚), `numeric_input_win32_accessibility` (数值、文本、范围、步长、只读和重入), `style_basic_input`, `edit_contract`, `default_font_controls`, `run_control_boundary_audit.ps1 -Test numeric_input_repeat_stop` |
 | `TAG_INPUT` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十二批原生选择通知与编辑状态回滚) | `tag_input` (含捕获、重入销毁、模拟 IME、重绘故障和虚拟 DPI), `tag_input_win32_accessibility`, `edit_contract`, `tag_step_default_font`, `composite_controls_audit` |
 | `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十二批查找排版数值步进表格与通知) | `text_edit`, `text_edit_display`, `text_edit_lifetime`, `text_input_large_perf`, `default_font_controls`, `native_editor_font` |
@@ -57,12 +57,12 @@
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `property_grid`, `grid_focus`, `default_font_controls` |
 | `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `message_list` (含辅助标题鼠标回归), `message_list_audit`, `message_list_interaction`, `message_document`, `default_font_controls` |
 | `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `timeline_view` (含 `--audit`), `timeline_values`, `default_font_controls`, `selection_navigation` |
-| `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menu`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
-| `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十七批原生滚轮表头命中与通知计时) | `menubar`, `menubar_pixel`, `menubar_win32_navigation` (键盘选中、禁用和空白命中、回焦), `run_menu_interaction_audit.ps1`, `default_font_controls` |
+| `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十九批单选焦点输入法与原生菜单动作) | `menu`, `run_menu_win32_accessibility_audit.ps1` (Invoke／Toggle、子菜单和禁用), `run_menu_interaction_audit.ps1`, `default_font_controls` |
+| `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十九批单选焦点输入法与原生菜单动作) | `menubar`, `menubar_pixel`, `menubar_win32_navigation` (禁用标题与空白处、对角线保护、原生键盘路由和回焦), `run_menu_interaction_audit.ps1`, `default_font_controls` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix`, `run_cascader_win32_events_audit.ps1` (HWND 层的弹层加入、脱离和隐藏), `default_font_controls` |
-| `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十六批切换通知滚轮与键盘交互) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` (菜单路由、溢出回焦、重排、命令启用状态和释放捕获重入), `default_font_controls` |
+| `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十九批单选焦点输入法与原生菜单动作) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` (菜单路由、溢出、重排和重入), `run_toolbar_win32_accessibility_audit.ps1` (命令身份、Focus／Invoke／Toggle、More 和回焦), `default_font_controls` |
 | `STATUSBAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十一批状态测量分区焦点与提示视口) | `statusbar` (含 32 项测量预算与代理重入), `statusbar_win32_accessibility`, `default_font_controls` |
-| `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十六批切换通知滚轮与键盘交互) | `combobox` (弹层回焦、选区与超长选项拒绝), `run_combobox_late_failure_test.ps1` (编辑、模式、菜单和受保护旧值), `combobox_win32_activation` (含交错按键和回焦后连发), `color_picker_win32_accessibility --owner-values`, `popup_focus`, `style_pickers` |
+| `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十九批单选焦点输入法与原生菜单动作) | `combobox` (弹层回焦、选区与超长选项拒绝), `run_combobox_late_failure_test.ps1` (编辑、模式、菜单和受保护旧值), `combobox_win32_activation` (交错按键和回焦连发), `combobox_win32_ime` (排队预编辑、F4、快速切换和回调销毁), `color_picker_win32_accessibility --owner-values`, `popup_focus`, `style_pickers` |
 | `CASCADER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十五批原生单选与桌面交互) | `cascader`, `cascader_interaction`, `cascader_win32_activation` (跨焦点按键重复), `cascader_win32_accessibility` (各列、裁剪、滚入和退役), `run_cascader_win32_events_audit.ps1` (跨进程结构、单选操作、批次去重、DPI 和 `-SelectionCost`), `run_cascader_round51_audit.ps1` (构造、替换和资源故障), `style_pickers`, `selection_navigation` |
 | `COLOR_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十一批选择器失败回滚与树节点提交) | `color_picker` (捕获重入、丢失释放、键盘目标), `color_picker_win32_accessibility` (跨进程主控件及字段通知、失效身份、布局计数), `run_color_picker_mutation_fault_audit.ps1` (重绘申请失败及重试), `constructor_retirement`, `style_pickers`, `default_font_controls` |
 | `DATE_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十八批独立值通知选择器故障与图标访问) | `date_picker` (含限值、精度、年月焦点、回调重入和热遍历), `date_picker_resources` (构造、草稿、模式、可空和外观回滚), `date_picker_pixel`, `date_picker_win32_accessibility` (弹层命令、时间字段和跨进程通知), `style_pickers`, `default_font_controls` |

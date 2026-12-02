@@ -910,3 +910,19 @@ Toolbar、ScrollFrame、ComboBox 仍为专项：未验证 Toolbar 原生 UIA 或
 ScrollFrame 达到 Windows 控件级自动化验收，累计 **29/66**。结合本批和既有回归，覆盖双轴布局与取整、策略、样式及滚动条、真实 Win32 键盘／滚轮消息、指针捕获与重入、构造和同步失败、暖态操作预算、独立原生无障碍模式及对象退役。独立 Frame 是滚动模型与视口，不提供自动内容平移或独立编辑功能。未做冷态类型注册故障、物理触摸板、读屏、跨屏和非 Windows 验证；ListView 和 MsgBox 保持专项状态。
 
 合并 DLL 重编五个生产翻译单元；6,576 个命名导出及序号不变。19 个合并回归入口及独立资源故障测试通过，包括完整原生 UIA、64 项通用无障碍、3,116 项滚动像素、43 项弹层焦点和 1,280 张弹层像素。
+
+## 第五十九批：单选焦点、输入法与原生菜单动作
+
+三个子智能体并行检查 Toolbar、MenuBar 和可编辑 ComboBox，并追加了溢出 Menu 的原生动作验证；主线处理 RadioGroup 的 Tab 入口、共享单行 Input 的失焦通知和合并回归。对照为第 58 批 `b9975bc9` 的审计 DLL。
+
+| 控件 | 缺陷与修复 | Windows 验证 |
+| --- | --- | --- |
+| Radio、RadioGroup、组内 CheckCard | 选中项被设为不可聚焦时，Tab 入口立即交给第一个仍可聚焦的成员；恢复选中项的聚焦能力后收回。不更改选择，不发选择通知。 `34f49578` | 同一混合客户端旧版失败 10 项、修复版 2,057 项全过。覆盖正反向 Tab、全部不可聚焦、恢复资格及实际撤掉旧焦点；Radio、RadioGroup 和向组新增选项共 9 个构造配额失败，均清空输出、释放分配并保留原选择。32／512 项混合组各 128 次暖态切换、32 次同值调用零分配；另通过 7 项受压挂载、2,309 项 Win32 指针组合、四档虚拟 DPI、独立 Radio 配置编译和 30 帧范例。Tab 导航基线见 [Win32 对话框键盘接口](https://learn.microsoft.com/en-us/windows/win32/dlgbox/dlgbox-programming-considerations#dialog-box-keyboard-interface)。 |
+| MenuBar | 区分禁用标题与空白栏位：主键点击禁用标题不关闭已经打开的下拉，也不改变下拉焦点或提交命令；空白和再次点击已打开标题仍关闭。 `717b5492` | 旧版复现一次关闭错误，新版同一客户端 106 项全过。两版均通过对角线保护、超时切换、Left／Right 子菜单和 Esc 回焦；普通测试、904 项像素、176 项默认字体和两组弹层回归通过。 |
+| Toolbar | 替换命令列表时为新项目分配新的无障碍身份，原生缓存不能把旧命令的 Focus／Invoke 转给同位置新命令。同值更新及 More 保持原语义。 `253864cd` | 旧版缓存的 Apply 能执行替换后的 Delete，回调值 99；新版旧句柄两个动作均返回不可用，零回调，新命令仍可聚焦和调用。验证禁用／溢出／退役目标、More 和常规 Invoke／Toggle；885 项 Win32 及 2,296 项像素通过。 |
+| 单行 Input、可编辑 ComboBox | 共享单行编辑器在失焦清除组合文本时发一次结束通知，并在应用提交回调之前完成。普通失焦不补发；ComboBox 无须另外维护一份组合状态。 `2f0f0b0f` | 独立 Input 旧版在结束通知顺序检查失败；ComboBox 旧版四处缺少结束，新版 146 项全过，包含 F4、排队预编辑、快速开关、回调销毁和重新组合。701 项原生激活台架及 NumericInput、TagInput、ColorPicker 和共享编辑契约通过。F4 和窗口失焦用 Win32 消息，非空预编辑通过项目事件桥注入。 |
+| Menu | 普通命令、复选及单选菜单项执行后返回实际成功；导航高亮不再自动声明无法执行的 `SelectionItem`。保留 Focus、Invoke、Toggle 和子菜单 Expand／Collapse。 `92095331` | 同一客户端旧版三次实际执行均返回 `E_INVALIDARG`，六行误报 `SelectionItem`；新版三次返回成功，回调各一次，复选与互斥行为不变，焦点还给 More。禁用和子菜单退役回归通过。参见 [Microsoft MenuItem 模式](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supportmenuitemcontroltype#required-control-patterns)。 |
+
+Radio 与 RadioGroup 达到 Windows 控件级自动化验收，累计 **31/66**。证据包括混合组方向键和 Tab、状态和缓存、构造及托管生命周期、父子重入、预算、原生 SelectionItem 和对象退役。MenuBar、Toolbar、Menu、Input 和 ComboBox 保持专项：没有实测实体输入法、读屏、跨屏 DPI 或非 Windows；此轮也不据原生动作成功推定菜单原生事件序列齐全。
+
+合并 DLL 重编六个生产翻译单元；6,576 个命名导出与序号不变。32 个合并回归入口通过，包括完整原生 UIA、64 项通用无障碍、43 项弹层焦点和 1,280 张弹层像素。
