@@ -839,13 +839,20 @@ static void __xuiInventoryNormalizeSlot(xui_inventory_slot_t* pSlot)
 	}
 }
 
-static int __xuiInventoryNormalizeSelectionState(xui_inventory_grid_data_t* pData, int iPreferred)
+static int __xuiInventoryNormalizeSelectionState(xui_inventory_grid_data_t* pData, int iPreferred, bool bInitializing)
 {
 	int iKeep;
 	int bChanged;
 	int i;
 
 	if ( pData == NULL ) return 0;
+	bool bCurrentInvalid = pData->iCurrent >= 0 && (pData->iCurrent >= pData->iSlotCount ||
+		!__xuiInventorySlotEnabled(&pData->arrSlots[pData->iCurrent]));
+	if ( bCurrentInvalid ) pData->iCurrent = -1;
+	if ( pData->iAnchorSlot >= 0 && (pData->iAnchorSlot >= pData->iSlotCount ||
+	     !__xuiInventorySlotEnabled(&pData->arrSlots[pData->iAnchorSlot])) ) {
+		pData->iAnchorSlot = -1;
+	}
 	bChanged = 0;
 	if ( pData->tLayout.iSelectionMode == XUI_INVENTORY_SELECTION_NONE ) {
 		return __xuiInventoryClearSelectionData(pData);
@@ -875,8 +882,8 @@ static int __xuiInventoryNormalizeSelectionState(xui_inventory_grid_data_t* pDat
 				bChanged = 1;
 			}
 		}
-		if ( iKeep >= 0 ) {
-			if ( pData->iCurrent != iKeep || pData->iAnchorSlot != iKeep ) bChanged = 1;
+		/* An ordinary content refresh must not move focus to an already selected slot. */
+		if ( iKeep >= 0 && (bInitializing || bCurrentInvalid || iKeep == iPreferred) ) {
 			pData->iCurrent = iKeep;
 			pData->iAnchorSlot = iKeep;
 		}
@@ -888,16 +895,6 @@ static int __xuiInventoryNormalizeSelectionState(xui_inventory_grid_data_t* pDat
 			pData->arrSlots[i].iFlags &= ~XUI_INVENTORY_SLOT_SELECTED;
 			bChanged = 1;
 		}
-	}
-	if ( pData->iCurrent >= 0 && (pData->iCurrent >= pData->iSlotCount ||
-	     !__xuiInventorySlotEnabled(&pData->arrSlots[pData->iCurrent])) ) {
-		pData->iCurrent = -1;
-		bChanged = 1;
-	}
-	if ( pData->iAnchorSlot >= 0 && (pData->iAnchorSlot >= pData->iSlotCount ||
-	     !__xuiInventorySlotEnabled(&pData->arrSlots[pData->iAnchorSlot])) ) {
-		pData->iAnchorSlot = -1;
-		bChanged = 1;
 	}
 	return bChanged;
 }
@@ -4061,7 +4058,7 @@ static int __xuiInventoryInit(xui_widget pWidget, void* pTypeData, const void* p
 				}
 				pData->arrSlots[i] = slot;
 			}
-			(void)__xuiInventoryNormalizeSelectionState(pData, -1);
+			(void)__xuiInventoryNormalizeSelectionState(pData, -1, true);
 		}
 	}
 	iRet = xuiWidgetSetAccessibilityProvider(pWidget,
@@ -4500,15 +4497,19 @@ static int __xuiInventorySetSlot(xui_widget pWidget, xui_inventory_grid_data_t* 
 	if ( bOwned && pData->arrSlots[iSlot].pIcon != tSlot.pIcon ) {
 		pRelease = pData->arrSlots[iSlot].pIcon;
 	}
+	int iOldCurrent = pData->iCurrent;
+	int bWasSelected = __xuiInventorySelected(&pData->arrSlots[iSlot]);
 	pData->arrSlots[iSlot] = tSlot;
 	if ( update == XUI_INVENTORY_UPDATE_SLOT ) pRetiredPainters = __xuiInventoryDetachPainters(pData, iSlot, iSlot + 1);
 	if ( bMutate && !xrtOwnershipScopeEnd(&mutation) ) abort();
 	int bSelectionChanged = __xuiInventoryNormalizeSelectionState(pData,
-		__xuiInventorySelected(&tSlot) ? iSlot : -1);
+		!bWasSelected && __xuiInventorySelected(&tSlot) ? iSlot : -1, false);
 	__xuiInventoryIncrementCounter(&pData->iChangeCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
-	if ( bSelectionChanged ) {
+	if ( bSelectionChanged || bWasSelected != __xuiInventorySelected(&pData->arrSlots[iSlot]) ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	}
+	if ( pData->iCurrent != iOldCurrent ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	}
 done:

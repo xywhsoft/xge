@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$BaselineDllDir,
     [Parameter(Mandatory = $true)][string]$FixedDllDir,
-    [ValidateSet('original', 'round19')][string]$Profile = 'original',
+    [ValidateSet('original', 'round19', 'round67')][string]$Profile = 'original',
     [string]$OutputRoot = [System.IO.Path]::GetTempPath()
 )
 
@@ -20,7 +20,7 @@ $originalRegressions = [ordered]@{
 }
 $regressions = $originalRegressions
 $cases = @('existing') + @($originalRegressions.Keys)
-if ($Profile -eq 'round19') {
+if ($Profile -in 'round19', 'round67') {
     $regressions = [ordered]@{
         'fractional-hit' = 'fractional hit uses the half-open slot rectangle on both axes'
         'queued-capture' = 'a queued release cannot commit after capture transfers'
@@ -31,6 +31,7 @@ if ($Profile -eq 'round19') {
     }
     $cases += @($regressions.Keys) + @('native-pixels')
 }
+if ($Profile -eq 'round67') { $regressions = [ordered]@{} }
 
 $outputParent = (Resolve-Path -LiteralPath $OutputRoot).Path
 Push-Location (Join-Path $PSScriptRoot '../..')
@@ -46,6 +47,13 @@ try {
     & gcc @flags -o $exe tests/xui/xui_inventory_grid_test.c tests/xui/xui_test_proxy.c @libs
     if ($LASTEXITCODE -ne 0) { throw "InventoryGrid test compile failed ($LASTEXITCODE)" }
     Write-Host "Test EXE SHA256: $((Get-FileHash -LiteralPath $exe).Hash)"
+    $focusExe = $null
+    if ($Profile -eq 'round67') {
+        $focusExe = Join-Path $out 'xui_inventory_grid_round67_slot_focus_test.exe'
+        & gcc @flags -Werror -o $focusExe tests/xui/xui_inventory_grid_round67_slot_focus_test.c tests/xui/xui_test_proxy.c @libs
+        if ($LASTEXITCODE -ne 0) { throw "InventoryGrid slot-focus compile failed ($LASTEXITCODE)" }
+        Write-Host "Slot-focus EXE SHA256: $((Get-FileHash -LiteralPath $focusExe).Hash)"
+    }
 
     $failures = @()
     foreach ($variant in @('baseline', 'fixed')) {
@@ -53,6 +61,7 @@ try {
         New-Item -ItemType Directory -Path (Join-Path $runDir 'build') | Out-Null
         $dll = Join-Path $(if ($variant -eq 'baseline') { $baseline } else { $fixed }) 'xge.dll'
         Copy-Item -LiteralPath $exe, $dll -Destination $runDir
+        if ($focusExe) { Copy-Item -LiteralPath $focusExe -Destination $runDir }
         Write-Host "[$variant] DLL SHA256: $((Get-FileHash -LiteralPath $dll).Hash)"
         Push-Location $runDir
         try {
@@ -67,6 +76,12 @@ try {
                 if (($expected -and !$matched) -or (!$expected -and $status -ne 0)) {
                     $failures += "$variant $case ($status)"
                 }
+            }
+            if ($focusExe) {
+                & (Join-Path $runDir (Split-Path -Leaf $focusExe)) 2>&1 | Tee-Object -FilePath 'slot-focus.log'
+                $status = $LASTEXITCODE
+                $expected = if ($variant -eq 'baseline') { 1 } else { 0 }
+                if ($status -ne $expected) { $failures += "$variant slot focus ($status)" }
             }
         } finally { Pop-Location }
     }
