@@ -11,6 +11,7 @@ typedef struct xui_workflow_widget_data_t {
 	xui_workflow pRetiredWorkflow; /* One actual owning ref awaiting checked cleanup. */
 	int bOwnWorkflow;
 	int bWorkflowMutationActive;
+	uint64_t iWorkflowBindingRevision;
 	xui_widget pCanvas;
 	xui_flow_context_proc onContext;
 	void* pContextUser;
@@ -20,11 +21,23 @@ typedef struct xui_workflow_widget_data_t {
  * Scalar arguments and caller-owned hit snapshots precede reentrant Hold. */
 static int __xuiOwnedInvoke_xuiWorkflowWidgetSetContextMenu(xui_widget widget,xui_workflow_widget_data_t* data,xui_flow_context_proc selected,void* user,const xui_flow_hit_t* pHit,float fX,float fY)
 {
-    if(!widget->pEventOwners || !widget->pEventOwners->pBindings)return selected(widget,pHit,fX,fY,user);
-    xui_callback_snapshot_t snapshot={0};
-    int status=xuiInternalCallbackSnapshotBeginReported(widget,&data->onContext,&user,&snapshot);
+    if(!xuiInternalCallbackSlotOwned(widget,&data->onContext))return selected(widget,pHit,fX,fY,user);
+    uint64_t binding=data->iWorkflowBindingRevision;
+    xui_flow_graph graph=xuiFlowGraphWidgetGetGraph(data->pCanvas);
+    uint32_t geometry;
+    int status=xuiInternalFlowGraphGetGeometryRevisionChecked(graph,&geometry);
     if(status!=XUI_OK)return status;
-    int value=selected(widget,pHit,fX,fY,user);
+    xui_callback_snapshot_t snapshot={0};
+    status=xuiInternalCallbackSnapshotBeginReported(widget,&data->onContext,&user,&snapshot);
+    if(status!=XUI_OK)return status;
+    int value=XUI_EVENT_DISPATCH_STOP;
+    /* Hold can retire the old graph or reuse its indices via an in-place load. */
+    if(data->iWorkflowBindingRevision==binding){
+        uint32_t current;
+        status=xuiInternalFlowGraphGetGeometryRevisionChecked(graph,&current);
+        if(status!=XUI_OK)value=status;
+        else if(current==geometry)value=selected(widget,pHit,fX,fY,user);
+    }
     status=value<0 ? value:XUI_OK;
     xerror* first=status!=XUI_OK ? xrtTakeError():NULL;
     int ended=xuiInternalCallbackSnapshotEndOutcome(&snapshot,status,first);
@@ -371,6 +384,7 @@ static int __xuiWorkflowWidgetSetWorkflow(xui_widget pWidget,xui_workflow pWorkf
     if(pData->bOwnWorkflow && pData->pWorkflow && pData->pWorkflow!=pWorkflow)
         pData->pRetiredWorkflow=pData->pWorkflow;
     if(installed && bOwnWorkflow && (pData->pWorkflow!=pWorkflow || !pData->bOwnWorkflow))*installed=true;
+	if(pData->pWorkflow!=pWorkflow)++pData->iWorkflowBindingRevision;
 	pData->pWorkflow = pWorkflow;
 	pData->bOwnWorkflow = bOwnWorkflow ? 1 : 0;
     xuiInternalCallScopeRecordOutcome(&scope,outcome.status,outcome.error);
