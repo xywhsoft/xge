@@ -36,4 +36,5 @@ if %errorlevel% neq 0 (
 )
 
 echo [XUI] Tests passed: %OUT%
+%OUT% --probe-pixel-neutral || exit /b 1
 endlocal

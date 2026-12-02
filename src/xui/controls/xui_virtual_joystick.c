@@ -572,20 +572,45 @@ static xui_rect_t __xuiVirtualJoystickFitGeometry(xui_rect_t tContent, float fRa
 		tContent.fY + (tContent.fH - iBaseSize) / 2, iBaseSize, iBaseSize};
 }
 
+static int __xuiVirtualJoystickNeutralOffset(int iSpan)
+{
+	/* Use the painted neutral pixel even when the two sides differ by one pixel. */
+	return (iSpan + 1) / 2;
+}
+
+static int __xuiVirtualJoystickKnobOffset(float fValue, int iSpan)
+{
+	int iNeutral = __xuiVirtualJoystickNeutralOffset(iSpan);
+	int iTravel = (fValue < 0.0f) ? iNeutral : iSpan - iNeutral;
+
+	return (int)(iNeutral + (double)fValue * iTravel + 0.5);
+}
+
+static float __xuiVirtualJoystickAxisValue(int64_t iPosition, int iSpan)
+{
+	int iNeutral = __xuiVirtualJoystickNeutralOffset(iSpan);
+	int64_t iOffset = iPosition - iNeutral;
+	int iTravel = (iOffset < 0) ? iNeutral : iSpan - iNeutral;
+
+	if ( iSpan <= 0 ) return 0.0f;
+	/* A one-pixel span can reach the collapsed side by dragging past neutral. */
+	return (float)iOffset / (iTravel > 0 ? iTravel : 1);
+}
+
 static void __xuiVirtualJoystickComputeRects(
 	xui_virtual_joystick_data_t* pData,
 	xui_rect_t tContent,
 	const xui_virtual_joystick_style_t* pResolved)
 {
 	int iKnobSize;
-	float fTravel;
+	int iSpan;
 
 	pData->tBaseRect = __xuiVirtualJoystickFitGeometry(tContent, pResolved->fRadius,
 		pResolved->fKnobSize, &iKnobSize);
-	fTravel = (pData->tBaseRect.fW - iKnobSize) * 0.5f;
+	iSpan = pData->tBaseRect.fW - iKnobSize;
 	pData->tKnobRect = (xui_rect_t){
-		pData->tBaseRect.fX + (int)((1.0f + pData->tState.fX) * fTravel + 0.5f),
-		pData->tBaseRect.fY + (int)((1.0f + pData->tState.fY) * fTravel + 0.5f),
+		pData->tBaseRect.fX + __xuiVirtualJoystickKnobOffset(pData->tState.fX, iSpan),
+		pData->tBaseRect.fY + __xuiVirtualJoystickKnobOffset(pData->tState.fY, iSpan),
 		iKnobSize, iKnobSize
 	};
 }
@@ -599,33 +624,21 @@ static int __xuiVirtualJoystickPointToVector(
 {
 	xui_rect_t tWorld;
 	xui_rect_t tBase;
-	float fLocalX;
-	float fLocalY;
-	float fCenterX;
-	float fCenterY;
 	float fRadius;
 	float fKnobSize;
 	int iKnobSize;
-	float fTravel;
+	int iSpan;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (pEvent == NULL) || (pX == NULL) || (pY == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tWorld = xuiWidgetGetWorldRect(pWidget);
-	fLocalX = pEvent->fX - tWorld.fX;
-	fLocalY = pEvent->fY - tWorld.fY;
 	__xuiVirtualJoystickResolveGeometry(pWidget, pData, &fRadius, &fKnobSize);
 	tBase = __xuiVirtualJoystickFitGeometry(xuiWidgetGetContentRect(pWidget), fRadius, fKnobSize, &iKnobSize);
-	fCenterX = tBase.fX + tBase.fW * 0.5f;
-	fCenterY = tBase.fY + tBase.fH * 0.5f;
-	fTravel = (tBase.fW - iKnobSize) * 0.5f;
-	if ( fTravel <= 0.0f ) {
-		*pX = 0.0f;
-		*pY = 0.0f;
-		return XUI_OK;
-	}
-	*pX = (fLocalX - fCenterX) / fTravel;
-	*pY = (fLocalY - fCenterY) / fTravel;
+	iSpan = tBase.fW - iKnobSize;
+	/* Positions are relative to the integer knob center at the minimum stop. */
+	*pX = __xuiVirtualJoystickAxisValue((int64_t)pEvent->fX - tWorld.fX - tBase.fX - iKnobSize / 2, iSpan);
+	*pY = __xuiVirtualJoystickAxisValue((int64_t)pEvent->fY - tWorld.fY - tBase.fY - iKnobSize / 2, iSpan);
 	return XUI_OK;
 }
 

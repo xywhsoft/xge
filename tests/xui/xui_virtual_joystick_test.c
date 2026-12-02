@@ -95,6 +95,72 @@ static int __xuiVirtualJoystickSameRect(xui_rect_t a, xui_rect_t b)
 	return a.fX == b.fX && a.fY == b.fY && a.fW == b.fW && a.fH == b.fH;
 }
 
+static int __xuiVirtualJoystickTestPixelNeutral(xui_context pContext,
+	xui_widget pJoystick, xui_surface pTarget)
+{
+	xui_virtual_joystick_state_t tState;
+	xui_rect_t tBase, tKnob, tWorld, tPaint;
+	int iFailed = 0;
+	int iCenterX, iCenterY, iLeftX, iRightX;
+	const uint64_t iTouch = 69;
+
+	XUI_TEST_CHECK(xuiWidgetSetRect(pJoystick, (xui_rect_t){30, 25, 70, 61}) == XUI_OK &&
+		xuiWidgetSetPadding(pJoystick, (xui_thickness_t){5, 7, 3, 5}) == XUI_OK,
+		"set an odd fitted base with asymmetric padding");
+	for ( int i = 0; i < 2; i++ ) {
+		XUI_TEST_CHECK(xuiVirtualJoystickSetMetrics(pJoystick, 70.0f, 46.0f + 2.0f * i, 0.0f) == XUI_OK &&
+			__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK, "render odd fitted base");
+		tWorld = xuiWidgetGetWorldRect(pJoystick);
+		tBase = xuiVirtualJoystickGetBaseRect(pJoystick);
+		tKnob = xuiVirtualJoystickGetKnobRect(pJoystick);
+		XUI_TEST_CHECK(tBase.fW == 49 && tBase.fH == 49 && tKnob.fW == 16 + i,
+			"exercise both knob parities against an odd fitted base");
+		iCenterX = tWorld.fX + tKnob.fX + tKnob.fW / 2;
+		iCenterY = tWorld.fY + tKnob.fY + tKnob.fH / 2;
+		iLeftX = tWorld.fX + tBase.fX + tKnob.fW / 2;
+		iRightX = iLeftX + tBase.fW - tKnob.fW;
+
+		XUI_TEST_CHECK(xuiInputPointerDownEx(pContext, iTouch, XUI_POINTER_TYPE_TOUCH,
+			iCenterX, iCenterY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCaptureEx(pContext, iTouch, XUI_POINTER_TYPE_TOUCH) == pJoystick &&
+			xuiVirtualJoystickGetState(pJoystick, &tState) == XUI_OK && tState.bActive &&
+			tState.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_POINTER, "capture at the painted knob center");
+		XUI_TEST_EXPECT(tState.fX == 0.0f && tState.fY == 0.0f && tState.fMagnitude == 0.0f,
+			"painted knob center is neutral with zero deadzone");
+
+		for ( int iSide = -1; iSide <= 1; iSide += 2 ) {
+			XUI_TEST_CHECK(xuiInputPointerMoveEx(pContext, iTouch, XUI_POINTER_TYPE_TOUCH,
+				iSide < 0 ? iLeftX : iRightX, iCenterY, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK &&
+				xuiVirtualJoystickGetState(pJoystick, &tState) == XUI_OK &&
+				__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK, "move to the painted rim");
+			tPaint = xuiVirtualJoystickGetKnobRect(pJoystick);
+			XUI_TEST_EXPECT(tState.fX == (float)iSide && tState.fY == 0.0f && tState.fMagnitude == 1.0f &&
+				tPaint.fX == (iSide < 0 ? tBase.fX : tBase.fX + tBase.fW - tKnob.fW) &&
+				tPaint.fY == tKnob.fY, "each rim produces full horizontal output without vertical drift");
+		}
+
+		XUI_TEST_CHECK(xuiInputPointerMoveEx(pContext, iTouch, XUI_POINTER_TYPE_TOUCH,
+			iCenterX, iCenterY, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiVirtualJoystickGetState(pJoystick, &tState) == XUI_OK, "return to neutral while captured");
+		XUI_TEST_EXPECT(tState.bActive && tState.fX == 0.0f && tState.fY == 0.0f && tState.fMagnitude == 0.0f,
+			"return to the painted center zeros the captured stick");
+		XUI_TEST_CHECK(xuiInputPointerUpEx(pContext, iTouch, XUI_POINTER_TYPE_TOUCH,
+			iCenterX, iCenterY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCaptureEx(pContext, iTouch, XUI_POINTER_TYPE_TOUCH) == NULL &&
+			xuiVirtualJoystickGetState(pJoystick, &tState) == XUI_OK && !tState.bActive &&
+			tState.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_NONE && tState.fMagnitude == 0.0f &&
+			__xuiVirtualJoystickRender(pContext, pTarget) == XUI_OK &&
+			__xuiVirtualJoystickSameRect(tKnob, xuiVirtualJoystickGetKnobRect(pJoystick)),
+			"touch release clears capture and restores the neutral paint");
+	}
+cleanup:
+	return iFailed;
+}
+
 static int __xuiVirtualJoystickTestWarmSurfacePadding(xui_context pContext,
 	xui_widget pJoystick, xui_surface pTarget)
 {
@@ -548,6 +614,10 @@ int main(int argc, char** argv)
 	iCenterY = (int)(tWorld.fY + tBase.fY + tBase.fH * 0.5f);
 	if ( argc == 2 && strcmp(argv[1], "--bench") == 0 ) {
 		iFailed = __xuiVirtualJoystickBench(pContext, pJoystick, iCenterX, iCenterY, &iChanged);
+		goto cleanup;
+	}
+	if ( argc == 2 && strcmp(argv[1], "--probe-pixel-neutral") == 0 ) {
+		iFailed = __xuiVirtualJoystickTestPixelNeutral(pContext, pJoystick, pTarget);
 		goto cleanup;
 	}
 	if ( argc == 2 && strcmp(argv[1], "--probe-batched-cancel") == 0 ) {
