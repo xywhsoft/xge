@@ -1082,6 +1082,8 @@ static void __xuiComboBoxMenuSelected(xui_widget pMenu, int iIndex, int iValue, 
 	bWasOpen = (xuiWidgetGetStateId(pCombo) & XUI_COMBOBOX_STATE_OPEN) != 0u;
 	if ( __xuiComboBoxSyncState(pCombo, pData) != XUI_OK ) return;
 	if ( bWasOpen && xuiWidgetInvalidate(pCombo, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) != XUI_OK ) return;
+	/* Closing the menu restores focus; that handoff can disable or hide the owner. */
+	if ( !xuiWidgetGetEffectiveEnabled(pCombo) || !xuiWidgetGetEffectiveVisible(pCombo) ) return;
 	if ( bInvalidated || !__xuiComboBoxItemEnabled(pData, iIndex) || pData->arrItems[iIndex].iValue != iValue ) return;
 	(void)__xuiComboBoxSetSelectedInternal(pCombo, pData, iIndex, 1);
 }
