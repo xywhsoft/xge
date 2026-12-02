@@ -278,12 +278,40 @@ cleanup:
 	dispose(&f);
 }
 
+static void hover_during_timeout_reflow(void)
+{
+	fixture_t f = {0};
+	xui_rect_t hovered_rect, moved_rect;
+	int first, hovered, x, y;
+	REQUIRE(open_fixture(&f, 640, 420, 1));
+	REQUIRE((first = show(&f, 0.25f, NULL)) > 0 && (hovered = show(&f, 0.25f, NULL)) > 0);
+	REQUIRE(xuiUpdate(f.context, 0.125f) == XUI_OK && f.closes == 0);
+	hovered_rect = xuiToastGetItemRect(f.toast, 1);
+	x = hovered_rect.fX + hovered_rect.fW / 2;
+	y = hovered_rect.fY + hovered_rect.fH / 2;
+	REQUIRE(move(&f, x, y, 0) && xuiHitTest(f.context, x, y, XUI_WIDGET_HIT_DEFAULT) ==
+		xuiToastGetItemWidget(f.toast, 1));
+	REQUIRE(xuiUpdate(f.context, 0.125f) == XUI_OK);
+	printf("hovered timeout reflow: closes=%d last=%d first=%d hovered=%d active=%d\n",
+		f.closes, f.closed, first, hovered, xuiToastGetActiveCount(f.toast));
+	REQUIRE(f.closes == 1 && f.closed == first && f.reason == XUI_TOAST_CLOSE_TIMEOUT &&
+		xuiToastGetActiveCount(f.toast) == 1 && xuiToastGetExpireCount(f.toast) == 1);
+	moved_rect = xuiToastGetItemRect(f.toast, 0);
+	CHECK(moved_rect.fH > 0 && moved_rect.fY + moved_rect.fH <= y);
+	CHECK(xuiUpdate(f.context, 0.0625f) == XUI_OK && f.closes == 1);
+	CHECK(xuiUpdate(f.context, 0.0625f) == XUI_OK && f.closes == 2 && f.closed == hovered &&
+		f.reason == XUI_TOAST_CLOSE_TIMEOUT && xuiToastGetExpireCount(f.toast) == 2);
+cleanup:
+	dispose(&f);
+}
+
 int main(void)
 {
 	puts("geometry"); geometry(); rooted_geometry();
 	puts("pointer sequences"); pointer_sequences();
 	puts("capture and contacts"); capture_and_contacts();
 	puts("hidden and reentrant timers"); hidden_and_reentrant(); timeout_reentry();
+	puts("hovered timeout reflow"); hover_during_timeout_reflow();
 	printf("xui_toast_bounds_test: %d failure(s)\n", failures);
 	return failures != 0;
 }

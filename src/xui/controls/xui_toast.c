@@ -1129,10 +1129,19 @@ static int __xuiToastUpdateService(xui_toast_model_t* pToast, float fDelta)
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !bAlive ) return XUI_OK;
 	__xuiToastRefreshHover(pToast, true);
+	/* A timeout can reflow the stack and clear a later item's hover. Do not
+	 * charge that item for the interval it had spent paused before the reflow. */
+	if ( pToast->iHoverMask ) {
+		for ( i = 0; i < iActiveCount; i++ ) {
+			iIndex = __xuiToastFindActiveById(pToast, arrActiveIds[i]);
+			if ( iIndex >= 0 && (pToast->iHoverMask & (1u << iIndex)) ) arrActiveIds[i] = 0;
+		}
+	}
 	if ( iActiveCount > 0 ) {
 		for ( i = 0; i < iActiveCount; i++ ) {
 			xui_toast_item_t* pItem;
 			float fOldElapsed;
+			if ( arrActiveIds[i] == 0 ) continue;
 			iIndex = __xuiToastFindActiveById(pToast, arrActiveIds[i]);
 			if ( iIndex < 0 || pToast->arrActive[iIndex].bClosing ||
 			     pToast->arrActive[iIndex].fDuration <= 0.0f ||
