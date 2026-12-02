@@ -36,4 +36,8 @@ if %errorlevel% neq 0 (
 )
 
 echo [XUI] Tests passed: %OUT%
+
+set CONTEXT=%OUT_DIR%\xui_inventory_grid_win32_context_test.exe
+gcc %FLAGS% %INC% -o %CONTEXT% tests\xui\xui_inventory_grid_win32_context_test.c %LIBS% || exit /b 1
+%CONTEXT% || exit /b 1
 endlocal

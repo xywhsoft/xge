@@ -2688,18 +2688,24 @@ static int __xuiInventoryContextMenu(xui_widget pWidget, xui_inventory_grid_data
 	tHit.iSlot = -1;
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tAnchor = tWorld;
-	if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU ) {
-		tHit.iSlot = pData->iCurrent;
-		if ( tHit.iSlot >= 0 && tHit.iSlot < pData->iSlotCount &&
-		     xuiInventoryGridGetSlotRect(pWidget, tHit.iSlot, &tAnchor) == XUI_OK ) {
-			tAnchor.fX += tWorld.fX;
-			tAnchor.fY += tWorld.fY;
+	const bool bKeyboard = pEvent->iKey == XUI_KEY_CONTEXT_MENU;
+	if ( bKeyboard ) {
+		int iSlot = pData->iCurrent;
+		if ( iSlot >= 0 && iSlot < pData->iSlotCount && __xuiInventorySlotEnabled(&pData->arrSlots[iSlot]) ) {
+			tHit.iSlot = iSlot;
+			if ( pData->onContext != NULL ) {
+				iRet = xuiInventoryGridEnsureSlotVisible(pWidget, iSlot);
+				if ( iRet == XUI_OK ) iRet = xuiInventoryGridGetSlotRect(pWidget, iSlot, &tAnchor);
+				if ( iRet != XUI_OK ) return iRet;
+				tAnchor.fX += tWorld.fX;
+				tAnchor.fY += tWorld.fY;
+			}
 		}
 	} else {
 		iRet = __xuiInventoryHitWorld(pWidget, pData, pEvent->fX, pEvent->fY, true, &tHit);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( (tHit.iSlot >= 0) && !__xuiInventorySelected(&pData->arrSlots[tHit.iSlot]) ) {
+	if ( !bKeyboard && tHit.iSlot >= 0 && !__xuiInventorySelected(&pData->arrSlots[tHit.iSlot]) ) {
 		iRet = __xuiInventorySelectSlot(pWidget, pData, tHit.iSlot, 0, false);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiInventoryDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
