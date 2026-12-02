@@ -1,4 +1,4 @@
-/* Retain UIA identities across adapter publications, or audit focus versus selection. */
+/* Audit retained UIA identities, focus versus selection, and retirement during reentry. */
 #define COBJMACROS
 #define INITGUID
 #include <windows.h>
@@ -18,13 +18,16 @@
 
 enum { PARENT = 0, TARGET = INT_MAX, SIBLING = 87, REPLACEMENT = 125,
 	REFRESH = WM_APP + 1, CHECKED, DIRECT_ACTION, SEED_FOCUS, SET_SELECTION, QUERY_SELECTION,
-	QUERY_SELECT_COUNT };
+	QUERY_SELECT_COUNT, REUSE, QUERY_TARGET_ID, PREPARE_DRAG, QUERY_DRAG_RESULT };
+enum { IDENTITY, FOCUS, RETIREMENT };
 
 typedef struct fixture_t {
 	xui_context context;
 	xui_widget tree;
+	xui_data_object drag;
 	int phase;
-	int focus_mode;
+	int mode;
+	int leaves;
 	uint64_t target_id, parent_id;
 } fixture_t;
 
@@ -46,7 +49,7 @@ static int adapter_node(xui_widget tree, int index, xui_tree_view_node_t* node, 
 		.iParent = (id == TARGET || id == REPLACEMENT) ? PARENT : -1,
 		.sText = id == PARENT ? "Parent" : id == TARGET ? "Target" :
 			id == SIBLING ? "Sibling" : "Replacement",
-		.bExpanded = id == PARENT && !f->focus_mode, .bEnabled = 1, .bCheckReserved = id != SIBLING};
+		.bExpanded = id == PARENT && f->mode != FOCUS, .bEnabled = 1, .bCheckReserved = id != SIBLING};
 	return XUI_OK;
 }
 
@@ -55,6 +58,31 @@ static xui_accessible_node_t read_node(xui_widget tree, int index)
 	xui_accessible_node_t node = {.iSize = sizeof(node)};
 	OK(xuiWidgetGetAccessibleNode(tree, index, &node));
 	return node;
+}
+
+static int tree_drag_source(xui_widget widget, const xui_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	return event->iType == XUI_EVENT_DRAG_BEGIN ?
+		xuiDragBegin(f->context, widget, f->drag, XUI_DRAG_EFFECT_COPY, XUI_DRAG_EFFECT_COPY) : XUI_OK;
+}
+
+static int tree_drag_target(xui_widget widget, const xui_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	(void)widget;
+	if (event->iType == XUI_EVENT_DRAG_LEAVE) {
+		const xui_tree_view_node_t nodes[] = {
+			{.iId = PARENT, .iParent = -1, .sText = "Parent", .bExpanded = 1, .bEnabled = 1},
+			{.iId = TARGET, .iParent = PARENT, .sText = "During reveal", .bEnabled = 1, .bCheckReserved = 1}
+		};
+		CHECK(++f->leaves == 1 && xuiTreeViewGetVisibleIndexOfId(f->tree, TARGET) >= 0);
+		OK(xuiTreeViewSetNodes(f->tree, nodes, 1));
+		OK(xuiTreeViewSetNodes(f->tree, nodes, 2));
+	} else if (event->iType == XUI_EVENT_DRAG_ENTER || event->iType == XUI_EVENT_DRAG_OVER) {
+		return xuiDragAccept(f->context, XUI_DRAG_EFFECT_COPY);
+	}
+	return XUI_OK;
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -81,7 +109,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	}
 	if (message == CHECKED) return xuiTreeViewGetNodeChecked(f->tree, (int)wp);
 	if (message == DIRECT_ACTION)
-		return xuiWidgetPerformAccessibleAction(f->tree, f->target_id, XUI_ACCESSIBLE_ACTION_TOGGLE, NULL);
+		return xuiWidgetPerformAccessibleAction(f->tree, lp ? *(const uint64_t*)lp : f->target_id,
+			XUI_ACCESSIBLE_ACTION_TOGGLE, NULL);
 	if (message == SEED_FOCUS) {
 		OK(xuiTreeViewSetSelected(f->tree, TARGET));
 		OK(xuiSetFocusWidget(f->context, f->tree));
@@ -90,6 +119,56 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	if (message == SET_SELECTION) return xuiTreeViewSetSelected(f->tree, (int)wp);
 	if (message == QUERY_SELECTION) return xuiTreeViewGetSelected(f->tree);
 	if (message == QUERY_SELECT_COUNT) return xuiTreeViewGetSelectCount(f->tree);
+	if (message == QUERY_TARGET_ID) {
+		int pos = xuiTreeViewFindNode(f->tree, TARGET);
+		CHECK(lp);
+		*(uint64_t*)lp = pos < 0 ? 0 : read_node(f->tree, pos + 1).iId;
+		return 0;
+	}
+	if (message == REUSE) {
+		if (wp == 0) {
+			f->phase = 1;
+			OK(xuiTreeViewRefreshAdapter(f->tree));
+		} else if (wp == 1) {
+			const xui_tree_view_node_t duplicates[] = {
+				{.iId = TARGET, .iParent = -1, .sText = "Duplicate", .bEnabled = 1},
+				{.iId = TARGET, .iParent = -1, .sText = "Duplicate", .bEnabled = 1}
+			};
+			return xuiTreeViewSetNodes(f->tree, duplicates, 2);
+		} else {
+			OK(xuiTreeViewClear(f->tree));
+			OK(xuiTreeViewAddNode(f->tree, TARGET, -1, "Added after clear"));
+			OK(xuiTreeViewSetNodeDecorations(f->tree, TARGET, 0, 1));
+		}
+		OK(xuiLayout(f->context));
+		return XUI_OK;
+	}
+	if (message == PREPARE_DRAG) {
+		const xui_tree_view_node_t nodes[] = {
+			{.iId = PARENT, .iParent = -1, .sText = "Parent", .bEnabled = 1},
+			{.iId = TARGET, .iParent = PARENT, .sText = "Before reveal", .bEnabled = 1, .bCheckReserved = 1}
+		};
+		f->leaves = 0;
+		OK(xuiInputPointerUp(f->context, 340, 25, XUI_POINTER_BUTTON_LEFT, 0));
+		OK(xuiDispatchPendingEvents(f->context));
+		OK(xuiTreeViewClear(f->tree));
+		OK(xuiTreeViewSetNodes(f->tree, nodes, 2));
+		OK(xuiLayout(f->context));
+		const int left = XUI_POINTER_BUTTON_LEFT;
+		OK(xuiInputPointerDown(f->context, 85, 22, left, left));
+		OK(xuiDispatchPendingEvents(f->context));
+		CHECK(xuiGetPointerCapture(f->context) == f->tree);
+		OK(xuiInputPointerMove(f->context, 340, 25, left));
+		OK(xuiDispatchPendingEvents(f->context));
+		CHECK(xuiDragIsActive(f->context) && xuiTreeViewGetVisibleIndexOfId(f->tree, TARGET) < 0);
+		return 0;
+	}
+	if (message == QUERY_DRAG_RESULT) {
+		OK(xuiLayout(f->context));
+		CHECK(f->leaves == 1 && !xuiDragIsActive(f->context) && xuiGetPointerCapture(f->context) == NULL &&
+			xuiTreeViewGetVisibleIndexOfId(f->tree, TARGET) == 1);
+		return xuiTreeViewGetFocusIndex(f->tree);
+	}
 	return DefWindowProcW(window, message, wp, lp);
 }
 
@@ -110,7 +189,7 @@ static IUIAutomationElement* named(IUIAutomation* client, IUIAutomationElement* 
 typedef struct client_args_t {
 	HWND window;
 	HDESK desktop;
-	int focus_mode;
+	int mode;
 } client_args_t;
 
 static int focus_case(HWND window, IUIAutomationElement* element, const char* label,
@@ -161,6 +240,110 @@ static int focus_selection(HWND window, IUIAutomation* client, IUIAutomationElem
 	return failures ? 1 : 0;
 }
 
+static uint64_t target_id(HWND window)
+{
+	uint64_t id;
+	(void)SendMessageW(window, QUERY_TARGET_ID, 0, (LPARAM)&id);
+	return id;
+}
+
+static int retirement_case(HWND window, IUIAutomation* client, IUIAutomationElement* view,
+	IUIAutomationElement* old, IUIAutomationTogglePattern* toggle, uint64_t old_id,
+	const wchar_t* replacement, const char* label)
+{
+	IUIAutomationElement* fresh = named(client, view, replacement);
+	IUIAutomationTogglePattern* fresh_toggle = NULL;
+	BOOL same = TRUE;
+	BSTR name = NULL;
+	HR(IUIAutomation_CompareElements(client, old, fresh, &same));
+	HRESULT property = IUIAutomationElement_get_CurrentName(old, &name);
+	SysFreeString(name);
+	HRESULT action = IUIAutomationTogglePattern_Toggle(toggle);
+	int native_checked = (int)SendMessageW(window, CHECKED, TARGET, 0);
+	if (native_checked) HR(IUIAutomationTogglePattern_Toggle(toggle));
+	int direct = (int)SendMessageW(window, DIRECT_ACTION, 0, (LPARAM)&old_id);
+	int direct_checked = (int)SendMessageW(window, CHECKED, TARGET, 0);
+	if (direct_checked) OK(SendMessageW(window, DIRECT_ACTION, 0, (LPARAM)&old_id));
+	HR(IUIAutomationElement_GetCurrentPattern(fresh, UIA_TogglePatternId, (IUnknown**)&fresh_toggle));
+	CHECK(fresh_toggle);
+	HR(IUIAutomationTogglePattern_Toggle(fresh_toggle));
+	int fresh_checked = (int)SendMessageW(window, CHECKED, TARGET, 0);
+	const int passed = !same && target_id(window) != old_id &&
+		property == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && action == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE &&
+		direct == XUI_ERROR_NOT_FOUND && !native_checked && !direct_checked && fresh_checked;
+	printf("%s %s: same=%d name=%08lx toggle=%08lx native-checked=%d direct=%d direct-checked=%d fresh-checked=%d\n",
+		passed ? "PASS" : "FAIL", label, (int)same, (unsigned long)property,
+		(unsigned long)action, native_checked, direct, direct_checked, fresh_checked);
+	IUIAutomationTogglePattern_Release(fresh_toggle);
+	IUIAutomationElement_Release(fresh);
+	return !passed;
+}
+
+static int retirement(HWND window, IUIAutomation* client, IUIAutomationElement* view)
+{
+	IUIAutomationElement* target = named(client, view, L"Target");
+	IUIAutomationTogglePattern* toggle = NULL;
+	uint64_t id = target_id(window);
+	HR(IUIAutomationElement_GetCurrentPattern(target, UIA_TogglePatternId, (IUnknown**)&toggle));
+	CHECK(toggle && id != 0);
+	int invalid = (int)SendMessageW(window, REUSE, 1, 0);
+	HRESULT action = IUIAutomationTogglePattern_Toggle(toggle);
+	int passed = invalid == XUI_ERROR_INVALID_ARGUMENT && target_id(window) == id && action == S_OK &&
+		SendMessageW(window, CHECKED, TARGET, 0) == 1;
+	int failures = !passed;
+	printf("%s rejected publication keeps current identity: status=%d toggle=%08lx\n",
+		passed ? "PASS" : "FAIL", invalid, (unsigned long)action);
+	CHECK(SendMessageW(window, REFRESH, 2, 0) && target_id(window) == 0);
+	OK(SendMessageW(window, REUSE, 0, 0));
+	failures += retirement_case(window, client, view, target, toggle, id, L"Target", "adapter removes and reintroduces ID");
+	IUIAutomationTogglePattern_Release(toggle);
+	IUIAutomationElement_Release(target);
+
+	target = named(client, view, L"Target");
+	id = target_id(window);
+	HR(IUIAutomationElement_GetCurrentPattern(target, UIA_TogglePatternId, (IUnknown**)&toggle));
+	CHECK(toggle);
+	OK(SendMessageW(window, REUSE, 2, 0));
+	failures += retirement_case(window, client, view, target, toggle, id, L"Added after clear", "clear then incremental ID reuse");
+	IUIAutomationTogglePattern_Release(toggle);
+	IUIAutomationElement_Release(target);
+
+	const char* labels[] = {"SetFocus", "Select", "Invoke"};
+	for (int i = 0; i < 3; ++i) {
+		CHECK(SendMessageW(window, PREPARE_DRAG, 0, 0) == 0);
+		target = named(client, view, L"Before reveal");
+		BOOL offscreen = FALSE;
+		HR(IUIAutomationElement_get_CurrentIsOffscreen(target, &offscreen));
+		CHECK(offscreen);
+		int notices = (int)SendMessageW(window, QUERY_SELECT_COUNT, 0, 0);
+		if (i == 0) {
+			action = IUIAutomationElement_SetFocus(target);
+		} else if (i == 1) {
+			IUIAutomationSelectionItemPattern* selection = NULL;
+			HR(IUIAutomationElement_GetCurrentPattern(target, UIA_SelectionItemPatternId, (IUnknown**)&selection));
+			CHECK(selection);
+			action = IUIAutomationSelectionItemPattern_Select(selection);
+			IUIAutomationSelectionItemPattern_Release(selection);
+		} else {
+			IUIAutomationInvokePattern* invoke = NULL;
+			HR(IUIAutomationElement_GetCurrentPattern(target, UIA_InvokePatternId, (IUnknown**)&invoke));
+			CHECK(invoke);
+			action = IUIAutomationInvokePattern_Invoke(invoke);
+			IUIAutomationInvokePattern_Release(invoke);
+		}
+		int focus = (int)SendMessageW(window, QUERY_DRAG_RESULT, 0, 0);
+		int selected = (int)SendMessageW(window, QUERY_SELECTION, 0, 0);
+		int delta = (int)SendMessageW(window, QUERY_SELECT_COUNT, 0, 0) - notices;
+		passed = action == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && focus == -1 && selected == -1 && delta == 0;
+		printf("%s %s during reveal retirement: action=%08lx focus=%d selection=%d notices=%d\n",
+			passed ? "PASS" : "FAIL", labels[i], (unsigned long)action, focus, selected, delta);
+		failures += !passed;
+		IUIAutomationElement_Release(target);
+	}
+	printf("TreeView UIA retirement: %d/6 passed, %d failed\n", 6 - failures, failures);
+	return failures ? 1 : 0;
+}
+
 static DWORD WINAPI client_thread(void* user)
 {
 	const client_args_t* args = user;
@@ -175,8 +358,8 @@ static DWORD WINAPI client_thread(void* user)
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	CHECK(host);
 	view = named(client, host, L"Round 77 TreeView");
-	if (args->focus_mode) {
-		const int result = focus_selection(window, client, view);
+	if (args->mode != IDENTITY) {
+		const int result = args->mode == FOCUS ? focus_selection(window, client, view) : retirement(window, client, view);
 		IUIAutomationElement_Release(view);
 		IUIAutomationElement_Release(host);
 		IUIAutomation_Release(client);
@@ -244,7 +427,7 @@ static DWORD WINAPI client_thread(void* user)
 
 typedef struct owner_args_t {
 	HDESK desktop;
-	int focus_mode;
+	int mode;
 } owner_args_t;
 
 static DWORD WINAPI owner_thread(void* user)
@@ -253,13 +436,13 @@ static DWORD WINAPI owner_thread(void* user)
 	HDESK desktop = owner->desktop;
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.TreeView.Round77"};
-	fixture_t f = {.focus_mode = owner->focus_mode};
+	fixture_t f = {.mode = owner->mode};
 	xui_test_proxy_state_t proxy;
 	CHECK(SetThreadDesktop(desktop));
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	CHECK(RegisterClassW(&wc));
 	HWND window = CreateWindowW(wc.lpszClassName, L"TreeView accessibility probe", WS_OVERLAPPEDWINDOW,
-		20, 20, 260, 210, NULL, NULL, wc.hInstance, NULL);
+		20, 20, f.mode == RETIREMENT ? 540 : 260, 210, NULL, NULL, wc.hInstance, NULL);
 	RECT rect;
 	CHECK(window && GetClientRect(window, &rect));
 	SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)&f);
@@ -268,8 +451,25 @@ static DWORD WINAPI owner_thread(void* user)
 	OK(xuiSetProxy(f.context, &proxy.tProxy));
 	OK(xuiSetViewportSize(f.context, rect.right, rect.bottom));
 	OK(xuiTreeViewCreate(f.context, &f.tree, NULL));
-	OK(xuiSetRootWidget(f.context, f.tree));
-	OK(xuiWidgetSetRect(f.tree, (xui_rect_t){0, 0, rect.right, rect.bottom}));
+	if (f.mode == RETIREMENT) {
+		xui_widget root, drop;
+		OK(xuiWidgetCreate(f.context, &root));
+		OK(xuiSetRootWidget(f.context, root));
+		OK(xuiWidgetAddChild(root, f.tree));
+		OK(xuiWidgetSetRect(f.tree, (xui_rect_t){10, 10, 260, 150}));
+		OK(xuiWidgetCreate(f.context, &drop));
+		OK(xuiWidgetAddChild(root, drop));
+		OK(xuiWidgetSetRect(drop, (xui_rect_t){320, 10, 100, 100}));
+		OK(xuiWidgetSetHitTestVisible(xuiTreeViewGetFrameWidget(f.tree), 0));
+		OK(xuiWidgetSetDragEnabled(f.tree, 1));
+		OK(xuiWidgetSetDropEnabled(drop, 1));
+		OK(xuiWidgetSetEventCallback(f.tree, tree_drag_source, &f));
+		OK(xuiWidgetSetEventCallback(drop, tree_drag_target, &f));
+		OK(xuiDataObjectCreate(&f.drag));
+	} else {
+		OK(xuiSetRootWidget(f.context, f.tree));
+		OK(xuiWidgetSetRect(f.tree, (xui_rect_t){0, 0, rect.right, rect.bottom}));
+	}
 	OK(xuiWidgetSetAccessibleName(f.tree, "Round 77 TreeView"));
 	OK(xuiTreeViewSetAdapter(f.tree, adapter_count, adapter_node, &f));
 	OK(xuiLayout(f.context));
@@ -282,19 +482,20 @@ static DWORD WINAPI owner_thread(void* user)
 	f.parent_id = parent.iId;
 	OK(xuiInternalNativeAccessibilityBind(f.context, window, (xui_rect_t){0, 0, rect.right, rect.bottom}));
 	ShowWindow(window, SW_SHOWNOACTIVATE);
-	client_args_t args = {.window = window, .desktop = desktop, .focus_mode = f.focus_mode};
+	client_args_t args = {.window = window, .desktop = desktop, .mode = f.mode};
 	HANDLE thread = CreateThread(NULL, 0, client_thread, &args, 0, NULL);
 	CHECK(thread);
 	DWORD started = GetTickCount(), result;
 	MSG message;
 	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
-		CHECK(GetTickCount() - started < 15000);
+		CHECK(GetTickCount() - started < 60000);
 		CHECK(MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT) != WAIT_FAILED);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
 	CHECK(GetExitCodeThread(thread, &result));
 	CloseHandle(thread);
 	OK(xuiDestroyChecked(f.context));
+	if (f.drag) xuiDataObjectRelease(f.drag);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
@@ -305,14 +506,15 @@ int main(int argc, char** argv)
 {
 	wchar_t desktop_name[72];
 	DWORD result;
-	CHECK(argc == 1 || (argc == 2 && strcmp(argv[1], "--focus") == 0));
+	CHECK(argc == 1 || (argc == 2 && (strcmp(argv[1], "--focus") == 0 || strcmp(argv[1], "--retirement") == 0)));
 	setvbuf(stdout, NULL, _IONBF, 0);
 	swprintf(desktop_name, ARRAYSIZE(desktop_name), L"XUI.TreeView.Round77.%lu", GetCurrentProcessId());
 	HDESK desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
 	CHECK(desktop);
-	owner_args_t args = {.desktop = desktop, .focus_mode = argc == 2};
+	owner_args_t args = {.desktop = desktop,
+		.mode = argc == 1 ? IDENTITY : strcmp(argv[1], "--focus") == 0 ? FOCUS : RETIREMENT};
 	HANDLE owner = CreateThread(NULL, 0, owner_thread, &args, 0, NULL);
-	CHECK(owner && WaitForSingleObject(owner, 20000) == WAIT_OBJECT_0);
+	CHECK(owner && WaitForSingleObject(owner, 65000) == WAIT_OBJECT_0);
 	CHECK(GetExitCodeThread(owner, &result));
 	CloseHandle(owner);
 	CHECK(CloseDesktop(desktop));

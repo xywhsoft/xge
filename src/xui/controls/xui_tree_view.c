@@ -23,6 +23,7 @@ typedef struct xui_tree_view_index_t {
 	int iLastChild;
 	int iNextSibling;
 	int iVisible;
+	uint32_t iAccessibleEpoch;
 } xui_tree_view_index_t;
 
 typedef struct xui_tree_view_reveal_t {
@@ -66,6 +67,7 @@ typedef struct xui_tree_view_data_t {
 	int iNodeCapacity;
 	int iVisibleCount;
 	int iVisibleCapacity;
+	uint32_t iAccessibleEpoch;
 	xui_font pFont;
 	xui_tree_view_select_proc onSelect;
 	void* pSelectUser;
@@ -751,6 +753,7 @@ static int __xuiTreeViewAppendNodeDataTakeText(xui_tree_view_data_t* pData, cons
 	pIndex->iLastChild = -1;
 	pIndex->iNextSibling = -1;
 	pIndex->iVisible = -1;
+	pIndex->iAccessibleEpoch = pData->iAccessibleEpoch;
 	iPrevious = (iParent >= 0) ? pData->arrIndex[iParent].iLastChild : pData->iLastRoot;
 	if ( iPrevious >= 0 ) pData->arrIndex[iPrevious].iNextSibling = pData->iNodeCount;
 	if ( iParent >= 0 ) {
@@ -2438,8 +2441,18 @@ enum {
 
 static uint64_t __xuiTreeViewAccessibleItemId(const xui_tree_view_data_t* pData, int iNode)
 {
-	/* Array positions change on adapter refresh; the logical row ID does not. */
-	return (uint64_t)pData->arrNodes[iNode].iId + XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE;
+	/* Keep business-ID lookup without allowing a retired row to come back. */
+	return ((uint64_t)pData->arrIndex[iNode].iAccessibleEpoch << 32) |
+		((uint64_t)pData->arrNodes[iNode].iId + XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE);
+}
+
+static int __xuiTreeViewFindAccessibleItem(const xui_tree_view_data_t* pData, uint64_t iNodeId)
+{
+	uint32_t iKey = (uint32_t)iNodeId;
+	if ( iKey < XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE ||
+	     iKey - XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE > INT_MAX ) return -1;
+	int iNode = __xuiTreeViewFindNodeData(pData, (int)(iKey - XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE));
+	return iNode >= 0 && pData->arrIndex[iNode].iAccessibleEpoch == (uint32_t)(iNodeId >> 32) ? iNode : -1;
 }
 
 static int __xuiTreeViewAccessibleCount(xui_widget pWidget, void* pUser)
@@ -2589,6 +2602,7 @@ static int __xuiTreeViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)
 {
 	xui_tree_view_data_t* pData = (xui_tree_view_data_t*)pUser;
+	xui_context pContext;
 	int iNode;
 	int iNodeValue;
 	int iVisible;
@@ -2602,14 +2616,10 @@ static int __xuiTreeViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) :
 			XUI_ERROR_UNSUPPORTED;
 	}
-	if ( iNodeId < XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE ||
-	     iNodeId > (uint64_t)INT_MAX + XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE ) {
-		return XUI_ERROR_NOT_FOUND;
-	}
-	iNodeValue = (int)(iNodeId - XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE);
-	iNode = __xuiTreeViewFindNodeData(pData, iNodeValue);
+	iNode = __xuiTreeViewFindAccessibleItem(pData, iNodeId);
 	if ( iNode < 0 ) return XUI_ERROR_NOT_FOUND;
 	if ( !pData->arrNodes[iNode].bEnabled ) return XUI_ERROR_INVALID_STATE;
+	iNodeValue = pData->arrNodes[iNode].iId;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_EXPAND ||
 	     iAction == XUI_ACCESSIBLE_ACTION_COLLAPSE ) {
 		if ( !pData->arrNodes[iNode].bHasChildren ) return XUI_ERROR_UNSUPPORTED;
@@ -2621,22 +2631,33 @@ static int __xuiTreeViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		return xuiTreeViewSetNodeChecked(pWidget, iNodeValue,
 			!pData->arrNodes[iNode].bChecked);
 	}
-	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) {
-		return xuiTreeViewEnsureVisible(pWidget, iNodeValue);
-	}
 	if ( iAction != XUI_ACCESSIBLE_ACTION_FOCUS &&
 	     iAction != XUI_ACCESSIBLE_ACTION_SET_SELECTION &&
-	     iAction != XUI_ACCESSIBLE_ACTION_ACTIVATE ) return XUI_ERROR_UNSUPPORTED;
-	iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
-	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
-	iRet = xuiTreeViewEnsureVisible(pWidget, iNodeValue);
-	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
-	iNode = __xuiTreeViewFindNodeData(pData, iNodeValue);
-	iVisible = (iNode >= 0) ? pData->arrIndex[iNode].iVisible : -1;
-	if ( iVisible < 0 ) return XUI_ERROR_INVALID_STATE;
-	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
+	     iAction != XUI_ACCESSIBLE_ACTION_ACTIVATE &&
+	     iAction != XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) return XUI_ERROR_UNSUPPORTED;
+	pContext = xuiWidgetGetContext(pWidget);
+	if ( iAction != XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) {
+		iRet = xuiSetFocusWidget(pContext, pWidget);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_NOT_FOUND;
+		iNode = __xuiTreeViewFindAccessibleItem(pData, iNodeId);
+		if ( iNode < 0 ) return XUI_ERROR_NOT_FOUND;
 		if ( !__xuiTreeViewNodeEnabledData(pData, iNode) ||
-		     xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget ) return XUI_ERROR_INVALID_STATE;
+		     xuiGetFocusWidget(pContext) != pWidget ) return XUI_ERROR_INVALID_STATE;
+	}
+	iRet = xuiTreeViewEnsureVisible(pWidget, iNodeValue);
+	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_NOT_FOUND;
+	/* Revealing a hidden row can synchronously release drag capture. */
+	iNode = __xuiTreeViewFindAccessibleItem(pData, iNodeId);
+	if ( iNode < 0 ) return XUI_ERROR_NOT_FOUND;
+	if ( iRet != XUI_OK ) return iRet;
+	iVisible = pData->arrIndex[iNode].iVisible;
+	if ( iVisible < 0 || !__xuiTreeViewNodeEnabledData(pData, iNode) ||
+	     !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) )
+		return XUI_ERROR_INVALID_STATE;
+	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) return XUI_OK;
+	if ( xuiGetFocusWidget(pContext) != pWidget ) return XUI_ERROR_INVALID_STATE;
+	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
 		if ( pData->iFocusVisible == iVisible ) return XUI_OK;
 		iRet = __xuiTreeViewInvalidateRows(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
@@ -3140,6 +3161,7 @@ static int __xuiTreeViewPublishNodes(xui_widget pWidget, xui_tree_view_data_t* p
 	xui_tree_view_data_t* pStaged, xui_tree_view_values_t* pRetired)
 {
 	if ( !__xuiTreeViewValuesReady(&pData->tValues) ) return XUI_ERROR_BUSY;
+	if ( pData->iAccessibleEpoch == UINT32_MAX ) return XUI_ERROR_LIMIT_EXCEEDED;
 	pStaged->iSelectedId = -1;
 	int iRet = __xuiTreeViewRebuildVisible(NULL, pStaged, -1);
 	if ( iRet != XUI_OK ) return iRet;
@@ -3174,6 +3196,14 @@ static int __xuiTreeViewPublishNodes(xui_widget pWidget, xui_tree_view_data_t* p
 		(void)xuiTreeViewSetScroll(pWidget, fOldScroll);
 		return iRet;
 	}
+	/* IDs present in both publications keep their incarnation, even when
+	 * reordered. Newly admitted IDs share a fresh publication epoch. */
+	for ( int i = 0; i < pStaged->iNodeCount; ++i ) {
+		int iOld = __xuiTreeViewFindNodeData(pData, pStaged->arrNodes[i].iId);
+		pStaged->arrIndex[i].iAccessibleEpoch = iOld >= 0 ?
+			pData->arrIndex[iOld].iAccessibleEpoch : pData->iAccessibleEpoch + 1;
+	}
+	pData->iAccessibleEpoch++;
 	xui_tree_view_data_t tOld = *pData;
 	*pRetired = tOld.tValues;
 	__xuiTreeViewMoveNodeStorage(pData, pStaged);
@@ -3340,6 +3370,7 @@ static int __xuiTreeViewClearOperation(xui_widget pWidget, xui_tree_view_values_
 	     pData->iHoverVisible < 0 && pData->iFocusVisible < 0 &&
 	     pData->iActiveVisible < 0 ) return XUI_OK;
 	if ( !__xuiTreeViewValuesReady(&pData->tValues) ) return XUI_ERROR_BUSY;
+	if ( pData->iAccessibleEpoch == UINT32_MAX ) return XUI_ERROR_LIMIT_EXCEEDED;
 	iRet = __xuiTreeViewInvalidateLayoutRows(pWidget, pData);
 	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
 	fOldScroll = xuiTreeViewGetScroll(pWidget);
@@ -3373,6 +3404,7 @@ static int __xuiTreeViewClearOperation(xui_widget pWidget, xui_tree_view_values_
 		}
 	}
 	__xuiTreeViewResetNodes(pData);
+	pData->iAccessibleEpoch++;
 	pData->iSelectedId = -1;
 	pData->iHoverVisible = -1;
 	pData->iFocusVisible = -1;
