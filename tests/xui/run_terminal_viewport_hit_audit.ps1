@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$BaselineDir,
     [Parameter(Mandatory)][string]$OutDir,
-    [switch]$BaselineOnly
+    [switch]$BaselineOnly,
+    [switch]$ResizeSelection
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,9 +13,11 @@ $baseline = "$out/baseline"
 $candidate = "$out/candidate"
 $source = 'src/xui/controls/xui_terminal.c'
 $object = 'src_xui_controls_xui_terminal.c.o'
-$probe = 'xui_terminal_viewport_hit_test'
+$viewportProbe = 'xui_terminal_viewport_hit_test'
+$probe = if ($ResizeSelection) { 'xui_terminal_win32_resize_selection_test' } else { $viewportProbe }
 $names = @($probe)
 if (-not $BaselineOnly) {
+    if ($ResizeSelection) { $names += $viewportProbe }
     $names += 'xui_terminal_interaction_audit_test', 'xui_terminal_test', 'xui_terminal_parser_test',
         'xui_terminal_newline_test', 'xui_terminal_theme_test', 'xui_terminal_default_font_test'
 }
@@ -32,7 +35,8 @@ $flags = @('-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-
     '-Wno-cast-function-type', '-DXGE_DLL', '-DXUI_DLL', '-DXGE_DEBUGMODE=0', '@config/includes.rsp')
 $oldTmp = $env:TMP
 $oldTemp = $env:TEMP
-$env:TMP = $env:TEMP = "$out/tmp"
+$oldTmpDir = $env:TMPDIR
+$env:TMP = $env:TEMP = $env:TMPDIR = "$out/tmp"
 Push-Location (Join-Path $PSScriptRoot '../..')
 try {
     if (-not $BaselineOnly) {
@@ -93,4 +97,6 @@ try {
     Pop-Location
     $env:TMP = $oldTmp
     $env:TEMP = $oldTemp
+    $env:TMPDIR = $oldTmpDir
 }
+exit 0

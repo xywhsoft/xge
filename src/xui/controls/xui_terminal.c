@@ -7375,6 +7375,24 @@ XUI_API int xuiTerminalGetLigaturesEnabled(xui_widget pWidget)
 	return (pData != NULL) ? pData->bLigaturesEnabled : 0;
 }
 
+static int __xuiTerminalApplyResize(xui_widget pWidget, xui_terminal_data_t* pData,
+	int iColumns, int iRows)
+{
+	int iOldColumns = pData->iColumns;
+	int iRet = __xuiTerminalResizeBuffers(pData, iColumns, iRows);
+	if ( iRet != XUI_OK ) return iRet;
+	__xuiTerminalSyncScrollModel(pWidget, pData);
+	if ( iColumns != iOldColumns && !pData->bSelectAll ) {
+		/* Reflow makes the old display coordinates unsafe to use for Copy. */
+		iRet = __xuiTerminalResetSelection(pWidget, pData);
+		if ( !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;
+	}
+	if ( __xuiTerminalNotifyResize(pWidget, pData) && __xuiTerminalWidgetAlive(pWidget) ) {
+		__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	}
+	return iRet;
+}
+
 XUI_API int xuiTerminalFit(xui_widget pWidget)
 {
 	xui_terminal_data_t* pData = __xuiTerminalGetData(pWidget);
@@ -7409,17 +7427,9 @@ XUI_API int xuiTerminalFit(xui_widget pWidget)
 		xuiInternalOperationLeave(pContext);
 		return XUI_OK;
 	}
-	iRet = __xuiTerminalResizeBuffers(pData, iColumns, iRows);
-	if ( iRet != XUI_OK ) {
-		xuiInternalOperationLeave(pContext);
-		return iRet;
-	}
-	__xuiTerminalSyncScrollModel(pWidget, pData);
-	if ( __xuiTerminalNotifyResize(pWidget, pData) && __xuiTerminalWidgetAlive(pWidget) ) {
-		__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	}
+	iRet = __xuiTerminalApplyResize(pWidget, pData, iColumns, iRows);
 	xuiInternalOperationLeave(pContext);
-	return XUI_OK;
+	return iRet;
 }
 
 XUI_API int xuiTerminalResize(xui_widget pWidget, int iColumns, int iRows)
@@ -7431,17 +7441,9 @@ XUI_API int xuiTerminalResize(xui_widget pWidget, int iColumns, int iRows)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiTerminalResizeBuffers(pData, iColumns, iRows);
-	if ( iRet != XUI_OK ) {
-		xuiInternalOperationLeave(pContext);
-		return iRet;
-	}
-	__xuiTerminalSyncScrollModel(pWidget, pData);
-	if ( __xuiTerminalNotifyResize(pWidget, pData) && __xuiTerminalWidgetAlive(pWidget) ) {
-		__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	}
+	iRet = __xuiTerminalApplyResize(pWidget, pData, iColumns, iRows);
 	xuiInternalOperationLeave(pContext);
-	return XUI_OK;
+	return iRet;
 }
 
 XUI_API int xuiTerminalGetColumns(xui_widget pWidget)
