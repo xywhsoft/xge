@@ -30,8 +30,8 @@
 | `INPUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十批输入法交接隐藏列标题捕获与提示计时) | `input_widget`, `input_widget_lifetime`, `edit_contract` (失焦先结束组合再提交), `ime_focus_handoff` (已排队预编辑、重入、队列分配失败), `text_input_large_perf`, `default_font_controls` |
 | `NUMERIC_INPUT` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十批弹层原生对象生命周期与数值通知) | `numeric_input`, `numeric_input_font_geometry`, `numeric_input_resources` (构造、格式化、编辑、重绘与捕获回滚), `numeric_input_win32_accessibility` (数值、文本、范围、步长、只读和重入), `style_basic_input`, `edit_contract`, `default_font_controls`, `run_control_boundary_audit.ps1 -Test numeric_input_repeat_stop` |
 | `TAG_INPUT` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十二批原生选择通知与编辑状态回滚) | `tag_input` (含捕获、重入销毁、模拟 IME、重绘故障和虚拟 DPI), `tag_input_win32_accessibility`, `edit_contract`, `tag_step_default_font`, `composite_controls_audit` |
-| `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十二批查找排版数值步进表格与通知) | `text_edit`, `text_edit_display`, `text_edit_lifetime`, `text_input_large_perf`, `default_font_controls`, `native_editor_font` |
-| `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十批编辑器字体与原生字形回归) | `code_edit`, `code_edit_long_line`, `code_edit_large_perf`, `style_code_edit`, `default_font_controls`, `native_editor_font` |
+| `TEXT_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十一批编辑器滚动表格原生动作窗口与通知) | `text_edit` (纵向滑块捕获与布局), `text_edit_display`, `text_edit_lifetime`, `text_input_large_perf`, `default_font_controls`, `native_editor_font` |
+| `CODE_EDIT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十一批编辑器滚动表格原生动作窗口与通知) | `code_edit` (带内边距的双轴滑块), `code_edit_long_line`, `code_edit_large_perf`, `style_code_edit`, `default_font_controls`, `native_editor_font` |
 | `TERMINAL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十批编辑器字体与原生字形回归) | `terminal`, `terminal_history_memory`, `terminal_interaction_audit`, `terminal_large_perf`, `default_font_controls`, `native_editor_font` |
 | `FIND` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `find`, `code_find_session`, `build_document_demo_find_test.py`, `default_font_controls` |
 | `DOCUMENT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第七批通知查找文档与虚拟控件) | `document`, `document_audit`, `document_context`, `document_scale` |
@@ -45,14 +45,14 @@
 | `ACCORDION` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十五批滚动命中原生边界与对话控件) | `accordion` (含热测量和分配回滚), `accordion_win32_accessibility` (含跨进程展开通知、节点身份和真实子控件裁剪), `native_accessibility`, `composite_controls_audit` |
 | `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
 | `TABS` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十三批活动页无障碍与字体故障恢复) | `tabs`, `run_tabs_win32_audit.ps1` (含滚轮路由与丢失抬起), `tabs_win32_accessibility` (含结构重入、滚入和内容遍历), `tabs_default_font`, 托管部件与字体测试 |
-| `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十批输入法交接隐藏列标题捕获与提示计时) | `window` (旧失捕、构造配额与 Chrome 暖态), `window_win32`, `window_pixel`, `native_accessibility`, `default_font_controls` |
+| `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十一批编辑器滚动表格原生动作窗口与通知) | `window` (旧失捕、构造配额、Chrome 暖态与标题栏显隐的分配失败), `window_win32`, `window_pixel`, `native_accessibility`, `default_font_controls` |
 | `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `dock_panel`, `dock_panel_pixel`, `default_font_controls` |
 | `SCROLLBAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十批原生按键来源与控件补验) | `scrollbar`, `scrollbar_win32` (含捕获映射和两轴键盘), `scroll_frame`, `scroll_pixel`, `native_accessibility` (含 `--scrollbar-drag`) |
 | `SCROLL_FRAME` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十八批独立滚动容器列表与消息框) | `scroll_frame`, `scroll_frame_win32` (双轴、Shift+滚轮、坐标、键盘和捕获), `scroll_frame_resources` (构造、双轴分配与 10,000 子控件暖态预算), `native_accessibility --scroll-frame`, `scroll_pixel`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `SCROLL_VIEW` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十六批滚动平移与输入资源边界) | `scroll_view`, `scroll_view_win32` (含焦点后待布局、滚轮、嵌套捕获和部分可见滑块), `scroll_view_resources` (构造回滚和大内容平移), `scroll_view_translation` (裁剪、像素、通知和重入), `scroll_pixel`, `focus_visibility`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十八批独立滚动容器列表与消息框) | `list_view` (含 `--keyboard-audit`、行启用状态变更时的焦点和范围选区), `list_virtual`, `list_virtual_owned`, `native_accessibility` (含 `--list-focus`), `run_list_view_audit.ps1` |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十一批选择器失败回滚与树节点提交) | `tree_view` (含展开定位、装饰区命中和拖拽回调重入), `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
-| `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十批输入法交接隐藏列标题捕获与提示计时) | `table_view` (含分数行高滚入回归), `table_view_win32` (双轴导航、表头裁剪及分数偏移), `table_view_column_visibility` (选区、提供者重入、草稿), `table_view_index`, `table_view_pixel`, `table_provider_lifetime`, `default_font_controls` |
+| `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十一批编辑器滚动表格原生动作窗口与通知) | `table_view` (含分数行高滚入回归), `table_view_win32` (双轴导航、表头裁剪及分数偏移), `table_view_column_visibility` (选区、提供者重入、草稿), `table_view_win32_accessibility` (隐藏列、禁用及可见虚拟单元格), `table_view_index`, `table_view_pixel`, `table_provider_lifetime`, `default_font_controls` |
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `table_grid`, `grid_focus`, `default_font_controls` |
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `property_grid`, `grid_focus`, `default_font_controls` |
 | `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `message_list` (含辅助标题鼠标回归), `message_list_audit`, `message_list_interaction`, `message_document`, `default_font_controls` |
@@ -70,7 +70,7 @@
 | `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十五批原生单选与桌面交互) | `file_dialog`, `run_file_dialog_session_test.ps1` (键鼠激活、覆盖确认及按键重复), `default_font_controls` |
 | `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十八批独立滚动容器列表与消息框) | `msgbox`, `msgbox_win32_keyboard` (默认按钮隐藏或禁用、Tab 与回焦), `dialog_large_tree_perf`, `default_font_controls` |
 | `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十二批提示标签轮滚面板命中与日期选择) | `msgtip` (含根尺寸滞后、空视口、独立触点和重开计时), `text_consumer_display`, `run_notification_audit.ps1` |
-| `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十批输入法交接隐藏列标题捕获与提示计时) | `toast`, `toast_bounds` (极小视口、多指针、重入、重排和覆盖后的静止指针计时), `text_consumer_display`, `default_font_controls`, `run_notification_audit.ps1` |
+| `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十一批编辑器滚动表格原生动作窗口与通知) | `toast`, `toast_bounds` (极小视口、多指针、重入、重排和覆盖后的静止指针计时), `text_consumer_display`, `default_font_controls`, `run_notification_audit.ps1`, `run_toast_win32_notification_audit.ps1` (原生播报尚未实现) |
 | `CHART` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `chart`, `chart_audit --perf` (绘图区命中、右键、缩放及预热范围查询), `chart_breadcrumb_keyboard` |
 | `FLOW_GRAPH` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `flow_graph_widget`, `flow_graph_scale` |
 | `WORKFLOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `workflow_widget`, `workflow_interaction` |
