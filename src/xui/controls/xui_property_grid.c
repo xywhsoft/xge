@@ -2752,6 +2752,7 @@ XUI_API int xuiPropertyGridBeginEdit(xui_widget pWidget, int iProperty)
 {
 	xui_property_grid_data_t* pData;
 	xui_context pContext;
+	uint64_t iGeneration;
 	int iRow;
 	int iAccepted;
 
@@ -2764,14 +2765,14 @@ XUI_API int xuiPropertyGridBeginEdit(xui_widget pWidget, int iProperty)
 	if ( iRow < 0 || pData->pTableGrid == NULL ) return 0;
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
+	iGeneration = pData->iPropertyGeneration;
 	iAccepted = xuiTableGridBeginEdit(pData->pTableGrid, iRow, 1);
 	if ( iAccepted && !xuiInternalContextDestroyPending(pContext) &&
-	     __xuiPropertyGridWidgetAlive(pWidget, pData) && xuiTableGridIsEditing(pData->pTableGrid) ) {
+	     __xuiPropertyGridWidgetAlive(pWidget, pData) && pData->iPropertyGeneration == iGeneration ) {
 		int iSelectedRow, iSelectedColumn;
-		/* TableGrid selects the editor cell without notifying PropertyGrid. */
+		/* TableGrid also selects immediate edits that leave no editor open. */
 		if ( xuiTableViewGetSelectedCell(pData->pTableView, &iSelectedRow, &iSelectedColumn) == XUI_OK &&
-		     iSelectedRow == iRow && iSelectedColumn == 1 &&
-		     __xuiPropertyGridVisibleRowProperty(pData, iRow) == iProperty ) {
+		     iSelectedColumn == 1 && __xuiPropertyGridVisibleRowProperty(pData, iSelectedRow) == iProperty ) {
 			(void)__xuiPropertyGridStoreSelection(pData, iProperty);
 		}
 	}
