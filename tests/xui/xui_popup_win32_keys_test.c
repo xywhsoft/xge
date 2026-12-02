@@ -245,10 +245,20 @@ int main(int argc, char** argv)
 	const DWORD length = module ? GetModuleFileNameA(module, dll, MAX_PATH) : 0;
 	if (length == 0 || length >= MAX_PATH) return 2;
 	printf("Loaded DLL: %s\n", dll);
+	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	if (!original) {
+		fprintf(stderr, "Cannot get the original Win32 desktop (%lu)\n", GetLastError());
+		return 2;
+	}
 	snprintf(desktop_name, sizeof(desktop_name), "XUI-Popup-Keys-%lu", GetCurrentProcessId());
 	HDESK desktop = CreateDesktopA(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
 	if (!desktop) {
 		fprintf(stderr, "Private Win32 desktop unavailable (%lu)\n", GetLastError());
+		return 2;
+	}
+	/* CreateDesktop also attaches the calling thread. Leave only the worker on it. */
+	if (!SetThreadDesktop(original)) {
+		fprintf(stderr, "Cannot restore the original Win32 desktop (%lu)\n", GetLastError());
 		return 2;
 	}
 	/* The window thread exits before the private desktop is closed. */
