@@ -1439,6 +1439,14 @@ static int __xuiTableGridBeginInputEdit(xui_widget pWidget, xui_table_grid_data_
 	return 1;
 }
 
+static int __xuiTableGridSelectEditTarget(xui_widget pTable, int iRow, int iColumn)
+{
+	if ( xuiTableViewGetSelectionMode(pTable) == XUI_TABLE_VIEW_SELECTION_ROW ) {
+		return xuiTableViewSetSelectedRow(pTable, iRow);
+	}
+	return xuiTableViewSetSelectedCell(pTable, iRow, iColumn);
+}
+
 static int __xuiTableGridEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_table_grid_data_t* pData;
@@ -1532,7 +1540,7 @@ static int __xuiTableGridEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		iRet = xuiTableViewGetItemAt(pData->pTable, fLocalX, fLocalY, &iRow, &iColumn);
 		if ( iRet == XUI_OK && iRow >= 0 && iColumn >= 0 ) {
 			if ( pEvent->iType == XUI_EVENT_POINTER_DOWN ) {
-				iRet = xuiTableViewSetSelectedCell(pData->pTable, iRow, iColumn);
+				iRet = __xuiTableGridSelectEditTarget(pData->pTable, iRow, iColumn);
 				pData = __xuiTableGridGetData(pWidget);
 				if ( iRet != XUI_OK || pData == NULL ) return XUI_EVENT_DISPATCH_STOP;
 			}
@@ -2662,11 +2670,7 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 	iType = tCell.iType;
 	sText = __xuiTableGridCellText(pWidget, pData, iRow, iColumn, &tCell, lease, sValue, (int)sizeof(sValue));
 	if ( sText == NULL || !__xuiTableGridWidgetAlive(pWidget, pData) ) return 0;
-	if ( xuiTableViewGetSelectionMode(pData->pTable) == XUI_TABLE_VIEW_SELECTION_ROW ) {
-		iRet = xuiTableViewSetSelectedRow(pData->pTable, iRow);
-	} else {
-		iRet = xuiTableViewSetSelectedCell(pData->pTable, iRow, iColumn);
-	}
+	iRet = __xuiTableGridSelectEditTarget(pData->pTable, iRow, iColumn);
 	if ( iRet != XUI_OK || !__xuiTableGridWidgetAlive(pWidget, pData) ) return 0;
 	if ( iType == XUI_TABLE_CELL_TYPE_BOOL ) {
         bool oldBool=__xuiTableGridBoolValue(sText,tCell.pValue);
