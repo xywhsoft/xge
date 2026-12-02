@@ -863,6 +863,7 @@ static int __xuiMenuBarModeEnter(xui_widget pWidget, xui_menubar_data_t* pData)
 	if ( pWidget == NULL || pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( !xuiInternalContextIsValid(pContext) ) return XUI_ERROR_INVALID_ARGUMENT;
+	xuiInternalOperationEnter(pContext);
 	pOldOwner = pContext->pMenuBarModeOwner;
 	pInheritedRestore = NULL;
 	if ( pOldOwner != NULL && pOldOwner != pWidget ) {
@@ -872,16 +873,20 @@ static int __xuiMenuBarModeEnter(xui_widget pWidget, xui_menubar_data_t* pData)
 			if ( pOldData->iOpen >= 0 || pOldData->iActive >= 0 ||
 			     pOldData->tPointerOwner.bActive ) {
 				iRet = __xuiMenuBarCloseOpen(pOldOwner, pOldData);
-				if ( iRet != XUI_OK ) return iRet;
+				if ( iRet != XUI_OK ) goto done;
 			}
 			if ( __xuiMenuBarGetData(pOldOwner) == pOldData ) {
 				iRet = __xuiMenuBarModeExit(pOldOwner, pOldData);
-				if ( iRet != XUI_OK ) return iRet;
+				if ( iRet != XUI_OK ) goto done;
 			}
 		} else {
 			pContext->pMenuBarModeOwner = NULL;
 			pContext->pMenuBarFocusRestore = NULL;
 		}
+	}
+	if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuBarGetData(pWidget) != pData ) {
+		iRet = XUI_OK;
+		goto done;
 	}
 	if ( pInheritedRestore != NULL &&
 	     (!xuiWidgetIsAttachedToContext(pInheritedRestore) ||
@@ -901,6 +906,11 @@ static int __xuiMenuBarModeEnter(xui_widget pWidget, xui_menubar_data_t* pData)
 			pContext->pMenuBarFocusRestore = NULL;
 		}
 	}
+#ifdef _WIN32
+	xuiInternalNativeAccessibilitySyncMenuMode(pContext);
+#endif
+done:
+	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
 
@@ -913,6 +923,9 @@ static void __xuiMenuBarModeAbandon(xui_widget pWidget)
 	if ( !xuiInternalContextIsValid(pContext) || pContext->pMenuBarModeOwner != pWidget ) return;
 	pContext->pMenuBarModeOwner = NULL;
 	pContext->pMenuBarFocusRestore = NULL;
+#ifdef _WIN32
+	xuiInternalNativeAccessibilitySyncMenuMode(pContext);
+#endif
 }
 
 static int __xuiMenuBarModeExit(xui_widget pWidget, xui_menubar_data_t* pData)
@@ -926,14 +939,25 @@ static int __xuiMenuBarModeExit(xui_widget pWidget, xui_menubar_data_t* pData)
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( !xuiInternalContextIsValid(pContext) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iOpen >= 0 ) return XUI_OK;
+	xuiInternalOperationEnter(pContext);
 	iFirstRet = __xuiMenuBarSetHover(pWidget, pData, -1);
-	if ( pContext->pMenuBarModeOwner != pWidget ) return iFirstRet;
+	if ( pContext->pMenuBarModeOwner != pWidget || xuiInternalContextDestroyPending(pContext) ) {
+		xuiInternalOperationLeave(pContext);
+		return iFirstRet;
+	}
 	pRestore = pContext->pMenuBarFocusRestore;
 	pContext->pMenuBarModeOwner = NULL;
 	pContext->pMenuBarFocusRestore = NULL;
-	if ( xuiGetFocusWidget(pContext) != pWidget ) return iFirstRet;
-	iRet = xuiSetFocusWidget(pContext, pRestore);
-	if ( iRet != XUI_OK && pRestore != NULL ) iRet = xuiSetFocusWidget(pContext, NULL);
+	iRet = XUI_OK;
+	if ( xuiGetFocusWidget(pContext) == pWidget ) {
+		iRet = xuiSetFocusWidget(pContext, pRestore);
+		if ( iRet != XUI_OK && pRestore != NULL && !xuiInternalContextDestroyPending(pContext) )
+			iRet = xuiSetFocusWidget(pContext, NULL);
+	}
+#ifdef _WIN32
+	xuiInternalNativeAccessibilitySyncMenuMode(pContext);
+#endif
+	xuiInternalOperationLeave(pContext);
 	return (iFirstRet != XUI_OK) ? iFirstRet : iRet;
 }
 
@@ -1698,6 +1722,10 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 			/* Pointer focus precedes POINTER_DOWN; the event still has the prior focus. */
 			pContext->pMenuBarModeOwner = pWidget;
 			pContext->pMenuBarFocusRestore = pEvent->pRelated;
+#ifdef _WIN32
+			xuiInternalNativeAccessibilitySyncMenuMode(pContext);
+			if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
+#endif
 		}
 		iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		if ( iRet != XUI_OK ) return iRet;
@@ -1929,7 +1957,7 @@ static int __xuiMenuBarAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		if ( pData->iOpen != iIndex || !xuiMenuIsOpen(pData->arrItems[iIndex].pMenu) ) {
 			return XUI_ERROR_INVALID_STATE;
 		}
-		return __xuiMenuBarCloseOpen(pWidget, pData);
+		return xuiMenuBarClose(pWidget);
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_EXPAND ) {
 		if ( pData->arrItems[iIndex].pMenu == NULL ) return XUI_ERROR_UNSUPPORTED;
@@ -2112,7 +2140,7 @@ XUI_API int xuiMenuBarCreate(xui_context pContext, xui_widget* ppWidget, const x
 	return xuiWidgetCreateTyped(pContext, pType, ppWidget, pDesc);
 }
 
-XUI_API int xuiMenuBarSetItems(xui_widget pWidget, const xui_menubar_item_t* pItems, int iCount)
+static int __xuiMenuBarSetItemsOperation(xui_widget pWidget, const xui_menubar_item_t* pItems, int iCount)
 {
 	xui_menubar_data_t* pData = __xuiMenuBarGetData(pWidget);
 	xui_menubar_item_t arrNew[XUI_MENUBAR_ITEM_CAPACITY];
@@ -2238,6 +2266,15 @@ failed_new:
 abandoned_new:
 	__xuiMenuBarFreeItems(arrNew, arrNewDisplay, iCount);
 	return XUI_OK;
+}
+
+XUI_API int xuiMenuBarSetItems(xui_widget pWidget, const xui_menubar_item_t* pItems, int iCount)
+{
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	int iRet = __xuiMenuBarSetItemsOperation(pWidget, pItems, iCount);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiMenuBarAddItem(xui_widget pWidget, const char* sText, xui_widget pMenu, int iValue)
@@ -2487,7 +2524,11 @@ XUI_API int xuiMenuBarOpenItem(xui_widget pWidget, int iIndex)
 {
 	xui_menubar_data_t* pData = __xuiMenuBarGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiMenuBarOpenItemInternal(pWidget, pData, iIndex);
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	int iRet = __xuiMenuBarOpenItemInternal(pWidget, pData, iIndex);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiMenuBarClose(xui_widget pWidget)
@@ -2496,10 +2537,13 @@ XUI_API int xuiMenuBarClose(xui_widget pWidget)
 	int iRet;
 
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
 	iRet = __xuiMenuBarCloseOpen(pWidget, pData);
-	if ( iRet == XUI_OK && __xuiMenuBarGetData(pWidget) == pData ) {
+	if ( iRet == XUI_OK && !xuiInternalContextDestroyPending(pContext) && __xuiMenuBarGetData(pWidget) == pData ) {
 		iRet = __xuiMenuBarModeExit(pWidget, pData);
 	}
+	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
 

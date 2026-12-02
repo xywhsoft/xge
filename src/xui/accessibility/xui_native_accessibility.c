@@ -107,6 +107,9 @@ struct native_bridge {
     UINT_PTR retired_event_timer;
     int retired_event_count;
     bool overlay_structure_pending;
+#if XUI_ENABLE_MENUBAR
+    bool menu_mode_reported;
+#endif
     native_bridge* next;
 };
 static native_bridge* bridges;
@@ -2172,6 +2175,33 @@ static bool cache_event_sender(native_node* node, const xui_accessible_node_t* s
     return true;
 }
 
+#if XUI_ENABLE_MENUBAR
+void xuiInternalNativeAccessibilitySyncMenuMode(xui_context context)
+{
+    if (!thread_has_bridge || !xuiInternalContextIsValid(context) || context->bDestroying ||
+        xuiInternalContextDestroyPending(context)) return;
+    const bool active = context->pMenuBarModeOwner != NULL;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
+        if (b->menu_mode_reported == active) return;
+        /* The native host outlives a dismissed or detached MenuBar. End only
+         * a mode that this bridge had reported to UI Automation. */
+        if (!active) b->menu_mode_reported = false;
+        if (!b->host || !uia_listening || !uia_listening()) return;
+        b->menu_mode_reported = active;
+        native_node* host = b->host;
+        native_addref(host);
+        xuiInternalOperationEnter(context);
+        xerror* saved = xrtTakeError();
+        (void)uia_event(&host->simple, active ? UIA_MenuModeStartEventId : UIA_MenuModeEndEventId);
+        native_release(host);
+        xuiInternalOperationLeave(context);
+        xrtClearError();
+        xrtSetErrorTake(saved);
+        return;
+    }
+}
+#endif
+
 #if XUI_ENABLE_MENU
 void xuiInternalNativeAccessibilityNotifyMenu(xui_widget widget, bool opened)
 {
@@ -2188,8 +2218,15 @@ void xuiInternalNativeAccessibilityNotifyMenu(xui_widget widget, bool opened)
         !xuiInternalContextDestroyPending(context) && (bool)xuiMenuIsOpen(widget) == opened) {
         free_event_sender(node->event_sender);
         node->event_sender = NULL;
-        if (opened) (void)uia_event(&node->simple, UIA_MenuOpenedEventId);
-        else if (cache_event_sender(node, &source)) {
+        if (opened) {
+#if XUI_ENABLE_MENUBAR
+            /* A client may have subscribed after F10 entered menu mode. */
+            xuiInternalNativeAccessibilitySyncMenuMode(context);
+#endif
+            if (node->widget == widget && node->bridge->context == context &&
+                !xuiInternalContextDestroyPending(context) && xuiMenuIsOpen(widget))
+                (void)uia_event(&node->simple, UIA_MenuOpenedEventId);
+        } else if (cache_event_sender(node, &source)) {
             /* Allow the event cache to read the closed root, but not its actions or rows. */
             node->event_sender->expires = GetTickCount64() + EVENT_SENDER_HOLD_MS;
             (void)uia_event(&node->simple, UIA_MenuClosedEventId);

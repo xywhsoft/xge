@@ -33,6 +33,9 @@ void xuiInternalNativeAccessibilityPrepareTransientInvoke(xui_widget, uint64_t n
 #if XUI_ENABLE_MENU
 void xuiInternalNativeAccessibilityNotifyMenu(xui_widget, bool opened);
 #endif
+#if XUI_ENABLE_MENUBAR
+void xuiInternalNativeAccessibilitySyncMenuMode(xui_context);
+#endif
 static inline bool xuiInternalScrollModelSameAccessibleMetrics(
     const xui_scroll_model_t* a, const xui_scroll_model_t* b)
 {

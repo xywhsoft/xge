@@ -1594,6 +1594,9 @@ void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget, in
 {
 	int iRet;
 	int i;
+#if defined(_WIN32) && XUI_ENABLE_MENUBAR
+	bool bMenuModeCleared = false;
+#endif
 
 	if ( !__xuiContextValid(pContext) || (pWidget == NULL) ) {
 		return;
@@ -1633,6 +1636,9 @@ void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget, in
 	if ( __xuiContextWidgetContains(pWidget, pContext->pMenuBarModeOwner) ) {
 		pContext->pMenuBarModeOwner = NULL;
 		pContext->pMenuBarFocusRestore = NULL;
+#if defined(_WIN32) && XUI_ENABLE_MENUBAR
+		bMenuModeCleared = true;
+#endif
 	}
 	if ( __xuiContextWidgetContains(pWidget, pContext->pPointerCaptureWidget) ) {
 		pContext->pPointerCaptureWidget = NULL;
@@ -1685,6 +1691,9 @@ void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget, in
 		}
 	}
 	if ( pWidget->iMagic == XUI_WIDGET_MAGIC ) pWidget->bInteractionCancelling = 0;
+#if defined(_WIN32) && XUI_ENABLE_MENUBAR
+	if ( bMenuModeCleared ) xuiInternalNativeAccessibilitySyncMenuMode(pContext);
+#endif
 }
 
 static xui_rect_i_t __xuiContextFullRect(xui_context pContext)
