@@ -1,0 +1,445 @@
+/* Follow the real XGE HWND input pump and UI Automation provider. */
+#define COBJMACROS
+#define INITGUID
+#include <windows.h>
+#include <oleauto.h>
+#include <uiautomation.h>
+#include "xge.h"
+#include "xui_test_proxy.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "Toast Win32 line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
+#define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Toast Win32 line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(2); } } while (0)
+enum { WIDTH = 640, HEIGHT = 380, DELIVERY_MS = 700 };
+enum phase { POSITIVE = 1, SHOW, QUEUE, COUNTDOWN, KEYBOARD, PROMOTE, ACTION };
+
+#define FIRST_TITLE "Toast audit first"
+#define FIRST_BODY "First notification body"
+#define NEXT_TITLE "Toast audit second"
+#define NEXT_BODY "Second notification body \xe2\x9c\x93"
+#define WIDE_(s) L##s
+#define WIDE(s) WIDE_(s)
+static const wchar_t control_name[] = L"Toast event control changed";
+
+typedef struct events {
+	IUIAutomationNotificationEventHandler notification;
+	IUIAutomationEventHandler live;
+	IUIAutomationPropertyChangedEventHandler property;
+	LONG refs, notifications, live_changes, first, second, positive;
+} events;
+
+typedef struct probe {
+	HWND hwnd;
+	HANDLE worker, ready;
+	DWORD started;
+	LONG command, done;
+	xui_test_proxy_state_t proxy;
+	xui_context context;
+	xui_toast toast;
+	xui_widget root, before, after;
+	xui_rect_t visible;
+	int first_id, next_id, cancelled_id, clicks, clicked_id, closes, closed_id, reason;
+	int button_clicks, escape_keys, require_announcements, result;
+} probe;
+
+static LONG read_count(LONG* value) { return InterlockedCompareExchange(value, 0, 0); }
+
+#define SINK(prefix, type, member) \
+static ULONG STDMETHODCALLTYPE prefix##_add(type* self) \
+{ return (ULONG)InterlockedIncrement(&CONTAINING_RECORD(self, events, member)->refs); } \
+static ULONG STDMETHODCALLTYPE prefix##_release(type* self) \
+{ return (ULONG)InterlockedDecrement(&CONTAINING_RECORD(self, events, member)->refs); } \
+static HRESULT STDMETHODCALLTYPE prefix##_query(type* self, REFIID iid, void** out) \
+{ \
+	events* sink = CONTAINING_RECORD(self, events, member); \
+	if (!out) return E_POINTER; \
+	*out = NULL; \
+	if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IUIAutomationNotificationEventHandler)) \
+		*out = &sink->notification; \
+	else if (IsEqualIID(iid, &IID_IUIAutomationEventHandler)) *out = &sink->live; \
+	else if (IsEqualIID(iid, &IID_IUIAutomationPropertyChangedEventHandler)) *out = &sink->property; \
+	else return E_NOINTERFACE; \
+	prefix##_add(self); \
+	return S_OK; \
+}
+SINK(notification, IUIAutomationNotificationEventHandler, notification)
+SINK(live, IUIAutomationEventHandler, live)
+SINK(property, IUIAutomationPropertyChangedEventHandler, property)
+#undef SINK
+
+static void record_text(events* sink, const wchar_t* name, const wchar_t* help)
+{
+	if (!name) return;
+	if (wcsstr(name, WIDE(FIRST_TITLE)) && (wcsstr(name, WIDE(FIRST_BODY)) || (help && wcsstr(help, WIDE(FIRST_BODY)))))
+		InterlockedIncrement(&sink->first);
+	if (wcsstr(name, WIDE(NEXT_TITLE)) && (wcsstr(name, L"Second notification body \x2713") || (help && wcsstr(help, L"Second notification body \x2713"))))
+		InterlockedIncrement(&sink->second);
+}
+
+static HRESULT STDMETHODCALLTYPE on_notification(IUIAutomationNotificationEventHandler* self,
+	IUIAutomationElement* sender, enum NotificationKind kind, enum NotificationProcessing processing,
+	BSTR text, BSTR activity)
+{
+	(void)sender; (void)kind; (void)processing; (void)activity;
+	events* sink = CONTAINING_RECORD(self, events, notification);
+	record_text(sink, text, NULL);
+	InterlockedIncrement(&sink->notifications);
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_live(IUIAutomationEventHandler* self, IUIAutomationElement* sender, EVENTID id)
+{
+	events* sink = CONTAINING_RECORD(self, events, live);
+	if (id == UIA_LiveRegionChangedEventId) {
+		BSTR name = NULL, help = NULL;
+		(void)IUIAutomationElement_get_CurrentName(sender, &name);
+		(void)IUIAutomationElement_get_CurrentHelpText(sender, &help);
+		record_text(sink, name, help);
+		SysFreeString(name);
+		SysFreeString(help);
+		InterlockedIncrement(&sink->live_changes);
+	}
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_property(IUIAutomationPropertyChangedEventHandler* self,
+	IUIAutomationElement* sender, PROPERTYID id, VARIANT value)
+{
+	(void)sender;
+	events* sink = CONTAINING_RECORD(self, events, property);
+	if (id == UIA_NamePropertyId && value.vt == VT_BSTR && value.bstrVal && !wcscmp(value.bstrVal, control_name))
+		InterlockedIncrement(&sink->positive);
+	return S_OK;
+}
+
+static IUIAutomationNotificationEventHandlerVtbl notification_vtbl = {notification_query, notification_add, notification_release, on_notification};
+static IUIAutomationEventHandlerVtbl live_vtbl = {live_query, live_add, live_release, on_live};
+static IUIAutomationPropertyChangedEventHandlerVtbl property_vtbl = {property_query, property_add, property_release, on_property};
+/* UIA may still hold a handler reference after removal. Keep this sink for the process lifetime. */
+static events sink = {{&notification_vtbl}, {&live_vtbl}, {&property_vtbl}, 1, 0, 0, 0, 0, 0};
+
+static void request(probe* p, enum phase step)
+{
+	CHECK(InterlockedExchange(&p->command, step) == 0);
+	CHECK(WaitForSingleObject(p->ready, 10000) == WAIT_OBJECT_0);
+}
+
+static IUIAutomationElement* named(IUIAutomation* client, IUIAutomationElement* host, const wchar_t* name)
+{
+	VARIANT value = {.vt = VT_BSTR, .bstrVal = SysAllocString(name)};
+	IUIAutomationCondition* cond = NULL;
+	IUIAutomationElement* element = NULL;
+	CHECK(value.bstrVal);
+	HR(IUIAutomation_CreatePropertyCondition(client, UIA_NamePropertyId, value, &cond));
+	VariantClear(&value);
+	HR(IUIAutomationElement_FindFirst(host, TreeScope_Descendants, cond, &element));
+	IUIAutomationCondition_Release(cond);
+	CHECK(element);
+	return element;
+}
+
+static void inspect_toast(probe* p, IUIAutomation* client, IUIAutomationElement* host, const char* phase)
+{
+	IUIAutomationCondition* cond = NULL;
+	IUIAutomationElementArray* all = NULL;
+	IUIAutomationTreeWalker* walker = NULL;
+	POINT origin = {0};
+	int count, matches = 0;
+	CHECK(ClientToScreen(p->hwnd, &origin));
+	RECT expected = {origin.x + p->visible.fX, origin.y + p->visible.fY,
+		origin.x + p->visible.fX + p->visible.fW, origin.y + p->visible.fY + p->visible.fH};
+	HR(IUIAutomation_get_RawViewCondition(client, &cond));
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	HR(IUIAutomationElement_FindAll(host, TreeScope_Descendants, cond, &all));
+	HR(IUIAutomationElementArray_get_Length(all, &count));
+	for (int i = 0; i < count; ++i) {
+		IUIAutomationElement* item = NULL;
+		RECT rect;
+		HR(IUIAutomationElementArray_GetElement(all, i, &item));
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(item, &rect));
+		if (EqualRect(&rect, &expected)) {
+			BSTR name = NULL, help = NULL;
+			CONTROLTYPEID type;
+			BOOL focusable, offscreen;
+			VARIANT setting;
+			IUnknown* invoke = NULL;
+			IUIAutomationElement* child = NULL;
+			HR(IUIAutomationElement_get_CurrentName(item, &name));
+			HR(IUIAutomationElement_get_CurrentHelpText(item, &help));
+			HR(IUIAutomationElement_get_CurrentControlType(item, &type));
+			HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(item, &focusable));
+			HR(IUIAutomationElement_get_CurrentIsOffscreen(item, &offscreen));
+			HR(IUIAutomationElement_GetCurrentPropertyValue(item, UIA_LiveSettingPropertyId, &setting));
+			HR(IUIAutomationElement_GetCurrentPattern(item, UIA_InvokePatternId, &invoke));
+			HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, item, &child));
+			printf("%s UIA: size=%ldx%ld type=%d name-units=%u help-units=%u focusable=%d offscreen=%d invoke=%d has-child=%d live=%ld\n",
+				phase, rect.right - rect.left, rect.bottom - rect.top, type,
+				SysStringLen(name), SysStringLen(help), focusable, offscreen, invoke != NULL, child != NULL,
+				setting.vt == VT_I4 ? setting.lVal : -1L);
+			if (child) IUIAutomationElement_Release(child);
+			if (invoke) IUnknown_Release(invoke);
+			VariantClear(&setting);
+			SysFreeString(name);
+			SysFreeString(help);
+			++matches;
+		}
+		IUIAutomationElement_Release(item);
+	}
+	printf("%s UIA: matching raw nodes=%d\n", phase, matches);
+	IUIAutomationElementArray_Release(all);
+	IUIAutomationTreeWalker_Release(walker);
+	IUIAutomationCondition_Release(cond);
+}
+
+static int delivery(const char* phase, int first, int second)
+{
+	static LONG prior[4];
+	Sleep(DELIVERY_MS); /* Native UIA callbacks are asynchronous across apartments. */
+	LONG now[] = {read_count(&sink.notifications), read_count(&sink.live_changes), read_count(&sink.first), read_count(&sink.second)};
+	LONG n = now[0] - prior[0], l = now[1] - prior[1], a = now[2] - prior[2], b = now[3] - prior[3];
+	memcpy(prior, now, sizeof(prior));
+	printf("%s events: notification=%ld live=%ld first-payload=%ld second-payload=%ld (expected %d announcement%s)\n",
+		phase, n, l, a, b, first + second, first + second == 1 ? "" : "s");
+	return n + l == first + second && a == first && b == second;
+}
+
+static DWORD WINAPI client_thread(void* user)
+{
+	probe* p = user;
+	IUIAutomation* client = NULL;
+	IUIAutomation5* client5 = NULL;
+	IUIAutomationElement *host = NULL, *control = NULL, *destination = NULL;
+	CONTROLTYPEID role;
+	PROPERTYID prop = UIA_NamePropertyId;
+	BOOL focused;
+	int delivered;
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation8, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	HR(IUIAutomation_QueryInterface(client, &IID_IUIAutomation5, (void**)&client5));
+	HR(IUIAutomation_ElementFromHandle(client, p->hwnd, &host));
+	control = named(client, host, L"Toast event control");
+	destination = named(client, host, L"Tab destination");
+	HR(IUIAutomationElement_get_CurrentControlType(control, &role));
+	CHECK(role == UIA_ButtonControlTypeId);
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, control, TreeScope_Element, NULL, &sink.property, &prop, 1));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_LiveRegionChangedEventId, host, TreeScope_Subtree, NULL, &sink.live));
+	HR(IUIAutomation5_AddNotificationEventHandler(client5, host, TreeScope_Subtree, NULL, &sink.notification));
+	request(p, POSITIVE);
+	DWORD started = GetTickCount();
+	while (read_count(&sink.positive) == 0 && GetTickCount() - started < 5000) Sleep(10);
+	CHECK(read_count(&sink.positive) > 0);
+	puts("Native UIA: observed XUI button Name change; all event subscriptions registered");
+
+	request(p, SHOW);
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(control, &focused));
+	CHECK(focused);
+	inspect_toast(p, client, host, "first visible");
+	delivered = delivery("first visible", 1, 0);
+	request(p, QUEUE);
+	delivered &= delivery("queued and cancelled before display", 0, 0);
+	request(p, COUNTDOWN);
+	delivered &= delivery("16 countdown ticks", 0, 0);
+	request(p, KEYBOARD);
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(destination, &focused));
+	CHECK(focused);
+	delivered &= delivery("native keyboard", 0, 0);
+	request(p, PROMOTE);
+	inspect_toast(p, client, host, "promoted");
+	delivered &= delivery("promoted after pointer Close", 0, 1);
+	request(p, ACTION);
+	inspect_toast(p, client, host, "after dismissal");
+	delivered &= delivery("pointer body action and dismissal", 0, 0);
+
+	HR(IUIAutomation_RemoveAllEventHandlers(client));
+	IUIAutomationElement_Release(destination);
+	IUIAutomationElement_Release(control);
+	IUIAutomationElement_Release(host);
+	IUIAutomation5_Release(client5);
+	IUIAutomation_Release(client);
+	CoUninitialize();
+	puts(delivered ? "Toast announcement contract met" : "Toast announcement contract NOT met");
+	p->result = p->require_announcements && !delivered;
+	InterlockedExchange(&p->done, 1);
+	return 0;
+}
+
+static void toast_action(xui_toast toast, int id, void* user)
+{
+	(void)toast;
+	probe* p = user;
+	p->clicks++;
+	p->clicked_id = id;
+}
+
+static void toast_close(xui_toast toast, int id, int reason, void* user)
+{
+	(void)toast;
+	probe* p = user;
+	p->closes++;
+	p->closed_id = id;
+	p->reason = reason;
+}
+
+static void button_click(xui_widget widget, void* user)
+{
+	probe* p = user;
+	CHECK(widget == p->after);
+	p->button_clicks++;
+}
+
+static int root_key(xui_widget widget, const xui_event_t* event, void* user)
+{
+	(void)widget;
+	probe* p = user;
+	if (event->iKey == XUI_KEY_ESCAPE && event->iPhase == XUI_EVENT_PHASE_BUBBLE) p->escape_keys++;
+	return XUI_OK;
+}
+
+static void setup(probe* p)
+{
+	xui_toast_metrics_t metrics = {0};
+	p->hwnd = (HWND)xgePlatformNativeHandle();
+	CHECK(p->hwnd && IsWindow(p->hwnd));
+	ShowWindow(p->hwnd, SW_SHOWNOACTIVATE);
+	CHECK(IsWindowVisible(p->hwnd));
+	xuiTestProxyInit(&p->proxy);
+	CHECK(xuiCreate(&p->context) == XUI_OK && xuiSetProxy(p->context, &p->proxy.tProxy) == XUI_OK &&
+		xuiSetViewportSize(p->context, WIDTH, HEIGHT) == XUI_OK && xuiWidgetCreate(p->context, &p->root) == XUI_OK &&
+		xuiSetRootWidget(p->context, p->root) == XUI_OK && xuiWidgetSetLayoutType(p->root, XUI_LAYOUT_MANUAL) == XUI_OK);
+	CHECK(xuiButtonCreate(p->context, &p->before, NULL) == XUI_OK && xuiWidgetAddChild(p->root, p->before) == XUI_OK &&
+		xuiWidgetSetRect(p->before, (xui_rect_t){16, 16, 130, 30}) == XUI_OK &&
+		xuiWidgetSetAccessibleName(p->before, "Toast event control") == XUI_OK);
+	CHECK(xuiToastCreate(p->context, &p->toast, NULL) == XUI_OK &&
+		xuiToastGetMetrics(p->toast, &metrics) == XUI_OK);
+	metrics.iMaxVisible = 1;
+	CHECK(xuiToastSetMetrics(p->toast, &metrics) == XUI_OK && xuiToastSetClose(p->toast, toast_close, p) == XUI_OK);
+	CHECK(xuiButtonCreate(p->context, &p->after, NULL) == XUI_OK && xuiWidgetAddChild(p->root, p->after) == XUI_OK &&
+		xuiWidgetSetRect(p->after, (xui_rect_t){16, 66, 130, 30}) == XUI_OK &&
+		xuiWidgetSetAccessibleName(p->after, "Tab destination") == XUI_OK && xuiButtonSetClick(p->after, button_click, p) == XUI_OK &&
+		xuiWidgetSetEventHandler(p->root, XUI_EVENT_KEY_DOWN, root_key, p) == XUI_OK);
+	CHECK(xuiLayout(p->context) == XUI_OK && xuiSetFocusWidget(p->context, p->before) == XUI_OK);
+}
+
+static void pump(probe* p)
+{
+	CHECK(xuiProxyXgePumpInput(p->context) == XUI_OK && xuiDispatchPendingEvents(p->context) == XUI_OK);
+}
+
+static void key(probe* p, UINT vk, unsigned scan)
+{
+	SendMessageW(p->hwnd, WM_KEYDOWN, vk, (LPARAM)((scan << 16) | 1u));
+	SendMessageW(p->hwnd, WM_KEYUP, vk, (LPARAM)((scan << 16) | 0xc0000001u));
+	pump(p);
+}
+
+static void click(probe* p, xui_rect_t rect)
+{
+	CHECK(rect.fW > 0 && rect.fH > 0);
+	LPARAM at = MAKELPARAM(rect.fX + rect.fW / 2, rect.fY + rect.fH / 2);
+	SendMessageW(p->hwnd, WM_MOUSEMOVE, 0, at);
+	SendMessageW(p->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at);
+	SendMessageW(p->hwnd, WM_LBUTTONUP, 0, at);
+	pump(p);
+	CHECK(xuiUpdate(p->context, 0) == XUI_OK);
+}
+
+static void visible(probe* p)
+{
+	CHECK(xuiLayout(p->context) == XUI_OK);
+	p->visible = xuiToastGetItemRect(p->toast, 0);
+	CHECK(xuiWidgetGetVisible(xuiToastGetItemWidget(p->toast, 0)) && p->visible.fW > 0 && p->visible.fH > 0);
+}
+
+static int frame(void* user)
+{
+	probe* p = user;
+	CHECK(GetTickCount() - p->started < 25000);
+	if (!p->context) setup(p);
+	pump(p);
+	LONG command = InterlockedExchange(&p->command, 0);
+	switch (command) {
+	case POSITIVE:
+		CHECK(xuiWidgetSetAccessibleName(p->before, "Toast event control changed") == XUI_OK);
+		break;
+	case SHOW:
+		p->first_id = xuiToastShow(p->toast, XUI_TOAST_TYPE_INFO, FIRST_TITLE, FIRST_BODY, 8, toast_action, p);
+		CHECK(p->first_id > 0 && xuiToastGetActiveCount(p->toast) == 1);
+		visible(p);
+		CHECK(xuiGetFocusWidget(p->context) == p->before);
+		puts("Showing Toast preserves existing keyboard focus");
+		break;
+	case QUEUE:
+		p->next_id = xuiToastShow(p->toast, XUI_TOAST_TYPE_SUCCESS, NEXT_TITLE, NEXT_BODY, 0, toast_action, p);
+		p->cancelled_id = xuiToastShow(p->toast, XUI_TOAST_TYPE_WARNING, "Never visible", "Cancelled while queued", 0, NULL, NULL);
+		CHECK(p->next_id > 0 && p->cancelled_id > 0 && xuiToastGetPendingCount(p->toast) == 2);
+		CHECK(xuiToastClose(p->toast, p->cancelled_id) == XUI_OK && xuiToastGetPendingCount(p->toast) == 1 &&
+			p->closes == 1 && p->closed_id == p->cancelled_id && p->reason == XUI_TOAST_CLOSE_API);
+		break;
+	case COUNTDOWN:
+		SendMessageW(p->hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(0, 0));
+		pump(p);
+		for (int i = 0; i < 16; ++i) CHECK(xuiUpdate(p->context, 0.1f) == XUI_OK);
+		CHECK(xuiToastGetActiveCount(p->toast) == 1 && xuiToastGetPendingCount(p->toast) == 1 && p->closes == 1);
+		break;
+	case KEYBOARD: {
+		CHECK(xuiGetFocusWidget(p->context) == p->before);
+		key(p, VK_TAB, 0x0f);
+		xui_widget landed = xuiGetFocusWidget(p->context);
+		CHECK(landed == p->after || landed == xuiToastGetItemWidget(p->toast, 0));
+		printf("Native Tab: landed on %s\n", landed == p->after ? "next XUI button, skipping Toast" : "Toast");
+		/* Verify the native key route independently of any future Toast focus policy. */
+		CHECK(xuiSetFocusWidget(p->context, p->after) == XUI_OK);
+		key(p, VK_RETURN, 0x1c);
+		int enter_clicks = p->button_clicks;
+		key(p, VK_SPACE, 0x39);
+		int space_clicks = p->button_clicks - enter_clicks;
+		key(p, VK_ESCAPE, 0x01);
+		CHECK(enter_clicks == 1 && space_clicks == 1 && p->escape_keys == 1);
+		printf("Native Enter/Space/Escape: control-enter=%d control-space=%d escape-bubbles=%d toast-clicks=%d toast-closes=%d\n",
+			enter_clicks, space_clicks, p->escape_keys, p->clicks, p->closes - 1);
+		break;
+	}
+	case PROMOTE:
+		click(p, xuiToastGetCloseRect(p->toast, 0));
+		CHECK(p->closes == 2 && p->closed_id == p->first_id && p->reason == XUI_TOAST_CLOSE_BUTTON && p->clicks == 0);
+		CHECK(xuiToastGetActiveCount(p->toast) == 1 && xuiToastGetPendingCount(p->toast) == 0);
+		visible(p);
+		break;
+	case ACTION:
+		click(p, (xui_rect_t){p->visible.fX + 4, p->visible.fY + 4, 4, 4});
+		CHECK(p->clicks == 1 && p->clicked_id == p->next_id && p->closes == 3 &&
+			p->closed_id == p->next_id && p->reason == XUI_TOAST_CLOSE_CLICK && xuiToastGetActiveCount(p->toast) == 0);
+		puts("Native pointer: Close promoted the queued toast; body click invoked its action and dismissed it");
+		break;
+	}
+	if (command) { fflush(stdout); CHECK(SetEvent(p->ready)); }
+	if (!p->worker) {
+		p->worker = CreateThread(NULL, 0, client_thread, p, 0, NULL);
+		CHECK(p->worker);
+	}
+	if (read_count(&p->done)) xgeQuit();
+	Sleep(1);
+	return XGE_OK;
+}
+
+int main(int argc, char** argv)
+{
+	probe p = {0};
+	xge_desc_t desc = {.iWidth = WIDTH, .iHeight = HEIGHT, .sTitle = "Toast Win32 notification audit",
+		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
+	CHECK(argc == 1 || (argc == 2 && !strcmp(argv[1], "--require-announcements")));
+	p.require_announcements = argc == 2;
+	CHECK(p.ready = CreateEventW(NULL, FALSE, FALSE, NULL));
+	p.started = GetTickCount();
+	CHECK(xgeInit(&desc) == XGE_OK && xgeRun(frame, &p) == XGE_OK);
+	CHECK(p.worker && WaitForSingleObject(p.worker, 10000) == WAIT_OBJECT_0);
+	CloseHandle(p.worker);
+	CloseHandle(p.ready);
+	xuiToastDestroy(p.toast);
+	xuiDestroy(p.context);
+	xgeUnit();
+	return p.result;
+}
