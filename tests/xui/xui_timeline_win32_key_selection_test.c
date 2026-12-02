@@ -5,16 +5,27 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
+#include <string.h>
 
 enum { WIDTH = 600, HEIGHT = 340, LAST = XUI_TIMELINE_SELECTION_CAPACITY - 1 };
 
 #define OK(expr) ((expr) == XUI_OK)
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "Timeline selection setup:%d: %s\n", __LINE__, #expr); goto cleanup; } } while (0)
-#define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "Timeline selection:%d: %s\n", __LINE__, #expr); ++failures; } } while (0)
+#define CHECK(expr) do { ++checks; if (!(expr)) { fprintf(stderr, "Timeline selection:%d: %s\n", __LINE__, #expr); ++failures; } } while (0)
 
 static void on_selection(xui_widget widget, void* user)
 {
 	(void)widget;
+	++*(int*)user;
+}
+
+static void on_click(xui_widget widget, int layer, int frame, int button, int modifiers, void* user)
+{
+	(void)widget;
+	(void)layer;
+	(void)frame;
+	(void)button;
+	(void)modifiers;
 	++*(int*)user;
 }
 
@@ -38,15 +49,141 @@ static int shift_key(HWND window, xui_context context, UINT key, unsigned scan, 
 	return SetKeyboardState(saved) && pump(context);
 }
 
+static int mouse(HWND window, xui_context context, UINT message, WPARAM buttons, LPARAM point)
+{
+	BYTE saved[256], state[256] = {0};
+	if (!GetKeyboardState(saved)) return 0;
+	if (buttons & MK_SHIFT) state[VK_SHIFT] = 0x80;
+	if (!SetKeyboardState(state)) return 0;
+	SendMessageW(window, message, buttons, point);
+	int result = pump(context);
+	return SetKeyboardState(saved) && result;
+}
+
+static int click(HWND window, xui_context context, WPARAM modifiers, LPARAM point)
+{
+	return mouse(window, context, WM_LBUTTONDOWN, MK_LBUTTON | modifiers, point) &&
+		mouse(window, context, WM_LBUTTONUP, modifiers, point);
+}
+
 static int click_first_cell(HWND window, xui_context context, xui_widget timeline)
 {
 	const LPARAM point = MAKELPARAM(20 + 100 + 5, 20 + 24 + 10);
-	SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, point);
-	if (!pump(context)) return 0;
-	SendMessageW(window, WM_LBUTTONUP, 0, point);
-	return pump(context) && xuiGetFocusWidget(context) == timeline &&
+	return click(window, context, 0, point) && xuiGetFocusWidget(context) == timeline &&
 		xuiTimeLineViewGetCurrentFrame(timeline) == 0 && xuiTimeLineViewGetSelectionCount(timeline) == 1 &&
 		xuiTimeLineViewIsFrameSelected(timeline, 0, 0);
+}
+
+static LPARAM cell_point(xui_widget timeline, int frame)
+{
+	for (int x = 100; x < 320; ++x) {
+		xui_timeline_hit_t hit;
+		if (OK(xuiTimeLineViewHitTest(timeline, (float)x, 34, &hit)) &&
+			hit.iLayer == 0 && hit.iFrame == frame) return MAKELPARAM(x + 20, 54);
+	}
+	return 0;
+}
+
+static void destroy_on_selection(xui_widget widget, void* user)
+{
+	++*(int*)user;
+	xuiWidgetDestroy(widget);
+}
+
+static int accessible_focus(xui_context context, xui_widget timeline)
+{
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	int checks = 0, failures = 0;
+	const int selected = xuiTimeLineViewGetSelectionCount(timeline);
+	const int before = xuiTimeLineViewGetSelectionChangeCount(timeline);
+	if (!OK(xuiSetFocusWidget(context, NULL)) ||
+		!OK(xuiWidgetSetAccessibleName(timeline, "Audit Timeline")) ||
+		!OK(xuiWidgetGetAccessibleNode(timeline, 0, &node))) return 2;
+	CHECK(node.sName && strcmp(node.sName, "Audit Timeline") == 0 &&
+		(node.iState & XUI_ACCESSIBLE_STATE_FOCUSABLE) && !(node.iState & XUI_ACCESSIBLE_STATE_FOCUSED));
+	printf("XUI accessibility boundary: widget-local nodes=%d, root role=%d, actions=%#x, rows=%d, columns=%d\n",
+		xuiWidgetGetAccessibleNodeCount(timeline), node.iRole, (unsigned)node.iActions, node.iRowCount, node.iColumnCount);
+	CHECK(OK(xuiWidgetPerformAccessibleAction(timeline, node.iId, XUI_ACCESSIBLE_ACTION_FOCUS, NULL)) &&
+		xuiGetFocusWidget(context) == timeline && OK(xuiWidgetGetAccessibleNode(timeline, 0, &node)) &&
+		(node.iState & XUI_ACCESSIBLE_STATE_FOCUSED));
+	CHECK(xuiTimeLineViewGetSelectionCount(timeline) == selected &&
+		xuiTimeLineViewGetSelectionChangeCount(timeline) == before);
+	printf("XUI accessible focus: %d/%d assertions passed\n", checks - failures, checks);
+	return failures ? 1 : 0;
+}
+
+static int pointer_selection(HWND window, xui_context context, xui_widget timeline, int* callback_calls)
+{
+	int checks = 0, failures = 0, status = 2;
+	int before, clicks = 0;
+	int destroyed = 0;
+	LPARAM first, last, penultimate;
+	REQUIRE(OK(xuiTimeLineViewSetOffset(timeline, 0, 0)) && click_first_cell(window, context, timeline));
+	first = cell_point(timeline, 0);
+	REQUIRE(first && OK(xuiTimeLineViewSetFrameClick(timeline, on_click, NULL, &clicks)));
+	*callback_calls = 0;
+	before = xuiTimeLineViewGetSelectionChangeCount(timeline);
+	for (int i = 0; i < 4; ++i) REQUIRE(click(window, context, 0, first));
+	printf("Repeated plain clicks (4): callbacks=%d, change-count delta=%d\n", *callback_calls,
+		xuiTimeLineViewGetSelectionChangeCount(timeline) - before);
+	CHECK(*callback_calls == 0 && xuiTimeLineViewGetSelectionChangeCount(timeline) == before);
+	CHECK(clicks == 4 &&
+		xuiTimeLineViewGetSelectionCount(timeline) == 1 && xuiTimeLineViewIsFrameSelected(timeline, 0, 0));
+
+	REQUIRE(shift_key(window, context, VK_END, 0x14f, 0));
+	last = cell_point(timeline, LAST);
+	penultimate = cell_point(timeline, LAST - 1);
+	REQUIRE(last && penultimate && xuiTimeLineViewGetSelectionCount(timeline) == LAST + 1);
+	*callback_calls = 0;
+	before = xuiTimeLineViewGetSelectionChangeCount(timeline);
+	clicks = 0;
+	for (int i = 0; i < 4; ++i) REQUIRE(click(window, context, MK_SHIFT, last));
+	printf("Repeated Shift+clicks (4): cells=%d, callbacks=%d, change-count delta=%d\n",
+		xuiTimeLineViewGetSelectionCount(timeline), *callback_calls,
+		xuiTimeLineViewGetSelectionChangeCount(timeline) - before);
+	CHECK(*callback_calls == 0 && xuiTimeLineViewGetSelectionChangeCount(timeline) == before);
+	CHECK(clicks == 4 &&
+		xuiTimeLineViewGetSelectionCount(timeline) == LAST + 1 && xuiTimeLineViewIsFrameSelected(timeline, 0, LAST));
+
+	REQUIRE(OK(xuiTimeLineViewSelectFrame(timeline, 0, LAST, 0)) &&
+		OK(xuiTimeLineViewSelectFrame(timeline, 1, LAST, 1)));
+	*callback_calls = 0;
+	REQUIRE(click(window, context, MK_SHIFT, last));
+	CHECK(*callback_calls == 1 && xuiTimeLineViewGetSelectionCount(timeline) == LAST + 1 &&
+		xuiTimeLineViewIsFrameSelected(timeline, 0, LAST) && !xuiTimeLineViewIsFrameSelected(timeline, 1, LAST));
+
+	*callback_calls = 0;
+	REQUIRE(mouse(window, context, WM_LBUTTONDOWN, MK_LBUTTON | MK_SHIFT, last));
+	CHECK(GetCapture() == window && xuiGetPointerCapture(context) == timeline);
+	/* The final coordinate comes only from WM_LBUTTONUP. */
+	REQUIRE(mouse(window, context, WM_LBUTTONUP, MK_SHIFT, penultimate));
+	printf("Release-only Shift drag: cells=%d, callbacks=%d\n",
+		xuiTimeLineViewGetSelectionCount(timeline), *callback_calls);
+	CHECK(*callback_calls == 1 && xuiTimeLineViewGetSelectionCount(timeline) == LAST &&
+		xuiTimeLineViewIsFrameSelected(timeline, 0, LAST - 1) && !xuiTimeLineViewIsFrameSelected(timeline, 0, LAST));
+	CHECK(GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
+
+	REQUIRE(mouse(window, context, WM_LBUTTONDOWN, MK_LBUTTON | MK_SHIFT, last));
+	REQUIRE(GetCapture() == window && xuiGetPointerCapture(context) == timeline);
+	*callback_calls = 0;
+	REQUIRE(ReleaseCapture() && pump(context));
+	REQUIRE(mouse(window, context, WM_LBUTTONUP, MK_SHIFT, penultimate));
+	CHECK(GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
+	CHECK(*callback_calls == 0 && xuiTimeLineViewGetSelectionCount(timeline) == LAST + 1 &&
+		xuiTimeLineViewIsFrameSelected(timeline, 0, LAST));
+
+	REQUIRE(OK(xuiTimeLineViewSetSelectionChange(timeline, destroy_on_selection, &destroyed)));
+	REQUIRE(mouse(window, context, WM_LBUTTONDOWN, MK_LBUTTON | MK_SHIFT, penultimate));
+	/* Win32 owns its button capture until button-up, even when the widget is destroyed. */
+	CHECK(destroyed == 1 && xuiWidgetGetChildCount(xuiGetRootWidget(context)) == 0 &&
+		xuiGetPointerCapture(context) == NULL);
+	REQUIRE(mouse(window, context, WM_LBUTTONUP, MK_SHIFT, last));
+	CHECK(GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
+	printf("Win32 pointer selection: %d/%d assertions passed\n", checks - failures, checks);
+	status = failures ? 1 : 0;
+cleanup:
+	if (GetCapture() == window) (void)ReleaseCapture();
+	return status;
 }
 
 static int run(HWND window)
@@ -56,7 +193,7 @@ static int run(HWND window)
 	xui_test_proxy_state_t proxy;
 	xui_context context = NULL;
 	xui_widget root, timeline;
-	int calls = 0, failures = 0, status = 2, before;
+	int calls = 0, checks = 0, failures = 0, status = 2, before, access_status;
 	float scroll;
 
 	xuiTestProxyInit(&proxy);
@@ -93,7 +230,11 @@ static int run(HWND window)
 	CHECK(calls == 1 && xuiTimeLineViewGetSelectionCount(timeline) == 2 &&
 		xuiTimeLineViewIsFrameSelected(timeline, 0, 0) && xuiTimeLineViewIsFrameSelected(timeline, 0, 1) &&
 		!xuiTimeLineViewIsFrameSelected(timeline, 1, 1));
-	status = failures ? 1 : 0;
+	printf("Win32 keyboard selection: %d/%d assertions passed\n", checks - failures, checks);
+	access_status = accessible_focus(context, timeline);
+	REQUIRE(access_status != 2);
+	status = pointer_selection(window, context, timeline, &calls);
+	if (status == 0 && (failures || access_status != 0)) status = 1;
 cleanup:
 	if (context) xuiDestroy(context);
 	return status;
@@ -110,7 +251,7 @@ static int frame(void* user)
 int main(void)
 {
 	const xge_desc_t desc = {.iWidth=WIDTH, .iHeight=HEIGHT, .iFlags=XGE_INIT_OFFSCREEN,
-		.iRunMode=XGE_RUN_GAME_LOOP, .sTitle="TimelineView keyboard selection test"};
+		.iRunMode=XGE_RUN_GAME_LOOP, .sTitle="TimelineView keyboard and pointer selection test"};
 	char name[64];
 	int result = 2;
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());

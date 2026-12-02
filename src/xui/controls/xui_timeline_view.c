@@ -1174,30 +1174,20 @@ static int __xuiTimeLineApplyDragSelection(xui_widget pWidget, xui_timeline_view
 	int iLayer, int iFrame)
 {
 	int bChanged;
-	int iRangeResult;
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( (pData->iAnchorLayer < 0) || (pData->iAnchorFrame < 0) ) return XUI_OK;
-	bChanged = 0;
-	if ( (pData->iDragModifiers & XUI_MOD_SHIFT) != 0 ) {
-		if ( !__xuiTimeLineSelectionRangeFits(pData, NULL, 0,
-		     pData->iAnchorLayer, pData->iAnchorFrame, iLayer, iFrame, 1) ) return XUI_ERROR_OUT_OF_MEMORY;
-		bChanged |= __xuiTimeLineClearSelectionRaw(pData);
-		iRangeResult = __xuiTimeLineSelectRangeRaw(pData, pData->iAnchorLayer, pData->iAnchorFrame, iLayer, iFrame, 1);
-		bChanged |= iRangeResult;
-	} else if ( (pData->iDragModifiers & XUI_MOD_CTRL) != 0 ) {
+	if ( (pData->iDragModifiers & (XUI_MOD_SHIFT | XUI_MOD_CTRL)) == XUI_MOD_CTRL ) {
 		if ( !__xuiTimeLineSelectionRangeFits(pData, pData->arrDragBaseSelection,
 		     pData->iDragBaseSelectionCount, pData->iAnchorLayer, pData->iAnchorFrame,
 		     iLayer, iFrame, pData->bDragSelectingState) ) return XUI_ERROR_OUT_OF_MEMORY;
-		bChanged |= __xuiTimeLineRestoreSelectionRaw(pData, pData->arrDragBaseSelection, pData->iDragBaseSelectionCount);
-		iRangeResult = __xuiTimeLineSelectRangeRaw(pData, pData->iAnchorLayer, pData->iAnchorFrame, iLayer, iFrame, pData->bDragSelectingState);
-		bChanged |= iRangeResult;
+		bChanged = __xuiTimeLineRestoreSelectionRaw(pData, pData->arrDragBaseSelection, pData->iDragBaseSelectionCount);
+		bChanged |= __xuiTimeLineSelectRangeRaw(pData, pData->iAnchorLayer, pData->iAnchorFrame,
+			iLayer, iFrame, pData->bDragSelectingState);
 	} else {
-		if ( !__xuiTimeLineSelectionRangeFits(pData, NULL, 0,
-		     pData->iAnchorLayer, pData->iAnchorFrame, iLayer, iFrame, 1) ) return XUI_ERROR_OUT_OF_MEMORY;
-		bChanged |= __xuiTimeLineClearSelectionRaw(pData);
-		iRangeResult = __xuiTimeLineSelectRangeRaw(pData, pData->iAnchorLayer, pData->iAnchorFrame, iLayer, iFrame, 1);
-		bChanged |= iRangeResult;
+		bChanged = __xuiTimeLineApplyRangeRaw(pData, pData->iAnchorLayer, pData->iAnchorFrame,
+			iLayer, iFrame, XUI_TIMELINE_RANGE_REPLACE);
 	}
+	if ( bChanged < 0 ) return XUI_ERROR_OUT_OF_MEMORY;
 	pData->iDragLayer = iLayer;
 	pData->iDragFrame = iFrame;
 	if ( bChanged ) return __xuiTimeLineSelectionNotify(pWidget, pData);
@@ -2035,7 +2025,6 @@ static int __xuiTimeLinePointerDown(xui_widget pWidget, xui_timeline_view_data_t
 	xui_timeline_frame_click_proc onClick;
 	uint32_t iGeneration;
 	int iRet;
-	int bSelected;
 	if ( (pEvent == NULL) || (pEvent->iButton != XUI_POINTER_BUTTON_LEFT) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( pData->tPointerOwner.bActive ) {
@@ -2079,6 +2068,7 @@ static int __xuiTimeLinePointerDown(xui_widget pWidget, xui_timeline_view_data_t
 		return XUI_EVENT_DISPATCH_STOP;
 	}
 	if ( tHit.iLayer >= 0 && tHit.iFrame >= 0 ) {
+		int bChanged;
 		if ( (pEvent->iModifiers & XUI_MOD_SHIFT) != 0 && pData->iAnchorLayer >= 0 && pData->iAnchorFrame >= 0 &&
 		     !__xuiTimeLineSelectionRangeFits(pData, NULL, 0, pData->iAnchorLayer,
 		     pData->iAnchorFrame, tHit.iLayer, tHit.iFrame, 1) ) return XUI_ERROR_OUT_OF_MEMORY;
@@ -2091,34 +2081,28 @@ static int __xuiTimeLinePointerDown(xui_widget pWidget, xui_timeline_view_data_t
 		iRet = __xuiTimeLineSetActiveLayer(pWidget, pData, tHit.iLayer);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
-		__xuiTimeLineStoreSelection(pData, pData->arrDragBaseSelection, &pData->iDragBaseSelectionCount);
 		pData->iDragModifiers = pEvent->iModifiers;
 		pData->bDragSelectingState = 1;
 		if ( (pEvent->iModifiers & XUI_MOD_SHIFT) != 0 && pData->iAnchorLayer >= 0 && pData->iAnchorFrame >= 0 ) {
-			int bChanged = __xuiTimeLineClearSelectionRaw(pData);
-			bChanged |= __xuiTimeLineSelectRangeRaw(pData, pData->iAnchorLayer, pData->iAnchorFrame, tHit.iLayer, tHit.iFrame, 1);
-			if ( bChanged ) {
-				iRet = __xuiTimeLineSelectionNotify(pWidget, pData);
-				if ( iRet != XUI_OK ) return iRet;
-			}
+			bChanged = __xuiTimeLineApplyRangeRaw(pData, pData->iAnchorLayer, pData->iAnchorFrame,
+				tHit.iLayer, tHit.iFrame, XUI_TIMELINE_RANGE_REPLACE);
 		} else if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 ) {
-			bSelected = !xuiTimeLineViewIsFrameSelected(pWidget, tHit.iLayer, tHit.iFrame);
+			int bSelected = !xuiTimeLineViewIsFrameSelected(pWidget, tHit.iLayer, tHit.iFrame);
+			__xuiTimeLineStoreSelection(pData, pData->arrDragBaseSelection, &pData->iDragBaseSelectionCount);
 			pData->bDragSelectingState = bSelected;
 			pData->iAnchorLayer = tHit.iLayer;
 			pData->iAnchorFrame = tHit.iFrame;
-			if ( __xuiTimeLineSelectFrameRaw(pData, tHit.iLayer, tHit.iFrame, bSelected) ) {
-				iRet = __xuiTimeLineSelectionNotify(pWidget, pData);
-				if ( iRet != XUI_OK ) return iRet;
-			}
+			bChanged = __xuiTimeLineSelectFrameRaw(pData, tHit.iLayer, tHit.iFrame, bSelected);
 		} else {
-			int bChanged = __xuiTimeLineClearSelectionRaw(pData);
 			pData->iAnchorLayer = tHit.iLayer;
 			pData->iAnchorFrame = tHit.iFrame;
-			bChanged |= __xuiTimeLineSelectFrameRaw(pData, tHit.iLayer, tHit.iFrame, 1);
-			if ( bChanged ) {
-				iRet = __xuiTimeLineSelectionNotify(pWidget, pData);
-				if ( iRet != XUI_OK ) return iRet;
-			}
+			bChanged = __xuiTimeLineApplyRangeRaw(pData, tHit.iLayer, tHit.iFrame,
+				tHit.iLayer, tHit.iFrame, XUI_TIMELINE_RANGE_REPLACE);
+		}
+		if ( bChanged < 0 ) return XUI_ERROR_OUT_OF_MEMORY;
+		if ( bChanged ) {
+			iRet = __xuiTimeLineSelectionNotify(pWidget, pData);
+			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 		pData->iClickCount++;
