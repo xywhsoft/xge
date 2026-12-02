@@ -1193,6 +1193,13 @@ static int __xuiListViewDoubleClick(xui_widget pWidget, xui_list_view_data_t* pD
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
+static int __xuiListViewKeyboardIndex(xui_list_view_data_t* pData)
+{
+	if ( __xuiListViewItemEnabledData(pData, pData->iFocus) ) return pData->iFocus;
+	if ( __xuiListViewItemEnabledData(pData, pData->iSelected) ) return pData->iSelected;
+	return __xuiListViewFirstSelected(pData);
+}
+
 static int __xuiListViewContextMenu(xui_widget pWidget, xui_list_view_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_list_view_context_proc onContext;
@@ -1201,30 +1208,39 @@ static int __xuiListViewContextMenu(xui_widget pWidget, xui_list_view_data_t* pD
 	int iRet;
 	float fX;
 	float fY;
-	xui_rect_t tAnchor;
-	xui_rect_t tWorld;
+	xui_rect_t tAnchor = {0};
 
 	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) || !xuiWidgetGetEffectiveEnabled(pWidget) ) return XUI_OK;
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU ) {
-		iIndex = __xuiListViewItemEnabledData(pData, pData->iSelected) ? pData->iSelected : __xuiListViewFirstSelected(pData);
+	bool bKeyboard = pEvent->iKey == XUI_KEY_CONTEXT_MENU;
+	iIndex = bKeyboard ? -1 : __xuiListViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY);
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	iRet = xuiSetFocusWidget(pContext, pWidget);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+	if ( bKeyboard ) {
+		iIndex = __xuiListViewKeyboardIndex(pData);
+		if ( iIndex >= 0 && pData->onContext != NULL ) {
+			uint64_t iVersion = pData->iSourceVersion;
+			iRet = xuiListViewEnsureVisible(pWidget, iIndex);
+			if ( iRet != XUI_OK ) return iRet;
+			/* Revealing the row may cancel capture and run a focus-changing callback. */
+			if ( !__xuiListViewSourceCurrent(pWidget, pData, iVersion) ||
+			     xuiGetFocusWidget(pContext) != pWidget || !xuiWidgetGetEffectiveEnabled(pWidget) ||
+			     !xuiWidgetGetEffectiveVisible(pWidget) ||
+			     __xuiListViewKeyboardIndex(pData) != iIndex ) return XUI_EVENT_DISPATCH_STOP;
+		}
+		xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
 		tAnchor = (iIndex >= 0) ? xuiListViewGetItemRect(pWidget, iIndex) : tWorld;
 		if ( iIndex >= 0 ) {
 			tAnchor.fX += tWorld.fX;
 			tAnchor.fY += tWorld.fY;
 		}
-	} else {
-		iIndex = __xuiListViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY);
-		tAnchor = tWorld;
 	}
 	xuiInternalContextMenuPoint(pEvent, tAnchor, &fX, &fY);
-	iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( iIndex >= 0 && __xuiListViewItemEnabledData(pData, iIndex) ) {
 		iRet = __xuiListViewSetHover(pWidget, pData, iIndex);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiListViewItemSelectedData(pData, iIndex) ) {
+		if ( !bKeyboard && !__xuiListViewItemSelectedData(pData, iIndex) ) {
 			iRet = __xuiListViewSelectIndex(pWidget, pData, iIndex, 0u, 1);
 			if ( iRet != XUI_OK ) return iRet;
 			if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
@@ -1266,8 +1282,7 @@ static int __xuiListViewKeyDown(xui_widget pWidget, xui_list_view_data_t* pData,
 	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE) || !xuiWidgetGetEffectiveEnabled(pWidget) ) {
 		return XUI_OK;
 	}
-	iCurrent = __xuiListViewItemEnabledData(pData, pData->iFocus) ? pData->iFocus :
-		(__xuiListViewItemEnabledData(pData, pData->iSelected) ? pData->iSelected : __xuiListViewFirstSelected(pData));
+	iCurrent = __xuiListViewKeyboardIndex(pData);
 	switch ( pEvent->iKey ) {
 	case 'A':
 	case 'a':
