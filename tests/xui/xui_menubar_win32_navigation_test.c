@@ -5,12 +5,12 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { WIDTH = 640, HEIGHT = 240, BLANK = -1, COMMAND = 0, DISABLED = 1, LAST = 2 };
+enum { WIDTH = 640, HEIGHT = 240, BLANK = -1, COMMAND = 0, MIDDLE, DISABLED, LAST };
 
 typedef struct fixture_t {
 	xui_test_proxy_state_t proxy;
 	xui_context context;
-	xui_widget root, before, bar, disabled_menu, last_menu, submenu;
+	xui_widget root, before, bar, middle_menu, disabled_menu, last_menu, submenu;
 	HWND window;
 	RECT client;
 	int selects, index, value;
@@ -26,20 +26,34 @@ static int pump(fixture_t* f)
 	return status == XUI_OK ? xuiDispatchPendingEvents(f->context) : status;
 }
 
-static void key(fixture_t* f, UINT vk, UINT scan)
+static void key_with_alt(fixture_t* f, UINT vk, UINT scan, int alt)
 {
 	BYTE saved[256], state[256];
-	UINT down = vk == VK_F10 ? WM_SYSKEYDOWN : WM_KEYDOWN;
-	UINT up = vk == VK_F10 ? WM_SYSKEYUP : WM_KEYUP;
-	LPARAM bits = 1 | (scan << 16);
+	UINT down = alt || vk == VK_F10 ? WM_SYSKEYDOWN : WM_KEYDOWN;
+	UINT up = alt || vk == VK_F10 ? WM_SYSKEYUP : WM_KEYUP;
+	LPARAM context = alt ? 0x20000000u : 0;
+	LPARAM bits = 1 | (scan << 16) | context;
 	if (!GetKeyboardState(saved)) { CHECK(0); return; }
 	memcpy(state, saved, sizeof(state));
 	state[VK_SHIFT] = state[VK_CONTROL] = state[VK_MENU] = state[VK_LWIN] = state[VK_RWIN] = 0;
+	state[VK_LMENU] = state[VK_RMENU] = 0;
+	if (alt) state[VK_MENU] = state[VK_LMENU] = 0x80;
 	if (!SetKeyboardState(state)) { CHECK(0); return; }
+	if (alt) SendMessageW(f->window, WM_SYSKEYDOWN, VK_MENU, 0x20380001u);
 	SendMessageW(f->window, down, vk, bits);
 	SendMessageW(f->window, up, vk, bits | 0xc0000000u);
+	if (alt) {
+		state[VK_MENU] = state[VK_LMENU] = 0;
+		CHECK(SetKeyboardState(state));
+		SendMessageW(f->window, WM_SYSKEYUP, VK_MENU, 0xe0380001u);
+	}
 	CHECK(SetKeyboardState(saved));
 	CHECK(pump(f) == XUI_OK);
+}
+
+static void key(fixture_t* f, UINT vk, UINT scan)
+{
+	key_with_alt(f, vk, scan, 0);
 }
 
 static void mouse(fixture_t* f, UINT message, int x, int y)
@@ -79,7 +93,7 @@ static int setup(fixture_t* f)
 {
 	const xui_menu_item_t choices[] = {
 		{.sText = "Unavailable", .iType = XUI_MENU_ITEM_NORMAL},
-		{.sText = "Available", .iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED},
+		{.sText = "Available", .iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED, .iValue = 20},
 	};
 	xui_menu_item_t last_items[] = {
 		choices[0], choices[1],
@@ -97,9 +111,11 @@ static int setup(fixture_t* f)
 		xuiWidgetCreate(f->context, &f->before) != XUI_OK ||
 		xuiWidgetSetRect(f->before, (xui_rect_t){20, 80, 100, 28}) != XUI_OK ||
 		xuiWidgetSetFocusable(f->before, 1) != XUI_OK || xuiWidgetAddChild(f->root, f->before) != XUI_OK ||
+		xuiMenuCreate(f->context, &f->middle_menu, NULL) != XUI_OK ||
 		xuiMenuCreate(f->context, &f->disabled_menu, NULL) != XUI_OK ||
 		xuiMenuCreate(f->context, &f->last_menu, NULL) != XUI_OK ||
 		xuiMenuCreate(f->context, &f->submenu, NULL) != XUI_OK ||
+		xuiMenuSetItems(f->middle_menu, choices, 2) != XUI_OK ||
 		xuiMenuSetItems(f->disabled_menu, choices, 2) != XUI_OK ||
 		xuiMenuSetItems(f->submenu, choices, 2) != XUI_OK ||
 		xuiMenuBarCreate(f->context, &f->bar, NULL) != XUI_OK ||
@@ -109,10 +125,11 @@ static int setup(fixture_t* f)
 	if (xuiMenuSetItems(f->last_menu, last_items, 4) != XUI_OK) return 0;
 	const xui_menubar_item_t items[] = {
 		[COMMAND] = {.sText = "&First", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 10},
+		[MIDDLE] = {.sText = "&Middle", .pMenu = f->middle_menu, .iState = XUI_MENUBAR_ITEM_ENABLED},
 		[DISABLED] = {.sText = "&Disabled", .pMenu = f->disabled_menu},
 		[LAST] = {.sText = "&Last", .pMenu = f->last_menu, .iState = XUI_MENUBAR_ITEM_ENABLED},
 	};
-	return xuiMenuBarSetItems(f->bar, items, 3) == XUI_OK &&
+	return xuiMenuBarSetItems(f->bar, items, sizeof(items) / sizeof(items[0])) == XUI_OK &&
 		xuiMenuBarSetSelect(f->bar, select_item, f) == XUI_OK && xuiLayout(f->context) == XUI_OK &&
 		pump(f) == XUI_OK && xuiSetFocusWidget(f->context, f->before) == XUI_OK && pump(f) == XUI_OK;
 }
@@ -184,6 +201,65 @@ static void test_disabled_click(fixture_t* f)
 	click(f, LAST);
 	CHECK(!xuiMenuBarIsOpen(f->bar) && !xuiMenuIsOpen(f->last_menu) &&
 		xuiGetFocusWidget(f->context) == f->before && f->selects == selects);
+}
+
+static void test_switch_recovery(fixture_t* f)
+{
+	int selects = f->selects;
+	click(f, LAST);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu && xuiMenuBarGetHoverIndex(f->bar) == LAST);
+	const int inactive[] = {DISABLED, BLANK};
+	for (size_t i = 0; i < sizeof(inactive) / sizeof(inactive[0]); ++i) {
+		bar_mouse(f, WM_MOUSEMOVE, LAST);
+		CHECK(xuiMenuBarGetHoverIndex(f->bar) == LAST);
+		bar_mouse(f, WM_MOUSEMOVE, inactive[i]);
+		int hover = xuiMenuBarGetHoverIndex(f->bar);
+		xui_accessible_node_t heading = {.iSize = sizeof(heading)};
+		CHECK(xuiWidgetGetAccessibleNode(f->bar, LAST + 1, &heading) == XUI_OK);
+		printf("Open dropdown over %s: heading=%d, open=%d, dropdown hover=%d\n",
+			inactive[i] == DISABLED ? "disabled heading" : "blank space",
+			hover, xuiMenuBarGetOpenIndex(f->bar), xuiMenuGetHoverIndex(f->last_menu));
+		CHECK(hover == LAST && (heading.iState & XUI_ACCESSIBLE_STATE_SELECTED) &&
+			(heading.iState & XUI_ACCESSIBLE_STATE_EXPANDED));
+		CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu && xuiMenuIsOpen(f->last_menu) &&
+			xuiMenuGetHoverIndex(f->last_menu) == 1 && xuiGetFocusWidget(f->context) == f->bar);
+		CHECK(!xuiMenuIsOpen(f->disabled_menu) && f->selects == selects);
+	}
+
+	bar_mouse(f, WM_MOUSEMOVE, MIDDLE);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->middle_menu && xuiMenuBarGetHoverIndex(f->bar) == MIDDLE &&
+		!xuiMenuIsOpen(f->last_menu) && xuiMenuGetHoverIndex(f->middle_menu) == 1 &&
+		xuiGetFocusWidget(f->context) == f->bar);
+	bar_mouse(f, WM_MOUSEMOVE, DISABLED);
+	key(f, VK_RIGHT, 0x14d);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu && !xuiMenuIsOpen(f->middle_menu));
+	key_with_alt(f, 'D', 0x20, 1);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu && !xuiMenuIsOpen(f->disabled_menu) &&
+		f->selects == selects);
+	key(f, VK_DOWN, 0x150);
+	key(f, VK_RIGHT, 0x14d);
+	CHECK(xuiMenuIsOpen(f->submenu) && xuiGetFocusWidget(f->context) == f->submenu);
+	key_with_alt(f, 'M', 0x32, 1);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->middle_menu && !xuiMenuIsOpen(f->last_menu) &&
+		!xuiMenuIsOpen(f->submenu) && xuiGetFocusWidget(f->context) == f->bar && f->selects == selects);
+	key(f, VK_RETURN, 0x1c);
+	CHECK(!xuiMenuBarIsOpen(f->bar) && !xuiMenuIsOpen(f->middle_menu) &&
+		xuiGetFocusWidget(f->context) == f->before);
+	CHECK(f->selects == selects + 1 && f->index == 1 && f->value == 20);
+
+	click(f, LAST);
+	bar_mouse(f, WM_MOUSEMOVE, BLANK);
+	bar_mouse(f, WM_LBUTTONDOWN, BLANK);
+	CHECK(!xuiMenuBarIsOpen(f->bar) && !xuiMenuIsOpen(f->last_menu) &&
+		xuiGetFocusWidget(f->context) == f->before);
+	bar_mouse(f, WM_LBUTTONUP, BLANK);
+	CHECK(!xuiMenuBarIsOpen(f->bar) && xuiGetFocusWidget(f->context) == f->before);
+	key_with_alt(f, 'L', 0x26, 1);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu && xuiMenuBarGetHoverIndex(f->bar) == LAST &&
+		xuiGetFocusWidget(f->context) == f->bar);
+	key(f, VK_ESCAPE, 0x01);
+	CHECK(!xuiMenuBarIsOpen(f->bar) && !xuiMenuIsOpen(f->last_menu) &&
+		xuiGetFocusWidget(f->context) == f->before && f->selects == selects + 1);
 }
 
 static void test_submenu_routing(fixture_t* f)
@@ -285,6 +361,7 @@ static int frame(void* user)
 	if (ran) {
 		test_navigation(&f);
 		test_disabled_click(&f);
+		test_switch_recovery(&f);
 		test_submenu_routing(&f);
 		test_open_heading_mutation(&f);
 	}
