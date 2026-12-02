@@ -1542,6 +1542,8 @@ static int __xuiMenuEvent(xui_widget pWidget, const xui_event_t* pEvent, void* p
 		fLocalX = pEvent->fX - tWorld.fX;
 		fLocalY = pEvent->fY - tWorld.fY;
 		iIndex = __xuiMenuIndexAt(pData, fLocalX, fLocalY);
+		/* Enabling a row later must not turn this press into a selection. */
+		if ( iIndex >= 0 && !__xuiMenuItemEnabled(&pData->arrItems[iIndex]) ) iIndex = -1;
 		iRet = __xuiMenuSetHover(pWidget, pData, iIndex);
 		if ( iRet != XUI_OK ) return iRet;
 		iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pWidget), pWidget,
