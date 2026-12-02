@@ -20,7 +20,8 @@ enum { AUDIT_STEP = WM_APP + 1 };
 enum { POS_TREE, POS_SELECTION, FIRST, SECOND, SELECT_REPLACEMENT, CLEAR_RESTORE, CLEAR, REPLACE, FLUSH, CHECK_MODEL,
 	INSTALL_CAPACITY, SELECT_CAPACITY_LAST, DPI_150, CHECK_STEADY_LAYOUT,
 	DESTROY_OWNER, ATTACH_HIDDEN_OVERLAY, ROUND_TRIP_OVERLAY, SHOW_OVERLAY, HIDE_OVERLAY, DETACH_OVERLAY,
-	ATTACH_VISIBLE_OVERLAY, DESTROY_OVERLAY, CANCEL_OVERLAY_SHOW, CREATE_SHOWN_OVERLAY, DETACH_AND_DESTROY_CONTAINER };
+	ATTACH_VISIBLE_OVERLAY, DESTROY_OVERLAY, CANCEL_OVERLAY_SHOW, CREATE_SHOWN_OVERLAY, DETACH_AND_DESTROY_CONTAINER,
+	RESET_SELECTION_READS, GET_SELECTION_READS };
 enum { WIDTH = 520, HEIGHT = 240 };
 static const xui_cascader_item_t items[] = {
 	{"Branch A", 1, -1, 0, NULL}, {"Branch B", 2, -1, 0, NULL},
@@ -184,6 +185,13 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		OK(xuiCallScopeEnd(&scope));
 		OK(xuiWidgetDestroyChecked(overlay_probe));
 		break;
+	}
+	case RESET_SELECTION_READS:
+	case GET_SELECTION_READS: {
+		typedef unsigned (*read_count_proc)(int);
+		union { FARPROC raw; read_count_proc count; } read_count;
+		read_count.raw = GetProcAddress(GetModuleHandleW(L"xge.dll"), "xuiTestNativeSelectionReadCount");
+		return read_count.raw ? (LRESULT)read_count.count(wp == RESET_SELECTION_READS) : -1;
 	}
 	case FLUSH:
 		break;
@@ -367,6 +375,13 @@ static void expect(const char* name, EVENTID event, runtime_id target, size_t ex
 	++failures;
 }
 
+static void expect_result(const char* name, HRESULT actual, HRESULT expected)
+{
+	if (actual == expected) return;
+	printf("  FAIL %s: expected=%08lx actual=%08lx\n", name, (unsigned long)expected, (unsigned long)actual);
+	++failures;
+}
+
 static void selection(IUIAutomationSelectionPattern* selected, runtime_id expected)
 {
 	IUIAutomationElementArray* result = NULL;
@@ -395,6 +410,7 @@ static int run_client(HWND window)
 {
 	const EVENTID tree = UIA_StructureChangedEventId, sel = UIA_Selection_InvalidatedEventId;
 	const EVENTID item_selected = UIA_SelectionItem_ElementSelectedEventId;
+	const EVENTID item_removed = UIA_SelectionItem_ElementRemovedFromSelectionEventId;
 	const runtime_id none = {0};
 	DWORD provider_pid;
 	provider = window;
@@ -544,6 +560,68 @@ static int run_client(HWND window)
 	expect("previous exposed row", item_selected, second_id, 0);
 	selection(selected, first_id);
 	at = end;
+	IUIAutomationSelectionItemPattern* select_first = pattern(first, UIA_SelectionItemPatternId);
+	CHECK(select_first);
+	BOOL available;
+	HR(IUIAutomationSelectionPattern_get_CurrentCanSelectMultiple(selected, &available));
+	CHECK(!available);
+	HR(IUIAutomationSelectionPattern_get_CurrentIsSelectionRequired(selected, &available));
+	CHECK(!available);
+	IUIAutomationElement* container;
+	HR(IUIAutomationSelectionItemPattern_get_CurrentSelectionContainer(select_first, &container));
+	CHECK(container && same(identity(container), list_id));
+	IUIAutomationElement_Release(container);
+	HR(IUIAutomation_AddAutomationEventHandler(uia, item_removed, list, TreeScope_Subtree, cache, &automation_sink));
+
+	expect_result("AddToSelection on the selected row", IUIAutomationSelectionItemPattern_AddToSelection(select_first), S_OK);
+	expect_result("RemoveFromSelection on an unselected row", IUIAutomationSelectionItemPattern_RemoveFromSelection(select_second), S_OK);
+	expect_result("AddToSelection cannot replace the current row", IUIAutomationSelectionItemPattern_AddToSelection(select_second),
+		(HRESULT)UIA_E_INVALIDOPERATION);
+	step(FLUSH);
+	report("redundant or conflicting selection actions", 0, list_id);
+	expect("no invalidation", sel, list_id, 0);
+	expect("no selection event", item_selected, first_id, 0);
+	expect("no removal event", item_removed, second_id, 0);
+	selection(selected, first_id);
+	at = end;
+
+	HRESULT status = IUIAutomationSelectionItemPattern_RemoveFromSelection(select_first);
+	expect_result("RemoveFromSelection clears the committed row", status, S_OK);
+	step(FLUSH);
+	report("native removal keeps the expanded column", status == S_OK ? item_removed : 0, first_id);
+	expect("removed live row", item_removed, first_id, 1);
+	expect("removed row invalidates the list selection", sel, list_id, 1);
+	expect("removed row changes owner selection", sel, owner_id, 1);
+	expect("removal leaves the column in place", tree, list_id, 0);
+	expect("removal leaves the popup open", tree, host_id, 0);
+	if (status == S_OK) {
+		HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(select_first, &available));
+		CHECK(!available);
+		still_named(list, L"First leaf", first_id);
+		selection(selected, none);
+		model(-1, TRUE);
+	}
+	at = end;
+
+	status = IUIAutomationSelectionItemPattern_AddToSelection(select_second);
+	expect_result("AddToSelection selects a row in an empty list", status, S_OK);
+	step(FLUSH);
+	report("native addition in an empty list", status == S_OK ? item_selected : 0, second_id);
+	expect("added single row uses ElementSelected", item_selected, second_id, 1);
+	expect("added row invalidates the list selection", sel, list_id, 1);
+	expect("added row changes owner selection", sel, owner_id, 1);
+	expect("addition leaves the popup open", tree, host_id, 0);
+	if (status == S_OK) {
+		HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(select_second, &available));
+		CHECK(available);
+		selection(selected, second_id);
+		model(3, TRUE);
+	}
+	at = end;
+	step(FIRST);
+	report("restore first selection before the Select scenario", 0, list_id);
+	selection(selected, first_id);
+	at = end;
 	HR(IUIAutomation_AddStructureChangedEventHandler(uia, list, TreeScope_Element, cache, &structure_sink));
 	HR(IUIAutomationSelectionItemPattern_Select(select_second));
 	step(FLUSH);
@@ -561,6 +639,11 @@ static int run_client(HWND window)
 	CHECK(!find(host, L"Cascader options", FALSE));
 	CHECK(!find(host, L"Cascader audit popup", FALSE));
 	CHECK(IUIAutomationInvokePattern_Invoke(invoke_first) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	expect_result("retired row add", IUIAutomationSelectionItemPattern_AddToSelection(select_first),
+		(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	expect_result("retired row remove", IUIAutomationSelectionItemPattern_RemoveFromSelection(select_first),
+		(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	IUIAutomationSelectionItemPattern_Release(select_first);
 	at = end;
 	HR(IUIAutomationExpandCollapsePattern_Expand(expand));
 	step(FLUSH);
@@ -650,6 +733,16 @@ static int run_client(HWND window)
 	expect("DPI does not select the row again", item_selected, last_id, 0);
 	expect("DPI leaves the HWND child set unchanged", tree, host_id, 0);
 	at = end;
+	if (SendMessageW(provider, AUDIT_STEP, RESET_SELECTION_READS, 0) >= 0) {
+		enum { queries = 64 };
+		for (int i = 0; i < queries; ++i) selection(selected, last_id);
+		LRESULT reads = SendMessageW(provider, AUDIT_STEP, GET_SELECTION_READS, 0);
+		printf("native selection reads: %lld in %d warm queries\n", (long long)reads, queries);
+		if (reads < 0 || reads > queries * 8) {
+			puts("  FAIL native selection reads exceeded the warm budget");
+			++failures;
+		}
+	}
 
 	step(DESTROY_OWNER);
 	report("destroy owner with an open popup", tree, host_id);

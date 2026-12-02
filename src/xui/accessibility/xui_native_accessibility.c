@@ -944,14 +944,18 @@ static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_i
         return native_end(context, (HRESULT)UIA_E_ELEMENTNOTENABLED);
     if (a.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON) {
         if (operation != ITEM_SELECT) {
+            if (a.iState & XUI_ACCESSIBLE_STATE_READONLY)
+                return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);
+            int status = XUI_ERROR_UNSUPPORTED;
 #if XUI_ENABLE_ICON_PICKER
-            if (!(a.iState & XUI_ACCESSIBLE_STATE_READONLY)) {
-                int status = xuiInternalIconPickerModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
-                if (status != XUI_ERROR_UNSUPPORTED && status != XUI_ERROR_INVALID_STATE)
-                    return native_end(context, action_result(status));
-            }
+            status = xuiInternalIconPickerModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
 #endif
-            return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);
+#if XUI_ENABLE_CASCADER
+            if (status == XUI_ERROR_UNSUPPORTED)
+                status = xuiInternalCascaderModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
+#endif
+            return native_end(context, status == XUI_ERROR_UNSUPPORTED || status == XUI_ERROR_INVALID_STATE ?
+                (HRESULT)UIA_E_INVALIDOPERATION : action_result(status));
         }
         return native_end(context, action_result(xuiWidgetPerformAccessibleAction(n->widget,
             n->id, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL)));

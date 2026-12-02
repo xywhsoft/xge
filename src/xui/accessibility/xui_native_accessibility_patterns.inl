@@ -31,11 +31,18 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
     *out = NULL;
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
-#if XUI_ENABLE_ICON_PICKER
+#if XUI_ENABLE_ICON_PICKER || XUI_ENABLE_CASCADER
     if (node->id == 1) {
         uint64_t selected_id;
         int selected_index;
-        int status = xuiInternalIconPickerResolveAccessibleSelection(node->widget, &selected_id, &selected_index);
+        int status = XUI_ERROR_UNSUPPORTED;
+#if XUI_ENABLE_ICON_PICKER
+        status = xuiInternalIconPickerResolveAccessibleSelection(node->widget, &selected_id, &selected_index);
+#endif
+#if XUI_ENABLE_CASCADER
+        if (status == XUI_ERROR_UNSUPPORTED)
+            status = xuiInternalCascaderResolveAccessibleSelection(node->widget, &selected_id, &selected_index);
+#endif
         if (status != XUI_ERROR_UNSUPPORTED) {
             resolved = true;
             hr = action_result(status);

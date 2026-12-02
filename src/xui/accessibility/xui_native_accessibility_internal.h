@@ -47,6 +47,10 @@ void xuiInternalNativeAccessibilityTrackVirtualSelectionWithRemoval(xui_widget, 
 int xuiInternalIconPickerModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
 int xuiInternalIconPickerResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
 #endif
+#if XUI_ENABLE_CASCADER
+int xuiInternalCascaderModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
+int xuiInternalCascaderResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
+#endif
 void xuiInternalNativeAccessibilityTrackDualValue(xui_widget, const char* text,
     bool has_range, double number);
 void xuiInternalNativeAccessibilityTrackRangeSliderValues(xui_widget, float start, float end);
