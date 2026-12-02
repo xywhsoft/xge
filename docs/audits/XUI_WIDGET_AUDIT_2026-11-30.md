@@ -815,3 +815,20 @@ TreeView、ComboBox、Cascader 和 IconPicker 仍保留专项。Cascader 的跨�
 累计验收仍为 25/66，TagInput 保持验收，其他三项继续记录为专项。Cascader 尚缺保留在弹层内的选中行事件，以及关闭后由存活祖先报告结构移除；IconPicker 仍需补查单选列表的 `AddToSelection` / `RemoveFromSelection` 和关闭回调后的恢复边界。Win32 允许 ComboBox 把 SelectionPattern 委托给打开的列表，不把主控件未暴露该模式单独判为缺陷。参见 [Win32 ComboBox 模式](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supportcomboboxcontroltype) 和 [SelectionItem 事件要求](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingselectionitem)。
 
 合并版重编五个生产翻译单元，6,576 个 DLL 命名导出和序号与基线一致。IconPicker 合并复验收到全局焦点正向对照，项目选择、焦点、旧句柄及通知连接共 0 失败。Cascader 跨进程与独立故障注入复验、完整 Windows UIA、ColorPicker 与可编辑 ComboBox 的主控件值、TagInput 的编辑合同、64 项通用无障碍、43 项弹层焦点和 1,280 张弹层像素读回通过。未做实体跨屏、读屏或物理输入设备验收。
+
+## 第五十三批：原生单选操作与捕获回滚
+
+三个子智能体并行检查 Toolbar、Cascader 和 ComboBox；主线处理 IconPicker 的单选操作、热查询及合并验证。对照基线为第 52 批 `c76167bd` 的 Windows 审计 DLL。
+
+| 控件 | 缺陷与修复 | Windows 验证 |
+| --- | --- | --- |
+| IconPicker、共享原生桥 | 空选时允许添加，已有另一项时拒绝追加，移除已选项后清空；重复操作不产生选择通知。原生桥直接向控件查询当前选择，不再遍历虚拟列表。 `a2550328` | 跨进程同一客户端从 4 个操作失败到 0，核实真实选中/移除事件、单选冲突、重复操作和旧句柄。1,024 项、150% 虚拟 DPI 下各查询 64 次：已选从 131,456 降到 384 次节点读取，空选从 65,472 降到 64 次；稳定查询不触发布局，删除前项后所选项保留身份，删除该项后返回空。 |
+| Toolbar | 释放捕获前保留 Toolbar 和上下文。同步拖拽离开回调清空或替换项目后，停止过期的禁用操作。 `9ef7292e` | 同一 Win32 客户端从 518 项中失败 4 项降到 0，新增 58 项覆盖回调替换、清空、未替换、取消后重新激活。横竖溢出菜单 104 项、像素 2,296 项、默认字体 212 项通过；64 个项目每轮 4,000 次键盘导航没有触发 Toolbar 排布。 |
+| Cascader | 程序改选且弹层仍打开时，从真实可访问行发送 `ElementSelected`。清除选择也参与批次比较，清除后恢复原路径不会误发；选择后关闭的旧行仍不通知。 `5ba941d4` | 同一跨进程客户端在三个试次各复现 5 个缺失事件，修复后均为 0。清除再恢复在初版复现一次多余事件，最终通过。128 项、8 层上限和 150% 虚拟 DPI 下行身份、边界及稳态零布局通过；原有 5 个专项通过。 |
+| ComboBox | 菜单项、选中项和模式先暂存，编辑区、菜单或焦点更新成功才发布。密码保护在暂存前取样，不把受保护的旧值传给原生通知记录器。 `916d459f` | 同一可执行文件 11 个故障用例中，旧版 5 个失败，修复版全过。覆盖编辑缓冲区增长、写入后重绘、菜单复制和排布，以及双向焦点切换。保护值在通知记录器入参处验证，未单独测 Windows 订阅者的旧载荷。若菜单已取消按压，回滚仍不恢复该按压；回滚本身失败时也不承诺完整恢复。已排队焦点消息、撤销栈及活动 IME 不在这次回滚验证范围内。 |
+
+IconPicker 达到 Windows 控件级自动化验收，累计 26/66。结合前几批的点击、键盘、分数偏移裁剪和绘制规模、托管分类与格式化、17 个暖构造拒绝预算、分类替换失败和 24 次会话回收，本批补齐单选动作、可访问通知和大列表选择查询。关闭回调已经执行后，失败恢复只能尽力重开，不能撤销外部回调副作用或复用旧原生会话。未做实体跨屏、读屏或物理输入设备验收。
+
+Win32 的选择通知定义和单选冲突规则参见 [AddToSelection](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-iselectionitemprovider-addtoselection) 和 [SelectionItem 模式约定](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/implementing-the-ui-automation-selectionitem-control-pattern)。Cascader 关闭弹层后由存活祖先报告结构移除、Toolbar 溢出菜单在所属控件隐藏或销毁时的原生通知仍待专项验证。
+
+合并版重编五个生产翻译单元，6,576 个 DLL 命名导出和序号与基线相同；禁用 IconPicker 的共享桥也以 `-Werror` 编译通过。合并版验证 IconPicker 和 Cascader 跨进程事件、完整 Windows UIA、ColorPicker 和可编辑 ComboBox 主控件值、540 项 ComboBox Win32 激活、518 项 Toolbar、64 项通用无障碍、43 项弹层焦点及 1,280 张弹层像素读回。故障注入和节点读取计数只在诊断 DLL 中使用。
