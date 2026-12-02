@@ -378,18 +378,21 @@ static int __xuiWorkflowWidgetSetWorkflow(xui_widget pWidget,xui_workflow pWorkf
     iRet=__xuiWorkflowWidgetReleaseSlot(&pData->pRetiredWorkflow);
     xuiInternalContextCleanupOutcome(pWidget->pContext,iRet,&outcome.status,&outcome.error);
     if(outcome.status!=XUI_OK)goto finish;
-    bool graphPublished=false;
-	iRet=xuiInternalFlowGraphWidgetSetGraphPublished(pData->pCanvas,graph,0,pWidget,&graphPublished);
-    xuiInternalCleanupAdd(&outcome,iRet);
-    if(!graphPublished)goto finish;
-    /* The actual Graph slot is now authoritative, even if a later native
-     * invalidate reported an error or requested logical widget retirement. */
-    if(pData->bOwnWorkflow && pData->pWorkflow && pData->pWorkflow!=pWorkflow)
-        pData->pRetiredWorkflow=pData->pWorkflow;
-    if(installed && bOwnWorkflow && (pData->pWorkflow!=pWorkflow || !pData->bOwnWorkflow))*installed=true;
-	if(pData->pWorkflow!=pWorkflow)++pData->iWorkflowBindingRevision;
-	pData->pWorkflow = pWorkflow;
+	const bool modelChanged = pData->pWorkflow != pWorkflow;
+	/* The canvas borrows the graph regardless of the wrapper's ownership. */
+	if ( modelChanged ) {
+		bool graphPublished = false;
+		iRet = xuiInternalFlowGraphWidgetSetGraphPublished(pData->pCanvas, graph, 0, pWidget, &graphPublished);
+		xuiInternalCleanupAdd(&outcome, iRet);
+		if ( !graphPublished ) goto finish;
+		/* The graph slot is authoritative even if invalidation reported an error. */
+		if ( pData->bOwnWorkflow && pData->pWorkflow ) pData->pRetiredWorkflow = pData->pWorkflow;
+		++pData->iWorkflowBindingRevision;
+		pData->pWorkflow = pWorkflow;
+	}
+	if ( installed && bOwnWorkflow && (modelChanged || !pData->bOwnWorkflow) ) *installed = true;
 	pData->bOwnWorkflow = bOwnWorkflow ? 1 : 0;
+	if ( !modelChanged ) goto finish;
     xuiInternalCallScopeRecordOutcome(&scope,outcome.status,outcome.error);
     iRet=__xuiWorkflowWidgetReleaseSlot(&pData->pRetiredWorkflow);
     xuiInternalContextCleanupOutcome(pWidget->pContext,iRet,&outcome.status,&outcome.error);

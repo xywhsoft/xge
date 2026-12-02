@@ -1,0 +1,214 @@
+#include "xge.h"
+#include "xui.h"
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+
+enum { WIDTH = 500, HEIGHT = 320, NODE_X = 64, NODE_Y = 80, DX = 36, DY = 24 };
+
+typedef struct {
+	HWND host, other;
+	xui_context context;
+	xui_widget workflow, canvas;
+	POINT start;
+} fixture;
+
+static int checks, failures, result = 2;
+
+#define OK(expr) ((expr) == XUI_OK)
+#define CHECK(expr) do { ++checks; if (!(expr)) { ++failures; \
+	fprintf(stderr, "Workflow Win32:%d: %s\n", __LINE__, #expr); } } while (0)
+#define REQUIRE(expr) do { if (!(expr)) { \
+	fprintf(stderr, "Workflow Win32 setup:%d: %s\n", __LINE__, #expr); goto cleanup; } } while (0)
+
+static int pump(const fixture* f)
+{
+	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+		OK(xuiDispatchPendingEvents(f->context));
+}
+
+static int mouse(const fixture* f, UINT message, WPARAM buttons, int dx, int dy)
+{
+	SendMessageW(f->host, message, buttons, MAKELPARAM(f->start.x + dx, f->start.y + dy));
+	return pump(f);
+}
+
+static int add_task(xui_workflow model, const char* title)
+{
+	const xui_workflow_node_type_desc_t type = {.iSize = sizeof(type), .sId = "task", .sTitle = title};
+	return OK(xuiWorkflowRegisterNodeType(model, &type, NULL)) &&
+		OK(xuiWorkflowAddNode(model, "task", "task-id", NULL, NODE_X, NODE_Y, NULL));
+}
+
+static int node_at(xui_flow_graph graph, int dx, int dy)
+{
+	xui_flow_node_info_t node = {.iSize = sizeof(node)};
+	return OK(xuiFlowGraphGetNode(graph, 0, &node)) && node.fX == NODE_X + dx && node.fY == NODE_Y + dy;
+}
+
+static int begin_drag(fixture* f, xui_flow_graph graph)
+{
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	if (!node_at(graph, 0, 0) || !OK(xuiWidgetGetAccessibleNode(f->canvas, 1, &node))) return 0;
+	f->start = (POINT){(LONG)node.tBounds.fX + 24, (LONG)node.tBounds.fY + 20};
+	return mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, 0, 0) &&
+		GetCapture() == f->host && xuiGetPointerCapture(f->context) == f->canvas &&
+		xuiGetFocusWidget(f->context) == f->canvas &&
+		mouse(f, WM_MOUSEMOVE, MK_LBUTTON, DX, DY) &&
+		node_at(graph, DX, DY) && !xuiFlowGraphCanUndo(graph);
+}
+
+static int release_at(const fixture* f, int dx, int dy)
+{
+	return mouse(f, WM_LBUTTONUP, 0, dx, dy) && GetCapture() == NULL &&
+		xuiGetPointerCapture(f->context) == NULL;
+}
+
+static void expect_continuation(const fixture* f, xui_flow_graph graph, const char* label)
+{
+	int hwnd_capture = GetCapture() == f->host;
+	int xui_capture = xuiGetPointerCapture(f->context) == f->canvas;
+	int preview = node_at(graph, DX, DY);
+	CHECK(hwnd_capture && xui_capture && preview && !xuiFlowGraphCanUndo(graph));
+	CHECK(xuiGetFocusWidget(f->context) == f->canvas && xuiFlowGraphWidgetGetGraph(f->canvas) == graph);
+	CHECK(mouse(f, WM_MOUSEMOVE, MK_LBUTTON, DX + 12, DY + 8) && node_at(graph, DX + 12, DY + 8));
+	CHECK(release_at(f, DX + 12, DY + 8));
+	int committed = node_at(graph, DX + 12, DY + 8) && xuiFlowGraphCanUndo(graph);
+	printf("%s: HWND capture=%d, canvas capture=%d, preview=%d, committed with undo=%d\n",
+		label, hwnd_capture, xui_capture, preview, committed);
+	CHECK(committed);
+	if (xuiFlowGraphCanUndo(graph)) CHECK(OK(xuiFlowGraphUndo(graph)));
+	CHECK(node_at(graph, 0, 0) && !xuiFlowGraphCanUndo(graph));
+}
+
+static void run(void)
+{
+	fixture f = {.host = xgePlatformNativeHandle()};
+	xui_proxy_t proxy = xuiProxyXge();
+	const xui_context_desc_t context_desc = {.iSize = sizeof(context_desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	xui_widget root = NULL;
+	xui_workflow raw = NULL, shared = NULL, retained = NULL;
+	int widget_owns_raw = 0;
+	f.other = CreateWindowW(L"STATIC", L"Workflow capture owner", WS_POPUP, 0, 0, 32, 32,
+		NULL, NULL, GetModuleHandleW(NULL), NULL);
+	REQUIRE(IsWindow(f.host) && f.other);
+	SetFocus(f.host);
+	REQUIRE(GetFocus() == f.host);
+	REQUIRE(OK(xuiWorkflowCreate(&raw)) && add_task(raw, "Original task") &&
+		OK(xuiWorkflowCreateOwned(&shared)) && add_task(shared, "Replacement task"));
+	xui_flow_graph graph = xuiWorkflowGetGraph(raw), replacement = xuiWorkflowGetGraph(shared);
+	const xui_workflow_desc_t desc = {.iSize = sizeof(desc), .pWorkflow = raw};
+	REQUIRE(graph && replacement && graph != replacement);
+	REQUIRE(OK(xuiCreateEx(&context_desc, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
+		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
+		OK(xuiWorkflowWidgetCreate(f.context, &f.workflow, &desc)) && OK(xuiWidgetAddChild(root, f.workflow)) &&
+		OK(xuiWidgetSetRect(f.workflow, (xui_rect_t){12, 16, 460, 280})) && OK(xuiLayout(f.context)) && pump(&f));
+	f.canvas = xuiWorkflowWidgetGetCanvas(f.workflow);
+	REQUIRE(f.canvas && xuiFlowGraphWidgetGetGraph(f.canvas) == graph);
+
+	REQUIRE(begin_drag(&f, graph) && OK(xuiWorkflowWidgetSetWorkflow(f.workflow, raw, 0)));
+	expect_continuation(&f, graph, "Unchanged borrowed binding");
+	REQUIRE(begin_drag(&f, graph) && OK(xuiWorkflowWidgetSetWorkflow(f.workflow, raw, 1)));
+	widget_owns_raw = 1;
+	expect_continuation(&f, graph, "Adopt the displayed model");
+	REQUIRE(OK(xuiWorkflowWidgetGetWorkflowOwned(f.workflow, &retained)) && retained == raw);
+	REQUIRE(OK(xuiWorkflowReleaseChecked(retained)));
+	retained = NULL;
+	REQUIRE(begin_drag(&f, graph) && OK(xuiWorkflowWidgetSetWorkflow(f.workflow, raw, 0)));
+	widget_owns_raw = 0;
+	expect_continuation(&f, graph, "Relinquish the displayed model");
+
+	REQUIRE(begin_drag(&f, graph) && OK(xuiWorkflowWidgetSetWorkflow(f.workflow, shared, 0)));
+	CHECK(!xuiGetPointerCapture(f.context) && xuiGetFocusWidget(f.context) == f.canvas &&
+		xuiWorkflowWidgetGetCanvas(f.workflow) == f.canvas && xuiFlowGraphWidgetGetGraph(f.canvas) == replacement);
+	CHECK(node_at(graph, 0, 0) && !xuiFlowGraphCanUndo(graph));
+	CHECK(release_at(&f, DX, DY) && node_at(replacement, 0, 0) && !xuiFlowGraphCanUndo(replacement));
+	puts("Different model: old preview rolled back; stale release checked against both graphs");
+
+	REQUIRE(begin_drag(&f, replacement) && OK(xuiWorkflowWidgetSetWorkflowShared(f.workflow, shared)));
+	REQUIRE(OK(xuiWorkflowReleaseChecked(shared)));
+	shared = NULL;
+	expect_continuation(&f, replacement, "Acquire a shared reference to the displayed model");
+
+	REQUIRE(begin_drag(&f, replacement));
+	SetCapture(f.other); /* Win32 delivers WM_CAPTURECHANGED to the XGE HWND. */
+	REQUIRE(GetCapture() == f.other && pump(&f));
+	CHECK(xuiGetPointerCapture(f.context) == NULL && xuiGetFocusWidget(f.context) == f.canvas);
+	CHECK(node_at(replacement, 0, 0) && !xuiFlowGraphCanUndo(replacement));
+	REQUIRE(ReleaseCapture());
+	CHECK(release_at(&f, DX, DY) && node_at(replacement, 0, 0) && !xuiFlowGraphCanUndo(replacement));
+	REQUIRE(begin_drag(&f, replacement));
+	expect_continuation(&f, replacement, "New drag after native capture theft");
+	result = failures != 0;
+
+cleanup:
+	if (GetCapture() == f.host || GetCapture() == f.other) (void)ReleaseCapture();
+	if (f.other) DestroyWindow(f.other);
+	if (f.context) CHECK(OK(xuiDestroyChecked(f.context)));
+	if (retained) CHECK(OK(xuiWorkflowReleaseChecked(retained)));
+	if (raw && !widget_owns_raw) CHECK(OK(xuiWorkflowDestroyChecked(raw)));
+	if (shared) CHECK(OK(xuiWorkflowReleaseChecked(shared)));
+	if (result == 0 && failures) result = 1;
+}
+
+static int frame(void* user)
+{
+	(void)user;
+	run();
+	xgeQuit();
+	return XGE_OK;
+}
+
+static DWORD WINAPI desktop_run(void* user)
+{
+	const xge_desc_t desc = {.sTitle = "Workflow Win32 capture", .iWidth = WIDTH, .iHeight = HEIGHT,
+		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
+	if (!SetThreadDesktop((HDESK)user)) {
+		fprintf(stderr, "Attaching to the private Win32 desktop failed (%lu)\n", GetLastError());
+		return 2;
+	}
+	int status = xgeInit(&desc);
+	if (status == XGE_OK) {
+		status = xgeRun(frame, NULL);
+		xgeUnit();
+	}
+	printf("Workflow Win32 capture: %d checks, %d failures; XGE status=%d\n", checks, failures, status);
+	return status == XGE_OK ? (DWORD)result : 2;
+}
+
+int main(void)
+{
+	char name[64], dll[MAX_PATH];
+	HMODULE module = GetModuleHandleW(L"xge.dll");
+	DWORD path_length = module ? GetModuleFileNameA(module, dll, MAX_PATH) : 0;
+	if (!path_length || path_length >= MAX_PATH) return 2;
+	printf("Loaded DLL: %s\n", dll);
+	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	if (!original) return 2;
+	snprintf(name, sizeof(name), "XUI-Workflow-Capture-%lu", GetCurrentProcessId());
+	HDESK desktop = CreateDesktopA(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	if (!desktop || !SetThreadDesktop(original)) {
+		fprintf(stderr, "Preparing the private Win32 desktop failed (%lu)\n", GetLastError());
+		return 2;
+	}
+	/* Let the window thread exit before closing its desktop. */
+	HANDLE thread = CreateThread(NULL, 0, desktop_run, desktop, 0, NULL);
+	DWORD exit_code = 2;
+	if (!thread || WaitForSingleObject(thread, 30000u) != WAIT_OBJECT_0 || !GetExitCodeThread(thread, &exit_code)) {
+		fprintf(stderr, "Running the private Win32 window thread failed (%lu)\n", GetLastError());
+		exit_code = 2;
+	}
+	if (thread) CloseHandle(thread);
+	if (!CloseDesktop(desktop)) {
+		DWORD error = GetLastError();
+		if (error != ERROR_BUSY) {
+			fprintf(stderr, "Closing the private Win32 desktop failed (%lu)\n", error);
+			return 2;
+		}
+		/* Backend helper threads may retain the desktop until process exit. */
+		puts("Private desktop handle cleanup deferred to test process exit");
+	}
+	return (int)exit_code;
+}
