@@ -1,6 +1,12 @@
 #include "xui.h"
 #include "xui_test_proxy.h"
 
+#ifdef _WIN32
+#include "xge.h"
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -218,6 +224,124 @@ static int __xuiVirtualJoystickTestWarmSurfacePadding(xui_context pContext,
 cleanup:
 	return !iFailed;
 }
+
+static int __xuiVirtualJoystickTestPointer(xui_context pContext, void* pWindow,
+	int iEvent, uint64_t iPointerId, int iPointerType, int iX, int iY)
+{
+	const int iLeft = XUI_POINTER_BUTTON_LEFT;
+#ifdef _WIN32
+	if ( pWindow != NULL ) {
+		UINT iMessage = iEvent == XUI_EVENT_POINTER_DOWN ? WM_LBUTTONDOWN :
+			iEvent == XUI_EVENT_POINTER_MOVE ? WM_MOUSEMOVE : WM_LBUTTONUP;
+		SendMessageW((HWND)pWindow, iMessage, iMessage == WM_LBUTTONUP ? 0 : MK_LBUTTON,
+			MAKELPARAM(iX, iY));
+		return xuiProxyXgePumpInputRect(pContext, (xui_rect_t){0, 0, 320, 240});
+	}
+#else
+	(void)pWindow;
+#endif
+	if ( iEvent == XUI_EVENT_POINTER_DOWN ) {
+		return xuiInputPointerDownEx(pContext, iPointerId, iPointerType, iX, iY, iLeft, iLeft);
+	}
+	if ( iEvent == XUI_EVENT_POINTER_MOVE ) {
+		return xuiInputPointerMoveEx(pContext, iPointerId, iPointerType, iX, iY, iLeft);
+	}
+	return xuiInputPointerUpEx(pContext, iPointerId, iPointerType, iX, iY, iLeft, 0);
+}
+
+static int __xuiVirtualJoystickWithoutFocus(int iPointerType, uint64_t iPointerId, void* pWindow)
+{
+	xui_context pContext = NULL;
+	xui_widget pRoot, pJoystick;
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	xui_virtual_joystick_state_t tState = {0};
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK &&
+		xuiInputViewport(pContext, 320, 240) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetSetFocusable(pRoot, 1) == XUI_OK &&
+		xuiVirtualJoystickCreate(pContext, &pJoystick, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pJoystick) == XUI_OK &&
+		xuiWidgetSetRect(pJoystick, (xui_rect_t){10, 10, 180, 180}) == XUI_OK &&
+		xuiWidgetSetFocusable(pJoystick, 0) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pRoot) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+		"nonfocusable joystick fixture");
+	XUI_TEST_EXPECT(xuiWidgetGetAccessibleNode(pJoystick, 0, &tNode) == XUI_OK &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSABLE) == 0 && tNode.iActions == 0,
+		"nonfocusable joystick does not advertise a focus action");
+	XUI_TEST_EXPECT(xuiWidgetPerformAccessibleAction(pJoystick, tNode.iId,
+		XUI_ACCESSIBLE_ACTION_FOCUS, NULL) != XUI_OK && xuiGetFocusWidget(pContext) == pRoot,
+		"nonfocusable joystick rejects accessibility focus");
+	XUI_TEST_EXPECT(__xuiVirtualJoystickTestPointer(pContext, pWindow, XUI_EVENT_POINTER_DOWN,
+		iPointerId, iPointerType, 135, 100) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType) == pJoystick &&
+		xuiGetFocusWidget(pContext) == pRoot &&
+		xuiVirtualJoystickGetState(pJoystick, &tState) == XUI_OK &&
+		tState.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_POINTER && tState.fX > 0.4f,
+		"pointer presses a nonfocusable joystick without moving focus");
+	XUI_TEST_EXPECT(__xuiVirtualJoystickTestPointer(pContext, pWindow, XUI_EVENT_POINTER_MOVE,
+		iPointerId, iPointerType, 65, 100) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiVirtualJoystickGetX(pJoystick) < -0.4f && xuiGetFocusWidget(pContext) == pRoot,
+		"nonfocusable joystick tracks captured pointer motion");
+	XUI_TEST_EXPECT(__xuiVirtualJoystickTestPointer(pContext, pWindow, XUI_EVENT_POINTER_UP,
+		iPointerId, iPointerType, 65, 100) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType) == NULL &&
+		xuiVirtualJoystickGetState(pJoystick, &tState) == XUI_OK && !tState.bActive &&
+		xuiGetFocusWidget(pContext) == pRoot,
+		"nonfocusable joystick releases and returns to neutral");
+	XUI_TEST_EXPECT(xuiWidgetSetFocusable(pJoystick, 1) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pJoystick, 0, &tNode) == XUI_OK &&
+		(tNode.iState & XUI_ACCESSIBLE_STATE_FOCUSABLE) != 0 &&
+		(tNode.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS)) != 0 &&
+		xuiWidgetPerformAccessibleAction(pJoystick, tNode.iId, XUI_ACCESSIBLE_ACTION_FOCUS, NULL) == XUI_OK &&
+		xuiGetFocusWidget(pContext) == pJoystick,
+		"restoring focusability exposes a working focus action");
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed;
+}
+
+#ifdef _WIN32
+static int __xuiVirtualJoystickNativeFrame(void* pUser)
+{
+	HWND hWindow = (HWND)xgePlatformNativeHandle();
+	int* pResult = (int*)pUser;
+	if ( hWindow != NULL && IsWindow(hWindow) ) {
+		*pResult = __xuiVirtualJoystickWithoutFocus(XUI_POINTER_TYPE_MOUSE, 0, hWindow);
+	}
+	xgeQuit();
+	return XGE_OK;
+}
+
+static int __xuiVirtualJoystickNativeMouse(void)
+{
+	char sName[64];
+	HDESK hOriginal = GetThreadDesktop(GetCurrentThreadId());
+	snprintf(sName, sizeof(sName), "XUI-Joystick-%lu", GetCurrentProcessId());
+	HDESK hPrivate = CreateDesktopA(sName, NULL, NULL, 0, GENERIC_ALL, NULL);
+	if ( hPrivate == NULL || !SetThreadDesktop(hPrivate) ) {
+		fprintf(stderr, "Private Win32 desktop unavailable (%lu)\n", GetLastError());
+		if ( hPrivate != NULL ) CloseDesktop(hPrivate);
+		return 2;
+	}
+	const xge_desc_t tDesc = {.iWidth = 320, .iHeight = 240, .iFlags = XGE_INIT_OFFSCREEN,
+		.iRunMode = XGE_RUN_GAME_LOOP, .sTitle = "XUI VirtualJoystick native mouse"};
+	int iResult = 2;
+	int iRet = xgeInit(&tDesc);
+	if ( iRet == XGE_OK ) {
+		iRet = xgeRun(__xuiVirtualJoystickNativeFrame, &iResult);
+		xgeUnit();
+	}
+	SetThreadDesktop(hOriginal);
+	CloseDesktop(hPrivate);
+	printf("VirtualJoystick Win32 mouse: result=%d, host=%d\n", iResult, iRet);
+	return iRet == XGE_OK ? iResult : 2;
+}
+#endif
 
 static int __xuiVirtualJoystickQueuedTransfer(void)
 {
@@ -452,6 +576,11 @@ int main(int argc, char** argv)
 	int iFailed;
 	int iRet;
 
+#ifdef _WIN32
+	if ( argc == 2 && strcmp(argv[1], "--native-mouse") == 0 ) {
+		return __xuiVirtualJoystickNativeMouse();
+	}
+#endif
 	pContext = NULL;
 	pRoot = NULL;
 	pJoystick = NULL;
@@ -633,6 +762,8 @@ int main(int argc, char** argv)
 		goto cleanup;
 	}
 
+	iFailed |= __xuiVirtualJoystickWithoutFocus(XUI_POINTER_TYPE_MOUSE, 0, NULL);
+	iFailed |= __xuiVirtualJoystickWithoutFocus(XUI_POINTER_TYPE_TOUCH, 71, NULL);
 	iFailed |= __xuiVirtualJoystickQueuedTransfer();
 	iFailed |= __xuiVirtualJoystickDragReentry(XUI_JOYSTICK_DRAG_STEAL);
 	iFailed |= __xuiVirtualJoystickDragReentry(XUI_JOYSTICK_DRAG_RELEASE);

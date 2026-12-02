@@ -677,10 +677,12 @@ static int __xuiVirtualJoystickPointerDown(xui_widget pWidget, xui_virtual_joyst
 		return XUI_EVENT_DISPATCH_STOP;
 	}
 	iRevision = pData->iInputRevision;
-	iRet = xuiSetFocusWidget(pContext, pWidget);
-	if ( iRet != XUI_OK || !__xuiVirtualJoystickWidgetAlive(pWidget, pData) ) return iRet;
-	if ( pData->iInputRevision != iRevision || !xuiWidgetGetEffectiveEnabled(pWidget) ||
-	     !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_EVENT_DISPATCH_STOP;
+	if ( xuiWidgetGetEffectiveFocusable(pWidget) && xuiGetFocusWidget(pContext) != pWidget ) {
+		iRet = xuiSetFocusWidget(pContext, pWidget);
+		if ( iRet != XUI_OK || !__xuiVirtualJoystickWidgetAlive(pWidget, pData) ) return iRet;
+		if ( pData->iInputRevision != iRevision || !xuiWidgetGetEffectiveEnabled(pWidget) ||
+		     !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_EVENT_DISPATCH_STOP;
+	}
 	bHadCapture = xuiGetPointerCaptureEx(pContext, pEvent->iPointerId,
 		pEvent->iPointerType) == pWidget;
 	iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pWidget);
@@ -1166,8 +1168,6 @@ static int __xuiVirtualJoystickAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser)
 {
 	xui_virtual_joystick_data_t* pData = (xui_virtual_joystick_data_t*)pUser;
-	uint32_t iInputState;
-	int bCanInteract;
 
 	if ( pNode == NULL || iIndex != 0 || !__xuiVirtualJoystickWidgetAlive(pWidget, pData) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -1182,18 +1182,7 @@ static int __xuiVirtualJoystickAccessibleGet(xui_widget pWidget, int iIndex,
 	pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
 	pNode->tBounds = xuiWidgetGetWorldRect(pWidget);
 	pNode->iState |= XUI_ACCESSIBLE_STATE_READONLY;
-	bCanInteract = xuiWidgetGetEffectiveEnabled(pWidget) &&
-		xuiWidgetGetEffectiveVisible(pWidget);
-	if ( bCanInteract ) pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
-	iInputState = xuiWidgetGetInputState(pWidget);
-	if ( bCanInteract && (iInputState & XUI_WIDGET_STATE_FOCUS) != 0 ) {
-		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
-	}
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
-	if ( !xuiWidgetGetEffectiveVisible(pWidget) ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
-	pNode->iActions = (xuiWidgetGetEffectiveEnabled(pWidget) &&
-		xuiWidgetGetEffectiveVisible(pWidget)) ?
-		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) : 0;
+	/* The common node projection applies effective state and focus scope. */
 	return XUI_OK;
 }
 
