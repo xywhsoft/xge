@@ -72,7 +72,7 @@ typedef struct xui_property_grid_data_t {
 	bool bNamePress;
 	int iPressedProperty;
 	uint64_t iPressedPointerId;
-	char sPressedPropertyId[XUI_PROPERTY_GRID_ID_CAPACITY];
+	uint64_t iPressedPropertyGeneration;
 	int bColumnSyncPending;
 	bool bClearing;
 } xui_property_grid_data_t;
@@ -156,7 +156,6 @@ static void __xuiPropertyGridCancelPress(xui_property_grid_data_t* pData)
 	pData->bNamePress = false;
 	pData->iPressedProperty = -1;
 	pData->iPressedPointerId = (uint64_t)-1;
-	pData->sPressedPropertyId[0] = '\0';
 }
 
 static int __xuiPropertyGridAlpha(uint32_t iColor)
@@ -1578,13 +1577,11 @@ static int __xuiPropertyGridTableKey(xui_widget pTable, const xui_event_t* pEven
 static int __xuiPropertyGridEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_property_grid_data_t* pData;
-	char sPressedId[XUI_PROPERTY_GRID_ID_CAPACITY];
 	int iRow;
 	int iColumn;
 	int iCategory;
 	int iProperty;
 	int iPressedProperty;
-	int bOwnedRelease;
 
 	(void)pUser;
 	pData = __xuiPropertyGridGetData(pWidget);
@@ -1639,8 +1636,7 @@ static int __xuiPropertyGridEvent(xui_widget pWidget, const xui_event_t* pEvent,
 					if ( xuiPropertyGridSetSelected(pWidget, iProperty) != XUI_OK ||
 					     !__xuiPropertyGridWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 					pData->iPressedProperty = iProperty;
-					__xuiPropertyGridCopy(pData->sPressedPropertyId,
-						(int)sizeof(pData->sPressedPropertyId), pData->arrProperties[iProperty].sId);
+					pData->iPressedPropertyGeneration = pData->iPropertyGeneration;
 					__xuiPropertyGridNotifySelect(pData, iProperty);
 					return XUI_EVENT_DISPATCH_STOP;
 				}
@@ -1650,38 +1646,26 @@ static int __xuiPropertyGridEvent(xui_widget pWidget, const xui_event_t* pEvent,
 	if ( (pEvent->iType == XUI_EVENT_POINTER_UP) && (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) ) {
 		iRow = -1;
 		iColumn = -1;
-		if ( __xuiPropertyGridHitCell(pData, pEvent, &iRow, &iColumn) ) {
+		int bHitCell = __xuiPropertyGridHitCell(pData, pEvent, &iRow, &iColumn);
+		if ( bHitCell ) {
 			iCategory = __xuiPropertyGridVisibleRowCategory(pData, iRow);
 			if ( __xuiPropertyGridValidCategory(pData, iCategory) ) {
 				__xuiPropertyGridCancelPress(pData);
 				return XUI_EVENT_DISPATCH_STOP;
 			}
 		}
-		bOwnedRelease = pData->bNamePress &&
-			pData->iPressedPointerId == pEvent->iPointerId;
-		if ( !bOwnedRelease ) return XUI_OK;
+		if ( !pData->bNamePress || pData->iPressedPointerId != pEvent->iPointerId ) return XUI_OK;
 		iPressedProperty = pData->iPressedProperty;
-		if ( iPressedProperty < 0 ) {
-			/* A rejected press also owns its release; do not start or retry an edit. */
-			__xuiPropertyGridCancelPress(pData);
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		__xuiPropertyGridCopy(sPressedId, (int)sizeof(sPressedId), pData->sPressedPropertyId);
+		/* Selection already ran on press. Its callback may have changed rows or opened an editor. */
+		int bQuickEdit = bHitCell && iColumn == 0 && iPressedProperty >= 0 &&
+			pData->iPressedPropertyGeneration == pData->iPropertyGeneration &&
+			pData->iSelectedProperty == iPressedProperty &&
+			__xuiPropertyGridVisibleRowProperty(pData, iRow) == iPressedProperty &&
+			!xuiTableGridIsEditing(pData->pTableGrid) &&
+			xuiTableGridGetEditMode(pData->pTableGrid) == XUI_TABLE_GRID_EDIT_QUICK;
 		__xuiPropertyGridCancelPress(pData);
-		if ( __xuiPropertyGridHitCell(pData, pEvent, &iRow, &iColumn) ) {
-			if ( iColumn == 0 ) {
-				iProperty = __xuiPropertyGridVisibleRowProperty(pData, iRow);
-				if ( iProperty == iPressedProperty &&
-				     __xuiPropertyGridValidProperty(pData, iProperty) &&
-				     strcmp(pData->arrProperties[iProperty].sId, sPressedId) == 0 ) {
-					(void)xuiPropertyGridSetSelected(pWidget, iProperty);
-					if ( xuiTableGridGetEditMode(pData->pTableGrid) == XUI_TABLE_GRID_EDIT_QUICK ) {
-						(void)xuiPropertyGridBeginEdit(pWidget, iProperty);
-						return XUI_EVENT_DISPATCH_STOP;
-					}
-				}
-			}
-		}
+		if ( bQuickEdit ) (void)xuiPropertyGridBeginEdit(pWidget, iPressedProperty);
+		/* A rejected or superseded press also owns its release. */
 		return XUI_EVENT_DISPATCH_STOP;
 	}
 	return XUI_OK;

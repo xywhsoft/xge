@@ -225,6 +225,95 @@ static void test_name_click_handoff(pixel_fixture_t* f, int mode, int destroy_on
 	PIXEL_CHECK(strcmp(xuiPropertyGridGetValue(grid, next), "next value") == 0);
 }
 
+typedef struct name_reentry_t {
+	int target;
+	int replacement;
+	int selects;
+	int opened;
+	int rebuild;
+	int rebuilt;
+} name_reentry_t;
+
+static void select_replacement(xui_widget grid, int property, const char* id, void* user)
+{
+	name_reentry_t* trace = user;
+	trace->selects++;
+	if (property != trace->target) return;
+	if (trace->rebuild) {
+		if (xuiPropertyGridClear(grid) != XUI_OK) return;
+		int category = xuiPropertyGridAddCategory(grid, "group", "Replacement group", 1);
+		trace->rebuilt = category >= 0 && add_text(grid, category, id, "rebuilt value") == property &&
+			xuiPropertyGridSetSelected(grid, property) == XUI_OK;
+		return;
+	}
+	trace->opened = xuiPropertyGridBeginEditChecked(grid, trace->replacement);
+}
+
+static void test_name_click_reentry(pixel_fixture_t* f, int same_property, int rebuild)
+{
+	xui_widget grid = NULL;
+	const xui_property_grid_desc_t desc = {.iSize = sizeof(desc), .iEditMode = XUI_TABLE_GRID_EDIT_QUICK};
+	printf("Quick edit name release after selection callback %s\n", rebuild ? "rebuilds the same row" :
+		same_property ? "opens the clicked editor" : "opens another editor");
+	REQUIRE(xuiWidgetSetLayoutType(f->root, XUI_LAYOUT_MANUAL) == XUI_OK);
+	REQUIRE(xuiPropertyGridCreate(f->context, &grid, &desc) == XUI_OK);
+	REQUIRE(xuiWidgetSetRect(grid, (xui_rect_t){20, 20, 360, 220}) == XUI_OK);
+	REQUIRE(xuiWidgetAddChild(f->root, grid) == XUI_OK);
+	int category = xuiPropertyGridAddCategory(grid, "group", "Group", 1);
+	REQUIRE(category >= 0);
+	int target = add_text(grid, category, "clicked", "clicked value");
+	int replacement = add_text(grid, category, "replacement", "replacement value");
+	REQUIRE(target == 0 && replacement == 1);
+	if (same_property) replacement = target;
+	name_reentry_t trace = {.target = target, .replacement = replacement, .rebuild = rebuild};
+	REQUIRE(xuiPropertyGridSetSelect(grid, select_replacement, &trace) == XUI_OK);
+	xui_widget view = xuiPropertyGridGetTableView(grid);
+	xui_widget table = xuiPropertyGridGetTableGrid(grid);
+	REQUIRE(view && table && xuiLayout(f->context) == XUI_OK);
+	xui_rect_t world = xuiWidgetGetWorldRect(view), name;
+	REQUIRE(xuiTableViewGetCellRect(view, 1, 0, &name) == XUI_OK);
+	int x = (int)(world.fX + name.fX + name.fW / 2);
+	int y = (int)(world.fY + name.fY + name.fH / 2);
+
+	REQUIRE(name_pointer(f->context, x, y, 1) == XUI_OK);
+	if (rebuild) {
+		REQUIRE(trace.selects == 1 && trace.rebuilt);
+		check_selection(grid, view, target);
+		REQUIRE(name_pointer(f->context, x, y, 0) == XUI_OK);
+		PIXEL_CHECK(!xuiPropertyGridIsEditing(grid));
+		check_selection(grid, view, target);
+		REQUIRE(xuiSetFocusWidget(f->context, view) == XUI_OK);
+		REQUIRE(key(f->context, XUI_KEY_ENTER) == XUI_OK);
+		check_editor_property(grid, table, target);
+		const char* text = xuiInputGetText(xuiGetFocusWidget(f->context));
+		PIXEL_CHECK(text && strcmp(text, "rebuilt value") == 0);
+		PIXEL_CHECK(trace.selects == 1);
+		return;
+	}
+	REQUIRE(trace.selects == 1 && trace.opened == 1);
+	check_selection(grid, view, replacement);
+	check_editor_property(grid, table, replacement);
+	xui_widget editor = xuiGetFocusWidget(f->context);
+	REQUIRE(editor && editor != view && xuiInputSetText(editor, "replacement draft") == XUI_OK);
+
+	REQUIRE(name_pointer(f->context, x, y, 0) == XUI_OK);
+	check_selection(grid, view, replacement);
+	check_editor_property(grid, table, replacement);
+	PIXEL_CHECK(xuiGetFocusWidget(f->context) == editor);
+	PIXEL_CHECK(strcmp(xuiInputGetText(editor), "replacement draft") == 0);
+	PIXEL_CHECK(xuiTableGridGetCommitCount(table) == 0);
+	PIXEL_CHECK(strcmp(xuiPropertyGridGetValue(grid, replacement),
+		same_property ? "clicked value" : "replacement value") == 0);
+
+	REQUIRE(key(f->context, XUI_KEY_ESCAPE) == XUI_OK);
+	PIXEL_CHECK(!xuiPropertyGridIsEditing(grid) && xuiGetFocusWidget(f->context) == view);
+	check_selection(grid, view, replacement);
+	REQUIRE(key(f->context, XUI_KEY_ENTER) == XUI_OK);
+	check_editor_property(grid, table, replacement);
+	PIXEL_CHECK(strcmp(xuiPropertyGridGetValue(grid, target), "clicked value") == 0);
+	PIXEL_CHECK(trace.selects == 1);
+}
+
 int main(void)
 {
 	pixel_fixture_t f;
@@ -237,6 +326,12 @@ int main(void)
 		PIXEL_CHECK(ready);
 		if (ready) test_name_click_handoff(&f,
 			i == 0 ? XUI_TABLE_GRID_EDIT_DISPLAY : XUI_TABLE_GRID_EDIT_QUICK, i == 2);
+		pixel_cleanup(&f);
+	}
+	for (int i = 0; i < 3; ++i) {
+		ready = pixel_init(&f);
+		PIXEL_CHECK(ready);
+		if (ready) test_name_click_reentry(&f, i == 1, i == 2);
 		pixel_cleanup(&f);
 	}
 	return pixel_result("PropertyGrid editor transitions");
