@@ -4762,9 +4762,11 @@ XUI_API int xuiTableViewGetDefaultMetrics(xui_widget pWidget, float* pColumnWidt
 	return XUI_OK;
 }
 
-XUI_API int xuiTableViewSetSelectionMode(xui_widget pWidget, int iMode)
+static int __xuiTableViewSetSelectionModeOperation(xui_widget pWidget, int iMode)
 {
 	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
+	int iColumn = -1;
+	xui_rect_t tCellRect = {0};
 	int iRet;
 	if ( (pData == NULL) || !__xuiTableViewSelectionModeValid(iMode) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iSelectionMode == iMode ) return XUI_OK;
@@ -4772,11 +4774,48 @@ XUI_API int xuiTableViewSetSelectionMode(xui_widget pWidget, int iMode)
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiTableViewCancelPointer(pWidget, pData, 1);
-	pData->iSelectionMode = iMode;
-	if ( iMode == XUI_TABLE_VIEW_SELECTION_ROW ) {
-		pData->iSelectedColumn = -1;
-		pData->iFocusColumn = -1;
+	if ( !__xuiTableViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
+	if ( pData->iSelectionMode == iMode ) return XUI_OK;
+	if ( iMode == XUI_TABLE_VIEW_SELECTION_CELL ) {
+		int iRow = pData->iSelectedRow;
+		uint64_t iGeneration = pData->iCallbackGeneration;
+		int iChangeCount = pData->iChangeCount;
+		/* Resolve the cell before publishing the new mode. A provider may change
+		 * the selection while we inspect the row. */
+		if ( iRow >= 0 && iRow < pData->iRowCount && !__xuiTableViewRowDisabled(pData, iRow) ) {
+			for ( int c = __xuiTableViewFirstVisibleColumn(pData); c >= 0;
+			      c = __xuiTableViewNextVisibleColumn(pData, c + 1, 1) ) {
+				xui_table_view_cell_t tCell;
+				xui_table_view_cell_lease_t tLease = {0};
+				iRet = __xuiTableViewMergeOwner(pWidget, pData, iRow, c, NULL, NULL);
+				if ( iRet < 0 ) return iRet;
+				if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iGeneration) ) return XUI_ERROR_INVALID_STATE;
+				if ( pData->iChangeCount != iChangeCount ) return XUI_OK;
+				if ( iRet != 0 ) continue;
+				iRet = __xuiTableViewGetCell(pWidget, pData, iRow, c, &tCell, &tLease);
+				if ( iRet != XUI_OK ) return iRet;
+				iRet = __xuiTableViewEndGeometryRead(pWidget, pData, &tLease, iGeneration);
+				if ( iRet != XUI_OK ) return iRet;
+				if ( pData->iChangeCount != iChangeCount ) return XUI_OK;
+				if ( tCell.bDisabled ) continue;
+				iColumn = c;
+				tCellRect = __xuiTableViewCellContentRectData(pData, iRow, c, tCell.iRowSpan, tCell.iColSpan);
+				break;
+			}
+		}
+		if ( iColumn >= 0 ) {
+			/* Revealing can cancel a scrollbar drag and run application code. */
+			iRet = xuiScrollFrameEnsureRectVisible(pData->pFrame, tCellRect);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iGeneration) ) return XUI_ERROR_INVALID_STATE;
+			if ( pData->iChangeCount != iChangeCount || pData->iSelectionMode != XUI_TABLE_VIEW_SELECTION_ROW ||
+			     pData->iSelectedRow != iRow ) return XUI_OK;
+		}
+		pData->iSelectedRow = pData->iFocusRow = iColumn >= 0 ? iRow : -1;
 	}
+	pData->iSelectionMode = iMode;
+	pData->iSelectedColumn = pData->iFocusColumn = iColumn;
+	pData->iChangeCount++;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	return XUI_OK;
@@ -5524,6 +5563,16 @@ XUI_API int xuiTableViewSetDefaultMetrics(xui_widget pWidget, float fColumnWidth
 	int iRet;
 	xuiInternalOperationEnter(pContext);
 	iRet = __xuiTableViewSetDefaultMetricsOperation(pWidget, fColumnWidth, fRowHeight, fHeaderHeight);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
+}
+
+XUI_API int xuiTableViewSetSelectionMode(xui_widget pWidget, int iMode)
+{
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	int iRet;
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiTableViewSetSelectionModeOperation(pWidget, iMode);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
