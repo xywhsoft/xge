@@ -1899,30 +1899,28 @@ static int __xuiTableViewFindEnabledRow(xui_widget pWidget, xui_table_view_data_
 
 static int __xuiTableViewFindSelectableCell(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn, int iRowStep, int iColumnStep, int* pOutRow, int* pOutColumn)
 {
-	int r;
-	int c;
-	int iDisabled;
-
 	if ( pOutRow != NULL ) *pOutRow = -1;
 	if ( pOutColumn != NULL ) *pOutColumn = -1;
-	if ( (pData == NULL) || (pData->iRowCount <= 0) || (pData->iColumnCount <= 0) ) {
+	if ( pData == NULL || iColumn < 0 || iColumn >= pData->iColumnCount ) {
 		return 0;
 	}
-	r = iRow;
-	c = iColumn;
-	while ( (r >= 0) && (r < pData->iRowCount) && (c >= 0) && (c < pData->iColumnCount) ) {
-		iDisabled = (__xuiTableViewColumnWidth(pData, c) > 0.0f) ? __xuiTableViewCellDisabled(pWidget, pData, r, c) : 1;
-		if ( iDisabled < 0 ) return 0;
-		if ( !iDisabled ) {
-			if ( pOutRow != NULL ) *pOutRow = r;
-			if ( pOutColumn != NULL ) *pOutColumn = c;
-			return 1;
+	/* With both steps set, finish each boundary row before advancing to the next. */
+	for ( int r = iRow; r >= 0 && r < pData->iRowCount; r += iRowStep ) {
+		if ( !__xuiTableViewRowDisabled(pData, r) ) {
+			for ( int c = iColumn; c >= 0 && c < pData->iColumnCount; c += iColumnStep ) {
+				if ( __xuiTableViewColumnWidth(pData, c) > 0.0f ) {
+					int iDisabled = __xuiTableViewCellDisabled(pWidget, pData, r, c);
+					if ( iDisabled < 0 ) return 0;
+					if ( !iDisabled ) {
+						if ( pOutRow != NULL ) *pOutRow = r;
+						if ( pOutColumn != NULL ) *pOutColumn = c;
+						return 1;
+					}
+				}
+				if ( iColumnStep == 0 ) break;
+			}
 		}
-		if ( iRowStep != 0 ) {
-			r += iRowStep;
-		} else {
-			c += iColumnStep;
-		}
+		if ( iRowStep == 0 ) break;
 	}
 	return 0;
 }
@@ -2685,10 +2683,10 @@ static int __xuiTableViewKeyDown(xui_widget pWidget, xui_table_view_data_t* pDat
 	case XUI_KEY_PAGE_DOWN:
 		return __xuiTableViewPage(pWidget, pData, iCurrentRow, iCurrentColumn, pEvent->iKey == XUI_KEY_PAGE_UP ? -1 : 1);
 	case XUI_KEY_HOME:
-		if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 ) return __xuiTableViewMoveKeyboardCell(pWidget, pData, 0, __xuiTableViewFirstVisibleColumn(pData), 1, 0);
+		if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 ) return __xuiTableViewMoveKeyboardCell(pWidget, pData, 0, __xuiTableViewFirstVisibleColumn(pData), 1, 1);
 		return __xuiTableViewMoveKeyboardCell(pWidget, pData, (iCurrentRow >= 0) ? iCurrentRow : 0, __xuiTableViewFirstVisibleColumn(pData), 0, 1);
 	case XUI_KEY_END:
-		if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 ) return __xuiTableViewMoveKeyboardCell(pWidget, pData, pData->iRowCount - 1, __xuiTableViewLastVisibleColumn(pData), -1, 0);
+		if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 ) return __xuiTableViewMoveKeyboardCell(pWidget, pData, pData->iRowCount - 1, __xuiTableViewLastVisibleColumn(pData), -1, -1);
 		return __xuiTableViewMoveKeyboardCell(pWidget, pData, (iCurrentRow >= 0) ? iCurrentRow : 0, __xuiTableViewLastVisibleColumn(pData), 0, -1);
 	case XUI_KEY_ENTER:
 	case XUI_KEY_SPACE:

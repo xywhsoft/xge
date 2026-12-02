@@ -138,6 +138,59 @@ static int adapter_cell(xui_widget widget, int row, int column, xui_table_view_c
 	return XUI_OK;
 }
 
+static int edge_cell(xui_widget widget, int row, int column, xui_table_view_cell_t* cell, void* user)
+{
+	const int mode = *(const int*)user;
+	(void)widget;
+	cell->sText = "Boundary";
+	cell->bDisabled = mode == 2 || (mode == 1 && (row == 0 || row == 19)) ||
+		(column == 0 && row <= mode) || (column == 4 && row >= 19 - mode);
+	return XUI_OK;
+}
+
+static void expect_key_cell(UINT vk, UINT scan, int ctrl, int row, int column)
+{
+	BYTE saved[256], keys[256] = {0};
+	int before = xuiTableViewGetSelectCount(table), actual_row, actual_column;
+	if (!GetKeyboardState(saved)) { FAIL(GetKeyboardState(saved)); return; }
+	keys[VK_CONTROL] = keys[VK_LCONTROL] = ctrl ? 0x80 : 0;
+	if (!SetKeyboardState(keys)) { FAIL(SetKeyboardState(keys)); return; }
+	key(vk, scan);
+	CHECK(SetKeyboardState(saved));
+	OK(xuiTableViewGetSelectedCell(table, &actual_row, &actual_column));
+	printf("%s%s: expected=(%d,%d) selected=(%d,%d) notifications=%d\n", ctrl ? "Ctrl+" : "",
+		vk == VK_HOME ? "Home" : "End", row, column, actual_row, actual_column,
+		xuiTableViewGetSelectCount(table) - before);
+	CHECK(actual_row == row && actual_column == column);
+	CHECK(xuiTableViewGetSelectCount(table) == before + (row >= 0));
+	if (actual_row == row && actual_column == column && row >= 0) {
+		xui_rect_t rect, view = xuiTableViewGetViewportRect(table);
+		OK(xuiTableViewGetCellRect(table, row, column, &rect));
+		CHECK(rect.fX >= view.fX && rect.fX + rect.fW <= view.fX + view.fW &&
+			rect.fY >= view.fY && rect.fY + rect.fH <= view.fY + view.fH);
+	}
+}
+
+static void keyboard_edges(void)
+{
+	int mode = 0;
+	OK(xuiTableViewSetAdapter(table, adapter_rows, edge_cell, &mode));
+	OK(xuiTableViewSetSelectedCell(table, 5, 2));
+	expect_key_cell(VK_HOME, 0x147, 0, 5, 0);
+	expect_key_cell(VK_END, 0x14f, 0, 5, 4);
+	expect_key_cell(VK_HOME, 0x147, 1, 0, 2);
+	expect_key_cell(VK_END, 0x14f, 1, 19, 3);
+	mode = 1;
+	OK(xuiTableViewSetSelectedCell(table, 5, 2));
+	expect_key_cell(VK_HOME, 0x147, 1, 1, 2);
+	expect_key_cell(VK_END, 0x14f, 1, 18, 3);
+	mode = 2;
+	OK(xuiTableViewSetSelectedCell(table, -1, -1));
+	expect_key_cell(VK_HOME, 0x147, 1, -1, -1);
+	expect_key_cell(VK_END, 0x14f, 1, -1, -1);
+	OK(xuiTableViewSetAdapter(table, NULL, NULL, NULL));
+}
+
 typedef struct row_paint_t {
 	int row, calls, top;
 } row_paint_t;
@@ -276,6 +329,7 @@ static int frame(void* user)
 	ran = 1;
 	pump();
 	keyboard();
+	keyboard_edges();
 	headers(clip);
 	fractional_rows(&proxy);
 done:
