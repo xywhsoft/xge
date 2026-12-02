@@ -58,6 +58,16 @@ typedef struct native_event_sender {
     CONTROLTYPEID role;
 } native_event_sender;
 
+#if XUI_ENABLE_MENU
+typedef struct native_menu_geometry {
+    native_node* node;
+    struct native_menu_geometry** link;
+    struct native_menu_geometry* next;
+    struct UiaRect bounds;
+    bool offscreen;
+} native_menu_geometry;
+#endif
+
 struct native_node {
     IRawElementProviderSimple simple;
     IRawElementProviderFragment fragment;
@@ -93,6 +103,9 @@ struct native_node {
     int password_before; /* 0 = untracked; 1 = plain; 2 = protected */
     uint32_t invoked_sequence;
     native_event_sender* event_sender;
+#if XUI_ENABLE_MENU
+    native_menu_geometry* menu_geometry;
+#endif
     native_node* next;
 };
 struct native_bridge {
@@ -107,6 +120,11 @@ struct native_bridge {
     UINT_PTR retired_event_timer;
     int retired_event_count;
     bool overlay_structure_pending;
+#if XUI_ENABLE_MENU
+    native_menu_geometry* menu_geometry;
+    native_menu_geometry* menu_geometry_cursor;
+    bool menu_geometry_dirty;
+#endif
 #if XUI_ENABLE_MENUBAR
     bool menu_mode_reported;
 #endif
@@ -147,6 +165,21 @@ static IWindowProviderVtbl window_vtbl;
 static IGridProviderVtbl grid_vtbl;
 static IGridItemProviderVtbl grid_item_vtbl;
 
+#if XUI_ENABLE_MENU
+static void track_menu_geometry(native_node* node, const xui_accessible_node_t* source);
+
+static void untrack_menu_geometry(native_node* node)
+{
+    native_menu_geometry* watch = node->menu_geometry;
+    if (!watch) return;
+    if (node->bridge->menu_geometry_cursor == watch) node->bridge->menu_geometry_cursor = watch->next;
+    *watch->link = watch->next;
+    if (watch->next) watch->next->link = watch->link;
+    node->menu_geometry = NULL;
+    free(watch);
+}
+#endif
+
 #define NODE(type, member, p) ((native_node*)((char*)(p) - offsetof(native_node, member)))
 static ULONG native_addref(native_node* n) { return (ULONG)InterlockedIncrement(&n->refs); }
 static void bridge_release(native_bridge* b) { if (!InterlockedDecrement(&b->refs)) free(b); }
@@ -160,6 +193,9 @@ static ULONG native_release(native_node* n)
 {
     ULONG refs = (ULONG)InterlockedDecrement(&n->refs);
     if (!refs) {
+#if XUI_ENABLE_MENU
+        untrack_menu_geometry(n);
+#endif
         SysFreeString(n->value_before.text);
         free_event_sender(n->event_sender);
         free(n->range_properties_before);
@@ -343,7 +379,11 @@ static native_node* widget_root(native_bridge* b, xui_widget w)
 {
     xui_accessible_node_t a = {0}; a.iSize = sizeof(a);
     if (!w || xuiWidgetGetAccessibleNode(w, 0, &a) != XUI_OK) return NULL;
-    return provider_at(b, w, a.iId, 0);
+    native_node* n = provider_at(b, w, a.iId, 0);
+#if XUI_ENABLE_MENU
+    if (n) track_menu_geometry(n, &a);
+#endif
+    return n;
 }
 static HRESULT fragment_out(native_node* n, IRawElementProviderFragment** out)
 { *out = n ? &n->fragment : NULL; if (n) native_addref(n); return S_OK; }
@@ -501,6 +541,12 @@ static int host_offscreen(native_bridge* bridge)
     return !IsWindowVisible(bridge->window) || IsIconic(bridge->window);
 }
 
+static bool node_offscreen(native_node* node, const xui_accessible_node_t* source)
+{
+    return host_offscreen(node->bridge) || (source->iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) ||
+        (!node->host && node_world_bounds(node->widget, source->tBounds).fW == 0);
+}
+
 static int progress_has_text_value(const xui_accessible_node_t* node)
 {
     return node->iRole == XUI_ACCESSIBLE_ROLE_PROGRESS && node->sValue && *node->sValue &&
@@ -618,6 +664,9 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
         return native_end(context, hr);
     }
     hr = read_node(n, &a);
+#if XUI_ENABLE_MENU
+    if (SUCCEEDED(hr)) track_menu_geometry(n, &a);
+#endif
     if (SUCCEEDED(hr)) switch (id) {
     case UIA_ControlTypePropertyId:
         out->vt = VT_I4;
@@ -644,9 +693,7 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
         out->vt = VT_BOOL; out->boolVal = VARIANT_TRUE; break;
     case UIA_IsEnabledPropertyId: out->vt = VT_BOOL; out->boolVal = (a.iState & XUI_ACCESSIBLE_STATE_DISABLED) ? VARIANT_FALSE : VARIANT_TRUE; break;
     case UIA_IsOffscreenPropertyId: {
-        int offscreen = host_offscreen(n->bridge) || (a.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN);
-        if (!offscreen && !n->host) offscreen = node_world_bounds(n->widget, a.tBounds).fW == 0;
-        out->vt = VT_BOOL; out->boolVal = offscreen ? VARIANT_TRUE : VARIANT_FALSE; break;
+        out->vt = VT_BOOL; out->boolVal = node_offscreen(n, &a) ? VARIANT_TRUE : VARIANT_FALSE; break;
     }
     case UIA_OrientationPropertyId:
         if (a.iRole == XUI_ACCESSIBLE_ROLE_SCROLLBAR) {
@@ -866,16 +913,17 @@ static double viewport_scale(int physical, int logical)
     return logical > 0 ? physical / (double)logical : 1.0;
 }
 
-static HRESULT node_bounds(native_node* n, struct UiaRect* out)
+static HRESULT node_bounds_from_source(native_node* n, const xui_accessible_node_t* source, struct UiaRect* out)
 {
-    xui_accessible_node_t a; HRESULT hr; POINT origin = {0};
+    POINT origin = {0};
+    if (!n->bridge->context || (!n->host && !xuiInternalWidgetIsValid(n->widget)))
+        return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     if (!ClientToScreen(n->bridge->window, &origin)) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
-    hr = read_node(n, &a); if (FAILED(hr)) return hr;
     if (n->host) { RECT rect; GetClientRect(n->bridge->window, &rect); *out = (struct UiaRect){origin.x, origin.y, rect.right, rect.bottom}; }
     else {
         xui_size_t viewport = xuiGetViewportSize(n->bridge->context);
         xui_rect_t rect = n->bridge->window_rect;
-        xui_rect_t bounds = node_world_bounds(n->widget, a.tBounds);
+        xui_rect_t bounds = node_world_bounds(n->widget, source->tBounds);
         double sx = viewport_scale(rect.fW, viewport.iW);
         double sy = viewport_scale(rect.fH, viewport.iH);
         if (!bounds.fW) { *out = (struct UiaRect){0}; return S_OK; }
@@ -883,6 +931,38 @@ static HRESULT node_bounds(native_node* n, struct UiaRect* out)
             origin.y + rect.fY + bounds.fY * sy, bounds.fW * sx, bounds.fH * sy};
     }
     return S_OK;
+}
+
+#if XUI_ENABLE_MENU
+static void track_menu_geometry(native_node* node, const xui_accessible_node_t* source)
+{
+    if (node->menu_geometry || node->host ||
+        (source->iRole != XUI_ACCESSIBLE_ROLE_MENU && source->iRole != XUI_ACCESSIBLE_ROLE_MENU_ITEM) ||
+        !widget_exposed(node->widget)) return;
+    struct UiaRect bounds;
+    if (FAILED(node_bounds_from_source(node, source, &bounds))) return;
+    native_menu_geometry* watch = calloc(1, sizeof(*watch));
+    if (!watch) return;
+    native_bridge* bridge = node->bridge;
+    watch->node = node;
+    watch->bounds = bounds;
+    watch->offscreen = node_offscreen(node, source);
+    watch->link = &bridge->menu_geometry;
+    watch->next = bridge->menu_geometry;
+    if (watch->next) watch->next->link = &watch->next;
+    bridge->menu_geometry = node->menu_geometry = watch;
+}
+#endif
+
+static HRESULT node_bounds(native_node* n, struct UiaRect* out)
+{
+    xui_accessible_node_t source;
+    HRESULT hr = read_node(n, &source);
+    if (FAILED(hr)) return hr;
+#if XUI_ENABLE_MENU
+    track_menu_geometry(n, &source);
+#endif
+    return node_bounds_from_source(n, &source, out);
 }
 static HRESULT STDMETHODCALLTYPE bounds(IRawElementProviderFragment* p, struct UiaRect* out)
 {
@@ -1468,6 +1548,10 @@ static bool hold_event_sender(native_node* n)
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data)
 {
     native_bridge* b = (native_bridge*)data; (void)id;
+#if XUI_ENABLE_MENU
+    if (b->menu_geometry && (message == WM_WINDOWPOSCHANGED || message == WM_SHOWWINDOW || message == WM_SIZE))
+        b->menu_geometry_dirty = true;
+#endif
     if (message == WM_GETOBJECT && (LONG)lp == UiaRootObjectId && b->context)
         return uia_return(window, wp, lp, &b->host->simple);
     if (message == WM_TIMER && b->retired_event_timer && wp == b->retired_event_timer) {
@@ -1483,7 +1567,14 @@ XUI_API int xuiInternalNativeAccessibilityBind(xui_context context, void* native
     if (!xuiInternalContextIsValid(context) || !window || !IsWindow(window) ||
         GetWindowThreadProcessId(window, NULL) != GetCurrentThreadId()) return XUI_ERROR_INVALID_ARGUMENT;
     if (owner_thread && owner_thread != GetCurrentThreadId()) return XUI_ERROR_UNSUPPORTED;
-    for (b = bridges; b; b = b->next) if (b->context == context && b->window == window) { b->window_rect = rect; return XUI_OK; }
+    for (b = bridges; b; b = b->next) if (b->context == context && b->window == window) {
+#if XUI_ENABLE_MENU
+        if (b->menu_geometry && (b->window_rect.fX != rect.fX || b->window_rect.fY != rect.fY ||
+            b->window_rect.fW != rect.fW || b->window_rect.fH != rect.fH)) b->menu_geometry_dirty = true;
+#endif
+        b->window_rect = rect;
+        return XUI_OK;
+    }
     hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     if (FAILED(hr)) return XUI_ERROR_UNSUPPORTED;
     if (!uia_return) {
@@ -1532,7 +1623,16 @@ XUI_API void xuiInternalNativeAccessibilityDetach(xui_context context)
         b->context = NULL; uia_return(b->window, 0, 0, NULL);
         expire_event_senders(b, true);
         n = b->nodes; b->nodes = b->host = NULL;
-        while (n) { native_node* next = n->next; n->widget = NULL; uia_disconnect(&n->simple); native_release(n); n = next; }
+        while (n) {
+            native_node* next = n->next;
+#if XUI_ENABLE_MENU
+            untrack_menu_geometry(n);
+#endif
+            n->widget = NULL;
+            uia_disconnect(&n->simple);
+            native_release(n);
+            n = next;
+        }
         CoUninitialize(); bridge_release(b);
         if (!bridges) { owner_thread = 0; thread_has_bridge = false; }
         break;
@@ -1554,6 +1654,9 @@ static void retire_widget_nodes(xui_widget widget, uint64_t first, uint64_t last
             }
             if (!n->host && n->widget == widget && n->id >= first && n->id <= last) {
                 *link = n->next;
+#if XUI_ENABLE_MENU
+                untrack_menu_geometry(n);
+#endif
                 n->widget = NULL;
                 if (!hold_event_sender(n)) {
                     n->next = retired;
@@ -2203,11 +2306,117 @@ void xuiInternalNativeAccessibilitySyncMenuMode(xui_context context)
 #endif
 
 #if XUI_ENABLE_MENU
+static VARIANT menu_rect_variant(struct UiaRect rect)
+{
+    VARIANT value;
+    VariantInit(&value);
+    SAFEARRAY* array = SafeArrayCreateVector(VT_R8, 0, 4);
+    if (!array) return value;
+    double entries[] = {rect.left, rect.top, rect.width, rect.height};
+    for (LONG i = 0; i < 4; ++i) {
+        if (FAILED(SafeArrayPutElement(array, &i, &entries[i]))) {
+            SafeArrayDestroy(array);
+            return value;
+        }
+    }
+    value.vt = VT_ARRAY | VT_R8;
+    value.parray = array;
+    return value;
+}
+
+static bool same_menu_rect(struct UiaRect a, struct UiaRect b)
+{
+    return a.left == b.left && a.top == b.top && a.width == b.width && a.height == b.height;
+}
+
+static void refresh_menu_geometry(native_node* node)
+{
+    xui_accessible_node_t source;
+    if (!node->menu_geometry || read_node(node, &source) != S_OK || !node->menu_geometry ||
+        !native_event_target_alive(node) || xuiInternalContextDestroyPending(node->bridge->context)) return;
+    if (source.iRole != XUI_ACCESSIBLE_ROLE_MENU && source.iRole != XUI_ACCESSIBLE_ROLE_MENU_ITEM) {
+        untrack_menu_geometry(node);
+        return;
+    }
+    native_menu_geometry* watch = node->menu_geometry;
+    const bool exposed = widget_exposed(node->widget);
+    struct UiaRect bounds = {0};
+    if (exposed && FAILED(node_bounds_from_source(node, &source, &bounds))) return;
+    const bool offscreen = !exposed || node_offscreen(node, &source);
+    const bool old_offscreen = watch->offscreen;
+    const struct UiaRect old_bounds = watch->bounds;
+    const bool bounds_changed = !same_menu_rect(old_bounds, bounds);
+    if (!bounds_changed && offscreen == old_offscreen) return;
+    if (!exposed) {
+        /* A closing menu can leave the tree before UIA obtains event data. */
+        if (!cache_event_sender(node, &source)) return;
+#if XUI_ENABLE_MENUBAR
+        if (menu_bar_root(node, source.iRole)) node->event_sender->role = UIA_MenuBarControlTypeId;
+#endif
+        node->event_sender->expires = GetTickCount64() + EVENT_SENDER_HOLD_MS;
+    }
+    watch->bounds = bounds;
+    watch->offscreen = offscreen;
+    if (bounds_changed) {
+        VARIANT before = menu_rect_variant(old_bounds), after = menu_rect_variant(bounds);
+        if (before.vt != VT_EMPTY && after.vt != VT_EMPTY)
+            (void)uia_property(&node->simple, UIA_BoundingRectanglePropertyId, before, after);
+        VariantClear(&before);
+        VariantClear(&after);
+    }
+    if (offscreen != old_offscreen && native_event_target_alive(node) && node->menu_geometry &&
+        !xuiInternalContextDestroyPending(node->bridge->context)) {
+        VARIANT before, after;
+        VariantInit(&before); VariantInit(&after);
+        before.vt = after.vt = VT_BOOL;
+        before.boolVal = old_offscreen ? VARIANT_TRUE : VARIANT_FALSE;
+        after.boolVal = offscreen ? VARIANT_TRUE : VARIANT_FALSE;
+        (void)uia_property(&node->simple, UIA_IsOffscreenPropertyId, before, after);
+    }
+}
+
+void xuiInternalNativeAccessibilityDirtyMenuGeometry(xui_context context)
+{
+    if (!thread_has_bridge) return;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
+        if (b->menu_geometry) b->menu_geometry_dirty = true;
+        return;
+    }
+}
+
+void xuiInternalNativeAccessibilityFlushMenuGeometry(xui_context context)
+{
+    if (!thread_has_bridge) return;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
+        if (!b->menu_geometry_dirty || !b->menu_geometry || !uia_listening || !uia_listening()) return;
+        b->menu_geometry_dirty = false;
+        InterlockedIncrement(&b->refs);
+        xerror* saved = xrtTakeError();
+        b->menu_geometry_cursor = b->menu_geometry;
+        /* A provider callback can retire this or the next observer. The bridge
+         * owns the cursor so removal can advance it without a temporary array. */
+        while (b->menu_geometry_cursor && b->context == context && !xuiInternalContextDestroyPending(context)) {
+            native_menu_geometry* watch = b->menu_geometry_cursor;
+            native_node* node = watch->node;
+            b->menu_geometry_cursor = watch->next;
+            native_addref(node);
+            refresh_menu_geometry(node);
+            native_release(node);
+        }
+        b->menu_geometry_cursor = NULL;
+        bridge_release(b);
+        xrtClearError();
+        xrtSetErrorTake(saved);
+        return;
+    }
+}
+
 void xuiInternalNativeAccessibilityNotifyMenu(xui_widget widget, bool opened)
 {
     if (!thread_has_bridge || !xuiInternalWidgetIsValid(widget) || (opened && !widget_exposed(widget))) return;
     xui_context context = widget->pContext;
     if (context->bDestroying || xuiInternalContextDestroyPending(context)) return;
+    xuiInternalNativeAccessibilityDirtyMenuGeometry(context);
     native_node* node = virtual_event_target(context, widget, 1);
     if (!node) return;
     xuiInternalOperationEnter(context);
@@ -2219,6 +2428,7 @@ void xuiInternalNativeAccessibilityNotifyMenu(xui_widget widget, bool opened)
         free_event_sender(node->event_sender);
         node->event_sender = NULL;
         if (opened) {
+            track_menu_geometry(node, &source);
 #if XUI_ENABLE_MENUBAR
             /* A client may have subscribed after F10 entered menu mode. */
             xuiInternalNativeAccessibilitySyncMenuMode(context);
@@ -2337,6 +2547,12 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
     if (!thread_has_bridge) return;
     listening = uia_listening && uia_listening();
     for (b = bridges; b; b = b->next) if (b->context == context) {
+#if XUI_ENABLE_MENU
+        if (b->menu_geometry && (event->iType == XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED ||
+            event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED || event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED ||
+            event->iType == XUI_ACCESSIBLE_EVENT_NODE_CHANGED || event->iType == XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED))
+            b->menu_geometry_dirty = true;
+#endif
         if (!listening) {
             /* A client may unsubscribe after we captured the old value. */
             if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED)

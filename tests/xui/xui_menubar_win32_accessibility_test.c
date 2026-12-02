@@ -19,7 +19,8 @@ enum { UNCHANGED, DISABLE, NON_ASCII_MNEMONIC, APPEND, REPLACE, CLEAR_REPOPULATE
 	EVENT_PROBE_READY, EVENT_PROBE_DISABLE, EVENT_PROBE_RESTORE, EVENT_PROBE_NOOP,
 	EXPAND_PROBE_INSTALL, EXPAND_PROBE_ARM, EXPAND_PROBE_OPEN, EXPAND_PROBE_SWITCH, EXPAND_PROBE_MENU_CLOSE,
 	EXPAND_PROBE_FLUSH, EXPAND_PROBE_DRAIN, POPUP_PROBE_CONTEXT_OPEN, POPUP_PROBE_CONTEXT_DESTROY,
-	MODE_PROBE_F10, MODE_PROBE_DISABLE };
+	MODE_PROBE_F10, MODE_PROBE_DISABLE, GEOMETRY_MOVE, GEOMETRY_CLIP, GEOMETRY_RESTORE,
+	GEOMETRY_OPEN, GEOMETRY_MOVE_HWND, GEOMETRY_CLOSE };
 enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED };
 enum { BAR_X = 17, BAR_Y = 13, BAR_WIDTH = 340, BAR_HEIGHT = 28 };
 enum { ACCESS_KEY_MISMATCH = 16 };
@@ -28,9 +29,10 @@ enum { EXPAND_EVENT_MISMATCH = 64 };
 enum { POPUP_TREE_MISMATCH = 128 };
 enum { POPUP_EVENTS_MISMATCH = 256 };
 enum { MODE_EVENTS_MISMATCH = 512 };
+enum { GEOMETRY_EVENTS_MISMATCH = 1024 };
 
 static xui_context context;
-static xui_widget bar, original_menu, replacement_menu, standalone_menu, nested_menu;
+static xui_widget bar, bar_clip, original_menu, replacement_menu, standalone_menu, nested_menu;
 static int calls, value, index;
 static const xui_menubar_item_t initial[] = {
 	{.sText = "&Export", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 10},
@@ -128,6 +130,27 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			CHECK(xuiWidgetSetEnabled(bar, 0) == XUI_OK);
 			CHECK(xuiUpdate(context, 0.0f) == XUI_OK);
 			CHECK(xuiWidgetSetEnabled(bar, 1) == XUI_OK);
+			break;
+		case GEOMETRY_MOVE:
+			CHECK(xuiWidgetSetRect(bar_clip, (xui_rect_t){9, 7, 420, 240}) == XUI_OK);
+			break;
+		case GEOMETRY_CLIP:
+			CHECK(xuiWidgetSetRect(bar_clip, (xui_rect_t){9, 7, BAR_X - 2, 240}) == XUI_OK);
+			break;
+		case GEOMETRY_RESTORE:
+			CHECK(xuiWidgetSetRect(bar_clip, (xui_rect_t){9, 7, 420, 240}) == XUI_OK);
+			break;
+		case GEOMETRY_OPEN:
+			CHECK(xuiMenuBarOpenItem(bar, 0) == XUI_OK);
+			break;
+		case GEOMETRY_MOVE_HWND: {
+			RECT rect;
+			CHECK(GetWindowRect(window, &rect) && SetWindowPos(window, NULL, rect.left + 19, rect.top + 11,
+				0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER));
+			break;
+		}
+		case GEOMETRY_CLOSE:
+			CHECK(xuiMenuBarClose(bar) == XUI_OK);
 			break;
 		default: CHECK(0);
 		}
@@ -360,6 +383,130 @@ static int check_enabled_events(HWND window, IUIAutomation* client, IUIAutomatio
 	printf("MenuBar UIA title events: disabled=%ld enabled=%ld sibling=%ld bad_payload=%ld\n",
 		disabled, restored, sibling, bad_payload);
 	return disabled == 1 && restored == 1 && sibling == 0 && bad_payload == 0 ? 0 : ENABLE_EVENT_MISMATCH;
+}
+
+typedef struct geometry_sink_t {
+	IUIAutomationPropertyChangedEventHandler handler;
+	LONG refs, bounds, offscreen, bad;
+	double rect[4];
+	LONG hidden;
+} geometry_sink_t;
+
+static ULONG STDMETHODCALLTYPE geometry_addref(IUIAutomationPropertyChangedEventHandler* p)
+{ return (ULONG)InterlockedIncrement(&((geometry_sink_t*)p)->refs); }
+
+static ULONG STDMETHODCALLTYPE geometry_release(IUIAutomationPropertyChangedEventHandler* p)
+{ return (ULONG)InterlockedDecrement(&((geometry_sink_t*)p)->refs); }
+
+static HRESULT STDMETHODCALLTYPE geometry_query(IUIAutomationPropertyChangedEventHandler* p, REFIID iid, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationPropertyChangedEventHandler)) return E_NOINTERFACE;
+	*out = p;
+	geometry_addref(p);
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_geometry(IUIAutomationPropertyChangedEventHandler* p,
+	IUIAutomationElement* sender, PROPERTYID property, VARIANT value)
+{
+	geometry_sink_t* sink = (geometry_sink_t*)p;
+	(void)sender;
+	if (property == UIA_BoundingRectanglePropertyId) {
+		LONG first = -1, last = -1;
+		if (value.vt != (VT_ARRAY | VT_R8) || !value.parray || SafeArrayGetDim(value.parray) != 1 ||
+		    FAILED(SafeArrayGetLBound(value.parray, 1, &first)) || FAILED(SafeArrayGetUBound(value.parray, 1, &last)) ||
+		    first != 0 || last != 3) InterlockedIncrement(&sink->bad);
+		else for (LONG i = 0; i < 4; ++i)
+			if (FAILED(SafeArrayGetElement(value.parray, &i, &sink->rect[i]))) InterlockedIncrement(&sink->bad);
+		InterlockedIncrement(&sink->bounds);
+	} else if (property == UIA_IsOffscreenPropertyId) {
+		if (value.vt != VT_BOOL) InterlockedIncrement(&sink->bad);
+		else InterlockedExchange(&sink->hidden, value.boolVal == VARIANT_TRUE);
+		InterlockedIncrement(&sink->offscreen);
+	}
+	return S_OK;
+}
+
+static IUIAutomationPropertyChangedEventHandlerVtbl geometry_vtbl = {
+	geometry_query, geometry_addref, geometry_release, on_geometry
+};
+static geometry_sink_t bar_geometry = {.handler = {&geometry_vtbl}, .refs = 1};
+static geometry_sink_t title_geometry = {.handler = {&geometry_vtbl}, .refs = 1};
+static geometry_sink_t popup_geometry = {.handler = {&geometry_vtbl}, .refs = 1};
+static geometry_sink_t row_geometry = {.handler = {&geometry_vtbl}, .refs = 1};
+
+static RECT watch_geometry(IUIAutomation* client, IUIAutomationElement* element, geometry_sink_t* sink)
+{
+	PROPERTYID ids[] = {UIA_BoundingRectanglePropertyId, UIA_IsOffscreenPropertyId};
+	RECT rect;
+	BOOL hidden;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(element, &rect));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(element, &hidden));
+	CHECK(rect.right > rect.left && rect.bottom > rect.top && !hidden);
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, element, TreeScope_Element,
+		NULL, &sink->handler, ids, (int)(sizeof(ids) / sizeof(ids[0]))));
+	return rect;
+}
+
+static int geometry_matches(geometry_sink_t* sink, LONG bounds, LONG offscreen, BOOL hidden, RECT rect)
+{
+	return wait_for_count(&sink->bounds, bounds, 250) &&
+		(!offscreen || wait_for_count(&sink->offscreen, offscreen, 250)) &&
+		event_count(&sink->bounds) == bounds && event_count(&sink->offscreen) == offscreen && !event_count(&sink->bad) &&
+		(!offscreen || event_count(&sink->hidden) == hidden) &&
+		sink->rect[0] == (double)rect.left && sink->rect[1] == (double)rect.top &&
+		sink->rect[2] == (double)(rect.right - rect.left) && sink->rect[3] == (double)(rect.bottom - rect.top);
+}
+
+static int check_geometry_events(HWND window, IUIAutomation* client, IUIAutomationElement* menubar, IUIAutomationElement* title)
+{
+	RECT rect, moved_bar = watch_geometry(client, menubar, &bar_geometry);
+	RECT moved_title = watch_geometry(client, title, &title_geometry);
+	OffsetRect(&moved_bar, 9, 7);
+	OffsetRect(&moved_title, 9, 7);
+	CHECK(SendMessageW(window, MUTATE, GEOMETRY_MOVE, 0) == 1);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(menubar, &rect));
+	CHECK(EqualRect(&rect, &moved_bar));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(title, &rect));
+	CHECK(EqualRect(&rect, &moved_title));
+	int moved = geometry_matches(&bar_geometry, 1, 0, FALSE, moved_bar) & geometry_matches(&title_geometry, 1, 0, FALSE, moved_title);
+	CHECK(SendMessageW(window, MUTATE, GEOMETRY_CLIP, 0) == 1);
+	BOOL offscreen = FALSE;
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(menubar, &offscreen));
+	CHECK(offscreen);
+	int clipped = geometry_matches(&bar_geometry, 2, 1, TRUE, (RECT){0}) & geometry_matches(&title_geometry, 2, 1, TRUE, (RECT){0});
+	CHECK(SendMessageW(window, MUTATE, GEOMETRY_RESTORE, 0) == 1);
+	int restored = geometry_matches(&bar_geometry, 3, 2, FALSE, moved_bar) & geometry_matches(&title_geometry, 3, 2, FALSE, moved_title);
+	CHECK(SendMessageW(window, MUTATE, GEOMETRY_RESTORE, 0) == 1);
+	Sleep(50);
+	int noop = event_count(&bar_geometry.bounds) == 3 && event_count(&title_geometry.bounds) == 3 &&
+		event_count(&bar_geometry.offscreen) == 2 && event_count(&title_geometry.offscreen) == 2;
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, menubar, &bar_geometry.handler));
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, title, &title_geometry.handler));
+	CHECK(SendMessageW(window, MUTATE, GEOMETRY_OPEN, 0) == 1);
+	IUIAutomationElement* popup = find(client, title, L"Replacement popup", TreeScope_Children);
+	IUIAutomationElement* row = find(client, popup, L"Example command", TreeScope_Children);
+	RECT moved_popup = watch_geometry(client, popup, &popup_geometry);
+	RECT moved_row = watch_geometry(client, row, &row_geometry);
+	OffsetRect(&moved_popup, 19, 11);
+	OffsetRect(&moved_row, 19, 11);
+	CHECK(SendMessageW(window, MUTATE, GEOMETRY_MOVE_HWND, 0) == 1);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(popup, &rect));
+	CHECK(EqualRect(&rect, &moved_popup));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(row, &rect));
+	CHECK(EqualRect(&rect, &moved_row));
+	int host_move = geometry_matches(&popup_geometry, 1, 0, FALSE, moved_popup) & geometry_matches(&row_geometry, 1, 0, FALSE, moved_row);
+	CHECK(SendMessageW(window, MUTATE, GEOMETRY_CLOSE, 0) == 1);
+	int closed = geometry_matches(&popup_geometry, 2, 1, TRUE, (RECT){0}) & geometry_matches(&row_geometry, 2, 1, TRUE, (RECT){0});
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, popup, &popup_geometry.handler));
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, row, &row_geometry.handler));
+	IUIAutomationElement_Release(row);
+	IUIAutomationElement_Release(popup);
+	printf("Menu UIA geometry: move=%d clip=%d restore=%d no-op=%d HWND-move=%d close=%d\n",
+		moved, clipped, restored, noop, host_move, closed);
+	return moved && clipped && restored && noop && host_move && closed ? 0 : GEOMETRY_EVENTS_MISMATCH;
 }
 
 static int check_access_key(IUIAutomationElement* element, const char* label, const wchar_t* expected)
@@ -809,6 +956,7 @@ static int run_client(HWND window)
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(menubar, &bar_focused));
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(other, &title_focused));
 	CHECK(bar_focused && !title_focused);
+	result |= (DWORD)check_geometry_events(window, client, menubar, other);
 	IUIAutomationElement_Release(other);
 	IUIAutomationElement_Release(menubar);
 	IUIAutomationElement_Release(host);
@@ -861,7 +1009,10 @@ int main(int argc, char** argv)
 	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
 	CHECK(xuiSetViewportSize(context, 420, 240) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK);
 	CHECK(xuiSetRootWidget(context, root) == XUI_OK && xuiMenuBarCreate(context, &bar, NULL) == XUI_OK);
-	CHECK(xuiWidgetAddChild(root, bar) == XUI_OK && xuiWidgetSetAccessibleName(bar, "MenuBar identity probe") == XUI_OK);
+	CHECK(xuiWidgetCreate(context, &bar_clip) == XUI_OK && xuiWidgetAddChild(root, bar_clip) == XUI_OK);
+	CHECK(xuiWidgetSetLayoutType(bar_clip, XUI_LAYOUT_MANUAL) == XUI_OK && xuiWidgetSetRect(bar_clip, (xui_rect_t){0, 0, 420, 240}) == XUI_OK);
+	CHECK(xuiWidgetSetOverflow(bar_clip, XUI_OVERFLOW_CLIP) == XUI_OK);
+	CHECK(xuiWidgetAddChild(bar_clip, bar) == XUI_OK && xuiWidgetSetAccessibleName(bar, "MenuBar identity probe") == XUI_OK);
 	CHECK(xuiWidgetSetAccessibleDescription(bar, "MenuBar audit description") == XUI_OK);
 	CHECK(xuiWidgetSetRect(bar, (xui_rect_t){BAR_X, BAR_Y, BAR_WIDTH, BAR_HEIGHT}) == XUI_OK);
 	CHECK(xuiMenuBarSetItems(bar, initial, 2) == XUI_OK && xuiMenuBarSetSelect(bar, on_select, NULL) == XUI_OK);

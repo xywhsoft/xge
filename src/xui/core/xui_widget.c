@@ -3568,6 +3568,10 @@ XUI_API int xuiLayout(xui_context pContext)
 
 	xuiInternalOperationEnter(pContext);
 	iRet = __xuiLayoutOperation(pContext);
+#if defined(_WIN32) && XUI_ENABLE_MENU
+	if ( iRet == XUI_OK && pContext->tLayoutStats.iPassCount > 0 )
+		xuiInternalNativeAccessibilityDirtyMenuGeometry(pContext);
+#endif
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
@@ -5756,6 +5760,9 @@ XUI_API int xuiWidgetSetOverflow(xui_widget pWidget, int iOverflow)
 	__xuiWidgetDamagePaintTree(pWidget);
 	pWidget->tLayout.iOverflow = iOverflow;
 	pWidget->bRenderGeometryDirty = 1;
+#if defined(_WIN32) && XUI_ENABLE_MENU
+	xuiInternalNativeAccessibilityDirtyMenuGeometry(pWidget->pContext);
+#endif
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 

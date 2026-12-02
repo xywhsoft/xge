@@ -32,6 +32,8 @@ void xuiInternalNativeAccessibilityAnnounce(xui_widget, const char* title, const
 void xuiInternalNativeAccessibilityPrepareTransientInvoke(xui_widget, uint64_t node_id, bool notify);
 #if XUI_ENABLE_MENU
 void xuiInternalNativeAccessibilityNotifyMenu(xui_widget, bool opened);
+void xuiInternalNativeAccessibilityDirtyMenuGeometry(xui_context);
+void xuiInternalNativeAccessibilityFlushMenuGeometry(xui_context);
 #endif
 #if XUI_ENABLE_MENUBAR
 void xuiInternalNativeAccessibilitySyncMenuMode(xui_context);

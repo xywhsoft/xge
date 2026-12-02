@@ -737,6 +737,10 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 #if defined(_WIN32)
 	if ( !xuiInternalContextDestroyPending(pContext) )
 		xuiInternalNativeAccessibilityFlushOverlayChange(pContext);
+#if XUI_ENABLE_MENU
+	if ( !xuiInternalContextDestroyPending(pContext) )
+		xuiInternalNativeAccessibilityFlushMenuGeometry(pContext);
+#endif
 #endif
 	pContext->bAccessibilityFlushing = 0;
 }
