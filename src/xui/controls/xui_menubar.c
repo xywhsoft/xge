@@ -621,8 +621,7 @@ static int __xuiMenuBarIndexAt(xui_menubar_data_t* pData, float fX, float fY)
 	if ( pData == NULL ) return -1;
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		tRect = pData->arrItems[i].tRect;
-		if ( __xuiMenuBarItemEnabled(&pData->arrItems[i]) &&
-		     (fX >= tRect.fX) && (fY >= tRect.fY) &&
+		if ( (fX >= tRect.fX) && (fY >= tRect.fY) &&
 		     (fX < tRect.fX + tRect.fW) && (fY < tRect.fY + tRect.fH) ) {
 			return i;
 		}
@@ -1322,6 +1321,7 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 	const xui_menu_item_t* pMenuItem;
 	float fLocalX;
 	float fLocalY;
+	int iHit;
 	int iIndex;
 	int iNext;
 	int iRet;
@@ -1341,7 +1341,8 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	fLocalX = pEvent->fX - tWorld.fX;
 	fLocalY = pEvent->fY - tWorld.fY;
-	iIndex = __xuiMenuBarIndexAt(pData, fLocalX, fLocalY);
+	iHit = __xuiMenuBarIndexAt(pData, fLocalX, fLocalY);
+	iIndex = (iHit >= 0 && __xuiMenuBarItemEnabled(&pData->arrItems[iHit])) ? iHit : -1;
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_MOVE:
 		if ( pData->tPointerOwner.bActive &&
@@ -1389,6 +1390,8 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		}
 		if ( iIndex < 0 ) {
 			if ( pData->iOpen >= 0 ) {
+				/* A disabled heading is inert, not a click on blank bar space. */
+				if ( iHit >= 0 ) return XUI_EVENT_DISPATCH_STOP;
 				iRet = __xuiMenuBarCloseOpen(pWidget, pData);
 				if ( iRet != XUI_OK ) return iRet;
 				if ( __xuiMenuBarGetData(pWidget) == pData ) {

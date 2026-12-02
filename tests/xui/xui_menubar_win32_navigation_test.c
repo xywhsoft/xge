@@ -5,12 +5,12 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { WIDTH = 400, HEIGHT = 240, BLANK = -1, COMMAND = 0, DISABLED = 1, LAST = 2 };
+enum { WIDTH = 640, HEIGHT = 240, BLANK = -1, COMMAND = 0, DISABLED = 1, LAST = 2 };
 
 typedef struct fixture_t {
 	xui_test_proxy_state_t proxy;
 	xui_context context;
-	xui_widget root, before, bar, disabled_menu, last_menu;
+	xui_widget root, before, bar, disabled_menu, last_menu, submenu;
 	HWND window;
 	RECT client;
 	int selects, index, value;
@@ -42,7 +42,14 @@ static void key(fixture_t* f, UINT vk, UINT scan)
 	CHECK(pump(f) == XUI_OK);
 }
 
-static void move(fixture_t* f, int item)
+static void mouse(fixture_t* f, UINT message, int x, int y)
+{
+	SendMessageW(f->window, message, message == WM_LBUTTONDOWN ? MK_LBUTTON : 0,
+		MAKELPARAM(MulDiv(x, f->client.right, WIDTH), MulDiv(y, f->client.bottom, HEIGHT)));
+	CHECK(pump(f) == XUI_OK);
+}
+
+static void bar_mouse(fixture_t* f, UINT message, int item)
 {
 	xui_rect_t world = xuiWidgetGetWorldRect(f->bar);
 	xui_rect_t hit = item == BLANK ? (xui_rect_t){world.fW - 14, 4, 10, 20} :
@@ -50,9 +57,13 @@ static void move(fixture_t* f, int item)
 	int x = (int)(world.fX + hit.fX + hit.fW / 2);
 	int y = (int)(world.fY + hit.fY + hit.fH / 2);
 	CHECK(hit.fW > 0 && hit.fH > 0 && xuiHitTest(f->context, x, y, XUI_WIDGET_HIT_DEFAULT) == f->bar);
-	SendMessageW(f->window, WM_MOUSEMOVE, 0,
-		MAKELPARAM(MulDiv(x, f->client.right, WIDTH), MulDiv(y, f->client.bottom, HEIGHT)));
-	CHECK(pump(f) == XUI_OK);
+	mouse(f, message, x, y);
+}
+
+static void click(fixture_t* f, int item)
+{
+	bar_mouse(f, WM_LBUTTONDOWN, item);
+	bar_mouse(f, WM_LBUTTONUP, item);
 }
 
 static void select_item(xui_widget bar, int index, int value, void* user)
@@ -70,6 +81,11 @@ static int setup(fixture_t* f)
 		{.sText = "Unavailable", .iType = XUI_MENU_ITEM_NORMAL},
 		{.sText = "Available", .iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED},
 	};
+	xui_menu_item_t last_items[] = {
+		choices[0], choices[1],
+		{.sText = "Recent", .iType = XUI_MENU_ITEM_SUBMENU, .iState = XUI_MENU_ITEM_ENABLED},
+		{.sText = "Other", .iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED},
+	};
 	f->window = (HWND)xgePlatformNativeHandle();
 	if (!f->window) return 0;
 	ShowWindow(f->window, SW_HIDE);
@@ -83,11 +99,14 @@ static int setup(fixture_t* f)
 		xuiWidgetSetFocusable(f->before, 1) != XUI_OK || xuiWidgetAddChild(f->root, f->before) != XUI_OK ||
 		xuiMenuCreate(f->context, &f->disabled_menu, NULL) != XUI_OK ||
 		xuiMenuCreate(f->context, &f->last_menu, NULL) != XUI_OK ||
+		xuiMenuCreate(f->context, &f->submenu, NULL) != XUI_OK ||
 		xuiMenuSetItems(f->disabled_menu, choices, 2) != XUI_OK ||
-		xuiMenuSetItems(f->last_menu, choices, 2) != XUI_OK ||
+		xuiMenuSetItems(f->submenu, choices, 2) != XUI_OK ||
 		xuiMenuBarCreate(f->context, &f->bar, NULL) != XUI_OK ||
 		xuiWidgetSetRect(f->bar, (xui_rect_t){20, 20, 360, 28}) != XUI_OK ||
 		xuiWidgetAddChild(f->root, f->bar) != XUI_OK) return 0;
+	last_items[2].pSubmenu = f->submenu;
+	if (xuiMenuSetItems(f->last_menu, last_items, 4) != XUI_OK) return 0;
 	const xui_menubar_item_t items[] = {
 		[COMMAND] = {.sText = "&First", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 10},
 		[DISABLED] = {.sText = "&Disabled", .pMenu = f->disabled_menu},
@@ -104,7 +123,7 @@ static void test_navigation(fixture_t* f)
 	CHECK(xuiGetFocusWidget(f->context) == f->bar && xuiMenuBarGetHoverIndex(f->bar) == COMMAND);
 	key(f, VK_END, 0x14f);
 	CHECK(xuiMenuBarGetHoverIndex(f->bar) == LAST && !xuiMenuBarIsOpen(f->bar));
-	move(f, DISABLED);
+	bar_mouse(f, WM_MOUSEMOVE, DISABLED);
 	printf("After disabled title move: hover=%d, open=%d\n",
 		xuiMenuBarGetHoverIndex(f->bar), xuiMenuBarGetOpenIndex(f->bar));
 	CHECK(xuiMenuBarGetHoverIndex(f->bar) == LAST && !xuiMenuBarIsOpen(f->bar));
@@ -123,17 +142,88 @@ static void test_navigation(fixture_t* f)
 	key(f, VK_F10, 0x44);
 	key(f, VK_END, 0x14f);
 	CHECK(xuiMenuBarGetHoverIndex(f->bar) == LAST);
-	move(f, BLANK);
+	bar_mouse(f, WM_MOUSEMOVE, BLANK);
 	CHECK(xuiMenuBarGetHoverIndex(f->bar) == LAST && !xuiMenuBarIsOpen(f->bar));
-	move(f, COMMAND);
+	bar_mouse(f, WM_MOUSEMOVE, COMMAND);
 	CHECK(xuiMenuBarGetHoverIndex(f->bar) == COMMAND && f->selects == selects);
 	key(f, VK_RETURN, 0x1c);
 	CHECK(f->selects == selects + 1 && f->index == COMMAND && f->value == 10);
 	CHECK(xuiGetFocusWidget(f->context) == f->before);
-	move(f, LAST);
+	bar_mouse(f, WM_MOUSEMOVE, LAST);
 	CHECK(xuiMenuBarGetHoverIndex(f->bar) == LAST && !xuiMenuBarIsOpen(f->bar));
-	move(f, DISABLED);
+	bar_mouse(f, WM_MOUSEMOVE, DISABLED);
 	CHECK(xuiMenuBarGetHoverIndex(f->bar) == -1 && xuiGetFocusWidget(f->context) == f->before);
+}
+
+static void test_disabled_click(fixture_t* f)
+{
+	int selects = f->selects;
+	click(f, LAST);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu && xuiMenuIsOpen(f->last_menu));
+	bar_mouse(f, WM_MOUSEMOVE, DISABLED);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu && xuiMenuGetHoverIndex(f->last_menu) == 1);
+	bar_mouse(f, WM_LBUTTONDOWN, DISABLED);
+	int open_after_down = xuiMenuBarGetOpenIndex(f->bar);
+	bar_mouse(f, WM_LBUTTONUP, DISABLED);
+	int open_after_up = xuiMenuBarGetOpenIndex(f->bar);
+	printf("Disabled heading: down=%d, up=%d, dropdown=%d, bar focus=%d, callbacks=%d\n",
+		open_after_down, open_after_up, xuiMenuIsOpen(f->last_menu),
+		xuiGetFocusWidget(f->context) == f->bar, f->selects - selects);
+	CHECK(open_after_down == LAST && open_after_up == LAST && xuiMenuIsOpen(f->last_menu) &&
+		xuiMenuGetHoverIndex(f->last_menu) == 1 && xuiGetFocusWidget(f->context) == f->bar);
+	CHECK(!xuiMenuIsOpen(f->disabled_menu) && f->selects == selects);
+	CHECK(xuiMenuBarClose(f->bar) == XUI_OK && xuiGetFocusWidget(f->context) == f->before);
+
+	click(f, LAST);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu);
+	click(f, BLANK);
+	CHECK(!xuiMenuBarIsOpen(f->bar) && !xuiMenuIsOpen(f->last_menu) &&
+		xuiGetFocusWidget(f->context) == f->before);
+	click(f, LAST);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu);
+	click(f, LAST);
+	CHECK(!xuiMenuBarIsOpen(f->bar) && !xuiMenuIsOpen(f->last_menu) &&
+		xuiGetFocusWidget(f->context) == f->before && f->selects == selects);
+}
+
+static void test_submenu_routing(fixture_t* f)
+{
+	const int recent = 2, other = 3;
+	key(f, VK_F10, 0x44);
+	key(f, VK_END, 0x14f);
+	key(f, VK_RETURN, 0x1c);
+	key(f, VK_DOWN, 0x150);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu && xuiMenuGetHoverIndex(f->last_menu) == recent);
+	key(f, VK_RIGHT, 0x14d);
+	CHECK(xuiMenuIsOpen(f->submenu) && xuiGetFocusWidget(f->context) == f->submenu);
+	key(f, VK_LEFT, 0x14b);
+	CHECK(!xuiMenuIsOpen(f->submenu) && xuiMenuBarGetOpenMenu(f->bar) == f->last_menu &&
+		xuiGetFocusWidget(f->context) == f->bar);
+
+	CHECK(xuiLayout(f->context) == XUI_OK);
+	xui_rect_t world = xuiWidgetGetWorldRect(f->last_menu);
+	xui_rect_t from = xuiMenuGetItemRect(f->last_menu, recent);
+	xui_rect_t to = xuiMenuGetItemRect(f->last_menu, other);
+	CHECK(world.fW > 16 && from.fH > 0 && to.fH > 0);
+	int x1 = (int)(world.fX + 8), y1 = (int)(world.fY + from.fY + from.fH / 2);
+	int x2 = (int)(world.fX + world.fW - 8), y2 = (int)(world.fY + to.fY + to.fH / 2);
+	CHECK(xuiHitTest(f->context, x1, y1, XUI_WIDGET_HIT_DEFAULT) == f->last_menu);
+	mouse(f, WM_MOUSEMOVE, x1, y1);
+	key(f, VK_RIGHT, 0x14d);
+	CHECK(xuiMenuIsOpen(f->submenu));
+	CHECK(xuiLayout(f->context) == XUI_OK);
+	xui_rect_t child = xuiPopupGetPopupRect(xuiMenuGetPopupWidget(f->submenu));
+	if (x2 >= (int)child.fX - 4) x2 = (int)child.fX - 4;
+	CHECK(x2 > x1 && child.fX > world.fX);
+	CHECK(xuiHitTest(f->context, x2, y2, XUI_WIDGET_HIT_DEFAULT) == f->last_menu);
+	mouse(f, WM_MOUSEMOVE, x2, y2);
+	CHECK(xuiMenuGetHoverIndex(f->last_menu) == recent && xuiMenuIsOpen(f->submenu));
+	CHECK(xuiUpdate(f->context, 0.31f) == XUI_OK);
+	printf("Submenu aim timeout: parent hover=%d, submenu open=%d\n",
+		xuiMenuGetHoverIndex(f->last_menu), xuiMenuIsOpen(f->submenu));
+	CHECK(xuiMenuGetHoverIndex(f->last_menu) == other && !xuiMenuIsOpen(f->submenu));
+	key(f, VK_ESCAPE, 0x01);
+	CHECK(!xuiMenuBarIsOpen(f->bar) && xuiGetFocusWidget(f->context) == f->before);
 }
 
 static int frame(void* user)
@@ -141,7 +231,11 @@ static int frame(void* user)
 	fixture_t f = {0};
 	(void)user;
 	ran = setup(&f);
-	if (ran) test_navigation(&f);
+	if (ran) {
+		test_navigation(&f);
+		test_disabled_click(&f);
+		test_submenu_routing(&f);
+	}
 	else fprintf(stderr, "MenuBar Win32 fixture setup failed\n");
 	if (f.context) xuiDestroy(f.context);
 	xgeQuit();
