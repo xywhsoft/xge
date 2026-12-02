@@ -97,6 +97,98 @@ static int selection(const char* label, int line, const char* expected)
 	return selection_range(label, line, 0, line, 6, expected);
 }
 
+static float scroll_offset(void)
+{
+	xui_scroll_model_t scroll;
+	return OK(xuiTerminalGetScrollSnapshot(terminal, &scroll)) ? scroll.fScrollY : -1.0f;
+}
+
+static int tick(int frames)
+{
+	for (int i = 0; i < frames; ++i) {
+		if (!OK(xuiUpdate(context, 1.0f / 60.0f))) return 0;
+	}
+	return 1;
+}
+
+static void audit_drag_autoscroll(void)
+{
+	char line[16];
+	float before, after;
+	int end_line;
+
+	REQUIRE(OK(xuiTerminalClear(terminal)) && OK(xuiTerminalClearScrollback(terminal)) &&
+		OK(xuiTerminalSetScrollbackLimit(terminal, 32)) && output("\x1b[r"));
+	for (int i = 0; i < 20; ++i) {
+		snprintf(line, sizeof(line), "%sline%02d", i ? "\r\n" : "", i);
+		REQUIRE(output(line));
+	}
+	REQUIRE(scroll_offset() == 16 * CELL_H && OK(xuiTerminalSetScrollOffset(terminal, 8 * CELL_H)));
+
+	/* Deliver one outside move, then leave the captured pointer still. */
+	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 2) && GetCapture() == window &&
+		xuiGetPointerCapture(context) == terminal && mouse(WM_MOUSEMOVE, 4, -4));
+	EXPECT(selection_range("outside move stops at the painted top edge", 8, 4, 10, 0, "08\nline09\n"));
+	before = scroll_offset();
+	REQUIRE(tick(8));
+	after = scroll_offset();
+	printf("held above: %.1f -> %.1f\n", before, after);
+	EXPECT(after >= 0 && after < before && GetCapture() == window);
+	REQUIRE(tick(120) && mouse(WM_LBUTTONUP, 4, -4));
+	EXPECT(scroll_offset() == 0 && GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
+	EXPECT(selection_range("release at oldest scrollback", 0, 4, 10, 0,
+		"00\nline01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\n"));
+	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy),
+		"00\nline01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\n") == 0);
+
+	REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, 8 * CELL_H)) &&
+		mouse(WM_LBUTTONDOWN, 0, 1) && GetCapture() == window && mouse(WM_MOUSEMOVE, 6, 12));
+	EXPECT(selection_range("outside move stops at the painted bottom edge", 9, 0, 11, 6,
+		"line09\nline10\nline11"));
+	before = scroll_offset();
+	REQUIRE(tick(8));
+	after = scroll_offset();
+	printf("held below: %.1f -> %.1f\n", before, after);
+	REQUIRE(OK(xuiTerminalGetSelectionRange(terminal, NULL, NULL, &end_line, NULL)));
+	EXPECT(after > before && after < 16 * CELL_H && end_line > 11 && end_line < 19);
+	REQUIRE(mouse(WM_MOUSEMOVE, 6, 2) && tick(12));
+	EXPECT(scroll_offset() == after);
+	REQUIRE(mouse(WM_MOUSEMOVE, 6, 12) && tick(4));
+	EXPECT(scroll_offset() > after);
+	before = scroll_offset();
+	REQUIRE(OK(xuiTerminalGetSelectionRange(terminal, NULL, NULL, &end_line, NULL)));
+	REQUIRE(mouse(WM_LBUTTONUP, 6, 12) && tick(24));
+	EXPECT(scroll_offset() == before && GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
+	{
+		int released_line;
+		REQUIRE(OK(xuiTerminalGetSelectionRange(terminal, NULL, NULL, &released_line, NULL)));
+		EXPECT(released_line == end_line);
+	}
+
+	REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, 14 * CELL_H)) &&
+		mouse(WM_LBUTTONDOWN, 1, 0) && GetCapture() == window && mouse(WM_MOUSEMOVE, 6, 12) && tick(120));
+	EXPECT(scroll_offset() == 16 * CELL_H);
+	REQUIRE(mouse(WM_LBUTTONUP, 6, 12) && GetCapture() == NULL);
+	EXPECT(selection_range("release at newest scrollback", 14, 1, 19, 6,
+		"ine14\nline15\nline16\nline17\nline18\nline19"));
+
+	REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, 8 * CELL_H)) &&
+		mouse(WM_LBUTTONDOWN, 0, 3) && GetCapture() == window && mouse(WM_MOUSEMOVE, 4, -4) && tick(4));
+	before = scroll_offset();
+	EXPECT(before >= 0 && before < 8 * CELL_H);
+	REQUIRE(ReleaseCapture() && pump() && xuiGetPointerCapture(context) == NULL && tick(24));
+	EXPECT(scroll_offset() == before);
+
+	REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, 8 * CELL_H)) && output("\x1b[?1002h\x1b[?1006h") &&
+		mouse(WM_LBUTTONDOWN, 0, 0) && GetCapture() == window && mouse(WM_MOUSEMOVE, 4, -4) && tick(24));
+	EXPECT(scroll_offset() == 8 * CELL_H);
+	REQUIRE(mouse(WM_LBUTTONUP, 4, -4) && GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
+
+done:
+	return;
+}
+
 static int frame(void* user)
 {
 	xui_widget root = NULL;
@@ -166,6 +258,8 @@ static int frame(void* user)
 	REQUIRE(load_rows() && output("\x1b[2;3r") && OK(xuiTerminalSetSelectionRange(terminal, 0, 0, 1, 3)));
 	REQUIRE(output("\x1b[2T") && screen_and_history("first!\n\n\nfooter"));
 	EXPECT(selection_range("selection clipped above a fully cleared region", 0, 0, 0, COLS, "first!"));
+
+	audit_drag_autoscroll();
 
 done:
 	if (GetCapture() == window) ReleaseCapture();

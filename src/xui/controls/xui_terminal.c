@@ -404,10 +404,13 @@ typedef struct xui_terminal_data_t {
 	int bSelectAll;
 	int bSelecting;
 	int bSelectingWord;
+	int bSelectionDragOutside;
 	int iSelectAnchorLine;
 	int iSelectAnchorColumn;
 	int iSelectEndLine;
 	int iSelectEndColumn;
+	float fSelectionDragX;
+	float fSelectionDragY;
 	float fBaseCellWidth;
 	float fBaseCellHeight;
 	float fBasePadding;
@@ -4386,6 +4389,7 @@ static void __xuiTerminalClearSelectionData(xui_terminal_data_t* pData)
 	pData->bSelectAll = 0;
 	pData->bSelecting = 0;
 	pData->bSelectingWord = 0;
+	pData->bSelectionDragOutside = 0;
 	pData->iSelectAnchorLine = -1;
 	pData->iSelectAnchorColumn = 0;
 	pData->iSelectEndLine = -1;
@@ -4456,13 +4460,9 @@ static int __xuiTerminalEmitSelectionChange(xui_widget pWidget, xui_terminal_dat
 		(int)iStart, (int)iEnd, 0, 0, 1);
 }
 
-static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* pData,
-	const xui_event_t* pEvent, bool bClamp, int* pLine, int* pColumn)
+static int __xuiTerminalContentPointToCell(xui_terminal_data_t* pData,
+	xui_rect_t tContent, float fX, float fY, bool bClamp, int* pLine, int* pColumn)
 {
-	xui_rect_t tContent;
-	xui_rect_t tWorld;
-	float fX;
-	float fY;
 	double fColumn;
 	double fLine;
 	int iOffsetY;
@@ -4470,12 +4470,6 @@ static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* p
 	int iColumn;
 	int iLine;
 
-	if ( pWidget == NULL || pData == NULL || pEvent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiTerminalResolveStyle(pWidget, pData);
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	tContent = xuiWidgetGetContentRect(pWidget);
-	fX = pEvent->fX - tWorld.fX - tContent.fX;
-	fY = pEvent->fY - tWorld.fY - tContent.fY;
 	if ( !isfinite(fX) || !isfinite(fY) || pData->fCellWidth <= 0.0f || pData->fCellHeight <= 0.0f ) {
 		return XUI_ERROR_UNSUPPORTED;
 	}
@@ -4497,6 +4491,20 @@ static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* p
 	if ( pLine != NULL ) *pLine = iLine;
 	if ( pColumn != NULL ) *pColumn = iColumn;
 	return XUI_OK;
+}
+
+static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* pData,
+	const xui_event_t* pEvent, bool bClamp, int* pLine, int* pColumn)
+{
+	xui_rect_t tContent;
+	xui_rect_t tWorld;
+
+	if ( pWidget == NULL || pData == NULL || pEvent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	__xuiTerminalResolveStyle(pWidget, pData);
+	tWorld = xuiWidgetGetWorldRect(pWidget);
+	tContent = xuiWidgetGetContentRect(pWidget);
+	return __xuiTerminalContentPointToCell(pData, tContent, pEvent->fX - tWorld.fX - tContent.fX,
+		pEvent->fY - tWorld.fY - tContent.fY, bClamp, pLine, pColumn);
 }
 
 static int __xuiTerminalSelectionTextToBuffer(xui_terminal_data_t* pData, char* sBuffer, int iCapacity)
@@ -5005,6 +5013,7 @@ static int __xuiTerminalCancelPointer(xui_widget pWidget,
 		xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType) == pWidget;
 	pData->bSelecting = 0;
 	pData->bSelectingWord = 0;
+	pData->bSelectionDragOutside = 0;
 	pData->bMouseCaptured = 0;
 	pData->iMouseButton = 0;
 	pData->iActivePointerId = 0;
@@ -5020,6 +5029,62 @@ static int __xuiTerminalResetSelection(xui_widget pWidget, xui_terminal_data_t* 
 	int iRet = pData->bSelecting ? __xuiTerminalCancelPointer(pWidget, pData, 1) : XUI_OK;
 	if ( __xuiTerminalDataAlive(pWidget, pData) ) __xuiTerminalClearSelectionData(pData);
 	return iRet;
+}
+
+static int __xuiTerminalUpdateDragSelection(xui_widget pWidget, xui_terminal_data_t* pData,
+	float fPointerX, float fPointerY, float fDelta, bool bRelease)
+{
+	xui_rect_t tWorld;
+	xui_rect_t tContent;
+	float fX;
+	float fY;
+	float fOldOffset = pData->tScroll.fScrollY;
+	bool bOutside;
+	bool bEndpointChanged = false;
+	int iLine;
+	int iColumn;
+
+	pData->bSelectionDragOutside = 0;
+	__xuiTerminalResolveStyle(pWidget, pData);
+	tWorld = xuiWidgetGetWorldRect(pWidget);
+	tContent = xuiWidgetGetContentRect(pWidget);
+	fX = fPointerX - tWorld.fX - tContent.fX;
+	fY = fPointerY - tWorld.fY - tContent.fY;
+	if ( !isfinite(fX) || !isfinite(fY) || tContent.fH <= 0.0f ) return XUI_OK;
+	bOutside = fY < 0.0f || fY >= tContent.fH;
+	if ( bOutside ) {
+		float fOvershoot = fY < 0.0f ? fY : fY - tContent.fH;
+		if ( !bRelease ) {
+			pData->bSelectionDragOutside = 1;
+			pData->fSelectionDragX = fPointerX;
+			pData->fSelectionDragY = fPointerY;
+		}
+		if ( fDelta > 0.0f ) {
+			/* Scroll faster farther outside, but cap speed and any stalled frame's step. */
+			float fSpeed = fminf(8.0f * (pData->fCellHeight + fabsf(fOvershoot)), 30.0f * pData->fCellHeight);
+			int iRet = xuiScrollModelScrollBy(&pData->tScroll, 0.0f,
+				copysignf(fSpeed, fOvershoot) * fminf(fDelta, 0.1f));
+			if ( iRet != XUI_OK ) return iRet;
+		}
+		fY = fY < 0.0f ? 0.0f : nextafterf(tContent.fH, 0.0f);
+	}
+	if ( __xuiTerminalContentPointToCell(pData, tContent, fX, fY, true, &iLine, &iColumn) == XUI_OK ) {
+		if ( bOutside ) {
+			int iTop;
+			int iRows = __xuiTerminalViewportRows(pData, __xuiTerminalScrollOffsetPixels(pData), &iTop, NULL);
+			if ( iLine < iTop ) iLine = __xuiTerminalClampLine(pData, iTop);
+			else if ( iLine - iTop >= iRows ) iLine = iTop + iRows - 1;
+		}
+		bEndpointChanged = pData->iSelectEndLine != iLine || pData->iSelectEndColumn != iColumn;
+		if ( bEndpointChanged ) {
+			pData->iSelectEndLine = iLine;
+			pData->iSelectEndColumn = iColumn;
+		}
+	}
+	if ( !bRelease && (bEndpointChanged || pData->tScroll.fScrollY != fOldOffset) ) {
+		__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	}
+	return XUI_OK;
 }
 
 static int __xuiTerminalPointerDown(xui_widget pWidget, xui_terminal_data_t* pData, const xui_event_t* pEvent)
@@ -5127,6 +5192,10 @@ static int __xuiTerminalPointerMove(xui_widget pWidget, xui_terminal_data_t* pDa
 		return XUI_EVENT_DISPATCH_STOP;
 	}
 	if ( pData->bSelectingWord ) return XUI_EVENT_DISPATCH_STOP;
+	if ( pEvent->iPointerType == XUI_POINTER_TYPE_MOUSE ) {
+		(void)__xuiTerminalUpdateDragSelection(pWidget, pData, pEvent->fX, pEvent->fY, 0.0f, false);
+		return XUI_EVENT_DISPATCH_STOP;
+	}
 	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, true, &iLine, &iColumn) == XUI_OK ) {
 		pData->iSelectEndLine = iLine;
 		pData->iSelectEndColumn = iColumn;
@@ -5175,7 +5244,9 @@ static int __xuiTerminalPointerUp(xui_widget pWidget, xui_terminal_data_t* pData
 	if ( pData->bSelectingWord ) {
 		return __xuiTerminalCancelPointer(pWidget, pData, 1) | XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, true, &iLine, &iColumn) == XUI_OK ) {
+	if ( pEvent->iPointerType == XUI_POINTER_TYPE_MOUSE ) {
+		(void)__xuiTerminalUpdateDragSelection(pWidget, pData, pEvent->fX, pEvent->fY, 0.0f, true);
+	} else if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, true, &iLine, &iColumn) == XUI_OK ) {
 		pData->iSelectEndLine = iLine;
 		pData->iSelectEndColumn = iColumn;
 	}
@@ -6827,7 +6898,6 @@ static int __xuiTerminalUpdate(xui_widget pWidget, float fDelta, void* pUser)
 	xui_terminal_data_t* pData;
 	int iRet;
 
-	(void)fDelta;
 	pData = (xui_terminal_data_t*)pUser;
 	if ( pData == NULL ) return XUI_OK;
 	if ( pData->pSession != NULL ) {
@@ -6836,7 +6906,14 @@ static int __xuiTerminalUpdate(xui_widget pWidget, float fDelta, void* pUser)
 		if ( iRet < 0 ) return iRet;
 	}
 	if ( pData->iQueueSize > 0 ) __xuiTerminalClearHoverLinkData(pData);
-	return __xuiTerminalProcessQueue(pWidget, pData, pData->iParseBudget);
+	iRet = __xuiTerminalProcessQueue(pWidget, pData, pData->iParseBudget);
+	if ( iRet != XUI_OK || !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;
+	if ( fDelta > 0.0f && pData->bSelectionDragOutside && pData->bSelecting && !pData->bSelectingWord &&
+	     __xuiTerminalCanInteract(pWidget) &&
+	     xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pData->iActivePointerId, pData->iActivePointerType) == pWidget ) {
+		return __xuiTerminalUpdateDragSelection(pWidget, pData, pData->fSelectionDragX, pData->fSelectionDragY, fDelta, false);
+	}
+	return XUI_OK;
 }
 
 static void __xuiTerminalDefaultLayout(xui_layout_t* pLayout)
