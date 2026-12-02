@@ -1528,6 +1528,9 @@ static int __xuiPropertyGridTableKey(xui_widget pTable, const xui_event_t* pEven
 	     !__xuiPropertyGridWidgetAlive(pData->pWidget, pData) ) return XUI_OK;
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET && __xuiPropertyGridCanInteract(pData->pWidget) &&
 	     !xuiTableGridIsEditing(pData->pTableGrid) ) {
+		const bool bActivation = pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_SPACE;
+		/* Our wrapper handles activation before TableGrid can ignore a held key. */
+		if ( bActivation && (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) ) return XUI_EVENT_DISPATCH_STOP;
 		(void)xuiTableViewGetSelectedCell(pTable, &iRow, &iColumn);
 		if ( iRow < 0 ) (void)xuiTableViewGetActiveCell(pTable, &iRow, &iColumn);
 		iCategory = __xuiPropertyGridVisibleRowCategory(pData, iRow);
@@ -1552,8 +1555,7 @@ static int __xuiPropertyGridTableKey(xui_widget pTable, const xui_event_t* pEven
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		if ( __xuiPropertyGridValidCategory(pData, iCategory) &&
-		     (pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_SPACE ||
-		      pEvent->iKey == XUI_KEY_LEFT || pEvent->iKey == XUI_KEY_RIGHT) ) {
+		     (bActivation || pEvent->iKey == XUI_KEY_LEFT || pEvent->iKey == XUI_KEY_RIGHT) ) {
 			bExpanded = pEvent->iKey == XUI_KEY_RIGHT ? 1 : pEvent->iKey == XUI_KEY_LEFT ? 0 : !pData->arrCategories[iCategory].bExpanded;
 			iRet = xuiPropertyGridSetCategoryExpanded(pData->pWidget, iCategory, bExpanded);
 			if ( iRet != XUI_OK || !__xuiPropertyGridWidgetAlive(pData->pWidget, pData) ) {
@@ -1563,7 +1565,7 @@ static int __xuiPropertyGridTableKey(xui_widget pTable, const xui_event_t* pEven
 			(void)xuiTableViewSetSelectedCell(pTable, iRow, 0);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		if ( pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_SPACE ) {
+		if ( bActivation ) {
 			iProperty = __xuiPropertyGridVisibleRowProperty(pData, iRow);
 			if ( __xuiPropertyGridValidProperty(pData, iProperty) ) {
 				(void)xuiPropertyGridBeginEdit(pData->pWidget, iProperty);
