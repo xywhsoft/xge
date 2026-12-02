@@ -654,6 +654,43 @@ static int __xuiCascaderColumnCount(const xui_cascader_data_t* pData)
 	return n;
 }
 
+static int __xuiCascaderAccessibleRowColumn(const xui_cascader_data_t* pData, int iItem)
+{
+	if ( iItem >= 0 && iItem < pData->iItemCount ) {
+		int iParent = pData->arrItems[iItem].iParent;
+		int iColumns = __xuiCascaderColumnCount(pData);
+		for ( int i = 0; i < iColumns; i++ ) {
+			if ( __xuiCascaderColumnParent(pData, i) == iParent ) return i;
+		}
+	}
+	return -1;
+}
+
+static int __xuiCascaderSameAccessibleColumns(const xui_cascader_data_t* pBefore, const xui_cascader_data_t* pAfter)
+{
+	int iCount = __xuiCascaderColumnCount(pBefore);
+	if ( iCount != __xuiCascaderColumnCount(pAfter) ) return 0;
+	for ( int i = 1; i < iCount; i++ ) {
+		if ( __xuiCascaderColumnParent(pBefore, i) != __xuiCascaderColumnParent(pAfter, i) ) return 0;
+	}
+	return 1;
+}
+
+static int __xuiCascaderExposedSelection(const xui_cascader_data_t* pData)
+{
+	/* The popup Selection pattern contains only rows in the current columns. */
+	return __xuiCascaderAccessibleRowColumn(pData, pData->iSelectedLeaf) >= 0 ? pData->iSelectedLeaf : -1;
+}
+
+static void __xuiCascaderQueueAccessibleColumnChanges(const xui_cascader_data_t* pData,
+	const xui_cascader_data_t* pBefore)
+{
+	if ( !__xuiCascaderSameAccessibleColumns(pBefore, pData) )
+		xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+	if ( __xuiCascaderExposedSelection(pBefore) != __xuiCascaderExposedSelection(pData) )
+		xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+}
+
 static int __xuiCascaderVisibleRows(const xui_cascader_data_t* pData)
 {
 	float fRows;
@@ -933,8 +970,7 @@ static int __xuiCascaderSetSelectedItem(xui_widget pWidget, xui_cascader_data_t*
 	}
 	__xuiCascaderChange(pData);
 	if ( xuiPopupIsOpen(pData->pPopup) ) {
-		xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-		xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+		__xuiCascaderQueueAccessibleColumnChanges(pData, &tOld);
 		__xuiCascaderQueuePanelFocus(pData, tOld.iHoverItem);
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
@@ -982,8 +1018,7 @@ static int __xuiCascaderClearInternal(xui_widget pWidget, xui_cascader_data_t* p
 	}
 	__xuiCascaderChange(pData);
 	if ( xuiPopupIsOpen(pData->pPopup) ) {
-		xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-		xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+		__xuiCascaderQueueAccessibleColumnChanges(pData, &tOld);
 		__xuiCascaderQueuePanelFocus(pData, tOld.iHoverItem);
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
@@ -1388,8 +1423,11 @@ static int __xuiCascaderPanelActivateItem(xui_widget pOwner, xui_cascader_data_t
 		return __xuiCascaderNotifyChange(pOwner, pData);
 	}
 	if ( hasChildren && (iColumn >= pData->iActiveDepth || pData->arrActive[iColumn] != iItem) ) {
+		int iOldSelection = __xuiCascaderExposedSelection(pData);
 		__xuiCascaderSetActiveToItem(pData, iItem);
 		xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+		if ( iOldSelection != __xuiCascaderExposedSelection(pData) )
+			xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 		return __xuiCascaderApplyPopupStyle(pOwner, pData);
 	}
 	if ( pData->pPanel != NULL ) return xuiWidgetInvalidate(pData->pPanel, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -2215,18 +2253,6 @@ static uint64_t __xuiCascaderAccessibleRowId(const xui_cascader_data_t* pData, i
 	return pData->iAccessibleRowBase + (uint64_t)iItem + 2u;
 }
 
-static int __xuiCascaderAccessibleRowColumn(const xui_cascader_data_t* pData, int iItem)
-{
-	if ( iItem >= 0 && iItem < pData->iItemCount ) {
-		int iParent = pData->arrItems[iItem].iParent;
-		int iColumns = __xuiCascaderColumnCount(pData);
-		for ( int i = 0; i < iColumns; i++ ) {
-			if ( __xuiCascaderColumnParent(pData, i) == iParent ) return i;
-		}
-	}
-	return -1;
-}
-
 static int __xuiCascaderAccessiblePanelCount(xui_widget pPanel, void* pUser)
 {
 	xui_cascader_data_t* pData = __xuiCascaderAccessiblePanel(pPanel, pUser);
@@ -2675,7 +2701,8 @@ static int __xuiCascaderAccessibleAction(xui_widget pWidget, int iAction, const 
 	int iItem;
 
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( iAction == XUI_ACCESSIBLE_ACTION_EXPAND ) return xuiCascaderOpen(pWidget);
+	if ( iAction == XUI_ACCESSIBLE_ACTION_EXPAND )
+		return xuiPopupIsOpen(pData->pPopup) ? XUI_OK : xuiCascaderOpen(pWidget);
 	if ( iAction == XUI_ACCESSIBLE_ACTION_COLLAPSE ) return xuiCascaderClose(pWidget);
 	if ( iAction != XUI_ACCESSIBLE_ACTION_SET_VALUE ) return XUI_ERROR_UNSUPPORTED;
 	pValue = (const xui_accessible_value_t*)pPayload;
