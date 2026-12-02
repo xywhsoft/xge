@@ -1410,6 +1410,11 @@ static void __xuiMsgBoxDefaultAction(xui_widget pWidget, void* pUser)
 	if ( !__xuiMsgBoxValid(pBox) ) {
 		return;
 	}
+	if ( pBox->iButtonCount > 0 &&
+	     (!xuiWidgetGetEffectiveEnabled(pBox->arrButtons[0]) ||
+	      !xuiWidgetGetEffectiveVisible(pBox->arrButtons[0])) ) {
+		return;
+	}
 	__xuiMsgBoxCloseResult(pBox, (pBox->iButtonCount > 0) ? pBox->arrButtonResult[0] : XUI_MSGBOX_RESULT_OK);
 }
 
