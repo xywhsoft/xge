@@ -4,6 +4,7 @@ param(
     [string]$WebView2Sdk = $env:WEBVIEW2_SDK_DIR,
     [string]$Out = (Join-Path ([IO.Path]::GetTempPath()) ('xge-webview-position-' + [guid]::NewGuid().ToString('N'))),
     [switch]$RequireRegression,
+    [switch]$RequireBoundaryRegression,
     [switch]$RealCapture
 )
 
@@ -86,6 +87,8 @@ try {
         $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireRegression) { @(1) } else { @(0, 1) }
         Invoke-Probe "$dir/webview-audit.exe" @('position') $allowed "$dir/position.log"
         Invoke-Probe "$dir/webview-audit.exe" @('native') @(0) "$dir/native.log"
+        $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireBoundaryRegression) { @(1) } else { @(0, 1) }
+        Invoke-Probe "$dir/webview-audit.exe" @('boundary') $allowed "$dir/boundary.log"
     }
     New-Item -ItemType Directory -Path "$Out/release" | Out-Null
     Copy-Item -LiteralPath "$Out/webview-audit.exe", "$ReleaseSdk/xge.dll" -Destination "$Out/release"

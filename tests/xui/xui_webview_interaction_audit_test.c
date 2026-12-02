@@ -10,6 +10,7 @@ static xui_context context;
 static xui_widget root, before, after, clip, view;
 static int failures, checks, ready_events, closed_events, focus_events, pointer_events;
 static int (*step)(int action, RECT* rect);
+static int (*focus_request)(int forward);
 static int (*capture_png)(xui_widget widget, xui_web_request* out);
 static int (*request_state)(xui_web_request request);
 static void (*request_release)(xui_web_request request);
@@ -293,6 +294,95 @@ static int position_cases(void)
     return failures != 0;
 }
 
+static int boundary_cases(void)
+{
+    HWND parent = (HWND)xgePlatformNativeHandle();
+    POINT point = {116, 45};
+    const UINT hit_flags = CWP_SKIPINVISIBLE | CWP_SKIPDISABLED;
+    const xui_rect_t normal = {-20, 10, 210, 100};
+    int visibility_writes, bounds_writes;
+    REQUIRE(parent && fixture());
+    REQUIRE(xuiWebViewInitializeAsync(view) == XUI_OK && update());
+    HWND host = FindWindowExW(parent, NULL, L"Static", NULL);
+    REQUIRE(host && IsWindowVisible(parent));
+    check("pending controller does not show a native child", IsWindowVisible(host) != 0, 0);
+    check("pending controller leaves the client point to XUI", ChildWindowFromPointEx(parent, point, hit_flags) == parent, 1);
+
+    REQUIRE(step(11, NULL) == 1 && step(1, NULL) == 1);
+    check("failed first show keeps the native child hidden", IsWindowVisible(host) != 0, 0);
+    check("failed first show leaves the client point to XUI", ChildWindowFromPointEx(parent, point, hit_flags) == parent, 1);
+    check("failed first show records its backend error", xuiWebViewGetNativeError(view) == (int32_t)E_FAIL, 1);
+    REQUIRE(tab_from_before());
+    check("failed first show does not enter Tab order", xuiGetFocusWidget(context) == after, 1);
+    REQUIRE(update());
+    check("successful show retry restores the native hit", ChildWindowFromPointEx(parent, point, hit_flags) == host, 1);
+    check("controller readiness is emitted once", ready_events, 1);
+
+    REQUIRE(tab_from_before() && GetFocus() == host);
+    check("browser Tab reaches the next XUI widget", focus_request(1), 1);
+    check("forward Tab returns native focus to XUI", xuiGetFocusWidget(context) == after && GetFocus() == parent, 1);
+    REQUIRE(xuiDispatchPendingEvents(context) == XUI_OK && tab_from_before() && GetFocus() == host);
+    check("browser Shift+Tab reaches the previous XUI widget", focus_request(0), 1);
+    check("reverse Tab returns native focus to XUI", xuiGetFocusWidget(context) == before && GetFocus() == parent, 1);
+
+    REQUIRE(xuiDispatchPendingEvents(context) == XUI_OK && tab_from_before() && GetFocus() == host);
+    SetFocus(parent);
+    REQUIRE(GetFocus() == parent);
+    check("late browser Tab after native focus leaves is unhandled", focus_request(1), 0);
+    check("late native request does not advance XUI focus", xuiGetFocusWidget(context) == view, 1);
+    REQUIRE(xuiDispatchPendingEvents(context) == XUI_OK && tab_from_before() && GetFocus() == host);
+    REQUIRE(xuiSetFocusWidget(context, after) == XUI_OK && GetFocus() == host);
+    check("late browser Shift+Tab after logical handoff is unhandled", focus_request(0), 0);
+    check("late logical request does not steal the new XUI focus", xuiGetFocusWidget(context) == after, 1);
+
+    REQUIRE(xuiDispatchPendingEvents(context) == XUI_OK && tab_from_before() && GetFocus() == host);
+    REQUIRE(xuiWidgetSetRect(view, (xui_rect_t){-20, 10, 220, 100}) == XUI_OK && xuiLayout(context) == XUI_OK);
+    check("browser Tab from stale controller geometry is unhandled", focus_request(1), 0);
+    check("stale geometry request does not advance XUI focus", xuiGetFocusWidget(context) == view, 1);
+    REQUIRE(xuiWidgetSetRect(view, normal) == XUI_OK && update());
+
+    REQUIRE(tab_from_before() && GetFocus() == host);
+    SetCapture(host);
+    REQUIRE(GetCapture() == host && step(10, NULL) == 1);
+    REQUIRE(xuiWidgetSetRect(view, (xui_rect_t){-20, 10, 230, 100}) == XUI_OK && update());
+    check("failed bounds write hides the stale child", IsWindowVisible(host) != 0, 0);
+    check("failed bounds write leaves the client point to XUI", ChildWindowFromPointEx(parent, point, hit_flags) == parent, 1);
+    check("failed bounds write releases native capture", GetCapture() == host, 0);
+    check("failed bounds write clears native and XUI focus", GetFocus() == parent && xuiGetFocusWidget(context) == NULL, 1);
+    REQUIRE(tab_from_before());
+    check("out-of-sync view is skipped by Tab", xuiGetFocusWidget(context) == after, 1);
+    REQUIRE(update());
+    check("successful bounds retry restores the clipped native hit", ChildWindowFromPointEx(parent, point, hit_flags) == host, 1);
+    REQUIRE(tab_from_before());
+    check("successful bounds retry restores XUI and native focus eligibility", GetFocus() == host && xuiGetFocusWidget(context) == view, 1);
+    if (GetCapture() == host) ReleaseCapture();
+
+    visibility_writes = step(12, NULL);
+    bounds_writes = step(7, NULL);
+    for (int i = 0; i < 256; ++i) REQUIRE(xuiUpdate(context, .016f) == XUI_OK);
+    check("256 idle updates make no visibility writes", step(12, NULL) - visibility_writes, 0);
+    check("256 idle updates make no bounds writes after retry", step(7, NULL) - bounds_writes, 0);
+
+    ShowWindow(parent, SW_HIDE);
+    REQUIRE(!IsWindowVisible(parent) && update());
+    REQUIRE(xuiWidgetSetVisible(clip, 0) == XUI_OK && update());
+    check("clipping under a hidden native parent clears child WS_VISIBLE",
+        (GetWindowLongPtrW(host, GWL_STYLE) & WS_VISIBLE) != 0, 0);
+    ShowWindow(parent, SW_SHOWNA);
+    REQUIRE(IsWindowVisible(parent));
+    check("native parent reshow does not expose a clipped child before XUI updates",
+        ChildWindowFromPointEx(parent, point, hit_flags) == parent, 1);
+    REQUIRE(xuiWidgetSetVisible(clip, 1) == XUI_OK && update());
+    check("XUI visibility restoration shows the clipped viewport again",
+        ChildWindowFromPointEx(parent, point, hit_flags) == host, 1);
+
+    REQUIRE(xuiWebViewClose(view) == XUI_OK);
+    check("closed native child is destroyed", IsWindow(host) != 0, 0);
+    check("closed native child leaves the client point to XUI", ChildWindowFromPointEx(parent, point, hit_flags) == parent, 1);
+    REQUIRE(xuiDestroyChecked(context) == XUI_OK);
+    return failures != 0;
+}
+
 typedef struct native_run_t {
     int (*cases)(void);
     int result;
@@ -317,6 +407,7 @@ int main(int argc, char** argv)
     HMODULE dll = GetModuleHandleW(L"xge.dll");
     REQUIRE(fake && dll);
     step = (void*)GetProcAddress(fake, "fakeWebViewStep");
+    focus_request = (void*)GetProcAddress(fake, "fakeWebViewFocusRequest");
     capture_png = (void*)GetProcAddress(dll, "xuiWebViewCapturePngAsync");
     request_state = (void*)GetProcAddress(dll, "xuiWebRequestGetState");
     request_release = (void*)GetProcAddress(dll, "xuiWebRequestRelease");
@@ -324,7 +415,13 @@ int main(int argc, char** argv)
     xge_desc_t desc = {.iWidth = 500, .iHeight = 320, .sTitle = "WebView fake backend audit",
         .iRunMode = XGE_RUN_GAME_LOOP, .iTargetFPS = 60};
     REQUIRE(xgeInit(&desc) == XGE_OK);
-    native_run_t run = {argc == 2 && strcmp(argv[1], "position") == 0 ? position_cases : native_cases, 2};
+    int (*cases)(void) = native_cases;
+    if (argc == 2 && strcmp(argv[1], "position") == 0) cases = position_cases;
+    if (argc == 2 && strcmp(argv[1], "boundary") == 0) {
+        REQUIRE(focus_request);
+        cases = boundary_cases;
+    }
+    native_run_t run = {cases, 2};
     xgeRun(native_frame, &run);
     xgeUnit();
     printf("WebView audit: %d passed, %d failed\n", checks - failures, failures);
