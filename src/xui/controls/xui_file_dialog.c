@@ -1976,6 +1976,16 @@ static void __xuiFileDialogOverwriteResult(xui_msgbox pBox, int iResult, void* p
     XUI_FILE_DIALOG_VOID_RETURN();
 }
 
+static int __xuiFileDialogOverwriteKeyDown(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	(void)pWidget;
+	(void)pUser;
+	/* A held Enter that opened this prompt must not also confirm it. */
+	if ( pEvent->iKey == XUI_KEY_ENTER && (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) != 0u )
+		return XUI_EVENT_DISPATCH_STOP;
+	return XUI_OK;
+}
+
 static int __xuiFileDialogShowOverwriteConfirm(xui_file_dialog pDialog, const char* sPath)
 {
 	xui_msgbox_desc_t tDesc;
@@ -2009,6 +2019,10 @@ static int __xuiFileDialogShowOverwriteConfirm(xui_file_dialog pDialog, const ch
 		bCreated = 1;
 		iRet = xuiMsgBoxLifetimeWatch(pDialog->pOverwriteBox, &pDialog->tOverwriteWatch,
 			__xuiFileDialogOverwriteInvalidated, pDialog);
+		if ( iRet == XUI_OK ) {
+			iRet = xuiWidgetSetEventHandler(xuiMsgBoxGetWindowWidget(pDialog->pOverwriteBox),
+				XUI_EVENT_KEY_DOWN, __xuiFileDialogOverwriteKeyDown, NULL);
+		}
 		if ( iRet == XUI_OK ) {
 			iRet = xuiMsgBoxSetResult(pDialog->pOverwriteBox,
 				__xuiFileDialogOverwriteResult, pDialog);
@@ -2100,9 +2114,7 @@ static void __xuiFileDialogFileActivate(xui_widget pWidget, int iIndex, int iBut
 		XUI_FILE_DIALOG_VOID_CHECK(xuiFileDialogSetDirectory(pDialog, pDialog->arrEntries[iIndex].sPath));
 		XUI_FILE_DIALOG_VOID_RETURN();
 	}
-	if ( pDialog->iMode != XUI_FILE_DIALOG_MODE_SAVE_FILE ) {
-		XUI_FILE_DIALOG_VOID_CHECK(xuiFileDialogCommit(pDialog));
-	}
+	XUI_FILE_DIALOG_VOID_CHECK(xuiFileDialogCommit(pDialog));
 
     XUI_FILE_DIALOG_VOID_RETURN();
 }

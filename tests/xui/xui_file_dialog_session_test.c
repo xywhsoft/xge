@@ -42,16 +42,24 @@ static void result(xui_file_dialog dialog, int code, const char* path, void* use
 	}
 }
 
-static int key(xui_context context, int code, uint32_t modifiers)
+static int post_key(int type, int code, uint32_t modifiers, uint32_t flags)
 {
-	xge_input_event_t event = {.iSize = sizeof(event), .iType = XGE_EVENT_KEY_DOWN,
-		.iKey = code, .iFlags = XGE_INPUT_EVENT_FLAG_SYNTHETIC, .iModifiers = modifiers};
-	if (xgeInputEventPost(&event) != XGE_OK) return 0;
-	event.iType = XGE_EVENT_KEY_UP;
-	if (xgeInputEventPost(&event) != XGE_OK) return 0;
+	xge_input_event_t event = {.iSize = sizeof(event), .iType = type, .iKey = code,
+		.iFlags = XGE_INPUT_EVENT_FLAG_SYNTHETIC | flags, .iModifiers = modifiers};
+	return xgeInputEventPost(&event) == XGE_OK;
+}
+
+static int pump_keys(xui_context context, int code)
+{
 	int status = xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, 800, 560});
 	if (status != XUI_OK) fprintf(stderr, "XGE key %d pump status %d\n", code, status);
 	return status == XUI_OK;
+}
+
+static int key(xui_context context, int code, uint32_t modifiers)
+{
+	return post_key(XGE_EVENT_KEY_DOWN, code, modifiers, 0) &&
+		post_key(XGE_EVENT_KEY_UP, code, modifiers, 0) && pump_keys(context, code);
 }
 
 static int focus_in(xui_context context, xui_widget window)
@@ -68,15 +76,26 @@ static int find_entry(xui_file_dialog dialog, const char* name)
 	return -1;
 }
 
-static int click_path_space(xui_context context, xui_file_dialog dialog)
+static int click_at(xui_context context, float x, float y)
 {
-	if (xuiLayout(context) != XUI_OK) return 0;
-	xui_rect_t rect = xuiWidgetGetWorldRect(xuiFileDialogGetPathBreadcrumbWidget(dialog));
-	float x = rect.fX + rect.fW - 3.0f, y = rect.fY + rect.fH / 2.0f;
 	return xuiInputPointerDown(context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
 		xuiDispatchPendingEvents(context) == XUI_OK &&
 		xuiInputPointerUp(context, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
 		xuiDispatchPendingEvents(context) == XUI_OK;
+}
+
+static int click_path_space(xui_context context, xui_file_dialog dialog)
+{
+	if (xuiLayout(context) != XUI_OK) return 0;
+	xui_rect_t rect = xuiWidgetGetWorldRect(xuiFileDialogGetPathBreadcrumbWidget(dialog));
+	return click_at(context, rect.fX + rect.fW - 3.0f, rect.fY + rect.fH / 2.0f);
+}
+
+static int click_widget(xui_context context, xui_widget widget)
+{
+	if (!widget || xuiLayout(context) != XUI_OK) return 0;
+	xui_rect_t rect = xuiWidgetGetWorldRect(widget);
+	return click_at(context, rect.fX + rect.fW / 2.0f, rect.fY + rect.fH / 2.0f);
 }
 
 static void keyboard(xui_context context)
@@ -115,6 +134,69 @@ static void keyboard(xui_context context)
 	CHECK(xuiGetFocusWidget(context) != list && focus_in(context, xuiFileDialogGetWindowWidget(dialog)));
 	REQUIRE(key(context, XGE_KEY_TAB, 0));
 	CHECK(xuiGetFocusWidget(context) == list);
+cleanup:
+	if (dialog) xuiFileDialogDestroy(dialog);
+}
+
+static void save_activation(xui_context context, int enter_key)
+{
+	xui_file_dialog dialog = NULL;
+	result_log log = {0};
+	xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = FIXTURE,
+		.sFileName = "draft.txt", .onResult = result, .pResultUser = &log};
+	REQUIRE(xuiSaveFileDialog(context, &dialog, &desc) == XUI_OK);
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	int alpha = find_entry(dialog, "alpha.txt");
+	REQUIRE(alpha >= 0 && xuiGetFocusWidget(context) == name);
+	if (enter_key) {
+		for (int i = 0; i < 12 && xuiGetFocusWidget(context) != list; ++i)
+			REQUIRE(key(context, XGE_KEY_TAB, XGE_KEY_MOD_SHIFT));
+		REQUIRE(xuiGetFocusWidget(context) == list);
+		REQUIRE(key(context, XGE_KEY_END, 0));
+	} else {
+		REQUIRE(xuiLayout(context) == XUI_OK);
+		xui_rect_t world = xuiWidgetGetWorldRect(list);
+		xui_rect_t row = xuiListViewGetItemRect(list, alpha);
+		float x = world.fX + row.fX + row.fW / 2.0f;
+		float y = world.fY + row.fY + row.fH / 2.0f;
+		REQUIRE(click_at(context, x, y));
+		REQUIRE(xuiListViewGetSelected(list) == alpha &&
+			xuiFileDialogGetOverwriteMsgBox(dialog) == NULL);
+		REQUIRE(click_at(context, x, y));
+	}
+	REQUIRE(xuiListViewGetSelected(list) == alpha && !strcmp(xuiInputGetText(name), "alpha.txt"));
+	if (enter_key) {
+		REQUIRE(xuiFileDialogGetOverwriteMsgBox(dialog) == NULL);
+		REQUIRE(post_key(XGE_EVENT_KEY_DOWN, enter_key, 0, 0) && pump_keys(context, enter_key));
+	}
+	xui_msgbox overwrite = xuiFileDialogGetOverwriteMsgBox(dialog);
+	int opened = overwrite && xuiMsgBoxIsOpen(overwrite);
+	printf("save activation (%s): overwrite confirmation %s\n",
+		enter_key == XGE_KEY_ENTER ? "Enter" : enter_key ? "keypad Enter" : "double-click",
+		opened ? "open" : "absent");
+	if (enter_key) {
+		REQUIRE(post_key(XGE_EVENT_KEY_DOWN, enter_key, 0, XGE_INPUT_EVENT_FLAG_REPEAT) &&
+			pump_keys(context, enter_key));
+		REQUIRE(post_key(XGE_EVENT_KEY_UP, enter_key, 0, 0) && pump_keys(context, enter_key));
+		REQUIRE(xuiFileDialogIsOpen(dialog) && log.count == 0 && (!opened || xuiMsgBoxIsOpen(overwrite)));
+	}
+	if (!CHECK(opened)) {
+		/* Continue through the Save button to check the known-good route in the baseline. */
+		if (!click_widget(context, xuiFileDialogGetOkButtonWidget(dialog))) goto cleanup;
+		overwrite = xuiFileDialogGetOverwriteMsgBox(dialog);
+	}
+	REQUIRE(overwrite && xuiMsgBoxIsOpen(overwrite));
+	CHECK(xuiFileDialogIsOpen(dialog) && xuiFileDialogGetResult(dialog) == XUI_FILE_DIALOG_RESULT_NONE &&
+		log.count == 0);
+	REQUIRE(click_widget(context, xuiMsgBoxGetButtonWidget(overwrite, 1)));
+	CHECK(!xuiMsgBoxIsOpen(overwrite) && xuiFileDialogIsOpen(dialog) && log.count == 0);
+	CHECK(xuiListViewGetSelected(list) == alpha && !strcmp(xuiInputGetText(name), "alpha.txt"));
+	REQUIRE(click_widget(context, xuiFileDialogGetOkButtonWidget(dialog)) && xuiMsgBoxIsOpen(overwrite));
+	REQUIRE(enter_key ? key(context, enter_key, 0) :
+		click_widget(context, xuiMsgBoxGetButtonWidget(overwrite, 0)));
+	CHECK(!xuiFileDialogIsOpen(dialog) && log.count == 1 &&
+		log.result == XUI_FILE_DIALOG_RESULT_OK && !strcmp(log.path, FILE_A));
 cleanup:
 	if (dialog) xuiFileDialogDestroy(dialog);
 }
@@ -327,6 +409,9 @@ int main(void)
 	REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	keyboard(context);
+	save_activation(context, XGE_KEY_ENTER);
+	save_activation(context, XGE_KEY_KP_ENTER);
+	save_activation(context, 0);
 	reuse(context);
 	blocked_modeless(context);
 	refresh_tree(context);
