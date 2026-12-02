@@ -19,6 +19,10 @@ typedef struct xui_edit_contract_state_t {
 	int iSelectionChanged;
 	int iValidationChanged;
 	int bLastValid;
+	int iPreedit;
+	int iEnd;
+	int iCommit;
+	int iEndsSeenByCommit;
 } xui_edit_contract_state_t;
 
 static int __xuiEditContractEvent(xui_widget pWidget, const xui_edit_event_t* pEvent, void* pUser)
@@ -30,6 +34,16 @@ static int __xuiEditContractEvent(xui_widget pWidget, const xui_edit_event_t* pE
 	pState->pLastWidget = pWidget;
 	if ( pEvent->iType == XUI_EDIT_EVENT_TEXT_CHANGED ) pState->iTextChanged++;
 	if ( pEvent->iType == XUI_EDIT_EVENT_SELECTION_CHANGED ) pState->iSelectionChanged++;
+	if ( pEvent->iType == XUI_EDIT_EVENT_COMPOSITION_CHANGED ) {
+		if ( pEvent->sText && pEvent->iTextSize == 4 &&
+		     memcmp(pEvent->sText, "mark", 4) == 0 ) pState->iPreedit++;
+		if ( pEvent->iTextSize == 0 && pEvent->bValid &&
+		     pEvent->iCompositionStart == 0 && pEvent->iCompositionEnd == 0 ) pState->iEnd++;
+	}
+	if ( pEvent->iType == XUI_EDIT_EVENT_COMMIT ) {
+		pState->iCommit++;
+		pState->iEndsSeenByCommit = pState->iEnd;
+	}
 	if ( pEvent->iType == XUI_EDIT_EVENT_VALIDATION_CHANGED ) {
 		pState->iValidationChanged++;
 		pState->bLastValid = pEvent->bValid;
@@ -68,6 +82,8 @@ int main(void)
 	xui_tag_input_desc_t tTag;
 	xui_combobox_desc_t tCombo;
 	xui_edit_behavior_t tBehavior;
+	const xui_ime_composition_t tPreedit = {.iSize = sizeof(tPreedit),
+		.sText = "mark", .iTextSize = 4, .iCursor = 4, .bActive = 1};
 	const char* arrItems[] = {"one", "two"};
 	uint32_t iCaps;
 	int iStart;
@@ -116,6 +132,18 @@ int main(void)
 	tBehavior.iSize = sizeof(tBehavior);
 	XUI_TEST_CHECK(xuiEditGetBehavior(pWidget, &tBehavior) == XUI_OK &&
 		tBehavior.iTabBehavior == XUI_EDIT_TAB_INSERT && tBehavior.bCommitOnBlur, "input behavior get");
+	XUI_TEST_CHECK(xuiSetRootWidget(pContext, pWidget) == XUI_OK &&
+		xuiSetFocusWidget(pContext, pWidget) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+		"standalone Input takes focus");
+	XUI_TEST_CHECK(xuiInputImeCompositionEx(pContext, &tPreedit) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && tEventState.iPreedit == 1 &&
+		tEventState.iEnd == 0 && tEventState.iCommit == 0, "Input publishes its marked text");
+	XUI_TEST_CHECK(xuiSetFocusWidget(pContext, NULL) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		tEventState.iEnd == 1 && tEventState.iCommit == 1 && tEventState.iEndsSeenByCommit == 1 &&
+		strcmp(xuiEditGetText(pWidget), "hello") == 0, "Input ends composition before committing on blur");
+	XUI_TEST_CHECK(xuiSetFocusWidget(pContext, pWidget) == XUI_OK &&
+		xuiSetFocusWidget(pContext, NULL) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		tEventState.iEnd == 1 && tEventState.iCommit == 2, "later non-composing blur does not publish another end");
 	XUI_TEST_CHECK(xuiInputSetError(pWidget, 1) == XUI_OK && tEventState.iValidationChanged == 1 &&
 		!tEventState.bLastValid, "input validation event");
 	XUI_TEST_CHECK(xuiEditSetReadonly(pWidget, 1) == XUI_OK && xuiEditIsReadonly(pWidget), "input readonly");

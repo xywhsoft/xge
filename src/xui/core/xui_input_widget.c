@@ -2879,14 +2879,21 @@ static int __xuiInputEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		if ( pEvent->iType == XUI_EVENT_BLUR ) {
 			const xui_edit_behavior_t* pBehavior = xuiInternalEditBehavior(pWidget);
 			int bCommit = pBehavior != NULL && pBehavior->bCommitOnBlur;
+			int bImeComposing;
 			iRet = __xuiInputCancelPointer(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
 			if ( !__xuiInputAlive(pContext, pWidget, pData) ) return XUI_OK;
+			bImeComposing = pData->bImeComposing;
 			__xuiInputImeReset(pData);
 			pData->pHoverDecoration = NULL;
 			(void)__xuiInputDecorationSyncPadding(pWidget, pData);
 			iRet = __xuiInputInvalidateText(pWidget);
 			if ( iRet != XUI_OK ) return iRet;
+			if ( bImeComposing ) {
+				(void)xuiInternalEditEmit(pWidget, XUI_EDIT_EVENT_COMPOSITION_CHANGED,
+					"", pData->iSelectStart, pData->iSelectEnd, 0, 0, 1);
+				if ( !__xuiInputAlive(pContext, pWidget, pData) ) return XUI_OK;
+			}
 			if ( bCommit ) {
 				iRet = xuiInternalEditPrepare(pWidget, XUI_EDIT_EVENT_COMMIT, NULL);
 				if ( iRet != XUI_OK ) return iRet;
