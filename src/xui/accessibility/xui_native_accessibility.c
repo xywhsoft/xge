@@ -880,11 +880,37 @@ static HRESULT STDMETHODCALLTYPE set_value(IValueProvider* p, LPCWSTR value)
     data.iSize = sizeof(data); data.iType = XUI_ACCESSIBLE_VALUE_TEXT; data.sText = text;
     hr = act_on_node(n, &a, XUI_ACCESSIBLE_ACTION_SET_VALUE, &data); free(text); return native_end(context, hr);
 }
+static bool invoke_source_visible(native_node* n, xui_context context)
+{
+    return n->bridge->context == context && !xuiInternalContextDestroyPending(context) &&
+        widget_exposed(n->widget);
+}
+
 static HRESULT STDMETHODCALLTYPE invoke_action(IInvokeProvider* p)
 {
     native_node* n = NODE(IInvokeProvider, invoke, p); xui_context context; HRESULT hr = native_begin(n, &context);
     if (FAILED(hr)) return hr;
-    return native_end(context, act(n, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL));
+    xui_accessible_node_t node;
+    hr = read_node(n, &node);
+    if (FAILED(hr)) return native_end(context, hr);
+    if (node.iState & XUI_ACCESSIBLE_STATE_DISABLED)
+        return native_end(context, (HRESULT)UIA_E_ELEMENTNOTENABLED);
+    if (!(node.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE)))
+        return native_end(context, (HRESULT)UIA_E_NOTSUPPORTED);
+
+    native_addref(n);
+    hr = act_on_node(n, &node, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL);
+    if (hr == S_OK && uia_listening && uia_listening() && invoke_source_visible(n, context)) {
+        xerror* previous = xrtTakeError();
+        /* A callback may hide, retire or replace the sender. Never attribute
+         * the invocation to a new element occupying its former position. */
+        if (read_node(n, &node) == S_OK && invoke_source_visible(n, context))
+            (void)uia_event(&n->simple, UIA_Invoke_InvokedEventId);
+        xrtClearError();
+        xrtSetErrorTake(previous);
+    }
+    native_release(n);
+    return native_end(context, hr);
 }
 static HRESULT STDMETHODCALLTYPE toggle_action(IToggleProvider* p)
 {

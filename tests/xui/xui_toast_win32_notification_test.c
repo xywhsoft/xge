@@ -16,7 +16,8 @@
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Toast Win32 line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(2); } } while (0)
 enum { WIDTH = 640, HEIGHT = 380, DELIVERY_MS = 700 };
 enum phase { POSITIVE = 1, SHOW, QUEUE, COUNTDOWN, REFLOW, KEYBOARD, PROMOTE, ACTION, STACK, CLEAR,
-	SHOW_ACTIONS, HIDE_CLOSE, SHOW_CLOSE, DISABLE_ACTIONS, ENABLE_ACTIONS, FLUSH_ACTIVATION, FLUSH_DISMISSAL };
+	SHOW_ACTIONS, HIDE_CLOSE, SHOW_CLOSE, DISABLE_ACTIONS, ENABLE_ACTIONS, FLUSH_ACTIVATION, FLUSH_DISMISSAL,
+	REVOKE_INVOKE, CHECK_DIRECT_INVOKES };
 
 #define FIRST_TITLE "Toast audit first"
 #define FIRST_BODY "First notification body"
@@ -31,6 +32,7 @@ typedef struct events {
 	IUIAutomationEventHandler live;
 	IUIAutomationPropertyChangedEventHandler property;
 	LONG refs, notifications, live_changes, first, second, positive;
+	LONG invoked, invoked_button, invoked_activate, invoked_close;
 } events;
 
 typedef struct probe_wire {
@@ -40,6 +42,7 @@ typedef struct probe_wire {
 	xui_rect_t visible;
 	int require_announcements;
 	int require_actions;
+	int revoked_calls;
 } probe_wire;
 
 typedef struct probe {
@@ -49,9 +52,10 @@ typedef struct probe {
 	xui_test_proxy_state_t proxy;
 	xui_context context;
 	xui_toast toast;
-	xui_widget root, before, after;
+	xui_widget root, before, after, retiring_button;
 	int first_id, next_id, cancelled_id, clicks, clicked_id, closes, closed_id, reason;
-	int button_clicks, escape_keys;
+	int button_clicks, escape_keys, retired_buttons;
+	int invoke_revoked;
 	float close_size;
 } probe;
 
@@ -100,7 +104,7 @@ static HRESULT STDMETHODCALLTYPE on_notification(IUIAutomationNotificationEventH
 	return S_OK;
 }
 
-static HRESULT STDMETHODCALLTYPE on_live(IUIAutomationEventHandler* self, IUIAutomationElement* sender, EVENTID id)
+static HRESULT STDMETHODCALLTYPE on_automation_event(IUIAutomationEventHandler* self, IUIAutomationElement* sender, EVENTID id)
 {
 	events* sink = CONTAINING_RECORD(self, events, live);
 	if (id == UIA_LiveRegionChangedEventId) {
@@ -111,6 +115,15 @@ static HRESULT STDMETHODCALLTYPE on_live(IUIAutomationEventHandler* self, IUIAut
 		SysFreeString(name);
 		SysFreeString(help);
 		InterlockedIncrement(&sink->live_changes);
+	} else if (id == UIA_Invoke_InvokedEventId) {
+		BSTR name = NULL;
+		if (SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name) {
+			if (!wcscmp(name, L"Tab destination")) InterlockedIncrement(&sink->invoked_button);
+			if (!wcscmp(name, L"Activate")) InterlockedIncrement(&sink->invoked_activate);
+			if (!wcscmp(name, L"Close")) InterlockedIncrement(&sink->invoked_close);
+		}
+		SysFreeString(name);
+		InterlockedIncrement(&sink->invoked);
 	}
 	return S_OK;
 }
@@ -126,10 +139,11 @@ static HRESULT STDMETHODCALLTYPE on_property(IUIAutomationPropertyChangedEventHa
 }
 
 static IUIAutomationNotificationEventHandlerVtbl notification_vtbl = {notification_query, notification_add, notification_release, on_notification};
-static IUIAutomationEventHandlerVtbl live_vtbl = {live_query, live_add, live_release, on_live};
+static IUIAutomationEventHandlerVtbl live_vtbl = {live_query, live_add, live_release, on_automation_event};
 static IUIAutomationPropertyChangedEventHandlerVtbl property_vtbl = {property_query, property_add, property_release, on_property};
 /* UIA may still hold a handler reference after removal. Keep this sink for the process lifetime. */
-static events sink = {{&notification_vtbl}, {&live_vtbl}, {&property_vtbl}, 1, 0, 0, 0, 0, 0};
+static events sink = {.notification = {&notification_vtbl}, .live = {&live_vtbl},
+	.property = {&property_vtbl}, .refs = 1};
 
 static void request(probe_wire* p, enum phase step)
 {
@@ -234,6 +248,16 @@ static IUIAutomationInvokePattern* invoke_pattern(IUIAutomationElement* button)
 	return pattern;
 }
 
+static int invocation_events(const char* phase, LONG button, LONG activate, LONG close)
+{
+	Sleep(DELIVERY_MS);
+	LONG a = read_count(&sink.invoked_button), b = read_count(&sink.invoked_activate);
+	LONG c = read_count(&sink.invoked_close), all = read_count(&sink.invoked);
+	printf("%s: Invoked events total=%ld button=%ld activate=%ld close=%ld (expected %ld/%ld/%ld)\n",
+		phase, all, a, b, c, button, activate, close);
+	return a == button && b == activate && c == close && all == button + activate + close;
+}
+
 static int exercise_actions(probe_wire* p, IUIAutomation* client, IUIAutomationElement* host,
 	IUIAutomationElement* destination)
 {
@@ -243,6 +267,32 @@ static int exercise_actions(probe_wire* p, IUIAutomation* client, IUIAutomationE
 		puts("Toast action contract NOT met: visible item has no named group");
 		return 0;
 	}
+	IUIAutomationCacheRequest* cache = NULL;
+	HR(IUIAutomation_CreateCacheRequest(client, &cache));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Invoke_InvokedEventId, host, TreeScope_Subtree,
+		cache, &sink.live));
+	IUIAutomationCacheRequest_Release(cache);
+	IUIAutomationElement* retiring = named(client, host, L"Retire on invoke");
+	IUIAutomationElement* revocable = named(client, host, L"Revocable command");
+	IUIAutomationInvokePattern* direct = invoke_pattern(destination);
+	IUIAutomationInvokePattern* retire = invoke_pattern(retiring);
+	IUIAutomationInvokePattern* revoked = invoke_pattern(revocable);
+	request(p, REVOKE_INVOKE);
+	HRESULT revoked_hr = IUIAutomationInvokePattern_Invoke(revoked);
+	HR(IUIAutomationInvokePattern_Invoke(direct));
+	HR(IUIAutomationInvokePattern_Invoke(retire));
+	request(p, CHECK_DIRECT_INVOKES);
+	int events_ok = invocation_events("stable and synchronously retired buttons", 1, 0, 0);
+	printf("cached Invoke after capability revoked: HRESULT=%08lx callbacks=%d\n",
+		(unsigned long)revoked_hr, p->revoked_calls);
+	events_ok &= revoked_hr == (HRESULT)UIA_E_NOTSUPPORTED && p->revoked_calls == 0;
+	IUIAutomationInvokePattern_Release(revoked);
+	IUIAutomationElement_Release(revocable);
+	IUIAutomationInvokePattern_Release(retire);
+	IUIAutomationInvokePattern_Release(direct);
+	IUIAutomationElement_Release(retiring);
+	CHECK(named_optional(client, host, L"Retire on invoke") == NULL);
 	CONTROLTYPEID role;
 	BSTR help = NULL;
 	HR(IUIAutomationElement_get_CurrentControlType(group, &role));
@@ -270,6 +320,7 @@ static int exercise_actions(probe_wire* p, IUIAutomation* client, IUIAutomationE
 	request(p, ENABLE_ACTIONS);
 	HR(IUIAutomationInvokePattern_Invoke(invoke_body));
 	CHECK(FAILED(IUIAutomationInvokePattern_Invoke(invoke_close)));
+	events_ok &= invocation_events("accepted before the deferred activation executes", 1, 1, 0);
 	request(p, FLUSH_ACTIVATION);
 
 	IUIAutomationElement* promoted = named(client, host, WIDE(NEXT_TITLE));
@@ -279,6 +330,7 @@ static int exercise_actions(probe_wire* p, IUIAutomation* client, IUIAutomationE
 	CHECK(IUIAutomationInvokePattern_Invoke(invoke_body) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 	CHECK(IUIAutomationInvokePattern_Invoke(invoke_close) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 	HR(IUIAutomationInvokePattern_Invoke(invoke_promoted));
+	events_ok &= invocation_events("one dismissal; no stale, hidden or denied invocations", 1, 1, 1);
 	request(p, FLUSH_DISMISSAL);
 	BOOL focused;
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(destination, &focused));
@@ -292,7 +344,7 @@ static int exercise_actions(probe_wire* p, IUIAutomation* client, IUIAutomationE
 	IUIAutomationElement_Release(body);
 	IUIAutomationElement_Release(group);
 	puts("Toast action contract met: hidden, disabled, deferred, stale-slot and passive close");
-	return 1;
+	return events_ok;
 }
 
 static int run_client(probe_wire* p)
@@ -387,6 +439,38 @@ static void button_click(xui_widget widget, void* user)
 	p->button_clicks++;
 }
 
+static void retire_on_invoke(xui_widget widget, void* user)
+{
+	probe* p = user;
+	CHECK(widget == p->retiring_button);
+	p->retiring_button = NULL;
+	++p->retired_buttons;
+	CHECK(xuiWidgetDestroyChecked(widget) == XUI_OK);
+}
+
+static int revocable_count(xui_widget widget, void* user)
+{ (void)widget; (void)user; return 1; }
+
+static int revocable_node(xui_widget widget, int index, xui_accessible_node_t* node, void* user)
+{
+	if (index != 0) return XUI_ERROR_NOT_FOUND;
+	probe* p = user;
+	node->iId = 1;
+	node->iRole = XUI_ACCESSIBLE_ROLE_BUTTON;
+	node->tBounds = xuiWidgetGetWorldRect(widget);
+	if (!p->invoke_revoked) node->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE);
+	return XUI_OK;
+}
+
+static int revocable_invoke(xui_widget widget, uint64_t id, int action, const void* data, void* user)
+{
+	(void)widget; (void)data;
+	if (id != 1 || action != XUI_ACCESSIBLE_ACTION_ACTIVATE) return XUI_ERROR_UNSUPPORTED;
+	probe* p = user;
+	++p->wire->revoked_calls;
+	return XUI_OK;
+}
+
 static int root_key(xui_widget widget, const xui_event_t* event, void* user)
 {
 	(void)widget;
@@ -417,6 +501,16 @@ static void setup(probe* p)
 		xuiWidgetSetRect(p->after, (xui_rect_t){16, 66, 130, 30}) == XUI_OK &&
 		xuiWidgetSetAccessibleName(p->after, "Tab destination") == XUI_OK && xuiButtonSetClick(p->after, button_click, p) == XUI_OK &&
 		xuiWidgetSetEventHandler(p->root, XUI_EVENT_KEY_DOWN, root_key, p) == XUI_OK);
+	CHECK(xuiButtonCreate(p->context, &p->retiring_button, NULL) == XUI_OK &&
+		xuiWidgetAddChild(p->root, p->retiring_button) == XUI_OK &&
+		xuiWidgetSetRect(p->retiring_button, (xui_rect_t){16, 110, 130, 30}) == XUI_OK &&
+		xuiWidgetSetAccessibleName(p->retiring_button, "Retire on invoke") == XUI_OK &&
+		xuiButtonSetClick(p->retiring_button, retire_on_invoke, p) == XUI_OK);
+	xui_widget revocable = NULL;
+	CHECK(xuiWidgetCreate(p->context, &revocable) == XUI_OK && xuiWidgetAddChild(p->root, revocable) == XUI_OK &&
+		xuiWidgetSetRect(revocable, (xui_rect_t){16, 154, 130, 30}) == XUI_OK &&
+		xuiWidgetSetAccessibleName(revocable, "Revocable command") == XUI_OK &&
+		xuiWidgetSetAccessibilityProvider(revocable, revocable_count, revocable_node, revocable_invoke, p) == XUI_OK);
 	CHECK(xuiLayout(p->context) == XUI_OK && xuiSetFocusWidget(p->context, p->before) == XUI_OK);
 }
 
@@ -590,6 +684,13 @@ static int frame(void* user)
 		CHECK(xuiUpdate(p->context, 0) == XUI_OK);
 		CHECK(p->clicks == 1 && p->closes == 2 && p->closed_id == p->next_id &&
 			p->reason == XUI_TOAST_CLOSE_BUTTON && xuiToastGetActiveCount(p->toast) == 0);
+		break;
+	case CHECK_DIRECT_INVOKES:
+		CHECK(p->button_clicks == 3 && p->retired_buttons == 1 && p->retiring_button == NULL);
+		CHECK(xuiSetFocusWidget(p->context, p->after) == XUI_OK);
+		break;
+	case REVOKE_INVOKE:
+		p->invoke_revoked = 1;
 		break;
 	}
 	if (command) { fflush(stdout); CHECK(SetEvent(p->wire->ready)); }
