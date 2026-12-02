@@ -2,6 +2,7 @@
 #if XGE_ENABLE_XUI
 #include "xui_internal.h"
 #include "xui_callback_hold_internal.h"
+#include "xui_choice_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_proxy_resource.h"
 
@@ -6408,6 +6409,9 @@ static int __xuiWidgetSetFocusableOperation(xui_widget pWidget, int bFocusable)
 		return XUI_OK;
 	}
 	pWidget->bFocusable = bFocusable;
+#if XUI_ENABLE_RADIO_GROUP
+	if ( pWidget->pParent != NULL ) xuiInternalRadioGroupOptionFocusableChanged(pWidget);
+#endif
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	if ( !bFocusable && (pWidget->pContext != NULL) && (pWidget->pContext->pFocusWidget == pWidget) ) {
 		pWidget->bInteractionCancelling = 1;

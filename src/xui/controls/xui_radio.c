@@ -1638,6 +1638,13 @@ static int __xuiRadioGroupReconcileIndex(xui_widget pGroup, xui_radio_group_data
 	return -1;
 }
 
+static int __xuiRadioGroupCanEnterOn(xui_widget pOption)
+{
+	/* A detached group still needs a Tab entry before it is first attached. */
+	return xuiWidgetGetFocusable(pOption) && xuiWidgetGetEffectiveEnabled(pOption) &&
+		xuiWidgetGetEffectiveVisible(pOption);
+}
+
 int xuiInternalRadioGroupSyncTabStops(xui_widget pGroup)
 {
 	xui_radio_group_data_t* pData;
@@ -1649,14 +1656,12 @@ int xuiInternalRadioGroupSyncTabStops(xui_widget pGroup)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pEntry = __xuiRadioGroupRadioAt(pGroup,
 		__xuiRadioGroupReconcileIndex(pGroup, pData));
-	if ( pEntry == NULL || !xuiWidgetGetEffectiveEnabled(pEntry) ||
-	     !xuiWidgetGetEffectiveVisible(pEntry) ) {
+	if ( !__xuiRadioGroupCanEnterOn(pEntry) ) {
 		pEntry = NULL;
 		for ( pChild = xuiWidgetGetFirstChild(pGroup); pChild != NULL;
 		     pChild = xuiWidgetGetNextSibling(pChild) ) {
 			if ( __xuiRadioGroupIsOption(pChild) &&
-			     xuiWidgetGetEffectiveEnabled(pChild) &&
-			     xuiWidgetGetEffectiveVisible(pChild) ) {
+			     __xuiRadioGroupCanEnterOn(pChild) ) {
 				pEntry = pChild;
 				break;
 			}
@@ -1669,6 +1674,14 @@ int xuiInternalRadioGroupSyncTabStops(xui_widget pGroup)
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
+}
+
+void xuiInternalRadioGroupOptionFocusableChanged(xui_widget pWidget)
+{
+	xui_widget pGroup = __xuiRadioFindGroup(pWidget);
+	if ( pGroup != NULL && __xuiRadioGroupIsOption(pWidget) ) {
+		(void)xuiInternalRadioGroupSyncTabStops(pGroup);
+	}
 }
 
 static int __xuiRadioGroupNotify(xui_widget pGroup, xui_radio_group_data_t* pData)

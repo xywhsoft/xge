@@ -267,6 +267,53 @@ done:
 	if ( p.pContext ) xuiDestroy(p.pContext);
 }
 
+static void navigation_focusable(const char* sCase, int bCardFirst)
+{
+	fixture_t p = {0};
+	xui_widget before = NULL, after = NULL;
+	REQUIRE(init(&p, bCardFirst) &&
+		xuiRadioCreate(p.pContext, &before, NULL) == XUI_OK &&
+		xuiWidgetInsertBefore(p.pRoot, before, p.pGroup) == XUI_OK &&
+		xuiRadioCreate(p.pContext, &after, NULL) == XUI_OK &&
+		xuiWidgetAddChild(p.pRoot, after) == XUI_OK &&
+		xuiRadioGroupSetChange(p.pGroup, changed, &p) == XUI_OK &&
+		watch_option(&p, 0) == XUI_OK && watch_option(&p, 1) == XUI_OK &&
+		xuiSetFocusWidget(p.pContext, p.pOption[0]) == XUI_OK);
+
+	REQUIRE(xuiWidgetSetFocusable(p.pOption[0], 0) == XUI_OK);
+	CHECK(!xuiWidgetGetTabStop(p.pOption[0]) && xuiWidgetGetTabStop(p.pOption[1]) &&
+		!xuiWidgetGetTabStop(p.pOption[2]), "non-focusable selection transfers the single Tab entry");
+	CHECK(xuiGetFocusWidget(p.pContext) != p.pOption[0], "old focus no longer belongs to the unavailable member");
+	REQUIRE(xuiSetFocusWidget(p.pContext, before) == XUI_OK);
+	CHECK(xuiFocusNext(p.pContext, 1) == XUI_OK && xuiGetFocusWidget(p.pContext) == p.pOption[1],
+		"Tab enters on the first focusable option");
+	REQUIRE(xuiSetFocusWidget(p.pContext, after) == XUI_OK);
+	CHECK(xuiFocusNext(p.pContext, 0) == XUI_OK && xuiGetFocusWidget(p.pContext) == p.pOption[1],
+		"Shift+Tab uses the same fallback");
+
+	REQUIRE(xuiWidgetSetFocusable(p.pOption[1], 0) == XUI_OK &&
+		xuiWidgetSetFocusable(p.pOption[2], 0) == XUI_OK &&
+		xuiSetFocusWidget(p.pContext, before) == XUI_OK);
+	CHECK(!xuiWidgetGetTabStop(p.pOption[0]) && !xuiWidgetGetTabStop(p.pOption[1]) &&
+		!xuiWidgetGetTabStop(p.pOption[2]) && xuiFocusNext(p.pContext, 1) == XUI_OK &&
+		xuiGetFocusWidget(p.pContext) == after, "Tab skips a group with no eligible options");
+	REQUIRE(xuiWidgetSetFocusable(p.pOption[2], 1) == XUI_OK);
+	CHECK(xuiFocusNext(p.pContext, 0) == XUI_OK && xuiGetFocusWidget(p.pContext) == p.pOption[2],
+		"restoring one unselected option restores Tab access");
+	REQUIRE(xuiWidgetSetFocusable(p.pOption[0], 1) == XUI_OK &&
+		xuiSetFocusWidget(p.pContext, before) == XUI_OK);
+	CHECK(xuiWidgetGetTabStop(p.pOption[0]) && !xuiWidgetGetTabStop(p.pOption[2]) &&
+		xuiFocusNext(p.pContext, 1) == XUI_OK && xuiGetFocusWidget(p.pContext) == p.pOption[0],
+		"the selected option regains the Tab entry without leaving a second stop");
+	CHECK(xuiRadioGroupGetSelectedWidget(p.pGroup) == p.pOption[0] &&
+		checked(&p, 0) && !checked(&p, 1) && !checked(&p, 2) &&
+		p.iCalls == 0 && p.iOptionCalls[0] == 0 && p.iOptionCalls[1] == 0,
+		"focusability changes never change or republish selection");
+
+done:
+	if ( p.pContext ) xuiDestroy(p.pContext);
+}
+
 static void cache_and_geometry(void)
 {
 	const char* sCase = "mixed layout and caches";
@@ -317,16 +364,19 @@ done:
 	if ( p.pContext ) xuiDestroy(p.pContext);
 }
 
-static void selection_work(void)
+static void selection_work(const char* sCase, int iMemberCount)
 {
-	enum { NUM_OPTIONS = 32, NUM_CHANGES = 128, NUM_NOOPS = 32 };
-	const char* sCase = "32-member mixed group";
+	enum { MAX_OPTIONS = 512, NUM_CHANGES = 128, NUM_NOOPS = 32 };
 	fixture_t p = {0};
-	xui_widget arrOptions[NUM_OPTIONS];
+	xui_widget arrOptions[MAX_OPTIONS];
+	xallocationbudget* quota = NULL;
+	xallocationscope scope = {0};
+	xallocationbudgetinfo info = {.Size = sizeof(info)};
+	int active = 0;
 	int iOptionCalls = 0;
 
-	REQUIRE(init(&p, 0) && add_group(&p, &p.pDest));
-	for ( int i = 0; i < NUM_OPTIONS; ++i ) {
+	REQUIRE(iMemberCount > 1 && iMemberCount <= MAX_OPTIONS && init(&p, 0) && add_group(&p, &p.pDest));
+	for ( int i = 0; i < iMemberCount; ++i ) {
 		if ( i % 2 ) {
 			REQUIRE(xuiCheckCardCreate(p.pContext, &arrOptions[i], NULL) == XUI_OK &&
 				xuiRadioGroupAddCheckCard(p.pDest, arrOptions[i]) == XUI_OK &&
@@ -336,30 +386,114 @@ static void selection_work(void)
 				xuiRadioSetChange(arrOptions[i], option_changed, &iOptionCalls) == XUI_OK);
 		}
 	}
-	REQUIRE(xuiRadioGroupSetSelectedIndex(p.pDest, NUM_OPTIONS - 1) == XUI_OK &&
-		xuiRadioGroupSetChange(p.pDest, changed, &p) == XUI_OK);
+	REQUIRE(xuiRadioGroupSetSelectedIndex(p.pDest, iMemberCount - 1) == XUI_OK &&
+		xuiLayout(p.pContext) == XUI_OK && xuiRadioGroupSetChange(p.pDest, changed, &p) == XUI_OK);
 	iOptionCalls = 0;
+	REQUIRE(xrtAllocationBudgetCreate(1, &quota));
+	active = xrtAllocationBudgetEnter(quota, &scope);
+	REQUIRE(active);
 	for ( int i = 0; i < NUM_CHANGES; ++i ) {
-		int iIndex = i % NUM_OPTIONS;
+		int iIndex = (i % 2) ? iMemberCount - 1 : 0;
 		REQUIRE(xuiRadioGroupSetSelectedIndex(p.pDest, iIndex) == XUI_OK);
 		CHECK(p.iCalls == i + 1 && iOptionCalls == 2 * (i + 1) &&
 			p.iIndex == iIndex && p.pReported == arrOptions[iIndex],
 			"one group notification and two option notifications per change");
 	}
 	for ( int i = 0; i < NUM_NOOPS; ++i ) {
-		REQUIRE(xuiRadioGroupSetSelectedWidget(p.pDest, arrOptions[NUM_OPTIONS - 1]) == XUI_OK);
+		REQUIRE(xuiRadioGroupSetSelectedWidget(p.pDest, arrOptions[iMemberCount - 1]) == XUI_OK);
 	}
+	REQUIRE(xrtAllocationBudgetLeave(&scope));
+	active = 0;
+	CHECK(xrtAllocationBudgetInfo(quota, &info) && info.PeakBytes == 0 && info.Rejections == 0,
+		"warm changes and same-selection calls do not allocate");
 	CHECK(p.iCalls == NUM_CHANGES && iOptionCalls == 2 * NUM_CHANGES, "no notifications for same-selection calls");
-	for ( int i = 0; i < NUM_OPTIONS; ++i ) {
+	for ( int i = 0; i < iMemberCount; ++i ) {
 		int bChecked = (i % 2) ? xuiCheckCardGetChecked(arrOptions[i]) : xuiRadioGetChecked(arrOptions[i]);
-		CHECK(bChecked == (i == NUM_OPTIONS - 1) && xuiWidgetGetTabStop(arrOptions[i]) == bChecked,
+		CHECK(bChecked == (i == iMemberCount - 1) && xuiWidgetGetTabStop(arrOptions[i]) == bChecked,
 			"final group has exactly one checked option and Tab stop");
 	}
-	printf("Mixed group: %d changes, %d repeats, %d group callbacks, %d option callbacks\n",
-		NUM_CHANGES, NUM_NOOPS, p.iCalls, iOptionCalls);
+	printf("Mixed group (%d items): %d changes, %d repeats, %d group callbacks, %d option callbacks, %zu allocation bytes\n",
+		iMemberCount, NUM_CHANGES, NUM_NOOPS, p.iCalls, iOptionCalls, info.PeakBytes);
 
 done:
+	if ( active ) (void)xrtAllocationBudgetLeave(&scope);
 	if ( p.pContext ) xuiDestroy(p.pContext);
+	if ( quota ) xrtAllocationBudgetFree(quota);
+}
+
+enum { RESOURCE_RADIO, RESOURCE_GROUP, RESOURCE_OPTION };
+
+static int construct_choice(fixture_t* p, int kind, xui_widget* output)
+{
+	const xui_radio_desc_t desc = {.iSize = sizeof(desc), .sText = "Text owned by the new radio"};
+	if ( kind == RESOURCE_GROUP ) return xuiRadioGroupCreate(p->pContext, output, NULL);
+	if ( kind == RESOURCE_OPTION ) return xuiRadioGroupAddOption(p->pGroup, output, &desc);
+	return xuiRadioCreate(p->pContext, output, &desc);
+}
+
+static size_t constructor_quota(const char* sCase, int kind, size_t limit, int reject)
+{
+	fixture_t p = {0};
+	xui_widget output = NULL;
+	xallocationbudget* quota = NULL;
+	xallocationscope scope = {0};
+	xallocationbudgetinfo info = {.Size = sizeof(info)};
+	size_t peak = 0;
+	int active = 0;
+	REQUIRE(init(&p, 0));
+	REQUIRE(construct_choice(&p, kind, &output) == XUI_OK && output &&
+		xuiWidgetDestroyChecked(output) == XUI_OK);
+	output = p.pRoot;
+	REQUIRE(xrtAllocationBudgetCreate(limit, &quota));
+	active = xrtAllocationBudgetEnter(quota, &scope);
+	REQUIRE(active);
+	int status = construct_choice(&p, kind, &output);
+	REQUIRE(xrtAllocationBudgetLeave(&scope));
+	active = 0;
+	xrtErrorFree(xrtTakeError());
+	REQUIRE(xrtAllocationBudgetInfo(quota, &info));
+	peak = info.PeakBytes;
+	if ( reject ) {
+		CHECK(status == XUI_ERROR_OUT_OF_MEMORY && output == NULL && info.Rejections > 0 &&
+			info.LiveBytes == 0 && info.LiveCount == 0, "constructor rejection leaves no live allocations or output");
+		CHECK(xuiWidgetGetChildCount(p.pGroup) == 3, "failure does not append an option");
+		REQUIRE(construct_choice(&p, kind, &output) == XUI_OK && output);
+	} else {
+		CHECK(status == XUI_OK && output && output != p.pRoot && info.Rejections == 0,
+			"constructor succeeds with full quota");
+	}
+	CHECK(xuiWidgetGetChildCount(p.pGroup) == 3 + (kind == RESOURCE_OPTION) &&
+		xuiRadioGroupGetSelectedWidget(p.pGroup) == p.pOption[0] &&
+		xuiWidgetGetTabStop(p.pOption[0]), "prior selection and its Tab entry survive");
+	REQUIRE(output != p.pRoot && xuiWidgetDestroyChecked(output) == XUI_OK);
+	output = NULL;
+	CHECK(xuiWidgetGetChildCount(p.pGroup) == 3 &&
+		xrtAllocationBudgetInfo(quota, &info) && info.LiveBytes == 0 && info.LiveCount == 0,
+		"retirement releases all of the construction quota");
+
+done:
+	if ( active ) (void)xrtAllocationBudgetLeave(&scope);
+	if ( p.pContext ) xuiDestroy(p.pContext);
+	if ( quota ) xrtAllocationBudgetFree(quota);
+	return peak;
+}
+
+static void constructor_failures(void)
+{
+	static const char* const names[] = {"Radio construction", "RadioGroup construction", "RadioGroup add option"};
+	for ( int i = RESOURCE_RADIO; i <= RESOURCE_OPTION; ++i ) {
+		const char* sCase = names[i];
+		size_t peak = constructor_quota(sCase, i, 64 * 1024, 0);
+		CHECK(peak > 3, "construction has a measurable allocation peak");
+		if ( peak > 3 ) {
+			(void)constructor_quota(sCase, i, 1, 1);
+			(void)constructor_quota(sCase, i, peak / 2, 1);
+			size_t partial = constructor_quota(sCase, i, peak - 1, 1);
+			CHECK(partial > 0, "near-peak failure reached partial construction");
+			(void)constructor_quota(sCase, i, peak, 0);
+		}
+		printf("%s: quota peak %zu bytes\n", sCase, peak);
+	}
 }
 
 int main(void)
@@ -376,8 +510,12 @@ int main(void)
 	escape_key("CheckCard Space Escape", XUI_KEY_SPACE, 1);
 	escape_key("CheckCard Enter Escape", XUI_KEY_ENTER, 1);
 	navigation_order();
+	navigation_focusable("Radio loses Tab eligibility", 0);
+	navigation_focusable("CheckCard loses Tab eligibility", 1);
 	cache_and_geometry();
-	selection_work();
+	selection_work("32-member mixed group", 32);
+	selection_work("512-member mixed group", 512);
+	constructor_failures();
 	printf("Radio/RadioGroup/CheckCard round25: %d assertions, %d failures\n", g_checks, g_failures);
 	return g_failures != 0;
 }
