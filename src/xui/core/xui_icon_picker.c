@@ -488,23 +488,39 @@ static int __xuiIconPickerFindIndex(const xui_icon_picker_data_t* pData, xui_ico
 	return -1;
 }
 
-static int __xuiIconPickerReserveIds(xui_icon_picker_data_t* pData, int iNeeded)
+static int __xuiIconPickerReserveIds(xui_icon_id** ppIds, int* pCapacity, int iNeeded)
 {
 	xui_icon_id* arrNew;
 	int iCapacity;
 
-	if ( pData == NULL || iNeeded < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( iNeeded <= pData->iIconCapacity ) return XUI_OK;
-	iCapacity = (pData->iIconCapacity > 0) ? pData->iIconCapacity : 16;
+	if ( iNeeded < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( iNeeded <= *pCapacity ) return XUI_OK;
+	iCapacity = (*pCapacity > 0) ? *pCapacity : 16;
 	while ( iCapacity < iNeeded ) {
 		if ( iCapacity > 0x3fffffff ) return XUI_ERROR_OUT_OF_MEMORY;
 		iCapacity *= 2;
 	}
-	arrNew = (xui_icon_id*)xrtRealloc(pData->arrIds, (size_t)iCapacity * sizeof(*arrNew));
+	arrNew = (xui_icon_id*)xrtRealloc(*ppIds, (size_t)iCapacity * sizeof(*arrNew));
 	if ( arrNew == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	pData->arrIds = arrNew;
-	pData->iIconCapacity = iCapacity;
+	*ppIds = arrNew;
+	*pCapacity = iCapacity;
 	return XUI_OK;
+}
+
+static void __xuiIconPickerReadIds(xui_icon_picker_data_t* pData)
+{
+	xui_icon_category pCategory = pData->pCategory;
+	uint32_t iSlotCount = xuiIconCategoryGetIconSlotCount(pCategory);
+
+	pData->iIconCount = 0;
+	/* Slot numbers are icon IDs. Keep live IDs dense and sorted for binary lookup. */
+	for ( uint32_t iSlot = 0; iSlot < iSlotCount; ++iSlot ) {
+		xui_icon_id iId = (xui_icon_id)(iSlot + 1u);
+		if ( xuiIconFindById(pCategory, iId) != NULL ) {
+			pData->arrIds[pData->iIconCount++] = iId;
+		}
+	}
+	pData->iCategoryGeneration = xuiIconCategoryGetGeneration(pCategory);
 }
 
 static int __xuiIconPickerCancelPress(xui_widget pWidget, xui_icon_picker_data_t* pData)
@@ -540,8 +556,6 @@ static int __xuiIconPickerSyncCategory(xui_widget pWidget, xui_icon_picker_data_
 	xui_icon_id iOldFocusId;
 	xui_icon_id iOldSelectedId;
 	uint32_t iGeneration;
-	uint32_t iSlotCount;
-	uint32_t iSlot;
 	int iCount;
 	int iOldFocusIndex;
 	int iRet;
@@ -571,19 +585,10 @@ static int __xuiIconPickerSyncCategory(xui_widget pWidget, xui_icon_picker_data_
 	if ( !__xuiIconPickerGeometryValid(pData->iVisibleRows, pData->iVisibleColumns,
 		iCount, pData->fCellWidth, pData->fCellHeight, pData->fGapX, pData->fGapY,
 		pData->fScrollbarSize) ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiIconPickerReserveIds(pData, iCount);
+	iRet = __xuiIconPickerReserveIds(&pData->arrIds, &pData->iIconCapacity, iCount);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( iCount != pData->iIconCount ) pData->bCategoryLayoutDirty = 1;
-	pData->iIconCount = 0;
-	iSlotCount = (pData->pCategory != NULL) ? xuiIconCategoryGetIconSlotCount(pData->pCategory) : 0u;
-	/* Slot numbers are icon IDs. Keep live IDs dense and sorted for binary lookup. */
-	for ( iSlot = 0u; iSlot < iSlotCount; ++iSlot ) {
-		xui_icon_id iId = (xui_icon_id)(iSlot + 1u);
-		if ( xuiIconFindById(pData->pCategory, iId) != NULL ) {
-			pData->arrIds[pData->iIconCount++] = iId;
-		}
-	}
-	pData->iCategoryGeneration = iGeneration;
+	__xuiIconPickerReadIds(pData);
 	pData->iSelectedIndex = __xuiIconPickerFindIndex(pData, pData->iSelectedId);
 	if ( pData->iSelectedIndex < 0 && pData->iSelectedId != XUI_ICON_ID_INVALID ) {
 		pData->iSelectedId = XUI_ICON_ID_INVALID;
@@ -654,20 +659,6 @@ static float __xuiIconPickerVisibleHeight(const xui_icon_picker_data_t* pData)
 {
 	return pData->fCellHeight * (float)pData->iVisibleRows +
 	       pData->fGapY * (float)(pData->iVisibleRows - 1);
-}
-
-static float __xuiIconPickerContentHeight(const xui_icon_picker_data_t* pData)
-{
-	int iRows;
-
-	iRows = __xuiIconPickerTotalRows(pData);
-	if ( iRows <= 0 ) return __xuiIconPickerVisibleHeight(pData);
-	return pData->fCellHeight * (float)iRows + pData->fGapY * (float)(iRows - 1);
-}
-
-static int __xuiIconPickerNeedScrollbar(const xui_icon_picker_data_t* pData)
-{
-	return __xuiIconPickerTotalRows(pData) > pData->iVisibleRows;
 }
 
 static int __xuiIconPickerCellOrigin(int iCell, float fStride)
@@ -1910,8 +1901,10 @@ static int __xuiIconPickerArrangeFrame(xui_widget pWidget, xui_icon_picker_data_
 {
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	xui_widget pFrame = pData->pFrame;
+	uint32_t iSession = pData->iAccessibleSession;
 	int iRet = xuiWidgetSetRect(pFrame, tFrame);
-	if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ) return iRet;
+	if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ||
+	     pData->iAccessibleSession != iSession ) return iRet;
 	return xuiWidgetArrangeChild(pData->pPanel, pFrame, tFrame);
 }
 
@@ -2008,16 +2001,38 @@ static int __xuiIconPickerCreatePopup(xui_widget pWidget, xui_icon_picker_data_t
 	return iRet;
 }
 
+static int __xuiIconPickerApplyGridSize(xui_widget pWidget, xui_icon_picker_data_t* pData, int iCount)
+{
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	uint32_t iSession = pData->iAccessibleSession;
+	int iRows = iCount > 0 ? (iCount - 1) / pData->iVisibleColumns + 1 : 0;
+	float fGridWidth = __xuiIconPickerGridWidth(pData);
+	float fVisibleHeight = __xuiIconPickerVisibleHeight(pData);
+	float fContentHeight = iRows > 0 ?
+		pData->fCellHeight * (float)iRows + pData->fGapY * (float)(iRows - 1) : fVisibleHeight;
+	float fOuterContentWidth = fGridWidth + (iRows > pData->iVisibleRows ? pData->fScrollbarSize : 0.0f);
+	int iRet;
+
+	iRet = xuiPopupSetContentSize(pData->pPopup, fOuterContentWidth, fVisibleHeight);
+	if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ||
+	     pData->iAccessibleSession != iSession ) return iRet;
+	iRet = xuiScrollFrameSetContentSize(pData->pFrame, fGridWidth, fContentHeight);
+	if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ||
+	     pData->iAccessibleSession != iSession ) return iRet;
+	if ( !xuiPopupIsOpen(pData->pPopup) ) {
+		iRet = __xuiIconPickerArrangeFrame(pWidget, pData,
+			(xui_rect_t){0.0f, 0.0f, fOuterContentWidth, fVisibleHeight});
+	}
+	return iRet;
+}
+
 static int __xuiIconPickerApplyPopup(xui_widget pWidget, xui_icon_picker_data_t* pData)
 {
 	xui_context pContext;
 	xui_widget pPopup;
 	xui_widget pFrame;
 	xui_widget pViewport;
-	float fGridWidth;
-	float fVisibleHeight;
-	float fContentHeight;
-	float fOuterContentWidth;
+	uint32_t iSession;
 	int iIconCount;
 	int iRet;
 
@@ -2032,20 +2047,14 @@ static int __xuiIconPickerApplyPopup(xui_widget pWidget, xui_icon_picker_data_t*
 	iRet = __xuiIconPickerSyncCategory(pWidget, pData);
 	if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ) return iRet;
 	iIconCount = pData->iIconCount;
+	iSession = pData->iAccessibleSession;
 	if ( !__xuiIconPickerGeometryValid(pData->iVisibleRows, pData->iVisibleColumns,
 		pData->iIconCount, pData->fCellWidth, pData->fCellHeight, pData->fGapX,
 		pData->fGapY, pData->fScrollbarSize) ) return XUI_ERROR_INVALID_ARGUMENT;
-	fGridWidth = __xuiIconPickerGridWidth(pData);
-	fVisibleHeight = __xuiIconPickerVisibleHeight(pData);
-	fContentHeight = __xuiIconPickerContentHeight(pData);
-	fOuterContentWidth = fGridWidth + (__xuiIconPickerNeedScrollbar(pData) ? pData->fScrollbarSize : 0.0f);
 	iRet = xuiPopupSetOwner(pPopup, pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
 	iRet = xuiPopupSetFocusRestore(pPopup, pWidget);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
-	iRet = xuiPopupSetContentSize(pPopup, fOuterContentWidth, fVisibleHeight);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
 	iRet = __xuiIconPickerApplyPopupColors(pWidget, pData);
@@ -2083,14 +2092,10 @@ static int __xuiIconPickerApplyPopup(xui_widget pWidget, xui_icon_picker_data_t*
 	iRet = xuiScrollFrameSetWheelStep(pFrame, pData->fCellHeight + pData->fGapY);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
-	iRet = xuiScrollFrameSetContentSize(pFrame, fGridWidth, fContentHeight);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
-	if ( !xuiPopupIsOpen(pPopup) ) {
-		iRet = __xuiIconPickerArrangeFrame(pWidget, pData,
-			(xui_rect_t){0.0f, 0.0f, fOuterContentWidth, fVisibleHeight});
-	}
-	if ( iRet == XUI_OK && __xuiIconPickerAlive(pContext, pWidget, pData) && pData->iIconCount == iIconCount )
+	if ( pData->iAccessibleSession != iSession ) return XUI_OK;
+	iRet = __xuiIconPickerApplyGridSize(pWidget, pData, iIconCount);
+	if ( iRet == XUI_OK && __xuiIconPickerAlive(pContext, pWidget, pData) &&
+	     pData->iAccessibleSession == iSession && pData->iIconCount == iIconCount )
 		pData->bCategoryLayoutDirty = 0;
 	return iRet;
 }
@@ -2579,15 +2584,25 @@ XUI_API int xuiIconPickerSetFormatterOwned(xui_widget widget,xui_icon_picker_tex
     return xuiInternalCallbackUpdateEnd(&update,result);
 }
 
+static int __xuiIconPickerPrepareCategory(xui_icon_picker_data_t* pData, int iCount,
+	xui_icon_id** ppIds, int* pCapacity)
+{
+	if ( !__xuiIconPickerGeometryValid(pData->iVisibleRows, pData->iVisibleColumns,
+		iCount, pData->fCellWidth, pData->fCellHeight, pData->fGapX, pData->fGapY,
+		pData->fScrollbarSize) ) return XUI_ERROR_INVALID_ARGUMENT;
+	return iCount > pData->iIconCapacity ? __xuiIconPickerReserveIds(ppIds, pCapacity, iCount) : XUI_OK;
+}
+
 static int __xuiIconPickerSetCategory(xui_widget pWidget, xui_icon_picker_data_t* pData,
 	xui_icon_category pCategory)
 {
 	xui_context pContext;
 	xui_icon_category pOldCategory;
-	xui_icon_id iOldSelectedId;
-	int iOldFocusIndex;
-	int iOldHoverIndex;
+	xui_icon_id* arrNew = NULL;
+	uint32_t iSession;
+	int iCapacity = 0;
 	int iNewCount;
+	int bWasOpen;
 	int iRet;
 
 	pContext = xuiWidgetGetContext(pWidget);
@@ -2598,66 +2613,82 @@ static int __xuiIconPickerSetCategory(xui_widget pWidget, xui_icon_picker_data_t
 		uint32_t iOldGeneration = pData->iCategoryGeneration;
 		int iOldCount = pData->iIconCount;
 		iRet = __xuiIconPickerSyncCategory(pWidget, pData);
-		if ( iRet != XUI_OK ) return iRet;
+		if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ) return iRet;
 		if ( iOldGeneration == pData->iCategoryGeneration && iOldCount == pData->iIconCount &&
 		     !pData->bCategoryLayoutDirty ) return XUI_OK;
 		return __xuiIconPickerRefreshPopup(pWidget, pData);
 	}
-	iNewCount = (pCategory != NULL) ? xuiIconCategoryGetIconCount(pCategory) : 0;
-	if ( !__xuiIconPickerGeometryValid(pData->iVisibleRows, pData->iVisibleColumns,
-		iNewCount, pData->fCellWidth, pData->fCellHeight, pData->fGapX, pData->fGapY,
-		pData->fScrollbarSize) ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiIconPickerReserveIds(pData, iNewCount);
-	if ( iRet != XUI_OK ) return iRet;
-	pOldCategory = pData->pCategory;
-	if ( pOldCategory != NULL ) {
-		iRet = xuiIconCategoryAddRef(pOldCategory);
-		if ( iRet != XUI_OK ) return iRet;
-	}
 	/* Closing can invoke user code that unregisters the incoming category. */
 	if ( pCategory != NULL ) {
 		iRet = xuiIconCategoryAddRef(pCategory);
-		if ( iRet != XUI_OK ) goto release_old_category;
+		if ( iRet != XUI_OK ) return iRet;
 	}
-	iOldSelectedId = pData->iSelectedId;
-	iOldFocusIndex = pData->iFocusIndex;
-	iOldHoverIndex = pData->iHoverIndex;
+	iNewCount = xuiIconCategoryGetIconCount(pCategory);
+	iRet = __xuiIconPickerPrepareCategory(pData, iNewCount, &arrNew, &iCapacity);
+	if ( iRet != XUI_OK ) goto cleanup;
+	/* Damage can allocate: obtain it while the installed category and popup session
+	 * are still untouched. In particular, popup close can swallow damage errors. */
+	iRet = __xuiIconPickerInvalidate(pWidget, pData);
+	if ( iRet != XUI_OK ) goto cleanup;
+	bWasOpen = xuiPopupIsOpen(pData->pPopup);
+	if ( bWasOpen ) {
+		iRet = xuiWidgetInvalidate(pData->pPopup, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		if ( iRet != XUI_OK ) goto cleanup;
+	}
+	iSession = pData->iAccessibleSession;
 	iRet = xuiIconPickerClose(pWidget);
-	if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ||
-	     pData->pCategory != pOldCategory ) goto release_categories;
-	__xuiIconPickerTakeCategory(pData, pCategory);
+	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) || pData->iAccessibleSession != iSession ||
+	     xuiPopupIsOpen(pData->pPopup) ) goto cleanup;
+	if ( iRet != XUI_OK ) goto restore_open;
+
+	/* A close callback can also change the incoming category's size. */
+	iNewCount = xuiIconCategoryGetIconCount(pCategory);
+	iRet = __xuiIconPickerPrepareCategory(pData, iNewCount, &arrNew, &iCapacity);
+	if ( iRet != XUI_OK ) goto restore_open;
+	iRet = __xuiIconPickerApplyGridSize(pWidget, pData, iNewCount);
+	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) || pData->iAccessibleSession != iSession ||
+	     xuiPopupIsOpen(pData->pPopup) ) goto cleanup;
+	if ( iRet == XUI_OK && xuiIconCategoryGetIconCount(pCategory) != iNewCount ) iRet = XUI_ERROR_INVALID_STATE;
+	if ( iRet != XUI_OK ) {
+		(void)__xuiIconPickerApplyGridSize(pWidget, pData, pData->iIconCount);
+		goto restore_open;
+	}
+
+	/* Publish only once the new geometry is ready. The old lease is released last:
+	 * its final Drop can reenter and must see the complete replacement. */
+	pOldCategory = pData->pCategory;
+	pData->pCategory = pCategory;
 	pCategory = NULL;
-	iRet = __xuiIconPickerSyncCategory(pWidget, pData);
-	if ( iRet != XUI_OK ) goto rollback_category;
+	if ( arrNew != NULL ) {
+		xrtFree(pData->arrIds);
+		pData->arrIds = arrNew;
+		pData->iIconCapacity = iCapacity;
+		arrNew = NULL;
+	}
+	__xuiIconPickerReadIds(pData);
+	__xuiIconPickerAdvanceAccessibleSession(pData);
+	++pData->iSelectionRevision;
 	pData->iSelectedId = XUI_ICON_ID_INVALID;
 	pData->iSelectedIndex = -1;
 	pData->iFocusIndex = -1;
 	pData->iHoverIndex = -1;
 	pData->iActiveIndex = -1;
-	iRet = __xuiIconPickerRefreshPopup(pWidget, pData);
-	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) goto release_categories;
-	if ( iRet != XUI_OK ) goto rollback_category;
-	iRet = __xuiIconPickerInvalidate(pWidget, pData);
-	if ( iRet == XUI_OK ) {
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	}
-	goto release_categories;
-
-rollback_category:
-	(void)__xuiIconPickerApplyCategoryData(pData, pOldCategory);
-	(void)__xuiIconPickerSyncCategory(pWidget, pData);
-	pData->iSelectedId = iOldSelectedId;
-	pData->iSelectedIndex = __xuiIconPickerFindIndex(pData, iOldSelectedId);
-	pData->iFocusIndex = iOldFocusIndex;
-	pData->iHoverIndex = iOldHoverIndex;
-	pData->iActiveIndex = -1;
-	(void)__xuiIconPickerRefreshPopup(pWidget, pData);
-release_categories:
-	if ( pCategory != NULL ) (void)xuiIconCategoryRelease(pCategory);
-release_old_category:
+	pData->bCategoryLayoutDirty = 0;
+	pData->bCategoryFocusDirty = 0;
+	pData->iCategoryAccessibilityChanges = 0;
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	if ( pOldCategory != NULL ) (void)xuiIconCategoryRelease(pOldCategory);
+	goto cleanup;
+
+restore_open:
+	if ( bWasOpen && __xuiIconPickerAlive(pContext, pWidget, pData) &&
+	     pData->iAccessibleSession == iSession && !xuiPopupIsOpen(pData->pPopup) )
+		(void)xuiIconPickerOpen(pWidget);
+cleanup:
+	xrtFree(arrNew);
+	if ( pCategory != NULL ) (void)xuiIconCategoryRelease(pCategory);
 	return iRet;
 }
 
