@@ -986,6 +986,14 @@ static int __xuiTreeViewFocusNode(const xui_tree_view_data_t* pData)
 	return (iFocus >= 0 && iFocus < pData->iVisibleCount) ? pData->arrVisible[iFocus] : -1;
 }
 
+static int __xuiTreeViewKeyboardNode(const xui_tree_view_data_t* pData)
+{
+	int iNode = __xuiTreeViewFocusNode(pData);
+	if ( __xuiTreeViewNodeEnabledData(pData, iNode) ) return iNode;
+	iNode = __xuiTreeViewFindNodeData(pData, pData->iSelectedId);
+	return __xuiTreeViewNodeEnabledData(pData, iNode) && pData->arrIndex[iNode].iVisible >= 0 ? iNode : -1;
+}
+
 static void __xuiTreeViewNormalizeSplice(xui_tree_view_data_t* pData,
 	int iFallbackNodeId, int iOldSelectedId, int iFocusNode)
 {
@@ -1687,47 +1695,69 @@ static int __xuiTreeViewContextMenu(xui_widget pWidget, xui_tree_view_data_t* pD
 	void* pContextUser;
 	int iVisible;
 	int iNode;
-	int iNodeId;
+	int iNodeId = -1;
 	int iRet;
 	float fX;
 	float fY;
-	xui_rect_t tAnchor;
-	xui_rect_t tWorld;
+	xui_rect_t tAnchor = {0};
 
 	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) || !xuiWidgetGetEffectiveEnabled(pWidget) ) return XUI_OK;
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU ) {
-		iVisible = pData->iFocusVisible;
-		if ( iVisible < 0 ) iVisible = __xuiTreeViewVisibleIndexData(pData, pData->iSelectedId);
-		tAnchor = (iVisible >= 0) ? xuiTreeViewGetItemRect(pWidget, iVisible) : tWorld;
+	const bool bKeyboard = pEvent->iKey == XUI_KEY_CONTEXT_MENU;
+	if ( !bKeyboard ) {
+		iVisible = __xuiTreeViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY);
+		if ( iVisible >= 0 ) iNodeId = pData->arrNodes[pData->arrVisible[iVisible]].iId;
+	}
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	iRet = xuiSetFocusWidget(pContext, pWidget);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) || !xuiWidgetGetEffectiveEnabled(pWidget) ||
+	     !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_EVENT_DISPATCH_STOP;
+	if ( bKeyboard ) {
+		if ( pData->onContext == NULL ) return XUI_OK;
+		if ( xuiGetFocusWidget(pContext) != pWidget ) return XUI_EVENT_DISPATCH_STOP;
+		iNode = __xuiTreeViewKeyboardNode(pData);
+		iVisible = (iNode >= 0) ? pData->arrIndex[iNode].iVisible : -1;
 		if ( iVisible >= 0 ) {
-			tAnchor.fX += tWorld.fX;
-			tAnchor.fY += tWorld.fY;
+			iNodeId = pData->arrNodes[iNode].iId;
+			iRet = __xuiTreeViewEnsureVisibleIndex(pWidget, pData, iVisible);
+			if ( iRet != XUI_OK ) return iRet;
+			/* Reveal may release capture and run application callbacks. */
+			if ( !__xuiTreeViewWidgetAlive(pWidget, pData) || xuiGetFocusWidget(pContext) != pWidget ||
+			     !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) ) {
+				return XUI_EVENT_DISPATCH_STOP;
+			}
+			iNode = __xuiTreeViewKeyboardNode(pData);
+			if ( iNode < 0 || pData->arrNodes[iNode].iId != iNodeId || pData->arrIndex[iNode].iVisible != iVisible ) {
+				return XUI_EVENT_DISPATCH_STOP;
+			}
 		}
 	} else {
-		iVisible = __xuiTreeViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY);
-		tAnchor = tWorld;
-	}
-	xuiInternalContextMenuPoint(pEvent, tAnchor, &fX, &fY);
-	iNode = (iVisible >= 0 && iVisible < pData->iVisibleCount) ? pData->arrVisible[iVisible] : -1;
-	iNodeId = (iNode >= 0) ? pData->arrNodes[iNode].iId : -1;
-	iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
-	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
-	iNode = __xuiTreeViewFindNodeData(pData, iNodeId);
-	iVisible = (iNode >= 0) ? pData->arrIndex[iNode].iVisible : -1;
-	if ( iNode >= 0 && __xuiTreeViewNodeEnabledData(pData, iNode) ) {
-		iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iVisible, 1);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 		iNode = __xuiTreeViewFindNodeData(pData, iNodeId);
 		iVisible = (iNode >= 0) ? pData->arrIndex[iNode].iVisible : -1;
-	} else {
-		iVisible = -1;
-		iNode = -1;
+		if ( iVisible >= 0 && __xuiTreeViewNodeEnabledData(pData, iNode) ) {
+			iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iVisible, 1);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			iNode = __xuiTreeViewFindNodeData(pData, iNodeId);
+			iVisible = (iNode >= 0) ? pData->arrIndex[iNode].iVisible : -1;
+		}
+		if ( iVisible < 0 || !__xuiTreeViewNodeEnabledData(pData, iNode) ) {
+			iVisible = -1;
+			iNode = -1;
+		}
 	}
 	onContext = pData->onContext;
 	pContextUser = pData->pContextUser;
 	if ( onContext != NULL ) {
+		if ( bKeyboard ) {
+			xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+			tAnchor = (iVisible >= 0) ? xuiTreeViewGetItemRect(pWidget, iVisible) : tWorld;
+			if ( iVisible >= 0 ) {
+				tAnchor.fX += tWorld.fX;
+				tAnchor.fY += tWorld.fY;
+			}
+		}
+		xuiInternalContextMenuPoint(pEvent, tAnchor, &fX, &fY);
 		return __xuiOwnedInvoke_xuiTreeViewSetContextMenu(pWidget,pData,onContext,pContextUser ,iNode >= 0 ? pData->arrNodes[iNode].iId : -1,iVisible,fX,fY);
 	}
 	return XUI_OK;
