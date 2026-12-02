@@ -543,22 +543,41 @@ static int __xuiToastInvalidateActive(xui_toast_model_t* pToast)
 	return XUI_OK;
 }
 
-static void __xuiToastRefreshHover(xui_toast_model_t* pToast, bool bInvalidate)
+static bool __xuiToastRefreshHover(xui_toast_model_t* pToast, bool bInvalidate, bool bRetest)
 {
 	unsigned iHover = 0, iClose = 0;
-	/* Input keeps the real hit widget even while move delivery is captured. */
 	for ( int i = 0; i < XUI_POINTER_MAX; ++i ) {
 		const xui_pointer_state_t* pPointer = &pToast->pContext->arrPointerStates[i];
 		xui_widget pWidget = pPointer->pHoverWidget;
+		/* Leave and contact cancellation clear hover but retain the coordinates. */
 		if ( !pPointer->bAllocated || !pWidget ) continue;
+		int iX = pPointer->fPointerX, iY = pPointer->fPointerY;
+		if ( bRetest ) {
+			/* Reflow can move a different slot under a tracked pointer. Use the
+			 * real hit test, independent of capture and respecting overlays. */
+			int iSlot;
+			for ( iSlot = 0; iSlot < pToast->iActiveCount; ++iSlot ) {
+				xui_widget pSlot = pToast->arrWidgets[iSlot];
+				if ( !pToast->arrActive[iSlot].bClosing && xuiWidgetGetVisible(pSlot) &&
+				     __xuiToastPointInRect(xuiWidgetGetWorldRect(pSlot), iX, iY) ) break;
+			}
+			if ( iSlot == pToast->iActiveCount ) continue;
+			uint64_t iRevision = pToast->pOwner->iRevision;
+			xui_widget pHit = xuiHitTest(pToast->pContext, iX, iY, XUI_WIDGET_HIT_DEFAULT);
+			/* Hit testing may run layout callbacks. Do not use a replaced model. */
+			if ( !__xuiToastValid(pToast) || pToast->pOwner->iRevision != iRevision ||
+			     xuiInternalContextDestroyPending(pToast->pContext) ) return false;
+			if ( pPointer->pHoverWidget != pWidget || pPointer->fPointerX != iX || pPointer->fPointerY != iY ) continue;
+			pWidget = pHit;
+		}
 		for ( int iSlot = 0; iSlot < pToast->iActiveCount; ++iSlot ) {
 			if ( pToast->arrWidgets[iSlot] != pWidget ) continue;
 			if ( pToast->arrActive[iSlot].bClosing || !xuiWidgetGetVisible(pWidget) ) break;
 			xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
-			if ( !__xuiToastPointInRect(tWorld, pPointer->fPointerX, pPointer->fPointerY) ) break;
+			if ( !__xuiToastPointInRect(tWorld, iX, iY) ) break;
 			iHover |= 1u << iSlot;
 			if ( __xuiToastPointInRect(pToast->arrActive[iSlot].tCloseRect,
-			     pPointer->fPointerX - tWorld.fX, pPointer->fPointerY - tWorld.fY) ) iClose |= 1u << iSlot;
+			     iX - tWorld.fX, iY - tWorld.fY) ) iClose |= 1u << iSlot;
 			break;
 		}
 	}
@@ -569,6 +588,7 @@ static void __xuiToastRefreshHover(xui_toast_model_t* pToast, bool bInvalidate)
 		if ( iChanged & (1u << i) )
 			(void)xuiWidgetInvalidate(pToast->arrWidgets[i], XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
+	return true;
 }
 
 static int __xuiToastHideSlots(xui_toast_model_t* pToast, int iStart)
@@ -642,7 +662,7 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 	if ( tRoot.fW <= 0 || tRoot.fH <= 0 ) {
 		iRet = __xuiToastHideSlots(pToast, 0);
 		if ( iRet != XUI_OK ) return iRet;
-		__xuiToastRefreshHover(pToast, false);
+		(void)__xuiToastRefreshHover(pToast, false, false);
 		pToast->tLayoutRootRect = tRoot;
 		pToast->pLayoutFont = __xuiToastFont(pToast);
 		return XUI_OK;
@@ -809,7 +829,7 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 	}
 	iRet = __xuiToastHideSlots(pToast, iLayoutCount);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiToastRefreshHover(pToast, false);
+	(void)__xuiToastRefreshHover(pToast, false, false);
 	iRet = __xuiToastInvalidateActive(pToast);
 	if ( iRet == XUI_OK ) {
 		pToast->tLayoutRootRect = tRoot;
@@ -1128,7 +1148,7 @@ static int __xuiToastUpdateService(xui_toast_model_t* pToast, float fDelta)
 	iRet = __xuiToastProcessClosing(pToast, &bAlive);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !bAlive ) return XUI_OK;
-	__xuiToastRefreshHover(pToast, true);
+	if ( !__xuiToastRefreshHover(pToast, true, true) ) return XUI_OK;
 	/* A timeout can reflow the stack and clear a later item's hover. Do not
 	 * charge that item for the interval it had spent paused before the reflow. */
 	if ( pToast->iHoverMask ) {
@@ -1156,6 +1176,7 @@ static int __xuiToastUpdateService(xui_toast_model_t* pToast, float fDelta)
 					XUI_TOAST_CLOSE_TIMEOUT, &bAlive);
 				if ( !bAlive ) return iRet;
 				if ( iRet != XUI_OK ) return iRet;
+				if ( !__xuiToastRefreshHover(pToast, true, true) ) return XUI_OK;
 				continue;
 			}
 			pItem = &pToast->arrActive[iIndex];
@@ -1384,7 +1405,7 @@ static int __xuiToastEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	}
 	if ( pEvent->iType == XUI_EVENT_POINTER_ENTER || pEvent->iType == XUI_EVENT_POINTER_MOVE ||
 	     pEvent->iType == XUI_EVENT_POINTER_LEAVE || pEvent->iType == XUI_EVENT_POINTER_CAPTURE_LOST ) {
-		__xuiToastRefreshHover(pToast, true);
+		(void)__xuiToastRefreshHover(pToast, true, false);
 		if ( pEvent->iType == XUI_EVENT_POINTER_ENTER || pEvent->iType == XUI_EVENT_POINTER_MOVE )
 			XUI_TOAST_NATIVE_RETURN(XUI_EVENT_DISPATCH_STOP);
 		if ( pEvent->iType == XUI_EVENT_POINTER_LEAVE ) XUI_TOAST_NATIVE_RETURN(XUI_OK);

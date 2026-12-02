@@ -305,6 +305,80 @@ cleanup:
 	dispose(&f);
 }
 
+static void hover_entered_by_timeout_reflow(void)
+{
+	fixture_t f = {0};
+	xui_rect_t first_rect, second_rect;
+	int first, moved, x, y;
+	REQUIRE(open_fixture(&f, 640, 420, 1));
+	REQUIRE((first = show(&f, 0.25f, NULL)) > 0);
+	REQUIRE((moved = xuiToastShow(f.toast, XUI_TOAST_TYPE_INFO, "Tall toast",
+		"One\nTwo\nThree\nFour\nFive\nSix", 0.375f, NULL, NULL)) > 0);
+	REQUIRE(xuiUpdate(f.context, 0.125f) == XUI_OK && f.closes == 0);
+	first_rect = xuiToastGetItemRect(f.toast, 0);
+	second_rect = xuiToastGetItemRect(f.toast, 1);
+	x = first_rect.fX + first_rect.fW / 2;
+	y = first_rect.fY + first_rect.fH;
+	REQUIRE(y < second_rect.fY && move(&f, x, y, 0) && xuiGetHoverWidget(f.context) == f.root);
+	REQUIRE(xuiUpdate(f.context, 0.125f) == XUI_OK && f.closes == 1 && f.closed == first &&
+		f.reason == XUI_TOAST_CLOSE_TIMEOUT && xuiToastGetActiveCount(f.toast) == 1);
+	REQUIRE(xuiHitTest(f.context, x, y, XUI_WIDGET_HIT_DEFAULT) == xuiToastGetItemWidget(f.toast, 0));
+	REQUIRE(xuiUpdate(f.context, 1.0f) == XUI_OK);
+	printf("stationary pointer after timeout reflow: closes=%d active=%d first=%d moved=%d last=%d\n",
+		f.closes, xuiToastGetActiveCount(f.toast), first, moved, f.closed);
+	REQUIRE(f.closes == 1 && xuiToastGetActiveCount(f.toast) == 1);
+
+	REQUIRE(xuiSetViewportSize(f.context, 0, 0) == XUI_OK && xuiUpdate(f.context, 1.0f) == XUI_OK);
+	CHECK(!xuiWidgetGetVisible(xuiToastGetItemWidget(f.toast, 0)) && f.closes == 1);
+	REQUIRE(xuiSetViewportSize(f.context, 640, 420) == XUI_OK && xuiUpdate(f.context, 1.0f) == XUI_OK);
+	REQUIRE(xuiWidgetGetVisible(xuiToastGetItemWidget(f.toast, 0)) && f.closes == 1);
+	REQUIRE(xuiUpdate(f.context, 1.0f) == XUI_OK && f.closes == 1);
+
+	REQUIRE(xuiInputPointerLeave(f.context) == XUI_OK && xuiDispatchPendingEvents(f.context) == XUI_OK);
+	CHECK(xuiUpdate(f.context, 0.125f) == XUI_OK && f.closes == 1);
+	CHECK(xuiUpdate(f.context, 0.125f) == XUI_OK && f.closes == 2 && f.closed == moved &&
+		f.reason == XUI_TOAST_CLOSE_TIMEOUT && xuiToastGetExpireCount(f.toast) == 2);
+cleanup:
+	dispose(&f);
+}
+
+static void stationary_pointer_cover(void)
+{
+	fixture_t f = {0};
+	xui_widget cover = NULL;
+	xui_layout_stats_t layout = {.iSize = sizeof(layout)};
+	int id, x, y;
+	REQUIRE(open_fixture(&f, 640, 420, 1));
+	REQUIRE((id = show(&f, 0.25f, NULL)) > 0);
+	xui_rect_t rect = xuiToastGetItemRect(f.toast, 0);
+	x = rect.fX + rect.fW / 2;
+	y = rect.fY + rect.fH / 2;
+	REQUIRE(xuiWidgetCreate(f.context, &cover) == XUI_OK &&
+		xuiWidgetSetFlowMode(cover, XUI_FLOW_ABSOLUTE) == XUI_OK &&
+		xuiWidgetSetRect(cover, rect) == XUI_OK &&
+		xuiWidgetSetHitTestVisible(cover, 0) == XUI_OK &&
+		xuiOverlayAttach(f.context, NULL, cover, XUI_LAYER_TOOLTIP, 512) == XUI_OK &&
+		move(&f, x, y, 0) && xuiGetHoverWidget(f.context) == xuiToastGetItemWidget(f.toast, 0));
+	REQUIRE(xuiUpdate(f.context, 0) == XUI_OK && xuiGetLayoutStats(f.context, &layout) == XUI_OK);
+	uint32_t generation = layout.iGeneration;
+	for (int i = 0; i < 128; ++i)
+		REQUIRE(xuiUpdate(f.context, 0.125f) == XUI_OK);
+	REQUIRE(xuiGetLayoutStats(f.context, &layout) == XUI_OK && layout.iGeneration == generation &&
+		f.closes == 0);
+	printf("128 paused ticks: layout generation %u -> %u\n", generation, layout.iGeneration);
+
+	REQUIRE(xuiWidgetSetHitTestVisible(cover, 1) == XUI_OK &&
+		xuiHitTest(f.context, x, y, XUI_WIDGET_HIT_DEFAULT) == cover);
+	REQUIRE(xuiUpdate(f.context, 0.125f) == XUI_OK && f.closes == 0);
+	REQUIRE(xuiWidgetSetHitTestVisible(cover, 0) == XUI_OK &&
+		xuiUpdate(f.context, 1.0f) == XUI_OK && f.closes == 0);
+	REQUIRE(xuiWidgetSetHitTestVisible(cover, 1) == XUI_OK &&
+		xuiUpdate(f.context, 0.125f) == XUI_OK);
+	CHECK(f.closes == 1 && f.closed == id && f.reason == XUI_TOAST_CLOSE_TIMEOUT);
+cleanup:
+	dispose(&f);
+}
+
 int main(void)
 {
 	puts("geometry"); geometry(); rooted_geometry();
@@ -312,6 +386,8 @@ int main(void)
 	puts("capture and contacts"); capture_and_contacts();
 	puts("hidden and reentrant timers"); hidden_and_reentrant(); timeout_reentry();
 	puts("hovered timeout reflow"); hover_during_timeout_reflow();
+	puts("stationary pointer entered by timeout reflow"); hover_entered_by_timeout_reflow();
+	puts("stationary pointer covered by another overlay"); stationary_pointer_cover();
 	printf("xui_toast_bounds_test: %d failure(s)\n", failures);
 	return failures != 0;
 }
