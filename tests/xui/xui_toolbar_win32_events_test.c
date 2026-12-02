@@ -15,12 +15,42 @@
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "toolbar events line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(2); } } while (0)
 #define OK(c) CHECK((c) == XUI_OK)
 
-enum { CONTROL = WM_APP + 1, SET_CHECKED, SET_ENABLED, READ_CHECKED, PRESS_KEY, BATCH, SET_ROOT_ENABLED, READ_STATE_EVENTS };
-enum { AUDIT_CONTROL, AUDIT_TOGGLE, AUDIT_COMMAND, AUDIT_NEIGHBOR, AUDIT_TOOLBAR, AUDIT_TOTAL };
-static const wchar_t* const names[] = {L"Toolbar audit baseline", L"Audit snap", L"Audit align", L"Audit rulers", L"Audit toolbar"};
+enum { CONTROL = WM_APP + 1, SET_CHECKED, SET_ENABLED, READ_CHECKED, PRESS_KEY, BATCH, SET_ROOT_ENABLED,
+    READ_STATE_EVENTS, CLICK_ITEM, REPLACE_ON_INVOKE, READ_COMMAND, SHRINK, READ_MORE };
+enum { AUDIT_CONTROL, AUDIT_TOGGLE, AUDIT_COMMAND, AUDIT_NEIGHBOR, AUDIT_TOOLBAR, AUDIT_REPLACEMENT, AUDIT_MORE, AUDIT_TOTAL };
+static const wchar_t* const names[] = {L"Toolbar audit baseline", L"Audit snap", L"Audit align", L"Audit rulers",
+    L"Audit toolbar", L"Audit rotate", L"More commands"};
 static xui_context context;
 static xui_widget toolbar, control;
-static int state_events;
+static int state_events, replace_on_invoke, command_calls, last_value, more_calls;
+
+static xui_toolbar_item_t command_items[] = {
+    {.sText = "Audit snap", .iType = XUI_TOOLBAR_ITEM_TOGGLE, .iState = XUI_TOOLBAR_ITEM_ENABLED, .iValue = 10},
+    {.sText = "Audit align", .iType = XUI_TOOLBAR_ITEM_BUTTON, .iState = XUI_TOOLBAR_ITEM_ENABLED, .iValue = 20},
+    {.sText = "Audit rulers", .iType = XUI_TOOLBAR_ITEM_TOGGLE, .iState = XUI_TOOLBAR_ITEM_ENABLED, .iValue = 30}
+};
+
+static void on_select(xui_widget widget, int index, int value, void* user)
+{
+    (void)user;
+    CHECK(widget == toolbar);
+    ++command_calls;
+    last_value = value;
+    if (replace_on_invoke) {
+        CHECK(index == 1 && (value == 20 || value == 21));
+        replace_on_invoke = 0;
+        command_items[index].sText = value == 20 ? "Audit rotate" : "Audit align";
+        command_items[index].iValue = value == 20 ? 21 : 20;
+        OK(xuiToolbarSetItems(widget, command_items, COUNT(command_items)));
+    }
+}
+
+static void on_more(xui_widget widget, int first, int count, void* user)
+{
+    (void)user;
+    CHECK(widget == toolbar && first >= 0 && count > 0);
+    ++more_calls;
+}
 
 static void on_accessibility_event(xui_context owner, xui_widget widget, const xui_accessibility_event_t* event, void* user)
 {
@@ -45,12 +75,14 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         break;
     case READ_CHECKED:
         return xuiToolbarGetItemChecked(toolbar, (int)wparam);
-    case PRESS_KEY:
-        OK(xuiInputKeyDown(context, XUI_KEY_SPACE, 0));
+    case PRESS_KEY: {
+        const int key = wparam ? (int)wparam : XUI_KEY_SPACE;
+        OK(xuiInputKeyDown(context, key, 0));
         OK(xuiDispatchPendingEvents(context));
-        OK(xuiInputKeyUp(context, XUI_KEY_SPACE, 0));
+        OK(xuiInputKeyUp(context, key, 0));
         OK(xuiDispatchPendingEvents(context));
         break;
+    }
     case BATCH: {
         xui_call_scope_t scope = {0};
         OK(xuiCallScopeBegin(context, &scope));
@@ -64,6 +96,33 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         break;
     case READ_STATE_EVENTS:
         return state_events;
+    case CLICK_ITEM: {
+        xui_rect_t item = xuiToolbarGetItemRect(toolbar, (int)wparam);
+        const xui_rect_t world = xuiWidgetGetWorldRect(toolbar);
+        CHECK(item.fW > 0 && item.fH > 0);
+        const int x = (int)(world.fX + item.fX + item.fW / 2);
+        const int y = (int)(world.fY + item.fY + item.fH / 2);
+        OK(xuiInputPointerDown(context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+        OK(xuiDispatchPendingEvents(context));
+        if (lparam) {
+            OK(xuiInputPointerMove(context, x, y + 100, XUI_POINTER_BUTTON_LEFT));
+            OK(xuiDispatchPendingEvents(context));
+        }
+        OK(xuiInputPointerUp(context, x, lparam ? y + 100 : y, XUI_POINTER_BUTTON_LEFT, 0));
+        OK(xuiDispatchPendingEvents(context));
+        break;
+    }
+    case REPLACE_ON_INVOKE:
+        replace_on_invoke = 1;
+        break;
+    case READ_COMMAND:
+        return wparam ? last_value : command_calls;
+    case SHRINK:
+        OK(xuiWidgetSetRect(toolbar, (xui_rect_t){12, 12, 100, 40}));
+        OK(xuiLayout(context));
+        break;
+    case READ_MORE:
+        return more_calls;
     default:
         return DefWindowProcW(window, message, wparam, lparam);
     }
@@ -75,6 +134,11 @@ typedef struct property_sink {
     IUIAutomationPropertyChangedEventHandler iface;
     LONG refs;
 } property_sink;
+
+typedef struct invoke_sink {
+    IUIAutomationEventHandler iface;
+    LONG refs;
+} invoke_sink;
 
 typedef struct entry {
     PROPERTYID property;
@@ -133,6 +197,32 @@ static HRESULT STDMETHODCALLTYPE property_changed(IUIAutomationPropertyChangedEv
 static IUIAutomationPropertyChangedEventHandlerVtbl sink_vtbl = {sink_query, sink_addref, sink_release, property_changed};
 static property_sink sink = {{&sink_vtbl}, 1};
 
+static ULONG STDMETHODCALLTYPE invoke_addref(IUIAutomationEventHandler* p)
+{ return (ULONG)InterlockedIncrement(&((invoke_sink*)p)->refs); }
+
+static ULONG STDMETHODCALLTYPE invoke_release(IUIAutomationEventHandler* p)
+{ return (ULONG)InterlockedDecrement(&((invoke_sink*)p)->refs); }
+
+static HRESULT STDMETHODCALLTYPE invoke_query(IUIAutomationEventHandler* p, REFIID iid, void** out)
+{
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationEventHandler)) return E_NOINTERFACE;
+    *out = p;
+    invoke_addref(p);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE invoked(IUIAutomationEventHandler* p, IUIAutomationElement* sender, EVENTID id)
+{
+    static const VARIANT empty = {0};
+    (void)p;
+    return property_changed(&sink.iface, sender, id, empty);
+}
+
+static IUIAutomationEventHandlerVtbl invoke_vtbl = {invoke_query, invoke_addref, invoke_release, invoked};
+static invoke_sink invoke_handler = {{&invoke_vtbl}, 1};
+
 static size_t cursor(void)
 {
     AcquireSRWLockShared(&journal_lock);
@@ -190,6 +280,76 @@ static IUIAutomationElement* find(IUIAutomation* client, IUIAutomationElement* r
     IUIAutomationCondition_Release(condition);
     CHECK(element);
     return element;
+}
+
+static IUIAutomationInvokePattern* invoke_pattern(IUIAutomationElement* element)
+{
+    IUIAutomationInvokePattern* pattern = NULL;
+    HR(IUIAutomationElement_GetCurrentPatternAs(element, UIA_InvokePatternId, &IID_IUIAutomationInvokePattern, (void**)&pattern));
+    CHECK(pattern);
+    return pattern;
+}
+
+static void check_invokes(HWND window, IUIAutomation* client, IUIAutomationElement* root, IUIAutomationElement* command,
+    IUIAutomationCacheRequest* cache)
+{
+    CHECK(send_audit(window, SET_ENABLED, 1, 1) == 1);
+    HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Invoke_InvokedEventId, root, TreeScope_Subtree, cache, &invoke_handler.iface));
+    IUIAutomationInvokePattern* native = invoke_pattern(command);
+    const DWORD_PTR initial = send_audit(window, READ_COMMAND, 0, 0);
+    size_t before = cursor();
+    HR(IUIAutomationInvokePattern_Invoke(native));
+    expect("native Invoke", before, UIA_Invoke_InvokedEventId, VT_EMPTY, 0, AUDIT_COMMAND, 1);
+    CHECK(send_audit(window, READ_COMMAND, 0, 0) == initial + 1);
+
+    before = cursor();
+    CHECK(send_audit(window, CLICK_ITEM, 1, 0) == 1);
+    expect("mouse Invoke", before, UIA_Invoke_InvokedEventId, VT_EMPTY, 0, AUDIT_COMMAND, 1);
+    CHECK(send_audit(window, READ_COMMAND, 0, 0) == initial + 2);
+    before = cursor();
+    CHECK(send_audit(window, PRESS_KEY, XUI_KEY_ENTER, 0) == 1);
+    expect("keyboard Invoke", before, UIA_Invoke_InvokedEventId, VT_EMPTY, 0, AUDIT_COMMAND, 1);
+    CHECK(send_audit(window, READ_COMMAND, 0, 0) == initial + 3);
+    before = cursor();
+    CHECK(send_audit(window, CLICK_ITEM, 1, 1) == 1);
+    expect("mouse cancellation", before, 0, 0, 0, 0, 0);
+    CHECK(send_audit(window, READ_COMMAND, 0, 0) == initial + 3);
+    before = cursor();
+    CHECK(send_audit(window, CLICK_ITEM, 0, 0) == 1);
+    expect("toggle is not Invoke", before, 0, 0, 0, 0, 0);
+    CHECK(send_audit(window, READ_COMMAND, 0, 0) == initial + 4);
+
+    before = cursor();
+    CHECK(send_audit(window, REPLACE_ON_INVOKE, 0, 0) == 1);
+    CHECK(send_audit(window, CLICK_ITEM, 1, 0) == 1);
+    expect("mouse Invoke replaces its own item", before, UIA_Invoke_InvokedEventId, VT_EMPTY, 0, AUDIT_COMMAND, 1);
+    CHECK(send_audit(window, READ_COMMAND, 0, 0) == initial + 5 && send_audit(window, READ_COMMAND, 1, 0) == 20);
+    IUIAutomationInvokePattern_Release(native);
+    IUIAutomationElement* replacement = find(client, root, AUDIT_REPLACEMENT);
+    native = invoke_pattern(replacement);
+    before = cursor();
+    CHECK(send_audit(window, REPLACE_ON_INVOKE, 0, 0) == 1);
+    HR(IUIAutomationInvokePattern_Invoke(native));
+    expect("native Invoke replaces its own item", before, UIA_Invoke_InvokedEventId, VT_EMPTY, 0, AUDIT_REPLACEMENT, 1);
+    CHECK(send_audit(window, READ_COMMAND, 0, 0) == initial + 6 && send_audit(window, READ_COMMAND, 1, 0) == 21);
+    IUIAutomationInvokePattern_Release(native);
+    IUIAutomationElement_Release(replacement);
+
+    CHECK(send_audit(window, SHRINK, 0, 0) == 1);
+    IUIAutomationElement* more = find(client, root, AUDIT_MORE);
+    native = invoke_pattern(more);
+    before = cursor();
+    HR(IUIAutomationInvokePattern_Invoke(native));
+    expect("native More", before, UIA_Invoke_InvokedEventId, VT_EMPTY, 0, AUDIT_MORE, 1);
+    CHECK(send_audit(window, READ_MORE, 0, 0) == 1);
+    before = cursor();
+    CHECK(send_audit(window, PRESS_KEY, XUI_KEY_END, 0) == 1);
+    CHECK(send_audit(window, PRESS_KEY, XUI_KEY_ENTER, 0) == 1);
+    expect("keyboard More", before, UIA_Invoke_InvokedEventId, VT_EMPTY, 0, AUDIT_MORE, 1);
+    CHECK(send_audit(window, READ_MORE, 0, 0) == 2);
+    IUIAutomationInvokePattern_Release(native);
+    IUIAutomationElement_Release(more);
+    HR(IUIAutomation_RemoveAllEventHandlers(client));
 }
 
 static int run_client(HWND window)
@@ -276,6 +436,7 @@ static int run_client(HWND window)
     CHECK(!enabled);
 
     HR(IUIAutomation_RemoveAllEventHandlers(client));
+    check_invokes(window, client, root, command, cache);
     IUIAutomationTogglePattern_Release(pattern);
     IUIAutomationCacheRequest_Release(cache);
     IUIAutomationElement_Release(neighbor);
@@ -284,7 +445,7 @@ static int run_client(HWND window)
     IUIAutomationElement_Release(root);
     IUIAutomation_Release(client);
     CoUninitialize();
-    printf("Toolbar cross-process UIA property events: %u failures\n", failures);
+    printf("Toolbar cross-process UIA events: %u failures\n", failures);
     return failures != 0;
 }
 
@@ -304,12 +465,7 @@ static DWORD WINAPI run_provider(void* raw)
         0, 0, 500, 250, NULL, NULL, wc.hInstance, NULL);
     RECT bounds;
     CHECK(window && GetClientRect(window, &bounds));
-    const xui_toolbar_item_t items[] = {
-        {.sText = "Audit snap", .iType = XUI_TOOLBAR_ITEM_TOGGLE, .iState = XUI_TOOLBAR_ITEM_ENABLED},
-        {.sText = "Audit align", .iType = XUI_TOOLBAR_ITEM_BUTTON, .iState = XUI_TOOLBAR_ITEM_ENABLED},
-        {.sText = "Audit rulers", .iType = XUI_TOOLBAR_ITEM_TOGGLE, .iState = XUI_TOOLBAR_ITEM_ENABLED}
-    };
-    const xui_toolbar_desc_t desc = {.iSize = sizeof(desc), .pItems = items, .iItemCount = COUNT(items)};
+    const xui_toolbar_desc_t desc = {.iSize = sizeof(desc), .pItems = command_items, .iItemCount = COUNT(command_items)};
     xui_test_proxy_state_t proxy;
     xui_font font = NULL;
     xui_widget root = NULL;
@@ -326,6 +482,8 @@ static DWORD WINAPI run_provider(void* raw)
     OK(xuiWidgetAddChild(root, toolbar));
     OK(xuiWidgetSetRect(toolbar, (xui_rect_t){12, 12, 400, 40}));
     OK(xuiWidgetSetAccessibleName(toolbar, "Audit toolbar"));
+    OK(xuiToolbarSetSelect(toolbar, on_select, NULL));
+    OK(xuiToolbarSetOverflow(toolbar, 1, 24, on_more, NULL));
     OK(xuiButtonCreate(context, &control, NULL));
     OK(xuiWidgetAddChild(root, control));
     OK(xuiWidgetSetRect(control, (xui_rect_t){12, 65, 140, 35}));

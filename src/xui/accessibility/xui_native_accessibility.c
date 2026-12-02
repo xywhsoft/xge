@@ -84,6 +84,7 @@ struct native_node {
     native_range_properties* range_properties_before;
     native_virtual_selection* virtual_selection;
     int readonly_before; /* 0 = untracked; 1 = writable; 2 = readonly */
+    uint32_t invoked_sequence;
     native_invoked_sender* invoked_sender;
     native_node* next;
 };
@@ -972,6 +973,11 @@ static bool invoke_source_visible(native_node* n, xui_context context)
         widget_exposed(n->widget);
 }
 
+static void raise_invoked(native_node* node)
+{
+    if (SUCCEEDED(uia_event(&node->simple, UIA_Invoke_InvokedEventId))) ++node->invoked_sequence;
+}
+
 static HRESULT STDMETHODCALLTYPE invoke_action(IInvokeProvider* p)
 {
     native_node* n = NODE(IInvokeProvider, invoke, p); xui_context context; HRESULT hr = native_begin(n, &context);
@@ -984,14 +990,15 @@ static HRESULT STDMETHODCALLTYPE invoke_action(IInvokeProvider* p)
     if (!(node.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE)))
         return native_end(context, (HRESULT)UIA_E_NOTSUPPORTED);
 
+    const uint32_t sequence = n->invoked_sequence;
     native_addref(n);
     hr = act_on_node(n, &node, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL);
-    if (hr == S_OK && uia_listening && uia_listening() && invoke_source_visible(n, context)) {
+    if (hr == S_OK && n->invoked_sequence == sequence && uia_listening && uia_listening() && invoke_source_visible(n, context)) {
         xerror* previous = xrtTakeError();
         /* A callback may hide, retire or replace the sender. Never attribute
          * the invocation to a new element occupying its former position. */
-        if (read_node(n, &node) == S_OK && invoke_source_visible(n, context))
-            (void)uia_event(&n->simple, UIA_Invoke_InvokedEventId);
+        if (read_node(n, &node) == S_OK && n->invoked_sequence == sequence && invoke_source_visible(n, context))
+            raise_invoked(n);
         xrtClearError();
         xrtSetErrorTake(previous);
     }
@@ -2029,10 +2036,11 @@ static native_node* virtual_event_target(xui_context context, xui_widget widget,
 }
 void xuiInternalNativeAccessibilityPrepareTransientInvoke(xui_widget widget, uint64_t id, bool notify)
 {
-    if (!id || !widget_exposed(widget)) return;
+    if (!thread_has_bridge || !id || !widget_exposed(widget)) return;
     xui_context context = xuiWidgetGetContext(widget);
     native_node* n = virtual_event_target(context, widget, id);
     if (!n) return;
+    xuiInternalOperationEnter(context);
     xerror* previous = xrtTakeError();
     xui_accessible_node_t source;
     if (read_node(n, &source) == S_OK && invoke_source_visible(n, context)) {
@@ -2045,11 +2053,12 @@ void xuiInternalNativeAccessibilityPrepareTransientInvoke(xui_widget widget, uin
                 else free(sender);
             }
         }
-        if (notify) (void)uia_event(&n->simple, UIA_Invoke_InvokedEventId);
+        if (notify) raise_invoked(n);
     }
+    native_release(n);
+    xuiInternalOperationLeave(context);
     xrtClearError();
     xrtSetErrorTake(previous);
-    native_release(n);
 }
 void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context context, xui_widget widget, uint64_t id,
     const char* previous, const char* current)

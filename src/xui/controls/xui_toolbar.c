@@ -1031,6 +1031,7 @@ static int __xuiToolbarActivateOverflow(xui_widget pWidget, xui_toolbar_data_t* 
 	int iOverflowFirst;
 	int iOverflowCount;
 	int iRet;
+	bool invoke_callback = true;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iOverflowCount <= 0 || pData->onOverflow == NULL ) return XUI_ERROR_UNSUPPORTED;
@@ -1042,8 +1043,9 @@ static int __xuiToolbarActivateOverflow(xui_widget pWidget, xui_toolbar_data_t* 
 	pOverflowUser = pData->pOverflowUser;
 	iOverflowFirst = pData->iOverflowFirst;
 	iOverflowCount = pData->iOverflowCount;
-#if XUI_ENABLE_POPUP
+#if XUI_ENABLE_POPUP || defined(_WIN32)
 	uint64_t iItemsGeneration = pData->iItemsGeneration;
+	xui_context pContext = pWidget->pContext;
 #endif
 	if ( pWidget->pEventOwners && pWidget->pEventOwners->pBindings ) {
 		iRet = xuiInternalCallbackSnapshotBeginReported(
@@ -1051,7 +1053,6 @@ static int __xuiToolbarActivateOverflow(xui_widget pWidget, xui_toolbar_data_t* 
 		if ( iRet != XUI_OK ) return iRet;
 	}
 #if XUI_ENABLE_POPUP
-	xui_context pContext = pWidget->pContext;
 	xui_widget pRoot = pContext->pOverlayRoot;
 	xui_toolbar_popup_snapshot_t arrBefore[4], *pBefore = arrBefore;
 	int iBeforeCount = 0;
@@ -1071,9 +1072,14 @@ static int __xuiToolbarActivateOverflow(xui_widget pWidget, xui_toolbar_data_t* 
 #endif
 	__xuiToolbarIncrementCount(&pData->iOverflowSelectCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	onOverflow(pWidget, iOverflowFirst, iOverflowCount, pOverflowUser);
+#if defined(_WIN32)
+	xuiInternalNativeAccessibilityPrepareTransientInvoke(pWidget, XUI_TOOLBAR_ACCESSIBLE_OVERFLOW_ID, true);
+	invoke_callback = !xuiInternalContextDestroyPending(pContext) && __xuiToolbarGetData(pWidget) == pData &&
+		pData->iItemsGeneration == iItemsGeneration && pData->onOverflow == onOverflow;
+#endif
+	if ( invoke_callback ) onOverflow(pWidget, iOverflowFirst, iOverflowCount, pOverflowUser);
 #if XUI_ENABLE_POPUP
-	if ( !xuiInternalContextDestroyPending(pContext) && __xuiToolbarGetData(pWidget) == pData &&
+	if ( invoke_callback && !xuiInternalContextDestroyPending(pContext) && __xuiToolbarGetData(pWidget) == pData &&
 	     pData->iOverflowActivation == iActivation ) {
 		__xuiToolbarTrackOverflowPopup(pWidget, pData, pBefore, iBeforeCount,
 			iOverflowFirst, iOverflowCount, iItemsGeneration);
@@ -1132,12 +1138,18 @@ static int __xuiToolbarSelect(xui_widget pWidget, xui_toolbar_data_t* pData, int
 		}
 		return iRet;
 	}
-	if ( bToggle ) {
-		const uint64_t generation = pData->iItemsGeneration;
-		__xuiToolbarNotifyChecked(pWidget, pData, iIndex);
-		if ( __xuiToolbarGetData(pWidget) != pData || pData->iItemsGeneration != generation ||
-		     xuiInternalContextDestroyPending(xuiWidgetGetContext(pWidget)) ) return XUI_OK;
-	} else xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	const uint64_t generation = pData->iItemsGeneration;
+	if ( bToggle ) __xuiToolbarNotifyChecked(pWidget, pData, iIndex);
+	else {
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+#if defined(_WIN32)
+		/* The application callback may replace this command or block in a dialog. */
+		xuiInternalNativeAccessibilityPrepareTransientInvoke(pWidget,
+			__xuiToolbarAccessibleFirstItemId(pData) + (uint64_t)iIndex, true);
+#endif
+	}
+	if ( __xuiToolbarGetData(pWidget) != pData || pData->iItemsGeneration != generation ||
+	     xuiInternalContextDestroyPending(xuiWidgetGetContext(pWidget)) ) return XUI_OK;
 	onSelect = pData->onSelect;
 	iValue = pData->arrItems[iIndex].iValue;
 	if ( onSelect != NULL ) XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onSelect, xui_toolbar_select_proc, pData->pSelectUser, pWidget, iIndex, iValue);
@@ -2445,11 +2457,23 @@ XUI_API int xuiToolbarSetItems(xui_widget pWidget, const xui_toolbar_item_t* pIt
 		pData->iChangeCount = iOldChangeCount;
 		goto failed_new;
 	}
+#if defined(_WIN32)
+	const uint64_t first_id = __xuiToolbarAccessibleFirstItemId(pData);
+	xui_context pContext = pWidget->pContext;
+	xuiInternalOperationEnter(pContext);
+#endif
 	++pData->iItemsGeneration;
 	__xuiToolbarFreeCopiedItems(arrOldTexts, arrOldTooltips, iOldCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	return xuiInternalSurfaceSlotsEnd(surfaces,XUI_TOOLBAR_ITEM_CAPACITY,true,XUI_OK);
+#if defined(_WIN32)
+	if ( iOldCount > 0 ) xuiInternalNativeAccessibilityRetireVirtualNodes(pWidget, first_id, first_id + (uint64_t)iOldCount - 1);
+#endif
+	iRet = xuiInternalSurfaceSlotsEnd(surfaces,XUI_TOOLBAR_ITEM_CAPACITY,true,XUI_OK);
+#if defined(_WIN32)
+	xuiInternalOperationLeave(pContext);
+#endif
+	return iRet;
 
 out_of_memory:
 	iRet = XUI_ERROR_OUT_OF_MEMORY;
