@@ -49,6 +49,7 @@ void xuiInternalNativeAccessibilityNotifyVirtualNumberValue(xui_context, xui_wid
     double previous, double current);
 void xuiInternalNativeAccessibilityNotifyVirtualToggleState(xui_widget, uint64_t, bool previous, bool current);
 void xuiInternalNativeAccessibilityNotifyVirtualEnabledState(xui_widget, uint64_t, bool previous, bool current);
+void xuiInternalNativeAccessibilityNotifyVirtualExpandCollapseState(xui_widget, uint64_t, bool previous, bool current);
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_checked);
 void xuiInternalNativeAccessibilityTrackToggleState(xui_widget, uint32_t previous_state);
 /* Track the first and final child IDs for the next container selection event. */

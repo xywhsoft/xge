@@ -8,17 +8,22 @@
 #include "xui_test_proxy.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "MenuBar UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "MenuBar UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 
 enum { READY = WM_APP + 1, MUTATE, READ_STATE, FOCUS_TITLE };
 enum { UNCHANGED, DISABLE, NON_ASCII_MNEMONIC, APPEND, REPLACE, CLEAR_REPOPULATE, INSTALL_POPUP, RETARGET_POPUP,
-	EVENT_PROBE_READY, EVENT_PROBE_DISABLE, EVENT_PROBE_RESTORE, EVENT_PROBE_NOOP };
+	EVENT_PROBE_READY, EVENT_PROBE_DISABLE, EVENT_PROBE_RESTORE, EVENT_PROBE_NOOP,
+	EXPAND_PROBE_INSTALL, EXPAND_PROBE_ARM, EXPAND_PROBE_OPEN, EXPAND_PROBE_SWITCH, EXPAND_PROBE_MENU_CLOSE,
+	EXPAND_PROBE_FLUSH, EXPAND_PROBE_DRAIN };
 enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED };
 enum { BAR_X = 17, BAR_Y = 13, BAR_WIDTH = 340, BAR_HEIGHT = 28 };
 enum { ACCESS_KEY_MISMATCH = 16 };
 enum { ENABLE_EVENT_MISMATCH = 32 };
+enum { EXPAND_EVENT_MISMATCH = 64 };
 
 static xui_context context;
 static xui_widget bar, original_menu, replacement_menu;
@@ -80,6 +85,27 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			CHECK(xuiMenuBarSetItemEnabled(bar, 0, 1) == XUI_OK && xuiMenuBarSetItems(bar, initial, 2) == XUI_OK);
 			CHECK(xuiWidgetSetAccessibleName(bar, "MenuBar events drained") == XUI_OK);
 			break;
+		case EXPAND_PROBE_INSTALL: {
+			const xui_menubar_item_t titles[] = {
+				{.sText = "&Options", .pMenu = original_menu, .iState = XUI_MENUBAR_ITEM_ENABLED},
+				{.sText = "&Tools", .pMenu = replacement_menu, .iState = XUI_MENUBAR_ITEM_ENABLED},
+				initial[1]
+			};
+			CHECK(xuiMenuBarSetItems(bar, titles, 3) == XUI_OK);
+			break;
+		}
+		case EXPAND_PROBE_ARM: CHECK(xuiWidgetSetAccessibleName(bar, "MenuBar events armed") == XUI_OK); break;
+		case EXPAND_PROBE_OPEN:
+			CHECK(xuiMenuBarOpenItem(bar, 0) == XUI_OK);
+			CHECK(xuiMenuBarOpenItem(bar, 0) == XUI_OK); /* no change */
+			break;
+		case EXPAND_PROBE_SWITCH: CHECK(xuiMenuBarOpenItem(bar, 1) == XUI_OK); break;
+		case EXPAND_PROBE_MENU_CLOSE: CHECK(xuiMenuClose(replacement_menu) == XUI_OK); break;
+		case EXPAND_PROBE_FLUSH: break;
+		case EXPAND_PROBE_DRAIN:
+			CHECK(xuiMenuBarClose(bar) == XUI_OK); /* already collapsed */
+			CHECK(xuiWidgetSetAccessibleName(bar, "MenuBar events drained") == XUI_OK);
+			break;
 		default: CHECK(0);
 		}
 		CHECK(xuiLayout(context) == XUI_OK);
@@ -132,6 +158,7 @@ static int control_type(IUIAutomationElement* element)
 typedef struct property_sink_t {
 	IUIAutomationPropertyChangedEventHandler handler;
 	LONG refs, armed, drained, disabled, enabled, sibling, bad_payload;
+	LONG options_expanded, options_collapsed, tools_expanded, tools_collapsed, unexpected_sender;
 } property_sink_t;
 
 static ULONG STDMETHODCALLTYPE sink_addref(IUIAutomationPropertyChangedEventHandler* p)
@@ -158,6 +185,17 @@ static HRESULT STDMETHODCALLTYPE on_property(IUIAutomationPropertyChangedEventHa
 	if (property == UIA_NamePropertyId && value.vt == VT_BSTR && value.bstrVal) {
 		if (!wcscmp(value.bstrVal, L"MenuBar events armed")) InterlockedIncrement(&sink->armed);
 		if (!wcscmp(value.bstrVal, L"MenuBar events drained")) InterlockedIncrement(&sink->drained);
+	} else if (property == UIA_ExpandCollapseExpandCollapseStatePropertyId) {
+		if (FAILED(IUIAutomationElement_get_CachedName(sender, &name)) || !name) {
+			InterlockedIncrement(&sink->unexpected_sender);
+		} else if (value.vt != VT_I4 || (value.lVal != ExpandCollapseState_Expanded &&
+			value.lVal != ExpandCollapseState_Collapsed)) {
+			InterlockedIncrement(&sink->bad_payload);
+		} else if (!wcscmp(name, L"Options")) {
+			InterlockedIncrement(value.lVal == ExpandCollapseState_Expanded ? &sink->options_expanded : &sink->options_collapsed);
+		} else if (!wcscmp(name, L"Tools")) {
+			InterlockedIncrement(value.lVal == ExpandCollapseState_Expanded ? &sink->tools_expanded : &sink->tools_collapsed);
+		} else InterlockedIncrement(&sink->unexpected_sender);
 	} else if (property == UIA_IsEnabledPropertyId &&
 		SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name) {
 		if (!wcscmp(name, L"Export")) {
@@ -170,17 +208,21 @@ static HRESULT STDMETHODCALLTYPE on_property(IUIAutomationPropertyChangedEventHa
 }
 
 static IUIAutomationPropertyChangedEventHandlerVtbl sink_vtbl = {sink_query, sink_addref, sink_release, on_property};
-static property_sink_t enable_events = {{&sink_vtbl}, 1, 0, 0, 0, 0, 0, 0};
+static property_sink_t enable_events = {.handler = {&sink_vtbl}, .refs = 1};
+static property_sink_t expand_events = {.handler = {&sink_vtbl}, .refs = 1};
 
 static LONG event_count(LONG* counter)
 { return InterlockedCompareExchange(counter, 0, 0); }
 
-static int wait_for_event(LONG* counter, DWORD timeout_ms)
+static int wait_for_count(LONG* counter, LONG count, DWORD timeout_ms)
 {
 	DWORD started = GetTickCount();
-	while (event_count(counter) == 0 && GetTickCount() - started < timeout_ms) Sleep(10);
-	return event_count(counter) != 0;
+	while (event_count(counter) < count && GetTickCount() - started < timeout_ms) Sleep(10);
+	return event_count(counter) >= count;
 }
+
+static int wait_for_event(LONG* counter, DWORD timeout_ms)
+{ return wait_for_count(counter, 1, timeout_ms); }
 
 static int check_enabled_events(HWND window, IUIAutomation* client, IUIAutomationElement* bar_element,
 	IUIAutomationElement* title)
@@ -345,6 +387,67 @@ static void check_popup_state(IUIAutomationExpandCollapsePattern* pattern, enum 
 	CHECK(state == expected);
 }
 
+static int check_expand_events(HWND window, IUIAutomation* client, IUIAutomationElement* menubar)
+{
+	PROPERTYID props[] = {UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_NamePropertyId};
+	IUIAutomationCacheRequest* cache = NULL;
+	IUIAutomationExpandCollapsePattern *options_pattern = NULL, *tools_pattern = NULL;
+	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_INSTALL, 0) == 1);
+	IUIAutomationElement* options = find(client, menubar, L"Options", TreeScope_Children);
+	IUIAutomationElement* tools = find(client, menubar, L"Tools", TreeScope_Children);
+	HR(IUIAutomationElement_GetCurrentPattern(options, UIA_ExpandCollapsePatternId, (IUnknown**)&options_pattern));
+	HR(IUIAutomationElement_GetCurrentPattern(tools, UIA_ExpandCollapsePatternId, (IUnknown**)&tools_pattern));
+	CHECK(options_pattern && tools_pattern);
+	HR(IUIAutomation_CreateCacheRequest(client, &cache));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, menubar, TreeScope_Subtree,
+		cache, &expand_events.handler, props, (int)(sizeof(props) / sizeof(props[0]))));
+	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_ARM, 0) == 1);
+	CHECK(wait_for_event(&expand_events.armed, 3000));
+	check_popup_state(options_pattern, ExpandCollapseState_Collapsed);
+	check_popup_state(tools_pattern, ExpandCollapseState_Collapsed);
+
+	HR(IUIAutomationExpandCollapsePattern_Expand(options_pattern));
+	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_FLUSH, 0) == 1);
+	check_popup_state(options_pattern, ExpandCollapseState_Expanded);
+	int delivered = wait_for_event(&expand_events.options_expanded, 1500);
+	HR(IUIAutomationExpandCollapsePattern_Collapse(options_pattern));
+	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_FLUSH, 0) == 1);
+	check_popup_state(options_pattern, ExpandCollapseState_Collapsed);
+	if (delivered) delivered = wait_for_event(&expand_events.options_collapsed, 1500);
+
+	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_OPEN, 0) == 1);
+	check_popup_state(options_pattern, ExpandCollapseState_Expanded);
+	if (delivered) delivered = wait_for_count(&expand_events.options_expanded, 2, 1500);
+	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_SWITCH, 0) == 1);
+	check_popup_state(options_pattern, ExpandCollapseState_Collapsed);
+	check_popup_state(tools_pattern, ExpandCollapseState_Expanded);
+	if (delivered) delivered = wait_for_count(&expand_events.options_collapsed, 2, 1500) &&
+		wait_for_event(&expand_events.tools_expanded, 1500);
+	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_MENU_CLOSE, 0) == 1);
+	check_popup_state(tools_pattern, ExpandCollapseState_Collapsed);
+	if (delivered) delivered = wait_for_event(&expand_events.tools_collapsed, 1500);
+	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_DRAIN, 0) == 1);
+	CHECK(wait_for_event(&expand_events.drained, 3000));
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, menubar, &expand_events.handler));
+	IUIAutomationCacheRequest_Release(cache);
+	IUIAutomationExpandCollapsePattern_Release(tools_pattern);
+	IUIAutomationExpandCollapsePattern_Release(options_pattern);
+	IUIAutomationElement_Release(tools);
+	IUIAutomationElement_Release(options);
+
+	const LONG options_open = event_count(&expand_events.options_expanded);
+	const LONG options_close = event_count(&expand_events.options_collapsed);
+	const LONG tools_open = event_count(&expand_events.tools_expanded);
+	const LONG tools_close = event_count(&expand_events.tools_collapsed);
+	const LONG unexpected = event_count(&expand_events.unexpected_sender);
+	const LONG bad = event_count(&expand_events.bad_payload);
+	printf("MenuBar UIA ExpandCollapse events: Options expanded=%ld collapsed=%ld; Tools expanded=%ld collapsed=%ld; "
+		"unexpected sender=%ld bad payload=%ld\n", options_open, options_close, tools_open, tools_close, unexpected, bad);
+	return delivered && options_open == 2 && options_close == 2 && tools_open == 1 && tools_close == 1 &&
+		unexpected == 0 && bad == 0 ? 0 : EXPAND_EVENT_MISMATCH;
+}
+
 static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomationElement* host,
 	IUIAutomationElement* menubar)
 {
@@ -395,9 +498,8 @@ static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomatio
 	return result;
 }
 
-static DWORD WINAPI client_thread(void* user)
+static int run_client(HWND window)
 {
-	HWND window = user;
 	IUIAutomation* client = NULL;
 	IUIAutomationElement *host, *menubar, *old, *help, *other, *replacement;
 	IUIAutomationInvokePattern *old_invoke, *help_invoke, *new_invoke;
@@ -483,6 +585,7 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationInvokePattern_Release(old_invoke);
 	IUIAutomationElement_Release(help);
 	IUIAutomationElement_Release(old);
+	result |= (DWORD)check_expand_events(window, client, menubar);
 	result |= (DWORD)check_popup_retarget(window, client, host, menubar);
 	/* Exercise widget focus without asking the UIA client to activate a native window. */
 	CHECK(SendMessageW(window, FOCUS_TITLE, 0, 0) == 1);
@@ -503,16 +606,35 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationElement_Release(host);
 	IUIAutomation_Release(client);
 	CoUninitialize();
-	return result;
+	return (int)result;
 }
 
-int main(void)
+static HANDLE start_client(HWND window)
 {
+	wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
+	STARTUPINFOW startup = {.cb = sizeof(startup)};
+	PROCESS_INFORMATION child;
+	DWORD length = GetModuleFileNameW(NULL, executable, MAX_PATH);
+	CHECK(length > 0 && length < MAX_PATH);
+	CHECK(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --uia-client %llu",
+		executable, (unsigned long long)(UINT_PTR)window) > 0);
+	CHECK(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+	CloseHandle(child.hThread);
+	return child.hProcess;
+}
+
+int main(int argc, char** argv)
+{
+	if (argc == 3 && strcmp(argv[1], "--uia-client") == 0) {
+		setvbuf(stdout, NULL, _IONBF, 0);
+		return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
+	}
+	CHECK(argc == 1);
 	const xui_menu_item_t menu_item = {.sText = "Example command", .iType = XUI_MENU_ITEM_NORMAL,
 		.iState = XUI_MENU_ITEM_ENABLED};
 	WNDCLASSW wc = {0};
 	HWND window;
-	HANDLE thread;
+	HANDLE child;
 	DWORD started, result;
 	MSG message;
 	xui_test_proxy_state_t proxy;
@@ -545,17 +667,19 @@ int main(void)
 	CHECK(IsWindowVisible(window));
 	CHECK(GetForegroundWindow() != window);
 	started = GetTickCount();
-	thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
-	CHECK(thread != NULL);
-	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
-		CHECK(GetTickCount() - started < 20000);
-		(void)MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
+	child = start_client(window);
+	while (WaitForSingleObject(child, 0) == WAIT_TIMEOUT) {
+		if (GetTickCount() - started >= 20000) {
+			(void)TerminateProcess(child, 1);
+			CHECK(!"UIA client timed out");
+		}
+		(void)MsgWaitForMultipleObjects(1, &child, FALSE, 50, QS_ALLINPUT);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
-	CHECK(GetExitCodeThread(thread, &result));
+	CHECK(GetExitCodeProcess(child, &result));
 	CHECK(GetForegroundWindow() != window);
 	puts("MenuBar UIA: probe never activated its host");
-	CloseHandle(thread);
+	CloseHandle(child);
 	xuiDestroy(context);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);

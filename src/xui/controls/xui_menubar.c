@@ -25,6 +25,9 @@ typedef struct xui_menubar_data_t {
 	xui_menubar_item_t arrItems[XUI_MENUBAR_ITEM_CAPACITY];
 	uint64_t arrAccessibleItemIds[XUI_MENUBAR_ITEM_CAPACITY];
 	uint64_t iLastAccessibleItemId;
+#ifdef _WIN32
+	uint64_t iPublishedExpandedTitle;
+#endif
 	char* arrDisplayText[XUI_MENUBAR_ITEM_CAPACITY];
 	float arrTextWidth[XUI_MENUBAR_ITEM_CAPACITY];
 	unsigned char arrSelectBound[XUI_MENUBAR_ITEM_CAPACITY];
@@ -62,6 +65,9 @@ static int __xuiMenuBarSetHover(xui_widget pWidget, xui_menubar_data_t* pData, i
 static int __xuiMenuBarCloseOpen(xui_widget pWidget, xui_menubar_data_t* pData);
 static int __xuiMenuBarModeExit(xui_widget pWidget, xui_menubar_data_t* pData);
 static int __xuiMenuBarHotkeyEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser);
+#ifdef _WIN32
+static void __xuiMenuBarPublishExpandedTitle(xui_widget pWidget, xui_menubar_data_t* pData);
+#endif
 
 static void __xuiMenuBarMarkChanged(xui_menubar_data_t* pData)
 {
@@ -319,6 +325,11 @@ static void __xuiMenuBarMenuUnavailable(xui_context pContext, xui_widget pMenu)
 		bCloseMode = 0;
 		for ( i = 0; i < pData->iItemCount; i++ ) {
 			if ( pData->arrItems[i].pMenu != pMenu ) continue;
+#ifdef _WIN32
+			/* A destroyed submenu leaves no ExpandCollapse pattern on this title. */
+			if ( pData->iPublishedExpandedTitle == pData->arrAccessibleItemIds[i] )
+				pData->iPublishedExpandedTitle = 0;
+#endif
 			pData->arrItems[i].pMenu = NULL;
 			pData->arrItems[i].iState &= ~XUI_MENUBAR_ITEM_ENABLED;
 			pData->arrSelectBound[i] = 0;
@@ -703,14 +714,21 @@ static int __xuiMenuBarSyncOpen(xui_widget pWidget, xui_menubar_data_t* pData)
 		pData->iOpen = -1;
 		pData->iActive = -1;
 		__xuiMenuBarMarkChanged(pData);
+#ifdef _WIN32
+		xuiInternalOperationEnter(pContext);
+#endif
 		iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-		if ( iRet != XUI_OK ) return iRet;
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-		if ( pContext->pMenuBarModeOwner == pWidget ) {
-			iRet = __xuiMenuBarModeExit(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
+		if ( iRet == XUI_OK ) {
+			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+			if ( pContext->pMenuBarModeOwner == pWidget ) iRet = __xuiMenuBarModeExit(pWidget, pData);
 		}
+#ifdef _WIN32
+		if ( __xuiMenuBarGetData(pWidget) == pData && pData->iOpen < 0 )
+			__xuiMenuBarPublishExpandedTitle(pWidget, pData);
+		xuiInternalOperationLeave(pContext);
+#endif
+		return iRet;
 	}
 	return XUI_OK;
 }
@@ -941,6 +959,9 @@ static int __xuiMenuBarCloseOpen(xui_widget pWidget, xui_menubar_data_t* pData)
 	pData->iOpen = -1;
 	pData->iActive = -1;
 	__xuiMenuBarMarkChanged(pData);
+#ifdef _WIN32
+	xuiInternalOperationEnter(pContext);
+#endif
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet == XUI_OK ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
@@ -951,6 +972,11 @@ static int __xuiMenuBarCloseOpen(xui_widget pWidget, xui_menubar_data_t* pData)
 		iCloseRet = xuiMenuClose(pMenu);
 		if ( iRet == XUI_OK ) iRet = iCloseRet;
 	}
+#ifdef _WIN32
+	if ( __xuiMenuBarGetData(pWidget) == pData && pData->iOpen < 0 )
+		__xuiMenuBarPublishExpandedTitle(pWidget, pData);
+	xuiInternalOperationLeave(pContext);
+#endif
 	return iRet;
 }
 
@@ -1032,6 +1058,9 @@ static int __xuiMenuBarOpenItemInternal(xui_widget pWidget, xui_menubar_data_t* 
 		if ( !xuiMenuIsOpen(pMenu) ) return __xuiMenuBarSyncOpen(pWidget, pData);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+#ifdef _WIN32
+		__xuiMenuBarPublishExpandedTitle(pWidget, pData);
+#endif
 		return XUI_OK;
 	} else {
 		xui_callback_snapshot_t tSnapshot = {0};
@@ -1808,6 +1837,40 @@ static int __xuiMenuBarAccessibleGet(xui_widget pWidget, int iIndex,
 }
 
 #ifdef _WIN32
+static uint64_t __xuiMenuBarExpandedTitleId(xui_widget pWidget, const xui_menubar_data_t* pData)
+{
+	const int iIndex = pData->iOpen;
+	if ( iIndex < 0 || iIndex >= pData->iItemCount ) return 0;
+	xui_widget pMenu = pData->arrItems[iIndex].pMenu;
+	return pMenu != NULL && __xuiMenuBarMenuValid(pWidget, pMenu) && xuiMenuIsOpen(pMenu) &&
+		xuiMenuGetOwner(pMenu) == pWidget ? pData->arrAccessibleItemIds[iIndex] : 0;
+}
+
+static void __xuiMenuBarPublishExpandedTitle(xui_widget pWidget, xui_menubar_data_t* pData)
+{
+	xui_context pContext = pWidget->pContext;
+	const uint64_t iOld = pData->iPublishedExpandedTitle;
+	const uint64_t iNew = __xuiMenuBarExpandedTitleId(pWidget, pData);
+	if ( iOld == iNew || pContext->bDestroying || xuiInternalContextDestroyPending(pContext) ) return;
+	if ( pWidget->onAccessibleGet != __xuiMenuBarAccessibleGet || pWidget->pAccessibleUser != pData ) {
+		pData->iPublishedExpandedTitle = 0;
+		return;
+	}
+	xuiInternalOperationEnter(pContext);
+	if ( iOld != 0 ) {
+		pData->iPublishedExpandedTitle = 0;
+		xuiInternalNativeAccessibilityNotifyVirtualExpandCollapseState(pWidget, iOld, true, false);
+	}
+	/* A collapse can reenter before a replacement title is announced. */
+	if ( iNew != 0 && !xuiInternalContextDestroyPending(pContext) && __xuiMenuBarGetData(pWidget) == pData &&
+	     pWidget->onAccessibleGet == __xuiMenuBarAccessibleGet && pWidget->pAccessibleUser == pData &&
+	     pData->iPublishedExpandedTitle == 0 && __xuiMenuBarExpandedTitleId(pWidget, pData) == iNew ) {
+		pData->iPublishedExpandedTitle = iNew;
+		xuiInternalNativeAccessibilityNotifyVirtualExpandCollapseState(pWidget, iNew, false, true);
+	}
+	xuiInternalOperationLeave(pContext);
+}
+
 int xuiInternalMenuBarWin32TitleMnemonic(xui_widget pWidget, uint64_t iNodeId)
 {
 	if ( iNodeId <= 1 || !xuiInternalWidgetIsValid(pWidget) ||

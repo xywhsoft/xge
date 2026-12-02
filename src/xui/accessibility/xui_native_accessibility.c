@@ -2188,6 +2188,16 @@ void xuiInternalNativeAccessibilityNotifyVirtualEnabledState(xui_widget widget, 
     notify_virtual_state(widget, id, UIA_IsEnabledPropertyId, old_value, new_value);
 }
 
+void xuiInternalNativeAccessibilityNotifyVirtualExpandCollapseState(xui_widget widget, uint64_t id,
+    bool previous, bool current)
+{
+    if (previous == current) return;
+    VARIANT old_value = {.vt = VT_I4}, new_value = {.vt = VT_I4};
+    old_value.lVal = previous ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
+    new_value.lVal = current ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
+    notify_virtual_state(widget, id, UIA_ExpandCollapseExpandCollapseStatePropertyId, old_value, new_value);
+}
+
 XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widget widget, const xui_accessibility_event_t* event)
 {
     native_bridge* b;
