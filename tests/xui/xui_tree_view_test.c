@@ -478,6 +478,7 @@ static int __xuiTreeViewLargeRegression(xui_context pContext, xui_widget pTree, 
 	int bChain;
 	int iBefore;
 	uint64_t iFocusedNodeId;
+	xui_accessible_node_t tFocusedNode = {.iSize = sizeof(tFocusedNode)};
 	XUI_TEST_CHECK(pNodes != NULL, "large descriptors allocated");
 	for ( bChain = 0; bChain <= 1; bChain++ ) {
 		int iCount = bChain ? 32768 : 18000;
@@ -489,7 +490,8 @@ static int __xuiTreeViewLargeRegression(xui_context pContext, xui_widget pTree, 
 		XUI_TEST_CHECK(xuiTreeViewSetSelected(pTree, iCount - 1) == XUI_OK && xuiTreeViewEnsureVisible(pTree, iCount - 1) == XUI_OK, "large selected ID and scroll");
 		XUI_TEST_CHECK(xuiSetFocusWidget(pContext, pTree) == XUI_OK &&
 			xuiInternalAccessibilityGetFocusedNode(pTree, &iFocusedNodeId) == XUI_OK &&
-			iFocusedNodeId == (uint64_t)iCount + 1u,
+			xuiWidgetGetAccessibleNode(pTree, iCount, &tFocusedNode) == XUI_OK &&
+			iFocusedNodeId == tFocusedNode.iId,
 			"large tree resolves focused accessible node directly");
 		iBefore = *pRenderCount;
 		XUI_TEST_CHECK(__xuiTreeViewRender(pContext, pTarget) == XUI_OK, "large tree renders");
@@ -519,6 +521,7 @@ static int __xuiTreeViewKeyboardRegression(xui_context pContext, xui_widget pTre
 	xui_rect_t tItem;
 	xui_rect_t tWorld;
 	uint64_t iFocusedNode;
+	xui_accessible_node_t tFocusedNode = {.iSize = sizeof(tFocusedNode)};
 	int iNotices;
 	int iFailed = 0;
 	arrNodes[1].bEnabled = 0;
@@ -544,7 +547,8 @@ static int __xuiTreeViewKeyboardRegression(xui_context pContext, xui_widget pTre
 	XUI_TEST_CHECK(__xuiTreeViewClick(pContext, tWorld.fX + tItem.fX + 30, tWorld.fY + tItem.fY + 11) == XUI_OK &&
 		xuiTreeViewGetSelected(pTree) == 6000 && xuiTreeViewGetFocusIndex(pTree) == 3 &&
 		xuiTreeViewGetNodeChecked(pTree, 6003) && xuiTreeViewGetSelectCount(pTree) == iNotices &&
-		xuiInternalAccessibilityGetFocusedNode(pTree, &iFocusedNode) == XUI_OK && iFocusedNode == 5u,
+		xuiWidgetGetAccessibleNode(pTree, 4, &tFocusedNode) == XUI_OK &&
+		xuiInternalAccessibilityGetFocusedNode(pTree, &iFocusedNode) == XUI_OK && iFocusedNode == tFocusedNode.iId,
 		"checking a different row moves focus without selecting it");
 	XUI_TEST_CHECK(__xuiTreeViewKey(pContext, XUI_KEY_SPACE) == XUI_OK &&
 		!xuiTreeViewGetNodeChecked(pTree, 6003) && !xuiTreeViewGetNodeChecked(pTree, 6000) &&
@@ -809,23 +813,25 @@ static int __xuiTreeViewContractRegression(xui_context pContext, xui_widget pRoo
 		(tAccessible.iState & XUI_ACCESSIBLE_STATE_EXPANDED) != 0 &&
 		(tAccessible.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE)) != 0,
 		"tree accessibility item");
+	const uint64_t parentAccessibleId = tAccessible.iId;
 	memset(&tAccessible, 0, sizeof(tAccessible));
 	tAccessible.iSize = sizeof(tAccessible);
 	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pTree, 2, &tAccessible) == XUI_OK &&
-		tAccessible.iParentId == 2u &&
+		tAccessible.iParentId == parentAccessibleId &&
 		(tAccessible.iState & XUI_ACCESSIBLE_STATE_DISABLED) != 0 &&
-		xuiWidgetPerformAccessibleAction(pTree, 3u,
+		xuiWidgetPerformAccessibleAction(pTree, tAccessible.iId,
 			XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL) == XUI_ERROR_INVALID_STATE,
 		"disabled tree item rejects accessibility action");
-	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pTree, 2u,
+	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pTree, parentAccessibleId,
 		XUI_ACCESSIBLE_ACTION_COLLAPSE, NULL) == XUI_OK &&
 		xuiTreeViewGetVisibleIndexOfId(pTree, 3001) < 0 &&
-		xuiWidgetPerformAccessibleAction(pTree, 2u,
+		xuiWidgetPerformAccessibleAction(pTree, parentAccessibleId,
 			XUI_ACCESSIBLE_ACTION_EXPAND, NULL) == XUI_OK &&
 		xuiTreeViewGetVisibleIndexOfId(pTree, 3001) >= 0,
 		"tree accessibility expand and collapse");
-	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pTree, 4u,
-		XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL) == XUI_OK &&
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pTree, 3, &tAccessible) == XUI_OK &&
+		xuiWidgetPerformAccessibleAction(pTree, tAccessible.iId,
+			XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL) == XUI_OK &&
 		xuiTreeViewGetSelected(pTree) == 3002 &&
 		xuiTreeViewSetSelected(pTree, 3000) == XUI_OK,
 		"tree accessibility selection");

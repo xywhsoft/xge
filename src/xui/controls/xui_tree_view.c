@@ -2431,6 +2431,17 @@ static int __xuiTreeViewInitEvents(xui_widget pWidget)
 	return iRet;
 }
 
+enum {
+	XUI_TREE_VIEW_ACCESSIBLE_ROOT_ID = 1,
+	XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE = 2
+};
+
+static uint64_t __xuiTreeViewAccessibleItemId(const xui_tree_view_data_t* pData, int iNode)
+{
+	/* Array positions change on adapter refresh; the logical row ID does not. */
+	return (uint64_t)pData->arrNodes[iNode].iId + XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE;
+}
+
 static int __xuiTreeViewAccessibleCount(xui_widget pWidget, void* pUser)
 {
 	xui_tree_view_data_t* pData = (xui_tree_view_data_t*)pUser;
@@ -2448,13 +2459,13 @@ static int __xuiTreeViewAccessibleFocus(xui_widget pWidget,
 	int iNode;
 
 	if ( pData == NULL || pNodeId == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	*pNodeId = 1;
+	*pNodeId = XUI_TREE_VIEW_ACCESSIBLE_ROOT_ID;
 	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget ) return XUI_OK;
 	iVisible = pData->iFocusVisible;
 	if ( iVisible < 0 || iVisible >= pData->iVisibleCount ) return XUI_OK;
 	iNode = pData->arrVisible[iVisible];
 	if ( iNode >= 0 && iNode < pData->iNodeCount ) {
-		*pNodeId = (uint64_t)iNode + 2u;
+		*pNodeId = __xuiTreeViewAccessibleItemId(pData, iNode);
 	}
 	return XUI_OK;
 }
@@ -2477,7 +2488,7 @@ static int __xuiTreeViewAccessibleGet(xui_widget pWidget, int iIndex,
 	     iIndex > pData->iNodeCount ) return XUI_ERROR_INVALID_ARGUMENT;
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	if ( iIndex == 0 ) {
-		pNode->iId = 1;
+		pNode->iId = XUI_TREE_VIEW_ACCESSIBLE_ROOT_ID;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_TREE;
 		pNode->sName = xuiWidgetGetAccessibleName(pWidget) != NULL ?
 			xuiWidgetGetAccessibleName(pWidget) : "Tree";
@@ -2503,8 +2514,9 @@ static int __xuiTreeViewAccessibleGet(xui_widget pWidget, int iIndex,
 	pTreeNode = &pData->arrNodes[iNode];
 	iParent = pData->arrIndex[iNode].iParent;
 	iVisible = pData->arrIndex[iNode].iVisible;
-	pNode->iId = (uint64_t)iNode + 2u;
-	pNode->iParentId = (iParent >= 0) ? (uint64_t)iParent + 2u : 1u;
+	pNode->iId = __xuiTreeViewAccessibleItemId(pData, iNode);
+	pNode->iParentId = (iParent >= 0) ? __xuiTreeViewAccessibleItemId(pData, iParent) :
+		XUI_TREE_VIEW_ACCESSIBLE_ROOT_ID;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_TREE_ITEM;
 	sText = __xuiTreeViewText(pTreeNode->sText);
 	if ( sText[0] != '\0' ) {
@@ -2585,17 +2597,19 @@ static int __xuiTreeViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	(void)pPayload;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) return XUI_ERROR_INVALID_STATE;
-	if ( iNodeId == 0 || iNodeId == 1 ) {
+	if ( iNodeId == 0 || iNodeId == XUI_TREE_VIEW_ACCESSIBLE_ROOT_ID ) {
 		return iAction == XUI_ACCESSIBLE_ACTION_FOCUS ?
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) :
 			XUI_ERROR_UNSUPPORTED;
 	}
-	if ( iNodeId < 2 || iNodeId > (uint64_t)pData->iNodeCount + 1u ) {
+	if ( iNodeId < XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE ||
+	     iNodeId > (uint64_t)INT_MAX + XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE ) {
 		return XUI_ERROR_NOT_FOUND;
 	}
-	iNode = (int)iNodeId - 2;
+	iNodeValue = (int)(iNodeId - XUI_TREE_VIEW_ACCESSIBLE_ITEM_BASE);
+	iNode = __xuiTreeViewFindNodeData(pData, iNodeValue);
+	if ( iNode < 0 ) return XUI_ERROR_NOT_FOUND;
 	if ( !pData->arrNodes[iNode].bEnabled ) return XUI_ERROR_INVALID_STATE;
-	iNodeValue = pData->arrNodes[iNode].iId;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_EXPAND ||
 	     iAction == XUI_ACCESSIBLE_ACTION_COLLAPSE ) {
 		if ( !pData->arrNodes[iNode].bHasChildren ) return XUI_ERROR_UNSUPPORTED;
