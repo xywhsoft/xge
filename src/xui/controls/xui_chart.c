@@ -2641,6 +2641,7 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	xui_chart_data_t* pData;
 	xui_chart_hit_t tHit;
 	xui_event_t tLocal;
+	xui_context pContext;
 	int iRet;
 
 	(void)pUser;
@@ -2648,6 +2649,7 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	if ( (pData == NULL) || (pEvent == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	pContext = xuiWidgetGetContext(pWidget);
 	memset(&tHit, 0, sizeof(tHit));
 	tHit.iSize = sizeof(tHit);
 	if ( pEvent->iType == XUI_EVENT_BLUR || pEvent->iType == XUI_EVENT_ENABLED_CHANGED ||
@@ -2717,7 +2719,11 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	}
 	pEvent = &tLocal;
 	if ( pEvent->iType == XUI_EVENT_POINTER_CAPTURE_LOST ) {
-		if ( !xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
+		/* A loss queued by our release can arrive after the next press. */
+		if ( pEvent->pTarget != pWidget ||
+		     (pEvent->pRelated == NULL && xuiGetPointerCaptureEx(pContext,
+		      pEvent->iPointerId, pEvent->iPointerType) == pWidget) ||
+		     !xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
 		}
 		pData->bPanning = 0;
@@ -2735,6 +2741,14 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	      pEvent->iType == XUI_EVENT_POINTER_WHEEL) &&
 	     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 		return XUI_OK;
+	}
+	/* Dispatch can lag behind a capture transfer or a lost button release. */
+	if ( pData->tPointerOwner.bActive &&
+	     (pEvent->iType == XUI_EVENT_POINTER_MOVE || pEvent->iType == XUI_EVENT_POINTER_UP) &&
+	     (xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ||
+	      xuiInternalPointerMissedMouseRelease(pEvent)) ) {
+		iRet = __xuiChartCancelPointer(pWidget, pData);
+		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	if ( pEvent->iType == XUI_EVENT_POINTER_LEAVE ) {
 		if ( !pData->bPanning && !pData->bBrushing ) {
@@ -2783,7 +2797,7 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 			pData->bBrushing = 1;
 			pData->fBrushStartX = pEvent->fX;
 			pData->fBrushStartY = pEvent->fY;
-			iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pWidget),
+			iRet = xuiInternalPointerOwnerBegin(pContext,
 				pWidget, pEvent, &pData->tPointerOwner);
 			if ( iRet != XUI_OK ) {
 				pData->bBrushing = 0;
@@ -2803,7 +2817,7 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		pData->fPanMaxX = pData->fMaxX;
 		pData->fPanMinY = pData->fMinY;
 		pData->fPanMaxY = pData->fMaxY;
-		iRet = xuiInternalPointerOwnerBegin(xuiWidgetGetContext(pWidget),
+		iRet = xuiInternalPointerOwnerBegin(pContext,
 			pWidget, pEvent, &pData->tPointerOwner);
 		if ( iRet != XUI_OK ) {
 			pData->bPanning = 0;
@@ -2822,7 +2836,7 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		pData->bPointerDown = 0;
 		pData->bBrushing = 0;
 		pData->bPanning = 0;
-		iReleaseRet = xuiInternalPointerOwnerEnd(xuiWidgetGetContext(pWidget), pWidget, pEvent, &pData->tPointerOwner);
+		iReleaseRet = xuiInternalPointerOwnerEnd(pContext, pWidget, pEvent, &pData->tPointerOwner);
 		if ( iActionRet != XUI_OK ) return iActionRet;
 		if ( iReleaseRet != XUI_OK ) return iReleaseRet;
 		return XUI_EVENT_DISPATCH_STOP;

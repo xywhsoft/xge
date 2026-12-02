@@ -176,6 +176,96 @@ static void test_gestures(chart_fixture_t* f)
 	EXPECT(xuiInputSetModifiers(f->context, 0) == XUI_OK);
 }
 
+static xui_widget mouse_capture(chart_fixture_t* f)
+{
+	return xuiGetPointerCaptureEx(f->context, XUI_POINTER_ID_MOUSE, XUI_POINTER_TYPE_MOUSE);
+}
+
+static double view_start(chart_fixture_t* f)
+{
+	double start = 0;
+	EXPECT(xuiChartGetViewRange(f->chart, &start, NULL, NULL, NULL) == 1);
+	return start;
+}
+
+static double brush_end(chart_fixture_t* f)
+{
+	double end = 0;
+	EXPECT(xuiChartGetBrushRange(f->chart, NULL, &end, NULL, NULL) == 1);
+	return end;
+}
+
+static void test_capture_lifetime(chart_fixture_t* f)
+{
+	xui_chart_point_t values[] = {{.x=0,.y=0}, {.x=100,.y=100}};
+	xui_widget other = NULL;
+	int series = -1;
+	EXPECT(xuiChartClearSeries(f->chart) == XUI_OK);
+	EXPECT(xuiChartAddSeries(f->chart, XUI_CHART_SERIES_LINE, "capture line", &series) == XUI_OK);
+	EXPECT(xuiChartSetSeriesData(f->chart, series, values, 2) == XUI_OK);
+	EXPECT(xuiWidgetCreate(f->context, &other) == XUI_OK &&
+		xuiWidgetSetRect(other, (xui_rect_t){520, 24, 80, 60}) == XUI_OK &&
+		xuiWidgetAddChild(xuiGetRootWidget(f->context), other) == XUI_OK && xuiLayout(f->context) == XUI_OK);
+	if (!other) return;
+	EXPECT(xuiChartSetViewRange(f->chart, 20, 80, 20, 80) == XUI_OK);
+	xui_rect_t plot = xuiChartGetPlotRect(f->chart), world = xuiWidgetGetWorldRect(f->chart);
+	int x = (int)(world.fX + plot.fX + plot.fW * .5f), y = (int)(world.fY + plot.fY + plot.fH * .5f);
+	int delta = (int)(plot.fW / 8);
+	EXPECT(delta > 4);
+
+	EXPECT(point(f, XUI_EVENT_POINTER_DOWN, x, y) == XUI_OK && mouse_capture(f) == f->chart);
+	EXPECT(point(f, XUI_EVENT_POINTER_MOVE, x + delta, y) == XUI_OK);
+	double prior = view_start(f);
+	EXPECT(prior < 20);
+	EXPECT(xuiInputPointerMove(f->context, x + 2 * delta, y, XUI_POINTER_BUTTON_RIGHT) == XUI_OK &&
+		xuiDispatchPendingEvents(f->context) == XUI_OK);
+	printf("capture pan, right still held: old=%.3f current=%.3f captured=%d\n", prior, view_start(f), mouse_capture(f) == f->chart);
+	EXPECT(view_start(f) == prior && mouse_capture(f) == NULL);
+	EXPECT(point(f, XUI_EVENT_POINTER_UP, x + 3 * delta, y) == XUI_OK && view_start(f) == prior);
+	EXPECT(xuiChartSetViewRange(f->chart, 20, 80, 20, 80) == XUI_OK);
+
+	EXPECT(xuiInputSetModifiers(f->context, XUI_MOD_SHIFT) == XUI_OK);
+	EXPECT(point(f, XUI_EVENT_POINTER_DOWN, x, y) == XUI_OK && mouse_capture(f) == f->chart);
+	EXPECT(point(f, XUI_EVENT_POINTER_MOVE, x + delta, y - 16) == XUI_OK);
+	prior = brush_end(f);
+	EXPECT(xuiInputPointerMove(f->context, x + 2 * delta, y - 32, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(f->context) == XUI_OK);
+	printf("capture brush, no buttons: old=%.3f current=%.3f captured=%d\n", prior, brush_end(f), mouse_capture(f) == f->chart);
+	EXPECT(brush_end(f) == prior && mouse_capture(f) == NULL);
+	EXPECT(point(f, XUI_EVENT_POINTER_UP, x + 3 * delta, y - 48) == XUI_OK && brush_end(f) == prior);
+	EXPECT(xuiInputSetModifiers(f->context, 0) == XUI_OK);
+
+	EXPECT(point(f, XUI_EVENT_POINTER_DOWN, x, y) == XUI_OK && mouse_capture(f) == f->chart);
+	EXPECT(xuiInputPointerUp(f->context, x + delta, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiSetPointerCapture(f->context, other) == XUI_OK && mouse_capture(f) == other);
+	EXPECT(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	printf("capture transfer before queued up: current=%.3f new owner=%d\n", view_start(f), mouse_capture(f) == other);
+	EXPECT(view_start(f) == 20 && mouse_capture(f) == other);
+	EXPECT(xuiReleasePointerCapture(f->context, other) == XUI_OK && xuiDispatchPendingEvents(f->context) == XUI_OK);
+	EXPECT(xuiChartSetViewRange(f->chart, 20, 80, 20, 80) == XUI_OK);
+
+	EXPECT(point(f, XUI_EVENT_POINTER_DOWN, x, y) == XUI_OK && mouse_capture(f) == f->chart);
+	EXPECT(xuiInputPointerUp(f->context, x + delta, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiInputPointerDown(f->context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(f->context) == XUI_OK);
+	prior = view_start(f);
+	EXPECT(prior < 20 && mouse_capture(f) == f->chart);
+	EXPECT(point(f, XUI_EVENT_POINTER_UP, x + delta, y) == XUI_OK);
+	printf("capture loss from previous press: old=%.3f current=%.3f captured=%d\n", prior, view_start(f), mouse_capture(f) == f->chart);
+	EXPECT(view_start(f) < prior && mouse_capture(f) == NULL);
+	EXPECT(xuiReleasePointerCapture(f->context, f->chart) == XUI_OK && xuiDispatchPendingEvents(f->context) == XUI_OK);
+	EXPECT(xuiChartSetViewRange(f->chart, 20, 80, 20, 80) == XUI_OK);
+
+	/* A touch update can have no mouse-button bits; it does not end the contact. */
+	EXPECT(xuiInputPointerDownEx(f->context, 301, XUI_POINTER_TYPE_TOUCH, x, y,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(f->context) == XUI_OK);
+	EXPECT(xuiInputPointerMoveEx(f->context, 301, XUI_POINTER_TYPE_TOUCH, x + delta, y, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(f->context) == XUI_OK);
+	EXPECT(view_start(f) < 20 && xuiGetPointerCaptureEx(f->context, 301, XUI_POINTER_TYPE_TOUCH) == f->chart);
+	EXPECT(xuiInputPointerUpEx(f->context, 301, XUI_POINTER_TYPE_TOUCH, x + delta, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(f->context) == XUI_OK && !xuiGetPointerCaptureEx(f->context, 301, XUI_POINTER_TYPE_TOUCH));
+}
+
 static void test_ranges(chart_fixture_t* f, int run_perf)
 {
 	enum { POINT_COUNT = 65536, QUERIES = 2048 };
@@ -229,6 +319,7 @@ int main(int argc, char** argv)
 	} else {
 		test_plot_hit_clip(&f);
 		test_gestures(&f);
+		test_capture_lifetime(&f);
 		test_ranges(&f, argc > 1 && strcmp(argv[1], "--perf") == 0);
 	}
 	if (f.context) xuiDestroy(f.context);
