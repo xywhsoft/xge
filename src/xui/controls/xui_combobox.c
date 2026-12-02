@@ -512,11 +512,16 @@ static const char* __xuiComboBoxSelectedText(const xui_combobox_data_t* pData)
 	return __xuiComboBoxText(pData->arrItems[pData->iSelected].sText);
 }
 
+static int __xuiComboBoxSelectionTextFits(const xui_combobox_data_t* pData, const char* sText)
+{
+	size_t iLength = strlen(__xuiComboBoxText(sText));
+	return iLength < (size_t)INT_MAX &&
+	       (pData->iMaxLength == 0 || iLength <= (size_t)pData->iMaxLength);
+}
+
 static int __xuiComboBoxSyncInputTextFromSelection(xui_widget pWidget, xui_combobox_data_t* pData)
 {
 	const char* sSelected;
-	int iAppliedSize;
-	int iSelectedSize;
 	int iRet;
 
 	(void)pWidget;
@@ -527,10 +532,7 @@ static int __xuiComboBoxSyncInputTextFromSelection(xui_widget pWidget, xui_combo
 		return XUI_OK;
 	}
 	sSelected = __xuiComboBoxSelectedText(pData);
-	iRet = __xuiComboBoxAppliedTextSize(pData, sSelected, &iAppliedSize);
-	if ( iRet != XUI_OK ) return iRet;
-	iSelectedSize = (int)strlen(sSelected);
-	if ( iAppliedSize != iSelectedSize ) return XUI_ERROR_BUFFER_TOO_SMALL;
+	if ( !__xuiComboBoxSelectionTextFits(pData, sSelected) ) return XUI_ERROR_BUFFER_TOO_SMALL;
 	pData->bSyncingInput = 1;
 	iRet = xuiInputSetText(pData->pInput, sSelected);
 	pData->bSyncingInput = 0;
@@ -739,6 +741,16 @@ static int __xuiComboBoxApplyPlacement(xui_widget pWidget, xui_combobox_data_t* 
 	return XUI_OK;
 }
 
+static int __xuiComboBoxSyncPopupFocusRestore(xui_widget pWidget, const xui_combobox_data_t* pData)
+{
+	xui_widget pFocus, pPopup;
+
+	if ( pData->pMenu == NULL || !xuiMenuIsOpen(pData->pMenu) ) return XUI_OK;
+	pPopup = xuiMenuGetPopupWidget(pData->pMenu);
+	pFocus = (pData->iMode == XUI_COMBOBOX_MODE_EDIT && pData->pInput != NULL) ? pData->pInput : pWidget;
+	return xuiPopupSetFocusRestore(pPopup, pFocus);
+}
+
 static int __xuiComboBoxApplyInputColors(xui_widget pWidget, xui_combobox_data_t* pData)
 {
 	xui_combobox_data_t tResolved;
@@ -931,6 +943,16 @@ static int __xuiComboBoxSetItemsInternal(xui_widget pWidget, xui_combobox_data_t
 	for ( i = 0; i < iCount; i++ ) {
 		__xuiComboBoxNormalizeItem(&arrNewItems[i], arrItems, arrItemData,
 			arrEnabled, i);
+	}
+	iOldSelected = pData->iSelected;
+	/* A menu replacement cancels the current press. Reject an unrepresentable
+	 * selection before touching the live menu, even if its rows could be restored. */
+	if ( pData->iMode == XUI_COMBOBOX_MODE_EDIT && iOldSelected >= 0 && iOldSelected < iCount &&
+	     arrNewItems[iOldSelected].bEnabled &&
+	     !__xuiComboBoxSelectionTextFits(pData, arrNewItems[iOldSelected].sText) ) {
+		return XUI_ERROR_BUFFER_TOO_SMALL;
+	}
+	for ( i = 0; i < iCount; i++ ) {
 		arrNewTexts[i] = __xuiComboBoxCopyText(arrNewItems[i].sText);
 		if ( arrNewItems[i].sText != NULL && arrNewTexts[i] == NULL ) {
 			while ( i-- > 0 ) xrtFree(arrNewTexts[i]);
@@ -941,7 +963,6 @@ static int __xuiComboBoxSetItemsInternal(xui_widget pWidget, xui_combobox_data_t
 	memcpy(arrOldItems, pData->arrItems, sizeof(arrOldItems));
 	memcpy(arrOldTexts, pData->arrItemTextStorage, sizeof(arrOldTexts));
 	iOldCount = pData->iItemCount;
-	iOldSelected = pData->iSelected;
 	memcpy(pData->arrItems, arrNewItems, sizeof(arrNewItems));
 	memcpy(pData->arrItemTextStorage, arrNewTexts, sizeof(arrNewTexts));
 	pData->iItemCount = iCount;
@@ -949,7 +970,11 @@ static int __xuiComboBoxSetItemsInternal(xui_widget pWidget, xui_combobox_data_t
 		pData->iSelected = -1;
 	}
 	iRet = __xuiComboBoxRefreshMenu(pWidget, pData);
-	if ( iRet == XUI_OK ) iRet = __xuiComboBoxSyncInputTextFromSelection(pWidget, pData);
+	if ( iRet == XUI_OK && pData->iMode == XUI_COMBOBOX_MODE_EDIT && pData->pInput != NULL &&
+	     pData->iSelected >= 0 &&
+	     strcmp(xuiInputGetText(pData->pInput), __xuiComboBoxSelectedText(pData)) != 0 ) {
+		iRet = __xuiComboBoxSyncInputTextFromSelection(pWidget, pData);
+	}
 	if ( iRet != XUI_OK ) {
 		memcpy(pData->arrItems, arrOldItems, sizeof(arrOldItems));
 		memcpy(pData->arrItemTextStorage, arrOldTexts, sizeof(arrOldTexts));
@@ -1015,9 +1040,8 @@ static int __xuiComboBoxOpenWithHover(xui_widget pWidget, xui_combobox_data_t* p
 	iRet = xuiMenuOpenForOwner(pData->pMenu, pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) return XUI_OK;
-	if ( (pPopup != NULL) && (pData->iMode == XUI_COMBOBOX_MODE_EDIT) &&
-	     (pData->pInput != NULL) ) {
-		iRet = xuiPopupSetFocusRestore(pPopup, pData->pInput);
+	if ( pData->iMode == XUI_COMBOBOX_MODE_EDIT ) {
+		iRet = __xuiComboBoxSyncPopupFocusRestore(pWidget, pData);
 		if ( iRet != XUI_OK ) {
 			(void)xuiMenuClose(pData->pMenu);
 			return iRet;
@@ -2226,6 +2250,8 @@ XUI_API int xuiComboBoxSetMode(xui_widget pWidget, int iMode)
 	if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) return iRet;
 	if ( iRet != XUI_OK ) goto rollback;
 	iRet = __xuiComboBoxSyncState(pWidget, pData);
+	if ( iRet != XUI_OK ) goto rollback;
+	iRet = __xuiComboBoxSyncPopupFocusRestore(pWidget, pData);
 	if ( iRet != XUI_OK ) goto rollback;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);

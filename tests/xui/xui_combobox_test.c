@@ -211,6 +211,135 @@ static int __xuiComboBoxSendKey(xui_context pContext, int iKey, uint32_t iModifi
 	       xuiDispatchPendingEvents(pContext) == XUI_OK;
 }
 
+static int __xuiComboBoxCheckRejectedReplacement(xui_context pContext, xui_widget pRoot)
+{
+	const char* arrItems[] = {"First", "Second", "Third"};
+	const char* arrRejected[] = {"Too long for the editor", "New"};
+	xui_combobox_desc_t tDesc = {.iSize = sizeof(tDesc), .iMode = XUI_COMBOBOX_MODE_EDIT,
+		.arrItems = arrItems, .iItemCount = 3, .iMaxLength = 6};
+	xui_combobox_test_select_t tSelect = {0};
+	xui_widget pCombo = NULL, pMenu, pPopup;
+	xui_rect_t tWorld, tRow, tBefore, tAfter;
+	int iX, iY, iChanges, iFailed = 0;
+
+	XUI_TEST_CHECK(xuiComboBoxCreate(pContext, &pCombo, &tDesc) == XUI_OK &&
+	               xuiWidgetSetRect(pCombo, (xui_rect_t){24, 20, 176, 30}) == XUI_OK &&
+	               xuiWidgetAddChild(pRoot, pCombo) == XUI_OK &&
+	               xuiComboBoxSetSelect(pCombo, __xuiComboBoxSelected, &tSelect) == XUI_OK &&
+	               xuiLayout(pContext) == XUI_OK && xuiComboBoxOpen(pCombo) == XUI_OK &&
+	               xuiLayout(pContext) == XUI_OK, "rejected replacement setup");
+	pMenu = xuiComboBoxGetMenuWidget(pCombo);
+	pPopup = xuiComboBoxGetPopupWidget(pCombo);
+	tWorld = xuiWidgetGetWorldRect(pMenu);
+	tRow = xuiMenuGetItemRect(pMenu, 1);
+	iX = (int)(tWorld.fX + tRow.fX + tRow.fW * 0.5f);
+	iY = (int)(tWorld.fY + tRow.fY + tRow.fH * 0.5f);
+	XUI_TEST_CHECK(__xuiComboBoxDispatchDown(pContext, iX, iY) == XUI_OK &&
+	               xuiGetPointerCapture(pContext) == pMenu && xuiMenuGetHoverIndex(pMenu) == 1,
+	               "rejected replacement setup: press second row");
+	tBefore = xuiPopupGetPopupRect(pPopup);
+	iChanges = xuiComboBoxGetChangeCount(pCombo);
+	XUI_TEST_CHECK(xuiComboBoxSetItems(pCombo, arrRejected, 2) == XUI_ERROR_BUFFER_TOO_SMALL,
+	               "reject replacement that cannot represent the selected label");
+	tAfter = xuiPopupGetPopupRect(pPopup);
+	XUI_TEST_CHECK(xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(pContext) == pMenu &&
+	               xuiComboBoxGetItemCount(pCombo) == 3 && xuiMenuGetItemCount(pMenu) == 3 &&
+	               strcmp(xuiMenuGetItem(pMenu, 1)->sText, "Second") == 0 &&
+	               xuiComboBoxGetSelected(pCombo) == 0 && strcmp(xuiComboBoxGetText(pCombo), "First") == 0 &&
+	               xuiComboBoxGetChangeCount(pCombo) == iChanges && tSelect.iCount == 0 &&
+	               tAfter.fX == tBefore.fX && tAfter.fY == tBefore.fY &&
+	               tAfter.fW == tBefore.fW && tAfter.fH == tBefore.fH,
+	               "rejected replacement preserves model, text, popup bounds and focus");
+	XUI_TEST_CHECK(xuiGetPointerCapture(pContext) == pMenu && xuiMenuGetHoverIndex(pMenu) == 1,
+	               "rejected replacement preserves pressed row capture and hover");
+	XUI_TEST_CHECK(xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+	               xuiDispatchPendingEvents(pContext) == XUI_OK &&
+	               !xuiComboBoxIsOpen(pCombo) && xuiGetPointerCapture(pContext) == NULL &&
+	               tSelect.iCount == 1 && tSelect.iIndex == 1 && strcmp(tSelect.sText, "Second") == 0,
+	               "original press commits exactly once after rejected replacement");
+	XUI_TEST_CHECK(xuiComboBoxSetItems(pCombo, arrRejected, 2) == XUI_OK &&
+	               xuiComboBoxGetItemCount(pCombo) == 2 && xuiMenuGetItemCount(pMenu) == 2 &&
+	               strcmp(xuiComboBoxGetText(pCombo), "New") == 0 && tSelect.iCount == 1,
+	               "replacement succeeds when the retained selection fits");
+
+cleanup:
+	if ( pCombo != NULL ) (void)xuiWidgetDestroy(pCombo);
+	return iFailed;
+}
+
+static int __xuiComboBoxCheckUnchangedEditor(xui_context pContext, xui_widget pRoot)
+{
+	const char* arrItems[] = {"First", "Second"};
+	const char* arrNewItems[] = {"First", "Updated"};
+	xui_combobox_desc_t tDesc = {.iSize = sizeof(tDesc), .iMode = XUI_COMBOBOX_MODE_EDIT,
+		.arrItems = arrItems, .iItemCount = 2};
+	xui_widget pCombo = NULL, pInput;
+	int iStart, iEnd, iFailed = 0;
+
+	XUI_TEST_CHECK(xuiComboBoxCreate(pContext, &pCombo, &tDesc) == XUI_OK &&
+	               xuiWidgetAddChild(pRoot, pCombo) == XUI_OK, "unchanged editor setup");
+	pInput = xuiComboBoxGetInputWidget(pCombo);
+	XUI_TEST_CHECK(xuiEditSetSelection(pCombo, 1, 4) == XUI_OK,
+	               "select text in editor before updating an unrelated row");
+	XUI_TEST_CHECK(xuiComboBoxSetItems(pCombo, arrNewItems, 2) == XUI_OK &&
+	               xuiComboBoxGetSelected(pCombo) == 0 && strcmp(xuiComboBoxGetText(pCombo), "First") == 0 &&
+	               strcmp(xuiComboBoxGetItemText(pCombo, 1), "Updated") == 0 &&
+	               xuiInputGetSelection(pInput, &iStart, &iEnd) == XUI_OK && iStart == 1 && iEnd == 4,
+	               "updating an unrelated row does not reset the editor selection");
+
+cleanup:
+	if ( pCombo != NULL ) (void)xuiWidgetDestroy(pCombo);
+	return iFailed;
+}
+
+static int __xuiComboBoxCheckOpenModeSwitch(xui_context pContext, xui_widget pRoot)
+{
+	const char* arrItems[] = {"First", "Second"};
+	xui_combobox_desc_t tDesc = {.iSize = sizeof(tDesc), .arrItems = arrItems,
+		.iItemCount = 2, .iMaxLength = 3};
+	xui_widget pCombo = NULL, pInput, pMenu;
+	int iChanges, iFailed = 0;
+
+	XUI_TEST_CHECK(xuiComboBoxCreate(pContext, &pCombo, &tDesc) == XUI_OK &&
+	               xuiWidgetSetRect(pCombo, (xui_rect_t){24, 20, 176, 30}) == XUI_OK &&
+	               xuiWidgetAddChild(pRoot, pCombo) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+	               "open mode switch setup");
+	pInput = xuiComboBoxGetInputWidget(pCombo);
+	pMenu = xuiComboBoxGetMenuWidget(pCombo);
+	iChanges = xuiComboBoxGetChangeCount(pCombo);
+	XUI_TEST_CHECK(xuiSetFocusWidget(pContext, pCombo) == XUI_OK && xuiComboBoxOpen(pCombo) == XUI_OK &&
+	               xuiMenuSetHoverIndex(pMenu, 1) == XUI_OK, "open select-mode popup");
+	XUI_TEST_CHECK(xuiComboBoxSetMode(pCombo, XUI_COMBOBOX_MODE_EDIT) == XUI_ERROR_BUFFER_TOO_SMALL &&
+	               xuiComboBoxGetMode(pCombo) == XUI_COMBOBOX_MODE_SELECT && !xuiWidgetGetVisible(pInput) &&
+	               xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(pContext) == pMenu &&
+	               xuiMenuGetHoverIndex(pMenu) == 1 && xuiComboBoxGetSelected(pCombo) == 0 &&
+	               xuiComboBoxGetChangeCount(pCombo) == iChanges && strcmp(xuiComboBoxGetText(pCombo), "First") == 0,
+	               "failed mode switch keeps select mode, popup preview, focus and value");
+	XUI_TEST_CHECK(xuiComboBoxClose(pCombo) == XUI_OK && xuiGetFocusWidget(pContext) == pCombo,
+	               "failed mode switch retains the original close focus target");
+	XUI_TEST_CHECK(xuiComboBoxSetMaxLength(pCombo, 0) == XUI_OK && xuiComboBoxOpen(pCombo) == XUI_OK &&
+	               xuiMenuSetHoverIndex(pMenu, 1) == XUI_OK &&
+	               xuiComboBoxSetMode(pCombo, XUI_COMBOBOX_MODE_EDIT) == XUI_OK &&
+	               xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(pContext) == pMenu &&
+	               xuiWidgetGetVisible(pInput) && xuiMenuGetHoverIndex(pMenu) == 1,
+	               "successful mode switch preserves open popup and preview");
+	XUI_TEST_CHECK(__xuiComboBoxSendKey(pContext, XUI_KEY_ESCAPE, 0) &&
+	               !xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(pContext) == pInput &&
+	               xuiComboBoxGetSelected(pCombo) == 0 && strcmp(xuiComboBoxGetText(pCombo), "First") == 0 &&
+	               xuiComboBoxGetChangeCount(pCombo) == iChanges,
+	               "Escape after select-to-edit restores editor focus without committing preview");
+	XUI_TEST_CHECK(xuiComboBoxOpen(pCombo) == XUI_OK && xuiMenuSetHoverIndex(pMenu, 1) == XUI_OK &&
+	               xuiComboBoxSetMode(pCombo, XUI_COMBOBOX_MODE_SELECT) == XUI_OK &&
+	               xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(pContext) == pMenu &&
+	               !xuiWidgetGetVisible(pInput) && xuiMenuGetHoverIndex(pMenu) == 1 &&
+	               xuiComboBoxClose(pCombo) == XUI_OK && xuiGetFocusWidget(pContext) == pCombo,
+	               "closing after edit-to-select restores owner focus without closing on switch");
+
+cleanup:
+	if ( pCombo != NULL ) (void)xuiWidgetDestroy(pCombo);
+	return iFailed;
+}
+
 enum {
 	COMBO_RESTORE_REMOVE, COMBO_RESTORE_REPLACE_VALUE, COMBO_RESTORE_REPLACE_TEXT,
 	COMBO_RESTORE_SELECT, COMBO_RESTORE_REOPEN
@@ -1164,6 +1293,9 @@ int main(void)
 	               "context remains usable after combobox focus callbacks destroy controls");
 	iFailed |= __xuiComboBoxCheckInteractions(pContext, pRoot, XUI_COMBOBOX_MODE_SELECT);
 	iFailed |= __xuiComboBoxCheckInteractions(pContext, pRoot, XUI_COMBOBOX_MODE_EDIT);
+	iFailed |= __xuiComboBoxCheckRejectedReplacement(pContext, pRoot);
+	iFailed |= __xuiComboBoxCheckOpenModeSwitch(pContext, pRoot);
+	iFailed |= __xuiComboBoxCheckUnchangedEditor(pContext, pRoot);
 
 cleanup:
 	if ( pContext != NULL ) {
