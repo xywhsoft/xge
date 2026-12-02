@@ -69,7 +69,7 @@ typedef struct xui_property_grid_data_t {
 	void* pContextUser;
 	int iSelectCount;
 	int iToggleCount;
-	bool bNamePress;
+	bool bOwnsPress;
 	int iPressedProperty;
 	uint64_t iPressedPointerId;
 	uint64_t iPressedPropertyGeneration;
@@ -153,7 +153,7 @@ static int __xuiPropertyGridInvalidateCells(xui_property_grid_data_t* pData)
 static void __xuiPropertyGridCancelPress(xui_property_grid_data_t* pData)
 {
 	if ( pData == NULL ) return;
-	pData->bNamePress = false;
+	pData->bOwnsPress = false;
 	pData->iPressedProperty = -1;
 	pData->iPressedPointerId = (uint64_t)-1;
 }
@@ -1610,6 +1610,9 @@ static int __xuiPropertyGridEvent(xui_widget pWidget, const xui_event_t* pEvent,
 		if ( __xuiPropertyGridHitCell(pData, pEvent, &iRow, &iColumn) ) {
 			iCategory = __xuiPropertyGridVisibleRowCategory(pData, iRow);
 			if ( __xuiPropertyGridValidCategory(pData, iCategory) ) {
+				/* TableGrid quick-edits on release even if the press was consumed here. */
+				pData->bOwnsPress = true;
+				pData->iPressedPointerId = pEvent->iPointerId;
 				(void)xuiPropertyGridSetCategoryExpanded(pWidget, iCategory, !pData->arrCategories[iCategory].bExpanded);
 				return XUI_EVENT_DISPATCH_STOP;
 			}
@@ -1617,7 +1620,7 @@ static int __xuiPropertyGridEvent(xui_widget pWidget, const xui_event_t* pEvent,
 				iProperty = __xuiPropertyGridVisibleRowProperty(pData, iRow);
 				if ( __xuiPropertyGridValidProperty(pData, iProperty) ) {
 					int iEditingRow = -1;
-					pData->bNamePress = true;
+					pData->bOwnsPress = true;
 					pData->iPressedPointerId = pEvent->iPointerId;
 					(void)xuiTableGridGetEditingCell(pData->pTableGrid, &iEditingRow, NULL);
 					if ( iEditingRow >= 0 && iEditingRow != iRow ) {
@@ -1626,7 +1629,7 @@ static int __xuiPropertyGridEvent(xui_widget pWidget, const xui_event_t* pEvent,
 						/* This capture handler bypasses TableGrid's outside-editor commit. */
 						if ( __xuiPropertyGridFinishEditForMutation(pWidget, pData, 1) != XUI_OK ||
 						     xuiInternalContextDestroyPending(pContext) || !__xuiPropertyGridCanInteract(pWidget) ||
-						     !pData->bNamePress || pData->iPressedPointerId != pEvent->iPointerId ||
+						     !pData->bOwnsPress || pData->iPressedPointerId != pEvent->iPointerId ||
 						     pData->iPropertyGeneration != iGeneration ||
 						     !__xuiPropertyGridHitCell(pData, pEvent, &iRow, &iColumn) || iColumn != 0 ||
 						     __xuiPropertyGridVisibleRowProperty(pData, iRow) != iProperty ) {
@@ -1647,14 +1650,10 @@ static int __xuiPropertyGridEvent(xui_widget pWidget, const xui_event_t* pEvent,
 		iRow = -1;
 		iColumn = -1;
 		int bHitCell = __xuiPropertyGridHitCell(pData, pEvent, &iRow, &iColumn);
-		if ( bHitCell ) {
-			iCategory = __xuiPropertyGridVisibleRowCategory(pData, iRow);
-			if ( __xuiPropertyGridValidCategory(pData, iCategory) ) {
-				__xuiPropertyGridCancelPress(pData);
-				return XUI_EVENT_DISPATCH_STOP;
-			}
+		if ( !pData->bOwnsPress || pData->iPressedPointerId != pEvent->iPointerId ) {
+			return bHitCell && __xuiPropertyGridVisibleRowCategory(pData, iRow) >= 0 ?
+				XUI_EVENT_DISPATCH_STOP : XUI_OK;
 		}
-		if ( !pData->bNamePress || pData->iPressedPointerId != pEvent->iPointerId ) return XUI_OK;
 		iPressedProperty = pData->iPressedProperty;
 		/* Selection already ran on press. Its callback may have changed rows or opened an editor. */
 		int bQuickEdit = bHitCell && iColumn == 0 && iPressedProperty >= 0 &&
