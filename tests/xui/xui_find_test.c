@@ -1,9 +1,12 @@
 #include "xui.h"
+#ifndef XUI_FIND_TEST_DLL
 #include "xui_unicode_core.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
 
+#ifndef XUI_FIND_TEST_DLL
 static unsigned g_iWordBoundaryChecks;
 int __real_xuiInternalTextWordBoundary(const char*, int, int, xui_internal_word_policy_t);
 
@@ -34,6 +37,7 @@ static int __xuiFindTestBackwardWholeWordCost(void)
 	printf("backward whole-word boundary checks: %u\n", iChecks);
 	return iRet == XUI_OK && tResult.iStart == (int)i && tResult.iEnd == (int)i + 1 && iChecks == 2;
 }
+#endif
 
 #define XUI_TEST_CHECK(expr, msg) \
 	do { \
@@ -671,8 +675,10 @@ int main(void)
 		"regex find distinguishes allocation failure from invalid pattern");
 	XUI_TEST_CHECK(__xuiFindTestPlainProperties(),
 		"plain find matches exhaustive range and direction reference");
+#ifndef XUI_FIND_TEST_DLL
 	XUI_TEST_CHECK(__xuiFindTestBackwardWholeWordCost(),
 		"reverse whole-word search stops at the nearest valid candidate");
+#endif
 	XUI_TEST_CHECK(__xuiFindTestCollectReplaceProperties(),
 		"plain collect and replace match exhaustive range reference");
 
