@@ -19,7 +19,8 @@
 enum { AUDIT_READONLY = WM_APP + 1, AUDIT_READONLY_ROUND_TRIP, AUDIT_PASSWORD,
 	AUDIT_PASSWORD_ROUND_TRIP, AUDIT_PROTECTED_TEXT, AUDIT_SET_SELECTION, AUDIT_GET_SELECTION,
 	AUDIT_CLIP, AUDIT_DESTROY_FIELD, AUDIT_TICK, AUDIT_SCROLL_FOCUS, AUDIT_SCROLL_PAINT,
-	AUDIT_SCROLL_SELECTION };
+	AUDIT_SCROLL_SELECTION, AUDIT_RANGE_ASSIGN, AUDIT_RANGE_INSERT, AUDIT_RANGE_DELETE,
+	AUDIT_RANGE_HISTORY, AUDIT_RANGE_DRAG };
 enum { EVENT_READONLY, EVENT_PASSWORD, EVENT_VALUE, EVENT_TEXT_AVAILABLE, EVENT_COUNT };
 enum { SCROLL_VIEWPORT_WIDTH = 300, SCROLL_VIEWPORT_HEIGHT = 160 };
 
@@ -114,6 +115,35 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		if (wp) OK(xuiInputSetSelection(long_field, 0, 0));
 		OK(xuiInputGetSelection(long_field, &a, &b));
 		return (a == 0 && b == 0) && xuiGetFocusWidget(context) == (lp ? long_field : field);
+	}
+	case AUDIT_RANGE_ASSIGN:
+		OK(xuiInputSetText(long_field, wp ? "L++tagR" : "LtagR"));
+		return 0;
+	case AUDIT_RANGE_INSERT:
+		OK(xuiInputSetSelection(long_field, (int)wp, (int)wp));
+		OK(xuiInputText(context, (uint32_t)lp));
+		OK(xuiDispatchPendingEvents(context));
+		return 0;
+	case AUDIT_RANGE_DELETE:
+		OK(xuiInputSetSelection(long_field, (int)wp, (int)lp));
+		OK(xuiInputKeyDown(context, XUI_KEY_DELETE, 0));
+		OK(xuiInputKeyUp(context, XUI_KEY_DELETE, 0));
+		OK(xuiDispatchPendingEvents(context));
+		return 0;
+	case AUDIT_RANGE_HISTORY:
+		OK(wp ? xuiInputRedo(long_field) : xuiInputUndo(long_field));
+		return 0;
+	case AUDIT_RANGE_DRAG: {
+		xui_rect_t r = xuiWidgetGetWorldRect(long_field);
+		int y = r.fY + r.fH / 2, end = r.fX + r.fW - 6;
+		OK(xuiInputSetSelection(long_field, 1, 4));
+		OK(xuiInputPointerDown(context, (int)wp, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+		OK(xuiDispatchPendingEvents(context));
+		OK(xuiInputPointerMove(context, end, y, XUI_POINTER_BUTTON_LEFT));
+		OK(xuiDispatchPendingEvents(context));
+		OK(xuiInputPointerUp(context, end, y, XUI_POINTER_BUTTON_LEFT, 0));
+		OK(xuiDispatchPendingEvents(context));
+		return strcmp(xuiInputGetText(long_field), "LRtag") == 0;
 	}
 	}
 	return DefWindowProcW(window, message, wp, lp);
@@ -502,6 +532,84 @@ static void check_text_scroll(HWND window, IUIAutomationElement* element)
 	puts("Native Input horizontal range scroll scenario ran");
 }
 
+static void check_range_edits(HWND window, IUIAutomationElement* element)
+{
+	IUIAutomationTextPattern* pattern = check_text_pattern(element, TRUE);
+	IUIAutomationTextRange *document = NULL, *clone = NULL, *prefix = NULL;
+	if (!pattern) return;
+	SendMessageW(window, AUDIT_SCROLL_FOCUS, TRUE, 0);
+	SendMessageW(window, AUDIT_RANGE_ASSIGN, 0, 0);
+	HR(IUIAutomationTextPattern_get_DocumentRange(pattern, &document));
+	REQUIRE(document);
+	HR(IUIAutomationTextRange_Clone(document, &prefix));
+	REQUIRE(prefix);
+	int moved_endpoint = 0;
+	HR(IUIAutomationTextRange_MoveEndpointByUnit(prefix, TextPatternRangeEndpoint_End,
+		TextUnit_Character, -1, &moved_endpoint));
+	CHECK(moved_endpoint == -1);
+	IUIAutomationTextRange* word = find_text_range(document, L"tag");
+	HR(IUIAutomationTextRange_Clone(word, &clone));
+	REQUIRE(clone);
+	SendMessageW(window, AUDIT_RANGE_INSERT, 1, 0x1f600);
+	check_range_text(document, L"L\xd83d\xde00tagR");
+	check_range_text(prefix, L"L\xd83d\xde00tag");
+	check_range_text(word, L"tag");
+	check_range_text(clone, L"tag");
+	SendMessageW(window, AUDIT_RANGE_INSERT, 8, '!');
+	check_range_text(word, L"tag");
+	SendMessageW(window, AUDIT_RANGE_INSERT, 6, 'X');
+	check_range_text(word, L"tXag");
+	SendMessageW(window, AUDIT_RANGE_HISTORY, 0, 0);
+	check_range_text(clone, L"tag");
+	SendMessageW(window, AUDIT_RANGE_HISTORY, 1, 0);
+	check_range_text(word, L"tXag");
+	SendMessageW(window, AUDIT_RANGE_DELETE, 5, 9);
+	check_range_text(word, L"");
+	int compare = 1;
+	HR(IUIAutomationTextRange_CompareEndpoints(word, TextPatternRangeEndpoint_Start, clone,
+		TextPatternRangeEndpoint_End, &compare));
+	CHECK(compare == 0);
+	IUIAutomationTextRange_Release(clone);
+	IUIAutomationTextRange_Release(word);
+
+	SendMessageW(window, AUDIT_RANGE_ASSIGN, 0, 0);
+	word = find_text_range(document, L"tag");
+	SendMessageW(window, AUDIT_RANGE_ASSIGN, 1, 0);
+	check_range_text(word, L"tag");
+	check_range_text(document, L"L++tagR");
+	IUIAutomationTextRange_Release(word);
+
+	SendMessageW(window, AUDIT_RANGE_ASSIGN, 0, 0);
+	SendMessageW(window, AUDIT_SCROLL_PAINT, 0, 0);
+	word = find_text_range(document, L"tag");
+	SAFEARRAY* rects = NULL;
+	HR(IUIAutomationTextRange_GetBoundingRectangles(word, &rects));
+	REQUIRE(rects && rects->rgsabound[0].cElements == 4);
+	double x, width;
+	LONG pos = 0, size = 2;
+	HR(SafeArrayGetElement(rects, &pos, &x));
+	HR(SafeArrayGetElement(rects, &size, &width));
+	SafeArrayDestroy(rects);
+	POINT origin = {0};
+	REQUIRE(ClientToScreen(window, &origin));
+	int moved = SendMessageW(window, AUDIT_RANGE_DRAG, (WPARAM)(x + width / 2 - origin.x), 0) != 0;
+	CHECK(moved);
+	if (moved) {
+		check_range_text(word, L"tag");
+		SendMessageW(window, AUDIT_RANGE_HISTORY, 0, 0);
+		check_range_text(word, L"tag");
+		check_range_text(document, L"LtagR");
+		SendMessageW(window, AUDIT_RANGE_HISTORY, 1, 0);
+		check_range_text(word, L"tag");
+		check_range_text(document, L"LRtag");
+	}
+	IUIAutomationTextRange_Release(word);
+	IUIAutomationTextRange_Release(prefix);
+	IUIAutomationTextRange_Release(document);
+	IUIAutomationTextPattern_Release(pattern);
+	puts("Native Input retained ranges followed edits, history and drag");
+}
+
 static void check_revoked_range(IUIAutomationTextRange* range)
 {
 	BSTR text = NULL;
@@ -557,6 +665,7 @@ static DWORD WINAPI client_thread(void* arg)
 	password = find_input(client, host, L"Audit password");
 	IUIAutomationElement* long_edit = find_input(client, host, L"Audit long input");
 	check_text_scroll(window, long_edit);
+	check_range_edits(window, long_edit);
 	IUIAutomationElement_Release(long_edit);
 	check_edit_role(edit, FALSE);
 	check_protected(password);

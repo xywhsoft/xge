@@ -61,11 +61,16 @@ typedef struct xui_input_history_t {
 	int iAfterSelectStart;
 	int iAfterSelectEnd;
 	float fAfterScrollX;
+	int iMoveStart, iMoveLength, iMoveDestination;
 } xui_input_history_t;
+
+typedef struct xui_input_text_range xui_input_text_range;
 
 typedef struct {
 	atomic_uint refs;
+	atomic_bool locked;
 	xui_widget widget; /* Only the UI thread reads or clears this pointer. */
+	xui_input_text_range* ranges;
 } xui_input_text_owner;
 
 typedef struct xui_input_data_t {
@@ -168,6 +173,8 @@ static int __xuiInputDeleteRange(xui_widget pWidget, xui_input_data_t* pData, in
 static int __xuiInputInsertText(xui_widget pWidget, xui_input_data_t* pData, const char* sInsert, int iInsertSize);
 static int __xuiInputMoveSelectionToCursor(xui_widget pWidget, xui_input_data_t* pData, int iTarget);
 static int __xuiInputImplAssignTextBytes(xui_widget,xui_input_data_t*,const char*,int,int);
+static void __xuiInputTrackTextEdit(xui_input_data_t*, int, int, const char*, int);
+static void __xuiInputTrackTextMove(xui_input_data_t*, int, int, int);
 static int __xuiInputSetTextInternal(xui_widget,xui_input_data_t*,const char*,int,int);
 static int __xuiInputContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser);
 static int __xuiInputCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser);
@@ -776,6 +783,7 @@ static int __xuiInputImplAssignTextBytes(xui_widget pWidget,xui_input_data_t* pD
 		return iRet;
 	}
 	__xuiInputTextChanging(pWidget, pData, 0, pData->iTextLength, sText, iSize);
+	__xuiInputTrackTextEdit(pData, 0, pData->iTextLength, sText, iSize);
 	if ( iSize > 0 ) {
 		memmove(pData->sText, sText, (size_t)iSize);
 	}
@@ -1637,6 +1645,7 @@ static int __xuiInputImplDeleteRange(xui_widget pWidget, xui_input_data_t* pData
         if(iRet!=XUI_OK){xuiInternalTextChunkCacheCancelEdit(&pData->tTextChunks);return iRet;}
 	}
 	__xuiInputTextChanging(pWidget, pData, iStart, iEnd - iStart, NULL, 0);
+	__xuiInputTrackTextEdit(pData, iStart, iEnd - iStart, NULL, 0);
 	iMove = iLen - iEnd + 1;
 	memmove(pData->sText + iStart, pData->sText + iEnd, (size_t)iMove);
 	pData->iTextLength = iLen - (iEnd - iStart);
@@ -1719,6 +1728,7 @@ static int __xuiInputImplInsertText(xui_widget pWidget, xui_input_data_t* pData,
 		if(iRet!=XUI_OK){xuiInternalTextChunkCacheCancelEdit(&pData->tTextChunks);return iRet;}
 	}
 	__xuiInputTextChanging(pWidget, pData, iStart, iSelected, sInsert, iInsertSize);
+	__xuiInputTrackTextEdit(pData, iStart, iSelected, sInsert, iInsertSize);
 	memmove(pData->sText + iStart + iInsertSize, pData->sText + iEnd, (size_t)(iLen - iEnd + 1));
 	memcpy(pData->sText + iStart, sInsert, (size_t)iInsertSize);
 	pData->iTextLength = iNewLen;
@@ -1805,9 +1815,13 @@ static int __xuiInputImplMoveSelectionToCursor(xui_widget pWidget, xui_input_dat
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
+	iNewStart = (iTarget > iEnd) ? (iTarget - iSelected) : iTarget;
+	tHistory.iMoveStart = iStart;
+	tHistory.iMoveLength = iSelected;
+	tHistory.iMoveDestination = iNewStart;
+	__xuiInputTrackTextMove(pData, iStart, iSelected, iNewStart);
 	iMove = iLen - iEnd + 1;
 	memmove(pData->sText + iStart, pData->sText + iEnd, (size_t)iMove);
-	iNewStart = (iTarget > iEnd) ? (iTarget - iSelected) : iTarget;
 	memmove(pData->sText + iNewStart + iSelected, pData->sText + iNewStart, (size_t)(iLen - iSelected - iNewStart + 1));
 	memcpy(pData->sText + iNewStart, pData->sScratch, (size_t)iSelected);
 	(void)__xuiInputSetSelectionData(pData, iNewStart, iNewStart + iSelected);
@@ -3531,14 +3545,97 @@ static void __xuiInputRegisterStyleProperties(xui_context pContext, xui_widget_t
 }
 
 /* Ranges retain offsets and a revocable owner, never a copy of the text. */
-typedef struct {
+struct xui_input_text_range {
 	xui_internal_accessible_text_range base;
 	atomic_uint refs;
 	xui_input_text_owner* owner;
+	xui_input_text_range* next;
+	xui_input_text_range** previous;
 	int first, last;
-} xui_input_text_range;
+	bool whole;
+};
 
 static const xui_internal_accessible_text_ops g_xuiInputTextOps;
+
+/* Only the list is shared with COM release threads. Endpoint queries and
+ * rebasing run on the UI thread; no callbacks run with the list locked. */
+static void input_text_lock(xui_input_text_owner* owner)
+{
+	while ( atomic_exchange_explicit(&owner->locked, true, memory_order_acquire) ) {}
+}
+
+static void input_text_unlock(xui_input_text_owner* owner)
+{
+	atomic_store_explicit(&owner->locked, false, memory_order_release);
+}
+
+static void input_text_rebase(xui_input_text_range* range, int start, int end, int inserted)
+{
+	int new_end = start + inserted;
+	int delta = new_end - end;
+	if ( range->first == range->last ) {
+		int at = range->first;
+		if ( at >= start ) at = at <= end ? new_end : at + delta;
+		range->first = range->last = at;
+		return;
+	}
+	if ( start == end ) {
+		/* Insertions at the ends are outside a nonempty half-open range. */
+		if ( range->first >= start ) range->first += inserted;
+		if ( range->last > start ) range->last += inserted;
+	} else {
+		if ( range->first >= end ) range->first += delta;
+		else if ( range->first > start ) range->first = start;
+		if ( range->last >= end ) range->last += delta;
+		else if ( range->last > start ) range->last = new_end;
+	}
+}
+
+static void __xuiInputTrackTextEdit(xui_input_data_t* data, int start, int removed,
+	const char* text, int inserted)
+{
+	xui_input_text_owner* owner = data->pAccessibleText;
+	if ( !owner || atomic_load_explicit(&owner->refs, memory_order_relaxed) == 1 ) return;
+	int prefix = 0, suffix = 0, common = removed < inserted ? removed : inserted;
+	if ( common > 0 ) {
+		const char* old = data->sText + start;
+		while ( prefix < common && old[prefix] == text[prefix] ) prefix++;
+		if ( prefix == removed && prefix == inserted ) return;
+		/* A full assignment may have preserved text at both ends. Do not
+		 * mistake matching bytes inside a UTF-8 scalar for a boundary. */
+		while ( prefix > 0 && ((prefix < removed && ((unsigned char)old[prefix] & 0xc0) == 0x80) ||
+			(prefix < inserted && ((unsigned char)text[prefix] & 0xc0) == 0x80)) ) prefix--;
+		while ( suffix < common - prefix && old[removed - suffix - 1] == text[inserted - suffix - 1] ) suffix++;
+		while ( suffix > 0 && ((unsigned char)old[removed - suffix] & 0xc0) == 0x80 ) suffix--;
+	}
+	int length = data->iTextLength - removed + inserted;
+	input_text_lock(owner);
+	for ( xui_input_text_range* range = owner->ranges; range; range = range->next ) {
+		if ( range->whole ) range->last = length;
+		else input_text_rebase(range, start + prefix, start + removed - suffix, inserted - prefix - suffix);
+	}
+	input_text_unlock(owner);
+}
+
+static void __xuiInputTrackTextMove(xui_input_data_t* data, int start, int length, int destination)
+{
+	xui_input_text_owner* owner = data->pAccessibleText;
+	if ( !owner || atomic_load_explicit(&owner->refs, memory_order_relaxed) == 1 ) return;
+	int end = start + length;
+	input_text_lock(owner);
+	for ( xui_input_text_range* range = owner->ranges; range; range = range->next ) {
+		if ( range->whole ) continue;
+		if ( range->first >= start && range->last <= end &&
+		     (range->first != range->last || (range->first > start && range->first < end)) ) {
+			range->first += destination - start;
+			range->last += destination - start;
+		} else {
+			input_text_rebase(range, start, end, 0);
+			input_text_rebase(range, destination, destination, length);
+		}
+	}
+	input_text_unlock(owner);
+}
 
 static xui_input_data_t* input_text_data(const xui_input_text_range* range)
 {
@@ -3546,7 +3643,7 @@ static xui_input_data_t* input_text_data(const xui_input_text_range* range)
 	return data && !data->bPassword ? data : NULL;
 }
 
-static int input_text_new(xui_input_text_owner* owner, int first, int last,
+static int input_text_new(xui_input_text_owner* owner, int first, int last, bool whole,
 	xui_internal_accessible_text_range** out)
 {
 	xui_input_text_range* range = malloc(sizeof(*range));
@@ -3557,6 +3654,13 @@ static int input_text_new(xui_input_text_owner* owner, int first, int last,
 	range->owner = owner;
 	range->first = first;
 	range->last = last;
+	range->whole = whole;
+	input_text_lock(owner);
+	range->next = owner->ranges;
+	range->previous = &owner->ranges;
+	if ( range->next ) range->next->previous = &range->next;
+	owner->ranges = range;
+	input_text_unlock(owner);
 	*out = &range->base;
 	return XUI_OK;
 }
@@ -3570,7 +3674,12 @@ static void input_text_release(xui_internal_accessible_text_range* base)
 {
 	xui_input_text_range* range = (xui_input_text_range*)base;
 	if ( atomic_fetch_sub(&range->refs, 1) == 1 ) {
-		__xuiInputTextOwnerRelease(range->owner);
+		xui_input_text_owner* owner = range->owner;
+		input_text_lock(owner);
+		*range->previous = range->next;
+		if ( range->next ) range->next->previous = range->previous;
+		input_text_unlock(owner);
+		__xuiInputTextOwnerRelease(owner);
 		free(range);
 	}
 }
@@ -3588,13 +3697,20 @@ static void input_text_bounds(const xui_input_data_t* data,
 	*last = input_text_clamp(data, (uint64_t)range->last);
 }
 
+static void input_text_assign(xui_input_text_range* range, int first, int last)
+{
+	if ( first != range->first || last != range->last ) range->whole = false;
+	range->first = first;
+	range->last = last;
+}
+
 static int input_text_clone(xui_internal_accessible_text_range* base,
 	xui_internal_accessible_text_range** out)
 {
 	xui_input_text_range* range = (xui_input_text_range*)base;
 	*out = NULL;
 	if ( !input_text_data(range) ) return XUI_ERROR_INVALID_STATE;
-	return input_text_new(range->owner, range->first, range->last, out);
+	return input_text_new(range->owner, range->first, range->last, range->whole, out);
 }
 
 static int input_text_offsets(xui_internal_accessible_text_range* base,
@@ -3618,8 +3734,7 @@ static int input_text_set_offsets(xui_internal_accessible_text_range* base,
 	xui_input_data_t* data = input_text_data(range);
 	if ( !data ) return XUI_ERROR_INVALID_STATE;
 	if ( first > last || last > (uint64_t)data->iTextLength ) return XUI_ERROR_INVALID_ARGUMENT;
-	range->first = input_text_clamp(data, first);
-	range->last = input_text_clamp(data, last);
+	input_text_assign(range, input_text_clamp(data, first), input_text_clamp(data, last));
 	return XUI_OK;
 }
 
@@ -3677,8 +3792,7 @@ static void input_text_assign_edge(xui_input_text_range* range, int a, int b, in
 {
 	if ( edge == XUI_INTERNAL_TEXT_START ) { a = at; if ( b < a ) b = a; }
 	else { b = at; if ( a > b ) a = b; }
-	range->first = a;
-	range->last = b;
+	input_text_assign(range, a, b);
 }
 
 static int input_text_set_endpoint(xui_internal_accessible_text_range* base, int edge,
@@ -3724,8 +3838,8 @@ static int input_text_expand(xui_internal_accessible_text_range* base, int unit)
 	xui_input_data_t* data = input_text_data(range);
 	if ( !data ) return XUI_ERROR_INVALID_STATE;
 	if ( (unsigned)unit > XUI_INTERNAL_TEXT_ALL ) return XUI_ERROR_INVALID_ARGUMENT;
-	range->first = input_text_unit_start(data, unit, input_text_clamp(data, (uint64_t)range->first));
-	range->last = input_text_step(data, unit, range->first, true);
+	int first = input_text_unit_start(data, unit, input_text_clamp(data, (uint64_t)range->first));
+	input_text_assign(range, first, input_text_step(data, unit, first, true));
 	return XUI_OK;
 }
 
@@ -3750,8 +3864,7 @@ static int input_text_move_common(xui_internal_accessible_text_range* base, int 
 	}
 	if ( *moved ) {
 		if ( edge < 0 ) {
-			range->first = at;
-			range->last = a == b ? at : input_text_step(data, unit, at, true);
+			input_text_assign(range, at, a == b ? at : input_text_step(data, unit, at, true));
 		} else input_text_assign_edge(range, a, b, edge, at);
 	}
 	return XUI_OK;
@@ -3813,7 +3926,7 @@ static int input_text_find(xui_internal_accessible_text_range* base, const char*
 		if ( offset >= text.Size ) break;
 	}
 	xrtRegexMatcherFree(matcher);
-	return result == XUI_OK && first >= 0 ? input_text_new(range->owner, first, last, out) : result;
+	return result == XUI_OK && first >= 0 ? input_text_new(range->owner, first, last, false, out) : result;
 }
 
 static xui_rect_t input_text_content(xui_widget widget)
@@ -4008,10 +4121,12 @@ static int __xuiInputCreateTextRange(xui_widget widget, uint64_t id,
 		xui_input_text_owner* owner = malloc(sizeof(*owner));
 		if ( !owner ) return XUI_ERROR_OUT_OF_MEMORY;
 		atomic_init(&owner->refs, 1);
+		atomic_init(&owner->locked, false);
 		owner->widget = widget;
+		owner->ranges = NULL;
 		data->pAccessibleText = owner;
 	}
-	return input_text_new(data->pAccessibleText, a, b, out);
+	return input_text_new(data->pAccessibleText, a, b, request->kind == XUI_INTERNAL_TEXT_DOCUMENT, out);
 }
 
 static int __xuiInputAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)
@@ -4527,6 +4642,11 @@ static int __xuiInputApplyHistoryState(xui_widget pWidget,
 	if ( iRet != XUI_OK ) return iRet;
 	iOldEnd = pState->iStart + iRemoveLength;
 	__xuiInputTextChanging(pWidget, pData, pState->iStart, iRemoveLength, sInsert, iInsertLength);
+	if ( pState->iMoveLength > 0 )
+		__xuiInputTrackTextMove(pData, bRedo ? pState->iMoveStart : pState->iMoveDestination,
+			pState->iMoveLength, bRedo ? pState->iMoveDestination : pState->iMoveStart);
+	else
+		__xuiInputTrackTextEdit(pData, pState->iStart, iRemoveLength, sInsert, iInsertLength);
 	memmove(pData->sText + pState->iStart + iInsertLength,
 		pData->sText + iOldEnd,
 		(size_t)(pData->iTextLength - iOldEnd + 1));
