@@ -1132,7 +1132,9 @@ static int __xuiComboBoxOpenWithHover(xui_widget pWidget, xui_combobox_data_t* p
 	if ( !__xuiComboBoxItemEnabled(pData, iHover) ) {
 		iHover = __xuiComboBoxItemEnabled(pData, pData->iSelected) ? pData->iSelected : __xuiComboBoxFindEnabled(pData, -1, 1);
 	}
-	iRet = xuiMenuSetHoverIndex(pData->pMenu, iHover);
+	/* Opening resets scroll but may already have set this hover. */
+	iRet = xuiMenuGetHoverIndex(pData->pMenu) == iHover ?
+		xuiInternalMenuEnsureItemVisible(pData->pMenu, iHover) : xuiMenuSetHoverIndex(pData->pMenu, iHover);
 	if ( iRet != XUI_OK ) {
 		(void)xuiMenuClose(pData->pMenu);
 		return iRet;

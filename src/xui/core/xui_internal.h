@@ -1205,6 +1205,9 @@ int xuiInternalPopupRequestLayout(xui_widget pWidget, const xui_rect_t* pAnchor,
 #endif
 #if XUI_ENABLE_MENU
 int xuiInternalMenuIsLive(xui_context pContext, xui_widget pWidget);
+#if XUI_ENABLE_COMBOBOX
+int xuiInternalMenuEnsureItemVisible(xui_widget pWidget, int iIndex);
+#endif
 #endif
 bool xuiInternalWidgetDestroyFlush(xui_context pContext);
 void xuiInternalContextDestroyWidgets(xui_context pContext);

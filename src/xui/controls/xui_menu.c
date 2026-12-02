@@ -673,6 +673,13 @@ static int __xuiMenuEnsureItemVisible(xui_menu_data_t* pData, int iIndex)
 	return xuiScrollViewEnsureRectVisible(pScrollView, tTarget);
 }
 
+#if XUI_ENABLE_COMBOBOX
+int xuiInternalMenuEnsureItemVisible(xui_widget pWidget, int iIndex)
+{
+	return __xuiMenuEnsureItemVisible(__xuiMenuGetData(pWidget), iIndex);
+}
+#endif
+
 static int __xuiMenuSetHover(xui_widget pWidget, xui_menu_data_t* pData, int iIndex)
 {
 	int iOldHover;
