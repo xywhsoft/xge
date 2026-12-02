@@ -53,6 +53,8 @@ struct xui_webview_data {
     RECT host_rect;
     int host_visible;
     int restore_focusable;
+    POINT controller_screen_origin;
+    int controller_screen_origin_valid;
     RECT controller_bounds;
     int controller_bounds_valid;
     int controller_visible;
@@ -453,6 +455,7 @@ static void webview_stop_backend(xui_webview_data* data)
     if (data->host) { DestroyWindow(data->host); data->host = NULL; }
     data->host_visible = 0;
     data->controller_visible = 0;
+    data->controller_screen_origin_valid = 0;
     data->controller_bounds_valid = 0;
     data->navigation_active = 0;
     data->navigation_pending_starts = 0;
@@ -591,17 +594,24 @@ static void webview_sync_host(xui_webview_data* data)
             return;
         }
         if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
-        hr = data->controller ?
-            ICoreWebView2Controller_NotifyParentWindowPositionChanged(data->controller) : S_OK;
-        if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
-        if (FAILED(hr)) {
-            data->controller_bounds_valid = 0;
-            data->error = (int32_t)hr;
-            return;
-        }
         data->host_rect = host_rect;
     }
     if (data->controller) {
+        POINT screen_origin = {0, 0};
+        /* A top-level move changes screen coordinates without changing either rect. */
+        if (ClientToScreen(data->host, &screen_origin) &&
+                (!data->controller_screen_origin_valid ||
+                 screen_origin.x != data->controller_screen_origin.x ||
+                 screen_origin.y != data->controller_screen_origin.y)) {
+            hr = ICoreWebView2Controller_NotifyParentWindowPositionChanged(data->controller);
+            if (!data->host || data->state == XUI_WEBVIEW_CLOSED) return;
+            if (SUCCEEDED(hr)) {
+                data->controller_screen_origin = screen_origin;
+                data->controller_screen_origin_valid = 1;
+            } else {
+                data->error = (int32_t)hr;
+            }
+        }
         if (!data->controller_bounds_valid ||
                 !EqualRect(&bounds, &data->controller_bounds)) {
             hr = ICoreWebView2Controller_put_Bounds(data->controller, bounds);

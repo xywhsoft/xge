@@ -6,7 +6,8 @@
 
 static HWND host;
 static RECT bounds;
-static int moves, closes;
+static RECT last_position;
+static int moves, closes, positions, bounds_writes, fail_position;
 static UINT64 nav_id;
 static ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler* pending_environment;
 static ICoreWebView2CapturePreviewCompletedHandler* pending_capture;
@@ -98,9 +99,14 @@ static HRESULT STDMETHODCALLTYPE controller_view(ICoreWebView2Controller* self, 
 static HRESULT STDMETHODCALLTYPE controller_visible(ICoreWebView2Controller* self, BOOL visible)
 { (void)self; (void)visible; return S_OK; }
 static HRESULT STDMETHODCALLTYPE controller_bounds(ICoreWebView2Controller* self, RECT value)
-{ (void)self; bounds = value; return S_OK; }
+{ (void)self; ++bounds_writes; bounds = value; return S_OK; }
 static HRESULT STDMETHODCALLTYPE controller_position(ICoreWebView2Controller* self)
-{ (void)self; return S_OK; }
+{
+    (void)self;
+    ++positions;
+    if (fail_position) { fail_position = 0; return E_FAIL; }
+    return GetWindowRect(host, &last_position) ? S_OK : E_FAIL;
+}
 static HRESULT STDMETHODCALLTYPE controller_move(ICoreWebView2Controller* self, COREWEBVIEW2_MOVE_FOCUS_REASON reason)
 {
     if (reason != COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC || !IsWindowEnabled(host)) return E_FAIL;
@@ -175,5 +181,9 @@ __declspec(dllexport) int fakeWebViewStep(int action, RECT* rect)
     if (action == 3 && rect) { *rect = bounds; return 1; }
     if (action == 4) return moves;
     if (action == 5) return closes;
+    if (action == 6) return positions;
+    if (action == 7) return bounds_writes;
+    if (action == 8 && rect) { *rect = last_position; return positions != 0; }
+    if (action == 9) { fail_position = 1; return 1; }
     return 0;
 }

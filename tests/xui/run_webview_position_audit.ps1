@@ -1,0 +1,106 @@
+param(
+    [Parameter(Mandatory)] [string]$ReleaseSdk,
+    [string]$Baseline = 'HEAD',
+    [string]$WebView2Sdk = $env:WEBVIEW2_SDK_DIR,
+    [string]$Out = ('E:/codex-build/xge-webview-position-' + [guid]::NewGuid().ToString('N')),
+    [switch]$RequireRegression,
+    [switch]$RealCapture
+)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$ReleaseSdk = (Resolve-Path -LiteralPath $ReleaseSdk).Path
+$Out = [IO.Path]::GetFullPath($Out)
+if (!$Out.StartsWith('E:\', [StringComparison]::OrdinalIgnoreCase) -or
+        (Test-Path -LiteralPath $Out)) { throw 'Out must be a new directory on E:.' }
+if (!$WebView2Sdk) { $WebView2Sdk = Join-Path $root 'artifacts/xui-webview-probe/sdk' }
+$nativeSdk = (Resolve-Path -LiteralPath (Join-Path $WebView2Sdk 'build/native')).Path
+$compiler = if ($env:CC) { $env:CC } else { 'gcc' }
+
+function Invoke-Native([string]$File, [string[]]$Arguments) {
+    & $File @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$File failed ($LASTEXITCODE)" }
+}
+
+function Invoke-Probe([string]$Executable, [string[]]$Arguments, [int[]]$Allowed, [string]$Log) {
+    Write-Host "> $Executable $Arguments"
+    Push-Location (Split-Path -Parent $Executable)
+    try {
+        & $Executable @Arguments 2>&1 | Tee-Object -FilePath $Log
+        if ($LASTEXITCODE -notin $Allowed) { throw "$Executable failed ($LASTEXITCODE); see $Log" }
+    } finally {
+        Pop-Location
+    }
+}
+
+$previousTemp = $env:TEMP
+$previousTmp = $env:TMP
+Push-Location $root
+try {
+    $base = "$Out/baseline-source"
+    New-Item -ItemType Directory -Path $Out, $base, "$Out/tmp" | Out-Null
+    $env:TEMP = "$Out/tmp"
+    $env:TMP = "$Out/tmp"
+    Write-Host "Release DLL SHA256: $((Get-FileHash -LiteralPath "$ReleaseSdk/xge.dll").Hash)"
+    $source = 'src/xui/document/xui_webview.c'
+    Invoke-Native git @('archive', '--format=tar', "--output=$Out/baseline.tar", $Baseline, $source, 'include/xui.h')
+    Invoke-Native tar @('-xf', "$Out/baseline.tar", '-C', $base)
+    $link = Get-Content -LiteralPath "$ReleaseSdk/link.rsp"
+    if (@($link | Where-Object { $_ -match 'src_xui_document_xui_webview\.c\.o"$' }).Count -ne 1) {
+        throw 'Release link response does not contain exactly one standalone WebView widget object.'
+    }
+    if ($link -like '*WebView2Loader.dll.lib"') { throw 'Expected the default non-WebView2 release SDK.' }
+    $flags = @('-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-DXGE_DLL', '-DXUI_DLL',
+        "-I$base/include", '@config/includes.rsp')
+    $nativeFlags = $flags + @('-DXGE_BUILD_DLL', '-DXUI_BUILD_DLL', '-DXUI_ENABLE_WEBVIEW2',
+        '-DXUI_WEBVIEW_TEST_EXPORTS', '-Wno-unused-function', '-isystem', "$nativeSdk/include")
+    foreach ($variant in @('before', 'after')) {
+        $dir = "$Out/$variant"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $input = if ($variant -eq 'before') { "$base/$source" } else { $source }
+        Invoke-Native $compiler ($nativeFlags + @('-c', $input, '-o', "$dir/webview.o"))
+        $relink = foreach ($line in $link) {
+            if ($line -match 'src_xui_document_xui_webview\.c\.o"$') { '"' + "$dir/webview.o" + '"' }
+            elseif ($line -like '"-Wl,--out-implib,*') { '"-Wl,--out-implib,' + "$dir/xge.lib" + '"' }
+            elseif ($line -like '*xge.dll"') { '"' + "$dir/xge.dll" + '"' }
+            else { $line }
+        }
+        $relink + ('"' + "$nativeSdk/x64/WebView2Loader.dll.lib" + '"') |
+            ForEach-Object { $_.Replace('\', '/') } | Set-Content -LiteralPath "$dir/link.rsp" -Encoding ascii
+        Invoke-Native $compiler @("@$dir/link.rsp")
+    }
+
+    Invoke-Native $compiler @('-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-shared',
+        '-isystem', "$nativeSdk/include", '-o', "$Out/WebView2Loader.dll",
+        'tests/xui/xui_webview_fake_loader.c', '-lole32', '-luser32')
+    Invoke-Native $compiler ($flags + @('-o', "$Out/webview-audit.exe", 'tests/xui/xui_webview_interaction_audit_test.c',
+        "$ReleaseSdk/xge.lib", '-luser32'))
+    Write-Host "Fake test EXE SHA256: $((Get-FileHash -LiteralPath "$Out/webview-audit.exe").Hash)"
+    foreach ($variant in @('before', 'after')) {
+        $dir = "$Out/$variant"
+        Copy-Item -LiteralPath "$Out/webview-audit.exe", "$Out/WebView2Loader.dll" -Destination $dir
+        $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireRegression) { @(1) } else { @(0, 1) }
+        Invoke-Probe "$dir/webview-audit.exe" @('position') $allowed "$dir/position.log"
+        Invoke-Probe "$dir/webview-audit.exe" @('native') @(0) "$dir/native.log"
+    }
+    New-Item -ItemType Directory -Path "$Out/release" | Out-Null
+    Copy-Item -LiteralPath "$Out/webview-audit.exe", "$ReleaseSdk/xge.dll" -Destination "$Out/release"
+    Invoke-Probe "$Out/release/webview-audit.exe" @('disabled') @(0) "$Out/release/disabled.log"
+
+    if ($RealCapture) {
+        Invoke-Native $compiler ($flags + @('-DXUI_WEBVIEW_TEST_EXPORTS', '-o', "$Out/webview-capture.exe",
+            'tests/xui/xui_webview_capture_test.c', "$Out/after/xge.lib", '-luser32'))
+        Write-Host "Real capture EXE SHA256: $((Get-FileHash -LiteralPath "$Out/webview-capture.exe").Hash)"
+        foreach ($variant in @('before', 'after')) {
+            $dir = "$Out/$variant-real"
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            Copy-Item -LiteralPath "$Out/$variant/xge.dll", "$Out/webview-capture.exe",
+                "$nativeSdk/x64/WebView2Loader.dll" -Destination $dir
+            Invoke-Probe "$dir/webview-capture.exe" @() @(0) "$dir/capture.log"
+        }
+    }
+} finally {
+    $env:TEMP = $previousTemp
+    $env:TMP = $previousTmp
+    Pop-Location
+}

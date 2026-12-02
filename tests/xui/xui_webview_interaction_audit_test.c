@@ -8,7 +8,7 @@
 
 static xui_context context;
 static xui_widget root, before, after, clip, view;
-static int failures, ready_events, closed_events, focus_events, pointer_events;
+static int failures, checks, ready_events, closed_events, focus_events, pointer_events;
 static int (*step)(int action, RECT* rect);
 static int (*capture_png)(xui_widget widget, xui_web_request* out);
 static int (*request_state)(xui_web_request request);
@@ -21,6 +21,7 @@ static void (*request_release)(xui_web_request request);
 static void check(const char* name, int actual, int expected)
 {
     printf("%s %s: actual=%d expected=%d\n", actual == expected ? "PASS" : "FAIL", name, actual, expected);
+    ++checks;
     failures += actual != expected;
 }
 
@@ -204,16 +205,114 @@ static int native_cases(void)
     return failures != 0;
 }
 
+static int move_window(HWND window, int dx, int dy)
+{
+    RECT rect;
+    return GetWindowRect(window, &rect) && SetWindowPos(window, NULL,
+        rect.left + dx, rect.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static int position_cases(void)
+{
+    HWND parent = (HWND)xgePlatformNativeHandle();
+    RECT original, shifted, reported;
+    xui_web_request request = NULL;
+    xui_accessible_node_t node = {.iSize = sizeof(node)};
+    int positions, bounds_writes;
+    REQUIRE(parent && fixture());
+    REQUIRE(xuiWebViewInitializeAsync(view) == XUI_OK && step(1, NULL) == 1 && update());
+    HWND host = FindWindowExW(parent, NULL, L"Static", NULL);
+    REQUIRE(host && GetWindowRect(host, &original));
+    check("first sync notifies the new controller of its screen position", step(6, NULL), 1);
+    REQUIRE(xuiWidgetSetAccessibleName(view, "Offline Web content") == XUI_OK);
+    REQUIRE(tab_from_before() && GetFocus() == host);
+    REQUIRE(xuiWidgetGetAccessibleNode(view, 0, &node) == XUI_OK);
+    check("XUI exposes one embedded-object node", xuiWidgetGetAccessibleNodeCount(view) == 1 &&
+        node.iRole == XUI_ACCESSIBLE_ROLE_EMBEDDED_OBJECT, 1);
+    check("embedded-object node carries the accessible name and focus", node.sName &&
+        strcmp(node.sName, "Offline Web content") == 0 &&
+        (node.iState & (XUI_ACCESSIBLE_STATE_FOCUSABLE | XUI_ACCESSIBLE_STATE_FOCUSED)) ==
+            (XUI_ACCESSIBLE_STATE_FOCUSABLE | XUI_ACCESSIBLE_STATE_FOCUSED), 1);
+    REQUIRE(xuiWebViewLoadHtml(view, "<p>test</p>", 11) == XUI_OK);
+    REQUIRE(capture_png(view, &request) == XUI_OK);
+    positions = step(6, NULL);
+    bounds_writes = step(7, NULL);
+    REQUIRE(move_window(parent, 13, 17) && update() && GetWindowRect(host, &shifted));
+    REQUIRE(shifted.left - original.left == 13 && shifted.top - original.top == 17);
+    check("top-level move notifies WebView exactly once", step(6, NULL) - positions, 1);
+    check("backend sees the host at its new screen position", step(8, &reported) &&
+        EqualRect(&shifted, &reported), 1);
+    check("top-level move leaves browser bounds untouched", step(7, NULL) - bounds_writes, 0);
+    check("top-level move preserves XUI and native focus", xuiGetFocusWidget(context) == view &&
+        GetFocus() == host, 1);
+    REQUIRE(step(2, NULL) == 1);
+    check("top-level move preserves an in-flight PNG request", request_state(request), XUI_WEB_REQUEST_COMPLETED);
+    request_release(request);
+
+    positions = step(6, NULL);
+    for (int i = 0; i < 256; ++i) REQUIRE(xuiUpdate(context, .016f) == XUI_OK);
+    check("256 idle updates send no position notifications", step(6, NULL) - positions, 0);
+    check("256 idle updates write no browser bounds", step(7, NULL) - bounds_writes, 0);
+    REQUIRE(xuiWidgetSetRect(clip, (xui_rect_t){110, 30, 120, 125}) == XUI_OK && update());
+    REQUIRE(GetWindowRect(host, &shifted) && shifted.right - shifted.left == 120);
+    check("clip-width-only change sends no position notification", step(6, NULL) - positions, 0);
+    check("clip-width-only change does not resize the browser", step(7, NULL) - bounds_writes, 0);
+
+    positions = step(6, NULL);
+    REQUIRE(xuiWidgetSetRect(clip, (xui_rect_t){118, 30, 120, 125}) == XUI_OK && update());
+    check("child host movement still notifies WebView exactly once", step(6, NULL) - positions, 1);
+    REQUIRE(GetWindowRect(host, &shifted));
+    check("backend receives the child host's updated screen position", step(8, &reported) &&
+        EqualRect(&shifted, &reported), 1);
+
+    positions = step(6, NULL);
+    REQUIRE(step(9, NULL) == 1 && move_window(parent, -9, 7) && update());
+    check("failed notification is attempted once in the move frame", step(6, NULL) - positions, 1);
+    check("failed notification reports the backend error", xuiWebViewGetNativeError(view) == (int32_t)E_FAIL, 1);
+    REQUIRE(update());
+    check("failed notification is retried at the same position", step(6, NULL) - positions, 2);
+    REQUIRE(update());
+    check("successful retry is not repeated", step(6, NULL) - positions, 2);
+    check("retry does not write unchanged browser bounds", step(7, NULL) - bounds_writes, 0);
+
+    positions = step(6, NULL);
+    REQUIRE(xuiWidgetSetVisible(clip, 0) == XUI_OK && update());
+    REQUIRE(xuiWidgetGetAccessibleNode(view, 0, &node) == XUI_OK);
+    check("hidden embedded object is offscreen and not focused", (node.iState &
+        (XUI_ACCESSIBLE_STATE_OFFSCREEN | XUI_ACCESSIBLE_STATE_FOCUSABLE | XUI_ACCESSIBLE_STATE_FOCUSED)) ==
+            XUI_ACCESSIBLE_STATE_OFFSCREEN, 1);
+    REQUIRE(move_window(parent, 11, -12) && update());
+    check("hidden host defers position notification", step(6, NULL) - positions, 0);
+    REQUIRE(xuiWidgetSetVisible(clip, 1) == XUI_OK && update());
+    check("restored host reports latest position once", step(6, NULL) - positions, 1);
+    positions = step(6, NULL);
+    REQUIRE(xuiWebViewClose(view) == XUI_OK && move_window(parent, -15, -12) && update());
+    check("closed host receives no movement updates", step(6, NULL) - positions, 0);
+    check("backend controller closed exactly once", step(5, NULL), 1);
+    REQUIRE(xuiDestroyChecked(context) == XUI_OK);
+    return failures != 0;
+}
+
+typedef struct native_run_t {
+    int (*cases)(void);
+    int result;
+} native_run_t;
+
 static int native_frame(void* result)
 {
-    *(int*)result = native_cases();
+    native_run_t* run = result;
+    run->result = run->cases();
     xgeQuit();
     return XGE_OK;
 }
 
 int main(int argc, char** argv)
 {
-    if (argc == 2 && strcmp(argv[1], "disabled") == 0) return disabled();
+    if (argc == 2 && strcmp(argv[1], "disabled") == 0) {
+        int result = disabled();
+        printf("WebView audit: %d passed, %d failed\n", checks - failures, failures);
+        return result;
+    }
     HMODULE fake = GetModuleHandleW(L"WebView2Loader.dll");
     HMODULE dll = GetModuleHandleW(L"xge.dll");
     REQUIRE(fake && dll);
@@ -225,8 +324,9 @@ int main(int argc, char** argv)
     xge_desc_t desc = {.iWidth = 500, .iHeight = 320, .sTitle = "WebView fake backend audit",
         .iRunMode = XGE_RUN_GAME_LOOP, .iTargetFPS = 60};
     REQUIRE(xgeInit(&desc) == XGE_OK);
-    int result = 2;
-    xgeRun(native_frame, &result);
+    native_run_t run = {argc == 2 && strcmp(argv[1], "position") == 0 ? position_cases : native_cases, 2};
+    xgeRun(native_frame, &run);
     xgeUnit();
-    return result;
+    printf("WebView audit: %d passed, %d failed\n", checks - failures, failures);
+    return run.result;
 }
