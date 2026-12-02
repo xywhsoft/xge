@@ -1,0 +1,201 @@
+#include "xge.h"
+#include "xui.h"
+
+#include <windows.h>
+#include <stdio.h>
+#include <wchar.h>
+
+enum { WIDTH = 340, HEIGHT = 240, ROW_HEIGHT = 24 };
+static xui_table_view_column_t columns[] = {
+	{.sTitle = "A", .fWidth = 72},
+	{.sTitle = "Hidden", .fWidth = 80, .bVisibleSet = 1},
+	{.sTitle = "B", .fWidth = 90},
+	{.sTitle = "C", .fWidth = 88},
+	{.sTitle = "D", .fWidth = 92},
+};
+static xui_table_view_row_t rows[20];
+static HWND window;
+static xui_context ui;
+static xui_widget table;
+static int checks, failures, ran;
+
+#define FAIL(expr) do { ++failures; \
+	fprintf(stderr, "TableView Win32 line %d: %s\n", __LINE__, #expr); } while (0)
+#define CHECK(expr) do { ++checks; if (!(expr)) FAIL(expr); } while (0)
+#define OK(expr) CHECK((expr) == XUI_OK)
+#define REQUIRE(expr) do { ++checks; if (!(expr)) { FAIL(expr); goto done; } } while (0)
+
+static void pump(void)
+{
+	OK(xuiProxyXgePumpInput(ui));
+	OK(xuiDispatchPendingEvents(ui));
+}
+
+static void key(UINT vk, UINT scan)
+{
+	LPARAM data = 1 | ((LPARAM)scan << 16);
+	SendMessageW(window, WM_KEYDOWN, vk, data);
+	pump();
+	SendMessageW(window, WM_KEYUP, vk, data | 0xc0000000u);
+	pump();
+}
+
+static void cell(const char* label, int row, int col, float x, float y, int notifications)
+{
+	int r = -1, c = -1;
+	float ox = -1, oy = -1;
+	xui_rect_t rect, view = xuiTableViewGetViewportRect(table);
+	OK(xuiTableViewGetSelectedCell(table, &r, &c));
+	OK(xuiTableViewGetOffset(table, &ox, &oy));
+	printf("%s: cell=(%d,%d) offset=(%g,%g) notifications=%d\n",
+		label, r, c, ox, oy, xuiTableViewGetSelectCount(table));
+	CHECK(r == row && c == col && ox == x && oy == y);
+	CHECK(xuiTableViewGetSelectCount(table) == notifications);
+	if (r == row && c == col) {
+		OK(xuiTableViewGetCellRect(table, r, c, &rect));
+		CHECK(rect.fX >= view.fX && rect.fX + rect.fW <= view.fX + view.fW &&
+			rect.fY >= view.fY && rect.fY + rect.fH <= view.fY + view.fH);
+	}
+}
+
+static void keyboard(void)
+{
+	xui_rect_t view = xuiTableViewGetViewportRect(table);
+	float x = 72 + 90 + 88 - view.fW;
+	int row = (ROW_HEIGHT + (int)view.fH) / ROW_HEIGHT - 1;
+	float y = (row + 2) * ROW_HEIGHT - view.fH;
+	int n = xuiTableViewGetSelectCount(table);
+	CHECK(x > 0 && y > ROW_HEIGHT && xuiTableViewGetColumnWidth(table, 1) == 0);
+	OK(xuiSetFocusWidget(ui, table));
+	OK(xuiTableViewSetSelectedCell(table, row, 0));
+	OK(xuiTableViewSetOffset(table, 0, ROW_HEIGHT));
+	key(VK_RIGHT, 0x14d);
+	cell("Right skips the hidden column", row, 2, 0, ROW_HEIGHT, ++n);
+	key(VK_RIGHT, 0x14d);
+	cell("Right reveals the clipped column", row, 3, x, ROW_HEIGHT, ++n);
+	key(VK_DOWN, 0x150);
+	cell("Down reveals the clipped row", row + 1, 3, x, y, ++n);
+	key(VK_LEFT, 0x14b);
+	cell("Left keeps vertical scroll", row + 1, 2, x, y, ++n);
+	key(VK_LEFT, 0x14b);
+	cell("Left skips hidden and reveals the first column", row + 1, 0, 0, y, ++n);
+}
+
+static void gesture(int x, int y, int release_x)
+{
+	SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+	pump();
+	CHECK(xuiGetPointerCapture(ui) == table && GetCapture() == window);
+	SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(release_x, y));
+	pump();
+	CHECK(xuiGetPointerCapture(ui) == NULL && GetCapture() == NULL);
+}
+
+static void sort_header(const char* label, int x, int y, int col, int descending)
+{
+	int sorts = xuiTableViewGetSortCount(table), resizes = xuiTableViewGetColumnResizeCount(table);
+	int cursor = xuiQueryCursor(ui, x, y), direction = -1;
+	gesture(x, y, x);
+	int sorted = xuiTableViewGetSortColumn(table, &direction);
+	printf("%s: cursor=%d sort delta=%d column=%d descending=%d resize delta=%d\n", label,
+		cursor, xuiTableViewGetSortCount(table) - sorts, sorted, direction,
+		xuiTableViewGetColumnResizeCount(table) - resizes);
+	CHECK(cursor != XUI_CURSOR_RESIZE_EW);
+	CHECK(xuiTableViewGetSortCount(table) == sorts + 1 && sorted == col && direction == descending);
+	CHECK(xuiTableViewGetColumnResizeCount(table) == resizes);
+}
+
+static void headers(xui_widget clip)
+{
+	xui_rect_t world = xuiWidgetGetWorldRect(table), view = xuiTableViewGetViewportRect(table);
+	int left = world.fX + view.fX, right = left + view.fW, y = world.fY + view.fY - 10;
+	float edge = 72 + 90 + 88 - view.fW;
+	CHECK(edge > 2 && right < world.fX + world.fW);
+	OK(xuiTableViewSetOffset(table, 74, ROW_HEIGHT));
+	sort_header("divider clipped on the left", left + 1, y, 2, 0);
+	OK(xuiTableViewSetOffset(table, edge - 2, ROW_HEIGHT));
+	sort_header("divider in the full-scrollbar gutter", right - 1, y, 3, 0);
+	OK(xuiTableViewSetOffset(table, edge - 0.75f, ROW_HEIGHT));
+	float fractional_offset = 0.0f;
+	OK(xuiTableViewGetOffset(table, &fractional_offset, NULL));
+	CHECK(fractional_offset == edge - 0.75f);
+	sort_header("fractional offset snaps the divider out of the header", right - 1, y, 3, 1);
+	OK(xuiTableViewSetOffset(table, 71.25f, ROW_HEIGHT));
+	CHECK(xuiQueryCursor(ui, left, y) == XUI_CURSOR_RESIZE_EW);
+
+	OK(xuiTableViewSetOffset(table, edge, ROW_HEIGHT));
+	int sorts = xuiTableViewGetSortCount(table), resizes = xuiTableViewGetColumnResizeCount(table);
+	CHECK(xuiQueryCursor(ui, right - 1, y) == XUI_CURSOR_RESIZE_EW);
+	gesture(right - 1, y, right - 9);
+	printf("visible divider on the last header pixel: width=%g sort delta=%d resize delta=%d\n",
+		xuiTableViewGetColumnWidth(table, 3), xuiTableViewGetSortCount(table) - sorts,
+		xuiTableViewGetColumnResizeCount(table) - resizes);
+	CHECK(xuiTableViewGetColumnWidth(table, 3) == 80 && xuiTableViewGetSortCount(table) == sorts &&
+		xuiTableViewGetColumnResizeCount(table) == resizes + 1);
+
+	OK(xuiTableViewSetOffset(table, 20, ROW_HEIGHT));
+	xui_rect_t bounds = xuiWidgetGetRect(clip);
+	int clip_right = left + 72 + 90 - 20 - 2;
+	bounds.fW = clip_right - bounds.fX;
+	OK(xuiWidgetSetRect(clip, bounds));
+	OK(xuiLayout(ui));
+	sort_header("divider clipped by an ancestor", clip_right - 1, y, 2, 0);
+	sort_header("repeated click on the clipped header", clip_right - 1, y, 2, 1);
+}
+
+static int frame(void* user)
+{
+	(void)user;
+	xui_widget root, clip;
+	RECT client;
+	xui_table_view_desc_t desc = {.iSize = sizeof(desc),
+		.arrColumns = columns, .iColumnCount = sizeof(columns) / sizeof(columns[0]),
+		.arrRows = rows, .iRowCount = sizeof(rows) / sizeof(rows[0]),
+		.fDefaultRowHeight = ROW_HEIGHT, .fHeaderHeight = 24,
+		.iScrollbarMode = XUI_SCROLLBAR_MODE_FULL, .iSelectionMode = XUI_TABLE_VIEW_SELECTION_CELL};
+	window = (HWND)xgePlatformNativeHandle();
+	REQUIRE(window && IsWindow(window));
+	ShowWindow(window, SW_HIDE);
+	REQUIRE(GetClientRect(window, &client) && client.right == WIDTH && client.bottom == HEIGHT);
+	REQUIRE(xuiCreate(&ui) == XUI_OK && xuiSetViewportSize(ui, WIDTH, HEIGHT) == XUI_OK);
+	REQUIRE(xuiWidgetCreate(ui, &root) == XUI_OK && xuiSetRootWidget(ui, root) == XUI_OK &&
+		xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
+	REQUIRE(xuiWidgetCreate(ui, &clip) == XUI_OK && xuiWidgetAddChild(root, clip) == XUI_OK &&
+		xuiWidgetSetLayoutType(clip, XUI_LAYOUT_MANUAL) == XUI_OK &&
+		xuiWidgetSetRect(clip, (xui_rect_t){20, 20, 280, 205}) == XUI_OK &&
+		xuiWidgetSetOverflow(clip, XUI_OVERFLOW_CLIP) == XUI_OK);
+	REQUIRE(xuiTableViewCreate(ui, &table, &desc) == XUI_OK && xuiWidgetAddChild(clip, table) == XUI_OK &&
+		xuiWidgetSetRect(table, (xui_rect_t){10, 10, 210, 155}) == XUI_OK && xuiLayout(ui) == XUI_OK);
+	ran = 1;
+	pump();
+	keyboard();
+	headers(clip);
+done:
+	if (ui) xuiDestroy(ui);
+	xgeQuit();
+	return XGE_OK;
+}
+
+int main(void)
+{
+	WCHAR name[64];
+	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	swprintf(name, sizeof(name) / sizeof(name[0]), L"XUI-TableView-Test-%lu", GetCurrentProcessId());
+	HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	if (!desktop || !SetThreadDesktop(desktop)) {
+		fprintf(stderr, "Private Win32 desktop unavailable (%lu)\n", GetLastError());
+		if (desktop) CloseDesktop(desktop);
+		return 2;
+	}
+	xge_desc_t desc = {.sTitle = "XUI TableView Win32 test", .iWidth = WIDTH, .iHeight = HEIGHT,
+		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
+	int status = xgeInit(&desc);
+	if (status == XGE_OK) {
+		status = xgeRun(frame, NULL);
+		xgeUnit();
+	}
+	SetThreadDesktop(original);
+	CloseDesktop(desktop);
+	printf("TableView Win32: %d checks, %d failures; frame=%d status=%d\n", checks, failures, ran, status);
+	return status != XGE_OK || !ran ? 2 : failures != 0;
+}

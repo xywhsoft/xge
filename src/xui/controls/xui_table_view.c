@@ -1388,6 +1388,20 @@ static xui_rect_t __xuiTableViewHeaderRect(xui_widget pWidget, xui_table_view_da
 	return tViewport;
 }
 
+static int __xuiTableViewHeaderDividerX(xui_rect_t tCell)
+{
+	return tCell.fX + tCell.fW - 1;
+}
+
+static xui_rect_t __xuiTableViewHeaderColumnRect(const xui_table_view_data_t* pData,
+	xui_rect_t tHeader, int iColumn, float fOffsetX, float fWidth)
+{
+	float fLeft = __xuiTableViewColumnLeft(pData, iColumn);
+	int iLeft = xuiInternalSnapPixel(tHeader.fX + fLeft - fOffsetX);
+	int iRight = xuiInternalSnapPixel(tHeader.fX + (fLeft + fWidth) - fOffsetX);
+	return (xui_rect_t){iLeft, tHeader.fY, iRight - iLeft, tHeader.fH};
+}
+
 static int __xuiTableViewUpdateContentSizeInternal(xui_widget pWidget,
 	xui_table_view_data_t* pData, int bSyncRowCount, float fWidth)
 {
@@ -2110,9 +2124,8 @@ static int __xuiTableViewHeaderResizeAtWorld(xui_widget pWidget, xui_table_view_
 {
 	xui_rect_t tHeader;
 	xui_rect_t tWorld;
+	xui_rect_t tVisible;
 	float fOffsetX;
-	float fLeft;
-	float fRight;
 	int i;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) {
@@ -2120,20 +2133,28 @@ static int __xuiTableViewHeaderResizeAtWorld(xui_widget pWidget, xui_table_view_
 	}
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tHeader = __xuiTableViewHeaderRect(pWidget, pData);
-	tHeader.fX += tWorld.fX;
-	tHeader.fY += tWorld.fY;
-	if ( !__xuiTableViewPointInRect(tHeader, fX, fY) ||
-	     !__xuiTableViewPointInVisibleWidget(pWidget, tWorld, fX, fY) ) {
+	tVisible = xuiInternalRectIntersect(
+		(xui_rect_t){tWorld.fX + tHeader.fX, tWorld.fY + tHeader.fY, tHeader.fW, tHeader.fH},
+		xuiInternalWidgetVisibleWorldRect(pWidget, tWorld));
+	if ( !__xuiTableViewPointInRect(tVisible, fX, fY) ) {
 		return -1;
 	}
+	fX -= tWorld.fX;
+	tVisible.fX -= tWorld.fX;
 	fOffsetX = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, NULL);
 	for ( i = 0; i < pData->iColumnCount; i++ ) {
 		if ( (pData->arrColumns[i].bVisible == 0) || (pData->arrColumns[i].bResizable == 0) ) {
 			continue;
 		}
-		fLeft = tHeader.fX + __xuiTableViewColumnLeft(pData, i) - fOffsetX;
-		fRight = fLeft + __xuiTableViewColumnWidth(pData, i);
+		xui_rect_t tCell = __xuiTableViewHeaderColumnRect(pData, tHeader, i, fOffsetX,
+			__xuiTableViewColumnWidth(pData, i));
+		float fRight = tCell.fX + tCell.fW;
+		/* A clipped divider must not steal the sort target within its hit slop. */
+		int iDivider = __xuiTableViewHeaderDividerX(tCell);
+		if ( iDivider < tCell.fX || iDivider < tVisible.fX || iDivider >= tVisible.fX + tVisible.fW ) {
+			continue;
+		}
 		if ( (fX >= fRight - 4.0f) && (fX <= fRight + 4.0f) ) {
 			return i;
 		}
@@ -2798,7 +2819,6 @@ static int __xuiTableViewCacheRenderOperation(xui_widget pWidget, xui_draw_conte
 	xui_rect_t tText;
 	xui_rect_t tVisible;
 	float fOffsetX;
-	float fX;
 	float fW;
 	int i;
 	int iState;
@@ -2835,8 +2855,7 @@ static int __xuiTableViewCacheRenderOperation(xui_widget pWidget, xui_draw_conte
 		for ( i = 0; i < pData->iColumnCount; i++ ) {
 			fW = __xuiTableViewColumnWidth(pData, i);
 			if ( fW <= 0.0f ) continue;
-			fX = tHeader.fX + __xuiTableViewColumnLeft(pData, i) - fOffsetX;
-			tCell = xuiInternalSnapRect((xui_rect_t){fX, tHeader.fY, fW, tHeader.fH});
+			tCell = __xuiTableViewHeaderColumnRect(pData, tHeader, i, fOffsetX, fW);
 			pData->arrColumns[i].tRect = tCell;
 			tVisible = tCell;
 			if ( tVisible.fX < tHeader.fX ) {
@@ -2862,7 +2881,7 @@ static int __xuiTableViewCacheRenderOperation(xui_widget pWidget, xui_draw_conte
 				iRet = __xuiTableViewDrawFill(pProxy, pDraw, tVisible, __xuiTableViewColorWithAlpha(tResolved.iSelectedColor, 32));
 				if ( iRet != XUI_OK ) return iRet;
 			}
-			int iDivider = tCell.fX + tCell.fW - 1;
+			int iDivider = __xuiTableViewHeaderDividerX(tCell);
 			if ( iDivider >= tVisible.fX && iDivider < tVisible.fX + tVisible.fW &&
 			     (pProxy->drawMeshTriangles != NULL || pProxy->drawRectFill != NULL) ) {
 				/* Grid dividers are pixel edges, not antialiased shape strokes. */
