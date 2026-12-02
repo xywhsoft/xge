@@ -2572,6 +2572,17 @@ XUI_API int xuiTableGridSetColorStyle(xui_widget pWidget, const xui_table_view_c
 	return __xuiTableGridApplyEditorColors(pData, pColors);
 }
 
+static int __xuiTableGridEditTargetPresent(xui_widget pWidget, xui_table_grid_data_t* pData,
+	int iRow, int iColumn)
+{
+	int iRows;
+	/* Hidden and missing columns have no effective width. Reject before querying the adapter. */
+	if ( xuiTableViewGetColumnWidth(pData->pTable, iColumn) <= 0.0f ) return 0;
+	iRows = xuiTableViewGetRowCount(pData->pTable);
+	return __xuiTableGridWidgetAlive(pWidget, pData) && iRow < iRows &&
+		xuiTableViewGetColumnWidth(pData->pTable, iColumn) > 0.0f;
+}
+
 static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn, xui_table_grid_cell_lease_t* lease)
 {
 	xui_table_grid_data_t* pData;
@@ -2590,16 +2601,13 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) || pData->bCommitting ) {
 		return 0;
 	}
-	iRet = xuiTableViewGetRowCount(pData->pTable);
-	if ( !__xuiTableGridWidgetAlive(pWidget, pData) || iRet <= iRow ) {
-		return 0;
+	if ( !__xuiTableGridEditTargetPresent(pWidget, pData, iRow, iColumn) ) return 0;
+	if ( pData->iEditingRow >= 0 ) {
+		/* Commit callbacks can change the dimensions before the new edit begins. */
+		if ( !__xuiTableGridEndEditOperation(pWidget, 1) || !__xuiTableGridWidgetAlive(pWidget, pData) ||
+		     !__xuiTableGridEditTargetPresent(pWidget, pData, iRow, iColumn) ) return 0;
 	}
-	if ( xuiTableViewGetColumnCount(pData->pTable) <= iColumn ) return 0;
-	if ( pData->iEditingRow >= 0 && __xuiTableGridEndEditOperation(pWidget, 1) == 0 ) {
-		return 0;
-	}
-	pData = __xuiTableGridGetData(pWidget);
-	if ( pData == NULL || !__xuiTableGridGetCell(pWidget, pData, iRow, iColumn, &tCell,lease) ) return 0;
+	if ( !__xuiTableGridGetCell(pWidget, pData, iRow, iColumn, &tCell,lease) ) return 0;
 	if ( tCell.bDisabled || tCell.bReadOnly ) {
 		return 0;
 	}
