@@ -1492,6 +1492,8 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
     if (event->iType == XUI_EVENT_POINTER_UP) {
         uint64_t pressed = v->pressed_node;
         int table_result = XUI_OK;
+        if (is_base_view && event->iButton && event->iButton != XUI_POINTER_BUTTON_LEFT)
+            return XUI_OK;
         if (!doc_view_pointer_matches(v, event)) return XUI_OK;
         if (v->table_selecting && v->table_selection.iTableId) {
             xui_doc_cell_hit_t cell = {0}; cell.iSize = sizeof(cell);
