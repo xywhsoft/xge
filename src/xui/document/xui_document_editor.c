@@ -2347,14 +2347,19 @@ static int doc_editor_quote_range_can(doc_state* s, const xui_doc_range_t* range
 {
     return doc_quote_range_can(s, range);
 }
-static int doc_editor_table_context(doc_state* s, const xui_doc_position_t* position,
-    doc_table_cell_slot* slot)
+static doc_node* doc_editor_cell_ancestor(doc_state* s, const xui_doc_position_t* position)
 {
     doc_node* cell;
-    if (position->iKind == XUI_DOC_POSITION_SOURCE) return XUI_ERROR_NOT_FOUND;
+    if (position->iKind == XUI_DOC_POSITION_SOURCE) return NULL;
     cell = doc_index_get(s->index, position->iNodeId);
     while (cell && cell->kind != XUI_DOC_CELL)
         cell = cell->parent ? doc_index_get(s->index, cell->parent) : NULL;
+    return cell;
+}
+static int doc_editor_table_context(doc_state* s, const xui_doc_position_t* position,
+    doc_table_cell_slot* slot)
+{
+    doc_node* cell = doc_editor_cell_ancestor(s, position);
     return cell ? doc_table_locate_cell(s, cell->id, slot) : XUI_ERROR_NOT_FOUND;
 }
 static int doc_editor_paste_matrix(doc_editor_data* e, const char* text, uint64_t bytes)
@@ -3448,14 +3453,24 @@ static int doc_editor_key(doc_editor_data* e, const xui_event_t* event)
         result = xuiDocumentRendererGetCaretRect(e->view.renderer, &p, &caret); if (result != XUI_OK) return result;
         x = caret.x; y = caret.y + caret.height * .5;
         if (key == XUI_KEY_HOME || key == XUI_KEY_END) {
+            doc_state* s = e->view.renderer->snapshot->state;
+            int end = key == XUI_KEY_END;
+            doc_node* cell;
             if (ctrl) {
-                doc_state* s = e->view.renderer->snapshot->state;
-                if (p.iKind == XUI_DOC_POSITION_SOURCE) p.iOffset = key == XUI_KEY_END ? doc_seq_size(doc_render_source(e->view.renderer)) : 0;
-                else p = doc_editor_edge(s, p, DOC_ROOT, key == XUI_KEY_END);
+                if (p.iKind == XUI_DOC_POSITION_SOURCE) p.iOffset = end ? doc_seq_size(doc_render_source(e->view.renderer)) : 0;
+                else p = doc_editor_edge(s, p, DOC_ROOT, end);
                 p.iAffinity = XUI_DOC_AFTER;
                 goto select;
             }
-            x = key == XUI_KEY_HOME ? 0 : 1e20;
+            x = end ? 1e20 : 0;
+            cell = doc_editor_cell_ancestor(s, &p);
+            if (cell) {
+                xui_doc_cell_hit_t hit = {.iSize = sizeof(hit)};
+                result = xuiDocumentRendererGetCellRect(e->view.renderer, cell->id, &hit);
+                if (result != XUI_OK) return result;
+                /* Keep the same visual row and hit just inside the cell's right-open bounds. */
+                x = end ? nextafter(hit.tBounds.x + hit.tBounds.width, hit.tBounds.x) : hit.tBounds.x;
+            }
         } else {
             if (!e->vertical_goal_active || e->vertical_layout_width != content.fW) {
                 e->vertical_goal_x = caret.x;
