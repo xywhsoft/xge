@@ -38,6 +38,7 @@ void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context, xui_widge
 void xuiInternalNativeAccessibilityNotifyVirtualNumberValue(xui_context, xui_widget, uint64_t,
     double previous, double current);
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_checked);
+void xuiInternalNativeAccessibilityTrackToggleState(xui_widget, uint32_t previous_state);
 /* Track the first and final child IDs for the next container selection event. */
 void xuiInternalNativeAccessibilityTrackVirtualSelection(xui_widget, uint64_t before, uint64_t current, int index);
 /* A nonnegative previous index also permits reporting the surviving item when cleared. */

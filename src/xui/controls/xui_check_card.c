@@ -218,8 +218,12 @@ static int __xuiCheckCardSetCheckedInternal(xui_widget pWidget, xui_check_card_d
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	if ( __xuiCheckCardResolveRadioGroup(pWidget) != NULL )
 		xuiInternalAccessibilityQueueRadioValueChange(pWidget, bOldChecked);
-	else
+	else {
+#if defined(_WIN32)
+		xuiInternalNativeAccessibilityTrackToggleState(pWidget, bOldChecked ? XUI_ACCESSIBLE_STATE_CHECKED : 0u);
+#endif
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	}
 	if ( bNotify ) __xuiCheckCardNotify(pWidget, pData);
 	return XUI_OK;
 }

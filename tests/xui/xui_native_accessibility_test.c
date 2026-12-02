@@ -20,6 +20,9 @@
 enum { CHANGE_MODE=WM_APP+1, UNDO_DOCUMENT, GET_ACTIVATIONS, DESTROY_EDITOR, RECREATE_EDITOR, DESTROY_CONTEXT, GET_CALLBACKS, SAME_DOCUMENT, REPLACE_DOCUMENT, MAKE_ROLE_MATRIX, GET_MATRIX_CLOSED };
 enum { MAKE_RADIOS=WM_APP+30, RADIO_SERVER_STATE, RADIO_ENABLE_GROUP, RADIO_MOVE_SECOND,
     RADIO_DESTROY_SECOND, RADIO_ROUND_TRIP, MAKE_CLIPPED_TREE };
+enum { CHECK_CARD_MUTATE=WM_APP+40 };
+enum { CARD_CHECK, CARD_UNCHECK, CARD_NET_ZERO, CARD_DISABLE, CARD_ENABLE, CARD_HIDE_PRESS,
+    CARD_HIDE_ANCESTOR_PRESS, CARD_HIDE_KEY, CARD_CHANGE_HIDDEN, CARD_DESTROY };
 enum { MAKE_SCROLL_VIEW=WM_APP+50, SCROLL_SERVER_ENABLE, SCROLL_SERVER_NARROW,
     SCROLL_SERVER_CHANGE_COUNT, SCROLL_SERVER_DESTROY_ON_CHANGE, SCROLL_NOTIFY };
 enum { SCROLL_NOTIFY_RESET, SCROLL_NOTIFY_OFFSETS, SCROLL_NOTIFY_NOOP, SCROLL_NOTIFY_WHEEL,
@@ -40,7 +43,7 @@ enum { MAKE_NATIVE_WINDOW=WM_APP+130, COLLAPSE_NATIVE_WINDOW, NATIVE_WINDOW_CHRO
 enum { MAKE_NATIVE_LIST=WM_APP+150, NATIVE_LIST_HIDE_FOCUS, NATIVE_LIST_FOCUS, NATIVE_LIST_SCROLL, NATIVE_LIST_FINISH };
 enum { MAKE_NATIVE_SLIDERS=WM_APP+160, NATIVE_SLIDER_FOCUS, NATIVE_SLIDER_TAB, NATIVE_SLIDER_NO_FOCUS,
     NATIVE_SLIDER_FINISH, NATIVE_RANGE_VALUE_TEST };
-enum { PROBE_ALL, PROBE_PROGRESS, PROBE_LIST, PROBE_SLIDERS, PROBE_RANGE_VALUES };
+enum { PROBE_ALL, PROBE_PROGRESS, PROBE_LIST, PROBE_SLIDERS, PROBE_RANGE_VALUES, PROBE_CHECK_CARD };
 enum { RANGE_VALUES_FIRST, RANGE_VALUES_COALESCE, RANGE_VALUES_BOTH, RANGE_VALUES_CLAMP,
     RANGE_VALUES_LIMIT, RANGE_VALUES_UNLIMIT, RANGE_VALUES_REVERT, RANGE_VALUES_FLUSH, RANGE_VALUES_KEY };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
@@ -52,7 +55,7 @@ typedef struct probe_data {
     HWND window; xui_context context; xui_widget editor, matrix; xui_document document;
     int activations, callbacks, matrix_selected, matrix_expanded, matrix_scrolled, matrix_closed, only;
     double matrix_value;
-    xui_widget radio_root, group, panel, items[PROBE_COUNT];
+    xui_widget radio_root, group, panel, check_card, items[PROBE_COUNT];
     int group_changes, standalone_changes;
     xui_widget scroll_view;
     int scroll_changes, scroll_destroy_on_change;
@@ -112,6 +115,7 @@ typedef struct uia_event_probe {
     LONG refs,selection_events,range_events,range_bad_type,expand_events,radio_selected,radio_removed;
     LONG64 range_latest;
     LONG radio_property_on,radio_property_off,progress_text_events,progress_range_events;
+    LONG toggle_on,toggle_off,toggle_unexpected;
     LONG progress_value_events,progress_value_payload;
     LONG progress_value_available_on,progress_value_available_off;
     LONG progress_range_available_on,progress_range_available_off;
@@ -184,6 +188,11 @@ static HRESULT STDMETHODCALLTYPE property_probe_event(IUIAutomationPropertyChang
         InterlockedIncrement(&probe->expand_events);
     if(property_id==UIA_SelectionItemIsSelectedPropertyId && new_value.vt==VT_BOOL)
         InterlockedIncrement(new_value.boolVal?&probe->radio_property_on:&probe->radio_property_off);
+    if(property_id==UIA_ToggleToggleStatePropertyId) {
+        if(new_value.vt==VT_I4 && new_value.lVal==ToggleState_On) InterlockedIncrement(&probe->toggle_on);
+        else if(new_value.vt==VT_I4 && new_value.lVal==ToggleState_Off) InterlockedIncrement(&probe->toggle_off);
+        else InterlockedIncrement(&probe->toggle_unexpected);
+    }
     if(property_id==UIA_WindowWindowVisualStatePropertyId && new_value.vt==VT_I4) {
         if(new_value.lVal==WindowVisualState_Maximized)InterlockedIncrement(&probe->window_maximized);
         if(new_value.lVal==WindowVisualState_Normal)InterlockedIncrement(&probe->window_restored);
@@ -385,9 +394,10 @@ static void make_radios(probe_data* data)
     CHECK(xuiWidgetAddChild(data->panel,data->items[STANDALONE])==XUI_OK);
     CHECK(xuiWidgetSetRect(data->items[STANDALONE],(xui_rect_t){0,0,200,40})==XUI_OK);
     CHECK(xuiCheckCardCreate(data->context,&card,NULL)==XUI_OK);
+    data->check_card=card;
     CHECK(xuiWidgetSetAccessibleName(card,"Ungrouped check card")==XUI_OK);
     CHECK(xuiWidgetAddChild(data->panel,card)==XUI_OK);
-    CHECK(xuiWidgetSetRect(card,(xui_rect_t){0,60,200,40})==XUI_OK);
+    CHECK(xuiWidgetSetRect(card,(xui_rect_t){0,130,200,40})==XUI_OK);
     CHECK(xuiWidgetCreate(data->context,&data->items[READONLY])==XUI_OK);
     CHECK(xuiWidgetAddChild(data->radio_root,data->items[READONLY])==XUI_OK);
     CHECK(xuiWidgetSetRect(data->items[READONLY],(xui_rect_t){10,280,200,40})==XUI_OK);
@@ -403,6 +413,62 @@ static void native_window_closed(xui_widget widget,void* user)
     probe_data* data=(probe_data*)user;
     CHECK(widget==data->xui_window && !xuiWindowIsOpen(widget));
     ++data->window_closes;
+}
+
+static int check_card_mutate(probe_data* data, WPARAM operation)
+{
+    xui_context context=data->context;
+    xui_widget card=data->check_card;
+    switch(operation) {
+    case CARD_CHECK: return xuiCheckCardSetChecked(card,1);
+    case CARD_UNCHECK: return xuiCheckCardSetChecked(card,0);
+    case CARD_NET_ZERO:
+        CHECK(xuiCheckCardSetChecked(card,1)==XUI_OK);
+        return xuiCheckCardSetChecked(card,0);
+    case CARD_DISABLE: return xuiWidgetSetEnabled(card,0);
+    case CARD_ENABLE: return xuiWidgetSetEnabled(card,1);
+    case CARD_CHANGE_HIDDEN:
+        CHECK(xuiWidgetSetVisible(card,0)==XUI_OK);
+        CHECK(xuiCheckCardSetChecked(card,0)==XUI_OK && xuiUpdate(context,0)==XUI_OK);
+        return xuiWidgetSetVisible(card,1);
+    case CARD_DESTROY:
+        data->check_card=NULL;
+        return xuiWidgetDestroyChecked(card);
+    case CARD_HIDE_PRESS:
+    case CARD_HIDE_ANCESTOR_PRESS:
+    case CARD_HIDE_KEY: {
+        xui_widget hide=operation==CARD_HIDE_ANCESTOR_PRESS?data->panel:card;
+        const int left=XUI_POINTER_BUTTON_LEFT;
+        const int changes=xuiCheckCardGetChangeCount(card);
+        CHECK(!xuiCheckCardGetChecked(card));
+        CHECK(xuiLayout(context)==XUI_OK);
+        xui_rect_t rect=xuiWidgetGetWorldRect(card);
+        float x=rect.fX+rect.fW/2, y=rect.fY+rect.fH/2;
+        CHECK(rect.fW>0 && rect.fH>0 && xuiHitTest(context,x,y,XUI_WIDGET_HIT_DEFAULT)==card);
+        if(operation==CARD_HIDE_KEY) {
+            CHECK(xuiSetFocusWidget(context,card)==XUI_OK);
+            CHECK(xuiInputKeyDown(context,XUI_KEY_SPACE,0)==XUI_OK);
+        } else {
+            CHECK(xuiInputPointerDown(context,x,y,left,left)==XUI_OK);
+            CHECK(xuiDispatchPendingEvents(context)==XUI_OK && xuiGetPointerCapture(context)==card);
+        }
+        CHECK(xuiCheckCardGetState(card)&XUI_WIDGET_STATE_ACTIVE);
+        CHECK(xuiWidgetSetVisible(hide,0)==XUI_OK);
+        CHECK(xuiGetPointerCapture(context)==NULL && !(xuiCheckCardGetState(card)&XUI_WIDGET_STATE_ACTIVE));
+        CHECK(xuiWidgetSetVisible(hide,1)==XUI_OK && xuiLayout(context)==XUI_OK);
+        if(operation==CARD_HIDE_KEY) {
+            CHECK(xuiSetFocusWidget(context,card)==XUI_OK);
+            CHECK(xuiInputKeyUp(context,XUI_KEY_SPACE,0)==XUI_OK);
+        } else {
+            CHECK(xuiInputPointerUp(context,x,y,left,0)==XUI_OK);
+            CHECK(xuiDispatchPendingEvents(context)==XUI_OK);
+        }
+        CHECK(!xuiCheckCardGetChecked(card) && xuiCheckCardGetChangeCount(card)==changes);
+        CHECK(!(xuiCheckCardGetState(card)&XUI_WIDGET_STATE_ACTIVE));
+        return XUI_OK;
+    }
+    default: return XUI_ERROR_INVALID_ARGUMENT;
+    }
 }
 
 static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp)
@@ -440,6 +506,7 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         return 0;
     case GET_ACTIVATIONS: return data->activations;
     case MAKE_RADIOS: make_radios(data);return 0;
+    case CHECK_CARD_MUTATE: return check_card_mutate(data,wp);
     case RADIO_SERVER_STATE: {
         int i, mask=0;
         for(i=GROUP_FIRST;i<=STANDALONE;i++) {
@@ -1009,6 +1076,72 @@ static void radio_events(HWND window,uia_event_probe* events,LONG selected,LONG 
     CHECK(InterlockedCompareExchange(&events->radio_property_on,0,0)==on);
     CHECK(InterlockedCompareExchange(&events->radio_property_off,0,0)==off);
 }
+
+static void check_card_cases(IUIAutomation* client,IUIAutomationElement* card,HWND window)
+{
+    enum { CARD_NATIVE_TOGGLE=-1 };
+    const struct { int action, on, off; enum ToggleState final; const char* name; } cases[]={
+        {CARD_NATIVE_TOGGLE,1,0,ToggleState_On,"native Toggle"},
+        {CARD_CHECK,0,0,ToggleState_On,"unchanged check"},
+        {CARD_DISABLE,0,0,ToggleState_On,"disabled without toggling"},
+        {CARD_UNCHECK,0,1,ToggleState_Off,"programmatic uncheck while disabled"},
+        {CARD_ENABLE,0,0,ToggleState_Off,"enabled without toggling"},
+        {CARD_NET_ZERO,0,0,ToggleState_Off,"batched round trip"},
+        {CARD_HIDE_PRESS,0,0,ToggleState_Off,"hide and show before pointer up"},
+        {CARD_HIDE_ANCESTOR_PRESS,0,0,ToggleState_Off,"hide ancestor before pointer up"},
+        {CARD_HIDE_KEY,0,0,ToggleState_Off,"hide and refocus before key up"},
+        {CARD_NATIVE_TOGGLE,1,0,ToggleState_On,"fresh native Toggle after cancellations"},
+        {CARD_CHANGE_HIDDEN,0,0,ToggleState_Off,"change while hidden then show"}
+    };
+    IUIAutomationTogglePattern* toggle=NULL;
+    uia_event_probe events={0};
+    PROPERTYID property=UIA_ToggleToggleStatePropertyId;
+    int failures=0;
+    HR(IUIAutomationElement_GetCurrentPattern(card,UIA_TogglePatternId,(IUnknown**)&toggle));
+    CHECK(toggle);
+    events.event.lpVtbl=&event_probe_vtbl;events.property.lpVtbl=&property_probe_vtbl;events.refs=1;
+    HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client,card,TreeScope_Element,
+        NULL,&events.property,&property,1));
+    for(size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
+        enum ToggleState state=ToggleState_Indeterminate;
+        LONG on,off,unexpected;
+        InterlockedExchange(&events.toggle_on,0);InterlockedExchange(&events.toggle_off,0);
+        InterlockedExchange(&events.toggle_unexpected,0);
+        if(cases[i].action==CARD_NATIVE_TOGGLE) HR(IUIAutomationTogglePattern_Toggle(toggle));
+        else CHECK(SendMessageW(window,CHECK_CARD_MUTATE,cases[i].action,0)==XUI_OK);
+        CHECK(SendMessageW(window,GET_CALLBACKS,0,0)>=0);
+        if(cases[i].action==CARD_DISABLE) {
+            IUIAutomationTogglePattern* disabled_toggle=NULL;
+            CHECK(IUIAutomationTogglePattern_Toggle(toggle)==(HRESULT)UIA_E_ELEMENTNOTENABLED);
+            HR(IUIAutomationElement_GetCurrentPattern(card,UIA_TogglePatternId,(IUnknown**)&disabled_toggle));
+            if(disabled_toggle) IUIAutomationTogglePattern_Release(disabled_toggle);
+            else { puts("CheckCard disabled: Toggle pattern missing"); ++failures; }
+        }
+        HR(IUIAutomationTogglePattern_get_CurrentToggleState(toggle,&state));
+        if(state!=cases[i].final) {
+            printf("CheckCard %s: current state=%d expected=%d\n",cases[i].name,state,cases[i].final);
+            ++failures;
+        }
+        DWORD started=GetTickCount();
+        while((InterlockedCompareExchange(&events.toggle_on,0,0)<cases[i].on ||
+               InterlockedCompareExchange(&events.toggle_off,0,0)<cases[i].off) &&
+              GetTickCount()-started<2000) Sleep(10);
+        Sleep(140);
+        on=InterlockedCompareExchange(&events.toggle_on,0,0);
+        off=InterlockedCompareExchange(&events.toggle_off,0,0);
+        unexpected=InterlockedCompareExchange(&events.toggle_unexpected,0,0);
+        printf("CheckCard %s: ToggleState On=%ld Off=%ld invalid=%ld (expected %d/%d/0)\n",
+            cases[i].name,on,off,unexpected,cases[i].on,cases[i].off);
+        if(on!=cases[i].on || off!=cases[i].off || unexpected!=0) ++failures;
+    }
+    HR(IUIAutomation_RemovePropertyChangedEventHandler(client,card,&events.property));
+    CHECK(SendMessageW(window,CHECK_CARD_MUTATE,CARD_DESTROY,0)==XUI_OK);
+    CHECK(IUIAutomationTogglePattern_Toggle(toggle)==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    IUIAutomationTogglePattern_Release(toggle);
+    printf("CheckCard native events: %zu cases, %d failures\n",sizeof(cases)/sizeof(cases[0]),failures);
+    CHECK(failures==0);
+}
+
 static void radio_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
 {
     static const wchar_t* names[]={L"First group radio",L"Second group radio",L"Grouped check card",
@@ -1110,6 +1243,7 @@ static void radio_cases(IUIAutomation* client,IUIAutomationElement* host,HWND wi
     HR(IUIAutomation_RemovePropertyChangedEventHandler(client,host,&events.property));
     HR(IUIAutomation_RemoveAutomationEventHandler(client,UIA_SelectionItem_ElementSelectedEventId,host,&events.event));
     HR(IUIAutomation_RemoveAutomationEventHandler(client,UIA_SelectionItem_ElementRemovedFromSelectionEventId,host,&events.event));
+    check_card_cases(client,card,window);
     IUIAutomationInvokePattern_Release(invoke);
     for(i=0;i<PROBE_COUNT;i++) {
         IUIAutomationSelectionItemPattern_Release(items[i]);
@@ -2245,6 +2379,12 @@ static DWORD WINAPI client_thread(void* user)
         if(data->only==PROBE_PROGRESS) progress_cases(client,host,data->window);
         else if(data->only==PROBE_LIST) list_focus_case(client,host,data->window);
         else if(data->only==PROBE_SLIDERS) slider_cases(client,host,data->window);
+        else if(data->only==PROBE_CHECK_CARD) {
+            CHECK(SendMessageW(data->window,MAKE_RADIOS,0,0)==0);
+            IUIAutomationElement* card=by_name(client,host,L"Ungrouped check card");
+            check_card_cases(client,card,data->window);
+            IUIAutomationElement_Release(card);
+        }
         else range_value_cases(client,host,data->window);
         CHECK(SendMessageW(data->window,DESTROY_CONTEXT,0,0)==0);
         IUIAutomationElement_Release(host);IUIAutomation_Release(client);
@@ -2670,6 +2810,7 @@ int main(int argc,char** argv)
         else if(!strcmp(argv[1],"--list-focus"))data.only=PROBE_LIST;
         else if(!strcmp(argv[1],"--sliders"))data.only=PROBE_SLIDERS;
         else if(!strcmp(argv[1],"--range-values"))data.only=PROBE_RANGE_VALUES;
+        else if(!strcmp(argv[1],"--check-card-events"))data.only=PROBE_CHECK_CARD;
     }
     HR(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED));
     type.lpfnWndProc=window_proc; type.hInstance=GetModuleHandleW(NULL); type.lpszClassName=L"XUI.NativeAccessibility.Probe";
