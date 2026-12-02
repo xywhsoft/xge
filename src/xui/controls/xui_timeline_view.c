@@ -283,6 +283,7 @@ static xui_timeline_view_data_t* __xuiTimeLineViewGetData(xui_widget pWidget);
 static void __xuiTimeLineMenuSelect(xui_widget pMenu, int iIndex, int iValue, void* pUser);
 static int __xuiTimeLineRunContextCommand(xui_widget pWidget, xui_timeline_view_data_t* pData, int iCommand);
 static float __xuiTimeLineLayerHeight(const xui_timeline_view_data_t* pData, int iLayer);
+static int __xuiTimeLineEnsureFrameVisible(xui_widget pWidget, xui_timeline_view_data_t* pData, int iLayer, int iFrame);
 
 static int __xuiTimeLineAlive(xui_context pContext, xui_widget pWidget,
 	const xui_timeline_view_data_t* pExpected)
@@ -2604,9 +2605,11 @@ static int __xuiTimeLineKeyDown(xui_widget pWidget, xui_timeline_view_data_t* pD
 		iFrame = pData->iTotalFrames - 1;
 		break;
 	case XUI_KEY_UP:
+		if ( pData->iLayerCount == 0 ) return XUI_EVENT_DISPATCH_STOP;
 		iLayer = iLayer - 1;
 		break;
 	case XUI_KEY_DOWN:
+		if ( pData->iLayerCount == 0 ) return XUI_EVENT_DISPATCH_STOP;
 		iLayer = iLayer + 1;
 		break;
 	default:
@@ -2643,8 +2646,7 @@ static int __xuiTimeLineKeyDown(xui_widget pWidget, xui_timeline_view_data_t* pD
 			if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 		}
 	}
-	if ( pData->iActiveLayer < 0 ) return XUI_EVENT_DISPATCH_STOP;
-	iRet = xuiTimeLineViewEnsureFrameVisible(pWidget, pData->iActiveLayer, pData->iCurrentFrame);
+	iRet = __xuiTimeLineEnsureFrameVisible(pWidget, pData, pData->iActiveLayer, pData->iCurrentFrame);
 	if ( iRet != XUI_OK ) return iRet;
 	return XUI_EVENT_DISPATCH_STOP;
 }
@@ -4829,23 +4831,29 @@ XUI_API int xuiTimeLineViewGetColors(xui_widget pWidget, xui_timeline_view_color
 	return XUI_OK;
 }
 
-XUI_API int xuiTimeLineViewEnsureFrameVisible(xui_widget pWidget, int iLayer, int iFrame)
+static int __xuiTimeLineEnsureFrameVisible(xui_widget pWidget, xui_timeline_view_data_t* pData, int iLayer, int iFrame)
 {
-	xui_timeline_view_data_t* pData = __xuiTimeLineViewGetData(pWidget);
 	xui_context pContext;
 	xui_rect_t tRect;
 	float fOldX;
 	float fOldY;
 	int iRet;
-	if ( (pData == NULL) || (pData->pFrame == NULL) || (iLayer < 0) || (iLayer >= pData->iLayerCount) || (iFrame < 0) || (iFrame >= pData->iTotalFrames) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( (pData == NULL) || (pData->pFrame == NULL) || (iLayer < -1) || (iLayer >= pData->iLayerCount) || (iFrame < 0) || (iFrame >= pData->iTotalFrames) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
-	tRect.fX = __xuiTimeLineFrameX(pData, iFrame, 0.0f);
-	tRect.fY = __xuiTimeLineLayerTop(pData, iLayer);
-	tRect.fW = pData->fFrameWidth;
-	tRect.fH = __xuiTimeLineLayerHeight(pData, iLayer);
 	__xuiTimeLineScrollOffset(pData, &fOldX, &fOldY);
+	tRect.fX = __xuiTimeLineFrameX(pData, iFrame, 0.0f);
+	tRect.fW = pData->fFrameWidth;
+	/* The layerless ruler only needs horizontal scrolling. */
+	tRect.fY = iLayer >= 0 ? __xuiTimeLineLayerTop(pData, iLayer) : fOldY;
+	tRect.fH = iLayer >= 0 ? __xuiTimeLineLayerHeight(pData, iLayer) : 0.0f;
 	iRet = xuiScrollFrameEnsureRectVisible(pData->pFrame, tRect);
 	return __xuiTimeLineSyncOffset(pContext, pWidget, pData, fOldX, fOldY, iRet);
+}
+
+XUI_API int xuiTimeLineViewEnsureFrameVisible(xui_widget pWidget, int iLayer, int iFrame)
+{
+	if ( iLayer < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	return __xuiTimeLineEnsureFrameVisible(pWidget, __xuiTimeLineViewGetData(pWidget), iLayer, iFrame);
 }
 
 XUI_API int xuiTimeLineViewHitTest(xui_widget pWidget, float fX, float fY, xui_timeline_hit_t* pHit)

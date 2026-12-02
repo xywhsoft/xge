@@ -7,7 +7,8 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { WIDTH = 600, HEIGHT = 340, LAST = XUI_TIMELINE_SELECTION_CAPACITY - 1 };
+enum { WIDTH = 600, HEIGHT = 340, LAST = XUI_TIMELINE_SELECTION_CAPACITY - 1,
+	TIMELINE_WIDTH = 320, HEADER = 100, CELL = 10 };
 
 #define OK(expr) ((expr) == XUI_OK)
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "Timeline selection setup:%d: %s\n", __LINE__, #expr); goto cleanup; } } while (0)
@@ -35,18 +36,23 @@ static int pump(xui_context context)
 		OK(xuiDispatchPendingEvents(context));
 }
 
-static int shift_key(HWND window, xui_context context, UINT key, unsigned scan, int repeats)
+static int send_key(HWND window, xui_context context, UINT key, unsigned scan, int repeats, int shift)
 {
 	BYTE saved[256], state[256] = {0};
 	const unsigned bits = 1u | (scan << 16);
 	if (!GetKeyboardState(saved)) return 0;
-	state[VK_SHIFT] = 0x80;
+	if (shift) state[VK_SHIFT] = 0x80;
 	if (!SetKeyboardState(state)) return 0;
 	SendMessageW(window, WM_KEYDOWN, key, bits);
 	for (int i = 0; i < repeats; ++i)
 		SendMessageW(window, WM_KEYDOWN, key, bits | 0x40000000u);
 	SendMessageW(window, WM_KEYUP, key, bits | 0xc0000000u);
 	return SetKeyboardState(saved) && pump(context);
+}
+
+static int shift_key(HWND window, xui_context context, UINT key, unsigned scan, int repeats)
+{
+	return send_key(window, context, key, scan, repeats, 1);
 }
 
 static int mouse(HWND window, xui_context context, UINT message, WPARAM buttons, LPARAM point)
@@ -64,6 +70,61 @@ static int click(HWND window, xui_context context, WPARAM modifiers, LPARAM poin
 {
 	return mouse(window, context, WM_LBUTTONDOWN, MK_LBUTTON | modifiers, point) &&
 		mouse(window, context, WM_LBUTTONUP, modifiers, point);
+}
+
+static int ruler_playhead_visible(xui_widget timeline, const char* key, int frame)
+{
+	float scroll = 0;
+	xui_timeline_hit_t hit;
+	if (!OK(xuiTimeLineViewGetOffset(timeline, &scroll, NULL))) return 0;
+	float x = HEADER + frame * CELL - scroll;
+	int visible = x >= HEADER && x < TIMELINE_WIDTH &&
+		OK(xuiTimeLineViewHitTest(timeline, x, 8, &hit)) &&
+		hit.iType == XUI_TIMELINE_HIT_PLAYHEAD && hit.iFrame == frame && hit.tRect.fX == x;
+	printf("  %s: frame=%d, scroll=%.1f, ruler playhead x=%.1f, visible=%d\n",
+		key, xuiTimeLineViewGetCurrentFrame(timeline), scroll, x, visible);
+	return visible;
+}
+
+static int keyboard_playhead(HWND window, xui_context context, xui_widget timeline, const char* scenario)
+{
+	const int edge = (TIMELINE_WIDTH - HEADER) / CELL;
+	int checks = 0, failures = 0;
+	float scroll = 0;
+	printf("Win32 keyboard playhead (%s):\n", scenario);
+	REQUIRE(OK(xuiTimeLineViewSetOffset(timeline, 0, 0)) &&
+		OK(xuiTimeLineViewSetCurrentFrame(timeline, 0)) &&
+		click(window, context, 0, MAKELPARAM(20 + HEADER, 20 + 8)) &&
+		xuiGetFocusWidget(context) == timeline);
+	const int selection = xuiTimeLineViewGetSelectionChangeCount(timeline);
+
+	REQUIRE(send_key(window, context, VK_END, 0x14f, 0, 0));
+	CHECK(xuiTimeLineViewGetCurrentFrame(timeline) == LAST);
+	CHECK(ruler_playhead_visible(timeline, "End", LAST));
+
+	/* Start Home from a known scrolled view even when End failed to reveal. */
+	REQUIRE(OK(xuiTimeLineViewSetOffset(timeline, LAST * CELL, 0)) &&
+		OK(xuiTimeLineViewGetOffset(timeline, &scroll, NULL)) && scroll > 0);
+	REQUIRE(send_key(window, context, VK_HOME, 0x147, 0, 0));
+	CHECK(xuiTimeLineViewGetCurrentFrame(timeline) == 0);
+	CHECK(ruler_playhead_visible(timeline, "Home", 0));
+
+	REQUIRE(OK(xuiTimeLineViewSetOffset(timeline, 0, 0)) &&
+		OK(xuiTimeLineViewSetCurrentFrame(timeline, edge - 1)));
+	REQUIRE(send_key(window, context, VK_RIGHT, 0x14d, 0, 0));
+	CHECK(xuiTimeLineViewGetCurrentFrame(timeline) == edge);
+	CHECK(ruler_playhead_visible(timeline, "Right", edge));
+
+	REQUIRE(OK(xuiTimeLineViewSetOffset(timeline, edge * CELL, 0)));
+	REQUIRE(send_key(window, context, VK_LEFT, 0x14b, 0, 0));
+	CHECK(xuiTimeLineViewGetCurrentFrame(timeline) == edge - 1);
+	CHECK(ruler_playhead_visible(timeline, "Left", edge - 1));
+	CHECK(xuiTimeLineViewGetSelectionCount(timeline) == 0 &&
+		xuiTimeLineViewGetSelectionChangeCount(timeline) == selection);
+	printf("Win32 keyboard playhead (%s): %d/%d assertions passed\n", scenario, checks - failures, checks);
+	return failures ? 1 : 0;
+cleanup:
+	return 2;
 }
 
 static int click_first_cell(HWND window, xui_context context, xui_widget timeline)
@@ -189,11 +250,11 @@ cleanup:
 static int run(HWND window)
 {
 	const xui_timeline_view_desc_t desc = {.iSize=sizeof(desc), .iFrameCount=LAST + 1,
-		.fLayerHeaderWidth=100, .fFrameWidth=10, .fRowHeight=20, .fRulerHeight=24};
+		.fLayerHeaderWidth=HEADER, .fFrameWidth=CELL, .fRowHeight=20, .fRulerHeight=24};
 	xui_test_proxy_state_t proxy;
 	xui_context context = NULL;
 	xui_widget root, timeline;
-	int calls = 0, checks = 0, failures = 0, status = 2, before, access_status;
+	int calls = 0, checks = 0, failures = 0, status = 2, before, access_status, playhead_status;
 	float scroll;
 
 	xuiTestProxyInit(&proxy);
@@ -201,7 +262,16 @@ static int run(HWND window)
 	REQUIRE(OK(xuiInputViewport(context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(context, &root)) &&
 		OK(xuiSetRootWidget(context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	REQUIRE(OK(xuiTimeLineViewCreate(context, &timeline, &desc)) && OK(xuiWidgetAddChild(root, timeline)) &&
-		OK(xuiWidgetSetRect(timeline, (xui_rect_t){20, 20, 320, 130})) &&
+		OK(xuiWidgetSetRect(timeline, (xui_rect_t){20, 20, TIMELINE_WIDTH, 130})) && OK(xuiLayout(context)));
+	playhead_status = keyboard_playhead(window, context, timeline, "new, no layers");
+	REQUIRE(playhead_status != 2);
+	REQUIRE(OK(xuiTimeLineViewAddLayer(timeline, "Temporary", NULL)) && OK(xuiLayout(context)));
+	int control_status = keyboard_playhead(window, context, timeline, "one layer");
+	REQUIRE(control_status != 2);
+	REQUIRE(OK(xuiTimeLineViewRemoveLayer(timeline, 0)) && OK(xuiLayout(context)));
+	int removed_status = keyboard_playhead(window, context, timeline, "after deleting the last layer");
+	REQUIRE(removed_status != 2);
+	REQUIRE(OK(xuiTimeLineViewSetOffset(timeline, 0, 0)) &&
 		OK(xuiTimeLineViewAddLayer(timeline, "First", NULL)) && OK(xuiTimeLineViewAddLayer(timeline, "Second", NULL)) &&
 		OK(xuiLayout(context)) && click_first_cell(window, context, timeline));
 	REQUIRE(OK(xuiTimeLineViewSetSelectionChange(timeline, on_selection, &calls)));
@@ -234,7 +304,7 @@ static int run(HWND window)
 	access_status = accessible_focus(context, timeline);
 	REQUIRE(access_status != 2);
 	status = pointer_selection(window, context, timeline, &calls);
-	if (status == 0 && (failures || access_status != 0)) status = 1;
+	if (status == 0 && (failures || access_status || playhead_status || control_status || removed_status)) status = 1;
 cleanup:
 	if (context) xuiDestroy(context);
 	return status;
