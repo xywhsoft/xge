@@ -240,6 +240,9 @@ static void test_alt_blocked_by_modal(fixture_t* f)
 			status, xuiGetFocusWidget(f->context) == modal, xuiMenuBarGetHoverIndex(f->bar));
 		CHECK(status == XUI_OK && xuiPopupIsOpen(modal) && xuiGetFocusWidget(f->context) == modal &&
 			xuiMenuBarGetHoverIndex(f->bar) == -1 && !xuiMenuBarIsOpen(f->bar));
+		key(f, VK_F10, 0x44);
+		CHECK(xuiPopupIsOpen(modal) && xuiGetFocusWidget(f->context) == modal &&
+			xuiMenuBarGetHoverIndex(f->bar) == -1 && !xuiMenuBarIsOpen(f->bar));
 	}
 	if (modal) {
 		CHECK(xuiPopupSetOpen(modal, 0) == XUI_OK);
@@ -315,9 +318,9 @@ static void test_bare_alt(fixture_t* f)
 	CHECK(!xuiMenuBarIsOpen(f->bar) && !xuiMenuIsOpen(f->middle_menu) &&
 		xuiGetFocusWidget(f->context) == f->before);
 	CHECK(xuiMenuBarClose(f->bar) == XUI_OK);
-	test_alt_blocked_by_modal(f);
 	CHECK(f->f10 == 0 && f->selects == selects);
 	CHECK(xuiHotKeyUnregister(f->context, f->before, XUI_KEY_F10, 0) == XUI_OK);
+	test_alt_blocked_by_modal(f);
 	CHECK(SetKeyboardState(saved));
 }
 
@@ -567,6 +570,45 @@ static void test_command_press_mutation(fixture_t* f)
 		xuiGetFocusWidget(f->context) == f->before && xuiGetPointerCapture(f->context) == NULL);
 }
 
+static void test_f10_without_enabled_title(fixture_t* f)
+{
+	const xui_menubar_item_t disabled = {.sText = "&Unavailable"};
+	const xui_menubar_item_t enabled = {
+		.sText = "&Available", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 91
+	};
+	const int selects = f->selects;
+	for (int count = 0; count <= 1; ++count) {
+		CHECK(xuiMenuBarSetItems(f->bar, count ? &disabled : NULL, count) == XUI_OK);
+		CHECK(xuiGetFocusWidget(f->context) == f->before && pump(f) == XUI_OK);
+		key(f, VK_F10, 0x44);
+		printf("F10 with %s bar: invoker focus=%d, bar focus=%d, hover=%d\n",
+			count ? "all-disabled" : "empty", xuiGetFocusWidget(f->context) == f->before,
+			xuiGetFocusWidget(f->context) == f->bar, xuiMenuBarGetHoverIndex(f->bar));
+		CHECK(xuiGetFocusWidget(f->context) == f->before);
+		CHECK(xuiMenuBarGetHoverIndex(f->bar) == -1 && !xuiMenuBarIsOpen(f->bar) && f->selects == selects);
+		CHECK(xuiMenuBarClose(f->bar) == XUI_OK && pump(f) == XUI_OK);
+	}
+
+	xui_widget eligible = NULL;
+	int status = xuiMenuBarCreate(f->context, &eligible, NULL);
+	if (status == XUI_OK) status = xuiWidgetAddChild(f->root, eligible);
+	if (status == XUI_OK) status = xuiMenuBarSetItems(eligible, &enabled, 1);
+	if (status == XUI_OK) status = xuiLayout(f->context);
+	if (status == XUI_OK) status = pump(f);
+	CHECK(status == XUI_OK);
+	if (status == XUI_OK) {
+		key(f, VK_F10, 0x44);
+		printf("F10 fallback: eligible bar focus=%d, disabled bar focus=%d\n",
+			xuiGetFocusWidget(f->context) == eligible, xuiGetFocusWidget(f->context) == f->bar);
+		CHECK(xuiGetFocusWidget(f->context) == eligible && xuiMenuBarGetHoverIndex(eligible) == 0);
+		CHECK(xuiMenuBarGetHoverIndex(f->bar) == -1 && !xuiMenuBarIsOpen(eligible));
+		key(f, VK_F10, 0x44);
+		CHECK(xuiGetFocusWidget(f->context) == f->before && xuiMenuBarGetHoverIndex(eligible) == -1);
+		CHECK(f->selects == selects);
+	}
+	if (eligible) xuiWidgetDestroy(eligible);
+}
+
 static int frame(void* user)
 {
 	fixture_t f = {0};
@@ -581,6 +623,7 @@ static int frame(void* user)
 		test_open_heading_mutation(&f);
 		test_command_press_focus_transfer(&f);
 		test_command_press_mutation(&f);
+		test_f10_without_enabled_title(&f);
 	}
 	else fprintf(stderr, "MenuBar Win32 fixture setup failed\n");
 	if (f.context) xuiDestroy(f.context);
@@ -626,8 +669,12 @@ int main(void)
 	}
 	CloseHandle(thread);
 	if (!CloseDesktop(desktop)) {
-		fprintf(stderr, "Cannot release private Win32 desktop (%lu)\n", GetLastError());
-		return 2;
+		DWORD error = GetLastError();
+		/* Windows releases a still-attached desktop when this process exits. */
+		if (error != ERROR_BUSY) {
+			fprintf(stderr, "Cannot release private Win32 desktop (%lu)\n", error);
+			return 2;
+		}
 	}
 	return (int)result;
 }

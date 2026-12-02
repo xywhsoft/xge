@@ -1092,6 +1092,7 @@ static int __xuiMenuBarToggleMode(xui_widget pWidget, xui_menubar_data_t* pData)
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	int iRet;
 
+	if ( !xuiInternalInputFocusAllowed(pContext, pWidget) ) return XUI_OK;
 	if ( pContext->pMenuBarModeOwner == pWidget ) {
 		if ( pData->iOpen >= 0 || pData->tPointerOwner.bActive ) {
 			iRet = __xuiMenuBarCloseOpen(pWidget, pData);
@@ -1100,6 +1101,7 @@ static int __xuiMenuBarToggleMode(xui_widget pWidget, xui_menubar_data_t* pData)
 		}
 		iRet = __xuiMenuBarModeExit(pWidget, pData);
 	} else {
+		if ( __xuiMenuBarNextEnabled(pData, -1, 1) < 0 ) return XUI_OK;
 		iRet = __xuiMenuBarModeEnter(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
