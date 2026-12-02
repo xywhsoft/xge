@@ -13,7 +13,7 @@
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Menu UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 
 enum { EXPORT, PIN, RADIO_A, RADIO_B, DISABLED, BRANCH, ROWS };
-enum { READ_STATE = WM_APP + 1 };
+enum { READ_STATE = WM_APP + 1, PROBE_READY };
 enum { OPENS, COMMITS, LAST_INDEX, LAST_VALUE, MENU_OPEN, SUBMENU_OPEN, CHECK_FLAGS, REFS };
 
 static xui_context context;
@@ -79,6 +79,7 @@ static void open_overflow(xui_widget widget, int first, int count, void* user)
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
+	if (message == PROBE_READY) return 1;
 	if (message == READ_STATE) {
 		switch (wp) {
 		case OPENS: return probe.opens;
@@ -130,6 +131,27 @@ static void verify_commit(HWND window, IUIAutomationElement* more, int calls, in
 	CHECK(focused);
 }
 
+static IUIAutomationElement* connect_host(IUIAutomation* client, HWND window)
+{
+	for (int attempt = 1; ; ++attempt) {
+		DWORD_PTR ready = 0;
+		IUIAutomationElement* host = NULL;
+		/* Complete a sent-message round trip on the bound window before UIA
+		 * asks its STA for WM_GETOBJECT. */
+		CHECK(SendMessageTimeoutW(window, PROBE_READY, 0, 0, SMTO_ABORTIFHUNG, 5000, &ready) && ready == 1);
+		HRESULT hr = IUIAutomation_ElementFromHandle(client, window, &host);
+		if (SUCCEEDED(hr)) {
+			CHECK(host != NULL);
+			return host;
+		}
+		if (host) IUIAutomationElement_Release(host);
+		fprintf(stderr, "Menu UIA: ElementFromHandle startup attempt %d: HRESULT %08lx\n",
+			attempt, (unsigned long)hr);
+		if (hr != E_FAIL || attempt == 3) ExitProcess(1);
+		Sleep(50);
+	}
+}
+
 static DWORD WINAPI client_thread(void* user)
 {
 	static const wchar_t* names[ROWS] = {L"Export", L"Pin", L"Radio A", L"Radio B", L"Unavailable", L"Settings"};
@@ -146,8 +168,7 @@ static DWORD WINAPI client_thread(void* user)
 
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
-	HR(IUIAutomation_ElementFromHandle(client, window, &host));
-	CHECK(host != NULL);
+	host = connect_host(client, window);
 	bar = find(client, host, L"Menu Audit Toolbar", TreeScope_Descendants);
 	more = find(client, bar, L"More commands", TreeScope_Children);
 	open = pattern(more, UIA_InvokePatternId);
@@ -268,6 +289,7 @@ int main(void)
 	CHECK(xuiLayout(context) == XUI_OK);
 	CHECK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 430, 270}) == XUI_OK);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
+	CHECK(IsWindowVisible(window));
 	started = GetTickCount();
 	thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
 	CHECK(thread != NULL);
