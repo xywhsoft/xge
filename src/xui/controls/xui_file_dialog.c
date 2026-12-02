@@ -1985,6 +1985,8 @@ static int __xuiFileDialogFinishWithPath(xui_file_dialog pDialog, const char* sP
 	/* The filesystem can change after a row is selected or an overwrite is offered. */
 	if ( iMode == XUI_FILE_DIALOG_MODE_OPEN_FILE ) {
 		bInvalidPath = !xrtFileExists(sPath);
+	} else if ( iMode == XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
+		bInvalidPath = !xrtDirExists((str)sPath);
 	} else if ( iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE ) {
 		char* sParent = xrtPathParent(sPath);
 		if ( sParent == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
@@ -1997,13 +1999,11 @@ static int __xuiFileDialogFinishWithPath(xui_file_dialog pDialog, const char* sP
 	}
 	sNewPath = xrtStrDup(sPath);
 	if ( sNewPath == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	if ( iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
-		/* Validation observers can relist the directory; keep our copy of the path. */
-		iRet = xuiInputSetError(pDialog->pNameInput, 0);
-		if ( iRet != XUI_OK || !__xuiFileDialogValid(pDialog) ) {
-			xrtFree(sNewPath);
-			return iRet != XUI_OK ? iRet : XUI_ERROR_INVALID_STATE;
-		}
+	/* Validation observers can relist the directory; keep our copy of the path. */
+	iRet = xuiInputSetError(pDialog->pNameInput, 0);
+	if ( iRet != XUI_OK || !__xuiFileDialogValid(pDialog) ) {
+		xrtFree(sNewPath);
+		return iRet != XUI_OK ? iRet : XUI_ERROR_INVALID_STATE;
 	}
 	sOldPath = pDialog->sResultPath;
 	pDialog->sResultPath = sNewPath;
@@ -2328,10 +2328,6 @@ static int __xuiFileDialogCommitNameInput(xui_file_dialog pDialog, int bNameFocu
 	if ( !__xuiFileDialogValid(pDialog) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( pDialog->iMode == XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
-		(void)xuiInputSetError(pDialog->pNameInput, 0);
-		return xuiFileDialogCommit(pDialog);
-	}
 	bSelected = pDialog->iSelectedEntry >= 0 && pDialog->iSelectedEntry < pDialog->iEntryCount;
 	if ( bNameFocused && pDialog->iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE && bSelected &&
 	     pDialog->arrEntries[pDialog->iSelectedEntry].bDir ) {
@@ -2342,7 +2338,7 @@ static int __xuiFileDialogCommitNameInput(xui_file_dialog pDialog, int bNameFocu
 			return iRet == XUI_ERROR_FILE_NOT_FOUND ? XUI_OK : iRet;
 		}
 	}
-	if ( !bSelected ) {
+	if ( !bSelected && pDialog->iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
 		sName = xuiInputGetText(pDialog->pNameInput);
 		if ( sName == NULL || sName[0] == 0 ) {
 			(void)xuiInputSetError(pDialog->pNameInput, 1);
