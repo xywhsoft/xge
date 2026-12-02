@@ -1923,14 +1923,45 @@ static int __xuiListViewAccessibleGet(xui_widget pWidget, int iIndex,
 }
 
 #if defined(_WIN32)
+static xui_list_view_data_t* __xuiListViewBuiltinAccessibleData(xui_widget pWidget)
+{
+	return pWidget->onAccessibleGet == __xuiListViewAccessibleGet ? pWidget->pAccessibleUser : NULL;
+}
+
 int xuiInternalListViewAccessibleNodeIndex(xui_widget pWidget, uint64_t iId, int* piIndex)
 {
 	/* Preserve the generic lookup when the application installs its own provider. */
-	if ( pWidget->onAccessibleGet != __xuiListViewAccessibleGet ) return XUI_ERROR_UNSUPPORTED;
+	xui_list_view_data_t* pData = __xuiListViewBuiltinAccessibleData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
 	if ( iId == 1u ) { *piIndex = 0; return XUI_OK; }
-	int iRow = __xuiListViewAccessibleRowIndex(pWidget->pAccessibleUser, iId);
+	int iRow = __xuiListViewAccessibleRowIndex(pData, iId);
 	if ( iRow < 0 ) return XUI_ERROR_NOT_FOUND;
 	*piIndex = iRow + 1;
+	return XUI_OK;
+}
+
+int xuiInternalListViewNextAccessibleSelection(xui_widget pWidget, int iAfter, uint64_t* pId, int* piIndex)
+{
+	xui_list_view_data_t* pData = __xuiListViewBuiltinAccessibleData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
+	*pId = 0;
+	/* Enumeration indices are one-based; the root is zero. */
+	if ( pData->iSelectionMode == XUI_SELECTION_SINGLE ) {
+		if ( pData->iSelected >= iAfter && __xuiListViewItemEnabledData(pData, pData->iSelected) ) {
+			*pId = __xuiListViewAccessibleRowId(pData, pData->iSelected);
+			*piIndex = pData->iSelected + 1;
+		}
+	} else {
+		int iCount;
+		const int* arrSelection = __xuiListViewSelectionArray(pData, &iCount);
+		for ( int i = iAfter; arrSelection != NULL && i < iCount; ++i ) {
+			if ( arrSelection[i] && __xuiListViewItemEnabledData(pData, i) ) {
+				*pId = __xuiListViewAccessibleRowId(pData, i);
+				*piIndex = i + 1;
+				break;
+			}
+		}
+	}
 	return XUI_OK;
 }
 #endif
@@ -1957,8 +1988,10 @@ static int __xuiListViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		return iRet == XUI_OK && !__xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) ? XUI_ERROR_NOT_FOUND : iRet;
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS || iAction == XUI_ACCESSIBLE_ACTION_SET_SELECTION ) {
-		iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
-		if ( iRet != XUI_OK ) return iRet;
+		if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS || xuiWidgetGetEffectiveFocusable(pWidget) ) {
+			iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
+			if ( iRet != XUI_OK ) return iRet;
+		}
 		if ( !__xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) ) return XUI_ERROR_NOT_FOUND;
 		if ( !__xuiListViewItemEnabledData(pData, iItem) ) return XUI_ERROR_INVALID_STATE;
 		if ( iAction == XUI_ACCESSIBLE_ACTION_SET_SELECTION )
@@ -3058,27 +3091,73 @@ XUI_API int xuiListViewClearSelection(xui_widget pWidget)
 	return XUI_OK;
 }
 
+static int __xuiListViewSetItemSelectionFlag(xui_widget pWidget, xui_list_view_data_t* pData,
+	int iIndex, bool bSelected, bool bUpdateNavigation, bool* pbChanged)
+{
+	if ( pbChanged != NULL ) *pbChanged = false;
+	if ( !!__xuiListViewItemSelectedData(pData, iIndex) == bSelected ) return XUI_OK;
+	int iMode = pData->iSelectionMode;
+	uint64_t iVersion = pData->iSourceVersion;
+	int iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiListViewSourceCurrent(pWidget, pData, iVersion) )
+		return bUpdateNavigation ? XUI_OK : XUI_ERROR_NOT_FOUND;
+	if ( pData->iSelectionMode != iMode || !__xuiListViewItemEnabledData(pData, iIndex) )
+		return bUpdateNavigation ? XUI_OK : XUI_ERROR_INVALID_STATE;
+	if ( !!__xuiListViewItemSelectedData(pData, iIndex) == bSelected ) return XUI_OK;
+	if ( iMode == XUI_SELECTION_SINGLE ) {
+		if ( bSelected && pData->iSelected >= 0 ) return XUI_ERROR_INVALID_STATE;
+		pData->iSelected = bSelected ? iIndex : -1;
+		__xuiListViewSyncSingleSelection(pData);
+	} else {
+		__xuiListViewSetSelectionFlag(pData, iIndex, bSelected);
+		if ( bSelected ) pData->iSelected = iIndex;
+		else if ( bUpdateNavigation || pData->iSelected == iIndex ) pData->iSelected = __xuiListViewFirstSelected(pData);
+	}
+	if ( bUpdateNavigation ) pData->iFocus = pData->iAnchor = pData->iSelected;
+	__xuiListViewIncrement(&pData->iChangeCount);
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	if ( bUpdateNavigation ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	if ( pbChanged != NULL ) *pbChanged = true;
+	return XUI_OK;
+}
+
+#if defined(_WIN32)
+int xuiInternalListViewModifyAccessibleSelection(xui_widget pWidget, uint64_t iId, bool bAdd, bool* pbChanged)
+{
+	xui_list_view_data_t* pData = __xuiListViewBuiltinAccessibleData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
+	int iRow = __xuiListViewAccessibleRowIndex(pData, iId);
+	if ( iRow < 0 ) return XUI_ERROR_NOT_FOUND;
+	if ( !xuiInternalAccessibilityCanAct(pWidget) || pWidget->bAccessibleActionActive ||
+	     pWidget->bAccessibleQueryActive || !__xuiListViewItemEnabledData(pData, iRow) ) return XUI_ERROR_INVALID_STATE;
+	if ( bAdd && pData->iSelectionMode == XUI_SELECTION_SINGLE && pData->iSelected >= 0 && pData->iSelected != iRow )
+		return XUI_ERROR_INVALID_STATE;
+	bool bChanged;
+	pWidget->bAccessibleActionActive = 1;
+	int iRet = __xuiListViewSetItemSelectionFlag(pWidget, pData, iRow, bAdd, false, &bChanged);
+	if ( bChanged ) {
+		uint64_t iVersion = pData->iSourceVersion;
+		int iRevision = pData->iChangeCount;
+		__xuiListViewNotifySelect(pWidget, pData, iRow);
+		bChanged = __xuiListViewSourceCurrent(pWidget, pData, iVersion) && pData->iChangeCount == iRevision;
+	}
+	pWidget->bAccessibleActionActive = 0;
+	*pbChanged = bChanged;
+	return iRet;
+}
+#endif
+
 XUI_API int xuiListViewSetItemSelected(xui_widget pWidget, int iIndex, int bSelected)
 {
 	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
-	int iRet;
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !__xuiListViewItemEnabledData(pData, iIndex) ) return XUI_OK;
-	bSelected = bSelected ? 1 : 0;
 	if ( pData->iSelectionMode == XUI_SELECTION_SINGLE ) {
-		return __xuiListViewSetSelectedInternal(pWidget, pData, bSelected ? iIndex : ((pData->iSelected == iIndex) ? -1 : pData->iSelected), 0, 0, XUI_OK);
+		int iSelected = bSelected ? iIndex : (pData->iSelected == iIndex ? -1 : pData->iSelected);
+		return __xuiListViewSetSelectedInternal(pWidget, pData, iSelected, 0, 0, XUI_OK);
 	}
-	if ( __xuiListViewItemSelectedData(pData, iIndex) == bSelected ) return XUI_OK;
-	iRet = __xuiListViewInvalidateRows(pWidget, pData);
-	if ( iRet != XUI_OK || !__xuiListViewWidgetAlive(pWidget, pData) ) return iRet;
-	__xuiListViewSetSelectionFlag(pData, iIndex, bSelected);
-	pData->iSelected = bSelected ? iIndex : __xuiListViewFirstSelected(pData);
-	pData->iFocus = pData->iSelected;
-	pData->iAnchor = pData->iSelected;
-	__xuiListViewIncrement(&pData->iChangeCount);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
-	return XUI_OK;
+	return __xuiListViewSetItemSelectionFlag(pWidget, pData, iIndex, bSelected != 0, true, NULL);
 }
 
 XUI_API int xuiListViewIsItemSelected(xui_widget pWidget, int iIndex)

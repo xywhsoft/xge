@@ -53,6 +53,22 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
         }
     }
 #endif
+#if XUI_ENABLE_LIST_VIEW
+    if (!resolved && node->id == 1) {
+        uint64_t id;
+        int index = 0;
+        for (;;) {
+            int status = xuiInternalListViewNextAccessibleSelection(node->widget, index, &id, &index);
+            if (status == XUI_ERROR_UNSUPPORTED) break;
+            resolved = true;
+            hr = action_result(status);
+            if (FAILED(hr) || !id) break;
+            native_node* item = provider_at(node->bridge, node->widget, id, index);
+            hr = item ? selection_append(&selected, &count, &capacity, item) : E_OUTOFMEMORY;
+            if (FAILED(hr)) break;
+        }
+    }
+#endif
     if (!resolved) semantic_count = xuiWidgetGetAccessibleNodeCount(node->widget);
     for (i = 1; SUCCEEDED(hr) && i < semantic_count; i++) {
         xui_accessible_node_t child = {0};

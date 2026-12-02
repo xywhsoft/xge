@@ -1035,6 +1035,38 @@ static HRESULT STDMETHODCALLTYPE range_large(IRangeValueProvider* p, double* out
 static HRESULT STDMETHODCALLTYPE range_small(IRangeValueProvider* p, double* out)
 { return range_get(p, out, 4); }
 enum selection_item_operation { ITEM_SELECT, ITEM_ADD, ITEM_REMOVE };
+#if XUI_ENABLE_LIST_VIEW
+static bool list_view_single_selection(native_node* node, uint64_t* id, int* index)
+{
+    uint64_t next;
+    int next_index;
+    return xuiInternalListViewNextAccessibleSelection(node->widget, 0, id, index) == XUI_OK && *id &&
+        xuiInternalListViewNextAccessibleSelection(node->widget, *index, &next, &next_index) == XUI_OK && !next;
+}
+
+static void raise_list_view_selection_item(native_node* node, enum selection_item_operation operation)
+{
+    uint64_t id;
+    int index;
+    EVENTID event;
+    if (!uia_listening || !uia_listening() || !widget_exposed(node->widget)) return;
+    if (list_view_single_selection(node, &id, &index)) {
+        if (operation == ITEM_SELECT && id != node->id) return;
+        event = UIA_SelectionItem_ElementSelectedEventId;
+    } else {
+        if (operation == ITEM_SELECT) return;
+        id = node->id;
+        if (xuiInternalListViewAccessibleNodeIndex(node->widget, id, &index) != XUI_OK) return;
+        event = operation == ITEM_ADD ? UIA_SelectionItem_ElementAddedToSelectionEventId :
+            UIA_SelectionItem_ElementRemovedFromSelectionEventId;
+    }
+    native_node* item = provider_at(node->bridge, node->widget, id, index);
+    if (!item) return;
+    native_addref(item);
+    (void)uia_event(&item->simple, event);
+    native_release(item);
+}
+#endif
 static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_item_operation operation)
 {
     native_node* n = NODE(ISelectionItemProvider, selection_item, p);
@@ -1052,8 +1084,14 @@ static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_i
             if (a.iState & XUI_ACCESSIBLE_STATE_READONLY)
                 return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);
             int status = XUI_ERROR_UNSUPPORTED;
+#if XUI_ENABLE_LIST_VIEW
+            bool changed = false;
+            status = xuiInternalListViewModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD, &changed);
+            if (status == XUI_OK && changed) raise_list_view_selection_item(n, operation);
+#endif
 #if XUI_ENABLE_ICON_PICKER
-            status = xuiInternalIconPickerModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
+            if (status == XUI_ERROR_UNSUPPORTED)
+                status = xuiInternalIconPickerModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
 #endif
 #if XUI_ENABLE_CASCADER
             if (status == XUI_ERROR_UNSUPPORTED)
@@ -1066,8 +1104,18 @@ static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_i
             return native_end(context, status == XUI_ERROR_UNSUPPORTED || status == XUI_ERROR_INVALID_STATE ?
                 (HRESULT)UIA_E_INVALIDOPERATION : action_result(status));
         }
-        return native_end(context, action_result(xuiWidgetPerformAccessibleAction(n->widget,
-            n->id, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL)));
+#if XUI_ENABLE_LIST_VIEW
+        uint64_t before;
+        int position;
+        bool list_event = uia_listening && uia_listening() &&
+            xuiInternalListViewAccessibleNodeIndex(n->widget, n->id, &position) == XUI_OK &&
+            !(list_view_single_selection(n, &before, &position) && before == n->id);
+#endif
+        hr = action_result(xuiWidgetPerformAccessibleAction(n->widget, n->id, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL));
+#if XUI_ENABLE_LIST_VIEW
+        if (SUCCEEDED(hr) && list_event) raise_list_view_selection_item(n, operation);
+#endif
+        return native_end(context, hr);
     }
     if (a.iState & XUI_ACCESSIBLE_STATE_READONLY)
         return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);

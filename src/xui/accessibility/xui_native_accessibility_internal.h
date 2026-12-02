@@ -67,6 +67,8 @@ int xuiInternalInventoryGridModifyAccessibleSelection(xui_widget, uint64_t id, b
 #endif
 #if XUI_ENABLE_LIST_VIEW
 int xuiInternalListViewAccessibleNodeIndex(xui_widget, uint64_t id, int* index);
+int xuiInternalListViewNextAccessibleSelection(xui_widget, int after, uint64_t* id, int* index);
+int xuiInternalListViewModifyAccessibleSelection(xui_widget, uint64_t id, bool add, bool* changed);
 #endif
 void xuiInternalNativeAccessibilityTrackDualValue(xui_widget, const char* text,
     bool has_range, double number);
