@@ -3797,13 +3797,62 @@ int xuiInternalTableViewCreatePart(xui_widget pOwner,xui_widget* ppWidget,const 
 }
 
 
+static int __xuiTableViewRepairHiddenSelection(xui_widget pWidget, xui_table_view_data_t* pData, int iStatus)
+{
+	int iRow = pData->iSelectedRow;
+	int iHidden = pData->iSelectedColumn;
+	if ( pData->iSelectionMode != XUI_TABLE_VIEW_SELECTION_CELL || iRow < 0 ||
+	     iHidden < 0 || __xuiTableViewColumnWidth(pData, iHidden) > 0.0f ) return iStatus;
+
+	/* Columns are committed. Clear the hidden target before calling providers;
+	 * a reentrant selection or column change must win over this fallback. */
+	pData->iSelectedRow = pData->iFocusRow = -1;
+	pData->iSelectedColumn = pData->iFocusColumn = -1;
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	if ( iStatus != XUI_OK || __xuiTableViewRowDisabled(pData, iRow) ) return iStatus;
+
+	uint64_t iGeneration = pData->iCallbackGeneration;
+	int iChangeCount = pData->iChangeCount;
+	for ( int iStep = 1; iStep >= -1; iStep -= 2 ) {
+		int iColumn = iHidden;
+		while ( (iColumn = __xuiTableViewNextVisibleColumn(pData, iColumn + iStep, iStep)) >= 0 ) {
+			xui_table_view_cell_t tCell;
+			xui_table_view_cell_lease_t tLease = {0};
+			int iRet = __xuiTableViewMergeOwner(pWidget, pData, iRow, iColumn, NULL, NULL);
+			if ( iRet < 0 ) return iRet;
+			if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iGeneration) ) return XUI_ERROR_INVALID_STATE;
+			if ( pData->iChangeCount != iChangeCount || pData->iSelectionMode != XUI_TABLE_VIEW_SELECTION_CELL ) return XUI_OK;
+			if ( iRet != 0 ) continue; /* A covered coordinate has no independently painted cell. */
+			iRet = __xuiTableViewGetCell(pWidget, pData, iRow, iColumn, &tCell, &tLease);
+			if ( iRet != XUI_OK ) return iRet;
+			iRet = __xuiTableViewEndGeometryRead(pWidget, pData, &tLease, iGeneration);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( pData->iChangeCount != iChangeCount || pData->iSelectionMode != XUI_TABLE_VIEW_SELECTION_CELL ) return XUI_OK;
+			if ( tCell.bDisabled ) continue;
+
+			iRet = xuiScrollFrameEnsureRectVisible(pData->pFrame,
+				__xuiTableViewCellContentRectData(pData, iRow, iColumn, tCell.iRowSpan, tCell.iColSpan));
+			if ( iRet != XUI_OK ) return iRet;
+			if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iGeneration) ) return XUI_ERROR_INVALID_STATE;
+			if ( pData->iChangeCount == iChangeCount && pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL ) {
+				pData->iSelectedRow = pData->iFocusRow = iRow;
+				pData->iSelectedColumn = pData->iFocusColumn = iColumn;
+			}
+			return XUI_OK;
+		}
+	}
+	return XUI_OK;
+}
+
 static int __xuiTableViewColumnsChanged(xui_widget widget, xui_table_view_data_t* data, bool invalidate)
 {
     ++data->iChangeCount;
     xuiInternalAccessibilityQueue(widget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
     xuiInternalAccessibilityQueue(widget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
-    return invalidate ? __xuiTableViewInvalidate(widget, data,
+    int status = invalidate ? __xuiTableViewInvalidate(widget, data,
         XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) : XUI_OK;
+    return __xuiTableViewRepairHiddenSelection(widget, data, status);
 }
 
 static int __xuiTableViewPublishColumnCallbacks(xui_widget widget, xui_table_view_data_t* data,
