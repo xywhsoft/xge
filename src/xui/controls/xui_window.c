@@ -2398,9 +2398,11 @@ XUI_API int xuiWindowSetShowCollapse(xui_widget pWidget, int bShow)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bShow = bShow ? 1 : 0;
 	if ( pData->bShowCollapse == bShow ) return XUI_OK;
+	int iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet != XUI_OK ) return iRet;
 	__xuiWindowCancelButtonPress(pWidget, pData, 1);
 	pData->bShowCollapse = bShow;
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return XUI_OK;
 }
 
 XUI_API int xuiWindowGetShowCollapse(xui_widget pWidget)
@@ -2415,11 +2417,13 @@ XUI_API int xuiWindowSetShowMaximize(xui_widget pWidget, int bShow)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bShow = bShow ? 1 : 0;
 	if ( pData->bShowMaximize == bShow ) return XUI_OK;
+	int iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet != XUI_OK ) return iRet;
 	unsigned iBefore = __xuiWindowAccessibilityState(pData);
 	__xuiWindowCancelButtonPress(pWidget, pData, 1);
 	pData->bShowMaximize = bShow;
 	__xuiWindowNotifyState(pWidget, pData, iBefore);
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return XUI_OK;
 }
 
 XUI_API int xuiWindowGetShowMaximize(xui_widget pWidget)
@@ -2434,10 +2438,12 @@ XUI_API int xuiWindowSetShowClose(xui_widget pWidget, int bShow)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bShow = bShow ? 1 : 0;
 	if ( pData->bShowClose == bShow ) return XUI_OK;
+	int iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet != XUI_OK ) return iRet;
 	__xuiWindowCancelButtonPress(pWidget, pData, 1);
 	pData->bShowClose = bShow;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return XUI_OK;
 }
 
 XUI_API int xuiWindowGetShowClose(xui_widget pWidget)
