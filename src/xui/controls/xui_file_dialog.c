@@ -2930,6 +2930,11 @@ XUI_API int xuiFileDialogCreate(xui_context pContext, xui_file_dialog* ppDialog,
 		do { if ( iRet == XUI_OK ) iRet = (__VA_ARGS__); } while ( 0 )
 	pClient = xuiWindowGetClientWidget(pDialog->pWindow);
 	if ( pClient == NULL ) iRet = XUI_ERROR_INVALID_STATE;
+	XUI_FILE_DIALOG_SETUP(xuiWidgetSetAccessibleName(pDialog->pPathInput, xuiLabelGetText(pDialog->pPathLabel)));
+	XUI_FILE_DIALOG_SETUP(xuiWidgetSetAccessibleName(pDialog->pNameInput, xuiLabelGetText(pDialog->pNameLabel)));
+	if ( pDialog->iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
+		XUI_FILE_DIALOG_SETUP(xuiWidgetSetAccessibleName(pDialog->pFilterCombo, xuiTranslate(pContext, XUI_TR_FILE_TYPE)));
+	}
 	XUI_FILE_DIALOG_SETUP(xuiWindowSetClose(pDialog->pWindow, __xuiFileDialogWindowClose, pDialog));
 	XUI_FILE_DIALOG_SETUP(xuiWidgetGetEventCallback(pDialog->pWindow, &pDialog->onWindowEvent, &pDialog->pWindowEventUser));
     if(iRet==XUI_OK && pDialog->pWindow->pEventOwners && pDialog->pWindow->pEventOwners->tPrimary.onHold){

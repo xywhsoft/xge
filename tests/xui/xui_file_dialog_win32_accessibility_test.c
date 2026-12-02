@@ -1,0 +1,281 @@
+#define COBJMACROS
+#define INITGUID
+#include <windows.h>
+#include <imm.h>
+#include <oleauto.h>
+#include <uiautomation.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+#include "xui_native_accessibility_internal.h"
+#include "xui_test_proxy.h"
+
+enum { WIDTH = 900, HEIGHT = 620 };
+enum { OPEN_DIALOG = WM_APP + 1, EDIT_ADDRESS, GET_BOUNDS, CHECK_CANCEL, DESTROY_DIALOG };
+enum { ADDRESS, NAME, FILTER, FIELD_COUNT };
+
+static const char* const markers[] = {"Audit address", "Audit name", "Audit filter"};
+static const wchar_t* const wide_markers[] = {L"Audit address", L"Audit name", L"Audit filter"};
+static const wchar_t* const field_names[][FIELD_COUNT] = {
+	{L"Path", L"File", L"Type"}, {L"Path", L"File", L"Type"}, {L"Chemin", L"Dossier", NULL}
+};
+static const wchar_t* const cancel_names[] = {L"Cancel", L"Cancel", L"Annuler"};
+static const int modes[] = {XUI_FILE_DIALOG_MODE_OPEN_FILE, XUI_FILE_DIALOG_MODE_SAVE_FILE,
+	XUI_FILE_DIALOG_MODE_SELECT_FOLDER};
+static char directory[80];
+static int owns_directory;
+static xui_context context;
+static xui_widget owner, fields[FIELD_COUNT];
+static xui_file_dialog dialog;
+static int results, cancelled, focus_restored, require_focus_return, checks, failures;
+
+#define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "FileDialog UIA setup line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
+#define OK(c) REQUIRE((c) == XUI_OK)
+#define HR(c) do { HRESULT h_ = (c); if (FAILED(h_)) { fprintf(stderr, "FileDialog UIA line %d: %08lx: %s\n", __LINE__, (unsigned long)h_, #c); exit(1); } } while (0)
+#define CHECK(c) do { ++checks; if (!(c)) { ++failures; fprintf(stderr, "FileDialog UIA line %d: %s\n", __LINE__, #c); } } while (0)
+
+static void remove_fixture(void)
+{
+	if (owns_directory) RemoveDirectoryA(directory);
+}
+
+static void on_result(xui_file_dialog current, int code, const char* path, void* user)
+{
+	(void)user;
+	++results;
+	cancelled = current == dialog && !xuiFileDialogIsOpen(current) &&
+		code == XUI_FILE_DIALOG_RESULT_CANCEL && (!path || !*path);
+	focus_restored = xuiGetFocusWidget(context) == owner;
+}
+
+static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
+{
+	switch (message) {
+	case OPEN_DIALOG: {
+		const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = directory,
+			.iMode = modes[wp], .bModal = 1, .sTitle = "FileDialog audit", .onResult = on_result,
+			.sFilter = "Text files|*.txt|All files|*.*"};
+		OK(xuiSetFocusWidget(context, owner));
+		REQUIRE(xuiGetFocusWidget(context) == owner);
+		OK(xuiSetLanguage(context, wp == 2 ? XUI_LANGUAGE_FR : XUI_LANGUAGE_EN));
+		OK(xuiFileDialogCreate(context, &dialog, &desc));
+		fields[ADDRESS] = xuiFileDialogGetPathInputWidget(dialog);
+		fields[NAME] = xuiFileDialogGetNameInputWidget(dialog);
+		fields[FILTER] = xuiFileDialogGetFilterComboWidget(dialog);
+		for (int i = 0; i < FIELD_COUNT; ++i) OK(xuiWidgetSetAccessibleDescription(fields[i], markers[i]));
+		results = cancelled = focus_restored = 0;
+		OK(xuiFileDialogSetOpen(dialog, 1));
+		OK(xuiLayout(context));
+		return 1;
+	}
+	case EDIT_ADDRESS:
+		OK(xuiInputKeyDown(context, 'D', XUI_MOD_ALT));
+		OK(xuiDispatchPendingEvents(context));
+		OK(xuiInputKeyUp(context, 'D', XUI_MOD_ALT));
+		OK(xuiDispatchPendingEvents(context));
+		OK(xuiLayout(context));
+		return 1;
+	case GET_BOUNDS: {
+		xui_rect_t rect = xuiWidgetGetWorldRect(fields[wp]);
+		POINT origin = {0};
+		REQUIRE(ClientToScreen(hwnd, &origin));
+		*(RECT*)lp = (RECT){origin.x + (LONG)rect.fX, origin.y + (LONG)rect.fY,
+			origin.x + (LONG)(rect.fX + rect.fW), origin.y + (LONG)(rect.fY + rect.fH)};
+		return 1;
+	}
+	case CHECK_CANCEL: {
+		int has_focus = xuiGetFocusWidget(context) == owner;
+		printf("Cancel Invoke: callbacks=%d closed=%d owner focus in callback=%d after Invoke=%d\n",
+			results, !xuiFileDialogIsOpen(dialog), focus_restored, has_focus);
+		return results == 1 && cancelled && !xuiFileDialogIsOpen(dialog) &&
+			(!require_focus_return || (focus_restored && has_focus));
+	}
+	case DESTROY_DIALOG:
+		OK(xuiFileDialogDestroyChecked(dialog));
+		dialog = NULL;
+		return 1;
+	default:
+		return DefWindowProcW(hwnd, message, wp, lp);
+	}
+}
+
+static IUIAutomationElement* find(IUIAutomation* client, IUIAutomationElement* parent,
+	PROPERTYID id, const wchar_t* value)
+{
+	IUIAutomationCondition* condition = NULL;
+	IUIAutomationElement* element = NULL;
+	VARIANT property = {.vt = VT_BSTR, .bstrVal = SysAllocString(value)};
+	REQUIRE(property.bstrVal);
+	HR(IUIAutomation_CreatePropertyCondition(client, id, property, &condition));
+	VariantClear(&property);
+	HR(IUIAutomationElement_FindFirst(parent, TreeScope_Descendants, condition, &element));
+	IUIAutomationCondition_Release(condition);
+	return element;
+}
+
+static void check_absent(IUIAutomation* client, IUIAutomationElement* parent, PROPERTYID id, const wchar_t* value)
+{
+	IUIAutomationElement* found = find(client, parent, id, value);
+	CHECK(!found);
+	if (found) IUIAutomationElement_Release(found);
+}
+
+static IUIAutomationElement* check_field(HWND hwnd, IUIAutomation* client, IUIAutomationElement* box,
+	int mode, int field, BOOL expected_focus, BOOL expected_readonly, const wchar_t* expected_value)
+{
+	IUIAutomationElement* element = find(client, box, UIA_HelpTextPropertyId, wide_markers[field]);
+	IUIAutomationValuePattern* value = NULL;
+	BSTR name = NULL, content = NULL;
+	BOOL focused, offscreen, focusable, readonly;
+	CONTROLTYPEID role;
+	RECT actual, wanted;
+	REQUIRE(element);
+	HR(IUIAutomationElement_get_CurrentName(element, &name));
+	HR(IUIAutomationElement_get_CurrentControlType(element, &role));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(element, &actual));
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(element, &focused));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(element, &offscreen));
+	HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(element, &focusable));
+	REQUIRE(SendMessageW(hwnd, GET_BOUNDS, (WPARAM)field, (LPARAM)&wanted) == 1);
+	printf("mode=%d %s: Name='%ls' wanted='%ls' bounds=%s focus=%d\n", modes[mode], markers[field],
+		name ? name : L"", field_names[mode][field], EqualRect(&actual, &wanted) ? "match" : "different", focused);
+	CHECK(name && !wcscmp(name, field_names[mode][field]));
+	CHECK(role == (field == FILTER ? UIA_ComboBoxControlTypeId : UIA_EditControlTypeId));
+	CHECK(actual.right > actual.left && actual.bottom > actual.top && EqualRect(&actual, &wanted));
+	CHECK(!offscreen && focusable && !!focused == !!expected_focus);
+	if (field == FILTER) {
+		IUIAutomationExpandCollapsePattern* expand = NULL;
+		enum ExpandCollapseState state;
+		HR(IUIAutomationElement_GetCurrentPatternAs(element, UIA_ExpandCollapsePatternId,
+			&IID_IUIAutomationExpandCollapsePattern, (void**)&expand));
+		REQUIRE(expand);
+		HR(IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(expand, &state));
+		CHECK(state == ExpandCollapseState_Collapsed);
+		IUIAutomationExpandCollapsePattern_Release(expand);
+	} else {
+		HR(IUIAutomationElement_GetCurrentPatternAs(element, UIA_ValuePatternId, &IID_IUIAutomationValuePattern, (void**)&value));
+		REQUIRE(value);
+		HR(IUIAutomationValuePattern_get_CurrentValue(value, &content));
+		HR(IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &readonly));
+		CHECK(!expected_value || (content && !wcscmp(content, expected_value)));
+		CHECK(!!readonly == !!expected_readonly);
+		IUIAutomationValuePattern_Release(value);
+	}
+	SysFreeString(content);
+	SysFreeString(name);
+	return element;
+}
+
+static DWORD WINAPI client_thread(void* user)
+{
+	HWND hwnd = user;
+	IUIAutomation* client = NULL;
+	IUIAutomationElement* host = NULL;
+	wchar_t wide_directory[80];
+	REQUIRE(MultiByteToWideChar(CP_UTF8, 0, directory, -1, wide_directory, 80));
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	HR(IUIAutomation_ElementFromHandle(client, hwnd, &host));
+	REQUIRE(host);
+	for (int mode = 0; mode < 3; ++mode) {
+		REQUIRE(SendMessageW(hwnd, OPEN_DIALOG, (WPARAM)mode, 0) == 1);
+		IUIAutomationElement* box = find(client, host, UIA_NamePropertyId, L"FileDialog audit");
+		REQUIRE(box);
+		check_absent(client, box, UIA_HelpTextPropertyId, wide_markers[ADDRESS]);
+		IUIAutomationElement* name = check_field(hwnd, client, box, mode, NAME, mode == 1, mode == 2, NULL);
+		if (mode == 2) check_absent(client, box, UIA_HelpTextPropertyId, wide_markers[FILTER]);
+		else {
+			IUIAutomationElement* filter = check_field(hwnd, client, box, mode, FILTER, FALSE, FALSE, NULL);
+			IUIAutomationElement_Release(filter);
+		}
+		REQUIRE(SendMessageW(hwnd, EDIT_ADDRESS, 0, 0) == 1);
+		IUIAutomationElement* address = check_field(hwnd, client, box, mode, ADDRESS, TRUE, FALSE, wide_directory);
+		IUIAutomationElement_Release(address);
+		IUIAutomationElement* cancel = find(client, box, UIA_NamePropertyId, cancel_names[mode]);
+		IUIAutomationInvokePattern* invoke = NULL;
+		REQUIRE(cancel);
+		HR(IUIAutomationElement_GetCurrentPatternAs(cancel, UIA_InvokePatternId, &IID_IUIAutomationInvokePattern, (void**)&invoke));
+		REQUIRE(invoke);
+		HR(IUIAutomationInvokePattern_Invoke(invoke));
+		CHECK(SendMessageW(hwnd, CHECK_CANCEL, 0, 0) == 1);
+		check_absent(client, host, UIA_NamePropertyId, L"FileDialog audit");
+		REQUIRE(SendMessageW(hwnd, DESTROY_DIALOG, 0, 0) == 1);
+		BSTR stale = NULL;
+		CHECK(IUIAutomationElement_get_CurrentName(name, &stale) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+		SysFreeString(stale);
+		IUIAutomationInvokePattern_Release(invoke);
+		IUIAutomationElement_Release(cancel);
+		IUIAutomationElement_Release(name);
+		IUIAutomationElement_Release(box);
+	}
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(client);
+	CoUninitialize();
+	return failures ? 2 : 0;
+}
+
+int main(int argc, char** argv)
+{
+	wchar_t desktop_name[64];
+	const DWORD pid = GetCurrentProcessId();
+	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	const WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
+		.lpszClassName = L"XUI.FileDialog.UIA.Probe"};
+	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	xui_test_proxy_state_t proxy;
+	xui_widget root;
+	xui_font font = NULL;
+	DWORD result;
+	REQUIRE(argc == 1 || (argc == 2 && !strcmp(argv[1], "--require-focus-return")));
+	require_focus_return = argc == 2;
+	setvbuf(stdout, NULL, _IONBF, 0);
+	snprintf(directory, sizeof(directory), "file_dialog_uia_fixture_%lu", (unsigned long)pid);
+	REQUIRE(!atexit(remove_fixture) && (owns_directory = !!CreateDirectoryA(directory, NULL)));
+	swprintf(desktop_name, sizeof(desktop_name) / sizeof(*desktop_name), L"XUI-FileDialog-UIA-%lu", pid);
+	HDESK desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	REQUIRE(desktop && SetThreadDesktop(desktop) && ImmDisableIME(0));
+	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+	REQUIRE(RegisterClassW(&wc));
+	HWND hwnd = CreateWindowW(wc.lpszClassName, L"FileDialog accessibility audit", WS_POPUP,
+		12, 12, WIDTH, HEIGHT, NULL, NULL, wc.hInstance, NULL);
+	REQUIRE(hwnd);
+	ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+	SetFocus(hwnd);
+	REQUIRE(GetFocus() == hwnd);
+	xuiTestProxyInit(&proxy);
+	OK(xuiCreateEx(&desc, &context));
+	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(xuiInputViewport(context, WIDTH, HEIGHT));
+	OK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, "uia", 3, 16, XUI_FONT_FORMAT_TTF));
+	OK(xuiSetDefaultFont(context, font));
+	OK(xuiWidgetCreate(context, &root));
+	OK(xuiSetRootWidget(context, root));
+	OK(xuiWidgetCreate(context, &owner));
+	OK(xuiWidgetAddChild(root, owner));
+	OK(xuiWidgetSetRect(owner, (xui_rect_t){12, 12, 100, 30}));
+	OK(xuiWidgetSetFocusable(owner, 1));
+	OK(xuiSetFocusWidget(context, owner));
+	OK(xuiLayout(context));
+	OK(xuiInternalNativeAccessibilityBind(context, hwnd, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
+	const DWORD started = GetTickCount();
+	HANDLE thread = CreateThread(NULL, 0, client_thread, hwnd, 0, NULL);
+	REQUIRE(thread);
+	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
+		MSG msg;
+		REQUIRE(GetTickCount() - started < 20000);
+		MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
+		while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+	}
+	REQUIRE(GetExitCodeThread(thread, &result));
+	CloseHandle(thread);
+	OK(xuiDestroyChecked(context));
+	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	DestroyWindow(hwnd);
+	UnregisterClassW(wc.lpszClassName, wc.hInstance);
+	CoUninitialize();
+	REQUIRE(SetThreadDesktop(original) && CloseDesktop(desktop));
+	printf("FileDialog Win32 UIA: %d checks, %d failures\n", checks, failures);
+	return (int)result;
+}
