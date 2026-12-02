@@ -18,15 +18,20 @@
 
 enum { AUDIT_READONLY = WM_APP + 1, AUDIT_READONLY_ROUND_TRIP, AUDIT_PASSWORD,
 	AUDIT_PASSWORD_ROUND_TRIP, AUDIT_PROTECTED_TEXT, AUDIT_SET_SELECTION, AUDIT_GET_SELECTION,
-	AUDIT_CLIP, AUDIT_DESTROY_FIELD, AUDIT_TICK };
+	AUDIT_CLIP, AUDIT_DESTROY_FIELD, AUDIT_TICK, AUDIT_SCROLL_FOCUS, AUDIT_SCROLL_PAINT,
+	AUDIT_SCROLL_SELECTION };
 enum { EVENT_READONLY, EVENT_PASSWORD, EVENT_VALUE, EVENT_TEXT_AVAILABLE, EVENT_COUNT };
+enum { SCROLL_VIEWPORT_WIDTH = 300, SCROLL_VIEWPORT_HEIGHT = 160 };
 
 static PROPERTYID properties[EVENT_COUNT] = {
 	UIA_ValueIsReadOnlyPropertyId, UIA_IsPasswordPropertyId, UIA_ValueValuePropertyId,
 	UIA_IsTextPatternAvailablePropertyId
 };
 static xui_context context;
-static xui_widget field, clip;
+static xui_widget field, clip, long_field;
+static xui_surface target;
+static const char long_text[] = "Head-marker "
+	"0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 Tail-marker";
 static int checks, failures, require_password_events, require_text_pattern;
 
 typedef struct {
@@ -94,6 +99,22 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	case AUDIT_TICK:
 		OK(xuiUpdate(context, 0));
 		return 0;
+	case AUDIT_SCROLL_FOCUS:
+		OK(xuiSetFocusWidget(context, wp ? long_field : field));
+		OK(xuiDispatchPendingEvents(context));
+		return 0;
+	case AUDIT_SCROLL_PAINT: {
+		xui_rect_i_t damage = {0, 0, SCROLL_VIEWPORT_WIDTH, SCROLL_VIEWPORT_HEIGHT};
+		OK(xuiUpdate(context, 0));
+		OK(xuiRender(context, target, &damage, 1));
+		return xuiInputGetCursorRect(long_field).fH > 0;
+	}
+	case AUDIT_SCROLL_SELECTION: {
+		int a, b;
+		if (wp) OK(xuiInputSetSelection(long_field, 0, 0));
+		OK(xuiInputGetSelection(long_field, &a, &b));
+		return (a == 0 && b == 0) && xuiGetFocusWidget(context) == (lp ? long_field : field);
+	}
 	}
 	return DefWindowProcW(window, message, wp, lp);
 }
@@ -373,6 +394,8 @@ static void check_native_text(HWND window, IUIAutomationElement* element, IUIAut
 	CHECK(step == 1);
 	check_range_text(glyph, L"W");
 
+	CHECK(SUCCEEDED(IUIAutomationTextRange_ScrollIntoView(glyph, TRUE)));
+	CHECK(SendMessageW(window, AUDIT_GET_SELECTION, 1, 5));
 	before = InterlockedCompareExchange(&text_probe.selection, 0, 0);
 	HR(IUIAutomationTextRange_Select(glyph));
 	SendMessageW(window, AUDIT_TICK, 0, 0);
@@ -424,12 +447,68 @@ static void check_native_text(HWND window, IUIAutomationElement* element, IUIAut
 	puts("Native Input selection, text and glyph scenario ran");
 }
 
+static IUIAutomationTextRange* find_text_range(IUIAutomationTextRange* container, const wchar_t* text)
+{
+	IUIAutomationTextRange* result = NULL;
+	BSTR needle = SysAllocString(text);
+	REQUIRE(needle);
+	HR(IUIAutomationTextRange_FindText(container, needle, FALSE, FALSE, &result));
+	SysFreeString(needle);
+	REQUIRE(result);
+	return result;
+}
+
+static int visible_box_count(IUIAutomationTextRange* range)
+{
+	SAFEARRAY* rects = NULL;
+	HR(IUIAutomationTextRange_GetBoundingRectangles(range, &rects));
+	int count = rects ? (int)rects->rgsabound[0].cElements : 0;
+	if (rects) SafeArrayDestroy(rects);
+	return count;
+}
+
+static void check_text_scroll(HWND window, IUIAutomationElement* element)
+{
+	IUIAutomationTextPattern* pattern = check_text_pattern(element, TRUE);
+	IUIAutomationTextRange* document = NULL;
+	if (!pattern) return;
+	SendMessageW(window, AUDIT_SCROLL_FOCUS, TRUE, 0);
+	CHECK(SendMessageW(window, AUDIT_SCROLL_SELECTION, TRUE, TRUE));
+	CHECK(SendMessageW(window, AUDIT_SCROLL_PAINT, 0, 0));
+	HR(IUIAutomationTextPattern_get_DocumentRange(pattern, &document));
+	REQUIRE(document);
+	IUIAutomationTextRange* head = find_text_range(document, L"Head-marker");
+	IUIAutomationTextRange* tail = find_text_range(document, L"Tail-marker");
+	CHECK(visible_box_count(head) == 4 && visible_box_count(tail) == 0);
+	CHECK(SUCCEEDED(IUIAutomationTextRange_ScrollIntoView(tail, FALSE)));
+	CHECK(!SendMessageW(window, AUDIT_SCROLL_PAINT, 0, 0));
+	CHECK(visible_box_count(head) == 0 && visible_box_count(tail) == 4);
+	CHECK(SendMessageW(window, AUDIT_SCROLL_SELECTION, FALSE, TRUE));
+	CHECK(SUCCEEDED(IUIAutomationTextRange_ScrollIntoView(document, TRUE)));
+	SendMessageW(window, AUDIT_SCROLL_PAINT, 0, 0);
+	CHECK(visible_box_count(head) == 4 && visible_box_count(tail) == 0);
+	SendMessageW(window, AUDIT_SCROLL_FOCUS, FALSE, 0);
+	CHECK(SUCCEEDED(IUIAutomationTextRange_ScrollIntoView(document, FALSE)));
+	SendMessageW(window, AUDIT_SCROLL_PAINT, 0, 0);
+	CHECK(visible_box_count(head) == 0 && visible_box_count(tail) == 4);
+	CHECK(SendMessageW(window, AUDIT_SCROLL_SELECTION, FALSE, FALSE));
+	CHECK(SendMessageW(window, AUDIT_SCROLL_SELECTION, TRUE, FALSE));
+	SendMessageW(window, AUDIT_SCROLL_PAINT, 0, 0);
+	CHECK(visible_box_count(head) == 4 && visible_box_count(tail) == 0);
+	IUIAutomationTextRange_Release(tail);
+	IUIAutomationTextRange_Release(head);
+	IUIAutomationTextRange_Release(document);
+	IUIAutomationTextPattern_Release(pattern);
+	puts("Native Input horizontal range scroll scenario ran");
+}
+
 static void check_revoked_range(IUIAutomationTextRange* range)
 {
 	BSTR text = NULL;
 	IUIAutomationTextRange* clone = NULL;
 	SAFEARRAY* rects = NULL;
 	CHECK(FAILED(IUIAutomationTextRange_GetText(range, -1, &text)) && !text);
+	CHECK(FAILED(IUIAutomationTextRange_ScrollIntoView(range, TRUE)));
 	SysFreeString(text);
 	CHECK(FAILED(IUIAutomationTextRange_GetBoundingRectangles(range, &rects)) && !rects);
 	if (rects) SafeArrayDestroy(rects);
@@ -476,6 +555,9 @@ static DWORD WINAPI client_thread(void* arg)
 	REQUIRE(host);
 	edit = find_input(client, host, L"Audit input");
 	password = find_input(client, host, L"Audit password");
+	IUIAutomationElement* long_edit = find_input(client, host, L"Audit long input");
+	check_text_scroll(window, long_edit);
+	IUIAutomationElement_Release(long_edit);
 	check_edit_role(edit, FALSE);
 	check_protected(password);
 	HR(IUIAutomationElement_GetCurrentPattern(edit, UIA_ValuePatternId, (IUnknown**)&value));
@@ -632,7 +714,7 @@ int main(int argc, char** argv)
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	REQUIRE(RegisterClassW(&wc));
 	window = CreateWindowW(wc.lpszClassName, L"Input UIA probe", WS_OVERLAPPEDWINDOW,
-		0, 0, 320, 160, NULL, NULL, wc.hInstance, NULL);
+		0, 0, 320, 220, NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 
@@ -641,7 +723,9 @@ int main(int argc, char** argv)
 	OK(xuiSetProxy(context, &proxy.tProxy));
 	OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "input-test.ttf", 16, 0));
 	OK(xuiSetDefaultFont(context, font));
-	OK(xuiSetViewportSize(context, 300, 120));
+	OK(xuiSetViewportSize(context, SCROLL_VIEWPORT_WIDTH, SCROLL_VIEWPORT_HEIGHT));
+	OK(xuiTestSurfaceCreate(&proxy, &target, SCROLL_VIEWPORT_WIDTH, SCROLL_VIEWPORT_HEIGHT,
+		XUI_SURFACE_USAGE_TARGET));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));
 	OK(xuiWidgetCreate(context, &clip));
@@ -650,8 +734,10 @@ int main(int argc, char** argv)
 	OK(xuiWidgetSetRect(clip, (xui_rect_t){0, 0, 300, 120}));
 	field = add_field(clip, "Audit input", "A\xf0\x9f\x98\x80" "W", 0, 8);
 	(void)add_field(root, "Audit password", "private initial", 1, 56);
+	long_field = add_field(root, "Audit long input", long_text, 0, 104);
 	OK(xuiLayout(context));
-	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 300, 120}));
+	OK(xuiInternalNativeAccessibilityBind(context, window,
+		(xui_rect_t){0, 0, SCROLL_VIEWPORT_WIDTH, SCROLL_VIEWPORT_HEIGHT}));
 
 	started = GetTickCount();
 	thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
@@ -664,6 +750,7 @@ int main(int argc, char** argv)
 	REQUIRE(GetExitCodeThread(thread, &result) && !result);
 	CloseHandle(thread);
 	xuiDestroy(context);
+	proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
 	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
