@@ -1076,7 +1076,8 @@ static int __xuiCascaderSyncState(xui_widget pWidget, xui_cascader_data_t* pData
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
-static int __xuiCascaderApplyPopupStyle(xui_widget pWidget, xui_cascader_data_t* pData)
+static int __xuiCascaderApplyPopupStyleForLayout(xui_widget pWidget, xui_cascader_data_t* pData,
+	const xui_cascader_data_t* pLayout)
 {
 	xui_cascader_data_t tResolved;
 	xui_context pContext;
@@ -1089,14 +1090,13 @@ static int __xuiCascaderApplyPopupStyle(xui_widget pWidget, xui_cascader_data_t*
 	pPopup = pData->pPopup;
 	pPanel = pData->pPanel;
 	__xuiCascaderResolve(pWidget, pData, &tResolved);
-	__xuiCascaderClampScrolls(pData);
 	iRet = xuiPopupSetOwner(pPopup, pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) return XUI_OK;
 	iRet = xuiPopupSetFocusRestore(pPopup, pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) return XUI_OK;
-	iRet = xuiPopupSetContentSize(pPopup, pData->fResolvedPopupWidth, pData->fResolvedPopupHeight);
+	iRet = xuiPopupSetContentSize(pPopup, pLayout->fResolvedPopupWidth, pLayout->fResolvedPopupHeight);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) return XUI_OK;
 	iRet = xuiPopupSetColors(pPopup, tResolved.iPopupPanelColor, tResolved.iPopupBorderColor, tResolved.iPopupShadowColor, XUI_COLOR_RGBA(0, 0, 0, 0));
@@ -1127,7 +1127,8 @@ static int __xuiCascaderApplyPopupStyle(xui_widget pWidget, xui_cascader_data_t*
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) return XUI_OK;
 	if ( pPanel != NULL ) {
-		iRet = xuiWidgetSetRect(pPanel, (xui_rect_t){0.0f, 0.0f, pData->fResolvedPopupWidth, pData->fResolvedPopupHeight});
+		iRet = xuiWidgetSetRect(pPanel, (xui_rect_t){0.0f, 0.0f,
+			pLayout->fResolvedPopupWidth, pLayout->fResolvedPopupHeight});
 		if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) return XUI_OK;
 		if ( iRet == XUI_OK ) {
 			iRet = xuiWidgetInvalidate(pPanel, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -1135,6 +1136,13 @@ static int __xuiCascaderApplyPopupStyle(xui_widget pWidget, xui_cascader_data_t*
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
+}
+
+static int __xuiCascaderApplyPopupStyle(xui_widget pWidget, xui_cascader_data_t* pData)
+{
+	if ( pWidget == NULL || pData == NULL || pData->pPopup == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	__xuiCascaderClampScrolls(pData);
+	return __xuiCascaderApplyPopupStyleForLayout(pWidget, pData, pData);
 }
 
 static int __xuiCascaderOpenInternal(xui_widget pWidget, xui_cascader_data_t* pData)
@@ -2421,58 +2429,11 @@ fail:
 	return iRet;
 }
 
-static int __xuiCascaderSetItemsInternal(xui_widget pWidget, xui_cascader_data_t* pData, const xui_cascader_item_t* pItems, int iCount)
+static void __xuiCascaderResetItemPath(xui_cascader_data_t* pData)
 {
-	xui_cascader_data_t tOld;
-	xui_cascader_item_t arrNewItems[XUI_CASCADER_ITEM_CAPACITY];
-	char* arrNewTexts[XUI_CASCADER_ITEM_CAPACITY];
-	xui_context pContext;
-	int bHadSelection;
-	int i;
-	int iRet;
-
-	if ( (pWidget == NULL) || (pData == NULL) || !__xuiCascaderItemsValid(pItems, iCount) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( __xuiCascaderItemsEqual(pData, pItems, iCount) ) return XUI_OK;
-	memset(arrNewItems, 0, sizeof(arrNewItems));
-	memset(arrNewTexts, 0, sizeof(arrNewTexts));
-	for ( i = 0; i < iCount; i++ ) {
-		arrNewItems[i] = pItems[i];
-		arrNewTexts[i] = __xuiCascaderDuplicateText(pItems[i].sText);
-		if ( pItems[i].sText != NULL && arrNewTexts[i] == NULL ) {
-			__xuiCascaderFreeTextArray(arrNewTexts);
-			return XUI_ERROR_OUT_OF_MEMORY;
-		}
-		arrNewItems[i].sText = arrNewTexts[i];
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( pData->tPointerOwner.bActive ) {
-		iRet = __xuiCascaderCancelPanelPress(pWidget, pData);
-		if ( iRet != XUI_OK ) {
-			__xuiCascaderFreeTextArray(arrNewTexts);
-			return iRet;
-		}
-		if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) {
-			__xuiCascaderFreeTextArray(arrNewTexts);
-			return XUI_OK;
-		}
-	}
-	iRet = __xuiCascaderInvalidateModelWidgets(pWidget, pData);
-	if ( iRet != XUI_OK ) {
-		__xuiCascaderFreeTextArray(arrNewTexts);
-		return iRet;
-	}
-	tOld = *pData;
-	__xuiCascaderRetireAccessibleRows(pData);
-	bHadSelection = (pData->iSelectedDepth > 0) || (pData->iSelectedLeaf >= 0);
-	memset(pData->arrItems, 0, sizeof(pData->arrItems));
-	memset(pData->arrItemTextStorage, 0, sizeof(pData->arrItemTextStorage));
-	memcpy(pData->arrItems, arrNewItems, sizeof(arrNewItems));
-	memcpy(pData->arrItemTextStorage, arrNewTexts, sizeof(arrNewTexts));
-	pData->iItemCount = iCount;
-	for ( i = 0; i < XUI_CASCADER_PATH_CAPACITY; i++ ) pData->arrSelected[i] = -1;
+	for ( int i = 0; i < XUI_CASCADER_PATH_CAPACITY; i++ ) pData->arrSelected[i] = -1;
 	pData->iSelectedDepth = 0;
 	pData->iSelectedLeaf = -1;
-	pData->iSelectionRevision++;
 	pData->sDisplay[0] = '\0';
 	if ( xuiPopupIsOpen(pData->pPopup) ) {
 		__xuiCascaderSyncActiveFromSelected(pData);
@@ -2484,22 +2445,78 @@ static int __xuiCascaderSetItemsInternal(xui_widget pWidget, xui_cascader_data_t
 	}
 	pData->iPressedColumn = -1;
 	pData->iPressedItem = -1;
-	if ( bHadSelection ) __xuiCascaderChange(pData);
-	iRet = __xuiCascaderApplyPopupStyle(pWidget, pData);
-	if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) {
-		__xuiCascaderFreeTextArray(tOld.arrItemTextStorage);
-		return XUI_OK;
+}
+
+static int __xuiCascaderSetItemsInternal(xui_widget pWidget, xui_cascader_data_t* pData, const xui_cascader_item_t* pItems, int iCount)
+{
+	xui_cascader_data_t tNext = {0};
+	xui_context pContext;
+	uint64_t iSelectionRevision, iRowBase;
+	int bHadItems;
+	int bHadSelection;
+	int i;
+	int iRet;
+
+	if ( (pWidget == NULL) || (pData == NULL) || !__xuiCascaderItemsValid(pItems, iCount) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( __xuiCascaderItemsEqual(pData, pItems, iCount) ) return XUI_OK;
+	for ( i = 0; i < iCount; i++ ) {
+		tNext.arrItems[i] = pItems[i];
+		tNext.arrItemTextStorage[i] = __xuiCascaderDuplicateText(pItems[i].sText);
+		if ( pItems[i].sText != NULL && tNext.arrItemTextStorage[i] == NULL ) {
+			__xuiCascaderClearItemTexts(&tNext);
+			return XUI_ERROR_OUT_OF_MEMORY;
+		}
+		tNext.arrItems[i].sText = tNext.arrItemTextStorage[i];
 	}
+	pContext = xuiWidgetGetContext(pWidget);
+	if ( pData->tPointerOwner.bActive ) {
+		iRet = __xuiCascaderCancelPanelPress(pWidget, pData);
+		if ( iRet != XUI_OK ) {
+			__xuiCascaderClearItemTexts(&tNext);
+			return iRet;
+		}
+		if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) {
+			__xuiCascaderClearItemTexts(&tNext);
+			return XUI_OK;
+		}
+	}
+	iRet = __xuiCascaderInvalidateModelWidgets(pWidget, pData);
 	if ( iRet != XUI_OK ) {
-		__xuiCascaderRestoreData(pData, &tOld);
-		__xuiCascaderRetireAccessibleRows(pData);
-		__xuiCascaderFreeTextArray(arrNewTexts);
-		if ( pData->pPopup != NULL ) (void)__xuiCascaderApplyPopupStyle(pWidget, pData);
-		if ( tOld.iItemCount > 0 && __xuiCascaderAlive(pContext, pWidget, pData) )
-			__xuiCascaderPruneAccessibleRows(pData);
+		__xuiCascaderClearItemTexts(&tNext);
 		return iRet;
 	}
-	__xuiCascaderFreeTextArray(tOld.arrItemTextStorage);
+	/* Placement can fail or call out. Keep the current rows and IDs live until it succeeds. */
+	iSelectionRevision = pData->iSelectionRevision;
+	iRowBase = pData->iAccessibleRowBase;
+	tNext.iItemCount = iCount;
+	tNext.fColumnWidth = pData->fColumnWidth;
+	tNext.fItemHeight = pData->fItemHeight;
+	tNext.fPopupHeight = pData->fPopupHeight;
+	tNext.fPopupMaxHeight = pData->fPopupMaxHeight;
+	__xuiCascaderResolvePopupSize(&tNext);
+	iRet = __xuiCascaderApplyPopupStyleForLayout(pWidget, pData, &tNext);
+	if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) {
+		__xuiCascaderClearItemTexts(&tNext);
+		return iRet;
+	}
+	if ( iRet != XUI_OK || pData->iSelectionRevision != iSelectionRevision ||
+	     pData->iAccessibleRowBase != iRowBase ) {
+		xerror* pError = xrtTakeError();
+		__xuiCascaderClearItemTexts(&tNext);
+		(void)__xuiCascaderApplyPopupStyle(pWidget, pData);
+		xrtSetErrorTake(pError);
+		return iRet;
+	}
+	bHadItems = pData->iItemCount > 0;
+	bHadSelection = (pData->iSelectedDepth > 0) || (pData->iSelectedLeaf >= 0);
+	__xuiCascaderClearItemTexts(pData);
+	__xuiCascaderRetireAccessibleRows(pData);
+	memcpy(pData->arrItems, tNext.arrItems, sizeof(pData->arrItems));
+	memcpy(pData->arrItemTextStorage, tNext.arrItemTextStorage, sizeof(pData->arrItemTextStorage));
+	pData->iItemCount = iCount;
+	pData->iSelectionRevision++;
+	__xuiCascaderResetItemPath(pData);
+	if ( bHadSelection ) __xuiCascaderChange(pData);
 	if ( xuiPopupIsOpen(pData->pPopup) ) {
 		xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 		if ( bHadSelection ) xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
@@ -2511,7 +2528,7 @@ static int __xuiCascaderSetItemsInternal(xui_widget pWidget, xui_cascader_data_t
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	}
-	if ( tOld.iItemCount > 0 ) __xuiCascaderPruneAccessibleRows(pData);
+	if ( bHadItems ) __xuiCascaderPruneAccessibleRows(pData);
 	return XUI_OK;
 }
 
