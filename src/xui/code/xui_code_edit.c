@@ -5176,9 +5176,7 @@ static int __xuiCodeEditMarginHit(xui_widget pWidget, xui_code_edit_data_t* pDat
 {
 	xui_rect_t tViewport;
 	float fLineHeight;
-	float fRowY;
-	int iRow;
-	int iLineCount;
+	double fRow;
 	int iRet;
 
 	if ( pWidget == NULL || pData == NULL || pHit == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -5188,11 +5186,13 @@ static int __xuiCodeEditMarginHit(xui_widget pWidget, xui_code_edit_data_t* pDat
 	iRet = xuiCodeMarginModelHitTest(pData->pMargins, tViewport, fX, fY,
 		fLineHeight, pData->fScrollY, pHit);
 	if ( iRet != XUI_OK ) return iRet;
-	fRowY = fY - tViewport.fY - 4.0f + pData->fScrollY;
-	iRow = (fRowY <= 0.0f) ? 0 : (int)(fRowY / fLineHeight);
-	pHit->iLine = __xuiCodeEditVisibleRowToLine(pData, iRow);
-	iLineCount = xuiCodeDocumentGetLineCount(pData->pDocument);
-	if ( pHit->iLine < 0 || pHit->iLine >= iLineCount ) return XUI_ERROR_UNSUPPORTED;
+	/* A blank gutter still consumes the click, but must not clamp it to a line. */
+	pHit->iLine = -1;
+	fRow = ((double)fY - tViewport.fY - 4.0 + pData->fScrollY) / fLineHeight;
+	if ( fRow >= 0.0 && fRow < __xuiCodeEditVisibleLineCount(pData) ) {
+		int iLine = __xuiCodeEditVisibleRowToLine(pData, (int)fRow);
+		if ( iLine >= 0 && iLine < xuiCodeDocumentGetLineCount(pData->pDocument) ) pHit->iLine = iLine;
+	}
 	return XUI_OK;
 }
 
@@ -5304,6 +5304,10 @@ static int __xuiCodeEditDispatchMarginEvent(xui_widget pWidget, xui_code_edit_da
 	if ( iRet == XUI_ERROR_UNSUPPORTED ) return XUI_OK;
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pMarginHit != NULL ) *pMarginHit = tHit;
+	if ( tHit.iLine < 0 ) {
+		if ( pDispatched != NULL ) *pDispatched = 1;
+		return XUI_OK;
+	}
 	memset(&tInfo, 0, sizeof(tInfo));
 	iRet = xuiCodeMarginModelGetState(pData->pMargins, tHit.iIndex, &tInfo);
 	if ( iRet != XUI_OK ) return iRet;
@@ -5450,7 +5454,7 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 		if ( bMarginEvent ) {
-			if ( tMarginHit.iKind == XUI_CODE_MARGIN_LINE_NUMBER &&
+			if ( tMarginHit.iLine >= 0 && tMarginHit.iKind == XUI_CODE_MARGIN_LINE_NUMBER &&
 			     __xuiCodeEditLineSelectionBounds(pData, tMarginHit.iLine, &iStart, &iEnd) == XUI_OK ) {
 				iRet = xuiInternalPointerOwnerBegin(pContext, pWidget, pEvent,
 					&pData->tPointerOwner);
