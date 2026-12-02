@@ -30,6 +30,9 @@ bool xuiInternalNativeAccessibilityListening(xui_context);
 void xuiInternalNativeAccessibilityAnnounce(xui_widget, const char* title, const char* body, bool most_recent);
 /* Native Invoke reports separately; user input also raises the event here. */
 void xuiInternalNativeAccessibilityPrepareTransientInvoke(xui_widget, uint64_t node_id, bool notify);
+#if XUI_ENABLE_MENU
+void xuiInternalNativeAccessibilityNotifyMenu(xui_widget, bool opened);
+#endif
 static inline bool xuiInternalScrollModelSameAccessibleMetrics(
     const xui_scroll_model_t* a, const xui_scroll_model_t* b)
 {

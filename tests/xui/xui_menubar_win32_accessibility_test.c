@@ -18,16 +18,17 @@ enum { READY = WM_APP + 1, MUTATE, READ_STATE, FOCUS_TITLE };
 enum { UNCHANGED, DISABLE, NON_ASCII_MNEMONIC, APPEND, REPLACE, CLEAR_REPOPULATE, INSTALL_POPUP, RETARGET_POPUP,
 	EVENT_PROBE_READY, EVENT_PROBE_DISABLE, EVENT_PROBE_RESTORE, EVENT_PROBE_NOOP,
 	EXPAND_PROBE_INSTALL, EXPAND_PROBE_ARM, EXPAND_PROBE_OPEN, EXPAND_PROBE_SWITCH, EXPAND_PROBE_MENU_CLOSE,
-	EXPAND_PROBE_FLUSH, EXPAND_PROBE_DRAIN };
+	EXPAND_PROBE_FLUSH, EXPAND_PROBE_DRAIN, POPUP_PROBE_CONTEXT_OPEN, POPUP_PROBE_CONTEXT_DESTROY };
 enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED };
 enum { BAR_X = 17, BAR_Y = 13, BAR_WIDTH = 340, BAR_HEIGHT = 28 };
 enum { ACCESS_KEY_MISMATCH = 16 };
 enum { ENABLE_EVENT_MISMATCH = 32 };
 enum { EXPAND_EVENT_MISMATCH = 64 };
 enum { POPUP_TREE_MISMATCH = 128 };
+enum { POPUP_EVENTS_MISMATCH = 256 };
 
 static xui_context context;
-static xui_widget bar, original_menu, replacement_menu;
+static xui_widget bar, original_menu, replacement_menu, standalone_menu, nested_menu;
 static int calls, value, index;
 static const xui_menubar_item_t initial[] = {
 	{.sText = "&Export", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 10},
@@ -106,6 +107,15 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case EXPAND_PROBE_DRAIN:
 			CHECK(xuiMenuBarClose(bar) == XUI_OK); /* already collapsed */
 			CHECK(xuiWidgetSetAccessibleName(bar, "MenuBar events drained") == XUI_OK);
+			break;
+		case POPUP_PROBE_CONTEXT_OPEN:
+			CHECK(xuiMenuOpenAt(standalone_menu, NULL, 20, 70) == XUI_OK);
+			break;
+		case POPUP_PROBE_CONTEXT_DESTROY:
+			CHECK(xuiMenuClose(standalone_menu) == XUI_OK && xuiMenuClose(standalone_menu) == XUI_OK);
+			xuiWidgetDestroy(standalone_menu);
+			xuiWidgetDestroy(nested_menu);
+			standalone_menu = nested_menu = NULL;
 			break;
 		default: CHECK(0);
 		}
@@ -217,6 +227,66 @@ static HRESULT STDMETHODCALLTYPE on_property(IUIAutomationPropertyChangedEventHa
 static IUIAutomationPropertyChangedEventHandlerVtbl sink_vtbl = {sink_query, sink_addref, sink_release, on_property};
 static property_sink_t enable_events = {.handler = {&sink_vtbl}, .refs = 1};
 static property_sink_t expand_events = {.handler = {&sink_vtbl}, .refs = 1};
+
+typedef struct menu_event_sink_t {
+	IUIAutomationEventHandler handler;
+	LONG refs, original_open, original_close, replacement_open, replacement_close, bad;
+	LONG context_open, context_close, child_open, child_close, cascades_closed, context_order, child_order;
+} menu_event_sink_t;
+
+static ULONG STDMETHODCALLTYPE menu_events_addref(IUIAutomationEventHandler* p)
+{ return (ULONG)InterlockedIncrement(&((menu_event_sink_t*)p)->refs); }
+
+static ULONG STDMETHODCALLTYPE menu_events_release(IUIAutomationEventHandler* p)
+{ return (ULONG)InterlockedDecrement(&((menu_event_sink_t*)p)->refs); }
+
+static HRESULT STDMETHODCALLTYPE menu_events_query(IUIAutomationEventHandler* p, REFIID iid, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationEventHandler)) return E_NOINTERFACE;
+	*out = p;
+	menu_events_addref(p);
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_menu_event(IUIAutomationEventHandler* p, IUIAutomationElement* sender, EVENTID id)
+{
+	menu_event_sink_t* sink = (menu_event_sink_t*)p;
+	BSTR name = NULL;
+	CONTROLTYPEID role = 0;
+	BOOL offscreen = FALSE;
+	const BOOL opening = id == UIA_MenuOpenedEventId;
+	if ((opening || id == UIA_MenuClosedEventId) &&
+	    SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name &&
+	    SUCCEEDED(IUIAutomationElement_get_CachedControlType(sender, &role)) && role == UIA_MenuControlTypeId &&
+	    (opening || (SUCCEEDED(IUIAutomationElement_get_CachedIsOffscreen(sender, &offscreen)) && offscreen))) {
+		if (!wcscmp(name, L"Original popup"))
+			InterlockedIncrement(opening ? &sink->original_open : &sink->original_close);
+		else if (!wcscmp(name, L"Replacement popup"))
+			InterlockedIncrement(opening ? &sink->replacement_open : &sink->replacement_close);
+		else if (!wcscmp(name, L"Context popup")) {
+			if (opening) InterlockedIncrement(&sink->context_open);
+			else {
+				InterlockedExchange(&sink->context_order, InterlockedIncrement(&sink->cascades_closed));
+				InterlockedIncrement(&sink->context_close);
+			}
+		} else if (!wcscmp(name, L"Nested popup")) {
+			if (opening) InterlockedIncrement(&sink->child_open);
+			else {
+				InterlockedExchange(&sink->child_order, InterlockedIncrement(&sink->cascades_closed));
+				InterlockedIncrement(&sink->child_close);
+			}
+		} else InterlockedIncrement(&sink->bad);
+	} else InterlockedIncrement(&sink->bad);
+	SysFreeString(name);
+	return S_OK;
+}
+
+static IUIAutomationEventHandlerVtbl menu_events_vtbl = {
+	menu_events_query, menu_events_addref, menu_events_release, on_menu_event
+};
+static menu_event_sink_t menu_events = {.handler = {&menu_events_vtbl}, .refs = 1};
 
 static LONG event_count(LONG* counter)
 { return InterlockedCompareExchange(counter, 0, 0); }
@@ -417,7 +487,41 @@ static void check_popup_state(IUIAutomationExpandCollapsePattern* pattern, enum 
 	CHECK(state == expected);
 }
 
-static int check_expand_events(HWND window, IUIAutomation* client, IUIAutomationElement* menubar)
+static int check_cascade_events(HWND window, IUIAutomation* client, IUIAutomationElement* host)
+{
+	IUIAutomationExpandCollapsePattern* expand = NULL;
+	CHECK(SendMessageW(window, MUTATE, POPUP_PROBE_CONTEXT_OPEN, 0) == 1);
+	IUIAutomationElement* outer = find(client, host, L"Context popup", TreeScope_Descendants);
+	IUIAutomationElement* branch = find(client, outer, L"Branch", TreeScope_Children);
+	HR(IUIAutomationElement_GetCurrentPattern(branch, UIA_ExpandCollapsePatternId, (IUnknown**)&expand));
+	CHECK(expand != NULL);
+	int delivered = wait_for_event(&menu_events.context_open, 1500);
+	HR(IUIAutomationExpandCollapsePattern_Expand(expand));
+	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_FLUSH, 0) == 1);
+	IUIAutomationElement* inner = find(client, branch, L"Nested popup", TreeScope_Children);
+	if (delivered) delivered = wait_for_event(&menu_events.child_open, 1500);
+	CHECK(SendMessageW(window, MUTATE, POPUP_PROBE_CONTEXT_DESTROY, 0) == 1);
+	if (delivered) delivered = wait_for_event(&menu_events.context_close, 1500) &&
+		wait_for_event(&menu_events.child_close, 1500);
+	CHECK(find_optional(client, host, L"Context popup", TreeScope_Descendants) == NULL);
+	CHECK(find_optional(client, host, L"Nested popup", TreeScope_Descendants) == NULL);
+	CHECK(IUIAutomationElement_SetFocus(outer) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	CHECK(IUIAutomationElement_SetFocus(inner) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	IUIAutomationElement_Release(inner);
+	IUIAutomationExpandCollapsePattern_Release(expand);
+	IUIAutomationElement_Release(branch);
+	IUIAutomationElement_Release(outer);
+	const LONG context_order = event_count(&menu_events.context_order), child_order = event_count(&menu_events.child_order);
+	printf("MenuBar UIA cascade events: context %ld/%ld, nested %ld/%ld, close order nested=%ld context=%ld\n",
+		event_count(&menu_events.context_open), event_count(&menu_events.context_close),
+		event_count(&menu_events.child_open), event_count(&menu_events.child_close), child_order, context_order);
+	return delivered && child_order == 1 && context_order == 2 && event_count(&menu_events.context_open) == 1 &&
+		event_count(&menu_events.context_close) == 1 && event_count(&menu_events.child_open) == 1 &&
+		event_count(&menu_events.child_close) == 1;
+}
+
+static int check_expand_events(HWND window, IUIAutomation* client, IUIAutomationElement* host,
+	IUIAutomationElement* menubar)
 {
 	PROPERTYID props[] = {UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_NamePropertyId};
 	IUIAutomationCacheRequest* cache = NULL;
@@ -430,6 +534,12 @@ static int check_expand_events(HWND window, IUIAutomation* client, IUIAutomation
 	CHECK(options_pattern && tools_pattern);
 	HR(IUIAutomation_CreateCacheRequest(client, &cache));
 	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ControlTypePropertyId));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_IsOffscreenPropertyId));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_MenuOpenedEventId, host, TreeScope_Subtree,
+		cache, &menu_events.handler));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_MenuClosedEventId, host, TreeScope_Subtree,
+		cache, &menu_events.handler));
 	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, menubar, TreeScope_Subtree,
 		cache, &expand_events.handler, props, (int)(sizeof(props) / sizeof(props[0]))));
 	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_ARM, 0) == 1);
@@ -441,25 +551,34 @@ static int check_expand_events(HWND window, IUIAutomation* client, IUIAutomation
 	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_FLUSH, 0) == 1);
 	check_popup_state(options_pattern, ExpandCollapseState_Expanded);
 	int delivered = wait_for_event(&expand_events.options_expanded, 1500);
+	int popup_delivered = wait_for_event(&menu_events.original_open, 1500);
 	HR(IUIAutomationExpandCollapsePattern_Collapse(options_pattern));
 	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_FLUSH, 0) == 1);
 	check_popup_state(options_pattern, ExpandCollapseState_Collapsed);
 	if (delivered) delivered = wait_for_event(&expand_events.options_collapsed, 1500);
+	if (popup_delivered) popup_delivered = wait_for_event(&menu_events.original_close, 1500);
 
 	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_OPEN, 0) == 1);
 	check_popup_state(options_pattern, ExpandCollapseState_Expanded);
 	if (delivered) delivered = wait_for_count(&expand_events.options_expanded, 2, 1500);
+	if (popup_delivered) popup_delivered = wait_for_count(&menu_events.original_open, 2, 1500);
 	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_SWITCH, 0) == 1);
 	check_popup_state(options_pattern, ExpandCollapseState_Collapsed);
 	check_popup_state(tools_pattern, ExpandCollapseState_Expanded);
 	if (delivered) delivered = wait_for_count(&expand_events.options_collapsed, 2, 1500) &&
 		wait_for_event(&expand_events.tools_expanded, 1500);
+	if (popup_delivered) popup_delivered = wait_for_count(&menu_events.original_close, 2, 1500) &&
+		wait_for_event(&menu_events.replacement_open, 1500);
 	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_MENU_CLOSE, 0) == 1);
 	check_popup_state(tools_pattern, ExpandCollapseState_Collapsed);
 	if (delivered) delivered = wait_for_event(&expand_events.tools_collapsed, 1500);
+	if (popup_delivered) popup_delivered = wait_for_event(&menu_events.replacement_close, 1500);
 	CHECK(SendMessageW(window, MUTATE, EXPAND_PROBE_DRAIN, 0) == 1);
 	CHECK(wait_for_event(&expand_events.drained, 3000));
 	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, menubar, &expand_events.handler));
+	int cascade_delivered = check_cascade_events(window, client, host);
+	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_MenuOpenedEventId, host, &menu_events.handler));
+	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_MenuClosedEventId, host, &menu_events.handler));
 	IUIAutomationCacheRequest_Release(cache);
 	IUIAutomationExpandCollapsePattern_Release(tools_pattern);
 	IUIAutomationExpandCollapsePattern_Release(options_pattern);
@@ -474,8 +593,18 @@ static int check_expand_events(HWND window, IUIAutomation* client, IUIAutomation
 	const LONG bad = event_count(&expand_events.bad_payload);
 	printf("MenuBar UIA ExpandCollapse events: Options expanded=%ld collapsed=%ld; Tools expanded=%ld collapsed=%ld; "
 		"unexpected sender=%ld bad payload=%ld\n", options_open, options_close, tools_open, tools_close, unexpected, bad);
-	return delivered && options_open == 2 && options_close == 2 && tools_open == 1 && tools_close == 1 &&
+	const LONG original_open = event_count(&menu_events.original_open);
+	const LONG original_close = event_count(&menu_events.original_close);
+	const LONG replacement_open = event_count(&menu_events.replacement_open);
+	const LONG replacement_close = event_count(&menu_events.replacement_close);
+	const LONG bad_menu = event_count(&menu_events.bad);
+	printf("MenuBar UIA popup events: Original %ld/%ld, Replacement %ld/%ld, bad=%ld\n",
+		original_open, original_close, replacement_open, replacement_close, bad_menu);
+	int result = delivered && options_open == 2 && options_close == 2 && tools_open == 1 && tools_close == 1 &&
 		unexpected == 0 && bad == 0 ? 0 : EXPAND_EVENT_MISMATCH;
+	if (!popup_delivered || original_open != 2 || original_close != 2 || replacement_open != 1 ||
+	    replacement_close != 1 || !cascade_delivered || bad_menu) result |= POPUP_EVENTS_MISMATCH;
+	return result;
 }
 
 static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomationElement* host,
@@ -615,7 +744,7 @@ static int run_client(HWND window)
 	IUIAutomationInvokePattern_Release(old_invoke);
 	IUIAutomationElement_Release(help);
 	IUIAutomationElement_Release(old);
-	result |= (DWORD)check_expand_events(window, client, menubar);
+	result |= (DWORD)check_expand_events(window, client, host, menubar);
 	result |= (DWORD)check_popup_retarget(window, client, host, menubar);
 	/* Exercise widget focus without asking the UIA client to activate a native window. */
 	CHECK(SendMessageW(window, FOCUS_TITLE, 0, 0) == 1);
@@ -691,6 +820,13 @@ int main(int argc, char** argv)
 	CHECK(xuiMenuCreate(context, &replacement_menu, NULL) == XUI_OK && xuiMenuSetItems(replacement_menu, &menu_item, 1) == XUI_OK);
 	CHECK(xuiWidgetSetAccessibleName(original_menu, "Original popup") == XUI_OK);
 	CHECK(xuiWidgetSetAccessibleName(replacement_menu, "Replacement popup") == XUI_OK);
+	CHECK(xuiMenuCreate(context, &standalone_menu, NULL) == XUI_OK);
+	CHECK(xuiMenuCreate(context, &nested_menu, NULL) == XUI_OK && xuiMenuSetItems(nested_menu, &menu_item, 1) == XUI_OK);
+	const xui_menu_item_t branch_item = {.sText = "Branch", .iType = XUI_MENU_ITEM_SUBMENU,
+		.iState = XUI_MENU_ITEM_ENABLED, .pSubmenu = nested_menu};
+	CHECK(xuiMenuSetItems(standalone_menu, &branch_item, 1) == XUI_OK);
+	CHECK(xuiWidgetSetAccessibleName(standalone_menu, "Context popup") == XUI_OK);
+	CHECK(xuiWidgetSetAccessibleName(nested_menu, "Nested popup") == XUI_OK);
 	CHECK(xuiLayout(context) == XUI_OK);
 	CHECK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 420, 240}) == XUI_OK);
 	ShowWindow(window, SW_SHOWNOACTIVATE);

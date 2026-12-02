@@ -4,6 +4,7 @@
 #include "xui_pointer_press_internal.h"
 #ifdef _WIN32
 #include "xui_menu_win32_internal.h"
+#include "xui_native_accessibility_internal.h"
 #endif
 
 #include <ctype.h>
@@ -72,6 +73,7 @@ static xui_menu_data_t* __xuiMenuGetData(xui_widget pWidget);
 static int __xuiMenuApplyPopupSize(xui_widget pWidget, xui_menu_data_t* pData);
 static int __xuiMenuCloseSubmenu(xui_widget pWidget, xui_menu_data_t* pData);
 static int __xuiMenuUpdate(xui_widget pWidget, float fDelta, void* pUser);
+static int __xuiMenuAccessibleGet(xui_widget, int, xui_accessible_node_t*, void*);
 
 static int __xuiMenuCancelPress(xui_widget pWidget, xui_menu_data_t* pData)
 {
@@ -1710,6 +1712,11 @@ static void __xuiMenuPopupChanged(xui_widget pPopup, int bOpen, void* pUser)
 			}
 		}
 		if ( iRet == XUI_OK ) iRet = xuiWidgetInvalidate(pMenu, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+#ifdef _WIN32
+		if ( pMenu->onAccessibleGet == __xuiMenuAccessibleGet )
+			xuiInternalNativeAccessibilityNotifyMenu(pMenu, false);
+		if ( __xuiMenuGetData(pMenu) != pData || xuiInternalContextDestroyPending(pContext) || xuiPopupIsOpen(pPopup) ) return;
+#endif
 #if XUI_ENABLE_MENUBAR
 		if ( iRet == XUI_OK && pParentMenu == NULL ) {
 			iRet = xuiInternalMenuBarMenuClosed(xuiPopupGetOwner(pPopup), pMenu);
@@ -1720,6 +1727,11 @@ static void __xuiMenuPopupChanged(xui_widget pPopup, int bOpen, void* pUser)
 				"menu.close", "The menu could not finish closing its submenu chain.");
 		}
 	}
+#ifdef _WIN32
+	else if ( pMenu->onAccessibleGet == __xuiMenuAccessibleGet ) {
+		xuiInternalNativeAccessibilityNotifyMenu(pMenu, true);
+	}
+#endif
 }
 
 static void __xuiMenuDefaultLayout(xui_layout_t* pLayout)
