@@ -832,3 +832,17 @@ IconPicker 达到 Windows 控件级自动化验收，累计 26/66。结合前几
 Win32 的选择通知定义和单选冲突规则参见 [AddToSelection](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-iselectionitemprovider-addtoselection) 和 [SelectionItem 模式约定](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/implementing-the-ui-automation-selectionitem-control-pattern)。Cascader 关闭弹层后由存活祖先报告结构移除、Toolbar 溢出菜单在所属控件隐藏或销毁时的原生通知仍待专项验证。
 
 合并版重编五个生产翻译单元，6,576 个 DLL 命名导出和序号与基线相同；禁用 IconPicker 的共享桥也以 `-Werror` 编译通过。合并版验证 IconPicker 和 Cascader 跨进程事件、完整 Windows UIA、ColorPicker 和可编辑 ComboBox 主控件值、540 项 ComboBox Win32 激活、518 项 Toolbar、64 项通用无障碍、43 项弹层焦点及 1,280 张弹层像素读回。故障注入和节点读取计数只在诊断 DLL 中使用。
+
+## 第五十四批：弹层结构通知、工具栏重排与图表命中
+
+子智能体并行处理 Toolbar、Chart、TreeView 初查和共享通知复核；主线完成 HWND 通知和合并验证。旧版对照为第 53 批 `ea9d0346` 的 Windows 审计 DLL。TreeView 本批未提交改动。
+
+| 控件 | 缺陷与修复 | Windows 验证 |
+| --- | --- | --- |
+| Popup、Cascader 与共享 Windows UIA | 可见弹层在原生树中直接挂在 HWND 下。加入或移除时改由 HWND 发送 `ChildrenInvalidated`，不由隐藏或内部绘制容器发送；保留 XUI 自身的语义回调。状态快照保留原先成员关系，没有待处理通知的更新不遍历原生桥。 `f1b8d89c` | 同一跨进程客户端从旧版 17 项失败到修复版 0 项。覆盖打开、原生选择关闭、重开、所有者销毁，以及普通弹层显示、隐藏、挂载、脱离和销毁；同批次脱离再销毁容器仍发一次。隐藏挂载、重复隐藏、显示后立即隐藏和可见性回调撤销显示均不发；直接订阅列表也收不到它隐藏后的结构事件。保留正常子节点挂载、行选择和 150% 虚拟 DPI 稳态零布局对照。 |
+| Toolbar | 本次 More 打开的菜单在按钮消失、隐藏范围改变或项目被替换后关闭，防止旧菜单继续接收焦点或执行旧命令。不关闭应用此前已经打开的独立菜单。 `d549ab19` | 同一 Win32 客户端基线 824 项中失败 28 项，最终合并版 821 项全部通过；检查次数因失败路径执行了额外清理分支而不同。控件或祖先隐藏、脱离和销毁在基线已通过。另有 2,296 项 Toolbar 像素及禁用 Popup 的编译验证。 |
+| Chart | 轴外不可见的系列不再被悬停或右键当成数据点；保留图例和绘图区精确边界的命中。 `e0b72fdc` | 同一 `--perf` 测试 74 项，旧版失败 5 项，合并版 0 项。普通图表测试及 Chart/Breadcrumb 键盘 8,842 项通过。另运行 65,536 数据点的 2,048 次预热范围查询，耗时只作观察值。 |
+
+累计验收仍为 26/66。Cascader 的原生 `AddToSelection` / `RemoveFromSelection` 尚未验证；通用弹层本批覆盖成员增删，不覆盖仅调整叠放顺序。Toolbar 未验原生 UIA 客户端或应用延迟打开的菜单；显式替换通用的单槽布局回调且不调用原回调，将绕过该检查。Chart 未验祖先裁剪下的原生像素、边界内的标记命中容差及密集曲线悬停性能。未做实体跨屏或读屏实测。
+
+合并审计 DLL 重编五个生产翻译单元，6,576 个 DLL 命名导出和序号未变。完整 Windows 原生 UIA、64 项通用无障碍、43 项弹层焦点、1,280 张弹层像素、状态事件和 821 项 Toolbar Win32 用例复验通过。参见 [Win32 UIA 结构事件](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiaraisestructurechangedevent)。

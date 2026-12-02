@@ -59,11 +59,11 @@
 | `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `timeline_view` (含 `--audit`), `timeline_values`, `default_font_controls`, `selection_navigation` |
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menu`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
-| `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix`, `default_font_controls` |
-| `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十三批原生单选操作与捕获回滚) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` (菜单路由、溢出回焦和捕获释放重入), `default_font_controls` |
+| `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix`, `run_cascader_win32_events_audit.ps1` (HWND 层的弹层加入、脱离和隐藏), `default_font_controls` |
+| `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` (菜单路由、溢出回焦、重排和捕获释放重入), `default_font_controls` |
 | `STATUSBAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十一批状态测量分区焦点与提示视口) | `statusbar` (含 32 项测量预算与代理重入), `statusbar_win32_accessibility`, `default_font_controls` |
 | `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十三批原生单选操作与捕获回滚) | `combobox` (弹层回焦、选区与超长选项拒绝), `run_combobox_late_failure_test.ps1` (编辑、模式、菜单和受保护旧值), `combobox_win32_activation`, `color_picker_win32_accessibility --owner-values`, `popup_focus`, `style_pickers` |
-| `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十三批原生单选操作与捕获回滚) | `cascader`, `cascader_interaction`, `cascader_win32_activation` (跨焦点按键重复), `cascader_win32_accessibility` (弹层各列、裁剪、滚入、提交和退役), `run_cascader_win32_events_audit.ps1` (跨进程结构、行选择、批次去重和 DPI), `run_cascader_round51_audit.ps1` (构造、替换和资源故障), `style_pickers`, `selection_navigation` |
+| `CASCADER` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `cascader`, `cascader_interaction`, `cascader_win32_activation` (跨焦点按键重复), `cascader_win32_accessibility` (弹层各列、裁剪、滚入、提交和退役), `run_cascader_win32_events_audit.ps1` (跨进程 HWND 结构、行选择、批次去重和 DPI), `run_cascader_round51_audit.ps1` (构造、替换和资源故障), `style_pickers`, `selection_navigation` |
 | `COLOR_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十一批选择器失败回滚与树节点提交) | `color_picker` (捕获重入、丢失释放、键盘目标), `color_picker_win32_accessibility` (跨进程主控件及字段通知、失效身份、布局计数), `run_color_picker_mutation_fault_audit.ps1` (重绘申请失败及重试), `constructor_retirement`, `style_pickers`, `default_font_controls` |
 | `DATE_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十八批独立值通知选择器故障与图标访问) | `date_picker` (含限值、精度、年月焦点、回调重入和热遍历), `date_picker_resources` (构造、草稿、模式、可空和外观回滚), `date_picker_pixel`, `date_picker_win32_accessibility` (弹层命令、时间字段和跨进程通知), `style_pickers`, `default_font_controls` |
 | `ICON_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十三批原生单选操作与捕获回滚) | `icon_picker`, `icon_picker_audit` (裁剪虚拟绘制、重排与捕获), `icon_picker_resources` (构造、分类替换和回调重入), `run_icon_picker_win32_accessibility_audit.ps1` (原生客户端 `--large` 验证 1,024 项), `run_icon_picker_native_cache_audit.ps1` (缓存、焦点计数及 `-SelectionCost`), `run_icon_picker_win32_events_audit.ps1` (跨进程单选动作与事件), `native_virtual_walk`, `build_icon_picker_formatter_test.ps1`, `style_pickers`, `selection_navigation` |
@@ -71,7 +71,7 @@
 | `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十一批对话框字体与原生弹层访问) | `msgbox`, `dialog_large_tree_perf`, `default_font_controls` |
 | `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十二批提示标签轮滚面板命中与日期选择) | `msgtip` (含根尺寸滞后、空视口、独立触点和重开计时), `text_consumer_display`, `run_notification_audit.ps1` |
 | `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十一批状态测量分区焦点与提示视口) | `toast`, `toast_bounds` (含极小视口、多指针及重入计时), `text_consumer_display`, `default_font_controls`, `run_notification_audit.ps1` |
-| `CHART` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `chart`, `chart_audit`, `chart_breadcrumb_keyboard` |
+| `CHART` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `chart`, `chart_audit --perf` (绘图区命中、右键、缩放及预热范围查询), `chart_breadcrumb_keyboard` |
 | `FLOW_GRAPH` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `flow_graph_widget`, `flow_graph_scale` |
 | `WORKFLOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `workflow_widget`, `workflow_interaction` |
 | `INVENTORY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `inventory_grid`, `native_accessibility`, `run_inventory_grid_audit.ps1 -Profile round19`, `selection_navigation` |
