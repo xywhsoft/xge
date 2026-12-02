@@ -99,6 +99,7 @@ typedef struct xui_dock_pane_slot_t {
 	int iFirstVisibleTab;
 	int iVisibleTabCount;
 	int iMaxFirstVisibleTab;
+	int bRevealActiveTab;
 	int bOverflow;
 } xui_dock_pane_slot_t;
 
@@ -1798,22 +1799,18 @@ static int __xuiDockPaneUsesTabs(const xui_dock_pane_slot_t* pPane)
 static int __xuiDockPaneSetActiveIndex(xui_widget pWidget, xui_dock_panel_data_t* pData, xui_dock_pane_slot_t* pPane, int iIndex)
 {
 	int oldWindow;
-	int oldFirst;
 	if ( (pPane == NULL) || (iIndex < 0) || (iIndex >= pPane->iWindowCount) ) return XUI_ERROR_INVALID_ARGUMENT;
-	oldFirst = pPane->iFirstVisibleTab;
-	if ( pPane->iVisibleTabCount > 0 ) {
-		if ( iIndex < pPane->iFirstVisibleTab ) {
-			pPane->iFirstVisibleTab = iIndex;
-		} else if ( iIndex >= pPane->iFirstVisibleTab + pPane->iVisibleTabCount ) {
-			pPane->iFirstVisibleTab = iIndex - pPane->iVisibleTabCount + 1;
-		}
-	}
-	oldWindow = __xuiDockPaneActiveWindow(pPane);
 	if ( pPane->iActiveIndex == iIndex ) {
-		if ( oldFirst != pPane->iFirstVisibleTab ) __xuiDockInvalidate(pWidget, 1);
+		if ( __xuiDockPaneUsesTabs(pPane) && (iIndex < pPane->iFirstVisibleTab ||
+		     iIndex >= pPane->iFirstVisibleTab + pPane->iVisibleTabCount) ) {
+			pPane->bRevealActiveTab = 1;
+			__xuiDockInvalidate(pWidget, 1);
+		}
 		return XUI_OK;
 	}
+	oldWindow = __xuiDockPaneActiveWindow(pPane);
 	pPane->iActiveIndex = iIndex;
+	pPane->bRevealActiveTab = __xuiDockPaneUsesTabs(pPane);
 	__xuiDockModelChanged(pData);
 	pData->iChangeCount++;
 	if ( !__xuiDockPaneNotifyActiveChanged(pWidget, pData, pPane, oldWindow) ) return XUI_OK;
@@ -3492,6 +3489,7 @@ static void __xuiDockLayoutTabs(xui_dock_panel_data_t* pData, xui_dock_pane_slot
 	float gap;
 	float x;
 	float right;
+	int bScrollButtons;
 	int i;
 	int w;
 	if ( pPane == NULL ) return;
@@ -3510,7 +3508,11 @@ static void __xuiDockLayoutTabs(xui_dock_panel_data_t* pData, xui_dock_pane_slot
 			pData->arrWindows[w].tTabCloseRect = __xuiDockRect(0.0f, 0.0f, 0.0f, 0.0f);
 		}
 	}
-	if ( !__xuiDockPaneUsesTabs(pPane) || (strip.fW <= 0.0f) || (strip.fH <= 0.0f) ) return;
+	if ( !__xuiDockPaneUsesTabs(pPane) ) {
+		pPane->bRevealActiveTab = 0;
+		return;
+	}
+	if ( strip.fW <= 0.0f || strip.fH <= 0.0f ) return;
 	pFont = __xuiDockResolveFont(pData->pWidget, pData->pFont);
 	pContext = xuiWidgetGetContext(pData->pWidget);
 	pProxy = xuiInternalContextGetProxy(pContext);
@@ -3528,9 +3530,28 @@ static void __xuiDockLayoutTabs(xui_dock_panel_data_t* pData, xui_dock_pane_slot
 	}
 	button = __xuiDockMin(m->fButtonSize, __xuiDockMax(0.0f, strip.fH - 4.0f));
 	gap = 2.0f;
+	bScrollButtons = pData->bTabScrollButtonsVisible && button > 0.5f;
 	window = xuiInternalTabStripResolve(widths, pPane->iWindowCount,
-		pPane->iFirstVisibleTab, available, 1.0f,
-		pData->bTabScrollButtonsVisible && button > 0.5f, button, gap);
+		pPane->iFirstVisibleTab, available, 1.0f, bScrollButtons, button, gap);
+	if ( pPane->bRevealActiveTab && available > 0.0f ) {
+		int active = pPane->iActiveIndex;
+		int first = window.iFirst;
+		pPane->bRevealActiveTab = 0;
+		if ( active >= 0 && active < pPane->iWindowCount ) {
+			if ( active < window.iFirst ) {
+				first = active;
+			} else if ( active >= window.iFirst + window.iVisibleCount ) {
+				/* Fit the selected tab and as many preceding tabs as possible between the arrows. */
+				float tabAxis = available - (bScrollButtons ? 2.0f * (button + gap) : 0.0f);
+				first = xuiInternalTabStripMaxFirst(widths, active + 1, tabAxis, 1.0f);
+				if ( first <= window.iFirst ) first = window.iFirst + 1;
+			}
+		}
+		if ( first != window.iFirst ) {
+			window = xuiInternalTabStripResolve(widths, pPane->iWindowCount,
+				first, available, 1.0f, bScrollButtons, button, gap);
+		}
+	}
 	pPane->bOverflow = window.bOverflow;
 	pPane->iFirstVisibleTab = window.iFirst;
 	pPane->iVisibleTabCount = window.iVisibleCount;
@@ -4973,6 +4994,7 @@ static int __xuiDockScrollPaneTabs(xui_widget pWidget,
 	if ( iFirst > pPane->iMaxFirstVisibleTab ) iFirst = pPane->iMaxFirstVisibleTab;
 	if ( iFirst == pPane->iFirstVisibleTab ) return XUI_OK;
 	pPane->iFirstVisibleTab = iFirst;
+	pPane->bRevealActiveTab = 0;
 	__xuiDockInvalidate(pWidget, 1);
 	return XUI_OK;
 }
