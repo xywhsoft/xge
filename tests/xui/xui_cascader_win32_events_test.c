@@ -18,7 +18,9 @@
 
 enum { AUDIT_STEP = WM_APP + 1 };
 enum { POS_TREE, POS_SELECTION, FIRST, SECOND, SELECT_REPLACEMENT, CLEAR_RESTORE, CLEAR, REPLACE, FLUSH, CHECK_MODEL,
-	INSTALL_CAPACITY, SELECT_CAPACITY_LAST, DPI_150, CHECK_STEADY_LAYOUT };
+	INSTALL_CAPACITY, SELECT_CAPACITY_LAST, DPI_150, CHECK_STEADY_LAYOUT,
+	DESTROY_OWNER, ATTACH_HIDDEN_OVERLAY, ROUND_TRIP_OVERLAY, SHOW_OVERLAY, HIDE_OVERLAY, DETACH_OVERLAY,
+	ATTACH_VISIBLE_OVERLAY, DESTROY_OVERLAY, CANCEL_OVERLAY_SHOW, CREATE_SHOWN_OVERLAY, DETACH_AND_DESTROY_CONTAINER };
 enum { WIDTH = 520, HEIGHT = 240 };
 static const xui_cascader_item_t items[] = {
 	{"Branch A", 1, -1, 0, NULL}, {"Branch B", 2, -1, 0, NULL},
@@ -27,7 +29,7 @@ static const xui_cascader_item_t items[] = {
 	{"Other leaf", 21, 1, XUI_CASCADER_ITEM_LEAF, NULL}
 };
 static xui_context context;
-static xui_widget root, owner, popup, panel, control;
+static xui_widget root, owner, popup, panel, control, overlay_probe;
 static uint32_t dpi_layout_generation;
 static const char window_class[] = "XUI.Cascader.Events";
 
@@ -40,6 +42,14 @@ static void semantic_event(xui_context ctx, xui_widget widget, const xui_accessi
 		widget == root ? "root" : widget == control ? "control" : "other";
 	printf("  provider %s target=%s node=%llu\n", event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED ?
 		"structure" : "selection", target, (unsigned long long)event->iNodeId);
+}
+
+static int cancel_overlay_show(xui_widget widget, const xui_event_t* event, void* user)
+{
+	(void)event;
+	(void)user;
+	if (xuiWidgetGetEffectiveVisible(widget)) return xuiWidgetSetVisible(widget, 0);
+	return XUI_OK;
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -126,6 +136,55 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	}
 	case CHECK_MODEL:
 		return (xuiCascaderGetSelectedLeaf(owner) + 2) | (xuiCascaderIsOpen(owner) ? 0x10000 : 0);
+	case DESTROY_OWNER:
+		OK(xuiWidgetDestroyChecked(owner));
+		break;
+	case ATTACH_HIDDEN_OVERLAY:
+	case CREATE_SHOWN_OVERLAY:
+		OK(xuiWidgetCreate(context, &overlay_probe));
+		OK(xuiWidgetSetAccessibleName(overlay_probe, "Raw audit overlay"));
+		OK(xuiWidgetSetRect(overlay_probe, (xui_rect_t){10, 20, 24, 24}));
+		OK(xuiWidgetSetVisible(overlay_probe, wp == CREATE_SHOWN_OVERLAY));
+		OK(xuiOverlayAttach(context, NULL, overlay_probe, XUI_LAYER_FLOATING, 0));
+		break;
+	case ROUND_TRIP_OVERLAY: {
+		xui_call_scope_t scope = {0};
+		OK(xuiCallScopeBegin(context, &scope));
+		OK(xuiWidgetSetVisible(overlay_probe, 1));
+		OK(xuiWidgetSetVisible(overlay_probe, 0));
+		OK(xuiCallScopeEnd(&scope));
+		break;
+	}
+	case SHOW_OVERLAY:
+	case HIDE_OVERLAY:
+		OK(xuiWidgetSetVisible(overlay_probe, wp == SHOW_OVERLAY));
+		break;
+	case CANCEL_OVERLAY_SHOW:
+		OK(xuiWidgetSetEventHandler(overlay_probe, XUI_EVENT_VISIBLE_CHANGED, cancel_overlay_show, NULL));
+		OK(xuiWidgetSetVisible(overlay_probe, 1));
+		CHECK(!xuiWidgetGetEffectiveVisible(overlay_probe));
+		OK(xuiWidgetSetEventHandler(overlay_probe, XUI_EVENT_VISIBLE_CHANGED, NULL, NULL));
+		break;
+	case DETACH_OVERLAY:
+		OK(xuiOverlayDetach(overlay_probe));
+		break;
+	case ATTACH_VISIBLE_OVERLAY:
+		OK(xuiOverlayAttach(context, NULL, overlay_probe, XUI_LAYER_FLOATING, 0));
+		break;
+	case DESTROY_OVERLAY:
+		OK(xuiWidgetDestroyChecked(overlay_probe));
+		break;
+	case DETACH_AND_DESTROY_CONTAINER: {
+		xui_widget container = xuiWidgetGetParent(overlay_probe);
+		xui_call_scope_t scope = {0};
+		CHECK(container);
+		OK(xuiCallScopeBegin(context, &scope));
+		OK(xuiOverlayDetach(overlay_probe));
+		OK(xuiWidgetDestroyChecked(container));
+		OK(xuiCallScopeEnd(&scope));
+		OK(xuiWidgetDestroyChecked(overlay_probe));
+		break;
+	}
 	case FLUSH:
 		break;
 	default:
@@ -389,6 +448,10 @@ static int run_client(HWND window)
 	IUIAutomationElement* list_parent;
 	HR(IUIAutomation_get_RawViewWalker(uia, &walker));
 	HR(IUIAutomationTreeWalker_GetParentElement(walker, list, &list_parent));
+	IUIAutomationElement* popup_parent;
+	HR(IUIAutomationTreeWalker_GetParentElement(walker, native_popup, &popup_parent));
+	CHECK(popup_parent && same(identity(popup_parent), host_id));
+	IUIAutomationElement_Release(popup_parent);
 	const runtime_id list_id = identity(list), parent_id = identity(list_parent), popup_id = identity(native_popup);
 	HR(IUIAutomation_AddAutomationEventHandler(uia, item_selected, list, TreeScope_Subtree, cache, &automation_sink));
 	IUIAutomationElement* branch = find(list, L"Branch A", TRUE);
@@ -399,6 +462,7 @@ static int run_client(HWND window)
 	printf(" "); log_id("list", list_id); printf(" "); log_id("branch-A", branch_id); putchar('\n');
 	report("open", tree, list_id);
 	expect("open", tree, list_id, 1);
+	expect("popup enters the HWND tree", tree, host_id, 1);
 	at = end;
 	IUIAutomationInvokePattern* invoke_a = pattern(branch, UIA_InvokePatternId);
 	IUIAutomationInvokePattern* invoke_b = pattern(other, UIA_InvokePatternId);
@@ -480,11 +544,16 @@ static int run_client(HWND window)
 	expect("previous exposed row", item_selected, second_id, 0);
 	selection(selected, first_id);
 	at = end;
+	HR(IUIAutomation_AddStructureChangedEventHandler(uia, list, TreeScope_Element, cache, &structure_sink));
 	HR(IUIAutomationSelectionItemPattern_Select(select_second));
 	step(FLUSH);
 	report("UIA Select closes popup", sel, owner_id);
 	expect("UIA Select", sel, owner_id, 1);
 	expect("UIA Select does not target a closed row", item_selected, second_id, 0);
+	expect("popup leaves the HWND tree", tree, host_id, 1);
+	expect("no structure event from the hidden popup", tree, popup_id, 0);
+	expect("no structure event from the hidden list", tree, list_id, 0);
+	HR(IUIAutomation_RemoveStructureChangedEventHandler(uia, list, &structure_sink));
 	printf("  close: host-structure=%zu popup-structure=%zu list-parent-structure=%zu list-structure=%zu "
 		"list-selection=%zu row-ElementSelected=%zu\n", count_events(tree, host_id), count_events(tree, popup_id),
 		count_events(tree, parent_id), count_events(tree, list_id), count_events(sel, list_id), count_events(item_selected, second_id));
@@ -497,6 +566,7 @@ static int run_client(HWND window)
 	step(FLUSH);
 	report("reopen", tree, list_id);
 	expect("reopen", tree, list_id, 1);
+	expect("hidden popup reenters the HWND tree", tree, host_id, 1);
 	CHECK(same(identity(host), host_id));
 	still_named(host, L"Cascader audit root", root_id);
 	still_named(host, L"Choose a location", owner_id);
@@ -578,6 +648,51 @@ static int run_client(HWND window)
 	CHECK(EqualRect(&dpi_bounds, &steady_bounds));
 	report("150% virtual DPI: stable row ID, bounds and layout", 0, none);
 	expect("DPI does not select the row again", item_selected, last_id, 0);
+	expect("DPI leaves the HWND child set unchanged", tree, host_id, 0);
+	at = end;
+
+	step(DESTROY_OWNER);
+	report("destroy owner with an open popup", tree, host_id);
+	expect("owner destruction removes the native popup", tree, host_id, 1);
+	CHECK(!find(host, L"Cascader audit popup", FALSE));
+	CHECK(!find(host, L"Choose a location", FALSE));
+	at = end;
+
+	const struct { UINT command; const char* label; int visible; size_t event_count; } overlay_cases[] = {
+		{ATTACH_HIDDEN_OVERLAY, "attach hidden overlay", 0, 0},
+		{ROUND_TRIP_OVERLAY, "batched show and hide", 0, 0},
+		{CANCEL_OVERLAY_SHOW, "visibility callback cancels overlay show", 0, 0},
+		{SHOW_OVERLAY, "show already-attached overlay", 1, 1},
+		{HIDE_OVERLAY, "hide native overlay", 0, 1},
+		{HIDE_OVERLAY, "hide native overlay again", 0, 0},
+		{SHOW_OVERLAY, "show native overlay again", 1, 1},
+		{DETACH_OVERLAY, "detach visible overlay", 0, 1},
+		{ATTACH_VISIBLE_OVERLAY, "attach visible overlay", 1, 1},
+		{DESTROY_OVERLAY, "destroy visible overlay", 0, 1},
+		{CREATE_SHOWN_OVERLAY, "create visible overlay", 1, 1},
+		{DETACH_AND_DESTROY_CONTAINER, "detach overlay and destroy its container in one batch", 0, 1},
+	};
+	for (size_t i = 0; i < COUNT(overlay_cases); ++i) {
+		step(overlay_cases[i].command);
+		report(overlay_cases[i].label, overlay_cases[i].event_count ? tree : 0, host_id);
+		expect(overlay_cases[i].label, tree, host_id, overlay_cases[i].event_count);
+		for (size_t j = at; j < end; ++j) {
+			if (journal[j].event == tree && !same(journal[j].sender, host_id)) {
+				printf("  FAIL %s: structure event from a non-host sender\n", overlay_cases[i].label);
+				++failures;
+			}
+		}
+		IUIAutomationElement* found = find(host, L"Raw audit overlay", FALSE);
+		CHECK((found != NULL) == overlay_cases[i].visible);
+		if (found) {
+			IUIAutomationElement* found_parent;
+			HR(IUIAutomationTreeWalker_GetParentElement(walker, found, &found_parent));
+			CHECK(found_parent && same(identity(found_parent), host_id));
+			IUIAutomationElement_Release(found_parent);
+			IUIAutomationElement_Release(found);
+		}
+		at = end;
+	}
 
 	HR(IUIAutomation_RemoveAllEventHandlers(uia));
 	IUIAutomationCacheRequest_Release(cache);

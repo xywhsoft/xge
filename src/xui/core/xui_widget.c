@@ -164,6 +164,7 @@ static int __xuiWidgetAttachedToContext(xui_widget pWidget)
 #define XUI_STATE_CHANGE_VISIBLE 0x00000002u
 #define XUI_STATE_CHANGE_ENABLED 0x00000004u
 #define XUI_STATE_DAMAGE_COVERED 0x00000008u
+#define XUI_STATE_OLD_OVERLAY_EXPOSED 0x00000010u
 
 static int __xuiWidgetRectEqual(xui_rect_t tA, xui_rect_t tB)
 {
@@ -182,6 +183,10 @@ static void __xuiWidgetStateEnsureQueued(xui_widget pWidget, const xui_rect_t* p
 	pWidget->bPendingStateOldVisible = __xuiWidgetEffectiveVisible(pWidget);
 	pWidget->bPendingStateOldEnabled = __xuiWidgetEffectiveEnabled(pWidget);
 	pWidget->pAccessibilityOldParent = pWidget->pParent;
+#if defined(_WIN32)
+	if ( pWidget->bPendingStateOldVisible && pWidget->pParent && pWidget->pParent == pContext->pOverlayRoot )
+		pWidget->iPendingStateChanges |= XUI_STATE_OLD_OVERLAY_EXPOSED;
+#endif
 	pWidget->tPendingDamageWorldRect = pWidget->tPendingStateOldWorldRect;
 	pWidget->bPendingDamageVisible = pWidget->bPendingStateOldVisible &&
 		__xuiWidgetAttachedToContext(pWidget) &&
@@ -340,6 +345,21 @@ void xuiInternalStateRecordEnabled(xui_widget pWidget)
 	}
 }
 
+#if defined(_WIN32)
+static bool __xuiWidgetIsExposedOverlay(xui_widget pWidget)
+{
+	return pWidget->pParent && pWidget->pParent == pWidget->pContext->pOverlayRoot &&
+		__xuiWidgetEffectiveVisible(pWidget);
+}
+
+static bool __xuiWidgetWasExposedOverlay(xui_widget pWidget)
+{
+	if ( pWidget->iPendingStateChanges )
+		return (pWidget->iPendingStateChanges & XUI_STATE_OLD_OVERLAY_EXPOSED) != 0u;
+	return __xuiWidgetIsExposedOverlay(pWidget);
+}
+#endif
+
 static void __xuiWidgetDispatchStateEvent(xui_context pContext, xui_widget pWidget,
 	int iEventType, const char* sOperation)
 {
@@ -391,7 +411,7 @@ void xuiInternalStateChangeFlush(xui_context pContext)
 			xuiInternalAccessibilityQueue(pWidget->pAccessibilityOldParent, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 			xuiInternalAccessibilityQueue(pWidget->pParent, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 		}
-		if ( !__xuiWidgetValid(pWidget) ) continue;
+		if ( !__xuiWidgetValid(pWidget) ) goto overlay_state;
 		if ( bOldVisible != __xuiWidgetEffectiveVisible(pWidget) || bOldEnabled != __xuiWidgetEffectiveEnabled(pWidget) )
 			iAccessibilityEvents |= 1u << (XUI_ACCESSIBLE_EVENT_STATE_CHANGED - 1);
 		if ( (iChanges & XUI_STATE_CHANGE_BOUNDS) != 0u &&
@@ -400,14 +420,14 @@ void xuiInternalStateChangeFlush(xui_context pContext)
 			__xuiWidgetDispatchStateEvent(pContext, pWidget, XUI_EVENT_BOUNDS_CHANGED,
 				"state.bounds_changed");
 		}
-		if ( xuiInternalContextDestroyPending(pContext) || !__xuiWidgetValid(pWidget) ) continue;
+		if ( xuiInternalContextDestroyPending(pContext) || !__xuiWidgetValid(pWidget) ) goto overlay_state;
 		if ( (iChanges & XUI_STATE_CHANGE_VISIBLE) != 0u &&
 		     (bOldVisible != __xuiWidgetEffectiveVisible(pWidget)) ) {
 			iAccessibilityEvents |= 1u << (XUI_ACCESSIBLE_EVENT_STATE_CHANGED - 1);
 			__xuiWidgetDispatchStateEvent(pContext, pWidget, XUI_EVENT_VISIBLE_CHANGED,
 				"state.visible_changed");
 		}
-		if ( xuiInternalContextDestroyPending(pContext) || !__xuiWidgetValid(pWidget) ) continue;
+		if ( xuiInternalContextDestroyPending(pContext) || !__xuiWidgetValid(pWidget) ) goto overlay_state;
 		if ( (iChanges & XUI_STATE_CHANGE_ENABLED) != 0u &&
 		     (bOldEnabled != __xuiWidgetEffectiveEnabled(pWidget)) ) {
 			iAccessibilityEvents |= 1u << (XUI_ACCESSIBLE_EVENT_STATE_CHANGED - 1);
@@ -419,6 +439,21 @@ void xuiInternalStateChangeFlush(xui_context pContext)
 			if ( (iAccessibilityEvents & (1u << (iEventType - 1))) != 0 )
 				xuiInternalAccessibilityQueue(pWidget, iEventType);
 		}
+overlay_state:
+#if defined(_WIN32)
+		if ( !xuiInternalContextDestroyPending(pContext) ) {
+			const uint32_t iOldExposure = iChanges & XUI_STATE_OLD_OVERLAY_EXPOSED;
+			if ( pWidget->iPendingStateChanges && __xuiWidgetValid(pWidget) ) {
+				/* State callbacks can requeue the overlay before it is published. */
+				pWidget->iPendingStateChanges =
+					(pWidget->iPendingStateChanges & ~XUI_STATE_OLD_OVERLAY_EXPOSED) | iOldExposure;
+			} else if ( (iOldExposure != 0u) != __xuiWidgetIsExposedOverlay(pWidget) ) {
+				xuiInternalNativeAccessibilityQueueOverlayChange(pContext);
+			}
+		}
+#else
+		;
+#endif
 	}
 }
 
@@ -4687,6 +4722,12 @@ static void __xuiWidgetMarkDestroyPending(xui_widget pWidget)
 	xui_widget pChild;
 
 	if ( !__xuiWidgetMemoryValid(pWidget) || pWidget->bDestroyPending ) return;
+#if defined(_WIN32)
+	xui_context pContext = pWidget->pContext;
+	/* Owned overlays can retire before their queued state snapshot is drained. */
+	if ( pContext && __xuiWidgetWasExposedOverlay(pWidget) )
+		xuiInternalNativeAccessibilityQueueOverlayChange(pContext);
+#endif
     __xuiWidgetClearPartSlot(pWidget);
 	pWidget->bDestroyPending = 1;
 	for ( pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
@@ -4907,6 +4948,14 @@ int xuiInternalWidgetRequestDestroy(xui_widget pWidget,const void* pAuthority)
 		pContext->pRoot = NULL;
 		(void)xuiInternalContextInvalidateAll(pContext);
 	} else if ( pContext->pOverlayRoot == pWidget ) {
+#if defined(_WIN32)
+		for ( xui_widget pChild = pWidget->pFirstChild; pChild; pChild = pChild->pNextSibling ) {
+			if ( __xuiWidgetWasExposedOverlay(pChild) ) {
+				xuiInternalNativeAccessibilityQueueOverlayChange(pContext);
+				break;
+			}
+		}
+#endif
 		xuiInternalContextDetachWidget(pContext, pWidget);
 		pContext->pOverlayRoot = NULL;
 		(void)xuiInternalContextInvalidateAll(pContext);

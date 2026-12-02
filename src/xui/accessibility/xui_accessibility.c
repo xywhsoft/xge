@@ -715,6 +715,10 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 		}
 #endif
 	}
+#if defined(_WIN32)
+	if ( !xuiInternalContextDestroyPending(pContext) )
+		xuiInternalNativeAccessibilityFlushOverlayChange(pContext);
+#endif
 	pContext->bAccessibilityFlushing = 0;
 }
 

@@ -87,11 +87,13 @@ struct native_bridge {
     xui_rect_t window_rect;
     native_node* nodes;
     native_node* host;
+    bool overlay_structure_pending;
     native_bridge* next;
 };
 static native_bridge* bridges;
 static DWORD owner_thread;
 static _Thread_local bool thread_has_bridge;
+static _Thread_local unsigned pending_overlay_bridges;
 static LONG next_serial;
 static LRESULT (WINAPI *uia_return)(HWND, WPARAM, LPARAM, IRawElementProviderSimple*);
 static HRESULT (WINAPI *uia_host)(HWND, IRawElementProviderSimple**);
@@ -1163,7 +1165,9 @@ XUI_API void xuiInternalNativeAccessibilityDetach(xui_context context)
     while (*link) {
         native_bridge* b = *link; native_node* n;
         if (b->context != context) { link = &b->next; continue; }
-        *link = b->next; subclass_remove(b->window, window_proc, (UINT_PTR)b);
+        *link = b->next;
+        if (b->overlay_structure_pending) --pending_overlay_bridges;
+        subclass_remove(b->window, window_proc, (UINT_PTR)b);
         b->context = NULL; uia_return(b->window, 0, 0, NULL);
         n = b->nodes; b->nodes = b->host = NULL;
         while (n) { native_node* next = n->next; n->widget = NULL; uia_disconnect(&n->simple); native_release(n); n = next; }
@@ -1343,6 +1347,35 @@ bool xuiInternalNativeAccessibilityListening(xui_context context)
         if (b->context == context) return uia_listening && uia_listening();
     return false;
 }
+void xuiInternalNativeAccessibilityQueueOverlayChange(xui_context context)
+{
+    if (!thread_has_bridge) return;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
+        if (!b->overlay_structure_pending) {
+            b->overlay_structure_pending = true;
+            ++pending_overlay_bridges;
+        }
+        return;
+    }
+}
+
+void xuiInternalNativeAccessibilityFlushOverlayChange(xui_context context)
+{
+    if (!pending_overlay_bridges) return;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
+        if (!b->overlay_structure_pending) return;
+        b->overlay_structure_pending = false;
+        --pending_overlay_bridges;
+        if (uia_listening && uia_listening()) {
+            native_node* host = b->host;
+            native_addref(host);
+            (void)uia_structure(&host->simple, StructureChangeType_ChildrenInvalidated, NULL, 0);
+            native_release(host);
+        }
+        return;
+    }
+}
+
 static native_node* event_node(native_bridge* bridge, xui_widget widget,
     const xui_accessibility_event_t* event)
 {
@@ -1354,6 +1387,8 @@ static native_node* event_node(native_bridge* bridge, xui_widget widget,
         if (context->bAccessibilityFlushing && widget != xuiGetFocusWidget(context)) return NULL;
         return focused_node(bridge, context);
     }
+    if (widget == bridge->context->pOverlayRoot ||
+        (event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED && !widget_exposed(widget))) return NULL;
     if (event->iNodeId <= 1) return widget_root(bridge, widget);
     count = xuiWidgetGetAccessibleNodeCount(widget);
     for (i = 0; i < count; i++) {

@@ -27,6 +27,9 @@ void xuiInternalNativeAccessibilityTrackWindowState(xui_widget, unsigned before)
 #define XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED 32
 bool xuiInternalAccessibilityQueueScrollChange(xui_widget);
 bool xuiInternalNativeAccessibilityListening(xui_context);
+/* Exposed top-level overlays are children of the native host, not of a widget. */
+void xuiInternalNativeAccessibilityQueueOverlayChange(xui_context);
+void xuiInternalNativeAccessibilityFlushOverlayChange(xui_context);
 /* Retire an inclusive range of virtual IDs without resetting the widget root. */
 void xuiInternalNativeAccessibilityRetireVirtualNodes(xui_widget, uint64_t first, uint64_t last);
 /* Both values and the live virtual text field ID are already known to the control. */
