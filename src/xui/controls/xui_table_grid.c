@@ -952,7 +952,6 @@ done:
 static void __xuiTableGridSyncActiveEditorRect(xui_widget pWidget, xui_table_grid_data_t* pData)
 {
 	xui_widget pEditor;
-	xui_rect_t tCell;
 	xui_rect_t tRect;
 	int iRow;
 	int iColumn;
@@ -969,7 +968,7 @@ static void __xuiTableGridSyncActiveEditorRect(xui_widget pWidget, xui_table_gri
 	pEditor = __xuiTableGridActiveEditor(pData);
 	if ( pEditor == NULL && (iActiveEditor != XUI_TABLE_GRID_EDITOR_TEXTAREA ||
 	     !xuiPopupIsOpen(pData->pTextPopup)) ) return;
-	iRet = xuiTableViewGetCellRect(pData->pTable, iRow, iColumn, &tCell);
+	iRet = xuiTableViewGetCellRect(pData->pTable, iRow, iColumn, &tRect);
 	if ( !__xuiTableGridWidgetAlive(pWidget, pData) || pData->iEditGeneration != iGeneration ) return;
 	if ( iRet != XUI_OK ) {
 		if ( iRet == XUI_ERROR_INVALID_ARGUMENT ) {
@@ -983,7 +982,6 @@ static void __xuiTableGridSyncActiveEditorRect(xui_widget pWidget, xui_table_gri
 		}
 		return;
 	}
-	tRect = tCell;
 	/* Hiding just the editor would leave a live draft without a keyboard target. */
 	if ( !__xuiTableGridClipEditorRect(pData, &tRect) ) {
 		(void)xuiTableGridEndEdit(pWidget, 0);
@@ -991,7 +989,7 @@ static void __xuiTableGridSyncActiveEditorRect(xui_widget pWidget, xui_table_gri
 		tRect = __xuiTableGridOffsetRect(tRect, xuiWidgetGetRect(pData->pTable));
 		(void)__xuiTableGridPlaceEditor(pWidget, pData, pEditor, tRect);
 	} else if ( xuiPopupIsOpen(pData->pTextPopup) ) {
-		tRect = __xuiTableGridOffsetRect(tCell, xuiWidgetGetWorldRect(pData->pTable));
+		tRect = __xuiTableGridOffsetRect(tRect, xuiWidgetGetWorldRect(pData->pTable));
 		(void)xuiPopupSetAnchorRect(pData->pTextPopup, tRect);
 	}
 }
@@ -1173,9 +1171,8 @@ static int __xuiTableGridFinishKey(xui_widget pWidget, const xui_event_t* pEvent
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
-static int __xuiTableGridOpenTextArea(xui_widget pWidget, xui_table_grid_data_t* pData)
+static int __xuiTableGridOpenTextArea(xui_widget pWidget, xui_table_grid_data_t* pData, xui_rect_t tAnchor)
 {
-	xui_rect_t tAnchor;
 	float fW;
 	float fH;
 	int iRet;
@@ -1183,9 +1180,6 @@ static int __xuiTableGridOpenTextArea(xui_widget pWidget, xui_table_grid_data_t*
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pTextPopup == NULL) ) return 0;
 	fW = 380.0f;
 	fH = 238.0f;
-	if ( !__xuiTableGridCellRectWorld(pWidget, pData, pData->iEditingRow, pData->iEditingColumn, &tAnchor) ) {
-		tAnchor = xuiWidgetGetWorldRect(pWidget);
-	}
 	iRet = xuiTextEditSetText(pData->pTextEdit, pData->sOriginalValue);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetOwner(pData->pTextPopup, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetFocusRestore(pData->pTextPopup, pData->pTable);
@@ -2700,7 +2694,9 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		__xuiTableGridClearEditState(pData);
 		return 0;
 	}
-	tRect = __xuiTableGridOffsetRect(tRect, xuiWidgetGetRect(pData->pTable));
+	/* The popup anchors to world coordinates; inline editors are grid children. */
+	tRect = __xuiTableGridOffsetRect(tRect, iType == XUI_TABLE_CELL_TYPE_TEXTAREA ?
+		xuiWidgetGetWorldRect(pData->pTable) : xuiWidgetGetRect(pData->pTable));
 	pData->iEditingType = iType;
 	pData->iActiveEditor = XUI_TABLE_GRID_EDITOR_NONE;
 	snprintf(pData->sOriginalValue, sizeof(pData->sOriginalValue), "%s", sText != NULL ? sText : "");
@@ -2715,7 +2711,7 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 	}
 	if ( iType == XUI_TABLE_CELL_TYPE_TEXTAREA ) {
 		(void)xuiTableViewRefresh(pData->pTable);
-		return __xuiTableGridOpenTextArea(pWidget, pData);
+		return __xuiTableGridOpenTextArea(pWidget, pData, tRect);
 	}
 	if ( __xuiTableGridIsPickerType(iType) ) {
 		(void)xuiTableViewRefresh(pData->pTable);
