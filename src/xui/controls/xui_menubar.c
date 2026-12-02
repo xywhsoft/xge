@@ -2141,6 +2141,17 @@ XUI_API int xuiMenuBarSetItems(xui_widget pWidget, const xui_menubar_item_t* pIt
 		if ( arrOldIds[i] != arrNewIds[i] )
 			xuiInternalNativeAccessibilityRetireVirtualNodes(pWidget, arrOldIds[i], arrOldIds[i]);
 	}
+	for ( i = 0; i < iOldCount && i < iCount; i++ ) {
+		if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuBarGetData(pWidget) != pData ||
+		     !xuiWidgetGetEffectiveEnabled(pWidget) ) break;
+		if ( arrOldIds[i] == arrNewIds[i] && i < pData->iItemCount &&
+		     pData->arrAccessibleItemIds[i] == arrNewIds[i] ) {
+			const bool bEnabled = __xuiMenuBarItemEnabled(&arrNew[i]);
+			if ( bEnabled == __xuiMenuBarItemEnabled(&pData->arrItems[i]) )
+				xuiInternalNativeAccessibilityNotifyVirtualEnabledState(pWidget, arrNewIds[i],
+					__xuiMenuBarItemEnabled(&arrOld[i]), bEnabled);
+		}
+	}
 	xuiInternalOperationLeave(pContext);
 #endif
 	return XUI_OK;
@@ -2279,6 +2290,7 @@ XUI_API int xuiMenuBarSetItemMenu(xui_widget pWidget, int iIndex, xui_widget pMe
 XUI_API int xuiMenuBarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnabled)
 {
 	xui_menubar_data_t* pData = __xuiMenuBarGetData(pWidget);
+	uint64_t iId;
 	uint32_t iOldState;
 	int iOldHover;
 	int iOldChangeCount;
@@ -2287,6 +2299,7 @@ XUI_API int xuiMenuBarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnable
 	int bDismissed;
 
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) return XUI_ERROR_INVALID_ARGUMENT;
+	iId = pData->arrAccessibleItemIds[iIndex];
 	bEnabled = bEnabled ? 1 : 0;
 	bOldEnabled = __xuiMenuBarItemEnabled(&pData->arrItems[iIndex]);
 	if ( bEnabled == bOldEnabled ) return XUI_OK;
@@ -2295,6 +2308,9 @@ XUI_API int xuiMenuBarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnable
 		iRet = __xuiMenuBarCloseOpen(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_OK;
+		if ( iIndex >= pData->iItemCount || pData->arrAccessibleItemIds[iIndex] != iId ) return XUI_OK;
+		bOldEnabled = __xuiMenuBarItemEnabled(&pData->arrItems[iIndex]);
+		if ( bOldEnabled == bEnabled ) return __xuiMenuBarFinishItemChange(pWidget, pData, bDismissed, XUI_OK);
 	}
 	iOldState = pData->arrItems[iIndex].iState;
 	iOldHover = pData->iHover;
@@ -2316,7 +2332,20 @@ XUI_API int xuiMenuBarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnable
 				xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 		}
 	}
-	return __xuiMenuBarFinishItemChange(pWidget, pData, bDismissed, iRet);
+#if defined(_WIN32)
+	const bool bPublished = iRet == XUI_OK;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+#endif
+	iRet = __xuiMenuBarFinishItemChange(pWidget, pData, bDismissed, iRet);
+#if defined(_WIN32)
+	if ( bPublished && !xuiInternalContextDestroyPending(pContext) && __xuiMenuBarGetData(pWidget) == pData &&
+	     iIndex < pData->iItemCount && pData->arrAccessibleItemIds[iIndex] == iId &&
+	     __xuiMenuBarItemEnabled(&pData->arrItems[iIndex]) == bEnabled && xuiWidgetGetEffectiveEnabled(pWidget) )
+		xuiInternalNativeAccessibilityNotifyVirtualEnabledState(pWidget, iId, bOldEnabled, bEnabled);
+	xuiInternalOperationLeave(pContext);
+#endif
+	return iRet;
 }
 
 XUI_API int xuiMenuBarIsItemEnabled(xui_widget pWidget, int iIndex)

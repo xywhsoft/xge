@@ -13,10 +13,12 @@
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "MenuBar UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 
 enum { READY = WM_APP + 1, MUTATE, READ_STATE, FOCUS_TITLE };
-enum { UNCHANGED, DISABLE, NON_ASCII_MNEMONIC, APPEND, REPLACE, CLEAR_REPOPULATE, INSTALL_POPUP, RETARGET_POPUP };
+enum { UNCHANGED, DISABLE, NON_ASCII_MNEMONIC, APPEND, REPLACE, CLEAR_REPOPULATE, INSTALL_POPUP, RETARGET_POPUP,
+	EVENT_PROBE_READY, EVENT_PROBE_DISABLE, EVENT_PROBE_RESTORE, EVENT_PROBE_NOOP };
 enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED };
 enum { BAR_X = 17, BAR_Y = 13, BAR_WIDTH = 340, BAR_HEIGHT = 28 };
 enum { ACCESS_KEY_MISMATCH = 16 };
+enum { ENABLE_EVENT_MISMATCH = 32 };
 
 static xui_context context;
 static xui_widget bar, original_menu, replacement_menu;
@@ -71,9 +73,17 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			break;
 		}
 		case RETARGET_POPUP: CHECK(xuiMenuBarSetItemMenu(bar, 0, replacement_menu) == XUI_OK); break;
+		case EVENT_PROBE_READY: CHECK(xuiWidgetSetAccessibleName(bar, "MenuBar events armed") == XUI_OK); break;
+		case EVENT_PROBE_DISABLE: CHECK(xuiMenuBarSetItemEnabled(bar, 0, 0) == XUI_OK); break;
+		case EVENT_PROBE_RESTORE: CHECK(xuiMenuBarSetItems(bar, initial, 2) == XUI_OK); break;
+		case EVENT_PROBE_NOOP:
+			CHECK(xuiMenuBarSetItemEnabled(bar, 0, 1) == XUI_OK && xuiMenuBarSetItems(bar, initial, 2) == XUI_OK);
+			CHECK(xuiWidgetSetAccessibleName(bar, "MenuBar events drained") == XUI_OK);
+			break;
 		default: CHECK(0);
 		}
 		CHECK(xuiLayout(context) == XUI_OK);
+		if (wp >= EVENT_PROBE_READY) CHECK(xuiUpdate(context, 0.0f) == XUI_OK);
 		return 1;
 	}
 	if (message == READ_STATE) {
@@ -117,6 +127,90 @@ static int control_type(IUIAutomationElement* element)
 	CONTROLTYPEID type;
 	HR(IUIAutomationElement_get_CurrentControlType(element, &type));
 	return type;
+}
+
+typedef struct property_sink_t {
+	IUIAutomationPropertyChangedEventHandler handler;
+	LONG refs, armed, drained, disabled, enabled, sibling, bad_payload;
+} property_sink_t;
+
+static ULONG STDMETHODCALLTYPE sink_addref(IUIAutomationPropertyChangedEventHandler* p)
+{ return (ULONG)InterlockedIncrement(&((property_sink_t*)p)->refs); }
+
+static ULONG STDMETHODCALLTYPE sink_release(IUIAutomationPropertyChangedEventHandler* p)
+{ return (ULONG)InterlockedDecrement(&((property_sink_t*)p)->refs); }
+
+static HRESULT STDMETHODCALLTYPE sink_query(IUIAutomationPropertyChangedEventHandler* p, REFIID iid, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationPropertyChangedEventHandler)) return E_NOINTERFACE;
+	*out = p;
+	sink_addref(p);
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_property(IUIAutomationPropertyChangedEventHandler* p,
+	IUIAutomationElement* sender, PROPERTYID property, VARIANT value)
+{
+	property_sink_t* sink = (property_sink_t*)p;
+	BSTR name = NULL;
+	if (property == UIA_NamePropertyId && value.vt == VT_BSTR && value.bstrVal) {
+		if (!wcscmp(value.bstrVal, L"MenuBar events armed")) InterlockedIncrement(&sink->armed);
+		if (!wcscmp(value.bstrVal, L"MenuBar events drained")) InterlockedIncrement(&sink->drained);
+	} else if (property == UIA_IsEnabledPropertyId &&
+		SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name) {
+		if (!wcscmp(name, L"Export")) {
+			if (value.vt != VT_BOOL) InterlockedIncrement(&sink->bad_payload);
+			else InterlockedIncrement(value.boolVal == VARIANT_TRUE ? &sink->enabled : &sink->disabled);
+		} else if (!wcscmp(name, L"Help & Support")) InterlockedIncrement(&sink->sibling);
+	}
+	SysFreeString(name);
+	return S_OK;
+}
+
+static IUIAutomationPropertyChangedEventHandlerVtbl sink_vtbl = {sink_query, sink_addref, sink_release, on_property};
+static property_sink_t enable_events = {{&sink_vtbl}, 1, 0, 0, 0, 0, 0, 0};
+
+static LONG event_count(LONG* counter)
+{ return InterlockedCompareExchange(counter, 0, 0); }
+
+static int wait_for_event(LONG* counter, DWORD timeout_ms)
+{
+	DWORD started = GetTickCount();
+	while (event_count(counter) == 0 && GetTickCount() - started < timeout_ms) Sleep(10);
+	return event_count(counter) != 0;
+}
+
+static int check_enabled_events(HWND window, IUIAutomation* client, IUIAutomationElement* bar_element,
+	IUIAutomationElement* title)
+{
+	PROPERTYID props[] = {UIA_IsEnabledPropertyId, UIA_NamePropertyId};
+	IUIAutomationCacheRequest* cache = NULL;
+	BOOL enabled;
+	HR(IUIAutomation_CreateCacheRequest(client, &cache));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, bar_element, TreeScope_Subtree,
+		cache, &enable_events.handler, props, (int)(sizeof(props) / sizeof(props[0]))));
+	CHECK(SendMessageW(window, MUTATE, EVENT_PROBE_READY, 0) == 1);
+	CHECK(wait_for_event(&enable_events.armed, 3000));
+	CHECK(SendMessageW(window, MUTATE, EVENT_PROBE_DISABLE, 0) == 1);
+	HR(IUIAutomationElement_get_CurrentIsEnabled(title, &enabled));
+	CHECK(!enabled);
+	(void)wait_for_event(&enable_events.disabled, 1500);
+	CHECK(SendMessageW(window, MUTATE, EVENT_PROBE_RESTORE, 0) == 1);
+	HR(IUIAutomationElement_get_CurrentIsEnabled(title, &enabled));
+	CHECK(enabled);
+	(void)wait_for_event(&enable_events.enabled, 1500);
+	CHECK(SendMessageW(window, MUTATE, EVENT_PROBE_NOOP, 0) == 1);
+	CHECK(wait_for_event(&enable_events.drained, 3000));
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, bar_element, &enable_events.handler));
+	IUIAutomationCacheRequest_Release(cache);
+	const LONG disabled = event_count(&enable_events.disabled), restored = event_count(&enable_events.enabled);
+	const LONG sibling = event_count(&enable_events.sibling), bad_payload = event_count(&enable_events.bad_payload);
+	printf("MenuBar UIA title events: disabled=%ld enabled=%ld sibling=%ld bad_payload=%ld\n",
+		disabled, restored, sibling, bad_payload);
+	return disabled == 1 && restored == 1 && sibling == 0 && bad_payload == 0 ? 0 : ENABLE_EVENT_MISMATCH;
 }
 
 static int check_access_key(IUIAutomationElement* element, const char* label, const wchar_t* expected)
@@ -322,6 +416,7 @@ static DWORD WINAPI client_thread(void* user)
 	result |= (DWORD)check_access_key(help, "escaped ampersand", L"");
 	old_invoke = invoke_pattern(old);
 	help_invoke = invoke_pattern(help);
+	result |= (DWORD)check_enabled_events(window, client, menubar, old);
 
 	CHECK(SendMessageW(window, MUTATE, UNCHANGED, 0) == 1);
 	HR(IUIAutomationInvokePattern_Invoke(old_invoke));
