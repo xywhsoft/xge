@@ -1587,6 +1587,10 @@ static int __xuiMenuEvent(xui_widget pWidget, const xui_event_t* pEvent, void* p
 		pData->iPressed = -1;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_KEY_DOWN:
+		/* Holding the key that opened this menu is not a second activation. */
+		if ( (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) != 0u &&
+		     (pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) == 0u &&
+		     (pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_SPACE) ) return XUI_EVENT_DISPATCH_STOP;
 		iRet = xuiInternalMenuCommitShortcut(pWidget, pEvent->iKey, pEvent->iModifiers);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( (pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) != 0u ) return XUI_OK;

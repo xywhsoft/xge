@@ -56,6 +56,17 @@ static void key(fixture_t* f, UINT vk, UINT scan)
 	key_with_alt(f, vk, scan, 0);
 }
 
+static void key_edge(fixture_t* f, UINT vk, UINT scan, int edge)
+{
+	const UINT message = vk == VK_F10 ? (edge < 0 ? WM_SYSKEYUP : WM_SYSKEYDOWN) :
+		(edge < 0 ? WM_KEYUP : WM_KEYDOWN);
+	const LPARAM bits = (scan << 16) | 1u | (edge < 0 ? 0xc0000000u : edge > 0 ? 0x40000000u : 0u);
+	SendMessageW(f->window, message, vk, bits);
+	/* WM_CHAR normally follows a translated Space or Enter key-down. */
+	if (edge >= 0 && (vk == VK_SPACE || vk == VK_RETURN)) SendMessageW(f->window, WM_CHAR, vk, bits);
+	CHECK(pump(f) == XUI_OK);
+}
+
 static void mouse(fixture_t* f, UINT message, int x, int y)
 {
 	SendMessageW(f->window, message, message == WM_LBUTTONDOWN ? MK_LBUTTON : 0,
@@ -609,6 +620,52 @@ static void test_f10_without_enabled_title(fixture_t* f)
 	if (eligible) xuiWidgetDestroy(eligible);
 }
 
+static void test_held_activation(fixture_t* f)
+{
+	CHECK(xuiHotKeyUnregister(f->context, f->before, XUI_KEY_F10, 0) == XUI_OK);
+	CHECK(xuiMenuBarClose(f->bar) == XUI_OK && xuiSetFocusWidget(f->context, f->before) == XUI_OK && pump(f) == XUI_OK);
+	const int fallback = f->f10;
+	key_edge(f, VK_F10, 0x44, 0);
+	CHECK(xuiGetFocusWidget(f->context) == f->bar && xuiMenuBarGetHoverIndex(f->bar) == COMMAND);
+	key_edge(f, VK_F10, 0x44, 1);
+	CHECK(xuiGetFocusWidget(f->context) == f->bar && xuiMenuBarGetHoverIndex(f->bar) == COMMAND);
+	key_edge(f, VK_F10, 0x44, 1);
+	CHECK(xuiGetFocusWidget(f->context) == f->bar && xuiMenuBarGetHoverIndex(f->bar) == COMMAND);
+	key_edge(f, VK_F10, 0x44, -1);
+	key(f, VK_F10, 0x44);
+	CHECK(xuiGetFocusWidget(f->context) == f->before && xuiMenuBarGetHoverIndex(f->bar) == -1 && f->f10 == fallback);
+
+	const struct { UINT vk, scan; } activation[] = {{VK_RETURN, 0x1c}, {VK_SPACE, 0x39}};
+	for (int i = 0; i < 2; ++i) {
+		const UINT vk = activation[i].vk, scan = activation[i].scan;
+		const int select_before = f->selects;
+		key(f, VK_F10, 0x44);
+		CHECK(xuiGetFocusWidget(f->context) == f->bar && xuiMenuBarSetHoverIndex(f->bar, LAST) == XUI_OK);
+		key_edge(f, vk, scan, 0);
+		/* Exercise both the bar's dispatch path and the focused popup's own handler. */
+		if (vk == VK_SPACE) CHECK(xuiSetFocusWidget(f->context, f->last_menu) == XUI_OK && pump(f) == XUI_OK);
+		xui_widget dropdown_focus = xuiGetFocusWidget(f->context);
+		CHECK((dropdown_focus == f->bar || dropdown_focus == f->last_menu) && xuiMenuIsOpen(f->last_menu) &&
+			xuiMenuGetHoverIndex(f->last_menu) == 1 && f->selects == select_before);
+		key_edge(f, vk, scan, 1);
+		key_edge(f, vk, scan, -1);
+		CHECK(xuiGetFocusWidget(f->context) == dropdown_focus && xuiMenuIsOpen(f->last_menu) && f->selects == select_before);
+		/* Recover the baseline's prematurely committed menu to finish the same scenarios. */
+		if (!xuiMenuIsOpen(f->last_menu)) (void)xuiMenuBarOpenItem(f->bar, LAST);
+		CHECK(xuiMenuIsOpen(f->last_menu) && pump(f) == XUI_OK);
+		key_edge(f, VK_DOWN, 0x150, 0);
+		CHECK(xuiMenuGetHoverIndex(f->last_menu) == 2);
+		key_edge(f, VK_DOWN, 0x150, 1);
+		CHECK(xuiMenuGetHoverIndex(f->last_menu) == 3);
+		key_edge(f, VK_DOWN, 0x150, -1);
+		const int fresh_select = f->selects;
+		key_edge(f, vk, scan, 0);
+		key_edge(f, vk, scan, -1);
+		CHECK(!xuiMenuIsOpen(f->last_menu) && f->selects == fresh_select + 1);
+		CHECK(xuiMenuBarClose(f->bar) == XUI_OK && xuiSetFocusWidget(f->context, f->before) == XUI_OK && pump(f) == XUI_OK);
+	}
+}
+
 static int frame(void* user)
 {
 	fixture_t f = {0};
@@ -627,6 +684,13 @@ static int frame(void* user)
 	}
 	else fprintf(stderr, "MenuBar Win32 fixture setup failed\n");
 	if (f.context) xuiDestroy(f.context);
+	if (ran) {
+		fixture_t held = {0};
+		const int ready = setup(&held);
+		CHECK(ready);
+		if (ready) test_held_activation(&held);
+		if (held.context) xuiDestroy(held.context);
+	}
 	xgeQuit();
 	return XGE_OK;
 }

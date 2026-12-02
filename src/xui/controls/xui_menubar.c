@@ -1087,13 +1087,14 @@ static int __xuiMenuBarTrackItem(xui_widget pWidget, xui_menubar_data_t* pData,
 	return __xuiMenuBarSetHover(pWidget, pData, iIndex);
 }
 
-static int __xuiMenuBarToggleMode(xui_widget pWidget, xui_menubar_data_t* pData)
+static int __xuiMenuBarToggleMode(xui_widget pWidget, xui_menubar_data_t* pData, bool bRepeat)
 {
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	int iRet;
 
 	if ( !xuiInternalInputFocusAllowed(pContext, pWidget) ) return XUI_OK;
 	if ( pContext->pMenuBarModeOwner == pWidget ) {
+		if ( bRepeat ) return XUI_EVENT_DISPATCH_STOP;
 		if ( pData->iOpen >= 0 || pData->tPointerOwner.bActive ) {
 			iRet = __xuiMenuBarCloseOpen(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
@@ -1102,6 +1103,7 @@ static int __xuiMenuBarToggleMode(xui_widget pWidget, xui_menubar_data_t* pData)
 		iRet = __xuiMenuBarModeExit(pWidget, pData);
 	} else {
 		if ( __xuiMenuBarNextEnabled(pData, -1, 1) < 0 ) return XUI_OK;
+		if ( bRepeat ) return XUI_EVENT_DISPATCH_STOP;
 		iRet = __xuiMenuBarModeEnter(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
@@ -1131,7 +1133,7 @@ int xuiInternalMenuBarWin32BareAlt(xui_context pContext)
 		}
 	}
 	if ( pBar == NULL ) return XUI_OK;
-	int iRet = __xuiMenuBarToggleMode(pBar->pWidget, pBar);
+	int iRet = __xuiMenuBarToggleMode(pBar->pWidget, pBar, false);
 	return (iRet == XUI_EVENT_DISPATCH_STOP) ? XUI_OK : iRet;
 }
 #endif
@@ -1150,7 +1152,7 @@ static int __xuiMenuBarHotkeyEvent(xui_widget pWidget, const xui_event_t* pEvent
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( !__xuiMenuBarCanUseHotkey(pWidget) ) return XUI_OK;
 	if ( pEvent->iKey == XUI_KEY_F10 && pEvent->iModifiers == 0u ) {
-		return __xuiMenuBarToggleMode(pWidget, pData);
+		return __xuiMenuBarToggleMode(pWidget, pData, (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) != 0u);
 	}
 	if ( xuiGetFocusWidget(pContext) == pWidget ) {
 		return XUI_OK;
@@ -1513,6 +1515,11 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		}
 		return XUI_OK;
 	case XUI_EVENT_KEY_DOWN:
+		/* The heading and its dropdown can both receive a held activation. */
+		if ( (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) != 0u &&
+		     (pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) == 0u &&
+		     (pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_SPACE) &&
+		     (pData->iOpen >= 0 || xuiGetFocusWidget(pContext) == pWidget) ) return XUI_EVENT_DISPATCH_STOP;
 		/* A shortcut bubbling from a submenu has already visited the root menu. */
 		if ( pData->iOpen >= 0 && pEvent->iPhase == XUI_EVENT_PHASE_TARGET ) {
 			pMenu = pData->arrItems[pData->iOpen].pMenu;
@@ -1534,7 +1541,7 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		if ( (pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) != 0u ) return XUI_OK;
 		if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget && pData->iOpen < 0 ) return XUI_OK;
 		if ( pEvent->iKey == XUI_KEY_F10 && pEvent->iModifiers == 0u ) {
-			return __xuiMenuBarToggleMode(pWidget, pData);
+			return __xuiMenuBarToggleMode(pWidget, pData, (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) != 0u);
 		}
 		if ( pEvent->iKey == XUI_KEY_LEFT || pEvent->iKey == XUI_KEY_RIGHT ) {
 			if ( pEvent->iKey == XUI_KEY_RIGHT && pData->iOpen >= 0 ) {
