@@ -2831,7 +2831,8 @@ static int __xuiFlowGraphWidgetFinishMarquee(xui_widget pWidget, xui_flow_graph_
 	}
 	tMarquee = __xuiFlowGraphWidgetRectFromPoints(pData->fDragStartX, pData->fDragStartY, pData->fDragCurrentX, pData->fDragCurrentY);
 	if ( (tMarquee.fW < 2.0f) || (tMarquee.fH < 2.0f) ) {
-		return XUI_OK;
+		return (pData->iMarqueeModifiers & (XUI_MOD_CTRL | XUI_MOD_SHIFT)) != 0u
+			? XUI_OK : xuiFlowGraphClearSelection(pData->pGraph);
 	}
 	bToggle = ((pData->iMarqueeModifiers & XUI_MOD_SHIFT) != 0u) ? 1 : 0;
 	tContent = xuiWidgetGetContentRect(pWidget);
@@ -3362,7 +3363,8 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 		     xuiFlowGraphIsNodeSelected(pData->pGraph, tNode.sId) ) {
 			bPreserveSelection = 1;
 		}
-		if ( !bPreserveSelection ) {
+		/* A background press starts a preview. Only a completed gesture changes selection. */
+		if ( !bPreserveSelection && tHit.iType != XUI_FLOW_HIT_BACKGROUND ) {
 			iRet = __xuiFlowGraphWidgetSelectAt(pWidget, pEvent->fX, pEvent->fY, pEvent->iModifiers, &tHit);
 			if ( iRet != XUI_OK ) {
 				return 0;
