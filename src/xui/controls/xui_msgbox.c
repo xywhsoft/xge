@@ -1262,6 +1262,27 @@ static int __xuiMsgBoxDrawIcon(xui_msgbox pBox, xui_draw_context pDraw, xui_prox
 		__xuiMsgBoxColor(pBox, "msgbox.icon.color", pBox->tColors.iIconColor), 0);
 }
 
+static int __xuiMsgBoxContentAccessibleCount(xui_widget pWidget, void* pUser)
+{
+	(void)pWidget;
+	return __xuiMsgBoxValid(pUser) ? 1 : 0;
+}
+
+static int __xuiMsgBoxContentAccessibleNode(xui_widget pWidget, int iIndex, xui_accessible_node_t* pNode, void* pUser)
+{
+	xui_msgbox pBox = pUser;
+	if ( iIndex != 0 || !__xuiMsgBoxValid(pBox) ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_rect_t tContent = xuiWidgetGetWorldRect(pWidget);
+	const char* sName = xuiWidgetGetAccessibleName(pWidget);
+	pNode->iId = 1;
+	pNode->iRole = XUI_ACCESSIBLE_ROLE_TEXT;
+	pNode->sName = sName != NULL ? sName : pBox->sMessage;
+	pNode->tBounds = pBox->tMessageRect;
+	pNode->tBounds.fX += tContent.fX;
+	pNode->tBounds.fY += tContent.fY;
+	return XUI_OK;
+}
+
 static int __xuiMsgBoxContentRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_msgbox pBox;
@@ -1640,6 +1661,8 @@ XUI_API int xuiMsgBoxCreate(xui_context pContext, xui_msgbox* ppBox, const xui_m
 	}
 	iRet = xuiWidgetSetHitTestVisible(pBox->pContent, 0);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCacheRenderCallback(pBox->pContent, __xuiMsgBoxContentRender, pBox);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAccessibilityProvider(pBox->pContent,
+		__xuiMsgBoxContentAccessibleCount, __xuiMsgBoxContentAccessibleNode, NULL, pBox);
 	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInsertPart(pBox->pWindow,pClient,pBox->pContent,NULL);
 	if ( iRet != XUI_OK ) {
 		xuiMsgBoxDestroy(pBox);
@@ -1889,6 +1912,8 @@ XUI_API int xuiMsgBoxSetText(xui_msgbox pBox, const char* sTitle, const char* sM
 		xrtFree(sNewMessage);
 		XUI_MSGBOX_STATUS_RETURN((iRet));
 	}
+	if ( !__xuiMsgBoxTextSame(sOldMessage, sNewMessage) )
+		xuiInternalAccessibilityQueue(pBox->pContent, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	if ( sOldTitle != NULL ) xrtFree(sOldTitle);
 	if ( sOldMessage != NULL ) xrtFree(sOldMessage);
 	if ( pBox->iChangeCount < INT_MAX ) pBox->iChangeCount++;
@@ -1958,6 +1983,7 @@ XUI_API int xuiMsgBoxSetMessage(xui_msgbox pBox, const char* sMessage)
 	}
 	if ( sOldMessage != NULL ) xrtFree(sOldMessage);
 	if ( pBox->iChangeCount < INT_MAX ) pBox->iChangeCount++;
+	xuiInternalAccessibilityQueue(pBox->pContent, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	XUI_MSGBOX_STATUS_RETURN((XUI_OK));
 }
 
