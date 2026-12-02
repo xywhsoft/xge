@@ -97,6 +97,13 @@ static int frame(void* user)
 		OK(xuiCodeEditFindAll(editor, &options, &count)) && count == 1);
 	REQUIRE(check_find_key(context, window, editor, "unprojected overlap", 1, 0, 1, 3));
 
+	options.sPattern = "(e\xCC\x81|\xCC\x81x)";
+	options.iFlags |= XUI_FIND_REGEX;
+	REQUIRE(OK(xuiCodeEditSetText(editor, "e\xCC\x81x")) &&
+		OK(xuiCodeEditFindAll(editor, &options, &count)) && count == 1);
+	/* The later regex hit starts at byte 1; the editor snaps the drawn selection to byte 0. */
+	REQUIRE(check_find_key(context, window, editor, "unprojected combining-mark overlap", 4, 1, 0, 4));
+
 cleanup:
 	if (context && !OK(xuiDestroyChecked(context))) {
 		fprintf(stderr, "SETUP: CodeEdit context cleanup failed\n");
@@ -122,7 +129,7 @@ static DWORD WINAPI run_on_desktop(LPVOID desktop)
 	}
 	printf("CodeEdit Win32 find wrap: cases=%d failures=%d setup_failures=%d status=%d\n",
 		cases, failures, setup_failures, status);
-	return status != XGE_OK || setup_failures || cases != 11 ? 2 : failures != 0;
+	return status != XGE_OK || setup_failures || cases != 12 ? 2 : failures != 0;
 }
 
 int main(void)

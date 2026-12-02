@@ -410,6 +410,18 @@ static int __xuiFindPlainInRange(const char* sText, int iTextLength, const xui_f
 }
 
 #ifndef XRT_NO_REGEX
+/* Regex starts are scalar positions, even inside an editor grapheme. */
+static int __xuiFindRegexNextStart(const char* sText, int iEnd, int iOffset)
+{
+	uint32 iScalar;
+	size_t iRead;
+
+	if ( iOffset >= iEnd ) return iEnd;
+	if ( xrtUtf8Decode(xuiXrtText(sText + iOffset, (size_t)(iEnd - iOffset)), &iScalar, &iRead) != XUTF_OK )
+		return iOffset + 1;
+	return iOffset + (int)iRead;
+}
+
 static int __xuiFindRegexCreate(xui_find_engine_t* pEngine, char* sError, int iErrorCapacity)
 {
 	uint32 iRegexFlags;
@@ -476,7 +488,7 @@ static int __xuiFindRegexForward(xui_find_engine_t* pEngine, const char* sText, 
 		if ( iRet == XREGEX_ERROR ) return xuiXrtRegexFailureStatus();
 		if ( iRet != XREGEX_MATCH || (int)tSpan.Begin > iMatchEnd ) break;
 		if ( (int)tSpan.End <= iMatchEnd && __xuiFindRegexFillResult(pEngine, sText, iTextLength, tSpan, pResult) == XUI_OK ) return XUI_OK;
-		iNext = __xuiFindNextBoundary(sText, iTextLength, (int)tSpan.Begin);
+		iNext = __xuiFindRegexNextStart(sText, iRangeEnd, (int)tSpan.Begin);
 		if ( iNext <= (int)tSpan.Begin ) break;
 		iPos = iNext;
 	}
@@ -498,7 +510,7 @@ static int __xuiFindRegexBackward(xui_find_engine_t* pEngine, const char* sText,
 		iMatchEnd, iRangeEnd, &tCurrent)) == XUI_OK ) {
 		tLast = tCurrent;
 		iFound = 1;
-		iPos = __xuiFindNextBoundary(sText, iTextLength, tCurrent.iStart);
+		iPos = __xuiFindRegexNextStart(sText, iRangeEnd, tCurrent.iStart);
 		if ( iPos <= tCurrent.iStart ) break;
 	}
 	if ( iRet != XUI_ERROR_UNSUPPORTED && iRet != XUI_OK ) return iRet;

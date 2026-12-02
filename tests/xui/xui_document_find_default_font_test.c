@@ -48,9 +48,9 @@ int main(void)
     xui_font small = NULL, large = NULL;
     xui_widget edit = NULL, window, input, replacement, action, option, table, scroll, body;
     xui_scroll_model_t snapshot = {0};
+    xui_accessible_node_t node = {.iSize=sizeof(node)};
     float small_row = 0, small_header = 0, row = 0, header = 0;
     int small_input, large_input;
-    xui_event_t click = {.iSize=sizeof(click), .iType=XUI_EVENT_POINTER_CLICK, .iButton=XUI_POINTER_BUTTON_LEFT};
 
     phase = "open";
     xuiTestProxyInit(&proxy);
@@ -76,11 +76,18 @@ int main(void)
     option = part(body, xuiCheckBoxGetType(c), 3);
     table = part(body, xuiTableViewGetType(c), 0);
     REQUIRE(input && replacement && action && option && table);
-    REQUIRE(xuiInputSetText(input, "alpha") == XUI_OK && xuiInputSetText(replacement, "draft") == XUI_OK);
-    click.pTarget = action;
-    REQUIRE(xuiDispatchEvent(c, &click) >= XUI_OK && frame(c));
+    REQUIRE(xuiWidgetGetAccessibleNode(input, 0, &node) == XUI_OK && node.iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX &&
+        node.sName && !strcmp(node.sName, xuiTranslate(c, XUI_TR_FIND_PLACEHOLDER)) &&
+        (node.iState & XUI_ACCESSIBLE_STATE_FOCUSED));
+    REQUIRE(xuiWidgetSetAccessibleTextValue(input, node.iId, "alpha") == XUI_OK &&
+        xuiInputSetText(replacement, "draft") == XUI_OK);
+    REQUIRE(xuiWidgetGetAccessibleNode(action, 0, &node) == XUI_OK && node.iRole == XUI_ACCESSIBLE_ROLE_BUTTON &&
+        node.sName && !strcmp(node.sName, xuiTranslate(c, XUI_TR_FIND_ALL)));
+    REQUIRE(xuiWidgetPerformAccessibleAction(action, node.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_OK && frame(c));
     REQUIRE(xuiSetFocusWidget(c, input) == XUI_OK && xuiInputSetSelection(input, 1, 4) == XUI_OK);
     REQUIRE(xuiTableViewSetSelectedRow(table, 1) == XUI_OK);
+    CHECK(xuiWidgetGetAccessibleNode(table, 0, &node) == XUI_OK &&
+        node.iRole == XUI_ACCESSIBLE_ROLE_TABLE && node.iRowCount == 2);
     REQUIRE(xuiTableViewGetDefaultMetrics(table, NULL, &small_row, &small_header) == XUI_OK);
     small_input = xuiWidgetGetRect(input).fH;
     float small_position = xuiTableViewGetColumnWidth(table, 0);

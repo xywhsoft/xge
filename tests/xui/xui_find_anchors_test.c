@@ -80,6 +80,42 @@ static int check_collect_replace(void)
 	return iFailures;
 }
 
+static int check_grapheme_iteration(void)
+{
+	char sText[] = "e\xCC\x81x";
+	const char sPattern[] = "(e\xCC\x81|\xCC\x81x)";
+	xui_find_matches_t* pMatches = NULL;
+	const xui_find_result_t* pItems = NULL;
+	size_t iStored = 0;
+	char* sOutput = NULL;
+	int iLength = 0, iCount = 0, iFailures = 0;
+
+	/* The stored projection is non-overlapping and owns its offsets and captures. */
+	int iRet = xuiFindCollectMatches(sText, -1, sPattern, 0, -1, RX, -1, &pMatches, NULL, 0);
+	if ( iRet == XUI_OK ) iRet = xuiFindMatchesAddRef(pMatches);
+	if ( iRet == XUI_OK ) {
+		xuiFindMatchesRelease(pMatches);
+		sText[0] = 'f';
+		iRet = xuiFindMatchesGet(pMatches, &pItems, &iStored);
+	}
+	if ( iRet != XUI_OK || xuiFindMatchesCount(pMatches) != 1 || iStored != 1 || pItems == NULL ||
+	     pItems[0].iStart != 0 || pItems[0].iEnd != 3 || pItems[0].iCaptureCount != 2 ||
+	     pItems[0].arrCaptures[1].iStart != 0 || pItems[0].arrCaptures[1].iEnd != 3 ) {
+		puts("FAIL retained non-overlapping grapheme projection");
+		iFailures++;
+	}
+	xuiFindMatchesRelease(pMatches);
+	sText[0] = 'e';
+	if ( xuiFindReplaceAllText(sText, -1, "a*", "_", 0, -1, RX,
+		&sOutput, &iLength, &iCount, NULL, 0) != XUI_OK ||
+	     iLength != 7 || iCount != 3 || sOutput == NULL || strcmp(sOutput, "_e\xCC\x81_x_") != 0 ) {
+		puts("FAIL zero-width replace still progresses by grapheme");
+		iFailures++;
+	}
+	xuiFindFreeText(sOutput);
+	return iFailures;
+}
+
 int main(void)
 {
 	static const find_case_t arrCases[] = {
@@ -103,6 +139,10 @@ int main(void)
 		{"latest overlapping backward match", "ababa", "aba", 5, 0, -1, RX | BACK, 2, 5},
 		{"later overlap crossing caret is ineligible", "ababa", "aba", 4, 0, -1, RX | BACK, 0, 3},
 		{"continue after a match crossing caret", "abac", "abac|b", 2, 0, -1, RX | BACK, 1, 2},
+		{"latest reverse match starts inside a grapheme", "e\xCC\x81x", "(e\xCC\x81|\xCC\x81x)", 4, 0, -1, RX | BACK, 1, 4},
+		{"reverse retry after a grapheme match crosses the caret", "e\xCC\x81x", "(e\xCC\x81x|\xCC\x81)", 3, 0, -1, RX | BACK, 1, 3},
+		{"forward wrapped retry after a grapheme match crosses the caret", "e\xCC\x81x", "(e\xCC\x81x|\xCC\x81)", 3, 0, -1, RX | WRAP, 1, 3},
+		{"reverse still rejects an overlap crossing the caret", "e\xCC\x81x", "(e\xCC\x81|\xCC\x81x)", 3, 0, -1, RX | BACK, 0, 3},
 		{"forward wrap excludes crossing spans", "xxabc", "abc", 3, 0, -1, RX | WRAP, -1, -1},
 		{"UTF-8 interior caret cannot split scalar", "A\xF0\x9F\x98\x80" "B", ".", 3, 0, -1, RX | BACK, 0, 1},
 		{"UTF-8 boundary admits a full scalar", "A\xF0\x9F\x98\x80" "B", ".", 5, 0, -1, RX | BACK, 1, 5},
@@ -121,6 +161,7 @@ int main(void)
 		iFailures += check_find(&arrCases[i], 1);
 	}
 	iFailures += check_collect_replace();
-	printf("Find anchor checks: %zu, failures: %d\n", 2 * sizeof(arrCases) / sizeof(arrCases[0]) + 2, iFailures);
+	iFailures += check_grapheme_iteration();
+	printf("Find anchor checks: %zu, failures: %d\n", 2 * sizeof(arrCases) / sizeof(arrCases[0]) + 4, iFailures);
 	return iFailures != 0;
 }

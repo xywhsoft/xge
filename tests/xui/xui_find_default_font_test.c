@@ -86,6 +86,29 @@ static void check_state(xui_widget query, xui_widget replacement, xui_widget che
 	CHECK(xuiCheckBoxGetChecked(check));
 }
 
+static void check_code_find_accessibility(xui_context ctx, xui_widget query,
+	xui_widget replacement, xui_widget check, xui_widget table)
+{
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	CHECK(xuiWidgetGetAccessibleNode(query, 0, &node) == XUI_OK &&
+		node.iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX && node.sName &&
+		strcmp(node.sName, xuiTranslate(ctx, XUI_TR_FIND_PLACEHOLDER)) == 0 &&
+		node.sValue && strcmp(node.sValue, "alpha") == 0 && (node.iState & XUI_ACCESSIBLE_STATE_FOCUSED));
+	CHECK(node.iTextStart == 1 && node.iTextEnd == 4 &&
+		(node.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE)));
+	CHECK(xuiWidgetGetAccessibleNode(replacement, 0, &node) == XUI_OK &&
+		node.iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX && node.sName &&
+		strcmp(node.sName, xuiTranslate(ctx, XUI_TR_REPLACE_PLACEHOLDER)) == 0);
+	CHECK(xuiWidgetGetAccessibleNode(check, 0, &node) == XUI_OK &&
+		node.iRole == XUI_ACCESSIBLE_ROLE_CHECKBOX && (node.iState & XUI_ACCESSIBLE_STATE_CHECKED) &&
+		(node.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE)));
+	CHECK(xuiWidgetGetAccessibleNode(table, 0, &node) == XUI_OK &&
+		node.iRole == XUI_ACCESSIBLE_ROLE_TABLE && node.iRowCount == 2);
+	int first_selected_cell = 1 + node.iColumnCount;
+	CHECK(first_selected_cell > 1 && xuiWidgetGetAccessibleNode(table, first_selected_cell, &node) == XUI_OK &&
+		node.iRole == XUI_ACCESSIBLE_ROLE_CELL && node.iRow == 1 && (node.iState & XUI_ACCESSIBLE_STATE_SELECTED));
+}
+
 static int apply_theme_font(xui_context ctx, xui_font font)
 {
 	xui_theme_t theme = {.iSize = sizeof(theme)};
@@ -156,6 +179,7 @@ static void run_find(int code, int shared)
 		CHECK(xuiTableViewSetSelectedRow(table, 1) == XUI_OK);
 		row = xuiTableViewGetSelectedRow(table);
 		CHECK(row == 1);
+		check_code_find_accessibility(ctx, query, replacement, check, table);
 	}
 
 	phase = shared ? "shared/live-default" : code ? "CodeEdit/live-default" : "TextEdit/live-default";
