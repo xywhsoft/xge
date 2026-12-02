@@ -97,6 +97,7 @@ typedef struct xui_text_edit_data_t {
 	int iImeLineCapacity;
 	xui_text_edit_layout_cache_t tTextLayout;
 	xui_text_edit_layout_cache_t tImeTextLayout;
+	xui_text_edit_paint_cache_t tWrapText;
 	xui_text_edit_paint_cache_t arrPaintCache[XUI_TEXT_EDIT_PAINT_CACHE_LIMIT];
 	int iPaintCacheCount;
 	uint32_t iPaintUseStamp;
@@ -900,16 +901,40 @@ static int __xuiTextEditLayoutDrop(xui_text_layout* slot)
     if(consumed)*slot=NULL;
     return status==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:status;
 }
+
+static int __xuiTextEditDropWrapText(xui_text_edit_data_t* data)
+{
+    bool complete = false;
+    if (!data->tWrapText.pFont) return XUI_OK;
+    xuiInternalTextChunkCacheCancelEdit(&data->tWrapText.tChunks);
+    int status = __xuiTextEditPaintCacheEntryFree(data, &data->tWrapText, &complete);
+    return status == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : status;
+}
+
+static void __xuiTextEditCancelCacheEdit(xui_text_edit_data_t* data)
+{
+    xuiInternalTextChunkCacheCancelEdit(&data->tWrapText.tChunks);
+    for (int i = 0; i < data->iPaintCacheCount; ++i)
+        xuiInternalTextChunkCacheCancelEdit(&data->arrPaintCache[i].tChunks);
+}
+
 static int __xuiTextEditContentPrepare(xui_text_edit_data_t* data,int line,
     int start,int end,int newEnd)
 {
     int status=__xuiTextEditLayoutDrop(&data->pWorkLayout);
     if(status!=XUI_OK)return status;
     if(line<0) {
+        status = __xuiTextEditDropWrapText(data);
+        if (status != XUI_OK) return status;
         status=__xuiTextEditLayoutDrop(&data->tTextLayout.pLayout);
         if(status!=XUI_OK)return status;
         status=__xuiTextEditPaintCacheClear(data);
         return status==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:status;
+    }
+    if (data->tWrapText.tChunks.bValid) {
+        status = xuiInternalTextChunkCachePrepareEdit(data->pContext,
+            &data->tWrapText.tChunks, start, end, newEnd);
+        if (status != XUI_OK) return status;
     }
     int at=0;
     for(;at<data->iPaintCacheCount;++at) {
@@ -921,8 +946,7 @@ static int __xuiTextEditContentPrepare(xui_text_edit_data_t* data,int line,
         else {bool complete=false;status=__xuiTextEditPaintCacheEntryFree(data,entry,&complete);}
         if(status!=XUI_OK)break;
     }
-    if(status!=XUI_OK)for(int i=0;i<data->iPaintCacheCount;++i)
-        xuiInternalTextChunkCacheCancelEdit(&data->arrPaintCache[i].tChunks);
+    if(status!=XUI_OK)__xuiTextEditCancelCacheEdit(data);
     return status==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:status;
 }
 static xui_text_edit_paint_cache_t* __xuiTextEditPaintCacheEnsureImpl(xui_widget pWidget,
@@ -1472,6 +1496,74 @@ static int __xuiTextEditNextVisualCaret(xui_text_edit_data_t* pData, int iEnd, i
 	return xuiInternalTextGraphemeNext(pData->sText, iEnd, iOffset);
 }
 
+static int __xuiTextEditWrappedChunkLines(xui_widget pWidget, xui_text_edit_data_t* pData,
+	xui_font pFont, float fLineGap, float fWidth, int iStart, int iOldEnd, int iNewEnd)
+{
+	xui_text_edit_paint_cache_t* pEntry = &pData->tWrapText;
+	xui_internal_text_chunk_cache_t* pCache = &pEntry->tChunks;
+	xui_context pContext = pData->pContext;
+	xui_text_line_t* pRows = NULL;
+	int iCount = 0, iRet;
+	const uint32_t iDpi = pContext->iDpiGeneration;
+	/* Preedit temporarily swaps the document buffer. It must not replace the
+	 * committed paragraph's chunk directory, even if its size is unchanged. */
+	if ( pData->bImeActive ) return XUI_ERROR_UNSUPPORTED;
+	if ( !pData->bWordWrap || pFont == NULL || fWidth <= 16.0f || fWidth >= XUI_LAYOUT_UNBOUNDED ||
+	     !xuiInternalTextCanWrapChunks(pData->sText, pData->iTextLength) ) {
+		iRet = __xuiTextEditDropWrapText(pData);
+		return iRet == XUI_OK ? XUI_ERROR_UNSUPPORTED : iRet;
+	}
+	if ( pEntry->pFont && (pEntry->pFont != pFont || pEntry->iDpiGeneration != iDpi) ) {
+		iRet = __xuiTextEditDropWrapText(pData);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	if ( pEntry->pFont == NULL ) {
+		iRet = xuiInternalFontAdmit(pContext, pFont);
+		if ( iRet != XUI_OK ) return iRet;
+		pEntry->pFont = pFont;
+		pEntry->iDpiGeneration = iDpi;
+	}
+	if ( iStart >= 0 && pCache->iPreparation == 2 )
+		iRet = xuiInternalTextChunkCachePatchWrap(pContext, pCache, pData->sText,
+			pData->iTextLength, iStart, iOldEnd, iNewEnd);
+	else
+		iRet = xuiInternalTextChunkCacheEnsureWrap(pContext, pCache, pFont,
+			pData->sText, pData->iTextLength, iDpi);
+	if ( iRet == XUI_ERROR_UNSUPPORTED ) {
+		int iDrop = __xuiTextEditDropWrapText(pData);
+		return iDrop == XUI_OK ? iRet : iDrop;
+	}
+	if ( iRet != XUI_OK ) {
+		xuiInternalTextChunkCacheCancelEdit(pCache);
+		return iRet;
+	}
+	iRet = xuiInternalTextWrapChunkLines(pCache, pData->sText, fWidth, &pRows, &iCount);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = __xuiTextEditLineReserve(pData, iCount);
+	if ( iRet == XUI_OK ) iRet = __xuiTextEditLayoutDrop(&pData->tTextLayout.pLayout);
+	if ( iRet == XUI_OK && iStart >= 0 ) iRet = __xuiTextEditPaintCacheClear(pData);
+	if ( iRet == XUI_OK ) {
+		float fContentWidth = 0.0f;
+		pData->fLineHeight = __xuiTextEditLineHeight(pWidget, pFont, fLineGap);
+		for ( int i = 0; i < iCount; i++ ) {
+			pData->pLines[i] = (xui_text_edit_line_t){pRows[i].iTextOffset,
+				pRows[i].iTextOffset + pRows[i].iTextSize, 1, (float)i * pData->fLineHeight, pRows[i].fW};
+			if ( pRows[i].fW > fContentWidth ) fContentWidth = pRows[i].fW;
+		}
+		pData->tTextLayout.pFont = pFont;
+		pData->tTextLayout.iDpiGeneration = iDpi;
+		pData->tTextLayout.fLineGap = fLineGap;
+		pData->iLineCount = iCount;
+		pData->bDirectLayout = 1;
+		pData->fContentWidth = fContentWidth;
+		pData->fContentHeight = (float)iCount * pData->fLineHeight;
+		pData->fLastLayoutWidth = fWidth;
+		pData->bLinesDirty = 0;
+	}
+	xrtFree(pRows);
+	return iRet == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : iRet;
+}
+
 static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t* pData, xui_font pFont, float fLineGap, float fWrapWidth)
 {
 	xui_text_edit_paint_cache_t* pEntry;
@@ -1492,6 +1584,8 @@ static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t*
 	pData->bLinesDirty = 1;
 	iRet=__xuiTextEditPaintCacheClear(pData);
 	if(iRet!=XUI_OK)return iRet==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:iRet;
+	iRet = __xuiTextEditWrappedChunkLines(pWidget, pData, pFont, fLineGap, fWrapWidth, -1, 0, 0);
+	if ( iRet != XUI_ERROR_UNSUPPORTED ) return iRet;
 	iTextSize = pData->iTextLength;
 	if ( iTextSize == 0 ) {
 		iRet = __xuiTextEditLineReserve(pData, 1);
@@ -1801,13 +1895,19 @@ static int __xuiTextEditDirectPatchApply(xui_widget pWidget,
 		return XUI_ERROR_INVALID_ARGUMENT;
 	__xuiTextEditResolve(pWidget, pData, &tResolved);
 	if ( pData->bWordWrap && pData->fLastLayoutWidth > 16.0f && tResolved.pFont != NULL ) {
+		if ( iLine == 0 && pData->pLines[pData->iLineCount - 1].iPhysicalLine == 1 ) {
+			iRet = __xuiTextEditWrappedChunkLines(pWidget, pData, tResolved.pFont, pData->tTextLayout.fLineGap,
+				pData->fLastLayoutWidth, iEditStart, iOldEnd, iNewEnd);
+			if ( iRet != XUI_ERROR_UNSUPPORTED ) return iRet;
+		}
 		iPhysicalLine = pData->pLines[iLine].iPhysicalLine;
 		iOldLineEnd = iLine + 1;
 		while ( iOldLineEnd < pData->iLineCount &&
 		        pData->pLines[iOldLineEnd].iPhysicalLine == iPhysicalLine ) iOldLineEnd++;
 		iOldCount = iOldLineEnd - iLine;
 		iParagraphStart = pData->pLines[iLine].iStart;
-		iParagraphEnd = pData->pLines[iOldLineEnd - 1].iEnd + iDelta;
+		iParagraphEnd = (iOldLineEnd == pData->iLineCount) ? pData->iTextLength :
+			pData->pLines[iOldLineEnd - 1].iEnd + iDelta;
 		if ( iParagraphEnd < iParagraphStart || iParagraphEnd > pData->iTextLength )
 			return XUI_ERROR_INVALID_STATE;
 		tDesc.iSize = sizeof(tDesc);
@@ -2196,12 +2296,12 @@ static int __xuiTextEditInsertTextImpl(xui_widget pWidget, xui_text_edit_data_t*
     if(iRet!=XUI_OK)return iRet;
 	if ( bReuseUndo ) {
 		iRet = __xuiTextEditHistoryCoalesceInsert(pData, sInsert, iInsertSize);
-		if ( iRet != XUI_OK ) return iRet;
+		if ( iRet != XUI_OK ) { __xuiTextEditCancelCacheEdit(pData); return iRet; }
 		pGroupedHistory = &pData->arrUndo[pData->iUndoCount - 1];
 	} else {
 		iRet = __xuiTextEditHistoryBegin(pData, &tHistory, iStart, iEnd,
 			sInsert, iInsertSize);
-		if ( iRet != XUI_OK ) return iRet;
+		if ( iRet != XUI_OK ) { __xuiTextEditCancelCacheEdit(pData); return iRet; }
 	}
 	memmove(pData->sText + iStart + iInsertSize, pData->sText + iEnd, (size_t)(iLen - iEnd + 1));
 	memcpy(pData->sText + iStart, sInsert, (size_t)iInsertSize);
@@ -4422,6 +4522,7 @@ static void __xuiTextEditDestroy(xui_widget pWidget, void* pTypeData, void* pUse
 	if ( pData->pImeLines != NULL ) xrtFree(pData->pImeLines);
 	xuiTextLayoutDestroy(pData->tTextLayout.pLayout);
 	xuiTextLayoutDestroy(pData->tImeTextLayout.pLayout);
+	(void)__xuiTextEditDropWrapText(pData);
 	(void)__xuiTextEditPaintCacheClear(pData);
 	__xuiTextEditDestroyFindData(pData);
 	for ( i = 0; i < XUI_INPUT_MENU_COUNT; i++ ) {
@@ -4510,6 +4611,11 @@ static int __xuiTextEditDestroyPrepare(xui_widget widget,void* raw,bool* complet
     int cacheStatus=__xuiTextEditPaintCacheClear(data);
     if(cacheStatus!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,cacheStatus);
     if(data->iPaintCacheCount)waiting=true;
+    bool wrapComplete=false;
+    xuiInternalTextChunkCacheCancelEdit(&data->tWrapText.tChunks);
+    cacheStatus=__xuiTextEditPaintCacheEntryFree(data,&data->tWrapText,&wrapComplete);
+    if(cacheStatus!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,cacheStatus);
+    if(!wrapComplete)waiting=true;
 
     *complete=!waiting;int status=xuiInternalCleanupEnd(NULL,&receipt);
     return status!=XUI_OK ? status:waiting ? XUI_STATUS_DEFERRED:XUI_OK;
@@ -4521,6 +4627,7 @@ static int __xuiTextEditDestroyReady(xui_widget widget,const void* raw)
     if(data->pWorkLayout){status=xuiInternalTextLayoutDestroyReady(data->pWorkLayout);if(status!=XUI_OK)return status;}
     if(data->tTextLayout.pLayout){status=xuiInternalTextLayoutDestroyReady(data->tTextLayout.pLayout);if(status!=XUI_OK)return status;}
     if(data->tImeTextLayout.pLayout){status=xuiInternalTextLayoutDestroyReady(data->tImeTextLayout.pLayout);if(status!=XUI_OK)return status;}
+    status=xuiInternalTextChunkCacheReady(&data->tWrapText.tChunks,managed);if(status!=XUI_OK)return status;
     for(int i=0;i<data->iPaintCacheCount;++i){
         status=xuiInternalTextShapeReady(&data->arrPaintCache[i].tShape,managed);if(status!=XUI_OK)return status;
         status=xuiInternalTextChunkCacheReady(&data->arrPaintCache[i].tChunks,managed);if(status!=XUI_OK)return status;
@@ -4534,6 +4641,8 @@ static bool __xuiTextEditTraceOwnership(xui_widget widget,const void* raw,xrtown
     if(data->pWorkLayout && !xuiTextLayoutTraceOwnership(data->pWorkLayout,visit,user))return false;
     if(data->tTextLayout.pLayout && !xuiTextLayoutTraceOwnership(data->tTextLayout.pLayout,visit,user))return false;
     if(data->tImeTextLayout.pLayout && !xuiTextLayoutTraceOwnership(data->tImeTextLayout.pLayout,visit,user))return false;
+    if(widget->pContext->pOwnedProxy && data->tWrapText.pFont && !visit(xuiFontOwnership(data->tWrapText.pFont),user))return false;
+    if(!xuiInternalTextChunkCacheTraceOwnership(&data->tWrapText.tChunks,visit,user))return false;
     for(int i=0;i<data->iPaintCacheCount;++i) {
         if(widget->pContext->pOwnedProxy && data->arrPaintCache[i].pFont && !visit(xuiFontOwnership(data->arrPaintCache[i].pFont),user))return false;
         if(!xuiInternalTextShapeTraceOwnership(&data->arrPaintCache[i].tShape,visit,user) ||

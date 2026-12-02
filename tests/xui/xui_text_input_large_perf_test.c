@@ -337,6 +337,8 @@ int main(int argc, char** argv)
 		xuiTestProxyGetTextShapeRangeDrawCount(&tState));
 	XUI_PERF_CHECK(xuiTestProxyGetTextMeasureCount(&tState) == 0,
 		"single-line editing must not measure prefixes");
+	printf("TextEdit %d-byte single line: 3 edit frames %.3f ms (%.3f ms/frame)\n",
+		iInputBytes, fSingleLineTypingMs, fSingleLineTypingMs / 3.0);
 	XUI_PERF_CHECK(xuiTestProxyGetTextShapeBytes(&tState) < (size_t)iInputBytes,
 		"single-line editing must reshape bounded chunks");
 	xuiTestProxyResetTextCounters(&tState);
@@ -360,8 +362,6 @@ int main(int argc, char** argv)
 		iInputBytes, iMoves, fInputDragMs, fInputDragMs / iMoves);
 	printf("Input %d bytes: %d typed frames %.3f ms (%.3f ms/frame)\n",
 		iInputBytes, iTypingCount, fInputTypingMs, fInputTypingMs / iTypingCount);
-	printf("TextEdit %d-byte single line: 3 edit frames %.3f ms (%.3f ms/frame)\n",
-		iInputBytes, fSingleLineTypingMs, fSingleLineTypingMs / 3.0);
 
 cleanup:
 	if ( sInputText != NULL ) xrtFree(sInputText);

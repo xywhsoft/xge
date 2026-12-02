@@ -1,4 +1,7 @@
 #include "xui_test_proxy.h"
+#ifdef XUI_TEXT_EDIT_TEST_NATIVE
+#include "xge.h"
+#endif
 #include "../src/xui/core/xui_text_edit.c"
 #include <math.h>
 
@@ -221,8 +224,112 @@ static void fontless_case(void)
     xuiDestroy(context);
     proxy.tProxy.fontDestroy(&proxy.tProxy, font);
 }
-int main(void)
+static void check_long_wrap(xui_context context, xui_widget edit, xui_font font, bool cached)
 {
+    xui_text_layout reference = NULL;
+    xui_text_edit_data_t* data = __xuiTextEditGetData(edit);
+    int count = xuiTextEditGetLineCount(edit);
+    CHECK((data->tWrapText.tChunks.bValid != 0) == cached);
+    const xui_text_layout_desc_t desc = {.iSize = sizeof(desc), .pFont = font,
+        .sText = xuiTextEditGetText(edit), .iTextSize = -1, .fMaxWidth = data->fLastLayoutWidth,
+        .fMaxHeight = XUI_LAYOUT_UNBOUNDED, .iWrapMode = XUI_TEXT_WRAP_WORD};
+    CHECK(xuiTextLayoutCreate(context, &reference, &desc) == XUI_OK);
+    if (!reference) return;
+    int referenceCount = xuiTextLayoutGetLineCount(reference);
+    CHECK(referenceCount == count);
+    for (int i = 0; i < count && i < referenceCount; i++) {
+        xui_text_line_t row;
+        int status = xuiTextLayoutGetLine(reference, i, &row);
+        CHECK(status == XUI_OK);
+        if (status != XUI_OK) break;
+        CHECK(data->pLines[i].iStart == row.iTextOffset &&
+              data->pLines[i].iEnd == row.iTextOffset + row.iTextSize &&
+              fabsf(data->pLines[i].fW - row.fW) < 0.001f);
+    }
+    xuiTextLayoutDestroy(reference);
+}
+
+static void long_wrap_case(xui_proxy native, const char* fontPath)
+{
+    xui_test_proxy_state_t mock;
+    xui_proxy proxy = native;
+    xui_context context = NULL;
+    xui_widget edit = NULL;
+    xui_font font = NULL;
+    const char unit[] = "AV ffi, M--W /.. 120.4; aaaaaaaaaaaaa... ";
+    char raw[5 * 4096 + 19];
+    for (size_t i = 0; i < sizeof(raw) - 1; i++) raw[i] = unit[i % (sizeof(unit) - 1)];
+    memcpy(raw + 4095, "ffi", 3);
+    memset(raw + sizeof(raw) - 15, ' ', 14);
+    raw[sizeof(raw) - 1] = '\0';
+    if (proxy == NULL) {
+        xuiTestProxyInit(&mock);
+        proxy = &mock.tProxy;
+        originalShape = proxy->textShape; proxy->textShape = shape;
+    }
+    CHECK(xuiCreate(&context) == XUI_OK);
+    CHECK(xuiSetProxy(context, proxy) == XUI_OK);
+    CHECK(proxy->fontLoadFile(proxy, &font, fontPath, 20, native ? XUI_FONT_FORMAT_TTF : 0) == XUI_OK);
+    if (!font) { xuiDestroy(context); return; }
+    CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
+    CHECK(xuiSetViewportSize(context, 177, 160) == XUI_OK);
+    const xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .pFont = font, .sText = raw, .bWordWrap = 1};
+    CHECK(xuiTextEditCreate(context, &edit, &desc) == XUI_OK);
+    CHECK(xuiWidgetSetPadding(edit, (xui_thickness_t){0, 0, 0, 0}) == XUI_OK);
+    CHECK(xuiSetRootWidget(context, edit) == XUI_OK);
+    CHECK(xuiLayout(context) == XUI_OK);
+    check_long_wrap(context, edit, font, true);
+    CHECK(xuiSetViewportSize(context, 341, 160) == XUI_OK);
+    CHECK(xuiLayout(context) == XUI_OK);
+    check_long_wrap(context, edit, font, true);
+    CHECK(xuiTextEditSetSelection(edit, 4095, 4095) == XUI_OK);
+    CHECK(__xuiTextEditInsertText(edit, __xuiTextEditGetData(edit), "office ", 7) == XUI_OK);
+    check_long_wrap(context, edit, font, true);
+    CHECK(xuiTextEditUndo(edit) == XUI_OK);
+    CHECK(strcmp(xuiTextEditGetText(edit), raw) == 0);
+    check_long_wrap(context, edit, font, true);
+    CHECK(xuiTextEditRedo(edit) == XUI_OK);
+    check_long_wrap(context, edit, font, true);
+    const int tail = (int)strlen(xuiTextEditGetText(edit));
+    CHECK(xuiTextEditSetSelection(edit, tail, tail) == XUI_OK);
+    CHECK(__xuiTextEditInsertText(edit, __xuiTextEditGetData(edit), "\xE4\xBD\xA0", 3) == XUI_OK);
+    check_long_wrap(context, edit, font, false);
+    xuiDestroy(context);
+    proxy->fontDestroy(proxy, font);
+}
+
+#ifdef XUI_TEXT_EDIT_TEST_NATIVE
+static int native_frame(void* user)
+{
+    xui_proxy_t proxy = xuiProxyXge();
+    int status = xgeBegin();
+    CHECK(status == XGE_OK);
+    if (status == XGE_OK) {
+        long_wrap_case(&proxy, (const char*)user);
+        CHECK(xgeEnd() == XGE_OK);
+    }
+    xgeQuit();
+    return status;
+}
+#endif
+
+int main(int argc, char** argv)
+{
+#ifdef XUI_TEXT_EDIT_TEST_NATIVE
+    if (argc == 2) {
+        const xge_desc_t desc = {.iWidth = 360, .iHeight = 180, .iFlags = XGE_INIT_OFFSCREEN,
+            .iRunMode = XGE_RUN_GAME_LOOP, .sTitle = "TextEdit wrap geometry"};
+        int status = xgeInit(&desc);
+        CHECK(status == XGE_OK);
+        if (status == XGE_OK) CHECK(xgeRun(native_frame, argv[1]) == XGE_OK);
+        xgeUnit();
+        printf("TextEdit native wrap: %d checks, %d failures\n", checks, failures);
+        return failures != 0;
+    }
+#else
+    (void)argc;
+    (void)argv;
+#endif
     run_case("ab\xC2\xAD" "cd", 30, 1, "ab-", "cd", 30, 0);
     run_case("ab\xC2\xAD" "cd", 100, 1, "abcd", NULL, 40, 0);
     run_case("A\xE2\x80\x8B" "B\xE2\x81\xA0" "C\xEF\xBB\xBF" "D", 100, 1, "ABCD", NULL, 40, 0);
@@ -233,6 +340,7 @@ int main(void)
     run_case("a\n", 100, 1, "a", "", 10, 0);
     run_case("\xE4\xBD\xA0\xE5\xA5\xBD", 100, 1, "\xE4\xBD\xA0\xE5\xA5\xBD", NULL, 20, 2);
     fontless_case();
+    long_wrap_case(NULL, "display.ttf");
     printf("TextEdit display: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

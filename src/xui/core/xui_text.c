@@ -156,6 +156,9 @@ struct xui_text_layout_t {
     xui_lifetime_link_t* pLifetimeLinks;
     xui_text_layout_context_scope_t* pContextScopes;
     int iCalls,bRefreshing;
+    const xui_internal_text_chunk_cache_t* pWrapChunks;
+    int iWrapChunk, iWrapCluster, iWrapStartOffset;
+    double fWrapStartAdvance;
     /* Only payload ownership moves. Watches, callbacks and native identity
      * remain attached to this one allocation throughout a failed rebuild. */
     union { xui_text_layout_payload_t active; struct { XUI_TEXT_LAYOUT_PAYLOAD_FIELDS }; };
@@ -486,8 +489,13 @@ static int __xuiTextChunkCanShapeIsolated(const char* sText, int iTextSize)
 	return 1;
 }
 
+bool xuiInternalTextCanWrapChunks(const char* text, int bytes)
+{
+	return bytes >= XUI_INTERNAL_TEXT_CHUNK_THRESHOLD && __xuiTextChunkCanShapeIsolated(text, bytes);
+}
+
 static int __xuiTextChunkBuildOne(xui_context pContext, xui_font pFont,
-	const char* sText, int iTextSize, int iStart, int iLimit, int bContext,
+	const char* sText, int iTextSize, int iStart, int iLimit, int bContext, bool bKeepClusters,
 	xui_internal_text_chunk_t* pChunk)
 {
 	xui_text_item_t tItem;
@@ -516,7 +524,7 @@ static int __xuiTextChunkBuildOne(xui_context pContext, xui_font pFont,
 	tItem.pFont = pFont;
 	tItem.sText = pChunk->sText;
 	tItem.iTextSize = iWindowEnd - iStart;
-	tItem.iFlags = XUI_TEXT_SHAPE_DEFAULT | XUI_TEXT_SHAPE_RETAIN_PAINT;
+	tItem.iFlags = XUI_TEXT_SHAPE_DEFAULT | (bKeepClusters ? 0 : XUI_TEXT_SHAPE_RETAIN_PAINT);
 	if ( bContext ) {
 		tItem.sContext = sText;
 		tItem.iContextSize = iTextSize;
@@ -526,10 +534,10 @@ static int __xuiTextChunkBuildOne(xui_context pContext, xui_font pFont,
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	iRet = xuiInternalTextShapeCaretFragments(pChunk->sText,
-		iWindowEnd - iStart, &pChunk->tShape);
-	if ( iRet != XUI_OK ) {
-		return iRet;
+	if ( !bKeepClusters ) {
+		iRet = xuiInternalTextShapeCaretFragments(pChunk->sText,
+			iWindowEnd - iStart, &pChunk->tShape);
+		if ( iRet != XUI_OK ) return iRet;
 	}
 	iCoreBytes = iTarget - iStart;
 	if ( iTarget < iLimit ) {
@@ -560,17 +568,22 @@ static int __xuiTextChunkBuildOne(xui_context pContext, xui_font pFont,
 		     pCluster->iTextEnd > iWindowEnd - iStart ) {
 				return XUI_ERROR_INVALID_STATE;
 		}
+		if ( bKeepClusters && pCluster->iTextStart != (i ? pChunk->tShape.pClusters[i - 1].iTextEnd : 0) )
+			return XUI_ERROR_UNSUPPORTED;
 		fAdvance = pChunk->pAdvances[i] + (double)pCluster->fAdvance;
 		if ( fAdvance < pChunk->pAdvances[i] ) {
 				return XUI_ERROR_INVALID_STATE;
 		}
+		if ( bKeepClusters && (fAdvance - pChunk->pAdvances[i] != (double)pCluster->fAdvance ||
+		     fAdvance - (double)pCluster->fAdvance != pChunk->pAdvances[i]) ) return XUI_ERROR_UNSUPPORTED;
 		pChunk->pAdvances[i + 1] = fAdvance;
 		if ( pCluster->iTextEnd <= iCoreBytes ) pChunk->iCoreClusterCount = i + 1;
 		else if ( pCluster->iTextStart < iCoreBytes ) {
 				return XUI_ERROR_UNSUPPORTED;
 		}
 	}
-	if ( pChunk->iCoreClusterCount <= 0 ) {
+	if ( pChunk->iCoreClusterCount <= 0 || (bKeepClusters &&
+	     pChunk->tShape.pClusters[pChunk->iCoreClusterCount - 1].iTextEnd != iCoreBytes) ) {
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	pChunk->iStart = iStart;
@@ -583,7 +596,7 @@ static int __xuiTextChunkBuildOne(xui_context pContext, xui_font pFont,
 
 static int __xuiTextChunkBuildRange(xui_context context,
     xui_internal_text_chunk_cache_t* cache,xui_font font,
-    const char* text,int bytes,int start,int end,int useContext)
+    const char* text,int bytes,int start,int end,int useContext,bool keepClusters)
 {
     int at=start;
     while(at<end){
@@ -594,31 +607,40 @@ static int __xuiTextChunkBuildRange(xui_context context,
          * subsequent caret/index/realloc OOM leaves its paint in this same
          * directory. No temporary chunk ever owns a successful busy paint. */
         xui_internal_text_chunk_t* chunk=&cache->pChunks[cache->iChunkCount++];
-        status=__xuiTextChunkBuildOne(context,font,text,bytes,at,end,useContext,chunk);
+        status=__xuiTextChunkBuildOne(context,font,text,bytes,at,end,useContext,keepClusters,chunk);
         if(status!=XUI_OK)return status;
         at=chunk->iEnd;
     }
     return XUI_OK;
 }
 
-static int __xuiTextChunkRebuildAdvances(xui_internal_text_chunk_cache_t* pCache)
+static int __xuiTextChunkSumAdvances(const xui_internal_text_chunk_t* pChunks,
+	int iCount, double* pAdvances, bool bKeepClusters)
+{
+	pAdvances[0] = 0.0;
+	for ( int i = 0; i < iCount; i++ ) {
+		double fWidth = pChunks[i].pAdvances[pChunks[i].iCoreClusterCount];
+		pAdvances[i + 1] = pAdvances[i] + fWidth;
+		if ( bKeepClusters && (pAdvances[i + 1] - pAdvances[i] != fWidth ||
+		     pAdvances[i + 1] - fWidth != pAdvances[i]) ) return XUI_ERROR_UNSUPPORTED;
+	}
+	return XUI_OK;
+}
+
+static int __xuiTextChunkRebuildAdvances(xui_internal_text_chunk_cache_t* pCache, bool bKeepClusters)
 {
 	double* pAdvances;
-	int i;
 	if ( pCache == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pAdvances = (double*)xrtRealloc(pCache->pChunkAdvances,
 		((size_t)pCache->iChunkCount + 1u) * sizeof(*pAdvances));
 	if ( pAdvances == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
 	pCache->pChunkAdvances = pAdvances;
-	pAdvances[0] = 0.0;
-	for ( i = 0; i < pCache->iChunkCount; i++ )
-		pAdvances[i + 1] = pAdvances[i] + (double)pCache->pChunks[i].fWidth;
-	return XUI_OK;
+	return __xuiTextChunkSumAdvances(pCache->pChunks, pCache->iChunkCount, pAdvances, bKeepClusters);
 }
 
-int xuiInternalTextChunkCacheEnsure(xui_context pContext,
+static int __xuiTextChunkCacheEnsure(xui_context pContext,
 	xui_internal_text_chunk_cache_t* pCache, xui_font pFont,
-	const char* sText, int iTextSize, uint32_t iDpiGeneration)
+	const char* sText, int iTextSize, uint32_t iDpiGeneration, bool bKeepClusters)
 {
 	xui_proxy_caps_t tCaps;
 	int bContext = 0;
@@ -635,13 +657,13 @@ int xuiInternalTextChunkCacheEnsure(xui_context pContext,
 	tCaps.iSize = sizeof(tCaps);
 	if ( xuiGetProxyCaps(pContext, &tCaps) == XUI_OK )
 		bContext = (tCaps.iCaps & XUI_PROXY_CAP_TEXT_CONTEXT) != 0;
-	if ( !bContext && !__xuiTextChunkCanShapeIsolated(sText, iTextSize) )
+	if ( !bContext && (bKeepClusters || !__xuiTextChunkCanShapeIsolated(sText, iTextSize)) )
 		return XUI_ERROR_UNSUPPORTED;
     pCache->pFont=pFont;pCache->iTextSize=iTextSize;pCache->iDpiGeneration=iDpiGeneration;
     pCache->iPreparation=1;
 	iRet = __xuiTextChunkBuildRange(pContext, pCache, pFont, sText, iTextSize,
-		0, iTextSize, bContext);
-	if ( iRet == XUI_OK ) iRet = __xuiTextChunkRebuildAdvances(pCache);
+		0, iTextSize, bContext, bKeepClusters);
+	if ( iRet == XUI_OK ) iRet = __xuiTextChunkRebuildAdvances(pCache, bKeepClusters);
     pCache->iPreparation=0;
     if(iRet!=XUI_OK){
         xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,iRet);
@@ -655,6 +677,20 @@ int xuiInternalTextChunkCacheEnsure(xui_context pContext,
 	pCache->iDpiGeneration = iDpiGeneration;
 	pCache->bValid = 1;
 	return XUI_OK;
+}
+
+int xuiInternalTextChunkCacheEnsure(xui_context pContext,
+	xui_internal_text_chunk_cache_t* pCache, xui_font pFont,
+	const char* sText, int iTextSize, uint32_t iDpiGeneration)
+{
+	return __xuiTextChunkCacheEnsure(pContext, pCache, pFont, sText, iTextSize, iDpiGeneration, false);
+}
+
+int xuiInternalTextChunkCacheEnsureWrap(xui_context pContext,
+	xui_internal_text_chunk_cache_t* pCache, xui_font pFont,
+	const char* sText, int iTextSize, uint32_t iDpiGeneration)
+{
+	return __xuiTextChunkCacheEnsure(pContext, pCache, pFont, sText, iTextSize, iDpiGeneration, true);
 }
 
 static int __xuiTextChunkFindOffset(const xui_internal_text_chunk_cache_t* pCache,
@@ -712,9 +748,9 @@ int xuiInternalTextChunkCachePrepareEdit(xui_context context,xui_internal_text_c
     return xuiInternalCleanupEnd(NULL,&receipt);
 }
 
-int xuiInternalTextChunkCachePatch(xui_context context,
+static int __xuiTextChunkCachePatch(xui_context context,
     xui_internal_text_chunk_cache_t* cache,const char* text,int bytes,
-    int start,int oldEnd,int newEnd)
+    int start,int oldEnd,int newEnd,bool keepClusters)
 {
     if(!context || !cache || !text)return XUI_ERROR_INVALID_STATE;
     if(cache->iPreparation==1)return XUI_ERROR_BUSY;
@@ -747,8 +783,8 @@ int xuiInternalTextChunkCachePatch(xui_context context,
     cache->iPreparation=1;cache->bValid=0;
     xui_proxy_caps_t caps={.iSize=sizeof(caps)};int useContext=0;
     if(xuiGetProxyCaps(context,&caps)==XUI_OK)useContext=(caps.iCaps&XUI_PROXY_CAP_TEXT_CONTEXT)!=0;
-    int status=!useContext && !__xuiTextChunkCanShapeIsolated(text+start,newEnd-start) ? XUI_ERROR_UNSUPPORTED:XUI_OK;
-    if(status==XUI_OK)status=__xuiTextChunkBuildRange(context,cache,cache->pFont,text,bytes,regionStart,regionEnd,useContext);
+    int status=!useContext && (keepClusters || !__xuiTextChunkCanShapeIsolated(text+start,newEnd-start)) ? XUI_ERROR_UNSUPPORTED:XUI_OK;
+    if(status==XUI_OK)status=__xuiTextChunkBuildRange(context,cache,cache->pFont,text,bytes,regionStart,regionEnd,useContext,keepClusters);
     /* Failure keeps both old and appended candidate owners in this one
      * invalid cache. The ordinary retry/DestroyPrepare drains that directory. */
     if(status!=XUI_OK){cache->iPreparation=0;return status;}
@@ -781,12 +817,26 @@ int xuiInternalTextChunkCachePatch(xui_context context,
     if(built)memcpy(combined+first,cache->pChunks+oldCount,(size_t)built*sizeof(*combined));
     if(tail)memcpy(combined+first+built,cache->pChunks+last+1,(size_t)tail*sizeof(*combined));
     for(int i=first+built;i<count;++i){combined[i].iStart+=delta;combined[i].iEnd+=delta;combined[i].iShapeStart+=delta;combined[i].iShapeEnd+=delta;}
-    advances[0]=0;for(int i=0;i<count;++i)advances[i+1]=advances[i]+combined[i].fWidth;
+    xuiInternalCleanupAdd(&receipt,__xuiTextChunkSumAdvances(combined,count,advances,keepClusters));
     /* Every retained slot moves once; source arrays contain no extra owner. */
     xrtFree(cache->pChunks);xrtFree(cache->pChunkAdvances);
     cache->pChunks=combined;cache->pChunkAdvances=advances;cache->iChunkCount=cache->iChunkCapacity=count;
     cache->iTextSize=bytes;cache->iPreparation=0;cache->bValid=receipt.status==XUI_OK;
     return xuiInternalCleanupEnd(NULL,&receipt);
+}
+
+int xuiInternalTextChunkCachePatch(xui_context context,
+    xui_internal_text_chunk_cache_t* cache,const char* text,int bytes,
+    int start,int oldEnd,int newEnd)
+{
+    return __xuiTextChunkCachePatch(context,cache,text,bytes,start,oldEnd,newEnd,false);
+}
+
+int xuiInternalTextChunkCachePatchWrap(xui_context context,
+    xui_internal_text_chunk_cache_t* cache,const char* text,int bytes,
+    int start,int oldEnd,int newEnd)
+{
+    return __xuiTextChunkCachePatch(context,cache,text,bytes,start,oldEnd,newEnd,true);
 }
 
 int xuiInternalTextChunkCacheAdvance(const xui_internal_text_chunk_cache_t* pCache,
@@ -1049,6 +1099,41 @@ int xuiInternalTextDisplayGraphemes(const char* text, int bytes, unsigned char* 
     xrtFree(work); return XUI_OK;
 }
 
+static const xui_internal_text_chunk_t* __xuiTextWrapSeek(xui_text_layout pLayout, int iOffset, bool bByStart)
+{
+	const xui_internal_text_chunk_cache_t* pCache = pLayout->pWrapChunks;
+	int iChunk = pLayout->iWrapChunk;
+	const xui_internal_text_chunk_t* pChunk = &pCache->pChunks[iChunk];
+	int iAt = pLayout->iWrapCluster;
+	if ( iOffset < pChunk->iStart || (iOffset >= pChunk->iEnd && iChunk + 1 < pCache->iChunkCount) ) {
+		if ( iOffset == pChunk->iEnd ) iChunk++;
+		else {
+			iChunk = __xuiTextChunkFindOffset(pCache, iOffset);
+			if ( pCache->pChunks[iChunk].iEnd == iOffset && iChunk + 1 < pCache->iChunkCount ) iChunk++;
+		}
+		pChunk = &pCache->pChunks[iChunk];
+		iAt = 0;
+	}
+	int iLocal = iOffset - pChunk->iStart;
+	int iCount = pChunk->iCoreClusterCount;
+	const xui_text_cluster_t* pClusters = pChunk->tShape.pClusters;
+	/* Most wrap probes target the current or immediately following cluster. */
+	if ( iAt < iCount && (bByStart ? pClusters[iAt].iTextStart < iLocal : pClusters[iAt].iTextEnd <= iLocal) ) iAt++;
+	if ( (iAt > 0 && (bByStart ? pClusters[iAt - 1].iTextStart >= iLocal : pClusters[iAt - 1].iTextEnd > iLocal)) ||
+	     (iAt < iCount && (bByStart ? pClusters[iAt].iTextStart < iLocal : pClusters[iAt].iTextEnd <= iLocal)) ) {
+		int iLo = 0, iHi = iCount;
+		while ( iLo < iHi ) {
+			int iMid = iLo + (iHi - iLo) / 2;
+			if ( bByStart ? pClusters[iMid].iTextStart < iLocal : pClusters[iMid].iTextEnd <= iLocal ) iLo = iMid + 1;
+			else iHi = iMid;
+		}
+		iAt = iLo;
+	}
+	pLayout->iWrapChunk = iChunk;
+	pLayout->iWrapCluster = iAt;
+	return pChunk;
+}
+
 static int __xuiTextMeasureRange(xui_text_layout pLayout, const char* sStart, const char* sEnd, xui_vec2_t* pSize)
 {
 	int iStart;
@@ -1062,6 +1147,18 @@ static int __xuiTextMeasureRange(xui_text_layout pLayout, const char* sStart, co
 	}
 	iStart = (int)(sStart - pLayout->sText);
 	iEnd = (int)(sEnd - pLayout->sText);
+	if ( pLayout->pWrapChunks != NULL ) {
+		const xui_internal_text_chunk_cache_t* pCache = pLayout->pWrapChunks;
+		const xui_internal_text_chunk_t* pChunk;
+		if ( iStart != pLayout->iWrapStartOffset ) {
+			pChunk = __xuiTextWrapSeek(pLayout, iStart, false);
+			pLayout->iWrapStartOffset = iStart;
+			pLayout->fWrapStartAdvance = pCache->pChunkAdvances[pLayout->iWrapChunk] + pChunk->pAdvances[pLayout->iWrapCluster];
+		}
+		pChunk = __xuiTextWrapSeek(pLayout, iEnd, true);
+		pSize->fX = (float)(pCache->pChunkAdvances[pLayout->iWrapChunk] + pChunk->pAdvances[pLayout->iWrapCluster] - pLayout->fWrapStartAdvance);
+		return XUI_OK;
+	}
 	if ( pLayout->pClusterAdvances != NULL ) {
 		int iFirst = __xuiTextClusterAfter(pLayout, iStart, 0);
 		int iLo = iFirst;
@@ -1090,6 +1187,15 @@ static const char* __xuiTextNextCluster(xui_text_layout pLayout, const char* sAt
 	int iOffset = (int)(sAt - pLayout->sText);
 	int iLimit = (int)(sEnd - pLayout->sText);
 	int i;
+	if ( pLayout->pWrapChunks != NULL && iOffset < iLimit ) {
+		const xui_internal_text_chunk_t* pChunk = __xuiTextWrapSeek(pLayout, iOffset, false);
+		const int iAt = pLayout->iWrapCluster;
+		if ( iAt < pChunk->iCoreClusterCount && pChunk->iStart + pChunk->tShape.pClusters[iAt].iTextStart < iLimit ) {
+			int iNext = pChunk->iStart + pChunk->tShape.pClusters[iAt].iTextEnd;
+			return pLayout->sText + (iNext < iLimit ? iNext : iLimit);
+		}
+		return sAt + 1;
+	}
 	if ( pLayout->pClusterAdvances != NULL ) {
 		i = __xuiTextClusterAfter(pLayout, iOffset, 1);
 		if ( i < pLayout->tShape.iClusterCount ) {
@@ -1368,6 +1474,35 @@ static int __xuiTextLayoutWordParagraph(xui_text_layout pLayout, const char* sSt
 		sScan = sNext;
 	}
 	return __xuiTextAddLine(pLayout, sLineStart, __xuiTextTrimEndSpaces(pLayout, sLineStart, sEnd), iBreakType);
+}
+
+int xuiInternalTextWrapChunkLines(const xui_internal_text_chunk_cache_t* pCache,
+	const char* sText, float fWidth, xui_text_line_t** ppLines, int* pCount)
+{
+	struct xui_text_layout_t tWrap = {0};
+	int iRet;
+	if ( ppLines == NULL || pCount == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	*ppLines = NULL;
+	*pCount = 0;
+	if ( pCache == NULL || !pCache->bValid || pCache->iPreparation || pCache->iChunkCount <= 0 ||
+	     fWidth <= 0.0f || !__xuiTextMaxFinite(fWidth) ||
+	     !xuiInternalTextCanWrapChunks(sText, pCache->iTextSize) ) return XUI_ERROR_UNSUPPORTED;
+	/* The ordinary word breaker uses borrowed chunk geometry instead of its
+	 * monolithic shape. This scratch layout owns only rows and break flags. */
+	tWrap.pWrapChunks = pCache;
+	tWrap.iWrapStartOffset = -1;
+	tWrap.sText = (char*)sText;
+	tWrap.iTextSize = pCache->iTextSize;
+	tWrap.tDesc.fMaxWidth = fWidth;
+	tWrap.tDesc.fMaxHeight = XUI_LAYOUT_UNBOUNDED;
+	iRet = __xuiTextBuildBreakIndex(&tWrap);
+	if ( iRet == XUI_OK )
+		iRet = __xuiTextLayoutWordParagraph(&tWrap, sText, sText + tWrap.iTextSize, XUI_TEXT_BREAK_END);
+	xrtFree(tWrap.pBreaks);
+	if ( iRet != XUI_OK ) { xrtFree(tWrap.pLines); return iRet; }
+	*ppLines = tWrap.pLines;
+	*pCount = tWrap.iLineCount;
+	return XUI_OK;
 }
 
 static int __xuiTextLayoutParagraph(xui_text_layout pLayout, const char* sStart, const char* sEnd, int iBreakType)
