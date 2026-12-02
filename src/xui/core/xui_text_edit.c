@@ -158,7 +158,6 @@ typedef struct xui_text_edit_data_t {
 	int bPressPending;
 	int bPressInsideSelection;
 	int bMovingSelection;
-	int iPressCursor;
 	float fPressX;
 	float fPressY;
 	float fScrollX;
@@ -2473,8 +2472,7 @@ static int __xuiTextEditSelectWordAt(xui_widget pWidget, xui_text_edit_data_t* p
 	if ( iKind == XUI_INTERNAL_WORD_SPACE ) {
 		return __xuiTextEditMoveCursor(pWidget, pData, iCursor, 0);
 	}
-	(void)__xuiTextEditSetSelectionData(pData, iStart, iEnd);
-	return __xuiTextEditSyncCursor(pWidget, pData);
+	return xuiTextEditSetSelection(pWidget, iStart, iEnd);
 }
 
 static int __xuiTextEditMoveCursorVertical(xui_widget pWidget, xui_text_edit_data_t* pData, int iDelta, int bExtend)
@@ -2940,7 +2938,8 @@ static int __xuiTextEditDrawLineNumbers(xui_widget pWidget, xui_draw_context pDr
 	return XUI_OK;
 }
 
-static int __xuiTextEditDrawSelectionLine(xui_widget pWidget, xui_draw_context pDraw, xui_proxy pProxy, xui_text_edit_data_t* pData, xui_text_edit_data_t* pResolved, xui_rect_t tContent, int iLine)
+static int __xuiTextEditSelectionRect(xui_widget pWidget, xui_text_edit_data_t* pData,
+	xui_font pFont, xui_rect_t tContent, int iLine, xui_rect_t* pRect)
 {
 	xui_text_edit_line_t* pLine;
 	xui_vec2_t tPrefix0;
@@ -2954,20 +2953,20 @@ static int __xuiTextEditDrawSelectionLine(xui_widget pWidget, xui_draw_context p
 	float fX1;
 
 	if ( !__xuiTextEditHasSelectionData(pData) ) {
-		return XUI_OK;
+		return 0;
 	}
 	if ( (iLine < 0) || (iLine >= pData->iLineCount) ) {
-		return XUI_OK;
+		return 0;
 	}
 	pLine = &pData->pLines[iLine];
 	__xuiTextEditSelectionRange(pData, &iStart, &iEnd);
 	iSelStart = (iStart > pLine->iStart) ? iStart : pLine->iStart;
 	iSelEnd = (iEnd < pLine->iEnd) ? iEnd : pLine->iEnd;
 	if ( (iSelEnd <= iSelStart) && !((iStart <= pLine->iEnd) && (iEnd > pLine->iEnd)) ) {
-		return XUI_OK;
+		return 0;
 	}
-	tPrefix0 = __xuiTextEditMeasureRange(pWidget, pData, pResolved->pFont, pLine->iStart, iSelStart);
-	tPrefix1 = __xuiTextEditMeasureRange(pWidget, pData, pResolved->pFont, pLine->iStart, iSelEnd);
+	tPrefix0 = __xuiTextEditMeasureRange(pWidget, pData, pFont, pLine->iStart, iSelStart);
+	tPrefix1 = __xuiTextEditMeasureRange(pWidget, pData, pFont, pLine->iStart, iSelEnd);
 	fX0 = tContent.fX + tPrefix0.fX - pData->fScrollX;
 	fX1 = tContent.fX + tPrefix1.fX - pData->fScrollX;
 	if ( (iSelEnd == iSelStart) && (iEnd > pLine->iEnd) ) {
@@ -2976,7 +2975,7 @@ static int __xuiTextEditDrawSelectionLine(xui_widget pWidget, xui_draw_context p
 	if ( fX0 < tContent.fX ) fX0 = tContent.fX;
 	if ( fX1 > tContent.fX + tContent.fW ) fX1 = tContent.fX + tContent.fW;
 	if ( fX1 <= fX0 ) {
-		return XUI_OK;
+		return 0;
 	}
 	tSel = xuiInternalRectFromFloatNearest(fX0,
 		tContent.fY + pLine->fY - pData->fScrollY + 1.0f,
@@ -2989,8 +2988,37 @@ static int __xuiTextEditDrawSelectionLine(xui_widget pWidget, xui_draw_context p
 		tSel.fH = tContent.fY + tContent.fH - tSel.fY;
 	}
 	if ( tSel.fH <= 0.0f ) {
-		return XUI_OK;
+		return 0;
 	}
+	*pRect = tSel;
+	return 1;
+}
+
+static int __xuiTextEditHitSelection(xui_widget pWidget, xui_text_edit_data_t* pData, float fX, float fY)
+{
+	xui_text_edit_data_t tResolved;
+	xui_rect_t tContent;
+	xui_rect_t tSelection;
+	int iLine;
+
+	if ( !__xuiTextEditHasSelectionData(pData) ||
+	     __xuiTextEditUpdateScrollModel(pWidget, pData) != XUI_OK || pData->fLineHeight <= 0.0f ) return 0;
+	tContent = pData->tScrollViewportRect;
+	if ( fX < tContent.fX || fX >= tContent.fX + tContent.fW ||
+	     fY < tContent.fY || fY >= tContent.fY + tContent.fH ) return 0;
+	iLine = (int)((fY - tContent.fY + pData->fScrollY) / pData->fLineHeight);
+	__xuiTextEditResolve(pWidget, pData, &tResolved);
+	/* A caret hit clamps blank space to a text boundary; only the highlight can start a text move. */
+	return __xuiTextEditSelectionRect(pWidget, pData, tResolved.pFont, tContent, iLine, &tSelection) &&
+		fX >= tSelection.fX && fX < tSelection.fX + tSelection.fW &&
+		fY >= tSelection.fY && fY < tSelection.fY + tSelection.fH;
+}
+
+static int __xuiTextEditDrawSelectionLine(xui_widget pWidget, xui_draw_context pDraw, xui_proxy pProxy,
+	xui_text_edit_data_t* pData, xui_text_edit_data_t* pResolved, xui_rect_t tContent, int iLine)
+{
+	xui_rect_t tSel;
+	if ( !__xuiTextEditSelectionRect(pWidget, pData, pResolved->pFont, tContent, iLine, &tSel) ) return XUI_OK;
 	return __xuiTextEditDrawRectFill(pProxy, pDraw, tSel, pResolved->iSelectionColor);
 }
 
@@ -3679,7 +3707,6 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	int iStart;
 	int iEnd;
 	int iRet;
-	int bInsideSelection;
 	float fDX;
 	float fDY;
 
@@ -3779,13 +3806,10 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 				return XUI_EVENT_DISPATCH_STOP;
 			}
 			tWorld = xuiWidgetGetWorldRect(pWidget);
-			iCursor = __xuiTextEditCursorFromPoint(pWidget, pData, pEvent->fX - tWorld.fX, pEvent->fY - tWorld.fY);
-			__xuiTextEditSelectionRange(pData, &iStart, &iEnd);
-			bInsideSelection = (iStart != iEnd) && (iCursor >= iStart) && (iCursor <= iEnd);
-			if ( ((pEvent->iModifiers & XUI_MOD_SHIFT) == 0) && bInsideSelection && !pData->bReadonly ) {
+			if ( ((pEvent->iModifiers & XUI_MOD_SHIFT) == 0) && !pData->bReadonly &&
+			     __xuiTextEditHitSelection(pWidget, pData, pEvent->fX - tWorld.fX, pEvent->fY - tWorld.fY) ) {
 				pData->bPressPending = 1;
 				pData->bPressInsideSelection = 1;
-				pData->iPressCursor = iCursor;
 				pData->fPressX = pEvent->fX;
 				pData->fPressY = pEvent->fY;
 			} else {
@@ -4313,7 +4337,7 @@ static int __xuiTextEditInit(xui_widget pWidget, void* pTypeData, const void* pC
 	(void)xuiWidgetSetPadding(pWidget, tPadding);
 	(void)xuiWidgetSetFocusable(pWidget, 1);
 	(void)xuiWidgetSetTabStop(pWidget, 1);
-	(void)xuiWidgetSetImeMode(pWidget, XUI_IME_AUTO);
+	(void)xuiWidgetSetImeMode(pWidget, pData->bReadonly ? XUI_IME_DISABLED : XUI_IME_AUTO);
 	(void)xuiWidgetSetImeCandidateRect(pWidget, __xuiTextEditImeRect, NULL);
 	memset(&tEditBehavior, 0, sizeof(tEditBehavior));
 	tEditBehavior.iSize = sizeof(tEditBehavior);
@@ -4738,8 +4762,10 @@ XUI_API int xuiTextEditSetReadonly(xui_widget pWidget, int bReadonly)
 {
 	xui_text_edit_data_t* pData = __xuiTextEditGetData(pWidget);
 	xui_context pContext;
+	xerror* pPaintError;
 	int bNewReadonly;
 	int iRet;
+	int iImeRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bNewReadonly = bReadonly != 0;
 	if ( pData->bReadonly == bNewReadonly ) return XUI_OK;
@@ -4750,11 +4776,14 @@ XUI_API int xuiTextEditSetReadonly(xui_widget pWidget, int bReadonly)
 		if ( !__xuiTextEditAlive(pContext, pWidget, pData) ) return XUI_OK;
 	}
 	pData->bReadonly = bNewReadonly;
-	if ( bNewReadonly ) {
-		if ( pData->bImeActive ) __xuiTextEditImeReset(pData);
-	}
+	if ( bNewReadonly && pData->bImeActive ) __xuiTextEditImeReset(pData);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-	return __xuiTextEditInvalidatePaint(pWidget);
+	iRet = __xuiTextEditInvalidatePaint(pWidget);
+	pPaintError = (iRet != XUI_OK) ? xrtTakeError() : NULL;
+	iImeRet = xuiWidgetSetImeMode(pWidget, bNewReadonly ? XUI_IME_DISABLED : XUI_IME_AUTO);
+	if ( iRet == XUI_OK ) return iImeRet;
+	xrtSetErrorTake(pPaintError);
+	return iRet;
 }
 
 XUI_API int xuiTextEditIsReadonly(xui_widget pWidget)
