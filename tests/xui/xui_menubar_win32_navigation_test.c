@@ -588,6 +588,21 @@ static int frame(void* user)
 	return XGE_OK;
 }
 
+static DWORD WINAPI run_on_desktop(void* desktop)
+{
+	if (!SetThreadDesktop((HDESK)desktop)) {
+		fprintf(stderr, "Cannot attach to private Win32 desktop (%lu)\n", GetLastError());
+		return 2;
+	}
+	const xge_desc_t desc = {.sTitle = "MenuBar Win32 navigation", .iWidth = WIDTH, .iHeight = HEIGHT,
+		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
+	int status = xgeInit(&desc);
+	if (status == XGE_OK) { status = xgeRun(frame, NULL); xgeUnit(); }
+	printf("MenuBar Win32 navigation: %d checks, %d failures; ran=%d, status=%d\n",
+		checks, failures, ran, status);
+	return status != XGE_OK || !ran ? 2 : failures != 0;
+}
+
 int main(void)
 {
 	WCHAR name[64];
@@ -598,20 +613,21 @@ int main(void)
 	}
 	swprintf(name, sizeof(name) / sizeof(name[0]), L"XUI-MenuBar-Audit-%lu", GetCurrentProcessId());
 	HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
-	if (!desktop || !SetThreadDesktop(desktop)) {
-		fprintf(stderr, "Private Win32 desktop unavailable (%lu)\n", GetLastError());
-		if (desktop) CloseDesktop(desktop);
+	if (!desktop || !SetThreadDesktop(original)) {
+		fprintf(stderr, "Cannot prepare private Win32 desktop (%lu)\n", GetLastError());
 		return 2;
 	}
-	const xge_desc_t desc = {.sTitle = "MenuBar Win32 navigation", .iWidth = WIDTH, .iHeight = HEIGHT,
-		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
-	int status = xgeInit(&desc);
-	if (status == XGE_OK) { status = xgeRun(frame, NULL); xgeUnit(); }
-	if (!SetThreadDesktop(original) || !CloseDesktop(desktop)) {
+	HANDLE thread = CreateThread(NULL, 0, run_on_desktop, desktop, 0, NULL);
+	DWORD result = 2;
+	if (!thread || WaitForSingleObject(thread, 30000) != WAIT_OBJECT_0 || !GetExitCodeThread(thread, &result)) {
+		fprintf(stderr, "Private Win32 window thread did not complete\n");
+		if (thread) CloseHandle(thread);
+		return 2;
+	}
+	CloseHandle(thread);
+	if (!CloseDesktop(desktop)) {
 		fprintf(stderr, "Cannot release private Win32 desktop (%lu)\n", GetLastError());
 		return 2;
 	}
-	printf("MenuBar Win32 navigation: %d checks, %d failures; ran=%d, status=%d\n",
-		checks, failures, ran, status);
-	return status != XGE_OK || !ran ? 2 : failures != 0;
+	return (int)result;
 }
