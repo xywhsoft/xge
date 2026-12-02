@@ -43,6 +43,96 @@ static int editor(xui_context context,xui_widget root,const char* text,xui_widge
     return result;
 }
 
+static int press(xui_context context,int key,uint32_t modifiers)
+{
+    return xuiInputKeyDown(context,key,modifiers)==XUI_OK &&
+        xuiInputKeyUp(context,key,modifiers)==XUI_OK && xuiDispatchPendingEvents(context)==XUI_OK;
+}
+
+static int typeQuery(xui_context context,xui_widget query,const char* text)
+{
+    if(xuiSetFocusWidget(context,query)!=XUI_OK || xuiInputSelectAll(query)!=XUI_OK)return 0;
+    for(;*text;++text)if(xuiInputText(context,(unsigned char)*text)!=XUI_OK)return 0;
+    return xuiDispatchPendingEvents(context)==XUI_OK;
+}
+
+static int click(xui_context context,xui_widget button)
+{
+    xui_rect_t rect=xuiWidgetGetWorldRect(button);
+    float x=rect.fX+rect.fW/2,y=rect.fY+rect.fH/2;
+    return rect.fW>0 && rect.fH>0 &&
+        xuiInputPointerDown(context,x,y,XUI_POINTER_BUTTON_LEFT,XUI_POINTER_BUTTON_LEFT)==XUI_OK &&
+        xuiInputPointerUp(context,x,y,XUI_POINTER_BUTTON_LEFT,0)==XUI_OK && xuiDispatchPendingEvents(context)==XUI_OK;
+}
+
+static int selectedRange(xui_widget widget,int start,int end)
+{
+    int actualStart,actualEnd;
+    return xuiCodeSelectionGetRange(xuiCodeEditGetSelection(widget),&actualStart,&actualEnd)==XUI_OK &&
+        actualStart==start && actualEnd==end;
+}
+
+static int statusIs(xui_context context,xui_widget status,int translation)
+{
+    const char* expected=xuiTranslate(context,translation);
+    const char* actual=xuiLabelGetText(status);
+    if(actual && !strcmp(actual,expected))return 1;
+    fprintf(stderr,"find status: expected '%s', got '%s'\n",expected,actual ? actual : "(null)");
+    return 0;
+}
+
+static int checkNavigation(xui_context context,xui_widget root)
+{
+    int failed=0,checks=0,mismatches=0;
+    xui_widget target=NULL,window,query,regex,next,previous,results,status;
+    CHECK(editor(context,root,"alpha ... alpha",&target)==XUI_OK);
+    CHECK(xuiWidgetSetRect(target,(xui_rect_t){0,0,640,420})==XUI_OK &&
+          xuiCodeEditOpenFind(target)==XUI_OK);
+    window=xuiCodeEditGetFindWindow(target);
+    query=control(context,window,"input",0,0);
+    regex=control(context,window,"checkbox",XUI_TR_FIND_REGEX,0);
+    next=control(context,window,"button",XUI_TR_FIND_NEXT,0);
+    previous=control(context,window,"button",XUI_TR_FIND_PREVIOUS,0);
+    results=control(context,window,"tableview",0,0);
+    status=control(context,window,"label",0,0);
+    CHECK(query && regex && next && previous && results && status && xuiGetFocusWidget(context)==query);
+    CHECK(typeQuery(context,query,"alpha") &&
+          xuiLayout(context)==XUI_OK && xuiUpdate(context,.1f)==XUI_OK && xuiLayout(context)==XUI_OK);
+    CHECK(selectedRange(target,0,0));
+    CHECK(xuiTableViewGetRowCount(results)==2);
+    CHECK(press(context,XUI_KEY_F3,0) && xuiGetFocusWidget(context)==target && selectedRange(target,0,5));
+    CHECK(xuiTableViewGetSelectedRow(results)==0);
+    CHECK(click(context,next) && selectedRange(target,10,15) && xuiTableViewGetSelectedRow(results)==1);
+    CHECK(click(context,next) && selectedRange(target,0,5) && xuiTableViewGetSelectedRow(results)==0);
+    CHECK(xuiSetFocusWidget(context,query)==XUI_OK && press(context,XUI_KEY_F3,XUI_MOD_SHIFT) &&
+          xuiGetFocusWidget(context)==target && selectedRange(target,10,15));
+    CHECK(xuiTableViewGetSelectedRow(results)==1);
+
+    CHECK(typeQuery(context,query,"missing"));
+    CHECK(xuiTableViewGetRowCount(results)==0);
+    CHECK(press(context,XUI_KEY_F3,0) && xuiGetFocusWidget(context)==query &&
+          selectedRange(target,10,15) && xuiTableViewGetRowCount(results)==0);
+    mismatches+=!statusIs(context,status,XUI_TR_FIND_NOT_FOUND);
+    CHECK(click(context,previous) && selectedRange(target,10,15) && xuiTableViewGetRowCount(results)==0);
+    mismatches+=!statusIs(context,status,XUI_TR_FIND_NOT_FOUND);
+
+    CHECK(xuiCheckBoxSetChecked(regex,1)==XUI_OK && typeQuery(context,query,"[") && press(context,XUI_KEY_F3,0));
+    CHECK(statusIs(context,status,XUI_TR_FIND_INVALID_PATTERN) && xuiGetFocusWidget(context)==query &&
+          selectedRange(target,10,15) && xuiTableViewGetRowCount(results)==0);
+    CHECK(typeQuery(context,query,"z+") && press(context,XUI_KEY_F3,XUI_MOD_SHIFT) &&
+          xuiGetFocusWidget(context)==query && selectedRange(target,10,15) && xuiTableViewGetRowCount(results)==0);
+    mismatches+=!statusIs(context,status,XUI_TR_FIND_NOT_FOUND);
+    CHECK(typeQuery(context,query,"alpha") && press(context,XUI_KEY_F3,0) &&
+          xuiGetFocusWidget(context)==target && selectedRange(target,0,5) && xuiTableViewGetSelectedRow(results)==0);
+    CHECK(xuiSetFocusWidget(context,query)==XUI_OK && press(context,XUI_KEY_ESCAPE,0) &&
+          !xuiWindowIsOpen(window) && xuiGetFocusWidget(context)==target);
+    fprintf(mismatches ? stderr : stdout,"find navigation: %d interaction checks; %d/3 no-match status failures\n",checks,mismatches);
+    failed=mismatches!=0;
+cleanup:
+    if(target)(void)xuiWidgetDestroyChecked(target);
+    return !failed;
+}
+
 static bool rejectedScopeMove(xui_widget editor, xui_code_find_scope next)
 {
     xallocationbudget* budget=NULL;
@@ -149,6 +239,7 @@ int main(void)
     CHECK(state.tProxy.fontLoadFile(&state.tProxy,&font,"find.ttf",14,0)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
     CHECK(xuiInputViewport(context,800,600)==XUI_OK && xuiWidgetCreate(context,&root)==XUI_OK && xuiSetRootWidget(context,root)==XUI_OK);
     CHECK(xuiWidgetSetRect(root,(xui_rect_t){0,0,800,600})==XUI_OK && editor(context,root,"alpha\n",&a)==XUI_OK && editor(context,root,"alpha alpha\n",&b)==XUI_OK);
+    int navigation=checkNavigation(context,root);
     CHECK(xuiContextGetCodeFindScope(context,a)==NULL && xrtGetError()==NULL);
     CHECK(xuiCodeFindScopeCreate(&scope)==XUI_OK && xuiCodeFindScopeCreate(&next)==XUI_OK);
     CHECK(xuiCodeEditSetFindScope(a,scope)==XUI_OK && xuiCodeFindScopeGetEditorCount(scope)==1);
@@ -261,6 +352,7 @@ int main(void)
     CHECK(xuiCodeFindScopeGetFindWindowChecked(scope,other,&borrowed)==XUI_OK && !borrowed);
     xuiCodeFindScopeDestroy(scope);scope=NULL;
     xuiDestroy(other);other=NULL;
+    CHECK(navigation);
 cleanup:
     if(next)xuiCodeFindScopeDestroy(next);
     if(scope)xuiCodeFindScopeDestroy(scope);

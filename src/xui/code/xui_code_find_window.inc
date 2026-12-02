@@ -336,6 +336,7 @@ static void __xuiCodeEditFindButtonClick(xui_widget pButton, void* pUser)
 	xui_code_find_window_t* pUi = __xuiCodeFindWindowGetData((xui_widget)pUser);
 	xui_find_options_t options;
 	int result = XUI_OK, count = 0;
+	int statusId = XUI_TR_FIND_INVALID_PATTERN;
 	char status[96];
 	if (pUi == NULL) return;
 	if(pButton==pUi->pCloseButton){(void)xuiWindowSetOpen(pUi->pFindWindow,0);if(pUi->pEditor)(void)xuiSetFocusWidget(xuiWidgetGetContext(pUi->pOwner),pUi->pEditor);return;}
@@ -364,9 +365,16 @@ static void __xuiCodeEditFindButtonClick(xui_widget pButton, void* pUser)
 			}
 		}
 	} else if (pUi->pEditor != NULL) {
-		if (pButton == pUi->pFindNextButton) result = xuiCodeEditFindNext(pUi->pEditor, &options);
-		else if (pButton == pUi->pFindPrevButton) result = xuiCodeEditFindPrevious(pUi->pEditor, &options);
-		else if (pButton == pUi->pReplaceButton || pButton == pUi->pReplaceAllButton) {
+		if (pButton == pUi->pFindNextButton || pButton == pUi->pFindPrevButton) {
+			result = pButton == pUi->pFindNextButton ?
+				xuiCodeEditFindNext(pUi->pEditor, &options) : xuiCodeEditFindPrevious(pUi->pEditor, &options);
+			/* The editor's legacy step API uses UNSUPPORTED for a miss. */
+			if (result == XUI_ERROR_UNSUPPORTED
+#ifdef XRT_NO_REGEX
+			    && !(options.iFlags & XUI_FIND_REGEX)
+#endif
+			) statusId = XUI_TR_FIND_NOT_FOUND;
+		} else if (pButton == pUi->pReplaceButton || pButton == pUi->pReplaceAllButton) {
 			if (xuiCodeEditIsReadonly(pUi->pEditor)) result = XUI_ERROR_UNSUPPORTED;
 			else if (pButton == pUi->pReplaceButton) result = xuiCodeEditReplaceCurrent(pUi->pEditor, &options);
 			else result = xuiCodeEditReplaceAll(pUi->pEditor, &options, &count);
@@ -381,7 +389,7 @@ static void __xuiCodeEditFindButtonClick(xui_widget pButton, void* pUser)
 	}
 	xrtErrorFree(xrtTakeError());
 	xrtSetErrorTake(previous);
-	if (result != XUI_OK) __xuiCodeEditFindWindowSetStatus(pUi, xuiTranslate(xuiWidgetGetContext(pUi->pOwner), XUI_TR_FIND_INVALID_PATTERN));
+	if (result != XUI_OK) __xuiCodeEditFindWindowSetStatus(pUi, xuiTranslate(xuiWidgetGetContext(pUi->pOwner), statusId));
 }
 
 static void __xuiCodeEditFindWindowClose(xui_widget pWindow, void* pUser)
