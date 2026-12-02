@@ -2398,9 +2398,20 @@ XUI_API xui_rect_t xuiMenuGetItemRect(xui_widget pWidget, int iIndex)
 	return pData->arrItemRect[iIndex];
 }
 
-XUI_API int xuiMenuSetItemState(xui_widget pWidget, int iIndex, uint32_t iMask, uint32_t iState)
+static int __xuiMenuItemStateCurrent(xui_context pContext, xui_widget pWidget, xui_menu_data_t* pData,
+	uint64_t iGeneration, int iIndex, uint32_t iState)
+{
+	return !xuiInternalContextDestroyPending(pContext) && __xuiMenuGetData(pWidget) == pData &&
+		pData->iItemsGeneration == iGeneration && iIndex >= 0 && iIndex < pData->iItemCount &&
+		pData->arrItems[iIndex].iState == iState;
+}
+
+static int __xuiMenuSetItemStateOperation(xui_context pContext, xui_widget pWidget, int iIndex,
+	uint32_t iMask, uint32_t iState)
 {
 	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
+	xui_menu_data_t* pSubData;
+	uint64_t iGeneration;
 	uint32_t iOld;
 	uint32_t iNew;
 	int iOldHover;
@@ -2410,23 +2421,31 @@ XUI_API int xuiMenuSetItemState(xui_widget pWidget, int iIndex, uint32_t iMask, 
 	     ((iMask & ~XUI_MENU_ITEM_STATE_MASK) != 0u) || ((iState & ~iMask) != 0u) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	if ( xuiInternalContextDestroyPending(pContext) ) return XUI_OK;
+	iGeneration = pData->iItemsGeneration;
 	iOld = pData->arrItems[iIndex].iState;
 	iNew = (iOld & ~iMask) | (iState & iMask);
 	if ( iNew == iOld ) return XUI_OK;
 	if ( iIndex == pData->iPressed && (iNew & XUI_MENU_ITEM_ENABLED) == 0u ) {
 		iRet = __xuiMenuCancelPress(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( __xuiMenuGetData(pWidget) != pData ) return XUI_OK;
+		if ( !__xuiMenuItemStateCurrent(pContext, pWidget, pData, iGeneration, iIndex, iOld) ) return XUI_OK;
 	}
 	iOldHover = pData->iHover;
 	pData->arrItems[iIndex].iState = iNew;
-	if ( iIndex == pData->iHover && !__xuiMenuItemEnabled(&pData->arrItems[iIndex]) ) {
-		iRet = __xuiMenuCloseSubmenu(pWidget, pData);
-		if ( iRet != XUI_OK ) {
-			pData->arrItems[iIndex].iState = iOld;
-			return iRet;
+	if ( !__xuiMenuItemEnabled(&pData->arrItems[iIndex]) ) {
+		/* The branch belongs to its opening row, not the current highlight. */
+		pSubData = __xuiMenuFindData(pContext, pData->pOpenSubmenu);
+		if ( pSubData != NULL && pSubData->pParentMenu == pWidget && pSubData->iParentItem == iIndex ) {
+			iRet = __xuiMenuCloseSubmenu(pWidget, pData);
+			if ( !__xuiMenuItemStateCurrent(pContext, pWidget, pData, iGeneration, iIndex, iNew) ) return iRet;
+			if ( iRet != XUI_OK ) {
+				pData->arrItems[iIndex].iState = iOld;
+				return iRet;
+			}
+			iOldHover = pData->iHover;
 		}
-		pData->iHover = __xuiMenuNextEnabled(pData, iIndex, 1);
+		if ( iIndex == pData->iHover ) pData->iHover = __xuiMenuNextEnabled(pData, iIndex, 1);
 	}
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) {
@@ -2437,6 +2456,18 @@ XUI_API int xuiMenuSetItemState(xui_widget pWidget, int iIndex, uint32_t iMask, 
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 		if ( pData->iHover != iOldHover ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	}
+	return iRet;
+}
+
+XUI_API int xuiMenuSetItemState(xui_widget pWidget, int iIndex, uint32_t iMask, uint32_t iState)
+{
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	int iRet;
+
+	/* Capture cancellation and popup closure can run user code synchronously. */
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiMenuSetItemStateOperation(pContext, pWidget, iIndex, iMask, iState);
+	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
 

@@ -326,6 +326,126 @@ static int open_deep(fixture_t* f)
 	return 1;
 }
 
+static int disable_open_submenu_row(fixture_t* f)
+{
+	int closed, restored;
+
+	OK(xuiMenuSetSelect(f->file, selected, f));
+	OK(xuiMenuOpenAt(f->file, f->root, 54, 70));
+	OK(key(f, XUI_KEY_END));
+	OK(key(f, XUI_KEY_RIGHT));
+	OK(key(f, XUI_KEY_RIGHT));
+	CHECK(xuiMenuIsOpen(f->deep) && xuiGetFocusWidget(f->context) == f->deep);
+	OK(xuiMenuSetHoverIndex(f->file, 0));
+	CHECK(xuiMenuGetHoverIndex(f->file) == 0 && xuiGetFocusWidget(f->context) == f->deep);
+	OK(xuiMenuSetItemState(f->file, 3, XUI_MENU_ITEM_ENABLED, 0));
+	closed = !xuiMenuIsOpen(f->recent) && !xuiMenuIsOpen(f->deep);
+	restored = xuiGetFocusWidget(f->context) == f->file;
+	OK(key(f, XUI_KEY_ENTER));
+	if (!closed || !restored || f->calls != 1 || f->selected != f->file || f->value != 10) {
+		fprintf(stderr, "disabled anchor: chain closed=%d, focus restored=%d, calls=%d, value=%d\n",
+			closed, restored, f->calls, f->value);
+		return 0;
+	}
+	return 1;
+}
+
+static int disable_other_highlighted_row(fixture_t* f)
+{
+	int kept_open, kept_focus;
+
+	CHECK(open_deep(f));
+	OK(xuiMenuSetHoverIndex(f->file, 0));
+	CHECK(xuiMenuGetHoverIndex(f->file) == 0 && xuiGetFocusWidget(f->context) == f->deep);
+	OK(xuiMenuSetItemState(f->file, 0, XUI_MENU_ITEM_ENABLED, 0));
+	CHECK(xuiMenuGetHoverIndex(f->file) == 3);
+	kept_open = xuiMenuIsOpen(f->recent) && xuiMenuIsOpen(f->deep);
+	kept_focus = xuiGetFocusWidget(f->context) == f->deep;
+	OK(key(f, XUI_KEY_ENTER));
+	if (!kept_open || !kept_focus || f->calls != 1 || f->selected != f->deep || f->value != 42) {
+		fprintf(stderr, "disabled other row: chain open=%d, focus kept=%d, calls=%d, value=%d\n",
+			kept_open, kept_focus, f->calls, f->value);
+		return 0;
+	}
+	return 1;
+}
+
+static void replace_on_popup_close(xui_widget popup, int open, void* user)
+{
+	fixture_t* f = user;
+	const xui_menu_item_t rows[] = {
+		{.sText = "First", .iState = XUI_MENU_ITEM_ENABLED, .iValue = 70},
+		{.iType = XUI_MENU_ITEM_SEPARATOR},
+		{.iType = XUI_MENU_ITEM_SEPARATOR},
+		{.sText = "Replacement", .iState = XUI_MENU_ITEM_ENABLED, .iValue = 77},
+	};
+	(void)popup;
+	if (open) return;
+	++f->settled;
+	f->reentry_status = xuiMenuSetItems(f->file, rows, 4);
+	if (f->reentry_status == XUI_OK) f->reentry_status = xuiMenuSetHoverIndex(f->file, 3);
+}
+
+static int disable_during_popup_replacement(fixture_t* f)
+{
+	OK(xuiMenuSetSelect(f->file, selected, f));
+	OK(xuiMenuOpenAt(f->file, f->root, 54, 70));
+	OK(key(f, XUI_KEY_END));
+	OK(key(f, XUI_KEY_RIGHT));
+	CHECK(xuiMenuGetHoverIndex(f->file) == 3 && xuiGetFocusWidget(f->context) == f->recent);
+	OK(xuiPopupSetChange(xuiMenuGetPopupWidget(f->recent), replace_on_popup_close, f));
+	OK(xuiMenuSetItemState(f->file, 3, XUI_MENU_ITEM_ENABLED, 0));
+	CHECK(f->settled == 1 && f->reentry_status == XUI_OK && !xuiMenuIsOpen(f->recent));
+	OK(key(f, XUI_KEY_ENTER));
+	CHECK(f->calls == 1 && f->value == 77);
+	return 1;
+}
+
+static int begin_menu_drag(xui_widget menu, const xui_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	xui_data_object data = NULL;
+	int status = xuiDataObjectCreate(&data);
+	(void)event;
+	if (status == XUI_OK) {
+		status = xuiDragBegin(f->context, menu, data, XUI_DRAG_EFFECT_COPY, XUI_DRAG_EFFECT_COPY);
+		xuiDataObjectRelease(data);
+	}
+	return status;
+}
+
+static int replace_on_drag_leave(xui_widget target, const xui_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	const xui_menu_item_t row = {.sText = "Replacement", .iState = XUI_MENU_ITEM_ENABLED, .iValue = 77};
+	(void)target;
+	(void)event;
+	++f->settled;
+	return xuiMenuSetItems(f->file, &row, 1);
+}
+
+static int disable_during_capture_replacement(fixture_t* f)
+{
+	OK(xuiMenuSetSelect(f->file, selected, f));
+	OK(xuiMenuOpenAt(f->file, f->root, 54, 70));
+	OK(xuiWidgetSetDragEnabled(f->file, 1));
+	OK(xuiWidgetSetDropEnabled(f->file, 1));
+	OK(xuiWidgetSetEventHandler(f->file, XUI_EVENT_DRAG_BEGIN, begin_menu_drag, f));
+	OK(xuiWidgetSetEventHandler(f->file, XUI_EVENT_DRAG_LEAVE, replace_on_drag_leave, f));
+	OK(mouse(f, DOWN, f->file, 0, 0));
+	CHECK(xuiGetPointerCapture(f->context) == f->file);
+	OK(mouse(f, MOVE, f->file, 3, 1));
+	CHECK(xuiDragIsActive(f->context));
+	OK(xuiMenuSetItemState(f->file, 0, XUI_MENU_ITEM_ENABLED, 0));
+	if (f->settled != 1 || xuiDragIsActive(f->context) || xuiGetPointerCapture(f->context) != NULL)
+		fprintf(stderr, "capture replacement: leaves=%d, active=%d, captured=%d\n", f->settled,
+			xuiDragIsActive(f->context), xuiGetPointerCapture(f->context) != NULL);
+	CHECK(f->settled == 1 && !xuiDragIsActive(f->context) && xuiGetPointerCapture(f->context) == NULL);
+	OK(key(f, XUI_KEY_ENTER));
+	CHECK(f->calls == 1 && f->value == 77);
+	return 1;
+}
+
 static int hotkey(xui_widget w, const xui_event_t* event, void* user)
 {
 	fixture_t* f = user;
@@ -489,6 +609,10 @@ static int run(void)
 		{"queued menu release does not commit after capture transfers", menu_queued_release},
 		{"queued bar release does not commit after capture transfers", bar_queued_release},
 		{"three-level keyboard navigation, disabled rows and root shortcut", keyboard},
+		{"disabling a non-highlighted submenu row closes its branch", disable_open_submenu_row},
+		{"disabling a different highlighted row preserves the open branch", disable_other_highlighted_row},
+		{"popup close can replace the row without carrying over the old highlight update", disable_during_popup_replacement},
+		{"capture cancellation can replace the row without disabling the replacement", disable_during_capture_replacement},
 		{"submenu falls back to parent shortcuts after global hotkeys", nested_shortcuts},
 		{"shortcut opening a submenu does not also fire a global hotkey", submenu_shortcut_consumed},
 		{"context menu forwards only unhandled shortcuts to its owner", owner_shortcuts},
