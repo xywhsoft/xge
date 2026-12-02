@@ -93,6 +93,8 @@ Toast 的目标是 `xuiToastGetItemWidget(toast, slot)`，类型名 **`toast-ite
 
 Toast 派生 alpha 与来源 alpha 相乘，来源透明零不会重新变成可见色。MsgTip 的自定义 icon surface 按白色 tint 绘制，保留图像内容，不受 `msgtip.icon.color` 重染。
 
+Toast 默认不获取焦点，也不进入 Tab 顺序。宿主可在自己的通知快捷键中，取出可见的 `toast-item`，调用 `xuiWidgetSetFocusable(item, 1)`，再调用 `xuiSetFocusWidget(context, item)`。键盘焦点框用 `toast.text.color`，聚焦期间暂停倒计时。Enter 或 Space 执行已配置的动作，Esc 关闭通知；关闭后若原焦点仍可用，焦点回到原控件。
+
 ## MsgBox
 
 样式目标：`xuiMsgBoxGetWindowWidget(box)`，类型名 **`msgbox`**，仍继承并兼容 `Window`。
