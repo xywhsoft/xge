@@ -36,6 +36,15 @@ typedef struct xui_toolbar_data_t {
 	int iOverflowFirst;
 	int iOverflowCount;
 	xui_rect_t tOverflowRect;
+#if XUI_ENABLE_POPUP
+	xui_widget pOverflowPopup;
+	xui_lifetime_link_t tOverflowPopupLife;
+	uint64_t iOverflowActivation;
+	uint64_t iPopupItemsGeneration;
+	int iPopupChangeCount;
+	int iPopupFirst;
+	int iPopupCount;
+#endif
 	xui_pointer_owner_t tPointerOwner;
 	int iSelectCount;
 	int iOverflowSelectCount;
@@ -925,6 +934,83 @@ static int __xuiToolbarNavigate(xui_widget pWidget, xui_toolbar_data_t* pData, i
 		pData->tPointerOwner.bActive ? XUI_TOOLBAR_TARGET_KEEP : iTarget, iTarget);
 }
 
+#if XUI_ENABLE_POPUP
+typedef struct {
+	xui_widget pPopup;
+	int iChangeCount;
+} xui_toolbar_popup_snapshot_t;
+
+static int __xuiToolbarOwnsOpenPopup(xui_widget pWidget, xui_widget pPopup)
+{
+	return pPopup->pOverlayOwner == pWidget && xuiPopupIsOpen(pPopup) &&
+		xuiPopupGetOwner(pPopup) == pWidget;
+}
+
+static void __xuiToolbarOverflowPopupRetired(void* pUser)
+{
+	((xui_toolbar_data_t*)pUser)->pOverflowPopup = NULL;
+}
+
+static int __xuiToolbarCheckOverflowPopup(xui_widget pWidget, xui_toolbar_data_t* pData)
+{
+	xui_widget pPopup = pData->pOverflowPopup;
+	int bClose = 0;
+	if ( pPopup == NULL ) return XUI_OK;
+	/* A closed/reused or reowned popup no longer represents this activation. */
+	if ( __xuiToolbarOwnsOpenPopup(pWidget, pPopup) &&
+	     xuiPopupGetChangeCount(pPopup) == pData->iPopupChangeCount ) {
+		xui_toolbar_resolved_t tResolved;
+		__xuiToolbarResolve(pWidget, pData, &tResolved);
+		int iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( __xuiToolbarOverflowVisible(pData) && pData->iPopupFirst == pData->iOverflowFirst &&
+		     pData->iPopupCount == pData->iOverflowCount &&
+		     pData->iPopupItemsGeneration == pData->iItemsGeneration ) return XUI_OK;
+		bClose = 1;
+	}
+	/* Focus/close callbacks can retire either widget or activate More again. */
+	xuiLifetimeUnwatch(&pData->tOverflowPopupLife);
+	pData->pOverflowPopup = NULL;
+	return bClose ? xuiPopupSetOpen(pPopup, 0) : XUI_OK;
+}
+
+static int __xuiToolbarOverflowLayoutComplete(xui_widget pWidget, xui_rect_t tContent, void* pUser)
+{
+	(void)tContent;
+	return __xuiToolbarCheckOverflowPopup(pWidget, (xui_toolbar_data_t*)pUser);
+}
+
+static void __xuiToolbarTrackOverflowPopup(xui_widget pWidget, xui_toolbar_data_t* pData,
+	const xui_toolbar_popup_snapshot_t* pBefore, int iBeforeCount,
+	int iFirst, int iCount, uint64_t iItemsGeneration)
+{
+	xui_widget pRoot = pWidget->pContext->pOverlayRoot;
+	/* Popup brings newly opened shells to the end. Ignore overlays that the
+	 * application already had open for this toolbar (e.g. a context menu). */
+	for ( xui_widget pPopup = pRoot != NULL ? pRoot->pLastChild : NULL;
+	      pPopup != NULL; pPopup = pPopup->pPrevSibling ) {
+		int i, iChangeCount;
+		if ( !__xuiToolbarOwnsOpenPopup(pWidget, pPopup) ) continue;
+		iChangeCount = xuiPopupGetChangeCount(pPopup);
+		for ( i = 0; i < iBeforeCount; ++i ) {
+			if ( pBefore[i].pPopup == pPopup && pBefore[i].iChangeCount == iChangeCount ) break;
+		}
+		if ( i < iBeforeCount ) continue;
+		xuiLifetimeUnwatch(&pData->tOverflowPopupLife);
+		pData->pOverflowPopup = NULL;
+		if ( xuiWidgetLifetimeWatch(pPopup, &pData->tOverflowPopupLife,
+			__xuiToolbarOverflowPopupRetired, pData) == XUI_OK ) {
+			pData->pOverflowPopup = pPopup;
+			pData->iPopupChangeCount = iChangeCount;
+			pData->iPopupFirst = iFirst;
+			pData->iPopupCount = iCount;
+			pData->iPopupItemsGeneration = iItemsGeneration;
+		}
+		return;
+	}
+}
+#endif
+
 static int __xuiToolbarActivateOverflow(xui_widget pWidget, xui_toolbar_data_t* pData)
 {
 	xui_toolbar_overflow_proc onOverflow;
@@ -939,15 +1025,49 @@ static int __xuiToolbarActivateOverflow(xui_widget pWidget, xui_toolbar_data_t* 
 	pOverflowUser = pData->pOverflowUser;
 	iOverflowFirst = pData->iOverflowFirst;
 	iOverflowCount = pData->iOverflowCount;
+#if XUI_ENABLE_POPUP
+	uint64_t iItemsGeneration = pData->iItemsGeneration;
+#endif
 	if ( pWidget->pEventOwners && pWidget->pEventOwners->pBindings ) {
 		int iRet = xuiInternalCallbackSnapshotBeginReported(
 			pWidget, &pData->onOverflow, &pOverflowUser, &tSnapshot);
 		if ( iRet != XUI_OK ) return iRet;
 	}
+#if XUI_ENABLE_POPUP
+	xui_context pContext = pWidget->pContext;
+	xui_widget pRoot = pContext->pOverlayRoot;
+	xui_toolbar_popup_snapshot_t arrBefore[4], *pBefore = arrBefore;
+	int iBeforeCount = 0;
+	int iCapacity = sizeof(arrBefore) / sizeof(arrBefore[0]);
+	int iRet = XUI_OK;
+	uint64_t iActivation = ++pData->iOverflowActivation;
+	for ( xui_widget pPopup = pRoot != NULL ? pRoot->pFirstChild : NULL;
+	      pPopup != NULL; pPopup = pPopup->pNextSibling ) {
+		if ( !__xuiToolbarOwnsOpenPopup(pWidget, pPopup) ) continue;
+		if ( iBeforeCount == iCapacity ) {
+			iCapacity = pRoot->iChildCount;
+			pBefore = xrtMalloc((size_t)iCapacity * sizeof(*pBefore));
+			if ( pBefore == NULL ) return xuiInternalCallbackSnapshotEnd(&tSnapshot, XUI_ERROR_OUT_OF_MEMORY);
+			memcpy(pBefore, arrBefore, sizeof(arrBefore));
+		}
+		pBefore[iBeforeCount++] = (xui_toolbar_popup_snapshot_t){pPopup, xuiPopupGetChangeCount(pPopup)};
+	}
+#endif
 	__xuiToolbarIncrementCount(&pData->iOverflowSelectCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	onOverflow(pWidget, iOverflowFirst, iOverflowCount, pOverflowUser);
+#if XUI_ENABLE_POPUP
+	if ( !xuiInternalContextDestroyPending(pContext) && __xuiToolbarGetData(pWidget) == pData &&
+	     pData->iOverflowActivation == iActivation ) {
+		__xuiToolbarTrackOverflowPopup(pWidget, pData, pBefore, iBeforeCount,
+			iOverflowFirst, iOverflowCount, iItemsGeneration);
+		iRet = __xuiToolbarCheckOverflowPopup(pWidget, pData);
+	}
+	if ( pBefore != arrBefore ) xrtFree(pBefore);
+	return xuiInternalCallbackSnapshotEnd(&tSnapshot, iRet);
+#else
 	return xuiInternalCallbackSnapshotEnd(&tSnapshot, XUI_OK);
+#endif
 }
 
 static int __xuiToolbarSelect(xui_widget pWidget, xui_toolbar_data_t* pData, int iIndex)
@@ -1842,6 +1962,9 @@ static void __xuiToolbarDestroy(xui_widget pWidget, void* pTypeData, void* pUser
 		(void)xuiWidgetClearTooltip(pWidget);
 	}
 	if ( pData != NULL ) {
+#if XUI_ENABLE_POPUP
+		xuiLifetimeUnwatch(&pData->tOverflowPopupLife);
+#endif
 		__xuiToolbarReleaseStrings(pData);
 		memset(pData, 0, sizeof(*pData));
 	}
@@ -1970,6 +2093,9 @@ XUI_API xui_widget_type xuiToolbarGetType(xui_context pContext)
 	tDesc.onInit = __xuiToolbarInit;
 	tDesc.onDestroy = __xuiToolbarDestroy;
 	tDesc.onContentMeasure = __xuiToolbarContentMeasure;
+#if XUI_ENABLE_POPUP
+	tDesc.onLayoutComplete = __xuiToolbarOverflowLayoutComplete;
+#endif
 	tDesc.onCacheRender = __xuiToolbarCacheRender;
 	__xuiToolbarDefaultLayout(&tDesc.tLayout);
 	__xuiToolbarDefaultCachePolicy(&tDesc.tCachePolicy);

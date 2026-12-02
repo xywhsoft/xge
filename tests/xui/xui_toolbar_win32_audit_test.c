@@ -15,7 +15,7 @@ typedef struct fixture_t {
 	RECT client;
 	int selected, last, last_value, overflow, first, count, hotkeys;
 	int menus, menu_index, menu_value, bubbled_menus;
-	int overflow_commits, overflow_index, overflow_value;
+	int overflow_commits, overflow_index, overflow_value, overflow_commit_on_more;
 	float menu_x, menu_y;
 	xui_widget menu_target;
 	xui_draw_begin_proc draw_begin;
@@ -161,7 +161,8 @@ static void commit_overflow_item(xui_widget menu, int index, int value, void* us
 	++f->overflow_commits;
 	f->overflow_index = index;
 	f->overflow_value = value;
-	CHECK(!xuiMenuIsOpen(menu) && focused(f, MORE));
+	f->overflow_commit_on_more = focused(f, MORE);
+	CHECK(!xuiMenuIsOpen(menu));
 }
 
 static void overflow_menu_acceptance(fixture_t* f)
@@ -214,13 +215,182 @@ static void overflow_menu_acceptance(fixture_t* f)
 		CHECK(xuiMenuGetHoverIndex(menu) == 4);
 		key(f, VK_RETURN, 0x1c, 0);
 		CHECK(f->overflow_commits == commits + 1 && f->overflow_index == 4 && f->overflow_value == 105);
-		CHECK(!xuiMenuIsOpen(menu) && focused(f, MORE) && f->selected == selections);
+		CHECK(!xuiMenuIsOpen(menu) && f->overflow_commit_on_more && focused(f, MORE) && f->selected == selections);
 		key(f, VK_TAB, 0xf, 0);
 		CHECK(xuiGetFocusWidget(f->ctx) == f->after);
 	}
 	if (target) f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, target);
 	OK(xuiToolbarSetOverflow(f->bar, 1, 24, select_more, f));
 	OK(xuiWidgetDestroyChecked(f->overflow_menu));
+}
+
+enum overflow_transition { HIDE_BAR, HIDE_PARENT, DETACH_BAR, WIDEN_BAR, FIT_BY_STYLE,
+	DISABLE_MORE, CHANGE_RANGE, REPLACE_ITEMS, DESTROY_BAR };
+
+static int style_axis_size(fixture_t* f, int vertical, float size);
+
+static void overflow_menu_lifecycle(fixture_t* f, const xui_toolbar_item_t items[6])
+{
+	xui_widget parent = NULL;
+	xui_toolbar_item_t replacement[6];
+	memcpy(replacement, items, sizeof(replacement));
+	replacement[5].iValue = 205;
+	OK(xuiWidgetCreate(f->ctx, &parent));
+	if (!parent) return;
+	OK(xuiWidgetSetRect(parent, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
+	OK(xuiWidgetAddChild(f->root, parent));
+	OK(xuiWidgetRemoveFromParent(f->bar));
+	OK(xuiWidgetAddChild(parent, f->bar));
+	OK(xuiMenuCreate(f->ctx, &f->overflow_menu, NULL));
+	if (!f->overflow_menu) return;
+	const xui_widget menu = f->overflow_menu, popup = xuiMenuGetPopupWidget(menu);
+	OK(xuiMenuSetSelect(menu, commit_overflow_item, f));
+	OK(xuiToolbarSetOrientation(f->bar, XUI_ORIENTATION_HORIZONTAL));
+	for (enum overflow_transition action = HIDE_BAR; action <= DESTROY_BAR; ++action) {
+		static const char* const names[] = {"hide", "ancestor hide", "detach", "widen", "style fit",
+			"disable overflow", "changed range", "replace items", "destroy"};
+		const int start_checks = checks, start_failures = failures;
+		const int opens = f->overflow, commits = f->overflow_commits;
+		OK(xuiToolbarSetOverflow(f->bar, 1, 24, open_overflow_menu, f));
+		OK(resize_bar(f, 0, 88));
+		OK(xuiSetFocusWidget(f->ctx, f->bar));
+		key(f, VK_END, 0x14f, 0);
+		CHECK(focused(f, MORE));
+		key(f, VK_RETURN, 0x1c, 0);
+		CHECK(f->overflow == opens + 1 && f->first == 1 && f->count == 5);
+		CHECK(xuiMenuIsOpen(menu) && xuiGetFocusWidget(f->ctx) == menu);
+		OK(xuiLayout(f->ctx));
+		const xui_rect_t world = xuiWidgetGetWorldRect(menu), row = xuiMenuGetItemRect(menu, 2);
+		const float x = world.fX + row.fX + row.fW / 2, y = world.fY + row.fY + row.fH / 2;
+		CHECK(row.fW > 0 && row.fH > 0 && xuiHitTest(f->ctx, x, y, XUI_WIDGET_HIT_DEFAULT) == menu);
+
+		switch (action) {
+		case HIDE_BAR: OK(xuiWidgetSetVisible(f->bar, 0)); break;
+		case HIDE_PARENT: OK(xuiWidgetSetVisible(parent, 0)); break;
+		case DETACH_BAR: OK(xuiWidgetRemoveFromParent(f->bar)); break;
+		case WIDEN_BAR: OK(resize_bar(f, 0, 230)); break;
+		case FIT_BY_STYLE: OK(style_axis_size(f, 0, 8)); break;
+		case DISABLE_MORE: OK(xuiToolbarSetOverflow(f->bar, 0, 24, open_overflow_menu, f)); break;
+		case CHANGE_RANGE: OK(resize_bar(f, 0, AXIS)); break;
+		case REPLACE_ITEMS: OK(xuiToolbarSetItems(f->bar, replacement, 6)); break;
+		case DESTROY_BAR: OK(xuiWidgetDestroyChecked(f->bar)); f->bar = NULL; break;
+		}
+		OK(xuiLayout(f->ctx));
+		if (action >= WIDEN_BAR && action <= REPLACE_ITEMS) {
+			const int count = action == REPLACE_ITEMS ? 5 : action == CHANGE_RANGE ? 2 : 0;
+			CHECK(xuiToolbarGetOverflowCount(f->bar) == count);
+			CHECK(xuiGetFocusWidget(f->ctx) == f->bar && focused(f, MORE) == (action == CHANGE_RANGE));
+		} else {
+			CHECK(xuiMenuGetOwner(menu) == NULL && (!f->bar || xuiGetFocusWidget(f->ctx) != f->bar));
+		}
+		CHECK(!xuiMenuIsOpen(menu) && !xuiPopupIsOpen(popup) && !xuiWidgetGetEffectiveVisible(menu));
+		CHECK(xuiGetFocusWidget(f->ctx) != menu && xuiGetPointerCapture(f->ctx) == NULL);
+		CHECK(xuiHitTest(f->ctx, x, y, XUI_WIDGET_HIT_DEFAULT) != menu);
+		key(f, VK_RETURN, 0x1c, 0);
+		CHECK(f->overflow_commits == commits);
+		if (action == CHANGE_RANGE)
+			CHECK(f->overflow == opens + 2 && f->first == 4 && f->count == 2 && xuiMenuIsOpen(menu));
+		if (action == REPLACE_ITEMS) {
+			key(f, VK_END, 0x14f, 0);
+			key(f, VK_RETURN, 0x1c, 0);
+			const xui_menu_item_t* last = xuiMenuGetItem(menu, 4);
+			CHECK(f->overflow == opens + 2 && xuiMenuIsOpen(menu) && last && last->iValue == 205);
+			OK(xuiToolbarSetItems(f->bar, items, 6));
+		}
+		if (xuiMenuIsOpen(menu)) OK(xuiMenuClose(menu));
+		if (action == HIDE_BAR) OK(xuiWidgetSetVisible(f->bar, 1));
+		if (action == HIDE_PARENT) OK(xuiWidgetSetVisible(parent, 1));
+		if (action == DETACH_BAR) OK(xuiWidgetAddChild(parent, f->bar));
+		if (action == FIT_BY_STYLE) OK(xuiWidgetSetInlineStyle(f->bar, NULL, 0));
+		printf("Toolbar overflow %s: %d checks, %d failures\n", names[action],
+			checks - start_checks, failures - start_failures);
+	}
+	OK(xuiWidgetDestroyChecked(menu));
+	OK(xuiWidgetDestroyChecked(parent));
+}
+
+static void invoke_more(fixture_t* f)
+{
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	OK(xuiWidgetGetAccessibleNode(f->bar, MORE, &node));
+	CHECK(node.iRole == XUI_ACCESSIBLE_ROLE_BUTTON);
+	OK(xuiWidgetPerformAccessibleAction(f->bar, node.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL));
+}
+
+static void open_unfocused_popup(xui_widget bar, int first, int count, void* user)
+{
+	xui_widget popup = user;
+	OK(xuiPopupSetOwner(popup, bar));
+	OK(xuiPopupSetOpen(popup, 1));
+}
+
+static void retire_closed_popup(xui_widget popup, int open, void* user)
+{
+	if (!open) {
+		*(int*)user += 1;
+		OK(xuiWidgetDestroyChecked(popup));
+	}
+}
+
+static void overflow_popup_identity(fixture_t* f)
+{
+	xui_widget context_menu = NULL;
+	const xui_menu_item_t context_item = {.sText = "Context command", .iState = XUI_MENU_ITEM_ENABLED};
+	OK(xuiMenuCreate(f->ctx, &context_menu, NULL));
+	OK(xuiMenuCreate(f->ctx, &f->overflow_menu, NULL));
+	if (!context_menu || !f->overflow_menu) return;
+	const xui_widget menu = f->overflow_menu;
+	OK(xuiMenuSetItems(context_menu, &context_item, 1));
+	OK(xuiToolbarSetOverflow(f->bar, 1, 24, select_more, f));
+	OK(resize_bar(f, 0, 88));
+	OK(xuiMenuOpenAt(context_menu, f->bar, 12, 28));
+	invoke_more(f);
+	OK(resize_bar(f, 0, 230));
+	CHECK(xuiMenuIsOpen(context_menu) && xuiGetFocusWidget(f->ctx) == context_menu);
+
+	OK(xuiToolbarSetOverflow(f->bar, 1, 24, open_overflow_menu, f));
+	OK(resize_bar(f, 0, 88));
+	invoke_more(f);
+	CHECK(xuiMenuIsOpen(menu) && xuiMenuIsOpen(context_menu));
+	OK(resize_bar(f, 0, 92));
+	CHECK(xuiToolbarGetOverflowFirst(f->bar) == 1 && xuiMenuIsOpen(menu));
+	OK(resize_bar(f, 0, 230));
+	CHECK(!xuiMenuIsOpen(menu) && xuiMenuIsOpen(context_menu));
+	OK(xuiMenuClose(context_menu));
+
+	OK(resize_bar(f, 0, 88));
+	invoke_more(f);
+	CHECK(xuiMenuIsOpen(menu));
+	OK(xuiMenuClose(menu));
+	OK(xuiMenuOpenAt(menu, f->bar, 12, 28));
+	OK(resize_bar(f, 0, 230));
+	CHECK(xuiMenuIsOpen(menu) && xuiGetFocusWidget(f->ctx) == menu);
+	OK(xuiMenuClose(menu));
+
+	OK(resize_bar(f, 0, 88));
+	invoke_more(f);
+	CHECK(xuiMenuIsOpen(menu));
+	OK(xuiWidgetDestroyChecked(menu));
+	f->overflow_menu = NULL;
+	OK(resize_bar(f, 0, 230));
+	CHECK(xuiToolbarGetOverflowCount(f->bar) == 0);
+	OK(xuiWidgetDestroyChecked(context_menu));
+
+	xui_widget raw = NULL;
+	int retired = 0;
+	OK(xuiPopupCreate(f->ctx, &raw, NULL));
+	if (!raw) return;
+	OK(xuiPopupSetFocusPolicy(raw, XUI_POPUP_FOCUS_NONE, NULL));
+	OK(xuiPopupSetChange(raw, retire_closed_popup, &retired));
+	OK(xuiToolbarSetOverflow(f->bar, 1, 24, open_unfocused_popup, raw));
+	OK(resize_bar(f, 0, 88));
+	OK(xuiSetFocusWidget(f->ctx, f->bar));
+	invoke_more(f);
+	CHECK(xuiPopupIsOpen(raw) && xuiGetFocusWidget(f->ctx) == f->bar);
+	OK(resize_bar(f, 0, 230));
+	CHECK(retired == 1 && xuiGetFocusWidget(f->ctx) == f->bar);
+	if (!retired) OK(xuiPopupSetOpen(raw, 0));
+	OK(xuiToolbarSetOverflow(f->bar, 1, 24, select_more, f));
 }
 
 static void keyboard(fixture_t* f, int vertical)
@@ -602,6 +772,12 @@ static int frame(void* user)
 	disable_pressed_item_reentry(&f);
 	printf("Toolbar item replacement during capture release: %d checks, %d failures\n",
 		checks - reentry_checks, failures - reentry_failures);
+	OK(xuiToolbarSetItems(f.bar, items, 6));
+	const int identity_checks = checks, identity_failures = failures;
+	overflow_popup_identity(&f);
+	printf("Toolbar overflow popup identity: %d checks, %d failures\n",
+		checks - identity_checks, failures - identity_failures);
+	overflow_menu_lifecycle(&f, items);
 	ran = 1;
 cleanup:
 	if (!ran) fprintf(stderr, "Toolbar Win32 fixture setup failed\n");
