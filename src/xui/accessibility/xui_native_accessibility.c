@@ -438,6 +438,20 @@ static native_node* focused_node(native_bridge* b, xui_context context)
     uint64_t focused_id = 0;
     int i, count;
     if (!widget_exposed(widget)) return NULL;
+#if XUI_ENABLE_MENU
+    xui_widget menu = widget;
+#if XUI_ENABLE_MENUBAR
+    /* XUI sends keys to the bar while UIA focuses the active drop-down row. */
+    xui_widget dropdown = xuiInternalMenuBarWin32OpenMenu(widget, NULL);
+    if (widget_exposed(dropdown)) menu = dropdown;
+#endif
+    uint64_t item_id;
+    int item_index;
+    if (xuiInternalMenuWin32FocusItem(menu, &item_id, &item_index)) {
+        native_node* candidate = provider_at(b, menu, item_id, item_index);
+        if (candidate) return candidate;
+    }
+#endif
     result = widget_root(b, widget);
     if (xuiInternalAccessibilityGetFocusedNode(widget, &focused_id) == XUI_OK && focused_id != 0) {
         native_node* candidate = provider(b, widget, focused_id, 0);

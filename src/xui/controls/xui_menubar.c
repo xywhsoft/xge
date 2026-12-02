@@ -1896,6 +1896,8 @@ static void __xuiMenuBarPublishExpandedTitle(xui_widget pWidget, xui_menubar_dat
 		pData->iPublishedExpandedTitle = 0;
 		return;
 	}
+	if ( xuiGetFocusWidget(pContext) == pWidget )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	xuiInternalOperationEnter(pContext);
 	if ( iOld != 0 ) {
 		pData->iPublishedExpandedTitle = 0;

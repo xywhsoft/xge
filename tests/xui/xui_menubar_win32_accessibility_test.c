@@ -20,7 +20,8 @@ enum { UNCHANGED, DISABLE, NON_ASCII_MNEMONIC, APPEND, REPLACE, CLEAR_REPOPULATE
 	EXPAND_PROBE_INSTALL, EXPAND_PROBE_ARM, EXPAND_PROBE_OPEN, EXPAND_PROBE_SWITCH, EXPAND_PROBE_MENU_CLOSE,
 	EXPAND_PROBE_FLUSH, EXPAND_PROBE_DRAIN, POPUP_PROBE_CONTEXT_OPEN, POPUP_PROBE_CONTEXT_DESTROY,
 	MODE_PROBE_F10, MODE_PROBE_DISABLE, GEOMETRY_MOVE, GEOMETRY_CLIP, GEOMETRY_RESTORE,
-	GEOMETRY_OPEN, GEOMETRY_MOVE_HWND, GEOMETRY_CLOSE };
+	GEOMETRY_OPEN, GEOMETRY_MOVE_HWND, GEOMETRY_CLOSE,
+	MENU_FOCUS_CONTEXT, MENU_FOCUS_BAR, MENU_FOCUS_KEY };
 enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED };
 enum { BAR_X = 17, BAR_Y = 13, BAR_WIDTH = 340, BAR_HEIGHT = 28 };
 enum { ACCESS_KEY_MISMATCH = 16 };
@@ -30,9 +31,16 @@ enum { POPUP_TREE_MISMATCH = 128 };
 enum { POPUP_EVENTS_MISMATCH = 256 };
 enum { MODE_EVENTS_MISMATCH = 512 };
 enum { GEOMETRY_EVENTS_MISMATCH = 1024 };
+enum { MENU_FOCUS_MISMATCH = 2048 };
 
 static xui_context context;
 static xui_widget bar, bar_clip, original_menu, replacement_menu, standalone_menu, nested_menu;
+static xui_widget focus_anchor, focus_context_menu;
+static const xui_menu_item_t focus_items[] = {
+	{.sText = "Focus first", .iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED},
+	{.sText = "Focus disabled", .iType = XUI_MENU_ITEM_NORMAL},
+	{.sText = "Focus last", .iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED}
+};
 static int calls, value, index;
 static const xui_menubar_item_t initial[] = {
 	{.sText = "&Export", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 10},
@@ -151,6 +159,20 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		}
 		case GEOMETRY_CLOSE:
 			CHECK(xuiMenuBarClose(bar) == XUI_OK);
+			break;
+		case MENU_FOCUS_CONTEXT:
+			CHECK(xuiSetFocusWidget(context, focus_anchor) == XUI_OK);
+			CHECK(xuiMenuOpenAt(focus_context_menu, focus_anchor, 75, 55) == XUI_OK);
+			break;
+		case MENU_FOCUS_BAR:
+			CHECK(xuiSetFocusWidget(context, focus_anchor) == XUI_OK);
+			CHECK(xuiMenuSetItems(replacement_menu, focus_items, 3) == XUI_OK);
+			CHECK(xuiMenuBarOpenItem(bar, 0) == XUI_OK);
+			break;
+		case MENU_FOCUS_KEY:
+			CHECK(xuiInputKeyDown(context, (int)lp, 0) == XUI_OK);
+			CHECK(xuiInputKeyUp(context, (int)lp, 0) == XUI_OK);
+			CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
 			break;
 		default: CHECK(0);
 		}
@@ -507,6 +529,96 @@ static int check_geometry_events(HWND window, IUIAutomation* client, IUIAutomati
 	printf("Menu UIA geometry: move=%d clip=%d restore=%d no-op=%d HWND-move=%d close=%d\n",
 		moved, clipped, restored, noop, host_move, closed);
 	return moved && clipped && restored && noop && host_move && closed ? 0 : GEOMETRY_EVENTS_MISMATCH;
+}
+
+typedef struct menu_focus_sink_t {
+	IUIAutomationFocusChangedEventHandler handler;
+	LONG refs, first, last, disabled, anchor, popup;
+} menu_focus_sink_t;
+
+static ULONG STDMETHODCALLTYPE menu_focus_addref(IUIAutomationFocusChangedEventHandler* p)
+{ return (ULONG)InterlockedIncrement(&((menu_focus_sink_t*)p)->refs); }
+static ULONG STDMETHODCALLTYPE menu_focus_release(IUIAutomationFocusChangedEventHandler* p)
+{ return (ULONG)InterlockedDecrement(&((menu_focus_sink_t*)p)->refs); }
+
+static HRESULT STDMETHODCALLTYPE menu_focus_query(IUIAutomationFocusChangedEventHandler* p, REFIID iid, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationFocusChangedEventHandler))
+		return E_NOINTERFACE;
+	*out = p;
+	menu_focus_addref(p);
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_menu_focus(IUIAutomationFocusChangedEventHandler* p, IUIAutomationElement* sender)
+{
+	menu_focus_sink_t* sink = (menu_focus_sink_t*)p;
+	BSTR name = NULL;
+	(void)IUIAutomationElement_get_CachedName(sender, &name);
+	if (name) {
+		if (!wcscmp(name, L"Focus first")) InterlockedIncrement(&sink->first);
+		else if (!wcscmp(name, L"Focus last")) InterlockedIncrement(&sink->last);
+		else if (!wcscmp(name, L"Focus disabled")) InterlockedIncrement(&sink->disabled);
+		else if (!wcscmp(name, L"Focus return target")) InterlockedIncrement(&sink->anchor);
+		else if (!wcscmp(name, L"Focus popup") || !wcscmp(name, L"Replacement popup"))
+			InterlockedIncrement(&sink->popup);
+	}
+	SysFreeString(name);
+	return S_OK;
+}
+
+static IUIAutomationFocusChangedEventHandlerVtbl menu_focus_vtbl = {
+	menu_focus_query, menu_focus_addref, menu_focus_release, on_menu_focus
+};
+static menu_focus_sink_t menu_focus_events = {.handler = {&menu_focus_vtbl}, .refs = 1};
+
+static BOOL has_focus(IUIAutomationElement* element)
+{
+	BOOL focused;
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(element, &focused));
+	return focused;
+}
+
+static int check_menu_focus(HWND window, IUIAutomation* client, IUIAutomationElement* host, int from_bar)
+{
+	menu_focus_sink_t* sink = &menu_focus_events;
+	const LONG first_before = event_count(&sink->first), last_before = event_count(&sink->last);
+	const LONG disabled_before = event_count(&sink->disabled), popup_before = event_count(&sink->popup);
+	const LONG anchor_before = event_count(&sink->anchor);
+	CHECK(SendMessageW(window, MUTATE, from_bar ? MENU_FOCUS_BAR : MENU_FOCUS_CONTEXT, 0) == 1);
+	IUIAutomationElement* restore = find(client, host, L"Focus return target", TreeScope_Descendants);
+	IUIAutomationElement* popup = find(client, host, from_bar ? L"Replacement popup" : L"Focus popup", TreeScope_Descendants);
+	IUIAutomationElement* first = find(client, popup, L"Focus first", TreeScope_Children);
+	IUIAutomationElement* last = find(client, popup, L"Focus last", TreeScope_Children);
+	IUIAutomationElement* disabled = find(client, popup, L"Focus disabled", TreeScope_Children);
+	int entry = has_focus(first) && !has_focus(popup) && !has_focus(disabled);
+	(void)wait_for_count(&sink->first, first_before + 1, 300);
+	CHECK(SendMessageW(window, MUTATE, MENU_FOCUS_KEY, XUI_KEY_DOWN) == 1);
+	int down = has_focus(last) && !has_focus(first) && !has_focus(disabled);
+	(void)wait_for_count(&sink->last, last_before + 1, 300);
+	CHECK(SendMessageW(window, MUTATE, MENU_FOCUS_KEY, XUI_KEY_UP) == 1);
+	int back = has_focus(first) && !has_focus(last);
+	(void)wait_for_count(&sink->first, first_before + 2, 300);
+	CHECK(SendMessageW(window, MUTATE, MENU_FOCUS_KEY, XUI_KEY_HOME) == 1);
+	Sleep(50);
+	CHECK(SendMessageW(window, MUTATE, MENU_FOCUS_KEY, XUI_KEY_ESCAPE) == 1);
+	int returned = has_focus(restore);
+	(void)wait_for_count(&sink->anchor, anchor_before + 1, 300);
+	IUIAutomationElement_Release(disabled);
+	IUIAutomationElement_Release(last);
+	IUIAutomationElement_Release(first);
+	IUIAutomationElement_Release(popup);
+	IUIAutomationElement_Release(restore);
+	const LONG first_events = event_count(&sink->first) - first_before, last_events = event_count(&sink->last) - last_before;
+	const LONG disabled_events = event_count(&sink->disabled) - disabled_before, popup_events = event_count(&sink->popup) - popup_before;
+	const LONG restored_events = event_count(&sink->anchor) - anchor_before;
+	printf("Menu UIA focus %s: entry=%d down=%d up=%d restore=%d; first=%ld last=%ld disabled=%ld popup=%ld restored=%ld\n",
+		from_bar ? "bar" : "context", entry, down, back, returned, first_events, last_events,
+		disabled_events, popup_events, restored_events);
+	return entry && down && back && returned && first_events == 2 && last_events == 1 &&
+		!disabled_events && !popup_events && restored_events == 1 ? 0 : MENU_FOCUS_MISMATCH;
 }
 
 static int check_access_key(IUIAutomationElement* element, const char* label, const wchar_t* expected)
@@ -957,6 +1069,14 @@ static int run_client(HWND window)
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(other, &title_focused));
 	CHECK(bar_focused && !title_focused);
 	result |= (DWORD)check_geometry_events(window, client, menubar, other);
+	IUIAutomationCacheRequest* menu_focus_cache = NULL;
+	HR(IUIAutomation_CreateCacheRequest(client, &menu_focus_cache));
+	HR(IUIAutomationCacheRequest_AddProperty(menu_focus_cache, UIA_NamePropertyId));
+	HR(IUIAutomation_AddFocusChangedEventHandler(client, menu_focus_cache, &menu_focus_events.handler));
+	result |= (DWORD)check_menu_focus(window, client, host, 0);
+	result |= (DWORD)check_menu_focus(window, client, host, 1);
+	HR(IUIAutomation_RemoveFocusChangedEventHandler(client, &menu_focus_events.handler));
+	IUIAutomationCacheRequest_Release(menu_focus_cache);
 	IUIAutomationElement_Release(other);
 	IUIAutomationElement_Release(menubar);
 	IUIAutomationElement_Release(host);
@@ -1027,6 +1147,12 @@ int main(int argc, char** argv)
 	CHECK(xuiMenuSetItems(standalone_menu, &branch_item, 1) == XUI_OK);
 	CHECK(xuiWidgetSetAccessibleName(standalone_menu, "Context popup") == XUI_OK);
 	CHECK(xuiWidgetSetAccessibleName(nested_menu, "Nested popup") == XUI_OK);
+	CHECK(xuiButtonCreate(context, &focus_anchor, NULL) == XUI_OK && xuiWidgetAddChild(root, focus_anchor) == XUI_OK);
+	CHECK(xuiWidgetSetRect(focus_anchor, (xui_rect_t){16, 184, 144, 28}) == XUI_OK);
+	CHECK(xuiWidgetSetAccessibleName(focus_anchor, "Focus return target") == XUI_OK);
+	CHECK(xuiMenuCreate(context, &focus_context_menu, NULL) == XUI_OK);
+	CHECK(xuiMenuSetItems(focus_context_menu, focus_items, 3) == XUI_OK);
+	CHECK(xuiWidgetSetAccessibleName(focus_context_menu, "Focus popup") == XUI_OK);
 	CHECK(xuiLayout(context) == XUI_OK);
 	CHECK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 420, 240}) == XUI_OK);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
