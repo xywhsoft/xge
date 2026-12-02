@@ -14,7 +14,7 @@
 | `WIDGET` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十一批共享内边距与绘制缓存) | `widget`, `input`, `state_event`, `callback_lifetime`, `drag_drop`, `cache_transition`, `render_schedule`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `BUTTON` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_button_hyperlink_audit.ps1 -NativeSmoke`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
 | `CHECKBOX` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
-| `CHECK_CARD` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十五批原生单选与桌面交互) | `check_card`, `check_card_focus` (离屏像素), `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
+| `CHECK_CARD` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十六批切换通知滚轮与键盘交互) | `check_card`, `check_card_focus` (离屏像素), `run_choice_controls_audit.ps1`, `native_accessibility --check-card-events` (属性通知、禁用、显隐、旧按压和旧句柄), `run_control_pointer_chord_test.ps1 -Win32` |
 | `RADIO` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_pointer_chord_test.ps1 -Win32` |
 | `RADIO_GROUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `run_choice_controls_audit.ps1`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test radio_group_attach_failure` |
 | `TOGGLE` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第二十五批基础按钮链接与选择控件) | `run_choice_controls_audit.ps1`, `run_control_pointer_chord_test.ps1 -Win32`, `default_font_controls` |
@@ -48,7 +48,7 @@
 | `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `window`, `window_pixel`, `native_accessibility`, `default_font_controls` |
 | `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `dock_panel`, `dock_panel_pixel`, `default_font_controls` |
 | `SCROLLBAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十批原生按键来源与控件补验) | `scrollbar`, `scrollbar_win32` (含捕获映射和两轴键盘), `scroll_frame`, `scroll_pixel`, `native_accessibility` (含 `--scrollbar-drag`) |
-| `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十七批捕获边界与大组选项挂载) | `scroll_frame`, `scroll_pixel`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
+| `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十六批切换通知滚轮与键盘交互) | `scroll_frame`, `scroll_frame_win32` (双轴、嵌套滚轮、键盘和捕获), `scroll_pixel`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `SCROLL_VIEW` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十六批滚动平移与输入资源边界) | `scroll_view`, `scroll_view_win32` (含焦点后待布局、滚轮、嵌套捕获和部分可见滑块), `scroll_view_resources` (构造回滚和大内容平移), `scroll_view_translation` (裁剪、像素、通知和重入), `scroll_pixel`, `focus_visibility`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `list_view` (含 `--keyboard-audit`), `list_virtual`, `list_virtual_owned`, `native_accessibility` (含 `--list-focus`), `run_list_view_audit.ps1` |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十一批选择器失败回滚与树节点提交) | `tree_view` (含展开定位、装饰区命中和拖拽回调重入), `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
@@ -60,9 +60,9 @@
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menu`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
 | `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十九批菜单和编辑控件的默认字体) | `menubar`, `menubar_pixel`, `run_menu_interaction_audit.ps1`, `default_font_controls` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix`, `run_cascader_win32_events_audit.ps1` (HWND 层的弹层加入、脱离和隐藏), `default_font_controls` |
-| `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` (菜单路由、溢出回焦、重排和捕获释放重入), `default_font_controls` |
+| `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十六批切换通知滚轮与键盘交互) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` (菜单路由、溢出回焦、重排、命令启用状态和释放捕获重入), `default_font_controls` |
 | `STATUSBAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十一批状态测量分区焦点与提示视口) | `statusbar` (含 32 项测量预算与代理重入), `statusbar_win32_accessibility`, `default_font_controls` |
-| `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十三批原生单选操作与捕获回滚) | `combobox` (弹层回焦、选区与超长选项拒绝), `run_combobox_late_failure_test.ps1` (编辑、模式、菜单和受保护旧值), `combobox_win32_activation`, `color_picker_win32_accessibility --owner-values`, `popup_focus`, `style_pickers` |
+| `COMBOBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十六批切换通知滚轮与键盘交互) | `combobox` (弹层回焦、选区与超长选项拒绝), `run_combobox_late_failure_test.ps1` (编辑、模式、菜单和受保护旧值), `combobox_win32_activation` (含交错按键和回焦后连发), `color_picker_win32_accessibility --owner-values`, `popup_focus`, `style_pickers` |
 | `CASCADER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十五批原生单选与桌面交互) | `cascader`, `cascader_interaction`, `cascader_win32_activation` (跨焦点按键重复), `cascader_win32_accessibility` (各列、裁剪、滚入和退役), `run_cascader_win32_events_audit.ps1` (跨进程结构、单选操作、批次去重、DPI 和 `-SelectionCost`), `run_cascader_round51_audit.ps1` (构造、替换和资源故障), `style_pickers`, `selection_navigation` |
 | `COLOR_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十一批选择器失败回滚与树节点提交) | `color_picker` (捕获重入、丢失释放、键盘目标), `color_picker_win32_accessibility` (跨进程主控件及字段通知、失效身份、布局计数), `run_color_picker_mutation_fault_audit.ps1` (重绘申请失败及重试), `constructor_retirement`, `style_pickers`, `default_font_controls` |
 | `DATE_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十八批独立值通知选择器故障与图标访问) | `date_picker` (含限值、精度、年月焦点、回调重入和热遍历), `date_picker_resources` (构造、草稿、模式、可空和外观回滚), `date_picker_pixel`, `date_picker_win32_accessibility` (弹层命令、时间字段和跨进程通知), `style_pickers`, `default_font_controls` |
