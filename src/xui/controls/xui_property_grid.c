@@ -2319,10 +2319,22 @@ XUI_API int xuiPropertyGridGetCategoryExpanded(xui_widget pWidget, int iCategory
 	return __xuiPropertyGridValidCategory(pData, iCategory) ? pData->arrCategories[iCategory].bExpanded : 0;
 }
 
+static int __xuiPropertyGridStoreSelection(xui_property_grid_data_t* pData, int iProperty)
+{
+	int iOldProperty = pData->iSelectedProperty;
+	pData->iSelectedProperty = iProperty;
+	for ( int iRow = 0; iRow < pData->iVisibleCount; iRow++ ) {
+		pData->arrRows[iRow].bSelected = (__xuiPropertyGridVisibleRowProperty(pData, iRow) == iProperty);
+	}
+	if ( iOldProperty != iProperty && __xuiPropertyGridDescriptionHasPanel(pData->iDescriptionMode) ) {
+		return xuiWidgetInvalidate(pData->pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	}
+	return XUI_OK;
+}
+
 XUI_API int xuiPropertyGridSetSelected(xui_widget pWidget, int iProperty)
 {
 	xui_property_grid_data_t* pData;
-	int iOldProperty;
 	int iRow;
 	int iRet;
 
@@ -2340,16 +2352,7 @@ XUI_API int xuiPropertyGridSetSelected(xui_widget pWidget, int iProperty)
 		iRet = XUI_OK;
 	}
 	if ( iRet != XUI_OK ) return iRet;
-	iOldProperty = pData->iSelectedProperty;
-	pData->iSelectedProperty = iProperty;
-	for ( iRow = 0; iRow < pData->iVisibleCount; iRow++ ) {
-		pData->arrRows[iRow].bSelected = (__xuiPropertyGridVisibleRowProperty(pData, iRow) == iProperty);
-	}
-	if ( iOldProperty != iProperty && __xuiPropertyGridDescriptionHasPanel(pData->iDescriptionMode) ) {
-		iRet = xuiWidgetInvalidate(pWidget,
-			XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	}
-	return iRet;
+	return __xuiPropertyGridStoreSelection(pData, iProperty);
 }
 
 XUI_API int xuiPropertyGridGetSelected(xui_widget pWidget)
@@ -2737,7 +2740,9 @@ XUI_API int xuiPropertyGridIsEditing(xui_widget pWidget)
 XUI_API int xuiPropertyGridBeginEdit(xui_widget pWidget, int iProperty)
 {
 	xui_property_grid_data_t* pData;
+	xui_context pContext;
 	int iRow;
+	int iAccepted;
 
 	pData = __xuiPropertyGridGetData(pWidget);
 	if ( !__xuiPropertyGridValidProperty(pData, iProperty) ||
@@ -2745,7 +2750,22 @@ XUI_API int xuiPropertyGridBeginEdit(xui_widget pWidget, int iProperty)
 		return 0;
 	}
 	iRow = __xuiPropertyGridVisiblePropertyRow(pData, iProperty);
-	return (iRow >= 0 && pData->pTableGrid != NULL) ? xuiTableGridBeginEdit(pData->pTableGrid, iRow, 1) : 0;
+	if ( iRow < 0 || pData->pTableGrid == NULL ) return 0;
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	iAccepted = xuiTableGridBeginEdit(pData->pTableGrid, iRow, 1);
+	if ( iAccepted && !xuiInternalContextDestroyPending(pContext) &&
+	     __xuiPropertyGridWidgetAlive(pWidget, pData) && xuiTableGridIsEditing(pData->pTableGrid) ) {
+		int iSelectedRow, iSelectedColumn;
+		/* TableGrid selects the editor cell without notifying PropertyGrid. */
+		if ( xuiTableViewGetSelectedCell(pData->pTableView, &iSelectedRow, &iSelectedColumn) == XUI_OK &&
+		     iSelectedRow == iRow && iSelectedColumn == 1 &&
+		     __xuiPropertyGridVisibleRowProperty(pData, iRow) == iProperty ) {
+			(void)__xuiPropertyGridStoreSelection(pData, iProperty);
+		}
+	}
+	xuiInternalOperationLeave(pContext);
+	return iAccepted;
 }
 
 XUI_API int xuiPropertyGridEndEdit(xui_widget pWidget, int bCommit)
