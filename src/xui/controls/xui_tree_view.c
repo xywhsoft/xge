@@ -3632,6 +3632,7 @@ XUI_API int xuiTreeViewSetNodeEnabled(xui_widget pWidget, int iNodeId, int bEnab
 	int iNode;
 	int iOldSelectedId;
 	int iOldFocusVisible;
+	int bKeepFocus;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iNode = __xuiTreeViewFindNodeData(pData, iNodeId);
@@ -3643,7 +3644,10 @@ XUI_API int xuiTreeViewSetNodeEnabled(xui_widget pWidget, int iNodeId, int bEnab
 	iOldSelectedId = pData->iSelectedId;
 	iOldFocusVisible = pData->iFocusVisible;
 	pData->arrNodes[iNode].bEnabled = bEnabled;
+	/* Enabling a node does not move rows or couple keyboard focus to selection. */
+	bKeepFocus = __xuiTreeViewNodeEnabledData(pData, __xuiTreeViewFocusNode(pData));
 	__xuiTreeViewNormalizeVisibleState(pData, -1);
+	if ( bKeepFocus ) pData->iFocusVisible = iOldFocusVisible;
 	pData->iChangeCount++;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	if ( pData->iSelectedId != iOldSelectedId ) {

@@ -7,6 +7,7 @@
 #include <string.h>
 
 enum { WIDTH = 320, HEIGHT = 280, COUNT = 18, FIRST = 100, FOCUSED = 102, LAST = FIRST + COUNT - 1 };
+enum { SELECTED = 701, FOCUS = 1702, SIBLING = 903, HIDDEN = 2904 };
 
 typedef struct fixture_t {
 	HWND window;
@@ -135,7 +136,91 @@ static void keyboard_menu(fixture_t* f, const char* label, int id, int hidden_si
 	}
 }
 
-static void run(HWND window)
+static int row_focused(const fixture_t* f, int id, uint64_t* identity)
+{
+	const int index = xuiTreeViewGetVisibleIndexOfId(f->tree, id);
+	const int model_index = xuiTreeViewFindNode(f->tree, id);
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	if (index < 0 || model_index < 0 ||
+		!OK(xuiWidgetGetAccessibleNode(f->tree, model_index + 1, &node))) return 0;
+	if (*identity != 0 && *identity != node.iId) return 0;
+	*identity = node.iId;
+	return xuiTreeViewGetFocusIndex(f->tree) == index && (node.iState & XUI_ACCESSIBLE_STATE_FOCUSED);
+}
+
+static int click_check(const fixture_t* f, int id)
+{
+	const int index = xuiTreeViewGetVisibleIndexOfId(f->tree, id);
+	if (index < 0) return 0;
+	const POINT at = item_point(f, index, 30, 10);
+	return mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, at) && mouse(f, WM_LBUTTONUP, 0, at);
+}
+
+static void check_enabled_focus(fixture_t* f, const char* label, int target, int enabled, int selected)
+{
+	uint64_t identity = 0;
+	REQUIRE(OK(xuiTreeViewSetSelected(f->tree, SELECTED)) &&
+		OK(xuiTreeViewSetNodeChecked(f->tree, FOCUS, 0)) &&
+		click_check(f, FOCUS) && row_focused(f, FOCUS, &identity) &&
+		xuiTreeViewGetSelected(f->tree) == SELECTED &&
+		xuiTreeViewGetNodeChecked(f->tree, FOCUS));
+
+	const int notices = xuiTreeViewGetSelectCount(f->tree);
+	const int callbacks = f->select_calls;
+	REQUIRE(OK(xuiTreeViewSetNodeEnabled(f->tree, target, enabled)) &&
+		xuiTreeViewGetSelected(f->tree) == selected &&
+		!xuiTreeViewGetNodeExpanded(f->tree, SIBLING) &&
+		xuiTreeViewGetVisibleIndexOfId(f->tree, HIDDEN) == -1);
+	const int kept = row_focused(f, FOCUS, &identity);
+	REQUIRE(key(f, VK_SPACE, 0x39));
+	const int focused_checked = xuiTreeViewGetNodeChecked(f->tree, FOCUS);
+	const int selected_checked = xuiTreeViewGetNodeChecked(f->tree, SELECTED);
+	printf("%s: kept_focus=%d focused_checked=%d selected_checked=%d selection=%d callbacks=%d\n",
+		label, kept, focused_checked, selected_checked, xuiTreeViewGetSelected(f->tree),
+		f->select_calls - callbacks);
+	if (!kept || focused_checked || selected_checked || xuiTreeViewGetSelected(f->tree) != selected ||
+		xuiTreeViewGetSelectCount(f->tree) != notices || f->select_calls != callbacks) {
+		++behavior_failures;
+		printf("FAIL %s: enable-state change redirected focus or Space\n", label);
+	}
+	REQUIRE(OK(xuiTreeViewSetNodeChecked(f->tree, SELECTED, 0)));
+cleanup:
+	return;
+}
+
+static void run_enabled_focus(fixture_t* f)
+{
+	const xui_tree_view_node_t nodes[] = {
+		{.iId = SELECTED, .iParent = -1, .sText = "Selected", .bEnabled = 1, .bCheckReserved = 1},
+		{.iId = SIBLING, .iParent = -1, .sText = "Collapsed sibling", .bEnabled = 1},
+		{.iId = HIDDEN, .iParent = SIBLING, .sText = "Hidden child", .bEnabled = 1},
+		{.iId = FOCUS, .iParent = -1, .sText = "Focused", .bEnabled = 1, .bCheckReserved = 1},
+	};
+	uint64_t identity = 0;
+	REQUIRE(OK(xuiTreeViewSetNodes(f->tree, nodes, sizeof(nodes) / sizeof(nodes[0]))) &&
+		OK(xuiLayout(f->context)) && xuiTreeViewGetVisibleCount(f->tree) == 3 &&
+		xuiTreeViewGetVisibleIndexOfId(f->tree, FOCUS) == 2);
+	check_enabled_focus(f, "disable-collapsed-sibling", SIBLING, 0, SELECTED);
+	REQUIRE(OK(xuiTreeViewSetSelected(f->tree, SELECTED)) &&
+		key(f, VK_DOWN, 0x150) && xuiTreeViewGetSelected(f->tree) == FOCUS);
+	check_enabled_focus(f, "enable-collapsed-sibling", SIBLING, 1, SELECTED);
+	check_enabled_focus(f, "disable-selected-row", SELECTED, 0, -1);
+
+	REQUIRE(OK(xuiTreeViewSetNodeEnabled(f->tree, SELECTED, 1)) &&
+		OK(xuiTreeViewSetSelected(f->tree, SELECTED)) && click_check(f, FOCUS) &&
+		row_focused(f, FOCUS, &identity));
+	identity = 0;
+	const int callbacks = f->select_calls;
+	REQUIRE(OK(xuiTreeViewSetNodeEnabled(f->tree, FOCUS, 0)) &&
+		row_focused(f, SELECTED, &identity) &&
+		OK(xuiTreeViewSetNodeEnabled(f->tree, FOCUS, 1)) &&
+		row_focused(f, SELECTED, &identity) && f->select_calls == callbacks);
+	puts("disable-focused-row: fallback and re-enable passed");
+cleanup:
+	return;
+}
+
+static void run(HWND window, int enabled_focus)
 {
 	fixture_t f = {.window = window};
 	xui_widget root = NULL;
@@ -144,11 +229,16 @@ static void run(HWND window)
 		OK(xuiWidgetCreate(f.context, &root)) && OK(xuiSetRootWidget(f.context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiTreeViewCreate(f.context, &f.tree, NULL)) &&
 		OK(xuiWidgetAddChild(root, f.tree)) && OK(xuiWidgetSetRect(f.tree, (xui_rect_t){37, 86, 160, 73})) &&
-		OK(xuiTreeViewSetMetrics(f.tree, 20, 18, 8, 1)) && OK(xuiTreeViewSetAdapter(f.tree, get_count, get_node, &f)) &&
+		OK(xuiTreeViewSetMetrics(f.tree, 20, 18, 8, 1)) &&
+		(enabled_focus || OK(xuiTreeViewSetAdapter(f.tree, get_count, get_node, &f))) &&
 		OK(xuiTreeViewSetContextMenu(f.tree, on_context, &f)) && OK(xuiTreeViewSetSelect(f.tree, on_select, &f)) &&
 		OK(xuiLayout(f.context)) &&
 		OK(xuiSetFocusWidget(f.context, f.tree)) && pump(&f));
 	ran = 1;
+	if (enabled_focus) {
+		run_enabled_focus(&f);
+		goto cleanup;
+	}
 
 	REQUIRE(key(&f, VK_HOME, 0x147));
 	keyboard_menu(&f, "visible", FIRST, 0);
@@ -196,18 +286,19 @@ cleanup:
 
 static int frame(void* user)
 {
-	(void)user;
 	HWND window = (HWND)xgePlatformNativeHandle();
 	if (CHECK(window && IsWindow(window))) {
 		ShowWindow(window, SW_HIDE);
-		run(window);
+		run(window, *(const int*)user);
 	}
 	xgeQuit();
 	return XGE_OK;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+	const int enabled_focus = argc == 2 && strcmp(argv[1], "--enable-focus") == 0;
+	if (argc != 1 && !enabled_focus) return 2;
 	char name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	snprintf(name, sizeof(name), "XUI-TreeView-Context-%lu", GetCurrentProcessId());
@@ -221,7 +312,8 @@ int main(void)
 		.iRunMode = XGE_RUN_GAME_LOOP, .sTitle = "TreeView context test"};
 	int status = xgeInit(&desc);
 	if (status == XGE_OK) {
-		status = xgeRun(frame, NULL);
+		int mode = enabled_focus;
+		status = xgeRun(frame, &mode);
 		xgeUnit();
 	}
 	SetThreadDesktop(original);
