@@ -1920,7 +1920,8 @@ static int __xuiChartSyncFocus(xui_widget pWidget, xui_chart_data_t* pData, int 
 	pData->bKeyboardBrush = 0;
 	if ( !__xuiChartTargetValid(pData, &pData->tHover) ) pData->tHover = tNone;
 	if ( !__xuiChartTargetValid(pData, &pData->tSelected) ) {
-		pData->tSelected = bAutoFocusable && xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ? tFirst : tNone;
+		(void)__xuiChartSelectTarget(pWidget, pData,
+			bAutoFocusable && xuiGetFocusWidget(pContext) == pWidget ? tFirst : tNone);
 	}
 	xuiInternalOperationEnter(pContext);
 	if ( bChanged ) iRet = xuiWidgetSetTabStop(pWidget, bAutoFocusable);
@@ -3779,7 +3780,6 @@ XUI_API int xuiChartClearSeries(xui_widget pWidget)
 	pData->iSeriesCount = 0;
 	pData->bDataRangeValid = 0;
 	memset(&pData->tHover, 0, sizeof(pData->tHover));
-	memset(&pData->tSelected, 0, sizeof(pData->tSelected));
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	__xuiChartStartAnimation(pData);
 	return __xuiChartInvalidateAndSyncFocus(pWidget, pData,

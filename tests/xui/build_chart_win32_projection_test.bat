@@ -19,4 +19,6 @@ if errorlevel 1 exit /b 1
 "%TEST%"
 if errorlevel 1 exit /b %errorlevel%
 "%TEST%" --selection
+if errorlevel 1 exit /b %errorlevel%
+"%TEST%" --replacement
 exit /b %errorlevel%

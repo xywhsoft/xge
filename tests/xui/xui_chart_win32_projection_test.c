@@ -17,7 +17,7 @@ static const xui_chart_point_t points[] = {
 };
 static unsigned char pixels[HEIGHT][WIDTH][4];
 static int checks, failures, setup_failures, ran;
-static int selection_only;
+static enum { PROJECTION, SELECTION, REPLACEMENT } mode;
 
 typedef struct fixture_t {
 	HWND window;
@@ -27,6 +27,7 @@ typedef struct fixture_t {
 	xui_surface target;
 	int menus;
 	int selection_events;
+	uint64_t selection_event_target;
 	xui_chart_hit_t hit;
 	float menu_x, menu_y;
 } fixture_t;
@@ -51,7 +52,7 @@ static int context_menu(xui_widget widget, const xui_chart_hit_t* hit, float x, 
 static int pump(fixture_t* f)
 {
 	return OK(xuiProxyXgePumpInputRect(f->ui, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
-		OK(xuiDispatchPendingEvents(f->ui)) && (!selection_only || OK(xuiUpdate(f->ui, 0)));
+		OK(xuiDispatchPendingEvents(f->ui)) && (mode == PROJECTION || OK(xuiUpdate(f->ui, 0)));
 }
 
 static int mouse(fixture_t* f, UINT msg, WPARAM keys, POINT at)
@@ -285,7 +286,18 @@ static void accessibility_event(xui_context ui, xui_widget widget, const xui_acc
 {
 	fixture_t* f = user;
 	(void)ui;
-	if (widget == f->chart && event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED) ++f->selection_events;
+	if (widget != f->chart || event->iType != XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED) return;
+	++f->selection_events;
+	if (mode != REPLACEMENT) return;
+	f->selection_event_target = 0;
+	const int count = xuiWidgetGetAccessibleNodeCount(widget);
+	for (int i = 1; i < count; ++i) {
+		xui_accessible_node_t node = {.iSize = sizeof(node)};
+		if (OK(xuiWidgetGetAccessibleNode(widget, i, &node)) && (node.iState & XUI_ACCESSIBLE_STATE_SELECTED)) {
+			f->selection_event_target = node.iId;
+			break;
+		}
+	}
 }
 
 static int cache_updates(fixture_t* f)
@@ -311,6 +323,55 @@ static int selected(fixture_t* f, int index)
 static int empty_bounds(xui_accessible_node_t node)
 {
 	return (node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && node.tBounds.fW == 0 && node.tBounds.fH == 0;
+}
+
+static void selection_after_replacement(fixture_t* f)
+{
+	const xui_chart_point_t replacement[] = {
+		{.x = 4, .y = 24, .label = "new zero"}, {.x = 3, .y = 36, .label = "new one"},
+		{.x = 1, .y = 48, .label = "new two"}
+	};
+	xui_accessible_node_t first = {.iSize = sizeof(first)}, old = first, other = first, node = first;
+	int series = -1, next = -1;
+	REQUIRE(OK(xuiChartAddSeries(f->chart, XUI_CHART_SERIES_SCATTER, "Primary", &series)) &&
+		OK(xuiChartSetSeriesData(f->chart, series, points, 3)) &&
+		OK(xuiChartAddSeries(f->chart, XUI_CHART_SERIES_SCATTER, "Secondary", &next)) &&
+		OK(xuiChartSetSeriesData(f->chart, next, points + 3, 1)) &&
+		OK(xuiSetAccessibilityEventCallback(f->ui, accessibility_event, f)) &&
+		OK(xuiSetFocusWidget(f->ui, f->chart)) && pump(f) &&
+		key(f, VK_RIGHT, 0) && key(f, VK_RIGHT, 0) && selected(f, 3));
+	REQUIRE(OK(xuiWidgetGetAccessibleNode(f->chart, 1, &first)) &&
+		OK(xuiWidgetGetAccessibleNode(f->chart, 3, &old)) &&
+		OK(xuiWidgetGetAccessibleNode(f->chart, 4, &other)) && f->selection_event_target == old.iId);
+
+	int events = f->selection_events;
+	CHECK(OK(xuiChartSetSeriesData(f->chart, series, replacement, 3)) && pump(f) && selected(f, 3));
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, 3, &node)) && node.iId == old.iId &&
+		node.sName && strcmp(node.sName, "new two") == 0 && node.tRange.fValue == 48);
+	CHECK(f->selection_events == events);
+
+	REQUIRE(OK(xuiChartSetSeriesData(f->chart, series, replacement, 2)) && pump(f));
+	CHECK(selected(f, 1) && xuiGetFocusWidget(f->ui) == f->chart);
+	CHECK(f->selection_events == events + 1 && f->selection_event_target == first.iId);
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, 1, &node)) && node.iId == first.iId);
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, 3, &node)) && node.iId == other.iId);
+	CHECK(xuiWidgetPerformAccessibleAction(f->chart, old.iId, XUI_ACCESSIBLE_ACTION_SET_SELECTION,
+		NULL) == XUI_ERROR_NOT_FOUND);
+	events = f->selection_events;
+	CHECK(OK(xuiChartSetSeriesData(f->chart, series, replacement, 2)) && pump(f) &&
+		f->selection_events == events);
+
+	REQUIRE(key(f, VK_END, 0) && selected(f, 3) && f->selection_event_target == other.iId);
+	events = f->selection_events;
+	REQUIRE(OK(xuiChartClearSeries(f->chart)) && pump(f));
+	CHECK(xuiWidgetGetAccessibleNodeCount(f->chart) == 1 && xuiGetFocusWidget(f->ui) == NULL);
+	CHECK(f->selection_events == events + 1 && f->selection_event_target == 0);
+	CHECK(xuiWidgetPerformAccessibleAction(f->chart, other.iId, XUI_ACCESSIBLE_ACTION_SET_SELECTION,
+		NULL) == XUI_ERROR_NOT_FOUND);
+	events = f->selection_events;
+	CHECK(OK(xuiChartClearSeries(f->chart)) && pump(f) && f->selection_events == events);
+cleanup:
+	return;
 }
 
 static void selection_and_clipping(fixture_t* f)
@@ -444,7 +505,11 @@ static void run(HWND window, float scale)
 		OK(xuiChartSetContextMenu(f.chart, context_menu, &f)) &&
 		OK(xuiLayout(f.ui)) && OK(f.proxy.surfaceCreate(&f.proxy, &f.target, &surface)) && pump(&f));
 	printf("Chart Win32 %.2fx\n", scale);
-	if (selection_only) {
+	if (mode == REPLACEMENT) {
+		selection_after_replacement(&f);
+		goto cleanup;
+	}
+	if (mode == SELECTION) {
 		selection_and_clipping(&f);
 		goto cleanup;
 	}
@@ -490,8 +555,12 @@ static int frame(void* user)
 
 int main(int argc, char** argv)
 {
-	if (argc > 1 && strcmp(argv[1], "--selection") != 0) return 2;
-	selection_only = argc > 1;
+	if (argc > 2) return 2;
+	if (argc == 2) {
+		if (strcmp(argv[1], "--selection") == 0) mode = SELECTION;
+		else if (strcmp(argv[1], "--replacement") == 0) mode = REPLACEMENT;
+		else return 2;
+	}
 	char name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	snprintf(name, sizeof(name), "XUI-Chart-Test-%lu", GetCurrentProcessId());
@@ -511,7 +580,7 @@ int main(int argc, char** argv)
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
 	printf("Chart Win32 %s: %d checks, %d failures, %d setup failures; frame=%d status=%d\n",
-		selection_only ? "selection" : "projection",
+		mode == REPLACEMENT ? "replacement" : mode == SELECTION ? "selection" : "projection",
 		checks, failures, setup_failures, ran, status);
 	return status != XGE_OK || !ran || setup_failures ? 2 : failures != 0;
 }
