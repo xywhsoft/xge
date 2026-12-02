@@ -1782,8 +1782,8 @@ static int __xuiMenuAccessibleGet(xui_widget pWidget, int iIndex,
 	pNode->iColumn = 0;
 	pNode->iRowCount = 1;
 	pNode->iColumnCount = 1;
-	pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
 	if ( !__xuiMenuItemEnabled(pItem) ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
+	/* The highlighted row is a navigation target, not an independently selectable item. */
 	if ( iItem == pData->iHover ) pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
 	if ( (pItem->iState & XUI_MENU_ITEM_CHECKED) != 0u ) pNode->iState |= XUI_ACCESSIBLE_STATE_CHECKED;
 	if ( pItem->iType == XUI_MENU_ITEM_SUBMENU ) {
@@ -1832,20 +1832,17 @@ static int __xuiMenuAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		if ( pData->arrItems[iIndex].iType != XUI_MENU_ITEM_SUBMENU ) return XUI_ERROR_UNSUPPORTED;
 		iRet = __xuiMenuSetHover(pWidget, pData, iIndex);
 		if ( iRet != XUI_OK ) return iRet;
-		return __xuiMenuCommit(pWidget, pData, iIndex);
+		return __xuiMenuOpenSubmenu(pWidget, pData, iIndex);
 	}
-	if ( iAction == XUI_ACCESSIBLE_ACTION_TOGGLE ) {
-		if ( pData->arrItems[iIndex].iType != XUI_MENU_ITEM_CHECK &&
-		     pData->arrItems[iIndex].iType != XUI_MENU_ITEM_RADIO ) return XUI_ERROR_UNSUPPORTED;
+	if ( iAction == XUI_ACCESSIBLE_ACTION_ACTIVATE || iAction == XUI_ACCESSIBLE_ACTION_TOGGLE ) {
+		const int iType = pData->arrItems[iIndex].iType;
+		if ( iType == XUI_MENU_ITEM_SUBMENU || (iAction == XUI_ACCESSIBLE_ACTION_TOGGLE &&
+		     iType != XUI_MENU_ITEM_CHECK && iType != XUI_MENU_ITEM_RADIO) ) return XUI_ERROR_UNSUPPORTED;
 		iRet = __xuiMenuSetHover(pWidget, pData, iIndex);
 		if ( iRet != XUI_OK ) return iRet;
-		return __xuiMenuCommit(pWidget, pData, iIndex);
-	}
-	if ( iAction == XUI_ACCESSIBLE_ACTION_ACTIVATE ) {
-		if ( pData->arrItems[iIndex].iType == XUI_MENU_ITEM_SUBMENU ) return XUI_ERROR_UNSUPPORTED;
-		iRet = __xuiMenuSetHover(pWidget, pData, iIndex);
-		if ( iRet != XUI_OK ) return iRet;
-		return __xuiMenuCommit(pWidget, pData, iIndex);
+		iRet = __xuiMenuCommit(pWidget, pData, iIndex);
+		/* Accessibility actions return status, not an input propagation flag. */
+		return iRet == XUI_EVENT_DISPATCH_STOP ? XUI_OK : iRet;
 	}
 	return XUI_ERROR_UNSUPPORTED;
 }

@@ -145,7 +145,6 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationElement *host = NULL, *toolbar, *command, *pin, *hidden, *more, *popup, *row, *disabled, *replacement;
 	IUIAutomationInvokePattern *invoke, *hidden_invoke, *more_invoke, *row_invoke, *disabled_invoke, *replacement_invoke;
 	IUIAutomationTogglePattern* toggle;
-	IUIAutomationSelectionItemPattern* row_selection;
 	enum ToggleState toggle_state;
 	BOOL flag, same;
 	HRESULT hr, stale_focus, stale_invoke;
@@ -217,8 +216,7 @@ static DWORD WINAPI client_thread(void* user)
 	check_role(row, UIA_MenuItemControlTypeId);
 	row_invoke = pattern(row, UIA_InvokePatternId);
 	disabled_invoke = pattern(disabled, UIA_InvokePatternId);
-	row_selection = pattern(row, UIA_SelectionItemPatternId);
-	CHECK(row_invoke && row_selection);
+	CHECK(row_invoke);
 	HR(IUIAutomationElement_get_CurrentIsEnabled(disabled, &flag));
 	CHECK(!flag);
 	if (disabled_invoke) {
@@ -227,14 +225,10 @@ static DWORD WINAPI client_thread(void* user)
 	}
 	CHECK(IUIAutomationElement_SetFocus(disabled) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
 	HR(IUIAutomationElement_SetFocus(row));
-	HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(row_selection, &flag));
-	CHECK(flag);
-	hr = IUIAutomationSelectionItemPattern_Select(row_selection);
-	printf("Overflow Menu SelectionItem.Select probe: %08lx (Menu provider)\n", (unsigned long)hr);
 	CHECK(read_state(window, COMMITS) == 0 && read_state(window, MENU_OPEN));
 	hr = IUIAutomationInvokePattern_Invoke(row_invoke);
 	CHECK(read_state(window, COMMITS) == 1 && read_state(window, MENU_VALUE) == 30 && !read_state(window, MENU_OPEN));
-	printf("Overflow Menu Invoke probe: %08lx (committed value 30)\n", (unsigned long)hr);
+	/* Old Menu providers report E_INVALIDARG after committing; the Menu probe tests the result strictly. */
 	CHECK(SUCCEEDED(hr) || hr == E_INVALIDARG);
 	check_focus(more, TRUE);
 	mutate(window, BAR_DISABLE);
@@ -272,7 +266,6 @@ static DWORD WINAPI client_thread(void* user)
 		read_state(window, COMMAND_VALUE) == 99);
 
 	IUIAutomationInvokePattern_Release(replacement_invoke);
-	IUIAutomationSelectionItemPattern_Release(row_selection);
 	IUIAutomationInvokePattern_Release(row_invoke);
 	IUIAutomationInvokePattern_Release(more_invoke);
 	IUIAutomationInvokePattern_Release(hidden_invoke);
