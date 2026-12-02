@@ -4,6 +4,7 @@
 #include "xui_pointer_press_internal.h"
 #ifdef _WIN32
 #include "xui_menubar_win32_internal.h"
+#include "xui_native_accessibility_internal.h"
 #endif
 
 #include <ctype.h>
@@ -22,6 +23,8 @@ typedef struct xui_menubar_data_t {
 	struct xui_menubar_data_t* pNext;
 	xui_font pFont;
 	xui_menubar_item_t arrItems[XUI_MENUBAR_ITEM_CAPACITY];
+	uint64_t arrAccessibleItemIds[XUI_MENUBAR_ITEM_CAPACITY];
+	uint64_t iLastAccessibleItemId;
 	char* arrDisplayText[XUI_MENUBAR_ITEM_CAPACITY];
 	float arrTextWidth[XUI_MENUBAR_ITEM_CAPACITY];
 	unsigned char arrSelectBound[XUI_MENUBAR_ITEM_CAPACITY];
@@ -363,29 +366,23 @@ static int __xuiMenuBarItemValid(xui_widget pWidget, const xui_menubar_item_t* p
 	return __xuiMenuBarMenuValid(pWidget, pItem->pMenu);
 }
 
+static int __xuiMenuBarSameTitle(const xui_menubar_item_t* pCurrent, const xui_menubar_item_t* pNext)
+{
+	const char* sCurrent = pCurrent->sText != NULL ? pCurrent->sText : "";
+	const char* sNext = pNext->sText != NULL ? pNext->sText : "";
+	return strcmp(sCurrent, sNext) == 0 && pCurrent->iValue == pNext->iValue &&
+		pCurrent->pMenu == pNext->pMenu && pCurrent->pUser == pNext->pUser;
+}
+
 static int __xuiMenuBarItemsEqual(const xui_menubar_data_t* pData,
 	const xui_menubar_item_t* pItems, int iCount)
 {
-	const xui_menubar_item_t* pCurrent;
-	const xui_menubar_item_t* pNext;
-	const char* sCurrent;
-	const char* sNext;
-	int iMnemonic;
-	int i;
-
-	if ( pData == NULL || pData->iItemCount != iCount ) return 0;
-	for ( i = 0; i < iCount; i++ ) {
-		pCurrent = &pData->arrItems[i];
-		pNext = &pItems[i];
-		sCurrent = pCurrent->sText != NULL ? pCurrent->sText : "";
-		sNext = pNext->sText != NULL ? pNext->sText : "";
-		iMnemonic = pNext->iMnemonic != 0 ? __xuiMenuBarAsciiUpper(pNext->iMnemonic) : 0;
-		if ( strcmp(sCurrent, sNext) != 0 ||
-		     pCurrent->iState != pNext->iState ||
-		     pCurrent->iValue != pNext->iValue ||
-		     pCurrent->iMnemonic != iMnemonic ||
-		     pCurrent->pMenu != pNext->pMenu ||
-		     pCurrent->pUser != pNext->pUser ) return 0;
+	if ( pData->iItemCount != iCount ) return 0;
+	for ( int i = 0; i < iCount; i++ ) {
+		const xui_menubar_item_t* pCurrent = &pData->arrItems[i];
+		const xui_menubar_item_t* pNext = &pItems[i];
+		if ( !__xuiMenuBarSameTitle(pCurrent, pNext) || pCurrent->iState != pNext->iState ||
+		     pCurrent->iMnemonic != __xuiMenuBarAsciiUpper(pNext->iMnemonic) ) return 0;
 	}
 	return 1;
 }
@@ -1739,8 +1736,8 @@ static int __xuiMenuBarAccessibleGet(xui_widget pWidget, int iIndex,
 	__xuiMenuBarResolve(pWidget, pData, &tResolved);
 	iRet = __xuiMenuBarLayoutItems(pWidget, pData, &tResolved, NULL);
 	if ( iRet != XUI_OK ) return iRet;
-	pNode->iId = (uint64_t)iIndex + 1u;
 	if ( iIndex == 0 ) {
+		pNode->iId = 1;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_MENU;
 		pNode->sName = xuiWidgetGetAccessibleName(pWidget) != NULL ?
 			xuiWidgetGetAccessibleName(pWidget) : "Menu bar";
@@ -1754,6 +1751,7 @@ static int __xuiMenuBarAccessibleGet(xui_widget pWidget, int iIndex,
 	}
 	iItem = iIndex - 1;
 	pItem = &pData->arrItems[iItem];
+	pNode->iId = pData->arrAccessibleItemIds[iItem];
 	pNode->iParentId = 1;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_MENU_ITEM;
 	pNode->sName = pData->arrDisplayText[iItem] != NULL ? pData->arrDisplayText[iItem] : "";
@@ -1793,8 +1791,10 @@ static int __xuiMenuBarAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		return iAction == XUI_ACCESSIBLE_ACTION_FOCUS ?
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) : XUI_ERROR_UNSUPPORTED;
 	}
-	if ( iNodeId < 2 || iNodeId > (uint64_t)pData->iItemCount + 1u ) return XUI_ERROR_NOT_FOUND;
-	iIndex = (int)iNodeId - 2;
+	for ( iIndex = 0; iIndex < pData->iItemCount; iIndex++ ) {
+		if ( pData->arrAccessibleItemIds[iIndex] == iNodeId ) break;
+	}
+	if ( iIndex == pData->iItemCount ) return XUI_ERROR_NOT_FOUND;
 	if ( !__xuiMenuBarItemEnabled(&pData->arrItems[iIndex]) ) return XUI_ERROR_INVALID_STATE;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
 		iRet = __xuiMenuBarSetHover(pWidget, pData, iIndex);
@@ -1832,6 +1832,7 @@ static int __xuiMenuBarInit(xui_widget pWidget, void* pTypeData, const void* pCr
 	__xuiMenuBarDefaultMetrics(&pData->tMetrics);
 	__xuiMenuBarDefaultColors(&pData->tColors);
 	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
+	pData->iLastAccessibleItemId = 1;
 	pData->iHover = -1;
 	pData->iActive = -1;
 	pData->iOpen = -1;
@@ -1992,6 +1993,9 @@ XUI_API int xuiMenuBarSetItems(xui_widget pWidget, const xui_menubar_item_t* pIt
 	xui_menubar_data_t* pData = __xuiMenuBarGetData(pWidget);
 	xui_menubar_item_t arrNew[XUI_MENUBAR_ITEM_CAPACITY];
 	xui_menubar_item_t arrOld[XUI_MENUBAR_ITEM_CAPACITY];
+	uint64_t arrNewIds[XUI_MENUBAR_ITEM_CAPACITY] = {0};
+	uint64_t arrOldIds[XUI_MENUBAR_ITEM_CAPACITY];
+	uint64_t iLastId;
 	char* arrNewDisplay[XUI_MENUBAR_ITEM_CAPACITY];
 	char* arrOldDisplay[XUI_MENUBAR_ITEM_CAPACITY];
 	unsigned char arrOldSelectBound[XUI_MENUBAR_ITEM_CAPACITY];
@@ -2019,10 +2023,25 @@ XUI_API int xuiMenuBarSetItems(xui_widget pWidget, const xui_menubar_item_t* pIt
 	if ( xuiWidgetGetContext(pWidget)->pMenuBarModeOwner == pWidget ) {
 		iRet = __xuiMenuBarModeExit(pWidget, pData);
 		if ( iRet != XUI_OK ) goto failed_new;
+		if ( __xuiMenuBarGetData(pWidget) != pData ) goto abandoned_new;
+	}
+	/* No stable key is supplied by callers: preserve only unchanged titles in the same slot. */
+	iLastId = pData->iLastAccessibleItemId;
+	for ( i = 0; i < iCount; i++ ) {
+		if ( i < pData->iItemCount && __xuiMenuBarSameTitle(&pData->arrItems[i], &arrNew[i]) ) {
+			arrNewIds[i] = pData->arrAccessibleItemIds[i];
+		} else {
+			if ( iLastId == UINT64_MAX ) {
+				iRet = XUI_ERROR_INVALID_STATE;
+				goto failed_new;
+			}
+			arrNewIds[i] = ++iLastId;
+		}
 	}
 	iRet = __xuiMenuBarResetMnemonics(pWidget, pData);
 	if ( iRet != XUI_OK ) goto failed_new;
 	memcpy(arrOld, pData->arrItems, sizeof(arrOld));
+	memcpy(arrOldIds, pData->arrAccessibleItemIds, sizeof(arrOldIds));
 	memcpy(arrOldDisplay, pData->arrDisplayText, sizeof(arrOldDisplay));
 	memcpy(arrOldSelectBound, pData->arrSelectBound, sizeof(arrOldSelectBound));
 	iOldCount = pData->iItemCount;
@@ -2032,6 +2051,8 @@ XUI_API int xuiMenuBarSetItems(xui_widget pWidget, const xui_menubar_item_t* pIt
 	iOldChangeCount = pData->iChangeCount;
 	bOldLayoutDirty = pData->bLayoutDirty;
 	memcpy(pData->arrItems, arrNew, sizeof(arrNew));
+	memcpy(pData->arrAccessibleItemIds, arrNewIds, sizeof(arrNewIds));
+	pData->iLastAccessibleItemId = iLastId;
 	memcpy(pData->arrDisplayText, arrNewDisplay, sizeof(arrNewDisplay));
 	memset(pData->arrSelectBound, 0, sizeof(pData->arrSelectBound));
 	pData->iItemCount = iCount;
@@ -2047,6 +2068,7 @@ XUI_API int xuiMenuBarSetItems(xui_widget pWidget, const xui_menubar_item_t* pIt
 	if ( iRet != XUI_OK ) {
 		(void)__xuiMenuBarResetMnemonics(pWidget, pData);
 		memcpy(pData->arrItems, arrOld, sizeof(arrOld));
+		memcpy(pData->arrAccessibleItemIds, arrOldIds, sizeof(arrOldIds));
 		memcpy(pData->arrDisplayText, arrOldDisplay, sizeof(arrOldDisplay));
 		memcpy(pData->arrSelectBound, arrOldSelectBound, sizeof(arrOldSelectBound));
 		pData->iItemCount = iOldCount;
@@ -2063,6 +2085,15 @@ XUI_API int xuiMenuBarSetItems(xui_widget pWidget, const xui_menubar_item_t* pIt
 	__xuiMenuBarFreeItems(arrOld, arrOldDisplay, iOldCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+#if defined(_WIN32)
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	for ( i = 0; i < iOldCount; i++ ) {
+		if ( arrOldIds[i] != arrNewIds[i] )
+			xuiInternalNativeAccessibilityRetireVirtualNodes(pWidget, arrOldIds[i], arrOldIds[i]);
+	}
+	xuiInternalOperationLeave(pContext);
+#endif
 	return XUI_OK;
 
 failed_new:
@@ -2151,6 +2182,7 @@ XUI_API int xuiMenuBarSetItemMenu(xui_widget pWidget, int iIndex, xui_widget pMe
 {
 	xui_menubar_data_t* pData = __xuiMenuBarGetData(pWidget);
 	xui_widget pOldMenu;
+	uint64_t iOldId;
 	int iOldChangeCount;
 	int iRet;
 	int bDismissed;
@@ -2159,22 +2191,40 @@ XUI_API int xuiMenuBarSetItemMenu(xui_widget pWidget, int iIndex, xui_widget pMe
 	     !__xuiMenuBarMenuValid(pWidget, pMenu) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->arrItems[iIndex].pMenu == pMenu ) return XUI_OK;
 	pOldMenu = pData->arrItems[iIndex].pMenu;
+	iOldId = pData->arrAccessibleItemIds[iIndex];
 	bDismissed = pData->iOpen == iIndex || pData->iActive == iIndex;
 	if ( bDismissed ) {
 		iRet = __xuiMenuBarCloseOpen(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_OK;
+		if ( iIndex >= pData->iItemCount || pData->arrAccessibleItemIds[iIndex] != iOldId ||
+		     pData->arrItems[iIndex].pMenu != pOldMenu ) return XUI_OK;
+	}
+	if ( pData->iLastAccessibleItemId == UINT64_MAX ) {
+		return __xuiMenuBarFinishItemChange(pWidget, pData, bDismissed, XUI_ERROR_INVALID_STATE);
 	}
 	pData->arrItems[iIndex].pMenu = pMenu;
+	pData->arrAccessibleItemIds[iIndex] = ++pData->iLastAccessibleItemId;
 	iOldChangeCount = pData->iChangeCount;
 	__xuiMenuBarMarkChanged(pData);
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) {
 		pData->arrItems[iIndex].pMenu = pOldMenu;
+		pData->arrAccessibleItemIds[iIndex] = iOldId;
 		pData->iChangeCount = iOldChangeCount;
 	}
-	else xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
-	return __xuiMenuBarFinishItemChange(pWidget, pData, bDismissed, iRet);
+	else xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+#if defined(_WIN32)
+	const bool published = iRet == XUI_OK;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+#endif
+	iRet = __xuiMenuBarFinishItemChange(pWidget, pData, bDismissed, iRet);
+#if defined(_WIN32)
+	if ( published ) xuiInternalNativeAccessibilityRetireVirtualNodes(pWidget, iOldId, iOldId);
+	xuiInternalOperationLeave(pContext);
+#endif
+	return iRet;
 }
 
 XUI_API int xuiMenuBarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnabled)
