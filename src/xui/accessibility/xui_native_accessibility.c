@@ -46,6 +46,12 @@ typedef struct native_virtual_selection {
     int index;
 } native_virtual_selection;
 
+typedef struct native_invoked_sender {
+    BSTR name;
+    ULONGLONG expires; /* Nonzero only while retained outside the UIA tree. */
+    CONTROLTYPEID role;
+} native_invoked_sender;
+
 struct native_node {
     IRawElementProviderSimple simple;
     IRawElementProviderFragment fragment;
@@ -78,6 +84,7 @@ struct native_node {
     native_range_properties* range_properties_before;
     native_virtual_selection* virtual_selection;
     int readonly_before; /* 0 = untracked; 1 = writable; 2 = readonly */
+    native_invoked_sender* invoked_sender;
     native_node* next;
 };
 struct native_bridge {
@@ -88,6 +95,9 @@ struct native_bridge {
     xui_rect_t window_rect;
     native_node* nodes;
     native_node* host;
+    native_node* retired_invokes;
+    UINT_PTR retired_invoke_timer;
+    int retired_invoke_count;
     bool overlay_structure_pending;
     native_bridge* next;
 };
@@ -129,11 +139,18 @@ static IGridItemProviderVtbl grid_item_vtbl;
 #define NODE(type, member, p) ((native_node*)((char*)(p) - offsetof(native_node, member)))
 static ULONG native_addref(native_node* n) { return (ULONG)InterlockedIncrement(&n->refs); }
 static void bridge_release(native_bridge* b) { if (!InterlockedDecrement(&b->refs)) free(b); }
+static void free_invoked_sender(native_invoked_sender* sender)
+{
+    if (!sender) return;
+    SysFreeString(sender->name);
+    free(sender);
+}
 static ULONG native_release(native_node* n)
 {
     ULONG refs = (ULONG)InterlockedDecrement(&n->refs);
     if (!refs) {
         SysFreeString(n->value_before.text);
+        free_invoked_sender(n->invoked_sender);
         free(n->range_properties_before);
         free(n->virtual_selection);
         bridge_release(n->bridge);
@@ -192,7 +209,10 @@ static int widget_exposed(xui_widget widget)
         xuiWidgetGetEffectiveVisible(widget) && xuiWidgetIsAttachedToContext(widget);
 }
 
-static HRESULT native_begin(native_node* n, xui_context* context)
+static bool retired_invoked_sender(const native_node* n)
+{ return n->invoked_sender && n->invoked_sender->expires; }
+
+static HRESULT native_begin_query(native_node* n, xui_context* context, bool allow_event_sender)
 {
     native_bridge* b = n->bridge;
     *context = NULL;
@@ -200,9 +220,12 @@ static HRESULT native_begin(native_node* n, xui_context* context)
     if (GetCurrentThreadId() != b->thread) return RPC_E_WRONG_THREAD;
     if (xuiInternalContextDestroyPending(b->context) || b->context->bDestroying)
         return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
-    if (!n->host && !widget_exposed(n->widget)) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+    if (!n->host && !widget_exposed(n->widget) && !(allow_event_sender && retired_invoked_sender(n)))
+        return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     *context = b->context; xuiInternalOperationEnter(*context); return S_OK;
 }
+static HRESULT native_begin(native_node* n, xui_context* context)
+{ return native_begin_query(n, context, false); }
 static HRESULT native_end(xui_context context, HRESULT result)
 { xuiInternalOperationLeave(context); return result; }
 static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint, xui_accessible_node_t* out, int* node_count)
@@ -456,7 +479,8 @@ static HRESULT STDMETHODCALLTYPE patterns(IRawElementProviderSimple* p, PATTERNI
     xui_context context; xui_accessible_node_t a; HRESULT hr;
     if (!out) return E_POINTER;
     *out = NULL;
-    hr = native_begin(n, &context); if (FAILED(hr)) return hr;
+    hr = native_begin_query(n, &context, true); if (FAILED(hr)) return hr;
+    if (retired_invoked_sender(n)) return native_end(context, S_OK);
     hr = read_node(n, &a);
     if (SUCCEEDED(hr)) {
         if (id == UIA_ValuePatternId && has_text_value(n, &a))
@@ -501,7 +525,26 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
     xui_context context; xui_accessible_node_t a; HRESULT hr; const char* text = NULL;
     if (!out) return E_POINTER;
     VariantInit(out);
-    hr = native_begin(n, &context); if (FAILED(hr)) return hr;
+    hr = native_begin_query(n, &context, true); if (FAILED(hr)) return hr;
+    if (retired_invoked_sender(n)) {
+        const native_invoked_sender* sender = n->invoked_sender;
+        switch (id) {
+        case UIA_ControlTypePropertyId: out->vt = VT_I4; out->lVal = sender->role; break;
+        case UIA_NamePropertyId:
+            out->vt = VT_BSTR;
+            out->bstrVal = SysAllocStringLen(sender->name, SysStringLen(sender->name));
+            if (!out->bstrVal) hr = E_OUTOFMEMORY;
+            break;
+        case UIA_FrameworkIdPropertyId:
+            out->vt = VT_BSTR; out->bstrVal = wide("XUI"); if (!out->bstrVal) hr = E_OUTOFMEMORY; break;
+        case UIA_IsControlElementPropertyId: case UIA_IsContentElementPropertyId: case UIA_IsOffscreenPropertyId:
+            out->vt = VT_BOOL; out->boolVal = VARIANT_TRUE; break;
+        case UIA_IsEnabledPropertyId: case UIA_IsKeyboardFocusablePropertyId: case UIA_HasKeyboardFocusPropertyId:
+            out->vt = VT_BOOL; out->boolVal = VARIANT_FALSE; break;
+        default: break;
+        }
+        return native_end(context, hr);
+    }
     hr = read_node(n, &a);
     if (SUCCEEDED(hr)) switch (id) {
     case UIA_ControlTypePropertyId: out->vt = VT_I4; out->lVal = n->host ? UIA_PaneControlTypeId : control_type(a.iRole); break;
@@ -548,7 +591,7 @@ static HRESULT STDMETHODCALLTYPE host_provider(IRawElementProviderSimple* p, IRa
     xui_context context; HRESULT hr;
     if (!out) return E_POINTER;
     *out = NULL;
-    hr = native_begin(n, &context); if (FAILED(hr)) return hr;
+    hr = native_begin_query(n, &context, true); if (FAILED(hr)) return hr;
     hr = n->host ? uia_host(n->bridge->window, out) : S_OK;
     return native_end(context, hr);
 }
@@ -608,7 +651,9 @@ static HRESULT STDMETHODCALLTYPE navigate(IRawElementProviderFragment* p, enum N
     int count = 0;
     if (!out) return E_POINTER;
     *out = NULL;
-    hr = native_begin(n, &context); if (FAILED(hr)) return hr;
+    hr = native_begin_query(n, &context, true); if (FAILED(hr)) return hr;
+    if (retired_invoked_sender(n))
+        return native_end(context, fragment_out(direction == NavigateDirection_Parent ? n->bridge->host : NULL, out));
     hr = read_node_position(n, &a, &count);
     if (FAILED(hr)) return native_end(context, hr);
     if (n->host) {
@@ -668,7 +713,7 @@ static HRESULT STDMETHODCALLTYPE runtime_id(IRawElementProviderFragment* p, SAFE
     LONG values[2] = {UiaAppendRuntimeId, n->serial}; LONG index; xui_context context; HRESULT hr;
     if (!out) return E_POINTER;
     *out = NULL;
-    hr = native_begin(n, &context); if (FAILED(hr)) return hr;
+    hr = native_begin_query(n, &context, true); if (FAILED(hr)) return hr;
     if (!n->host) {
         *out = SafeArrayCreateVector(VT_I4, 0, 2); if (!*out) hr = E_OUTOFMEMORY;
         else for (index = 0; index < 2; index++) SafeArrayPutElement(*out, &index, &values[index]);
@@ -703,7 +748,8 @@ static HRESULT STDMETHODCALLTYPE bounds(IRawElementProviderFragment* p, struct U
     native_node* n = NODE(IRawElementProviderFragment, fragment, p); xui_context context; HRESULT hr;
     if (!out) return E_POINTER;
     memset(out, 0, sizeof(*out));
-    hr = native_begin(n, &context); if (FAILED(hr)) return hr;
+    hr = native_begin_query(n, &context, true); if (FAILED(hr)) return hr;
+    if (retired_invoked_sender(n)) return native_end(context, S_OK);
     return native_end(context, node_bounds(n, out));
 }
 static HRESULT STDMETHODCALLTYPE embedded(IRawElementProviderFragment* p, SAFEARRAY** out)
@@ -745,7 +791,7 @@ static HRESULT STDMETHODCALLTYPE fragment_root(IRawElementProviderFragment* p, I
     native_node* n = NODE(IRawElementProviderFragment, fragment, p); xui_context context; HRESULT hr;
     if (!out) return E_POINTER;
     *out = NULL;
-    hr = native_begin(n, &context); if (FAILED(hr)) return hr;
+    hr = native_begin_query(n, &context, true); if (FAILED(hr)) return hr;
     *out = &n->bridge->host->root; native_addref(n->bridge->host); return native_end(context, S_OK);
 }
 static HRESULT STDMETHODCALLTYPE get_focus(IRawElementProviderFragmentRoot* p, IRawElementProviderFragment** out)
@@ -1160,11 +1206,65 @@ static IGridItemProviderVtbl grid_item_vtbl = {grid_item_query, grid_item_addref
     grid_item_release, grid_item_row, grid_item_column, grid_item_row_span,
     grid_item_column_span, grid_item_containing_grid};
 
+enum { INVOKE_EVENT_HOLD_MS = 500, INVOKE_EVENT_HOLD_LIMIT = 64 };
+static void disconnect_nodes(native_node* nodes)
+{
+    /* Disconnect can reenter COM. Only iterate detached, still-owned nodes. */
+    while (nodes) {
+        native_node* n = nodes;
+        nodes = n->next;
+        free_invoked_sender(n->invoked_sender);
+        n->invoked_sender = NULL;
+        uia_disconnect(&n->simple);
+        native_release(n);
+    }
+}
+
+static void expire_invoked_senders(native_bridge* b, bool all)
+{
+    native_node* expired = NULL;
+    ULONGLONG now = GetTickCount64();
+    for (native_node** link = &b->retired_invokes; *link;) {
+        native_node* n = *link;
+        if (!all && n->invoked_sender->expires > now) { link = &n->next; continue; }
+        *link = n->next;
+        n->next = expired;
+        expired = n;
+        --b->retired_invoke_count;
+    }
+    if (!b->retired_invokes && b->retired_invoke_timer) {
+        KillTimer(b->window, b->retired_invoke_timer);
+        b->retired_invoke_timer = 0;
+    }
+    disconnect_nodes(expired);
+}
+
+static bool hold_invoked_sender(native_node* n)
+{
+    native_bridge* b = n->bridge;
+    if (!n->invoked_sender || b->retired_invoke_count >= INVOKE_EVENT_HOLD_LIMIT) return false;
+    if (!b->retired_invoke_timer) {
+        b->retired_invoke_timer = SetTimer(b->window, (UINT_PTR)b, INVOKE_EVENT_HOLD_MS, NULL);
+        if (!b->retired_invoke_timer) return false;
+    }
+    /* UIA requests event cache properties asynchronously. Only the snapshot
+     * survives retirement; this node has no widget, patterns or tree entry. */
+    n->invoked_sender->expires = GetTickCount64() + INVOKE_EVENT_HOLD_MS;
+    n->next = b->retired_invokes;
+    b->retired_invokes = n;
+    ++b->retired_invoke_count;
+    return true;
+}
+
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data)
 {
     native_bridge* b = (native_bridge*)data; (void)id;
     if (message == WM_GETOBJECT && (LONG)lp == UiaRootObjectId && b->context)
         return uia_return(window, wp, lp, &b->host->simple);
+    if (message == WM_TIMER && b->retired_invoke_timer && wp == b->retired_invoke_timer) {
+        expire_invoked_senders(b, false);
+        return 0;
+    }
     if (message == WM_NCDESTROY && b->context) xuiInternalNativeAccessibilityDetach(b->context);
     return subclass_default(window, message, wp, lp);
 }
@@ -1221,6 +1321,7 @@ XUI_API void xuiInternalNativeAccessibilityDetach(xui_context context)
         if (b->overlay_structure_pending) --pending_overlay_bridges;
         subclass_remove(b->window, window_proc, (UINT_PTR)b);
         b->context = NULL; uia_return(b->window, 0, 0, NULL);
+        expire_invoked_senders(b, true);
         n = b->nodes; b->nodes = b->host = NULL;
         while (n) { native_node* next = n->next; n->widget = NULL; uia_disconnect(&n->simple); native_release(n); n = next; }
         CoUninitialize(); bridge_release(b);
@@ -1245,18 +1346,14 @@ static void retire_widget_nodes(xui_widget widget, uint64_t first, uint64_t last
             if (!n->host && n->widget == widget && n->id >= first && n->id <= last) {
                 *link = n->next;
                 n->widget = NULL;
-                n->next = retired;
-                retired = n;
+                if (!hold_invoked_sender(n)) {
+                    n->next = retired;
+                    retired = n;
+                }
             } else link = &n->next;
         }
     }
-    /* Disconnect can reenter COM. Only iterate detached, still-owned nodes. */
-    while (retired) {
-        native_node* n = retired;
-        retired = n->next;
-        uia_disconnect(&n->simple);
-        native_release(n);
-    }
+    disconnect_nodes(retired);
 }
 XUI_API void xuiInternalNativeAccessibilityResetWidget(xui_widget widget)
 {
@@ -1824,7 +1921,7 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
     free(range_properties_before);
     SysFreeString(value_before.text);
 }
-static native_node* virtual_value_event_target(xui_context context, xui_widget widget, uint64_t id)
+static native_node* virtual_event_target(xui_context context, xui_widget widget, uint64_t id)
 {
     if (!thread_has_bridge || !uia_listening || !uia_listening()) return NULL;
     for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
@@ -1834,10 +1931,34 @@ static native_node* virtual_value_event_target(xui_context context, xui_widget w
     }
     return NULL;
 }
+void xuiInternalNativeAccessibilityPrepareTransientInvoke(xui_widget widget, uint64_t id, bool notify)
+{
+    if (!id || !widget_exposed(widget)) return;
+    xui_context context = xuiWidgetGetContext(widget);
+    native_node* n = virtual_event_target(context, widget, id);
+    if (!n) return;
+    xerror* previous = xrtTakeError();
+    xui_accessible_node_t source;
+    if (read_node(n, &source) == S_OK && invoke_source_visible(n, context)) {
+        if (!n->invoked_sender) {
+            native_invoked_sender* sender = calloc(1, sizeof(*sender));
+            if (sender) {
+                sender->name = wide(source.sName);
+                sender->role = control_type(source.iRole);
+                if (sender->name) n->invoked_sender = sender;
+                else free(sender);
+            }
+        }
+        if (notify) (void)uia_event(&n->simple, UIA_Invoke_InvokedEventId);
+    }
+    xrtClearError();
+    xrtSetErrorTake(previous);
+    native_release(n);
+}
 void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context context, xui_widget widget, uint64_t id,
     const char* previous, const char* current)
 {
-    native_node* node = virtual_value_event_target(context, widget, id);
+    native_node* node = virtual_event_target(context, widget, id);
     if (!node) return;
     VARIANT old_value = {.vt = VT_BSTR}, new_value = {.vt = VT_BSTR};
     old_value.bstrVal = wide(previous);
@@ -1855,7 +1976,7 @@ void xuiInternalNativeAccessibilityNotifyVirtualNumberValue(xui_context context,
     double previous, double current)
 {
     if (previous == current) return;
-    native_node* node = virtual_value_event_target(context, widget, id);
+    native_node* node = virtual_event_target(context, widget, id);
     if (!node) return;
     VARIANT old_value = {.vt = VT_R8}, new_value = {.vt = VT_R8};
     old_value.dblVal = previous;

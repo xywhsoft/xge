@@ -17,7 +17,8 @@
 enum { WIDTH = 640, HEIGHT = 380, DELIVERY_MS = 700 };
 enum phase { POSITIVE = 1, SHOW, QUEUE, COUNTDOWN, REFLOW, KEYBOARD, PROMOTE, ACTION, STACK, CLEAR,
 	SHOW_ACTIONS, HIDE_CLOSE, SHOW_CLOSE, DISABLE_ACTIONS, ENABLE_ACTIONS, FLUSH_ACTIVATION, FLUSH_DISMISSAL,
-	REVOKE_INVOKE, CHECK_DIRECT_INVOKES, SHOW_INPUT_ACTION, CANCEL_INPUT_PRESS, INVOKE_INPUT_POINTER, INVOKE_INPUT_KEY };
+	REVOKE_INVOKE, CHECK_DIRECT_INVOKES, SHOW_INPUT_ACTION, CANCEL_INPUT_PRESS, INVOKE_INPUT_POINTER, INVOKE_INPUT_KEY,
+	SHOW_INPUT_KEY };
 
 #define FIRST_TITLE "Toast audit first"
 #define FIRST_BODY "First notification body"
@@ -33,6 +34,8 @@ typedef struct events {
 	IUIAutomationPropertyChangedEventHandler property;
 	LONG refs, notifications, live_changes, first, second, positive;
 	LONG invoked, invoked_button, invoked_activate, invoked_close;
+	SRWLOCK sender_lock;
+	SAFEARRAY* last_activate_id;
 } events;
 
 typedef struct probe_wire {
@@ -118,9 +121,24 @@ static HRESULT STDMETHODCALLTYPE on_automation_event(IUIAutomationEventHandler* 
 		InterlockedIncrement(&sink->live_changes);
 	} else if (id == UIA_Invoke_InvokedEventId) {
 		BSTR name = NULL;
-		if (SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name) {
+		CONTROLTYPEID role = 0;
+		(void)IUIAutomationElement_get_CachedControlType(sender, &role);
+		if (SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name && role == UIA_ButtonControlTypeId) {
 			if (!wcscmp(name, L"Tab destination")) InterlockedIncrement(&sink->invoked_button);
-			if (!wcscmp(name, L"Activate")) InterlockedIncrement(&sink->invoked_activate);
+			if (!wcscmp(name, L"Activate")) {
+				VARIANT runtime;
+				VariantInit(&runtime);
+				if (SUCCEEDED(IUIAutomationElement_GetCachedPropertyValue(sender, UIA_RuntimeIdPropertyId, &runtime)) &&
+				    runtime.vt == (VT_ARRAY | VT_I4) && runtime.parray) {
+					AcquireSRWLockExclusive(&sink->sender_lock);
+					if (sink->last_activate_id) SafeArrayDestroy(sink->last_activate_id);
+					sink->last_activate_id = runtime.parray;
+					ReleaseSRWLockExclusive(&sink->sender_lock);
+					runtime.vt = VT_EMPTY;
+				}
+				VariantClear(&runtime);
+				InterlockedIncrement(&sink->invoked_activate);
+			}
 			if (!wcscmp(name, L"Close")) InterlockedIncrement(&sink->invoked_close);
 		}
 		SysFreeString(name);
@@ -259,6 +277,30 @@ static int invocation_events(const char* phase, LONG button, LONG activate, LONG
 	return a == button && b == activate && c == close && all == button + activate + close;
 }
 
+static int activation_sender_matches(IUIAutomation* client, SAFEARRAY* expected)
+{
+	BOOL same = FALSE;
+	AcquireSRWLockShared(&sink.sender_lock);
+	HRESULT hr = sink.last_activate_id ?
+		IUIAutomation_CompareRuntimeIds(client, expected, sink.last_activate_id, &same) : E_FAIL;
+	ReleaseSRWLockShared(&sink.sender_lock);
+	return SUCCEEDED(hr) && same;
+}
+
+static int sender_disconnected(IUIAutomationElement* sender)
+{
+	ULONGLONG started = GetTickCount64();
+	do {
+		BSTR name = NULL;
+		HRESULT hr = IUIAutomationElement_get_CurrentName(sender, &name);
+		SysFreeString(name);
+		if (hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE) return 1;
+		if (FAILED(hr)) return 0;
+		Sleep(20);
+	} while (GetTickCount64() - started < 1600);
+	return 0;
+}
+
 static int exercise_actions(probe_wire* p, IUIAutomation* client, IUIAutomationElement* host,
 	IUIAutomationElement* destination)
 {
@@ -271,6 +313,9 @@ static int exercise_actions(probe_wire* p, IUIAutomation* client, IUIAutomationE
 	IUIAutomationCacheRequest* cache = NULL;
 	HR(IUIAutomation_CreateCacheRequest(client, &cache));
 	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ControlTypePropertyId));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_RuntimeIdPropertyId));
+	HR(IUIAutomationCacheRequest_AddPattern(cache, UIA_InvokePatternId));
 	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Invoke_InvokedEventId, host, TreeScope_Subtree,
 		cache, &sink.live));
 	IUIAutomationCacheRequest_Release(cache);
@@ -347,13 +392,32 @@ static int exercise_actions(probe_wire* p, IUIAutomation* client, IUIAutomationE
 	puts("Toast action contract met: hidden, disabled, deferred, stale-slot and passive close");
 	if (p->require_input_invoked) {
 		request(p, SHOW_INPUT_ACTION);
+		IUIAutomationElement* sender = named(client, host, L"Activate");
+		IUIAutomationInvokePattern* stale = invoke_pattern(sender);
+		SAFEARRAY* sender_id = NULL;
+		HR(IUIAutomationElement_GetRuntimeId(sender, &sender_id));
 		request(p, CANCEL_INPUT_PRESS);
 		events_ok &= invocation_events("cancelled pointer press", 1, 1, 1);
 		request(p, INVOKE_INPUT_POINTER);
+		CHECK(named_optional(client, host, WIDE(FIRST_TITLE)) == NULL);
+		request(p, SHOW_INPUT_KEY);
+		CHECK(IUIAutomationInvokePattern_Invoke(stale) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+		IUIAutomationInvokePattern_Release(stale);
 		events_ok &= invocation_events("mouse action with same-frame dismissal", 1, 2, 1);
+		int same_sender = activation_sender_matches(client, sender_id);
+		int disconnected = sender_disconnected(sender);
+		printf("retired Activate event: original runtime ID=%d, provider disconnected=%d\n", same_sender, disconnected);
+		events_ok &= same_sender && disconnected;
+		SafeArrayDestroy(sender_id);
+		IUIAutomationElement_Release(sender);
 		request(p, INVOKE_INPUT_KEY);
 		events_ok &= invocation_events("keyboard dismissal of explicitly focused Toast", 1, 2, 2);
 	}
+	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Invoke_InvokedEventId, host, &sink.live));
+	AcquireSRWLockExclusive(&sink.sender_lock);
+	if (sink.last_activate_id) SafeArrayDestroy(sink.last_activate_id);
+	sink.last_activate_id = NULL;
+	ReleaseSRWLockExclusive(&sink.sender_lock);
 	return events_ok;
 }
 
@@ -726,19 +790,21 @@ static int frame(void* user)
 		CHECK(p->clicks == 1 && p->closes == 1 && p->clicked_id == p->first_id &&
 			p->reason == XUI_TOAST_CLOSE_CLICK && xuiToastGetActiveCount(p->toast) == 0);
 		break;
-	case INVOKE_INPUT_KEY: {
+	case SHOW_INPUT_KEY: {
 		CHECK(xuiSetFocusWidget(p->context, p->after) == XUI_OK);
-		p->next_id = xuiToastShow(p->toast, XUI_TOAST_TYPE_INFO, NEXT_TITLE, NEXT_BODY, 0, NULL, NULL);
+		p->next_id = xuiToastShow(p->toast, XUI_TOAST_TYPE_INFO, NEXT_TITLE, NEXT_BODY, 0, toast_action, p);
 		CHECK(p->next_id > 0 && xuiToastGetActiveCount(p->toast) == 1);
 		xui_widget slot = xuiToastGetItemWidget(p->toast, 0);
 		CHECK(xuiWidgetSetFocusable(slot, 1) == XUI_OK && xuiSetFocusWidget(p->context, slot) == XUI_OK);
 		pump(p);
+		break;
+	}
+	case INVOKE_INPUT_KEY:
 		key(p, VK_ESCAPE, 0x01);
 		CHECK(xuiUpdate(p->context, 0) == XUI_OK && p->clicks == 1 && p->closes == 2 &&
 			p->closed_id == p->next_id && p->reason == XUI_TOAST_CLOSE_BUTTON && xuiToastGetActiveCount(p->toast) == 0 &&
 			xuiGetFocusWidget(p->context) == p->after);
 		break;
-	}
 	}
 	if (command) { fflush(stdout); CHECK(SetEvent(p->wire->ready)); }
 	if (!p->worker) start_client(p);

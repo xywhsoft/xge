@@ -1159,7 +1159,7 @@ static int __xuiToastRemovePendingAt(xui_toast_model_t* pToast, int iIndex, int 
 	return iRet;
 }
 
-static int __xuiToastRequestActiveClose(xui_toast_model_t* pToast, int iIndex, int iReason)
+static int __xuiToastRequestActiveClose(xui_toast_model_t* pToast, int iIndex, int iReason, bool bFromInput)
 {
 	xui_toast_item_t* pItem;
 	int iRet;
@@ -1179,8 +1179,18 @@ static int __xuiToastRequestActiveClose(xui_toast_model_t* pToast, int iIndex, i
 		if ( iRet != XUI_OK ) {
 			pItem->bClosing = 0;
 			pItem->iCloseReason = 0;
+			return iRet;
 		}
-		return iRet;
+#if defined(_WIN32)
+		if ( pToast->pOwner->arrAccessibleBases[iIndex] == pItem->iAccessibleBase ) {
+			unsigned iOffset = iReason == XUI_TOAST_CLOSE_CLICK ? (pItem->onClick ? 1u : 0u) :
+				(__xuiToastHasAccessibleClose(pItem) ? 2u : 0u);
+			if ( iOffset ) xuiInternalNativeAccessibilityPrepareTransientInvoke(pToast->arrWidgets[iIndex],
+				pItem->iAccessibleBase + iOffset, bFromInput);
+		}
+#else
+		(void)bFromInput;
+#endif
 	}
 	return XUI_OK;
 }
@@ -1561,7 +1571,7 @@ static int __xuiToastKeyboardEvent(xui_widget pWidget, const xui_event_t* pEvent
 	 * or repeat on the control that receives focus after dismissal. */
 	if ( iPressedId == pItem->iId && !pItem->bClosing && pEvent->iModifiers == 0 ) {
 		int iRet = __xuiToastRequestActiveClose(pToast, pView->iSlot,
-			iKey == XUI_KEY_ESCAPE ? XUI_TOAST_CLOSE_BUTTON : XUI_TOAST_CLOSE_CLICK);
+			iKey == XUI_KEY_ESCAPE ? XUI_TOAST_CLOSE_BUTTON : XUI_TOAST_CLOSE_CLICK, true);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_EVENT_DISPATCH_STOP;
@@ -1635,7 +1645,8 @@ static int __xuiToastEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		pPress->iPressedId = 0;
 		bClose = __xuiToastPointInRect(pItem->tCloseRect, fLocalX, fLocalY);
 		if ( bClose != pPress->bPressedClose ) XUI_TOAST_NATIVE_RETURN(XUI_EVENT_DISPATCH_STOP);
-		iRet = __xuiToastRequestActiveClose(pToast, pView->iSlot, bClose ? XUI_TOAST_CLOSE_BUTTON : XUI_TOAST_CLOSE_CLICK);
+		iRet = __xuiToastRequestActiveClose(pToast, pView->iSlot,
+			bClose ? XUI_TOAST_CLOSE_BUTTON : XUI_TOAST_CLOSE_CLICK, true);
 		if ( iRet < 0 ) XUI_TOAST_NATIVE_RETURN(iRet);
 		XUI_TOAST_NATIVE_RETURN(XUI_EVENT_DISPATCH_STOP);
 	default:
@@ -1724,7 +1735,7 @@ static int __xuiToastAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	xui_manager_scope_t managerCall = {0};
 	int iRet = xuiInternalManagerScopeBegin(&pView->pToast->tOwned, &managerCall);
 	if ( iRet != XUI_OK ) return iRet;
-	XUI_TOAST_STATUS_RETURN(__xuiToastRequestActiveClose(&pView->pToast->tModel, pView->iSlot, iReason));
+	XUI_TOAST_STATUS_RETURN(__xuiToastRequestActiveClose(&pView->pToast->tModel, pView->iSlot, iReason, false));
 }
 
 static int __xuiToastTypeInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser)
