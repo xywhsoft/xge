@@ -81,12 +81,13 @@ typedef struct xui_file_dialog_roots_t {
 struct xui_file_dialog_t {
 	uint32_t iMagic;
     xui_owned_manager_t tOwned;
-    xui_lifetime_link_t tWindowWatch,tOverwriteWatch,tPathTipWatch;
+    xui_lifetime_link_t tWindowWatch,tOverwriteWatch,tPathTipWatch,tReturnFocusWatch;
     xui_callback_owner_t tResultOwner,tContextOwner,tWindowEventOwner,tPathBlurOwner;
     bool bOwnedFont;
 
 	xui_context pContext;
 	xui_widget pWindow;
+	xui_widget pReturnFocus;
     xui_widget pPartsOwner;
 	xui_widget pBackdrop;
 	xui_widget pPathRow;
@@ -3109,12 +3110,37 @@ static bool __xuiFileDialogTrace(const void* raw,xrtownershipvisitor visit,void*
 }
 static int __xuiFileDialogReady(const void* raw){(void)raw;return XUI_OK;}
 static int __xuiFileDialogPrepare(void* raw,bool* complete){(void)raw;*complete=true;return XUI_OK;}
+
+static void __xuiFileDialogReturnFocusInvalidated(void* pUser)
+{
+	((xui_file_dialog)pUser)->pReturnFocus = NULL;
+}
+
+static xui_widget __xuiFileDialogTakeReturnFocus(xui_file_dialog pDialog)
+{
+	xui_widget pFocus = pDialog->pReturnFocus;
+	xuiLifetimeUnwatch(&pDialog->tReturnFocusWatch);
+	pDialog->pReturnFocus = NULL;
+	return pFocus;
+}
+
+static int __xuiFileDialogSaveReturnFocus(xui_file_dialog pDialog)
+{
+	xui_widget pFocus = xuiGetFocusWidget(pDialog->pContext);
+	(void)__xuiFileDialogTakeReturnFocus(pDialog);
+	if ( pFocus == NULL || xuiInternalInputFocusContains(pDialog->pWindow, pFocus) ) return XUI_OK;
+	int iRet = xuiWidgetLifetimeWatch(pFocus, &pDialog->tReturnFocusWatch, __xuiFileDialogReturnFocusInvalidated, pDialog);
+	if ( iRet == XUI_OK ) pDialog->pReturnFocus = pFocus;
+	return iRet;
+}
+
 static void __xuiFileDialogCloseParts(void* raw)
 {
     xui_file_dialog dialog=raw;xui_context context=dialog->pContext;
     xui_widget owner=dialog->pPartsOwner,window=dialog->pWindow,backdrop=dialog->pBackdrop;
     xui_msgbox box=dialog->pOverwriteBox;xui_msgtip tip=dialog->pPathTip;
     xuiLifetimeUnwatch(&dialog->tWindowWatch);xuiLifetimeUnwatch(&dialog->tOverwriteWatch);xuiLifetimeUnwatch(&dialog->tPathTipWatch);
+    (void)__xuiFileDialogTakeReturnFocus(dialog);
     dialog->pWindow=NULL;dialog->pPartsOwner=NULL;dialog->pBackdrop=NULL;dialog->pOverwriteBox=NULL;dialog->pPathTip=NULL;dialog->bOpen=0;dialog->bDestroying=1;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
     /* Context teardown already owns and will request every directory peer.
@@ -3339,6 +3365,8 @@ XUI_API int xuiFileDialogSetOpen(xui_file_dialog pDialog, int bOpen)
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 	}
 	if ( bNewOpen ) {
+		iRet = __xuiFileDialogSaveReturnFocus(pDialog);
+		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 		pDialog->bOpen = 1;
 		/* Prepare the modal focus scope before Window activation so nested
 		 * dialogs can receive focus above an existing modal surface. */
@@ -3350,13 +3378,14 @@ XUI_API int xuiFileDialogSetOpen(xui_file_dialog pDialog, int bOpen)
 		if ( iState != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet != XUI_OK ? iRet : iState);
 		if ( iRet != XUI_OK ) {
 			pDialog->bOpen = 0;
+			(void)__xuiFileDialogTakeReturnFocus(pDialog);
 			(void)__xuiFileDialogApplyOverlay(pDialog);
 			(void)xuiWindowSetOpen(pDialog->pWindow, 0);
 			XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 		}
 	} else {
 		iRet = xuiWindowSetOpen(pDialog->pWindow, 0);
-		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
+		if ( iRet != XUI_OK || !__xuiFileDialogValid(pDialog) ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 		pDialog->bOpen = 0;
 		iRet = __xuiFileDialogApplyOverlay(pDialog);
 		if ( iRet != XUI_OK ) {
@@ -3378,6 +3407,7 @@ XUI_API int xuiFileDialogSetOpen(xui_file_dialog pDialog, int bOpen)
 		}
 		if ( iRet != XUI_OK ) {
 			pDialog->bOpen = 0;
+			(void)__xuiFileDialogTakeReturnFocus(pDialog);
 			(void)__xuiFileDialogApplyOverlay(pDialog);
 			(void)xuiWindowSetOpen(pDialog->pWindow, 0);
 			XUI_FILE_DIALOG_STATUS_RETURN(iRet);
@@ -3393,6 +3423,13 @@ XUI_API int xuiFileDialogSetOpen(xui_file_dialog pDialog, int bOpen)
 			xrtFree(pDialog->sPendingSavePath);
 			pDialog->sPendingSavePath = NULL;
 		}
+	} else if ( __xuiFileDialogValid(pDialog) && !pDialog->bOpen ) {
+		xui_context pContext = pDialog->pContext;
+		xui_widget pFocus = __xuiFileDialogTakeReturnFocus(pDialog);
+		/* Do not override focus chosen while the modal was being dismissed. */
+		if ( pDialog->bModal && xuiGetFocusWidget(pContext) == NULL &&
+		     xuiInternalInputFocusAllowed(pContext, pFocus) && xuiWidgetIsAttachedToContext(pFocus) )
+			(void)xuiSetFocusWidget(pContext, pFocus);
 	}
 	XUI_FILE_DIALOG_STATUS_RETURN(XUI_OK);
 }

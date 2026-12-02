@@ -29,7 +29,7 @@ static int owns_directory;
 static xui_context context;
 static xui_widget owner, fields[FIELD_COUNT];
 static xui_file_dialog dialog;
-static int results, cancelled, focus_restored, require_focus_return, checks, failures;
+static int results, cancelled, focus_restored, checks, failures;
 
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "FileDialog UIA setup line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 #define OK(c) REQUIRE((c) == XUI_OK)
@@ -47,7 +47,7 @@ static void on_result(xui_file_dialog current, int code, const char* path, void*
 	++results;
 	cancelled = current == dialog && !xuiFileDialogIsOpen(current) &&
 		code == XUI_FILE_DIALOG_RESULT_CANCEL && (!path || !*path);
-	focus_restored = xuiGetFocusWidget(context) == owner;
+	focus_restored = owner != NULL && xuiGetFocusWidget(context) == owner;
 }
 
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
@@ -57,6 +57,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 		const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = directory,
 			.iMode = modes[wp], .bModal = 1, .sTitle = "FileDialog audit", .onResult = on_result,
 			.sFilter = "Text files|*.txt|All files|*.*"};
+		OK(xuiWidgetSetEnabled(owner, 1));
 		OK(xuiSetFocusWidget(context, owner));
 		REQUIRE(xuiGetFocusWidget(context) == owner);
 		OK(xuiSetLanguage(context, wp == 2 ? XUI_LANGUAGE_FR : XUI_LANGUAGE_EN));
@@ -68,6 +69,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 		results = cancelled = focus_restored = 0;
 		OK(xuiFileDialogSetOpen(dialog, 1));
 		OK(xuiLayout(context));
+		if (lp == 1) OK(xuiWidgetSetEnabled(owner, 0));
+		if (lp == 2) {
+			OK(xuiWidgetDestroyChecked(owner));
+			owner = NULL;
+		}
 		return 1;
 	}
 	case EDIT_ADDRESS:
@@ -86,11 +92,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 		return 1;
 	}
 	case CHECK_CANCEL: {
-		int has_focus = xuiGetFocusWidget(context) == owner;
+		int has_focus = owner != NULL && xuiGetFocusWidget(context) == owner;
 		printf("Cancel Invoke: callbacks=%d closed=%d owner focus in callback=%d after Invoke=%d\n",
 			results, !xuiFileDialogIsOpen(dialog), focus_restored, has_focus);
 		return results == 1 && cancelled && !xuiFileDialogIsOpen(dialog) &&
-			(!require_focus_return || (focus_restored && has_focus));
+			(wp ? (!focus_restored && !has_focus) : (focus_restored && has_focus));
 	}
 	case DESTROY_DIALOG:
 		OK(xuiFileDialogDestroyChecked(dialog));
@@ -168,6 +174,18 @@ static IUIAutomationElement* check_field(HWND hwnd, IUIAutomation* client, IUIAu
 	return element;
 }
 
+static void invoke_cancel(IUIAutomation* client, IUIAutomationElement* box, const wchar_t* name)
+{
+	IUIAutomationElement* cancel = find(client, box, UIA_NamePropertyId, name);
+	IUIAutomationInvokePattern* invoke = NULL;
+	REQUIRE(cancel);
+	HR(IUIAutomationElement_GetCurrentPatternAs(cancel, UIA_InvokePatternId, &IID_IUIAutomationInvokePattern, (void**)&invoke));
+	REQUIRE(invoke);
+	HR(IUIAutomationInvokePattern_Invoke(invoke));
+	IUIAutomationInvokePattern_Release(invoke);
+	IUIAutomationElement_Release(cancel);
+}
+
 static DWORD WINAPI client_thread(void* user)
 {
 	HWND hwnd = user;
@@ -193,21 +211,24 @@ static DWORD WINAPI client_thread(void* user)
 		REQUIRE(SendMessageW(hwnd, EDIT_ADDRESS, 0, 0) == 1);
 		IUIAutomationElement* address = check_field(hwnd, client, box, mode, ADDRESS, TRUE, FALSE, wide_directory);
 		IUIAutomationElement_Release(address);
-		IUIAutomationElement* cancel = find(client, box, UIA_NamePropertyId, cancel_names[mode]);
-		IUIAutomationInvokePattern* invoke = NULL;
-		REQUIRE(cancel);
-		HR(IUIAutomationElement_GetCurrentPatternAs(cancel, UIA_InvokePatternId, &IID_IUIAutomationInvokePattern, (void**)&invoke));
-		REQUIRE(invoke);
-		HR(IUIAutomationInvokePattern_Invoke(invoke));
+		invoke_cancel(client, box, cancel_names[mode]);
 		CHECK(SendMessageW(hwnd, CHECK_CANCEL, 0, 0) == 1);
 		check_absent(client, host, UIA_NamePropertyId, L"FileDialog audit");
 		REQUIRE(SendMessageW(hwnd, DESTROY_DIALOG, 0, 0) == 1);
 		BSTR stale = NULL;
 		CHECK(IUIAutomationElement_get_CurrentName(name, &stale) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 		SysFreeString(stale);
-		IUIAutomationInvokePattern_Release(invoke);
-		IUIAutomationElement_Release(cancel);
 		IUIAutomationElement_Release(name);
+		IUIAutomationElement_Release(box);
+	}
+	/* An invoker disabled or destroyed during the modal session cannot take focus. */
+	for (LPARAM action = 1; action <= 2; ++action) {
+		REQUIRE(SendMessageW(hwnd, OPEN_DIALOG, 0, action) == 1);
+		IUIAutomationElement* box = find(client, host, UIA_NamePropertyId, L"FileDialog audit");
+		REQUIRE(box);
+		invoke_cancel(client, box, cancel_names[0]);
+		CHECK(SendMessageW(hwnd, CHECK_CANCEL, 1, 0) == 1);
+		REQUIRE(SendMessageW(hwnd, DESTROY_DIALOG, 0, 0) == 1);
 		IUIAutomationElement_Release(box);
 	}
 	IUIAutomationElement_Release(host);
@@ -216,7 +237,7 @@ static DWORD WINAPI client_thread(void* user)
 	return failures ? 2 : 0;
 }
 
-int main(int argc, char** argv)
+int main(void)
 {
 	wchar_t desktop_name[64];
 	const DWORD pid = GetCurrentProcessId();
@@ -228,8 +249,6 @@ int main(int argc, char** argv)
 	xui_widget root;
 	xui_font font = NULL;
 	DWORD result;
-	REQUIRE(argc == 1 || (argc == 2 && !strcmp(argv[1], "--require-focus-return")));
-	require_focus_return = argc == 2;
 	setvbuf(stdout, NULL, _IONBF, 0);
 	snprintf(directory, sizeof(directory), "file_dialog_uia_fixture_%lu", (unsigned long)pid);
 	REQUIRE(!atexit(remove_fixture) && (owns_directory = !!CreateDirectoryA(directory, NULL)));
