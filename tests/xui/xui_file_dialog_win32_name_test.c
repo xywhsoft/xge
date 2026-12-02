@@ -21,7 +21,7 @@ typedef struct fixture_t {
 
 typedef struct result_t {
 	int count, code;
-	char path[128];
+	char path[MAX_PATH];
 } result_t;
 
 static int checks, failures, setup_failure, ran;
@@ -62,6 +62,62 @@ static int select_folder(fixture_t* f, xui_file_dialog dialog)
 	int row = xuiListViewGetSelected(list);
 	return row >= 0 && xuiFileDialogEntryIsDir(dialog, row) &&
 		!strcmp(xuiFileDialogGetEntryPath(dialog, row), CHILD);
+}
+
+static void open_removed_file(fixture_t* f, int from_list)
+{
+	xui_file_dialog dialog = NULL;
+	char directory[MAX_PATH], path[MAX_PATH];
+	const char* name = "removed.txt";
+	result_t log = {0};
+	int owns_file = 0;
+	DWORD length = GetFullPathNameA(FIXTURE, MAX_PATH, directory, NULL);
+	REQUIRE(length > 0 && length < MAX_PATH);
+	int written = snprintf(path, sizeof(path), "%s\\%s", directory, name);
+	REQUIRE(written > 0 && (size_t)written < sizeof(path));
+	HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+	REQUIRE((owns_file = file != INVALID_HANDLE_VALUE));
+	REQUIRE(CloseHandle(file));
+	const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .bModal = 1, .sInitialDir = directory,
+		.sFilter = "Text (*.txt)|*.txt", .onResult = on_result, .pResultUser = &log};
+	REQUIRE(OK(xuiOpenFileDialog(f->context, &dialog, &desc)));
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	xui_widget input = xuiFileDialogGetNameInputWidget(dialog);
+	REQUIRE(xuiGetFocusWidget(f->context) == list);
+	int row = -1;
+	for (int i = 0; i < xuiFileDialogGetEntryCount(dialog); ++i) {
+		if (!strcmp(xuiFileDialogGetEntryPath(dialog, i), path)) {
+			row = i;
+			break;
+		}
+	}
+	REQUIRE(row >= 0 && !xuiFileDialogEntryIsDir(dialog, row));
+	for (int i = 0; i <= row && xuiListViewGetSelected(list) != row; ++i)
+		REQUIRE(tap(f, VK_DOWN, EXTENDED | 0x50));
+	REQUIRE(xuiListViewGetSelected(list) == row && !strcmp(xuiInputGetText(input), name));
+	xui_widget focus = from_list ? list : xuiFileDialogGetOkButtonWidget(dialog);
+	REQUIRE(tab_to(f, focus));
+	REQUIRE(DeleteFileA(path));
+	owns_file = 0;
+	REQUIRE(GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+	REQUIRE(tap(f, VK_RETURN, ENTER_SCAN));
+	printf("removed selection via %s: open=%d, filename error=%d, callbacks=%d, result path='%s'\n",
+		from_list ? "list Enter" : "Open button", xuiFileDialogIsOpen(dialog),
+		xuiInputGetError(input), log.count, log.path);
+	if (!CHECK(xuiFileDialogIsOpen(dialog) && log.count == 0 &&
+		xuiFileDialogGetResult(dialog) == XUI_FILE_DIALOG_RESULT_NONE)) goto cleanup;
+	CHECK(xuiInputGetError(input) && !strcmp(xuiInputGetText(input), name) &&
+		xuiGetFocusWidget(f->context) == focus && xuiListViewGetSelected(list) == row);
+
+	file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+	REQUIRE((owns_file = file != INVALID_HANDLE_VALUE));
+	REQUIRE(CloseHandle(file));
+	REQUIRE(tap(f, VK_RETURN, ENTER_SCAN));
+	CHECK(!xuiFileDialogIsOpen(dialog) && !xuiInputGetError(input) && log.count == 1 &&
+		log.code == XUI_FILE_DIALOG_RESULT_OK && !strcmp(log.path, path));
+cleanup:
+	if (dialog) xuiFileDialogDestroy(dialog);
+	if (owns_file) DeleteFileA(path);
 }
 
 static void save_from_name(fixture_t* f, unsigned scan, int overwrite)
@@ -142,6 +198,8 @@ static int frame(void* user)
 	save_from_name(&f, ENTER_SCAN, 0);
 	save_from_name(&f, EXTENDED | ENTER_SCAN, 0);
 	save_from_name(&f, ENTER_SCAN, 1);
+	open_removed_file(&f, 1);
+	open_removed_file(&f, 0);
 cleanup:
 	if (f.context) xuiDestroy(f.context);
 	xgeQuit();

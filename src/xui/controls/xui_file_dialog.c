@@ -1937,13 +1937,28 @@ static int __xuiFileDialogFinishWithPath(xui_file_dialog pDialog, const char* sP
 {
 	char* sNewPath;
 	char* sOldPath;
+	int bOpenFile;
 	int iRet;
 
 	if ( !__xuiFileDialogValid(pDialog) || sPath == NULL || sPath[0] == 0 ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	bOpenFile = pDialog->iMode == XUI_FILE_DIALOG_MODE_OPEN_FILE;
+	/* Directory entries are snapshots; validate selected and typed files at submission. */
+	if ( bOpenFile && !xrtFileExists((str)sPath) ) {
+		iRet = xuiInputSetError(pDialog->pNameInput, 1);
+		return iRet == XUI_OK ? XUI_ERROR_FILE_NOT_FOUND : iRet;
+	}
 	sNewPath = xrtStrDup(sPath);
 	if ( sNewPath == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+	if ( bOpenFile ) {
+		/* Validation observers can relist the directory; keep our copy of the path. */
+		iRet = xuiInputSetError(pDialog->pNameInput, 0);
+		if ( iRet != XUI_OK || !__xuiFileDialogValid(pDialog) ) {
+			xrtFree(sNewPath);
+			return iRet != XUI_OK ? iRet : XUI_ERROR_INVALID_STATE;
+		}
+	}
 	sOldPath = pDialog->sResultPath;
 	pDialog->sResultPath = sNewPath;
 	iRet = xuiFileDialogSetOpen(pDialog, 0);
@@ -2124,7 +2139,10 @@ static void __xuiFileDialogFileActivate(xui_widget pWidget, int iIndex, int iBut
 		XUI_FILE_DIALOG_VOID_CHECK(xuiFileDialogSetDirectory(pDialog, pDialog->arrEntries[iIndex].sPath));
 		XUI_FILE_DIALOG_VOID_RETURN();
 	}
-	XUI_FILE_DIALOG_VOID_CHECK(xuiFileDialogCommit(pDialog));
+	int bOpenFile = pDialog->iMode == XUI_FILE_DIALOG_MODE_OPEN_FILE;
+	int iRet = xuiFileDialogCommit(pDialog);
+	/* A stale file already has inline feedback, just like a missing typed name. */
+	if ( !bOpenFile || iRet != XUI_ERROR_FILE_NOT_FOUND ) XUI_FILE_DIALOG_VOID_CHECK(iRet);
 
     XUI_FILE_DIALOG_VOID_RETURN();
 }
@@ -3649,12 +3667,6 @@ XUI_API int xuiFileDialogCommit(xui_file_dialog pDialog)
 			xrtFree(sPath);
 			XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 		}
-		if ( !xrtFileExists((str)sPath) ) {
-			(void)xuiInputSetError(pDialog->pNameInput, 1);
-			xrtFree(sPath);
-			XUI_FILE_DIALOG_STATUS_RETURN(XUI_ERROR_FILE_NOT_FOUND);
-		}
-		(void)xuiInputSetError(pDialog->pNameInput, 0);
 		iRet = __xuiFileDialogFinishWithPath(pDialog, sPath);
 		xrtFree(sPath);
 		XUI_FILE_DIALOG_STATUS_RETURN(iRet);
