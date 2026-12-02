@@ -13,6 +13,7 @@
 #include "xge_data_lifetime_internal.h"
 
 #include <assert.h>
+#include <float.h>
 #include <limits.h>
 
 #include <ctype.h>
@@ -388,6 +389,8 @@ typedef struct xui_terminal_data_t {
 	int bFocusReporting;
 	int iMouseTracking;
 	int iMouseEncoding;
+	double fMouseWheelRemainderX;
+	double fMouseWheelRemainderY;
 	int iMouseButton;
 	int bMouseCaptured;
 	uint64_t iActivePointerId;
@@ -3140,8 +3143,13 @@ static void __xuiTerminalDispatchCsi(xui_widget pWidget, xui_terminal_data_t* pD
 				} else if ( mode == 47 ) {
 					__xuiTerminalSetAltScreen(pData, iFinal == 'h', 0);
 				} else if ( mode == 1000 || mode == 1002 || mode == 1003 ) {
-					if ( iFinal == 'h' ) pData->iMouseTracking = mode;
-					else if ( pData->iMouseTracking == mode ) pData->iMouseTracking = XUI_TERMINAL_MOUSE_TRACKING_NONE;
+					int iTracking = pData->iMouseTracking;
+					if ( iFinal == 'h' ) iTracking = mode;
+					else if ( iTracking == mode ) iTracking = XUI_TERMINAL_MOUSE_TRACKING_NONE;
+					if ( iTracking != pData->iMouseTracking ) {
+						pData->iMouseTracking = iTracking;
+						pData->fMouseWheelRemainderX = pData->fMouseWheelRemainderY = 0.0;
+					}
 				} else if ( mode == 1004 ) {
 					pData->bFocusReporting = (iFinal == 'h');
 				} else if ( mode == 1005 || mode == 1006 || mode == 1015 ) {
@@ -3569,6 +3577,7 @@ static void __xuiTerminalProcessByte(xui_widget pWidget, xui_terminal_data_t* pD
 			pData->bCursorVisible = 1;
 			pData->iMouseTracking = XUI_TERMINAL_MOUSE_TRACKING_NONE;
 			pData->iMouseEncoding = XUI_TERMINAL_MOUSE_ENCODING_X10;
+			pData->fMouseWheelRemainderX = pData->fMouseWheelRemainderY = 0.0;
 			pData->bFocusReporting = 0;
 			pData->bBracketedPaste = 0;
 			pData->iScrollTop = 0;
@@ -5883,7 +5892,6 @@ static int __xuiTerminalPointerWheel(xui_widget pWidget, xui_terminal_data_t* pD
 	const xui_event_t* pEvent)
 {
 	float fDelta;
-	float fMagnitude;
 	int iCode;
 	int iColumn;
 	int iRow;
@@ -5898,22 +5906,34 @@ static int __xuiTerminalPointerWheel(xui_widget pWidget, xui_terminal_data_t* pD
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( __xuiTerminalApplicationMouseEnabled(pData, pEvent) ) {
+		double* pRemainder;
+		double fWhole;
+		double fMagnitude;
+
 		if ( !__xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, false, &iColumn, &iRow) ) {
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		if ( pEvent->fWheelY != 0.0f ) {
 			fDelta = pEvent->fWheelY;
-			iCode = fDelta > 0.0f ? 64 : 65;
+			pRemainder = &pData->fMouseWheelRemainderY;
+			iCode = 64;
 		} else if ( pEvent->fWheelX != 0.0f ) {
 			fDelta = pEvent->fWheelX;
-			iCode = fDelta > 0.0f ? 66 : 67;
+			pRemainder = &pData->fMouseWheelRemainderX;
+			iCode = 66;
 		} else {
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		fMagnitude = fabsf(fDelta);
-		iSteps = (fMagnitude >= (float)XUI_TERMINAL_MAX_WHEEL_STEPS) ?
+		*pRemainder = modf(*pRemainder + (double)fDelta, &fWhole);
+		/* Normalized float deltas can sum to just below a complete native detent. */
+		if ( fabs(*pRemainder) >= 1.0 - FLT_EPSILON ) {
+			fWhole += copysign(1.0, *pRemainder);
+			*pRemainder = 0.0;
+		}
+		if ( fWhole < 0.0 ) ++iCode;
+		fMagnitude = fabs(fWhole);
+		iSteps = (fMagnitude >= (double)XUI_TERMINAL_MAX_WHEEL_STEPS) ?
 			XUI_TERMINAL_MAX_WHEEL_STEPS : (int)fMagnitude;
-		if ( iSteps < 1 ) iSteps = 1;
 		for ( i = 0; i < iSteps; ++i ) {
 			iRet = __xuiTerminalEmitMouse(pWidget, pData, iCode,
 				iColumn, iRow, 0, 0, pEvent->iModifiers);
@@ -5921,6 +5941,7 @@ static int __xuiTerminalPointerWheel(xui_widget pWidget, xui_terminal_data_t* pD
 		}
 		return iRet | XUI_EVENT_DISPATCH_STOP;
 	}
+	pData->fMouseWheelRemainderX = pData->fMouseWheelRemainderY = 0.0;
 	__xuiTerminalResolveStyle(pWidget, pData);
 	// The input router swaps the axes for Shift, which also bypasses mouse reporting.
 	fDelta = (pEvent->iModifiers & XUI_MOD_SHIFT) != 0u ? pEvent->fWheelX : pEvent->fWheelY;
