@@ -43,6 +43,7 @@ typedef struct xui_popup_data_t {
 	int iScrollbarMode;
 	int iChangeCount;
 	uint64_t iOpenRevision;
+	uint64_t iOwnerRevision;
 	float fContentWidth;
 	float fContentHeight;
 	float fResolvedContentWidth;
@@ -973,6 +974,7 @@ static void __xuiPopupSubtreeUnavailable(xui_context pContext, xui_widget pWidge
 		if ( __xuiPopupContainsPhysical(pWidget, pData->pOwnerRestore) ) pData->pOwnerRestore = pAncestor;
 		bClose = __xuiPopupContainsPhysical(pWidget, pData->pOwner);
 		if ( bClose ) {
+			++pData->iOwnerRevision;
 			pData->pOwnerRestore = pAncestor;
 			pData->pOwner = NULL;
 			pData->pWidget->pOverlayOwner = NULL;
@@ -1806,25 +1808,43 @@ XUI_API int xuiPopupSetOwner(xui_widget pWidget, xui_widget pOwner)
 	xui_context pContext;
 	xui_widget pOldOwner;
 	xui_widget pOldOwnerRestore;
-	uint64_t iRevision;
+	uint64_t iOpenRevision;
+	uint64_t iOwnerRevision;
+	int bOldOwnerAttached;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !__xuiPopupReferenceValid(pWidget, pOwner, 1) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( pData->pOwner == pOwner ) return XUI_OK;
 	pContext = pWidget->pContext;
+	xuiInternalOperationEnter(pContext);
+	if ( pData->pOwner == pOwner ) {
+		/* The previous owner may have retired during a failed handoff. */
+		iRet = pData->bOpen ? __xuiPopupEnsureModalFocus(pContext) : XUI_OK;
+		xuiInternalOperationLeave(pContext);
+		return iRet;
+	}
 	pOldOwner = pData->pOwner;
 	pOldOwnerRestore = pData->pOwnerRestore;
-	iRevision = pData->iOpenRevision;
-	xuiInternalOperationEnter(pContext);
+	bOldOwnerAttached = xuiWidgetIsAttachedToContext(pOldOwner);
+	iOpenRevision = pData->iOpenRevision;
+	iOwnerRevision = ++pData->iOwnerRevision;
 	pData->pOwner = pOwner;
 	pData->pOwnerRestore = NULL;
 	pWidget->pOverlayOwner = pOwner;
 	iRet = pData->bOpen ? __xuiPopupApplyPlacementData(pWidget, pData) : XUI_OK;
-	if ( iRet != XUI_OK && __xuiPopupOperationCurrent(pContext, pWidget, pData, iRevision) ) {
+	if ( iRet == XUI_OK && __xuiPopupOperationCurrent(pContext, pWidget, pData, iOpenRevision) &&
+	     pData->iOwnerRevision == iOwnerRevision && pData->bOpen ) {
+		/* Rebinding can move a focused overlay out of the active modal's focus scope. */
+		iRet = __xuiPopupEnsureModalFocus(pContext);
+	}
+	if ( iRet != XUI_OK && __xuiPopupOperationCurrent(pContext, pWidget, pData, iOpenRevision) &&
+	     pData->iOwnerRevision == iOwnerRevision && pWidget->pOverlayOwner == pOwner &&
+	     __xuiPopupReferenceValid(pWidget, pOldOwner, 1) &&
+	     (!bOldOwnerAttached || xuiWidgetIsAttachedToContext(pOldOwner)) ) {
+		++pData->iOwnerRevision;
 		pData->pOwner = pOldOwner;
-		pData->pOwnerRestore = pOldOwnerRestore;
+		pData->pOwnerRestore = __xuiPopupReferenceValid(pWidget, pOldOwnerRestore, 0) ? pOldOwnerRestore : NULL;
 		pWidget->pOverlayOwner = pOldOwner;
 		if ( pData->bOpen ) (void)__xuiPopupApplyPlacementData(pWidget, pData);
 	}

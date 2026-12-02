@@ -129,6 +129,17 @@ static void count_close(xui_widget pWidget, int bOpen, void* pUser)
 	if ( !bOpen ) pState->iCloseNotifications++;
 }
 
+static void replace_closed_popup(xui_widget pWidget, int bOpen, void* pUser)
+{
+	focus_test_t* pState = (focus_test_t*)pUser;
+	if ( bOpen ) return;
+	pState->iCloseNotifications++;
+	CHECK(pState, xuiGetFocusWidget(pState->pContext) == pState->pOwner,
+		"closing popup restores focus before notifying");
+	xuiWidgetDestroy(pWidget);
+	CHECK(pState, xuiPopupSetOpen(pState->pNested, 1) == XUI_OK, "open replacement from close callback");
+}
+
 static int key_open_modal(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	focus_test_t* pState = (focus_test_t*)pUser;
@@ -146,6 +157,14 @@ static int background_key(xui_widget pWidget, const xui_event_t* pEvent, void* p
 	(void)pWidget;
 	(void)pEvent;
 	pState->iBackgroundKeys++;
+	return XUI_OK;
+}
+
+static int modal_child_key(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	focus_test_t* pState = (focus_test_t*)pUser;
+	(void)pWidget;
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET && pEvent->iKey == 'K' ) pState->iCallbacks++;
 	return XUI_OK;
 }
 
@@ -367,6 +386,82 @@ static int run_case(const char* sName)
 		(void)xuiSetFocusWidget(pContext, NULL);
 		CHECK(&tState, xuiInputKeyDown(pContext, XUI_KEY_ESCAPE, 0) == XUI_OK, "Escape without focus returns safely");
 		CHECK(&tState, !xuiPopupIsOpen(pPopup), "Escape reaches modal fallback");
+	} else if ( strcmp(sName, "owner_rebind_modal_focus") == 0 ) {
+		xui_rect_t tOwner, tPopup;
+		CHECK(&tState, xuiSetFocusWidget(pContext, tState.pChild[0]) == XUI_OK, "focus outer modal child");
+		tState.pNested = popup_create(&tState, tState.pChild[0], 0);
+		pNestedChild = focus_child(pContext, xuiPopupGetContentWidget(tState.pNested), 0);
+		CHECK(&tState, xuiPopupSetFocusPolicy(tState.pNested, XUI_POPUP_FOCUS_FIRST_CHILD, NULL) == XUI_OK &&
+			xuiPopupSetOpen(tState.pNested, 1) == XUI_OK, "open owned nonmodal popup");
+		CHECK(&tState, xuiGetFocusWidget(pContext) == pNestedChild, "owned popup can take focus");
+		CHECK(&tState, xuiPopupSetOwner(tState.pNested, tState.pChild[1]) == XUI_OK &&
+			xuiGetFocusWidget(pContext) == pNestedChild, "rebind within modal keeps valid focus");
+		CHECK(&tState, xuiPopupSetOwner(tState.pNested, tState.pBackground) == XUI_OK &&
+			xuiPopupGetOwner(tState.pNested) == tState.pBackground, "rebind to background owner");
+		tOwner = xuiWidgetGetWorldRect(tState.pBackground);
+		tPopup = xuiPopupGetPopupRect(tState.pNested);
+		CHECK(&tState, xuiPopupIsOpen(tState.pNested) && tPopup.fX == tOwner.fX &&
+			tPopup.fY == tOwner.fY + tOwner.fH, "open popup follows new owner geometry");
+		CHECK(&tState, xuiGetFocusWidget(pContext) == tState.pChild[0],
+			"rebind immediately restores focus to active modal's first child");
+		CHECK(&tState, (xuiWidgetGetStateId(pNestedChild) & XUI_WIDGET_STATE_FOCUS) == 0,
+			"rebound popup child loses its focus state");
+		CHECK(&tState, xuiWidgetSetEventHandler(tState.pChild[0], XUI_EVENT_KEY_DOWN, modal_child_key, &tState) == XUI_OK &&
+			xuiInputKeyDown(pContext, 'K', 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			tState.iCallbacks == 1, "first key reaches modal content, not the modal shell fallback");
+		CHECK(&tState, xuiWidgetSetVisible(tState.pBackground, 0) == XUI_OK &&
+			!xuiPopupIsOpen(tState.pNested) && xuiPopupIsOpen(pPopup), "hiding the new owner closes only its popup");
+		CHECK(&tState, xuiInputKeyDown(pContext, XUI_KEY_ESCAPE, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && !xuiPopupIsOpen(pPopup) &&
+			xuiGetFocusWidget(pContext) == tState.pOwner, "Escape closes remaining modal and restores original owner");
+	} else if ( strcmp(sName, "escape_replaces_popup") == 0 ) {
+		tState.pNested = popup_create(&tState, tState.pOwner, 1);
+		pNestedChild = focus_child(pContext, xuiPopupGetContentWidget(tState.pNested), 0);
+		CHECK(&tState, xuiPopupSetChange(pPopup, replace_closed_popup, &tState) == XUI_OK, "observe closing popup");
+		CHECK(&tState, xuiPopupSetChange(tState.pNested, count_close, &tState) == XUI_OK, "observe replacement");
+		CHECK(&tState, xuiInputKeyDown(pContext, XUI_KEY_ESCAPE, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "first Escape replaces the popup");
+		CHECK(&tState, tState.iCloseNotifications == 1 && xuiPopupIsOpen(tState.pNested) &&
+			xuiGetFocusWidget(pContext) == pNestedChild, "one Escape leaves replacement open and focused");
+		CHECK(&tState, xuiInputKeyUp(pContext, XUI_KEY_ESCAPE, 0) == XUI_OK &&
+			xuiInputKeyDown(pContext, XUI_KEY_ESCAPE, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK, "second Escape closes replacement");
+		CHECK(&tState, tState.iCloseNotifications == 2 && !xuiPopupIsOpen(tState.pNested) &&
+			xuiGetFocusWidget(pContext) == tState.pOwner, "replacement closes once and restores original owner");
+#ifdef XUI_POPUP_TEST_FAULT_INJECTION
+	} else if ( strcmp(sName, "owner_rebind_focus_oom") == 0 ) {
+		xui_rect_t tBefore, tAfter;
+		int bTriggered;
+		tState.pNested = popup_create(&tState, tState.pChild[0], 0);
+		pNestedChild = focus_child(pContext, xuiPopupGetContentWidget(tState.pNested), 0);
+		CHECK(&tState, xuiWidgetSetImeMode(pNestedChild, XUI_IME_ENABLED) == XUI_OK &&
+			xuiPopupSetFocusPolicy(tState.pNested, XUI_POPUP_FOCUS_FIRST_CHILD, NULL) == XUI_OK &&
+			xuiPopupSetOpen(tState.pNested, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			xuiGetFocusWidget(pContext) == pNestedChild, "focus IME-enabled child in owned popup");
+		tBefore = xuiPopupGetPopupRect(tState.pNested);
+		xuiClearEvents(pContext);
+		CHECK(&tState, xuiInputImeComposition(pContext, "a", 1, 0, 1) == XUI_OK &&
+			pContext->bImeCompositionActive, "start composition before handoff");
+		/* Leave room for one event, but not IME end + blur + focus. */
+		for ( i = pContext->iEventCount; i < pContext->iEventCapacity - 1; ++i ) {
+			CHECK(&tState, xuiInputImeComposition(pContext, "a", 1, 0, 1) == XUI_OK, "fill input queue");
+		}
+		CHECK(&tState, pContext->iEventCount == pContext->iEventCapacity - 1, "handoff must grow the event queue");
+		CHECK(&tState, xrtMemDebugFailAfter(0), "arm the debug SDK's next allocation fault");
+		iRet = xuiPopupSetOwner(tState.pNested, tState.pBackground);
+		bTriggered = xrtMemDebugFailTriggered();
+		xrtMemDebugFailClear();
+		xrtClearError();
+		CHECK(&tState, bTriggered && iRet == XUI_ERROR_OUT_OF_MEMORY, "focus handoff propagates allocation failure");
+		tAfter = xuiPopupGetPopupRect(tState.pNested);
+		CHECK(&tState, xuiPopupGetOwner(tState.pNested) == tState.pChild[0] && xuiPopupIsOpen(tState.pNested) &&
+			tAfter.fX == tBefore.fX && tAfter.fY == tBefore.fY, "failure rolls back owner and placement");
+		CHECK(&tState, xuiGetFocusWidget(pContext) == pNestedChild && pContext->bImeCompositionActive,
+			"failed reservation leaves original focus and composition intact");
+		CHECK(&tState, xuiPopupSetOwner(tState.pNested, tState.pBackground) == XUI_OK &&
+			xuiPopupGetOwner(tState.pNested) == tState.pBackground && xuiGetFocusWidget(pContext) == tState.pChild[0],
+			"retry changes owner and repairs modal focus");
+#endif
 	} else if ( strcmp(sName, "key_opens_modal") == 0 || strcmp(sName, "escape_opens_modal") == 0 ) {
 		(void)xuiPopupSetOpen(pPopup, 0);
 		(void)xuiWidgetSetEventHandler(tState.pOwner, XUI_EVENT_KEY_DOWN, key_open_modal, &tState);
@@ -451,7 +546,11 @@ int main(int argc, char** argv)
 		"restore_hidden_ancestor", "modal_null_escape", "key_opens_modal", "close_blur_destroy_owner",
 		"close_blur_open_new", "ime_open_new", "ime_destroy_target", "ime_destroy_context",
 		"colors_ime_destroy_context", "content_layout_destroy_context", "restore_ime_open_new",
-		"escape_opens_modal", "close_rebind_unavailable", "close_blur_repeat_escape"
+		"escape_opens_modal", "close_rebind_unavailable", "close_blur_repeat_escape",
+		"owner_rebind_modal_focus", "escape_replaces_popup",
+#ifdef XUI_POPUP_TEST_FAULT_INJECTION
+		"owner_rebind_focus_oom",
+#endif
 	};
 	size_t i;
 	int iRun = 0;
