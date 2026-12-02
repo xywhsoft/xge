@@ -92,6 +92,7 @@ typedef struct xui_timeline_view_data_t {
 	uint32_t iDragModifiers;
 	float fDragStartX;
 	float fDragStartY;
+	double fPlayheadGrabOffsetX;
 	xui_timeline_hit_t tHoverHit;
 	xui_timeline_hit_t tContextHit;
 	float fLayerHeaderWidth;
@@ -1854,9 +1855,10 @@ static int __xuiTimeLineHitLocal(xui_widget pWidget, xui_timeline_view_data_t* p
 		return XUI_OK;
 	}
 	if ( __xuiTimeLineContains(tRuler, fX, fY) ) {
-		iFrame = __xuiTimeLineFrameAt(pData, (double)fX - tRuler.fX + fOffsetX, 0);
 		fPlayheadX = tRuler.fX + __xuiTimeLineFrameX(pData, pData->iCurrentFrame, fOffsetX);
 		pHit->iType = (fabsf(fX - fPlayheadX) <= 5.0f) ? XUI_TIMELINE_HIT_PLAYHEAD : XUI_TIMELINE_HIT_RULER;
+		iFrame = pHit->iType == XUI_TIMELINE_HIT_PLAYHEAD ? pData->iCurrentFrame :
+			__xuiTimeLineFrameAt(pData, (double)fX - tRuler.fX + fOffsetX, 0);
 		pHit->iFrame = iFrame;
 		pHit->tRect = iFrame >= 0 ? (xui_rect_t){tRuler.fX + __xuiTimeLineFrameX(pData, iFrame, fOffsetX), tRuler.fY, pData->fFrameWidth, tRuler.fH} : tRuler;
 		return XUI_OK;
@@ -1925,15 +1927,20 @@ static int __xuiTimeLineHitWorld(xui_widget pWidget, xui_timeline_view_data_t* p
 	return __xuiTimeLineHitLocal(pWidget, pData, fWorldX - tWorld.fX, fWorldY - tWorld.fY, pHit);
 }
 
+static double __xuiTimeLineRulerContentX(xui_widget pWidget, xui_timeline_view_data_t* pData, float fWorldX)
+{
+	float fOffsetX;
+	__xuiTimeLineScrollOffset(pData, &fOffsetX, NULL);
+	return (double)fWorldX - xuiWidgetGetWorldRect(pWidget).fX -
+		__xuiTimeLineRulerRect(pWidget, pData).fX + fOffsetX;
+}
+
 static int __xuiTimeLineUpdateDrag(xui_widget pWidget, xui_timeline_view_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_timeline_hit_t tHit;
 	if ( pData->bDraggingPlayhead ) {
-		float fOffsetX;
-		int iFrame;
-		__xuiTimeLineScrollOffset(pData, &fOffsetX, NULL);
-		iFrame = __xuiTimeLineFrameAt(pData,
-			(double)pEvent->fX - xuiWidgetGetWorldRect(pWidget).fX - __xuiTimeLineRulerRect(pWidget, pData).fX + fOffsetX, 1);
+		int iFrame = __xuiTimeLineFrameAt(pData,
+			__xuiTimeLineRulerContentX(pWidget, pData, pEvent->fX) - pData->fPlayheadGrabOffsetX, 1);
 		return iFrame < 0 ? XUI_OK : __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, iFrame);
 	}
 	if ( !pData->bDraggingSelection ) return XUI_OK;
@@ -1993,6 +2000,9 @@ static int __xuiTimeLinePointerDown(xui_widget pWidget, xui_timeline_view_data_t
 		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
+		/* Picking up the handle keeps the pointer's offset; a ruler seek remains absolute. */
+		pData->fPlayheadGrabOffsetX = tHit.iType == XUI_TIMELINE_HIT_PLAYHEAD ?
+			__xuiTimeLineRulerContentX(pWidget, pData, pEvent->fX) - (double)tHit.iFrame * pData->fFrameWidth : 0.0;
 		pData->bDraggingPlayhead = 1;
 		iRet = xuiInternalPointerOwnerBegin(pContext, pWidget, pEvent,
 			&pData->tPointerOwner);
