@@ -786,6 +786,7 @@ int main(void)
 	XUI_TEST_CHECK(pMenu != NULL, "menu handle");
 	XUI_TEST_CHECK(strcmp(xuiCodeEditGetText(pCodeEdit), "int main(void) {\n\treturn 0;\n}\n") == 0, "initial text");
 	XUI_TEST_CHECK(xuiCodeEditIsReadonly(pCodeEdit) == 1, "readonly initial");
+	XUI_TEST_CHECK(xuiWidgetGetImeMode(pCodeEdit) == XUI_IME_DISABLED, "initial readonly code editor disables IME");
 	XUI_TEST_CHECK(xuiCodeEditGetDisplayOptions(pCodeEdit) == 0u, "display options initial");
 
 	memset(&tBracketDesc, 0, sizeof(tBracketDesc));
@@ -1488,10 +1489,14 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && tSelection.iAnchorOffset == 0 && tSelection.iCaretOffset == xuiCodeDocumentGetLength(xuiCodeEditGetDocument(pCodeEdit)), "command selected all");
 	iRet = xuiCodeEditSetReadonly(pCodeEdit, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "readonly enable");
+	XUI_TEST_CHECK(xuiWidgetGetImeMode(pCodeEdit) == XUI_IME_DISABLED && !xuiHasImeCandidateRect(pContext),
+		"focused readonly code editor releases the candidate rectangle and disables IME");
 	iRet = __xuiCodeEditDispatchText(pContext, '?');
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiCodeEditGetText(pCodeEdit), "alpha    \nbeta") == 0, "readonly blocks text event");
 	iRet = xuiCodeEditSetReadonly(pCodeEdit, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "readonly disable for ime");
+	XUI_TEST_CHECK(xuiWidgetGetImeMode(pCodeEdit) == XUI_IME_ENABLED && xuiHasImeCandidateRect(pContext),
+		"focused code editor restores IME when editable again");
 	iRet = xuiCodeSelectionSetRange(xuiCodeEditGetSelection(pCodeEdit), xuiCodeEditGetDocument(pCodeEdit), 5, 5);
 	XUI_TEST_CHECK(iRet == XUI_OK, "ime caret set");
 	iRet = xuiLayout(pContext);

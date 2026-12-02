@@ -5803,7 +5803,7 @@ static int __xuiCodeEditInit(xui_widget pWidget, void* pTypeData, const void* pC
 		return iRet;
 	}
 	(void)xuiWidgetSetFocusable(pWidget, 1);
-	(void)xuiWidgetSetImeMode(pWidget, XUI_IME_ENABLED);
+	(void)xuiWidgetSetImeMode(pWidget, pData->bReadonly ? XUI_IME_DISABLED : XUI_IME_ENABLED);
 	(void)xuiWidgetSetImeCandidateRect(pWidget, __xuiCodeEditImeCandidateRect, NULL);
 	memset(&tEditBehavior, 0, sizeof(tEditBehavior));
 	tEditBehavior.iSize = sizeof(tEditBehavior);
@@ -10545,6 +10545,9 @@ XUI_API int xuiCodeEditSetReadonly(xui_widget pWidget, int bReadonly)
 		__xuiCodeEditImeReset(pData);
 	}
 	pData->bReadonly = bNewReadonly;
+	iRet = xuiWidgetSetImeMode(pWidget, bNewReadonly ? XUI_IME_DISABLED : XUI_IME_ENABLED);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_OK;
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_STYLE | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
