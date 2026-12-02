@@ -418,7 +418,8 @@ typedef struct xui_terminal_data_t {
 } xui_terminal_data_t;
 
 static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* pData);
-static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* pData, const xui_event_t* pEvent, int* pLine, int* pColumn);
+static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* pData,
+	const xui_event_t* pEvent, bool bClamp, int* pLine, int* pColumn);
 static int __xuiTerminalPasteClipboard(xui_widget pWidget, xui_terminal_data_t* pData);
 static int __xuiTerminalScrollOffsetPixels(xui_terminal_data_t* pData);
 static int __xuiTerminalUtf8Next(const char* sText, int iRemaining, uint32_t* pCodepoint, int* pBytes);
@@ -2179,6 +2180,16 @@ static int __xuiTerminalScrollOffsetPixels(xui_terminal_data_t* pData)
 	(void)xuiScrollModelGetOffset(&pData->tScroll, NULL, &fOffsetY);
 	if ( fOffsetY <= 0.0f ) return 0;
 	return xuiInternalSnapPixel(fOffsetY);
+}
+
+static int __xuiTerminalViewportRows(const xui_terminal_data_t* pData, int iOffsetY,
+	int* pTop, int* pRemainder)
+{
+	int iHeight = (int)pData->fCellHeight;
+	int iRemainder = iHeight > 0 ? iOffsetY % iHeight : 0;
+	*pTop = iHeight > 0 ? iOffsetY / iHeight : 0;
+	if ( pRemainder != NULL ) *pRemainder = iRemainder;
+	return pData->iRows + (iRemainder > 0);
 }
 
 static void __xuiTerminalSyncScrollModel(xui_widget pWidget, xui_terminal_data_t* pData)
@@ -4241,7 +4252,7 @@ static int __xuiTerminalUpdateHoverLink(xui_widget pWidget, xui_terminal_data_t*
 	int iRet;
 
 	if ( pWidget == NULL || pData == NULL || pEvent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, &iLine, &iColumn) != XUI_OK ) {
+	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, false, &iLine, &iColumn) != XUI_OK ) {
 		return __xuiTerminalSetHoverLink(pWidget, pData, -1, 0, 0, NULL);
 	}
 	sUrl = NULL;
@@ -4409,13 +4420,17 @@ static int __xuiTerminalEmitSelectionChange(xui_widget pWidget, xui_terminal_dat
 		(int)iStart, (int)iEnd, 0, 0, 1);
 }
 
-static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* pData, const xui_event_t* pEvent, int* pLine, int* pColumn)
+static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* pData,
+	const xui_event_t* pEvent, bool bClamp, int* pLine, int* pColumn)
 {
 	xui_rect_t tContent;
 	xui_rect_t tWorld;
-	float fLocalX;
-	float fLocalY;
+	float fX;
+	float fY;
+	double fColumn;
+	double fLine;
 	int iOffsetY;
+	int iLineCount;
 	int iColumn;
 	int iLine;
 
@@ -4423,19 +4438,28 @@ static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* p
 	__xuiTerminalResolveStyle(pWidget, pData);
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tContent = xuiWidgetGetContentRect(pWidget);
-	iOffsetY = __xuiTerminalScrollOffsetPixels(pData);
-	fLocalX = pEvent->fX - tWorld.fX - tContent.fX - pData->fPadding;
-	fLocalY = pEvent->fY - tWorld.fY - tContent.fY - pData->fPadding + (float)iOffsetY;
-	if ( fLocalX < 0.0f ) {
-		iColumn = 0;
-	} else {
-		iColumn = (pData->fCellWidth > 0.0f) ? (int)(fLocalX / pData->fCellWidth) : 0;
-		if ( iColumn > pData->iColumns ) iColumn = pData->iColumns;
+	fX = pEvent->fX - tWorld.fX - tContent.fX;
+	fY = pEvent->fY - tWorld.fY - tContent.fY;
+	if ( !isfinite(fX) || !isfinite(fY) || pData->fCellWidth <= 0.0f || pData->fCellHeight <= 0.0f ) {
+		return XUI_ERROR_UNSUPPORTED;
 	}
-	iLine = (fLocalY <= 0.0f || pData->fCellHeight <= 0.0f) ? 0 : (int)(fLocalY / pData->fCellHeight);
-	iLine = __xuiTerminalClampLine(pData, iLine);
+	iOffsetY = __xuiTerminalScrollOffsetPixels(pData);
+	fColumn = ((double)fX - pData->fPadding) / pData->fCellWidth;
+	fLine = ((double)fY - pData->fPadding + iOffsetY) / pData->fCellHeight;
+	iLineCount = __xuiTerminalLogicalLineCount(pData);
+	if ( iLineCount <= 0 || pData->iColumns <= 0 ) return XUI_ERROR_UNSUPPORTED;
+	if ( !bClamp ) {
+		int iTop;
+		int iRows = __xuiTerminalViewportRows(pData, iOffsetY, &iTop, NULL);
+		/* Fresh hits must be inside the same clip and cell range used for paint. */
+		if ( fX < 0.0f || fX >= tContent.fW || fY < 0.0f || fY >= tContent.fH ||
+		     fColumn < 0.0 || fColumn >= pData->iColumns || fLine < iTop ||
+		     fLine >= (double)iTop + iRows || fLine >= iLineCount ) return XUI_ERROR_UNSUPPORTED;
+	}
+	iColumn = fColumn < 0.0 ? 0 : fColumn >= pData->iColumns ? pData->iColumns : (int)fColumn;
+	iLine = fLine < 0.0 ? 0 : fLine >= iLineCount ? iLineCount - 1 : (int)fLine;
 	if ( pLine != NULL ) *pLine = iLine;
-	if ( pColumn != NULL ) *pColumn = __xuiTerminalClampColumn(pData, iColumn);
+	if ( pColumn != NULL ) *pColumn = iColumn;
 	return XUI_OK;
 }
 
@@ -4860,11 +4884,11 @@ static int __xuiTerminalMouseModifierBits(uint32_t iModifiers)
 }
 
 static int __xuiTerminalPointerToApplicationCell(xui_widget pWidget,
-	xui_terminal_data_t* pData, const xui_event_t* pEvent, int* pColumn, int* pRow)
+	xui_terminal_data_t* pData, const xui_event_t* pEvent, bool bClamp, int* pColumn, int* pRow)
 {
 	int iLine;
 	int iColumn;
-	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, &iLine, &iColumn) != XUI_OK ) return 0;
+	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, bClamp, &iLine, &iColumn) != XUI_OK ) return 0;
 	if ( iLine < pData->iScrollbackCount || iLine >= pData->iScrollbackCount + pData->iRows ) return 0;
 	if ( pColumn != NULL ) *pColumn = __xuiTerminalMin(iColumn + 1, pData->iColumns);
 	if ( pRow != NULL ) *pRow = iLine - pData->iScrollbackCount + 1;
@@ -4978,7 +5002,7 @@ static int __xuiTerminalPointerDown(xui_widget pWidget, xui_terminal_data_t* pDa
 	iRet = xuiSetFocusWidget(pContext, pWidget);
 	if ( iRet != XUI_OK || !__xuiTerminalWidgetAlive(pWidget) ) return iRet;
 	if ( __xuiTerminalApplicationMouseEnabled(pData, pEvent) ) {
-		if ( !__xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, &iColumn, &iRow) ) return XUI_EVENT_DISPATCH_STOP;
+		if ( !__xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, false, &iColumn, &iRow) ) return XUI_EVENT_DISPATCH_STOP;
 		iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pWidget);
 		if ( iRet != XUI_OK ) return iRet;
 		pData->iMouseButton = pEvent->iButton;
@@ -4995,7 +5019,7 @@ static int __xuiTerminalPointerDown(xui_widget pWidget, xui_terminal_data_t* pDa
 		return iRet | XUI_EVENT_DISPATCH_STOP;
 	}
 	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) return XUI_OK;
-	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, &iLine, &iColumn) != XUI_OK ) return XUI_OK;
+	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, false, &iLine, &iColumn) != XUI_OK ) return XUI_OK;
 	iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (pEvent->iModifiers & XUI_MOD_SHIFT) != 0u ) {
@@ -5036,7 +5060,7 @@ static int __xuiTerminalPointerMove(xui_widget pWidget, xui_terminal_data_t* pDa
 	     !__xuiTerminalPointerMatches(pData, pEvent) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( pData->bMouseCaptured && (pEvent->iButtons & (uint32_t)pData->iMouseButton) == 0u ) {
 		int iRet = XUI_OK;
-		if ( __xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, &iColumn, &iRow) ) {
+		if ( __xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, true, &iColumn, &iRow) ) {
 			iRet = __xuiTerminalEmitMouse(pWidget, pData,
 				__xuiTerminalMouseButtonCode(pData->iMouseButton), iColumn, iRow, 1, 0,
 				pEvent->iModifiers);
@@ -5051,7 +5075,7 @@ static int __xuiTerminalPointerMove(xui_widget pWidget, xui_terminal_data_t* pDa
 	     (!pData->bSelecting && __xuiTerminalApplicationMouseEnabled(pData, pEvent)) ) {
 		if ( pData->iMouseTracking == XUI_TERMINAL_MOUSE_TRACKING_PRESS ) return XUI_EVENT_DISPATCH_STOP;
 		if ( pData->iMouseTracking == XUI_TERMINAL_MOUSE_TRACKING_DRAG && !pData->bMouseCaptured ) return XUI_EVENT_DISPATCH_STOP;
-		if ( !__xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, &iColumn, &iRow) ) return XUI_EVENT_DISPATCH_STOP;
+		if ( !__xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, pData->bMouseCaptured, &iColumn, &iRow) ) return XUI_EVENT_DISPATCH_STOP;
 		iButton = pData->iMouseButton;
 		return __xuiTerminalEmitMouse(pWidget, pData,
 			iButton != 0 ? __xuiTerminalMouseButtonCode(iButton) : 3,
@@ -5067,7 +5091,7 @@ static int __xuiTerminalPointerMove(xui_widget pWidget, xui_terminal_data_t* pDa
 		return XUI_EVENT_DISPATCH_STOP;
 	}
 	if ( pData->bSelectingWord ) return XUI_EVENT_DISPATCH_STOP;
-	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, &iLine, &iColumn) == XUI_OK ) {
+	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, true, &iLine, &iColumn) == XUI_OK ) {
 		pData->iSelectEndLine = iLine;
 		pData->iSelectEndColumn = iColumn;
 		__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -5095,7 +5119,7 @@ static int __xuiTerminalPointerUp(xui_widget pWidget, xui_terminal_data_t* pData
 	if ( pData->bMouseCaptured ) {
 		int iRet = XUI_OK;
 		if ( pEvent->iButton != pData->iMouseButton ) return XUI_EVENT_DISPATCH_STOP;
-		if ( __xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, &iColumn, &iRow) ) {
+		if ( __xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, true, &iColumn, &iRow) ) {
 			iRet = __xuiTerminalEmitMouse(pWidget, pData,
 				__xuiTerminalMouseButtonCode(pEvent->iButton), iColumn, iRow, 1, 0,
 				pEvent->iModifiers);
@@ -5115,7 +5139,7 @@ static int __xuiTerminalPointerUp(xui_widget pWidget, xui_terminal_data_t* pData
 	if ( pData->bSelectingWord ) {
 		return __xuiTerminalCancelPointer(pWidget, pData, 1) | XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, &iLine, &iColumn) == XUI_OK ) {
+	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, true, &iLine, &iColumn) == XUI_OK ) {
 		pData->iSelectEndLine = iLine;
 		pData->iSelectEndColumn = iColumn;
 	}
@@ -5147,7 +5171,7 @@ static int __xuiTerminalPointerDoubleClick(xui_widget pWidget, xui_terminal_data
 	if ( (pData->bSelecting || pData->bMouseCaptured) &&
 	     !__xuiTerminalPointerMatches(pData, pEvent) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( pData->bMouseCaptured ) return XUI_EVENT_DISPATCH_STOP;
-	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, &iLine, &iColumn) != XUI_OK ) return XUI_EVENT_DISPATCH_STOP;
+	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, false, &iLine, &iColumn) != XUI_OK ) return XUI_EVENT_DISPATCH_STOP;
 	iRet = __xuiTerminalSelectWordAt(pWidget, pData, iLine, iColumn);
 	if ( iRet != XUI_OK ) return iRet;
 	// Keep capture through the second up so the input router can count a third click.
@@ -5207,7 +5231,7 @@ static int __xuiTerminalPointerClick(xui_widget pWidget, xui_terminal_data_t* pD
 	iStartColumn = 0;
 	iLength = 0;
 	if ( pData->onLink != NULL &&
-	     __xuiTerminalPointerToCell(pWidget, pData, pEvent, &iLine, &iColumn) == XUI_OK &&
+	     __xuiTerminalPointerToCell(pWidget, pData, pEvent, false, &iLine, &iColumn) == XUI_OK &&
 	     __xuiTerminalLogicalUrlAt(pData, iLine, iColumn, &sUrl, &iStartColumn, &iLength) > 0 &&
 	     sUrl != NULL ) {
 		(void)iStartColumn;
@@ -5220,7 +5244,7 @@ static int __xuiTerminalPointerClick(xui_widget pWidget, xui_terminal_data_t* pD
 	}
 	if ( sUrl != NULL ) xrtFree(sUrl);
 	if ( pEvent->iClickCount == 3 &&
-	     __xuiTerminalPointerToCell(pWidget, pData, pEvent, &iLine, &iColumn) == XUI_OK ) {
+	     __xuiTerminalPointerToCell(pWidget, pData, pEvent, false, &iLine, &iColumn) == XUI_OK ) {
 		(void)iColumn;
 		iRet = __xuiTerminalSelectLineAt(pWidget, pData, iLine);
 		if ( iRet != XUI_OK ) return iRet;
@@ -5767,7 +5791,7 @@ static int __xuiTerminalPointerWheel(xui_widget pWidget, xui_terminal_data_t* pD
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( __xuiTerminalApplicationMouseEnabled(pData, pEvent) ) {
-		if ( !__xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, &iColumn, &iRow) ) {
+		if ( !__xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, false, &iColumn, &iRow) ) {
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		if ( pEvent->fWheelY != 0.0f ) {
@@ -6619,8 +6643,7 @@ static int __xuiTerminalCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	bCaretBlinkVisible = xuiInternalCaretBlinkVisible(pWidget);
 	tRect = xuiWidgetGetContentRect(pWidget);
 	iOffsetY = __xuiTerminalScrollOffsetPixels(pData);
-	iTopLine = (pData->fCellHeight > 0.0f) ? iOffsetY / (int)pData->fCellHeight : 0;
-	iScrollRemainder = iOffsetY - iTopLine * (int)pData->fCellHeight;
+	iRenderRows = __xuiTerminalViewportRows(pData, iOffsetY, &iTopLine, &iScrollRemainder);
 	fLineX = tRect.fX + pData->fPadding;
 	fLineY = tRect.fY + pData->fPadding - (float)iScrollRemainder;
 	bFullRender = pData->bFullCacheDirty ||
@@ -6648,7 +6671,6 @@ static int __xuiTerminalCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	memset(&tOldClip, 0, sizeof(tOldClip));
 	iRet = __xuiTerminalClipBegin(pProxy, pDraw, tRect, &tOldClip, &bHadOldClip, &bClipActive);
 	if ( iRet != XUI_OK ) return iRet;
-	iRenderRows = pData->iRows + ((iScrollRemainder > 0) ? 1 : 0);
 	for ( i = 0; i < iRenderRows; i++ ) {
 		iLine = iTopLine + i;
 		if ( iLine < 0 || iLine >= __xuiTerminalLogicalLineCount(pData) ) continue;

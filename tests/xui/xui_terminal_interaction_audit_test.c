@@ -201,7 +201,8 @@ static int application_mouse_uses_grid_cell(fixture_t* f)
 {
 	CHECK(write_output(f, "\x1b[?1000h\x1b[?1006h"));
 	CHECK(xuiTerminalGetColumns(f->terminal) == 12);
-	CHECK(xuiInputPointerDown(f->context, f->x + 95, f->y,
+	/* The press is on the last grid pixel; the captured release is outside. */
+	CHECK(xuiInputPointerDown(f->context, f->x + 94, f->y,
 		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
 	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
 	CHECK(xuiInputPointerUp(f->context, f->x + 130, f->y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
