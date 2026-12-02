@@ -46,7 +46,7 @@
 | `SPLIT_LAYOUT` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md) | `split_layout`, `split_layout_pixel` |
 | `TABS` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十三批活动页无障碍与字体故障恢复) | `tabs`, `run_tabs_win32_audit.ps1` (含滚轮路由与丢失抬起), `tabs_win32_accessibility` (含结构重入、滚入和内容遍历), `tabs_default_font`, 托管部件与字体测试 |
 | `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十一批编辑器滚动表格原生动作窗口与通知) | `window` (旧失捕、构造配额、Chrome 暖态与标题栏显隐的分配失败), `window_win32`, `window_pixel`, `native_accessibility`, `default_font_controls` |
-| `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `dock_panel`, `dock_panel_pixel`, `default_font_controls` |
+| `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十四批原生调用事件自动隐藏地址栏与属性编辑) | `dock_panel`, `dock_panel_autohide_interaction` (收起、换窗格和重开时的捕获), `dock_panel_pixel`, `default_font_controls` |
 | `SCROLLBAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十批原生按键来源与控件补验) | `scrollbar`, `scrollbar_win32` (含捕获映射和两轴键盘), `scroll_frame`, `scroll_pixel`, `native_accessibility` (含 `--scrollbar-drag`) |
 | `SCROLL_FRAME` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十八批独立滚动容器列表与消息框) | `scroll_frame`, `scroll_frame_win32` (双轴、Shift+滚轮、坐标、键盘和捕获), `scroll_frame_resources` (构造、双轴分配与 10,000 子控件暖态预算), `native_accessibility --scroll-frame`, `scroll_pixel`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `SCROLL_VIEW` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十六批滚动平移与输入资源边界) | `scroll_view`, `scroll_view_win32` (含焦点后待布局、滚轮、嵌套捕获和部分可见滑块), `scroll_view_resources` (构造回滚和大内容平移), `scroll_view_translation` (裁剪、像素、通知和重入), `scroll_pixel`, `focus_visibility`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
@@ -54,7 +54,7 @@
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十一批选择器失败回滚与树节点提交) | `tree_view` (含展开定位、装饰区命中和拖拽回调重入), `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十一批编辑器滚动表格原生动作窗口与通知) | `table_view` (含分数行高滚入回归), `table_view_win32` (双轴导航、表头裁剪及分数偏移), `table_view_column_visibility` (选区、提供者重入、草稿), `table_view_win32_accessibility` (隐藏列、禁用及可见虚拟单元格), `table_view_index`, `table_view_pixel`, `table_provider_lifetime`, `default_font_controls` |
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `table_grid`, `grid_focus`, `default_font_controls` |
-| `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `property_grid`, `grid_focus`, `default_font_controls` |
+| `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十四批原生调用事件自动隐藏地址栏与属性编辑) | `property_grid`, `property_grid_editor_transition` (投影切换及编辑会话), `grid_focus`, `default_font_controls` |
 | `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `message_list` (含辅助标题鼠标回归), `message_list_audit`, `message_list_interaction`, `message_document`, `default_font_controls` |
 | `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `timeline_view` (含 `--audit`), `timeline_values`, `default_font_controls`, `selection_navigation` |
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十三批toast-原生动作终端命中和对话框重开) | `menu`, `run_menu_win32_accessibility_audit.ps1` (连接失败边界、Invoke／Toggle、子菜单和禁用), `run_menu_interaction_audit.ps1`, `default_font_controls` |
@@ -67,10 +67,10 @@
 | `COLOR_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十一批选择器失败回滚与树节点提交) | `color_picker` (捕获重入、丢失释放、键盘目标), `color_picker_win32_accessibility` (跨进程主控件及字段通知、失效身份、布局计数), `run_color_picker_mutation_fault_audit.ps1` (重绘申请失败及重试), `constructor_retirement`, `style_pickers`, `default_font_controls` |
 | `DATE_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十八批独立值通知选择器故障与图标访问) | `date_picker` (含限值、精度、年月焦点、回调重入和热遍历), `date_picker_resources` (构造、草稿、模式、可空和外观回滚), `date_picker_pixel`, `date_picker_win32_accessibility` (弹层命令、时间字段和跨进程通知), `style_pickers`, `default_font_controls` |
 | `ICON_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十三批原生单选操作与捕获回滚) | `icon_picker`, `icon_picker_audit` (裁剪虚拟绘制、重排与捕获), `icon_picker_resources` (构造、分类替换和回调重入), `run_icon_picker_win32_accessibility_audit.ps1` (原生客户端 `--large` 验证 1,024 项), `run_icon_picker_native_cache_audit.ps1` (缓存、焦点计数及 `-SelectionCost`), `run_icon_picker_win32_events_audit.ps1` (跨进程单选动作与事件), `native_virtual_walk`, `build_icon_picker_formatter_test.ps1`, `style_pickers`, `selection_navigation` |
-| `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十五批原生单选与桌面交互) | `file_dialog`, `run_file_dialog_session_test.ps1` (键鼠激活、覆盖确认及按键重复), `default_font_controls` |
+| `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十四批原生调用事件自动隐藏地址栏与属性编辑) | `file_dialog`, `run_file_dialog_session_test.ps1` (键鼠激活、覆盖确认及按键重复), `run_file_dialog_address_tab_audit.ps1` (正反向 Tab 与非法地址), `default_font_controls` |
 | `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十三批toast-原生动作终端命中和对话框重开) | `msgbox`, `msgbox_win32_keyboard` (默认按钮隐藏或禁用、重开时的重复键、Tab 与回焦), `dialog_large_tree_perf`, `default_font_controls` |
 | `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十二批提示标签轮滚面板命中与日期选择) | `msgtip` (含根尺寸滞后、空视口、独立触点和重开计时), `text_consumer_display`, `run_notification_audit.ps1` |
-| `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十三批toast-原生动作终端命中和对话框重开) | `toast`, `toast_bounds` (极小视口、多指针、倒计时和节点枚举预算), `toast_keyboard` (宿主显式聚焦), `text_consumer_display`, `default_font_controls`, `run_notification_audit.ps1`, `run_toast_win32_notification_audit.ps1` (进程外播报及安全动作) |
+| `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十四批原生调用事件自动隐藏地址栏与属性编辑) | `toast`, `toast_bounds` (极小视口、多指针、倒计时和节点枚举预算), `toast_keyboard` (宿主显式聚焦), `text_consumer_display`, `default_font_controls`, `run_notification_audit.ps1`, `run_toast_win32_notification_audit.ps1` (进程外播报、动作与 `Invoked` 事件) |
 | `CHART` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `chart`, `chart_audit --perf` (绘图区命中、右键、缩放及预热范围查询), `chart_breadcrumb_keyboard` |
 | `FLOW_GRAPH` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `flow_graph_widget`, `flow_graph_scale` |
 | `WORKFLOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `workflow_widget`, `workflow_interaction` |
