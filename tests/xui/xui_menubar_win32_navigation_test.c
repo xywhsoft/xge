@@ -226,6 +226,57 @@ static void test_submenu_routing(fixture_t* f)
 	CHECK(!xuiMenuBarIsOpen(f->bar) && xuiGetFocusWidget(f->context) == f->before);
 }
 
+static void test_open_heading_mutation(fixture_t* f)
+{
+	int selects = f->selects;
+	key(f, VK_F10, 0x44);
+	key(f, VK_END, 0x14f);
+	key(f, VK_RETURN, 0x1c);
+	key(f, VK_DOWN, 0x150);
+	key(f, VK_RIGHT, 0x14d);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu && xuiMenuIsOpen(f->submenu));
+	CHECK(xuiGetFocusWidget(f->context) == f->submenu);
+
+	CHECK(xuiMenuBarSetItemMenu(f->bar, COMMAND, f->disabled_menu) == XUI_OK);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu && xuiMenuIsOpen(f->submenu));
+	CHECK(xuiGetFocusWidget(f->context) == f->submenu);
+	CHECK(xuiMenuBarSetItemMenu(f->bar, COMMAND, NULL) == XUI_OK);
+
+	CHECK(xuiMenuBarSetItemMenu(f->bar, LAST, f->disabled_menu) == XUI_OK);
+	CHECK(pump(f) == XUI_OK);
+	printf("Replace open heading: dropdown=%d submenu=%d invoker focus=%d hover=%d\n",
+		xuiMenuIsOpen(f->last_menu), xuiMenuIsOpen(f->submenu),
+		xuiGetFocusWidget(f->context) == f->before, xuiMenuBarGetHoverIndex(f->bar));
+	CHECK(xuiMenuBarGetOpenIndex(f->bar) == -1 && xuiMenuBarGetActiveIndex(f->bar) == -1 &&
+		!xuiMenuIsOpen(f->last_menu) && !xuiMenuIsOpen(f->submenu) && f->selects == selects);
+	CHECK(xuiGetFocusWidget(f->context) == f->before && xuiMenuBarGetHoverIndex(f->bar) == -1);
+	/* Recover independently so baseline failures cannot contaminate the next mutation. */
+	CHECK(xuiMenuBarClose(f->bar) == XUI_OK && xuiGetFocusWidget(f->context) == f->before);
+	CHECK(pump(f) == XUI_OK);
+
+	key(f, VK_F10, 0x44);
+	key(f, VK_END, 0x14f);
+	key(f, VK_RETURN, 0x1c);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->disabled_menu && xuiGetFocusWidget(f->context) == f->bar);
+	CHECK(xuiMenuBarSetItemEnabled(f->bar, LAST, 0) == XUI_OK);
+	CHECK(pump(f) == XUI_OK);
+	printf("Disable open heading: dropdown=%d invoker focus=%d\n",
+		xuiMenuIsOpen(f->disabled_menu), xuiGetFocusWidget(f->context) == f->before);
+	CHECK(!xuiMenuBarIsOpen(f->bar) && !xuiMenuIsOpen(f->disabled_menu) && f->selects == selects);
+	CHECK(!xuiMenuBarIsItemEnabled(f->bar, LAST) && xuiGetFocusWidget(f->context) == f->before);
+	CHECK(xuiMenuBarClose(f->bar) == XUI_OK && xuiGetFocusWidget(f->context) == f->before);
+	CHECK(xuiMenuBarSetItemEnabled(f->bar, LAST, 1) == XUI_OK);
+	CHECK(xuiMenuBarSetItemMenu(f->bar, LAST, f->last_menu) == XUI_OK);
+	CHECK(pump(f) == XUI_OK);
+
+	key(f, VK_F10, 0x44);
+	key(f, VK_END, 0x14f);
+	key(f, VK_RETURN, 0x1c);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->last_menu);
+	key(f, VK_ESCAPE, 0x01);
+	CHECK(!xuiMenuBarIsOpen(f->bar) && xuiGetFocusWidget(f->context) == f->before && f->selects == selects);
+}
+
 static int frame(void* user)
 {
 	fixture_t f = {0};
@@ -235,6 +286,7 @@ static int frame(void* user)
 		test_navigation(&f);
 		test_disabled_click(&f);
 		test_submenu_routing(&f);
+		test_open_heading_mutation(&f);
 	}
 	else fprintf(stderr, "MenuBar Win32 fixture setup failed\n");
 	if (f.context) xuiDestroy(f.context);

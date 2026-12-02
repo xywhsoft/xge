@@ -2111,18 +2111,31 @@ XUI_API xui_rect_t xuiMenuBarGetItemRect(xui_widget pWidget, int iIndex)
 	return pData->arrItems[iIndex].tRect;
 }
 
+static int __xuiMenuBarFinishItemChange(xui_widget pWidget, xui_menubar_data_t* pData,
+	int bDismissed, int iRet)
+{
+	/* Closing the popup during a mutation bypasses its normal mode-exit notification. */
+	if ( bDismissed && __xuiMenuBarGetData(pWidget) == pData ) {
+		int iExitRet = __xuiMenuBarModeExit(pWidget, pData);
+		if ( iRet == XUI_OK ) iRet = iExitRet;
+	}
+	return iRet;
+}
+
 XUI_API int xuiMenuBarSetItemMenu(xui_widget pWidget, int iIndex, xui_widget pMenu)
 {
 	xui_menubar_data_t* pData = __xuiMenuBarGetData(pWidget);
 	xui_widget pOldMenu;
 	int iOldChangeCount;
 	int iRet;
+	int bDismissed;
 
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ||
 	     !__xuiMenuBarMenuValid(pWidget, pMenu) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->arrItems[iIndex].pMenu == pMenu ) return XUI_OK;
 	pOldMenu = pData->arrItems[iIndex].pMenu;
-	if ( pData->iOpen == iIndex || pData->iActive == iIndex ) {
+	bDismissed = pData->iOpen == iIndex || pData->iActive == iIndex;
+	if ( bDismissed ) {
 		iRet = __xuiMenuBarCloseOpen(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_OK;
@@ -2136,7 +2149,7 @@ XUI_API int xuiMenuBarSetItemMenu(xui_widget pWidget, int iIndex, xui_widget pMe
 		pData->iChangeCount = iOldChangeCount;
 	}
 	else xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
-	return iRet;
+	return __xuiMenuBarFinishItemChange(pWidget, pData, bDismissed, iRet);
 }
 
 XUI_API int xuiMenuBarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnabled)
@@ -2147,12 +2160,14 @@ XUI_API int xuiMenuBarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnable
 	int iOldChangeCount;
 	int iRet;
 	int bOldEnabled;
+	int bDismissed;
 
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) return XUI_ERROR_INVALID_ARGUMENT;
 	bEnabled = bEnabled ? 1 : 0;
 	bOldEnabled = __xuiMenuBarItemEnabled(&pData->arrItems[iIndex]);
 	if ( bEnabled == bOldEnabled ) return XUI_OK;
-	if ( !bEnabled && (pData->iOpen == iIndex || pData->iActive == iIndex) ) {
+	bDismissed = !bEnabled && (pData->iOpen == iIndex || pData->iActive == iIndex);
+	if ( bDismissed ) {
 		iRet = __xuiMenuBarCloseOpen(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_OK;
@@ -2169,11 +2184,11 @@ XUI_API int xuiMenuBarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnable
 		pData->arrItems[iIndex].iState = iOldState;
 		pData->iHover = iOldHover;
 		pData->iChangeCount = iOldChangeCount;
-		return iRet;
+	} else {
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+		if ( pData->iHover != iOldHover ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	}
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-	if ( pData->iHover != iOldHover ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	return XUI_OK;
+	return __xuiMenuBarFinishItemChange(pWidget, pData, bDismissed, iRet);
 }
 
 XUI_API int xuiMenuBarIsItemEnabled(xui_widget pWidget, int iIndex)
