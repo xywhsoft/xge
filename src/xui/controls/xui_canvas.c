@@ -194,21 +194,24 @@ static void __xuiCanvasRememberSurfaceGeneration(xui_widget pWidget,
 		&pData->iSurfaceGeneration);
 }
 
-static int __xuiCanvasGetSnappedOffset(const xui_canvas_data_t* pData,
-	float* pOffsetX, float* pOffsetY)
+static xui_vec2_t __xuiCanvasSnapOffset(float fOffsetX, float fOffsetY)
+{
+	return (xui_vec2_t){xuiInternalSnapPixel(fOffsetX), xuiInternalSnapPixel(fOffsetY)};
+}
+
+static int __xuiCanvasGetSnappedOffset(const xui_canvas_data_t* pData, xui_vec2_t* pOffset)
 {
 	float fOffsetX;
 	float fOffsetY;
 	int iRet;
 
 	if ( (pData == NULL) || (pData->pFrame == NULL) ||
-	     (pOffsetX == NULL) || (pOffsetY == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
+	     (pOffset == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	fOffsetX = 0.0f;
 	fOffsetY = 0.0f;
 	iRet = xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY);
 	if ( iRet != XUI_OK ) return iRet;
-	*pOffsetX = (float)xuiInternalSnapPixel(fOffsetX);
-	*pOffsetY = (float)xuiInternalSnapPixel(fOffsetY);
+	*pOffset = __xuiCanvasSnapOffset(fOffsetX, fOffsetY);
 	return XUI_OK;
 }
 
@@ -231,6 +234,15 @@ static int __xuiCanvasPenViewMatches(const xui_canvas_data_t* pData, xui_canvas_
 
 static void __xuiCanvasCancelPen(xui_widget pWidget, xui_canvas_data_t* pData);
 
+static int __xuiCanvasCancelPenIfViewChanged(xui_widget pWidget, xui_canvas_data_t* pData,
+	xui_vec2_t tOffset)
+{
+	if ( !pData->bPenDown || __xuiCanvasPenViewMatches(pData, __xuiCanvasPenView(pData->pViewport, tOffset)) )
+		return 0;
+	__xuiCanvasCancelPen(pWidget, pData);
+	return 1;
+}
+
 static int __xuiCanvasHealth(xui_widget widget)
 {
 	if (!xuiInternalWidgetIsValid(widget) || widget->pContext->bCloseRequested) return XUI_ERROR_INVALID_STATE;
@@ -249,11 +261,10 @@ static int __xuiCanvasPreparePaint(xui_widget pWidget)
 	int iRet;
 
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiCanvasGetSnappedOffset(pData, &tOffset.fX, &tOffset.fY);
+	iRet = __xuiCanvasGetSnappedOffset(pData, &tOffset);
 	if ( iRet != XUI_OK ) return iRet;
 	/* Layout and direct frame scrolling can both change the mapping without notifying Canvas. */
-	if ( pData->bPenDown && !__xuiCanvasPenViewMatches(pData, __xuiCanvasPenView(pData->pViewport, tOffset)) ) {
-		__xuiCanvasCancelPen(pWidget, pData);
+	if ( __xuiCanvasCancelPenIfViewChanged(pWidget, pData, tOffset) ) {
 		iRet = __xuiCanvasHealth(pWidget);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -462,12 +473,11 @@ static void __xuiCanvasFrameChanged(xui_widget pFrame, float fOffsetX, float fOf
 	xui_canvas_data_t* pData;
 
 	(void)pFrame;
-	(void)fOffsetX;
-	(void)fOffsetY;
 	pWidget = (xui_widget)pUser;
 	pData = __xuiCanvasGetData(pWidget);
 	if ( pData == NULL ) return;
-	__xuiCanvasCancelPen(pWidget, pData);
+	/* ScrollFrame reports raw changes; the stroke follows the snapped blit. */
+	(void)__xuiCanvasCancelPenIfViewChanged(pWidget, pData, __xuiCanvasSnapOffset(fOffsetX, fOffsetY));
 	pData->iChangeCount++;
 	(void)__xuiCanvasInvalidateViewport(pData);
 }
@@ -489,8 +499,7 @@ static int __xuiCanvasViewportRenderOperation(xui_widget pViewport, xui_draw_con
 	xui_rect_t tViewport;
 	xui_rect_t tSrc;
 	xui_rect_t tDst;
-	float fOffsetX;
-	float fOffsetY;
+	xui_vec2_t tOffset;
 	int iRet;
 
 	(void)iStateId;
@@ -508,12 +517,12 @@ static int __xuiCanvasViewportRenderOperation(xui_widget pViewport, xui_draw_con
 	}
 	iRet = __xuiCanvasEnsureSurface(pWidget, pData, 1);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiCanvasGetSnappedOffset(pData, &fOffsetX, &fOffsetY);
+	iRet = __xuiCanvasGetSnappedOffset(pData, &tOffset);
 	if ( iRet != XUI_OK ) return iRet;
-	tSrc = __xuiCanvasVisibleSource(pData, tViewport, fOffsetX, fOffsetY);
+	tSrc = __xuiCanvasVisibleSource(pData, tViewport, tOffset.fX, tOffset.fY);
 	if ( (tSrc.fW > 0) && (tSrc.fH > 0) && (pProxy->drawSurface != NULL) ) {
-		tDst = (xui_rect_t){tViewport.fX + tSrc.fX - fOffsetX,
-			tViewport.fY + tSrc.fY - fOffsetY, tSrc.fW, tSrc.fH};
+		tDst = (xui_rect_t){tViewport.fX + tSrc.fX - tOffset.fX,
+			tViewport.fY + tSrc.fY - tOffset.fY, tSrc.fW, tSrc.fH};
 		iRet = pProxy->drawSurface(pProxy, pDraw, pData->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -535,7 +544,7 @@ static int __xuiCanvasViewportRender(xui_widget viewport,xui_draw_context draw,u
 static int __xuiCanvasReadPenView(const xui_canvas_data_t* pData, xui_canvas_pen_view_t* pView)
 {
 	xui_vec2_t tOffset;
-	int iRet = __xuiCanvasGetSnappedOffset(pData, &tOffset.fX, &tOffset.fY);
+	int iRet = __xuiCanvasGetSnappedOffset(pData, &tOffset);
 	if ( iRet != XUI_OK ) return iRet;
 	*pView = __xuiCanvasPenView(pData->pViewport, tOffset);
 	return XUI_OK;
@@ -623,7 +632,7 @@ static int __xuiCanvasFinishScroll(xui_widget pWidget, xui_canvas_data_t* pData,
 		(void)__xuiCanvasInvalidateViewport(pData);
 		return iRet;
 	}
-	__xuiCanvasCancelPen(pWidget, pData);
+	(void)__xuiCanvasCancelPenIfViewChanged(pWidget, pData, __xuiCanvasSnapOffset(fNewX, fNewY));
 	return XUI_OK;
 }
 
