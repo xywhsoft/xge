@@ -48,9 +48,9 @@
 | `WINDOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十四批窗口操作键盘焦点与进度字体) | `window`, `window_pixel`, `native_accessibility`, `default_font_controls` |
 | `DOCK_PANEL` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第二十八批组合控件默认字体) | `dock_panel`, `dock_panel_pixel`, `default_font_controls` |
 | `SCROLLBAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十批原生按键来源与控件补验) | `scrollbar`, `scrollbar_win32` (含捕获映射和两轴键盘), `scroll_frame`, `scroll_pixel`, `native_accessibility` (含 `--scrollbar-drag`) |
-| `SCROLL_FRAME` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十七批原生滚轮表头命中与通知计时) | `scroll_frame`, `scroll_frame_win32` (双轴、Shift+滚轮、坐标、键盘和捕获), `scroll_pixel`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
+| `SCROLL_FRAME` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十八批独立滚动容器列表与消息框) | `scroll_frame`, `scroll_frame_win32` (双轴、Shift+滚轮、坐标、键盘和捕获), `scroll_frame_resources` (构造、双轴分配与 10,000 子控件暖态预算), `native_accessibility --scroll-frame`, `scroll_pixel`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
 | `SCROLL_VIEW` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十六批滚动平移与输入资源边界) | `scroll_view`, `scroll_view_win32` (含焦点后待布局、滚轮、嵌套捕获和部分可见滑块), `scroll_view_resources` (构造回滚和大内容平移), `scroll_view_translation` (裁剪、像素、通知和重入), `scroll_pixel`, `focus_visibility`, `native_accessibility`, `run_control_boundary_audit.ps1 -Test scroll_nested_thumb_drag` |
-| `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `list_view` (含 `--keyboard-audit`), `list_virtual`, `list_virtual_owned`, `native_accessibility` (含 `--list-focus`), `run_list_view_audit.ps1` |
+| `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十八批独立滚动容器列表与消息框) | `list_view` (含 `--keyboard-audit`、行启用状态变更时的焦点和范围选区), `list_virtual`, `list_virtual_owned`, `native_accessibility` (含 `--list-focus`), `run_list_view_audit.ps1` |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十一批选择器失败回滚与树节点提交) | `tree_view` (含展开定位、装饰区命中和拖拽回调重入), `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十七批原生滚轮表头命中与通知计时) | `table_view` (含分数行高滚入回归), `table_view_win32` (双轴导航、表头裁剪及分数偏移), `table_view_index`, `table_view_pixel`, `table_provider_lifetime`, `default_font_controls` |
 | `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `table_grid`, `grid_focus`, `default_font_controls` |
@@ -68,7 +68,7 @@
 | `DATE_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十八批独立值通知选择器故障与图标访问) | `date_picker` (含限值、精度、年月焦点、回调重入和热遍历), `date_picker_resources` (构造、草稿、模式、可空和外观回滚), `date_picker_pixel`, `date_picker_win32_accessibility` (弹层命令、时间字段和跨进程通知), `style_pickers`, `default_font_controls` |
 | `ICON_PICKER` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第五十三批原生单选操作与捕获回滚) | `icon_picker`, `icon_picker_audit` (裁剪虚拟绘制、重排与捕获), `icon_picker_resources` (构造、分类替换和回调重入), `run_icon_picker_win32_accessibility_audit.ps1` (原生客户端 `--large` 验证 1,024 项), `run_icon_picker_native_cache_audit.ps1` (缓存、焦点计数及 `-SelectionCost`), `run_icon_picker_win32_events_audit.ps1` (跨进程单选动作与事件), `native_virtual_walk`, `build_icon_picker_formatter_test.ps1`, `style_pickers`, `selection_navigation` |
 | `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十五批原生单选与桌面交互) | `file_dialog`, `run_file_dialog_session_test.ps1` (键鼠激活、覆盖确认及按键重复), `default_font_controls` |
-| `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十一批对话框字体与原生弹层访问) | `msgbox`, `dialog_large_tree_perf`, `default_font_controls` |
+| `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十八批独立滚动容器列表与消息框) | `msgbox`, `msgbox_win32_keyboard` (默认按钮隐藏或禁用、Tab 与回焦), `dialog_large_tree_perf`, `default_font_controls` |
 | `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十二批提示标签轮滚面板命中与日期选择) | `msgtip` (含根尺寸滞后、空视口、独立触点和重开计时), `text_consumer_display`, `run_notification_audit.ps1` |
 | `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十七批原生滚轮表头命中与通知计时) | `toast`, `toast_bounds` (含极小视口、多指针、重入及超时重排计时), `text_consumer_display`, `default_font_controls`, `run_notification_audit.ps1` |
 | `CHART` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `chart`, `chart_audit --perf` (绘图区命中、右键、缩放及预热范围查询), `chart_breadcrumb_keyboard` |
