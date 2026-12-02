@@ -26,6 +26,7 @@ typedef struct xui_toolbar_data_t {
 	void* pOverflowUser;
 	xui_font pFont;
 	int iItemCount;
+	uint64_t iItemsGeneration;
 	int iHover;
 	int iKeyboardTarget;
 	int iActive;
@@ -2266,6 +2267,7 @@ XUI_API int xuiToolbarSetItems(xui_widget pWidget, const xui_toolbar_item_t* pIt
 		pData->iChangeCount = iOldChangeCount;
 		goto failed_new;
 	}
+	++pData->iItemsGeneration;
 	__xuiToolbarFreeCopiedItems(arrOldTexts, arrOldTooltips, iOldCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
@@ -2456,9 +2458,9 @@ XUI_API const char* xuiToolbarGetHoverTooltip(xui_widget pWidget)
 	return xuiToolbarGetItemTooltip(pWidget, pData->iHover);
 }
 
-XUI_API int xuiToolbarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnabled)
+static int __xuiToolbarSetItemEnabled(xui_widget pWidget, xui_toolbar_data_t* pData,
+	int iIndex, int bEnabled)
 {
-	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
 	uint32_t iOldState;
 	int bWasEnabled;
 	int iOldHover;
@@ -2466,14 +2468,18 @@ XUI_API int xuiToolbarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnable
 	int iOldKeyboardTarget;
 	int iOldChangeCount;
 	int iRet;
-	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( (iIndex < 0) || (iIndex >= pData->iItemCount) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->arrItems[iIndex].iType == XUI_TOOLBAR_ITEM_SEPARATOR ) return XUI_OK;
 	bWasEnabled = (pData->arrItems[iIndex].iState & XUI_TOOLBAR_ITEM_ENABLED) != 0;
 	if ( bWasEnabled == (bEnabled != 0) ) return XUI_OK;
 	if ( !bEnabled && pData->iActive == iIndex ) {
+		const uint64_t iItemsGeneration = pData->iItemsGeneration;
 		iRet = __xuiToolbarCancelPress(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( __xuiToolbarGetData(pWidget) != pData ) return XUI_OK;
+		/* Synchronous drag-leave can retire the toolbar or replace the item list. */
+		if ( xuiInternalContextDestroyPending(xuiWidgetGetContext(pWidget)) ||
+		     __xuiToolbarGetData(pWidget) != pData ||
+		     pData->iItemsGeneration != iItemsGeneration ) return XUI_OK;
 	}
 	if ( !bEnabled && pData->iHover == iIndex ) {
 		__xuiToolbarDismissTooltip(pWidget);
@@ -2502,6 +2508,17 @@ XUI_API int xuiToolbarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnable
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	return XUI_OK;
+}
+
+XUI_API int xuiToolbarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnabled)
+{
+	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	int iRet = __xuiToolbarSetItemEnabled(pWidget, pData, iIndex, bEnabled);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiToolbarIsItemEnabled(xui_widget pWidget, int iIndex)

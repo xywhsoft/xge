@@ -13,7 +13,7 @@ typedef struct fixture_t {
 	xui_widget root, bar, before, after, overflow_menu;
 	HWND window;
 	RECT client;
-	int selected, last, overflow, first, count, hotkeys;
+	int selected, last, last_value, overflow, first, count, hotkeys;
 	int menus, menu_index, menu_value, bubbled_menus;
 	int overflow_commits, overflow_index, overflow_value;
 	float menu_x, menu_y;
@@ -33,6 +33,7 @@ static void select_item(xui_widget bar, int index, int value, void* user)
 {
 	fixture_t* f = user;
 	f->last = index;
+	f->last_value = value;
 	++f->selected;
 }
 
@@ -413,6 +414,16 @@ static int drag_leave(xui_widget widget, const xui_event_t* event, void* user)
 	return xuiWidgetSetInlineStyle(f->bar, &prop, 1);
 }
 
+static void drag_to_after(fixture_t* f, xui_rect_t hit)
+{
+	const xui_rect_t bounds = xuiWidgetGetWorldRect(f->bar);
+	const xui_rect_t drop = xuiWidgetGetWorldRect(f->after);
+	mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, hit);
+	mouse(f, WM_MOUSEMOVE, MK_LBUTTON,
+		(xui_rect_t){drop.fX - bounds.fX, drop.fY - bounds.fY, drop.fW, drop.fH});
+	CHECK(xuiGetPointerCapture(f->ctx) == f->bar && xuiDragIsActive(f->ctx));
+}
+
 static void style_reflow_during_drag(fixture_t* f)
 {
 	OK(xuiToolbarSetOrientation(f->bar, XUI_ORIENTATION_HORIZONTAL));
@@ -425,11 +436,8 @@ static void style_reflow_during_drag(fixture_t* f)
 	if (!f->drag_data) return;
 	const xui_rect_t bounds = xuiWidgetGetWorldRect(f->bar);
 	const xui_rect_t hit = xuiToolbarGetItemRect(f->bar, TOGGLE);
-	const xui_rect_t drop = xuiWidgetGetWorldRect(f->after);
 	const int calls = f->selected;
-	mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, hit);
-	mouse(f, WM_MOUSEMOVE, MK_LBUTTON, (xui_rect_t){drop.fX - bounds.fX, drop.fY - bounds.fY, drop.fW, drop.fH});
-	CHECK(xuiGetPointerCapture(f->ctx) == f->bar && xuiDragIsActive(f->ctx));
+	drag_to_after(f, hit);
 	OK(style_axis_size(f, 0, 52));
 	OK(xuiRenderPrepare(f->ctx));
 	CHECK(f->drag_leaves == 1 && !xuiDragIsActive(f->ctx) && f->draw_depth == 0);
@@ -441,6 +449,63 @@ static void style_reflow_during_drag(fixture_t* f)
 	mouse(f, WM_LBUTTONUP, 0, hit);
 	CHECK(f->selected == calls && xuiGetPointerCapture(f->ctx) == NULL);
 	OK(xuiWidgetSetInlineStyle(f->bar, NULL, 0));
+	OK(xuiWidgetSetDragEnabled(f->bar, 0));
+	OK(xuiWidgetSetDropEnabled(f->after, 0));
+}
+
+typedef struct item_reentry_t {
+	xui_widget bar;
+	const xui_toolbar_item_t* items;
+	int count, leaves, result;
+} item_reentry_t;
+
+static int replace_items_on_drag_leave(xui_widget widget, const xui_event_t* event, void* user)
+{
+	item_reentry_t* reentry = user;
+	++reentry->leaves;
+	reentry->result = xuiToolbarSetItems(reentry->bar, reentry->items, reentry->count);
+	return reentry->result;
+}
+
+static void disable_pressed_item_reentry(fixture_t* f)
+{
+	const xui_toolbar_item_t original = {.sText = "Original", .iValue = 201,
+		.iState = XUI_TOOLBAR_ITEM_ENABLED};
+	const xui_toolbar_item_t replacement = {.sText = "Replacement", .iValue = 202,
+		.iState = XUI_TOOLBAR_ITEM_ENABLED};
+	if (!f->drag_data) OK(xuiDataObjectCreate(&f->drag_data));
+	if (!f->drag_data) return;
+	OK(xuiToolbarSetOrientation(f->bar, XUI_ORIENTATION_HORIZONTAL));
+	OK(resize_bar(f, 0, AXIS));
+	OK(xuiWidgetSetDragEnabled(f->bar, 1));
+	OK(xuiWidgetSetDropEnabled(f->after, 1));
+	OK(xuiWidgetSetEventHandler(f->bar, XUI_EVENT_DRAG_BEGIN, drag_begin, f));
+	for (int mode = 0; mode < 3; ++mode) {
+		item_reentry_t reentry = {f->bar, mode == 0 ? &replacement : mode == 1 ? NULL : &original,
+			mode == 1 ? 0 : 1, 0, XUI_ERROR_INVALID_STATE};
+		OK(xuiToolbarSetItems(f->bar, &original, 1));
+		OK(xuiWidgetSetEventHandler(f->after, XUI_EVENT_DRAG_LEAVE, replace_items_on_drag_leave, &reentry));
+		OK(xuiLayout(f->ctx));
+		const xui_rect_t hit = xuiToolbarGetItemRect(f->bar, 0);
+		const int calls = f->selected, changes = xuiToolbarGetChangeCount(f->bar);
+		drag_to_after(f, hit);
+		CHECK(xuiToolbarGetActiveIndex(f->bar) == 0);
+		OK(xuiToolbarSetItemEnabled(f->bar, 0, 0));
+		CHECK(reentry.leaves == 1 && reentry.result == XUI_OK);
+		CHECK(xuiGetPointerCapture(f->ctx) == NULL && !xuiDragIsActive(f->ctx) &&
+			xuiToolbarGetActiveIndex(f->bar) == -1);
+		CHECK(xuiToolbarGetItemCount(f->bar) == reentry.count);
+		CHECK(xuiToolbarGetChangeCount(f->bar) == changes + 1);
+		CHECK(xuiToolbarIsItemEnabled(f->bar, 0) == (mode == 0));
+		mouse(f, WM_LBUTTONUP, 0, hit);
+		CHECK(f->selected == calls && GetCapture() == NULL);
+		if (mode == 0) {
+			mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, hit);
+			mouse(f, WM_LBUTTONUP, 0, hit);
+			CHECK(f->selected == calls + 1 && f->last == 0 && f->last_value == replacement.iValue);
+		}
+		OK(xuiWidgetSetEventHandler(f->after, XUI_EVENT_DRAG_LEAVE, NULL, NULL));
+	}
 	OK(xuiWidgetSetDragEnabled(f->bar, 0));
 	OK(xuiWidgetSetDropEnabled(f->after, 0));
 }
@@ -533,6 +598,10 @@ static int frame(void* user)
 	printf("Toolbar overflow menu: %d checks, %d failures\n", checks - prior_checks, failures - prior_failures);
 	style_reflow_during_drag(&f);
 	benchmark(&f);
+	const int reentry_checks = checks, reentry_failures = failures;
+	disable_pressed_item_reentry(&f);
+	printf("Toolbar item replacement during capture release: %d checks, %d failures\n",
+		checks - reentry_checks, failures - reentry_failures);
 	ran = 1;
 cleanup:
 	if (!ran) fprintf(stderr, "Toolbar Win32 fixture setup failed\n");
