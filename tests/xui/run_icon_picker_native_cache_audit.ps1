@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$BaselineDir,
     [string]$CandidateDir,
-    [Parameter(Mandatory)][string]$OutDir
+    [Parameter(Mandatory)][string]$OutDir,
+    [switch]$SelectionCost
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,7 +22,8 @@ $test = 'xui_icon_picker_win32_accessibility_test.exe'
 New-Item -ItemType Directory -Path $out | Out-Null
 Push-Location (Join-Path $PSScriptRoot '../..')
 try {
-    & gcc @flags -c $shim -o "$out/cache-alloc.o"
+    $shimFlags = @(if ($SelectionCost) { '-DXUI_AUDIT_SELECTION_COST' })
+    & gcc @flags @shimFlags -c $shim -o "$out/cache-alloc.o"
     if ($LASTEXITCODE -ne 0) { throw 'Diagnostic shim build failed' }
     $sources = @('tests/xui/xui_icon_picker_win32_accessibility_test.c', 'tests/xui/xui_test_proxy.c')
     & gcc @flags @sources "$baseline/xge.lib" -o "$out/$test" -lm -luser32 -lole32 -loleaut32 -luuid
@@ -39,11 +41,22 @@ try {
             !$rsp.Contains("$sdk/xge.dll") -or !$rsp.Contains("$sdk/xge.lib")) { throw "Unexpected link file: $sdk" }
         $rsp = [regex]::Replace($rsp, $pattern, '"' + "$run/$object" + '"')
         $rsp = $rsp.Replace("$sdk/xge.dll", "$run/xge.dll").Replace("$sdk/xge.lib", "$run/xge.lib")
-        ($rsp.TrimEnd() + [Environment]::NewLine + '"' + "$out/cache-alloc.o" + '"') |
+        $extraLink = if ($SelectionCost) { "`n`"-Wl,--wrap=xuiWidgetGetAccessibleNode`"" } else { '' }
+        ($rsp.TrimEnd() + [Environment]::NewLine + '"' + "$out/cache-alloc.o" + '"' + $extraLink) |
             Set-Content -LiteralPath "$run/link.rsp" -Encoding ascii
         & gcc "@$run/link.rsp"
         if ($LASTEXITCODE -ne 0) { throw "Diagnostic link failed: $sdk" }
         Copy-Item -LiteralPath "$out/$test" -Destination $run
+        if ($SelectionCost) {
+            & "$run/$test" --selection-cost 2>&1 | Tee-Object -FilePath "$run/selection-cost.log"
+            $result = $LASTEXITCODE
+            if ($run -eq "$out/baseline") {
+                if ($result -ne 1 -or !(Select-String -LiteralPath "$run/selection-cost.log" -Quiet -Pattern 'selected_reads <= 8u')) {
+                    throw 'Baseline must fail specifically at the selected-node read limit.'
+                }
+            } elseif ($result -ne 0) { throw "Diagnostic selection candidate failed: $result" }
+            continue
+        }
         & "$run/$test" --cache-lifetime 2>&1 | Tee-Object -FilePath "$run/cache.log"
         $result = $LASTEXITCODE
         if ($run -eq "$out/baseline") {
@@ -62,3 +75,4 @@ try {
 } finally {
     Pop-Location
 }
+exit 0

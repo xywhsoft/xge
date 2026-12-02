@@ -24,13 +24,29 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
     xui_context context;
     SAFEARRAY* array = NULL;
     HRESULT hr;
-    int count = 0, capacity = 0, i, semantic_count;
+    int count = 0, capacity = 0, i, semantic_count = 0;
+    bool resolved = false;
     LONG index;
     if (!out) return E_POINTER;
     *out = NULL;
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
-    semantic_count = xuiWidgetGetAccessibleNodeCount(node->widget);
+#if XUI_ENABLE_ICON_PICKER
+    if (node->id == 1) {
+        uint64_t selected_id;
+        int selected_index;
+        int status = xuiInternalIconPickerResolveAccessibleSelection(node->widget, &selected_id, &selected_index);
+        if (status != XUI_ERROR_UNSUPPORTED) {
+            resolved = true;
+            hr = action_result(status);
+            if (SUCCEEDED(hr) && selected_id) {
+                native_node* item = provider_at(node->bridge, node->widget, selected_id, selected_index);
+                hr = item ? selection_append(&selected, &count, &capacity, item) : E_OUTOFMEMORY;
+            }
+        }
+    }
+#endif
+    if (!resolved) semantic_count = xuiWidgetGetAccessibleNodeCount(node->widget);
     for (i = 1; SUCCEEDED(hr) && i < semantic_count; i++) {
         xui_accessible_node_t child = {0};
         native_node* item;
@@ -46,7 +62,7 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
     }
     /* RadioGroup and similar composite widgets expose selection through their
      * child widgets instead of virtual semantic children. */
-    if (SUCCEEDED(hr) && semantic_count <= 1) {
+    if (!resolved && SUCCEEDED(hr) && semantic_count <= 1) {
         int radio_group = is_radio_group(node->widget);
         xui_widget child_widget = radio_group ? radio_group_selection(node->widget) :
             xuiWidgetGetFirstChild(node->widget);

@@ -42,6 +42,7 @@ typedef struct native_range_properties {
 typedef struct native_virtual_selection {
     uint64_t before;
     uint64_t current;
+    int before_index;
     int index;
 } native_virtual_selection;
 
@@ -937,13 +938,22 @@ static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_i
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
     hr = read_node(n, &a);
     if (FAILED(hr)) return native_end(context, hr);
-    if (a.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON && operation != ITEM_SELECT)
-        return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);
     if (a.iState & XUI_ACCESSIBLE_STATE_DISABLED)
         return native_end(context, (HRESULT)UIA_E_ELEMENTNOTENABLED);
-    if (a.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON)
+    if (a.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON) {
+        if (operation != ITEM_SELECT) {
+#if XUI_ENABLE_ICON_PICKER
+            if (!(a.iState & XUI_ACCESSIBLE_STATE_READONLY)) {
+                int status = xuiInternalIconPickerModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
+                if (status != XUI_ERROR_UNSUPPORTED && status != XUI_ERROR_INVALID_STATE)
+                    return native_end(context, action_result(status));
+            }
+#endif
+            return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);
+        }
         return native_end(context, action_result(xuiWidgetPerformAccessibleAction(n->widget,
             n->id, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL)));
+    }
     if (a.iState & XUI_ACCESSIBLE_STATE_READONLY)
         return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);
     if (operation == ITEM_REMOVE ? !(a.iState & XUI_ACCESSIBLE_STATE_SELECTED) :
@@ -1235,8 +1245,8 @@ static native_node* track_default_root(xui_widget widget, int type)
     return NULL;
 }
 
-void xuiInternalNativeAccessibilityTrackVirtualSelection(xui_widget widget, uint64_t before, uint64_t current,
-    int index)
+void xuiInternalNativeAccessibilityTrackVirtualSelectionWithRemoval(xui_widget widget, uint64_t before,
+    int before_index, uint64_t current, int index)
 {
     if (!can_track_before(widget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED)) return;
     for (native_bridge* b = bridges; b; b = b->next) if (b->context == widget->pContext) {
@@ -1249,12 +1259,18 @@ void xuiInternalNativeAccessibilityTrackVirtualSelection(xui_widget widget, uint
         } else if (before != current) {
             native_virtual_selection* change = malloc(sizeof(*change));
             if (change) {
-                *change = (native_virtual_selection){before, current, index};
+                *change = (native_virtual_selection){before, current, before_index, index};
                 node->virtual_selection = change;
             }
         }
         return;
     }
+}
+
+void xuiInternalNativeAccessibilityTrackVirtualSelection(xui_widget widget, uint64_t before, uint64_t current,
+    int index)
+{
+    xuiInternalNativeAccessibilityTrackVirtualSelectionWithRemoval(widget, before, -1, current, index);
 }
 
 void xuiInternalNativeAccessibilityTrackRangeProperties(xui_widget widget, double min, double max,
@@ -1399,14 +1415,20 @@ static bool native_event_target_alive(native_node* node)
 static void raise_virtual_selection(native_node* container, native_virtual_selection change)
 {
     xui_accessible_node_t a;
-    if (!change.current || change.current == change.before || !native_event_target_alive(container)) return;
-    if (FAILED(read_widget_node(container->widget, change.current, &change.index, &a, NULL)) ||
-        a.iParentId != container->id || !(a.iState & XUI_ACCESSIBLE_STATE_SELECTED) ||
+    const bool selected = change.current != 0;
+    uint64_t id = selected ? change.current : change.before;
+    int index = selected ? change.index : change.before_index;
+    if (!id || (!selected && index < 0) || change.current == change.before ||
         !native_event_target_alive(container)) return;
-    native_node* item = provider_at(container->bridge, container->widget, change.current, change.index);
+    if (FAILED(read_widget_node(container->widget, id, &index, &a, NULL)) ||
+        a.iParentId != container->id || (a.iState & XUI_ACCESSIBLE_STATE_SELECTED) !=
+            (selected ? XUI_ACCESSIBLE_STATE_SELECTED : 0u) ||
+        !native_event_target_alive(container)) return;
+    native_node* item = provider_at(container->bridge, container->widget, id, index);
     if (!item) return;
     native_addref(item);
-    (void)uia_event(&item->simple, UIA_SelectionItem_ElementSelectedEventId);
+    (void)uia_event(&item->simple, selected ? UIA_SelectionItem_ElementSelectedEventId :
+        UIA_SelectionItem_ElementRemovedFromSelectionEventId);
     native_release(item);
 }
 

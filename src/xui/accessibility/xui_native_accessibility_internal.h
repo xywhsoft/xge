@@ -37,6 +37,13 @@ void xuiInternalNativeAccessibilityNotifyVirtualNumberValue(xui_context, xui_wid
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_checked);
 /* Track the first and final child IDs for the next container selection event. */
 void xuiInternalNativeAccessibilityTrackVirtualSelection(xui_widget, uint64_t before, uint64_t current, int index);
+/* A nonnegative previous index also permits reporting the surviving item when cleared. */
+void xuiInternalNativeAccessibilityTrackVirtualSelectionWithRemoval(xui_widget, uint64_t before, int before_index,
+    uint64_t current, int index);
+#if XUI_ENABLE_ICON_PICKER
+int xuiInternalIconPickerModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
+int xuiInternalIconPickerResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
+#endif
 void xuiInternalNativeAccessibilityTrackDualValue(xui_widget, const char* text,
     bool has_range, double number);
 void xuiInternalNativeAccessibilityTrackRangeSliderValues(xui_widget, float start, float end);

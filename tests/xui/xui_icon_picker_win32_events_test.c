@@ -76,14 +76,14 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		return xuiWidgetNotifyAccessibility(viewport, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED, 1);
 	}
 	case AUDIT_DIRECT_SELECT:
-		CHECK(wp > 0 && wp <= ITEM_COUNT && xuiIconPickerSetSelectedId(picker, ids[wp - 1]) == XUI_OK);
+		CHECK(wp <= ITEM_COUNT && xuiIconPickerSetSelectedId(picker, wp ? ids[wp - 1] : XUI_ICON_ID_INVALID) == XUI_OK);
 		return xuiUpdate(context, 0);
 	case AUDIT_SELECTION_BATCH: {
 		xui_call_scope_t scope = {0};
 		xui_icon_id selected = xuiIconPickerGetSelectedId(picker);
 		CHECK(xuiCallScopeBegin(context, &scope) == XUI_OK);
 		if (wp == 1) {
-			CHECK(xuiIconPickerSetSelectedId(picker, ids[1]) == XUI_OK);
+			CHECK(xuiIconPickerSetSelectedId(picker, ids[3]) == XUI_OK);
 			CHECK(xuiIconPickerClose(picker) == XUI_OK);
 		} else if (wp == 2) {
 			CHECK(xuiIconPickerSetSelectedId(picker, ids[2]) == XUI_OK);
@@ -282,15 +282,16 @@ static const char* event_name(EVENTID id)
 	}
 }
 
-static size_t check_events(const char* step, size_t first, const identity* focus,
-	const identity* selected, const identity* list, int stale)
+static size_t check_item_events(const char* step, size_t first, const identity* focus,
+	const identity* selected, EVENTID item_event, const identity* list, int stale, int check_focus)
 {
 	const ULONGLONG start = GetTickCount64();
 	ULONGLONG quiet_since = start;
 	size_t count = first;
 	unsigned focus_count = 0, selected_count = 0, invalidated_count = 0, bad_focus = 0, bad_selection = 0;
 	unsigned combo_invalidated = 0;
-	int positive = (focus_observable && focus) || list || selected;
+	int observe_focus = focus_observable && check_focus;
+	int positive = (observe_focus && focus) || list || selected;
 	/* Give required senders time to arrive, then leave a bounded duplicate/negative window. */
 	for (;;) {
 		size_t next = event_cursor();
@@ -300,10 +301,10 @@ static size_t check_events(const char* step, size_t first, const identity* focus
 			const event_record* e = &journal[i];
 			if (e->id == UIA_AutomationFocusChangedEventId && focus && same_sender(&e->sender, focus)) focus_count = 1;
 			if (e->id == UIA_Selection_InvalidatedEventId && list && same_sender(&e->sender, list)) invalidated_count = 1;
-			if (e->id == UIA_SelectionItem_ElementSelectedEventId && selected && same_sender(&e->sender, selected)) selected_count = 1;
+			if (e->id == item_event && selected && same_sender(&e->sender, selected)) selected_count = 1;
 		}
 		if (now - start >= 2200 || (now - quiet_since >= (positive ? 180u : 350u) &&
-			(!focus_observable || !focus || focus_count) && (!list || invalidated_count) &&
+			(!observe_focus || !focus || focus_count) && (!list || invalidated_count) &&
 			(!selected || selected_count))) break;
 		Sleep(10);
 	}
@@ -318,7 +319,7 @@ static size_t check_events(const char* step, size_t first, const identity* focus
 		if (e->id == UIA_AutomationFocusChangedEventId) {
 			if (focus && same_sender(&e->sender, focus)) ++focus_count;
 			else ++bad_focus;
-		} else if (e->id == UIA_SelectionItem_ElementSelectedEventId && selected && same_sender(&e->sender, selected)) {
+		} else if (e->id == item_event && selected && same_sender(&e->sender, selected)) {
 			++selected_count;
 		} else if (e->id == UIA_Selection_InvalidatedEventId && list && same_sender(&e->sender, list)) {
 			++invalidated_count;
@@ -326,19 +327,33 @@ static size_t check_events(const char* step, size_t first, const identity* focus
 			++combo_invalidated;
 		} else ++bad_selection;
 	}
-	if (focus_observable && (bad_focus || focus_count != (unsigned)(focus != NULL))) {
+	if (observe_focus && (bad_focus || focus_count != (unsigned)(focus != NULL))) {
 		printf("  FAIL focus: expected %s, matching=%u unexpected=%u\n", focus ? "one target sender" : "silence", focus_count, bad_focus);
 		if (focus) { printf("  target "); print_identity(focus); putchar('\n'); }
 		if (stale) ++stale_failures; else ++focus_failures;
 	}
 	if (combo_invalidated) printf("  NOTE %u additional combo invalidation(s), not counted as grid events\n", combo_invalidated);
 	if (bad_selection || selected_count != (unsigned)(selected != NULL) || invalidated_count != (unsigned)(list != NULL)) {
-		printf("  FAIL selection: ElementSelected matching=%u required=%d; list invalidations=%u required=%d; unexpected=%u\n",
-			selected_count, selected != NULL, invalidated_count, list != NULL, bad_selection);
+		printf("  FAIL selection: %s matching=%u required=%d; list invalidations=%u required=%d; unexpected=%u\n",
+			event_name(item_event), selected_count, selected != NULL, invalidated_count, list != NULL, bad_selection);
 		if (selected) { printf("  target "); print_identity(selected); putchar('\n'); }
 		if (stale) ++stale_failures; else ++selection_failures;
 	}
 	return count;
+}
+
+static size_t check_events(const char* step, size_t first, const identity* focus,
+	const identity* selected, const identity* list, int stale)
+{
+	return check_item_events(step, first, focus, selected, UIA_SelectionItem_ElementSelectedEventId, list, stale, 1);
+}
+
+static int selection_hresult(const char* step, HRESULT actual, HRESULT expected)
+{
+	if (actual == expected) return 1;
+	printf("  FAIL %s: HRESULT=%08lx expected=%08lx\n", step, (unsigned long)actual, (unsigned long)expected);
+	++selection_failures;
+	return 0;
 }
 
 static int connection_check(const char* step, size_t* cursor, EVENTID id, const identity* target)
@@ -442,11 +457,14 @@ static void update(HWND window, int layout)
 
 static void try_stale(HWND window, const char* label, const stale_item* item)
 {
-	const char* names[] = {"SetFocus", "Select", "ScrollIntoView", "Invoke"};
+	const char* names[] = {"SetFocus", "Select", "ScrollIntoView", "Invoke", "AddToSelection", "RemoveFromSelection"};
 	for (size_t i = 0; i < COUNT(names); ++i) {
 		HRESULT result = i == 0 ? IUIAutomationElement_SetFocus(item->element) :
 			i == 1 ? IUIAutomationSelectionItemPattern_Select(item->select) :
-			i == 2 ? IUIAutomationScrollItemPattern_ScrollIntoView(item->scroll) : IUIAutomationInvokePattern_Invoke(item->invoke);
+			i == 2 ? IUIAutomationScrollItemPattern_ScrollIntoView(item->scroll) :
+			i == 3 ? IUIAutomationInvokePattern_Invoke(item->invoke) :
+			i == 4 ? IUIAutomationSelectionItemPattern_AddToSelection(item->select) :
+			IUIAutomationSelectionItemPattern_RemoveFromSelection(item->select);
 		int rejected = FAILED(result);
 		printf("%s stale %s: 0x%08lx%s\n", label, names[i], (unsigned long)result, rejected ? "" : " FAIL");
 		if (!rejected) ++stale_failures;
@@ -465,7 +483,7 @@ static int client_run(HWND window)
 	identity combo_id, grid_id, first_id, second_id, last_id, reopened_id, control_id, radio_id;
 	PROPERTYID control_property = UIA_NamePropertyId;
 	VARIANT combo_selection;
-	BOOL offscreen, radio_selected;
+	BOOL offscreen, radio_selected, multiple, required;
 	size_t at;
 	provider_window = window;
 	CHECK(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
@@ -525,6 +543,9 @@ static int client_run(HWND window)
 	update(window, 1);
 	grid = named(client, host, L"Icons");
 	selection = pattern(grid, UIA_SelectionPatternId);
+	HR(IUIAutomationSelectionPattern_get_CurrentCanSelectMultiple(selection, &multiple));
+	HR(IUIAutomationSelectionPattern_get_CurrentIsSelectionRequired(selection, &required));
+	CHECK(!multiple && !required);
 	grid_id = current_identity(grid);
 	first = named(client, grid, L"Audit icon 01");
 	second = named(client, grid, L"Audit icon 02");
@@ -626,12 +647,61 @@ static int client_run(HWND window)
 	CHECK(SendMessageW(window, AUDIT_STATE, 3, 5));
 	selection_is(selection, &moved_id);
 	at = check_events("selected item moves before delivery", at, &moved_id, &moved_id, &grid_id, 0);
+	IUIAutomationElement* other = named(client, grid, L"Audit icon 02");
+	CHECK(other);
+	identity other_id = current_identity(other);
+	IUIAutomationSelectionItemPattern* moved_select = pattern(moved, UIA_SelectionItemPatternId);
+	IUIAutomationSelectionItemPattern* other_select = pattern(other, UIA_SelectionItemPatternId);
+	selection_hresult("Add already selected",
+		IUIAutomationSelectionItemPattern_AddToSelection(moved_select), S_OK);
+	selection_hresult("Add a second item",
+		IUIAutomationSelectionItemPattern_AddToSelection(other_select), (HRESULT)UIA_E_INVALIDOPERATION);
+	selection_hresult("Remove an unselected item",
+		IUIAutomationSelectionItemPattern_RemoveFromSelection(other_select), S_OK);
+	update(window, 0);
+	CHECK(SendMessageW(window, AUDIT_STATE, 3, 5));
+	/* These commands refresh grid geometry after the row move. The membership
+	 * contract here is about selection notifications, not global focus timing. */
+	at = check_item_events("Add conflict and membership no-ops", at, NULL, NULL,
+		UIA_SelectionItem_ElementSelectedEventId, NULL, 0, 0);
+	int current_changes = 2;
+	HRESULT remove_result = IUIAutomationSelectionItemPattern_RemoveFromSelection(moved_select);
+	update(window, 0);
+	if (selection_hresult("Remove selected item", remove_result, S_OK)) {
+		++current_changes;
+		selection_is(selection, NULL);
+		CHECK(SendMessageW(window, AUDIT_STATE, 0, current_changes * 2 + 1));
+		focus_is(NULL, moved);
+		at = check_item_events("Remove selected item", at, NULL, &moved_id,
+			UIA_SelectionItem_ElementRemovedFromSelectionEventId, &grid_id, 0, 0);
+		selection_hresult("Repeat Remove", IUIAutomationSelectionItemPattern_RemoveFromSelection(moved_select), S_OK);
+		update(window, 0);
+		at = check_item_events("repeat Remove", at, NULL, NULL, UIA_SelectionItem_ElementSelectedEventId, NULL, 0, 0);
+	}
+	/* Establish an empty set on the old DLL as well, so Add has its own negative proof. */
+	if (FAILED(remove_result)) {
+		CHECK(SendMessageW(window, AUDIT_DIRECT_SELECT, 0, 0) == XUI_OK);
+		selection_is(selection, NULL);
+		at = event_cursor();
+	}
+	HRESULT add_result = IUIAutomationSelectionItemPattern_AddToSelection(other_select);
+	update(window, 0);
+	if (selection_hresult("Add to an empty list", add_result, S_OK)) {
+		++current_changes;
+		selection_is(selection, &other_id);
+		CHECK(SendMessageW(window, AUDIT_STATE, 2, current_changes * 2 + 1));
+		at = check_events("Add to an empty list", at, &other_id, &other_id, &grid_id, 0);
+	}
+	IUIAutomationSelectionItemPattern_Release(other_select);
+	IUIAutomationSelectionItemPattern_Release(moved_select);
+	IUIAutomationElement_Release(other);
 	IUIAutomationElement_Release(moved);
 	CHECK(SendMessageW(window, AUDIT_SELECTION_BATCH, 1, 0) == XUI_OK);
-	CHECK(SendMessageW(window, AUDIT_STATE, 2, 4));
+	CHECK(SendMessageW(window, AUDIT_STATE, 4, current_changes * 2));
 	Sleep(350);
 	for (size_t i = at, end = event_cursor(); i < end; ++i) {
-		if (journal[i].id == UIA_SelectionItem_ElementSelectedEventId) {
+		if (journal[i].id == UIA_SelectionItem_ElementSelectedEventId ||
+		    journal[i].id == UIA_SelectionItem_ElementRemovedFromSelectionEventId) {
 			puts("  FAIL selection: item notification from a retired popup");
 			++selection_failures;
 		}

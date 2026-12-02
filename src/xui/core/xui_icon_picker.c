@@ -1305,8 +1305,8 @@ static int __xuiIconPickerSetSelectedInternal(xui_widget pWidget, xui_icon_picke
 #if defined(_WIN32)
 		if ( iSession == pData->iAccessibleSession ) {
 			uint64_t iBase = (uint64_t)iSession << 32;
-			xuiInternalNativeAccessibilityTrackVirtualSelection(pData->pViewport,
-				iOldId != XUI_ICON_ID_INVALID ? iBase | iOldId : 0,
+			xuiInternalNativeAccessibilityTrackVirtualSelectionWithRemoval(pData->pViewport,
+				iOldId != XUI_ICON_ID_INVALID ? iBase | iOldId : 0, iOldSelectedIndex + 1,
 				iId != XUI_ICON_ID_INVALID ? iBase | iId : 0, iIndex + 1);
 		}
 #else
@@ -2324,6 +2324,52 @@ static int __xuiIconPickerGridAccessibleFocus(xui_widget pViewport, uint64_t* pI
 	return XUI_OK;
 }
 
+#if defined(_WIN32)
+enum {
+	XUI_ICON_PICKER_ACCESSIBLE_ADD_SELECTION = 0x100,
+	XUI_ICON_PICKER_ACCESSIBLE_REMOVE_SELECTION
+};
+
+static xui_widget __xuiIconPickerAccessibleOwner(xui_widget pViewport)
+{
+	return xuiInternalWidgetIsValid(pViewport) &&
+		pViewport->onAccessibleAction == __xuiIconPickerGridAccessibleAction ? pViewport->pAccessibleUser : NULL;
+}
+
+int xuiInternalIconPickerModifyAccessibleSelection(xui_widget pViewport, uint64_t iId, bool bAdd)
+{
+	if ( !__xuiIconPickerAccessibleOwner(pViewport) ) return XUI_ERROR_UNSUPPORTED;
+	return xuiWidgetPerformAccessibleAction(pViewport, iId, bAdd ? XUI_ICON_PICKER_ACCESSIBLE_ADD_SELECTION :
+		XUI_ICON_PICKER_ACCESSIBLE_REMOVE_SELECTION, NULL);
+}
+
+int xuiInternalIconPickerResolveAccessibleSelection(xui_widget pViewport, uint64_t* pId, int* pIndex)
+{
+	xui_widget pOwner = __xuiIconPickerAccessibleOwner(pViewport);
+	xui_icon_picker_data_t* pData;
+	int iCount;
+
+	if ( !pOwner ) return XUI_ERROR_UNSUPPORTED;
+	*pId = 0;
+	*pIndex = -1;
+	/* Refresh the category through the guarded provider query, without walking its rows. */
+	iCount = xuiWidgetGetAccessibleNodeCountChecked(pViewport);
+	if ( iCount == XUI_ERROR_INVALID_ARGUMENT && __xuiIconPickerAccessibleOwner(pViewport) == pOwner &&
+	     !pViewport->bAccessibleQueryActive ) {
+		/* The first query can publish a deferred category refresh. */
+		iCount = xuiWidgetGetAccessibleNodeCountChecked(pViewport);
+	}
+	if ( iCount < 0 ) return iCount;
+	if ( iCount == 0 || __xuiIconPickerAccessibleOwner(pViewport) != pOwner ) return XUI_ERROR_NOT_FOUND;
+	pData = __xuiIconPickerAccessibleGrid(pViewport, pOwner);
+	if ( pData && pData->iSelectedIndex >= 0 && pData->iSelectedIndex < iCount - 1 ) {
+		*pId = __xuiIconPickerAccessibleItemId(pData, pData->iSelectedIndex);
+		*pIndex = pData->iSelectedIndex + 1;
+	}
+	return XUI_OK;
+}
+#endif
+
 static int __xuiIconPickerGridAccessibleAction(xui_widget pViewport, uint64_t iId, int iAction,
 	const void* pPayload, void* pUser)
 {
@@ -2355,6 +2401,15 @@ static int __xuiIconPickerGridAccessibleAction(xui_widget pViewport, uint64_t iI
 		return xuiSetFocusWidget(pContext, pViewport);
 	case XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW:
 		return __xuiIconPickerEnsureItemVisible(pWidget, pData, iIndex);
+#if defined(_WIN32)
+	case XUI_ICON_PICKER_ACCESSIBLE_ADD_SELECTION:
+		if ( pData->iSelectedId != XUI_ICON_ID_INVALID && pData->iSelectedId != (xui_icon_id)iId )
+			return XUI_ERROR_INVALID_STATE;
+		return __xuiIconPickerSetSelectedInternal(pWidget, pData, (xui_icon_id)iId, 1);
+	case XUI_ICON_PICKER_ACCESSIBLE_REMOVE_SELECTION:
+		return pData->iSelectedId == (xui_icon_id)iId ?
+			__xuiIconPickerSetSelectedInternal(pWidget, pData, XUI_ICON_ID_INVALID, 1) : XUI_OK;
+#endif
 	case XUI_ACCESSIBLE_ACTION_SET_SELECTION:
 		return __xuiIconPickerSetSelectedInternal(pWidget, pData, (xui_icon_id)iId, 1);
 	case XUI_ACCESSIBLE_ACTION_ACTIVATE:

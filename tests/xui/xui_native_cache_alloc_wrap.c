@@ -16,6 +16,24 @@ FARPROC WINAPI xuiTestNativeCacheGetProcAddress(HMODULE module, LPCSTR name);
 #include <uiautomation.h>
 #include <string.h>
 
+#if defined(XUI_AUDIT_SELECTION_COST)
+#include "xui.h"
+static LONG selection_reads;
+int __real_xuiWidgetGetAccessibleNode(xui_widget widget, int index, xui_accessible_node_t* node);
+
+int __wrap_xuiWidgetGetAccessibleNode(xui_widget widget, int index, xui_accessible_node_t* node)
+{
+    InterlockedIncrement(&selection_reads);
+    return __real_xuiWidgetGetAccessibleNode(widget, index, node);
+}
+
+__declspec(dllexport) unsigned xuiTestNativeSelectionReadCount(int reset)
+{
+    if (reset) return (unsigned)InterlockedExchange(&selection_reads, 0);
+    return (unsigned)InterlockedCompareExchange(&selection_reads, 0, 0);
+}
+#endif
+
 static SRWLOCK lock = SRWLOCK_INIT;
 static void* allocations[8192];
 static unsigned live;

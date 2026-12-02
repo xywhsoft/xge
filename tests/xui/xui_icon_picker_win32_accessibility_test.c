@@ -12,11 +12,13 @@
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "IconPicker UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr = (c); if (FAILED(hr)) { fprintf(stderr, "IconPicker UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr, #c); ExitProcess(1); } } while (0)
 
-enum { AUDIT_KEY = WM_APP + 1, AUDIT_LAYOUT, AUDIT_STATE, AUDIT_REMOVE, AUDIT_SWITCH, AUDIT_FRACTIONAL_OFFSET, AUDIT_DRAIN };
+enum { AUDIT_KEY = WM_APP + 1, AUDIT_LAYOUT, AUDIT_STATE, AUDIT_REMOVE, AUDIT_SWITCH, AUDIT_FRACTIONAL_OFFSET,
+	AUDIT_DRAIN, AUDIT_SELECTION_FIXTURE, AUDIT_LAYOUT_GENERATION, AUDIT_DPI_150 };
 static xui_context context;
 static xui_widget picker;
 static xui_icon_category source, replacement;
 static xui_icon_id ids[12], replacement_id;
+static xui_icon_id last_id;
 static int change_count;
 static int audit_focus;
 enum { LARGE_ICON_COUNT = 1024 };
@@ -66,6 +68,20 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		return 0;
 	case AUDIT_FRACTIONAL_OFFSET:
 		CHECK(xuiScrollFrameSetOffset(xuiIconPickerGetFrameWidget(picker), 0, 47.75f) == XUI_OK);
+		return 0;
+	case AUDIT_SELECTION_FIXTURE:
+		if (wp == 0) CHECK(xuiIconPickerClearSelection(picker) == XUI_OK);
+		else if (wp == 1) CHECK(xuiIconPickerSetSelectedId(picker, last_id) == XUI_OK);
+		else CHECK(xuiIconRemoveById(source, wp == 2 ? ids[0] : last_id) == XUI_OK);
+		return 0;
+	case AUDIT_LAYOUT_GENERATION: {
+		xui_layout_stats_t stats = {.iSize = sizeof(stats)};
+		CHECK(xuiRenderPrepare(context) == XUI_OK && xuiGetLayoutStats(context, &stats) == XUI_OK && stats.bStabilized);
+		return (LRESULT)stats.iGeneration;
+	}
+	case AUDIT_DPI_150:
+		CHECK(xuiSetVirtualDpi(context, 1.5f) == XUI_OK && xuiGetVirtualDpi(context) == 1.5f);
+		CHECK(xuiLayout(context) == XUI_OK);
 		return 0;
 	default:
 		return DefWindowProcW(window, message, wp, lp);
@@ -301,6 +317,90 @@ static DWORD WINAPI client_thread_large(void* argument)
 	return 0;
 }
 
+static IUIAutomationElement* single_selection(IUIAutomationSelectionPattern* selection, int expected)
+{
+	IUIAutomationElementArray* array = NULL;
+	IUIAutomationElement* chosen = NULL;
+	int length = 0;
+	HR(IUIAutomationSelectionPattern_GetCurrentSelection(selection, &array));
+	if (array) {
+		HR(IUIAutomationElementArray_get_Length(array, &length));
+		CHECK(length == expected);
+		if (length) HR(IUIAutomationElementArray_GetElement(array, 0, &chosen));
+		IUIAutomationElementArray_Release(array);
+	}
+	CHECK((chosen != NULL) == (expected != 0));
+	return chosen;
+}
+
+static DWORD WINAPI client_thread_selection_cost(void* argument)
+{
+	typedef unsigned (*read_count_proc)(int);
+	read_count_proc count;
+	FARPROC symbol = GetProcAddress(GetModuleHandleW(L"xge.dll"), "xuiTestNativeSelectionReadCount");
+	const unsigned queries = 64;
+	HWND window = argument;
+	IUIAutomation* client = NULL;
+	IUIAutomationElement *host = NULL, *combo, *grid, *chosen, *after;
+	IUIAutomationExpandCollapsePattern* expand_pattern;
+	IUIAutomationSelectionPattern* selection;
+	BSTR name = NULL;
+	BOOL equal = FALSE;
+	RECT bounds, after_bounds;
+
+	CHECK(symbol != NULL);
+	_Static_assert(sizeof(count) == sizeof(symbol), "Windows function pointer size");
+	memcpy(&count, &symbol, sizeof(count));
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	HR(IUIAutomation_ElementFromHandle(client, window, &host));
+	SendMessageW(window, AUDIT_DPI_150, 0, 0);
+	combo = find_named(client, host, L"Select an icon");
+	expand_pattern = pattern(combo, UIA_ExpandCollapsePatternId);
+	expand(window, expand_pattern);
+	grid = find_named(client, host, L"Icons");
+	selection = pattern(grid, UIA_SelectionPatternId);
+	SendMessageW(window, AUDIT_SELECTION_FIXTURE, 1, 0);
+	chosen = single_selection(selection, 1);
+	HR(IUIAutomationElement_get_CurrentName(chosen, &name));
+	CHECK(name && wcscmp(name, L"icon-1024") == 0);
+	SysFreeString(name);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(chosen, &bounds));
+	CHECK(!IsRectEmpty(&bounds));
+	LRESULT layout = SendMessageW(window, AUDIT_LAYOUT_GENERATION, 0, 0);
+	(void)count(1);
+	for (unsigned i = 0; i < queries; ++i) IUIAutomationElement_Release(single_selection(selection, 1));
+	unsigned selected_reads = count(1);
+	CHECK(SendMessageW(window, AUDIT_LAYOUT_GENERATION, 0, 0) == layout);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(chosen, &after_bounds));
+	CHECK(EqualRect(&bounds, &after_bounds));
+	SendMessageW(window, AUDIT_SELECTION_FIXTURE, 2, 0);
+	after = single_selection(selection, 1);
+	HR(IUIAutomation_CompareElements(client, chosen, after, &equal));
+	CHECK(equal);
+	IUIAutomationElement_Release(after);
+	SendMessageW(window, AUDIT_SELECTION_FIXTURE, 3, 0);
+	(void)single_selection(selection, 0);
+	(void)count(1);
+	for (unsigned i = 0; i < queries; ++i) (void)single_selection(selection, 0);
+	unsigned empty_reads = count(1);
+	HR(IUIAutomationExpandCollapsePattern_Collapse(expand_pattern));
+	(void)single_selection(selection, 0);
+	IUIAutomationElement_Release(chosen);
+	IUIAutomationSelectionPattern_Release(selection);
+	IUIAutomationElement_Release(grid);
+	IUIAutomationExpandCollapsePattern_Release(expand_pattern);
+	IUIAutomationElement_Release(combo);
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(client);
+	CoUninitialize();
+	printf("IconPicker GetSelection (150%% DPI): %u selected queries=%u node reads, %u empty queries=%u node reads\n",
+		queries, selected_reads, queries, empty_reads);
+	/* The UIA client also reads fragment metadata outside the provider's selection lookup. */
+	CHECK(selected_reads <= 8u * queries && empty_reads <= 3u * queries);
+	return 0;
+}
+
 static DWORD WINAPI client_thread_cache(void* argument)
 {
 	HWND window = argument;
@@ -394,10 +494,11 @@ int main(int argc, char** argv)
 	MSG message;
 	DWORD started, result;
 	int large = argc == 2 && strcmp(argv[1], "--large") == 0;
+	int selection_cost = argc == 2 && strcmp(argv[1], "--selection-cost") == 0;
 	int cache = argc == 2 && strcmp(argv[1], "--cache-lifetime") == 0;
 	audit_focus = argc == 2 && strcmp(argv[1], "--focus-dispatch") == 0;
 	cache = cache || audit_focus;
-	CHECK(argc == 1 || large || cache);
+	CHECK(argc == 1 || large || cache || selection_cost);
 	xui_test_proxy_state_t proxy;
 	xui_widget root;
 	xui_icon_picker_desc_t desc = {.iSize = sizeof(desc), .sPlaceholder = "Select an icon",
@@ -417,11 +518,12 @@ int main(int argc, char** argv)
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	CHECK(xuiIconCategoryCreate(context, "source", NULL, &source) == XUI_OK);
 	CHECK(xuiIconCategoryCreate(context, "replacement", NULL, &replacement) == XUI_OK);
-	for (int i = 0; i < (large ? LARGE_ICON_COUNT : 12); ++i) {
+	for (int i = 0; i < (large || selection_cost ? LARGE_ICON_COUNT : 12); ++i) {
 		char name[20];
 		snprintf(name, sizeof(name), "icon-%d", i + 1);
 		xui_icon_id id = add_icon(source, name, i == 0 ? "First icon" : NULL);
 		if (i < 12) ids[i] = id;
+		last_id = id;
 	}
 	replacement_id = add_icon(replacement, "replacement-icon", "Replacement icon");
 	CHECK(replacement_id == ids[0]);
@@ -433,12 +535,13 @@ int main(int argc, char** argv)
 	CHECK(xuiInternalNativeAccessibilityBind(context, window,
 		(xui_rect_t){0, 0, client_rect.right, client_rect.bottom}) == XUI_OK);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
-	thread = CreateThread(NULL, 0, large ? client_thread_large : cache ? client_thread_cache : client_thread,
+	thread = CreateThread(NULL, 0, large ? client_thread_large : selection_cost ? client_thread_selection_cost :
+		cache ? client_thread_cache : client_thread,
 		window, 0, NULL);
 	CHECK(thread != NULL);
 	started = GetTickCount();
 	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
-		CHECK(GetTickCount() - started < (large || cache ? 60000 : 20000));
+		CHECK(GetTickCount() - started < (large || cache || selection_cost ? 60000 : 20000));
 		(void)MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
@@ -450,6 +553,6 @@ int main(int argc, char** argv)
 	CoUninitialize();
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
-	if (!large && !cache) puts("IconPicker UIA: cells, clipping, focus, actions, mutation and popup lifecycle passed");
+	if (!large && !cache && !selection_cost) puts("IconPicker UIA: cells, clipping, focus, actions, mutation and popup lifecycle passed");
 	return 0;
 }
