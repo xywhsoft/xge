@@ -2000,6 +2000,27 @@ static int __xuiMessageAccessibleBody(xui_message_node_data_t* pNode, const char
 	return XUI_OK;
 }
 
+static int __xuiMessageAccessibleDocumentRect(const xui_message_node_data_t* pMessage,
+	const doc_node* pNode, xui_doc_rect_t* pRect)
+{
+	xui_message_document_binding_t* pBinding = pMessage->pDocumentBinding;
+	int iRet;
+	if ( pNode->id == DOC_ROOT ) {
+		*pRect = (xui_doc_rect_t){0, 0, pMessage->tTextRect.fW, pMessage->tTextRect.fH};
+		return XUI_OK;
+	}
+	iRet = __xuiMessageDocumentSync(pBinding);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( pNode->kind == XUI_DOC_CELL ) {
+		xui_doc_cell_hit_t tCell = {0};
+		tCell.iSize = sizeof(tCell);
+		iRet = xuiDocumentRendererGetCellRect(pBinding->pRenderer, pNode->id, &tCell);
+		if ( iRet == XUI_OK ) *pRect = tCell.tBounds;
+		return iRet;
+	}
+	return xuiDocumentRendererGetNodeRect(pBinding->pRenderer, pNode->id, pRect);
+}
+
 static int __xuiMessageAccessibleGetDocument(xui_widget pWidget,
 	xui_message_list_data_t* pData, int iMessage, uint64_t iDocumentIndex,
 	xui_accessible_node_t* pResult)
@@ -2011,7 +2032,7 @@ static int __xuiMessageAccessibleGetDocument(xui_widget pWidget,
 	doc_node* pNode;
 	xui_doc_rect_t tNodeRect = {0};
 	xui_rect_t tWorld, tContent;
-	int bHasBounds = 0, iRet;
+	int iRet;
 	if ( pBinding == NULL || iDocumentIndex >= pBinding->iAccessibleNodeCount )
 		return XUI_ERROR_NOT_FOUND;
 	iRet = __xuiMessageLayoutNodes(pWidget, pData);
@@ -2148,30 +2169,14 @@ static int __xuiMessageAccessibleGetDocument(xui_widget pWidget,
 			xuiDocumentSnapshotRelease(pSnapshot); return iRet;
 		}
 	}
-	if ( pNode->id == DOC_ROOT ) {
-		tNodeRect = (xui_doc_rect_t){0, 0,
-			pMessage->tTextRect.fW, pMessage->tTextRect.fH};
-		bHasBounds = 1;
-	} else {
-		iRet = __xuiMessageDocumentSync(pBinding);
-		if ( iRet == XUI_OK ) {
-			if ( pNode->kind == XUI_DOC_CELL ) {
-				xui_doc_cell_hit_t tCell = {0};
-				tCell.iSize = sizeof(tCell);
-				iRet = xuiDocumentRendererGetCellRect(pBinding->pRenderer,
-					pNode->id, &tCell);
-				if ( iRet == XUI_OK ) tNodeRect = tCell.tBounds;
-			} else iRet = xuiDocumentRendererGetNodeRect(pBinding->pRenderer,
-				pNode->id, &tNodeRect);
-		}
-		if ( iRet == XUI_OK ) bHasBounds = 1;
-		else if ( iRet != XUI_ERROR_NOT_FOUND ) {
-			xuiDocumentSnapshotRelease(pSnapshot); return iRet;
-		}
+	iRet = __xuiMessageAccessibleDocumentRect(pMessage, pNode, &tNodeRect);
+	if ( iRet != XUI_OK && iRet != XUI_ERROR_NOT_FOUND ) {
+		xuiDocumentSnapshotRelease(pSnapshot);
+		return iRet;
 	}
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tContent = xuiWidgetGetContentRect(pWidget);
-	if ( bHasBounds ) {
+	if ( iRet == XUI_OK ) {
 		pResult->tBounds = (xui_rect_t){
 			tWorld.fX + tContent.fX + pMessage->tTextRect.fX + (float)tNodeRect.x,
 			tWorld.fY + tContent.fY + pMessage->tTextRect.fY +
@@ -2536,6 +2541,27 @@ static int __xuiMessageExtendTableSelection(xui_widget pWidget,
 	return fScroll != pData->fScrollY ? xuiMessageListSetScroll(pWidget, fScroll) : XUI_OK;
 }
 
+static int __xuiMessageScrollDocumentRect(xui_widget pWidget,
+	const xui_message_list_data_t* pData, const xui_message_node_data_t* pMessage,
+	const xui_doc_rect_t* pRect)
+{
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	xui_rect_t tContent = xuiWidgetGetContentRect(pWidget);
+	xui_rect_t tClip = __xuiMessageVisibleContent(pWidget, tWorld, tContent);
+	float fViewTop = 0.0f, fViewBottom = tContent.fH;
+	float fTop = pMessage->tTextRect.fY + (float)pRect->y;
+	float fTopAligned, fBottomAligned;
+	if ( tClip.fW > 0 && tClip.fH > 0 ) {
+		fViewTop = (float)tClip.fY - tWorld.fY - tContent.fY;
+		fViewBottom = fViewTop + tClip.fH;
+	}
+	/* The viewport may already be inside an oversized target. */
+	fTopAligned = fTop - fViewTop;
+	fBottomAligned = fTop + (float)pRect->height - fViewBottom;
+	return xuiMessageListSetScroll(pWidget, __xuiMessageClamp(pData->fScrollY,
+		__xuiMessageMin(fTopAligned, fBottomAligned), __xuiMessageMax(fTopAligned, fBottomAligned)));
+}
+
 static int __xuiMessageAccessibleDocumentAction(xui_widget pWidget,
 	xui_message_list_data_t* pData, int iMessage, uint64_t iDocumentIndex,
 	int iAction, const void* pPayload)
@@ -2548,27 +2574,13 @@ static int __xuiMessageAccessibleDocumentAction(xui_widget pWidget,
 	int iRet;
 	if ( pBinding == NULL || iDocumentIndex >= pBinding->iAccessibleNodeCount )
 		return XUI_ERROR_NOT_FOUND;
-	pEntry = &pBinding->arrAccessibleNodes[iDocumentIndex];
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) {
-		xui_accessible_node_t tAccessible = {0};
-		xui_rect_t tWorld, tContent;
-		float fTop, fScroll;
-		tAccessible.iSize = sizeof(tAccessible);
-		iRet = __xuiMessageAccessibleGetDocument(pWidget, pData, iMessage,
-			iDocumentIndex, &tAccessible);
+		if ( pData->bRendering ) return XUI_ERROR_BUSY;
+		iRet = __xuiMessageLayoutNodes(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( !(tAccessible.iActions & XUI_ACCESSIBLE_ACTION_MASK(
-			XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW)) ) return XUI_ERROR_UNSUPPORTED;
-		tWorld = xuiWidgetGetWorldRect(pWidget);
-		tContent = xuiWidgetGetContentRect(pWidget);
-		fTop = tWorld.fY + tContent.fY;
-		fScroll = pData->fScrollY;
-		if ( tAccessible.tBounds.fY < fTop || tAccessible.tBounds.fH > tContent.fH )
-			fScroll += tAccessible.tBounds.fY - fTop;
-		else if ( tAccessible.tBounds.fY + tAccessible.tBounds.fH > fTop + tContent.fH )
-			fScroll += tAccessible.tBounds.fY + tAccessible.tBounds.fH - fTop - tContent.fH;
-		return xuiMessageListSetScroll(pWidget, fScroll);
+		if ( iDocumentIndex >= pBinding->iAccessibleNodeCount ) return XUI_DOC_ERROR_STALE;
 	}
+	pEntry = &pBinding->arrAccessibleNodes[iDocumentIndex];
 	iRet = xuiDocumentAcquireSnapshot(pBinding->pDocument, &pSnapshot);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pBinding->iAccessibleIdentity != pSnapshot->identity ||
@@ -2578,6 +2590,14 @@ static int __xuiMessageAccessibleDocumentAction(xui_widget pWidget,
 	}
 	pNode = doc_index_get(pSnapshot->state->index, pEntry->iDocumentNodeId);
 	if ( pNode == NULL ) { xuiDocumentSnapshotRelease(pSnapshot); return XUI_DOC_ERROR_STALE; }
+	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) {
+		xui_doc_rect_t tRect = {0};
+		iRet = __xuiMessageAccessibleDocumentRect(pMessage, pNode, &tRect);
+		xuiDocumentSnapshotRelease(pSnapshot);
+		if ( iRet == XUI_ERROR_NOT_FOUND ) return XUI_ERROR_UNSUPPORTED;
+		if ( iRet != XUI_OK ) return iRet;
+		return __xuiMessageScrollDocumentRect(pWidget, pData, pMessage, &tRect);
+	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_TOGGLE &&
 	     pNode->kind == XUI_DOC_LIST_ITEM && (pNode->attrs->iFlags & XUI_DOC_TASK) &&
 	     pBinding->tDesc.onTaskToggle != NULL ) {
