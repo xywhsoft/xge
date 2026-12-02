@@ -1369,8 +1369,16 @@ static int __xuiMsgBoxWindowEvent(xui_widget pWidget, const xui_event_t* pEvent,
 	if ( !xuiInternalWidgetIsValid(pWidget) || xuiInternalContextDestroyPending(pContext) ) {
 		XUI_MSGBOX_EVENT_RETURN(iRet);
 	}
-	if ( __xuiMsgBoxValid(pBox) && pBox->bOpen && pBox->bModal ) {
-		(void)xuiInternalWidgetSetTreeLayer(pWidget, XUI_LAYER_MODAL, pBox->iModalZ + 1);
+	if ( __xuiMsgBoxValid(pBox) && pBox->bOpen ) {
+		if ( pBox->bModal ) {
+			(void)xuiInternalWidgetSetTreeLayer(pWidget, XUI_LAYER_MODAL, pBox->iModalZ + 1);
+		}
+		/* A held dismissal key must not dismiss a session opened by the result callback. */
+		if ( pEvent != NULL && pEvent->iType == XUI_EVENT_KEY_DOWN &&
+		     (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) != 0u &&
+		     (pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_ESCAPE) ) {
+			iRet |= XUI_EVENT_DISPATCH_STOP;
+		}
 	}
 	XUI_MSGBOX_EVENT_RETURN(iRet);
 }

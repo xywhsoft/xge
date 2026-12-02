@@ -14,6 +14,7 @@ typedef struct msgbox_fixture_t {
 	xui_msgbox box;
 	int results;
 	int last_result;
+	int reopen_on_result;
 } msgbox_fixture_t;
 
 static int checks, failures, ran;
@@ -22,12 +23,17 @@ static int checks, failures, ran;
 	fprintf(stderr, "MsgBox Win32 keyboard line %d: %s\n", __LINE__, #expr); } } while (0)
 #define OK(expr) CHECK((expr) == XUI_OK)
 
+static void pump(msgbox_fixture_t* f)
+{
+	OK(xuiProxyXgePumpInput(f->context));
+	OK(xuiDispatchPendingEvents(f->context));
+}
+
 static void tap(msgbox_fixture_t* f, UINT vk, unsigned scan)
 {
 	SendMessageW(f->window, WM_KEYDOWN, vk, (LPARAM)((scan << 16) | 1u));
 	SendMessageW(f->window, WM_KEYUP, vk, (LPARAM)((scan << 16) | 0xc0000001u));
-	OK(xuiProxyXgePumpInput(f->context));
-	OK(xuiDispatchPendingEvents(f->context));
+	pump(f);
 }
 
 static void on_result(xui_msgbox box, int result, void* user)
@@ -37,6 +43,10 @@ static void on_result(xui_msgbox box, int result, void* user)
 	CHECK(xuiGetFocusWidget(f->context) == f->invoker);
 	++f->results;
 	f->last_result = result;
+	if (f->reopen_on_result) {
+		f->reopen_on_result = 0;
+		OK(xuiMsgBoxShow(f->context, &f->box, NULL));
+	}
 }
 
 static void unavailable_default(msgbox_fixture_t* f, int hide)
@@ -66,6 +76,48 @@ static void unavailable_default(msgbox_fixture_t* f, int hide)
 	if (hide) OK(xuiWidgetSetVisible(primary, 1));
 	else OK(xuiWidgetSetEnabled(primary, 1));
 	OK(xuiMsgBoxSetOpen(f->box, 0));
+}
+
+static void repeated_dismissal_after_reopen(msgbox_fixture_t* f, UINT vk, unsigned scan, int window_focus)
+{
+	xui_msgbox box = f->box;
+	xui_widget window = xuiMsgBoxGetWindowWidget(box);
+	xui_widget button = xuiMsgBoxGetButtonWidget(box, 0);
+	xui_widget backdrop = xuiMsgBoxGetBackdropWidget(box);
+	xui_widget focus = window_focus ? window : button;
+	int results = f->results;
+	int count = xuiMsgBoxGetResultCount(box);
+	int expected = vk == VK_ESCAPE ? XUI_MSGBOX_RESULT_CANCEL : XUI_MSGBOX_RESULT_OK;
+
+	OK(xuiMsgBoxShow(f->context, &f->box, NULL));
+	if (window_focus) OK(xuiSetFocusWidget(f->context, window));
+	CHECK(xuiGetFocusWidget(f->context) == focus);
+	f->reopen_on_result = 1;
+	SendMessageW(f->window, WM_KEYDOWN, vk, (LPARAM)((scan << 16) | 1u));
+	pump(f);
+	CHECK(f->box == box && xuiMsgBoxIsOpen(box) && f->reopen_on_result == 0);
+	CHECK(f->results == results + 1 && xuiMsgBoxGetResultCount(box) == count + 1 &&
+		f->last_result == expected && xuiMsgBoxGetResult(box) == XUI_MSGBOX_RESULT_CLOSE);
+	CHECK(xuiGetFocusWidget(f->context) == button && xuiWidgetIsAttachedToContext(backdrop));
+	if (window_focus) OK(xuiSetFocusWidget(f->context, window));
+
+	SendMessageW(f->window, WM_KEYDOWN, vk, (LPARAM)((scan << 16) | 0x40000001u));
+	pump(f);
+	printf("Held %s after result callback reopens (%s focus): open=%d callback delta=%d result=%d\n",
+		vk == VK_ESCAPE ? "Escape" : "Enter", window_focus ? "window" : "button",
+		xuiMsgBoxIsOpen(box), f->results - results, xuiMsgBoxGetResult(box));
+	CHECK(xuiMsgBoxIsOpen(box) && f->results == results + 1 &&
+		xuiMsgBoxGetResultCount(box) == count + 1 && xuiMsgBoxGetResult(box) == XUI_MSGBOX_RESULT_CLOSE);
+	CHECK(xuiGetFocusWidget(f->context) == focus && xuiWidgetIsAttachedToContext(backdrop));
+	SendMessageW(f->window, WM_KEYUP, vk, (LPARAM)((scan << 16) | 0xc0000001u));
+	pump(f);
+	if (!xuiMsgBoxIsOpen(box)) return; /* Do not cascade from the premature dismissal. */
+	CHECK(f->results == results + 1 && xuiGetFocusWidget(f->context) == focus);
+
+	tap(f, vk, scan);
+	CHECK(!xuiMsgBoxIsOpen(box) && f->results == results + 2 &&
+		xuiMsgBoxGetResultCount(box) == count + 2 && f->last_result == expected);
+	CHECK(xuiGetFocusWidget(f->context) == f->invoker && !xuiWidgetIsAttachedToContext(backdrop));
 }
 
 static int frame(void* user)
@@ -116,6 +168,10 @@ static int frame(void* user)
 	OK(xuiMsgBoxSetOpen(f.box, 1));
 	tap(&f, VK_ESCAPE, 0x01u);
 	CHECK(!xuiMsgBoxIsOpen(f.box) && f.results == results + 3 && f.last_result == XUI_MSGBOX_RESULT_CANCEL);
+
+	repeated_dismissal_after_reopen(&f, VK_RETURN, 0x1cu, 0);
+	repeated_dismissal_after_reopen(&f, VK_RETURN, 0x1cu, 1);
+	repeated_dismissal_after_reopen(&f, VK_ESCAPE, 0x01u, 0);
 
 done:
 	if (f.box) xuiMsgBoxDestroy(f.box);
