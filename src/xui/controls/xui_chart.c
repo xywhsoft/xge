@@ -542,6 +542,11 @@ static int __xuiChartPlotClipEnd(xui_proxy pProxy, xui_draw_context pDraw, xui_r
 	return bHadOldClip ? pProxy->drawClipSet(pProxy, pDraw, tOldClip) : pProxy->drawClipClear(pProxy, pDraw);
 }
 
+static double __xuiChartSeriesPointX(const xui_chart_data_t* pData, const xui_chart_series_t* pSeries, int iPoint)
+{
+	return pData->iXAxisType == XUI_CHART_AXIS_CATEGORY ? (double)iPoint : pSeries->pPoints[iPoint].x;
+}
+
 static void __xuiChartComputeDataRange(xui_chart_data_t* pData)
 {
 	double fMinX;
@@ -580,7 +585,7 @@ static void __xuiChartComputeDataRange(xui_chart_data_t* pData)
 			continue;
 		}
 		for ( j = 0; j < pSeries->iCount; j++ ) {
-			double x = (pData->iXAxisType == XUI_CHART_AXIS_CATEGORY) ? (double)j : pSeries->pPoints[j].x;
+			double x = __xuiChartSeriesPointX(pData, pSeries, j);
 			double y = pSeries->pPoints[j].y;
 			if ( pSeries->iType == XUI_CHART_SERIES_BAR && pData->iBarDirection == XUI_CHART_BAR_HORIZONTAL ) {
 				x = pSeries->pPoints[j].y;
@@ -619,7 +624,7 @@ static void __xuiChartComputeDataRange(xui_chart_data_t* pData)
 					continue;
 				}
 				if ( !bHasX ) {
-					x = (pData->iXAxisType == XUI_CHART_AXIS_CATEGORY) ? (double)j : pSeries->pPoints[j].x;
+					x = __xuiChartSeriesPointX(pData, pSeries, j);
 					bHasX = 1;
 				}
 				y = pSeries->pPoints[j].y;
@@ -1297,8 +1302,7 @@ static int __xuiChartDrawLineSeries(xui_proxy pProxy, xui_draw_context pDraw, xu
 			}
 			for ( i = 0; i < iSampleCount; i++ ) {
 				int iPoint = __xuiChartSeriesSampleIndex(pSeries, i);
-				double x = (pData->iXAxisType == XUI_CHART_AXIS_CATEGORY) ?
-					(double)iPoint : pSeries->pPoints[iPoint].x;
+				double x = __xuiChartSeriesPointX(pData, pSeries, iPoint);
 				pPoints[i] = (xui_vec2_t){__xuiChartMapX(pData, x),
 					__xuiChartMapY(pData, pSeries->pPoints[iPoint].y)};
 			}
@@ -1315,8 +1319,7 @@ static int __xuiChartDrawLineSeries(xui_proxy pProxy, xui_draw_context pDraw, xu
 		} else {
 			for ( i = 0; (iRet == XUI_OK) && (i < iSampleCount); i++ ) {
 				int iPoint = __xuiChartSeriesSampleIndex(pSeries, i);
-				double x = (pData->iXAxisType == XUI_CHART_AXIS_CATEGORY) ?
-					(double)iPoint : pSeries->pPoints[iPoint].x;
+				double x = __xuiChartSeriesPointX(pData, pSeries, iPoint);
 				float fX = __xuiChartMapX(pData, x);
 				float fY = __xuiChartMapY(pData, pSeries->pPoints[iPoint].y);
 				iRet = i == 0 ? xuiPathMoveTo(pPath, fX, fY) : xuiPathLineTo(pPath, fX, fY);
@@ -1340,7 +1343,7 @@ static int __xuiChartDrawLineSeries(xui_proxy pProxy, xui_draw_context pDraw, xu
 	iDrawn = 0;
 	for ( i = 0; i < iSampleCount; i++ ) {
 		int iPoint = __xuiChartSeriesSampleIndex(pSeries, i);
-		double x = (pData->iXAxisType == XUI_CHART_AXIS_CATEGORY) ? (double)iPoint : pSeries->pPoints[iPoint].x;
+		double x = __xuiChartSeriesPointX(pData, pSeries, iPoint);
 		float fX = __xuiChartMapX(pData, x);
 		float fY = __xuiChartMapY(pData, pSeries->pPoints[iPoint].y);
 		if ( (iDrawn > 0) && !bPathDrawn ) {
@@ -1383,7 +1386,7 @@ static int __xuiChartDrawLineArea(xui_proxy pProxy, xui_draw_context pDraw, xui_
 		double x;
 		float fX;
 		float fY;
-		x = (pData->iXAxisType == XUI_CHART_AXIS_CATEGORY) ? (double)iPoint : pSeries->pPoints[iPoint].x;
+		x = __xuiChartSeriesPointX(pData, pSeries, iPoint);
 		fX = __xuiChartMapX(pData, x);
 		fY = __xuiChartMapY(pData, pSeries->pPoints[iPoint].y);
 		if ( iDrawn == 0 ) {
@@ -1396,7 +1399,8 @@ static int __xuiChartDrawLineArea(xui_proxy pProxy, xui_draw_context pDraw, xui_
 		iDrawn++;
 	}
 	if ( iDrawn < 2 ) return XUI_OK;
-	iRet = xuiPathLineTo(pPath, __xuiChartMapX(pData, (pData->iXAxisType == XUI_CHART_AXIS_CATEGORY) ? (double)(pSeries->iCount - 1) : pSeries->pPoints[pSeries->iCount - 1].x), __xuiChartMapY(pData, 0.0));
+	iRet = xuiPathLineTo(pPath, __xuiChartMapX(pData, __xuiChartSeriesPointX(pData, pSeries, pSeries->iCount - 1)),
+		__xuiChartMapY(pData, 0.0));
 	if ( iRet == XUI_OK ) iRet = xuiPathClose(pPath);
 	if ( iRet != XUI_OK ) return iRet;
 	iColor = __xuiChartAnimatedColor(pData, pSeries->iAreaColor);
@@ -1484,7 +1488,7 @@ static int __xuiChartDrawBarSeries(xui_proxy pProxy, xui_draw_context pDraw, xui
 	fBaseY = __xuiChartMapY(pData, 0.0);
 	fBaseX = __xuiChartMapX(pData, 0.0);
 	for ( i = 0; i < pSeries->iCount; i++ ) {
-		double x = (pData->iXAxisType == XUI_CHART_AXIS_CATEGORY) ? (double)i : pSeries->pPoints[i].x;
+		double x = __xuiChartSeriesPointX(pData, pSeries, i);
 		float fX = __xuiChartMapX(pData, x) - (fSlot * 0.36f) + fBarW * (float)iBarIndex;
 		float fY = __xuiChartMapY(pData, pSeries->pPoints[i].y);
 		xui_rect_t tBar;
@@ -1571,7 +1575,7 @@ static int __xuiChartDrawScatterSeries(xui_proxy pProxy, xui_draw_context pDraw,
 		float fRate = __xuiChartValueRate(pSeries->pPoints[iPoint].value, fMinValue, fMaxValue);
 		float fSize = pSeries->bValueRadius ? (pSeries->fValueRadiusMin + (pSeries->fValueRadiusMax - pSeries->fValueRadiusMin) * fRate) : pSeries->fSymbolSize;
 		uint32_t iColor = pSeries->iColor;
-		float fX = __xuiChartMapX(pData, pSeries->pPoints[iPoint].x);
+		float fX = __xuiChartMapX(pData, __xuiChartSeriesPointX(pData, pSeries, iPoint));
 		float fY = __xuiChartMapY(pData, pSeries->pPoints[iPoint].y);
 		if ( pSeries->bValueColor ) {
 			iColor = __xuiChartBlendColor(pSeries->iValueColorMin, pSeries->iValueColorMax, fRate);
@@ -1956,7 +1960,7 @@ static void __xuiChartTargetRect(xui_widget pWidget, xui_chart_data_t* pData, xu
 	}
 	pSeries = &pData->arrSeries[i];
 	pPoint = &pSeries->pPoints[j];
-	x = pData->iXAxisType == XUI_CHART_AXIS_CATEGORY ? (double)j : pPoint->x;
+	x = __xuiChartSeriesPointX(pData, pSeries, j);
 	y = pPoint->y;
 	px = __xuiChartMapX(pData, x);
 	py = __xuiChartMapY(pData, y);
@@ -2371,7 +2375,7 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, float fX, float fY, xui_
 		}
 		for ( iSample = 0; iSample < iSampleCount; iSample++ ) {
 			j = pSeries->pLodIndices != NULL ? __xuiChartSeriesSampleIndex(pSeries, iSample) : iSample;
-			double x = (pData->iXAxisType == XUI_CHART_AXIS_CATEGORY) ? (double)j : pSeries->pPoints[j].x;
+			double x = __xuiChartSeriesPointX(pData, pSeries, j);
 			float px = __xuiChartMapX(pData, x);
 			float py = __xuiChartMapY(pData, pSeries->pPoints[j].y);
 			double dx = (double)fX - (double)px;
@@ -2439,7 +2443,7 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, float fX, float fY, xui_
 	}
 	if ( iBestSeries >= 0 ) {
 		xui_chart_series_t* pSeries = &pData->arrSeries[iBestSeries];
-		double x = (pData->iXAxisType == XUI_CHART_AXIS_CATEGORY) ? (double)iBestItem : pSeries->pPoints[iBestItem].x;
+		double x = __xuiChartSeriesPointX(pData, pSeries, iBestItem);
 		float px = __xuiChartMapX(pData, x);
 		float py = __xuiChartMapY(pData, pSeries->pPoints[iBestItem].y);
 		if ( pHit != NULL ) {
