@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$LibraryDir,
     [Parameter(Mandatory)][string]$OutputDir,
-    [string]$ReferenceDir
+    [string]$ReferenceDir,
+    [switch]$Win32
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,6 +15,7 @@ $variants['current'] = (Resolve-Path -LiteralPath $LibraryDir).Path
 $compiled = Join-Path $out 'compiled'
 New-Item -ItemType Directory -Path $compiled | Out-Null
 $tests = @('toast', 'msgtip')
+if ($Win32) { $tests += 'msgtip_win32_accessibility' }
 
 Push-Location (Join-Path $PSScriptRoot '../..')
 try {
@@ -22,6 +24,7 @@ try {
         '-DXGE_DEBUGMODE=0', '@config/includes.rsp')
     $libs = @((Join-Path $variants['current'] 'xge.lib'), '-lm', '-lws2_32', '-liphlpapi',
         '-lgdi32', '-luser32', '-lshell32', '-lopengl32', '-lole32', '-lwinmm', '-lavrt')
+    if ($Win32) { $libs += '-loleaut32', '-luuid' }
     foreach ($test in $tests) {
         & gcc @flags "tests/xui/xui_${test}_test.c" 'tests/xui/xui_test_proxy.c' @libs `
             -o (Join-Path $compiled "xui_${test}_test.exe")
@@ -42,7 +45,7 @@ foreach ($variant in $variants.Keys) {
         foreach ($test in $tests) {
             $exe = "xui_${test}_test.exe"
             Copy-Item -LiteralPath (Join-Path $compiled $exe) -Destination $run
-            & ".\$exe" | Tee-Object -FilePath "$test.log"
+            & ".\$exe" 2>&1 | Tee-Object -FilePath "$test.log"
             if ($LASTEXITCODE -ne 0) { $failed += $test }
         }
     } finally {

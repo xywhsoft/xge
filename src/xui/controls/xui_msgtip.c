@@ -897,6 +897,20 @@ static void __xuiMsgTipTypeDestroy(xui_widget pWidget, void* pTypeData, void* pU
 	}
 }
 
+static int __xuiMsgTipAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)
+{
+	xui_msgtip* ppTip = (xui_msgtip*)xuiWidgetGetTypeData(pWidget);
+	xui_msgtip pTip = ppTip != NULL ? *ppTip : NULL;
+	if ( !__xuiMsgTipValid(pTip) ) return XUI_ERROR_INVALID_STATE;
+	pNode->iRole = XUI_ACCESSIBLE_ROLE_TEXT;
+	pNode->sName = pTip->sText;
+	return XUI_OK;
+}
+
+static const xui_internal_accessibility_adapter_t g_xuiMsgTipAccessible = {
+	.getNode = __xuiMsgTipAccessibleNode
+};
+
 static xui_widget_type __xuiMsgTipEnsureType(xui_context pContext)
 {
 	xui_widget_type pType;
@@ -922,6 +936,7 @@ static xui_widget_type __xuiMsgTipEnsureType(xui_context pContext)
 	iRet = xuiWidgetRegisterType(pContext, &pType, &tDesc);
 	if ( iRet == XUI_OK ) {
 		pType->onPreparePaint = __xuiMsgTipPreparePaint;
+		pType->pAccessibleAdapter = &g_xuiMsgTipAccessible;
 		__xuiMsgTipRegisterColors(pContext, pType);
 	}
 	if ( iRet == XUI_ERROR_ALREADY_INITIALIZED ) {
@@ -1131,6 +1146,9 @@ XUI_API int xuiMsgTipShow(xui_msgtip pTip, int iType, const char* sText, float f
 	memset(pTip->arrPresses, 0, sizeof(pTip->arrPresses));
 	if ( pTip->iShowCount < INT_MAX ) pTip->iShowCount++;
 	if ( pTip->iChangeCount < INT_MAX ) pTip->iChangeCount++;
+	if ( !__xuiMsgTipTextSame(sOldText, sNewText) ) {
+		xuiInternalAccessibilityQueue(pTip->pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	}
 	if ( sOldText != NULL ) xrtFree(sOldText);
 	XUI_MSGTIP_STATUS_RETURN(XUI_OK);
 }
@@ -1173,6 +1191,7 @@ XUI_API int xuiMsgTipSetText(xui_msgtip pTip, const char* sText)
 	}
 	if ( sOldText != NULL ) xrtFree(sOldText);
 	if ( pTip->iChangeCount < INT_MAX ) pTip->iChangeCount++;
+	xuiInternalAccessibilityQueue(pTip->pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	XUI_MSGTIP_STATUS_RETURN(XUI_OK);
 }
 
