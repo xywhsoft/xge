@@ -1708,6 +1708,7 @@ static xui_widget __xuiDockFindFocusableWidget(xui_widget pWidget)
 static int __xuiDockApplyPendingFocus(xui_widget pWidget, xui_dock_panel_data_t* pData)
 {
 	xui_dock_window_slot_t* pWin;
+	xui_context pContext;
 	xui_widget pFocus;
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->iPendingFocusWindow < 0) ) return XUI_OK;
 	pWin = __xuiDockWindowAt(pData, pData->iPendingFocusWindow);
@@ -1719,9 +1720,14 @@ static int __xuiDockApplyPendingFocus(xui_widget pWidget, xui_dock_panel_data_t*
 		if ( pWin->iState == XUI_DOCK_PANEL_WINDOW_HIDDEN ) pData->iPendingFocusWindow = -1;
 		return XUI_OK;
 	}
-	pFocus = __xuiDockFindFocusableWidget(pWin->pClientWidget);
+	pContext = xuiWidgetGetContext(pWidget);
+	pFocus = xuiGetFocusWidget(pContext);
+	/* Activating the pane from its chrome should not leave the current editor. */
+	if ( !__xuiDockWidgetIsDescendantOf(pFocus, pWin->pClientWidget) || !xuiWidgetGetEffectiveFocusable(pFocus) ) {
+		pFocus = __xuiDockFindFocusableWidget(pWin->pClientWidget);
+	}
 	if ( pFocus == NULL ) return XUI_OK;
-	if ( xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pFocus) == XUI_OK ) {
+	if ( xuiSetFocusWidget(pContext, pFocus) == XUI_OK ) {
 		pData->iPendingFocusWindow = -1;
 	}
 	return XUI_OK;
@@ -3308,6 +3314,37 @@ static int __xuiDockLoadApplyFloating(xui_widget pWidget, xui_dock_panel_data_t*
 	return XUI_OK;
 }
 
+static int __xuiDockAutoHideResizeGrip(const xui_dock_window_slot_t* pWin, xui_rect_t frame, xui_rect_t* pGrip)
+{
+	int edge;
+	int size;
+	if ( !pWin->bResizable || frame.fW <= 0 || frame.fH <= 0 ) return 0;
+	switch ( __xuiDockWindowAutoHideRegion(pWin) ) {
+	case XUI_DOCK_PANEL_REGION_LEFT: edge = XUI_DOCK_RESIZE_RIGHT; break;
+	case XUI_DOCK_PANEL_REGION_RIGHT: edge = XUI_DOCK_RESIZE_LEFT; break;
+	case XUI_DOCK_PANEL_REGION_TOP: edge = XUI_DOCK_RESIZE_BOTTOM; break;
+	case XUI_DOCK_PANEL_REGION_BOTTOM: edge = XUI_DOCK_RESIZE_TOP; break;
+	default: return 0;
+	}
+	if ( (pWin->iResizeEdges & (uint32_t)edge) == 0u ) return 0;
+	size = (int)__xuiDockMax(5.0f, pWin->pOwner->tMetrics.fBorderWidth + 5.0f);
+	*pGrip = frame;
+	/* Leading edges include the pixel at the original hit threshold. */
+	switch ( edge ) {
+	case XUI_DOCK_RESIZE_LEFT: pGrip->fW = __xuiDockMin(frame.fW, size + 1); break;
+	case XUI_DOCK_RESIZE_TOP: pGrip->fH = __xuiDockMin(frame.fH, size + 1); break;
+	case XUI_DOCK_RESIZE_RIGHT:
+		pGrip->fW = __xuiDockMin(frame.fW, size);
+		pGrip->fX += frame.fW - pGrip->fW;
+		break;
+	case XUI_DOCK_RESIZE_BOTTOM:
+		pGrip->fH = __xuiDockMin(frame.fH, size);
+		pGrip->fY += frame.fH - pGrip->fH;
+		break;
+	}
+	return edge;
+}
+
 static xui_rect_t __xuiDockHostClientLocal(xui_dock_window_slot_t* pWin, const xui_dock_panel_metrics_t* m)
 {
 	xui_internal_window_frame_metrics_t metrics;
@@ -3321,6 +3358,31 @@ static xui_rect_t __xuiDockHostClientLocal(xui_dock_window_slot_t* pWin, const x
 		__xuiDockWindowFrameMetrics(pWin, bAutoHide, &metrics);
 		xuiInternalWindowFrameLayout(__xuiDockRect(0.0f, 0.0f, pWin->tRect.fW, pWin->tRect.fH),
 			&metrics, &layout);
+		if ( bAutoHide ) {
+			xui_rect_t grip;
+			xui_rect_t* client = &layout.tClientRect;
+			/* The resize strip is chrome, not a client pointer target. */
+			switch ( __xuiDockAutoHideResizeGrip(pWin, layout.tFrameRect, &grip) ) {
+			case XUI_DOCK_RESIZE_LEFT: {
+				int x = __xuiDockMax(client->fX, grip.fX + grip.fW);
+				client->fW = __xuiDockMax(0, client->fX + client->fW - x);
+				client->fX = x;
+				break;
+			}
+			case XUI_DOCK_RESIZE_TOP: {
+				int y = __xuiDockMax(client->fY, grip.fY + grip.fH);
+				client->fH = __xuiDockMax(0, client->fY + client->fH - y);
+				client->fY = y;
+				break;
+			}
+			case XUI_DOCK_RESIZE_RIGHT:
+				client->fW = __xuiDockMin(client->fW, __xuiDockMax(0, grip.fX - client->fX));
+				break;
+			case XUI_DOCK_RESIZE_BOTTOM:
+				client->fH = __xuiDockMin(client->fH, __xuiDockMax(0, grip.fY - client->fY));
+				break;
+			}
+		}
 		return layout.tClientRect;
 	}
 	return __xuiDockRect(0.0f, 0.0f, pWin->tRect.fW, pWin->tRect.fH);
@@ -5358,24 +5420,11 @@ static int __xuiDockFloatResizeSide(xui_dock_window_slot_t* pWin, xui_rect_t r, 
 	return (int)xuiInternalWindowFrameResizeEdgesAt(r, &metrics, lx, ly);
 }
 
-static int __xuiDockAutoHideResizeSide(xui_dock_panel_data_t* pData,
-	xui_dock_window_slot_t* pWin, xui_rect_t r, float lx, float ly)
+static int __xuiDockAutoHideResizeSide(xui_dock_window_slot_t* pWin, xui_rect_t r, float lx, float ly)
 {
-	float hit;
-	if ( (pData == NULL) || (pWin == NULL) || !pWin->bResizable || (r.fW <= 0.0f) || (r.fH <= 0.0f) ) return 0;
-	hit = __xuiDockMax(5.0f, pData->tMetrics.fBorderWidth + 5.0f);
-	switch ( __xuiDockWindowAutoHideRegion(pWin) ) {
-	case XUI_DOCK_PANEL_REGION_LEFT:
-		return ((pWin->iResizeEdges & XUI_DOCK_RESIZE_RIGHT) != 0u && lx >= r.fW - hit && lx < r.fW) ? XUI_DOCK_RESIZE_RIGHT : 0;
-	case XUI_DOCK_PANEL_REGION_RIGHT:
-		return ((pWin->iResizeEdges & XUI_DOCK_RESIZE_LEFT) != 0u && lx >= 0.0f && lx <= hit) ? XUI_DOCK_RESIZE_LEFT : 0;
-	case XUI_DOCK_PANEL_REGION_TOP:
-		return ((pWin->iResizeEdges & XUI_DOCK_RESIZE_BOTTOM) != 0u && ly >= r.fH - hit && ly < r.fH) ? XUI_DOCK_RESIZE_BOTTOM : 0;
-	case XUI_DOCK_PANEL_REGION_BOTTOM:
-		return ((pWin->iResizeEdges & XUI_DOCK_RESIZE_TOP) != 0u && ly >= 0.0f && ly <= hit) ? XUI_DOCK_RESIZE_TOP : 0;
-	default:
-		return 0;
-	}
+	xui_rect_t grip;
+	int edge = __xuiDockAutoHideResizeGrip(pWin, r, &grip);
+	return edge != 0 && __xuiDockRectContains(grip, lx, ly) ? edge : 0;
 }
 
 static float __xuiDockClampAutoHideExtent(xui_widget pPanel, xui_dock_panel_data_t* pData,
@@ -5463,7 +5512,7 @@ static int __xuiDockHostQueryCursor(xui_widget pHost, int iX, int iY, void* pUse
 		if ( w->bMovable && ly >= 0.0f && ly < pData->tMetrics.fFloatTitleHeight ) return XUI_CURSOR_MOVE;
 	} else if ( w->iState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE &&
 	            pData->iAutoHideExpandWindow == w->iWindow ) {
-		side = __xuiDockAutoHideResizeSide(pData, w,
+		side = __xuiDockAutoHideResizeSide(w,
 			__xuiDockRect(0.0f, 0.0f, world.fW, world.fH), lx, ly);
 		if ( side != 0 ) return xuiInternalWindowFrameResizeCursor((uint32_t)side);
 		if ( w->bMovable && ly >= 0.0f && ly < pData->tMetrics.fCaptionHeight ) return XUI_CURSOR_MOVE;
@@ -5527,7 +5576,7 @@ static int __xuiDockHostEvent(xui_widget pHost, const xui_event_t* pEvent, void*
 		resizeSide = __xuiDockFloatResizeSide(w, __xuiDockRect(0.0f, 0.0f, world.fW, world.fH), lx, ly);
 	} else {
 		title = __xuiDockRect(0.0f, 0.0f, world.fW, pData->tMetrics.fCaptionHeight);
-		resizeSide = __xuiDockAutoHideResizeSide(pData, w,
+		resizeSide = __xuiDockAutoHideResizeSide(w,
 			__xuiDockRect(0.0f, 0.0f, world.fW, world.fH), lx, ly);
 	}
 	if ( pEvent->pTarget != pHost &&
@@ -7129,10 +7178,25 @@ XUI_API int xuiDockPanelClear(xui_widget pWidget)
 	return xuiInternalCallScopeEndRestored(&scope, status, first);
 }
 
+static int __xuiDockGetChromeType(xui_context pContext, xui_widget_type* ppType)
+{
+	xui_widget_type_desc_t desc = {0};
+	int ret;
+	*ppType = xuiWidgetFindType(pContext, "dockpanel-chrome");
+	if ( *ppType != NULL ) return XUI_OK;
+	desc.iSize = sizeof(desc);
+	desc.sName = "dockpanel-chrome";
+	desc.pParent = xuiWidgetGetBaseType();
+	ret = xuiWidgetRegisterType(pContext, ppType, &desc);
+	if ( ret == XUI_OK ) (*ppType)->iFlags |= XUI_INTERNAL_WIDGET_TYPE_PRESERVE_POINTER_FOCUS;
+	return ret;
+}
+
 XUI_API int xuiDockPanelAddWindow(xui_widget pWidget, const char* sTitle, xui_widget pClient, int* pWindow)
 {
 	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
 	xui_dock_window_slot_t* w;
+	xui_widget_type pChromeType;
 	xui_widget host = NULL;
 	xui_widget closeButton = NULL;
 	xui_widget pinButton = NULL;
@@ -7153,9 +7217,11 @@ XUI_API int xuiDockPanelAddWindow(xui_widget pWidget, const char* sTitle, xui_wi
 		if ( !pData->arrWindows[i].bUsed ) break;
 	}
 	if ( i >= XUI_DOCK_PANEL_WINDOW_CAPACITY ) return XUI_ERROR_OUT_OF_MEMORY;
-	ret = xuiInternalWidgetCreatePart(pWidget,NULL,&host,NULL);
+	ret = __xuiDockGetChromeType(xuiWidgetGetContext(pWidget), &pChromeType);
+	if ( ret != XUI_OK ) return ret;
+	ret = xuiInternalWidgetCreatePart(pWidget,pChromeType,&host,NULL);
 	if ( ret == XUI_OK ) ret = xuiInternalWidgetCreatePart(pWidget,NULL,&closeButton,NULL);
-	if ( ret == XUI_OK ) ret = xuiInternalWidgetCreatePart(pWidget,NULL,&pinButton,NULL);
+	if ( ret == XUI_OK ) ret = xuiInternalWidgetCreatePart(pWidget,pChromeType,&pinButton,NULL);
 	if ( ret != XUI_OK ) {
 		(void)xuiInternalWidgetDestroyPart(pWidget,host);
 		(void)xuiInternalWidgetDestroyPart(pWidget,closeButton);
@@ -7393,11 +7459,13 @@ XUI_API int xuiDockPanelGetWindowMovable(xui_widget pWidget, int iWindow)
 
 XUI_API int xuiDockPanelSetWindowResizable(xui_widget pWidget, int iWindow, int bResizable)
 {
-	xui_dock_window_slot_t* w = __xuiDockWindowAt(__xuiDockPanelGetData(pWidget), iWindow);
+	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
+	xui_dock_window_slot_t* w = __xuiDockWindowAt(pData, iWindow);
 	if ( w == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bResizable = bResizable ? 1 : 0;
 	if ( w->bResizable == bResizable ) return XUI_OK;
 	w->bResizable = bResizable;
+	if ( pData->iAutoHideExpandWindow == iWindow ) __xuiDockInvalidate(pWidget, 1);
 	return XUI_OK;
 }
 
@@ -7409,11 +7477,13 @@ XUI_API int xuiDockPanelGetWindowResizable(xui_widget pWidget, int iWindow)
 
 XUI_API int xuiDockPanelSetWindowResizeEdges(xui_widget pWidget, int iWindow, uint32_t iEdges)
 {
-	xui_dock_window_slot_t* w = __xuiDockWindowAt(__xuiDockPanelGetData(pWidget), iWindow);
+	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
+	xui_dock_window_slot_t* w = __xuiDockWindowAt(pData, iWindow);
 	if ( w == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iEdges &= XUI_WINDOW_EDGE_ALL;
 	if ( w->iResizeEdges == iEdges ) return XUI_OK;
 	w->iResizeEdges = iEdges;
+	if ( pData->iAutoHideExpandWindow == iWindow ) __xuiDockInvalidate(pWidget, 1);
 	return XUI_OK;
 }
 
