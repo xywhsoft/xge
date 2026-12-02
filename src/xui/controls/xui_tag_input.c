@@ -405,37 +405,53 @@ static int __xuiTagInputPointerMatches(const xui_tag_input_data_t* pData,
 static int __xuiTagInputCancelPointer(xui_widget pWidget,
 	xui_tag_input_data_t* pData, int bInvalidate);
 
-static int __xuiTagInputClampTag(const xui_tag_input_data_t* pData, char* sTag)
+static int __xuiTagInputTagLength(const xui_tag_input_data_t* pData, const char* sTag)
 {
-	size_t iLength;
-	int iClamped;
-
-	if ( pData == NULL || sTag == NULL ) return 0;
-	iLength = strlen(sTag);
+	size_t iLength = strlen(sTag);
 	if ( iLength > (size_t)INT_MAX ) return 0;
 	if ( pData->iMaxLength <= 0 || iLength <= (size_t)pData->iMaxLength ) {
 		return (int)iLength;
 	}
-	iClamped = xuiInternalTextGraphemeClamp(sTag, (int)iLength, pData->iMaxLength);
-	sTag[iClamped] = '\0';
-	return iClamped;
+	return xuiInternalTextGraphemeClamp(sTag, (int)iLength, pData->iMaxLength);
 }
 
-static int __xuiTagInputTagsChanged(xui_widget pWidget, xui_tag_input_data_t* pData,
+static int __xuiTagInputReserveDamage(xui_widget pWidget)
+{
+	/* Damage may allocate. Reserve it before changing the tags or the draft. */
+	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_RENDER);
+}
+
+static int __xuiTagInputReserveEditDamage(xui_widget pWidget, xui_widget pInput)
+{
+	xui_rect_t tOwner, tInput;
+	float fLeft, fTop, fRight, fBottom;
+
+	if ( pInput == NULL ) return __xuiTagInputReserveDamage(pWidget);
+	tOwner = xuiWidgetGetWorldRect(pWidget);
+	tInput = xuiWidgetGetWorldRect(pInput);
+	if ( tInput.fW <= 0.0f || tInput.fH <= 0.0f ) return __xuiTagInputReserveDamage(pWidget);
+	if ( tOwner.fW <= 0.0f || tOwner.fH <= 0.0f ) return __xuiTagInputReserveDamage(pInput);
+	/* A wrapped editor can extend past a height-constrained owner. Reserve
+	 * their union in one step so the subsequent Input damage can merge. */
+	fLeft = fminf(tOwner.fX, tInput.fX);
+	fTop = fminf(tOwner.fY, tInput.fY);
+	fRight = fmaxf(tOwner.fX + tOwner.fW, tInput.fX + tInput.fW);
+	fBottom = fmaxf(tOwner.fY + tOwner.fH, tInput.fY + tInput.fH);
+	return xuiWidgetInvalidateRect(pWidget,
+		(xui_rect_t){fLeft - tOwner.fX, fTop - tOwner.fY, fRight - fLeft, fBottom - fTop}, XUI_WIDGET_DIRTY_RENDER);
+}
+
+static void __xuiTagInputTagsChanged(xui_widget pWidget, xui_tag_input_data_t* pData,
 	int iAccessibleEvent, int bNotify)
 {
-	int iRet;
-
 	pData->bRectsValid = 0;
-	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet != XUI_OK ) return iRet;
+	xuiInternalWidgetMarkDirtyFlags(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	xuiInternalAccessibilityQueue(pWidget, iAccessibleEvent);
 	if ( bNotify ) __xuiTagInputNotify(pWidget, pData);
-	return XUI_OK;
 }
 
-/* Takes ownership of a trimmed, length-clamped tag. */
-static int __xuiTagInputAddPrepared(xui_widget pWidget, xui_tag_input_data_t* pData, char* sTag, int bNotify)
+/* Takes ownership of the prepared tag after damage is reserved. */
+static int __xuiTagInputPublishTag(xui_widget pWidget, xui_tag_input_data_t* pData, char* sTag, int bNotify)
 {
 	if ( sTag[0] == '\0' ) {
 		xrtFree(sTag);
@@ -447,20 +463,32 @@ static int __xuiTagInputAddPrepared(xui_widget pWidget, xui_tag_input_data_t* pD
 	}
 	pData->arrTagIds[pData->iTagCount] = pData->iNextTagId++;
 	pData->arrTags[pData->iTagCount++] = sTag;
-	return __xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, bNotify);
+	__xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, bNotify);
+	return XUI_OK;
 }
 
 static int __xuiTagInputCommitTextEx(xui_widget pWidget, xui_tag_input_data_t* pData,
 	const char* sText, int iSize, int bNotify)
 {
 	char* sTag;
+	int iRet;
 
 	sTag = __xuiTagInputTrimDuplicate(sText, iSize);
 	if ( sTag == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
-	(void)__xuiTagInputClampTag(pData, sTag);
-	return __xuiTagInputAddPrepared(pWidget, pData, sTag, bNotify);
+	sTag[__xuiTagInputTagLength(pData, sTag)] = '\0';
+	if ( !sTag[0] || pData->iTagCount >= pData->iMaxTags ) {
+		iRet = sTag[0] ? XUI_ERROR_BUFFER_TOO_SMALL : XUI_OK;
+		xrtFree(sTag);
+		return iRet;
+	}
+	iRet = __xuiTagInputReserveDamage(pWidget);
+	if ( iRet != XUI_OK ) {
+		xrtFree(sTag);
+		return iRet;
+	}
+	return __xuiTagInputPublishTag(pWidget, pData, sTag, bNotify);
 }
 
 static int __xuiTagInputCommitText(xui_widget pWidget, xui_tag_input_data_t* pData,
@@ -503,6 +531,8 @@ static int __xuiTagInputRemoveAt(xui_widget pWidget, xui_tag_input_data_t* pData
 		iRet = XUI_ERROR_NOT_FOUND;
 		goto done;
 	}
+	iRet = __xuiTagInputReserveDamage(pWidget);
+	if ( iRet != XUI_OK ) goto done;
 	if ( pData->arrTags[iIndex] != NULL ) {
 		xrtFree(pData->arrTags[iIndex]);
 	}
@@ -514,7 +544,7 @@ static int __xuiTagInputRemoveAt(xui_widget pWidget, xui_tag_input_data_t* pData
 	pData->arrTags[pData->iTagCount] = NULL;
 	pData->iHoverClose = -1;
 	pData->iActiveClose = pData->bPointerActive ? __xuiTagInputFindTagId(pData, pData->iActiveTagId) : -1;
-	iRet = __xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, bNotify);
+	__xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, bNotify);
 done:
 	xuiInternalOperationLeave(pContext);
 	return iRet;
@@ -564,14 +594,15 @@ static int __xuiTagInputFlushDelimited(xui_widget pWidget, xui_tag_input_data_t*
 			iRet = XUI_ERROR_OUT_OF_MEMORY;
 			break;
 		}
-		(void)__xuiTagInputClampTag(pData, sTag);
+		sTag[__xuiTagInputTagLength(pData, sTag)] = '\0';
 		if ( sTag[0] != '\0' && pData->iTagCount >= pData->iMaxTags ) {
 			xrtFree(sTag);
 			sEnd = sStart + strlen(sStart);
 			while ( sEnd > sStart && __xuiTagInputIsTrimChar((unsigned char)sEnd[-1]) ) sEnd--;
 			if ( *sEnd != '\0' ) {
 				*sEnd = '\0';
-				iRet = __xuiTagInputSetInputText(pWidget, pData, sStart);
+				iRet = __xuiTagInputReserveEditDamage(pWidget, pData->pInput);
+				if ( iRet == XUI_OK ) iRet = __xuiTagInputSetInputText(pWidget, pData, sStart);
 			}
 			break;
 		}
@@ -581,14 +612,15 @@ static int __xuiTagInputFlushDelimited(xui_widget pWidget, xui_tag_input_data_t*
 				if ( __xuiTagInputDelimiter(*sScan) ) sEnd = sScan;
 			}
 		}
-		sStart = sEnd + 1;
-		iRet = __xuiTagInputSetInputText(pWidget, pData, sStart);
+		iRet = __xuiTagInputReserveEditDamage(pWidget, pData->pInput);
+		if ( iRet == XUI_OK ) iRet = __xuiTagInputSetInputText(pWidget, pData, sEnd + 1);
 		if ( iRet != XUI_OK || !__xuiTagInputAlive(pContext, pWidget, pData) ) {
 			xrtFree(sTag);
 			break;
 		}
+		sStart = sEnd + 1;
 		iRevision = pData->iDraftRevision;
-		iRet = __xuiTagInputAddPrepared(pWidget, pData, sTag, 1);
+		iRet = __xuiTagInputPublishTag(pWidget, pData, sTag, 1);
 		if ( iRet != XUI_OK || !__xuiTagInputAlive(pContext, pWidget, pData) ||
 		     pData->iDraftRevision != iRevision || pData->bImeComposing ||
 		     xuiInputIsReadonly(pData->pInput) || !xuiWidgetGetEffectiveEnabled(pWidget) ) break;
@@ -1897,6 +1929,8 @@ XUI_API int xuiTagInputClearTags(xui_widget pWidget)
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
 	iRet = __xuiTagInputCancelForMutation(pContext, pWidget, pData);
+	if ( iRet != XUI_OK || pData->iTagCount == 0 ) goto done;
+	iRet = __xuiTagInputReserveDamage(pWidget);
 	if ( iRet != XUI_OK ) goto done;
 	for ( i = 0; i < pData->iTagCount; i++ ) {
 		if ( pData->arrTags[i] != NULL ) {
@@ -1907,75 +1941,80 @@ XUI_API int xuiTagInputClearTags(xui_widget pWidget)
 	pData->iTagCount = 0;
 	pData->iHoverClose = -1;
 	pData->iActiveClose = -1;
-	iRet = __xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, 1);
+	__xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, 1);
 done:
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
 
+static int __xuiTagInputPreviewTags(const xui_tag_input_data_t* pData, char* const* ppTags,
+	int iCount, int* pLengths, int* pChanged)
+{
+	int iNewCount = 0;
+	*pChanged = 0;
+	for ( int i = 0; i < iCount; ++i ) {
+		int iLength = __xuiTagInputTagLength(pData, ppTags[i]);
+		pLengths[i] = iLength;
+		if ( iLength == 0 ) continue;
+		if ( iNewCount >= pData->iMaxTags ) return XUI_ERROR_BUFFER_TOO_SMALL;
+		if ( !*pChanged ) {
+			const char* sOld = iNewCount < pData->iTagCount ? pData->arrTags[iNewCount] : NULL;
+			*pChanged = sOld == NULL || strncmp(sOld, ppTags[i], (size_t)iLength) != 0 || sOld[iLength] != '\0';
+		}
+		iNewCount++;
+	}
+	*pChanged |= iNewCount != pData->iTagCount;
+	return XUI_OK;
+}
+
 static int __xuiTagInputSetTags(xui_context pContext, xui_widget pWidget, xui_tag_input_data_t* pData,
 	const char* const* ppTags, int iCount)
 {
-	char* arrNew[XUI_TAG_INPUT_TAG_CAPACITY];
+	char* arrNew[XUI_TAG_INPUT_TAG_CAPACITY] = {0};
+	int arrLengths[XUI_TAG_INPUT_TAG_CAPACITY];
 	int i;
-	int iNewCount;
+	int iNewCount = 0;
+	int bChanged;
 	int iRet;
 
 	if ( (iCount < 0) || (iCount > XUI_TAG_INPUT_TAG_CAPACITY) ||
 	     (iCount > 0 && ppTags == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	memset(arrNew, 0, sizeof(arrNew));
-	iNewCount = 0;
 	for ( i = 0; i < iCount; i++ ) {
-		char* sTag = __xuiTagInputTrimDuplicate(ppTags[i], -1);
-		if ( sTag == NULL ) {
+		arrNew[i] = __xuiTagInputTrimDuplicate(ppTags[i], -1);
+		if ( arrNew[i] == NULL ) {
 			iRet = XUI_ERROR_OUT_OF_MEMORY;
-			goto failed;
-		}
-		if ( sTag[0] == '\0' ) {
-			xrtFree(sTag);
-			continue;
-		}
-		(void)__xuiTagInputClampTag(pData, sTag);
-		if ( sTag[0] == '\0' ) {
-			xrtFree(sTag);
-			continue;
-		}
-		if ( iNewCount >= pData->iMaxTags ) {
-			xrtFree(sTag);
-			iRet = XUI_ERROR_BUFFER_TOO_SMALL;
-			goto failed;
-		}
-		arrNew[iNewCount++] = sTag;
-	}
-	if ( iNewCount == pData->iTagCount ) {
-		for ( i = 0; i < iNewCount; i++ ) {
-			if ( strcmp(arrNew[i], pData->arrTags[i]) != 0 ) break;
-		}
-		if ( i == iNewCount ) {
-			for ( i = 0; i < iNewCount; i++ ) xrtFree(arrNew[i]);
-			return XUI_OK;
+			goto done;
 		}
 	}
-	iRet = __xuiTagInputCancelForMutation(pContext, pWidget, pData);
-	if ( iRet != XUI_OK ) goto failed;
+	iRet = __xuiTagInputPreviewTags(pData, arrNew, iCount, arrLengths, &bChanged);
+	if ( iRet != XUI_OK || !bChanged ) goto done;
+	if ( pData->bPointerActive ) {
+		iRet = __xuiTagInputCancelForMutation(pContext, pWidget, pData);
+		if ( iRet != XUI_OK ) goto done;
+		/* DragLeave can replace the tags or change either limit. The copies still hold the original text. */
+		iRet = __xuiTagInputPreviewTags(pData, arrNew, iCount, arrLengths, &bChanged);
+		if ( iRet != XUI_OK || !bChanged ) goto done;
+	}
+	iRet = __xuiTagInputReserveDamage(pWidget);
+	if ( iRet != XUI_OK ) goto done;
 	for ( i = 0; i < pData->iTagCount; i++ ) {
 		if ( pData->arrTags[i] != NULL ) xrtFree(pData->arrTags[i]);
 		pData->arrTags[i] = NULL;
 	}
-	for ( i = 0; i < iNewCount; i++ ) {
-		pData->arrTags[i] = arrNew[i];
-		pData->arrTagIds[i] = pData->iNextTagId++;
+	for ( i = 0; i < iCount; i++ ) {
+		if ( arrLengths[i] == 0 ) continue;
+		arrNew[i][arrLengths[i]] = '\0';
+		pData->arrTags[iNewCount] = arrNew[i];
+		pData->arrTagIds[iNewCount++] = pData->iNextTagId++;
 		arrNew[i] = NULL;
 	}
 	pData->iTagCount = iNewCount;
 	pData->iHoverClose = -1;
 	pData->iActiveClose = -1;
-	return __xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, 1);
+	__xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, 1);
 
-failed:
-	for ( i = 0; i < XUI_TAG_INPUT_TAG_CAPACITY; i++ ) {
-		if ( arrNew[i] != NULL ) xrtFree(arrNew[i]);
-	}
+done:
+	for ( i = 0; i < iCount; i++ ) xrtFree(arrNew[i]);
 	return iRet;
 }
 
@@ -2037,16 +2076,17 @@ XUI_API int xuiTagInputCommit(xui_widget pWidget)
 	if ( xuiInputGetText(pData->pInput)[0] == '\0' ) return XUI_OK;
 	sTag = __xuiTagInputTrimDuplicate(xuiInputGetText(pData->pInput), -1);
 	if ( sTag == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	(void)__xuiTagInputClampTag(pData, sTag);
+	sTag[__xuiTagInputTagLength(pData, sTag)] = '\0';
 	if ( sTag[0] != '\0' && pData->iTagCount >= pData->iMaxTags ) {
 		xrtFree(sTag);
 		return XUI_ERROR_BUFFER_TOO_SMALL;
 	}
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiTagInputSetInputText(pWidget, pData, "");
+	iRet = __xuiTagInputReserveEditDamage(pWidget, pData->pInput);
+	if ( iRet == XUI_OK ) iRet = __xuiTagInputSetInputText(pWidget, pData, "");
 	if ( iRet == XUI_OK && __xuiTagInputAlive(pContext, pWidget, pData) ) {
-		iRet = __xuiTagInputAddPrepared(pWidget, pData, sTag, 1);
+		iRet = __xuiTagInputPublishTag(pWidget, pData, sTag, 1);
 	} else {
 		xrtFree(sTag);
 	}
@@ -2145,10 +2185,10 @@ XUI_API int xuiTagInputSetMaxLength(xui_widget pWidget, int iMaxLength)
 	xui_tag_input_data_t* pData;
 	xui_context pContext;
 	char* sTag;
-	size_t iOldLength;
 	int iOldMaxLength;
 	int iOldTagCount;
 	int iNewTagCount;
+	int iNewLength;
 	int bTagsChanged;
 	int i;
 	int iRet;
@@ -2161,6 +2201,9 @@ XUI_API int xuiTagInputSetMaxLength(xui_widget pWidget, int iMaxLength)
 	iRet = __xuiTagInputCancelForMutation(pContext, pWidget, pData);
 	if ( iRet != XUI_OK ) goto done;
 	iOldMaxLength = pData->iMaxLength;
+	if ( iOldMaxLength == iMaxLength ) goto done;
+	iRet = __xuiTagInputReserveEditDamage(pWidget, pData->pInput);
+	if ( iRet != XUI_OK ) goto done;
 	pData->iMaxLength = iMaxLength;
 	iRet = __xuiTagInputSyncInputStyle(pWidget, pData);
 	if ( !__xuiTagInputAlive(pContext, pWidget, pData) ) {
@@ -2177,8 +2220,11 @@ XUI_API int xuiTagInputSetMaxLength(xui_widget pWidget, int iMaxLength)
 	bTagsChanged = 0;
 	for ( i = 0; i < iOldTagCount; i++ ) {
 		sTag = pData->arrTags[i];
-		iOldLength = strlen(sTag);
-		if ( (size_t)__xuiTagInputClampTag(pData, sTag) != iOldLength ) bTagsChanged = 1;
+		iNewLength = __xuiTagInputTagLength(pData, sTag);
+		if ( sTag[iNewLength] != '\0' ) {
+			sTag[iNewLength] = '\0';
+			bTagsChanged = 1;
+		}
 		if ( sTag[0] == '\0' ) {
 			xrtFree(sTag);
 			bTagsChanged = 1;
@@ -2192,7 +2238,7 @@ XUI_API int xuiTagInputSetMaxLength(xui_widget pWidget, int iMaxLength)
 	if ( !bTagsChanged ) goto done;
 	pData->iHoverClose = -1;
 	pData->iActiveClose = -1;
-	iRet = __xuiTagInputTagsChanged(pWidget, pData,
+	__xuiTagInputTagsChanged(pWidget, pData,
 		iNewTagCount == iOldTagCount ? XUI_ACCESSIBLE_EVENT_NODE_CHANGED :
 		XUI_ACCESSIBLE_EVENT_TREE_CHANGED, 1);
 done:

@@ -274,6 +274,49 @@ static const char* tag_geometry(tag_fixture_t* p)
 	return NULL;
 }
 
+static const char* tag_virtual_dpi(tag_fixture_t* p)
+{
+	const float scales[] = {1.0f, 1.5f, 2.0f};
+	const int left = XUI_POINTER_BUTTON_LEFT;
+	if ( xuiWidgetSetRect(p->pTag, (xui_rect_t){12, 14, 95, 170}) != XUI_OK ||
+	     xuiTagInputSetText(p->pTag, "draft") != XUI_OK || xuiInputSetSelection(p->pInput, 1, 4) != XUI_OK )
+		return "virtual DPI setup";
+	for ( size_t dpi = 0; dpi < sizeof(scales) / sizeof(scales[0]); ++dpi ) {
+		xui_accessible_node_t node = {.iSize = sizeof(node)};
+		xui_rect_t tag, close, world;
+		int start, end;
+		if ( xuiSetVirtualDpi(p->pContext, scales[dpi]) != XUI_OK ||
+		     xuiTagInputAddTag(p->pTag, "A long chip to wrap at each scale") != XUI_OK ||
+		     xuiRenderPrepare(p->pContext) != XUI_OK ) return "virtual DPI reflow";
+		tag = xuiTagInputGetTagRect(p->pTag, 0);
+		close = xuiTagInputGetCloseRect(p->pTag, 0);
+		world = xuiWidgetGetWorldRect(p->pTag);
+		if ( close.fW <= 0 || close.fH <= 0 || close.fX < tag.fX || close.fY < tag.fY ||
+		     close.fX + close.fW > tag.fX + tag.fW || close.fY + close.fH > tag.fY + tag.fH ||
+		     xuiTagInputGetInputRect(p->pTag).fY <= tag.fY ||
+		     xuiInputGetSelection(p->pInput, &start, &end) != XUI_OK || start != 1 || end != 4 ||
+		     strcmp(xuiTagInputGetText(p->pTag), "draft") != 0 ) return "virtual DPI geometry or draft";
+		xuiTestProxyResetTextCounters(&p->tProxy);
+		for ( int i = 0; i < 64; ++i ) {
+			if ( xuiLayout(p->pContext) != XUI_OK ||
+			     xuiWidgetGetAccessibleNode(p->pTag, 1, &node) != XUI_OK ||
+			     node.tBounds.fX != world.fX + tag.fX || node.tBounds.fY != world.fY + tag.fY ||
+			     node.tBounds.fW != tag.fW || node.tBounds.fH != tag.fH ) return "unstable warm accessible bounds";
+		}
+		int measures = xuiTestProxyGetTextMeasureCount(&p->tProxy);
+		printf("tag input virtual DPI: %.0f%%, 64 warm layouts/node queries, %d text measurements\n",
+			scales[dpi] * 100.0f, measures);
+		if ( measures != 0 ) return "warm layout or accessible queries measured text";
+		int x = world.fX + close.fX + close.fW / 2, y = world.fY + close.fY + close.fH / 2;
+		if ( xuiInputPointerDown(p->pContext, x, y, left, left) != XUI_OK ||
+		     xuiDispatchPendingEvents(p->pContext) != XUI_OK || xuiGetPointerCapture(p->pContext) != p->pTag ||
+		     xuiInputPointerUp(p->pContext, x, y, left, 0) != XUI_OK ||
+		     xuiDispatchPendingEvents(p->pContext) != XUI_OK || xuiTagInputGetTagCount(p->pTag) != 0 )
+			return "virtual DPI close hit";
+	}
+	return NULL;
+}
+
 static const char* tag_accessibility(tag_fixture_t* p)
 {
 	xui_accessible_node_t tFirst = {.iSize = sizeof(tFirst)};
@@ -357,7 +400,8 @@ typedef struct tag_drag_case_t {
 	tag_fixture_t* fixture;
 	xui_data_object data;
 	int leaves;
-	int destroy;
+	int mode;
+	int limit_status;
 	int retired;
 } tag_drag_case_t;
 
@@ -374,7 +418,15 @@ static int tag_drag_event(xui_widget widget, const xui_event_t* event, void* use
 		return xuiDragBegin(t->fixture->pContext, widget, t->data, XUI_DRAG_EFFECT_COPY, XUI_DRAG_EFFECT_COPY);
 	if ( event->iType == XUI_EVENT_DRAG_LEAVE ) {
 		++t->leaves;
-		if ( t->destroy ) return xuiWidgetDestroyChecked(t->fixture->pTag);
+		if ( t->mode >= 3 && t->mode <= 5 ) return xuiWidgetDestroyChecked(t->fixture->pTag);
+		if ( t->mode == 6 ) {
+			t->limit_status = xuiTagInputSetMaxTags(t->fixture->pTag, 3);
+			return t->limit_status;
+		}
+		if ( t->mode == 7 ) {
+			t->limit_status = xuiTagInputSetMaxLength(t->fixture->pTag, 3);
+			return t->limit_status;
+		}
 		return xuiTagInputRemoveTag(t->fixture->pTag, 0);
 	}
 	return XUI_OK;
@@ -383,7 +435,7 @@ static int tag_drag_event(xui_widget widget, const xui_event_t* event, void* use
 static const char* tag_capture_change(tag_fixture_t* p, int mode)
 {
 	const char* tags[] = {"Alpha", "Bravo", "Charlie"};
-	tag_drag_case_t t = {.fixture = p, .destroy = mode >= 3};
+	tag_drag_case_t t = {.fixture = p, .mode = mode, .limit_status = XUI_ERROR_INVALID_STATE};
 	xui_lifetime_link_t watch = {0};
 	xui_widget other = NULL;
 	xui_context context = p->pContext;
@@ -397,7 +449,7 @@ static const char* tag_capture_change(tag_fixture_t* p, int mode)
 	     xuiWidgetSetDragEnabled(p->pTag, 1) != XUI_OK || xuiWidgetSetDropEnabled(other, 1) != XUI_OK ||
 	     xuiWidgetSetEventHandler(p->pTag, XUI_EVENT_DRAG_BEGIN, tag_drag_event, &t) != XUI_OK ||
 	     xuiWidgetSetEventHandler(other, XUI_EVENT_DRAG_LEAVE, tag_drag_event, &t) != XUI_OK) ) goto done;
-	if ( t.destroy && xuiWidgetLifetimeWatch(p->pTag, &watch, tag_drag_retired, &t) != XUI_OK ) goto done;
+	if ( mode >= 3 && mode <= 5 && xuiWidgetLifetimeWatch(p->pTag, &watch, tag_drag_retired, &t) != XUI_OK ) goto done;
 	xui_rect_t close = xuiTagInputGetCloseRect(p->pTag, 1), world = xuiWidgetGetWorldRect(p->pTag);
 	int x = world.fX + close.fX + close.fW / 2, y = world.fY + close.fY + close.fH / 2;
 	if ( xuiInputPointerDown(context, x, y, left, left) != XUI_OK ||
@@ -428,7 +480,7 @@ static const char* tag_capture_change(tag_fixture_t* p, int mode)
 		     t.leaves != 1 || xuiGetPointerCapture(context) != NULL ||
 		     xuiTagInputGetTagCount(p->pTag) != 1 || strcmp(xuiTagInputGetTag(p->pTag, 0), "Charlie") != 0 )
 			goto done;
-	} else {
+	} else if ( mode <= 5 ) {
 		int result;
 		if ( mode == 3 ) result = xuiTagInputClearTags(p->pTag);
 		else if ( mode == 4 ) result = xuiTagInputSetTags(p->pTag, tags, 2);
@@ -438,6 +490,25 @@ static const char* tag_capture_change(tag_fixture_t* p, int mode)
 		error = "tag setter continued after synchronous retirement";
 		if ( t.leaves != 1 || t.retired != 1 || result != XUI_ERROR_NOT_FOUND ||
 		     xuiDispatchPendingEvents(context) != XUI_OK || xuiGetPointerCapture(context) != NULL ) goto done;
+	} else {
+		const char* replacement[] = {"Delta", "Echo", "Foxtrot", "Golf"};
+		int result = xuiTagInputSetTags(p->pTag, replacement, mode == 6 ? 4 : 2);
+		int count = xuiTagInputGetTagCount(p->pTag);
+		const char* first = xuiTagInputGetTag(p->pTag, 0);
+		printf("tag input capture limit: mode=%d leaves=%d status=%d count=%d first=%s\n",
+			mode, t.leaves, result, count, first ? first : "(none)");
+		error = "limit change did not complete during capture release";
+		if ( t.leaves != 1 || t.limit_status != XUI_OK || xuiGetPointerCapture(context) != NULL ) goto done;
+		if ( mode == 6 ) {
+			error = "replacement exceeded the new tag count limit";
+			if ( result != XUI_ERROR_BUFFER_TOO_SMALL || xuiTagInputGetMaxTags(p->pTag) != 3 ||
+			     count != 3 || strcmp(first, "Alpha") != 0 || xuiTagInputGetChangeCount(p->pTag) != 1 ) goto done;
+		} else {
+			error = "replacement ignored the new byte limit";
+			if ( result != XUI_OK || xuiTagInputGetMaxLength(p->pTag) != 3 || count != 2 ||
+			     strcmp(first, "Del") != 0 || strcmp(xuiTagInputGetTag(p->pTag, 1), "Ech") != 0 ||
+			     xuiTagInputGetChangeCount(p->pTag) != 3 ) goto done;
+		}
 	}
 	error = NULL;
 done:
@@ -455,6 +526,100 @@ static const char* tag_remove_reentry(tag_fixture_t* p) { return tag_capture_cha
 static const char* tag_clear_retired(tag_fixture_t* p) { return tag_capture_change(p, 3); }
 static const char* tag_set_retired(tag_fixture_t* p) { return tag_capture_change(p, 4); }
 static const char* tag_limit_retired(tag_fixture_t* p) { return tag_capture_change(p, 5); }
+static const char* tag_count_limit_reentry(tag_fixture_t* p) { return tag_capture_change(p, 6); }
+static const char* tag_byte_limit_reentry(tag_fixture_t* p) { return tag_capture_change(p, 7); }
+
+static const char* tag_damage_fault(tag_fixture_t* p, int mode)
+{
+	const char* replacement[] = {"Round 52 replacement", "Second"};
+	xui_accessible_node_t before = {.iSize = sizeof(before)}, after = {.iSize = sizeof(after)};
+	xui_rect_t oldRect, rect;
+	xallocationbudget* budget = NULL;
+	xallocationscope scope = {0};
+	int changes = 0;
+	int result, start, end;
+	int count;
+	const char* first;
+	int clipped = mode == 6;
+	if ( (clipped && xuiWidgetSetRect(p->pTag, (xui_rect_t){12, 14, 58, 30}) != XUI_OK) ||
+	     xuiTagInputAddTag(p->pTag, "Original") != XUI_OK ||
+	     xuiTagInputSetText(p->pTag, "draft") != XUI_OK ||
+	     xuiInputSetSelection(p->pInput, 1, 4) != XUI_OK ||
+	     xuiTagInputSetChange(p->pTag, __xuiTagInputChanged, &changes) != XUI_OK ||
+	     xuiLayout(p->pContext) != XUI_OK ||
+	     xuiWidgetGetAccessibleNode(p->pTag, 1, &before) != XUI_OK ) return "damage fault setup";
+	oldRect = xuiTagInputGetCloseRect(p->pTag, 0);
+	xuiClearDamage(p->pContext);
+	/* Fill the fresh context's inline damage list with non-touching points outside TagInput. */
+	for ( int i = 0; i < 8 - clipped; ++i ) {
+		if ( xuiInvalidateRect(p->pContext, (xui_rect_i_t){500, 10 + 4 * i, 1, 1}) != XUI_OK )
+			return "damage fault fill";
+	}
+	if ( clipped ) {
+		xui_rect_t owner = xuiWidgetGetWorldRect(p->pTag), input = xuiWidgetGetWorldRect(p->pInput);
+		if ( input.fY <= owner.fY + owner.fH ||
+		     xuiInvalidateRect(p->pContext, (xui_rect_i_t){(int)owner.fX + 1, (int)owner.fY + 1, 1, 1}) != XUI_OK )
+			return "expected disjoint owner and wrapped editor bounds";
+	}
+	/* Admit the prepared strings, but not the 16-rectangle damage buffer. */
+	size_t bytes = mode == 3 ? sizeof("Round 52 replacement") + sizeof("Second") :
+		(mode == 0 ? sizeof("New") : (mode == 4 || clipped ? sizeof("draft") : 1u));
+	if ( xuiGetDamageRects(p->pContext, NULL, 0) != 8 || !xrtAllocationBudgetCreate(bytes, &budget) )
+		return "damage fault budget setup";
+	if ( !xrtAllocationBudgetEnter(budget, &scope) ) {
+		xrtAllocationBudgetFree(budget);
+		return "damage fault budget enter";
+	}
+	if ( mode == 0 ) result = xuiTagInputAddTag(p->pTag, "New");
+	else if ( mode == 1 ) result = xuiTagInputRemoveTag(p->pTag, 0);
+	else if ( mode == 2 ) result = xuiTagInputClearTags(p->pTag);
+	else if ( mode == 3 ) result = xuiTagInputSetTags(p->pTag, replacement, 2);
+	else if ( mode == 4 || clipped ) result = xuiTagInputCommit(p->pTag);
+	else result = xuiTagInputSetMaxLength(p->pTag, 2);
+	(void)xrtAllocationBudgetLeave(&scope);
+	xrtAllocationBudgetFree(budget);
+	count = xuiTagInputGetTagCount(p->pTag);
+	first = xuiTagInputGetTag(p->pTag, 0);
+	printf("tag input damage failure: mode=%d status=%d count=%d first=%s draft=%s callbacks=%d\n",
+		mode, result, count, first ? first : "(none)", xuiTagInputGetText(p->pTag), changes);
+	if ( clipped ) {
+		if ( result != XUI_OK || count != 2 || strcmp(xuiTagInputGetTag(p->pTag, 1), "draft") != 0 ||
+		     *xuiTagInputGetText(p->pTag) || changes != 1 || xuiGetDamageRects(p->pContext, NULL, 0) != 8 )
+			return "commit did not cover its disjoint editor damage";
+		return NULL;
+	}
+	rect = xuiTagInputGetCloseRect(p->pTag, 0);
+	if ( result != XUI_ERROR_OUT_OF_MEMORY || count != 1 || strcmp(first, "Original") != 0 ||
+	     strcmp(xuiTagInputGetText(p->pTag), "draft") != 0 || changes != 0 ||
+	     xuiTagInputGetChangeCount(p->pTag) != 1 || xuiTagInputGetMaxLength(p->pTag) != 0 ||
+	     xuiInputGetSelection(p->pInput, &start, &end) != XUI_OK || start != 1 || end != 4 ||
+	     xuiWidgetGetAccessibleNode(p->pTag, 1, &after) != XUI_OK || after.iId != before.iId ||
+	     rect.fX != oldRect.fX || rect.fY != oldRect.fY || rect.fW != oldRect.fW || rect.fH != oldRect.fH ||
+	     xuiGetDamageRects(p->pContext, NULL, 0) != 8 ) return "repaint OOM changed tags, draft, geometry or identity";
+	xuiClearDamage(p->pContext);
+	if ( mode == 0 ) result = xuiTagInputAddTag(p->pTag, "New");
+	else if ( mode == 1 ) result = xuiTagInputRemoveTag(p->pTag, 0);
+	else if ( mode == 2 ) result = xuiTagInputClearTags(p->pTag);
+	else if ( mode == 3 ) result = xuiTagInputSetTags(p->pTag, replacement, 2);
+	else if ( mode == 4 ) result = xuiTagInputCommit(p->pTag);
+	else result = xuiTagInputSetMaxLength(p->pTag, 2);
+	count = xuiTagInputGetTagCount(p->pTag);
+	if ( result != XUI_OK || changes != 1 || xuiTagInputGetChangeCount(p->pTag) != 2 ||
+	     count != (mode == 1 || mode == 2 ? 0 : (mode == 5 ? 1 : 2)) ||
+	     (mode == 4 && (strcmp(xuiTagInputGetTag(p->pTag, 1), "draft") != 0 || *xuiTagInputGetText(p->pTag))) ||
+	     (mode == 5 && (strcmp(xuiTagInputGetTag(p->pTag, 0), "Or") != 0 ||
+	       strcmp(xuiTagInputGetText(p->pTag), "dr") != 0 || xuiTagInputGetMaxLength(p->pTag) != 2)) )
+		return "retry did not apply exactly one mutation";
+	return NULL;
+}
+
+static const char* tag_add_damage(tag_fixture_t* p) { return tag_damage_fault(p, 0); }
+static const char* tag_remove_damage(tag_fixture_t* p) { return tag_damage_fault(p, 1); }
+static const char* tag_clear_damage(tag_fixture_t* p) { return tag_damage_fault(p, 2); }
+static const char* tag_replace_damage(tag_fixture_t* p) { return tag_damage_fault(p, 3); }
+static const char* tag_commit_damage(tag_fixture_t* p) { return tag_damage_fault(p, 4); }
+static const char* tag_length_damage(tag_fixture_t* p) { return tag_damage_fault(p, 5); }
+static const char* tag_clipped_edit_damage(tag_fixture_t* p) { return tag_damage_fault(p, 6); }
 
 typedef struct tag_rewrite_t {
 	int iCalls, iStatus, bSawConsumed;
@@ -614,10 +779,14 @@ static const char* tag_owned_lifetime(tag_fixture_t* p)
 static int tag_regressions(const char* sFilter)
 {
 	static const struct { const char* sName; const char* (*test)(tag_fixture_t*); } arr[] = {
-		{"ime", tag_ime}, {"geometry", tag_geometry}, {"accessibility", tag_accessibility},
+		{"ime", tag_ime}, {"geometry", tag_geometry}, {"virtual-dpi", tag_virtual_dpi}, {"accessibility", tag_accessibility},
 		{"readonly", tag_readonly}, {"missed-release", tag_missed_release}, {"commit-reentry", tag_commit_reentry},
 		{"capture-transfer", tag_capture_transfer}, {"close-reentry", tag_close_reentry}, {"remove-reentry", tag_remove_reentry},
 		{"clear-retired", tag_clear_retired}, {"set-retired", tag_set_retired}, {"limit-retired", tag_limit_retired},
+		{"count-limit-reentry", tag_count_limit_reentry}, {"byte-limit-reentry", tag_byte_limit_reentry},
+		{"add-damage", tag_add_damage}, {"remove-damage", tag_remove_damage}, {"clear-damage", tag_clear_damage},
+		{"replace-damage", tag_replace_damage}, {"commit-damage", tag_commit_damage}, {"length-damage", tag_length_damage},
+		{"clipped-edit-damage", tag_clipped_edit_damage},
 		{"delimiter-reentry", tag_delimiter_reentry}, {"disable-during-paste", tag_disable_during_paste},
 		{"keyboard-context-menu", tag_keyboard_context_menu}, {"byte-limit", tag_byte_limit},
 		{"owned-lifetime", tag_owned_lifetime}
