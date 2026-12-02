@@ -35,13 +35,18 @@ static POINT widget_center(xui_widget widget)
 	return center(widget, (xui_rect_t){0, 0, world.fW, world.fH});
 }
 
+static void wheel_message(int axis_x, WORD keys, POINT at)
+{
+	CHECK(ClientToScreen(window, &at));
+	SendMessageW(window, axis_x ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL,
+		MAKEWPARAM(keys, axis_x ? WHEEL_DELTA : -WHEEL_DELTA), MAKELPARAM(at.x, at.y));
+}
+
 static void wheel(int axis_x, xui_widget target, POINT at)
 {
 	CHECK(xuiHitTest(ui, at.x, at.y, XUI_WIDGET_HIT_DEFAULT) == target);
 	SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(at.x, at.y));
-	CHECK(ClientToScreen(window, &at));
-	SendMessageW(window, axis_x ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL,
-		MAKEWPARAM(0, axis_x ? WHEEL_DELTA : -WHEEL_DELTA), MAKELPARAM(at.x, at.y));
+	wheel_message(axis_x, 0, at);
 	pump();
 }
 
@@ -156,6 +161,64 @@ static void native_keys_and_capture(void)
 	offsets("stationary release does not undo the wheel", 60, 50, 50, 60);
 }
 
+static void native_wheel_message_metadata(void)
+{
+	const POINT hp = widget_center(horizontal), vp = widget_center(vertical);
+	xui_widget outer_viewport = xuiScrollFrameGetViewportWidget(outer);
+	xui_rect_t outer_world = xuiWidgetGetWorldRect(outer_viewport);
+	const POINT outside = {outer_world.fX + 5, outer_world.fY + 5};
+	float max_x = 0, max_y = 0;
+	OK(xuiScrollModelGetMaxOffset(xuiScrollFrameGetModel(inner), &max_x, &max_y));
+	CHECK(xuiHitTest(ui, outside.x, outside.y, XUI_WIDGET_HIT_DEFAULT) == outer_viewport);
+
+	start_offsets(30, 40);
+	SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(vp.x, vp.y));
+	wheel_message(0, MK_SHIFT, vp);
+	pump();
+	offsets("Shift + vertical wheel over vertical bar moves X", 60, 50, 50, 40);
+
+	start_offsets(30, 40);
+	SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(hp.x, hp.y));
+	wheel_message(0, MK_SHIFT, hp);
+	pump();
+	offsets("Shift + vertical wheel over horizontal bar moves X", 60, 50, 50, 40);
+
+	start_offsets(30, 40);
+	SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(outside.x, outside.y));
+	wheel_message(0, 0, vp);
+	pump();
+	offsets("vertical wheel targets its screen point, not the last mouse move", 60, 50, 30, 60);
+
+	start_offsets(30, 40);
+	SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(vp.x, vp.y));
+	wheel_message(1, 0, outside);
+	pump();
+	offsets("horizontal wheel can target the outer frame without a mouse move", 91, 50, 30, 40);
+
+	start_offsets(max_x, 40);
+	wheel_message(0, MK_SHIFT, vp);
+	pump();
+	offsets("Shift + wheel chains at the inner X edge", 91, 50, max_x, 40);
+
+	RECT old_window = {0};
+	CHECK(GetWindowRect(window, &old_window));
+	CHECK(SetWindowPos(window, NULL, -WIDTH - 20, -HEIGHT - 50, 0, 0,
+		SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+	pump();
+	POINT screen = hp;
+	CHECK(ClientToScreen(window, &screen) && screen.x < 0 && screen.y < 0);
+	xge_input_event_t event = {0};
+	wheel_message(1, MK_SHIFT | MK_CONTROL, hp);
+	CHECK(xgeInputEventGet(&event) == 1 && event.iType == XGE_EVENT_MOUSE_WHEEL);
+	CHECK(event.fX == hp.x && event.fY == hp.y && event.fDX == -1 && event.fDY == 0);
+	CHECK((event.iModifiers & (XGE_KEY_MOD_SHIFT | XGE_KEY_MOD_CTRL)) ==
+		(XGE_KEY_MOD_SHIFT | XGE_KEY_MOD_CTRL));
+	CHECK(xgeInputEventGet(&event) == 0);
+	CHECK(SetWindowPos(window, NULL, old_window.left, old_window.top, 0, 0,
+		SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+	pump();
+}
+
 static int frame(void* user)
 {
 	(void)user;
@@ -188,6 +251,7 @@ static int frame(void* user)
 	ran = 1;
 	pump();
 	native_wheel();
+	native_wheel_message_metadata();
 	native_keys_and_capture();
 done:
 	if (ui) xuiDestroy(ui);

@@ -9,6 +9,8 @@
     The Win32 message loop supports SOKOL_WIN32_PRETRANSLATE_MESSAGE so XGE
     can hand keyboard messages to TSF before TranslateMessage generates
     WM_CHAR. Win32 keyboard events also retain their message scan code.
+    Win32 wheel events use the cursor coordinates and Shift/Ctrl state
+    attached to each wheel message.
     Keep these extensions when synchronizing with upstream sokol_app.h.
 
     Project URL: https://github.com/floooh/sokol
@@ -9449,10 +9451,10 @@ _SOKOL_PRIVATE uint32_t _sapp_win32_mods(void) {
     return mods;
 }
 
-_SOKOL_PRIVATE void _sapp_win32_mouse_update(LPARAM lParam) {
+_SOKOL_PRIVATE void _sapp_win32_mouse_update_point(LONG x, LONG y) {
     if (!_sapp.mouse.locked) {
-        const float new_x  = (float)GET_X_LPARAM(lParam) * _sapp.win32.dpi.mouse_scale;
-        const float new_y = (float)GET_Y_LPARAM(lParam) * _sapp.win32.dpi.mouse_scale;
+        const float new_x = (float)x * _sapp.win32.dpi.mouse_scale;
+        const float new_y = (float)y * _sapp.win32.dpi.mouse_scale;
         if (_sapp.mouse.pos_valid) {
             // don't update dx/dy in the very first event
             _sapp.mouse.dx = new_x - _sapp.mouse.x;
@@ -9464,6 +9466,10 @@ _SOKOL_PRIVATE void _sapp_win32_mouse_update(LPARAM lParam) {
     }
 }
 
+_SOKOL_PRIVATE void _sapp_win32_mouse_update(LPARAM lParam) {
+    _sapp_win32_mouse_update_point(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+}
+
 _SOKOL_PRIVATE void _sapp_win32_mouse_event(sapp_event_type type, sapp_mousebutton btn) {
     if (_sapp_events_enabled()) {
         _sapp_init_event(type);
@@ -9473,10 +9479,17 @@ _SOKOL_PRIVATE void _sapp_win32_mouse_event(sapp_event_type type, sapp_mousebutt
     }
 }
 
-_SOKOL_PRIVATE void _sapp_win32_scroll_event(float x, float y) {
+_SOKOL_PRIVATE void _sapp_win32_scroll_event(float x, float y, WPARAM wParam, LPARAM lParam) {
+    POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+    if (ScreenToClient(_sapp.win32.hwnd, &pt)) {
+        _sapp_win32_mouse_update_point(pt.x, pt.y);
+    }
     if (_sapp_events_enabled()) {
+        const WORD keys = GET_KEYSTATE_WPARAM(wParam);
         _sapp_init_event(SAPP_EVENTTYPE_MOUSE_SCROLL);
-        _sapp.event.modifiers = _sapp_win32_mods();
+        _sapp.event.modifiers = _sapp_win32_mods() & ~(SAPP_MODIFIER_SHIFT | SAPP_MODIFIER_CTRL);
+        if (keys & MK_SHIFT) _sapp.event.modifiers |= SAPP_MODIFIER_SHIFT;
+        if (keys & MK_CONTROL) _sapp.event.modifiers |= SAPP_MODIFIER_CTRL;
         _sapp.event.scroll_x = x;
         _sapp.event.scroll_y = y;
         _sapp_call_event(&_sapp.event);
@@ -9800,10 +9813,10 @@ _SOKOL_PRIVATE LRESULT CALLBACK _sapp_win32_wndproc(HWND hWnd, UINT uMsg, WPARAM
                 }
                 break;
             case WM_MOUSEWHEEL:
-                _sapp_win32_scroll_event(0.0f, (float)GET_WHEEL_DELTA_WPARAM(wParam) / (float)WHEEL_DELTA);
+                _sapp_win32_scroll_event(0.0f, (float)GET_WHEEL_DELTA_WPARAM(wParam) / (float)WHEEL_DELTA, wParam, lParam);
                 break;
             case WM_MOUSEHWHEEL:
-                _sapp_win32_scroll_event(-(float)GET_WHEEL_DELTA_WPARAM(wParam) / (float)WHEEL_DELTA, 0.0f);
+                _sapp_win32_scroll_event(-(float)GET_WHEEL_DELTA_WPARAM(wParam) / (float)WHEEL_DELTA, 0.0f, wParam, lParam);
                 break;
             case WM_CHAR:
                 _sapp_win32_char_event((uint32_t)wParam, !!(lParam&0x40000000), (uint32_t)(HIWORD(lParam)&0x1FF));
