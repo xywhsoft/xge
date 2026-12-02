@@ -1142,6 +1142,28 @@ static const char* __xuiFileDialogEntryText(xui_widget pWidget, int iIndex, void
 	return pDialog->arrEntries[iIndex].sName != NULL ? pDialog->arrEntries[iIndex].sName : "";
 }
 
+static xui_pointer_press_state_t* __xuiFileDialogLeftPress(xui_pointer_state_t* pState)
+{
+	/* Input stores presses in left, right, middle order. */
+	return pState != NULL ? &pState->arrPresses[0] : NULL;
+}
+
+static void __xuiFileDialogRetireRowClicks(xui_file_dialog pDialog)
+{
+	xui_widget pViewport = xuiListViewGetViewportWidget(pDialog->pFileList);
+	if ( pViewport == NULL ) return;
+
+	/* The viewport survives relisting, but its rows do not. A held press must
+	 * not establish new click history when it is released over a new row. */
+	for ( int i = 0; i < XUI_POINTER_MAX; ++i ) {
+		xui_pointer_state_t* pState = &pDialog->pContext->arrPointerStates[i];
+		if ( !pState->bAllocated ) continue;
+		xui_pointer_press_state_t* pPress = __xuiFileDialogLeftPress(pState);
+		if ( pPress->pLastClickWidget == pViewport ) pPress->pLastClickWidget = NULL;
+		if ( pPress->pWidget == pViewport ) pPress->bCanceled = true;
+	}
+}
+
 static int __xuiFileDialogReplaceEntries(xui_file_dialog pDialog, xui_file_dialog pEntries)
 {
 	int iRet;
@@ -1160,6 +1182,7 @@ static int __xuiFileDialogReplaceEntries(xui_file_dialog pDialog, xui_file_dialo
 	pEntries->arrEntries = NULL;
 	pEntries->iEntryCount = 0;
 	pEntries->iEntryCapacity = 0;
+	__xuiFileDialogRetireRowClicks(pDialog);
 	return XUI_OK;
 }
 
@@ -2496,6 +2519,14 @@ static int __xuiFileDialogWindowPointerEvent(xui_widget pWidget, const xui_event
 	if ( !__xuiFileDialogValid(pDialog) || pEvent == NULL ) {
 		XUI_FILE_DIALOG_EVENT_RETURN(XUI_ERROR_INVALID_ARGUMENT);
 	}
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE && pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK &&
+	     pEvent->iClickCount == 2 && pEvent->iButton == XUI_POINTER_BUTTON_LEFT &&
+	     pEvent->pTarget == xuiListViewGetViewportWidget(pDialog->pFileList) ) {
+		/* Address blur can relist after input queues the double-click but before it is delivered. */
+		const xui_pointer_press_state_t* pPress = __xuiFileDialogLeftPress(pDialog->pContext->pInputPointerState);
+		if ( pPress != NULL && pPress->pWidget == pEvent->pTarget && pPress->bCanceled )
+			XUI_FILE_DIALOG_EVENT_RETURN(XUI_EVENT_DISPATCH_STOP);
+	}
 	bLeftButton = (pEvent->iButton == 0) || (pEvent->iButton == XUI_POINTER_BUTTON_LEFT);
 	if ( pEvent->iPhase != XUI_EVENT_PHASE_CAPTURE ||
 	     pEvent->iType != XUI_EVENT_POINTER_DOWN ||
@@ -2993,6 +3024,7 @@ XUI_API int xuiFileDialogCreate(xui_context pContext, xui_file_dialog* ppDialog,
 	XUI_FILE_DIALOG_SETUP(xuiButtonSetClick(pDialog->pOkButton, __xuiFileDialogOkClick, pDialog));
 	XUI_FILE_DIALOG_SETUP(xuiButtonSetClick(pDialog->pCancelButton, __xuiFileDialogCancelClick, pDialog));
 	XUI_FILE_DIALOG_SETUP(xuiWidgetSetEventHandler(pDialog->pWindow, XUI_EVENT_POINTER_DOWN, __xuiFileDialogWindowPointerEvent, pDialog));
+	XUI_FILE_DIALOG_SETUP(xuiWidgetSetEventHandler(pDialog->pWindow, XUI_EVENT_POINTER_DOUBLE_CLICK, __xuiFileDialogWindowPointerEvent, pDialog));
 	XUI_FILE_DIALOG_SETUP(xuiWidgetSetDefaultAction(pDialog->pWindow, __xuiFileDialogDefaultAction, pDialog));
 	XUI_FILE_DIALOG_SETUP(xuiWidgetSetCancelAction(pDialog->pWindow, __xuiFileDialogCancelAction, pDialog));
 	XUI_FILE_DIALOG_SETUP(xuiWidgetSetDefaultAction(pDialog->pPathInput, __xuiFileDialogDefaultAction, pDialog));
