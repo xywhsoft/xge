@@ -166,10 +166,7 @@ static void __xuiScrollViewObserveModel(xui_widget pWidget, xui_scroll_view_data
 {
 	const xui_scroll_model_t* pOld = &pData->tAccessibleModel;
 	if ( pOld->iSize ) {
-		if ( pOld->fScrollX == pModel->fScrollX && pOld->fScrollY == pModel->fScrollY &&
-		     pOld->fContentWidth == pModel->fContentWidth && pOld->fContentHeight == pModel->fContentHeight &&
-		     pOld->tViewportRect.fW == pModel->tViewportRect.fW && pOld->tViewportRect.fH == pModel->tViewportRect.fH )
-			return;
+		if ( xuiInternalScrollModelSameAccessibleMetrics(pOld, pModel) ) return;
 		if ( xuiInternalAccessibilityQueueScrollChange(pWidget) ) pData->tAccessibleBefore = *pOld;
 	}
 	pData->tAccessibleModel = *pModel;

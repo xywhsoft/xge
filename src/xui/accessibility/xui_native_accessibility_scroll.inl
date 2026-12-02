@@ -9,7 +9,10 @@ static const xui_internal_accessible_scroll_t* scroll_adapter(xui_widget widget)
 {
     if (!xuiInternalWidgetIsValid(widget)) return NULL;
     for (xui_widget_type type = widget->pType; type; type = type->pParent)
-        if (type->pAccessibleAdapter) return type->pAccessibleAdapter->pScroll;
+        if (type->pAccessibleAdapter) {
+            const xui_internal_accessible_scroll_t* adapter = type->pAccessibleAdapter->pScroll;
+            return adapter && (!adapter->available || adapter->available(widget)) ? adapter : NULL;
+        }
     return NULL;
 }
 
@@ -31,7 +34,7 @@ static const xui_internal_accessible_scroll_t* scroll_owner(xui_widget widget, x
     if (!xuiInternalWidgetIsValid(widget)) return NULL;
     for (xui_widget p = widget->pParent; p; p = p->pParent) {
         const xui_internal_accessible_scroll_t* adapter = scroll_adapter(p);
-        if (adapter && scroll_content_contains(p, adapter, widget)) {
+        if (adapter && adapter->content && adapter->reveal && scroll_content_contains(p, adapter, widget)) {
             if (owner) *owner = p;
             return adapter;
         }
@@ -101,7 +104,8 @@ static void scroll_raise_changes(native_node* node)
     };
     const xui_internal_accessible_scroll_t* adapter = scroll_container(node);
     native_scroll_metrics before, after;
-    if (!adapter || !adapter->previous || FAILED(scroll_metrics(node, adapter, &after))) return;
+    if (!adapter || !adapter->previous || !widget_exposed(node->widget) ||
+        FAILED(scroll_metrics(node, adapter, &after))) return;
     const xui_scroll_model_t* previous = adapter->previous(node->widget);
     if (!previous) return;
     scroll_project(previous, &before);
@@ -114,8 +118,7 @@ static void scroll_raise_changes(native_node* node)
             old_value.dblVal != new_value.dblVal) {
             (void)uia_property(&node->simple, properties[i], old_value, new_value);
             xui_context context = node->bridge->context;
-            if (!context || xuiInternalContextDestroyPending(context) ||
-                !xuiInternalWidgetIsValid(node->widget) || !xuiWidgetIsAttachedToContext(node->widget)) return;
+            if (!context || xuiInternalContextDestroyPending(context) || !widget_exposed(node->widget)) return;
         }
     }
 }

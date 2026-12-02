@@ -27,6 +27,13 @@ void xuiInternalNativeAccessibilityTrackWindowState(xui_widget, unsigned before)
 #define XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED 32
 bool xuiInternalAccessibilityQueueScrollChange(xui_widget);
 bool xuiInternalNativeAccessibilityListening(xui_context);
+static inline bool xuiInternalScrollModelSameAccessibleMetrics(
+    const xui_scroll_model_t* a, const xui_scroll_model_t* b)
+{
+    return a->fScrollX == b->fScrollX && a->fScrollY == b->fScrollY &&
+        a->fContentWidth == b->fContentWidth && a->fContentHeight == b->fContentHeight &&
+        a->tViewportRect.fW == b->tViewportRect.fW && a->tViewportRect.fH == b->tViewportRect.fH;
+}
 /* Exposed top-level overlays are children of the native host, not of a widget. */
 void xuiInternalNativeAccessibilityQueueOverlayChange(xui_context);
 void xuiInternalNativeAccessibilityFlushOverlayChange(xui_context);

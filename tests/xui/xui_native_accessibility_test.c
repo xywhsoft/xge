@@ -43,7 +43,11 @@ enum { MAKE_NATIVE_WINDOW=WM_APP+130, COLLAPSE_NATIVE_WINDOW, NATIVE_WINDOW_CHRO
 enum { MAKE_NATIVE_LIST=WM_APP+150, NATIVE_LIST_HIDE_FOCUS, NATIVE_LIST_FOCUS, NATIVE_LIST_SCROLL, NATIVE_LIST_FINISH };
 enum { MAKE_NATIVE_SLIDERS=WM_APP+160, NATIVE_SLIDER_FOCUS, NATIVE_SLIDER_TAB, NATIVE_SLIDER_NO_FOCUS,
     NATIVE_SLIDER_FINISH, NATIVE_RANGE_VALUE_TEST };
-enum { PROBE_ALL, PROBE_PROGRESS, PROBE_LIST, PROBE_SLIDERS, PROBE_RANGE_VALUES, PROBE_CHECK_CARD };
+enum { SCROLL_FRAME_TEST=WM_APP+170 };
+enum { FRAME_CREATE, FRAME_COUNT, FRAME_OFFSETS, FRAME_REVERT, FRAME_NARROW, FRAME_DISABLE,
+    FRAME_ENABLE, FRAME_HIDE_WITH_CHANGE, FRAME_DESTROY };
+enum { PROBE_ALL, PROBE_PROGRESS, PROBE_LIST, PROBE_SLIDERS, PROBE_RANGE_VALUES, PROBE_CHECK_CARD,
+    PROBE_SCROLL_FRAME };
 enum { RANGE_VALUES_FIRST, RANGE_VALUES_COALESCE, RANGE_VALUES_BOTH, RANGE_VALUES_CLAMP,
     RANGE_VALUES_LIMIT, RANGE_VALUES_UNLIMIT, RANGE_VALUES_REVERT, RANGE_VALUES_FLUSH, RANGE_VALUES_KEY };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
@@ -59,6 +63,8 @@ typedef struct probe_data {
     int group_changes, standalone_changes;
     xui_widget scroll_view;
     int scroll_changes, scroll_destroy_on_change;
+    xui_widget scroll_frame, frame_test_view;
+    int frame_changes;
     xui_widget outer_scroll, inner_scroll, nested_target;
     int outer_changes, inner_changes, nested_action;
     xui_widget progress;
@@ -342,6 +348,14 @@ static void native_scroll_changed(xui_widget widget,float x,float y,void* user)
         data->scroll_view=NULL;
         xuiWidgetDestroy(widget);
     }
+}
+static void native_frame_changed(xui_widget widget,float x,float y,void* user)
+{
+    probe_data* data=user;
+    float actual_x,actual_y;
+    CHECK(widget==data->scroll_frame && GetCurrentThreadId()==GetWindowThreadProcessId(data->window,NULL));
+    CHECK(xuiScrollFrameGetOffset(widget,&actual_x,&actual_y)==XUI_OK && x==actual_x && y==actual_y);
+    ++data->frame_changes;
 }
 static void native_nested_scroll_changed(xui_widget widget,float x,float y,void* user)
 {
@@ -720,6 +734,59 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
     case INVENTORY_SELECTION_STATE:
         return xuiGetFocusWidget(data->context)==data->inventory_focus &&
             xuiInventoryGridGetCurrent(data->inventory)==12 && xuiInventoryGridGetSelected(data->inventory,12);
+    case SCROLL_FRAME_TEST:
+        switch(wp) {
+        case FRAME_CREATE: {
+            xui_widget root=xuiGetRootWidget(data->context),child=NULL;
+            const xui_scroll_frame_desc_t frame={.iSize=sizeof(frame),.fContentWidth=600,.fContentHeight=560,
+                .fWheelStep=25,.iPolicyX=XUI_SCROLLBAR_POLICY_HIDDEN,.iPolicyY=XUI_SCROLLBAR_POLICY_HIDDEN};
+            const xui_scroll_view_desc_t view={.iSize=sizeof(view),.fContentWidth=600,.fContentHeight=560};
+            CHECK(xuiScrollFrameCreate(data->context,&data->scroll_frame,&frame)==XUI_OK);
+            CHECK(xuiWidgetSetAccessibleName(data->scroll_frame,"Native standalone scroll frame")==XUI_OK);
+            CHECK(xuiWidgetAddChild(root,data->scroll_frame)==XUI_OK);
+            CHECK(xuiWidgetSetRect(data->scroll_frame,(xui_rect_t){10,10,200,160})==XUI_OK);
+            CHECK(xuiScrollFrameSetChange(data->scroll_frame,native_frame_changed,data)==XUI_OK);
+            CHECK(xuiWidgetCreate(data->context,&child)==XUI_OK);
+            CHECK(xuiWidgetSetAccessibleName(child,"Standalone frame child")==XUI_OK);
+            CHECK(xuiWidgetAddChild(xuiScrollFrameGetViewportWidget(data->scroll_frame),child)==XUI_OK);
+            CHECK(xuiWidgetSetRect(child,(xui_rect_t){10,10,60,24})==XUI_OK);
+            CHECK(xuiScrollViewCreate(data->context,&data->frame_test_view,&view)==XUI_OK);
+            CHECK(xuiWidgetSetAccessibleName(data->frame_test_view,"Native owning scroll view")==XUI_OK);
+            CHECK(xuiWidgetSetAccessibleName(xuiScrollViewGetFrameWidget(data->frame_test_view),
+                "Native owned scroll frame")==XUI_OK);
+            CHECK(xuiWidgetAddChild(root,data->frame_test_view)==XUI_OK);
+            CHECK(xuiWidgetSetRect(data->frame_test_view,(xui_rect_t){230,10,200,160})==XUI_OK);
+            break;
+        }
+        case FRAME_COUNT:
+            CHECK(xuiUpdate(data->context,0)==XUI_OK);
+            return data->frame_changes;
+        case FRAME_OFFSETS:
+            CHECK(xuiScrollFrameSetOffset(data->scroll_frame,40,100)==XUI_OK);
+            CHECK(xuiScrollFrameSetOffset(data->scroll_frame,100,200)==XUI_OK);
+            break;
+        case FRAME_REVERT:
+            CHECK(xuiScrollFrameSetOffset(data->scroll_frame,110,210)==XUI_OK);
+            CHECK(xuiScrollFrameSetOffset(data->scroll_frame,100,200)==XUI_OK);
+            break;
+        case FRAME_NARROW:
+            CHECK(xuiScrollFrameSetContentSize(data->scroll_frame,120,560)==XUI_OK);
+            break;
+        case FRAME_DISABLE: return xuiWidgetSetEnabled(data->scroll_frame,0);
+        case FRAME_ENABLE: return xuiWidgetSetEnabled(data->scroll_frame,1);
+        case FRAME_HIDE_WITH_CHANGE:
+            CHECK(xuiScrollFrameSetOffset(data->scroll_frame,0,340)==XUI_OK);
+            CHECK(xuiWidgetSetVisible(data->scroll_frame,0)==XUI_OK);
+            break;
+        case FRAME_DESTROY:
+            xuiWidgetDestroy(data->scroll_frame);
+            xuiWidgetDestroy(data->frame_test_view);
+            data->scroll_frame=data->frame_test_view=NULL;
+            break;
+        default: CHECK(0);
+        }
+        CHECK(xuiLayout(data->context)==XUI_OK);
+        return xuiUpdate(data->context,0);
     case MAKE_SCROLL_VIEW: {
         xui_scroll_view_desc_t view={.iSize=sizeof(view),.fContentWidth=600,.fContentHeight=800,
             .fWheelStep=20,.iPolicyX=XUI_SCROLLBAR_POLICY_HIDDEN,.iPolicyY=XUI_SCROLLBAR_POLICY_HIDDEN};
@@ -1891,6 +1958,72 @@ static void scroll_notification_cases(IUIAutomation* client,IUIAutomationElement
     HR(IUIAutomation_RemovePropertyChangedEventHandler(client,view,&events.property));
     puts("Actual UIA ScrollView notifications: offset, coalescing, wheel, axis, resizing and UIA action passed");
 }
+static void scroll_frame_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    IUIAutomationElement *frame,*child,*view,*owned;
+    IUIAutomationScrollPattern* scroll=NULL;
+    IUnknown* pattern=NULL;
+    uia_event_probe events={0};
+    BOOL can_scroll;
+    double value;
+    CHECK(SendMessageW(window,SCROLL_FRAME_TEST,FRAME_CREATE,0)==XUI_OK);
+    frame=by_name(client,host,L"Native standalone scroll frame");
+    HR(IUIAutomationElement_GetCurrentPattern(frame,UIA_ScrollPatternId,(IUnknown**)&scroll));
+    CHECK(scroll!=NULL && "standalone ScrollFrame must expose ScrollPattern");
+    child=by_name(client,frame,L"Standalone frame child");
+    HR(IUIAutomationElement_GetCurrentPattern(child,UIA_ScrollItemPatternId,&pattern));CHECK(!pattern);
+    view=by_name(client,host,L"Native owning scroll view");
+    owned=by_name(client,view,L"Native owned scroll frame");
+    HR(IUIAutomationElement_GetCurrentPattern(owned,UIA_ScrollPatternId,&pattern));CHECK(!pattern);
+    HR(IUIAutomationElement_GetCurrentPattern(view,UIA_ScrollPatternId,&pattern));CHECK(pattern);
+    IUnknown_Release(pattern);
+    IUIAutomationElement_Release(owned);IUIAutomationElement_Release(view);IUIAutomationElement_Release(child);
+
+    HR(IUIAutomationScrollPattern_get_CurrentHorizontallyScrollable(scroll,&can_scroll));CHECK(can_scroll);
+    HR(IUIAutomationScrollPattern_get_CurrentVerticallyScrollable(scroll,&can_scroll));CHECK(can_scroll);
+    HR(IUIAutomationScrollPattern_get_CurrentHorizontalViewSize(scroll,&value));CHECK(fabs(value-100.0/3)<0.000001);
+    HR(IUIAutomationScrollPattern_get_CurrentVerticalViewSize(scroll,&value));CHECK(fabs(value-200.0/7)<0.000001);
+    scroll_percents(scroll,0,0);
+    events.property.lpVtbl=&property_probe_vtbl;events.event.lpVtbl=&event_probe_vtbl;events.refs=1;
+    HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client,frame,TreeScope_Element,NULL,
+        &events.property,scroll_event_ids,SCROLL_PROPERTY_COUNT));
+
+    HR(IUIAutomationScrollPattern_SetScrollPercent(scroll,50,-1));
+    HR(IUIAutomationScrollPattern_SetScrollPercent(scroll,50,-1));
+    HR(IUIAutomationScrollPattern_Scroll(scroll,ScrollAmount_NoAmount,ScrollAmount_SmallIncrement));
+    scroll_percents(scroll,50,6.25);
+    CHECK(SendMessageW(window,SCROLL_FRAME_TEST,FRAME_COUNT,0)==2);
+    scroll_wait_events(&events,(const LONG[]){1,1,0,0,0,0},"frame UIA actions");
+    scroll_event_value(&events,SCROLL_H_PERCENT,50);
+    scroll_event_value(&events,SCROLL_V_PERCENT,6.25);
+
+    CHECK(SendMessageW(window,SCROLL_FRAME_TEST,FRAME_OFFSETS,0)==XUI_OK);
+    scroll_wait_events(&events,(const LONG[]){2,2,0,0,0,0},"frame coalesced offsets");
+    scroll_event_value(&events,SCROLL_H_PERCENT,25);
+    scroll_event_value(&events,SCROLL_V_PERCENT,50);
+    CHECK(SendMessageW(window,SCROLL_FRAME_TEST,FRAME_REVERT,0)==XUI_OK);
+    CHECK(SendMessageW(window,SCROLL_FRAME_TEST,FRAME_NARROW,0)==XUI_OK);
+    scroll_wait_events(&events,(const LONG[]){3,2,1,0,1,0},"frame horizontal axis disabled");
+    scroll_event_value(&events,SCROLL_H_PERCENT,-1);
+    scroll_event_value(&events,SCROLL_H_VIEW,100);
+    scroll_event_value(&events,SCROLL_H_ENABLED,0);
+    CHECK(IUIAutomationScrollPattern_SetScrollPercent(scroll,10,0)==(HRESULT)UIA_E_INVALIDOPERATION);
+    CHECK(SendMessageW(window,SCROLL_FRAME_TEST,FRAME_DISABLE,0)==XUI_OK);
+    CHECK(IUIAutomationScrollPattern_SetScrollPercent(scroll,-1,90)==(HRESULT)UIA_E_ELEMENTNOTENABLED);
+    CHECK(SendMessageW(window,SCROLL_FRAME_TEST,FRAME_ENABLE,0)==XUI_OK);
+    scroll_percents(scroll,-1,50);
+    CHECK(SendMessageW(window,SCROLL_FRAME_TEST,FRAME_COUNT,0)==2);
+
+    CHECK(SendMessageW(window,SCROLL_FRAME_TEST,FRAME_HIDE_WITH_CHANGE,0)==XUI_OK);
+    Sleep(100);
+    scroll_wait_events(&events,(const LONG[]){3,2,1,0,1,0},"hidden frame suppresses notifications");
+    CHECK(InterlockedCompareExchange(&events.scroll_bad_type,0,0)==0);
+    HR(IUIAutomation_RemovePropertyChangedEventHandler(client,frame,&events.property));
+    CHECK(SendMessageW(window,SCROLL_FRAME_TEST,FRAME_DESTROY,0)==XUI_OK);
+    CHECK(IUIAutomationScrollPattern_SetScrollPercent(scroll,-1,0)==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    IUIAutomationScrollPattern_Release(scroll);IUIAutomationElement_Release(frame);
+    puts("Actual UIA ScrollFrame: standalone actions, coalesced properties, ownership, hidden state and lifetime passed");
+}
 static void scroll_view_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
 {
     const wchar_t* bars[]={L"Native horizontal scrollbar",L"Native vertical scrollbar"};
@@ -2379,6 +2512,7 @@ static DWORD WINAPI client_thread(void* user)
         if(data->only==PROBE_PROGRESS) progress_cases(client,host,data->window);
         else if(data->only==PROBE_LIST) list_focus_case(client,host,data->window);
         else if(data->only==PROBE_SLIDERS) slider_cases(client,host,data->window);
+        else if(data->only==PROBE_SCROLL_FRAME) scroll_frame_cases(client,host,data->window);
         else if(data->only==PROBE_CHECK_CARD) {
             CHECK(SendMessageW(data->window,MAKE_RADIOS,0,0)==0);
             IUIAutomationElement* card=by_name(client,host,L"Ungrouped check card");
@@ -2485,6 +2619,7 @@ static DWORD WINAPI client_thread(void* user)
     clipped_tree_cases(client,host,data->window);
     list_focus_case(client,host,data->window);
     scroll_view_cases(client,host,data->window);
+    scroll_frame_cases(client,host,data->window);
     nested_scroll_cases(client,host,data->window);
     progress_cases(client,host,data->window);
     button_cases(client,host,data->window);
@@ -2811,6 +2946,7 @@ int main(int argc,char** argv)
         else if(!strcmp(argv[1],"--sliders"))data.only=PROBE_SLIDERS;
         else if(!strcmp(argv[1],"--range-values"))data.only=PROBE_RANGE_VALUES;
         else if(!strcmp(argv[1],"--check-card-events"))data.only=PROBE_CHECK_CARD;
+        else if(!strcmp(argv[1],"--scroll-frame"))data.only=PROBE_SCROLL_FRAME;
     }
     HR(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED));
     type.lpfnWndProc=window_proc; type.hInstance=GetModuleHandleW(NULL); type.lpszClassName=L"XUI.NativeAccessibility.Probe";

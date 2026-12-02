@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_SCROLL_FRAME
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_slider_common.h"
 
 #include <math.h>
@@ -11,6 +12,9 @@
 
 typedef struct xui_scroll_frame_data_t {
 	xui_scroll_model_t tModel;
+#if defined(_WIN32)
+	xui_scroll_model_t tAccessibleBefore;
+#endif
 	uint64_t iModelRevision;
 	xui_widget pViewport;
 	xui_widget pHBar;
@@ -192,8 +196,22 @@ static int __xuiScrollFrameDataAlive(xui_widget pWidget,
 	return xuiInternalContextIsValid(pContext) && !xuiInternalContextDestroyPending(pContext);
 }
 
-static void __xuiScrollFramePublishModel(xui_scroll_frame_data_t* pData, const xui_scroll_model_t* pModel)
+static bool __xuiScrollFrameAccessibleAvailable(xui_widget pWidget)
 {
+	return pWidget->pInternalOwner == NULL;
+}
+
+static void __xuiScrollFramePublishModel(xui_widget pWidget, xui_scroll_frame_data_t* pData,
+	const xui_scroll_model_t* pModel)
+{
+#if defined(_WIN32)
+	if ( __xuiScrollFrameAccessibleAvailable(pWidget) &&
+	     !xuiInternalScrollModelSameAccessibleMetrics(&pData->tModel, pModel) &&
+	     xuiInternalAccessibilityQueueScrollChange(pWidget) )
+		pData->tAccessibleBefore = pData->tModel;
+#else
+	(void)pWidget;
+#endif
 	pData->tModel = *pModel;
 	pData->iModelRevision++;
 }
@@ -545,7 +563,7 @@ static int __xuiScrollFrameApplyOffset(xui_widget pWidget, xui_scroll_frame_data
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet == XUI_OK ) iRet = __xuiScrollFrameSyncBarModel(pWidget, pData, pModel, 0);
 	if ( iRet == XUI_OK ) {
-		__xuiScrollFramePublishModel(pData, pModel);
+		__xuiScrollFramePublishModel(pWidget, pData, pModel);
 		if ( iAction == XUI_SCROLL_FRAME_OFFSET_NOTIFY ) __xuiScrollFrameNotify(pWidget, pData);
 		if ( iAction == XUI_SCROLL_FRAME_OFFSET_CANCEL_DRAG ) __xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
 	}
@@ -569,6 +587,43 @@ static int __xuiScrollFrameSetOffsetInternal(xui_widget pWidget, xui_scroll_fram
 	}
 	return __xuiScrollFrameApplyOffset(pWidget, pData, &tModel, iAction);
 }
+
+static int __xuiScrollFrameAccessibleSetOffset(xui_widget pWidget, float fX, float fY)
+{
+	return __xuiScrollFrameSetOffsetInternal(pWidget, __xuiScrollFrameGetData(pWidget),
+		fX, fY, XUI_SCROLL_FRAME_OFFSET_NOTIFY);
+}
+
+static int __xuiScrollFrameAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)
+{
+	if ( __xuiScrollFrameAccessibleAvailable(pWidget) && pWidget != pWidget->pContext->pRoot )
+		pNode->iRole = XUI_ACCESSIBLE_ROLE_GROUP;
+	return XUI_OK;
+}
+
+#if defined(_WIN32)
+static const xui_scroll_model_t* __xuiScrollFrameAccessiblePrevious(xui_widget pWidget)
+{
+	xui_scroll_frame_data_t* pData = __xuiScrollFrameGetData(pWidget);
+	return pData && pData->tAccessibleBefore.iSize ? &pData->tAccessibleBefore : NULL;
+}
+#endif
+
+static const xui_internal_accessible_scroll_t g_xuiScrollFrameAccessibleScroll = {
+	.snapshot = xuiScrollFrameGetScrollSnapshot,
+	.lineStep = xuiScrollFrameGetWheelStep,
+	.setOffset = __xuiScrollFrameAccessibleSetOffset,
+#if defined(_WIN32)
+	.previous = __xuiScrollFrameAccessiblePrevious,
+#endif
+	/* The caller owns content movement, so the frame cannot promise ScrollItem. */
+	.available = __xuiScrollFrameAccessibleAvailable
+};
+
+static const xui_internal_accessibility_adapter_t g_xuiScrollFrameAccessible = {
+	.getNode = __xuiScrollFrameAccessibleNode,
+	.pScroll = &g_xuiScrollFrameAccessibleScroll
+};
 
 static int __xuiScrollFrameSetOffsetDelta(xui_widget pWidget,
 	xui_scroll_frame_data_t* pData, float fBaseX, float fBaseY,
@@ -719,12 +774,12 @@ static int __xuiScrollFrameLayoutComplete(xui_widget pWidget, xui_rect_t tConten
 		return iRet;
 	}
 	if ( !__xuiScrollFrameDataAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
-	__xuiScrollFramePublishModel(pData, &tNewModel);
+	__xuiScrollFramePublishModel(pWidget, pData, &tNewModel);
 	iRevision = pData->iModelRevision;
 	iRet = __xuiScrollFrameSyncChromeVisibility(pData);
 	if ( iRet != XUI_OK && __xuiScrollFrameDataAlive(pWidget, pData) && pData->iModelRevision == iRevision ) {
 		if ( __xuiScrollFrameSyncBars(pWidget, pData, &tOldModel) == XUI_OK )
-			__xuiScrollFramePublishModel(pData, &tOldModel);
+			__xuiScrollFramePublishModel(pWidget, pData, &tOldModel);
 	}
 	return iRet;
 }
@@ -1122,6 +1177,7 @@ XUI_API xui_widget_type xuiScrollFrameGetType(xui_context pContext)
 		return NULL;
 	}
 	__xuiScrollFrameRegisterStyleProperties(pContext, pType);
+	pType->pAccessibleAdapter = &g_xuiScrollFrameAccessible;
 	return pType;
 }
 
@@ -1233,7 +1289,7 @@ XUI_API int xuiScrollFrameSetContentSize(xui_widget pWidget, float fWidth, float
 	if ( iRet == XUI_OK ) iRet = __xuiScrollFrameSyncBarModel(pWidget, pData, &tModel, 1);
 	if ( iRet == XUI_OK ) {
 		if ( __xuiScrollFrameDataAlive(pWidget, pData) ) {
-			__xuiScrollFramePublishModel(pData, &tModel);
+			__xuiScrollFramePublishModel(pWidget, pData, &tModel);
 			__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
 		} else {
 			iRet = XUI_ERROR_INVALID_STATE;
