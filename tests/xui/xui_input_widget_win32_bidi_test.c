@@ -28,7 +28,8 @@
 #define INPUT_NAME L"Round86 BASIC Input bidi"
 enum { WIDTH = 420, HEIGHT = 100, FONT_PX = 32 };
 enum { A, B, SPACE_1, ALEPH, BET, GIMEL, SPACE_2, C, D, GLYPH_COUNT };
-enum { PROBE_GET_SELECTION = WM_APP + 1, PROBE_SET_SELECTION, PROBE_CLIP, PROBE_KEY_CARET };
+enum { PROBE_GET_SELECTION = WM_APP + 1, PROBE_SET_SELECTION, PROBE_CLIP, PROBE_KEY_CARET,
+	PROBE_TYPE, PROBE_IME_TEXT, PROBE_HISTORY, PROBE_IME_CALLS };
 
 typedef struct {
 	double left, right;
@@ -47,6 +48,10 @@ typedef struct {
 	xui_rect_t rect;
 } caret;
 
+typedef struct {
+	unsigned enabled, rect;
+} ime_calls;
+
 static const struct {
 	const char* name;
 	int start, end;
@@ -62,6 +67,7 @@ static double screen_x, screen_y, line_x;
 static xui_context context;
 static xui_widget clip, field;
 static int checks, failures;
+static ime_calls platform_ime;
 
 /* The standalone HWND has no XGE window backend. Keep XUI caret geometry,
  * but do not forward IME state or placement requests to that backend. */
@@ -69,6 +75,7 @@ static int no_platform_ime(xui_proxy proxy, int enabled)
 {
 	(void)proxy;
 	(void)enabled;
+	++platform_ime.enabled;
 	return XUI_ERROR_UNSUPPORTED;
 }
 
@@ -76,6 +83,7 @@ static int no_platform_ime_rect(xui_proxy proxy, xui_rect_t rect)
 {
 	(void)proxy;
 	(void)rect;
+	++platform_ime.rect;
 	return XUI_ERROR_UNSUPPORTED;
 }
 
@@ -109,6 +117,21 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		if (xuiHasImeCandidateRect(context)) result->rect = xuiGetImeCandidateRect(context);
 		return 0;
 	}
+	case PROBE_TYPE:
+		STATUS(xuiInputText(context, (uint32_t)wp));
+		STATUS(xuiDispatchPendingEvents(context));
+		return 0;
+	case PROBE_IME_TEXT:
+		STATUS(xuiInputImeComposition(context, "\xd7\x93", 2, 0, wp ? 2 : 0));
+		STATUS(xuiDispatchPendingEvents(context));
+		return 0;
+	case PROBE_HISTORY:
+		STATUS(wp ? xuiInputRedo(field) : xuiInputUndo(field));
+		STATUS(xuiUpdate(context, 0));
+		return 0;
+	case PROBE_IME_CALLS:
+		*(ime_calls*)lp = platform_ime;
+		return 0;
 	default:
 		return DefWindowProcW(window, message, wp, lp);
 	}
@@ -446,6 +469,61 @@ static void check_point_caret_affinity(HWND window, IUIAutomationTextPattern* pa
 	}
 }
 
+static void check_edit_caret(HWND window, const char* step, int at, double want_x)
+{
+	caret actual = {0};
+	SendMessageW(window, PROBE_KEY_CARET, 0, (LPARAM)&actual);
+	double x = actual.rect.fX - line_x;
+	printf("edit %-22s: byte %d x=%.2f (want %d at %.2f)\n", step, actual.bytes.end, x, at, want_x);
+	CHECK(actual.bytes.start == at && actual.bytes.end == at, step);
+	CHECK(actual.rect.fH > 0 && fabs(x - want_x) <= 2.0, step);
+}
+
+static void check_edit_affinity(HWND window, IUIAutomationTextPattern* pattern, IUIAutomationTextRange* document)
+{
+	double left = expected[GIMEL].left, right = expected[SPACE_2].left;
+	ime_calls before, moved, stayed;
+	SendMessageW(window, PROBE_SET_SELECTION, 9, 9);
+	check_edit_caret(window, "typing seed on right", 9, right);
+	SendMessageW(window, PROBE_IME_CALLS, 0, (LPARAM)&before);
+	SendMessageW(window, PROBE_TYPE, 0x05d3, 0);
+	check_edit_caret(window, "after typing dalet", 11, left);
+	SendMessageW(window, PROBE_IME_CALLS, 0, (LPARAM)&moved);
+	check_text(document, L"AB \x05d0\x05d1\x05d2\x05d3 CD", "dalet inserted at logical boundary");
+	SendMessageW(window, PROBE_TYPE, 0x05d4, 0);
+	check_edit_caret(window, "after typing he", 13, left);
+	SendMessageW(window, PROBE_IME_CALLS, 0, (LPARAM)&stayed);
+	CHECK(before.enabled == moved.enabled && moved.enabled == stayed.enabled, "typing does not restart the IME owner");
+	CHECK(moved.rect == before.rect + 1 && stayed.rect == moved.rect, "platform IME anchor updates only when it moves");
+	check_text(document, L"AB \x05d0\x05d1\x05d2\x05d3\x05d4 CD", "typing stays in logical order");
+	SendMessageW(window, PROBE_HISTORY, 0, 0);
+	check_edit_caret(window, "undo typing group", 9, right);
+	check_text(document, SAMPLE_UTF16, "undo restored original logical text");
+	SendMessageW(window, PROBE_HISTORY, 1, 0);
+	check_edit_caret(window, "redo typing group", 13, left);
+	check_text(document, L"AB \x05d0\x05d1\x05d2\x05d3\x05d4 CD", "redo restored the typing group");
+	SendMessageW(window, PROBE_HISTORY, 0, 0);
+
+	POINT where = {(LONG)lround(screen_x + left + (expected[GIMEL].right - left) * .25), (LONG)lround(screen_y)};
+	IUIAutomationTextRange* point = NULL;
+	HR(IUIAutomationTextPattern_RangeFromPoint(pattern, where, &point));
+	REQUIRE(point);
+	HR(IUIAutomationTextRange_Select(point));
+	IUIAutomationTextRange_Release(point);
+	check_edit_caret(window, "IME seed on left", 9, left);
+	SendMessageW(window, PROBE_IME_TEXT, TRUE, 0);
+	check_edit_caret(window, "IME preedit", 9, left);
+	SendMessageW(window, PROBE_IME_TEXT, FALSE, 0);
+	check_edit_caret(window, "after IME commit", 11, left);
+	check_text(document, L"AB \x05d0\x05d1\x05d2\x05d3 CD", "IME committed logical text");
+	SendMessageW(window, PROBE_HISTORY, 0, 0);
+	check_edit_caret(window, "undo IME commit", 9, left);
+	check_text(document, SAMPLE_UTF16, "undo restored text and preedit origin");
+	SendMessageW(window, PROBE_HISTORY, 1, 0);
+	check_edit_caret(window, "redo IME commit", 11, left);
+	check_text(document, L"AB \x05d0\x05d1\x05d2\x05d3 CD", "redo restored committed text");
+}
+
 static DWORD WINAPI client_thread(void* arg)
 {
 	HWND window = arg;
@@ -483,6 +561,7 @@ static DWORD WINAPI client_thread(void* arg)
 	check_clipped_visible(window, pattern);
 	check_visual_arrows(window);
 	check_point_caret_affinity(window, pattern);
+	check_edit_affinity(window, pattern, document);
 	IUIAutomationTextRange_Release(document);
 	IUIAutomationTextPattern_Release(pattern);
 	IUIAutomationElement_Release(edit);

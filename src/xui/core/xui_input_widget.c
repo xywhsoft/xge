@@ -63,6 +63,7 @@ typedef struct xui_input_history_t {
 	int iAfterSelectEnd;
 	float fAfterScrollX;
 	int iMoveStart, iMoveLength, iMoveDestination;
+	bool bBeforeCaretTrailing, bAfterCaretTrailing;
 } xui_input_history_t;
 
 typedef struct xui_input_text_range xui_input_text_range;
@@ -1395,6 +1396,16 @@ static int __xuiInputInvalidatePaint(xui_widget pWidget)
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
+static int __xuiInputInvalidateCommittedEdit(xui_widget pWidget, xui_input_data_t* pData)
+{
+	xui_context context = pWidget->pContext;
+	int result = __xuiInputInvalidateText(pWidget);
+	if ( result != XUI_OK ) return result;
+	if ( !__xuiInputAlive(context, pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
+	if ( xuiGetFocusWidget(context) == pWidget ) (void)xuiInternalInputRefreshIme(context);
+	return __xuiInputAlive(context, pWidget, pData) ? XUI_OK : XUI_ERROR_INVALID_STATE;
+}
+
 static void __xuiInputSyncImeMode(xui_widget pWidget, xui_input_data_t* pData)
 {
 	if ( (pWidget == NULL) || (pData == NULL) ) {
@@ -1481,6 +1492,7 @@ static int __xuiInputHistoryBegin(xui_input_data_t* pData,
 	pState->iBeforeSelectStart = pData->iSelectStart;
 	pState->iBeforeSelectEnd = pData->iSelectEnd;
 	pState->fBeforeScrollX = pData->fScrollX;
+	pState->bBeforeCaretTrailing = pData->bCaretTrailing;
 	iRet = __xuiInputHistoryCopy(&pState->sRemoved, &pState->iRemovedCapacity,
 		pData->sText + iStart, pState->iRemovedLength);
 	if ( iRet == XUI_OK ) iRet = __xuiInputHistoryCopy(&pState->sInserted,
@@ -1498,6 +1510,7 @@ static void __xuiInputHistoryFinish(xui_input_data_t* pData,
 	pState->iAfterSelectStart = pData->iSelectStart;
 	pState->iAfterSelectEnd = pData->iSelectEnd;
 	pState->fAfterScrollX = pData->fScrollX;
+	pState->bAfterCaretTrailing = pData->bCaretTrailing;
 }
 
 static void __xuiInputHistoryClear(xui_input_data_t* pData)
@@ -1760,6 +1773,8 @@ static int __xuiInputImplInsertText(xui_widget pWidget, xui_input_data_t* pData,
 	__xuiInputTextShapePatch(pWidget, pData, iStart, iEnd, iStart + iInsertSize);
 	pData->iCursor = iStart + iInsertSize;
 	(void)__xuiInputClearSelectionData(pData);
+	/* The new caret belongs to the last inserted grapheme, not the following run. */
+	pData->bCaretTrailing = pData->bMaybeBidi;
 	__xuiInputUpdateTextScroll(pWidget, pData, 1);
 	pData->bUndoInsertGroup = bGroupable;
 	pData->iUndoInsertEnd = bGroupable ? pData->iCursor : 0;
@@ -1769,7 +1784,7 @@ static int __xuiInputImplInsertText(xui_widget pWidget, xui_input_data_t* pData,
 		__xuiInputHistoryFinish(pData, &tHistory);
 		__xuiInputHistoryCommit(pData, &tHistory);
 	}
-	iRet = __xuiInputInvalidateText(pWidget);
+	iRet = __xuiInputInvalidateCommittedEdit(pWidget, pData);
 	if(iRet!=XUI_OK){xuiInternalTextChunkCacheCancelEdit(&pData->tTextChunks);return iRet;}
 	__xuiInputNotifyChange(pWidget, pData);
 	return XUI_OK;
@@ -3302,9 +3317,11 @@ static int __xuiInputEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 				if ( pData->iImeAnchorEnd < pData->iImeAnchorStart ) {
 					pData->iImeAnchorEnd = pData->iImeAnchorStart;
 				}
+			}
+			if ( pEvent->bCompositionReplacementRange || pData->bImeComposing ) {
+				bool trailing = pData->iCursor == pData->iImeAnchorEnd && pData->bCaretTrailing;
 				(void)__xuiInputSetSelectionData(pData, pData->iImeAnchorStart, pData->iImeAnchorEnd);
-			} else if ( pData->bImeComposing ) {
-				(void)__xuiInputSetSelectionData(pData, pData->iImeAnchorStart, pData->iImeAnchorEnd);
+				pData->bCaretTrailing = trailing;
 			}
 			__xuiInputImeReset(pData);
 			iRet = __xuiInputInsertText(pWidget, pData, pEvent->sText, pEvent->iTextSize);
@@ -4849,6 +4866,7 @@ static int __xuiInputApplyHistoryState(xui_widget pWidget,
 		bRedo ? pState->iAfterSelectEnd : pState->iBeforeSelectEnd);
 	pData->iAnchor = pData->iSelectStart;
 	pData->fScrollX = bRedo ? pState->fAfterScrollX : pState->fBeforeScrollX;
+	pData->bCaretTrailing = bRedo ? pState->bAfterCaretTrailing : pState->bBeforeCaretTrailing;
 	pData->bUndoInsertGroup = 0;
 	pData->iUndoInsertEnd = 0;
 	__xuiInputUpdateTextScroll(pWidget, pData, 1);
@@ -4857,10 +4875,8 @@ static int __xuiInputApplyHistoryState(xui_widget pWidget,
 
 static int __xuiInputNotifyHistoryChange(xui_widget pWidget,xui_input_data_t* pData)
 {
-    xui_context context=pWidget->pContext;
-    int status=__xuiInputInvalidateText(pWidget);
+    int status=__xuiInputInvalidateCommittedEdit(pWidget,pData);
     if(status!=XUI_OK)return status;
-    if(!__xuiInputAlive(context,pWidget,pData))return XUI_ERROR_INVALID_STATE;
     /* History and text are committed before notifying. A handler may close
      * the widget or context, and the calling scope still owns cleanup. */
     __xuiInputNotifyChange(pWidget,pData);
