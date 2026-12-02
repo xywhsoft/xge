@@ -1106,7 +1106,9 @@ static int __xuiWindowButtonEvent(xui_widget pButton, const xui_event_t* pEvent,
 		}
 		break;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( pData->iActivePart == iPart && __xuiWindowButtonPointerMatches(pData, pEvent) ) {
+		/* An earlier press can queue this event behind a new down on the same button. */
+		if ( pData->iActivePart == iPart && __xuiWindowButtonPointerMatches(pData, pEvent) &&
+		     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pButton ) {
 			__xuiWindowCancelButtonPress(pWindow, pData, 0);
 		}
 		return XUI_EVENT_DISPATCH_STOP;

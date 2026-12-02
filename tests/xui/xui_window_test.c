@@ -1057,6 +1057,180 @@ cleanup:
 	return iFailed;
 }
 
+static int __xuiWindowCaptionCaptureTest(int bMaximize)
+{
+	xui_context pContext = NULL;
+	xui_test_proxy_state_t tProxy;
+	xui_window_test_events_t tEvents = {0};
+	xui_widget pWindow, pButton;
+	xui_rect_t tButton;
+	int iX, iY;
+	int iPart = bMaximize ? XUI_WINDOW_PART_MAXIMIZE : XUI_WINDOW_PART_CLOSE;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy), "caption capture test context");
+	XUI_TEST_CHECK(xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
+		xuiWidgetSetRect(pWindow, (xui_rect_t){60, 60, 300, 200}) == XUI_OK &&
+		xuiWindowSetClose(pWindow, __xuiWindowClosed, &tEvents) == XUI_OK &&
+		xuiWindowSetShowMaximize(pWindow, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"caption capture test window");
+	pButton = bMaximize ? xuiWindowGetMaximizeButtonWidget(pWindow) : xuiWindowGetCloseButtonWidget(pWindow);
+	tButton = xuiWidgetGetWorldRect(pButton);
+	iX = tButton.fX + tButton.fW / 2;
+	iY = tButton.fY + tButton.fH / 2;
+
+	XUI_TEST_CHECK(__xuiWindowDispatchDown(pContext, iX, iY) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pButton && xuiWindowGetActivePart(pWindow) == iPart,
+		"first caption press owns capture");
+	XUI_TEST_CHECK(xuiSetPointerCapture(pContext, pWindow) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pWindow &&
+		xuiWindowGetActivePart(pWindow) == XUI_WINDOW_PART_NONE &&
+		xuiReleasePointerCapture(pContext, pWindow) == XUI_OK &&
+		__xuiWindowDispatchUp(pContext, iX, iY) == XUI_OK && xuiWindowIsOpen(pWindow) &&
+		!xuiWindowIsMaximized(pWindow) && tEvents.iCloseCount == 0,
+		"genuine caption capture loss cancels without activating");
+
+	XUI_TEST_CHECK(__xuiWindowDispatchDown(pContext, iX, iY) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pButton, "caption press recovers after capture transfer");
+	/* The outside up releases capture during dispatch. Its loss notification
+	 * is queued behind the next down, which captures the same button again. */
+	XUI_TEST_CHECK(xuiInputPointerUp(pContext, 10, 10, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiWindowIsOpen(pWindow) &&
+		!xuiWindowIsMaximized(pWindow) && tEvents.iCloseCount == 0 && xuiGetPointerCapture(pContext) == pButton,
+		"queued outside release and next caption down leave the button captured");
+	XUI_TEST_CHECK(xuiWindowGetActivePart(pWindow) == iPart,
+		bMaximize ? "stale capture loss must not disarm Maximize" : "stale capture loss must not disarm Close");
+	XUI_TEST_CHECK(__xuiWindowDispatchUp(pContext, iX, iY) == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+		xuiWindowGetActivePart(pWindow) == XUI_WINDOW_PART_NONE &&
+		(bMaximize ? xuiWindowIsOpen(pWindow) && xuiWindowIsMaximized(pWindow) && tEvents.iCloseCount == 0 :
+			!xuiWindowIsOpen(pWindow) && tEvents.iCloseCount == 1 && tEvents.bObservedHidden),
+		bMaximize ? "fresh Maximize release activates once" : "fresh Close release activates once");
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed;
+}
+
+static int __xuiWindowConstructorQuota(size_t iLimit, int bReject, size_t* pPeak)
+{
+	xui_context pContext = NULL;
+	xui_test_proxy_state_t tProxy;
+	xui_widget pWindow = NULL;
+	xallocationbudget* pBudget = NULL;
+	xallocationscope tScope = {0};
+	xallocationbudgetinfo tInfo = {.Size = sizeof(tInfo)};
+	int iRet, iFailed = 0;
+
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy) &&
+		xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
+		xuiWidgetDestroyChecked(pWindow) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+		"warm Window constructor and context");
+	xui_widget pFocus = xuiGetFocusWidget(pContext);
+	xui_widget pActive = xuiWindowGetActive(pContext);
+	pWindow = xuiGetRootWidget(pContext);
+	XUI_TEST_CHECK(xrtAllocationBudgetCreate(iLimit, &pBudget) &&
+		xrtAllocationBudgetEnter(pBudget, &tScope), "enter Window constructor quota");
+	iRet = xuiWindowCreate(pContext, &pWindow, NULL);
+	XUI_TEST_CHECK(xrtAllocationBudgetLeave(&tScope), "leave Window constructor quota");
+	xrtErrorFree(xrtTakeError());
+	XUI_TEST_CHECK(xrtAllocationBudgetInfo(pBudget, &tInfo), "read Window constructor quota");
+	*pPeak = tInfo.PeakBytes;
+	printf("Window constructor limit=%zu: result=%d peak=%zu live=%zu bytes/%zu blocks rejects=%llu\n",
+		iLimit, iRet, tInfo.PeakBytes, tInfo.LiveBytes, tInfo.LiveCount,
+		(unsigned long long)tInfo.Rejections);
+	if ( bReject ) {
+		XUI_TEST_CHECK(iRet == XUI_ERROR_OUT_OF_MEMORY && pWindow == NULL && tInfo.Rejections > 0 &&
+			tInfo.LiveBytes == 0 && tInfo.LiveCount == 0 && xuiGetFocusWidget(pContext) == pFocus &&
+			xuiWindowGetActive(pContext) == pActive,
+			"quota rejection leaves no allocation, Window, focus or activation");
+		XUI_TEST_CHECK(xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK && pWindow,
+			"constructor retry succeeds");
+	} else {
+		XUI_TEST_CHECK(iRet == XUI_OK && pWindow && pWindow != xuiGetRootWidget(pContext) &&
+			tInfo.Rejections == 0, "constructor fits quota");
+	}
+	XUI_TEST_CHECK(xuiWidgetDestroyChecked(pWindow) == XUI_OK && xuiDestroyChecked(pContext) == XUI_OK,
+		"retire constructed Window and Context");
+	pContext = NULL;
+	XUI_TEST_CHECK(xrtAllocationBudgetInfo(pBudget, &tInfo), "read retired Window constructor quota");
+	printf("Window constructor limit=%zu retired: %zu bytes/%zu blocks\n", iLimit, tInfo.LiveBytes, tInfo.LiveCount);
+	XUI_TEST_CHECK(tInfo.LiveBytes == 0 && tInfo.LiveCount == 0, "constructor quota fully retires");
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( pBudget != NULL ) xrtAllocationBudgetFree(pBudget);
+	return iFailed;
+}
+
+static int __xuiWindowClientArranged(xui_widget pClient, xui_rect_t tContent, void* pUser)
+{
+	(void)pClient;
+	(void)tContent;
+	++*(int*)pUser;
+	return XUI_OK;
+}
+
+static int __xuiWindowWarmChromeTest(void)
+{
+	enum { FRAMES = 128 };
+	xui_context pContext = NULL;
+	xui_test_proxy_state_t tProxy;
+	xui_widget pWindow;
+	xallocationbudget* pBudget = NULL;
+	xallocationbudgetinfo tInfo = {.Size = sizeof(tInfo)};
+	xui_layout_stats_t tLayout = {.iSize = sizeof(tLayout)};
+	xui_render_stats_t tRender = {.iSize = sizeof(tRender)};
+	float fTitle, fBorder, fGrip, fButton;
+	int iArranged = 0, iFailed = 0;
+
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy) &&
+		xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
+		xuiWindowSetShowCollapse(pWindow, 1) == XUI_OK && xuiWindowSetShowMaximize(pWindow, 1) == XUI_OK &&
+		xuiWidgetSetRect(pWindow, (xui_rect_t){60, 60, 300, 200}) == XUI_OK &&
+		xuiWidgetSetLayoutCompleteCallback(xuiWindowGetClientWidget(pWindow),
+			__xuiWindowClientArranged, &iArranged) == XUI_OK &&
+		xuiWindowGetChrome(pWindow, &fTitle, &fBorder, &fGrip, &fButton) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK && iArranged > 0,
+		"warm Window chrome and client arrangement probe");
+	XUI_TEST_CHECK(xrtAllocationBudgetCreate(1, &pBudget), "create one-byte Chrome setter quota");
+	for ( int bChange = 0; bChange < 2; ++bChange ) {
+		int iRepaints = 0;
+		iArranged = 0;
+		XUI_TEST_CHECK(xuiGetLayoutStats(pContext, &tLayout) == XUI_OK, "read initial Window layout generation");
+		uint32_t iGeneration = tLayout.iGeneration;
+		for ( int i = 0; i < FRAMES; ++i ) {
+			xallocationscope tScope = {0};
+			float fHeight = bChange && i % 2 == 0 ? fTitle + 4 : fTitle;
+			XUI_TEST_CHECK(xrtAllocationBudgetEnter(pBudget, &tScope), "enter Chrome setter quota");
+			int iRet = xuiWindowSetChrome(pWindow, fHeight, fBorder, fGrip, fButton);
+			XUI_TEST_CHECK(xrtAllocationBudgetLeave(&tScope) && iRet == XUI_OK,
+				"Chrome setter succeeds within one-byte quota");
+			XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK &&
+				xuiGetRenderStats(pContext, &tRender) == XUI_OK && tRender.iRecoveredErrors == 0,
+				"prepare Chrome frame outside setter quota");
+			iRepaints += tRender.iUpdatedCaches;
+		}
+		XUI_TEST_CHECK(xrtAllocationBudgetInfo(pBudget, &tInfo) &&
+			xuiGetLayoutStats(pContext, &tLayout) == XUI_OK && tLayout.bStabilized,
+			"read Chrome quota and render work");
+		printf("Window Chrome %s x%d: setter peak=%zu live=%zu/%zu rejects=%llu; layout=%u client arrange=%d repaints=%d\n",
+			bChange ? "alternating" : "unchanged", FRAMES, tInfo.PeakBytes, tInfo.LiveBytes,
+			tInfo.LiveCount, (unsigned long long)tInfo.Rejections,
+			(unsigned)(tLayout.iGeneration - iGeneration), iArranged, iRepaints);
+		XUI_TEST_CHECK(tInfo.PeakBytes == 0 && tInfo.LiveBytes == 0 && tInfo.LiveCount == 0 &&
+			tInfo.Rejections == 0, "warm Chrome setter does not allocate");
+		XUI_TEST_CHECK(bChange ? tLayout.iGeneration > iGeneration && iArranged > 0 && iRepaints > 0 :
+			tLayout.iGeneration == iGeneration && iArranged == 0 && iRepaints == 0,
+			"unchanged Chrome remains idle; changed Chrome exercises the counters");
+		/* One layout and client completion; frame, client and three caption caches. */
+		XUI_TEST_CHECK(tLayout.iGeneration - iGeneration <= FRAMES && iArranged <= FRAMES &&
+			iRepaints <= FRAMES * 5, "changing Chrome stays within its per-frame layout and repaint budget");
+	}
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( pBudget != NULL ) xrtAllocationBudgetFree(pBudget);
+	return iFailed;
+}
+
 int main(void)
 {
 	int iFailed = __xuiWindowExistingTests();
@@ -1065,6 +1239,20 @@ int main(void)
 	iFailed += __xuiWindowHideTest(0);
 	iFailed += __xuiWindowHideTest(1);
 	iFailed += __xuiWindowAccessibilityTest();
+	iFailed += __xuiWindowCaptionCaptureTest(0);
+	iFailed += __xuiWindowCaptionCaptureTest(1);
+	size_t iPeak = 0, iProbe = 0;
+	int iQuotaFailed = __xuiWindowConstructorQuota(512 * 1024, 0, &iPeak);
+	if ( !iQuotaFailed && iPeak > 2 ) {
+		iQuotaFailed += __xuiWindowConstructorQuota(1, 1, &iProbe);
+		for ( size_t iLimit = 1024; iLimit < iPeak - 1; iLimit *= 2 )
+			iQuotaFailed += __xuiWindowConstructorQuota(iLimit, 1, &iProbe);
+		iQuotaFailed += __xuiWindowConstructorQuota(iPeak - 1, 1, &iProbe);
+		iQuotaFailed += __xuiWindowConstructorQuota(iPeak, 0, &iProbe);
+	} else {
+		++iQuotaFailed;
+	}
+	iFailed += iQuotaFailed + __xuiWindowWarmChromeTest();
 	if ( !iFailed ) printf("xui_window_test passed\n");
 	return iFailed != 0;
 }
