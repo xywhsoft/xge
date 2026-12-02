@@ -14,4 +14,6 @@ if errorlevel 1 exit /b 1
 "%out%"
 if errorlevel 1 exit /b %errorlevel%
 "%out%" --value-events
+if errorlevel 1 exit /b %errorlevel%
+"%out%" --owner-values
 exit /b %errorlevel%

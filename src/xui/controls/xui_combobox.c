@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_COMBOBOX
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 
 #include <limits.h>
 #include <string.h>
@@ -848,6 +849,18 @@ static int __xuiComboBoxSyncStyle(xui_widget pWidget)
 	return XUI_OK;
 }
 
+static void __xuiComboBoxBeforeEditorText(xui_widget pOwner, xui_widget pInput, const char* sBefore)
+{
+	xui_combobox_data_t* pData = __xuiComboBoxGetData(pOwner);
+	if ( pData == NULL || pData->pInput != pInput || pData->iMode != XUI_COMBOBOX_MODE_EDIT ) return;
+#if defined(_WIN32)
+	xuiInternalNativeAccessibilityTrackDualValue(pOwner, sBefore, false, 0.0);
+#else
+	(void)sBefore;
+#endif
+	xuiInternalAccessibilityQueue(pOwner, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+}
+
 static void __xuiComboBoxInputChanged(xui_widget pInput, const char* sText, void* pUser)
 {
 	xui_widget pCombo;
@@ -1648,6 +1661,7 @@ static int __xuiComboBoxCreateInputChild(xui_widget pWidget, xui_combobox_data_t
 	if ( iRet == XUI_OK && pData->iMode == XUI_COMBOBOX_MODE_EDIT ) {
 		iRet = xuiInternalEditDelegate(pWidget, pData->pInput);
 	}
+	if ( iRet == XUI_OK ) iRet = xuiInternalInputSetTextChanging(pData->pInput, __xuiComboBoxBeforeEditorText);
 	if ( iRet != XUI_OK ) {
 		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pInput);
 		pData->pInput = NULL;

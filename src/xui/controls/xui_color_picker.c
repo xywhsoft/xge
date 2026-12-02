@@ -855,6 +855,16 @@ static void __xuiColorPickerNotify(xui_widget pWidget, xui_color_picker_data_t* 
 	}
 }
 
+static void __xuiColorPickerTrackOwnerValue(xui_widget pWidget, const xui_color_picker_data_t* pData)
+{
+#if defined(_WIN32)
+	xuiInternalNativeAccessibilityTrackDualValue(pWidget, pData->sHex, false, 0.0);
+#else
+	(void)pWidget;
+	(void)pData;
+#endif
+}
+
 static int __xuiColorPickerApplyColor(xui_widget pWidget, xui_color_picker_data_t* pData,
 	uint32_t iColor, int bNotify, int bFinishEdit)
 {
@@ -871,6 +881,7 @@ static int __xuiColorPickerApplyColor(xui_widget pWidget, xui_color_picker_data_
 	/* Damage may allocate. Keep the color and pending edit retryable until it succeeds. */
 	iRet = __xuiColorPickerInvalidateAll(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
+	__xuiColorPickerTrackOwnerValue(pWidget, pData);
 	if ( bFinishEdit ) __xuiColorPickerClearEdit(pData);
 	iOldColor = pData->iColor;
 	pData->iColor = iColor;
@@ -932,6 +943,7 @@ static int __xuiColorPickerSetHsvInternal(xui_widget pWidget, xui_color_picker_d
 			xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 		return XUI_OK;
 	}
+	__xuiColorPickerTrackOwnerValue(pWidget, pData);
 	pData->iColor = iColor;
 	__xuiColorPickerFormatHex(pData);
 	__xuiColorPickerSyncSelectedPalette(pData);
@@ -3275,7 +3287,6 @@ XUI_API int xuiColorPickerSetAlphaEnabled(xui_widget pWidget, int bEnabled)
 {
 	xui_color_picker_data_t* pData = __xuiColorPickerGetData(pWidget);
 	xui_context pContext;
-	uint32_t iOldColor;
 	int bFocusChanged;
 	int iEnabled;
 	int iRet;
@@ -3299,8 +3310,8 @@ XUI_API int xuiColorPickerSetAlphaEnabled(xui_widget pWidget, int bEnabled)
 	xui_color_picker_value_events_t tEvents;
 	bool bValueEvents = __xuiColorPickerValueEventsBegin(&tEvents, pWidget, pData);
 #endif
+	__xuiColorPickerTrackOwnerValue(pWidget, pData);
 	__xuiColorPickerClearEdit(pData);
-	iOldColor = pData->iColor;
 	pData->bAlphaEnabled = iEnabled;
 	pData->iAlphaRevision++;
 	bFocusChanged = !iEnabled && pData->iKeyboardPart == XUI_COLOR_PICKER_PART_ALPHA;
@@ -3311,8 +3322,7 @@ XUI_API int xuiColorPickerSetAlphaEnabled(xui_widget pWidget, int bEnabled)
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	if ( bFocusChanged ) xuiInternalAccessibilityQueue(pData->pPanel, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
-	if ( pData->iColor != iOldColor )
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 #if defined(_WIN32)
 	if ( bValueEvents ) __xuiColorPickerValueEventsEnd(&tEvents, pData);
 #endif

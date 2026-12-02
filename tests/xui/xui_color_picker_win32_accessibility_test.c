@@ -16,10 +16,11 @@
 #define HR(expr) do { HRESULT hr = (expr); if (FAILED(hr)) { fprintf(stderr, "ColorPicker UIA line %d: %08lx (%s)\n", __LINE__, (unsigned long)hr, #expr); ExitProcess(1); } } while (0)
 
 enum { AUDIT_SYNC = WM_APP + 1, AUDIT_COLOR, AUDIT_KEY, AUDIT_NO_ALPHA, AUDIT_PALETTE, AUDIT_DRAFT,
-	AUDIT_SET_COLOR, AUDIT_TYPE, AUDIT_CALLBACK, AUDIT_ENABLE_ALPHA };
-enum { AUDIT_CORE, PALETTE_DIRECT, PALETTE_CALLBACK, VALUE_EVENTS };
+	AUDIT_SET_COLOR, AUDIT_TYPE, AUDIT_CALLBACK, AUDIT_ENABLE_ALPHA, AUDIT_PUMP, AUDIT_COLOR_ENABLED,
+	AUDIT_EDIT_READONLY, AUDIT_EDIT_FOCUS, AUDIT_EDIT_PROTECTED, AUDIT_EDIT_MODE, AUDIT_ROUND_TRIP };
+enum { AUDIT_CORE, PALETTE_DIRECT, PALETTE_CALLBACK, VALUE_EVENTS, OWNER_VALUES };
 static xui_context context;
-static xui_widget picker;
+static xui_widget picker, editable_combo;
 static const uint32_t initial_palette[] = {0x11223344u, 0x88776655u};
 static const uint32_t replacement_palette[] = {0xaabbccddu, 0x88776655u};
 
@@ -75,6 +76,33 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 	case AUDIT_ENABLE_ALPHA:
 		CHECK(xuiColorPickerSetAlphaEnabled(picker, 1) == XUI_OK && xuiLayout(context) == XUI_OK);
 		return 0;
+	case AUDIT_PUMP:
+		CHECK(xuiUpdate(context, 0.0f) == XUI_OK);
+		return 0;
+	case AUDIT_COLOR_ENABLED:
+		CHECK(xuiWidgetSetEnabled(picker, wp != 0) == XUI_OK);
+		return 0;
+	case AUDIT_EDIT_READONLY:
+		CHECK(xuiEditSetReadonly(editable_combo, wp != 0) == XUI_OK);
+		return 0;
+	case AUDIT_EDIT_FOCUS:
+		CHECK(xuiSetFocusWidget(context, xuiComboBoxGetInputWidget(editable_combo)) == XUI_OK);
+		return 0;
+	case AUDIT_EDIT_PROTECTED:
+		CHECK(xuiInputSetPassword(xuiComboBoxGetInputWidget(editable_combo), wp != 0) == XUI_OK);
+		return 0;
+	case AUDIT_EDIT_MODE:
+		CHECK(xuiComboBoxSetMode(editable_combo, (int)wp) == XUI_OK);
+		return 0;
+	case AUDIT_ROUND_TRIP: {
+		xui_call_scope_t scope = {0};
+		uint32_t old = xuiColorPickerGetColor(picker);
+		CHECK(xuiCallScopeBegin(context, &scope) == XUI_OK);
+		CHECK(xuiColorPickerSetColor(picker, 0x000100ffu) == XUI_OK);
+		CHECK(xuiColorPickerSetColor(picker, old) == XUI_OK);
+		CHECK(xuiCallScopeEnd(&scope) == XUI_OK);
+		return 0;
+	}
 	}
 	return DefWindowProcW(hwnd, message, wp, lp);
 }
@@ -385,6 +413,112 @@ static void check_value_events(HWND window, IUIAutomation* client, IUIAutomation
 	CHECK(passed);
 }
 
+static void expect_owner_event(HWND window, value_probe_t* probe, const wchar_t* expected)
+{
+	DWORD start = GetTickCount();
+	int count;
+	SendMessageW(window, AUDIT_PUMP, 0, 0);
+	do {
+		AcquireSRWLockShared(&probe->lock);
+		count = probe->count;
+		ReleaseSRWLockShared(&probe->lock);
+		if (!expected || count) break;
+		Sleep(10);
+	} while (GetTickCount() - start < 800);
+	Sleep(100);
+	AcquireSRWLockExclusive(&probe->lock);
+	CHECK(probe->count == (expected != NULL) && !probe->invalid &&
+		(!expected || wcscmp(probe->text, expected) == 0));
+	probe->count = probe->invalid = 0;
+	ReleaseSRWLockExclusive(&probe->lock);
+}
+
+static void owner_text_is(IUIAutomationValuePattern* pattern, const wchar_t* expected)
+{
+	BSTR text = NULL;
+	HR(IUIAutomationValuePattern_get_CurrentValue(pattern, &text));
+	CHECK(text && wcscmp(text, expected) == 0);
+	SysFreeString(text);
+}
+
+static void expect_no_value_pattern(IUIAutomationElement* element)
+{
+	IUnknown* unavailable = NULL;
+	HR(IUIAutomationElement_GetCurrentPattern(element, UIA_ValuePatternId, &unavailable));
+	CHECK(unavailable == NULL);
+}
+
+static void check_owner_values(HWND window, IUIAutomation* client, IUIAutomationElement* host)
+{
+	static value_probe_t picker_probe = {.handler = {&probe_vtbl}, .refs = 1};
+	static value_probe_t combo_probe = {.handler = {&probe_vtbl}, .refs = 1};
+	PROPERTYID changed = UIA_ValueValuePropertyId;
+	IUIAutomationElement* color = find_named(client, host, L"Color picker");
+	IUIAutomationElement* combo = find_named(client, host, L"Audit editable combo");
+	IUIAutomationElement* select = find_named(client, host, L"Audit selection combo");
+	CHECK(color && combo && select);
+	IUIAutomationValuePattern* owner = (IUIAutomationValuePattern*)pattern(color, UIA_ValuePatternId);
+	IUIAutomationValuePattern* text = (IUIAutomationValuePattern*)pattern(combo, UIA_ValuePatternId);
+	BOOL readonly;
+
+	expect_no_value_pattern(select);
+	owner_text_is(owner, L"#FF000080");
+	owner_text_is(text, L"old text");
+	HR(IUIAutomationValuePattern_get_CurrentIsReadOnly(owner, &readonly));
+	CHECK(!readonly);
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, color, TreeScope_Element,
+		NULL, &picker_probe.handler, &changed, 1));
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, combo, TreeScope_Element,
+		NULL, &combo_probe.handler, &changed, 1));
+
+	CHECK(FAILED(IUIAutomationValuePattern_SetValue(owner, L"malformed")));
+	HR(IUIAutomationValuePattern_SetValue(owner, L"#FF000080"));
+	expect_owner_event(window, &picker_probe, NULL);
+	SendMessageW(window, AUDIT_COLOR, 0xff000080u, 0);
+	HR(IUIAutomationValuePattern_SetValue(owner, L"#18ABCFFF"));
+	expect_owner_event(window, &picker_probe, L"#18ABCFFF");
+	SendMessageW(window, AUDIT_COLOR, 0x18abcfffu, 1);
+	CHECK(find_named(client, host, L"Hex color") == NULL);
+	SendMessageW(window, AUDIT_NO_ALPHA, 0, 0);
+	expect_owner_event(window, &picker_probe, L"#18ABCF");
+	SendMessageW(window, AUDIT_ROUND_TRIP, 0, 0);
+	expect_owner_event(window, &picker_probe, NULL);
+	SendMessageW(window, AUDIT_COLOR_ENABLED, 0, 0);
+	HR(IUIAutomationValuePattern_get_CurrentIsReadOnly(owner, &readonly));
+	CHECK(readonly && FAILED(IUIAutomationValuePattern_SetValue(owner, L"#000000")));
+	owner_text_is(owner, L"#18ABCF");
+	SendMessageW(window, AUDIT_COLOR_ENABLED, 1, 0);
+
+	HR(IUIAutomationValuePattern_SetValue(text, L"new text"));
+	expect_owner_event(window, &combo_probe, L"new text");
+	owner_text_is(text, L"new text");
+	SendMessageW(window, AUDIT_EDIT_FOCUS, 0, 0);
+	SendMessageW(window, AUDIT_KEY, XUI_KEY_END, 0);
+	SendMessageW(window, AUDIT_TYPE, '!', 0);
+	expect_owner_event(window, &combo_probe, L"new text!");
+	SendMessageW(window, AUDIT_EDIT_READONLY, 1, 0);
+	HR(IUIAutomationValuePattern_get_CurrentIsReadOnly(text, &readonly));
+	CHECK(readonly && FAILED(IUIAutomationValuePattern_SetValue(text, L"rejected")));
+	owner_text_is(text, L"new text!");
+	SendMessageW(window, AUDIT_EDIT_READONLY, 0, 0);
+	SendMessageW(window, AUDIT_EDIT_PROTECTED, 1, 0);
+	expect_no_value_pattern(combo);
+	CHECK(FAILED(IUIAutomationValuePattern_SetValue(text, L"rejected")));
+	expect_owner_event(window, &combo_probe, NULL);
+	SendMessageW(window, AUDIT_EDIT_PROTECTED, 0, 0);
+	SendMessageW(window, AUDIT_EDIT_MODE, XUI_COMBOBOX_MODE_SELECT, 0);
+	expect_no_value_pattern(combo);
+
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, color, &picker_probe.handler));
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, combo, &combo_probe.handler));
+	IUIAutomationValuePattern_Release(text);
+	IUIAutomationValuePattern_Release(owner);
+	IUIAutomationElement_Release(select);
+	IUIAutomationElement_Release(combo);
+	IUIAutomationElement_Release(color);
+	puts("ColorPicker and editable ComboBox owner ValuePattern passed");
+}
+
 static DWORD WINAPI client_thread(void* arg)
 {
 	const client_args_t* args = arg;
@@ -407,6 +541,10 @@ static DWORD WINAPI client_thread(void* arg)
 	CHECK(host != NULL);
 	if (args->scenario == VALUE_EVENTS) {
 		check_value_events(window, client, host);
+		goto cleanup;
+	}
+	if (args->scenario == OWNER_VALUES) {
+		check_owner_values(window, client, host);
 		goto cleanup;
 	}
 	if (args->scenario != AUDIT_CORE) {
@@ -506,15 +644,15 @@ cleanup:
 	return 0;
 }
 
-static HANDLE start_remote_client(HWND window, wchar_t* desktop_name)
+static HANDLE start_remote_client(HWND window, wchar_t* desktop_name, int scenario)
 {
 	wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
 	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
 	PROCESS_INFORMATION child;
 	DWORD length = GetModuleFileNameW(NULL, executable, MAX_PATH);
 	CHECK(length > 0 && length < MAX_PATH);
-	CHECK(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --value-event-client %llu",
-		executable, (unsigned long long)(UINT_PTR)window) > 0);
+	CHECK(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --value-event-client %llu %d",
+		executable, (unsigned long long)(UINT_PTR)window, scenario) > 0);
 	CHECK(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
 	CloseHandle(child.hThread);
 	return child.hProcess;
@@ -531,6 +669,7 @@ static void run_scenario(const WNDCLASSW* wc, int scenario, wchar_t* desktop_nam
 	MSG message;
 	DWORD started, result;
 	client_args_t args;
+	int remote = scenario == VALUE_EVENTS || scenario == OWNER_VALUES;
 
 	window = CreateWindowW(wc->lpszClassName, L"ColorPicker accessibility probe", WS_OVERLAPPEDWINDOW,
 		0, 0, 780, 550, NULL, NULL, wc->hInstance, NULL);
@@ -542,21 +681,36 @@ static void run_scenario(const WNDCLASSW* wc, int scenario, wchar_t* desktop_nam
 		xuiWidgetAddChild(root, picker) == XUI_OK && xuiWidgetSetRect(picker, (xui_rect_t){20, 20, 200, 30}) == XUI_OK &&
 		xuiSetFocusWidget(context, picker) == XUI_OK && xuiLayout(context) == XUI_OK &&
 		xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 740, 470}) == XUI_OK);
+	if (scenario == OWNER_VALUES) {
+		xui_widget select;
+		const char* items[] = {"only choice"};
+		xui_combobox_desc_t combo = {.iSize = sizeof(combo), .iMode = XUI_COMBOBOX_MODE_EDIT, .iSelected = -1,
+			.sText = "old text", .sPlaceholder = "Audit editable combo"};
+		CHECK(xuiComboBoxCreate(context, &editable_combo, &combo) == XUI_OK);
+		CHECK(xuiWidgetAddChild(root, editable_combo) == XUI_OK);
+		CHECK(xuiWidgetSetRect(editable_combo, (xui_rect_t){20, 54, 200, 30}) == XUI_OK);
+		combo = (xui_combobox_desc_t){.iSize = sizeof(combo), .iMode = XUI_COMBOBOX_MODE_SELECT,
+			.arrItems = items, .iItemCount = 1, .iSelected = 0, .sPlaceholder = "Audit selection combo"};
+		CHECK(xuiComboBoxCreate(context, &select, &combo) == XUI_OK);
+		CHECK(xuiWidgetAddChild(root, select) == XUI_OK);
+		CHECK(xuiWidgetSetRect(select, (xui_rect_t){20, 88, 200, 30}) == XUI_OK);
+		CHECK(xuiLayout(context) == XUI_OK);
+	}
 	started = GetTickCount();
 	args = (client_args_t){.window = window, .scenario = scenario};
-	if (scenario == VALUE_EVENTS) ShowWindow(window, SW_SHOWNOACTIVATE);
-	thread = scenario == VALUE_EVENTS ? start_remote_client(window, desktop_name) :
+	if (remote) ShowWindow(window, SW_SHOWNOACTIVATE);
+	thread = remote ? start_remote_client(window, desktop_name, scenario) :
 		CreateThread(NULL, 0, client_thread, &args, 0, NULL);
 	CHECK(thread != NULL);
 	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
-		if (GetTickCount() - started >= (scenario == VALUE_EVENTS ? 60000u : 20000u)) {
-			if (scenario == VALUE_EVENTS) (void)TerminateProcess(thread, 1);
+		if (GetTickCount() - started >= (remote ? 60000u : 20000u)) {
+			if (remote) (void)TerminateProcess(thread, 1);
 			CHECK(0 && "UIA client timed out");
 		}
 		(void)MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
-	if (scenario == VALUE_EVENTS) CHECK(GetExitCodeProcess(thread, &result) && result == 0);
+	if (remote) CHECK(GetExitCodeProcess(thread, &result) && result == 0);
 	else CHECK(GetExitCodeThread(thread, &result) && result == 0);
 	CloseHandle(thread);
 	xuiDestroy(context);
@@ -565,8 +719,9 @@ static void run_scenario(const WNDCLASSW* wc, int scenario, wchar_t* desktop_nam
 
 int main(int argc, char** argv)
 {
-	if (argc == 3 && strcmp(argv[1], "--value-event-client") == 0) {
-		client_args_t args = {.window = (HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), .scenario = VALUE_EVENTS};
+	if (argc == 4 && strcmp(argv[1], "--value-event-client") == 0) {
+		client_args_t args = {.window = (HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), .scenario = atoi(argv[3])};
+		CHECK(args.scenario == VALUE_EVENTS || args.scenario == OWNER_VALUES);
 		return (int)client_thread(&args);
 	}
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
@@ -580,6 +735,7 @@ int main(int argc, char** argv)
 		if (strcmp(argv[1], "--palette-direct") == 0) first = last = PALETTE_DIRECT;
 		else if (strcmp(argv[1], "--palette-callback") == 0) first = last = PALETTE_CALLBACK;
 		else if (strcmp(argv[1], "--value-events") == 0) first = last = VALUE_EVENTS;
+		else if (strcmp(argv[1], "--owner-values") == 0) first = last = OWNER_VALUES;
 		else CHECK(0);
 	}
 	swprintf(name, 64, L"XUI-ColorPicker-UIA-%lu", GetCurrentProcessId());
