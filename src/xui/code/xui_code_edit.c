@@ -149,7 +149,12 @@ typedef struct xui_code_edit_data_t {
 	int iFindResultCount;
 	int iFindResultCapacity;
 	int iFindActiveIndex;
-	xui_find_result_t tFindActive;
+	uint32_t iFindResultVersion;
+	int iFindResultRangeStart;
+	int iFindResultRangeEnd;
+	bool bFindResultsValid;
+	bool bFindHasZeroWidth;
+	uint32_t iFindQueryGeneration;
 	uint32_t iFindFlags;
 	int iFindRangeStart;
 	int iFindRangeEnd;
@@ -627,7 +632,7 @@ static void __xuiCodeEditClearFindResults(xui_code_edit_data_t* pData)
 	if ( pData == NULL ) return;
 	pData->iFindResultCount = 0;
 	pData->iFindActiveIndex = -1;
-	memset(&pData->tFindActive, 0, sizeof(pData->tFindActive));
+	pData->bFindResultsValid = false;
 	if ( pData->pAnnotations != NULL ) {
 		(void)xuiInternalCodeAnnotationClearIndicators(pData->pAnnotations, XUI_CODE_INDICATOR_SEARCH_RESULT);
 	}
@@ -8501,18 +8506,40 @@ static int __xuiCodeEditFindResolve(xui_code_edit_data_t* pData, const xui_find_
 	return XUI_OK;
 }
 
+static int __xuiCodeEditFindSameQuery(const xui_code_edit_data_t* pData, const char* sPattern, uint32_t iFlags)
+{
+	return pData->sFindPattern != NULL &&
+		((pData->iFindFlags ^ iFlags) & ~(XUI_FIND_BACKWARD | XUI_FIND_WRAP)) == 0 &&
+		(pData->sFindPattern == sPattern || strcmp(pData->sFindPattern, sPattern) == 0);
+}
+
+static int __xuiCodeEditFindResultsCurrent(const xui_code_edit_data_t* pData, const char* sPattern,
+	uint32_t iFlags, int iRangeStart, int iRangeEnd)
+{
+	return pData->bFindResultsValid && pData->iFindResultRangeStart == iRangeStart &&
+		pData->iFindResultRangeEnd == iRangeEnd &&
+		pData->iFindResultVersion == xuiCodeDocumentGetVersion(pData->pDocument) &&
+		__xuiCodeEditFindSameQuery(pData, sPattern, iFlags);
+}
+
 static int __xuiCodeEditStoreFindState(xui_code_edit_data_t* pData, const char* sPattern, const char* sReplacement, uint32_t iFlags, int iRangeStart, int iRangeEnd)
 {
 	int iRet;
 
 	if ( pData == NULL || sPattern == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiCodeEditStringSet(&pData->sFindPattern, &pData->iFindPatternCapacity, sPattern);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiCodeEditStringSet(&pData->sFindReplacement, &pData->iFindReplacementCapacity, (sReplacement != NULL) ? sReplacement : "");
-	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiCodeEditFindSameQuery(pData, sPattern, iFlags) ) pData->bFindResultsValid = false;
+	if ( sPattern != pData->sFindPattern ) {
+		iRet = __xuiCodeEditStringSet(&pData->sFindPattern, &pData->iFindPatternCapacity, sPattern);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	if ( sReplacement != pData->sFindReplacement ) {
+		iRet = __xuiCodeEditStringSet(&pData->sFindReplacement, &pData->iFindReplacementCapacity, sReplacement);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	pData->iFindFlags = iFlags;
 	pData->iFindRangeStart = ((iFlags & XUI_FIND_SELECTION) != 0) ? iRangeStart : 0;
 	pData->iFindRangeEnd = ((iFlags & XUI_FIND_SELECTION) != 0) ? iRangeEnd : 0;
+	pData->iFindQueryGeneration++;
 	return XUI_OK;
 }
 
@@ -8610,7 +8637,8 @@ static int __xuiCodeEditCopyDocumentRange(xui_code_edit_data_t* pData,
 	return XUI_OK;
 }
 
-static int __xuiCodeEditUpdateFindResults(xui_widget pWidget, xui_code_edit_data_t* pData, const char* sPattern, uint32_t iFlags, int iRangeStart, int iRangeEnd, const xui_find_result_t* pActive)
+static int __xuiCodeEditBuildFindResults(xui_code_edit_data_t* pData, const char* sPattern,
+	uint32_t iFlags, int iRangeStart, int iRangeEnd)
 {
 	char* sText;
 	uint32_t iCollectFlags;
@@ -8619,7 +8647,7 @@ static int __xuiCodeEditUpdateFindResults(xui_widget pWidget, xui_code_edit_data
 	int i;
 	int iRet;
 
-	if ( pWidget == NULL || pData == NULL || sPattern == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	pData->bFindResultsValid = false;
 	sText = NULL;
 	iRet = __xuiCodeEditCopyDocumentRange(pData, iRangeStart, iRangeEnd,
 		&sText, &iTextLength);
@@ -8633,6 +8661,7 @@ static int __xuiCodeEditUpdateFindResults(xui_widget pWidget, xui_code_edit_data
 	if ( iRet != XUI_OK ) goto cleanup;
 	pData->iFindResultCount = 0;
 	pData->iFindActiveIndex = -1;
+	pData->bFindHasZeroWidth = false;
 	(void)xuiInternalCodeAnnotationClearIndicators(pData->pAnnotations, XUI_CODE_INDICATOR_SEARCH_RESULT);
 	if ( iCount > 0 ) {
 		iRet = xuiFindCollectText(sText, iTextLength, sPattern, 0, iTextLength,
@@ -8642,29 +8671,79 @@ static int __xuiCodeEditUpdateFindResults(xui_widget pWidget, xui_code_edit_data
 		for ( i = 0; i < pData->iFindResultCount; i++ ) {
 			pData->pFindResults[i].iStart += iRangeStart;
 			pData->pFindResults[i].iEnd += iRangeStart;
-		}
-	}
-	if ( pActive != NULL ) {
-		pData->tFindActive = *pActive;
-		for ( i = 0; i < pData->iFindResultCount; i++ ) {
-			if ( pData->pFindResults[i].iStart == pActive->iStart && pData->pFindResults[i].iEnd == pActive->iEnd ) {
-				pData->iFindActiveIndex = i;
-				break;
-			}
+			if ( pData->pFindResults[i].iStart == pData->pFindResults[i].iEnd )
+				pData->bFindHasZeroWidth = true;
 		}
 	}
 	for ( i = 0; i < pData->iFindResultCount; i++ ) {
 		(void)xuiInternalCodeAnnotationSetIndicator(pData->pAnnotations, XUI_CODE_INDICATOR_SEARCH_RESULT, XUI_CODE_INDICATOR_BACKGROUND, pData->pFindResults[i].iStart, pData->pFindResults[i].iEnd, 0u, 0u);
 	}
-	iRet = __xuiCodeEditSyncFindResultList(pWidget, pData);
-	if ( iRet == XUI_OK ) {
-		iRet = xuiWidgetInvalidate(pWidget,
-			XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	}
+	pData->iFindResultVersion = xuiCodeDocumentGetVersion(pData->pDocument);
+	pData->iFindResultRangeStart = iRangeStart;
+	pData->iFindResultRangeEnd = iRangeEnd;
 
 cleanup:
 	xrtFree(sText);
 	return iRet;
+}
+
+static int __xuiCodeEditPrepareFindResults(xui_code_edit_data_t* pData, const char* sPattern,
+	const char* sReplacement, uint32_t iFlags, int iRangeStart, int iRangeEnd, int bRememberMiss)
+{
+	int iRet = XUI_OK;
+	if ( !__xuiCodeEditFindResultsCurrent(pData, sPattern, iFlags, iRangeStart, iRangeEnd) )
+		iRet = __xuiCodeEditBuildFindResults(pData, sPattern, iFlags, iRangeStart, iRangeEnd);
+	else __xuiCodeEditSetError(pData, "");
+	/* A failed explicit step must not replace the query used by F3. */
+	if ( iRet == XUI_OK && (bRememberMiss || pData->iFindResultCount > 0 ||
+	     __xuiCodeEditFindSameQuery(pData, sPattern, iFlags)) ) {
+		iRet = __xuiCodeEditStoreFindState(pData, sPattern, sReplacement, iFlags, iRangeStart, iRangeEnd);
+		if ( iRet == XUI_OK ) pData->bFindResultsValid = true;
+	}
+	return iRet;
+}
+
+static int __xuiCodeEditPublishFindResults(xui_widget pWidget, xui_code_edit_data_t* pData)
+{
+	int iRet = __xuiCodeEditSyncFindResultList(pWidget, pData);
+	return iRet != XUI_OK ? iRet : xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+
+static int __xuiCodeEditFindActiveAtSelection(xui_code_edit_data_t* pData)
+{
+	int start, end;
+	int index = pData->iFindActiveIndex;
+	if ( index < 0 || index >= pData->iFindResultCount ||
+	     xuiCodeSelectionGetRange(pData->pSelection, &start, &end) != XUI_OK ) return -1;
+	const xui_find_result_t* result = &pData->pFindResults[index];
+	return result->iStart == start && result->iEnd == end ? index : -1;
+}
+
+static int __xuiCodeEditFindStepIndex(const xui_code_edit_data_t* pData, int offset, int backward, int active)
+{
+	int low = 0, count = pData->iFindResultCount, high = count;
+	if ( count == 0 ) return -1;
+	if ( active >= 0 && pData->pFindResults[active].iStart == offset &&
+	     pData->pFindResults[active].iEnd == offset ) {
+		/* The caret does not move when a zero-width result becomes active. */
+		if ( backward ) return active == 0 ? count - 1 : active - 1;
+		return active + 1 == count ? 0 : active + 1;
+	}
+	while ( low < high ) {
+		int mid = low + (high - low) / 2;
+		const xui_find_result_t* match = &pData->pFindResults[mid];
+		if ( backward ? match->iEnd <= offset : match->iStart < offset ) low = mid + 1;
+		else high = mid;
+	}
+	if ( backward ) return low == 0 ? count - 1 : low - 1;
+	return low == count ? 0 : low;
+}
+
+static int __xuiCodeEditFindExactIndex(const xui_code_edit_data_t* pData, int start, int end)
+{
+	int index = __xuiCodeEditFindStepIndex(pData, start, 0, -1);
+	return index >= 0 && pData->pFindResults[index].iStart == start &&
+		pData->pFindResults[index].iEnd == end ? index : -1;
 }
 
 static int __xuiCodeEditApplyFindResult(xui_widget pWidget, xui_code_edit_data_t* pData, const xui_find_result_t* pResult)
@@ -8672,9 +8751,12 @@ static int __xuiCodeEditApplyFindResult(xui_widget pWidget, xui_code_edit_data_t
 	int iRet;
 
 	if ( pWidget == NULL || pData == NULL || pResult == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_context pContext = pData->pContext;
 	iRet = xuiCodeSelectionSetRange(pData->pSelection, pData->pDocument, pResult->iStart, pResult->iEnd);
 	if ( iRet != XUI_OK ) return iRet;
-	(void)xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
+	if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_OK;
+	(void)xuiSetFocusWidget(pContext, pWidget);
+	if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_OK;
 	iRet = xuiCodeEditEnsureCaretVisible(pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -8684,40 +8766,63 @@ static int __xuiCodeEditFindMove(xui_widget pWidget, const xui_find_options_t* p
 {
 	xui_code_edit_data_t* pData;
 	xui_find_result_t tResult;
-	char* sRangeText;
+	xui_context pContext;
 	const char* sPattern;
 	const char* sReplacement;
 	uint32_t iFlags;
 	int iStartOffset;
 	int iRangeStart;
 	int iRangeEnd;
-	int iRangeLength;
+	int iActive;
+	int bMatched;
+	uint32_t generation;
 	int iRet;
 
 	pData = __xuiCodeEditGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	sRangeText = NULL;
+	pContext = pData->pContext;
 	iRet = __xuiCodeEditFindResolve(pData, pOptions, bBackward, &sPattern, &sReplacement, &iFlags, &iStartOffset, &iRangeStart, &iRangeEnd);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiCodeEditCopyDocumentRange(pData, iRangeStart, iRangeEnd,
-		&sRangeText, &iRangeLength);
-	if ( iRet != XUI_OK ) return iRet;
-	memset(&tResult, 0, sizeof(tResult));
-	iRet = xuiFindText(sRangeText, iRangeLength, sPattern,
-		iStartOffset - iRangeStart, 0, iRangeLength, iFlags | XUI_FIND_WRAP,
-		&tResult, pData->sError, (int)sizeof(pData->sError));
-	xrtFree(sRangeText);
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiCodeEditPrepareFindResults(pData, sPattern, sReplacement, iFlags, iRangeStart, iRangeEnd, 0);
 	if ( iRet != XUI_OK ) {
 		__xuiCodeEditClearFindResults(pData);
 		(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-		return iRet;
+		goto cleanup;
 	}
-	tResult.iStart += iRangeStart;
-	tResult.iEnd += iRangeStart;
-	iRet = __xuiCodeEditStoreFindState(pData, sPattern, sReplacement, iFlags, iRangeStart, iRangeEnd);
-	if ( iRet == XUI_OK ) iRet = __xuiCodeEditUpdateFindResults(pWidget, pData, sPattern, iFlags, iRangeStart, iRangeEnd, &tResult);
-	if ( iRet == XUI_OK ) iRet = __xuiCodeEditApplyFindResult(pWidget, pData, &tResult);
-	__xuiCodeEditSetError(pData, (iRet == XUI_OK) ? "" : "CodeEdit find failed");
+	iActive = pOptions != NULL && pOptions->iStartOffset > 0 ? -1 : __xuiCodeEditFindActiveAtSelection(pData);
+	int index = __xuiCodeEditFindStepIndex(pData, iStartOffset, bBackward, iActive);
+	bMatched = index >= 0;
+	if ( bMatched ) tResult = pData->pFindResults[index];
+	if ( bMatched && iActive < 0 && !pData->bFindHasZeroWidth &&
+	     (bBackward || tResult.iStart != iStartOffset) ) {
+		/* A new starting point can lie inside an overlapping match that
+		 * is not part of the non-overlapping highlight projection. */
+		char* text = NULL;
+		int length;
+		iRet = __xuiCodeEditCopyDocumentRange(pData, iRangeStart, iRangeEnd, &text, &length);
+		if ( iRet == XUI_OK )
+			iRet = xuiFindText(text, length, pData->sFindPattern, iStartOffset - iRangeStart,
+				0, length, iFlags | XUI_FIND_WRAP, &tResult, pData->sError, (int)sizeof(pData->sError));
+		xrtFree(text);
+		if ( iRet != XUI_OK ) goto cleanup;
+		tResult.iStart += iRangeStart;
+		tResult.iEnd += iRangeStart;
+		index = __xuiCodeEditFindExactIndex(pData, tResult.iStart, tResult.iEnd);
+	}
+	iActive = index;
+	pData->iFindActiveIndex = iActive;
+	generation = pData->iFindQueryGeneration;
+	iRet = __xuiCodeEditPublishFindResults(pWidget, pData);
+	if ( iRet == XUI_OK && !bMatched ) iRet = XUI_ERROR_UNSUPPORTED;
+	if ( iRet == XUI_OK && __xuiCodeEditAlive(pContext, pWidget, pData) &&
+	     pData->iFindResultVersion == xuiCodeDocumentGetVersion(pData->pDocument) &&
+	     pData->bFindResultsValid && pData->iFindQueryGeneration == generation &&
+	     pData->iFindActiveIndex == iActive ) {
+		iRet = __xuiCodeEditApplyFindResult(pWidget, pData, &tResult);
+	}
+cleanup:
+	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
 
@@ -9600,6 +9705,7 @@ XUI_API int xuiCodeEditGetActivePlaceholder(xui_widget pWidget,
 XUI_API int xuiCodeEditFindAll(xui_widget pWidget, const xui_find_options_t* pOptions, int* pResultCount)
 {
 	xui_code_edit_data_t* pData;
+	xui_context pContext;
 	const char* sPattern;
 	const char* sReplacement;
 	uint32_t iFlags;
@@ -9610,13 +9716,26 @@ XUI_API int xuiCodeEditFindAll(xui_widget pWidget, const xui_find_options_t* pOp
 
 	pData = __xuiCodeEditGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	pContext = pData->pContext;
 	if ( pResultCount != NULL ) *pResultCount = 0;
 	iRet = __xuiCodeEditFindResolve(pData, pOptions, 0, &sPattern, &sReplacement, &iFlags, &iStartOffset, &iRangeStart, &iRangeEnd);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiCodeEditStoreFindState(pData, sPattern, sReplacement, iFlags, iRangeStart, iRangeEnd);
-	if ( iRet == XUI_OK ) iRet = __xuiCodeEditUpdateFindResults(pWidget, pData, sPattern, iFlags, iRangeStart, iRangeEnd, NULL);
-	if ( iRet == XUI_OK && pResultCount != NULL ) *pResultCount = pData->iFindResultCount;
-	__xuiCodeEditSetError(pData, (iRet == XUI_OK) ? "" : "CodeEdit find all failed");
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiCodeEditPrepareFindResults(pData, sPattern, sReplacement, iFlags, iRangeStart, iRangeEnd, 1);
+	if ( iRet == XUI_OK ) {
+		pData->iFindActiveIndex = -1;
+		iRet = __xuiCodeEditPublishFindResults(pWidget, pData);
+	} else {
+		/* The interactive query remains current even if it did not compile. */
+		(void)__xuiCodeEditStoreFindState(pData, sPattern, sReplacement, iFlags, iRangeStart, iRangeEnd);
+		__xuiCodeEditClearFindResults(pData);
+		(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	}
+	if ( __xuiCodeEditAlive(pContext, pWidget, pData) ) {
+		if ( iRet == XUI_OK && pResultCount != NULL ) *pResultCount = pData->iFindResultCount;
+		__xuiCodeEditSetError(pData, (iRet == XUI_OK) ? "" : "CodeEdit find all failed");
+	}
+	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
 
@@ -9630,12 +9749,14 @@ XUI_API int xuiCodeEditFindPrevious(xui_widget pWidget, const xui_find_options_t
 	return __xuiCodeEditFindMove(pWidget, pOptions, 1);
 }
 
-XUI_API int xuiCodeEditReplaceCurrent(xui_widget pWidget, const xui_find_options_t* pOptions)
+static int __xuiCodeEditReplaceCurrentOperation(xui_widget pWidget, const xui_find_options_t* pOptions)
 {
 	xui_code_edit_data_t* pData;
 	xui_find_result_t tResult;
 	const char* sPattern;
 	const char* sReplacement;
+	char* sSavedPattern = NULL;
+	char* sSavedReplacement = NULL;
 	char* sRangeText;
 	char* sOutput;
 	uint32_t iFlags;
@@ -9647,60 +9768,112 @@ XUI_API int xuiCodeEditReplaceCurrent(xui_widget pWidget, const xui_find_options
 	int iReplaceCount;
 	int iRangeTextLength;
 	int iOutputLength;
-	int iReplacementLength;
 	int iRet;
+	int bFullRange;
+	uint32_t generation;
+	xui_context pContext;
 
 	pData = __xuiCodeEditGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->bReadonly ) return XUI_ERROR_UNSUPPORTED;
+	pContext = pData->pContext;
 	sRangeText = NULL;
 	sOutput = NULL;
 	iRet = __xuiCodeEditFindResolve(pData, pOptions, 0, &sPattern, &sReplacement, &iFlags, &iStartOffset, &iRangeStart, &iRangeEnd);
 	if ( iRet != XUI_OK ) return iRet;
+	bFullRange = !(iFlags & XUI_FIND_SELECTION) &&
+		(pOptions == NULL || pOptions->iRangeEnd <= pOptions->iRangeStart);
+	const int bExplicitStart = pOptions != NULL && pOptions->iStartOffset > 0;
+	xui_find_options_t tMoveOptions = pOptions != NULL ? *pOptions :
+		(xui_find_options_t){.iSize = sizeof(tMoveOptions), .iFlags = iFlags, .iStartOffset = -1};
+	/* The document edit can run application callbacks that replace the saved query. */
+	sSavedPattern = __xuiCodeEditStringDup(sPattern);
+	sSavedReplacement = __xuiCodeEditStringDup(sReplacement);
+	if ( sSavedPattern == NULL || sSavedReplacement == NULL ) {
+		iRet = XUI_ERROR_OUT_OF_MEMORY;
+		goto cleanup;
+	}
+	tMoveOptions.sPattern = sPattern = sSavedPattern;
+	tMoveOptions.sReplacement = sReplacement = sSavedReplacement;
 	iSelStart = 0;
 	iSelEnd = 0;
 	(void)xuiCodeSelectionGetRange(pData->pSelection, &iSelStart, &iSelEnd);
-	if ( iSelEnd <= iSelStart ) {
-		iRet = __xuiCodeEditFindMove(pWidget, pOptions, 0);
-		if ( iRet != XUI_OK ) return iRet;
+	if ( iSelEnd <= iSelStart && (bExplicitStart ||
+	     (!__xuiCodeEditFindResultsCurrent(pData, sPattern, iFlags, iRangeStart, iRangeEnd) ||
+	      __xuiCodeEditFindActiveAtSelection(pData) < 0)) ) {
+		iRet = __xuiCodeEditFindMove(pWidget, &tMoveOptions, 0);
+		if ( iRet != XUI_OK ) goto cleanup;
+		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) {
+			iRet = XUI_ERROR_INVALID_STATE;
+			goto cleanup;
+		}
 		(void)xuiCodeSelectionGetRange(pData->pSelection, &iSelStart, &iSelEnd);
 	}
 	memset(&tResult, 0, sizeof(tResult));
-	iRet = __xuiCodeEditCopyDocumentRange(pData, iSelStart, iSelEnd,
-		&sRangeText, &iRangeTextLength);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiFindText(sRangeText, iRangeTextLength, sPattern, 0, 0,
-		iRangeTextLength, iFlags & ~XUI_FIND_WRAP, &tResult,
-		pData->sError, (int)sizeof(pData->sError));
-	if ( iRet != XUI_OK || tResult.iStart != 0 ||
-	     tResult.iEnd != iRangeTextLength ) {
-		iRet = XUI_ERROR_UNSUPPORTED;
-		goto cleanup;
+	if ( iSelEnd == iSelStart ) {
+		int index = __xuiCodeEditFindActiveAtSelection(pData);
+		if ( index < 0 || !__xuiCodeEditFindResultsCurrent(pData, sPattern, iFlags, iRangeStart, iRangeEnd) ) {
+			iRet = XUI_ERROR_UNSUPPORTED;
+			goto cleanup;
+		}
+		tResult = pData->pFindResults[index];
+		/* Cached captures are relative to the search range, not the document. */
+		tResult.iStart -= iRangeStart;
+		tResult.iEnd -= iRangeStart;
+		iRet = __xuiCodeEditCopyDocumentRange(pData, iRangeStart, iRangeEnd, &sRangeText, &iRangeTextLength);
+		if ( iRet == XUI_OK ) iRet = xuiFindBuildReplacement(sRangeText, iRangeTextLength, sPattern,
+			sReplacement, iFlags, &tResult, &sOutput, &iOutputLength, pData->sError, (int)sizeof(pData->sError));
+	} else {
+		iRet = __xuiCodeEditCopyDocumentRange(pData, iSelStart, iSelEnd, &sRangeText, &iRangeTextLength);
+		if ( iRet == XUI_OK ) {
+			iRet = xuiFindText(sRangeText, iRangeTextLength, sPattern, 0, 0,
+				iRangeTextLength, iFlags & ~XUI_FIND_WRAP, &tResult, pData->sError, (int)sizeof(pData->sError));
+			if ( iRet != XUI_OK || tResult.iStart != 0 || tResult.iEnd != iRangeTextLength ) {
+				iRet = XUI_ERROR_UNSUPPORTED;
+				goto cleanup;
+			}
+			iRet = xuiFindReplaceAllText(sRangeText, iRangeTextLength, sPattern, sReplacement,
+				0, iRangeTextLength, iFlags, &sOutput, &iOutputLength, &iReplaceCount,
+				pData->sError, (int)sizeof(pData->sError));
+			if ( iRet == XUI_OK && iReplaceCount <= 0 ) iRet = XUI_ERROR_UNSUPPORTED;
+		}
 	}
-	iRet = xuiFindReplaceAllText(sRangeText, iRangeTextLength, sPattern,
-		sReplacement, 0, iRangeTextLength, iFlags, &sOutput,
-		&iOutputLength, &iReplaceCount, pData->sError, (int)sizeof(pData->sError));
 	if ( iRet != XUI_OK ) goto cleanup;
-	if ( iReplaceCount <= 0 ) {
-		iRet = XUI_ERROR_UNSUPPORTED;
-		goto cleanup;
-	}
-	iReplacementLength = iOutputLength;
+	generation = pData->iFindQueryGeneration;
 	iRet = xuiCodeDocumentReplace(pData->pDocument, iSelStart, iSelEnd,
 		(sOutput != NULL) ? sOutput : "");
-	if ( iRet == XUI_OK ) iRet = xuiCodeSelectionSetRange(pData->pSelection, pData->pDocument, iSelStart, iSelStart + iReplacementLength);
+	if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) goto cleanup;
+	if ( iRet == XUI_OK ) iRet = xuiCodeSelectionSetRange(pData->pSelection, pData->pDocument, iSelStart, iSelStart + iOutputLength);
+	if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) goto cleanup;
 	if ( iRet == XUI_OK ) iRet = xuiCodeEditEnsureCaretVisible(pWidget);
-	if ( iRet == XUI_OK ) iRet = __xuiCodeEditStoreFindState(pData, sPattern, sReplacement, iFlags, iRangeStart, iRangeEnd);
+	if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) goto cleanup;
+	if ( pData->iFindQueryGeneration != generation ) goto cleanup;
+	if ( iRet == XUI_OK && (bFullRange || iRangeEnd > xuiCodeDocumentGetLength(pData->pDocument)) )
+		iRangeEnd = xuiCodeDocumentGetLength(pData->pDocument);
+	if ( iRet == XUI_OK ) iRet = __xuiCodeEditPrepareFindResults(pData, sPattern, sReplacement, iFlags, iRangeStart, iRangeEnd, 1);
 	if ( iRet == XUI_OK ) {
-		tResult.iStart = iSelStart;
-		tResult.iEnd = iSelStart + iReplacementLength;
-		iRet = __xuiCodeEditUpdateFindResults(pWidget, pData, sPattern, iFlags, iRangeStart, iRangeEnd, &tResult);
+		pData->iFindActiveIndex = __xuiCodeEditFindExactIndex(pData, iSelStart, iSelStart + iOutputLength);
+		iRet = __xuiCodeEditPublishFindResults(pWidget, pData);
 	}
-	__xuiCodeEditSetError(pData, (iRet == XUI_OK) ? "" : "CodeEdit replace failed");
+	if ( __xuiCodeEditAlive(pContext, pWidget, pData) )
+		__xuiCodeEditSetError(pData, (iRet == XUI_OK) ? "" : "CodeEdit replace failed");
 
 cleanup:
+	xrtFree(sSavedPattern);
+	xrtFree(sSavedReplacement);
 	xrtFree(sRangeText);
 	xuiFindFreeText(sOutput);
+	return iRet;
+}
+
+XUI_API int xuiCodeEditReplaceCurrent(xui_widget pWidget, const xui_find_options_t* pOptions)
+{
+	xui_code_edit_data_t* pData = __xuiCodeEditGetData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_context pContext = pData->pContext;
+	xuiInternalOperationEnter(pContext);
+	int iRet = __xuiCodeEditReplaceCurrentOperation(pWidget, pOptions);
+	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
 

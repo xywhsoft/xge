@@ -119,6 +119,9 @@ static int checkNavigation(xui_context context,xui_widget root)
     CHECK(xuiCheckBoxSetChecked(regex,1)==XUI_OK && typeQuery(context,query,"[") && press(context,XUI_KEY_F3,0));
     CHECK(statusIs(context,status,XUI_TR_FIND_INVALID_PATTERN) && xuiGetFocusWidget(context)==query &&
           selectedRange(target,10,15) && xuiTableViewGetRowCount(results)==0);
+    CHECK(xuiSetFocusWidget(context,target)==XUI_OK && xuiCodeEditFindNext(target,NULL)!=XUI_OK &&
+          selectedRange(target,10,15));
+    xrtClearError();
     CHECK(typeQuery(context,query,"z+") && press(context,XUI_KEY_F3,XUI_MOD_SHIFT) &&
           xuiGetFocusWidget(context)==query && selectedRange(target,10,15) && xuiTableViewGetRowCount(results)==0);
     mismatches+=!statusIs(context,status,XUI_TR_FIND_NOT_FOUND);
@@ -130,6 +133,147 @@ static int checkNavigation(xui_context context,xui_widget root)
     failed=mismatches!=0;
 cleanup:
     if(target)(void)xuiWidgetDestroyChecked(target);
+    return !failed;
+}
+
+static int checkZeroWidthNavigation(xui_context context,xui_widget root)
+{
+    int failed=0,checks=0;
+    xui_widget target=NULL,window,query,regex,results;
+    xui_find_options_t options={.iSize=sizeof(options),.sPattern="^|$",
+        .sReplacement="!",.iFlags=XUI_FIND_REGEX,.iStartOffset=-1};
+    CHECK(editor(context,root,"a\xc3\xa9z",&target)==XUI_OK &&
+          xuiWidgetSetRect(target,(xui_rect_t){0,0,640,420})==XUI_OK &&
+          xuiCodeEditOpenFind(target)==XUI_OK);
+    window=xuiCodeEditGetFindWindow(target);
+    query=control(context,window,"input",0,0);
+    regex=control(context,window,"checkbox",XUI_TR_FIND_REGEX,0);
+    results=control(context,window,"tableview",0,0);
+    CHECK(query && regex && results && xuiCheckBoxSetChecked(regex,1)==XUI_OK &&
+          typeQuery(context,query,"^|$") && xuiUpdate(context,.1f)==XUI_OK && xuiLayout(context)==XUI_OK);
+    CHECK(xuiTableViewGetRowCount(results)==2);
+    CHECK(press(context,XUI_KEY_F3,0) && selectedRange(target,0,0) && xuiTableViewGetSelectedRow(results)==0);
+    CHECK(press(context,XUI_KEY_F3,0) && selectedRange(target,4,4) && xuiTableViewGetSelectedRow(results)==1);
+    CHECK(press(context,XUI_KEY_F3,0) && selectedRange(target,0,0));
+    CHECK(press(context,XUI_KEY_F3,XUI_MOD_SHIFT) && selectedRange(target,4,4));
+    CHECK(press(context,XUI_KEY_F3,XUI_MOD_SHIFT) && selectedRange(target,0,0));
+    CHECK(press(context,XUI_KEY_F3,XUI_MOD_SHIFT) && selectedRange(target,4,4));
+    CHECK(xuiCodeEditReplaceCurrent(target,&options)==XUI_OK &&
+          !strcmp(xuiCodeEditGetText(target),"a\xc3\xa9z!"));
+    CHECK(xuiCodeEditFindNext(target,&options)==XUI_OK && selectedRange(target,5,5));
+    CHECK(xuiCodeEditFindNext(target,&options)==XUI_OK && selectedRange(target,0,0));
+    options.iStartOffset=5;
+    CHECK(xuiCodeEditReplaceCurrent(target,&options)==XUI_OK &&
+          !strcmp(xuiCodeEditGetText(target),"a\xc3\xa9z!!"));
+
+    options.iRangeStart=1;
+    options.iRangeEnd=4;
+    options.iStartOffset=3;
+    CHECK(xuiCodeEditFindPrevious(target,&options)==XUI_OK && selectedRange(target,1,1));
+    options.iStartOffset=-1;
+    CHECK(xuiCodeEditFindPrevious(target,&options)==XUI_OK && selectedRange(target,4,4));
+cleanup:
+    if(target)(void)xuiWidgetDestroyChecked(target);
+    if(!failed)printf("zero-width navigation: %d checks\n",checks);
+    return !failed;
+}
+
+typedef struct find_change_test {
+    xui_widget editor;
+    const char* pattern;
+    int calls, status, matches;
+} find_change_test;
+
+static void changeFindQuery(xui_code_document document,xui_code_range_t range,uint32_t version,void* user)
+{
+    find_change_test* state=user;
+    (void)document;
+    (void)range;
+    (void)version;
+    const xui_find_options_t options={.iSize=sizeof(options),.sPattern=state->pattern};
+    ++state->calls;
+    state->status=xuiCodeEditFindAll(state->editor,&options,&state->matches);
+}
+
+static int checkFindCompatibility(xui_context context,xui_widget root)
+{
+    int failed=0,checks=0;
+    xui_widget target=NULL;
+    char text[261]="foo ";
+    xui_find_options_t options={.iSize=sizeof(options),.sPattern="aa",.iFlags=XUI_FIND_REGEX};
+    CHECK(editor(context,root,"aaa",&target)==XUI_OK);
+    xui_code_document doc=xuiCodeEditGetDocument(target);
+    xui_code_selection_model selection=xuiCodeEditGetSelection(target);
+    CHECK(xuiCodeSelectionSetRange(selection,doc,3,3)==XUI_OK &&
+          xuiCodeEditFindPrevious(target,&options)==XUI_OK && selectedRange(target,1,3));
+    CHECK(xuiCodeSelectionSetRange(selection,doc,1,1)==XUI_OK &&
+          xuiCodeEditFindNext(target,&options)==XUI_OK && selectedRange(target,1,3));
+
+    memset(text+4,'t',256);
+    text[260]=0;
+    CHECK(xuiCodeEditSetText(target,text)==XUI_OK);
+    options.sPattern="foo";
+    options.sReplacement="FOO";
+    options.iFlags=0;
+    CHECK(xuiCodeEditFindNext(target,&options)==XUI_OK && selectedRange(target,0,3));
+    find_change_test state={.editor=target,.pattern=text+4};
+    CHECK(xuiCodeDocumentSetChangeCallback(doc,changeFindQuery,&state)==XUI_OK);
+    CHECK(xuiCodeEditReplaceCurrent(target,NULL)==XUI_OK && state.calls==1 &&
+          state.status==XUI_OK && state.matches==1 && !strncmp(xuiCodeEditGetText(target),"FOO ",4));
+    CHECK(xuiCodeEditFindNext(target,NULL)==XUI_OK && selectedRange(target,4,260));
+    CHECK(xuiCodeDocumentSetChangeCallback(doc,NULL,NULL)==XUI_OK);
+cleanup:
+    if(target)(void)xuiWidgetDestroyChecked(target);
+    if(!failed)printf("find compatibility: %d checks\n",checks);
+    return !failed;
+}
+
+static int checkWarmNavigationBudget(xui_context context,xui_widget root)
+{
+    const size_t length=256*1024;
+    const size_t limit=16*1024;
+    int failed=0,checks=0,count;
+    bool entered=false;
+    xui_widget target=NULL;
+    char* text=xrtMalloc(length+1);
+    xallocationbudget* budget=NULL;
+    xallocationscope scope={0};
+    xallocationbudgetinfo info={.Size=sizeof(info)};
+    xui_find_options_t options={.iSize=sizeof(options),.sPattern="needle",.iStartOffset=-1};
+    CHECK(text);
+    memset(text,'.',length);
+    for(size_t i=63;i<length;i+=64)text[i]='\n';
+    memcpy(text,"needle",6);
+    memcpy(text+length-6,"needle",6);
+    text[length]=0;
+    CHECK(editor(context,root,text,&target)==XUI_OK &&
+          xuiWidgetSetRect(target,(xui_rect_t){0,0,640,420})==XUI_OK);
+    CHECK(xuiCodeEditFindAll(target,&options,&count)==XUI_OK && count==2);
+    CHECK(xuiCodeEditFindNext(target,&options)==XUI_OK && selectedRange(target,0,6));
+    CHECK(xrtAllocationBudgetCreate(SIZE_MAX,&budget) && xrtAllocationBudgetEnter(budget,&scope));
+    entered=true;
+    CHECK(xuiCodeEditFindNext(target,NULL)==XUI_OK && selectedRange(target,(int)length-6,(int)length));
+    CHECK(xuiCodeEditFindPrevious(target,NULL)==XUI_OK && selectedRange(target,0,6));
+    CHECK(xrtAllocationBudgetLeave(&scope));
+    entered=false;
+    CHECK(xrtAllocationBudgetInfo(budget,&info));
+    printf("warm find navigation after %d setup/navigation checks: %zu peak requested XRT bytes (limit %zu)\n",
+           checks,info.PeakBytes,limit);
+    CHECK(!info.Rejections && info.PeakBytes<=limit);
+    CHECK(xuiCodeDocumentReplace(xuiCodeEditGetDocument(target),0,6,"absent")==XUI_OK &&
+          xuiCodeEditFindNext(target,NULL)==XUI_OK && selectedRange(target,(int)length-6,(int)length) &&
+          xuiCodeEditGetFindResultCount(target)==1);
+    options.sPattern="absent";
+    CHECK(xuiCodeEditFindNext(target,&options)==XUI_OK && selectedRange(target,0,6));
+    options.sPattern="not present";
+    CHECK(xuiCodeEditFindNext(target,&options)==XUI_ERROR_UNSUPPORTED);
+    xrtClearError();
+    CHECK(xuiCodeEditFindNext(target,NULL)==XUI_OK && selectedRange(target,0,6));
+cleanup:
+    if(entered)(void)xrtAllocationBudgetLeave(&scope);
+    if(budget)xrtAllocationBudgetFree(budget);
+    if(target)(void)xuiWidgetDestroyChecked(target);
+    xrtFree(text);
     return !failed;
 }
 
@@ -240,6 +384,9 @@ int main(void)
     CHECK(xuiInputViewport(context,800,600)==XUI_OK && xuiWidgetCreate(context,&root)==XUI_OK && xuiSetRootWidget(context,root)==XUI_OK);
     CHECK(xuiWidgetSetRect(root,(xui_rect_t){0,0,800,600})==XUI_OK && editor(context,root,"alpha\n",&a)==XUI_OK && editor(context,root,"alpha alpha\n",&b)==XUI_OK);
     int navigation=checkNavigation(context,root);
+    navigation &= checkZeroWidthNavigation(context,root);
+    navigation &= checkWarmNavigationBudget(context,root);
+    navigation &= checkFindCompatibility(context,root);
     CHECK(xuiContextGetCodeFindScope(context,a)==NULL && xrtGetError()==NULL);
     CHECK(xuiCodeFindScopeCreate(&scope)==XUI_OK && xuiCodeFindScopeCreate(&next)==XUI_OK);
     CHECK(xuiCodeEditSetFindScope(a,scope)==XUI_OK && xuiCodeFindScopeGetEditorCount(scope)==1);
