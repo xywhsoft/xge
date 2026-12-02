@@ -2560,6 +2560,30 @@ static void __xuiTerminalRestoreCursorState(xui_terminal_data_t* pData)
 	pData->bWrapPending = 0;
 }
 
+static void __xuiTerminalRebaseSelectionDown(int* pLine, int* pColumn, int iOtherLine,
+	int64_t iFirst, int64_t iLast, int iCount, int iColumns)
+{
+	int64_t iLine = *pLine;
+	if ( iLine < iFirst || iLine > iLast ) return;
+	if ( iLine <= iLast - iCount ) {
+		iLine += iCount;
+	} else if ( iOtherLine > iLast ) {
+		/* The only remaining selected rows are below the scroll region. */
+		iLine = iLast + 1;
+		*pColumn = 0;
+	} else if ( iFirst <= iLast - iCount ) {
+		iLine = iLast;
+		*pColumn = iColumns;
+	} else if ( iOtherLine >= 0 && iOtherLine < iFirst ) {
+		iLine = iFirst - 1;
+		*pColumn = iColumns;
+	} else {
+		iLine = iFirst;
+		*pColumn = 0;
+	}
+	*pLine = (iLine >= INT_MAX) ? INT_MAX - 1 : (int)iLine;
+}
+
 static void __xuiTerminalScrollDown(xui_terminal_data_t* pData, int iTop, int iBottom, int iCount)
 {
 	xui_terminal_cell_t* pCells;
@@ -2576,6 +2600,15 @@ static void __xuiTerminalScrollDown(xui_terminal_data_t* pData, int iTop, int iB
 	if ( iBottom < iTop ) return;
 	iRows = iBottom - iTop + 1;
 	if ( iCount > iRows ) iCount = iRows;
+	if ( !pData->bSelectAll && pData->iSelectAnchorLine >= 0 && pData->iSelectEndLine >= 0 ) {
+		int iAnchor = pData->iSelectAnchorLine;
+		int64_t iFirst = (int64_t)pData->iScrollbackCount + iTop;
+		int64_t iLast = (int64_t)pData->iScrollbackCount + iBottom;
+		__xuiTerminalRebaseSelectionDown(&pData->iSelectAnchorLine, &pData->iSelectAnchorColumn,
+			pData->iSelectEndLine, iFirst, iLast, iCount, pData->iColumns);
+		__xuiTerminalRebaseSelectionDown(&pData->iSelectEndLine, &pData->iSelectEndColumn,
+			iAnchor, iFirst, iLast, iCount, pData->iColumns);
+	}
 	if ( iTop == 0 && iBottom == pData->iRows - 1 ) {
 		pRowOffset = pData->bAltScreen ? &pData->iAltRowOffset : &pData->iMainRowOffset;
 		*pRowOffset = (*pRowOffset - iCount + pData->iRows) % pData->iRows;

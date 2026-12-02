@@ -79,16 +79,22 @@ static int screen_and_history(const char* expected)
 	return 0;
 }
 
-static int selection(const char* label, int line, const char* expected)
+static int selection_range(const char* label, int start_line, int start_col, int end_line, int end_col,
+	const char* expected)
 {
 	char text[96] = {0};
 	int line0 = -1, col0 = -1, line1 = -1, col1 = -1;
 	int size = xuiTerminalGetSelectionText(terminal, text, sizeof(text));
 	int range = xuiTerminalGetSelectionRange(terminal, &line0, &col0, &line1, &col1);
-	printf("%s: [%d:%d, %d:%d) '%s'; expected line %d '%s'\n",
-		label, line0, col0, line1, col1, text, line, expected);
-	return OK(range) && line0 == line && line1 == line && col0 == 0 && col1 == 6 &&
+	printf("%s: [%d:%d, %d:%d) '%s'; expected [%d:%d, %d:%d) '%s'\n",
+		label, line0, col0, line1, col1, text, start_line, start_col, end_line, end_col, expected);
+	return OK(range) && line0 == start_line && line1 == end_line && col0 == start_col && col1 == end_col &&
 		size == (int)strlen(expected) && strcmp(text, expected) == 0;
+}
+
+static int selection(const char* label, int line, const char* expected)
+{
+	return selection_range(label, line, 0, line, 6, expected);
 }
 
 static int frame(void* user)
@@ -132,6 +138,34 @@ static int frame(void* user)
 	REQUIRE(load_rows() && mouse(WM_LBUTTONDOWN, 0, 0) && mouse(WM_MOUSEMOVE, 6, 0) &&
 		mouse(WM_LBUTTONUP, 6, 0) && selection("before promotion to history", 0, "first!"));
 	REQUIRE(output("\x1b[3;1H\r\nfresh!") && selection("after promotion to history", 0, "first!"));
+
+	REQUIRE(load_rows() && output("\x1b[3;1H\r\nfresh!\x1b[2;4r"));
+	REQUIRE(mouse(WM_LBUTTONDOWN, 6, 1) && mouse(WM_MOUSEMOVE, 0, 1) &&
+		mouse(WM_LBUTTONUP, 0, 1) && selection("before scroll down", 2, "third!"));
+	REQUIRE(output("\x1b[2T") && screen_and_history("first!\nmove!!\n\n\nthird!"));
+	EXPECT(selection("completed reverse selection after two-row scroll down", 4, "third!"));
+	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	printf("Ctrl+Shift+C after scroll down: '%s'\n", xuiTestProxyGetClipboardText(&proxy));
+	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "third!") == 0);
+
+	REQUIRE(load_rows() && output("\x1b[r\x1b[1;1H") &&
+		OK(xuiTerminalSetSelectionRange(terminal, 3, 2, 2, 0)));
+	REQUIRE(output("\x1bM") && screen_and_history("\nfirst!\nmove!!\nthird!"));
+	EXPECT(selection_range("reverse index with one endpoint discarded", 3, 0, 3, COLS, "third!"));
+
+	REQUIRE(load_rows() && OK(xuiTerminalSetSelectionRange(terminal, 2, 0, 2, 6)));
+	REQUIRE(output("\x1b[T") && screen_and_history("\nfirst!\nmove!!\nfooter"));
+	EXPECT(selection_range("discarded row must not select replacement text", -1, 0, -1, 0, ""));
+	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "copy sentinel") == 0);
+
+	REQUIRE(load_rows() && OK(xuiTerminalSetSelectionRange(terminal, 2, 4, 3, 6)));
+	REQUIRE(output("\x1b[T") && screen_and_history("\nfirst!\nmove!!\nfooter"));
+	EXPECT(selection("selection clipped to stationary row below", 3, "footer"));
+
+	REQUIRE(load_rows() && output("\x1b[2;3r") && OK(xuiTerminalSetSelectionRange(terminal, 0, 0, 1, 3)));
+	REQUIRE(output("\x1b[2T") && screen_and_history("first!\n\n\nfooter"));
+	EXPECT(selection_range("selection clipped above a fully cleared region", 0, 0, 0, COLS, "first!"));
 
 done:
 	if (GetCapture() == window) ReleaseCapture();
