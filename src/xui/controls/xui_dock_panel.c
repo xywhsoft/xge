@@ -1490,6 +1490,29 @@ static void __xuiDockModelChanged(xui_dock_panel_data_t* pData)
 	if ( pData->iModelGeneration == 0u ) pData->iModelGeneration = 1u;
 }
 
+static int __xuiDockSetAutoHideExpansion(xui_widget pWidget, xui_dock_panel_data_t* pData, int iWindow)
+{
+	int iPrevious = pData->iAutoHideExpandWindow;
+	if ( iPrevious == iWindow ) return 1;
+	if ( iPrevious >= 0 && pData->tPointerOwner.bActive ) {
+		xui_dock_window_slot_t* w = __xuiDockWindowAt(pData, iPrevious);
+		xui_widget pressed = pData->pPressedHostButton;
+		int bHostButton = w != NULL && pressed != NULL &&
+			(pressed == w->pCloseButtonWidget || pressed == w->pPinButtonWidget);
+		/* Rail drags capture the DockPanel itself. A reopened host can reuse its
+		 * buttons without a visibility change, so retire either gesture here. */
+		if ( pData->iDragWindow == iPrevious || bHostButton ) {
+			uint64_t iGeneration = pData->iModelGeneration;
+			(void)__xuiDockCancelPointerInteraction(pWidget, pData);
+			if ( !__xuiDockPanelWidgetAlive(pWidget, pData) || pData->iModelGeneration != iGeneration ||
+			     pData->iAutoHideExpandWindow != iPrevious ) return 0;
+		}
+	}
+	pData->iAutoHideExpandWindow = iWindow;
+	if ( iPrevious >= 0 && pData->iPendingFocusWindow == iPrevious ) pData->iPendingFocusWindow = -1;
+	return 1;
+}
+
 static int __xuiDockNotifyState(xui_widget pWidget, xui_dock_panel_data_t* pData, xui_dock_window_slot_t* pWin, int iOldState, int iNewState)
 {
 	xui_dock_window_state_proc onStateChanged;
@@ -1517,6 +1540,9 @@ static int __xuiDockSetWindowState(xui_widget pWidget, xui_dock_panel_data_t* pD
 	int oldState;
 	if ( pWin == NULL ) return 0;
 	oldState = pWin->iState;
+	if ( oldState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE && iState != oldState &&
+	     pData->iAutoHideExpandWindow == pWin->iWindow &&
+	     !__xuiDockSetAutoHideExpansion(pWidget, pData, -1) ) return 0;
 	pWin->iState = iState;
 	if ( oldState != iState ) __xuiDockModelChanged(pData);
 	if ( oldState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE && iState != XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) {
@@ -7631,7 +7657,6 @@ XUI_API int xuiDockPanelFloatWindow(xui_widget pWidget, int iWindow, xui_rect_t 
 	if ( !w->bDockable ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
-	if ( pData->iAutoHideExpandWindow == iWindow ) pData->iAutoHideExpandWindow = -1;
 	__xuiDockRememberLastDockRect(pData, w);
 	ret = __xuiDockDetachWindow(pWidget, pData, iWindow);
 	if ( ret != XUI_OK || !__xuiDockPanelWidgetAlive(pWidget, pData) ) goto done;
@@ -7659,7 +7684,6 @@ XUI_API int xuiDockPanelHideWindow(xui_widget pWidget, int iWindow)
 	if ( w == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
-	if ( pData->iAutoHideExpandWindow == iWindow ) pData->iAutoHideExpandWindow = -1;
 	__xuiDockRememberLastDockRect(pData, w);
 	ret = __xuiDockDetachWindow(pWidget, pData, iWindow);
 	if ( ret != XUI_OK || !__xuiDockPanelWidgetAlive(pWidget, pData) ) goto done;
@@ -7719,26 +7743,36 @@ XUI_API int xuiDockPanelExpandAutoHideWindow(xui_widget pWidget, int iWindow)
 {
 	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
 	xui_dock_window_slot_t* w = __xuiDockWindowAt(pData, iWindow);
+	xui_context pContext;
 	if ( w == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( w->iState != XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) return XUI_OK;
 	if ( pData->iAutoHideExpandWindow == iWindow ) return XUI_OK;
-	pData->iAutoHideExpandWindow = iWindow;
-	(void)__xuiDockRequestFocusWindow(pWidget, pData, iWindow);
-	pData->iChangeCount++;
-	__xuiDockInvalidate(pWidget, 1);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	if ( __xuiDockSetAutoHideExpansion(pWidget, pData, iWindow) ) {
+		(void)__xuiDockRequestFocusWindow(pWidget, pData, iWindow);
+		pData->iChangeCount++;
+		__xuiDockInvalidate(pWidget, 1);
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	}
+	xuiInternalOperationLeave(pContext);
 	return XUI_OK;
 }
 
 XUI_API int xuiDockPanelCollapseAutoHide(xui_widget pWidget)
 {
 	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
+	xui_context pContext;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iAutoHideExpandWindow < 0 ) return XUI_OK;
-	pData->iAutoHideExpandWindow = -1;
-	pData->iChangeCount++;
-	__xuiDockInvalidate(pWidget, 1);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	if ( __xuiDockSetAutoHideExpansion(pWidget, pData, -1) ) {
+		pData->iChangeCount++;
+		__xuiDockInvalidate(pWidget, 1);
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	}
+	xuiInternalOperationLeave(pContext);
 	return XUI_OK;
 }
 
@@ -7766,7 +7800,6 @@ XUI_API int xuiDockPanelDockAutoHideWindow(xui_widget pWidget, int iWindow)
 	if ( w == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !w->bDockable ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( w->iState != XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) return XUI_OK;
-	if ( pData->iAutoHideExpandWindow == iWindow ) pData->iAutoHideExpandWindow = -1;
 	region = __xuiDockRegionValid(w->iLastRegion) ? w->iLastRegion : XUI_DOCK_PANEL_REGION_DOCUMENT;
 	side = __xuiDockSideIsSplit(w->iLastSide) ? w->iLastSide : XUI_DOCK_PANEL_SIDE_FILL;
 	pContext = xuiWidgetGetContext(pWidget);
