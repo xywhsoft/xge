@@ -4192,6 +4192,7 @@ XUI_API int xuiChartHitTest(xui_widget pWidget, float fX, float fY, xui_chart_hi
 {
 	xui_chart_data_t* pData;
 	xui_rect_t tContent;
+	xui_rect_t tPlot;
 
 	if ( !isfinite(fX) || !isfinite(fY) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pData = __xuiChartGetData(pWidget);
@@ -4200,11 +4201,15 @@ XUI_API int xuiChartHitTest(xui_widget pWidget, float fX, float fY, xui_chart_hi
 		memset(pHit, 0, sizeof(*pHit));
 		pHit->iSize = sizeof(*pHit);
 	}
-	__xuiChartComputeRanges(pData);
-	pData->tPlotRect = __xuiChartComputePlotRect(pWidget, pData);
+	tPlot = __xuiChartComputePlotRect(pWidget, pData);
+	pData->tPlotRect = tPlot;
 	tContent = __xuiChartContentRect(pWidget);
 	if ( __xuiChartHitLegend(pData, tContent, fX, fY, pHit) ) return XUI_OK;
-	if ( __xuiChartHitSeries(pData, fX, fY, pHit) ) return XUI_OK;
+	/* Reject axis margins, but keep the exact edges where range endpoints map. */
+	if ( tPlot.fW <= 0.0f || tPlot.fH <= 0.0f || fX < tPlot.fX || fX > tPlot.fX + tPlot.fW ||
+	     fY < tPlot.fY || fY > tPlot.fY + tPlot.fH ) return XUI_OK;
+	__xuiChartComputeRanges(pData);
+	(void)__xuiChartHitSeries(pData, fX, fY, pHit);
 	return XUI_OK;
 }
 

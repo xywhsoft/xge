@@ -63,6 +63,71 @@ static void count_error(xui_context context, const xui_error_info_t* error, void
 	if (error->iStage == XUI_ERROR_STAGE_INPUT) ++*(int*)user;
 }
 
+typedef struct chart_menu_probe_t {
+	int calls;
+	xui_chart_hit_t hit;
+} chart_menu_probe_t;
+
+static int record_menu_hit(xui_widget widget, const xui_chart_hit_t* hit, float x, float y, void* user)
+{
+	chart_menu_probe_t* probe = user;
+	(void)widget;
+	(void)x;
+	(void)y;
+	++probe->calls;
+	probe->hit = *hit;
+	return XUI_OK;
+}
+
+static void test_plot_hit_clip(chart_fixture_t* f)
+{
+	xui_chart_point_t value = {.x=50, .y=100};
+	chart_menu_probe_t menu = {0};
+	xui_chart_hit_t hit;
+	xui_rect_t plot, world;
+	xui_vec2_t endpoint;
+	int series = -1;
+	EXPECT(xuiChartAddSeries(f->chart, XUI_CHART_SERIES_BAR, "clipped bar", &series) == XUI_OK);
+	EXPECT(xuiChartSetSeriesData(f->chart, series, &value, 1) == XUI_OK);
+	EXPECT(xuiChartSetViewRange(f->chart, 0, 100, 30, 70) == XUI_OK);
+	plot = xuiChartGetPlotRect(f->chart);
+	world = xuiWidgetGetWorldRect(f->chart);
+	float x = plot.fX + plot.fW * 0.5f;
+	float bottom = plot.fY + plot.fH;
+	float legend_x = world.fW - 50.0f;
+	EXPECT(plot.fY > 4 && bottom + 4 < world.fH && legend_x >= plot.fX + plot.fW);
+	EXPECT(xuiChartHitTest(f->chart, x, plot.fY - 4, &hit) == XUI_OK && hit.iPart == XUI_CHART_HIT_NONE);
+	EXPECT(xuiChartHitTest(f->chart, x, plot.fY, &hit) == XUI_OK &&
+		hit.iPart == XUI_CHART_HIT_SERIES && hit.iSeries == series && hit.iItem == 0);
+	EXPECT(xuiChartHitTest(f->chart, x, bottom - 1, &hit) == XUI_OK &&
+		hit.iPart == XUI_CHART_HIT_SERIES && hit.iSeries == series && hit.iItem == 0);
+	EXPECT(xuiChartHitTest(f->chart, x, bottom + 1, &hit) == XUI_OK && hit.iPart == XUI_CHART_HIT_NONE);
+	EXPECT(xuiChartHitTest(f->chart, legend_x, 45, &hit) == XUI_OK &&
+		hit.iPart == XUI_CHART_HIT_LEGEND && hit.iSeries == series);
+
+	EXPECT(xuiChartSetContextMenu(f->chart, record_menu_hit, &menu) == XUI_OK);
+	xui_event_t event = {.iSize=sizeof(event), .iType=XUI_EVENT_CONTEXT_MENU, .pTarget=f->chart,
+		.fX=world.fX + x, .fY=world.fY + bottom + 4};
+	EXPECT(xuiDispatchEvent(f->context, &event) == XUI_OK && menu.calls == 1 && menu.hit.iPart == XUI_CHART_HIT_NONE);
+	event.fY = world.fY + bottom - 1;
+	EXPECT(xuiDispatchEvent(f->context, &event) == XUI_OK && menu.calls == 2 &&
+		menu.hit.iPart == XUI_CHART_HIT_SERIES && menu.hit.iSeries == series && menu.hit.iItem == 0);
+	EXPECT(xuiChartSetContextMenu(f->chart, NULL, NULL) == XUI_OK);
+
+	EXPECT(xuiChartClearSeries(f->chart) == XUI_OK);
+	EXPECT(xuiChartAddSeries(f->chart, XUI_CHART_SERIES_SCATTER, "endpoint", &series) == XUI_OK);
+	value.x = 100;
+	value.y = 30;
+	EXPECT(xuiChartSetSeriesData(f->chart, series, &value, 1) == XUI_OK);
+	EXPECT(xuiChartDataToPixel(f->chart, value.x, value.y, &endpoint) == XUI_OK &&
+		endpoint.fX == plot.fX + plot.fW && endpoint.fY == bottom);
+	EXPECT(xuiChartHitTest(f->chart, endpoint.fX, endpoint.fY, &hit) == XUI_OK &&
+		hit.iPart == XUI_CHART_HIT_SERIES && hit.iSeries == series && hit.iItem == 0);
+	EXPECT(xuiChartHitTest(f->chart, endpoint.fX + 1, endpoint.fY, &hit) == XUI_OK && hit.iPart == XUI_CHART_HIT_NONE);
+	EXPECT(xuiChartHitTest(f->chart, endpoint.fX, endpoint.fY + 1, &hit) == XUI_OK && hit.iPart == XUI_CHART_HIT_NONE);
+	EXPECT(xuiChartClearSeries(f->chart) == XUI_OK && xuiChartResetViewRange(f->chart) == XUI_OK);
+}
+
 static void test_gestures(chart_fixture_t* f)
 {
 	xui_chart_point_t values[] = {{.x=0,.y=0}, {.x=100,.y=100}};
@@ -162,6 +227,7 @@ int main(int argc, char** argv)
 		fprintf(stderr, "chart audit setup failed\n");
 		failures++;
 	} else {
+		test_plot_hit_clip(&f);
 		test_gestures(&f);
 		test_ranges(&f, argc > 1 && strcmp(argv[1], "--perf") == 0);
 	}
