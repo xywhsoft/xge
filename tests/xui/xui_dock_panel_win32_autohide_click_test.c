@@ -145,6 +145,17 @@ static int frame(void* user)
 	REQUIRE(finish_drag(&f, drag_end, &moved));
 	printf("docked slider drag without overlay: captured=%d, value=%.1f\n", captured, moved);
 	CHECK(captured && moved > 20 && !xuiGetPointerCapture(f.context));
+
+	REQUIRE(OK(xuiSliderSetValue(f.slider, 20)) && OK(xuiDockPanelExpandAutoHideWindow(f.dock, f.tool_id)) &&
+		OK(xuiLayout(f.context)) && pump(&f) && press(&f, slider));
+	captured = xuiGetPointerCapture(f.context) == f.slider;
+	pressed = xuiSliderGetValue(f.slider);
+	/* The first mouse move must work even when hit testing lays out the collapsed pane. */
+	REQUIRE(finish_drag(&f, drag_end, &moved));
+	printf("same-frame docked slider drag: capture=%d, value=20 -> %.1f -> %.1f, released=%.1f\n",
+		captured, pressed, moved, xuiSliderGetValue(f.slider));
+	CHECK(xuiDockPanelGetAutoHideExpandedWindow(f.dock) < 0 && captured && pressed > 20 && moved > pressed &&
+		xuiSliderGetValue(f.slider) == moved && !xuiGetPointerCapture(f.context));
 	printf("control clicks: expanded=%d, floating=%d\n", f.tool_clicks, f.floating_clicks);
 cleanup:
 	if (GetCapture() == f.window) ReleaseCapture();

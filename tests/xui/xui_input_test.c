@@ -466,6 +466,79 @@ cleanup:
 	return iFailed;
 }
 
+typedef struct xui_input_layout_probe_t {
+	xui_widget pDirtyChild;
+	int bHide;
+} xui_input_layout_probe_t;
+
+static int __xuiTestHideChildOnLayout(xui_widget pWidget, void* pUser)
+{
+	(void)pWidget;
+	xui_input_layout_probe_t* pProbe = pUser;
+	if ( !pProbe->bHide ) return XUI_OK;
+	pProbe->bHide = 0;
+	return xuiWidgetSetVisible(pProbe->pDirtyChild, 0);
+}
+
+static int __xuiTestLayoutPointerSample(int iType, int iPointerType)
+{
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL, pTarget = NULL;
+	xui_input_layout_probe_t tProbe = {0};
+	const uint64_t iId = iPointerType == XUI_POINTER_TYPE_MOUSE ? XUI_POINTER_ID_MOUSE : 81;
+	const uint32_t iLeft = XUI_POINTER_BUTTON_LEFT;
+	const uint32_t iButtons = iType == XUI_EVENT_POINTER_UP ? 0 : iLeft;
+	xui_event_t tEvent;
+	int iRet, iFailed = 0, bFound = 0;
+
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiInputViewport(pContext, 200, 80) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetSetLayoutPrepareCallback(pRoot, __xuiTestHideChildOnLayout, &tProbe) == XUI_OK &&
+		xuiWidgetSetLayoutType(pRoot, XUI_LAYOUT_MANUAL) == XUI_OK && xuiWidgetCreate(pContext, &pTarget) == XUI_OK &&
+		xuiWidgetCreate(pContext, &tProbe.pDirtyChild) == XUI_OK && xuiWidgetAddChild(pRoot, pTarget) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, tProbe.pDirtyChild) == XUI_OK && xuiWidgetSetRect(pTarget, (xui_rect_t){10, 10, 90, 54}) == XUI_OK &&
+		xuiWidgetSetRect(tProbe.pDirtyChild, (xui_rect_t){120, 10, 48, 54}) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"create pointer fixture with a layout callback");
+	iRet = iType == XUI_EVENT_POINTER_DOWN ? xuiInputPointerMoveEx(pContext, iId, iPointerType, 14, 20, 0)
+		: xuiInputPointerDownEx(pContext, iId, iPointerType, 14, 20, iLeft, iLeft);
+	XUI_TEST_CHECK(iRet == XUI_OK, "seed old pointer sample");
+	xuiClearEvents(pContext);
+	tProbe.bHide = 1;
+	XUI_TEST_CHECK(xuiWidgetInvalidate(pRoot, XUI_WIDGET_DIRTY_LAYOUT) == XUI_OK, "defer layout until the next pointer sample");
+	switch ( iType ) {
+	case XUI_EVENT_POINTER_DOWN: iRet = xuiInputPointerDownEx(pContext, iId, iPointerType, 52, 33, iLeft, iButtons); break;
+	case XUI_EVENT_POINTER_UP: iRet = xuiInputPointerUpEx(pContext, iId, iPointerType, 52, 33, iLeft, iButtons); break;
+	case XUI_EVENT_POINTER_MOVE: iRet = xuiInputPointerMoveEx(pContext, iId, iPointerType, 52, 33, iButtons); break;
+	default: iRet = xuiInputPointerWheelEx(pContext, iId, iPointerType, 52, 33, 0, -1, iButtons); break;
+	}
+	XUI_TEST_CHECK(iRet == XUI_OK && !tProbe.bHide && !xuiWidgetGetEffectiveVisible(tProbe.pDirtyChild),
+		"hit test runs the layout and hides the unrelated child");
+	while ( xuiPollEvent(pContext, &tEvent) == 1 ) {
+		if ( tEvent.iType != iType || tEvent.pTarget != pTarget ) continue;
+		bFound = 1;
+		printf("layout pointer event=%d type=%d xy=(%d,%d) buttons=%u\n", iType, iPointerType,
+			tEvent.fX, tEvent.fY, (unsigned)tEvent.iButtons);
+		break;
+	}
+	XUI_TEST_CHECK(bFound && tEvent.fX == 52 && tEvent.fY == 33 && tEvent.iButtons == iButtons &&
+		tEvent.iPointerId == iId && tEvent.iPointerType == iPointerType, "nested layout preserves the admitted pointer sample");
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed;
+}
+
+static int __xuiTestLayoutPointerSamples(void)
+{
+	int iFailed = 0;
+	iFailed |= __xuiTestLayoutPointerSample(XUI_EVENT_POINTER_DOWN, XUI_POINTER_TYPE_MOUSE);
+	iFailed |= __xuiTestLayoutPointerSample(XUI_EVENT_POINTER_MOVE, XUI_POINTER_TYPE_MOUSE);
+	iFailed |= __xuiTestLayoutPointerSample(XUI_EVENT_POINTER_UP, XUI_POINTER_TYPE_MOUSE);
+	iFailed |= __xuiTestLayoutPointerSample(XUI_EVENT_POINTER_WHEEL, XUI_POINTER_TYPE_MOUSE);
+	iFailed |= __xuiTestLayoutPointerSample(XUI_EVENT_POINTER_MOVE, XUI_POINTER_TYPE_TOUCH);
+	iFailed |= __xuiTestLayoutPointerSample(XUI_EVENT_POINTER_UP, XUI_POINTER_TYPE_TOUCH);
+	return iFailed;
+}
+
 int main(int argc, char** argv)
 {
 	xui_input_dispatch_log_t tLog;
@@ -494,7 +567,9 @@ int main(int argc, char** argv)
 	int iFailed;
 
 	if ( argc > 1 && strcmp(argv[1], "--mouse-chord") == 0 ) return __xuiTestMouseChords();
+	if ( argc > 1 && strcmp(argv[1], "--layout-pointer") == 0 ) return __xuiTestLayoutPointerSamples();
 	if ( __xuiTestMouseChords() != 0 ) return 1;
+	if ( __xuiTestLayoutPointerSamples() != 0 ) return 1;
 	memset(&tLog, 0, sizeof(tLog));
 	memset(&tExt, 0, sizeof(tExt));
 	memset(&tHotkeyOrder, 0, sizeof(tHotkeyOrder));

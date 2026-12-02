@@ -704,9 +704,12 @@ static int __xuiInputSetPointer(xui_context pContext, int fX, int fY, uint32_t i
 	     (fX > XUI_CONTEXT_MAX_VIEWPORT) || (fY > XUI_CONTEXT_MAX_VIEWPORT) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pContext->fPointerX = fX;
-	pContext->fPointerY = fY;
-	pContext->iPointerButtons = iButtons;
+	/* Hit testing can lay out and hide a widget, reloading the active pointer record. */
+	xui_pointer_state_t* pState = pContext->pInputPointerState;
+	pContext->fPointerX = pState->fPointerX = fX;
+	pContext->fPointerY = pState->fPointerY = fY;
+	pContext->iPointerButtons = pState->iPointerButtons = iButtons;
+	pState->bDown = iButtons != 0;
 	return XUI_OK;
 }
 
