@@ -8800,15 +8800,20 @@ static int __xuiCodeEditFindMove(xui_widget pWidget, const xui_find_options_t* p
 		 * is not part of the non-overlapping highlight projection. */
 		char* text = NULL;
 		int length;
+		xui_find_result_t tLocated;
 		iRet = __xuiCodeEditCopyDocumentRange(pData, iRangeStart, iRangeEnd, &text, &length);
 		if ( iRet == XUI_OK )
-			iRet = xuiFindText(text, length, pData->sFindPattern, iStartOffset - iRangeStart,
-				0, length, iFlags | XUI_FIND_WRAP, &tResult, pData->sError, (int)sizeof(pData->sError));
+			iRet = xuiFindLocateText(text, length, pData->sFindPattern, iStartOffset - iRangeStart,
+				0, length, iFlags | XUI_FIND_WRAP, &tLocated, pData->sError, (int)sizeof(pData->sError));
 		xrtFree(text);
-		if ( iRet != XUI_OK ) goto cleanup;
-		tResult.iStart += iRangeStart;
-		tResult.iEnd += iRangeStart;
-		index = __xuiCodeEditFindExactIndex(pData, tResult.iStart, tResult.iEnd);
+		if ( iRet < XUI_OK ) goto cleanup;
+		/* Neither half of the direct search can see a match spanning the caret. */
+		if ( iRet > XUI_OK ) {
+			tResult = tLocated;
+			tResult.iStart += iRangeStart;
+			tResult.iEnd += iRangeStart;
+			index = __xuiCodeEditFindExactIndex(pData, tResult.iStart, tResult.iEnd);
+		}
 	}
 	iActive = index;
 	pData->iFindActiveIndex = iActive;
