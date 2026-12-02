@@ -2797,12 +2797,51 @@ static int __xuiMenuSetOpenPolicy(xui_widget pWidget, xui_menu_data_t* pData, xu
 	return iRet;
 }
 
+static int __xuiMenuRevealInitialItem(xui_widget pPopup, xui_widget pMenu)
+{
+	xui_menu_data_t* pData = __xuiMenuGetData(pMenu);
+	if ( pData == NULL || pData->pPopup != pPopup ) return XUI_OK;
+	return __xuiMenuEnsureItemVisible(pData, pData->iHover);
+}
+
+static int __xuiMenuOpenPrepared(xui_widget pWidget, xui_menu_data_t* pData, xui_context pContext)
+{
+	xui_widget pPopup = pData->pPopup;
+	int iOldHover;
+	int iRet;
+
+	xuiInternalOperationEnter(pContext);
+	iRet = xuiPopupSetScroll(pPopup, 0.0f, 0.0f);
+	if ( iRet != XUI_OK || xuiInternalContextDestroyPending(pContext) ||
+	     __xuiMenuGetData(pWidget) != pData ) goto done;
+	iOldHover = pData->iHover;
+	pData->iPendingSubmenu = -1;
+	pData->fPendingSubmenuTime = 0.0f;
+	pData->iDeferredHover = -1;
+	pData->fDeferredHoverTime = 0.0f;
+	pData->bLastPointer = 0;
+	pData->bAimActive = 0;
+	pData->iHover = __xuiMenuNextEnabled(pData, -1, 1);
+	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK ) iRet = xuiInternalPopupOpenPrepared(pPopup, __xuiMenuRevealInitialItem, pWidget);
+	if ( !xuiInternalContextDestroyPending(pContext) && __xuiMenuGetData(pWidget) == pData ) {
+		if ( iRet != XUI_OK ) pData->iHover = iOldHover;
+		else {
+			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+			if ( iOldHover != pData->iHover ) __xuiMenuQueueAccessibleFocus(pWidget, pData);
+		}
+	}
+done:
+	xuiInternalOperationLeave(pContext);
+	return iRet;
+}
+
 XUI_API int xuiMenuOpenAt(xui_widget pWidget, xui_widget pOwner, float fX, float fY)
 {
 	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
 	xui_rect_t tAnchor;
 	xui_context pContext;
-	int iOldHover;
 	int iRet;
 
 	if ( pData == NULL || pData->pPopup == NULL ||
@@ -2825,32 +2864,13 @@ XUI_API int xuiMenuOpenAt(xui_widget pWidget, xui_widget pOwner, float fX, float
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetAnchor(pData->pPopup, XUI_POPUP_ANCHOR_FIXED);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetDirection(pData->pPopup, XUI_POPUP_DIRECTION_RIGHT_DOWN);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetGap(pData->pPopup, 0.0f);
-	if ( iRet == XUI_OK ) iRet = xuiPopupSetScroll(pData->pPopup, 0.0f, 0.0f);
-	if ( iRet != XUI_OK ) return iRet;
-	iOldHover = pData->iHover;
-	pData->iPendingSubmenu = -1;
-	pData->fPendingSubmenuTime = 0.0f;
-	pData->iDeferredHover = -1;
-	pData->fDeferredHoverTime = 0.0f;
-	pData->bLastPointer = 0;
-	pData->bAimActive = 0;
-	pData->iHover = __xuiMenuNextEnabled(pData, -1, 1);
-	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet == XUI_OK ) iRet = xuiPopupSetOpen(pData->pPopup, 1);
-	if ( iRet != XUI_OK && __xuiMenuGetData(pWidget) == pData ) pData->iHover = iOldHover;
-	if ( iRet == XUI_OK && __xuiMenuGetData(pWidget) == pData ) {
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-		if ( iOldHover != pData->iHover ) __xuiMenuQueueAccessibleFocus(pWidget, pData);
-	}
-	return iRet;
+	return iRet == XUI_OK ? __xuiMenuOpenPrepared(pWidget, pData, pContext) : iRet;
 }
 
 XUI_API int xuiMenuOpenForOwner(xui_widget pWidget, xui_widget pOwner)
 {
 	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
 	xui_context pContext;
-	int iOldHover;
 	int iRet;
 
 	if ( pData == NULL || pData->pPopup == NULL || pOwner == NULL || !xuiInternalWidgetIsValid(pOwner) ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -2867,25 +2887,7 @@ XUI_API int xuiMenuOpenForOwner(xui_widget pWidget, xui_widget pOwner)
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetAnchor(pData->pPopup, XUI_POPUP_ANCHOR_BOTTOM_LEFT);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetDirection(pData->pPopup, XUI_POPUP_DIRECTION_RIGHT_DOWN);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetGap(pData->pPopup, 2.0f);
-	if ( iRet == XUI_OK ) iRet = xuiPopupSetScroll(pData->pPopup, 0.0f, 0.0f);
-	if ( iRet != XUI_OK ) return iRet;
-	iOldHover = pData->iHover;
-	pData->iPendingSubmenu = -1;
-	pData->fPendingSubmenuTime = 0.0f;
-	pData->iDeferredHover = -1;
-	pData->fDeferredHoverTime = 0.0f;
-	pData->bLastPointer = 0;
-	pData->bAimActive = 0;
-	pData->iHover = __xuiMenuNextEnabled(pData, -1, 1);
-	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet == XUI_OK ) iRet = xuiPopupSetOpen(pData->pPopup, 1);
-	if ( iRet != XUI_OK && __xuiMenuGetData(pWidget) == pData ) pData->iHover = iOldHover;
-	if ( iRet == XUI_OK && __xuiMenuGetData(pWidget) == pData ) {
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-		if ( iOldHover != pData->iHover ) __xuiMenuQueueAccessibleFocus(pWidget, pData);
-	}
-	return iRet;
+	return iRet == XUI_OK ? __xuiMenuOpenPrepared(pWidget, pData, pContext) : iRet;
 }
 
 XUI_API int xuiMenuClose(xui_widget pWidget)

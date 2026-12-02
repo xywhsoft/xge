@@ -1193,6 +1193,9 @@ xui_widget xuiInternalInputFocusParent(xui_widget pWidget);
 int xuiInternalInputFocusContains(xui_widget pRoot, xui_widget pWidget);
 int xuiInternalInputFocusAllowed(xui_context pContext, xui_widget pWidget);
 #if XUI_ENABLE_POPUP
+/* Run the internal preparation after placement but before focus and open notification. */
+int xuiInternalPopupOpenPrepared(xui_widget pWidget, int (*onPrepare)(xui_widget, xui_widget),
+	xui_widget pOwner);
 xui_widget xuiInternalPopupPointerPassthroughOwner(xui_context pContext,
 	xui_widget pHit, float fX, float fY);
 int xuiInternalPopupBlocksDismissFocus(xui_widget pTarget, float fX, float fY);

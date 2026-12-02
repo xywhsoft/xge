@@ -669,7 +669,9 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
             break;
         case UIA_FrameworkIdPropertyId:
             out->vt = VT_BSTR; out->bstrVal = wide("XUI"); if (!out->bstrVal) hr = E_OUTOFMEMORY; break;
-        case UIA_IsControlElementPropertyId: case UIA_IsContentElementPropertyId: case UIA_IsOffscreenPropertyId:
+        case UIA_IsContentElementPropertyId:
+            out->vt = VT_BOOL; out->boolVal = sender->role == UIA_MenuBarControlTypeId ? VARIANT_FALSE : VARIANT_TRUE; break;
+        case UIA_IsControlElementPropertyId: case UIA_IsOffscreenPropertyId:
             out->vt = VT_BOOL; out->boolVal = VARIANT_TRUE; break;
         case UIA_IsEnabledPropertyId: case UIA_IsKeyboardFocusablePropertyId: case UIA_HasKeyboardFocusPropertyId:
             out->vt = VT_BOOL; out->boolVal = VARIANT_FALSE; break;
@@ -703,7 +705,9 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
 #endif
     case UIA_HelpTextPropertyId: text = a.sDescription; break;
     case UIA_FrameworkIdPropertyId: text = "XUI"; break;
-    case UIA_IsControlElementPropertyId: case UIA_IsContentElementPropertyId:
+    case UIA_IsContentElementPropertyId:
+        out->vt = VT_BOOL; out->boolVal = menu_bar_root(n, a.iRole) ? VARIANT_FALSE : VARIANT_TRUE; break;
+    case UIA_IsControlElementPropertyId:
         out->vt = VT_BOOL; out->boolVal = VARIANT_TRUE; break;
     case UIA_IsEnabledPropertyId: out->vt = VT_BOOL; out->boolVal = (a.iState & XUI_ACCESSIBLE_STATE_DISABLED) ? VARIANT_FALSE : VARIANT_TRUE; break;
     case UIA_IsOffscreenPropertyId: {

@@ -21,8 +21,10 @@ enum { UNCHANGED, DISABLE, NON_ASCII_MNEMONIC, APPEND, REPLACE, CLEAR_REPOPULATE
 	EXPAND_PROBE_FLUSH, EXPAND_PROBE_DRAIN, POPUP_PROBE_CONTEXT_OPEN, POPUP_PROBE_CONTEXT_DESTROY,
 	MODE_PROBE_F10, MODE_PROBE_DISABLE, GEOMETRY_MOVE, GEOMETRY_CLIP, GEOMETRY_RESTORE,
 	GEOMETRY_OPEN, GEOMETRY_MOVE_HWND, GEOMETRY_CLOSE,
-	MENU_FOCUS_CONTEXT, MENU_FOCUS_BAR, MENU_FOCUS_KEY };
-enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED };
+	MENU_FOCUS_CONTEXT, MENU_FOCUS_BAR, MENU_FOCUS_KEY,
+	MENU_REVEAL_AT, MENU_REVEAL_OWNER, MENU_REVEAL_BAR, MENU_REVEAL_DISABLED,
+	MENU_REVEAL_SCROLL_TOP, MENU_REVEAL_REOPEN, MENU_REVEAL_CLOSE };
+enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED, MENU_REVEAL_STATE };
 enum { BAR_X = 17, BAR_Y = 13, BAR_WIDTH = 340, BAR_HEIGHT = 28 };
 enum { ACCESS_KEY_MISMATCH = 16 };
 enum { ENABLE_EVENT_MISMATCH = 32 };
@@ -32,10 +34,14 @@ enum { POPUP_EVENTS_MISMATCH = 256 };
 enum { MODE_EVENTS_MISMATCH = 512 };
 enum { GEOMETRY_EVENTS_MISMATCH = 1024 };
 enum { MENU_FOCUS_MISMATCH = 2048 };
+enum { MENU_REVEAL_MISMATCH = 4096 };
+enum { CONTENT_VIEW_MISMATCH = 8192 };
+enum { MENU_REVEAL_INDEX = 20, MENU_REVEAL_COUNT = 22 };
 
 static xui_context context;
 static xui_widget bar, bar_clip, original_menu, replacement_menu, standalone_menu, nested_menu;
 static xui_widget focus_anchor, focus_context_menu;
+static xui_widget reveal_menu;
 static const xui_menu_item_t focus_items[] = {
 	{.sText = "Focus first", .iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED},
 	{.sText = "Focus disabled", .iType = XUI_MENU_ITEM_NORMAL},
@@ -174,6 +180,33 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			CHECK(xuiInputKeyUp(context, (int)lp, 0) == XUI_OK);
 			CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
 			break;
+		case MENU_REVEAL_AT: case MENU_REVEAL_OWNER: case MENU_REVEAL_BAR: case MENU_REVEAL_DISABLED: {
+			xui_menu_item_t items[MENU_REVEAL_COUNT];
+			const int disabled = wp == MENU_REVEAL_DISABLED;
+			reveal_menu = wp == MENU_REVEAL_BAR ? replacement_menu : focus_context_menu;
+			for (int j = 0; j < MENU_REVEAL_COUNT; ++j)
+				items[j] = (xui_menu_item_t){.iType = XUI_MENU_ITEM_NORMAL, .sText = "Skipped command"};
+			items[MENU_REVEAL_INDEX].sText = "Reveal target";
+			items[MENU_REVEAL_INDEX + 1].sText = "Reveal final";
+			if (!disabled) items[MENU_REVEAL_INDEX].iState = items[MENU_REVEAL_INDEX + 1].iState = XUI_MENU_ITEM_ENABLED;
+			CHECK(xuiMenuSetItems(reveal_menu, items, MENU_REVEAL_COUNT) == XUI_OK);
+			CHECK(xuiPopupSetMaxSize(xuiMenuGetPopupWidget(reveal_menu), 0, 90) == XUI_OK);
+			CHECK(xuiSetFocusWidget(context, focus_anchor) == XUI_OK);
+			if (wp == MENU_REVEAL_BAR) CHECK(xuiMenuBarOpenItem(bar, 0) == XUI_OK);
+			else if (wp == MENU_REVEAL_OWNER) CHECK(xuiMenuOpenForOwner(reveal_menu, focus_anchor) == XUI_OK);
+			else CHECK(xuiMenuOpenAt(reveal_menu, focus_anchor, 75, 55) == XUI_OK);
+			break;
+		}
+		case MENU_REVEAL_SCROLL_TOP:
+			CHECK(xuiPopupSetScroll(xuiMenuGetPopupWidget(reveal_menu), 0, 0) == XUI_OK);
+			break;
+		case MENU_REVEAL_REOPEN:
+			CHECK(xuiMenuOpenAt(reveal_menu, focus_anchor, 75, 55) == XUI_OK);
+			break;
+		case MENU_REVEAL_CLOSE:
+			CHECK(xuiMenuClose(reveal_menu) == XUI_OK);
+			reveal_menu = NULL;
+			break;
 		default: CHECK(0);
 		}
 		CHECK(xuiLayout(context) == XUI_OK);
@@ -189,6 +222,17 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case ORIGINAL_OPEN: return xuiMenuIsOpen(original_menu);
 		case REPLACEMENT_OPEN: return xuiMenuIsOpen(replacement_menu);
 		case BAR_FOCUSED: return xuiGetFocusWidget(context) == bar;
+		case MENU_REVEAL_STATE: {
+			xui_scroll_model_t scroll = {.iSize = sizeof(scroll)};
+			const int hover = xuiMenuGetHoverIndex(reveal_menu);
+			CHECK(xuiMenuIsOpen(reveal_menu));
+			CHECK(xuiPopupGetScrollSnapshot(xuiMenuGetPopupWidget(reveal_menu), &scroll) == XUI_OK);
+			const xui_rect_t row = xuiMenuGetItemRect(reveal_menu, MENU_REVEAL_INDEX);
+			CHECK(row.fY > scroll.tViewportRect.fH && row.fH > 0 && scroll.tViewportRect.fH >= row.fH);
+			if (hover < 0) return scroll.fScrollY == 0 ? 2 : -1;
+			CHECK(hover == MENU_REVEAL_INDEX);
+			return row.fY >= scroll.fScrollY && row.fY + row.fH <= scroll.fScrollY + scroll.tViewportRect.fH;
+		}
 		}
 	}
 	return DefWindowProcW(window, message, wp, lp);
@@ -665,10 +709,26 @@ static int check_bar(HWND window, IUIAutomation* client, IUIAutomationElement* m
 	POINT origin = {0, 0};
 	RECT bar_rect, title_rect;
 	BSTR help = NULL, bar_key = NULL, title_key = NULL;
-	BOOL focusable, title_focusable;
+	BOOL focusable, title_focusable, bar_control, bar_content, title_content;
 	IUIAutomationElement* parent = raw_parent(client, title);
+	IUIAutomationElement* content_parent = NULL;
+	IUIAutomationElement* bar_parent = NULL;
+	IUIAutomationTreeWalker* content_walker = NULL;
 	CHECK(same_element(client, parent, menubar));
 	IUIAutomationElement_Release(parent);
+	bar_parent = raw_parent(client, menubar);
+	HR(IUIAutomation_get_ContentViewWalker(client, &content_walker));
+	HR(IUIAutomationTreeWalker_GetParentElement(content_walker, title, &content_parent));
+	CHECK(content_parent != NULL);
+	HR(IUIAutomationElement_get_CurrentIsControlElement(menubar, &bar_control));
+	HR(IUIAutomationElement_get_CurrentIsContentElement(menubar, &bar_content));
+	HR(IUIAutomationElement_get_CurrentIsContentElement(title, &title_content));
+	int skipped_bar = same_element(client, content_parent, bar_parent);
+	printf("MenuBar UIA content view: bar control=%d content=%d, title content=%d, skips bar=%d\n",
+		!!bar_control, !!bar_content, !!title_content, skipped_bar);
+	IUIAutomationElement_Release(content_parent);
+	IUIAutomationElement_Release(bar_parent);
+	IUIAutomationTreeWalker_Release(content_walker);
 	CHECK(control_type(title) == UIA_MenuItemControlTypeId);
 	CHECK(ClientToScreen(window, &origin));
 	HR(IUIAutomationElement_get_CurrentBoundingRectangle(menubar, &bar_rect));
@@ -691,7 +751,47 @@ static int check_bar(HWND window, IUIAutomation* client, IUIAutomationElement* m
 	SysFreeString(title_key);
 	SysFreeString(bar_key);
 	SysFreeString(help);
-	return type == UIA_MenuBarControlTypeId ? 0 : 4;
+	const int content_matches = bar_control && !bar_content && title_content && skipped_bar;
+	return (type == UIA_MenuBarControlTypeId ? 0 : 4) | (content_matches ? 0 : CONTENT_VIEW_MISMATCH);
+}
+
+static int check_initial_reveal(HWND window, IUIAutomation* client, IUIAutomationElement* host)
+{
+	const UINT cases[] = {MENU_REVEAL_AT, MENU_REVEAL_OWNER, MENU_REVEAL_BAR, MENU_REVEAL_DISABLED};
+	const char* names[] = {"point", "owner", "bar", "all disabled"};
+	int result = 0;
+	for (unsigned j = 0; j < sizeof(cases) / sizeof(cases[0]); ++j) {
+		int disabled = cases[j] == MENU_REVEAL_DISABLED;
+		BOOL offscreen, menu_content, row_content;
+		CHECK(SendMessageW(window, MUTATE, cases[j], 0) == 1);
+		const LRESULT local = SendMessageW(window, READ_STATE, MENU_REVEAL_STATE, 0);
+		IUIAutomationElement* menu = find(client, host,
+			cases[j] == MENU_REVEAL_BAR ? L"Replacement popup" : L"Focus popup", TreeScope_Descendants);
+		IUIAutomationElement* row = find(client, menu, L"Reveal target", TreeScope_Children);
+		HR(IUIAutomationElement_get_CurrentIsOffscreen(row, &offscreen));
+		HR(IUIAutomationElement_get_CurrentIsContentElement(menu, &menu_content));
+		HR(IUIAutomationElement_get_CurrentIsContentElement(row, &row_content));
+		CHECK(menu_content && row_content);
+		int focused = !!has_focus(row);
+		printf("Menu initial reveal %s: local=%ld offscreen=%d focused=%d\n",
+			names[j], (long)local, !!offscreen, focused);
+		if (local != (disabled ? 2 : 1) || !!offscreen != disabled || focused == disabled)
+			result |= MENU_REVEAL_MISMATCH;
+		if (cases[j] == MENU_REVEAL_AT) {
+			CHECK(SendMessageW(window, MUTATE, MENU_REVEAL_SCROLL_TOP, 0) == 1);
+			HR(IUIAutomationElement_get_CurrentIsOffscreen(row, &offscreen));
+			CHECK(offscreen);
+			CHECK(SendMessageW(window, MUTATE, MENU_REVEAL_REOPEN, 0) == 1);
+			HR(IUIAutomationElement_get_CurrentIsOffscreen(row, &offscreen));
+			const LRESULT reopened = SendMessageW(window, READ_STATE, MENU_REVEAL_STATE, 0);
+			printf("Menu initial reveal same-open: local=%ld offscreen=%d\n", (long)reopened, !!offscreen);
+			if (reopened != 1 || offscreen || !has_focus(row)) result |= MENU_REVEAL_MISMATCH;
+		}
+		IUIAutomationElement_Release(row);
+		IUIAutomationElement_Release(menu);
+		CHECK(SendMessageW(window, MUTATE, MENU_REVEAL_CLOSE, 0) == 1);
+	}
+	return result;
 }
 
 static IUIAutomationElement* connect_host(IUIAutomation* client, HWND window)
@@ -1077,6 +1177,7 @@ static int run_client(HWND window)
 	result |= (DWORD)check_menu_focus(window, client, host, 1);
 	HR(IUIAutomation_RemoveFocusChangedEventHandler(client, &menu_focus_events.handler));
 	IUIAutomationCacheRequest_Release(menu_focus_cache);
+	result |= (DWORD)check_initial_reveal(window, client, host);
 	IUIAutomationElement_Release(other);
 	IUIAutomationElement_Release(menubar);
 	IUIAutomationElement_Release(host);

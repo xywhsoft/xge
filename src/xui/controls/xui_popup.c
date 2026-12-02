@@ -1026,7 +1026,8 @@ static void __xuiPopupNotify(xui_widget pWidget, xui_popup_data_t* pData)
 	}
 }
 
-static int __xuiPopupSetOpenOperation(xui_widget pWidget, xui_popup_data_t* pData, int bOpen, int bNotify)
+static int __xuiPopupSetOpenOperation(xui_widget pWidget, xui_popup_data_t* pData, int bOpen, int bNotify,
+	int (*onPrepare)(xui_widget, xui_widget), xui_widget pPreparedOwner)
 {
 	xui_context pContext;
 	uint64_t iRevision;
@@ -1050,7 +1051,10 @@ static int __xuiPopupSetOpenOperation(xui_widget pWidget, xui_popup_data_t* pDat
 			}
 			iRet = xuiOverlayBringToFront(pWidget);
 			if ( iRet != XUI_OK ) return iRet;
-			return __xuiPopupApplyPlacementData(pWidget, pData);
+			iRet = __xuiPopupApplyPlacementData(pWidget, pData);
+			if ( iRet == XUI_OK && onPrepare != NULL && __xuiPopupOperationCurrent(pContext, pWidget, pData, iRevision) )
+				iRet = onPrepare(pWidget, pPreparedOwner);
+			return iRet;
 		}
 		return XUI_OK;
 	}
@@ -1076,6 +1080,10 @@ static int __xuiPopupSetOpenOperation(xui_widget pWidget, xui_popup_data_t* pDat
 		if ( iRet != XUI_OK || !__xuiPopupOperationCurrent(pContext, pWidget, pData, iRevision) ) goto open_failed;
 		iRet = __xuiPopupApplyPlacementData(pWidget, pData);
 		if ( iRet != XUI_OK || !__xuiPopupOperationCurrent(pContext, pWidget, pData, iRevision) ) goto open_failed;
+		if ( onPrepare != NULL ) {
+			iRet = onPrepare(pWidget, pPreparedOwner);
+			if ( iRet != XUI_OK || !__xuiPopupOperationCurrent(pContext, pWidget, pData, iRevision) ) goto open_failed;
+		}
 		iRet = __xuiPopupFocusOpenTarget(pWidget, pData);
 		if ( iRet != XUI_OK || !__xuiPopupOperationCurrent(pContext, pWidget, pData, iRevision) ) goto open_failed;
 	} else {
@@ -1107,15 +1115,29 @@ open_failed:
 	return iRet;
 }
 
-static int __xuiPopupSetOpenInternal(xui_widget pWidget, xui_popup_data_t* pData, int bOpen, int bNotify)
+static int __xuiPopupSetOpenPrepared(xui_widget pWidget, xui_popup_data_t* pData, int bOpen, int bNotify,
+	int (*onPrepare)(xui_widget, xui_widget), xui_widget pPreparedOwner)
 {
 	xui_context pContext = pWidget->pContext;
 	int iRet;
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiPopupSetOpenOperation(pWidget, pData, bOpen, bNotify);
+	iRet = __xuiPopupSetOpenOperation(pWidget, pData, bOpen, bNotify, onPrepare, pPreparedOwner);
 	if ( iRet == XUI_OK ) iRet = __xuiPopupEnsureModalFocus(pContext);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
+}
+
+static int __xuiPopupSetOpenInternal(xui_widget pWidget, xui_popup_data_t* pData, int bOpen, int bNotify)
+{
+	return __xuiPopupSetOpenPrepared(pWidget, pData, bOpen, bNotify, NULL, NULL);
+}
+
+int xuiInternalPopupOpenPrepared(xui_widget pWidget, int (*onPrepare)(xui_widget, xui_widget),
+	xui_widget pOwner)
+{
+	xui_popup_data_t* pData = __xuiPopupGetData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	return __xuiPopupSetOpenPrepared(pWidget, pData, 1, 1, onPrepare, pOwner);
 }
 
 static int __xuiPopupPointerPress(int iType)
