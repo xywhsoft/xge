@@ -1,4 +1,4 @@
-/* Hold real UIA elements and patterns across MenuBar edits. */
+/* Check MenuBar's native type, topology, and retained UIA elements and patterns. */
 #define COBJMACROS
 #define INITGUID
 #include <windows.h>
@@ -12,9 +12,10 @@
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "MenuBar UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "MenuBar UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 
-enum { READY = WM_APP + 1, MUTATE, READ_STATE };
+enum { READY = WM_APP + 1, MUTATE, READ_STATE, FOCUS_TITLE };
 enum { UNCHANGED, DISABLE, APPEND, REPLACE, CLEAR_REPOPULATE, INSTALL_POPUP, RETARGET_POPUP };
-enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN };
+enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED };
+enum { BAR_X = 17, BAR_Y = 13, BAR_WIDTH = 340, BAR_HEIGHT = 28 };
 
 static xui_context context;
 static xui_widget bar, original_menu, replacement_menu;
@@ -39,7 +40,15 @@ static void on_select(xui_widget widget, int item, int selected, void* user)
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
+	if (message == WM_ACTIVATE) CHECK(LOWORD(wp) == WA_INACTIVE);
 	if (message == READY) return 1;
+	if (message == FOCUS_TITLE) {
+		if (wp) return xuiMenuBarSetHoverIndex(bar, -1) == XUI_OK;
+		xui_accessible_node_t title = {.iSize = sizeof(title)};
+		CHECK(xuiWidgetGetAccessibleNode(bar, 1, &title) == XUI_OK);
+		CHECK(xuiWidgetPerformAccessibleAction(bar, title.iId, XUI_ACCESSIBLE_ACTION_FOCUS, NULL) == XUI_OK);
+		return 1;
+	}
 	if (message == MUTATE) {
 		switch (wp) {
 		case UNCHANGED: CHECK(xuiMenuBarSetItems(bar, initial, 2) == XUI_OK); break;
@@ -73,12 +82,13 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case HOVER: return xuiMenuBarGetHoverIndex(bar);
 		case ORIGINAL_OPEN: return xuiMenuIsOpen(original_menu);
 		case REPLACEMENT_OPEN: return xuiMenuIsOpen(replacement_menu);
+		case BAR_FOCUSED: return xuiGetFocusWidget(context) == bar;
 		}
 	}
 	return DefWindowProcW(window, message, wp, lp);
 }
 
-static IUIAutomationElement* find(IUIAutomation* client, IUIAutomationElement* parent,
+static IUIAutomationElement* find_optional(IUIAutomation* client, IUIAutomationElement* parent,
 	const wchar_t* name, enum TreeScope scope)
 {
 	IUIAutomationCondition* condition = NULL;
@@ -89,8 +99,76 @@ static IUIAutomationElement* find(IUIAutomation* client, IUIAutomationElement* p
 	VariantClear(&property);
 	HR(IUIAutomationElement_FindFirst(parent, scope, condition, &result));
 	IUIAutomationCondition_Release(condition);
+	return result;
+}
+
+static IUIAutomationElement* find(IUIAutomation* client, IUIAutomationElement* parent,
+	const wchar_t* name, enum TreeScope scope)
+{
+	IUIAutomationElement* result = find_optional(client, parent, name, scope);
 	CHECK(result != NULL);
 	return result;
+}
+
+static int control_type(IUIAutomationElement* element)
+{
+	CONTROLTYPEID type;
+	HR(IUIAutomationElement_get_CurrentControlType(element, &type));
+	return type;
+}
+
+static BOOL same_element(IUIAutomation* client, IUIAutomationElement* a, IUIAutomationElement* b)
+{
+	BOOL same;
+	HR(IUIAutomation_CompareElements(client, a, b, &same));
+	return same;
+}
+
+static IUIAutomationElement* raw_parent(IUIAutomation* client, IUIAutomationElement* element)
+{
+	IUIAutomationTreeWalker* walker = NULL;
+	IUIAutomationElement* parent = NULL;
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	HR(IUIAutomationTreeWalker_GetParentElement(walker, element, &parent));
+	CHECK(parent != NULL);
+	IUIAutomationTreeWalker_Release(walker);
+	return parent;
+}
+
+static int check_bar(HWND window, IUIAutomation* client, IUIAutomationElement* menubar,
+	IUIAutomationElement* title)
+{
+	int type = control_type(menubar);
+	POINT origin = {0, 0};
+	RECT bar_rect, title_rect;
+	BSTR help = NULL, bar_key = NULL, title_key = NULL;
+	BOOL focusable, title_focusable;
+	IUIAutomationElement* parent = raw_parent(client, title);
+	CHECK(same_element(client, parent, menubar));
+	IUIAutomationElement_Release(parent);
+	CHECK(control_type(title) == UIA_MenuItemControlTypeId);
+	CHECK(ClientToScreen(window, &origin));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(menubar, &bar_rect));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(title, &title_rect));
+	CHECK(bar_rect.left == origin.x + BAR_X && bar_rect.top == origin.y + BAR_Y);
+	CHECK(bar_rect.right - bar_rect.left == BAR_WIDTH && bar_rect.bottom - bar_rect.top == BAR_HEIGHT);
+	CHECK(title_rect.left >= bar_rect.left && title_rect.right <= bar_rect.right && title_rect.right > title_rect.left);
+	CHECK(title_rect.top >= bar_rect.top && title_rect.bottom <= bar_rect.bottom && title_rect.bottom > title_rect.top);
+	HR(IUIAutomationElement_get_CurrentHelpText(menubar, &help));
+	CHECK(help && wcscmp(help, L"MenuBar audit description") == 0);
+	HR(IUIAutomationElement_get_CurrentAccessKey(menubar, &bar_key));
+	HR(IUIAutomationElement_get_CurrentAccessKey(title, &title_key));
+	HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(menubar, &focusable));
+	HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(title, &title_focusable));
+	printf("MenuBar UIA: root type=%d (expected %d); title type=%d; bounds and help text verified\n",
+		type, UIA_MenuBarControlTypeId, UIA_MenuItemControlTypeId);
+	printf("MenuBar UIA: access keys root=\"%ls\" title=\"%ls\"; keyboard focusable root=%d title=%d\n",
+		bar_key ? bar_key : L"", title_key ? title_key : L"", !!focusable, !!title_focusable);
+	CHECK(focusable && title_focusable);
+	SysFreeString(title_key);
+	SysFreeString(bar_key);
+	SysFreeString(help);
+	return type == UIA_MenuBarControlTypeId ? 0 : 4;
 }
 
 static IUIAutomationElement* connect_host(IUIAutomation* client, HWND window)
@@ -126,7 +204,34 @@ static void check_selection(HWND window, int expected_calls, int expected_index,
 	CHECK(SendMessageW(window, READ_STATE, VALUE, 0) == expected_value);
 }
 
-static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomationElement* menubar)
+static void check_popup(IUIAutomation* client, IUIAutomationElement* host,
+	IUIAutomationElement* title, const wchar_t* menu_name)
+{
+	IUIAutomationElement* menu = find(client, host, menu_name, TreeScope_Descendants);
+	IUIAutomationElement* command = find(client, menu, L"Example command", TreeScope_Children);
+	IUIAutomationElement* parent = raw_parent(client, command);
+	CHECK(control_type(menu) == UIA_MenuControlTypeId);
+	CHECK(control_type(command) == UIA_MenuItemControlTypeId);
+	CHECK(same_element(client, parent, menu));
+	IUIAutomationElement_Release(parent);
+	parent = raw_parent(client, menu);
+	printf("MenuBar UIA: %ls type=%d; command is its MenuItem child; popup parent=%s (type=%d)\n",
+		menu_name, UIA_MenuControlTypeId, same_element(client, parent, title) ? "title" :
+		(same_element(client, parent, host) ? "host" : "other"), control_type(parent));
+	IUIAutomationElement_Release(parent);
+	IUIAutomationElement_Release(command);
+	IUIAutomationElement_Release(menu);
+}
+
+static void check_popup_state(IUIAutomationExpandCollapsePattern* pattern, enum ExpandCollapseState expected)
+{
+	enum ExpandCollapseState state;
+	HR(IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(pattern, &state));
+	CHECK(state == expected);
+}
+
+static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomationElement* host,
+	IUIAutomationElement* menubar)
 {
 	IUIAutomationElement* title;
 	IUIAutomationExpandCollapsePattern* pattern = NULL;
@@ -134,10 +239,16 @@ static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomatio
 	title = find(client, menubar, L"Options", TreeScope_Children);
 	HR(IUIAutomationElement_GetCurrentPattern(title, UIA_ExpandCollapsePatternId, (IUnknown**)&pattern));
 	CHECK(pattern != NULL);
+	CHECK(find_optional(client, host, L"Original popup", TreeScope_Descendants) == NULL);
+	check_popup_state(pattern, ExpandCollapseState_Collapsed);
 	HR(IUIAutomationExpandCollapsePattern_Expand(pattern));
 	CHECK(SendMessageW(window, READ_STATE, ORIGINAL_OPEN, 0));
+	check_popup_state(pattern, ExpandCollapseState_Expanded);
+	check_popup(client, host, title, L"Original popup");
 	HR(IUIAutomationExpandCollapsePattern_Collapse(pattern));
 	CHECK(!SendMessageW(window, READ_STATE, ORIGINAL_OPEN, 0));
+	check_popup_state(pattern, ExpandCollapseState_Collapsed);
+	CHECK(find_optional(client, host, L"Original popup", TreeScope_Descendants) == NULL);
 	CHECK(SendMessageW(window, MUTATE, RETARGET_POPUP, 0) == 1);
 	HRESULT hr = IUIAutomationExpandCollapsePattern_Expand(pattern);
 	IUIAutomationExpandCollapsePattern_Release(pattern);
@@ -155,8 +266,12 @@ static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomatio
 	CHECK(pattern != NULL);
 	HR(IUIAutomationExpandCollapsePattern_Expand(pattern));
 	CHECK(SendMessageW(window, READ_STATE, REPLACEMENT_OPEN, 0));
+	check_popup_state(pattern, ExpandCollapseState_Expanded);
+	check_popup(client, host, title, L"Replacement popup");
 	HR(IUIAutomationExpandCollapsePattern_Collapse(pattern));
 	CHECK(!SendMessageW(window, READ_STATE, REPLACEMENT_OPEN, 0));
+	check_popup_state(pattern, ExpandCollapseState_Collapsed);
+	CHECK(find_optional(client, host, L"Replacement popup", TreeScope_Descendants) == NULL);
 	IUIAutomationExpandCollapsePattern_Release(pattern);
 	IUIAutomationElement_Release(title);
 	puts("MenuBar UIA: submenu retarget retired old Expand; fresh Expand and Collapse work");
@@ -179,6 +294,7 @@ static DWORD WINAPI client_thread(void* user)
 	menubar = find(client, host, L"MenuBar identity probe", TreeScope_Descendants);
 	old = find(client, menubar, L"Export", TreeScope_Children);
 	help = find(client, menubar, L"Help", TreeScope_Children);
+	result = (DWORD)check_bar(window, client, menubar, old);
 	old_invoke = invoke_pattern(old);
 	help_invoke = invoke_pattern(help);
 
@@ -205,7 +321,7 @@ static DWORD WINAPI client_thread(void* user)
 		check_selection(window, 3, 0, 30);
 		CHECK(name_hr == S_OK && name != NULL && wcscmp(name, L"Delete draft") == 0);
 		puts("MenuBar UIA: retained Export element read Delete draft and its retained Invoke ran value=30");
-		result = 2;
+		result |= 2;
 	} else {
 		CHECK(name_hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && stale_hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 		CHECK(IUIAutomationElement_SetFocus(old) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
@@ -240,7 +356,22 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationInvokePattern_Release(old_invoke);
 	IUIAutomationElement_Release(help);
 	IUIAutomationElement_Release(old);
-	result |= (DWORD)check_popup_retarget(window, client, menubar);
+	result |= (DWORD)check_popup_retarget(window, client, host, menubar);
+	/* Exercise widget focus without asking the UIA client to activate a native window. */
+	CHECK(SendMessageW(window, FOCUS_TITLE, 0, 0) == 1);
+	CHECK(SendMessageW(window, READ_STATE, BAR_FOCUSED, 0) && SendMessageW(window, READ_STATE, HOVER, 0) == 0);
+	other = find(client, menubar, L"Options", TreeScope_Children);
+	BOOL bar_focused, title_focused;
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(menubar, &bar_focused));
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(other, &title_focused));
+	printf("MenuBar UIA: title focus action highlighted title; HasKeyboardFocus root=%d title=%d\n",
+		!!bar_focused, !!title_focused);
+	if (bar_focused || !title_focused) result |= 8;
+	CHECK(SendMessageW(window, FOCUS_TITLE, 1, 0) == 1);
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(menubar, &bar_focused));
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(other, &title_focused));
+	CHECK(bar_focused && !title_focused);
+	IUIAutomationElement_Release(other);
 	IUIAutomationElement_Release(menubar);
 	IUIAutomationElement_Release(host);
 	IUIAutomation_Release(client);
@@ -274,14 +405,18 @@ int main(void)
 	CHECK(xuiSetViewportSize(context, 420, 240) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK);
 	CHECK(xuiSetRootWidget(context, root) == XUI_OK && xuiMenuBarCreate(context, &bar, NULL) == XUI_OK);
 	CHECK(xuiWidgetAddChild(root, bar) == XUI_OK && xuiWidgetSetAccessibleName(bar, "MenuBar identity probe") == XUI_OK);
-	CHECK(xuiWidgetSetRect(bar, (xui_rect_t){0, 0, 420, 28}) == XUI_OK);
+	CHECK(xuiWidgetSetAccessibleDescription(bar, "MenuBar audit description") == XUI_OK);
+	CHECK(xuiWidgetSetRect(bar, (xui_rect_t){BAR_X, BAR_Y, BAR_WIDTH, BAR_HEIGHT}) == XUI_OK);
 	CHECK(xuiMenuBarSetItems(bar, initial, 2) == XUI_OK && xuiMenuBarSetSelect(bar, on_select, NULL) == XUI_OK);
 	CHECK(xuiMenuCreate(context, &original_menu, NULL) == XUI_OK && xuiMenuSetItems(original_menu, &menu_item, 1) == XUI_OK);
 	CHECK(xuiMenuCreate(context, &replacement_menu, NULL) == XUI_OK && xuiMenuSetItems(replacement_menu, &menu_item, 1) == XUI_OK);
+	CHECK(xuiWidgetSetAccessibleName(original_menu, "Original popup") == XUI_OK);
+	CHECK(xuiWidgetSetAccessibleName(replacement_menu, "Replacement popup") == XUI_OK);
 	CHECK(xuiLayout(context) == XUI_OK);
 	CHECK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 420, 240}) == XUI_OK);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 	CHECK(IsWindowVisible(window));
+	CHECK(GetForegroundWindow() != window);
 	started = GetTickCount();
 	thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
 	CHECK(thread != NULL);
@@ -291,6 +426,8 @@ int main(void)
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
 	CHECK(GetExitCodeThread(thread, &result));
+	CHECK(GetForegroundWindow() != window);
+	puts("MenuBar UIA: probe never activated its host");
 	CloseHandle(thread);
 	xuiDestroy(context);
 	DestroyWindow(window);

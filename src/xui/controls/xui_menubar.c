@@ -828,6 +828,8 @@ static int __xuiMenuBarSetHover(xui_widget pWidget, xui_menubar_data_t* pData, i
 		return iRet;
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	if ( xuiGetFocusWidget(pWidget->pContext) == pWidget )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	return iRet;
 }
 
@@ -1719,6 +1721,19 @@ static int __xuiMenuBarAccessibleCount(xui_widget pWidget, void* pUser)
 	return (pData != NULL) ? pData->iItemCount + 1 : 0;
 }
 
+static int __xuiMenuBarAccessibleFocus(xui_widget pWidget, uint64_t* pNodeId, void* pUser)
+{
+	const xui_menubar_data_t* pData = pUser;
+	if ( pData == NULL || pNodeId == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	const int iIndex = pData->iHover;
+	*pNodeId = 1;
+	if ( xuiGetFocusWidget(pWidget->pContext) == pWidget && iIndex >= 0 && iIndex < pData->iItemCount &&
+	     __xuiMenuBarItemEnabled(&pData->arrItems[iIndex]) ) {
+		*pNodeId = pData->arrAccessibleItemIds[iIndex];
+	}
+	return XUI_OK;
+}
+
 static int __xuiMenuBarAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser)
 {
@@ -1764,7 +1779,12 @@ static int __xuiMenuBarAccessibleGet(xui_widget pWidget, int iIndex,
 	pNode->tBounds = (xui_rect_t){tWorld.fX + tItem.fX, tWorld.fY + tItem.fY, tItem.fW, tItem.fH};
 	pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
 	if ( !__xuiMenuBarItemEnabled(pItem) ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
-	if ( iItem == pData->iHover ) pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
+	if ( iItem == pData->iHover ) {
+		uint64_t iFocused;
+		pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
+		if ( __xuiMenuBarAccessibleFocus(pWidget, &iFocused, pData) == XUI_OK && iFocused == pNode->iId )
+			pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
+	}
 	if ( pItem->pMenu != NULL ) {
 		pNode->iState |= (iItem == pData->iOpen && __xuiMenuBarMenuValid(pWidget, pItem->pMenu) &&
 			xuiMenuIsOpen(pItem->pMenu)) ? XUI_ACCESSIBLE_STATE_EXPANDED : XUI_ACCESSIBLE_STATE_COLLAPSED;
@@ -1852,6 +1872,7 @@ static int __xuiMenuBarInit(xui_widget pWidget, void* pTypeData, const void* pCr
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAccessibilityProvider(pWidget,
 		__xuiMenuBarAccessibleCount, __xuiMenuBarAccessibleGet,
 		__xuiMenuBarAccessibleAction, pData);
+	if ( iRet == XUI_OK ) iRet = xuiInternalAccessibilitySetFocusResolver(pWidget, __xuiMenuBarAccessibleFocus);
 	if ( iRet == XUI_OK ) iRet = xuiHotKeyRegister(xuiWidgetGetContext(pWidget),
 		pWidget, XUI_KEY_F10, 0u, __xuiMenuBarHotkeyEvent, NULL);
 	if ( iRet != XUI_OK ) return iRet;
@@ -2261,7 +2282,11 @@ XUI_API int xuiMenuBarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnable
 		pData->iChangeCount = iOldChangeCount;
 	} else {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-		if ( pData->iHover != iOldHover ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+		if ( pData->iHover != iOldHover ) {
+			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+			if ( xuiGetFocusWidget(pWidget->pContext) == pWidget )
+				xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+		}
 	}
 	return __xuiMenuBarFinishItemChange(pWidget, pData, bDismissed, iRet);
 }

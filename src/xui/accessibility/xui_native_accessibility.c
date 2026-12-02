@@ -431,6 +431,20 @@ static int is_radio_group(xui_widget widget)
 #endif
     return 0;
 }
+
+static bool menu_bar_root(const native_node* node, int role)
+{
+#if XUI_ENABLE_MENUBAR
+    if (!node->host && node->id == 1 && node->widget && role == XUI_ACCESSIBLE_ROLE_MENU) {
+        xui_widget_type type = xuiWidgetFindType(node->widget->pContext, "menubar");
+        return type && xuiWidgetIsType(node->widget, type);
+    }
+#else
+    (void)node;
+    (void)role;
+#endif
+    return false;
+}
 static xui_widget radio_group_parent(native_node* n)
 {
     xui_widget parent = n->id == 1 ? xuiWidgetGetParent(n->widget) : NULL;
@@ -588,7 +602,11 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
     }
     hr = read_node(n, &a);
     if (SUCCEEDED(hr)) switch (id) {
-    case UIA_ControlTypePropertyId: out->vt = VT_I4; out->lVal = n->host ? UIA_PaneControlTypeId : control_type(a.iRole); break;
+    case UIA_ControlTypePropertyId:
+        out->vt = VT_I4;
+        out->lVal = n->host ? UIA_PaneControlTypeId :
+            menu_bar_root(n, a.iRole) ? UIA_MenuBarControlTypeId : control_type(a.iRole);
+        break;
     case UIA_NamePropertyId:
         text = a.sName && *a.sName ? a.sName :
             control_type(a.iRole) == UIA_TextControlTypeId ? a.sValue : ""; break;
