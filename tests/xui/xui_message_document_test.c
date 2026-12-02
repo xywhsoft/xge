@@ -250,6 +250,7 @@ static void test_message_image_registry_update(void)
 
 static void test_cross_message_selection(void)
 {
+    static const char first_source[] = "[Alpha first line.](https://example.tests/xge/rich)\n";
     xui_test_proxy_state_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
@@ -265,7 +266,7 @@ static void test_cross_message_selection(void)
     xui_doc_range_t range;
     char selected[512], forward[512];
     int body_x[5] = {0}, body_y[5] = {0};
-    int i;
+    int i, activations = 0, release_failures = 0;
     xui_rect_i_t damage = {0, 0, 480, 600};
     uint32_t first_selection_color = XUI_COLOR_RGBA(201, 81, 43, 117);
     uint32_t last_selection_color = XUI_COLOR_RGBA(63, 171, 89, 119);
@@ -280,7 +281,7 @@ static void test_cross_message_selection(void)
     doc_desc.iMarkdownDialect = XUI_MD_GFM;
     CHECK(xuiDocumentCreate(&doc_desc, &first) == XUI_OK);
     CHECK(xuiDocumentCreate(&doc_desc, &last) == XUI_OK);
-    CHECK(xuiDocumentLoadMarkdown(first, "Alpha first line.\n", strlen("Alpha first line.\n")) == XUI_OK);
+    CHECK(xuiDocumentLoadMarkdown(first, first_source, sizeof(first_source) - 1) == XUI_OK);
     CHECK(xuiDocumentLoadMarkdown(last, "Gamma final line.\n", strlen("Gamma final line.\n")) == XUI_OK);
     for (i = 0; i < 5; i++) {
         nodes[i].iSize = sizeof(nodes[i]);
@@ -303,6 +304,8 @@ static void test_cross_message_selection(void)
     binding.iSize = sizeof(binding);
     binding.pDocument = first;
     binding.iSelectionColor = first_selection_color;
+    binding.onActivate = activated;
+    binding.pUser = &activations;
     CHECK(xuiMessageListSetNodeDocument(list, "first", &binding) == XUI_OK);
     binding.pDocument = last;
     binding.iSelectionColor = last_selection_color;
@@ -369,6 +372,93 @@ static void test_cross_message_selection(void)
     CHECK(xuiMessageListGetNodeDocumentSelection(list, "last", &range) == XUI_OK);
     CHECK(range.tAnchor.iNodeId == XUI_DOCUMENT_ROOT && range.tAnchor.iOffset == 0);
     CHECK(range.tCaret.iNodeId == XUI_DOCUMENT_ROOT && range.tCaret.iOffset > 0);
+    {
+        const struct { int from, from_dx, via, via_dx, to, to_dx; } cases[] = {
+            {0, 2, 1, 45, 3, 90}, /* Rich to rich, past a plain and a system row. */
+            {3, 90, -1, 0, 1, 35}, /* Rich to plain, backwards without a move. */
+            {1, 35, 4, 45, 3, 90}, /* Plain to rich, retracting from a later plain row. */
+            {1, 35, -1, 0, 4, 45}, /* Plain to plain, across a rich row without a move. */
+        };
+        for (size_t j = 0; j < sizeof(cases) / sizeof(cases[0]); ++j) {
+            int from_x = body_x[cases[j].from] + cases[j].from_dx, from_y = body_y[cases[j].from];
+            int to_x = body_x[cases[j].to] + cases[j].to_dx, to_y = body_y[cases[j].to];
+            drag_selection(context, from_x, from_y, to_x, to_y);
+            CHECK(xuiMessageListGetSelectedText(list, forward, sizeof(forward)) > 1);
+            CHECK(xuiInputPointerDown(context, from_x, from_y,
+                XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+            dispatch(context);
+            if (cases[j].via >= 0) {
+                CHECK(xuiInputPointerMove(context, body_x[cases[j].via] + cases[j].via_dx,
+                    body_y[cases[j].via], XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+                dispatch(context);
+            }
+            CHECK(xuiInputPointerUp(context, to_x, to_y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+            dispatch(context);
+            CHECK(xuiGetPointerCapture(context) == NULL && xuiMessageListGetScroll(list) == 0);
+            int bytes = xuiMessageListGetSelectedText(list, selected, sizeof(selected));
+            printf("Release selection case %zu: %d bytes, reference %zu\n", j + 1,
+                bytes ? bytes - 1 : 0, strlen(forward));
+            if (bytes <= 1 || strcmp(forward, selected) != 0) release_failures++;
+        }
+    }
+    {
+        int x = body_x[0] + 2, y = body_y[0];
+        xui_doc_position_t start, end;
+        CHECK(xuiMessageListHitNodeDocument(list, "first", x, y, &start) == XUI_OK &&
+            xuiMessageListHitNodeDocument(list, "first", x + 64, y, &end) == XUI_OK &&
+            start.iNodeId == end.iNodeId && start.iOffset < end.iOffset);
+        CHECK(activations == 0);
+        CHECK(xuiInputPointerDown(context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+        dispatch(context);
+        CHECK(xuiInputPointerUp(context, x + 64, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+        dispatch(context);
+        int bytes = xuiMessageListGetSelectedText(list, selected, sizeof(selected));
+        printf("Release within link: %d bytes, %d activations\n", bytes ? bytes - 1 : 0, activations);
+        if (bytes <= 1 || activations != 0) release_failures++;
+        int before_click = activations;
+        CHECK(xuiInputPointerDown(context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+        dispatch(context);
+        CHECK(xuiInputPointerUp(context, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+        dispatch(context);
+        CHECK(activations == before_click + 1 && xuiMessageListGetSelectedText(list, selected, sizeof(selected)) == 0);
+    }
+    {
+        int from_x = body_x[0] + 2, from_y = body_y[0], to_x = body_x[3] + 90, to_y = body_y[3];
+        int height = to_y + 4;
+        drag_selection(context, from_x, from_y, to_x, to_y);
+        CHECK(xuiMessageListGetSelectedText(list, forward, sizeof(forward)) > 1);
+        CHECK(xuiInputViewport(context, 480, height) == XUI_OK &&
+            xuiWidgetSetRect(list, (xui_rect_t){0, 0, 480, height}) == XUI_OK);
+        CHECK(xuiMessageListScrollToEnd(list) == XUI_OK && xuiMessageListGetScroll(list) > 0 &&
+            xuiMessageListSetScroll(list, 0) == XUI_OK);
+        CHECK(xuiInputPointerDown(context, from_x, from_y,
+            XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+        dispatch(context);
+        CHECK(xuiGetPointerCapture(context) == list);
+        CHECK(xuiInputPointerUp(context, to_x, to_y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+        dispatch(context);
+        CHECK(xuiGetPointerCapture(context) == NULL && xuiMessageListGetScroll(list) == 0);
+        int bytes = xuiMessageListGetSelectedText(list, selected, sizeof(selected));
+        printf("Release near scroll edge: %d bytes, scroll %.0f\n",
+            bytes ? bytes - 1 : 0, xuiMessageListGetScroll(list));
+        if (bytes <= 1 || strcmp(forward, selected) != 0) release_failures++;
+        else {
+            CHECK(xuiMessageListCopySelection(list) == XUI_OK &&
+                !strcmp(xuiTestProxyGetClipboardText(&proxy), forward));
+        }
+
+        CHECK(xuiInputPointerDown(context, from_x, from_y,
+            XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+        dispatch(context);
+        CHECK(xuiGetPointerCapture(context) == list && xuiReleasePointerCapture(context, list) == XUI_OK);
+        dispatch(context);
+        CHECK(xuiInputPointerUp(context, to_x, to_y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+        dispatch(context);
+        CHECK(xuiGetPointerCapture(context) == NULL && xuiMessageListGetSelectedText(list, selected, sizeof(selected)) == 0);
+        CHECK(xuiInputViewport(context, 480, 600) == XUI_OK &&
+            xuiWidgetSetRect(list, (xui_rect_t){0, 0, 480, 600}) == XUI_OK);
+    }
+    CHECK(release_failures == 0);
     CHECK(xuiMessageListClearTextSelection(list) == XUI_OK);
     CHECK(xuiMessageListGetSelectedText(list, selected, sizeof(selected)) == 0);
     CHECK(xuiMessageListGetNodeDocumentSelection(list, "first", &range) == XUI_ERROR_NOT_FOUND);
@@ -1620,8 +1710,12 @@ static void test_message_task_toggle(void)
     puts("MessageList task checkbox: Rich/Markdown host transaction, pointer cancel and accessibility passed");
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--mixed-selection")) {
+        test_cross_message_selection();
+        return 0;
+    }
     test_message_task_toggle();
     test_message_accessibility();
     test_message_structured_accessibility();

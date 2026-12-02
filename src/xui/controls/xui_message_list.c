@@ -3156,6 +3156,39 @@ static int __xuiMessageResolveSelectionEndpoint(xui_widget pWidget, xui_message_
 	return 1;
 }
 
+static xui_message_document_binding_t* __xuiMessagePressedDocument(xui_message_list_data_t* pData)
+{
+	int iNode = pData->iDocumentSelectionNode;
+	return pData->bDocumentSelecting && iNode >= 0 && iNode < pData->iNodeCount ?
+		pData->arrNodes[iNode].pDocumentBinding : NULL;
+}
+
+static int __xuiMessageUpdateSelectionEndpoint(xui_widget pWidget,
+	xui_message_list_data_t* pData, float fX, float fY)
+{
+	xui_doc_position_t tHit;
+	xui_message_document_binding_t* pBinding;
+	int iNode, iOffset;
+	if ( !__xuiMessageResolveSelectionEndpoint(pWidget, pData, fX, fY,
+	     pData->iSelectionAnchorNode, &iNode, &iOffset, &tHit) ||
+	     (!pData->bSelecting && !pData->bDocumentSelecting) ) return 0;
+	if ( iNode == pData->iSelectionActiveNode && iOffset == pData->iSelectionActiveOffset &&
+	     tHit.iKind == pData->tSelectionActiveDocument.iKind &&
+	     tHit.iNodeId == pData->tSelectionActiveDocument.iNodeId &&
+	     tHit.iOffset == pData->tSelectionActiveDocument.iOffset &&
+	     tHit.iAffinity == pData->tSelectionActiveDocument.iAffinity ) return 0;
+	pData->iSelectionActiveNode = iNode;
+	pData->iSelectionActiveOffset = iOffset;
+	pData->tSelectionActiveDocument = tHit;
+	pBinding = __xuiMessagePressedDocument(pData);
+	if ( pBinding != NULL ) {
+		if ( iNode == pBinding->iIndex ) pBinding->tSelection.tCaret = tHit;
+		pBinding->iPressedNode = 0;
+	}
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	return 1;
+}
+
 static void __xuiMessageSetTextSelection(xui_message_list_data_t* pData, int iAnchorNode, int iAnchorOffset, int iActiveNode, int iActiveOffset)
 {
 	if ( pData == NULL ) return;
@@ -3530,39 +3563,7 @@ static int __xuiMessageEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 				XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		if ( pData->bDocumentSelecting && pData->iDocumentSelectionNode >= 0 &&
-		     pData->iDocumentSelectionNode < pData->iNodeCount ) {
-			pBinding = pData->arrNodes[pData->iDocumentSelectionNode].pDocumentBinding;
-			if ( pBinding != NULL ) {
-				tContent = xuiWidgetGetContentRect(pWidget);
-				tWorld = xuiWidgetGetWorldRect(pWidget);
-				fMaxScroll = __xuiMessageMax(0.0f, pData->fContentHeight - tContent.fH);
-				fOldScroll = pData->fScrollY;
-				if ( pEvent->fY < tWorld.fY + tContent.fY + 12.0f ) pData->fScrollY -= pData->tMetrics.fWheelStep * 0.35f;
-				else if ( pEvent->fY > tWorld.fY + tContent.fY + tContent.fH - 12.0f ) pData->fScrollY += pData->tMetrics.fWheelStep * 0.35f;
-				pData->fScrollY = __xuiMessageClamp(pData->fScrollY, 0.0f, fMaxScroll);
-				if ( pData->fScrollY != fOldScroll ) bChanged = 1;
-			if ( __xuiMessageResolveSelectionEndpoint(pWidget, pData, pEvent->fX, pEvent->fY,
-				     pData->iSelectionAnchorNode, &iTextNode, &iTextOffset, &tDocumentHit) &&
-				     (pData->iSelectionActiveNode != iTextNode ||
-				      pData->iSelectionActiveOffset != iTextOffset ||
-				      pData->tSelectionActiveDocument.iNodeId != tDocumentHit.iNodeId ||
-				      pData->tSelectionActiveDocument.iOffset != tDocumentHit.iOffset ||
-				      pData->tSelectionActiveDocument.iAffinity != tDocumentHit.iAffinity) ) {
-					pData->iSelectionActiveNode = iTextNode;
-					pData->iSelectionActiveOffset = iTextOffset;
-					pData->tSelectionActiveDocument = tDocumentHit;
-					if ( iTextNode == pData->iDocumentSelectionNode )
-						pBinding->tSelection.tCaret = tDocumentHit;
-					pBinding->iPressedNode = 0;
-					bChanged = 1;
-					xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-				}
-			}
-			if ( bChanged ) return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( pData->bSelecting ) {
+		if ( pData->bSelecting || __xuiMessagePressedDocument(pData) != NULL ) {
 			tContent = xuiWidgetGetContentRect(pWidget);
 			tWorld = xuiWidgetGetWorldRect(pWidget);
 			fMaxScroll = __xuiMessageMax(0.0f, pData->fContentHeight - tContent.fH);
@@ -3571,22 +3572,11 @@ static int __xuiMessageEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 			else if ( pEvent->fY > tWorld.fY + tContent.fY + tContent.fH - 12.0f ) pData->fScrollY += pData->tMetrics.fWheelStep * 0.35f;
 			pData->fScrollY = __xuiMessageClamp(pData->fScrollY, 0.0f, fMaxScroll);
 			if ( pData->fScrollY != fOldScroll ) bChanged = 1;
-		}
-		if ( pData->bSelecting &&
-		     __xuiMessageResolveSelectionEndpoint(pWidget, pData, pEvent->fX, pEvent->fY,
-		         pData->iSelectionAnchorNode, &iTextNode, &iTextOffset, &tDocumentHit) ) {
-			if ( iTextNode != pData->iSelectionActiveNode || iTextOffset != pData->iSelectionActiveOffset ||
-			     pData->tSelectionActiveDocument.iNodeId != tDocumentHit.iNodeId ||
-			     pData->tSelectionActiveDocument.iOffset != tDocumentHit.iOffset ||
-			     pData->tSelectionActiveDocument.iAffinity != tDocumentHit.iAffinity ) {
-				pData->iSelectionActiveNode = iTextNode;
-				pData->iSelectionActiveOffset = iTextOffset;
-				pData->tSelectionActiveDocument = tDocumentHit;
+			if ( __xuiMessageUpdateSelectionEndpoint(pWidget, pData, pEvent->fX, pEvent->fY) )
 				bChanged = 1;
-				xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-			}
 		}
 		if ( bChanged ) return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		if ( pData->bDocumentSelecting ) return XUI_EVENT_DISPATCH_STOP;
 	} else if ( pEvent->iType == XUI_EVENT_POINTER_LEAVE ) {
 		if ( pData->iHover != -1 && !pData->bSelecting ) {
 			pData->iHover = -1;
@@ -3723,7 +3713,8 @@ static int __xuiMessageEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 			XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	} else if ( pEvent->iType == XUI_EVENT_POINTER_UP ) {
-		if ( !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) )
+		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ||
+		     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) )
 			return XUI_OK;
 		if ( pData->iPressedTaskNode != 0 ) {
 			xui_doc_node_id iPressed = pData->iPressedTaskNode;
@@ -3761,41 +3752,41 @@ static int __xuiMessageEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 			if ( iRet == XUI_OK ) iRet = iReleaseRet;
 			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
-		if ( pData->bDocumentSelecting ) {
-			int iDocumentIndex = pData->iDocumentSelectionNode;
-			xui_doc_node_id iPressedNode = 0;
-			if ( iDocumentIndex >= 0 && iDocumentIndex < pData->iNodeCount &&
-			     pData->arrNodes[iDocumentIndex].pDocumentBinding != NULL )
-				iPressedNode = pData->arrNodes[iDocumentIndex]
-					.pDocumentBinding->iPressedNode;
-			{
-				int iRet = __xuiMessageCancelPointer(pWidget, pData);
-				if ( iRet != XUI_OK ) return iRet;
-			}
-			if ( iDocumentIndex >= 0 &&
-			     iDocumentIndex < pData->iNodeCount &&
-			     (pBinding = pData->arrNodes[iDocumentIndex].pDocumentBinding) != NULL &&
-			     iPressedNode != 0 && (pBinding->onActivateOwned || pBinding->tDesc.onActivate) &&
-			     __xuiMessageHitDocument(pWidget, pData, iDocumentIndex,
-			         pEvent->fX, pEvent->fY, 0, &tDocumentHit) == XUI_OK &&
-			     tDocumentHit.iNodeId == iPressedNode ) {
-				xui_document_snapshot pSnapshot = NULL;
-				xui_doc_node_info_t tInfo = {0};
-				tInfo.iSize = sizeof(tInfo);
-				if ( xuiDocumentAcquireSnapshot(pBinding->pDocument, &pSnapshot) == XUI_OK ) {
-                    int notified=XUI_OK;
-                    if(xuiDocumentSnapshotGetNode(pSnapshot,tDocumentHit.iNodeId,&tInfo)==XUI_OK && __xuiMessageDocumentNodeActivatable(&tInfo))
-                        notified=__xuiMessageBindingActivate(pBinding,pSnapshot,tDocumentHit.iNodeId);
-                    xuiDocumentSnapshotRelease(pSnapshot);if(notified!=XUI_OK)return notified;
-				}
-			}
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( pData->bSelecting || pData->tPointerOwner.bActive ) {
+		/* The release may be the only input at this point. Unlike move it
+		 * commits the endpoint without stepping edge scrolling. */
+		bChanged = (pData->bSelecting || __xuiMessagePressedDocument(pData) != NULL) &&
+			__xuiMessageUpdateSelectionEndpoint(pWidget, pData, pEvent->fX, pEvent->fY);
+		pBinding = __xuiMessagePressedDocument(pData);
+		int iDocumentIndex = pBinding != NULL ? pBinding->iIndex : -1;
+		xui_doc_node_id iPressedNode = pBinding != NULL ? pBinding->iPressedNode : 0;
+		{
 			int iRet = __xuiMessageCancelPointer(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
+			if ( bChanged ) {
+				iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+				return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+			}
 		}
+		if ( iPressedNode != 0 && iDocumentIndex >= 0 &&
+		     iDocumentIndex < pData->iNodeCount &&
+		     (pBinding = pData->arrNodes[iDocumentIndex].pDocumentBinding) != NULL &&
+		     (pBinding->onActivateOwned || pBinding->tDesc.onActivate) &&
+		     __xuiMessageHitDocument(pWidget, pData, iDocumentIndex,
+		         pEvent->fX, pEvent->fY, 0, &tDocumentHit) == XUI_OK &&
+		     tDocumentHit.iNodeId == iPressedNode ) {
+			xui_document_snapshot pSnapshot = NULL;
+			xui_doc_node_info_t tInfo = {0};
+			tInfo.iSize = sizeof(tInfo);
+			if ( xuiDocumentAcquireSnapshot(pBinding->pDocument, &pSnapshot) == XUI_OK ) {
+				int iRet = XUI_OK;
+				if ( xuiDocumentSnapshotGetNode(pSnapshot, tDocumentHit.iNodeId, &tInfo) == XUI_OK &&
+				     __xuiMessageDocumentNodeActivatable(&tInfo) )
+					iRet = __xuiMessageBindingActivate(pBinding, pSnapshot, tDocumentHit.iNodeId);
+				xuiDocumentSnapshotRelease(pSnapshot);
+				if ( iRet != XUI_OK ) return iRet;
+			}
+		}
+		return XUI_EVENT_DISPATCH_STOP;
 	} else if ( pEvent->iType == XUI_EVENT_POINTER_CLICK || pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK ) {
 		iIndex = __xuiMessageGetIndexAtData(pWidget, pData, pEvent->fX, pEvent->fY);
 		if ( iIndex >= 0 ) {
