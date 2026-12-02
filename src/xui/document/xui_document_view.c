@@ -69,12 +69,18 @@ static void doc_view_register_styles(xui_context context, xui_widget_type type)
     }
 }
 
-doc_view_data* doc_view_get(xui_widget widget)
+static doc_view_data* doc_view_lookup(xui_widget widget, int* is_base_view)
 {
     xui_widget_type type;
     if (!widget || !xuiInternalWidgetIsValid(widget) || widget->pContext->bCloseRequested) return NULL;
     type = xuiWidgetFindType(xuiWidgetGetContext(widget), "document-view");
-    return type && xuiWidgetIsType(widget, type) ? xuiWidgetGetTypeData(widget) : NULL;
+    if (!type || !xuiWidgetIsType(widget, type)) return NULL;
+    if (is_base_view) *is_base_view = xuiWidgetGetType(widget) == type;
+    return xuiWidgetGetTypeData(widget);
+}
+doc_view_data* doc_view_get(xui_widget widget)
+{
+    return doc_view_lookup(widget, NULL);
 }
 void doc_view_find_invalidate(doc_view_data* v)
 {
@@ -897,13 +903,17 @@ XUI_API int xuiDocumentViewGetRenderStats(xui_widget widget, xui_doc_renderer_st
     doc_view_data* v = doc_view_get(widget);
     return v && v->renderer ? xuiDocumentRendererGetStats(v->renderer, stats) : XUI_ERROR_INVALID_ARGUMENT;
 }
-XUI_API int xuiDocumentViewHitTest(xui_widget widget, double x, double y, xui_doc_position_t* position)
+static int doc_view_hit_test(doc_view_data* v, double x, double y, xui_doc_position_t* position)
 {
-    doc_view_data* v = doc_view_get(widget); xui_rect_t content; int result;
+    xui_rect_t content; int result;
     if (!v) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_view_layout(v); if (result != XUI_OK) return result;
-    content = xuiWidgetGetContentRect(widget);
+    content = xuiWidgetGetContentRect(v->widget);
     return xuiDocumentRendererHitTest(v->renderer, x - content.fX + v->scroll_x, y - content.fY + v->scroll_y, position);
+}
+XUI_API int xuiDocumentViewHitTest(xui_widget widget, double x, double y, xui_doc_position_t* position)
+{
+    return doc_view_hit_test(doc_view_get(widget), x, y, position);
 }
 static void doc_view_cell_local(doc_view_data* v, xui_doc_cell_hit_t* out)
 {
@@ -1234,14 +1244,65 @@ int doc_view_extend_table_selection(doc_view_data* v, int key)
     }
     return XUI_OK;
 }
+/* A caret hit prepares the block, but may snap from blank space to nearby
+ * text. Activation requires a rendered fragment inside the view's clip. */
+static xui_doc_node_id doc_view_activation_node(doc_view_data* v, int is_base_view,
+    double x, double y, xui_doc_node_id nearest)
+{
+    xui_document_renderer r = v->renderer;
+    xui_rect_t content;
+    const doc_render_block* block;
+    size_t index, first = 0, end, i;
+    if (!is_base_view || r->mode != XUI_DOC_VISUAL) return nearest;
+    content = xuiWidgetGetContentRect(v->widget);
+    if (!r->count || x < content.fX || x >= content.fX + content.fW ||
+        y < content.fY || y >= content.fY + content.fH) return 0;
+    x = x - content.fX + v->scroll_x;
+    y = y - content.fY + v->scroll_y;
+    index = doc_render_block_at(r, y);
+    block = &r->blocks[index];
+    y -= doc_render_height_before(r, index);
+    end = block->fragment_count;
+    if (block->lines_sorted && block->line_count) {
+        size_t low = 0, high = block->line_count;
+        while (low < high) {
+            size_t mid = low + (high - low) / 2;
+            if (block->lines[mid].bottom <= y) low = mid + 1;
+            else high = mid;
+        }
+        if (low == block->line_count || y < block->lines[low].top) return 0;
+        first = block->lines[low].first;
+        end = block->lines[low].end;
+    }
+    /* Lazy rows are printable ASCII, laid out as consecutive nonnegative
+     * advances. A visual-order array may mean storage order differs from X. */
+    if (block->line_lazy && block->lines_sorted && block->line_count == 1 &&
+        !block->visual_fragments) {
+        size_t high = end;
+        while (first < high) {
+            size_t mid = first + (high - first) / 2;
+            const doc_fragment* f = &block->fragments[mid];
+            if (f->x + f->width <= x) first = mid + 1;
+            else high = mid;
+        }
+        if (first < end) end = first + 1;
+    }
+    for (i = first; i < end; ++i) {
+        const doc_fragment* f = &block->fragments[i];
+        if (!(f->flags & (DOC_INVISIBLE | DOC_LINE_CONTROL)) &&
+            x >= f->x && x < f->x + f->width && y >= f->y && y < f->y + f->height)
+            return f->node;
+    }
+    return 0;
+}
 int doc_view_cursor(xui_widget widget, int x, int y, void* user)
 {
-    doc_view_data* v = doc_view_get(widget);
+    int is_base_view;
+    doc_view_data* v = doc_view_lookup(widget, &is_base_view);
     xui_rect_t world, content;
     xui_doc_position_t hit = {0};
-    xui_doc_node_info_t info = {0};
+    const doc_node* node;
     double local_x, local_y;
-    int has_info;
     (void)user;
     if (!v) return XUI_CURSOR_INHERIT;
     world = xuiWidgetGetWorldRect(widget);
@@ -1251,23 +1312,26 @@ int doc_view_cursor(xui_widget widget, int x, int y, void* user)
     if (local_x < content.fX || local_y < content.fY ||
         local_x >= content.fX + content.fW || local_y >= content.fY + content.fH)
         return XUI_CURSOR_INHERIT;
-    if (xuiDocumentViewHitTest(widget, local_x, local_y, &hit) != XUI_OK)
+    if (doc_view_hit_test(v, local_x, local_y, &hit) != XUI_OK)
         return XUI_CURSOR_ARROW;
-    info.iSize = sizeof(info);
-    has_info = hit.iNodeId &&
-        xuiDocumentSnapshotGetNode(v->renderer->snapshot, hit.iNodeId, &info) == XUI_OK;
-    if ((v->onActivateOwned || v->desc.onActivate) && has_info &&
-        (info.iKind == XUI_DOC_IMAGE || (info.tAttributes.iMarks & XUI_DOC_LINK)))
-        return XUI_CURSOR_HAND;
+    if (v->onActivateOwned || v->desc.onActivate) {
+        xui_doc_node_id id = doc_view_activation_node(v, is_base_view, local_x, local_y, hit.iNodeId);
+        node = id ? doc_index_get(v->renderer->snapshot->state->index, id) : NULL;
+        if (node && (node->kind == XUI_DOC_IMAGE || (node->attrs->iMarks & XUI_DOC_LINK)))
+            return XUI_CURSOR_HAND;
+    }
+    node = hit.iNodeId ? doc_index_get(v->renderer->snapshot->state->index, hit.iNodeId) : NULL;
     if (!v->desc.bDisableSelection &&
         (v->renderer->mode != XUI_DOC_VISUAL || hit.iKind == XUI_DOC_POSITION_TEXT ||
-         (has_info && info.iKind == XUI_DOC_TEXT)))
+         (node && node->kind == XUI_DOC_TEXT)))
         return XUI_CURSOR_IBEAM;
     return XUI_CURSOR_ARROW;
 }
 int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
 {
-    doc_view_data* v = doc_view_get(widget); xui_rect_t world; xui_doc_position_t hit; int result;
+    int is_base_view, result;
+    doc_view_data* v = doc_view_lookup(widget, &is_base_view);
+    xui_rect_t world; xui_doc_position_t hit;
     (void)user;
     if (!v || !event) return XUI_ERROR_INVALID_ARGUMENT;
     world = xuiWidgetGetWorldRect(widget);
@@ -1335,10 +1399,13 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
     }
     if (event->iType == XUI_EVENT_POINTER_DOWN && (event->iButton == XUI_POINTER_BUTTON_LEFT || !event->iButton)) {
         xui_doc_cell_hit_t cell = {0}; int table_drag = 0;
+        double x = event->fX - world.fX, y = event->fY - world.fY;
+        xui_doc_node_id pressed;
         if (v->gesture_pointer_active)
             return doc_view_pointer_matches(v, event) ? (int)XUI_EVENT_DISPATCH_STOP : XUI_OK;
-        result = xuiDocumentViewHitTest(widget, event->fX - world.fX, event->fY - world.fY, &hit);
+        result = doc_view_hit_test(v, x, y, &hit);
         if (result != XUI_OK) return result;
+        pressed = doc_view_activation_node(v, is_base_view, x, y, hit.iNodeId);
         if (!v->desc.bDisableSelection && v->renderer->mode == XUI_DOC_VISUAL &&
             (event->iModifiers & XUI_MOD_ALT)) {
             cell.iSize = sizeof(cell);
@@ -1357,7 +1424,7 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
         v->gesture_pointer_active = 1;
         v->gesture_pointer_id = event->iPointerId;
         v->gesture_pointer_type = event->iPointerType;
-        v->pressed_node = table_drag ? 0 : hit.iNodeId;
+        v->pressed_node = table_drag ? 0 : pressed;
         if (!v->desc.bDisableSelection) {
             if (table_drag) {
                 v->table_anchor = cell; v->table_selecting = 1;
@@ -1445,9 +1512,9 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
         if (!doc_view_data_alive(widget, v)) return XUI_EVENT_DISPATCH_STOP;
         if (table_result != XUI_OK) return table_result;
         if (pressed && (v->onActivateOwned || v->desc.onActivate)) {
-            xui_doc_node_info_t info = {0}; info.iSize = sizeof(info);
-            result = xuiDocumentViewHitTest(widget, event->fX - world.fX, event->fY - world.fY, &hit);
-            if (result == XUI_OK && hit.iNodeId == pressed) {
+            double x = event->fX - world.fX, y = event->fY - world.fY;
+            result = doc_view_hit_test(v, x, y, &hit);
+            if (result == XUI_OK && doc_view_activation_node(v, is_base_view, x, y, hit.iNodeId) == pressed) {
                 xui_document_snapshot retained = v->renderer->snapshot;
                 xuiDocumentSnapshotRetain(retained);
                 int notified=doc_view_activate(v,retained,pressed);

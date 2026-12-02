@@ -68,13 +68,13 @@ static void document_view_activate(xui_widget view, xui_doc_node_id node,
 }
 
 static int document_view_find_text_x(xui_widget view, xui_doc_node_id text,
-    int from_right, xui_doc_position_t* position)
+    int y, int from_right, xui_doc_position_t* position)
 {
     int x, begin = from_right ? 300 : 2, end = from_right ? 1 : 301;
     int step = from_right ? -1 : 1;
     for (x = begin; x != end; x += step) {
         xui_doc_position_t hit = {0};
-        if (xuiDocumentViewHitTest(view, x, 20, &hit) == XUI_OK &&
+        if (xuiDocumentViewHitTest(view, x, y, &hit) == XUI_OK &&
             hit.iNodeId == text && hit.iKind == XUI_DOC_POSITION_TEXT) {
             if (position) *position = hit;
             return x;
@@ -96,6 +96,7 @@ static void document_view_pointer_ownership(xui_context context,
     xui_event_t pointer = {0};
     xui_doc_node_id paragraph, text;
     document_view_activate_probe probe = {0};
+    const int text_y = 10;
     int left, right;
 
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
@@ -116,16 +117,16 @@ static void document_view_pointer_ownership(xui_context context,
     desc.iSize = sizeof(desc); desc.pDocument = document;
     CHECK(xuiDocumentViewCreate(context, &desc, &view) == XUI_OK);
     render_view(context, target, proxy, view);
-    left = document_view_find_text_x(view, text, 0, &first);
-    right = document_view_find_text_x(view, text, 1, &last);
+    left = document_view_find_text_x(view, text, text_y, 0, &first);
+    right = document_view_find_text_x(view, text, text_y, 1, &last);
     CHECK(left >= 0 && right > left && last.iOffset > first.iOffset);
-    CHECK(xuiQueryCursor(context, left, 20) == XUI_CURSOR_IBEAM);
+    CHECK(xuiQueryCursor(context, left, text_y) == XUI_CURSOR_IBEAM);
 
     pointer.iSize = sizeof(pointer); pointer.pTarget = view;
     pointer.iPointerId = 11; pointer.iPointerType = XUI_POINTER_TYPE_TOUCH;
     pointer.iButton = XUI_POINTER_BUTTON_LEFT;
     pointer.iButtons = XUI_POINTER_BUTTON_LEFT;
-    pointer.fX = (float)left; pointer.fY = 20;
+    pointer.fX = (float)left; pointer.fY = (float)text_y;
     pointer.iType = XUI_EVENT_POINTER_DOWN;
     CHECK(xuiDispatchEvent(context, &pointer) == XUI_OK &&
         xuiGetPointerCaptureEx(context, 11, XUI_POINTER_TYPE_TOUCH) == view &&
@@ -167,12 +168,12 @@ static void document_view_pointer_ownership(xui_context context,
     desc.pUser = &probe;
     CHECK(xuiDocumentViewCreate(context, &desc, &view) == XUI_OK);
     render_view(context, target, proxy, view);
-    left = document_view_find_text_x(view, text, 0, NULL);
-    CHECK(left >= 0 && xuiQueryCursor(context, left, 20) == XUI_CURSOR_HAND);
+    left = document_view_find_text_x(view, text, text_y, 0, NULL);
+    CHECK(left >= 0 && xuiQueryCursor(context, left, text_y) == XUI_CURSOR_HAND);
     pointer.pTarget = view; pointer.iPointerId = 21;
     pointer.iPointerType = XUI_POINTER_TYPE_TOUCH;
     pointer.iButtons = XUI_POINTER_BUTTON_LEFT;
-    pointer.fX = (float)left; pointer.fY = 20;
+    pointer.fX = (float)left; pointer.fY = (float)text_y;
     pointer.iType = XUI_EVENT_POINTER_DOWN;
     CHECK(xuiDispatchEvent(context, &pointer) == XUI_OK &&
         xuiGetPointerCaptureEx(context, 21, XUI_POINTER_TYPE_TOUCH) == NULL);

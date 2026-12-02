@@ -104,6 +104,96 @@ static int same_position(const xui_doc_position_t* a, const xui_doc_position_t* 
         a->iOffset == b->iOffset && a->iAffinity == b->iAffinity;
 }
 
+typedef struct view_link_clicks {
+    unsigned count;
+    xui_doc_node_id node;
+    char resource[32];
+} view_link_clicks;
+
+static void view_link_activate(xui_widget widget, xui_doc_node_id node,
+    const char* resource, void* user)
+{
+    view_link_clicks* clicks = user;
+    (void)widget;
+    ++clicks->count;
+    clicks->node = node;
+    snprintf(clicks->resource, sizeof(clicks->resource), "%s", resource ? resource : "");
+}
+
+static void view_link_pointer(xui_context context, int down, int x, int y)
+{
+    const int left = XUI_POINTER_BUTTON_LEFT;
+    CHECK((down ? xuiInputPointerDown : xuiInputPointerUp)(context, x, y, left,
+        down ? left : 0) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+}
+
+static void view_link_hit(const char* scenario)
+{
+    xui_test_proxy_state_t proxy; xui_font font;
+    xui_context context = widget_context(&proxy, &font);
+    int wrapped = strcmp(scenario, "view-link-wrapped-scroll") == 0;
+    xui_document document = markdown(wrapped ?
+        "above\n\n[abcdefghij klm](/target)\n\nbelow\n\nlast\n" : "[go](/target)\n");
+    xui_doc_view_desc_t desc = {0}; xui_widget view;
+    xui_doc_position_t hit, nearest;
+    xui_doc_range_t selection;
+    view_link_clicks clicks = {0};
+    int whitespace = strcmp(scenario, "view-link-padding") != 0;
+    int cursor_only = strcmp(scenario, "view-link-cursor") == 0;
+    int width = wrapped ? 96 : 200, height = wrapped ? 48 : 64;
+    int miss_x = wrapped ? 70 : whitespace ? 110 : 4;
+
+    desc.iSize = sizeof(desc); desc.pDocument = document;
+    desc.bDisableSelection = cursor_only;
+    desc.onActivate = view_link_activate; desc.pUser = &clicks;
+    CHECK(xuiDocumentViewCreate(context, &desc, &view) == XUI_OK);
+    CHECK(xuiSetRootWidget(context, view) == XUI_OK);
+    CHECK(xuiWidgetSetPadding(view, (xui_thickness_t){8, 8, 8, 8}) == XUI_OK);
+    CHECK(xuiWidgetSetRect(view, (xui_rect_t){0, 0, (float)width, (float)height}) == XUI_OK);
+    CHECK(xuiInputViewport(context, width, height) == XUI_OK);
+    CHECK(xuiUpdate(context, .016f) == XUI_OK);
+    if (wrapped) {
+        double scroll_x, scroll_y;
+        /* Show the short continuation line; miss_x is past its end but
+         * still falls inside the first line's horizontal extent. */
+        CHECK(xuiDocumentViewSetScroll(view, 0, 36) == XUI_OK);
+        CHECK(xuiDocumentViewGetScroll(view, &scroll_x, &scroll_y) == XUI_OK &&
+            scroll_x == 0 && scroll_y == 36);
+    }
+    CHECK(xuiDocumentViewHitTest(view, 12, 15, &hit) == XUI_OK &&
+        hit.iKind == XUI_DOC_POSITION_TEXT && (!wrapped || hit.iOffset >= 11));
+    CHECK(xuiDocumentViewHitTest(view, miss_x, 15, &nearest) == XUI_OK &&
+        nearest.iNodeId == hit.iNodeId && nearest.iOffset != hit.iOffset);
+    CHECK(xuiQueryCursor(context, 12, 15) == XUI_CURSOR_HAND);
+    view_link_pointer(context, 1, 12, 15);
+    view_link_pointer(context, 0, 12, 15);
+    CHECK(clicks.count == 1 && clicks.node == hit.iNodeId &&
+        strcmp(clicks.resource, "/target") == 0);
+
+    if (cursor_only) {
+        CHECK(xuiQueryCursor(context, miss_x, 15) == XUI_CURSOR_ARROW);
+    } else if (whitespace) {
+        view_link_pointer(context, 1, miss_x, 15);
+        view_link_pointer(context, 0, miss_x, 15);
+        CHECK(xuiDocumentViewGetSelection(view, &selection) == XUI_OK &&
+            same_position(&selection.tAnchor, &nearest) &&
+            same_position(&selection.tCaret, &nearest));
+        CHECK(clicks.count == 1);
+        CHECK(xuiQueryCursor(context, miss_x, 15) == XUI_CURSOR_IBEAM);
+    } else {
+        view_link_pointer(context, 1, 12, 15);
+        CHECK(xuiGetPointerCapture(context) == view);
+        view_link_pointer(context, 0, miss_x, 15);
+        CHECK(xuiGetPointerCapture(context) == NULL);
+        CHECK(clicks.count == 1);
+    }
+    xuiWidgetDestroy(view);
+    xuiDocumentRelease(document);
+    xuiDestroy(context);
+    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+}
+
 static void view_affinity(uint32_t mode)
 {
     xui_test_proxy_state_t proxy; xui_font font;
@@ -248,6 +338,9 @@ int main(int argc, char** argv)
     else if (!strcmp(argv[1], "document-markdown-defaults")) document_markdown_defaults();
     else if (!strcmp(argv[1], "view-source-affinity")) view_affinity(XUI_DOC_SOURCE_TEXT);
     else if (!strcmp(argv[1], "view-live-affinity")) view_affinity(XUI_DOC_LIVE_MARKDOWN);
+    else if (!strcmp(argv[1], "view-link-cursor") || !strcmp(argv[1], "view-link-whitespace") ||
+        !strcmp(argv[1], "view-link-padding") || !strcmp(argv[1], "view-link-wrapped-scroll"))
+        view_link_hit(argv[1]);
     else if (!strcmp(argv[1], "view-rebind-drop")) view_rebind_drop();
     else if (!strcmp(argv[1], "editor-rebind-format")) editor_rebind_format();
     else CHECK(!"unknown test case");
