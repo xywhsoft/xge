@@ -73,6 +73,11 @@ static ULONG STDMETHODCALLTYPE text_range_release(ITextRangeProvider* p)
 }
 static HRESULT text_range_begin(native_text_range* value, xui_context* context)
 { return native_begin(value->node, context); }
+static HRESULT text_range_validate(native_text_range* value)
+{
+    uint64_t first, last, length;
+    return text_status(value->range->ops->getOffsets(value->range, &first, &last, &length));
+}
 static int text_endpoint(enum TextPatternRangeEndpoint endpoint)
 {
     return endpoint == TextPatternRangeEndpoint_Start ? XUI_INTERNAL_TEXT_START :
@@ -165,7 +170,7 @@ static HRESULT STDMETHODCALLTYPE text_range_compare(ITextRangeProvider* p,
     int equal = 0;
     if (!out) return E_POINTER;
     *out = FALSE;
-    if (!peer) return E_INVALIDARG;
+    if (!peer || peer->node != value->node) return E_INVALIDARG;
     hr = text_range_begin(value, &context);
     if (FAILED(hr)) return hr;
     hr = text_status(value->range->ops->compare(value->range, peer->range, &equal));
@@ -183,7 +188,7 @@ static HRESULT STDMETHODCALLTYPE text_range_compare_endpoints(ITextRangeProvider
     int first = text_endpoint(endpoint), second = text_endpoint(other_endpoint);
     if (!out) return E_POINTER;
     *out = 0;
-    if (!peer || first < 0 || second < 0) return E_INVALIDARG;
+    if (!peer || peer->node != value->node || first < 0 || second < 0) return E_INVALIDARG;
     hr = text_range_begin(value, &context);
     if (FAILED(hr)) return hr;
     hr = text_status(value->range->ops->compareEndpoints(value->range, first,
@@ -274,6 +279,8 @@ static HRESULT STDMETHODCALLTYPE text_range_attribute(ITextRangeProvider* p,
     VariantInit(out);
     hr = text_range_begin(value, &context);
     if (FAILED(hr)) return hr;
+    hr = text_range_validate(value);
+    if (FAILED(hr)) return native_end(context, hr);
     if (attribute == UIA_IsReadOnlyAttributeId) {
         hr = read_node(value->node, &node);
         if (SUCCEEDED(hr)) {
@@ -353,6 +360,8 @@ static HRESULT STDMETHODCALLTYPE text_range_enclosing(ITextRangeProvider* p,
     *out = NULL;
     hr = text_range_begin(value, &context);
     if (FAILED(hr)) return hr;
+    hr = text_range_validate(value);
+    if (FAILED(hr)) return native_end(context, hr);
     *out = &value->node->simple;
     native_addref(value->node);
     return native_end(context, S_OK);
@@ -442,7 +451,7 @@ static HRESULT STDMETHODCALLTYPE text_range_move_endpoint_range(ITextRangeProvid
     xui_context context;
     HRESULT hr;
     int edge = text_endpoint(endpoint), peer_edge = text_endpoint(other_endpoint);
-    if (!peer || edge < 0 || peer_edge < 0) return E_INVALIDARG;
+    if (!peer || peer->node != value->node || edge < 0 || peer_edge < 0) return E_INVALIDARG;
     hr = text_range_begin(value, &context);
     if (FAILED(hr)) return hr;
     hr = text_status(value->range->ops->setEndpoint(value->range, edge,
@@ -487,6 +496,8 @@ static HRESULT STDMETHODCALLTYPE text_range_children(ITextRangeProvider* p,
     *out = NULL;
     hr = text_range_begin(value, &context);
     if (FAILED(hr)) return hr;
+    hr = text_range_validate(value);
+    if (FAILED(hr)) return native_end(context, hr);
     count = xuiWidgetGetAccessibleNodeCount(owner->widget);
     if (count > 1) {
         children = calloc((size_t)(count - 1), sizeof(*children));
@@ -597,6 +608,15 @@ static HRESULT STDMETHODCALLTYPE text_get_visible_ranges(ITextProvider* p,
     *out = NULL;
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
+    hr = text_create(node, XUI_INTERNAL_TEXT_VISIBLE, 0, 0, 0, &first);
+    /* Legacy adapters reject the optional request and still use point ranges. */
+    if (hr != E_INVALIDARG && hr != (HRESULT)UIA_E_NOTSUPPORTED) {
+        if (SUCCEEDED(hr)) {
+            hr = text_unknown_array((IUnknown*)first, out);
+            ITextRangeProvider_Release(first);
+        }
+        return native_end(context, hr);
+    }
     world = xuiWidgetGetWorldRect(node->widget);
     content = xuiWidgetGetContentRect(node->widget);
     if (content.fW <= 1 || content.fH <= 1) {
@@ -634,21 +654,25 @@ static HRESULT STDMETHODCALLTYPE text_range_from_point(ITextProvider* p,
     struct UiaPoint point, ITextRangeProvider** out)
 {
     native_node* node = NODE(ITextProvider, text, p);
+    xui_context context;
     xui_size_t viewport;
     POINT origin = {0};
     double sx, sy, x, y;
+    HRESULT hr;
     if (!out) return E_POINTER;
     *out = NULL;
     if (!isfinite(point.x) || !isfinite(point.y)) return E_INVALIDARG;
+    hr = native_begin(node, &context);
+    if (FAILED(hr)) return hr;
     if (!ClientToScreen(node->bridge->window, &origin))
-        return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
-    viewport = xuiGetViewportSize(node->bridge->context);
+        return native_end(context, (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    viewport = xuiGetViewportSize(context);
     sx = viewport.iW > 0 ? node->bridge->window_rect.fW / viewport.iW : 1;
     sy = viewport.iH > 0 ? node->bridge->window_rect.fH / viewport.iH : 1;
-    if (sx <= 0 || sy <= 0) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+    if (sx <= 0 || sy <= 0) return native_end(context, (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
     x = (point.x - origin.x - node->bridge->window_rect.fX) / sx;
     y = (point.y - origin.y - node->bridge->window_rect.fY) / sy;
-    return text_provider_range(node, XUI_INTERNAL_TEXT_POINT, 0, x, y, out);
+    return native_end(context, text_create(node, XUI_INTERNAL_TEXT_POINT, 0, x, y, out));
 }
 static HRESULT STDMETHODCALLTYPE text_document_range(ITextProvider* p,
     ITextRangeProvider** out)
@@ -665,6 +689,8 @@ static HRESULT STDMETHODCALLTYPE text_supported_selection(ITextProvider* p,
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
     hr = read_node(node, &accessible);
+    if (SUCCEEDED(hr) && (accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED))
+        hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     if (SUCCEEDED(hr) && (accessible.iState & XUI_ACCESSIBLE_STATE_SELECTABLE))
         *out = SupportedTextSelection_Single;
     return native_end(context, hr);

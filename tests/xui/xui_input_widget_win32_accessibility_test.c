@@ -17,15 +17,17 @@
 #define CHECK(c) do { ++checks; if (!(c)) { fprintf(stderr, "Input UIA line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
 enum { AUDIT_READONLY = WM_APP + 1, AUDIT_READONLY_ROUND_TRIP, AUDIT_PASSWORD,
-	AUDIT_PASSWORD_ROUND_TRIP, AUDIT_PROTECTED_TEXT, AUDIT_TICK };
-enum { EVENT_READONLY, EVENT_PASSWORD, EVENT_VALUE, EVENT_COUNT };
+	AUDIT_PASSWORD_ROUND_TRIP, AUDIT_PROTECTED_TEXT, AUDIT_SET_SELECTION, AUDIT_GET_SELECTION,
+	AUDIT_CLIP, AUDIT_DESTROY_FIELD, AUDIT_TICK };
+enum { EVENT_READONLY, EVENT_PASSWORD, EVENT_VALUE, EVENT_TEXT_AVAILABLE, EVENT_COUNT };
 
 static PROPERTYID properties[EVENT_COUNT] = {
-	UIA_ValueIsReadOnlyPropertyId, UIA_IsPasswordPropertyId, UIA_ValueValuePropertyId
+	UIA_ValueIsReadOnlyPropertyId, UIA_IsPasswordPropertyId, UIA_ValueValuePropertyId,
+	UIA_IsTextPatternAvailablePropertyId
 };
 static xui_context context;
-static xui_widget field;
-static int checks, failures, require_password_events;
+static xui_widget field, clip;
+static int checks, failures, require_password_events, require_text_pattern;
 
 typedef struct {
 	LONG count, boolean, bad_payload;
@@ -69,6 +71,24 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	}
 	case AUDIT_PROTECTED_TEXT:
 		OK(xuiInputSetText(field, "private sample"));
+		OK(xuiUpdate(context, 0));
+		return 0;
+	case AUDIT_SET_SELECTION:
+		OK(xuiInputSetSelection(field, (int)wp, (int)lp));
+		OK(xuiUpdate(context, 0));
+		return 0;
+	case AUDIT_GET_SELECTION: {
+		int a, b;
+		OK(xuiInputGetSelection(field, &a, &b));
+		return a == (int)wp && b == (int)lp;
+	}
+	case AUDIT_CLIP:
+		OK(xuiWidgetSetRect(clip, (xui_rect_t){0, 0, (float)wp, 120}));
+		OK(xuiLayout(context));
+		return 0;
+	case AUDIT_DESTROY_FIELD:
+		xuiWidgetDestroy(field);
+		field = NULL;
 		OK(xuiUpdate(context, 0));
 		return 0;
 	case AUDIT_TICK:
@@ -123,6 +143,48 @@ static IUIAutomationPropertyChangedEventHandlerVtbl probe_vtbl = {
 };
 static property_probe probe = {.iface = {&probe_vtbl}, .refs = 1, .lock = SRWLOCK_INIT};
 
+typedef struct {
+	IUIAutomationEventHandler iface;
+	LONG refs, selection, text;
+} text_event_probe;
+
+static ULONG STDMETHODCALLTYPE text_event_addref(IUIAutomationEventHandler* iface)
+{ return (ULONG)InterlockedIncrement(&((text_event_probe*)iface)->refs); }
+static ULONG STDMETHODCALLTYPE text_event_release(IUIAutomationEventHandler* iface)
+{ return (ULONG)InterlockedDecrement(&((text_event_probe*)iface)->refs); }
+static HRESULT STDMETHODCALLTYPE text_event_query(IUIAutomationEventHandler* iface, REFIID iid, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationEventHandler))
+		return E_NOINTERFACE;
+	*out = iface;
+	text_event_addref(iface);
+	return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE text_event(IUIAutomationEventHandler* iface,
+	IUIAutomationElement* sender, EVENTID event)
+{
+	text_event_probe* p = (text_event_probe*)iface;
+	(void)sender;
+	if (event == UIA_Text_TextSelectionChangedEventId) InterlockedIncrement(&p->selection);
+	if (event == UIA_Text_TextChangedEventId) InterlockedIncrement(&p->text);
+	return S_OK;
+}
+static IUIAutomationEventHandlerVtbl text_event_vtbl = {
+	text_event_query, text_event_addref, text_event_release, text_event
+};
+static text_event_probe text_probe = {.iface = {&text_event_vtbl}, .refs = 1};
+
+static LONG wait_text_count(LONG* counter, LONG count, DWORD timeout)
+{
+	DWORD start = GetTickCount();
+	LONG actual;
+	while ((actual = InterlockedCompareExchange(counter, 0, 0)) < count &&
+		GetTickCount() - start < timeout) Sleep(10);
+	return actual;
+}
+
 static probe_result read_events(int kind)
 {
 	probe_result result;
@@ -175,18 +237,32 @@ static void check_value(IUIAutomationValuePattern* value, const wchar_t* expecte
 	SysFreeString(text);
 }
 
+static IUIAutomationTextPattern* check_text_pattern(IUIAutomationElement* element, BOOL expected)
+{
+	IUIAutomationTextPattern* pattern = NULL;
+	VARIANT available;
+	VariantInit(&available);
+	HR(IUIAutomationElement_GetCurrentPropertyValue(element, UIA_IsTextPatternAvailablePropertyId, &available));
+	if (!expected || require_text_pattern)
+		CHECK(available.vt == VT_BOOL && (available.boolVal != VARIANT_FALSE) == expected);
+	VariantClear(&available);
+	(void)IUIAutomationElement_GetCurrentPatternAs(element, UIA_TextPatternId,
+		&IID_IUIAutomationTextPattern, (void**)&pattern);
+	if (!expected || require_text_pattern) CHECK((pattern != NULL) == expected);
+	return pattern;
+}
+
 static void check_protected(IUIAutomationElement* element)
 {
 	IUnknown* fresh = NULL;
+	IUIAutomationTextPattern* text;
 	VARIANT value;
 	check_edit_role(element, TRUE);
 	(void)IUIAutomationElement_GetCurrentPattern(element, UIA_ValuePatternId, &fresh);
 	CHECK(!fresh);
 	if (fresh) IUnknown_Release(fresh);
-	fresh = NULL;
-	(void)IUIAutomationElement_GetCurrentPattern(element, UIA_TextPatternId, &fresh);
-	CHECK(!fresh);
-	if (fresh) IUnknown_Release(fresh);
+	text = check_text_pattern(element, FALSE);
+	if (text) IUIAutomationTextPattern_Release(text);
 	VariantInit(&value);
 	(void)IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_ValueValuePropertyId, TRUE, &value);
 	CHECK(value.vt != VT_BSTR || !SysStringLen(value.bstrVal));
@@ -207,6 +283,7 @@ static void check_readonly(HWND window, IUIAutomationValuePattern* value, BOOL e
 static void check_password_transition(HWND window, IUIAutomationElement* element, BOOL password)
 {
 	LONG before = read_events(EVENT_PASSWORD).count;
+	LONG text_before = read_events(EVENT_TEXT_AVAILABLE).count;
 	SendMessageW(window, AUDIT_PASSWORD, (WPARAM)password, 0);
 	check_edit_role(element, password);
 	probe_result result = wait_events(EVENT_PASSWORD, before + 1, 700);
@@ -214,6 +291,170 @@ static void check_password_transition(HWND window, IUIAutomationElement* element
 	printf("IsPassword notification (%s): %s\n", password ? "normal to protected" : "protected to normal",
 		delivered ? "delivered" : "missing or incorrect");
 	if (require_password_events) CHECK(delivered);
+	if (require_text_pattern) {
+		result = wait_events(EVENT_TEXT_AVAILABLE, text_before + 1, 700);
+		CHECK(result.count == text_before + 1 && result.boolean == !password && !result.bad_payload);
+	}
+}
+
+static void check_range_text(IUIAutomationTextRange* range, const wchar_t* expected)
+{
+	BSTR text = NULL;
+	HR(IUIAutomationTextRange_GetText(range, -1, &text));
+	CHECK(text && !wcscmp(text, expected));
+	SysFreeString(text);
+}
+
+static IUIAutomationTextRange* only_range(IUIAutomationTextRangeArray* array)
+{
+	IUIAutomationTextRange* range = NULL;
+	int count = 0;
+	REQUIRE(array);
+	HR(IUIAutomationTextRangeArray_get_Length(array, &count));
+	CHECK(count == 1);
+	if (count == 1) HR(IUIAutomationTextRangeArray_GetElement(array, 0, &range));
+	IUIAutomationTextRangeArray_Release(array);
+	REQUIRE(range);
+	return range;
+}
+
+static void check_selection_text(IUIAutomationTextPattern* pattern, const wchar_t* expected)
+{
+	IUIAutomationTextRangeArray* array = NULL;
+	HR(IUIAutomationTextPattern_GetSelection(pattern, &array));
+	IUIAutomationTextRange* selected = only_range(array);
+	check_range_text(selected, expected);
+	IUIAutomationTextRange_Release(selected);
+}
+
+static void check_visible_text(IUIAutomationTextPattern* pattern, const wchar_t* expected)
+{
+	IUIAutomationTextRangeArray* array = NULL;
+	HR(IUIAutomationTextPattern_GetVisibleRanges(pattern, &array));
+	IUIAutomationTextRange* visible = only_range(array);
+	check_range_text(visible, expected);
+	IUIAutomationTextRange_Release(visible);
+}
+
+static void check_native_text(HWND window, IUIAutomationElement* element, IUIAutomationTextPattern* pattern)
+{
+	IUIAutomationTextRange *document = NULL, *glyph = NULL, *point = NULL;
+	SAFEARRAY* rects = NULL;
+	RECT bounds;
+	double box[4] = {0};
+	int step;
+	LONG lo, hi;
+	enum SupportedTextSelection supported;
+
+	HR(IUIAutomationTextPattern_get_SupportedTextSelection(pattern, &supported));
+	CHECK(supported == SupportedTextSelection_Single);
+	HR(IUIAutomationTextPattern_get_DocumentRange(pattern, &document));
+	REQUIRE(document);
+	check_range_text(document, L"A\xd83d\xde00W");
+	check_visible_text(pattern, L"A\xd83d\xde00W");
+
+	LONG before = InterlockedCompareExchange(&text_probe.selection, 0, 0);
+	SendMessageW(window, AUDIT_SET_SELECTION, 5, 1); /* right-to-left selection of the emoji */
+	check_selection_text(pattern, L"\xd83d\xde00");
+	CHECK(wait_text_count(&text_probe.selection, before + 1, 1200) == before + 1);
+
+	BSTR needle = SysAllocString(L"w");
+	REQUIRE(needle);
+	HR(IUIAutomationTextRange_FindText(document, needle, FALSE, TRUE, &glyph));
+	SysFreeString(needle);
+	REQUIRE(glyph);
+	check_range_text(glyph, L"W");
+	HR(IUIAutomationTextRange_MoveEndpointByUnit(glyph, TextPatternRangeEndpoint_Start,
+		TextUnit_Character, -1, &step));
+	CHECK(step == -1);
+	check_range_text(glyph, L"\xd83d\xde00W");
+	HR(IUIAutomationTextRange_MoveEndpointByUnit(glyph, TextPatternRangeEndpoint_Start,
+		TextUnit_Character, 1, &step));
+	CHECK(step == 1);
+	check_range_text(glyph, L"W");
+
+	before = InterlockedCompareExchange(&text_probe.selection, 0, 0);
+	HR(IUIAutomationTextRange_Select(glyph));
+	SendMessageW(window, AUDIT_TICK, 0, 0);
+	CHECK(SendMessageW(window, AUDIT_GET_SELECTION, 5, 6));
+	check_selection_text(pattern, L"W");
+	CHECK(wait_text_count(&text_probe.selection, before + 1, 1200) == before + 1);
+
+	HR(IUIAutomationTextRange_GetBoundingRectangles(glyph, &rects));
+	REQUIRE(rects);
+	HR(SafeArrayGetLBound(rects, 1, &lo));
+	HR(SafeArrayGetUBound(rects, 1, &hi));
+	REQUIRE(hi - lo == 3);
+	for (LONG i = lo; i <= hi; i++) HR(SafeArrayGetElement(rects, &i, &box[i - lo]));
+	SafeArrayDestroy(rects);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(element, &bounds));
+	CHECK(box[2] > 0 && box[3] > 0 && box[0] >= bounds.left && box[1] >= bounds.top &&
+		box[0] + box[2] <= bounds.right && box[1] + box[3] <= bounds.bottom);
+	POINT hit = {(LONG)(box[0] + box[2] * 0.25), (LONG)(box[1] + box[3] * 0.5)};
+	HR(IUIAutomationTextPattern_RangeFromPoint(pattern, hit, &point));
+	REQUIRE(point);
+	check_range_text(point, L"");
+	HR(IUIAutomationTextRange_Select(point));
+	CHECK(SendMessageW(window, AUDIT_GET_SELECTION, 5, 5));
+	check_selection_text(pattern, L"");
+	HR(IUIAutomationTextRange_ExpandToEnclosingUnit(point, TextUnit_Character));
+	check_range_text(point, L"W");
+	IUIAutomationTextRange_Release(point);
+
+	POINT origin = {0};
+	REQUIRE(ClientToScreen(window, &origin));
+	int edge = (int)(box[0] - origin.x);
+	SendMessageW(window, AUDIT_CLIP, (WPARAM)(edge + 2), 0);
+	check_visible_text(pattern, L"A\xd83d\xde00W"); /* glyph still partly visible */
+	rects = NULL;
+	HR(IUIAutomationTextRange_GetBoundingRectangles(glyph, &rects));
+	REQUIRE(rects);
+	double clipped_width = 0;
+	LONG width_index = 2;
+	HR(SafeArrayGetElement(rects, &width_index, &clipped_width));
+	CHECK(clipped_width > 0 && clipped_width < box[2]);
+	SafeArrayDestroy(rects);
+	SendMessageW(window, AUDIT_CLIP, (WPARAM)edge, 0);
+	check_visible_text(pattern, L"A\xd83d\xde00");
+	SendMessageW(window, AUDIT_CLIP, 12, 0);
+	check_visible_text(pattern, L"");
+	SendMessageW(window, AUDIT_CLIP, 300, 0);
+	IUIAutomationTextRange_Release(glyph);
+	IUIAutomationTextRange_Release(document);
+	puts("Native Input selection, text and glyph scenario ran");
+}
+
+static void check_revoked_range(IUIAutomationTextRange* range)
+{
+	BSTR text = NULL;
+	IUIAutomationTextRange* clone = NULL;
+	SAFEARRAY* rects = NULL;
+	CHECK(FAILED(IUIAutomationTextRange_GetText(range, -1, &text)) && !text);
+	SysFreeString(text);
+	CHECK(FAILED(IUIAutomationTextRange_GetBoundingRectangles(range, &rects)) && !rects);
+	if (rects) SafeArrayDestroy(rects);
+	CHECK(FAILED(IUIAutomationTextRange_Clone(range, &clone)) && !clone);
+	if (clone) IUIAutomationTextRange_Release(clone);
+	CHECK(FAILED(IUIAutomationTextRange_Select(range)));
+}
+
+static void check_protected_pattern(IUIAutomationTextPattern* pattern)
+{
+	IUIAutomationTextRange* range = NULL;
+	IUIAutomationTextRangeArray* array = NULL;
+	enum SupportedTextSelection selection = SupportedTextSelection_None;
+	CHECK(FAILED(IUIAutomationTextPattern_get_DocumentRange(pattern, &range)) && !range);
+	if (range) IUIAutomationTextRange_Release(range);
+	range = NULL;
+	CHECK(FAILED(IUIAutomationTextPattern_RangeFromPoint(pattern, ((POINT){0, 0}), &range)) && !range);
+	if (range) IUIAutomationTextRange_Release(range);
+	CHECK(FAILED(IUIAutomationTextPattern_GetSelection(pattern, &array)) && !array);
+	if (array) IUIAutomationTextRangeArray_Release(array);
+	array = NULL;
+	CHECK(FAILED(IUIAutomationTextPattern_GetVisibleRanges(pattern, &array)) && !array);
+	if (array) IUIAutomationTextRangeArray_Release(array);
+	CHECK(FAILED(IUIAutomationTextPattern_get_SupportedTextSelection(pattern, &selection)) ||
+		selection == SupportedTextSelection_None);
 }
 
 static DWORD WINAPI client_thread(void* arg)
@@ -222,7 +463,8 @@ static DWORD WINAPI client_thread(void* arg)
 	IUIAutomation* client;
 	IUIAutomationElement *host, *edit, *password;
 	IUIAutomationValuePattern* value = NULL;
-	IUnknown* text_pattern = NULL;
+	IUIAutomationTextPattern *text_pattern = NULL, *fresh = NULL;
+	IUIAutomationTextRange *retained = NULL, *current = NULL;
 	BSTR stale_text = NULL;
 	BOOL readonly;
 	HRESULT hr;
@@ -238,10 +480,16 @@ static DWORD WINAPI client_thread(void* arg)
 	check_protected(password);
 	HR(IUIAutomationElement_GetCurrentPattern(edit, UIA_ValuePatternId, (IUnknown**)&value));
 	REQUIRE(value);
-	(void)IUIAutomationElement_GetCurrentPattern(edit, UIA_TextPatternId, &text_pattern);
+	text_pattern = check_text_pattern(edit, TRUE);
 	printf("Normal Input TextPattern: %s\n", text_pattern ? "available" : "unavailable");
-	if (text_pattern) IUnknown_Release(text_pattern);
-	check_value(value, L"public initial");
+	check_value(value, L"A\xd83d\xde00W");
+	if (text_pattern) {
+		HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Text_TextSelectionChangedEventId,
+			edit, TreeScope_Element, NULL, &text_probe.iface));
+		HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Text_TextChangedEventId,
+			edit, TreeScope_Element, NULL, &text_probe.iface));
+		check_native_text(window, edit, text_pattern);
+	}
 	HR(IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &readonly));
 	CHECK(!readonly);
 	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, edit, TreeScope_Element,
@@ -253,22 +501,47 @@ static DWORD WINAPI client_thread(void* arg)
 	CHECK(change.count == 1 && !change.bad_payload);
 
 	check_readonly(window, value, TRUE);
+	fresh = check_text_pattern(edit, TRUE);
+	if (fresh) {
+		VARIANT attr;
+		HR(IUIAutomationTextPattern_get_DocumentRange(fresh, &retained));
+		REQUIRE(retained);
+		check_range_text(retained, L"public change");
+		HR(IUIAutomationTextRange_GetAttributeValue(retained, UIA_IsReadOnlyAttributeId, &attr));
+		CHECK(attr.vt == VT_BOOL && attr.boolVal == VARIANT_TRUE);
+		VariantClear(&attr);
+		HR(IUIAutomationTextRange_Select(retained));
+		check_selection_text(fresh, L"public change");
+		IUIAutomationTextPattern_Release(fresh);
+	}
 	CHECK(FAILED(IUIAutomationValuePattern_SetValue(value, L"rejected write")));
 	check_value(value, L"public change");
 	readonly_count = read_events(EVENT_READONLY).count;
 	SendMessageW(window, AUDIT_READONLY, TRUE, 0);
 	CHECK(wait_events(EVENT_READONLY, readonly_count + 1, 200).count == readonly_count);
 	check_readonly(window, value, FALSE);
+	fresh = check_text_pattern(edit, TRUE);
+	if (fresh) IUIAutomationTextPattern_Release(fresh);
 	readonly_count = read_events(EVENT_READONLY).count;
 	SendMessageW(window, AUDIT_READONLY_ROUND_TRIP, 0, 0);
 	CHECK(wait_events(EVENT_READONLY, readonly_count + 1, 200).count == readonly_count);
 
 	check_password_transition(window, edit, TRUE);
 	check_protected(edit);
+	if (text_pattern) check_protected_pattern(text_pattern);
+	if (retained) check_revoked_range(retained);
 	password_count = read_events(EVENT_PASSWORD).count;
 	SendMessageW(window, AUDIT_PASSWORD, TRUE, 0);
 	CHECK(wait_events(EVENT_PASSWORD, password_count + 1, 200).count == password_count);
+	LONG text_events = InterlockedCompareExchange(&text_probe.text, 0, 0);
+	LONG selection_events = InterlockedCompareExchange(&text_probe.selection, 0, 0);
 	SendMessageW(window, AUDIT_PROTECTED_TEXT, 0, 0);
+	SendMessageW(window, AUDIT_SET_SELECTION, 1, 3);
+	if (text_pattern) {
+		CHECK(wait_text_count(&text_probe.text, text_events + 1, 200) == text_events);
+		CHECK(wait_text_count(&text_probe.selection, selection_events + 1, 200) == selection_events);
+		check_protected_pattern(text_pattern);
+	}
 	hr = IUIAutomationValuePattern_get_CurrentValue(value, &stale_text);
 	printf("Retained protected Value: hr=0x%08lx, empty=%d\n", (unsigned long)hr,
 		!stale_text || !SysStringLen(stale_text));
@@ -279,11 +552,40 @@ static DWORD WINAPI client_thread(void* arg)
 	CHECK(change.count == 1 && !change.bad_payload);
 	check_password_transition(window, edit, FALSE);
 	check_value(value, L"private sample");
+	fresh = check_text_pattern(edit, TRUE);
+	if (fresh) {
+		HR(IUIAutomationTextPattern_get_DocumentRange(fresh, &current));
+		REQUIRE(current);
+		check_range_text(current, L"private sample");
+	}
+	if (retained) check_revoked_range(retained);
 	password_count = read_events(EVENT_PASSWORD).count;
+	LONG availability_count = read_events(EVENT_TEXT_AVAILABLE).count;
 	SendMessageW(window, AUDIT_PASSWORD_ROUND_TRIP, 0, 0);
 	CHECK(wait_events(EVENT_PASSWORD, password_count + 1, 200).count == password_count);
+	CHECK(wait_events(EVENT_TEXT_AVAILABLE, availability_count + 1, 200).count == availability_count);
+	if (current) {
+		check_revoked_range(current);
+		IUIAutomationTextRange_Release(current);
+		current = NULL;
+	}
 
 	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, edit, &probe.iface));
+	if (text_pattern) {
+		HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Text_TextChangedEventId, edit, &text_probe.iface));
+		HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Text_TextSelectionChangedEventId, edit, &text_probe.iface));
+		IUIAutomationTextPattern_Release(text_pattern);
+	}
+	if (retained) IUIAutomationTextRange_Release(retained);
+	if (fresh) {
+		HR(IUIAutomationTextPattern_get_DocumentRange(fresh, &current));
+		REQUIRE(current);
+		SendMessageW(window, AUDIT_DESTROY_FIELD, 0, 0);
+		check_revoked_range(current);
+		check_protected_pattern(fresh);
+		IUIAutomationTextRange_Release(current);
+		IUIAutomationTextPattern_Release(fresh);
+	}
 	IUIAutomationValuePattern_Release(value);
 	IUIAutomationElement_Release(password);
 	IUIAutomationElement_Release(edit);
@@ -311,14 +613,18 @@ int main(int argc, char** argv)
 	HDESK original = GetThreadDesktop(GetCurrentThreadId()), desktop;
 	wchar_t desktop_name[64];
 	xui_test_proxy_state_t proxy;
+	xui_font font = NULL;
 	xui_widget root;
 	HWND window;
 	HANDLE thread;
 	DWORD started, result;
 	MSG message;
 
-	REQUIRE(argc == 1 || (argc == 2 && !strcmp(argv[1], "--require-password-events")));
-	require_password_events = argc == 2;
+	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--require-password-events")) require_password_events = 1;
+		else if (!strcmp(argv[i], "--require-text-pattern")) require_text_pattern = 1;
+		else REQUIRE(0);
+	}
 	swprintf(desktop_name, sizeof(desktop_name) / sizeof(desktop_name[0]), L"XUI-Input-UIA-%lu", GetCurrentProcessId());
 	desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
 	REQUIRE(desktop && SetThreadDesktop(desktop));
@@ -333,10 +639,16 @@ int main(int argc, char** argv)
 	xuiTestProxyInit(&proxy);
 	OK(xuiCreate(&context));
 	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "input-test.ttf", 16, 0));
+	OK(xuiSetDefaultFont(context, font));
 	OK(xuiSetViewportSize(context, 300, 120));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));
-	field = add_field(root, "Audit input", "public initial", 0, 8);
+	OK(xuiWidgetCreate(context, &clip));
+	OK(xuiWidgetAddChild(root, clip));
+	OK(xuiWidgetSetOverflow(clip, XUI_OVERFLOW_CLIP));
+	OK(xuiWidgetSetRect(clip, (xui_rect_t){0, 0, 300, 120}));
+	field = add_field(clip, "Audit input", "A\xf0\x9f\x98\x80" "W", 0, 8);
 	(void)add_field(root, "Audit password", "private initial", 1, 56);
 	OK(xuiLayout(context));
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 300, 120}));
@@ -352,6 +664,7 @@ int main(int argc, char** argv)
 	REQUIRE(GetExitCodeThread(thread, &result) && !result);
 	CloseHandle(thread);
 	xuiDestroy(context);
+	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();

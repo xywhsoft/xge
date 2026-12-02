@@ -16,5 +16,5 @@ if /i not "%SDK_DIR%"=="%OUT_DIR%" copy /Y "%SDK_DIR%\xge.dll" "%OUT_DIR%\xge.dl
 set "TEST=%OUT_DIR%\xui_input_widget_win32_accessibility_test.exe"
 gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -Itests/xui -o "%TEST%" tests\xui\xui_input_widget_win32_accessibility_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -lm -luser32 -lole32 -loleaut32 -luuid -limm32
 if errorlevel 1 exit /b 1
-"%TEST%" --require-password-events
+"%TEST%" --require-password-events --require-text-pattern
 exit /b %errorlevel%

@@ -564,7 +564,8 @@ static HRESULT STDMETHODCALLTYPE patterns(IRawElementProviderSimple* p, PATTERNI
         else if (id == UIA_ScrollItemPatternId &&
             ((a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW)) || scroll_parent(n)))
             hr = native_query(n, &IID_IScrollItemProvider, (void**)out);
-        else if (id == UIA_TextPatternId && text_pattern_supported(n))
+        else if (id == UIA_TextPatternId && !(a.iState & XUI_ACCESSIBLE_STATE_PROTECTED) &&
+            text_pattern_supported(n))
             hr = native_query(n, &IID_ITextProvider, (void**)out);
         else if (id == UIA_SelectionPatternId && selection_container_role(a.iRole))
             hr = native_query(n, &IID_ISelectionProvider, (void**)out);
@@ -649,6 +650,11 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
     case UIA_ScrollHorizontalViewSizePropertyId: case UIA_ScrollVerticalViewSizePropertyId:
         hr = scroll_property(n, id, out); break;
     case UIA_IsPasswordPropertyId: out->vt = VT_BOOL; out->boolVal = (a.iState & XUI_ACCESSIBLE_STATE_PROTECTED) ? VARIANT_TRUE : VARIANT_FALSE; break;
+    case UIA_IsTextPatternAvailablePropertyId:
+        out->vt = VT_BOOL;
+        out->boolVal = !(a.iState & XUI_ACCESSIBLE_STATE_PROTECTED) &&
+            text_pattern_supported(n) ? VARIANT_TRUE : VARIANT_FALSE;
+        break;
     case UIA_HasKeyboardFocusPropertyId:
         out->vt = VT_BOOL;
         out->boolVal = focused_node(n->bridge, context) == n ? VARIANT_TRUE : VARIANT_FALSE;
@@ -1980,6 +1986,11 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
         }
         (void)uia_event(&node->simple, UIA_Selection_InvalidatedEventId);
         raise_virtual_selection(node, change);
+        if (native_event_target_alive(node) && SUCCEEDED(read_node(node, &accessible)) &&
+            accessible.iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX &&
+            !(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED) && text_pattern_supported(node) &&
+            native_event_target_alive(node))
+            (void)uia_event(&node->simple, UIA_Text_TextSelectionChangedEventId);
         return;
     }
     if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
@@ -2020,6 +2031,8 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
             previous.boolVal = password ? VARIANT_FALSE : VARIANT_TRUE;
             current.boolVal = password ? VARIANT_TRUE : VARIANT_FALSE;
             (void)uia_property(&node->simple, UIA_IsPasswordPropertyId, previous, current);
+            if (native_event_target_alive(node) && (password || text_pattern_supported(node)))
+                (void)uia_property(&node->simple, UIA_IsTextPatternAvailablePropertyId, current, previous);
         }
     } else if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
         int selection_before = node->radio_selection_before;
@@ -2037,7 +2050,8 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
             raise_double_property(node, UIA_RangeValueValuePropertyId, accessible.tRange.fValue);
         else if (!(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED))
             raise_text_property(node, UIA_ValueValuePropertyId, accessible.sValue);
-        if (text_changed && native_event_target_alive(node) &&
+        if (text_changed && !(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED) &&
+            native_event_target_alive(node) &&
             (accessible.iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX ||
              accessible.iRole == XUI_ACCESSIBLE_ROLE_DOCUMENT))
             (void)uia_event(&node->simple, UIA_Text_TextChangedEventId);

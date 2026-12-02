@@ -47,15 +47,14 @@ enum {
     XUI_INTERNAL_TEXT_PAGE,
     XUI_INTERNAL_TEXT_ALL
 };
-/* GRAPHEME/FORMAT/WORD/LINE/PARAGRAPH/ALL are currently implemented. Other units return
- * UNSUPPORTED atomically until supplied by semantic/layout queries. This
- * protocol does not advertise an incomplete UIA TextPattern to the OS. */
 enum {
     XUI_INTERNAL_TEXT_DOCUMENT = 1,
     XUI_INTERNAL_TEXT_SELECTION,
     XUI_INTERNAL_TEXT_CARET,
     XUI_INTERNAL_TEXT_CHILD,
-    XUI_INTERNAL_TEXT_POINT
+    XUI_INTERNAL_TEXT_POINT,
+    /* Optional: one visible span, or a degenerate range if no text is visible. */
+    XUI_INTERNAL_TEXT_VISIBLE
 };
 typedef struct xui_internal_accessible_text_request {
     int kind;
