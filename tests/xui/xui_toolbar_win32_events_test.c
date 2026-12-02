@@ -16,13 +16,13 @@
 #define OK(c) CHECK((c) == XUI_OK)
 
 enum { CONTROL = WM_APP + 1, SET_CHECKED, SET_ENABLED, READ_CHECKED, PRESS_KEY, BATCH, SET_ROOT_ENABLED,
-    READ_STATE_EVENTS, CLICK_ITEM, REPLACE_ON_INVOKE, READ_COMMAND, SHRINK, READ_MORE };
+    READ_STATE_EVENTS, CLICK_ITEM, REPLACE_ON_INVOKE, READ_COMMAND, SHRINK, READ_MORE, FOCUS_TOOLBAR, READ_FOCUS_EVENTS };
 enum { AUDIT_CONTROL, AUDIT_TOGGLE, AUDIT_COMMAND, AUDIT_NEIGHBOR, AUDIT_TOOLBAR, AUDIT_REPLACEMENT, AUDIT_MORE, AUDIT_TOTAL };
 static const wchar_t* const names[] = {L"Toolbar audit baseline", L"Audit snap", L"Audit align", L"Audit rulers",
     L"Audit toolbar", L"Audit rotate", L"More commands"};
 static xui_context context;
 static xui_widget toolbar, control;
-static int state_events, replace_on_invoke, command_calls, last_value, more_calls;
+static int state_events, focus_events, replace_on_invoke, command_calls, last_value, more_calls;
 
 static xui_toolbar_item_t command_items[] = {
     {.sText = "Audit snap", .iType = XUI_TOOLBAR_ITEM_TOGGLE, .iState = XUI_TOOLBAR_ITEM_ENABLED, .iValue = 10},
@@ -56,9 +56,11 @@ static void on_accessibility_event(xui_context owner, xui_widget widget, const x
 {
     (void)owner;
     (void)user;
-    if (widget != toolbar || event->iType != XUI_ACCESSIBLE_EVENT_STATE_CHANGED) return;
-    CHECK(event->iNodeId == 1);
-    ++state_events;
+    if (widget != toolbar) return;
+    if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED) {
+        CHECK(event->iNodeId == 1);
+        ++state_events;
+    } else if (event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED) ++focus_events;
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
@@ -123,6 +125,12 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         break;
     case READ_MORE:
         return more_calls;
+    case FOCUS_TOOLBAR:
+        OK(xuiSetFocusWidget(context, toolbar));
+        OK(xuiDispatchPendingEvents(context));
+        break;
+    case READ_FOCUS_EVENTS:
+        return focus_events;
     default:
         return DefWindowProcW(window, message, wparam, lparam);
     }
@@ -290,6 +298,35 @@ static IUIAutomationInvokePattern* invoke_pattern(IUIAutomationElement* element)
     return pattern;
 }
 
+static void expect_focus(HWND window, const char* label, IUIAutomationElement* from, IUIAutomationElement* to,
+    DWORD_PTR before, DWORD_PTR expected)
+{
+    BOOL from_focused, to_focused;
+    HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(from, &from_focused));
+    HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(to, &to_focused));
+    const DWORD_PTR delta = send_audit(window, READ_FOCUS_EVENTS, 0, 0) - before;
+    const bool pass = !from_focused && to_focused && delta == expected;
+    printf("%s: prior=%d current=%d application events=%llu (expected %llu) %s\n", label,
+        !!from_focused, !!to_focused, (unsigned long long)delta, (unsigned long long)expected, pass ? "PASS" : "FAIL");
+    if (!pass) ++failures;
+}
+
+static void check_focus(HWND window, IUIAutomationElement* first, IUIAutomationElement* command)
+{
+    CHECK(send_audit(window, SET_ENABLED, 1, 1) == 1);
+    CHECK(send_audit(window, FOCUS_TOOLBAR, 0, 0) == 1);
+    CHECK(send_audit(window, PRESS_KEY, XUI_KEY_HOME, 0) == 1);
+    DWORD_PTR before = send_audit(window, READ_FOCUS_EVENTS, 0, 0);
+    CHECK(send_audit(window, PRESS_KEY, XUI_KEY_RIGHT, 0) == 1);
+    expect_focus(window, "arrow moves virtual focus", first, command, before, 1);
+    before = send_audit(window, READ_FOCUS_EVENTS, 0, 0);
+    CHECK(send_audit(window, SET_ENABLED, 1, 0) == 1);
+    expect_focus(window, "disabled target moves virtual focus", command, first, before, 1);
+    before = send_audit(window, READ_FOCUS_EVENTS, 0, 0);
+    CHECK(send_audit(window, SET_ENABLED, 1, 1) == 1);
+    expect_focus(window, "enabling another command keeps focus", command, first, before, 0);
+}
+
 static void check_invokes(HWND window, IUIAutomation* client, IUIAutomationElement* root, IUIAutomationElement* command,
     IUIAutomationCacheRequest* cache)
 {
@@ -436,6 +473,7 @@ static int run_client(HWND window)
     CHECK(!enabled);
 
     HR(IUIAutomation_RemoveAllEventHandlers(client));
+    check_focus(window, toggle, command);
     check_invokes(window, client, root, command, cache);
     IUIAutomationTogglePattern_Release(pattern);
     IUIAutomationCacheRequest_Release(cache);

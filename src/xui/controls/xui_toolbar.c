@@ -730,6 +730,7 @@ static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData
 	pData->iOverflowCount = iOverflowCount;
 	if ( bFocused ? iOldKeyboardTarget != __xuiToolbarKeyboardTarget(pData) : bSelectionChanged ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+		if ( bFocused ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	}
 	return XUI_OK;
 }
@@ -919,6 +920,7 @@ static int __xuiToolbarSetTargets(xui_widget pWidget, xui_toolbar_data_t* pData,
 	}
 	if ( bFocused ? iOldEffective != iEffective : iOldHover != iHover ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+		if ( bFocused ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	}
 	return XUI_OK;
 }
@@ -1806,6 +1808,18 @@ static uint64_t __xuiToolbarAccessibleFirstItemId(const xui_toolbar_data_t* pDat
 	return 2u + pData->iItemsGeneration * (XUI_TOOLBAR_ITEM_CAPACITY + 1u);
 }
 
+static int __xuiToolbarAccessibleFocus(xui_widget pWidget, uint64_t* pNodeId, void* pUser)
+{
+	xui_toolbar_data_t* pData = pUser;
+	if ( pData == NULL || pNodeId == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	*pNodeId = 1;
+	if ( xuiGetFocusWidget(pWidget->pContext) != pWidget || !__xuiToolbarCanInteract(pWidget) ) return XUI_OK;
+	const int iItem = __xuiToolbarKeyboardTarget(pData);
+	if ( iItem == XUI_TOOLBAR_TARGET_OVERFLOW ) *pNodeId = XUI_TOOLBAR_ACCESSIBLE_OVERFLOW_ID;
+	else if ( iItem >= 0 ) *pNodeId = __xuiToolbarAccessibleFirstItemId(pData) + (uint64_t)iItem;
+	return XUI_OK;
+}
+
 static int __xuiToolbarAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser)
 {
@@ -2005,6 +2019,7 @@ static int __xuiToolbarInit(xui_widget pWidget, void* pTypeData, const void* pCr
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAccessibilityProvider(pWidget,
 		__xuiToolbarAccessibleCount, __xuiToolbarAccessibleGet,
 		__xuiToolbarAccessibleAction, pData);
+	if ( iRet == XUI_OK ) iRet = xuiInternalAccessibilitySetFocusResolver(pWidget, __xuiToolbarAccessibleFocus);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (pDesc != NULL) && (pDesc->iItemCount > 0) ) {
 		return xuiToolbarSetItems(pWidget, pDesc->pItems, pDesc->iItemCount);
@@ -2466,6 +2481,8 @@ XUI_API int xuiToolbarSetItems(xui_widget pWidget, const xui_toolbar_item_t* pIt
 	__xuiToolbarFreeCopiedItems(arrOldTexts, arrOldTooltips, iOldCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	if ( xuiGetFocusWidget(pWidget->pContext) == pWidget )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 #if defined(_WIN32)
 	if ( iOldCount > 0 ) xuiInternalNativeAccessibilityRetireVirtualNodes(pWidget, first_id, first_id + (uint64_t)iOldCount - 1);
 #endif
@@ -2686,6 +2703,8 @@ static int __xuiToolbarSetItemEnabled(xui_widget pWidget, xui_toolbar_data_t* pD
 	if ( !bEnabled && pData->iHover == iIndex ) {
 		__xuiToolbarDismissTooltip(pWidget);
 	}
+	const bool bFocused = xuiGetFocusWidget(pWidget->pContext) == pWidget;
+	const int iOldEffective = bFocused ? __xuiToolbarKeyboardTarget(pData) : -1;
 	iOldState = pData->arrItems[iIndex].iState;
 	iOldHover = pData->iHover;
 	iOldActive = pData->iActive;
@@ -2709,6 +2728,8 @@ static int __xuiToolbarSetItemEnabled(xui_widget pWidget, xui_toolbar_data_t* pD
 		return iRet;
 	}
 	xuiInternalAccessibilityQueueItemStateChange(pWidget);
+	if ( bFocused && iOldEffective != __xuiToolbarKeyboardTarget(pData) )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 #if defined(_WIN32)
 	if ( __xuiToolbarCanInteract(pWidget) ) {
 		const uint64_t generation = pData->iItemsGeneration;
