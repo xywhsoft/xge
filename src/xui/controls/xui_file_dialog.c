@@ -2062,6 +2062,16 @@ static int __xuiFileDialogCommitSavePath(xui_file_dialog pDialog, const char* sP
 	return __xuiFileDialogFinishWithPath(pDialog, sPath);
 }
 
+static int __xuiFileDialogCommitSaveName(xui_file_dialog pDialog, const char* sName)
+{
+	char* sPath = NULL;
+	int iRet = __xuiFileDialogBuildSavePath(pDialog, sName, &sPath);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = __xuiFileDialogCommitSavePath(pDialog, sPath);
+	xrtFree(sPath);
+	return iRet;
+}
+
 static void __xuiFileDialogRootSelect(xui_widget pWidget, int iNodeId, void* pUser)
 {
 	xui_file_dialog pDialog = (xui_file_dialog)pUser;
@@ -2245,9 +2255,10 @@ static int __xuiFileDialogCommitPathInput(xui_file_dialog pDialog)
 	return __xuiFileDialogSyncPathInput(pDialog);
 }
 
-static int __xuiFileDialogCommitNameInput(xui_file_dialog pDialog)
+static int __xuiFileDialogCommitNameInput(xui_file_dialog pDialog, int bNameFocused)
 {
 	const char* sName;
+	int bSelected;
 	int iRet;
 
 	if ( !__xuiFileDialogValid(pDialog) ) {
@@ -2257,7 +2268,17 @@ static int __xuiFileDialogCommitNameInput(xui_file_dialog pDialog)
 		(void)xuiInputSetError(pDialog->pNameInput, 0);
 		return xuiFileDialogCommit(pDialog);
 	}
-	if ( pDialog->iSelectedEntry < 0 || pDialog->iSelectedEntry >= pDialog->iEntryCount ) {
+	bSelected = pDialog->iSelectedEntry >= 0 && pDialog->iSelectedEntry < pDialog->iEntryCount;
+	if ( bNameFocused && pDialog->iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE && bSelected &&
+	     pDialog->arrEntries[pDialog->iSelectedEntry].bDir ) {
+		/* Selecting a folder leaves the save name intact. Enter in that field submits it. */
+		sName = xuiInputGetText(pDialog->pNameInput);
+		if ( sName != NULL && sName[0] != 0 ) {
+			iRet = __xuiFileDialogCommitSaveName(pDialog, sName);
+			return iRet == XUI_ERROR_FILE_NOT_FOUND ? XUI_OK : iRet;
+		}
+	}
+	if ( !bSelected ) {
 		sName = xuiInputGetText(pDialog->pNameInput);
 		if ( sName == NULL || sName[0] == 0 ) {
 			(void)xuiInputSetError(pDialog->pNameInput, 1);
@@ -2279,7 +2300,8 @@ static void __xuiFileDialogDefaultAction(xui_widget pWidget, void* pUser)
 	if ( !__xuiFileDialogValid(pDialog) ) {
 		XUI_FILE_DIALOG_VOID_RETURN();
 	}
-	if ( xuiGetFocusWidget(pDialog->pContext) == pDialog->pPathInput ) {
+	xui_widget pFocus = xuiGetFocusWidget(pDialog->pContext);
+	if ( pFocus == pDialog->pPathInput ) {
 		int iRet = __xuiFileDialogCommitPathInput(pDialog);
 		if ( iRet == XUI_OK && __xuiFileDialogValid(pDialog) && pDialog->bOpen &&
 		     xuiGetFocusWidget(pDialog->pContext) == NULL &&
@@ -2290,7 +2312,7 @@ static void __xuiFileDialogDefaultAction(xui_widget pWidget, void* pUser)
 		/* Invalid user input has already been reported in the path field. */
 		if ( iRet != XUI_ERROR_FILE_NOT_FOUND ) XUI_FILE_DIALOG_VOID_CHECK(iRet);
 	} else {
-		XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogCommitNameInput(pDialog));
+		XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogCommitNameInput(pDialog, pFocus == pDialog->pNameInput));
 	}
 
     XUI_FILE_DIALOG_VOID_RETURN();
@@ -2583,7 +2605,7 @@ static void __xuiFileDialogOkClick(xui_widget pWidget, void* pUser)
     int admission=xuiInternalManagerScopeBegin(&pDialog->tOwned,&managerCall);
     if(admission!=XUI_OK){xuiInternalContextRecordOutcome(pDialog->pContext,admission,xrtGetError());return;}
 	(void)pWidget;
-	XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogCommitNameInput(pDialog));
+	XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogCommitNameInput(pDialog, 0));
 
     XUI_FILE_DIALOG_VOID_RETURN();
 }
@@ -3617,12 +3639,7 @@ XUI_API int xuiFileDialogCommit(xui_file_dialog pDialog)
 	} else {
 		sName = xuiInputGetText(pDialog->pNameInput);
 		if ( pDialog->iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE ) {
-			sPath = NULL;
-			iRet = __xuiFileDialogBuildSavePath(pDialog, sName, &sPath);
-			if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
-			iRet = __xuiFileDialogCommitSavePath(pDialog, sPath);
-			xrtFree(sPath);
-			XUI_FILE_DIALOG_STATUS_RETURN(iRet);
+			XUI_FILE_DIALOG_STATUS_RETURN(__xuiFileDialogCommitSaveName(pDialog, sName));
 		}
 		sPath = NULL;
 		iRet = __xuiFileDialogBuildCurrentPath(pDialog, sName, &sPath);
