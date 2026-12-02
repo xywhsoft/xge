@@ -175,12 +175,78 @@ static void check_escape(fixture_t* p)
 	CHECK(p->iCancels == 1);
 }
 
+static void check_interleaved_activation(fixture_t* p, UINT iKey, unsigned iScan, int bEditAction)
+{
+	int* pAction = iKey == VK_RETURN ? (bEditAction ? &p->iEditCommits : &p->iDefaults) :
+		(bEditAction ? &p->iEditCancels : &p->iCancels);
+	int iSelections = iKey == VK_RETURN;
+	int iStart = -1, iEnd = -1;
+
+	reset(p);
+	CHECK(xuiComboBoxOpen(p->pCombo) == XUI_OK && xuiMenuSetHoverIndex(p->pMenu, 1) == XUI_OK);
+	key(p, iKey, iScan, KEY_FIRST);
+	CHECK(!xuiComboBoxIsOpen(p->pCombo) && xuiGetFocusWidget(p->pContext) == p->pReturn);
+	CHECK(p->iSelections == iSelections && *pAction == 0);
+	CHECK(xuiInputSetSelection(p->pReturn, 2, 2) == XUI_OK);
+	key(p, VK_LEFT, 0x14bu, KEY_FIRST);
+	key(p, VK_LEFT, 0x14bu, KEY_RELEASE);
+	xuiInputGetSelection(p->pReturn, &iStart, &iEnd);
+	CHECK(iStart == 1 && iEnd == 1);
+	key(p, iKey, iScan, KEY_REPEAT);
+	if ( *pAction != 0 ) fprintf(stderr, "Held %s reached the %s action after Left\n",
+		iSelections ? "Enter" : "Escape", bEditAction ? "editor" : "dialog");
+	CHECK(*pAction == 0);
+	if ( iKey == VK_RETURN ) {
+		int* pCancel = bEditAction ? &p->iEditCancels : &p->iCancels;
+		int iBefore = *pAction;
+		key(p, VK_ESCAPE, 1u, KEY_FIRST);
+		key(p, VK_ESCAPE, 1u, KEY_RELEASE);
+		CHECK(*pCancel == 1);
+		key(p, iKey, iScan, KEY_REPEAT);
+		if ( *pAction != iBefore ) fprintf(stderr, "Held Enter reached the %s action after Escape\n",
+			bEditAction ? "editor" : "dialog");
+		CHECK(*pAction == iBefore);
+	}
+	CHECK(!xuiComboBoxIsOpen(p->pCombo) && xuiGetFocusWidget(p->pContext) == p->pReturn &&
+		p->iSelections == iSelections && p->iTextChanges == 0 &&
+		strcmp(xuiComboBoxGetText(p->pCombo), iSelections ? "Second" : "First") == 0);
+	key(p, iKey, iScan, KEY_RELEASE);
+	int iBefore = *pAction;
+	key(p, iKey, iScan, KEY_FIRST);
+	key(p, iKey, iScan, KEY_RELEASE);
+	CHECK(*pAction == iBefore + 1);
+}
+
+static void check_enter_guard_reset(fixture_t* p)
+{
+	for ( int bRefocus = 0; bRefocus <= 1; ++bRefocus ) {
+		reset(p);
+		CHECK(xuiComboBoxOpen(p->pCombo) == XUI_OK && xuiMenuSetHoverIndex(p->pMenu, 1) == XUI_OK);
+		key(p, VK_RETURN, 0x1cu, KEY_FIRST);
+		CHECK(p->iSelections == 1 && p->iEditCommits == 0);
+		if ( bRefocus ) {
+			CHECK(xuiSetFocusWidget(p->pContext, NULL) == XUI_OK);
+			CHECK(xuiSetFocusWidget(p->pContext, p->pReturn) == XUI_OK);
+			key(p, VK_RETURN, 0x1cu, KEY_REPEAT);
+			CHECK(p->iEditCommits == 0);
+			key(p, VK_RETURN, 0x1cu, KEY_RELEASE);
+		}
+		/* With or without the old release, the next physical press belongs to the editor. */
+		key(p, VK_RETURN, 0x1cu, KEY_FIRST);
+		key(p, VK_RETURN, 0x1cu, KEY_RELEASE);
+		CHECK(p->iEditCommits == 1 && p->iSelections == 1 && p->iDefaults == 0);
+	}
+}
+
 static void check_input_boundaries(fixture_t* p)
 {
 	xui_edit_behavior_t tBehavior = {.iSize = sizeof(tBehavior),
 		.iEnterBehavior = XUI_EDIT_ENTER_COMMIT, .iEscapeBehavior = XUI_EDIT_ESCAPE_CANCEL};
 	CHECK(xuiEditSetBehavior(p->pCombo, &tBehavior) == XUI_OK);
 	CHECK(xuiEditSetEvent(p->pCombo, edit_event, p) == XUI_OK);
+	check_interleaved_activation(p, VK_RETURN, 0x1cu, 1);
+	check_interleaved_activation(p, VK_ESCAPE, 1u, 1);
+	check_enter_guard_reset(p);
 	reset(p);
 	CHECK(xuiComboBoxOpen(p->pCombo) == XUI_OK);
 	key(p, VK_RETURN, 0x1cu, KEY_FIRST);
@@ -426,6 +492,8 @@ static void check_mode(fixture_t* p, xui_widget pRoot, int iMode)
 		check_pointer(p);
 		check_clipped_release(p);
 		if ( bEdit ) {
+			check_interleaved_activation(p, VK_RETURN, 0x1cu, 0);
+			check_interleaved_activation(p, VK_ESCAPE, 1u, 0);
 			check_input_boundaries(p);
 			check_external_focus(p, pRoot);
 		}

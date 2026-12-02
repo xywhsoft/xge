@@ -1260,10 +1260,14 @@ static int __xuiComboBoxInputKeyDown(xui_widget pInput, const xui_event_t* pEven
 	xui_combobox_data_t* pData = __xuiComboBoxGetData((xui_widget)pUser);
 	if ( pData == NULL || pInput != pData->pInput ) return XUI_OK;
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET && pData->iMenuActivationKey != 0 ) {
-		if ( (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) == 0u ||
-		     !__xuiComboBoxActivationCurrent(pInput, pData) ) {
+		int bRepeat = (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) != 0u;
+		int bSameKey = pEvent->iKey == pData->iMenuActivationKey;
+		/* Caret moves also rotate the IME owner. Enter and Escape have no
+		 * translated text to correlate, so keep guarding their physical press. */
+		if ( (bSameKey && !bRepeat) || (pData->iMenuActivationKey == XUI_KEY_SPACE &&
+		     (!bRepeat || !__xuiComboBoxActivationCurrent(pInput, pData))) ) {
 			__xuiComboBoxClearActivation(pData);
-		} else if ( pEvent->iKey == pData->iMenuActivationKey ) {
+		} else if ( bSameKey ) {
 			if ( pEvent->iKey == XUI_KEY_SPACE ) pData->bSuppressInputSpace = 1;
 			return XUI_EVENT_DISPATCH_STOP;
 		}
@@ -1374,10 +1378,12 @@ static int __xuiComboBoxKeyDown(xui_widget pWidget, xui_combobox_data_t* pData, 
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_ESCAPE:
-		if ( (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) == 0u )
-			__xuiComboBoxClearActivation(pData);
-		else if ( pData->iMenuActivationKey == XUI_KEY_ESCAPE && __xuiComboBoxActivationCurrent(pWidget, pData) )
-			return XUI_EVENT_DISPATCH_STOP;
+		if ( pData->iMenuActivationKey == XUI_KEY_ESCAPE ) {
+			if ( (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) == 0u )
+				__xuiComboBoxClearActivation(pData);
+			else if ( __xuiComboBoxActivationCurrent(pWidget, pData) )
+				return XUI_EVENT_DISPATCH_STOP;
+		}
 		if ( (pData->pMenu != NULL) && xuiMenuIsOpen(pData->pMenu) ) {
 			iRet = xuiComboBoxClose(pWidget);
 			if ( iRet != XUI_OK ) return iRet;
