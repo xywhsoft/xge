@@ -37,6 +37,7 @@ typedef struct xui_message_accessible_document_node_t {
 
 typedef struct xui_message_document_binding_t {
 	xui_widget pList;
+	struct xui_message_document_binding_t* pNextDocument;
 	xui_document pDocument;
 	xui_document_renderer pRenderer;
     xui_document_renderer pWorkRenderer;
@@ -134,7 +135,7 @@ typedef struct xui_message_list_data_t {
 	uint64_t iNextAccessibleId;
 	int iNodeCount;
 	int iNodeCapacity;
-	int iDocumentNodeCount;
+	xui_message_document_binding_t* pFirstDocument;
 	xui_font pFont;
 	xui_message_list_metrics_t tMetrics;
 	xui_message_list_colors_t tColors;
@@ -1138,18 +1139,19 @@ static int __xuiMessageIndexNodeId(xui_message_list_data_t* pData, int iIndex)
 
 static void __xuiMessageClearData(xui_message_list_data_t* pData)
 {
-	int i;
+	int i, iCount;
 	if ( pData == NULL ) return;
+	iCount = pData->iNodeCount;
+	pData->iNodeCount = 0;
+	pData->pFirstDocument = NULL;
 	pData->iPressedTaskNode = 0;
 	pData->iPressedTaskMessage = -1;
 	xrtFree(pData->tPendingDocumentAnchor.arrMeasuredPrefix);
 	memset(&pData->tPendingDocumentAnchor, 0, sizeof(pData->tPendingDocumentAnchor));
-	for ( i = 0; i < pData->iNodeCount; i++ ) {
+	for ( i = 0; i < iCount; i++ ) {
 		__xuiMessageFreeNode(pData, &pData->arrNodes[i]);
 	}
 	if ( pData->mapNodeIds.ValueSize != 0 ) xrtMapClear(&pData->mapNodeIds);
-	pData->iNodeCount = 0;
-	pData->iDocumentNodeCount = 0;
 	pData->iHover = -1;
 	pData->iSelected = -1;
 	pData->iSelectionAnchorNode = -1;
@@ -1429,7 +1431,7 @@ static void __xuiMessageCaptureDocumentAnchor(xui_widget pWidget,
 	int iIndex, bAll, bFrozen;
 	size_t i, iBlock;
 	memset(pAnchor, 0, sizeof(*pAnchor));
-	if ( pData->iDocumentNodeCount == 0 || pData->iLaidOutCount == 0 ||
+	if ( pData->pFirstDocument == NULL || pData->iLaidOutCount == 0 ||
 	     tContent.fH <= 0 || pData->fScrollY <= 0 ) return;
 	if ( __xuiMessageShouldFollowEnd(pData) ) return;
 	iIndex = __xuiMessageLowerBoundY(pData, pData->fScrollY);
@@ -1698,7 +1700,7 @@ static int __xuiMessageLayoutNodesImpl(xui_widget pWidget, xui_message_list_data
 	} else __xuiMessageCaptureDocumentAnchor(pWidget, pData, tContent, &tAnchor, 0);
 	iRet = __xuiMessageLayoutNodesForContent(pWidget, pData, tContent, 1);
 	if ( iRet != XUI_OK ) goto cleanup;
-	if ( pData->iDocumentNodeCount == 0 ) goto cleanup;
+	if ( pData->pFirstDocument == NULL ) goto cleanup;
 	for ( iPass = 0; iPass < 8; iPass++ ) {
 		bAnchorChanged = 0;
 		iRet = __xuiMessageApplyDocumentAnchor(pWidget, pData, tContent,
@@ -1905,24 +1907,26 @@ done:
 	return iRet;
 }
 
+static int __xuiMessageAccessibleDocumentExposed(const xui_message_node_data_t* pNode)
+{
+	return pNode->iType != XUI_MESSAGE_NODE_AUXILIARY || !(pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED);
+}
+
 static int __xuiMessageAccessibleCount(xui_widget pWidget, void* pUser)
 {
 	xui_message_list_data_t* pData = (xui_message_list_data_t*)pUser;
-	uint64_t iCount = 1;
-	int i;
+	uint64_t iCount;
 	(void)pWidget;
-	if ( pData == NULL ) return 0;
-	if ( pData->iDocumentNodeCount == 0 ) return pData->iNodeCount < INT_MAX ? pData->iNodeCount + 1 : 0;
-	for ( i = 0; i < pData->iNodeCount; i++ ) {
-		xui_message_node_data_t* pNode = &pData->arrNodes[i];
-		if ( ++iCount > INT_MAX ) return 0;
-		if ( pNode->pDocumentBinding != NULL &&
-		     !(pNode->iType == XUI_MESSAGE_NODE_AUXILIARY &&
-		       (pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED)) ) {
-			if ( __xuiMessageAccessibleBuildDocument(pData, pNode) != XUI_OK ||
-			     pNode->pDocumentBinding->iAccessibleNodeCount > INT_MAX - iCount ) return 0;
-			iCount += pNode->pDocumentBinding->iAccessibleNodeCount;
-		}
+	if ( pData == NULL || pData->iNodeCount == INT_MAX ) return 0;
+	iCount = (uint64_t)pData->iNodeCount + 1;
+	for ( xui_message_document_binding_t* pBinding = pData->pFirstDocument; pBinding != NULL;
+	      pBinding = pBinding->pNextDocument ) {
+		xui_message_node_data_t* pNode = &pData->arrNodes[pBinding->iIndex];
+		XUI_MESSAGE_LIST_AUDIT_STEP(AccessibleCount);
+		if ( !__xuiMessageAccessibleDocumentExposed(pNode) ) continue;
+		if ( __xuiMessageAccessibleBuildDocument(pData, pNode) != XUI_OK ||
+		     pBinding->iAccessibleNodeCount > INT_MAX - iCount ) return 0;
+		iCount += pBinding->iAccessibleNodeCount;
 	}
 	return (int)iCount;
 }
@@ -1930,35 +1934,30 @@ static int __xuiMessageAccessibleCount(xui_widget pWidget, void* pUser)
 static int __xuiMessageAccessibleLocate(xui_message_list_data_t* pData,
 	int iIndex, int* pMessageIndex, uint64_t* pDocumentIndex)
 {
-	uint64_t iCursor = 1;
-	int i;
-	if ( pData->iDocumentNodeCount == 0 ) {
-		if ( iIndex <= 0 || iIndex > pData->iNodeCount ) return XUI_ERROR_NOT_FOUND;
-		*pMessageIndex = iIndex - 1;
-		*pDocumentIndex = UINT64_MAX;
-		return XUI_OK;
-	}
-	for ( i = 0; i < pData->iNodeCount; i++ ) {
-		xui_message_node_data_t* pNode = &pData->arrNodes[i];
-		if ( iCursor++ == (uint64_t)iIndex ) {
-			*pMessageIndex = i; *pDocumentIndex = UINT64_MAX;
+	uint64_t iRow;
+	if ( iIndex <= 0 ) return XUI_ERROR_NOT_FOUND;
+	/* Strip the document spans preceding this ordinal to recover the row index. */
+	iRow = (uint64_t)iIndex - 1;
+	for ( xui_message_document_binding_t* pBinding = pData->pFirstDocument; pBinding != NULL;
+	      pBinding = pBinding->pNextDocument ) {
+		const uint64_t iBoundRow = (uint64_t)pBinding->iIndex;
+		xui_message_node_data_t* pNode = &pData->arrNodes[pBinding->iIndex];
+		XUI_MESSAGE_LIST_AUDIT_STEP(AccessibleLocate);
+		if ( iRow <= iBoundRow ) break;
+		if ( !__xuiMessageAccessibleDocumentExposed(pNode) ) continue;
+		int iRet = __xuiMessageAccessibleBuildDocument(pData, pNode);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( iRow - iBoundRow - 1 < pBinding->iAccessibleNodeCount ) {
+			*pMessageIndex = pBinding->iIndex;
+			*pDocumentIndex = iRow - iBoundRow - 1;
 			return XUI_OK;
 		}
-		if ( pNode->pDocumentBinding != NULL &&
-		     !(pNode->iType == XUI_MESSAGE_NODE_AUXILIARY &&
-		       (pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED)) ) {
-			int iRet = __xuiMessageAccessibleBuildDocument(pData, pNode);
-			uint64_t iCount;
-			if ( iRet != XUI_OK ) return iRet;
-			iCount = pNode->pDocumentBinding->iAccessibleNodeCount;
-			if ( (uint64_t)iIndex >= iCursor && (uint64_t)iIndex - iCursor < iCount ) {
-				*pMessageIndex = i; *pDocumentIndex = (uint64_t)iIndex - iCursor;
-				return XUI_OK;
-			}
-			iCursor += iCount;
-		}
+		iRow -= pBinding->iAccessibleNodeCount;
 	}
-	return XUI_ERROR_NOT_FOUND;
+	if ( iRow >= (uint64_t)pData->iNodeCount ) return XUI_ERROR_NOT_FOUND;
+	*pMessageIndex = (int)iRow;
+	*pDocumentIndex = UINT64_MAX;
+	return XUI_OK;
 }
 
 static int __xuiMessageAccessibleBody(xui_message_node_data_t* pNode, const char** psValue)
@@ -2633,6 +2632,21 @@ static int __xuiMessageAccessibleDocumentAction(xui_widget pWidget,
 	return XUI_ERROR_UNSUPPORTED;
 }
 
+static int __xuiMessageFindAccessibleRow(const xui_message_list_data_t* pData, uint64_t iNodeId)
+{
+	int iLow = 0, iHigh = pData->iNodeCount;
+	/* Appending and replacing rows assigns monotonically increasing outer IDs. */
+	while ( iLow < iHigh ) {
+		const int iMid = iLow + (iHigh - iLow) / 2;
+		const uint64_t iId = pData->arrNodes[iMid].iAccessibleId;
+		XUI_MESSAGE_LIST_AUDIT_STEP(AccessibleRowSearch);
+		if ( iId == iNodeId ) return iMid;
+		if ( iId < iNodeId ) iLow = iMid + 1;
+		else iHigh = iMid;
+	}
+	return -1;
+}
+
 static int __xuiMessageAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)
 {
@@ -2643,22 +2657,20 @@ static int __xuiMessageAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS && (iNodeId == 0 || iNodeId == 1) )
 		return xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
-	for ( i = 0; i < pData->iNodeCount; i++ )
-		if ( pData->arrNodes[i].iAccessibleId == iNodeId ) { pNode = &pData->arrNodes[i]; break; }
-	if ( pNode == NULL ) for ( i = 0; i < pData->iNodeCount && pNode == NULL; i++ ) {
-		xui_message_node_data_t* pCandidate = &pData->arrNodes[i];
+	i = __xuiMessageFindAccessibleRow(pData, iNodeId);
+	if ( i >= 0 ) pNode = &pData->arrNodes[i];
+	for ( xui_message_document_binding_t* pBinding = pData->pFirstDocument;
+	      pNode == NULL && pBinding != NULL; pBinding = pBinding->pNextDocument ) {
+		xui_message_node_data_t* pCandidate = &pData->arrNodes[pBinding->iIndex];
 		int iBuild;
 		uint64_t j;
-		if ( pCandidate->pDocumentBinding == NULL ||
-		     (pCandidate->iType == XUI_MESSAGE_NODE_AUXILIARY &&
-		      (pCandidate->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED)) ) continue;
+		if ( !__xuiMessageAccessibleDocumentExposed(pCandidate) ) continue;
 		iBuild = __xuiMessageAccessibleBuildDocument(pData, pCandidate);
 		if ( iBuild != XUI_OK ) return iBuild;
-		for ( j = 0; j < pCandidate->pDocumentBinding->iAccessibleNodeCount; j++ )
-			if ( pCandidate->pDocumentBinding->arrAccessibleNodes[j].iAccessibleId == iNodeId ) {
-				pNode = pCandidate; iDocumentIndex = j; break;
+		for ( j = 0; j < pBinding->iAccessibleNodeCount; j++ )
+			if ( pBinding->arrAccessibleNodes[j].iAccessibleId == iNodeId ) {
+				pNode = pCandidate; i = pBinding->iIndex; iDocumentIndex = j; break;
 			}
-		if ( pNode != NULL ) i--;
 	}
 	if ( pNode == NULL ) return XUI_ERROR_NOT_FOUND;
 	if ( iDocumentIndex != UINT64_MAX ) {
@@ -4420,7 +4432,7 @@ static int __xuiMessageUpdate(xui_widget pWidget, float fDelta, void* pUser)
 	int iRet;
 	(void)fDelta;
 	(void)pUser;
-	if ( pData == NULL || pData->iDocumentNodeCount == 0 ) return XUI_OK;
+	if ( pData == NULL || pData->pFirstDocument == NULL ) return XUI_OK;
 	iGeneration = xuiResourceGetRegistryGeneration(xuiWidgetGetContext(pWidget));
 	if ( iGeneration == pData->iResourceRegistryGeneration ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget,
@@ -4812,6 +4824,24 @@ XUI_API int xuiMessageListSetNodeDocumentTaskToggleOwned(xui_widget widget,const
     update.binding->tDesc.onTaskToggle=callback;update.binding->pTaskUser=user;update.binding->bTaskOwned=callback!=NULL;
     return __xuiMessageCallbackUpdateEnd(&update);
 }
+static void __xuiMessagePublishDocument(xui_message_list_data_t* pData, int iIndex,
+	xui_message_document_binding_t* pBinding)
+{
+	xui_message_node_data_t* pNode = &pData->arrNodes[iIndex];
+	xui_message_document_binding_t* pOld = pNode->pDocumentBinding;
+	xui_message_document_binding_t** ppLink = &pData->pFirstDocument;
+	if ( pBinding == pOld ) return;
+	/* Keep the sparse chain in row order and update it with the active binding. */
+	while ( *ppLink != NULL && (*ppLink)->iIndex < iIndex )
+		ppLink = &(*ppLink)->pNextDocument;
+	xui_message_document_binding_t* pNext = pOld ? pOld->pNextDocument : *ppLink;
+	if ( pOld != NULL ) pOld->pNextDocument = NULL;
+	if ( pBinding != NULL ) pBinding->pNextDocument = pNext;
+	*ppLink = pBinding ? pBinding : pNext;
+	pNode->pDocumentBinding = pBinding;
+	pNode->pWorkBinding = pOld;
+}
+
 static int xuiMessageListSetNodeDocumentImpl(xui_widget pWidget, const char* sId,
 	const xui_message_document_desc_t* pDesc)
 {
@@ -4857,17 +4887,13 @@ static int xuiMessageListSetNodeDocumentImpl(xui_widget pWidget, const char* sId
 	pOld = pData->arrNodes[iIndex].pDocumentBinding;
 	fOldScroll = pData->fScrollY;
 	iOldChanges = pData->iChangeCount;
-    node->pDocumentBinding=pBinding;node->pWorkBinding=pOld;
-	if ( pOld == NULL && pBinding != NULL ) pData->iDocumentNodeCount++;
-	else if ( pOld != NULL && pBinding == NULL ) pData->iDocumentNodeCount--;
+	__xuiMessagePublishDocument(pData, iIndex, pBinding);
 	__xuiMessageInvalidateNodeTextLayout(&pData->arrNodes[iIndex]);
 	iRet = __xuiMessageInvalidateAfterNodeUpdate(pWidget, pData, iIndex);
 	if ( iRet != XUI_OK ) {
         xerror* primary=xrtTakeError();xui_cleanup_prefix_t prefix={0};
         (void)xuiInternalCleanupPrefixBegin(pWidget->pContext,&prefix,iRet,primary);
-        node->pDocumentBinding=pOld;node->pWorkBinding=pBinding;
-		if ( pOld == NULL && pBinding != NULL ) pData->iDocumentNodeCount--;
-		else if ( pOld != NULL && pBinding == NULL ) pData->iDocumentNodeCount++;
+		__xuiMessagePublishDocument(pData, iIndex, pOld);
         /* Failed candidate remains a real draft until checked retirement. */
 		__xuiMessageInvalidateNodeTextLayout(&pData->arrNodes[iIndex]);
 		__xuiMessageDirtyNode(pData, iIndex);
@@ -5948,7 +5974,7 @@ static int xuiMessageListImportTextImpl(xui_widget pWidget, const char* sText)
 		sizeof(pData->tPendingDocumentAnchor));
 	pData->arrNodes = NULL;
 	pData->iNodeCount = 0;
-	pData->iDocumentNodeCount = 0;
+	pData->pFirstDocument = NULL;
 	pData->iNodeCapacity = 0;
 	while ( iOldNodeCount > 0 ) __xuiMessageFreeNode(pData, &arrOldNodes[--iOldNodeCount]);
 	if ( arrOldNodes != NULL ) xrtFree(arrOldNodes);

@@ -4,7 +4,7 @@
 static struct {
     int LayoutNode, MeasureNode, HitNode, RenderNode, HitLine, RenderLine;
     int CaretSource, CaretDecode, CaretCluster, CaretDisplay, HitCaret;
-    int NodeIdLookup, NodeIdScan;
+    int NodeIdLookup, NodeIdScan, AccessibleCount, AccessibleLocate, AccessibleRowSearch;
 } g_tSteps;
 static int g_iLayoutCreates, g_iLayoutResets, g_iLayoutDestroys;
 static int g_iDisplayCalls, g_bFailDisplay, g_bFailCaretAlloc, g_bFailMessageAlloc;
@@ -1352,7 +1352,7 @@ static int auditLazyDocumentMessage(void)
     CHECK(fabsf(xuiMessageListGetScroll(list) -
         (data->fContentHeight - xuiWidgetGetContentRect(list).fH)) < 1);
     CHECK(xuiMessageListSetNodeDocument(list, "document", NULL) == XUI_OK);
-    CHECK(data->iDocumentNodeCount == 0);
+    CHECK(data->pFirstDocument == NULL);
     CHECK(xuiMessageListGetNodeRect(list, 7).fH < 200);
     printf("MessageList Document lazy layout: blocks=%llu offscreen=0 first=%llu deep=%llu\n",
         (unsigned long long)stats.iBlocks, (unsigned long long)early_blocks,
@@ -1610,6 +1610,58 @@ cleanup:
 #include "xui_message_list_test.c"
 #undef main
 
+static int auditMixedAccessibleWork(int count)
+{
+    int iFailed = 0;
+    xui_test_proxy_state_t proxy;
+    xui_context context = NULL;
+    xui_widget list = NULL;
+    xui_font font = NULL;
+    xui_document document = NULL;
+    xui_message_node_t* nodes = calloc((size_t)count, sizeof(*nodes));
+    const xui_doc_desc_t doc_desc = {.iSize = sizeof(doc_desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
+    xui_accessible_node_t last = {0}, other = {0};
+    xuiTestProxyInit(&proxy);
+    CHECK(nodes && xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 14, 0) == XUI_OK);
+    CHECK(xuiSetDefaultFont(context, font) == XUI_OK && xuiInputViewport(context, 280, 180) == XUI_OK);
+    CHECK(xuiMessageListCreate(context, &list, NULL) == XUI_OK && xuiSetRootWidget(context, list) == XUI_OK);
+    CHECK(xuiWidgetSetRect(list, (xui_rect_t){0, 0, 280, 180}) == XUI_OK);
+    for (int i = 0; i < count; ++i)
+        nodes[i] = (xui_message_node_t){.iSize = sizeof(*nodes), .iType = XUI_MESSAGE_NODE_OTHER, .sText = "body"};
+    nodes[count / 2].sId = "embedded";
+    CHECK(xuiMessageListSetNodes(list, nodes, count) == XUI_OK);
+    CHECK(xuiDocumentCreate(&doc_desc, &document) == XUI_OK &&
+        xuiDocumentLoadMarkdown(document, "doc\n", 4) == XUI_OK);
+    const xui_message_document_desc_t binding = {.iSize = sizeof(binding), .pDocument = document};
+    CHECK(xuiMessageListSetNodeDocument(list, "embedded", &binding) == XUI_OK);
+    CHECK(xuiWidgetGetAccessibleNodeCountChecked(list) == count + 4);
+    CHECK(xuiWidgetGetAccessibleNode(list, count + 3, &last) == XUI_OK);
+    auditResetCounts();
+    CHECK(xuiWidgetGetAccessibleNodeCountChecked(list) == count + 4 &&
+        xuiWidgetGetAccessibleNode(list, count + 3, &other) == XUI_OK && other.iId == last.iId);
+    CHECK(g_tSteps.AccessibleCount == 1 && g_tSteps.AccessibleLocate == 1 && g_tSteps.LayoutNode == 0);
+    CHECK(xuiWidgetPerformAccessibleAction(list, last.iId, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL) == XUI_OK);
+    int max_steps = 1;
+    for (int n = count; n > 1; n /= 2) ++max_steps;
+    CHECK(g_tSteps.AccessibleRowSearch > 0 && g_tSteps.AccessibleRowSearch <= max_steps);
+    printf("Mixed accessibility %d rows: count=%d locate=%d id search=%d\n", count,
+        g_tSteps.AccessibleCount, g_tSteps.AccessibleLocate, g_tSteps.AccessibleRowSearch);
+
+    g_bFailMessageAlloc = 1;
+    CHECK(xuiMessageListSetNodes(list, nodes, count) == XUI_ERROR_OUT_OF_MEMORY);
+    g_bFailMessageAlloc = 0;
+    CHECK(xuiWidgetGetAccessibleNodeCountChecked(list) == count + 4 &&
+        xuiWidgetGetAccessibleNode(list, count + 3, &other) == XUI_OK && other.iId == last.iId);
+cleanup:
+    g_bFailMessageAlloc = 0;
+    if (context && xuiDestroyChecked(context) != XUI_OK) iFailed = 1;
+    if (document) xuiDocumentRelease(document);
+    if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    free(nodes);
+    return iFailed;
+}
+
 #ifndef XUI_MESSAGE_AUDIT_ENTRY
 #define XUI_MESSAGE_AUDIT_ENTRY main
 #endif
@@ -1629,6 +1681,9 @@ int XUI_MESSAGE_AUDIT_ENTRY(int argc, char** argv)
     if (argc < 2 || strcmp(argv[1], "P2-5") == 0) {
         if (auditLayouts(128) || auditLayouts(1024) || auditLayouts(8192)) return 1;
         puts("xui_message_list_audit_test P2-5 passed");
+    }
+    if (argc < 2 || strcmp(argv[1], "AccessibleWork") == 0) {
+        if (auditMixedAccessibleWork(128) || auditMixedAccessibleWork(8192)) return 1;
     }
     if (argc < 2 || strcmp(argv[1], "FollowEnd") == 0) {
         if (auditFollowEnd()) return 1;
