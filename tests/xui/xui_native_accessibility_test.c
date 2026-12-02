@@ -32,7 +32,7 @@ enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PR
     PROGRESS_REFRESH_TEXT, PROGRESS_ROUNDTRIP, PROGRESS_SUBPIXEL_VALUE, PROGRESS_SUBPIXEL_CLAMP };
 enum { MAKE_CLIPPED_PAGERS=WM_APP+80, CLIP_PAGERS };
 enum { MAKE_ACCORDION=WM_APP+90, MUTATE_ACCORDION, ACCORDION_EXPANDED_INDEX };
-enum { MAKE_INVENTORY=WM_APP+100, INVENTORY_SELECTION_STATE, INVENTORY_SELECTION_MODE };
+enum { MAKE_INVENTORY=WM_APP+100, INVENTORY_SELECTION_STATE, INVENTORY_SELECTION_MODE, INVENTORY_SLOT_COUNT };
 enum { MAKE_BUTTON=WM_APP+110, BUTTON_SELECTABLE, BUTTON_ENABLED, BUTTON_CLICKS, DESTROY_BUTTON };
 enum { MAKE_BREADCRUMB=WM_APP+120, CLIP_BREADCRUMB, BREADCRUMB_CLICKS, DESTROY_BREADCRUMB };
 enum { MAKE_NATIVE_WINDOW=WM_APP+130, COLLAPSE_NATIVE_WINDOW, NATIVE_WINDOW_CHROME,
@@ -47,7 +47,7 @@ enum { SCROLL_FRAME_TEST=WM_APP+170 };
 enum { FRAME_CREATE, FRAME_COUNT, FRAME_OFFSETS, FRAME_REVERT, FRAME_NARROW, FRAME_DISABLE,
     FRAME_ENABLE, FRAME_HIDE_WITH_CHANGE, FRAME_DESTROY };
 enum { PROBE_ALL, PROBE_PROGRESS, PROBE_LIST, PROBE_SLIDERS, PROBE_RANGE_VALUES, PROBE_CHECK_CARD,
-    PROBE_SCROLL_FRAME, PROBE_INVENTORY };
+    PROBE_SCROLL_FRAME, PROBE_INVENTORY, PROBE_INVENTORY_EVENTS };
 enum { RANGE_VALUES_FIRST, RANGE_VALUES_COALESCE, RANGE_VALUES_BOTH, RANGE_VALUES_CLAMP,
     RANGE_VALUES_LIMIT, RANGE_VALUES_UNLIMIT, RANGE_VALUES_REVERT, RANGE_VALUES_FLUSH, RANGE_VALUES_KEY };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
@@ -129,7 +129,13 @@ typedef struct uia_event_probe {
     LONG64 scroll_values[SCROLL_PROPERTY_COUNT];
     LONG window_maximized, window_restored, window_topmost, window_not_topmost;
     LONG window_can_maximize, window_cannot_maximize;
+    LONG inventory_events[3][2];
+    bool inventory_tracking;
 } uia_event_probe;
+
+enum { INVENTORY_SELECTED, INVENTORY_ADDED, INVENTORY_REMOVED };
+static const EVENTID inventory_event_ids[] = {UIA_SelectionItem_ElementSelectedEventId,
+    UIA_SelectionItem_ElementAddedToSelectionEventId, UIA_SelectionItem_ElementRemovedFromSelectionEventId};
 #define EVENT_PROBE(type,member,value) ((uia_event_probe*)((char*)(value)-offsetof(uia_event_probe,member)))
 static HRESULT STDMETHODCALLTYPE event_probe_query(IUIAutomationEventHandler* value,REFIID iid,void** out)
 {
@@ -147,10 +153,19 @@ static ULONG STDMETHODCALLTYPE event_probe_release(IUIAutomationEventHandler* va
 {return (ULONG)InterlockedDecrement(&EVENT_PROBE(IUIAutomationEventHandler,event,value)->refs);}
 static HRESULT STDMETHODCALLTYPE event_probe_event(IUIAutomationEventHandler* value,IUIAutomationElement* sender,EVENTID event_id)
 {
-    uia_event_probe* probe=EVENT_PROBE(IUIAutomationEventHandler,event,value);(void)sender;
+    uia_event_probe* probe=EVENT_PROBE(IUIAutomationEventHandler,event,value);
     if(event_id==UIA_Selection_InvalidatedEventId)InterlockedIncrement(&probe->selection_events);
     if(event_id==UIA_SelectionItem_ElementSelectedEventId)InterlockedIncrement(&probe->radio_selected);
     if(event_id==UIA_SelectionItem_ElementRemovedFromSelectionEventId)InterlockedIncrement(&probe->radio_removed);
+    if(probe->inventory_tracking) {
+        BSTR name=NULL;
+        if(SUCCEEDED(IUIAutomationElement_get_CurrentName(sender,&name)) && name) {
+            int slot=!wcscmp(name,L"Slot 2") ? 0 : !wcscmp(name,L"Slot 13") ? 1 : -1;
+            for(int i=0;slot>=0 && i<(int)ARRAYSIZE(inventory_event_ids);++i)
+                if(event_id==inventory_event_ids[i]) InterlockedIncrement(&probe->inventory_events[i][slot]);
+        }
+        SysFreeString(name);
+    }
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE property_probe_query(IUIAutomationPropertyChangedEventHandler* value,REFIID iid,void** out)
@@ -743,6 +758,8 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         layout.iSelectionMode=(int)wp;
         return xuiInventoryGridSetLayout(data->inventory,&layout);
     }
+    case INVENTORY_SLOT_COUNT:
+        return xuiInventoryGridSetSlotCount(data->inventory,(int)wp);
     case SCROLL_FRAME_TEST:
         switch(wp) {
         case FRAME_CREATE: {
@@ -1693,6 +1710,110 @@ static void inventory_selection_cases(IUIAutomation* client,IUIAutomationElement
     IUIAutomationElement_Release(item);IUIAutomationElement_Release(grid);
 }
 
+static LONG inventory_event_count(uia_event_probe* probe,int kind,int slot)
+{ return InterlockedCompareExchange(&probe->inventory_events[kind][slot],0,0); }
+
+static bool inventory_event_arrived(uia_event_probe* probe,int kind,int slot,LONG before)
+{
+    DWORD started=GetTickCount();
+    while(inventory_event_count(probe,kind,slot)<=before) {
+        if(GetTickCount()-started>500) return false;
+        Sleep(10);
+    }
+    return true;
+}
+
+static void inventory_selection_bench(IUIAutomationSelectionPattern* pattern,int size,int repetitions)
+{
+    LARGE_INTEGER start,end,ticks;
+    CHECK(QueryPerformanceFrequency(&ticks) && QueryPerformanceCounter(&start));
+    for(int i=0;i<repetitions;++i) {
+        IUIAutomationElementArray* items=NULL;
+        int length=0;
+        HR(IUIAutomationSelectionPattern_GetCurrentSelection(pattern,&items));
+        CHECK(items);
+        HR(IUIAutomationElementArray_get_Length(items,&length));
+        CHECK(length==2);
+        for(int j=0;j<length;++j) {
+            IUIAutomationElement* item=NULL;
+            HR(IUIAutomationElementArray_GetElement(items,j,&item));
+            CHECK(item);
+            named(item,j ? L"Slot 13" : L"Slot 2");
+            IUIAutomationElement_Release(item);
+        }
+        IUIAutomationElementArray_Release(items);
+    }
+    CHECK(QueryPerformanceCounter(&end));
+    printf("Inventory GetSelection: slots=%d selected=2 calls=%d elapsed_ms=%.2f\n",
+        size,repetitions,(end.QuadPart-start.QuadPart)*1000.0/ticks.QuadPart);
+}
+
+static void inventory_selection_event_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
+{
+    static uia_event_probe events={.event={&event_probe_vtbl},.refs=1,.inventory_tracking=true};
+    IUIAutomationSelectionItemPattern *a=NULL,*b=NULL;
+    IUIAutomationSelectionPattern* pattern=NULL;
+    CHECK(SendMessageW(window,MAKE_INVENTORY,0,0)==XUI_OK);
+    CHECK(SendMessageW(window,INVENTORY_SELECTION_MODE,XUI_INVENTORY_SELECTION_MULTI,0)==XUI_OK);
+    IUIAutomationElement* grid=by_name(client,host,L"Native non-focusable inventory");
+    IUIAutomationElement* first=by_name(client,grid,L"Slot 2");
+    IUIAutomationElement* second=by_name(client,grid,L"Slot 13");
+    HR(IUIAutomationElement_GetCurrentPattern(first,UIA_SelectionItemPatternId,(IUnknown**)&a));
+    HR(IUIAutomationElement_GetCurrentPattern(second,UIA_SelectionItemPatternId,(IUnknown**)&b));
+    HR(IUIAutomationElement_GetCurrentPattern(grid,UIA_SelectionPatternId,(IUnknown**)&pattern));
+    CHECK(a && b && pattern);
+    for(int i=0;i<(int)ARRAYSIZE(inventory_event_ids);++i)
+        HR(IUIAutomation_AddAutomationEventHandler(client,inventory_event_ids[i],grid,TreeScope_Descendants,NULL,&events.event));
+    HR(IUIAutomationSelectionItemPattern_Select(a));
+    bool select=inventory_event_arrived(&events,INVENTORY_SELECTED,0,0);
+    HR(IUIAutomationSelectionItemPattern_AddToSelection(b));
+    bool add=inventory_event_arrived(&events,INVENTORY_ADDED,1,0);
+    Sleep(100);
+    LONG count=inventory_event_count(&events,INVENTORY_ADDED,1);
+    HR(IUIAutomationSelectionItemPattern_AddToSelection(b));
+    bool quiet=!inventory_event_arrived(&events,INVENTORY_ADDED,1,count);
+    HR(IUIAutomationSelectionItemPattern_RemoveFromSelection(a));
+    bool remaining=inventory_event_arrived(&events,INVENTORY_SELECTED,1,0);
+    HR(IUIAutomationSelectionItemPattern_RemoveFromSelection(b));
+    bool remove=inventory_event_arrived(&events,INVENTORY_REMOVED,1,0);
+    count=inventory_event_count(&events,INVENTORY_SELECTED,0);
+    HR(IUIAutomationSelectionItemPattern_AddToSelection(a));
+    bool first_added=inventory_event_arrived(&events,INVENTORY_SELECTED,0,count);
+    for(int i=0;i<(int)ARRAYSIZE(inventory_event_ids);++i)
+        HR(IUIAutomation_RemoveAutomationEventHandler(client,inventory_event_ids[i],grid,&events.event));
+    CHECK(SendMessageW(window,INVENTORY_SELECTION_STATE,1,0)==1);
+    HR(IUIAutomationSelectionItemPattern_AddToSelection(b));
+    inventory_selection_bench(pattern,16,5);
+    CHECK(SendMessageW(window,INVENTORY_SLOT_COUNT,10000,0)==XUI_OK);
+    inventory_selection_bench(pattern,10000,5);
+    CHECK(SendMessageW(window,INVENTORY_SLOT_COUNT,8,0)==XUI_OK);
+    HRESULT absent=IUIAutomationSelectionItemPattern_RemoveFromSelection(b);
+    CHECK(SendMessageW(window,INVENTORY_SLOT_COUNT,16,0)==XUI_OK);
+    HRESULT retired=IUIAutomationSelectionItemPattern_AddToSelection(b);
+    HR(IUIAutomationSelectionItemPattern_RemoveFromSelection(a));
+    HR(IUIAutomationSelectionItemPattern_AddToSelection(a));
+    IUIAutomationElement* replacement=by_name(client,grid,L"Slot 13");
+    IUIAutomationSelectionItemPattern* fresh=NULL;
+    HR(IUIAutomationElement_GetCurrentPattern(replacement,UIA_SelectionItemPatternId,(IUnknown**)&fresh));
+    CHECK(fresh);
+    HR(IUIAutomationSelectionItemPattern_AddToSelection(fresh));
+    inventory_selection_bench(pattern,16,1);
+    printf("Inventory slot shrink and regrow: absent=%08lx retired=%08lx fresh and retained work\n",
+        (unsigned long)absent,(unsigned long)retired);
+    IUIAutomationSelectionItemPattern_Release(fresh);
+    IUIAutomationElement_Release(replacement);
+    printf("Inventory UIA item events: select=%d add=%d duplicate quiet=%d remaining=%d remove=%d first added=%d\n",
+        select,add,quiet,remaining,remove,first_added);
+    IUIAutomationSelectionPattern_Release(pattern);
+    IUIAutomationSelectionItemPattern_Release(b);
+    IUIAutomationSelectionItemPattern_Release(a);
+    IUIAutomationElement_Release(second);
+    IUIAutomationElement_Release(first);
+    IUIAutomationElement_Release(grid);
+    CHECK(select && add && quiet && remaining && remove && first_added &&
+        absent==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE && retired==(HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+}
+
 static void breadcrumb_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
 {
     IUIAutomationElement *root,*link,*text;
@@ -2552,6 +2673,7 @@ static DWORD WINAPI client_thread(void* user)
         else if(data->only==PROBE_SLIDERS) slider_cases(client,host,data->window);
         else if(data->only==PROBE_SCROLL_FRAME) scroll_frame_cases(client,host,data->window);
         else if(data->only==PROBE_INVENTORY) inventory_selection_cases(client,host,data->window);
+        else if(data->only==PROBE_INVENTORY_EVENTS) inventory_selection_event_cases(client,host,data->window);
         else if(data->only==PROBE_CHECK_CARD) {
             CHECK(SendMessageW(data->window,MAKE_RADIOS,0,0)==0);
             IUIAutomationElement* card=by_name(client,host,L"Ungrouped check card");
@@ -2987,6 +3109,7 @@ int main(int argc,char** argv)
         else if(!strcmp(argv[1],"--check-card-events"))data.only=PROBE_CHECK_CARD;
         else if(!strcmp(argv[1],"--scroll-frame"))data.only=PROBE_SCROLL_FRAME;
         else if(!strcmp(argv[1],"--inventory-selection"))data.only=PROBE_INVENTORY;
+        else if(!strcmp(argv[1],"--inventory-selection-events"))data.only=PROBE_INVENTORY_EVENTS;
     }
     HR(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED));
     type.lpfnWndProc=window_proc; type.hInstance=GetModuleHandleW(NULL); type.lpszClassName=L"XUI.NativeAccessibility.Probe";

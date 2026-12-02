@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_INVENTORY_GRID
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 
 #include <limits.h>
 #include <math.h>
@@ -3793,6 +3794,37 @@ static int __xuiInventoryAccessibleGet(xui_widget pWidget, int iIndex,
 	return XUI_OK;
 }
 
+#if defined(_WIN32)
+static xui_inventory_grid_data_t* __xuiInventoryBuiltinAccessibleData(xui_widget pWidget)
+{
+	return pWidget->onAccessibleGet == __xuiInventoryAccessibleGet ? pWidget->pAccessibleUser : NULL;
+}
+
+int xuiInternalInventoryGridAccessibleNodeIndex(xui_widget pWidget, uint64_t iId, int* piIndex)
+{
+	xui_inventory_grid_data_t* pData = __xuiInventoryBuiltinAccessibleData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
+	if ( iId == 0 || iId > (uint64_t)pData->iSlotCount + 1u ) return XUI_ERROR_NOT_FOUND;
+	*piIndex = (int)(iId - 1u);
+	return XUI_OK;
+}
+
+int xuiInternalInventoryGridNextAccessibleSelection(xui_widget pWidget, int iAfter, uint64_t* pId, int* piIndex)
+{
+	xui_inventory_grid_data_t* pData = __xuiInventoryBuiltinAccessibleData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
+	*pId = 0;
+	for ( int i = iAfter; i < pData->iSlotCount; ++i ) {
+		if ( __xuiInventorySelected(&pData->arrSlots[i]) ) {
+			*pId = (uint64_t)i + 2u;
+			*piIndex = i + 1;
+			break;
+		}
+	}
+	return XUI_OK;
+}
+#endif
+
 static int __xuiInventoryAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)
 {
@@ -3952,6 +3984,10 @@ static int __xuiInventorySetSlotCountInternal(xui_widget pWidget, xui_inventory_
 	__xuiInventoryClearVisibleRange(&pData->tLastPaintRange);
 	pData->iLastPaintSlotCount = 0;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+#if defined(_WIN32)
+	if ( iSlotCount < iOldCount && __xuiInventoryBuiltinAccessibleData(pWidget) == pData )
+		xuiInternalNativeAccessibilityRetireVirtualNodes(pWidget, (uint64_t)iSlotCount + 2u, (uint64_t)iOldCount + 1u);
+#endif
 	if ( bOwned ) iRet = __xuiInventoryReleaseSlotIcons(pWidget->pContext, arrRetired, iCopyCount, iOldCount, XUI_OK);
 	xrtFree(arrRetired);
 	return __xuiInventoryReleasePainters(pWidget->pContext, pRetiredPainters, iRet);
@@ -4755,13 +4791,15 @@ XUI_API int xuiInventoryGridGetCurrent(xui_widget pWidget)
 }
 
 static int __xuiInventorySetSelected(xui_widget pWidget, xui_inventory_grid_data_t* pData,
-	int iSlot, int bSelected, int bNotify, bool bUpdateCurrent)
+	int iSlot, int bSelected, int bNotify, bool bUpdateCurrent, bool* pbChanged)
 {
 	xui_context pContext;
 	int bWasSelected;
 	int bChanged;
 	int iRet;
+	int iRevision;
 
+	if ( pbChanged != NULL ) *pbChanged = false;
 	if ( (pData == NULL) || (iSlot < 0) || (iSlot >= pData->iSlotCount) ) return XUI_ERROR_INVALID_ARGUMENT;
 	bSelected = bSelected ? 1 : 0;
 	if ( bSelected && (pData->tLayout.iSelectionMode == XUI_INVENTORY_SELECTION_NONE ||
@@ -4782,7 +4820,12 @@ static int __xuiInventorySetSelected(xui_widget pWidget, xui_inventory_grid_data
 	if ( !bChanged ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
+	iRevision = pData->iChangeCount;
 	iRet = __xuiInventoryInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK && (!__xuiInventoryDataAlive(pWidget, pData) || pData->iChangeCount != iRevision) ) {
+		xuiInternalOperationLeave(pContext);
+		return pbChanged != NULL ? XUI_ERROR_NOT_FOUND : XUI_OK;
+	}
 	if ( iRet != XUI_OK ) {
 		xuiInternalOperationLeave(pContext);
 		return iRet;
@@ -4803,28 +4846,37 @@ static int __xuiInventorySetSelected(xui_widget pWidget, xui_inventory_grid_data
 	__xuiInventoryIncrementCounter(&pData->iChangeCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	if ( bUpdateCurrent ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	iRevision = pData->iChangeCount;
 	if ( bNotify ) {
 		__xuiInventoryNotifySelect(pWidget, pData, bSelected ? iSlot : -1);
 	}
+	if ( pbChanged != NULL )
+		*pbChanged = __xuiInventoryDataAlive(pWidget, pData) && pData->iChangeCount == iRevision;
 	xuiInternalOperationLeave(pContext);
 	return XUI_OK;
 }
 
 XUI_API int xuiInventoryGridSetSelected(xui_widget pWidget, int iSlot, int bSelected, int bNotify)
 {
-	return __xuiInventorySetSelected(pWidget, __xuiInventoryGetData(pWidget), iSlot, bSelected, bNotify, true);
+	return __xuiInventorySetSelected(pWidget, __xuiInventoryGetData(pWidget), iSlot, bSelected, bNotify, true, NULL);
 }
 
-int xuiInternalInventoryGridModifyAccessibleSelection(xui_widget pWidget, uint64_t iId, bool bAdd)
+#if defined(_WIN32)
+int xuiInternalInventoryGridModifyAccessibleSelection(xui_widget pWidget, uint64_t iId, bool bAdd, bool* pbChanged)
 {
-	xui_inventory_grid_data_t* pData = __xuiInventoryGetData(pWidget);
+	xui_inventory_grid_data_t* pData = __xuiInventoryBuiltinAccessibleData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
 	if ( iId < 2 || iId > (uint64_t)pData->iSlotCount + 1u ) return XUI_ERROR_NOT_FOUND;
 	const int iSlot = (int)(iId - 2);
-	if ( !__xuiInventoryCanInteract(pWidget) || pData->tLayout.iSelectionMode == XUI_INVENTORY_SELECTION_NONE ||
+	if ( !xuiInternalAccessibilityCanAct(pWidget) || pWidget->bAccessibleActionActive ||
+	     pWidget->bAccessibleQueryActive || pData->tLayout.iSelectionMode == XUI_INVENTORY_SELECTION_NONE ||
 	     !__xuiInventorySlotEnabled(&pData->arrSlots[iSlot]) ) return XUI_ERROR_INVALID_STATE;
-	return __xuiInventorySetSelected(pWidget, pData, iSlot, bAdd, 1, false);
+	pWidget->bAccessibleActionActive = 1;
+	int iRet = __xuiInventorySetSelected(pWidget, pData, iSlot, bAdd, 1, false, pbChanged);
+	pWidget->bAccessibleActionActive = 0;
+	return iRet;
 }
+#endif
 
 XUI_API int xuiInventoryGridGetSelected(xui_widget pWidget, int iSlot)
 {

@@ -228,6 +228,34 @@ static HRESULT native_begin(native_node* n, xui_context* context)
 { return native_begin_query(n, context, false); }
 static HRESULT native_end(xui_context context, HRESULT result)
 { xuiInternalOperationLeave(context); return result; }
+#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
+static int collection_node_index(xui_widget widget, uint64_t id, int* index)
+{
+#if XUI_ENABLE_LIST_VIEW
+    int status = xuiInternalListViewAccessibleNodeIndex(widget, id, index);
+    if (status != XUI_ERROR_UNSUPPORTED) return status;
+#endif
+#if XUI_ENABLE_INVENTORY_GRID
+    return xuiInternalInventoryGridAccessibleNodeIndex(widget, id, index);
+#else
+    return XUI_ERROR_UNSUPPORTED;
+#endif
+}
+
+static int collection_next_selection(xui_widget widget, int after, uint64_t* id, int* index)
+{
+#if XUI_ENABLE_LIST_VIEW
+    int status = xuiInternalListViewNextAccessibleSelection(widget, after, id, index);
+    if (status != XUI_ERROR_UNSUPPORTED) return status;
+#endif
+#if XUI_ENABLE_INVENTORY_GRID
+    return xuiInternalInventoryGridNextAccessibleSelection(widget, after, id, index);
+#else
+    return XUI_ERROR_UNSUPPORTED;
+#endif
+}
+#endif
+
 static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint, xui_accessible_node_t* out, int* node_count)
 {
     int i, count;
@@ -235,9 +263,9 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint, xui_a
     if (!xuiInternalWidgetIsValid(widget)) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     count = xuiWidgetGetAccessibleNodeCount(widget);
     if (node_count) *node_count = count;
-#if XUI_ENABLE_LIST_VIEW
+#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
     int index;
-    int status = xuiInternalListViewAccessibleNodeIndex(widget, id, &index);
+    int status = collection_node_index(widget, id, &index);
     if (status != XUI_ERROR_UNSUPPORTED) {
         if (status == XUI_OK && index < count &&
             xuiWidgetGetAccessibleNode(widget, index, out) == XUI_OK && out->iId == id) {
@@ -1035,28 +1063,28 @@ static HRESULT STDMETHODCALLTYPE range_large(IRangeValueProvider* p, double* out
 static HRESULT STDMETHODCALLTYPE range_small(IRangeValueProvider* p, double* out)
 { return range_get(p, out, 4); }
 enum selection_item_operation { ITEM_SELECT, ITEM_ADD, ITEM_REMOVE };
-#if XUI_ENABLE_LIST_VIEW
-static bool list_view_single_selection(native_node* node, uint64_t* id, int* index)
+#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
+static bool collection_single_selection(native_node* node, uint64_t* id, int* index)
 {
     uint64_t next;
     int next_index;
-    return xuiInternalListViewNextAccessibleSelection(node->widget, 0, id, index) == XUI_OK && *id &&
-        xuiInternalListViewNextAccessibleSelection(node->widget, *index, &next, &next_index) == XUI_OK && !next;
+    return collection_next_selection(node->widget, 0, id, index) == XUI_OK && *id &&
+        collection_next_selection(node->widget, *index, &next, &next_index) == XUI_OK && !next;
 }
 
-static void raise_list_view_selection_item(native_node* node, enum selection_item_operation operation)
+static void raise_collection_selection_item(native_node* node, enum selection_item_operation operation)
 {
     uint64_t id;
     int index;
     EVENTID event;
     if (!uia_listening || !uia_listening() || !widget_exposed(node->widget)) return;
-    if (list_view_single_selection(node, &id, &index)) {
+    if (collection_single_selection(node, &id, &index)) {
         if (operation == ITEM_SELECT && id != node->id) return;
         event = UIA_SelectionItem_ElementSelectedEventId;
     } else {
         if (operation == ITEM_SELECT) return;
         id = node->id;
-        if (xuiInternalListViewAccessibleNodeIndex(node->widget, id, &index) != XUI_OK) return;
+        if (collection_node_index(node->widget, id, &index) != XUI_OK) return;
         event = operation == ITEM_ADD ? UIA_SelectionItem_ElementAddedToSelectionEventId :
             UIA_SelectionItem_ElementRemovedFromSelectionEventId;
     }
@@ -1084,10 +1112,18 @@ static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_i
             if (a.iState & XUI_ACCESSIBLE_STATE_READONLY)
                 return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);
             int status = XUI_ERROR_UNSUPPORTED;
-#if XUI_ENABLE_LIST_VIEW
+#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
             bool changed = false;
+#endif
+#if XUI_ENABLE_LIST_VIEW
             status = xuiInternalListViewModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD, &changed);
-            if (status == XUI_OK && changed) raise_list_view_selection_item(n, operation);
+#endif
+#if XUI_ENABLE_INVENTORY_GRID
+            if (status == XUI_ERROR_UNSUPPORTED)
+                status = xuiInternalInventoryGridModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD, &changed);
+#endif
+#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
+            if (status == XUI_OK && changed) raise_collection_selection_item(n, operation);
 #endif
 #if XUI_ENABLE_ICON_PICKER
             if (status == XUI_ERROR_UNSUPPORTED)
@@ -1097,23 +1133,19 @@ static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_i
             if (status == XUI_ERROR_UNSUPPORTED)
                 status = xuiInternalCascaderModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
 #endif
-#if XUI_ENABLE_INVENTORY_GRID
-            if (status == XUI_ERROR_UNSUPPORTED)
-                status = xuiInternalInventoryGridModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
-#endif
             return native_end(context, status == XUI_ERROR_UNSUPPORTED || status == XUI_ERROR_INVALID_STATE ?
                 (HRESULT)UIA_E_INVALIDOPERATION : action_result(status));
         }
-#if XUI_ENABLE_LIST_VIEW
+#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
         uint64_t before;
         int position;
-        bool list_event = uia_listening && uia_listening() &&
-            xuiInternalListViewAccessibleNodeIndex(n->widget, n->id, &position) == XUI_OK &&
-            !(list_view_single_selection(n, &before, &position) && before == n->id);
+        bool collection_event = uia_listening && uia_listening() &&
+            collection_node_index(n->widget, n->id, &position) == XUI_OK &&
+            !(collection_single_selection(n, &before, &position) && before == n->id);
 #endif
         hr = action_result(xuiWidgetPerformAccessibleAction(n->widget, n->id, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL));
-#if XUI_ENABLE_LIST_VIEW
-        if (SUCCEEDED(hr) && list_event) raise_list_view_selection_item(n, operation);
+#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
+        if (SUCCEEDED(hr) && collection_event) raise_collection_selection_item(n, operation);
 #endif
         return native_end(context, hr);
     }

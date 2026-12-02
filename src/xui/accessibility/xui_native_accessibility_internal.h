@@ -63,7 +63,9 @@ int xuiInternalCascaderModifyAccessibleSelection(xui_widget, uint64_t id, bool a
 int xuiInternalCascaderResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
 #endif
 #if XUI_ENABLE_INVENTORY_GRID
-int xuiInternalInventoryGridModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
+int xuiInternalInventoryGridAccessibleNodeIndex(xui_widget, uint64_t id, int* index);
+int xuiInternalInventoryGridNextAccessibleSelection(xui_widget, int after, uint64_t* id, int* index);
+int xuiInternalInventoryGridModifyAccessibleSelection(xui_widget, uint64_t id, bool add, bool* changed);
 #endif
 #if XUI_ENABLE_LIST_VIEW
 int xuiInternalListViewAccessibleNodeIndex(xui_widget, uint64_t id, int* index);

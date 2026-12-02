@@ -53,12 +53,12 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
         }
     }
 #endif
-#if XUI_ENABLE_LIST_VIEW
+#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
     if (!resolved && node->id == 1) {
         uint64_t id;
         int index = 0;
         for (;;) {
-            int status = xuiInternalListViewNextAccessibleSelection(node->widget, index, &id, &index);
+            int status = collection_next_selection(node->widget, index, &id, &index);
             if (status == XUI_ERROR_UNSUPPORTED) break;
             resolved = true;
             hr = action_result(status);
