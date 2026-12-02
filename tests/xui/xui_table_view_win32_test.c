@@ -91,6 +91,111 @@ static void gesture(int x, int y, int release_x)
 	CHECK(xuiGetPointerCapture(ui) == NULL && GetCapture() == NULL);
 }
 
+static void fractional_row_hit(const char* label, float offset, int row, int column,
+	int viewport_y, int expected_row)
+{
+	xui_rect_t world = xuiWidgetGetWorldRect(table), view = xuiTableViewGetViewportRect(table), rect;
+	int x = (int)view.fX + 10, y = (int)view.fY + viewport_y;
+	int hit, hit_column, hover, hover_column, selected, selected_column;
+	int before = xuiTableViewGetSelectCount(table);
+	OK(xuiTableViewSetSelectedCell(table, -1, -1));
+	OK(xuiTableViewSetOffset(table, 0, offset));
+	OK(xuiTableViewGetCellRect(table, row, column, &rect));
+	CHECK((y >= rect.fY && y < rect.fY + rect.fH) == (expected_row >= 0));
+	OK(xuiTableViewGetItemAt(table, x, y, &hit, &hit_column));
+	x += (int)world.fX;
+	y += (int)world.fY;
+	SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(x, y));
+	pump();
+	OK(xuiTableViewGetHoverCell(table, &hover, &hover_column));
+	SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+	pump();
+	SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+	pump();
+	OK(xuiTableViewGetSelectedCell(table, &selected, &selected_column));
+	int expected_column = expected_row < 0 ? -1 : column;
+	int notified = xuiTableViewGetSelectCount(table) - before;
+	printf("%s: content offset=%g cell y=%d h=%d expected row=%d, hit/hover/click=%d/%d/%d notifications=%d\n",
+		label, offset, rect.fY - view.fY, rect.fH, expected_row, hit, hover, selected, notified);
+	CHECK(hit == expected_row && hit_column == expected_column);
+	CHECK(hover == expected_row && hover_column == expected_column);
+	CHECK(selected == expected_row && selected_column == expected_column);
+	CHECK(notified == (expected_row >= 0));
+}
+
+static int adapter_rows(xui_widget widget, void* user)
+{
+	(void)widget;
+	(void)user;
+	return 20;
+}
+
+static int adapter_cell(xui_widget widget, int row, int column, xui_table_view_cell_t* cell, void* user)
+{
+	(void)widget;
+	cell->sText = "Virtual row";
+	if (user && row == 1 && column == 0) cell->iRowSpan = 2;
+	return XUI_OK;
+}
+
+typedef struct row_paint_t {
+	int row, calls, top;
+} row_paint_t;
+
+static int record_row_paint(xui_widget widget, int row, int column, const xui_table_view_cell_t* cell,
+	xui_draw_context draw, xui_rect_t rect, int state, void* user)
+{
+	row_paint_t* paint = user;
+	(void)widget;
+	(void)cell;
+	(void)draw;
+	(void)state;
+	if (row == paint->row && column == 0) {
+		++paint->calls;
+		paint->top = rect.fY;
+	}
+	return 0;
+}
+
+static void fractional_rows(xui_proxy proxy)
+{
+	static int merged;
+	xui_table_view_row_t prefix = {.fHeight = 24.75f};
+	xui_surface target = NULL;
+	const xui_surface_desc_t surface = {XUI_SURFACE_KIND_TEXTURE, XUI_SURFACE_FORMAT_RGBA8,
+		WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
+	const xui_rect_i_t full = {0, 0, WIDTH, HEIGHT};
+	row_paint_t paint = {.row = 6, .top = -1};
+	OK(xuiTableViewSetRows(table, &prefix, 1));
+	OK(xuiTableViewSetAdapter(table, adapter_rows, adapter_cell, NULL));
+	OK(xuiTableViewSetDefaultMetrics(table, 0, 24.75f, 24));
+	OK(xuiLayout(ui));
+	fractional_row_hit("last pixel of stored row", 0, 0, 0, 23, 0);
+	fractional_row_hit("first pixel of virtual row", 0, 1, 0, 24, 1);
+	fractional_row_hit("first pixel at fractional scroll", 0.5f, 1, 0, 24, 1);
+	fractional_row_hit("unpainted pixel between virtual rows", 0, 1, 0, 48, -1);
+	fractional_row_hit("last pixel after fractional top clipping", 24.5f, 1, 0, 23, 1);
+
+	xui_rect_t view = xuiTableViewGetViewportRect(table);
+	float offset = 6 * 24.75f - view.fH;
+	OK(xuiTableViewSetOffset(table, 0, offset));
+	OK(xuiTableViewSetCellRenderer(table, record_row_paint, &paint));
+	OK(proxy->surfaceCreate(proxy, &target, &surface));
+	if (target) {
+		OK(xuiRender(ui, target, &full, 1));
+		printf("bottom-edge virtual row: renderer calls=%d top=%d expected=%d\n", paint.calls, paint.top, view.fH - 1);
+		CHECK(paint.calls == 1 && paint.top == view.fH - 1);
+		proxy->surfaceDestroy(proxy, target);
+	}
+	OK(xuiTableViewSetCellRenderer(table, NULL, NULL));
+	fractional_row_hit("last viewport pixel", offset, 6, 0, view.fH - 1, 6);
+
+	OK(xuiTableViewSetAdapter(table, adapter_rows, adapter_cell, &merged));
+	fractional_row_hit("merged cell fills the gap", 0, 1, 0, 48, 1);
+	fractional_row_hit("merged cell owns first pixel of covered row", 0, 2, 0, 49, 1);
+	fractional_row_hit("unpainted pixel below a merge", 0, 2, 0, 73, -1);
+}
+
 static void sort_header(const char* label, int x, int y, int col, int descending)
 {
 	int sorts = xuiTableViewGetSortCount(table), resizes = xuiTableViewGetColumnResizeCount(table);
@@ -147,6 +252,7 @@ static int frame(void* user)
 {
 	(void)user;
 	xui_widget root, clip;
+	xui_proxy_t proxy = xuiProxyXge();
 	RECT client;
 	xui_table_view_desc_t desc = {.iSize = sizeof(desc),
 		.arrColumns = columns, .iColumnCount = sizeof(columns) / sizeof(columns[0]),
@@ -157,7 +263,8 @@ static int frame(void* user)
 	REQUIRE(window && IsWindow(window));
 	ShowWindow(window, SW_HIDE);
 	REQUIRE(GetClientRect(window, &client) && client.right == WIDTH && client.bottom == HEIGHT);
-	REQUIRE(xuiCreate(&ui) == XUI_OK && xuiSetViewportSize(ui, WIDTH, HEIGHT) == XUI_OK);
+	REQUIRE(xuiCreate(&ui) == XUI_OK && xuiSetProxy(ui, &proxy) == XUI_OK &&
+		xuiSetViewportSize(ui, WIDTH, HEIGHT) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(ui, &root) == XUI_OK && xuiSetRootWidget(ui, root) == XUI_OK &&
 		xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(ui, &clip) == XUI_OK && xuiWidgetAddChild(root, clip) == XUI_OK &&
@@ -170,6 +277,7 @@ static int frame(void* user)
 	pump();
 	keyboard();
 	headers(clip);
+	fractional_rows(&proxy);
 done:
 	if (ui) xuiDestroy(ui);
 	xgeQuit();
