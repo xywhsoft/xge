@@ -13,13 +13,14 @@ def main():
     a=p.parse_args();root,engine,runtime,header,out=[x.resolve() for x in (a.root,a.engine,a.runtime,a.host_header,a.out)]
     sha=lambda p:hashlib.sha256(Path(p).read_bytes()).hexdigest()
     metadata=json.loads((engine/'build-report.json').read_text())
-    assert metadata['linked'] and metadata['xrt_mode']=='host'
+    assert metadata['xrt_mode']=='host'
     assert metadata['xrt_host_header_sha256']==hashlib.sha256(header.read_bytes().replace(b'\r\n',b'\n')).hexdigest()
     cc=shutil.which('gcc');assert cc
     source=root/('tests/xui/xui_owned_'+a.case+'_test.c')
-    regression_names={'file_dialog':('xui_file_dialog_test.c',),'managers':('xui_msgbox_test.c','xui_toast_test.c','xui_msgtip_test.c'),'tree':('xui_tree_view_test.c','xui_tree_adapter_lifetime_test.c'),'table':('xui_table_view_test.c','xui_table_provider_lifetime_test.c'),'grid':('xui_table_grid_test.c',),'parts':tuple('xui_'+name+'_test.c' for name in ('widget','widget_type','panel','popup','menu','scroll_frame','scroll_view','tabs','split_layout','carousel','accordion','table_grid','window','combobox','numeric_input'))}
+    regression_names={'file_dialog':('xui_file_dialog_test.c',),'managers':('xui_msgbox_test.c','xui_toast_test.c','xui_toast_bounds_test.c','xui_msgtip_test.c'),'tree':('xui_tree_view_test.c','xui_tree_adapter_lifetime_test.c'),'table':('xui_table_view_test.c','xui_table_provider_lifetime_test.c'),'grid':('xui_table_grid_test.c',),'parts':tuple('xui_'+name+'_test.c' for name in ('widget','widget_type','panel','popup','menu','scroll_frame','scroll_view','tabs','split_layout','carousel','accordion','table_grid','window','combobox','numeric_input'))}
     regressions=[root/'tests/xui'/name for name in regression_names.get(a.case,())]
-    library=engine/('xge.lib' if os.name=='nt' else 'libxge.so');native=engine/('xge.dll' if os.name=='nt' else 'libxge.so')
+    native=engine/metadata['runtime_image']
+    library=engine/metadata['import_library'] if os.name=='nt' else native
     # The Surface transaction rollback fixture exercises private slots. Link
     # the exact production native objects instead of exporting test hooks in
     # the DLL or recompiling a different implementation into the client.
@@ -57,12 +58,16 @@ def main():
     env=dict(os.environ,TEMP=str(out/'tmp'),TMP=str(out/'tmp'),TMPDIR=str(out/'tmp'))
     if os.name=='nt':shutil.copy2(runtime,out/runtime.name);shutil.copy2(native,out/native.name)
     else:env['LD_LIBRARY_PATH']=str(runtime.parent)+':'+str(engine)+':'+env.get('LD_LIBRARY_PATH','')
+    # MsgBox exercises FileDialog overwrite confirmation against a real file.
+    if a.case=='managers':
+        (out/'build').mkdir()
+        shutil.copy2(native,out/'build/xge.dll')
     report=dict(complete=False,passed=False,scope=__doc__,networkTests=False,staticProductionNativeObjects=staticNative,staticLegacyProductionObjects=staticLegacy,inputs=inputs,rows=[])
     def save():(out/'results.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf8')
-    def run(name,command):
+    def run(name,command,cwd=root):
         start=time.monotonic()
         try:
-            q=subprocess.run(list(map(str,command)),cwd=root,env=env,capture_output=True,timeout=90)
+            q=subprocess.run(list(map(str,command)),cwd=cwd,env=env,capture_output=True,timeout=90)
             code,output=q.returncode,q.stdout+q.stderr
         except subprocess.TimeoutExpired as failure:
             code,output=124,(failure.stdout or b'')+(failure.stderr or b'')
@@ -72,7 +77,7 @@ def main():
     if os.name=='nt' and not staticNative:flags+=['-DXGE_DLL','-DXUI_DLL']
     systems=['-Wl,-rpath,'+str(runtime.parent),'-Wl,-rpath,'+str(engine),'-pthread','-ldl','-lm'] if os.name!='nt' else []
     if staticNative:
-        systems+=['-lm','-lws2_32','-liphlpapi','-lgdi32','-luser32','-lshell32','-lole32','-loleaut32','-luuid','-limm32','-lwinmm','-lavrt'] if os.name=='nt' else ['-lX11','-lXi','-lXcursor','-lGL']
+        systems+=['-lm','-lws2_32','-liphlpapi','-lgdi32','-luser32','-lshell32','-lole32','-loleaut32','-luuid','-limm32','-lwinmm','-lavrt','-ldwrite'] if os.name=='nt' else ['-lX11','-lXi','-lXcursor','-lGL']
     nativeLink=nativeObjects if staticNative else [library]
     for opt in ('O0','O2'):
         exe=out/('owned-'+opt+('.exe' if os.name=='nt' else ''))
@@ -90,7 +95,7 @@ def main():
             run('file-dialog-test-native-build',[cc,*compileFlags,'-DXUI_FILE_DIALOG_TEST=1','-c',root/'src/xui/controls/xui_file_dialog.c','-o',testObject])
             legacyLink=[testObject if value.name=='src_xui_controls_xui_file_dialog.c.o' else value for value in nativeObjects]
             legacyFlags=[value for value in flags if value not in ('-DXGE_DLL','-DXUI_DLL')]
-            legacySystems+=['-lm','-lws2_32','-liphlpapi','-lgdi32','-luser32','-lshell32','-lole32','-loleaut32','-luuid','-limm32','-lwinmm','-lavrt'] if os.name=='nt' else ['-lX11','-lXi','-lXcursor','-lGL']
+            legacySystems+=['-lm','-lws2_32','-liphlpapi','-lgdi32','-luser32','-lshell32','-lole32','-loleaut32','-luuid','-limm32','-lwinmm','-lavrt','-ldwrite'] if os.name=='nt' else ['-lX11','-lXi','-lXcursor','-lGL']
         prefix=source.read_text(encoding='utf8').split('typedef struct TreeState' if a.case=='tree' else '#include "xui_test_proxy.h"')[0]
         for regression in regressions:
             wrapper=out/(regression.stem+'-host.c')
@@ -103,6 +108,6 @@ def main():
             for opt in ('O0','O2'):
                 name=regression.stem+'-'+opt
                 exe=out/(name+('.exe' if os.name=='nt' else ''))
-                run(name+'-build',[cc,*legacyFlags,'-I'+str(root/'tests/xui'),'-I'+str(root/'tests'),'-Wno-unused-function','-'+opt,wrapper,root/'tests/xui/xui_test_proxy.c',*legacyLink,runtime,*legacySystems,'-o',exe]);run(name+'-run',[exe])
+                run(name+'-build',[cc,*legacyFlags,'-I'+str(root/'tests/xui'),'-I'+str(root/'tests'),'-Wno-unused-function','-'+opt,wrapper,root/'tests/xui/xui_test_proxy.c',*legacyLink,runtime,*legacySystems,'-o',exe]);run(name+'-run',[exe],out if a.case=='managers' else root)
     report['inputsUnchanged']=all(sha(k)==v for k,v in inputs.items());assert report['inputsUnchanged'];report.update(complete=True,passed=True);save()
 if __name__=='__main__':main()
