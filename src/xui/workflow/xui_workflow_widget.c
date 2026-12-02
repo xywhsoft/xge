@@ -371,6 +371,9 @@ static int __xuiWorkflowWidgetSetWorkflow(xui_widget pWidget,xui_workflow pWorkf
 	if(!graph)return XUI_ERROR_INVALID_ARGUMENT;
 	xui_call_scope_t scope={0};iRet=xuiCallScopeBegin(pWidget->pContext,&scope);
 	if(iRet!=XUI_OK)return iRet;
+	/* An unchanged binding must not cancel the canvas gesture or clear its caches. */
+	if(pData->pWorkflow==pWorkflow && pData->bOwnWorkflow==!!bOwnWorkflow && !pData->pRetiredWorkflow)
+		goto finish;
 	pData->bWorkflowMutationActive=1;
     iRet=__xuiWorkflowWidgetReleaseSlot(&pData->pRetiredWorkflow);
     xuiInternalContextCleanupOutcome(pWidget->pContext,iRet,&outcome.status,&outcome.error);
