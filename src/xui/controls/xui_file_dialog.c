@@ -2183,6 +2183,14 @@ static void __xuiFileDialogNameChange(xui_widget pWidget, const char* sText, voi
     XUI_FILE_DIALOG_VOID_RETURN();
 }
 
+static int __xuiFileDialogValidatePathInput(xui_file_dialog pDialog, const char* sPath)
+{
+	if ( sPath == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( sPath[0] == 0 || xrtDirExists((str)sPath) ) return XUI_OK;
+	(void)__xuiFileDialogShowPathError(pDialog, sPath);
+	return XUI_ERROR_FILE_NOT_FOUND;
+}
+
 static int __xuiFileDialogSyncPathInput(xui_file_dialog pDialog)
 {
 	const char* sPath;
@@ -2195,21 +2203,20 @@ static int __xuiFileDialogSyncPathInput(xui_file_dialog pDialog)
 		return XUI_OK;
 	}
 	sPath = xuiInputGetText(pDialog->pPathInput);
-	if ( sPath == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
+	if ( sPath == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pDialog->sCurrentDir == NULL || strcmp(pDialog->sCurrentDir, sPath) != 0 ) {
+		/* SetDirectory validates changed paths before replacing the listing. */
+		iRet = xuiFileDialogSetDirectory(pDialog, sPath);
+		if ( iRet == XUI_ERROR_FILE_NOT_FOUND && __xuiFileDialogValid(pDialog) )
+			(void)__xuiFileDialogShowPathError(pDialog, xuiInputGetText(pDialog->pPathInput));
+	} else {
+		iRet = __xuiFileDialogValidatePathInput(pDialog, sPath);
 	}
-	if ( sPath[0] == 0 || xrtDirExists((str)sPath) ) {
-		if ( pDialog->sCurrentDir == NULL || strcmp(pDialog->sCurrentDir, sPath) != 0 ) {
-			iRet = xuiFileDialogSetDirectory(pDialog, sPath);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-		iRet = xuiInputSetError(pDialog->pPathInput, 0);
-		if ( iRet == XUI_OK ) iRet = __xuiFileDialogSetPathEditMode(pDialog, 0);
-		if ( iRet == XUI_OK && pDialog->pPathTip != NULL ) iRet = xuiMsgTipClose(pDialog->pPathTip);
-		return iRet;
-	}
-	(void)__xuiFileDialogShowPathError(pDialog, sPath);
-	return XUI_ERROR_FILE_NOT_FOUND;
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInputSetError(pDialog->pPathInput, 0);
+	if ( iRet == XUI_OK ) iRet = __xuiFileDialogSetPathEditMode(pDialog, 0);
+	if ( iRet == XUI_OK && pDialog->pPathTip != NULL ) iRet = xuiMsgTipClose(pDialog->pPathTip);
+	return iRet;
 }
 
 static void __xuiFileDialogUpClick(xui_widget pWidget, void* pUser)
@@ -2521,6 +2528,14 @@ static int __xuiFileDialogWindowEvent(xui_widget pWidget, const xui_event_t* pEv
 		if ( iRet == XUI_OK ) iRet = xuiSetFocusWidget(pContext, pDialog->pPathInput);
 		if ( iRet == XUI_OK ) iRet = xuiInputSelectAll(pDialog->pPathInput);
 		XUI_FILE_DIALOG_EVENT_RETURN(iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet);
+	}
+	if ( (iRet & XUI_EVENT_DISPATCH_STOP) == 0 && __xuiFileDialogValid(pDialog) && pDialog->bOpen &&
+	     pDialog->bPathEditMode && pEvent->iType == XUI_EVENT_KEY_DOWN && pEvent->iKey == XUI_KEY_TAB &&
+	     (pEvent->iModifiers & XUI_MOD_CTRL) == 0 && xuiGetFocusWidget(pContext) == pDialog->pPathInput ) {
+		/* Match pointer navigation. A valid edit still commits on blur, after Tab chooses its target. */
+		int iPath = __xuiFileDialogValidatePathInput(pDialog, xuiInputGetText(pDialog->pPathInput));
+		if ( iPath == XUI_ERROR_FILE_NOT_FOUND ) XUI_FILE_DIALOG_EVENT_RETURN(XUI_EVENT_DISPATCH_STOP);
+		if ( iPath != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iPath);
 	}
 	if ( __xuiFileDialogValid(pDialog) && pDialog->bOpen && pDialog->bModal ) {
 		int iLayerRet = xuiInternalWidgetSetTreeLayer(pWidget, XUI_LAYER_MODAL, pDialog->iModalZ + 1);
