@@ -1,0 +1,167 @@
+#include "xge.h"
+#include "xui.h"
+#include "xui_test_proxy.h"
+
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+enum { COLS = 12, ROWS = 4, CELL_W = 8, CELL_H = 16, INSET = 2 };
+enum { WIDTH = COLS * CELL_W + 2 * INSET, HEIGHT = ROWS * CELL_H + 2 * INSET };
+
+static HWND window;
+static xui_context context;
+static xui_widget terminal;
+static xui_test_proxy_state_t proxy;
+static int checks, guards, regressions, ran;
+
+#define REQUIRE(c) do { ++checks; if (!(c)) { \
+	fprintf(stderr, "line %d: %s\n", __LINE__, #c); ++guards; goto done; } } while (0)
+#define EXPECT(c) do { ++checks; if (!(c)) { \
+	fprintf(stderr, "line %d: %s\n", __LINE__, #c); ++regressions; } } while (0)
+#define OK(c) ((c) == XUI_OK)
+
+static int pump(void)
+{
+	RECT client;
+	return GetClientRect(window, &client) &&
+		OK(xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
+		OK(xuiDispatchPendingEvents(context));
+}
+
+static int mouse(UINT message, int column, int row)
+{
+	xui_rect_t world = xuiWidgetGetWorldRect(terminal);
+	xui_rect_t content = xuiWidgetGetContentRect(terminal);
+	int x = (int)(world.fX + content.fX) + INSET + CELL_W / 2 + column * CELL_W;
+	int y = (int)(world.fY + content.fY) + INSET + CELL_H / 2 + row * CELL_H;
+	BYTE saved[256], neutral[256] = {0};
+	int ok;
+	/* Use an unmodified mouse message even if the queue inherited a held key. */
+	if (!GetKeyboardState(saved) || !SetKeyboardState(neutral)) return 0;
+	SendMessageW(window, message, message == WM_LBUTTONUP ? 0 : MK_LBUTTON, MAKELPARAM(x, y));
+	ok = pump();
+	return SetKeyboardState(saved) && ok;
+}
+
+static int copy_key(void)
+{
+	BYTE saved[256], state[256] = {0};
+	int ok;
+	if (!GetKeyboardState(saved)) return 0;
+	state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
+	if (!SetKeyboardState(state)) return 0;
+	SendMessageW(window, WM_KEYDOWN, 'C', 0x002e0001);
+	ok = pump();
+	SendMessageW(window, WM_KEYUP, 'C', 0xc02e0001);
+	ok = pump() && ok;
+	return SetKeyboardState(saved) && ok;
+}
+
+static int output(const char* text)
+{
+	return OK(xuiTerminalWriteText(terminal, text)) && OK(xuiTerminalFlush(terminal));
+}
+
+static int load_rows(void)
+{
+	return OK(xuiTerminalClear(terminal)) && OK(xuiTerminalClearScrollback(terminal)) &&
+		output("\x1b[rfirst!\r\nmove!!\r\nthird!\r\nfooter\x1b[1;3r");
+}
+
+static int screen_and_history(const char* expected)
+{
+	char text[96] = {0};
+	int size = xuiTerminalSerializeText(terminal, text, sizeof(text));
+	if (size == (int)strlen(expected) && strcmp(text, expected) == 0) return 1;
+	printf("serialized: expected '%s', got '%s' (%d bytes)\n", expected, text, size);
+	return 0;
+}
+
+static int selection(const char* label, int line, const char* expected)
+{
+	char text[96] = {0};
+	int line0 = -1, col0 = -1, line1 = -1, col1 = -1;
+	int size = xuiTerminalGetSelectionText(terminal, text, sizeof(text));
+	int range = xuiTerminalGetSelectionRange(terminal, &line0, &col0, &line1, &col1);
+	printf("%s: [%d:%d, %d:%d) '%s'; expected line %d '%s'\n",
+		label, line0, col0, line1, col1, text, line, expected);
+	return OK(range) && line0 == line && line1 == line && col0 == 0 && col1 == 6 &&
+		size == (int)strlen(expected) && strcmp(text, expected) == 0;
+}
+
+static int frame(void* user)
+{
+	xui_widget root = NULL;
+	const xui_context_desc_t ctx = {.iSize = sizeof(ctx), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	const xui_terminal_desc_t term = {.iSize = sizeof(term), .iColumns = COLS, .iRows = ROWS,
+		.iScrollbackLimit = 8, .fCellWidth = CELL_W, .fCellHeight = CELL_H, .fPadding = INSET};
+	RECT client;
+	(void)user;
+	ran = 1;
+	window = (HWND)xgePlatformNativeHandle();
+	REQUIRE(window && IsWindow(window));
+	SetFocus(window);
+	REQUIRE(GetFocus() == window && GetClientRect(window, &client) && client.right >= WIDTH && client.bottom >= HEIGHT);
+	xuiTestProxyInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&ctx, &context)) && OK(xuiSetProxy(context, &proxy.tProxy)) &&
+		OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)) &&
+		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiTerminalCreate(context, &terminal, &term)) &&
+		OK(xuiWidgetAddChild(root, terminal)) && OK(xuiSetViewportSize(context, client.right, client.bottom)) &&
+		OK(xuiWidgetSetRect(terminal, (xui_rect_t){20, 20, WIDTH, HEIGHT})) && OK(xuiLayout(context)) && pump());
+	REQUIRE(xuiTerminalGetColumns(terminal) == COLS && xuiTerminalGetRows(terminal) == ROWS && load_rows());
+
+	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 3) && GetCapture() == window && xuiGetPointerCapture(context) == terminal);
+	REQUIRE(mouse(WM_MOUSEMOVE, 6, 3) && mouse(WM_LBUTTONUP, 6, 3) &&
+		GetCapture() == NULL && xuiGetPointerCapture(context) == NULL && selection("before LF", 3, "footer"));
+	REQUIRE(output("\x1b[3;1H\r\nfresh!") && screen_and_history("first!\nmove!!\nthird!\nfresh!\nfooter"));
+	EXPECT(selection("completed selection after LF", 4, "footer"));
+	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	printf("Ctrl+Shift+C after LF: '%s'\n", xuiTestProxyGetClipboardText(&proxy));
+	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "footer") == 0);
+
+	REQUIRE(load_rows() && mouse(WM_LBUTTONDOWN, 6, 3) && mouse(WM_MOUSEMOVE, 0, 3) &&
+		GetCapture() == window && xuiGetPointerCapture(context) == terminal && selection("before scroll up", 3, "footer"));
+	REQUIRE(output("\x1b[2S") && screen_and_history("first!\nmove!!\nthird!\n\n\nfooter"));
+	REQUIRE(GetCapture() == window && xuiGetPointerCapture(context) == terminal);
+	EXPECT(selection("active reverse selection after two-row scroll up", 5, "footer"));
+	REQUIRE(mouse(WM_LBUTTONUP, 0, 3) && GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
+	EXPECT(selection("reverse selection after release", 5, "footer"));
+
+	REQUIRE(load_rows() && mouse(WM_LBUTTONDOWN, 0, 0) && mouse(WM_MOUSEMOVE, 6, 0) &&
+		mouse(WM_LBUTTONUP, 6, 0) && selection("before promotion to history", 0, "first!"));
+	REQUIRE(output("\x1b[3;1H\r\nfresh!") && selection("after promotion to history", 0, "first!"));
+
+done:
+	if (GetCapture() == window) ReleaseCapture();
+	if (context) xuiDestroy(context);
+	xgeQuit();
+	return XGE_OK;
+}
+
+int main(void)
+{
+	WCHAR name[64];
+	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	swprintf(name, sizeof(name) / sizeof(name[0]), L"XUI-Terminal-Scroll-%lu", GetCurrentProcessId());
+	HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	/* Keep the input desktop unchanged while driving the real HWND. */
+	if (!desktop || !SetThreadDesktop(desktop)) {
+		fprintf(stderr, "Private Win32 desktop unavailable (%lu)\n", GetLastError());
+		if (desktop) CloseDesktop(desktop);
+		return 1;
+	}
+	const xge_desc_t desc = {.sTitle = "Terminal Win32 scroll selection", .iWidth = 360, .iHeight = 188,
+		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
+	int status = xgeInit(&desc);
+	if (status == XGE_OK) {
+		status = xgeRun(frame, NULL);
+		xgeUnit();
+	}
+	SetThreadDesktop(original);
+	CloseDesktop(desktop);
+	printf("Terminal Win32 scroll selection: %d checks, %d setup/guard failures, %d regressions; frame=%d status=%d\n",
+		checks, guards, regressions, ran, status);
+	return status != XGE_OK || !ran || guards ? 1 : regressions ? 2 : 0;
+}

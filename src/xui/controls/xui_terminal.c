@@ -2318,12 +2318,15 @@ static int __xuiTerminalScrollUp(xui_widget pWidget, xui_terminal_data_t* pData,
 			iEvicted += iDropped;
 		}
 		pData->iPendingViewEviction += (uint64_t)iEvicted;
-		if ( !pData->bSelectAll && iEvicted > 0 ) {
+		if ( !pData->bSelectAll ) {
 			int iNewHistory = bIndexed && !pData->bHistoryViewDirty ? pData->iScrollbackCount : -1;
-			__xuiTerminalRebaseScrolledSelection(&pData->iSelectAnchorLine, &pData->iSelectAnchorColumn,
-				iEvicted, iOldHistory, iNewHistory, iBottom, iCount);
-			__xuiTerminalRebaseScrolledSelection(&pData->iSelectEndLine, &pData->iSelectEndColumn,
-				iEvicted, iOldHistory, iNewHistory, iBottom, iCount);
+			/* History growth also shifts the logical indexes of rows below a partial scroll region. */
+			if ( iEvicted > 0 || (iNewHistory > iOldHistory && iBottom < pData->iRows - 1) ) {
+				__xuiTerminalRebaseScrolledSelection(&pData->iSelectAnchorLine, &pData->iSelectAnchorColumn,
+					iEvicted, iOldHistory, iNewHistory, iBottom, iCount);
+				__xuiTerminalRebaseScrolledSelection(&pData->iSelectEndLine, &pData->iSelectEndColumn,
+					iEvicted, iOldHistory, iNewHistory, iBottom, iCount);
+			}
 		}
 		__xuiTerminalMarkFullCacheDirty(pData);
 	}
