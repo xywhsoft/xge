@@ -1348,6 +1348,11 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
 		}
+		/* A non-actionable hit must not discard the menu-mode selection before a dropdown opens. */
+		if ( iIndex < 0 && pData->iOpen < 0 && !pData->tPointerOwner.bActive &&
+		     pContext->pMenuBarModeOwner == pWidget ) {
+			return XUI_EVENT_DISPATCH_STOP;
+		}
 		iRet = __xuiMenuBarSetHover(pWidget, pData, iIndex);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( pData->tPointerOwner.bActive ) return XUI_EVENT_DISPATCH_STOP;
