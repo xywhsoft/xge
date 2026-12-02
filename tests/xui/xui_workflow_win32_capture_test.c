@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
+#include <string.h>
 
 enum { WIDTH = 500, HEIGHT = 320, NODE_X = 64, NODE_Y = 80, DX = 36, DY = 24 };
 
@@ -65,6 +66,65 @@ static int release_at(const fixture* f, int dx, int dy)
 		xuiGetPointerCapture(f->context) == NULL;
 }
 
+static void check_no_single_node(xui_workflow model, const char* label)
+{
+	xui_flow_node_info_t output = {.iSize = sizeof(output), .sId = "unchanged", .fX = -42};
+	xui_flow_node_info_t before;
+	memcpy(&before, &output, sizeof(before));
+	int status = xuiWorkflowGetSelectedNode(model, &output);
+	printf("%s: single-node query status=%d, output=%s\n", label, status, output.sId ? output.sId : "(null)");
+	CHECK(status == XUI_ERROR_INVALID_ARGUMENT && memcmp(&output, &before, sizeof(output)) == 0);
+}
+
+static int check_selected_node(fixture* f, xui_workflow model, xui_flow_graph graph)
+{
+	const xui_flow_port_desc_t out = {.iSize = sizeof(out), .sId = "out",
+		.iDirection = XUI_FLOW_PORT_OUTPUT, .iKind = XUI_FLOW_PORT_CONTROL};
+	const xui_flow_port_desc_t in = {.iSize = sizeof(in), .sId = "in",
+		.iDirection = XUI_FLOW_PORT_INPUT, .iKind = XUI_FLOW_PORT_CONTROL};
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	xui_flow_node_info_t selected = {.iSize = sizeof(selected)};
+	int peer;
+	REQUIRE(OK(xuiWorkflowAddNode(model, "task", "peer", NULL, 270, 115, &peer)) &&
+		OK(xuiFlowGraphAddPort(graph, 0, &out, NULL)) && OK(xuiFlowGraphAddPort(graph, peer, &in, NULL)) &&
+		OK(xuiWorkflowConnect(model, "link", "task-id", "out", "peer", "in", NULL)) && pump(f));
+	CHECK(xuiFlowGraphGetSelectedNodeCount(graph) == 0);
+	check_no_single_node(model, "No selection");
+	REQUIRE(OK(xuiFlowGraphSelectEdge(graph, "link", 1)));
+	CHECK(xuiFlowGraphGetSelectedEdgeCount(graph) == 1);
+	check_no_single_node(model, "Edge-only selection");
+	REQUIRE(OK(xuiWidgetGetAccessibleNode(f->canvas, 2, &node)));
+	f->start = (POINT){(LONG)node.tBounds.fX + 24, (LONG)node.tBounds.fY + 20};
+	REQUIRE(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, 0, 0) && GetCapture() == f->host && release_at(f, 0, 0));
+	CHECK(xuiFlowGraphGetSelectedNodeCount(graph) == 1 && xuiFlowGraphGetSelectedEdgeCount(graph) == 0);
+	CHECK(OK(xuiWorkflowGetSelectedNode(model, &selected)) && selected.sId && !strcmp(selected.sId, "peer") &&
+		selected.fX == 270 && selected.fY == 115);
+	REQUIRE(OK(xuiFlowGraphSelectEdge(graph, "link", 1)));
+	CHECK(OK(xuiWorkflowGetSelectedNode(model, &selected)) && selected.sId && !strcmp(selected.sId, "peer") &&
+		xuiFlowGraphGetSelectedEdgeCount(graph) == 1);
+
+	f->start = (POINT){24, 32};
+	REQUIRE(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, 0, 0) && GetCapture() == f->host &&
+		xuiGetPointerCapture(f->context) == f->canvas && release_at(f, 428, 230));
+	REQUIRE(xuiFlowGraphGetSelectedNodeCount(graph) == 2);
+	check_no_single_node(model, "Native marquee selects two nodes");
+	CHECK(xuiFlowGraphGetSelectedNodeCount(graph) == 2 && xuiGetFocusWidget(f->context) == f->canvas);
+	for (int i = 1; i <= 2; ++i) {
+		CHECK(OK(xuiWidgetGetAccessibleNode(f->canvas, i, &node)) &&
+			(node.iState & XUI_ACCESSIBLE_STATE_SELECTED) != 0 && node.tBounds.fW > 0 && node.tBounds.fH > 0);
+	}
+	REQUIRE(OK(xuiWorkflowSelectNode(model, "task-id", 0)));
+	CHECK(OK(xuiWorkflowGetSelectedNode(model, &selected)) && selected.sId && !strcmp(selected.sId, "peer"));
+	REQUIRE(OK(xuiWorkflowRemoveNode(model, "peer")));
+	check_no_single_node(model, "Selected node removed");
+	CHECK(xuiFlowGraphGetSelectedNodeCount(graph) == 0 && xuiFlowGraphGetSelectedEdgeCount(graph) == 0 &&
+		!xuiFlowGraphCanUndo(graph));
+	return 1;
+
+cleanup:
+	return 0;
+}
+
 static void expect_continuation(const fixture* f, xui_flow_graph graph, const char* label)
 {
 	int hwnd_capture = GetCapture() == f->host;
@@ -107,6 +167,7 @@ static void run(void)
 		OK(xuiWidgetSetRect(f.workflow, (xui_rect_t){12, 16, 460, 280})) && OK(xuiLayout(f.context)) && pump(&f));
 	f.canvas = xuiWorkflowWidgetGetCanvas(f.workflow);
 	REQUIRE(f.canvas && xuiFlowGraphWidgetGetGraph(f.canvas) == graph);
+	REQUIRE(check_selected_node(&f, raw, graph));
 
 	REQUIRE(begin_drag(&f, graph) && OK(xuiWorkflowWidgetSetWorkflow(f.workflow, raw, 0)));
 	expect_continuation(&f, graph, "Unchanged borrowed binding");

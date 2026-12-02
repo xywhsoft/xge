@@ -1382,6 +1382,10 @@ XUI_API int xuiWorkflowGetSelectedNode(xui_workflow pWorkflow, xui_flow_node_inf
 	if ( (pWorkflow == NULL) || (pInfo == NULL) ) {
 		return __xuiWorkflowOperationEnd(&__ownedCall, (XUI_ERROR_INVALID_ARGUMENT), 0);
 	}
+	iCount = xuiFlowGraphGetSelectedNodeCount(pWorkflow->pGraph);
+	if ( iCount != 1 ) {
+		return __xuiWorkflowOperationEnd(&__ownedCall, iCount < 0 ? iCount : XUI_ERROR_INVALID_ARGUMENT, 0);
+	}
 	iCount = xuiFlowGraphGetNodeCount(pWorkflow->pGraph);
 	for ( i = 0; i < iCount; ++i ) {
 		iRet = xuiFlowGraphGetNode(pWorkflow->pGraph, i, &tInfo);
