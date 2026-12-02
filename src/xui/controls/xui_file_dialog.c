@@ -1026,32 +1026,22 @@ static int __xuiFileDialogFilterMatch(xui_file_dialog pDialog, const char* sName
 	return 0;
 }
 
-static int __xuiFileDialogAddEntry(xui_file_dialog pDialog, const char* sName, const char* sPath, int bDir)
+static bool __xuiFileDialogIncludesEntry(xui_file_dialog pDialog, const char* sName, int bDir)
+{
+	return bDir || (pDialog->iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER && __xuiFileDialogFilterMatch(pDialog, sName));
+}
+
+/* On success the entry owns sPath; on failure it stays with the caller. */
+static int __xuiFileDialogAppendEntry(xui_file_dialog pDialog, const char* sName, char* sPath, int bDir)
 {
 	xui_file_dialog_entry_t* pEntry;
-	int iRet;
-
-	if ( pDialog == NULL || sName == NULL || sPath == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pDialog->iMode == XUI_FILE_DIALOG_MODE_SELECT_FOLDER && !bDir ) {
-		return XUI_OK;
-	}
-	if ( !bDir && !__xuiFileDialogFilterMatch(pDialog, sName) ) {
-		return XUI_OK;
-	}
-	iRet = __xuiFileDialogEnsureEntryCapacity(pDialog, pDialog->iEntryCount + 1);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
+	int iRet = __xuiFileDialogEnsureEntryCapacity(pDialog, pDialog->iEntryCount + 1);
+	if ( iRet != XUI_OK ) return iRet;
 	pEntry = &pDialog->arrEntries[pDialog->iEntryCount];
 	pEntry->sName = xrtStrDup(sName);
-	pEntry->sPath = xrtStrDup(sPath);
+	if ( pEntry->sName == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+	pEntry->sPath = sPath;
 	pEntry->bDir = bDir ? 1 : 0;
-	if ( pEntry->sName == NULL || pEntry->sPath == NULL ) {
-		__xuiFileDialogEntryFree(pEntry);
-		return XUI_ERROR_OUT_OF_MEMORY;
-	}
 	pDialog->iEntryCount++;
 	return XUI_OK;
 }
@@ -1102,8 +1092,16 @@ static int __xuiFileDialogBuildEntries(xui_file_dialog pDialog, const char* sDir
 		for ( i = 0; i < (size_t)pDialog->tRoots.iRootCount; ++i ) {
 			xui_file_dialog_root_t* pRoot = &pDialog->tRoots.arrRoots[i];
 			if ( pRoot->bShowInRoot && pRoot->sPath[0] != 0 ) {
-				iRet = __xuiFileDialogAddEntry(pEntries, pRoot->sName, pRoot->sPath, 1);
-				if ( iRet != XUI_OK ) goto cleanup;
+				sPath = xrtStrDup(pRoot->sPath);
+				if ( sPath == NULL ) {
+					iRet = XUI_ERROR_OUT_OF_MEMORY;
+					goto cleanup;
+				}
+				iRet = __xuiFileDialogAppendEntry(pEntries, pRoot->sName, sPath, 1);
+				if ( iRet != XUI_OK ) {
+					xrtFree(sPath);
+					goto cleanup;
+				}
 			}
 		}
 	} else {
@@ -1112,22 +1110,30 @@ static int __xuiFileDialogBuildEntries(xui_file_dialog pDialog, const char* sDir
 		if ( tDir == NULL ) return XUI_ERROR_BACKEND_FAILED;
 		iNext = XDIR_NEXT_END;
 		while ( (iNext = xrtDirNext(tDir, &tEntry)) == XDIR_NEXT_ITEM ) {
+			const bool bNeedsStat = tEntry.Info.Type == XFILE_TYPE_NONE || tEntry.Info.Type == XFILE_TYPE_LINK;
+			bDir = tEntry.Info.Type == XFILE_TYPE_DIRECTORY;
+			if ( !bNeedsStat && !__xuiFileDialogIncludesEntry(pEntries, tEntry.Name.Data, bDir) ) continue;
 			sPath = xrtDirEntryPath(tDir, &tEntry);
 			if ( sPath == NULL ) {
 				iRet = XUI_ERROR_OUT_OF_MEMORY;
 				break;
 			}
-			bDir = tEntry.Info.Type == XFILE_TYPE_DIRECTORY;
-			if ( tEntry.Info.Type == XFILE_TYPE_NONE || tEntry.Info.Type == XFILE_TYPE_LINK ) {
+			if ( bNeedsStat ) {
 				if ( xrtPathStat(sPath, true, &tInfo) ) {
 					bDir = tInfo.Type == XFILE_TYPE_DIRECTORY;
 				} else {
 					xrtClearError();
 				}
+				if ( !__xuiFileDialogIncludesEntry(pEntries, tEntry.Name.Data, bDir) ) {
+					xrtFree(sPath);
+					continue;
+				}
 			}
-			iRet = __xuiFileDialogAddEntry(pEntries, tEntry.Name.Data, sPath, bDir);
-			xrtFree(sPath);
-			if ( iRet != XUI_OK ) break;
+			iRet = __xuiFileDialogAppendEntry(pEntries, tEntry.Name.Data, sPath, bDir);
+			if ( iRet != XUI_OK ) {
+				xrtFree(sPath);
+				break;
+			}
 		}
 		if ( iNext == XDIR_NEXT_ERROR && iRet == XUI_OK ) iRet = XUI_ERROR_BACKEND_FAILED;
 		if ( !xrtDirClose(tDir) && iRet == XUI_OK ) iRet = XUI_ERROR_BACKEND_FAILED;
