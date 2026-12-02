@@ -1423,12 +1423,16 @@ static int __xuiTableGridEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		if ( pData->iEditingRow >= 0 ) {
 			if ( pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_ESCAPE ||
 			     (pEvent->iKey == XUI_KEY_TAB && (pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT)) == 0) ) {
+				if ( pEvent->iKey == XUI_KEY_ENTER && (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) )
+					return XUI_EVENT_DISPATCH_STOP;
 				return __xuiTableGridFinishKey(pWidget, pEvent);
 			}
 		}
 		if ( pData->iEditingRow < 0 ) {
 			if ( pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_SPACE ||
 			     pEvent->iKey == XUI_KEY_F2 ) {
+				/* A held key can return from the editor or toggle a Boolean in place. */
+				if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
 				iRow = -1;
 				iColumn = -1;
 				(void)xuiTableViewGetSelectedCell(pData->pTable, &iRow, &iColumn);
@@ -1540,6 +1544,8 @@ static int __xuiTableGridKeyEvent(xui_widget pWidget, const xui_event_t* pEvent,
 	if ( !bTab && pEvent->iKey != XUI_KEY_ENTER && !(bMenu && pEvent->iKey == XUI_KEY_SPACE) ) goto delegate;
 	/* Multiline values keep Shift+Enter; plain Enter completes the cell. */
 	if ( pWidget == pData->pTextEdit && !bTab && (pEvent->iModifiers & XUI_MOD_SHIFT) != 0 ) goto delegate;
+	/* The editor can receive repeats of the key that just opened it. */
+	if ( !bTab && (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( bMenu ) {
 		iRejectCount = pData->iRejectCount;
 		tCommit = *pEvent;
