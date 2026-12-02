@@ -317,6 +317,97 @@ static void invoke_more(fixture_t* f)
 	OK(xuiWidgetPerformAccessibleAction(f->bar, node.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL));
 }
 
+enum { OPEN_COMMAND_POPUP = WM_APP + 37 };
+
+typedef struct overflow_handoff_t {
+	fixture_t* f;
+	xui_widget popup, replacement;
+	int deferred;
+} overflow_handoff_t;
+
+static void hand_off_overflow_command(xui_widget menu, int index, int value, void* user)
+{
+	overflow_handoff_t* handoff = user;
+	fixture_t* f = handoff->f;
+	commit_overflow_item(menu, index, value, f);
+	if (handoff->deferred) {
+		CHECK(PostMessageW(f->window, OPEN_COMMAND_POPUP, 0, 0));
+	} else {
+		const xui_rect_t world = xuiWidgetGetWorldRect(f->bar);
+		OK(xuiMenuOpenAt(handoff->replacement, f->bar, world.fX, world.fY + world.fH));
+	}
+}
+
+static void overflow_command_focus(fixture_t* f)
+{
+	overflow_handoff_t handoff = {.f = f};
+	const xui_menu_item_t row = {.sText = "Follow-up command", .iState = XUI_MENU_ITEM_ENABLED};
+	OK(xuiMenuCreate(f->ctx, &f->overflow_menu, NULL));
+	OK(xuiMenuCreate(f->ctx, &handoff.replacement, NULL));
+	OK(xuiPopupCreate(f->ctx, &handoff.popup, NULL));
+	if (!f->overflow_menu || !handoff.replacement || !handoff.popup) goto cleanup;
+	const xui_widget menu = f->overflow_menu;
+	OK(xuiPopupSetOwner(handoff.popup, f->bar));
+	OK(xuiMenuSetItems(handoff.replacement, &row, 1));
+	OK(xuiMenuSetSelect(menu, hand_off_overflow_command, &handoff));
+	OK(xuiToolbarSetOrientation(f->bar, XUI_ORIENTATION_HORIZONTAL));
+	OK(xuiToolbarSetOverflow(f->bar, 1, 24, open_overflow_menu, f));
+	for (int invoke = 0; invoke <= 1; ++invoke) {
+		for (handoff.deferred = 0; handoff.deferred <= 1; ++handoff.deferred) {
+			const int start_checks = checks, start_failures = failures;
+			const int opens = f->overflow, commits = f->overflow_commits, selected = f->selected;
+			const xui_widget followup = handoff.deferred ? handoff.popup : handoff.replacement;
+			OK(resize_bar(f, 0, 88));
+			OK(xuiSetFocusWidget(f->ctx, f->bar));
+			key(f, VK_HOME, 0x147, 0);
+			CHECK(focused(f, 1));
+			if (invoke) {
+				/* Invoke is a separate action; there is no preceding Focus on More. */
+				invoke_more(f);
+			} else {
+				OK(resize_bar(f, 0, 48));
+				CHECK(xuiToolbarGetOverflowFirst(f->bar) == 0 && focused(f, MORE));
+				key(f, VK_RETURN, 0x1c, 0);
+			}
+			CHECK(f->overflow == opens + 1 && xuiMenuIsOpen(menu) && xuiGetFocusWidget(f->ctx) == menu);
+			key(f, VK_END, 0x14f, 0);
+			key(f, VK_RETURN, 0x1c, 0);
+			CHECK(!xuiMenuIsOpen(menu) && f->overflow_commits == commits + 1 && f->overflow_value == 105);
+			CHECK(f->overflow_commit_on_more);
+			if (handoff.deferred) {
+				MSG message;
+				CHECK(!xuiPopupIsOpen(handoff.popup) && xuiGetFocusWidget(f->ctx) == f->bar);
+				if (PeekMessageW(&message, f->window, OPEN_COMMAND_POPUP, OPEN_COMMAND_POPUP, PM_REMOVE)) {
+					OK(xuiPopupSetOpen(handoff.popup, 1));
+				} else {
+					CHECK(0);
+				}
+			}
+			CHECK(xuiGetFocusWidget(f->ctx) == followup);
+			/* Reveal an ordinary command while More still exists. The follow-up
+			 * belongs to the command, not to the retired overflow activation. */
+			OK(resize_bar(f, 0, AXIS));
+			CHECK(xuiToolbarGetOverflowFirst(f->bar) == 4 && xuiGetFocusWidget(f->ctx) == followup);
+			key(f, VK_ESCAPE, 0x01, 0);
+			CHECK(!xuiPopupIsOpen(handoff.popup) && !xuiMenuIsOpen(handoff.replacement));
+			CHECK(focused(f, MORE));
+			key(f, VK_RETURN, 0x1c, 0);
+			CHECK(f->overflow == opens + 2 && f->selected == selected && xuiMenuIsOpen(menu));
+			if (xuiMenuIsOpen(menu)) OK(xuiMenuClose(menu));
+			printf("Toolbar %s with %s: %d checks, %d failures (direct commands: %d)\n",
+				invoke ? "More Invoke" : "More keyboard fallback",
+				handoff.deferred ? "deferred popup" : "replacement menu",
+				checks - start_checks, failures - start_failures, f->selected - selected);
+		}
+	}
+cleanup:
+	OK(xuiToolbarSetOverflow(f->bar, 1, 24, select_more, f));
+	if (handoff.popup) OK(xuiWidgetDestroyChecked(handoff.popup));
+	if (handoff.replacement) OK(xuiWidgetDestroyChecked(handoff.replacement));
+	if (f->overflow_menu) OK(xuiWidgetDestroyChecked(f->overflow_menu));
+	f->overflow_menu = NULL;
+}
+
 static int customize_overflow_command(xui_widget bar, int index, int value, float x, float y, void* user)
 {
 	int dispatch = context_item(bar, index, value, x, y, user);
@@ -638,6 +729,40 @@ static void capture(fixture_t* f, int vertical, int more)
 	CHECK(*calls == initial + 1);
 }
 
+static void overflow_resize_child(fixture_t* f, int vertical)
+{
+	xui_widget button = NULL;
+	const int start_checks = checks, start_failures = failures;
+	const int opens = f->overflow, selected = f->selected;
+	const xui_rect_t more = xuiToolbarGetOverflowRect(f->bar);
+	OK(xuiButtonCreate(f->ctx, &button, NULL));
+	if (!button) return;
+	OK(xuiWidgetSetRect(button, (xui_rect_t){5, 5, 16, 16}));
+	OK(xuiWidgetAddChild(f->bar, button));
+	OK(xuiLayout(f->ctx));
+	mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, more);
+	CHECK(GetCapture() == f->window && xuiGetPointerCapture(f->ctx) == f->bar && pressed(f, 1));
+	OK(resize_bar(f, vertical, 230));
+	CHECK(xuiGetPointerCapture(f->ctx) == NULL && !pressed(f, 1));
+	OK(xuiWidgetSetRect(button, more));
+	OK(xuiLayout(f->ctx));
+	const xui_rect_t world = xuiWidgetGetWorldRect(f->bar);
+	CHECK(xuiHitTest(f->ctx, world.fX + more.fX + more.fW / 2,
+		world.fY + more.fY + more.fH / 2, XUI_WIDGET_HIT_DEFAULT) == button);
+	mouse(f, WM_LBUTTONUP, 0, more);
+	CHECK(GetCapture() == NULL && xuiGetPointerCapture(f->ctx) == NULL && xuiButtonGetClickCount(button) == 0);
+	CHECK(f->overflow == opens && f->selected == selected);
+	mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, more);
+	CHECK(xuiGetFocusWidget(f->ctx) == button && xuiGetPointerCapture(f->ctx) == button);
+	mouse(f, WM_LBUTTONUP, 0, more);
+	CHECK(xuiButtonGetClickCount(button) == 1 && GetCapture() == NULL && xuiGetPointerCapture(f->ctx) == NULL);
+	CHECK(f->overflow == opens && f->selected == selected);
+	OK(xuiWidgetDestroyChecked(button));
+	OK(resize_bar(f, vertical, AXIS));
+	printf("Toolbar %s resize into child: %d checks, %d failures\n", vertical ? "vertical" : "horizontal",
+		checks - start_checks, failures - start_failures);
+}
+
 static uint32_t reflow_color(void)
 {
 	return XUI_COLOR_RGBA(12, 58, 94, 255);
@@ -836,6 +961,7 @@ static int frame(void* user)
 		keyboard(&f, vertical);
 		capture(&f, vertical, 0);
 		capture(&f, vertical, 1);
+		overflow_resize_child(&f, vertical);
 		context_menus(&f);
 	}
 	const int prior_checks = checks, prior_failures = failures;
@@ -848,6 +974,7 @@ static int frame(void* user)
 	printf("Toolbar item replacement during capture release: %d checks, %d failures\n",
 		checks - reentry_checks, failures - reentry_failures);
 	OK(xuiToolbarSetItems(f.bar, items, 6));
+	overflow_command_focus(&f);
 	const int customization_checks = checks, customization_failures = failures;
 	overflow_command_customization(&f);
 	printf("Toolbar overflow command customization: %d checks, %d failures\n",

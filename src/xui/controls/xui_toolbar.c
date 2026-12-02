@@ -1023,9 +1023,14 @@ static int __xuiToolbarActivateOverflow(xui_widget pWidget, xui_toolbar_data_t* 
 	void* pOverflowUser;
 	int iOverflowFirst;
 	int iOverflowCount;
+	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iOverflowCount <= 0 || pData->onOverflow == NULL ) return XUI_ERROR_UNSUPPORTED;
+	/* Remember the menu button even when it was only the keyboard fallback
+	 * or was invoked without Focus. The popup still owns the focus transfer. */
+	iRet = __xuiToolbarSetTargets(pWidget, pData, XUI_TOOLBAR_TARGET_KEEP, XUI_TOOLBAR_TARGET_OVERFLOW);
+	if ( iRet != XUI_OK ) return iRet;
 	onOverflow = pData->onOverflow;
 	pOverflowUser = pData->pOverflowUser;
 	iOverflowFirst = pData->iOverflowFirst;
@@ -1034,7 +1039,7 @@ static int __xuiToolbarActivateOverflow(xui_widget pWidget, xui_toolbar_data_t* 
 	uint64_t iItemsGeneration = pData->iItemsGeneration;
 #endif
 	if ( pWidget->pEventOwners && pWidget->pEventOwners->pBindings ) {
-		int iRet = xuiInternalCallbackSnapshotBeginReported(
+		iRet = xuiInternalCallbackSnapshotBeginReported(
 			pWidget, &pData->onOverflow, &pOverflowUser, &tSnapshot);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -1044,7 +1049,6 @@ static int __xuiToolbarActivateOverflow(xui_widget pWidget, xui_toolbar_data_t* 
 	xui_toolbar_popup_snapshot_t arrBefore[4], *pBefore = arrBefore;
 	int iBeforeCount = 0;
 	int iCapacity = sizeof(arrBefore) / sizeof(arrBefore[0]);
-	int iRet = XUI_OK;
 	uint64_t iActivation = ++pData->iOverflowActivation;
 	for ( xui_widget pPopup = pRoot != NULL ? pRoot->pFirstChild : NULL;
 	      pPopup != NULL; pPopup = pPopup->pNextSibling ) {
