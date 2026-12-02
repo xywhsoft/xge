@@ -1846,6 +1846,18 @@ static uint64_t __xuiMenuBarExpandedTitleId(xui_widget pWidget, const xui_menuba
 		xuiMenuGetOwner(pMenu) == pWidget ? pData->arrAccessibleItemIds[iIndex] : 0;
 }
 
+xui_widget xuiInternalMenuBarWin32OpenMenu(xui_widget pWidget, uint64_t* pTitleId)
+{
+	if ( !xuiInternalWidgetIsValid(pWidget) || pWidget->onAccessibleGet != __xuiMenuBarAccessibleGet )
+		return NULL;
+	const xui_menubar_data_t* pData = __xuiMenuBarGetData(pWidget);
+	if ( pData == NULL || pWidget->pAccessibleUser != pData ) return NULL;
+	const uint64_t iId = __xuiMenuBarExpandedTitleId(pWidget, pData);
+	if ( iId == 0 ) return NULL;
+	if ( pTitleId ) *pTitleId = iId;
+	return pData->arrItems[pData->iOpen].pMenu;
+}
+
 static void __xuiMenuBarPublishExpandedTitle(xui_widget pWidget, xui_menubar_data_t* pData)
 {
 	xui_context pContext = pWidget->pContext;

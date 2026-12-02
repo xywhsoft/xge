@@ -24,6 +24,7 @@ enum { BAR_X = 17, BAR_Y = 13, BAR_WIDTH = 340, BAR_HEIGHT = 28 };
 enum { ACCESS_KEY_MISMATCH = 16 };
 enum { ENABLE_EVENT_MISMATCH = 32 };
 enum { EXPAND_EVENT_MISMATCH = 64 };
+enum { POPUP_TREE_MISMATCH = 128 };
 
 static xui_context context;
 static xui_widget bar, original_menu, replacement_menu;
@@ -126,15 +127,21 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	return DefWindowProcW(window, message, wp, lp);
 }
 
-static IUIAutomationElement* find_optional(IUIAutomation* client, IUIAutomationElement* parent,
-	const wchar_t* name, enum TreeScope scope)
+static IUIAutomationCondition* name_condition(IUIAutomation* client, const wchar_t* name)
 {
 	IUIAutomationCondition* condition = NULL;
-	IUIAutomationElement* result = NULL;
 	VARIANT property = {.vt = VT_BSTR, .bstrVal = SysAllocString(name)};
 	CHECK(property.bstrVal != NULL);
 	HR(IUIAutomation_CreatePropertyCondition(client, UIA_NamePropertyId, property, &condition));
 	VariantClear(&property);
+	return condition;
+}
+
+static IUIAutomationElement* find_optional(IUIAutomation* client, IUIAutomationElement* parent,
+	const wchar_t* name, enum TreeScope scope)
+{
+	IUIAutomationCondition* condition = name_condition(client, name);
+	IUIAutomationElement* result = NULL;
 	HR(IUIAutomationElement_FindFirst(parent, scope, condition, &result));
 	IUIAutomationCondition_Release(condition);
 	return result;
@@ -361,23 +368,46 @@ static void check_selection(HWND window, int expected_calls, int expected_index,
 	CHECK(SendMessageW(window, READ_STATE, VALUE, 0) == expected_value);
 }
 
-static void check_popup(IUIAutomation* client, IUIAutomationElement* host,
+static int check_popup(IUIAutomation* client, IUIAutomationElement* host,
 	IUIAutomationElement* title, const wchar_t* menu_name)
 {
 	IUIAutomationElement* menu = find(client, host, menu_name, TreeScope_Descendants);
 	IUIAutomationElement* command = find(client, menu, L"Example command", TreeScope_Children);
 	IUIAutomationElement* parent = raw_parent(client, command);
+	IUIAutomationElement *first = NULL, *last = NULL, *previous = NULL, *next = NULL;
+	IUIAutomationTreeWalker* walker = NULL;
+	IUIAutomationElementArray* occurrences = NULL;
+	IUIAutomationCondition* condition = name_condition(client, menu_name);
+	int count = 0;
+	int matches;
 	CHECK(control_type(menu) == UIA_MenuControlTypeId);
 	CHECK(control_type(command) == UIA_MenuItemControlTypeId);
 	CHECK(same_element(client, parent, menu));
 	IUIAutomationElement_Release(parent);
 	parent = raw_parent(client, menu);
-	printf("MenuBar UIA: %ls type=%d; command is its MenuItem child; popup parent=%s (type=%d)\n",
-		menu_name, UIA_MenuControlTypeId, same_element(client, parent, title) ? "title" :
-		(same_element(client, parent, host) ? "host" : "other"), control_type(parent));
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, title, &first));
+	HR(IUIAutomationTreeWalker_GetLastChildElement(walker, title, &last));
+	HR(IUIAutomationTreeWalker_GetPreviousSiblingElement(walker, menu, &previous));
+	HR(IUIAutomationTreeWalker_GetNextSiblingElement(walker, menu, &next));
+	HR(IUIAutomationElement_FindAll(host, TreeScope_Descendants, condition, &occurrences));
+	HR(IUIAutomationElementArray_get_Length(occurrences, &count));
+	matches = count == 1 && same_element(client, parent, title) && first && last &&
+		same_element(client, first, menu) && same_element(client, last, menu) && !previous && !next;
+	printf("MenuBar UIA: %ls type=%d; popup parent=%s (type=%d); only title child=%d; occurrences=%d\n",
+		menu_name, UIA_MenuControlTypeId, same_element(client, parent, title) ? "title" : "other",
+		control_type(parent), matches, count);
+	IUIAutomationElementArray_Release(occurrences);
+	IUIAutomationCondition_Release(condition);
+	if (next) IUIAutomationElement_Release(next);
+	if (previous) IUIAutomationElement_Release(previous);
+	if (last) IUIAutomationElement_Release(last);
+	if (first) IUIAutomationElement_Release(first);
+	IUIAutomationTreeWalker_Release(walker);
 	IUIAutomationElement_Release(parent);
 	IUIAutomationElement_Release(command);
 	IUIAutomationElement_Release(menu);
+	return matches ? 0 : POPUP_TREE_MISMATCH;
 }
 
 static void check_popup_state(IUIAutomationExpandCollapsePattern* pattern, enum ExpandCollapseState expected)
@@ -464,7 +494,7 @@ static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomatio
 	HR(IUIAutomationExpandCollapsePattern_Expand(pattern));
 	CHECK(SendMessageW(window, READ_STATE, ORIGINAL_OPEN, 0));
 	check_popup_state(pattern, ExpandCollapseState_Expanded);
-	check_popup(client, host, title, L"Original popup");
+	result |= check_popup(client, host, title, L"Original popup");
 	HR(IUIAutomationExpandCollapsePattern_Collapse(pattern));
 	CHECK(!SendMessageW(window, READ_STATE, ORIGINAL_OPEN, 0));
 	check_popup_state(pattern, ExpandCollapseState_Collapsed);
@@ -487,7 +517,7 @@ static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomatio
 	HR(IUIAutomationExpandCollapsePattern_Expand(pattern));
 	CHECK(SendMessageW(window, READ_STATE, REPLACEMENT_OPEN, 0));
 	check_popup_state(pattern, ExpandCollapseState_Expanded);
-	check_popup(client, host, title, L"Replacement popup");
+	result |= check_popup(client, host, title, L"Replacement popup");
 	HR(IUIAutomationExpandCollapsePattern_Collapse(pattern));
 	CHECK(!SendMessageW(window, READ_STATE, REPLACEMENT_OPEN, 0));
 	check_popup_state(pattern, ExpandCollapseState_Collapsed);

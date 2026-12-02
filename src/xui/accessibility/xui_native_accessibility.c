@@ -678,9 +678,33 @@ static HRESULT STDMETHODCALLTYPE host_provider(IRawElementProviderSimple* p, IRa
     hr = n->host ? uia_host(n->bridge->window, out) : S_OK;
     return native_end(context, hr);
 }
+
+#if XUI_ENABLE_MENUBAR
+static xui_widget menu_bar_overlay_menu(xui_widget popup)
+{
+    if (!popup || !popup->pInternalOwner) return NULL;
+    xui_widget bar = xuiPopupGetOwner(popup);
+    if (!widget_exposed(bar)) return NULL;
+    xui_widget menu = xuiInternalMenuBarWin32OpenMenu(bar, NULL);
+    return menu && menu == popup->pInternalOwner && xuiMenuGetPopupWidget(menu) == popup ? menu : NULL;
+}
+
+static xui_widget menu_bar_title_owner(xui_widget menu, uint64_t* title_id)
+{
+    if (!menu->pFirstOwnedPart) return NULL;
+    xui_widget bar = xuiMenuGetOwner(menu);
+    return widget_exposed(bar) && xuiInternalMenuBarWin32OpenMenu(bar, title_id) == menu ? bar : NULL;
+}
+#endif
+
 static native_node* widget_edge(native_bridge* bridge, xui_widget widget, int forward)
 {
     for (; widget; widget = forward ? xuiWidgetGetNextSibling(widget) : xuiWidgetGetPrevSibling(widget)) {
+#if XUI_ENABLE_MENUBAR
+        /* The active MenuBar dropdown is reachable through its virtual title, not through its popup chrome. */
+        if (xuiWidgetGetParent(widget) == widget->pContext->pOverlayRoot && menu_bar_overlay_menu(widget))
+            continue;
+#endif
         if (widget_exposed(widget)) {
             native_node* node = widget_root(bridge, widget);
             if (node) return node;
@@ -706,6 +730,11 @@ static native_node* widget_sibling(native_bridge* bridge, xui_context context, x
 static native_node* parent_node(native_node* n, const xui_accessible_node_t* a, xui_context context)
 {
     if (n->index_hint == 0) {
+#if XUI_ENABLE_MENUBAR
+        uint64_t title_id = 0;
+        xui_widget bar = menu_bar_title_owner(n->widget, &title_id);
+        if (bar) return provider(n->bridge, bar, title_id, 0);
+#endif
         xui_widget parent = xuiWidgetGetParent(n->widget);
         return parent && parent != context->pOverlayRoot ? widget_root(n->bridge, parent) : n->bridge->host;
     }
@@ -758,9 +787,20 @@ static HRESULT STDMETHODCALLTYPE navigate(IRawElementProviderFragment* p, enum N
             if (!forward && is_root)
                 result = widget_edge(n->bridge, xuiWidgetGetLastChild(n->widget), 0);
             if (!result) hr = semantic_edge(n, forward, &result);
+#if XUI_ENABLE_MENUBAR
+            if (SUCCEEDED(hr) && !result && !is_root && a.iRole == XUI_ACCESSIBLE_ROLE_MENU_ITEM) {
+                uint64_t title_id = 0;
+                xui_widget menu = xuiInternalMenuBarWin32OpenMenu(n->widget, &title_id);
+                if (n->id == title_id && widget_exposed(menu)) result = widget_root(n->bridge, menu);
+            }
+#endif
             if (SUCCEEDED(hr) && !result && forward && is_root)
                 result = widget_edge(n->bridge, xuiWidgetGetFirstChild(n->widget), 1);
         } else if (is_root) {
+#if XUI_ENABLE_MENUBAR
+            if (menu_bar_title_owner(n->widget, NULL))
+                return native_end(context, S_OK);
+#endif
             int forward = direction == NavigateDirection_NextSibling;
             result = widget_sibling(n->bridge, context, n->widget, forward);
             if (!result && !forward) {
@@ -936,6 +976,10 @@ static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, 
     y = (y - rect.top - area.fY) / sy;
     hr = point_branch(context, x, y, &branch);
     if (FAILED(hr)) return native_end(context, hr);
+#if XUI_ENABLE_MENUBAR
+    xui_widget dropdown = menu_bar_overlay_menu(branch);
+    if (dropdown) branch = dropdown;
+#endif
     /* Iterative widget walk: deeply nested documents never consume C stack. */
     w = branch;
     while (w && !xuiInternalContextDestroyPending(context)) {
