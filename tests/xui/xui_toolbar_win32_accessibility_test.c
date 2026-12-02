@@ -8,13 +8,15 @@
 #include "xui_test_proxy.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "Toolbar UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Toolbar UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 
-enum { MUTATE = WM_APP + 1, READ_STATE };
+enum { MUTATE = WM_APP + 1, READ_STATE, PROBE_READY };
 enum { ITEM_DISABLE, ITEM_ENABLE, WIDE, NARROW, BAR_DISABLE, BAR_ENABLE, NO_HANDLER, RESTORE_HANDLER, REAPPLY, REPLACE };
 enum { COMMANDS, COMMAND_INDEX, COMMAND_VALUE, OPENS, FIRST, COUNT, COMMITS, MENU_VALUE, MENU_OPEN };
+static enum { NO_FAULT, FIRST_E_FAIL, ALWAYS_E_FAIL, OTHER_HRESULT, NULL_HOST } startup_fault;
 
 static xui_context context;
 static xui_widget bar, menu;
@@ -67,6 +69,7 @@ static void open_more(xui_widget widget, int first, int count, void* user)
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
+	if (message == PROBE_READY) return 1;
 	if (message == READ_STATE) return wp == MENU_OPEN ? xuiMenuIsOpen(menu) : counters[wp];
 	if (message == MUTATE) {
 		int status = XUI_ERROR_INVALID_ARGUMENT;
@@ -138,6 +141,35 @@ static int read_state(HWND window, WPARAM field)
 	return (int)SendMessageW(window, READ_STATE, field, 0);
 }
 
+static HRESULT initial_element(IUIAutomation* client, HWND window, IUIAutomationElement** host, int attempt)
+{
+	/* Inject results only at the initial UIA connection, never at an action. */
+	if (startup_fault == ALWAYS_E_FAIL || (startup_fault == FIRST_E_FAIL && attempt == 1)) return E_FAIL;
+	if (startup_fault == OTHER_HRESULT && attempt == 1) return E_ACCESSDENIED;
+	if (startup_fault == NULL_HOST && attempt == 1) return S_OK;
+	return IUIAutomation_ElementFromHandle(client, window, host);
+}
+
+static IUIAutomationElement* connect_host(IUIAutomation* client, HWND window)
+{
+	for (int attempt = 1; ; ++attempt) {
+		DWORD_PTR ready = 0;
+		IUIAutomationElement* host = NULL;
+		/* Wait for the bound window's STA to service a message before WM_GETOBJECT. */
+		CHECK(SendMessageTimeoutW(window, PROBE_READY, 0, 0, SMTO_ABORTIFHUNG, 5000, &ready) && ready == 1);
+		HRESULT hr = initial_element(client, window, &host, attempt);
+		if (SUCCEEDED(hr)) {
+			CHECK(host != NULL);
+			return host;
+		}
+		if (host) IUIAutomationElement_Release(host);
+		fprintf(stderr, "Toolbar UIA: ElementFromHandle startup attempt %d: HRESULT %08lx\n",
+			attempt, (unsigned long)hr);
+		if (hr != E_FAIL || attempt == 3) ExitProcess(1);
+		Sleep(50);
+	}
+}
+
 static DWORD WINAPI client_thread(void* user)
 {
 	HWND window = user;
@@ -152,8 +184,7 @@ static DWORD WINAPI client_thread(void* user)
 
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
-	HR(IUIAutomation_ElementFromHandle(client, window, &host));
-	CHECK(host != NULL);
+	host = connect_host(client, window);
 	toolbar = find(client, host, L"Audit Toolbar", TreeScope_Descendants);
 	CHECK(toolbar != NULL);
 	command = find(client, toolbar, L"Apply", TreeScope_Children);
@@ -289,7 +320,7 @@ static DWORD WINAPI client_thread(void* user)
 	return 1;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
 	WNDCLASSW wc = {0};
 	HWND window;
@@ -298,6 +329,12 @@ int main(void)
 	MSG message;
 	xui_test_proxy_state_t proxy;
 	xui_widget root = NULL;
+
+	if (argc == 2 && strcmp(argv[1], "--inject-startup-e-fail") == 0) startup_fault = FIRST_E_FAIL;
+	else if (argc == 2 && strcmp(argv[1], "--inject-startup-e-fail-always") == 0) startup_fault = ALWAYS_E_FAIL;
+	else if (argc == 2 && strcmp(argv[1], "--inject-startup-other-error") == 0) startup_fault = OTHER_HRESULT;
+	else if (argc == 2 && strcmp(argv[1], "--inject-startup-null-host") == 0) startup_fault = NULL_HOST;
+	else CHECK(argc == 1);
 
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	wc.lpfnWndProc = window_proc;
@@ -319,6 +356,7 @@ int main(void)
 	mutate(window, WIDE);
 	CHECK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 390, 200}) == XUI_OK);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
+	CHECK(IsWindowVisible(window));
 	started = GetTickCount();
 	thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
 	CHECK(thread != NULL);
