@@ -1672,7 +1672,7 @@ static void __xuiFlowGraphWidgetSyncAccessibility(xui_widget pWidget,
 	pData->iLastEdgeCount = iEdgeCount;
 }
 
-static xui_rect_t __xuiFlowGraphWidgetAccessibleEdgeRect(xui_flow_graph pGraph,
+static xui_rect_t __xuiFlowGraphWidgetEdgeRect(xui_flow_graph pGraph,
 	const xui_flow_edge_info_t* pEdge, xui_rect_t tContent)
 {
 	xui_flow_graph_route_t tRoute;
@@ -1689,12 +1689,7 @@ static xui_rect_t __xuiFlowGraphWidgetAccessibleEdgeRect(xui_flow_graph pGraph,
 	__xuiFlowGraphWidgetPortCenter(pGraph, pEdge->iToNode, pEdge->iToPort, tContent, &fX1, &fY1);
 	__xuiFlowGraphWidgetBuildRoute(&tRoute, fX0, fY0, fX1, fY1, pEdge->iRouteStyle,
 		pEdge->fRouteBias, pEdge->fRouteSourceOffset, pEdge->fRouteTargetOffset);
-	tRect = __xuiFlowGraphWidgetRouteBounds(&tRoute);
-	tRect.fX -= 4.0f;
-	tRect.fY -= 4.0f;
-	tRect.fW += 8.0f;
-	tRect.fH += 8.0f;
-	return tRect;
+	return __xuiFlowGraphWidgetInflateRect(__xuiFlowGraphWidgetRouteBounds(&tRoute), 4.0f);
 }
 
 static int __xuiFlowGraphWidgetAccessibleCount(xui_widget pWidget, void* pUser)
@@ -1765,7 +1760,7 @@ static int __xuiFlowGraphWidgetAccessibleGet(xui_widget pWidget, int iIndex,
 		pNode->sValue = tEdge.sRunPreview;
 		pNode->iColumn = iIndex;
 		pNode->iColumnCount = xuiFlowGraphGetEdgeCount(pData->pGraph);
-		pNode->tBounds = __xuiFlowGraphWidgetAccessibleEdgeRect(pData->pGraph, &tEdge, tContent);
+		pNode->tBounds = __xuiFlowGraphWidgetEdgeRect(pData->pGraph, &tEdge, tContent);
 		if ( xuiFlowGraphIsEdgeSelected(pData->pGraph, tEdge.sId) ) pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
 	}
 	pNode->iParentId = XUI_FLOW_ACCESSIBLE_ROOT_ID;
@@ -1808,7 +1803,7 @@ static int __xuiFlowGraphWidgetAccessibleScrollTo(xui_widget pWidget,
 	} else {
 		iRet = xuiFlowGraphGetEdge(pData->pGraph, iIndex, &tEdge);
 		if ( iRet != XUI_OK || tEdge.iFromNode < 0 || tEdge.iToNode < 0 ) return XUI_ERROR_NOT_FOUND;
-		tTarget = __xuiFlowGraphWidgetAccessibleEdgeRect(pData->pGraph, &tEdge, tContent);
+		tTarget = __xuiFlowGraphWidgetEdgeRect(pData->pGraph, &tEdge, tContent);
 	}
 	memset(&tViewport, 0, sizeof(tViewport));
 	tViewport.iSize = sizeof(tViewport);
@@ -3186,6 +3181,53 @@ static int __xuiFlowGraphWidgetCancelDrag(xui_widget pWidget, xui_flow_graph_wid
 	return iRet;
 }
 
+static xui_rect_t __xuiFlowGraphWidgetKeyboardMenu(xui_widget pWidget, xui_flow_graph pGraph,
+	xui_flow_hit_t* pHit)
+{
+	xui_rect_t tContent = xuiWidgetGetContentRect(pWidget);
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	xui_rect_t tVisible = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
+	xui_rect_t tCanvas = tContent;
+	xui_flow_node_info_t tNode;
+	xui_flow_edge_info_t tEdge;
+	int i, iCount;
+
+	__xuiFlowGraphWidgetSetHit(pHit, XUI_FLOW_HIT_BACKGROUND, -1, -1, -1, (xui_rect_t){0}, 0, 0);
+	if ( xuiFlowGraphGetSelectedNodeCount(pGraph) > 0 ) {
+		for ( i = 0, iCount = xuiFlowGraphGetNodeCount(pGraph); i < iCount; ++i ) {
+			if ( xuiFlowGraphGetNode(pGraph, i, &tNode) != XUI_OK ||
+			     !xuiFlowGraphIsNodeSelected(pGraph, tNode.sId) ) continue;
+			__xuiFlowGraphWidgetSetHit(pHit, XUI_FLOW_HIT_NODE, i, -1, -1,
+				__xuiFlowGraphWidgetNodeRect(pGraph, &tNode, tContent), 0, 0);
+			break;
+		}
+	}
+	if ( pHit->iType == XUI_FLOW_HIT_BACKGROUND && xuiFlowGraphGetSelectedEdgeCount(pGraph) > 0 ) {
+		for ( i = 0, iCount = xuiFlowGraphGetEdgeCount(pGraph); i < iCount; ++i ) {
+			if ( xuiFlowGraphGetEdge(pGraph, i, &tEdge) != XUI_OK ||
+			     !xuiFlowGraphIsEdgeSelected(pGraph, tEdge.sId) ) continue;
+			__xuiFlowGraphWidgetSetHit(pHit, XUI_FLOW_HIT_EDGE, -1, -1, i,
+				__xuiFlowGraphWidgetEdgeRect(pGraph, &tEdge, tContent), 0, 0);
+			break;
+		}
+	}
+
+	/* Clip only the menu anchor; the callback still receives the selected object's local bounds. */
+	tCanvas.fX += tWorld.fX;
+	tCanvas.fY += tWorld.fY;
+	tCanvas = xuiInternalRectIntersect(tCanvas, tVisible);
+	if ( tCanvas.fW <= 0 || tCanvas.fH <= 0 )
+		return tVisible.fW > 0 && tVisible.fH > 0 ? tVisible : tWorld;
+	if ( pHit->iType != XUI_FLOW_HIT_BACKGROUND ) {
+		xui_rect_t tTarget = pHit->tRect;
+		tTarget.fX += tWorld.fX;
+		tTarget.fY += tWorld.fY;
+		tTarget = xuiInternalRectIntersect(tTarget, tCanvas);
+		if ( tTarget.fW > 0 && tTarget.fH > 0 ) return tTarget;
+	}
+	return tCanvas;
+}
+
 static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_flow_graph_widget_data_t* pData;
@@ -3289,49 +3331,30 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 	}
 	if ( pEvent->iType == XUI_EVENT_CONTEXT_MENU ) {
 		if ( pData->tPointerOwner.bActive ) return 0;
-		xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
-		xui_rect_t tAnchor = tWorld;
+		xui_rect_t tAnchor = {0};
 		float fMenuX;
 		float fMenuY;
-		int bSelected = 0;
-		memset(&tHit, 0, sizeof(tHit));
-		tHit.iSize = sizeof(tHit);
-		tHit.iType = XUI_FLOW_HIT_BACKGROUND;
-		tHit.iNode = -1;
-		tHit.iPort = -1;
-		tHit.iEdge = -1;
 		if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU ) {
-			int i;
-			xui_flow_node_info_t tSelectedNode;
-			for ( i = 0; i < xuiFlowGraphGetNodeCount(pData->pGraph); i++ ) {
-				if ( xuiFlowGraphGetNode(pData->pGraph, i, &tSelectedNode) == XUI_OK &&
-				     xuiFlowGraphIsNodeSelected(pData->pGraph, tSelectedNode.sId) ) {
-					tHit.iType = XUI_FLOW_HIT_NODE;
-					tHit.iNode = i;
-					tHit.tRect = __xuiFlowGraphWidgetNodeRect(pData->pGraph, &tSelectedNode, xuiWidgetGetContentRect(pWidget));
-					tAnchor = tHit.tRect;
-					tAnchor.fX += tWorld.fX;
-					tAnchor.fY += tWorld.fY;
-					break;
-				}
-			}
+			tAnchor = __xuiFlowGraphWidgetKeyboardMenu(pWidget, pData->pGraph, &tHit);
 		} else {
+			int bSelected = 0;
+			__xuiFlowGraphWidgetSetHit(&tHit, XUI_FLOW_HIT_BACKGROUND, -1, -1, -1, (xui_rect_t){0}, 0, 0);
 			__xuiFlowGraphWidgetPointToLocal(pWidget, pEvent->fX, pEvent->fY, &fLocalX, &fLocalY);
 			(void)__xuiFlowGraphWidgetHitTestLocal(pWidget, fLocalX, fLocalY, &tHit);
-		}
-		if ( tHit.iType == XUI_FLOW_HIT_NODE || tHit.iType == XUI_FLOW_HIT_PORT ) {
-			if ( xuiFlowGraphGetNode(pData->pGraph, tHit.iNode, &tNode) == XUI_OK ) {
-				bSelected = xuiFlowGraphIsNodeSelected(pData->pGraph, tNode.sId);
+			if ( tHit.iType == XUI_FLOW_HIT_NODE || tHit.iType == XUI_FLOW_HIT_PORT ) {
+				if ( xuiFlowGraphGetNode(pData->pGraph, tHit.iNode, &tNode) == XUI_OK ) {
+					bSelected = xuiFlowGraphIsNodeSelected(pData->pGraph, tNode.sId);
+				}
+			} else if ( tHit.iType == XUI_FLOW_HIT_EDGE ) {
+				xui_flow_edge_info_t tEdge;
+				if ( xuiFlowGraphGetEdge(pData->pGraph, tHit.iEdge, &tEdge) == XUI_OK ) {
+					bSelected = xuiFlowGraphIsEdgeSelected(pData->pGraph, tEdge.sId);
+				}
 			}
-		} else if ( tHit.iType == XUI_FLOW_HIT_EDGE ) {
-			xui_flow_edge_info_t tEdge;
-			if ( xuiFlowGraphGetEdge(pData->pGraph, tHit.iEdge, &tEdge) == XUI_OK ) {
-				bSelected = xuiFlowGraphIsEdgeSelected(pData->pGraph, tEdge.sId);
+			if ( !bSelected && tHit.iType != XUI_FLOW_HIT_BACKGROUND ) {
+				iRet = __xuiFlowGraphWidgetSelectAt(pWidget, pEvent->fX, pEvent->fY, 0u, &tHit);
+				if ( iRet != XUI_OK ) return iRet;
 			}
-		}
-		if ( !bSelected && tHit.iType != XUI_FLOW_HIT_BACKGROUND ) {
-			iRet = __xuiFlowGraphWidgetSelectAt(pWidget, (float)pEvent->fX, (float)pEvent->fY, 0u, &tHit);
-			if ( iRet != XUI_OK ) return iRet;
 		}
 		xuiInternalContextMenuPoint(pEvent, tAnchor, &fMenuX, &fMenuY);
 		iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
