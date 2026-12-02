@@ -196,7 +196,7 @@ static int __xuiListViewPressKey(xui_context pContext, int iKey, uint32_t iModif
 }
 
 enum { CHECK_HOME_FOCUS, CHECK_CLICK_FOCUS, CHECK_REPEAT_KEY, CHECK_REPEAT_FOCUS_ACTION,
-	CHECK_BOUNDARY_BUBBLE, CHECK_PARTIAL_DOUBLE_CLICK };
+	CHECK_BOUNDARY_BUBBLE, CHECK_PARTIAL_DOUBLE_CLICK, CHECK_ENABLEMENT_FOCUS, CHECK_ENABLEMENT_ANCHOR };
 
 static int __xuiListViewCountBoundaryKey(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
@@ -266,6 +266,46 @@ static int __xuiListViewNavigationCase(int iCase, int iMode, int iKey, uint32_t 
 			xuiListViewGetFocusIndex(pList) == FIRST && xuiListViewGetSelected(pList) == FIRST &&
 			iSelectCount == 0 && xuiListViewGetScroll(pList) <= 20,
 			"returning to the selected row restores the row activated by Enter");
+	} else if ( iCase == CHECK_ENABLEMENT_FOCUS ) {
+		XUI_TEST_CHECK(__xuiListViewPressKey(pContext, XUI_KEY_DOWN, XUI_MOD_CTRL) &&
+			xuiListViewGetSelected(pList) == FIRST && xuiListViewGetFocusIndex(pList) == FIRST + 1 &&
+			iSelectCount == 0, "Ctrl+Down separates the selected and focused rows");
+		arrEnabled[FIRST + 2] = 0;
+		XUI_TEST_CHECK(xuiListViewSetEnabledItems(pList, arrEnabled, COUNT) == XUI_OK &&
+			!xuiListViewIsItemEnabled(pList, FIRST + 2) && xuiListViewGetSelected(pList) == FIRST &&
+			xuiListViewGetFocusIndex(pList) == FIRST + 1 && iSelectCount == 0,
+			"disabling a different row preserves keyboard focus without changing selection");
+		XUI_TEST_CHECK(__xuiListViewPressKey(pContext, XUI_KEY_ENTER, 0) &&
+			tEventState.iActivateCount == 1 && tEventState.iActivateIndex == FIRST + 1,
+			"Enter still activates the focused row");
+		arrEnabled[FIRST + 1] = 0;
+		XUI_TEST_CHECK(xuiListViewSetEnabledItems(pList, arrEnabled, COUNT) == XUI_OK &&
+			xuiListViewGetFocusIndex(pList) == FIRST && xuiListViewGetSelected(pList) == FIRST &&
+			iSelectCount == 0 && __xuiListViewPressKey(pContext, XUI_KEY_ENTER, 0) &&
+			tEventState.iActivateCount == 2 && tEventState.iActivateIndex == FIRST,
+			"disabling the focused row falls back to the still-selected row");
+	} else if ( iCase == CHECK_ENABLEMENT_ANCHOR ) {
+		XUI_TEST_CHECK(__xuiListViewPressKey(pContext, XUI_KEY_DOWN, XUI_MOD_SHIFT) &&
+			__xuiListViewPressKey(pContext, XUI_KEY_DOWN, XUI_MOD_SHIFT) &&
+			xuiListViewGetSelected(pList) == FIRST + 2 && xuiListViewIsItemSelected(pList, FIRST) &&
+			xuiListViewIsItemSelected(pList, FIRST + 1) && iSelectCount == 2,
+			"Shift+Down extends from the original anchor");
+		arrEnabled[FIRST + 1] = 0;
+		XUI_TEST_CHECK(xuiListViewSetEnabledItems(pList, arrEnabled, COUNT) == XUI_OK &&
+			!xuiListViewIsItemSelected(pList, FIRST + 1) && iSelectCount == 2,
+			"disabling an interior row drops only that row without a select callback");
+		XUI_TEST_CHECK(__xuiListViewPressKey(pContext, XUI_KEY_DOWN, XUI_MOD_SHIFT) &&
+			xuiListViewGetFocusIndex(pList) == FIRST + 3 && xuiListViewIsItemSelected(pList, FIRST) &&
+			!xuiListViewIsItemSelected(pList, FIRST + 1) && xuiListViewIsItemSelected(pList, FIRST + 2) &&
+			xuiListViewIsItemSelected(pList, FIRST + 3) && iSelectCount == 3,
+			"the next Shift+Down still extends from the enabled anchor and skips the disabled row");
+		arrEnabled[FIRST] = 0;
+		XUI_TEST_CHECK(xuiListViewSetEnabledItems(pList, arrEnabled, COUNT) == XUI_OK &&
+			!xuiListViewIsItemSelected(pList, FIRST) && iSelectCount == 3 &&
+			__xuiListViewPressKey(pContext, XUI_KEY_DOWN, XUI_MOD_SHIFT) &&
+			!xuiListViewIsItemSelected(pList, FIRST + 2) && xuiListViewIsItemSelected(pList, FIRST + 3) &&
+			xuiListViewIsItemSelected(pList, FIRST + 4) && iSelectCount == 4,
+			"disabling the anchor starts the next range from the enabled selection endpoint");
 	} else if ( iCase == CHECK_PARTIAL_DOUBLE_CLICK ) {
 		XUI_TEST_CHECK(__xuiListViewPressKey(pContext, XUI_KEY_END, 0) &&
 			xuiListViewSetScroll(pList, xuiListViewGetScroll(pList) - 8) == XUI_OK,
@@ -333,7 +373,9 @@ static int __xuiListViewRunNavigationAudit(void)
 		{"multi Home", CHECK_REPEAT_KEY, XUI_SELECTION_MULTI, XUI_KEY_HOME, 0, 0},
 		{"range Shift+End", CHECK_REPEAT_KEY, XUI_SELECTION_RANGE, XUI_KEY_END, XUI_MOD_SHIFT, 0},
 		{"multi Ctrl+End", CHECK_REPEAT_KEY, XUI_SELECTION_MULTI, XUI_KEY_END, XUI_MOD_CTRL, 0},
-		{"existing accessible focus", CHECK_REPEAT_FOCUS_ACTION, XUI_SELECTION_SINGLE, XUI_KEY_END, 0, 0}
+		{"existing accessible focus", CHECK_REPEAT_FOCUS_ACTION, XUI_SELECTION_SINGLE, XUI_KEY_END, 0, 0},
+		{"row enablement preserves keyboard focus", CHECK_ENABLEMENT_FOCUS, XUI_SELECTION_MULTI, 0, 0, 0},
+		{"row enablement preserves range anchor", CHECK_ENABLEMENT_ANCHOR, XUI_SELECTION_RANGE, 0, 0, 0}
 	};
 	int iFail = 0;
 	for ( size_t i = 0; i < sizeof(arrCases) / sizeof(arrCases[0]); ++i ) {

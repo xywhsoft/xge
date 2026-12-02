@@ -2554,8 +2554,12 @@ XUI_API int xuiListViewSetEnabledItems(xui_widget pWidget, const int* arrEnabled
 	if ( pData->iSelectionMode == XUI_SELECTION_SINGLE ) {
 		__xuiListViewSyncSingleSelection(pData);
 	}
-	pData->iFocus = pData->iSelected;
-	pData->iAnchor = pData->iSelected;
+	if ( !__xuiListViewItemEnabledData(pData, pData->iFocus) ) {
+		pData->iFocus = pData->iSelected;
+	}
+	if ( !__xuiListViewItemEnabledData(pData, pData->iAnchor) ) {
+		pData->iAnchor = pData->iSelected;
+	}
 	__xuiListViewIncrement(&pData->iChangeCount);
 	if ( arrOldEnabled != NULL ) xrtFree(arrOldEnabled);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
