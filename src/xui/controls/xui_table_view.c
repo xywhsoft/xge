@@ -3271,7 +3271,7 @@ static int __xuiTableViewAccessibleFocus(xui_widget pWidget,
 	}
 	iColumn = pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL ?
 		pData->iFocusColumn : __xuiTableViewFirstVisibleColumn(pData);
-	if ( iColumn >= 0 && iColumn < pData->iColumnCount ) {
+	if ( iColumn >= 0 && iColumn < pData->iColumnCount && pData->arrColumns[iColumn].bVisible ) {
 		*pNodeId = (uint64_t)pData->iFocusRow * (uint64_t)pData->iColumnCount +
 			(uint64_t)iColumn + 2u;
 	}
@@ -3296,6 +3296,7 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 	int iRow;
 	int iColumn;
 	int bDisabled;
+	int bHidden;
 
 	if ( pData == NULL || pNode == NULL || iIndex < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	iCellCount = __xuiTableViewAccessibleCount(pWidget, pData) - 1;
@@ -3347,13 +3348,15 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 	pNode->iColumn = iColumn;
 	pNode->iRowCount = tCell.iRowSpan;
 	pNode->iColumnCount = tCell.iColSpan;
-	pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
-	if ( pData->iSelectedRow == iRow &&
+	/* Keep logical grid coordinates, but do not expose a hidden column as an interaction target. */
+	bHidden = !pData->arrColumns[iColumn].bVisible;
+	if ( !bHidden ) pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
+	if ( !bHidden && pData->iSelectedRow == iRow &&
 	     (pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_ROW ||
 	      pData->iSelectedColumn == iColumn) ) {
 		pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
 	}
-	if ( pData->iFocusRow == iRow &&
+	if ( !bHidden && pData->iFocusRow == iRow &&
 	     ((pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL && pData->iFocusColumn == iColumn) ||
 	      (pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_ROW &&
 	       __xuiTableViewFirstVisibleColumn(pData) == iColumn)) &&
@@ -3376,7 +3379,7 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 		tViewport.fY + tContent.fY - fOffsetY, tContent.fW, tContent.fH};
 	pNode->tBounds = (xui_rect_t){tWorld.fX + tLocal.fX, tWorld.fY + tLocal.fY,
 		tLocal.fW, tLocal.fH};
-	if ( pData->arrColumns[iColumn].bVisible == 0 || tLocal.fW <= 0.0f || tLocal.fH <= 0.0f ||
+	if ( bHidden || tLocal.fW <= 0.0f || tLocal.fH <= 0.0f ||
 	     tLocal.fX + tLocal.fW <= tViewport.fX || tLocal.fY + tLocal.fH <= tViewport.fY ||
 	     tLocal.fX >= tViewport.fX + tViewport.fW || tLocal.fY >= tViewport.fY + tViewport.fH ) {
 		pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
@@ -3385,7 +3388,7 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW) |
 		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION) |
 		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE);
-	if ( bDisabled ) pNode->iActions = 0;
+	if ( bDisabled || bHidden ) pNode->iActions = 0;
 	return XUI_OK;
 }
 static int __xuiTableViewAccessibleGet(xui_widget pWidget,int iIndex,xui_accessible_node_t* pNode,void* pUser)
@@ -3419,6 +3422,7 @@ static int __xuiTableViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	}
 	iRow = (int)(iCell / (uint64_t)pData->iColumnCount);
 	iColumn = (int)(iCell % (uint64_t)pData->iColumnCount);
+	if ( !pData->arrColumns[iColumn].bVisible ) return XUI_ERROR_UNSUPPORTED;
 	iRet = __xuiTableViewCellDisabled(pWidget, pData, iRow, iColumn);
 	if ( iRet < 0 ) return iRet;
 	if ( iRet ) return XUI_ERROR_INVALID_STATE;

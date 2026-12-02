@@ -1,0 +1,383 @@
+/* A Windows UIA client exercising a live, adapter-backed TableView. */
+#define COBJMACROS
+#define INITGUID
+#include <windows.h>
+#include <oleauto.h>
+#include <uiautomation.h>
+#include "xui_native_accessibility_internal.h"
+#include "xui_test_proxy.h"
+
+#include <stdio.h>
+#include <wchar.h>
+
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "TableView UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
+#define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "TableView UIA line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
+#define OK(c) CHECK((c) == XUI_OK)
+
+enum { ROWS = 32, COLS = 3, FAR_ROW = 24, TARGET_COL = 1 };
+enum { MUTATE = WM_APP + 1, READ_STATE };
+enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT };
+enum { ROW, COLUMN, CALLS, AT_ORIGIN };
+
+static xui_context context;
+static xui_widget parent, table;
+static xui_table_view_column_t columns[COLS] = {
+	{.sTitle = "Anchor", .fWidth = 72},
+	{.sTitle = "Target", .fWidth = 85, .bVisible = 1, .bVisibleSet = 1},
+	{.sTitle = "Tail", .fWidth = 85},
+};
+static char names[ROWS][COLS][24];
+static int callbacks, callback_row, callback_column;
+
+static int row_count(xui_widget widget, void* user)
+{
+	(void)widget;
+	(void)user;
+	return ROWS;
+}
+
+static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_t* cell, void* user)
+{
+	(void)widget;
+	(void)user;
+	CHECK(row >= 0 && row < ROWS && column >= 0 && column < COLS);
+	cell->sText = names[row][column];
+	cell->bDisabled = row == 1 && column == 0;
+	return XUI_OK;
+}
+
+static void on_select(xui_widget widget, int row, int column, int mode, void* user)
+{
+	(void)user;
+	CHECK(widget == table && mode == XUI_TABLE_VIEW_SELECTION_CELL);
+	++callbacks;
+	callback_row = row;
+	callback_column = column;
+}
+
+static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
+{
+	if (message == READ_STATE) {
+		int row, column;
+		float x, y;
+		switch (wp) {
+		case ROW: case COLUMN:
+			OK(xuiTableViewGetSelectedCell(table, &row, &column));
+			return wp == ROW ? row : column;
+		case CALLS:
+			CHECK(callbacks == xuiTableViewGetSelectCount(table));
+			if (callbacks) CHECK(callback_row == FAR_ROW && callback_column == TARGET_COL);
+			return callbacks;
+		case AT_ORIGIN:
+			OK(xuiTableViewGetOffset(table, &x, &y));
+			return x == 0.0f && y == 0.0f;
+		}
+	}
+	if (message == MUTATE) {
+		switch (wp) {
+		case RESET:
+			OK(xuiTableViewSetSelectedCell(table, 0, 0));
+			OK(xuiTableViewSetOffset(table, 0, 0));
+			OK(xuiSetFocusWidget(context, table));
+			break;
+		case HIDE: case REVEAL:
+			columns[TARGET_COL].bVisible = wp == REVEAL;
+			OK(xuiTableViewSetColumns(table, columns, COLS));
+			break;
+		case DISABLE_PARENT: case ENABLE_PARENT:
+			OK(xuiWidgetSetEnabled(parent, wp == ENABLE_PARENT));
+			break;
+		}
+		return xuiLayout(context);
+	}
+	return DefWindowProcW(window, message, wp, lp);
+}
+
+static IUIAutomationElement* find_table(IUIAutomation* client, IUIAutomationElement* host)
+{
+	VARIANT value = {.vt = VT_BSTR, .bstrVal = SysAllocString(L"Virtual TableView audit")};
+	IUIAutomationCondition* condition = NULL;
+	IUIAutomationElement* element = NULL;
+	CHECK(value.bstrVal);
+	HR(IUIAutomation_CreatePropertyCondition(client, UIA_NamePropertyId, value, &condition));
+	VariantClear(&value);
+	HR(IUIAutomationElement_FindFirst(host, TreeScope_Descendants, condition, &element));
+	IUIAutomationCondition_Release(condition);
+	CHECK(element);
+	return element;
+}
+
+static void* pattern(IUIAutomationElement* element, PATTERNID id)
+{
+	IUnknown* result = NULL;
+	HRESULT hr = IUIAutomationElement_GetCurrentPattern(element, id, &result);
+	if (hr == (HRESULT)UIA_E_NOTSUPPORTED) return NULL;
+	HR(hr);
+	return result;
+}
+
+static int has_pattern(IUIAutomationElement* element, PATTERNID id)
+{
+	IUnknown* result = pattern(element, id);
+	if (!result) return 0;
+	IUnknown_Release(result);
+	return 1;
+}
+
+static IUIAutomationElement* grid_cell(IUIAutomationGridPattern* grid, int row, int column)
+{
+	IUIAutomationElement* element = NULL;
+	IUIAutomationGridItemPattern* item;
+	BSTR name = NULL;
+	wchar_t expected[24];
+	int index;
+	HR(IUIAutomationGridPattern_GetItem(grid, row, column, &element));
+	CHECK(element);
+	HR(IUIAutomationElement_get_CurrentName(element, &name));
+	swprintf(expected, ARRAYSIZE(expected), L"Adapter cell %d:%d", row, column);
+	CHECK(name && !wcscmp(name, expected));
+	SysFreeString(name);
+	item = pattern(element, UIA_GridItemPatternId);
+	CHECK(item);
+	HR(IUIAutomationGridItemPattern_get_CurrentRow(item, &index));
+	CHECK(index == row);
+	HR(IUIAutomationGridItemPattern_get_CurrentColumn(item, &index));
+	CHECK(index == column);
+	IUIAutomationGridItemPattern_Release(item);
+	return element;
+}
+
+static int state(HWND window, WPARAM field)
+{
+	return (int)SendMessageW(window, READ_STATE, field, 0);
+}
+
+static int unchanged(HWND window, int calls)
+{
+	return state(window, ROW) == 0 && state(window, COLUMN) == 0 &&
+		state(window, AT_ORIGIN) && state(window, CALLS) == calls;
+}
+
+static void check_selection(IUIAutomation* client, IUIAutomationSelectionPattern* selection,
+	IUIAutomationElement* expected)
+{
+	IUIAutomationElementArray* array = NULL;
+	IUIAutomationElement* selected = NULL;
+	BOOL same;
+	int length;
+	HR(IUIAutomationSelectionPattern_GetCurrentSelection(selection, &array));
+	CHECK(array);
+	HR(IUIAutomationElementArray_get_Length(array, &length));
+	CHECK(length == 1);
+	HR(IUIAutomationElementArray_GetElement(array, 0, &selected));
+	HR(IUIAutomation_CompareElements(client, selected, expected, &same));
+	CHECK(same);
+	IUIAutomationElement_Release(selected);
+	IUIAutomationElementArray_Release(array);
+}
+
+static void check_disabled(IUIAutomationElement* element, IUIAutomationSelectionItemPattern* item)
+{
+	BOOL enabled, selected;
+	HR(IUIAutomationElement_get_CurrentIsEnabled(element, &enabled));
+	HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(item, &selected));
+	CHECK(!enabled && !selected);
+	CHECK(!has_pattern(element, UIA_InvokePatternId) && !has_pattern(element, UIA_ScrollItemPatternId));
+	CHECK(IUIAutomationSelectionItemPattern_Select(item) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
+	CHECK(IUIAutomationElement_SetFocus(element) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
+}
+
+static int hidden_action(HWND window, IUIAutomationElement* anchor, IUIAutomationElement* target,
+	const char* label, HRESULT hr, int calls)
+{
+	BOOL anchor_focused, target_focused;
+	int kept = unchanged(window, calls);
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(anchor, &anchor_focused));
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(target, &target_focused));
+	printf("hidden %s: hr=%08lx selected=%d,%d focus(anchor/target)=%d/%d origin=%d callback-delta=%d\n",
+		label, (unsigned long)hr, state(window, ROW), state(window, COLUMN),
+		!!anchor_focused, !!target_focused, state(window, AT_ORIGIN),
+		state(window, CALLS) - calls);
+	OK(SendMessageW(window, MUTATE, RESET, 0));
+	return FAILED(hr) && kept && anchor_focused && !target_focused;
+}
+
+static DWORD WINAPI client_thread(void* user)
+{
+	HWND window = user;
+	IUIAutomation* client = NULL;
+	IUIAutomationElement *host = NULL, *view, *anchor, *target, *disabled_cell, *disabled_row, *container;
+	IUIAutomationGridPattern* grid;
+	IUIAutomationSelectionPattern* selection;
+	IUIAutomationSelectionItemPattern *item, *disabled_item, *disabled_row_item;
+	IUIAutomationInvokePattern* invoke;
+	IUIAutomationScrollItemPattern* scroll;
+	BOOL flag;
+	int count, calls, hidden_selection, hidden_invoke, hidden_scroll, fixed;
+
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	HR(IUIAutomation_ElementFromHandle(client, window, &host));
+	CHECK(host);
+	view = find_table(client, host);
+	grid = pattern(view, UIA_GridPatternId);
+	selection = pattern(view, UIA_SelectionPatternId);
+	CHECK(grid && selection);
+	HR(IUIAutomationGridPattern_get_CurrentRowCount(grid, &count));
+	CHECK(count == ROWS);
+	HR(IUIAutomationGridPattern_get_CurrentColumnCount(grid, &count));
+	CHECK(count == COLS);
+	HR(IUIAutomationSelectionPattern_get_CurrentCanSelectMultiple(selection, &flag));
+	CHECK(!flag);
+	anchor = grid_cell(grid, 0, 0);
+	target = grid_cell(grid, FAR_ROW, TARGET_COL);
+	disabled_cell = grid_cell(grid, 1, 0);
+	disabled_row = grid_cell(grid, 2, 0);
+	item = pattern(target, UIA_SelectionItemPatternId);
+	invoke = pattern(target, UIA_InvokePatternId);
+	scroll = pattern(target, UIA_ScrollItemPatternId);
+	disabled_item = pattern(disabled_cell, UIA_SelectionItemPatternId);
+	disabled_row_item = pattern(disabled_row, UIA_SelectionItemPatternId);
+	CHECK(item && invoke && scroll && disabled_item && disabled_row_item);
+	HR(IUIAutomationSelectionItemPattern_get_CurrentSelectionContainer(item, &container));
+	HR(IUIAutomation_CompareElements(client, container, view, &flag));
+	CHECK(flag);
+	IUIAutomationElement_Release(container);
+
+	OK(SendMessageW(window, MUTATE, RESET, 0));
+	check_selection(client, selection, anchor);
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(target, &flag));
+	CHECK(flag);
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(target, &flag));
+	CHECK(!flag && !state(window, AT_ORIGIN) && state(window, CALLS) == 0);
+	check_selection(client, selection, anchor);
+	OK(SendMessageW(window, MUTATE, RESET, 0));
+	HR(IUIAutomationSelectionItemPattern_Select(item));
+	HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(item, &flag));
+	CHECK(flag && state(window, ROW) == FAR_ROW && state(window, COLUMN) == TARGET_COL &&
+		state(window, CALLS) == 1 && !state(window, AT_ORIGIN));
+	check_selection(client, selection, target);
+	puts("visible virtual cell: GridItem, SelectionContainer, ScrollIntoView and Select passed");
+
+	OK(SendMessageW(window, MUTATE, RESET, 0));
+	check_disabled(disabled_cell, disabled_item);
+	check_disabled(disabled_row, disabled_row_item);
+	CHECK(unchanged(window, 1));
+	OK(SendMessageW(window, MUTATE, DISABLE_PARENT, 0));
+	check_disabled(target, item);
+	CHECK(IUIAutomationInvokePattern_Invoke(invoke) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
+	CHECK(IUIAutomationScrollItemPattern_ScrollIntoView(scroll) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
+	CHECK(state(window, ROW) == 0 && state(window, COLUMN) == 0 && state(window, AT_ORIGIN) && state(window, CALLS) == 1);
+	OK(SendMessageW(window, MUTATE, ENABLE_PARENT, 0));
+	OK(SendMessageW(window, MUTATE, RESET, 0));
+	puts("disabled virtual cell, disabled row and disabled ancestor: rejected without selection or scroll side effects");
+
+	OK(SendMessageW(window, MUTATE, HIDE, 0));
+	container = grid_cell(grid, FAR_ROW, TARGET_COL);
+	HR(IUIAutomation_CompareElements(client, container, target, &flag));
+	CHECK(flag);
+	IUIAutomationElement_Release(container);
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(target, &flag));
+	CHECK(flag);
+	hidden_selection = has_pattern(target, UIA_SelectionItemPatternId);
+	hidden_invoke = has_pattern(target, UIA_InvokePatternId);
+	hidden_scroll = has_pattern(target, UIA_ScrollItemPatternId);
+	printf("hidden grid coordinate: same identity, offscreen, patterns selection=%d invoke=%d scroll=%d\n",
+		hidden_selection, hidden_invoke, hidden_scroll);
+	fixed = !hidden_selection && !hidden_invoke && !hidden_scroll;
+	calls = state(window, CALLS);
+	fixed &= hidden_action(window, anchor, target, "Select", IUIAutomationSelectionItemPattern_Select(item), calls);
+	calls = state(window, CALLS);
+	fixed &= hidden_action(window, anchor, target, "SetFocus", IUIAutomationElement_SetFocus(target), calls);
+	calls = state(window, CALLS);
+	fixed &= hidden_action(window, anchor, target, "Invoke", IUIAutomationInvokePattern_Invoke(invoke), calls);
+	calls = state(window, CALLS);
+	fixed &= hidden_action(window, anchor, target, "ScrollIntoView", IUIAutomationScrollItemPattern_ScrollIntoView(scroll), calls);
+	check_selection(client, selection, anchor);
+	OK(SendMessageW(window, MUTATE, REVEAL, 0));
+	CHECK(has_pattern(target, UIA_SelectionItemPatternId) && has_pattern(target, UIA_InvokePatternId) &&
+		has_pattern(target, UIA_ScrollItemPatternId));
+	calls = state(window, CALLS);
+	HR(IUIAutomationSelectionItemPattern_Select(item));
+	CHECK(state(window, CALLS) == calls + 1);
+	check_selection(client, selection, target);
+	puts("re-shown column: same grid coordinate and cached SelectionItem restored");
+
+	IUIAutomationSelectionItemPattern_Release(disabled_row_item);
+	IUIAutomationSelectionItemPattern_Release(disabled_item);
+	IUIAutomationScrollItemPattern_Release(scroll);
+	IUIAutomationInvokePattern_Release(invoke);
+	IUIAutomationSelectionItemPattern_Release(item);
+	IUIAutomationElement_Release(disabled_row);
+	IUIAutomationElement_Release(disabled_cell);
+	IUIAutomationElement_Release(target);
+	IUIAutomationElement_Release(anchor);
+	IUIAutomationSelectionPattern_Release(selection);
+	IUIAutomationGridPattern_Release(grid);
+	IUIAutomationElement_Release(view);
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(client);
+	CoUninitialize();
+	return fixed ? 0 : 2;
+}
+
+int main(void)
+{
+	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
+		.lpszClassName = L"XUI.TableView.UIA.Probe"};
+	RECT client;
+	MSG message;
+	HANDLE thread;
+	HWND window;
+	DWORD started, result;
+	xui_test_proxy_state_t proxy;
+	xui_widget root;
+	xui_table_view_row_t rows[3] = {[2] = {.bDisabled = 1}};
+	xui_table_view_desc_t desc = {.iSize = sizeof(desc), .arrColumns = columns, .iColumnCount = COLS,
+		.fDefaultRowHeight = 24, .fHeaderHeight = 24, .iSelectionMode = XUI_TABLE_VIEW_SELECTION_CELL};
+
+	setvbuf(stdout, NULL, _IONBF, 0);
+	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+	CHECK(RegisterClassW(&wc));
+	window = CreateWindowW(wc.lpszClassName, L"TableView accessibility probe", WS_OVERLAPPEDWINDOW,
+		20, 20, 390, 240, NULL, NULL, wc.hInstance, NULL);
+	CHECK(window && GetClientRect(window, &client));
+	for (int row = 0; row < ROWS; ++row)
+		for (int col = 0; col < COLS; ++col)
+			snprintf(names[row][col], sizeof(names[row][col]), "Adapter cell %d:%d", row, col);
+	xuiTestProxyInit(&proxy);
+	OK(xuiCreate(&context));
+	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(xuiSetViewportSize(context, client.right, client.bottom));
+	OK(xuiWidgetCreate(context, &root));
+	OK(xuiSetRootWidget(context, root));
+	OK(xuiWidgetCreate(context, &parent));
+	OK(xuiWidgetAddChild(root, parent));
+	OK(xuiWidgetSetRect(parent, (xui_rect_t){10, 10, 310, 180}));
+	OK(xuiTableViewCreate(context, &table, &desc));
+	OK(xuiWidgetAddChild(parent, table));
+	OK(xuiWidgetSetRect(table, (xui_rect_t){10, 10, 260, 145}));
+	OK(xuiWidgetSetAccessibleName(table, "Virtual TableView audit"));
+	OK(xuiTableViewSetRows(table, rows, ARRAYSIZE(rows)));
+	OK(xuiTableViewSetAdapter(table, row_count, get_cell, NULL));
+	OK(xuiTableViewSetSelect(table, on_select, NULL));
+	OK(xuiLayout(context));
+	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, client.right, client.bottom}));
+	ShowWindow(window, SW_SHOWNOACTIVATE);
+	started = GetTickCount();
+	thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
+	CHECK(thread);
+	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
+		CHECK(GetTickCount() - started < 20000);
+		CHECK(MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT) != WAIT_FAILED);
+		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+	}
+	CHECK(GetExitCodeThread(thread, &result));
+	CloseHandle(thread);
+	xuiDestroy(context);
+	DestroyWindow(window);
+	UnregisterClassW(wc.lpszClassName, wc.hInstance);
+	CoUninitialize();
+	return (int)result;
+}
