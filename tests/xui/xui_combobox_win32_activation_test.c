@@ -238,6 +238,55 @@ static void check_enter_guard_reset(fixture_t* p)
 	}
 }
 
+static void check_overlapping_popup_keys(fixture_t* p)
+{
+	for ( int bEnterFirst = 0; bEnterFirst <= 1; ++bEnterFirst ) {
+		UINT iFirst = bEnterFirst ? VK_RETURN : VK_ESCAPE;
+		UINT iSecond = bEnterFirst ? VK_ESCAPE : VK_RETURN;
+		unsigned iFirstScan = bEnterFirst ? 0x1cu : 1u;
+		unsigned iSecondScan = bEnterFirst ? 1u : 0x1cu;
+		const char* arrReplacement[] = {"First", "Second", "Replacement"};
+
+		reset(p);
+		CHECK(xuiComboBoxOpen(p->pCombo) == XUI_OK && xuiMenuSetHoverIndex(p->pMenu, 1) == XUI_OK);
+		key(p, iFirst, iFirstScan, KEY_FIRST);
+		CHECK(!xuiComboBoxIsOpen(p->pCombo) && xuiGetFocusWidget(p->pContext) == p->pReturn);
+		CHECK(p->iSelections == bEnterFirst && p->iEditCommits == 0 && p->iEditCancels == 0);
+
+		/* Keep the first key held while reopening and changing the live rows. */
+		key(p, VK_F4, 0x3eu, KEY_FIRST);
+		key(p, VK_F4, 0x3eu, KEY_RELEASE);
+		CHECK(xuiComboBoxIsOpen(p->pCombo) && xuiGetFocusWidget(p->pContext) == p->pMenu);
+		CHECK(xuiComboBoxSetItems(p->pCombo, arrReplacement, 3) == XUI_OK);
+		CHECK(xuiComboBoxIsOpen(p->pCombo) && xuiGetFocusWidget(p->pContext) == p->pMenu);
+		CHECK(xuiMenuSetHoverIndex(p->pMenu, 2) == XUI_OK);
+		key(p, iSecond, iSecondScan, KEY_FIRST);
+		CHECK(!xuiComboBoxIsOpen(p->pCombo) && xuiGetFocusWidget(p->pContext) == p->pReturn);
+		CHECK(p->iSelections == 1 && p->iLastIndex == (bEnterFirst ? 1 : 2));
+		CHECK(strcmp(xuiComboBoxGetText(p->pCombo), bEnterFirst ? "Second" : "Replacement") == 0);
+		key(p, iSecond, iSecondScan, KEY_REPEAT);
+		CHECK(p->iEditCommits == 0 && p->iEditCancels == 0);
+		key(p, iSecond, iSecondScan, KEY_RELEASE);
+		key(p, iFirst, iFirstScan, KEY_REPEAT);
+		if ( p->iEditCommits != 0 || p->iEditCancels != 0 )
+			fprintf(stderr, "Held %s reached the editor after a second popup action\n",
+				bEnterFirst ? "Enter" : "Escape");
+		CHECK(p->iEditCommits == 0 && p->iEditCancels == 0);
+		CHECK(p->iSelections == 1 && p->iTextChanges == 0 && p->iDefaults == 0 && p->iCancels == 0);
+		key(p, iFirst, iFirstScan, KEY_RELEASE);
+
+		/* Real new presses of both keys must still reach the returned editor. */
+		int iCommits = p->iEditCommits, iCancels = p->iEditCancels;
+		key(p, VK_RETURN, 0x1cu, KEY_FIRST);
+		key(p, VK_RETURN, 0x1cu, KEY_RELEASE);
+		key(p, VK_ESCAPE, 1u, KEY_FIRST);
+		key(p, VK_ESCAPE, 1u, KEY_RELEASE);
+		CHECK(p->iEditCommits == iCommits + 1 && p->iEditCancels == iCancels + 1);
+		const char* arrOriginal[] = {"First", "Second", "Third"};
+		CHECK(xuiComboBoxSetItems(p->pCombo, arrOriginal, 3) == XUI_OK);
+	}
+}
+
 static void check_input_boundaries(fixture_t* p)
 {
 	xui_edit_behavior_t tBehavior = {.iSize = sizeof(tBehavior),
@@ -247,6 +296,7 @@ static void check_input_boundaries(fixture_t* p)
 	check_interleaved_activation(p, VK_RETURN, 0x1cu, 1);
 	check_interleaved_activation(p, VK_ESCAPE, 1u, 1);
 	check_enter_guard_reset(p);
+	check_overlapping_popup_keys(p);
 	reset(p);
 	CHECK(xuiComboBoxOpen(p->pCombo) == XUI_OK);
 	key(p, VK_RETURN, 0x1cu, KEY_FIRST);

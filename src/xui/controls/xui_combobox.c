@@ -21,8 +21,9 @@ typedef struct xui_combobox_data_t {
 	void* pInputTextUser;
 	xui_widget_event_proc onInputIme;
 	void* pInputImeUser;
-	uint64_t iActivationFocus;
-	int iMenuActivationKey;
+	uint64_t iMenuSpaceFocus;
+	unsigned iHeldMenuKeys;
+	int bMenuSpaceActivation;
 	int bSuppressInputSpace;
 	xui_font pFont;
 	xui_combobox_item_t arrItems[XUI_COMBOBOX_ITEM_CAPACITY];
@@ -1233,25 +1234,43 @@ static int __xuiComboBoxToggleKey(const xui_event_t* pEvent)
 	        (pEvent->iKey == XUI_KEY_UP || pEvent->iKey == XUI_KEY_DOWN));
 }
 
-static void __xuiComboBoxClearActivation(xui_combobox_data_t* pData)
+static unsigned __xuiComboBoxHeldMenuKey(int iKey)
 {
-	pData->iMenuActivationKey = 0;
+	if ( iKey == XUI_KEY_ENTER ) return 1u;
+	if ( iKey == XUI_KEY_ESCAPE ) return 2u;
+	return 0u;
+}
+
+static int __xuiComboBoxConsumeHeldMenuKey(xui_combobox_data_t* pData, const xui_event_t* pEvent)
+{
+	unsigned iKey = __xuiComboBoxHeldMenuKey(pEvent->iKey);
+	if ( (pData->iHeldMenuKeys & iKey) == 0u ) return 0;
+	if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return 1;
+	pData->iHeldMenuKeys &= ~iKey;
+	return 0;
+}
+
+static void __xuiComboBoxClearMenuSpace(xui_combobox_data_t* pData)
+{
+	pData->bMenuSpaceActivation = 0;
 	pData->bSuppressInputSpace = 0;
 }
 
-static int __xuiComboBoxActivationCurrent(xui_widget pWidget, const xui_combobox_data_t* pData)
+static int __xuiComboBoxMenuSpaceCurrent(xui_widget pWidget, const xui_combobox_data_t* pData)
 {
 	/* Input rotates its IME owner synchronously on every focus handoff. */
 	xui_context pContext = xuiWidgetGetContext(pWidget);
-	return pData->iMenuActivationKey != 0 && pContext != NULL &&
-	       pContext->iImeOwner == pData->iActivationFocus;
+	return pData->bMenuSpaceActivation && pContext != NULL &&
+	       pContext->iImeOwner == pData->iMenuSpaceFocus;
 }
 
 static int __xuiComboBoxActivationKeyUp(xui_widget pPart, const xui_event_t* pEvent, void* pUser)
 {
 	xui_combobox_data_t* pData = __xuiComboBoxGetData((xui_widget)pUser);
-	if ( pData != NULL && pEvent->iPhase == XUI_EVENT_PHASE_TARGET && pEvent->pTarget == pPart &&
-	     pEvent->iKey == pData->iMenuActivationKey ) __xuiComboBoxClearActivation(pData);
+	if ( pData != NULL && pEvent->iPhase == XUI_EVENT_PHASE_TARGET && pEvent->pTarget == pPart ) {
+		pData->iHeldMenuKeys &= ~__xuiComboBoxHeldMenuKey(pEvent->iKey);
+		if ( pEvent->iKey == XUI_KEY_SPACE ) __xuiComboBoxClearMenuSpace(pData);
+	}
 	return XUI_OK;
 }
 
@@ -1259,18 +1278,17 @@ static int __xuiComboBoxInputKeyDown(xui_widget pInput, const xui_event_t* pEven
 {
 	xui_combobox_data_t* pData = __xuiComboBoxGetData((xui_widget)pUser);
 	if ( pData == NULL || pInput != pData->pInput ) return XUI_OK;
-	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET && pData->iMenuActivationKey != 0 ) {
-		int bRepeat = (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) != 0u;
-		int bSameKey = pEvent->iKey == pData->iMenuActivationKey;
-		/* Caret moves also rotate the IME owner. Enter and Escape have no
-		 * translated text to correlate, so keep guarding their physical press. */
-		if ( (bSameKey && !bRepeat) || (pData->iMenuActivationKey == XUI_KEY_SPACE &&
-		     (!bRepeat || !__xuiComboBoxActivationCurrent(pInput, pData))) ) {
-			__xuiComboBoxClearActivation(pData);
-		} else if ( bSameKey ) {
-			if ( pEvent->iKey == XUI_KEY_SPACE ) pData->bSuppressInputSpace = 1;
-			return XUI_EVENT_DISPATCH_STOP;
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET ) {
+		if ( pData->bMenuSpaceActivation ) {
+			if ( !(pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) ||
+			     !__xuiComboBoxMenuSpaceCurrent(pInput, pData) ) {
+				__xuiComboBoxClearMenuSpace(pData);
+			} else if ( pEvent->iKey == XUI_KEY_SPACE ) {
+				pData->bSuppressInputSpace = 1;
+				return XUI_EVENT_DISPATCH_STOP;
+			}
 		}
+		if ( __xuiComboBoxConsumeHeldMenuKey(pData, pEvent) ) return XUI_EVENT_DISPATCH_STOP;
 	}
 	return pData->onInputKey != NULL ? pData->onInputKey(pInput, pEvent, pData->pInputKeyUser) : XUI_OK;
 }
@@ -1282,11 +1300,11 @@ static int __xuiComboBoxInputText(xui_widget pInput, const xui_event_t* pEvent, 
 
 	if ( pData == NULL || pInput != pData->pInput ) return XUI_OK;
 	if ( pEvent->iType == XUI_EVENT_IME_COMPOSITION ) {
-		if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET ) __xuiComboBoxClearActivation(pData);
+		if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET ) __xuiComboBoxClearMenuSpace(pData);
 		return pData->onInputIme != NULL ? pData->onInputIme(pInput, pEvent, pData->pInputImeUser) : XUI_OK;
 	}
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET ) {
-		bSuppress = pData->bSuppressInputSpace && __xuiComboBoxActivationCurrent(pInput, pData);
+		bSuppress = pData->bSuppressInputSpace && __xuiComboBoxMenuSpaceCurrent(pInput, pData);
 		pData->bSuppressInputSpace = 0;
 		if ( bSuppress && pEvent->iTextSize == 0 && pEvent->iCodepoint == ' ' )
 			return XUI_EVENT_DISPATCH_STOP;
@@ -1304,6 +1322,8 @@ static int __xuiComboBoxMenuKeyDown(xui_widget pMenu, const xui_event_t* pEvent,
 
 	if ( pData == NULL || pMenu != pData->pMenu ) return XUI_OK;
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET && xuiMenuIsOpen(pMenu) ) {
+		if ( !(pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) )
+			pData->iHeldMenuKeys &= ~__xuiComboBoxHeldMenuKey(pEvent->iKey);
 		if ( __xuiComboBoxToggleKey(pEvent) ) {
 			if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
 			iRet = xuiComboBoxClose(pCombo);
@@ -1322,9 +1342,15 @@ static int __xuiComboBoxMenuKeyDown(xui_widget pMenu, const xui_event_t* pEvent,
 		xui_widget pFocus = xuiGetFocusWidget(pContext);
 		/* Only claim the key tail if focus actually came back to this control. */
 		if ( !xuiMenuIsOpen(pMenu) && (pFocus == pCombo || (pFocus != NULL && pFocus == pData->pInput)) ) {
-			pData->iActivationFocus = pContext->iImeOwner;
-			pData->iMenuActivationKey = pEvent->iKey;
-			pData->bSuppressInputSpace = pFocus == pData->pInput && pEvent->iKey == XUI_KEY_SPACE;
+			/* Enter and Escape can overlap across separate popup visits. Space
+			 * has a separate guard because its translated text is focus-bound. */
+			pData->iHeldMenuKeys |= __xuiComboBoxHeldMenuKey(pEvent->iKey);
+			__xuiComboBoxClearMenuSpace(pData);
+			if ( pEvent->iKey == XUI_KEY_SPACE ) {
+				pData->iMenuSpaceFocus = pContext->iImeOwner;
+				pData->bMenuSpaceActivation = 1;
+				pData->bSuppressInputSpace = pFocus == pData->pInput;
+			}
 		}
 	}
 	return iRet;
@@ -1344,6 +1370,8 @@ static int __xuiComboBoxKeyDown(xui_widget pWidget, xui_combobox_data_t* pData, 
 	}
 	bToggle = __xuiComboBoxToggleKey(pEvent);
 	if ( bInputBubble && !bToggle && pEvent->iKey != XUI_KEY_ESCAPE ) return XUI_OK;
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET && __xuiComboBoxConsumeHeldMenuKey(pData, pEvent) )
+		return XUI_EVENT_DISPATCH_STOP;
 	if ( bToggle ) {
 		if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
 		if ( (pData->pMenu != NULL) && xuiMenuIsOpen(pData->pMenu) ) {
@@ -1378,12 +1406,6 @@ static int __xuiComboBoxKeyDown(xui_widget pWidget, xui_combobox_data_t* pData, 
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_ESCAPE:
-		if ( pData->iMenuActivationKey == XUI_KEY_ESCAPE ) {
-			if ( (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) == 0u )
-				__xuiComboBoxClearActivation(pData);
-			else if ( __xuiComboBoxActivationCurrent(pWidget, pData) )
-				return XUI_EVENT_DISPATCH_STOP;
-		}
 		if ( (pData->pMenu != NULL) && xuiMenuIsOpen(pData->pMenu) ) {
 			iRet = xuiComboBoxClose(pWidget);
 			if ( iRet != XUI_OK ) return iRet;
@@ -1819,6 +1841,8 @@ static int __xuiComboBoxCreateMenu(xui_widget pWidget, xui_combobox_data_t* pDat
 		&pData->onMenuKey, &pData->pMenuKeyUser);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pData->pMenu, XUI_EVENT_KEY_DOWN,
 		__xuiComboBoxMenuKeyDown, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pData->pMenu, XUI_EVENT_KEY_UP,
+		__xuiComboBoxActivationKeyUp, pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiComboBoxApplyMenuStyle(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
