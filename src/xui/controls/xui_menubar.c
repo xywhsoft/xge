@@ -410,7 +410,7 @@ failed:
 	return XUI_ERROR_OUT_OF_MEMORY;
 }
 
-static int __xuiMenuBarItemMnemonic(xui_menubar_item_t* pItem)
+static int __xuiMenuBarItemMnemonic(const xui_menubar_item_t* pItem)
 {
 	int iMnemonic;
 
@@ -1797,6 +1797,25 @@ static int __xuiMenuBarAccessibleGet(xui_widget pWidget, int iIndex,
 	pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
 	return XUI_OK;
 }
+
+#ifdef _WIN32
+int xuiInternalMenuBarWin32TitleMnemonic(xui_widget pWidget, uint64_t iNodeId)
+{
+	if ( iNodeId <= 1 || !xuiInternalWidgetIsValid(pWidget) ||
+	     pWidget->onAccessibleGet != __xuiMenuBarAccessibleGet ) return 0;
+
+	const xui_menubar_data_t* pData = __xuiMenuBarGetData(pWidget);
+	if ( pData == NULL || pWidget->pAccessibleUser != pData ) return 0;
+	for ( int i = 0; i < pData->iItemCount; i++ ) {
+		if ( pData->arrAccessibleItemIds[i] == iNodeId ) {
+			int iMnemonic = __xuiMenuBarItemMnemonic(&pData->arrItems[i]);
+			/* A UTF-8 lead byte or an XUI special key is not a display character. */
+			return (iMnemonic >= '!' && iMnemonic <= '~') ? iMnemonic : 0;
+		}
+	}
+	return 0;
+}
+#endif
 
 static int __xuiMenuBarAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)

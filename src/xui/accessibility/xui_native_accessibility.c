@@ -4,6 +4,9 @@
 #include "xui_accessibility_text_internal.h"
 #include "xui_internal.h"
 #if defined(_WIN32)
+#if XUI_ENABLE_MENUBAR
+#include "../controls/xui_menubar_win32_internal.h"
+#endif
 #define COBJMACROS
 #define INITGUID
 #include <windows.h>
@@ -578,6 +581,9 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
 {
     native_node* n = NODE(IRawElementProviderSimple, simple, p);
     xui_context context; xui_accessible_node_t a; HRESULT hr; const char* text = NULL;
+#if XUI_ENABLE_MENUBAR
+    char access_key[] = "Alt+ ";
+#endif
     if (!out) return E_POINTER;
     VariantInit(out);
     hr = native_begin_query(n, &context, true); if (FAILED(hr)) return hr;
@@ -610,6 +616,17 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
     case UIA_NamePropertyId:
         text = a.sName && *a.sName ? a.sName :
             control_type(a.iRole) == UIA_TextControlTypeId ? a.sValue : ""; break;
+#if XUI_ENABLE_MENUBAR
+    case UIA_AccessKeyPropertyId:
+        if (!n->host && a.iRole == XUI_ACCESSIBLE_ROLE_MENU_ITEM) {
+            int key = xuiInternalMenuBarWin32TitleMnemonic(n->widget, n->id);
+            if (key) {
+                access_key[4] = (char)key;
+                text = access_key;
+            }
+        }
+        break;
+#endif
     case UIA_HelpTextPropertyId: text = a.sDescription; break;
     case UIA_FrameworkIdPropertyId: text = "XUI"; break;
     case UIA_IsControlElementPropertyId: case UIA_IsContentElementPropertyId:

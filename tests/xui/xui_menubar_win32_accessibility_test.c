@@ -13,20 +13,21 @@
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "MenuBar UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 
 enum { READY = WM_APP + 1, MUTATE, READ_STATE, FOCUS_TITLE };
-enum { UNCHANGED, DISABLE, APPEND, REPLACE, CLEAR_REPOPULATE, INSTALL_POPUP, RETARGET_POPUP };
+enum { UNCHANGED, DISABLE, NON_ASCII_MNEMONIC, APPEND, REPLACE, CLEAR_REPOPULATE, INSTALL_POPUP, RETARGET_POPUP };
 enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED };
 enum { BAR_X = 17, BAR_Y = 13, BAR_WIDTH = 340, BAR_HEIGHT = 28 };
+enum { ACCESS_KEY_MISMATCH = 16 };
 
 static xui_context context;
 static xui_widget bar, original_menu, replacement_menu;
 static int calls, value, index;
 static const xui_menubar_item_t initial[] = {
 	{.sText = "&Export", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 10},
-	{.sText = "&Help", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 20}
+	{.sText = "Help && Support", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 20}
 };
 static const xui_menubar_item_t revised[] = {
 	{.sText = "&Delete draft", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 30},
-	{.sText = "&Help", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 20},
+	{.sText = "Help && Support", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 20},
 	{.sText = "&About", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 40}
 };
 
@@ -55,10 +56,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case DISABLE: {
 			xui_menubar_item_t titles[] = {initial[0], initial[1]};
 			titles[0].iState = 0;
-			titles[0].iMnemonic = 'X';
+			titles[0].iMnemonic = 'x';
 			CHECK(xuiMenuBarSetItems(bar, titles, 2) == XUI_OK);
 			break;
 		}
+		case NON_ASCII_MNEMONIC: CHECK(xuiMenuBarSetItemMnemonic(bar, 0, 0xe9) == XUI_OK); break;
 		case APPEND: CHECK(xuiMenuBarAddItem(bar, "&About", NULL, 40) == XUI_OK); break;
 		case CLEAR_REPOPULATE: CHECK(xuiMenuBarClear(bar) == XUI_OK); /* fall through */
 		case REPLACE: CHECK(xuiMenuBarSetItems(bar, revised, 3) == XUI_OK); break;
@@ -115,6 +117,25 @@ static int control_type(IUIAutomationElement* element)
 	CONTROLTYPEID type;
 	HR(IUIAutomationElement_get_CurrentControlType(element, &type));
 	return type;
+}
+
+static int check_access_key(IUIAutomationElement* element, const char* label, const wchar_t* expected)
+{
+	BSTR key = NULL;
+	HR(IUIAutomationElement_get_CurrentAccessKey(element, &key));
+	const wchar_t* actual = key ? key : L"";
+	const BOOL matches = wcscmp(actual, expected) == 0;
+	printf("MenuBar UIA: %s AccessKey=\"%ls\" (expected \"%ls\")\n", label, actual, expected);
+	SysFreeString(key);
+	return matches ? 0 : ACCESS_KEY_MISMATCH;
+}
+
+static void check_retired_access_key(IUIAutomationElement* element)
+{
+	BSTR key = NULL;
+	HRESULT hr = IUIAutomationElement_get_CurrentAccessKey(element, &key);
+	SysFreeString(key);
+	CHECK(hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 }
 
 static BOOL same_element(IUIAutomation* client, IUIAutomationElement* a, IUIAutomationElement* b)
@@ -235,8 +256,10 @@ static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomatio
 {
 	IUIAutomationElement* title;
 	IUIAutomationExpandCollapsePattern* pattern = NULL;
+	int result;
 	CHECK(SendMessageW(window, MUTATE, INSTALL_POPUP, 0) == 1);
 	title = find(client, menubar, L"Options", TreeScope_Children);
+	result = check_access_key(title, "submenu title", L"Alt+O");
 	HR(IUIAutomationElement_GetCurrentPattern(title, UIA_ExpandCollapsePatternId, (IUnknown**)&pattern));
 	CHECK(pattern != NULL);
 	CHECK(find_optional(client, host, L"Original popup", TreeScope_Descendants) == NULL);
@@ -256,7 +279,7 @@ static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomatio
 	if (hr == S_OK) {
 		CHECK(SendMessageW(window, READ_STATE, REPLACEMENT_OPEN, 0));
 		puts("MenuBar UIA: retained Options Expand opened its replacement submenu");
-		return 2;
+		return result | 2;
 	}
 	CHECK(hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 	CHECK(!SendMessageW(window, READ_STATE, REPLACEMENT_OPEN, 0));
@@ -275,7 +298,7 @@ static int check_popup_retarget(HWND window, IUIAutomation* client, IUIAutomatio
 	IUIAutomationExpandCollapsePattern_Release(pattern);
 	IUIAutomationElement_Release(title);
 	puts("MenuBar UIA: submenu retarget retired old Expand; fresh Expand and Collapse work");
-	return 0;
+	return result;
 }
 
 static DWORD WINAPI client_thread(void* user)
@@ -293,8 +316,10 @@ static DWORD WINAPI client_thread(void* user)
 	host = connect_host(client, window);
 	menubar = find(client, host, L"MenuBar identity probe", TreeScope_Descendants);
 	old = find(client, menubar, L"Export", TreeScope_Children);
-	help = find(client, menubar, L"Help", TreeScope_Children);
+	help = find(client, menubar, L"Help & Support", TreeScope_Children);
 	result = (DWORD)check_bar(window, client, menubar, old);
+	result |= (DWORD)check_access_key(old, "parsed title", L"Alt+E");
+	result |= (DWORD)check_access_key(help, "escaped ampersand", L"");
 	old_invoke = invoke_pattern(old);
 	help_invoke = invoke_pattern(help);
 
@@ -304,9 +329,13 @@ static DWORD WINAPI client_thread(void* user)
 	CHECK(SendMessageW(window, MUTATE, DISABLE, 0) == 1);
 	HR(IUIAutomationElement_get_CurrentIsEnabled(old, &enabled));
 	CHECK(!enabled);
+	result |= (DWORD)check_access_key(old, "retained disabled title with explicit override", L"Alt+X");
+	CHECK(SendMessageW(window, MUTATE, NON_ASCII_MNEMONIC, 0) == 1);
+	result |= (DWORD)check_access_key(old, "non-ASCII key code", L"");
 	CHECK(SendMessageW(window, MUTATE, UNCHANGED, 0) == 1);
 	HR(IUIAutomationElement_get_CurrentIsEnabled(old, &enabled));
 	CHECK(enabled);
+	result |= (DWORD)check_access_key(old, "retained title returned to parsed mnemonic", L"Alt+E");
 	CHECK(SendMessageW(window, MUTATE, APPEND, 0) == 1);
 	other = find(client, menubar, L"About", TreeScope_Children);
 	IUIAutomationElement_Release(other);
@@ -315,6 +344,7 @@ static DWORD WINAPI client_thread(void* user)
 
 	CHECK(SendMessageW(window, MUTATE, REPLACE, 0) == 1);
 	replacement = find(client, menubar, L"Delete draft", TreeScope_Children);
+	result |= (DWORD)check_access_key(replacement, "replacement title", L"Alt+D");
 	HRESULT name_hr = IUIAutomationElement_get_CurrentName(old, &name);
 	HRESULT stale_hr = IUIAutomationInvokePattern_Invoke(old_invoke);
 	if (stale_hr == S_OK) {
@@ -324,10 +354,11 @@ static DWORD WINAPI client_thread(void* user)
 		result |= 2;
 	} else {
 		CHECK(name_hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && stale_hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+		check_retired_access_key(old);
 		CHECK(IUIAutomationElement_SetFocus(old) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 		CHECK(SendMessageW(window, READ_STATE, HOVER, 0) == -1);
 		check_selection(window, 2, 0, 10);
-		other = find(client, menubar, L"Help", TreeScope_Children);
+		other = find(client, menubar, L"Help & Support", TreeScope_Children);
 		HR(IUIAutomation_CompareElements(client, help, other, &same));
 		CHECK(same);
 		IUIAutomationElement_Release(other);
@@ -337,6 +368,7 @@ static DWORD WINAPI client_thread(void* user)
 		HR(IUIAutomationInvokePattern_Invoke(new_invoke));
 		check_selection(window, 4, 0, 30);
 		CHECK(SendMessageW(window, MUTATE, CLEAR_REPOPULATE, 0) == 1);
+		check_retired_access_key(replacement);
 		CHECK(IUIAutomationInvokePattern_Invoke(new_invoke) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 		CHECK(IUIAutomationInvokePattern_Invoke(help_invoke) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 		check_selection(window, 4, 0, 30);
