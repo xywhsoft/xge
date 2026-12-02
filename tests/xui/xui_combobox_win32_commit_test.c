@@ -7,13 +7,14 @@
 #include <windows.h>
 
 enum { WIDTH = 320, HEIGHT = 200 };
-enum { KEEP_AVAILABLE, DISABLE_COMBO, HIDE_ANCESTOR };
+enum { KEEP_AVAILABLE, DISABLE_COMBO, HIDE_ANCESTOR, RECORD_SELECTION };
 
 typedef struct fixture_t {
 	HWND pWindow;
 	xui_context pContext;
 	xui_widget pParent, pCombo, pInput, pMenu;
 	int iAction, bArmed, iRestores, iSelections, iTextChanges;
+	int iSelectedIndex, iSelectedValue;
 } fixture_t;
 
 static int iChecks, iFailures, bRan;
@@ -49,6 +50,8 @@ static void on_select(xui_widget pCombo, int iIndex, int iValue, void* pUser)
 {
 	fixture_t* p = pUser;
 	++p->iSelections;
+	p->iSelectedIndex = iIndex;
+	p->iSelectedValue = iValue;
 	if ( p->iAction == KEEP_AVAILABLE ) {
 		CHECK(p->iRestores == 1 && xuiGetFocusWidget(p->pContext) == p->pInput);
 		CHECK(!xuiComboBoxIsOpen(pCombo) && xuiComboBoxGetSelected(pCombo) == 1);
@@ -121,6 +124,81 @@ static void check_commit(fixture_t* p, const char* sName, int iAction)
 	}
 }
 
+static void check_option_identity(fixture_t* p, int iMode)
+{
+	const xui_combobox_item_t arrItems[] = {
+		{.sText = "Shared", .iValue = 11, .bEnabled = 1},
+		{.sText = "Shared", .iValue = 29, .bEnabled = 0},
+		{.bSeparator = 1},
+		{.sText = "Shared", .iValue = 42, .bEnabled = 1}
+	};
+	xui_widget pReturn = iMode == XUI_COMBOBOX_MODE_EDIT ? p->pInput : p->pCombo;
+	xui_rect_t tMenu, tRow;
+	LPARAM iPoint;
+	int iBefore, iStart = -1, iEnd = -1;
+
+	sCase = iMode == XUI_COMBOBOX_MODE_EDIT ? "editable option identity" : "select-only option identity";
+	p->iAction = RECORD_SELECTION;
+	if ( !CHECK(xuiComboBoxSetMode(p->pCombo, iMode) == XUI_OK) ||
+	     !CHECK(xuiComboBoxSetItemData(p->pCombo, arrItems, 4) == XUI_OK) ||
+	     !CHECK(xuiComboBoxSetSelected(p->pCombo, 0) == XUI_OK) ||
+	     !CHECK(xuiSetFocusWidget(p->pContext, pReturn) == XUI_OK) ||
+	     !CHECK(xuiLayout(p->pContext) == XUI_OK) || !pump(p) ) return;
+	if ( pReturn == p->pInput ) CHECK(xuiInputSetSelection(p->pInput, 1, 4) == XUI_OK);
+	iBefore = xuiComboBoxGetChangeCount(p->pCombo);
+	p->iSelections = p->iTextChanges = 0;
+
+	key(p, VK_F4, 0x3eu);
+	CHECK(xuiComboBoxIsOpen(p->pCombo) && xuiGetFocusWidget(p->pContext) == p->pMenu);
+	CHECK(xuiMenuGetHoverIndex(p->pMenu) == 0);
+	key(p, VK_DOWN, 0x150u);
+	CHECK(xuiMenuGetHoverIndex(p->pMenu) == 3);
+	CHECK(xuiComboBoxGetSelected(p->pCombo) == 0 && xuiComboBoxGetSelectedValue(p->pCombo) == 11);
+	key(p, VK_ESCAPE, 1u);
+	CHECK(!xuiComboBoxIsOpen(p->pCombo) && xuiGetFocusWidget(p->pContext) == pReturn);
+	CHECK(xuiComboBoxGetSelected(p->pCombo) == 0 && xuiComboBoxGetSelectedValue(p->pCombo) == 11);
+	CHECK(xuiComboBoxGetChangeCount(p->pCombo) == iBefore && p->iSelections == 0 && p->iTextChanges == 0);
+	if ( pReturn == p->pInput )
+		CHECK(xuiInputGetSelection(p->pInput, &iStart, &iEnd) == XUI_OK && iStart == 1 && iEnd == 4);
+
+	key(p, VK_F4, 0x3eu);
+	key(p, VK_DOWN, 0x150u);
+	key(p, VK_RETURN, 0x1cu);
+	CHECK(!xuiComboBoxIsOpen(p->pCombo) && xuiGetFocusWidget(p->pContext) == pReturn);
+	CHECK(p->iSelections == 1 && p->iSelectedIndex == 3 && p->iSelectedValue == 42);
+	CHECK(xuiComboBoxGetSelected(p->pCombo) == 3 && xuiComboBoxGetSelectedValue(p->pCombo) == 42);
+	CHECK(strcmp(xuiComboBoxGetText(p->pCombo), "Shared") == 0 && p->iTextChanges == 0);
+	CHECK(xuiComboBoxGetChangeCount(p->pCombo) == iBefore + 1);
+
+	CHECK(xuiComboBoxSetText(p->pCombo, xuiComboBoxGetText(p->pCombo)) == XUI_OK);
+	CHECK(xuiComboBoxGetSelected(p->pCombo) == 3 && xuiComboBoxGetSelectedValue(p->pCombo) == 42);
+	CHECK(xuiComboBoxGetChangeCount(p->pCombo) == iBefore + 1 && p->iSelections == 1 && p->iTextChanges == 0);
+
+	/* Isolate the mouse check from a failing write-back on the old SDK. */
+	CHECK(xuiComboBoxSetSelected(p->pCombo, 3) == XUI_OK);
+	key(p, VK_F4, 0x3eu);
+	if ( !CHECK(xuiComboBoxIsOpen(p->pCombo) && xuiMenuGetHoverIndex(p->pMenu) == 3) ||
+	     !CHECK(xuiLayout(p->pContext) == XUI_OK) ) return;
+	tMenu = xuiWidgetGetWorldRect(p->pMenu);
+	tRow = xuiMenuGetItemRect(p->pMenu, 0);
+	iPoint = MAKELPARAM((int)(tMenu.fX + tRow.fX + tRow.fW * 0.5f), (int)(tMenu.fY + tRow.fY + tRow.fH * 0.5f));
+	SendMessageW(p->pWindow, WM_LBUTTONDOWN, MK_LBUTTON, iPoint);
+	pump(p);
+	CHECK(xuiGetPointerCapture(p->pContext) == p->pMenu);
+	SendMessageW(p->pWindow, WM_LBUTTONUP, 0, iPoint);
+	pump(p);
+	CHECK(!xuiComboBoxIsOpen(p->pCombo) && xuiGetFocusWidget(p->pContext) == pReturn);
+	CHECK(xuiGetPointerCapture(p->pContext) == NULL);
+	CHECK(p->iSelections == 2 && p->iSelectedIndex == 0 && p->iSelectedValue == 11 && p->iTextChanges == 0);
+	CHECK(xuiComboBoxGetSelected(p->pCombo) == 0 && xuiComboBoxGetSelectedValue(p->pCombo) == 11);
+
+	if ( iMode == XUI_COMBOBOX_MODE_SELECT ) {
+		CHECK(xuiComboBoxSetSelected(p->pCombo, -1) == XUI_OK);
+		CHECK(xuiComboBoxSetText(p->pCombo, "Shared") == XUI_OK);
+		CHECK(xuiComboBoxGetSelected(p->pCombo) == 0 && xuiComboBoxGetSelectedValue(p->pCombo) == 11);
+	}
+}
+
 static int frame(void* pUser)
 {
 	const xui_combobox_item_t arrItems[] = {{.sText = "First", .iValue = 11, .bEnabled = 1},
@@ -160,6 +238,8 @@ static int frame(void* pUser)
 	check_commit(p, "commit after re-enable", KEEP_AVAILABLE);
 	check_commit(p, "hide ancestor on focus return", HIDE_ANCESTOR);
 	check_commit(p, "commit after showing ancestor", KEEP_AVAILABLE);
+	check_option_identity(p, XUI_COMBOBOX_MODE_EDIT);
+	check_option_identity(p, XUI_COMBOBOX_MODE_SELECT);
 done:
 	if ( p->pContext != NULL ) xuiDestroy(p->pContext);
 	xgeQuit();

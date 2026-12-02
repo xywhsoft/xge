@@ -2449,6 +2449,8 @@ XUI_API int xuiComboBoxSetText(xui_widget pWidget, const char* sText)
 		if ( sText[0] == '\0' ) {
 			return __xuiComboBoxSetSelectedInternal(pWidget, pData, -1, 0);
 		}
+		/* A text round trip must not replace the current row with another matching label. */
+		if ( strcmp(__xuiComboBoxSelectedText(pData), sText) == 0 ) return XUI_OK;
 		iIndex = __xuiComboBoxIndexForText(pData, sText);
 		if ( iIndex < 0 ) {
 			return XUI_ERROR_UNSUPPORTED;
