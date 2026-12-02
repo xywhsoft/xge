@@ -461,7 +461,8 @@ static int __xuiFindRegexFillResult(xui_find_engine_t* pEngine, const char* sTex
 	return XUI_OK;
 }
 
-static int __xuiFindRegexForward(xui_find_engine_t* pEngine, const char* sText, int iTextLength, int iStart, int iEnd, xui_find_result_t* pResult)
+static int __xuiFindRegexForward(xui_find_engine_t* pEngine, const char* sText, int iTextLength,
+	int iStart, int iMatchEnd, int iRangeEnd, xui_find_result_t* pResult)
 {
 	xregexspan tSpan = { 0 };
 	int iNext;
@@ -469,11 +470,12 @@ static int __xuiFindRegexForward(xui_find_engine_t* pEngine, const char* sText, 
 	int iRet;
 
 	iPos = iStart;
-	while ( iPos <= iEnd ) {
-		iRet = xuiXrtRegexFindAt(pEngine->pRegex, sText, (size_t)iEnd, (size_t)iPos, &tSpan);
+	while ( iPos <= iMatchEnd ) {
+		/* The caret clips eligible matches, not the input seen by regex assertions. */
+		iRet = xuiXrtRegexFindAt(pEngine->pRegex, sText, (size_t)iRangeEnd, (size_t)iPos, &tSpan);
 		if ( iRet == XREGEX_ERROR ) return xuiXrtRegexFailureStatus();
-		if ( iRet != XREGEX_MATCH || (int)tSpan.Begin > iEnd ) return XUI_ERROR_UNSUPPORTED;
-		if ( (int)tSpan.End <= iEnd && __xuiFindRegexFillResult(pEngine, sText, iTextLength, tSpan, pResult) == XUI_OK ) return XUI_OK;
+		if ( iRet != XREGEX_MATCH || (int)tSpan.Begin > iMatchEnd ) break;
+		if ( (int)tSpan.End <= iMatchEnd && __xuiFindRegexFillResult(pEngine, sText, iTextLength, tSpan, pResult) == XUI_OK ) return XUI_OK;
 		iNext = __xuiFindNextBoundary(sText, iTextLength, (int)tSpan.Begin);
 		if ( iNext <= (int)tSpan.Begin ) break;
 		iPos = iNext;
@@ -481,7 +483,8 @@ static int __xuiFindRegexForward(xui_find_engine_t* pEngine, const char* sText, 
 	return XUI_ERROR_UNSUPPORTED;
 }
 
-static int __xuiFindRegexBackward(xui_find_engine_t* pEngine, const char* sText, int iTextLength, int iStart, int iEnd, xui_find_result_t* pResult)
+static int __xuiFindRegexBackward(xui_find_engine_t* pEngine, const char* sText, int iTextLength,
+	int iStart, int iMatchEnd, int iRangeEnd, xui_find_result_t* pResult)
 {
 	xui_find_result_t tLast;
 	xui_find_result_t tCurrent;
@@ -491,8 +494,8 @@ static int __xuiFindRegexBackward(xui_find_engine_t* pEngine, const char* sText,
 
 	iFound = 0;
 	iPos = iStart;
-	while ( (iRet = __xuiFindRegexForward(pEngine, sText, iTextLength, iPos, iEnd, &tCurrent)) == XUI_OK ) {
-		if ( tCurrent.iEnd > iEnd ) break;
+	while ( (iRet = __xuiFindRegexForward(pEngine, sText, iTextLength, iPos,
+		iMatchEnd, iRangeEnd, &tCurrent)) == XUI_OK ) {
 		tLast = tCurrent;
 		iFound = 1;
 		iPos = __xuiFindNextBoundary(sText, iTextLength, tCurrent.iStart);
@@ -580,13 +583,13 @@ static int __xuiFindEngineFind(const xui_find_engine_t* pEngineConst, const char
 		return XUI_ERROR_UNSUPPORTED;
 #else
 		if ( (iFlags & XUI_FIND_BACKWARD) != 0 ) {
-			iRet = __xuiFindRegexBackward(pEngine, sText, iTextLength, iRangeStart, iStartOffset, pResult);
+			iRet = __xuiFindRegexBackward(pEngine, sText, iTextLength, iRangeStart, iStartOffset, iRangeEnd, pResult);
 			if ( iRet != XUI_ERROR_UNSUPPORTED || (iFlags & XUI_FIND_WRAP) == 0 ) return iRet;
-			return __xuiFindRegexBackward(pEngine, sText, iTextLength, iStartOffset, iRangeEnd, pResult);
+			return __xuiFindRegexBackward(pEngine, sText, iTextLength, iStartOffset, iRangeEnd, iRangeEnd, pResult);
 		}
-		iRet = __xuiFindRegexForward(pEngine, sText, iTextLength, iStartOffset, iRangeEnd, pResult);
+		iRet = __xuiFindRegexForward(pEngine, sText, iTextLength, iStartOffset, iRangeEnd, iRangeEnd, pResult);
 		if ( iRet != XUI_ERROR_UNSUPPORTED || (iFlags & XUI_FIND_WRAP) == 0 ) return iRet;
-		return __xuiFindRegexForward(pEngine, sText, iTextLength, iRangeStart, iStartOffset, pResult);
+		return __xuiFindRegexForward(pEngine, sText, iTextLength, iRangeStart, iStartOffset, iRangeEnd, pResult);
 #endif
 	}
 	if ( (iFlags & XUI_FIND_BACKWARD) != 0 ) {
