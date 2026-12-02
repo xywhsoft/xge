@@ -397,7 +397,7 @@ static int __xuiToolbarInputRegressions(xui_context pContext, xui_widget pRoot, 
 		(tNode.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS)) == 0u &&
 		(tNode.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE)) != 0u,
 		"non-focusable command still exposes activation but not Focus");
-	CHECK_INPUT(xuiWidgetPerformAccessibleAction(pBar, 2, XUI_ACCESSIBLE_ACTION_FOCUS, NULL) ==
+	CHECK_INPUT(xuiWidgetPerformAccessibleAction(pBar, tNode.iId, XUI_ACCESSIBLE_ACTION_FOCUS, NULL) ==
 		XUI_ERROR_INVALID_STATE, "non-focusable command rejects accessible Focus");
 	for ( i = 0; i < 2; ++i ) {
 		int x = tWorld.fX + arrRegions[i].fX + 2;
@@ -861,7 +861,7 @@ int main(void)
 	tNode.iSize = sizeof(tNode);
 	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pToolbar, 7, &tNode) == XUI_OK &&
 		(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) != 0u && tNode.iActions == 0u &&
-		xuiWidgetPerformAccessibleAction(pToolbar, 8u,
+		xuiWidgetPerformAccessibleAction(pToolbar, tNode.iId,
 			XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) == XUI_ERROR_INVALID_STATE,
 		"overflowed item exposes no direct accessibility action");
 	iRet = __xuiToolbarKey(pContext, XUI_KEY_END);

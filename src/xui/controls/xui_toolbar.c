@@ -1751,6 +1751,13 @@ static int __xuiToolbarAccessibleCount(xui_widget pWidget, void* pUser)
 	return pData->iItemCount + 1 + (pData->iOverflowCount > 0 ? 1 : 0);
 }
 
+static uint64_t __xuiToolbarAccessibleFirstItemId(const xui_toolbar_data_t* pData)
+{
+	/* A published list owns its IDs. Cached clients must not act on a new
+	 * command occupying the same slot; the extra slot reserves the More ID. */
+	return 2u + pData->iItemsGeneration * (XUI_TOOLBAR_ITEM_CAPACITY + 1u);
+}
+
 static int __xuiToolbarAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser)
 {
@@ -1832,7 +1839,7 @@ static int __xuiToolbarAccessibleGet(xui_widget pWidget, int iIndex,
 	}
 	iItem = iIndex - 1;
 	pItem = &pData->arrItems[iItem];
-	pNode->iId = (uint64_t)iItem + 2u;
+	pNode->iId = __xuiToolbarAccessibleFirstItemId(pData) + (uint64_t)iItem;
 	pNode->iParentId = 1;
 	pNode->iRole = pItem->iType == XUI_TOOLBAR_ITEM_SEPARATOR ?
 		XUI_ACCESSIBLE_ROLE_SEPARATOR : XUI_ACCESSIBLE_ROLE_BUTTON;
@@ -1866,6 +1873,7 @@ static int __xuiToolbarAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 {
 	xui_toolbar_data_t* pData = (xui_toolbar_data_t*)pUser;
 	xui_toolbar_resolved_t tResolved;
+	uint64_t iFirstItemId;
 	int iIndex;
 	int iRet;
 
@@ -1895,8 +1903,9 @@ static int __xuiToolbarAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		}
 		return __xuiToolbarActivateOverflow(pWidget, pData);
 	}
-	if ( iNodeId < 2 || iNodeId > (uint64_t)pData->iItemCount + 1u ) return XUI_ERROR_NOT_FOUND;
-	iIndex = (int)iNodeId - 2;
+	iFirstItemId = __xuiToolbarAccessibleFirstItemId(pData);
+	if ( iNodeId < iFirstItemId || iNodeId - iFirstItemId >= (uint64_t)pData->iItemCount ) return XUI_ERROR_NOT_FOUND;
+	iIndex = (int)(iNodeId - iFirstItemId);
 	if ( !__xuiToolbarItemAvailable(pData, iIndex) ) return XUI_ERROR_INVALID_STATE;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
 		iRet = __xuiToolbarNavigate(pWidget, pData, iIndex);
@@ -2329,6 +2338,8 @@ XUI_API int xuiToolbarSetItems(xui_widget pWidget, const xui_toolbar_item_t* pIt
 		}
 		if ( i == iCount ) return XUI_OK;
 	}
+	if ( pData->iItemsGeneration >= (UINT64_MAX - XUI_TOOLBAR_ACCESSIBLE_OVERFLOW_ID) /
+	     (XUI_TOOLBAR_ITEM_CAPACITY + 1u) ) return XUI_ERROR_INVALID_STATE;
 	memset(arrNew, 0, sizeof(arrNew));
 	for ( i = 0; i < iCount; i++ ) {
 		arrNew[i] = pItems[i];
