@@ -1961,6 +1961,7 @@ static int __xuiFileDialogFinishWithPath(xui_file_dialog pDialog, const char* sP
 	char* sNewPath;
 	char* sOldPath;
 	int iMode;
+	int bInvalidPath = 0;
 	int iRet;
 
 	if ( !__xuiFileDialogValid(pDialog) || sPath == NULL || sPath[0] == 0 ) {
@@ -1968,8 +1969,15 @@ static int __xuiFileDialogFinishWithPath(xui_file_dialog pDialog, const char* sP
 	}
 	iMode = pDialog->iMode;
 	/* The filesystem can change after a row is selected or an overwrite is offered. */
-	if ( (iMode == XUI_FILE_DIALOG_MODE_OPEN_FILE && !xrtFileExists((str)sPath)) ||
-	     (iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE && xrtDirExists((str)sPath)) ) {
+	if ( iMode == XUI_FILE_DIALOG_MODE_OPEN_FILE ) {
+		bInvalidPath = !xrtFileExists(sPath);
+	} else if ( iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE ) {
+		char* sParent = xrtPathParent(sPath);
+		if ( sParent == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+		bInvalidPath = !xrtDirExists(sParent[0] != 0 ? sParent : ".") || xrtDirExists(sPath);
+		xrtFree(sParent);
+	}
+	if ( bInvalidPath ) {
 		iRet = xuiInputSetError(pDialog->pNameInput, 1);
 		return iRet == XUI_OK ? XUI_ERROR_FILE_NOT_FOUND : iRet;
 	}

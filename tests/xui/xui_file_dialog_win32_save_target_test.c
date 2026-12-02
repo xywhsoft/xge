@@ -9,9 +9,12 @@
 
 #define FIXTURE "file_dialog_win32_save_target_fixture"
 #define TARGET FIXTURE "\\target.txt"
+#define PARENT FIXTURE "\\parent"
+#define NESTED_TARGET PARENT "\\nested.txt"
 
 enum { WIDTH = 900, HEIGHT = 620 };
 enum submit { NAME_ENTER, SAVE_BUTTON, LIST_ENTER, LIST_DOUBLE_CLICK, OVERWRITE_ENTER };
+enum parent_submit { MISSING_PARENT_ENTER, FILE_PARENT_BUTTON, REMOVED_PARENT_OVERWRITE };
 
 typedef struct {
 	HWND window;
@@ -83,9 +86,9 @@ static int click(fixture_t* f, xui_widget widget)
 	return rect.fW > 0 && rect.fH > 0 && xuiHitTest(f->context, x, y, 0) == widget && click_at(f, x, y);
 }
 
-static int touch_target(void)
+static int touch(const char* path)
 {
-	HANDLE file = CreateFileA(TARGET, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+	HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
 	return file != INVALID_HANDLE_VALUE && CloseHandle(file);
 }
 
@@ -104,7 +107,7 @@ static void save_target(fixture_t* f, enum submit submit)
 	const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = FIXTURE,
 		.sFilter = "Text (*.txt)|*.txt", .onResult = on_result, .pResultUser = &log};
 	if (stale) {
-		REQUIRE((owns_file = touch_target()));
+		REQUIRE((owns_file = touch(TARGET)));
 	} else {
 		REQUIRE((owns_directory = !!CreateDirectoryA(TARGET, NULL)));
 	}
@@ -165,7 +168,7 @@ static void save_target(fixture_t* f, enum submit submit)
 	REQUIRE(RemoveDirectoryA(TARGET));
 	owns_directory = 0;
 	if (submit == OVERWRITE_ENTER) {
-		REQUIRE((owns_file = touch_target()));
+		REQUIRE((owns_file = touch(TARGET)));
 		REQUIRE(prompt && enter(f) && xuiMsgBoxIsOpen(prompt) && !log.count);
 	}
 	REQUIRE(submit == SAVE_BUTTON ? click(f, button) : enter(f));
@@ -175,6 +178,71 @@ cleanup:
 	if (dialog) xuiFileDialogDestroy(dialog);
 	if (owns_file) CHECK(DeleteFileA(TARGET));
 	if (owns_directory) CHECK(RemoveDirectoryA(TARGET));
+}
+
+static void save_parent(fixture_t* f, enum parent_submit submit)
+{
+	static const char* const names[] = {"missing parent Enter", "file as parent Save button",
+		"parent removed before overwrite Yes"};
+	xui_file_dialog dialog = NULL;
+	xui_msgbox prompt = NULL;
+	result_t log = {0};
+	char absolute[MAX_PATH];
+	int owns_parent = 0, owns_file = 0, owns_target = 0;
+	const char* name = "parent\\nested";
+	const char* target = NESTED_TARGET;
+	const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = FIXTURE,
+		.sFilter = "Text (*.txt)|*.txt", .onResult = on_result, .pResultUser = &log};
+	if (submit == FILE_PARENT_BUTTON) {
+		DWORD len = GetFullPathNameA(NESTED_TARGET, sizeof(absolute), absolute, NULL);
+		REQUIRE(len && len < sizeof(absolute));
+		name = target = absolute;
+		REQUIRE((owns_file = touch(PARENT)));
+	} else if (submit == REMOVED_PARENT_OVERWRITE) {
+		REQUIRE((owns_parent = !!CreateDirectoryA(PARENT, NULL)));
+		REQUIRE((owns_target = touch(NESTED_TARGET)));
+	}
+	REQUIRE(OK(xuiSaveFileDialog(f->context, &dialog, &desc)));
+	xui_widget input = xuiFileDialogGetNameInputWidget(dialog);
+	xui_widget button = xuiFileDialogGetOkButtonWidget(dialog);
+	REQUIRE(xuiGetFocusWidget(f->context) == input && type_name(f, name) &&
+		!strcmp(xuiInputGetText(input), name));
+	if (submit == REMOVED_PARENT_OVERWRITE) {
+		REQUIRE(enter(f));
+		prompt = xuiFileDialogGetOverwriteMsgBox(dialog);
+		REQUIRE(prompt && xuiMsgBoxIsOpen(prompt) && !log.count);
+		REQUIRE(DeleteFileA(NESTED_TARGET));
+		owns_target = 0;
+		REQUIRE(RemoveDirectoryA(PARENT));
+		owns_parent = 0;
+	}
+	DWORD attributes = GetFileAttributesA(PARENT);
+	REQUIRE(submit == FILE_PARENT_BUTTON ?
+		attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY) :
+		attributes == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+	REQUIRE(submit == FILE_PARENT_BUTTON ? click(f, button) : enter(f));
+	printf("%s: open=%d filename_error=%d callbacks=%d path='%s'\n", names[submit],
+		xuiFileDialogIsOpen(dialog), xuiInputGetError(input), log.count, log.path);
+	if (!CHECK(xuiFileDialogIsOpen(dialog) && xuiInputGetError(input) && !log.count &&
+		xuiFileDialogGetResult(dialog) == XUI_FILE_DIALOG_RESULT_NONE &&
+		!*xuiFileDialogGetResultPath(dialog))) goto cleanup;
+	CHECK(!strcmp(xuiInputGetText(input), name) && !strcmp(xuiFileDialogGetDirectory(dialog), FIXTURE));
+	CHECK(xuiGetFocusWidget(f->context) == (submit == FILE_PARENT_BUTTON ? button : input));
+	prompt = xuiFileDialogGetOverwriteMsgBox(dialog);
+	CHECK(!prompt || !xuiMsgBoxIsOpen(prompt));
+	if (owns_file) {
+		REQUIRE(DeleteFileA(PARENT));
+		owns_file = 0;
+	}
+	REQUIRE((owns_parent = !!CreateDirectoryA(PARENT, NULL)));
+	REQUIRE(submit == FILE_PARENT_BUTTON ? click(f, button) : enter(f));
+	CHECK(!xuiFileDialogIsOpen(dialog) && !xuiInputGetError(input) && log.count == 1 &&
+		log.code == XUI_FILE_DIALOG_RESULT_OK && !strcmp(log.path, target));
+cleanup:
+	if (dialog) xuiFileDialogDestroy(dialog);
+	if (owns_target) CHECK(DeleteFileA(NESTED_TARGET));
+	if (owns_file) CHECK(DeleteFileA(PARENT));
+	if (owns_parent) CHECK(RemoveDirectoryA(PARENT));
 }
 
 static int frame(void* user)
@@ -199,6 +267,9 @@ static int frame(void* user)
 	save_target(&f, LIST_ENTER);
 	save_target(&f, LIST_DOUBLE_CLICK);
 	save_target(&f, OVERWRITE_ENTER);
+	save_parent(&f, MISSING_PARENT_ENTER);
+	save_parent(&f, FILE_PARENT_BUTTON);
+	save_parent(&f, REMOVED_PARENT_OVERWRITE);
 	CHECK(xgeInputEventPendingCount() == 0);
 cleanup:
 	if (f.context) xuiDestroy(f.context);
