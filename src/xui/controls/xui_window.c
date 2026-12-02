@@ -8,6 +8,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct xui_window_capture_geometry_t {
+	uint32_t iStyleVersion;
+	float fTitleBarHeight;
+	float fBorderWidth;
+	float fResizeGrip;
+	float fButtonSize;
+	float fMinWidth;
+	float fMinHeight;
+} xui_window_capture_geometry_t;
+
 typedef struct xui_window_data_t {
 	xui_widget pClient;
 	xui_widget pCollapseButton;
@@ -43,6 +53,8 @@ typedef struct xui_window_data_t {
 	int iInteractionPointerType;
 	uint64_t iButtonPointerId;
 	int iButtonPointerType;
+	xui_window_capture_geometry_t tInteractionGeometry;
+	xui_window_capture_geometry_t tButtonGeometry;
 	xui_rect_t tRestoreRect;
 	xui_rect_t tDragStartRect;
 	float fDragStartX;
@@ -894,6 +906,44 @@ static int __xuiWindowButtonPointerMatches(const xui_window_data_t* pData,
 		pData->iButtonPointerType == pEvent->iPointerType;
 }
 
+static xui_window_capture_geometry_t __xuiWindowCaptureGeometry(xui_widget pWidget,
+	const xui_window_data_t* pData, const xui_window_resolved_t* pResolved, int bResize)
+{
+	xui_window_resolved_t tResolved;
+	xui_window_capture_geometry_t tGeometry = {0};
+
+	if ( pResolved == NULL ) {
+		__xuiWindowResolve(pWidget, pData, &tResolved);
+		pResolved = &tResolved;
+	}
+	tGeometry.iStyleVersion = pWidget->iStyleVersion;
+	tGeometry.fTitleBarHeight = pResolved->fTitleBarHeight;
+	tGeometry.fBorderWidth = pResolved->fBorderWidth;
+	tGeometry.fButtonSize = pResolved->fButtonSize;
+	tGeometry.fResizeGrip = pData->fResizeGrip;
+	(void)__xuiWindowStyleFloat(pWidget, "window.resize_grip", &tGeometry.fResizeGrip);
+	tGeometry.fResizeGrip = __xuiWindowMax(2.0f, tGeometry.fResizeGrip);
+	if ( bResize ) {
+		tGeometry.fMinWidth = __xuiWindowMinWidth(pData, pResolved);
+		tGeometry.fMinHeight = __xuiWindowMinHeight(pData, pResolved);
+	}
+	return tGeometry;
+}
+
+static int __xuiWindowCaptureGeometryChanged(xui_widget pWidget, const xui_window_data_t* pData,
+	const xui_window_resolved_t* pResolved, xui_window_capture_geometry_t* pBefore, int bResize)
+{
+	xui_window_capture_geometry_t tAfter;
+
+	if ( pBefore->iStyleVersion == pWidget->iStyleVersion ) return 0;
+	tAfter = __xuiWindowCaptureGeometry(pWidget, pData, pResolved, bResize);
+	if ( tAfter.fTitleBarHeight != pBefore->fTitleBarHeight || tAfter.fBorderWidth != pBefore->fBorderWidth ||
+	     tAfter.fResizeGrip != pBefore->fResizeGrip || tAfter.fButtonSize != pBefore->fButtonSize ||
+	     tAfter.fMinWidth != pBefore->fMinWidth || tAfter.fMinHeight != pBefore->fMinHeight ) return 1;
+	pBefore->iStyleVersion = tAfter.iStyleVersion;
+	return 0;
+}
+
 static void __xuiWindowCancelInteraction(xui_widget pWidget, xui_window_data_t* pData,
 	int bReleaseCapture)
 {
@@ -909,7 +959,8 @@ static void __xuiWindowCancelInteraction(xui_widget pWidget, xui_window_data_t* 
 	pData->iInteractionPointerId = 0;
 	pData->iInteractionPointerType = XUI_POINTER_TYPE_MOUSE;
 	xuiInternalDragAdornerHide(pContext, pWidget);
-	(void)__xuiWindowSetActivePart(pWidget, pData, XUI_WINDOW_PART_NONE);
+	if ( pData->iActivePart == XUI_WINDOW_PART_TITLE_BAR || pData->iActivePart == XUI_WINDOW_PART_RESIZE )
+		pData->iActivePart = XUI_WINDOW_PART_NONE;
 	if ( bReleaseCapture && xuiInternalContextIsValid(pContext) &&
 	     xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType) == pWidget ) {
 		(void)xuiReleasePointerCaptureEx(pContext, iPointerId, iPointerType, pWidget);
@@ -932,11 +983,39 @@ static void __xuiWindowCancelButtonPress(xui_widget pWindow, xui_window_data_t* 
 	iPointerType = pData->iButtonPointerType;
 	pData->iButtonPointerId = 0;
 	pData->iButtonPointerType = XUI_POINTER_TYPE_MOUSE;
-	(void)__xuiWindowSetActivePart(pWindow, pData, XUI_WINDOW_PART_NONE);
+	/* Invalidation marks the cache dirty even if damage growth fails. A
+	 * canceled press must not leave an active part or block the next down. */
+	(void)__xuiWindowInvalidatePartButton(pData, pData->iActivePart);
+	pData->iActivePart = pData->iInteractionEdges > 0 ? XUI_WINDOW_PART_RESIZE :
+		pData->iInteractionEdges < 0 ? XUI_WINDOW_PART_TITLE_BAR : XUI_WINDOW_PART_NONE;
 	if ( bReleaseCapture && xuiInternalContextIsValid(pContext) &&
 	     xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType) == pButton ) {
 		(void)xuiReleasePointerCaptureEx(pContext, iPointerId, iPointerType, pButton);
 	}
+}
+
+static void __xuiWindowCancelRestyledChrome(xui_widget pWidget, xui_window_data_t* pData,
+	const xui_window_resolved_t* pResolved)
+{
+	int bButton = __xuiWindowButtonForPart(pData, pData->iActivePart) != NULL &&
+		__xuiWindowCaptureGeometryChanged(pWidget, pData, pResolved, &pData->tButtonGeometry, 0);
+	int bInteraction = pData->iInteractionEdges != 0 &&
+		__xuiWindowCaptureGeometryChanged(pWidget, pData, pResolved, &pData->tInteractionGeometry,
+			pData->iInteractionEdges > 0);
+	if ( !bButton && !bInteraction ) return;
+
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	uint64_t iPointerId = pContext->iInputPointerId;
+	int iPointerType = pContext->iInputPointerType;
+	if ( bButton ) __xuiWindowCancelButtonPress(pWidget, pData, 1);
+	if ( bInteraction && __xuiWindowDataAlive(pWidget, pData) )
+		__xuiWindowCancelInteraction(pWidget, pData, 1);
+	/* Layout can run inside another pointer's hit test. Reload that pointer
+	 * without changing its capture; release selects the canceled record. */
+	if ( !xuiInternalContextDestroyPending(pContext) &&
+	     (pContext->iInputPointerId != iPointerId || pContext->iInputPointerType != iPointerType) )
+		(void)xuiSetPointerCaptureEx(pContext, iPointerId, iPointerType,
+			xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType));
 }
 
 static int __xuiWindowRequestClose(xui_widget pWidget, xui_window_data_t* pData)
@@ -1066,6 +1145,7 @@ static int __xuiWindowButtonEvent(xui_widget pButton, const xui_event_t* pEvent,
 				(void)__xuiWindowSetActivePart(pWindow, pData, XUI_WINDOW_PART_NONE);
 				return iRet;
 			}
+			pData->tButtonGeometry = __xuiWindowCaptureGeometry(pWindow, pData, NULL, 0);
 			iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId,
 				pEvent->iPointerType, pButton);
 			if ( iRet != XUI_OK ) {
@@ -1085,9 +1165,11 @@ static int __xuiWindowButtonEvent(xui_widget pButton, const xui_event_t* pEvent,
 		if ( bLeftButton && (pData->iActivePart == iPart) &&
 		     __xuiWindowButtonPointerMatches(pData, pEvent) ) {
 			xui_rect_t tWorld = xuiWidgetGetWorldRect(pButton);
-			bInside = __xuiWindowRectContains(tWorld, pEvent->fX, pEvent->fY);
+			/* The up may already be queued when style changes, before layout. */
+			bInside = !__xuiWindowCaptureGeometryChanged(pWindow, pData, NULL, &pData->tButtonGeometry, 0) &&
+				__xuiWindowRectContains(tWorld, pEvent->fX, pEvent->fY);
 			__xuiWindowCancelButtonPress(pWindow, pData, 1);
-			if ( bInside ) {
+			if ( bInside && __xuiWindowDataAlive(pWindow, pData) ) {
 				if ( iPart == XUI_WINDOW_PART_COLLAPSE ) {
 					iRet = xuiWindowSetCollapsed(pWindow, !pData->bCollapsed);
 					if ( iRet != XUI_OK ) return iRet;
@@ -1292,6 +1374,7 @@ static int __xuiWindowLayoutChildren(xui_widget pWidget, xui_rect_t tContentRect
 	xui_internal_window_frame_metrics_t tMetrics;
 	xui_internal_window_frame_layout_t tLayout;
 	xui_rect_t tFrame;
+	uint32_t iStyleVersion;
 	int iTrailing;
 	int iRet;
 
@@ -1299,6 +1382,7 @@ static int __xuiWindowLayoutChildren(xui_widget pWidget, xui_rect_t tContentRect
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	__xuiWindowResolve(pWidget, pData, &tResolved);
+	iStyleVersion = pWidget->iStyleVersion;
 	__xuiWindowFrameMetrics(pData, &tResolved, &tMetrics);
 	tFrame = xuiWidgetGetRect(pWidget);
 	tFrame.fX = 0;
@@ -1328,6 +1412,10 @@ static int __xuiWindowLayoutChildren(xui_widget pWidget, xui_rect_t tContentRect
 	if ( iRet == XUI_OK ) iRet = xuiLayoutArrangeChild(pWidget, pData->pMaximizeButton, pData->tMaximizeButtonRect);
 	if ( iRet == XUI_OK ) iRet = xuiLayoutArrangeChild(pWidget, pData->pCloseButton, pData->tCloseButtonRect);
 	if ( iRet != XUI_OK ) return iRet;
+	/* Apply the same capture boundary as SetChrome once style has laid out.
+	 * A version change alone (color, font, or an equal metric) is not enough. */
+	if ( pWidget->iStyleVersion == iStyleVersion && __xuiWindowDataAlive(pWidget, pData) )
+		__xuiWindowCancelRestyledChrome(pWidget, pData, &tResolved);
 	return XUI_OK;
 }
 
@@ -1390,6 +1478,7 @@ static int __xuiWindowEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 			pData->tDragStartRect = xuiWidgetGetRect(pWidget);
 			pData->iInteractionPointerId = pEvent->iPointerId;
 			pData->iInteractionPointerType = pEvent->iPointerType;
+			pData->tInteractionGeometry = __xuiWindowCaptureGeometry(pWidget, pData, NULL, iEdges != 0u);
 			iRet = __xuiWindowSetActivePart(pWidget, pData, iPart);
 			if ( iRet != XUI_OK ) {
 				__xuiWindowCancelInteraction(pWidget, pData, 0);
@@ -1415,6 +1504,11 @@ static int __xuiWindowEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 		}
 		if ( __xuiWindowInteractionPointerMatches(pData, pEvent) &&
 		     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pWidget ) {
+			if ( __xuiWindowCaptureGeometryChanged(pWidget, pData, NULL, &pData->tInteractionGeometry,
+			     pData->iInteractionEdges > 0) ) {
+				__xuiWindowCancelInteraction(pWidget, pData, 1);
+				return XUI_EVENT_DISPATCH_STOP;
+			}
 			tRect = __xuiWindowBuildInteractionRect(pWidget, pData, pEvent->fX, pEvent->fY);
 			iRet = __xuiWindowUpdateInteractionAdorner(pWidget, pData, tRect);
 			if ( iRet != XUI_OK ) {
@@ -1440,6 +1534,10 @@ static int __xuiWindowEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 		if ( bLeftButton && __xuiWindowInteractionPointerMatches(pData, pEvent) ) {
 			xui_rect_t tOldRect = xuiWidgetGetRect(pWidget);
 			int bMoving = pData->iInteractionEdges == -1;
+			if ( __xuiWindowCaptureGeometryChanged(pWidget, pData, NULL, &pData->tInteractionGeometry, !bMoving) ) {
+				__xuiWindowCancelInteraction(pWidget, pData, 1);
+				return XUI_EVENT_DISPATCH_STOP;
+			}
 			tRect = __xuiWindowBuildInteractionRect(pWidget, pData, pEvent->fX, pEvent->fY);
 			iRet = bMoving ? xuiWidgetSetRect(pWidget, tRect) :
 				__xuiWindowApplyRect(pWidget, pData, tRect);
@@ -1458,7 +1556,8 @@ static int __xuiWindowEvent(xui_widget pWidget, const xui_event_t* pEvent, void*
 		break;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
-		if ( __xuiWindowInteractionPointerMatches(pData, pEvent) ) {
+		if ( __xuiWindowInteractionPointerMatches(pData, pEvent) &&
+		     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
 			__xuiWindowCancelInteraction(pWidget, pData, 0);
 		}
 		return XUI_EVENT_DISPATCH_STOP;
