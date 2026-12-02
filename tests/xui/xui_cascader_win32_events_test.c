@@ -17,7 +17,8 @@
 #define OK(c) CHECK((c) == XUI_OK)
 
 enum { AUDIT_STEP = WM_APP + 1 };
-enum { POS_TREE, POS_SELECTION, FIRST, SELECT_REPLACEMENT, CLEAR, REPLACE, FLUSH, CHECK_MODEL };
+enum { POS_TREE, POS_SELECTION, FIRST, SECOND, SELECT_REPLACEMENT, CLEAR_RESTORE, CLEAR, REPLACE, FLUSH, CHECK_MODEL,
+	INSTALL_CAPACITY, SELECT_CAPACITY_LAST, DPI_150, CHECK_STEADY_LAYOUT };
 enum { WIDTH = 520, HEIGHT = 240 };
 static const xui_cascader_item_t items[] = {
 	{"Branch A", 1, -1, 0, NULL}, {"Branch B", 2, -1, 0, NULL},
@@ -27,6 +28,7 @@ static const xui_cascader_item_t items[] = {
 };
 static xui_context context;
 static xui_widget root, owner, popup, panel, control;
+static uint32_t dpi_layout_generation;
 static const char window_class[] = "XUI.Cascader.Events";
 
 static void semantic_event(xui_context ctx, xui_widget widget, const xui_accessibility_event_t* event, void* user)
@@ -54,13 +56,20 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	case POS_SELECTION:
 		OK(xuiWidgetNotifyAccessibility(control, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED, 1));
 		break;
-	case FIRST: {
-		const int path[] = {1, 11};
+	case FIRST:
+	case SECOND: {
+		const int path[] = {1, wp == FIRST ? 11 : 12};
 		OK(xuiCascaderSetSelectedPath(owner, path, COUNT(path)));
 		break;
 	}
-	case SELECT_REPLACEMENT: {
+	case SELECT_REPLACEMENT:
+	case CLEAR_RESTORE: {
 		const int path[] = {99};
+		if (wp == CLEAR_RESTORE) {
+			CHECK(xuiCascaderIsOpen(owner) && xuiCascaderGetSelectedLeaf(owner) == 0);
+			OK(xuiCascaderClear(owner));
+			CHECK(xuiCascaderIsOpen(owner) && xuiCascaderGetSelectedLeaf(owner) == -1);
+		}
 		OK(xuiCascaderSetSelectedPath(owner, path, COUNT(path)));
 		break;
 	}
@@ -71,6 +80,49 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		const xui_cascader_item_t replacement = {"First leaf", 99, -1, XUI_CASCADER_ITEM_LEAF, NULL};
 		OK(xuiCascaderSetItems(owner, &replacement, 1));
 		break;
+	}
+	case INSTALL_CAPACITY: {
+		xui_cascader_item_t full[XUI_CASCADER_ITEM_CAPACITY];
+		const int last_branch = XUI_CASCADER_PATH_CAPACITY - 2;
+		for (int i = 0; i < (int)COUNT(full); ++i) {
+			BOOL branch = i <= last_branch, last = i == (int)COUNT(full) - 1;
+			full[i] = (xui_cascader_item_t){branch ? "Capacity branch" : last ? "Capacity last leaf" : "Capacity leaf",
+				i + 1, branch ? i - 1 : last_branch, branch ? 0 : XUI_CASCADER_ITEM_LEAF, NULL};
+		}
+		OK(xuiCascaderSetPopupSize(owner, 56, 60, 60));
+		OK(xuiCascaderSetItems(owner, full, COUNT(full)));
+		break;
+	}
+	case SELECT_CAPACITY_LAST: {
+		int path[XUI_CASCADER_PATH_CAPACITY];
+		for (int i = 0; i < (int)COUNT(path) - 1; ++i) path[i] = i + 1;
+		path[COUNT(path) - 1] = XUI_CASCADER_ITEM_CAPACITY;
+		OK(xuiCascaderSetSelectedPath(owner, path, COUNT(path)));
+		CHECK(xuiCascaderGetSelectedDepth(owner) == (int)COUNT(path));
+		CHECK(xuiWidgetGetAccessibleNodeCount(panel) == XUI_CASCADER_ITEM_CAPACITY + 1);
+		break;
+	}
+	case DPI_150: {
+		xui_layout_stats_t stats = {.iSize = sizeof(stats)};
+		OK(xuiSetVirtualDpi(context, 1.5f));
+		OK(xuiLayout(context));
+		OK(xuiUpdate(context, 0));
+		OK(xuiGetLayoutStats(context, &stats));
+		CHECK(xuiGetVirtualDpi(context) == 1.5f && stats.bStabilized);
+		dpi_layout_generation = stats.iGeneration;
+		return 1;
+	}
+	case CHECK_STEADY_LAYOUT: {
+		xui_layout_stats_t stats = {.iSize = sizeof(stats)};
+		OK(xuiRenderPrepare(context));
+		OK(xuiUpdate(context, 0));
+		OK(xuiGetLayoutStats(context, &stats));
+		CHECK(stats.iGeneration == dpi_layout_generation);
+		OK(xuiLayout(context));
+		OK(xuiGetLayoutStats(context, &stats));
+		CHECK(stats.bStabilized && stats.iPassCount == 0);
+		printf("  provider steady layout: dpi=%.2f passes=%u\n", xuiGetVirtualDpi(context), stats.iPassCount);
+		return 1;
 	}
 	case CHECK_MODEL:
 		return (xuiCascaderGetSelectedLeaf(owner) + 2) | (xuiCascaderIsOpen(owner) ? 0x10000 : 0);
@@ -366,11 +418,12 @@ static int run_client(HWND window)
 	still_named(list, L"Branch A", branch_id);
 	selection(selected, none);
 	step(FIRST);
-	report("select first, same columns", sel, list_id);
+	report("select first, same columns", item_selected, first_id);
 	expect("select first, same columns", tree, list_id, 0);
 	expect("select first", sel, list_id, 1);
 	expect("select first", sel, owner_id, 1);
-	printf("  open selection: row-ElementSelected=%zu\n", count_events(item_selected, first_id));
+	expect("select first exposed row", item_selected, first_id, 1);
+	model(2, TRUE);
 	selection(selected, first_id);
 	at = end;
 	step(FIRST);
@@ -405,10 +458,33 @@ static int run_client(HWND window)
 	expect("already expanded", tree, list_id, 0);
 	still_named(list, L"First leaf", first_id);
 	at = end;
+	HR(IUIAutomationInvokePattern_Invoke(invoke_b));
+	step(FLUSH);
+	report("hide previous selection before programmatic change", tree, list_id);
+	CHECK(!find(list, L"First leaf", FALSE));
+	selection(selected, none);
+	at = end;
+	step(SECOND);
+	report("select second from hidden previous selection", item_selected, second_id);
+	expect("newly exposed second row", item_selected, second_id, 1);
+	expect("hidden previous row", item_selected, first_id, 0);
+	expect("newly exposed column", tree, list_id, 1);
+	expect("newly exposed selection", sel, list_id, 1);
+	still_named(list, L"First leaf", first_id);
+	selection(selected, second_id);
+	model(3, TRUE);
+	at = end;
+	step(FIRST);
+	report("replace exposed selection in same columns", item_selected, first_id);
+	expect("new exposed row", item_selected, first_id, 1);
+	expect("previous exposed row", item_selected, second_id, 0);
+	selection(selected, first_id);
+	at = end;
 	HR(IUIAutomationSelectionItemPattern_Select(select_second));
 	step(FLUSH);
 	report("UIA Select closes popup", sel, owner_id);
 	expect("UIA Select", sel, owner_id, 1);
+	expect("UIA Select does not target a closed row", item_selected, second_id, 0);
 	printf("  close: host-structure=%zu popup-structure=%zu list-parent-structure=%zu list-structure=%zu "
 		"list-selection=%zu row-ElementSelected=%zu\n", count_events(tree, host_id), count_events(tree, popup_id),
 		count_events(tree, parent_id), count_events(tree, list_id), count_events(sel, list_id), count_events(item_selected, second_id));
@@ -457,7 +533,15 @@ static int run_client(HWND window)
 	expect("select top-level leaf", tree, list_id, 0);
 	expect("select top-level leaf", sel, list_id, 1);
 	expect("select top-level leaf", sel, owner_id, 1);
+	expect("select replacement row", item_selected, replacement_id, 1);
 	selection(selected, replacement_id);
+	at = end;
+	step(CLEAR_RESTORE);
+	report("clear and restore original path before update", sel, list_id);
+	expect("batched clear and restore", sel, list_id, 1);
+	expect("batched clear and restore must not reselect the row", item_selected, replacement_id, 0);
+	selection(selected, replacement_id);
+	model(0, TRUE);
 	at = end;
 	step(CLEAR);
 	report("clear selection, same columns", sel, list_id);
@@ -471,6 +555,30 @@ static int run_client(HWND window)
 	report("clear already-empty selection", 0, none);
 	CHECK(at == end);
 
+	at = end;
+	step(INSTALL_CAPACITY);
+	report("install capacity model", tree, list_id);
+	at = end;
+	step(SELECT_CAPACITY_LAST);
+	IUIAutomationElement* last = find(reopened, L"Capacity last leaf", TRUE);
+	const runtime_id last_id = identity(last);
+	report("select 128th item at depth 8", item_selected, last_id);
+	expect("capacity last row", item_selected, last_id, 1);
+	selection(selected, last_id);
+	model(XUI_CASCADER_ITEM_CAPACITY - 1, TRUE);
+	at = end;
+	step(DPI_150);
+	RECT dpi_bounds, steady_bounds;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(last, &dpi_bounds));
+	CHECK(dpi_bounds.right > dpi_bounds.left && dpi_bounds.bottom > dpi_bounds.top);
+	still_named(reopened, L"Capacity last leaf", last_id);
+	selection(selected, last_id);
+	step(CHECK_STEADY_LAYOUT);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(last, &steady_bounds));
+	CHECK(EqualRect(&dpi_bounds, &steady_bounds));
+	report("150% virtual DPI: stable row ID, bounds and layout", 0, none);
+	expect("DPI does not select the row again", item_selected, last_id, 0);
+
 	HR(IUIAutomation_RemoveAllEventHandlers(uia));
 	IUIAutomationCacheRequest_Release(cache);
 	IUIAutomationSelectionItemPattern_Release(select_radio);
@@ -479,7 +587,7 @@ static int run_client(HWND window)
 	IUIAutomationSelectionPattern_Release(selected);
 	IUIAutomationInvokePattern* invokes[] = {invoke_a, invoke_b, invoke_first, invoke_new};
 	for (size_t i = 0; i < COUNT(invokes); ++i) IUIAutomationInvokePattern_Release(invokes[i]);
-	IUIAutomationElement* elements[] = {replacement, new_second, new_first, reopened_parent, reopened, second, first,
+	IUIAutomationElement* elements[] = {last, replacement, new_second, new_first, reopened_parent, reopened, second, first,
 		other, branch, list_parent, list, native_popup, radio, radio_group, positive, xui_root, combo, host};
 	for (size_t i = 0; i < COUNT(elements); ++i) IUIAutomationElement_Release(elements[i]);
 	IUIAutomationTreeWalker_Release(walker);
