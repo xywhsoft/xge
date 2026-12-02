@@ -261,6 +261,12 @@ static void __xuiLayoutMapItem(
 	} else if ( parent->tLayout.iLayoutType == XUI_LAYOUT_MANUAL ) {
 		style->item.x = widget->tRect.fX;
 		style->item.y = widget->tRect.fY;
+		if ( widget->bLayoutParentLocalRect && widget->pInternalOwner == parent ) {
+			/* The owner already positioned this part from its outer origin. */
+			style->item.x -= parent->tLayout.tPadding.fLeft;
+			style->item.y -= parent->tLayout.tPadding.fTop;
+			style->item.margin = (xlayout_edges_t){0};
+		}
 		style->item.justify_self = XLAYOUT_ALIGN_START;
 		style->item.align_self = XLAYOUT_ALIGN_START;
 		style->size.width.kind = XLAYOUT_LENGTH_FIXED;

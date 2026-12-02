@@ -806,6 +806,10 @@ int main(void)
 	iRet = xuiTextEditGetScroll(pTextEdit, &fScrollX, &fScrollY);
 	XUI_TEST_CHECK(iRet == XUI_OK && fScrollX == fScrollBeforeX,
 		"textedit pointer down preserves horizontal scroll");
+	fScrollBeforeY = fScrollY;
+	float fBarMax = 0.0f;
+	XUI_TEST_CHECK(xuiScrollBarGetRange(pVScrollBar, NULL, &fBarMax, NULL) == XUI_OK &&
+		fScrollBeforeY < fBarMax, "textedit vertical scrollbar has room to drag");
 	tScrollBarWorld = xuiWidgetGetWorldRect(pVScrollBar);
 	tScrollBarThumb = xuiScrollBarGetThumbRect(pVScrollBar);
 	pHitWidget = xuiHitTest(pContext, tScrollBarWorld.fX + tScrollBarThumb.fX + tScrollBarThumb.fW * 0.5f, tScrollBarWorld.fY + tScrollBarThumb.fY + tScrollBarThumb.fH * 0.5f, XUI_WIDGET_HIT_DEFAULT);
@@ -818,16 +822,23 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "textedit vertical scrollbar thumb down input");
 	iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pVScrollBar, "textedit vertical scrollbar thumb down");
+	xui_rect_t tBarBefore = xuiWidgetGetWorldRect(pVScrollBar);
 	iRet = xuiInputPointerMove(pContext, tScrollBarWorld.fX + tScrollBarThumb.fX + tScrollBarThumb.fW * 0.5f, tScrollBarWorld.fY + tScrollBarThumb.fY + tScrollBarThumb.fH * 0.5f + 36.0f, XUI_POINTER_BUTTON_LEFT);
-	XUI_TEST_CHECK(iRet == XUI_OK, "textedit vertical scrollbar thumb move input");
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pVScrollBar,
+		"textedit layout preserves vertical thumb capture");
 	iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "textedit vertical scrollbar thumb drag");
+	xui_rect_t tBarAfter = xuiWidgetGetWorldRect(pVScrollBar);
+	XUI_TEST_CHECK(tBarAfter.fX == tBarBefore.fX && tBarAfter.fY == tBarBefore.fY &&
+		tBarAfter.fW == tBarBefore.fW && tBarAfter.fH == tBarBefore.fH,
+		"textedit vertical scrollbar stays in place after layout");
 	iRet = xuiInputPointerUp(pContext, tScrollBarWorld.fX + tScrollBarThumb.fX + tScrollBarThumb.fW * 0.5f, tScrollBarWorld.fY + tScrollBarThumb.fY + tScrollBarThumb.fH * 0.5f + 36.0f, XUI_POINTER_BUTTON_LEFT, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "textedit vertical scrollbar thumb up input");
 	iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == NULL, "textedit vertical scrollbar thumb up");
 	iRet = xuiTextEditGetScroll(pTextEdit, &fScrollX, &fScrollY);
-	XUI_TEST_CHECK(iRet == XUI_OK && fScrollY > fScrollBeforeY, "textedit vertical scrollbar updates scroll");
+	XUI_TEST_CHECK(iRet == XUI_OK && fScrollY > fScrollBeforeY && fScrollY == xuiScrollBarGetValue(pVScrollBar) &&
+		fScrollX == fScrollBeforeX, "textedit vertical scrollbar updates only vertical scroll");
 	iRet = xuiTextEditSetScroll(pTextEdit, -5.0f, -7.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "textedit negative scroll clamps");
 	iRet = xuiTextEditGetScroll(pTextEdit, &fScrollX, &fScrollY);

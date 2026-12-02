@@ -891,6 +891,7 @@ struct xui_widget_t {
 	xui_style_prop_t* pInlineStyle;
 	int iInlineStyleCount;
 	uint8_t iEditEventMode;
+	uint8_t bLayoutParentLocalRect;
 	xui_style_prop_t* pResolvedStyle;
 	int iResolvedStyleCount;
 	uint32_t iResolvedStyleHash;

@@ -3497,13 +3497,13 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 	pData->bShowHScrollBar = bShowH;
 	pData->bShowVScrollBar = bShowV;
 	pData->tScrollViewportRect = tViewport;
-	pData->tHScrollBarRect = bShowH ? (xui_rect_t){0.0f, tViewport.fH, tViewport.fW, fBarSize} : (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+	pData->tHScrollBarRect = bShowH ?
+		(xui_rect_t){tRect.fX, tRect.fY + tViewport.fH, tViewport.fW, fBarSize} : (xui_rect_t){0};
 	pData->tMinimapRect = (fMinimapWidth > 0.0f) ?
 		(xui_rect_t){tViewport.fW, 0.0f, fMinimapWidth, tRect.fH} :
 		(xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
 	pData->tVScrollBarRect = bShowV ?
-		(xui_rect_t){tViewport.fW + fMinimapWidth, 0.0f, fBarSize, tViewport.fH} :
-		(xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+		(xui_rect_t){tRect.fX + tViewport.fW + fMinimapWidth, tRect.fY, fBarSize, tViewport.fH} : (xui_rect_t){0};
 	if ( bShowH && !bShowV ) pData->tHScrollBarRect.fW = tRect.fW - fMinimapWidth;
 	iRet = xuiScrollModelSetViewport(&pData->tScrollModel, tViewport);
 	if ( iRet == XUI_OK ) iRet = xuiScrollModelSetContentSize(&pData->tScrollModel, fContentWidth, fContentHeight);

@@ -2621,6 +2621,52 @@ int main(void)
 		xuiGetPointerCaptureEx(pContext, 1401u, XUI_POINTER_TYPE_TOUCH) == NULL,
 		"codeedit owner touch releases minimap capture");
 
+	/* Exercise both embedded bars with padding, including a layout while captured. */
+	iRet = xuiCodeEditSetMinimap(pToyEdit, 0, 0.0f);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pToyEdit, (xui_rect_t){340, 30, 260, 120});
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetPadding(pToyEdit, (xui_thickness_t){13, 9, 7, 5});
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK, "codeedit padded scrollbar layout");
+	for ( int iAxis = 0; iAxis < 2; ++iAxis ) {
+		xui_widget pBar = iAxis == 0 ? xuiCodeEditGetHScrollBarWidget(pToyEdit) : xuiCodeEditGetVScrollBarWidget(pToyEdit);
+		iRet = xuiCodeEditSetScroll(pToyEdit, 0.0f, 0.0f);
+		if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiWidgetGetVisible(pBar), "codeedit padded scrollbar visible");
+		xui_rect_t tContent = xuiWidgetGetContentRect(pToyEdit);
+		xui_rect_t tBefore = xuiWidgetGetRect(pBar);
+		XUI_TEST_CHECK(iAxis == 0 ? tBefore.fX == tContent.fX && tBefore.fY + tBefore.fH == tContent.fY + tContent.fH
+			: tBefore.fY == tContent.fY && tBefore.fX + tBefore.fW == tContent.fX + tContent.fW,
+			"codeedit padded scrollbar aligns to the content edge");
+		xui_rect_t tWorld = xuiWidgetGetWorldRect(pBar);
+		xui_rect_t tThumb = xuiScrollBarGetThumbRect(pBar);
+		xui_rect_t tTrack = xuiScrollBarGetTrackRect(pBar);
+		XUI_TEST_CHECK(iAxis == 0 ? tTrack.fW > tThumb.fW : tTrack.fH > tThumb.fH,
+			"codeedit padded scrollbar thumb has travel");
+		float fX = tWorld.fX + tThumb.fX + 0.5f * tThumb.fW;
+		float fY = tWorld.fY + tThumb.fY + 0.5f * tThumb.fH;
+		iRet = __xuiCodeEditPointerDown(pContext, fX, fY);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pBar,
+			"codeedit padded scrollbar thumb down");
+		iRet = xuiWidgetInvalidate(pToyEdit, XUI_WIDGET_DIRTY_LAYOUT);
+		if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+		xui_rect_t tAfter = xuiWidgetGetRect(pBar);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pBar &&
+			tBefore.fX == tAfter.fX && tBefore.fY == tAfter.fY && tBefore.fW == tAfter.fW && tBefore.fH == tAfter.fH,
+			"codeedit padded scrollbar tracks stay still while captured");
+		if ( iAxis == 0 ) fX += 24.0f;
+		else fY += 24.0f;
+		iRet = __xuiCodeEditPointerMove(pContext, fX, fY);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pBar,
+			"codeedit padded scrollbar thumb moves while captured");
+		iRet = __xuiCodeEditPointerUp(pContext, fX, fY);
+		if ( iRet == XUI_OK ) iRet = xuiCodeEditGetScroll(pToyEdit, &fScrollX, &fScrollY);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+			(iAxis == 0 ? fScrollX > 0.0f && fScrollX == xuiScrollBarGetValue(pBar) && fScrollY == 0.0f
+				: fScrollY > 0.0f && fScrollY == xuiScrollBarGetValue(pBar) && fScrollX == 0.0f),
+			"codeedit padded scrollbar updates only its axis");
+	}
+
 cleanup:
 	if ( pFindScope != NULL ) xuiCodeFindScopeDestroy(pFindScope);
 	if ( pBracketEdit != NULL ) { xuiWidgetDestroy(pBracketEdit); pBracketEdit = NULL; }

@@ -1717,6 +1717,7 @@ int xuiInternalScrollBarCreatePart(xui_widget pOwner,xui_widget* ppWidget,const 
     xui_context context=xuiWidgetGetContext(pOwner);
     xuiInternalOperationEnter(context);
     int status=__xuiScrollBarCreateWithOwner(context,ppWidget,pDesc,pOwner);
+    if(status==XUI_OK)(*ppWidget)->bLayoutParentLocalRect=1;
     xuiInternalOperationLeave(context);
     return status;
 }
