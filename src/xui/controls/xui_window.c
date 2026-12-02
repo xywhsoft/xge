@@ -2296,9 +2296,13 @@ XUI_API int xuiWindowIsOpen(xui_widget pWidget)
 XUI_API int xuiWindowSetShowTitleBar(xui_widget pWidget, int bShow)
 {
 	xui_window_data_t* pData = __xuiWindowGetData(pWidget);
+	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bShow = bShow ? 1 : 0;
 	if ( pData->bShowTitleBar == bShow ) return XUI_OK;
+	/* Damage growth can fail; leave the current capture armed in that case. */
+	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet != XUI_OK ) return iRet;
 	unsigned iBefore = __xuiWindowAccessibilityState(pData);
 	__xuiWindowCancelInteraction(pWidget, pData, 1);
 	__xuiWindowCancelButtonPress(pWidget, pData, 1);
@@ -2306,7 +2310,7 @@ XUI_API int xuiWindowSetShowTitleBar(xui_widget pWidget, int bShow)
 	__xuiWindowApplyDefaultResizeEdges(pData);
 	__xuiWindowIncrementCounter(&pData->iChangeCount);
 	__xuiWindowNotifyState(pWidget, pData, iBefore);
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return XUI_OK;
 }
 
 XUI_API int xuiWindowGetShowTitleBar(xui_widget pWidget)

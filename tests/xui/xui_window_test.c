@@ -1169,6 +1169,116 @@ static int __xuiWindowClientArranged(xui_widget pClient, xui_rect_t tContent, vo
 	return XUI_OK;
 }
 
+static int __xuiWindowChromeCaptureTest(int iPart, int bMetrics, int bReject)
+{
+	xui_context pContext = NULL;
+	xui_test_proxy_state_t tProxy;
+	xui_widget pWindow, pButton, pOwner, pPreview = NULL;
+	xallocationbudget* pBudget = NULL;
+	xallocationbudgetinfo tInfo = {.Size = sizeof(tInfo)};
+	const xui_rect_t tInitial = {60, 60, 300, 200};
+	xui_rect_t tTitle, tButton, tAfter;
+	float fTitle, fBorder, fGrip, fButton, fAfter;
+	float fX, fY, fEndX, fEndY;
+	int iBefore, iRet, iFailed = 0;
+	uint32_t iEdges;
+	const char* sPart = iPart == XUI_WINDOW_PART_MAXIMIZE ? "maximize" :
+		iPart == XUI_WINDOW_PART_RESIZE ? "resize" : "title drag";
+
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy) &&
+		xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
+		xuiWidgetSetRect(pWindow, tInitial) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiWindowGetChrome(pWindow, &fTitle, &fBorder, &fGrip, &fButton) == XUI_OK,
+		"create Window chrome capture fixture");
+	pButton = xuiWindowGetMaximizeButtonWidget(pWindow);
+	tTitle = xuiWindowGetTitleBarRect(pWindow);
+	tButton = xuiWidgetGetWorldRect(pButton);
+	iEdges = xuiWindowGetResizeEdges(pWindow);
+	iBefore = xuiWindowGetChangeCount(pWindow);
+	pOwner = iPart == XUI_WINDOW_PART_MAXIMIZE ? pButton : pWindow;
+	fX = iPart == XUI_WINDOW_PART_MAXIMIZE ? tButton.fX + tButton.fW / 2 :
+		iPart == XUI_WINDOW_PART_RESIZE ? tInitial.fX + tInitial.fW - 2 : tInitial.fX + 50;
+	fY = iPart == XUI_WINDOW_PART_MAXIMIZE ? tButton.fY + tButton.fH / 2 :
+		iPart == XUI_WINDOW_PART_RESIZE ? tInitial.fY + 100 : tInitial.fY + 15;
+	fEndX = iPart == XUI_WINDOW_PART_MAXIMIZE ? fX : fX + 25;
+	fEndY = iPart == XUI_WINDOW_PART_TITLE_BAR ? fY + 12 : fY;
+	XUI_TEST_CHECK(__xuiWindowDispatchDown(pContext, fX, fY) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == pOwner && xuiWindowGetActivePart(pWindow) == iPart,
+		"expected Window chrome part owns capture");
+	if ( pOwner == pWindow ) {
+		XUI_TEST_CHECK(__xuiWindowDispatchMove(pContext, fEndX, fEndY, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiLayout(pContext) == XUI_OK, "establish deferred Window preview");
+		pPreview = xuiOverlayTop(pContext);
+		XUI_TEST_CHECK(pPreview != NULL && xuiOverlayGetOwner(pPreview) == pWindow,
+			"move or resize has an owned preview");
+	}
+	XUI_TEST_CHECK(xuiWindowSetShowTitleBar(pWindow, 1) == XUI_OK &&
+		xuiWindowSetChrome(pWindow, fTitle, fBorder, fGrip, fButton) == XUI_OK &&
+		xuiWindowSetChrome(pWindow, NAN, fBorder, fGrip, fButton) == XUI_ERROR_INVALID_ARGUMENT &&
+		xuiGetPointerCapture(pContext) == pOwner && xuiWindowGetActivePart(pWindow) == iPart &&
+		xuiWindowGetChangeCount(pWindow) == iBefore, "no-op or invalid chrome keeps the press armed");
+
+	if ( bReject ) {
+		/* Fill the inline damage list away from both the Window and its preview. */
+		xuiClearDamage(pContext);
+		for ( int i = 0; i < 8; ++i ) {
+			XUI_TEST_CHECK(xuiInvalidateRect(pContext, (xui_rect_i_t){600, 400 + 4 * i, 1, 1}) == XUI_OK,
+				"fill Window damage list");
+		}
+		XUI_TEST_CHECK(xuiGetDamageRects(pContext, NULL, 0) == 8 &&
+			xrtAllocationBudgetCreate(1, &pBudget), "prepare real damage growth failure");
+	}
+	xallocationscope tScope = {0};
+	XUI_TEST_CHECK(!bReject || xrtAllocationBudgetEnter(pBudget, &tScope), "enter damage growth quota");
+	iRet = bMetrics ? xuiWindowSetChrome(pWindow, fTitle + 12, fBorder, fGrip, fButton) :
+		xuiWindowSetShowTitleBar(pWindow, 0);
+	XUI_TEST_CHECK(!bReject || xrtAllocationBudgetLeave(&tScope), "leave damage growth quota");
+	XUI_TEST_CHECK(!bReject || xrtAllocationBudgetInfo(pBudget, &tInfo), "read damage growth quota");
+	printf("Window %s %s during %s: status=%d, title=%d, same capture=%d, active=%d, changes=%d, rejects=%llu\n",
+		bMetrics ? "metrics" : "title visibility", bReject ? "rejected" : "changed", sPart,
+		iRet, xuiWindowGetShowTitleBar(pWindow), xuiGetPointerCapture(pContext) == pOwner,
+		xuiWindowGetActivePart(pWindow), xuiWindowGetChangeCount(pWindow) - iBefore,
+		(unsigned long long)tInfo.Rejections);
+	if ( bReject ) {
+		XUI_TEST_CHECK(iRet == XUI_ERROR_OUT_OF_MEMORY && tInfo.Rejections > 0 &&
+			xuiGetDamageRects(pContext, NULL, 0) == 8,
+			"chrome setter reports actual damage allocation failure");
+		XUI_TEST_CHECK(xuiWindowGetShowTitleBar(pWindow) && xuiWindowGetResizeEdges(pWindow) == iEdges &&
+			xuiWindowGetChangeCount(pWindow) == iBefore && xuiGetPointerCapture(pContext) == pOwner &&
+			xuiWindowGetActivePart(pWindow) == iPart && xuiWindowGetChrome(pWindow, &fAfter, NULL, NULL, NULL) == XUI_OK &&
+			fAfter == fTitle && (pPreview == NULL || (xuiOverlayTop(pContext) == pPreview &&
+				xuiOverlayGetOwner(pPreview) == pWindow && xuiWidgetGetEffectiveVisible(pPreview))),
+			"rejected chrome must preserve visibility, edges, change count, capture and preview");
+		XUI_TEST_CHECK(xuiLayout(pContext) == XUI_OK && xuiWidgetGetEffectiveVisible(pButton) &&
+			xuiWindowGetTitleBarRect(pWindow).fH == tTitle.fH, "rejected chrome keeps the old layout");
+	} else {
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+			xuiWindowGetActivePart(pWindow) == XUI_WINDOW_PART_NONE &&
+			(pPreview == NULL || !xuiWidgetGetEffectiveVisible(pPreview)) &&
+			xuiWindowGetShowTitleBar(pWindow) == bMetrics &&
+			xuiWindowGetChangeCount(pWindow) == iBefore + !bMetrics && xuiLayout(pContext) == XUI_OK &&
+			xuiWidgetGetEffectiveVisible(pButton) == bMetrics &&
+			xuiWindowGetTitleBarRect(pWindow).fH == (bMetrics ? tTitle.fH + 12 : 0),
+			"changed chrome cancels capture and lays out the new title");
+	}
+	XUI_TEST_CHECK(__xuiWindowDispatchUp(pContext, fEndX, fEndY) == XUI_OK &&
+		xuiGetPointerCapture(pContext) == NULL && xuiWindowGetActivePart(pWindow) == XUI_WINDOW_PART_NONE,
+		"pointer-up retires the chrome interaction");
+	tAfter = xuiWidgetGetRect(pWindow);
+	XUI_TEST_CHECK(xuiWindowIsMaximized(pWindow) == (bReject && iPart == XUI_WINDOW_PART_MAXIMIZE),
+		"only pointer-up after a rejected change activates Maximize");
+	if ( !xuiWindowIsMaximized(pWindow) ) {
+		XUI_TEST_CHECK(tAfter.fX == tInitial.fX + (bReject && iPart == XUI_WINDOW_PART_TITLE_BAR ? 25 : 0) &&
+			tAfter.fY == tInitial.fY + (bReject && iPart == XUI_WINDOW_PART_TITLE_BAR ? 12 : 0) &&
+			tAfter.fW == tInitial.fW + (bReject && iPart == XUI_WINDOW_PART_RESIZE ? 25 : 0) && tAfter.fH == tInitial.fH,
+			"only pointer-up after a rejected change commits preview geometry");
+	}
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	if ( pBudget != NULL ) xrtAllocationBudgetFree(pBudget);
+	return iFailed;
+}
+
 static int __xuiWindowWarmChromeTest(void)
 {
 	enum { FRAMES = 128 };
@@ -1241,6 +1351,14 @@ int main(void)
 	iFailed += __xuiWindowAccessibilityTest();
 	iFailed += __xuiWindowCaptionCaptureTest(0);
 	iFailed += __xuiWindowCaptionCaptureTest(1);
+	const int arrParts[] = {XUI_WINDOW_PART_MAXIMIZE, XUI_WINDOW_PART_TITLE_BAR, XUI_WINDOW_PART_RESIZE};
+	for ( size_t i = 0; i < sizeof(arrParts) / sizeof(arrParts[0]); ++i ) {
+		for ( int bMetrics = 0; bMetrics <= 1; ++bMetrics ) {
+			for ( int bReject = 0; bReject <= 1; ++bReject ) {
+				iFailed += __xuiWindowChromeCaptureTest(arrParts[i], bMetrics, bReject);
+			}
+		}
+	}
 	size_t iPeak = 0, iProbe = 0;
 	int iQuotaFailed = __xuiWindowConstructorQuota(512 * 1024, 0, &iPeak);
 	if ( !iQuotaFailed && iPeak > 2 ) {
