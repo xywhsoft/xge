@@ -5014,6 +5014,7 @@ static int __xuiTableViewSetColumnWidthOperation(xui_widget pWidget, int iColumn
 static int __xuiTableViewGetRowCountOperation(xui_widget pWidget)
 {
 	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	return __xuiTableViewSyncRowCount(pWidget, pData);
 }
 
@@ -5621,13 +5622,19 @@ XUI_API int xuiTableViewSetColumnWidth(xui_widget pWidget, int iColumn, float fW
 	return iRet;
 }
 
-XUI_API int xuiTableViewGetRowCount(xui_widget pWidget)
+int xuiInternalTableViewGetRowCountChecked(xui_widget pWidget)
 {
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	int iRet;
 	xuiInternalOperationEnter(pContext);
 	iRet = __xuiTableViewGetRowCountOperation(pWidget);
 	xuiInternalOperationLeave(pContext);
+	return iRet;
+}
+
+XUI_API int xuiTableViewGetRowCount(xui_widget pWidget)
+{
+	int iRet = xuiInternalTableViewGetRowCountChecked(pWidget);
 	return (iRet < 0) ? 0 : iRet;
 }
 

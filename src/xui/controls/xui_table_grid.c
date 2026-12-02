@@ -14,6 +14,12 @@
 #define XUI_TABLE_GRID_EDITOR_DATE	5
 #define XUI_TABLE_GRID_EDITOR_TEXTAREA	6
 
+typedef enum xui_table_grid_commit_result_t {
+	XUI_TABLE_GRID_COMMIT_BLOCKED,
+	XUI_TABLE_GRID_COMMIT_OK,
+	XUI_TABLE_GRID_COMMIT_TARGET_GONE,
+} xui_table_grid_commit_result_t;
+
 typedef struct xui_table_grid_key_route_t {
 	xui_widget pGrid;
 	xui_widget_event_proc onKey;
@@ -73,6 +79,7 @@ typedef struct xui_table_grid_data_t {
 	int iPickerCount;
 	int iChangeCount;
 	uint64_t iAdapterGeneration;
+	uint64_t iEditGeneration;
 	int bCommitting;
 	int bStartingEdit;
 	uint32_t arrDefaultPalette[XUI_COLOR_PICKER_PALETTE_CAPACITY];
@@ -831,6 +838,7 @@ static const char* __xuiTableGridCurrentEditorValue(xui_table_grid_data_t* pData
 static void __xuiTableGridClearEditState(xui_table_grid_data_t* pData)
 {
 	if ( pData == NULL ) return;
+	++pData->iEditGeneration;
 	pData->iEditingRow = -1;
 	pData->iEditingColumn = -1;
 	pData->iEditingType = XUI_TABLE_CELL_TYPE_TEXT;
@@ -838,7 +846,20 @@ static void __xuiTableGridClearEditState(xui_table_grid_data_t* pData)
 	pData->sOriginalValue[0] = '\0';
 }
 
-static int __xuiTableGridCommitValue(xui_widget pWidget, xui_table_grid_data_t* pData, const char* sValue)
+static xui_table_grid_commit_result_t __xuiTableGridCheckCommitTarget(
+	xui_widget pWidget, xui_table_grid_data_t* pData, int iRow, int iColumn)
+{
+	uint64_t iGeneration = pData->iAdapterGeneration;
+	/* The public count collapses provider errors into zero. */
+	int iRows = xuiInternalTableViewGetRowCountChecked(pData->pTable);
+	if ( !__xuiTableGridWidgetAlive(pWidget, pData) || pData->iAdapterGeneration != iGeneration || iRows < 0 )
+		return XUI_TABLE_GRID_COMMIT_BLOCKED;
+	return iRow >= iRows || iColumn >= xuiTableViewGetColumnCount(pData->pTable)
+		? XUI_TABLE_GRID_COMMIT_TARGET_GONE : XUI_TABLE_GRID_COMMIT_OK;
+}
+
+static xui_table_grid_commit_result_t __xuiTableGridCommitValue(
+	xui_widget pWidget, xui_table_grid_data_t* pData, const char* sValue)
 {
 	xui_table_grid_validate_proc onValidate;
 	xui_table_grid_set_proc onSet;
@@ -853,23 +874,29 @@ static int __xuiTableGridCommitValue(xui_widget pWidget, xui_table_grid_data_t* 
 	int iActiveEditor;
 	int bAccepted;
 	int bChanged;
-    uint64_t adapterGeneration;bool ownedAdapter;
+	xui_table_grid_commit_result_t iResult;
+	uint64_t iAdapterGeneration;
+	bool bOwnedAdapter;
 
-	if ( pData == NULL || pData->bCommitting ) return 0;
+	if ( pData == NULL || pData->bCommitting ) return XUI_TABLE_GRID_COMMIT_BLOCKED;
 	snprintf(sStable, sizeof(sStable), "%s", (sValue != NULL) ? sValue : "");
 	sStable[sizeof(sStable) - 1] = '\0';
 	iRow = pData->iEditingRow;
 	iColumn = pData->iEditingColumn;
 	iType = pData->iEditingType;
 	iActiveEditor = pData->iActiveEditor;
-    ownedAdapter=pData->bAdapterOwned;adapterGeneration=pData->iAdapterGeneration;
+	pData->bCommitting = 1;
+	iResult = __xuiTableGridCheckCommitTarget(pWidget, pData, iRow, iColumn);
+	if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return XUI_TABLE_GRID_COMMIT_OK;
+	if ( iResult != XUI_TABLE_GRID_COMMIT_OK ) goto done;
+	bOwnedAdapter = pData->bAdapterOwned;
+	iAdapterGeneration = pData->iAdapterGeneration;
 	onValidate = pData->onValidate;
 	pValidateUser = pData->pValidateUser;
 	onSet = pData->onSet;
 	pSetUser = pData->pSetUser;
 	onChange = pData->onChange;
 	bChanged = strcmp(pData->sOriginalValue, sStable) != 0;
-	pData->bCommitting = 1;
 	if ( onValidate != NULL ) {
         xui_callback_snapshot_t validateSnapshot={0};
         int status=xuiInternalCallbackSnapshotBeginReported(pWidget,&pData->onValidate,&pValidateUser,&validateSnapshot);
@@ -878,9 +905,18 @@ static int __xuiTableGridCommitValue(xui_widget pWidget, xui_table_grid_data_t* 
         if(ownedValidate && bAccepted<0){status=bAccepted;bAccepted=0;}
         status=xuiInternalCallbackSnapshotEnd(&validateSnapshot,status);
         if(status!=XUI_OK){__xuiTableGridRecordFailure(xuiWidgetGetContext(pWidget),status);bAccepted=0;}
-		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return 1;
+		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return XUI_TABLE_GRID_COMMIT_OK;
+		if ( status == XUI_OK ) {
+			/* A normal validator return may have changed the model, even on rejection. */
+			if ( pData->iAdapterGeneration != iAdapterGeneration ) {
+				iResult = XUI_TABLE_GRID_COMMIT_BLOCKED;
+				goto done;
+			}
+			iResult = __xuiTableGridCheckCommitTarget(pWidget, pData, iRow, iColumn);
+			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return XUI_TABLE_GRID_COMMIT_OK;
+			if ( iResult != XUI_TABLE_GRID_COMMIT_OK ) goto done;
+		}
 		if ( bAccepted == 0 ) {
-			pData->bCommitting = 0;
 			pData->iRejectCount++;
 			if ( iActiveEditor == XUI_TABLE_GRID_EDITOR_INPUT && pData->pInput != NULL ) {
 				(void)xuiInputSetError(pData->pInput, 1);
@@ -888,30 +924,29 @@ static int __xuiTableGridCommitValue(xui_widget pWidget, xui_table_grid_data_t* 
 				pInput = xuiNumericInputGetInputWidget(pData->pNumeric);
 				if ( pInput != NULL ) (void)xuiInputSetError(pInput, 1);
 			}
-			return 0;
+			iResult = XUI_TABLE_GRID_COMMIT_BLOCKED;
+			goto done;
 		}
 	}
-    if(ownedAdapter && (!pData->bAdapterOwned || pData->iAdapterGeneration!=adapterGeneration)){
-        pData->bCommitting=0;return 0;
-    }
 	if ( bChanged ) {
-        if(ownedAdapter && pData->onSetOwned){
+        if(bOwnedAdapter && pData->onSetOwned){
             XUI_INTERNAL_CALLBACK_VOID(pWidget,pData->onSetOwned,xui_table_grid_set_proc,pData->pSetOwnedUser,pWidget,iRow,iColumn,sStable,iType);
-            if(!__xuiTableGridWidgetAlive(pWidget,pData))return 1;
+            if(!__xuiTableGridWidgetAlive(pWidget,pData))return XUI_TABLE_GRID_COMMIT_OK;
         }
-		if ( !ownedAdapter && onSet != NULL ) {
+		if ( !bOwnedAdapter && onSet != NULL ) {
 			onSet(pWidget, iRow, iColumn, sStable, iType, pSetUser);
-			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return 1;
+			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return XUI_TABLE_GRID_COMMIT_OK;
 		}
 		pData->iCommitCount++;
 		pData->iChangeCount++;
 		if ( onChange != NULL ) {
 			XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onChange, xui_table_grid_change_proc, pData->pChangeUser, pWidget, iRow, iColumn, sStable, iType);
-			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return 1;
+			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return XUI_TABLE_GRID_COMMIT_OK;
 		}
 	}
+done:
 	pData->bCommitting = 0;
-	return 1;
+	return iResult;
 }
 
 static void __xuiTableGridSyncActiveEditorRect(xui_widget pWidget, xui_table_grid_data_t* pData)
@@ -923,20 +958,29 @@ static void __xuiTableGridSyncActiveEditorRect(xui_widget pWidget, xui_table_gri
 	int iColumn;
 	int iActiveEditor;
 	int iRet;
+	uint64_t iGeneration;
 
 	if ( pData->pTable == NULL || pData->bStartingEdit || pData->bCommitting ) return;
 	iRow = pData->iEditingRow;
 	iColumn = pData->iEditingColumn;
 	iActiveEditor = pData->iActiveEditor;
+	iGeneration = pData->iEditGeneration;
 	if ( iRow < 0 || iColumn < 0 ) return;
 	pEditor = __xuiTableGridActiveEditor(pData);
 	if ( pEditor == NULL && (iActiveEditor != XUI_TABLE_GRID_EDITOR_TEXTAREA ||
 	     !xuiPopupIsOpen(pData->pTextPopup)) ) return;
 	iRet = xuiTableViewGetCellRect(pData->pTable, iRow, iColumn, &tCell);
-	if ( !__xuiTableGridWidgetAlive(pWidget, pData) || pData->iEditingRow != iRow ||
-	     pData->iEditingColumn != iColumn || pData->iActiveEditor != iActiveEditor ) return;
+	if ( !__xuiTableGridWidgetAlive(pWidget, pData) || pData->iEditGeneration != iGeneration ) return;
 	if ( iRet != XUI_OK ) {
-		if ( pEditor != NULL ) (void)xuiWidgetSetVisible(pEditor, 0);
+		if ( iRet == XUI_ERROR_INVALID_ARGUMENT ) {
+			/* A provider can return the same error for a cell that still exists. */
+			pData->bCommitting = 1;
+			xui_table_grid_commit_result_t iTarget = __xuiTableGridCheckCommitTarget(pWidget, pData, iRow, iColumn);
+			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return;
+			pData->bCommitting = 0;
+			if ( iTarget == XUI_TABLE_GRID_COMMIT_TARGET_GONE )
+				(void)xuiTableGridEndEdit(pWidget, 0);
+		}
 		return;
 	}
 	tRect = tCell;
@@ -1042,6 +1086,7 @@ static void __xuiTableGridColorChange(xui_widget pWidget, uint32_t iColor, void*
 	xui_widget pGrid;
 	char sValue[XUI_TABLE_GRID_VALUE_CAPACITY];
 	const char* sHex;
+	xui_table_grid_commit_result_t iResult;
 
 	(void)pWidget;
 	(void)iColor;
@@ -1051,8 +1096,11 @@ static void __xuiTableGridColorChange(xui_widget pWidget, uint32_t iColor, void*
 	sHex = xuiColorPickerGetHex(pData->pColor);
 	snprintf(sValue, sizeof(sValue), "%s", (sHex != NULL) ? sHex : "");
 	sValue[sizeof(sValue) - 1] = '\0';
-	if ( __xuiTableGridCommitValue(pGrid, pData, sValue) != 0 ) {
-		if ( !__xuiTableGridWidgetAlive(pGrid, pData) ) return;
+	iResult = __xuiTableGridCommitValue(pGrid, pData, sValue);
+	if ( !__xuiTableGridWidgetAlive(pGrid, pData) ) return;
+	if ( iResult == XUI_TABLE_GRID_COMMIT_TARGET_GONE ) {
+		(void)xuiTableGridEndEdit(pGrid, 0);
+	} else if ( iResult == XUI_TABLE_GRID_COMMIT_OK ) {
 		snprintf(pData->sOriginalValue, sizeof(pData->sOriginalValue), "%s", sValue);
 		(void)xuiTableViewRefresh(pData->pTable);
 	}
@@ -2634,7 +2682,7 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		pData->iEditingColumn = iColumn;
 		pData->iEditingType = iType;
 		snprintf(pData->sOriginalValue, sizeof(pData->sOriginalValue), "%s", oldBool ? "true" : "false");
-		bOK = __xuiTableGridCommitValue(pWidget, pData, oldBool ? "false" : "true");
+		bOK = __xuiTableGridCommitValue(pWidget, pData, oldBool ? "false" : "true") == XUI_TABLE_GRID_COMMIT_OK;
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		__xuiTableGridClearEditState(pData);
 		(void)xuiTableViewRefresh(pData->pTable);
@@ -2782,11 +2830,14 @@ static int __xuiTableGridEndEditOperation(xui_widget pWidget, int bCommit)
 	if ( pData->bCommitting ) return 0;
 	if ( bCommit ) {
 		sValue = __xuiTableGridCurrentEditorValue(pData, sBuffer, (int)sizeof(sBuffer));
-		if ( __xuiTableGridCommitValue(pWidget, pData, sValue) == 0 ) {
+		xui_table_grid_commit_result_t iResult = __xuiTableGridCommitValue(pWidget, pData, sValue);
+		if ( iResult == XUI_TABLE_GRID_COMMIT_BLOCKED ) {
 			return 0;
 		}
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return 1;
-	} else {
+		bCommit = iResult == XUI_TABLE_GRID_COMMIT_OK;
+	}
+	if ( !bCommit ) {
 		pData->iCancelCount++;
 	}
 	__xuiTableGridClearEditState(pData);
