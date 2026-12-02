@@ -317,6 +317,81 @@ static void invoke_more(fixture_t* f)
 	OK(xuiWidgetPerformAccessibleAction(f->bar, node.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL));
 }
 
+static int customize_overflow_command(xui_widget bar, int index, int value, float x, float y, void* user)
+{
+	int dispatch = context_item(bar, index, value, x, y, user);
+	int status = xuiToolbarSetItemEnabled(bar, 5, 0);
+	return status == XUI_OK ? dispatch : status;
+}
+
+static void overflow_command_customization(fixture_t* f)
+{
+	OK(xuiMenuCreate(f->ctx, &f->overflow_menu, NULL));
+	if (!f->overflow_menu) return;
+	const xui_widget menu = f->overflow_menu, popup = xuiMenuGetPopupWidget(menu);
+	OK(xuiMenuSetSelect(menu, commit_overflow_item, f));
+	OK(xuiToolbarSetOverflow(f->bar, 1, 24, open_overflow_menu, f));
+	OK(xuiToolbarSetContextMenu(f->bar, customize_overflow_command, f));
+	OK(xuiToolbarSetOrientation(f->bar, XUI_ORIENTATION_HORIZONTAL));
+	OK(resize_bar(f, 0, 88));
+	OK(xuiSetFocusWidget(f->ctx, f->bar));
+	key(f, VK_END, 0x14f, 0);
+	int opens = f->overflow, commits = f->overflow_commits;
+	key(f, VK_RETURN, 0x1c, 0);
+	CHECK(f->overflow == opens + 1 && f->first == 1 && f->count == 5);
+	CHECK(xuiMenuIsOpen(menu) && xuiPopupIsOpen(popup));
+	OK(resize_bar(f, 0, 92));
+	OK(xuiToolbarSetItemEnabled(f->bar, 5, 1)); /* No state change. */
+	OK(xuiToolbarSetItemEnabled(f->bar, 0, 0)); /* Outside the popup's range. */
+	CHECK(xuiMenuIsOpen(menu) && xuiGetFocusWidget(f->ctx) == menu);
+	OK(xuiToolbarSetItemEnabled(f->bar, 0, 1));
+	key(f, VK_END, 0x14f, 0);
+	CHECK(xuiMenuGetHoverIndex(menu) == 4);
+
+	const xui_rect_t world = xuiWidgetGetWorldRect(f->bar), first = xuiToolbarGetItemRect(f->bar, 0);
+	const xui_event_t context = {.iSize = sizeof(context), .iType = XUI_EVENT_CONTEXT_MENU,
+		.pTarget = f->bar, .fX = world.fX + first.fX + first.fW / 2,
+		.fY = world.fY + first.fY + first.fH / 2};
+	const int menus = f->menus, bubbled = f->bubbled_menus;
+	/* Dispatch the hook directly so outside-click dismissal cannot mask a stale menu. */
+	OK(xuiDispatchEvent(f->ctx, &context));
+	CHECK(f->menus == menus + 1 && f->menu_index == 0 && f->menu_value == 100 && f->bubbled_menus == bubbled);
+	CHECK(!xuiToolbarIsItemEnabled(f->bar, 5) && xuiToolbarGetOverflowFirst(f->bar) == 1 &&
+		xuiToolbarGetOverflowCount(f->bar) == 5);
+	CHECK(!xuiMenuIsOpen(menu) && !xuiPopupIsOpen(popup) && focused(f, MORE));
+	key(f, VK_RETURN, 0x1c, 0);
+	CHECK(f->overflow_commits == commits);
+	CHECK(f->overflow == opens + 2 && xuiMenuIsOpen(menu));
+	if (!xuiMenuIsOpen(menu)) invoke_more(f);
+	const xui_menu_item_t* last = xuiMenuGetItem(menu, 4);
+	CHECK(last && last->iValue == 105 && !(last->iState & XUI_MENU_ITEM_ENABLED));
+	key(f, VK_END, 0x14f, 0);
+	CHECK(xuiMenuGetHoverIndex(menu) == 3);
+
+	OK(xuiToolbarSetItemEnabled(f->bar, 5, 1));
+	CHECK(!xuiMenuIsOpen(menu) && focused(f, MORE));
+	if (xuiMenuIsOpen(menu)) OK(xuiMenuClose(menu));
+	commits = f->overflow_commits;
+	key(f, VK_RETURN, 0x1c, 0);
+	key(f, VK_END, 0x14f, 0);
+	key(f, VK_RETURN, 0x1c, 0);
+	CHECK(f->overflow_commits == commits + 1 && f->overflow_index == 4 && f->overflow_value == 105);
+	CHECK(!xuiMenuIsOpen(menu) && f->overflow_commit_on_more && focused(f, MORE));
+
+	/* A closed shell reopened independently is no longer the tracked More menu. */
+	invoke_more(f);
+	OK(xuiMenuClose(menu));
+	OK(xuiMenuOpenAt(menu, f->bar, 12, 28));
+	OK(xuiToolbarSetItemEnabled(f->bar, 5, 0));
+	CHECK(xuiMenuIsOpen(menu) && xuiGetFocusWidget(f->ctx) == menu);
+	OK(xuiMenuClose(menu));
+	OK(xuiToolbarSetItemEnabled(f->bar, 5, 1));
+	OK(xuiToolbarSetContextMenu(f->bar, context_item, f));
+	OK(xuiToolbarSetOverflow(f->bar, 1, 24, select_more, f));
+	OK(xuiWidgetDestroyChecked(menu));
+	f->overflow_menu = NULL;
+}
+
 static void open_unfocused_popup(xui_widget bar, int first, int count, void* user)
 {
 	xui_widget popup = user;
@@ -773,6 +848,10 @@ static int frame(void* user)
 	printf("Toolbar item replacement during capture release: %d checks, %d failures\n",
 		checks - reentry_checks, failures - reentry_failures);
 	OK(xuiToolbarSetItems(f.bar, items, 6));
+	const int customization_checks = checks, customization_failures = failures;
+	overflow_command_customization(&f);
+	printf("Toolbar overflow command customization: %d checks, %d failures\n",
+		checks - customization_checks, failures - customization_failures);
 	const int identity_checks = checks, identity_failures = failures;
 	overflow_popup_identity(&f);
 	printf("Toolbar overflow popup identity: %d checks, %d failures\n",

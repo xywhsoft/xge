@@ -951,21 +951,26 @@ static void __xuiToolbarOverflowPopupRetired(void* pUser)
 	((xui_toolbar_data_t*)pUser)->pOverflowPopup = NULL;
 }
 
-static int __xuiToolbarCheckOverflowPopup(xui_widget pWidget, xui_toolbar_data_t* pData)
+static int __xuiToolbarCheckOverflowPopup(xui_widget pWidget, xui_toolbar_data_t* pData, int iEnablementIndex)
 {
 	xui_widget pPopup = pData->pOverflowPopup;
 	int bClose = 0;
 	if ( pPopup == NULL ) return XUI_OK;
+	/* An enablement edit only invalidates the commands represented by this popup. */
+	if ( iEnablementIndex >= 0 && (iEnablementIndex < pData->iPopupFirst ||
+	     iEnablementIndex - pData->iPopupFirst >= pData->iPopupCount) ) return XUI_OK;
 	/* A closed/reused or reowned popup no longer represents this activation. */
 	if ( __xuiToolbarOwnsOpenPopup(pWidget, pPopup) &&
 	     xuiPopupGetChangeCount(pPopup) == pData->iPopupChangeCount ) {
-		xui_toolbar_resolved_t tResolved;
-		__xuiToolbarResolve(pWidget, pData, &tResolved);
-		int iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( __xuiToolbarOverflowVisible(pData) && pData->iPopupFirst == pData->iOverflowFirst &&
-		     pData->iPopupCount == pData->iOverflowCount &&
-		     pData->iPopupItemsGeneration == pData->iItemsGeneration ) return XUI_OK;
+		if ( iEnablementIndex < 0 ) {
+			xui_toolbar_resolved_t tResolved;
+			__xuiToolbarResolve(pWidget, pData, &tResolved);
+			int iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( __xuiToolbarOverflowVisible(pData) && pData->iPopupFirst == pData->iOverflowFirst &&
+			     pData->iPopupCount == pData->iOverflowCount &&
+			     pData->iPopupItemsGeneration == pData->iItemsGeneration ) return XUI_OK;
+		}
 		bClose = 1;
 	}
 	/* Focus/close callbacks can retire either widget or activate More again. */
@@ -977,7 +982,7 @@ static int __xuiToolbarCheckOverflowPopup(xui_widget pWidget, xui_toolbar_data_t
 static int __xuiToolbarOverflowLayoutComplete(xui_widget pWidget, xui_rect_t tContent, void* pUser)
 {
 	(void)tContent;
-	return __xuiToolbarCheckOverflowPopup(pWidget, (xui_toolbar_data_t*)pUser);
+	return __xuiToolbarCheckOverflowPopup(pWidget, (xui_toolbar_data_t*)pUser, -1);
 }
 
 static void __xuiToolbarTrackOverflowPopup(xui_widget pWidget, xui_toolbar_data_t* pData,
@@ -1061,7 +1066,7 @@ static int __xuiToolbarActivateOverflow(xui_widget pWidget, xui_toolbar_data_t* 
 	     pData->iOverflowActivation == iActivation ) {
 		__xuiToolbarTrackOverflowPopup(pWidget, pData, pBefore, iBeforeCount,
 			iOverflowFirst, iOverflowCount, iItemsGeneration);
-		iRet = __xuiToolbarCheckOverflowPopup(pWidget, pData);
+		iRet = __xuiToolbarCheckOverflowPopup(pWidget, pData, -1);
 	}
 	if ( pBefore != arrBefore ) xrtFree(pBefore);
 	return xuiInternalCallbackSnapshotEnd(&tSnapshot, iRet);
@@ -2633,7 +2638,12 @@ static int __xuiToolbarSetItemEnabled(xui_widget pWidget, xui_toolbar_data_t* pD
 		return iRet;
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+#if XUI_ENABLE_POPUP
+	/* The open menu may have copied the old state; retire it before the next input. */
+	return __xuiToolbarCheckOverflowPopup(pWidget, pData, iIndex);
+#else
 	return XUI_OK;
+#endif
 }
 
 XUI_API int xuiToolbarSetItemEnabled(xui_widget pWidget, int iIndex, int bEnabled)
