@@ -20,7 +20,7 @@ enum { AUDIT_READONLY = WM_APP + 1, AUDIT_READONLY_ROUND_TRIP, AUDIT_PASSWORD,
 	AUDIT_PASSWORD_ROUND_TRIP, AUDIT_PROTECTED_TEXT, AUDIT_SET_SELECTION, AUDIT_GET_SELECTION,
 	AUDIT_CLIP, AUDIT_DESTROY_FIELD, AUDIT_TICK, AUDIT_SCROLL_FOCUS, AUDIT_SCROLL_PAINT,
 	AUDIT_SCROLL_SELECTION, AUDIT_RANGE_ASSIGN, AUDIT_RANGE_INSERT, AUDIT_RANGE_DELETE,
-	AUDIT_RANGE_HISTORY, AUDIT_RANGE_DRAG };
+	AUDIT_RANGE_HISTORY, AUDIT_RANGE_DRAG, AUDIT_RANGE_GRAPHEME };
 enum { EVENT_READONLY, EVENT_PASSWORD, EVENT_VALUE, EVENT_TEXT_AVAILABLE, EVENT_COUNT };
 enum { SCROLL_VIEWPORT_WIDTH = 300, SCROLL_VIEWPORT_HEIGHT = 160 };
 
@@ -132,6 +132,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		return 0;
 	case AUDIT_RANGE_HISTORY:
 		OK(wp ? xuiInputRedo(long_field) : xuiInputUndo(long_field));
+		return 0;
+	case AUDIT_RANGE_GRAPHEME:
+		OK(xuiInputSetText(long_field, "LeR"));
 		return 0;
 	case AUDIT_RANGE_DRAG: {
 		xui_rect_t r = xuiWidgetGetWorldRect(long_field);
@@ -477,13 +480,19 @@ static void check_native_text(HWND window, IUIAutomationElement* element, IUIAut
 	puts("Native Input selection, text and glyph scenario ran");
 }
 
-static IUIAutomationTextRange* find_text_range(IUIAutomationTextRange* container, const wchar_t* text)
+static IUIAutomationTextRange* query_text_range(IUIAutomationTextRange* container, const wchar_t* text, BOOL backward)
 {
 	IUIAutomationTextRange* result = NULL;
 	BSTR needle = SysAllocString(text);
 	REQUIRE(needle);
-	HR(IUIAutomationTextRange_FindText(container, needle, FALSE, FALSE, &result));
+	HR(IUIAutomationTextRange_FindText(container, needle, backward, FALSE, &result));
 	SysFreeString(needle);
+	return result;
+}
+
+static IUIAutomationTextRange* find_text_range(IUIAutomationTextRange* container, const wchar_t* text)
+{
+	IUIAutomationTextRange* result = query_text_range(container, text, FALSE);
 	REQUIRE(result);
 	return result;
 }
@@ -610,6 +619,91 @@ static void check_range_edits(HWND window, IUIAutomationElement* element)
 	puts("Native Input retained ranges followed edits, history and drag");
 }
 
+static void check_same_glyph_box(IUIAutomationTextRange* component, IUIAutomationTextRange* whole)
+{
+	SAFEARRAY *a = NULL, *b = NULL;
+	HR(IUIAutomationTextRange_GetBoundingRectangles(component, &a));
+	HR(IUIAutomationTextRange_GetBoundingRectangles(whole, &b));
+	int rectangles = a && b && a->rgsabound[0].cElements == 4 && b->rgsabound[0].cElements == 4;
+	CHECK(rectangles);
+	if (rectangles) {
+		int same = 1;
+		for (LONG i = 0; i < 4; ++i) {
+			double x, y;
+			HR(SafeArrayGetElement(a, &i, &x));
+			HR(SafeArrayGetElement(b, &i, &y));
+			same = same && x == y;
+		}
+		CHECK(same);
+	}
+	if (a) SafeArrayDestroy(a);
+	if (b) SafeArrayDestroy(b);
+}
+
+static void check_grapheme_ranges(HWND window, IUIAutomationElement* element)
+{
+	IUIAutomationTextPattern* pattern = check_text_pattern(element, TRUE);
+	IUIAutomationTextRange *document = NULL, *clone = NULL;
+	int order = 1, moved = 0;
+	if (!pattern) return;
+	SendMessageW(window, AUDIT_SCROLL_FOCUS, TRUE, 0);
+	SendMessageW(window, AUDIT_RANGE_GRAPHEME, 0, 0);
+	HR(IUIAutomationTextPattern_get_DocumentRange(pattern, &document));
+	REQUIRE(document);
+	IUIAutomationTextRange* retained = find_text_range(document, L"e");
+	SendMessageW(window, AUDIT_RANGE_INSERT, 2, 0x301);
+	check_range_text(document, L"Le\x0301R");
+	check_range_text(retained, L"e");
+	IUIAutomationTextRange* base = query_text_range(document, L"e", FALSE);
+	IUIAutomationTextRange* mark = query_text_range(document, L"\x0301", FALSE);
+	IUIAutomationTextRange* glyph = find_text_range(document, L"e\x0301");
+	CHECK(base != NULL);
+	CHECK(mark != NULL);
+	if (!base) HR(IUIAutomationTextRange_Clone(retained, &base));
+	check_range_text(base, L"e");
+	check_same_glyph_box(base, glyph);
+	if (mark) {
+		check_range_text(mark, L"\x0301");
+		HR(IUIAutomationTextRange_CompareEndpoints(base, TextPatternRangeEndpoint_End,
+			mark, TextPatternRangeEndpoint_Start, &order));
+		CHECK(order == 0);
+		check_same_glyph_box(mark, glyph);
+		HR(IUIAutomationTextRange_ExpandToEnclosingUnit(mark, TextUnit_Character));
+		check_range_text(mark, L"e\x0301");
+		IUIAutomationTextRange_Release(mark);
+	}
+	HR(IUIAutomationTextRange_Clone(base, &clone));
+	HR(IUIAutomationTextRange_MoveEndpointByUnit(clone, TextPatternRangeEndpoint_End,
+		TextUnit_Character, 1, &moved));
+	CHECK(moved == 1);
+	check_range_text(clone, L"e\x0301");
+	HR(IUIAutomationTextRange_Select(base));
+	check_selection_text(pattern, L"e\x0301");
+	check_range_text(base, L"e"); /* Visual selection does not rewrite the UIA range. */
+	SendMessageW(window, AUDIT_RANGE_HISTORY, 0, 0);
+	check_range_text(retained, L"e");
+	SendMessageW(window, AUDIT_RANGE_HISTORY, 1, 0);
+	check_range_text(retained, L"e");
+	SendMessageW(window, AUDIT_RANGE_INSERT, 4, 0x301);
+	IUIAutomationTextRange* first = query_text_range(document, L"\x0301", FALSE);
+	IUIAutomationTextRange* last = query_text_range(document, L"\x0301", TRUE);
+	CHECK(first && last);
+	if (first && last) {
+		HR(IUIAutomationTextRange_CompareEndpoints(first, TextPatternRangeEndpoint_End,
+			last, TextPatternRangeEndpoint_Start, &order));
+		CHECK(order == 0);
+	}
+	if (first) IUIAutomationTextRange_Release(first);
+	if (last) IUIAutomationTextRange_Release(last);
+	IUIAutomationTextRange_Release(clone);
+	IUIAutomationTextRange_Release(glyph);
+	IUIAutomationTextRange_Release(base);
+	IUIAutomationTextRange_Release(retained);
+	IUIAutomationTextRange_Release(document);
+	IUIAutomationTextPattern_Release(pattern);
+	puts("Native Input logical text ranges and grapheme geometry scenario ran");
+}
+
 static void check_revoked_range(IUIAutomationTextRange* range)
 {
 	BSTR text = NULL;
@@ -666,6 +760,7 @@ static DWORD WINAPI client_thread(void* arg)
 	IUIAutomationElement* long_edit = find_input(client, host, L"Audit long input");
 	check_text_scroll(window, long_edit);
 	check_range_edits(window, long_edit);
+	check_grapheme_ranges(window, long_edit);
 	IUIAutomationElement_Release(long_edit);
 	check_edit_role(edit, FALSE);
 	check_protected(password);

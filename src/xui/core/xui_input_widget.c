@@ -3686,8 +3686,9 @@ static void input_text_release(xui_internal_accessible_text_range* base)
 
 static int input_text_clamp(const xui_input_data_t* data, uint64_t at)
 {
-	return at >= (uint64_t)data->iTextLength ? data->iTextLength :
-		__xuiInputUtf8Clamp(data->sText, data->iTextLength, (int)at);
+	if ( at >= (uint64_t)data->iTextLength ) return data->iTextLength;
+	while ( at && ((unsigned char)data->sText[at] & 0xc0) == 0x80 ) --at;
+	return (int)at;
 }
 
 static void input_text_bounds(const xui_input_data_t* data,
@@ -3695,6 +3696,20 @@ static void input_text_bounds(const xui_input_data_t* data,
 {
 	*first = input_text_clamp(data, (uint64_t)range->first);
 	*last = input_text_clamp(data, (uint64_t)range->last);
+}
+
+static void input_text_geometry_bounds(const xui_input_data_t* data,
+	const xui_input_text_range* range, int* first, int* last)
+{
+	int a, b;
+	input_text_bounds(data, range, &a, &b);
+	/* A literal text range can split a grapheme. Painting and editing cannot. */
+	*first = __xuiInputUtf8Clamp(data->sText, data->iTextLength, a);
+	*last = *first;
+	if ( a != b ) {
+		int start = __xuiInputUtf8Clamp(data->sText, data->iTextLength, b);
+		*last = start == b ? b : __xuiInputUtf8Next(data->sText, data->iTextLength, start);
+	}
 }
 
 static void input_text_assign(xui_input_text_range* range, int first, int last)
@@ -3821,7 +3836,8 @@ static int input_text_step(const xui_input_data_t* data, int unit, int at, bool 
 static int input_text_unit_start(const xui_input_data_t* data, int unit, int at)
 {
 	if ( unit == XUI_INTERNAL_TEXT_GRAPHEME )
-		return at == data->iTextLength ? input_text_step(data, unit, at, false) : at;
+		return at == data->iTextLength ? input_text_step(data, unit, at, false) :
+			__xuiInputUtf8Clamp(data->sText, data->iTextLength, at);
 	if ( unit == XUI_INTERNAL_TEXT_WORD ) {
 		int first, last;
 		if ( xuiInternalTextWordRange(data->sText, data->iTextLength, at,
@@ -3922,7 +3938,9 @@ static int input_text_find(xui_internal_accessible_text_range* base, const char*
 			last = end;
 			if ( !backward ) break;
 		}
-		offset = (size_t)(__xuiInputUtf8Next(data->sText, data->iTextLength, start) - a);
+		/* Advance by a scalar to preserve overlapping matches, even within one grapheme. */
+		offset = match.Span.Begin + 1;
+		while ( offset < text.Size && ((unsigned char)data->sText[a + offset] & 0xc0) == 0x80 ) ++offset;
 		if ( offset >= text.Size ) break;
 	}
 	xrtRegexMatcherFree(matcher);
@@ -3963,7 +3981,7 @@ static int input_text_rects(xui_internal_accessible_text_range* base,
 	int a, b;
 	*count = 0;
 	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	input_text_bounds(data, range, &a, &b);
+	input_text_geometry_bounds(data, range, &a, &b);
 	if ( a == b || data->bImeComposing ) return XUI_OK;
 	xui_rect_t content = input_text_content(widget);
 	xui_rect_t clip = input_text_clip(widget, content);
@@ -4008,6 +4026,7 @@ static int input_text_visible_range(xui_widget widget, xui_input_data_t* data, i
 			float right = left + visible.fW;
 			if ( left > 0 )
 				result = __xuiInputTextShapeHitTest(widget, data, resolved.pFont, left, 1, first);
+			if ( result == XUI_OK ) *first = __xuiInputUtf8Clamp(data->sText, data->iTextLength, *first);
 			if ( result == XUI_OK && right < line.fW ) {
 				result = __xuiInputTextShapeHitTest(widget, data, resolved.pFont,
 					nextafterf(right, left), 1, last);
@@ -4028,7 +4047,7 @@ static int input_text_select(xui_internal_accessible_text_range* base)
 	if ( !data ) return XUI_ERROR_INVALID_STATE;
 	if ( data->bImeComposing || !xuiInternalAccessibilityCanAct(widget) )
 		return XUI_ERROR_UNSUPPORTED;
-	input_text_bounds(data, range, &a, &b);
+	input_text_geometry_bounds(data, range, &a, &b);
 	return xuiWidgetPerformAccessibleSelection(widget, 1, a, b);
 }
 
@@ -4044,7 +4063,7 @@ static int input_text_scroll(xui_internal_accessible_text_range* base, int align
 	xui_rect_t content = input_text_content(widget);
 	xui_rect_t clip = input_text_clip(widget, content);
 	if ( clip.fW <= 0 || clip.fH <= 0 ) return XUI_OK;
-	input_text_bounds(data, range, &first, &last);
+	input_text_geometry_bounds(data, range, &first, &last);
 	int result = __xuiInputTextEditBegin(widget, data, &scope);
 	if ( result != XUI_OK ) return result;
 	__xuiInputResolve(widget, data, &resolved);
@@ -4108,7 +4127,8 @@ static int __xuiInputCreateTextRange(xui_widget widget, uint64_t id,
 		if ( result != XUI_OK ) return result;
 		double x = visible.fW > 0 && visible.fH > 0 ?
 			fmax(visible.fX, fmin((double)visible.fX + visible.fW, request->x)) : world.fX;
-		a = b = __xuiInputCursorFromPoint(widget, data, (float)(x - world.fX));
+		a = __xuiInputCursorFromPoint(widget, data, (float)(x - world.fX));
+		a = b = __xuiInputUtf8Clamp(data->sText, data->iTextLength, a);
 		result = __xuiInputTextEditEnd(widget, data, &scope, XUI_OK);
 		if ( result != XUI_OK ) return result;
 		if ( !__xuiInputAlive(widget->pContext, widget, data) || data->bPassword )
