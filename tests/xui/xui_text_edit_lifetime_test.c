@@ -136,11 +136,14 @@ static int run_case(const char* name)
 		CHECK(&s, xuiSetFocusWidget(s.context, s.edit) == XUI_OK, "focus TextEdit");
 		CHECK(&s, xuiTextEditSetChange(s.edit, destroy_change, &s) == XUI_OK,
 			"set destructive change callback");
-		CHECK(&s, xuiInputText(s.context, 'A') == XUI_OK, "queue text input");
-		i = xuiDispatchPendingEvents(s.context);
-		CHECK(&s, i == XUI_OK || (s.contextDestroyed &&
-			(i == XUI_ERROR_INVALID_STATE || i == XUI_ERROR_INVALID_ARGUMENT)),
-			"dispatch destructive change callback");
+		CHECK(&s, xuiInputText(s.context, 'A') == XUI_OK, "send text input");
+		/* The synchronous change callback can destroy the context before input returns. */
+		if (!s.contextDestroyed) {
+			i = xuiDispatchPendingEvents(s.context);
+			CHECK(&s, i == XUI_OK || (s.contextDestroyed &&
+				(i == XUI_ERROR_INVALID_STATE || i == XUI_ERROR_INVALID_ARGUMENT)),
+				"dispatch pending text input events");
+		}
 		CHECK(&s, s.callbacks == 1, "one destructive change callback");
 	} else if (strcmp(name, "selection_destroy_widget") == 0) {
 		CHECK(&s, xuiTextEditSetText(s.edit, "abc") == XUI_OK, "set selection seed text");
