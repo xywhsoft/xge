@@ -905,6 +905,15 @@ int main(int argc, char** argv)
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "keyboard context menu close");
 	iContextOpenBefore = tData.iContextOpen;
+	iRet = xuiInputKeyDown(pContext, XUI_KEY_F10, XUI_MOD_SHIFT);
+	if ( iRet == XUI_OK ) iRet = xuiInputKeyUp(pContext, XUI_KEY_F10, XUI_MOD_SHIFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && tData.iContextOpen == iContextOpenBefore + 1 &&
+		xuiOverlayTop(pContext) != NULL, "Shift+F10 opens the same timeline context menu once");
+	iRet = xuiInputKeyDown(pContext, XUI_KEY_ESCAPE, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK, "Shift+F10 context menu close");
+	iContextOpenBefore = tData.iContextOpen;
 	iRet = __xuiTimelineTestRightClick(pContext, 20.0f + 150.0f + 7.0f * 10.0f + 5.0f, 20.0f + 26.0f + (float)iLayerFx * 24.0f + 12.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK && tData.iContextOpen > iContextOpenBefore && xuiOverlayTop(pContext) != NULL, "right click context menu opening");
 	iContextCommandBefore = tData.iContextCommand;

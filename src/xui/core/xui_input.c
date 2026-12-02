@@ -2320,16 +2320,17 @@ static int __xuiInputKeyDownExOperation(xui_context pContext, int iKey, uint32_t
 			}
 			return XUI_OK;
 		}
-	} else if ( iKey == XUI_KEY_CONTEXT_MENU ) {
-		xui_rect_t tAnchor = xuiWidgetGetWorldRect(pContext->pFocusWidget);
-		__xuiInputInitEvent(&tEvent, XUI_EVENT_CONTEXT_MENU, pContext->pFocusWidget, NULL, pContext);
-		tEvent.iKey = iKey;
-		tEvent.iModifiers = iModifiers;
-		tEvent.fX = tAnchor.fX;
-		tEvent.fY = tAnchor.fY + tAnchor.fH;
-		iRet = __xuiInputDispatchEventWithFlags(pContext, &tEvent, &iFlags);
-		if ( iRet != XUI_OK ) {
-			return iRet;
+	} else if ( iKey == XUI_KEY_CONTEXT_MENU || (iKey == XUI_KEY_F10 && iModifiers == XUI_MOD_SHIFT) ) {
+		/* Preserve the physical key for handlers, but give the menu event one keyboard identity. */
+		if ( !bRepeat && pKeyTarget == pContext->pFocusWidget && xuiInternalInputFocusAllowed(pContext, pKeyTarget) ) {
+			xui_rect_t tAnchor = xuiWidgetGetWorldRect(pKeyTarget);
+			__xuiInputInitEvent(&tEvent, XUI_EVENT_CONTEXT_MENU, pKeyTarget, NULL, pContext);
+			tEvent.iKey = XUI_KEY_CONTEXT_MENU;
+			tEvent.iModifiers = iModifiers;
+			tEvent.fX = tAnchor.fX;
+			tEvent.fY = tAnchor.fY + tAnchor.fH;
+			iRet = __xuiInputDispatchEventWithFlags(pContext, &tEvent, &iFlags);
+			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( pResult != NULL ) {
 			*pResult |= XUI_INPUT_RESULT_CONSUMED;

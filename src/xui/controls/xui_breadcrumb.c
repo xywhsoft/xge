@@ -909,10 +909,6 @@ static int __xuiBreadcrumbEvent(xui_widget pWidget, const xui_event_t* pEvent, v
 			(void)__xuiBreadcrumbCancelPress(pWidget, pData);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		if ( pEvent->iKey == XUI_KEY_F10 && pEvent->iModifiers == XUI_MOD_SHIFT && pData->onContext != NULL ) {
-			iRet = __xuiBreadcrumbContextMenu(pWidget, pData, pEvent, 1);
-			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
 		if ( pEvent->iModifiers != 0 ) break;
 		if ( pEvent->iKey != XUI_KEY_ENTER && pEvent->iKey != XUI_KEY_SPACE &&
 		     pEvent->iKey != XUI_KEY_LEFT && pEvent->iKey != XUI_KEY_RIGHT &&

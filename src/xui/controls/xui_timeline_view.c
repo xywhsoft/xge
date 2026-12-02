@@ -2572,8 +2572,6 @@ static int __xuiTimeLineKeyDown(xui_widget pWidget, xui_timeline_view_data_t* pD
 	case XUI_KEY_DOWN:
 		iLayer = iLayer + 1;
 		break;
-	case XUI_KEY_CONTEXT_MENU:
-		return __xuiTimeLineKeyboardContextMenu(pWidget, pData);
 	default:
 		return XUI_OK;
 	}

@@ -172,6 +172,10 @@ static void check_hit(keyboard_test_t* pTest, int iPart, int iSeries, int iItem)
 	CHECK(pTest->iContexts == iContexts + 1, "one context callback");
 	CHECK(pTest->tHit.iPart == iPart && pTest->tHit.iSeries == iSeries &&
 		pTest->tHit.iItem == iItem, "keyboard and context share chart target");
+	key_down(pTest, XUI_KEY_F10, XUI_MOD_SHIFT);
+	key_up(pTest, XUI_KEY_F10);
+	CHECK(pTest->iContexts == iContexts + 2 && pTest->tHit.iPart == iPart &&
+		pTest->tHit.iSeries == iSeries && pTest->tHit.iItem == iItem, "Shift+F10 shares the chart keyboard target");
 }
 
 static void test_breadcrumb(void)
@@ -219,6 +223,9 @@ static void test_breadcrumb(void)
 	key(&t, XUI_KEY_END);
 	key(&t, XUI_KEY_CONTEXT_MENU);
 	CHECK(t.iContexts == 1 && t.iIndex == 2, "context menu follows keyboard focus");
+	key_down(&t, XUI_KEY_F10, XUI_MOD_SHIFT);
+	key_up(&t, XUI_KEY_F10);
+	CHECK(t.iContexts == 2 && t.iIndex == 2, "Shift+F10 opens one breadcrumb context menu at the same item");
 	key(&t, XUI_KEY_LEFT);
 	key(&t, XUI_KEY_ENTER);
 	CHECK(t.iIndex == 0, "left skips disabled");
