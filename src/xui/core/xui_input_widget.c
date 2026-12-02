@@ -4322,6 +4322,8 @@ static int __xuiInputDecorationConfigure(xui_widget pWidget, xui_input_decoratio
 			tPrepared.pLifetimeLinks = tRetired.pLifetimeLinks;
 			tPrepared.iActiveCalls = tRetired.iActiveCalls;
 			*pExisting = tPrepared;
+			/* Keep capture through release, but do not click a replacement action. */
+			if ( pData->pActiveDecoration == pExisting ) pData->pActiveDecoration = NULL;
 		} else {
 			tPrepared.iSide = iSide;
 			xui_input_decoration* ppList = __xuiInputDecorationListRef(pData, iSide);

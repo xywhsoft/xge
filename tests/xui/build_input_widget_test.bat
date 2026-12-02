@@ -37,4 +37,10 @@ if %errorlevel% neq 0 (
 )
 
 echo [XUI] Tests passed: %OUT%
+
+set "NATIVE_TEST=%OUT_DIR%\xui_input_widget_win32_decoration_test.exe"
+gcc %FLAGS% %INC% -o "%NATIVE_TEST%" tests\xui\xui_input_widget_win32_decoration_test.c tests\xui\xui_test_proxy.c %LIBS%
+if errorlevel 1 exit /b 1
+"%NATIVE_TEST%"
+if errorlevel 1 exit /b 1
 endlocal
