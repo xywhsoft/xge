@@ -53,12 +53,12 @@
 | `LIST_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十八批独立滚动容器列表与消息框) | `list_view` (含 `--keyboard-audit`、行启用状态变更时的焦点和范围选区), `list_virtual`, `list_virtual_owned`, `native_accessibility` (含 `--list-focus`), `run_list_view_audit.ps1` |
 | `TREE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十一批选择器失败回滚与树节点提交) | `tree_view` (含展开定位、装饰区命中和拖拽回调重入), `tree_view_scale`, `tree_adapter_lifetime`, `native_accessibility` |
 | `TABLE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十一批编辑器滚动表格原生动作窗口与通知) | `table_view` (含分数行高滚入回归), `table_view_win32` (双轴导航、表头裁剪及分数偏移), `table_view_column_visibility` (选区、提供者重入、草稿), `table_view_win32_accessibility` (隐藏列、禁用及可见虚拟单元格), `table_view_index`, `table_view_pixel`, `table_provider_lifetime`, `default_font_controls` |
-| `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十三批文档查找表格编辑与标签) | `table_grid`, `grid_focus`, `default_font_controls` |
+| `TABLE_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十五批菜单栏焦点表格编辑目标图表捕获与通知诊断) | `table_grid`, `run_table_grid_target_audit.ps1` (隐藏列、编辑草稿、提交后重新检查目标), `grid_focus`, `default_font_controls` |
 | `PROPERTY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十四批原生调用事件自动隐藏地址栏与属性编辑) | `property_grid`, `property_grid_editor_transition` (投影切换及编辑会话), `grid_focus`, `default_font_controls` |
 | `MESSAGE_LIST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十六批列表焦点与装饰区命中) | `message_list` (含辅助标题鼠标回归), `message_list_audit`, `message_list_interaction`, `message_document`, `default_font_controls` |
 | `TIMELINE_VIEW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `timeline_view` (含 `--audit`), `timeline_values`, `default_font_controls`, `selection_navigation` |
 | `MENU` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十三批toast-原生动作终端命中和对话框重开) | `menu`, `run_menu_win32_accessibility_audit.ps1` (连接失败边界、Invoke／Toggle、子菜单和禁用), `run_menu_interaction_audit.ps1`, `default_font_controls` |
-| `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十九批单选焦点输入法与原生菜单动作) | `menubar`, `menubar_pixel`, `menubar_win32_navigation` (禁用标题与空白处、对角线保护、原生键盘路由和回焦), `run_menu_interaction_audit.ps1`, `default_font_controls` |
+| `MENUBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十五批菜单栏焦点表格编辑目标图表捕获与通知诊断) | `menubar`, `menubar_pixel`, `menubar_win32_navigation` (禁用标题与空白处、对角线保护、原生键盘路由和运行时修改标题后回焦), `run_menu_interaction_audit.ps1`, `default_font_controls` |
 | `POPUP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `popup` (支持 `--benchmark`), `popup_focus`, `native_popup_matrix`, `run_cascader_win32_events_audit.ps1` (HWND 层的弹层加入、脱离和隐藏), `default_font_controls` |
 | `TOOLBAR` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十九批单选焦点输入法与原生菜单动作) | `toolbar`, `toolbar_pixel`, `toolbar_win32_audit` (菜单路由、溢出、重排和重入), `run_toolbar_win32_accessibility_audit.ps1` (命令身份、Focus／Invoke／Toggle、More 和回焦), `default_font_controls` |
 | `STATUSBAR` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第四十一批状态测量分区焦点与提示视口) | `statusbar` (含 32 项测量预算与代理重入), `statusbar_win32_accessibility`, `default_font_controls` |
@@ -70,8 +70,8 @@
 | `FILE_DIALOG` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十四批原生调用事件自动隐藏地址栏与属性编辑) | `file_dialog`, `run_file_dialog_session_test.ps1` (键鼠激活、覆盖确认及按键重复), `run_file_dialog_address_tab_audit.ps1` (正反向 Tab 与非法地址), `default_font_controls` |
 | `MSGBOX` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十三批toast-原生动作终端命中和对话框重开) | `msgbox`, `msgbox_win32_keyboard` (默认按钮隐藏或禁用、重开时的重复键、Tab 与回焦), `dialog_large_tree_perf`, `default_font_controls` |
 | `MSGTIP` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第四十二批提示标签轮滚面板命中与日期选择) | `msgtip` (含根尺寸滞后、空视口、独立触点和重开计时), `text_consumer_display`, `run_notification_audit.ps1` |
-| `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十四批原生调用事件自动隐藏地址栏与属性编辑) | `toast`, `toast_bounds` (极小视口、多指针、倒计时和节点枚举预算), `toast_keyboard` (宿主显式聚焦), `text_consumer_display`, `default_font_controls`, `run_notification_audit.ps1`, `run_toast_win32_notification_audit.ps1` (进程外播报、动作与 `Invoked` 事件) |
-| `CHART` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第五十四批弹层结构通知工具栏重排与图表命中) | `chart`, `chart_audit --perf` (绘图区命中、右键、缩放及预热范围查询), `chart_breadcrumb_keyboard` |
+| `TOAST` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十五批菜单栏焦点表格编辑目标图表捕获与通知诊断) | `toast`, `toast_bounds` (极小视口、多指针、倒计时和节点枚举预算), `toast_keyboard` (宿主显式聚焦), `text_consumer_display`, `default_font_controls`, `run_notification_audit.ps1`, `run_toast_win32_notification_audit.ps1` (进程外播报与原生 UIA 调用；`-RequireInputInvoked` 为仍失败的键鼠同帧关闭诊断) |
+| `CHART` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第六十五批菜单栏焦点表格编辑目标图表捕获与通知诊断) | `chart`, `chart_audit --perf` (绘图区命中、右键、缩放、平移／框选捕获及预热范围查询), `chart_breadcrumb_keyboard` |
 | `FLOW_GRAPH` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `flow_graph_widget`, `flow_graph_scale` |
 | `WORKFLOW` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第八批图表图编辑虚拟输入与原生承载) | `workflow_widget`, `workflow_interaction` |
 | `INVENTORY_GRID` | [专项](XUI_WIDGET_AUDIT_2026-11-30.md#第三十五批选择可见性与拖动边界) | `inventory_grid`, `native_accessibility`, `run_inventory_grid_audit.ps1 -Profile round19`, `selection_navigation` |
