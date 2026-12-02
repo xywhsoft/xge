@@ -13,7 +13,7 @@ typedef struct fixture_t {
 	xui_widget root, before, bar, middle_menu, disabled_menu, last_menu, submenu;
 	HWND window;
 	RECT client;
-	int selects, index, value;
+	int selects, index, value, f10;
 } fixture_t;
 
 static int checks, failures, ran;
@@ -89,6 +89,14 @@ static void select_item(xui_widget bar, int index, int value, void* user)
 	f->value = value;
 }
 
+static int count_hotkey(xui_widget widget, const xui_event_t* event, void* user)
+{
+	(void)widget;
+	(void)event;
+	++*(int*)user;
+	return XUI_EVENT_DISPATCH_STOP;
+}
+
 static int setup(fixture_t* f)
 {
 	const xui_menu_item_t choices[] = {
@@ -101,7 +109,7 @@ static int setup(fixture_t* f)
 		{.sText = "Other", .iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED},
 	};
 	f->window = (HWND)xgePlatformNativeHandle();
-	if (!f->window) return 0;
+	if (!f->window || !IsWindow(f->window)) return 0;
 	ShowWindow(f->window, SW_HIDE);
 	xuiTestProxyInit(&f->proxy);
 	if (!GetClientRect(f->window, &f->client) || f->client.right <= 0 || f->client.bottom <= 0 ||
@@ -111,6 +119,7 @@ static int setup(fixture_t* f)
 		xuiWidgetCreate(f->context, &f->before) != XUI_OK ||
 		xuiWidgetSetRect(f->before, (xui_rect_t){20, 80, 100, 28}) != XUI_OK ||
 		xuiWidgetSetFocusable(f->before, 1) != XUI_OK || xuiWidgetAddChild(f->root, f->before) != XUI_OK ||
+		xuiHotKeyRegister(f->context, f->before, XUI_KEY_F10, 0, count_hotkey, &f->f10) != XUI_OK ||
 		xuiMenuCreate(f->context, &f->middle_menu, NULL) != XUI_OK ||
 		xuiMenuCreate(f->context, &f->disabled_menu, NULL) != XUI_OK ||
 		xuiMenuCreate(f->context, &f->last_menu, NULL) != XUI_OK ||
@@ -170,6 +179,141 @@ static void test_navigation(fixture_t* f)
 	CHECK(xuiMenuBarGetHoverIndex(f->bar) == LAST && !xuiMenuBarIsOpen(f->bar));
 	bar_mouse(f, WM_MOUSEMOVE, DISABLED);
 	CHECK(xuiMenuBarGetHoverIndex(f->bar) == -1 && xuiGetFocusWidget(f->context) == f->before);
+}
+
+static void alt_edge(fixture_t* f, UINT scan, int down, int repeat, int ctrl)
+{
+	BYTE state[256];
+	CHECK(GetKeyboardState(state));
+	state[VK_MENU] = state[scan == 0x138 ? VK_RMENU : VK_LMENU] = down ? 0x80 : 0;
+	state[VK_CONTROL] = state[VK_LCONTROL] = ctrl ? 0x80 : 0;
+	CHECK(SetKeyboardState(state));
+	SendMessageW(f->window, down ? WM_SYSKEYDOWN : WM_SYSKEYUP, VK_MENU,
+		(LPARAM)(1u | (scan << 16) | 0x20000000u |
+			(down ? (repeat ? 0x40000000u : 0u) : 0xc0000000u)));
+}
+
+static void test_alt_down(fixture_t* f)
+{
+	const char* items[] = {"First", "Second"};
+	const xui_combobox_desc_t desc = {.iSize = sizeof(desc), .iMode = XUI_COMBOBOX_MODE_SELECT,
+		.iItemCount = 2, .arrItems = items};
+	xui_widget combo = NULL;
+	int status = xuiComboBoxCreate(f->context, &combo, &desc);
+	if (status == XUI_OK) status = xuiWidgetSetRect(combo, (xui_rect_t){180, 80, 180, 28});
+	if (status == XUI_OK) status = xuiWidgetAddChild(f->root, combo);
+	if (status == XUI_OK) status = xuiLayout(f->context);
+	if (status == XUI_OK) status = xuiSetFocusWidget(f->context, combo);
+	CHECK(status == XUI_OK);
+	if (status == XUI_OK) {
+		key_with_alt(f, VK_DOWN, 0x150, 1);
+		CHECK(xuiComboBoxIsOpen(combo) && xuiGetFocusWidget(f->context) != f->bar &&
+			!xuiMenuBarIsOpen(f->bar));
+		CHECK(xuiComboBoxClose(combo) == XUI_OK);
+	}
+	if (combo) xuiWidgetDestroy(combo);
+	CHECK(xuiSetFocusWidget(f->context, f->before) == XUI_OK);
+	CHECK(pump(f) == XUI_OK);
+}
+
+static void test_alt_blocked_by_modal(fixture_t* f)
+{
+	const xui_popup_desc_t desc = {.iSize = sizeof(desc), .pOwner = f->before, .bModal = 1,
+		.iFocusPolicy = XUI_POPUP_FOCUS_POPUP, .iOutsidePolicy = XUI_POPUP_OUTSIDE_IGNORE,
+		.fContentWidth = 160, .fContentHeight = 100};
+	xui_widget modal = NULL;
+	int status = xuiPopupCreate(f->context, &modal, &desc);
+	if (status == XUI_OK) status = xuiPopupSetOpen(modal, 1);
+	if (status == XUI_OK) status = pump(f);
+	CHECK(status == XUI_OK);
+	if (status == XUI_OK) {
+		CHECK(xuiGetFocusWidget(f->context) == modal && xuiWidgetGetEffectiveFocusable(f->bar));
+		alt_edge(f, 0x38, 1, 0, 0);
+		alt_edge(f, 0x38, 0, 0, 0);
+		status = pump(f);
+		printf("Bare Alt behind modal: pump=%d, modal focus=%d, bar hover=%d\n",
+			status, xuiGetFocusWidget(f->context) == modal, xuiMenuBarGetHoverIndex(f->bar));
+		CHECK(status == XUI_OK && xuiPopupIsOpen(modal) && xuiGetFocusWidget(f->context) == modal &&
+			xuiMenuBarGetHoverIndex(f->bar) == -1 && !xuiMenuBarIsOpen(f->bar));
+	}
+	if (modal) {
+		CHECK(xuiPopupSetOpen(modal, 0) == XUI_OK);
+		xuiWidgetDestroy(modal);
+	}
+	CHECK(xuiGetFocusWidget(f->context) == f->before && pump(f) == XUI_OK);
+}
+
+static void test_bare_alt(fixture_t* f)
+{
+	BYTE saved[256], state[256] = {0};
+	int selects = f->selects;
+	if (!GetKeyboardState(saved) || !SetKeyboardState(state)) { CHECK(0); return; }
+
+	alt_edge(f, 0x38, 1, 0, 0);
+	CHECK(pump(f) == XUI_OK);
+	int focused_on_down = xuiGetFocusWidget(f->context) == f->bar;
+	CHECK(xuiGetFocusWidget(f->context) == f->before && !xuiMenuBarIsOpen(f->bar));
+	alt_edge(f, 0x38, 1, 1, 0);
+	CHECK(pump(f) == XUI_OK);
+	CHECK(xuiGetFocusWidget(f->context) == f->before);
+	alt_edge(f, 0x38, 0, 0, 0);
+	CHECK(pump(f) == XUI_OK);
+	printf("Bare Alt HWND: down focus=%d, up focus=%d, up hover=%d, up open=%d\n", focused_on_down,
+		xuiGetFocusWidget(f->context) == f->bar, xuiMenuBarGetHoverIndex(f->bar), xuiMenuBarIsOpen(f->bar));
+	CHECK(xuiGetFocusWidget(f->context) == f->bar && xuiMenuBarGetHoverIndex(f->bar) == COMMAND &&
+		!xuiMenuBarIsOpen(f->bar));
+	alt_edge(f, 0x38, 0, 0, 0);
+	CHECK(pump(f) == XUI_OK);
+	CHECK(xuiGetFocusWidget(f->context) == f->bar);
+	alt_edge(f, 0x38, 1, 0, 0);
+	alt_edge(f, 0x38, 0, 0, 0);
+	CHECK(pump(f) == XUI_OK);
+	CHECK(xuiGetFocusWidget(f->context) == f->before && xuiMenuBarGetHoverIndex(f->bar) == -1);
+	CHECK(xuiMenuBarClose(f->bar) == XUI_OK); /* Keep later cases independent on baseline. */
+
+	test_alt_down(f);
+	key_with_alt(f, 'Q', 0x10, 1);
+	CHECK(xuiGetFocusWidget(f->context) == f->before && !xuiMenuBarIsOpen(f->bar));
+	SendMessageW(f->window, WM_KEYDOWN, 'Q', 0x00100001u);
+	alt_edge(f, 0x38, 1, 0, 0);
+	alt_edge(f, 0x38, 0, 0, 0);
+	SendMessageW(f->window, WM_KEYUP, 'Q', 0xc0100001u);
+	CHECK(pump(f) == XUI_OK);
+	CHECK(xuiGetFocusWidget(f->context) == f->before && !xuiMenuBarIsOpen(f->bar));
+	alt_edge(f, 0x138, 1, 0, 1);
+	SendMessageW(f->window, WM_KEYUP, VK_CONTROL, 0xc01d0001u);
+	alt_edge(f, 0x138, 0, 0, 0);
+	CHECK(pump(f) == XUI_OK);
+	CHECK(xuiGetFocusWidget(f->context) == f->before && !xuiMenuBarIsOpen(f->bar));
+
+	alt_edge(f, 0x38, 1, 0, 0);
+	SendMessageW(f->window, WM_KILLFOCUS, 0, 0);
+	SendMessageW(f->window, WM_SETFOCUS, 0, 0);
+	alt_edge(f, 0x38, 0, 0, 0);
+	CHECK(pump(f) == XUI_OK);
+	CHECK(xuiGetFocusWidget(f->context) == f->before && !xuiMenuBarIsOpen(f->bar));
+
+	key_with_alt(f, 'M', 0x32, 1);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->middle_menu && xuiGetFocusWidget(f->context) == f->bar);
+	key_with_alt(f, 'Q', 0x10, 1);
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->middle_menu && xuiGetFocusWidget(f->context) == f->bar);
+	alt_edge(f, 0x138, 1, 0, 1);
+	SendMessageW(f->window, WM_KEYDOWN, 'L', 0x00260001u);
+	SendMessageW(f->window, WM_KEYUP, 'L', 0xc0260001u);
+	alt_edge(f, 0x138, 0, 0, 1);
+	CHECK(pump(f) == XUI_OK);
+	printf("AltGr+L with Middle open: heading=%d\n", xuiMenuBarGetOpenIndex(f->bar));
+	CHECK(xuiMenuBarGetOpenMenu(f->bar) == f->middle_menu && !xuiMenuIsOpen(f->last_menu));
+	alt_edge(f, 0x138, 1, 0, 0);
+	alt_edge(f, 0x138, 0, 0, 0);
+	CHECK(pump(f) == XUI_OK);
+	CHECK(!xuiMenuBarIsOpen(f->bar) && !xuiMenuIsOpen(f->middle_menu) &&
+		xuiGetFocusWidget(f->context) == f->before);
+	CHECK(xuiMenuBarClose(f->bar) == XUI_OK);
+	test_alt_blocked_by_modal(f);
+	CHECK(f->f10 == 0 && f->selects == selects);
+	CHECK(xuiHotKeyUnregister(f->context, f->before, XUI_KEY_F10, 0) == XUI_OK);
+	CHECK(SetKeyboardState(saved));
 }
 
 static void test_disabled_click(fixture_t* f)
@@ -359,6 +503,7 @@ static int frame(void* user)
 	(void)user;
 	ran = setup(&f);
 	if (ran) {
+		test_bare_alt(&f);
 		test_navigation(&f);
 		test_disabled_click(&f);
 		test_switch_recovery(&f);

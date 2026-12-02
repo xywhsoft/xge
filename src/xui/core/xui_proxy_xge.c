@@ -9,6 +9,9 @@
 #include "xge_transfer_internal_api.h"
 #include "xge_graphics_internal.h"
 #include "xui_text_item_internal.h"
+#if defined(_WIN32) && XUI_ENABLE_MENUBAR
+#include "xui_menubar_win32_internal.h"
+#endif
 #if XUI_ENABLE_DOCUMENT_EDITOR
 #include "xui_document_ui.h"
 #endif
@@ -2481,6 +2484,75 @@ static bool __xuiProxyXgeHasNativeScan(const xge_input_event_t* pEvent)
 	return pEvent->iScanCode > 0 && !(pEvent->iFlags & XGE_INPUT_EVENT_FLAG_SYNTHETIC);
 }
 
+#if XUI_ENABLE_MENUBAR
+/* Win32 scan codes have eight scan bits plus the extended-key bit. Track
+ * held keys in queue order, not the end-of-frame snapshot from xgeKeyDown. */
+static struct {
+	uint8_t arrDown[0x200 / 8];
+	unsigned int iDownCount;
+	int iAltScan;
+} g_xuiProxyXgeBareAlt;
+
+static void __xuiProxyXgeResetBareAlt(void)
+{
+	memset(&g_xuiProxyXgeBareAlt, 0, sizeof(g_xuiProxyXgeBareAlt));
+}
+
+static bool __xuiProxyXgeBareAlt(const xge_input_event_t* pEvent, uint32_t iModifiers)
+{
+	switch ( pEvent->iType ) {
+	case XGE_EVENT_WINDOW_BLUR:
+	case XGE_EVENT_WINDOW_FOCUS:
+		__xuiProxyXgeResetBareAlt();
+		return false;
+	case XGE_EVENT_MOUSE_DOWN:
+	case XGE_EVENT_MOUSE_UP:
+	case XGE_EVENT_MOUSE_WHEEL:
+	case XGE_EVENT_MOUSE_CANCEL:
+	case XGE_EVENT_TOUCH_BEGIN:
+	case XGE_EVENT_TOUCH_END:
+		g_xuiProxyXgeBareAlt.iAltScan = 0;
+		return false;
+	case XGE_EVENT_KEY_DOWN:
+	case XGE_EVENT_KEY_UP:
+		break;
+	default:
+		return false;
+	}
+
+	int iScan = pEvent->iScanCode;
+	if ( !__xuiProxyXgeHasNativeScan(pEvent) || iScan >= 0x200 ) {
+		g_xuiProxyXgeBareAlt.iAltScan = 0;
+		return false;
+	}
+	bool bAlt = pEvent->iKey == XGE_KEY_LEFT_ALT || pEvent->iKey == XGE_KEY_RIGHT_ALT;
+	bool bArmed = bAlt && g_xuiProxyXgeBareAlt.iAltScan == iScan;
+	bool bDown = pEvent->iType == XGE_EVENT_KEY_DOWN;
+	uint8_t* pByte = &g_xuiProxyXgeBareAlt.arrDown[iScan / 8];
+	uint8_t iBit = (uint8_t)(1u << (iScan % 8));
+	if ( bDown ) {
+		bool bRepeat = (pEvent->iFlags & XGE_INPUT_EVENT_FLAG_REPEAT) != 0u;
+		if ( bAlt && iModifiers == XUI_MOD_ALT &&
+		     (bRepeat ? bArmed : g_xuiProxyXgeBareAlt.iDownCount == 0) ) {
+			g_xuiProxyXgeBareAlt.iAltScan = iScan;
+		} else {
+			g_xuiProxyXgeBareAlt.iAltScan = 0;
+		}
+		if ( !(*pByte & iBit) ) {
+			*pByte |= iBit;
+			++g_xuiProxyXgeBareAlt.iDownCount;
+		}
+		return false;
+	}
+	g_xuiProxyXgeBareAlt.iAltScan = 0;
+	if ( *pByte & iBit ) {
+		*pByte &= (uint8_t)~iBit;
+		--g_xuiProxyXgeBareAlt.iDownCount;
+	}
+	return bArmed && iModifiers == 0u;
+}
+#endif
+
 static bool __xuiProxyXgeSpaceRepeat(const xge_input_event_t* pEvent)
 {
 	return (pEvent->iFlags & XGE_INPUT_EVENT_FLAG_REPEAT) != 0u;
@@ -2865,6 +2937,9 @@ static void __xuiProxyXgeDetachIme(xui_context pContext)
 	if ( g_xuiProxyXgeImeTextContext == pContext ) {
 #ifdef _WIN32
 		__xuiProxyXgeResetSpaceRoute();
+#if XUI_ENABLE_MENUBAR
+		__xuiProxyXgeResetBareAlt();
+#endif
 #endif
 		(void)xgeImeSetCandidatePresenterReady(0);
 		(void)xgeImeSetTextClient(NULL);
@@ -3130,6 +3205,9 @@ static int __xuiProxyXgeBindImeTextClient(xui_context pContext)
 		}
 #ifdef _WIN32
 		__xuiProxyXgeResetSpaceRoute();
+#if XUI_ENABLE_MENUBAR
+		__xuiProxyXgeResetBareAlt();
+#endif
 #endif
 		g_xuiProxyXgeImeTextContext = pContext;
 		pContext->onImeFocusChanged = __xuiProxyXgeImeFocusChanged;
@@ -3208,6 +3286,14 @@ static int __xuiProxyXgePumpQueuedInput(xui_context pContext,
 			(float)tViewport.iW / (float)tWindowRect.fW);
 		iY = xuiInternalPixelFloor((tInput.fY - (float)tWindowRect.fY) *
 			(float)tViewport.iH / (float)tWindowRect.fH);
+#if defined(_WIN32) && XUI_ENABLE_MENUBAR
+		if ( g_xuiProxyXgeImeTextContext == pContext && __xuiProxyXgeBareAlt(&tInput, iModifiers) ) {
+			/* Route the gesture directly; do not synthesize a public Alt or F10 key. */
+			iRet = xuiInternalMenuBarWin32BareAlt(pContext);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( xuiInternalContextDestroyPending(pContext) ) return XUI_OK;
+		}
+#endif
 		switch ( tInput.iType ) {
 		case XGE_EVENT_MOUSE_MOVE:
 			iRet = xuiInputPointerMove(pContext, iX, iY, tInput.iButtons);

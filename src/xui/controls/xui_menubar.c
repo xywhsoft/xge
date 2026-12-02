@@ -2,6 +2,9 @@
 #if XUI_ENABLE_MENUBAR
 #include "xui_internal.h"
 #include "xui_pointer_press_internal.h"
+#ifdef _WIN32
+#include "xui_menubar_win32_internal.h"
+#endif
 
 #include <ctype.h>
 #include <limits.h>
@@ -1085,6 +1088,53 @@ static int __xuiMenuBarTrackItem(xui_widget pWidget, xui_menubar_data_t* pData,
 	return __xuiMenuBarSetHover(pWidget, pData, iIndex);
 }
 
+static int __xuiMenuBarToggleMode(xui_widget pWidget, xui_menubar_data_t* pData)
+{
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	int iRet;
+
+	if ( pContext->pMenuBarModeOwner == pWidget ) {
+		if ( pData->iOpen >= 0 || pData->tPointerOwner.bActive ) {
+			iRet = __xuiMenuBarCloseOpen(pWidget, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
+		}
+		iRet = __xuiMenuBarModeExit(pWidget, pData);
+	} else {
+		iRet = __xuiMenuBarModeEnter(pWidget, pData);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
+		int iIndex = (pData->iHover >= 0) ? pData->iHover : __xuiMenuBarNextEnabled(pData, -1, 1);
+		iRet = __xuiMenuBarSetHover(pWidget, pData, iIndex);
+	}
+	if ( iRet != XUI_OK ) return iRet;
+	return XUI_EVENT_DISPATCH_STOP;
+}
+
+static bool __xuiMenuBarCanUseHotkey(xui_widget pWidget)
+{
+	return xuiWidgetIsAttachedToContext(pWidget) && xuiWidgetGetEffectiveVisible(pWidget) &&
+		xuiWidgetGetEffectiveEnabled(pWidget);
+}
+
+#ifdef _WIN32
+int xuiInternalMenuBarWin32BareAlt(xui_context pContext)
+{
+	xui_menubar_data_t* pBar = __xuiMenuBarGetData(pContext->pMenuBarModeOwner);
+	if ( pBar == NULL || !xuiInternalInputFocusAllowed(pContext, pBar->pWidget) ) {
+		pBar = NULL;
+		/* The list is newest-first; prefer the first created eligible bar. */
+		for ( xui_menubar_data_t* pScan = pContext->pMenuBarList; pScan != NULL; pScan = pScan->pNext ) {
+			if ( xuiInternalInputFocusAllowed(pContext, pScan->pWidget) &&
+			     __xuiMenuBarNextEnabled(pScan, -1, 1) >= 0 ) pBar = pScan;
+		}
+	}
+	if ( pBar == NULL ) return XUI_OK;
+	int iRet = __xuiMenuBarToggleMode(pBar->pWidget, pBar);
+	return (iRet == XUI_EVENT_DISPATCH_STOP) ? XUI_OK : iRet;
+}
+#endif
+
 static int __xuiMenuBarHotkeyEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_menubar_data_t* pData;
@@ -1097,28 +1147,9 @@ static int __xuiMenuBarHotkeyEvent(xui_widget pWidget, const xui_event_t* pEvent
 	pData = __xuiMenuBarGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiWidgetIsAttachedToContext(pWidget) ||
-	     !xuiWidgetGetEffectiveVisible(pWidget) ||
-	     !xuiWidgetGetEffectiveEnabled(pWidget) ) return XUI_OK;
+	if ( !__xuiMenuBarCanUseHotkey(pWidget) ) return XUI_OK;
 	if ( pEvent->iKey == XUI_KEY_F10 && pEvent->iModifiers == 0u ) {
-		if ( pContext->pMenuBarModeOwner == pWidget ) {
-			if ( pData->iOpen >= 0 || pData->tPointerOwner.bActive ) {
-				iRet = __xuiMenuBarCloseOpen(pWidget, pData);
-				if ( iRet != XUI_OK ) return iRet;
-				if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
-			}
-			iRet = __xuiMenuBarModeExit(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		iRet = __xuiMenuBarModeEnter(pWidget, pData);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
-		iIndex = (pData->iHover >= 0) ? pData->iHover :
-			__xuiMenuBarNextEnabled(pData, -1, 1);
-		iRet = __xuiMenuBarSetHover(pWidget, pData, iIndex);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
+		return __xuiMenuBarToggleMode(pWidget, pData);
 	}
 	if ( xuiGetFocusWidget(pContext) == pWidget ) {
 		return XUI_OK;
@@ -1487,7 +1518,8 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 			iRet = xuiInternalMenuCommitShortcut(pMenu, pEvent->iKey, pEvent->iModifiers);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		if ( (pEvent->iModifiers & XUI_MOD_ALT) != 0u ) {
+		/* Ctrl+Alt can be AltGr; it is not a menu access key. */
+		if ( (pEvent->iModifiers & (XUI_MOD_ALT | XUI_MOD_CTRL)) == XUI_MOD_ALT ) {
 			iIndex = __xuiMenuBarMnemonicIndex(pData, pEvent->iKey);
 			if ( iIndex >= 0 ) {
 				iRet = __xuiMenuBarModeEnter(pWidget, pData);
@@ -1501,23 +1533,7 @@ static int __xuiMenuBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		if ( (pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) != 0u ) return XUI_OK;
 		if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget && pData->iOpen < 0 ) return XUI_OK;
 		if ( pEvent->iKey == XUI_KEY_F10 && pEvent->iModifiers == 0u ) {
-			if ( pContext->pMenuBarModeOwner == pWidget ) {
-				if ( pData->iOpen >= 0 || pData->tPointerOwner.bActive ) {
-					iRet = __xuiMenuBarCloseOpen(pWidget, pData);
-					if ( iRet != XUI_OK ) return iRet;
-					if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
-				}
-				iRet = __xuiMenuBarModeExit(pWidget, pData);
-				if ( iRet != XUI_OK ) return iRet;
-				return XUI_EVENT_DISPATCH_STOP;
-			}
-			iRet = __xuiMenuBarModeEnter(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			if ( __xuiMenuBarGetData(pWidget) != pData ) return XUI_EVENT_DISPATCH_STOP;
-			iIndex = (pData->iHover >= 0) ? pData->iHover : __xuiMenuBarNextEnabled(pData, -1, 1);
-			iRet = __xuiMenuBarSetHover(pWidget, pData, iIndex);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
+			return __xuiMenuBarToggleMode(pWidget, pData);
 		}
 		if ( pEvent->iKey == XUI_KEY_LEFT || pEvent->iKey == XUI_KEY_RIGHT ) {
 			if ( pEvent->iKey == XUI_KEY_RIGHT && pData->iOpen >= 0 ) {
