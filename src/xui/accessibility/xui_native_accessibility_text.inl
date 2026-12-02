@@ -108,6 +108,8 @@ static HRESULT text_create(native_node* node, int kind, uint64_t child,
     request.y = y;
     result = xuiInternalAccessibilityCreateTextRange(node->widget, node->id,
         &request, &range);
+    if (kind == XUI_INTERNAL_TEXT_VISIBLE_NEXT && (result == XUI_ERROR_NOT_FOUND ||
+        result == XUI_ERROR_UNSUPPORTED || result == XUI_ERROR_INVALID_ARGUMENT)) return S_FALSE;
     if (result != XUI_OK) return text_status(result);
     return text_range_new(node, range, out);
 }
@@ -596,6 +598,49 @@ static HRESULT text_provider_array(native_node* node, int kind, SAFEARRAY** out)
 static HRESULT STDMETHODCALLTYPE text_get_selection(ITextProvider* p,
     SAFEARRAY** out)
 { return text_provider_array(NODE(ITextProvider, text, p), XUI_INTERNAL_TEXT_SELECTION, out); }
+
+static HRESULT text_visible_array(native_node* node, ITextRangeProvider* first, SAFEARRAY** out)
+{
+    ITextRangeProvider* small[8], **ranges = small;
+    ULONG count = 1, capacity = 8;
+    SAFEARRAY* array = NULL;
+    HRESULT hr = S_OK;
+    uint64_t start, end, size, previous = 0;
+    ranges[0] = first;
+    while (SUCCEEDED(hr)) {
+        native_text_range* current = TEXT_RANGE(ranges[count - 1]);
+        hr = text_status(current->range->ops->getOffsets(current->range, &start, &end, &size));
+        if (FAILED(hr) || end >= size || start == end) break;
+        if (end <= previous || count == LONG_MAX) { hr = E_UNEXPECTED; break; }
+        previous = end;
+        ITextRangeProvider* next = NULL;
+        hr = text_create(node, XUI_INTERNAL_TEXT_VISIBLE_NEXT, end, 0, 0, &next);
+        if (hr == S_FALSE) { hr = S_OK; break; }
+        if (FAILED(hr)) break;
+        if (count == capacity) {
+            ULONG limit = (ULONG)(SIZE_MAX / sizeof(*ranges) > LONG_MAX ? LONG_MAX : SIZE_MAX / sizeof(*ranges));
+            capacity = capacity <= limit / 2 ? capacity * 2 : limit;
+            ITextRangeProvider** grown = capacity > count ? malloc((size_t)capacity * sizeof(*grown)) : NULL;
+            if (!grown) { ITextRangeProvider_Release(next); hr = E_OUTOFMEMORY; break; }
+            memcpy(grown, ranges, (size_t)count * sizeof(*grown));
+            if (ranges != small) free(ranges);
+            ranges = grown;
+        }
+        ranges[count++] = next;
+    }
+    if (SUCCEEDED(hr)) {
+        array = SafeArrayCreateVector(VT_UNKNOWN, 0, count);
+        if (!array) hr = E_OUTOFMEMORY;
+        for (LONG i = 0; SUCCEEDED(hr) && (ULONG)i < count; ++i)
+            hr = SafeArrayPutElement(array, &i, ranges[i]);
+    }
+    for (ULONG i = 1; i < count; ++i) ITextRangeProvider_Release(ranges[i]);
+    if (ranges != small) free(ranges);
+    if (FAILED(hr)) { if (array) SafeArrayDestroy(array); }
+    else *out = array;
+    return hr;
+}
+
 static HRESULT STDMETHODCALLTYPE text_get_visible_ranges(ITextProvider* p,
     SAFEARRAY** out)
 {
@@ -612,7 +657,7 @@ static HRESULT STDMETHODCALLTYPE text_get_visible_ranges(ITextProvider* p,
     /* Legacy adapters reject the optional request and still use point ranges. */
     if (hr != E_INVALIDARG && hr != (HRESULT)UIA_E_NOTSUPPORTED) {
         if (SUCCEEDED(hr)) {
-            hr = text_unknown_array((IUnknown*)first, out);
+            hr = text_visible_array(node, first, out);
             ITextRangeProvider_Release(first);
         }
         return native_end(context, hr);

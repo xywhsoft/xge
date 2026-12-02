@@ -54,7 +54,10 @@ enum {
     XUI_INTERNAL_TEXT_CHILD,
     XUI_INTERNAL_TEXT_POINT,
     /* Optional: one visible span, or a degenerate range if no text is visible. */
-    XUI_INTERNAL_TEXT_VISIBLE
+    XUI_INTERNAL_TEXT_VISIBLE,
+    /* Optional further visible span; child is the previous logical end.
+     * Return NOT_FOUND when no disjoint span follows. */
+    XUI_INTERNAL_TEXT_VISIBLE_NEXT
 };
 typedef struct xui_internal_accessible_text_request {
     int kind;
