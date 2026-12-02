@@ -17,7 +17,7 @@
 enum { WIDTH = 640, HEIGHT = 380, DELIVERY_MS = 700 };
 enum phase { POSITIVE = 1, SHOW, QUEUE, COUNTDOWN, REFLOW, KEYBOARD, PROMOTE, ACTION, STACK, CLEAR,
 	SHOW_ACTIONS, HIDE_CLOSE, SHOW_CLOSE, DISABLE_ACTIONS, ENABLE_ACTIONS, FLUSH_ACTIVATION, FLUSH_DISMISSAL,
-	REVOKE_INVOKE, CHECK_DIRECT_INVOKES };
+	REVOKE_INVOKE, CHECK_DIRECT_INVOKES, SHOW_INPUT_ACTION, CANCEL_INPUT_PRESS, INVOKE_INPUT_POINTER, INVOKE_INPUT_KEY };
 
 #define FIRST_TITLE "Toast audit first"
 #define FIRST_BODY "First notification body"
@@ -42,6 +42,7 @@ typedef struct probe_wire {
 	xui_rect_t visible;
 	int require_announcements;
 	int require_actions;
+	int require_input_invoked;
 	int revoked_calls;
 } probe_wire;
 
@@ -344,6 +345,15 @@ static int exercise_actions(probe_wire* p, IUIAutomation* client, IUIAutomationE
 	IUIAutomationElement_Release(body);
 	IUIAutomationElement_Release(group);
 	puts("Toast action contract met: hidden, disabled, deferred, stale-slot and passive close");
+	if (p->require_input_invoked) {
+		request(p, SHOW_INPUT_ACTION);
+		request(p, CANCEL_INPUT_PRESS);
+		events_ok &= invocation_events("cancelled pointer press", 1, 1, 1);
+		request(p, INVOKE_INPUT_POINTER);
+		events_ok &= invocation_events("mouse action with same-frame dismissal", 1, 2, 1);
+		request(p, INVOKE_INPUT_KEY);
+		events_ok &= invocation_events("keyboard dismissal of explicitly focused Toast", 1, 2, 2);
+	}
 	return events_ok;
 }
 
@@ -692,6 +702,43 @@ static int frame(void* user)
 	case REVOKE_INVOKE:
 		p->invoke_revoked = 1;
 		break;
+	case SHOW_INPUT_ACTION:
+		p->clicks = p->closes = 0;
+		p->first_id = xuiToastShow(p->toast, XUI_TOAST_TYPE_INFO, FIRST_TITLE, FIRST_BODY, 0, toast_action, p);
+		CHECK(p->first_id > 0 && xuiToastGetActiveCount(p->toast) == 1);
+		visible(p);
+		break;
+	case CANCEL_INPUT_PRESS: {
+		LPARAM in = MAKELPARAM((int)p->wire->visible.fX + 5, (int)p->wire->visible.fY + 5);
+		LPARAM out = MAKELPARAM(WIDTH - 8, HEIGHT - 8);
+		SendMessageW(p->wire->hwnd, WM_MOUSEMOVE, 0, in);
+		SendMessageW(p->wire->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, in);
+		pump(p);
+		SendMessageW(p->wire->hwnd, WM_MOUSEMOVE, MK_LBUTTON, out);
+		SendMessageW(p->wire->hwnd, WM_LBUTTONUP, 0, out);
+		pump(p);
+		CHECK(xuiUpdate(p->context, 0) == XUI_OK && p->clicks == 0 && p->closes == 0 &&
+			xuiToastGetActiveCount(p->toast) == 1);
+		break;
+	}
+	case INVOKE_INPUT_POINTER:
+		click(p, (xui_rect_t){p->wire->visible.fX + 4, p->wire->visible.fY + 4, 4, 4});
+		CHECK(p->clicks == 1 && p->closes == 1 && p->clicked_id == p->first_id &&
+			p->reason == XUI_TOAST_CLOSE_CLICK && xuiToastGetActiveCount(p->toast) == 0);
+		break;
+	case INVOKE_INPUT_KEY: {
+		CHECK(xuiSetFocusWidget(p->context, p->after) == XUI_OK);
+		p->next_id = xuiToastShow(p->toast, XUI_TOAST_TYPE_INFO, NEXT_TITLE, NEXT_BODY, 0, NULL, NULL);
+		CHECK(p->next_id > 0 && xuiToastGetActiveCount(p->toast) == 1);
+		xui_widget slot = xuiToastGetItemWidget(p->toast, 0);
+		CHECK(xuiWidgetSetFocusable(slot, 1) == XUI_OK && xuiSetFocusWidget(p->context, slot) == XUI_OK);
+		pump(p);
+		key(p, VK_ESCAPE, 0x01);
+		CHECK(xuiUpdate(p->context, 0) == XUI_OK && p->clicks == 1 && p->closes == 2 &&
+			p->closed_id == p->next_id && p->reason == XUI_TOAST_CLOSE_BUTTON && xuiToastGetActiveCount(p->toast) == 0 &&
+			xuiGetFocusWidget(p->context) == p->after);
+		break;
+	}
 	}
 	if (command) { fflush(stdout); CHECK(SetEvent(p->wire->ready)); }
 	if (!p->worker) start_client(p);
@@ -725,6 +772,8 @@ int main(int argc, char** argv)
 	for (int i = 1; i < argc; ++i) {
 		if (!strcmp(argv[i], "--require-announcements")) p.wire->require_announcements = 1;
 		else if (!strcmp(argv[i], "--require-actions")) p.wire->require_actions = 1;
+		else if (!strcmp(argv[i], "--require-input-invoked"))
+			p.wire->require_input_invoked = p.wire->require_actions = 1;
 		else CHECK(!"Unexpected probe argument");
 	}
 	CHECK(p.wire->ready = CreateEventW(&inherited, FALSE, FALSE, NULL));
