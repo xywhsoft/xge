@@ -1462,94 +1462,92 @@ static void __xuiChartStackedBarRange(const xui_chart_data_t* pData, int iSeries
 	if ( pEnd != NULL ) *pEnd = __xuiChartSaturatingAdd(fStart, fValue);
 }
 
+typedef struct xui_chart_bar_layout_t {
+	float fWidth;
+	float fInset;
+	float fOffset;
+	float fBaseline;
+} xui_chart_bar_layout_t;
+
+static xui_chart_bar_layout_t __xuiChartBarLayout(const xui_chart_data_t* pData, int iSeries)
+{
+	const xui_chart_series_t* pSeries = &pData->arrSeries[iSeries];
+	int bHorizontal = pData->iBarDirection == XUI_CHART_BAR_HORIZONTAL;
+	int bStacked = pData->iBarMode == XUI_CHART_BAR_STACKED;
+	int iBarCount = bStacked ? 1 : __xuiChartVisibleBarSeries(pData);
+	float fSlot = (bHorizontal ? pData->tPlotRect.fH : pData->tPlotRect.fW) /
+		(float)(pSeries->iCount > 1 ? pSeries->iCount : 1);
+	float fWidth = fSlot * 0.72f / (float)iBarCount;
+	return (xui_chart_bar_layout_t){fWidth, fSlot * 0.36f,
+		bStacked ? 0.0f : fWidth * (float)__xuiChartBarVisibleIndex(pData, iSeries),
+		bHorizontal ? __xuiChartMapX(pData, 0.0) : __xuiChartMapY(pData, 0.0)};
+}
+
+static void __xuiChartSetRectTarget(xui_chart_hit_t* pHit, xui_rect_t tRect)
+{
+	pHit->tRect = tRect;
+	pHit->fX = tRect.fX + tRect.fW * 0.5f;
+	pHit->fY = tRect.fY + tRect.fH * 0.5f;
+}
+
+static xui_rect_t __xuiChartVisibleBarRect(const xui_chart_data_t* pData, int iSeries, int iItem,
+	xui_chart_bar_layout_t tLayout, xui_chart_hit_t* pTarget)
+{
+	const xui_chart_series_t* pSeries = &pData->arrSeries[iSeries];
+	int bHorizontal = pData->iBarDirection == XUI_CHART_BAR_HORIZONTAL;
+	float fStart = tLayout.fBaseline;
+	double fEndValue = pSeries->pPoints[iItem].y;
+	float fCategory = bHorizontal ? __xuiChartMapY(pData, (double)iItem) :
+		__xuiChartMapX(pData, __xuiChartSeriesPointX(pData, pSeries, iItem));
+	fCategory = fCategory - tLayout.fInset + tLayout.fOffset;
+	if ( pData->iBarMode == XUI_CHART_BAR_STACKED ) {
+		double fStartValue;
+		__xuiChartStackedBarRange(pData, iSeries, iItem, &fStartValue, &fEndValue);
+		fStart = bHorizontal ? __xuiChartMapX(pData, fStartValue) : __xuiChartMapY(pData, fStartValue);
+	}
+	float fEnd = bHorizontal ? __xuiChartMapX(pData, fEndValue) : __xuiChartMapY(pData, fEndValue);
+	float fLow = fEnd < fStart ? fEnd : fStart;
+	float fLength = fabsf(fEnd - fStart);
+	/* Match paint's integer geometry without casting far-outside projections to int. */
+	double fX = truncf(bHorizontal ? fLow : fCategory);
+	double fY = truncf(bHorizontal ? fCategory : fLow);
+	double fW = truncf(bHorizontal ? fLength : tLayout.fWidth);
+	double fH = truncf(bHorizontal ? tLayout.fWidth : fLength);
+	xui_rect_t tPlot = pData->tPlotRect;
+	double fLeft = fmax(fX, tPlot.fX);
+	double fTop = fmax(fY, tPlot.fY);
+	double fRight = fmin(fX + fW, (double)tPlot.fX + tPlot.fW);
+	double fBottom = fmin(fY + fH, (double)tPlot.fY + tPlot.fH);
+	xui_rect_t tVisible = {0};
+	if ( fRight > fLeft && fBottom > fTop ) {
+		tVisible = (xui_rect_t){(int)fLeft, (int)fTop, (int)(fRight - fLeft), (int)(fBottom - fTop)};
+		if ( pTarget != NULL ) __xuiChartSetRectTarget(pTarget, tVisible);
+	} else if ( pTarget != NULL ) {
+		/* Keep the raw center for navigation to a fully clipped bar. */
+		pTarget->fX = (float)(fX + fW * 0.5);
+		pTarget->fY = (float)(fY + fH * 0.5);
+		pTarget->tRect = tVisible;
+		/* A zero-length bar still has a keyboard target at the baseline. */
+		if ( (fW == 0.0 || fH == 0.0) && __xuiChartDrawablePoint(pTarget->fX, pTarget->fY) ) {
+			pTarget->tRect = xuiInternalRectFromFloatNearest(pTarget->fX - 6.0f,
+				pTarget->fY - 6.0f, 12.0f, 12.0f);
+		}
+	}
+	return tVisible;
+}
+
 static int __xuiChartDrawBarSeries(xui_proxy pProxy, xui_draw_context pDraw, xui_chart_data_t* pData, int iSeries)
 {
-	xui_chart_series_t* pSeries;
+	xui_chart_series_t* pSeries = &pData->arrSeries[iSeries];
+	xui_chart_bar_layout_t tLayout = __xuiChartBarLayout(pData, iSeries);
+	int bAnimate = pData->iBarDirection == XUI_CHART_BAR_HORIZONTAL || pData->iBarMode != XUI_CHART_BAR_STACKED;
 	int i;
-	int iRet;
-	int iBarCount;
-	int iBarIndex;
-	float fSlot;
-	float fBarW;
-	float fBaseY;
-	float fBaseX;
-
-	pSeries = &pData->arrSeries[iSeries];
-	iBarCount = __xuiChartVisibleBarSeries(pData);
-	if ( iBarCount <= 0 ) {
-		iBarCount = 1;
-	}
-	if ( pData->iBarMode == XUI_CHART_BAR_STACKED ) {
-		iBarCount = 1;
-	}
-	iBarIndex = __xuiChartBarVisibleIndex(pData, iSeries);
-	fSlot = ((pData->iBarDirection == XUI_CHART_BAR_HORIZONTAL) ? pData->tPlotRect.fH : pData->tPlotRect.fW) / (float)((pSeries->iCount > 1) ? pSeries->iCount : 1);
-	fBarW = fSlot * 0.72f / (float)iBarCount;
-	fBaseY = __xuiChartMapY(pData, 0.0);
-	fBaseX = __xuiChartMapX(pData, 0.0);
 	for ( i = 0; i < pSeries->iCount; i++ ) {
-		double x = __xuiChartSeriesPointX(pData, pSeries, i);
-		float fX = __xuiChartMapX(pData, x) - (fSlot * 0.36f) + fBarW * (float)iBarIndex;
-		float fY = __xuiChartMapY(pData, pSeries->pPoints[i].y);
-		xui_rect_t tBar;
-		if ( pData->iBarDirection == XUI_CHART_BAR_HORIZONTAL ) {
-			float fValueX = __xuiChartMapX(pData, pSeries->pPoints[i].y);
-			float fItemY = __xuiChartMapY(pData, (double)i) - (fSlot * 0.36f) + fBarW * (float)iBarIndex;
-			if ( pData->iBarMode == XUI_CHART_BAR_STACKED ) {
-				double fStart;
-				double fEnd;
-				float fStartX;
-				float fEndX;
-				__xuiChartStackedBarRange(pData, iSeries, i, &fStart, &fEnd);
-				fStartX = __xuiChartMapX(pData, fStart);
-				fEndX = __xuiChartMapX(pData, fEnd);
-				fItemY = __xuiChartMapY(pData, (double)i) - (fSlot * 0.36f);
-				if ( fEndX >= fStartX ) {
-					tBar = (xui_rect_t){fStartX, fItemY, fEndX - fStartX, fBarW};
-				} else {
-					tBar = (xui_rect_t){fEndX, fItemY, fStartX - fEndX, fBarW};
-				}
-			} else if ( fValueX >= fBaseX ) {
-				tBar = (xui_rect_t){fBaseX, fItemY, fValueX - fBaseX, fBarW};
-			} else {
-				tBar = (xui_rect_t){fValueX, fItemY, fBaseX - fValueX, fBarW};
-			}
-			tBar = xuiInternalSnapRect(tBar);
-			if ( (tBar.fW > 0.0f) && (tBar.fH > 0.0f) ) {
-				iRet = pProxy->drawRectFill(pProxy, pDraw, tBar, __xuiChartAnimatedColor(pData, (pSeries->pPoints[i].color != 0) ? pSeries->pPoints[i].color : pSeries->iColor));
-				if ( iRet != XUI_OK ) return iRet;
-			}
-			continue;
-		}
-		if ( pData->iBarMode == XUI_CHART_BAR_STACKED ) {
-			double fStart;
-			double fEnd;
-			float fStartY;
-			float fEndY;
-			__xuiChartStackedBarRange(pData, iSeries, i, &fStart, &fEnd);
-			fX = __xuiChartMapX(pData, x) - (fSlot * 0.36f);
-			fStartY = __xuiChartMapY(pData, fStart);
-			fEndY = __xuiChartMapY(pData, fEnd);
-			if ( fEndY <= fStartY ) {
-				tBar = (xui_rect_t){fX, fEndY, fBarW, fStartY - fEndY};
-			} else {
-				tBar = (xui_rect_t){fX, fStartY, fBarW, fEndY - fStartY};
-			}
-			tBar = xuiInternalSnapRect(tBar);
-			if ( (tBar.fW > 0.0f) && (tBar.fH > 0.0f) ) {
-				iRet = pProxy->drawRectFill(pProxy, pDraw, tBar, (pSeries->pPoints[i].color != 0) ? pSeries->pPoints[i].color : pSeries->iColor);
-				if ( iRet != XUI_OK ) return iRet;
-			}
-			continue;
-		}
-		if ( fY <= fBaseY ) {
-			tBar = (xui_rect_t){fX, fY, fBarW, fBaseY - fY};
-		} else {
-			tBar = (xui_rect_t){fX, fBaseY, fBarW, fY - fBaseY};
-		}
-		tBar = xuiInternalSnapRect(tBar);
-		if ( (tBar.fW > 0.0f) && (tBar.fH > 0.0f) ) {
-			iRet = pProxy->drawRectFill(pProxy, pDraw, tBar, __xuiChartAnimatedColor(pData, (pSeries->pPoints[i].color != 0) ? pSeries->pPoints[i].color : pSeries->iColor));
+		xui_rect_t tBar = __xuiChartVisibleBarRect(pData, iSeries, i, tLayout, NULL);
+		if ( tBar.fW > 0.0f && tBar.fH > 0.0f ) {
+			uint32_t iColor = pSeries->pPoints[i].color != 0 ? pSeries->pPoints[i].color : pSeries->iColor;
+			int iRet = pProxy->drawRectFill(pProxy, pDraw, tBar,
+				bAnimate ? __xuiChartAnimatedColor(pData, iColor) : iColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -1959,35 +1957,17 @@ static void __xuiChartTargetRect(xui_widget pWidget, xui_chart_data_t* pData, xu
 		return;
 	}
 	pSeries = &pData->arrSeries[i];
-	pPoint = &pSeries->pPoints[j];
-	x = __xuiChartSeriesPointX(pData, pSeries, j);
-	y = pPoint->y;
-	px = __xuiChartMapX(pData, x);
-	py = __xuiChartMapY(pData, y);
 	if ( pSeries->iType == XUI_CHART_SERIES_BAR ) {
-		int bHorizontal = pData->iBarDirection == XUI_CHART_BAR_HORIZONTAL;
-		float fSlot = (float)(bHorizontal ? pData->tPlotRect.fH : pData->tPlotRect.fW) / (float)pSeries->iCount;
-		float fOffset = 0.0f;
-		double fStart = 0.0, fEnd = y;
-		if ( pData->iBarMode == XUI_CHART_BAR_STACKED ) {
-			__xuiChartStackedBarRange(pData, i, j, &fStart, &fEnd);
-		} else {
-			float fWidth = fSlot * 0.72f / (float)__xuiChartVisibleBarSeries(pData);
-			fOffset = -fSlot * 0.36f + fWidth * ((float)__xuiChartBarVisibleIndex(pData, i) + 0.5f);
-		}
-		if ( bHorizontal ) {
-			px = __xuiChartMapX(pData, __xuiChartLerp(fStart, fEnd, 0.5));
-			py = __xuiChartMapY(pData, (double)j) + fOffset;
-		} else {
-			px += fOffset;
-			py = __xuiChartMapY(pData, __xuiChartLerp(fStart, fEnd, 0.5));
-		}
-	} else if ( pSeries->iType == XUI_CHART_SERIES_PIE ) {
+		(void)__xuiChartVisibleBarRect(pData, i, j, __xuiChartBarLayout(pData, i), pHit);
+		return;
+	}
+	if ( pSeries->iType == XUI_CHART_SERIES_PIE ) {
 		double fTotal = 0.0, fBefore = 0.0;
 		double fMaxValue;
 		double fAngle;
 		float fInner, fOuter, fRadius;
 		int k;
+		pPoint = &pSeries->pPoints[j];
 		fRadius = (float)(pData->tPlotRect.fW < pData->tPlotRect.fH ? pData->tPlotRect.fW : pData->tPlotRect.fH) * 0.42f;
 		__xuiChartPieRing(pData, i, fRadius, &fInner, &fOuter);
 		fMaxValue = __xuiChartPieMaxValue(pSeries);
@@ -2006,6 +1986,11 @@ static void __xuiChartTargetRect(xui_widget pWidget, xui_chart_data_t* pData, xu
 		fRadius = (fInner + fOuter) * 0.5f;
 		px = (float)pData->tPlotRect.fX + (float)pData->tPlotRect.fW * 0.5f + (float)cos(fAngle) * fRadius;
 		py = (float)pData->tPlotRect.fY + (float)pData->tPlotRect.fH * 0.5f + (float)sin(fAngle) * fRadius;
+	} else {
+		x = __xuiChartSeriesPointX(pData, pSeries, j);
+		y = pSeries->pPoints[j].y;
+		px = __xuiChartMapX(pData, x);
+		py = __xuiChartMapY(pData, y);
 	}
 	pHit->fX = px;
 	pHit->fY = py;
@@ -2069,7 +2054,8 @@ static int __xuiChartDrawSelection(xui_widget pWidget, xui_proxy pProxy, xui_dra
 	if ( pHit->iPart != XUI_CHART_HIT_SERIES ) {
 		return XUI_OK;
 	}
-	if ( !__xuiChartDrawablePoint(pHit->fX, pHit->fY) ) {
+	if ( pHit->tRect.fW <= 0.0f || pHit->tRect.fH <= 0.0f ||
+	     !__xuiChartDrawablePoint(pHit->fX, pHit->fY) ) {
 		return XUI_OK;
 	}
 	if ( bDrawOverlay ) {
@@ -2292,14 +2278,13 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, float fX, float fY, xui_
 	int j;
 	int iSample;
 	int iSampleCount;
+	xui_rect_t tBestBar = {0};
 
 	fBest = 144.0;
 	iBestSeries = -1;
 	iBestItem = -1;
 	for ( i = 0; i < pData->iSeriesCount; i++ ) {
 		xui_chart_series_t* pSeries = &pData->arrSeries[i];
-		int iBarCount = 1;
-		int iBarIndex = 0;
 		if ( !pSeries->bVisible ) {
 			continue;
 		}
@@ -2364,9 +2349,17 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, float fX, float fY, xui_
 			continue;
 		}
 		if ( pSeries->iType == XUI_CHART_SERIES_BAR ) {
-			iBarCount = __xuiChartVisibleBarSeries(pData);
-			if ( iBarCount <= 0 ) iBarCount = 1;
-			iBarIndex = __xuiChartBarVisibleIndex(pData, i);
+			xui_chart_bar_layout_t tLayout = __xuiChartBarLayout(pData, i);
+			for ( j = 0; j < pSeries->iCount; j++ ) {
+				xui_rect_t tBar = __xuiChartVisibleBarRect(pData, i, j, tLayout, NULL);
+				if ( __xuiChartPointInRect(tBar, fX, fY) ) {
+					fBest = 0.0;
+					iBestSeries = i;
+					iBestItem = j;
+					tBestBar = tBar;
+				}
+			}
+			continue;
 		}
 		iSampleCount = pSeries->iCount;
 		if ( (pSeries->iType == XUI_CHART_SERIES_LINE || pSeries->iType == XUI_CHART_SERIES_SCATTER) &&
@@ -2381,60 +2374,7 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, float fX, float fY, xui_
 			double dx = (double)fX - (double)px;
 			double dy = (double)fY - (double)py;
 			double d2 = dx * dx + dy * dy;
-			if ( (pSeries->iType == XUI_CHART_SERIES_BAR) ) {
-				float fSlot = ((pData->iBarDirection == XUI_CHART_BAR_HORIZONTAL) ? pData->tPlotRect.fH : pData->tPlotRect.fW) / (float)((pSeries->iCount > 1) ? pSeries->iCount : 1);
-				float fBaseY = __xuiChartMapY(pData, 0.0);
-				float fBaseX = __xuiChartMapX(pData, 0.0);
-				float fBarW = fSlot * 0.72f / (float)iBarCount;
-				float bx = px - (fSlot * 0.36f) + fBarW * (float)iBarIndex;
-				float by = py < fBaseY ? py : fBaseY;
-				float bh = (py < fBaseY) ? (fBaseY - py) : (py - fBaseY);
-				float bw = fBarW;
-				if ( pData->iBarDirection == XUI_CHART_BAR_HORIZONTAL ) {
-					float fValueX = __xuiChartMapX(pData, pSeries->pPoints[j].y);
-					float fItemY = __xuiChartMapY(pData, (double)j) - (fSlot * 0.36f) + fBarW * (float)iBarIndex;
-					if ( pData->iBarMode == XUI_CHART_BAR_STACKED ) {
-						double fStart;
-						double fEnd;
-						float fStartX;
-						float fEndX;
-						fBarW = fSlot * 0.72f;
-						fItemY = __xuiChartMapY(pData, (double)j) - (fSlot * 0.36f);
-						__xuiChartStackedBarRange(pData, i, j, &fStart, &fEnd);
-						fStartX = __xuiChartMapX(pData, fStart);
-						fEndX = __xuiChartMapX(pData, fEnd);
-						bx = fEndX < fStartX ? fEndX : fStartX;
-						bw = (fEndX < fStartX) ? (fStartX - fEndX) : (fEndX - fStartX);
-					} else if ( fValueX >= fBaseX ) {
-						bx = fBaseX;
-						bw = fValueX - fBaseX;
-					} else {
-						bx = fValueX;
-						bw = fBaseX - fValueX;
-					}
-					by = fItemY;
-					bh = fBarW;
-				}
-				if ( (pData->iBarDirection == XUI_CHART_BAR_VERTICAL) && (pData->iBarMode == XUI_CHART_BAR_STACKED) ) {
-					double fStart;
-					double fEnd;
-					float fStartY;
-					float fEndY;
-					fBarW = fSlot * 0.72f;
-					bx = px - (fSlot * 0.36f);
-					bw = fBarW;
-					__xuiChartStackedBarRange(pData, i, j, &fStart, &fEnd);
-					fStartY = __xuiChartMapY(pData, fStart);
-					fEndY = __xuiChartMapY(pData, fEnd);
-					by = fEndY < fStartY ? fEndY : fStartY;
-					bh = (fEndY < fStartY) ? (fStartY - fEndY) : (fEndY - fStartY);
-				}
-				if ( (fX >= bx) && (fX < bx + bw) && (fY >= by) && (fY < by + bh) ) {
-					fBest = 0.0;
-					iBestSeries = i;
-					iBestItem = j;
-				}
-			} else if ( d2 < fBest ) {
+			if ( d2 < fBest ) {
 				fBest = d2;
 				iBestSeries = i;
 				iBestItem = j;
@@ -2442,17 +2382,18 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, float fX, float fY, xui_
 		}
 	}
 	if ( iBestSeries >= 0 ) {
-		xui_chart_series_t* pSeries = &pData->arrSeries[iBestSeries];
-		double x = __xuiChartSeriesPointX(pData, pSeries, iBestItem);
-		float px = __xuiChartMapX(pData, x);
-		float py = __xuiChartMapY(pData, pSeries->pPoints[iBestItem].y);
 		if ( pHit != NULL ) {
+			xui_chart_series_t* pSeries = &pData->arrSeries[iBestSeries];
 			pHit->iPart = XUI_CHART_HIT_SERIES;
 			pHit->iSeries = iBestSeries;
 			pHit->iItem = iBestItem;
-			pHit->fX = px;
-			pHit->fY = py;
-			pHit->tRect = (xui_rect_t){px - 6.0f, py - 6.0f, 12.0f, 12.0f};
+			if ( pSeries->iType == XUI_CHART_SERIES_BAR ) {
+				__xuiChartSetRectTarget(pHit, tBestBar);
+			} else {
+				pHit->fX = __xuiChartMapX(pData, __xuiChartSeriesPointX(pData, pSeries, iBestItem));
+				pHit->fY = __xuiChartMapY(pData, pSeries->pPoints[iBestItem].y);
+				pHit->tRect = (xui_rect_t){pHit->fX - 6.0f, pHit->fY - 6.0f, 12.0f, 12.0f};
+			}
 		}
 		return 1;
 	}

@@ -90,6 +90,76 @@ static xui_vec2_t project(fixture_t* f, double x, double y)
 	return at;
 }
 
+static void bar_geometry(fixture_t* f, int direction, int mode)
+{
+	const xui_chart_point_t first[] = {{.y = 18}, {.y = -18}};
+	const xui_chart_point_t second[] = {{.y = 32}, {.y = -32}};
+	const int horizontal = direction == XUI_CHART_BAR_HORIZONTAL;
+	const int stacked = mode == XUI_CHART_BAR_STACKED;
+	const double end = stacked ? 50 : 32;
+	const double min = end - 10;
+	const double max = end + 15;
+	int series = -1;
+	REQUIRE(OK(xuiChartClearSeries(f->chart)) &&
+		OK(xuiChartSetBarDirection(f->chart, direction)) && OK(xuiChartSetBarMode(f->chart, mode)) &&
+		OK(xuiChartAddSeries(f->chart, XUI_CHART_SERIES_BAR, "First", &series)) &&
+		OK(xuiChartSetSeriesData(f->chart, series, first, 2)) &&
+		OK(xuiChartAddSeries(f->chart, XUI_CHART_SERIES_BAR, "Second", &series)) && series == 1 &&
+		OK(xuiChartSetSeriesData(f->chart, series, second, 2)) &&
+		OK(xuiChartSetSeriesColor(f->chart, series, marker)) &&
+		(horizontal ? OK(xuiChartSetViewRange(f->chart, min, max, -1, 2)) :
+			OK(xuiChartSetViewRange(f->chart, -1, 2, min, max))) && read_pixels(f));
+
+	const xui_rect_t plot = xuiChartGetPlotRect(f->chart);
+	const xui_rect_t world = xuiWidgetGetWorldRect(f->chart);
+	const float slot = (horizontal ? plot.fH : plot.fW) / 2.0f;
+	xui_vec2_t center = horizontal ? project(f, (min + end) / 2, 0) : project(f, 0, (min + end) / 2);
+	if (!stacked) {
+		if (horizontal) center.fY += slot * 0.18f;
+		else center.fX += slot * 0.18f;
+	}
+	const POINT at = to_world(f, center);
+	xui_chart_hit_t hit = {0};
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	xui_accessible_node_t hidden = {.iSize = sizeof(hidden)};
+	CHECK(color_at(at) == marker);
+	CHECK(OK(xuiChartHitTest(f->chart, center.fX, center.fY, &hit)) &&
+		hit.iPart == XUI_CHART_HIT_SERIES && hit.iSeries == 1 && hit.iItem == 0);
+	/* Projected data is fractional; paint and hit rectangles use integer pixels. */
+	CHECK(fabsf(hit.fX - center.fX) < 2.0f && fabsf(hit.fY - center.fY) < 2.0f &&
+		hit.fX == hit.tRect.fX + hit.tRect.fW * 0.5f && hit.fY == hit.tRect.fY + hit.tRect.fH * 0.5f &&
+		color_at(to_world(f, (xui_vec2_t){hit.fX, hit.fY})) == marker);
+	CHECK(horizontal ? hit.tRect.fX == plot.fX && fabsf(hit.tRect.fW - plot.fW * 0.4f) < 2.0f :
+		hit.tRect.fY + hit.tRect.fH == plot.fY + plot.fH && fabsf(hit.tRect.fH - plot.fH * 0.4f) < 2.0f);
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, 3, &node)) &&
+		!(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && node.iColumn == 1 && node.iRow == 0 &&
+		node.tBounds.fX == world.fX + hit.tRect.fX && node.tBounds.fY == world.fY + hit.tRect.fY &&
+		node.tBounds.fW == hit.tRect.fW && node.tBounds.fH == hit.tRect.fH);
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, 1, &hidden)) &&
+		(hidden.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && hidden.tBounds.fW == 0 && hidden.tBounds.fH == 0);
+
+	const int menus = f->menus;
+	CHECK(right_click(f, at) && f->menus == menus + 1 && f->hit.iSeries == 1 && f->hit.iItem == 0 &&
+		f->hit.fX == hit.fX && f->hit.fY == hit.fY && f->menu_x == at.x && f->menu_y == at.y);
+	CHECK(OK(xuiSetFocusWidget(f->ui, f->chart)));
+	SendMessageW(f->window, WM_KEYDOWN, VK_APPS, 0x015d0001);
+	CHECK(pump(f));
+	SendMessageW(f->window, WM_KEYUP, VK_APPS, (LPARAM)0xc15d0001);
+	CHECK(pump(f));
+	CHECK(f->menus == menus + 2 && f->hit.iSeries == 1 && f->hit.iItem == 0 &&
+		f->hit.fX == hit.fX && f->hit.fY == hit.fY &&
+		f->menu_x == node.tBounds.fX && f->menu_y == node.tBounds.fY + node.tBounds.fH);
+	CHECK(hidden.iId != 0 && OK(xuiWidgetPerformAccessibleAction(f->chart, hidden.iId,
+		XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL)) &&
+		OK(xuiWidgetGetAccessibleNode(f->chart, 1, &hidden)) &&
+		!(hidden.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && hidden.tBounds.fW > 0 && hidden.tBounds.fH > 0 &&
+		OK(xuiChartHitTest(f->chart, hidden.tBounds.fX - world.fX + hidden.tBounds.fW * 0.5f,
+			hidden.tBounds.fY - world.fY + hidden.tBounds.fH * 0.5f, &hit)) &&
+		hit.iPart == XUI_CHART_HIT_SERIES && hit.iSeries == 0 && hit.iItem == 0);
+cleanup:
+	return;
+}
+
 static void projection(fixture_t* f, int axis, int lod)
 {
 	REQUIRE(OK(xuiChartSetXAxis(f->chart, axis)) && OK(xuiChartSetLodThreshold(f->chart, lod)) &&
@@ -211,16 +281,21 @@ static void run(HWND window, float scale)
 		OK(xuiWidgetSetOverflow(f.parent, XUI_OVERFLOW_HIDDEN)) &&
 		OK(xuiChartCreate(f.ui, &f.chart, NULL)) && OK(xuiWidgetAddChild(f.parent, f.chart)) &&
 		OK(xuiWidgetSetRect(f.chart, (xui_rect_t){14, 10, 300, 212})));
-	REQUIRE(xuiChartGetXAxis(f.chart) == XUI_CHART_AXIS_CATEGORY &&
+	REQUIRE(OK(xuiChartSetLegendVisible(f.chart, 0)) && OK(xuiChartSetTooltipVisible(f.chart, 0)) &&
+		OK(xuiChartSetContextMenu(f.chart, context_menu, &f)) &&
+		OK(xuiLayout(f.ui)) && OK(f.proxy.surfaceCreate(&f.proxy, &f.target, &surface)) && pump(&f));
+	printf("Chart Win32 %.2fx\n", scale);
+	for (int direction = XUI_CHART_BAR_VERTICAL; direction <= XUI_CHART_BAR_HORIZONTAL; ++direction) {
+		for (int mode = XUI_CHART_BAR_GROUPED; mode <= XUI_CHART_BAR_STACKED; ++mode) {
+			bar_geometry(&f, direction, mode);
+		}
+	}
+	REQUIRE(OK(xuiChartClearSeries(f.chart)) && xuiChartGetXAxis(f.chart) == XUI_CHART_AXIS_CATEGORY &&
 		OK(xuiChartAddSeries(f.chart, XUI_CHART_SERIES_SCATTER, "Scatter", &series)) && series == 0 &&
 		OK(xuiChartSetSeriesData(f.chart, series, points, sizeof(points) / sizeof(points[0]))) &&
 		OK(xuiChartSetSeriesColor(f.chart, series, marker)) &&
 		OK(xuiChartSetSeriesSymbol(f.chart, series, XUI_CHART_SYMBOL_RECT)) &&
-		OK(xuiChartSetSeriesSymbolSize(f.chart, series, 10)) &&
-		OK(xuiChartSetLegendVisible(f.chart, 0)) && OK(xuiChartSetTooltipVisible(f.chart, 0)) &&
-		OK(xuiChartSetContextMenu(f.chart, context_menu, &f)) &&
-		OK(xuiLayout(f.ui)) && OK(f.proxy.surfaceCreate(&f.proxy, &f.target, &surface)) && pump(&f));
-	printf("Chart Win32 %.2fx\n", scale);
+		OK(xuiChartSetSeriesSymbolSize(f.chart, series, 10)));
 	projection(&f, XUI_CHART_AXIS_CATEGORY, 0);
 	projection(&f, XUI_CHART_AXIS_VALUE, 0);
 	projection(&f, XUI_CHART_AXIS_CATEGORY, 3);
