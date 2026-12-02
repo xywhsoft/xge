@@ -1322,6 +1322,17 @@ static int __xuiComboBoxMenuKeyDown(xui_widget pMenu, const xui_event_t* pEvent,
 
 	if ( pData == NULL || pMenu != pData->pMenu ) return XUI_OK;
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET && xuiMenuIsOpen(pMenu) ) {
+		if ( pEvent->iKey == XUI_KEY_TAB && (pEvent->iModifiers & ~XUI_MOD_SHIFT) == 0u ) {
+			xui_widget pReturn = pData->iMode == XUI_COMBOBOX_MODE_EDIT ? pData->pInput : pCombo;
+			pContext = xuiWidgetGetContext(pCombo);
+			iRet = xuiComboBoxClose(pCombo);
+			if ( iRet != XUI_OK ) return iRet;
+			/* Let normal Tab traversal start at the restored owner or editor.
+			 * Do not traverse again if closing changed focus or reopened the menu. */
+			if ( !__xuiComboBoxAlive(pContext, pCombo, pData) || xuiComboBoxIsOpen(pCombo) ||
+			     xuiGetFocusWidget(pContext) != pReturn ) return XUI_EVENT_DISPATCH_STOP;
+			return XUI_OK;
+		}
 		if ( !(pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) )
 			pData->iHeldMenuKeys &= ~__xuiComboBoxHeldMenuKey(pEvent->iKey);
 		if ( __xuiComboBoxToggleKey(pEvent) ) {
