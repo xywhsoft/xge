@@ -138,6 +138,7 @@ typedef struct xui_text_edit_data_t {
 	void* pChangeUser;
 	int iChangeCount;
 	int iCursor;
+	int bCaretAtWrapStart;
 	int iAnchor;
 	int iSelectStart;
 	int iSelectEnd;
@@ -829,6 +830,7 @@ static int __xuiTextEditSetSelectionData(xui_text_edit_data_t* pData, int iStart
 	pData->iSelectEnd = iEnd;
 	pData->iAnchor = iStart;
 	pData->iCursor = iEnd;
+	pData->bCaretAtWrapStart = 0;
 	pData->bUndoInsertGroup = 0;
 	pData->iUndoInsertEnd = 0;
 	return XUI_OK;
@@ -842,6 +844,7 @@ static int __xuiTextEditClearSelectionData(xui_text_edit_data_t* pData)
 	pData->iSelectStart = pData->iCursor;
 	pData->iSelectEnd = pData->iCursor;
 	pData->iAnchor = pData->iCursor;
+	pData->bCaretAtWrapStart = 0;
 	return XUI_OK;
 }
 
@@ -1734,6 +1737,16 @@ static int __xuiTextEditFindLineForPos(xui_text_edit_data_t* pData, int iPos)
 	return iLo;
 }
 
+static int __xuiTextEditFindLineForCursor(xui_text_edit_data_t* pData)
+{
+	int iLine = __xuiTextEditFindLineForPos(pData, pData->iCursor);
+	/* A soft wrap shares one byte offset between the end and the next start. */
+	if ( pData->bCaretAtWrapStart && iLine + 1 < pData->iLineCount &&
+	     pData->pLines[iLine].iEnd == pData->iCursor &&
+	     pData->pLines[iLine + 1].iStart == pData->iCursor ) return iLine + 1;
+	return iLine;
+}
+
 static int __xuiTextEditDirectPatchPrepare(xui_text_edit_data_t* pData,
 	int iStart, int iEnd, const char* sInsert, int iInsertSize, int* pLine)
 {
@@ -1888,7 +1901,7 @@ static int __xuiTextEditUpdateCursorRect(xui_widget pWidget, xui_text_edit_data_
 		return iRet;
 	}
 	tContent = __xuiTextEditTextContentRect(pWidget, &tResolved);
-	iLine = __xuiTextEditFindLineForPos(pData, pData->iCursor);
+	iLine = __xuiTextEditFindLineForCursor(pData);
 	pLine = &pData->pLines[iLine];
 	iCursor = pData->iCursor;
 	if ( iCursor < pLine->iStart ) iCursor = pLine->iStart;
@@ -1924,7 +1937,7 @@ static int __xuiTextEditEnsureCursorVisible(xui_widget pWidget, xui_text_edit_da
 		return iRet;
 	}
 	tContent = __xuiTextEditTextContentRect(pWidget, &tResolved);
-	iLine = __xuiTextEditFindLineForPos(pData, pData->iCursor);
+	iLine = __xuiTextEditFindLineForCursor(pData);
 	pLine = &pData->pLines[iLine];
 	iCursor = pData->iCursor;
 	if ( iCursor < pLine->iStart ) iCursor = pLine->iStart;
@@ -2412,7 +2425,8 @@ static int __xuiTextEditPasteClipboard(xui_widget pWidget, xui_text_edit_data_t*
 	return iRet;
 }
 
-static int __xuiTextEditMoveCursor(xui_widget pWidget, xui_text_edit_data_t* pData, int iNewCursor, int bExtend)
+static int __xuiTextEditMoveCursorOnLine(xui_widget pWidget, xui_text_edit_data_t* pData,
+	int iNewCursor, int bExtend, int iLine)
 {
 	int iLen;
 	int iAnchor;
@@ -2441,6 +2455,8 @@ static int __xuiTextEditMoveCursor(xui_widget pWidget, xui_text_edit_data_t* pDa
 		pData->iCursor = iNewCursor;
 		(void)__xuiTextEditClearSelectionData(pData);
 	}
+	pData->bCaretAtWrapStart = iLine > 0 && iLine < pData->iLineCount &&
+		pData->pLines[iLine].iStart == iNewCursor && pData->pLines[iLine - 1].iEnd == iNewCursor;
 	iRet = __xuiTextEditSyncCursor(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->iSelectStart != iOldStart || pData->iSelectEnd != iOldEnd ) {
@@ -2449,6 +2465,11 @@ static int __xuiTextEditMoveCursor(xui_widget pWidget, xui_text_edit_data_t* pDa
 			pData->sText, pData->iSelectStart, pData->iSelectEnd, 0, 0, 1);
 	}
 	return XUI_OK;
+}
+
+static int __xuiTextEditMoveCursor(xui_widget pWidget, xui_text_edit_data_t* pData, int iNewCursor, int bExtend)
+{
+	return __xuiTextEditMoveCursorOnLine(pWidget, pData, iNewCursor, bExtend, -1);
 }
 
 static int __xuiTextEditSelectWordAt(xui_widget pWidget, xui_text_edit_data_t* pData, int iCursor)
@@ -2498,7 +2519,7 @@ static int __xuiTextEditMoveCursorVertical(xui_widget pWidget, xui_text_edit_dat
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	iLine = __xuiTextEditFindLineForPos(pData, pData->iCursor);
+	iLine = __xuiTextEditFindLineForCursor(pData);
 	iTarget = iLine + iDelta;
 	if ( iTarget < 0 ) iTarget = 0;
 	if ( iTarget >= pData->iLineCount ) iTarget = pData->iLineCount - 1;
@@ -2516,17 +2537,14 @@ static int __xuiTextEditMoveCursorVertical(xui_widget pWidget, xui_text_edit_dat
 	if ( pData->tTextLayout.pLayout != NULL &&
 	     xuiInternalTextLayoutLineHitTest(pData->tTextLayout.pLayout, iTarget,
 		 fQueryX, 0, &iPos) == XUI_OK ) {
-		iRet = __xuiTextEditMoveCursor(pWidget, pData, iPos, bExtend);
-		pData->bPreferredCaretX = 1;
-		return iRet;
+		goto move;
 	}
 	if ( pData->tTextLayout.pLayout == NULL ) {
 		xui_text_edit_paint_cache_t* pEntry = __xuiTextEditLineShapeEnsure(
 			pWidget, pData, tResolved.pFont, iTarget);
 		if ( __xuiTextEditLineShapeHitTest(pEntry, fQueryX, 0, &iPos) == XUI_OK ) {
-			iRet = __xuiTextEditMoveCursor(pWidget, pData, pLine->iStart + iPos, bExtend);
-			pData->bPreferredCaretX = 1;
-			return iRet;
+			iPos += pLine->iStart;
+			goto move;
 		}
 	}
 	iPos = pLine->iStart;
@@ -2536,14 +2554,13 @@ static int __xuiTextEditMoveCursorVertical(xui_widget pWidget, xui_text_edit_dat
 		tPrefix = __xuiTextEditMeasureRange(pWidget, pData, tResolved.pFont, pLine->iStart, iNext);
 		fNext = tPrefix.fX;
 		if ( fQueryX < (fPrev + fNext) * 0.5f ) {
-			iRet = __xuiTextEditMoveCursor(pWidget, pData, iPos, bExtend);
-			pData->bPreferredCaretX = 1;
-			return iRet;
+			break;
 		}
 		iPos = iNext;
 		fPrev = fNext;
 	}
-	iRet = __xuiTextEditMoveCursor(pWidget, pData, pLine->iEnd, bExtend);
+move:
+	iRet = __xuiTextEditMoveCursorOnLine(pWidget, pData, iPos, bExtend, iTarget);
 	pData->bPreferredCaretX = 1;
 	return iRet;
 }
@@ -2567,30 +2584,14 @@ static int __xuiTextEditPageLineCount(xui_widget pWidget, xui_text_edit_data_t* 
 	return (iLines > 0) ? iLines : 1;
 }
 
-static int __xuiTextEditLineStartForCursor(xui_widget pWidget, xui_text_edit_data_t* pData)
+static int __xuiTextEditMoveCursorToLineEdge(xui_widget pWidget, xui_text_edit_data_t* pData,
+	int bEnd, int bExtend)
 {
-	int iRet;
-	int iLine;
-
-	iRet = __xuiTextEditUpdateScrollModel(pWidget, pData);
-	if ( iRet != XUI_OK ) {
-		return pData->iCursor;
-	}
-	iLine = __xuiTextEditFindLineForPos(pData, pData->iCursor);
-	return pData->pLines[iLine].iStart;
-}
-
-static int __xuiTextEditLineEndForCursor(xui_widget pWidget, xui_text_edit_data_t* pData)
-{
-	int iRet;
-	int iLine;
-
-	iRet = __xuiTextEditUpdateScrollModel(pWidget, pData);
-	if ( iRet != XUI_OK ) {
-		return pData->iCursor;
-	}
-	iLine = __xuiTextEditFindLineForPos(pData, pData->iCursor);
-	return pData->pLines[iLine].iEnd;
+	int iRet = __xuiTextEditUpdateScrollModel(pWidget, pData);
+	if ( iRet != XUI_OK ) return iRet;
+	int iLine = __xuiTextEditFindLineForCursor(pData);
+	xui_text_edit_line_t* pLine = &pData->pLines[iLine];
+	return __xuiTextEditMoveCursorOnLine(pWidget, pData, bEnd ? pLine->iEnd : pLine->iStart, bExtend, iLine);
 }
 
 static int __xuiTextEditOffsetFromPoint(xui_widget pWidget, xui_text_edit_data_t* pData,
@@ -3326,6 +3327,7 @@ static int __xuiTextEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 	int iDocumentLineCount;
 	int iDocumentLineCapacity;
 	int iDocumentCursor;
+	int bDocumentCaretAtWrapStart;
 	int iDocumentAnchor;
 	int iDocumentSelectStart;
 	int iDocumentSelectEnd;
@@ -3352,6 +3354,7 @@ static int __xuiTextEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 	iDocumentLineCount = pData->iLineCount;
 	iDocumentLineCapacity = pData->iLineCapacity;
 	iDocumentCursor = pData->iCursor;
+	bDocumentCaretAtWrapStart = pData->bCaretAtWrapStart;
 	iDocumentAnchor = pData->iAnchor;
 	iDocumentSelectStart = pData->iSelectStart;
 	iDocumentSelectEnd = pData->iSelectEnd;
@@ -3370,6 +3373,7 @@ static int __xuiTextEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 	pData->iLineCount = 0;
 	pData->iLineCapacity = pData->iImeLineCapacity;
 	pData->iCursor = pData->iImeAnchorStart + pData->iImeCursor;
+	pData->bCaretAtWrapStart = 0;
 	pData->iAnchor = pData->iImeAnchorStart + pData->iImeSelectionStart;
 	pData->iSelectStart = pData->iAnchor;
 	pData->iSelectEnd = pData->iImeAnchorStart + pData->iImeSelectionEnd;
@@ -3388,6 +3392,7 @@ static int __xuiTextEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 	pData->iLineCount = iDocumentLineCount;
 	pData->iLineCapacity = iDocumentLineCapacity;
 	pData->iCursor = iDocumentCursor;
+	pData->bCaretAtWrapStart = bDocumentCaretAtWrapStart;
 	pData->iAnchor = iDocumentAnchor;
 	pData->iSelectStart = iDocumentSelectStart;
 	pData->iSelectEnd = iDocumentSelectEnd;
@@ -3621,14 +3626,14 @@ static int __xuiTextEditHandleKey(xui_widget pWidget, xui_text_edit_data_t* pDat
 		if ( bCtrl ) {
 			(void)__xuiTextEditMoveCursor(pWidget, pData, 0, bShift);
 		} else {
-			(void)__xuiTextEditMoveCursor(pWidget, pData, __xuiTextEditLineStartForCursor(pWidget, pData), bShift);
+			(void)__xuiTextEditMoveCursorToLineEdge(pWidget, pData, 0, bShift);
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_END:
 		if ( bCtrl ) {
 			(void)__xuiTextEditMoveCursor(pWidget, pData, iLen, bShift);
 		} else {
-			(void)__xuiTextEditMoveCursor(pWidget, pData, __xuiTextEditLineEndForCursor(pWidget, pData), bShift);
+			(void)__xuiTextEditMoveCursorToLineEdge(pWidget, pData, 1, bShift);
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_ENTER:
@@ -4059,6 +4064,7 @@ static xui_rect_t __xuiTextEditImeRect(xui_widget pWidget, void* pUser)
 	int iDocumentLineCount;
 	int iDocumentLineCapacity;
 	int iDocumentCursor;
+	int bDocumentCaretAtWrapStart;
 	int iDocumentAnchor;
 	int iDocumentSelectStart;
 	int iDocumentSelectEnd;
@@ -4087,6 +4093,7 @@ static xui_rect_t __xuiTextEditImeRect(xui_widget pWidget, void* pUser)
 		iDocumentLineCount = pData->iLineCount;
 		iDocumentLineCapacity = pData->iLineCapacity;
 		iDocumentCursor = pData->iCursor;
+		bDocumentCaretAtWrapStart = pData->bCaretAtWrapStart;
 		iDocumentAnchor = pData->iAnchor;
 		iDocumentSelectStart = pData->iSelectStart;
 		iDocumentSelectEnd = pData->iSelectEnd;
@@ -4105,6 +4112,7 @@ static xui_rect_t __xuiTextEditImeRect(xui_widget pWidget, void* pUser)
 		pData->iLineCount = 0;
 		pData->iLineCapacity = pData->iImeLineCapacity;
 		pData->iCursor = pData->iImeAnchorStart + pData->iImeCursor;
+		pData->bCaretAtWrapStart = 0;
 		pData->iAnchor = pData->iImeAnchorStart + pData->iImeSelectionStart;
 		pData->iSelectStart = pData->iAnchor;
 		pData->iSelectEnd = pData->iImeAnchorStart + pData->iImeSelectionEnd;
@@ -4123,6 +4131,7 @@ static xui_rect_t __xuiTextEditImeRect(xui_widget pWidget, void* pUser)
 		pData->iLineCount = iDocumentLineCount;
 		pData->iLineCapacity = iDocumentLineCapacity;
 		pData->iCursor = iDocumentCursor;
+		pData->bCaretAtWrapStart = bDocumentCaretAtWrapStart;
 		pData->iAnchor = iDocumentAnchor;
 		pData->iSelectStart = iDocumentSelectStart;
 		pData->iSelectEnd = iDocumentSelectEnd;
@@ -5957,6 +5966,7 @@ static int __xuiTextEditApplyHistoryStateImpl(xui_widget pWidget,
 	iLen = pData->iTextLength;
 	pData->iCursor = __xuiTextEditUtf8Clamp(pData->sText, iLen,
 		bRedo ? pState->iAfterCursor : pState->iBeforeCursor);
+	pData->bCaretAtWrapStart = 0;
 	pData->iSelectStart = __xuiTextEditUtf8Clamp(pData->sText, iLen,
 		bRedo ? pState->iAfterSelectStart : pState->iBeforeSelectStart);
 	pData->iSelectEnd = __xuiTextEditUtf8Clamp(pData->sText, iLen,
