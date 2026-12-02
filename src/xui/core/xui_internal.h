@@ -1175,6 +1175,8 @@ int xuiInternalInputCancelSubtree(xui_context pContext, xui_widget pWidget);
 void xuiInternalInputForgetSubtreePresses(xui_pointer_state_t* pState, xui_widget pWidget);
 int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget);
 void xuiInternalAccessibilityQueue(xui_widget pWidget, int iEventType);
+/* Keep the legacy application event when the platform reports virtual item state separately. */
+void xuiInternalAccessibilityQueueItemStateChange(xui_widget);
 void xuiInternalAccessibilityFlush(xui_context pContext);
 void xuiInternalAccessibilityDetach(xui_widget pWidget);
 void xuiInternalAccessibilityClearOwnedProvider(xui_widget pWidget);

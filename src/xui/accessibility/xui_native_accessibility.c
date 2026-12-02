@@ -2081,6 +2081,39 @@ void xuiInternalNativeAccessibilityNotifyVirtualNumberValue(xui_context context,
     native_release(node);
 }
 
+static void notify_virtual_state(xui_widget widget, uint64_t id, PROPERTYID property, VARIANT previous, VARIANT current)
+{
+    if (!thread_has_bridge || !widget_exposed(widget)) return;
+    xui_context context = widget->pContext;
+    native_node* node = virtual_event_target(context, widget, id);
+    if (!node) return;
+    xuiInternalOperationEnter(context);
+    xerror* saved = xrtTakeError();
+    (void)uia_property(&node->simple, property, previous, current);
+    native_release(node);
+    xuiInternalOperationLeave(context);
+    xrtClearError();
+    xrtSetErrorTake(saved);
+}
+
+void xuiInternalNativeAccessibilityNotifyVirtualToggleState(xui_widget widget, uint64_t id, bool previous, bool current)
+{
+    if (previous == current) return;
+    VARIANT old_value = {.vt = VT_I4}, new_value = {.vt = VT_I4};
+    old_value.lVal = previous ? ToggleState_On : ToggleState_Off;
+    new_value.lVal = current ? ToggleState_On : ToggleState_Off;
+    notify_virtual_state(widget, id, UIA_ToggleToggleStatePropertyId, old_value, new_value);
+}
+
+void xuiInternalNativeAccessibilityNotifyVirtualEnabledState(xui_widget widget, uint64_t id, bool previous, bool current)
+{
+    if (previous == current) return;
+    VARIANT old_value = {.vt = VT_BOOL}, new_value = {.vt = VT_BOOL};
+    old_value.boolVal = previous ? VARIANT_TRUE : VARIANT_FALSE;
+    new_value.boolVal = current ? VARIANT_TRUE : VARIANT_FALSE;
+    notify_virtual_state(widget, id, UIA_IsEnabledPropertyId, old_value, new_value);
+}
+
 XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widget widget, const xui_accessibility_event_t* event)
 {
     native_bridge* b;

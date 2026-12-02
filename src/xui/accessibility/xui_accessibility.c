@@ -10,6 +10,7 @@
 #include <string.h>
 
 #define XUI_A11Y_BIT(type) (1u << ((type) - 1))
+#define XUI_A11Y_ITEM_STATE 31
 
 typedef struct xui_accessible_provider_state_t {
 	xui_accessible_node_owned_proc onNode;
@@ -579,7 +580,7 @@ XUI_API uint32_t xuiWidgetGetAccessibilityRevision(xui_widget pWidget)
 	return __xuiAccessibleValid(pWidget) ? pWidget->iAccessibilityRevision : 0;
 }
 
-XUI_API int xuiWidgetNotifyAccessibility(xui_widget widget,int type,uint64_t nodeId)
+static int __xuiWidgetNotifyAccessibility(xui_widget widget,int type,uint64_t nodeId,bool notify_native)
 {
     if(!__xuiAccessibleValid(widget) || type<XUI_ACCESSIBLE_EVENT_TREE_CHANGED ||
        type>XUI_ACCESSIBLE_EVENT_STATE_CHANGED)return XUI_ERROR_INVALID_ARGUMENT;
@@ -590,7 +591,7 @@ XUI_API int xuiWidgetNotifyAccessibility(xui_widget widget,int type,uint64_t nod
     widget->iActiveAccessibilityEvents|=bit;
     if(++widget->iAccessibilityRevision==0)widget->iAccessibilityRevision=1;
     const xui_accessibility_event_t event={sizeof(event),type,nodeId,widget->iAccessibilityRevision};
-    xuiInternalNativeAccessibilityNotify(context,widget,&event);
+    if(notify_native)xuiInternalNativeAccessibilityNotify(context,widget,&event);
     xerror* first=xrtTakeError();if(first)result=XUI_ERROR_CALLBACK_FAILED;
     xuiInternalCallScopeRecordOutcome(&scope,result,first);
     xui_accessibility_event_proc callback=NULL;void* user=NULL;xui_callback_record_t* record=NULL;
@@ -614,6 +615,11 @@ XUI_API int xuiWidgetNotifyAccessibility(xui_widget widget,int type,uint64_t nod
     int next=xuiInternalCallbackRecordRelease(context,record,result,first);
     xuiInternalContextCleanupOutcome(context,next,&result,&first);
     result=xuiInternalCallScopeEndOutcome(&scope,result,&first);xrtSetErrorTake(first);return result;
+}
+
+XUI_API int xuiWidgetNotifyAccessibility(xui_widget widget,int type,uint64_t nodeId)
+{
+    return __xuiWidgetNotifyAccessibility(widget,type,nodeId,true);
 }
 
 static bool __xuiAccessibleEnqueue(xui_widget pWidget, int iEventType)
@@ -643,6 +649,15 @@ void xuiInternalAccessibilityQueue(xui_widget pWidget, int iEventType)
 		xui_widget pHost = xuiInternalEditHost(pWidget);
 		if ( pHost != pWidget ) xuiInternalAccessibilityQueue(pHost, iEventType);
 	}
+}
+
+void xuiInternalAccessibilityQueueItemStateChange(xui_widget widget)
+{
+    if (!__xuiAccessibleValid(widget)) return;
+    if (widget->iActiveAccessibilityEvents & XUI_A11Y_BIT(XUI_ACCESSIBLE_EVENT_STATE_CHANGED))
+        ++widget->iAccessibleMutationGeneration;
+    else
+        (void)__xuiAccessibleEnqueue(widget, XUI_A11Y_ITEM_STATE);
 }
 
 #if defined(_WIN32)
@@ -691,6 +706,8 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 	if ( pContext->iAccessibilityFlushEpoch == 0 ) pContext->iAccessibilityFlushEpoch = 1;
 	while ( !xuiInternalContextDestroyPending(pContext) && (pWidget = pContext->pAccessibilityHead) != NULL ) {
 		uint32_t iEvents = pWidget->iPendingAccessibilityEvents;
+		const uint32_t state = XUI_A11Y_BIT(XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+		const bool root_state = (iEvents & state) != 0;
 		int iType;
 		xuiInternalAccessibilityDetach(pWidget);
 		if ( !__xuiAccessibleValid(pWidget) ) continue;
@@ -699,12 +716,14 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 			pWidget->iAccessibilitySeenEvents = 0;
 		}
 		/* Bound cross-widget callback cycles to one event of each kind per drain. */
+		if ( iEvents & XUI_A11Y_BIT(XUI_A11Y_ITEM_STATE) ) iEvents |= state;
 		iEvents &= ~pWidget->iAccessibilitySeenEvents;
 		pWidget->iAccessibilitySeenEvents |= iEvents;
 		for ( iType = XUI_ACCESSIBLE_EVENT_TREE_CHANGED; iType <= XUI_ACCESSIBLE_EVENT_STATE_CHANGED; iType++ ) {
 			if ( !__xuiAccessibleValid(pWidget) ) break;
 			if ( (iEvents & XUI_A11Y_BIT(iType)) != 0 )
-				(void)xuiWidgetNotifyAccessibility(pWidget, iType, 1);
+				(void)__xuiWidgetNotifyAccessibility(pWidget, iType, 1,
+					iType != XUI_ACCESSIBLE_EVENT_STATE_CHANGED || root_state);
 		}
 #if defined(_WIN32)
 		if ( (iEvents & XUI_A11Y_BIT(XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED)) != 0 &&

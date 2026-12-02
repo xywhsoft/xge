@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_TOOLBAR
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 
 #include <limits.h>
@@ -83,6 +84,7 @@ static xui_toolbar_data_t* __xuiToolbarGetData(xui_widget pWidget);
 static int __xuiToolbarMetricsValid(const xui_toolbar_metrics_t* pMetrics);
 static int __xuiToolbarColorsValid(const xui_toolbar_colors_t* pColors);
 static int __xuiToolbarKeyboardTarget(xui_toolbar_data_t* pData);
+static uint64_t __xuiToolbarAccessibleFirstItemId(const xui_toolbar_data_t* pData);
 
 static void __xuiToolbarMarkChanged(xui_toolbar_data_t* pData)
 {
@@ -1084,6 +1086,22 @@ static int __xuiToolbarActivateOverflow(xui_widget pWidget, xui_toolbar_data_t* 
 #endif
 }
 
+static void __xuiToolbarNotifyChecked(xui_widget pWidget, const xui_toolbar_data_t* pData, int iIndex)
+{
+    xuiInternalAccessibilityQueueItemStateChange(pWidget);
+#if defined(_WIN32)
+    if (__xuiToolbarCanInteract(pWidget) && __xuiToolbarItemAvailable(pData, iIndex) &&
+        pData->arrItems[iIndex].iType == XUI_TOOLBAR_ITEM_TOGGLE) {
+        const bool checked = (pData->arrItems[iIndex].iState & XUI_TOOLBAR_ITEM_CHECKED) != 0;
+        xuiInternalNativeAccessibilityNotifyVirtualToggleState(pWidget,
+            __xuiToolbarAccessibleFirstItemId(pData) + (uint64_t)iIndex, !checked, checked);
+    }
+#else
+    (void)pData;
+    (void)iIndex;
+#endif
+}
+
 static int __xuiToolbarSelect(xui_widget pWidget, xui_toolbar_data_t* pData, int iIndex)
 {
 	xui_toolbar_select_proc onSelect;
@@ -1114,7 +1132,12 @@ static int __xuiToolbarSelect(xui_widget pWidget, xui_toolbar_data_t* pData, int
 		}
 		return iRet;
 	}
-	xuiInternalAccessibilityQueue(pWidget, bToggle ? XUI_ACCESSIBLE_EVENT_STATE_CHANGED : XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	if ( bToggle ) {
+		const uint64_t generation = pData->iItemsGeneration;
+		__xuiToolbarNotifyChecked(pWidget, pData, iIndex);
+		if ( __xuiToolbarGetData(pWidget) != pData || pData->iItemsGeneration != generation ||
+		     xuiInternalContextDestroyPending(xuiWidgetGetContext(pWidget)) ) return XUI_OK;
+	} else xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	onSelect = pData->onSelect;
 	iValue = pData->arrItems[iIndex].iValue;
 	if ( onSelect != NULL ) XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onSelect, xui_toolbar_select_proc, pData->pSelectUser, pWidget, iIndex, iValue);
@@ -2661,7 +2684,16 @@ static int __xuiToolbarSetItemEnabled(xui_widget pWidget, xui_toolbar_data_t* pD
 		pData->iChangeCount = iOldChangeCount;
 		return iRet;
 	}
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	xuiInternalAccessibilityQueueItemStateChange(pWidget);
+#if defined(_WIN32)
+	if ( __xuiToolbarCanInteract(pWidget) ) {
+		const uint64_t generation = pData->iItemsGeneration;
+		xuiInternalNativeAccessibilityNotifyVirtualEnabledState(pWidget,
+			__xuiToolbarAccessibleFirstItemId(pData) + (uint64_t)iIndex, bWasEnabled, bEnabled != 0);
+		if ( __xuiToolbarGetData(pWidget) != pData || pData->iItemsGeneration != generation ||
+		     xuiInternalContextDestroyPending(xuiWidgetGetContext(pWidget)) ) return XUI_OK;
+	}
+#endif
 #if XUI_ENABLE_POPUP
 	/* The open menu may have copied the old state; retire it before the next input. */
 	return __xuiToolbarCheckOverflowPopup(pWidget, pData, iIndex);
@@ -2708,7 +2740,7 @@ XUI_API int xuiToolbarSetItemChecked(xui_widget pWidget, int iIndex, int bChecke
 		pData->iChangeCount = iOldChangeCount;
 		return iRet;
 	}
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	__xuiToolbarNotifyChecked(pWidget, pData, iIndex);
 	return XUI_OK;
 }
 
