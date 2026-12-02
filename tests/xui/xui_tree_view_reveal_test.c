@@ -124,14 +124,22 @@ cleanup:
 	return iFailed;
 }
 
+enum { TREE_DRAG_COLLAPSE, TREE_DRAG_REVEAL, TREE_DRAG_APPEND };
+
 typedef struct tree_drag_t {
 	xui_context pContext;
 	xui_widget pTree;
 	xui_data_object pObject;
 	int iLeaves;
 	int iExpandedAtLeave;
+	int iRowsAtLeave;
+	int iAppendedAtLeave;
+	int iSuffixAtLeave;
+	int iChangeAtLeave;
+	int iSelectedAtLeave;
+	int iFocusAtLeave;
 	int iReplaceStatus;
-	int bReveal;
+	int iOperation;
 } tree_drag_t;
 
 static int treeDragSource(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
@@ -146,9 +154,17 @@ static int treeDragTarget(xui_widget pWidget, const xui_event_t* pEvent, void* p
 	tree_drag_t* pDrag = pUser;
 	(void)pWidget;
 	if ( pEvent->iType == XUI_EVENT_DRAG_LEAVE ) {
-		xui_tree_view_node_t arrReplacement[] = {treeNode(10, -1, !pDrag->bReveal), treeNode(11, 10, 0)};
+		xui_tree_view_node_t arrReplacement[] = {treeNode(10, -1, pDrag->iOperation != TREE_DRAG_REVEAL), treeNode(11, 10, 0)};
 		pDrag->iLeaves++;
 		pDrag->iExpandedAtLeave = xuiTreeViewGetNodeExpanded(pDrag->pTree, 1);
+		if ( pDrag->iOperation == TREE_DRAG_APPEND ) {
+			pDrag->iRowsAtLeave = xuiTreeViewGetVisibleCount(pDrag->pTree);
+			pDrag->iAppendedAtLeave = xuiTreeViewGetVisibleIndexOfId(pDrag->pTree, 4);
+			pDrag->iSuffixAtLeave = xuiTreeViewGetVisibleIndexOfId(pDrag->pTree, 3);
+			pDrag->iChangeAtLeave = xuiTreeViewGetChangeCount(pDrag->pTree);
+			pDrag->iSelectedAtLeave = xuiTreeViewGetSelected(pDrag->pTree);
+			pDrag->iFocusAtLeave = xuiTreeViewGetFocusIndex(pDrag->pTree);
+		}
 		pDrag->iReplaceStatus = xuiTreeViewSetNodes(pDrag->pTree, arrReplacement, 2);
 	} else if ( pEvent->iType == XUI_EVENT_DRAG_ENTER || pEvent->iType == XUI_EVENT_DRAG_OVER ) {
 		return xuiDragAccept(pDrag->pContext, XUI_DRAG_EFFECT_COPY);
@@ -156,36 +172,57 @@ static int treeDragTarget(xui_widget pWidget, const xui_event_t* pEvent, void* p
 	return XUI_OK;
 }
 
-static int treeDragReplacement(int bReveal)
+static int treeDragReplacement(int iOperation)
 {
-	tree_drag_t tDrag = {.bReveal = bReveal};
+	tree_drag_t tDrag = {.iOperation = iOperation};
+	const int bReveal = iOperation == TREE_DRAG_REVEAL;
+	const int bAppend = iOperation == TREE_DRAG_APPEND;
 	xui_widget pRoot;
 	xui_widget pTarget;
-	xui_tree_view_node_t arrNodes[] = {treeNode(1, -1, !bReveal), treeNode(2, 1, 0)};
+	xui_tree_view_node_t arrNodes[] = {treeNode(1, -1, !bReveal), treeNode(2, 1, 0), treeNode(3, -1, 0)};
+	xui_rect_t tPressedRow;
+	xui_rect_t tWorld;
 	const int iLeft = XUI_POINTER_BUTTON_LEFT;
+	int iChange;
 	int iStatus;
 	int iFailed = 0;
 	CHECK(treeFixture(&tDrag.pContext, &pRoot, &tDrag.pTree) &&
 		xuiWidgetCreate(tDrag.pContext, &pTarget) == XUI_OK && xuiWidgetAddChild(pRoot, pTarget) == XUI_OK &&
 		xuiWidgetSetRect(pTarget, (xui_rect_t){320, 10, 100, 100}) == XUI_OK &&
-		xuiTreeViewSetNodes(tDrag.pTree, arrNodes, 2) == XUI_OK && xuiLayout(tDrag.pContext) == XUI_OK &&
+		xuiTreeViewSetNodes(tDrag.pTree, arrNodes, 2 + bAppend) == XUI_OK && xuiLayout(tDrag.pContext) == XUI_OK &&
 		xuiWidgetSetHitTestVisible(xuiTreeViewGetFrameWidget(tDrag.pTree), 0) == XUI_OK &&
 		xuiWidgetSetDragEnabled(tDrag.pTree, 1) == XUI_OK && xuiWidgetSetDropEnabled(pTarget, 1) == XUI_OK &&
 		xuiWidgetSetEventCallback(tDrag.pTree, treeDragSource, &tDrag) == XUI_OK &&
 		xuiWidgetSetEventCallback(pTarget, treeDragTarget, &tDrag) == XUI_OK &&
 		xuiDataObjectCreate(&tDrag.pObject) == XUI_OK, "drag replacement fixture");
-	CHECK(xuiInputPointerDown(tDrag.pContext, 85, bReveal ? 22 : 46, iLeft, iLeft) == XUI_OK &&
+	tPressedRow = xuiTreeViewGetItemRect(tDrag.pTree, bAppend ? 2 : !bReveal);
+	tWorld = xuiWidgetGetWorldRect(tDrag.pTree);
+	CHECK(xuiInputPointerDown(tDrag.pContext, 85, (int)(tWorld.fY + tPressedRow.fY + tPressedRow.fH / 2), iLeft, iLeft) == XUI_OK &&
 		xuiDispatchPendingEvents(tDrag.pContext) == XUI_OK && xuiGetPointerCapture(tDrag.pContext) == tDrag.pTree,
 		"capture tree row before drag");
 	CHECK(xuiInputPointerMove(tDrag.pContext, 340, 25, iLeft) == XUI_OK &&
 		xuiDispatchPendingEvents(tDrag.pContext) == XUI_OK && xuiDragIsActive(tDrag.pContext), "start captured tree drag");
-	iStatus = bReveal ? xuiTreeViewEnsureVisible(tDrag.pTree, 2) : xuiTreeViewSetNodeExpanded(tDrag.pTree, 1, 0);
+	iChange = xuiTreeViewGetChangeCount(tDrag.pTree);
+	if ( bAppend ) iStatus = xuiTreeViewAddNode(tDrag.pTree, 4, 1, "appended child");
+	else if ( bReveal ) iStatus = xuiTreeViewEnsureVisible(tDrag.pTree, 2);
+	else iStatus = xuiTreeViewSetNodeExpanded(tDrag.pTree, 1, 0);
 	printf("%s during drag: status=%d leaves=%d expanded-at-leave=%d replacement rows=%d\n",
-		bReveal ? "reveal" : "collapse", iStatus, tDrag.iLeaves, tDrag.iExpandedAtLeave, xuiTreeViewGetVisibleCount(tDrag.pTree));
+		bAppend ? "append" : bReveal ? "reveal" : "collapse", iStatus, tDrag.iLeaves,
+		tDrag.iExpandedAtLeave, xuiTreeViewGetVisibleCount(tDrag.pTree));
+	if ( bAppend ) {
+		printf("append at leave: rows=%d child=%d suffix=%d selection=%d focus=%d change delta=%d\n",
+			tDrag.iRowsAtLeave, tDrag.iAppendedAtLeave, tDrag.iSuffixAtLeave, tDrag.iSelectedAtLeave,
+			tDrag.iFocusAtLeave, tDrag.iChangeAtLeave - iChange);
+		CHECK(tDrag.iRowsAtLeave == 4 && tDrag.iAppendedAtLeave == 2 && tDrag.iSuffixAtLeave == 3 &&
+			tDrag.iSelectedAtLeave == 3 && tDrag.iFocusAtLeave == 3 && tDrag.iChangeAtLeave == iChange + 1,
+			"drag leave sees the appended child and shifted suffix, focus and revision");
+	}
 	CHECK(iStatus == XUI_OK && tDrag.iLeaves == 1 && tDrag.iReplaceStatus == XUI_OK &&
 		xuiGetPointerCapture(tDrag.pContext) == NULL && !xuiDragIsActive(tDrag.pContext) &&
 		xuiTreeViewGetVisibleCount(tDrag.pTree) == 2 - bReveal && xuiTreeViewGetNodeExpanded(tDrag.pTree, 10) == !bReveal &&
-		xuiTreeViewGetVisibleIndexOfId(tDrag.pTree, 11) == (bReveal ? -1 : 1) && tDrag.iExpandedAtLeave == bReveal,
+		xuiTreeViewGetVisibleIndexOfId(tDrag.pTree, 11) == (bReveal ? -1 : 1) && tDrag.iExpandedAtLeave == (bReveal || bAppend) &&
+		(!bAppend || (xuiTreeViewGetNodeCount(tDrag.pTree) == 2 && xuiTreeViewFindNode(tDrag.pTree, 4) == -1 &&
+			xuiTreeViewGetChangeCount(tDrag.pTree) == iChange + 2)),
 		"drag leave sees the committed operation; its replacement remains authoritative");
 cleanup:
 	if ( tDrag.pContext ) xuiDestroy(tDrag.pContext);
@@ -197,8 +234,9 @@ int main(void)
 {
 	int iFailed = treeLargeReveal();
 	iFailed |= treeRejectOversizedReveal();
-	iFailed |= treeDragReplacement(1);
-	iFailed |= treeDragReplacement(0);
+	iFailed |= treeDragReplacement(TREE_DRAG_REVEAL);
+	iFailed |= treeDragReplacement(TREE_DRAG_COLLAPSE);
+	iFailed |= treeDragReplacement(TREE_DRAG_APPEND);
 	if ( !iFailed ) printf("xui_tree_view_reveal_test passed\n");
 	return iFailed;
 }

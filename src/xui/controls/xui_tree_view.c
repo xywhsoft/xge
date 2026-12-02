@@ -1147,7 +1147,6 @@ static int __xuiTreeViewAddNodeData(xui_widget pWidget, xui_tree_view_data_t* pD
 			return iRet;
 		}
 	}
-	if ( pWidget != NULL ) __xuiTreeViewCancelPointer(pWidget, pData, 1);
 	if ( bVisible ) {
 		__xuiTreeViewMoveVisibleTail(pData, iAt, iAt + 1);
 		pData->arrVisible[iAt] = iNode;
@@ -1162,6 +1161,8 @@ static int __xuiTreeViewAddNodeData(xui_widget pWidget, xui_tree_view_data_t* pD
 		if ( bVisible ) {
 			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 		}
+		/* Releasing capture can synchronously invoke drag-leave callbacks. */
+		__xuiTreeViewCancelPointer(pWidget, pData, 1);
 	}
 	return XUI_OK;
 }
