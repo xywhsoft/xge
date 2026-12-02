@@ -97,7 +97,18 @@ static int destroy_on_edit_event(xui_widget pWidget,
 	input_lifetime_test_t* pTest = (input_lifetime_test_t*)pUser;
 	if ( pEvent->iType != pTest->iExpectedEditEvent ) return XUI_OK;
 	pTest->iCallbackCount++;
-	xuiWidgetDestroy(pWidget);
+	xuiWidgetDestroy(strcmp(pTest->sName, "ime_destroy_root") == 0 ? pTest->pRoot : pWidget);
+	return XUI_OK;
+}
+
+static int track_composition(xui_widget pWidget, const xui_edit_event_t* pEvent, void* pUser)
+{
+	input_lifetime_test_t* pTest = (input_lifetime_test_t*)pUser;
+	(void)pWidget;
+	if ( pEvent->iType != XUI_EDIT_EVENT_COMPOSITION_CHANGED ) return XUI_OK;
+	CHECK(pTest, pEvent->iTextSize == (pTest->iCallbackCount == 0 ? 1 : 0),
+		"composition reports preedit before the terminal notification");
+	pTest->iCallbackCount++;
 	return XUI_OK;
 }
 
@@ -305,7 +316,8 @@ static int run_case(const char* sName)
 			"set error with destructive callback");
 		CHECK(&tTest, tTest.iCallbackCount == 1, "validation callback runs once");
 		check_widget_destroyed(&tTest);
-	} else if ( strcmp(sName, "ime_destroy_widget") == 0 ) {
+	} else if ( strcmp(sName, "ime_destroy_widget") == 0 ||
+	            strcmp(sName, "ime_destroy_root") == 0 ) {
 		CHECK(&tTest, xuiSetFocusWidget(tTest.pContext, tTest.pInput) == XUI_OK,
 			"focus Input for IME");
 		tTest.iExpectedEditEvent = XUI_EDIT_EVENT_COMPOSITION_CHANGED;
@@ -316,7 +328,25 @@ static int run_case(const char* sName)
 		CHECK(&tTest, xuiDispatchPendingEvents(tTest.pContext) == XUI_OK,
 			"dispatch destructive IME callback");
 		CHECK(&tTest, tTest.iCallbackCount == 1, "IME callback runs once");
-		check_widget_destroyed(&tTest);
+		CHECK(&tTest, xuiGetFocusWidget(tTest.pContext) == NULL, "destroy clears IME focus");
+		if ( strcmp(sName, "ime_destroy_root") == 0 ) {
+			CHECK(&tTest, xuiGetRootWidget(tTest.pContext) == NULL, "destroy removed the root");
+		} else {
+			check_widget_destroyed(&tTest);
+		}
+	} else if ( strcmp(sName, "ime_detach_widget") == 0 ) {
+		CHECK(&tTest, xuiSetFocusWidget(tTest.pContext, tTest.pInput) == XUI_OK,
+			"focus Input for live detach");
+		CHECK(&tTest, xuiEditSetEvent(tTest.pInput, track_composition, &tTest) == XUI_OK,
+			"observe composition on a live Input");
+		CHECK(&tTest, xuiInputImeComposition(tTest.pContext, "a", 1, 0, 1) == XUI_OK &&
+			xuiDispatchPendingEvents(tTest.pContext) == XUI_OK && tTest.iCallbackCount == 1,
+			"dispatch preedit");
+		CHECK(&tTest, xuiWidgetRemoveFromParent(tTest.pInput) == XUI_OK &&
+			tTest.iCallbackCount == 2 && xuiGetFocusWidget(tTest.pContext) == NULL,
+			"live detach reports composition end");
+		CHECK(&tTest, xuiWidgetAddChild(tTest.pRoot, tTest.pInput) == XUI_OK,
+			"detached editor remains reusable");
 	} else if ( strcmp(sName, "focus_selection_destroy_widget") == 0 ) {
 		CHECK(&tTest, xuiInputSetText(tTest.pInput, "focus") == XUI_OK, "seed focus text");
 		memset(&tBehavior, 0, sizeof(tBehavior));
@@ -413,7 +443,7 @@ int main(void)
 	static const char* arrCases[] = {
 		"change_destroy_widget", "change_destroy_context",
 		"edit_text_destroy_widget", "selection_destroy_widget",
-		"validation_destroy_widget", "ime_destroy_widget",
+		"validation_destroy_widget", "ime_destroy_widget", "ime_destroy_root", "ime_detach_widget",
 		"focus_selection_destroy_widget", "pointer_selection_destroy_widget",
 		"undo_destroy_widget", "redo_destroy_widget", "undo_destroy_context", "redo_destroy_widget_error",
 		"clear_decoration_destroy_widget", "decoration_observers"

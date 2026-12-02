@@ -1275,7 +1275,7 @@ static void __xuiInputCancelRememberError(int* pResult, int iRet)
 	if ( pResult != NULL && *pResult == XUI_OK && iRet != XUI_OK ) *pResult = iRet;
 }
 
-int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget)
+int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget, int bDestroy)
 {
 	xui_widget pFocus;
 	xui_event_t tEvent;
@@ -1295,6 +1295,7 @@ int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget)
 	__xuiInputCancelRememberError(&iResult, iRet);
 	xuiInternalCaretBlinkReset(pContext);
 	__xuiInputInitEvent(&tEvent, XUI_EVENT_BLUR, pFocus, NULL, pContext);
+	if ( bDestroy ) tEvent.iFlags |= XUI_INTERNAL_EVENT_BLUR_DESTROY;
 	iRet = xuiDispatchEvent(pContext, &tEvent);
 	__xuiInputCancelRememberError(&iResult, iRet);
 	/* Blur handlers may already have installed and started another editor's IME. */
@@ -1304,7 +1305,7 @@ int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget)
 	return iResult;
 }
 
-int xuiInternalInputCancelSubtree(xui_context pContext, xui_widget pWidget)
+int xuiInternalInputCancelSubtree(xui_context pContext, xui_widget pWidget, int bDestroy)
 {
 	xui_pointer_state_t* pRestoreState;
 	xui_pointer_state_t* pState;
@@ -1380,7 +1381,7 @@ int xuiInternalInputCancelSubtree(xui_context pContext, xui_widget pWidget)
 		__xuiInputPointerStateStore(pContext, pState);
 	}
 
-	iRet = xuiInternalInputCancelFocusSubtree(pContext, pWidget);
+	iRet = xuiInternalInputCancelFocusSubtree(pContext, pWidget, bDestroy);
 	__xuiInputCancelRememberError(&iResult, iRet);
 	if ( xuiInternalContextDestroyPending(pContext) ) return iResult;
 

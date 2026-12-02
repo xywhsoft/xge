@@ -1166,14 +1166,15 @@ int xuiInternalWidgetInvalidateDefaultFont(xui_context pContext);
 void xuiInternalContextBumpGeneration(xui_context pContext);
 void xuiInternalReportError(xui_context pContext, xui_widget pWidget, int iCode, int iStage,
 	int bRecoverable, const char* sOperation, const char* sMessage);
-void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget);
+void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget, int bDestroy);
 #define XUI_INTERNAL_EVENT_KEY_REPEAT 0x01000000u
 #define XUI_INTERNAL_EVENT_FOCUS_POINTER 0x02000000u
+#define XUI_INTERNAL_EVENT_BLUR_DESTROY 0x04000000u
 int xuiInternalInputNativeKeyDown(xui_context pContext, int iKey, uint32_t iModifiers,
 	int bRepeat, uint32_t* pResult);
-int xuiInternalInputCancelSubtree(xui_context pContext, xui_widget pWidget);
+int xuiInternalInputCancelSubtree(xui_context pContext, xui_widget pWidget, int bDestroy);
 void xuiInternalInputForgetSubtreePresses(xui_pointer_state_t* pState, xui_widget pWidget);
-int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget);
+int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget, int bDestroy);
 void xuiInternalAccessibilityQueue(xui_widget pWidget, int iEventType);
 /* Keep the legacy application event when the platform reports virtual item state separately. */
 void xuiInternalAccessibilityQueueItemStateChange(xui_widget);

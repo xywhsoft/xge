@@ -2889,7 +2889,9 @@ static int __xuiInputEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 			(void)__xuiInputDecorationSyncPadding(pWidget, pData);
 			iRet = __xuiInputInvalidateText(pWidget);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( bImeComposing ) {
+			/* Destruction still clears IME, but must not reenter a preedit
+			 * callback that may have started the destruction. */
+			if ( bImeComposing && !(pEvent->iFlags & XUI_INTERNAL_EVENT_BLUR_DESTROY) ) {
 				(void)xuiInternalEditEmit(pWidget, XUI_EDIT_EVENT_COMPOSITION_CHANGED,
 					"", pData->iSelectStart, pData->iSelectEnd, 0, 0, 1);
 				if ( !__xuiInputAlive(pContext, pWidget, pData) ) return XUI_OK;

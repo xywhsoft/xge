@@ -1588,7 +1588,7 @@ static void __xuiContextClearOverlayOwners(xui_widget pScan, xui_widget pRemoved
 	}
 }
 
-void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget)
+void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget, int bDestroy)
 {
 	int iRet;
 	int i;
@@ -1598,7 +1598,7 @@ void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget)
 	}
 	if ( !pContext->bDestroying && xuiInternalWidgetIsValid(pWidget) ) {
 		pWidget->bInteractionCancelling = 1;
-		iRet = xuiInternalInputCancelSubtree(pContext, pWidget);
+		iRet = xuiInternalInputCancelSubtree(pContext, pWidget, bDestroy);
 		if ( iRet != XUI_OK && __xuiContextValid(pContext) ) {
 			xuiInternalReportError(pContext, pWidget, iRet, XUI_ERROR_STAGE_INPUT, 1,
 				"input.cancel_subtree", "A subtree interaction-cancel handler failed.");

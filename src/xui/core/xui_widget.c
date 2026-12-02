@@ -19,7 +19,7 @@
 #define XUI_RENDER_SUBTREE_DIRTY_FLAGS \
 	(XUI_RENDER_CACHE_DIRTY_FLAGS | XUI_WIDGET_DIRTY_RENDER)
 
-static int __xuiWidgetRemoveFromParentOperation(xui_widget pWidget,const void* pAuthority);
+static int __xuiWidgetRemoveFromParentOperation(xui_widget pWidget,const void* pAuthority,int bDestroy);
 static void __xuiWidgetSyncInactiveTree(xui_widget pWidget);
 static int __xuiWidgetDestroyPrepareClosure(xui_widget,bool*);
 static int __xuiWidgetDestroyReadySelf(xui_widget);
@@ -3599,7 +3599,7 @@ static int __xuiSetRootWidgetOperation(xui_context pContext, xui_widget pWidget)
 	}
 	pOldRoot = pContext->pRoot;
 	if ( pOldRoot != NULL ) {
-		xuiInternalContextDetachWidget(pContext, pOldRoot);
+		xuiInternalContextDetachWidget(pContext, pOldRoot, 0);
 		if ( xuiInternalContextDestroyPending(pContext) ) return XUI_OK;
 		if ( __xuiWidgetValid(pOldRoot) ) {
 			__xuiWidgetMarkDirtyOnly(pOldRoot, XUI_WIDGET_DIRTY_TREE | XUI_WIDGET_DIRTY_RENDER);
@@ -4782,7 +4782,7 @@ static void __xuiWidgetDestroyNow(xui_widget pWidget, bool bVisualDetached)
 	 * dispatch new cancellation callbacks from ContextDetachWidget. Visual
 	 * children share their parent's sweep; only a separate native-owned visual
 	 * subtree needs another sweep. */
-	if (!bVisualDetached) xuiInternalContextDetachWidget(pWidget->pContext, pWidget);
+	if (!bVisualDetached) xuiInternalContextDetachWidget(pWidget->pContext, pWidget, 1);
 	/* Disarm the exact owner slot before parent TypeData can be released. */
     __xuiWidgetClearPartSlot(pWidget);
     __xuiWidgetUnlinkPart(pWidget);
@@ -4943,9 +4943,9 @@ int xuiInternalWidgetRequestDestroy(xui_widget pWidget,const void* pAuthority)
 	xuiInternalOperationEnter(pContext);
     __xuiWidgetClearPartSlot(pWidget);
 	if ( pWidget->pParent != NULL ) {
-		(void)__xuiWidgetRemoveFromParentOperation(pWidget,pAuthority);
+		(void)__xuiWidgetRemoveFromParentOperation(pWidget,pAuthority,1);
 	} else if ( pContext->pRoot == pWidget ) {
-		xuiInternalContextDetachWidget(pContext, pWidget);
+		xuiInternalContextDetachWidget(pContext, pWidget, 1);
 		pContext->pRoot = NULL;
 		(void)xuiInternalContextInvalidateAll(pContext);
 	} else if ( pContext->pOverlayRoot == pWidget ) {
@@ -4957,11 +4957,11 @@ int xuiInternalWidgetRequestDestroy(xui_widget pWidget,const void* pAuthority)
 			}
 		}
 #endif
-		xuiInternalContextDetachWidget(pContext, pWidget);
+		xuiInternalContextDetachWidget(pContext, pWidget, 1);
 		pContext->pOverlayRoot = NULL;
 		(void)xuiInternalContextInvalidateAll(pContext);
 	} else {
-		xuiInternalContextDetachWidget(pContext, pWidget);
+		xuiInternalContextDetachWidget(pContext, pWidget, 1);
 	}
 	if ( __xuiWidgetValid(pWidget) ) {
 		__xuiWidgetMarkDestroyPending(pWidget);
@@ -5236,7 +5236,7 @@ int xuiInternalWidgetDetachPart(xui_widget owner,xui_widget part)
 {
     if(!__xuiWidgetMemoryValid(owner) || !__xuiWidgetValid(part) || part->pInternalOwner!=owner || owner->pContext!=part->pContext)return XUI_ERROR_INVALID_STATE;
     xui_context context=part->pContext;xuiInternalOperationEnter(context);
-    int result=__xuiWidgetRemoveFromParentOperation(part,owner);
+    int result=__xuiWidgetRemoveFromParentOperation(part,owner,0);
     xuiInternalOperationLeave(context);return result;
 }
 int xuiInternalEnsureLayout(xui_context context)
@@ -5253,7 +5253,7 @@ int xuiInternalEnsureLayout(xui_context context)
 	return xuiLayout(context);
 }
 
-static int __xuiWidgetRemoveFromParentOperation(xui_widget pWidget,const void* pAuthority)
+static int __xuiWidgetRemoveFromParentOperation(xui_widget pWidget,const void* pAuthority,int bDestroy)
 {
 	xui_widget pParent;
 	xui_rect_t tWorldRect;
@@ -5267,7 +5267,7 @@ static int __xuiWidgetRemoveFromParentOperation(xui_widget pWidget,const void* p
 		return XUI_OK;
 	}
 	xuiInternalStateRecordBoundsTree(pWidget);
-	xuiInternalContextDetachWidget(pWidget->pContext, pWidget);
+	xuiInternalContextDetachWidget(pWidget->pContext, pWidget, bDestroy);
 	if ( !__xuiWidgetValid(pWidget) || pWidget->pParent != pParent ) return XUI_OK;
     if(pWidget->pInternalOwner && pWidget->pInternalOwner!=pAuthority)return XUI_ERROR_INVALID_STATE;
 	tWorldRect = xuiWidgetGetWorldRect(pWidget);
@@ -5560,7 +5560,7 @@ XUI_API int xuiWidgetRemoveFromParent(xui_widget pWidget)
 
 	pContext = __xuiWidgetValid(pWidget) ? pWidget->pContext : NULL;
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiWidgetRemoveFromParentOperation(pWidget,NULL);
+	iRet = __xuiWidgetRemoveFromParentOperation(pWidget,NULL,0);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
@@ -6255,7 +6255,7 @@ static int __xuiWidgetSetVisibleOperation(xui_widget pWidget, int bVisible)
 		__xuiWidgetBumpLayoutVersion(pWidget->pParent);
 	}
 	if ( !bVisible ) {
-		xuiInternalContextDetachWidget(pWidget->pContext, pWidget);
+		xuiInternalContextDetachWidget(pWidget->pContext, pWidget, 0);
 		if ( !__xuiWidgetValid(pWidget) ) return XUI_OK;
 		__xuiWidgetSyncInactiveTree(pWidget);
 		if ( !__xuiWidgetValid(pWidget) ) return XUI_OK;
@@ -6306,7 +6306,7 @@ static int __xuiWidgetSetEnabledOperation(xui_widget pWidget, int bEnabled)
 	__xuiWidgetMarkDescendantPaintDirty(pWidget,
 		XUI_WIDGET_DIRTY_STYLE | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( !bEnabled ) {
-		xuiInternalContextDetachWidget(pWidget->pContext, pWidget);
+		xuiInternalContextDetachWidget(pWidget->pContext, pWidget, 0);
 		if ( !__xuiWidgetValid(pWidget) ) return XUI_OK;
 	}
 	iRet = xuiWidgetResolveStyle(pWidget);
@@ -6363,7 +6363,7 @@ static int __xuiWidgetSetHitTestVisibleOperation(xui_widget pWidget, int bVisibl
 	}
 	pWidget->bHitTestVisible = bVisible;
 	if ( !bVisible ) {
-		xuiInternalContextDetachWidget(pWidget->pContext, pWidget);
+		xuiInternalContextDetachWidget(pWidget->pContext, pWidget, 0);
 		if ( !__xuiWidgetValid(pWidget) ) return XUI_OK;
 	}
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_STYLE | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -6415,7 +6415,7 @@ static int __xuiWidgetSetFocusableOperation(xui_widget pWidget, int bFocusable)
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	if ( !bFocusable && (pWidget->pContext != NULL) && (pWidget->pContext->pFocusWidget == pWidget) ) {
 		pWidget->bInteractionCancelling = 1;
-		iRet = xuiInternalInputCancelFocusSubtree(pWidget->pContext, pWidget);
+		iRet = xuiInternalInputCancelFocusSubtree(pWidget->pContext, pWidget, 0);
 		if ( pWidget->iMagic == XUI_WIDGET_MAGIC ) pWidget->bInteractionCancelling = 0;
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiWidgetValid(pWidget) ) return XUI_OK;
@@ -7359,7 +7359,7 @@ static int __xuiOverlayAttachPart(xui_context pContext, xui_widget pOwner, xui_w
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
 	if ( pOverlay->pParent != NULL ) {
-		iRet = __xuiWidgetRemoveFromParentOperation(pOverlay,authority);
+		iRet = __xuiWidgetRemoveFromParentOperation(pOverlay,authority,0);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}
