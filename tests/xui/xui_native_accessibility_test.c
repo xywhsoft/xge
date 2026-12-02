@@ -32,7 +32,7 @@ enum { MAKE_PROGRESS=WM_APP+70, PROGRESS_MODE, PROGRESS_TEXT, PROGRESS_VALUE, PR
     PROGRESS_REFRESH_TEXT, PROGRESS_ROUNDTRIP, PROGRESS_SUBPIXEL_VALUE, PROGRESS_SUBPIXEL_CLAMP };
 enum { MAKE_CLIPPED_PAGERS=WM_APP+80, CLIP_PAGERS };
 enum { MAKE_ACCORDION=WM_APP+90, MUTATE_ACCORDION, ACCORDION_EXPANDED_INDEX };
-enum { MAKE_INVENTORY=WM_APP+100, INVENTORY_SELECTION_STATE };
+enum { MAKE_INVENTORY=WM_APP+100, INVENTORY_SELECTION_STATE, INVENTORY_SELECTION_MODE };
 enum { MAKE_BUTTON=WM_APP+110, BUTTON_SELECTABLE, BUTTON_ENABLED, BUTTON_CLICKS, DESTROY_BUTTON };
 enum { MAKE_BREADCRUMB=WM_APP+120, CLIP_BREADCRUMB, BREADCRUMB_CLICKS, DESTROY_BREADCRUMB };
 enum { MAKE_NATIVE_WINDOW=WM_APP+130, COLLAPSE_NATIVE_WINDOW, NATIVE_WINDOW_CHROME,
@@ -47,7 +47,7 @@ enum { SCROLL_FRAME_TEST=WM_APP+170 };
 enum { FRAME_CREATE, FRAME_COUNT, FRAME_OFFSETS, FRAME_REVERT, FRAME_NARROW, FRAME_DISABLE,
     FRAME_ENABLE, FRAME_HIDE_WITH_CHANGE, FRAME_DESTROY };
 enum { PROBE_ALL, PROBE_PROGRESS, PROBE_LIST, PROBE_SLIDERS, PROBE_RANGE_VALUES, PROBE_CHECK_CARD,
-    PROBE_SCROLL_FRAME };
+    PROBE_SCROLL_FRAME, PROBE_INVENTORY };
 enum { RANGE_VALUES_FIRST, RANGE_VALUES_COALESCE, RANGE_VALUES_BOTH, RANGE_VALUES_CLAMP,
     RANGE_VALUES_LIMIT, RANGE_VALUES_UNLIMIT, RANGE_VALUES_REVERT, RANGE_VALUES_FLUSH, RANGE_VALUES_KEY };
 enum { PROGRESS_TEXT_DEFAULT, PROGRESS_TEXT_HIDDEN, PROGRESS_TEXT_FILL_ONLY, PROGRESS_TEXT_OPAQUE };
@@ -714,8 +714,9 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         return -1;
     case MAKE_INVENTORY: {
         xui_inventory_grid_layout_t layout={.iSize=sizeof(layout)};
+        xui_widget root=data->radio_root ? data->radio_root : xuiGetRootWidget(data->context);
         CHECK(xuiInventoryGridCreate(data->context,&data->inventory,NULL)==XUI_OK);
-        CHECK(xuiWidgetAddChild(data->radio_root,data->inventory)==XUI_OK);
+        CHECK(xuiWidgetAddChild(root,data->inventory)==XUI_OK);
         CHECK(xuiWidgetSetRect(data->inventory,(xui_rect_t){315,265,180,70})==XUI_OK);
         CHECK(xuiWidgetSetAccessibleName(data->inventory,"Native non-focusable inventory")==XUI_OK);
         CHECK(xuiInventoryGridGetLayout(data->inventory,&layout)==XUI_OK);
@@ -725,15 +726,23 @@ static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wp,LPARAM lp
         CHECK(xuiInventoryGridSetSlotCount(data->inventory,16)==XUI_OK);
         CHECK(xuiWidgetSetFocusable(data->inventory,0)==XUI_OK);
         CHECK(xuiWidgetCreate(data->context,&data->inventory_focus)==XUI_OK);
-        CHECK(xuiWidgetAddChild(data->radio_root,data->inventory_focus)==XUI_OK);
+        CHECK(xuiWidgetAddChild(root,data->inventory_focus)==XUI_OK);
         CHECK(xuiWidgetSetRect(data->inventory_focus,(xui_rect_t){565,265,40,30})==XUI_OK);
         CHECK(xuiWidgetSetFocusable(data->inventory_focus,1)==XUI_OK);
         CHECK(xuiLayout(data->context)==XUI_OK);
         return xuiSetFocusWidget(data->context,data->inventory_focus);
     }
     case INVENTORY_SELECTION_STATE:
+        if(wp) return xuiGetFocusWidget(data->context)==data->inventory_focus ?
+            xuiInventoryGridGetCurrent(data->inventory) : -2;
         return xuiGetFocusWidget(data->context)==data->inventory_focus &&
             xuiInventoryGridGetCurrent(data->inventory)==12 && xuiInventoryGridGetSelected(data->inventory,12);
+    case INVENTORY_SELECTION_MODE: {
+        xui_inventory_grid_layout_t layout={.iSize=sizeof(layout)};
+        CHECK(xuiInventoryGridGetLayout(data->inventory,&layout)==XUI_OK);
+        layout.iSelectionMode=(int)wp;
+        return xuiInventoryGridSetLayout(data->inventory,&layout);
+    }
     case SCROLL_FRAME_TEST:
         switch(wp) {
         case FRAME_CREATE: {
@@ -1630,8 +1639,8 @@ static void accordion_identity_cases(IUIAutomation* client,IUIAutomationElement*
 
 static void inventory_selection_cases(IUIAutomation* client,IUIAutomationElement* host,HWND window)
 {
-    IUIAutomationElement *grid,*item;
-    IUIAutomationSelectionItemPattern* selection=NULL;
+    IUIAutomationElement *grid,*item,*other;
+    IUIAutomationSelectionItemPattern *selection=NULL,*second=NULL;
     BOOL focusable,selected;
     RECT before,after;
     HRESULT status;
@@ -1651,6 +1660,35 @@ static void inventory_selection_cases(IUIAutomation* client,IUIAutomationElement
     HR(IUIAutomationElement_get_CurrentBoundingRectangle(item,&after));
     CHECK(after.right>after.left && after.bottom>after.top);
     CHECK(SendMessageW(window,INVENTORY_SELECTION_STATE,0,0)==1);
+
+    other=by_name(client,grid,L"Slot 2");
+    HR(IUIAutomationElement_GetCurrentPattern(other,UIA_SelectionItemPatternId,(IUnknown**)&second));CHECK(second);
+    CHECK(IUIAutomationSelectionItemPattern_AddToSelection(second)==(HRESULT)UIA_E_INVALIDOPERATION);
+    CHECK(SendMessageW(window,INVENTORY_SELECTION_MODE,XUI_INVENTORY_SELECTION_MULTI,0)==XUI_OK);
+    HRESULT add=IUIAutomationSelectionItemPattern_AddToSelection(second);
+    HRESULT repeated=IUIAutomationSelectionItemPattern_AddToSelection(second);
+    HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(selection,&selected));
+    BOOL firstSelected=selected, secondSelected=FALSE;
+    HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(second,&secondSelected));
+    HRESULT remove=IUIAutomationSelectionItemPattern_RemoveFromSelection(selection);
+    HRESULT alreadyRemoved=IUIAutomationSelectionItemPattern_RemoveFromSelection(selection);
+    HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(selection,&selected));
+    printf("Actual UIA multi-selection: add=%08lx repeat=%08lx selected=%d/%d remove=%08lx repeat=%08lx remaining first=%d\n",
+        (unsigned long)add,(unsigned long)repeated,firstSelected,secondSelected,
+        (unsigned long)remove,(unsigned long)alreadyRemoved,selected);
+    CHECK(add==S_OK && repeated==S_OK && firstSelected && secondSelected && remove==S_OK && alreadyRemoved==S_OK && !selected);
+    HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(second,&selected));CHECK(selected);
+    CHECK(SendMessageW(window,INVENTORY_SELECTION_STATE,1,0)==12);
+    HR(IUIAutomationSelectionItemPattern_AddToSelection(selection));
+    HR(IUIAutomationSelectionItemPattern_Select(second));
+    HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(selection,&selected));CHECK(!selected);
+    HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(second,&selected));CHECK(selected);
+    CHECK(SendMessageW(window,INVENTORY_SELECTION_MODE,XUI_INVENTORY_SELECTION_SINGLE,0)==XUI_OK);
+    HR(IUIAutomationSelectionItemPattern_RemoveFromSelection(second));
+    HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(second,&selected));CHECK(!selected);
+    HR(IUIAutomationSelectionItemPattern_AddToSelection(selection));
+    HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(selection,&selected));CHECK(selected);
+    IUIAutomationSelectionItemPattern_Release(second);IUIAutomationElement_Release(other);
     IUIAutomationSelectionItemPattern_Release(selection);
     IUIAutomationElement_Release(item);IUIAutomationElement_Release(grid);
 }
@@ -2513,6 +2551,7 @@ static DWORD WINAPI client_thread(void* user)
         else if(data->only==PROBE_LIST) list_focus_case(client,host,data->window);
         else if(data->only==PROBE_SLIDERS) slider_cases(client,host,data->window);
         else if(data->only==PROBE_SCROLL_FRAME) scroll_frame_cases(client,host,data->window);
+        else if(data->only==PROBE_INVENTORY) inventory_selection_cases(client,host,data->window);
         else if(data->only==PROBE_CHECK_CARD) {
             CHECK(SendMessageW(data->window,MAKE_RADIOS,0,0)==0);
             IUIAutomationElement* card=by_name(client,host,L"Ungrouped check card");
@@ -2947,6 +2986,7 @@ int main(int argc,char** argv)
         else if(!strcmp(argv[1],"--range-values"))data.only=PROBE_RANGE_VALUES;
         else if(!strcmp(argv[1],"--check-card-events"))data.only=PROBE_CHECK_CARD;
         else if(!strcmp(argv[1],"--scroll-frame"))data.only=PROBE_SCROLL_FRAME;
+        else if(!strcmp(argv[1],"--inventory-selection"))data.only=PROBE_INVENTORY;
     }
     HR(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED));
     type.lpfnWndProc=window_proc; type.hInstance=GetModuleHandleW(NULL); type.lpszClassName=L"XUI.NativeAccessibility.Probe";

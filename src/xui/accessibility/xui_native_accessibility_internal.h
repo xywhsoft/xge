@@ -62,6 +62,9 @@ int xuiInternalIconPickerResolveAccessibleSelection(xui_widget, uint64_t* id, in
 int xuiInternalCascaderModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
 int xuiInternalCascaderResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
 #endif
+#if XUI_ENABLE_INVENTORY_GRID
+int xuiInternalInventoryGridModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
+#endif
 void xuiInternalNativeAccessibilityTrackDualValue(xui_widget, const char* text,
     bool has_range, double number);
 void xuiInternalNativeAccessibilityTrackRangeSliderValues(xui_widget, float start, float end);

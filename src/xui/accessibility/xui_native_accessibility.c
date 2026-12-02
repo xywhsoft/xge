@@ -1047,6 +1047,10 @@ static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_i
             if (status == XUI_ERROR_UNSUPPORTED)
                 status = xuiInternalCascaderModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
 #endif
+#if XUI_ENABLE_INVENTORY_GRID
+            if (status == XUI_ERROR_UNSUPPORTED)
+                status = xuiInternalInventoryGridModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
+#endif
             return native_end(context, status == XUI_ERROR_UNSUPPORTED || status == XUI_ERROR_INVALID_STATE ?
                 (HRESULT)UIA_E_INVALIDOPERATION : action_result(status));
         }
