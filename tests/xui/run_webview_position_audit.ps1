@@ -2,17 +2,19 @@ param(
     [Parameter(Mandatory)] [string]$ReleaseSdk,
     [string]$Baseline = 'HEAD',
     [string]$WebView2Sdk = $env:WEBVIEW2_SDK_DIR,
-    [string]$Out = ('E:/codex-build/xge-webview-position-' + [guid]::NewGuid().ToString('N')),
+    [string]$Out = (Join-Path ([IO.Path]::GetTempPath()) ('xge-webview-position-' + [guid]::NewGuid().ToString('N'))),
     [switch]$RequireRegression,
     [switch]$RealCapture
 )
 
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $ReleaseSdk = (Resolve-Path -LiteralPath $ReleaseSdk).Path
-$Out = [IO.Path]::GetFullPath($Out)
-if (!$Out.StartsWith('E:\', [StringComparison]::OrdinalIgnoreCase) -or
-        (Test-Path -LiteralPath $Out)) { throw 'Out must be a new directory on E:.' }
+$Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
+if (Test-Path -LiteralPath $Out) { throw "Output already exists: $Out" }
+if ($Out.Replace('\', '/').StartsWith($ReleaseSdk.Replace('\', '/').TrimEnd('/') + '/',
+        [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be outside the release SDK' }
 if (!$WebView2Sdk) { $WebView2Sdk = Join-Path $root 'artifacts/xui-webview-probe/sdk' }
 $nativeSdk = (Resolve-Path -LiteralPath (Join-Path $WebView2Sdk 'build/native')).Path
 $compiler = if ($env:CC) { $env:CC } else { 'gcc' }
@@ -35,12 +37,14 @@ function Invoke-Probe([string]$Executable, [string[]]$Arguments, [int[]]$Allowed
 
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
+$previousTmpDir = $env:TMPDIR
 Push-Location $root
 try {
     $base = "$Out/baseline-source"
     New-Item -ItemType Directory -Path $Out, $base, "$Out/tmp" | Out-Null
     $env:TEMP = "$Out/tmp"
     $env:TMP = "$Out/tmp"
+    $env:TMPDIR = "$Out/tmp"
     Write-Host "Release DLL SHA256: $((Get-FileHash -LiteralPath "$ReleaseSdk/xge.dll").Hash)"
     $source = 'src/xui/document/xui_webview.c'
     Invoke-Native git @('archive', '--format=tar', "--output=$Out/baseline.tar", $Baseline, $source, 'include/xui.h')
@@ -102,5 +106,6 @@ try {
 } finally {
     $env:TEMP = $previousTemp
     $env:TMP = $previousTmp
+    $env:TMPDIR = $previousTmpDir
     Pop-Location
 }
