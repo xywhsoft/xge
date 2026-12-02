@@ -171,6 +171,81 @@ static void verify(enum action action)
 	mock.tProxy.surfaceDestroy(&mock.tProxy, surface);
 }
 
+static int replace_source(xui_widget list, int virtual_source, provider_state* state,
+	const xui_callback_owner_t* owner)
+{
+	const char* replacement[] = {"replacement one", "replacement two", "replacement three"};
+	return virtual_source ? xuiListViewSetVirtualItemsOwned(list, 3, get_label, state, owner) :
+		xuiListViewSetItems(list, replacement, 3);
+}
+
+static void verify_source_allocation(int virtual_source)
+{
+	const char* kind = virtual_source ? "owned virtual" : "copied items";
+	int faults = 0;
+	int unfaulted = -1;
+	for ( int fail_after = 0; fail_after < 32; ++fail_after ) {
+		xui_test_proxy_state_t mock;
+		xui_context context = NULL;
+		xui_widget list = NULL;
+		provider_state state = {.references=1};
+		const xui_callback_owner_t owner = {{&state, &operations}, hold, drop};
+		xui_list_view_desc_t desc = {.iSize=sizeof(desc), .iSelected=-1, .fItemHeight=20};
+		xui_accessible_node_t node = {.iSize=sizeof(node)};
+		xuiTestProxyInit(&mock);
+		assert(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &mock.tProxy) == XUI_OK);
+		assert(xuiInputViewport(context, 240, 100) == XUI_OK);
+		assert(xuiListViewCreate(context, &list, &desc) == XUI_OK);
+		assert(xuiSetRootWidget(context, list) == XUI_OK);
+		assert(xuiWidgetSetRect(list, (xui_rect_t){0,0,240,100}) == XUI_OK);
+		assert(xuiListViewSetSelectionMode(list, XUI_SELECTION_RANGE) == XUI_OK);
+		assert(xuiListViewSetVirtualItems(list, 100, read_raw, NULL) == XUI_OK);
+		assert(xuiLayout(context) == XUI_OK);
+		assert(xuiListViewSetItemSelected(list, 3, 1) == XUI_OK);
+		assert(xuiListViewSetItemSelected(list, 52, 1) == XUI_OK);
+		assert(xuiListViewEnsureVisible(list, 52) == XUI_OK);
+		assert(xuiLayout(context) == XUI_OK);
+		float offset = xuiListViewGetScroll(list);
+		assert(offset > 0);
+		assert(xuiWidgetGetAccessibleNode(list, 1, &node) == XUI_OK);
+		uint64_t old_id = node.iId;
+		assert(old_id != 0 && strcmp(node.sName, "raw provider") == 0);
+
+		assert(xrtMemDebugFailAfter(fail_after));
+		int status = replace_source(list, virtual_source, &state, &owner);
+		int triggered = xrtMemDebugFailTriggered();
+		xrtMemDebugFailClear();
+		xrtClearError();
+		if ( triggered ) {
+			printf("ListView %s allocation %d: status=%d\n", kind, fail_after, status);
+			assert(status == XUI_ERROR_OUT_OF_MEMORY);
+			assert(state.references == 1 && state.calls == 0);
+			assert(xuiListViewGetItemCount(list) == 100 && xuiListViewGetSelected(list) == 52);
+			assert(xuiListViewGetFocusIndex(list) == 52 && xuiListViewIsItemSelected(list, 3));
+			assert(xuiListViewGetScroll(list) == offset);
+			assert(xuiWidgetGetAccessibleNode(list, 1, &node) == XUI_OK && node.iId == old_id);
+			assert(strcmp(node.sName, "raw provider") == 0);
+			assert(replace_source(list, virtual_source, &state, &owner) == XUI_OK);
+			++faults;
+		} else {
+			assert(status == XUI_OK);
+			unfaulted = fail_after;
+		}
+		assert(state.references == (virtual_source ? 2u : 1u));
+		assert(xuiListViewGetItemCount(list) == 3);
+		assert(xuiListViewGetSelected(list) == -1 && xuiListViewGetFocusIndex(list) == -1);
+		assert(xuiLayout(context) == XUI_OK && xuiListViewGetScroll(list) == 0);
+		assert(xuiWidgetGetAccessibleNode(list, 1, &node) == XUI_OK && node.iId != old_id);
+		assert(strcmp(node.sName, virtual_source ? "a" : "replacement one") == 0);
+		assert(xuiWidgetPerformAccessibleAction(list, old_id, XUI_ACCESSIBLE_ACTION_FOCUS, NULL) == XUI_ERROR_NOT_FOUND);
+		xuiDestroy(context);
+		assert(state.references == 1);
+		if ( !triggered ) break;
+	}
+	assert(faults >= 2 && unfaulted == faults);
+	printf("ListView %s: %d allocation failures and retries passed\n", kind, faults);
+}
+
 int main(void)
 {
 #ifdef XGE_XRT_HOST
@@ -183,6 +258,8 @@ int main(void)
 	verify(CLOSE);
 	verify(RECURSE);
 	verify(ERROR_ON_DROP);
-	puts("ListView owned virtual source: 5 passed");
+	verify_source_allocation(0);
+	verify_source_allocation(1);
+	puts("ListView owned virtual source: five lifetime scenarios and both allocation matrices passed");
 	return 0;
 }
