@@ -760,7 +760,10 @@ static int __xuiScrollFrameEvent(xui_widget pWidget, const xui_event_t* pEvent, 
 		     !xuiWidgetGetEffectiveVisible(pWidget) ) {
 			return XUI_OK;
 		}
-		if ( !__xuiScrollFramePointInRect(tViewportWorld, pEvent->fX, pEvent->fY) ) {
+		if ( pEvent->pTarget == pData->pHBar || pEvent->pTarget == pData->pVBar ) {
+			if ( !xuiWidgetGetEffectiveEnabled(pEvent->pTarget) ||
+			     !xuiWidgetGetEffectiveVisible(pEvent->pTarget) ) return XUI_OK;
+		} else if ( !__xuiScrollFramePointInRect(tViewportWorld, pEvent->fX, pEvent->fY) ) {
 			return XUI_OK;
 		}
 		fDX = 0.0f;
@@ -1034,7 +1037,10 @@ static int __xuiScrollFrameCreateChildren(xui_widget pWidget, xui_scroll_frame_d
 	iRet = xuiWidgetSetHitTestVisible(pData->pCorner, 0);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayoutType(pData->pCorner, XUI_LAYOUT_MANUAL);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiScrollBarSetChange(pData->pHBar, __xuiScrollFrameHBarChanged, pWidget);
+	/* Wheel input on either owned bar uses the frame's two-axis policy and chaining. */
+	iRet = xuiWidgetSetEventHandler(pData->pHBar, XUI_EVENT_POINTER_WHEEL, NULL, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pData->pVBar, XUI_EVENT_POINTER_WHEEL, NULL, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiScrollBarSetChange(pData->pHBar, __xuiScrollFrameHBarChanged, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiScrollBarSetChange(pData->pVBar, __xuiScrollFrameVBarChanged, pWidget);
 	return iRet;
 }
