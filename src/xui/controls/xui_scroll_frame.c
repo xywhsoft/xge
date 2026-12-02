@@ -457,6 +457,14 @@ static int __xuiScrollFrameSyncBarModel(xui_widget pWidget, xui_scroll_frame_dat
 	}
 	iRet = __xuiScrollFramePrepareBarUpdate(pWidget, pData, arrBars, arrCancel);
 	if ( iRet != XUI_OK ) return iRet;
+	if ( arrChanged[0] && arrChanged[1] ) {
+		/* Reserve both damage rectangles before either bar can publish a change.
+		 * The setters reuse that damage and cannot need another rectangle. */
+		for ( i = 0; i < 2; ++i ) {
+			iRet = xuiWidgetInvalidate(arrBars[i], XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+	}
 	for ( i = 0; i < 2; ++i ) {
 		if ( !arrChanged[i] ) continue;
 		iRet = bSyncRange ? xuiScrollBarSetRange(arrBars[i], 0.0f, arrMax[i], arrPage[i]) : XUI_OK;
