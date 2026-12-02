@@ -3240,10 +3240,20 @@ static int __xuiTreeViewRefreshAdapterOperation(xui_widget pWidget)
 	/* Publish the owned staging storage directly. Non-node configuration
 	 * remains on the widget, including changes made by adapter callbacks. */
 	iSelectedId = pData->iSelectedId;
+	int iFocusNode = __xuiTreeViewFocusNode(pData);
+	const int iFocusId = (iFocusNode >= 0) ? pData->arrNodes[iFocusNode].iId : -1;
 	fScroll = xuiTreeViewGetScroll(pWidget);
 	iRet = __xuiTreeViewPublishNodes(pWidget, pData, &tStaged, &retired);
 	if ( iRet == XUI_OK ) {
 		iRet = xuiTreeViewSetSelected(pWidget, iSelectedId);
+		if ( iRet == XUI_OK && __xuiTreeViewWidgetAlive(pWidget, pData) ) {
+			/* Keep checkbox/expander focus independent of selection when the row survives. */
+			iFocusNode = __xuiTreeViewFindNodeData(pData, iFocusId);
+			if ( __xuiTreeViewNodeEnabledData(pData, iFocusNode) &&
+			     pData->arrIndex[iFocusNode].iVisible >= 0 ) {
+				pData->iFocusVisible = pData->arrIndex[iFocusNode].iVisible;
+			}
+		}
 		if ( iRet == XUI_OK ) iRet = xuiTreeViewSetScroll(pWidget, fScroll);
 	}
 cleanup:
