@@ -36,7 +36,10 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Compile failed: $test" }
     }
     if ($NativeSmoke) {
-        $tests += 'xui_listview_example'
+        $native = 'xui_list_view_win32_accessibility_test'
+        $tests += $native, 'xui_listview_example'
+        & gcc @flags "tests/xui/${native}.c" 'tests/xui/xui_test_proxy.c' @libs -loleaut32 -o (Join-Path $compiled "$native.exe")
+        if ($LASTEXITCODE -ne 0) { throw 'Compile failed: ListView Win32 accessibility test' }
         & gcc @flags 'examples/xui/xui_listview/main.c' @libs -o (Join-Path $compiled 'xui_listview_example.exe')
         if ($LASTEXITCODE -ne 0) { throw 'Compile failed: ListView example' }
     }

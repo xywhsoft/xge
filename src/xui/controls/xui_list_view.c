@@ -819,10 +819,20 @@ static int __xuiListViewRepeatSelection(xui_widget pWidget, xui_list_view_data_t
 	return iRet;
 }
 
+static int __xuiListViewRevealForWrite(xui_widget pWidget, xui_list_view_data_t* pData, int iIndex, int* pbCurrent)
+{
+	/* A thumb-cancel callback can replace the rows during the reveal. */
+	uint64_t iVersion = pData->iSourceVersion;
+	int iRet = xuiListViewEnsureVisible(pWidget, iIndex);
+	*pbCurrent = iRet == XUI_OK && __xuiListViewSourceCurrent(pWidget, pData, iVersion);
+	return iRet;
+}
+
 static int __xuiListViewSetSelectedInternal(xui_widget pWidget, xui_list_view_data_t* pData, int iIndex, int bNotify, int bRepeat)
 {
 	int iOld;
 	int iRet;
+	int bCurrent;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -836,8 +846,9 @@ static int __xuiListViewSetSelectedInternal(xui_widget pWidget, xui_list_view_da
 	      (iIndex >= 0 && __xuiListViewItemSelectedData(pData, iIndex))) ) {
 		return __xuiListViewRepeatSelection(pWidget, pData, iIndex, bNotify, bRepeat, -1, -1);
 	}
-	iRet = xuiListViewEnsureVisible(pWidget, iIndex);
-	if ( iRet == XUI_OK ) iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	iRet = __xuiListViewRevealForWrite(pWidget, pData, iIndex, &bCurrent);
+	if ( !bCurrent ) return iRet;
+	iRet = __xuiListViewInvalidateRows(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_OK;
 	pData->iSelected = iIndex;
@@ -869,6 +880,7 @@ static int __xuiListViewSelectRange(xui_widget pWidget, xui_list_view_data_t* pD
 	int iEnd;
 	int i;
 	int iRet;
+	int bCurrent;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -884,8 +896,9 @@ static int __xuiListViewSelectRange(xui_widget pWidget, xui_list_view_data_t* pD
 	if ( __xuiListViewSelectionMatchesRange(pData, iStart, iEnd, iTo) ) {
 		return __xuiListViewRepeatSelection(pWidget, pData, iTo, bNotify, 0, iStart, iEnd);
 	}
-	iRet = xuiListViewEnsureVisible(pWidget, iTo);
-	if ( iRet == XUI_OK ) iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	iRet = __xuiListViewRevealForWrite(pWidget, pData, iTo, &bCurrent);
+	if ( !bCurrent ) return iRet;
+	iRet = __xuiListViewInvalidateRows(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_OK;
 	__xuiListViewClearSelectionArray(pData);
@@ -911,6 +924,7 @@ static int __xuiListViewSelectIndex(xui_widget pWidget, xui_list_view_data_t* pD
 	int bShift;
 	int bSelected;
 	int iRet;
+	int bCurrent;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -929,8 +943,9 @@ static int __xuiListViewSelectIndex(xui_widget pWidget, xui_list_view_data_t* pD
 	if ( !bCtrl && __xuiListViewSelectionMatchesOnly(pData, iIndex) ) {
 		return __xuiListViewRepeatSelection(pWidget, pData, iIndex, bNotify, 0, iIndex, iIndex);
 	}
-	iRet = xuiListViewEnsureVisible(pWidget, iIndex);
-	if ( iRet == XUI_OK ) iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	iRet = __xuiListViewRevealForWrite(pWidget, pData, iIndex, &bCurrent);
+	if ( !bCurrent ) return iRet;
+	iRet = __xuiListViewInvalidateRows(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_OK;
 	if ( bCtrl ) {
@@ -960,13 +975,14 @@ static int __xuiListViewMoveFocus(xui_widget pWidget, xui_list_view_data_t* pDat
 	int iOldFocus;
 	uint64_t iVersion;
 	int iRet;
+	int bCurrent;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !__xuiListViewItemEnabledData(pData, iIndex) ) return XUI_OK;
 	iOldFocus = pData->iFocus;
 	iVersion = pData->iSourceVersion;
-	iRet = xuiListViewEnsureVisible(pWidget, iIndex);
-	if ( iRet != XUI_OK || iOldFocus == iIndex || !__xuiListViewSourceCurrent(pWidget, pData, iVersion) ||
+	iRet = __xuiListViewRevealForWrite(pWidget, pData, iIndex, &bCurrent);
+	if ( !bCurrent || iOldFocus == iIndex ||
 	     pData->iFocus != iOldFocus ) return iRet;
 	iRet = __xuiListViewInvalidateHoverRows(pWidget, pData, iOldFocus, iIndex);
 	if ( iRet != XUI_OK || !__xuiListViewSourceCurrent(pWidget, pData, iVersion) ) return iRet;
@@ -1904,9 +1920,14 @@ static int __xuiListViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		return xuiListViewEnsureVisible(pWidget, iItem);
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
+		uint64_t iSourceVersion = pData->iSourceVersion;
 		iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
-		if ( iRet != XUI_OK || !__xuiListViewWidgetAlive(pWidget, pData) ) return iRet;
-		return __xuiListViewMoveFocus(pWidget, pData, iItem);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) ) return XUI_ERROR_NOT_FOUND;
+		iRet = __xuiListViewMoveFocus(pWidget, pData, iItem);
+		/* A request for a discarded row must not report focus success. */
+		if ( iRet == XUI_OK && !__xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) ) return XUI_ERROR_NOT_FOUND;
+		return iRet;
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SET_SELECTION ) {
 		iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
