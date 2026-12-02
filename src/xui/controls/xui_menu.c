@@ -2,6 +2,9 @@
 #if XUI_ENABLE_MENU
 #include "xui_internal.h"
 #include "xui_pointer_press_internal.h"
+#ifdef _WIN32
+#include "xui_menu_win32_internal.h"
+#endif
 
 #include <ctype.h>
 #include <limits.h>
@@ -1142,6 +1145,12 @@ static xui_widget __xuiMenuResolveSelect(xui_widget pWidget, xui_menu_select_pro
 	return NULL;
 }
 
+static int __xuiMenuOwnsOpenSubmenu(const xui_menu_data_t* pParent, const xui_menu_data_t* pChild)
+{
+	return pChild != NULL && pParent->pOpenSubmenu == pChild->pWidget && pChild->pParentMenu == pParent->pWidget &&
+		pChild->pPopup && xuiPopupIsOpen(pChild->pPopup) && xuiPopupGetOwner(pChild->pPopup) == pParent->pWidget;
+}
+
 static int __xuiMenuOpenSubmenu(xui_widget pWidget, xui_menu_data_t* pData, int iIndex)
 {
 	xui_menu_data_t* pSubData;
@@ -1160,8 +1169,20 @@ static int __xuiMenuOpenSubmenu(xui_widget pWidget, xui_menu_data_t* pData, int 
 	pSubData = __xuiMenuFindData(xuiWidgetGetContext(pWidget), pSubmenu);
 	if ( (pSubData == NULL) ||
 	     __xuiMenuSubmenuWouldCycle(pWidget, pSubmenu) ) return XUI_ERROR_INVALID_STATE;
-	if ( pData->pOpenSubmenu == pSubmenu && xuiMenuIsOpen(pSubmenu) ) {
-		return XUI_OK;
+	if ( __xuiMenuOwnsOpenSubmenu(pData, pSubData) ) {
+		const int iPrevious = pSubData->iParentItem;
+		if ( iPrevious == iIndex ) return XUI_OK;
+		const uint64_t iGeneration = pData->iItemsGeneration;
+		tAnchor = __xuiMenuSubmenuAnchorRect(pWidget, pData, iIndex);
+		iRet = xuiPopupSetAnchorRect(pSubData->pPopup, tAnchor);
+		if ( iRet == XUI_OK && __xuiMenuGetData(pWidget) == pData && pData->iItemsGeneration == iGeneration &&
+		     __xuiMenuGetData(pSubmenu) == pSubData && pSubData->iParentItem == iPrevious &&
+		     __xuiMenuOwnsOpenSubmenu(pData, pSubData) ) {
+			/* A shared popup follows its new opening row without closing the branch. */
+			pSubData->iParentItem = iIndex;
+			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+		}
+		return iRet;
 	}
 	iRet = __xuiMenuCloseSubmenu(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
@@ -1757,6 +1778,16 @@ static uint64_t __xuiMenuAccessibleFirstItemId(const xui_menu_data_t* pData)
 	return 2u + pData->iItemsGeneration * XUI_MENU_ITEM_CAPACITY;
 }
 
+static int __xuiMenuOpenSubmenuItem(const xui_menu_data_t* pData)
+{
+	const xui_menu_data_t* pChild = __xuiMenuGetData(pData->pOpenSubmenu);
+	if ( !__xuiMenuOwnsOpenSubmenu(pData, pChild) ) return -1;
+	const int iItem = pChild->iParentItem;
+	return iItem >= 0 && iItem < pData->iItemCount &&
+		pData->arrItems[iItem].iType == XUI_MENU_ITEM_SUBMENU &&
+		pData->arrItems[iItem].pSubmenu == pData->pOpenSubmenu ? iItem : -1;
+}
+
 static int __xuiMenuAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser)
 {
@@ -1803,7 +1834,7 @@ static int __xuiMenuAccessibleGet(xui_widget pWidget, int iIndex,
 	if ( iItem == pData->iHover ) pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
 	if ( (pItem->iState & XUI_MENU_ITEM_CHECKED) != 0u ) pNode->iState |= XUI_ACCESSIBLE_STATE_CHECKED;
 	if ( pItem->iType == XUI_MENU_ITEM_SUBMENU ) {
-		pNode->iState |= (pData->pOpenSubmenu == pItem->pSubmenu && xuiMenuIsOpen(pItem->pSubmenu)) ?
+		pNode->iState |= __xuiMenuOpenSubmenuItem(pData) == iItem ?
 			XUI_ACCESSIBLE_STATE_EXPANDED : XUI_ACCESSIBLE_STATE_COLLAPSED;
 		pNode->iActions = (pNode->iState & XUI_ACCESSIBLE_STATE_EXPANDED) != 0u ?
 			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE) :
@@ -1816,6 +1847,19 @@ static int __xuiMenuAccessibleGet(xui_widget pWidget, int iIndex,
 	pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
 	return XUI_OK;
 }
+
+#ifdef _WIN32
+xui_widget xuiInternalMenuWin32OpenSubmenu(xui_widget pWidget, uint64_t* pItemId)
+{
+	if ( !xuiInternalWidgetIsValid(pWidget) || pWidget->onAccessibleGet != __xuiMenuAccessibleGet ) return NULL;
+	const xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
+	if ( pData == NULL || pWidget->pAccessibleUser != pData ) return NULL;
+	const int iItem = __xuiMenuOpenSubmenuItem(pData);
+	if ( iItem < 0 ) return NULL;
+	if ( pItemId ) *pItemId = __xuiMenuAccessibleFirstItemId(pData) + (uint64_t)iItem;
+	return pData->pOpenSubmenu;
+}
+#endif
 
 static int __xuiMenuAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)
@@ -1842,8 +1886,7 @@ static int __xuiMenuAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_COLLAPSE ) {
 		if ( pData->arrItems[iIndex].iType != XUI_MENU_ITEM_SUBMENU ) return XUI_ERROR_UNSUPPORTED;
-		if ( pData->pOpenSubmenu != pData->arrItems[iIndex].pSubmenu ||
-		     !xuiMenuIsOpen(pData->arrItems[iIndex].pSubmenu) ) return XUI_ERROR_INVALID_STATE;
+		if ( __xuiMenuOpenSubmenuItem(pData) != iIndex ) return XUI_ERROR_INVALID_STATE;
 		return __xuiMenuCloseSubmenu(pWidget, pData);
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_EXPAND ) {

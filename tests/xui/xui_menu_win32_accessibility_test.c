@@ -13,6 +13,7 @@
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Menu UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 
 enum { EXPORT, PIN, RADIO_A, RADIO_B, DISABLED, BRANCH, ROWS };
+enum { SUBMENU_TOPOLOGY_MISMATCH = 8 };
 enum { READ_STATE = WM_APP + 1, PROBE_READY, MUTATE_ROWS };
 enum { OPENS, COMMITS, LAST_INDEX, LAST_VALUE, MENU_OPEN, SUBMENU_OPEN, CHECK_FLAGS, REFS };
 
@@ -58,7 +59,7 @@ static void populate_overflow_rows(xui_widget widget, int first, int count, int 
 {
 	static const int types[ROWS] = {XUI_MENU_ITEM_NORMAL, XUI_MENU_ITEM_CHECK, XUI_MENU_ITEM_RADIO,
 		XUI_MENU_ITEM_RADIO, XUI_MENU_ITEM_NORMAL, XUI_MENU_ITEM_SUBMENU};
-	xui_menu_item_t rows[ROWS] = {0};
+	xui_menu_item_t rows[ROWS + 1] = {0};
 	for (int i = 0; i < count; ++i) {
 		const xui_toolbar_item_t* entry = xuiToolbarGetItem(widget, first + i);
 		CHECK(entry != NULL);
@@ -69,6 +70,8 @@ static void populate_overflow_rows(xui_widget widget, int first, int count, int 
 		if (entry->iState & XUI_TOOLBAR_ITEM_CHECKED) rows[i].iState |= XUI_MENU_ITEM_CHECKED;
 	}
 	rows[BRANCH].pSubmenu = submenu;
+	rows[count++] = (xui_menu_item_t){.sText = "Alternate settings", .iType = XUI_MENU_ITEM_SUBMENU,
+		.iState = XUI_MENU_ITEM_ENABLED, .pSubmenu = submenu};
 	if (revised) {
 		rows[EXPORT].sText = "Delete draft";
 		rows[EXPORT].iValue = 130;
@@ -110,7 +113,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case LAST_INDEX: return probe.index;
 		case LAST_VALUE: return probe.value;
 		case MENU_OPEN: return xuiMenuIsOpen(menu);
-		case SUBMENU_OPEN: return xuiMenuIsOpen(submenu);
+		case SUBMENU_OPEN:
+			CHECK(xuiLayout(context) == XUI_OK);
+			return xuiMenuIsOpen(submenu);
 		case CHECK_FLAGS: return probe.checks;
 		case REFS: return (LRESULT)probe.refs;
 		}
@@ -120,7 +125,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 
 static int state(HWND window, WPARAM property) { return (int)SendMessageW(window, READ_STATE, property, 0); }
 
-static IUIAutomationElement* find(IUIAutomation* client, IUIAutomationElement* parent,
+static IUIAutomationElement* find_optional(IUIAutomation* client, IUIAutomationElement* parent,
 	const wchar_t* name, enum TreeScope scope)
 {
 	IUIAutomationCondition* condition = NULL;
@@ -131,6 +136,13 @@ static IUIAutomationElement* find(IUIAutomation* client, IUIAutomationElement* p
 	VariantClear(&value);
 	HR(IUIAutomationElement_FindFirst(parent, scope, condition, &result));
 	IUIAutomationCondition_Release(condition);
+	return result;
+}
+
+static IUIAutomationElement* find(IUIAutomation* client, IUIAutomationElement* parent,
+	const wchar_t* name, enum TreeScope scope)
+{
+	IUIAutomationElement* result = find_optional(client, parent, name, scope);
 	CHECK(result != NULL);
 	return result;
 }
@@ -142,6 +154,53 @@ static void* pattern(IUIAutomationElement* element, PATTERNID id)
 	if (hr == (HRESULT)UIA_E_NOTSUPPORTED) return NULL;
 	HR(hr);
 	return result;
+}
+
+static int same_element(IUIAutomation* client, IUIAutomationElement* left, IUIAutomationElement* right)
+{
+	BOOL same = FALSE;
+	if (left && right) HR(IUIAutomation_CompareElements(client, left, right, &same));
+	return same != FALSE;
+}
+
+static int check_submenu_tree(IUIAutomation* client, IUIAutomationElement* host,
+	IUIAutomationElement* branch, IUIAutomationElement* other, const char* step, RECT* bounds)
+{
+	IUIAutomationElement* sub = find(client, host, L"Audit nested menu", TreeScope_Descendants);
+	IUIAutomationElement* command = find(client, sub, L"Child", TreeScope_Children);
+	IUIAutomationElement *parent = NULL, *first = NULL, *last = NULL, *next = NULL, *previous = NULL, *other_child = NULL;
+	IUIAutomationTreeWalker* walker = NULL;
+	CONTROLTYPEID role = 0;
+	HR(IUIAutomationElement_get_CurrentControlType(sub, &role));
+	CHECK(role == UIA_MenuControlTypeId);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(sub, bounds));
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	HR(IUIAutomationTreeWalker_GetParentElement(walker, sub, &parent));
+	HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, branch, &first));
+	HR(IUIAutomationTreeWalker_GetLastChildElement(walker, branch, &last));
+	HR(IUIAutomationTreeWalker_GetPreviousSiblingElement(walker, sub, &previous));
+	HR(IUIAutomationTreeWalker_GetNextSiblingElement(walker, sub, &next));
+	HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, other, &other_child));
+	int matches = same_element(client, parent, branch) && same_element(client, first, sub) &&
+		same_element(client, last, sub) && !previous && !next && !other_child;
+	printf("Menu UIA nested tree: %s only opening row owns submenu=%d\n", step, matches);
+	if (other_child) IUIAutomationElement_Release(other_child);
+	if (previous) IUIAutomationElement_Release(previous);
+	if (next) IUIAutomationElement_Release(next);
+	if (last) IUIAutomationElement_Release(last);
+	if (first) IUIAutomationElement_Release(first);
+	if (parent) IUIAutomationElement_Release(parent);
+	IUIAutomationTreeWalker_Release(walker);
+	IUIAutomationElement_Release(command);
+	IUIAutomationElement_Release(sub);
+	return matches;
+}
+
+static enum ExpandCollapseState expansion(IUIAutomationExpandCollapsePattern* expandable)
+{
+	enum ExpandCollapseState state;
+	HR(IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(expandable, &state));
+	return state;
 }
 
 static void verify_commit(HWND window, IUIAutomationElement* more, int calls, int index, int value, int checks)
@@ -227,12 +286,15 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationElement *host = NULL, *bar, *more, *popup, *rows[ROWS];
 	IUIAutomationInvokePattern *open, *invoke;
 	IUIAutomationTogglePattern *check, *radio;
-	IUIAutomationExpandCollapsePattern* branch;
+	IUIAutomationExpandCollapsePattern *branch, *alternate;
+	IUIAutomationElement* alternate_row;
 	enum ExpandCollapseState expanded;
 	enum ToggleState toggle;
 	unsigned selection_mask = 0;
 	HRESULT invoke_hr, check_hr, radio_hr;
 	int result = 1;
+	int topology_ok, topology_after, one_open, transfer, reanchor;
+	RECT first_bounds, second_bounds, first_row, second_row;
 
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
@@ -270,14 +332,31 @@ static DWORD WINAPI client_thread(void* user)
 
 	branch = pattern(rows[BRANCH], UIA_ExpandCollapsePatternId);
 	CHECK(branch && !pattern(rows[BRANCH], UIA_InvokePatternId));
+	alternate_row = find(client, popup, L"Alternate settings", TreeScope_Children);
+	alternate = pattern(alternate_row, UIA_ExpandCollapsePatternId);
+	CHECK(alternate && expansion(alternate) == ExpandCollapseState_Collapsed);
 	HR(IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(branch, &expanded));
 	CHECK(expanded == ExpandCollapseState_Collapsed);
 	HR(IUIAutomationExpandCollapsePattern_Expand(branch));
 	HR(IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(branch, &expanded));
 	CHECK(expanded == ExpandCollapseState_Expanded && state(window, SUBMENU_OPEN));
-	HR(IUIAutomationExpandCollapsePattern_Collapse(branch));
+	topology_ok = check_submenu_tree(client, host, rows[BRANCH], alternate_row, "first", &first_bounds);
+	one_open = expansion(alternate) == ExpandCollapseState_Collapsed;
+	HR(IUIAutomationExpandCollapsePattern_Expand(alternate));
+	CHECK(state(window, SUBMENU_OPEN));
+	transfer = expansion(branch) == ExpandCollapseState_Collapsed &&
+		expansion(alternate) == ExpandCollapseState_Expanded;
+	topology_after = check_submenu_tree(client, host, alternate_row, rows[BRANCH], "alternate", &second_bounds);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(rows[BRANCH], &first_row));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(alternate_row, &second_row));
+	reanchor = second_bounds.top > first_bounds.top &&
+		second_bounds.top - first_bounds.top == second_row.top - first_row.top;
+	HR(IUIAutomationExpandCollapsePattern_Collapse(alternate));
 	HR(IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(branch, &expanded));
 	CHECK(expanded == ExpandCollapseState_Collapsed && !state(window, SUBMENU_OPEN) && state(window, MENU_OPEN));
+	CHECK(find_optional(client, host, L"Audit nested menu", TreeScope_Descendants) == NULL);
+	printf("Menu UIA shared submenu: only first expanded=%d ownership transferred=%d reanchored=%d\n",
+		one_open, transfer, reanchor);
 	CHECK(state(window, COMMITS) == 0);
 	puts("Menu UIA: Expand/Collapse and disabled row passed");
 
@@ -312,6 +391,8 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationTogglePattern_Release(check);
 	IUIAutomationInvokePattern_Release(invoke);
 	IUIAutomationExpandCollapsePattern_Release(branch);
+	IUIAutomationExpandCollapsePattern_Release(alternate);
+	IUIAutomationElement_Release(alternate_row);
 	for (int i = 0; i < ROWS; ++i) IUIAutomationElement_Release(rows[i]);
 	IUIAutomationElement_Release(popup);
 	IUIAutomationInvokePattern_Release(open);
@@ -320,7 +401,8 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationElement_Release(host);
 	IUIAutomation_Release(client);
 	CoUninitialize();
-	return (DWORD)result;
+	return (DWORD)(result | ((topology_ok && topology_after && one_open && transfer && reanchor) ? 0 :
+		SUBMENU_TOPOLOGY_MISMATCH));
 }
 
 int main(void)
@@ -355,6 +437,7 @@ int main(void)
 	CHECK(xuiMenuCreate(context, &menu, NULL) == XUI_OK && xuiWidgetSetAccessibleName(menu, "Audit Overflow Menu") == XUI_OK);
 	CHECK(xuiMenuSetSelectOwned(menu, select_row, &probe, &owner) == XUI_OK && probe.refs == 3);
 	CHECK(xuiMenuCreate(context, &submenu, NULL) == XUI_OK && xuiMenuSetItems(submenu, &subitem, 1) == XUI_OK);
+	CHECK(xuiWidgetSetAccessibleName(submenu, "Audit nested menu") == XUI_OK);
 	CHECK(xuiLayout(context) == XUI_OK);
 	CHECK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 430, 270}) == XUI_OK);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
