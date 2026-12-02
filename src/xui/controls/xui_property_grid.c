@@ -69,6 +69,7 @@ typedef struct xui_property_grid_data_t {
 	void* pContextUser;
 	int iSelectCount;
 	int iToggleCount;
+	bool bNamePress;
 	int iPressedProperty;
 	uint64_t iPressedPointerId;
 	char sPressedPropertyId[XUI_PROPERTY_GRID_ID_CAPACITY];
@@ -152,6 +153,7 @@ static int __xuiPropertyGridInvalidateCells(xui_property_grid_data_t* pData)
 static void __xuiPropertyGridCancelPress(xui_property_grid_data_t* pData)
 {
 	if ( pData == NULL ) return;
+	pData->bNamePress = false;
 	pData->iPressedProperty = -1;
 	pData->iPressedPointerId = (uint64_t)-1;
 	pData->sPressedPropertyId[0] = '\0';
@@ -1592,7 +1594,9 @@ static int __xuiPropertyGridEvent(xui_widget pWidget, const xui_event_t* pEvent,
 	if ( pEvent->iType == XUI_EVENT_POINTER_CAPTURE_LOST ||
 	     pEvent->iType == XUI_EVENT_ENABLED_CHANGED ||
 	     pEvent->iType == XUI_EVENT_VISIBLE_CHANGED ) {
-		__xuiPropertyGridCancelPress(pData);
+		/* Hiding the previous value editor must not cancel the name press. */
+		if ( pEvent->iType == XUI_EVENT_POINTER_CAPTURE_LOST || pEvent->pTarget == pWidget )
+			__xuiPropertyGridCancelPress(pData);
 		return XUI_OK;
 	}
 	if ( pEvent->iPhase != XUI_EVENT_PHASE_CAPTURE ) {
@@ -1615,11 +1619,28 @@ static int __xuiPropertyGridEvent(xui_widget pWidget, const xui_event_t* pEvent,
 			if ( iColumn == 0 ) {
 				iProperty = __xuiPropertyGridVisibleRowProperty(pData, iRow);
 				if ( __xuiPropertyGridValidProperty(pData, iProperty) ) {
-					pData->iPressedProperty = iProperty;
+					int iEditingRow = -1;
+					pData->bNamePress = true;
 					pData->iPressedPointerId = pEvent->iPointerId;
+					(void)xuiTableGridGetEditingCell(pData->pTableGrid, &iEditingRow, NULL);
+					if ( iEditingRow >= 0 && iEditingRow != iRow ) {
+						xui_context pContext = xuiWidgetGetContext(pWidget);
+						uint64_t iGeneration = pData->iPropertyGeneration;
+						/* This capture handler bypasses TableGrid's outside-editor commit. */
+						if ( __xuiPropertyGridFinishEditForMutation(pWidget, pData, 1) != XUI_OK ||
+						     xuiInternalContextDestroyPending(pContext) || !__xuiPropertyGridCanInteract(pWidget) ||
+						     !pData->bNamePress || pData->iPressedPointerId != pEvent->iPointerId ||
+						     pData->iPropertyGeneration != iGeneration ||
+						     !__xuiPropertyGridHitCell(pData, pEvent, &iRow, &iColumn) || iColumn != 0 ||
+						     __xuiPropertyGridVisibleRowProperty(pData, iRow) != iProperty ) {
+							return XUI_EVENT_DISPATCH_STOP;
+						}
+					}
+					if ( xuiPropertyGridSetSelected(pWidget, iProperty) != XUI_OK ||
+					     !__xuiPropertyGridWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+					pData->iPressedProperty = iProperty;
 					__xuiPropertyGridCopy(pData->sPressedPropertyId,
 						(int)sizeof(pData->sPressedPropertyId), pData->arrProperties[iProperty].sId);
-					(void)xuiPropertyGridSetSelected(pWidget, iProperty);
 					__xuiPropertyGridNotifySelect(pData, iProperty);
 					return XUI_EVENT_DISPATCH_STOP;
 				}
@@ -1636,10 +1657,15 @@ static int __xuiPropertyGridEvent(xui_widget pWidget, const xui_event_t* pEvent,
 				return XUI_EVENT_DISPATCH_STOP;
 			}
 		}
-		bOwnedRelease = pData->iPressedProperty >= 0 &&
+		bOwnedRelease = pData->bNamePress &&
 			pData->iPressedPointerId == pEvent->iPointerId;
 		if ( !bOwnedRelease ) return XUI_OK;
 		iPressedProperty = pData->iPressedProperty;
+		if ( iPressedProperty < 0 ) {
+			/* A rejected press also owns its release; do not start or retry an edit. */
+			__xuiPropertyGridCancelPress(pData);
+			return XUI_EVENT_DISPATCH_STOP;
+		}
 		__xuiPropertyGridCopy(sPressedId, (int)sizeof(sPressedId), pData->sPressedPropertyId);
 		__xuiPropertyGridCancelPress(pData);
 		if ( __xuiPropertyGridHitCell(pData, pEvent, &iRow, &iColumn) ) {
