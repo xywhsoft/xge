@@ -1620,7 +1620,8 @@ static int __xuiInputPointerDownCurrent(xui_context pContext, int fX, int fY, in
 		pContext->fDragStartX = fX;
 		pContext->fDragStartY = fY;
 	}
-	if ( __xuiInputPointerCanChangeFocus(pContext)
+	if ( __xuiInputPointerCanChangeFocus(pContext) &&
+	     (!pHitWidget || !(pHitWidget->pType->iFlags & XUI_INTERNAL_WIDGET_TYPE_PRESERVE_POINTER_FOCUS))
 #if XUI_ENABLE_POPUP
 	     && !xuiInternalPopupBlocksDismissFocus(pHitWidget, (float)fX, (float)fY)
 #endif

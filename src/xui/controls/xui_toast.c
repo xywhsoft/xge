@@ -955,7 +955,7 @@ static void __xuiToastAnnounceVisible(xui_toast_model_t* pToast)
 		     !xuiWidgetGetEffectiveVisible(pWidget) ) continue;
 		/* Mark the item, not its slot. A native client can reenter during delivery. */
 		pItem->bAnnouncementCommitted = 1;
-		xuiInternalNativeAccessibilityAnnounce(pWidget, pItem->sTitle, pItem->sMessage);
+		xuiInternalNativeAccessibilityAnnounce(pWidget, pItem->sTitle, pItem->sMessage, false);
 		if ( !__xuiToastValid(pToast) || pToast->pContext->bCloseRequested ||
 		     pToast->pOwner->iRevision != revision ) return;
 	}
@@ -1822,7 +1822,10 @@ static xui_widget_type __xuiToastEnsureType(xui_context pContext)
 	tDesc.onDestroy = __xuiToastTypeDestroy;
 	tDesc.onCacheRender = __xuiToastRender;
 	iRet = xuiWidgetRegisterType(pContext, &pType, &tDesc);
-	if ( iRet == XUI_OK ) __xuiToastRegisterColors(pContext, pType);
+	if ( iRet == XUI_OK ) {
+		pType->iFlags |= XUI_INTERNAL_WIDGET_TYPE_PRESERVE_POINTER_FOCUS;
+		__xuiToastRegisterColors(pContext, pType);
+	}
 	if ( iRet == XUI_ERROR_ALREADY_INITIALIZED ) {
 		return xuiWidgetFindType(pContext, "toast-item");
 	}

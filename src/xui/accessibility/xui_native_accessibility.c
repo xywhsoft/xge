@@ -1522,7 +1522,7 @@ static BSTR notification_text(const char* title, const char* body)
     return text;
 }
 
-void xuiInternalNativeAccessibilityAnnounce(xui_widget widget, const char* title, const char* body)
+void xuiInternalNativeAccessibilityAnnounce(xui_widget widget, const char* title, const char* body, bool most_recent)
 {
     if (!thread_has_bridge || !uia_notification || !widget_exposed(widget) || !uia_listening()) return;
     xui_context context = xuiWidgetGetContext(widget);
@@ -1530,7 +1530,7 @@ void xuiInternalNativeAccessibilityAnnounce(xui_widget widget, const char* title
         if (b->context != context) continue;
         BSTR text = notification_text(title, body);
         if (!text) return;
-        BSTR activity = SysAllocString(L"XUI.Notification");
+        BSTR activity = SysAllocString(most_recent ? L"XUI.Status" : L"XUI.Notification");
         if (activity) {
             xui_accessible_node_t root = {.iSize = sizeof(root)};
             xerror* previous = xrtTakeError();
@@ -1542,7 +1542,7 @@ void xuiInternalNativeAccessibilityAnnounce(xui_widget widget, const char* title
                 if (node) {
                     native_addref(node);
                     (void)uia_notification(&node->simple, NotificationKind_Other,
-                        NotificationProcessing_All, text, activity);
+                        most_recent ? NotificationProcessing_MostRecent : NotificationProcessing_All, text, activity);
                     native_release(node);
                 }
             }

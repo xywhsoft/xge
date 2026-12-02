@@ -4,7 +4,8 @@ param(
     [string]$ReferenceDir,
     [switch]$RequireAnnouncements,
     [switch]$RequireActions,
-    [switch]$RequireInputInvoked
+    [switch]$RequireInputInvoked,
+    [switch]$RequireMsgTip
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,6 +54,7 @@ $result = foreach ($name in $variants.Keys) {
         if ($RequireAnnouncements) { '--require-announcements' }
         if ($RequireActions) { '--require-actions' }
         if ($RequireInputInvoked) { '--require-input-invoked' }
+        if ($RequireMsgTip) { '--require-msgtip' }
     )
     Push-Location $dir
     try {

@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_MSGTIP
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_text_internal.h"
 #include "xui_owned_manager.h"
 
@@ -44,6 +45,7 @@ struct xui_msgtip_t {
 	float fElapsed;
 	xui_msgtip_press_t arrPresses[XUI_POINTER_MAX];
 	bool bUpdating;
+	bool bAnnouncementPending;
 	int iType;
 	int iWrapLineCount;
 	int iShowCount;
@@ -739,6 +741,7 @@ static int __xuiMsgTipCloseInternal(xui_msgtip pTip, int bExpired)
 		return iRet;
 	}
 	pTip->bOpen = 0;
+	pTip->bAnnouncementPending = false;
 	memset(pTip->arrPresses, 0, sizeof(pTip->arrPresses));
 	pTip->fElapsed = 0.0f;
 	if ( bExpired ) {
@@ -759,14 +762,31 @@ static int __xuiMsgTipCloseInternal(xui_msgtip pTip, int bExpired)
 	return XUI_OK;
 }
 
+static void __xuiMsgTipAnnounceVisible(xui_msgtip pTip, bool bNewMessage)
+{
+#if defined(_WIN32)
+	if ( !pTip->bOpen ) return;
+	if ( bNewMessage ) pTip->bAnnouncementPending = true;
+	if ( !pTip->bAnnouncementPending || pTip->tTipRect.fW <= 0 || pTip->tTipRect.fH <= 0 ||
+	     !xuiWidgetGetEffectiveVisible(pTip->pWidget) ) return;
+	pTip->bAnnouncementPending = false;
+	xuiInternalNativeAccessibilityAnnounce(pTip->pWidget, NULL, pTip->sText, true);
+#else
+	(void)pTip;
+	(void)bNewMessage;
+#endif
+}
+
 static int __xuiMsgTipTick(xui_msgtip pTip, float fDelta)
 {
 	int iRet = __xuiMsgTipSyncLayout(pTip);
 	if ( iRet != XUI_OK || !__xuiMsgTipValid(pTip) || !pTip->bOpen ) return iRet;
-	if ( pTip->fDuration <= 0.0f || !(fDelta > 0.0f) ) return XUI_OK;
-	if ( pTip->fElapsed >= pTip->fDuration || fDelta >= pTip->fDuration - pTip->fElapsed )
-		return __xuiMsgTipCloseInternal(pTip, 1);
-	pTip->fElapsed += fDelta;
+	if ( pTip->fDuration > 0.0f && fDelta > 0.0f ) {
+		if ( pTip->fElapsed >= pTip->fDuration || fDelta >= pTip->fDuration - pTip->fElapsed )
+			return __xuiMsgTipCloseInternal(pTip, 1);
+		pTip->fElapsed += fDelta;
+	}
+	__xuiMsgTipAnnounceVisible(pTip, false);
 	return XUI_OK;
 }
 
@@ -936,6 +956,7 @@ static xui_widget_type __xuiMsgTipEnsureType(xui_context pContext)
 	iRet = xuiWidgetRegisterType(pContext, &pType, &tDesc);
 	if ( iRet == XUI_OK ) {
 		pType->onPreparePaint = __xuiMsgTipPreparePaint;
+		pType->iFlags |= XUI_INTERNAL_WIDGET_TYPE_PRESERVE_POINTER_FOCUS;
 		pType->pAccessibleAdapter = &g_xuiMsgTipAccessible;
 		__xuiMsgTipRegisterColors(pContext, pType);
 	}
@@ -1146,10 +1167,12 @@ XUI_API int xuiMsgTipShow(xui_msgtip pTip, int iType, const char* sText, float f
 	memset(pTip->arrPresses, 0, sizeof(pTip->arrPresses));
 	if ( pTip->iShowCount < INT_MAX ) pTip->iShowCount++;
 	if ( pTip->iChangeCount < INT_MAX ) pTip->iChangeCount++;
-	if ( !__xuiMsgTipTextSame(sOldText, sNewText) ) {
+	bool bTextChanged = !__xuiMsgTipTextSame(sOldText, sNewText);
+	if ( bTextChanged ) {
 		xuiInternalAccessibilityQueue(pTip->pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	}
 	if ( sOldText != NULL ) xrtFree(sOldText);
+	__xuiMsgTipAnnounceVisible(pTip, !bOldOpen || bTextChanged);
 	XUI_MSGTIP_STATUS_RETURN(XUI_OK);
 }
 
@@ -1192,6 +1215,7 @@ XUI_API int xuiMsgTipSetText(xui_msgtip pTip, const char* sText)
 	if ( sOldText != NULL ) xrtFree(sOldText);
 	if ( pTip->iChangeCount < INT_MAX ) pTip->iChangeCount++;
 	xuiInternalAccessibilityQueue(pTip->pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	__xuiMsgTipAnnounceVisible(pTip, true);
 	XUI_MSGTIP_STATUS_RETURN(XUI_OK);
 }
 

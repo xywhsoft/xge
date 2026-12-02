@@ -62,7 +62,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		CHECK(status == XUI_OK);
 		if (wp == CLICK) {
 			printf("MsgTip pointer dismissal: invoker focus retained=%d\n", xuiGetFocusWidget(context) == invoker);
-			CHECK(xuiGetFocusWidget(context) != xuiMsgTipGetWidget(tip));
+			EXPECT(xuiGetFocusWidget(context) == invoker);
+			CHECK(xuiInputText(context, 'x') == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK);
+			const char* text = xuiInputGetText(invoker);
+			EXPECT(text && text[0] == 'x' && text[1] == '\0');
 		} else {
 			CHECK(xuiGetFocusWidget(context) == invoker);
 		}
@@ -159,7 +162,7 @@ static DWORD WINAPI client_thread(void* user)
 	check_tip(window, element, L"Timed notice");
 	CHECK(SendMessageW(window, PROBE_MUTATE, EXPIRE, 0) == 1);
 	CHECK(find_tip(host, marker) == NULL);
-	puts("MsgTip geometry, rendered text, show/expiry focus, and UIA removal after click/expiry passed");
+	puts("MsgTip geometry, rendering, editing focus, and UIA removal after click/expiry checked");
 	IUIAutomationElement_Release(element);
 	IUIAutomationCondition_Release(marker);
 	IUIAutomationElement_Release(host);
@@ -190,7 +193,7 @@ int main(void)
 	xuiTestProxyInit(&proxy);
 	CHECK(xuiCreateEx(&desc, &context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
 	CHECK(xuiInputViewport(context, WIDTH, HEIGHT) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK);
-	CHECK(xuiSetRootWidget(context, root) == XUI_OK && xuiWidgetCreate(context, &invoker) == XUI_OK);
+	CHECK(xuiSetRootWidget(context, root) == XUI_OK && xuiInputCreate(context, &invoker, NULL) == XUI_OK);
 	CHECK(xuiWidgetAddChild(root, invoker) == XUI_OK && xuiWidgetSetFocusable(invoker, 1) == XUI_OK);
 	CHECK(xuiSetFocusWidget(context, invoker) == XUI_OK);
 	CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, "tip", 3, 16, XUI_FONT_FORMAT_TTF) == XUI_OK);

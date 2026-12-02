@@ -625,6 +625,20 @@ int main(void)
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pCache) == 0,
 		"unchanged borrowed msgtip icon reuses cache");
+	{
+		xui_layout_stats_t tWarm = {.iSize = sizeof(tWarm)};
+		xui_layout_stats_t tAfter = {.iSize = sizeof(tAfter)};
+		int iMeasureCount = xuiTestProxyGetTextMeasureCount(&tState);
+		XUI_TEST_CHECK(xuiGetLayoutStats(pContext, &tWarm) == XUI_OK, "read warm tip layout generation");
+		for ( int i = 0; i < 128; ++i ) {
+			XUI_TEST_CHECK(xuiMsgTipSetText(pTip, "Custom icon") == XUI_OK &&
+				xuiUpdate(pContext, 0.0f) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+				"stable tip update");
+		}
+		XUI_TEST_CHECK(xuiGetLayoutStats(pContext, &tAfter) == XUI_OK && tAfter.iGeneration == tWarm.iGeneration &&
+			xuiTestProxyGetTextMeasureCount(&tState) == iMeasureCount && xuiTestSurfaceGetDrawCount(pCache) == 0,
+			"128 unchanged tip updates do not remeasure, relayout or repaint");
+	}
 	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pCustomIcon,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);

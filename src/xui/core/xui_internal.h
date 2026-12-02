@@ -269,6 +269,8 @@ int xuiInternalTableCellFormatEndOutcome(xui_table_cell_format_t* pFormat,int iR
 
 #define XUI_WIDGET_MAGIC 0x58554957u
 #define XUI_WIDGET_TYPE_MAGIC 0x58554954u
+/* Built-in passive overlays can consume a press without moving keyboard focus. */
+#define XUI_INTERNAL_WIDGET_TYPE_PRESERVE_POINTER_FOCUS 0x80000000u
 #define XUI_STYLE_RULE_MAGIC 0x58554953u
 #define XUI_PAINTER_MAGIC 0x58554950u
 #define XUI_RESOURCE_MAGIC 0x58554952u

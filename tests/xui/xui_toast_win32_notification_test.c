@@ -18,12 +18,16 @@ enum { WIDTH = 640, HEIGHT = 380, DELIVERY_MS = 700, PROBE_TIMEOUT_MS = 45000 };
 enum phase { POSITIVE = 1, SHOW, QUEUE, COUNTDOWN, REFLOW, KEYBOARD, PROMOTE, ACTION, STACK, CLEAR,
 	SHOW_ACTIONS, HIDE_CLOSE, SHOW_CLOSE, DISABLE_ACTIONS, ENABLE_ACTIONS, FLUSH_ACTIVATION, FLUSH_DISMISSAL,
 	REVOKE_INVOKE, CHECK_DIRECT_INVOKES, SHOW_INPUT_ACTION, CANCEL_INPUT_PRESS, INVOKE_INPUT_POINTER, INVOKE_INPUT_KEY,
-	SHOW_INPUT_KEY, LOWER_LIMIT, RESTORE_LIMIT };
+	SHOW_INPUT_KEY, LOWER_LIMIT, RESTORE_LIMIT, TIP_SHOW, TIP_REPEAT, TIP_UPDATE,
+	TIP_CLICK, TIP_SHOW_HIDDEN, TIP_REVEAL, TIP_REFLOW, TIP_REOPEN };
 
 #define FIRST_TITLE "Toast audit first"
 #define FIRST_BODY "First notification body"
 #define NEXT_TITLE "Toast audit second"
 #define NEXT_BODY "Second notification body \xe2\x9c\x93"
+#define TIP_FIRST "MsgTip notice first"
+#define TIP_UPDATED "MsgTip notice updated"
+#define TIP_DELAYED "MsgTip notice delayed"
 #define WIDE_(s) L##s
 #define WIDE(s) WIDE_(s)
 static const wchar_t control_name[] = L"Toast event control changed";
@@ -34,6 +38,7 @@ typedef struct events {
 	IUIAutomationPropertyChangedEventHandler property;
 	LONG refs, notifications, live_changes, first, second, positive;
 	LONG invoked, invoked_button, invoked_activate, invoked_close;
+	LONG tip_first, tip_updated, tip_delayed, tip_wrong_policy;
 	SRWLOCK sender_lock;
 	SAFEARRAY* last_activate_id;
 } events;
@@ -46,6 +51,9 @@ typedef struct probe_wire {
 	int require_announcements;
 	int require_actions;
 	int require_input_invoked;
+	int require_msgtip;
+	int toast_pointer_focus_preserved;
+	int tip_pointer_focus_preserved;
 	int revoked_calls;
 } probe_wire;
 
@@ -56,6 +64,7 @@ typedef struct probe {
 	xui_test_proxy_state_t proxy;
 	xui_context context;
 	xui_toast toast;
+	xui_msgtip tip;
 	xui_widget root, before, after, retiring_button;
 	int first_id, next_id, cancelled_id, clicks, clicked_id, closes, closed_id, reason;
 	int button_clicks, escape_keys, retired_buttons;
@@ -101,9 +110,16 @@ static HRESULT STDMETHODCALLTYPE on_notification(IUIAutomationNotificationEventH
 	IUIAutomationElement* sender, enum NotificationKind kind, enum NotificationProcessing processing,
 	BSTR text, BSTR activity)
 {
-	(void)sender; (void)kind; (void)processing; (void)activity;
+	(void)sender; (void)kind; (void)activity;
 	events* sink = CONTAINING_RECORD(self, events, notification);
 	record_text(sink, text, NULL);
+	LONG* tip_count = !text ? NULL : !wcscmp(text, WIDE(TIP_FIRST)) ? &sink->tip_first :
+		!wcscmp(text, WIDE(TIP_UPDATED)) ? &sink->tip_updated :
+		!wcscmp(text, WIDE(TIP_DELAYED)) ? &sink->tip_delayed : NULL;
+	if (tip_count) {
+		if (processing != NotificationProcessing_MostRecent) InterlockedIncrement(&sink->tip_wrong_policy);
+		InterlockedIncrement(tip_count);
+	}
 	InterlockedIncrement(&sink->notifications);
 	return S_OK;
 }
@@ -421,6 +437,39 @@ static int exercise_actions(probe_wire* p, IUIAutomation* client, IUIAutomationE
 	return events_ok;
 }
 
+static int tip_delivery(const char* phase, LONG first, LONG updated, LONG delayed)
+{
+	Sleep(DELIVERY_MS);
+	LONG a = read_count(&sink.tip_first), b = read_count(&sink.tip_updated);
+	LONG c = read_count(&sink.tip_delayed), wrong = read_count(&sink.tip_wrong_policy);
+	printf("MsgTip %s: announcements %ld/%ld/%ld (expected %ld/%ld/%ld); policy errors=%ld\n",
+		phase, a, b, c, first, updated, delayed, wrong);
+	return a == first && b == updated && c == delayed && wrong == 0;
+}
+
+static int exercise_msgtip(probe_wire* p)
+{
+	request(p, TIP_SHOW);
+	int ok = tip_delivery("first show", 1, 0, 0);
+	request(p, TIP_REPEAT);
+	ok &= tip_delivery("unchanged repeat", 1, 0, 0);
+	request(p, TIP_UPDATE);
+	ok &= tip_delivery("text change", 1, 1, 0);
+	request(p, TIP_CLICK);
+	printf("passive pointer focus: MsgTip=%d Toast=%d\n", p->tip_pointer_focus_preserved,
+		p->toast_pointer_focus_preserved);
+	ok &= p->tip_pointer_focus_preserved && p->toast_pointer_focus_preserved;
+	request(p, TIP_SHOW_HIDDEN);
+	ok &= tip_delivery("no viewport", 1, 1, 0);
+	request(p, TIP_REVEAL);
+	ok &= tip_delivery("viewport restored", 1, 1, 1);
+	request(p, TIP_REFLOW);
+	ok &= tip_delivery("geometry only", 1, 1, 1);
+	request(p, TIP_REOPEN);
+	ok &= tip_delivery("same text in a new session", 1, 1, 2);
+	return ok;
+}
+
 static int run_client(probe_wire* p)
 {
 	IUIAutomation* client = NULL;
@@ -503,6 +552,7 @@ static int run_client(probe_wire* p)
 	request(p, CLEAR);
 	delivered &= delivery("clearing a visible stack", 0, 0);
 	int actions = !p->require_actions || exercise_actions(p, client, host, destination);
+	int msgtip = !p->require_msgtip || exercise_msgtip(p);
 
 	HR(IUIAutomation_RemoveAllEventHandlers(client));
 	IUIAutomationElement_Release(destination);
@@ -512,7 +562,7 @@ static int run_client(probe_wire* p)
 	IUIAutomation_Release(client);
 	CoUninitialize();
 	puts(delivered ? "Toast announcement contract met" : "Toast announcement contract NOT met");
-	return (p->require_announcements && !delivered) || !actions || !limit_ok;
+	return (p->require_announcements && !delivered) || !actions || !limit_ok || !msgtip;
 }
 
 static void toast_action(xui_toast toast, int id, void* user)
@@ -667,7 +717,8 @@ static int frame(void* user)
 	}
 	CHECK(GetTickCount() - p->started < PROBE_TIMEOUT_MS);
 	if (!p->context) setup(p);
-	pump(p);
+	xui_size_t viewport = xuiGetViewportSize(p->context);
+	if (viewport.iW > 0 && viewport.iH > 0) pump(p);
 	LONG command = InterlockedExchange(&p->wire->command, 0);
 	switch (command) {
 	case POSITIVE:
@@ -827,8 +878,43 @@ static int frame(void* user)
 	}
 	case INVOKE_INPUT_POINTER:
 		click(p, (xui_rect_t){p->wire->visible.fX + 4, p->wire->visible.fY + 4, 4, 4});
+		p->wire->toast_pointer_focus_preserved = xuiGetFocusWidget(p->context) == p->after;
 		CHECK(p->clicks == 1 && p->closes == 1 && p->clicked_id == p->first_id &&
 			p->reason == XUI_TOAST_CLOSE_CLICK && xuiToastGetActiveCount(p->toast) == 0);
+		break;
+	case TIP_SHOW:
+		CHECK(xuiSetFocusWidget(p->context, p->after) == XUI_OK &&
+			xuiMsgTipCreate(p->context, &p->tip, NULL) == XUI_OK &&
+			xuiMsgTipShow(p->tip, XUI_MSGTIP_ICON_INFO, TIP_FIRST, 0) == XUI_OK &&
+			xuiGetFocusWidget(p->context) == p->after);
+		break;
+	case TIP_REPEAT:
+		CHECK(xuiMsgTipShow(p->tip, XUI_MSGTIP_ICON_INFO, TIP_FIRST, 0) == XUI_OK &&
+			xuiMsgTipSetText(p->tip, TIP_FIRST) == XUI_OK);
+		break;
+	case TIP_UPDATE:
+		CHECK(xuiMsgTipSetText(p->tip, TIP_UPDATED) == XUI_OK);
+		break;
+	case TIP_CLICK: {
+		int button_clicks = p->button_clicks;
+		click(p, xuiMsgTipGetTipRect(p->tip));
+		CHECK(!xuiMsgTipIsOpen(p->tip) && p->button_clicks == button_clicks);
+		p->wire->tip_pointer_focus_preserved = xuiGetFocusWidget(p->context) == p->after;
+		break;
+	}
+	case TIP_SHOW_HIDDEN:
+		CHECK(xuiSetViewportSize(p->context, 0, 0) == XUI_OK &&
+			xuiMsgTipShow(p->tip, XUI_MSGTIP_ICON_INFO, TIP_DELAYED, 0) == XUI_OK &&
+			xuiMsgTipGetTipRect(p->tip).fW == 0);
+		break;
+	case TIP_REVEAL:
+	case TIP_REFLOW:
+		CHECK(xuiSetViewportSize(p->context, command == TIP_REVEAL ? WIDTH : WIDTH - 48, HEIGHT) == XUI_OK &&
+			xuiUpdate(p->context, 0) == XUI_OK && xuiMsgTipGetTipRect(p->tip).fW > 0);
+		break;
+	case TIP_REOPEN:
+		CHECK(xuiMsgTipClose(p->tip) == XUI_OK &&
+			xuiMsgTipShow(p->tip, XUI_MSGTIP_ICON_INFO, TIP_DELAYED, 0) == XUI_OK);
 		break;
 	case SHOW_INPUT_KEY: {
 		CHECK(xuiSetFocusWidget(p->context, p->after) == XUI_OK);
@@ -880,6 +966,8 @@ int main(int argc, char** argv)
 		else if (!strcmp(argv[i], "--require-actions")) p.wire->require_actions = 1;
 		else if (!strcmp(argv[i], "--require-input-invoked"))
 			p.wire->require_input_invoked = p.wire->require_actions = 1;
+		else if (!strcmp(argv[i], "--require-msgtip"))
+			p.wire->require_msgtip = p.wire->require_input_invoked = p.wire->require_actions = 1;
 		else CHECK(!"Unexpected probe argument");
 	}
 	CHECK(p.wire->ready = CreateEventW(&inherited, FALSE, FALSE, NULL));
@@ -892,6 +980,7 @@ int main(int argc, char** argv)
 	UnmapViewOfFile(p.wire);
 	CloseHandle(p.mapping);
 	xuiToastDestroy(p.toast);
+	if (p.tip) xuiMsgTipDestroy(p.tip);
 	xuiDestroy(p.context);
 	xgeUnit();
 	return (int)result;
