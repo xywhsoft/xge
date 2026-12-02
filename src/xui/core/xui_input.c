@@ -1286,6 +1286,7 @@ int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget)
 	if ( !__xuiInputSubtreeContains(pWidget, pFocus) ) return XUI_OK;
 	iResult = XUI_OK;
 	pContext->pFocusWidget = NULL;
+	pContext->bImeCompositionActive = 0;
 	xuiInternalAccessibilityQueue(pFocus, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	iRet = __xuiInputSetWidgetFlag(pFocus, XUI_WIDGET_STATE_FOCUS, 0);
 	__xuiInputCancelRememberError(&iResult, iRet);
@@ -1293,7 +1294,8 @@ int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget)
 	__xuiInputInitEvent(&tEvent, XUI_EVENT_BLUR, pFocus, NULL, pContext);
 	iRet = xuiDispatchEvent(pContext, &tEvent);
 	__xuiInputCancelRememberError(&iResult, iRet);
-	if ( xuiInternalContextDestroyPending(pContext) ) return iResult;
+	/* Blur handlers may already have installed and started another editor's IME. */
+	if ( xuiInternalContextDestroyPending(pContext) || pContext->pFocusWidget != NULL ) return iResult;
 	iRet = xuiInternalInputSyncIme(pContext);
 	__xuiInputCancelRememberError(&iResult, iRet);
 	return iResult;
@@ -3098,9 +3100,23 @@ static int __xuiSetFocusWidgetOperation(xui_context pContext, xui_widget pWidget
 		return XUI_OK;
 	}
 	if ( pOldWidget != NULL ) {
+		int bEndIme = pContext->bImeCompositionActive && __xuiInputWidgetImeEnabled(pOldWidget);
+		if ( bEndIme ) {
+			/* Reserve the whole handoff before exposing an end or blur on failure. */
+			__xuiInputCompactEvents(pContext);
+			iRet = __xuiInputReserveEvents(pContext, pContext->iEventCount + 2 + (pWidget != NULL));
+			if ( iRet != XUI_OK ) return iRet;
+		}
 		iRet = __xuiInputSetWidgetFlag(pOldWidget, XUI_WIDGET_STATE_FOCUS, 0);
 		if ( iRet != XUI_OK ) {
 			return iRet;
+		}
+		if ( bEndIme ) {
+			/* The composition belongs to the departing editor, even if its
+			 * preedit is still queued. Let it end before that editor blurs. */
+			__xuiInputInitEvent(&tEvent, XUI_EVENT_IME_COMPOSITION, pOldWidget, NULL, pContext);
+			iRet = __xuiInputPushEvent(pContext, &tEvent);
+			if ( iRet != XUI_OK ) return iRet;
 		}
 		__xuiInputInitEvent(&tEvent, XUI_EVENT_BLUR, pOldWidget, pWidget, pContext);
 		iRet = __xuiInputPushEvent(pContext, &tEvent);
@@ -3110,6 +3126,7 @@ static int __xuiSetFocusWidgetOperation(xui_context pContext, xui_widget pWidget
 		if ( xuiInternalContextDestroyPending(pContext) ) return XUI_OK;
 		if ( (pWidget != NULL) && !xuiInternalWidgetIsValid(pWidget) ) pWidget = NULL;
 	}
+	pContext->bImeCompositionActive = 0;
 	pContext->pFocusWidget = pWidget;
 	xuiInternalAccessibilityQueue(pOldWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
