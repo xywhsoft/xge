@@ -5104,7 +5104,8 @@ static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		} else if ( pData->iAutoHideExpandWindow >= 0 ) {
 			if ( !__xuiDockRectContains(pData->tAutoHideExpandRect, lx, ly) ) {
 				(void)xuiDockPanelCollapseAutoHide(pWidget);
-				return XUI_EVENT_DISPATCH_STOP;
+				/* Dismissing the overlay must not consume a docked client's press. */
+				if ( pEvent->pTarget == pWidget ) return XUI_EVENT_DISPATCH_STOP;
 			}
 		}
 		break;
