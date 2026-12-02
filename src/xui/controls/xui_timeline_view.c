@@ -996,7 +996,14 @@ static int __xuiTimeLineSelectFrameRaw(xui_timeline_view_data_t* pData, int iLay
 	return 1;
 }
 
-static int __xuiTimeLineSelectRangeRaw(xui_timeline_view_data_t* pData, int iLayer0, int iFrame0, int iLayer1, int iFrame1, int bSelected)
+typedef enum xui_timeline_range_op_t {
+	XUI_TIMELINE_RANGE_REMOVE,
+	XUI_TIMELINE_RANGE_ADD,
+	XUI_TIMELINE_RANGE_REPLACE
+} xui_timeline_range_op_t;
+
+static int __xuiTimeLineApplyRangeRaw(xui_timeline_view_data_t* pData,
+	int iLayer0, int iFrame0, int iLayer1, int iFrame1, xui_timeline_range_op_t iOperation)
 {
 	int iLayerMin;
 	int iLayerMax;
@@ -1017,7 +1024,7 @@ static int __xuiTimeLineSelectRangeRaw(xui_timeline_view_data_t* pData, int iLay
 	iLayerMax = __xuiTimeLineClampInt(iLayerMax, 0, pData->iLayerCount - 1);
 	iFrameMin = __xuiTimeLineClampInt(iFrameMin, 0, pData->iTotalFrames - 1);
 	iFrameMax = __xuiTimeLineClampInt(iFrameMax, 0, pData->iTotalFrames - 1);
-	if ( !bSelected ) {
+	if ( iOperation == XUI_TIMELINE_RANGE_REMOVE ) {
 		bChanged = 0;
 		for ( i = pData->iSelectionCount - 1; i >= 0; --i ) {
 			const xui_timeline_selection_t* pSelection = &pData->arrSelection[i];
@@ -1037,6 +1044,17 @@ static int __xuiTimeLineSelectRangeRaw(xui_timeline_view_data_t* pData, int iLay
 		if ( pSelection->iLayer >= iLayerMin && pSelection->iLayer <= iLayerMax &&
 		     pSelection->iFrame >= iFrameMin && pSelection->iFrame <= iFrameMax ) iExisting++;
 	}
+	if ( iOperation == XUI_TIMELINE_RANGE_REPLACE ) {
+		if ( iCellCount > XUI_TIMELINE_SELECTION_CAPACITY ) return -1;
+		if ( iCellCount == (uint64_t)iExisting && iExisting == pData->iSelectionCount ) return 0;
+		pData->iSelectionCount = 0;
+		for ( iLayer = iLayerMin; iLayer <= iLayerMax; iLayer++ ) {
+			for ( iFrame = iFrameMin; iFrame <= iFrameMax; iFrame++ ) {
+				pData->arrSelection[pData->iSelectionCount++] = (xui_timeline_selection_t){iLayer, iFrame};
+			}
+		}
+		return 1;
+	}
 	if ( iCellCount - (uint64_t)iExisting >
 	     (uint64_t)(XUI_TIMELINE_SELECTION_CAPACITY - pData->iSelectionCount) ) return -1;
 	bChanged = 0;
@@ -1046,6 +1064,12 @@ static int __xuiTimeLineSelectRangeRaw(xui_timeline_view_data_t* pData, int iLay
 		}
 	}
 	return bChanged;
+}
+
+static int __xuiTimeLineSelectRangeRaw(xui_timeline_view_data_t* pData, int iLayer0, int iFrame0, int iLayer1, int iFrame1, int bSelected)
+{
+	return __xuiTimeLineApplyRangeRaw(pData, iLayer0, iFrame0, iLayer1, iFrame1,
+		bSelected ? XUI_TIMELINE_RANGE_ADD : XUI_TIMELINE_RANGE_REMOVE);
 }
 
 static int __xuiTimeLineSelectionRangeFits(const xui_timeline_view_data_t* pData,
@@ -2626,9 +2650,9 @@ static int __xuiTimeLineKeyDown(xui_widget pWidget, xui_timeline_view_data_t* pD
 		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 	}
 	if ( bShift && pData->iLayerCount > 0 && pData->iAnchorLayer >= 0 && pData->iAnchorFrame >= 0 ) {
-		iRangeResult = __xuiTimeLineClearSelectionRaw(pData);
-		iRangeResult |= __xuiTimeLineSelectRangeRaw(pData, pData->iAnchorLayer, pData->iAnchorFrame,
-			pData->iActiveLayer, pData->iCurrentFrame, 1);
+		iRangeResult = __xuiTimeLineApplyRangeRaw(pData, pData->iAnchorLayer, pData->iAnchorFrame,
+			pData->iActiveLayer, pData->iCurrentFrame, XUI_TIMELINE_RANGE_REPLACE);
+		if ( iRangeResult < 0 ) return XUI_ERROR_OUT_OF_MEMORY;
 		if ( iRangeResult ) {
 			iRet = __xuiTimeLineSelectionNotify(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
