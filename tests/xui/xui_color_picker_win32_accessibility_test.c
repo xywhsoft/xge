@@ -17,7 +17,8 @@
 
 enum { AUDIT_SYNC = WM_APP + 1, AUDIT_COLOR, AUDIT_KEY, AUDIT_NO_ALPHA, AUDIT_PALETTE, AUDIT_DRAFT,
 	AUDIT_SET_COLOR, AUDIT_TYPE, AUDIT_CALLBACK, AUDIT_ENABLE_ALPHA, AUDIT_PUMP, AUDIT_COLOR_ENABLED,
-	AUDIT_EDIT_READONLY, AUDIT_EDIT_FOCUS, AUDIT_EDIT_PROTECTED, AUDIT_EDIT_MODE, AUDIT_ROUND_TRIP };
+	AUDIT_EDIT_READONLY, AUDIT_EDIT_FOCUS, AUDIT_EDIT_PROTECTED, AUDIT_EDIT_MODE, AUDIT_ROUND_TRIP,
+	AUDIT_LAYOUT_GENERATION };
 enum { AUDIT_CORE, PALETTE_DIRECT, PALETTE_CALLBACK, VALUE_EVENTS, OWNER_VALUES };
 static xui_context context;
 static xui_widget picker, editable_combo;
@@ -79,6 +80,12 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 	case AUDIT_PUMP:
 		CHECK(xuiUpdate(context, 0.0f) == XUI_OK);
 		return 0;
+	case AUDIT_LAYOUT_GENERATION: {
+		xui_layout_stats_t stats = {.iSize = sizeof(stats)};
+		CHECK(xuiRenderPrepare(context) == XUI_OK && xuiGetLayoutStats(context, &stats) == XUI_OK);
+		CHECK(stats.bStabilized);
+		return (LRESULT)stats.iGeneration;
+	}
 	case AUDIT_COLOR_ENABLED:
 		CHECK(xuiWidgetSetEnabled(picker, wp != 0) == XUI_OK);
 		return 0;
@@ -575,12 +582,17 @@ static DWORD WINAPI client_thread(void* arg)
 	hue_value = (IUIAutomationRangeValuePattern*)pattern(hue, UIA_RangeValuePatternId);
 	old_invoke = (IUIAutomationInvokePattern*)pattern(old, UIA_InvokePatternId);
 	palette_invoke = (IUIAutomationInvokePattern*)pattern(palette, UIA_InvokePatternId);
-	check_value(hex_value, L"#FF000080");
-	check_value(red_value, L"255");
+	LRESULT layout = SendMessageW(window, AUDIT_LAYOUT_GENERATION, 0, 0);
+	for (int i = 0; i < 32; ++i) {
+		check_value(hex_value, L"#FF000080");
+		check_value(red_value, L"255");
+		HR(IUIAutomationValuePattern_SetValue(red_value, L"255"));
+	}
 	HR(IUIAutomationRangeValuePattern_SetValue(hue_value, 120));
 	HR(IUIAutomationRangeValuePattern_get_CurrentValue(hue_value, &number));
 	CHECK(number > 119.9 && number < 120.1);
 	SendMessageW(window, AUDIT_COLOR, 0x00ff0080u, 1);
+	CHECK(SendMessageW(window, AUDIT_LAYOUT_GENERATION, 0, 0) == layout);
 
 	HR(IUIAutomationElement_SetFocus(red));
 	SendMessageW(window, AUDIT_KEY, XUI_KEY_RIGHT, 0);
@@ -622,6 +634,18 @@ static DWORD WINAPI client_thread(void* arg)
 	}
 	SendMessageW(window, AUDIT_COLOR, 0xff0000ffu, 6);
 	SysFreeString(edit);
+
+	HR(IUIAutomationExpandCollapsePattern_Collapse(expand));
+	IUIAutomationValuePattern* owner_value = (IUIAutomationValuePattern*)pattern(owner, UIA_ValuePatternId);
+	layout = SendMessageW(window, AUDIT_LAYOUT_GENERATION, 0, 0);
+	for (int i = 0; i < 32; ++i) {
+		check_value(owner_value, L"#FF0000");
+		HR(IUIAutomationValuePattern_SetValue(owner_value, L"#FF0000"));
+	}
+	HR(IUIAutomationValuePattern_SetValue(owner_value, L"#123456"));
+	SendMessageW(window, AUDIT_COLOR, 0x123456ffu, 7);
+	CHECK(SendMessageW(window, AUDIT_LAYOUT_GENERATION, 0, 0) == layout);
+	IUIAutomationValuePattern_Release(owner_value);
 
 	IUIAutomationInvokePattern_Release(palette_invoke);
 	IUIAutomationInvokePattern_Release(old_invoke);
