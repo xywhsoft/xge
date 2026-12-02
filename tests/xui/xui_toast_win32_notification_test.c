@@ -8,13 +8,14 @@
 #include "xui_test_proxy.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "Toast Win32 line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Toast Win32 line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(2); } } while (0)
 enum { WIDTH = 640, HEIGHT = 380, DELIVERY_MS = 700 };
-enum phase { POSITIVE = 1, SHOW, QUEUE, COUNTDOWN, KEYBOARD, PROMOTE, ACTION };
+enum phase { POSITIVE = 1, SHOW, QUEUE, COUNTDOWN, REFLOW, KEYBOARD, PROMOTE, ACTION, STACK, CLEAR };
 
 #define FIRST_TITLE "Toast audit first"
 #define FIRST_BODY "First notification body"
@@ -31,18 +32,24 @@ typedef struct events {
 	LONG refs, notifications, live_changes, first, second, positive;
 } events;
 
-typedef struct probe {
+typedef struct probe_wire {
 	HWND hwnd;
-	HANDLE worker, ready;
+	HANDLE ready;
+	LONG command;
+	xui_rect_t visible;
+	int require_announcements;
+} probe_wire;
+
+typedef struct probe {
+	probe_wire* wire;
+	HANDLE worker, mapping;
 	DWORD started;
-	LONG command, done;
 	xui_test_proxy_state_t proxy;
 	xui_context context;
 	xui_toast toast;
 	xui_widget root, before, after;
-	xui_rect_t visible;
 	int first_id, next_id, cancelled_id, clicks, clicked_id, closes, closed_id, reason;
-	int button_clicks, escape_keys, require_announcements, result;
+	int button_clicks, escape_keys;
 } probe;
 
 static LONG read_count(LONG* value) { return InterlockedCompareExchange(value, 0, 0); }
@@ -121,7 +128,7 @@ static IUIAutomationPropertyChangedEventHandlerVtbl property_vtbl = {property_qu
 /* UIA may still hold a handler reference after removal. Keep this sink for the process lifetime. */
 static events sink = {{&notification_vtbl}, {&live_vtbl}, {&property_vtbl}, 1, 0, 0, 0, 0, 0};
 
-static void request(probe* p, enum phase step)
+static void request(probe_wire* p, enum phase step)
 {
 	CHECK(InterlockedExchange(&p->command, step) == 0);
 	CHECK(WaitForSingleObject(p->ready, 10000) == WAIT_OBJECT_0);
@@ -141,7 +148,7 @@ static IUIAutomationElement* named(IUIAutomation* client, IUIAutomationElement* 
 	return element;
 }
 
-static void inspect_toast(probe* p, IUIAutomation* client, IUIAutomationElement* host, const char* phase)
+static void inspect_toast(probe_wire* p, IUIAutomation* client, IUIAutomationElement* host, const char* phase)
 {
 	IUIAutomationCondition* cond = NULL;
 	IUIAutomationElementArray* all = NULL;
@@ -206,9 +213,8 @@ static int delivery(const char* phase, int first, int second)
 	return n + l == first + second && a == first && b == second;
 }
 
-static DWORD WINAPI client_thread(void* user)
+static int run_client(probe_wire* p)
 {
-	probe* p = user;
 	IUIAutomation* client = NULL;
 	IUIAutomation5* client5 = NULL;
 	IUIAutomationElement *host = NULL, *control = NULL, *destination = NULL;
@@ -231,6 +237,8 @@ static DWORD WINAPI client_thread(void* user)
 	DWORD started = GetTickCount();
 	while (read_count(&sink.positive) == 0 && GetTickCount() - started < 5000) Sleep(10);
 	CHECK(read_count(&sink.positive) > 0);
+	DWORD provider_pid = 0;
+	CHECK(GetWindowThreadProcessId(p->hwnd, &provider_pid) != 0 && provider_pid != GetCurrentProcessId());
 	puts("Native UIA: observed XUI button Name change; all event subscriptions registered");
 
 	request(p, SHOW);
@@ -242,6 +250,8 @@ static DWORD WINAPI client_thread(void* user)
 	delivered &= delivery("queued and cancelled before display", 0, 0);
 	request(p, COUNTDOWN);
 	delivered &= delivery("16 countdown ticks", 0, 0);
+	request(p, REFLOW);
+	delivered &= delivery("reflow without a new item", 0, 0);
 	request(p, KEYBOARD);
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(destination, &focused));
 	CHECK(focused);
@@ -252,6 +262,12 @@ static DWORD WINAPI client_thread(void* user)
 	request(p, ACTION);
 	inspect_toast(p, client, host, "after dismissal");
 	delivered &= delivery("pointer body action and dismissal", 0, 0);
+	request(p, STACK);
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(destination, &focused));
+	CHECK(focused);
+	delivered &= delivery("two pending items become visible in one layout", 1, 1);
+	request(p, CLEAR);
+	delivered &= delivery("clearing a visible stack", 0, 0);
 
 	HR(IUIAutomation_RemoveAllEventHandlers(client));
 	IUIAutomationElement_Release(destination);
@@ -261,9 +277,7 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomation_Release(client);
 	CoUninitialize();
 	puts(delivered ? "Toast announcement contract met" : "Toast announcement contract NOT met");
-	p->result = p->require_announcements && !delivered;
-	InterlockedExchange(&p->done, 1);
-	return 0;
+	return p->require_announcements && !delivered;
 }
 
 static void toast_action(xui_toast toast, int id, void* user)
@@ -301,10 +315,10 @@ static int root_key(xui_widget widget, const xui_event_t* event, void* user)
 static void setup(probe* p)
 {
 	xui_toast_metrics_t metrics = {0};
-	p->hwnd = (HWND)xgePlatformNativeHandle();
-	CHECK(p->hwnd && IsWindow(p->hwnd));
-	ShowWindow(p->hwnd, SW_SHOWNOACTIVATE);
-	CHECK(IsWindowVisible(p->hwnd));
+	p->wire->hwnd = (HWND)xgePlatformNativeHandle();
+	CHECK(p->wire->hwnd && IsWindow(p->wire->hwnd));
+	ShowWindow(p->wire->hwnd, SW_SHOWNOACTIVATE);
+	CHECK(IsWindowVisible(p->wire->hwnd));
 	xuiTestProxyInit(&p->proxy);
 	CHECK(xuiCreate(&p->context) == XUI_OK && xuiSetProxy(p->context, &p->proxy.tProxy) == XUI_OK &&
 		xuiSetViewportSize(p->context, WIDTH, HEIGHT) == XUI_OK && xuiWidgetCreate(p->context, &p->root) == XUI_OK &&
@@ -330,8 +344,8 @@ static void pump(probe* p)
 
 static void key(probe* p, UINT vk, unsigned scan)
 {
-	SendMessageW(p->hwnd, WM_KEYDOWN, vk, (LPARAM)((scan << 16) | 1u));
-	SendMessageW(p->hwnd, WM_KEYUP, vk, (LPARAM)((scan << 16) | 0xc0000001u));
+	SendMessageW(p->wire->hwnd, WM_KEYDOWN, vk, (LPARAM)((scan << 16) | 1u));
+	SendMessageW(p->wire->hwnd, WM_KEYUP, vk, (LPARAM)((scan << 16) | 0xc0000001u));
 	pump(p);
 }
 
@@ -339,9 +353,9 @@ static void click(probe* p, xui_rect_t rect)
 {
 	CHECK(rect.fW > 0 && rect.fH > 0);
 	LPARAM at = MAKELPARAM(rect.fX + rect.fW / 2, rect.fY + rect.fH / 2);
-	SendMessageW(p->hwnd, WM_MOUSEMOVE, 0, at);
-	SendMessageW(p->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at);
-	SendMessageW(p->hwnd, WM_LBUTTONUP, 0, at);
+	SendMessageW(p->wire->hwnd, WM_MOUSEMOVE, 0, at);
+	SendMessageW(p->wire->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at);
+	SendMessageW(p->wire->hwnd, WM_LBUTTONUP, 0, at);
 	pump(p);
 	CHECK(xuiUpdate(p->context, 0) == XUI_OK);
 }
@@ -349,8 +363,22 @@ static void click(probe* p, xui_rect_t rect)
 static void visible(probe* p)
 {
 	CHECK(xuiLayout(p->context) == XUI_OK);
-	p->visible = xuiToastGetItemRect(p->toast, 0);
-	CHECK(xuiWidgetGetVisible(xuiToastGetItemWidget(p->toast, 0)) && p->visible.fW > 0 && p->visible.fH > 0);
+	p->wire->visible = xuiToastGetItemRect(p->toast, 0);
+	CHECK(xuiWidgetGetVisible(xuiToastGetItemWidget(p->toast, 0)) && p->wire->visible.fW > 0 && p->wire->visible.fH > 0);
+}
+
+static void start_client(probe* p)
+{
+	wchar_t path[MAX_PATH], command[MAX_PATH + 64];
+	DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
+	CHECK(length && length < MAX_PATH);
+	CHECK(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --client %llu", path,
+		(unsigned long long)(uintptr_t)p->mapping) > 0);
+	STARTUPINFOW startup = {.cb = sizeof(startup)};
+	PROCESS_INFORMATION child = {0};
+	CHECK(CreateProcessW(path, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+	CloseHandle(child.hThread);
+	p->worker = child.hProcess;
 }
 
 static int frame(void* user)
@@ -359,7 +387,7 @@ static int frame(void* user)
 	CHECK(GetTickCount() - p->started < 25000);
 	if (!p->context) setup(p);
 	pump(p);
-	LONG command = InterlockedExchange(&p->command, 0);
+	LONG command = InterlockedExchange(&p->wire->command, 0);
 	switch (command) {
 	case POSITIVE:
 		CHECK(xuiWidgetSetAccessibleName(p->before, "Toast event control changed") == XUI_OK);
@@ -379,11 +407,19 @@ static int frame(void* user)
 			p->closes == 1 && p->closed_id == p->cancelled_id && p->reason == XUI_TOAST_CLOSE_API);
 		break;
 	case COUNTDOWN:
-		SendMessageW(p->hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(0, 0));
+		SendMessageW(p->wire->hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(0, 0));
 		pump(p);
 		for (int i = 0; i < 16; ++i) CHECK(xuiUpdate(p->context, 0.1f) == XUI_OK);
 		CHECK(xuiToastGetActiveCount(p->toast) == 1 && xuiToastGetPendingCount(p->toast) == 1 && p->closes == 1);
 		break;
+	case REFLOW: {
+		xui_rect_t before = p->wire->visible;
+		CHECK(xuiToastSetPlacement(p->toast, XUI_TOAST_PLACEMENT_TOP_LEFT) == XUI_OK);
+		visible(p);
+		CHECK(p->wire->visible.fX != before.fX || p->wire->visible.fY != before.fY);
+		CHECK(xuiToastGetActiveCount(p->toast) == 1 && xuiToastGetPendingCount(p->toast) == 1);
+		break;
+	}
 	case KEYBOARD: {
 		CHECK(xuiGetFocusWidget(p->context) == p->before);
 		key(p, VK_TAB, 0x0f);
@@ -409,37 +445,71 @@ static int frame(void* user)
 		visible(p);
 		break;
 	case ACTION:
-		click(p, (xui_rect_t){p->visible.fX + 4, p->visible.fY + 4, 4, 4});
+		click(p, (xui_rect_t){p->wire->visible.fX + 4, p->wire->visible.fY + 4, 4, 4});
 		CHECK(p->clicks == 1 && p->clicked_id == p->next_id && p->closes == 3 &&
 			p->closed_id == p->next_id && p->reason == XUI_TOAST_CLOSE_CLICK && xuiToastGetActiveCount(p->toast) == 0);
 		puts("Native pointer: Close promoted the queued toast; body click invoked its action and dismissed it");
 		break;
+	case STACK: {
+		xui_toast_metrics_t metrics = {0};
+		CHECK(xuiSetFocusWidget(p->context, p->after) == XUI_OK);
+		CHECK(xuiToastShow(p->toast, XUI_TOAST_TYPE_INFO, "", "", 0, NULL, NULL) > 0);
+		CHECK(xuiToastShow(p->toast, XUI_TOAST_TYPE_INFO, FIRST_TITLE, FIRST_BODY, 0, NULL, NULL) > 0);
+		CHECK(xuiToastShow(p->toast, XUI_TOAST_TYPE_INFO, NEXT_TITLE, NEXT_BODY, 0, NULL, NULL) > 0);
+		CHECK(xuiToastGetActiveCount(p->toast) == 1 && xuiToastGetPendingCount(p->toast) == 2);
+		CHECK(xuiToastGetMetrics(p->toast, &metrics) == XUI_OK);
+		metrics.iMaxVisible = 3;
+		CHECK(xuiToastSetMetrics(p->toast, &metrics) == XUI_OK);
+		CHECK(xuiToastGetActiveCount(p->toast) == 3 && xuiToastGetPendingCount(p->toast) == 0);
+		CHECK(xuiGetFocusWidget(p->context) == p->after);
+		break;
 	}
-	if (command) { fflush(stdout); CHECK(SetEvent(p->ready)); }
-	if (!p->worker) {
-		p->worker = CreateThread(NULL, 0, client_thread, p, 0, NULL);
-		CHECK(p->worker);
+	case CLEAR:
+		CHECK(xuiToastClear(p->toast) == XUI_OK && xuiToastGetActiveCount(p->toast) == 0);
+		break;
 	}
-	if (read_count(&p->done)) xgeQuit();
+	if (command) { fflush(stdout); CHECK(SetEvent(p->wire->ready)); }
+	if (!p->worker) start_client(p);
+	if (WaitForSingleObject(p->worker, 0) == WAIT_OBJECT_0) xgeQuit();
 	Sleep(1);
 	return XGE_OK;
 }
 
 int main(int argc, char** argv)
 {
+	if (argc == 3 && !strcmp(argv[1], "--client")) {
+		char* tail;
+		HANDLE mapping = (HANDLE)(uintptr_t)strtoull(argv[2], &tail, 10);
+		CHECK(mapping && !*tail);
+		probe_wire* wire = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(*wire));
+		CHECK(wire);
+		int result = run_client(wire);
+		CloseHandle(wire->ready);
+		UnmapViewOfFile(wire);
+		CloseHandle(mapping);
+		return result;
+	}
 	probe p = {0};
 	xge_desc_t desc = {.iWidth = WIDTH, .iHeight = HEIGHT, .sTitle = "Toast Win32 notification audit",
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
 	CHECK(argc == 1 || (argc == 2 && !strcmp(argv[1], "--require-announcements")));
-	p.require_announcements = argc == 2;
-	CHECK(p.ready = CreateEventW(NULL, FALSE, FALSE, NULL));
+	SECURITY_ATTRIBUTES inherited = {.nLength = sizeof(inherited), .bInheritHandle = TRUE};
+	p.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &inherited, PAGE_READWRITE, 0, sizeof(probe_wire), NULL);
+	CHECK(p.mapping);
+	p.wire = MapViewOfFile(p.mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(*p.wire));
+	CHECK(p.wire);
+	p.wire->require_announcements = argc == 2;
+	CHECK(p.wire->ready = CreateEventW(&inherited, FALSE, FALSE, NULL));
 	p.started = GetTickCount();
 	CHECK(xgeInit(&desc) == XGE_OK && xgeRun(frame, &p) == XGE_OK);
-	CHECK(p.worker && WaitForSingleObject(p.worker, 10000) == WAIT_OBJECT_0);
+	DWORD result;
+	CHECK(p.worker && WaitForSingleObject(p.worker, 10000) == WAIT_OBJECT_0 && GetExitCodeProcess(p.worker, &result));
 	CloseHandle(p.worker);
-	CloseHandle(p.ready);
+	CloseHandle(p.wire->ready);
+	UnmapViewOfFile(p.wire);
+	CloseHandle(p.mapping);
 	xuiToastDestroy(p.toast);
 	xuiDestroy(p.context);
 	xgeUnit();
-	return p.result;
+	return (int)result;
 }

@@ -27,6 +27,7 @@ void xuiInternalNativeAccessibilityTrackWindowState(xui_widget, unsigned before)
 #define XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED 32
 bool xuiInternalAccessibilityQueueScrollChange(xui_widget);
 bool xuiInternalNativeAccessibilityListening(xui_context);
+void xuiInternalNativeAccessibilityAnnounce(xui_widget, const char* title, const char* body);
 static inline bool xuiInternalScrollModelSameAccessibleMetrics(
     const xui_scroll_model_t* a, const xui_scroll_model_t* b)
 {

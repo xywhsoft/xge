@@ -99,6 +99,8 @@ static LONG next_serial;
 static LRESULT (WINAPI *uia_return)(HWND, WPARAM, LPARAM, IRawElementProviderSimple*);
 static HRESULT (WINAPI *uia_host)(HWND, IRawElementProviderSimple**);
 static HRESULT (WINAPI *uia_event)(IRawElementProviderSimple*, EVENTID);
+static HRESULT (WINAPI *uia_notification)(IRawElementProviderSimple*, enum NotificationKind,
+    enum NotificationProcessing, BSTR, BSTR);
 static HRESULT (WINAPI *uia_property)(IRawElementProviderSimple*, PROPERTYID, VARIANT, VARIANT);
 static HRESULT (WINAPI *uia_structure)(IRawElementProviderSimple*, enum StructureChangeType, int*, int);
 static HRESULT (WINAPI *uia_disconnect)(IRawElementProviderSimple*);
@@ -1157,6 +1159,7 @@ XUI_API int xuiInternalNativeAccessibilityBind(xui_context context, void* native
         memcpy(&target, &address, sizeof(target)); } while (0)
         LOAD(uia, uia_return, "UiaReturnRawElementProvider"); LOAD(uia, uia_host, "UiaHostProviderFromHwnd");
         LOAD(uia, uia_event, "UiaRaiseAutomationEvent");
+        LOAD(uia, uia_notification, "UiaRaiseNotificationEvent");
         LOAD(uia, uia_property, "UiaRaiseAutomationPropertyChangedEvent");
         LOAD(uia, uia_structure, "UiaRaiseStructureChangedEvent");
         LOAD(uia, uia_disconnect, "UiaDisconnectProvider"); LOAD(uia, uia_listening, "UiaClientsAreListening");
@@ -1377,6 +1380,59 @@ bool xuiInternalNativeAccessibilityListening(xui_context context)
         if (b->context == context) return uia_listening && uia_listening();
     return false;
 }
+
+static BSTR notification_text(const char* title, const char* body)
+{
+    if (!title || !*title) return body && *body ? wide(body) : NULL;
+    if (!body || !*body) return wide(title);
+    int title_len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, title, -1, NULL, 0);
+    int body_len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, body, -1, NULL, 0);
+    if (!title_len || !body_len || title_len > INT_MAX - body_len) return NULL;
+    BSTR text = SysAllocStringLen(NULL, (UINT)(title_len + body_len - 1));
+    if (!text) return NULL;
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, title, -1, text, title_len) ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, body, -1, text + title_len, body_len)) {
+        SysFreeString(text);
+        return NULL;
+    }
+    text[title_len - 1] = L'\n';
+    return text;
+}
+
+void xuiInternalNativeAccessibilityAnnounce(xui_widget widget, const char* title, const char* body)
+{
+    if (!thread_has_bridge || !uia_notification || !widget_exposed(widget) || !uia_listening()) return;
+    xui_context context = xuiWidgetGetContext(widget);
+    for (native_bridge* b = bridges; b; b = b->next) {
+        if (b->context != context) continue;
+        BSTR text = notification_text(title, body);
+        if (!text) return;
+        BSTR activity = SysAllocString(L"XUI.Notification");
+        if (activity) {
+            xui_accessible_node_t root = {.iSize = sizeof(root)};
+            xerror* previous = xrtTakeError();
+            InterlockedIncrement(&b->refs);
+            /* The widget, not the HWND host, is the notification source. */
+            if (xuiWidgetGetAccessibleNode(widget, 0, &root) == XUI_OK &&
+                b->context == context && !xuiInternalContextDestroyPending(context) && widget_exposed(widget)) {
+                native_node* node = provider_at(b, widget, root.iId, 0);
+                if (node) {
+                    native_addref(node);
+                    (void)uia_notification(&node->simple, NotificationKind_Other,
+                        NotificationProcessing_All, text, activity);
+                    native_release(node);
+                }
+            }
+            bridge_release(b);
+            xrtClearError();
+            xrtSetErrorTake(previous);
+        }
+        SysFreeString(activity);
+        SysFreeString(text);
+        return;
+    }
+}
+
 void xuiInternalNativeAccessibilityQueueOverlayChange(xui_context context)
 {
     if (!thread_has_bridge) return;

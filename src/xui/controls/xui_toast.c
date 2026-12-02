@@ -2,6 +2,7 @@
 #if XUI_ENABLE_TOAST
 #include "xui_internal.h"
 #include "xui_callback_hold_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_text_internal.h"
 #include "xui_owned_manager.h"
 
@@ -28,6 +29,7 @@ typedef struct xui_toast_item_t {
 	xui_callback_owner_t tClickOwner;
 	void* pUser;
 	int bClosing;
+	int bAnnouncementCommitted;
 	int iCloseReason;
 	int iMessageLineCount;
 } xui_toast_item_t;
@@ -891,6 +893,26 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 	return iRet;
 }
 
+static void __xuiToastAnnounceVisible(xui_toast_model_t* pToast)
+{
+#if defined(_WIN32)
+	uint64_t revision = pToast->pOwner->iRevision;
+	for ( int i = 0; i < pToast->iActiveCount; ++i ) {
+		xui_toast_item_t* pItem = &pToast->arrActive[i];
+		xui_widget pWidget = pToast->arrWidgets[i];
+		if ( pItem->bClosing || pItem->bAnnouncementCommitted ||
+		     !xuiWidgetGetEffectiveVisible(pWidget) ) continue;
+		/* Mark the item, not its slot. A native client can reenter during delivery. */
+		pItem->bAnnouncementCommitted = 1;
+		xuiInternalNativeAccessibilityAnnounce(pWidget, pItem->sTitle, pItem->sMessage);
+		if ( !__xuiToastValid(pToast) || pToast->pContext->bCloseRequested ||
+		     pToast->pOwner->iRevision != revision ) return;
+	}
+#else
+	(void)pToast;
+#endif
+}
+
 static int __xuiToastCommitLayoutCandidate(xui_toast_model_t* pToast,
 	xui_toast_model_t* pCandidate)
 {
@@ -902,6 +924,7 @@ static int __xuiToastCommitLayoutCandidate(xui_toast_model_t* pToast,
 	}
 	iRet = __xuiToastLayout(pCandidate);
 	if ( iRet == XUI_OK ) iRet=__xuiToastPublishCandidate(pToast,pCandidate);
+	if ( iRet == XUI_OK ) __xuiToastAnnounceVisible(pToast);
 	return iRet;
 }
 
@@ -1052,6 +1075,7 @@ static int __xuiToastRemoveActiveAt(xui_toast_model_t* pToast, int iIndex, int i
 	(void)__xuiToastPromotePending(pToast);
 	iRet = __xuiToastLayout(pToast);
     iRet=__xuiToastItemRetire(pToast,&retired,iRet);
+	if ( iRet == XUI_OK && __xuiToastValid(pToast) ) __xuiToastAnnounceVisible(pToast);
 	if ( !__xuiToastNotifyClose(pToast, iToastId, iReason) && pAlive != NULL ) *pAlive = 0;
 	return iRet;
 }

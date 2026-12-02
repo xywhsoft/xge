@@ -47,7 +47,7 @@ $result = foreach ($name in $variants.Keys) {
     $dllHash = (Get-FileHash -LiteralPath (Join-Path $dir 'xge.dll')).Hash
     $sourceHash = (Get-FileHash -LiteralPath (Join-Path $variants[$name] 'xge.dll')).Hash
     if ($dllHash -ne $sourceHash) { throw "SDK copy mismatch: $name" }
-    $mode = if ($RequireAnnouncements) { @('--require-announcements') } else { @() }
+    $mode = @(if ($RequireAnnouncements) { '--require-announcements' })
     Push-Location $dir
     try {
         & ".\$exe" @mode 2>&1 | Tee-Object -FilePath 'notification.log' | Out-Host
