@@ -627,6 +627,13 @@ static xui_rect_t __xuiFileDialogItemIconRect(xui_rect_t tRow, float fSlotX)
 		tRow.fY + (tRow.fH - fSize) * 0.5f, fSize, fSize});
 }
 
+static int __xuiFileDialogSetNavigationLabel(xui_file_dialog pDialog, xui_widget pButton, int iTextId)
+{
+	const char* sLabel = xuiTranslate(pDialog->pContext, iTextId);
+	int iRet = xuiWidgetSetAccessibleName(pButton, sLabel);
+	return iRet == XUI_OK ? xuiWidgetSetTooltipText(pButton, sLabel) : iRet;
+}
+
 static int __xuiFileDialogSetButtonIcon(xui_file_dialog pDialog, xui_widget pButton, const char* sAsset)
 {
 	xui_surface pAtlas;
@@ -3034,6 +3041,8 @@ XUI_API int xuiFileDialogCreate(xui_context pContext, xui_file_dialog* ppDialog,
 	XUI_FILE_DIALOG_SETUP(xuiWidgetSetVisible(pDialog->pPathInput, 0));
 	XUI_FILE_DIALOG_SETUP(xuiButtonSetClick(pDialog->pUpButton, __xuiFileDialogUpClick, pDialog));
 	XUI_FILE_DIALOG_SETUP(xuiButtonSetClick(pDialog->pRefreshButton, __xuiFileDialogRefreshClick, pDialog));
+	XUI_FILE_DIALOG_SETUP(__xuiFileDialogSetNavigationLabel(pDialog, pDialog->pUpButton, XUI_TR_FILE_UP_ONE_LEVEL));
+	XUI_FILE_DIALOG_SETUP(__xuiFileDialogSetNavigationLabel(pDialog, pDialog->pRefreshButton, XUI_TR_FILE_REFRESH));
 	XUI_FILE_DIALOG_SETUP(__xuiFileDialogSetButtonIcon(pDialog, pDialog->pUpButton, XUI_FILE_DIALOG_ICON_UP));
 	XUI_FILE_DIALOG_SETUP(__xuiFileDialogSetButtonIcon(pDialog, pDialog->pRefreshButton, XUI_FILE_DIALOG_ICON_REFRESH));
 	XUI_FILE_DIALOG_SETUP(xuiButtonSetClick(pDialog->pOkButton, __xuiFileDialogOkClick, pDialog));

@@ -222,6 +222,9 @@ typedef enum xui_text_id_t {
 	XUI_TR_RICH_DELETE_COLUMN,
 	XUI_TR_RICH_MERGE_CELLS,
 	XUI_TR_RICH_SPLIT_CELL,
+	/* File dialog icon commands. */
+	XUI_TR_FILE_UP_ONE_LEVEL,
+	XUI_TR_FILE_REFRESH,
 	XUI_TR_COUNT
 } xui_text_id_t;
 

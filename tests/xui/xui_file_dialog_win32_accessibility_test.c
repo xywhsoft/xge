@@ -13,21 +13,26 @@
 #include "xui_test_proxy.h"
 
 enum { WIDTH = 900, HEIGHT = 620 };
-enum { OPEN_DIALOG = WM_APP + 1, EDIT_ADDRESS, GET_BOUNDS, CHECK_CANCEL, DESTROY_DIALOG };
-enum { ADDRESS, NAME, FILTER, FIELD_COUNT };
+enum { OPEN_DIALOG = WM_APP + 1, EDIT_ADDRESS, GET_BOUNDS, CHECK_CANCEL, DESTROY_DIALOG,
+	PREPARE_NAVIGATION, CHECK_REFRESH, CHECK_PARENT, CHECK_TOOLTIP };
+enum { ADDRESS, NAME, FILTER, FIELD_COUNT, UP_BUTTON = FIELD_COUNT, REFRESH_BUTTON, PART_COUNT };
 
-static const char* const markers[] = {"Audit address", "Audit name", "Audit filter"};
-static const wchar_t* const wide_markers[] = {L"Audit address", L"Audit name", L"Audit filter"};
+static const char* const markers[] = {"Audit address", "Audit name", "Audit filter", "Audit up", "Audit refresh"};
+static const wchar_t* const wide_markers[] = {L"Audit address", L"Audit name", L"Audit filter", L"Audit up", L"Audit refresh"};
 static const wchar_t* const field_names[][FIELD_COUNT] = {
 	{L"Path", L"File", L"Type"}, {L"Path", L"File", L"Type"}, {L"Chemin", L"Dossier", NULL}
 };
 static const wchar_t* const cancel_names[] = {L"Cancel", L"Cancel", L"Annuler"};
+static const wchar_t* const navigation_names[][2] = {
+	{L"Up one level", L"Refresh"}, {L"Up one level", L"Refresh"}, {L"Dossier parent", L"Actualiser"}
+};
 static const int modes[] = {XUI_FILE_DIALOG_MODE_OPEN_FILE, XUI_FILE_DIALOG_MODE_SAVE_FILE,
 	XUI_FILE_DIALOG_MODE_SELECT_FOLDER};
-static char directory[80];
-static int owns_directory;
+static char directory[80], child[100], added[128];
+static const char added_name[] = "newly-added-folder";
+static int owns_directory, owns_child, owns_added;
 static xui_context context;
-static xui_widget owner, fields[FIELD_COUNT];
+static xui_widget owner, fields[PART_COUNT];
 static xui_file_dialog dialog;
 static int results, cancelled, focus_restored, checks, failures;
 
@@ -38,7 +43,28 @@ static int results, cancelled, focus_restored, checks, failures;
 
 static void remove_fixture(void)
 {
+	if (owns_added) RemoveDirectoryA(added);
+	if (owns_child) RemoveDirectoryA(child);
 	if (owns_directory) RemoveDirectoryA(directory);
+}
+
+static int listed(const char* name)
+{
+	int count = xuiFileDialogGetEntryCount(dialog);
+	for (int i = 0; i < count; ++i) {
+		const char* entry = xuiFileDialogGetEntryName(dialog, i);
+		if (entry && !strcmp(entry, name)) return 1;
+	}
+	return 0;
+}
+
+static int at_directory(const char* expected)
+{
+	char current[MAX_PATH], want[MAX_PATH];
+	DWORD current_len = GetFullPathNameA(xuiFileDialogGetDirectory(dialog), MAX_PATH, current, NULL);
+	DWORD want_len = GetFullPathNameA(expected, MAX_PATH, want, NULL);
+	return current_len > 0 && current_len < MAX_PATH && want_len > 0 && want_len < MAX_PATH &&
+		lstrcmpiA(current, want) == 0;
 }
 
 static void on_result(xui_file_dialog current, int code, const char* path, void* user)
@@ -65,7 +91,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 		fields[ADDRESS] = xuiFileDialogGetPathInputWidget(dialog);
 		fields[NAME] = xuiFileDialogGetNameInputWidget(dialog);
 		fields[FILTER] = xuiFileDialogGetFilterComboWidget(dialog);
-		for (int i = 0; i < FIELD_COUNT; ++i) OK(xuiWidgetSetAccessibleDescription(fields[i], markers[i]));
+		fields[UP_BUTTON] = xuiFileDialogGetUpButtonWidget(dialog);
+		fields[REFRESH_BUTTON] = xuiFileDialogGetRefreshButtonWidget(dialog);
+		for (int i = 0; i < PART_COUNT; ++i) OK(xuiWidgetSetAccessibleDescription(fields[i], markers[i]));
 		results = cancelled = focus_restored = 0;
 		OK(xuiFileDialogSetOpen(dialog, 1));
 		OK(xuiLayout(context));
@@ -90,6 +118,26 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 		*(RECT*)lp = (RECT){origin.x + (LONG)rect.fX, origin.y + (LONG)rect.fY,
 			origin.x + (LONG)(rect.fX + rect.fW), origin.y + (LONG)(rect.fY + rect.fH)};
 		return 1;
+	}
+	case PREPARE_NAVIGATION:
+		if (owns_added) {
+			REQUIRE(RemoveDirectoryA(added));
+			owns_added = 0;
+		}
+		OK(xuiFileDialogSetDirectory(dialog, child));
+		OK(xuiLayout(context));
+		REQUIRE(at_directory(child) && !listed(added_name));
+		REQUIRE((owns_added = !!CreateDirectoryA(added, NULL)));
+		return !listed(added_name);
+	case CHECK_REFRESH:
+		return xuiFileDialogIsOpen(dialog) && at_directory(child) && listed(added_name);
+	case CHECK_PARENT:
+		return xuiFileDialogIsOpen(dialog) && at_directory(directory) && listed("child");
+	case CHECK_TOOLTIP: {
+		const xui_tooltip_desc_t* tooltip = xuiWidgetGetTooltip(fields[wp]);
+		wchar_t text[80];
+		return tooltip && tooltip->sText && MultiByteToWideChar(CP_UTF8, 0, tooltip->sText, -1, text, 80) &&
+			!wcscmp(text, (const wchar_t*)lp);
 	}
 	case CHECK_CANCEL: {
 		int has_focus = owner != NULL && xuiGetFocusWidget(context) == owner;
@@ -174,16 +222,50 @@ static IUIAutomationElement* check_field(HWND hwnd, IUIAutomation* client, IUIAu
 	return element;
 }
 
-static void invoke_cancel(IUIAutomation* client, IUIAutomationElement* box, const wchar_t* name)
+static void invoke_button(IUIAutomationElement* button)
 {
-	IUIAutomationElement* cancel = find(client, box, UIA_NamePropertyId, name);
 	IUIAutomationInvokePattern* invoke = NULL;
-	REQUIRE(cancel);
-	HR(IUIAutomationElement_GetCurrentPatternAs(cancel, UIA_InvokePatternId, &IID_IUIAutomationInvokePattern, (void**)&invoke));
+	REQUIRE(button);
+	HR(IUIAutomationElement_GetCurrentPatternAs(button, UIA_InvokePatternId, &IID_IUIAutomationInvokePattern, (void**)&invoke));
 	REQUIRE(invoke);
 	HR(IUIAutomationInvokePattern_Invoke(invoke));
 	IUIAutomationInvokePattern_Release(invoke);
+}
+
+static void invoke_cancel(IUIAutomation* client, IUIAutomationElement* box, const wchar_t* name)
+{
+	IUIAutomationElement* cancel = find(client, box, UIA_NamePropertyId, name);
+	invoke_button(cancel);
 	IUIAutomationElement_Release(cancel);
+}
+
+static void check_navigation(HWND hwnd, IUIAutomation* client, IUIAutomationElement* box, int mode)
+{
+	REQUIRE(SendMessageW(hwnd, PREPARE_NAVIGATION, 0, 0) == 1);
+	for (int field = REFRESH_BUTTON; field >= UP_BUTTON; --field) {
+		IUIAutomationElement* button = find(client, box, UIA_HelpTextPropertyId, wide_markers[field]);
+		BSTR name = NULL;
+		CONTROLTYPEID role;
+		BOOL enabled, focusable;
+		RECT bounds, expected;
+		REQUIRE(button);
+		HR(IUIAutomationElement_get_CurrentName(button, &name));
+		HR(IUIAutomationElement_get_CurrentControlType(button, &role));
+		HR(IUIAutomationElement_get_CurrentIsEnabled(button, &enabled));
+		HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(button, &focusable));
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(button, &bounds));
+		REQUIRE(SendMessageW(hwnd, GET_BOUNDS, field, (LPARAM)&expected) == 1);
+		const wchar_t* wanted = navigation_names[mode][field - UP_BUTTON];
+		printf("mode=%d %s: Name='%ls', expected='%ls'\n", modes[mode], markers[field], name ? name : L"", wanted);
+		CHECK(name && !wcscmp(name, wanted));
+		CHECK(SendMessageW(hwnd, CHECK_TOOLTIP, field, (LPARAM)wanted) == 1);
+		CHECK(role == UIA_ButtonControlTypeId && enabled && focusable);
+		CHECK(bounds.right > bounds.left && bounds.bottom > bounds.top && EqualRect(&bounds, &expected));
+		invoke_button(button);
+		CHECK(SendMessageW(hwnd, field == UP_BUTTON ? CHECK_PARENT : CHECK_REFRESH, 0, 0) == 1);
+		SysFreeString(name);
+		IUIAutomationElement_Release(button);
+	}
 }
 
 static DWORD WINAPI client_thread(void* user)
@@ -211,6 +293,7 @@ static DWORD WINAPI client_thread(void* user)
 		REQUIRE(SendMessageW(hwnd, EDIT_ADDRESS, 0, 0) == 1);
 		IUIAutomationElement* address = check_field(hwnd, client, box, mode, ADDRESS, TRUE, FALSE, wide_directory);
 		IUIAutomationElement_Release(address);
+		check_navigation(hwnd, client, box, mode);
 		invoke_cancel(client, box, cancel_names[mode]);
 		CHECK(SendMessageW(hwnd, CHECK_CANCEL, 0, 0) == 1);
 		check_absent(client, host, UIA_NamePropertyId, L"FileDialog audit");
@@ -252,6 +335,9 @@ int main(void)
 	setvbuf(stdout, NULL, _IONBF, 0);
 	snprintf(directory, sizeof(directory), "file_dialog_uia_fixture_%lu", (unsigned long)pid);
 	REQUIRE(!atexit(remove_fixture) && (owns_directory = !!CreateDirectoryA(directory, NULL)));
+	snprintf(child, sizeof(child), "%s\\child", directory);
+	snprintf(added, sizeof(added), "%s\\%s", child, added_name);
+	REQUIRE((owns_child = !!CreateDirectoryA(child, NULL)));
 	swprintf(desktop_name, sizeof(desktop_name) / sizeof(*desktop_name), L"XUI-FileDialog-UIA-%lu", pid);
 	HDESK desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
 	REQUIRE(desktop && SetThreadDesktop(desktop) && ImmDisableIME(0));
