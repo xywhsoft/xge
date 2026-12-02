@@ -1960,21 +1960,22 @@ static int __xuiFileDialogFinishWithPath(xui_file_dialog pDialog, const char* sP
 {
 	char* sNewPath;
 	char* sOldPath;
-	int bOpenFile;
+	int iMode;
 	int iRet;
 
 	if ( !__xuiFileDialogValid(pDialog) || sPath == NULL || sPath[0] == 0 ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	bOpenFile = pDialog->iMode == XUI_FILE_DIALOG_MODE_OPEN_FILE;
-	/* Directory entries are snapshots; validate selected and typed files at submission. */
-	if ( bOpenFile && !xrtFileExists((str)sPath) ) {
+	iMode = pDialog->iMode;
+	/* The filesystem can change after a row is selected or an overwrite is offered. */
+	if ( (iMode == XUI_FILE_DIALOG_MODE_OPEN_FILE && !xrtFileExists((str)sPath)) ||
+	     (iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE && xrtDirExists((str)sPath)) ) {
 		iRet = xuiInputSetError(pDialog->pNameInput, 1);
 		return iRet == XUI_OK ? XUI_ERROR_FILE_NOT_FOUND : iRet;
 	}
 	sNewPath = xrtStrDup(sPath);
 	if ( sNewPath == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	if ( bOpenFile ) {
+	if ( iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
 		/* Validation observers can relist the directory; keep our copy of the path. */
 		iRet = xuiInputSetError(pDialog->pNameInput, 0);
 		if ( iRet != XUI_OK || !__xuiFileDialogValid(pDialog) ) {
@@ -2008,7 +2009,8 @@ static void __xuiFileDialogOverwriteResult(xui_msgbox pBox, int iResult, void* p
 		XUI_FILE_DIALOG_VOID_RETURN();
 	}
 	if ( iResult == XUI_MSGBOX_RESULT_YES && pDialog->sPendingSavePath != NULL && pDialog->sPendingSavePath[0] != 0 ) {
-		XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogFinishWithPath(pDialog, pDialog->sPendingSavePath));
+		int iRet = __xuiFileDialogFinishWithPath(pDialog, pDialog->sPendingSavePath);
+		if ( iRet != XUI_ERROR_FILE_NOT_FOUND ) XUI_FILE_DIALOG_VOID_CHECK(iRet);
 	}
 
     XUI_FILE_DIALOG_VOID_RETURN();
@@ -2162,10 +2164,9 @@ static void __xuiFileDialogFileActivate(xui_widget pWidget, int iIndex, int iBut
 		XUI_FILE_DIALOG_VOID_CHECK(xuiFileDialogSetDirectory(pDialog, pDialog->arrEntries[iIndex].sPath));
 		XUI_FILE_DIALOG_VOID_RETURN();
 	}
-	int bOpenFile = pDialog->iMode == XUI_FILE_DIALOG_MODE_OPEN_FILE;
 	int iRet = xuiFileDialogCommit(pDialog);
-	/* A stale file already has inline feedback, just like a missing typed name. */
-	if ( !bOpenFile || iRet != XUI_ERROR_FILE_NOT_FOUND ) XUI_FILE_DIALOG_VOID_CHECK(iRet);
+	/* File target validation failures already have inline feedback. */
+	if ( iRet != XUI_ERROR_FILE_NOT_FOUND ) XUI_FILE_DIALOG_VOID_CHECK(iRet);
 
     XUI_FILE_DIALOG_VOID_RETURN();
 }
