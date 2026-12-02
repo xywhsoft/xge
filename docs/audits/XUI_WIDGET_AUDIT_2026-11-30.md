@@ -954,3 +954,16 @@ Radio 与 RadioGroup 达到 Windows 控件级自动化验收，累计 **31/66**�
 | Toast | 首次显示及排队转为可见时，原生 UIA 均未发出播报事件。可见 Toast 也没有名称或可操作的子节点，Tab 会跳过。只增加可重复的原生探针，未改生产行为。`a8ad0f85` | 同一 Windows UIA 客户端收到了对照按钮的名称变化，Toast 首次显示及晋升却均收到 0 条 Notification 或 LiveRegionChanged；严格模式保留失败。排队、倒计时、撤销前未显示以及鼠标动作的既有行为通过。后续在可见性提交后以 [UiaRaiseNotificationEvent](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiaraisenotificationevent) 发出一次内容播报，并单独验证键盘 Action／Close、保持原焦点和实体读屏。 |
 
 合并 DLL 重编五个生产翻译单元，6,576 个命名导出与序号不变；内部 Widget 结构大小和相关字段偏移不变。44 个合并回归入口通过；另外按同一对象集静态重链接，TextEdit 显示 850 项、生命周期 11 项通过。旧静态测试脚本的源清单漏掉后续加入的回调所有权等模块，无法直接链接。Toast 诊断探针在严格模式下按已知缺陷失败。Windows 控件级自动化验收仍为 **31/66**。
+
+## 第六十二批：Toast 播报与键盘、编辑器内边距和测试
+
+三个子智能体并行处理 Toast 键盘和独立进程 UIA 验证、CodeEdit 几何、TextEdit 静态测试构建；主线实现原生播报及合并验证。对照为第 61 批 `77369552` 的审计 DLL。
+
+| 控件 | 缺陷与修复 | 验证 |
+| --- | --- | --- |
+| Toast 原生播报 | 通知由布局成功后的实际可见项发送。动态加载 Windows 的 [UiaRaiseNotificationEvent](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiaraisenotificationevent)，保留标题和正文，不更改焦点；无监听者或无系统接口时跳过。`912b9268` | 同一进程外 Win32 客户端在旧 DLL 收到 0 条，修复版两次严格验证均收到预期的 1、1、2 条，包含 UTF-8 正文、排队晋升和同批显现。排队后未显示即取消、倒计时、空内容、重排及清空均静默。进程内客户端曾把每次调用报告为两次，发送端跟踪确认只调用一次；未用实体读屏确认发声。 |
+| Toast 键盘 | 不抢焦点或进入默认 Tab 顺序。宿主显式聚焦后，Enter／Space 执行动作，Esc 关闭；显示焦点框、暂停倒计时，退出时恢复仍可用的原焦点。旧按键释放不能作用于重用的槽位。`8f4de675` | 独立回归由 4 处失败降为 0，覆盖默认焦点、宿主 F6 入口、按键连发、焦点回退、计时、槽位替换及回调销毁。仍未提供独立原生 UIA 动作子节点。 |
+| CodeEdit | 正文、行号与边栏、诊断、minimap 和滑块从同一个带内边距的内容原点绘制与命中；裁剪越过视口的边栏行，点击内边距不会开始正文选择。`36f3af26` | 同一客户端在零内边距、非对称内边距、运行时修改三组场景中由 48 处不一致降为 0。普通编辑、默认字体、全局样式和超长行在两版均通过。独立诊断分配器压测不能直接链接发布 DLL，本批未测。 |
+| TextEdit 测试 | Windows 和 Linux 启动脚本按项目构建器生成静态源列表，继续支持链接器分配与释放拦截。修复测试台在 `xuiInputText` 的同步回调已销毁 Context 后继续派发事件的问题；不改变控件生产路径。`4fe68adb` | Windows 的显示 850 项、生命周期 11 项通过；Linux 初版构建下显示 850 项通过 ASan／UBSan。生命周期旧测试在 Linux 上明确复现测试台的释放后访问，修正后用最终精简构建在 ASan／UBSan 下 11 项通过，并开启泄漏检查。 |
+
+合并 DLL 重编三个生产翻译单元，6,576 个命名导出与序号不变。48 个合并回归入口中 47 个首轮通过；Menu 原生 UIA 偶尔在 `ElementFromHandle` 返回 `E_FAIL`，同一客户端的新旧 DLL 对照均复现，且均通过重试。Toast 进程外严格回归另行通过。Windows 控件级自动化验收仍为 **31/66**。
