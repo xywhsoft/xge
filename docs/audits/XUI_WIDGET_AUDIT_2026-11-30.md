@@ -1124,3 +1124,18 @@ ListView 完整的原生 `SelectionItem.Select` 仍待解决：Windows 在上述
 本批仍为专项。未使用实体读屏或跨屏输入；ListView 的原生追加／移出选区未在本批实现，PropertyGrid 调试分配故障未运行。
 
 合并 DLL 重编五个生产翻译单元，6,576 个命名导出与序号不变。124 项 Windows 合并回归全部通过，另单独通过原生 UIA `--list-focus`；累计完整验收仍为 **35/66**。
+
+## 第七十四批：原生多选、菜单 Alt 和编辑焦点
+
+三个子智能体分别处理 MenuBar、DockPanel 和 TextEdit，主线完成 ListView 原生选区。各项对照以 `6f996506` 为基线，同项测试在两版运行同一个可执行文件。
+
+| 控件 | 缺陷与修复 | Windows 验证 |
+| --- | --- | --- |
+| ListView、Windows UIA | 实现 [SelectionItem](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingselectionitem) 的追加、移出及逐项事件；重复请求不改写选区，单选拒绝追加第二项，不可聚焦的列表仍可被选择。选区查询走现有选择数据，不做全量文本读取。`ef9d5085` | 真实 UIA 客户端验证单选／多选／范围模式和过期、禁用请求，追加和移出本身不变更焦点或滚动，非焦点列表也能执行 Select。五种逐项事件的新对照由全缺失到全部收到，另连续运行五次通过。1,024 行选一项的查询从 1,026 次文本读取降为 2 次，选两项为 4 次。已有 656 项四档虚拟 DPI 和 76 项百万行检查保持通过。 |
+| MenuBar | 依 [Win32 菜单约定](https://learn.microsoft.com/en-us/windows/win32/menurc/about-menus)，Windows 下单按 Alt 松开时切换菜单模式，沿用 F10 的入口但不合成 F10；组合键、AltGr、失焦或前景模态窗口阻止切换。`acb7bb99` | 原生 HWND 对照由 4 处失败降为 0，306 项全过，包括模态阻止、按下不抢焦点、再次 Alt 回焦、Alt+字母和 ComboBox Alt+Down。AltGr 为键盘状态模拟。 |
+| DockPanel | Auto Hide 展开窗格调整大小或重新停靠时保留窗格内当前焦点；客户区让出真正的 resize 命中条，关闭 resize 时归还空间。`e2b9ed44` | 左侧自动隐藏窗格的原生对照由 2 处失败降为 0，24 项全过；拖动或停靠后，按键送到原来的第 2 个输入框，另验证尺寸、关闭 resize 以及释放捕获。未增加对收起时回焦或其他边的原生专项。 |
+| TextEdit | 用视觉行位置区分软换行前后的同一字节，绘制、滚入、方向键、分页和 Home/End 一致；输入法显示期间单独保存正文光标位置。`5f873bc6` | 同一测试由 21 项断言失败降为 0，覆盖 resize 后未布局时的移动、Shift 选择、Home/End、IME 预编辑／取消／提交和撤销。五套旧回归通过；IME 通过 XUI 事件验证，未使用物理输入法。 |
+
+实体读屏、混合 DPI 设备、真实 AltGr 与部分调试分配故障未据此验收。ListView 的原生追加、移出和逐项事件不再是待解决项；控件级完整验收还需补原生键盘菜单专项和调试分配故障验证。
+
+合并 DLL 重编六个生产翻译单元，6,576 个命名导出与序号不变。126 项 Windows 合并回归全部通过，另通过原生 ListView 焦点和 InventoryGrid 选择专项。关闭 ListView、MenuBar 及必需的依赖方重新做了相关翻译单元语法编译。累计完整验收仍为 **35/66**。
