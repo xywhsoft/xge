@@ -14,11 +14,11 @@
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "Toast Win32 line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Toast Win32 line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(2); } } while (0)
-enum { WIDTH = 640, HEIGHT = 380, DELIVERY_MS = 700 };
+enum { WIDTH = 640, HEIGHT = 380, DELIVERY_MS = 700, PROBE_TIMEOUT_MS = 45000 };
 enum phase { POSITIVE = 1, SHOW, QUEUE, COUNTDOWN, REFLOW, KEYBOARD, PROMOTE, ACTION, STACK, CLEAR,
 	SHOW_ACTIONS, HIDE_CLOSE, SHOW_CLOSE, DISABLE_ACTIONS, ENABLE_ACTIONS, FLUSH_ACTIVATION, FLUSH_DISMISSAL,
 	REVOKE_INVOKE, CHECK_DIRECT_INVOKES, SHOW_INPUT_ACTION, CANCEL_INPUT_PRESS, INVOKE_INPUT_POINTER, INVOKE_INPUT_KEY,
-	SHOW_INPUT_KEY };
+	SHOW_INPUT_KEY, LOWER_LIMIT, RESTORE_LIMIT };
 
 #define FIRST_TITLE "Toast audit first"
 #define FIRST_BODY "First notification body"
@@ -474,6 +474,32 @@ static int run_client(probe_wire* p)
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(destination, &focused));
 	CHECK(focused);
 	delivered &= delivery("two pending items become visible in one layout", 1, 1);
+	IUIAutomationElement* group = named(client, host, WIDE(NEXT_TITLE));
+	IUIAutomationElement* close = named(client, group, L"Close");
+	IUIAutomationInvokePattern* stale = invoke_pattern(close);
+	SAFEARRAY *before = NULL, *after = NULL;
+	HR(IUIAutomationElement_GetRuntimeId(group, &before));
+	request(p, LOWER_LIMIT);
+	IUIAutomationElement* hidden = named_optional(client, host, WIDE(NEXT_TITLE));
+	int limit_ok = hidden == NULL;
+	if (hidden) IUIAutomationElement_Release(hidden);
+	printf("reduced limit: excess Toast absent from UIA tree=%d\n", limit_ok);
+	delivered &= delivery("lowering the visible limit", 0, 0);
+	request(p, RESTORE_LIMIT);
+	IUIAutomationElement* restored = named(client, host, WIDE(NEXT_TITLE));
+	BOOL same = FALSE;
+	HR(IUIAutomationElement_GetRuntimeId(restored, &after));
+	HR(IUIAutomation_CompareRuntimeIds(client, before, after, &same));
+	SafeArrayDestroy(after);
+	SafeArrayDestroy(before);
+	limit_ok &= !same;
+	if (!same) limit_ok &= IUIAutomationInvokePattern_Invoke(stale) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+	printf("restored limit: fresh native identity, old action unavailable=%d\n", limit_ok);
+	delivered &= delivery("restoring the visible limit without re-announcement", 0, 0);
+	IUIAutomationElement_Release(restored);
+	IUIAutomationInvokePattern_Release(stale);
+	IUIAutomationElement_Release(close);
+	IUIAutomationElement_Release(group);
 	request(p, CLEAR);
 	delivered &= delivery("clearing a visible stack", 0, 0);
 	int actions = !p->require_actions || exercise_actions(p, client, host, destination);
@@ -486,7 +512,7 @@ static int run_client(probe_wire* p)
 	IUIAutomation_Release(client);
 	CoUninitialize();
 	puts(delivered ? "Toast announcement contract met" : "Toast announcement contract NOT met");
-	return (p->require_announcements && !delivered) || !actions;
+	return (p->require_announcements && !delivered) || !actions || !limit_ok;
 }
 
 static void toast_action(xui_toast toast, int id, void* user)
@@ -635,7 +661,11 @@ static void start_client(probe* p)
 static int frame(void* user)
 {
 	probe* p = user;
-	CHECK(GetTickCount() - p->started < 25000);
+	if (p->worker && WaitForSingleObject(p->worker, 0) == WAIT_OBJECT_0) {
+		xgeQuit();
+		return XGE_OK;
+	}
+	CHECK(GetTickCount() - p->started < PROBE_TIMEOUT_MS);
 	if (!p->context) setup(p);
 	pump(p);
 	LONG command = InterlockedExchange(&p->wire->command, 0);
@@ -713,6 +743,16 @@ static int frame(void* user)
 		CHECK(xuiToastSetMetrics(p->toast, &metrics) == XUI_OK);
 		CHECK(xuiToastGetActiveCount(p->toast) == 3 && xuiToastGetPendingCount(p->toast) == 0);
 		CHECK(xuiGetFocusWidget(p->context) == p->after);
+		break;
+	}
+	case LOWER_LIMIT:
+	case RESTORE_LIMIT: {
+		xui_toast_metrics_t metrics = {0};
+		CHECK(xuiToastGetMetrics(p->toast, &metrics) == XUI_OK);
+		metrics.iMaxVisible = command == LOWER_LIMIT ? 1 : 3;
+		CHECK(xuiToastSetMetrics(p->toast, &metrics) == XUI_OK &&
+			xuiToastGetActiveCount(p->toast) == 3 && xuiToastGetPendingCount(p->toast) == 0 &&
+			xuiGetFocusWidget(p->context) == p->after);
 		break;
 	}
 	case CLEAR:

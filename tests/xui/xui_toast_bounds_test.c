@@ -2,6 +2,7 @@
 #include "xui_test_proxy.h"
 
 #include <stdio.h>
+#include <string.h>
 
 typedef struct {
 	xui_test_proxy_state_t proxy;
@@ -413,6 +414,68 @@ cleanup:
 	dispose(&f);
 }
 
+static int slot_visible(fixture_t* f, int index)
+{
+	xui_widget slot = xuiToastGetItemWidget(f->toast, index);
+	xui_rect_t rect = xuiToastGetItemRect(f->toast, index);
+	return slot && xuiWidgetGetEffectiveVisible(slot) && rect.fW > 0 && rect.fH > 0;
+}
+
+static void lower_visible_limit(void)
+{
+	fixture_t f = {0};
+	xui_toast_metrics_t metrics = {.iSize = sizeof(metrics)};
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	int first, timed, third, queued;
+	REQUIRE(open_fixture(&f, 640, 420, 1));
+	REQUIRE(xuiToastGetMetrics(f.toast, &metrics) == XUI_OK);
+	metrics.iMaxVisible = 3;
+	REQUIRE(xuiToastSetMetrics(f.toast, &metrics) == XUI_OK &&
+		(first = show(&f, 0.0f, NULL)) > 0 &&
+		(timed = xuiToastShow(f.toast, XUI_TOAST_TYPE_INFO, "Timed", "", 0.375f, clicked, &f)) > 0 &&
+		(third = xuiToastShow(f.toast, XUI_TOAST_TYPE_INFO, "Third", "", 0.0f, NULL, NULL)) > 0 &&
+		(queued = xuiToastShow(f.toast, XUI_TOAST_TYPE_INFO, "Queued", "", 0.0f, NULL, NULL)) > 0);
+	REQUIRE(xuiUpdate(f.context, 0.125f) == XUI_OK &&
+		xuiToastGetActiveCount(f.toast) == 3 && xuiToastGetPendingCount(f.toast) == 1 &&
+		slot_visible(&f, 0) && slot_visible(&f, 1) && slot_visible(&f, 2));
+	xui_widget focused = xuiToastGetItemWidget(f.toast, 2);
+	xui_widget timed_slot = xuiToastGetItemWidget(f.toast, 1);
+	REQUIRE(xuiWidgetSetFocusable(f.root, 1) == XUI_OK && xuiSetFocusWidget(f.context, f.root) == XUI_OK &&
+		xuiWidgetSetFocusable(focused, 1) == XUI_OK && xuiSetFocusWidget(f.context, focused) == XUI_OK);
+	REQUIRE(xuiDispatchPendingEvents(f.context) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(timed_slot, 1, &node) == XUI_OK);
+	uint64_t old_action = node.iId;
+
+	metrics.iMaxVisible = 1;
+	REQUIRE(xuiToastSetMetrics(f.toast, &metrics) == XUI_OK);
+	printf("visible after 3 -> 1: %d/%d/%d, active=%d, pending=%d, focus restored=%d\n",
+		slot_visible(&f, 0), slot_visible(&f, 1), slot_visible(&f, 2),
+		xuiToastGetActiveCount(f.toast), xuiToastGetPendingCount(f.toast), xuiGetFocusWidget(f.context) == f.root);
+	CHECK(slot_visible(&f, 0) && !slot_visible(&f, 1) && !slot_visible(&f, 2));
+	CHECK(xuiGetFocusWidget(f.context) == f.root);
+	CHECK(xuiWidgetGetAccessibleNodeCount(timed_slot) == 0);
+	if (!slot_visible(&f, 1))
+		CHECK(xuiWidgetPerformAccessibleAction(timed_slot, old_action, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) < 0);
+	REQUIRE(xuiUpdate(f.context, 1.0f) == XUI_OK);
+	REQUIRE(f.clicks == 0 && f.closes == 0 && xuiToastGetActiveCount(f.toast) == 3 && xuiToastGetPendingCount(f.toast) == 1);
+
+	REQUIRE(xuiToastClose(f.toast, first) == XUI_OK && f.closed == first &&
+		slot_visible(&f, 0) && !slot_visible(&f, 1));
+	REQUIRE(xuiUpdate(f.context, 0.125f) == XUI_OK && f.closes == 1);
+	REQUIRE(xuiUpdate(f.context, 0.125f) == XUI_OK && f.closes == 2 && f.closed == timed &&
+		f.reason == XUI_TOAST_CLOSE_TIMEOUT && xuiToastGetPendingCount(f.toast) == 1);
+	REQUIRE(xuiWidgetGetAccessibleNode(xuiToastGetItemWidget(f.toast, 0), 0, &node) == XUI_OK &&
+		node.sName && !strcmp(node.sName, "Third"));
+	metrics.iMaxVisible = 3;
+	REQUIRE(xuiToastSetMetrics(f.toast, &metrics) == XUI_OK &&
+		xuiToastGetActiveCount(f.toast) == 2 && xuiToastGetPendingCount(f.toast) == 0 &&
+		slot_visible(&f, 0) && slot_visible(&f, 1));
+	CHECK(xuiToastClose(f.toast, third) == XUI_OK && f.closed == third &&
+		xuiToastClose(f.toast, queued) == XUI_OK && f.closed == queued);
+cleanup:
+	dispose(&f);
+}
+
 int main(void)
 {
 	puts("geometry"); geometry(); rooted_geometry();
@@ -423,6 +486,7 @@ int main(void)
 	puts("stationary pointer entered by timeout reflow"); hover_entered_by_timeout_reflow();
 	puts("stationary pointer covered by another overlay"); stationary_pointer_cover();
 	puts("accessible query budget and slot reuse"); accessible_query_budget();
+	puts("runtime visible limit"); lower_visible_limit();
 	printf("xui_toast_bounds_test: %d failure(s)\n", failures);
 	return failures != 0;
 }

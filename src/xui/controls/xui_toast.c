@@ -737,8 +737,11 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 		pToast->tMetrics.fMargin : 0.0f;
 	fAvailableW = __xuiToastMax(1.0f, (float)tRoot.fW - fMarginX * 2.0f);
 	fAvailableH = __xuiToastMax(1.0f, (float)tRoot.fH - fMarginY * 2.0f);
-	/* Retain existing items, but never place more than one item per pixel row. */
+	/* Keep admitted items ahead of pending ones when the visible limit shrinks.
+	 * Hidden slots retain their elapsed time until they can appear again. */
 	iLayoutCount = pToast->iActiveCount;
+	if ( pToast->tMetrics.iMaxVisible > 0 && iLayoutCount > pToast->tMetrics.iMaxVisible )
+		iLayoutCount = pToast->tMetrics.iMaxVisible;
 	if ( fAvailableH < iLayoutCount ) iLayoutCount = (int)fAvailableH;
 	fWidth = __xuiToastClamp(pToast->tMetrics.fWidth,
 		__xuiToastMin(pToast->tMetrics.fMinWidth, fAvailableW), fAvailableW);
