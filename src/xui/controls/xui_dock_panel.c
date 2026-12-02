@@ -1540,6 +1540,13 @@ static int __xuiDockSetWindowState(xui_widget pWidget, xui_dock_panel_data_t* pD
 	int oldState;
 	if ( pWin == NULL ) return 0;
 	oldState = pWin->iState;
+	if ( oldState == XUI_DOCK_PANEL_WINDOW_FLOATING && iState != oldState &&
+	     pData->iDragType == XUI_DOCK_DRAG_FLOAT && pData->iDragWindow == pWin->iWindow ) {
+		uint64_t iGeneration = pData->iModelGeneration;
+		/* A captured title drag belongs to the floating host, not its new pane. */
+		(void)__xuiDockCancelPointerInteraction(pWidget, pData);
+		if ( !__xuiDockPanelWidgetAlive(pWidget, pData) || pData->iModelGeneration != iGeneration ) return 0;
+	}
 	if ( oldState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE && iState != oldState &&
 	     pData->iAutoHideExpandWindow == pWin->iWindow &&
 	     !__xuiDockSetAutoHideExpansion(pWidget, pData, -1) ) return 0;
@@ -2514,22 +2521,25 @@ static int __xuiDockFindDropTarget(xui_widget pWidget, xui_dock_panel_data_t* pD
 	return __xuiDockFindDropTargetEx(pWidget, pData, iWindow, x, y, pInfo, NULL);
 }
 
-static int __xuiDockCommitDropPreview(xui_widget pWidget, xui_dock_panel_data_t* pData)
+static int __xuiDockCommitDrop(xui_widget pWidget, xui_dock_panel_data_t* pData, const xui_dock_drop_info_t* pInfo)
 {
-	xui_dock_drop_info_t info;
 	int pane;
-	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	info = pData->tDragPreview;
-	(void)__xuiDockSetDragPreview(pWidget, pData, NULL);
-	if ( !info.bValid || info.iWindow < 0 ) return XUI_OK;
+	if ( !pInfo->bValid || pInfo->iWindow < 0 ) return XUI_OK;
 	pane = -1;
-	if ( info.iPane >= 0 ) {
-		return __xuiDockDockWindowToPaneSide(pWidget, pData, info.iWindow, info.iPane, info.iSide, 0.25f, &pane);
+	if ( pInfo->iPane >= 0 ) {
+		return __xuiDockDockWindowToPaneSide(pWidget, pData, pInfo->iWindow, pInfo->iPane, pInfo->iSide, 0.25f, &pane);
 	}
-	if ( __xuiDockRegionValid(info.iRegion) ) {
-		return __xuiDockDockWindowToRegion(pWidget, pData, info.iWindow, info.iRegion, XUI_DOCK_PANEL_SIDE_FILL, 0.25f, &pane);
+	if ( __xuiDockRegionValid(pInfo->iRegion) ) {
+		return __xuiDockDockWindowToRegion(pWidget, pData, pInfo->iWindow, pInfo->iRegion, XUI_DOCK_PANEL_SIDE_FILL, 0.25f, &pane);
 	}
 	return XUI_OK;
+}
+
+static int __xuiDockCommitDropPreview(xui_widget pWidget, xui_dock_panel_data_t* pData)
+{
+	xui_dock_drop_info_t info = pData->tDragPreview;
+	(void)__xuiDockSetDragPreview(pWidget, pData, NULL);
+	return __xuiDockCommitDrop(pWidget, pData, &info);
 }
 
 typedef struct xui_dock_state_window_t {
@@ -5314,15 +5324,6 @@ static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 						__xuiDockInvalidate(pWidget, 1);
 					}
 				}
-			} else if ( pData->iDragType == XUI_DOCK_DRAG_FLOAT ) {
-				xui_dock_window_slot_t* w = __xuiDockWindowAt(pData, pData->iDragWindow);
-				if ( pData->tDragPreview.bValid ) ret = __xuiDockCommitDropPreview(pWidget, pData);
-				else if ( w != NULL ) {
-					w->tFloatRect = pData->tDragPendingRect;
-					pData->iChangeCount++;
-					pData->iLayoutChangeCount++;
-					__xuiDockInvalidate(pWidget, 1);
-				}
 			} else if ( pData->iDragType == XUI_DOCK_DRAG_DOCKED &&
 			            !__xuiDockWithinWindowDragThreshold(pData, lx, ly) ) {
 				if ( pData->bDragFloating ) {
@@ -5410,6 +5411,34 @@ static xui_rect_t __xuiDockClampFloatRect(xui_widget pPanel, xui_dock_window_slo
 	pr.fX = 0.0f;
 	pr.fY = 0.0f;
 	return xuiInternalWindowFrameClamp(r, pr, minW, minH);
+}
+
+static xui_rect_t __xuiDockFloatDragRect(xui_dock_window_slot_t* w, const xui_dock_panel_data_t* pData,
+	const xui_event_t* pEvent)
+{
+	xui_rect_t r = pData->tDragStartRect;
+	return __xuiDockClampFloatRect(w->pPanelWidget, w,
+		__xuiDockRect(r.fX + pEvent->fX - pData->fDragStartX,
+			r.fY + pEvent->fY - pData->fDragStartY, r.fW, r.fH));
+}
+
+static int __xuiDockFloatDragAtStart(const xui_dock_panel_data_t* pData, const xui_event_t* pEvent)
+{
+	return pEvent->fX == pData->fDragStartX && pEvent->fY == pData->fDragStartY;
+}
+
+static int __xuiDockFindFloatDragTarget(xui_dock_window_slot_t* w, xui_dock_panel_data_t* pData,
+	const xui_event_t* pEvent, xui_dock_drop_info_t* pDrop, xui_dock_drop_info_t* pIndicator)
+{
+	xui_rect_t world;
+	if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0u || __xuiDockFloatDragAtStart(pData, pEvent) ) {
+		__xuiDockDropInfoReset(pDrop);
+		if ( pIndicator != NULL ) __xuiDockDropInfoReset(pIndicator);
+		return XUI_OK;
+	}
+	world = xuiWidgetGetWorldRect(w->pPanelWidget);
+	return __xuiDockFindDropTargetEx(w->pPanelWidget, pData, w->iWindow,
+		pEvent->fX - world.fX, pEvent->fY - world.fY, pDrop, pIndicator);
 }
 
 static int __xuiDockFloatResizeSide(xui_dock_window_slot_t* pWin, xui_rect_t r, float lx, float ly)
@@ -5700,7 +5729,6 @@ static int __xuiDockHostEvent(xui_widget pHost, const xui_event_t* pEvent, void*
 				pData->fDragStartX = pEvent->fX;
 				pData->fDragStartY = pEvent->fY;
 				pData->tDragStartRect = w->tFloatRect;
-				pData->tDragPendingRect = w->tFloatRect;
 				(void)__xuiDockSetDragPreview(w->pPanelWidget, pData, NULL);
 				(void)__xuiDockShowAdorner(w->pPanelWidget, pData, w->tFloatRect,
 					XUI_DRAG_ADORNER_RECT_STROKE, __xuiDockColors(pData)->iFloatBorderColor, 1.5f);
@@ -5745,24 +5773,14 @@ static int __xuiDockHostEvent(xui_widget pHost, const xui_event_t* pEvent, void*
 		     (pData->iDragWindow == w->iWindow) &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) &&
 		     pData->pPointerCaptureWidget == pHost ) {
-			xui_rect_t r = pData->tDragStartRect;
-			xui_rect_t panelWorld;
 			xui_dock_drop_info_t drop;
 			xui_dock_drop_info_t indicator;
 			int ret;
-			r = __xuiDockRect(r.fX + pEvent->fX - pData->fDragStartX,
-				r.fY + pEvent->fY - pData->fDragStartY, r.fW, r.fH);
-			pData->tDragPendingRect = __xuiDockClampFloatRect(w->pPanelWidget, w, r);
-			(void)__xuiDockShowAdorner(w->pPanelWidget, pData, pData->tDragPendingRect,
+			(void)__xuiDockShowAdorner(w->pPanelWidget, pData, __xuiDockFloatDragRect(w, pData, pEvent),
 				XUI_DRAG_ADORNER_RECT_STROKE, __xuiDockColors(pData)->iFloatBorderColor, 1.5f);
-			panelWorld = xuiWidgetGetWorldRect(w->pPanelWidget);
-			if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0u ) {
-				ret = __xuiDockSetDragPreview(w->pPanelWidget, pData, NULL);
-			} else {
-				ret = __xuiDockFindDropTargetEx(w->pPanelWidget, pData, w->iWindow, pEvent->fX - panelWorld.fX, pEvent->fY - panelWorld.fY, &drop, &indicator);
-				if ( ret == XUI_OK ) ret = __xuiDockSetDragPreview(w->pPanelWidget, pData, &drop);
-				if ( ret == XUI_OK ) ret = __xuiDockSetDragIndicator(w->pPanelWidget, pData, &indicator);
-			}
+			ret = __xuiDockFindFloatDragTarget(w, pData, pEvent, &drop, &indicator);
+			if ( ret == XUI_OK ) ret = __xuiDockSetDragPreview(w->pPanelWidget, pData, &drop);
+			if ( ret == XUI_OK ) ret = __xuiDockSetDragIndicator(w->pPanelWidget, pData, &indicator);
 			if ( ret != XUI_OK ) return ret;
 			__xuiDockInvalidate(w->pPanelWidget, 0);
 			return XUI_EVENT_DISPATCH_STOP;
@@ -5813,18 +5831,21 @@ static int __xuiDockHostEvent(xui_widget pHost, const xui_event_t* pEvent, void*
 		}
 		if ( left && (pData->iDragType == XUI_DOCK_DRAG_FLOAT) &&
 		     (pData->iDragWindow == w->iWindow) &&
+		     pData->pPointerCaptureWidget == pHost &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
-			int ret;
-			if ( pData->tDragPreview.bValid ) {
-				ret = __xuiDockCommitDropPreview(w->pPanelWidget, pData);
-			} else {
-				w->tFloatRect = pData->tDragPendingRect;
+			xui_widget pPanel = w->pPanelWidget;
+			xui_dock_drop_info_t drop;
+			int ret = __xuiDockFindFloatDragTarget(w, pData, pEvent, &drop, NULL);
+			if ( ret == XUI_OK && !drop.bValid && !__xuiDockFloatDragAtStart(pData, pEvent) ) {
+				w->tFloatRect = __xuiDockFloatDragRect(w, pData, pEvent);
 				pData->iChangeCount++;
 				pData->iLayoutChangeCount++;
-				__xuiDockInvalidate(w->pPanelWidget, 1);
-				ret = XUI_OK;
+				__xuiDockInvalidate(pPanel, 1);
 			}
-			(void)__xuiDockCancelPointerInteraction(w->pPanelWidget, pData);
+			/* Retire the preview and capture before docking can call application code. */
+			(void)__xuiDockCancelPointerInteraction(pPanel, pData);
+			if ( ret == XUI_OK && drop.bValid && __xuiDockPanelWidgetAlive(pPanel, pData) )
+				ret = __xuiDockCommitDrop(pPanel, pData, &drop);
 			if ( ret != XUI_OK ) return ret;
 			return XUI_EVENT_DISPATCH_STOP;
 		}
