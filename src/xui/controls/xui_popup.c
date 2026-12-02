@@ -1147,6 +1147,8 @@ static int __xuiPopupEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	}
 	if ( pEvent->iType == XUI_EVENT_KEY_DOWN ) {
 		if ( (pEvent->iKey == XUI_KEY_ESCAPE) && (pData->iEscapePolicy == XUI_POPUP_ESCAPE_CLOSE) ) {
+			/* A held Escape must not dismiss a popup opened by the previous close callback. */
+			if ( (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) != 0u ) return XUI_EVENT_DISPATCH_STOP;
 			iRet = __xuiPopupSetOpenInternal(pWidget, pData, 0, 1);
 			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
