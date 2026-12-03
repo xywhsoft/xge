@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #define RX XUI_FIND_REGEX
 #define BACK XUI_FIND_BACKWARD
@@ -228,8 +229,36 @@ static int check_empty_match_retry_budget(void)
 	return 1;
 }
 
-int main(void)
+static int measure_reverse_byte_suffix(void)
 {
+	enum { BYTES = 1024, ITERATIONS = 16 };
+	static const char* const arrPatterns[] = {"(.)", "(.|\\C)"};
+	char sText[BYTES];
+	for (int i = 0; i < BYTES; i += 4) memcpy(sText + i, "\xF0\x9F\x98\x80", 4);
+	for (int i = 0; i < 2; ++i) {
+		int iExpectedStart = BYTES - (i == 0 ? 4 : 1);
+		clock_t iStart = clock();
+		for (int j = 0; j < ITERATIONS; ++j) {
+			xui_find_result_t tResult;
+			char sError[64];
+			if (xuiFindText(sText, BYTES, arrPatterns[i], BYTES, 0, BYTES, RX | BACK,
+				&tResult, sError, sizeof(sError)) != XUI_OK ||
+				tResult.iStart != iExpectedStart || tResult.iEnd != BYTES) {
+				fprintf(stderr, "Unexpected reverse match for %s\n", arrPatterns[i]);
+				return 1;
+			}
+		}
+		printf("%s: %d bytes, %d searches, last span [%d,%d), %.3f ms\n",
+			arrPatterns[i], BYTES, ITERATIONS, iExpectedStart, BYTES,
+			1000.0 * (double)(clock() - iStart) / CLOCKS_PER_SEC);
+	}
+	return 0;
+}
+
+int main(int argc, char** argv)
+{
+	if (argc == 2 && !strcmp(argv[1], "--mixed-perf")) return measure_reverse_byte_suffix();
+	if (argc != 1) return 2;
 	static const find_case_t arrCases[] = {
 		{"backward dollar is not caret", "abc def", "$", 3, 0, -1, RX | BACK, -1, -1},
 		{"backward capture is not clipped", "abc def", "(abc)$", 3, 0, -1, RX | BACK, -1, -1},
@@ -278,6 +307,9 @@ int main(void)
 		{"reverse byte branch follows an empty match at scalar start", "\xC3\xA9", "(^|\\C)", 2, 0, -1, RX | BACK, 1, 2},
 		{"reverse quoted byte escape stays scalar", "\xC3\xA9", "(.|\\Q\\C\\E)", 2, 0, -1, RX | BACK, 0, 2},
 		{"reverse escaped byte escape stays scalar", "\xC3\xA9", "(.|\\\\C)", 2, 0, -1, RX | BACK, 0, 2},
+		{"reverse byte suffix retains document anchor", "head\n0123456789012345678901234567890123456789\nend", "(^head|\\CZ)", 48, 0, -1, RX | BACK, 0, 4},
+		{"reverse byte suffix falls back for a long earlier match", "A0123456789012345678901234567890123456789B", "(A.{40}B|\\CZ)", 42, 0, -1, RX | BACK, 0, 42},
+		{"reverse byte suffix preserves an end anchor after the caret", "head\n0123456789012345678901234567890123456789\nend", "(end$|\\CZ)", 46, 0, -1, RX | BACK, -1, -1},
 		{"reverse scalar regex still finds an entire scalar", "\xF0\x9F\x98\x80", "(.)", 4, 0, -1, RX | BACK, 0, 4},
 		{"forward wrap excludes crossing spans", "xxabc", "abc", 3, 0, -1, RX | WRAP, -1, -1},
 		{"UTF-8 interior caret cannot split scalar", "A\xF0\x9F\x98\x80" "B", ".", 3, 0, -1, RX | BACK, 0, 1},

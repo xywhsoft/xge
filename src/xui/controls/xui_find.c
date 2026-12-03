@@ -578,7 +578,7 @@ static int __xuiFindRegexForward(xui_find_engine_t* pEngine, const char* sText, 
 	return XUI_ERROR_UNSUPPORTED;
 }
 
-static int __xuiFindRegexBackward(xui_find_engine_t* pEngine, const char* sText, int iTextLength,
+static int __xuiFindRegexBackwardRange(xui_find_engine_t* pEngine, const char* sText, int iTextLength,
 	int iStart, int iMatchEnd, int iRangeEnd, xui_find_result_t* pResult)
 {
 	xui_find_result_t tLast;
@@ -600,6 +600,21 @@ static int __xuiFindRegexBackward(xui_find_engine_t* pEngine, const char* sText,
 	if ( !iFound ) return XUI_ERROR_UNSUPPORTED;
 	*pResult = tLast;
 	return XUI_OK;
+}
+
+static int __xuiFindRegexBackward(xui_find_engine_t* pEngine, const char* sText, int iTextLength,
+	int iStart, int iMatchEnd, int iRangeEnd, xui_find_result_t* pResult)
+{
+	enum { TAIL_BYTES = 32 };
+	if ( iMatchEnd - iStart > TAIL_BYTES && __xuiFindRegexHasByteEscape(pEngine) ) {
+		/* Byte alternatives can match at every offset. A hit in this suffix
+		 * is later than anything in the preceding range. The matcher still
+		 * sees the full input, so assertions and captures stay unchanged. */
+		int iRet = __xuiFindRegexBackwardRange(pEngine, sText, iTextLength,
+			iMatchEnd - TAIL_BYTES, iMatchEnd, iRangeEnd, pResult);
+		if ( iRet != XUI_ERROR_UNSUPPORTED ) return iRet;
+	}
+	return __xuiFindRegexBackwardRange(pEngine, sText, iTextLength, iStart, iMatchEnd, iRangeEnd, pResult);
 }
 #endif
 
