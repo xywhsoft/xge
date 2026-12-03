@@ -2590,6 +2590,31 @@ static int __xuiFileDialogBackdropEvent(xui_widget pWidget, const xui_event_t* p
 	XUI_FILE_DIALOG_EVENT_RETURN(XUI_EVENT_DISPATCH_STOP);
 }
 
+static int __xuiFileDialogFocusAddress(xui_file_dialog pDialog)
+{
+	xui_context pContext = pDialog->pContext;
+	xui_widget pCombo = pDialog->pFilterCombo;
+	int iRet;
+
+	if ( xuiComboBoxIsOpen(pCombo) ) {
+		/* Dismiss the filter without accepting its highlighted item. */
+		iRet = xuiComboBoxClose(pCombo);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiFileDialogValid(pDialog) || !pDialog->bOpen ||
+		     xuiInternalContextDestroyPending(pContext) || xuiComboBoxIsOpen(pCombo) ) return XUI_OK;
+		xui_widget pFocus = xuiGetFocusWidget(pContext);
+		if ( pFocus != NULL && !xuiInternalInputFocusContains(pDialog->pWindow, pFocus) ) return XUI_OK;
+	}
+	iRet = pDialog->bPathEditMode ? xuiSetFocusWidget(pContext, pDialog->pPathInput) :
+		__xuiFileDialogSetPathEditMode(pDialog, 1);
+	if ( iRet == XUI_OK && __xuiFileDialogValid(pDialog) && pDialog->bOpen &&
+	     !xuiInternalContextDestroyPending(pContext) && pDialog->bPathEditMode &&
+	     xuiGetFocusWidget(pContext) == pDialog->pPathInput ) {
+		iRet = xuiInputSelectAll(pDialog->pPathInput);
+	}
+	return iRet;
+}
+
 static int __xuiFileDialogWindowEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_file_dialog pDialog = (xui_file_dialog)pUser;
@@ -2613,10 +2638,10 @@ static int __xuiFileDialogWindowEvent(xui_widget pWidget, const xui_event_t* pEv
 	}
 	if ( !xuiInternalWidgetIsValid(pWidget) || xuiInternalContextDestroyPending(pContext) ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	if ( (iRet & XUI_EVENT_DISPATCH_STOP) == 0 && __xuiFileDialogValid(pDialog) && pDialog->bOpen &&
-	     pEvent->iType == XUI_EVENT_KEY_DOWN && pEvent->iKey == 'D' && pEvent->iModifiers == XUI_MOD_ALT ) {
-		iRet = __xuiFileDialogSetPathEditMode(pDialog, 1);
-		if ( iRet == XUI_OK ) iRet = xuiSetFocusWidget(pContext, pDialog->pPathInput);
-		if ( iRet == XUI_OK ) iRet = xuiInputSelectAll(pDialog->pPathInput);
+	     pEvent->iType == XUI_EVENT_KEY_DOWN &&
+	     ((pEvent->iKey == 'D' && pEvent->iModifiers == XUI_MOD_ALT) ||
+	      (pEvent->iKey == 'L' && pEvent->iModifiers == XUI_MOD_CTRL)) ) {
+		iRet = __xuiFileDialogFocusAddress(pDialog);
 		XUI_FILE_DIALOG_EVENT_RETURN(iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet);
 	}
 	if ( (iRet & XUI_EVENT_DISPATCH_STOP) == 0 && __xuiFileDialogValid(pDialog) && pDialog->bOpen &&
