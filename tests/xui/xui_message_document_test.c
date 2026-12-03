@@ -472,6 +472,106 @@ static void test_cross_message_selection(void)
     proxy.tProxy.fontDestroy(&proxy.tProxy, font);
 }
 
+static const uint32_t reflow_selection_color = 0xffa62d91;
+
+static void test_long_message_drag_reflow(xui_context context, xui_widget list,
+    xui_surface target, const char* text, uint64_t text_id, float body_x,
+    const xui_message_list_metrics_t* metrics, int inline_image)
+{
+    enum { reading_y = 20, move_y = 62, release_y = 100, warm_hits = 32, max_visits_per_hit = 64 };
+    const int x = (int)body_x + 43;
+    const xui_rect_i_t damage = {0, 0, 480, 190};
+    xui_doc_position_t anchor, move, old_release, new_release, left, right, hit;
+    xui_doc_range_t range;
+    xui_doc_renderer_stats_t warm, after;
+    uint64_t shaped_before_hits;
+    xui_rect_t bubble, highlight;
+    xui_surface cache;
+    float before_scroll = xuiMessageListGetScroll(list), reflow_scroll;
+    int right_x, bytes, i;
+    char selected[512];
+
+    CHECK(xuiMessageListHitNodeDocument(list, "long", x, reading_y, &anchor) == XUI_OK &&
+        xuiMessageListHitNodeDocument(list, "long", x, move_y, &move) == XUI_OK &&
+        xuiMessageListHitNodeDocument(list, "long", x, release_y, &old_release) == XUI_OK);
+    CHECK(anchor.iNodeId == text_id && move.iNodeId == text_id && old_release.iNodeId == text_id &&
+        anchor.iOffset < move.iOffset && move.iOffset < old_release.iOffset);
+    CHECK(xuiInputPointerDown(context, x, reading_y, XUI_POINTER_BUTTON_LEFT,
+        XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+    dispatch(context);
+    CHECK(xuiInputPointerMove(context, x, move_y, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+    dispatch(context);
+    CHECK(xuiGetPointerCapture(context) == list);
+    CHECK(xuiMessageListGetNodeDocumentSelection(list, "long", &range) == XUI_OK &&
+        range.tAnchor.iOffset == anchor.iOffset && range.tCaret.iOffset == move.iOffset);
+
+    CHECK(xuiInputViewport(context, 360, 190) == XUI_OK);
+    CHECK(xuiWidgetSetRect(list, (xui_rect_t){0, 0, 360, 190}) == XUI_OK);
+    dispatch(context);
+    CHECK(xuiUpdate(context, .016f) == XUI_OK);
+    CHECK(xuiWidgetGetWorldRect(list).fW == 360);
+    bubble = xuiMessageListGetBubbleRect(list, 0);
+    right_x = (int)(bubble.fX + bubble.fW - metrics->fBubblePaddingX - 2);
+    reflow_scroll = xuiMessageListGetScroll(list);
+    CHECK(reflow_scroll > before_scroll + 100);
+    CHECK(xuiMessageListHitNodeDocument(list, "long", body_x, reading_y, &left) == XUI_OK &&
+        xuiMessageListHitNodeDocument(list, "long", right_x, reading_y, &right) == XUI_OK &&
+        xuiMessageListHitNodeDocument(list, "long", x, release_y, &new_release) == XUI_OK);
+    printf("MessageList drag reflow (%s): scroll %.2f -> %.2f, anchor %llu in row [%llu,%llu], release %llu -> %llu\n",
+        inline_image ? "inline image" : "text", before_scroll, reflow_scroll,
+        (unsigned long long)anchor.iOffset, (unsigned long long)left.iOffset,
+        (unsigned long long)right.iOffset, (unsigned long long)old_release.iOffset,
+        (unsigned long long)new_release.iOffset);
+    CHECK(left.iNodeId == text_id && right.iNodeId == text_id && new_release.iNodeId == text_id &&
+        left.iOffset < anchor.iOffset && anchor.iOffset < right.iOffset &&
+        right.iOffset < new_release.iOffset && new_release.iOffset != old_release.iOffset);
+    CHECK(xuiGetPointerCapture(context) == list);
+    CHECK(xuiMessageListGetNodeDocumentSelection(list, "long", &range) == XUI_OK &&
+        range.tAnchor.iOffset == anchor.iOffset && range.tCaret.iOffset == move.iOffset);
+
+    /* No move at the release point: the old visual geometry must not be reused. */
+    CHECK(xuiMessageListGetScroll(list) == reflow_scroll);
+    CHECK(xuiInputPointerUp(context, x, release_y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+    dispatch(context);
+    CHECK(xuiMessageListGetNodeDocumentSelection(list, "long", &range) == XUI_OK);
+    printf("MessageList release: capture cleared=%d, scroll=%.2f, offsets [%llu,%llu]\n",
+        xuiGetPointerCapture(context) == NULL, xuiMessageListGetScroll(list),
+        (unsigned long long)range.tAnchor.iOffset, (unsigned long long)range.tCaret.iOffset);
+    CHECK(xuiGetPointerCapture(context) == NULL);
+    CHECK(xuiWidgetGetWorldRect(list).fW == 360);
+    CHECK(xuiMessageListGetScroll(list) == reflow_scroll);
+    CHECK(range.tAnchor.iNodeId == text_id && range.tAnchor.iOffset == anchor.iOffset &&
+        range.tCaret.iNodeId == text_id && range.tCaret.iOffset == new_release.iOffset);
+    bytes = xuiMessageListGetSelectedText(list, selected, sizeof(selected));
+    CHECK(bytes > 1 && bytes <= (int)sizeof(selected) &&
+        (uint64_t)(bytes - 1) == new_release.iOffset - anchor.iOffset &&
+        !memcmp(selected, text + anchor.iOffset, (size_t)bytes - 1));
+    CHECK(xuiRender(context, target, &damage, 1) == XUI_OK);
+    cache = xuiWidgetGetCacheSurface(list, xuiWidgetGetStateId(list));
+    CHECK(cache != NULL && xuiTestSurfaceGetRectFillColorCount(cache, reflow_selection_color) > 1);
+    highlight = xuiTestSurfaceGetLastRectFillColorRect(cache, reflow_selection_color);
+    printf("MessageList last highlight: y=%.2f h=%.2f, release y=%d\n",
+        (double)highlight.fY, (double)highlight.fH, release_y);
+    CHECK(highlight.fY <= release_y && release_y < highlight.fY + highlight.fH);
+
+    warm = message_render_stats(list);
+    shaped_before_hits = message_shaped_bytes;
+    for (i = 0; i < warm_hits; ++i) {
+        CHECK(xuiMessageListHitNodeDocument(list, "long", x, release_y, &hit) == XUI_OK &&
+            hit.iNodeId == text_id && hit.iOffset == new_release.iOffset);
+    }
+    after = message_render_stats(list);
+    printf("MessageList warm reflow hit work: %d hits, %llu fragments, %llu shaped bytes, %llu layout passes\n",
+        warm_hits, (unsigned long long)(after.iHitFragmentsExamined - warm.iHitFragmentsExamined),
+        (unsigned long long)(after.iShapedBytes - warm.iShapedBytes),
+        (unsigned long long)(after.iLayoutPasses - warm.iLayoutPasses));
+    /* The counter includes two visual-line scans and the caret cluster lookup. */
+    CHECK(after.iHitFragmentsExamined > warm.iHitFragmentsExamined &&
+        after.iHitFragmentsExamined - warm.iHitFragmentsExamined <= max_visits_per_hit * warm_hits &&
+        after.iLayoutPasses == warm.iLayoutPasses &&
+        after.iShapedBytes == warm.iShapedBytes && message_shaped_bytes == shaped_before_hits);
+}
+
 static void test_message_long_paragraph_continuation(int inline_image)
 {
     static const char pattern[] = "Alpha beta gamma. ";
@@ -544,6 +644,7 @@ static void test_message_long_paragraph_continuation(int inline_image)
         XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     CHECK(xuiMessageListSetAutoScroll(list, 0) == XUI_OK);
     binding.iSize = sizeof(binding); binding.pDocument = document;
+    binding.iSelectionColor = reflow_selection_color;
     memset(&first_stats, 0, sizeof(first_stats));
     first_stats.iSize = sizeof(first_stats); first_stats.iShapedBytes = 42;
     second_stats = first_stats;
@@ -734,6 +835,7 @@ static void test_message_long_paragraph_continuation(int inline_image)
             (unsigned long long)callback_reading.iOffset,
             (unsigned long long)callback_after.iOffset);
     }
+    test_long_message_drag_reflow(context, list, target, text, text_id, body_x, &metrics, inline_image);
     proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
     CHECK(xuiMessageListSetNodeDocument(list, "long", NULL) == XUI_OK);
     CHECK(xuiMessageListGetNodeDocumentRenderStats(list, "long", &first_stats) == XUI_ERROR_NOT_FOUND);
@@ -1714,6 +1816,11 @@ int main(int argc, char** argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--mixed-selection")) {
         test_cross_message_selection();
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--reflow-selection")) {
+        test_message_long_paragraph_continuation(0);
+        test_message_long_paragraph_continuation(1);
         return 0;
     }
     test_message_task_toggle();
