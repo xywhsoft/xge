@@ -3,11 +3,15 @@
 #include "xui_internal.h"
 #include "xui_accessibility_text_internal.h"
 #include "xui_native_accessibility_internal.h"
+#include "xui_text_internal.h"
 
 #include <stddef.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "xui_accessibility_live_text.inl"
 
 #define XUI_A11Y_BIT(type) (1u << ((type) - 1))
 #define XUI_A11Y_ITEM_STATE 31

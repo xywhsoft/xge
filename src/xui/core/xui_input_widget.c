@@ -10,7 +10,6 @@
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
-#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -66,15 +65,7 @@ typedef struct xui_input_history_t {
 	bool bBeforeCaretTrailing, bAfterCaretTrailing;
 } xui_input_history_t;
 
-typedef struct xui_input_text_range xui_input_text_range;
 typedef struct xui_input_bidi_layout xui_input_bidi_layout;
-
-typedef struct {
-	atomic_uint refs;
-	atomic_bool locked;
-	xui_widget widget; /* Only the UI thread reads or clears this pointer. */
-	xui_input_text_range* ranges;
-} xui_input_text_owner;
 
 typedef struct xui_input_data_t {
     int bTextUpdating;
@@ -141,7 +132,7 @@ typedef struct xui_input_data_t {
 	int iMaxLength;
 	int iTextAlign;
 	int bPassword;
-	xui_input_text_owner* pAccessibleText;
+	xui_live_text_owner* pAccessibleText;
 	int bReadonly;
 #if defined(_WIN32)
 	bool bTrackingReadonly;
@@ -3535,18 +3526,9 @@ static int __xuiInputDecorationFreeList(xui_context pContext, xui_input_decorati
 	return iStatus;
 }
 
-static void __xuiInputTextOwnerRelease(xui_input_text_owner* owner)
-{
-	if ( atomic_fetch_sub(&owner->refs, 1) == 1 ) free(owner);
-}
-
 static void __xuiInputRevokeAccessibleText(xui_input_data_t* data)
 {
-	xui_input_text_owner* owner = data->pAccessibleText;
-	if ( !owner ) return;
-	data->pAccessibleText = NULL;
-	owner->widget = NULL;
-	__xuiInputTextOwnerRelease(owner);
+	xuiInternalLiveTextRevoke(&data->pAccessibleText);
 }
 
 static void __xuiInputDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
@@ -3648,414 +3630,16 @@ static void __xuiInputRegisterStyleProperties(xui_context pContext, xui_widget_t
 	__xuiInputRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
 }
 
-/* Ranges retain offsets and a revocable owner, never a copy of the text. */
-struct xui_input_text_range {
-	xui_internal_accessible_text_range base;
-	atomic_uint refs;
-	xui_input_text_owner* owner;
-	xui_input_text_range* next;
-	xui_input_text_range** previous;
-	int first, last;
-	bool whole, point, trailing;
-};
-
-static const xui_internal_accessible_text_ops g_xuiInputTextOps;
-
-/* Only the list is shared with COM release threads. Endpoint queries and
- * rebasing run on the UI thread; no callbacks run with the list locked. */
-static void input_text_lock(xui_input_text_owner* owner)
-{
-	while ( atomic_exchange_explicit(&owner->locked, true, memory_order_acquire) ) {}
-}
-
-static void input_text_unlock(xui_input_text_owner* owner)
-{
-	atomic_store_explicit(&owner->locked, false, memory_order_release);
-}
-
-static void input_text_rebase(xui_input_text_range* range, int start, int end, int inserted)
-{
-	int new_end = start + inserted;
-	int delta = new_end - end;
-	if ( range->first == range->last ) {
-		int at = range->first;
-		if ( at >= start ) at = at <= end ? new_end : at + delta;
-		range->first = range->last = at;
-		return;
-	}
-	if ( start == end ) {
-		/* Insertions at the ends are outside a nonempty half-open range. */
-		if ( range->first >= start ) range->first += inserted;
-		if ( range->last > start ) range->last += inserted;
-	} else {
-		if ( range->first >= end ) range->first += delta;
-		else if ( range->first > start ) range->first = start;
-		if ( range->last >= end ) range->last += delta;
-		else if ( range->last > start ) range->last = new_end;
-	}
-}
-
 static void __xuiInputTrackTextEdit(xui_input_data_t* data, int start, int removed,
 	const char* text, int inserted)
 {
-	xui_input_text_owner* owner = data->pAccessibleText;
-	if ( !owner || atomic_load_explicit(&owner->refs, memory_order_relaxed) == 1 ) return;
-	int prefix = 0, suffix = 0, common = removed < inserted ? removed : inserted;
-	if ( common > 0 ) {
-		const char* old = data->sText + start;
-		while ( prefix < common && old[prefix] == text[prefix] ) prefix++;
-		if ( prefix == removed && prefix == inserted ) return;
-		/* A full assignment may have preserved text at both ends. Do not
-		 * mistake matching bytes inside a UTF-8 scalar for a boundary. */
-		while ( prefix > 0 && ((prefix < removed && ((unsigned char)old[prefix] & 0xc0) == 0x80) ||
-			(prefix < inserted && ((unsigned char)text[prefix] & 0xc0) == 0x80)) ) prefix--;
-		while ( suffix < common - prefix && old[removed - suffix - 1] == text[inserted - suffix - 1] ) suffix++;
-		while ( suffix > 0 && ((unsigned char)old[removed - suffix] & 0xc0) == 0x80 ) suffix--;
-	}
-	int length = data->iTextLength - removed + inserted;
-	input_text_lock(owner);
-	for ( xui_input_text_range* range = owner->ranges; range; range = range->next ) {
-		if ( range->whole ) range->last = length;
-		else input_text_rebase(range, start + prefix, start + removed - suffix, inserted - prefix - suffix);
-	}
-	input_text_unlock(owner);
+	xuiInternalLiveTextReplace(data->pAccessibleText, data->sText, data->iTextLength,
+		start, removed, text, inserted);
 }
 
 static void __xuiInputTrackTextMove(xui_input_data_t* data, int start, int length, int destination)
 {
-	xui_input_text_owner* owner = data->pAccessibleText;
-	if ( !owner || atomic_load_explicit(&owner->refs, memory_order_relaxed) == 1 ) return;
-	int end = start + length;
-	input_text_lock(owner);
-	for ( xui_input_text_range* range = owner->ranges; range; range = range->next ) {
-		if ( range->whole ) continue;
-		if ( range->first >= start && range->last <= end &&
-		     (range->first != range->last || (range->first > start && range->first < end)) ) {
-			range->first += destination - start;
-			range->last += destination - start;
-		} else {
-			input_text_rebase(range, start, end, 0);
-			input_text_rebase(range, destination, destination, length);
-		}
-	}
-	input_text_unlock(owner);
-}
-
-static xui_input_data_t* input_text_data(const xui_input_text_range* range)
-{
-	xui_input_data_t* data = __xuiInputGetData(range->owner->widget);
-	return data && !data->bPassword ? data : NULL;
-}
-
-static int input_text_new(xui_input_text_owner* owner, int first, int last, bool whole,
-	xui_internal_accessible_text_range** out)
-{
-	xui_input_text_range* range = malloc(sizeof(*range));
-	if ( !range ) return XUI_ERROR_OUT_OF_MEMORY;
-	range->base.ops = &g_xuiInputTextOps;
-	atomic_init(&range->refs, 1);
-	atomic_fetch_add(&owner->refs, 1);
-	range->owner = owner;
-	range->first = first;
-	range->last = last;
-	range->whole = whole;
-	range->point = range->trailing = false;
-	input_text_lock(owner);
-	range->next = owner->ranges;
-	range->previous = &owner->ranges;
-	if ( range->next ) range->next->previous = &range->next;
-	owner->ranges = range;
-	input_text_unlock(owner);
-	*out = &range->base;
-	return XUI_OK;
-}
-
-static void input_text_retain(xui_internal_accessible_text_range* base)
-{
-	atomic_fetch_add(&((xui_input_text_range*)base)->refs, 1);
-}
-
-static void input_text_release(xui_internal_accessible_text_range* base)
-{
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	if ( atomic_fetch_sub(&range->refs, 1) == 1 ) {
-		xui_input_text_owner* owner = range->owner;
-		input_text_lock(owner);
-		*range->previous = range->next;
-		if ( range->next ) range->next->previous = range->previous;
-		input_text_unlock(owner);
-		__xuiInputTextOwnerRelease(owner);
-		free(range);
-	}
-}
-
-static int input_text_clamp(const xui_input_data_t* data, uint64_t at)
-{
-	if ( at >= (uint64_t)data->iTextLength ) return data->iTextLength;
-	while ( at && ((unsigned char)data->sText[at] & 0xc0) == 0x80 ) --at;
-	return (int)at;
-}
-
-static void input_text_bounds(const xui_input_data_t* data,
-	const xui_input_text_range* range, int* first, int* last)
-{
-	*first = input_text_clamp(data, (uint64_t)range->first);
-	*last = input_text_clamp(data, (uint64_t)range->last);
-}
-
-static void input_text_geometry_bounds(const xui_input_data_t* data,
-	const xui_input_text_range* range, int* first, int* last)
-{
-	int a, b;
-	input_text_bounds(data, range, &a, &b);
-	/* A literal text range can split a grapheme. Painting and editing cannot. */
-	*first = __xuiInputUtf8Clamp(data->sText, data->iTextLength, a);
-	*last = *first;
-	if ( a != b ) {
-		int start = __xuiInputUtf8Clamp(data->sText, data->iTextLength, b);
-		*last = start == b ? b : __xuiInputUtf8Next(data->sText, data->iTextLength, start);
-	}
-}
-
-static void input_text_assign(xui_input_text_range* range, int first, int last)
-{
-	if ( first != range->first || last != range->last ) range->whole = range->point = false;
-	range->first = first;
-	range->last = last;
-}
-
-static int input_text_clone(xui_internal_accessible_text_range* base,
-	xui_internal_accessible_text_range** out)
-{
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	*out = NULL;
-	if ( !input_text_data(range) ) return XUI_ERROR_INVALID_STATE;
-	int result = input_text_new(range->owner, range->first, range->last, range->whole, out);
-	if ( result == XUI_OK ) {
-		xui_input_text_range* copy = (xui_input_text_range*)*out;
-		copy->point = range->point;
-		copy->trailing = range->trailing;
-	}
-	return result;
-}
-
-static int input_text_offsets(xui_internal_accessible_text_range* base,
-	uint64_t* first, uint64_t* last, uint64_t* length)
-{
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	xui_input_data_t* data = input_text_data(range);
-	int a, b;
-	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	input_text_bounds(data, range, &a, &b);
-	*first = (uint64_t)a;
-	*last = (uint64_t)b;
-	*length = (uint64_t)data->iTextLength;
-	return XUI_OK;
-}
-
-static int input_text_set_offsets(xui_internal_accessible_text_range* base,
-	uint64_t first, uint64_t last)
-{
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	xui_input_data_t* data = input_text_data(range);
-	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	if ( first > last || last > (uint64_t)data->iTextLength ) return XUI_ERROR_INVALID_ARGUMENT;
-	input_text_assign(range, input_text_clamp(data, first), input_text_clamp(data, last));
-	return XUI_OK;
-}
-
-static int input_text_get(xui_internal_accessible_text_range* base, char* buffer,
-	uint64_t capacity, uint64_t* bytes)
-{
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	xui_input_data_t* data = input_text_data(range);
-	int a, b;
-	*bytes = 0;
-	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	input_text_bounds(data, range, &a, &b);
-	*bytes = (uint64_t)(b - a);
-	if ( !buffer ) return XUI_OK;
-	if ( capacity <= *bytes ) return XUI_ERROR_BUFFER_TOO_SMALL;
-	memcpy(buffer, data->sText + a, (size_t)*bytes);
-	buffer[*bytes] = 0;
-	return XUI_OK;
-}
-
-static int input_text_peers(xui_input_text_range* range,
-	xui_internal_accessible_text_range* other, int a[2], int b[2])
-{
-	xui_input_data_t* data = input_text_data(range);
-	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	if ( !other || other->ops != &g_xuiInputTextOps ) return XUI_ERROR_INVALID_ARGUMENT;
-	xui_input_text_range* peer = (xui_input_text_range*)other;
-	if ( peer->owner != range->owner )
-		return peer->owner->widget ? XUI_ERROR_INVALID_ARGUMENT : XUI_ERROR_INVALID_STATE;
-	input_text_bounds(data, range, a, a + 1);
-	input_text_bounds(data, peer, b, b + 1);
-	return XUI_OK;
-}
-
-static int input_text_compare(xui_internal_accessible_text_range* base,
-	xui_internal_accessible_text_range* other, int* equal)
-{
-	int a[2], b[2];
-	int result = input_text_peers((xui_input_text_range*)base, other, a, b);
-	if ( result == XUI_OK ) *equal = a[0] == b[0] && a[1] == b[1];
-	return result;
-}
-
-static int input_text_compare_endpoints(xui_internal_accessible_text_range* base, int edge,
-	xui_internal_accessible_text_range* other, int peer_edge, int* order)
-{
-	int a[2], b[2];
-	if ( (unsigned)edge > 1 || (unsigned)peer_edge > 1 ) return XUI_ERROR_INVALID_ARGUMENT;
-	int result = input_text_peers((xui_input_text_range*)base, other, a, b);
-	if ( result == XUI_OK ) *order = (a[edge] > b[peer_edge]) - (a[edge] < b[peer_edge]);
-	return result;
-}
-
-static void input_text_assign_edge(xui_input_text_range* range, int a, int b, int edge, int at)
-{
-	if ( edge == XUI_INTERNAL_TEXT_START ) { a = at; if ( b < a ) b = a; }
-	else { b = at; if ( a > b ) a = b; }
-	input_text_assign(range, a, b);
-}
-
-static int input_text_set_endpoint(xui_internal_accessible_text_range* base, int edge,
-	xui_internal_accessible_text_range* other, int peer_edge)
-{
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	int a[2], b[2];
-	if ( (unsigned)edge > 1 || (unsigned)peer_edge > 1 ) return XUI_ERROR_INVALID_ARGUMENT;
-	int result = input_text_peers(range, other, a, b);
-	if ( result == XUI_OK ) input_text_assign_edge(range, a[0], a[1], edge, b[peer_edge]);
-	return result;
-}
-
-static int input_text_step(const xui_input_data_t* data, int unit, int at, bool forward)
-{
-	const char* text = data->sText;
-	int length = data->iTextLength;
-	if ( unit == XUI_INTERNAL_TEXT_GRAPHEME )
-		return forward ? __xuiInputUtf8Next(text, length, at) : __xuiInputUtf8Prev(text, length, at);
-	if ( unit == XUI_INTERNAL_TEXT_WORD )
-		return forward ? xuiInternalTextWordNext(text, length, at, XUI_INTERNAL_WORD_NATURAL) :
-			xuiInternalTextWordPrev(text, length, at, XUI_INTERNAL_WORD_NATURAL);
-	return forward ? length : 0; /* Input has one visual line and one format run. */
-}
-
-static int input_text_unit_start(const xui_input_data_t* data, int unit, int at)
-{
-	if ( unit == XUI_INTERNAL_TEXT_GRAPHEME )
-		return at == data->iTextLength ? input_text_step(data, unit, at, false) :
-			__xuiInputUtf8Clamp(data->sText, data->iTextLength, at);
-	if ( unit == XUI_INTERNAL_TEXT_WORD ) {
-		int first, last;
-		if ( xuiInternalTextWordRange(data->sText, data->iTextLength, at,
-			XUI_INTERNAL_WORD_NATURAL, &first, &last) == XUI_INTERNAL_WORD_TEXT )
-			return first;
-		return input_text_step(data, unit, at, false);
-	}
-	return 0;
-}
-
-static int input_text_expand(xui_internal_accessible_text_range* base, int unit)
-{
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	xui_input_data_t* data = input_text_data(range);
-	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	if ( (unsigned)unit > XUI_INTERNAL_TEXT_ALL ) return XUI_ERROR_INVALID_ARGUMENT;
-	int first = input_text_unit_start(data, unit, input_text_clamp(data, (uint64_t)range->first));
-	input_text_assign(range, first, input_text_step(data, unit, first, true));
-	return XUI_OK;
-}
-
-static int input_text_move_common(xui_internal_accessible_text_range* base, int edge,
-	int unit, int count, int* moved)
-{
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	xui_input_data_t* data = input_text_data(range);
-	int a, b, at;
-	*moved = 0;
-	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	if ( (unsigned)unit > XUI_INTERNAL_TEXT_ALL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( !count ) return XUI_OK;
-	input_text_bounds(data, range, &a, &b);
-	at = edge == XUI_INTERNAL_TEXT_END ? b : a;
-	if ( edge < 0 && a != b ) at = input_text_unit_start(data, unit, at);
-	while ( *moved != count ) {
-		int next = input_text_step(data, unit, at, count > 0);
-		if ( next == at || (edge < 0 && a != b && next == data->iTextLength) ) break;
-		at = next;
-		*moved += count > 0 ? 1 : -1;
-	}
-	if ( *moved ) {
-		if ( edge < 0 ) {
-			input_text_assign(range, at, a == b ? at : input_text_step(data, unit, at, true));
-		} else input_text_assign_edge(range, a, b, edge, at);
-	}
-	return XUI_OK;
-}
-
-static int input_text_move(xui_internal_accessible_text_range* base, int unit, int count, int* moved)
-{
-	return input_text_move_common(base, -1, unit, count, moved);
-}
-
-static int input_text_move_endpoint(xui_internal_accessible_text_range* base, int edge,
-	int unit, int count, int* moved)
-{
-	if ( (unsigned)edge > 1 ) return XUI_ERROR_INVALID_ARGUMENT;
-	return input_text_move_common(base, edge, unit, count, moved);
-}
-
-static int input_text_find(xui_internal_accessible_text_range* base, const char* needle,
-	uint64_t bytes, int backward, int ignore_case, xui_internal_accessible_text_range** out)
-{
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	xui_input_data_t* data = input_text_data(range);
-	int a, b, first = -1, last = -1, result = XUI_OK;
-	size_t escaped_bytes, offset = 0;
-	xregexconfig config;
-	*out = NULL;
-	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	if ( !needle || !bytes || bytes > SIZE_MAX ) return XUI_ERROR_INVALID_ARGUMENT;
-	input_text_bounds(data, range, &a, &b);
-	if ( a == b ) return XUI_OK;
-	char* escaped = xrtRegexEscape((xstrview){needle, (size_t)bytes}, &escaped_bytes);
-	if ( !escaped ) return XUI_ERROR_OUT_OF_MEMORY;
-	xrtRegexConfigInit(&config);
-	if ( ignore_case ) config.Flags |= XREGEX_IGNORE_CASE;
-	xregex* regex = xrtRegexCompileConfig((xstrview){escaped, escaped_bytes}, &config);
-	xrtFree(escaped);
-	if ( !regex ) return XUI_ERROR_INVALID_STATE;
-	xregexmatcher* matcher = xrtRegexMatcherCreate(regex);
-	xrtRegexRelease(regex);
-	if ( !matcher ) return XUI_ERROR_OUT_OF_MEMORY;
-	xstrview text = {data->sText + a, (size_t)(b - a)};
-	for (;;) {
-		xregexcapture match = {0};
-		xregexresult state = xrtRegexMatcherFind(matcher, text, offset);
-		if ( state == XREGEX_NONE ) break;
-		if ( state != XREGEX_MATCH || !xrtRegexMatcherCapture(matcher, 0, &match) ||
-		     !match.Matched || match.Span.Begin >= match.Span.End || match.Span.End > text.Size ) {
-			result = XUI_ERROR_INVALID_STATE;
-			break;
-		}
-		int start = a + (int)match.Span.Begin, end = a + (int)match.Span.End;
-		if ( input_text_clamp(data, (uint64_t)start) == start &&
-		     input_text_clamp(data, (uint64_t)end) == end ) {
-			first = start;
-			last = end;
-			if ( !backward ) break;
-		}
-		/* Advance by a scalar to preserve overlapping matches, even within one grapheme. */
-		offset = match.Span.Begin + 1;
-		while ( offset < text.Size && ((unsigned char)data->sText[a + offset] & 0xc0) == 0x80 ) ++offset;
-		if ( offset >= text.Size ) break;
-	}
-	xrtRegexMatcherFree(matcher);
-	return result == XUI_OK && first >= 0 ? input_text_new(range->owner, first, last, false, out) : result;
+	xuiInternalLiveTextMove(data->pAccessibleText, start, length, destination);
 }
 
 static xui_rect_t input_text_content(xui_widget widget)
@@ -4089,17 +3673,12 @@ static double input_text_bidi_origin(xui_input_data_t* data, const xui_input_bid
 		(data->fScrollX <= 0 ? __xuiInputAlignOffset(data, content.fW, bidi->width) : 0);
 }
 
-static int input_text_rects(xui_internal_accessible_text_range* base,
+static int input_text_rects(xui_live_text_owner* owner, int a, int b,
 	xui_rect_t* out, uint64_t capacity, uint64_t* count)
 {
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	xui_input_data_t* data = input_text_data(range), resolved;
-	xui_widget widget = range->owner->widget;
+	xui_widget widget = xuiInternalLiveTextWidget(owner);
+	xui_input_data_t* data = __xuiInputGetData(widget), resolved;
 	xui_call_scope_t scope = {0};
-	int a, b;
-	*count = 0;
-	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	input_text_geometry_bounds(data, range, &a, &b);
 	if ( a == b || data->bImeComposing ) return XUI_OK;
 	xui_rect_t content = input_text_content(widget);
 	xui_rect_t clip = input_text_clip(widget, content);
@@ -4133,7 +3712,7 @@ static int input_text_rects(xui_internal_accessible_text_range* base,
 		}
 	}
 	result = __xuiInputTextEditEnd(widget, data, &scope, XUI_OK);
-	if ( result == XUI_OK && !input_text_data(range) ) result = XUI_ERROR_INVALID_STATE;
+	if ( result == XUI_OK && !xuiInternalLiveTextWidget(owner) ) result = XUI_ERROR_INVALID_STATE;
 	if ( result == XUI_OK && box.fW > 0 && box.fH > 0 ) {
 		if ( capacity ) *out = box;
 		*count = 1;
@@ -4182,40 +3761,33 @@ static int input_text_visible_range(xui_widget widget, xui_input_data_t* data,
 	return __xuiInputTextEditEnd(widget, data, &scope, result);
 }
 
-static int input_text_select(xui_internal_accessible_text_range* base)
+static int input_text_select(xui_live_text_owner* owner, int a, int b, bool point, bool trailing)
 {
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	xui_input_data_t* data = input_text_data(range);
-	xui_widget widget = range->owner->widget;
-	int a, b;
-	if ( !data ) return XUI_ERROR_INVALID_STATE;
+	xui_widget widget = xuiInternalLiveTextWidget(owner);
+	xui_input_data_t* data = __xuiInputGetData(widget);
 	if ( data->bImeComposing || !xuiInternalAccessibilityCanAct(widget) )
 		return XUI_ERROR_UNSUPPORTED;
-	input_text_geometry_bounds(data, range, &a, &b);
 	uint32_t version = data->iTextVersion;
 	int result = xuiWidgetPerformAccessibleSelection(widget, 1, a, b);
-	if ( result == XUI_OK && range->point && a == b && (data = input_text_data(range)) != NULL &&
+	if ( result == XUI_OK && point && a == b && xuiInternalLiveTextWidget(owner) &&
+	     (data = __xuiInputGetData(widget)) != NULL && !data->bPassword &&
 	     data->iTextVersion == version && data->iSelectStart == a && data->iSelectEnd == b &&
-	     data->bCaretTrailing != range->trailing ) {
-		data->bCaretTrailing = range->trailing;
+	     data->bCaretTrailing != trailing ) {
+		data->bCaretTrailing = trailing;
 		result = __xuiInputSyncCursor(widget, data);
 	}
 	return result;
 }
 
-static int input_text_scroll(xui_internal_accessible_text_range* base, int align_top)
+static int input_text_scroll(xui_live_text_owner* owner, int first, int last, bool trailing, int align_top)
 {
-	xui_input_text_range* range = (xui_input_text_range*)base;
-	xui_input_data_t* data = input_text_data(range), resolved;
-	xui_widget widget = range->owner->widget;
+	xui_widget widget = xuiInternalLiveTextWidget(owner);
+	xui_input_data_t* data = __xuiInputGetData(widget), resolved;
 	xui_call_scope_t scope = {0};
-	int first, last;
-	if ( !data ) return XUI_ERROR_INVALID_STATE;
 	if ( data->bImeComposing || !xuiInternalAccessibilityCanAct(widget) ) return XUI_ERROR_UNSUPPORTED;
 	xui_rect_t content = input_text_content(widget);
 	xui_rect_t clip = input_text_clip(widget, content);
 	if ( clip.fW <= 0 || clip.fH <= 0 ) return XUI_OK;
-	input_text_geometry_bounds(data, range, &first, &last);
 	int result = __xuiInputTextEditBegin(widget, data, &scope);
 	if ( result != XUI_OK ) return result;
 	__xuiInputResolve(widget, data, &resolved);
@@ -4226,7 +3798,7 @@ static int input_text_scroll(xui_internal_accessible_text_range* base, int align
 		if ( bidi ) {
 			int next = 0;
 			double x, y;
-			left = (float)__xuiInputBidiCaretX(bidi, first, range->point && range->trailing);
+			left = (float)__xuiInputBidiCaretX(bidi, first, trailing);
 			right = left + 1;
 			if ( __xuiInputBidiNextSpan(bidi, first, last, &next, &x, &y) ) {
 				left = (float)x;
@@ -4247,7 +3819,7 @@ static int input_text_scroll(xui_internal_accessible_text_range* base, int align
 		else if ( left < scroll + view_left ) scroll = left - view_left;
 		else if ( right > scroll + view_right ) scroll = right - view_right;
 		scroll = __xuiInputClampTextScroll(scroll, width, content.fW);
-		if ( scroll != data->fScrollX && input_text_data(range) ) {
+		if ( scroll != data->fScrollX && xuiInternalLiveTextWidget(owner) && !data->bPassword ) {
 			data->fScrollX = scroll;
 			data->bAccessibleScroll = true;
 			result = __xuiInputInvalidatePaint(widget);
@@ -4256,13 +3828,17 @@ static int input_text_scroll(xui_internal_accessible_text_range* base, int align
 	return __xuiInputTextEditEnd(widget, data, &scope, result);
 }
 
-static const xui_internal_accessible_text_ops g_xuiInputTextOps = {
-	.retain = input_text_retain, .release = input_text_release, .clone = input_text_clone,
-	.getOffsets = input_text_offsets, .setOffsets = input_text_set_offsets, .getText = input_text_get,
-	.getRects = input_text_rects, .select = input_text_select, .scrollIntoView = input_text_scroll,
-	.compare = input_text_compare, .compareEndpoints = input_text_compare_endpoints,
-	.setEndpoint = input_text_set_endpoint, .findText = input_text_find, .expand = input_text_expand,
-	.move = input_text_move, .moveEndpoint = input_text_move_endpoint
+static const char* input_text_read(xui_widget widget, int* bytes)
+{
+	xui_input_data_t* data = __xuiInputGetData(widget);
+	if ( !data || data->bPassword ) return NULL;
+	*bytes = data->iTextLength;
+	return data->sText ? data->sText : "";
+}
+
+static const xui_live_text_source input_text_source = {
+	.read = input_text_read, .rects = input_text_rects,
+	.select = input_text_select, .scroll = input_text_scroll
 };
 
 static int __xuiInputCreateTextRange(xui_widget widget, uint64_t id,
@@ -4308,22 +3884,8 @@ static int __xuiInputCreateTextRange(xui_widget widget, uint64_t id,
 	}
 	default: return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( !data->pAccessibleText ) {
-		xui_input_text_owner* owner = malloc(sizeof(*owner));
-		if ( !owner ) return XUI_ERROR_OUT_OF_MEMORY;
-		atomic_init(&owner->refs, 1);
-		atomic_init(&owner->locked, false);
-		owner->widget = widget;
-		owner->ranges = NULL;
-		data->pAccessibleText = owner;
-	}
-	int result = input_text_new(data->pAccessibleText, a, b, request->kind == XUI_INTERNAL_TEXT_DOCUMENT, out);
-	if ( result == XUI_OK && (request->kind == XUI_INTERNAL_TEXT_POINT || request->kind == XUI_INTERNAL_TEXT_CARET) ) {
-		xui_input_text_range* point = (xui_input_text_range*)*out;
-		point->point = true;
-		point->trailing = trailing;
-	}
-	return result;
+	return xuiInternalLiveTextCreate(&data->pAccessibleText, widget, &input_text_source,
+		a, b, request->kind, trailing, out);
 }
 
 static int __xuiInputAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)
