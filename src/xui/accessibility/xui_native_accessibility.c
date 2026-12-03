@@ -2146,12 +2146,17 @@ static bool should_track_value_before(xui_widget widget)
         can_track_before(widget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 }
 
-static native_node* track_default_root(xui_widget widget, int type)
+static native_node* track_root(xui_widget widget, int type)
 {
-    if (!can_track_before(widget, type) || xuiInternalAccessibilityHasNodeProvider(widget)) return NULL;
+    if (!can_track_before(widget, type)) return NULL;
     for (native_bridge* b = bridges; b; b = b->next) if (b->context == widget->pContext)
         return uia_listening && uia_listening() ? provider(b, widget, 1, 0) : NULL;
     return NULL;
+}
+
+static native_node* track_default_root(xui_widget widget, int type)
+{
+    return xuiInternalAccessibilityHasNodeProvider(widget) ? NULL : track_root(widget, type);
 }
 
 void xuiInternalNativeAccessibilityTrackToggleState(xui_widget widget, uint32_t previous_state)
@@ -2205,10 +2210,9 @@ void xuiInternalNativeAccessibilityTrackVirtualSelection(xui_widget widget, uint
     xuiInternalNativeAccessibilityTrackVirtualSelectionWithRemoval(widget, before, -1, current, index);
 }
 
-void xuiInternalNativeAccessibilityTrackRangeProperties(xui_widget widget, double min, double max,
+static void track_range_properties(native_node* node, double min, double max,
     double small_change, double large_change)
 {
-    native_node* node = track_default_root(widget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
     if (node && !node->range_properties_before) {
         native_range_properties* before = malloc(sizeof(*before));
         if (before) {
@@ -2216,6 +2220,26 @@ void xuiInternalNativeAccessibilityTrackRangeProperties(xui_widget widget, doubl
             node->range_properties_before = before;
         }
     }
+}
+
+void xuiInternalNativeAccessibilityTrackRangeProperties(xui_widget widget, double min, double max,
+    double small_change, double large_change)
+{
+    track_range_properties(track_default_root(widget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED),
+        min, max, small_change, large_change);
+}
+
+void xuiInternalNativeAccessibilityTrackPublishedRange(xui_widget widget, const xui_accessible_range_t* before,
+    bool value_changed, bool bounds_changed)
+{
+    if (value_changed && should_track_value_before(widget)) {
+        native_node* node = track_root(widget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+        if (node && !node->value_before.tracked)
+            node->value_before = (native_dual_value){.number = before->fValue, .tracked = true, .has_range = true};
+    }
+    if (bounds_changed)
+        track_range_properties(track_root(widget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED),
+            before->fMin, before->fMax, before->fStep, before->fPageStep);
 }
 
 void xuiInternalNativeAccessibilityTrackValueReadonly(xui_widget widget, bool was_readonly)
@@ -2684,8 +2708,10 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
                   accessible.tRange.iSize >= sizeof(accessible.tRange)) ||
                  (accessible.iRole == XUI_ACCESSIBLE_ROLE_COMBOBOX && value_before.tracked))
             text_changed = raise_dual_value(node, &accessible, &value_before, has_text_value(node, &accessible));
-        else if (accessible.tRange.iSize >= sizeof(accessible.tRange))
-            raise_double_property(node, UIA_RangeValueValuePropertyId, accessible.tRange.fValue);
+        else if (accessible.tRange.iSize >= sizeof(accessible.tRange)) {
+            if (value_before.tracked) (void)raise_dual_value(node, &accessible, &value_before, false);
+            else raise_double_property(node, UIA_RangeValueValuePropertyId, accessible.tRange.fValue);
+        }
         else if (!(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED) &&
                  (accessible.iRole != XUI_ACCESSIBLE_ROLE_TABLE || accessible.sValue))
             raise_text_property(node, UIA_ValueValuePropertyId, accessible.sValue);

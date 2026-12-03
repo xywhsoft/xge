@@ -151,6 +151,9 @@ void xuiInternalNativeAccessibilityTrackDualValue(xui_widget, const char* text,
 void xuiInternalNativeAccessibilityTrackRangeSliderValues(xui_widget, float start, float end);
 void xuiInternalNativeAccessibilityTrackRangeProperties(xui_widget, double min, double max,
     double small_change, double large_change);
+/* For a control's own registered root provider. Call while that provider is current. */
+void xuiInternalNativeAccessibilityTrackPublishedRange(xui_widget, const xui_accessible_range_t* before,
+    bool value_changed, bool bounds_changed);
 void xuiInternalNativeAccessibilityTrackValueReadonly(xui_widget, bool was_readonly);
 void xuiInternalNativeAccessibilityTrackPassword(xui_widget, bool was_password);
 #endif

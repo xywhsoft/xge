@@ -957,6 +957,28 @@ static void __xuiTimeLineAccessibleQueue(xui_widget pWidget, int iEvent)
 		xuiInternalAccessibilityQueue(pWidget, iEvent);
 }
 
+static xui_accessible_range_t __xuiTimeLineAccessibleRange(int iFrame, int iFrameCount)
+{
+	/* The ruler and frame names display one-based frame numbers. */
+	return (xui_accessible_range_t){.iSize = sizeof(xui_accessible_range_t),
+		.fValue = (double)iFrame + 1, .fMin = 1, .fMax = iFrameCount, .fStep = 1};
+}
+
+static void __xuiTimeLineAccessibleRangeChanged(xui_widget pWidget, xui_timeline_view_data_t* pData,
+	int iOldFrame, int iOldCount)
+{
+	if ( pWidget->onAccessibleGet != __xuiTimeLineAccessibleGet || pWidget->pAccessibleUser != pData ) return;
+	int bValue = iOldFrame != pData->iCurrentFrame, bBounds = iOldCount != pData->iTotalFrames;
+#ifdef _WIN32
+	if ( bValue || bBounds ) {
+		const xui_accessible_range_t tBefore = __xuiTimeLineAccessibleRange(iOldFrame, iOldCount);
+		xuiInternalNativeAccessibilityTrackPublishedRange(pWidget, &tBefore, bValue, bBounds);
+	}
+#endif
+	if ( bValue ) __xuiTimeLineAccessibleQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	if ( bBounds ) __xuiTimeLineAccessibleQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+}
+
 static void __xuiTimeLineAccessibleRetire(xui_widget pWidget, uint64_t iFirst, uint64_t iLast)
 {
 #if defined(_WIN32)
@@ -1317,8 +1339,10 @@ static int __xuiTimeLineSelectionRangeForLayer(const xui_timeline_view_data_t* p
 	return 1;
 }
 
+enum xui_timeline_frame_origin { XUI_TIMELINE_FRAME_PROGRAM, XUI_TIMELINE_FRAME_INPUT, XUI_TIMELINE_FRAME_ACCESSIBLE };
+
 static int __xuiTimeLineSetCurrentFrameInternal(xui_widget pWidget, xui_timeline_view_data_t* pData,
-	int iFrame, int bFromInput)
+	int iFrame, enum xui_timeline_frame_origin iOrigin)
 {
 	xui_context pContext;
 	xui_timeline_current_frame_changing_proc onChanging;
@@ -1334,10 +1358,14 @@ static int __xuiTimeLineSetCurrentFrameInternal(xui_widget pWidget, xui_timeline
 	iGeneration = pData->iCurrentFrameChangeCount;
 	if ( onChanging != NULL ) {
 		uint32_t iInteractionGeneration = pData->iInteractionGeneration;
+		uint64_t iProviderGeneration = pWidget->iAccessibleProviderGeneration;
 		int bAllowed;
 		XUI_INTERNAL_CALLBACK_RESULT(pWidget, pData->onCurrentChanging, xui_timeline_current_frame_changing_proc, pData->pCurrentChangingUser, bAllowed, 0, pWidget, iOld, iFrame);
-		if ( bFromInput ? !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iInteractionGeneration) :
+		if ( iOrigin != XUI_TIMELINE_FRAME_PROGRAM ? !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iInteractionGeneration) :
 		     !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_OK;
+		if ( iOrigin == XUI_TIMELINE_FRAME_ACCESSIBLE &&
+		     (pWidget->iAccessibleProviderGeneration != iProviderGeneration ||
+		      !xuiInternalAccessibilityCanAct(pWidget)) ) return XUI_ERROR_NOT_FOUND;
 		if ( !bAllowed || pData->iCurrentFrameChangeCount != iGeneration ||
 		     pData->iCurrentFrame != iOld || iFrame >= pData->iTotalFrames ) return XUI_OK;
 	}
@@ -1345,6 +1373,7 @@ static int __xuiTimeLineSetCurrentFrameInternal(xui_widget pWidget, xui_timeline
 	pData->iCurrentFrameChangeCount++;
 	pData->iChangeCount++;
 	iGeneration = pData->iCurrentFrameChangeCount;
+	__xuiTimeLineAccessibleRangeChanged(pWidget, pData, iOld, pData->iTotalFrames);
 	__xuiTimeLineAccessibleCursorChanged(pWidget, pData, 0);
 	if ( !__xuiTimeLineAlive(pContext, pWidget, pData) || pData->iCurrentFrameChangeCount != iGeneration ) return XUI_OK;
 	onChanged = pData->onCurrentChanged;
@@ -2085,7 +2114,7 @@ static int __xuiTimeLineUpdateDrag(xui_widget pWidget, xui_timeline_view_data_t*
 	if ( pData->bDraggingPlayhead ) {
 		int iFrame = __xuiTimeLineFrameAt(pData,
 			__xuiTimeLineRulerContentX(pWidget, pData, pEvent->fX) - pData->fPlayheadGrabOffsetX, 1);
-		return iFrame < 0 ? XUI_OK : __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, iFrame, 1);
+		return iFrame < 0 ? XUI_OK : __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, iFrame, XUI_TIMELINE_FRAME_INPUT);
 	}
 	if ( !pData->bDraggingSelection ) return XUI_OK;
 	if ( fabsf(pEvent->fX - pData->fDragStartX) > 3.0f || fabsf(pEvent->fY - pData->fDragStartY) > 3.0f )
@@ -2140,7 +2169,7 @@ static int __xuiTimeLinePointerDown(xui_widget pWidget, xui_timeline_view_data_t
 	pData->tContextHit = tHit;
 	if ( tHit.iType == XUI_TIMELINE_HIT_RULER || tHit.iType == XUI_TIMELINE_HIT_PLAYHEAD ) {
 		if ( tHit.iFrame < 0 ) return XUI_EVENT_DISPATCH_STOP;
-		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame, 1);
+		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame, XUI_TIMELINE_FRAME_INPUT);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 		/* Picking up the handle keeps the pointer's offset; a ruler seek remains absolute. */
@@ -2176,7 +2205,7 @@ static int __xuiTimeLinePointerDown(xui_widget pWidget, xui_timeline_view_data_t
 		if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 &&
 		     __xuiTimeLineFindSelection(pData, tHit.iLayer, tHit.iFrame) < 0 &&
 		     pData->iSelectionCount >= XUI_TIMELINE_SELECTION_CAPACITY ) return XUI_ERROR_OUT_OF_MEMORY;
-		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame, 1);
+		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame, XUI_TIMELINE_FRAME_INPUT);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 		iRet = __xuiTimeLineSetActiveLayer(pWidget, pData, tHit.iLayer);
@@ -2680,7 +2709,7 @@ static int __xuiTimeLineContextMenu(xui_widget pWidget, xui_timeline_view_data_t
 		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 	}
 	if ( tHit.iFrame >= 0 && tHit.iFrame < pData->iTotalFrames ) {
-		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame, 1);
+		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, tHit.iFrame, XUI_TIMELINE_FRAME_INPUT);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 		if ( __xuiTimeLineFindSelection(pData, tHit.iLayer, tHit.iFrame) < 0 ) {
@@ -2753,7 +2782,7 @@ static int __xuiTimeLineKeyDown(xui_widget pWidget, xui_timeline_view_data_t* pD
 		     pData->iAnchorFrame, iLayer, iFrame, 1) ) return XUI_ERROR_OUT_OF_MEMORY;
 	}
 	if ( iFrame != pData->iCurrentFrame ) {
-		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, iFrame, 1);
+		iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, iFrame, XUI_TIMELINE_FRAME_INPUT);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ) return XUI_EVENT_DISPATCH_STOP;
 	}
@@ -2964,6 +2993,8 @@ static int __xuiTimeLineAccessibleGet(xui_widget pWidget, int iIndex, xui_access
 		if ( pNode->sName == NULL ) pNode->sName = "Timeline";
 		pNode->tBounds = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
 		pNode->iRowCount = pData->iLayerCount;
+		pNode->tRange = __xuiTimeLineAccessibleRange(pData->iCurrentFrame, pData->iTotalFrames);
+		pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE);
 	} else {
 		int bCell = iCell != 0 && iIndex == pData->iLayerCount + 1;
 		int iRow = bCell ? pData->iActiveLayer : iIndex - 1;
@@ -3020,13 +3051,37 @@ static int __xuiTimeLineAccessibleTrackIndex(const xui_timeline_view_data_t* pDa
 	return __xuiTimeLineFindLayerId(pData, (int)(iSlot - 1u));
 }
 
+static int __xuiTimeLineAccessibleSeek(xui_widget pWidget, xui_timeline_view_data_t* pData,
+	const xui_accessible_value_t* pValue)
+{
+	if ( pValue == NULL || pValue->iSize < sizeof(*pValue) || pValue->iType != XUI_ACCESSIBLE_VALUE_NUMBER )
+		return XUI_ERROR_INVALID_ARGUMENT;
+	const double fFrame = pValue->fNumber;
+	if ( !(fFrame >= 1 && fFrame <= pData->iTotalFrames) || fFrame != floor(fFrame) )
+		return XUI_ERROR_INVALID_ARGUMENT;
+	const int iFrame = (int)fFrame - 1;
+	if ( iFrame == pData->iCurrentFrame ) return XUI_OK;
+	xui_context pContext = pWidget->pContext;
+	uint64_t iProviderGeneration = pWidget->iAccessibleProviderGeneration;
+	int iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, iFrame, XUI_TIMELINE_FRAME_ACCESSIBLE);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ||
+	     pWidget->iAccessibleProviderGeneration != iProviderGeneration ) return XUI_ERROR_NOT_FOUND;
+	if ( !xuiInternalAccessibilityCanAct(pWidget) || iFrame != pData->iCurrentFrame ) return XUI_ERROR_INVALID_STATE;
+	iRet = __xuiTimeLineEnsureFrameVisible(pWidget, pData, pData->iActiveLayer, iFrame);
+	if ( iRet == XUI_OK && (!__xuiTimeLineAlive(pContext, pWidget, pData) ||
+	     pWidget->iAccessibleProviderGeneration != iProviderGeneration) ) return XUI_ERROR_NOT_FOUND;
+	if ( iRet == XUI_OK && iFrame != pData->iCurrentFrame ) return XUI_ERROR_INVALID_STATE;
+	return iRet;
+}
+
 static int __xuiTimeLineAccessibleAction(xui_widget pWidget, uint64_t iId, int iAction, const void* pPayload, void* pUser)
 {
 	xui_timeline_view_data_t* pData = pUser;
 	xui_context pContext = pWidget->pContext;
 	int bRoot = iId <= 1;
 	int bCell = iId != 0 && iId == __xuiTimeLineAccessibleCellId(pData);
-	(void)pPayload;
+	if ( bRoot && iAction == XUI_ACCESSIBLE_ACTION_SET_VALUE ) return __xuiTimeLineAccessibleSeek(pWidget, pData, pPayload);
 	if ( bRoot || bCell ) {
 		if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
 			int iRet = xuiSetFocusWidget(pContext, pWidget);
@@ -3536,7 +3591,8 @@ XUI_API int xuiTimeLineViewSetFrameCount(xui_widget pWidget, int iFrameCount)
 		(void)__xuiTimeLineUpdateContentSize(pWidget, pData);
 		return __xuiTimeLineFinishRetirement(&tRetirement, iStatus);
 	}
-	pData->iCurrentFrame = __xuiTimeLineClampInt(pData->iCurrentFrame, 0, pData->iTotalFrames - 1);
+	const int iBeforeClamp = pData->iCurrentFrame;
+	pData->iCurrentFrame = __xuiTimeLineClampInt(iBeforeClamp, 0, pData->iTotalFrames - 1);
 	for ( i = 0; i < pData->iFrameRecordCount; ) {
 		if ( pData->arrFrames[i].iFrame >= pData->iTotalFrames ) {
 			pData->arrFrames[i] = pData->arrFrames[--pData->iFrameRecordCount];
@@ -3565,6 +3621,7 @@ XUI_API int xuiTimeLineViewSetFrameCount(xui_widget pWidget, int iFrameCount)
 	if ( pData->iCurrentFrame != iOldCurrentFrame ) pData->iCurrentFrameChangeCount++;
 	pData->iChangeCount++;
 	__xuiTimeLineEndRetirementMutation(&tRetirement);
+	__xuiTimeLineAccessibleRangeChanged(pWidget, pData, iBeforeClamp, iOldFrameCount);
 	__xuiTimeLineAccessibleQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	__xuiTimeLineAccessibleCursorChanged(pWidget, pData, 0);
 	if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return __xuiTimeLineFinishRetirement(&tRetirement, XUI_OK);
@@ -3609,7 +3666,7 @@ XUI_API int xuiTimeLineViewSetCurrentFrame(xui_widget pWidget, int iFrame)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	xui_context pContext = pWidget->pContext;
 	xuiInternalOperationEnter(pContext);
-	int iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, iFrame, 0);
+	int iRet = __xuiTimeLineSetCurrentFrameInternal(pWidget, pData, iFrame, XUI_TIMELINE_FRAME_PROGRAM);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }

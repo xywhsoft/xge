@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <oleauto.h>
 #include <uiautomation.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,10 +15,12 @@
 enum { WIDTH = 420, HEIGHT = 300, TRACKS = 12, FRAMES = 1000000, START = 70 };
 enum { FOCUS_ONLY = WM_APP + 1, BLUR, NODE_COUNT, ACTIVE, SCROLL_STATE, MOVE,
 	REMOVE, SHRINK, REGROW, CLEAR, CLIP, WARM, VETO, REMOVE_ON_SELECT,
-	VIEWPORT_NAME, POINT_BLOCKER, SCROLLBAR_POINT, CLIP_PARENT, POINT_BUDGET, POINT_READS };
+	VIEWPORT_NAME, POINT_BLOCKER, SCROLLBAR_POINT, CLIP_PARENT, POINT_BUDGET, POINT_READS,
+	RANGE_FLUSH, RANGE_CALLBACK, RANGE_ROUND_TRIP, RANGE_DISABLED, RANGE_LAYERLESS, RANGE_FRAME, RANGE_FOCUS, RANGE_DPI };
 static xui_context context;
 static xui_widget timeline, other, blocker, blocker_parent, clip_parent, point_budget;
 static int checks, failures, selection_base, frame_base, veto, remove_on_select;
+static int frame_callback;
 static unsigned point_reads, point_counts;
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
@@ -68,6 +71,21 @@ static int changing(xui_widget widget, int track, int change, void* user)
 	return !veto;
 }
 
+static int frame_changing(xui_widget widget, int old_frame, int new_frame, void* user)
+{
+	(void)old_frame;
+	(void)new_frame;
+	(void)user;
+	if (frame_callback == 1) return 0;
+	if (frame_callback == 2) {
+		frame_callback = 0;
+		OK(xuiTimeLineViewSetCurrentFrame(widget, 1));
+	} else if (frame_callback == 3) {
+		OK(xuiWidgetSetAccessibilityProvider(widget, NULL, NULL, NULL, NULL));
+	}
+	return 1;
+}
+
 static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
 	switch (message) {
@@ -88,6 +106,30 @@ static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM wp, LPAR
 		break;
 	case NODE_COUNT:
 		return xuiWidgetGetAccessibleNodeCount(timeline);
+	case RANGE_FRAME:
+		return xuiTimeLineViewGetCurrentFrame(timeline);
+	case RANGE_FOCUS:
+		return xuiGetFocusWidget(context) == other;
+	case RANGE_CALLBACK:
+		frame_callback = (int)wp;
+		break;
+	case RANGE_FLUSH:
+		break;
+	case RANGE_ROUND_TRIP: {
+		int frame = xuiTimeLineViewGetCurrentFrame(timeline);
+		OK(xuiTimeLineViewSetCurrentFrame(timeline, 10));
+		OK(xuiTimeLineViewSetCurrentFrame(timeline, frame));
+		break;
+	}
+	case RANGE_DISABLED:
+		OK(xuiWidgetSetEnabled(timeline, !wp));
+		break;
+	case RANGE_LAYERLESS:
+		OK(xuiTimeLineViewClear(timeline));
+		break;
+	case RANGE_DPI:
+		OK(xuiSetVirtualDpi(context, 1.5f));
+		break;
 	case ACTIVE: {
 		xui_timeline_layer_t track;
 		return xuiTimeLineViewGetLayer(timeline, (int)wp, &track) == XUI_OK && track.bSelected &&
@@ -256,20 +298,171 @@ static int retired(IUIAutomationElement* element)
 	return hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
 }
 
-static int client(HWND window)
+static volatile LONG property_values, property_maxima, bad_properties;
+static volatile LONG expected_value, expected_maximum;
+
+static HRESULT STDMETHODCALLTYPE property_query(IUIAutomationPropertyChangedEventHandler* p,
+	REFIID id, void** out)
+{
+	*out = NULL;
+	if (!IsEqualIID(id, &IID_IUnknown) && !IsEqualIID(id, &IID_IUIAutomationPropertyChangedEventHandler))
+		return E_NOINTERFACE;
+	*out = p;
+	return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE property_ref(IUIAutomationPropertyChangedEventHandler* p)
+{
+	(void)p;
+	return 1;
+}
+
+static HRESULT STDMETHODCALLTYPE on_range_property(IUIAutomationPropertyChangedEventHandler* p,
+	IUIAutomationElement* element, PROPERTYID property, VARIANT next)
+{
+	(void)p;
+	(void)element;
+	if (property == UIA_RangeValueValuePropertyId) {
+		if (next.vt != VT_R8 || next.dblVal != InterlockedCompareExchange(&expected_value, 0, 0))
+			InterlockedIncrement(&bad_properties);
+		InterlockedIncrement(&property_values);
+	} else if (property == UIA_RangeValueMaximumPropertyId) {
+		if (next.vt != VT_R8 || next.dblVal != InterlockedCompareExchange(&expected_maximum, 0, 0))
+			InterlockedIncrement(&bad_properties);
+		InterlockedIncrement(&property_maxima);
+	}
+	return S_OK;
+}
+
+static IUIAutomationPropertyChangedEventHandlerVtbl range_vtbl = {
+	property_query, property_ref, property_ref, on_range_property
+};
+
+static void range_events(int values, int maxima, const char* label)
+{
+	ULONGLONG limit = GetTickCount64() + 1400;
+	while ((InterlockedCompareExchange(&property_values, 0, 0) < values ||
+		InterlockedCompareExchange(&property_maxima, 0, 0) < maxima) && GetTickCount64() < limit) Sleep(10);
+	Sleep(80);
+	CHECK(InterlockedCompareExchange(&property_values, 0, 0) == values &&
+		InterlockedCompareExchange(&property_maxima, 0, 0) == maxima &&
+		!InterlockedCompareExchange(&bad_properties, 0, 0), label);
+}
+
+static double range_value(IUIAutomationRangeValuePattern* range)
+{
+	double value;
+	HR(IUIAutomationRangeValuePattern_get_CurrentValue(range, &value));
+	return value;
+}
+
+static void check_playhead_range(HWND window, IUIAutomation* ui, IUIAutomationElement* root)
+{
+	IUIAutomationRangeValuePattern* range = (IUIAutomationRangeValuePattern*)pattern(root, UIA_RangeValuePatternId);
+	CHECK(range != NULL, "timeline exposes a writable native playhead range");
+	if (!range) return;
+	IUIAutomation2* automation2 = NULL;
+	HR(IUIAutomation_QueryInterface(ui, &IID_IUIAutomation2, (void**)&automation2));
+	/* Test the provider's focus behavior without the client's automatic focus. */
+	HR(IUIAutomation2_put_AutoSetFocus(automation2, FALSE));
+	IUIAutomation2_Release(automation2);
+	IUIAutomationSelectionPattern* selection = (IUIAutomationSelectionPattern*)pattern(root, UIA_SelectionPatternId);
+	IUIAutomationElement* track = find(ui, root, L"Track 0");
+	IUIAutomationElement* original = find(ui, track, L"Track 0, frame 71");
+	REQUIRE(track && original && selection);
+	double min, max, step;
+	BOOL readonly = TRUE;
+	HR(IUIAutomationRangeValuePattern_get_CurrentMinimum(range, &min));
+	HR(IUIAutomationRangeValuePattern_get_CurrentMaximum(range, &max));
+	HR(IUIAutomationRangeValuePattern_get_CurrentSmallChange(range, &step));
+	HR(IUIAutomationRangeValuePattern_get_CurrentIsReadOnly(range, &readonly));
+	CHECK(min == 1 && max == FRAMES && step == 1 && range_value(range) == START + 1 && !readonly,
+		"range follows displayed one-based frame numbers");
+
+	IUIAutomationPropertyChangedEventHandler sink = {.lpVtbl = &range_vtbl};
+	PROPERTYID props[] = {UIA_RangeValueValuePropertyId, UIA_RangeValueMaximumPropertyId};
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(ui, root, TreeScope_Element, NULL, &sink, props, COUNT(props)));
+	REQUIRE(SendMessageW(window, BLUR, 0, 0));
+	CHECK(SendMessageW(window, RANGE_FOCUS, 0, 0), "the sibling has focus before native seek");
+	InterlockedExchange(&expected_value, FRAMES);
+	HR(IUIAutomationRangeValuePattern_SetValue(range, FRAMES));
+	REQUIRE(SendMessageW(window, RANGE_FLUSH, 0, 0));
+	range_events(1, 0, "seeking reports exactly one playhead value change");
+	IUIAutomationElement* tail = find(ui, track, L"Track 0, frame 1000000");
+	CHECK(tail && !offscreen(tail) && retired(original), "far seek reveals the new frame and retires the old one");
+	CHECK(tail && !focused(tail) && SendMessageW(window, RANGE_FOCUS, 0, 0), "seek leaves input focus on the sibling");
+	CHECK(selected(ui, selection, track), "seek preserves the active track");
+	CHECK(SendMessageW(window, ACTIVE, 0, FRAMES - 1), "seek preserves frame range selection");
+	CHECK(SendMessageW(window, NODE_COUNT, 0, 0) == TRACKS + 2, "seek leaves the node count bounded");
+	HR(IUIAutomationRangeValuePattern_SetValue(range, FRAMES));
+	const double invalid[] = {0, FRAMES + 1, 71.5, NAN, INFINITY};
+	for (size_t i = 0; i < COUNT(invalid); i++)
+		CHECK(FAILED(IUIAutomationRangeValuePattern_SetValue(range, invalid[i])), "invalid frame rejected");
+	REQUIRE(SendMessageW(window, RANGE_CALLBACK, 1, 0));
+	CHECK(FAILED(IUIAutomationRangeValuePattern_SetValue(range, 5)) && range_value(range) == FRAMES,
+		"playhead callback can veto a seek");
+	REQUIRE(SendMessageW(window, RANGE_CALLBACK, 0, 0) && SendMessageW(window, RANGE_ROUND_TRIP, 0, 0));
+	range_events(1, 0, "no notification for rejected, repeated, or net-zero playhead values");
+
+	InterlockedExchange(&expected_value, 9);
+	InterlockedExchange(&expected_maximum, 9);
+	REQUIRE(SendMessageW(window, SHRINK, 0, 0));
+	range_events(2, 1, "shrinking publishes the clamped frame and new maximum once");
+	HR(IUIAutomationRangeValuePattern_get_CurrentMaximum(range, &max));
+	CHECK(range_value(range) == 9 && max == 9 && selected(ui, selection, track), "bounds change does not change active track");
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(ui, root, &sink));
+	REQUIRE(SendMessageW(window, RANGE_DPI, 0, 0));
+	HR(IUIAutomationRangeValuePattern_SetValue(range, 4));
+	IUIAutomationElement* scaled = find(ui, track, L"Track 0, frame 4");
+	REQUIRE(scaled);
+	RECT bounds;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(scaled, &bounds));
+	IUIAutomationElement* hit = element_at(ui,
+		(POINT){bounds.left + (bounds.right - bounds.left) / 2, bounds.top + (bounds.bottom - bounds.top) / 2});
+	CHECK(!offscreen(scaled) && same(ui, hit, scaled) && range_value(range) == 4,
+		"seek bounds and physical point agree at 150 percent virtual DPI");
+	if (hit) IUIAutomationElement_Release(hit);
+	IUIAutomationElement_Release(scaled);
+	REQUIRE(SendMessageW(window, RANGE_DISABLED, 1, 0));
+	HR(IUIAutomationRangeValuePattern_get_CurrentIsReadOnly(range, &readonly));
+	CHECK(readonly && FAILED(IUIAutomationRangeValuePattern_SetValue(range, 4)), "disabled timeline rejects native seek");
+	REQUIRE(SendMessageW(window, RANGE_DISABLED, 0, 0) && SendMessageW(window, RANGE_CALLBACK, 2, 0));
+	CHECK(FAILED(IUIAutomationRangeValuePattern_SetValue(range, 3)) && range_value(range) == 2,
+		"a reentrant model seek supersedes the native request");
+	REQUIRE(SendMessageW(window, RANGE_LAYERLESS, 0, 0));
+	HR(IUIAutomationRangeValuePattern_SetValue(range, 5));
+	CHECK(range_value(range) == 5 && SendMessageW(window, NODE_COUNT, 0, 0) == 1,
+		"the ruler can seek even with no tracks");
+	REQUIRE(SendMessageW(window, RANGE_CALLBACK, 3, 0));
+	CHECK(FAILED(IUIAutomationRangeValuePattern_SetValue(range, 6)) && SendMessageW(window, RANGE_FRAME, 0, 0) == 4,
+		"replacing the provider in the callback cancels the stale seek");
+
+	if (tail) IUIAutomationElement_Release(tail);
+	IUIAutomationElement_Release(original);
+	IUIAutomationElement_Release(track);
+	IUIAutomationSelectionPattern_Release(selection);
+	IUIAutomationRangeValuePattern_Release(range);
+}
+
+static int client(HWND window, int range_only)
 {
 	IUIAutomation* ui = NULL;
-	IUIAutomationElement *host = NULL, *root, *first, *last, *frame, *next, *moved, *vetoed;
-	IUIAutomationSelectionPattern* selection;
+	IUIAutomationElement *host = NULL, *root, *first = NULL, *last = NULL, *frame = NULL, *next, *moved, *vetoed;
+	IUIAutomationSelectionPattern* selection = NULL;
 	IUIAutomationSelectionItemPattern *select_last, *select_vetoed;
 	IUIAutomationScrollItemPattern *reveal, *reveal_track;
 	RECT bounds;
 	POINT origin = {0};
 	BOOL multi = TRUE;
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
-	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&ui));
+	HR(CoCreateInstance(range_only ? &CLSID_CUIAutomation8 : &CLSID_CUIAutomation,
+		NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&ui));
 	HR(IUIAutomation_ElementFromHandle(ui, window, &host));
 	REQUIRE(host && (root = find(ui, host, L"Audit Timeline")));
+	if (range_only) {
+		check_playhead_range(window, ui, root);
+		goto done;
+	}
 	HRESULT root_focus = IUIAutomationElement_SetFocus(root);
 	CHECK(SUCCEEDED(root_focus) && SendMessageW(window, FOCUS_ONLY, 0, 0), "Win32 UIA root SetFocus is focus-only");
 	LRESULT nodes = SendMessageW(window, NODE_COUNT, 0, 0);
@@ -438,16 +631,17 @@ done:
 	return failures != 0;
 }
 
-int main(int argc, char** argv)
+typedef struct timeline_host_t {
+	HDESK desktop;
+	wchar_t name[64];
+	int range_only;
+} timeline_host_t;
+
+static DWORD WINAPI run_host(void* user)
 {
-	setvbuf(stdout, NULL, _IONBF, 0);
-	if (argc == 3 && !strcmp(argv[1], "--client")) return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
-	REQUIRE(argc == 1);
-	wchar_t desktop_name[64], exe[MAX_PATH], command[MAX_PATH + 80];
-	HDESK original = GetThreadDesktop(GetCurrentThreadId());
-	REQUIRE(swprintf(desktop_name, COUNT(desktop_name), L"XUI-TimelineUIA-%lu", GetCurrentProcessId()) > 0);
-	HDESK desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
-	REQUIRE(desktop && SetThreadDesktop(desktop));
+	timeline_host_t* host = user;
+	wchar_t exe[MAX_PATH], command[MAX_PATH + 80];
+	REQUIRE(SetThreadDesktop(host->desktop));
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	WNDCLASSW wc = {.lpfnWndProc = provider_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"XUI.TimelineUIA"};
 	REQUIRE(RegisterClassW(&wc));
@@ -506,6 +700,7 @@ int main(int argc, char** argv)
 		OK(xuiTimeLineViewAddLayer(timeline, name, NULL));
 	}
 	OK(xuiTimeLineViewSetLayerCallbacks(timeline, changing, NULL, NULL));
+	OK(xuiTimeLineViewSetCurrentFrameCallbacks(timeline, frame_changing, NULL, NULL));
 	OK(xuiTimeLineViewSelectFrame(timeline, 0, 2, 1));
 	OK(xuiTimeLineViewSelectFrame(timeline, 1, 3, 1));
 	OK(xuiTimeLineViewSetCurrentFrame(timeline, START));
@@ -519,8 +714,9 @@ int main(int argc, char** argv)
 	update();
 	DWORD length = GetModuleFileNameW(NULL, exe, COUNT(exe));
 	REQUIRE(length > 0 && length < COUNT(exe));
-	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu", exe, (unsigned long long)(UINT_PTR)window) > 0);
-	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
+	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls", exe,
+		(unsigned long long)(UINT_PTR)window, host->range_only ? L" --range-value" : L"") > 0);
+	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = host->name};
 	PROCESS_INFORMATION child;
 	REQUIRE(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
 	CloseHandle(child.hThread);
@@ -541,6 +737,26 @@ int main(int argc, char** argv)
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
-	REQUIRE(SetThreadDesktop(original) && CloseDesktop(desktop));
+	return status;
+}
+
+int main(int argc, char** argv)
+{
+	setvbuf(stdout, NULL, _IONBF, 0);
+	if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--client")) {
+		REQUIRE(argc == 3 || !strcmp(argv[3], "--range-value"));
+		return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), argc == 4);
+	}
+	timeline_host_t host = {.range_only = argc == 2 && !strcmp(argv[1], "--range-value")};
+	REQUIRE(argc == 1 || host.range_only);
+	REQUIRE(swprintf(host.name, COUNT(host.name), L"XUI-TimelineUIA-%lu", GetCurrentProcessId()) > 0);
+	host.desktop = CreateDesktopW(host.name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	REQUIRE(host.desktop);
+	HANDLE thread = CreateThread(NULL, 0, run_host, &host, 0, NULL);
+	REQUIRE(thread && WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0);
+	DWORD status;
+	REQUIRE(GetExitCodeThread(thread, &status));
+	CloseHandle(thread);
+	REQUIRE(CloseDesktop(host.desktop));
 	return (int)status;
 }

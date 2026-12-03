@@ -18,4 +18,6 @@ set "TEST=%OUT_DIR%\xui_timeline_win32_accessibility_test.exe"
 "%CC%" -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%TEST%" tests\xui\xui_timeline_win32_accessibility_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -lole32 -loleaut32 -luuid -lgdi32 -luser32 -lm
 if errorlevel 1 exit /b 1
 "%TEST%"
+if errorlevel 1 exit /b 1
+"%TEST%" --range-value
 exit /b %errorlevel%
