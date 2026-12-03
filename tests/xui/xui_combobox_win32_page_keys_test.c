@@ -77,8 +77,8 @@ static void hover(fixture_t* p, xui_widget pMenu, xui_widget pPopup, int iExpect
 	tRow = xuiMenuGetItemRect(pMenu, iExpected);
 	if ( !CHECK(tRow.fH > 0 && tRow.fY >= tModel.fScrollY &&
 		tRow.fY + tRow.fH <= tModel.fScrollY + tModel.tViewportRect.fH) ) {
-		fprintf(stderr, "  row %d [%d, %d), visible [%g, %g)\n", iExpected,
-			tRow.fY, tRow.fY + tRow.fH, (double)tModel.fScrollY,
+		fprintf(stderr, "  row %d [%g, %g), visible [%g, %g)\n", iExpected,
+			(double)tRow.fY, (double)(tRow.fY + tRow.fH), (double)tModel.fScrollY,
 			(double)tModel.fScrollY + tModel.tViewportRect.fH);
 	}
 }
@@ -252,11 +252,86 @@ done:
 	if ( pCombo != NULL ) xuiWidgetDestroy(pCombo);
 }
 
+static void check_live_geometry(fixture_t* p, int bEdit, int iMutation)
+{
+	const char* sDraft = "unfinished draft";
+	xui_combobox_item_t arrItems[ROWS] = {0};
+	const xui_combobox_desc_t tDesc = {.iSize = sizeof(tDesc), .arrItemData = arrItems, .iItemCount = ROWS,
+		.iMode = bEdit ? XUI_COMBOBOX_MODE_EDIT : XUI_COMBOBOX_MODE_SELECT, .iSelected = -1,
+		.fItemHeight = 24, .fPopupMaxHeight = 140};
+	xui_widget pCombo = NULL, pInput, pFocus, pMenu, pPopup;
+	int iStart, iEnd, iChanges;
+
+	for ( int i = 0; i < ROWS; ++i ) {
+		arrItems[i].sText = i == ROWS - 1 ? "Last" : "Option";
+		arrItems[i].iValue = 100 + i;
+		arrItems[i].bEnabled = 1;
+	}
+	if ( !CHECK(xuiComboBoxCreate(p->pContext, &pCombo, &tDesc) == XUI_OK) ||
+	     !CHECK(xuiWidgetSetRect(pCombo, (xui_rect_t){24, 30, 180, 30}) == XUI_OK) ||
+	     !CHECK(xuiWidgetAddChild(p->pRoot, pCombo) == XUI_OK) ||
+	     !CHECK(xuiComboBoxSetSelect(pCombo, selected, p) == XUI_OK) ||
+	     !CHECK(xuiComboBoxSetTextChange(pCombo, text_changed, p) == XUI_OK) ) goto done;
+	pInput = xuiComboBoxGetInputWidget(pCombo);
+	pFocus = bEdit ? pInput : pCombo;
+	pMenu = xuiComboBoxGetMenuWidget(pCombo);
+	pPopup = xuiComboBoxGetPopupWidget(pCombo);
+	if ( !CHECK(pFocus && pMenu && pPopup) ) goto done;
+	if ( bEdit ) {
+		CHECK(xuiComboBoxSetText(pCombo, sDraft) == XUI_OK);
+		CHECK(xuiInputSetSelection(pInput, 2, 6) == XUI_OK);
+	}
+	CHECK(xuiSetFocusWidget(p->pContext, pFocus) == XUI_OK);
+	CHECK(xuiLayout(p->pContext) == XUI_OK);
+	pump(p);
+	p->iSelects = p->iTextChanges = 0;
+	iChanges = xuiComboBoxGetChangeCount(pCombo);
+
+	tap(p, VK_F4, 0x3eu);
+	if ( !CHECK(xuiComboBoxIsOpen(pCombo)) ) goto done;
+	tap(p, VK_END, 0x14fu);
+	hover(p, pMenu, pPopup, ROWS - 1);
+	if ( iMutation == 0 ) CHECK(xuiComboBoxSetPopupHeight(pCombo, 66) == XUI_OK);
+	else if ( iMutation == 1 ) CHECK(xuiComboBoxSetPopupMaxHeight(pCombo, 66) == XUI_OK);
+	else CHECK(xuiComboBoxSetMetrics(pCombo, 36, 1) == XUI_OK);
+	CHECK(xuiComboBoxGetMenuWidget(pCombo) == pMenu && xuiComboBoxGetPopupWidget(pCombo) == pPopup);
+	CHECK(xuiComboBoxIsOpen(pCombo) && xuiComboBoxGetSelected(pCombo) == -1);
+	hover(p, pMenu, pPopup, ROWS - 1);
+	CHECK(xuiComboBoxGetChangeCount(pCombo) == iChanges && p->iSelects == 0 && p->iTextChanges == 0);
+
+	if ( iMutation == 0 ) {
+		float fScrollY = -1;
+		/* Explicitly scrolling away is not a request to reveal the highlight. */
+		CHECK(xuiPopupSetScroll(pPopup, 0, 0) == XUI_OK);
+		CHECK(xuiComboBoxSetPopupHeight(pCombo, 54) == XUI_OK);
+		CHECK(xuiLayout(p->pContext) == XUI_OK);
+		CHECK(xuiPopupGetScroll(pPopup, NULL, &fScrollY) == XUI_OK && fScrollY == 0);
+		CHECK(xuiMenuGetHoverIndex(pMenu) == ROWS - 1);
+		tap(p, VK_HOME, 0x147u);
+		tap(p, VK_END, 0x14fu);
+		hover(p, pMenu, pPopup, ROWS - 1);
+	}
+
+	if ( bEdit ) {
+		tap(p, VK_ESCAPE, 0x01u);
+		CHECK(strcmp(xuiComboBoxGetText(pCombo), sDraft) == 0);
+		CHECK(xuiInputGetSelection(pInput, &iStart, &iEnd) == XUI_OK && iStart == 2 && iEnd == 6);
+		CHECK(p->iSelects == 0 && xuiComboBoxGetSelected(pCombo) == -1);
+	} else {
+		tap(p, VK_RETURN, 0x1cu);
+		CHECK(xuiComboBoxGetSelected(pCombo) == ROWS - 1 && p->iSelects == 1);
+		CHECK(p->iIndex == ROWS - 1 && p->iValue == arrItems[ROWS - 1].iValue);
+	}
+	CHECK(!xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(p->pContext) == pFocus);
+done:
+	if ( pCombo != NULL ) xuiWidgetDestroy(pCombo);
+}
+
 static int frame(void* pUser)
 {
 	xui_test_proxy_state_t tProxy;
 	fixture_t t = {0};
-	(void)pUser;
+	const int bGeometryOnly = *(const int*)pUser;
 	bRan = 1;
 	t.pWindow = (HWND)xgePlatformNativeHandle();
 	xuiTestProxyInit(&tProxy);
@@ -267,33 +342,44 @@ static int frame(void* pUser)
 	     CHECK(xuiWidgetCreate(t.pContext, &t.pRoot) == XUI_OK) &&
 	     CHECK(xuiSetRootWidget(t.pContext, t.pRoot) == XUI_OK) ) {
 		pump(&t);
-		sCase = "select mode";
-		check_paging(&t, 0, 0);
-		sCase = "editable draft";
-		check_paging(&t, 1, 0);
-		sCase = "gap larger than one page";
-		check_paging(&t, 0, 1);
-		sCase = "select mode live replacement";
-		check_live_update(&t, 0, 0);
-		sCase = "editable draft live replacement";
-		check_live_update(&t, 1, 0);
-		sCase = "select mode live enable change";
-		check_live_update(&t, 0, 1);
-		sCase = "editable draft live enable change";
-		check_live_update(&t, 1, 1);
+		if ( !bGeometryOnly ) {
+			sCase = "select mode";
+			check_paging(&t, 0, 0);
+			sCase = "editable draft";
+			check_paging(&t, 1, 0);
+			sCase = "gap larger than one page";
+			check_paging(&t, 0, 1);
+			sCase = "select mode live replacement";
+			check_live_update(&t, 0, 0);
+			sCase = "editable draft live replacement";
+			check_live_update(&t, 1, 0);
+			sCase = "select mode live enable change";
+			check_live_update(&t, 0, 1);
+			sCase = "editable draft live enable change";
+			check_live_update(&t, 1, 1);
+		}
+		sCase = "select mode live explicit height";
+		check_live_geometry(&t, 0, 0);
+		sCase = "editable draft live maximum height";
+		check_live_geometry(&t, 1, 1);
+		sCase = "select mode live row growth";
+		check_live_geometry(&t, 0, 2);
 	}
 	if ( t.pContext != NULL ) xuiDestroy(t.pContext);
 	xgeQuit();
 	return XGE_OK;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
 	const xge_desc_t tDesc = {.sTitle = "ComboBox Win32 page keys", .iWidth = WIDTH, .iHeight = HEIGHT,
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
 	wchar_t sName[64];
 	HDESK pOriginal = GetThreadDesktop(GetCurrentThreadId()), pDesktop;
 	int iRet;
+	int bGeometryOnly = argc == 2 && strcmp(argv[1], "--live-geometry") == 0;
+
+	if ( argc != 1 && !bGeometryOnly ) return 2;
 
 	swprintf(sName, sizeof(sName) / sizeof(sName[0]), L"XUI-ComboBox-PageKeys-%lu", GetCurrentProcessId());
 	pDesktop = CreateDesktopW(sName, NULL, NULL, 0, GENERIC_ALL, NULL);
@@ -304,7 +390,7 @@ int main(void)
 	}
 	iRet = xgeInit(&tDesc);
 	if ( iRet == XGE_OK ) {
-		iRet = xgeRun(frame, NULL);
+		iRet = xgeRun(frame, &bGeometryOnly);
 		xgeUnit();
 	}
 	SetThreadDesktop(pOriginal);

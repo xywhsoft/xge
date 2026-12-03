@@ -1015,15 +1015,29 @@ static int __xuiComboBoxSetMenuItems(xui_widget pMenu, const xui_combobox_item_t
 	return xuiMenuSetItems(pMenu, arrMenuItems, iCount);
 }
 
-static void __xuiComboBoxRevealUpdatedHover(xui_widget pMenu)
+static void __xuiComboBoxRevealHover(xui_widget pMenu, int iHover)
 {
-	if ( xuiMenuIsOpen(pMenu) ) {
-		/* Menu resets the highlight on item changes but may retain the old scroll.
-		 * The rows are already published; a reveal failure must not undo them. */
+	if ( iHover >= 0 && xuiMenuIsOpen(pMenu) && xuiMenuGetHoverIndex(pMenu) == iHover ) {
+		/* Items or geometry are already published; reveal is best effort. */
 		xerror* pError = xrtTakeError();
-		(void)xuiInternalMenuEnsureItemVisible(pMenu, xuiMenuGetHoverIndex(pMenu));
+		(void)xuiInternalMenuEnsureItemVisible(pMenu, iHover);
 		xrtSetErrorTake(pError);
 	}
+}
+
+static int __xuiComboBoxVisibleHover(xui_widget pMenu)
+{
+	xui_scroll_model_t tScroll;
+	xui_rect_t tRow;
+	int iHover;
+
+	if ( !xuiMenuIsOpen(pMenu) ) return -1;
+	iHover = xuiMenuGetHoverIndex(pMenu);
+	if ( iHover < 0 || xuiPopupGetScrollSnapshot(xuiMenuGetPopupWidget(pMenu), &tScroll) != XUI_OK ) return -1;
+	tRow = xuiMenuGetItemRect(pMenu, iHover);
+	/* Keep the current highlight in view without undoing deliberate scrolling. */
+	return tRow.fH > 0 && tRow.fY >= tScroll.fScrollY &&
+	       tRow.fY + tRow.fH <= tScroll.fScrollY + tScroll.tViewportRect.fH ? iHover : -1;
 }
 
 static int __xuiComboBoxSetItemsInternal(xui_widget pWidget, xui_combobox_data_t* pData, const char** arrItems, const xui_combobox_item_t* arrItemData, const int* arrEnabled, int iCount)
@@ -1094,7 +1108,7 @@ static int __xuiComboBoxSetItemsInternal(xui_widget pWidget, xui_combobox_data_t
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	__xuiComboBoxRevealUpdatedHover(pData->pMenu);
+	__xuiComboBoxRevealHover(pData->pMenu, xuiMenuGetHoverIndex(pData->pMenu));
 	if ( __xuiComboBoxAlive(pContext, pWidget, pData) ) xuiInternalMenuPruneComboRows(pData->pMenu);
 done:
 	for ( i = 0; i < iCount; i++ ) xrtFree(arrNewTexts[i]);
@@ -2305,7 +2319,7 @@ XUI_API int xuiComboBoxSetEnabledItems(xui_widget pWidget, const int* arrEnabled
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	}
-	__xuiComboBoxRevealUpdatedHover(pData->pMenu);
+	__xuiComboBoxRevealHover(pData->pMenu, xuiMenuGetHoverIndex(pData->pMenu));
 done:
 	__xuiComboBoxEndUpdate(pContext, pWidget, pData);
 	return iRet;
@@ -2707,13 +2721,17 @@ XUI_API int xuiComboBoxIsOpen(xui_widget pWidget)
 XUI_API int xuiComboBoxSetPopupHeight(xui_widget pWidget, float fHeight)
 {
 	xui_combobox_data_t* pData = __xuiComboBoxGetData(pWidget);
+	xui_widget pMenu;
 	float fOldHeight;
+	int iHover;
 	int iRet;
 	if ( (pData == NULL) || !__xuiComboBoxMetricValid(fHeight) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->fPopupHeight == fHeight ) return XUI_OK;
+	pMenu = pData->pMenu;
+	iHover = __xuiComboBoxVisibleHover(pMenu);
 	fOldHeight = pData->fPopupHeight;
 	pData->fPopupHeight = fHeight;
-	if ( pData->pMenu != NULL ) {
+	if ( pMenu != NULL ) {
 		iRet = __xuiComboBoxApplyMenuStyle(pWidget, pData);
 		if ( iRet != XUI_OK ) {
 			pData->fPopupHeight = fOldHeight;
@@ -2721,6 +2739,7 @@ XUI_API int xuiComboBoxSetPopupHeight(xui_widget pWidget, float fHeight)
 			return iRet;
 		}
 	}
+	__xuiComboBoxRevealHover(pMenu, iHover);
 	return XUI_OK;
 }
 
@@ -2733,13 +2752,17 @@ XUI_API float xuiComboBoxGetPopupHeight(xui_widget pWidget)
 XUI_API int xuiComboBoxSetPopupMaxHeight(xui_widget pWidget, float fMaxHeight)
 {
 	xui_combobox_data_t* pData = __xuiComboBoxGetData(pWidget);
+	xui_widget pMenu;
 	float fOldMaxHeight;
+	int iHover;
 	int iRet;
 	if ( (pData == NULL) || !__xuiComboBoxMetricValid(fMaxHeight) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->fPopupMaxHeight == fMaxHeight ) return XUI_OK;
+	pMenu = pData->pMenu;
+	iHover = pData->fPopupHeight > 0.0f ? -1 : __xuiComboBoxVisibleHover(pMenu);
 	fOldMaxHeight = pData->fPopupMaxHeight;
 	pData->fPopupMaxHeight = fMaxHeight;
-	if ( pData->pMenu != NULL ) {
+	if ( pMenu != NULL ) {
 		iRet = __xuiComboBoxApplyMenuStyle(pWidget, pData);
 		if ( iRet != XUI_OK ) {
 			pData->fPopupMaxHeight = fOldMaxHeight;
@@ -2747,6 +2770,7 @@ XUI_API int xuiComboBoxSetPopupMaxHeight(xui_widget pWidget, float fMaxHeight)
 			return iRet;
 		}
 	}
+	__xuiComboBoxRevealHover(pMenu, iHover);
 	return XUI_OK;
 }
 
@@ -2785,19 +2809,23 @@ XUI_API int xuiComboBoxGetPopupPlacement(xui_widget pWidget)
 XUI_API int xuiComboBoxSetMetrics(xui_widget pWidget, float fItemHeight, float fBorderWidth)
 {
 	xui_combobox_data_t* pData = __xuiComboBoxGetData(pWidget);
+	xui_widget pMenu;
 	float fOldItemHeight;
 	float fOldBorderWidth;
 	float fNewItemHeight;
+	int iHover;
 	int iRet;
 	if ( (pData == NULL) || !__xuiComboBoxMetricValid(fItemHeight) ||
 	     !__xuiComboBoxMetricValid(fBorderWidth) ) return XUI_ERROR_INVALID_ARGUMENT;
 	fNewItemHeight = (fItemHeight > 0.0f) ? fItemHeight : pData->fItemHeight;
 	if ( (pData->fItemHeight == fNewItemHeight) && (pData->fBorderWidth == fBorderWidth) ) return XUI_OK;
+	pMenu = pData->pMenu;
 	fOldItemHeight = pData->fItemHeight;
+	iHover = fOldItemHeight == fNewItemHeight ? -1 : __xuiComboBoxVisibleHover(pMenu);
 	fOldBorderWidth = pData->fBorderWidth;
 	pData->fItemHeight = fNewItemHeight;
 	pData->fBorderWidth = fBorderWidth;
-	if ( pData->pMenu != NULL ) {
+	if ( pMenu != NULL ) {
 		iRet = __xuiComboBoxApplyMenuStyle(pWidget, pData);
 		if ( iRet != XUI_OK ) {
 			pData->fItemHeight = fOldItemHeight;
@@ -2806,7 +2834,9 @@ XUI_API int xuiComboBoxSetMetrics(xui_widget pWidget, float fItemHeight, float f
 			return iRet;
 		}
 	}
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK ) __xuiComboBoxRevealHover(pMenu, iHover);
+	return iRet;
 }
 
 XUI_API int xuiComboBoxGetMetrics(xui_widget pWidget, float* pItemHeight, float* pBorderWidth)
