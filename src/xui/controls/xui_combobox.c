@@ -1015,6 +1015,17 @@ static int __xuiComboBoxSetMenuItems(xui_widget pMenu, const xui_combobox_item_t
 	return xuiMenuSetItems(pMenu, arrMenuItems, iCount);
 }
 
+static void __xuiComboBoxRevealUpdatedHover(xui_widget pMenu)
+{
+	if ( xuiMenuIsOpen(pMenu) ) {
+		/* Menu resets the highlight on item changes but may retain the old scroll.
+		 * The rows are already published; a reveal failure must not undo them. */
+		xerror* pError = xrtTakeError();
+		(void)xuiInternalMenuEnsureItemVisible(pMenu, xuiMenuGetHoverIndex(pMenu));
+		xrtSetErrorTake(pError);
+	}
+}
+
 static int __xuiComboBoxSetItemsInternal(xui_widget pWidget, xui_combobox_data_t* pData, const char** arrItems, const xui_combobox_item_t* arrItemData, const int* arrEnabled, int iCount)
 {
 	xui_combobox_item_t arrNewItems[XUI_COMBOBOX_ITEM_CAPACITY] = {0};
@@ -1083,7 +1094,8 @@ static int __xuiComboBoxSetItemsInternal(xui_widget pWidget, xui_combobox_data_t
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	xuiInternalMenuPruneComboRows(pData->pMenu);
+	__xuiComboBoxRevealUpdatedHover(pData->pMenu);
+	if ( __xuiComboBoxAlive(pContext, pWidget, pData) ) xuiInternalMenuPruneComboRows(pData->pMenu);
 done:
 	for ( i = 0; i < iCount; i++ ) xrtFree(arrNewTexts[i]);
 	xrtFree(tBefore.sText);
@@ -2293,6 +2305,7 @@ XUI_API int xuiComboBoxSetEnabledItems(xui_widget pWidget, const int* arrEnabled
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	}
+	__xuiComboBoxRevealUpdatedHover(pData->pMenu);
 done:
 	__xuiComboBoxEndUpdate(pContext, pWidget, pData);
 	return iRet;

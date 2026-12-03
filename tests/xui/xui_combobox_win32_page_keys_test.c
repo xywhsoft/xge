@@ -75,8 +75,12 @@ static void hover(fixture_t* p, xui_widget pMenu, xui_widget pPopup, int iExpect
 	if ( !CHECK(xuiLayout(p->pContext) == XUI_OK) ||
 	     !CHECK(xuiPopupGetScrollSnapshot(pPopup, &tModel) == XUI_OK) ) return;
 	tRow = xuiMenuGetItemRect(pMenu, iExpected);
-	CHECK(tRow.fH > 0 && tRow.fY >= tModel.fScrollY &&
-		tRow.fY + tRow.fH <= tModel.fScrollY + tModel.tViewportRect.fH);
+	if ( !CHECK(tRow.fH > 0 && tRow.fY >= tModel.fScrollY &&
+		tRow.fY + tRow.fH <= tModel.fScrollY + tModel.tViewportRect.fH) ) {
+		fprintf(stderr, "  row %d [%d, %d), visible [%g, %g)\n", iExpected,
+			tRow.fY, tRow.fY + tRow.fH, (double)tModel.fScrollY,
+			(double)tModel.fScrollY + tModel.tViewportRect.fH);
+	}
 }
 
 static void check_paging(fixture_t* p, int bEdit, int bSparse)
@@ -165,6 +169,89 @@ done:
 	if ( pCombo != NULL ) xuiWidgetDestroy(pCombo);
 }
 
+static void check_live_update(fixture_t* p, int bEdit, int bEnableOnly)
+{
+	enum { FIRST_NEW = 5 };
+	const char* sDraft = "unfinished draft";
+	xui_combobox_item_t arrOld[ROWS] = {0}, arrNew[ROWS] = {0};
+	int arrEnabled[ROWS];
+	const xui_combobox_item_t* pExpected = (bEnableOnly ? arrOld : arrNew) + FIRST_NEW;
+	const xui_combobox_desc_t tDesc = {.iSize = sizeof(tDesc), .arrItemData = arrOld, .iItemCount = ROWS,
+		.iMode = bEdit ? XUI_COMBOBOX_MODE_EDIT : XUI_COMBOBOX_MODE_SELECT, .iSelected = -1,
+		.fItemHeight = 24, .fPopupMaxHeight = 94};
+	xui_widget pCombo = NULL, pInput, pFocus, pMenu, pPopup;
+	int iStart = -1, iEnd = -1, iChanges, iMenuSelects;
+
+	for ( int i = 0; i < ROWS; ++i ) {
+		arrOld[i].sText = "Original";
+		arrOld[i].iValue = 100 + i;
+		arrOld[i].bEnabled = 1;
+		arrOld[i].bSeparator = bEnableOnly && i == 2;
+		arrNew[i].sText = i == FIRST_NEW ? "First replacement" : "Replacement";
+		arrNew[i].iValue = 200 + i;
+		arrNew[i].bEnabled = arrEnabled[i] = i >= FIRST_NEW;
+		arrNew[i].bSeparator = i == 2;
+	}
+	if ( !CHECK(xuiComboBoxCreate(p->pContext, &pCombo, &tDesc) == XUI_OK) ||
+	     !CHECK(xuiWidgetSetRect(pCombo, (xui_rect_t){24, 30, 180, 30}) == XUI_OK) ||
+	     !CHECK(xuiWidgetAddChild(p->pRoot, pCombo) == XUI_OK) ||
+	     !CHECK(xuiComboBoxSetSelect(pCombo, selected, p) == XUI_OK) ||
+	     !CHECK(xuiComboBoxSetTextChange(pCombo, text_changed, p) == XUI_OK) ) goto done;
+	pInput = xuiComboBoxGetInputWidget(pCombo);
+	pFocus = bEdit ? pInput : pCombo;
+	pMenu = xuiComboBoxGetMenuWidget(pCombo);
+	pPopup = xuiComboBoxGetPopupWidget(pCombo);
+	if ( !CHECK(pFocus && pMenu && pPopup) ) goto done;
+	if ( bEdit ) {
+		CHECK(xuiComboBoxSetText(pCombo, sDraft) == XUI_OK);
+		CHECK(xuiInputSetSelection(pInput, 2, 6) == XUI_OK);
+	}
+	CHECK(xuiSetFocusWidget(p->pContext, pFocus) == XUI_OK);
+	CHECK(xuiLayout(p->pContext) == XUI_OK);
+	pump(p);
+	p->iSelects = p->iTextChanges = 0;
+	iChanges = xuiComboBoxGetChangeCount(pCombo);
+	iMenuSelects = xuiMenuGetSelectCount(pMenu);
+
+	for ( int i = 0; i < 2; ++i ) {
+		CHECK((bEnableOnly ? xuiComboBoxSetEnabledItems(pCombo, NULL, ROWS) :
+			xuiComboBoxSetItemData(pCombo, arrOld, ROWS)) == XUI_OK);
+		tap(p, VK_F4, 0x3eu);
+		if ( !CHECK(xuiComboBoxIsOpen(pCombo)) ) goto done;
+		tap(p, VK_END, 0x14fu);
+		hover(p, pMenu, pPopup, ROWS - 1);
+		CHECK((bEnableOnly ? xuiComboBoxSetEnabledItems(pCombo, NULL, ROWS) :
+			xuiComboBoxSetItemData(pCombo, arrOld, ROWS)) == XUI_OK);
+		hover(p, pMenu, pPopup, ROWS - 1);
+
+		CHECK((bEnableOnly ? xuiComboBoxSetEnabledItems(pCombo, arrEnabled, ROWS) :
+			xuiComboBoxSetItemData(pCombo, arrNew, ROWS)) == XUI_OK);
+		CHECK(xuiComboBoxIsOpen(pCombo));
+		hover(p, pMenu, pPopup, FIRST_NEW);
+		tap(p, VK_HOME, 0x147u);
+		hover(p, pMenu, pPopup, FIRST_NEW);
+		CHECK(xuiComboBoxGetSelected(pCombo) == -1 && xuiComboBoxGetChangeCount(pCombo) == iChanges);
+		CHECK(p->iSelects == 0 && p->iTextChanges == 0 && xuiMenuGetSelectCount(pMenu) == iMenuSelects);
+		if ( bEdit ) CHECK(strcmp(xuiComboBoxGetText(pCombo), sDraft) == 0);
+		tap(p, i == 0 ? VK_ESCAPE : VK_RETURN, i == 0 ? 0x01u : 0x1cu);
+		CHECK(!xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(p->pContext) == pFocus);
+		if ( i == 0 ) {
+			CHECK(p->iSelects == 0 && p->iTextChanges == 0);
+			CHECK(xuiComboBoxGetSelected(pCombo) == -1 && xuiComboBoxGetChangeCount(pCombo) == iChanges);
+			if ( bEdit ) {
+				CHECK(strcmp(xuiComboBoxGetText(pCombo), sDraft) == 0);
+				CHECK(xuiInputGetSelection(pInput, &iStart, &iEnd) == XUI_OK && iStart == 2 && iEnd == 6);
+			}
+		}
+	}
+	CHECK(p->iSelects == 1 && p->iTextChanges == 0 && xuiMenuGetSelectCount(pMenu) == iMenuSelects + 1);
+	CHECK(p->iIndex == FIRST_NEW && p->iValue == pExpected->iValue);
+	CHECK(xuiComboBoxGetSelected(pCombo) == FIRST_NEW && xuiComboBoxGetChangeCount(pCombo) == iChanges + 1);
+	CHECK(strcmp(xuiComboBoxGetText(pCombo), pExpected->sText) == 0);
+done:
+	if ( pCombo != NULL ) xuiWidgetDestroy(pCombo);
+}
+
 static int frame(void* pUser)
 {
 	xui_test_proxy_state_t tProxy;
@@ -186,6 +273,14 @@ static int frame(void* pUser)
 		check_paging(&t, 1, 0);
 		sCase = "gap larger than one page";
 		check_paging(&t, 0, 1);
+		sCase = "select mode live replacement";
+		check_live_update(&t, 0, 0);
+		sCase = "editable draft live replacement";
+		check_live_update(&t, 1, 0);
+		sCase = "select mode live enable change";
+		check_live_update(&t, 0, 1);
+		sCase = "editable draft live enable change";
+		check_live_update(&t, 1, 1);
 	}
 	if ( t.pContext != NULL ) xuiDestroy(t.pContext);
 	xgeQuit();
