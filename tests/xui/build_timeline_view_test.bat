@@ -41,6 +41,8 @@ if %errorlevel% neq 0 (
 	exit /b %errorlevel%
 )
 
+%OUT% --accessibility-events
+if errorlevel 1 exit /b 1
 %OUT% --span-hit-audit
 if errorlevel 1 exit /b 1
 %OUT% --span-hit-win32-audit

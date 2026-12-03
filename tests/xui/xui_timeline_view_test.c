@@ -870,6 +870,91 @@ static int __xuiTimelineRunSpanHitWin32Audit(void)
 }
 #endif
 
+typedef struct {
+	xui_widget pTimeline;
+	int iFocus, iSelection, iValue;
+} timeline_accessibility_events;
+
+static void __xuiTimelineCountAccessibleEvent(xui_context pContext, xui_widget pWidget,
+	const xui_accessibility_event_t* pEvent, void* pUser)
+{
+	timeline_accessibility_events* pEvents = pUser;
+	(void)pContext;
+	if ( pWidget != pEvents->pTimeline ) return;
+	if ( pEvent->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED ) pEvents->iFocus++;
+	if ( pEvent->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED ) pEvents->iSelection++;
+	if ( pEvent->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED ) pEvents->iValue++;
+}
+
+static int __xuiTimelineRunAccessibilityEvents(void)
+{
+	const int iTail = 100000002;
+	const xui_context_desc_t tContext = {.iSize=sizeof(tContext), .iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED};
+	const xui_timeline_view_desc_t tDesc = {.iSize=sizeof(tDesc), .iFrameCount=iTail + 1,
+		.fLayerHeaderWidth=100, .fFrameWidth=10, .fRowHeight=20, .fRulerHeight=24};
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL, pTimeline = NULL, pOther = NULL;
+	xui_test_proxy_state_t tProxy;
+	timeline_accessibility_events tEvents;
+	xui_accessible_node_t tTrack = {.iSize=sizeof(tTrack)}, tCell = {.iSize=sizeof(tCell)};
+	int iFailed = 0, iChecked = 0;
+
+#define TIMELINE_EVENT_STEP(expr, focus, selection, value, msg) do { \
+	XUI_TEST_CHECK((expr) == XUI_OK && xuiUpdate(pContext, 0) == XUI_OK, msg " update"); \
+	XUI_TEST_CHECK(tEvents.iFocus == (focus) && tEvents.iSelection == (selection) && \
+		tEvents.iValue == (value), msg " events"); \
+	tEvents.iFocus = tEvents.iSelection = tEvents.iValue = 0; \
+	iChecked++; \
+} while (0)
+
+	xuiTestProxyInit(&tProxy);
+	XUI_TEST_CHECK(xuiCreateEx(&tContext, &pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+		xuiSetViewportSize(pContext, 420, 180) == XUI_OK && xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
+		xuiSetRootWidget(pContext, pRoot) == XUI_OK && xuiWidgetSetLayoutType(pRoot, XUI_LAYOUT_MANUAL) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pOther) == XUI_OK && xuiWidgetSetFocusable(pOther, 1) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pOther) == XUI_OK && xuiWidgetSetRect(pOther, (xui_rect_t){16, 8, 90, 24}) == XUI_OK &&
+		xuiTimeLineViewCreate(pContext, &pTimeline, &tDesc) == XUI_OK && xuiWidgetAddChild(pRoot, pTimeline) == XUI_OK &&
+		xuiWidgetSetRect(pTimeline, (xui_rect_t){20, 40, 320, 108}) == XUI_OK &&
+		xuiTimeLineViewAddLayer(pTimeline, "Track A", NULL) == XUI_OK &&
+		xuiTimeLineViewAddLayer(pTimeline, "Track B", NULL) == XUI_OK && xuiSetFocusWidget(pContext, pOther) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiUpdate(pContext, 0) == XUI_OK, "accessibility event fixture");
+	tEvents = (timeline_accessibility_events){.pTimeline=pTimeline};
+	XUI_TEST_CHECK(xuiSetAccessibilityEventCallback(pContext, __xuiTimelineCountAccessibleEvent, &tEvents) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pTimeline, 2, &tTrack) == XUI_OK && !(tTrack.iState & XUI_ACCESSIBLE_STATE_SELECTED),
+		"observe the inactive track");
+	TIMELINE_EVENT_STEP(xuiSetFocusWidget(pContext, pTimeline), 1, 0, 0, "enter TimelineView");
+	TIMELINE_EVENT_STEP(xuiWidgetPerformAccessibleAction(pTimeline, tTrack.iId, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL),
+		1, 1, 0, "select Track B");
+	TIMELINE_EVENT_STEP(xuiWidgetPerformAccessibleAction(pTimeline, tTrack.iId, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL),
+		0, 0, 0, "select same track");
+	TIMELINE_EVENT_STEP(xuiTimeLineViewSetCurrentFrame(pTimeline, iTail), 1, 0, 1, "scrub to distant tail");
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNodeCount(pTimeline) == 4 &&
+		xuiWidgetGetAccessibleNode(pTimeline, 3, &tCell) == XUI_OK && tCell.iParentId == tTrack.iId &&
+		tCell.iColumn == iTail && (tCell.iState & XUI_ACCESSIBLE_STATE_FOCUSED), "only active tail is materialized");
+	TIMELINE_EVENT_STEP(xuiWidgetPerformAccessibleAction(pTimeline, tCell.iId, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL),
+		0, 0, 0, "reveal active tail");
+	TIMELINE_EVENT_STEP(xuiTimeLineViewSelectRange(pTimeline, 1, iTail - 2, 1, iTail, 1), 0, 0, 0, "select frame range");
+	XUI_TEST_CHECK(xuiTimeLineViewGetSelectionCount(pTimeline) == 3, "three model frames selected");
+	TIMELINE_EVENT_STEP(xuiTimeLineViewMoveLayer(pTimeline, 1, 0), 0, 0, 0, "reorder active track");
+	TIMELINE_EVENT_STEP(xuiTimeLineViewSetFrameCount(pTimeline, 8), 1, 0, 1, "clamp shortened playback");
+	XUI_TEST_CHECK(xuiTimeLineViewGetCurrentFrame(pTimeline) == 7 && xuiTimeLineViewGetSelectionCount(pTimeline) == 0 &&
+		xuiWidgetPerformAccessibleAction(pTimeline, tCell.iId, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL) == XUI_ERROR_NOT_FOUND,
+		"clamp retires the old frame and trims model selection");
+	TIMELINE_EVENT_STEP(xuiTimeLineViewSetFrameCount(pTimeline, iTail + 1), 0, 0, 0, "regrow frame range");
+	TIMELINE_EVENT_STEP(xuiTimeLineViewRemoveLayer(pTimeline, 0), 1, 1, 0, "remove active track");
+	TIMELINE_EVENT_STEP(xuiTimeLineViewRemoveLayer(pTimeline, 0), 1, 1, 0, "remove last track");
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNodeCount(pTimeline) == 1 && xuiGetFocusWidget(pContext) == pTimeline,
+		"empty timeline keeps widget focus");
+	TIMELINE_EVENT_STEP(xuiTimeLineViewAddLayer(pTimeline, "New track", NULL), 1, 1, 0, "add first track again");
+	TIMELINE_EVENT_STEP(xuiUpdate(pContext, 0), 0, 0, 0, "repeat warm update");
+
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	printf("TimelineView model accessibility events: %d/13 transitions passed\n", iChecked);
+	return iFailed;
+#undef TIMELINE_EVENT_STEP
+}
+
 int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t tState;
@@ -920,6 +1005,7 @@ int main(int argc, char** argv)
 	char sLongUtf8[128];
 
 	if ( argc == 2 && strcmp(argv[1], "--audit") == 0 ) return __xuiTimelineRunAudit();
+	if ( argc == 2 && strcmp(argv[1], "--accessibility-events") == 0 ) return __xuiTimelineRunAccessibilityEvents();
 	if ( argc == 2 && strcmp(argv[1], "--span-hit-audit") == 0 ) return __xuiTimelineRunSpanHitAudit(NULL);
 #ifdef _WIN32
 	if ( argc == 2 && strcmp(argv[1], "--span-hit-win32-audit") == 0 ) return __xuiTimelineRunSpanHitWin32Audit();
