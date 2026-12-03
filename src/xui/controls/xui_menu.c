@@ -2556,8 +2556,10 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
 	xui_menu_item_t arrNew[XUI_MENU_ITEM_CAPACITY];
 	xui_menu_item_t arrOld[XUI_MENU_ITEM_CAPACITY];
+	uint64_t iGeneration;
 	int iOldCount;
 	int iOldHover;
+	int iOpenItem;
 	int bSameRows;
 	int bSameState;
 	int iRet;
@@ -2586,19 +2588,18 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 		__xuiMenuFreeItemStrings(arrNew, iCount);
 		return XUI_OK;
 	}
-	/* Old item metadata may own an open child popup. Close it before replacing
-	 * the item array so it cannot outlive its parent menu selection. */
-	iRet = __xuiMenuCloseSubmenu(pWidget, pData);
-	if ( iRet != XUI_OK ) {
-		__xuiMenuFreeItemStrings(arrNew, iCount);
-		return iRet;
-	}
-	if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pWidget) != pData ) {
-		__xuiMenuFreeItemStrings(arrNew, iCount);
-		return XUI_OK;
-	}
-	/* Closing the child may have run a callback that changed the old items. */
 	bSameRows = __xuiMenuItemsMatch(pData, arrNew, iCount, &bSameState);
+	iOpenItem = __xuiMenuOpenSubmenuItem(pData);
+	/* Branch ownership follows the opening row, independent of the highlight. */
+	if ( !bSameRows || (iOpenItem >= 0 && !__xuiMenuItemEnabled(&arrNew[iOpenItem])) ) {
+		iRet = __xuiMenuCloseSubmenu(pWidget, pData);
+		if ( iRet != XUI_OK || xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pWidget) != pData ) {
+			__xuiMenuFreeItemStrings(arrNew, iCount);
+			return iRet;
+		}
+		/* Closing the child may have run a callback that changed the old items. */
+		bSameRows = __xuiMenuItemsMatch(pData, arrNew, iCount, &bSameState);
+	}
 	if ( !bSameRows && pData->iItemsGeneration >= XUI_MENU_MAX_ITEMS_GENERATION ) {
 		__xuiMenuFreeItemStrings(arrNew, iCount);
 		return XUI_ERROR_INVALID_STATE;
@@ -2609,7 +2610,9 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 	memcpy(pData->arrItems, arrNew, sizeof(arrNew));
 	pData->iItemCount = iCount;
 	pData->iPressed = -1;
-	pData->iHover = __xuiMenuNextEnabled(pData, -1, 1);
+	if ( !bSameRows || iOldHover < 0 ) pData->iHover = __xuiMenuNextEnabled(pData, -1, 1);
+	else if ( !__xuiMenuItemEnabled(&pData->arrItems[iOldHover]) )
+		pData->iHover = __xuiMenuNextEnabled(pData, iOldHover, 1);
 	pData->bMeasureDirty = 1;
 	iRet = __xuiMenuApplyPopupSize(pWidget, pData);
 	if ( iRet != XUI_OK ) {
@@ -2621,16 +2624,27 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 		(void)__xuiMenuApplyPopupSize(pWidget, pData);
 		return iRet;
 	}
-	if ( !bSameRows ) ++pData->iItemsGeneration;
-	__xuiMenuFreeItemStrings(arrOld, iOldCount);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-	__xuiMenuQueueHoverSelection(pWidget, pData);
+	if ( !bSameRows ) {
+		++pData->iItemsGeneration;
+		pData->bLastPointer = 0;
+	}
+	iGeneration = pData->iItemsGeneration;
+	if ( iOldHover != pData->iHover || (!bSameRows && pData->iHover >= 0) )
+		iRet = __xuiMenuEnsureItemVisible(pData, pData->iHover);
+	if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pWidget) != pData ||
+	     pData->iItemsGeneration != iGeneration ) {
+		__xuiMenuFreeItemStrings(arrOld, iOldCount);
+		return iRet;
+	}
+	xuiInternalAccessibilityQueue(pWidget, bSameRows ? XUI_ACCESSIBLE_EVENT_STATE_CHANGED : XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+	if ( !bSameRows || iOldHover != pData->iHover ) __xuiMenuQueueHoverSelection(pWidget, pData);
 	if ( iOldHover != pData->iHover || (!bSameRows && pData->iHover >= 0) )
 		__xuiMenuQueueAccessibleFocus(pWidget, pData);
 #ifdef _WIN32
 	if ( bSameRows ) __xuiMenuPublishItemsState(pContext, pWidget, pData, arrOld, arrNew, iCount);
 #endif
-	return XUI_OK;
+	__xuiMenuFreeItemStrings(arrOld, iOldCount);
+	return iRet;
 }
 
 XUI_API int xuiMenuSetItems(xui_widget pWidget, const xui_menu_item_t* pItems, int iCount)

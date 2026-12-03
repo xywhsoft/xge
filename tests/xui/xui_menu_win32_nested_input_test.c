@@ -95,9 +95,9 @@ static int open_leaf(fixture_t* f)
 	return 1;
 }
 
-static int mouse_toggle(fixture_t* f, int down)
+static int mouse_row(fixture_t* f, int index, int down)
 {
-	xui_rect_t row = xuiMenuGetItemRect(f->leaf, TOGGLE);
+	xui_rect_t row = xuiMenuGetItemRect(f->leaf, index);
 	xui_rect_t world = xuiWidgetGetWorldRect(f->leaf);
 	int x = (int)(world.fX + row.fX + row.fW * 0.5f);
 	int y = (int)(world.fY + row.fY + row.fH * 0.5f);
@@ -114,6 +114,11 @@ static int mouse_toggle(fixture_t* f, int down)
 		OK(xuiDispatchPendingEvents(f->context));
 	}
 	return 1;
+}
+
+static int mouse_toggle(fixture_t* f, int down)
+{
+	return mouse_row(f, TOGGLE, down);
 }
 
 static int nested_keyboard(fixture_t* f)
@@ -246,6 +251,104 @@ static int disable_highlight_reveals_wrapped_row(fixture_t* f)
 	return 1;
 }
 
+static int replace_open_branch(fixture_t* f)
+{
+	xui_accessible_node_t opening, current;
+	CHECK(open_leaf(f));
+	OK(xuiWidgetGetAccessibleNode(f->child, 1, &opening));
+	CHECK(opening.iState & XUI_ACCESSIBLE_STATE_EXPANDED);
+	const xui_menu_item_t rows[] = {
+		{.sText = "Unavailable", .iValue = 90},
+		{.sText = "New command", .iState = XUI_MENU_ITEM_ENABLED, .iValue = 91},
+		*xuiMenuGetItem(f->child, 0),
+	};
+	OK(xuiMenuSetItems(f->child, rows, 3));
+	CHECK(xuiMenuIsOpen(f->menu) && xuiMenuIsOpen(f->child) && !xuiMenuIsOpen(f->leaf));
+	CHECK(xuiGetFocusWidget(f->context) == f->child && xuiMenuGetHoverIndex(f->leaf) == -1);
+	CHECK(f->calls == 0 && xuiMenuGetSelectCount(f->child) == 0 && xuiMenuGetHoverIndex(f->child) == 1);
+	OK(xuiWidgetGetAccessibleNode(f->child, 2, &current));
+	CHECK(current.iId != opening.iId && (current.iState & XUI_ACCESSIBLE_STATE_SELECTED));
+	CHECK(xuiWidgetPerformAccessibleAction(f->child, opening.iId, XUI_ACCESSIBLE_ACTION_EXPAND, NULL) ==
+		XUI_ERROR_NOT_FOUND);
+	CHECK(key(f, XUI_KEY_RIGHT, VK_RIGHT));
+	CHECK(!xuiMenuIsOpen(f->leaf) && f->calls == 0);
+	CHECK(key(f, XUI_KEY_ENTER, VK_RETURN));
+	CHECK(f->calls == 1 && f->selected == f->child && f->index == 1 && f->value == 91 && f->settled);
+	return 1;
+}
+
+static int reorder_pressed_leaf(fixture_t* f)
+{
+	xui_accessible_node_t pressed, replacement;
+	CHECK(open_leaf(f));
+	OK(xuiMenuSetItemState(f->leaf, TOGGLE, XUI_MENU_ITEM_ENABLED, XUI_MENU_ITEM_ENABLED));
+	const xui_menu_item_t rows[] = {
+		*xuiMenuGetItem(f->leaf, TOGGLE), *xuiMenuGetItem(f->leaf, COMMAND),
+		*xuiMenuGetItem(f->leaf, 2), *xuiMenuGetItem(f->leaf, KEEP),
+	};
+	CHECK(mouse_row(f, TOGGLE, 1));
+	CHECK(xuiGetPointerCapture(f->context) == f->leaf && xuiMenuGetHoverIndex(f->leaf) == TOGGLE);
+	OK(xuiWidgetGetAccessibleNode(f->leaf, TOGGLE + 1, &pressed));
+	OK(xuiMenuSetItems(f->leaf, rows, 4));
+	CHECK(xuiGetPointerCapture(f->context) == NULL && xuiGetFocusWidget(f->context) == f->leaf);
+	CHECK(mouse_row(f, TOGGLE, 0));
+	CHECK(xuiMenuIsOpen(f->leaf) && f->calls == 0 && xuiMenuGetSelectCount(f->leaf) == 0);
+	CHECK(xuiMenuGetItemState(f->leaf, 0) == XUI_MENU_ITEM_ENABLED && xuiMenuGetHoverIndex(f->leaf) == 0);
+	OK(xuiWidgetGetAccessibleNode(f->leaf, TOGGLE + 1, &replacement));
+	CHECK(replacement.iId != pressed.iId && strcmp(replacement.sName, "Run") == 0);
+	CHECK(xuiWidgetPerformAccessibleAction(f->leaf, pressed.iId, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL) ==
+		XUI_ERROR_NOT_FOUND);
+	CHECK(key(f, XUI_KEY_ENTER, VK_RETURN));
+	CHECK(f->calls == 1 && f->selected == f->leaf && f->index == 0 && f->value == TOGGLE_VALUE && f->settled);
+	CHECK(xuiMenuGetSelectCount(f->leaf) == 1 && (xuiMenuGetItemState(f->leaf, 0) & XUI_MENU_ITEM_CHECKED));
+	return 1;
+}
+
+static int replace_reveals_keyboard_row(fixture_t* f)
+{
+	xui_menu_item_t rows[LAST_LONG_ROW + 1];
+	CHECK(open_long_leaf(f));
+	CHECK(long_row_visible(f, LAST_LONG_ROW, 0));
+	for (int i = 0; i <= LAST_LONG_ROW; ++i) rows[i] = *xuiMenuGetItem(f->leaf, i);
+	rows[KEEP].iState = 0;
+	rows[LAST_LONG_ROW].sText = "Replacement";
+	rows[LAST_LONG_ROW].iValue = 456;
+	OK(xuiMenuSetItems(f->leaf, rows, LAST_LONG_ROW + 1));
+	CHECK(xuiMenuGetHoverIndex(f->leaf) == LAST_LONG_ROW && xuiGetFocusWidget(f->context) == f->leaf);
+	CHECK(f->calls == 0 && long_row_visible(f, LAST_LONG_ROW, 1));
+	CHECK(key(f, XUI_KEY_ENTER, VK_RETURN));
+	CHECK(f->calls == 1 && f->selected == f->leaf && f->index == LAST_LONG_ROW && f->value == 456 && f->settled);
+	return 1;
+}
+
+static int batch_state_keeps_open_branch(fixture_t* f)
+{
+	xui_accessible_node_t opening, current;
+	const xui_menu_item_t extra = {.sText = "Other", .iType = XUI_MENU_ITEM_CHECK, .iState = XUI_MENU_ITEM_ENABLED};
+	OK(xuiMenuAddItem(f->child, &extra));
+	CHECK(open_leaf(f));
+	OK(xuiMenuSetHoverIndex(f->child, 1));
+	OK(xuiWidgetGetAccessibleNode(f->child, 1, &opening));
+	xui_menu_item_t rows[] = {*xuiMenuGetItem(f->child, 0), *xuiMenuGetItem(f->child, 1)};
+	rows[1].iState |= XUI_MENU_ITEM_CHECKED;
+	OK(xuiMenuSetItems(f->child, rows, 2));
+	OK(xuiWidgetGetAccessibleNode(f->child, 1, &current));
+	CHECK(current.iId == opening.iId && (current.iState & XUI_ACCESSIBLE_STATE_EXPANDED));
+	CHECK(xuiMenuIsOpen(f->leaf) && xuiGetFocusWidget(f->context) == f->leaf &&
+		xuiMenuGetHoverIndex(f->child) == 1 && f->calls == 0);
+	OK(xuiMenuSetHoverIndex(f->child, 0));
+	rows[0] = *xuiMenuGetItem(f->child, 0);
+	rows[1] = *xuiMenuGetItem(f->child, 1);
+	rows[0].iState = 0;
+	OK(xuiMenuSetItems(f->child, rows, 2));
+	OK(xuiWidgetGetAccessibleNode(f->child, 1, &current));
+	CHECK(current.iId == opening.iId && !(current.iState & XUI_ACCESSIBLE_STATE_EXPANDED));
+	CHECK(!xuiMenuIsOpen(f->leaf) && xuiGetFocusWidget(f->context) == f->child && xuiMenuGetHoverIndex(f->child) == 1);
+	CHECK(f->calls == 0 && key(f, XUI_KEY_ESCAPE, VK_ESCAPE));
+	CHECK(!xuiMenuIsOpen(f->child) && !xuiMenuIsOpen(f->menu) && xuiGetFocusWidget(f->context) == f->owner);
+	return 1;
+}
+
 static int run(HWND window)
 {
 	const struct { const char* name; int (*test)(fixture_t*); } cases[] = {
@@ -255,6 +358,10 @@ static int run(HWND window)
 		{"enabling a disabled press requires a fresh click", enabled_between_press_and_release},
 		{"disabling highlight reveals the next enabled row before Enter", disable_highlight_reveals_later_row},
 		{"disabling highlight wraps visibly and handles no enabled rows", disable_highlight_reveals_wrapped_row},
+		{"replacing the opening row retires its branch and commits the new keyboard target", replace_open_branch},
+		{"reordering a pressed submenu row cancels its release and retires its ID", reorder_pressed_leaf},
+		{"replacing nested items reveals their new keyboard target", replace_reveals_keyboard_row},
+		{"batch state keeps a live branch until its opening row is disabled", batch_state_keeps_open_branch},
 	};
 	int failures = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
