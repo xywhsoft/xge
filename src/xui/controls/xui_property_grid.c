@@ -2,6 +2,9 @@
 #if XUI_ENABLE_PROPERTY_GRID
 #include "xui_internal.h"
 #include "xui_table_view_paint.h"
+#if defined(_WIN32)
+#include "xui_native_accessibility_internal.h"
+#endif
 
 #include <errno.h>
 #include <limits.h>
@@ -28,6 +31,11 @@ typedef struct xui_property_grid_data_t {
 	xui_widget pTableView;
 	xui_widget_event_proc onTableKey;
 	void* pTableKeyUser;
+	xui_accessible_count_proc onTableAccessibleCount;
+	xui_accessible_get_proc onTableAccessibleGet;
+	xui_accessible_action_proc onTableAccessibleAction;
+	xui_internal_accessible_focus_proc onTableAccessibleFocus;
+	void* pTableAccessibleUser;
 	xui_font pFont;
 	xui_table_view_column_t arrColumns[2];
 	xui_table_view_row_t arrRows[XUI_PROPERTY_GRID_VISIBLE_CAPACITY];
@@ -36,6 +44,7 @@ typedef struct xui_property_grid_data_t {
 	xui_property_grid_editor_owned_t arrEditorOwned[XUI_PROPERTY_GRID_PROPERTY_CAPACITY];
 	int arrVisibleKind[XUI_PROPERTY_GRID_VISIBLE_CAPACITY];
 	int arrVisibleIndex[XUI_PROPERTY_GRID_VISIBLE_CAPACITY];
+	int arrAccessibleRows[XUI_PROPERTY_GRID_VISIBLE_CAPACITY]; /* Model slot to visible row + 1. */
 	int iCategoryCount;
 	int iPropertyCount;
 	int iVisibleCount;
@@ -868,6 +877,84 @@ static xui_font __xuiPropertyGridPaintFont(const xui_property_grid_data_t* pData
 	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pData->pWidget));
 }
 
+static uint64_t __xuiPropertyGridAccessibleBase(const xui_property_grid_data_t* pData)
+{
+	return 2u + pData->iPropertyGeneration * (2u * XUI_PROPERTY_GRID_VISIBLE_CAPACITY);
+}
+
+static int __xuiPropertyGridAccessibleSlot(int iKind, int iIndex)
+{
+	return iKind == XUI_PROPERTY_GRID_VISIBLE_CATEGORY ? iIndex : XUI_PROPERTY_GRID_CATEGORY_CAPACITY + iIndex;
+}
+
+/* Keep TableView geometry, grid coordinates and roles, but key its nodes by the
+ * PropertyGrid model. Its private TableView has exactly two columns and uses
+ * dense row-major indices (root index 0, root ID 1). */
+static uint64_t __xuiPropertyGridAccessibleCellId(const xui_property_grid_data_t* pData, int iRow, int iColumn)
+{
+	int iSlot = __xuiPropertyGridAccessibleSlot(pData->arrVisibleKind[iRow], pData->arrVisibleIndex[iRow]);
+	return __xuiPropertyGridAccessibleBase(pData) + 2u * (uint64_t)iSlot + (uint64_t)iColumn;
+}
+
+static int __xuiPropertyGridAccessibleCount(xui_widget pView, void* pUser)
+{
+	xui_property_grid_data_t* pData = pUser;
+	return pData->onTableAccessibleCount(pView, pData->pTableAccessibleUser);
+}
+
+static int __xuiPropertyGridAccessibleGet(xui_widget pView, int iIndex, xui_accessible_node_t* pNode, void* pUser)
+{
+	xui_property_grid_data_t* pData = pUser;
+	if ( iIndex < 0 || iIndex > 2 * pData->iVisibleCount ) return XUI_ERROR_INVALID_ARGUMENT;
+	int iRet = pData->onTableAccessibleGet(pView, iIndex, pNode, pData->pTableAccessibleUser);
+	if ( iRet == XUI_OK && iIndex > 0 ) {
+		pNode->iId = __xuiPropertyGridAccessibleCellId(pData, (iIndex - 1) / 2, (iIndex - 1) % 2);
+	}
+	return iRet;
+}
+
+static int __xuiPropertyGridAccessibleFocus(xui_widget pView, uint64_t* pNodeId, void* pUser)
+{
+	xui_property_grid_data_t* pData = pUser;
+	int iRet = pData->onTableAccessibleFocus(pView, pNodeId, pData->pTableAccessibleUser);
+	if ( iRet == XUI_OK && *pNodeId >= 2 ) {
+		uint64_t iCell = *pNodeId - 2u;
+		*pNodeId = iCell < 2u * (uint64_t)pData->iVisibleCount ?
+			__xuiPropertyGridAccessibleCellId(pData, (int)(iCell / 2u), (int)(iCell % 2u)) : 1;
+	}
+	return iRet;
+}
+
+static int __xuiPropertyGridAccessibleAction(xui_widget pView, uint64_t iNodeId, int iAction, const void* pPayload, void* pUser)
+{
+	xui_property_grid_data_t* pData = pUser;
+	if ( iNodeId > 1 ) {
+		uint64_t iBase = __xuiPropertyGridAccessibleBase(pData);
+		if ( iNodeId < iBase || iNodeId - iBase >= 2u * XUI_PROPERTY_GRID_VISIBLE_CAPACITY ) return XUI_ERROR_NOT_FOUND;
+		uint64_t iCell = iNodeId - iBase;
+		int iRow = pData->arrAccessibleRows[iCell / 2u] - 1;
+		if ( iRow < 0 ) return XUI_ERROR_NOT_FOUND;
+		iNodeId = 2u + 2u * (uint64_t)iRow + iCell % 2u;
+	}
+	return pData->onTableAccessibleAction(pView, iNodeId, iAction, pPayload, pData->pTableAccessibleUser);
+}
+
+static int __xuiPropertyGridInitAccessibility(xui_property_grid_data_t* pData)
+{
+	xui_widget pView = pData->pTableView;
+	pData->onTableAccessibleCount = pView->onAccessibleCount;
+	pData->onTableAccessibleGet = pView->onAccessibleGet;
+	pData->onTableAccessibleAction = pView->onAccessibleAction;
+	pData->onTableAccessibleFocus = pView->onAccessibleFocus;
+	pData->pTableAccessibleUser = pView->pAccessibleUser;
+	if ( !pData->onTableAccessibleCount || !pData->onTableAccessibleGet ||
+	     !pData->onTableAccessibleAction || !pData->onTableAccessibleFocus ) return XUI_ERROR_INVALID_STATE;
+	int iRet = xuiWidgetSetAccessibilityProvider(pView, __xuiPropertyGridAccessibleCount,
+		__xuiPropertyGridAccessibleGet, __xuiPropertyGridAccessibleAction, pData);
+	if ( iRet == XUI_OK ) iRet = xuiInternalAccessibilitySetFocusResolver(pView, __xuiPropertyGridAccessibleFocus);
+	return iRet;
+}
+
 static int __xuiPropertyGridRebuildVisible(xui_property_grid_data_t* pData)
 {
 	xui_table_view_row_t arrRows[XUI_PROPERTY_GRID_VISIBLE_CAPACITY];
@@ -936,6 +1023,10 @@ static int __xuiPropertyGridRebuildVisible(xui_property_grid_data_t* pData)
 	memcpy(pData->arrRows, arrRows, sizeof(arrRows));
 	memcpy(pData->arrVisibleKind, arrVisibleKind, sizeof(arrVisibleKind));
 	memcpy(pData->arrVisibleIndex, arrVisibleIndex, sizeof(arrVisibleIndex));
+	memset(pData->arrAccessibleRows, 0, sizeof(pData->arrAccessibleRows));
+	for ( i = 0; i < iVisibleCount; ++i ) {
+		pData->arrAccessibleRows[__xuiPropertyGridAccessibleSlot(arrVisibleKind[i], arrVisibleIndex[i])] = i + 1;
+	}
 	pData->iVisibleCount = iVisibleCount;
 	if ( pData->pTableView != NULL ) {
 		(void)xuiTableViewRefresh(pData->pTableView);
@@ -1951,6 +2042,7 @@ static int __xuiPropertyGridInit(xui_widget pWidget, void* pTypeData, const void
 	if ( iRet == XUI_OK ) iRet = __xuiPropertyGridSyncColumns(pData);
 	if ( iRet != XUI_OK ) goto cleanup;
 	iRet = __xuiPropertyGridInitEvents(pWidget);
+	if ( iRet == XUI_OK ) iRet = __xuiPropertyGridInitAccessibility(pData);
 	if ( iRet == XUI_OK ) return XUI_OK;
 
 cleanup:
@@ -2119,7 +2211,14 @@ XUI_API int xuiPropertyGridClear(xui_widget pWidget)
 	__xuiPropertyGridFreeOwnedEditors(pData, iOldPropertyCount);
 	memset(pData->arrCategories, 0, sizeof(pData->arrCategories));
 	memset(pData->arrProperties, 0, sizeof(pData->arrProperties));
+#if defined(_WIN32)
+	uint64_t iOldAccessibleBase = __xuiPropertyGridAccessibleBase(pData);
+#endif
 	++pData->iPropertyGeneration;
+#if defined(_WIN32)
+	xuiInternalNativeAccessibilityRetireVirtualNodes(pData->pTableView, iOldAccessibleBase,
+		__xuiPropertyGridAccessibleBase(pData) - 1u);
+#endif
 	pData->bClearing = false;
 	/* Drop may reenter and reuse the just-cleared property indices. Every old
 	 * slot has already been detached, so a new registration is independent. */
