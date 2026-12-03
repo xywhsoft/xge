@@ -2638,6 +2638,15 @@ static int __xuiFileDialogWindowEvent(xui_widget pWidget, const xui_event_t* pEv
 	}
 	if ( !xuiInternalWidgetIsValid(pWidget) || xuiInternalContextDestroyPending(pContext) ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	if ( (iRet & XUI_EVENT_DISPATCH_STOP) == 0 && __xuiFileDialogValid(pDialog) && pDialog->bOpen &&
+	     pEvent->iPhase != XUI_EVENT_PHASE_CAPTURE &&
+	     pEvent->iType == XUI_EVENT_KEY_DOWN && pEvent->iKey == XUI_KEY_ENTER &&
+	     ((pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) != 0u ||
+	      xuiInternalInputFocusContains(pDialog->pRootList, pEvent->pTarget)) ) {
+		/* Places owns its Enter key even without an active row. A repeat after
+		 * address navigation must not turn into the dialog's default submit. */
+		XUI_FILE_DIALOG_EVENT_RETURN(XUI_EVENT_DISPATCH_STOP);
+	}
+	if ( (iRet & XUI_EVENT_DISPATCH_STOP) == 0 && __xuiFileDialogValid(pDialog) && pDialog->bOpen &&
 	     pEvent->iType == XUI_EVENT_KEY_DOWN &&
 	     ((pEvent->iKey == 'D' && pEvent->iModifiers == XUI_MOD_ALT) ||
 	      (pEvent->iKey == 'L' && pEvent->iModifiers == XUI_MOD_CTRL)) ) {

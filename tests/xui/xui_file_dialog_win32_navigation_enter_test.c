@@ -1,0 +1,261 @@
+#include "xge.h"
+#include "xui_test_proxy.h"
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+#define FIXTURE "file_dialog_navigation_enter_fixture"
+#define CHILD FIXTURE "\\child"
+#define MISSING FIXTURE "\\missing"
+#define DRAFT "draft"
+
+enum { WIDTH = 900, HEIGHT = 620, ENTER_SCAN = 0x1c, KEYPAD = 0x100 };
+
+typedef struct fixture_t {
+	HWND window;
+	xui_context context;
+} fixture_t;
+
+typedef struct result_t {
+	int count, code;
+	char path[MAX_PATH];
+} result_t;
+
+static int checks, failures, setup_failure, ran;
+
+#define OK(expr) ((expr) == XUI_OK)
+#define CHECK(expr) (++checks, (expr) ? 1 : (++failures, fprintf(stderr, "line %d: %s\n", __LINE__, #expr), 0))
+#define REQUIRE(expr) do { if (!CHECK(expr)) { setup_failure = 1; goto cleanup; } } while (0)
+
+static void on_result(xui_file_dialog dialog, int code, const char* path, void* user)
+{
+	result_t* log = user;
+	++log->count;
+	log->code = code;
+	snprintf(log->path, sizeof(log->path), "%s", path);
+	CHECK(!xuiFileDialogIsOpen(dialog) && xuiFileDialogGetResult(dialog) == code);
+}
+
+static int pump(const fixture_t* f)
+{
+	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+		OK(xuiDispatchPendingEvents(f->context));
+}
+
+static void key_message(const fixture_t* f, UINT vk, unsigned scan, DWORD flags)
+{
+	SendMessageW(f->window, flags & 0x80000000u ? WM_KEYUP : WM_KEYDOWN, vk,
+		(LPARAM)((scan << 16) | flags | 1u));
+}
+
+static int tap(const fixture_t* f, UINT vk, unsigned scan)
+{
+	key_message(f, vk, scan, 0);
+	key_message(f, vk, scan, 0xc0000000u);
+	return pump(f);
+}
+
+static int tab_to(const fixture_t* f, xui_widget target)
+{
+	for (int i = 0; i < 24 && xuiGetFocusWidget(f->context) != target; ++i)
+		if (!tap(f, VK_TAB, 0x0f)) return 0;
+	return xuiGetFocusWidget(f->context) == target;
+}
+
+static int edit_address(const fixture_t* f, xui_file_dialog dialog)
+{
+	xui_widget crumb = xuiFileDialogGetPathBreadcrumbWidget(dialog);
+	xui_rect_t rect = xuiWidgetGetWorldRect(crumb);
+	/* Click beyond the last crumb, in the part of the path bar reserved for editing. */
+	LPARAM pos = MAKELPARAM((int)(rect.fX + rect.fW - 4), (int)(rect.fY + rect.fH / 2));
+	SendMessageW(f->window, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+	SendMessageW(f->window, WM_LBUTTONUP, 0, pos);
+	return pump(f) && xuiGetFocusWidget(f->context) == xuiFileDialogGetPathInputWidget(dialog);
+}
+
+static int open_save(const fixture_t* f, xui_file_dialog* dialog, result_t* log)
+{
+	const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = FIXTURE,
+		.sFileName = DRAFT, .sFilter = "Text|*.txt|All|*.*", .onResult = on_result, .pResultUser = log};
+	return OK(xuiSaveFileDialog(f->context, dialog, &desc)) && OK(xuiLayout(f->context));
+}
+
+static int pending(xui_file_dialog dialog, const result_t* log)
+{
+	return xuiFileDialogIsOpen(dialog) && xuiFileDialogGetResult(dialog) == XUI_FILE_DIALOG_RESULT_NONE &&
+		!xuiFileDialogGetResultPath(dialog)[0] && !xuiFileDialogGetOverwriteMsgBox(dialog) && log->count == 0;
+}
+
+static void retry_address(const fixture_t* f, unsigned scan)
+{
+	xui_file_dialog dialog = NULL;
+	result_t log = {0};
+	REQUIRE(open_save(f, &dialog, &log));
+	xui_widget address = xuiFileDialogGetPathInputWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	xui_widget combo = xuiFileDialogGetFilterComboWidget(dialog);
+	xui_widget crumb = xuiFileDialogGetPathBreadcrumbWidget(dialog);
+	int filter = xuiComboBoxGetSelected(combo);
+	REQUIRE(filter == 0 && xuiFileDialogGetEntryCount(dialog) == 1);
+	REQUIRE(tab_to(f, list) && tap(f, VK_DOWN, 0x150));
+	REQUIRE(xuiListViewGetSelected(list) == 0 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), "child"));
+	REQUIRE(edit_address(f, dialog) && OK(xuiInputSetText(address, MISSING)));
+	REQUIRE(tap(f, VK_RETURN, scan));
+	CHECK(pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), FIXTURE) &&
+		xuiGetFocusWidget(f->context) == address && xuiWidgetGetVisible(address) && !xuiWidgetGetVisible(crumb) &&
+		xuiInputGetError(address) && !strcmp(xuiInputGetText(address), MISSING) &&
+		!strcmp(xuiInputGetText(name), DRAFT) && xuiListViewGetSelected(list) == 0 &&
+		xuiComboBoxGetSelected(combo) == filter);
+
+	REQUIRE(OK(xuiInputSetText(address, CHILD)));
+	key_message(f, VK_RETURN, scan, 0);
+	REQUIRE(pump(f));
+	REQUIRE(pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), CHILD) &&
+		xuiGetFocusWidget(f->context) == list && !xuiWidgetGetVisible(address) && xuiWidgetGetVisible(crumb) &&
+		!xuiInputGetError(address) && !strcmp(xuiInputGetText(name), DRAFT) &&
+		xuiListViewGetSelected(list) == -1 && xuiComboBoxGetSelected(combo) == filter);
+	for (int i = 0; i < 3; ++i) {
+		key_message(f, VK_RETURN, scan, 0x40000000u);
+		REQUIRE(pump(f));
+	}
+	key_message(f, VK_RETURN, scan, 0xc0000000u);
+	REQUIRE(pump(f));
+	printf("address retry, %s held: open=%d callbacks=%d path='%s'\n",
+		scan & KEYPAD ? "keypad Enter" : "Enter", xuiFileDialogIsOpen(dialog), log.count, log.path);
+	if (!CHECK(pending(dialog, &log) && xuiGetFocusWidget(f->context) == list &&
+		!strcmp(xuiFileDialogGetDirectory(dialog), CHILD) && !strcmp(xuiInputGetText(name), DRAFT))) goto cleanup;
+
+	REQUIRE(tab_to(f, name) && tap(f, VK_RETURN, scan));
+	CHECK(!xuiFileDialogIsOpen(dialog) && log.count == 1 && log.code == XUI_FILE_DIALOG_RESULT_OK &&
+		!strcmp(log.path, CHILD "\\" DRAFT ".txt"));
+cleanup:
+	if (dialog) xuiFileDialogDestroy(dialog);
+}
+
+static void places_enter(const fixture_t* f)
+{
+	xui_file_dialog dialog = NULL;
+	result_t log = {0};
+	REQUIRE(open_save(f, &dialog, &log));
+	xui_widget places = xuiFileDialogGetRootListWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	REQUIRE(tab_to(f, places) && xuiTreeViewGetVisibleCount(places) > 0);
+	REQUIRE(xuiTreeViewGetSelected(places) == -1 && xuiTreeViewGetFocusIndex(places) == -1);
+	REQUIRE(tap(f, VK_RETURN, ENTER_SCAN));
+	printf("Places without an active row: open=%d callbacks=%d path='%s'\n",
+		xuiFileDialogIsOpen(dialog), log.count, log.path);
+	if (!CHECK(pending(dialog, &log) && xuiGetFocusWidget(f->context) == places &&
+		xuiTreeViewGetSelected(places) == -1 && !strcmp(xuiFileDialogGetDirectory(dialog), FIXTURE) &&
+		!strcmp(xuiInputGetText(name), DRAFT))) goto cleanup;
+
+	REQUIRE(tab_to(f, name) && tap(f, VK_RETURN, ENTER_SCAN));
+	CHECK(!xuiFileDialogIsOpen(dialog) && log.count == 1 && log.code == XUI_FILE_DIALOG_RESULT_OK &&
+		!strcmp(log.path, FIXTURE "\\" DRAFT ".txt"));
+cleanup:
+	if (dialog) xuiFileDialogDestroy(dialog);
+}
+
+static void selected_place_enter(const fixture_t* f)
+{
+	xui_file_dialog dialog = NULL;
+	result_t log = {0};
+	char directory[MAX_PATH], volume[MAX_PATH];
+	REQUIRE(GetFullPathNameA(FIXTURE, MAX_PATH, directory, NULL) > 0 &&
+		GetVolumePathNameA(directory, volume, MAX_PATH) && GetDriveTypeA(volume) == DRIVE_FIXED);
+	REQUIRE(open_save(f, &dialog, &log));
+	xui_widget places = xuiFileDialogGetRootListWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	REQUIRE(tab_to(f, places));
+	int computer = -1;
+	const char* label = xuiTranslate(f->context, XUI_TR_FILE_THIS_PC);
+	for (int i = 0; i < xuiTreeViewGetVisibleCount(places); ++i) {
+		const xui_tree_view_node_t* node = xuiTreeViewGetVisibleNode(places, i);
+		if (node && node->iParent == -1 && !strcmp(node->sText, label)) {
+			computer = node->iId;
+			break;
+		}
+	}
+	REQUIRE(computer >= 0 && OK(xuiTreeViewSetSelected(places, computer)));
+	int selects = xuiTreeViewGetSelectCount(places);
+	REQUIRE(tap(f, VK_RETURN, KEYPAD | ENTER_SCAN));
+	CHECK(xuiTreeViewGetSelectCount(places) == selects + 1 && xuiTreeViewGetSelected(places) == computer &&
+		pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), FIXTURE) &&
+		!strcmp(xuiInputGetText(name), DRAFT));
+
+	int drive = -1;
+	char path[MAX_PATH];
+	for (int i = 0; i < xuiTreeViewGetVisibleCount(places); ++i) {
+		const xui_tree_view_node_t* node = xuiTreeViewGetVisibleNode(places, i);
+		if (node && node->iParent == computer && !_stricmp(node->sText, volume)) {
+			drive = node->iId;
+			snprintf(path, sizeof(path), "%s", node->sText);
+			break;
+		}
+	}
+	REQUIRE(drive >= 0 && OK(xuiTreeViewSetSelected(places, drive)));
+	selects = xuiTreeViewGetSelectCount(places);
+	REQUIRE(tap(f, VK_RETURN, ENTER_SCAN));
+	printf("selected drive: directory='%s' callbacks=%d\n", xuiFileDialogGetDirectory(dialog), log.count);
+	CHECK(xuiTreeViewGetSelectCount(places) == selects + 1 && xuiTreeViewGetSelected(places) == drive &&
+		xuiGetFocusWidget(f->context) == places && !strcmp(xuiFileDialogGetDirectory(dialog), path) &&
+		pending(dialog, &log) && !strcmp(xuiInputGetText(name), DRAFT));
+cleanup:
+	if (dialog) xuiFileDialogDestroy(dialog);
+}
+
+static int frame(void* user)
+{
+	(void)user;
+	xui_test_proxy_state_t proxy;
+	xui_widget root;
+	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	fixture_t f = {.window = (HWND)xgePlatformNativeHandle()};
+	ran = 1;
+	REQUIRE(f.window && IsWindow(f.window));
+	xuiTestProxyInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&desc, &f.context)) && OK(xuiSetProxy(f.context, &proxy.tProxy)) &&
+		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+		OK(xuiSetRootWidget(f.context, root)));
+	retry_address(&f, ENTER_SCAN);
+	retry_address(&f, KEYPAD | ENTER_SCAN);
+	places_enter(&f);
+	selected_place_enter(&f);
+	CHECK(xgeInputEventPendingCount() == 0);
+cleanup:
+	if (f.context) xuiDestroy(f.context);
+	xgeQuit();
+	return XGE_OK;
+}
+
+int main(void)
+{
+	wchar_t name[64];
+	HDESK original = GetThreadDesktop(GetCurrentThreadId()), desktop = NULL;
+	int owns_fixture = 0, owns_child = 0, status = 1;
+	const xge_desc_t desc = {.sTitle = "FileDialog Win32 navigation Enter audit", .iWidth = WIDTH, .iHeight = HEIGHT,
+		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
+	REQUIRE((owns_fixture = !!CreateDirectoryA(FIXTURE, NULL)));
+	REQUIRE((owns_child = !!CreateDirectoryA(CHILD, NULL)));
+	swprintf(name, sizeof(name) / sizeof(name[0]), L"XUI-FileDialog-Nav-%lu", GetCurrentProcessId());
+	desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	REQUIRE(desktop && SetThreadDesktop(desktop));
+	status = xgeInit(&desc);
+	if (status == XGE_OK) {
+		status = xgeRun(frame, NULL);
+		xgeUnit();
+	}
+cleanup:
+	if (desktop) {
+		SetThreadDesktop(original);
+		CloseDesktop(desktop);
+	}
+	if (owns_child) RemoveDirectoryA(CHILD);
+	if (owns_fixture) RemoveDirectoryA(FIXTURE);
+	printf("FileDialog Win32 navigation Enter: %d checks, %d failures; frame=%d status=%d\n",
+		checks, failures, ran, status);
+	return setup_failure || status != XGE_OK || !ran ? 1 : failures ? 2 : 0;
+}
