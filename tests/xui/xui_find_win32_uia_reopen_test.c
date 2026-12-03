@@ -15,7 +15,7 @@
 #define REQUIRE(e) do { if (!(e)) { fprintf(stderr, "SETUP line %d: %s\n", __LINE__, #e); ExitProcess(2); } } while (0)
 #define HR(e) do { HRESULT hr_ = (e); if (FAILED(hr_)) { fprintf(stderr, "SETUP line %d: %s (%08lx)\n", __LINE__, #e, (unsigned long)hr_); ExitProcess(2); } } while (0)
 
-enum { PROBE_FOCUS = WM_APP + 1, PROBE_KEY, PROBE_UPDATE };
+enum { PROBE_FOCUS = WM_APP + 1, PROBE_KEY, PROBE_UPDATE, PROBE_LISTENING };
 enum { CONTROL, EDITOR, QUERY, TARGET_COUNT };
 static const wchar_t* const names[] = {L"Find audit control", L"Find audit editor", L"Find"};
 static xui_context context;
@@ -49,6 +49,13 @@ static LRESULT CALLBACK provider_proc(HWND hwnd, UINT message, WPARAM wparam, LP
 		break;
 	case PROBE_UPDATE:
 		break;
+	case PROBE_LISTENING: {
+		HMODULE module = GetModuleHandleW(L"UIAutomationCore.dll");
+		BOOL (WINAPI *listening)(void) = NULL;
+		FARPROC address = module ? GetProcAddress(module, "UiaClientsAreListening") : NULL;
+		memcpy(&listening, &address, sizeof(listening));
+		return listening ? (listening() != FALSE) : -1;
+	}
 	default:
 		return DefWindowProcW(hwnd, message, wparam, lparam);
 	}
@@ -102,6 +109,15 @@ static LONG focus_events(int target)
 	return InterlockedCompareExchange(&focus_count[target], 0, 0);
 }
 
+static LONG focus_delta(int target, LONG before)
+{
+	ULONGLONG deadline = GetTickCount64() + 1500;
+	while (focus_events(target) == before && GetTickCount64() < deadline) Sleep(20);
+	/* Leave time for a duplicate from the same transition to arrive. */
+	Sleep(300);
+	return focus_events(target) - before;
+}
+
 static IUIAutomationElement* find_element(IUIAutomation* client, IUIAutomationElement* host, int target)
 {
 	IUIAutomationCondition *named = NULL, *edit = NULL, *condition = NULL;
@@ -152,13 +168,18 @@ static int client_run(HWND hwnd, int query_only)
 		HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
 		HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ControlTypePropertyId));
 		HR(IUIAutomation_AddFocusChangedEventHandler(client, cache, &focus_sink));
+		printf("provider UiaClientsAreListening after global subscription: %lld\n",
+			(long long)SendMessageW(hwnd, PROBE_LISTENING, 0, 0));
+		LONG control_before = focus_events(CONTROL);
 		REQUIRE(SendMessageW(hwnd, PROBE_FOCUS, 0, 0));
-		Sleep(500);
+		LONG control_delta = focus_delta(CONTROL, control_before);
+		LONG editor_before = focus_events(EDITOR);
 		REQUIRE(SendMessageW(hwnd, PROBE_FOCUS, 1, 0));
-		Sleep(500);
-		observable = focus_events(CONTROL) > 0 && focus_events(EDITOR) > 0;
-		printf("notification control: button=%ld editor=%ld (%s)\n", focus_events(CONTROL), focus_events(EDITOR),
+		LONG editor_delta = focus_delta(EDITOR, editor_before);
+		observable = control_delta > 0 && editor_delta > 0;
+		printf("notification control: button=%ld editor=%ld (%s)\n", control_delta, editor_delta,
 			observable ? "observable" : "inconclusive: control focus callbacks not delivered");
+		if (observable) check("control transitions emit one callback each", control_delta == 1 && editor_delta == 1);
 	}
 	check("initial editor has focus", focused(edit));
 
@@ -172,8 +193,7 @@ static int client_run(HWND hwnd, int query_only)
 		IUIAutomationValuePattern_Release(value);
 	} else check("query exposes Value", 0);
 	REQUIRE(SendMessageW(hwnd, PROBE_UPDATE, 0, 0));
-	if (!query_only) Sleep(500);
-	if (observable) check("open emits one query focus notification", focus_events(QUERY) - before == 1);
+	if (observable) check("open emits one query focus notification", focus_delta(QUERY, before) == 1);
 
 	before = focus_events(EDITOR);
 	REQUIRE(SendMessageW(hwnd, PROBE_KEY, XUI_KEY_ESCAPE, 0));
@@ -181,8 +201,7 @@ static int client_run(HWND hwnd, int query_only)
 	check("Escape hides the query from the remote tree", !hidden);
 	check("Escape returns provider focus to the editor", focused(edit) && !focused(query));
 	if (hidden) IUIAutomationElement_Release(hidden);
-	if (!query_only) Sleep(500);
-	if (observable) check("close emits one editor focus notification", focus_events(EDITOR) - before == 1);
+	if (observable) check("close emits one editor focus notification", focus_delta(EDITOR, before) == 1);
 
 	before = focus_events(QUERY);
 	REQUIRE(SendMessageW(hwnd, PROBE_KEY, 'F', XUI_MOD_CTRL));
@@ -197,8 +216,14 @@ static int client_run(HWND hwnd, int query_only)
 		IUIAutomationValuePattern_Release(value);
 	}
 	check("reopen preserves the query value", text && !wcscmp(text, draft));
-	if (!query_only) Sleep(500);
-	if (observable) check("reopen emits one query focus notification", focus_events(QUERY) - before == 1);
+	if (observable) {
+		check("reopen emits one query focus notification", focus_delta(QUERY, before) == 1);
+		LONG total = focus_events(CONTROL) + focus_events(EDITOR) + focus_events(QUERY);
+		for (unsigned i = 0; i < 8; ++i) REQUIRE(SendMessageW(hwnd, PROBE_UPDATE, 0, 0));
+		Sleep(300);
+		check("idle frames emit no duplicate focus notifications",
+			total == focus_events(CONTROL) + focus_events(EDITOR) + focus_events(QUERY));
+	}
 	if (!query_only) printf("recorded focus callbacks: button=%ld editor=%ld query=%ld\n",
 		focus_events(CONTROL), focus_events(EDITOR), focus_events(QUERY));
 	printf("FIND remote UIA: %u checks, %u failures, focus notifications %s\n", checks, failures,
@@ -223,19 +248,30 @@ int main(int argc, char** argv)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
 	int query_only = argc == 2 && !strcmp(argv[1], "--query-only");
+	int offscreen = argc == 2 && !strcmp(argv[1], "--offscreen");
 	if ((argc == 3 || (argc == 4 && !strcmp(argv[3], "--query-only"))) && !strcmp(argv[1], "--client"))
 		return client_run((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), argc == 4);
-	REQUIRE(argc == 1 || query_only);
+	REQUIRE(argc == 1 || query_only || offscreen);
 	wchar_t desktop_name[64], executable[MAX_PATH], command[MAX_PATH + 100];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
-	REQUIRE(swprintf(desktop_name, COUNT(desktop_name), L"XUI-FindReopen-%lu", GetCurrentProcessId()) > 0);
-	HDESK desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
-	REQUIRE(desktop && SetThreadDesktop(desktop));
+	HDESK desktop = NULL;
+	int x = 0, y = 0;
+	if (offscreen) {
+		REQUIRE(GetUserObjectInformationW(original, UOI_NAME, desktop_name, sizeof(desktop_name), NULL));
+		x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
+		y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+	} else {
+		REQUIRE(swprintf(desktop_name, COUNT(desktop_name), L"XUI-FindReopen-%lu", GetCurrentProcessId()) > 0);
+		desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
+		REQUIRE(desktop && SetThreadDesktop(desktop));
+	}
+	printf("provider desktop mode: %s\n", offscreen ? "offscreen, non-activating" : "private desktop");
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	WNDCLASSW wc = {.lpfnWndProc = provider_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"XUI.FindReopen"};
 	REQUIRE(RegisterClassW(&wc));
-	HWND hwnd = CreateWindowW(wc.lpszClassName, L"Find remote UIA provider", WS_OVERLAPPEDWINDOW,
-		0, 0, 920, 700, NULL, NULL, wc.hInstance, NULL);
+	HWND hwnd = CreateWindowExW(offscreen ? WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW : 0,
+		wc.lpszClassName, L"Find remote UIA provider", WS_OVERLAPPEDWINDOW,
+		x, y, 920, 700, NULL, NULL, wc.hInstance, NULL);
 	RECT bounds;
 	REQUIRE(hwnd && GetClientRect(hwnd, &bounds));
 
@@ -260,9 +296,15 @@ int main(int argc, char** argv)
 		xuiWidgetSetAccessibleName(control, "Find audit control") == XUI_OK);
 	REQUIRE(xuiLayout(context) == XUI_OK && xuiSetFocusWidget(context, editor) == XUI_OK);
 	REQUIRE(xuiInternalNativeAccessibilityBind(context, hwnd, (xui_rect_t){0, 0, bounds.right, bounds.bottom}) == XUI_OK);
-	ShowWindow(hwnd, SW_SHOW);
-	SetActiveWindow(hwnd);
-	SetFocus(hwnd);
+	if (offscreen) {
+		RECT window;
+		REQUIRE(SetWindowPos(hwnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW));
+		REQUIRE(GetWindowRect(hwnd, &window) && window.left >= x && GetForegroundWindow() != hwnd);
+	} else {
+		ShowWindow(hwnd, SW_SHOW);
+		SetActiveWindow(hwnd);
+		SetFocus(hwnd);
+	}
 	frame();
 
 	DWORD length = GetModuleFileNameW(NULL, executable, COUNT(executable));
@@ -286,13 +328,16 @@ int main(int argc, char** argv)
 	}
 	REQUIRE(GetExitCodeProcess(child.hProcess, &status));
 	CloseHandle(child.hProcess);
+	if (offscreen) REQUIRE(GetForegroundWindow() != hwnd);
 	xuiDestroy(context);
 	xuiCodeFindScopeDestroy(scope);
 	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
 	DestroyWindow(hwnd);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
-	SetThreadDesktop(original);
-	CloseDesktop(desktop);
+	if (desktop) {
+		SetThreadDesktop(original);
+		CloseDesktop(desktop);
+	}
 	return (int)status;
 }
