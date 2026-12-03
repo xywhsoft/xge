@@ -21,7 +21,7 @@ int main(void) { return 0; }
     fprintf(stderr, "%d: %s: 0x%08lx\n", __LINE__, #e, (unsigned long)h_); exit(1); } } while (0)
 
 enum { GET_READS = WM_APP + 1, MUTATE, REPLACE_PROVIDER, RESET, DESTROY, SET_DOCUMENT_MODE,
-    BEGIN_CACHE_BUDGET, END_CACHE_BUDGET };
+    BEGIN_CACHE_BUDGET, END_CACHE_BUDGET, SET_TEST_DPI, ENABLE_DOCUMENT_ANCESTOR, REBIND_FIXTURE };
 enum { NAV_DEFAULT, NAV_MEASURE, NAV_DOCUMENT, NAV_SOURCE, NAV_CACHE_BUDGET, NAV_METADATA };
 static xui_context context;
 static xui_widget source;
@@ -49,6 +49,29 @@ static void mutate_document(void)
     REQUIRE(xuiDocumentTxnDeleteNode(t, first_paragraph) == XUI_OK);
     REQUIRE(xuiDocumentTxnCommit(t, NULL) == XUI_OK);
     xuiDocumentTxnRelease(t);
+}
+
+static uint64_t first_child(xui_document model)
+{
+    xui_document_snapshot snapshot;
+    uint64_t child;
+    REQUIRE(xuiDocumentAcquireSnapshot(model, &snapshot) == XUI_OK);
+    REQUIRE(xuiDocumentSnapshotGetChild(snapshot, XUI_DOCUMENT_ROOT, 0, &child) == XUI_OK);
+    xuiDocumentSnapshotRelease(snapshot);
+    return child;
+}
+
+static void replace_document(void)
+{
+    static const char text[] = "Replacement paragraph\n";
+    xui_doc_desc_t desc = {.iSize = sizeof(desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
+    xui_document next;
+    REQUIRE(xuiDocumentCreate(&desc, &next) == XUI_OK);
+    REQUIRE(xuiDocumentLoadMarkdown(next, text, sizeof(text) - 1) == XUI_OK);
+    REQUIRE(first_child(document) == first_child(next));
+    REQUIRE(xuiDocumentViewSetDocument(source, next) == XUI_OK);
+    xuiDocumentRelease(next);
+    REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0) == XUI_OK);
 }
 #endif
 
@@ -114,6 +137,14 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
     case SET_DOCUMENT_MODE:
         REQUIRE(xuiDocumentViewSetMode(source, (uint32_t)wp) == XUI_OK);
         return 1;
+    case SET_TEST_DPI:
+        REQUIRE(xuiSetVirtualDpi(context, (float)wp / 100.0f) == XUI_OK);
+        REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0) == XUI_OK);
+        return 1;
+    case ENABLE_DOCUMENT_ANCESTOR:
+        REQUIRE(xuiWidgetSetEnabled(xuiWidgetGetParent(source), !!wp) == XUI_OK);
+        return 1;
+    case REBIND_FIXTURE: replace_document(); return 1;
 #endif
     case REPLACE_PROVIDER:
         REQUIRE(xuiWidgetSetAccessibilityProvider(source, node_count, get_node, NULL,
@@ -308,7 +339,8 @@ static void expect_document_metadata(IUIAutomationElement* node, const wchar_t* 
     REQUIRE(actual == type && control && content);
 }
 
-static void check_document_metadata(IUIAutomationTreeWalker* walker, IUIAutomationElement* tree)
+static void check_document_metadata(IUIAutomation* client, IUIAutomationTreeWalker* walker,
+    IUIAutomationElement* root, IUIAutomationElement* tree, HWND window)
 {
     IUIAutomationElement *para = NULL, *word = NULL, *link = NULL, *image = NULL, *heading = NULL;
     RECT bounds;
@@ -325,6 +357,33 @@ static void check_document_metadata(IUIAutomationTreeWalker* walker, IUIAutomati
     expect_document_metadata(heading, L"Heading", UIA_TextControlTypeId);
     HR(IUIAutomationElement_get_CurrentBoundingRectangle(link, &bounds));
     REQUIRE(bounds.right > bounds.left && bounds.bottom > bounds.top);
+
+    LONG link_id = serial(link), para_id = serial(para);
+    static const WPARAM scales[] = {125, 200, 100};
+    for (size_t i = 0; i < COUNT(scales); ++i) {
+        REQUIRE(SendMessageW(window, SET_TEST_DPI, scales[i], 0) == 1);
+        expect_document_metadata(link, L"link", UIA_HyperlinkControlTypeId);
+        HR(IUIAutomationElement_get_CurrentBoundingRectangle(link, &bounds));
+        REQUIRE(bounds.right > bounds.left && bounds.bottom > bounds.top && serial(link) == link_id);
+    }
+    for (WPARAM enabled = 0; enabled <= 1; ++enabled) {
+        BOOL actual;
+        REQUIRE(SendMessageW(window, ENABLE_DOCUMENT_ANCESTOR, enabled, 0) == 1);
+        expect_name(link, L"link");
+        HR(IUIAutomationElement_get_CurrentIsEnabled(link, &actual));
+        REQUIRE(!!actual == !!enabled);
+    }
+    REQUIRE(SendMessageW(window, REBIND_FIXTURE, 0, 0) == 1);
+    expect_stale(link);
+    expect_stale(para);
+    expect_stale(tree);
+    IUIAutomationElement* replacement = find_named(client, root, TreeScope_Children, L"Virtual source");
+    IUIAutomationElement* new_para = NULL;
+    HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, replacement, &new_para));
+    expect_document_metadata(new_para, L"Replacement paragraph", UIA_TextControlTypeId);
+    REQUIRE(serial(new_para) != para_id);
+    IUIAutomationElement_Release(new_para);
+    IUIAutomationElement_Release(replacement);
     IUIAutomationElement_Release(heading);
     IUIAutomationElement_Release(image);
     IUIAutomationElement_Release(link);
@@ -352,7 +411,7 @@ static int run_client(HWND window, int width, int mode)
         goto release_client;
     }
     if (mode == NAV_METADATA) {
-        check_document_metadata(walker, tree);
+        check_document_metadata(client, walker, root, tree, window);
         goto release_client;
     }
     bool document_mode = mode == NAV_DOCUMENT || mode == NAV_SOURCE;
