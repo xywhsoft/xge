@@ -1682,3 +1682,20 @@ Linux 默认发布版增量构建重编 31 个翻译单元，通过 TreeView 模
 最终 Windows 合并 DLL 从提交快照重编 6 个生产翻译单元，6,576 个命名导出及序号不变；**284/284** 回归通过（含 1,280 张原生弹层图像）。其中 TimelineView 订阅模式 37/37，TreeView 事件 20/20、选区 6/6，Chart 量程 73/73，DocumentView 主动定位 19/19。`UI_MIN` 和分别禁用 TreeView／FileDialog、Chart／TimelineView、文档 UI 的严格编译通过。
 
 完整控件级 Windows 自动化验收仍为 **43/66**。TreeView 仍需补 UIA `AddToSelection`／`RemoveFromSelection` 和逐项状态变化审计；Chart 仍需验证原生数据点选择容器（当前 Chart 根是 `Group`，点暴露 `SelectionItem`）；TimelineView 仍待核查非当前帧的原生语义与偶发通知时序；DocumentView 的主动定位未在私有桌面验证 Windows 全局焦点回调。
+
+## 第一百一十二批：选区身份与迟到的菜单请求
+
+三个子智能体并行检查 Chart、Workflow 和 PropertyGrid；主线处理 TreeView 选区操作和 Chart 共享 UIA 桥。对照为第 111 批 `d2afa6a3` 的 Windows 发布 DLL。
+
+| 控件 | 缺陷与修复 | Windows 验证 |
+| --- | --- | --- |
+| TreeView | 支持原生 `AddToSelection`／`RemoveFromSelection`。单选冲突不改选区；移除最后一项仍保留独立焦点；添加隐藏节点先展开分支，再按稳定 ID 复核。 `6dca2c79` | 同一进程外 EXE 的 `--membership` 从 8/19 到 19/19，候选连续两轮通过；移除只发一次树选区失效和一次对应行移除通知。默认事件 20/20、16,384 节点选区 6/6。 |
+| Workflow | 托管菜单回调的 Hold 之后，除模型绑定与几何外，还检查嵌入画布仍拥有焦点且允许输入；否则不执行原请求。 `4ecb3243` | [私有桌面探针](../../tests/xui/run_workflow_win32_reentry_audit.ps1) 三轮各为 86/90 → 90/90，覆盖键盘发起后禁用、隐藏或换焦，以及右键发起后禁用。选区未改变，Hold/Drop 平衡，恢复焦点后可重新请求。13 个 Workflow／FlowGraph 伴随用例通过。 |
+| PropertyGrid | UIA 单元格以模型槽及代次标识，与可见行坐标分离。折叠中的旧句柄不得操作其他属性，重新展开恢复同一身份，清空退役。 `8d54a5a3` | [Windows UIA 探针](../../tests/xui/run_property_grid_round112_audit.ps1) 同一 EXE 从 9/21 到 21/21；128 对暖态读取、32 次选择回调内重入读取、提交／取消后的单元格回焦，以及六个既有伴随用例通过。 |
+| Chart | 图表根仍为 Group，仅内置提供器暴露单选容器。裁剪不清除选择，图例只保留 Toggle；隐藏或退役的点不再返回。按稳定 ID 定位点，混合正值和非正值饼图复用紧凑索引。 `462199c9` | [进程外 UIA 探针](../../tests/xui/run_chart_win32_selection_audit.ps1) 原版缺根 Selection 且图例错误暴露 SelectionItem，新版 22/22；原有身份和尾部间隙分别 18/18、13/13。选择和移除各收到一次对应子项事件与一次根失效通知；重复动作不重发。10 万点的 32 对末项选区／名称查询约 7.9 ms，基线缺该接口，不作速度对照。 |
+
+Ubuntu/WSL 从提交源码快照增量构建默认发布库，重编 144 个翻译单元，复用 2 个；通过 TreeView 模型与 18,000 节点暖态弹窗、Chart 65,536 点范围查询（125/125），以及 PropertyGrid、Workflow Widget 模型测试。
+
+Windows 合并 DLL 从提交快照重编 5 个生产翻译单元，6,576 个命名导出及序号均不变。全量首跑 **286/287**，唯一未通过的是既有 ComboBox 私有桌面默认 UIA 模式触发 120 秒外层超时；其模型与跨进程模式通过。同一 EXE 交替对照重跑，基线和合并版各 2/2 通过，没有重现超时，原因未定。最终 **287 项均有合并版通过记录**，保留首次超时日志；含 1,280 张原生弹层图像。严格编译通过 `UI_MIN`，以及分别关闭 Chart、TreeView／FileDialog、PropertyGrid／Workflow、ListView／InventoryGrid 及其依赖的配置。
+
+完整控件级 Windows 自动化验收仍为 **43/66**。TreeView 的逐项启用及勾选通知、Chart 隐藏／退役时的系统事件、PropertyGrid 分类的原生展开折叠及全局回焦通知仍待专项；Workflow 本轮没测进程外 UIA 通知。没有物理设备、实际读屏、跨屏 DPI 或 Wayland 验证。
