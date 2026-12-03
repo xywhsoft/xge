@@ -8,14 +8,17 @@
 
 enum { WIDTH = 320, HEIGHT = 280, COUNT = 18, FIRST = 100, FOCUSED = 102, LAST = FIRST + COUNT - 1 };
 enum { SELECTED = 701, FOCUS = 1702, SIBLING = 903, HIDDEN = 2904 };
+enum { KEEP_TREE, MOVE_FOCUS, HIDE_TREE, DISABLE_TREE };
 
 typedef struct fixture_t {
 	HWND window;
 	xui_context context;
 	xui_widget tree;
+	xui_widget sibling;
 	int ids[COUNT];
 	int calls, id, index;
 	int select_calls, reorder_on_select, refresh_status;
+	int select_effect, effect_status;
 	float x, y;
 } fixture_t;
 
@@ -62,6 +65,11 @@ static void on_select(xui_widget tree, int id, void* user)
 		f->ids[0] = f->ids[1];
 		f->ids[1] = id;
 		f->refresh_status = xuiTreeViewRefreshAdapter(tree);
+	}
+	switch (f->select_effect) {
+	case MOVE_FOCUS: f->effect_status = xuiSetFocusWidget(f->context, f->sibling); break;
+	case HIDE_TREE: f->effect_status = xuiWidgetSetVisible(tree, 0); break;
+	case DISABLE_TREE: f->effect_status = xuiWidgetSetEnabled(tree, 0); break;
 	}
 }
 
@@ -220,6 +228,39 @@ cleanup:
 	return;
 }
 
+static void check_menu_after_select(fixture_t* f, int effect, const char* label)
+{
+	REQUIRE(OK(xuiTreeViewSetSelected(f->tree, -1)) && OK(xuiSetFocusWidget(f->context, f->tree)));
+	const int index = xuiTreeViewGetVisibleIndexOfId(f->tree, FIRST);
+	REQUIRE(index >= 0);
+	const POINT click = item_point(f, index, 70, 10);
+	const int select_calls = f->select_calls;
+	f->calls = 0;
+	f->select_effect = effect;
+	REQUIRE(mouse(f, WM_RBUTTONDOWN, MK_RBUTTON, click) && mouse(f, WM_RBUTTONUP, 0, click));
+	f->select_effect = KEEP_TREE;
+	REQUIRE(OK(f->effect_status) && f->select_calls == select_calls + 1 &&
+		xuiTreeViewGetSelected(f->tree) == FIRST &&
+		(effect == MOVE_FOCUS ? xuiGetFocusWidget(f->context) == f->sibling :
+		 effect == HIDE_TREE ? !xuiWidgetGetEffectiveVisible(f->tree) :
+		 !xuiWidgetGetEffectiveEnabled(f->tree)));
+	printf("%s: selected=%d select-callbacks=%d menu-callbacks=%d\n",
+		label, xuiTreeViewGetSelected(f->tree), f->select_calls - select_calls, f->calls);
+	if (f->calls != 0) {
+		++behavior_failures;
+		printf("FAIL %s: menu ran after onSelect invalidated its input target\n", label);
+	}
+
+	f->calls = 0;
+	REQUIRE(OK(xuiWidgetSetVisible(f->tree, 1)) && OK(xuiWidgetSetEnabled(f->tree, 1)) &&
+		OK(xuiLayout(f->context)) && mouse(f, WM_RBUTTONDOWN, MK_RBUTTON, click) &&
+		mouse(f, WM_RBUTTONUP, 0, click));
+	CHECK(f->calls == 1 && f->id == FIRST && f->index == index && f->x == click.x && f->y == click.y &&
+		f->select_calls == select_calls + 1 && xuiGetFocusWidget(f->context) == f->tree);
+cleanup:
+	f->select_effect = KEEP_TREE;
+}
+
 static void run(HWND window, int enabled_focus)
 {
 	fixture_t f = {.window = window};
@@ -280,6 +321,13 @@ static void run(HWND window, int enabled_focus)
 	REQUIRE(OK(xuiTreeViewSetSelected(f.tree, -1)) && key(&f, VK_APPS, 0x15d));
 	printf("no row: row=%d anchor=(%g,%g)\n", f.id, f.x, f.y);
 	CHECK(f.calls == 1 && f.id == -1 && f.index == -1 && f.x == world.fX && f.y == world.fY + world.fH);
+
+	REQUIRE(OK(xuiWidgetCreate(f.context, &f.sibling)) && OK(xuiWidgetAddChild(root, f.sibling)) &&
+		OK(xuiWidgetSetRect(f.sibling, (xui_rect_t){220, 86, 60, 24})) &&
+		OK(xuiWidgetSetFocusable(f.sibling, 1)) && OK(xuiLayout(f.context)));
+	check_menu_after_select(&f, MOVE_FOCUS, "onSelect-focus-sibling");
+	check_menu_after_select(&f, HIDE_TREE, "onSelect-hide-tree");
+	check_menu_after_select(&f, DISABLE_TREE, "onSelect-disable-tree");
 cleanup:
 	if (f.context) CHECK(OK(xuiDestroyChecked(f.context)));
 }
