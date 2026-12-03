@@ -8,6 +8,7 @@
 #include "xui_document_web_internal.h"
 #include "xui_document_accessible_internal.h"
 #include "xui_document_ui.h"
+#include "xui_native_accessibility_internal.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -2666,6 +2667,49 @@ static int __xuiMessageFindAccessibleRow(const xui_message_list_data_t* pData, u
 	}
 	return -1;
 }
+
+#ifdef _WIN32
+static xui_message_list_data_t* __xuiMessageBuiltInAccessibleData(xui_widget pWidget)
+{
+	xui_message_list_data_t* pData = __xuiMessageListGetData(pWidget);
+	return pData && pWidget->onAccessibleCount == __xuiMessageAccessibleCount &&
+		pWidget->onAccessibleGet == __xuiMessageAccessibleGet && pWidget->pAccessibleUser == pData ?
+		pData : NULL;
+}
+
+int xuiInternalMessageListAccessibleRow(xui_widget pWidget, uint64_t iId)
+{
+	xui_message_list_data_t* pData = __xuiMessageBuiltInAccessibleData(pWidget);
+	return pData ? __xuiMessageFindAccessibleRow(pData, iId) : -1;
+}
+
+int xuiInternalMessageListAccessibleSelection(xui_widget pWidget, uint64_t* pId, int* pIndex)
+{
+	xui_message_list_data_t* pData = __xuiMessageBuiltInAccessibleData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
+	if ( pId == NULL || pIndex == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	*pId = 0;
+	*pIndex = -1;
+	const int iRow = pData->iSelected;
+	if ( iRow < 0 || iRow >= pData->iNodeCount ) return XUI_OK;
+	uint64_t iOrdinal = (uint64_t)iRow + 1;
+	/* Only expanded embedded documents before the selected message shift its ordinal. */
+	for ( xui_message_document_binding_t* pBinding = pData->pFirstDocument;
+	      pBinding != NULL && pBinding->iIndex < iRow; pBinding = pBinding->pNextDocument ) {
+		xui_message_node_data_t* pNode = &pData->arrNodes[pBinding->iIndex];
+		if ( !__xuiMessageAccessibleDocumentExposed(pNode) ) continue;
+		int iRet = __xuiMessageAccessibleBuildDocument(pData, pNode);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( iOrdinal >= INT_MAX || pBinding->iAccessibleNodeCount >= INT_MAX - iOrdinal )
+			return XUI_ERROR_OUT_OF_MEMORY;
+		iOrdinal += pBinding->iAccessibleNodeCount;
+	}
+	if ( iOrdinal >= INT_MAX ) return XUI_ERROR_OUT_OF_MEMORY;
+	*pIndex = (int)iOrdinal;
+	*pId = pData->arrNodes[iRow].iAccessibleId;
+	return XUI_OK;
+}
+#endif
 
 static int __xuiMessageAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)

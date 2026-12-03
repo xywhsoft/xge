@@ -1637,6 +1637,22 @@ static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_i
     if (FAILED(hr)) return native_end(context, hr);
     if (a.iState & XUI_ACCESSIBLE_STATE_DISABLED)
         return native_end(context, (HRESULT)UIA_E_ELEMENTNOTENABLED);
+#if XUI_ENABLE_MESSAGE_LIST
+    if (a.iParentId == 1) {
+        int row = xuiInternalMessageListAccessibleRow(n->widget, n->id);
+        if (row >= 0) {
+            int current = xuiMessageListGetSelected(n->widget);
+            if (!(a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION)) ||
+                (operation == ITEM_ADD && current >= 0 && current != row))
+                return native_end(context, (HRESULT)UIA_E_INVALIDOPERATION);
+            if (operation == ITEM_REMOVE) {
+                if (current != row) return native_end(context, S_OK);
+                row = -1;
+            }
+            return native_end(context, action_result(xuiMessageListSetSelected(n->widget, row)));
+        }
+    }
+#endif
     if (a.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON) {
         if (operation != ITEM_SELECT) {
             if (a.iState & XUI_ACCESSIBLE_STATE_READONLY)
@@ -1729,7 +1745,14 @@ static HRESULT STDMETHODCALLTYPE selection_item_selected(ISelectionItemProvider*
     *out = FALSE;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
     hr = read_node(n, &a);
-    if (SUCCEEDED(hr)) *out = (a.iState & XUI_ACCESSIBLE_STATE_SELECTED) ? TRUE : FALSE;
+    if (SUCCEEDED(hr)) {
+#if XUI_ENABLE_MESSAGE_LIST
+        int row = a.iParentId == 1 ? xuiInternalMessageListAccessibleRow(n->widget, n->id) : -1;
+        if (row >= 0) *out = xuiMessageListGetSelected(n->widget) == row;
+        else
+#endif
+            *out = (a.iState & XUI_ACCESSIBLE_STATE_SELECTED) ? TRUE : FALSE;
+    }
     return native_end(context, hr);
 }
 static bool tree_item_selection_root(xui_widget widget, int role, uint64_t* id)

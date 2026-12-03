@@ -40,6 +40,11 @@ int xuiInternalTableViewAccessiblePoint(xui_widget, double x, double y, int* ind
 /* Logical Grid coordinates include hidden columns. Custom providers delegate. */
 int xuiInternalTableViewAccessibleGridItem(xui_widget, int row, int column, int* index, uint64_t* id);
 #endif
+#if XUI_ENABLE_MESSAGE_LIST
+int xuiInternalMessageListAccessibleSelection(xui_widget, uint64_t* id, int* index);
+/* Only outer message rows belong to the native List's selection. */
+int xuiInternalMessageListAccessibleRow(xui_widget, uint64_t id);
+#endif
 enum {
     XUI_NATIVE_WINDOW_PRESENT = 1u,
     XUI_NATIVE_WINDOW_CAN_MAXIMIZE = 2u,

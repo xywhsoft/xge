@@ -31,7 +31,7 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
     *out = NULL;
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
-#if XUI_ENABLE_ICON_PICKER || XUI_ENABLE_CASCADER || XUI_ENABLE_TREE_VIEW || XUI_ENABLE_CHART
+#if XUI_ENABLE_ICON_PICKER || XUI_ENABLE_CASCADER || XUI_ENABLE_TREE_VIEW || XUI_ENABLE_CHART || XUI_ENABLE_MESSAGE_LIST
     if (node->id == 1) {
         uint64_t selected_id;
         int selected_index;
@@ -50,6 +50,10 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
 #if XUI_ENABLE_CHART
         if (status == XUI_ERROR_UNSUPPORTED)
             status = xuiInternalChartResolveAccessibleSelection(node->widget, &selected_id, &selected_index);
+#endif
+#if XUI_ENABLE_MESSAGE_LIST
+        if (status == XUI_ERROR_UNSUPPORTED)
+            status = xuiInternalMessageListAccessibleSelection(node->widget, &selected_id, &selected_index);
 #endif
         if (status != XUI_ERROR_UNSUPPORTED) {
             resolved = true;
