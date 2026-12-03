@@ -15,6 +15,8 @@ bool xuiInternalAccessibilityHasNodeProvider(xui_widget);
 #define XUI_RANGE_SLIDER_ACCESSIBLE_END_ID 3u
 #if defined(_WIN32)
 #if XUI_ENABLE_DOCUMENT_VIEW
+/* After the provider count, false delegates; true returns the built-in index or -1. */
+bool xuiInternalDocumentViewAccessibleNodeIndex(xui_widget widget, uint64_t id, int* index);
 enum xui_native_doc_relation {
     XUI_NATIVE_DOC_FIRST_CHILD,
     XUI_NATIVE_DOC_LAST_CHILD,

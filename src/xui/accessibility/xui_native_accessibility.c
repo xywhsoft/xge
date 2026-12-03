@@ -334,6 +334,17 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint, xui_a
         xuiWidgetGetAccessibleNode(widget, *hint, out) == XUI_OK && out->iId == id)
         return S_OK;
     *hint = -1;
+#if XUI_ENABLE_DOCUMENT_VIEW
+    int document_index;
+    if (xuiInternalDocumentViewAccessibleNodeIndex(widget, id, &document_index)) {
+        if (document_index >= 0 && document_index < count &&
+            xuiWidgetGetAccessibleNode(widget, document_index, out) == XUI_OK && out->iId == id) {
+            *hint = document_index;
+            return S_OK;
+        }
+        return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+    }
+#endif
     for (i = 0; i < count; i++) {
         if (xuiWidgetGetAccessibleNode(widget, i, out) != XUI_OK)
             return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;

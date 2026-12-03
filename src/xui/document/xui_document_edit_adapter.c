@@ -1369,22 +1369,40 @@ static int doc_view_accessible_get(xui_widget w, int index, xui_accessible_node_
     return XUI_OK;
 }
 #if defined(_WIN32)
+static const doc_view_data* doc_view_accessible_warm_index(xui_widget widget)
+{
+    if (!xuiInternalWidgetIsValid(widget) || widget->onAccessibleGet != doc_view_accessible_get ||
+        widget->onAccessibleCount != doc_view_accessible_count)
+        return NULL;
+    const doc_view_data* view = widget->pAccessibleUser;
+    if (!view || !view->renderer || view->renderer->mode != XUI_DOC_VISUAL || view->needs_sync ||
+        !view->accessible_cache || !view->accessible_ids)
+        return NULL;
+    xui_document_snapshot snapshot = view->renderer->snapshot;
+    if (!snapshot || view->accessible_identity != snapshot->identity ||
+        view->accessible_revision != snapshot->revision)
+        return NULL;
+    return view;
+}
+
+bool xuiInternalDocumentViewAccessibleNodeIndex(xui_widget widget, uint64_t id, int* index)
+{
+    const doc_view_data* view = doc_view_accessible_warm_index(widget);
+    if (!view) return false;
+    const doc_accessible_entry* entry = doc_view_accessible_find(view, id);
+    *index = entry ? (int)(entry - view->accessible_cache->entries) : -1;
+    return true;
+}
+
 bool xuiInternalDocumentViewAccessibleRelation(xui_widget widget, uint64_t source_id,
     int source_index, int count, enum xui_native_doc_relation relation,
     int* target_index, uint64_t* target_id)
 {
-    if (!xuiInternalWidgetIsValid(widget) || widget->onAccessibleGet != doc_view_accessible_get ||
-        widget->onAccessibleCount != doc_view_accessible_count)
-        return false;
-    const doc_view_data* view = widget->pAccessibleUser;
-    if (!view || !view->renderer || view->renderer->mode != XUI_DOC_VISUAL ||
-        !view->accessible_cache || !view->accessible_ids || view->accessible_count != (uint64_t)count ||
-        source_index < 0 || source_index >= count || view->accessible_ids[source_index] != source_id)
+    const doc_view_data* view = doc_view_accessible_warm_index(widget);
+    if (!view || view->accessible_count != (uint64_t)count || source_index < 0 ||
+        source_index >= count || view->accessible_ids[source_index] != source_id)
         return false;
     xui_document_snapshot snapshot = view->renderer->snapshot;
-    if (!snapshot || view->accessible_identity != snapshot->identity ||
-        view->accessible_revision != snapshot->revision)
-        return false;
     doc_index* index = snapshot->state->index;
     const doc_node* node = doc_index_get(index, source_id);
     const doc_accessible_entry* entries = view->accessible_cache->entries;
