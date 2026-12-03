@@ -2214,7 +2214,8 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
         (void)uia_event(&node->simple, UIA_Selection_InvalidatedEventId);
         raise_virtual_selection(node, change);
         if (native_event_target_alive(node) && SUCCEEDED(read_node(node, &accessible)) &&
-            accessible.iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX &&
+            (accessible.iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX ||
+             accessible.iRole == XUI_ACCESSIBLE_ROLE_DOCUMENT) &&
             !(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED) && text_pattern_supported(node) &&
             native_event_target_alive(node))
             (void)uia_event(&node->simple, UIA_Text_TextSelectionChangedEventId);
