@@ -2610,7 +2610,9 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 	memcpy(pData->arrItems, arrNew, sizeof(arrNew));
 	pData->iItemCount = iCount;
 	pData->iPressed = -1;
-	if ( !bSameRows || iOldHover < 0 ) pData->iHover = __xuiMenuNextEnabled(pData, -1, 1);
+	/* ComboBox lists restart at their first enabled option on a bulk change. */
+	if ( !bSameRows || iOldHover < 0 || pData->pComboOwner != NULL )
+		pData->iHover = __xuiMenuNextEnabled(pData, -1, 1);
 	else if ( !__xuiMenuItemEnabled(&pData->arrItems[iOldHover]) )
 		pData->iHover = __xuiMenuNextEnabled(pData, iOldHover, 1);
 	pData->bMeasureDirty = 1;
@@ -2629,7 +2631,8 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 		pData->bLastPointer = 0;
 	}
 	iGeneration = pData->iItemsGeneration;
-	if ( iOldHover != pData->iHover || (!bSameRows && pData->iHover >= 0) )
+	/* ComboBox reveals its hover after publishing the matching option data. */
+	if ( pData->pComboOwner == NULL && (iOldHover != pData->iHover || (!bSameRows && pData->iHover >= 0)) )
 		iRet = __xuiMenuEnsureItemVisible(pData, pData->iHover);
 	if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pWidget) != pData ||
 	     pData->iItemsGeneration != iGeneration ) {
