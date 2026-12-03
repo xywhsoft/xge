@@ -1,6 +1,9 @@
-#define XRT_MODULE_ALL
+#if defined(XUI_FLOW_GRAPH_SHARED_MEMDEBUG) && !defined(XRT_MODULE_MEMORY_DEBUG)
+#define XRT_MODULE_MEMORY_DEBUG
+#endif
 #include "xui.h"
 #include "xui_test_proxy.h"
+#undef NDEBUG
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -36,10 +39,18 @@ static void aliases(void)
     xui_context ctx=context();xui_widget first=canvas(ctx),second=canvas(ctx);
     xui_flow_graph graph=(xui_flow_graph)(uintptr_t)1,raw=xuiFlowGraphWidgetGetGraph(first);
     assert(raw && !xuiFlowGraphIsOwned(raw));
-    assert(xrtMemDebugFailAfter(0));
+    xallocationbudget* budget=NULL;
+    xallocationscope scope={0};
+    xallocationbudgetinfo info={.Size=sizeof(info)};
+    assert(xrtAllocationBudgetCreate(1,&budget) && xrtAllocationBudgetEnter(budget,&scope));
     assert(xuiFlowGraphWidgetGetGraphOwned(first,&graph)==XUI_ERROR_OUT_OF_MEMORY);
-    assert(graph==(xui_flow_graph)(uintptr_t)1 && xrtMemDebugFailTriggered());
-    xrtMemDebugFailClear();xrtClearError();assert(!xuiFlowGraphIsOwned(raw));
+    assert(xrtAllocationBudgetLeave(&scope));
+    xrtClearError();
+    assert(graph==(xui_flow_graph)(uintptr_t)1 && !xuiFlowGraphIsOwned(raw));
+    assert(xrtAllocationBudgetInfo(budget,&info) && info.Rejections==1 && info.LiveCount==0 && info.LiveBytes==0);
+    printf("Promotion quota %zu: OOM, %u rejection, %zu live blocks / %zu bytes\n",
+        info.Limit,(unsigned)info.Rejections,info.LiveCount,info.LiveBytes);
+    xrtAllocationBudgetFree(budget);
     assert(xuiFlowGraphWidgetGetGraphOwned(first,&graph)==XUI_OK && graph==raw && refs(graph)==2);
     node(graph);
     xrtSetErrorKind(XERR_RANGE);const xerror* ambient=xrtGetError();
@@ -108,11 +119,25 @@ static void borrowed_slots(void)
 }
 int main(void)
 {
-    assert(xrtMemDebugEnable(true));xuiTestProxyInit(&proxy);
-    xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);
+    xallocationbudget* budget=NULL;
+    xallocationscope scope={0};
+    xallocationbudgetinfo info={.Size=sizeof(info)};
+#if defined(XUI_FLOW_GRAPH_SHARED_MEMDEBUG)
+    xmemdebugsnapshot heap;
+    assert(xrtMemDebugEnable(true));
+#endif
+    xuiTestProxyInit(&proxy);
+    assert(xrtAllocationBudgetCreate(SIZE_MAX,&budget) && xrtAllocationBudgetEnter(budget,&scope));
     aliases();consuming_failure(0);consuming_failure(1);borrowed_slots();
-    assert(!xrtGetError());xrtMemDebugSnapshot(&after);
-    assert(after.LiveCount==before.LiveCount && after.LiveBytes==before.LiveBytes);
-    assert(!after.InvalidFreeCount && !after.DoubleFreeCount && !after.UseAfterFreeCount);
+    assert(!xrtGetError() && xrtAllocationBudgetLeave(&scope));
+    assert(xrtAllocationBudgetInfo(budget,&info) && info.Rejections==0 && info.PeakBytes>0);
+    printf("Ownership cases: %zu live blocks / %zu bytes, %zu peak requested bytes\n",
+        info.LiveCount,info.LiveBytes,info.PeakBytes);
+    assert(info.LiveCount==0 && info.LiveBytes==0);
+    xrtAllocationBudgetFree(budget);
+#if defined(XUI_FLOW_GRAPH_SHARED_MEMDEBUG)
+    xrtMemDebugSnapshot(&heap);
+    assert(!heap.InvalidFreeCount && !heap.DoubleFreeCount && !heap.UseAfterFreeCount);
+#endif
     puts("Shared FlowGraph canvas references, handoff failure and borrowed slots passed");return 0;
 }
