@@ -3300,6 +3300,20 @@ XUI_API int xuiFlowGraphGetSelectedEdgeCount(xui_flow_graph pGraph)
 	return __xuiFlowOperationEnd(&__ownedCall, ((pGraph != NULL) ? (int)pGraph->arrSelectedEdges.Count : 0), 0);
 }
 
+int xuiInternalFlowGraphGetSelectedId(xui_flow_graph pGraph, bool bEdge, int iIndex, const char** psId)
+{
+	xui_flow_operation_t tCall = {0};
+	if ( pGraph == NULL || psId == NULL || iIndex < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	*psId = NULL;
+	int iRet = __xuiFlowOperationBegin(pGraph, &tCall);
+	if ( iRet != XUI_OK ) return iRet;
+	xarray* pSelection = bEdge ? &pGraph->arrSelectedEdges : &pGraph->arrSelectedNodes;
+	if ( (uint32_t)iIndex >= pSelection->Count )
+		return __xuiFlowOperationEnd(&tCall, XUI_ERROR_NOT_FOUND, 0);
+	*psId = *(char**)xuiXrtArrayGet(pSelection, (uint32_t)iIndex + 1u);
+	return __xuiFlowOperationEnd(&tCall, XUI_OK, 0);
+}
+
 XUI_API int xuiFlowGraphDeleteSelection(xui_flow_graph pGraph)
 {
 	if (__xuiFlowBusy(pGraph)) return XUI_ERROR_BUSY;

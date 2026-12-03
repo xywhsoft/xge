@@ -2926,19 +2926,24 @@ static int __xuiFlowGraphWidgetUpdateMarquee(xui_widget pWidget, xui_flow_graph_
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
+static int __xuiFlowGraphWidgetMarqueeContains(xui_flow_graph pGraph, const xui_flow_node_info_t* pNode,
+	xui_rect_t tContent, xui_rect_t tMarquee)
+{
+	xui_rect_t tOverlap = xuiInternalRectIntersect(tMarquee, __xuiFlowGraphWidgetNodeRect(pGraph, pNode, tContent));
+	return tOverlap.fW > 0 && tOverlap.fH > 0;
+}
+
 static int __xuiFlowGraphWidgetFinishMarquee(xui_widget pWidget, xui_flow_graph_widget_data_t* pData)
 {
+	typedef struct {
+		const char* sId;
+		int bSelected;
+	} xui_flow_marquee_target_t;
+	xui_flow_graph pGraph;
 	xui_flow_node_info_t tNode;
-	xui_flow_edge_info_t tEdge;
 	xui_rect_t tContent;
 	xui_rect_t tVisible;
 	xui_rect_t tMarquee;
-	xui_rect_t tNodeRect;
-	uint8_t* pState;
-	uint8_t* pTarget;
-	int bToggle;
-	int i;
-	int iCount;
 	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pGraph == NULL) || !pData->bDraggingMarquee ) {
@@ -2955,70 +2960,65 @@ static int __xuiFlowGraphWidgetFinishMarquee(xui_widget pWidget, xui_flow_graph_
 	/* Capture can extend the marquee past the rendered canvas. */
 	tMarquee = xuiInternalRectIntersect(tMarquee, tVisible);
 	if ( tMarquee.fW <= 0 || tMarquee.fH <= 0 ) return XUI_OK;
-	bToggle = ((pData->iMarqueeModifiers & XUI_MOD_SHIFT) != 0u) ? 1 : 0;
-	iCount = xuiFlowGraphGetNodeCount(pData->pGraph);
-	pState = NULL;
-	pTarget = NULL;
-	if ( iCount > 0 ) {
-		pState = (uint8_t*)xrtMalloc((size_t)iCount);
-		pTarget = (uint8_t*)xrtMalloc((size_t)iCount);
-		if ( (pState == NULL) || (pTarget == NULL) ) {
-			xrtFree(pState);
-			xrtFree(pTarget);
-			return XUI_ERROR_OUT_OF_MEMORY;
+	pGraph = pData->pGraph;
+	iRet = __xuiFlowGraphWidgetRebuildNodeBuckets(pData, tContent);
+	if ( iRet != XUI_OK ) return iRet;
+	const int bToggle = (pData->iMarqueeModifiers & XUI_MOD_SHIFT) != 0u;
+	const int bReplace = (pData->iMarqueeModifiers & (XUI_MOD_CTRL | XUI_MOD_SHIFT)) == 0u;
+	const int iOriginalNodes = bReplace ? xuiFlowGraphGetSelectedNodeCount(pGraph) : 0;
+	xarray arrTargets;
+	xuiXrtArrayInit(&arrTargets, sizeof(xui_flow_marquee_target_t));
+	for ( uint32_t i = 1u; i <= pData->arrVisibleNodes.Count; ++i ) {
+		const int* pIndex = xuiXrtArrayGet(&pData->arrVisibleNodes, i);
+		iRet = xuiFlowGraphGetNode(pGraph, *pIndex, &tNode);
+		if ( iRet != XUI_OK ) goto done;
+		if ( !__xuiFlowGraphWidgetMarqueeContains(pGraph, &tNode, tContent, tMarquee) ) continue;
+		uint32_t iPos = xuiXrtArrayAppendSpace(&arrTargets, 1u);
+		if ( iPos == 0u ) {
+			iRet = XUI_ERROR_OUT_OF_MEMORY;
+			goto done;
 		}
-		memset(pTarget, 0, (size_t)iCount);
-	}
-	for ( i = 0; i < iCount; ++i ) {
-		iRet = xuiFlowGraphGetNode(pData->pGraph, i, &tNode);
-		if ( iRet != XUI_OK ) {
-			xrtFree(pState);
-			xrtFree(pTarget);
-			return iRet;
-		}
-		pState[i] = xuiFlowGraphIsNodeSelected(pData->pGraph, tNode.sId) ? 1u : 0u;
-		tNodeRect = __xuiFlowGraphWidgetNodeRect(pData->pGraph, &tNode, tContent);
-		tNodeRect = xuiInternalRectIntersect(tMarquee, tNodeRect);
-		pTarget[i] = (tNodeRect.fW > 0 && tNodeRect.fH > 0) ? 1u : 0u;
+		xui_flow_marquee_target_t* pTarget = xuiXrtArrayGet(&arrTargets, iPos);
+		pTarget->sId = tNode.sId;
+		pTarget->bSelected = xuiFlowGraphIsNodeSelected(pGraph, tNode.sId);
 	}
 	/* Add every target first. On failure, remove only additions made by this operation. */
-	for ( i = 0; i < iCount; ++i ) {
-		if ( !pTarget[i] || pState[i] ) continue;
-		iRet = xuiFlowGraphGetNode(pData->pGraph, i, &tNode);
-		if ( iRet == XUI_OK ) iRet = xuiFlowGraphSelectNode(pData->pGraph, tNode.sId, 1);
+	for ( uint32_t i = 1u; i <= arrTargets.Count; ++i ) {
+		const xui_flow_marquee_target_t* pTarget = xuiXrtArrayGet(&arrTargets, i);
+		if ( pTarget->bSelected ) continue;
+		iRet = xuiFlowGraphSelectNode(pGraph, pTarget->sId, 1);
 		if ( iRet != XUI_OK ) {
-			int j;
-			for ( j = 0; j < i; ++j ) {
-				if ( !pTarget[j] || pState[j] ) continue;
-				if ( xuiFlowGraphGetNode(pData->pGraph, j, &tNode) == XUI_OK )
-					(void)xuiFlowGraphSelectNode(pData->pGraph, tNode.sId, 0);
+			while ( --i > 0u ) {
+				pTarget = xuiXrtArrayGet(&arrTargets, i);
+				if ( !pTarget->bSelected ) (void)xuiFlowGraphSelectNode(pGraph, pTarget->sId, 0);
 			}
-			xrtFree(pState);
-			xrtFree(pTarget);
-			return iRet;
+			goto done;
 		}
 	}
 	if ( bToggle ) {
-		for ( i = 0; i < iCount; ++i ) {
-			if ( !pTarget[i] || !pState[i] ) continue;
-			if ( xuiFlowGraphGetNode(pData->pGraph, i, &tNode) == XUI_OK )
-				(void)xuiFlowGraphSelectNode(pData->pGraph, tNode.sId, 0);
+		for ( uint32_t i = 1u; i <= arrTargets.Count; ++i ) {
+			const xui_flow_marquee_target_t* pTarget = xuiXrtArrayGet(&arrTargets, i);
+			if ( pTarget->bSelected ) (void)xuiFlowGraphSelectNode(pGraph, pTarget->sId, 0);
 		}
-	} else if ( (pData->iMarqueeModifiers & XUI_MOD_CTRL) == 0u ) {
-		for ( i = 0; i < iCount; ++i ) {
-			if ( pTarget[i] || !pState[i] ) continue;
-			if ( xuiFlowGraphGetNode(pData->pGraph, i, &tNode) == XUI_OK )
-				(void)xuiFlowGraphSelectNode(pData->pGraph, tNode.sId, 0);
+	} else if ( bReplace ) {
+		/* Removal swaps in the last selection entry. That entry is either already
+		 * visited or a target just appended above, so walk the original prefix backwards. */
+		for ( int i = iOriginalNodes - 1; i >= 0; --i ) {
+			const char* sId;
+			if ( xuiInternalFlowGraphGetSelectedId(pGraph, false, i, &sId) == XUI_OK &&
+			     xuiFlowGraphGetNode(pGraph, xuiFlowGraphFindNode(pGraph, sId), &tNode) == XUI_OK &&
+			     !__xuiFlowGraphWidgetMarqueeContains(pGraph, &tNode, tContent, tMarquee) )
+				(void)xuiFlowGraphSelectNode(pGraph, sId, 0);
 		}
-		for ( i = 0; i < xuiFlowGraphGetEdgeCount(pData->pGraph); ++i ) {
-			if ( xuiFlowGraphGetEdge(pData->pGraph, i, &tEdge) == XUI_OK &&
-			     xuiFlowGraphIsEdgeSelected(pData->pGraph, tEdge.sId) )
-				(void)xuiFlowGraphSelectEdge(pData->pGraph, tEdge.sId, 0);
+		for ( int i = xuiFlowGraphGetSelectedEdgeCount(pGraph) - 1; i >= 0; --i ) {
+			const char* sId;
+			if ( xuiInternalFlowGraphGetSelectedId(pGraph, true, i, &sId) == XUI_OK )
+				(void)xuiFlowGraphSelectEdge(pGraph, sId, 0);
 		}
 	}
-	xrtFree(pState);
-	xrtFree(pTarget);
-	return XUI_OK;
+done:
+	xrtArrayUnit(&arrTargets);
+	return iRet;
 }
 
 static int __xuiFlowGraphWidgetStartConnectionDrag(xui_widget pWidget,

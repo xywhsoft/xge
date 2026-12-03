@@ -12,6 +12,9 @@ int xuiInternalFlowGraphGetItemSerial(xui_flow_graph graph, bool edge, int index
 /* Returns the current index, or NOT_FOUND if the key or its lifetime has retired. */
 int xuiInternalFlowGraphFindLiveItem(xui_flow_graph graph, bool edge, const char* id, uint64_t serial);
 
+/* Borrowed ID, valid until that selection entry is removed. Selection order is unstable. */
+int xuiInternalFlowGraphGetSelectedId(xui_flow_graph graph, bool edge, int index, const char** id);
+
 /* Only the actual native composite may rebind its owned canvas part. */
 int xuiInternalFlowGraphWidgetSetGraph(xui_widget widget,xui_flow_graph graph,
     int ownGraph,xui_widget authority);
