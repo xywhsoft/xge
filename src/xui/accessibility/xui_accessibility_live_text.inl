@@ -319,7 +319,22 @@ static int live_text_set_endpoint(xui_internal_accessible_text_range* base, int 
 	return result;
 }
 
-static int live_text_step(const live_text_view* data, int unit, int at, bool forward)
+static int live_text_is_line_unit(int unit)
+{
+	return unit == XUI_INTERNAL_TEXT_LINE || unit == XUI_INTERNAL_TEXT_PARAGRAPH;
+}
+
+static int live_text_prepare_units(xui_live_text_range* range, int unit)
+{
+	xui_live_text_owner* owner = range->owner;
+	if ( !owner->widget ) return XUI_ERROR_INVALID_STATE;
+	if ( (unsigned)unit > XUI_INTERNAL_TEXT_ALL ) return XUI_ERROR_INVALID_ARGUMENT;
+	return live_text_is_line_unit(unit) && owner->source->prepareLines ?
+		owner->source->prepareLines(owner) : XUI_OK;
+}
+
+static int live_text_step(xui_live_text_owner* owner, const live_text_view* data,
+	int unit, int at, bool forward)
 {
 	const char* text = data->sText;
 	int length = data->iTextLength;
@@ -328,33 +343,38 @@ static int live_text_step(const live_text_view* data, int unit, int at, bool for
 	if ( unit == XUI_INTERNAL_TEXT_WORD )
 		return forward ? xuiInternalTextWordNext(text, length, at, XUI_INTERNAL_WORD_NATURAL) :
 			xuiInternalTextWordPrev(text, length, at, XUI_INTERNAL_WORD_NATURAL);
+	if ( live_text_is_line_unit(unit) && owner->source->lineBoundary )
+		return owner->source->lineBoundary(owner->widget, unit, at, forward ? 1 : -1);
 	return forward ? length : 0; /* A single-line source has one run of every larger unit. */
 }
 
-static int live_text_unit_start(const live_text_view* data, int unit, int at)
+static int live_text_unit_start(xui_live_text_owner* owner, const live_text_view* data, int unit, int at)
 {
 	if ( unit == XUI_INTERNAL_TEXT_GRAPHEME )
-		return at == data->iTextLength ? live_text_step(data, unit, at, false) :
+		return at == data->iTextLength ? live_text_step(owner, data, unit, at, false) :
 			xuiInternalTextGraphemeClamp(data->sText, data->iTextLength, at);
 	if ( unit == XUI_INTERNAL_TEXT_WORD ) {
 		int first, last;
 		if ( xuiInternalTextWordRange(data->sText, data->iTextLength, at,
 			XUI_INTERNAL_WORD_NATURAL, &first, &last) == XUI_INTERNAL_WORD_TEXT )
 			return first;
-		return live_text_step(data, unit, at, false);
+		return live_text_step(owner, data, unit, at, false);
 	}
+	if ( live_text_is_line_unit(unit) && owner->source->lineBoundary )
+		return owner->source->lineBoundary(owner->widget, unit, at, 0);
 	return 0;
 }
 
 static int live_text_expand(xui_internal_accessible_text_range* base, int unit)
 {
 	xui_live_text_range* range = (xui_live_text_range*)base;
+	int result = live_text_prepare_units(range, unit);
+	if ( result != XUI_OK ) return result;
 	live_text_view view;
 	const live_text_view* data = live_text_data(range, &view);
 	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	if ( (unsigned)unit > XUI_INTERNAL_TEXT_ALL ) return XUI_ERROR_INVALID_ARGUMENT;
-	int first = live_text_unit_start(data, unit, live_text_clamp(data, (uint64_t)range->first));
-	live_text_assign(range, first, live_text_step(data, unit, first, true));
+	int first = live_text_unit_start(range->owner, data, unit, live_text_clamp(data, (uint64_t)range->first));
+	live_text_assign(range, first, live_text_step(range->owner, data, unit, first, true));
 	return XUI_OK;
 }
 
@@ -362,25 +382,29 @@ static int live_text_move_common(xui_internal_accessible_text_range* base, int e
 	int unit, int count, int* moved)
 {
 	xui_live_text_range* range = (xui_live_text_range*)base;
+	*moved = 0;
+	if ( !count ) {
+		if ( !range->owner->widget ) return XUI_ERROR_INVALID_STATE;
+		return (unsigned)unit <= XUI_INTERNAL_TEXT_ALL ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
+	}
+	int result = live_text_prepare_units(range, unit);
+	if ( result != XUI_OK ) return result;
 	live_text_view view;
 	const live_text_view* data = live_text_data(range, &view);
 	int a, b, at;
-	*moved = 0;
 	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	if ( (unsigned)unit > XUI_INTERNAL_TEXT_ALL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( !count ) return XUI_OK;
 	live_text_bounds(data, range, &a, &b);
 	at = edge == XUI_INTERNAL_TEXT_END ? b : a;
-	if ( edge < 0 && a != b ) at = live_text_unit_start(data, unit, at);
+	if ( edge < 0 && a != b ) at = live_text_unit_start(range->owner, data, unit, at);
 	while ( *moved != count ) {
-		int next = live_text_step(data, unit, at, count > 0);
+		int next = live_text_step(range->owner, data, unit, at, count > 0);
 		if ( next == at || (edge < 0 && a != b && next == data->iTextLength) ) break;
 		at = next;
 		*moved += count > 0 ? 1 : -1;
 	}
 	if ( *moved ) {
 		if ( edge < 0 ) {
-			live_text_assign(range, at, a == b ? at : live_text_step(data, unit, at, true));
+			live_text_assign(range, at, a == b ? at : live_text_step(range->owner, data, unit, at, true));
 		} else live_text_assign_edge(range, a, b, edge, at);
 	}
 	return XUI_OK;

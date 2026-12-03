@@ -73,6 +73,10 @@ typedef struct xui_live_text_source {
     int (*rects)(xui_live_text_owner*, int, int, xui_rect_t*, uint64_t, uint64_t*);
     int (*select)(xui_live_text_owner*, int, int, bool, bool);
     int (*scroll)(xui_live_text_owner*, int, int, bool, int);
+    /* Prepare once, then use the same layout for every step in a range move.
+     * Directions -1, 0, 1 mean previous, enclosing start, and next. */
+    int (*prepareLines)(xui_live_text_owner*);
+    int (*lineBoundary)(xui_widget, int unit, int offset, int direction);
 } xui_live_text_source;
 
 xui_widget xuiInternalLiveTextWidget(const xui_live_text_owner*);

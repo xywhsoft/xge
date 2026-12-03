@@ -20,7 +20,8 @@ enum { AUDIT_READONLY = WM_APP + 1, AUDIT_READONLY_ROUND_TRIP, AUDIT_PASSWORD,
 	AUDIT_PASSWORD_ROUND_TRIP, AUDIT_PROTECTED_TEXT, AUDIT_SET_SELECTION, AUDIT_GET_SELECTION,
 	AUDIT_CLIP, AUDIT_DESTROY_FIELD, AUDIT_TICK, AUDIT_SCROLL_FOCUS, AUDIT_SCROLL_PAINT,
 	AUDIT_SCROLL_SELECTION, AUDIT_RANGE_ASSIGN, AUDIT_RANGE_INSERT, AUDIT_RANGE_DELETE,
-	AUDIT_RANGE_HISTORY, AUDIT_RANGE_DRAG, AUDIT_RANGE_GRAPHEME, AUDIT_MULTILINE_READONLY };
+	AUDIT_RANGE_HISTORY, AUDIT_RANGE_DRAG, AUDIT_RANGE_GRAPHEME, AUDIT_MULTILINE_READONLY,
+	AUDIT_DESTROY_MULTILINE };
 enum { EVENT_READONLY, EVENT_PASSWORD, EVENT_VALUE, EVENT_TEXT_AVAILABLE, EVENT_COUNT };
 enum { SCROLL_VIEWPORT_WIDTH = 300, SCROLL_VIEWPORT_HEIGHT = 160 };
 
@@ -76,6 +77,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		OK(xuiUpdate(context, 0));
 		return 0;
 	}
+	case AUDIT_DESTROY_MULTILINE:
+		xuiWidgetDestroy(multiline);
+		multiline = NULL;
+		OK(xuiUpdate(context, 0));
+		return 0;
 	case AUDIT_PASSWORD:
 		OK(xuiInputSetPassword(field, wp != 0));
 		OK(xuiUpdate(context, 0));
@@ -789,6 +795,80 @@ static void check_protected_pattern(IUIAutomationTextPattern* pattern)
 		selection == SupportedTextSelection_None);
 }
 
+static void check_multiline_text(HWND window, IUIAutomation* client, IUIAutomationElement* host)
+{
+	IUIAutomationElement* edit = find_input(client, host, L"Audit multiline edit");
+	IUIAutomationTextPattern* pattern = NULL;
+	HR(IUIAutomationElement_GetCurrentPattern(edit, UIA_TextPatternId, (IUnknown**)&pattern));
+	CHECK(pattern != NULL);
+	if ( !pattern ) {
+		IUIAutomationElement_Release(edit);
+		return;
+	}
+	IUIAutomationTextRange *document = NULL, *match = NULL, *line = NULL, *point = NULL;
+	IUIAutomationValuePattern* value = NULL;
+	SAFEARRAY* rects = NULL;
+	BSTR needle = SysAllocString(L"new");
+	REQUIRE(needle);
+	HR(IUIAutomationTextPattern_get_DocumentRange(pattern, &document));
+	REQUIRE(document);
+	check_range_text(document, L"new\nvalue");
+	check_visible_text(pattern, L"new\nvalue");
+	HR(IUIAutomationTextRange_FindText(document, needle, FALSE, FALSE, &match));
+	SysFreeString(needle);
+	REQUIRE(match);
+	HR(IUIAutomationTextRange_Clone(match, &line));
+	HR(IUIAutomationTextRange_ExpandToEnclosingUnit(line, TextUnit_Line));
+	check_range_text(line, L"new\n");
+	HR(IUIAutomationTextRange_GetBoundingRectangles(match, &rects));
+	REQUIRE(rects);
+	LONG lo, hi;
+	double box[4] = {0};
+	HR(SafeArrayGetLBound(rects, 1, &lo));
+	HR(SafeArrayGetUBound(rects, 1, &hi));
+	REQUIRE(hi - lo == 3);
+	for (LONG i = lo; i <= hi; i++) HR(SafeArrayGetElement(rects, &i, &box[i - lo]));
+	SafeArrayDestroy(rects);
+	RECT bounds;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(edit, &bounds));
+	CHECK(box[2] > 0 && box[3] > 0 && box[0] >= bounds.left && box[1] >= bounds.top &&
+		box[0] + box[2] <= bounds.right && box[1] + box[3] <= bounds.bottom);
+	POINT pixel = {(LONG)box[0] + 1, (LONG)(box[1] + box[3] * 0.5)};
+	HR(IUIAutomationTextPattern_RangeFromPoint(pattern, pixel, &point));
+	REQUIRE(point);
+	HR(IUIAutomationTextRange_ExpandToEnclosingUnit(point, TextUnit_Character));
+	check_range_text(point, L"n");
+
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Text_TextSelectionChangedEventId,
+		edit, TreeScope_Element, NULL, &text_probe.iface));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Text_TextChangedEventId,
+		edit, TreeScope_Element, NULL, &text_probe.iface));
+	LONG selected = InterlockedCompareExchange(&text_probe.selection, 0, 0);
+	HR(IUIAutomationTextRange_Select(match));
+	SendMessageW(window, AUDIT_TICK, 0, 0);
+	check_selection_text(pattern, L"new");
+	CHECK(wait_text_count(&text_probe.selection, selected + 1, 1200) == selected + 1);
+	HR(IUIAutomationElement_GetCurrentPattern(edit, UIA_ValuePatternId, (IUnknown**)&value));
+	REQUIRE(value);
+	LONG changed = InterlockedCompareExchange(&text_probe.text, 0, 0);
+	HR(IUIAutomationValuePattern_SetValue(value, L"!new\nvalue"));
+	SendMessageW(window, AUDIT_TICK, 0, 0);
+	check_range_text(match, L"new");
+	check_range_text(document, L"!new\nvalue");
+	CHECK(wait_text_count(&text_probe.text, changed + 1, 1200) == changed + 1);
+	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Text_TextChangedEventId, edit, &text_probe.iface));
+	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Text_TextSelectionChangedEventId, edit, &text_probe.iface));
+	SendMessageW(window, AUDIT_DESTROY_MULTILINE, 0, 0);
+	check_revoked_range(match);
+	IUIAutomationValuePattern_Release(value);
+	IUIAutomationTextRange_Release(point);
+	IUIAutomationTextRange_Release(line);
+	IUIAutomationTextRange_Release(match);
+	IUIAutomationTextRange_Release(document);
+	IUIAutomationTextPattern_Release(pattern);
+	IUIAutomationElement_Release(edit);
+}
+
 static DWORD WINAPI client_thread(void* arg)
 {
 	HWND window = arg;
@@ -807,6 +887,7 @@ static DWORD WINAPI client_thread(void* arg)
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	REQUIRE(host);
 	check_multiline_readonly(window, client, host);
+	check_multiline_text(window, client, host);
 	edit = find_input(client, host, L"Audit input");
 	password = find_input(client, host, L"Audit password");
 	IUIAutomationElement* long_edit = find_input(client, host, L"Audit long input");

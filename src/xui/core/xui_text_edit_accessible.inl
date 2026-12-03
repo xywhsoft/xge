@@ -1,0 +1,277 @@
+static int xuiTextEditSetScrollImpl(xui_widget, float, float);
+
+typedef struct text_edit_accessible_layout {
+	xui_call_scope_t scope;
+	xui_widget widget;
+	xui_context context;
+	xui_text_edit_data_t* data;
+	xui_font font;
+	xui_rect_t view, clip;
+} text_edit_accessible_layout;
+
+static int text_edit_accessible_end(text_edit_accessible_layout* layout, int status)
+{
+	xui_text_edit_data_t* data = layout->data;
+	data->iCacheActivity = 0;
+	if ( status == XUI_OK && !__xuiTextEditAlive(layout->context, layout->widget, data) )
+		status = XUI_ERROR_INVALID_STATE;
+	return xuiInternalCallScopeEndRestored(&layout->scope, status, xrtTakeError());
+}
+
+static int text_edit_accessible_begin(xui_widget widget, text_edit_accessible_layout* layout)
+{
+	xui_text_edit_data_t* data = __xuiTextEditGetData(widget), resolved;
+	if ( !data ) return XUI_ERROR_INVALID_STATE;
+	if ( data->bImeActive ) return XUI_ERROR_UNSUPPORTED;
+	if ( data->iCacheActivity ) return XUI_ERROR_BUSY;
+	layout->widget = widget;
+	layout->context = xuiWidgetGetContext(widget);
+	layout->data = data;
+	int status = xuiCallScopeBegin(layout->context, &layout->scope);
+	if ( status != XUI_OK ) return status;
+	data->iCacheActivity = 2;
+	status = __xuiTextEditUpdateScrollModel(widget, data);
+	if ( status != XUI_OK || !__xuiTextEditAlive(layout->context, widget, data) )
+		return text_edit_accessible_end(layout, status);
+	__xuiTextEditResolve(widget, data, &resolved);
+	layout->font = resolved.pFont;
+	xui_rect_t world = xuiWidgetGetWorldRect(widget);
+	layout->view = data->tScrollViewportRect;
+	layout->view.fX += world.fX;
+	layout->view.fY += world.fY;
+	layout->clip = xuiInternalRectIntersect(layout->view,
+		xuiInternalWidgetVisibleWorldRect(widget, world));
+	return XUI_OK;
+}
+
+static const char* text_edit_accessible_read(xui_widget widget, int* bytes)
+{
+	xui_text_edit_data_t* data = __xuiTextEditGetData(widget);
+	/* The painter can temporarily substitute the preedit buffer. */
+	if ( !data || (data->bImeActive && data->sText == data->sImeDisplay) ) return NULL;
+	*bytes = data->iTextLength;
+	return data->sText ? data->sText : "";
+}
+
+static int text_edit_accessible_prepare_lines(xui_live_text_owner* owner)
+{
+	text_edit_accessible_layout layout = {0};
+	int status = text_edit_accessible_begin(xuiInternalLiveTextWidget(owner), &layout);
+	if ( status != XUI_OK ) return status;
+	status = text_edit_accessible_end(&layout, status);
+	if ( status != XUI_OK ) return status;
+	xui_widget widget = xuiInternalLiveTextWidget(owner);
+	xui_text_edit_data_t* data = __xuiTextEditGetData(widget);
+	if ( !data ) return XUI_ERROR_INVALID_STATE;
+	return data->bLinesDirty || data->bImeActive ? XUI_ERROR_BUSY : XUI_OK;
+}
+
+static int text_edit_accessible_line_at(const xui_text_edit_data_t* data, int offset)
+{
+	/* A shared byte at a soft break belongs to the later line for unit moves. */
+	int first = 0, last = data->iLineCount;
+	while ( first < last ) {
+		int mid = first + (last - first) / 2;
+		if ( data->pLines[mid].iStart <= offset ) first = mid + 1;
+		else last = mid;
+	}
+	return first ? first - 1 : 0;
+}
+
+static int text_edit_physical_boundary(const xui_text_edit_data_t* data, int physical, int after)
+{
+	int first = 0, last = data->iLineCount;
+	while ( first < last ) {
+		int mid = first + (last - first) / 2;
+		int value = data->pLines[mid].iPhysicalLine;
+		if ( value < physical || (after && value == physical) ) first = mid + 1;
+		else last = mid;
+	}
+	return first;
+}
+
+static int text_edit_accessible_boundary(xui_widget widget, int unit, int offset, int dir)
+{
+	xui_text_edit_data_t* data = __xuiTextEditGetData(widget);
+	int line = text_edit_accessible_line_at(data, offset);
+	if ( unit == XUI_INTERNAL_TEXT_PARAGRAPH ) {
+		int physical = data->pLines[line].iPhysicalLine;
+		line = text_edit_physical_boundary(data, physical, dir > 0);
+		if ( dir < 0 && line > 0 && offset == data->pLines[line].iStart )
+			line = text_edit_physical_boundary(data, data->pLines[line - 1].iPhysicalLine, 0);
+	} else if ( dir > 0 ) ++line;
+	else if ( dir < 0 && line > 0 && offset == data->pLines[line].iStart ) --line;
+	return line == data->iLineCount ? data->iTextLength : data->pLines[line].iStart;
+}
+
+static int text_edit_accessible_row(const text_edit_accessible_layout* layout, double y)
+{
+	return __xuiTextEditLineAtHeight(layout->data, y - layout->view.fY + layout->data->fScrollY);
+}
+
+static int text_edit_accessible_rects(xui_live_text_owner* owner, int a, int b,
+	xui_rect_t* out, uint64_t capacity, uint64_t* count)
+{
+	xui_widget widget = xuiInternalLiveTextWidget(owner);
+	xui_text_edit_data_t* data = __xuiTextEditGetData(widget);
+	if ( a == b || data->bImeActive ) return XUI_OK;
+	text_edit_accessible_layout layout = {0};
+	int status = text_edit_accessible_begin(widget, &layout);
+	if ( status != XUI_OK ) return status;
+	if ( layout.font && layout.clip.fW > 0 && layout.clip.fH > 0 ) {
+		int first = text_edit_accessible_row(&layout, layout.clip.fY);
+		int last = text_edit_accessible_row(&layout, (double)layout.clip.fY + layout.clip.fH - 1.0);
+		for ( int i = first; i <= last && data->pLines[i].iStart < b; ++i ) {
+			xui_rect_t rect;
+			if ( !__xuiTextEditRangeRect(widget, data, layout.font, layout.view, i, a, b, &rect) ) continue;
+			rect = xuiInternalRectIntersect(layout.clip, rect);
+			if ( rect.fW <= 0 || rect.fH <= 0 ) continue;
+			if ( *count < capacity ) out[*count] = rect;
+			++*count;
+		}
+	}
+	status = text_edit_accessible_end(&layout, XUI_OK);
+	return status == XUI_OK && !xuiInternalLiveTextWidget(owner) ? XUI_ERROR_INVALID_STATE : status;
+}
+
+static int text_edit_accessible_visible(const text_edit_accessible_layout* layout,
+	int after, int* first, int* last)
+{
+	const xui_rect_t clip = layout->clip, view = layout->view;
+	xui_text_edit_data_t* data = layout->data;
+	if ( !layout->font || clip.fW <= 0 || clip.fH <= 0 ) return 0;
+	int row = text_edit_accessible_row(layout, clip.fY);
+	int bottom = text_edit_accessible_row(layout, (double)clip.fY + clip.fH - 1.0);
+	if ( after > data->pLines[row].iStart ) {
+		int after_row = text_edit_accessible_line_at(data, after);
+		if ( after_row > row ) row = after_row;
+	}
+	float left = clip.fX - view.fX + data->fScrollX, right = left + clip.fW;
+	int found = 0;
+	for ( ; row <= bottom; ++row ) {
+		const xui_text_edit_line_t* line = &data->pLines[row];
+		int logical_end = row < bottom ? data->pLines[row + 1].iStart : line->iEnd;
+		if ( logical_end <= after || (left > 0 && left >= line->fW) ) continue;
+		int a = left <= 0 ? line->iStart :
+			__xuiTextEditOffsetOnLine(layout->widget, data, layout->font, row, left, 1);
+		int b;
+		if ( right >= line->fW )
+			b = logical_end;
+		else {
+			b = __xuiTextEditOffsetOnLine(layout->widget, data, layout->font, row,
+				nextafterf(right, left), 1);
+			b = __xuiTextEditNextVisualCaret(data, line->iEnd, b);
+		}
+		if ( a < after ) a = after;
+		if ( b <= a ) continue;
+		if ( found && a > *last ) break;
+		if ( !found ) *first = a;
+		*last = b;
+		found = 1;
+	}
+	return found;
+}
+
+static int text_edit_accessible_select(xui_live_text_owner* owner, int a, int b,
+	bool point, bool at_wrap_start)
+{
+	xui_widget widget = xuiInternalLiveTextWidget(owner);
+	xui_text_edit_data_t* data = __xuiTextEditGetData(widget);
+	if ( data->bImeActive || !xuiInternalAccessibilityCanAct(widget) ) return XUI_ERROR_UNSUPPORTED;
+	int version = data->iChangeCount, bytes = data->iTextLength;
+	int status = xuiWidgetPerformAccessibleSelection(widget, 1, a, b);
+	if ( status != XUI_OK || !point || !at_wrap_start || a != b ||
+	     !xuiInternalLiveTextWidget(owner) || data->iChangeCount != version ||
+	     data->iTextLength != bytes || data->iSelectStart != a || data->iSelectEnd != b ) return status;
+	text_edit_accessible_layout layout = {0};
+	status = text_edit_accessible_begin(widget, &layout);
+	if ( status != XUI_OK ) return status;
+	int row = text_edit_accessible_line_at(data, a);
+	if ( row > 0 && data->pLines[row].iStart == a && data->pLines[row - 1].iEnd == a ) {
+		data->bCaretAtWrapStart = 1;
+		status = __xuiTextEditSyncCursor(widget, data);
+	}
+	return text_edit_accessible_end(&layout, status);
+}
+
+static int text_edit_accessible_scroll(xui_live_text_owner* owner, int a, int b,
+	bool at_wrap_start, int align_top)
+{
+	xui_widget widget = xuiInternalLiveTextWidget(owner);
+	if ( !xuiInternalAccessibilityCanAct(widget) ) return XUI_ERROR_UNSUPPORTED;
+	text_edit_accessible_layout layout = {0};
+	int status = text_edit_accessible_begin(widget, &layout);
+	if ( status != XUI_OK ) return status;
+	xui_text_edit_data_t* data = layout.data;
+	if ( layout.clip.fW > 0 && layout.clip.fH > 0 ) {
+		int offset = align_top ? a : b;
+		int row = (a == b ? at_wrap_start : align_top) ? text_edit_accessible_line_at(data, offset) :
+			__xuiTextEditFindLineForPos(data, offset);
+		const xui_text_edit_line_t* line = &data->pLines[row];
+		float top = layout.clip.fY - layout.view.fY, left = layout.clip.fX - layout.view.fX;
+		float x = __xuiTextEditMeasureRange(widget, data, layout.font, line->iStart, offset).fX;
+		float y = align_top ? line->fY - top : line->fY + data->fLineHeight - top - layout.clip.fH;
+		float scroll_x = data->fScrollX;
+		if ( x < scroll_x + left ) scroll_x = x - left;
+		else if ( x >= scroll_x + left + layout.clip.fW ) scroll_x = x - left - layout.clip.fW + 1;
+		if ( __xuiTextEditAlive(layout.context, widget, data) )
+			status = xuiTextEditSetScrollImpl(widget, scroll_x, y);
+	}
+	return text_edit_accessible_end(&layout, status);
+}
+
+static const xui_live_text_source text_edit_accessible_source = {
+	.read = text_edit_accessible_read, .rects = text_edit_accessible_rects,
+	.select = text_edit_accessible_select, .scroll = text_edit_accessible_scroll,
+	.prepareLines = text_edit_accessible_prepare_lines, .lineBoundary = text_edit_accessible_boundary
+};
+
+static int __xuiTextEditCreateAccessibleText(xui_widget widget, uint64_t id,
+	const xui_internal_accessible_text_request* request, xui_internal_accessible_text_range** out)
+{
+	xui_text_edit_data_t* data = __xuiTextEditGetData(widget);
+	int a = 0, b;
+	bool at_wrap_start = false;
+	if ( id != 1 ) return XUI_ERROR_UNSUPPORTED;
+	if ( !text_edit_accessible_read(widget, &b) ) return XUI_ERROR_INVALID_STATE;
+	switch ( request->kind ) {
+	case XUI_INTERNAL_TEXT_DOCUMENT: break;
+	case XUI_INTERNAL_TEXT_SELECTION: __xuiTextEditSelectionRange(data, &a, &b); break;
+	case XUI_INTERNAL_TEXT_CARET: a = b = data->iCursor; at_wrap_start = data->bCaretAtWrapStart; break;
+	case XUI_INTERNAL_TEXT_POINT:
+	case XUI_INTERNAL_TEXT_VISIBLE:
+	case XUI_INTERNAL_TEXT_VISIBLE_NEXT: {
+		bool point = request->kind == XUI_INTERNAL_TEXT_POINT;
+		bool further = request->kind == XUI_INTERNAL_TEXT_VISIBLE_NEXT;
+		if ( point && (!isfinite(request->x) || !isfinite(request->y)) ) return XUI_ERROR_INVALID_ARGUMENT;
+		if ( further && request->child >= (uint64_t)data->iTextLength ) return XUI_ERROR_NOT_FOUND;
+		a = b = 0;
+		if ( data->bImeActive && !point ) {
+			if ( further ) return XUI_ERROR_NOT_FOUND;
+			break;
+		}
+		text_edit_accessible_layout layout = {0};
+		int status = text_edit_accessible_begin(widget, &layout);
+		if ( status != XUI_OK ) return status;
+		if ( point && layout.clip.fW > 0 && layout.clip.fH > 0 ) {
+			const xui_rect_t clip = layout.clip;
+			double x = fmax(clip.fX, fmin((double)clip.fX + clip.fW, request->x));
+			double y = fmax(clip.fY, fmin((double)clip.fY + clip.fH - 1.0, request->y));
+			int row = text_edit_accessible_row(&layout, y);
+			a = b = __xuiTextEditOffsetOnLine(widget, data, layout.font, row,
+				(float)(x - layout.view.fX) + data->fScrollX, 0);
+			at_wrap_start = row > 0 && data->pLines[row].iStart == a && data->pLines[row - 1].iEnd == a;
+		} else if ( !point ) {
+			int found = text_edit_accessible_visible(&layout, further ? (int)request->child : 0, &a, &b);
+			if ( further && !found ) status = XUI_ERROR_NOT_FOUND;
+		}
+		status = text_edit_accessible_end(&layout, status);
+		if ( status != XUI_OK ) return status;
+		if ( !text_edit_accessible_read(widget, &(int){0}) ) return XUI_ERROR_INVALID_STATE;
+		break;
+	}
+	default: return XUI_ERROR_INVALID_ARGUMENT;
+	}
+	return xuiInternalLiveTextCreate(&data->pAccessibleText, widget, &text_edit_accessible_source,
+		a, b, request->kind, at_wrap_start, out);
+}
