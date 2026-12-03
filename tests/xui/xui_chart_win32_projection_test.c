@@ -17,7 +17,7 @@ static const xui_chart_point_t points[] = {
 };
 static unsigned char pixels[HEIGHT][WIDTH][4];
 static int checks, failures, setup_failures, ran;
-static enum { PROJECTION, SELECTION, REPLACEMENT } mode;
+static enum { PROJECTION, SELECTION, REPLACEMENT, MARKER_BOUNDS } mode;
 
 typedef struct fixture_t {
 	HWND window;
@@ -109,6 +109,78 @@ static xui_vec2_t project(fixture_t* f, double x, double y)
 	xui_vec2_t at = {0};
 	CHECK(OK(xuiChartDataToPixel(f->chart, x, y, &at)));
 	return at;
+}
+
+static void marker_edge(fixture_t* f, int type, xui_vec2_t edge, int dx, int dy)
+{
+	const xui_vec2_t probe = {edge.fX - dx, edge.fY - dy};
+	const POINT at = to_world(f, probe);
+	xui_chart_point_t points_at_edge[2] = {0};
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	xui_chart_hit_t hit;
+	int series = -1;
+	REQUIRE(OK(xuiChartClearSeries(f->chart)) &&
+		OK(xuiChartAddSeries(f->chart, type, "Edge marker", &series)) &&
+		OK(xuiChartSetSeriesColor(f->chart, series, marker)) &&
+		OK(xuiChartSetSeriesSymbol(f->chart, series, XUI_CHART_SYMBOL_RECT)) &&
+		OK(xuiChartSetSeriesSymbolSize(f->chart, series, 10)));
+	REQUIRE(OK(xuiChartPixelToData(f->chart, edge.fX + 8 * dx, edge.fY + 8 * dy,
+		&points_at_edge[0].x, &points_at_edge[0].y)) &&
+		OK(xuiChartSetSeriesData(f->chart, series, points_at_edge, 1)) && read_pixels(f));
+	CHECK(xuiHitTest(f->ui, at.x, at.y, XUI_WIDGET_HIT_DEFAULT) == f->chart);
+	CHECK(color_at(at) != marker);
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, 1, &node)) &&
+		(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && node.tBounds.fW == 0 && node.tBounds.fH == 0);
+	CHECK(OK(xuiChartHitTest(f->chart, probe.fX, probe.fY, &hit)) && hit.iPart == XUI_CHART_HIT_NONE);
+	int menus = f->menus;
+	CHECK(right_click(f, at) && f->menus == ++menus && f->hit.iPart == XUI_CHART_HIT_NONE);
+
+	// A farther visible point must still win when the nearest point is fully clipped.
+	REQUIRE(OK(xuiChartPixelToData(f->chart, edge.fX - 11 * dx, edge.fY - 11 * dy,
+		&points_at_edge[1].x, &points_at_edge[1].y)) &&
+		OK(xuiChartSetSeriesData(f->chart, series, points_at_edge, 2)) && read_pixels(f));
+	CHECK(color_at(to_world(f, (xui_vec2_t){edge.fX - 11 * dx, edge.fY - 11 * dy})) == marker);
+	CHECK(OK(xuiChartHitTest(f->chart, probe.fX, probe.fY, &hit)) &&
+		hit.iPart == XUI_CHART_HIT_SERIES && hit.iSeries == series && hit.iItem == 1);
+	CHECK(right_click(f, at) && f->menus == ++menus && f->hit.iPart == XUI_CHART_HIT_SERIES && f->hit.iItem == 1);
+
+	// A partially clipped marker keeps its hit tolerance even when its center is outside.
+	REQUIRE(OK(xuiChartPixelToData(f->chart, edge.fX + 2 * dx, edge.fY + 2 * dy,
+		&points_at_edge[0].x, &points_at_edge[0].y)) &&
+		OK(xuiChartSetSeriesData(f->chart, series, points_at_edge, 1)) && read_pixels(f));
+	CHECK(color_at(at) == marker);
+	CHECK(OK(xuiWidgetGetAccessibleNode(f->chart, 1, &node)) &&
+		!(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && node.tBounds.fW > 0 && node.tBounds.fH > 0);
+	CHECK(OK(xuiChartHitTest(f->chart, probe.fX, probe.fY, &hit)) &&
+		hit.iPart == XUI_CHART_HIT_SERIES && hit.iSeries == series && hit.iItem == 0);
+	CHECK(right_click(f, at) && f->menus == ++menus && f->hit.iPart == XUI_CHART_HIT_SERIES && f->hit.iItem == 0);
+cleanup:
+	return;
+}
+
+static void marker_bounds(fixture_t* f)
+{
+	REQUIRE(OK(xuiChartSetXAxis(f->chart, XUI_CHART_AXIS_VALUE)) &&
+		OK(xuiChartSetViewRange(f->chart, 0, 100, 0, 100)));
+	const xui_rect_t plot = xuiChartGetPlotRect(f->chart);
+	const float mx = plot.fX + plot.fW / 2, my = plot.fY + plot.fH / 2;
+	const xui_rect_t parent = xuiWidgetGetRect(f->parent);
+	const xui_rect_t child = xuiWidgetGetRect(f->chart);
+	const int clipped_right = plot.fX + plot.fW - 24;
+	const int types[] = {XUI_CHART_SERIES_LINE, XUI_CHART_SERIES_SCATTER};
+	for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
+		REQUIRE(OK(xuiWidgetSetRect(f->parent, parent)) && OK(xuiLayout(f->ui)));
+		marker_edge(f, types[i], (xui_vec2_t){plot.fX, my}, -1, 0);
+		marker_edge(f, types[i], (xui_vec2_t){plot.fX + plot.fW, my}, 1, 0);
+		marker_edge(f, types[i], (xui_vec2_t){mx, plot.fY}, 0, -1);
+		marker_edge(f, types[i], (xui_vec2_t){mx, plot.fY + plot.fH}, 0, 1);
+		xui_rect_t narrow = parent;
+		narrow.fW = child.fX + clipped_right;
+		REQUIRE(OK(xuiWidgetSetRect(f->parent, narrow)) && OK(xuiLayout(f->ui)));
+		marker_edge(f, types[i], (xui_vec2_t){clipped_right, my}, 1, 0);
+	}
+cleanup:
+	return;
 }
 
 static void bar_geometry(fixture_t* f, int direction, int mode)
@@ -505,6 +577,10 @@ static void run(HWND window, float scale)
 		OK(xuiChartSetContextMenu(f.chart, context_menu, &f)) &&
 		OK(xuiLayout(f.ui)) && OK(f.proxy.surfaceCreate(&f.proxy, &f.target, &surface)) && pump(&f));
 	printf("Chart Win32 %.2fx\n", scale);
+	if (mode == MARKER_BOUNDS) {
+		marker_bounds(&f);
+		goto cleanup;
+	}
 	if (mode == REPLACEMENT) {
 		selection_after_replacement(&f);
 		goto cleanup;
@@ -559,6 +635,7 @@ int main(int argc, char** argv)
 	if (argc == 2) {
 		if (strcmp(argv[1], "--selection") == 0) mode = SELECTION;
 		else if (strcmp(argv[1], "--replacement") == 0) mode = REPLACEMENT;
+		else if (strcmp(argv[1], "--marker-bounds") == 0) mode = MARKER_BOUNDS;
 		else return 2;
 	}
 	char name[64];
@@ -580,7 +657,8 @@ int main(int argc, char** argv)
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
 	printf("Chart Win32 %s: %d checks, %d failures, %d setup failures; frame=%d status=%d\n",
-		mode == REPLACEMENT ? "replacement" : mode == SELECTION ? "selection" : "projection",
+		mode == MARKER_BOUNDS ? "marker bounds" : mode == REPLACEMENT ? "replacement" :
+		mode == SELECTION ? "selection" : "projection",
 		checks, failures, setup_failures, ran, status);
 	return status != XGE_OK || !ran || setup_failures ? 2 : failures != 0;
 }

@@ -1166,6 +1166,12 @@ static int __xuiChartDrawablePoint(float fX, float fY)
 	return (fX == fX) && (fY == fY) && (fX > -100000000.0f) && (fX < 100000000.0f) && (fY > -100000000.0f) && (fY < 100000000.0f);
 }
 
+static xui_rect_t __xuiChartPointTargetRect(float fX, float fY)
+{
+	return __xuiChartDrawablePoint(fX, fY) ?
+		xuiInternalRectFromFloatNearest(fX - 6.0f, fY - 6.0f, 12.0f, 12.0f) : (xui_rect_t){0};
+}
+
 static int __xuiChartDrawSymbol(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fSize, int iSymbol, uint32_t iColor)
 {
 	float r;
@@ -2019,8 +2025,7 @@ static void __xuiChartTargetRect(xui_widget pWidget, xui_chart_data_t* pData, xu
 	}
 	pHit->fX = px;
 	pHit->fY = py;
-	pHit->tRect = __xuiChartDrawablePoint(px, py) ?
-		xuiInternalRectFromFloatNearest(px - 6.0f, py - 6.0f, 12.0f, 12.0f) : (xui_rect_t){0, 0, 0, 0};
+	pHit->tRect = __xuiChartPointTargetRect(px, py);
 }
 
 /* Keep navigation coordinates intact; clip only the screen-facing target rectangle. */
@@ -2306,7 +2311,7 @@ static int __xuiChartHitLegend(xui_chart_data_t* pData, xui_rect_t tContent, flo
 	return 0;
 }
 
-static int __xuiChartHitSeries(xui_chart_data_t* pData, float fX, float fY, xui_chart_hit_t* pHit)
+static int __xuiChartHitSeries(xui_chart_data_t* pData, xui_rect_t tPointClip, float fX, float fY, xui_chart_hit_t* pHit)
 {
 	double fBest;
 	int iBestSeries;
@@ -2398,6 +2403,7 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, float fX, float fY, xui_
 			}
 			continue;
 		}
+		if ( tPointClip.fW <= 0 || tPointClip.fH <= 0 ) continue;
 		iSampleCount = pSeries->iCount;
 		if ( (pSeries->iType == XUI_CHART_SERIES_LINE || pSeries->iType == XUI_CHART_SERIES_SCATTER) &&
 		     __xuiChartEnsureSeriesLod(pData, pSeries) == XUI_OK ) {
@@ -2412,6 +2418,9 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, float fX, float fY, xui_
 			double dy = (double)fY - (double)py;
 			double d2 = dx * dx + dy * dy;
 			if ( d2 < fBest ) {
+				/* Keep the tolerance for partial targets, but never prefer a fully clipped point. */
+				if ( !__xuiChartPointInRect(tPointClip, px, py) &&
+				     __xuiChartIntersectRect(tPointClip, __xuiChartPointTargetRect(px, py)).fW <= 0 ) continue;
 				fBest = d2;
 				iBestSeries = i;
 				iBestItem = j;
@@ -2429,7 +2438,7 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, float fX, float fY, xui_
 			} else {
 				pHit->fX = __xuiChartMapX(pData, __xuiChartSeriesPointX(pData, pSeries, iBestItem));
 				pHit->fY = __xuiChartMapY(pData, pSeries->pPoints[iBestItem].y);
-				pHit->tRect = (xui_rect_t){pHit->fX - 6.0f, pHit->fY - 6.0f, 12.0f, 12.0f};
+				pHit->tRect = __xuiChartPointTargetRect(pHit->fX, pHit->fY);
 			}
 		}
 		return 1;
@@ -4343,7 +4352,12 @@ XUI_API int xuiChartHitTest(xui_widget pWidget, float fX, float fY, xui_chart_hi
 	if ( tPlot.fW <= 0.0f || tPlot.fH <= 0.0f || fX < tPlot.fX || fX > tPlot.fX + tPlot.fW ||
 	     fY < tPlot.fY || fY > tPlot.fY + tPlot.fH ) return XUI_OK;
 	__xuiChartComputeRanges(pData);
-	(void)__xuiChartHitSeries(pData, fX, fY, pHit);
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	xui_rect_t tPointClip = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
+	tPointClip.fX -= tWorld.fX;
+	tPointClip.fY -= tWorld.fY;
+	tPointClip = __xuiChartIntersectRect(tPlot, tPointClip);
+	(void)__xuiChartHitSeries(pData, tPointClip, fX, fY, pHit);
 	return XUI_OK;
 }
 

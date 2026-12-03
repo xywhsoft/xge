@@ -21,4 +21,6 @@ if errorlevel 1 exit /b %errorlevel%
 "%TEST%" --selection
 if errorlevel 1 exit /b %errorlevel%
 "%TEST%" --replacement
+if errorlevel 1 exit /b %errorlevel%
+"%TEST%" --marker-bounds
 exit /b %errorlevel%
