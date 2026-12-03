@@ -22,7 +22,7 @@ int main(void) { return 0; }
 
 enum { GET_READS = WM_APP + 1, MUTATE, REPLACE_PROVIDER, RESET, DESTROY, SET_DOCUMENT_MODE,
     BEGIN_CACHE_BUDGET, END_CACHE_BUDGET };
-enum { NAV_DEFAULT, NAV_MEASURE, NAV_DOCUMENT, NAV_SOURCE, NAV_CACHE_BUDGET };
+enum { NAV_DEFAULT, NAV_MEASURE, NAV_DOCUMENT, NAV_SOURCE, NAV_CACHE_BUDGET, NAV_METADATA };
 static xui_context context;
 static xui_widget source;
 static int branches, mutation, reads;
@@ -297,6 +297,41 @@ static void check_cache_budget(IUIAutomation* client, IUIAutomationTreeWalker* w
     IUIAutomationElement_Release(peer);
 }
 
+static void expect_document_metadata(IUIAutomationElement* node, const wchar_t* name, CONTROLTYPEID type)
+{
+    BOOL control, content;
+    CONTROLTYPEID actual;
+    expect_name(node, name);
+    HR(IUIAutomationElement_get_CurrentControlType(node, &actual));
+    HR(IUIAutomationElement_get_CurrentIsControlElement(node, &control));
+    HR(IUIAutomationElement_get_CurrentIsContentElement(node, &content));
+    REQUIRE(actual == type && control && content);
+}
+
+static void check_document_metadata(IUIAutomationTreeWalker* walker, IUIAutomationElement* tree)
+{
+    IUIAutomationElement *para = NULL, *word = NULL, *link = NULL, *image = NULL, *heading = NULL;
+    RECT bounds;
+    expect_document_metadata(tree, L"Virtual source", UIA_DocumentControlTypeId);
+    HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, tree, &para));
+    expect_document_metadata(para, L"plain link \xfffc", UIA_TextControlTypeId);
+    HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, para, &word));
+    expect_document_metadata(word, L"plain ", UIA_TextControlTypeId);
+    HR(IUIAutomationTreeWalker_GetNextSiblingElement(walker, word, &link));
+    expect_document_metadata(link, L"link", UIA_HyperlinkControlTypeId);
+    HR(IUIAutomationTreeWalker_GetLastChildElement(walker, para, &image));
+    expect_document_metadata(image, L"diagram", UIA_ImageControlTypeId);
+    HR(IUIAutomationTreeWalker_GetNextSiblingElement(walker, para, &heading));
+    expect_document_metadata(heading, L"Heading", UIA_TextControlTypeId);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(link, &bounds));
+    REQUIRE(bounds.right > bounds.left && bounds.bottom > bounds.top);
+    IUIAutomationElement_Release(heading);
+    IUIAutomationElement_Release(image);
+    IUIAutomationElement_Release(link);
+    IUIAutomationElement_Release(word);
+    IUIAutomationElement_Release(para);
+}
+
 static int run_client(HWND window, int width, int mode)
 {
     IUIAutomation* client = NULL;
@@ -314,6 +349,10 @@ static int run_client(HWND window, int width, int mode)
     tree = find_named(client, root, TreeScope_Children, L"Virtual source");
     if (mode == NAV_CACHE_BUDGET) {
         check_cache_budget(client, walker, root, tree, window);
+        goto release_client;
+    }
+    if (mode == NAV_METADATA) {
+        check_document_metadata(walker, tree);
         goto release_client;
     }
     bool document_mode = mode == NAV_DOCUMENT || mode == NAV_SOURCE;
@@ -423,6 +462,7 @@ int main(int argc, char** argv)
     int mode = argc == 3 && !strcmp(argv[1], "--measure") ? NAV_MEASURE :
         argc == 3 && !strcmp(argv[1], "--document") && XUI_ENABLE_DOCUMENT_VIEW ? NAV_DOCUMENT :
         argc == 2 && !strcmp(argv[1], "--source-mode") && XUI_ENABLE_DOCUMENT_VIEW ? NAV_SOURCE :
+        argc == 2 && !strcmp(argv[1], "--metadata") && XUI_ENABLE_DOCUMENT_VIEW ? NAV_METADATA :
         argc == 2 && !strcmp(argv[1], "--cache-budget") ? NAV_CACHE_BUDGET : NAV_DEFAULT;
     REQUIRE(argc == 1 || mode);
     branches = argc == 3 ? atoi(argv[2]) : 4;
@@ -447,16 +487,19 @@ int main(int argc, char** argv)
 #if XUI_ENABLE_DOCUMENT_VIEW
     xui_test_proxy_state_t proxy;
     xui_font font = NULL;
-    if (mode == NAV_DOCUMENT || mode == NAV_SOURCE) {
+    if (mode == NAV_DOCUMENT || mode == NAV_SOURCE || mode == NAV_METADATA) {
         xui_document_transaction t;
         xuiTestProxyInit(&proxy);
         REQUIRE(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
         REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK);
         REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK);
         xui_doc_desc_t create = {.iSize = sizeof(create), .iProfile = XUI_DOCUMENT_MARKDOWN};
-        REQUIRE(xuiDocumentCreate(mode == NAV_SOURCE ? &create : NULL, &document) == XUI_OK);
+        REQUIRE(xuiDocumentCreate(mode == NAV_DOCUMENT ? NULL : &create, &document) == XUI_OK);
         if (mode == NAV_SOURCE) {
             static const char markdown[] = "Alpha\n\nBravo\n\nCharlie\n\nDelta\n";
+            REQUIRE(xuiDocumentLoadMarkdown(document, markdown, sizeof(markdown) - 1) == XUI_OK);
+        } else if (mode == NAV_METADATA) {
+            static const char markdown[] = "plain [link](/target) ![diagram](/preview.png)\n\n## Heading\n";
             REQUIRE(xuiDocumentLoadMarkdown(document, markdown, sizeof(markdown) - 1) == XUI_OK);
         } else {
             REQUIRE(xuiDocumentBeginTransaction(document, NULL, &t) == XUI_OK);
@@ -484,7 +527,7 @@ int main(int argc, char** argv)
     REQUIRE(xuiWidgetCreate(context, &peer) == XUI_OK && xuiWidgetAddChild(root, peer) == XUI_OK);
     REQUIRE(xuiWidgetSetAccessibleName(peer, "Peer target") == XUI_OK);
 #if XUI_ENABLE_DOCUMENT_VIEW
-    if (mode == NAV_DOCUMENT || mode == NAV_SOURCE) {
+    if (mode == NAV_DOCUMENT || mode == NAV_SOURCE || mode == NAV_METADATA) {
         REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0) == XUI_OK);
         double started = wall_ms();
         xui_accessible_node_t node = {.iSize = sizeof(node)};

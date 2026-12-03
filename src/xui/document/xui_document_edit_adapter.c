@@ -1369,12 +1369,12 @@ static int doc_view_accessible_get(xui_widget w, int index, xui_accessible_node_
     return XUI_OK;
 }
 #if defined(_WIN32)
-static const doc_view_data* doc_view_accessible_warm_index(xui_widget widget)
+static doc_view_data* doc_view_accessible_warm_index(xui_widget widget)
 {
     if (!xuiInternalWidgetIsValid(widget) || widget->onAccessibleGet != doc_view_accessible_get ||
         widget->onAccessibleCount != doc_view_accessible_count)
         return NULL;
-    const doc_view_data* view = widget->pAccessibleUser;
+    doc_view_data* view = widget->pAccessibleUser;
     if (!view || !view->renderer || view->renderer->mode != XUI_DOC_VISUAL || view->needs_sync ||
         !view->accessible_cache || !view->accessible_ids)
         return NULL;
@@ -1392,6 +1392,38 @@ bool xuiInternalDocumentViewAccessibleNodeIndex(xui_widget widget, uint64_t id, 
     const doc_accessible_entry* entry = doc_view_accessible_find(view, id);
     *index = entry ? (int)(entry - view->accessible_cache->entries) : -1;
     return true;
+}
+
+int xuiInternalDocumentViewAccessibleSummary(xui_widget widget, uint64_t id, int count,
+    int* index, bool name, xui_accessible_node_t* out)
+{
+    doc_view_data* view = doc_view_accessible_warm_index(widget);
+    if (!view || view->accessible_count != (uint64_t)count)
+        return XUI_ERROR_UNSUPPORTED;
+    if (*index < 0 || *index >= count || view->accessible_ids[*index] != id) {
+        const doc_accessible_entry* entry = doc_view_accessible_find(view, id);
+        if (!entry) return XUI_ERROR_NOT_FOUND;
+        *index = (int)(entry - view->accessible_cache->entries);
+    }
+    doc_node* node = doc_index_get(view->renderer->snapshot->state->index, id);
+    if (!node) return XUI_DOC_ERROR_STALE;
+    out->iId = id;
+    out->iParentId = node->parent;
+    out->iRole = doc_accessible_role(node);
+    if (!name) return XUI_OK;
+    if (id == DOC_ROOT) {
+        out->sName = xuiWidgetGetAccessibleName(widget);
+        if (!out->sName) out->sName = "Document";
+    } else if (doc_accessible_inline_container(node->kind)) {
+        uint64_t bytes;
+        return doc_view_accessible_inline_text(view, (uint64_t)*index, node, &out->sValue, &bytes);
+    } else if (node->kind == XUI_DOC_IMAGE || doc_accessible_text_leaf(node->kind)) {
+        const char* text = doc_view_accessible_text(view, (uint64_t)*index, node);
+        if (!text) return XUI_ERROR_OUT_OF_MEMORY;
+        if (node->kind == XUI_DOC_IMAGE || out->iRole == XUI_ACCESSIBLE_ROLE_LINK) out->sName = text;
+        else out->sValue = text;
+    }
+    return XUI_OK;
 }
 
 bool xuiInternalDocumentViewAccessibleRelation(xui_widget widget, uint64_t source_id,

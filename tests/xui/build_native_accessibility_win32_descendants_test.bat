@@ -24,6 +24,8 @@ if errorlevel 1 exit /b 1
 if errorlevel 1 exit /b 1
 "%TEST%" --source-mode
 if errorlevel 1 exit /b 1
+"%TEST%" --metadata
+if errorlevel 1 exit /b 1
 "%TEST%" --cache-budget
 exit /b %errorlevel%
 

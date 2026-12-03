@@ -310,13 +310,26 @@ static int collection_next_selection(xui_widget widget, int after, uint64_t* id,
 }
 #endif
 
-static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint, xui_accessible_node_t* out, int* node_count)
+enum native_node_fields { NATIVE_NODE_FULL, NATIVE_NODE_TREE, NATIVE_NODE_NAME };
+
+static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint,
+    xui_accessible_node_t* out, int* node_count, enum native_node_fields fields)
 {
     int i, count;
     memset(out, 0, sizeof(*out)); out->iSize = sizeof(*out);
     if (!xuiInternalWidgetIsValid(widget)) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     count = xuiWidgetGetAccessibleNodeCount(widget);
     if (node_count) *node_count = count;
+#if XUI_ENABLE_DOCUMENT_VIEW
+    if (fields != NATIVE_NODE_FULL) {
+        int result = xuiInternalDocumentViewAccessibleSummary(widget, id, count,
+            hint, fields == NATIVE_NODE_NAME, out);
+        if (result != XUI_ERROR_UNSUPPORTED)
+            return result == XUI_OK ? S_OK : (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+    }
+#else
+    (void)fields;
+#endif
 #if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
     int index;
     int status = collection_node_index(widget, id, &index);
@@ -352,16 +365,17 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint, xui_a
     }
     return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
 }
-static HRESULT read_node_position(native_node* n, xui_accessible_node_t* out, int* node_count)
+static HRESULT read_node_position(native_node* n, xui_accessible_node_t* out,
+    int* node_count, enum native_node_fields fields)
 {
     if (n->host) {
         *out = (xui_accessible_node_t){.iSize = sizeof(*out), .iRole = XUI_ACCESSIBLE_ROLE_ROOT, .sName = "XUI"};
         return S_OK;
     }
-    return read_widget_node(n->widget, n->id, &n->index_hint, out, node_count);
+    return read_widget_node(n->widget, n->id, &n->index_hint, out, node_count, fields);
 }
 static HRESULT read_node(native_node* n, xui_accessible_node_t* out)
-{ return read_node_position(n, out, NULL); }
+{ return read_node_position(n, out, NULL, NATIVE_NODE_FULL); }
 
 static xbytesview native_node_key(uint64_t key[2], xui_widget widget, uint64_t id)
 {
@@ -731,7 +745,15 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
         }
         return native_end(context, hr);
     }
-    hr = read_node(n, &a);
+    enum native_node_fields fields = NATIVE_NODE_FULL;
+    switch (id) {
+    case UIA_NamePropertyId: fields = NATIVE_NODE_NAME; break;
+    case UIA_ControlTypePropertyId:
+    case UIA_IsContentElementPropertyId:
+    case UIA_IsControlElementPropertyId: fields = NATIVE_NODE_TREE; break;
+    default: break;
+    }
+    hr = read_node_position(n, &a, NULL, fields);
 #if XUI_ENABLE_MENU
     if (SUCCEEDED(hr)) track_menu_geometry(n, &a);
 #endif
@@ -922,13 +944,9 @@ static bool document_related_provider(native_node* n, int count, enum xui_native
         return false;
     *hr = S_OK;
     if (index < 0) return true;
-    xui_accessible_node_t node = {.iSize = sizeof(node)};
-    if (xuiWidgetGetAccessibleNode(n->widget, index, &node) != XUI_OK || node.iId != id)
-        *hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
-    else {
-        *out = provider_at(n->bridge, n->widget, id, index);
-        if (!*out) *hr = E_OUTOFMEMORY;
-    }
+    /* The built-in adapter reports the ID and index from the same snapshot. */
+    *out = provider_at(n->bridge, n->widget, id, index);
+    if (!*out) *hr = E_OUTOFMEMORY;
     return true;
 }
 #endif
@@ -963,7 +981,7 @@ static HRESULT STDMETHODCALLTYPE navigate(IRawElementProviderFragment* p, enum N
     hr = native_begin_query(n, &context, true); if (FAILED(hr)) return hr;
     if (retired_event_sender(n))
         return native_end(context, fragment_out(direction == NavigateDirection_Parent ? n->bridge->host : NULL, out));
-    hr = read_node_position(n, &a, &count);
+    hr = read_node_position(n, &a, &count, NATIVE_NODE_TREE);
     if (FAILED(hr)) return native_end(context, hr);
     if (n->host) {
         xui_widget root = xuiGetRootWidget(context);
@@ -1035,8 +1053,18 @@ static HRESULT STDMETHODCALLTYPE navigate(IRawElementProviderFragment* p, enum N
                 break;
             }
             if (SUCCEEDED(hr) && !result && step > 0) {
-                xui_accessible_node_t root = {.iSize = sizeof(root)};
-                if (xuiWidgetGetAccessibleNode(n->widget, 0, &root) == XUI_OK && a.iParentId == root.iId)
+                bool at_root;
+#if XUI_ENABLE_DOCUMENT_VIEW
+                int parent_index;
+                if (xuiInternalDocumentViewAccessibleNodeIndex(n->widget, a.iParentId, &parent_index))
+                    at_root = parent_index == 0;
+                else
+#endif
+                {
+                    xui_accessible_node_t root = {.iSize = sizeof(root)};
+                    at_root = xuiWidgetGetAccessibleNode(n->widget, 0, &root) == XUI_OK && a.iParentId == root.iId;
+                }
+                if (at_root)
                     result = widget_edge(n->bridge, xuiWidgetGetFirstChild(n->widget), 1);
             }
         }
@@ -2159,7 +2187,7 @@ static void raise_virtual_selection(native_node* container, native_virtual_selec
     int index = selected ? change.index : change.before_index;
     if (!id || (!selected && index < 0) || change.current == change.before ||
         !native_event_target_alive(container)) return;
-    if (FAILED(read_widget_node(container->widget, id, &index, &a, NULL)) ||
+    if (FAILED(read_widget_node(container->widget, id, &index, &a, NULL, NATIVE_NODE_FULL)) ||
         a.iParentId != container->id || (a.iState & XUI_ACCESSIBLE_STATE_SELECTED) !=
             (selected ? XUI_ACCESSIBLE_STATE_SELECTED : 0u) ||
         !native_event_target_alive(container)) return;

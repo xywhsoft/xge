@@ -17,6 +17,10 @@ bool xuiInternalAccessibilityHasNodeProvider(xui_widget);
 #if XUI_ENABLE_DOCUMENT_VIEW
 /* After the provider count, false delegates; true returns the built-in index or -1. */
 bool xuiInternalDocumentViewAccessibleNodeIndex(xui_widget widget, uint64_t id, int* index);
+/* After the provider count, resolve only tree and optional naming fields.
+ * Geometry, selection, and actions still require a complete node read. */
+int xuiInternalDocumentViewAccessibleSummary(xui_widget widget, uint64_t id, int count,
+    int* index, bool name, xui_accessible_node_t* node);
 enum xui_native_doc_relation {
     XUI_NATIVE_DOC_FIRST_CHILD,
     XUI_NATIVE_DOC_LAST_CHILD,
