@@ -141,11 +141,7 @@ typedef struct xui_flow_graph_widget_data_t {
 	uint32_t iSelectedEdgeColor;
 	uint32_t arrExtraColors[XUI_FLOW_COLOR_COUNT];
 	uint32_t arrLastPaintColors[8];
-	uint32_t iLastGraphRevision;
-	uint32_t iLastGeometryRevision;
-	uint64_t iLastSelectionFingerprint;
-	int iLastNodeCount;
-	int iLastEdgeCount;
+	xui_flow_graph_widget_state_t tLastGraphState;
 	xmap arrAccessibleKeys[2];
 	xarray arrAccessibleItems;
 	uint64_t iLastAccessibleId;
@@ -1692,78 +1688,23 @@ static int __xuiFlowGraphWidgetResolveAccessibleItem(xui_flow_graph_widget_data_
 	return XUI_ERROR_NOT_FOUND;
 }
 
-static uint64_t __xuiFlowGraphWidgetHashText(uint64_t iHash, const char* sText)
+static int __xuiFlowGraphWidgetSyncAccessibility(xui_widget pWidget,
+	xui_flow_graph_widget_data_t* pData, const xui_flow_graph_widget_state_t* pState)
 {
-	const unsigned char* pText;
-
-	for ( pText = (const unsigned char*)sText; pText != NULL && *pText != 0; ++pText ) {
-		iHash ^= (uint64_t)*pText;
-		iHash *= UINT64_C(1099511628211);
+	if ( pData->arrAccessibleItems.Count != 0u ) {
+		int iRet = __xuiFlowGraphWidgetSyncAccessibleItems(pData);
+		if ( iRet != XUI_OK ) return iRet;
 	}
-	return iHash;
-}
-
-static uint64_t __xuiFlowGraphWidgetSelectionFingerprint(xui_flow_graph pGraph)
-{
-	xui_flow_node_info_t tNode;
-	xui_flow_edge_info_t tEdge;
-	uint64_t iHash;
-	int i;
-
-	iHash = UINT64_C(1469598103934665603);
-	if ( pGraph == NULL ) return iHash;
-	for ( i = 0; i < xuiFlowGraphGetNodeCount(pGraph); ++i ) {
-		if ( xuiFlowGraphGetNode(pGraph, i, &tNode) == XUI_OK &&
-		     xuiFlowGraphIsNodeSelected(pGraph, tNode.sId) ) {
-			iHash ^= UINT64_C(0x4e);
-			iHash *= UINT64_C(1099511628211);
-			iHash = __xuiFlowGraphWidgetHashText(iHash, tNode.sId);
-		}
-	}
-	for ( i = 0; i < xuiFlowGraphGetEdgeCount(pGraph); ++i ) {
-		if ( xuiFlowGraphGetEdge(pGraph, i, &tEdge) == XUI_OK &&
-		     xuiFlowGraphIsEdgeSelected(pGraph, tEdge.sId) ) {
-			iHash ^= UINT64_C(0x45);
-			iHash *= UINT64_C(1099511628211);
-			iHash = __xuiFlowGraphWidgetHashText(iHash, tEdge.sId);
-		}
-	}
-	return iHash;
-}
-
-static void __xuiFlowGraphWidgetSyncAccessibility(xui_widget pWidget,
-	xui_flow_graph_widget_data_t* pData, int bNotify)
-{
-	uint32_t iGeometryRevision;
-	uint64_t iSelectionFingerprint;
-	int iNodeCount;
-	int iEdgeCount;
-
-	if ( pWidget == NULL || pData == NULL ) return;
-	iGeometryRevision = 0;
-	if(pData->pGraph && __xuiFlowGraphWidgetGeometryRevision(pData->pGraph,&iGeometryRevision)!=XUI_OK)return;
-	if ( pData->pGraph && pData->arrAccessibleItems.Count != 0u )
-		(void)__xuiFlowGraphWidgetSyncAccessibleItems(pData);
-	iSelectionFingerprint = __xuiFlowGraphWidgetSelectionFingerprint(pData->pGraph);
-	iNodeCount = xuiFlowGraphGetNodeCount(pData->pGraph);
-	iEdgeCount = xuiFlowGraphGetEdgeCount(pData->pGraph);
-	if ( bNotify ) {
-		if ( iNodeCount != pData->iLastNodeCount || iEdgeCount != pData->iLastEdgeCount ) {
-			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-		} else {
-			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
-		}
-		if ( iGeometryRevision != pData->iLastGeometryRevision ) {
-			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
-		}
-		if ( iSelectionFingerprint != pData->iLastSelectionFingerprint ) {
-			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-		}
-	}
-	pData->iLastGeometryRevision = iGeometryRevision;
-	pData->iLastSelectionFingerprint = iSelectionFingerprint;
-	pData->iLastNodeCount = iNodeCount;
-	pData->iLastEdgeCount = iEdgeCount;
+	const xui_flow_graph_widget_state_t* pLast = &pData->tLastGraphState;
+	xuiInternalAccessibilityQueue(pWidget, (pState->iNodes != pLast->iNodes || pState->iEdges != pLast->iEdges) ?
+		XUI_ACCESSIBLE_EVENT_TREE_CHANGED : XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	if ( pState->iGeometryRevision != pLast->iGeometryRevision )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
+	if ( pState->iSelectedNodes != pLast->iSelectedNodes || pState->iSelectedEdges != pLast->iSelectedEdges ||
+	     pState->iNodeSelectionHash != pLast->iNodeSelectionHash || pState->iEdgeSelectionHash != pLast->iEdgeSelectionHash )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	pData->tLastGraphState = *pState;
+	return XUI_OK;
 }
 
 static xui_rect_t __xuiFlowGraphWidgetEdgeRect(xui_flow_graph pGraph,
@@ -1882,6 +1823,43 @@ static int __xuiFlowGraphWidgetAccessibleGet(xui_widget pWidget, int iIndex,
 			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE);
 	}
 	return XUI_OK;
+}
+
+static int __xuiFlowGraphWidgetAccessibleFocus(xui_widget pWidget, uint64_t* pId, void* pUser)
+{
+	xui_flow_graph_widget_data_t* pData = pUser;
+	if ( pId == NULL || pData == NULL || __xuiFlowGraphWidgetGetData(pWidget) != pData ||
+	     pData->pGraph == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	*pId = XUI_FLOW_ACCESSIBLE_ROOT_ID;
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget || !xuiInternalAccessibilityCanAct(pWidget) )
+		return XUI_OK;
+
+	xui_flow_graph pGraph = pData->pGraph;
+	xui_flow_graph_widget_state_t tState;
+	int iRet = xuiInternalFlowGraphGetWidgetState(pGraph, &tState);
+	if ( iRet != XUI_OK ) return iRet;
+	/* The native fallback chose the last focused child: edges follow nodes,
+	 * and selection-array order need not match model order. */
+	bool bEdge = tState.iSelectedEdges > 0;
+	int iCount = bEdge ? tState.iSelectedEdges : tState.iSelectedNodes;
+	int iLast = (bEdge ? tState.iEdges : tState.iNodes) - 1;
+	int iBest = -1;
+	const char* sBest = NULL;
+	for ( int i = 0; i < iCount; ++i ) {
+		const char* sId;
+		iRet = xuiInternalFlowGraphGetSelectedId(pGraph, bEdge, i, &sId);
+		if ( iRet != XUI_OK ) return iRet;
+		int iIndex = bEdge ? xuiFlowGraphFindEdge(pGraph, sId) : xuiFlowGraphFindNode(pGraph, sId);
+		if ( iIndex < 0 ) return iIndex;
+		if ( iIndex > iBest ) {
+			iBest = iIndex;
+			sBest = sId;
+			if ( iBest == iLast ) break;
+		}
+	}
+	if ( sBest == NULL ) return XUI_OK;
+	iRet = __xuiFlowGraphWidgetSyncAccessibleItems(pData);
+	return iRet == XUI_OK ? __xuiFlowGraphWidgetAccessibleId(pData, bEdge, iBest, sBest, pId) : iRet;
 }
 
 static int __xuiFlowGraphWidgetAccessibleScrollTo(xui_widget pWidget,
@@ -2112,9 +2090,8 @@ static int __xuiFlowGraphWidgetInitModel(xui_widget pWidget, void* pTypeData, co
 	pData->iHoverNode = -1;
 	pData->iHoverPort = -1;
 	pData->iHoverEdge = -1;
-	pData->iLastGraphRevision = xuiFlowGraphGetRevision(pData->pGraph);
-	__xuiFlowGraphWidgetSyncAccessibility(pWidget, pData, 0);
-	iRet = xuiWidgetSetFocusable(pWidget, 1);
+	iRet = xuiInternalFlowGraphGetWidgetState(pData->pGraph, &pData->tLastGraphState);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetFocusable(pWidget, 1);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetTabStop(pWidget, 1);
 	for ( i = 0; iRet == XUI_OK && i < (int)(sizeof(arrEvents) / sizeof(arrEvents[0])); ++i ) {
 		iRet = xuiWidgetSetEventHandler(pWidget, arrEvents[i], __xuiFlowGraphWidgetEvent, NULL);
@@ -2123,6 +2100,7 @@ static int __xuiFlowGraphWidgetInitModel(xui_widget pWidget, void* pTypeData, co
 		iRet = xuiWidgetSetAccessibilityProvider(pWidget, __xuiFlowGraphWidgetAccessibleCount,
 			__xuiFlowGraphWidgetAccessibleGet, __xuiFlowGraphWidgetAccessibleAction, pData);
 	}
+	if ( iRet == XUI_OK ) iRet = xuiInternalAccessibilitySetFocusResolver(pWidget, __xuiFlowGraphWidgetAccessibleFocus);
 	if ( iRet != XUI_OK && !share ) {
 		__xuiFlowGraphWidgetReleaseData(pData, bCreatedGraph);
 	}
@@ -2138,7 +2116,7 @@ static int __xuiFlowGraphWidgetInitShared(xui_widget widget,void* data,const voi
 static int __xuiFlowGraphWidgetUpdate(xui_widget pWidget, float fDelta, void* pUser)
 {
 	xui_flow_graph_widget_data_t* pData;
-	uint32_t iRevision;
+	xui_flow_graph_widget_state_t tState;
 
 	(void)fDelta;
 	(void)pUser;
@@ -2152,10 +2130,11 @@ static int __xuiFlowGraphWidgetUpdate(xui_widget pWidget, float fDelta, void* pU
 		if ( iRet != XUI_OK ) return iRet;
 		if ( bReplaced ) return __xuiFlowGraphWidgetCancelDrag(pWidget, pData);
 	}
-	iRevision = xuiFlowGraphGetRevision(pData->pGraph);
-	if ( iRevision != pData->iLastGraphRevision ) {
-		pData->iLastGraphRevision = iRevision;
-		__xuiFlowGraphWidgetSyncAccessibility(pWidget, pData, 1);
+	int iRet = xuiInternalFlowGraphGetWidgetState(pData->pGraph, &tState);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( tState.iRevision != pData->tLastGraphState.iRevision ) {
+		iRet = __xuiFlowGraphWidgetSyncAccessibility(pWidget, pData, &tState);
+		if ( iRet != XUI_OK ) return iRet;
 		return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
 	return XUI_OK;
@@ -2384,8 +2363,8 @@ static int __xuiFlowGraphWidgetSetGraph(xui_widget pWidget, xui_flow_graph pGrap
 	pData->iHoverNode = -1;
 	pData->iHoverPort = -1;
 	pData->iHoverEdge = -1;
-	pData->iLastGraphRevision = xuiFlowGraphGetRevision(pGraph);
-	__xuiFlowGraphWidgetSyncAccessibility(pWidget, pData, 0);
+	iRet = xuiInternalFlowGraphGetWidgetState(pGraph, &pData->tLastGraphState);
+	if ( iRet != XUI_OK ) goto finish;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	iRet=xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);

@@ -123,6 +123,8 @@ struct xui_flow_graph_t {
 	xarray arrSelectedEdges;
 	xmap mapSelectedNodes;
 	xmap mapSelectedEdges;
+	uint64_t iNodeSelectionHash;
+	uint64_t iEdgeSelectionHash;
 	xarray arrDiagnostics;
 	xarray arrUndo;
 	xarray arrRedo;
@@ -274,6 +276,22 @@ int xuiInternalFlowGraphGetContentGeneration(xui_flow_graph pGraph, uint64_t* pG
 	int status = __xuiFlowOperationBegin(pGraph, &operation);
 	if (status != XUI_OK) return status;
 	*pGeneration = pGraph->iContentGeneration;
+	return __xuiFlowOperationEnd(&operation, XUI_OK, 0);
+}
+
+int xuiInternalFlowGraphGetWidgetState(xui_flow_graph pGraph, xui_flow_graph_widget_state_t* pState)
+{
+	if (__xuiFlowBusy(pGraph)) return XUI_ERROR_BUSY;
+	if (!pGraph || !pState) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_flow_operation_t operation = {0};
+	int status = __xuiFlowOperationBegin(pGraph, &operation);
+	if (status != XUI_OK) return status;
+	*pState = (xui_flow_graph_widget_state_t){
+		pGraph->iRevision, pGraph->iGeometryRevision,
+		(int)pGraph->arrNodes.Count, (int)pGraph->arrEdges.Count,
+		(int)pGraph->arrSelectedNodes.Count, (int)pGraph->arrSelectedEdges.Count,
+		pGraph->iNodeSelectionHash, pGraph->iEdgeSelectionHash
+	};
 	return __xuiFlowOperationEnd(&operation, XUI_OK, 0);
 }
 
@@ -807,7 +825,7 @@ static int __xuiFlowSelectionFind(xmap* pMap, const char* sId)
 	return (pIndex != NULL) ? *pIndex : -1;
 }
 
-static int __xuiFlowSelectionSet(xarray* pArray, xmap* pMap, const char* sId,
+static int __xuiFlowSelectionSet(xarray* pArray, xmap* pMap, uint64_t* pHash, const char* sId,
 	int bSelected, int* pChanged)
 {
 	char** ppLastId;
@@ -838,8 +856,9 @@ static int __xuiFlowSelectionSet(xarray* pArray, xmap* pMap, const char* sId,
 			xuiXrtArrayRemove(pArray, iPos, 1u);
 			return XUI_ERROR_OUT_OF_MEMORY;
 		}
+		const size_t iLength = strlen(*ppId);
 		pMapIndex = (int*)xuiXrtMapGetOrAdd(pMap, (ptr)(void*)*ppId,
-			(uint32)strlen(*ppId), &bNew);
+			(uint32)iLength, &bNew);
 		if ( pMapIndex == NULL || !bNew ) {
 			xrtFree(*ppId);
 			*ppId = NULL;
@@ -847,6 +866,8 @@ static int __xuiFlowSelectionSet(xarray* pArray, xmap* pMap, const char* sId,
 			return (pMapIndex == NULL) ? XUI_ERROR_OUT_OF_MEMORY : XUI_ERROR_INVALID_STATE;
 		}
 		*pMapIndex = (int)iPos - 1;
+		/* The sum tracks membership, not array order or transient rolled-back edits. */
+		*pHash += xrtHash64(*ppId, iLength);
 		if ( pChanged != NULL ) {
 			*pChanged = 1;
 		}
@@ -856,7 +877,9 @@ static int __xuiFlowSelectionSet(xarray* pArray, xmap* pMap, const char* sId,
 		return XUI_OK;
 	}
 	ppId = (char**)xuiXrtArrayGet(pArray, (uint32_t)iIndex + 1u);
-	(void)xuiXrtMapRemove(pMap, *ppId, strlen(*ppId));
+	const size_t iLength = strlen(*ppId);
+	*pHash -= xrtHash64(*ppId, iLength);
+	(void)xuiXrtMapRemove(pMap, *ppId, iLength);
 	xrtFree(*ppId);
 	if ( (uint32_t)iIndex + 1u < pArray->Count ) {
 		ppLastId = (char**)xuiXrtArrayGet(pArray, pArray->Count);
@@ -963,7 +986,7 @@ static int __xuiFlowRemoveEdgeAt(xui_flow_graph pGraph, int iEdge)
 		return XUI_ERROR_INVALID_STATE;
 	}
 	__xuiFlowSelectionSet(&pGraph->arrSelectedEdges, &pGraph->mapSelectedEdges,
-		pEdge->sId, 0, NULL);
+		&pGraph->iEdgeSelectionHash, pEdge->sId, 0, NULL);
 	(void)xuiXrtMapRemove(&pGraph->mapEdges, pEdge->sId, strlen(pEdge->sId));
 	__xuiFlowFreeEdge(pEdge);
 	xuiXrtArrayRemove(&pGraph->arrEdges, iPos, 1u);
@@ -1462,7 +1485,7 @@ XUI_API int xuiFlowGraphRemoveNode(xui_flow_graph pGraph, const char* sId)
 	iPos = (uint32_t)iNode + 1u;
 	pNode = (xui_flow_node_model_t*)xuiXrtArrayGet(&pGraph->arrNodes, iPos);
 	__xuiFlowSelectionSet(&pGraph->arrSelectedNodes, &pGraph->mapSelectedNodes,
-		pNode->sId, 0, NULL);
+		&pGraph->iNodeSelectionHash, pNode->sId, 0, NULL);
 	(void)xuiXrtMapRemove(&pGraph->mapNodes, pNode->sId, strlen(pNode->sId));
 	__xuiFlowFreeNode(pGraph, pNode);
 	xuiXrtArrayRemove(&pGraph->arrNodes, iPos, 1u);
@@ -3220,6 +3243,7 @@ XUI_API int xuiFlowGraphClearSelection(xui_flow_graph pGraph)
 	xuiXrtArrayInit(&pGraph->arrSelectedEdges, sizeof(char*));
 	xuiXrtMapInit(&pGraph->mapSelectedNodes, sizeof(int));
 	xuiXrtMapInit(&pGraph->mapSelectedEdges, sizeof(int));
+	pGraph->iNodeSelectionHash = pGraph->iEdgeSelectionHash = 0u;
 	__xuiFlowBumpRevision(pGraph);
 	return __xuiFlowOperationEnd(&__ownedCall, (XUI_OK), 0);
 }
@@ -3237,7 +3261,7 @@ XUI_API int xuiFlowGraphSelectNode(xui_flow_graph pGraph, const char* sId, int b
 		return __xuiFlowOperationEnd(&__ownedCall, (XUI_ERROR_INVALID_ARGUMENT), 0);
 	}
 	iRet = __xuiFlowSelectionSet(&pGraph->arrSelectedNodes, &pGraph->mapSelectedNodes,
-		sId, bSelected, &bChanged);
+		&pGraph->iNodeSelectionHash, sId, bSelected, &bChanged);
 	if ( iRet == XUI_OK && bChanged ) {
 		__xuiFlowBumpRevision(pGraph);
 	}
@@ -3257,7 +3281,7 @@ XUI_API int xuiFlowGraphSelectEdge(xui_flow_graph pGraph, const char* sId, int b
 		return __xuiFlowOperationEnd(&__ownedCall, (XUI_ERROR_INVALID_ARGUMENT), 0);
 	}
 	iRet = __xuiFlowSelectionSet(&pGraph->arrSelectedEdges, &pGraph->mapSelectedEdges,
-		sId, bSelected, &bChanged);
+		&pGraph->iEdgeSelectionHash, sId, bSelected, &bChanged);
 	if ( iRet == XUI_OK && bChanged ) {
 		__xuiFlowBumpRevision(pGraph);
 	}

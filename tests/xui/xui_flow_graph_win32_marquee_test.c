@@ -7,13 +7,14 @@
 #include <string.h>
 
 typedef struct {
-	unsigned nodes, edges, projections, additions;
+	unsigned nodes, edges, projections, additions, accessible, selected_ids;
 } operation_counts;
 
 #ifdef XUI_FLOW_GRAPH_INTERACTION_COUNTERS
-/* Link only into measurement DLLs, with --wrap for the four model entry points. */
+/* Link only into measurement DLLs, with --wrap for the counted entry points. */
 static operation_counts ops;
 static unsigned fail_addition;
+static int fail_selection_copy;
 
 __declspec(dllexport) void xgeTestFlowGraphInteractionCounts(operation_counts* out, unsigned fail_at)
 {
@@ -48,8 +49,34 @@ int __wrap_xuiFlowGraphWorldToScreen(xui_flow_graph graph, float x, float y, flo
 int __real_xuiFlowGraphSelectNode(xui_flow_graph, const char*, int);
 int __wrap_xuiFlowGraphSelectNode(xui_flow_graph graph, const char* id, int selected)
 {
-	if (selected && ++ops.additions == fail_addition) return XUI_ERROR_OUT_OF_MEMORY;
-	return __real_xuiFlowGraphSelectNode(graph, id, selected);
+	fail_selection_copy = selected && ++ops.additions == fail_addition;
+	int status = __real_xuiFlowGraphSelectNode(graph, id, selected);
+	fail_selection_copy = 0;
+	return status;
+}
+
+char* __real_xrtStrDup(const char*);
+char* __wrap_xrtStrDup(const char* text)
+{
+	if (fail_selection_copy) {
+		fail_selection_copy = 0;
+		return NULL;
+	}
+	return __real_xrtStrDup(text);
+}
+
+int __real_xuiWidgetGetAccessibleNode(xui_widget, int, xui_accessible_node_t*);
+int __wrap_xuiWidgetGetAccessibleNode(xui_widget widget, int index, xui_accessible_node_t* node)
+{
+	++ops.accessible;
+	return __real_xuiWidgetGetAccessibleNode(widget, index, node);
+}
+
+int __real_xuiInternalFlowGraphGetSelectedId(xui_flow_graph, bool, int, const char**);
+int __wrap_xuiInternalFlowGraphGetSelectedId(xui_flow_graph graph, bool edge, int index, const char** id)
+{
+	++ops.selected_ids;
+	return __real_xuiInternalFlowGraphGetSelectedId(graph, edge, index, id);
 }
 #else
 
@@ -68,6 +95,28 @@ static int context_menu_mode;
 static int scale_nodes, scale_edges, count_mode;
 static void (*read_counts)(operation_counts*, unsigned);
 static LARGE_INTEGER counter_frequency, counter_start;
+
+int xuiInternalAccessibilityGetFocusedNode(xui_widget, uint64_t*);
+
+typedef struct {
+	xui_widget canvas;
+	unsigned selection, focus, tree, bounds, node;
+} event_counts;
+
+static void on_accessible_event(xui_context context, xui_widget widget,
+	const xui_accessibility_event_t* event, void* user)
+{
+	event_counts* events = user;
+	(void)context;
+	if (widget != events->canvas) return;
+	switch (event->iType) {
+	case XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED: ++events->selection; break;
+	case XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED: ++events->focus; break;
+	case XUI_ACCESSIBLE_EVENT_TREE_CHANGED: ++events->tree; break;
+	case XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED: ++events->bounds; break;
+	case XUI_ACCESSIBLE_EVENT_NODE_CHANGED: ++events->node; break;
+	}
+}
 
 #define OK(expr) ((expr) == XUI_OK)
 #define CHECK(expr, label) do { ++checks; if (!(expr)) { ++failures; \
@@ -293,8 +342,8 @@ static operation_counts measure_end(const char* phase)
 	printf("scale %-16s %7.3f ms; ", phase, 1000.0 * (now.QuadPart - counter_start.QuadPart) /
 		counter_frequency.QuadPart);
 	if (read_counts)
-		printf("get_node=%u get_edge=%u project=%u select_node_add=%u\n",
-			counts.nodes, counts.edges, counts.projections, counts.additions);
+		printf("get_node=%u get_edge=%u project=%u select_node_add=%u accessible=%u selected_ids=%u\n",
+			counts.nodes, counts.edges, counts.projections, counts.additions, counts.accessible, counts.selected_ids);
 	else puts("uninstrumented");
 	return counts;
 }
@@ -322,9 +371,83 @@ static int scale_begin(const fixture* f)
 		xuiGetPointerCapture(f->context) == f->canvas;
 }
 
+static uint64_t accessible_id_at(const fixture* f, int index)
+{
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	return OK(xuiWidgetGetAccessibleNode(f->canvas, index, &node)) ? node.iId : 0;
+}
+
+static int focus_is(const fixture* f, uint64_t expected)
+{
+	uint64_t id = 0;
+	measure_begin(0);
+	int status = xuiInternalAccessibilityGetFocusedNode(f->canvas, &id);
+	const operation_counts counts = measure_end("focus resolver");
+	return status == XUI_OK && expected != 0 && id == expected && counts.selected_ids <= 2 &&
+		counts.nodes == 0 && counts.edges == 0 && counts.projections == 0 && counts.accessible == 0;
+}
+
+static int run_scale_selection_events(const fixture* f, event_counts* events,
+	const char* last, const char* prev, const char* edge_last)
+{
+	unsigned before, tree, bounds;
+	REQUIRE(OK(xuiFlowGraphClearSelection(f->graph)) && OK(xuiFlowGraphSelectNode(f->graph, last, 1)) &&
+		OK(xuiFlowGraphSelectEdge(f->graph, edge_last, 1)) && OK(xuiUpdate(f->context, 0)));
+	before = events->selection;
+	REQUIRE(OK(xuiFlowGraphSelectNode(f->graph, last, 0)) && OK(xuiFlowGraphSelectNode(f->graph, prev, 1)) &&
+		OK(xuiUpdate(f->context, 0)));
+	CHECK(events->selection == ++before, "same-count node replacement notifies");
+	REQUIRE(OK(xuiFlowGraphSelectEdge(f->graph, edge_last, 0)) && OK(xuiFlowGraphSelectEdge(f->graph, "e_00000", 1)) &&
+		OK(xuiUpdate(f->context, 0)));
+	CHECK(events->selection == ++before, "same-count edge replacement notifies");
+	REQUIRE(OK(xuiFlowGraphSelectNode(f->graph, last, 1)) && OK(xuiUpdate(f->context, 0)));
+	before = events->selection;
+	REQUIRE(OK(xuiFlowGraphSelectNode(f->graph, prev, 0)) && OK(xuiFlowGraphSelectNode(f->graph, prev, 1)) &&
+		OK(xuiFlowGraphSelectEdge(f->graph, "e_00000", 1)) && OK(xuiUpdate(f->context, 0)));
+	CHECK(events->selection == before, "reordered selection storage and idempotent writes do not notify");
+	REQUIRE(scale_begin(f) && mouse(f, WM_MOUSEMOVE, SCALE_END_X, SCALE_END_Y));
+	const LPARAM escape = 1 | ((LPARAM)MapVirtualKeyW(VK_ESCAPE, MAPVK_VK_TO_VSC) << 16);
+	SendMessageW(f->host, WM_KEYDOWN, VK_ESCAPE, escape);
+	SendMessageW(f->host, WM_KEYUP, VK_ESCAPE, escape | (LPARAM)0xc0000000u);
+	REQUIRE(pump(f) && end(f, SCALE_END_X, SCALE_END_Y) && OK(xuiUpdate(f->context, 0)));
+	CHECK(!GetCapture() && !xuiGetPointerCapture(f->context) && events->selection == before &&
+		xuiFlowGraphGetSelectedNodeCount(f->graph) == 2 && xuiFlowGraphGetSelectedEdgeCount(f->graph) == 1,
+		"Escape and stale release preserve selection and emit no selection event");
+	if (read_counts) {
+		CHECK(focus_is(f, accessible_id_at(f, 1 + scale_nodes)), "native focus prefers a selected edge over nodes");
+	}
+	REQUIRE(OK(xuiFlowGraphSelectEdge(f->graph, "e_00000", 0)) && OK(xuiUpdate(f->context, 0)));
+	uint64_t last_id = accessible_id_at(f, scale_nodes);
+	if (read_counts) {
+		CHECK(focus_is(f, last_id), "native focus uses model order rather than selection-array order");
+	}
+	before = events->selection;
+	tree = events->tree;
+	bounds = events->bounds;
+	REQUIRE(OK(xuiFlowGraphRemoveNode(f->graph, "n_00002")) && OK(xuiUpdate(f->context, 0)));
+	CHECK(events->selection == before && events->tree == tree + 1 && events->bounds == bounds + 1 &&
+		last_id != 0 && accessible_id_at(f, scale_nodes - 1) == last_id,
+		"removing an unselected predecessor signals tree and bounds, not selection, and preserves ID");
+	if (read_counts) {
+		CHECK(focus_is(f, last_id), "native focus follows the retained identity after index shift");
+	}
+	REQUIRE(OK(xuiFlowGraphRemoveNode(f->graph, last)) && OK(xuiUpdate(f->context, 0)));
+	CHECK(events->selection == before + 1 && xuiFlowGraphGetSelectedNodeCount(f->graph) == 1,
+		"removing the selected node notifies exactly once");
+	REQUIRE(OK(xuiFlowGraphClearSelection(f->graph)) && OK(xuiUpdate(f->context, 0)));
+	CHECK(events->selection == before + 2, "clearing the last selection notifies exactly once");
+	if (read_counts) {
+		CHECK(focus_is(f, accessible_id_at(f, 0)), "empty selection resolves native focus to the canvas root");
+	}
+	return 1;
+cleanup:
+	return 0;
+}
+
 static int run_scale(const fixture* f)
 {
 	menu_probe probe = {0};
+	event_counts events = {.canvas = f->canvas};
 	BYTE saved[256], keys[256];
 	char last[24], prev[24], edge_last[24];
 	int key_state_saved = 0;
@@ -335,6 +458,7 @@ static int run_scale(const fixture* f)
 	keys[VK_CONTROL] &= 0x7f;
 	keys[VK_SHIFT] &= 0x7f;
 	REQUIRE(SetKeyboardState(keys) && QueryPerformanceFrequency(&counter_frequency));
+	REQUIRE(OK(xuiSetAccessibilityEventCallback(f->context, on_accessible_event, &events)));
 	scale_id(last, 'n', scale_nodes - 1);
 	scale_id(prev, 'n', scale_nodes - 2);
 	scale_id(edge_last, 'e', scale_edges - 1);
@@ -356,7 +480,29 @@ static int run_scale(const fixture* f)
 			"replace budgets: 1..24 node reads/projections, zero edge reads, 16 adds");
 	measure_begin(0);
 	REQUIRE(OK(xuiUpdate(f->context, 0)));
-	(void)measure_end("post-update");
+	const operation_counts update = measure_end("post-update");
+	printf("first update events: selection=%u node=%u bounds=%u tree=%u focus=%u\n",
+		events.selection, events.node, events.bounds, events.tree, events.focus);
+	CHECK(events.selection == 1 && events.node == 1 && events.bounds == 1 && events.tree == 0 && events.focus == 1,
+		"first update coalesces selection and preserves node, initial bounds and focus notifications");
+	if (read_counts)
+		CHECK(update.nodes <= 4 && update.edges == 0 && update.projections <= 4 &&
+			update.accessible <= 48 && update.selected_ids <= BOX_NODES && update.additions == 0,
+			"post-update reads are bounded by selected focus and root notifications, not graph size");
+	measure_begin(0);
+	REQUIRE(OK(xuiRenderPrepare(f->context)));
+	const operation_counts prepare = measure_end("post-prepare");
+	if (read_counts)
+		CHECK(prepare.nodes <= 48 && prepare.edges == 0 && prepare.projections <= 24 &&
+			prepare.accessible == 0 && prepare.selected_ids == 0,
+			"render preparation uses the warm geometry buckets and visible cards");
+	measure_begin(0);
+	REQUIRE(OK(xuiUpdate(f->context, 0)));
+	const operation_counts idle = measure_end("idle update");
+	CHECK(events.selection == 1 && events.focus == 1, "idle update does not repeat notifications");
+	if (read_counts)
+		CHECK(idle.nodes == 0 && idle.edges == 0 && idle.projections == 0 && idle.accessible == 0 && idle.selected_ids == 0,
+			"idle update does not inspect items");
 
 	REQUIRE(OK(xuiFlowGraphSelectNode(f->graph, last, 1)) && OK(xuiFlowGraphSelectNode(f->graph, prev, 1)) &&
 		OK(xuiFlowGraphSelectEdge(f->graph, "e_00000", 1)) && OK(xuiFlowGraphSelectEdge(f->graph, edge_last, 1)));
@@ -392,6 +538,21 @@ static int run_scale(const fixture* f)
 	(void)measure_end("Ctrl+A");
 	CHECK(xuiFlowGraphGetSelectedNodeCount(f->graph) == scale_nodes &&
 		xuiFlowGraphGetSelectedEdgeCount(f->graph) == scale_edges, "Ctrl+A selects offscreen nodes and edges too");
+	const unsigned before_dense = events.selection;
+	measure_begin(0);
+	REQUIRE(OK(xuiUpdate(f->context, 0)));
+	const operation_counts dense = measure_end("dense update");
+	CHECK(events.selection == before_dense + 1, "dense update emits one selection notification");
+	if (read_counts)
+		CHECK(dense.nodes == 0 && dense.edges == 0 && dense.projections == 0 && dense.selected_ids == 0 && dense.accessible <= 32,
+			"selection-only dense update does not enumerate the graph or its selection");
+	measure_begin(0);
+	REQUIRE(OK(xuiRenderPrepare(f->context)));
+	const operation_counts warm_prepare = measure_end("warm prepare");
+	if (read_counts)
+		CHECK(warm_prepare.nodes <= 48 && warm_prepare.edges == 0 && warm_prepare.projections <= 24 &&
+			warm_prepare.accessible == 0 && warm_prepare.selected_ids == 0,
+			"dense selection repaints only the warm visible cards");
 	keys[VK_CONTROL] &= 0x7f;
 	REQUIRE(SetKeyboardState(keys) && OK(xuiFlowGraphClearSelection(f->graph)) &&
 		OK(xuiFlowGraphSelectEdge(f->graph, edge_last, 1)) && OK(xuiFlowGraphSelectNode(f->graph, last, 1)) &&
@@ -412,13 +573,20 @@ static int run_scale(const fixture* f)
 	if (read_counts) {
 		REQUIRE(OK(xuiFlowGraphSelectEdge(f->graph, "e_00000", 1)) &&
 			OK(xuiFlowGraphSelectNode(f->graph, prev, 1)) && OK(xuiFlowGraphSelectNode(f->graph, last, 1)) &&
-			OK(xuiFlowGraphSelectNode(f->graph, "n_00000", 1)) && scale_begin(f));
-		measure_begin(5);
-		REQUIRE(end(f, SCALE_END_X, SCALE_END_Y));
-		const operation_counts fail = measure_end("failed replace");
-		CHECK(fail.additions == 5 && scale_selection_is(f, 2, 2, 1),
-			"failure after four successful adds rolls back exactly those adds");
-		read_counts(NULL, 0);
+			OK(xuiFlowGraphSelectNode(f->graph, "n_00000", 1)) && OK(xuiUpdate(f->context, 0)));
+		const unsigned before_fail = events.selection;
+		const unsigned failure_points[] = {1, 5, BOX_NODES - 1};
+		for (size_t i = 0; i < sizeof(failure_points) / sizeof(failure_points[0]); ++i) {
+			REQUIRE(scale_begin(f));
+			measure_begin(failure_points[i]);
+			REQUIRE(end(f, SCALE_END_X, SCALE_END_Y));
+			const operation_counts fail = measure_end("failed replace");
+			CHECK(fail.additions == failure_points[i] && scale_selection_is(f, 2, 2, 1),
+				"selection ID allocation failure rolls back only the completed additions");
+			read_counts(NULL, 0);
+			REQUIRE(OK(xuiUpdate(f->context, 0)));
+			CHECK(events.selection == before_fail, "rolled-back OOM does not emit a selection notification");
+		}
 	}
 	REQUIRE(OK(xuiFlowGraphClearSelection(f->graph)) && scale_begin(f) &&
 		OK(xuiFlowGraphSetNodePosition(f->graph, last, 300, 188)) && end(f, SCALE_END_X, SCALE_END_Y));
@@ -426,10 +594,12 @@ static int run_scale(const fixture* f)
 	CHECK(xuiGetFocusWidget(f->context) == f->canvas && GetFocus() == f->host &&
 		!GetCapture() && !xuiGetPointerCapture(f->context) && !xuiFlowGraphCanUndo(f->graph),
 		"large interactions preserve focus, release capture and create no undo history");
+	REQUIRE(run_scale_selection_events(f, &events, last, prev, edge_last));
 	completed = 1;
 cleanup:
 	if (key_state_saved) SetKeyboardState(saved);
 	(void)xuiFlowGraphWidgetSetContextMenu(f->canvas, NULL, NULL);
+	(void)xuiSetAccessibilityEventCallback(f->context, NULL, NULL);
 	return completed;
 }
 

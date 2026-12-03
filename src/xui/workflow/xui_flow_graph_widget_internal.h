@@ -3,6 +3,14 @@
 
 #include "xui.h"
 
+typedef struct xui_flow_graph_widget_state_t {
+	uint32_t iRevision, iGeometryRevision;
+	int iNodes, iEdges, iSelectedNodes, iSelectedEdges;
+	uint64_t iNodeSelectionHash, iEdgeSelectionHash;
+} xui_flow_graph_widget_state_t;
+
+int xuiInternalFlowGraphGetWidgetState(xui_flow_graph graph, xui_flow_graph_widget_state_t* state);
+
 /* Unlike geometry revision, this changes only when contents are replaced in place. */
 int xuiInternalFlowGraphGetContentGeneration(xui_flow_graph graph, uint64_t* generation);
 
