@@ -116,6 +116,115 @@ static int check_grapheme_iteration(void)
 	return iFailures;
 }
 
+static int check_adjacent_empty_matches(void)
+{
+	static const struct {
+		const char* sText;
+		const char* sPattern;
+		const char* sOutput;
+		int iRangeStart, iRangeEnd, iCount;
+		int arrSpans[4][2];
+	} arrCases[] = {
+		{"aa", "aa|b*", "<aa><>", 0, -1, 2, {{0, 2}, {2, 2}}},
+		{"xaay", "aa|b*", "x<aa><>y", 1, 3, 2, {{1, 3}, {3, 3}}},
+		{"aax", "aa|b*", "<aa><>x<>", 0, -1, 3, {{0, 2}, {2, 2}, {3, 3}}},
+		{"aa", "a*", "<aa><>", 0, -1, 2, {{0, 2}, {2, 2}}},
+		{"aa", "a*?", "<>a<>a<>", 0, -1, 3, {{0, 0}, {1, 1}, {2, 2}}},
+		{"aba", "ab|a?", "<ab><a><>", 0, -1, 3, {{0, 2}, {2, 3}, {3, 3}}},
+		{"aA", "(?i)AA|b*", "<aA><>", 0, -1, 2, {{0, 2}, {2, 2}}},
+		{"e\xCC\x81x", "x|b*", "<>e\xCC\x81<x><>", 0, -1, 3, {{0, 0}, {3, 4}, {4, 4}}},
+	};
+	const uint32_t iFlags = RX | BACK | WRAP | XUI_FIND_CASE_SENSITIVE;
+	int iFailures = 0;
+
+	for ( size_t i = 0; i < sizeof(arrCases) / sizeof(arrCases[0]); i++ ) {
+		const char* sText = arrCases[i].sText;
+		const char* sPattern = arrCases[i].sPattern;
+		int iStart = arrCases[i].iRangeStart, iEnd = arrCases[i].iRangeEnd;
+		int iExpected = arrCases[i].iCount, iCount = -1, iLength = -1;
+		xui_find_result_t arrResults[4];
+		xui_find_matches_t* pMatches = NULL;
+		const xui_find_result_t* pItems = NULL;
+		size_t iStored = 0;
+		char* sOutput = NULL;
+		char sError[64];
+		int iRet = xuiFindCollectText(sText, -1, sPattern, iStart, iEnd, iFlags,
+			arrResults, 4, &iCount, sError, sizeof(sError));
+		if ( iRet != XUI_OK || sError[0] != '\0' || iCount != iExpected ) {
+			printf("FAIL CollectText %s on '%s': status %d, count %d/%d; %s\n",
+				sPattern, sText, iRet, iCount, iExpected, sError);
+			iFailures++;
+		} else for ( int j = 0; j < iExpected; j++ ) {
+			int iBegin = arrCases[i].arrSpans[j][0], iPast = arrCases[i].arrSpans[j][1];
+			const xui_find_result_t* pResult = &arrResults[j];
+			if ( pResult->iSize != sizeof(*pResult) || pResult->iCaptureCount != 1 ||
+			     pResult->iStart != iBegin || pResult->iEnd != iPast ||
+			     pResult->arrCaptures[0].iStart != iBegin || pResult->arrCaptures[0].iEnd != iPast ) {
+				printf("FAIL CollectText %s on '%s': item %d [%d,%d), captures %d\n",
+					sPattern, sText, j, pResult->iStart, pResult->iEnd, pResult->iCaptureCount);
+				iFailures++;
+			}
+		}
+		iRet = xuiFindCollectMatches(sText, -1, sPattern, iStart, iEnd, iFlags, -1,
+			&pMatches, sError, sizeof(sError));
+		if ( iRet != XUI_OK || sError[0] != '\0' || xuiFindMatchesCount(pMatches) != iExpected ||
+		     xuiFindMatchesGet(pMatches, &pItems, &iStored) != XUI_OK || iStored != (size_t)iExpected ||
+		     iCount != iExpected || memcmp(pItems, arrResults, iStored * sizeof(*pItems)) != 0 ) {
+			printf("FAIL CollectMatches %s on '%s': status %d, stored %zu/%d; %s\n",
+				sPattern, sText, iRet, iStored, iExpected, sError);
+			iFailures++;
+		}
+		xuiFindMatchesRelease(pMatches);
+		iRet = xuiFindReplaceAllText(sText, -1, sPattern, "<$0$1>", iStart, iEnd, iFlags,
+			&sOutput, &iLength, &iCount, sError, sizeof(sError));
+		if ( iRet != XUI_OK || sError[0] != '\0' || iCount != iExpected || sOutput == NULL ||
+		     iLength != (int)strlen(arrCases[i].sOutput) || strcmp(sOutput, arrCases[i].sOutput) != 0 ) {
+			printf("FAIL ReplaceAllText %s on '%s': status %d, count %d/%d, output '%s'; %s\n",
+				sPattern, sText, iRet, iCount, iExpected, sOutput != NULL ? sOutput : "(null)", sError);
+			iFailures++;
+		}
+		xuiFindFreeText(sOutput);
+	}
+	return iFailures;
+}
+
+static int check_empty_match_retry_budget(void)
+{
+	int bSawRejection = 0;
+
+	for ( size_t iBytes = 1; iBytes <= 1024 * 1024; iBytes *= 2 ) {
+		xallocationbudget* pBudget;
+		xallocationscope tScope = { 0 };
+		xallocationbudgetinfo tInfo = { .Size = sizeof(tInfo) };
+		xui_find_matches_t* pMatches = NULL;
+		char sError[64];
+		int iRet, iCount, bClean, bPublished;
+
+		if ( !xrtAllocationBudgetCreate(iBytes, &pBudget) ) break;
+		if ( !xrtAllocationBudgetEnter(pBudget, &tScope) ) {
+			xrtAllocationBudgetFree(pBudget);
+			break;
+		}
+		xrtClearError();
+		iRet = xuiFindCollectMatches("aa", 2, "aa|b*", 0, -1, RX, -1,
+			&pMatches, sError, sizeof(sError));
+		bPublished = pMatches != NULL;
+		iCount = bPublished ? xuiFindMatchesCount(pMatches) : 0;
+		xuiFindMatchesRelease(pMatches);
+		bClean = xrtAllocationBudgetLeave(&tScope) && xrtAllocationBudgetInfo(pBudget, &tInfo) &&
+			tInfo.LiveBytes == 0 && tInfo.LiveCount == 0;
+		xrtAllocationBudgetFree(pBudget);
+		if ( bClean && iRet == XUI_OK && iCount == 2 && bSawRejection && sError[0] == '\0' ) return 0;
+		if ( !bClean || iRet != XUI_ERROR_OUT_OF_MEMORY || bPublished || tInfo.Rejections == 0 ) {
+			printf("FAIL retry allocation budget %zu: status %d, count %d; %s\n", iBytes, iRet, iCount, sError);
+			return 1;
+		}
+		bSawRejection = 1;
+	}
+	puts("FAIL no successful retry allocation budget");
+	return 1;
+}
+
 int main(void)
 {
 	static const find_case_t arrCases[] = {
@@ -137,6 +246,16 @@ int main(void)
 		{"multiline forward wrap finds earlier line", "ab\nab tail", "(ab)$", 5, 0, -1, RX | WRAP | LINES, 0, 2},
 		{"newline does not enable multiline by itself", "ab\nab tail", "(ab)$", 2, 0, -1, RX | BACK, -1, -1},
 		{"latest overlapping backward match", "ababa", "aba", 5, 0, -1, RX | BACK, 2, 5},
+		{"forward terminal empty after a consuming alternative", "aa", "aa|b*", 2, 0, -1, RX, 2, 2},
+		{"backward terminal empty after a consuming alternative", "aa", "aa|b*", 2, 0, -1, RX | BACK, 2, 2},
+		{"backward cannot promote explicit end above caret", "aa", "aa|b*", 1, 0, -1, RX | BACK, 1, 1},
+		{"backward explicit end with consumed prefix", "xaay", "aa|b*", 3, 1, 3, RX | BACK, 3, 3},
+		{"backward empty range with consumed prefix", "aa", "aa|b*", 2, 2, 2, RX | BACK, 2, 2},
+		{"forward earlier start is not recreated", "aa", "^a|b*", 1, 0, -1, RX, 1, 1},
+		{"forward retry keeps word assertion context", "aa", "^aa|\\b", 2, 0, -1, RX, 2, 2},
+		{"backward wrap can reach a true word boundary", "aa", "^aa|\\b", 1, 1, -1, RX | BACK | WRAP, 2, 2},
+		{"backward whole-word rejects an empty match inside a word", "aa", "aa|b*", 1, 0, -1, RX | BACK | XUI_FIND_WHOLE_WORD, -1, -1},
+		{"forward terminal empty with a real capture", "aa", "(aa|b*)", 2, 0, -1, RX, 2, 2},
 		{"later overlap crossing caret is ineligible", "ababa", "aba", 4, 0, -1, RX | BACK, 0, 3},
 		{"continue after a match crossing caret", "abac", "abac|b", 2, 0, -1, RX | BACK, 1, 2},
 		{"latest reverse match starts inside a grapheme", "e\xCC\x81x", "(e\xCC\x81|\xCC\x81x)", 4, 0, -1, RX | BACK, 1, 4},
@@ -168,6 +287,8 @@ int main(void)
 	}
 	iFailures += check_collect_replace();
 	iFailures += check_grapheme_iteration();
-	printf("Find anchor checks: %zu, failures: %d\n", 2 * sizeof(arrCases) / sizeof(arrCases[0]) + 4, iFailures);
+	iFailures += check_adjacent_empty_matches();
+	iFailures += check_empty_match_retry_budget();
+	printf("Find anchor and iteration failures: %d\n", iFailures);
 	return iFailures != 0;
 }

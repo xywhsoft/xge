@@ -15,6 +15,7 @@ typedef struct xui_find_engine_t {
 	uint32_t iFlags;
 #ifndef XRT_NO_REGEX
 	xui_xrt_regex_t* pRegex;
+	xregexmatcher* pExactMatcher;
 #endif
 } xui_find_engine_t;
 
@@ -445,7 +446,62 @@ static int __xuiFindRegexCreate(xui_find_engine_t* pEngine, char* sError, int iE
 	return XUI_OK;
 }
 
-static int __xuiFindRegexFillResult(xui_find_engine_t* pEngine, const char* sText, int iTextLength, xregexspan tSpan, xui_find_result_t* pResult)
+static int __xuiFindRegexCreateExactMatcher(xui_find_engine_t* pEngine)
+{
+	/* An impossible branch adds a capture without wrapping or changing the user pattern. */
+	static const char sPrefix[] = "(\\z\\C)|";
+	xregexconfig tConfig;
+	xstrview tPattern = xrtRegexPattern(pEngine->pRegex->pRegex);
+	size_t iLength = sizeof(sPrefix) - 1 + tPattern.Size;
+	char* sPattern = (char*)xrtMalloc(iLength);
+	xregex* pRegex;
+
+	if ( sPattern == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+	memcpy(sPattern, sPrefix, sizeof(sPrefix) - 1);
+	memcpy(sPattern + sizeof(sPrefix) - 1, tPattern.Data, tPattern.Size);
+	xrtRegexConfigInit(&tConfig);
+	tConfig.Flags = xrtRegexFlags(pEngine->pRegex->pRegex);
+	if ( tConfig.MaxPatternBytes < iLength ) tConfig.MaxPatternBytes = iLength;
+	pRegex = xrtRegexCompileConfig(xuiXrtText(sPattern, iLength), &tConfig);
+	xrtFree(sPattern);
+	if ( pRegex == NULL ) return xuiXrtRegexFailureStatus();
+	pEngine->pExactMatcher = xrtRegexMatcherCreate(pRegex);
+	xrtRegexRelease(pRegex);
+	return pEngine->pExactMatcher != NULL ? XUI_OK : xuiXrtRegexFailureStatus();
+}
+
+static int __xuiFindRegexSearch(xui_find_engine_t* pEngine, xstrview tText, size_t iStart,
+	xregexspan* pSpan, xregexmatcher** ppMatcher)
+{
+	xregexcapture tCapture;
+	xregexmatcher* pMatcher = pEngine->pRegex->pMatcher;
+	int iRet;
+
+	for ( ;; ) {
+		iRet = xrtRegexMatcherFind(pMatcher, tText, iStart);
+		if ( iRet == XREGEX_ERROR ) return xuiXrtRegexFailureStatus();
+		if ( iRet != XREGEX_MATCH ) return XUI_ERROR_UNSUPPORTED;
+		if ( !xrtRegexMatcherCapture(pMatcher, 0, &tCapture) || !tCapture.Matched ||
+		     tCapture.Span.End < tCapture.Span.Begin || tCapture.Span.End > tText.Size ) return XUI_ERROR_INVALID_STATE;
+		if ( tCapture.Span.Begin >= iStart ) {
+			*pSpan = tCapture.Span;
+			*ppMatcher = pMatcher;
+			return XUI_OK;
+		}
+		/* XRT's group-0-only fast path can recover a start before iStart.
+		 * An extra capture selects its exact path without slicing away assertion context. */
+		if ( pMatcher != pEngine->pRegex->pMatcher || xrtRegexCaptureCount(pEngine->pRegex->pRegex) != 1 )
+			return XUI_ERROR_INVALID_STATE;
+		if ( pEngine->pExactMatcher == NULL ) {
+			iRet = __xuiFindRegexCreateExactMatcher(pEngine);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+		pMatcher = pEngine->pExactMatcher;
+	}
+}
+
+static int __xuiFindRegexFillResult(xui_find_engine_t* pEngine, xregexmatcher* pMatcher,
+	const char* sText, int iTextLength, xregexspan tSpan, xui_find_result_t* pResult)
 {
 	xregexcapture tCapture;
 	uint32_t iCaptureCount;
@@ -462,7 +518,7 @@ static int __xuiFindRegexFillResult(xui_find_engine_t* pEngine, const char* sTex
 	if ( iCaptureCount > XUI_FIND_MAX_CAPTURES ) iCaptureCount = XUI_FIND_MAX_CAPTURES;
 	pResult->iCaptureCount = (int)iCaptureCount;
 	for ( i = 0; i < iCaptureCount; i++ ) {
-		if ( xrtRegexMatcherCapture(pEngine->pRegex->pMatcher, i, &tCapture) && tCapture.Matched ) {
+		if ( xrtRegexMatcherCapture(pMatcher, i, &tCapture) && tCapture.Matched ) {
 			pResult->arrCaptures[i].iStart = (int)tCapture.Span.Begin;
 			pResult->arrCaptures[i].iEnd = (int)tCapture.Span.End;
 		} else {
@@ -477,6 +533,8 @@ static int __xuiFindRegexForward(xui_find_engine_t* pEngine, const char* sText, 
 	int iStart, int iMatchEnd, int iRangeEnd, xui_find_result_t* pResult)
 {
 	xregexspan tSpan = { 0 };
+	xregexmatcher* pMatcher;
+	xstrview tText = xuiXrtText(sText, (size_t)iRangeEnd);
 	int iNext;
 	int iPos;
 	int iRet;
@@ -484,10 +542,11 @@ static int __xuiFindRegexForward(xui_find_engine_t* pEngine, const char* sText, 
 	iPos = iStart;
 	while ( iPos <= iMatchEnd ) {
 		/* The caret clips eligible matches, not the input seen by regex assertions. */
-		iRet = xuiXrtRegexFindAt(pEngine->pRegex, sText, (size_t)iRangeEnd, (size_t)iPos, &tSpan);
-		if ( iRet == XREGEX_ERROR ) return xuiXrtRegexFailureStatus();
-		if ( iRet != XREGEX_MATCH || (int)tSpan.Begin > iMatchEnd ) break;
-		if ( (int)tSpan.End <= iMatchEnd && __xuiFindRegexFillResult(pEngine, sText, iTextLength, tSpan, pResult) == XUI_OK ) return XUI_OK;
+		iRet = __xuiFindRegexSearch(pEngine, tText, (size_t)iPos, &tSpan, &pMatcher);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( (int)tSpan.Begin > iMatchEnd ) break;
+		if ( (int)tSpan.End <= iMatchEnd &&
+		     __xuiFindRegexFillResult(pEngine, pMatcher, sText, iTextLength, tSpan, pResult) == XUI_OK ) return XUI_OK;
 		iNext = __xuiFindRegexNextStart(sText, iRangeEnd, (int)tSpan.Begin);
 		if ( iNext <= (int)tSpan.Begin ) break;
 		iPos = iNext;
@@ -574,6 +633,7 @@ static void __xuiFindEngineDestroy(xui_find_engine_t* pEngine)
 {
 	if ( pEngine == NULL ) return;
 #ifndef XRT_NO_REGEX
+	if ( pEngine->pExactMatcher != NULL ) xrtRegexMatcherFree(pEngine->pExactMatcher);
 	if ( pEngine->pRegex != NULL ) xuiXrtRegexDestroy(pEngine->pRegex);
 #endif
 	xrtFree(pEngine->sPattern);
