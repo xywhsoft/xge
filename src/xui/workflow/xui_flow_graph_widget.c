@@ -146,6 +146,9 @@ typedef struct xui_flow_graph_widget_data_t {
 	uint64_t iLastAccessibleId;
 	uint64_t iAccessibleContentGeneration;
 	uint64_t iAccessibleRemovalRevision;
+	uint64_t iAccessibleFocusSerial;
+	uint64_t iAccessibleFocusGeneration;
+	bool bAccessibleFocusTracked;
 	int bDraggingNode;
 	int bDraggingConnection;
 	int bDraggingMarquee;
@@ -1715,25 +1718,6 @@ static int __xuiFlowGraphWidgetResolveAccessibleItem(xui_flow_graph_widget_data_
 	return XUI_ERROR_NOT_FOUND;
 }
 
-static int __xuiFlowGraphWidgetSyncAccessibility(xui_widget pWidget,
-	xui_flow_graph_widget_data_t* pData, const xui_flow_graph_widget_state_t* pState)
-{
-	if ( pData->arrAccessibleItems.Count != 0u ) {
-		int iRet = __xuiFlowGraphWidgetSyncAccessibleItems(pData);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	const xui_flow_graph_widget_state_t* pLast = &pData->tLastGraphState;
-	xuiInternalAccessibilityQueue(pWidget, (pState->iNodes != pLast->iNodes || pState->iEdges != pLast->iEdges) ?
-		XUI_ACCESSIBLE_EVENT_TREE_CHANGED : XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
-	if ( pState->iGeometryRevision != pLast->iGeometryRevision )
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
-	if ( pState->iSelectedNodes != pLast->iSelectedNodes || pState->iSelectedEdges != pLast->iSelectedEdges ||
-	     pState->iNodeSelectionHash != pLast->iNodeSelectionHash || pState->iEdgeSelectionHash != pLast->iEdgeSelectionHash )
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	pData->tLastGraphState = *pState;
-	return XUI_OK;
-}
-
 static xui_rect_t __xuiFlowGraphWidgetEdgeRect(xui_flow_graph pGraph,
 	const xui_flow_edge_info_t* pEdge, xui_rect_t tContent)
 {
@@ -1852,29 +1836,18 @@ static int __xuiFlowGraphWidgetAccessibleGet(xui_widget pWidget, int iIndex,
 	return XUI_OK;
 }
 
-static int __xuiFlowGraphWidgetAccessibleFocus(xui_widget pWidget, uint64_t* pId, void* pUser)
+static int __xuiFlowGraphWidgetFocusItem(xui_flow_graph pGraph, const xui_flow_graph_widget_state_t* pState,
+	bool* pEdge, int* pIndex, const char** psId)
 {
-	xui_flow_graph_widget_data_t* pData = pUser;
-	if ( pId == NULL || pData == NULL || __xuiFlowGraphWidgetGetData(pWidget) != pData ||
-	     pData->pGraph == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	*pId = XUI_FLOW_ACCESSIBLE_ROOT_ID;
-	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget || !xuiInternalAccessibilityCanAct(pWidget) )
-		return XUI_OK;
-
-	xui_flow_graph pGraph = pData->pGraph;
-	xui_flow_graph_widget_state_t tState;
-	int iRet = xuiInternalFlowGraphGetWidgetState(pGraph, &tState);
-	if ( iRet != XUI_OK ) return iRet;
-	/* The native fallback chose the last focused child: edges follow nodes,
-	 * and selection-array order need not match model order. */
-	bool bEdge = tState.iSelectedEdges > 0;
-	int iCount = bEdge ? tState.iSelectedEdges : tState.iSelectedNodes;
-	int iLast = (bEdge ? tState.iEdges : tState.iNodes) - 1;
+	/* Preserve focus order: edges follow nodes, irrespective of selection-array order. */
+	bool bEdge = pState->iSelectedEdges > 0;
+	int iCount = bEdge ? pState->iSelectedEdges : pState->iSelectedNodes;
+	int iLast = (bEdge ? pState->iEdges : pState->iNodes) - 1;
 	int iBest = -1;
 	const char* sBest = NULL;
 	for ( int i = 0; i < iCount; ++i ) {
 		const char* sId;
-		iRet = xuiInternalFlowGraphGetSelectedId(pGraph, bEdge, i, &sId);
+		int iRet = xuiInternalFlowGraphGetSelectedId(pGraph, bEdge, i, &sId);
 		if ( iRet != XUI_OK ) return iRet;
 		int iIndex = bEdge ? xuiFlowGraphFindEdge(pGraph, sId) : xuiFlowGraphFindNode(pGraph, sId);
 		if ( iIndex < 0 ) return iIndex;
@@ -1884,9 +1857,96 @@ static int __xuiFlowGraphWidgetAccessibleFocus(xui_widget pWidget, uint64_t* pId
 			if ( iBest == iLast ) break;
 		}
 	}
-	if ( sBest == NULL ) return XUI_OK;
+	*pEdge = bEdge;
+	*pIndex = iBest;
+	*psId = sBest;
+	return XUI_OK;
+}
+
+static int __xuiFlowGraphWidgetAccessibleFocus(xui_widget pWidget, uint64_t* pId, void* pUser)
+{
+	xui_flow_graph_widget_data_t* pData = pUser;
+	if ( pId == NULL || pData == NULL || __xuiFlowGraphWidgetGetData(pWidget) != pData ||
+	     pData->pGraph == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	*pId = XUI_FLOW_ACCESSIBLE_ROOT_ID;
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget || !xuiInternalAccessibilityCanAct(pWidget) )
+		return XUI_OK;
+
+	xui_flow_graph_widget_state_t tState;
+	bool bEdge;
+	int iIndex;
+	const char* sId;
+	int iRet = xuiInternalFlowGraphGetWidgetState(pData->pGraph, &tState);
+	if ( iRet == XUI_OK ) iRet = __xuiFlowGraphWidgetFocusItem(pData->pGraph, &tState, &bEdge, &iIndex, &sId);
+	if ( iRet != XUI_OK || iIndex < 0 ) return iRet;
 	iRet = __xuiFlowGraphWidgetSyncAccessibleItems(pData);
-	return iRet == XUI_OK ? __xuiFlowGraphWidgetAccessibleId(pData, bEdge, iBest, sBest, pId) : iRet;
+	return iRet == XUI_OK ? __xuiFlowGraphWidgetAccessibleId(pData, bEdge, iIndex, sId, pId) : iRet;
+}
+
+static int __xuiFlowGraphWidgetSyncFocus(xui_widget pWidget, xui_flow_graph_widget_data_t* pData,
+	const xui_flow_graph_widget_state_t* pState, bool bNotify, bool bGraphReplaced)
+{
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget || !xuiInternalAccessibilityCanAct(pWidget) ) {
+		pData->bAccessibleFocusTracked = false;
+		return XUI_OK;
+	}
+	bool bEdge;
+	int iIndex;
+	const char* sId;
+	uint64_t iSerial = 0u; /* The graph root, not a selectable item. */
+	int iRet = __xuiFlowGraphWidgetFocusItem(pData->pGraph, pState, &bEdge, &iIndex, &sId);
+	if ( iRet == XUI_OK && iIndex >= 0 )
+		iRet = xuiInternalFlowGraphGetItemSerial(pData->pGraph, bEdge, iIndex, &iSerial);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( bNotify && pData->bAccessibleFocusTracked &&
+	     (iSerial != pData->iAccessibleFocusSerial || (iSerial != 0u &&
+	      (bGraphReplaced || pState->iContentGeneration != pData->iAccessibleFocusGeneration))) )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	pData->iAccessibleFocusSerial = iSerial;
+	pData->iAccessibleFocusGeneration = pState->iContentGeneration;
+	pData->bAccessibleFocusTracked = true;
+	return XUI_OK;
+}
+
+static int __xuiFlowGraphWidgetSyncAccessibility(xui_widget pWidget, xui_flow_graph_widget_data_t* pData,
+	const xui_flow_graph_widget_state_t* pState, bool bGraphReplaced)
+{
+	const xui_flow_graph_widget_state_t* pLast = &pData->tLastGraphState;
+	const bool bItemsReplaced = bGraphReplaced || pState->iContentGeneration != pLast->iContentGeneration;
+	const bool bSelectionChanged = pState->iSelectedNodes != pLast->iSelectedNodes ||
+		pState->iSelectedEdges != pLast->iSelectedEdges || pState->iNodeSelectionHash != pLast->iNodeSelectionHash ||
+		pState->iEdgeSelectionHash != pLast->iEdgeSelectionHash ||
+		(bItemsReplaced && (pState->iSelectedNodes != 0 || pState->iSelectedEdges != 0));
+	if ( pData->arrAccessibleItems.Count != 0u ) {
+		int iRet = __xuiFlowGraphWidgetSyncAccessibleItems(pData);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	if ( bSelectionChanged || !pData->bAccessibleFocusTracked ) {
+		int iRet = __xuiFlowGraphWidgetSyncFocus(pWidget, pData, pState, true, bGraphReplaced);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	xuiInternalAccessibilityQueue(pWidget, (bItemsReplaced || pState->iNodes != pLast->iNodes ||
+		pState->iEdges != pLast->iEdges) ? XUI_ACCESSIBLE_EVENT_TREE_CHANGED : XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	if ( pState->iGeometryRevision != pLast->iGeometryRevision )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
+	if ( bSelectionChanged ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	pData->tLastGraphState = *pState;
+	return XUI_OK;
+}
+
+static int __xuiFlowGraphWidgetRefreshGraph(xui_widget pWidget, xui_flow_graph_widget_data_t* pData)
+{
+	xui_flow_graph_widget_state_t tState;
+	int iRet = xuiInternalFlowGraphGetWidgetState(pData->pGraph, &tState);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( tState.iRevision == pData->tLastGraphState.iRevision ) {
+		const bool bFocused = xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget;
+		return bFocused != pData->bAccessibleFocusTracked ?
+			__xuiFlowGraphWidgetSyncFocus(pWidget, pData, &tState, false, false) : XUI_OK;
+	}
+	iRet = __xuiFlowGraphWidgetSyncAccessibility(pWidget, pData, &tState, false);
+	if ( iRet != XUI_OK ) return iRet;
+	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
 static int __xuiFlowGraphWidgetAccessibleScrollTo(xui_widget pWidget,
@@ -1971,8 +2031,7 @@ static int __xuiFlowGraphWidgetAccessibleAction(xui_widget pWidget, uint64_t iNo
 		iRet = __xuiFlowGraphWidgetSelectOnly(pData->pGraph, tEdge.sId, true);
 	}
 	if ( iRet != XUI_OK ) return iRet;
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return __xuiFlowGraphWidgetRefreshGraph(pWidget, pData);
 }
 
 /* Pure readiness participates in both widget and whole-Context retirement.
@@ -2144,7 +2203,6 @@ static int __xuiFlowGraphWidgetInitShared(xui_widget widget,void* data,const voi
 static int __xuiFlowGraphWidgetUpdate(xui_widget pWidget, float fDelta, void* pUser)
 {
 	xui_flow_graph_widget_data_t* pData;
-	xui_flow_graph_widget_state_t tState;
 
 	(void)fDelta;
 	(void)pUser;
@@ -2158,14 +2216,7 @@ static int __xuiFlowGraphWidgetUpdate(xui_widget pWidget, float fDelta, void* pU
 		if ( iRet != XUI_OK ) return iRet;
 		if ( bReplaced ) return __xuiFlowGraphWidgetCancelDrag(pWidget, pData);
 	}
-	int iRet = xuiInternalFlowGraphGetWidgetState(pData->pGraph, &tState);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( tState.iRevision != pData->tLastGraphState.iRevision ) {
-		iRet = __xuiFlowGraphWidgetSyncAccessibility(pWidget, pData, &tState);
-		if ( iRet != XUI_OK ) return iRet;
-		return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	}
-	return XUI_OK;
+	return __xuiFlowGraphWidgetRefreshGraph(pWidget, pData);
 }
 
 static void __xuiFlowGraphWidgetDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
@@ -2383,7 +2434,8 @@ static int __xuiFlowGraphWidgetSetGraph(xui_widget pWidget, xui_flow_graph pGrap
         pData->pGraph=NULL;pData->bOwnGraph=0;
 	}
     if(installed && bOwnGraph && (pData->pGraph!=pGraph || !pData->bOwnGraph))*installed=true;
-	if ( pData->pGraph != pGraph ) __xuiFlowGraphWidgetClearAccessibleItems(pData);
+	bool bGraphReplaced = pData->pGraph != pGraph;
+	if ( bGraphReplaced ) __xuiFlowGraphWidgetClearAccessibleItems(pData);
 	pData->pGraph = pGraph;
 	pData->bOwnGraph = bOwnGraph ? 1 : 0;
 	++pData->iGraphBindingRevision;
@@ -2392,10 +2444,11 @@ static int __xuiFlowGraphWidgetSetGraph(xui_widget pWidget, xui_flow_graph pGrap
 	pData->iHoverNode = -1;
 	pData->iHoverPort = -1;
 	pData->iHoverEdge = -1;
-	iRet = xuiInternalFlowGraphGetWidgetState(pGraph, &pData->tLastGraphState);
+	xui_flow_graph_widget_state_t tState;
+	iRet = xuiInternalFlowGraphGetWidgetState(pGraph, &tState);
 	if ( iRet != XUI_OK ) goto finish;
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	iRet = __xuiFlowGraphWidgetSyncAccessibility(pWidget, pData, &tState, bGraphReplaced);
+	if ( iRet != XUI_OK ) goto finish;
 	iRet=xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 finish:
 	pData->bGraphMutationActive=0;
@@ -3333,11 +3386,20 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 	if ( pEvent->iType == XUI_EVENT_BLUR ||
 	     (pEvent->iType == XUI_EVENT_ENABLED_CHANGED && !xuiWidgetGetEffectiveEnabled(pWidget)) ||
 	     (pEvent->iType == XUI_EVENT_VISIBLE_CHANGED && !xuiWidgetGetEffectiveVisible(pWidget)) ) {
+		pData->bAccessibleFocusTracked = false;
 		(void)__xuiFlowGraphWidgetCancelDrag(pWidget, pData);
 		(void)__xuiFlowGraphWidgetSetHover(pWidget, pData, NULL);
 		return 0;
 	}
-	if ( pEvent->iType == XUI_EVENT_FOCUS || pEvent->iType == XUI_EVENT_ENABLED_CHANGED ||
+	if ( pEvent->iType == XUI_EVENT_FOCUS ) {
+		/* The context already queues entry focus; seed the virtual target without another event. */
+		xui_flow_graph_widget_state_t tState;
+		if ( !pData->bAccessibleFocusTracked && pData->pGraph != NULL &&
+		     xuiInternalFlowGraphGetWidgetState(pData->pGraph, &tState) == XUI_OK )
+			(void)__xuiFlowGraphWidgetSyncFocus(pWidget, pData, &tState, false, false);
+		return 0;
+	}
+	if ( pEvent->iType == XUI_EVENT_ENABLED_CHANGED ||
 	     pEvent->iType == XUI_EVENT_VISIBLE_CHANGED ) {
 		return 0;
 	}

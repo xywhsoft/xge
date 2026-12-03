@@ -290,7 +290,7 @@ int xuiInternalFlowGraphGetWidgetState(xui_flow_graph pGraph, xui_flow_graph_wid
 		pGraph->iRevision, pGraph->iGeometryRevision,
 		(int)pGraph->arrNodes.Count, (int)pGraph->arrEdges.Count,
 		(int)pGraph->arrSelectedNodes.Count, (int)pGraph->arrSelectedEdges.Count,
-		pGraph->iNodeSelectionHash, pGraph->iEdgeSelectionHash
+		pGraph->iNodeSelectionHash, pGraph->iEdgeSelectionHash, pGraph->iContentGeneration
 	};
 	return __xuiFlowOperationEnd(&operation, XUI_OK, 0);
 }
@@ -826,7 +826,7 @@ static int __xuiFlowSelectionFind(xmap* pMap, const char* sId)
 }
 
 static int __xuiFlowSelectionSet(xarray* pArray, xmap* pMap, uint64_t* pHash, const char* sId,
-	int bSelected, int* pChanged)
+	uint64_t iLifetimeSerial, int bSelected, int* pChanged)
 {
 	char** ppLastId;
 	char** ppId;
@@ -866,8 +866,8 @@ static int __xuiFlowSelectionSet(xarray* pArray, xmap* pMap, uint64_t* pHash, co
 			return (pMapIndex == NULL) ? XUI_ERROR_OUT_OF_MEMORY : XUI_ERROR_INVALID_STATE;
 		}
 		*pMapIndex = (int)iPos - 1;
-		/* The sum tracks membership, not array order or transient rolled-back edits. */
-		*pHash += xrtHash64(*ppId, iLength);
+		/* Track live membership, independent of storage order and same-key recreation. */
+		*pHash += xrtHash64(&iLifetimeSerial, sizeof(iLifetimeSerial));
 		if ( pChanged != NULL ) {
 			*pChanged = 1;
 		}
@@ -878,7 +878,7 @@ static int __xuiFlowSelectionSet(xarray* pArray, xmap* pMap, uint64_t* pHash, co
 	}
 	ppId = (char**)xuiXrtArrayGet(pArray, (uint32_t)iIndex + 1u);
 	const size_t iLength = strlen(*ppId);
-	*pHash -= xrtHash64(*ppId, iLength);
+	*pHash -= xrtHash64(&iLifetimeSerial, sizeof(iLifetimeSerial));
 	(void)xuiXrtMapRemove(pMap, *ppId, iLength);
 	xrtFree(*ppId);
 	if ( (uint32_t)iIndex + 1u < pArray->Count ) {
@@ -986,7 +986,7 @@ static int __xuiFlowRemoveEdgeAt(xui_flow_graph pGraph, int iEdge)
 		return XUI_ERROR_INVALID_STATE;
 	}
 	__xuiFlowSelectionSet(&pGraph->arrSelectedEdges, &pGraph->mapSelectedEdges,
-		&pGraph->iEdgeSelectionHash, pEdge->sId, 0, NULL);
+		&pGraph->iEdgeSelectionHash, pEdge->sId, pEdge->iLifetimeSerial, 0, NULL);
 	(void)xuiXrtMapRemove(&pGraph->mapEdges, pEdge->sId, strlen(pEdge->sId));
 	__xuiFlowFreeEdge(pEdge);
 	xuiXrtArrayRemove(&pGraph->arrEdges, iPos, 1u);
@@ -1485,7 +1485,7 @@ XUI_API int xuiFlowGraphRemoveNode(xui_flow_graph pGraph, const char* sId)
 	iPos = (uint32_t)iNode + 1u;
 	pNode = (xui_flow_node_model_t*)xuiXrtArrayGet(&pGraph->arrNodes, iPos);
 	__xuiFlowSelectionSet(&pGraph->arrSelectedNodes, &pGraph->mapSelectedNodes,
-		&pGraph->iNodeSelectionHash, pNode->sId, 0, NULL);
+		&pGraph->iNodeSelectionHash, pNode->sId, pNode->iLifetimeSerial, 0, NULL);
 	(void)xuiXrtMapRemove(&pGraph->mapNodes, pNode->sId, strlen(pNode->sId));
 	__xuiFlowFreeNode(pGraph, pNode);
 	xuiXrtArrayRemove(&pGraph->arrNodes, iPos, 1u);
@@ -3257,11 +3257,12 @@ XUI_API int xuiFlowGraphSelectNode(xui_flow_graph pGraph, const char* sId, int b
 	int bChanged;
 	int iRet;
 
-	if ( (pGraph == NULL) || (sId == NULL) || (xuiFlowGraphFindNode(pGraph, sId) < 0) ) {
+	int iIndex = xuiFlowGraphFindNode(pGraph, sId);
+	if ( iIndex < 0 ) {
 		return __xuiFlowOperationEnd(&__ownedCall, (XUI_ERROR_INVALID_ARGUMENT), 0);
 	}
 	iRet = __xuiFlowSelectionSet(&pGraph->arrSelectedNodes, &pGraph->mapSelectedNodes,
-		&pGraph->iNodeSelectionHash, sId, bSelected, &bChanged);
+		&pGraph->iNodeSelectionHash, sId, __xuiFlowItemSerialAt(pGraph, false, iIndex), bSelected, &bChanged);
 	if ( iRet == XUI_OK && bChanged ) {
 		__xuiFlowBumpRevision(pGraph);
 	}
@@ -3277,11 +3278,12 @@ XUI_API int xuiFlowGraphSelectEdge(xui_flow_graph pGraph, const char* sId, int b
 	int bChanged;
 	int iRet;
 
-	if ( (pGraph == NULL) || (sId == NULL) || (xuiFlowGraphFindEdge(pGraph, sId) < 0) ) {
+	int iIndex = xuiFlowGraphFindEdge(pGraph, sId);
+	if ( iIndex < 0 ) {
 		return __xuiFlowOperationEnd(&__ownedCall, (XUI_ERROR_INVALID_ARGUMENT), 0);
 	}
 	iRet = __xuiFlowSelectionSet(&pGraph->arrSelectedEdges, &pGraph->mapSelectedEdges,
-		&pGraph->iEdgeSelectionHash, sId, bSelected, &bChanged);
+		&pGraph->iEdgeSelectionHash, sId, __xuiFlowItemSerialAt(pGraph, true, iIndex), bSelected, &bChanged);
 	if ( iRet == XUI_OK && bChanged ) {
 		__xuiFlowBumpRevision(pGraph);
 	}

@@ -7,6 +7,7 @@ typedef struct xui_flow_graph_widget_state_t {
 	uint32_t iRevision, iGeometryRevision;
 	int iNodes, iEdges, iSelectedNodes, iSelectedEdges;
 	uint64_t iNodeSelectionHash, iEdgeSelectionHash;
+	uint64_t iContentGeneration;
 } xui_flow_graph_widget_state_t;
 
 int xuiInternalFlowGraphGetWidgetState(xui_flow_graph graph, xui_flow_graph_widget_state_t* state);

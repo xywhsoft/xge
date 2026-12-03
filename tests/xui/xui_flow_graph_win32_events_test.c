@@ -1,0 +1,547 @@
+#define COBJMACROS
+#define INITGUID
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <oleauto.h>
+#include <uiautomation.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "xui_native_accessibility_internal.h"
+#include "xui_test_proxy.h"
+
+#define COUNT(a) (sizeof(a) / sizeof(*(a)))
+#define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "Setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
+#define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Setup line %d: %s (%08lx)\n", \
+	__LINE__, #c, (unsigned long)hr_); ExitProcess(2); } } while (0)
+#define OK(c) REQUIRE((c) == XUI_OK)
+
+enum { STEP = WM_APP + 1, WIDTH = 480, HEIGHT = 320 };
+enum { FOCUS_SIBLING, FOCUS_GRAPH, PICK_B, REPLACE_B_WITH_C, REPLACE_OTHER, REPEAT, REMOVE_C, RECREATE_A, REMOVE_A,
+	REBIND_SELECTED, REBIND_SAME_KEYS, REBIND_EMPTY, REBIND_EMPTY_AGAIN, FLUSH, READ_COUNTS };
+static xui_context context;
+static xui_widget canvas, sibling;
+static xui_flow_graph graph, models[5];
+static unsigned queued_focus, queued_selection;
+
+static void add_node(xui_flow_graph model, const char* id, const char* name, float x)
+{
+	const xui_flow_node_desc_t node = {.iSize = sizeof(node), .sId = id, .sTitle = name,
+		.sType = "task", .fX = x, .fY = 32, .fW = 80, .fH = 40};
+	OK(xuiFlowGraphAddNode(model, &node, NULL));
+}
+
+static void observe(xui_context ctx, xui_widget widget, const xui_accessibility_event_t* event, void* data)
+{
+	(void)ctx;
+	(void)data;
+	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED) ++queued_focus;
+	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED) ++queued_selection;
+}
+
+static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
+{
+	if (message != STEP) return DefWindowProcW(window, message, wp, lp);
+	switch (wp) {
+	case FOCUS_SIBLING: OK(xuiSetFocusWidget(context, sibling)); break;
+	case FOCUS_GRAPH: OK(xuiSetFocusWidget(context, canvas)); break;
+	case PICK_B: OK(xuiFlowGraphSelectNode(graph, "b", 1)); break;
+	case REPLACE_B_WITH_C:
+		OK(xuiFlowGraphSelectNode(graph, "b", 0));
+		OK(xuiFlowGraphSelectNode(graph, "c", 1));
+		break;
+	case REPLACE_OTHER:
+		OK(xuiFlowGraphSelectNode(graph, "a", 0));
+		OK(xuiFlowGraphSelectNode(graph, "b", 1));
+		break;
+	case REPEAT:
+		OK(xuiFlowGraphClearSelection(graph));
+		OK(xuiFlowGraphSelectNode(graph, "c", 1));
+		OK(xuiFlowGraphSelectNode(graph, "b", 1));
+		OK(xuiFlowGraphSelectNode(graph, "b", 1));
+		break;
+	case REMOVE_C: OK(xuiFlowGraphRemoveNode(graph, "c")); break;
+	case RECREATE_A:
+		OK(xuiFlowGraphRemoveNode(graph, "a"));
+		add_node(graph, "a", "Node A", 20);
+		OK(xuiFlowGraphSelectNode(graph, "a", 1));
+		break;
+	case REMOVE_A: OK(xuiFlowGraphRemoveNode(graph, "a")); break;
+	case REBIND_SELECTED: case REBIND_SAME_KEYS: case REBIND_EMPTY: case REBIND_EMPTY_AGAIN:
+		graph = models[1 + wp - REBIND_SELECTED];
+		OK(xuiFlowGraphWidgetSetGraph(canvas, graph, 0));
+		break;
+	case FLUSH: break;
+	case READ_COUNTS: {
+		LRESULT counts = queued_focus | (queued_selection << 16);
+		queued_focus = queued_selection = 0;
+		return counts;
+	}
+	default: REQUIRE(0);
+	}
+	OK(xuiUpdate(context, 0));
+	return 1;
+}
+
+typedef struct { size_t count; LONG data[32]; } runtime_id;
+typedef struct { EVENTID kind; runtime_id sender; wchar_t name[48]; } recorded_event;
+static SRWLOCK journal_lock = SRWLOCK_INIT;
+static recorded_event journal[128];
+static size_t used;
+static DWORD provider_pid;
+static HWND provider;
+static IUIAutomation* uia;
+static unsigned checks, failures;
+static BOOL native_focus;
+
+static runtime_id read_id(SAFEARRAY* array)
+{
+	runtime_id id = {0};
+	LONG lo, hi, *data;
+	if (!array || SafeArrayGetDim(array) != 1 || FAILED(SafeArrayGetLBound(array, 1, &lo)) ||
+		FAILED(SafeArrayGetUBound(array, 1, &hi)) || hi < lo || (LONGLONG)hi - lo >= (LONGLONG)COUNT(id.data) ||
+		FAILED(SafeArrayAccessData(array, (void**)&data))) return id;
+	id.count = (size_t)((LONGLONG)hi - lo + 1);
+	memcpy(id.data, data, id.count * sizeof(*data));
+	SafeArrayUnaccessData(array);
+	return id;
+}
+
+static runtime_id identity(IUIAutomationElement* element)
+{
+	SAFEARRAY* array = NULL;
+	HR(IUIAutomationElement_GetRuntimeId(element, &array));
+	runtime_id id = read_id(array);
+	SafeArrayDestroy(array);
+	REQUIRE(id.count);
+	return id;
+}
+
+static int same(const runtime_id* a, const runtime_id* b)
+{
+	return a->count && a->count == b->count && !memcmp(a->data, b->data, a->count * sizeof(*a->data));
+}
+
+static HRESULT record(IUIAutomationElement* sender, EVENTID kind)
+{
+	int pid = 0;
+	if (FAILED(IUIAutomationElement_get_CachedProcessId(sender, &pid)) || (DWORD)pid != provider_pid) return S_OK;
+	recorded_event row = {.kind = kind};
+	BSTR name = NULL;
+	VARIANT value;
+	VariantInit(&value);
+	if (SUCCEEDED(IUIAutomationElement_GetCachedPropertyValue(sender, UIA_RuntimeIdPropertyId, &value)) &&
+		value.vt == (VT_ARRAY | VT_I4)) row.sender = read_id(value.parray);
+	VariantClear(&value);
+	if (SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name)
+		wcsncpy(row.name, name, COUNT(row.name) - 1);
+	SysFreeString(name);
+	AcquireSRWLockExclusive(&journal_lock);
+	REQUIRE(used < COUNT(journal));
+	journal[used++] = row;
+	ReleaseSRWLockExclusive(&journal_lock);
+	return S_OK;
+}
+
+#define SINK(Type, tag) \
+	static LONG tag##_refs = 1; \
+	static ULONG STDMETHODCALLTYPE tag##_add(Type* self) { (void)self; return InterlockedIncrement(&tag##_refs); } \
+	static ULONG STDMETHODCALLTYPE tag##_release(Type* self) { (void)self; return InterlockedDecrement(&tag##_refs); } \
+	static HRESULT STDMETHODCALLTYPE tag##_query(Type* self, REFIID iid, void** out) { \
+		if (!out) return E_POINTER; \
+		*out = NULL; \
+		if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_##Type)) return E_NOINTERFACE; \
+		*out = self; tag##_add(self); return S_OK; \
+	}
+SINK(IUIAutomationFocusChangedEventHandler, focus)
+SINK(IUIAutomationEventHandler, selection)
+
+static HRESULT STDMETHODCALLTYPE on_focus(IUIAutomationFocusChangedEventHandler* self, IUIAutomationElement* sender)
+{
+	(void)self;
+	return record(sender, UIA_AutomationFocusChangedEventId);
+}
+
+static HRESULT STDMETHODCALLTYPE on_selection(IUIAutomationEventHandler* self, IUIAutomationElement* sender, EVENTID kind)
+{
+	(void)self;
+	return record(sender, kind);
+}
+
+static IUIAutomationFocusChangedEventHandlerVtbl focus_vtbl = {focus_query, focus_add, focus_release, on_focus};
+static IUIAutomationEventHandlerVtbl selection_vtbl = {selection_query, selection_add, selection_release, on_selection};
+static IUIAutomationFocusChangedEventHandler focus_sink = {&focus_vtbl};
+static IUIAutomationEventHandler selection_sink = {&selection_vtbl};
+
+static void check(BOOL condition, const char* label)
+{
+	++checks;
+	if (!condition) ++failures;
+	printf("%s: %s\n", condition ? "PASS" : "FAIL", label);
+}
+
+static void step(WPARAM action)
+{
+	DWORD_PTR result;
+	REQUIRE(SendMessageTimeoutW(provider, STEP, action, 0, SMTO_ABORTIFHUNG, 2000, &result) && result == 1);
+}
+
+static IUIAutomationElement* find(IUIAutomationElement* scope, const wchar_t* name)
+{
+	IUIAutomationCondition* condition;
+	IUIAutomationElement* element = NULL;
+	VARIANT value = {.vt = VT_BSTR, .bstrVal = SysAllocString(name)};
+	REQUIRE(value.bstrVal);
+	HR(IUIAutomation_CreatePropertyCondition(uia, UIA_NamePropertyId, value, &condition));
+	VariantClear(&value);
+	HR(IUIAutomationElement_FindFirst(scope, TreeScope_Descendants, condition, &element));
+	IUIAutomationCondition_Release(condition);
+	REQUIRE(element);
+	return element;
+}
+
+static IUIAutomationSelectionItemPattern* selection_item(IUIAutomationElement* element)
+{
+	IUnknown* pattern = NULL;
+	HR(IUIAutomationElement_GetCurrentPattern(element, UIA_SelectionItemPatternId, &pattern));
+	REQUIRE(pattern);
+	return (IUIAutomationSelectionItemPattern*)pattern;
+}
+
+static void focus_item(IUIAutomationElement* element, BOOL offscreen)
+{
+	/* UIA SetFocus may activate the HWND even when it has WS_EX_NOACTIVATE. */
+	if (!offscreen) {
+		HR(IUIAutomationElement_SetFocus(element));
+		return;
+	}
+	IUIAutomationSelectionItemPattern* pattern = selection_item(element);
+	HR(IUIAutomationSelectionItemPattern_Select(pattern));
+	IUIAutomationSelectionItemPattern_Release(pattern);
+}
+
+static BOOL has_focus(IUIAutomationElement* element)
+{
+	BOOL focused = FALSE;
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(element, &focused));
+	return focused;
+}
+
+static BOOL selected(IUIAutomationElement* element)
+{
+	IUIAutomationSelectionItemPattern* pattern = selection_item(element);
+	BOOL result = FALSE;
+	HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(pattern, &result));
+	IUIAutomationSelectionItemPattern_Release(pattern);
+	return result;
+}
+
+static void reset(void)
+{
+	AcquireSRWLockExclusive(&journal_lock);
+	used = 0;
+	ReleaseSRWLockExclusive(&journal_lock);
+	(void)SendMessageW(provider, STEP, READ_COUNTS, 0);
+}
+
+typedef struct { unsigned focus, invalidated, other; unsigned xui_focus, xui_selection; } counts;
+
+static counts capture(const char* phase, IUIAutomationElement* focus_target, IUIAutomationElement* graph_root,
+	BOOL expect_focus, BOOL expect_selection)
+{
+	counts result;
+	runtime_id focus_id = focus_target ? identity(focus_target) : (runtime_id){0}, root_id = identity(graph_root);
+	ULONGLONG start = GetTickCount64(), quiet = start;
+	size_t previous = 0;
+	AcquireSRWLockShared(&journal_lock);
+	for (;;) {
+		result = (counts){0};
+		for (size_t i = 0; i < used; ++i) {
+			const recorded_event* row = &journal[i];
+			if (row->kind == UIA_AutomationFocusChangedEventId && same(&row->sender, &focus_id)) ++result.focus;
+			else if (row->kind == UIA_Selection_InvalidatedEventId && same(&row->sender, &root_id)) ++result.invalidated;
+			else ++result.other;
+		}
+		ULONGLONG now = GetTickCount64();
+		if (previous != used) { previous = used; quiet = now; }
+		if (now - start >= 1250 || (now - quiet >= 220 &&
+			(!expect_focus || result.focus) && (!expect_selection || result.invalidated))) break;
+		ReleaseSRWLockShared(&journal_lock);
+		Sleep(15);
+		AcquireSRWLockShared(&journal_lock);
+	}
+	printf("%s: UIA focus=%u invalidated=%u other=%u\n", phase, result.focus, result.invalidated, result.other);
+	for (size_t i = 0; i < used; ++i)
+		printf("  event %d on '%ls'\n", journal[i].kind, journal[i].name);
+	ReleaseSRWLockShared(&journal_lock);
+	LRESULT semantic = SendMessageW(provider, STEP, READ_COUNTS, 0);
+	result.xui_focus = LOWORD(semantic);
+	result.xui_selection = HIWORD(semantic);
+	printf("  XUI FlowGraph focus=%u selection=%u\n", result.xui_focus, result.xui_selection);
+	reset();
+	return result;
+}
+
+static void events(const char* label, IUIAutomationElement* focus_target, IUIAutomationElement* graph_root,
+	BOOL focus_expected, BOOL selection_expected)
+{
+	counts got = capture(label, focus_target, graph_root, native_focus && focus_expected, selection_expected);
+	check(got.xui_focus == (unsigned)focus_expected && got.xui_selection == (unsigned)selection_expected &&
+		got.invalidated == (unsigned)selection_expected && !got.other &&
+		got.focus == (unsigned)(native_focus && focus_expected), label);
+}
+
+static int run_client(HWND window, BOOL offscreen)
+{
+	provider = window;
+	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
+	printf("client pid=%lu provider pid=%lu\n", GetCurrentProcessId(), provider_pid);
+	IUIAutomationElement* host = NULL;
+	IUIAutomationCacheRequest* cache = NULL;
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&uia));
+	HR(IUIAutomation_ElementFromHandle(uia, window, &host));
+	REQUIRE(host);
+	IUIAutomationElement* root = find(host, L"Audit FlowGraph");
+	IUIAutomationElement* control = find(host, L"Focus control");
+	IUIAutomationElement* a = find(root, L"Node A");
+	IUIAutomationElement* b = find(root, L"Node B");
+	IUIAutomationElement* c = find(root, L"Node C");
+	HR(IUIAutomation_CreateCacheRequest(uia, &cache));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_RuntimeIdPropertyId));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
+	HR(IUIAutomation_AddFocusChangedEventHandler(uia, cache, &focus_sink));
+	const EVENTID ids[] = {UIA_Selection_InvalidatedEventId, UIA_SelectionItem_ElementSelectedEventId,
+		UIA_SelectionItem_ElementAddedToSelectionEventId, UIA_SelectionItem_ElementRemovedFromSelectionEventId,
+		UIA_Text_TextSelectionChangedEventId};
+	for (size_t i = 0; i < COUNT(ids); ++i)
+		HR(IUIAutomation_AddAutomationEventHandler(uia, ids[i], host, TreeScope_Subtree, cache, &selection_sink));
+	Sleep(250);
+	reset();
+
+	step(FOCUS_SIBLING);
+	counts positive = capture("sibling focus positive control", control, root, TRUE, FALSE);
+	for (int attempt = 0; !positive.focus && attempt < 2; ++attempt) {
+		step(FOCUS_GRAPH);
+		(void)capture("focus delivery warm-up", a, root, TRUE, FALSE);
+		step(FOCUS_SIBLING);
+		positive = capture("sibling focus positive control retry", control, root, TRUE, FALSE);
+	}
+	check(has_focus(control) && !positive.other && !positive.invalidated, "sibling owns the current UIA focus");
+	native_focus = positive.focus != 0;
+	if (!native_focus) puts("GATE: no native focus callback for the sibling positive control on this desktop");
+	step(FOCUS_GRAPH);
+	events("enter graph: one focus on its selected item A", a, root, TRUE, FALSE);
+	check(has_focus(a) && !has_focus(root) && !has_focus(b), "only A reports current UIA focus");
+
+	step(PICK_B);
+	events("grow selection: focus B and one graph selection invalidation", b, root, TRUE, TRUE);
+	check(has_focus(b) && !has_focus(a) && selected(a) && selected(b), "B is focused; A and B are selected");
+	step(REPLACE_B_WITH_C);
+	events("same-count A+B to A+C: one graph invalidation and focus C", c, root, TRUE, TRUE);
+	check(has_focus(c) && selected(a) && !selected(b) && selected(c), "same-count replacement exposes final membership");
+	step(REPLACE_OTHER);
+	events("same-count A+C to B+C: one graph invalidation, no false focus", NULL, root, FALSE, TRUE);
+	step(REPEAT);
+	events("membership round-trip: no selection or focus notification", NULL, root, FALSE, FALSE);
+	step(REMOVE_C);
+	events("remove focused C: one invalidation and fallback to selected B", b, root, TRUE, TRUE);
+	check(has_focus(b) && selected(b), "the remaining selected node reports focus");
+
+	focus_item(a, offscreen);
+	step(FLUSH);
+	events(offscreen ? "UIA Select(A): one selection invalidation and focus A" :
+		"UIA SetFocus(A): one selection invalidation and focus A", a, root, TRUE, TRUE);
+	check(has_focus(a) && selected(a) && !selected(b), "UIA action selects and focuses only A");
+	IUIAutomationSelectionItemPattern* select_a = selection_item(a);
+	HR(IUIAutomationSelectionItemPattern_Select(select_a));
+	step(FLUSH);
+	events("repeat selection of A: no selection or focus notification", NULL, root, FALSE, FALSE);
+	IUIAutomationSelectionItemPattern_Release(select_a);
+	runtime_id old_id = identity(a);
+	step(RECREATE_A);
+	IUIAutomationElement_Release(a);
+	a = find(root, L"Node A");
+	events("same-key recreation: one invalidation and focus the fresh A", a, root, TRUE, TRUE);
+	runtime_id new_id = identity(a);
+	check(!same(&old_id, &new_id) && has_focus(a), "same-key recreation focuses a fresh UIA identity");
+	step(REMOVE_A);
+	events("remove focused A: one invalidation and fallback to the graph", root, root, TRUE, TRUE);
+	check(has_focus(root), "the graph reports focus after removing its last selected item");
+
+	step(REBIND_SELECTED);
+	IUIAutomationElement* replacement = find(root, L"Node A");
+	events("rebind to a selected lifetime: one invalidation and focus A", replacement, root, TRUE, TRUE);
+	old_id = new_id;
+	new_id = identity(replacement);
+	check(!same(&old_id, &new_id) && has_focus(replacement), "rebind focuses a fresh UIA identity");
+	step(REBIND_SAME_KEYS);
+	IUIAutomationElement_Release(replacement);
+	replacement = find(root, L"Node A");
+	events("rebind with the same selected key: one invalidation and focus the replacement A", replacement, root, TRUE, TRUE);
+	old_id = new_id;
+	new_id = identity(replacement);
+	check(!same(&old_id, &new_id) && has_focus(replacement), "matching model keys do not retain UIA focus identity");
+	step(REBIND_EMPTY);
+	events("rebind to empty selection: invalidate once and focus the graph", root, root, TRUE, TRUE);
+	check(has_focus(root), "rebind without a selection leaves focus on the graph");
+	step(REBIND_EMPTY_AGAIN);
+	events("rebind with no selected items on either graph: no false notifications", NULL, root, FALSE, FALSE);
+
+	step(FOCUS_SIBLING);
+	(void)capture("return focus to sibling", control, root, native_focus, FALSE);
+	IUIAutomationElement* newly_selected = find(root, L"Node B");
+	focus_item(newly_selected, offscreen);
+	step(FLUSH);
+	events("UIA focus from outside the graph: one focus and one selection update", newly_selected, root, TRUE, TRUE);
+	check(has_focus(newly_selected) && selected(newly_selected), "UIA focuses and selects B from outside the graph");
+	IUIAutomationElement_Release(newly_selected);
+
+	HR(IUIAutomation_RemoveAllEventHandlers(uia));
+	IUIAutomationElement_Release(replacement);
+	IUIAutomationElement_Release(c);
+	IUIAutomationElement_Release(b);
+	IUIAutomationElement_Release(a);
+	IUIAutomationElement_Release(control);
+	IUIAutomationElement_Release(root);
+	IUIAutomationElement_Release(host);
+	IUIAutomationCacheRequest_Release(cache);
+	IUIAutomation_Release(uia);
+	CoUninitialize();
+	printf("FlowGraph cross-process UIA: %u checks, %u failures; native focus callbacks %s\n",
+		checks, failures, native_focus ? "checked" : "unavailable");
+	return failures ? 1 : native_focus ? 0 : offscreen ? 1 : 3;
+}
+
+static void create_model(xui_flow_graph* model, BOOL with_selection)
+{
+	static const char* ids[] = {"a", "b", "c"};
+	static const char* names[] = {"Node A", "Node B", "Node C"};
+	OK(xuiFlowGraphCreate(model));
+	for (size_t i = 0; i < COUNT(ids); ++i) add_node(*model, ids[i], names[i], 20 + 90 * i);
+	if (with_selection) OK(xuiFlowGraphSelectNode(*model, "a", 1));
+}
+
+int main(int argc, char** argv)
+{
+	setvbuf(stdout, NULL, _IONBF, 0);
+	if (argc >= 3 && !strcmp(argv[1], "--client")) {
+		BOOL offscreen = argc == 4 && !strcmp(argv[3], "--offscreen");
+		REQUIRE(argc == 3 || offscreen);
+		return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), offscreen);
+	}
+	BOOL in_popup = FALSE, offscreen = FALSE;
+	for (int i = 1; i < argc; ++i) {
+		if (!strcmp(argv[i], "--popup") && !in_popup) in_popup = TRUE;
+		else if (!strcmp(argv[i], "--offscreen") && !offscreen) offscreen = TRUE;
+		else REQUIRE(0 && "unknown or repeated option");
+	}
+	wchar_t name[64], exe[MAX_PATH], command[MAX_PATH + 100];
+	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	HDESK desktop = NULL;
+	int x = 0, y = 0;
+	if (offscreen) {
+		REQUIRE(GetUserObjectInformationW(original, UOI_NAME, name, sizeof(name), NULL));
+		x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
+		y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+	} else {
+		REQUIRE(swprintf(name, COUNT(name), L"XUI-FlowGraph-Events-%lu", GetCurrentProcessId()) > 0);
+		desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+		REQUIRE(desktop && SetThreadDesktop(desktop));
+	}
+	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+	const WNDCLASSW cls = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
+		.lpszClassName = L"XUI.FlowGraph.Events"};
+	REQUIRE(RegisterClassW(&cls));
+	const DWORD style = offscreen ? WS_OVERLAPPEDWINDOW : WS_POPUP;
+	const DWORD ex_style = offscreen ? WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW : 0;
+	RECT bounds = {0, 0, WIDTH, HEIGHT};
+	REQUIRE(AdjustWindowRectEx(&bounds, style, FALSE, ex_style));
+	HWND window = CreateWindowExW(ex_style, cls.lpszClassName, L"FlowGraph event host", style,
+		x, y, bounds.right - bounds.left, bounds.bottom - bounds.top, NULL, NULL, cls.hInstance, NULL);
+	REQUIRE(window);
+	xui_test_proxy_state_t proxy;
+	xuiTestProxyInit(&proxy);
+	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	OK(xuiCreateEx(&desc, &context));
+	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(xuiSetViewportSize(context, WIDTH, HEIGHT));
+	xui_widget root, parent, popup = NULL;
+	OK(xuiWidgetCreate(context, &root));
+	OK(xuiSetRootWidget(context, root));
+	OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL));
+	OK(xuiWidgetCreate(context, &sibling));
+	OK(xuiWidgetSetAccessibleName(sibling, "Focus control"));
+	OK(xuiWidgetSetFocusable(sibling, 1));
+	OK(xuiWidgetAddChild(root, sibling));
+	OK(xuiWidgetSetRect(sibling, (xui_rect_t){20, 12, 90, 24}));
+	parent = root;
+	if (in_popup) {
+		const xui_popup_desc_t popup_desc = {.iSize = sizeof(popup_desc), .pOwner = sibling,
+			.iFocusPolicy = XUI_POPUP_FOCUS_NONE, .fContentWidth = 340, .fContentHeight = 220};
+		OK(xuiPopupCreate(context, &popup, &popup_desc));
+		OK(xuiWidgetSetAccessibleName(popup, "Audit popup"));
+		parent = xuiPopupGetContentWidget(popup);
+		REQUIRE(parent);
+	}
+	for (size_t i = 0; i < COUNT(models); ++i) create_model(&models[i], i < 3);
+	graph = models[0];
+	const xui_flow_graph_desc_t canvas_desc = {.iSize = sizeof(canvas_desc), .pGraph = graph};
+	OK(xuiFlowGraphWidgetCreate(context, &canvas, &canvas_desc));
+	OK(xuiWidgetSetAccessibleName(canvas, "Audit FlowGraph"));
+	OK(xuiWidgetAddChild(parent, canvas));
+	OK(xuiWidgetSetRect(canvas, (xui_rect_t){0, in_popup ? 0 : 45, 338, 216}));
+	if (popup) OK(xuiPopupSetOpen(popup, 1));
+	OK(xuiLayout(context));
+	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
+	if (offscreen) {
+		REQUIRE(SetWindowPos(window, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW));
+		REQUIRE(GetWindowRect(window, &bounds) && bounds.left >= x && GetForegroundWindow() != window);
+	} else {
+		ShowWindow(window, SW_SHOW);
+		SetActiveWindow(window);
+		SetFocus(window);
+	}
+	OK(xuiUpdate(context, 0));
+	OK(xuiSetAccessibilityEventCallback(context, observe, NULL));
+	HMODULE dll = GetModuleHandleW(L"xge.dll");
+	DWORD len = dll ? GetModuleFileNameW(dll, exe, COUNT(exe)) : 0;
+	REQUIRE(len && len < COUNT(exe));
+	printf("provider DLL: %ls\nfixture: %s, %s\n", exe, in_popup ? "popup" : "direct host",
+		offscreen ? "offscreen, non-activating" : "private desktop");
+	len = GetModuleFileNameW(NULL, exe, COUNT(exe));
+	REQUIRE(len && len < COUNT(exe));
+	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls", exe,
+		(unsigned long long)(UINT_PTR)window, offscreen ? L" --offscreen" : L"") > 0);
+	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = name};
+	PROCESS_INFORMATION child;
+	REQUIRE(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+	CloseHandle(child.hThread);
+	ULONGLONG start = GetTickCount64();
+	DWORD wait, code;
+	while ((wait = MsgWaitForMultipleObjects(1, &child.hProcess, FALSE, 50, QS_ALLINPUT)) != WAIT_OBJECT_0) {
+		REQUIRE(wait == WAIT_TIMEOUT || wait == WAIT_OBJECT_0 + 1);
+		if (GetTickCount64() - start > 35000) {
+			TerminateProcess(child.hProcess, 2);
+			REQUIRE(0 && "cross-process UIA client timed out");
+		}
+		MSG message;
+		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+		if (offscreen && GetForegroundWindow() == window) {
+			TerminateProcess(child.hProcess, 2);
+			REQUIRE(0 && "offscreen host became foreground");
+		}
+	}
+	REQUIRE(GetExitCodeProcess(child.hProcess, &code));
+	CloseHandle(child.hProcess);
+	if (offscreen) REQUIRE(GetForegroundWindow() != window);
+	OK(xuiDestroyChecked(context));
+	for (size_t i = 0; i < COUNT(models); ++i) OK(xuiFlowGraphDestroyChecked(models[i]));
+	DestroyWindow(window);
+	UnregisterClassW(cls.lpszClassName, cls.hInstance);
+	CoUninitialize();
+	if (desktop) REQUIRE(SetThreadDesktop(original) && CloseDesktop(desktop));
+	return (int)code;
+}
