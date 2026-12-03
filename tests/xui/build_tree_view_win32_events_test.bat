@@ -1,10 +1,10 @@
 @echo off
 setlocal
-rem Optional arguments: SDK directory, output directory, and --selection-scale or --membership.
+rem Optional arguments: SDK directory, output directory, and --selection-scale, --membership, or --item-state.
 set "SDK_DIR=%~f1"
 set "OUT_DIR=%~f2"
 set "MODE=%~3"
-if defined MODE if /i not "%MODE%"=="--selection-scale" if /i not "%MODE%"=="--membership" exit /b 2
+if defined MODE if /i not "%MODE%"=="--selection-scale" if /i not "%MODE%"=="--membership" if /i not "%MODE%"=="--item-state" exit /b 2
 cd /d "%~dp0..\.." || exit /b 1
 if not defined SDK_DIR (
     call tools\build\ensure_xge_dll.bat || exit /b 1

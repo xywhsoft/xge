@@ -3756,6 +3756,12 @@ XUI_API int xuiTreeViewSetNodeEnabled(xui_widget pWidget, int iNodeId, int bEnab
 	if ( pData->iFocusVisible != iOldFocusVisible ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	}
+#if defined(_WIN32)
+	if ( pWidget->onAccessibleGet == __xuiTreeViewAccessibleGet && xuiWidgetGetEffectiveEnabled(pWidget) ) {
+		xuiInternalNativeAccessibilityNotifyVirtualEnabledState(pWidget,
+			__xuiTreeViewAccessibleItemId(pData, iNode), !bEnabled, bEnabled);
+	}
+#endif
 	return XUI_OK;
 }
 
@@ -3789,6 +3795,12 @@ XUI_API int xuiTreeViewSetNodeChecked(xui_widget pWidget, int iNodeId, int bChec
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+#if defined(_WIN32)
+	if ( bHadCheck && pWidget->onAccessibleGet == __xuiTreeViewAccessibleGet ) {
+		xuiInternalNativeAccessibilityNotifyVirtualToggleState(pWidget,
+			__xuiTreeViewAccessibleItemId(pData, iNode), !bChecked, bChecked);
+	}
+#endif
 	return XUI_OK;
 }
 

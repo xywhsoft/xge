@@ -19,10 +19,12 @@
 
 enum { STEP = WM_APP + 1 };
 enum { ENTER_CONTROL, ENTER_TREE, FOCUS_CHILD, INSERT_VISIBLE, REVEAL, REORDER, REFRESH,
-       DROP_SELECTION, EMPTY, FLUSH, COLLAPSE_FOLDER, DISABLE_CHILD };
+       DROP_SELECTION, EMPTY, FLUSH, COLLAPSE_FOLDER, DISABLE_CHILD, ENABLE_CHILD,
+       DISABLE_TREE, ENABLE_TREE, CHECK_CHILD, UNCHECK_CHILD };
 enum { CONTROL, TREE, FOLDER, CHILD, PEER, SELECTION, STRUCTURE, EXPANDED, COLLAPSED,
-       SELECTED_ITEM, REMOVED_CHILD, REMOVED_PEER, EXTRA, COUNTERS };
-enum { MODE_EVENTS, MODE_SCALE, MODE_MEMBERSHIP };
+       SELECTED_ITEM, REMOVED_CHILD, REMOVED_PEER, ITEM_ENABLED, ITEM_DISABLED,
+       ITEM_CHECKED, ITEM_UNCHECKED, EXTRA, COUNTERS };
+enum { MODE_EVENTS, MODE_SCALE, MODE_MEMBERSHIP, MODE_ITEM_STATE };
 static const wchar_t* const names[] = {L"Tree audit control", L"Tree events audit", L"Folder", L"Child", L"Peer"};
 static const xui_tree_view_node_t nodes[] = {
     {.iId = 10, .iParent = -1, .sText = "Folder", .bExpanded = 1, .bEnabled = 1},
@@ -48,6 +50,7 @@ static int node_at(xui_widget widget, int index, xui_tree_view_node_t* out, void
         return XUI_OK;
     }
     *out = nodes[dataset == 1 ? order[index] : index];
+    if (mode == MODE_ITEM_STATE && out->iId == 20) out->bCheckReserved = 1;
     return XUI_OK;
 }
 
@@ -73,6 +76,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
     case EMPTY: dataset = 3; OK(xuiTreeViewRefreshAdapter(tree)); break;
     case COLLAPSE_FOLDER: OK(xuiTreeViewSetNodeExpanded(tree, 10, 0)); break;
     case DISABLE_CHILD: OK(xuiTreeViewSetNodeEnabled(tree, 20, 0)); break;
+    case ENABLE_CHILD: OK(xuiTreeViewSetNodeEnabled(tree, 20, 1)); break;
+    case DISABLE_TREE: OK(xuiWidgetSetEnabled(tree, 0)); break;
+    case ENABLE_TREE: OK(xuiWidgetSetEnabled(tree, 1)); break;
+    case CHECK_CHILD: OK(xuiTreeViewSetNodeChecked(tree, 20, 1)); break;
+    case UNCHECK_CHILD: OK(xuiTreeViewSetNodeChecked(tree, 20, 0)); break;
     case FLUSH: break;
     default: REQUIRE(0);
     }
@@ -147,6 +155,17 @@ static HRESULT STDMETHODCALLTYPE on_property(IUIAutomationPropertyChangedEventHa
     if (prop == UIA_ExpandCollapseExpandCollapseStatePropertyId && value.vt == VT_I4) {
         if (value.lVal == ExpandCollapseState_Expanded) code = EXPANDED;
         if (value.lVal == ExpandCollapseState_Collapsed) code = COLLAPSED;
+    } else if (mode == MODE_ITEM_STATE) {
+        BSTR name = NULL;
+        if (SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name && !wcscmp(name, names[CHILD])) {
+            if (prop == UIA_IsEnabledPropertyId && value.vt == VT_BOOL)
+                code = value.boolVal ? ITEM_ENABLED : ITEM_DISABLED;
+            if (prop == UIA_ToggleToggleStatePropertyId && value.vt == VT_I4) {
+                if (value.lVal == ToggleState_On) code = ITEM_CHECKED;
+                if (value.lVal == ToggleState_Off) code = ITEM_UNCHECKED;
+            }
+        }
+        SysFreeString(name);
     }
     InterlockedIncrement(&counters[code]);
     return S_OK;
@@ -385,6 +404,91 @@ static void membership_contract(HWND window, IUIAutomation* ui, IUIAutomationEle
     IUIAutomationSelectionItemPattern_Release(child_item); IUIAutomationSelectionItemPattern_Release(peer_item);
 }
 
+static BOOL is_enabled(IUIAutomationElement* item)
+{
+    BOOL result = FALSE;
+    HR(IUIAutomationElement_get_CurrentIsEnabled(item, &result));
+    return result;
+}
+
+static enum ToggleState toggle_value(IUIAutomationTogglePattern* toggle)
+{
+    enum ToggleState result = ToggleState_Indeterminate;
+    HR(IUIAutomationTogglePattern_get_CurrentToggleState(toggle, &result));
+    return result;
+}
+
+static void item_events(HWND window, const char* label, int event)
+{
+    LONG expected[COUNTERS] = {0}, actual[COUNTERS];
+    if (event >= 0) expected[event] = 1;
+    collect_events(window, expected, actual);
+    printf("  child enabled=%ld disabled=%ld checked=%ld unchecked=%ld other=%ld\n",
+        actual[ITEM_ENABLED], actual[ITEM_DISABLED], actual[ITEM_CHECKED], actual[ITEM_UNCHECKED], actual[EXTRA]);
+    check(label, !memcmp(expected, actual, sizeof(actual)));
+}
+
+static void item_state_contract(HWND window, IUIAutomation* ui, IUIAutomationElement* child,
+    IUIAutomationElement* peer, IUIAutomationCacheRequest* cache)
+{
+    IUIAutomationTogglePattern* toggle = NULL;
+    BOOL offscreen = FALSE;
+    PROPERTYID props[] = {UIA_IsEnabledPropertyId, UIA_ToggleToggleStatePropertyId};
+    HR(IUIAutomationElement_GetCurrentPattern(child, UIA_TogglePatternId, (IUnknown**)&toggle));
+    REQUIRE(toggle);
+    check("child starts enabled and unchecked", is_enabled(child) && toggle_value(toggle) == ToggleState_Off);
+    HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(ui, child, TreeScope_Element,
+        cache, &property_sink, props, COUNT(props)));
+    HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(ui, peer, TreeScope_Element,
+        cache, &property_sink, props, COUNT(props)));
+
+    step(window, CHECK_CHILD);
+    check("programmatic check is readable immediately", toggle_value(toggle) == ToggleState_On);
+    item_events(window, "programmatic check notifies only the child once", ITEM_CHECKED);
+    step(window, CHECK_CHILD);
+    item_events(window, "repeating check is silent", -1);
+    HR(IUIAutomationTogglePattern_Toggle(toggle));
+    check("native toggle changes the same child", toggle_value(toggle) == ToggleState_Off && selected(peer));
+    item_events(window, "native toggle notifies only the child once", ITEM_UNCHECKED);
+
+    step(window, DISABLE_CHILD);
+    check("disabled state is readable and cached Toggle rejects the action",
+        !is_enabled(child) && is_enabled(peer) &&
+        IUIAutomationTogglePattern_Toggle(toggle) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
+    item_events(window, "disabling only changes the child once", ITEM_DISABLED);
+    step(window, DISABLE_CHILD);
+    item_events(window, "repeating disable is silent", -1);
+    step(window, ENABLE_CHILD);
+    check("enabled state is readable after reenabling", is_enabled(child));
+    item_events(window, "reenabling only changes the child once", ITEM_ENABLED);
+
+    step(window, COLLAPSE_FOLDER);
+    HR(IUIAutomationElement_get_CurrentIsOffscreen(child, &offscreen));
+    check("collapsed child remains live and offscreen", offscreen && is_enabled(child));
+    step(window, CHECK_CHILD);
+    check("collapsed child still reports its updated toggle state", toggle_value(toggle) == ToggleState_On);
+    item_events(window, "collapsed child still reports the actual change", ITEM_CHECKED);
+    step(window, UNCHECK_CHILD);
+    item_events(window, "collapsed child reports its state reverting once", ITEM_UNCHECKED);
+
+    step(window, DISABLE_TREE);
+    HR(IUIAutomation_RemovePropertyChangedEventHandler(ui, peer, &property_sink));
+    /* Flushing twice isolates ancestor changes from the explicit child setters. */
+    LONG ignored[COUNTERS], empty[COUNTERS] = {0};
+    collect_events(window, empty, ignored);
+    step(window, DISABLE_CHILD);
+    step(window, ENABLE_CHILD);
+    check("local enabled flags do not bypass disabled ancestry", !is_enabled(child));
+    item_events(window, "a masked local change does not report effective IsEnabled", -1);
+    step(window, ENABLE_TREE);
+    check("enabling the tree restores the last local state", is_enabled(child));
+    HR(IUIAutomation_RemoveAllEventHandlers(ui));
+    step(window, EMPTY);
+    check("a retired child's Toggle action is unavailable",
+        IUIAutomationTogglePattern_Toggle(toggle) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    IUIAutomationTogglePattern_Release(toggle);
+}
+
 static int run_client(HWND window)
 {
     IUIAutomation* ui = NULL;
@@ -409,8 +513,10 @@ static int run_client(HWND window)
     HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
     if (mode != MODE_EVENTS) {
         if (mode == MODE_SCALE) selection_contract(window, ui, root, folder, child, cache);
-        else membership_contract(window, ui, root, folder, child, peer, cache);
-        printf("TreeView Win32 %s: %u checks, %u failures\n", mode == MODE_SCALE ? "selection" : "membership", checks, failures);
+        else if (mode == MODE_MEMBERSHIP) membership_contract(window, ui, root, folder, child, peer, cache);
+        else item_state_contract(window, ui, child, peer, cache);
+        printf("TreeView Win32 %s: %u checks, %u failures\n",
+            mode == MODE_SCALE ? "selection" : mode == MODE_MEMBERSHIP ? "membership" : "item state", checks, failures);
         goto cleanup;
     }
     HR(IUIAutomation_AddFocusChangedEventHandler(ui, cache, &focus_sink));
@@ -478,6 +584,7 @@ int main(int argc, char** argv)
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc > 1 && !strcmp(argv[argc - 1], "--selection-scale")) mode = MODE_SCALE;
     if (argc > 1 && !strcmp(argv[argc - 1], "--membership")) mode = MODE_MEMBERSHIP;
+    if (argc > 1 && !strcmp(argv[argc - 1], "--item-state")) mode = MODE_ITEM_STATE;
     if (argc == 3 + (mode != MODE_EVENTS) && !strcmp(argv[1], "--client"))
         return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
     REQUIRE(argc == 1 + (mode != MODE_EVENTS));
@@ -515,7 +622,7 @@ int main(int argc, char** argv)
     REQUIRE(length && length < COUNT(executable));
     REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls", executable,
         (unsigned long long)(UINT_PTR)window, mode == MODE_SCALE ? L" --selection-scale" :
-        mode == MODE_MEMBERSHIP ? L" --membership" : L"") > 0);
+        mode == MODE_MEMBERSHIP ? L" --membership" : mode == MODE_ITEM_STATE ? L" --item-state" : L"") > 0);
     STARTUPINFOW startup = {.cb = sizeof(startup)};
     PROCESS_INFORMATION child;
     REQUIRE(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
