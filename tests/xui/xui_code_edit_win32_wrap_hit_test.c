@@ -40,6 +40,16 @@ static void selection(const fixture_t* f, const char* label, int anchor, int car
 	CHECK(state.iAnchorOffset == anchor && state.iCaretOffset == caret);
 }
 
+static void caret_at(const fixture_t* f, const char* label, int x, int y)
+{
+	xui_rect_t caret = xuiEditGetCaretRect(f->editor);
+	xui_rect_t world = xuiWidgetGetWorldRect(f->editor);
+	caret.fX += world.fX;
+	caret.fY += world.fY;
+	printf("%s: caret=(%d,%d) expected=(%d,%d)\n", label, caret.fX, caret.fY, x, y);
+	CHECK(caret.fX == x && caret.fY == y);
+}
+
 static xui_code_edit_text_hit_t hit(const fixture_t* f, const char* label, POINT point)
 {
 	xui_code_edit_text_hit_t result = {.iSize = sizeof(result)};
@@ -56,7 +66,8 @@ static void run(HWND window)
 {
 	fixture_t f = {.window = window};
 	xui_widget root = NULL;
-	xui_rect_t last_glyph, next_row, next_glyph;
+	xui_rect_t last_glyph, next_row, next_glyph, down_target, canonical;
+	float scroll_y;
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc),
 		.sText = "ab-cdefghijklmnopqrstuvwxyz0123456789\nsecond logical line", .bWordWrap = 1};
 	xuiTestProxyInit(&f.proxy);
@@ -72,11 +83,15 @@ static void run(HWND window)
 	REQUIRE(OK(xuiCodeEditGetOffsetRect(f.editor, WRAP_OFFSET - 1, &last_glyph)) &&
 		OK(xuiCodeEditGetOffsetRect(f.editor, WRAP_OFFSET, &next_row)) &&
 		OK(xuiCodeEditGetOffsetRect(f.editor, WRAP_OFFSET + 1, &next_glyph)) &&
+		OK(xuiCodeEditGetOffsetRect(f.editor, WRAP_OFFSET * 2, &down_target)) &&
 		last_glyph.fY + last_glyph.fH == next_row.fY && next_glyph.fY == next_row.fY &&
+		down_target.fY == next_row.fY &&
 		next_glyph.fX - next_row.fX >= 4);
 	ran = 1;
 
 	const int width = next_glyph.fX - next_row.fX;
+	const int end_x = last_glyph.fX + width;
+	REQUIRE(down_target.fX == end_x);
 	const POINT trailing = {last_glyph.fX + width - 1, last_glyph.fY + last_glyph.fH / 2};
 	const POINT blank = {last_glyph.fX + width * 5, trailing.y};
 	const POINT next = {next_row.fX + 1, next_row.fY + next_row.fH / 2};
@@ -96,12 +111,39 @@ static void run(HWND window)
 
 	REQUIRE(mouse(&f, WM_LBUTTONDOWN, MK_LBUTTON, blank));
 	selection(&f, "native blank click", WRAP_OFFSET, WRAP_OFFSET);
-	REQUIRE(mouse(&f, WM_LBUTTONUP, 0, blank) && mouse(&f, WM_LBUTTONDOWN, MK_LBUTTON, drag_from));
+	caret_at(&f, "blank click stays on row end", end_x, last_glyph.fY);
+	REQUIRE(mouse(&f, WM_LBUTTONUP, 0, blank));
+	caret_at(&f, "released caret stays on row end", end_x, last_glyph.fY);
+	CHECK(OK(xuiCodeEditGetOffsetRect(f.editor, WRAP_OFFSET, &canonical)) &&
+		canonical.fX == next_row.fX && canonical.fY == next_row.fY);
+	REQUIRE(OK(xuiInputKeyDown(f.context, XUI_KEY_DOWN, 0)) &&
+		OK(xuiInputKeyUp(f.context, XUI_KEY_DOWN, 0)));
+	selection(&f, "Down starts from the clicked row end", WRAP_OFFSET * 2, WRAP_OFFSET * 2);
+	REQUIRE(mouse(&f, WM_LBUTTONDOWN, MK_LBUTTON, drag_from));
 	selection(&f, "native next row click", WRAP_OFFSET + 1, WRAP_OFFSET + 1);
 	REQUIRE(mouse(&f, WM_MOUSEMOVE, MK_LBUTTON, blank));
 	selection(&f, "native drag to prior row blank", WRAP_OFFSET + 1, WRAP_OFFSET);
-	REQUIRE(mouse(&f, WM_LBUTTONUP, 0, blank));
+	caret_at(&f, "drag into prior row end", end_x, last_glyph.fY);
+	REQUIRE(mouse(&f, WM_MOUSEMOVE, MK_LBUTTON, next));
+	selection(&f, "native drag to next row start at same byte", WRAP_OFFSET + 1, WRAP_OFFSET);
+	caret_at(&f, "drag back into next row start", next_row.fX, next_row.fY);
+	REQUIRE(mouse(&f, WM_LBUTTONUP, 0, next));
 	CHECK(xuiGetPointerCapture(f.context) == NULL);
+
+	REQUIRE(mouse(&f, WM_LBUTTONDOWN, MK_LBUTTON, trailing) && mouse(&f, WM_LBUTTONUP, 0, trailing));
+	selection(&f, "native trailing glyph click", WRAP_OFFSET, WRAP_OFFSET);
+	caret_at(&f, "trailing glyph click stays on row end", end_x, last_glyph.fY);
+	REQUIRE(OK(xuiEditSetSelection(f.editor, WRAP_OFFSET, WRAP_OFFSET)));
+	caret_at(&f, "programmatic selection uses the default row", next_row.fX, next_row.fY);
+
+	REQUIRE(OK(xuiWidgetSetRect(f.editor, (xui_rect_t){28, 19, 152, 27})) && OK(xuiLayout(f.context)) &&
+		OK(xuiCodeEditSetScroll(f.editor, 0, 0)) &&
+		OK(xuiCodeEditGetOffsetRect(f.editor, WRAP_OFFSET, &canonical)) && canonical.fY >= 19 + 27);
+	REQUIRE(mouse(&f, WM_LBUTTONDOWN, MK_LBUTTON, blank) && mouse(&f, WM_LBUTTONUP, 0, blank));
+	selection(&f, "native row-end click with continuation offscreen", WRAP_OFFSET, WRAP_OFFSET);
+	CHECK(OK(xuiCodeEditGetScroll(f.editor, NULL, &scroll_y)));
+	printf("row-end click with continuation offscreen: scrollY=%.1f (expected 0)\n", scroll_y);
+	CHECK(scroll_y == 0.0f);
 
 cleanup:
 	if (f.context) CHECK(OK(xuiDestroyChecked(f.context)));
