@@ -511,6 +511,9 @@ static int __xuiFindRegexBackward(xui_find_engine_t* pEngine, const char* sText,
 		tLast = tCurrent;
 		iFound = 1;
 		iPos = __xuiFindRegexNextStart(sText, iRangeEnd, tCurrent.iStart);
+		/* A byte match can overlap another match inside its first scalar. */
+		if ( tCurrent.iEnd > tCurrent.iStart && tCurrent.iEnd < iPos )
+			iPos = tCurrent.iStart + 1;
 		if ( iPos <= tCurrent.iStart ) break;
 	}
 	if ( iRet != XUI_ERROR_UNSUPPORTED && iRet != XUI_OK ) return iRet;
