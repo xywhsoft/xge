@@ -4516,6 +4516,21 @@ static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* p
 		pEvent->fY - tWorld.fY - tContent.fY, bClamp, pLine, pColumn);
 }
 
+static int __xuiTerminalSelectionByteFromColumn(const char* sText, int iColumn)
+{
+	int iOffset = __xuiTerminalUtf8ByteFromColumn(sText, iColumn);
+	uint32_t iCodepoint;
+	int iStep;
+
+	/* Cell boundaries include zero-width marks with their preceding base. */
+	while ( iOffset > 0 && sText[iOffset] != '\0' &&
+	        __xuiTerminalUtf8Next(sText + iOffset, -1, &iCodepoint, &iStep) &&
+	        __xuiTerminalCodepointWidth(iCodepoint) == 0 ) {
+		iOffset += iStep;
+	}
+	return iOffset;
+}
+
 static int __xuiTerminalSelectionTextToBuffer(xui_terminal_data_t* pData, char* sBuffer, int iCapacity)
 {
 	const char* sLine;
@@ -4556,8 +4571,8 @@ static int __xuiTerminalSelectionTextToBuffer(xui_terminal_data_t* pData, char* 
 			__xuiTerminalUtf8DisplayColumns(sLine, iLen);
 		if ( iStartColumn < 0 ) iStartColumn = 0;
 		if ( iEndColumn < 0 ) iEndColumn = 0;
-		iStart = __xuiTerminalUtf8ByteFromColumn(sLine, iStartColumn);
-		iEnd = __xuiTerminalUtf8ByteFromColumn(sLine, iEndColumn);
+		iStart = __xuiTerminalSelectionByteFromColumn(sLine, iStartColumn);
+		iEnd = __xuiTerminalSelectionByteFromColumn(sLine, iEndColumn);
 		if ( iEnd < iStart ) iEnd = iStart;
 		if ( iEnd < iStart || iNeeded > INT_MAX - (iEnd - iStart) ) {
 			xrtFree(sOwned);

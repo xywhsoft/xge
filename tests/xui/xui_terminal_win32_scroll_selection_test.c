@@ -189,6 +189,42 @@ done:
 	return;
 }
 
+static void audit_combining_selection(void)
+{
+	static const char accented[] = "e\xCC\x81\xCC\xA3";
+	static const char wide[] = "\xE7\x95\x8C\xCC\x81";
+
+	REQUIRE(OK(xuiTerminalClear(terminal)) && OK(xuiTerminalClearScrollback(terminal)) &&
+		output("\x1b[?1002l\x1b[?1006l\x1b[re\xCC\x81\xCC\xA3X\r\n"
+			"\xE7\x95\x8C\xCC\x81!\r\nthird\r\nfourth") &&
+		screen_and_history("e\xCC\x81\xCC\xA3X\n\xE7\x95\x8C\xCC\x81!\nthird\nfourth"));
+
+	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 0) && GetCapture() == window &&
+		mouse(WM_MOUSEMOVE, 1, 0) && mouse(WM_LBUTTONUP, 1, 0));
+	EXPECT(GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
+	EXPECT(selection_range("one accented cell", 0, 0, 0, 1, accented));
+	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), accented) == 0);
+
+	REQUIRE(mouse(WM_LBUTTONDOWN, 2, 0) && mouse(WM_MOUSEMOVE, 1, 0) && mouse(WM_LBUTTONUP, 1, 0));
+	EXPECT(selection_range("reverse drag of adjacent cell", 0, 1, 0, 2, "X"));
+	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "X") == 0);
+
+	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 1) && mouse(WM_MOUSEMOVE, 2, 1) && mouse(WM_LBUTTONUP, 2, 1));
+	EXPECT(selection_range("wide accented cell", 1, 0, 1, 2, wide));
+
+	REQUIRE(output("\r\nfifth\r\nsixth") && scroll_offset() == 2 * CELL_H &&
+		OK(xuiTerminalSetScrollOffset(terminal, 0)));
+	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 0) && mouse(WM_MOUSEMOVE, 1, 0) && mouse(WM_LBUTTONUP, 1, 0));
+	EXPECT(selection_range("accented cell in scrollback", 0, 0, 0, 1, accented));
+	REQUIRE(mouse(WM_LBUTTONDOWN, 1, 0) && mouse(WM_MOUSEMOVE, 2, 1) && mouse(WM_LBUTTONUP, 2, 1));
+	EXPECT(selection_range("multi-line scrollback selection", 0, 1, 1, 2, "X\n\xE7\x95\x8C\xCC\x81"));
+
+done:
+	return;
+}
+
 static int frame(void* user)
 {
 	xui_widget root = NULL;
@@ -260,6 +296,7 @@ static int frame(void* user)
 	EXPECT(selection_range("selection clipped above a fully cleared region", 0, 0, 0, COLS, "first!"));
 
 	audit_drag_autoscroll();
+	if (!guards) audit_combining_selection();
 
 done:
 	if (GetCapture() == window) ReleaseCapture();
