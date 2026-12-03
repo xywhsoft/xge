@@ -10,6 +10,8 @@
 #endif
 
 #include "xui_internal.h"
+#include "xui_accessibility_text_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xge_data_lifetime_internal.h"
 
 #include <assert.h>
@@ -359,6 +361,13 @@ typedef struct xui_terminal_data_t {
 	uint64_t iOutputBytesReceived;
 	uint64_t iOutputBytesParsed;
 	int iChangeCount;
+	xui_live_text_owner* pAccessibleText;
+	char* sAccessibleText;
+	int* pAccessibleRows;
+	int iAccessibleLength, iAccessibleRows;
+#if defined(_WIN32)
+	xui_scroll_model_t tAccessibleScrollBefore;
+#endif
 	int iDirtyRowCount;
 	int iLastRenderTopLine;
 	int iLastRenderOffsetY;
@@ -429,6 +438,9 @@ static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* p
 static int __xuiTerminalPasteClipboard(xui_widget pWidget, xui_terminal_data_t* pData);
 static int __xuiTerminalScrollOffsetPixels(xui_terminal_data_t* pData);
 static int __xuiTerminalUtf8Next(const char* sText, int iRemaining, uint32_t* pCodepoint, int* pBytes);
+static xui_terminal_data_t* __xuiTerminalGetData(xui_widget);
+static void __xuiTerminalDiscardAccessibleText(xui_widget, xui_terminal_data_t*);
+static void __xuiTerminalAccessibleScrollChanged(xui_widget, xui_terminal_data_t*, const xui_scroll_model_t*);
 static int __xuiTerminalSendInput(xui_widget pWidget, xui_terminal_data_t* pData,
 	const uint8_t* pBytes, int iSize, bool bFollowTail);
 static int __xuiTerminalEmitInput(xui_widget pWidget, xui_terminal_data_t* pData, const uint8_t* pBytes, int iSize);
@@ -1643,7 +1655,7 @@ static void __xuiTerminalHistoryCellToPublic(const xui_terminal_history_line_t* 
 	__xuiTerminalHistoryReaderNext(&tReader, pTarget);
 }
 
-static const char* __xuiTerminalGetScrollbackLine(xui_terminal_data_t* pData, int iLine)
+static const char* __xuiTerminalReadScrollbackLine(xui_terminal_data_t* pData, int iLine, char** ppOwned)
 {
 	xui_terminal_history_view_row_t* pView;
 	xui_terminal_history_reader_t tReader;
@@ -1655,6 +1667,7 @@ static const char* __xuiTerminalGetScrollbackLine(xui_terminal_data_t* pData, in
 	int n;
 	int iSize;
 	int iCapacity;
+	if ( ppOwned ) *ppOwned = NULL;
 	pView = __xuiTerminalGetHistoryViewRow(pData, iLine);
 	if ( pView == NULL ) return NULL;
 	if ( pView->sTextCache != NULL ) return pView->sTextCache;
@@ -1693,9 +1706,17 @@ static const char* __xuiTerminalGetScrollbackLine(xui_terminal_data_t* pData, in
 	}
 	while ( iSize > 0 && sText[iSize - 1] == ' ' ) iSize--;
 	sText[iSize] = '\0';
-	pView->sTextCache = sText;
-	pView->iTextCapacity = iCapacity;
+	if ( ppOwned ) *ppOwned = sText;
+	else {
+		pView->sTextCache = sText;
+		pView->iTextCapacity = iCapacity;
+	}
 	return sText;
+}
+
+static const char* __xuiTerminalGetScrollbackLine(xui_terminal_data_t* pData, int iLine)
+{
+	return __xuiTerminalReadScrollbackLine(pData, iLine, NULL);
 }
 
 static void __xuiTerminalBlankRow(xui_terminal_data_t* pData, xui_terminal_cell_t* pCells, int iRow)
@@ -2210,6 +2231,7 @@ static void __xuiTerminalSyncScrollModel(xui_widget pWidget, xui_terminal_data_t
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return;
 	}
+	xui_scroll_model_t tBefore = pData->tScroll;
 	bFollowBottom = __xuiTerminalIsAtBottom(pData);
 	(void)xuiScrollModelGetOffset(&pData->tScroll, &fOffsetX, &fOffsetY);
 	(void)__xuiTerminalRebuildHistoryView(pData);
@@ -2230,6 +2252,7 @@ static void __xuiTerminalSyncScrollModel(xui_widget pWidget, xui_terminal_data_t
 		(void)xuiScrollModelSetOffset(&pData->tScroll, fOffsetX, fmaxf(0.0f, fOffsetY - fDropped));
 	}
 	pData->iPendingViewEviction = 0u;
+	__xuiTerminalAccessibleScrollChanged(pWidget, pData, &tBefore);
 }
 
 static int __xuiTerminalNotifyResize(xui_widget pWidget, xui_terminal_data_t* pData)
@@ -3715,6 +3738,7 @@ static int __xuiTerminalProcessQueue(xui_widget pWidget, xui_terminal_data_t* pD
 		return XUI_OK;
 	}
 	pData->bProcessingQueue = 1;
+	__xuiTerminalDiscardAccessibleText(pWidget, pData);
 	pData->iImageStatus = XUI_OK;
 	iCount = pData->iQueueSize;
 	if ( (iBudget > 0) && (iCount > iBudget) ) {
@@ -4386,7 +4410,9 @@ static int __xuiTerminalFindNavigate(xui_widget pWidget, xui_terminal_data_t* pD
 		if ( pLine != NULL ) *pLine = iLine;
 		if ( pColumn != NULL ) *pColumn = pData->iSearchColumn;
 		__xuiTerminalSyncScrollModel(pWidget, pData);
+		xui_scroll_model_t tBefore = pData->tScroll;
 		(void)xuiScrollModelSetOffset(&pData->tScroll, 0.0f, (float)iLine * pData->fCellHeight);
+		__xuiTerminalAccessibleScrollChanged(pWidget, pData, &tBefore);
 	}
 	__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	return iRet;
@@ -4465,6 +4491,7 @@ static int __xuiTerminalEmitSelectionChange(xui_widget pWidget, xui_terminal_dat
 	iEnd = (int64_t)iLine1 * (int64_t)pData->iColumns + iColumn1;
 	if ( iStart > INT_MAX ) iStart = INT_MAX;
 	if ( iEnd > INT_MAX ) iEnd = INT_MAX;
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	return xuiInternalEditEmit(pWidget, XUI_EDIT_EVENT_SELECTION_CHANGED, NULL,
 		(int)iStart, (int)iEnd, 0, 0, 1);
 }
@@ -4516,16 +4543,18 @@ static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* p
 		pEvent->fY - tWorld.fY - tContent.fY, bClamp, pLine, pColumn);
 }
 
-static int __xuiTerminalSelectionByteFromColumn(const char* sText, int iColumn)
+static int __xuiTerminalSelectionByteFromColumn(const char* sText, int iBytes, int iColumn)
 {
-	int iOffset = __xuiTerminalUtf8ByteFromColumn(sText, iColumn);
+	int iOffset = 0, iCells = 0;
 	uint32_t iCodepoint;
 	int iStep;
 
 	/* Cell boundaries include zero-width marks with their preceding base. */
-	while ( iOffset > 0 && sText[iOffset] != '\0' &&
-	        __xuiTerminalUtf8Next(sText + iOffset, -1, &iCodepoint, &iStep) &&
-	        __xuiTerminalCodepointWidth(iCodepoint) == 0 ) {
+	while ( iColumn > 0 && iOffset < iBytes &&
+	        __xuiTerminalUtf8Next(sText + iOffset, iBytes - iOffset, &iCodepoint, &iStep) ) {
+		int iWidth = __xuiTerminalMax(0, __xuiTerminalCodepointWidth(iCodepoint));
+		if ( iWidth > iColumn - iCells ) break;
+		iCells += iWidth;
 		iOffset += iStep;
 	}
 	return iOffset;
@@ -4571,8 +4600,8 @@ static int __xuiTerminalSelectionTextToBuffer(xui_terminal_data_t* pData, char* 
 			__xuiTerminalUtf8DisplayColumns(sLine, iLen);
 		if ( iStartColumn < 0 ) iStartColumn = 0;
 		if ( iEndColumn < 0 ) iEndColumn = 0;
-		iStart = __xuiTerminalSelectionByteFromColumn(sLine, iStartColumn);
-		iEnd = __xuiTerminalSelectionByteFromColumn(sLine, iEndColumn);
+		iStart = __xuiTerminalSelectionByteFromColumn(sLine, iLen, iStartColumn);
+		iEnd = __xuiTerminalSelectionByteFromColumn(sLine, iLen, iEndColumn);
 		if ( iEnd < iStart ) iEnd = iStart;
 		if ( iEnd < iStart || iNeeded > INT_MAX - (iEnd - iStart) ) {
 			xrtFree(sOwned);
@@ -4688,7 +4717,9 @@ static int __xuiTerminalSendInput(xui_widget pWidget, xui_terminal_data_t* pData
 	xuiInternalOperationEnter(pContext);
 	if ( bFollowTail ) {
 		__xuiTerminalSyncScrollModel(pWidget, pData);
+		xui_scroll_model_t tBefore = pData->tScroll;
 		if ( __xuiTerminalScrollToBottom(pData) ) {
+			__xuiTerminalAccessibleScrollChanged(pWidget, pData, &tBefore);
 			__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		}
 	}
@@ -7085,6 +7116,7 @@ static void __xuiTerminalDestroy(xui_widget pWidget, void* pTypeData, void* pUse
 	(void)pUser;
 	pData = (xui_terminal_data_t*)pTypeData;
 	if ( pData == NULL ) return;
+	__xuiTerminalDiscardAccessibleText(NULL, pData);
 	if ( xuiInternalWidgetIsValid(pWidget) ) (void)__xuiTerminalCancelPointer(pWidget, pData, 1);
 	if ( pData->pFindWindow != NULL ) {
 		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pFindWindow);
@@ -7168,6 +7200,8 @@ static void __xuiTerminalRegisterStyleProperties(xui_context pContext, xui_widge
 	__xuiTerminalRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
 }
 
+#include "xui_terminal_accessible.inc"
+
 XUI_API xui_widget_type xuiTerminalGetType(xui_context pContext)
 {
 	xui_widget_type_desc_t tDesc;
@@ -7199,6 +7233,7 @@ XUI_API xui_widget_type xuiTerminalGetType(xui_context pContext)
 	tDesc.tCachePolicy = tPolicy;
 	iRet = xuiWidgetRegisterType(pContext, &pType, &tDesc);
 	if ( iRet != XUI_OK ) return NULL;
+	pType->pAccessibleAdapter = &g_xuiTerminalAccessible;
 	__xuiTerminalRegisterStyleProperties(pContext, pType);
 	static const size_t fontOffsets[] = {
 		offsetof(xui_terminal_data_t, pBaseFont), offsetof(xui_terminal_data_t, pFont)
@@ -7300,6 +7335,7 @@ XUI_API int xuiTerminalClear(xui_widget pWidget)
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	__xuiTerminalResolveStyle(pWidget, pData);
+	__xuiTerminalDiscardAccessibleText(pWidget, pData);
 	__xuiTerminalClearCells(pData, __xuiTerminalScreen(pData));
 	pData->iCursorX = 0;
 	pData->iCursorY = 0;
@@ -7318,6 +7354,7 @@ XUI_API int xuiTerminalClearScrollback(xui_widget pWidget)
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( __xuiTerminalAllocScrollback(pData, pData->iScrollbackLimit) != XUI_OK ) return XUI_ERROR_OUT_OF_MEMORY;
+	__xuiTerminalDiscardAccessibleText(pWidget, pData);
 	iRet = __xuiTerminalResetSelection(pWidget, pData);
 	if ( !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;
 	__xuiTerminalClearFindMatch(pData);
@@ -7379,6 +7416,7 @@ XUI_API int xuiTerminalSetScrollbackLimit(xui_widget pWidget, int iLimit)
 	pData->iScrollbackStart = 0;
 	pData->iHistoryCount = iKeepCount;
 	pData->bHistoryViewDirty = 1;
+	if ( iDropCount > 0 ) __xuiTerminalDiscardAccessibleText(pWidget, pData);
 	(void)__xuiTerminalRebuildHistoryView(pData);
 	iRet = __xuiTerminalResetSelection(pWidget, pData);
 	if ( !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;
@@ -7528,8 +7566,11 @@ static int __xuiTerminalApplyResize(xui_widget pWidget, xui_terminal_data_t* pDa
 	int iColumns, int iRows)
 {
 	int iOldColumns = pData->iColumns;
+	int iOldRows = pData->iRows;
 	int iRet = __xuiTerminalResizeBuffers(pData, iColumns, iRows);
 	if ( iRet != XUI_OK ) return iRet;
+	if ( pData->iColumns != iOldColumns || pData->iRows != iOldRows )
+		__xuiTerminalDiscardAccessibleText(pWidget, pData);
 	__xuiTerminalSyncScrollModel(pWidget, pData);
 	if ( iColumns != iOldColumns && !pData->bSelectAll ) {
 		/* Reflow makes the old display coordinates unsafe to use for Copy. */
@@ -7774,7 +7815,9 @@ static int __xuiTerminalChangeScroll(xui_widget pWidget, float fY, bool bRelativ
 	                     : xuiScrollModelSetOffset(&tNext, 0.0f, fY);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->tScroll.fScrollY == tNext.fScrollY ) return XUI_OK;
+	xui_scroll_model_t tBefore = pData->tScroll;
 	pData->tScroll = tNext;
+	__xuiTerminalAccessibleScrollChanged(pWidget, pData, &tBefore);
 	__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	return XUI_OK;
 }
