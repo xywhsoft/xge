@@ -4464,22 +4464,6 @@ XUI_API int xuiDocumentRendererGetRangeRects(xui_document_renderer r,
     return doc_renderer_call_end(&call,status);
 }
 
-struct xui_doc_range_rects_t {
-    atomic_uint refs;
-    doc_model_lifetime owned;
-    const xui_doc_rect_t* entries;
-    size_t count;
-};
-DOC_MODEL_ASSERT_LAYOUT(struct xui_doc_range_rects_t);
-
-static int doc_range_rects_finish(void* object)
-{
-    xui_document_range_rects rectangles = object;
-    doc_free((void*)rectangles->entries);
-    return XUI_OK;
-}
-
-const doc_model_type doc_model_range_rects_type = {DOC_MODEL_ALLOCATED, NULL, NULL, NULL, doc_range_rects_finish};
 DOC_MODEL_POD_RESULT_FUNCTIONS(xuiDocumentRangeRects, xui_document_range_rects, doc_model_range_rects_type)
 
 XUI_API int xuiDocumentRangeRectsGetEntries(xui_document_range_rects rectangles,

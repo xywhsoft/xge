@@ -6,6 +6,18 @@
 #include <limits.h>
 #include <assert.h>
 
+#if XUI_ENABLE_DOCUMENT_VIEW
+/* The result owns only model storage, even when a renderer created it. */
+static int doc_range_rects_finish(void* object)
+{
+    const struct xui_doc_range_rects_t* rectangles = object;
+    doc_free((void*)rectangles->entries);
+    return XUI_OK;
+}
+
+const doc_model_type doc_model_range_rects_type = {DOC_MODEL_ALLOCATED, NULL, NULL, NULL, doc_range_rects_finish};
+#endif
+
 static const xrtownershipops modelOwnershipOps;
 static const xrtownershipadapterv1 modelAdapter;
 static atomic_uint* modelRefs(const doc_model_lifetime* root)

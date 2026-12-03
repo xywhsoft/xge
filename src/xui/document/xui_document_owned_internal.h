@@ -55,6 +55,14 @@ extern const doc_model_type doc_model_change_type,doc_model_transaction_type;
 extern const doc_model_type doc_model_prepare_type,doc_model_fragment_type,doc_model_index_type;
 extern const doc_model_type doc_model_matches_type,doc_model_markdown_losses_type;
 #if XUI_ENABLE_DOCUMENT_VIEW
+struct xui_doc_rect_t;
+struct xui_doc_range_rects_t {
+    atomic_uint refs;
+    doc_model_lifetime owned;
+    const struct xui_doc_rect_t* entries;
+    size_t count;
+};
+DOC_MODEL_ASSERT_LAYOUT(struct xui_doc_range_rects_t);
 extern const doc_model_type doc_model_range_rects_type;
 #endif
 void doc_model_init(doc_model_lifetime*,const doc_model_type*,struct doc_allocator*);
