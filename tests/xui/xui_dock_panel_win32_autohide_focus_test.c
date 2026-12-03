@@ -595,7 +595,7 @@ int main(int argc, char** argv)
 			if (!strcmp(argv[2], "right")) options.region = XUI_DOCK_PANEL_REGION_RIGHT;
 			else if (!strcmp(argv[2], "top")) options.region = XUI_DOCK_PANEL_REGION_TOP;
 			else if (!strcmp(argv[2], "bottom")) options.region = XUI_DOCK_PANEL_REGION_BOTTOM;
-			else return 2;
+			else if (strcmp(argv[2], "left")) return 2;
 		}
 	}
 	else if (argc != 1) return 2;
