@@ -2653,6 +2653,23 @@ static const xui_tree_view_data_t* __xuiTreeViewAccessibleOwner(xui_widget pWidg
 	return (const xui_tree_view_data_t*)pWidget->pAccessibleUser;
 }
 
+static unsigned __xuiTreeViewAccessibleFlags(const xui_tree_view_node_t* pNode)
+{
+	return XUI_NATIVE_TREE_ITEM_PRESENT |
+		(pNode->bEnabled ? XUI_NATIVE_TREE_ITEM_ENABLED : 0u) |
+		(pNode->bCheckReserved ? XUI_NATIVE_TREE_ITEM_CHECKABLE : 0u) |
+		(pNode->bCheckReserved && pNode->bChecked ? XUI_NATIVE_TREE_ITEM_CHECKED : 0u);
+}
+
+unsigned xuiInternalTreeViewAccessibleItemFlags(xui_widget pWidget, const void* pModel, uint64_t iId)
+{
+	const xui_tree_view_data_t* pData = __xuiTreeViewAccessibleOwner(pWidget);
+	if ( pData == NULL ) return 0;
+	if ( pModel != NULL ) pData = pModel;
+	int iNode = __xuiTreeViewFindAccessibleItem(pData, iId);
+	return iNode >= 0 ? __xuiTreeViewAccessibleFlags(&pData->arrNodes[iNode]) : 0;
+}
+
 int xuiInternalTreeViewAccessibleNodeIndex(xui_widget pWidget, uint64_t iId, int* pIndex)
 {
 	const xui_tree_view_data_t* pData = __xuiTreeViewAccessibleOwner(pWidget);
@@ -3354,6 +3371,9 @@ static int __xuiTreeViewPublishNodes(xui_widget pWidget, xui_tree_view_data_t* p
 	}
 	pData->iActiveVisible = -1;
 	pData->iChangeCount++;
+#if defined(_WIN32)
+	xuiInternalNativeAccessibilityTrackTreeViewItems(pWidget, &tOld, xuiWidgetGetEffectiveEnabled(pWidget));
+#endif
 	__xuiTreeViewClearNodeStorage(&tOld);
 	__xuiTreeViewQueueSplice(pWidget, pData, tOld.iSelectedId, iOldFocusId);
 	return XUI_OK;
@@ -3765,6 +3785,9 @@ XUI_API int xuiTreeViewSetNodeEnabled(xui_widget pWidget, int iNodeId, int bEnab
 	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
 	iOldSelectedId = pData->iSelectedId;
 	iOldFocusVisible = pData->iFocusVisible;
+#if defined(_WIN32)
+	unsigned iBefore = __xuiTreeViewAccessibleFlags(&pData->arrNodes[iNode]);
+#endif
 	pData->arrNodes[iNode].bEnabled = bEnabled;
 	/* Enabling a node does not move rows or couple keyboard focus to selection. */
 	bKeepFocus = __xuiTreeViewNodeEnabledData(pData, __xuiTreeViewFocusNode(pData));
@@ -3777,10 +3800,7 @@ XUI_API int xuiTreeViewSetNodeEnabled(xui_widget pWidget, int iNodeId, int bEnab
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	}
 #if defined(_WIN32)
-	if ( pWidget->onAccessibleGet == __xuiTreeViewAccessibleGet && xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		xuiInternalNativeAccessibilityNotifyVirtualEnabledState(pWidget,
-			__xuiTreeViewAccessibleItemId(pData, iNode), !bEnabled, bEnabled);
-	}
+	xuiInternalNativeAccessibilityTrackTreeViewItem(pWidget, __xuiTreeViewAccessibleItemId(pData, iNode), iBefore);
 #endif
 	return XUI_OK;
 }
@@ -3807,6 +3827,9 @@ XUI_API int xuiTreeViewSetNodeChecked(xui_widget pWidget, int iNodeId, int bChec
 		int iRet = __xuiTreeViewInvalidateRows(pWidget, pData);
 		if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
 	}
+#if defined(_WIN32)
+	unsigned iBefore = __xuiTreeViewAccessibleFlags(&pData->arrNodes[iNode]);
+#endif
 	pData->arrNodes[iNode].bCheckReserved = 1;
 	pData->arrNodes[iNode].bChecked = bChecked;
 	pData->iChangeCount++;
@@ -3816,10 +3839,7 @@ XUI_API int xuiTreeViewSetNodeChecked(xui_widget pWidget, int iNodeId, int bChec
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 #if defined(_WIN32)
-	if ( bHadCheck && pWidget->onAccessibleGet == __xuiTreeViewAccessibleGet ) {
-		xuiInternalNativeAccessibilityNotifyVirtualToggleState(pWidget,
-			__xuiTreeViewAccessibleItemId(pData, iNode), !bChecked, bChecked);
-	}
+	xuiInternalNativeAccessibilityTrackTreeViewItem(pWidget, __xuiTreeViewAccessibleItemId(pData, iNode), iBefore);
 #endif
 	return XUI_OK;
 }

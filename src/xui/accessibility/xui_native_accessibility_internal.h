@@ -96,6 +96,16 @@ int xuiInternalCascaderModifyAccessibleSelection(xui_widget, uint64_t id, bool a
 int xuiInternalCascaderResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
 #endif
 #if XUI_ENABLE_TREE_VIEW
+enum {
+    XUI_NATIVE_TREE_ITEM_PRESENT = 1u,
+    XUI_NATIVE_TREE_ITEM_ENABLED = 2u,
+    XUI_NATIVE_TREE_ITEM_CHECKABLE = 4u,
+    XUI_NATIVE_TREE_ITEM_CHECKED = 8u
+};
+/* A non-NULL model is the previous publication, valid only during tracking. */
+unsigned xuiInternalTreeViewAccessibleItemFlags(xui_widget, const void* model, uint64_t id);
+void xuiInternalNativeAccessibilityTrackTreeViewItem(xui_widget, uint64_t id, unsigned before);
+void xuiInternalNativeAccessibilityTrackTreeViewItems(xui_widget, const void* model, bool was_enabled);
 int xuiInternalTreeViewAccessibleNodeIndex(xui_widget, uint64_t id, int* index);
 int xuiInternalTreeViewModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
 int xuiInternalTreeViewResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);

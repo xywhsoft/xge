@@ -106,6 +106,12 @@ struct native_node {
     int password_before; /* 0 = untracked; 1 = plain; 2 = protected */
     uint32_t invoked_sequence;
     native_event_sender* event_sender;
+#if XUI_ENABLE_TREE_VIEW
+    native_node* tree_state_link; /* Pending list on the root, next item on a row. */
+    uint8_t tree_state_before;
+    uint8_t tree_state_mask;
+    bool tree_state_flushing;
+#endif
 #if XUI_ENABLE_MENU
     native_menu_geometry* menu_geometry;
 #endif
@@ -199,6 +205,17 @@ static ULONG native_release(native_node* n)
     if (!refs) {
 #if XUI_ENABLE_MENU
         untrack_menu_geometry(n);
+#endif
+#if XUI_ENABLE_TREE_VIEW
+        if (n->id == 1) {
+            while (n->tree_state_link) {
+                native_node* item = n->tree_state_link;
+                n->tree_state_link = item->tree_state_link;
+                item->tree_state_link = NULL;
+                item->tree_state_mask = 0;
+                native_release(item);
+            }
+        }
 #endif
         SysFreeString(n->value_before.text);
         free_event_sender(n->event_sender);
@@ -674,6 +691,19 @@ static enum ExpandCollapseState expand_state_from_flags(uint32_t state)
     return ExpandCollapseState_LeafNode;
 }
 
+static bool tree_item_has_toggle(const native_node* node, int role)
+{
+#if XUI_ENABLE_TREE_VIEW
+    return role == XUI_ACCESSIBLE_ROLE_TREE_ITEM &&
+        (xuiInternalTreeViewAccessibleItemFlags(node->widget, NULL, node->id) &
+         XUI_NATIVE_TREE_ITEM_CHECKABLE) != 0;
+#else
+    (void)node;
+    (void)role;
+    return false;
+#endif
+}
+
 static bool check_card_toggle(const native_node* node, const xui_accessible_node_t* a)
 {
 #if XUI_ENABLE_CHECK_CARD
@@ -713,7 +743,8 @@ static HRESULT STDMETHODCALLTYPE patterns(IRawElementProviderSimple* p, PATTERNI
         else if (id == UIA_InvokePatternId && (a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE)))
             hr = native_query(n, &IID_IInvokeProvider, (void**)out);
         else if (id == UIA_TogglePatternId && a.iRole != XUI_ACCESSIBLE_ROLE_RADIO_BUTTON &&
-            ((a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE)) || check_card_toggle(n, &a)))
+            ((a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE)) ||
+             check_card_toggle(n, &a) || tree_item_has_toggle(n, a.iRole)))
             hr = native_query(n, &IID_IToggleProvider, (void**)out);
         else if (id == UIA_RangeValuePatternId && a.tRange.iSize >= sizeof(a.tRange))
             hr = native_query(n, &IID_IRangeValueProvider, (void**)out);
@@ -2880,6 +2911,123 @@ void xuiInternalNativeAccessibilityNotifyVirtualExpandCollapseState(xui_widget w
     notify_virtual_state(widget, id, UIA_ExpandCollapseExpandCollapseStatePropertyId, old_value, new_value);
 }
 
+#if XUI_ENABLE_TREE_VIEW
+static native_bridge* tree_item_bridge(xui_widget widget)
+{
+    int root_index;
+    if (!thread_has_bridge || !uia_listening ||
+        xuiInternalTreeViewAccessibleNodeIndex(widget, 1, &root_index) != XUI_OK ||
+        !uia_listening() || !widget_exposed(widget)) return NULL;
+    for (native_bridge* b = bridges; b; b = b->next)
+        if (b->context == widget->pContext) return b;
+    return NULL;
+}
+
+static unsigned tree_item_flags(xui_widget widget, const void* model, uint64_t id, bool enabled)
+{
+    unsigned flags = xuiInternalTreeViewAccessibleItemFlags(widget, model, id);
+    return enabled ? flags : flags & ~XUI_NATIVE_TREE_ITEM_ENABLED;
+}
+
+static void track_tree_item(native_node* item, unsigned before, unsigned current)
+{
+    if (!(before & current & XUI_NATIVE_TREE_ITEM_PRESENT)) return;
+    const unsigned diff = before ^ current;
+    unsigned mask = diff & XUI_NATIVE_TREE_ITEM_ENABLED;
+    if ((before & XUI_NATIVE_TREE_ITEM_CHECKABLE) &&
+        (diff & (XUI_NATIVE_TREE_ITEM_CHECKABLE | XUI_NATIVE_TREE_ITEM_CHECKED)))
+        mask |= XUI_NATIVE_TREE_ITEM_CHECKED;
+    if (!(mask & ~item->tree_state_mask)) return;
+    native_node* root = provider(item->bridge, item->widget, 1, 0);
+    if (!root || root->tree_state_flushing) return;
+    if (!item->tree_state_mask) {
+        native_addref(item);
+        item->tree_state_link = root->tree_state_link;
+        root->tree_state_link = item;
+    }
+    const unsigned add = mask & ~item->tree_state_mask;
+    item->tree_state_before = (uint8_t)((item->tree_state_before & ~add) | (before & add));
+    item->tree_state_mask |= (uint8_t)add;
+}
+
+void xuiInternalNativeAccessibilityTrackTreeViewItem(xui_widget widget, uint64_t id, unsigned before)
+{
+    native_bridge* b = tree_item_bridge(widget);
+    if (!b) return;
+    uint64_t key[2];
+    native_node* item = xrtMapGetPtr(&b->node_ids, native_node_key(key, widget, id));
+    if (!item) return;
+    const bool enabled = xuiWidgetGetEffectiveEnabled(widget);
+    if (!(widget->iPendingStateChanges ? widget->bPendingStateOldEnabled : enabled))
+        before &= ~XUI_NATIVE_TREE_ITEM_ENABLED;
+    track_tree_item(item, before, tree_item_flags(widget, NULL, id, enabled));
+}
+
+void xuiInternalNativeAccessibilityTrackTreeViewItems(xui_widget widget, const void* model, bool was_enabled)
+{
+    native_bridge* b = tree_item_bridge(widget);
+    if (!b) return;
+    const bool enabled = xuiWidgetGetEffectiveEnabled(widget);
+    if (model && widget->iPendingStateChanges) was_enabled = widget->bPendingStateOldEnabled;
+    /* Only existing UIA providers can have item listeners. Never enumerate
+     * the backing rows or publish new providers just to report changes. */
+    for (native_node* item = b->nodes; item; item = item->next) {
+        if (item->widget != widget || item->id == 1 || item->host) continue;
+        unsigned before = tree_item_flags(widget, model, item->id, was_enabled);
+        unsigned current = tree_item_flags(widget, NULL, item->id, enabled);
+        track_tree_item(item, before, current);
+    }
+}
+
+static unsigned live_tree_item_flags(native_node* root, native_node* item)
+{
+    if (!root->bridge->context || !root->widget || item->widget != root->widget ||
+        !widget_exposed(root->widget)) return 0;
+    return tree_item_flags(root->widget, NULL, item->id, xuiWidgetGetEffectiveEnabled(root->widget));
+}
+
+static void flush_tree_item_states(native_node* root, bool notify)
+{
+    native_node* item = root->tree_state_link;
+    if (!item) return;
+    root->tree_state_link = NULL;
+    root->tree_state_flushing = true;
+    while (item) {
+        native_node* next = item->tree_state_link;
+        unsigned before = item->tree_state_before;
+        unsigned mask = item->tree_state_mask;
+        item->tree_state_mask = 0;
+        item->tree_state_link = NULL;
+        unsigned current = notify ? live_tree_item_flags(root, item) : 0;
+        if ((current & XUI_NATIVE_TREE_ITEM_PRESENT) &&
+            ((before ^ current) & mask & XUI_NATIVE_TREE_ITEM_ENABLED)) {
+            VARIANT old_value = {.vt = VT_BOOL}, new_value = {.vt = VT_BOOL};
+            old_value.boolVal = before & XUI_NATIVE_TREE_ITEM_ENABLED ? VARIANT_TRUE : VARIANT_FALSE;
+            new_value.boolVal = current & XUI_NATIVE_TREE_ITEM_ENABLED ? VARIANT_TRUE : VARIANT_FALSE;
+            (void)uia_property(&item->simple, UIA_IsEnabledPropertyId, old_value, new_value);
+            current = live_tree_item_flags(root, item);
+        }
+        if ((current & XUI_NATIVE_TREE_ITEM_CHECKABLE) &&
+            ((before ^ current) & mask & XUI_NATIVE_TREE_ITEM_CHECKED)) {
+            VARIANT old_value = {.vt = VT_I4}, new_value = {.vt = VT_I4};
+            old_value.lVal = before & XUI_NATIVE_TREE_ITEM_CHECKED ? ToggleState_On : ToggleState_Off;
+            new_value.lVal = current & XUI_NATIVE_TREE_ITEM_CHECKED ? ToggleState_On : ToggleState_Off;
+            (void)uia_property(&item->simple, UIA_ToggleToggleStatePropertyId, old_value, new_value);
+        }
+        native_release(item);
+        item = next;
+    }
+    root->tree_state_flushing = false;
+}
+
+static void discard_tree_item_states(native_bridge* b, xui_widget widget)
+{
+    uint64_t key[2];
+    native_node* root = xrtMapGetPtr(&b->node_ids, native_node_key(key, widget, 1));
+    if (root) flush_tree_item_states(root, false);
+}
+#endif
+
 XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widget widget, const xui_accessibility_event_t* event)
 {
     native_bridge* b;
@@ -2887,6 +3035,12 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
     if (!thread_has_bridge) return;
     listening = uia_listening && uia_listening();
     for (b = bridges; b; b = b->next) if (b->context == context) {
+#if XUI_ENABLE_TREE_VIEW
+        const bool tree_item_event = event->iNodeId == 1 &&
+            (event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED ||
+             event->iType == XUI_ACCESSIBLE_EVENT_NODE_CHANGED ||
+             event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+#endif
 #if XUI_ENABLE_MENU
         if (b->menu_geometry && (event->iType == XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED ||
             event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED || event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED ||
@@ -2895,6 +3049,9 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
 #endif
         if (!listening) {
             /* A client may unsubscribe after we captured the old value. */
+#if XUI_ENABLE_TREE_VIEW
+            if (tree_item_event) discard_tree_item_states(b, widget);
+#endif
             if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED)
                 for (native_node* n = b->nodes; n; n = n->next)
                     if (n->widget == widget && (n->value_before.tracked || n->range_slider_before.tracked)) {
@@ -2936,7 +3093,12 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
             return;
         }
         native_node* node = event_node(b, widget, event);
-        if (!node) return;
+        if (!node) {
+#if XUI_ENABLE_TREE_VIEW
+            if (tree_item_event) discard_tree_item_states(b, widget);
+#endif
+            return;
+        }
         native_range_slider_values range_before = {0};
         if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
             range_before = node->range_slider_before;
@@ -2944,6 +3106,9 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
         }
         native_addref(node);
         raise_semantic_event(node, event);
+#if XUI_ENABLE_TREE_VIEW
+        if (tree_item_event) flush_tree_item_states(node, true);
+#endif
         if (range_before.tracked) raise_range_slider_values(node, &range_before);
         native_release(node);
         return;
