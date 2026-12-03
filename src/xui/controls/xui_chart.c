@@ -3943,7 +3943,9 @@ XUI_API int xuiChartClearSeries(xui_widget pWidget)
 {
 	xui_chart_data_t* pData;
 	xui_context pContext;
+#if defined(_WIN32)
 	uint64_t arrFirstId[XUI_CHART_MAX_SERIES], arrLastId[XUI_CHART_MAX_SERIES];
+#endif
 	int iSeriesCount;
 	int iRet;
 	int i;
@@ -3955,8 +3957,10 @@ XUI_API int xuiChartClearSeries(xui_widget pWidget)
 	xuiInternalOperationEnter(pContext);
 	iSeriesCount = pData->iSeriesCount;
 	for ( i = 0; i < iSeriesCount; i++ ) {
+#if defined(_WIN32)
 		arrFirstId[i] = pData->arrSeries[i].iAccessibleLegendId;
 		arrLastId[i] = __xuiChartAccessibleSeriesBase(i) | (pData->arrAccessibleNextSerial[i] - 1);
+#endif
 		__xuiChartFreeSeries(&pData->arrSeries[i]);
 	}
 	pData->iSeriesCount = 0;
@@ -3967,8 +3971,10 @@ XUI_API int xuiChartClearSeries(xui_widget pWidget)
 	iRet = __xuiChartInvalidateAndSyncFocus(pWidget, pData,
 		XUI_CHART_DIRTY_STATIC | XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 1);
+#if defined(_WIN32)
 	for ( i = 0; i < iSeriesCount && xuiInternalWidgetIsValid(pWidget); i++ )
 		xuiInternalNativeAccessibilityRetireVirtualNodes(pWidget, arrFirstId[i], arrLastId[i]);
+#endif
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
@@ -3992,7 +3998,9 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 	xui_chart_series_t* pSeries;
 	xui_chart_point_t* pNew;
 	xui_context pContext = NULL;
+#if defined(_WIN32)
 	uint64_t iFirstRetired = 0, iLastRetired = 0;
+#endif
 	int bSame;
 	int bXOrdered = 1;
 	int iRet;
@@ -4044,9 +4052,11 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 			return iRet;
 		}
 	} else if ( iCount < pSeries->iCount ) {
+#if defined(_WIN32)
 		/* Gaps within this per-series interval contain only previously retired IDs. */
 		iFirstRetired = __xuiChartAccessiblePointId(pSeries, iCount);
 		iLastRetired = __xuiChartAccessiblePointId(pSeries, pSeries->iCount - 1);
+#endif
 		__xuiChartAccessibleTruncate(pSeries, iCount);
 		pContext = xuiWidgetGetContext(pWidget);
 		xuiInternalOperationEnter(pContext);
@@ -4064,8 +4074,10 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 		XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 1);
 	if ( pContext != NULL ) {
+#if defined(_WIN32)
 		if ( xuiInternalWidgetIsValid(pWidget) )
 			xuiInternalNativeAccessibilityRetireVirtualNodes(pWidget, iFirstRetired, iLastRetired);
+#endif
 		xuiInternalOperationLeave(pContext);
 	}
 	return iRet;
