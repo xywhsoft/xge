@@ -17,6 +17,8 @@
 #define XUI_CHART_PIE_SEGMENTS 72
 #define XUI_CHART_PIE_MAX_STEPS (XUI_CHART_PIE_SEGMENTS + 1)
 #define XUI_CHART_MAP_RATE_LIMIT 1000000.0
+#define XUI_CHART_HIT_RADIUS 12.0
+#define XUI_CHART_HIT_SEARCH_MIN_SAMPLES 64
 #define XUI_CHART_ACCESSIBLE_ROOT_ID 1ull
 #define XUI_CHART_ACCESSIBLE_SERIES_SHIFT 60
 #define XUI_CHART_ACCESSIBLE_SERIAL_LIMIT (1ull << XUI_CHART_ACCESSIBLE_SERIES_SHIFT)
@@ -48,6 +50,7 @@ typedef struct xui_chart_series_t {
 	char sName[XUI_CHART_NAME_CAPACITY];
 	xui_chart_point_t* pPoints;
 	int iCount;
+	int bXOrdered;
 	uint64_t iAccessibleLegendId;
 	xui_chart_point_id_run_t tAccessibleFirstRun;
 	xui_chart_point_id_run_t* pAccessibleRuns;
@@ -2311,6 +2314,25 @@ static int __xuiChartHitLegend(xui_chart_data_t* pData, xui_rect_t tContent, flo
 	return 0;
 }
 
+/* Inside the range MapX uses a fixed normalization scale. Clamping only for
+ * the search makes projected X monotone even for extreme out-of-range data.
+ * Such a projection can only move toward the pointer's plot, so an excluded
+ * sample cannot win. Candidates are still evaluated at their true projection. */
+static int __xuiChartHitSampleBound(const xui_chart_data_t* pData, const xui_chart_series_t* pSeries,
+	int iLo, int iHi, float fX, int bUpper)
+{
+	while ( iLo < iHi ) {
+		int iMid = iLo + (iHi - iLo) / 2;
+		double x = __xuiChartSeriesPointX(pData, pSeries, __xuiChartSeriesSampleIndex(pSeries, iMid));
+		float px = __xuiChartMapX(pData, x < pData->fMinX ? pData->fMinX :
+			x > pData->fMaxX ? pData->fMaxX : x);
+		double dx = (double)px - (double)fX;
+		if ( bUpper ? dx < XUI_CHART_HIT_RADIUS : dx <= -XUI_CHART_HIT_RADIUS ) iLo = iMid + 1;
+		else iHi = iMid;
+	}
+	return iLo;
+}
+
 static int __xuiChartHitSeries(xui_chart_data_t* pData, xui_rect_t tPointClip, float fX, float fY, xui_chart_hit_t* pHit)
 {
 	double fBest;
@@ -2320,9 +2342,11 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, xui_rect_t tPointClip, f
 	int j;
 	int iSample;
 	int iSampleCount;
+	const int bSkipLeft = (double)fX - __xuiChartMapX(pData, pData->fMinX) >= XUI_CHART_HIT_RADIUS;
+	const int bSkipRight = (double)__xuiChartMapX(pData, pData->fMaxX) - fX >= XUI_CHART_HIT_RADIUS;
 	xui_rect_t tBestBar = {0};
 
-	fBest = 144.0;
+	fBest = XUI_CHART_HIT_RADIUS * XUI_CHART_HIT_RADIUS;
 	iBestSeries = -1;
 	iBestItem = -1;
 	for ( i = 0; i < pData->iSeriesCount; i++ ) {
@@ -2409,14 +2433,24 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, xui_rect_t tPointClip, f
 		     __xuiChartEnsureSeriesLod(pData, pSeries) == XUI_OK ) {
 			iSampleCount = __xuiChartSeriesSampleCount(pSeries);
 		}
-		for ( iSample = 0; iSample < iSampleCount; iSample++ ) {
-			j = pSeries->pLodIndices != NULL ? __xuiChartSeriesSampleIndex(pSeries, iSample) : iSample;
+		int iSampleStart = 0;
+		if ( iSampleCount >= XUI_CHART_HIT_SEARCH_MIN_SAMPLES &&
+		     (pSeries->bXOrdered || pData->iXAxisType == XUI_CHART_AXIS_CATEGORY) ) {
+			/* Both LOD modes keep source order; scan survivors in that same order. */
+			iSampleStart = __xuiChartHitSampleBound(pData, pSeries, 0, iSampleCount, fX, 0);
+			iSampleCount = __xuiChartHitSampleBound(pData, pSeries, iSampleStart, iSampleCount, fX, 1);
+		}
+		for ( iSample = iSampleStart; iSample < iSampleCount; iSample++ ) {
+			j = __xuiChartSeriesSampleIndex(pSeries, iSample);
 			double x = __xuiChartSeriesPointX(pData, pSeries, j);
+			if ( (bSkipLeft && x <= pData->fMinX) || (bSkipRight && x >= pData->fMaxX) ) continue;
 			float px = __xuiChartMapX(pData, x);
-			float py = __xuiChartMapY(pData, pSeries->pPoints[j].y);
 			double dx = (double)fX - (double)px;
+			double dx2 = dx * dx;
+			if ( dx2 >= fBest ) continue;
+			float py = __xuiChartMapY(pData, pSeries->pPoints[j].y);
 			double dy = (double)fY - (double)py;
-			double d2 = dx * dx + dy * dy;
+			double d2 = dx2 + dy * dy;
 			if ( d2 < fBest ) {
 				/* Keep the tolerance for partial targets, but never prefer a fully clipped point. */
 				if ( !__xuiChartPointInRect(tPointClip, px, py) &&
@@ -3927,6 +3961,7 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 	xui_context pContext = NULL;
 	uint64_t iFirstRetired = 0, iLastRetired = 0;
 	int bSame;
+	int bXOrdered = 1;
 	int iRet;
 	int i;
 
@@ -3958,6 +3993,7 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 		memset(pNew, 0, sizeof(xui_chart_point_t) * (size_t)iCount);
 		for ( i = 0; i < iCount; i++ ) {
 			pNew[i] = pPoints[i];
+			if ( bXOrdered && i > 0 && pNew[i].x < pNew[i - 1].x ) bXOrdered = 0;
 			pNew[i].label = NULL;
 			if ( pPoints[i].label != NULL ) {
 				pNew[i].label = __xuiChartCopyString(pPoints[i].label);
@@ -3986,6 +4022,7 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 	__xuiChartFreePoints(pSeries->pPoints, pSeries->iCount);
 	pSeries->pPoints = pNew;
 	pSeries->iCount = iCount;
+	pSeries->bXOrdered = bXOrdered;
 	pData->bDataRangeValid = 0;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	__xuiChartStartAnimation(pData);
