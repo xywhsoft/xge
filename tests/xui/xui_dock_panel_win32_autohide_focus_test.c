@@ -71,9 +71,58 @@ static void check_typed(fixture* f, const char* action, const char* expected)
 	CHECK(focused && strcmp(first, "") == 0 && strcmp(second, expected) == 0);
 }
 
+static void check_overlay_hits(fixture* f, xui_rect_t dock, const xui_dock_window_info_t* info)
+{
+	xui_rect_t overlay = xuiDockPanelGetAutoHideExpandRect(f->dock);
+	POINT covered = {(LONG)(overlay.fX + overlay.fW * 0.5f), 0};
+	POINT exposed = {(LONG)(overlay.fX + overlay.fW + 24), 0};
+	xui_dock_hit_t hit;
+	POINT title = {(LONG)(overlay.fX + 12), (LONG)(overlay.fY + 8)};
+	POINT pin = center(xuiWidgetGetWorldRect(info->pPinButtonWidget));
+	POINT close = center(xuiWidgetGetWorldRect(info->pCloseButtonWidget));
+
+	for (exposed.y = 0; exposed.y < (LONG)dock.fH; ++exposed.y) {
+		if (OK(xuiDockPanelHitTest(f->dock, exposed.x, exposed.y, &hit)) &&
+			hit.iType == XUI_DOCK_PANEL_HIT_SPLITTER && hit.iRegion == XUI_DOCK_PANEL_REGION_BOTTOM) break;
+	}
+	REQUIRE(exposed.y < (LONG)dock.fH);
+	covered.y = exposed.y = (LONG)(hit.tRect.fY + hit.tRect.fH * 0.5f);
+	REQUIRE(hit.tRect.fX <= covered.x && covered.x < hit.tRect.fX + hit.tRect.fW &&
+		covered.y > overlay.fY + 40 && covered.y < overlay.fY + overlay.fH - 8);
+	CHECK(OK(xuiDockPanelHitTest(f->dock, covered.x, covered.y, &hit)) &&
+		hit.iType == XUI_DOCK_PANEL_HIT_NONE && hit.iNode == -1 && hit.iRegion == -1);
+	CHECK(OK(xuiDockPanelHitTest(f->dock, title.x, title.y, &hit)) &&
+		hit.iType == XUI_DOCK_PANEL_HIT_AUTO_HIDE_PANEL && hit.iWindow == f->tool_id);
+	CHECK(OK(xuiDockPanelHitTest(f->dock, pin.x - dock.fX, pin.y - dock.fY, &hit)) &&
+		hit.iType == XUI_DOCK_PANEL_HIT_AUTO_HIDE_PIN && hit.iWindow == f->tool_id);
+	CHECK(OK(xuiDockPanelHitTest(f->dock, close.x - dock.fX, close.y - dock.fY, &hit)) &&
+		hit.iType == XUI_DOCK_PANEL_HIT_AUTO_HIDE_CLOSE && hit.iWindow == f->tool_id);
+	CHECK(OK(xuiDockPanelHitTest(f->dock, exposed.x, exposed.y, &hit)) &&
+		hit.iType == XUI_DOCK_PANEL_HIT_SPLITTER && hit.iRegion == XUI_DOCK_PANEL_REGION_BOTTOM);
+
+	covered.x += (LONG)dock.fX;
+	covered.y += (LONG)dock.fY;
+	exposed.x += (LONG)dock.fX;
+	exposed.y += (LONG)dock.fY;
+	CHECK(xuiHitTest(f->context, covered.x, covered.y, 0) == f->client);
+	CHECK(xuiQueryCursor(f->context, covered.x, covered.y) != XUI_CURSOR_RESIZE_NS);
+	REQUIRE(press(f, covered));
+	CHECK(!xuiGetPointerCapture(f->context) && xuiDockPanelGetAutoHideExpandedWindow(f->dock) == f->tool_id);
+	REQUIRE(mouse(f, WM_LBUTTONUP, 0, covered));
+	CHECK(xuiQueryCursor(f->context, exposed.x, exposed.y) == XUI_CURSOR_RESIZE_NS);
+	REQUIRE(press(f, exposed));
+	CHECK(xuiGetPointerCapture(f->context) == f->dock && xuiDockPanelGetAutoHideExpandedWindow(f->dock) < 0);
+	REQUIRE(mouse(f, WM_LBUTTONUP, 0, exposed) && OK(xuiLayout(f->context)) && pump(f));
+	CHECK(!xuiGetPointerCapture(f->context) && !GetCapture());
+	CHECK(OK(xuiDockPanelHitTest(f->dock, covered.x - dock.fX, covered.y - dock.fY, &hit)) &&
+		hit.iType == XUI_DOCK_PANEL_HIT_SPLITTER && hit.iRegion == XUI_DOCK_PANEL_REGION_BOTTOM);
+	CHECK(xuiQueryCursor(f->context, covered.x, covered.y) == XUI_CURSOR_RESIZE_NS);
+cleanup:
+	return;
+}
+
 static int frame(void* user)
 {
-	(void)user;
 	fixture f = {0};
 	xui_test_proxy_state_t proxy;
 	xui_widget root = NULL, document = NULL;
@@ -97,8 +146,16 @@ static int frame(void* user)
 	REQUIRE(OK(xuiWidgetCreate(f.context, &document)) &&
 		OK(xuiDockPanelAddWindow(f.dock, "Document", document, &document_id)) &&
 		OK(xuiDockPanelDockWindow(f.dock, document_id, XUI_DOCK_PANEL_REGION_DOCUMENT,
-			XUI_DOCK_PANEL_SIDE_FILL, 0.25f, NULL)) &&
-		OK(xuiWidgetCreate(f.context, &f.client)) &&
+			XUI_DOCK_PANEL_SIDE_FILL, 0.25f, NULL)));
+	if (user) {
+		xui_widget bottom;
+		int bottom_id;
+		REQUIRE(OK(xuiWidgetCreate(f.context, &bottom)) &&
+			OK(xuiDockPanelAddWindow(f.dock, "Bottom", bottom, &bottom_id)) &&
+			OK(xuiDockPanelDockWindow(f.dock, bottom_id, XUI_DOCK_PANEL_REGION_BOTTOM,
+				XUI_DOCK_PANEL_SIDE_FILL, 0.25f, NULL)));
+	}
+	REQUIRE(OK(xuiWidgetCreate(f.context, &f.client)) &&
 		OK(xuiWidgetSetLayoutType(f.client, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiDockPanelAddWindow(f.dock, "Tool", f.client, &f.tool_id)) &&
 		add_input(&f, 12, &f.first) && add_input(&f, 52, &f.second) &&
@@ -115,6 +172,10 @@ static int frame(void* user)
 	REQUIRE(click(&f, rail) && OK(xuiLayout(f.context)) && pump(&f) &&
 		xuiDockPanelGetAutoHideExpandedWindow(f.dock) == f.tool_id &&
 		xuiGetFocusWidget(f.context) == f.first);
+	if (user) {
+		check_overlay_hits(&f, dock, &info);
+		goto cleanup;
+	}
 	second = center(xuiWidgetGetWorldRect(f.second));
 	REQUIRE(xuiHitTest(f.context, second.x, second.y, 0) == f.second &&
 		click(&f, second) && type_char(&f, 'a') &&
@@ -190,8 +251,10 @@ cleanup:
 	return XGE_OK;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+	int overlay_hit = argc == 2 && strcmp(argv[1], "--overlay-hit") == 0;
+	if (argc != 1 && !overlay_hit) return 2;
 	wchar_t name[64], dll[MAX_PATH];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	swprintf(name, sizeof(name) / sizeof(name[0]), L"XUI-DockPanel-Focus-%lu", GetCurrentProcessId());
@@ -206,7 +269,7 @@ int main(void)
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
 	int status = xgeInit(&desc);
 	if (status == XGE_OK) {
-		status = xgeRun(frame, NULL);
+		status = xgeRun(frame, overlay_hit ? &overlay_hit : NULL);
 		xgeUnit();
 	}
 	SetThreadDesktop(original);

@@ -4317,7 +4317,7 @@ static int __xuiDockHitLocal(xui_dock_panel_data_t* pData, float x, float y, xui
 		hit->iNode = -1;
 		hit->iRegion = -1;
 	}
-	if ( pData->iAutoHideExpandWindow >= 0 && pData->tAutoHideExpandRect.fW > 0.0f && pData->tAutoHideExpandRect.fH > 0.0f ) {
+	if ( pData->iAutoHideExpandWindow >= 0 && __xuiDockRectContains(pData->tAutoHideExpandRect, x, y) ) {
 		xui_dock_window_slot_t* w = __xuiDockWindowAt(pData, pData->iAutoHideExpandWindow);
 		if ( w != NULL && __xuiDockRectContains(pData->tAutoHideCloseRect, x, y) ) {
 			if ( hit != NULL ) {
@@ -4346,6 +4346,8 @@ static int __xuiDockHitLocal(xui_dock_panel_data_t* pData, float x, float y, xui
 			}
 			return 1;
 		}
+		/* The overlay client and resize grip belong to the host, not obscured dock chrome. */
+		return 0;
 	}
 	for ( i = 0; i < XUI_DOCK_PANEL_REGION_COUNT; i++ ) {
 		xui_dock_region_slot_t* r = &pData->arrRegions[i];
