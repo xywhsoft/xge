@@ -5085,6 +5085,43 @@ static int __xuiDockScrollPaneTabs(xui_widget pWidget,
 	return XUI_OK;
 }
 
+static void __xuiDockUpdateSplitterDrag(xui_widget pWidget, xui_dock_panel_data_t* pData, float lx, float ly)
+{
+	const xui_rect_t start = pData->tDragStartRect;
+	const int region = pData->iDragRegion;
+	const float dx = lx - pData->fDragStartX;
+	const float dy = ly - pData->fDragStartY;
+	xlayout_rect_t raw = {start.fX, start.fY, start.fW, start.fH};
+	pData->fDragPendingValue = pData->fDragStartRatio;
+	if ( region >= 0 ) {
+		const int bHorizontal = region == XUI_DOCK_PANEL_REGION_LEFT || region == XUI_DOCK_PANEL_REGION_RIGHT;
+		const int bFromEnd = region == XUI_DOCK_PANEL_REGION_RIGHT || region == XUI_DOCK_PANEL_REGION_BOTTOM;
+		float delta = bHorizontal ? dx : dy;
+		if ( bFromEnd ) delta = -delta;
+		if ( delta != 0.0f ) {
+			raw = __xuiDockLayoutFloatRect(pData, pData->arrRegionLayoutSplitters[region - 1], start);
+			pData->fDragPendingValue = __xuiDockClampRegionDragSize(pWidget, pData, region,
+				pData->fDragStartRatio + delta);
+			delta = pData->fDragPendingValue - pData->fDragStartRatio;
+			if ( bFromEnd ) delta = -delta;
+			if ( bHorizontal ) raw.x += delta;
+			else raw.y += delta;
+		}
+	} else {
+		xui_dock_node_slot_t* n = __xuiDockNodeAt(pData, pData->iDragNode);
+		if ( n != NULL ) {
+			const int bVertical = n->iOrientation == XUI_DOCK_ORIENTATION_VERTICAL;
+			const float delta = bVertical ? dx : dy;
+			if ( delta != 0.0f ) {
+				raw = __xuiDockLayoutFloatRect(pData, n->iLayoutDivider, start);
+				if ( bVertical ) raw.x = __xuiDockClampNodeSplitterStart(pData, n, raw.x + delta, &pData->fDragPendingValue);
+				else raw.y = __xuiDockClampNodeSplitterStart(pData, n, raw.y + delta, &pData->fDragPendingValue);
+			}
+		}
+	}
+	pData->tDragPendingRect = __xuiDockRect(raw.x, raw.y, raw.width, raw.height);
+}
+
 static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_dock_panel_data_t* pData;
@@ -5308,41 +5345,8 @@ static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		if ( (pData->iDragType == XUI_DOCK_DRAG_SPLITTER) &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) &&
 		     pData->pPointerCaptureWidget == pWidget ) {
-			xui_dock_node_slot_t* n = __xuiDockNodeAt(pData, pData->iDragNode);
-			xui_rect_t preview = pData->tDragStartRect;
-			xlayout_rect_t raw = {preview.fX, preview.fY, preview.fW, preview.fH};
-			if ( pData->iDragRegion >= 0 ) {
-				float delta;
-				raw = __xuiDockLayoutFloatRect(pData, pData->arrRegionLayoutSplitters[pData->iDragRegion - 1], preview);
-				if ( pData->iDragRegion == XUI_DOCK_PANEL_REGION_LEFT || pData->iDragRegion == XUI_DOCK_PANEL_REGION_RIGHT ) {
-					delta = lx - pData->fDragStartX;
-					if ( pData->iDragRegion == XUI_DOCK_PANEL_REGION_RIGHT ) delta = -delta;
-				} else {
-					delta = ly - pData->fDragStartY;
-					if ( pData->iDragRegion == XUI_DOCK_PANEL_REGION_BOTTOM ) delta = -delta;
-				}
-				pData->fDragPendingValue = __xuiDockClampRegionDragSize(pWidget, pData,
-					pData->iDragRegion, pData->fDragStartRatio + delta);
-				delta = pData->fDragPendingValue - pData->fDragStartRatio;
-				if ( pData->iDragRegion == XUI_DOCK_PANEL_REGION_LEFT ) raw.x += delta;
-				else if ( pData->iDragRegion == XUI_DOCK_PANEL_REGION_RIGHT ) raw.x -= delta;
-				else if ( pData->iDragRegion == XUI_DOCK_PANEL_REGION_TOP ) raw.y += delta;
-				else if ( pData->iDragRegion == XUI_DOCK_PANEL_REGION_BOTTOM ) raw.y -= delta;
-			} else if ( n != NULL ) {
-				raw = __xuiDockLayoutFloatRect(pData, n->iLayoutDivider, preview);
-				if ( n->iOrientation == XUI_DOCK_ORIENTATION_VERTICAL ) {
-					raw.x = __xuiDockClampNodeSplitterStart(pData, n,
-						raw.x + lx - pData->fDragStartX,
-						&pData->fDragPendingValue);
-				} else {
-					raw.y = __xuiDockClampNodeSplitterStart(pData, n,
-						raw.y + ly - pData->fDragStartY,
-						&pData->fDragPendingValue);
-				}
-			}
-			preview = __xuiDockRect(raw.x, raw.y, raw.width, raw.height);
-			pData->tDragPendingRect = preview;
-			(void)__xuiDockShowAdorner(pWidget, pData, preview,
+			__xuiDockUpdateSplitterDrag(pWidget, pData, lx, ly);
+			(void)__xuiDockShowAdorner(pWidget, pData, pData->tDragPendingRect,
 				XUI_DRAG_ADORNER_RECT_FILL, __xuiDockColors(pData)->iSplitterActiveColor, 0.0f);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
@@ -5429,8 +5433,11 @@ static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 			int ret = XUI_OK;
 			if ( pData->iDragType == XUI_DOCK_DRAG_SPLITTER ) {
+				/* A button-up need not be preceded by a move at the same coordinate. */
+				__xuiDockUpdateSplitterDrag(pWidget, pData, lx, ly);
 				if ( pData->iDragRegion >= 0 ) {
-					ret = __xuiDockSetRegionDragSize(pWidget, pData, pData->iDragRegion, pData->fDragPendingValue);
+					if ( __xuiDockAbs(pData->fDragStartRatio - pData->fDragPendingValue) > 0.0001f )
+						ret = __xuiDockSetRegionDragSize(pWidget, pData, pData->iDragRegion, pData->fDragPendingValue);
 				} else {
 					xui_dock_node_slot_t* n = __xuiDockNodeAt(pData, pData->iDragNode);
 					if ( n != NULL && __xuiDockAbs(n->fRatio - pData->fDragPendingValue) > 0.0001f ) {

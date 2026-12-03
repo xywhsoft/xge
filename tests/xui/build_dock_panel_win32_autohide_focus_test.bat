@@ -25,5 +25,10 @@ if errorlevel 1 exit /b %errorlevel%
 if errorlevel 1 exit /b %errorlevel%
 "%EXE%" --overlay-right-hit
 if errorlevel 1 exit /b %errorlevel%
-"%EXE%" --dismissal-focus
-exit /b %errorlevel%
+for %%E in (left right top bottom) do (
+    "%EXE%" --dismissal-focus %%E
+    if errorlevel 1 exit /b 1
+    "%EXE%" --nested-overlay-hit %%E
+    if errorlevel 1 exit /b 1
+)
+exit /b 0

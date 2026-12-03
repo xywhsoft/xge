@@ -126,11 +126,41 @@ static void check_overlay_hits(fixture* f, xui_rect_t dock, const xui_dock_windo
 	CHECK(OK(xuiDockPanelHitTest(f->dock, covered.x - dock.fX, covered.y - dock.fY, &hit)) &&
 		hit.iType == XUI_DOCK_PANEL_HIT_SPLITTER && hit.iRegion == XUI_DOCK_PANEL_REGION_BOTTOM);
 	CHECK(xuiQueryCursor(f->context, covered.x, covered.y) == XUI_CURSOR_RESIZE_NS);
+	const int old_y = hit.tRect.fY;
+	const int old_changes = xuiDockPanelGetLayoutChangeCount(f->dock);
+	REQUIRE(click(f, exposed) && OK(xuiLayout(f->context)) && pump(f));
+	CHECK(xuiDockPanelGetLayoutChangeCount(f->dock) == old_changes);
+	const POINT release = {exposed.x, exposed.y + 24};
+	REQUIRE(press(f, exposed) && xuiGetPointerCapture(f->context) == f->dock &&
+		mouse(f, WM_LBUTTONUP, 0, release) && OK(xuiLayout(f->context)) && pump(f));
+	int found = 0;
+	for (int y = old_y - 8; y <= old_y + 32; ++y) {
+		if (OK(xuiDockPanelHitTest(f->dock, exposed.x - dock.fX, y, &hit)) &&
+			hit.iType == XUI_DOCK_PANEL_HIT_SPLITTER && hit.iRegion == XUI_DOCK_PANEL_REGION_BOTTOM) {
+			found = 1;
+			break;
+		}
+	}
+	REQUIRE(found);
+	printf("region split release without move: delta=%d px (expected 24 px)\n", hit.tRect.fY - old_y);
+	CHECK(hit.tRect.fY - old_y == 24 && !xuiGetPointerCapture(f->context) && !GetCapture());
+	float size;
+	REQUIRE(OK(xuiDockPanelGetRegionSize(f->dock, XUI_DOCK_PANEL_REGION_BOTTOM, NULL, &size)));
+	CHECK(size == 116.0f);
+	const POINT current = {exposed.x, dock.fY + hit.tRect.fY + hit.tRect.fH / 2};
+	const POINT past_minimum = {current.x, current.y + 48};
+	REQUIRE(press(f, current) && xuiGetPointerCapture(f->context) == f->dock &&
+		mouse(f, WM_LBUTTONUP, 0, past_minimum) && OK(xuiLayout(f->context)) && pump(f));
+	CHECK(OK(xuiDockPanelGetRegionSize(f->dock, XUI_DOCK_PANEL_REGION_BOTTOM, NULL, &size)) && size == 96.0f);
+	CHECK(OK(xuiDockPanelHitTest(f->dock, exposed.x - dock.fX, old_y + 44, &hit)) &&
+		hit.iType == XUI_DOCK_PANEL_HIT_SPLITTER && hit.iRegion == XUI_DOCK_PANEL_REGION_BOTTOM &&
+		!xuiGetPointerCapture(f->context) && !GetCapture());
 cleanup:
 	return;
 }
 
-enum { RESTORE_MODE = -1 };
+enum { PROBE_RESIZE, PROBE_OVERLAY, PROBE_DISMISS, PROBE_NESTED };
+typedef struct { int mode, region; } probe_options;
 enum { KEY_ESCAPE, BLANK_CLICK, CAPTION_CLOSE, API_COLLAPSE, API_HIDE, FOCUSABLE_CLICK, RESIZE_ESCAPE };
 enum { RETURN_ORIGIN, RETURN_CLICKED, RETURN_OUTSIDE, RETURN_NONE };
 enum { NO_MOVE, MOVE_BEFORE, MOVE_AFTER, MOVE_IN_CLOSE, REPIN_IN_CLOSE, DESTROY_ORIGIN };
@@ -176,7 +206,91 @@ static int watch_focus(focus_counter* counter, xui_widget input)
 	return 1;
 }
 
-static void check_dismissal_focus(fixture* f, xui_widget root, xui_widget document)
+static int find_blank_document(fixture* f, xui_widget document, POINT* point)
+{
+	xui_rect_t rect = xuiWidgetGetWorldRect(document);
+	for (LONG y = (LONG)rect.fY + 8; y < rect.fY + rect.fH - 8; y += 16) {
+		for (LONG x = (LONG)rect.fX + 8; x < rect.fX + rect.fW - 8; x += 16) {
+			if (xuiHitTest(f->context, x, y, 0) == document) {
+				*point = (POINT){x, y};
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+static int vertical_edge(int region)
+{
+	return region == XUI_DOCK_PANEL_REGION_TOP || region == XUI_DOCK_PANEL_REGION_BOTTOM;
+}
+
+static POINT translated(POINT point, xui_rect_t dock)
+{
+	return (POINT){point.x + dock.fX, point.y + dock.fY};
+}
+
+static void check_nested_hit(fixture* f, int region, int inner_first, int inner_second)
+{
+	const int vertical = vertical_edge(region);
+	const int from_start = region == XUI_DOCK_PANEL_REGION_LEFT || region == XUI_DOCK_PANEL_REGION_TOP;
+	const int cursor = vertical ? XUI_CURSOR_RESIZE_EW : XUI_CURSOR_RESIZE_NS;
+	const xui_rect_t dock = xuiWidgetGetWorldRect(f->dock);
+	const xui_rect_t overlay = xuiDockPanelGetAutoHideExpandRect(f->dock);
+	const xui_rect_t client = xuiWidgetGetWorldRect(f->client);
+	xui_dock_pane_info_t first = {.iSize = sizeof(first)}, second = {.iSize = sizeof(second)};
+	xui_dock_hit_t hit;
+	REQUIRE(OK(xuiDockPanelGetPaneInfo(f->dock, inner_first, &first)) &&
+		OK(xuiDockPanelGetPaneInfo(f->dock, inner_second, &second)));
+	/* The adjacent panes are the children of the inner split, not the region split. */
+	const LONG position = vertical ? (first.tRect.fX + first.tRect.fW + second.tRect.fX) / 2 :
+		(first.tRect.fY + first.tRect.fH + second.tRect.fY) / 2;
+	const LONG free_side = vertical ? (from_start ? overlay.fY + overlay.fH + 24 : overlay.fY - 24) :
+		(from_start ? overlay.fX + overlay.fW + 24 : overlay.fX - 24);
+	const POINT covered = vertical ? (POINT){position, center(client).y - dock.fY} :
+		(POINT){client.fX + client.fW * 3 / 4 - dock.fX, position};
+	const POINT exposed = vertical ? (POINT){position, free_side} : (POINT){free_side, position};
+	REQUIRE(OK(xuiDockPanelHitTest(f->dock, exposed.x, exposed.y, &hit)) &&
+		hit.iType == XUI_DOCK_PANEL_HIT_SPLITTER && hit.iNode >= 0 && hit.iRegion == -1);
+	const int node = hit.iNode;
+	const xui_rect_t divider = hit.tRect;
+	const int before_end = vertical ? first.tRect.fX + first.tRect.fW : first.tRect.fY + first.tRect.fH;
+	REQUIRE(OK(xuiDockPanelHitTest(f->dock, covered.x, covered.y, &hit)) && hit.iType == XUI_DOCK_PANEL_HIT_NONE);
+	const POINT cover_screen = translated(covered, dock), exposed_screen = translated(exposed, dock);
+	CHECK(xuiHitTest(f->context, cover_screen.x, cover_screen.y, 0) == f->client);
+	CHECK(xuiQueryCursor(f->context, cover_screen.x, cover_screen.y) != cursor);
+	REQUIRE(click(f, cover_screen));
+	CHECK(xuiDockPanelGetAutoHideExpandedWindow(f->dock) == f->tool_id && !xuiGetPointerCapture(f->context));
+	CHECK(xuiQueryCursor(f->context, exposed_screen.x, exposed_screen.y) == cursor);
+	REQUIRE(press(f, exposed_screen) && xuiGetPointerCapture(f->context) == f->dock && GetCapture() == f->window &&
+		xuiDockPanelGetAutoHideExpandedWindow(f->dock) < 0);
+	const POINT preview = {exposed.x + (vertical ? 12 : 0), exposed.y + (vertical ? 0 : 12)};
+	const POINT release = {exposed.x + (vertical ? 24 : 0), exposed.y + (vertical ? 0 : 24)};
+	const POINT preview_screen = translated(preview, dock), release_screen = translated(release, dock);
+	REQUIRE(mouse(f, WM_MOUSEMOVE, MK_LBUTTON, preview_screen));
+	CHECK(OK(xuiDockPanelHitTest(f->dock, exposed.x, exposed.y, &hit)) && hit.iNode == node &&
+		hit.tRect.fX == divider.fX && hit.tRect.fY == divider.fY);
+	REQUIRE(mouse(f, WM_LBUTTONUP, 0, release_screen) && OK(xuiLayout(f->context)) && pump(f));
+	CHECK(!xuiGetPointerCapture(f->context) && !GetCapture());
+	REQUIRE(OK(xuiDockPanelGetPaneInfo(f->dock, inner_first, &first)));
+	const int delta = (vertical ? first.tRect.fX + first.tRect.fW : first.tRect.fY + first.tRect.fH) - before_end;
+	printf("inner split: cursor=%s, release delta=%d px (preview 12 px, release 24 px)\n",
+		vertical ? "EW" : "NS", delta);
+	CHECK(delta >= 23 && delta <= 25 && OK(xuiDockPanelHitTest(f->dock, release.x, release.y, &hit)) && hit.iNode == node);
+	const int after_end = before_end + delta;
+	const int changes = xuiDockPanelGetLayoutChangeCount(f->dock);
+	const POINT again = {exposed_screen.x + (vertical ? delta : 0), exposed_screen.y + (vertical ? 0 : delta)};
+	const POINT returned = {again.x + (vertical ? 12 : 0), again.y + (vertical ? 0 : 12)};
+	REQUIRE(press(f, again) && mouse(f, WM_MOUSEMOVE, MK_LBUTTON, returned) &&
+		mouse(f, WM_LBUTTONUP, 0, again) && OK(xuiLayout(f->context)) && pump(f));
+	REQUIRE(OK(xuiDockPanelGetPaneInfo(f->dock, inner_first, &first)));
+	CHECK((vertical ? first.tRect.fX + first.tRect.fW : first.tRect.fY + first.tRect.fH) == after_end &&
+		xuiDockPanelGetLayoutChangeCount(f->dock) == changes && !xuiGetPointerCapture(f->context));
+cleanup:
+	return;
+}
+
+static void check_dismissal_focus(fixture* f, xui_widget root, xui_widget document, int region)
 {
 	static const struct {
 		const char* name;
@@ -199,9 +313,12 @@ static void check_dismissal_focus(fixture* f, xui_widget root, xui_widget docume
 	};
 	xui_widget origin, other, outside, retired;
 	focus_counter counters[3] = {0};
+	const POINT middle = center(xuiWidgetGetWorldRect(document));
+	const xui_rect_t doc = xuiWidgetGetWorldRect(document);
+	const float x = middle.x - doc.fX - 46, y = middle.y - doc.fY - 14;
 	REQUIRE(OK(xuiWidgetSetLayoutType(document, XUI_LAYOUT_MANUAL)) &&
-		add_focus_input(f, document, 270, 64, &origin) && add_focus_input(f, document, 270, 104, &other) &&
-		add_focus_input(f, document, 270, 144, &retired) && add_focus_input(f, root, 500, 376, &outside) &&
+		add_focus_input(f, document, x, y - 32, &origin) && add_focus_input(f, document, x, y, &other) &&
+		add_focus_input(f, document, x, y + 32, &retired) && add_focus_input(f, root, 500, 376, &outside) &&
 		watch_focus(&counters[0], origin) && watch_focus(&counters[1], f->first) && watch_focus(&counters[2], f->second) &&
 		OK(xuiLayout(f->context)) && pump(f));
 	xui_widget destinations[] = {origin, other, outside, NULL};
@@ -212,7 +329,7 @@ static void check_dismissal_focus(fixture* f, xui_widget root, xui_widget docume
 		xui_widget expected = destinations[cases[i].destination];
 		int should_hide = cases[i].action == CAPTION_CLOSE || cases[i].action == API_HIDE;
 		int repin = cases[i].move == REPIN_IN_CLOSE;
-		POINT blank = {520, 220}, point;
+		POINT point;
 		REQUIRE(OK(xuiInputSetText(origin, "")) && OK(xuiInputSetText(other, "")) &&
 			OK(xuiInputSetText(outside, "")) && OK(xuiInputSetText(f->second, "")) &&
 			OK(xuiSetFocusWidget(f->context, previous)) && pump(f) && xuiGetFocusWidget(f->context) == previous &&
@@ -235,9 +352,8 @@ static void check_dismissal_focus(fixture* f, xui_widget root, xui_widget docume
 		if (cases[i].move == MOVE_IN_CLOSE) REQUIRE(OK(xuiDockPanelSetWindowClose(f->dock, move_focus_on_close, outside)));
 		if (repin) REQUIRE(OK(xuiDockPanelSetWindowClose(f->dock, repin_on_close, outside)));
 		if (cases[i].move == DESTROY_ORIGIN) {
-			POINT retired_point = center(xuiWidgetGetWorldRect(retired));
-			xuiWidgetDestroy(retired);
-			REQUIRE(pump(f) && xuiHitTest(f->context, retired_point.x, retired_point.y, 0) == document);
+			REQUIRE(OK(xuiWidgetDestroyChecked(retired)) && pump(f));
+			retired = NULL;
 		}
 		int gains_before = counters[0].gains + counters[1].gains + counters[2].gains;
 		switch (cases[i].action) {
@@ -254,16 +370,18 @@ static void check_dismissal_focus(fixture* f, xui_widget root, xui_widget docume
 				OK(xuiWidgetSetRect(f->dock, (xui_rect_t){dock.fX, dock.fY, dock.fW - 96, dock.fH - 40})) &&
 				OK(xuiLayout(f->context)) && pump(f));
 			after = xuiDockPanelGetAutoHideExpandRect(f->dock);
-			printf("owner resize: overlay height %d -> %d, editor focused=%d\n", (int)before.fH, (int)after.fH,
+			printf("owner resize: overlay %dx%d -> %dx%d, editor focused=%d\n",
+				before.fW, before.fH, after.fW, after.fH,
 				xuiGetFocusWidget(f->context) == f->second);
-			CHECK(after.fH == before.fH - 40 && xuiDockPanelGetAutoHideExpandedWindow(f->dock) == f->tool_id &&
+			CHECK((vertical_edge(region) ? after.fW == before.fW - 96 : after.fH == before.fH - 40) &&
+				xuiDockPanelGetAutoHideExpandedWindow(f->dock) == f->tool_id &&
 				xuiGetFocusWidget(f->context) == f->second);
 			REQUIRE(escape(f));
 			break;
 		}
 		case KEY_ESCAPE: REQUIRE(escape(f)); break;
 		case BLANK_CLICK:
-			REQUIRE(xuiHitTest(f->context, blank.x, blank.y, 0) == document && click(f, blank));
+			REQUIRE(find_blank_document(f, document, &point) && click(f, point));
 			break;
 		case CAPTION_CLOSE:
 			point = center(xuiWidgetGetWorldRect(info.pCloseButtonWidget));
@@ -297,7 +415,7 @@ static void check_dismissal_focus(fixture* f, xui_widget root, xui_widget docume
 		}
 		int ready = 1;
 		if (info.iState == XUI_DOCK_PANEL_WINDOW_HIDDEN) {
-			ready = OK(xuiDockPanelDockWindow(f->dock, f->tool_id, XUI_DOCK_PANEL_REGION_LEFT,
+			ready = OK(xuiDockPanelDockWindow(f->dock, f->tool_id, region,
 				XUI_DOCK_PANEL_SIDE_FILL, 0.25f, NULL)) && OK(xuiDockPanelAutoHideWindow(f->dock, f->tool_id));
 		} else if (info.iState == XUI_DOCK_PANEL_WINDOW_DOCKED) {
 			ready = OK(xuiDockPanelAutoHideWindow(f->dock, f->tool_id));
@@ -317,12 +435,12 @@ cleanup:
 
 static int frame(void* user)
 {
-	int mode = user ? *(const int*)user : XUI_DOCK_PANEL_REGION_LEFT;
-	int region = mode == RESTORE_MODE ? XUI_DOCK_PANEL_REGION_LEFT : mode;
+	const probe_options* options = user;
+	const int mode = options->mode, region = options->region;
 	fixture f = {.width = WIDTH, .height = HEIGHT};
 	xui_test_proxy_state_t proxy;
 	xui_widget root = NULL, document = NULL;
-	int document_id = -1;
+	int document_id = -1, document_pane = -1, nested_pane = -1;
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_dock_window_info_t info = {.iSize = sizeof(info)};
 	POINT rail, edge, preview, end, pin, second;
@@ -338,29 +456,40 @@ static int frame(void* user)
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiDockPanelCreate(f.context, &f.dock, NULL)) && OK(xuiWidgetAddChild(root, f.dock)) &&
-		OK(xuiWidgetSetRect(f.dock, (xui_rect_t){8, 8, 624, mode == RESTORE_MODE ? 352 : 404})));
+		OK(xuiWidgetSetRect(f.dock, (xui_rect_t){8, 8, 624, mode == PROBE_DISMISS ? 352 : 404})));
 	REQUIRE(OK(xuiWidgetCreate(f.context, &document)) &&
 		OK(xuiDockPanelAddWindow(f.dock, "Document", document, &document_id)) &&
 		OK(xuiDockPanelDockWindow(f.dock, document_id, XUI_DOCK_PANEL_REGION_DOCUMENT,
-			XUI_DOCK_PANEL_SIDE_FILL, 0.25f, NULL)));
-	if (user && mode != RESTORE_MODE) {
+			XUI_DOCK_PANEL_SIDE_FILL, 0.25f, &document_pane)));
+	if (mode == PROBE_OVERLAY) {
 		xui_widget bottom;
 		int bottom_id;
 		REQUIRE(OK(xuiWidgetCreate(f.context, &bottom)) &&
 			OK(xuiDockPanelAddWindow(f.dock, "Bottom", bottom, &bottom_id)) &&
 			OK(xuiDockPanelDockWindow(f.dock, bottom_id, XUI_DOCK_PANEL_REGION_BOTTOM,
-				XUI_DOCK_PANEL_SIDE_FILL, 0.25f, NULL)));
+				XUI_DOCK_PANEL_SIDE_FILL, 0.25f, NULL)) &&
+			OK(xuiDockPanelSetRegionSize(f.dock, XUI_DOCK_PANEL_REGION_BOTTOM, XUI_DOCK_PANEL_SIZE_PIXEL, 140.0f)));
+	}
+	if (mode == PROBE_NESTED) {
+		xui_widget outer, inner;
+		int outer_id, inner_id;
+		int split_side = vertical_edge(region) ? XUI_DOCK_PANEL_SIDE_RIGHT : XUI_DOCK_PANEL_SIDE_BOTTOM;
+		REQUIRE(OK(xuiSetVirtualDpi(f.context, 1.5f)) && OK(xuiWidgetCreate(f.context, &outer)) &&
+			OK(xuiDockPanelAddWindow(f.dock, "Outer pane", outer, &outer_id)) &&
+			OK(xuiDockPanelDockWindowToPaneSide(f.dock, outer_id, document_pane, split_side, 0.30f, NULL)) &&
+			OK(xuiWidgetCreate(f.context, &inner)) && OK(xuiDockPanelAddWindow(f.dock, "Inner pane", inner, &inner_id)) &&
+			OK(xuiDockPanelDockWindowToPaneSide(f.dock, inner_id, document_pane, split_side, 0.45f, &nested_pane)));
 	}
 	REQUIRE(OK(xuiWidgetCreate(f.context, &f.client)) &&
 		OK(xuiWidgetSetLayoutType(f.client, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiDockPanelAddWindow(f.dock, "Tool", f.client, &f.tool_id)) &&
-		add_input(&f, 12, &f.first) && add_input(&f, 52, &f.second) &&
+		add_input(&f, 12, &f.first) && add_input(&f, vertical_edge(region) ? 44 : 52, &f.second) &&
 		OK(xuiDockPanelDockWindow(f.dock, f.tool_id, region,
 			XUI_DOCK_PANEL_SIDE_FILL, 0.25f, NULL)) &&
 		OK(xuiLayout(f.context)) && OK(xuiDockPanelAutoHideWindow(f.dock, f.tool_id)) &&
 		OK(xuiLayout(f.context)) && pump(&f));
-	if (mode == RESTORE_MODE) {
-		check_dismissal_focus(&f, root, document);
+	if (mode == PROBE_DISMISS) {
+		check_dismissal_focus(&f, root, document, region);
 		goto cleanup;
 	}
 	REQUIRE(OK(xuiDockPanelGetWindowInfo(f.dock, f.tool_id, &info)) &&
@@ -372,8 +501,12 @@ static int frame(void* user)
 	REQUIRE(click(&f, rail) && OK(xuiLayout(f.context)) && pump(&f) &&
 		xuiDockPanelGetAutoHideExpandedWindow(f.dock) == f.tool_id &&
 		xuiGetFocusWidget(f.context) == f.first);
-	if (user) {
+	if (mode == PROBE_OVERLAY) {
 		check_overlay_hits(&f, dock, &info, region);
+		goto cleanup;
+	}
+	if (mode == PROBE_NESTED) {
+		check_nested_hit(&f, region, document_pane, nested_pane);
 		goto cleanup;
 	}
 	second = center(xuiWidgetGetWorldRect(f.second));
@@ -453,10 +586,18 @@ cleanup:
 
 int main(int argc, char** argv)
 {
-	int overlay_region;
-	if (argc == 2 && !strcmp(argv[1], "--overlay-hit")) overlay_region = XUI_DOCK_PANEL_REGION_LEFT;
-	else if (argc == 2 && !strcmp(argv[1], "--overlay-right-hit")) overlay_region = XUI_DOCK_PANEL_REGION_RIGHT;
-	else if (argc == 2 && !strcmp(argv[1], "--dismissal-focus")) overlay_region = RESTORE_MODE;
+	probe_options options = {PROBE_RESIZE, XUI_DOCK_PANEL_REGION_LEFT};
+	if (argc == 2 && !strcmp(argv[1], "--overlay-hit")) options.mode = PROBE_OVERLAY;
+	else if (argc == 2 && !strcmp(argv[1], "--overlay-right-hit")) options = (probe_options){PROBE_OVERLAY, XUI_DOCK_PANEL_REGION_RIGHT};
+	else if ((argc == 2 || argc == 3) && (!strcmp(argv[1], "--dismissal-focus") || !strcmp(argv[1], "--nested-overlay-hit"))) {
+		options.mode = !strcmp(argv[1], "--dismissal-focus") ? PROBE_DISMISS : PROBE_NESTED;
+		if (argc == 3) {
+			if (!strcmp(argv[2], "right")) options.region = XUI_DOCK_PANEL_REGION_RIGHT;
+			else if (!strcmp(argv[2], "top")) options.region = XUI_DOCK_PANEL_REGION_TOP;
+			else if (!strcmp(argv[2], "bottom")) options.region = XUI_DOCK_PANEL_REGION_BOTTOM;
+			else return 2;
+		}
+	}
 	else if (argc != 1) return 2;
 	wchar_t name[64], dll[MAX_PATH];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
@@ -472,7 +613,7 @@ int main(int argc, char** argv)
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
 	int status = xgeInit(&desc);
 	if (status == XGE_OK) {
-		status = xgeRun(frame, argc == 2 ? &overlay_region : NULL);
+		status = xgeRun(frame, &options);
 		xgeUnit();
 	}
 	SetThreadDesktop(original);
