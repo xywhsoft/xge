@@ -3604,14 +3604,24 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 	return iRet;
 }
 
+typedef enum xui_code_edit_wrap_move_t {
+	XUI_CODE_EDIT_WRAP_MOVE_NONE,
+	XUI_CODE_EDIT_WRAP_MOVE_UP,
+	XUI_CODE_EDIT_WRAP_MOVE_DOWN,
+	XUI_CODE_EDIT_WRAP_MOVE_START,
+	XUI_CODE_EDIT_WRAP_MOVE_END
+} xui_code_edit_wrap_move_t;
+
 static int __xuiCodeEditMoveWrapped(xui_widget pWidget, xui_code_edit_data_t* pData,
-	int iDirection, int bExtend)
+	xui_code_edit_wrap_move_t eMove, int bExtend)
 {
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	xui_code_selection_t tSelection;
 	xui_code_edit_line_layout_t* pLayout;
-	int iLine, iLineStart, iRow, iSegment, iNextSegment, iStart, iEnd, iOffset;
+	int iLine, iLineStart, iLineEnd, iRow, iSegment, iNextSegment, iStart, iEnd, iOffset;
 	int bTrailing, bRemembered, bKeepGoal;
+	int iDirection = eMove == XUI_CODE_EDIT_WRAP_MOVE_UP ? -1 : 1;
+	int bRowEdge = eMove == XUI_CODE_EDIT_WRAP_MOVE_START || eMove == XUI_CODE_EDIT_WRAP_MOVE_END;
 	float fGoalX, fStartX;
 	int iRet = __xuiCodeEditUpdateScrollModel(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
@@ -3621,7 +3631,7 @@ static int __xuiCodeEditMoveWrapped(xui_widget pWidget, xui_code_edit_data_t* pD
 	iRet = xuiCodeDocumentOffsetToLineColumn(pData->pDocument, tSelection.iCaretOffset,
 		&iLine, NULL);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiCodeDocumentGetLineRange(pData->pDocument, iLine, &iLineStart, NULL);
+	iRet = xuiCodeDocumentGetLineRange(pData->pDocument, iLine, &iLineStart, &iLineEnd);
 	if ( iRet != XUI_OK ) return iRet;
 	iRow = __xuiCodeEditLineToDocumentVisibleRow(pData, iLine);
 	bRemembered = __xuiCodeEditWrapNavigationValid(pData, &tSelection);
@@ -3633,6 +3643,10 @@ static int __xuiCodeEditMoveWrapped(xui_widget pWidget, xui_code_edit_data_t* pD
 		if ( iRet != XUI_OK ) return iRet;
 		iOffset = tSelection.iCaretOffset - iLineStart;
 		iSegment = __xuiCodeEditWrapSegmentForOffset(pLayout, iOffset, bTrailing);
+		if ( bRowEdge ) {
+			iNextSegment = iSegment;
+			goto target_segment;
+		}
 		if ( !bKeepGoal ) {
 			fGoalX = __xuiCodeEditLineLayoutOffsetX(pLayout, iOffset) -
 				__xuiCodeEditLineLayoutOffsetX(pLayout, pLayout->pWrapOffsets[iSegment]);
@@ -3642,6 +3656,12 @@ static int __xuiCodeEditMoveWrapped(xui_widget pWidget, xui_code_edit_data_t* pD
 			goto target_segment;
 		}
 		iRow += iDirection;
+	} else if ( bRowEdge ) {
+		/* A programmatic caret inside a fold has no visual row. */
+		iOffset = eMove == XUI_CODE_EDIT_WRAP_MOVE_START ? iLineStart : iLineEnd;
+		bTrailing = 0;
+		fGoalX = -1.0f;
+		goto apply;
 	} else if ( iDirection < 0 ) {
 		/* A programmatic caret inside a fold maps just before the next visible line. */
 		iRow--;
@@ -3662,10 +3682,15 @@ static int __xuiCodeEditMoveWrapped(xui_widget pWidget, xui_code_edit_data_t* pD
 target_segment:
 	iStart = pLayout->pWrapOffsets[iNextSegment];
 	iEnd = pLayout->pWrapOffsets[iNextSegment + 1];
-	fStartX = __xuiCodeEditLineLayoutOffsetX(pLayout, iStart);
-	iOffset = __xuiCodeEditLineLayoutOffsetFromX(pLayout, fStartX + fGoalX);
-	if ( iOffset < iStart ) iOffset = iStart;
-	if ( iOffset > iEnd ) iOffset = iEnd;
+	if ( bRowEdge ) {
+		iOffset = eMove == XUI_CODE_EDIT_WRAP_MOVE_START ? iStart : iEnd;
+		fGoalX = -1.0f; /* Reset the vertical goal without discarding row affinity. */
+	} else {
+		fStartX = __xuiCodeEditLineLayoutOffsetX(pLayout, iStart);
+		iOffset = __xuiCodeEditLineLayoutOffsetFromX(pLayout, fStartX + fGoalX);
+		if ( iOffset < iStart ) iOffset = iStart;
+		if ( iOffset > iEnd ) iOffset = iEnd;
+	}
 	/* The byte at a soft break is also the beginning of the next row. */
 	bTrailing = iOffset == iEnd && iNextSegment + 2 < pLayout->iWrapOffsetCount;
 	iOffset += iLineStart;
@@ -3687,16 +3712,37 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 	char* sClipboard;
 	char sIndent[16];
 	int iClipboardSize;
-	int iWrapDirection = 0;
+	xui_code_edit_wrap_move_t eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_NONE;
+	int bWrapExtend = 0;
 	xui_context pContext;
 	int iRet;
 
 	if ( pHandled != NULL ) *pHandled = 0;
 	if ( pData == NULL || iCommand <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->bCheckingCommandState ) return XUI_ERROR_BUSY;
-	if ( iCommand == XUI_CODE_COMMAND_MOVE_UP || iCommand == XUI_CODE_COMMAND_SELECT_UP ) iWrapDirection = -1;
-	if ( iCommand == XUI_CODE_COMMAND_MOVE_DOWN || iCommand == XUI_CODE_COMMAND_SELECT_DOWN ) iWrapDirection = 1;
-	pContext = (iWrapDirection != 0 && pData->bWordWrap) ? xuiWidgetGetContext(pWidget) : NULL;
+	switch ( iCommand ) {
+	case XUI_CODE_COMMAND_MOVE_UP:
+	case XUI_CODE_COMMAND_SELECT_UP:
+		eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_UP;
+		bWrapExtend = iCommand == XUI_CODE_COMMAND_SELECT_UP;
+		break;
+	case XUI_CODE_COMMAND_MOVE_DOWN:
+	case XUI_CODE_COMMAND_SELECT_DOWN:
+		eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_DOWN;
+		bWrapExtend = iCommand == XUI_CODE_COMMAND_SELECT_DOWN;
+		break;
+	case XUI_CODE_COMMAND_MOVE_LINE_START:
+	case XUI_CODE_COMMAND_SELECT_LINE_START:
+		eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_START;
+		bWrapExtend = iCommand == XUI_CODE_COMMAND_SELECT_LINE_START;
+		break;
+	case XUI_CODE_COMMAND_MOVE_LINE_END:
+	case XUI_CODE_COMMAND_SELECT_LINE_END:
+		eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_END;
+		bWrapExtend = iCommand == XUI_CODE_COMMAND_SELECT_LINE_END;
+		break;
+	}
+	pContext = (eWrapMove != XUI_CODE_EDIT_WRAP_MOVE_NONE && pData->bWordWrap) ? xuiWidgetGetContext(pWidget) : NULL;
 	if ( xuiInternalCodeProviderHasCommandGuard(pData->pProviders) ) {
 		int enabled = 0;
 		int status = __xuiCodeEditProviderCommandState(pWidget, pData, iCommand, &enabled);
@@ -3704,8 +3750,8 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 		if ( pContext != NULL && !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 		if ( status == XUI_OK && !enabled ) return XUI_OK;
 	}
-	if ( pContext == NULL || !pData->bWordWrap || pData->bImeComposing ) iWrapDirection = 0;
-	if ( iWrapDirection == 0 && iCommand != XUI_CODE_COMMAND_COPY ) pData->tWrapNavigation.bActive = 0;
+	if ( pContext == NULL || !pData->bWordWrap || pData->bImeComposing ) eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_NONE;
+	if ( eWrapMove == XUI_CODE_EDIT_WRAP_MOVE_NONE && iCommand != XUI_CODE_COMMAND_COPY ) pData->tWrapNavigation.bActive = 0;
 	switch ( iCommand ) {
 	case XUI_CODE_COMMAND_OPEN_FIND:
 		iRet = xuiCodeEditOpenFind(pWidget);
@@ -3765,7 +3811,7 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 		if ( pHandled != NULL && iRet == XUI_OK ) *pHandled = 1;
 		return iRet;
 	}
-	if ( iWrapDirection != 0 ) {
+	if ( eWrapMove != XUI_CODE_EDIT_WRAP_MOVE_NONE ) {
 		int bProviderHandled = 0;
 		iRet = tContext.pProviders == NULL ? XUI_OK :
 			xuiCodeProviderExecuteCommand(tContext.pProviders, pWidget, iCommand,
@@ -3782,8 +3828,7 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 			pData->tWrapNavigation.bActive = 0;
 			if ( pHandled != NULL ) *pHandled = 1;
 		} else if ( pData->bWordWrap && !pData->bImeComposing ) {
-			iRet = __xuiCodeEditMoveWrapped(pWidget, pData, iWrapDirection,
-				iCommand == XUI_CODE_COMMAND_SELECT_UP || iCommand == XUI_CODE_COMMAND_SELECT_DOWN);
+			iRet = __xuiCodeEditMoveWrapped(pWidget, pData, eWrapMove, bWrapExtend);
 			if ( pHandled != NULL && iRet == XUI_OK ) *pHandled = 1;
 		} else {
 			/* A live provider can change the inputs as well as the editor mode. */
@@ -3800,7 +3845,7 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 	} else {
 		iRet = xuiCodeCommandExecute(&tContext, iCommand, pHandled);
 	}
-	if ( iWrapDirection != 0 && !__xuiCodeEditAlive(pContext, pWidget, pData) ) {
+	if ( eWrapMove != XUI_CODE_EDIT_WRAP_MOVE_NONE && !__xuiCodeEditAlive(pContext, pWidget, pData) ) {
 		if ( pHandled != NULL ) *pHandled = 0;
 		return iRet == XUI_OK ? XUI_ERROR_INVALID_STATE : iRet;
 	}
