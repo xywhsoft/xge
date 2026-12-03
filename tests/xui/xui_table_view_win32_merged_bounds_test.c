@@ -1,0 +1,277 @@
+/* Exercise TableView's clipped merged-cell geometry through a real UIA client. */
+#define COBJMACROS
+#define INITGUID
+#include <windows.h>
+#include <oleauto.h>
+#include <uiautomation.h>
+#include "xui_native_accessibility_internal.h"
+#include "xui_test_proxy.h"
+
+#include <stdio.h>
+
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "TableView merged bounds line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
+#define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "TableView merged bounds line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
+#define OK(c) CHECK((c) == XUI_OK)
+
+enum { ROWS = 20, COLS = 5, ANCHOR_ROW = 9, ANCHOR_COL = 2 };
+enum { SCENE = WM_APP + 1 };
+enum { CLIP_TOP_LEFT, CLIP_BOTTOM_RIGHT, SCROLLED_OUT, HIDDEN_ANCHOR };
+
+typedef struct {
+	xui_rect_t body, cell;
+	POINT origin;
+	POINT in_body, in_header, covered;
+	LONG cell_left_on_screen;
+} geometry_t;
+
+static xui_context context;
+static xui_widget table;
+static const xui_table_view_column_t columns[COLS] = {
+	{.sTitle = "Lead", .fWidth = 72},
+	{.sTitle = "Hidden", .fWidth = 80, .bVisibleSet = 1},
+	{.sTitle = "Anchor", .fWidth = 90},
+	{.sTitle = "Covered", .fWidth = 88},
+	{.sTitle = "Tail", .fWidth = 92},
+};
+
+static int row_count(xui_widget widget, void* user)
+{
+	(void)widget;
+	(void)user;
+	return ROWS;
+}
+
+static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_t* cell, void* user)
+{
+	(void)widget;
+	(void)user;
+	cell->sText = "Ordinary cell";
+	if (row == ANCHOR_ROW && column == ANCHOR_COL) {
+		cell->sText = "Merged anchor";
+		cell->iRowSpan = cell->iColSpan = 2;
+	} else if (row == ANCHOR_ROW + 1 && column == ANCHOR_COL) {
+		cell->sText = "Covered coordinate";
+	}
+	return XUI_OK;
+}
+
+static POINT body_hit(geometry_t* g, int x, int y, int expected_row, int expected_column)
+{
+	int row, column;
+	OK(xuiTableViewGetItemAt(table, x, y, &row, &column));
+	CHECK(row == expected_row && column == expected_column);
+	return (POINT){g->origin.x + x, g->origin.y + y};
+}
+
+static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
+{
+	if (message == SCENE) {
+		geometry_t* g = (geometry_t*)lp;
+		xui_rect_t world, content;
+		float offset_x;
+		xui_table_view_column_t arranged[COLS] = {columns[0], columns[1], columns[2], columns[3], columns[4]};
+		if (wp == CLIP_BOTTOM_RIGHT) {
+			arranged[0] = columns[4];
+			arranged[4] = columns[0];
+		}
+		if (wp == HIDDEN_ANCHOR) arranged[ANCHOR_COL].bVisibleSet = 1;
+		OK(xuiTableViewSetColumns(table, arranged, COLS));
+		OK(xuiLayout(context));
+		OK(xuiTableViewSetOffset(table,
+			wp == CLIP_BOTTOM_RIGHT ? 24 : wp == SCROLLED_OUT ? 0 : 78.5f,
+			wp == CLIP_BOTTOM_RIGHT ? 118.5f : wp == SCROLLED_OUT ? 0 : 230.5f));
+		world = xuiWidgetGetWorldRect(table);
+		g->origin = (POINT){world.fX, world.fY};
+		CHECK(ClientToScreen(window, &g->origin));
+		g->body = xuiTableViewGetViewportRect(table);
+		OK(xuiTableViewGetCellRect(table, ANCHOR_ROW, ANCHOR_COL, &g->cell));
+		OK(xuiTableViewGetCellContentRect(table, ANCHOR_ROW, ANCHOR_COL, &content));
+		OK(xuiTableViewGetOffset(table, &offset_x, NULL));
+		/* GetCellRect truncates in table-local coordinates, which can be negative. */
+		g->cell_left_on_screen = g->origin.x - world.fX +
+			(LONG)(world.fX + g->body.fX + content.fX - offset_x);
+		if (wp == CLIP_TOP_LEFT) {
+			CHECK(g->cell.fX < g->body.fX && g->cell.fY < g->body.fY);
+			g->in_body = body_hit(g, g->body.fX + 8, g->body.fY + 5, ANCHOR_ROW, ANCHOR_COL);
+			g->in_header = body_hit(g, g->body.fX + 8, g->body.fY - 4, -1, -1);
+			g->covered = body_hit(g, g->body.fX + 8, g->body.fY + 24, ANCHOR_ROW, ANCHOR_COL);
+		} else if (wp == CLIP_BOTTOM_RIGHT) {
+			CHECK(g->cell.fX + g->cell.fW > g->body.fX + g->body.fW &&
+				g->cell.fY + g->cell.fH > g->body.fY + g->body.fH);
+			g->in_body = body_hit(g, g->cell.fX + 8, g->cell.fY + 4, ANCHOR_ROW, ANCHOR_COL);
+		}
+		return XUI_OK;
+	}
+	return DefWindowProcW(window, message, wp, lp);
+}
+
+static IUIAutomationElement* grid_cell(IUIAutomationGridPattern* grid, int row, int col)
+{
+	IUIAutomationElement* element = NULL;
+	HR(IUIAutomationGridPattern_GetItem(grid, row, col, &element));
+	CHECK(element);
+	return element;
+}
+
+static int hits_element(IUIAutomation* client, IUIAutomationElement* element, POINT point)
+{
+	IUIAutomationElement* hit = NULL;
+	BOOL same = FALSE;
+	HR(IUIAutomation_ElementFromPoint(client, point, &hit));
+	CHECK(hit);
+	HR(IUIAutomation_CompareElements(client, element, hit, &same));
+	IUIAutomationElement_Release(hit);
+	return !!same;
+}
+
+static void report_covered_hit(IUIAutomation* client, POINT point)
+{
+	IUIAutomationElement* hit = NULL;
+	BSTR name = NULL;
+	HR(IUIAutomation_ElementFromPoint(client, point, &hit));
+	CHECK(hit);
+	HR(IUIAutomationElement_get_CurrentName(hit, &name));
+	printf("covered slot ElementFromPoint: %ls\n", name ? name : L"(unnamed)");
+	SysFreeString(name);
+	IUIAutomationElement_Release(hit);
+}
+
+static int check_visible(IUIAutomationElement* anchor, const geometry_t* g, const char* label)
+{
+	RECT bounds;
+	BOOL offscreen;
+	RECT expected = {
+		max(g->cell_left_on_screen, g->origin.x + g->body.fX),
+		g->origin.y + max(g->cell.fY, g->body.fY),
+		min(g->cell_left_on_screen + g->cell.fW, g->origin.x + g->body.fX + g->body.fW),
+		g->origin.y + min(g->cell.fY + g->cell.fH, g->body.fY + g->body.fH),
+	};
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(anchor, &bounds));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(anchor, &offscreen));
+	printf("%s: table-local rect=(%ld,%ld)-(%ld,%ld), expected=(%ld,%ld)-(%ld,%ld), offscreen=%d\n",
+		label, bounds.left - g->origin.x, bounds.top - g->origin.y,
+		bounds.right - g->origin.x, bounds.bottom - g->origin.y,
+		expected.left - g->origin.x, expected.top - g->origin.y,
+		expected.right - g->origin.x, expected.bottom - g->origin.y, !!offscreen);
+	return !offscreen && EqualRect(&bounds, &expected);
+}
+
+static int check_offscreen(IUIAutomationElement* element, const char* label)
+{
+	RECT bounds;
+	BOOL offscreen;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(element, &bounds));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(element, &offscreen));
+	printf("%s: empty=%d, offscreen=%d\n", label, !!IsRectEmpty(&bounds), !!offscreen);
+	return offscreen && IsRectEmpty(&bounds);
+}
+
+static DWORD WINAPI client_thread(void* user)
+{
+	HWND window = user;
+	IUIAutomation* client = NULL;
+	IUIAutomationElement *host = NULL, *view = NULL, *anchor, *hidden;
+	IUIAutomationGridPattern* grid = NULL;
+	IUIAutomationCondition* condition = NULL;
+	VARIANT value = {.vt = VT_BSTR, .bstrVal = SysAllocString(L"TableView merged bounds")};
+	geometry_t g = {0};
+	int body, header, fixed;
+
+	CHECK(value.bstrVal);
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	HR(IUIAutomation_ElementFromHandle(client, window, &host));
+	CHECK(host);
+	HR(IUIAutomation_CreatePropertyCondition(client, UIA_NamePropertyId, value, &condition));
+	VariantClear(&value);
+	HR(IUIAutomationElement_FindFirst(host, TreeScope_Descendants, condition, &view));
+	CHECK(view);
+	IUIAutomationCondition_Release(condition);
+	HR(IUIAutomationElement_GetCurrentPatternAs(view, UIA_GridPatternId, &IID_IUIAutomationGridPattern, (void**)&grid));
+	CHECK(grid);
+	anchor = grid_cell(grid, ANCHOR_ROW, ANCHOR_COL);
+	hidden = grid_cell(grid, ANCHOR_ROW, 1);
+
+	OK(SendMessageW(window, SCENE, CLIP_TOP_LEFT, (LPARAM)&g));
+	fixed = check_visible(anchor, &g, "top/left clip");
+	body = hits_element(client, anchor, g.in_body);
+	header = hits_element(client, anchor, g.in_header);
+	/* Covered grid indices are still separate native elements; record their hit precedence. */
+	printf("anchor hits: body=%d header=%d covered-slot=%d\n",
+		body, header, hits_element(client, anchor, g.covered));
+	report_covered_hit(client, g.covered);
+	fixed &= body && !header;
+	fixed &= check_offscreen(hidden, "hidden column");
+
+	OK(SendMessageW(window, SCENE, CLIP_BOTTOM_RIGHT, (LPARAM)&g));
+	fixed &= check_visible(anchor, &g, "bottom/right clip after column reorder");
+	body = hits_element(client, anchor, g.in_body);
+	printf("reordered anchor body hit=%d\n", body);
+	fixed &= body;
+
+	OK(SendMessageW(window, SCENE, SCROLLED_OUT, (LPARAM)&g));
+	fixed &= check_offscreen(anchor, "scrolled-out anchor");
+	OK(SendMessageW(window, SCENE, HIDDEN_ANCHOR, (LPARAM)&g));
+	fixed &= check_offscreen(anchor, "hidden anchor with a visible covered column");
+
+	IUIAutomationElement_Release(hidden);
+	IUIAutomationElement_Release(anchor);
+	IUIAutomationGridPattern_Release(grid);
+	IUIAutomationElement_Release(view);
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(client);
+	CoUninitialize();
+	return fixed ? 0 : 2;
+}
+
+int main(void)
+{
+	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
+		.lpszClassName = L"XUI.TableView.MergedBounds"};
+	xui_table_view_desc_t desc = {.iSize = sizeof(desc), .arrColumns = columns, .iColumnCount = COLS,
+		.fDefaultRowHeight = 24.75f, .fHeaderHeight = 24, .iScrollbarMode = XUI_SCROLLBAR_MODE_FULL};
+	xui_test_proxy_state_t proxy;
+	xui_widget root;
+	HWND window;
+	HANDLE thread;
+	MSG message;
+	DWORD started, result;
+
+	setvbuf(stdout, NULL, _IONBF, 0);
+	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+	CHECK(RegisterClassW(&wc));
+	window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"TableView merged bounds",
+		WS_POPUP, 20, 20, 340, 240, NULL, NULL, wc.hInstance, NULL);
+	CHECK(window);
+	xuiTestProxyInit(&proxy);
+	OK(xuiCreate(&context));
+	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(xuiSetViewportSize(context, 340, 240));
+	OK(xuiWidgetCreate(context, &root));
+	OK(xuiSetRootWidget(context, root));
+	OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL));
+	OK(xuiTableViewCreate(context, &table, &desc));
+	OK(xuiWidgetAddChild(root, table));
+	OK(xuiWidgetSetRect(table, (xui_rect_t){30, 20, 210, 155}));
+	OK(xuiWidgetSetAccessibleName(table, "TableView merged bounds"));
+	OK(xuiTableViewSetAdapter(table, row_count, get_cell, NULL));
+	OK(xuiLayout(context));
+	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 340, 240}));
+	CHECK(SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+		SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW));
+	thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
+	CHECK(thread);
+	started = GetTickCount();
+	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
+		CHECK(GetTickCount() - started < 20000);
+		CHECK(MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT) != WAIT_FAILED);
+		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+	}
+	CHECK(GetExitCodeThread(thread, &result));
+	CloseHandle(thread);
+	xuiDestroy(context);
+	DestroyWindow(window);
+	UnregisterClassW(wc.lpszClassName, wc.hInstance);
+	CoUninitialize();
+	return (int)result;
+}

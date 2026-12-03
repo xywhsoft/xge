@@ -3453,10 +3453,8 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 {
 	xui_table_view_data_t* pData = (xui_table_view_data_t*)pUser;
 	xui_table_view_cell_t tCell;
-	xui_rect_t tContent;
-	xui_rect_t tLocal;
 	xui_rect_t tViewport;
-	xui_rect_t tWorld;
+	xui_rect_t tCellWorld;
 	const char* sText;
 	char sBuffer[256];
 	float fOffsetX;
@@ -3471,14 +3469,13 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 	if ( pData == NULL || pNode == NULL || iIndex < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	iCellCount = __xuiTableViewAccessibleCount(pWidget, pData) - 1;
 	if ( iIndex > iCellCount ) return XUI_ERROR_INVALID_ARGUMENT;
-	tWorld = xuiWidgetGetWorldRect(pWidget);
 	if ( iIndex == 0 ) {
 		pNode->iId = 1;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_TABLE;
 		pNode->sName = xuiWidgetGetAccessibleName(pWidget) != NULL ?
 			xuiWidgetGetAccessibleName(pWidget) : "Table";
 		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
-		pNode->tBounds = tWorld;
+		pNode->tBounds = xuiWidgetGetWorldRect(pWidget);
 		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE | XUI_ACCESSIBLE_STATE_VERTICAL;
 		if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
 			pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
@@ -3539,19 +3536,21 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 	if ( tCell.iType == XUI_TABLE_CELL_TYPE_BOOL && __xuiTableViewBoolFromText(sText) ) {
 		pNode->iState |= XUI_ACCESSIBLE_STATE_CHECKED;
 	}
-	tContent = __xuiTableViewCellContentRectData(pData, iRow, iColumn,
-		tCell.iRowSpan, tCell.iColSpan);
-	tViewport = __xuiTableViewViewportRectLocal(pWidget, pData);
-	fOffsetX = 0.0f;
-	fOffsetY = 0.0f;
-	(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY);
-	tLocal = (xui_rect_t){tViewport.fX + tContent.fX - fOffsetX,
-		tViewport.fY + tContent.fY - fOffsetY, tContent.fW, tContent.fH};
-	pNode->tBounds = (xui_rect_t){tWorld.fX + tLocal.fX, tWorld.fY + tLocal.fY,
-		tLocal.fW, tLocal.fH};
-	if ( bHidden || tLocal.fW <= 0.0f || tLocal.fH <= 0.0f ||
-	     tLocal.fX + tLocal.fW <= tViewport.fX || tLocal.fY + tLocal.fH <= tViewport.fY ||
-	     tLocal.fX >= tViewport.fX + tViewport.fW || tLocal.fY >= tViewport.fY + tViewport.fH ) {
+	if ( !bHidden ) {
+		tCellWorld = __xuiTableViewCellContentRectData(pData, iRow, iColumn,
+			tCell.iRowSpan, tCell.iColSpan);
+		tViewport = xuiWidgetGetWorldRect(pData->pViewport);
+		fOffsetX = 0.0f;
+		fOffsetY = 0.0f;
+		(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY);
+		tCellWorld.fX += tViewport.fX - fOffsetX;
+		tCellWorld.fY = tViewport.fY + __xuiTableViewProjectRowTop(tCellWorld.fY, fOffsetY);
+		/* Use the same visible body as hit testing, excluding the header and scrollbars. */
+		pNode->tBounds = xuiInternalRectIntersect(tCellWorld,
+			xuiInternalWidgetVisibleWorldRect(pData->pViewport, tViewport));
+	}
+	if ( bHidden || pNode->tBounds.fW <= 0.0f || pNode->tBounds.fH <= 0.0f ) {
+		pNode->tBounds = (xui_rect_t){0};
 		pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 	}
 	pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
