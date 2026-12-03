@@ -1,4 +1,4 @@
-/* Exercise TableView's clipped merged-cell geometry through a real UIA client. */
+/* Exercise TableView's clipped merged-cell geometry and point hits through UIA. */
 #define COBJMACROS
 #define INITGUID
 #include <windows.h>
@@ -8,12 +8,15 @@
 #include "xui_test_proxy.h"
 
 #include <stdio.h>
+#include <wchar.h>
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "TableView merged bounds line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "TableView merged bounds line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 #define OK(c) CHECK((c) == XUI_OK)
 
-enum { ROWS = 20, COLS = 5, ANCHOR_ROW = 9, ANCHOR_COL = 2 };
+enum { ROWS = 100000, COLS = 5, ANCHOR_ROW = 9, ANCHOR_COL = 2 };
+enum { MERGE_SPAN = 2, COVERED_ROW = ANCHOR_ROW + 1, COVERED_COL = ANCHOR_COL + 1 };
+enum { WARM_HITS = 4, MAX_READS_PER_HIT = 16 };
 enum { SCENE = WM_APP + 1 };
 enum { CLIP_TOP_LEFT, CLIP_BOTTOM_RIGHT, SCROLLED_OUT, HIDDEN_ANCHOR };
 
@@ -26,6 +29,7 @@ typedef struct {
 
 static xui_context context;
 static xui_widget table;
+static volatile LONG cell_reads;
 static const xui_table_view_column_t columns[COLS] = {
 	{.sTitle = "Lead", .fWidth = 72},
 	{.sTitle = "Hidden", .fWidth = 80, .bVisibleSet = 1},
@@ -45,11 +49,12 @@ static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_
 {
 	(void)widget;
 	(void)user;
+	InterlockedIncrement(&cell_reads);
 	cell->sText = "Ordinary cell";
 	if (row == ANCHOR_ROW && column == ANCHOR_COL) {
 		cell->sText = "Merged anchor";
-		cell->iRowSpan = cell->iColSpan = 2;
-	} else if (row == ANCHOR_ROW + 1 && column == ANCHOR_COL) {
+		cell->iRowSpan = cell->iColSpan = MERGE_SPAN;
+	} else if (row == COVERED_ROW && column == COVERED_COL) {
 		cell->sText = "Covered coordinate";
 	}
 	return XUI_OK;
@@ -94,7 +99,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			CHECK(g->cell.fX < g->body.fX && g->cell.fY < g->body.fY);
 			g->in_body = body_hit(g, g->body.fX + 8, g->body.fY + 5, ANCHOR_ROW, ANCHOR_COL);
 			g->in_header = body_hit(g, g->body.fX + 8, g->body.fY - 4, -1, -1);
-			g->covered = body_hit(g, g->body.fX + 8, g->body.fY + 24, ANCHOR_ROW, ANCHOR_COL);
+			g->covered = body_hit(g, g->cell_left_on_screen - g->origin.x + columns[ANCHOR_COL].fWidth + 8,
+				g->body.fY + 24, ANCHOR_ROW, ANCHOR_COL);
 		} else if (wp == CLIP_BOTTOM_RIGHT) {
 			CHECK(g->cell.fX + g->cell.fW > g->body.fX + g->body.fW &&
 				g->cell.fY + g->cell.fH > g->body.fY + g->body.fH);
@@ -113,27 +119,60 @@ static IUIAutomationElement* grid_cell(IUIAutomationGridPattern* grid, int row, 
 	return element;
 }
 
-static int hits_element(IUIAutomation* client, IUIAutomationElement* element, POINT point)
+static int hits_element(IUIAutomation* client, IUIAutomationElement* element, POINT point, LONG* reads)
 {
 	IUIAutomationElement* hit = NULL;
 	BOOL same = FALSE;
+	LONG before = reads ? InterlockedCompareExchange(&cell_reads, 0, 0) : 0;
 	HR(IUIAutomation_ElementFromPoint(client, point, &hit));
+	if (reads) *reads = InterlockedCompareExchange(&cell_reads, 0, 0) - before;
 	CHECK(hit);
 	HR(IUIAutomation_CompareElements(client, element, hit, &same));
 	IUIAutomationElement_Release(hit);
 	return !!same;
 }
 
-static void report_covered_hit(IUIAutomation* client, POINT point)
+static int check_covered_grid_item(IUIAutomation* client, IUIAutomationGridPattern* grid,
+	IUIAutomationElement* anchor)
 {
-	IUIAutomationElement* hit = NULL;
+	IUIAutomationElement* covered = grid_cell(grid, COVERED_ROW, COVERED_COL);
+	IUIAutomationGridItemPattern* item = NULL;
 	BSTR name = NULL;
-	HR(IUIAutomation_ElementFromPoint(client, point, &hit));
-	CHECK(hit);
-	HR(IUIAutomationElement_get_CurrentName(hit, &name));
-	printf("covered slot ElementFromPoint: %ls\n", name ? name : L"(unnamed)");
+	BOOL same = FALSE;
+	int row, column, row_span, column_span, named;
+	/* A covered coordinate belongs to the anchor's UIA GridItem. */
+	HR(IUIAutomation_CompareElements(client, anchor, covered, &same));
+	HR(IUIAutomationElement_GetCurrentPatternAs(covered, UIA_GridItemPatternId,
+		&IID_IUIAutomationGridItemPattern, (void**)&item));
+	CHECK(item);
+	HR(IUIAutomationGridItemPattern_get_CurrentRow(item, &row));
+	HR(IUIAutomationGridItemPattern_get_CurrentColumn(item, &column));
+	HR(IUIAutomationGridItemPattern_get_CurrentRowSpan(item, &row_span));
+	HR(IUIAutomationGridItemPattern_get_CurrentColumnSpan(item, &column_span));
+	HR(IUIAutomationElement_get_CurrentName(covered, &name));
+	named = name && wcscmp(name, L"Merged anchor") == 0;
+	printf("Grid.GetItem(%d,%d): row=%d column=%d span=%dx%d same-anchor=%d name=%ls\n",
+		COVERED_ROW, COVERED_COL, row, column, row_span, column_span, !!same, name ? name : L"(unnamed)");
 	SysFreeString(name);
-	IUIAutomationElement_Release(hit);
+	IUIAutomationGridItemPattern_Release(item);
+	IUIAutomationElement_Release(covered);
+	return same && row == ANCHOR_ROW && column == ANCHOR_COL &&
+		row_span == MERGE_SPAN && column_span == MERGE_SPAN && named;
+}
+
+static int check_warmed_hits(IUIAutomation* client, IUIAutomationElement* anchor, POINT point, int rows)
+{
+	LONG max_reads = 0;
+	int all_hit = 1;
+	/* The caller has already hit this slot. Allow provider rereads, not a grid walk. */
+	for (int i = 0; i < WARM_HITS; ++i) {
+		LONG reads;
+		all_hit &= hits_element(client, anchor, point, &reads);
+		max_reads = max(max_reads, reads);
+	}
+	printf("warmed ElementFromPoint: rows=%d hits=%d all-anchor=%d max-cell-reads=%ld budget=%d\n",
+		rows, WARM_HITS, all_hit, max_reads, MAX_READS_PER_HIT);
+	return all_hit && max_reads <= MAX_READS_PER_HIT;
 }
 
 static int check_visible(IUIAutomationElement* anchor, const geometry_t* g, const char* label)
@@ -175,7 +214,7 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationCondition* condition = NULL;
 	VARIANT value = {.vt = VT_BSTR, .bstrVal = SysAllocString(L"TableView merged bounds")};
 	geometry_t g = {0};
-	int body, header, fixed;
+	int rows, body, header, covered, fixed;
 
 	CHECK(value.bstrVal);
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
@@ -189,23 +228,25 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationCondition_Release(condition);
 	HR(IUIAutomationElement_GetCurrentPatternAs(view, UIA_GridPatternId, &IID_IUIAutomationGridPattern, (void**)&grid));
 	CHECK(grid);
+	HR(IUIAutomationGridPattern_get_CurrentRowCount(grid, &rows));
+	CHECK(rows == ROWS);
 	anchor = grid_cell(grid, ANCHOR_ROW, ANCHOR_COL);
 	hidden = grid_cell(grid, ANCHOR_ROW, 1);
 
 	OK(SendMessageW(window, SCENE, CLIP_TOP_LEFT, (LPARAM)&g));
 	fixed = check_visible(anchor, &g, "top/left clip");
-	body = hits_element(client, anchor, g.in_body);
-	header = hits_element(client, anchor, g.in_header);
-	/* Covered grid indices are still separate native elements; record their hit precedence. */
-	printf("anchor hits: body=%d header=%d covered-slot=%d\n",
-		body, header, hits_element(client, anchor, g.covered));
-	report_covered_hit(client, g.covered);
-	fixed &= body && !header;
+	body = hits_element(client, anchor, g.in_body, NULL);
+	header = hits_element(client, anchor, g.in_header, NULL);
+	covered = hits_element(client, anchor, g.covered, NULL);
+	printf("anchor hits: body=%d header=%d covered-slot=%d (expected 1/0/1)\n", body, header, covered);
+	fixed &= body && !header && covered;
+	fixed &= check_warmed_hits(client, anchor, g.covered, rows);
+	fixed &= check_covered_grid_item(client, grid, anchor);
 	fixed &= check_offscreen(hidden, "hidden column");
 
 	OK(SendMessageW(window, SCENE, CLIP_BOTTOM_RIGHT, (LPARAM)&g));
 	fixed &= check_visible(anchor, &g, "bottom/right clip after column reorder");
-	body = hits_element(client, anchor, g.in_body);
+	body = hits_element(client, anchor, g.in_body, NULL);
 	printf("reordered anchor body hit=%d\n", body);
 	fixed &= body;
 
