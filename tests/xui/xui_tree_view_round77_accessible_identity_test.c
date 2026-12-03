@@ -7,9 +7,11 @@
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
 #include "xui_test_proxy.h"
+#include "xui_tree_view_cache_probe.h"
 
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -20,9 +22,10 @@
 enum { PARENT = 0, TARGET = INT_MAX, SIBLING = 87, REPLACEMENT = 125,
 	REFRESH = WM_APP + 1, CHECKED, DIRECT_ACTION, SEED_FOCUS, SET_SELECTION, QUERY_SELECTION,
 	QUERY_SELECT_COUNT, REUSE, QUERY_TARGET_ID, PREPARE_DRAG, QUERY_DRAG_RESULT,
-	PUBLISH_DURING_DRAG, CHURN_REFRESH };
+	PUBLISH_DURING_DRAG, CHURN_REFRESH, CHURN_SAMPLE, CHURN_STATE };
 enum { IDENTITY, FOCUS, RETIREMENT, PUBLICATION_REENTRY, CHURN_STABLE, CHURN_REPLACE };
-enum { CHURN_ROWS = 64, CHURN_ROUNDS = 128, CALLBACK_ROW = 1000 };
+enum { CHURN_ROWS = 64, CHURN_STRIDE = 16, CHURN_SPARSE = CHURN_ROWS / CHURN_STRIDE,
+	CHURN_WARM = 32, CHURN_ROUNDS = 1024, CACHE_VISIT_BOUND = CHURN_ROWS + 8, CALLBACK_ROW = 1000 };
 
 typedef struct fixture_t {
 	xui_context context;
@@ -33,6 +36,8 @@ typedef struct fixture_t {
 	int leaves;
 	int callback_count, callback_outer_id;
 	uint64_t target_id, parent_id;
+	xui_tree_cache_probe* cache;
+	unsigned cache_errors;
 } fixture_t;
 
 static int adapter_count(xui_widget tree, void* user)
@@ -50,8 +55,8 @@ static int adapter_node(xui_widget tree, int index, xui_tree_view_node_t* node, 
 	if (f->mode >= CHURN_STABLE) {
 		*node = (xui_tree_view_node_t){.iId = index + 100 + CHURN_ROWS * f->phase,
 			.iParent = -1, .sText = "Churn row", .bEnabled = 1, .bCheckReserved = 1};
-		/* Retain half the identities, interleaved with the replaced rows. */
-		if (index % 2 == 0) node->iId = index;
+		/* Alternate the model IDs of four sparse slots, retaining the other 60 rows. */
+		if (index % CHURN_STRIDE != 1) node->iId = index;
 		return XUI_OK;
 	}
 	int id = order[f->phase][index];
@@ -69,6 +74,13 @@ static xui_accessible_node_t read_node(xui_widget tree, int index)
 	xui_accessible_node_t node = {.iSize = sizeof(node)};
 	OK(xuiWidgetGetAccessibleNode(tree, index, &node));
 	return node;
+}
+
+static SIZE_T private_bytes(void)
+{
+	PROCESS_MEMORY_COUNTERS_EX info = {0};
+	CHECK(K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&info, sizeof(info)));
+	return info.PrivateUsage;
 }
 
 static int tree_drag_source(xui_widget widget, const xui_event_t* event, void* user)
@@ -195,9 +207,43 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		return xuiTreeViewGetFocusIndex(f->tree);
 	}
 	if (message == CHURN_REFRESH) {
+		xui_tree_cache_probe before = {0};
+		if (f->cache) before = *f->cache;
 		f->phase = (int)wp;
 		OK(xuiTreeViewRefreshAdapter(f->tree));
+		xui_tree_cache_probe published = {0};
+		if (f->cache) published = *f->cache;
+		OK(xuiUpdate(f->context, 0));
+		if (f->cache) {
+			const unsigned retired = f->mode == CHURN_REPLACE ? CHURN_SPARSE : 0;
+			const unsigned long long pub = published.publicationVisits - before.publicationVisits;
+			const unsigned long long drop = published.retired - before.retired;
+			const unsigned long long early = published.disconnected - before.disconnected;
+			const unsigned long long tail = f->cache->disconnected - published.disconnected;
+			const unsigned long long state = f->cache->stateVisits - before.stateVisits;
+			if (pub < CHURN_ROWS || pub > CACHE_VISIT_BOUND || drop != retired || early ||
+				tail != retired || state > CACHE_VISIT_BOUND) {
+				if (f->cache_errors++ < 5)
+					printf("FAIL cache round=%lld publication=%llu retired=%llu disconnect-before/tail=%llu/%llu state=%llu\n",
+						(long long)lp, pub, drop, early, tail, state);
+			}
+		}
 		return 0;
+	}
+	if (message == CHURN_SAMPLE) return (LRESULT)private_bytes();
+	if (message == CHURN_STATE) {
+		if (!f->cache) return 0;
+		xui_tree_cache_probe before = *f->cache;
+		for (int enabled = 0; enabled <= 1; ++enabled) {
+			OK(xuiWidgetSetEnabled(f->tree, enabled));
+			OK(xuiUpdate(f->context, 0));
+		}
+		const unsigned long long state = f->cache->stateVisits - before.stateVisits;
+		if (state < 2 * CHURN_ROWS || state > 2 * CACHE_VISIT_BOUND) ++f->cache_errors;
+		printf("Cache round=%llu publication-visits=%llu retired=%llu disconnected=%llu state-visits=%llu state-sweep=%llu errors=%u\n",
+			(unsigned long long)wp, f->cache->publicationVisits, f->cache->retired,
+			f->cache->disconnected, f->cache->stateVisits, state, f->cache_errors);
+		return f->cache_errors;
 	}
 	if (message == PUBLISH_DURING_DRAG) {
 		const xui_tree_view_node_t row = {.iId = REPLACEMENT, .iParent = -1,
@@ -306,7 +352,7 @@ static int retirement_case(HWND window, IUIAutomation* client, IUIAutomationElem
 	IUIAutomationTogglePattern* fresh_toggle = NULL;
 	BOOL same = TRUE;
 	BSTR name = NULL;
-	HR(IUIAutomation_CompareElements(client, old, fresh, &same));
+	HRESULT compare = IUIAutomation_CompareElements(client, old, fresh, &same);
 	HRESULT property = IUIAutomationElement_get_CurrentName(old, &name);
 	SysFreeString(name);
 	HRESULT action = IUIAutomationTogglePattern_Toggle(toggle);
@@ -319,7 +365,8 @@ static int retirement_case(HWND window, IUIAutomation* client, IUIAutomationElem
 	CHECK(fresh_toggle);
 	HR(IUIAutomationTogglePattern_Toggle(fresh_toggle));
 	int fresh_checked = (int)SendMessageW(window, CHECKED, TARGET, 0);
-	const int passed = !same && target_id(window) != old_id &&
+	const int passed = (compare == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE || (compare == S_OK && !same)) &&
+		target_id(window) != old_id &&
 		property == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && action == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE &&
 		direct == XUI_ERROR_NOT_FOUND && !native_checked && !direct_checked && fresh_checked;
 	printf("%s %s: same=%d name=%08lx toggle=%08lx native-checked=%d direct=%d direct-checked=%d fresh-checked=%d\n",
@@ -395,20 +442,95 @@ static int retirement(HWND window, IUIAutomation* client, IUIAutomationElement* 
 	return failures ? 1 : 0;
 }
 
-static SIZE_T private_bytes(void)
+typedef struct runtime_id_t {
+	LONG parts[16];
+	size_t count;
+} runtime_id_t;
+
+static runtime_id_t current_runtime_id(IUIAutomationElement* element)
 {
-	PROCESS_MEMORY_COUNTERS_EX info = {0};
-	CHECK(K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&info, sizeof(info)));
-	return info.PrivateUsage;
+	SAFEARRAY* array = NULL;
+	LONG lo, hi;
+	runtime_id_t id = {0};
+	HR(IUIAutomationElement_GetRuntimeId(element, &array));
+	CHECK(array && SafeArrayGetDim(array) == 1 && SafeArrayGetElemsize(array) == sizeof(LONG));
+	HR(SafeArrayGetLBound(array, 1, &lo));
+	HR(SafeArrayGetUBound(array, 1, &hi));
+	CHECK(hi >= lo && (LONGLONG)hi - lo < (LONGLONG)ARRAYSIZE(id.parts));
+	id.count = (size_t)((LONGLONG)hi - lo + 1);
+	for (size_t i = 0; i < id.count; ++i) {
+		LONG index = lo + (LONG)i;
+		HR(SafeArrayGetElement(array, &index, &id.parts[i]));
+	}
+	HR(SafeArrayDestroy(array));
+	return id;
 }
 
-static int refresh_churn(HWND window, IUIAutomation* client, IUIAutomationElement* view, int replace)
+static int runtime_equal(runtime_id_t a, runtime_id_t b)
+{
+	return a.count == b.count && !memcmp(a.parts, b.parts, a.count * sizeof(a.parts[0]));
+}
+
+static IUIAutomationTogglePattern* churn_toggle(IUIAutomationElement* element)
+{
+	IUIAutomationTogglePattern* toggle = NULL;
+	HR(IUIAutomationElement_GetCurrentPattern(element, UIA_TogglePatternId, (IUnknown**)&toggle));
+	CHECK(toggle);
+	return toggle;
+}
+
+static int stale_churn_element(IUIAutomation* client, IUIAutomationElement* old,
+	IUIAutomationTogglePattern* toggle, IUIAutomationElement* fresh)
+{
+	BSTR name = NULL;
+	BOOL same = TRUE;
+	const HRESULT stale = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+	const HRESULT compare = IUIAutomation_CompareElements(client, old, fresh, &same);
+	const HRESULT property = IUIAutomationElement_get_CurrentName(old, &name);
+	SysFreeString(name);
+	const HRESULT action = IUIAutomationTogglePattern_Toggle(toggle);
+	if ((compare == stale || (compare == S_OK && !same)) && property == stale && action == stale) return 1;
+	printf("FAIL stale churn row: compare=%08lx same=%d property=%08lx action=%08lx\n",
+		(unsigned long)compare, !!same, (unsigned long)property, (unsigned long)action);
+	return 0;
+}
+
+static ULONG STDMETHODCALLTYPE cache_sink_ref(IUIAutomationPropertyChangedEventHandler* self)
+{
+	(void)self;
+	return 1;
+}
+
+static HRESULT STDMETHODCALLTYPE cache_sink_query(IUIAutomationPropertyChangedEventHandler* self, REFIID iid, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationPropertyChangedEventHandler))
+		return E_NOINTERFACE;
+	*out = self;
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE cache_sink_property(IUIAutomationPropertyChangedEventHandler* self,
+	IUIAutomationElement* sender, PROPERTYID property, VARIANT value)
+{
+	(void)self; (void)sender; (void)property; (void)value;
+	return S_OK;
+}
+
+static IUIAutomationPropertyChangedEventHandlerVtbl cache_sink_vtable = {
+	cache_sink_query, cache_sink_ref, cache_sink_ref, cache_sink_property};
+static IUIAutomationPropertyChangedEventHandler cache_sink = {&cache_sink_vtable};
+
+static int refresh_churn(HWND window, IUIAutomation* client, IUIAutomationElement* view, int replace, int counters)
 {
 	IUIAutomationCondition* items = NULL;
-	IUIAutomationElement* old = NULL;
+	IUIAutomationElement *old = NULL, *previous = NULL;
+	IUIAutomationTogglePattern *old_toggle = NULL, *previous_toggle = NULL;
 	IUIAutomationElement* survivor = NULL;
+	runtime_id_t survivor_id = {0}, old_id = {0}, previous_id = {0};
 	SIZE_T warm = 0;
-	int failures = 0;
+	int failures = 0, cache_errors = 0;
 	LARGE_INTEGER frequency, start, end;
 	CHECK(QueryPerformanceFrequency(&frequency));
 	VARIANT type = {.vt = VT_I4, .lVal = UIA_TreeItemControlTypeId};
@@ -418,9 +540,7 @@ static int refresh_churn(HWND window, IUIAutomation* client, IUIAutomationElemen
 		IUIAutomationElement* fresh = NULL;
 		IUIAutomationElement* first = NULL;
 		int count = 0;
-		BOOL same = FALSE;
-		BSTR name = NULL;
-		if (i) CHECK(SendMessageW(window, CHURN_REFRESH, replace ? i % 2 : 0, 0) == 0);
+		if (i) CHECK(SendMessageW(window, CHURN_REFRESH, replace ? i % 2 : 0, i) == 0);
 		HR(IUIAutomationElement_FindAll(view, TreeScope_Children, items, &rows));
 		CHECK(rows);
 		HR(IUIAutomationElementArray_get_Length(rows, &count));
@@ -428,39 +548,80 @@ static int refresh_churn(HWND window, IUIAutomation* client, IUIAutomationElemen
 		HR(IUIAutomationElementArray_GetElement(rows, 0, &first));
 		HR(IUIAutomationElementArray_GetElement(rows, 1, &fresh));
 		CHECK(first && fresh);
+		const runtime_id_t fresh_id = current_runtime_id(fresh);
+		IUIAutomationTogglePattern* fresh_toggle = churn_toggle(fresh);
 		if (!i) {
+			old_id = fresh_id;
 			old = fresh;
+			old_toggle = fresh_toggle;
+			IUIAutomationElement_AddRef(old);
+			IUIAutomationTogglePattern_AddRef(old_toggle);
 			survivor = first;
+			survivor_id = current_runtime_id(first);
+			if (counters) {
+				PROPERTYID property = UIA_IsEnabledPropertyId;
+				HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, survivor, TreeScope_Element,
+					NULL, &cache_sink, &property, 1));
+			}
 		} else {
+			BOOL same = FALSE;
 			HR(IUIAutomation_CompareElements(client, survivor, first, &same));
-			failures += !same;
-			HR(IUIAutomation_CompareElements(client, old, fresh, &same));
-			failures += (!!same == replace);
-			HRESULT status = IUIAutomationElement_get_CurrentName(old, &name);
-			failures += replace ? status != (HRESULT)UIA_E_ELEMENTNOTAVAILABLE :
-				FAILED(status) || !name || wcscmp(name, L"Churn row") != 0;
-			SysFreeString(name);
+			if (!same || !runtime_equal(survivor_id, current_runtime_id(first)) ||
+				!runtime_equal(survivor_id, current_runtime_id(survivor))) {
+				printf("FAIL churn round=%d: retained survivor changed RuntimeId\n", i);
+				++failures;
+			}
+			if (replace) {
+				if (runtime_equal(fresh_id, previous_id) || runtime_equal(fresh_id, old_id) ||
+					!stale_churn_element(client, previous, previous_toggle, fresh) ||
+					(i % 256 == 0 && !stale_churn_element(client, old, old_toggle, fresh))) {
+					printf("FAIL churn round=%d: replaced identity reused or old handle is live\n", i);
+					++failures;
+				}
+				enum ToggleState checked = ToggleState_Indeterminate;
+				HR(IUIAutomationTogglePattern_get_CurrentToggleState(fresh_toggle, &checked));
+				failures += checked != ToggleState_Off;
+			} else {
+				BSTR name = NULL;
+				HR(IUIAutomation_CompareElements(client, old, fresh, &same));
+				HR(IUIAutomationElement_get_CurrentName(old, &name));
+				failures += !same || !runtime_equal(old_id, fresh_id) || !name || wcscmp(name, L"Churn row") != 0;
+				SysFreeString(name);
+			}
 			IUIAutomationElement_Release(first);
-			IUIAutomationElement_Release(fresh);
+			IUIAutomationElement_Release(previous);
+			IUIAutomationTogglePattern_Release(previous_toggle);
 		}
+		previous = fresh;
+		previous_id = fresh_id;
+		previous_toggle = fresh_toggle;
 		IUIAutomationElementArray_Release(rows);
-		if (i == 8) {
-			warm = private_bytes();
+		if (i == CHURN_WARM) {
+			if (counters) cache_errors = (int)SendMessageW(window, CHURN_STATE, i, 0);
+			warm = (SIZE_T)SendMessageW(window, CHURN_SAMPLE, 0, 0);
+			CHECK(warm);
 			CHECK(QueryPerformanceCounter(&start));
 		}
-		if (i > 8 && i % 32 == 0) {
-			SIZE_T now = private_bytes();
+		if (i > CHURN_WARM && i % 256 == 0) {
+			if (counters) cache_errors = (int)SendMessageW(window, CHURN_STATE, i, 0);
+			SIZE_T now = (SIZE_T)SendMessageW(window, CHURN_SAMPLE, 0, 0);
+			CHECK(now);
 			CHECK(QueryPerformanceCounter(&end));
-			printf("Churn %s rounds=%d rows=%d retired-incarnations=%d private-growth=%lld bytes elapsed=%.1f ms\n",
-				replace ? "replace" : "stable", i, count, replace ? i * count / 2 : 0,
+			printf("Churn %s rounds=%d rows=%d retired-incarnations=%d provider-private-growth=%lld bytes elapsed=%.1f ms\n",
+				replace ? "replace" : "stable", i, count, replace ? i * CHURN_SPARSE : 0,
 				(long long)now - (long long)warm, 1000.0 * (double)(end.QuadPart - start.QuadPart) / frequency.QuadPart);
 		}
 	}
+	if (counters) HR(IUIAutomation_RemovePropertyChangedEventHandler(client, survivor, &cache_sink));
+	IUIAutomationTogglePattern_Release(previous_toggle);
+	IUIAutomationTogglePattern_Release(old_toggle);
+	IUIAutomationElement_Release(previous);
 	IUIAutomationElement_Release(old);
 	IUIAutomationElement_Release(survivor);
 	IUIAutomationCondition_Release(items);
-	printf("TreeView refresh churn: %d identity errors\n", failures);
-	return failures ? 1 : 0;
+	printf("TreeView sparse refresh churn: %d identity errors, %d cache errors%s\n", failures, cache_errors,
+		counters ? "" : " (counters not requested)");
+	return failures || cache_errors ? 1 : 0;
 }
 
 static DWORD WINAPI client_thread(void* user)
@@ -478,7 +639,7 @@ static DWORD WINAPI client_thread(void* user)
 	CHECK(host);
 	view = named(client, host, L"Round 77 TreeView");
 	if (args->mode != IDENTITY) {
-		int result;
+		int result = 2;
 		if (args->mode == FOCUS) result = focus_selection(window, client, view);
 		else if (args->mode == RETIREMENT) result = retirement(window, client, view);
 		else if (args->mode == PUBLICATION_REENTRY) {
@@ -486,7 +647,7 @@ static DWORD WINAPI client_thread(void* user)
 			for (int i = 0; i < 3; ++i) failures += (int)SendMessageW(window, PUBLISH_DURING_DRAG, i, 0);
 			printf("TreeView publication reentry: %d/3 passed\n", 3 - failures);
 			result = failures ? 1 : 0;
-		} else result = refresh_churn(window, client, view, args->mode == CHURN_REPLACE);
+		}
 		IUIAutomationElement_Release(view);
 		IUIAutomationElement_Release(host);
 		IUIAutomation_Release(client);
@@ -554,8 +715,44 @@ static DWORD WINAPI client_thread(void* user)
 
 typedef struct owner_args_t {
 	HDESK desktop;
+	wchar_t* desktop_name;
 	int mode;
+	int counters;
 } owner_args_t;
+
+static int churn_client(HWND window, int replace, int counters)
+{
+	IUIAutomation* client = NULL;
+	IUIAutomationElement* host = NULL;
+	DWORD provider_pid = 0;
+	CHECK(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
+	printf("Churn UIA provider PID=%lu client PID=%lu\n", provider_pid, GetCurrentProcessId());
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	HR(IUIAutomation_ElementFromHandle(client, window, &host));
+	CHECK(host);
+	IUIAutomationElement* view = named(client, host, L"Round 77 TreeView");
+	int result = refresh_churn(window, client, view, replace, counters);
+	IUIAutomationElement_Release(view);
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(client);
+	CoUninitialize();
+	return result;
+}
+
+static HANDLE start_churn_client(HWND window, const owner_args_t* owner)
+{
+	wchar_t exe[MAX_PATH], command[MAX_PATH + 96];
+	DWORD length = GetModuleFileNameW(NULL, exe, ARRAYSIZE(exe));
+	CHECK(length && length < ARRAYSIZE(exe));
+	CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" --churn-client %llu %d %d", exe,
+		(unsigned long long)(UINT_PTR)window, owner->mode == CHURN_REPLACE, owner->counters) > 0);
+	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = owner->desktop_name};
+	PROCESS_INFORMATION child;
+	CHECK(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+	CloseHandle(child.hThread);
+	return child.hProcess;
+}
 
 static DWORD WINAPI owner_thread(void* user)
 {
@@ -565,10 +762,20 @@ static DWORD WINAPI owner_thread(void* user)
 		.lpszClassName = L"XUI.TreeView.Round77"};
 	fixture_t f = {.mode = owner->mode};
 	xui_test_proxy_state_t proxy;
+	HANDLE mapping = NULL;
 	CHECK(SetThreadDesktop(desktop));
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+	if (owner->counters) {
+		wchar_t name[80];
+		xui_tree_cache_probe_name(name);
+		mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(*f.cache), name);
+		CHECK(mapping && GetLastError() != ERROR_ALREADY_EXISTS);
+		f.cache = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(*f.cache));
+		CHECK(f.cache);
+	}
 	CHECK(RegisterClassW(&wc));
-	HWND window = CreateWindowW(wc.lpszClassName, L"TreeView accessibility probe", WS_OVERLAPPEDWINDOW,
+	HWND window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName,
+		L"TreeView accessibility probe", WS_OVERLAPPEDWINDOW,
 		20, 20, f.mode == RETIREMENT || f.mode == PUBLICATION_REENTRY ? 540 : 260, 210,
 		NULL, NULL, wc.hInstance, NULL);
 	RECT rect;
@@ -611,23 +818,34 @@ static DWORD WINAPI owner_thread(void* user)
 	f.parent_id = parent.iId;
 	OK(xuiInternalNativeAccessibilityBind(f.context, window, (xui_rect_t){0, 0, rect.right, rect.bottom}));
 	ShowWindow(window, SW_SHOWNOACTIVATE);
+	CHECK(GetForegroundWindow() != window);
 	client_args_t args = {.window = window, .desktop = desktop, .mode = f.mode};
-	HANDLE thread = CreateThread(NULL, 0, client_thread, &args, 0, NULL);
-	CHECK(thread);
+	const int churn = f.mode >= CHURN_STABLE;
+	HANDLE client = churn ? start_churn_client(window, owner) : CreateThread(NULL, 0, client_thread, &args, 0, NULL);
+	CHECK(client);
 	DWORD started = GetTickCount(), result;
 	MSG message;
-	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
-		CHECK(GetTickCount() - started < 60000);
-		CHECK(MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT) != WAIT_FAILED);
+	while (WaitForSingleObject(client, 0) == WAIT_TIMEOUT) {
+		if (GetTickCount() - started >= (churn ? 120000u : 60000u)) {
+			if (churn) {
+				TerminateProcess(client, 2);
+				WaitForSingleObject(client, 5000);
+			}
+			CHECK(0 && "UIA client timed out");
+		}
+		CHECK(MsgWaitForMultipleObjects(1, &client, FALSE, 50, QS_ALLINPUT) != WAIT_FAILED);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
-	CHECK(GetExitCodeThread(thread, &result));
-	CloseHandle(thread);
+	CHECK(churn ? GetExitCodeProcess(client, &result) : GetExitCodeThread(client, &result));
+	CloseHandle(client);
+	CHECK(GetForegroundWindow() != window);
 	OK(xuiDestroyChecked(f.context));
 	if (f.drag) xuiDataObjectRelease(f.drag);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
+	if (f.cache) UnmapViewOfFile(f.cache);
+	if (mapping) CloseHandle(mapping);
 	return result;
 }
 
@@ -636,19 +854,22 @@ int main(int argc, char** argv)
 	wchar_t desktop_name[72];
 	DWORD result;
 	const char* const modes[] = {"", "--focus", "--retirement", "--publication-reentry", "--churn-stable", "--churn-replace"};
-	CHECK(argc == 1 || argc == 2);
+	setvbuf(stdout, NULL, _IONBF, 0);
+	if (argc == 5 && !strcmp(argv[1], "--churn-client"))
+		return churn_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), atoi(argv[3]), atoi(argv[4]));
+	CHECK(argc >= 1 && argc <= 3);
 	int mode = IDENTITY;
-	if (argc == 2) {
+	if (argc >= 2) {
 		for (mode = FOCUS; mode < (int)ARRAYSIZE(modes) && strcmp(argv[1], modes[mode]); ++mode) {}
 		CHECK(mode < (int)ARRAYSIZE(modes));
 	}
-	setvbuf(stdout, NULL, _IONBF, 0);
+	CHECK(argc < 3 || (mode >= CHURN_STABLE && !strcmp(argv[2], "--cache-counters")));
 	swprintf(desktop_name, ARRAYSIZE(desktop_name), L"XUI.TreeView.Round77.%lu", GetCurrentProcessId());
 	HDESK desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
 	CHECK(desktop);
-	owner_args_t args = {.desktop = desktop, .mode = mode};
+	owner_args_t args = {.desktop = desktop, .desktop_name = desktop_name, .mode = mode, .counters = argc == 3};
 	HANDLE owner = CreateThread(NULL, 0, owner_thread, &args, 0, NULL);
-	CHECK(owner && WaitForSingleObject(owner, 65000) == WAIT_OBJECT_0);
+	CHECK(owner && WaitForSingleObject(owner, mode >= CHURN_STABLE ? 130000 : 65000) == WAIT_OBJECT_0);
 	CHECK(GetExitCodeThread(owner, &result));
 	CloseHandle(owner);
 	CHECK(CloseDesktop(desktop));
