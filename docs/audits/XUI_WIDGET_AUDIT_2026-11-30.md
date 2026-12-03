@@ -1483,3 +1483,16 @@ ListView 完整的原生 `SelectionItem.Select` 仍待解决：Windows 在上述
 | Terminal | 给应用发送的是离散滚轮报告，按 [Win32 高精度滚轮](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-mousewheel#remarks) 语义分别累积横纵轴的带符号增量。反向抵消，达到一格才发报告；切换鼠标报告模式或转为本地滚动时清理余量。 `9faa5b59` | 同一 HWND EXE 从 5 处报告不符到 27 项全过，覆盖两个轴、浮点增量、模式重置、SGR 与旧式编码、Shift 本地滚动及保留历史视口。另六项伴随测试通过；尚未用实体高精度滚轮或连接的 ConPTY 应用复测。 |
 
 合并 DLL 从提交快照重编六个发布翻译单元，6,576 个命名导出及序号不变。Windows 回归 **215/215** 首跑通过，含 1,280 张原生弹层图像；上一批曾超时的通用 UIA 探针此次直接启动通过。四组定向模式分别以同一 EXE 在两版各跑三轮，24 次结果均符合预期。禁用 MenuBar 和 `UI_MIN` 的编译检查通过。本批为专项，完整控件级 Windows 自动化验收仍为 **41/66**。
+
+## 第一百批：菜单快捷键与导航目标
+
+三个子智能体分别检查 CodeEdit、FileDialog 和 TreeView；主线核查菜单滚动通知与键盘元数据。基线为第 99 批 `71621a9f` 的发布 DLL。
+
+| 控件 | 缺陷与修复 | Windows 验证 |
+| --- | --- | --- |
+| Menu／MenuBar | 向 Windows UIA 报告菜单栏的 [`AccessKey`](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supportmenubarcontroltype#relevant-properties) 为 `ALT`，并用菜单实际处理按键的解析器判断命令是否具有 [`AcceleratorKey`](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids)。纯说明文字仍留作帮助文本。未改动滚动逻辑。 `9162abc3` | 进程外 `--shortcuts` 模式显示旧版缺少 Alt、Ctrl+K 和 F5 三个属性，候选均正确；Ctrl+K 在两版均触发同一命令。菜单项移出／移回视口时，两版均正确发送边界及屏外状态变化，重复滚动至原位没有新事件。旧版综合探针初次曾超时、另一次漏收到回焦事件，未确认原因；独立模式不依赖该全局监听阶段。 |
+| FileDialog | 按 [Windows 地址栏快捷键](https://support.microsoft.com/en-us/accessibility/windows/keyboard-shortcuts-in-windows) 提供 `Ctrl+L` 和 `Alt+D`。两者先取消文件类型弹层、不提交高亮筛选项，再聚焦并全选路径。保留导航前的文件选区。 `e62d40e6` | 同一 HWND EXE 的旧版每轮三处失败，修复版三轮均 77/77；覆盖路径替换、Enter 导航和回焦。十二套伴随测试通过。未验证网络或移动盘与真实输入法。 |
+| TreeView | 折叠分支隐藏原焦点时，把键盘目标移到可用的折叠分支，不改动无关选区，也不创建选区。分支禁用或原焦点仍可见时沿用原回退。 `fa072f34` | 同一 HWND EXE 旧版四处行为失败、候选零失败。覆盖 Space 只切换焦点项、Right 重新展开、原焦点仍可见及分支禁用；九个伴随场景通过。未验证实体设备及跨屏 DPI。 |
+| CodeEdit | 软换行时，上下键和 Shift 扩选按屏幕上实际显示的行移动。跨短行保留期望的横向位置，跨折叠跳过隐藏行，同一字节的换行边界保留光标当前所在侧。命令提供器仍优先；回调切换模式后重新取得当前文档和选区。不开软换行时沿用原逻辑。 `2b9027ee` | 同一 HWND EXE 的 15 个场景含额外光标几何断言，旧版 12 处失败、修复版零失败。覆盖上下移动、选区增减、短续行、折叠、提供器接管／改模式／销毁和无换行对照；六组伴随测试通过。未将本批当作 IME、复杂双向文本或实体读屏验收。 |
+
+合并 DLL 从提交快照重编五个发布翻译单元，6,576 个命名导出及序号不变。Windows 回归 **219/219** 首跑通过，含 1,280 张原生弹层图像；菜单默认综合探针和独立模式均通过。四组定向模式分别以同一 EXE 在两版各跑三轮，24 次结果均符合预期。禁用 MenuBar 和 `UI_MIN` 的编译检查通过；启动脚本的 `--shortcuts` 参数完成独立冒烟验证。本批为专项，完整控件级 Windows 自动化验收仍为 **41/66**。
