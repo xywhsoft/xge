@@ -1824,3 +1824,21 @@ Windows 集成发布 DLL 从提交快照重编 3 个生产翻译单元，6,576 �
 Ubuntu/WSL 默认发布库重编 3 个翻译单元、复用 143 个。CodeEdit、ComboBox 和 Terminal 模型回归通过。光标误报修复后又重编 Terminal 并复跑其模型测试，仍通过；未作 Linux 原生可访问性客户端验证。
 
 完整控件级验收仍为 **44/66**。Terminal 已补上第 118 批记录的 Windows TextPattern／ScrollPattern 缺口，但持续输出时的原生文本查询成本、实体读屏及平台间覆盖仍待验证。
+
+## 第一百二十批：表格查询、枚举回填与文件对话框复用
+
+两个子智能体分别负责 FileDialog 和 PropertyGrid；主线负责 TableView 及集成验证。对照为第 119 批 `7ff3a865` 的 Windows 发布 DLL。
+
+| 控件 | 缺陷与修复 | 对照验证 |
+| --- | --- | --- |
+| TableView | Windows UIA 的逻辑 Grid 查询复用已有合并索引，跳过全表枚举。仍含隐藏列，重叠时保留首个逻辑锚点；自定义提供器走原路径，回调换绑不返回旧结果。 `e4a35593` | [合并矩形、屏幕点与 Grid 查询探针](../../tests/xui/build_table_view_win32_merged_bounds_test.bat) 同一 EXE 三轮旧版各超读取预算，新版各通过。在 100,000 行、5 列的表中，暖态 `Grid.GetItem(99996, 4)` 每次最大适配器读取数 **499,987 → 3**。同时校验重叠跨度尾部、隐藏锚点、列重排、无效行、屏幕点和提供器换绑；原有暖态屏幕点最大读取数仍为 5。 |
+| FileDialog | 复用对话框时，显式传入的新文件名优先于旧的列表行；不传文件名时仍保留选区和名称。 `0336929a` | [Win32 地址、激活与复用探针](../../tests/xui/build_file_dialog_win32_navigation_enter_test.bat) 同一 EXE 在旧版复现打开返回旧文件、保存对旧文件弹覆盖提示，新版 87/87。重开时保留窗口身份、当前目录和焦点策略；保存无后缀时仍应用当前筛选器。六项伴随探针在两版均通过。 |
+| PropertyGrid | 文本枚举重开时匹配当前值及可用选项；配置索引仅在无可用匹配时作后备，或用于同名可用项的优先选择。数值 ID 枚举不变。 `d934c787` | [编辑状态探针](../../tests/xui/xui_property_grid_editor_transition_test.c) 同一 EXE 的 370 项旧版失败 8、新版全过，两种枚举配置均覆盖。验证器重入并拒绝提交时，分类、选区、原值、草稿和编辑焦点均保留。既有冒烟改为显式选择要提交的项，去除依赖旧错误行为的假设。 `4d4198ea` |
+
+TableView 遵循 [Microsoft IGridProvider::GetItem](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-igridprovider-getitem) 的逻辑行列查询语义。暖态计数不涵盖首次构建合并索引：首次访问远处行仍可能向前扫描跨度元数据，不将该次查询计为常数开销。
+
+Windows 集成发布 DLL 从提交快照重编 4 个生产翻译单元，6,576 个命名导出及序号不变。通过 `UI_MIN`、关闭 TableView 及相关消费者、关闭 FileDialog／PropertyGrid 三组裁剪编译。集成矩阵最终 **310/310**（首轮 303/310）：六项因临时工作目录缺少输出子目录失败，补齐目录后原 EXE 复跑通过；PropertyGrid 替换为显式选择的冒烟 EXE 后通过。保留了首轮记录，原生弹层矩阵核验 1,280 张图像。
+
+Ubuntu/WSL 默认发布库编译成功；PropertyGrid 编辑状态 370/370，TableView 列可见性 198/198、上下文菜单定位回归通过。索引内部测试不能直接链接发布 DLL 的隐藏符号，未计入 Linux 通过项；FileDialog 导航探针和 TableView 的 UIA 查询均仅在 Windows 验证。
+
+完整控件级验收仍为 **44/66**。TableView 尚无实体读屏或远处冷查询预算；FileDialog 的网络位置与文件系统故障仍有待核查；PropertyGrid 这次没有覆盖调试分配器故障注入或所有编辑器类型。
