@@ -571,14 +571,18 @@ static xui_widget radio_group_selection(xui_widget group)
 }
 #include "xui_native_accessibility_scroll.inl"
 
+static bool clips_descendants(xui_widget widget)
+{
+    return widget->tLayout.iOverflow == XUI_OVERFLOW_HIDDEN || widget->tLayout.iOverflow == XUI_OVERFLOW_CLIP;
+}
+
 static xui_rect_t widget_ancestor_clip(xui_widget widget)
 {
     xui_context context = widget->pContext;
     /* Use render ancestry, not the semantic parent or an overlay's logical owner.
      * A provider may deliberately place a node outside its own widget's rect. */
     for (xui_widget parent = widget->pParent; parent; parent = parent->pParent) {
-        if (parent->tLayout.iOverflow == XUI_OVERFLOW_HIDDEN ||
-            parent->tLayout.iOverflow == XUI_OVERFLOW_CLIP)
+        if (clips_descendants(parent))
             return xuiInternalWidgetVisibleWorldRect(parent, xuiWidgetGetWorldRect(parent));
     }
     return (xui_rect_t){0, 0, context->fViewportWidth, context->fViewportHeight};
@@ -1324,7 +1328,10 @@ static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, 
             }
         }
         xui_widget child = xuiWidgetGetFirstChild(w);
-        if (child) {
+        /* The widget's own virtual nodes may overflow. Only its descendants
+         * are constrained by this clip, so prune after checking that widget. */
+        if (child && xuiWidgetGetEffectiveVisible(w) && (!clips_descendants(w) ||
+            contains_point(xuiInternalWidgetVisibleWorldRect(w, xuiWidgetGetWorldRect(w)), x, y))) {
             w = child;
             ++depth;
         } else {

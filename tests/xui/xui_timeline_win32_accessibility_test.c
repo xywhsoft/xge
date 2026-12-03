@@ -14,10 +14,11 @@
 enum { WIDTH = 420, HEIGHT = 300, TRACKS = 12, FRAMES = 1000000, START = 70 };
 enum { FOCUS_ONLY = WM_APP + 1, BLUR, NODE_COUNT, ACTIVE, SCROLL_STATE, MOVE,
 	REMOVE, SHRINK, REGROW, CLEAR, CLIP, WARM, VETO, REMOVE_ON_SELECT,
-	VIEWPORT_NAME, POINT_BLOCKER, SCROLLBAR_POINT, CLIP_PARENT };
+	VIEWPORT_NAME, POINT_BLOCKER, SCROLLBAR_POINT, CLIP_PARENT, POINT_BUDGET, POINT_READS };
 static xui_context context;
-static xui_widget timeline, other, blocker, blocker_parent, clip_parent;
+static xui_widget timeline, other, blocker, blocker_parent, clip_parent, point_budget;
 static int checks, failures, selection_base, frame_base, veto, remove_on_select;
+static unsigned point_reads, point_counts;
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "Setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
@@ -31,6 +32,30 @@ static void update(void)
 {
 	OK(xuiLayout(context));
 	OK(xuiUpdate(context, 0));
+}
+
+static int probe_count(xui_widget widget, void* user)
+{
+	(void)widget;
+	if (!user) return 2;
+	++point_counts;
+	return 4097;
+}
+
+static int probe_node(xui_widget widget, int index, xui_accessible_node_t* node, void* user)
+{
+	node->iId = (uint64_t)index + 1;
+	node->iParentId = index == 0 ? 0 : 1;
+	node->iRole = index == 0 ? XUI_ACCESSIBLE_ROLE_GROUP : XUI_ACCESSIBLE_ROLE_TEXT;
+	if (user) {
+		++point_reads;
+		node->sName = "Clipped child";
+		node->tBounds = index == 4096 ? (xui_rect_t){120, 40, 210, 74} : (xui_rect_t){1, 1, 1, 1};
+	} else {
+		node->sName = index == 0 ? "Clipping owner" : "Owner's overflow item";
+		node->tBounds = index == 0 ? xuiWidgetGetWorldRect(widget) : (xui_rect_t){165, 175, 20, 20};
+	}
+	return XUI_OK;
 }
 
 static int changing(xui_widget widget, int track, int change, void* user)
@@ -136,6 +161,14 @@ static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM wp, LPAR
 		REQUIRE(ClientToScreen(window, &where));
 		return MAKELPARAM(where.x, where.y);
 	}
+	case POINT_BUDGET:
+		OK(xuiWidgetSetVisible(point_budget, wp != 0));
+		update();
+		point_reads = point_counts = 0;
+		return 1;
+	case POINT_READS:
+		printf("Point budget: clipped descendant count calls=%u node reads=%u\n", point_counts, point_reads);
+		return point_counts + point_reads;
 	default:
 		return DefWindowProcW(window, message, wp, lp);
 	}
@@ -321,6 +354,18 @@ static int client(HWND window)
 	if (point_element) HR(IUIAutomationElement_get_CurrentControlType(point_element, &bar_type));
 	CHECK(bar_type == UIA_ScrollBarControlTypeId, "scrollbar remains the target over its painted hit area");
 	if (point_element) IUIAutomationElement_Release(point_element);
+	REQUIRE(SendMessageW(window, POINT_BUDGET, 1, 0));
+	point_element = element_at(ui, center);
+	CHECK(same(ui, frame, point_element), "an unrelated clipped provider cannot win the active-frame point");
+	if (point_element) IUIAutomationElement_Release(point_element);
+	CHECK(SendMessageW(window, POINT_READS, 0, 0) == 0, "fully clipped subtree makes no provider count or node calls");
+	POINT owner_point = {175, 185};
+	REQUIRE(ClientToScreen(window, &owner_point));
+	check_point_name(ui, owner_point, L"Owner's overflow item", "the clip owner's own virtual overflow item can still be hit");
+	POINT child_point = {1, 1};
+	REQUIRE(ClientToScreen(window, &child_point));
+	check_point_name(ui, child_point, L"Clipped child", "a point inside the clip still hits a descendant virtual node");
+	REQUIRE(SendMessageW(window, POINT_BUDGET, 0, 0));
 	CHECK(SendMessageW(window, WARM, 0, 0) == 0, "32 idempotent playhead writes publish zero revisions");
 	REQUIRE(SendMessageW(window, MOVE, 0, 0));
 	moved = find(ui, root, L"Track 11");
@@ -443,6 +488,18 @@ int main(int argc, char** argv)
 	OK(xuiWidgetSetLayer(blocker, XUI_LAYER_NORMAL, 100));
 	OK(xuiWidgetSetAccessibleName(blocker, "Point blocker"));
 	OK(xuiWidgetSetVisible(blocker_parent, 0));
+	xui_widget clipped_child;
+	OK(xuiWidgetCreate(context, &point_budget));
+	OK(xuiWidgetAddChild(root, point_budget));
+	OK(xuiWidgetSetLayoutType(point_budget, XUI_LAYOUT_MANUAL));
+	OK(xuiWidgetSetRect(point_budget, (xui_rect_t){0, 0, 25, 25}));
+	OK(xuiWidgetSetOverflow(point_budget, XUI_OVERFLOW_HIDDEN));
+	OK(xuiWidgetSetAccessibilityProvider(point_budget, probe_count, probe_node, NULL, NULL));
+	OK(xuiWidgetCreate(context, &clipped_child));
+	OK(xuiWidgetAddChild(point_budget, clipped_child));
+	OK(xuiWidgetSetRect(clipped_child, (xui_rect_t){0, 0, 100, 100}));
+	OK(xuiWidgetSetAccessibilityProvider(clipped_child, probe_count, probe_node, NULL, &point_reads));
+	OK(xuiWidgetSetVisible(point_budget, 0));
 	for (int i = 0; i < TRACKS; ++i) {
 		char name[32];
 		snprintf(name, sizeof(name), "Track %d", i);
