@@ -1238,6 +1238,8 @@ static int doc_view_accessible_get(xui_widget w, int index, xui_accessible_node_
     if (!node) return XUI_DOC_ERROR_STALE;
     out->iId = id; out->iParentId = node->parent;
     out->iRole = doc_accessible_role(node);
+    if ((node->attrs->iMarks & XUI_DOC_LINK) && id == doc_view_focused_link(v))
+        out->iState |= XUI_ACCESSIBLE_STATE_FOCUSED | XUI_ACCESSIBLE_STATE_FOCUSABLE;
     out->sName = ""; out->sDescription = doc_string(node->title);
     if (xuiEditIsReadonly(w)) out->iState |= XUI_ACCESSIBLE_STATE_READONLY;
     else out->iState |= XUI_ACCESSIBLE_STATE_EDITABLE;
@@ -1489,6 +1491,15 @@ bool xuiInternalDocumentViewAccessibleRelation(xui_widget widget, uint64_t sourc
 }
 #endif
 
+static int doc_view_accessible_focus(xui_widget w, uint64_t* id, void* user)
+{
+    doc_view_data* view = user;
+    (void)w;
+    uint64_t link = doc_view_focused_link(view);
+    *id = link ? link : DOC_ROOT;
+    return XUI_OK;
+}
+
 static int doc_view_accessible_action(xui_widget w, uint64_t id, int action, const void* data, void* user)
 {
     doc_view_data* v = user; doc_node* node; int result;
@@ -1600,6 +1611,8 @@ int doc_view_register_edit(xui_widget w, int editable)
     if (result == XUI_OK) result = xuiWidgetSetAccessibilityProvider(w,
         doc_view_accessible_count, doc_view_accessible_get,
         doc_view_accessible_action, doc_view_get(w));
+    if (result == XUI_OK && !editable)
+        result = xuiInternalAccessibilitySetFocusResolver(w, doc_view_accessible_focus);
     return result;
 }
 static int doc_view_edit_event_payload(xui_widget w, doc_view_data* v, xui_edit_event_mode_t mode,

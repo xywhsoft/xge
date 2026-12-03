@@ -73,6 +73,7 @@ int doc_view_set_table_selection(doc_view_data*, const xui_doc_table_selection_t
 int doc_view_extend_table_selection(doc_view_data*, int key);
 int doc_view_object_range(doc_view_data*, uint64_t, xui_doc_range_t*);
 int doc_view_activate(doc_view_data*, xui_document_snapshot, xui_doc_node_id);
+xui_doc_node_id doc_view_focused_link(doc_view_data*);
 int doc_view_event(xui_widget, const xui_event_t*, void*);
 int doc_view_cursor(xui_widget, int, int, void*);
 void doc_view_cancel_pointer(doc_view_data*, int);

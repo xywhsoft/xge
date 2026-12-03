@@ -104,12 +104,22 @@ static doc_view_link_data* doc_view_links(doc_view_data* v)
         xuiWidgetGetContext(v->widget), "document-view") ? (doc_view_link_data*)v : NULL;
 }
 
+xui_doc_node_id doc_view_focused_link(doc_view_data* v)
+{
+    doc_view_link_data* links = doc_view_links(v);
+    return links && v->renderer->mode == XUI_DOC_VISUAL &&
+        (v->desc.onActivate || v->onActivateOwned) &&
+        xuiGetFocusWidget(xuiWidgetGetContext(v->widget)) == v->widget ? links->node : 0;
+}
+
 static void doc_view_clear_link(doc_view_data* v)
 {
     doc_view_link_data* links = doc_view_links(v);
     if (!links || !links->node) return;
     links->node = 0;
     links->reveal_pending = 0;
+    if (xuiGetFocusWidget(xuiWidgetGetContext(v->widget)) == v->widget)
+        xuiInternalAccessibilityQueue(v->widget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
     (void)xuiWidgetInvalidate(v->widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 void doc_view_find_invalidate(doc_view_data* v)
@@ -835,8 +845,10 @@ static int doc_view_focus_link(doc_view_link_data* links, int reverse, int enter
         return result;
     cursor.slots[cursor.depth - 1] = a;
     links->cursor = cursor; links->last_slot = b;
+    int changed = links->node != id;
     links->range = range; links->node = id;
     links->reveal_pending = defer_reveal;
+    if (changed) xuiInternalAccessibilityQueue(widget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
     result = xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
     return result == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : result;
 }
