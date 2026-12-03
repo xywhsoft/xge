@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <oleauto.h>
 #include <uiautomation.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,7 @@
 #define RELEASE(p) IUnknown_Release((IUnknown*)(p))
 
 enum { WIDTH = 400, HEIGHT = 240 };
+enum { DESKTOP_FAILURE = 3, CLIENT_TIMEOUT = 124 };
 enum { FIRST, DIVIDER, DISABLED, SECOND, LAST };
 enum { AUDIT_HOVER = WM_APP + 1, AUDIT_REPLACE, AUDIT_STATE, AUDIT_PUMP, AUDIT_SCROLL_TOP, AUDIT_ROW_POINT };
 static const xui_combobox_item_t options[] = {
@@ -332,6 +334,53 @@ static int hit_matches(IUIAutomation* client, POINT point, IUIAutomationElement*
 	return same != FALSE;
 }
 
+static void trace(const char* format, ...)
+{
+	char line[1200];
+	int prefix = snprintf(line, sizeof(line), "ComboBox UIA [%llu ms %lu/%lu] ",
+		(unsigned long long)GetTickCount64(), GetCurrentProcessId(), GetCurrentThreadId());
+	if (prefix < 0 || (size_t)prefix >= sizeof(line)) return;
+	va_list args;
+	va_start(args, format);
+	int length = vsnprintf(line + prefix, sizeof(line) - prefix, format, args);
+	va_end(args);
+	if (length < 0 || (size_t)length >= sizeof(line) - prefix) return;
+	line[prefix + length] = '\n';
+	DWORD written;
+	/* The host and remote client share stderr. Write each stage in one call. */
+	(void)WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)(prefix + length + 1), &written, NULL);
+}
+
+static void attach_desktop(HDESK desktop)
+{
+	if (!SetThreadDesktop(desktop)) {
+		trace("fixture: SetThreadDesktop failed (%lu)", GetLastError());
+		ExitProcess(DESKTOP_FAILURE);
+	}
+}
+
+static void desktop_name(wchar_t name[64], DWORD process)
+{
+	CHECK(swprintf(name, 64, L"XUI-ComboBox-%lu", process) > 0);
+}
+
+static void verify_desktop(const char* phase, const wchar_t* expected)
+{
+	wchar_t actual[256];
+	DWORD needed;
+	HDESK desktop = GetThreadDesktop(GetCurrentThreadId());
+	if (!desktop || !GetUserObjectInformationW(desktop, UOI_NAME, actual, sizeof(actual), &needed)) {
+		trace("fixture: %s: desktop query failed (%lu)", phase, GetLastError());
+		ExitProcess(DESKTOP_FAILURE);
+	}
+	int matches = wcscmp(expected, actual) == 0;
+	char actual_utf8[1024];
+	int encoded = WideCharToMultiByte(CP_UTF8, 0, actual, -1, actual_utf8, sizeof(actual_utf8), NULL, NULL);
+	trace("fixture: %s: expected=%ls actual=%s (%s)", phase, expected,
+		encoded ? actual_utf8 : "<unprintable>", matches ? "match" : "desktop mismatch");
+	if (!matches) ExitProcess(DESKTOP_FAILURE);
+}
+
 static int run_remote(HWND window)
 {
 	IUIAutomation* client = NULL;
@@ -345,10 +394,16 @@ static int run_remote(HWND window)
 	BOOL offscreen;
 	DWORD provider_process = 0;
 	CHECK(GetWindowThreadProcessId(window, &provider_process) && provider_process != GetCurrentProcessId());
+	wchar_t name[64];
+	desktop_name(name, provider_process);
+	verify_desktop("remote before COM", name);
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	trace("remote creating UIAutomation client");
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	verify_desktop("remote before UIA exercises", name);
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	CHECK(host);
+	trace("remote expanding and querying options");
 	owner = find_named(client, host, TreeScope_Descendants, L"Choose a value", 1);
 	expand = pattern(owner, UIA_ExpandCollapsePatternId);
 	CHECK(expand);
@@ -373,6 +428,7 @@ static int run_remote(HWND window)
 	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Selection_InvalidatedEventId, list,
 		TreeScope_Element, NULL, &selection_events));
 
+	trace("remote exercising geometry and selection callbacks");
 	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
 	wait_events(window, &into_view, 1, &bounds_changes, 1);
 	HR(IUIAutomationElement_get_CurrentIsOffscreen(last, &offscreen));
@@ -405,6 +461,7 @@ static int run_remote(HWND window)
 		(long)invalidated, no_op, (long)count_now(&bad_properties));
 	int passed = shown_by_query && hit_before_hide && misses_after_hide && geometry == 2 && shown == 1 && hidden == 1 &&
 		selected == 1 && invalidated == 1 && no_op && !count_now(&bad_properties);
+	trace("remote removing handlers and releasing COM");
 	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, last, &geometry_events));
 	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_SelectionItem_ElementSelectedEventId, last, &selection_events));
 	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Selection_InvalidatedEventId, list, &selection_events));
@@ -415,9 +472,16 @@ static int run_remote(HWND window)
 }
 
 static int provider_only;
+typedef struct {
+	HWND window;
+	HDESK desktop;
+	const wchar_t* desktop_name;
+} client_fixture;
+
 static DWORD WINAPI run_client(void* user)
 {
-	HWND window = user;
+	const client_fixture* fixture = user;
+	HWND window = fixture->window;
 	IUIAutomation *client = NULL;
 	IUIAutomationElement *host = NULL, *owner, *list, *first, *second, *disabled, *parent = NULL, *fresh, *fresh_list, *new_row;
 	IUIAutomationTreeWalker *raw = NULL;
@@ -426,10 +490,18 @@ static DWORD WINAPI run_client(void* user)
 	IUIAutomationSelectionItemPattern *select, *blocked, *fresh_select;
 	CONTROLTYPEID role;
 	BOOL flag;
+	if (fixture->desktop) {
+		trace("local attaching worker to private desktop");
+		attach_desktop(fixture->desktop);
+	}
+	verify_desktop("local before COM", fixture->desktop_name);
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	trace("local creating UIAutomation client");
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	verify_desktop("local before UIA exercises", fixture->desktop_name);
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	CHECK(host != NULL);
+	trace("local expanding and querying options");
 	owner = find_named(client, host, TreeScope_Descendants, L"Choose a value", 1);
 	find_named(client, host, TreeScope_Descendants, L"ComboBox options", 0);
 	expand = pattern(owner, UIA_ExpandCollapsePatternId);
@@ -471,6 +543,7 @@ static DWORD WINAPI run_client(void* user)
 		RELEASE(parent);
 		find_named(client, host, TreeScope_Descendants, L"Popup chrome", 0);
 	}
+	trace("local exercising focus and selection");
 	expect_selection(client, selection, first);
 	CHECK(SendMessageW(window, AUDIT_HOVER, SECOND, 0));
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(second, &flag));
@@ -494,6 +567,7 @@ static DWORD WINAPI run_client(void* user)
 		CHECK(SendMessageW(window, AUDIT_STATE, SECOND, 2));
 		expect_selection(client, selection, second);
 	}
+	trace("local checking retired and replacement rows");
 	runtime_id before = identity(second);
 	HR(IUIAutomationExpandCollapsePattern_Collapse(expand));
 	find_named(client, host, TreeScope_Descendants, L"ComboBox options", 0);
@@ -509,6 +583,7 @@ static DWORD WINAPI run_client(void* user)
 	CHECK(IUIAutomationSelectionItemPattern_Select(fresh_select) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
 	new_row = find_named(client, fresh_list, TreeScope_Children, L"Replacement choice", 1);
 	CHECK(new_row != NULL);
+	trace("local releasing COM");
 	IUnknown* refs[] = {(IUnknown*)new_row, (IUnknown*)fresh_select, (IUnknown*)fresh, (IUnknown*)fresh_list,
 		(IUnknown*)raw, (IUnknown*)blocked, (IUnknown*)select, (IUnknown*)selection, (IUnknown*)disabled,
 		(IUnknown*)second, (IUnknown*)first, (IUnknown*)list, (IUnknown*)expand, (IUnknown*)owner, (IUnknown*)host, (IUnknown*)client};
@@ -521,18 +596,25 @@ static DWORD WINAPI run_client(void* user)
 
 int main(int argc, char** argv)
 {
+	(void)setvbuf(stdout, NULL, _IONBF, 0);
+	(void)setvbuf(stderr, NULL, _IONBF, 0);
 	if (argc == 3 && !strcmp(argv[1], "--remote-client"))
 		return run_remote((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
 	if (argc == 2 && !strcmp(argv[1], "--model")) return run_model();
 	provider_only = argc == 2 && !strcmp(argv[1], "--provider");
 	const int remote = argc == 2 && !strcmp(argv[1], "--remote");
-	CHECK(argc == 1 || provider_only || remote);
+	const int inherited_desktop = argc == 2 && !strcmp(argv[1], "--check-inherited-desktop");
+	CHECK(argc == 1 || provider_only || remote || inherited_desktop);
 	wchar_t name[64];
-	swprintf(name, sizeof(name)/sizeof(*name), L"XUI-ComboBox-%lu", GetCurrentProcessId());
+	desktop_name(name, GetCurrentProcessId());
+	trace("host creating private desktop");
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
-	CHECK(desktop != NULL && SetThreadDesktop(desktop));
+	CHECK(original && desktop);
+	attach_desktop(desktop);
+	verify_desktop("host before COM", name);
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+	trace("host creating provider window");
 	WNDCLASSW wc = {.lpfnWndProc=window_proc, .hInstance=GetModuleHandleW(NULL), .lpszClassName=L"XUI.ComboBox.Audit"};
 	CHECK(RegisterClassW(&wc));
 	RECT size = {0, 0, WIDTH, HEIGHT};
@@ -540,13 +622,17 @@ int main(int argc, char** argv)
 	HWND window = CreateWindowW(wc.lpszClassName, L"ComboBox audit", WS_OVERLAPPEDWINDOW, 0, 0,
 		size.right-size.left, size.bottom-size.top, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window != NULL);
+	trace("host setting up fixture and binding native accessibility");
 	xui_test_proxy_state_t proxy;
 	setup(&proxy);
 	if (remote) OK(xuiComboBoxSetPopupMaxHeight(combo, 72));
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
 	ShowWindow(window, SW_SHOWNOACTIVATE);
+	verify_desktop("host before UIA exercises", name);
+	client_fixture local = {window, inherited_desktop ? NULL : desktop, name};
 	HANDLE thread;
 	if (remote) {
+		trace("host launching remote client");
 		wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
 		DWORD length = GetModuleFileNameW(NULL, executable, sizeof(executable)/sizeof(*executable));
 		CHECK(length && length < sizeof(executable)/sizeof(*executable));
@@ -558,15 +644,18 @@ int main(int argc, char** argv)
 		CloseHandle(child.hThread);
 		thread = child.hProcess;
 	} else {
-		thread = CreateThread(NULL, 0, run_client, window, 0, NULL);
+		trace(inherited_desktop ? "host launching inherited-desktop probe" : "host launching attached worker");
+		thread = CreateThread(NULL, 0, run_client, &local, 0, NULL);
 	}
 	CHECK(thread != NULL);
+	trace("host entering provider message pump");
 	DWORD start = GetTickCount(), result;
 	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
 		MSG message;
 		if (GetTickCount() - start >= 20000) {
-			if (remote) (void)TerminateProcess(thread, 2);
-			CHECK(0 && "UIA client timed out");
+			trace("fixture client timeout in host message pump");
+			if (remote) (void)TerminateProcess(thread, CLIENT_TIMEOUT);
+			ExitProcess(CLIENT_TIMEOUT);
 		}
 		(void)MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
@@ -574,6 +663,7 @@ int main(int argc, char** argv)
 	}
 	if (remote) CHECK(GetExitCodeProcess(thread, &result));
 	else CHECK(GetExitCodeThread(thread, &result) && result == 0);
+	trace("host tearing down provider and desktop");
 	CloseHandle(thread);
 	xuiDestroy(context);
 	DestroyWindow(window);
