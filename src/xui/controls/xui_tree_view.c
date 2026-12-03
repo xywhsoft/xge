@@ -3371,7 +3371,9 @@ static int __xuiTreeViewPublishNodes(xui_widget pWidget, xui_tree_view_data_t* p
 	}
 	pData->iChangeCount++;
 #if defined(_WIN32)
-	xuiInternalNativeAccessibilityPublishTreeViewItems(pWidget, &tOld);
+	/* An empty old model has no live row providers to retire or diff. */
+	if ( tOld.iNodeCount != 0 )
+		xuiInternalNativeAccessibilityPublishTreeViewItems(pWidget, &tOld);
 #endif
 	__xuiTreeViewClearNodeStorage(&tOld);
 	__xuiTreeViewQueueSplice(pWidget, pData, tOld.iSelectedId, iOldFocusId);
