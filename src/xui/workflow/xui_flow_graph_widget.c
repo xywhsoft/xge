@@ -1800,11 +1800,15 @@ static int __xuiFlowGraphWidgetAccessibleScrollTo(xui_widget pWidget,
 	xui_flow_node_info_t tNode;
 	xui_flow_edge_info_t tEdge;
 	xui_rect_t tContent;
+	xui_rect_t tVisible;
 	xui_rect_t tTarget;
-	float fZoom;
+	float fDeltaX;
+	float fDeltaY;
 	int iRet;
 
 	tContent = xuiWidgetGetContentRect(pWidget);
+	tVisible = __xuiFlowGraphWidgetVisibleContent(pWidget, tContent);
+	if ( tVisible.fW <= 0.0f || tVisible.fH <= 0.0f ) return XUI_ERROR_INVALID_STATE;
 	if ( iKind == (int)XUI_FLOW_ACCESSIBLE_NODE_KIND ) {
 		iRet = xuiFlowGraphGetNode(pData->pGraph, iIndex, &tNode);
 		if ( iRet != XUI_OK ) return XUI_ERROR_NOT_FOUND;
@@ -1818,9 +1822,15 @@ static int __xuiFlowGraphWidgetAccessibleScrollTo(xui_widget pWidget,
 	tViewport.iSize = sizeof(tViewport);
 	iRet = xuiFlowGraphGetViewport(pData->pGraph, &tViewport);
 	if ( iRet != XUI_OK ) return iRet;
-	fZoom = tViewport.fZoom > 0.001f ? tViewport.fZoom : 1.0f;
-	tViewport.fPanX += (tContent.fX + tContent.fW * 0.5f - (tTarget.fX + tTarget.fW * 0.5f)) / fZoom;
-	tViewport.fPanY += (tContent.fY + tContent.fH * 0.5f - (tTarget.fY + tTarget.fH * 0.5f)) / fZoom;
+	fDeltaX = tVisible.fX + tVisible.fW * 0.5f - (tTarget.fX + tTarget.fW * 0.5f);
+	fDeltaY = tVisible.fY + tVisible.fH * 0.5f - (tTarget.fY + tTarget.fH * 0.5f);
+	/* Avoid rewriting the viewport for rounding noise in projected route bounds. */
+	if ( fabsf(fDeltaX) < 1.0f / 64.0f && fabsf(fDeltaY) < 1.0f / 64.0f ) {
+		xui_rect_t tOverlap = xuiInternalRectIntersect(tTarget, tVisible);
+		if ( tOverlap.fW > 0.0f && tOverlap.fH > 0.0f ) return XUI_OK;
+	}
+	tViewport.fPanX += fDeltaX / tViewport.fZoom;
+	tViewport.fPanY += fDeltaY / tViewport.fZoom;
 	iRet = xuiFlowGraphSetViewport(pData->pGraph, &tViewport);
 	if ( iRet != XUI_OK ) return iRet;
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
