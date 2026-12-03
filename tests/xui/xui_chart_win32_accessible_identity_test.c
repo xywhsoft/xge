@@ -12,7 +12,8 @@
 #include "xui_test_proxy.h"
 
 enum { WIDTH = 420, HEIGHT = 300, WARM = 32, EDIT = WM_APP + 1, REBUILD,
-	STALE_LOCAL, VISIBLE, WARM_NOOP, REENTRANT_FOCUS, RESTORE_TAIL, DESTROY_CHART };
+	STALE_LOCAL, VISIBLE, WARM_NOOP, REENTRANT_FOCUS, RESIZE_TAIL, TAIL_MATRIX, TAIL_FOCUS, DESTROY_CHART };
+enum { REBUILD_SERIES = 1, REBUILD_SUFFIX };
 static xui_context context;
 static xui_widget chart;
 static xui_test_proxy_state_t proxy;
@@ -35,6 +36,35 @@ static void set_points(const char* label, double x)
 {
 	const xui_chart_point_t points[] = {{.x = x, .y = 5, .label = label}, {.x = 8, .y = 8, .label = "Second point"}};
 	REQUIRE(xuiChartSetSeriesData(chart, 0, points, (int)COUNT(points)) == XUI_OK);
+}
+
+static void set_tail_points(int count, int regrown)
+{
+	xui_chart_point_t points[] = {
+		{.x = 1, .y = 2, .label = "Tail prefix"},
+		{.x = 2, .y = 3, .label = "Second point"},
+		{.x = 3, .y = 4, .label = "Third point"},
+		{.x = 4, .y = 5, .label = "Fourth point"},
+		{.x = 5, .y = 6, .label = "Fifth point"},
+		{.x = 6, .y = 7, .label = "Sixth point"},
+		{.x = 7, .y = 8, .label = "Seventh point"},
+		{.x = 8, .y = 9, .label = "Eighth point"}
+	};
+	if (regrown) {
+		points[1].label = "Regrown second point";
+		points[1].y = 7;
+	}
+	REQUIRE(count >= 0 && count <= (int)COUNT(points));
+	REQUIRE(xuiChartSetSeriesData(chart, 0, points, count) == XUI_OK);
+}
+
+static void set_other_points(int count)
+{
+	const xui_chart_point_t points[] = {
+		{.x = 3, .y = 6, .label = "Other prefix"}, {.x = 6, .y = 3, .label = "Other tail"}
+	};
+	REQUIRE(count >= 0 && count <= (int)COUNT(points));
+	REQUIRE(xuiChartSetSeriesData(chart, 1, points, count) == XUI_OK);
 }
 
 static void frame(void)
@@ -60,11 +90,59 @@ static int rebuild_during_focus(xui_proxy test_proxy, int enabled)
 {
 	(void)test_proxy;
 	if (enabled && rebuild_armed) {
+		int mode = rebuild_armed;
 		rebuild_armed = 0;
 		++focus_rebuilds;
-		rebuild();
+		if (mode == REBUILD_SERIES) rebuild();
+		else {
+			set_tail_points(1, 1);
+			set_tail_points(3, 1);
+		}
 	}
 	return XUI_OK;
+}
+
+static int point_action(uint64_t id, int action)
+{
+	return xuiWidgetPerformAccessibleAction(chart, id, action, NULL);
+}
+
+static int tail_matrix(void)
+{
+	const int sizes[] = {3, 5, 2, 4, 3, 6, 4, 7, 5, 8, 6, 8, 7, 8, 2, 7, 0, 6};
+	uint64_t live[8], retired[COUNT(sizes) * COUNT(live)];
+	int count = sizes[0], removed = 0, stable = 1, stale = 1, current = 1;
+	uint64_t other_prefix = node_id(count + 1), other_tail = node_id(count + 2);
+	uint64_t legend = node_id(count + 3), other_legend = node_id(count + 4);
+	for (int i = 0; i < count; ++i) live[i] = node_id(i + 1);
+	for (size_t step = 1; step < COUNT(sizes); ++step) {
+		int next = sizes[step];
+		for (int i = next; i < count; ++i) retired[removed++] = live[i];
+		set_tail_points(next, 1);
+		for (int i = 0; i < next; ++i) {
+			uint64_t id = node_id(i + 1);
+			if (i < count) stable &= id == live[i];
+			current &= point_action(id, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW) == XUI_OK;
+			live[i] = id;
+		}
+		for (int i = 0; i < removed; ++i)
+			stale &= point_action(retired[i], XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW) == XUI_ERROR_NOT_FOUND;
+		count = next;
+		stable &= other_prefix == node_id(count + 1) && other_tail == node_id(count + 2) &&
+			legend == node_id(count + 3) && other_legend == node_id(count + 4);
+	}
+	set_other_points(1);
+	set_other_points(2);
+	for (int i = 0; i < count; ++i) stable &= live[i] == node_id(i + 1);
+	stable &= other_prefix == node_id(count + 1) &&
+		legend == node_id(count + 3) && other_legend == node_id(count + 4);
+	stale &= other_tail != node_id(count + 2) &&
+		point_action(other_tail, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW) == XUI_ERROR_NOT_FOUND;
+	current &= point_action(node_id(count + 2), XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW) == XUI_OK;
+	frame();
+	printf("Local resize matrix: %zu resizes, %d removed points; stable=%d stale=%d current=%d\n",
+		COUNT(sizes) - 1 + 2, removed + 1, stable, stale, current);
+	return stable && stale && current;
 }
 
 static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -103,20 +181,35 @@ static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM wp, LPAR
 		/* IME state is synchronized during focus changes; focus events are queued. */
 		REQUIRE(xuiWidgetSetImeMode(chart, XUI_IME_ENABLED) == XUI_OK);
 		uint64_t point = node_id(1);
-		rebuild_armed = 1;
-		int status = xuiWidgetPerformAccessibleAction(chart, point, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL);
+		rebuild_armed = REBUILD_SERIES;
+		int status = point_action(point, XUI_ACCESSIBLE_ACTION_SET_SELECTION);
 		rebuild_armed = 0;
 		REQUIRE(xuiWidgetSetImeMode(chart, XUI_IME_DISABLED) == XUI_OK);
 		frame();
 		printf("Reentrant focus: callback=%d action=%d\n", focus_rebuilds, status);
 		return focus_rebuilds == 1 && status == XUI_ERROR_NOT_FOUND && node_id(1) != point;
 	}
-	case RESTORE_TAIL: {
-		const xui_chart_point_t prefix = {.x = 3, .y = 5, .label = "Replacement point"};
-		REQUIRE(xuiChartSetSeriesData(chart, 0, &prefix, 1) == XUI_OK);
-		set_points("Replacement point", 3);
+	case RESIZE_TAIL:
+		set_tail_points((int)wp, 1);
 		frame();
 		return 1;
+	case TAIL_MATRIX:
+		return tail_matrix();
+	case TAIL_FOCUS: {
+		REQUIRE(xuiSetFocusWidget(context, NULL) == XUI_OK);
+		REQUIRE(xuiWidgetSetImeMode(chart, XUI_IME_ENABLED) == XUI_OK);
+		uint64_t prefix = node_id(1), tail = node_id(2);
+		uint64_t target = wp ? prefix : tail;
+		int callbacks = focus_rebuilds;
+		rebuild_armed = REBUILD_SUFFIX;
+		int status = point_action(target, XUI_ACCESSIBLE_ACTION_SET_SELECTION);
+		rebuild_armed = 0;
+		REQUIRE(xuiWidgetSetImeMode(chart, XUI_IME_DISABLED) == XUI_OK);
+		frame();
+		printf("Reentrant suffix resize (%s): callbacks=%d action=%d\n", wp ? "prefix" : "tail",
+			focus_rebuilds - callbacks, status);
+		return focus_rebuilds - callbacks == 1 && status == (wp ? XUI_OK : XUI_ERROR_NOT_FOUND) &&
+			prefix == node_id(1) && (wp || tail != node_id(2));
 	}
 	case DESTROY_CHART:
 		REQUIRE(xuiWidgetDestroyChecked(chart) == XUI_OK);
@@ -190,6 +283,54 @@ static int unavailable(IUIAutomationElement* element, const char* label)
 	return named == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && positioned == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
 }
 
+static void tail_client_run(HWND window, IUIAutomation* ui, IUIAutomationElement* root)
+{
+	IUIAutomationElement* prefix = find(ui, root, L"Tail prefix");
+	IUIAutomationElement* tail = find(ui, root, L"Second point");
+	IUIAutomationElement* last = find(ui, root, L"Fourth point");
+	IUIAutomationElement* other = find(ui, root, L"Other prefix");
+	IUIAutomationElement* legend = find(ui, root, L"Original legend");
+	IUIAutomationElement* other_legend = find(ui, root, L"Other legend");
+	IUIAutomationScrollItemPattern* reveal = (IUIAutomationScrollItemPattern*)pattern(tail, UIA_ScrollItemPatternId);
+	SAFEARRAY* tail_id = NULL;
+	HR(IUIAutomationElement_GetRuntimeId(tail, &tail_id));
+	REQUIRE(SendMessageW(window, RESIZE_TAIL, 1, 0));
+	check(unavailable(tail, "Tail while absent"), "Removed tail is unavailable before growth");
+	REQUIRE(SendMessageW(window, RESIZE_TAIL, 3, 0));
+	check(unavailable(tail, "Removed and regrown tail"),
+		"Tail object stays unavailable after shrinking and regrowing a live series");
+	IUIAutomationElement* regrown = find(ui, root, L"Regrown second point");
+	check(different_runtime_id(tail_id, regrown), "Regrown point has a different native runtime ID");
+	HRESULT stale_reveal = IUIAutomationScrollItemPattern_ScrollIntoView(reveal);
+	printf("Retired tail ScrollIntoView=%08lx\n", (unsigned long)stale_reveal);
+	check(stale_reveal == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE, "Old tail cannot scroll the regrown point");
+	IUIAutomationScrollItemPattern* new_reveal = (IUIAutomationScrollItemPattern*)pattern(regrown, UIA_ScrollItemPatternId);
+	check(IUIAutomationScrollItemPattern_ScrollIntoView(new_reveal) == S_OK, "Current tail can scroll into view");
+
+	REQUIRE(SendMessageW(window, RESIZE_TAIL, 6, 0));
+	check(unavailable(last, "Old last point after longer growth"), "Growing past the old length cannot revive its last point");
+	IUIAutomationElement* same_prefix = find(ui, root, L"Tail prefix");
+	IUIAutomationElement* same_other = find(ui, root, L"Other prefix");
+	IUIAutomationElement* same_legend = find(ui, root, L"Original legend");
+	IUIAutomationElement* same_other_legend = find(ui, root, L"Other legend");
+	IUIAutomationElement* same_regrown = find(ui, root, L"Regrown second point");
+	check(same(ui, prefix, same_prefix), "Surviving prefix keeps its native identity");
+	check(same(ui, other, same_other), "Other series point keeps its native identity");
+	check(same(ui, legend, same_legend) && same(ui, other_legend, same_other_legend),
+		"Both series legends keep their native identities");
+	check(same(ui, regrown, same_regrown), "Pure append preserves a previously regrown point");
+	REQUIRE(SendMessageW(window, RESIZE_TAIL, 3, 0));
+	check(SendMessageW(window, TAIL_MATRIX, 0, 0), "Local IDs survive or retire exactly as expected across varied resizes");
+	check(SendMessageW(window, TAIL_FOCUS, 0, 0), "Focus reentry rejects the removed tail action");
+	check(SendMessageW(window, TAIL_FOCUS, 1, 0), "Focus reentry still accepts the retained prefix action");
+
+	IUIAutomationScrollItemPattern_Release(new_reveal);
+	IUIAutomationScrollItemPattern_Release(reveal);
+	IUIAutomationElement* elements[] = {prefix, tail, last, other, legend, other_legend,
+		regrown, same_prefix, same_other, same_legend, same_other_legend, same_regrown};
+	for (size_t i = 0; i < COUNT(elements); ++i) IUIAutomationElement_Release(elements[i]);
+}
+
 static int client_run(HWND window, int tail_only)
 {
 	IUIAutomation* ui = NULL;
@@ -201,11 +342,7 @@ static int client_run(HWND window, int tail_only)
 	REQUIRE(host);
 	IUIAutomationElement* root = find(ui, host, L"Chart audit root");
 	if (tail_only) {
-		IUIAutomationElement* tail = find(ui, root, L"Second point");
-		REQUIRE(SendMessageW(window, RESTORE_TAIL, 0, 0));
-		check(unavailable(tail, "Removed and restored tail (known gap)"),
-			"Tail object stays unavailable after shrinking and regrowing a live series");
-		IUIAutomationElement_Release(tail);
+		tail_client_run(window, ui, root);
 		goto release_client;
 	}
 	IUIAutomationElement* point = find(ui, root, L"Original point");
@@ -316,15 +453,21 @@ int main(int argc, char** argv)
 	REQUIRE(xuiWidgetSetRect(chart, (xui_rect_t){20, 20, WIDTH - 40, HEIGHT - 40}) == XUI_OK);
 	REQUIRE(xuiChartSetViewRange(chart, 0, 10, 0, 10) == XUI_OK);
 	REQUIRE(xuiChartAddSeries(chart, XUI_CHART_SERIES_SCATTER, "Original legend", NULL) == XUI_OK);
-	set_points("Original point", 2);
+	if (tail_only) {
+		set_tail_points(4, 0);
+		REQUIRE(xuiChartAddSeries(chart, XUI_CHART_SERIES_SCATTER, "Other legend", NULL) == XUI_OK);
+		set_other_points(2);
+	} else set_points("Original point", 2);
 	REQUIRE(xuiLayout(context) == XUI_OK);
 	REQUIRE(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
 	ShowWindow(window, SW_SHOW);
 	SetActiveWindow(window);
 	SetFocus(window);
 	frame();
-	old_point = node_id(1);
-	old_legend = node_id(3);
+	if (!tail_only) {
+		old_point = node_id(1);
+		old_legend = node_id(3);
+	}
 
 	length = GetModuleFileNameW(NULL, exe, COUNT(exe));
 	REQUIRE(length > 0 && length < COUNT(exe));
