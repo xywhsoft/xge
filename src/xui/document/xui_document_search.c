@@ -3,15 +3,19 @@
 #include "xui_document_internal.h"
 #include "xui_unicode_core.h"
 
-static xui_doc_position_t doc_plain_edge(doc_plain_projection* p, uint64_t id, int end)
+static xui_doc_position_t doc_plain_edge(doc_plain_projection* p, uint64_t id,
+    uint64_t index, int end)
 {
     doc_node* n = doc_index_get(p->state->index, id); xui_doc_position_t result = p->origin;
-    while (doc_seq_size(n->children)) n = doc_index_get(p->state->index, doc_seq_get_id(n->children, end ? doc_seq_size(n->children) - 1 : 0));
+    uint64_t count;
+    while ((count = doc_seq_size(n->children)) != 0) {
+        index = end ? count - 1 : 0;
+        n = doc_index_get(p->state->index, doc_seq_get_id(n->children, index));
+    }
     if (n->kind == XUI_DOC_SOFT_BREAK || n->kind == XUI_DOC_HARD_BREAK ||
         doc_selectable_object_kind(n->kind)) {
-        doc_node* parent = doc_index_get(p->state->index, n->parent);
-        result.iNodeId = parent->id; result.iKind = XUI_DOC_POSITION_GAP;
-        result.iOffset = doc_child_index(parent, n->id) + (end ? 1 : 0);
+        result.iNodeId = n->parent; result.iKind = XUI_DOC_POSITION_GAP;
+        result.iOffset = index + (end ? 1 : 0);
         return result;
     }
     result.iNodeId = n->id; result.iKind = doc_text_kind(n->kind) ? XUI_DOC_POSITION_TEXT : XUI_DOC_POSITION_GAP;
@@ -36,21 +40,25 @@ static void doc_plain_span_add(doc_plain_projection* p, doc_sequence* text, cons
     else p->error = doc_seq_read(text, 0, p->text + p->bytes, length);
     p->bytes += length;
 }
-static void doc_plain_project_node(doc_plain_projection* p, uint64_t id)
+static void doc_plain_project_node(doc_plain_projection* p, uint64_t id,
+    const doc_node* parent, uint64_t index)
 {
-    doc_node* n = doc_index_get(p->state->index, id); doc_node* parent = doc_index_get(p->state->index, n->parent);
-    uint64_t i, index = parent ? doc_child_index(parent, id) : 0; xui_doc_position_t a = p->origin, b = p->origin;
+    doc_node* n = doc_index_get(p->state->index, id);
+    uint64_t i, count = doc_seq_size(n->children);
+    xui_doc_position_t a = p->origin, b = p->origin;
     if (p->error) return;
     if (doc_text_kind(n->kind)) {
         a.iKind = b.iKind = XUI_DOC_POSITION_TEXT; a.iNodeId = b.iNodeId = id; a.iOffset = 0; b.iOffset = doc_seq_size(n->text);
         doc_plain_span_add(p, n->text, NULL, b.iOffset, a, b, 1);
     }
-    for (i = 0; i < doc_seq_size(n->children); i++) {
+    for (i = 0; i < count; i++) {
+        uint64_t child = doc_seq_get_id(n->children, i);
         if (i && n->kind == XUI_DOC_ROW) {
-            a = doc_plain_edge(p, doc_seq_get_id(n->children, i - 1), 1); b = doc_plain_edge(p, doc_seq_get_id(n->children, i), 0);
+            a = doc_plain_edge(p, doc_seq_get_id(n->children, i - 1), i - 1, 1);
+            b = doc_plain_edge(p, child, i, 0);
             doc_plain_span_add(p, NULL, "\t", 1, a, b, 0);
         }
-        doc_plain_project_node(p, doc_seq_get_id(n->children, i));
+        doc_plain_project_node(p, child, n, i);
     }
     if (n->kind == XUI_DOC_SOFT_BREAK || n->kind == XUI_DOC_HARD_BREAK) {
         a = b = p->origin; a.iKind = b.iKind = XUI_DOC_POSITION_GAP;
@@ -59,8 +67,9 @@ static void doc_plain_project_node(doc_plain_projection* p, uint64_t id)
     }
     if (n->kind == XUI_DOC_PARAGRAPH || n->kind == XUI_DOC_HEADING || n->kind == XUI_DOC_CODE_BLOCK || n->kind == XUI_DOC_ROW) {
         if (parent && parent->kind == XUI_DOC_CELL && index + 1 == doc_seq_size(parent->children)) return;
-        a = doc_plain_edge(p, id, 1); b = p->origin; b.iNodeId = n->parent; b.iKind = XUI_DOC_POSITION_GAP; b.iOffset = index + 1;
-        if (parent && index + 1 < doc_seq_size(parent->children)) b = doc_plain_edge(p, doc_seq_get_id(parent->children, index + 1), 0);
+        a = doc_plain_edge(p, id, index, 1); b = p->origin; b.iNodeId = n->parent; b.iKind = XUI_DOC_POSITION_GAP; b.iOffset = index + 1;
+        if (parent && index + 1 < doc_seq_size(parent->children))
+            b = doc_plain_edge(p, doc_seq_get_id(parent->children, index + 1), index + 1, 0);
         doc_plain_span_add(p, NULL, "\n", 1, a, b, 0);
     }
 }
@@ -82,10 +91,11 @@ int doc_plain_project(xui_document_snapshot snapshot, uint32_t domain, doc_plain
     if (capacity >= SIZE_MAX) return XUI_DOC_ERROR_LIMIT;
     p->text = doc_alloc(p->allocator, (size_t)capacity + 1); if (!p->text) return XUI_ERROR_OUT_OF_MEMORY;
     p->capacity = capacity;
+    p->ordered_starts = 1;
     if (domain == XUI_DOC_SOURCE) {
         xui_doc_position_t end = p->origin; end.iOffset = capacity;
         doc_plain_span_add(p, p->state->source, NULL, capacity, p->origin, end, 1);
-    } else doc_plain_project_node(p, DOC_ROOT);
+    } else doc_plain_project_node(p, DOC_ROOT, NULL, 0);
     p->text[p->bytes] = 0; result = p->error;
     if (result) doc_plain_projection_free(p);
     return result;
@@ -105,9 +115,24 @@ xui_doc_position_t doc_plain_unproject(const doc_plain_projection* p, uint64_t o
     } else if (p->count) result = p->spans[0].first;
     result.iAffinity = after ? XUI_DOC_AFTER : XUI_DOC_BEFORE; return result;
 }
+static int doc_plain_span_offset(const doc_plain_projection* p, const doc_plain_span* span,
+    const xui_doc_position_t* position, uint64_t* out)
+{
+    int order;
+    if (span->literal && position->iNodeId == span->first.iNodeId &&
+        position->iKind == span->first.iKind && position->iOffset >= span->first.iOffset &&
+        position->iOffset <= span->last.iOffset) {
+        *out = span->start + position->iOffset - span->first.iOffset;
+        return 1;
+    }
+    if (doc_position_compare(p->state, position, &span->first, &order) != XUI_OK ||
+        order > 0) return 0;
+    *out = span->start;
+    return 1;
+}
+
 int doc_plain_project_position(const doc_plain_projection* p, const xui_doc_position_t* position, uint64_t* out)
 {
-    uint64_t i; int order;
     if (!position || position->iDocumentId != p->origin.iDocumentId || position->iRevision != p->origin.iRevision) return XUI_DOC_ERROR_STALE;
     if (p->origin.iInputGeneration) {
         if (position->iInputGeneration != p->origin.iInputGeneration) return XUI_DOC_ERROR_STALE;
@@ -119,12 +144,21 @@ int doc_plain_project_position(const doc_plain_projection* p, const xui_doc_posi
     }
     if (!doc_position_valid(p->state, position)) return XUI_ERROR_INVALID_ARGUMENT;
     if ((position->iKind == XUI_DOC_POSITION_SOURCE) != (p->origin.iKind == XUI_DOC_POSITION_SOURCE)) return XUI_DOC_ERROR_DOMAIN;
-    for (i = 0; i < p->count; i++) {
-        const doc_plain_span* span = &p->spans[i];
-        if (span->literal && position->iNodeId == span->first.iNodeId && position->iKind == span->first.iKind &&
-            position->iOffset >= span->first.iOffset && position->iOffset <= span->last.iOffset) { *out = span->start + position->iOffset - span->first.iOffset; return XUI_OK; }
-        doc_position_compare(p->state, position, &span->first, &order);
-        if (order <= 0) { *out = span->start; return XUI_OK; }
+    if (p->ordered_starts) {
+        /* Each separator starts at the trailing edge of the part just emitted.
+         * Find the first eligible span, including its literal endpoint. */
+        uint64_t lo = 0, hi = p->count, offset = p->bytes;
+        while (lo < hi) {
+            uint64_t mid = lo + (hi - lo) / 2, at;
+            if (doc_plain_span_offset(p, &p->spans[mid], position, &at)) {
+                offset = at; hi = mid;
+            } else lo = mid + 1;
+        }
+        *out = offset;
+        return XUI_OK;
+    }
+    for (uint64_t i = 0; i < p->count; i++) {
+        if (doc_plain_span_offset(p, &p->spans[i], position, out)) return XUI_OK;
     }
     *out = p->bytes; return XUI_OK;
 }

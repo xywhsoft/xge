@@ -22,7 +22,7 @@
 } } while (0)
 
 enum { PUMP = WM_APP + 1, OTHER_SELECTION, REVISION };
-enum { LARGE = 1, DESCENDANTS = 2, PROVIDER = 4 };
+enum { LARGE = 1, DESCENDANTS = 2, PROVIDER = 4, PROJECTION = 8 };
 static xui_context context;
 static xui_widget other;
 static xui_document document;
@@ -259,6 +259,109 @@ static uint64_t insert(xui_document_transaction t, uint64_t parent, uint32_t kin
     return id;
 }
 
+static void run_mixed_projection(xui_widget view)
+{
+    xui_document mixed;
+    xui_document_transaction t;
+    REQUIRE(xuiDocumentCreate(NULL, &mixed) == XUI_OK);
+    REQUIRE(xuiDocumentBeginTransaction(mixed, NULL, &t) == XUI_OK);
+    uint64_t first = insert(t, XUI_DOCUMENT_ROOT, XUI_DOC_PARAGRAPH, NULL);
+    uint64_t ab = insert(t, first, XUI_DOC_TEXT, "ab");
+    insert(t, first, XUI_DOC_HARD_BREAK, NULL);
+    uint64_t cd = insert(t, first, XUI_DOC_TEXT, "cd");
+    insert(t, first, XUI_DOC_HARD_BREAK, NULL);
+    uint64_t table = insert(t, XUI_DOCUMENT_ROOT, XUI_DOC_TABLE, NULL);
+    uint64_t row = insert(t, table, XUI_DOC_ROW, NULL);
+    uint64_t empty = insert(t, insert(t, row, XUI_DOC_CELL, NULL), XUI_DOC_PARAGRAPH, NULL);
+    uint64_t right = insert(t, insert(t, row, XUI_DOC_CELL, NULL), XUI_DOC_PARAGRAPH, NULL);
+    uint64_t ef = insert(t, right, XUI_DOC_TEXT, "ef");
+    uint64_t last = insert(t, XUI_DOCUMENT_ROOT, XUI_DOC_PARAGRAPH, NULL);
+    uint64_t image;
+    xui_doc_node_desc_t image_desc = {.iSize = sizeof(image_desc), .iKind = XUI_DOC_IMAGE,
+        .sText = "GH", .iTextBytes = 2, .sResource = "/projection-test.png"};
+    REQUIRE(xuiDocumentTxnInsertNode(t, last, XUI_DOCUMENT_APPEND, &image_desc, &image) == XUI_OK);
+    REQUIRE(xuiDocumentTxnCommit(t, NULL) == XUI_OK);
+    xuiDocumentTxnRelease(t);
+
+    REQUIRE(xuiDocumentViewSetDocument(view, mixed) == XUI_OK);
+    const char* plain = xuiEditGetText(view);
+    REQUIRE(plain);
+    check(!strcmp(plain, "ab\ncd\n\n\tef\nGH\n"), "mixed projection preserves breaks, tab and image text");
+    static const uint32_t gap = XUI_DOC_POSITION_GAP, text = XUI_DOC_POSITION_TEXT;
+    const struct {uint64_t id, offset; uint32_t kind; int expected;} points[] = {
+        {XUI_DOCUMENT_ROOT, 0, gap, 0}, {ab, 0, text, 0}, {ab, 1, text, 1}, {ab, 2, text, 2},
+        {first, 1, gap, 2}, {first, 2, gap, 3}, {cd, 1, text, 4}, {first, 3, gap, 5},
+        {first, 4, gap, 6}, {XUI_DOCUMENT_ROOT, 1, gap, 7}, {empty, 0, gap, 7},
+        {row, 1, gap, 8}, {ef, 0, text, 8}, {ef, 1, text, 9}, {ef, 2, text, 10},
+        {XUI_DOCUMENT_ROOT, 2, gap, 11}, {last, 0, gap, 11}, {image, 1, text, 12},
+        {last, 1, gap, 13}, {XUI_DOCUMENT_ROOT, 3, gap, 14}
+    };
+    for (size_t i = 0; i < COUNT(points); ++i) {
+        xui_doc_position_t position = {.iSize = sizeof(position), .iKind = points[i].kind,
+            .iDocumentId = xuiDocumentGetIdentity(mixed), .iRevision = xuiDocumentGetRevision(mixed),
+            .iNodeId = points[i].id, .iOffset = points[i].offset};
+        xui_doc_range_t collapsed = {position, position};
+        int anchor = -1, caret = -1;
+        REQUIRE(xuiDocumentViewSetSelection(view, &collapsed) == XUI_OK);
+        REQUIRE(xuiEditGetSelection(view, &anchor, &caret) == XUI_OK);
+        if (anchor != points[i].expected || caret != points[i].expected)
+            printf("mixed projection point %zu: got %d/%d, expected %d\n", i, anchor, caret, points[i].expected);
+        check(anchor == points[i].expected && caret == points[i].expected,
+            "mixed semantic position maps to its exact plain-text byte");
+    }
+    REQUIRE(xuiDocumentViewSetDocument(view, document) == XUI_OK);
+    xuiDocumentRelease(mixed);
+}
+
+static void run_projection(xui_widget view, xui_doc_position_t first_text,
+    uint64_t last_text, int paragraphs)
+{
+    static const char initial[] = "alpha beta \xce\xa9 omega\n";
+    static const char following[] = "one independent visual paragraph\n";
+    const char* expected_tail = paragraphs > 1 ? following : initial;
+    size_t tail_start = paragraphs > 1 ? sizeof(initial) - 1 +
+        (size_t)(paragraphs - 2) * (sizeof(following) - 1) : 0;
+    size_t projected_bytes = tail_start + strlen(expected_tail);
+    xui_doc_position_t tail = first_text;
+    tail.iNodeId = last_text;
+    xui_doc_range_t reversed = {tail, tail};
+    reversed.tAnchor.iOffset = 5;
+    reversed.tCaret.iOffset = 1;
+    REQUIRE(xuiDocumentViewSetSelection(view, &reversed) == XUI_OK);
+    double started = milliseconds();
+    const char* plain = xuiEditGetText(view);
+    double build_ms = milliseconds() - started;
+    REQUIRE(plain && strlen(plain) == projected_bytes);
+    check(!memcmp(plain, initial, sizeof(initial) - 1) &&
+        !strcmp(plain + tail_start, expected_tail), "projection content and final separator");
+    int anchor = -1, caret = -1;
+    started = milliseconds();
+    REQUIRE(xuiEditGetSelection(view, &anchor, &caret) == XUI_OK);
+    double mapping_ms = milliseconds() - started;
+    check(anchor == (int)tail_start + 5 && caret == (int)tail_start + 1,
+        "tail mapping preserves reversed endpoints");
+    printf("projection: paragraphs=%d build_ms=%.3f tail_ms=%.3f bytes=%zu\n",
+        paragraphs, build_ms, mapping_ms, projected_bytes);
+    fflush(stdout);
+
+    xui_doc_position_t gap = tail;
+    gap.iNodeId = XUI_DOCUMENT_ROOT;
+    gap.iKind = XUI_DOC_POSITION_GAP;
+    gap.iOffset = (uint64_t)paragraphs - 1;
+    xui_doc_range_t trailing = {gap, gap};
+    trailing.tCaret.iOffset++;
+    REQUIRE(xuiDocumentViewSetSelection(view, &trailing) == XUI_OK);
+    REQUIRE(xuiEditGetSelection(view, &anchor, &caret) == XUI_OK);
+    check(anchor == (int)tail_start && caret == (int)projected_bytes,
+        "root gaps map to last paragraph start and document end");
+    if (paragraphs > 1) {
+        check(build_ms < 1000.0, "cold projection completes within the wide-document budget");
+        check(mapping_ms < 1000.0, "tail mapping completes within the wide-document budget");
+    } else run_mixed_projection(view);
+    printf("projection: checks=%lu failures=%lu\n",
+        (unsigned long)checks, (unsigned long)failures);
+}
+
 static void run_provider(xui_widget view, xui_test_proxy_state_t* proxy,
     xui_doc_position_t first_text, uint64_t last_paragraph, uint64_t last_text, int paragraphs)
 {
@@ -368,9 +471,11 @@ int main(int argc, char** argv)
         if (!strcmp(argv[i], "--large")) mode |= LARGE;
         else if (!strcmp(argv[i], "--descendants")) mode |= DESCENDANTS;
         else if (!strcmp(argv[i], "--provider")) mode |= PROVIDER;
+        else if (!strcmp(argv[i], "--projection")) mode |= PROJECTION;
         else REQUIRE(0 && "unknown option");
     }
     REQUIRE((mode & (DESCENDANTS | PROVIDER)) != (DESCENDANTS | PROVIDER));
+    REQUIRE(!(mode & PROJECTION) || !(mode & (DESCENDANTS | PROVIDER)));
     int paragraphs = mode & LARGE ? 10000 : mode & PROVIDER ? 3 : 1;
     double started = milliseconds();
     lookup_watchdog watch = {0};
@@ -425,6 +530,10 @@ int main(int argc, char** argv)
     REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
     printf("setup: paragraphs=%d ms=%.3f\n", paragraphs, milliseconds() - started);
     fflush(stdout);
+    if (mode & PROJECTION) {
+        run_projection(view, start, last_text, paragraphs);
+        goto cleanup;
+    }
     if (mode & PROVIDER) {
         run_provider(view, &proxy, start, paragraph, last_text, paragraphs);
         goto cleanup;

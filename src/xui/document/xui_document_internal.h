@@ -622,7 +622,7 @@ typedef struct doc_plain_projection {
     uint64_t bytes, capacity, count, span_capacity;
     doc_plain_span* spans;
     xui_doc_position_t origin;
-    int error;
+    int error, ordered_starts;
 } doc_plain_projection;
 int doc_plain_project(xui_document_snapshot, uint32_t, doc_plain_projection*);
 void doc_plain_projection_free(doc_plain_projection*);
