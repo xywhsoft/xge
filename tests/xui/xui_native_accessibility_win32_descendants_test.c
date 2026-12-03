@@ -22,7 +22,7 @@ int main(void) { return 0; }
 
 enum { GET_READS = WM_APP + 1, MUTATE, REPLACE_PROVIDER, RESET, DESTROY, SET_DOCUMENT_MODE,
     BEGIN_CACHE_BUDGET, END_CACHE_BUDGET, SET_TEST_DPI, ENABLE_DOCUMENT_ANCESTOR, REBIND_FIXTURE };
-enum { NAV_DEFAULT, NAV_MEASURE, NAV_DOCUMENT, NAV_SOURCE, NAV_CACHE_BUDGET, NAV_METADATA };
+enum { NAV_DEFAULT, NAV_MEASURE, NAV_DOCUMENT, NAV_SOURCE, NAV_CACHE_BUDGET, NAV_METADATA, NAV_EDITOR };
 static xui_context context;
 static xui_widget source;
 static int branches, mutation, reads;
@@ -414,7 +414,21 @@ static int run_client(HWND window, int width, int mode)
         check_document_metadata(client, walker, root, tree, window);
         goto release_client;
     }
-    bool document_mode = mode == NAV_DOCUMENT || mode == NAV_SOURCE;
+    bool document_mode = mode == NAV_DOCUMENT || mode == NAV_SOURCE || mode == NAV_EDITOR;
+    if (mode == NAV_EDITOR) {
+        IUIAutomationTextPattern* text = NULL;
+        IUIAutomationTextRange* range = NULL;
+        BSTR value = NULL;
+        HR(IUIAutomationElement_GetCurrentPatternAs(tree, UIA_TextPatternId, &IID_IUIAutomationTextPattern, (void**)&text));
+        REQUIRE(text);
+        HR(IUIAutomationTextPattern_get_DocumentRange(text, &range));
+        REQUIRE(range);
+        HR(IUIAutomationTextRange_GetText(range, 15, &value));
+        REQUIRE(value && !wcscmp(value, L"Short paragraph"));
+        SysFreeString(value);
+        IUIAutomationTextRange_Release(range);
+        IUIAutomationTextPattern_Release(text);
+    }
     printf("branches=%d\n", width);
     for (int pass = 0; pass < 3; ++pass) {
         const char* label = pass == 0 ? "children" : pass == 1 ? "descendants first" : "descendants repeated";
@@ -520,6 +534,7 @@ int main(int argc, char** argv)
         return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), atoi(argv[3]), atoi(argv[4]));
     int mode = argc == 3 && !strcmp(argv[1], "--measure") ? NAV_MEASURE :
         argc == 3 && !strcmp(argv[1], "--document") && XUI_ENABLE_DOCUMENT_VIEW ? NAV_DOCUMENT :
+        argc == 3 && !strcmp(argv[1], "--document-editor") && XUI_ENABLE_DOCUMENT_EDITOR ? NAV_EDITOR :
         argc == 2 && !strcmp(argv[1], "--source-mode") && XUI_ENABLE_DOCUMENT_VIEW ? NAV_SOURCE :
         argc == 2 && !strcmp(argv[1], "--metadata") && XUI_ENABLE_DOCUMENT_VIEW ? NAV_METADATA :
         argc == 2 && !strcmp(argv[1], "--cache-budget") ? NAV_CACHE_BUDGET : NAV_DEFAULT;
@@ -546,14 +561,14 @@ int main(int argc, char** argv)
 #if XUI_ENABLE_DOCUMENT_VIEW
     xui_test_proxy_state_t proxy;
     xui_font font = NULL;
-    if (mode == NAV_DOCUMENT || mode == NAV_SOURCE || mode == NAV_METADATA) {
+    if (mode == NAV_DOCUMENT || mode == NAV_SOURCE || mode == NAV_METADATA || mode == NAV_EDITOR) {
         xui_document_transaction t;
         xuiTestProxyInit(&proxy);
         REQUIRE(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
         REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK);
         REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK);
         xui_doc_desc_t create = {.iSize = sizeof(create), .iProfile = XUI_DOCUMENT_MARKDOWN};
-        REQUIRE(xuiDocumentCreate(mode == NAV_DOCUMENT ? NULL : &create, &document) == XUI_OK);
+        REQUIRE(xuiDocumentCreate((mode == NAV_DOCUMENT || mode == NAV_EDITOR) ? NULL : &create, &document) == XUI_OK);
         if (mode == NAV_SOURCE) {
             static const char markdown[] = "Alpha\n\nBravo\n\nCharlie\n\nDelta\n";
             REQUIRE(xuiDocumentLoadMarkdown(document, markdown, sizeof(markdown) - 1) == XUI_OK);
@@ -571,6 +586,13 @@ int main(int argc, char** argv)
             xuiDocumentTxnRelease(t);
         }
         xui_doc_view_desc_t desc = {.iSize = sizeof(desc), .pDocument = document};
+#if XUI_ENABLE_DOCUMENT_EDITOR
+        if (mode == NAV_EDITOR) {
+            xui_doc_editor_desc_t editor = {.iSize = sizeof(editor), .tView = desc};
+            REQUIRE(xuiDocumentEditorCreate(context, &editor, &source) == XUI_OK);
+            REQUIRE(!xuiDocumentEditorGetReadOnly(source));
+        } else
+#endif
         REQUIRE(xuiDocumentViewCreate(context, &desc, &source) == XUI_OK);
         REQUIRE(xuiWidgetSetAccessibleName(source, "Virtual source") == XUI_OK);
         REQUIRE(xuiWidgetSetRect(source, (xui_rect_t){0, 0, 300, 380}) == XUI_OK);
@@ -586,7 +608,7 @@ int main(int argc, char** argv)
     REQUIRE(xuiWidgetCreate(context, &peer) == XUI_OK && xuiWidgetAddChild(root, peer) == XUI_OK);
     REQUIRE(xuiWidgetSetAccessibleName(peer, "Peer target") == XUI_OK);
 #if XUI_ENABLE_DOCUMENT_VIEW
-    if (mode == NAV_DOCUMENT || mode == NAV_SOURCE || mode == NAV_METADATA) {
+    if (mode == NAV_DOCUMENT || mode == NAV_SOURCE || mode == NAV_METADATA || mode == NAV_EDITOR) {
         REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0) == XUI_OK);
         double started = wall_ms();
         xui_accessible_node_t node = {.iSize = sizeof(node)};
