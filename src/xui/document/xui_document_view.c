@@ -594,16 +594,31 @@ static int doc_view_set_scroll(doc_view_data* v, double x, double y)
     double next_x, next_y;
     result = doc_view_layout(v); if (result != XUI_OK) return result;
     content = xuiWidgetGetContentRect(widget);
-    xuiDocumentRendererGetSize(v->renderer, &size, &exact);
+    result = xuiDocumentRendererGetSize(v->renderer, &size, &exact);
+    if (result != XUI_OK) return result;
     next_y = fmin(fmax(0, y), fmax(0, size.height - content.fH));
+    if (y == INFINITY && !exact && next_y != v->scroll_y && content.fH > 0) {
+        /* A cold end viewport can revise estimated heights. Resolve that
+         * neighborhood before committing the offset, not the full document. */
+        for (unsigned pass = 0; pass < 4; ++pass) {
+            double previous = next_y;
+            result = xuiDocumentRendererLayout(v->renderer, fmax(1, content.fW), next_y, content.fH);
+            if (result != XUI_OK) return result;
+            result = xuiDocumentRendererGetSize(v->renderer, &size, &exact);
+            if (result != XUI_OK) return result;
+            next_y = fmax(0, size.height - content.fH);
+            if (next_y == previous || exact) break;
+        }
+    }
     if (x > 0) {
         result = doc_render_cover_x(v->renderer, x + content.fW,
             next_y, content.fH);
         if (result != XUI_OK) return result;
-        xuiDocumentRendererGetSize(v->renderer, &size, &exact);
+        result = xuiDocumentRendererGetSize(v->renderer, &size, &exact);
+        if (result != XUI_OK) return result;
     }
     next_x = fmin(fmax(0, x), fmax(0, size.width - content.fW));
-    next_y = fmin(next_y, fmax(0, size.height - content.fH));
+    next_y = fmin(y == INFINITY ? y : next_y, fmax(0, size.height - content.fH));
     if (next_x == v->scroll_x && next_y == v->scroll_y) return XUI_OK;
     v->scroll_x = next_x; v->scroll_y = next_y;
     return xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -618,6 +633,34 @@ XUI_API int xuiDocumentViewSetScroll(xui_widget widget, double x, double y)
 XUI_API int xuiDocumentViewGetScroll(xui_widget widget, double* x, double* y)
 {
     doc_view_data* v = doc_view_get(widget); if (!v || !x || !y) return XUI_ERROR_INVALID_ARGUMENT; *x = v->scroll_x; *y = v->scroll_y; return XUI_OK;
+}
+static int doc_view_scroll_key(doc_view_data* v, const xui_event_t* event)
+{
+    xui_rect_t content = xuiWidgetGetContentRect(v->widget);
+    double before_x = v->scroll_x, before_y = v->scroll_y;
+    double x = before_x, y = before_y;
+    double step = 16.0, page = content.fH - fmin(step, content.fH / 4.0);
+    uint32_t modifiers = event->iModifiers & (XUI_MOD_SHIFT | XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER);
+    int result;
+    if (content.fW <= 0 || content.fH <= 0) return XUI_OK;
+    if (modifiers && !(modifiers == XUI_MOD_CTRL &&
+        (event->iKey == XUI_KEY_HOME || event->iKey == XUI_KEY_END))) return XUI_OK;
+    switch (event->iKey) {
+        case XUI_KEY_UP: y -= step; break;
+        case XUI_KEY_DOWN: y += step; break;
+        case XUI_KEY_LEFT: x -= step; break;
+        case XUI_KEY_RIGHT: x += step; break;
+        case XUI_KEY_PAGE_UP: y -= page; break;
+        case XUI_KEY_PAGE_DOWN: y += page; break;
+        case XUI_KEY_HOME: y = 0; break;
+        case XUI_KEY_END: y = INFINITY; break;
+        default: return XUI_OK;
+    }
+    if ((x <= 0 && before_x == 0) && (y <= 0 && before_y == 0)) return XUI_OK;
+    result = doc_view_set_scroll(v, x, y);
+    if (result != XUI_OK) return result;
+    return v->scroll_x != before_x || v->scroll_y != before_y ?
+        (int)XUI_EVENT_DISPATCH_STOP : XUI_OK;
 }
 static void doc_view_table_drag(doc_view_data* v, const xui_doc_cell_hit_t* hit);
 int doc_view_drag_autoscroll(doc_view_data* v, double dt)
@@ -1355,6 +1398,9 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
         if (event->iKey == 'C' || event->iKey == 'c') { xuiEditCopy(widget); return XUI_EVENT_DISPATCH_STOP; }
         if (event->iKey == 'A' || event->iKey == 'a') { xuiEditSelectAll(widget); return XUI_EVENT_DISPATCH_STOP; }
     }
+    if (event->iType == XUI_EVENT_KEY_DOWN && is_base_view && !v->desc.bAutoHeight &&
+        xuiGetFocusWidget(xuiWidgetGetContext(widget)) == widget)
+        return doc_view_scroll_key(v, event);
     if (event->iType == XUI_EVENT_POINTER_WHEEL) {
         if (event->iModifiers & XUI_MOD_CTRL) {
             double delta = event->fWheelY != 0 ? event->fWheelY : event->fWheelX;
@@ -1562,7 +1608,8 @@ int doc_view_init(xui_widget widget, void* data, const void* create, void* user)
     v->base_renderer = v->renderer->desc;
     result = xuiDocumentViewSetDocument(widget, desc->pDocument);
     if (result != XUI_OK) { xuiDocumentRendererRelease(v->renderer); v->renderer = NULL; return result; }
-    xuiWidgetSetFocusable(widget, !desc->bDisableSelection); xuiWidgetSetTabStop(widget, !desc->bDisableSelection);
+    xuiWidgetSetFocusable(widget, !desc->bDisableSelection || !desc->bAutoHeight);
+    xuiWidgetSetTabStop(widget, !desc->bDisableSelection || !desc->bAutoHeight);
     result = doc_view_register_edit(widget, 0);
     if (result == XUI_OK) result = xuiWidgetSetCancelAction(widget, doc_view_cancel_action, NULL);
     if (result == XUI_OK) result = xuiWidgetSetEventCallback(widget, doc_view_event, NULL);
