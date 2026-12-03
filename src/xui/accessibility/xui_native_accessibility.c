@@ -1020,14 +1020,28 @@ static native_node* parent_node(native_node* n, const xui_accessible_node_t* a, 
 }
 
 #if XUI_ENABLE_DOCUMENT_VIEW
-static bool document_related_provider(native_node* n, int count, enum xui_native_doc_relation relation,
+static bool indexed_related_provider(native_node* n, int count, enum xui_native_doc_relation relation,
     native_node** out, HRESULT* hr)
 {
     int index;
     uint64_t id;
-    if (!xuiInternalDocumentViewAccessibleRelation(n->widget, n->id, n->index_hint, count, relation, &index, &id))
-        return false;
     *hr = S_OK;
+    if (!xuiInternalDocumentViewAccessibleRelation(n->widget, n->id, n->index_hint, count, relation, &index, &id)) {
+#if XUI_ENABLE_MESSAGE_LIST
+        int status = xuiInternalMessageListAccessibleRelation(n->widget, n->id, n->index_hint, relation, &index, &id);
+        if (status == XUI_ERROR_UNSUPPORTED) return false;
+        if (status != XUI_OK) {
+            *hr = status == XUI_ERROR_OUT_OF_MEMORY ? E_OUTOFMEMORY : (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+            return true;
+        }
+        if (index >= count) {
+            *hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+            return true;
+        }
+#else
+        return false;
+#endif
+    }
     if (index < 0) return true;
     /* The built-in adapter reports the ID and index from the same snapshot. */
     *out = provider_at(n->bridge, n->widget, id, index);
@@ -1041,7 +1055,7 @@ static HRESULT semantic_edge(native_node* parent, int forward, native_node** out
     int count = xuiWidgetGetAccessibleNodeCount(parent->widget);
 #if XUI_ENABLE_DOCUMENT_VIEW
     HRESULT hr;
-    if (document_related_provider(parent, count, forward ? XUI_NATIVE_DOC_FIRST_CHILD : XUI_NATIVE_DOC_LAST_CHILD,
+    if (indexed_related_provider(parent, count, forward ? XUI_NATIVE_DOC_FIRST_CHILD : XUI_NATIVE_DOC_LAST_CHILD,
         out, &hr)) return hr;
 #endif
     for (int i = forward ? 1 : count - 1; i > 0 && i < count; i += forward ? 1 : -1) {
@@ -1123,7 +1137,7 @@ static HRESULT STDMETHODCALLTYPE navigate(IRawElementProviderFragment* p, enum N
         } else {
             int step = direction == NavigateDirection_NextSibling ? 1 : -1;
 #if XUI_ENABLE_DOCUMENT_VIEW
-            if (!document_related_provider(n, count, step > 0 ? XUI_NATIVE_DOC_NEXT_SIBLING :
+            if (!indexed_related_provider(n, count, step > 0 ? XUI_NATIVE_DOC_NEXT_SIBLING :
                 XUI_NATIVE_DOC_PREVIOUS_SIBLING, &result, &hr))
 #endif
             for (int i = n->index_hint + step; i > 0 && i < count; i += step) {

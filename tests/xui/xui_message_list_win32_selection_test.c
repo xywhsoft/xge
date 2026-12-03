@@ -11,13 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { WIDTH = 360, HEIGHT = 240, ROWS = 24, TAIL = ROWS - 1 };
+enum { WIDTH = 360, HEIGHT = 240, ROWS = 24, LARGE_ROWS = 4096 };
 enum { COMMAND = WM_APP + 1 };
-enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, DISABLE, ENABLE, CUSTOM_PROVIDER };
+enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND, DISABLE, ENABLE, CUSTOM_PROVIDER };
 
 static xui_context context;
 static xui_widget list;
 static int failures;
+static int row_count = ROWS;
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "MessageList UIA line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "MessageList UIA setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
@@ -61,11 +62,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 	switch (command) {
 	case TEXT_SELECTION:
 		OK(xuiWidgetPerformAccessibleSelection(list, find_id(1, 0), 0, 5));
-		return xuiMessageListSetSelected(list, TAIL);
+		return xuiMessageListSetSelected(list, row_count - 1);
 	case CELL_SELECTION:
 		OK(xuiWidgetPerformAccessibleAction(list, find_id(2, XUI_ACCESSIBLE_ROLE_CELL),
 			XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL));
-		return xuiMessageListSetSelected(list, TAIL);
+		return xuiMessageListSetSelected(list, row_count - 1);
 	case NO_ROW:
 		return xuiMessageListSetSelected(list, -1);
 	case CHECK_CELL_TEXT: {
@@ -74,6 +75,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 	}
 	case COLLAPSE:
 		return xuiWidgetPerformAccessibleAction(list, find_id(2, 0), XUI_ACCESSIBLE_ACTION_COLLAPSE, NULL);
+	case EXPAND:
+		return xuiWidgetPerformAccessibleAction(list, find_id(2, 0), XUI_ACCESSIBLE_ACTION_EXPAND, NULL);
 	case DISABLE:
 		return xuiWidgetSetEnabled(list, 0);
 	case ENABLE:
@@ -137,6 +140,93 @@ static int is_selected(IUIAutomationSelectionItemPattern* item)
 	return !!flag;
 }
 
+static IUIAutomationElement* walk(IUIAutomationTreeWalker* walker, IUIAutomationElement* from,
+	enum NavigateDirection direction)
+{
+	IUIAutomationElement* to = NULL;
+	switch (direction) {
+	case NavigateDirection_Parent: HR(IUIAutomationTreeWalker_GetParentElement(walker, from, &to)); break;
+	case NavigateDirection_FirstChild: HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, from, &to)); break;
+	case NavigateDirection_LastChild: HR(IUIAutomationTreeWalker_GetLastChildElement(walker, from, &to)); break;
+	case NavigateDirection_PreviousSibling: HR(IUIAutomationTreeWalker_GetPreviousSiblingElement(walker, from, &to)); break;
+	case NavigateDirection_NextSibling: HR(IUIAutomationTreeWalker_GetNextSiblingElement(walker, from, &to)); break;
+	}
+	return to;
+}
+
+static void expect_relative(IUIAutomation* client, IUIAutomationTreeWalker* walker, IUIAutomationElement* from,
+	enum NavigateDirection direction, IUIAutomationElement* expected)
+{
+	IUIAutomationElement* result = walk(walker, from, direction);
+	BOOL same = result == NULL && expected == NULL;
+	if (result && expected) HR(IUIAutomation_CompareElements(client, result, expected, &same));
+	if (!same) printf("unexpected relationship in direction %d\n", direction);
+	CHECK(same);
+	if (result) IUIAutomationElement_Release(result);
+}
+
+static void check_navigation(HWND window, IUIAutomation* client, IUIAutomationElement* view,
+	IUIAutomationElement* first, IUIAutomationElement* tail)
+{
+	IUIAutomationTreeWalker* walker = NULL;
+	IUIAutomationElement *outer, *after, *doc, *head, *table, *last, *row;
+	CONTROLTYPEID type;
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	REQUIRE(walker);
+	expect_relative(client, walker, view, NavigateDirection_FirstChild, first);
+	expect_relative(client, walker, view, NavigateDirection_LastChild, tail);
+	expect_relative(client, walker, tail, NavigateDirection_FirstChild, NULL);
+	expect_relative(client, walker, tail, NavigateDirection_NextSibling, NULL);
+	expect_relative(client, walker, first, NavigateDirection_PreviousSibling, NULL);
+
+	outer = walk(walker, first, NavigateDirection_NextSibling);
+	REQUIRE(outer);
+	after = walk(walker, outer, NavigateDirection_NextSibling);
+	REQUIRE(after);
+	expect_relative(client, walker, after, NavigateDirection_PreviousSibling, outer);
+	doc = walk(walker, outer, NavigateDirection_FirstChild);
+	REQUIRE(doc);
+	HR(IUIAutomationElement_get_CurrentControlType(doc, &type));
+	CHECK(type == UIA_DocumentControlTypeId);
+	expect_relative(client, walker, outer, NavigateDirection_LastChild, doc);
+	expect_relative(client, walker, doc, NavigateDirection_Parent, outer);
+	expect_relative(client, walker, doc, NavigateDirection_NextSibling, NULL);
+	head = walk(walker, doc, NavigateDirection_FirstChild);
+	last = walk(walker, doc, NavigateDirection_LastChild);
+	REQUIRE(head && last);
+	table = walk(walker, head, NavigateDirection_NextSibling);
+	REQUIRE(table);
+	HR(IUIAutomationElement_get_CurrentControlType(table, &type));
+	CHECK(type == UIA_TableControlTypeId);
+	expect_relative(client, walker, table, NavigateDirection_PreviousSibling, head);
+	expect_relative(client, walker, table, NavigateDirection_NextSibling, last);
+	expect_relative(client, walker, last, NavigateDirection_PreviousSibling, table);
+	expect_relative(client, walker, last, NavigateDirection_NextSibling, NULL);
+	expect_relative(client, walker, head, NavigateDirection_PreviousSibling, NULL);
+	row = walk(walker, table, NavigateDirection_FirstChild);
+	REQUIRE(row);
+	expect_relative(client, walker, row, NavigateDirection_Parent, table);
+
+	OK(SendMessageW(window, COMMAND, COLLAPSE, 0));
+	expect_relative(client, walker, outer, NavigateDirection_FirstChild, NULL);
+	expect_relative(client, walker, outer, NavigateDirection_LastChild, NULL);
+	expect_relative(client, walker, outer, NavigateDirection_NextSibling, after);
+	expect_relative(client, walker, after, NavigateDirection_PreviousSibling, outer);
+	OK(SendMessageW(window, COMMAND, EXPAND, 0));
+	expect_relative(client, walker, outer, NavigateDirection_FirstChild, doc);
+	expect_relative(client, walker, outer, NavigateDirection_NextSibling, after);
+	expect_relative(client, walker, view, NavigateDirection_LastChild, tail);
+	IUIAutomationElement_Release(row);
+	IUIAutomationElement_Release(last);
+	IUIAutomationElement_Release(table);
+	IUIAutomationElement_Release(head);
+	IUIAutomationElement_Release(doc);
+	IUIAutomationElement_Release(after);
+	IUIAutomationElement_Release(outer);
+	IUIAutomationTreeWalker_Release(walker);
+	printf("mixed message/document navigation: %d failures so far\n", failures);
+}
+
 static DWORD WINAPI client_thread(void* user)
 {
 	HWND window = user;
@@ -152,7 +242,34 @@ static DWORD WINAPI client_thread(void* user)
 	REQUIRE(host);
 	view = find_named(client, host, L"Message selection");
 	first = find_named(client, view, L"Plain message");
+	if (row_count == LARGE_ROWS) {
+		IUIAutomationTreeWalker* walker = NULL;
+		IUIAutomationElement* child = NULL;
+		ULONGLONG start;
+		HR(IUIAutomation_get_RawViewWalker(client, &walker));
+		REQUIRE(walker);
+		start = GetTickCount64();
+		HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, first, &child));
+		printf("dense first-child query on a leaf: %llu ms\n", GetTickCount64() - start);
+		CHECK(!child);
+		if (child) IUIAutomationElement_Release(child);
+		IUIAutomationTreeWalker_Release(walker);
+		printf("dense FindFirst: searching %d rows for the last row\n", row_count);
+		start = GetTickCount64();
+		tail = find_named(client, view, L"Tail message");
+		const ULONGLONG elapsed = GetTickCount64() - start;
+		printf("dense FindFirst: tail found in %llu ms\n", elapsed);
+		CHECK(elapsed < 20000);
+		IUIAutomationElement_Release(tail);
+		IUIAutomationElement_Release(first);
+		IUIAutomationElement_Release(view);
+		IUIAutomationElement_Release(host);
+		IUIAutomation_Release(client);
+		CoUninitialize();
+		return failures ? 1 : 0;
+	}
 	tail = find_named(client, view, L"Tail message");
+	check_navigation(window, client, view, first, tail);
 	first_item = selection_item(first);
 	tail_item = selection_item(tail);
 	HR(IUIAutomationSelectionItemPattern_get_CurrentSelectionContainer(first_item, &owner));
@@ -194,6 +311,14 @@ static DWORD WINAPI client_thread(void* user)
 	CHECK(only_selected(selection, NULL, "remove selected row"));
 	OK(SendMessageW(window, COMMAND, CUSTOM_PROVIDER, 0));
 	CHECK(only_selected(selection, L"Custom row", "custom provider delegation"));
+	IUIAutomationTreeWalker* walker = NULL;
+	IUIAutomationElement* custom = find_named(client, view, L"Custom row");
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	REQUIRE(walker);
+	expect_relative(client, walker, view, NavigateDirection_FirstChild, custom);
+	expect_relative(client, walker, custom, NavigateDirection_LastChild, NULL);
+	IUIAutomationTreeWalker_Release(walker);
+	IUIAutomationElement_Release(custom);
 
 	IUIAutomationSelectionItemPattern_Release(tail_item);
 	IUIAutomationSelectionItemPattern_Release(first_item);
@@ -207,9 +332,9 @@ static DWORD WINAPI client_thread(void* user)
 	return failures ? 1 : 0;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
-	static const char markdown[] = "| Item |\n| --- |\n| Picked cell |\n";
+	static const char markdown[] = "Before table\n\n| Item |\n| --- |\n| Picked cell |\n\nAfter table\n";
 	const xui_doc_desc_t doc_desc = {.iSize = sizeof(doc_desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.MessageList.Selection"};
@@ -217,26 +342,29 @@ int main(void)
 	xui_font font = NULL;
 	xui_widget root;
 	xui_document document = NULL;
-	xui_message_node_t* rows = calloc(ROWS, sizeof(*rows));
+	xui_message_node_t* rows;
 	HWND window;
 	HANDLE thread;
 	MSG message;
 	DWORD started, result;
 
 	setvbuf(stdout, NULL, _IONBF, 0);
+	if (argc == 2 && !strcmp(argv[1], "--descendants")) row_count = LARGE_ROWS;
+	else REQUIRE(argc == 1);
+	rows = calloc((size_t)row_count, sizeof(*rows));
 	REQUIRE(rows);
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	REQUIRE(RegisterClassW(&wc));
 	window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Message selection",
 		WS_POPUP, 20, 20, WIDTH, HEIGHT, NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window);
-	for (int i = 0; i < ROWS; i++)
+	for (int i = 0; i < row_count; i++)
 		rows[i] = (xui_message_node_t){.iSize = sizeof(*rows), .iType = XUI_MESSAGE_NODE_OTHER,
 			.sText = "message body"};
 	rows[0].sSender = "Plain message";
 	rows[1] = (xui_message_node_t){.iSize = sizeof(*rows), .iType = XUI_MESSAGE_NODE_AUXILIARY,
 		.iFlags = XUI_MESSAGE_NODE_FLAG_COLLAPSIBLE, .sId = "document", .sTitle = "Embedded document"};
-	rows[TAIL].sSender = "Tail message";
+	rows[row_count - 1].sSender = "Tail message";
 	xuiTestProxyInit(&proxy);
 	OK(xuiCreate(&context));
 	OK(xuiSetProxy(context, &proxy.tProxy));
@@ -251,7 +379,7 @@ int main(void)
 	OK(xuiWidgetSetRect(list, (xui_rect_t){20, 20, 320, 180}));
 	OK(xuiWidgetSetAccessibleName(list, "Message selection"));
 	OK(xuiMessageListSetAutoScroll(list, 0));
-	OK(xuiMessageListSetNodes(list, rows, ROWS));
+	OK(xuiMessageListSetNodes(list, rows, row_count));
 	free(rows);
 	OK(xuiDocumentCreate(&doc_desc, &document));
 	OK(xuiDocumentLoadMarkdown(document, markdown, sizeof(markdown) - 1));
@@ -266,7 +394,7 @@ int main(void)
 	REQUIRE(thread);
 	started = GetTickCount();
 	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
-		REQUIRE(GetTickCount() - started < 30000);
+		REQUIRE(GetTickCount() - started < 40000);
 		REQUIRE(MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT) != WAIT_FAILED);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}

@@ -44,6 +44,8 @@ int xuiInternalTableViewAccessibleGridItem(xui_widget, int row, int column, int*
 int xuiInternalMessageListAccessibleSelection(xui_widget, uint64_t* id, int* index);
 /* Only outer message rows belong to the native List's selection. */
 int xuiInternalMessageListAccessibleRow(xui_widget, uint64_t id);
+int xuiInternalMessageListAccessibleRelation(xui_widget, uint64_t id, int source_index,
+    enum xui_native_doc_relation, int* index, uint64_t* target_id);
 #endif
 enum {
     XUI_NATIVE_WINDOW_PRESENT = 1u,

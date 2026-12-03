@@ -33,6 +33,9 @@ typedef struct xui_message_accessible_document_node_t {
 	xui_doc_node_id iDocumentNodeId;
 	uint64_t iAccessibleId;
 	uint64_t iParentAccessibleId;
+#ifdef _WIN32
+	uint32_t iFirstChild, iLastChild, iPreviousSibling, iNextSibling;
+#endif
 	char* sValue;
 } xui_message_accessible_document_node_t;
 
@@ -1809,6 +1812,9 @@ static int __xuiMessageAccessibleSelection(xui_message_list_data_t* pData,
 typedef struct xui_message_accessible_id_map_t {
 	xui_doc_node_id iDocumentNodeId;
 	uint64_t iAccessibleId;
+#ifdef _WIN32
+	uint32_t iProjectionIndex;
+#endif
 } xui_message_accessible_id_map_t;
 
 static int __xuiMessageAccessibleIdMapCompare(const void* pA, const void* pB)
@@ -1819,7 +1825,8 @@ static int __xuiMessageAccessibleIdMapCompare(const void* pA, const void* pB)
 		pLeft->iDocumentNodeId > pRight->iDocumentNodeId ? 1 : 0;
 }
 
-static uint64_t __xuiMessageAccessibleIdMapFind(const xui_message_accessible_id_map_t* arrMap,
+static const xui_message_accessible_id_map_t* __xuiMessageAccessibleIdMapFind(
+	const xui_message_accessible_id_map_t* arrMap,
 	uint64_t iCount, xui_doc_node_id iDocumentNodeId)
 {
 	uint64_t iLow = 0, iHigh = iCount;
@@ -1829,7 +1836,7 @@ static uint64_t __xuiMessageAccessibleIdMapFind(const xui_message_accessible_id_
 		else iHigh = iMid;
 	}
 	return iLow < iCount && arrMap[iLow].iDocumentNodeId == iDocumentNodeId ?
-		arrMap[iLow].iAccessibleId : 0;
+		&arrMap[iLow] : NULL;
 }
 
 static int __xuiMessageAccessibleBuildDocument(xui_message_list_data_t* pData,
@@ -1856,7 +1863,7 @@ static int __xuiMessageAccessibleBuildDocument(xui_message_list_data_t* pData,
 	}
 	iRet = doc_accessible_snapshot_ids(pSnapshot, &arrDocumentIds, &iCount);
 	if ( iRet != XUI_OK ) goto done;
-	if ( iCount > SIZE_MAX / sizeof(*arrNodes) ||
+	if ( iCount >= INT_MAX || iCount > SIZE_MAX / sizeof(*arrNodes) ||
 	     iCount > SIZE_MAX / sizeof(*arrNew) ||
 	     pBinding->iAccessibleNodeCount > SIZE_MAX / sizeof(*arrOld) ) {
 		iRet = XUI_DOC_ERROR_LIMIT; goto done;
@@ -1868,32 +1875,52 @@ static int __xuiMessageAccessibleBuildDocument(xui_message_list_data_t* pData,
 		arrOld = malloc((size_t)pBinding->iAccessibleNodeCount * sizeof(*arrOld));
 		if ( !arrOld ) { iRet = XUI_ERROR_OUT_OF_MEMORY; goto done; }
 		for ( i = 0; i < pBinding->iAccessibleNodeCount; i++ ) {
-			arrOld[i].iDocumentNodeId = pBinding->arrAccessibleNodes[i].iDocumentNodeId;
-			arrOld[i].iAccessibleId = pBinding->arrAccessibleNodes[i].iAccessibleId;
+			arrOld[i] = (xui_message_accessible_id_map_t){
+				.iDocumentNodeId = pBinding->arrAccessibleNodes[i].iDocumentNodeId,
+				.iAccessibleId = pBinding->arrAccessibleNodes[i].iAccessibleId
+			};
 		}
 		qsort(arrOld, (size_t)pBinding->iAccessibleNodeCount,
 			sizeof(*arrOld), __xuiMessageAccessibleIdMapCompare);
 	}
 	iNext = pData->iNextAccessibleId;
 	for ( i = 0; i < iCount; i++ ) {
-		uint64_t iAccessibleId = arrOld ? __xuiMessageAccessibleIdMapFind(arrOld,
-			pBinding->iAccessibleNodeCount, arrDocumentIds[i]) : 0;
+		const xui_message_accessible_id_map_t* pOld = arrOld ? __xuiMessageAccessibleIdMapFind(arrOld,
+			pBinding->iAccessibleNodeCount, arrDocumentIds[i]) : NULL;
+		uint64_t iAccessibleId = pOld ? pOld->iAccessibleId : 0;
 		if ( iAccessibleId == 0 ) {
 			if ( iNext == UINT64_MAX ) { iRet = XUI_DOC_ERROR_LIMIT; goto done; }
 			iAccessibleId = ++iNext;
 		}
 		arrNodes[i].iDocumentNodeId = arrDocumentIds[i];
 		arrNodes[i].iAccessibleId = iAccessibleId;
-		arrNew[i] = (xui_message_accessible_id_map_t){arrDocumentIds[i], iAccessibleId};
+		arrNew[i] = (xui_message_accessible_id_map_t){
+			.iDocumentNodeId = arrDocumentIds[i], .iAccessibleId = iAccessibleId
+		};
+#ifdef _WIN32
+		arrNew[i].iProjectionIndex = (uint32_t)i;
+#endif
 	}
 	qsort(arrNew, (size_t)iCount, sizeof(*arrNew), __xuiMessageAccessibleIdMapCompare);
 	for ( i = 0; i < iCount; i++ ) {
 		doc_node* pDocumentNode = doc_index_get(pSnapshot->state->index, arrDocumentIds[i]);
 		if ( pDocumentNode == NULL ) { iRet = XUI_DOC_ERROR_SCHEMA; goto done; }
-		arrNodes[i].iParentAccessibleId = pDocumentNode->id == DOC_ROOT ?
-			pNode->iAccessibleId : __xuiMessageAccessibleIdMapFind(arrNew,
-				iCount, pDocumentNode->parent);
-		if ( arrNodes[i].iParentAccessibleId == 0 ) { iRet = XUI_DOC_ERROR_SCHEMA; goto done; }
+		if ( pDocumentNode->id == DOC_ROOT ) {
+			arrNodes[i].iParentAccessibleId = pNode->iAccessibleId;
+			continue;
+		}
+		const xui_message_accessible_id_map_t* pParent = __xuiMessageAccessibleIdMapFind(arrNew,
+			iCount, pDocumentNode->parent);
+		if ( pParent == NULL ) { iRet = XUI_DOC_ERROR_SCHEMA; goto done; }
+		arrNodes[i].iParentAccessibleId = pParent->iAccessibleId;
+#ifdef _WIN32
+		/* Relation offsets are one-based, so a zeroed leaf needs no sentinel setup. */
+		xui_message_accessible_document_node_t* pNavigation = &arrNodes[pParent->iProjectionIndex];
+		arrNodes[i].iPreviousSibling = pNavigation->iLastChild;
+		if ( pNavigation->iLastChild ) arrNodes[pNavigation->iLastChild - 1].iNextSibling = (uint32_t)i + 1;
+		else pNavigation->iFirstChild = (uint32_t)i + 1;
+		pNavigation->iLastChild = (uint32_t)i + 1;
+#endif
 	}
 	__xuiMessageAccessibleFreeDocumentNodes(pBinding);
 	pBinding->arrAccessibleNodes = arrNodes;
@@ -2683,17 +2710,10 @@ int xuiInternalMessageListAccessibleRow(xui_widget pWidget, uint64_t iId)
 	return pData ? __xuiMessageFindAccessibleRow(pData, iId) : -1;
 }
 
-int xuiInternalMessageListAccessibleSelection(xui_widget pWidget, uint64_t* pId, int* pIndex)
+static int __xuiMessageAccessibleRowOrdinal(xui_message_list_data_t* pData, int iRow, int* pIndex)
 {
-	xui_message_list_data_t* pData = __xuiMessageBuiltInAccessibleData(pWidget);
-	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
-	if ( pId == NULL || pIndex == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	*pId = 0;
-	*pIndex = -1;
-	const int iRow = pData->iSelected;
-	if ( iRow < 0 || iRow >= pData->iNodeCount ) return XUI_OK;
 	uint64_t iOrdinal = (uint64_t)iRow + 1;
-	/* Only expanded embedded documents before the selected message shift its ordinal. */
+	/* Only expanded embedded documents before this message shift its ordinal. */
 	for ( xui_message_document_binding_t* pBinding = pData->pFirstDocument;
 	      pBinding != NULL && pBinding->iIndex < iRow; pBinding = pBinding->pNextDocument ) {
 		xui_message_node_data_t* pNode = &pData->arrNodes[pBinding->iIndex];
@@ -2706,7 +2726,90 @@ int xuiInternalMessageListAccessibleSelection(xui_widget pWidget, uint64_t* pId,
 	}
 	if ( iOrdinal >= INT_MAX ) return XUI_ERROR_OUT_OF_MEMORY;
 	*pIndex = (int)iOrdinal;
+	return XUI_OK;
+}
+
+int xuiInternalMessageListAccessibleSelection(xui_widget pWidget, uint64_t* pId, int* pIndex)
+{
+	xui_message_list_data_t* pData = __xuiMessageBuiltInAccessibleData(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
+	if ( pId == NULL || pIndex == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	*pId = 0;
+	*pIndex = -1;
+	const int iRow = pData->iSelected;
+	if ( iRow < 0 || iRow >= pData->iNodeCount ) return XUI_OK;
+	int iRet = __xuiMessageAccessibleRowOrdinal(pData, iRow, pIndex);
+	if ( iRet != XUI_OK ) return iRet;
 	*pId = pData->arrNodes[iRow].iAccessibleId;
+	return XUI_OK;
+}
+
+int xuiInternalMessageListAccessibleRelation(xui_widget pWidget, uint64_t iId, int iSourceIndex,
+	enum xui_native_doc_relation eRelation, int* pIndex, uint64_t* pId)
+{
+	xui_message_list_data_t* pData = __xuiMessageBuiltInAccessibleData(pWidget);
+	if ( pData == NULL || (iId != 1 && iSourceIndex <= 0) ) return XUI_ERROR_UNSUPPORTED;
+	*pIndex = -1;
+	*pId = 0;
+	const int bChild = eRelation == XUI_NATIVE_DOC_FIRST_CHILD || eRelation == XUI_NATIVE_DOC_LAST_CHILD;
+	if ( iId == 1 ) {
+		if ( !bChild || !pData->iNodeCount ) return XUI_OK;
+		int iRow = eRelation == XUI_NATIVE_DOC_FIRST_CHILD ? 0 : pData->iNodeCount - 1;
+		int iRet = __xuiMessageAccessibleRowOrdinal(pData, iRow, pIndex);
+		if ( iRet == XUI_OK ) *pId = pData->arrNodes[iRow].iAccessibleId;
+		return iRet;
+	}
+	int iRow;
+	uint64_t iDocumentIndex;
+	int iRet = __xuiMessageAccessibleLocate(pData, iSourceIndex, &iRow, &iDocumentIndex);
+	if ( iRet != XUI_OK ) return iRet;
+	xui_message_node_data_t* pNode = &pData->arrNodes[iRow];
+	xui_message_document_binding_t* pBinding = pNode->pDocumentBinding;
+	if ( iDocumentIndex != UINT64_MAX ) {
+		const xui_message_accessible_document_node_t* pEntry = &pBinding->arrAccessibleNodes[iDocumentIndex];
+		if ( pEntry->iAccessibleId != iId ) return XUI_ERROR_INVALID_STATE;
+		uint32_t iTarget;
+		switch ( eRelation ) {
+		case XUI_NATIVE_DOC_FIRST_CHILD: iTarget = pEntry->iFirstChild; break;
+		case XUI_NATIVE_DOC_LAST_CHILD: iTarget = pEntry->iLastChild; break;
+		case XUI_NATIVE_DOC_NEXT_SIBLING: iTarget = pEntry->iNextSibling; break;
+		case XUI_NATIVE_DOC_PREVIOUS_SIBLING: iTarget = pEntry->iPreviousSibling; break;
+		default: return XUI_ERROR_UNSUPPORTED;
+		}
+		if ( iTarget ) {
+			uint64_t iOrdinal = (uint64_t)iSourceIndex - iDocumentIndex + iTarget - 1;
+			if ( iOrdinal >= INT_MAX ) return XUI_ERROR_OUT_OF_MEMORY;
+			*pIndex = (int)iOrdinal;
+			*pId = pBinding->arrAccessibleNodes[iTarget - 1].iAccessibleId;
+		}
+		return XUI_OK;
+	}
+	if ( pNode->iAccessibleId != iId ) return XUI_ERROR_INVALID_STATE;
+	if ( bChild ) {
+		if ( pBinding == NULL || !__xuiMessageAccessibleDocumentExposed(pNode) ) return XUI_OK;
+		iRet = __xuiMessageAccessibleBuildDocument(pData, pNode);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( pBinding->iAccessibleNodeCount == 0 ) return XUI_OK;
+		if ( iSourceIndex >= INT_MAX - 1 ) return XUI_ERROR_OUT_OF_MEMORY;
+		*pIndex = iSourceIndex + 1;
+		*pId = pBinding->arrAccessibleNodes[0].iAccessibleId;
+		return XUI_OK;
+	}
+	const int bNext = eRelation == XUI_NATIVE_DOC_NEXT_SIBLING;
+	const int iTargetRow = iRow + (bNext ? 1 : -1);
+	if ( iTargetRow < 0 || iTargetRow >= pData->iNodeCount ) return XUI_OK;
+	/* Between adjacent outer rows there is at most one embedded document span. */
+	xui_message_node_data_t* pSpan = bNext ? pNode : &pData->arrNodes[iTargetRow];
+	uint64_t iDistance = 1;
+	if ( pSpan->pDocumentBinding && __xuiMessageAccessibleDocumentExposed(pSpan) ) {
+		iRet = __xuiMessageAccessibleBuildDocument(pData, pSpan);
+		if ( iRet != XUI_OK ) return iRet;
+		iDistance += pSpan->pDocumentBinding->iAccessibleNodeCount;
+	}
+	if ( bNext ? iDistance >= (uint64_t)(INT_MAX - iSourceIndex) : iDistance >= (uint64_t)iSourceIndex )
+		return XUI_ERROR_INVALID_STATE;
+	*pIndex = iSourceIndex + (bNext ? (int)iDistance : -(int)iDistance);
+	*pId = pData->arrNodes[iTargetRow].iAccessibleId;
 	return XUI_OK;
 }
 #endif
