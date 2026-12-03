@@ -1099,19 +1099,29 @@ static int doc_editor_resize_event(doc_editor_data* e, const xui_event_t* event)
     if ((event->iType == XUI_EVENT_POINTER_MOVE || event->iType == XUI_EVENT_POINTER_UP) &&
         (event->iPointerId != e->resize_pointer_id || event->iPointerType != e->resize_pointer_type))
         return XUI_EVENT_DISPATCH_STOP;
-    if (event->iType == XUI_EVENT_POINTER_UP) {
+    if (event->iType == XUI_EVENT_POINTER_UP &&
+        event->iButton && event->iButton != XUI_POINTER_BUTTON_LEFT) {
         doc_editor_cancel_resize(e, !e->view.replaying_input);
         return XUI_EVENT_DISPATCH_STOP;
     }
-    if (event->iType == XUI_EVENT_POINTER_MOVE) {
+    if (event->iType == XUI_EVENT_POINTER_MOVE || event->iType == XUI_EVENT_POINTER_UP) {
+        int finishing = event->iType == XUI_EVENT_POINTER_UP;
+        uint64_t group = e->resize_group;
         double zoom = e->view.renderer->desc.fZoom;
         float width = (float)fmin(1000000, fmax(24,
             e->resize_start_width + (event->fX - e->resize_start_x) / zoom));
-        if (fabs(width - e->resize_current_width) < .001) return XUI_EVENT_DISPATCH_STOP;
-        result = doc_editor_apply_column_width(e, e->resize_table, e->resize_column,
-            width, e->resize_group, 1);
-        if (result != XUI_OK) return result;
-        e->resize_current_width = width; return XUI_EVENT_DISPATCH_STOP;
+        result = XUI_OK;
+        /* The release may be the only event at the final drag position. */
+        if (fabs(width - e->resize_current_width) >= .001) {
+            result = doc_editor_apply_column_width(e, e->resize_table, e->resize_column,
+                width, group, 1);
+            if (!doc_editor_data_alive(w, e)) return XUI_EVENT_DISPATCH_STOP;
+        }
+        if (e->resizing_column && e->resize_group == group) {
+            if (finishing) doc_editor_cancel_resize(e, !e->view.replaying_input);
+            else if (result == XUI_OK) e->resize_current_width = width;
+        }
+        return result == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : result;
     }
     doc_editor_cancel_resize(e, 1); return XUI_ERROR_NOT_FOUND;
 }
