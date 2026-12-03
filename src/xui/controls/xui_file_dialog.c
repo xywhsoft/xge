@@ -152,6 +152,7 @@ struct xui_file_dialog_t {
 
 static int __xuiFileDialogRefreshInternal(xui_file_dialog pDialog, int bRefreshRoots);
 static int __xuiFileDialogSyncRootTree(xui_file_dialog pDialog,const xui_file_dialog_root_t* roots,int count);
+static int __xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir, int* piPathFailure);
 
 static int __xuiFileDialogValid(xui_file_dialog pDialog)
 {
@@ -1714,15 +1715,31 @@ static int __xuiFileDialogResetTransientState(xui_file_dialog pDialog)
 	return iRet;
 }
 
-static int __xuiFileDialogShowPathError(xui_file_dialog pDialog, const char* sPath)
+static int __xuiFileDialogShowPathError(xui_file_dialog pDialog, const char* sPath, int bUnreadable)
 {
+	static const char* const arrUnreadable[XUI_LANGUAGE_COUNT] = {
+		[XUI_LANGUAGE_EN] = "Cannot open folder: %s",
+		[XUI_LANGUAGE_ZH] = "\xE6\x97\xA0\xE6\xB3\x95\xE6\x89\x93\xE5\xBC\x80\xE6\x96\x87\xE4\xBB\xB6\xE5\xA4\xB9\xEF\xBC\x9A%s",
+		[XUI_LANGUAGE_RU] = "\xD0\x9D\xD0\xB5 \xD1\x83\xD0\xB4\xD0\xB0\xD0\xBB\xD0\xBE\xD1\x81\xD1\x8C \xD0\xBE\xD1\x82\xD0\xBA\xD1\x80\xD1\x8B\xD1\x82\xD1\x8C \xD0\xBF\xD0\xB0\xD0\xBF\xD0\xBA\xD1\x83: %s",
+		[XUI_LANGUAGE_JA] = "\xE3\x83\x95\xE3\x82\xA9\xE3\x83\xAB\xE3\x83\x80\xE3\x83\xBC\xE3\x82\x92\xE9\x96\x8B\xE3\x81\x91\xE3\x81\xBE\xE3\x81\x9B\xE3\x82\x93: %s",
+		[XUI_LANGUAGE_FR] = "Impossible d'ouvrir le dossier : %s",
+		[XUI_LANGUAGE_ES] = "No se puede abrir la carpeta: %s"
+	};
 	char sMessage[512];
+	const char* sFormat;
 
 	if ( !__xuiFileDialogValid(pDialog) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	(void)xuiInputSetError(pDialog->pPathInput, 1);
-	snprintf(sMessage, sizeof(sMessage), xuiTranslate(pDialog->pContext, XUI_TR_FILE_PATH_NOT_EXIST_FMT), (sPath != NULL && sPath[0] != 0) ? sPath : xuiTranslate(pDialog->pContext, XUI_TR_FILE_EMPTY));
+	if ( bUnreadable ) {
+		int iLanguage = xuiGetLanguage(pDialog->pContext);
+		sFormat = arrUnreadable[iLanguage >= 0 && iLanguage < XUI_LANGUAGE_COUNT ? iLanguage : XUI_LANGUAGE_EN];
+	} else {
+		sFormat = xuiTranslate(pDialog->pContext, XUI_TR_FILE_PATH_NOT_EXIST_FMT);
+	}
+	snprintf(sMessage, sizeof(sMessage), sFormat,
+		(sPath != NULL && sPath[0] != 0) ? sPath : xuiTranslate(pDialog->pContext, XUI_TR_FILE_EMPTY));
 	xuiInternalUtf8TrimIncomplete(sMessage);
 	if ( pDialog->pPathTip != NULL ) {
 		(void)xuiMsgTipShow(pDialog->pPathTip, XUI_MSGTIP_ICON_ERROR, sMessage, 2.2f);
@@ -2262,7 +2279,7 @@ static int __xuiFileDialogValidatePathInput(xui_file_dialog pDialog, const char*
 {
 	if ( sPath == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( sPath[0] == 0 || xrtDirExists((str)sPath) ) return XUI_OK;
-	(void)__xuiFileDialogShowPathError(pDialog, sPath);
+	(void)__xuiFileDialogShowPathError(pDialog, sPath, 0);
 	return XUI_ERROR_FILE_NOT_FOUND;
 }
 
@@ -2280,10 +2297,15 @@ static int __xuiFileDialogSyncPathInput(xui_file_dialog pDialog)
 	sPath = xuiInputGetText(pDialog->pPathInput);
 	if ( sPath == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pDialog->sCurrentDir == NULL || strcmp(pDialog->sCurrentDir, sPath) != 0 ) {
-		/* SetDirectory validates changed paths before replacing the listing. */
-		iRet = xuiFileDialogSetDirectory(pDialog, sPath);
-		if ( iRet == XUI_ERROR_FILE_NOT_FOUND && __xuiFileDialogValid(pDialog) )
-			(void)__xuiFileDialogShowPathError(pDialog, xuiInputGetText(pDialog->pPathInput));
+		int iPathFailure = XUI_OK;
+		iRet = __xuiFileDialogSetDirectory(pDialog, sPath, &iPathFailure);
+		if ( iPathFailure != XUI_OK && iRet == iPathFailure && __xuiFileDialogValid(pDialog) ) {
+			/* An unusable typed address is an inline rejection, not a dispatch failure. */
+			xrtClearError();
+			(void)__xuiFileDialogShowPathError(pDialog, xuiInputGetText(pDialog->pPathInput),
+				iPathFailure == XUI_ERROR_BACKEND_FAILED);
+			return XUI_ERROR_FILE_NOT_FOUND;
+		}
 	} else {
 		iRet = __xuiFileDialogValidatePathInput(pDialog, sPath);
 	}
@@ -3605,7 +3627,7 @@ XUI_API const char* xuiFileDialogGetFilter(xui_file_dialog pDialog)
 	return (__xuiFileDialogValid(pDialog) && pDialog->sFilter != NULL ? pDialog->sFilter : "");
 }
 
-XUI_API int xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir)
+static int __xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir, int* piPathFailure)
 {
     xui_manager_scope_t managerCall={0};
     int admission=pDialog ? xuiInternalManagerScopeBegin(&pDialog->tOwned,&managerCall):XUI_ERROR_INVALID_ARGUMENT;
@@ -3623,13 +3645,21 @@ XUI_API int xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir)
 	if ( sDir == NULL ) {
 		XUI_FILE_DIALOG_STATUS_RETURN(XUI_ERROR_INVALID_ARGUMENT);
 	}
-	if ( sDir[0] != 0 && !xrtDirExists((str)sDir) ) XUI_FILE_DIALOG_STATUS_RETURN(XUI_ERROR_FILE_NOT_FOUND);
+	if ( sDir[0] != 0 && !xrtDirExists((str)sDir) ) {
+		if ( piPathFailure != NULL ) *piPathFailure = XUI_ERROR_FILE_NOT_FOUND;
+		XUI_FILE_DIALOG_STATUS_RETURN(XUI_ERROR_FILE_NOT_FOUND);
+	}
 	if ( pDialog->tRoots.iRootCount == 0 ) {
 		iRet = __xuiFileDialogBuildRoots(pDialog, NULL);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 	}
 	iRet = __xuiFileDialogBuildEntries(pDialog, sDir, &tEntries);
-	if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
+	if ( iRet != XUI_OK ) {
+		if ( piPathFailure != NULL && (iRet == XUI_ERROR_FILE_NOT_FOUND ||
+		     (iRet == XUI_ERROR_BACKEND_FAILED && !xrtErrorIs(xrtGetError(), XERR_MEMORY))) )
+			*piPathFailure = iRet;
+		XUI_FILE_DIALOG_STATUS_RETURN(iRet);
+	}
 	sNewDir = xrtStrDup(sDir);
 	if ( sNewDir == NULL ) {
 		__xuiFileDialogReleaseEntryStorage(&tEntries);
@@ -3669,6 +3699,11 @@ XUI_API int xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir)
 	if ( sOldName != NULL ) xrtFree(sOldName);
 	__xuiFileDialogReleaseEntryStorage(&tEntries);
 	XUI_FILE_DIALOG_STATUS_RETURN(XUI_OK);
+}
+
+XUI_API int xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir)
+{
+	return __xuiFileDialogSetDirectory(pDialog, sDir, NULL);
 }
 
 XUI_API const char* xuiFileDialogGetDirectory(xui_file_dialog pDialog)

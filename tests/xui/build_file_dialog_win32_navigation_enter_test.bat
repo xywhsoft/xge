@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Usage: build_file_dialog_win32_navigation_enter_test.bat [SDK_DIR] [OUT_DIR] [/build-only]
+rem Usage: build_file_dialog_win32_navigation_enter_test.bat [SDK_DIR] [OUT_DIR] [/build-only ^| --inaccessible-address]
 set "SDK_DIR=%~f1"
 set "OUT_DIR=%~f2"
 cd /d "%~dp0..\.." || exit /b 1
@@ -15,9 +15,13 @@ if exist "%OUT_DIR%" exit /b 1
 mkdir "%OUT_DIR%" || exit /b 1
 copy /b "%SDK_DIR%\xge.dll" "%OUT_DIR%\xge.dll" >nul || exit /b 1
 set "TEST=%OUT_DIR%\xui_file_dialog_win32_navigation_enter_test.exe"
-gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 "-I%SDK_DIR%/source/include" @config/includes.rsp tests\xui\xui_file_dialog_win32_navigation_enter_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -o "%TEST%" -Wl,--no-insert-timestamp -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -loleaut32 -lwinmm -lavrt
+gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 "-I%SDK_DIR%/source/include" @config/includes.rsp tests\xui\xui_file_dialog_win32_navigation_enter_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -o "%TEST%" -Wl,--no-insert-timestamp -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -loleaut32 -lwinmm -lavrt -ladvapi32
 if errorlevel 1 exit /b 1
 if /i "%~3"=="/build-only" exit /b 0
 cd /d "%OUT_DIR%" || exit /b 1
+if /i "%~3"=="--inaccessible-address" (
+    "%TEST%" --inaccessible-address
+    exit /b
+)
 "%TEST%"
 exit /b %errorlevel%

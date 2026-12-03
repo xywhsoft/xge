@@ -3,6 +3,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <aclapi.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -28,6 +29,7 @@ typedef struct result_t {
 } result_t;
 
 static int checks, failures, setup_failure, ran;
+static int test_inaccessible;
 
 #define OK(expr) ((expr) == XUI_OK)
 #define CHECK(expr) (++checks, (expr) ? 1 : (++failures, fprintf(stderr, "line %d: %s\n", __LINE__, #expr), 0))
@@ -218,6 +220,82 @@ static int create_empty_file(const char* path)
 	return 1;
 }
 
+static void inaccessible_address(const fixture_t* f)
+{
+	xui_file_dialog dialog = NULL;
+	result_t log = {0};
+	HANDLE directory = INVALID_HANDLE_VALUE, search = INVALID_HANDLE_VALUE;
+	PSECURITY_DESCRIPTOR original = NULL;
+	PACL original_acl = NULL, denied_acl = NULL;
+	BYTE everyone[SECURITY_MAX_SID_SIZE];
+	DWORD sid_size = sizeof(everyone);
+	EXPLICIT_ACCESSW deny = {0};
+	WIN32_FIND_DATAA data;
+	int restricted = 0, owns_file = 0;
+
+	REQUIRE((owns_file = create_empty_file(CHILD "\\" OLD_NAME)));
+	REQUIRE(open_save(f, &dialog, &log));
+	xui_widget address = xuiFileDialogGetPathInputWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	xui_widget crumb = xuiFileDialogGetPathBreadcrumbWidget(dialog);
+	REQUIRE(tab_to(f, list) && tap(f, VK_DOWN, 0x150) && xuiListViewGetSelected(list) == 0);
+	REQUIRE(edit_address(f, dialog) && OK(xuiInputSetText(address, CHILD)));
+
+	/* Deny only enumeration of this test-owned directory, without denying its attributes. */
+	directory = CreateFileA(CHILD, READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+	REQUIRE(directory != INVALID_HANDLE_VALUE && CreateWellKnownSid(WinWorldSid, NULL, everyone, &sid_size));
+	REQUIRE(GetSecurityInfo(directory, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
+		&original_acl, NULL, &original) == ERROR_SUCCESS);
+	deny.grfAccessPermissions = FILE_LIST_DIRECTORY;
+	deny.grfAccessMode = DENY_ACCESS;
+	BuildTrusteeWithSidW(&deny.Trustee, everyone);
+	REQUIRE(SetEntriesInAclW(1, &deny, original_acl, &denied_acl) == ERROR_SUCCESS);
+	REQUIRE((restricted = SetSecurityInfo(directory, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
+		denied_acl, NULL) == ERROR_SUCCESS));
+	DWORD attributes = GetFileAttributesA(CHILD);
+	REQUIRE(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY));
+	search = FindFirstFileA(CHILD "\\*", &data);
+	REQUIRE(search == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
+	int api_status = xuiFileDialogSetDirectory(dialog, CHILD);
+	xrtClearError();
+	CHECK(api_status == XUI_ERROR_BACKEND_FAILED && !xuiInputGetError(address));
+
+	int dispatched = tap(f, VK_RETURN, ENTER_SCAN);
+	printf("Denied address Enter: direct_status=%d dispatch_ok=%d address_error=%d open=%d callbacks=%d\n",
+		api_status, dispatched, xuiInputGetError(address), xuiFileDialogIsOpen(dialog), log.count);
+	CHECK(dispatched);
+	CHECK(xuiInputGetError(address));
+	CHECK(pending(dialog, &log) && xuiGetFocusWidget(f->context) == address &&
+		xuiWidgetGetVisible(address) && !xuiWidgetGetVisible(crumb) && !strcmp(xuiInputGetText(address), CHILD));
+	CHECK(!strcmp(xuiFileDialogGetDirectory(dialog), FIXTURE) && !strcmp(xuiInputGetText(name), DRAFT) &&
+		xuiListViewGetSelected(list) == 0 && xuiFileDialogGetEntryCount(dialog) == 1 &&
+		!strcmp(xuiFileDialogGetEntryName(dialog, 0), "child"));
+
+	REQUIRE(SetSecurityInfo(directory, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
+		original_acl, NULL) == ERROR_SUCCESS);
+	restricted = 0;
+	REQUIRE(tap(f, VK_RETURN, ENTER_SCAN));
+	CHECK(pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), CHILD) &&
+		xuiGetFocusWidget(f->context) == list && !xuiWidgetGetVisible(address) && xuiWidgetGetVisible(crumb) &&
+		!xuiInputGetError(address) && !strcmp(xuiInputGetText(name), DRAFT) &&
+		xuiListViewGetSelected(list) == -1 && xuiFileDialogGetEntryCount(dialog) == 1 &&
+		!strcmp(xuiFileDialogGetEntryName(dialog, 0), OLD_NAME));
+	REQUIRE(tab_to(f, name) && tap(f, VK_RETURN, ENTER_SCAN));
+	CHECK(!xuiFileDialogIsOpen(dialog) && log.count == 1 && log.code == XUI_FILE_DIALOG_RESULT_OK &&
+		!strcmp(log.path, CHILD "\\" DRAFT ".txt"));
+cleanup:
+	if (restricted) CHECK(SetSecurityInfo(directory, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+		NULL, NULL, original_acl, NULL) == ERROR_SUCCESS);
+	if (search != INVALID_HANDLE_VALUE) FindClose(search);
+	if (directory != INVALID_HANDLE_VALUE) CloseHandle(directory);
+	if (denied_acl) LocalFree(denied_acl);
+	if (original) LocalFree(original);
+	if (dialog) xuiFileDialogDestroy(dialog);
+	if (owns_file) CHECK(DeleteFileA(CHILD "\\" OLD_NAME));
+}
+
 static void reopen_name(const fixture_t* f, int mode)
 {
 	xui_file_dialog dialog = NULL;
@@ -270,14 +348,18 @@ static int frame(void* user)
 	REQUIRE(OK(xuiCreateEx(&desc, &f.context)) && OK(xuiSetProxy(f.context, &proxy.tProxy)) &&
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)));
-	retry_address(&f, ENTER_SCAN);
-	retry_address(&f, KEYPAD | ENTER_SCAN);
-	places_enter(&f);
-	selected_place_enter(&f);
-	REQUIRE((owns_old = create_empty_file(CHILD "\\" OLD_NAME)));
-	REQUIRE((owns_replacement = create_empty_file(CHILD "\\" REPLACEMENT)));
-	reopen_name(&f, XUI_FILE_DIALOG_MODE_OPEN_FILE);
-	reopen_name(&f, XUI_FILE_DIALOG_MODE_SAVE_FILE);
+	if (test_inaccessible) {
+		inaccessible_address(&f);
+	} else {
+		retry_address(&f, ENTER_SCAN);
+		retry_address(&f, KEYPAD | ENTER_SCAN);
+		places_enter(&f);
+		selected_place_enter(&f);
+		REQUIRE((owns_old = create_empty_file(CHILD "\\" OLD_NAME)));
+		REQUIRE((owns_replacement = create_empty_file(CHILD "\\" REPLACEMENT)));
+		reopen_name(&f, XUI_FILE_DIALOG_MODE_OPEN_FILE);
+		reopen_name(&f, XUI_FILE_DIALOG_MODE_SAVE_FILE);
+	}
 	CHECK(xgeInputEventPendingCount() == 0);
 cleanup:
 	if (f.context) xuiDestroy(f.context);
@@ -287,13 +369,15 @@ cleanup:
 	return XGE_OK;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
 	wchar_t name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId()), desktop = NULL;
 	int owns_fixture = 0, owns_child = 0, status = 1;
 	const xge_desc_t desc = {.sTitle = "FileDialog Win32 navigation Enter audit", .iWidth = WIDTH, .iHeight = HEIGHT,
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
+	if (argc == 2 && !strcmp(argv[1], "--inaccessible-address")) test_inaccessible = 1;
+	else if (argc != 1) return 1;
 	REQUIRE((owns_fixture = !!CreateDirectoryA(FIXTURE, NULL)));
 	REQUIRE((owns_child = !!CreateDirectoryA(CHILD, NULL)));
 	swprintf(name, sizeof(name) / sizeof(name[0]), L"XUI-FileDialog-Nav-%lu", GetCurrentProcessId());
@@ -311,7 +395,7 @@ cleanup:
 	}
 	if (owns_child) RemoveDirectoryA(CHILD);
 	if (owns_fixture) RemoveDirectoryA(FIXTURE);
-	printf("FileDialog Win32 navigation Enter: %d checks, %d failures; frame=%d status=%d\n",
-		checks, failures, ran, status);
+	printf("FileDialog Win32 %s: %d checks, %d failures; frame=%d status=%d\n",
+		test_inaccessible ? "inaccessible address" : "navigation Enter", checks, failures, ran, status);
 	return setup_failure || status != XGE_OK || !ran ? 1 : failures ? 2 : 0;
 }
