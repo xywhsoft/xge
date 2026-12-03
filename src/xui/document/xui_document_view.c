@@ -137,6 +137,7 @@ void doc_view_find_invalidate(doc_view_data* v)
 {
     free(v->find_matches); v->find_matches = NULL;
     v->find_count = 0; v->find_active = DOC_NONE; v->find_valid = 0;
+    ++v->find_generation;
 }
 void doc_view_find_query_clear(doc_view_data* v)
 {

@@ -4071,6 +4071,12 @@ XUI_API const char* xuiInputGetText(xui_widget pWidget)
 	return (pData != NULL && pData->sText != NULL) ? pData->sText : "";
 }
 
+uint32_t xuiInternalInputGetTextVersion(xui_widget pWidget)
+{
+	xui_input_data_t* pData = __xuiInputGetData(pWidget);
+	return pData != NULL ? pData->iTextVersion : 0;
+}
+
 XUI_API int xuiInputSetPlaceholder(xui_widget pWidget, const char* sText)
 {
 	xui_input_data_t* pData = __xuiInputGetData(pWidget);

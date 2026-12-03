@@ -20,7 +20,7 @@ typedef struct doc_view_data {
     uint64_t find_pattern_bytes;
     xui_doc_range_t find_scope;
     xui_doc_range_t* find_matches;
-    uint64_t find_count, find_active, find_identity, find_revision;
+    uint64_t find_count, find_active, find_identity, find_revision, find_generation;
     uint32_t find_mode, find_flags;
     int find_valid, find_scope_active;
     xui_doc_table_selection_t table_selection;

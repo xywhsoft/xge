@@ -16,9 +16,9 @@ struct doc_find_ui {
     xui_widget replace_one, replace_all, case_sensitive, whole_word, regex;
     xui_widget selection_only, results, status, scroll;
     xui_font layout_font;
-    uint64_t count, revision, identity, language_revision;
-    uint32_t mode, layout_dpi, layout_style;
-    int replace_mode, dirty, invalid_pattern, layout_valid, position_width;
+    uint64_t count, revision, identity, generation, language_revision;
+    uint32_t mode, layout_dpi, layout_style, query_version, query_flags;
+    int replace_mode, dirty, query_result, query_scoped, layout_valid, position_width;
     xui_size_t layout_viewport;
     char position[48], preview[192];
 };
@@ -91,7 +91,7 @@ static void doc_find_ui_language(doc_find_ui* ui)
     columns[0].bVisibleSet = columns[1].bVisibleSet = 1;
     columns[0].bVisible = columns[1].bVisible = 1;
     (void)xuiTableViewSetColumns(ui->results, columns, 2);
-    if (ui->invalid_pattern) doc_find_ui_status(ui, XUI_ERROR_INVALID_ARGUMENT, 0, 0);
+    if (ui->query_result != XUI_OK) doc_find_ui_status(ui, ui->query_result, 0, 0);
     else if (ui->count) doc_find_ui_status(ui, XUI_OK, ui->count, 0);
 }
 
@@ -396,48 +396,61 @@ static int doc_find_ui_key(xui_widget widget, const xui_event_t* event, void* us
 
 static int doc_find_ui_refresh(doc_find_ui* ui)
 {
+    doc_view_data* view;
     const char* pattern;
-    xui_document document;
     xui_widget editor;
     uint64_t count = 0;
-    int result;
-    if (!ui || !xuiInternalWidgetIsValid(ui->editor)) return XUI_ERROR_INVALID_STATE;
+    uint32_t version, flags;
+    int result, has_pattern, scoped;
+    if (!ui || !(view = doc_view_get(ui->editor))) return XUI_ERROR_INVALID_STATE;
     editor = ui->editor;
+    version = xuiInternalInputGetTextVersion(ui->find);
+    flags = doc_find_ui_flags(ui);
+    scoped = xuiCheckBoxGetChecked(ui->selection_only);
+    /* Selection-only navigation leaves the published result rows intact. */
+    if (!ui->dirty && ui->query_version == version && ui->query_flags == flags &&
+        ui->query_scoped == scoped && ui->generation == view->find_generation &&
+        ui->identity == xuiDocumentGetIdentity(view->document) &&
+        ui->revision == xuiDocumentGetRevision(view->document) &&
+        ui->mode == xuiDocumentViewGetMode(editor))
+        return ui->query_result;
     pattern = xuiInputGetText(ui->find);
-    if (xuiCheckBoxGetChecked(ui->selection_only)) {
+    has_pattern = pattern && *pattern;
+    if (scoped) {
         xui_doc_range_t scope;
-        if (xuiDocumentViewGetFindScope(editor, &scope) != XUI_OK) {
+        result = xuiDocumentViewGetFindScope(editor, &scope);
+        if (result == XUI_ERROR_NOT_FOUND) {
             doc_find_ui_clear_query(ui);
-            ui->count = 0; ui->dirty = 0;
-            (void)xuiTableViewRefreshAdapter(ui->results);
-            doc_find_ui_status(ui, XUI_ERROR_NOT_FOUND, 0, 0);
-            return XUI_ERROR_NOT_FOUND;
+            goto publish;
         }
+        if (result != XUI_OK) return result;
     }
-    if (!pattern || !*pattern) {
+    if (!has_pattern) {
         doc_find_ui_clear_query(ui); result = XUI_OK;
     } else result = xuiDocumentViewSetFindQueryEx(editor, pattern,
-        (uint64_t)strlen(pattern), doc_find_ui_flags(ui));
-    if (!xuiInternalWidgetIsValid(editor)) return XUI_ERROR_INVALID_STATE;
+        (uint64_t)strlen(pattern), flags);
+    if (doc_view_get(editor) != view) return XUI_ERROR_INVALID_STATE;
+    if (version != xuiInternalInputGetTextVersion(ui->find) || flags != doc_find_ui_flags(ui) ||
+        scoped != xuiCheckBoxGetChecked(ui->selection_only))
+        return XUI_ERROR_INVALID_STATE;
     if (result == XUI_ERROR_INVALID_ARGUMENT) {
         doc_find_ui_clear_query(ui);
-        ui->count = 0; ui->dirty = 0; ui->invalid_pattern = 1;
-        (void)xuiTableViewRefreshAdapter(ui->results);
-        doc_find_ui_status(ui, result, 0, 0);
-        return result;
+        goto publish;
     }
     if (result != XUI_OK) return result;
-    if (pattern && *pattern) result = xuiDocumentViewGetFindResultCount(ui->editor, &count);
+    if (has_pattern) result = xuiDocumentViewGetFindResultCount(ui->editor, &count);
     if (result != XUI_OK) return result;
-    ui->count = count; ui->dirty = 0; ui->invalid_pattern = 0;
-    document = xuiDocumentViewGetDocument(ui->editor);
-    ui->identity = xuiDocumentGetIdentity(document);
-    ui->revision = xuiDocumentGetRevision(document);
-    ui->mode = xuiDocumentViewGetMode(ui->editor);
+publish:
+    ui->count = count; ui->dirty = 0; ui->query_result = result;
+    ui->query_version = version; ui->query_flags = flags; ui->query_scoped = scoped;
+    ui->generation = view->find_generation;
+    ui->identity = xuiDocumentGetIdentity(view->document);
+    ui->revision = xuiDocumentGetRevision(view->document);
+    ui->mode = xuiDocumentViewGetMode(editor);
     (void)xuiTableViewRefreshAdapter(ui->results);
-    if (pattern && *pattern) doc_find_ui_status(ui, XUI_OK, count, 0);
+    if (has_pattern || result != XUI_OK) doc_find_ui_status(ui, result, count, 0);
     else (void)xuiLabelSetText(ui->status, "");
-    return XUI_OK;
+    return result;
 }
 
 static void doc_find_ui_action(doc_find_ui* ui, xui_widget button)
@@ -451,12 +464,12 @@ static void doc_find_ui_action(doc_find_ui* ui, xui_widget button)
     int result;
     if (!ui || !xuiInternalWidgetIsValid(ui->editor)) return;
     editor = ui->editor;
-    pattern = xuiInputGetText(ui->find);
-    if (!pattern || !*pattern) return;
-    replacement = xuiInputGetText(ui->replacement);
-    if (!replacement) replacement = "";
     result = doc_find_ui_refresh(ui);
     if (!xuiInternalWidgetIsValid(editor) || result != XUI_OK) return;
+    pattern = xuiInputGetText(ui->find);
+    replacement = xuiInputGetText(ui->replacement);
+    if (!pattern || !*pattern) return;
+    if (!replacement) replacement = "";
     if (xuiCheckBoxGetChecked(ui->selection_only)) {
         result = xuiDocumentViewGetFindScope(editor, &scope);
         if (result != XUI_OK) return;
@@ -486,19 +499,17 @@ static void doc_find_ui_action(doc_find_ui* ui, xui_widget button)
     }
     if (!xuiInternalWidgetIsValid(editor)) return;
     if (result == XUI_OK) {
-        ui->dirty = 1;
+        doc_view_data* view;
         result = doc_find_ui_refresh(ui);
         if (!xuiInternalWidgetIsValid(editor) || result != XUI_OK) return;
         if (button == ui->replace_all) doc_find_ui_status(ui, XUI_OK, count, 1);
         else {
-            uint64_t i;
-            for (i = 0; i < ui->count && i < INT_MAX; i++) {
-                int active = 0;
-                if (xuiDocumentViewGetFindResult(ui->editor, i, &match, &active) == XUI_OK && active) {
-                    (void)xuiTableViewSetSelectedRow(ui->results, (int)i);
-                    (void)xuiTableViewEnsureCellVisible(ui->results, (int)i, 0);
-                    break;
-                }
+            doc_find_ui_status(ui, XUI_OK, ui->count, 0);
+            view = doc_view_get(editor);
+            if (view && view->find_active < ui->count && view->find_active < INT_MAX) {
+                int row = (int)view->find_active;
+                (void)xuiTableViewSetSelectedRow(ui->results, row);
+                (void)xuiTableViewEnsureCellVisible(ui->results, row, 0);
             }
         }
     } else doc_find_ui_status(ui, result, 0, 0);
@@ -685,17 +696,11 @@ int doc_find_ui_open(xui_widget editor, doc_find_ui** slot, int replace)
 
 void doc_find_ui_update(doc_find_ui* ui)
 {
-    xui_document document;
     if (!ui || !xuiInternalWidgetIsValid(ui->editor) ||
-        !xuiInternalWidgetIsValid(ui->window)) return;
-    if (xuiWindowIsOpen(ui->window)) (void)doc_find_ui_layout(ui);
+        !xuiInternalWidgetIsValid(ui->window) || !xuiWindowIsOpen(ui->window)) return;
+    (void)doc_find_ui_layout(ui);
     doc_find_ui_readonly(ui);
-    document = xuiDocumentViewGetDocument(ui->editor);
-    if (!document) return;
-    if (ui->dirty || ui->identity != xuiDocumentGetIdentity(document) ||
-        ui->revision != xuiDocumentGetRevision(document) ||
-        ui->mode != xuiDocumentViewGetMode(ui->editor))
-        (void)doc_find_ui_refresh(ui);
+    if (xuiDocumentViewGetDocument(ui->editor)) (void)doc_find_ui_refresh(ui);
 }
 
 xui_widget doc_find_ui_window(doc_find_ui* ui)

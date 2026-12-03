@@ -48,6 +48,7 @@ int xuiInternalScrollFrameCreatePart(xui_widget pOwner,xui_widget* ppWidget,cons
 int xuiInternalScrollViewCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_scroll_view_desc_t* pDesc);
 int xuiInternalInputCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_input_desc_t* pDesc);
 xui_font xuiInternalInputGetFontOverride(xui_widget pWidget);
+uint32_t xuiInternalInputGetTextVersion(xui_widget pWidget);
 /* Internal observer: may queue notifications but must not mutate the editor. */
 typedef void (*xui_internal_input_text_changing_proc)(xui_widget pOwner, xui_widget pInput, const char* sBefore);
 int xuiInternalInputSetTextChanging(xui_widget pWidget, xui_internal_input_text_changing_proc onChanging);
