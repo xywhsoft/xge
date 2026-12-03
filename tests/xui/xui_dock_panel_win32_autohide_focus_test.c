@@ -71,11 +71,11 @@ static void check_typed(fixture* f, const char* action, const char* expected)
 	CHECK(focused && strcmp(first, "") == 0 && strcmp(second, expected) == 0);
 }
 
-static void check_overlay_hits(fixture* f, xui_rect_t dock, const xui_dock_window_info_t* info)
+static void check_overlay_hits(fixture* f, xui_rect_t dock, const xui_dock_window_info_t* info, int region)
 {
 	xui_rect_t overlay = xuiDockPanelGetAutoHideExpandRect(f->dock);
 	POINT covered = {(LONG)(overlay.fX + overlay.fW * 0.5f), 0};
-	POINT exposed = {(LONG)(overlay.fX + overlay.fW + 24), 0};
+	POINT exposed = {(LONG)(region == XUI_DOCK_PANEL_REGION_RIGHT ? overlay.fX - 24 : overlay.fX + overlay.fW + 24), 0};
 	xui_dock_hit_t hit;
 	POINT title = {(LONG)(overlay.fX + 12), (LONG)(overlay.fY + 8)};
 	POINT pin = center(xuiWidgetGetWorldRect(info->pPinButtonWidget));
@@ -123,6 +123,7 @@ cleanup:
 
 static int frame(void* user)
 {
+	int region = user ? *(const int*)user : XUI_DOCK_PANEL_REGION_LEFT;
 	fixture f = {0};
 	xui_test_proxy_state_t proxy;
 	xui_widget root = NULL, document = NULL;
@@ -159,7 +160,7 @@ static int frame(void* user)
 		OK(xuiWidgetSetLayoutType(f.client, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiDockPanelAddWindow(f.dock, "Tool", f.client, &f.tool_id)) &&
 		add_input(&f, 12, &f.first) && add_input(&f, 52, &f.second) &&
-		OK(xuiDockPanelDockWindow(f.dock, f.tool_id, XUI_DOCK_PANEL_REGION_LEFT,
+		OK(xuiDockPanelDockWindow(f.dock, f.tool_id, region,
 			XUI_DOCK_PANEL_SIDE_FILL, 0.25f, NULL)) &&
 		OK(xuiLayout(f.context)) && OK(xuiDockPanelAutoHideWindow(f.dock, f.tool_id)) &&
 		OK(xuiLayout(f.context)) && pump(&f));
@@ -173,7 +174,7 @@ static int frame(void* user)
 		xuiDockPanelGetAutoHideExpandedWindow(f.dock) == f.tool_id &&
 		xuiGetFocusWidget(f.context) == f.first);
 	if (user) {
-		check_overlay_hits(&f, dock, &info);
+		check_overlay_hits(&f, dock, &info, region);
 		goto cleanup;
 	}
 	second = center(xuiWidgetGetWorldRect(f.second));
@@ -253,8 +254,10 @@ cleanup:
 
 int main(int argc, char** argv)
 {
-	int overlay_hit = argc == 2 && strcmp(argv[1], "--overlay-hit") == 0;
-	if (argc != 1 && !overlay_hit) return 2;
+	int overlay_region;
+	if (argc == 2 && !strcmp(argv[1], "--overlay-hit")) overlay_region = XUI_DOCK_PANEL_REGION_LEFT;
+	else if (argc == 2 && !strcmp(argv[1], "--overlay-right-hit")) overlay_region = XUI_DOCK_PANEL_REGION_RIGHT;
+	else if (argc != 1) return 2;
 	wchar_t name[64], dll[MAX_PATH];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	swprintf(name, sizeof(name) / sizeof(name[0]), L"XUI-DockPanel-Focus-%lu", GetCurrentProcessId());
@@ -269,7 +272,7 @@ int main(int argc, char** argv)
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
 	int status = xgeInit(&desc);
 	if (status == XGE_OK) {
-		status = xgeRun(frame, overlay_hit ? &overlay_hit : NULL);
+		status = xgeRun(frame, argc == 2 ? &overlay_region : NULL);
 		xgeUnit();
 	}
 	SetThreadDesktop(original);
