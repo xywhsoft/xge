@@ -278,12 +278,19 @@ static BOOL offscreen(IUIAutomationElement* element)
 	return value;
 }
 
-static int hitMatches(IUIAutomation* client, POINT point, IUIAutomationElement* target)
+static int hitMatches(IUIAutomation* client, HWND window, POINT point, IUIAutomationElement* target)
 {
 	IUIAutomationElement* hit = NULL;
+	CHECK(WindowFromPoint(point) == window);
 	HR(IUIAutomation_ElementFromPoint(client, point, &hit));
-	int same = hit && sameElement(client, hit, target);
-	if ( hit ) IUIAutomationElement_Release(hit);
+	CHECK(hit != NULL);
+	DWORD hostPid = 0;
+	int hitPid = 0;
+	CHECK(GetWindowThreadProcessId(window, &hostPid));
+	HR(IUIAutomationElement_get_CurrentProcessId(hit, &hitPid));
+	CHECK((DWORD)hitPid == hostPid);
+	int same = sameElement(client, hit, target);
+	IUIAutomationElement_Release(hit);
 	return same;
 }
 
@@ -333,27 +340,27 @@ static int checkSharedClip(IUIAutomation* client, IUIAutomationElement* host, HW
 	int failed = 0;
 	EXPECT_CLIP(EqualRect(&expected, &full));
 	EXPECT_CLIP(!offscreen(item) && offscreen(hidden));
-	EXPECT_CLIP(hitMatches(client, inside, item));
-	EXPECT_CLIP(!hitMatches(client, outsideInner, item));
+	EXPECT_CLIP(hitMatches(client, window, inside, item));
+	EXPECT_CLIP(!hitMatches(client, window, outsideInner, item));
 	EXPECT_CLIP(EqualRect(&expectedEdge, &edgeBounds) && !offscreen(edge));
-	EXPECT_CLIP(hitMatches(client, scaledPoint(origin, 396, 152), edge));
-	EXPECT_CLIP(!hitMatches(client, scaledPoint(origin, 406, 152), edge));
+	EXPECT_CLIP(hitMatches(client, window, scaledPoint(origin, 396, 152), edge));
+	EXPECT_CLIP(!hitMatches(client, window, scaledPoint(origin, 406, 152), edge));
 	CHECK(SendMessageW(window, AUDIT_OP, CHECK_LAYOUT, 0));
 	CHECK(SendMessageW(window, AUDIT_OP, SET_FIXTURE_CLIP, 48));
 	RECT partial = boundingRect(item), expectedPartial = expected;
 	expectedPartial.right = scaledPoint(origin, 72, 32).x;
 	EXPECT_CLIP(EqualRect(&expectedPartial, &partial) && !offscreen(item));
-	EXPECT_CLIP(hitMatches(client, inside, item));
-	EXPECT_CLIP(!hitMatches(client, clippedPoint, item));
+	EXPECT_CLIP(hitMatches(client, window, inside, item));
+	EXPECT_CLIP(!hitMatches(client, window, clippedPoint, item));
 	CHECK(SendMessageW(window, AUDIT_OP, SET_FIXTURE_CLIP, 24));
 	RECT empty = boundingRect(item);
 	EXPECT_CLIP(emptyRect(empty) && offscreen(item));
-	EXPECT_CLIP(!hitMatches(client, inside, item));
+	EXPECT_CLIP(!hitMatches(client, window, inside, item));
 	checkFound(client, app, L"App overflow item", item);
 	CHECK(SendMessageW(window, AUDIT_OP, SET_FIXTURE_CLIP, 125));
 	RECT restored = boundingRect(item);
 	EXPECT_CLIP(EqualRect(&expected, &restored) && !offscreen(item));
-	EXPECT_CLIP(hitMatches(client, clippedPoint, item));
+	EXPECT_CLIP(hitMatches(client, window, clippedPoint, item));
 	printf("Scaled app item width %ld -> %ld -> %ld -> %ld (expected 95 -> 25 -> 0 -> 95); viewport edge width %ld (expected 10)\n",
 		full.right - full.left, partial.right - partial.left, empty.right - empty.left, restored.right - restored.left,
 		edgeBounds.right - edgeBounds.left);
@@ -366,13 +373,13 @@ static int checkSharedClip(IUIAutomation* client, IUIAutomationElement* host, HW
 		actionPoint.y > popupBounds.top && actionPoint.y < popupBounds.bottom &&
 		actionPoint.x > frameBounds.left && actionPoint.x < frameBounds.right &&
 		actionPoint.y > frameBounds.top && actionPoint.y < frameBounds.bottom);
-	CHECK(hitMatches(client, actionPoint, action));
+	CHECK(hitMatches(client, window, actionPoint, action));
 	CHECK(SendMessageW(window, AUDIT_OP, SET_FIXTURE_CLIP, 24));
 	RECT ownerClipped = boundingRect(popup);
-	CHECK(EqualRect(&popupBounds, &ownerClipped) && !offscreen(popup) && hitMatches(client, actionPoint, action));
+	CHECK(EqualRect(&popupBounds, &ownerClipped) && !offscreen(popup) && hitMatches(client, window, actionPoint, action));
 	CHECK(SendMessageW(window, AUDIT_OP, CLOSE_POPUP, 0));
 	checkFound(client, host, L"Clip audit Popup", NULL);
-	CHECK(hitMatches(client, scaledPoint(origin, 228, 28), frame));
+	CHECK(hitMatches(client, window, scaledPoint(origin, 228, 28), frame));
 	puts("PASS host bounds, Window/Popup overlay geometry and stacking, and no query-time layout or text measurement");
 	IUIAutomationElement_Release(action);
 	IUIAutomationElement_Release(popup);
@@ -565,20 +572,20 @@ static int runClient(HWND window, int inProcess)
 	EXPECT_CLIP(childClipped.left == childBefore.left && childClipped.right == clipped.right &&
 		childClipped.top == childBefore.top && childClipped.bottom == childBefore.bottom);
 	EXPECT_CLIP(!offscreen(content[0]) && !offscreen(header[0]));
-	EXPECT_CLIP(hitMatches(client, kept, content[0]));
-	EXPECT_CLIP(!hitMatches(client, removed, content[0]));
+	EXPECT_CLIP(hitMatches(client, window, kept, content[0]));
+	EXPECT_CLIP(!hitMatches(client, window, removed, content[0]));
 	CHECK(SendMessageW(window, AUDIT_OP, CLIP, 1));
 	RECT childEmpty = boundingRect(content[0]);
 	EXPECT_CLIP(emptyRect(childEmpty));
 	EXPECT_CLIP(offscreen(content[0]) && offscreen(header[0]));
-	EXPECT_CLIP(!hitMatches(client, kept, content[0]));
+	EXPECT_CLIP(!hitMatches(client, window, kept, content[0]));
 	checkFound(client, accordion, L"First action", content[0]);
 	checkFound(client, accordion, L"First header", header[0]);
 	CHECK(SendMessageW(window, AUDIT_OP, UNCLIP, 0));
 	RECT restored = boundingRect(header[0]), childRestored = boundingRect(content[0]);
 	EXPECT_CLIP(EqualRect(&before, &restored) && EqualRect(&childBefore, &childRestored));
 	EXPECT_CLIP(!offscreen(content[0]) && !offscreen(header[0]));
-	EXPECT_CLIP(hitMatches(client, removed, content[0]));
+	EXPECT_CLIP(hitMatches(client, window, removed, content[0]));
 	printf("UIA clipped header width %ld -> %ld -> %ld; generic child width %ld -> %ld -> %ld -> %ld\n",
 		before.right - before.left, clipped.right - clipped.left, restored.right - restored.left,
 		childBefore.right - childBefore.left, childClipped.right - childClipped.left,
@@ -699,9 +706,17 @@ static int runClient(HWND window, int inProcess)
 	return failed ? 1 : 0;
 }
 
+typedef struct local_client {
+	HWND window;
+	HDESK desktop;
+} local_client;
+
 static DWORD WINAPI clientThread(void* raw)
 {
-	return (DWORD)runClient(raw, 1);
+	const local_client* client = raw;
+	/* The host moved to this desktop; a new worker can start on the default one. */
+	CHECK(SetThreadDesktop(client->desktop));
+	return (DWORD)runClient(client->window, 1);
 }
 
 static HANDLE startRemoteClient(HWND window, wchar_t* desktopName)
@@ -771,7 +786,8 @@ int main(int argc, char** argv)
 	OK(xuiDispatchPendingEvents(f.context));
 
 	DWORD started = GetTickCount(), result;
-	HANDLE client = inProcess ? CreateThread(NULL, 0, clientThread, window, 0, NULL) : startRemoteClient(window, desktopName);
+	local_client local = {window, desktop};
+	HANDLE client = inProcess ? CreateThread(NULL, 0, clientThread, &local, 0, NULL) : startRemoteClient(window, desktopName);
 	MSG message;
 	CHECK(client);
 	while ( WaitForSingleObject(client, 0) == WAIT_TIMEOUT ) {
