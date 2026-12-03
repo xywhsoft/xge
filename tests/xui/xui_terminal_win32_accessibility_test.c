@@ -217,6 +217,9 @@ static DWORD WINAPI client_thread(void* argument)
 	HR(IUIAutomationTextPattern_get_DocumentRange(text, &updated));
 	CHECK(range_text(updated, L"five+", false));
 	REQUIRE(SendMessageW(window, WM_APP, HISTORY_BUDGET, 0) == 1);
+	IUIAutomationTextRange_Release(updated);
+	HR(IUIAutomationTextPattern_get_DocumentRange(text, &updated));
+	CHECK(range_text(updated, L"abcdefgh", false));
 	REQUIRE(SendMessageW(window, WM_APP, DESTROY, 0) == 1);
 	stale = NULL;
 	CHECK(IUIAutomationTextRange_GetText(updated, -1, &stale) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && !stale);
