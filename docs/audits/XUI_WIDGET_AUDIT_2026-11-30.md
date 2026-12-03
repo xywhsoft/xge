@@ -1530,3 +1530,18 @@ ListView 完整的原生 `SelectionItem.Select` 仍待解决：Windows 在上述
 后续静态复核确认两个待修复项：DocumentView 视觉模式的根节点是 Document，但 Windows 桥接器仅给 TextBox 发送 `TextSelectionChanged`；ComboBox 的弹层目前被公开为普通 Menu，UIA 能调用命令但不能读取已提交的选项或通过 `SelectionItem` 选中条目。补测分别以独立只读视图的文本选区事件，以及高亮与已提交选项隔离、关闭后旧条目退役为验收条件。两者尚无新的原生运行证据，不计入本批验收。
 
 本批新增验收共享 Document 模型；其余三个组件仍按专项跟踪。完整控件级 Windows 自动化验收为 **42/66**。
+
+## 第一百零三批：原生选区、弹层选项与图画布滚入
+
+三个子智能体并行检查 ComboBox、TextEdit 和 FlowGraph；主线负责 DocumentView 及原生桥接。生产对照为第 102 批 `2a3d8f74` 的 Windows 发布 DLL。
+
+| 控件 | 缺陷与修复 | Windows 验证 |
+| --- | --- | --- |
+| DocumentView | Windows 桥接允许有 TextPattern 的 Document 发出 [`TextSelectionChanged`](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supportdocumentcontroltype#required-events)，继续屏蔽受保护文本，不把选区变化作为内容变更。 `42e2fc5c` | 两个只读视图共享一份文档；进程外分别使用 TextPattern 和程序接口改选区。旧版小样本和 10,000 段样本各漏两次事件，候选各自三轮均为零失败；每个视图仅收到自身事件，UTF-16 选区准确且不改文本修订。大样本测试不等同于全树 UIA 查询预算。 |
+| FlowGraph | UIA 滚入按实际可见画布定位节点和连线；完全裁掉时不改平移，重复定位不再写模型或使绘制失效。 `81be2f4c` | 同一 Win32 探针旧版 6/12、候选 12/12，含 2× 与最小缩放、全遮挡及 32 次重复滚入。后者旧版有 32 次模型修订，候选为 0，脏标记为 0；14 个伴随用例通过。 |
+| TextEdit | 对已激活的零宽结果，连续查找沿结果向前或向后移动；没有活动结果的首次查找和显式起点仍为包含式，当前替换沿用原语义。 `b38bb2cf` | 同一离屏控件输入探针旧版 11 处失败、候选 113/113。覆盖 Enter、F3、Shift、按钮、UTF-8 边界、匹配重叠及搜索范围环回，另有十项伴随回归。未通过真实 Win32 消息驱动本专项；共享 Find 在 `aa|b*` 等另一路径仍有旧缺陷。 |
+| ComboBox | 展开时在控件下公开原生单选 List 和 ListItem，不在 Overlay 重复暴露弹层外壳。高亮只移动焦点，SelectionItem 操作走 ComboBox 的提交逻辑；关闭和数据替换会退役旧条目，普通菜单语义不改。 `31891055` | 同一模型和 Win32 私有桌面探针均从旧版退出 2 到候选退出 0。原生覆盖树父子方向、已选项查询、增删选、禁用项、关闭重开及旧条目；模型另覆盖通知、编辑型、选择回调重入及数据替换。13 个伴随回归通过。新探针的 UIA 客户端为同进程 MTA；跨进程通知和坐标命中仍待专项。 |
+
+最终合并 DLL 从提交快照重编五个翻译单元，6,576 个命名导出及序号不变。Windows 回归 **235/235**，包含 1,280 张原生弹层图像。六个定向模式用相同 EXE 在旧版与合并版各跑三轮，36 次结果均符合预期。严格编译检查覆盖 `UI_MIN`、禁用 ComboBox 及其依赖方、禁用 MenuBar 和禁用文档视图。
+
+四项均为专项修复。完整控件级 Windows 自动化验收仍为 **42/66**。
