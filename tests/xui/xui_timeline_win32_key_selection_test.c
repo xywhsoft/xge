@@ -4,6 +4,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -70,6 +71,176 @@ static int click(HWND window, xui_context context, WPARAM modifiers, LPARAM poin
 {
 	return mouse(window, context, WM_LBUTTONDOWN, MK_LBUTTON | modifiers, point) &&
 		mouse(window, context, WM_LBUTTONUP, modifiers, point);
+}
+
+typedef struct context_probe {
+	xui_context context;
+	xui_timeline_hit_t opening;
+	xui_timeline_hit_t command;
+	int opens, commands, value;
+	int moveFocus, removeLayer, callbackResult;
+} context_probe;
+
+static int context_opening(xui_widget timeline, const xui_timeline_hit_t* hit, void* user)
+{
+	context_probe* probe = user;
+	probe->opening = *hit;
+	++probe->opens;
+	if (probe->moveFocus) probe->callbackResult = xuiSetFocusWidget(probe->context, NULL);
+	if (probe->removeLayer) probe->callbackResult = xuiTimeLineViewRemoveLayer(timeline, hit->iLayer);
+	return 1;
+}
+
+static void context_command(xui_widget timeline, int value, const xui_timeline_hit_t* hit, void* user)
+{
+	context_probe* probe = user;
+	(void)timeline;
+	probe->command = *hit;
+	probe->value = value;
+	++probe->commands;
+}
+
+static int clipped_context_menu(HWND window, xui_context context, xui_widget timeline,
+	context_probe* probe, int row)
+{
+	int checks = 0, failures = 0;
+	const int target = 2, pointerX = 20 + HEADER + target * CELL + 5, pointerY = 54;
+	const float fixedOffset = row * 20 + 40;
+	xui_widget popup;
+	xui_rect_t anchor;
+	float x = 0, y = 0;
+	REQUIRE(OK(xuiTimeLineViewSetLayerHeight(timeline, row, 220)) &&
+		OK(xuiWidgetSetRect(timeline, (xui_rect_t){20, HEIGHT - 80, TIMELINE_WIDTH, 130})) &&
+		OK(xuiLayout(context)) && OK(xuiTimeLineViewSetCurrentFrame(timeline, target)) &&
+		OK(xuiTimeLineViewSetOffset(timeline, 0, fixedOffset)) &&
+		OK(xuiTimeLineViewGetOffset(timeline, &x, &y)) && x == 0 && y == fixedOffset);
+	const int opens = probe->opens;
+	const int changes = xuiTimeLineViewGetChangeCount(timeline);
+	const int repetitions = 8;
+	int anchors = 0, returns = 0;
+	for (int i = 0; i < repetitions; ++i) {
+		REQUIRE(send_key(window, context, VK_APPS, 0x15d, 0, 0));
+		popup = xuiOverlayTop(context);
+		if (popup) {
+			anchor = xuiPopupGetAnchorRect(popup);
+			anchors += anchor.fX == pointerX - 5 && anchor.fY == HEIGHT;
+		}
+		REQUIRE(send_key(window, context, VK_ESCAPE, 0x01, 0, 0));
+		returns += xuiOverlayTop(context) == NULL && xuiGetFocusWidget(context) == timeline;
+	}
+	CHECK(anchors == repetitions);
+	CHECK(returns == repetitions);
+	CHECK(probe->opens == opens + repetitions && probe->opening.iLayer == row && probe->opening.iFrame == target);
+	CHECK(OK(xuiTimeLineViewGetOffset(timeline, &x, &y)) && x == 0 && y == fixedOffset &&
+		xuiTimeLineViewGetChangeCount(timeline) == changes);
+	printf("Clipped tall row: %d/%d anchors, TimelineView change delta=%d\n", anchors, repetitions,
+		xuiTimeLineViewGetChangeCount(timeline) - changes);
+
+	REQUIRE(OK(xuiWidgetSetRect(timeline, (xui_rect_t){20, HEIGHT - 24, TIMELINE_WIDTH, 130})) &&
+		OK(xuiLayout(context)) && send_key(window, context, VK_APPS, 0x15d, 0, 0));
+	CHECK(xuiOverlayTop(context) == NULL && probe->opens == opens + repetitions);
+	if (xuiOverlayTop(context)) REQUIRE(send_key(window, context, VK_ESCAPE, 0x01, 0, 0));
+
+	REQUIRE(OK(xuiWidgetSetRect(timeline, (xui_rect_t){20, 20, TIMELINE_WIDTH, 130})) &&
+		OK(xuiLayout(context)) && OK(xuiTimeLineViewSetOffset(timeline, 0, 0)));
+	const int pointerOpens = probe->opens;
+	const LPARAM point = MAKELPARAM(pointerX, pointerY);
+	REQUIRE(mouse(window, context, WM_RBUTTONDOWN, MK_RBUTTON, point) &&
+		mouse(window, context, WM_RBUTTONUP, 0, point));
+	popup = xuiOverlayTop(context);
+	anchor = popup ? xuiPopupGetAnchorRect(popup) : (xui_rect_t){0};
+	CHECK(popup && anchor.fX == pointerX && anchor.fY == pointerY);
+	CHECK(probe->opens == pointerOpens + 1 && probe->opening.iLayer == 0 && probe->opening.iFrame == target);
+	if (popup) REQUIRE(send_key(window, context, VK_ESCAPE, 0x01, 0, 0));
+	printf("Win32 clipped and pointer context menu: %d/%d assertions passed\n", checks - failures, checks);
+	return failures ? 1 : 0;
+cleanup:
+	return 2;
+}
+
+static int keyboard_context_menu(HWND window, xui_context context, xui_widget timeline)
+{
+	const int target = 70, row = 11;
+	int checks = 0, failures = 0;
+	float x = 0, y = 0;
+	context_probe probe = {.context = context};
+	xui_timeline_layer_t layer;
+	xui_timeline_frame_t frameData;
+	xui_widget popup = NULL;
+	REQUIRE(OK(xuiTimeLineViewSetContextMenu(timeline, context_opening, context_command, &probe)) &&
+		OK(xuiSetFocusWidget(context, timeline)));
+	REQUIRE(send_key(window, context, VK_APPS, 0x15d, 1, 0));
+	CHECK(probe.opens == 0 && xuiOverlayTop(context) == NULL);
+	for (int i = 0; i <= row; ++i) REQUIRE(OK(xuiTimeLineViewAddLayer(timeline, "Track", NULL)));
+	REQUIRE(OK(xuiLayout(context)) && OK(xuiTimeLineViewGetLayer(timeline, row, &layer)));
+	/* Down changes the active row; reset both scroll axes without changing the target. */
+	for (int i = 0; i < row; ++i) REQUIRE(send_key(window, context, VK_DOWN, 0x150, 0, 0));
+	REQUIRE(OK(xuiTimeLineViewSetCurrentFrame(timeline, target)) && OK(xuiTimeLineViewSetOffset(timeline, 0, 0)));
+	const int selection = xuiTimeLineViewGetSelectionChangeCount(timeline);
+	const int playhead = xuiTimeLineViewGetCurrentFrameChangeCount(timeline);
+	xui_widget scroll = xuiTimeLineViewGetFrameWidget(timeline);
+	xui_rect_t world = xuiWidgetGetWorldRect(scroll);
+	xui_rect_t viewport = xuiScrollFrameGetViewportRect(scroll);
+	viewport.fX += world.fX;
+	viewport.fY += world.fY;
+
+	REQUIRE(send_key(window, context, VK_APPS, 0x15d, 3, 0));
+	CHECK(probe.opens == 1 && probe.opening.iFrame == target &&
+		probe.opening.iLayer == row && probe.opening.iLayerId == layer.iId);
+	CHECK(OK(xuiTimeLineViewGetOffset(timeline, &x, &y)) && x > 0 && y > 0);
+	const float cellX = viewport.fX + target * CELL - x;
+	const float cellY = viewport.fY + (row + 1) * 20 - y;
+	CHECK(cellX >= viewport.fX && cellX + CELL <= viewport.fX + viewport.fW &&
+		cellY > viewport.fY && cellY <= viewport.fY + viewport.fH);
+	popup = xuiOverlayTop(context);
+	CHECK(popup && xuiOverlayGetOwner(popup) == timeline);
+	if (popup) {
+		xui_rect_t anchor = xuiPopupGetAnchorRect(popup);
+		printf("Menu key: offset=(%.1f,%.1f) anchor=(%.1f,%.1f), expected cell=(%.1f,%.1f)\n",
+			x, y, (double)anchor.fX, (double)anchor.fY, cellX, cellY);
+		CHECK(anchor.fX >= viewport.fX && anchor.fX < viewport.fX + viewport.fW &&
+			anchor.fY > viewport.fY && anchor.fY <= viewport.fY + viewport.fH);
+		CHECK(fabsf(anchor.fX - cellX) < 0.01f && fabsf(anchor.fY - cellY) < 0.01f);
+	}
+	REQUIRE(send_key(window, context, VK_ESCAPE, 0x01, 0, 0));
+	CHECK(xuiOverlayTop(context) == NULL && xuiGetFocusWidget(context) == timeline && probe.commands == 0);
+
+	REQUIRE(send_key(window, context, VK_F10, 0x44, 3, 1));
+	CHECK(probe.opens == 2 && xuiOverlayTop(context) != NULL);
+	float warmedX = 0, warmedY = 0;
+	CHECK(OK(xuiTimeLineViewGetOffset(timeline, &warmedX, &warmedY)) && warmedX == x && warmedY == y);
+	CHECK(xuiTimeLineViewGetSelectionChangeCount(timeline) == selection &&
+		xuiTimeLineViewGetCurrentFrameChangeCount(timeline) == playhead);
+	REQUIRE(send_key(window, context, VK_RETURN, 0x1c, 1, 0));
+	CHECK(probe.commands == 1 && probe.value == XUI_TIMELINE_MENU_FRAME_INSERT &&
+		probe.command.iLayerId == layer.iId && probe.command.iFrame == target);
+	CHECK(OK(xuiTimeLineViewGetFrame(timeline, row, target, &frameData)) &&
+		frameData.iType == XUI_TIMELINE_FRAME_NORMAL);
+	CHECK(xuiOverlayTop(context) == NULL && xuiGetFocusWidget(context) == timeline);
+
+	probe.moveFocus = 1;
+	REQUIRE(send_key(window, context, VK_APPS, 0x15d, 0, 0));
+	CHECK(probe.opens == 3 && OK(probe.callbackResult));
+	CHECK(xuiOverlayTop(context) == NULL && xuiGetFocusWidget(context) == NULL);
+	if (xuiOverlayTop(context)) REQUIRE(send_key(window, context, VK_ESCAPE, 0x01, 0, 0));
+	probe.moveFocus = 0;
+	probe.removeLayer = 1;
+	REQUIRE(OK(xuiSetFocusWidget(context, timeline)) && send_key(window, context, VK_APPS, 0x15d, 0, 0));
+	CHECK(probe.opens == 4 && OK(probe.callbackResult) && xuiTimeLineViewGetLayerCount(timeline) == row);
+	CHECK(xuiOverlayTop(context) == NULL && probe.commands == 1);
+	probe.removeLayer = 0;
+	REQUIRE(send_key(window, context, VK_APPS, 0x15d, 0, 0));
+	CHECK(probe.opens == 5 && xuiOverlayTop(context) != NULL && probe.opening.iLayer == row - 1);
+	REQUIRE(OK(xuiTimeLineViewRemoveLayer(timeline, row - 1)) && send_key(window, context, VK_RETURN, 0x1c, 0, 0));
+	CHECK(xuiOverlayTop(context) == NULL && probe.commands == 1 && xuiGetFocusWidget(context) == timeline);
+	const int clipped = clipped_context_menu(window, context, timeline, &probe, row - 2);
+	REQUIRE(clipped != 2);
+	REQUIRE(OK(xuiTimeLineViewSetContextMenu(timeline, NULL, NULL, NULL)));
+	printf("Win32 keyboard context menu: %d/%d assertions passed\n", checks - failures, checks);
+	return failures || clipped ? 1 : 0;
+cleanup:
+	(void)xuiTimeLineViewSetContextMenu(timeline, NULL, NULL, NULL);
+	return 2;
 }
 
 static int ruler_playhead_visible(xui_widget timeline, const char* key, int frame)
@@ -247,7 +418,7 @@ cleanup:
 	return status;
 }
 
-static int run(HWND window)
+static int run(HWND window, int menu_only)
 {
 	const xui_timeline_view_desc_t desc = {.iSize=sizeof(desc), .iFrameCount=LAST + 1,
 		.fLayerHeaderWidth=HEADER, .fFrameWidth=CELL, .fRowHeight=20, .fRulerHeight=24};
@@ -263,6 +434,10 @@ static int run(HWND window)
 		OK(xuiSetRootWidget(context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	REQUIRE(OK(xuiTimeLineViewCreate(context, &timeline, &desc)) && OK(xuiWidgetAddChild(root, timeline)) &&
 		OK(xuiWidgetSetRect(timeline, (xui_rect_t){20, 20, TIMELINE_WIDTH, 130})) && OK(xuiLayout(context)));
+	if (menu_only) {
+		status = keyboard_context_menu(window, context, timeline);
+		goto cleanup;
+	}
 	playhead_status = keyboard_playhead(window, context, timeline, "new, no layers");
 	REQUIRE(playhead_status != 2);
 	REQUIRE(OK(xuiTimeLineViewAddLayer(timeline, "Temporary", NULL)) && OK(xuiLayout(context)));
@@ -310,30 +485,34 @@ cleanup:
 	return status;
 }
 
+typedef struct native_run { int result, menu_only; } native_run;
+
 static int frame(void* user)
 {
+	native_run* test = user;
 	HWND window = xgePlatformNativeHandle();
-	if (window && IsWindow(window)) *(int*)user = run(window);
+	if (window && IsWindow(window)) test->result = run(window, test->menu_only);
 	xgeQuit();
 	return XGE_OK;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
 	const xge_desc_t desc = {.iWidth=WIDTH, .iHeight=HEIGHT, .iFlags=XGE_INIT_OFFSCREEN,
 		.iRunMode=XGE_RUN_GAME_LOOP, .sTitle="TimelineView keyboard and pointer selection test"};
 	char name[64];
-	int result = 2;
+	native_run test = {.result = 2, .menu_only = argc == 2 && strcmp(argv[1], "--context-menu") == 0};
+	if (argc != 1 && !test.menu_only) return 2;
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	snprintf(name, sizeof(name), "XUI-TimelineView-Selection-%lu", GetCurrentProcessId());
 	HDESK desktop = CreateDesktopA(name, NULL, NULL, 0, GENERIC_ALL, NULL);
 	if (!desktop || !SetThreadDesktop(desktop)) {
 		fprintf(stderr, "Private desktop unavailable (%lu)\n", GetLastError());
 	} else if (xgeInit(&desc) == XGE_OK) {
-		if (xgeRun(frame, &result) != XGE_OK) result = 2;
+		if (xgeRun(frame, &test) != XGE_OK) test.result = 2;
 		xgeUnit();
 		(void)SetThreadDesktop(original);
 	}
 	if (desktop) CloseDesktop(desktop);
-	return result;
+	return test.result;
 }

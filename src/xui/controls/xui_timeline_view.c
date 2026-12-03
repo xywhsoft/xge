@@ -2358,7 +2358,8 @@ static xui_widget __xuiTimeLineMenuForHit(const xui_timeline_view_data_t* pData,
 	return NULL;
 }
 
-static int __xuiTimeLineOpenContextMenuAt(xui_widget pWidget, xui_timeline_view_data_t* pData, const xui_timeline_hit_t* pHit, float fX, float fY)
+static int __xuiTimeLineOpenContextMenuAt(xui_widget pWidget, xui_timeline_view_data_t* pData,
+	const xui_timeline_hit_t* pHit, float fX, float fY, int bKeyboard)
 {
 	xui_context pContext;
 	xui_widget pMenu;
@@ -2372,6 +2373,7 @@ static int __xuiTimeLineOpenContextMenuAt(xui_widget pWidget, xui_timeline_view_
 	tHit = *pHit;
 	pMenu = __xuiTimeLineMenuForHit(pData, pHit);
 	(void)__xuiTimeLineCloseMenus(pData);
+	if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_OK;
 	if ( pMenu == NULL ) return XUI_OK;
 	iRet = __xuiTimeLineSyncMenuFonts(pData, __xuiTimeLineResolveFont(pWidget, pData->pFont));
 	if ( iRet != XUI_OK ) return iRet;
@@ -2390,6 +2392,7 @@ static int __xuiTimeLineOpenContextMenuAt(xui_widget pWidget, xui_timeline_view_
 		if ( !__xuiTimeLineAlive(pContext, pWidget, pData) ) return XUI_OK;
 		if ( !bOpen || !__xuiTimeLineCanInteract(pWidget) || pData->iChangeCount != iGeneration ) return XUI_OK;
 	}
+	if ( bKeyboard && xuiGetFocusWidget(pContext) != pWidget ) return XUI_OK;
 	return xuiMenuOpenAt(pMenu, pWidget, fX, fY);
 }
 
@@ -2518,24 +2521,47 @@ static void __xuiTimeLineMenuSelect(xui_widget pMenu, int iIndex, int iValue, vo
 
 static int __xuiTimeLineKeyboardContextMenu(xui_widget pWidget, xui_timeline_view_data_t* pData)
 {
+	xui_context pContext = xuiWidgetGetContext(pWidget);
 	xui_timeline_hit_t tHit = {0};
 	xui_rect_t tViewport;
 	xui_rect_t tWorld;
+	xui_rect_t tAnchor;
 	float fOffsetX;
 	float fOffsetY;
 	int iRet;
-	if ( pData->iLayerCount <= 0 ) return XUI_OK;
+	if ( pData->iLayerCount <= 0 || xuiGetFocusWidget(pContext) != pWidget ) return XUI_OK;
 	tHit.iType = XUI_TIMELINE_HIT_FRAME;
 	tHit.iLayer = __xuiTimeLineClampInt(pData->iActiveLayer, 0, pData->iLayerCount - 1);
 	tHit.iLayerId = pData->arrLayers[tHit.iLayer].iId;
 	tHit.iFrame = __xuiTimeLineClampInt(pData->iCurrentFrame, 0, pData->iTotalFrames - 1);
 	tHit.iSpanId = -1;
-	__xuiTimeLineScrollOffset(pData, &fOffsetX, &fOffsetY);
 	tViewport = __xuiTimeLineViewportRect(pWidget, pData);
+	if ( tViewport.fW <= 0 || tViewport.fH <= 0 ) return XUI_EVENT_DISPATCH_STOP;
+	__xuiTimeLineScrollOffset(pData, &fOffsetX, &fOffsetY);
 	tHit.tRect = __xuiTimeLineCellRect(pData, tViewport, tHit.iLayer, tHit.iFrame, fOffsetX, fOffsetY);
+	tAnchor = xuiInternalRectIntersect(tHit.tRect, tViewport);
+	/* A partly visible cell already has an anchor. Oversized rows need not scroll on every open. */
+	if ( tAnchor.fW <= 0 || tAnchor.fH <= 0 ) {
+		const uint32_t iGeneration = pData->iInteractionGeneration;
+		iRet = __xuiTimeLineEnsureFrameVisible(pWidget, pData, tHit.iLayer, tHit.iFrame);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiTimeLineInteractionContinues(pContext, pWidget, pData, iGeneration) ||
+		     xuiGetFocusWidget(pContext) != pWidget || tHit.iLayer >= pData->iLayerCount ||
+		     pData->arrLayers[tHit.iLayer].iId != tHit.iLayerId || pData->iActiveLayer != tHit.iLayer ||
+		     pData->iCurrentFrame != tHit.iFrame ) return XUI_EVENT_DISPATCH_STOP;
+		tViewport = __xuiTimeLineViewportRect(pWidget, pData);
+		__xuiTimeLineScrollOffset(pData, &fOffsetX, &fOffsetY);
+		tHit.tRect = __xuiTimeLineCellRect(pData, tViewport, tHit.iLayer, tHit.iFrame, fOffsetX, fOffsetY);
+		tAnchor = xuiInternalRectIntersect(tHit.tRect, tViewport);
+	}
 	tWorld = xuiWidgetGetWorldRect(pWidget);
+	tAnchor.fX += tWorld.fX;
+	tAnchor.fY += tWorld.fY;
+	tAnchor = xuiInternalRectIntersect(tAnchor,
+		xuiInternalWidgetVisibleWorldRect(pData->pViewport, xuiWidgetGetWorldRect(pData->pViewport)));
+	if ( tAnchor.fW <= 0 || tAnchor.fH <= 0 ) return XUI_EVENT_DISPATCH_STOP;
 	iRet = __xuiTimeLineOpenContextMenuAt(pWidget, pData, &tHit,
-		tWorld.fX + tHit.tRect.fX, tWorld.fY + tHit.tRect.fY + tHit.tRect.fH);
+		tAnchor.fX, tAnchor.fY + tAnchor.fH, 1);
 	return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 }
 
@@ -2570,7 +2596,7 @@ static int __xuiTimeLineContextMenu(xui_widget pWidget, xui_timeline_view_data_t
 			}
 		}
 	}
-	iRet = __xuiTimeLineOpenContextMenuAt(pWidget, pData, &tHit, pEvent->fX, pEvent->fY);
+	iRet = __xuiTimeLineOpenContextMenuAt(pWidget, pData, &tHit, pEvent->fX, pEvent->fY, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	return XUI_EVENT_DISPATCH_STOP;
 }
