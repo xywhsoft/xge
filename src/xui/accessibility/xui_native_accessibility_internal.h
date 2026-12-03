@@ -96,6 +96,7 @@ int xuiInternalCascaderModifyAccessibleSelection(xui_widget, uint64_t id, bool a
 int xuiInternalCascaderResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
 #endif
 #if XUI_ENABLE_TREE_VIEW
+int xuiInternalTreeViewModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
 int xuiInternalTreeViewResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
 #endif
 #if XUI_ENABLE_INVENTORY_GRID

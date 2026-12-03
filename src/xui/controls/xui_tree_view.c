@@ -2641,6 +2641,11 @@ static int __xuiTreeViewAccessibleGet(xui_widget pWidget, int iIndex,
 }
 
 #if defined(_WIN32)
+enum {
+	XUI_TREE_VIEW_ACCESSIBLE_ADD_SELECTION = 0x100,
+	XUI_TREE_VIEW_ACCESSIBLE_REMOVE_SELECTION
+};
+
 int xuiInternalTreeViewResolveAccessibleSelection(xui_widget pWidget, uint64_t* pId, int* pIndex)
 {
 	if ( !xuiInternalWidgetIsValid(pWidget) || pWidget->onAccessibleGet != __xuiTreeViewAccessibleGet ||
@@ -2650,6 +2655,45 @@ int xuiInternalTreeViewResolveAccessibleSelection(xui_widget pWidget, uint64_t* 
 	*pId = iNode >= 0 ? __xuiTreeViewAccessibleItemId(pData, iNode) : 0;
 	*pIndex = iNode + 1;
 	return XUI_OK;
+}
+
+static int __xuiTreeViewAccessibleMembership(xui_widget pWidget, xui_tree_view_data_t* pData,
+	uint64_t iNodeId, bool bAdd)
+{
+	const uint32_t iProviderGeneration = pWidget->iAccessibleProviderGeneration;
+	bool bRevealed = false, bInvalidated = false;
+	for (;;) {
+		if ( !__xuiTreeViewWidgetAlive(pWidget, pData) || pWidget->iAccessibleProviderGeneration != iProviderGeneration )
+			return XUI_ERROR_NOT_FOUND;
+		int iNode = __xuiTreeViewFindAccessibleItem(pData, iNodeId);
+		if ( iNode < 0 ) return XUI_ERROR_NOT_FOUND;
+		if ( !xuiInternalAccessibilityCanAct(pWidget) || !pData->arrNodes[iNode].bEnabled )
+			return XUI_ERROR_INVALID_STATE;
+		int iItemId = pData->arrNodes[iNode].iId;
+		int iBefore = pData->iSelectedId;
+		if ( bAdd && iBefore >= 0 ) return iBefore == iItemId ? XUI_OK : XUI_ERROR_INVALID_STATE;
+		if ( !bAdd && iBefore != iItemId ) return XUI_OK;
+		/* A hidden add can expand a branch and invoke a drag-leave callback.
+		 * Resolve the retained ID again before writing to the model. */
+		if ( bAdd && pData->arrIndex[iNode].iVisible < 0 ) {
+			if ( bRevealed ) return XUI_ERROR_INVALID_STATE;
+			int iRet = xuiTreeViewEnsureVisible(pWidget, iItemId);
+			if ( iRet != XUI_OK ) return iRet;
+			bRevealed = true;
+			continue;
+		}
+		if ( !bInvalidated ) {
+			int iRet = __xuiTreeViewInvalidateRows(pWidget, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			bInvalidated = true;
+			continue;
+		}
+		pData->iSelectedId = bAdd ? iItemId : -1;
+		pData->iChangeCount++;
+		__xuiTreeViewQueueSelectionChange(pWidget, pData, iBefore);
+		if ( bAdd ) __xuiTreeViewNotifySelect(pWidget, pData, iItemId);
+		return XUI_OK;
+	}
 }
 #endif
 
@@ -2671,6 +2715,12 @@ static int __xuiTreeViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) :
 			XUI_ERROR_UNSUPPORTED;
 	}
+#if defined(_WIN32)
+	if ( iAction == XUI_TREE_VIEW_ACCESSIBLE_ADD_SELECTION || iAction == XUI_TREE_VIEW_ACCESSIBLE_REMOVE_SELECTION ) {
+		return __xuiTreeViewAccessibleMembership(pWidget, pData, iNodeId,
+			iAction == XUI_TREE_VIEW_ACCESSIBLE_ADD_SELECTION);
+	}
+#endif
 	iNode = __xuiTreeViewFindAccessibleItem(pData, iNodeId);
 	if ( iNode < 0 ) return XUI_ERROR_NOT_FOUND;
 	if ( !pData->arrNodes[iNode].bEnabled ) return XUI_ERROR_INVALID_STATE;
@@ -2728,6 +2778,17 @@ static int __xuiTreeViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	}
 	return XUI_OK;
 }
+
+#if defined(_WIN32)
+int xuiInternalTreeViewModifyAccessibleSelection(xui_widget pWidget, uint64_t iNodeId, bool bAdd)
+{
+	if ( !xuiInternalWidgetIsValid(pWidget) || pWidget->onAccessibleAction != __xuiTreeViewAccessibleAction )
+		return XUI_ERROR_UNSUPPORTED;
+	if ( !xuiInternalAccessibilityCanAct(pWidget) ) return XUI_ERROR_INVALID_STATE;
+	return xuiWidgetPerformAccessibleAction(pWidget, iNodeId, bAdd ? XUI_TREE_VIEW_ACCESSIBLE_ADD_SELECTION :
+		XUI_TREE_VIEW_ACCESSIBLE_REMOVE_SELECTION, NULL);
+}
+#endif
 
 static int __xuiTreeViewInitViewport(xui_widget pWidget, xui_tree_view_data_t* pData)
 {

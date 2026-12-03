@@ -1565,6 +1565,10 @@ static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_i
             if (status == XUI_ERROR_UNSUPPORTED)
                 status = xuiInternalCascaderModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
 #endif
+#if XUI_ENABLE_TREE_VIEW
+            if (status == XUI_ERROR_UNSUPPORTED)
+                status = xuiInternalTreeViewModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
+#endif
 #if XUI_ENABLE_COMBOBOX
             if (status == XUI_ERROR_UNSUPPORTED)
                 status = xuiInternalMenuWin32ModifyComboSelection(n->widget, n->id, operation == ITEM_ADD);

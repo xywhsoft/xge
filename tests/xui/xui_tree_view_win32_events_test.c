@@ -18,8 +18,11 @@
 #define OK(e) REQUIRE((e) == XUI_OK)
 
 enum { STEP = WM_APP + 1 };
-enum { ENTER_CONTROL, ENTER_TREE, FOCUS_CHILD, INSERT_VISIBLE, REVEAL, REORDER, REFRESH, DROP_SELECTION, EMPTY, FLUSH };
-enum { CONTROL, TREE, FOLDER, CHILD, PEER, SELECTION, STRUCTURE, EXPANDED, COLLAPSED, SELECTED_ITEM, EXTRA, COUNTERS };
+enum { ENTER_CONTROL, ENTER_TREE, FOCUS_CHILD, INSERT_VISIBLE, REVEAL, REORDER, REFRESH,
+       DROP_SELECTION, EMPTY, FLUSH, COLLAPSE_FOLDER, DISABLE_CHILD };
+enum { CONTROL, TREE, FOLDER, CHILD, PEER, SELECTION, STRUCTURE, EXPANDED, COLLAPSED,
+       SELECTED_ITEM, REMOVED_CHILD, REMOVED_PEER, EXTRA, COUNTERS };
+enum { MODE_EVENTS, MODE_SCALE, MODE_MEMBERSHIP };
 static const wchar_t* const names[] = {L"Tree audit control", L"Tree events audit", L"Folder", L"Child", L"Peer"};
 static const xui_tree_view_node_t nodes[] = {
     {.iId = 10, .iParent = -1, .sText = "Folder", .bExpanded = 1, .bEnabled = 1},
@@ -31,10 +34,10 @@ static xui_widget tree, control;
 static DWORD provider_pid;
 static volatile LONG counters[COUNTERS];
 static unsigned checks, failures, dataset;
-static int selection_scale;
+static int mode;
 
 static int node_count(xui_widget widget, void* user)
-{ (void)widget; (void)user; return selection_scale ? 16384 : dataset <= 1 ? 3 : dataset == 2 ? 2 : 0; }
+{ (void)widget; (void)user; return mode == MODE_SCALE ? 16384 : dataset <= 1 ? 3 : dataset == 2 ? 2 : 0; }
 
 static int node_at(xui_widget widget, int index, xui_tree_view_node_t* out, void* user)
 {
@@ -68,6 +71,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
     case REFRESH: OK(xuiTreeViewRefreshAdapter(tree)); break;
     case DROP_SELECTION: dataset = 2; OK(xuiTreeViewRefreshAdapter(tree)); break;
     case EMPTY: dataset = 3; OK(xuiTreeViewRefreshAdapter(tree)); break;
+    case COLLAPSE_FOLDER: OK(xuiTreeViewSetNodeExpanded(tree, 10, 0)); break;
+    case DISABLE_CHILD: OK(xuiTreeViewSetNodeEnabled(tree, 20, 0)); break;
     case FLUSH: break;
     default: REQUIRE(0);
     }
@@ -112,10 +117,14 @@ static HRESULT STDMETHODCALLTYPE on_selection(IUIAutomationEventHandler* self, I
     int code = EXTRA;
     (void)self;
     if (event == UIA_Selection_InvalidatedEventId) code = SELECTION;
-    if (event == UIA_SelectionItem_ElementSelectedEventId) {
+    if (event == UIA_SelectionItem_ElementSelectedEventId || event == UIA_SelectionItem_ElementRemovedFromSelectionEventId) {
         BSTR name = NULL;
-        if (SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name && !wcscmp(name, names[CHILD]))
-            code = SELECTED_ITEM;
+        if (SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name) {
+            if (!wcscmp(name, names[CHILD]))
+                code = event == UIA_SelectionItem_ElementSelectedEventId ? SELECTED_ITEM : REMOVED_CHILD;
+            else if (event == UIA_SelectionItem_ElementRemovedFromSelectionEventId && !wcscmp(name, names[PEER]))
+                code = REMOVED_PEER;
+        }
         SysFreeString(name);
     }
     InterlockedIncrement(&counters[code]);
@@ -165,12 +174,8 @@ static void step(HWND window, WPARAM action)
     REQUIRE(SendMessageTimeoutW(window, STEP, action, 0, SMTO_ABORTIFHUNG, 5000, &result) && result == 1);
 }
 
-static int report_events(HWND window, const char* label, int focus_target, int selected, int structure, int expanded, int collapsed)
+static void collect_events(HWND window, const LONG expected[COUNTERS], LONG actual[COUNTERS])
 {
-    LONG actual[COUNTERS], expected[COUNTERS] = {0};
-    if (focus_target >= 0) expected[focus_target] = 1;
-    expected[SELECTION] = selected; expected[STRUCTURE] = structure;
-    expected[EXPANDED] = expanded; expected[COLLAPSED] = collapsed;
     step(window, FLUSH);
     ULONGLONG start = GetTickCount64();
     for (;;) {
@@ -182,6 +187,15 @@ static int report_events(HWND window, const char* label, int focus_target, int s
     }
     Sleep(180);
     for (int i = 0; i < COUNTERS; ++i) actual[i] = InterlockedExchange(&counters[i], 0);
+}
+
+static int report_events(HWND window, const char* label, int focus_target, int selected, int structure, int expanded, int collapsed)
+{
+    LONG actual[COUNTERS], expected[COUNTERS] = {0};
+    if (focus_target >= 0) expected[focus_target] = 1;
+    expected[SELECTION] = selected; expected[STRUCTURE] = structure;
+    expected[EXPANDED] = expanded; expected[COLLAPSED] = collapsed;
+    collect_events(window, expected, actual);
     int pass = !memcmp(actual, expected, sizeof(actual));
     printf("  focus(control/tree/folder/child/peer)=%ld/%ld/%ld/%ld/%ld selection=%ld structure=%ld expand=%ld collapse=%ld other=%ld\n",
         actual[CONTROL], actual[TREE], actual[FOLDER], actual[CHILD], actual[PEER],
@@ -299,6 +313,78 @@ static void selection_contract(HWND window, IUIAutomation* ui, IUIAutomationElem
     IUIAutomationSelectionItemPattern_Release(item);
 }
 
+static void member_events(HWND window, const char* label, int item_event)
+{
+    LONG actual[COUNTERS], expected[COUNTERS] = {0};
+    if (item_event >= 0) expected[SELECTION] = expected[item_event] = 1;
+    collect_events(window, expected, actual);
+    printf("  invalidated=%ld selected_child=%ld removed_child=%ld removed_peer=%ld other=%ld\n",
+        actual[SELECTION], actual[SELECTED_ITEM], actual[REMOVED_CHILD], actual[REMOVED_PEER], actual[EXTRA]);
+    check(label, !memcmp(actual, expected, sizeof(actual)));
+}
+
+static void membership_contract(HWND window, IUIAutomation* ui, IUIAutomationElement* root,
+    IUIAutomationElement* folder, IUIAutomationElement* child, IUIAutomationElement* peer,
+    IUIAutomationCacheRequest* cache)
+{
+    IUIAutomationSelectionItemPattern *child_item = NULL, *peer_item = NULL;
+    IUIAutomationSelectionPattern* selection = NULL;
+    IUIAutomationElementArray* array = NULL;
+    BOOL multiple = TRUE, required = TRUE, offscreen = FALSE;
+    int length = -1;
+    HR(IUIAutomationElement_GetCurrentPattern(child, UIA_SelectionItemPatternId, (IUnknown**)&child_item));
+    HR(IUIAutomationElement_GetCurrentPattern(peer, UIA_SelectionItemPatternId, (IUnknown**)&peer_item));
+    HR(IUIAutomationElement_GetCurrentPattern(root, UIA_SelectionPatternId, (IUnknown**)&selection));
+    REQUIRE(child_item && peer_item && selection);
+    HR(IUIAutomationSelectionPattern_get_CurrentCanSelectMultiple(selection, &multiple));
+    HR(IUIAutomationSelectionPattern_get_CurrentIsSelectionRequired(selection, &required));
+    check("tree advertises an optional single selection", !multiple && !required);
+    step(window, FOCUS_CHILD);
+    check("independent focus starts on the child, with the peer selected", focused(child) && selected(peer));
+    HR(IUIAutomation_AddAutomationEventHandler(ui, UIA_Selection_InvalidatedEventId, root, TreeScope_Element, cache, &selection_sink));
+    HR(IUIAutomation_AddAutomationEventHandler(ui, UIA_SelectionItem_ElementSelectedEventId, child, TreeScope_Element, cache, &selection_sink));
+    HR(IUIAutomation_AddAutomationEventHandler(ui, UIA_SelectionItem_ElementRemovedFromSelectionEventId, child, TreeScope_Element, cache, &selection_sink));
+    HR(IUIAutomation_AddAutomationEventHandler(ui, UIA_SelectionItem_ElementRemovedFromSelectionEventId, peer, TreeScope_Element, cache, &selection_sink));
+
+    check("adding the selected peer is a successful no-op", IUIAutomationSelectionItemPattern_AddToSelection(peer_item) == S_OK);
+    check("removing an unselected child is a successful no-op", IUIAutomationSelectionItemPattern_RemoveFromSelection(child_item) == S_OK);
+    check("adding a second item refuses to replace the selection",
+        IUIAutomationSelectionItemPattern_AddToSelection(child_item) == (HRESULT)UIA_E_INVALIDOPERATION && focused(child) && selected(peer));
+    member_events(window, "no-op and conflicting operations send no events", -1);
+
+    check("remove clears the selected peer without moving independent focus",
+        IUIAutomationSelectionItemPattern_RemoveFromSelection(peer_item) == S_OK && !selected(peer) && focused(child));
+    member_events(window, "clearing invalidates the tree and reports the peer removed once", REMOVED_PEER);
+    step(window, COLLAPSE_FOLDER);
+    HR(IUIAutomationElement_get_CurrentIsOffscreen(child, &offscreen));
+    check("collapse hides the child and moves keyboard focus to its folder", offscreen && focused(folder));
+    HRESULT add = IUIAutomationSelectionItemPattern_AddToSelection(child_item);
+    HR(IUIAutomationElement_get_CurrentIsOffscreen(child, &offscreen));
+    check("add reveals a hidden child without replacing keyboard focus", add == S_OK && !offscreen && selected(child) && focused(folder));
+    member_events(window, "add reports exactly one selected-child event and one invalidation", SELECTED_ITEM);
+    check("repeated add is a successful no-op", IUIAutomationSelectionItemPattern_AddToSelection(child_item) == S_OK);
+    member_events(window, "repeated add emits no events", -1);
+    check("remove clears the selected child while the folder keeps focus",
+        IUIAutomationSelectionItemPattern_RemoveFromSelection(child_item) == S_OK && !selected(child) && focused(folder));
+    member_events(window, "clearing reports the nested child removed once", REMOVED_CHILD);
+    HR(IUIAutomationSelectionPattern_GetCurrentSelection(selection, &array)); REQUIRE(array);
+    HR(IUIAutomationElementArray_get_Length(array, &length));
+    check("selection array is empty after removing the last item", length == 0);
+    IUIAutomationElementArray_Release(array);
+
+    step(window, DISABLE_CHILD);
+    check("disabled children reject membership changes",
+        IUIAutomationSelectionItemPattern_AddToSelection(child_item) == (HRESULT)UIA_E_ELEMENTNOTENABLED &&
+        IUIAutomationSelectionItemPattern_RemoveFromSelection(child_item) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
+    step(window, EMPTY);
+    check("retired children reject membership changes",
+        IUIAutomationSelectionItemPattern_AddToSelection(child_item) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE &&
+        IUIAutomationSelectionItemPattern_RemoveFromSelection(child_item) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    member_events(window, "disabled and retired actions do not publish selection changes", -1);
+    IUIAutomationSelectionPattern_Release(selection);
+    IUIAutomationSelectionItemPattern_Release(child_item); IUIAutomationSelectionItemPattern_Release(peer_item);
+}
+
 static int run_client(HWND window)
 {
     IUIAutomation* ui = NULL;
@@ -321,9 +407,10 @@ static int run_client(HWND window)
     HR(IUIAutomation_CreateCacheRequest(ui, &cache));
     HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
     HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
-    if (selection_scale) {
-        selection_contract(window, ui, root, folder, child, cache);
-        printf("TreeView Win32 selection: %u checks, %u failures\n", checks, failures);
+    if (mode != MODE_EVENTS) {
+        if (mode == MODE_SCALE) selection_contract(window, ui, root, folder, child, cache);
+        else membership_contract(window, ui, root, folder, child, peer, cache);
+        printf("TreeView Win32 %s: %u checks, %u failures\n", mode == MODE_SCALE ? "selection" : "membership", checks, failures);
         goto cleanup;
     }
     HR(IUIAutomation_AddFocusChangedEventHandler(ui, cache, &focus_sink));
@@ -383,16 +470,17 @@ cleanup:
     IUIAutomationElement_Release(peer); IUIAutomationElement_Release(child); IUIAutomationElement_Release(folder);
     IUIAutomationElement_Release(root); IUIAutomationElement_Release(host); IUIAutomation_Release(ui);
     CoUninitialize();
-    return !selection_scale && !observable ? 3 : failures != 0;
+    return mode == MODE_EVENTS && !observable ? 3 : failures != 0;
 }
 
 int main(int argc, char** argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
-    selection_scale = argc > 1 && !strcmp(argv[argc - 1], "--selection-scale");
-    if (argc == 3 + selection_scale && !strcmp(argv[1], "--client"))
+    if (argc > 1 && !strcmp(argv[argc - 1], "--selection-scale")) mode = MODE_SCALE;
+    if (argc > 1 && !strcmp(argv[argc - 1], "--membership")) mode = MODE_MEMBERSHIP;
+    if (argc == 3 + (mode != MODE_EVENTS) && !strcmp(argv[1], "--client"))
         return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
-    REQUIRE(argc == 1 + selection_scale);
+    REQUIRE(argc == 1 + (mode != MODE_EVENTS));
     HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
     WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"XUI.TreeView.Events"};
     REQUIRE(RegisterClassW(&wc));
@@ -426,7 +514,8 @@ int main(int argc, char** argv)
     DWORD length = GetModuleFileNameW(NULL, executable, COUNT(executable));
     REQUIRE(length && length < COUNT(executable));
     REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls", executable,
-        (unsigned long long)(UINT_PTR)window, selection_scale ? L" --selection-scale" : L"") > 0);
+        (unsigned long long)(UINT_PTR)window, mode == MODE_SCALE ? L" --selection-scale" :
+        mode == MODE_MEMBERSHIP ? L" --membership" : L"") > 0);
     STARTUPINFOW startup = {.cb = sizeof(startup)};
     PROCESS_INFORMATION child;
     REQUIRE(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
