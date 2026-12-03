@@ -142,9 +142,150 @@ static void expect_continuation(const fixture* f, xui_flow_graph graph, const ch
 	CHECK(node_at(graph, 0, 0) && !xuiFlowGraphCanUndo(graph));
 }
 
+enum menu_change { KEEP_CANVAS, DISABLE_WORKFLOW, HIDE_WORKFLOW, MOVE_FOCUS };
+
+typedef struct {
+	const fixture* f;
+	xui_widget sibling;
+	enum menu_change next;
+	int refs, holds, drops, calls, status, hit, node, valid_call;
+	float x, y;
+} menu_probe;
+
+static bool menu_refs(const void* raw, size_t* result)
+{
+	*result = ((const menu_probe*)raw)->refs;
+	return true;
+}
+
+static bool menu_trace(const void* raw, xrtownershipvisitor visit, void* user)
+{
+	(void)raw;
+	(void)visit;
+	(void)user;
+	return true;
+}
+
+static bool menu_hold(const void* raw)
+{
+	menu_probe* p = (menu_probe*)raw;
+	enum menu_change next = p->next;
+	p->next = KEEP_CANVAS;
+	++p->refs;
+	++p->holds;
+	if (next == DISABLE_WORKFLOW) p->status = xuiWidgetSetEnabled(p->f->workflow, 0);
+	if (next == HIDE_WORKFLOW) p->status = xuiWidgetSetVisible(p->f->workflow, 0);
+	if (next == MOVE_FOCUS) p->status = xuiSetFocusWidget(p->f->context, p->sibling);
+	return true;
+}
+
+static bool menu_drop(const void* raw)
+{
+	menu_probe* p = (menu_probe*)raw;
+	CHECK(p->refs > 0);
+	--p->refs;
+	++p->drops;
+	return true;
+}
+
+static int menu_called(xui_widget widget, const xui_flow_hit_t* hit, float x, float y, void* raw)
+{
+	menu_probe* p = raw;
+	++p->calls;
+	p->valid_call = widget == p->f->workflow && p->refs == 2;
+	p->hit = hit->iType;
+	p->node = hit->iNode;
+	p->x = x;
+	p->y = y;
+	return XUI_EVENT_DISPATCH_STOP;
+}
+
+static int key(const fixture* f, WPARAM vk, unsigned scan)
+{
+	LPARAM bits = (LPARAM)((scan << 16) | 1u);
+	SendMessageW(f->host, WM_KEYDOWN, vk, bits);
+	if (!pump(f)) return 0;
+	SendMessageW(f->host, WM_KEYUP, vk, bits | (LPARAM)0xc0000000u);
+	return pump(f);
+}
+
+static int request_menu(const fixture* f, int pointer, xui_rect_t target)
+{
+	if (!pointer) return key(f, VK_APPS, 0x15d);
+	fixture at = *f;
+	at.start = (POINT){(LONG)target.fX + 24, (LONG)target.fY + 20};
+	return mouse(&at, WM_RBUTTONDOWN, MK_RBUTTON, 0, 0) && mouse(&at, WM_RBUTTONUP, 0, 0, 0);
+}
+
+static int check_menu_reentry(const fixture* f, xui_widget root, xui_flow_graph graph, menu_probe* probe)
+{
+	static const xrtownershipops ops = {menu_refs, menu_trace};
+	static const struct {
+		const char* label;
+		enum menu_change change;
+		int pointer;
+	} cases[] = {
+		{"Menu key, Hold disable", DISABLE_WORKFLOW, 0},
+		{"Menu key, Hold hide", HIDE_WORKFLOW, 0},
+		{"Menu key, Hold redirect focus", MOVE_FOCUS, 0},
+		{"Right click, Hold disable", DISABLE_WORKFLOW, 1},
+	};
+	const xui_callback_owner_t owner = {{probe, &ops}, menu_hold, menu_drop};
+	int completed = 0, installed = 0;
+	xui_accessible_node_t task = {.iSize = sizeof(task)};
+	probe->f = f;
+	REQUIRE(OK(xuiWidgetSetPadding(f->workflow, (xui_thickness_t){31, 23, 17, 13})) &&
+		OK(xuiWidgetCreate(f->context, &probe->sibling)) && OK(xuiWidgetAddChild(root, probe->sibling)) &&
+		OK(xuiWidgetSetRect(probe->sibling, (xui_rect_t){12, 300, 100, 16})) &&
+		OK(xuiWidgetSetFocusable(probe->sibling, 1)) && OK(xuiLayout(f->context)) &&
+		OK(xuiFlowGraphClearSelection(graph)) && OK(xuiFlowGraphSelectNode(graph, "task-id", 1)) && pump(f));
+	xui_rect_t wrapper = xuiWidgetGetWorldRect(f->workflow), canvas = xuiWidgetGetWorldRect(f->canvas);
+	CHECK(canvas.fX == wrapper.fX + 31 && canvas.fY == wrapper.fY + 23);
+	REQUIRE(OK(xuiSetFocusWidget(f->context, probe->sibling)) && pump(f) &&
+		key(f, VK_TAB, 0x0f) && xuiGetFocusWidget(f->context) == f->canvas &&
+		OK(xuiWidgetGetAccessibleNode(f->canvas, 1, &task)));
+	CHECK(task.sName && !strcmp(task.sName, "Replacement task") &&
+		(task.iState & XUI_ACCESSIBLE_STATE_SELECTED) && (task.iState & XUI_ACCESSIBLE_STATE_FOCUSED));
+	REQUIRE(OK(xuiWorkflowWidgetSetContextMenuOwned(f->workflow, menu_called, probe, &owner)));
+	installed = 1;
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+		int calls = probe->calls, holds = probe->holds, drops = probe->drops;
+		probe->status = XUI_ERROR_INVALID_STATE;
+		probe->next = cases[i].change;
+		REQUIRE(request_menu(f, cases[i].pointer, task.tBounds) && probe->status == XUI_OK);
+		printf("%s: stale calls=%d, canvas still focused=%d, holds/drops=%d/%d\n",
+			cases[i].label, probe->calls - calls, xuiGetFocusWidget(f->context) == f->canvas,
+			probe->holds - holds, probe->drops - drops);
+		CHECK(probe->calls == calls);
+		CHECK(xuiGetFocusWidget(f->context) != f->canvas &&
+			(cases[i].change != MOVE_FOCUS || xuiGetFocusWidget(f->context) == probe->sibling));
+		CHECK(probe->holds == holds + 1 && probe->drops == drops + 1 && probe->refs == 1);
+		CHECK(GetCapture() == NULL && xuiGetPointerCapture(f->context) == NULL &&
+			xuiFlowGraphGetSelectedNodeCount(graph) == 1 && xuiFlowGraphIsNodeSelected(graph, "task-id"));
+		REQUIRE(OK(xuiWidgetSetEnabled(f->workflow, 1)) && OK(xuiWidgetSetVisible(f->workflow, 1)) &&
+			OK(xuiLayout(f->context)) && OK(xuiSetFocusWidget(f->context, probe->sibling)) && pump(f) &&
+			key(f, VK_TAB, 0x0f) && xuiGetFocusWidget(f->context) == f->canvas);
+		calls = probe->calls;
+		REQUIRE(request_menu(f, cases[i].pointer, task.tBounds));
+		CHECK(probe->calls == calls + 1 && probe->valid_call &&
+			probe->hit == XUI_FLOW_HIT_NODE && probe->node == 0 &&
+			probe->x >= task.tBounds.fX && probe->x <= task.tBounds.fX + task.tBounds.fW &&
+			probe->y >= task.tBounds.fY && probe->y <= task.tBounds.fY + task.tBounds.fH);
+	}
+	completed = 1;
+
+cleanup:
+	if (installed) {
+		CHECK(OK(xuiWorkflowWidgetSetContextMenuOwned(f->workflow, NULL, NULL, NULL)));
+		CHECK(probe->refs == 0 && probe->holds == probe->drops);
+	}
+	return completed;
+}
+
 static void run(void)
 {
 	fixture f = {.host = xgePlatformNativeHandle()};
+	menu_probe probe = {0};
 	xui_proxy_t proxy = xuiProxyXge();
 	const xui_context_desc_t context_desc = {.iSize = sizeof(context_desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_widget root = NULL;
@@ -202,6 +343,7 @@ static void run(void)
 	CHECK(release_at(&f, DX, DY) && node_at(replacement, 0, 0) && !xuiFlowGraphCanUndo(replacement));
 	REQUIRE(begin_drag(&f, replacement));
 	expect_continuation(&f, replacement, "New drag after native capture theft");
+	REQUIRE(check_menu_reentry(&f, root, replacement, &probe));
 	result = failures != 0;
 
 cleanup:

@@ -23,7 +23,9 @@ static int __xuiOwnedInvoke_xuiWorkflowWidgetSetContextMenu(xui_widget widget,xu
 {
     if(!xuiInternalCallbackSlotOwned(widget,&data->onContext))return selected(widget,pHit,fX,fY,user);
     uint64_t binding=data->iWorkflowBindingRevision;
-    xui_flow_graph graph=xuiFlowGraphWidgetGetGraph(data->pCanvas);
+    xui_widget canvas=data->pCanvas;
+    xui_context context=widget->pContext;
+    xui_flow_graph graph=xuiFlowGraphWidgetGetGraph(canvas);
     uint32_t geometry;
     int status=xuiInternalFlowGraphGetGeometryRevisionChecked(graph,&geometry);
     if(status!=XUI_OK)return status;
@@ -31,8 +33,9 @@ static int __xuiOwnedInvoke_xuiWorkflowWidgetSetContextMenu(xui_widget widget,xu
     status=xuiInternalCallbackSnapshotBeginReported(widget,&data->onContext,&user,&snapshot);
     if(status!=XUI_OK)return status;
     int value=XUI_EVENT_DISPATCH_STOP;
-    /* Hold can retire the old graph or reuse its indices via an in-place load. */
-    if(data->iWorkflowBindingRevision==binding){
+    /* Hold can retire the hit's model or undo the canvas focus that opened the menu. */
+    if(data->iWorkflowBindingRevision==binding && xuiGetFocusWidget(context)==canvas &&
+       xuiInternalInputFocusAllowed(context,canvas)){
         uint32_t current;
         status=xuiInternalFlowGraphGetGeometryRevisionChecked(graph,&current);
         if(status!=XUI_OK)value=status;
