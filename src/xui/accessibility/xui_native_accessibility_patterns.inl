@@ -179,6 +179,22 @@ static HRESULT STDMETHODCALLTYPE grid_get_item(IGridProvider* p, int row, int co
     hr = read_node(node, &table);
     if (SUCCEEDED(hr) && (row >= table.iRowCount || column >= table.iColumnCount))
         hr = E_INVALIDARG;
+#if XUI_ENABLE_TABLE_VIEW
+    if (SUCCEEDED(hr) && table.iId == 1) {
+        xui_widget widget = node->widget;
+        int index;
+        uint64_t id;
+        int status = xuiInternalTableViewAccessibleGridItem(widget, row, column, &index, &id);
+        if (status != XUI_ERROR_UNSUPPORTED) {
+            if (status == XUI_OK && node->widget == widget && node->bridge->context == context && widget_exposed(widget)) {
+                native_node* result = provider_at(node->bridge, widget, id, index);
+                if (result) { *out = &result->simple; native_addref(result); }
+                else hr = E_OUTOFMEMORY;
+            } else hr = status == XUI_ERROR_OUT_OF_MEMORY ? E_OUTOFMEMORY : (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+            return native_end(context, hr);
+        }
+    }
+#endif
     count = SUCCEEDED(hr) ? xuiWidgetGetAccessibleNodeCount(node->widget) : 0;
     for (i = 0; SUCCEEDED(hr) && i < count; i++) {
         xui_accessible_node_t cell = {0};

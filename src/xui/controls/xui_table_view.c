@@ -3587,6 +3587,42 @@ static int __xuiTableViewUsesAccessibleProvider(xui_widget pWidget, xui_table_vi
 		pWidget->onAccessibleGet == __xuiTableViewAccessibleGet && pWidget->pAccessibleUser == pData;
 }
 
+int xuiInternalTableViewAccessibleGridItem(xui_widget pWidget, int iRow, int iColumn, int* pIndex, uint64_t* pId)
+{
+	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
+	if ( !pData || !__xuiTableViewUsesAccessibleProvider(pWidget, pData) ) return XUI_ERROR_UNSUPPORTED;
+	if ( pWidget->bAccessibleQueryActive || pData->pCellRead || pData->bMergeBuilding )
+		return XUI_ERROR_INVALID_STATE;
+	if ( iRow < 0 || iRow >= pData->iRowCount || iColumn < 0 || iColumn >= pData->iColumnCount ||
+	     __xuiTableViewAccessibleCount(pWidget, pData) <= 1 ) return XUI_ERROR_NOT_FOUND;
+
+	xui_table_view_accessible_hit_t tHit = {.iProviderGeneration = pWidget->iAccessibleProviderGeneration};
+	uint64_t iCallback = pData->iCallbackGeneration, iMerge = pData->iMergeGeneration;
+	int iOwnerRow, iOwnerColumn;
+	int iRet = __xuiTableViewMergeOwnerWithSpan(pWidget, pData, iRow, iColumn,
+		&iOwnerRow, &iOwnerColumn, NULL, &tHit);
+	if ( iRet < 0 ) return iRet;
+	if ( !__xuiTableViewWidgetAlive(pWidget, pData) ||
+	     pWidget->iAccessibleProviderGeneration != tHit.iProviderGeneration ||
+	     pData->iCallbackGeneration != iCallback || pData->iMergeGeneration != iMerge )
+		return XUI_ERROR_INVALID_STATE;
+
+	/* Keep the first logical owner even when another span clips its paint. */
+	int iIndex = 1 + iOwnerRow * pData->iColumnCount + iOwnerColumn;
+	xui_accessible_node_t tCell = {.iSize = sizeof(tCell)};
+	iRet = xuiWidgetGetAccessibleNode(pWidget, iIndex, &tCell);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiTableViewWidgetAlive(pWidget, pData) ||
+	     pWidget->iAccessibleProviderGeneration != tHit.iProviderGeneration ||
+	     pData->iCallbackGeneration != iCallback || pData->iMergeGeneration != iMerge ||
+	     tCell.iRole != XUI_ACCESSIBLE_ROLE_CELL || tCell.iRow != iOwnerRow || tCell.iColumn != iOwnerColumn ||
+	     iRow - iOwnerRow >= tCell.iRowCount || iColumn - iOwnerColumn >= tCell.iColumnCount )
+		return XUI_ERROR_INVALID_STATE;
+	*pIndex = iIndex;
+	*pId = tCell.iId;
+	return XUI_OK;
+}
+
 int xuiInternalTableViewAccessiblePoint(xui_widget pWidget, double fX, double fY, int* pIndex)
 {
 	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);

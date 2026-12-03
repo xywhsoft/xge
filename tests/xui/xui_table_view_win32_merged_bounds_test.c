@@ -1,4 +1,4 @@
-/* Exercise TableView's clipped merged-cell geometry and point hits through UIA. */
+/* Exercise TableView's merged-cell geometry and grid lookup through UIA. */
 #define COBJMACROS
 #define INITGUID
 #include <windows.h>
@@ -16,9 +16,9 @@
 
 enum { ROWS = 100000, COLS = 5, ANCHOR_ROW = 9, ANCHOR_COL = 2 };
 enum { MERGE_SPAN = 2, COVERED_ROW = ANCHOR_ROW + 1, COVERED_COL = ANCHOR_COL + 1 };
-enum { WARM_HITS = 4, MAX_READS_PER_HIT = 16 };
+enum { WARM_HITS = 4, WARM_LOOKUPS = 2, MAX_READS_PER_HIT = 16, PROBE_ROW = ROWS - 4 };
 enum { SCENE = WM_APP + 1 };
-enum { CLIP_TOP_LEFT, CLIP_BOTTOM_RIGHT, SCROLLED_OUT, HIDDEN_ANCHOR };
+enum { CLIP_TOP_LEFT, CLIP_BOTTOM_RIGHT, SCROLLED_OUT, HIDDEN_ANCHOR, SWAP_PROVIDER };
 
 typedef struct {
 	xui_rect_t body, cell;
@@ -30,6 +30,7 @@ typedef struct {
 static xui_context context;
 static xui_widget table;
 static volatile LONG cell_reads;
+static int swap_provider;
 static const xui_table_view_column_t columns[COLS] = {
 	{.sTitle = "Lead", .fWidth = 72},
 	{.sTitle = "Hidden", .fWidth = 80, .bVisibleSet = 1},
@@ -45,17 +46,49 @@ static int row_count(xui_widget widget, void* user)
 	return ROWS;
 }
 
-static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_t* cell, void* user)
+static int custom_count(xui_widget widget, void* user)
 {
 	(void)widget;
 	(void)user;
+	return 2;
+}
+
+static int custom_get(xui_widget widget, int index, xui_accessible_node_t* node, void* user)
+{
+	(void)user;
+	if (index == 0) {
+		node->iId = 1;
+		node->iRole = XUI_ACCESSIBLE_ROLE_TABLE;
+		node->sName = "TableView merged bounds";
+		node->tBounds = xuiWidgetGetWorldRect(widget);
+		node->iRowCount = 1;
+		node->iColumnCount = 1;
+	} else {
+		node->iId = 9001;
+		node->iParentId = 1;
+		node->iRole = XUI_ACCESSIBLE_ROLE_CELL;
+		node->sName = "Custom cell";
+		node->iRow = node->iColumn = 0;
+		node->iRowCount = node->iColumnCount = 1;
+	}
+	return XUI_OK;
+}
+
+static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_t* cell, void* user)
+{
+	(void)user;
 	InterlockedIncrement(&cell_reads);
+	if (swap_provider && row == 60 && column == 0) {
+		swap_provider = 0;
+		OK(xuiWidgetSetAccessibilityProvider(widget, custom_count, custom_get, NULL, NULL));
+	}
 	cell->sText = "Ordinary cell";
 	if (row == ANCHOR_ROW && column == ANCHOR_COL) {
 		cell->sText = "Merged anchor";
 		cell->iRowSpan = cell->iColSpan = MERGE_SPAN;
 	} else if (row == COVERED_ROW && column == COVERED_COL) {
 		cell->sText = "Covered coordinate";
+		cell->iColSpan = MERGE_SPAN;
 	}
 	return XUI_OK;
 }
@@ -71,6 +104,11 @@ static POINT body_hit(geometry_t* g, int x, int y, int expected_row, int expecte
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
 	if (message == SCENE) {
+		if (wp == SWAP_PROVIDER) {
+			OK(xuiTableViewRefreshAdapter(table));
+			swap_provider = 1;
+			return XUI_OK;
+		}
 		geometry_t* g = (geometry_t*)lp;
 		xui_rect_t world, content;
 		float offset_x;
@@ -175,6 +213,46 @@ static int check_warmed_hits(IUIAutomation* client, IUIAutomationElement* anchor
 	return all_hit && max_reads <= MAX_READS_PER_HIT;
 }
 
+static int check_grid_anchor(IUIAutomationElement* element, int expected_row, int expected_column,
+	const wchar_t* expected_name)
+{
+	IUIAutomationGridItemPattern* item = NULL;
+	BSTR name = NULL;
+	int row, column, valid;
+	HR(IUIAutomationElement_GetCurrentPatternAs(element, UIA_GridItemPatternId,
+		&IID_IUIAutomationGridItemPattern, (void**)&item));
+	CHECK(item);
+	HR(IUIAutomationGridItemPattern_get_CurrentRow(item, &row));
+	HR(IUIAutomationGridItemPattern_get_CurrentColumn(item, &column));
+	HR(IUIAutomationElement_get_CurrentName(element, &name));
+	valid = row == expected_row && column == expected_column && name && wcscmp(name, expected_name) == 0;
+	SysFreeString(name);
+	IUIAutomationGridItemPattern_Release(item);
+	return valid;
+}
+
+static int check_warmed_grid(IUIAutomation* client, IUIAutomationGridPattern* grid)
+{
+	IUIAutomationElement* anchor = grid_cell(grid, PROBE_ROW, COLS - 1);
+	LONG max_reads = 0;
+	int all_same = 1;
+	for (int i = 0; i < WARM_LOOKUPS; i++) {
+		LONG before = InterlockedCompareExchange(&cell_reads, 0, 0);
+		IUIAutomationElement* cell = grid_cell(grid, PROBE_ROW, COLS - 1);
+		LONG reads = InterlockedCompareExchange(&cell_reads, 0, 0) - before;
+		BOOL same = FALSE;
+		HR(IUIAutomation_CompareElements(client, anchor, cell, &same));
+		IUIAutomationElement_Release(cell);
+		max_reads = max(max_reads, reads);
+		all_same &= !!same;
+	}
+	printf("warmed Grid.GetItem(%d,%d): lookups=%d same-cell=%d max-cell-reads=%ld budget=%d\n",
+		PROBE_ROW, COLS - 1, WARM_LOOKUPS, all_same, max_reads, MAX_READS_PER_HIT);
+	all_same &= check_grid_anchor(anchor, PROBE_ROW, COLS - 1, L"Ordinary cell");
+	IUIAutomationElement_Release(anchor);
+	return all_same && max_reads <= MAX_READS_PER_HIT;
+}
+
 static int check_visible(IUIAutomationElement* anchor, const geometry_t* g, const char* label)
 {
 	RECT bounds;
@@ -209,12 +287,12 @@ static DWORD WINAPI client_thread(void* user)
 {
 	HWND window = user;
 	IUIAutomation* client = NULL;
-	IUIAutomationElement *host = NULL, *view = NULL, *anchor, *hidden;
+	IUIAutomationElement *host = NULL, *view = NULL, *anchor, *hidden, *tail, *custom = NULL;
 	IUIAutomationGridPattern* grid = NULL;
 	IUIAutomationCondition* condition = NULL;
 	VARIANT value = {.vt = VT_BSTR, .bstrVal = SysAllocString(L"TableView merged bounds")};
 	geometry_t g = {0};
-	int rows, body, header, covered, fixed;
+	int rows, body, header, covered, fixed, tail_anchor, delegated;
 
 	CHECK(value.bstrVal);
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
@@ -230,6 +308,7 @@ static DWORD WINAPI client_thread(void* user)
 	CHECK(grid);
 	HR(IUIAutomationGridPattern_get_CurrentRowCount(grid, &rows));
 	CHECK(rows == ROWS);
+	CHECK(FAILED(IUIAutomationGridPattern_GetItem(grid, rows, 0, &custom)) && !custom);
 	anchor = grid_cell(grid, ANCHOR_ROW, ANCHOR_COL);
 	hidden = grid_cell(grid, ANCHOR_ROW, 1);
 
@@ -242,6 +321,11 @@ static DWORD WINAPI client_thread(void* user)
 	fixed &= body && !header && covered;
 	fixed &= check_warmed_hits(client, anchor, g.covered, rows);
 	fixed &= check_covered_grid_item(client, grid, anchor);
+	tail = grid_cell(grid, COVERED_ROW, COLS - 1);
+	tail_anchor = check_grid_anchor(tail, COVERED_ROW, COVERED_COL, L"Covered coordinate");
+	printf("overlapped span tail keeps its logical anchor: %d\n", tail_anchor);
+	fixed &= tail_anchor;
+	IUIAutomationElement_Release(tail);
 	fixed &= check_offscreen(hidden, "hidden column");
 
 	OK(SendMessageW(window, SCENE, CLIP_BOTTOM_RIGHT, (LPARAM)&g));
@@ -254,6 +338,15 @@ static DWORD WINAPI client_thread(void* user)
 	fixed &= check_offscreen(anchor, "scrolled-out anchor");
 	OK(SendMessageW(window, SCENE, HIDDEN_ANCHOR, (LPARAM)&g));
 	fixed &= check_offscreen(anchor, "hidden anchor with a visible covered column");
+	fixed &= check_warmed_grid(client, grid);
+
+	OK(SendMessageW(window, SCENE, SWAP_PROVIDER, 0));
+	CHECK(FAILED(IUIAutomationGridPattern_GetItem(grid, 62, 0, &custom)) && !custom);
+	custom = grid_cell(grid, 0, 0);
+	delegated = check_grid_anchor(custom, 0, 0, L"Custom cell");
+	printf("lookup interrupted by provider swap: stale result rejected; custom grid delegated=%d\n", delegated);
+	fixed &= delegated;
+	IUIAutomationElement_Release(custom);
 
 	IUIAutomationElement_Release(hidden);
 	IUIAutomationElement_Release(anchor);
