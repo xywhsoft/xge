@@ -1255,6 +1255,9 @@ int main(void)
 
 	iRet = xuiPropertyGridBeginEdit(pGrid, pTheme);
 	XUI_TEST_CHECK(iRet != 0 && xuiPropertyGridIsEditing(pGrid), "enum begin");
+	pPopupOwner = __xuiPropertyGridFindPopupOwner(pContext, xuiComboBoxGetType(pContext));
+	XUI_TEST_CHECK(pPopupOwner != NULL && xuiComboBoxSetSelected(pPopupOwner, 1) == XUI_OK,
+	               "choose Dark before committing enum");
 	iRet = xuiPropertyGridEndEdit(pGrid, 1);
 	XUI_TEST_CHECK(iRet != 0 && strcmp(xuiPropertyGridGetValue(pGrid, pTheme), "Dark") == 0, "enum commit");
 
