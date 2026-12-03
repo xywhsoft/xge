@@ -1860,3 +1860,21 @@ Windows 集成发布 DLL 从提交快照重编 4 个生产翻译单元，6,576 �
 Ubuntu/WSL 默认发布库编译成功，33 个翻译单元重编、113 个复用。Workflow 的四种摘要、TreeView 的大树滚入与回调换树、MessageList 的内嵌文档无障碍滚入均通过；未验证 Linux 原生辅助技术。编译器仍在未触及的 Widget 所有权诊断和 Workflow 根生命周期路径发出警告。
 
 完整控件级验收仍为 **44/66**。MessageList 的长列表 UIA 后代遍历与细粒度选区事件尚未验证；TreeView 的同宿主多树缓存扫描预算、混合 DPI 和实体读屏未验收；Workflow 尚未核查原生字形像素、进程外 UIA 及分配器故障注入。
+
+## 第一百二十二批：长消息遍历、输入法残影与菜单高亮
+
+两个子智能体分别负责 Input 和 Menu；主线负责 MessageList 及集成验证。对照为第 121 批 `4abeebb0` 的 Windows 发布 DLL。
+
+| 控件 | 缺陷与修复 | 对照验证 |
+| --- | --- | --- |
+| MessageList | 原生树导航查询叶子的子节点时，通用桥接会扫描整张消息表。内置提供器现按相邻消息行和文档跨度返回父子／同级关系，内嵌文档在已有快照投影上记录直接子项及同级项。自定义提供器仍走通用路径。 `02b5f2aa` | [消息树导航探针](../../tests/xui/build_message_list_win32_selection_test.bat) 用同一 EXE 查找 4,096 行末项：旧版 **33,078 毫秒**，候选版三次 **156、250、172 毫秒**。普通模式在两版都通过，覆盖子项、前后同级对称性、内嵌表格、折叠和展开后的身份，以及自定义提供器。 |
+| Input | 提交字符超出单行字节上限时，正文虽然未修改，但预编辑退出以前的绘制缓存没有更新。结束组合时补上未安排的绘制失效。 `3427a1c2` | [Input 回归](../../tests/xui/xui_input_widget_test.c) 以零字节、仅余一字节两种场景提交二字节字符，旧版两种都仍画出 `abcpending`，新版都只画 `abc` 并恢复光标位置；正文、变更通知、撤销不变。旧版与候选版均通过输入控件生命周期、装饰区、编辑契约和 IME 焦点交接伴随检查。 |
+| Menu | 已打开菜单的高亮项被禁用时，如果重新选出的可用项不在视口内，先把它滚入。没有可用行时保留空高亮，不允许 Enter 触发命令。 `e1f1ac34` | [菜单键盘探针](../../tests/xui/build_menu_win32_nested_input_test.bat) 同一 EXE 在 DirectUI 和 Windows HWND 两种模式各跑三轮，旧版均 4/6、候选版均 6/6。48 项菜单中第 47 行的可见范围从原来完全不可见变为完整可见；也验证反向绕回、无可用行及关闭后回焦。MenuBar 导航、ComboBox 翻页、Popup 回焦和进程外菜单项状态伴随检查通过。 |
+
+MessageList 的关系结果遵循 [Microsoft UIA Fragment Navigate](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-irawelementproviderfragment-navigate) 的父子及双向同级规则。Windows 端只为内嵌文档投影记录四个 32 位关系偏移，普通消息行不增加关系缓存。时间对照涵盖一段内嵌文档和普通消息为主的场景，未验证每条消息都嵌有大文档时的总体成本。
+
+Windows 集成发布 DLL 从提交快照重编 4 个生产翻译单元，6,576 个命名导出及序号不变。变更单元通过 `UI_MIN` 和关闭 MessageList 两组裁剪编译。集成矩阵最终 **313/313**（首轮 **312/313**，含 1,280 张原生弹层图像）。首轮 MenuBar 进程外 UIA 客户端在完成弹层几何断言后超时。保留首轮日志，未放宽断言；同一 EXE 串行对照，上批与本批 DLL 各通过三轮，未定位到首轮超时的原因。
+
+Ubuntu/WSL 默认发布库编译成功，合并源码的 Input 和 Menu 模型回归，以及 MessageList 内嵌文档滚入、排序、身份和变更回归均通过。未使用实体输入法或 Linux 原生辅助技术客户端。
+
+完整控件级验收仍为 **44/66**。MessageList 仍缺细粒度原生选区事件及密集内嵌文档的开销证据；单行 Input 本次用注入 IME 和绘制代理验证，实体输入法及像素结果未验证；Menu 此次未验证批量替换、混合 DPI 和实体读屏。
