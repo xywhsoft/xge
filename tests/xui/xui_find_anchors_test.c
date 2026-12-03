@@ -42,6 +42,9 @@ static int check_find(const find_case_t* pCase, int bLocate)
 	     (bFound ? tResult.iSize == sizeof(tResult) &&
 	       tResult.iStart == pCase->iStart && tResult.iEnd == pCase->iEnd :
 	       tResult.iSize == 0 && tResult.iStart == 0 && tResult.iEnd == 0) &&
+	     (!bFound || (pCase->iFlags & RX) == 0 ||
+	       (tResult.iCaptureCount >= 1 && tResult.arrCaptures[0].iStart == pCase->iStart &&
+	        tResult.arrCaptures[0].iEnd == pCase->iEnd)) &&
 	     (!bFound || pCase->sPattern[0] != '(' ||
 	       (tResult.iCaptureCount == 2 && tResult.arrCaptures[1].iStart == pCase->iStart &&
 	        tResult.arrCaptures[1].iEnd == pCase->iEnd)) ) return 0;
@@ -267,6 +270,14 @@ int main(void)
 		{"reverse byte regex wrap finds the last byte of a scalar", "\xC3\xA9", "(\\C)", 0, 0, -1, RX | BACK | WRAP, 1, 2},
 		{"reverse byte regex preserves overlapping byte matches", "\xF0\x9F\x98\x80", "(\\C{2})", 4, 0, -1, RX | BACK, 2, 4},
 		{"reverse byte regex respects an interior caret", "\xF0\x9F\x98\x80", "(\\C{2})", 3, 0, -1, RX | BACK, 1, 3},
+		{"reverse mixed regex retries after a full scalar", "\xF0\x9F\x98\x80", "(.|\\C)", 4, 0, -1, RX | BACK, 3, 4},
+		{"reverse mixed regex retries after a clipped scalar", "\xF0\x9F\x98\x80", "(.|\\C)", 3, 0, -1, RX | BACK, 2, 3},
+		{"reverse mixed regex wraps into a scalar", "\xC3\xA9", "(.|\\C)", 0, 0, -1, RX | BACK | WRAP, 1, 2},
+		{"forward wrap retries after a clipped scalar", "\xF0\x9F\x98\x80", "(.|\\C{2})", 3, 0, -1, RX | WRAP, 1, 3},
+		{"reverse mixed regex keeps group zero", "\xC3\xA9", ".|\\C", 2, 0, -1, RX | BACK, 1, 2},
+		{"reverse byte branch follows an empty match at scalar start", "\xC3\xA9", "(^|\\C)", 2, 0, -1, RX | BACK, 1, 2},
+		{"reverse quoted byte escape stays scalar", "\xC3\xA9", "(.|\\Q\\C\\E)", 2, 0, -1, RX | BACK, 0, 2},
+		{"reverse escaped byte escape stays scalar", "\xC3\xA9", "(.|\\\\C)", 2, 0, -1, RX | BACK, 0, 2},
 		{"reverse scalar regex still finds an entire scalar", "\xF0\x9F\x98\x80", "(.)", 4, 0, -1, RX | BACK, 0, 4},
 		{"forward wrap excludes crossing spans", "xxabc", "abc", 3, 0, -1, RX | WRAP, -1, -1},
 		{"UTF-8 interior caret cannot split scalar", "A\xF0\x9F\x98\x80" "B", ".", 3, 0, -1, RX | BACK, 0, 1},

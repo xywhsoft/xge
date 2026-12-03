@@ -14,6 +14,7 @@ typedef struct xui_find_engine_t {
 	int iReplacementLength;
 	uint32_t iFlags;
 #ifndef XRT_NO_REGEX
+	enum { XUI_FIND_BYTE_UNKNOWN, XUI_FIND_BYTE_ABSENT, XUI_FIND_BYTE_PRESENT } iRegexByteEscape;
 	xui_xrt_regex_t* pRegex;
 	xregexmatcher* pExactMatcher;
 #endif
@@ -411,8 +412,28 @@ static int __xuiFindPlainInRange(const char* sText, int iTextLength, const xui_f
 }
 
 #ifndef XRT_NO_REGEX
-/* Regex starts are scalar positions, even inside an editor grapheme. */
-static int __xuiFindRegexNextStart(const char* sText, int iEnd, int iOffset)
+static bool __xuiFindRegexHasByteEscape(xui_find_engine_t* pEngine)
+{
+	if ( pEngine->iRegexByteEscape == XUI_FIND_BYTE_UNKNOWN ) {
+		const char* s = pEngine->sPattern;
+		bool bQuoted = false;
+		pEngine->iRegexByteEscape = XUI_FIND_BYTE_ABSENT;
+		/* The pattern already compiled. Only unquoted, unescaped \C is a byte atom. */
+		while ( (s = strchr(s, '\\')) != NULL && *++s != '\0' ) {
+			if ( !bQuoted && *s == 'C' ) {
+				pEngine->iRegexByteEscape = XUI_FIND_BYTE_PRESENT;
+				break;
+			}
+			if ( !bQuoted && *s == 'Q' ) bQuoted = true;
+			else if ( bQuoted && *s == 'E' ) bQuoted = false;
+			++s;
+		}
+	}
+	return pEngine->iRegexByteEscape == XUI_FIND_BYTE_PRESENT;
+}
+
+/* Regex retries normally advance by one scalar, not one editor grapheme. */
+static int __xuiFindRegexNextStart(xui_find_engine_t* pEngine, const char* sText, int iEnd, int iOffset)
 {
 	uint32 iScalar;
 	size_t iRead;
@@ -420,6 +441,9 @@ static int __xuiFindRegexNextStart(const char* sText, int iEnd, int iOffset)
 	if ( iOffset >= iEnd ) return iEnd;
 	if ( xrtUtf8Decode(xuiXrtText(sText + iOffset, (size_t)(iEnd - iOffset)), &iScalar, &iRead) != XUTF_OK )
 		return iOffset + 1;
+	/* A scalar alternative may have won at this start, hiding a byte match
+	 * that starts farther inside the same scalar. */
+	if ( iRead > 1 && __xuiFindRegexHasByteEscape(pEngine) ) return iOffset + 1;
 	return iOffset + (int)iRead;
 }
 
@@ -433,7 +457,7 @@ static int __xuiFindRegexCreate(xui_find_engine_t* pEngine, char* sError, int iE
 	if ( (pEngine->iFlags & XUI_FIND_CASE_SENSITIVE) == 0 ) iRegexFlags |= 1u;
 	if ( (pEngine->iFlags & XUI_FIND_MULTILINE) != 0 ) iRegexFlags |= 2u;
 	if ( (pEngine->iFlags & XUI_FIND_DOT_NEWLINE) != 0 ) iRegexFlags |= 4u;
-	iRet = xuiXrtRegexCreateChecked(pEngine->sPattern, strlen(pEngine->sPattern),
+	iRet = xuiXrtRegexCreateChecked(pEngine->sPattern, (size_t)pEngine->iPatternLength,
 		iRegexFlags, &pEngine->pRegex);
 	if ( iRet != XUI_OK ) {
 		if ( iRet == XUI_ERROR_OUT_OF_MEMORY ) {
@@ -547,7 +571,7 @@ static int __xuiFindRegexForward(xui_find_engine_t* pEngine, const char* sText, 
 		if ( (int)tSpan.Begin > iMatchEnd ) break;
 		if ( (int)tSpan.End <= iMatchEnd &&
 		     __xuiFindRegexFillResult(pEngine, pMatcher, sText, iTextLength, tSpan, pResult) == XUI_OK ) return XUI_OK;
-		iNext = __xuiFindRegexNextStart(sText, iRangeEnd, (int)tSpan.Begin);
+		iNext = __xuiFindRegexNextStart(pEngine, sText, iRangeEnd, (int)tSpan.Begin);
 		if ( iNext <= (int)tSpan.Begin ) break;
 		iPos = iNext;
 	}
@@ -569,10 +593,7 @@ static int __xuiFindRegexBackward(xui_find_engine_t* pEngine, const char* sText,
 		iMatchEnd, iRangeEnd, &tCurrent)) == XUI_OK ) {
 		tLast = tCurrent;
 		iFound = 1;
-		iPos = __xuiFindRegexNextStart(sText, iRangeEnd, tCurrent.iStart);
-		/* A byte match can overlap another match inside its first scalar. */
-		if ( tCurrent.iEnd > tCurrent.iStart && tCurrent.iEnd < iPos )
-			iPos = tCurrent.iStart + 1;
+		iPos = __xuiFindRegexNextStart(pEngine, sText, iRangeEnd, tCurrent.iStart);
 		if ( iPos <= tCurrent.iStart ) break;
 	}
 	if ( iRet != XUI_ERROR_UNSUPPORTED && iRet != XUI_OK ) return iRet;
