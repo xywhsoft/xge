@@ -161,6 +161,8 @@ call tests\xui\build_document_visual_prepared_text_test.bat
 if errorlevel 1 exit /b 1
 call tests\xui\build_native_accessibility_test.bat
 if %errorlevel% neq 0 exit /b 1
+call tests\xui\build_native_accessibility_win32_descendants_test.bat
+if errorlevel 1 exit /b 1
 call tests\xui\build_native_accessibility_xge_test.bat
 if errorlevel 1 exit /b 1
 call tests\xui\build_document_join_editor_test.bat
