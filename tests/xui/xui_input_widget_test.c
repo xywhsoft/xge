@@ -723,6 +723,43 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiInputGetText(pInput), "adbc") == 0, "selection drag moves text");
 	iRet = xuiInputGetSelection(pInput, &iStart, &iEnd);
 	XUI_TEST_CHECK(iRet == XUI_OK && iStart == 2 && iEnd == 4, "selection follows moved text");
+	int iStalePreeditCases = 0;
+	for ( int iLimit = 3; iLimit <= 4; ++iLimit ) {
+		const char* sPainted;
+		float fCommittedCaret;
+		int iChanges;
+
+		iRet = xuiInputSetMaxLength(pInput, iLimit);
+		if ( iRet == XUI_OK ) iRet = xuiInputSetText(pInput, "abc");
+		if ( iRet == XUI_OK ) iRet = xuiInputSetSelection(pInput, 3, 3);
+		if ( iRet == XUI_OK ) iRet = __xuiInputWidgetRender(pContext, pTarget);
+		XUI_TEST_CHECK(iRet == XUI_OK, "render committed text before length-limited IME");
+		fCommittedCaret = xuiInputGetCursorRect(pInput).fX;
+		iChanges = xuiInputGetChangeCount(pInput);
+		iRet = __xuiInputWidgetDispatchImePreedit(pContext, "pending");
+		if ( iRet == XUI_OK ) iRet = __xuiInputWidgetRender(pContext, pTarget);
+		pInputCache = xuiWidgetGetCacheSurface(pInput, xuiWidgetGetStateId(pInput));
+		sPainted = xuiTestSurfaceGetLastText(pInputCache);
+		XUI_TEST_CHECK(iRet == XUI_OK && sPainted != NULL && strcmp(sPainted, "abcpending") == 0 &&
+			xuiInputGetCursorRect(pInput).fX > fCommittedCaret, "preedit is cached with a shifted caret");
+
+		/* Both no space and one byte left reject this multibyte commit. */
+		iRet = __xuiInputWidgetDispatchIme(pContext, "\xC3\xA9");
+		XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiInputGetText(pInput), "abc") == 0 &&
+			xuiInputGetChangeCount(pInput) == iChanges && !xuiInputCanUndo(pInput),
+			"length-limited IME commit leaves text and history unchanged");
+		iRet = __xuiInputWidgetRender(pContext, pTarget);
+		pInputCache = xuiWidgetGetCacheSurface(pInput, xuiWidgetGetStateId(pInput));
+		sPainted = xuiTestSurfaceGetLastText(pInputCache);
+		XUI_TEST_CHECK(iRet == XUI_OK && sPainted != NULL, "render after length-limited IME commit");
+		float fCaret = xuiInputGetCursorRect(pInput).fX;
+		if ( strcmp(sPainted, "abc") != 0 || !__xuiInputWidgetNear(fCaret, fCommittedCaret) ) {
+			printf("IME commit at byte limit %d: painted '%s', caret %.1f (expected %.1f)\n",
+				iLimit, sPainted, (double)fCaret, (double)fCommittedCaret);
+			++iStalePreeditCases;
+		}
+	}
+	XUI_TEST_CHECK(iStalePreeditCases == 0, "length-limited IME commit clears cached preedit and restores caret");
 	iRet = xuiInputSetMaxLength(pInput, 32);
 	XUI_TEST_CHECK(iRet == XUI_OK, "raise max length for IME");
 	iRet = xuiInputSetText(pInput, "");

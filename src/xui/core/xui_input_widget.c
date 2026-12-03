@@ -3299,6 +3299,7 @@ static int __xuiInputEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		if ( pEvent->iTextSize > 0 && pEvent->sText[0] != '\0' ) {
+			int bHadPreedit = pData->bImeComposing;
 			if ( pEvent->bCompositionReplacementRange ) {
 				iTextSize = pData->iTextLength;
 				pData->iImeAnchorStart = __xuiInputUtf8Clamp(pData->sText, iTextSize,
@@ -3316,6 +3317,11 @@ static int __xuiInputEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 			}
 			__xuiInputImeReset(pData);
 			iRet = __xuiInputInsertText(pWidget, pData, pEvent->sText, pEvent->iTextSize);
+			/* An insertion rejected by the byte limit does not invalidate paint. */
+			if ( bHadPreedit && __xuiInputAlive(pContext, pWidget, pData) ) {
+				int iPaintRet = xuiInternalWidgetInvalidatePaintIfNeeded(pWidget);
+				if ( iRet == XUI_OK ) iRet = iPaintRet;
+			}
 			if ( iRet != XUI_OK ) return iRet;
 			if ( !__xuiInputAlive(pContext, pWidget, pData) ) {
 				return XUI_EVENT_DISPATCH_STOP;
