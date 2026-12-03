@@ -10,7 +10,8 @@
 #include "xui_test_proxy.h"
 
 enum { WIDTH = 480, HEIGHT = 340, REMOVE_FIRST = WM_APP + 1, RESTORE_FIRST,
-	MOVE_SURVIVOR, SWAP_GRAPH, RELOAD_GRAPH, READ_STATE, WARM_REPEATS = 32 };
+	MOVE_SURVIVOR, SWAP_GRAPH, RELOAD_GRAPH, READ_STATE, REINSERT_FIRST,
+	UNDO_EDGE_REMOVE, UNDO_NODE_REMOVE, REDO_UNDO_NODE_REMOVE, WARM_REPEATS = 32 };
 static xui_context context;
 static xui_widget canvas;
 static xui_flow_graph graph, replacement;
@@ -25,6 +26,7 @@ typedef struct graph_state {
 	xui_flow_viewport_t view;
 	uint32_t revision;
 	int nodes_selected, edges_selected;
+	int can_undo, can_redo;
 } graph_state;
 
 typedef struct retained_item {
@@ -85,6 +87,17 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
 		add_node(graph, "first", "Restored first node", 44, 0);
 		add_edge(graph, "first-edge", "first");
 		return 1;
+	case REINSERT_FIRST:
+		REQUIRE(xuiFlowGraphRemoveNode(graph, "first") == XUI_OK);
+		add_node(graph, "first", "Reinserted first node", 68, 0);
+		add_edge(graph, "first-edge", "first");
+		return 1;
+	case UNDO_EDGE_REMOVE:
+		return xuiFlowGraphCommandRemoveEdge(graph, "first-edge") == XUI_OK && xuiFlowGraphUndo(graph) == XUI_OK;
+	case UNDO_NODE_REMOVE:
+		return xuiFlowGraphCommandRemoveNode(graph, "first") == XUI_OK && xuiFlowGraphUndo(graph) == XUI_OK;
+	case REDO_UNDO_NODE_REMOVE:
+		return xuiFlowGraphRedo(graph) == XUI_OK && xuiFlowGraphUndo(graph) == XUI_OK;
 	case MOVE_SURVIVOR:
 		return xuiFlowGraphSetNodePosition(graph, "keep", 160, 120) == XUI_OK;
 	case SWAP_GRAPH:
@@ -103,6 +116,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
 		state->revision = xuiFlowGraphGetRevision(current);
 		state->nodes_selected = xuiFlowGraphGetSelectedNodeCount(current);
 		state->edges_selected = xuiFlowGraphGetSelectedEdgeCount(current);
+		state->can_undo = xuiFlowGraphCanUndo(current);
+		state->can_redo = xuiFlowGraphCanRedo(current);
 		state->view.iSize = sizeof(state->view);
 		return xuiFlowGraphGetViewport(current, &state->view) == XUI_OK;
 	}
@@ -114,7 +129,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
 static int model_unchanged(graph_state a, graph_state b)
 {
 	return a.revision == b.revision && a.nodes_selected == b.nodes_selected &&
-		a.edges_selected == b.edges_selected && a.view.fPanX == b.view.fPanX && a.view.fPanY == b.view.fPanY &&
+		a.edges_selected == b.edges_selected && a.can_undo == b.can_undo && a.can_redo == b.can_redo &&
+		a.view.fPanX == b.view.fPanX && a.view.fPanY == b.view.fPanY &&
 		a.view.fZoom == b.view.fZoom && a.view.fWidth == b.view.fWidth && a.view.fHeight == b.view.fHeight;
 }
 
@@ -175,6 +191,27 @@ static void release_item(retained_item item)
 	IUIAutomationElement_Release(item.element);
 }
 
+static void check_recreated_pair(HWND window, IUIAutomation* client, IUIAutomationElement* host,
+	UINT mutation, const char* label, retained_item* node, retained_item* edge)
+{
+	graph_state before, after;
+	REQUIRE(SendMessageW(window, mutation, 0, 0));
+	REQUIRE(SendMessageW(window, READ_STATE, 0, (LPARAM)&before));
+	printf("Mutation: %s\n", label);
+	check(unavailable(*node, "Prior node lifetime"), "prior node is unavailable before any fresh lookup");
+	check(unavailable(*edge, "Prior incident edge lifetime"), "prior incident edge is unavailable before any fresh lookup");
+	REQUIRE(SendMessageW(window, READ_STATE, 0, (LPARAM)&after));
+	check(model_unchanged(before, after), "stale actions preserve viewport, selection, revision and history availability");
+	retained_item fresh_node = find_item(client, host, L"Reinserted first node");
+	retained_item fresh_edge = find_item(client, host, L"first-edge");
+	check(!same_item(client, *node, fresh_node), "same-key node receives a distinct UIA identity");
+	check(!same_item(client, *edge, fresh_edge), "same-key incident edge receives a distinct UIA identity");
+	release_item(*node);
+	release_item(*edge);
+	*node = fresh_node;
+	*edge = fresh_edge;
+}
+
 static DWORD WINAPI client_thread(void* argument)
 {
 	HWND window = argument;
@@ -231,6 +268,34 @@ static DWORD WINAPI client_thread(void* argument)
 		"an observed removed node stays unavailable after reusing its model key");
 	check(unavailable(first_edge, "Old edge after restoration") && !same_item(client, first_edge, restored_edge),
 		"an observed removed edge stays unavailable after reusing its model key");
+
+	/* Each mutation message finishes both removal and restoration on the UI thread. */
+	check_recreated_pair(window, client, host, REINSERT_FIRST, "direct same-key remove/reinsert", &restored, &restored_edge);
+
+	REQUIRE(SendMessageW(window, UNDO_EDGE_REMOVE, 0, 0));
+	REQUIRE(SendMessageW(window, READ_STATE, 0, (LPARAM)&before));
+	check(unavailable(restored_edge, "Prior standalone edge lifetime"), "edge-only remove/undo retires the retained edge");
+	REQUIRE(SendMessageW(window, READ_STATE, 0, (LPARAM)&after));
+	check(model_unchanged(before, after), "stale edge actions after undo do not mutate the graph");
+	retained_item undo_edge = find_item(client, host, L"first-edge");
+	retained_item unchanged_node = find_item(client, host, L"Reinserted first node");
+	check(!same_item(client, undo_edge, restored_edge), "edge-only undo creates a new edge identity");
+	check(same_item(client, unchanged_node, restored), "edge-only undo preserves its endpoint node identity");
+	release_item(unchanged_node);
+	release_item(restored_edge);
+	restored_edge = undo_edge;
+
+	check_recreated_pair(window, client, host, UNDO_NODE_REMOVE, "command remove/undo", &restored, &restored_edge);
+	check_recreated_pair(window, client, host, REDO_UNDO_NODE_REMOVE, "command redo/undo", &restored, &restored_edge);
+	retained_item final_keep = find_item(client, host, L"Surviving node");
+	retained_item final_keep_edge = find_item(client, host, L"keep-edge");
+	check(same_item(client, keep, final_keep), "surviving node identity is stable through move and all mutation batches");
+	check(same_item(client, keep_edge, final_keep_edge), "surviving edge identity is stable through move and all mutation batches");
+	check(IUIAutomationScrollItemPattern_ScrollIntoView(restored.reveal) == S_OK &&
+		IUIAutomationScrollItemPattern_ScrollIntoView(restored_edge.reveal) == S_OK,
+		"fresh node and edge are actionable after redo/undo");
+	release_item(final_keep_edge);
+	release_item(final_keep);
 
 	REQUIRE(SendMessageW(window, SWAP_GRAPH, 0, 0));
 	REQUIRE(SendMessageW(window, READ_STATE, 0, (LPARAM)&before));

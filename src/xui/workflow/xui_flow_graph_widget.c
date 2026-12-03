@@ -120,6 +120,7 @@ typedef struct xui_flow_graph_edge_bucket_t {
 
 typedef struct xui_flow_graph_accessible_item_t {
 	uint64_t iId;
+	uint64_t iLifetimeSerial;
 	xbytesview tKey;
 	bool bEdge;
 } xui_flow_graph_accessible_item_t;
@@ -149,7 +150,7 @@ typedef struct xui_flow_graph_widget_data_t {
 	xarray arrAccessibleItems;
 	uint64_t iLastAccessibleId;
 	uint64_t iAccessibleContentGeneration;
-	uint32_t iAccessibleGeometryRevision;
+	uint64_t iAccessibleRemovalRevision;
 	int bDraggingNode;
 	int bDraggingConnection;
 	int bDraggingMarquee;
@@ -1608,30 +1609,26 @@ static void __xuiFlowGraphWidgetClearAccessibleItems(xui_flow_graph_widget_data_
 static int __xuiFlowGraphWidgetAccessibleFind(xui_flow_graph pGraph, const xui_flow_graph_accessible_item_t* pItem)
 {
 	const char* sId = (const char*)pItem->tKey.Data;
-	return pItem->bEdge ? xuiFlowGraphFindEdge(pGraph, sId) : xuiFlowGraphFindNode(pGraph, sId);
+	return xuiInternalFlowGraphFindLiveItem(pGraph, pItem->bEdge, sId, pItem->iLifetimeSerial);
 }
 
 static int __xuiFlowGraphWidgetSyncAccessibleItems(xui_flow_graph_widget_data_t* pData)
 {
 	uint64_t iGeneration;
-	uint32_t iRevision;
-	int iRet;
+	uint64_t iRemovals;
 
-	iRet = xuiInternalFlowGraphGetContentGeneration(pData->pGraph, &iGeneration);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalFlowGraphGetGeometryRevisionChecked(pData->pGraph, &iRevision);
+	int iRet = xuiInternalFlowGraphGetItemEpoch(pData->pGraph, &iGeneration, &iRemovals);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( iGeneration != pData->iAccessibleContentGeneration ) {
 		__xuiFlowGraphWidgetClearAccessibleItems(pData);
-	} else if ( iRevision != pData->iAccessibleGeometryRevision && pData->arrAccessibleItems.Count != 0u ) {
+	} else if ( iRemovals != pData->iAccessibleRemovalRevision && pData->arrAccessibleItems.Count != 0u ) {
 		xui_flow_graph_accessible_item_t* pItems = xrtArrayGet(&pData->arrAccessibleItems, 0u);
 		size_t i, iKept = 0u, iCount = pData->arrAccessibleItems.Count;
 
-		/* Keep only exposed keys still in the model, preserving serial order. The model
-		 * cannot report a same-key remove/reinsert completed between observations. */
+		/* Keep exposed items whose original lifetime is still live, in UIA ID order. */
 		for ( i = 0; i < iCount; ++i ) {
 			int iIndex = __xuiFlowGraphWidgetAccessibleFind(pData->pGraph, &pItems[i]);
-			if ( iIndex == -1 ) {
+			if ( iIndex == XUI_ERROR_NOT_FOUND ) {
 				xrtMapRemove(&pData->arrAccessibleKeys[pItems[i].bEdge], pItems[i].tKey);
 			} else {
 				if ( iIndex < 0 ) iRet = iIndex;
@@ -1642,22 +1639,24 @@ static int __xuiFlowGraphWidgetSyncAccessibleItems(xui_flow_graph_widget_data_t*
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	pData->iAccessibleContentGeneration = iGeneration;
-	pData->iAccessibleGeometryRevision = iRevision;
+	pData->iAccessibleRemovalRevision = iRemovals;
 	return XUI_OK;
 }
 
 static int __xuiFlowGraphWidgetAccessibleId(xui_flow_graph_widget_data_t* pData,
-	bool bEdge, const char* sId, uint64_t* pId)
+	bool bEdge, int iIndex, const char* sId, uint64_t* pId)
 {
 	xmap* pKeys = &pData->arrAccessibleKeys[bEdge];
 	xbytesview tKey = xuiXrtBytes(sId, strlen(sId) + 1u);
 	uint64_t* pStoredId = xrtMapGet(pKeys, tKey);
 	if ( pStoredId == NULL ) {
+		xui_flow_graph_accessible_item_t tItem = {.bEdge = bEdge};
 		if ( pData->iLastAccessibleId == UINT64_MAX ) return XUI_ERROR_LIMIT_EXCEEDED;
+		int iRet = xuiInternalFlowGraphGetItemSerial(pData->pGraph, bEdge, iIndex, &tItem.iLifetimeSerial);
+		if ( iRet != XUI_OK ) return iRet;
 		pStoredId = xrtMapGetOrAdd(pKeys, tKey, NULL);
 		if ( pStoredId == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
 		/* Include the terminator in the map's owned copy for the graph lookup API. */
-		xui_flow_graph_accessible_item_t tItem = {.bEdge = bEdge};
 		xrtMapStoredKey(pKeys, tKey, &tItem.tKey);
 		xui_flow_graph_accessible_item_t* pItem = xrtArrayAdd(&pData->arrAccessibleItems, 1u);
 		if ( pItem == NULL ) {
@@ -1682,7 +1681,7 @@ static int __xuiFlowGraphWidgetResolveAccessibleItem(xui_flow_graph_widget_data_
 		const xui_flow_graph_accessible_item_t* pItem = xrtArrayGet(&pData->arrAccessibleItems, iMiddle);
 		if ( iId == pItem->iId ) {
 			int iIndex = __xuiFlowGraphWidgetAccessibleFind(pData->pGraph, pItem);
-			if ( iIndex < 0 ) return iIndex == -1 ? XUI_ERROR_NOT_FOUND : iIndex;
+			if ( iIndex < 0 ) return iIndex;
 			*pEdge = pItem->bEdge;
 			*pIndex = iIndex;
 			return XUI_OK;
@@ -1841,7 +1840,7 @@ static int __xuiFlowGraphWidgetAccessibleGet(xui_widget pWidget, int iIndex,
 	if ( iIndex - 1 < iNodeCount ) {
 		iIndex--;
 		if ( xuiFlowGraphGetNode(pData->pGraph, iIndex, &tNode) != XUI_OK ) return XUI_ERROR_NOT_FOUND;
-		iRet = __xuiFlowGraphWidgetAccessibleId(pData, false, tNode.sId, &pNode->iId);
+		iRet = __xuiFlowGraphWidgetAccessibleId(pData, false, iIndex, tNode.sId, &pNode->iId);
 		if ( iRet != XUI_OK ) return iRet;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_GROUP;
 		pNode->sName = (tNode.sTitle != NULL && tNode.sTitle[0] != 0) ? tNode.sTitle : tNode.sId;
@@ -1854,7 +1853,7 @@ static int __xuiFlowGraphWidgetAccessibleGet(xui_widget pWidget, int iIndex,
 	} else {
 		iIndex -= iNodeCount + 1;
 		if ( xuiFlowGraphGetEdge(pData->pGraph, iIndex, &tEdge) != XUI_OK ) return XUI_ERROR_NOT_FOUND;
-		iRet = __xuiFlowGraphWidgetAccessibleId(pData, true, tEdge.sId, &pNode->iId);
+		iRet = __xuiFlowGraphWidgetAccessibleId(pData, true, iIndex, tEdge.sId, &pNode->iId);
 		if ( iRet != XUI_OK ) return iRet;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_GENERIC;
 		pNode->sName = tEdge.sId;

@@ -40,6 +40,7 @@ typedef struct xui_flow_node_model_t {
 	char* sRunPreview;
 	xarray arrPorts;
 	xmap mapPorts;
+	uint64_t iLifetimeSerial;
 } xui_flow_node_model_t;
 
 typedef struct xui_flow_edge_model_t {
@@ -60,6 +61,7 @@ typedef struct xui_flow_edge_model_t {
 	int bInvalid;
 	int iRunState;
 	char* sRunPreview;
+	uint64_t iLifetimeSerial;
 } xui_flow_edge_model_t;
 
 typedef struct xui_flow_diagnostic_model_t {
@@ -131,6 +133,9 @@ struct xui_flow_graph_t {
 	uint32_t iGeometryRevision;
 	uint32_t iCleanRevision;
 	int iCommandHistoryLimit;
+	/* These counters move with the contents; the handle's generation scopes them. */
+	uint64_t iLastItemSerial;
+	uint64_t iItemRemovalRevision;
 	int iValueCallbackDepth; /* Creator-thread/external-serialization contract. */
 	xui_flow_graph pCallbackOwner; /* Borrowed logical owner of a temporary replacement graph. */
     xui_flow_owned_t* pOwned;
@@ -269,6 +274,18 @@ int xuiInternalFlowGraphGetContentGeneration(xui_flow_graph pGraph, uint64_t* pG
 	int status = __xuiFlowOperationBegin(pGraph, &operation);
 	if (status != XUI_OK) return status;
 	*pGeneration = pGraph->iContentGeneration;
+	return __xuiFlowOperationEnd(&operation, XUI_OK, 0);
+}
+
+int xuiInternalFlowGraphGetItemEpoch(xui_flow_graph pGraph, uint64_t* pGeneration, uint64_t* pRemovals)
+{
+	if (__xuiFlowBusy(pGraph)) return XUI_ERROR_BUSY;
+	if (!pGraph || !pGeneration || !pRemovals) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_flow_operation_t operation = {0};
+	int status = __xuiFlowOperationBegin(pGraph, &operation);
+	if (status != XUI_OK) return status;
+	*pGeneration = pGraph->iContentGeneration;
+	*pRemovals = pGraph->iItemRemovalRevision;
 	return __xuiFlowOperationEnd(&operation, XUI_OK, 0);
 }
 
@@ -950,6 +967,7 @@ static int __xuiFlowRemoveEdgeAt(xui_flow_graph pGraph, int iEdge)
 	(void)xuiXrtMapRemove(&pGraph->mapEdges, pEdge->sId, strlen(pEdge->sId));
 	__xuiFlowFreeEdge(pEdge);
 	xuiXrtArrayRemove(&pGraph->arrEdges, iPos, 1u);
+	++pGraph->iItemRemovalRevision;
 	__xuiFlowUpdateMapIndexes(&pGraph->mapEdges, &pGraph->arrEdges, iPos,
 		offsetof(xui_flow_edge_model_t, sId));
 	__xuiFlowRefreshEdgeRefs(pGraph);
@@ -1370,6 +1388,9 @@ XUI_API int xuiFlowGraphAddNode(xui_flow_graph pGraph, const xui_flow_node_desc_
 	if ( xuiFlowGraphFindNode(pGraph, pDesc->sId) >= 0 ) {
 		return __xuiFlowOperationEnd(&__ownedCall, (XUI_ERROR_ALREADY_INITIALIZED), 0);
 	}
+	if ( pGraph->iLastItemSerial == UINT64_MAX ) {
+		return __xuiFlowOperationEnd(&__ownedCall, XUI_ERROR_LIMIT_EXCEEDED, 0);
+	}
 	iPos = xuiXrtArrayAppendSpace(&pGraph->arrNodes, 1u);
 	if ( iPos == 0u ) {
 		return __xuiFlowOperationEnd(&__ownedCall, (XUI_ERROR_OUT_OF_MEMORY), 0);
@@ -1401,6 +1422,7 @@ XUI_API int xuiFlowGraphAddNode(xui_flow_graph pGraph, const xui_flow_node_desc_
 		xuiXrtArrayRemove(&pGraph->arrNodes, iPos, 1u);
 		return __xuiFlowOperationEnd(&__ownedCall, (iRet), 0);
 	}
+	pNode->iLifetimeSerial = ++pGraph->iLastItemSerial;
 	if ( pIndex != NULL ) {
 		*pIndex = iIndex;
 	}
@@ -1444,6 +1466,7 @@ XUI_API int xuiFlowGraphRemoveNode(xui_flow_graph pGraph, const char* sId)
 	(void)xuiXrtMapRemove(&pGraph->mapNodes, pNode->sId, strlen(pNode->sId));
 	__xuiFlowFreeNode(pGraph, pNode);
 	xuiXrtArrayRemove(&pGraph->arrNodes, iPos, 1u);
+	++pGraph->iItemRemovalRevision;
 	__xuiFlowUpdateMapIndexes(&pGraph->mapNodes, &pGraph->arrNodes, iPos,
 		offsetof(xui_flow_node_model_t, sId));
 	__xuiFlowRefreshEdgeRefs(pGraph);
@@ -1777,6 +1800,9 @@ XUI_API int xuiFlowGraphAddEdge(xui_flow_graph pGraph, const xui_flow_edge_desc_
 			}
 		}
 	}
+	if ( pGraph->iLastItemSerial == UINT64_MAX ) {
+		return __xuiFlowOperationEnd(&__ownedCall, XUI_ERROR_LIMIT_EXCEEDED, 0);
+	}
 	iPos = xuiXrtArrayAppendSpace(&pGraph->arrEdges, 1u);
 	if ( iPos == 0u ) {
 		return __xuiFlowOperationEnd(&__ownedCall, (XUI_ERROR_OUT_OF_MEMORY), 0);
@@ -1809,6 +1835,7 @@ XUI_API int xuiFlowGraphAddEdge(xui_flow_graph pGraph, const xui_flow_edge_desc_
 		xuiXrtArrayRemove(&pGraph->arrEdges, iPos, 1u);
 		return __xuiFlowOperationEnd(&__ownedCall, (iRet), 0);
 	}
+	pEdge->iLifetimeSerial = ++pGraph->iLastItemSerial;
 	if ( pIndex != NULL ) {
 		*pIndex = iIndex;
 	}
@@ -1846,6 +1873,9 @@ XUI_API int xuiFlowGraphAddEdgePreserveInvalid(xui_flow_graph pGraph, const xui_
 	if ( xuiFlowGraphFindEdge(pGraph, pDesc->sId) >= 0 ) {
 		return __xuiFlowOperationEnd(&__ownedCall, (XUI_ERROR_ALREADY_INITIALIZED), 0);
 	}
+	if ( pGraph->iLastItemSerial == UINT64_MAX ) {
+		return __xuiFlowOperationEnd(&__ownedCall, XUI_ERROR_LIMIT_EXCEEDED, 0);
+	}
 	iPos = xuiXrtArrayAppendSpace(&pGraph->arrEdges, 1u);
 	if ( iPos == 0u ) {
 		return __xuiFlowOperationEnd(&__ownedCall, (XUI_ERROR_OUT_OF_MEMORY), 0);
@@ -1874,12 +1904,49 @@ XUI_API int xuiFlowGraphAddEdgePreserveInvalid(xui_flow_graph pGraph, const xui_
 		xuiXrtArrayRemove(&pGraph->arrEdges, iPos, 1u);
 		return __xuiFlowOperationEnd(&__ownedCall, (iRet), 0);
 	}
+	pEdge->iLifetimeSerial = ++pGraph->iLastItemSerial;
 	__xuiFlowRefreshEdgeRef(pGraph, pEdge);
 	if ( pIndex != NULL ) {
 		*pIndex = iIndex;
 	}
 	__xuiFlowBumpGeometryRevision(pGraph);
 	return __xuiFlowOperationEnd(&__ownedCall, (XUI_OK), 0);
+}
+
+static uint64_t __xuiFlowItemSerialAt(xui_flow_graph pGraph, bool bEdge, int iIndex)
+{
+	uint32_t iPos = (uint32_t)iIndex + 1u;
+	if ( bEdge ) {
+		const xui_flow_edge_model_t* pEdge = xuiXrtArrayGet(&pGraph->arrEdges, iPos);
+		return pEdge->iLifetimeSerial;
+	}
+	const xui_flow_node_model_t* pNode = xuiXrtArrayGet(&pGraph->arrNodes, iPos);
+	return pNode->iLifetimeSerial;
+}
+
+int xuiInternalFlowGraphGetItemSerial(xui_flow_graph pGraph, bool bEdge, int iIndex, uint64_t* pSerial)
+{
+	if (__xuiFlowBusy(pGraph)) return XUI_ERROR_BUSY;
+	if (!pGraph || !pSerial || iIndex < 0) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_flow_operation_t operation = {0};
+	int status = __xuiFlowOperationBegin(pGraph, &operation);
+	if (status != XUI_OK) return status;
+	if ((uint32_t)iIndex >= (bEdge ? pGraph->arrEdges.Count : pGraph->arrNodes.Count))
+		return __xuiFlowOperationEnd(&operation, XUI_ERROR_NOT_FOUND, 0);
+	*pSerial = __xuiFlowItemSerialAt(pGraph, bEdge, iIndex);
+	return __xuiFlowOperationEnd(&operation, XUI_OK, 0);
+}
+
+int xuiInternalFlowGraphFindLiveItem(xui_flow_graph pGraph, bool bEdge, const char* sId, uint64_t iSerial)
+{
+	if (__xuiFlowBusy(pGraph)) return XUI_ERROR_BUSY;
+	if (!pGraph || !sId || !iSerial) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_flow_operation_t operation = {0};
+	int status = __xuiFlowOperationBegin(pGraph, &operation);
+	if (status != XUI_OK) return status;
+	int iIndex = __xuiFlowDictFindIndex(bEdge ? &pGraph->mapEdges : &pGraph->mapNodes, sId);
+	if (iIndex < 0 || __xuiFlowItemSerialAt(pGraph, bEdge, iIndex) != iSerial) iIndex = XUI_ERROR_NOT_FOUND;
+	return __xuiFlowOperationEnd(&operation, iIndex, 0);
 }
 
 XUI_API int xuiFlowGraphFindNode(xui_flow_graph pGraph, const char* sId)

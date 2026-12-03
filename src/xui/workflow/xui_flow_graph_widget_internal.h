@@ -6,6 +6,12 @@
 /* Unlike geometry revision, this changes only when contents are replaced in place. */
 int xuiInternalFlowGraphGetContentGeneration(xui_flow_graph graph, uint64_t* generation);
 
+/* Item serials are unique within a contents generation, not across replacements. */
+int xuiInternalFlowGraphGetItemEpoch(xui_flow_graph graph, uint64_t* generation, uint64_t* removals);
+int xuiInternalFlowGraphGetItemSerial(xui_flow_graph graph, bool edge, int index, uint64_t* serial);
+/* Returns the current index, or NOT_FOUND if the key or its lifetime has retired. */
+int xuiInternalFlowGraphFindLiveItem(xui_flow_graph graph, bool edge, const char* id, uint64_t serial);
+
 /* Only the actual native composite may rebind its owned canvas part. */
 int xuiInternalFlowGraphWidgetSetGraph(xui_widget widget,xui_flow_graph graph,
     int ownGraph,xui_widget authority);
