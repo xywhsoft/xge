@@ -95,6 +95,9 @@ int xuiInternalIconPickerResolveAccessibleSelection(xui_widget, uint64_t* id, in
 int xuiInternalCascaderModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
 int xuiInternalCascaderResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
 #endif
+#if XUI_ENABLE_TREE_VIEW
+int xuiInternalTreeViewResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
+#endif
 #if XUI_ENABLE_INVENTORY_GRID
 int xuiInternalInventoryGridAccessibleNodeIndex(xui_widget, uint64_t id, int* index);
 int xuiInternalInventoryGridNextAccessibleSelection(xui_widget, int after, uint64_t* id, int* index);

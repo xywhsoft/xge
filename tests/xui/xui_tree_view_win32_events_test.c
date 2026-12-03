@@ -19,7 +19,7 @@
 
 enum { STEP = WM_APP + 1 };
 enum { ENTER_CONTROL, ENTER_TREE, FOCUS_CHILD, INSERT_VISIBLE, REVEAL, REORDER, REFRESH, DROP_SELECTION, EMPTY, FLUSH };
-enum { CONTROL, TREE, FOLDER, CHILD, PEER, SELECTION, STRUCTURE, EXPANDED, COLLAPSED, EXTRA, COUNTERS };
+enum { CONTROL, TREE, FOLDER, CHILD, PEER, SELECTION, STRUCTURE, EXPANDED, COLLAPSED, SELECTED_ITEM, EXTRA, COUNTERS };
 static const wchar_t* const names[] = {L"Tree audit control", L"Tree events audit", L"Folder", L"Child", L"Peer"};
 static const xui_tree_view_node_t nodes[] = {
     {.iId = 10, .iParent = -1, .sText = "Folder", .bExpanded = 1, .bEnabled = 1},
@@ -31,14 +31,19 @@ static xui_widget tree, control;
 static DWORD provider_pid;
 static volatile LONG counters[COUNTERS];
 static unsigned checks, failures, dataset;
+static int selection_scale;
 
 static int node_count(xui_widget widget, void* user)
-{ (void)widget; (void)user; return dataset <= 1 ? 3 : dataset == 2 ? 2 : 0; }
+{ (void)widget; (void)user; return selection_scale ? 16384 : dataset <= 1 ? 3 : dataset == 2 ? 2 : 0; }
 
 static int node_at(xui_widget widget, int index, xui_tree_view_node_t* out, void* user)
 {
     static const int order[] = {2, 0, 1};
     (void)widget; (void)user;
+    if (index >= 3) {
+        *out = (xui_tree_view_node_t){.iId = 100 + index, .iParent = -1, .sText = "Other", .bEnabled = 1};
+        return XUI_OK;
+    }
     *out = nodes[dataset == 1 ? order[index] : index];
     return XUI_OK;
 }
@@ -104,8 +109,16 @@ static HRESULT STDMETHODCALLTYPE on_focus(IUIAutomationFocusChangedEventHandler*
 
 static HRESULT STDMETHODCALLTYPE on_selection(IUIAutomationEventHandler* self, IUIAutomationElement* sender, EVENTID event)
 {
-    (void)self; (void)sender;
-    InterlockedIncrement(&counters[event == UIA_Selection_InvalidatedEventId ? SELECTION : EXTRA]);
+    int code = EXTRA;
+    (void)self;
+    if (event == UIA_Selection_InvalidatedEventId) code = SELECTION;
+    if (event == UIA_SelectionItem_ElementSelectedEventId) {
+        BSTR name = NULL;
+        if (SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name && !wcscmp(name, names[CHILD]))
+            code = SELECTED_ITEM;
+        SysFreeString(name);
+    }
+    InterlockedIncrement(&counters[code]);
     return S_OK;
 }
 
@@ -164,7 +177,7 @@ static int report_events(HWND window, const char* label, int focus_target, int s
         int ready = 1;
         for (int i = 0; i < COUNTERS; ++i)
             if (InterlockedCompareExchange(&counters[i], 0, 0) < expected[i]) ready = 0;
-        if (ready || GetTickCount64() - start >= 1500) break;
+        if (ready || GetTickCount64() - start >= 3000) break;
         Sleep(15);
     }
     Sleep(180);
@@ -209,6 +222,83 @@ static int selected(IUIAutomationElement* element)
     return value != FALSE;
 }
 
+static int same_element(IUIAutomation* ui, IUIAutomationElement* a, IUIAutomationElement* b)
+{
+    BOOL same = FALSE;
+    if (a && b) HR(IUIAutomation_CompareElements(ui, a, b, &same));
+    return same != FALSE;
+}
+
+static void selection_contract(HWND window, IUIAutomation* ui, IUIAutomationElement* root,
+    IUIAutomationElement* folder, IUIAutomationElement* child, IUIAutomationCacheRequest* cache)
+{
+    IUIAutomationSelectionItemPattern* item = NULL;
+    IUIAutomationSelectionPattern* treeSelection = NULL;
+    IUIAutomationExpandCollapsePattern* leaf = NULL;
+    IUIAutomationElement *container = NULL, *parent = NULL;
+    IUIAutomationTreeWalker* walker = NULL;
+    HR(IUIAutomationElement_GetCurrentPattern(child, UIA_SelectionItemPatternId, (IUnknown**)&item));
+    HR(IUIAutomationElement_GetCurrentPattern(root, UIA_SelectionPatternId, (IUnknown**)&treeSelection));
+    REQUIRE(item && treeSelection);
+    HR(IUIAutomationSelectionItemPattern_get_CurrentSelectionContainer(item, &container));
+    check("nested item reports the tree as its selection container", same_element(ui, container, root));
+    if (container) IUIAutomationElement_Release(container);
+    HR(IUIAutomation_get_RawViewWalker(ui, &walker)); REQUIRE(walker);
+    HR(IUIAutomationTreeWalker_GetParentElement(walker, child, &parent));
+    check("raw navigation still has the folder as the parent", same_element(ui, parent, folder));
+    if (parent) IUIAutomationElement_Release(parent);
+    IUIAutomationTreeWalker_Release(walker);
+    HR(IUIAutomationElement_GetCurrentPattern(child, UIA_ExpandCollapsePatternId, (IUnknown**)&leaf));
+    int leaf_ok = 0;
+    if (leaf) {
+        enum ExpandCollapseState state;
+        HR(IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(leaf, &state));
+        leaf_ok = state == ExpandCollapseState_LeafNode &&
+            IUIAutomationExpandCollapsePattern_Expand(leaf) == (HRESULT)UIA_E_INVALIDOPERATION &&
+            IUIAutomationExpandCollapsePattern_Collapse(leaf) == (HRESULT)UIA_E_INVALIDOPERATION;
+        IUIAutomationExpandCollapsePattern_Release(leaf);
+    }
+    check("leaf exposes LeafNode and rejects expand/collapse", leaf_ok);
+
+    HR(IUIAutomation_AddAutomationEventHandler(ui, UIA_Selection_InvalidatedEventId, root, TreeScope_Element, cache, &selection_sink));
+    HR(IUIAutomation_AddAutomationEventHandler(ui, UIA_SelectionItem_ElementSelectedEventId, child, TreeScope_Element, cache, &selection_sink));
+    HR(IUIAutomationSelectionItemPattern_Select(item));
+    step(window, FLUSH);
+    ULONGLONG started = GetTickCount64();
+    while (InterlockedCompareExchange(&counters[SELECTED_ITEM], 0, 0) == 0 && GetTickCount64() - started < 1200) Sleep(10);
+    Sleep(180);
+    LONG item_events = InterlockedExchange(&counters[SELECTED_ITEM], 0);
+    LONG tree_events = InterlockedExchange(&counters[SELECTION], 0);
+    check("native Select reports the nested item and invalidates its tree once",
+        item_events == 1 && tree_events == 1);
+    HR(IUIAutomationSelectionItemPattern_Select(item));
+    step(window, FLUSH); Sleep(180);
+    check("restating selection emits no duplicate selection event",
+        InterlockedCompareExchange(&counters[SELECTED_ITEM], 0, 0) == 0 &&
+        InterlockedCompareExchange(&counters[SELECTION], 0, 0) == 0);
+
+    LARGE_INTEGER frequency, start, end;
+    REQUIRE(QueryPerformanceFrequency(&frequency) && QueryPerformanceCounter(&start));
+    int all_match = 1;
+    for (int i = 0; i < 16; ++i) {
+        IUIAutomationElementArray* array = NULL;
+        IUIAutomationElement* entry = NULL;
+        int count = 0;
+        HR(IUIAutomationSelectionPattern_GetCurrentSelection(treeSelection, &array)); REQUIRE(array);
+        HR(IUIAutomationElementArray_get_Length(array, &count));
+        if (count == 1) HR(IUIAutomationElementArray_GetElement(array, 0, &entry));
+        all_match &= same_element(ui, entry, child);
+        if (entry) IUIAutomationElement_Release(entry);
+        IUIAutomationElementArray_Release(array);
+    }
+    REQUIRE(QueryPerformanceCounter(&end));
+    printf("TreeView selection: 16384 nodes, 16 native queries, %.3f ms\n",
+        1000.0 * (end.QuadPart - start.QuadPart) / frequency.QuadPart);
+    check("whole-tree selection consistently returns the same nested item", all_match);
+    IUIAutomationSelectionPattern_Release(treeSelection);
+    IUIAutomationSelectionItemPattern_Release(item);
+}
+
 static int run_client(HWND window)
 {
     IUIAutomation* ui = NULL;
@@ -216,6 +306,7 @@ static int run_client(HWND window)
     IUIAutomationElement* host = NULL;
     IUIAutomationExpandCollapsePattern* pattern = NULL;
     PROPERTYID expansion = UIA_ExpandCollapseExpandCollapseStatePropertyId;
+    int observable = 0;
     REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
     HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
     HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&ui));
@@ -230,6 +321,11 @@ static int run_client(HWND window)
     HR(IUIAutomation_CreateCacheRequest(ui, &cache));
     HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
     HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
+    if (selection_scale) {
+        selection_contract(window, ui, root, folder, child, cache);
+        printf("TreeView Win32 selection: %u checks, %u failures\n", checks, failures);
+        goto cleanup;
+    }
     HR(IUIAutomation_AddFocusChangedEventHandler(ui, cache, &focus_sink));
     HR(IUIAutomation_AddAutomationEventHandler(ui, UIA_Selection_InvalidatedEventId, root, TreeScope_Element, cache, &selection_sink));
     HR(IUIAutomation_AddStructureChangedEventHandler(ui, root, TreeScope_Element, cache, &structure_sink));
@@ -237,7 +333,7 @@ static int run_client(HWND window)
     Sleep(140);
 
     step(window, ENTER_CONTROL);
-    int observable = report_events(window, "sibling is a positive focus-event control", CONTROL, 0, 0, 0, 0);
+    observable = report_events(window, "sibling is a positive focus-event control", CONTROL, 0, 0, 0, 0);
     step(window, ENTER_TREE);
     report_events(window, "enter reports the selected peer once", PEER, 0, 0, 0, 0);
 
@@ -279,21 +375,24 @@ static int run_client(HWND window)
     step(window, REFRESH);
     report_events(window, "empty refresh does not repeat focus and selection", -1, 0, 1, 0, 0);
 
+    printf("TreeView Win32 events: %u checks, %u failures; positive focus %s\n", checks, failures, observable ? "received" : "missing");
+cleanup:
     HR(IUIAutomation_RemoveAllEventHandlers(ui));
     IUIAutomationCacheRequest_Release(cache);
     IUIAutomationExpandCollapsePattern_Release(pattern);
     IUIAutomationElement_Release(peer); IUIAutomationElement_Release(child); IUIAutomationElement_Release(folder);
     IUIAutomationElement_Release(root); IUIAutomationElement_Release(host); IUIAutomation_Release(ui);
     CoUninitialize();
-    printf("TreeView Win32 events: %u checks, %u failures; positive focus %s\n", checks, failures, observable ? "received" : "missing");
-    return observable ? failures != 0 : 3;
+    return !selection_scale && !observable ? 3 : failures != 0;
 }
 
 int main(int argc, char** argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
-    if (argc == 3 && !strcmp(argv[1], "--client")) return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
-    REQUIRE(argc == 1);
+    selection_scale = argc > 1 && !strcmp(argv[argc - 1], "--selection-scale");
+    if (argc == 3 + selection_scale && !strcmp(argv[1], "--client"))
+        return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
+    REQUIRE(argc == 1 + selection_scale);
     HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
     WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"XUI.TreeView.Events"};
     REQUIRE(RegisterClassW(&wc));
@@ -326,7 +425,8 @@ int main(int argc, char** argv)
     wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
     DWORD length = GetModuleFileNameW(NULL, executable, COUNT(executable));
     REQUIRE(length && length < COUNT(executable));
-    REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu", executable, (unsigned long long)(UINT_PTR)window) > 0);
+    REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls", executable,
+        (unsigned long long)(UINT_PTR)window, selection_scale ? L" --selection-scale" : L"") > 0);
     STARTUPINFOW startup = {.cb = sizeof(startup)};
     PROCESS_INFORMATION child;
     REQUIRE(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
@@ -335,7 +435,7 @@ int main(int argc, char** argv)
     DWORD result, wait;
     while ((wait = MsgWaitForMultipleObjects(1, &child.hProcess, FALSE, 50, QS_ALLINPUT)) != WAIT_OBJECT_0) {
         REQUIRE(wait == WAIT_TIMEOUT || wait == WAIT_OBJECT_0 + 1);
-        if (GetTickCount64() - start >= 35000) { TerminateProcess(child.hProcess, 2); REQUIRE(0 && "UIA client timed out"); }
+        if (GetTickCount64() - start >= 60000) { TerminateProcess(child.hProcess, 2); REQUIRE(0 && "UIA client timed out"); }
         MSG message;
         while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
     }

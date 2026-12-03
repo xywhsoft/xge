@@ -696,7 +696,7 @@ static HRESULT STDMETHODCALLTYPE patterns(IRawElementProviderSimple* p, PATTERNI
         else if (id == UIA_ExpandCollapsePatternId &&
             ((a.iActions & (XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_EXPAND) |
                             XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE))) ||
-             default_combo_expansion(n, &a)))
+             a.iRole == XUI_ACCESSIBLE_ROLE_TREE_ITEM || default_combo_expansion(n, &a)))
             hr = native_query(n, &IID_IExpandCollapseProvider, (void**)out);
         else if (id == UIA_ScrollPatternId && scroll_container(n))
             hr = native_query(n, &IID_IScrollProvider, (void**)out);
@@ -1626,11 +1626,20 @@ static HRESULT STDMETHODCALLTYPE selection_item_selected(ISelectionItemProvider*
     if (SUCCEEDED(hr)) *out = (a.iState & XUI_ACCESSIBLE_STATE_SELECTED) ? TRUE : FALSE;
     return native_end(context, hr);
 }
+static bool tree_item_selection_root(xui_widget widget, int role, uint64_t* id)
+{
+    xui_accessible_node_t root = {.iSize = sizeof(root)};
+    if (role != XUI_ACCESSIBLE_ROLE_TREE_ITEM || xuiWidgetGetAccessibleNode(widget, 0, &root) != XUI_OK ||
+        root.iRole != XUI_ACCESSIBLE_ROLE_TREE) return false;
+    *id = root.iId;
+    return true;
+}
 static HRESULT STDMETHODCALLTYPE selection_item_container(ISelectionItemProvider* p,
     IRawElementProviderSimple** out)
 {
     native_node* n = NODE(ISelectionItemProvider, selection_item, p); xui_context context;
     xui_accessible_node_t a; native_node* parent = NULL; HRESULT hr;
+    uint64_t tree_root;
     if (!out) return E_POINTER;
     *out = NULL;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
@@ -1645,23 +1654,33 @@ static HRESULT STDMETHODCALLTYPE selection_item_container(ISelectionItemProvider
                 parent = provider(n->bridge, group, container.iId, 0);
                 if (!parent) hr = E_OUTOFMEMORY;
             }
+        } else if (tree_item_selection_root(n->widget, a.iRole, &tree_root)) {
+            /* A folder is the fragment parent, but the tree owns selection. */
+            parent = provider_at(n->bridge, n->widget, tree_root, 0);
+            if (!parent) hr = E_OUTOFMEMORY;
         } else parent = parent_node(n, &a, context);
         if (parent) { *out = &parent->simple; native_addref(parent); }
     }
     return native_end(context, hr);
 }
+static HRESULT expand_or_collapse(IExpandCollapseProvider* p, int action)
+{
+    native_node* n = NODE(IExpandCollapseProvider, expand, p); xui_context context; HRESULT hr;
+    xui_accessible_node_t a;
+    hr = native_begin(n, &context); if (FAILED(hr)) return hr;
+    hr = read_node(n, &a);
+    if (SUCCEEDED(hr)) {
+        if (a.iState & XUI_ACCESSIBLE_STATE_DISABLED) hr = (HRESULT)UIA_E_ELEMENTNOTENABLED;
+        else if (a.iRole == XUI_ACCESSIBLE_ROLE_TREE_ITEM && expand_state_from_flags(a.iState) == ExpandCollapseState_LeafNode)
+            hr = (HRESULT)UIA_E_INVALIDOPERATION;
+        else hr = act_on_node(n, &a, action, NULL);
+    }
+    return native_end(context, hr);
+}
 static HRESULT STDMETHODCALLTYPE expand_action(IExpandCollapseProvider* p)
-{
-    native_node* n = NODE(IExpandCollapseProvider, expand, p); xui_context context; HRESULT hr;
-    hr = native_begin(n, &context); if (FAILED(hr)) return hr;
-    return native_end(context, act(n, XUI_ACCESSIBLE_ACTION_EXPAND, NULL));
-}
+{ return expand_or_collapse(p, XUI_ACCESSIBLE_ACTION_EXPAND); }
 static HRESULT STDMETHODCALLTYPE collapse_action(IExpandCollapseProvider* p)
-{
-    native_node* n = NODE(IExpandCollapseProvider, expand, p); xui_context context; HRESULT hr;
-    hr = native_begin(n, &context); if (FAILED(hr)) return hr;
-    return native_end(context, act(n, XUI_ACCESSIBLE_ACTION_COLLAPSE, NULL));
-}
+{ return expand_or_collapse(p, XUI_ACCESSIBLE_ACTION_COLLAPSE); }
 static HRESULT STDMETHODCALLTYPE expand_state(IExpandCollapseProvider* p, enum ExpandCollapseState* out)
 {
     native_node* n = NODE(IExpandCollapseProvider, expand, p); xui_context context;
@@ -2235,13 +2254,16 @@ static bool native_event_target_alive(native_node* node)
 static void raise_virtual_selection(native_node* container, native_virtual_selection change)
 {
     xui_accessible_node_t a;
+    uint64_t tree_root;
     const bool selected = change.current != 0;
     uint64_t id = selected ? change.current : change.before;
     int index = selected ? change.index : change.before_index;
     if (!id || (!selected && index < 0) || change.current == change.before ||
         !native_event_target_alive(container)) return;
     if (FAILED(read_widget_node(container->widget, id, &index, &a, NULL, NATIVE_NODE_FULL)) ||
-        a.iParentId != container->id || (a.iState & XUI_ACCESSIBLE_STATE_SELECTED) !=
+        (a.iParentId != container->id &&
+         (!tree_item_selection_root(container->widget, a.iRole, &tree_root) || tree_root != container->id)) ||
+        (a.iState & XUI_ACCESSIBLE_STATE_SELECTED) !=
             (selected ? XUI_ACCESSIBLE_STATE_SELECTED : 0u) ||
         !native_event_target_alive(container)) return;
     native_node* item = provider_at(container->bridge, container->widget, id, index);

@@ -31,7 +31,7 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
     *out = NULL;
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
-#if XUI_ENABLE_ICON_PICKER || XUI_ENABLE_CASCADER
+#if XUI_ENABLE_ICON_PICKER || XUI_ENABLE_CASCADER || XUI_ENABLE_TREE_VIEW
     if (node->id == 1) {
         uint64_t selected_id;
         int selected_index;
@@ -42,6 +42,10 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
 #if XUI_ENABLE_CASCADER
         if (status == XUI_ERROR_UNSUPPORTED)
             status = xuiInternalCascaderResolveAccessibleSelection(node->widget, &selected_id, &selected_index);
+#endif
+#if XUI_ENABLE_TREE_VIEW
+        if (status == XUI_ERROR_UNSUPPORTED)
+            status = xuiInternalTreeViewResolveAccessibleSelection(node->widget, &selected_id, &selected_index);
 #endif
         if (status != XUI_ERROR_UNSUPPORTED) {
             resolved = true;
