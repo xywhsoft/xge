@@ -5,6 +5,7 @@
 
 #include <limits.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -476,22 +477,20 @@ static int __xuiWorkflowGetNodeType(xui_workflow pWorkflow, const char* sNodeId,
 	return XUI_OK;
 }
 
-static void __xuiWorkflowSummaryAppend(char* sBuffer, int iCapacity, int* pOffset, const char* sText)
+static int __xuiWorkflowSummaryFormat(char* sBuffer, int iCapacity, const char* sFormat, ...)
 {
-	int iWritten;
-
-	if ( (sBuffer == NULL) || (iCapacity <= 0) || (pOffset == NULL) || (*pOffset >= iCapacity - 1) || (sText == NULL) ) {
-		return;
-	}
-	iWritten = snprintf(sBuffer + *pOffset, (size_t)(iCapacity - *pOffset), "%s", sText);
+	va_list args;
+	va_start(args, sFormat);
+	int iWritten = vsnprintf(sBuffer, (size_t)iCapacity, sFormat, args);
+	va_end(args);
 	if ( iWritten < 0 ) {
-		return;
+		sBuffer[0] = '\0';
+		return 0;
 	}
-	*pOffset += iWritten;
-	if ( *pOffset >= iCapacity ) {
-		*pOffset = iCapacity - 1;
-		sBuffer[iCapacity - 1] = '\0';
-	}
+	if ( iWritten < iCapacity ) return iWritten;
+
+	xuiInternalUtf8TrimIncomplete(sBuffer);
+	return (int)strlen(sBuffer);
 }
 
 static int __xuiWorkflowSummaryValue(char* sBuffer, int iCapacity, const char* sId, xvalue* pValue)
@@ -505,16 +504,16 @@ static int __xuiWorkflowSummaryValue(char* sBuffer, int iCapacity, const char* s
 		case XVALUE_STRING:
 			sText = (const char*)xuiXrtValueGetText(pValue);
 			if ( sText == NULL || sText[0] == 0 ) return 0;
-			snprintf(sBuffer, (size_t)iCapacity, "%s=%s", sId, sText);
+			__xuiWorkflowSummaryFormat(sBuffer, iCapacity, "%s=%s", sId, sText);
 			return 1;
 		case XVALUE_INT:
-			snprintf(sBuffer, (size_t)iCapacity, "%s=%lld", sId, (long long)xuiXrtValueGetInt(pValue));
+			__xuiWorkflowSummaryFormat(sBuffer, iCapacity, "%s=%lld", sId, (long long)xuiXrtValueGetInt(pValue));
 			return 1;
 		case XVALUE_FLOAT:
-			snprintf(sBuffer, (size_t)iCapacity, "%s=%.2f", sId, xuiXrtValueGetFloat(pValue));
+			__xuiWorkflowSummaryFormat(sBuffer, iCapacity, "%s=%.2f", sId, xuiXrtValueGetFloat(pValue));
 			return 1;
 		case XVALUE_BOOL:
-			snprintf(sBuffer, (size_t)iCapacity, "%s=%s", sId, xuiXrtValueGetBool(pValue) ? "true" : "false");
+			__xuiWorkflowSummaryFormat(sBuffer, iCapacity, "%s=%s", sId, xuiXrtValueGetBool(pValue) ? "true" : "false");
 			return 1;
 		default:
 			break;
@@ -596,10 +595,8 @@ static int __xuiWorkflowBuildNodeSummary(xui_workflow pWorkflow, const char* sTy
 			if ( !__xuiWorkflowSummaryValue(sPart, (int)sizeof(sPart), sId, pValue) ) {
 				continue;
 			}
-			if ( iParts > 0 ) {
-				__xuiWorkflowSummaryAppend(sSummary, iSummaryCapacity, &iOffset, ", ");
-			}
-			__xuiWorkflowSummaryAppend(sSummary, iSummaryCapacity, &iOffset, sPart);
+			iOffset += __xuiWorkflowSummaryFormat(sSummary + iOffset, iSummaryCapacity - iOffset,
+				"%s%s", iParts > 0 ? ", " : "", sPart);
 			iParts++;
 		}
 	}
