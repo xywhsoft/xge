@@ -106,6 +106,9 @@ typedef struct xui_text_edit_data_t {
 	int iFindResultCapacity;
 	int iFindActiveIndex;
 	xui_find_result_t tFindActive;
+	int bFindRepeatZero;
+	int iFindMoveRangeStart;
+	int iFindMoveRangeEnd;
 	uint32_t iFindFlags;
 	int iFindRangeStart;
 	int iFindRangeEnd;
@@ -370,6 +373,7 @@ static void __xuiTextEditClearFindResults(xui_text_edit_data_t* pData)
 	if ( pData == NULL ) return;
 	pData->iFindResultCount = 0;
 	pData->iFindActiveIndex = -1;
+	pData->bFindRepeatZero = 0;
 	memset(&pData->tFindActive, 0, sizeof(pData->tFindActive));
 	pData->tFindActive.iSize = sizeof(pData->tFindActive);
 }
@@ -827,6 +831,7 @@ static int __xuiTextEditSetSelectionData(xui_text_edit_data_t* pData, int iStart
 	}
 	iStart = __xuiTextEditUtf8Clamp(pData->sText, pData->iTextLength, iStart);
 	iEnd = __xuiTextEditUtf8Clamp(pData->sText, pData->iTextLength, iEnd);
+	pData->bFindRepeatZero = 0;
 	pData->iSelectStart = iStart;
 	pData->iSelectEnd = iEnd;
 	pData->iAnchor = iStart;
@@ -2543,6 +2548,7 @@ static int __xuiTextEditMoveCursorOnLine(xui_widget pWidget, xui_text_edit_data_
 	iOldStart = pData->iSelectStart;
 	iOldEnd = pData->iSelectEnd;
 	iNewCursor = __xuiTextEditUtf8Clamp(pData->sText, iLen, iNewCursor);
+	pData->bFindRepeatZero = 0;
 	if ( iNewCursor != pData->iCursor || bExtend || __xuiTextEditHasSelectionData(pData) ) {
 		pData->bUndoInsertGroup = 0;
 		pData->iUndoInsertEnd = 0;
@@ -5124,6 +5130,7 @@ static int __xuiTextEditStoreFindState(xui_text_edit_data_t* pData, const char* 
 	memmove(pData->sFindPattern, sPattern, (size_t)iPatternSize + 1u);
 	memmove(pData->sFindReplacement, sReplacement,
 		(size_t)iReplacementSize + 1u);
+	pData->bFindRepeatZero = 0;
 	pData->iFindFlags = iFlags;
 	pData->iFindRangeStart = ((iFlags & XUI_FIND_SELECTION) != 0) ? iRangeStart : 0;
 	pData->iFindRangeEnd = ((iFlags & XUI_FIND_SELECTION) != 0) ? iRangeEnd : 0;
@@ -5142,10 +5149,7 @@ static int __xuiTextEditUpdateFindResults(xui_widget pWidget, xui_text_edit_data
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiTextEditFindResultReserve(pData, iCount);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iFindResultCount = 0;
-	pData->iFindActiveIndex = -1;
-	memset(&pData->tFindActive, 0, sizeof(pData->tFindActive));
-	pData->tFindActive.iSize = sizeof(pData->tFindActive);
+	__xuiTextEditClearFindResults(pData);
 	if ( iCount > 0 ) {
 		iRet = xuiFindCollectText((pData->sText != NULL) ? pData->sText : "", -1, sPattern, iRangeStart, iRangeEnd, iFlags, pData->pFindResults, iCount, &pData->iFindResultCount, NULL, 0);
 		if ( iRet != XUI_OK ) return iRet;
@@ -5179,17 +5183,8 @@ static int __xuiTextEditFindRangeAfterReplace(int iOldLength,
 	return XUI_OK;
 }
 
-static int __xuiTextEditApplyFindResult(xui_widget pWidget, xui_text_edit_data_t* pData, const xui_find_result_t* pResult)
-{
-	int iRet;
-
-	if ( pWidget == NULL || pData == NULL || pResult == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiTextEditSetSelectionData(pData, pResult->iStart, pResult->iEnd);
-	if ( iRet != XUI_OK ) return iRet;
-	return __xuiTextEditSyncCursor(pWidget, pData);
-}
-
-static int __xuiTextEditFindMove(xui_widget pWidget, const xui_find_options_t* pOptions, int bBackward)
+static int __xuiTextEditFindMove(xui_widget pWidget, const xui_find_options_t* pOptions,
+	int bBackward, int bRepeatZeroWidth)
 {
 	xui_text_edit_data_t* pData;
 	xui_find_result_t tResult;
@@ -5199,14 +5194,41 @@ static int __xuiTextEditFindMove(xui_widget pWidget, const xui_find_options_t* p
 	int iStartOffset;
 	int iRangeStart;
 	int iRangeEnd;
+	int iAdjacent = -1;
 	int iRet;
 
 	pData = __xuiTextEditGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iRet = __xuiTextEditFindResolve(pData, pOptions, bBackward, &sPattern, &sReplacement, &iFlags, &iStartOffset, &iRangeStart, &iRangeEnd);
 	if ( iRet != XUI_OK ) return iRet;
-	memset(&tResult, 0, sizeof(tResult));
-	iRet = xuiFindText((pData->sText != NULL) ? pData->sText : "", -1, sPattern, iStartOffset, iRangeStart, iRangeEnd, iFlags | XUI_FIND_WRAP, &tResult, NULL, 0);
+	const char* sText = (pData->sText != NULL) ? pData->sText : "";
+	if ( bRepeatZeroWidth && pData->bFindRepeatZero &&
+	     (pOptions == NULL || pOptions->iStartOffset <= 0) &&
+	     !__xuiTextEditHasSelectionData(pData) && iStartOffset == pData->iCursor &&
+	     iRangeStart == pData->iFindMoveRangeStart && iRangeEnd == pData->iFindMoveRangeEnd &&
+	     ((iFlags ^ pData->iFindFlags) & ~(XUI_FIND_BACKWARD | XUI_FIND_WRAP)) == 0 &&
+	     strcmp(sPattern, pData->sFindPattern) == 0 ) {
+		int iActive = pData->iFindActiveIndex;
+		if ( iActive >= 0 ) {
+			/* A collapsed selection alone cannot distinguish first use from a repeat. */
+			iAdjacent = bBackward ? iActive - 1 : iActive + 1;
+			if ( iAdjacent < 0 ) iAdjacent = pData->iFindResultCount - 1;
+			if ( iAdjacent == pData->iFindResultCount ) iAdjacent = 0;
+		} else {
+			/* Direct navigation can find overlapping matches outside the highlight list. */
+			int iActiveOffset = pData->tFindActive.iStart;
+			if ( bBackward ) iStartOffset = iActiveOffset > iRangeStart ? iActiveOffset - 1 : iRangeEnd;
+			else iStartOffset = iActiveOffset < iRangeEnd ?
+				__xuiTextEditUtf8Next(sText, pData->iTextLength, iActiveOffset) : iRangeStart;
+		}
+	}
+	if ( iAdjacent >= 0 ) {
+		tResult = pData->pFindResults[iAdjacent];
+		iRet = XUI_OK;
+	} else {
+		iRet = xuiFindText(sText, -1, sPattern, iStartOffset, iRangeStart, iRangeEnd,
+			iFlags | XUI_FIND_WRAP, &tResult, NULL, 0);
+	}
 	if ( iRet != XUI_OK ) {
 		__xuiTextEditClearFindResults(pData);
 		(void)__xuiTextEditInvalidatePaint(pWidget);
@@ -5216,7 +5238,12 @@ static int __xuiTextEditFindMove(xui_widget pWidget, const xui_find_options_t* p
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiTextEditUpdateFindResults(pWidget, pData, sPattern, iFlags, iRangeStart, iRangeEnd, &tResult);
 	if ( iRet != XUI_OK ) return iRet;
-	return __xuiTextEditApplyFindResult(pWidget, pData, &tResult);
+	iRet = __xuiTextEditSetSelectionData(pData, tResult.iStart, tResult.iEnd);
+	if ( iRet != XUI_OK ) return iRet;
+	pData->bFindRepeatZero = bRepeatZeroWidth && tResult.iStart == tResult.iEnd;
+	pData->iFindMoveRangeStart = iRangeStart;
+	pData->iFindMoveRangeEnd = iRangeEnd;
+	return __xuiTextEditSyncCursor(pWidget, pData);
 }
 
 static int xuiTextEditSetSelectionImpl(xui_widget pWidget, int iStart, int iEnd)
@@ -5873,12 +5900,12 @@ XUI_API xui_widget xuiTextEditGetFindWindow(xui_widget pWidget)
 
 XUI_API int xuiTextEditFindNext(xui_widget pWidget, const xui_find_options_t* pOptions)
 {
-	return __xuiTextEditFindMove(pWidget, pOptions, 0);
+	return __xuiTextEditFindMove(pWidget, pOptions, 0, 1);
 }
 
 XUI_API int xuiTextEditFindPrevious(xui_widget pWidget, const xui_find_options_t* pOptions)
 {
-	return __xuiTextEditFindMove(pWidget, pOptions, 1);
+	return __xuiTextEditFindMove(pWidget, pOptions, 1, 1);
 }
 
 XUI_API int xuiTextEditReplaceCurrent(xui_widget pWidget, const xui_find_options_t* pOptions)
@@ -5913,7 +5940,7 @@ XUI_API int xuiTextEditReplaceCurrent(xui_widget pWidget, const xui_find_options
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiTextEditSelectionRange(pData, &iSelStart, &iSelEnd);
 	if ( iSelEnd <= iSelStart ) {
-		iRet = __xuiTextEditFindMove(pWidget, pOptions, 0);
+		iRet = __xuiTextEditFindMove(pWidget, pOptions, 0, 0);
 		if ( iRet != XUI_OK ) return iRet;
 		__xuiTextEditSelectionRange(pData, &iSelStart, &iSelEnd);
 	}
