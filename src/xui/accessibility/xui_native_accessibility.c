@@ -118,6 +118,7 @@ struct native_bridge {
     xui_context context;
     xui_rect_t window_rect;
     native_node* nodes;
+    xmap node_ids; /* Non-owning index; the list owns the live references. */
     native_node* host;
     native_node* retired_events;
     UINT_PTR retired_event_timer;
@@ -350,14 +351,28 @@ static HRESULT read_node_position(native_node* n, xui_accessible_node_t* out, in
 }
 static HRESULT read_node(native_node* n, xui_accessible_node_t* out)
 { return read_node_position(n, out, NULL); }
+
+static xbytesview native_node_key(uint64_t key[2], xui_widget widget, uint64_t id)
+{
+    key[0] = (uint64_t)(uintptr_t)widget;
+    key[1] = id;
+    return xuiXrtBytes(key, 2 * sizeof(*key));
+}
+
 static native_node* provider(native_bridge* b, xui_widget w, uint64_t id, int host)
 {
     native_node* n;
-    for (n = b->nodes; n; n = n->next)
-        if (n->widget == w && n->id == id && n->host == host) return n;
+    uint64_t key[2];
+    xbytesview lookup = native_node_key(key, w, id);
+    n = host ? b->host : xrtMapGetPtr(&b->node_ids, lookup);
+    if (n) return n;
     /* Never reuse a runtime id, including after widget address reuse. */
     if (next_serial == LONG_MAX) return NULL;
     n = calloc(1, sizeof(*n)); if (!n) return NULL;
+    if (!host && !xrtMapSetPtr(&b->node_ids, lookup, n)) {
+        free(n);
+        return NULL;
+    }
     n->simple.lpVtbl = &simple_vtbl; n->fragment.lpVtbl = &fragment_vtbl;
     n->root.lpVtbl = &root_vtbl; n->value.lpVtbl = &value_vtbl;
     n->invoke.lpVtbl = &invoke_vtbl; n->toggle.lpVtbl = &toggle_vtbl;
@@ -1738,10 +1753,14 @@ XUI_API int xuiInternalNativeAccessibilityBind(xui_context context, void* native
         b = next;
     }
     b = calloc(1, sizeof(*b)); if (!b) { CoUninitialize(); return XUI_ERROR_OUT_OF_MEMORY; }
+    if (!xrtMapInit(&b->node_ids, sizeof(native_node*))) {
+        free(b); CoUninitialize(); return XUI_ERROR_OUT_OF_MEMORY;
+    }
     b->refs = 1; b->thread = GetCurrentThreadId(); b->window = window; b->context = context; b->window_rect = rect;
     b->host = provider(b, NULL, 0, 1);
     if (!b->host || !subclass_set(window, window_proc, (UINT_PTR)b, (DWORD_PTR)b)) {
         if (b->host) native_release(b->host);
+        xrtMapUnit(&b->node_ids);
         bridge_release(b); CoUninitialize(); return XUI_ERROR_OUT_OF_MEMORY;
     }
     thread_has_bridge = true; owner_thread = b->thread; b->next = bridges; bridges = b; return XUI_OK;
@@ -1758,6 +1777,7 @@ XUI_API void xuiInternalNativeAccessibilityDetach(xui_context context)
         b->context = NULL; uia_return(b->window, 0, 0, NULL);
         expire_event_senders(b, true);
         n = b->nodes; b->nodes = b->host = NULL;
+        xrtMapUnit(&b->node_ids);
         while (n) {
             native_node* next = n->next;
 #if XUI_ENABLE_MENU
@@ -1789,6 +1809,8 @@ static void retire_widget_nodes(xui_widget widget, uint64_t first, uint64_t last
             }
             if (!n->host && n->widget == widget && n->id >= first && n->id <= last) {
                 *link = n->next;
+                uint64_t key[2];
+                xrtMapRemove(&b->node_ids, native_node_key(key, widget, n->id));
 #if XUI_ENABLE_MENU
                 untrack_menu_geometry(n);
 #endif

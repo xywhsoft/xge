@@ -20,10 +20,14 @@ int main(void) { return 0; }
 #define HR(e) do { HRESULT h_ = (e); if (FAILED(h_)) { \
     fprintf(stderr, "%d: %s: 0x%08lx\n", __LINE__, #e, (unsigned long)h_); exit(1); } } while (0)
 
-enum { GET_READS = WM_APP + 1, MUTATE, REPLACE_PROVIDER, RESET, DESTROY, SET_DOCUMENT_MODE };
+enum { GET_READS = WM_APP + 1, MUTATE, REPLACE_PROVIDER, RESET, DESTROY, SET_DOCUMENT_MODE,
+    BEGIN_CACHE_BUDGET, END_CACHE_BUDGET };
+enum { NAV_DEFAULT, NAV_MEASURE, NAV_DOCUMENT, NAV_SOURCE, NAV_CACHE_BUDGET };
 static xui_context context;
 static xui_widget source;
 static int branches, mutation, reads;
+static xallocationbudget* cache_budget;
+static xallocationscope cache_scope;
 #if XUI_ENABLE_DOCUMENT_VIEW
 static xui_document document;
 static uint64_t first_paragraph, last_paragraph;
@@ -117,6 +121,18 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
         return 1;
     case RESET: xuiInternalNativeAccessibilityResetWidget(source); return 1;
     case DESTROY: xuiWidgetDestroy(source); source = NULL; return 1;
+    case BEGIN_CACHE_BUDGET:
+        REQUIRE(!cache_budget && xrtAllocationBudgetCreate(1, &cache_budget));
+        REQUIRE(xrtAllocationBudgetEnter(cache_budget, &cache_scope));
+        return 1;
+    case END_CACHE_BUDGET: {
+        xallocationbudgetinfo info = {.Size = sizeof(info)};
+        REQUIRE(cache_budget && xrtAllocationBudgetLeave(&cache_scope));
+        REQUIRE(xrtAllocationBudgetInfo(cache_budget, &info) && !info.LiveCount && !info.LiveBytes);
+        xrtAllocationBudgetFree(cache_budget);
+        cache_budget = NULL;
+        return (LRESULT)info.Rejections;
+    }
     default: return DefWindowProcW(hwnd, message, wp, lp);
     }
 }
@@ -247,6 +263,40 @@ static void document_navigation(IUIAutomation* client, IUIAutomationTreeWalker* 
     IUIAutomationElement_Release(physical);
 }
 
+static void check_cache_budget(IUIAutomation* client, IUIAutomationTreeWalker* walker,
+    IUIAutomationElement* root, IUIAutomationElement* tree, HWND window)
+{
+    IUIAutomationElement *branch = NULL, *leaf = NULL, *again = NULL;
+    IUIAutomationElement* peer = find_named(client, root, TreeScope_Children, L"Peer target");
+    LONG original_peer = serial(peer), original_tree = serial(tree);
+    REQUIRE(original_peer != original_tree);
+    HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, tree, &branch));
+    expect_name(branch, L"A branch");
+    LONG original_branch = serial(branch);
+    REQUIRE(SendMessageW(window, MUTATE, 0, 0) == 1);
+    REQUIRE(SendMessageW(window, BEGIN_CACHE_BUDGET, 0, 0) == 1);
+    expect_name(branch, L"A branch");
+    HRESULT failed = IUIAutomationTreeWalker_GetFirstChildElement(walker, branch, &leaf);
+    LRESULT rejected = SendMessageW(window, END_CACHE_BUDGET, 0, 0);
+    printf("native cache budget: query=0x%08lx rejected=%lld leaf=%d\n",
+        (unsigned long)failed, (long long)rejected, !!leaf);
+    REQUIRE(!leaf && rejected > 0);
+    HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, branch, &leaf));
+    expect_name(leaf, L"Replacement leaf");
+    HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, branch, &again));
+    expect_same(client, leaf, again, TRUE);
+    REQUIRE(serial(branch) == original_branch);
+    REQUIRE(SendMessageW(window, RESET, 0, 0) == 1);
+    expect_stale(leaf);
+    expect_stale(tree);
+    expect_name(peer, L"Peer target");
+    REQUIRE(serial(peer) == original_peer);
+    IUIAutomationElement_Release(again);
+    IUIAutomationElement_Release(leaf);
+    IUIAutomationElement_Release(branch);
+    IUIAutomationElement_Release(peer);
+}
+
 static int run_client(HWND window, int width, int mode)
 {
     IUIAutomation* client = NULL;
@@ -262,17 +312,22 @@ static int run_client(HWND window, int width, int mode)
     HR(IUIAutomation_ElementFromHandle(client, window, &host));
     root = find_named(client, host, TreeScope_Descendants, L"Native navigation test");
     tree = find_named(client, root, TreeScope_Children, L"Virtual source");
+    if (mode == NAV_CACHE_BUDGET) {
+        check_cache_budget(client, walker, root, tree, window);
+        goto release_client;
+    }
+    bool document_mode = mode == NAV_DOCUMENT || mode == NAV_SOURCE;
     printf("branches=%d\n", width);
     for (int pass = 0; pass < 3; ++pass) {
         const char* label = pass == 0 ? "children" : pass == 1 ? "descendants first" : "descendants repeated";
         SendMessageW(window, GET_READS, 0, 0);
         double cpu = cpu_ms(provider), wall = wall_ms();
         peer = find_named(client, root, pass ? TreeScope_Descendants : TreeScope_Children, L"Peer target");
-        report(mode >= 2 ? NULL : window, provider, label, wall, cpu);
+        report(document_mode ? NULL : window, provider, label, wall, cpu);
         IUIAutomationElement_Release(peer);
     }
-    if (mode >= 2) {
-        document_navigation(client, walker, tree, window, mode == 3);
+    if (document_mode) {
+        document_navigation(client, walker, tree, window, mode == NAV_SOURCE);
         goto release_client;
     }
     HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, tree, &a));
@@ -365,9 +420,10 @@ int main(int argc, char** argv)
 {
     if (argc == 5 && !strcmp(argv[1], "--client"))
         return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), atoi(argv[3]), atoi(argv[4]));
-    int mode = argc == 3 && !strcmp(argv[1], "--measure") ? 1 :
-        argc == 3 && !strcmp(argv[1], "--document") && XUI_ENABLE_DOCUMENT_VIEW ? 2 :
-        argc == 2 && !strcmp(argv[1], "--source-mode") && XUI_ENABLE_DOCUMENT_VIEW ? 3 : 0;
+    int mode = argc == 3 && !strcmp(argv[1], "--measure") ? NAV_MEASURE :
+        argc == 3 && !strcmp(argv[1], "--document") && XUI_ENABLE_DOCUMENT_VIEW ? NAV_DOCUMENT :
+        argc == 2 && !strcmp(argv[1], "--source-mode") && XUI_ENABLE_DOCUMENT_VIEW ? NAV_SOURCE :
+        argc == 2 && !strcmp(argv[1], "--cache-budget") ? NAV_CACHE_BUDGET : NAV_DEFAULT;
     REQUIRE(argc == 1 || mode);
     branches = argc == 3 ? atoi(argv[2]) : 4;
     REQUIRE(branches >= 3 && branches <= 10000);
@@ -391,15 +447,15 @@ int main(int argc, char** argv)
 #if XUI_ENABLE_DOCUMENT_VIEW
     xui_test_proxy_state_t proxy;
     xui_font font = NULL;
-    if (mode >= 2) {
+    if (mode == NAV_DOCUMENT || mode == NAV_SOURCE) {
         xui_document_transaction t;
         xuiTestProxyInit(&proxy);
         REQUIRE(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
         REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK);
         REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK);
         xui_doc_desc_t create = {.iSize = sizeof(create), .iProfile = XUI_DOCUMENT_MARKDOWN};
-        REQUIRE(xuiDocumentCreate(mode == 3 ? &create : NULL, &document) == XUI_OK);
-        if (mode == 3) {
+        REQUIRE(xuiDocumentCreate(mode == NAV_SOURCE ? &create : NULL, &document) == XUI_OK);
+        if (mode == NAV_SOURCE) {
             static const char markdown[] = "Alpha\n\nBravo\n\nCharlie\n\nDelta\n";
             REQUIRE(xuiDocumentLoadMarkdown(document, markdown, sizeof(markdown) - 1) == XUI_OK);
         } else {
@@ -428,7 +484,7 @@ int main(int argc, char** argv)
     REQUIRE(xuiWidgetCreate(context, &peer) == XUI_OK && xuiWidgetAddChild(root, peer) == XUI_OK);
     REQUIRE(xuiWidgetSetAccessibleName(peer, "Peer target") == XUI_OK);
 #if XUI_ENABLE_DOCUMENT_VIEW
-    if (mode >= 2) {
+    if (mode == NAV_DOCUMENT || mode == NAV_SOURCE) {
         REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0) == XUI_OK);
         double started = wall_ms();
         xui_accessible_node_t node = {.iSize = sizeof(node)};
