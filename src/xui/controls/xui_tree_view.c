@@ -3335,8 +3335,6 @@ static int __xuiTreeViewPublishNodes(xui_widget pWidget, xui_tree_view_data_t* p
 		(void)xuiTreeViewSetScroll(pWidget, fOldScroll);
 		return iRet;
 	}
-	__xuiTreeViewCancelPointer(pWidget, pData, 1);
-	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	xrtownershipscope mutation = {0};
 	bool hasValues = pData->tValues.arrValues != NULL || pStaged->tValues.arrValues != NULL;
 	if ( hasValues && !xrtOwnershipMutationBegin(&mutation) ) iRet = XUI_ERROR_BUSY;
@@ -3369,14 +3367,19 @@ static int __xuiTreeViewPublishNodes(xui_widget pWidget, xui_tree_view_data_t* p
 	if ( __xuiTreeViewNodeEnabledData(pData, iFocusNode) && pData->arrIndex[iFocusNode].iVisible >= 0 ) {
 		pData->iFocusVisible = pData->arrIndex[iFocusNode].iVisible;
 	}
-	pData->iActiveVisible = -1;
 	pData->iChangeCount++;
 #if defined(_WIN32)
 	xuiInternalNativeAccessibilityTrackTreeViewItems(pWidget, &tOld, xuiWidgetGetEffectiveEnabled(pWidget));
 #endif
 	__xuiTreeViewClearNodeStorage(&tOld);
 	__xuiTreeViewQueueSplice(pWidget, pData, tOld.iSelectedId, iOldFocusId);
-	return XUI_OK;
+	int iChange = pData->iChangeCount;
+	if ( bPreserveState ) iRet = xuiTreeViewSetScroll(pWidget, fOldScroll);
+	/* Capture release can synchronously replace the model in drag-leave.
+	 * Finish publishing and restoring scroll before calling out. */
+	if ( __xuiTreeViewWidgetAlive(pWidget, pData) && pData->iChangeCount == iChange )
+		__xuiTreeViewCancelPointer(pWidget, pData, 1);
+	return iRet;
 }
 
 static int __xuiTreeViewRefreshAdapterOperation(xui_widget pWidget)
@@ -3388,7 +3391,6 @@ static int __xuiTreeViewRefreshAdapterOperation(xui_widget pWidget)
 	int i;
 	int iChange;
 	int iReadRet;
-	float fScroll;
 	int iRet = XUI_OK;
 	xui_tree_view_values_t retired = {0};
 	xui_tree_view_values_t stagedValues;
@@ -3480,9 +3482,7 @@ static int __xuiTreeViewRefreshAdapterOperation(xui_widget pWidget)
 	}
 	/* Publish the owned staging storage directly. Non-node configuration
 	 * remains on the widget, including changes made by adapter callbacks. */
-	fScroll = xuiTreeViewGetScroll(pWidget);
 	iRet = __xuiTreeViewPublishNodes(pWidget, pData, &tStaged, &retired, true);
-	if ( iRet == XUI_OK ) iRet = xuiTreeViewSetScroll(pWidget, fScroll);
 cleanup:
 	stagedValues = tStaged.tValues;
 	__xuiTreeViewClearNodeStorage(&tStaged);
@@ -3515,21 +3515,22 @@ static int __xuiTreeViewClearOperation(xui_widget pWidget, xui_tree_view_values_
 	if ( !__xuiTreeViewValuesReady(&pData->tValues) ) return XUI_ERROR_BUSY;
 	if ( pData->iAccessibleEpoch == UINT32_MAX ) return XUI_ERROR_LIMIT_EXCEEDED;
 	iRet = __xuiTreeViewInvalidateLayoutRows(pWidget, pData);
-	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	fOldScroll = xuiTreeViewGetScroll(pWidget);
 	iOldVisibleCount = pData->iVisibleCount;
 	iRet = xuiTreeViewSetScroll(pWidget, 0.0f);
 	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	iRet = __xuiTreeViewUpdateContentSizeFor(pWidget, pData, 0,
 		pData->fItemHeight);
+	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	if ( iRet != XUI_OK ) {
 		(void)__xuiTreeViewUpdateContentSizeFor(pWidget, pData,
 			iOldVisibleCount, pData->fItemHeight);
 		(void)xuiTreeViewSetScroll(pWidget, fOldScroll);
 		return iRet;
 	}
-	__xuiTreeViewCancelPointer(pWidget, pData, 1);
-	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	if ( pData->tValues.arrValues != NULL ) {
 		xrtownershipscope mutation = {0};
 		if ( !xrtOwnershipMutationBegin(&mutation) ) iRet = XUI_ERROR_BUSY;
@@ -3553,11 +3554,9 @@ static int __xuiTreeViewClearOperation(xui_widget pWidget, xui_tree_view_values_
 	pData->iSelectedId = -1;
 	pData->iHoverVisible = -1;
 	pData->iFocusVisible = -1;
-	pData->iActiveVisible = -1;
-	pData->iActivePointerId = XUI_POINTER_ID_MOUSE;
-	pData->iActivePointerType = XUI_POINTER_TYPE_MOUSE;
 	pData->iChangeCount++;
 	__xuiTreeViewQueueSplice(pWidget, pData, iOldSelectedId, iOldFocusId);
+	__xuiTreeViewCancelPointer(pWidget, pData, 1);
 	return XUI_OK;
 }
 
