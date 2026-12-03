@@ -17,6 +17,8 @@
 #define XUI_CHART_PI 3.14159265358979323846
 #define XUI_CHART_PIE_SEGMENTS 72
 #define XUI_CHART_PIE_MAX_STEPS (XUI_CHART_PIE_SEGMENTS + 1)
+#define XUI_CHART_PIE_BLOCK_SIZE 32
+#define XUI_CHART_PIE_START (-XUI_CHART_PI * 0.5)
 #define XUI_CHART_MAP_RATE_LIMIT 1000000.0
 #define XUI_CHART_HIT_RADIUS 12.0
 #define XUI_CHART_HIT_SEARCH_MIN_SAMPLES 64
@@ -40,6 +42,11 @@ typedef struct xui_chart_accessible_selection_t {
 	uint64_t iId;
 	int iIndex;
 } xui_chart_accessible_selection_t;
+
+typedef struct xui_chart_pie_checkpoint_t {
+	double fBefore;
+	double fAngle;
+} xui_chart_pie_checkpoint_t;
 
 typedef struct xui_chart_series_t {
 	int iType;
@@ -67,8 +74,11 @@ typedef struct xui_chart_series_t {
 	xui_chart_point_id_run_t* pAccessibleRuns;
 	int iAccessibleRunCount;
 	int iAccessibleRunCapacity;
-	int iAccessiblePieCount;
-	int* pAccessiblePieItems;
+	int iPiePositiveCount;
+	int* pPiePositiveItems;
+	double fPieMax;
+	double fPieTotal;
+	xui_chart_pie_checkpoint_t* pPieCheckpoints;
 	int* pLodIndices;
 	int iLodIndexCount;
 	int iLodStride;
@@ -487,7 +497,8 @@ static void __xuiChartFreeSeries(xui_chart_series_t* pSeries)
 	}
 	__xuiChartFreePoints(pSeries->pPoints, pSeries->iCount);
 	xrtFree(pSeries->pAccessibleRuns);
-	xrtFree(pSeries->pAccessiblePieItems);
+	xrtFree(pSeries->pPiePositiveItems);
+	xrtFree(pSeries->pPieCheckpoints);
 	xrtFree(pSeries->pLodIndices);
 	memset(pSeries, 0, sizeof(*pSeries));
 }
@@ -1674,13 +1685,22 @@ static int __xuiChartPieVisibleIndex(const xui_chart_data_t* pData, int iSeries)
 	return iIndex;
 }
 
-static void __xuiChartPieRing(const xui_chart_data_t* pData, int iSeries, float fRadius, float* pInnerRadius, float* pOuterRadius)
+typedef struct xui_chart_pie_ring_t {
+	float fCx;
+	float fCy;
+	float fInner;
+	float fOuter;
+} xui_chart_pie_ring_t;
+
+static xui_chart_pie_ring_t __xuiChartPieRing(const xui_chart_data_t* pData, int iSeries)
 {
 	int iRingCount;
 	int iRingIndex;
 	float fInnerRate;
 	float fOuterRate;
 	float fSpanRate;
+	xui_rect_t tPlot = pData->tPlotRect;
+	float fRadius = (tPlot.fW < tPlot.fH ? tPlot.fW : tPlot.fH) * 0.42f;
 
 	iRingCount = __xuiChartVisiblePieSeries(pData);
 	if ( iRingCount <= 0 ) iRingCount = 1;
@@ -1690,40 +1710,89 @@ static void __xuiChartPieRing(const xui_chart_data_t* pData, int iSeries, float 
 	fSpanRate = (1.0f - pData->fPieInnerRadius) / (float)iRingCount;
 	fInnerRate = pData->fPieInnerRadius + fSpanRate * (float)iRingIndex;
 	fOuterRate = pData->fPieInnerRadius + fSpanRate * (float)(iRingIndex + 1);
-	if ( pInnerRadius != NULL ) *pInnerRadius = fRadius * fInnerRate;
-	if ( pOuterRadius != NULL ) *pOuterRadius = fRadius * fOuterRate;
+	return (xui_chart_pie_ring_t){tPlot.fX + tPlot.fW * 0.5f, tPlot.fY + tPlot.fH * 0.5f,
+		fRadius * fInnerRate, fRadius * fOuterRate};
 }
 
-static double __xuiChartPieMaxValue(const xui_chart_series_t* pSeries)
+static int __xuiChartPieItemAt(const xui_chart_series_t* pSeries, int iRank)
 {
-	double fMax;
-	int i;
-
-	fMax = 0.0;
-	if ( pSeries == NULL ) {
-		return 0.0;
-	}
-	for ( i = 0; i < pSeries->iCount; i++ ) {
-		if ( pSeries->pPoints[i].value > fMax ) {
-			fMax = pSeries->pPoints[i].value;
-		}
-	}
-	return fMax;
+	return pSeries->pPiePositiveItems != NULL ? pSeries->pPiePositiveItems[iRank] : iRank;
 }
 
-static double __xuiChartPieScaledTotal(const xui_chart_series_t* pSeries, double fMaxValue)
+static int __xuiChartPieItemRank(const xui_chart_series_t* pSeries, int iItem)
 {
-	double fTotal;
-	int i;
-
-	if ( (pSeries == NULL) || (fMaxValue <= 0.0) ) return 0.0;
-	fTotal = 0.0;
-	for ( i = 0; i < pSeries->iCount; i++ ) {
-		if ( pSeries->pPoints[i].value > 0.0 ) {
-			fTotal += pSeries->pPoints[i].value / fMaxValue;
-		}
+	if ( pSeries->pPiePositiveItems == NULL ) return iItem;
+	int lo = 0, hi = pSeries->iPiePositiveCount;
+	while ( lo < hi ) {
+		int mid = lo + (hi - lo) / 2;
+		if ( pSeries->pPiePositiveItems[mid] < iItem ) lo = mid + 1;
+		else hi = mid;
 	}
-	return fTotal;
+	return lo;
+}
+
+static int __xuiChartPieCheckpointCount(int iPositiveCount)
+{
+	return iPositiveCount > 0 ? (iPositiveCount - 1) / XUI_CHART_PIE_BLOCK_SIZE : 0;
+}
+
+static double __xuiChartPieAdvanceAngle(double fAngle, double fWeight, double fTotal)
+{
+	return fAngle + (fWeight / fTotal) * XUI_CHART_PI * 2.0;
+}
+
+static double __xuiChartRoseAngle(const xui_chart_series_t* pSeries, double fSlot)
+{
+	return XUI_CHART_PIE_START + XUI_CHART_PI * 2.0 * fSlot / (double)pSeries->iCount;
+}
+
+static float __xuiChartRoseOuter(const xui_chart_series_t* pSeries, int iItem, xui_chart_pie_ring_t tRing)
+{
+	return tRing.fInner + (tRing.fOuter - tRing.fInner) * (float)(pSeries->pPoints[iItem].value / pSeries->fPieMax);
+}
+
+static inline double __xuiChartPieSlice(const xui_chart_series_t* pSeries, int iItem, int bRose,
+	xui_chart_pie_ring_t tRing, double* pAngle, float* pOuter)
+{
+	if ( bRose ) {
+		*pAngle = __xuiChartRoseAngle(pSeries, (double)iItem);
+		*pOuter = __xuiChartRoseOuter(pSeries, iItem, tRing);
+		return __xuiChartRoseAngle(pSeries, (double)(iItem + 1));
+	}
+	*pOuter = tRing.fOuter;
+	return __xuiChartPieAdvanceAngle(*pAngle, pSeries->pPoints[iItem].value / pSeries->fPieMax, pSeries->fPieTotal);
+}
+
+static xui_vec2_t __xuiChartPieAnchor(xui_chart_pie_ring_t tRing, float fOuter, double fAngle)
+{
+	float fRadius = (tRing.fInner + fOuter) * 0.5f;
+	return (xui_vec2_t){tRing.fCx + (float)cos(fAngle) * fRadius, tRing.fCy + (float)sin(fAngle) * fRadius};
+}
+
+static double __xuiChartPieWeightBefore(const xui_chart_series_t* pSeries, int iItem)
+{
+	int iRank = __xuiChartPieItemRank(pSeries, iItem);
+	int iBlock = iRank / XUI_CHART_PIE_BLOCK_SIZE;
+	double fBefore = iBlock > 0 ? pSeries->pPieCheckpoints[iBlock - 1].fBefore : 0.0;
+	for ( int k = iBlock * XUI_CHART_PIE_BLOCK_SIZE; k < iRank; ++k ) {
+		fBefore += pSeries->pPoints[__xuiChartPieItemAt(pSeries, k)].value / pSeries->fPieMax;
+	}
+	return fBefore;
+}
+
+static int __xuiChartPieHitBlock(const xui_chart_series_t* pSeries, int bRose, double fPointAngle)
+{
+	int lo = 1, hi = 1 + __xuiChartPieCheckpointCount(pSeries->iPiePositiveCount);
+	while ( lo < hi ) {
+		int mid = lo + (hi - lo) / 2;
+		double fStart = bRose ? __xuiChartRoseAngle(pSeries,
+			(double)__xuiChartPieItemAt(pSeries, mid * XUI_CHART_PIE_BLOCK_SIZE)) :
+			pSeries->pPieCheckpoints[mid - 1].fAngle;
+		/* At equality, the preceding slice may own the inclusive edge, even on a plateau. */
+		if ( fStart < fPointAngle ) lo = mid + 1;
+		else hi = mid;
+	}
+	return lo - 1;
 }
 
 static int __xuiChartDrawPieSliceMesh(xui_proxy pProxy, xui_draw_context pDraw, float fCx, float fCy, float fInnerRadius, float fOuterRadius, double fAngle, double fNext, int iSteps, uint32_t iColor)
@@ -1785,53 +1854,23 @@ static int __xuiChartDrawPieSliceMesh(xui_proxy pProxy, xui_draw_context pDraw, 
 
 static int __xuiChartDrawPieSeries(xui_proxy pProxy, xui_draw_context pDraw, xui_chart_data_t* pData, int iSeries)
 {
-	xui_chart_series_t* pSeries;
-	double fTotal;
-	double fMaxValue;
-	double fAngle;
-	float fCx;
-	float fCy;
-	float fRadius;
-	float fInnerRadius;
-	float fOuterRadius;
-	int i;
-	int s;
-	int iRet;
-
-	pSeries = &pData->arrSeries[iSeries];
-	fMaxValue = __xuiChartPieMaxValue(pSeries);
-	fTotal = __xuiChartPieScaledTotal(pSeries, fMaxValue);
-	if ( (pData->iPieMode == XUI_CHART_PIE_NORMAL && fTotal <= 0.0) || (pData->iPieMode == XUI_CHART_PIE_ROSE && fMaxValue <= 0.0) ) {
-		return XUI_OK;
-	}
-	fCx = pData->tPlotRect.fX + pData->tPlotRect.fW * 0.5f;
-	fCy = pData->tPlotRect.fY + pData->tPlotRect.fH * 0.5f;
-	fRadius = ((pData->tPlotRect.fW < pData->tPlotRect.fH) ? pData->tPlotRect.fW : pData->tPlotRect.fH) * 0.42f;
-	__xuiChartPieRing(pData, iSeries, fRadius, &fInnerRadius, &fOuterRadius);
-	fAngle = -XUI_CHART_PI * 0.5;
-	for ( i = 0; i < pSeries->iCount; i++ ) {
-		double fNext;
+	const xui_chart_series_t* pSeries = &pData->arrSeries[iSeries];
+	if ( pSeries->iPiePositiveCount == 0 ) return XUI_OK;
+	int bRose = pData->iPieMode == XUI_CHART_PIE_ROSE;
+	xui_chart_pie_ring_t tRing = __xuiChartPieRing(pData, iSeries);
+	float fCx = tRing.fCx, fCy = tRing.fCy, fInnerRadius = tRing.fInner;
+	double fAngle = XUI_CHART_PIE_START;
+	for ( int k = 0; k < pSeries->iPiePositiveCount; ++k ) {
+		int i = __xuiChartPieItemAt(pSeries, k);
 		float fSliceOuterRadius;
-		int iSteps;
-		uint32_t iColor;
-		if ( pSeries->pPoints[i].value <= 0.0 ) {
-			continue;
-		}
-		if ( pData->iPieMode == XUI_CHART_PIE_ROSE ) {
-			fAngle = -XUI_CHART_PI * 0.5 + XUI_CHART_PI * 2.0 * (double)i / (double)pSeries->iCount;
-			fNext = -XUI_CHART_PI * 0.5 + XUI_CHART_PI * 2.0 * (double)(i + 1) / (double)pSeries->iCount;
-			fSliceOuterRadius = fInnerRadius + (fOuterRadius - fInnerRadius) * (float)(pSeries->pPoints[i].value / fMaxValue);
-		} else {
-			fNext = fAngle + ((pSeries->pPoints[i].value / fMaxValue) / fTotal) * XUI_CHART_PI * 2.0;
-			fSliceOuterRadius = fOuterRadius;
-		}
-		iSteps = (int)((fNext - fAngle) / (XUI_CHART_PI * 2.0) * (double)XUI_CHART_PIE_SEGMENTS) + 1;
+		double fNext = __xuiChartPieSlice(pSeries, i, bRose, tRing, &fAngle, &fSliceOuterRadius);
+		int iSteps = (int)((fNext - fAngle) / (XUI_CHART_PI * 2.0) * (double)XUI_CHART_PIE_SEGMENTS) + 1;
 		if ( iSteps < 2 ) iSteps = 2;
-		iColor = (pSeries->pPoints[i].color != 0) ? pSeries->pPoints[i].color : __xuiChartPalette(i);
+		uint32_t iColor = (pSeries->pPoints[i].color != 0) ? pSeries->pPoints[i].color : __xuiChartPalette(i);
 		iColor = __xuiChartAnimatedColor(pData, iColor);
-		iRet = __xuiChartDrawPieSliceMesh(pProxy, pDraw, fCx, fCy, fInnerRadius, fSliceOuterRadius, fAngle, fNext, iSteps, iColor);
+		int iRet = __xuiChartDrawPieSliceMesh(pProxy, pDraw, fCx, fCy, fInnerRadius, fSliceOuterRadius, fAngle, fNext, iSteps, iColor);
 		if ( iRet == XUI_ERROR_UNSUPPORTED ) {
-			for ( s = 0; s < iSteps; s++ ) {
+			for ( int s = 0; s < iSteps; s++ ) {
 				double a0 = fAngle + (fNext - fAngle) * (double)s / (double)iSteps;
 				double a1 = fAngle + (fNext - fAngle) * (double)(s + 1) / (double)iSteps;
 				xui_vec2_t tOuter0 = {fCx + (float)cos(a0) * fSliceOuterRadius, fCy + (float)sin(a0) * fSliceOuterRadius};
@@ -1851,9 +1890,7 @@ static int __xuiChartDrawPieSeries(xui_proxy pProxy, xui_draw_context pDraw, xui
 		} else if ( iRet != XUI_OK ) {
 			return iRet;
 		}
-		if ( pData->iPieMode == XUI_CHART_PIE_NORMAL ) {
-			fAngle = fNext;
-		}
+		fAngle = fNext;
 	}
 	return XUI_OK;
 }
@@ -2012,7 +2049,6 @@ static int __xuiChartInvalidateAndSyncFocus(xui_widget pWidget, xui_chart_data_t
 static void __xuiChartTargetRect(xui_widget pWidget, xui_chart_data_t* pData, xui_chart_hit_t* pHit)
 {
 	xui_chart_series_t* pSeries;
-	xui_chart_point_t* pPoint;
 	double x, y;
 	float px, py;
 	int i = pHit->iSeries;
@@ -2035,30 +2071,20 @@ static void __xuiChartTargetRect(xui_widget pWidget, xui_chart_data_t* pData, xu
 		return;
 	}
 	if ( pSeries->iType == XUI_CHART_SERIES_PIE ) {
-		double fTotal = 0.0, fBefore = 0.0;
-		double fMaxValue;
+		xui_chart_pie_ring_t tRing = __xuiChartPieRing(pData, i);
 		double fAngle;
-		float fInner, fOuter, fRadius;
-		int k;
-		pPoint = &pSeries->pPoints[j];
-		fRadius = (float)(pData->tPlotRect.fW < pData->tPlotRect.fH ? pData->tPlotRect.fW : pData->tPlotRect.fH) * 0.42f;
-		__xuiChartPieRing(pData, i, fRadius, &fInner, &fOuter);
-		fMaxValue = __xuiChartPieMaxValue(pSeries);
+		float fOuter = tRing.fOuter;
 		if ( pData->iPieMode == XUI_CHART_PIE_ROSE ) {
-			fAngle = -XUI_CHART_PI * 0.5 + XUI_CHART_PI * 2.0 * ((double)j + 0.5) / (double)pSeries->iCount;
-			fOuter = fInner + (fOuter - fInner) * (float)(pPoint->value / fMaxValue);
+			fAngle = __xuiChartRoseAngle(pSeries, (double)j + 0.5);
+			fOuter = __xuiChartRoseOuter(pSeries, j, tRing);
 		} else {
-			fTotal = __xuiChartPieScaledTotal(pSeries, fMaxValue);
-			for ( k = 0; k < pSeries->iCount; k++ ) {
-				if ( pSeries->pPoints[k].value <= 0.0 ) continue;
-				if ( k < j ) fBefore += pSeries->pPoints[k].value / fMaxValue;
-			}
-			fAngle = -XUI_CHART_PI * 0.5 +
-				(fBefore + (pPoint->value / fMaxValue) * 0.5) / fTotal * XUI_CHART_PI * 2.0;
+			double fBefore = __xuiChartPieWeightBefore(pSeries, j);
+			fAngle = XUI_CHART_PIE_START +
+				(fBefore + (pSeries->pPoints[j].value / pSeries->fPieMax) * 0.5) / pSeries->fPieTotal * XUI_CHART_PI * 2.0;
 		}
-		fRadius = (fInner + fOuter) * 0.5f;
-		px = (float)pData->tPlotRect.fX + (float)pData->tPlotRect.fW * 0.5f + (float)cos(fAngle) * fRadius;
-		py = (float)pData->tPlotRect.fY + (float)pData->tPlotRect.fH * 0.5f + (float)sin(fAngle) * fRadius;
+		xui_vec2_t tAnchor = __xuiChartPieAnchor(tRing, fOuter, fAngle);
+		px = tAnchor.fX;
+		py = tAnchor.fY;
 	} else {
 		x = __xuiChartSeriesPointX(pData, pSeries, j);
 		y = pSeries->pPoints[j].y;
@@ -2416,62 +2442,35 @@ static int __xuiChartHitSeries(xui_chart_data_t* pData, xui_rect_t tPointClip, f
 			continue;
 		}
 		if ( pSeries->iType == XUI_CHART_SERIES_PIE ) {
-			double fTotal;
-			double fMaxValue;
-			double fAngle = -XUI_CHART_PI * 0.5;
-			double fPointAngle;
-			float fCx = pData->tPlotRect.fX + pData->tPlotRect.fW * 0.5f;
-			float fCy = pData->tPlotRect.fY + pData->tPlotRect.fH * 0.5f;
-			float fRadius = ((pData->tPlotRect.fW < pData->tPlotRect.fH) ? pData->tPlotRect.fW : pData->tPlotRect.fH) * 0.42f;
-			float fInnerRadius;
-			float fOuterRadius;
-			float fHitRadius;
-			double dx = (double)fX - (double)fCx;
-			double dy = (double)fY - (double)fCy;
+			if ( pSeries->iPiePositiveCount == 0 ) continue;
+			xui_chart_pie_ring_t tRing = __xuiChartPieRing(pData, i);
+			double dx = (double)fX - (double)tRing.fCx;
+			double dy = (double)fY - (double)tRing.fCy;
 			double dist = sqrt(dx * dx + dy * dy);
-			__xuiChartPieRing(pData, i, fRadius, &fInnerRadius, &fOuterRadius);
-			fMaxValue = __xuiChartPieMaxValue(pSeries);
-			fTotal = __xuiChartPieScaledTotal(pSeries, fMaxValue);
-			if ( (dist > (double)fOuterRadius) || (dist < (double)fInnerRadius) ) {
-				continue;
-			}
-			fPointAngle = atan2(dy, dx);
-			if ( fPointAngle < -XUI_CHART_PI * 0.5 ) {
-				fPointAngle += XUI_CHART_PI * 2.0;
-			}
-			for ( j = 0; j < pSeries->iCount; j++ ) {
-				double fNext;
+			if ( dist > (double)tRing.fOuter || dist < (double)tRing.fInner ) continue;
+			double fPointAngle = atan2(dy, dx);
+			if ( fPointAngle < XUI_CHART_PIE_START ) fPointAngle += XUI_CHART_PI * 2.0;
+			int bRose = pData->iPieMode == XUI_CHART_PIE_ROSE;
+			int iBlock = __xuiChartPieHitBlock(pSeries, bRose, fPointAngle);
+			double fAngle = !bRose && iBlock > 0 ? pSeries->pPieCheckpoints[iBlock - 1].fAngle : XUI_CHART_PIE_START;
+			for ( int k = iBlock * XUI_CHART_PIE_BLOCK_SIZE; k < pSeries->iPiePositiveCount; ++k ) {
+				j = __xuiChartPieItemAt(pSeries, k);
 				float fSliceOuterRadius;
-				if ( pSeries->pPoints[j].value <= 0.0 ) continue;
-				if ( pData->iPieMode == XUI_CHART_PIE_ROSE ) {
-					if ( fMaxValue <= 0.0 ) break;
-					fAngle = -XUI_CHART_PI * 0.5 + XUI_CHART_PI * 2.0 * (double)j / (double)pSeries->iCount;
-					fNext = -XUI_CHART_PI * 0.5 + XUI_CHART_PI * 2.0 * (double)(j + 1) / (double)pSeries->iCount;
-					fSliceOuterRadius = fInnerRadius + (fOuterRadius - fInnerRadius) * (float)(pSeries->pPoints[j].value / fMaxValue);
-				} else {
-					if ( fTotal <= 0.0 ) break;
-					fNext = fAngle + ((pSeries->pPoints[j].value / fMaxValue) / fTotal) * XUI_CHART_PI * 2.0;
-					fSliceOuterRadius = fOuterRadius;
-				}
-				if ( (fPointAngle >= fAngle) && (fPointAngle <= fNext) ) {
-					if ( dist > (double)fSliceOuterRadius ) {
-						if ( pData->iPieMode == XUI_CHART_PIE_NORMAL ) fAngle = fNext;
-						continue;
-					}
+				double fNext = __xuiChartPieSlice(pSeries, j, bRose, tRing, &fAngle, &fSliceOuterRadius);
+				if ( fPointAngle < fAngle ) break;
+				if ( fPointAngle <= fNext && dist <= (double)fSliceOuterRadius ) {
 					if ( pHit != NULL ) {
-						fHitRadius = (fInnerRadius + fSliceOuterRadius) * 0.5f;
+						xui_vec2_t tAnchor = __xuiChartPieAnchor(tRing, fSliceOuterRadius, (fAngle + fNext) * 0.5);
 						pHit->iPart = XUI_CHART_HIT_SERIES;
 						pHit->iSeries = i;
 						pHit->iItem = j;
-						pHit->fX = fCx + (float)cos((fAngle + fNext) * 0.5) * fHitRadius;
-						pHit->fY = fCy + (float)sin((fAngle + fNext) * 0.5) * fHitRadius;
+						pHit->fX = tAnchor.fX;
+						pHit->fY = tAnchor.fY;
 						pHit->tRect = (xui_rect_t){pHit->fX - 5.0f, pHit->fY - 5.0f, 10.0f, 10.0f};
 					}
 					return 1;
 				}
-				if ( pData->iPieMode == XUI_CHART_PIE_NORMAL ) {
-					fAngle = fNext;
-				}
+				fAngle = fNext;
 			}
 			continue;
 		}
@@ -3042,7 +3041,7 @@ static void __xuiChartAccessibleTruncate(xui_chart_series_t* pSeries, int iCount
 static int __xuiChartAccessibleSeriesCount(const xui_chart_series_t* pSeries)
 {
 	if ( !pSeries->bVisible ) return 0;
-	return pSeries->iType == XUI_CHART_SERIES_PIE ? pSeries->iAccessiblePieCount : pSeries->iCount;
+	return pSeries->iType == XUI_CHART_SERIES_PIE ? pSeries->iPiePositiveCount : pSeries->iCount;
 }
 
 static int __xuiChartAccessibleTargetAt(const xui_chart_data_t* pData, int iTarget,
@@ -3056,7 +3055,7 @@ static int __xuiChartAccessibleTargetAt(const xui_chart_data_t* pData, int iTarg
 		const xui_chart_series_t* pSeries = &pData->arrSeries[i];
 		int iCount = __xuiChartAccessibleSeriesCount(pSeries);
 		if ( iTarget < iCount ) {
-			j = pSeries->pAccessiblePieItems != NULL ? pSeries->pAccessiblePieItems[iTarget] : iTarget;
+			j = __xuiChartPieItemAt(pSeries, iTarget);
 			goto found;
 		}
 		iTarget -= iCount;
@@ -3172,7 +3171,7 @@ static int __xuiChartAccessibleGet(xui_widget pWidget, int iIndex,
 	pNode->tRange.fValue = pSeries->iType == XUI_CHART_SERIES_PIE ? pPoint->value : pPoint->y;
 	if ( pSeries->iType == XUI_CHART_SERIES_PIE ) {
 		pNode->tRange.fMin = 0.0;
-		pNode->tRange.fMax = __xuiChartPieMaxValue(pSeries);
+		pNode->tRange.fMax = pSeries->fPieMax;
 	} else if ( pSeries->iType == XUI_CHART_SERIES_BAR &&
 	            pData->iBarDirection == XUI_CHART_BAR_HORIZONTAL ) {
 		pNode->tRange.fMin = pData->fDataMinX;
@@ -3229,18 +3228,7 @@ static int __xuiChartAccessibleTargetIndex(const xui_chart_data_t* pData, const 
 	if ( pHit->iPart == XUI_CHART_HIT_LEGEND ) {
 		iIndex += pHit->iSeries;
 	} else {
-		const xui_chart_series_t* pSeries = &pData->arrSeries[pHit->iSeries];
-		int iRank = pHit->iItem;
-		if ( pSeries->pAccessiblePieItems != NULL ) {
-			int lo = 0, hi = pSeries->iAccessiblePieCount;
-			while ( lo < hi ) {
-				int mid = lo + (hi - lo) / 2;
-				if ( pSeries->pAccessiblePieItems[mid] < pHit->iItem ) lo = mid + 1;
-				else hi = mid;
-			}
-			iRank = lo;
-		}
-		iIndex += iRank;
+		iIndex += __xuiChartPieItemRank(&pData->arrSeries[pHit->iSeries], pHit->iItem);
 	}
 	return iIndex < INT_MAX ? (int)iIndex : -1;
 }
@@ -4124,6 +4112,8 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 	xui_chart_point_t* pNew;
 	int* pPieItems = NULL;
 	int iPieCount = 0;
+	double fPieMax = 0.0, fPieTotal = 0.0;
+	xui_chart_pie_checkpoint_t* pPieCheckpoints = NULL;
 	xui_context pContext = NULL;
 #if defined(_WIN32)
 	uint64_t iFirstRetired = 0, iLastRetired = 0;
@@ -4161,7 +4151,10 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 		memset(pNew, 0, sizeof(xui_chart_point_t) * (size_t)iCount);
 		for ( i = 0; i < iCount; i++ ) {
 			pNew[i] = pPoints[i];
-			if ( pSeries->iType == XUI_CHART_SERIES_PIE && pNew[i].value > 0.0 ) iPieCount++;
+			if ( pSeries->iType == XUI_CHART_SERIES_PIE && pNew[i].value > 0.0 ) {
+				iPieCount++;
+				if ( pNew[i].value > fPieMax ) fPieMax = pNew[i].value;
+			}
 			if ( bXOrdered && i > 0 && pNew[i].x < pNew[i - 1].x ) bXOrdered = 0;
 			pNew[i].label = NULL;
 			if ( pPoints[i].label != NULL ) {
@@ -4179,14 +4172,41 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 				__xuiChartFreePoints(pNew, iCount);
 				return XUI_ERROR_OUT_OF_MEMORY;
 			}
-			for ( int j = 0, k = 0; j < iCount; j++ )
-				if ( pNew[j].value > 0.0 ) pPieItems[k++] = j;
+		}
+		if ( iPieCount > 0 ) {
+			for ( int j = 0, k = 0; j < iCount; ++j ) {
+				if ( pNew[j].value <= 0.0 ) continue;
+				fPieTotal += pNew[j].value / fPieMax;
+				if ( pPieItems != NULL ) pPieItems[k++] = j;
+			}
+		}
+		int iCheckpoints = __xuiChartPieCheckpointCount(iPieCount);
+		if ( iCheckpoints > 0 ) {
+			/* One pair of doubles per block after the first, in positive-item order.
+			 * Target anchors sum weights; draw/hit sum angles. Keep both left folds. */
+			pPieCheckpoints = xrtMalloc((size_t)iCheckpoints * sizeof(*pPieCheckpoints));
+			if ( pPieCheckpoints == NULL ) {
+				xrtFree(pPieItems);
+				__xuiChartFreePoints(pNew, iCount);
+				return XUI_ERROR_OUT_OF_MEMORY;
+			}
+			double fBefore = 0.0, fAngle = XUI_CHART_PIE_START;
+			for ( int k = 0, b = 0; b < iCheckpoints; ++b ) {
+				int iEnd = (b + 1) * XUI_CHART_PIE_BLOCK_SIZE;
+				for ( ; k < iEnd; ++k ) {
+					double fWeight = pNew[pPieItems != NULL ? pPieItems[k] : k].value / fPieMax;
+					fBefore += fWeight;
+					fAngle = __xuiChartPieAdvanceAngle(fAngle, fWeight, fPieTotal);
+				}
+				pPieCheckpoints[b] = (xui_chart_pie_checkpoint_t){fBefore, fAngle};
+			}
 		}
 	}
 	xui_chart_accessible_selection_t tBefore = __xuiChartAccessibleSelection(pData);
 	if ( iCount > pSeries->iCount ) {
 		iRet = __xuiChartAccessibleAppend(pData, iSeries, iCount);
 		if ( iRet != XUI_OK ) {
+			xrtFree(pPieCheckpoints);
 			xrtFree(pPieItems);
 			__xuiChartFreePoints(pNew, iCount);
 			return iRet;
@@ -4203,9 +4223,13 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 	}
 	__xuiChartClearSeriesLod(pSeries);
 	__xuiChartFreePoints(pSeries->pPoints, pSeries->iCount);
-	xrtFree(pSeries->pAccessiblePieItems);
-	pSeries->pAccessiblePieItems = pPieItems;
-	pSeries->iAccessiblePieCount = iPieCount;
+	xrtFree(pSeries->pPiePositiveItems);
+	xrtFree(pSeries->pPieCheckpoints);
+	pSeries->pPiePositiveItems = pPieItems;
+	pSeries->iPiePositiveCount = iPieCount;
+	pSeries->fPieMax = fPieMax;
+	pSeries->fPieTotal = fPieTotal;
+	pSeries->pPieCheckpoints = pPieCheckpoints;
 	pSeries->pPoints = pNew;
 	pSeries->iCount = iCount;
 	pSeries->bXOrdered = bXOrdered;

@@ -91,10 +91,12 @@ static int __xuiChartCheckPieIndexBudget(xui_context pContext)
 	xallocationscope tScope = {0};
 	xallocationbudgetinfo tInfo = {.Size = sizeof(tInfo)};
 	uint64_t arrIds[3];
+	xui_rect_t arrBounds[3];
 	xui_accessible_node_t tNode;
 	int bPassed = 0;
 
 	if ( xuiChartCreate(pContext, &pChart, NULL) != XUI_OK ||
+	     xuiWidgetSetRect(pChart, (xui_rect_t){0, 0, 420, 260}) != XUI_OK ||
 	     xuiChartSetLegendVisible(pChart, 0) != XUI_OK ||
 	     xuiChartAddSeries(pChart, XUI_CHART_SERIES_PIE, "Allocation test", &iSeries) != XUI_OK ||
 	     xuiChartSetSeriesData(pChart, iSeries, arrPoints, 3) != XUI_OK ||
@@ -103,10 +105,12 @@ static int __xuiChartCheckPieIndexBudget(xui_context pContext)
 		tNode = (xui_accessible_node_t){.iSize = sizeof(tNode)};
 		if ( xuiWidgetGetAccessibleNode(pChart, i + 1, &tNode) != XUI_OK ) goto cleanup;
 		arrIds[i] = tNode.iId;
+		arrBounds[i] = tNode.tBounds;
 	}
 
 	/* Allow the replacement point buffer, but not its new sparse index. */
 	arrPoints[1].value = 0.0;
+	arrPoints[2].value = DBL_MAX;
 	if ( !xrtAllocationBudgetCreate(sizeof(arrPoints), &pBudget) ||
 	     !xrtAllocationBudgetEnter(pBudget, &tScope) ) goto cleanup;
 	int iRet = xuiChartSetSeriesData(pChart, iSeries, arrPoints, 3);
@@ -119,13 +123,14 @@ static int __xuiChartCheckPieIndexBudget(xui_context pContext)
 	for ( int i = 0; i < 3; ++i ) {
 		tNode = (xui_accessible_node_t){.iSize = sizeof(tNode)};
 		if ( xuiWidgetGetAccessibleNode(pChart, i + 1, &tNode) != XUI_OK ||
-		     tNode.iId != arrIds[i] || tNode.tRange.fValue != (double)(i + 1) ) goto cleanup;
+		     tNode.iId != arrIds[i] || tNode.tRange.fValue != (double)(i + 1) || tNode.tRange.fMax != 3.0 ||
+		     memcmp(&arrBounds[i], &tNode.tBounds, sizeof(tNode.tBounds)) != 0 ) goto cleanup;
 	}
 	if ( xuiChartSetSeriesData(pChart, iSeries, arrPoints, 3) != XUI_OK ||
 	     xuiWidgetGetAccessibleNodeCount(pChart) != 3 ) goto cleanup;
 	tNode = (xui_accessible_node_t){.iSize = sizeof(tNode)};
 	bPassed = xuiWidgetGetAccessibleNode(pChart, 2, &tNode) == XUI_OK &&
-		tNode.iId == arrIds[2] && tNode.tRange.fValue == 3.0;
+		tNode.iId == arrIds[2] && tNode.tRange.fValue == DBL_MAX && tNode.tRange.fMax == DBL_MAX;
 	if ( bPassed ) printf("Chart pie index quota: denied after %zu bytes; no live blocks; retry preserves IDs\n", tInfo.PeakBytes);
 
 cleanup:
