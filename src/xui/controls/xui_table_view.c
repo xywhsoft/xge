@@ -1916,7 +1916,41 @@ static int __xuiTableViewFindEnabledRow(xui_widget pWidget, xui_table_view_data_
 	return -1;
 }
 
-static int __xuiTableViewFindSelectableCell(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn, int iRowStep, int iColumnStep, bool bResolveCovered, int* pOutRow, int* pOutColumn)
+static int __xuiTableViewKeyboardContextCurrent(xui_widget pWidget, xui_table_view_data_t* pData,
+	xui_widget pFocus, uint64_t iGeneration, int iMode, int iRow, int iColumn)
+{
+	return __xuiTableViewCallbackCurrent(pWidget, pData, iGeneration) &&
+		xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pFocus &&
+		xuiWidgetGetEffectiveEnabled(pWidget) && xuiWidgetGetEffectiveVisible(pWidget) &&
+		pData->iSelectionMode == iMode && pData->iSelectedRow == iRow && pData->iSelectedColumn == iColumn;
+}
+
+typedef struct xui_table_view_navigation_t {
+	xui_widget pFocus;
+	uint64_t iCallbackGeneration;
+	uint64_t iMergeGeneration;
+	int iMode, iRow, iColumn;
+} xui_table_view_navigation_t;
+
+static xui_table_view_navigation_t __xuiTableViewNavigationStart(xui_widget pWidget, const xui_table_view_data_t* pData)
+{
+	return (xui_table_view_navigation_t){xuiGetFocusWidget(xuiWidgetGetContext(pWidget)),
+		pData->iCallbackGeneration, pData->iMergeGeneration, pData->iSelectionMode,
+		pData->iSelectedRow, pData->iSelectedColumn};
+}
+
+static int __xuiTableViewNavigationCurrent(xui_widget pWidget, xui_table_view_data_t* pData,
+	const xui_table_view_navigation_t* pNavigation)
+{
+	return pNavigation == NULL ||
+		(__xuiTableViewKeyboardContextCurrent(pWidget, pData, pNavigation->pFocus,
+			pNavigation->iCallbackGeneration, pNavigation->iMode, pNavigation->iRow, pNavigation->iColumn) &&
+		 pData->iMergeGeneration == pNavigation->iMergeGeneration);
+}
+
+static int __xuiTableViewFindSelectableCell(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn,
+	int iRowStep, int iColumnStep, bool bResolveCovered, const xui_table_view_navigation_t* pNavigation,
+	int* pOutRow, int* pOutColumn)
 {
 	if ( pOutRow != NULL ) *pOutRow = -1;
 	if ( pOutColumn != NULL ) *pOutColumn = -1;
@@ -1931,7 +1965,7 @@ static int __xuiTableViewFindSelectableCell(xui_widget pWidget, xui_table_view_d
 					int iTargetRow = r, iTargetColumn = c;
 					int iDisabled = __xuiTableViewKeyboardCellUnavailable(pWidget, pData,
 						&iTargetRow, &iTargetColumn, bResolveCovered);
-					if ( iDisabled < 0 ) return 0;
+					if ( iDisabled < 0 || !__xuiTableViewNavigationCurrent(pWidget, pData, pNavigation) ) return 0;
 					if ( !iDisabled ) {
 						if ( pOutRow != NULL ) *pOutRow = iTargetRow;
 						if ( pOutColumn != NULL ) *pOutColumn = iTargetColumn;
@@ -1998,7 +2032,8 @@ static int __xuiTableViewReadCellContentRect(xui_widget pWidget, xui_table_view_
 	return iRet;
 }
 
-static int __xuiTableViewEnsureVisibleInternal(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn)
+static int __xuiTableViewEnsureVisibleInternal(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn,
+	const xui_table_view_navigation_t* pNavigation)
 {
 	xui_rect_t tRect;
 	int iRet;
@@ -2007,11 +2042,14 @@ static int __xuiTableViewEnsureVisibleInternal(xui_widget pWidget, xui_table_vie
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( __xuiTableViewSyncRowCount(pWidget, pData) < 0 ) return XUI_ERROR_INVALID_STATE;
+	if ( !__xuiTableViewNavigationCurrent(pWidget, pData, pNavigation) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( (iRow < 0) || (iRow >= pData->iRowCount) || (iColumn < 0) || (iColumn >= pData->iColumnCount) ) {
 		return XUI_OK;
 	}
 	iRet = __xuiTableViewReadCellContentRect(pWidget, pData, iRow, iColumn, &tRect);
 	if ( iRet != XUI_OK ) return iRet;
+	/* A provider can supersede the key before the computed rectangle is revealed. */
+	if ( !__xuiTableViewNavigationCurrent(pWidget, pData, pNavigation) ) return XUI_EVENT_DISPATCH_STOP;
 	return xuiScrollFrameEnsureRectVisible(pData->pFrame, tRect);
 }
 
@@ -2043,7 +2081,8 @@ static void __xuiTableViewNotifySelect(xui_widget pWidget, xui_table_view_data_t
 	}
 }
 
-static int __xuiTableViewSelect(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn, int bNotify)
+static int __xuiTableViewSelectInternal(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn,
+	int bNotify, const xui_table_view_navigation_t* pNavigation)
 {
 	int iOldRow;
 	int iOldColumn;
@@ -2054,6 +2093,7 @@ static int __xuiTableViewSelect(xui_widget pWidget, xui_table_view_data_t* pData
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( __xuiTableViewSyncRowCount(pWidget, pData) < 0 ) return XUI_ERROR_INVALID_STATE;
+	if ( !__xuiTableViewNavigationCurrent(pWidget, pData, pNavigation) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( (iRow < 0) || (iRow >= pData->iRowCount) ) {
 		iRow = -1;
 		iColumn = -1;
@@ -2070,6 +2110,7 @@ static int __xuiTableViewSelect(xui_widget pWidget, xui_table_view_data_t* pData
 			}
 			iRet = __xuiTableViewCellDisabled(pWidget, pData, iRow, iColumn);
 			if ( iRet < 0 ) return iRet;
+			if ( !__xuiTableViewNavigationCurrent(pWidget, pData, pNavigation) ) return XUI_EVENT_DISPATCH_STOP;
 			if ( iRet ) return XUI_OK;
 		}
 	}
@@ -2084,9 +2125,10 @@ static int __xuiTableViewSelect(xui_widget pWidget, xui_table_view_data_t* pData
 		return XUI_OK;
 	}
 	if ( iRow >= 0 ) {
-		iRet = (iColumn >= 0) ? __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn)
+		iRet = (iColumn >= 0) ? __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn, pNavigation)
 			: __xuiTableViewEnsureRowVisible(pData, iRow);
 		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiTableViewNavigationCurrent(pWidget, pData, pNavigation) ) return XUI_EVENT_DISPATCH_STOP;
 	}
 	pData->iSelectedRow = iRow;
 	pData->iSelectedColumn = iColumn;
@@ -2113,6 +2155,11 @@ static int __xuiTableViewSelect(xui_widget pWidget, xui_table_view_data_t* pData
 	}
 	if ( bNotify ) __xuiTableViewNotifySelect(pWidget, pData);
 	return XUI_OK;
+}
+
+static int __xuiTableViewSelect(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn, int bNotify)
+{
+	return __xuiTableViewSelectInternal(pWidget, pData, iRow, iColumn, bNotify, NULL);
 }
 
 static int __xuiTableViewHitBody(xui_widget pWidget, xui_table_view_data_t* pData,
@@ -2478,15 +2525,6 @@ static int __xuiTableViewPointerUp(xui_widget pWidget, xui_table_view_data_t* pD
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
-static int __xuiTableViewKeyboardContextCurrent(xui_widget pWidget, xui_table_view_data_t* pData,
-	xui_widget pFocus, uint64_t iGeneration, int iMode, int iRow, int iColumn)
-{
-	return __xuiTableViewCallbackCurrent(pWidget, pData, iGeneration) &&
-		xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pFocus &&
-		xuiWidgetGetEffectiveEnabled(pWidget) && xuiWidgetGetEffectiveVisible(pWidget) &&
-		pData->iSelectionMode == iMode && pData->iSelectedRow == iRow && pData->iSelectedColumn == iColumn;
-}
-
 static int __xuiTableViewKeyboardContextAnchor(xui_widget pWidget, xui_table_view_data_t* pData,
 	int iRow, int iColumn, xui_rect_t* pAnchor)
 {
@@ -2601,12 +2639,14 @@ static int __xuiTableViewMoveKeyboardCell(xui_widget pWidget, xui_table_view_dat
 	int iTargetRow;
 	int iTargetColumn;
 	int iRet;
+	xui_table_view_navigation_t tNavigation = __xuiTableViewNavigationStart(pWidget, pData);
 
-	if ( __xuiTableViewFindSelectableCell(pWidget, pData, iRow, iColumn, iRowStep, iColumnStep, bResolveCovered, &iTargetRow, &iTargetColumn) ) {
-		iRet = __xuiTableViewSelect(pWidget, pData, iTargetRow, iTargetColumn, 1);
+	if ( __xuiTableViewFindSelectableCell(pWidget, pData, iRow, iColumn, iRowStep, iColumnStep, bResolveCovered,
+	     &tNavigation, &iTargetRow, &iTargetColumn) ) {
+		iRet = __xuiTableViewSelectInternal(pWidget, pData, iTargetRow, iTargetColumn, 1, &tNavigation);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
-	return XUI_OK;
+	return __xuiTableViewNavigationCurrent(pWidget, pData, &tNavigation) ? XUI_OK : XUI_EVENT_DISPATCH_STOP;
 }
 
 static int __xuiTableViewMoveKeyboardRow(xui_widget pWidget,
@@ -2623,7 +2663,13 @@ static int __xuiTableViewPage(xui_widget pWidget, xui_table_view_data_t* pData,
 {
 	int bCell = pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL;
 	int iTarget = 0;
+	xui_table_view_navigation_t tNavigation;
+	const xui_table_view_navigation_t* pNavigation = NULL;
 	if ( bCell && __xuiTableViewColumnWidth(pData, iColumn) <= 0.0f ) return XUI_OK;
+	if ( bCell ) {
+		tNavigation = __xuiTableViewNavigationStart(pWidget, pData);
+		pNavigation = &tNavigation;
+	}
 	if ( iCurrent < 0 ) iStep = 1;
 	else {
 		double fPage = __xuiTableViewViewportRectLocal(pWidget, pData).fH;
@@ -2644,8 +2690,9 @@ static int __xuiTableViewPage(xui_widget pWidget, xui_table_view_data_t* pData,
 				&iTargetRow, &iTargetColumn, true) :
 				__xuiTableViewRowDisabled(pData, iRow);
 			if ( iDisabled < 0 ) return iDisabled;
+			if ( !__xuiTableViewNavigationCurrent(pWidget, pData, pNavigation) ) return XUI_EVENT_DISPATCH_STOP;
 			if ( !iDisabled && (iCurrent < 0 || (iStep > 0 ? iTargetRow > iCurrent : iTargetRow < iCurrent)) ) {
-				int iRet = __xuiTableViewSelect(pWidget, pData, iTargetRow, iTargetColumn, 1);
+				int iRet = __xuiTableViewSelectInternal(pWidget, pData, iTargetRow, iTargetColumn, 1, pNavigation);
 				return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 			}
 		}
@@ -3557,7 +3604,7 @@ static int __xuiTableViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	     iAction != XUI_ACCESSIBLE_ACTION_ACTIVATE ) return XUI_ERROR_UNSUPPORTED;
 	iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
 	if ( iRet != XUI_OK || !__xuiTableViewWidgetAlive(pWidget, pData) ) return iRet;
-	iRet = __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn);
+	iRet = __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn, NULL);
 	if ( iRet != XUI_OK || !__xuiTableViewWidgetAlive(pWidget, pData) ) return iRet;
 	return __xuiTableViewSelect(pWidget, pData, iRow,
 		(pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_ROW) ? -1 : iColumn,
@@ -5339,7 +5386,7 @@ static int __xuiTableViewEnsureCellVisibleOperation(xui_widget pWidget, int iRow
 {
 	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn);
+	return __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn, NULL);
 }
 
 XUI_API int xuiTableViewGetSortColumn(xui_widget pWidget, int* pDescending)

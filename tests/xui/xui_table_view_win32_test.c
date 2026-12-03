@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <stdio.h>
+#include <string.h>
 #include <wchar.h>
 
 enum { WIDTH = 340, HEIGHT = 240, ROW_HEIGHT = 24 };
@@ -17,7 +18,7 @@ static xui_table_view_row_t rows[20];
 static HWND window;
 static xui_context ui;
 static xui_widget table;
-static int checks, failures, ran;
+static int checks, failures, ran, provider_reentry_only;
 
 #define FAIL(expr) do { ++failures; \
 	fprintf(stderr, "TableView Win32 line %d: %s\n", __LINE__, #expr); } while (0)
@@ -220,6 +221,100 @@ static void keyboard_merges(void)
 	OK(xuiTableViewSetAdapter(table, NULL, NULL, NULL));
 }
 
+typedef struct navigation_provider_t {
+	xui_widget sibling;
+	int trigger_read, anchor_reads, reentries;
+	int move_focus;
+} navigation_provider_t;
+
+static int navigation_cell(xui_widget widget, int row, int column, xui_table_view_cell_t* cell, void* user)
+{
+	navigation_provider_t* provider = user;
+	cell->sText = "Virtual navigation";
+	if (row == 9 && column == 2) {
+		cell->iRowSpan = cell->iColSpan = 2;
+		if (provider->trigger_read && ++provider->anchor_reads == provider->trigger_read) {
+			provider->trigger_read = 0;
+			++provider->reentries;
+			if (provider->move_focus) OK(xuiSetFocusWidget(ui, provider->sibling));
+			else OK(xuiTableViewSetSelectedCell(widget, 7, 3));
+		}
+	}
+	return XUI_OK;
+}
+
+static void navigation_accessible_cell(int row, int column, unsigned expected)
+{
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	OK(xuiWidgetGetAccessibleNode(table, 1 + row * (int)ARRAYSIZE(columns) + column, &node));
+	CHECK((node.iState & (XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED)) == expected);
+}
+
+static void keyboard_provider_reentry(xui_widget root)
+{
+	navigation_provider_t provider = {0};
+	const unsigned selected_focused = XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED;
+	const float x = 78.5f, y = 94.5f;
+	xui_rect_t anchor, covered, view;
+	xui_accessible_node_t hidden = {.iSize = sizeof(hidden)};
+
+	REQUIRE(xuiWidgetCreate(ui, &provider.sibling) == XUI_OK &&
+		xuiWidgetAddChild(root, provider.sibling) == XUI_OK &&
+		xuiWidgetSetRect(provider.sibling, (xui_rect_t){280, 30, 25, 24}) == XUI_OK &&
+		xuiWidgetSetFocusable(provider.sibling, 1) == XUI_OK);
+	REQUIRE(xuiTableViewSetAdapter(table, adapter_rows, navigation_cell, &provider) == XUI_OK &&
+		xuiTableViewSetDefaultMetrics(table, 0, 24.75f, 24) == XUI_OK && xuiLayout(ui) == XUI_OK);
+	view = xuiTableViewGetViewportRect(table);
+	OK(xuiWidgetGetAccessibleNode(table, 2, &hidden));
+	CHECK((hidden.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && !hidden.iActions);
+
+	for (int phase = 1; phase <= 4; ++phase) {
+		int page = phase == 4;
+		int start_row = page ? 10 - (int)(view.fH / 24.75f) : 8;
+		int row = -1, column = -1;
+		float ox = 0, oy = 0;
+		OK(xuiSetFocusWidget(ui, table));
+		OK(xuiTableViewSetSelectedCell(table, start_row, 3));
+		OK(xuiTableViewSetOffset(table, x, y));
+		OK(xuiTableViewGetCellRect(table, 9, 2, &anchor));
+		OK(xuiTableViewGetCellRect(table, 9, 3, &covered));
+		CHECK(anchor.fX == covered.fX && anchor.fY == covered.fY && anchor.fW == covered.fW && anchor.fH == covered.fH);
+		CHECK(anchor.fX < view.fX && anchor.fY + anchor.fH > view.fY + view.fH);
+		int before = xuiTableViewGetSelectCount(table);
+		provider.trigger_read = page ? 1 : phase;
+		int trigger_read = provider.trigger_read;
+		provider.anchor_reads = provider.reentries = 0;
+		provider.move_focus = phase == 2;
+		key(page ? VK_NEXT : VK_DOWN, page ? 0x151 : 0x150);
+		CHECK(provider.reentries == 1);
+		provider.trigger_read = 0;
+		OK(xuiTableViewGetSelectedCell(table, &row, &column));
+		OK(xuiTableViewGetOffset(table, &ox, &oy));
+		printf("%s after anchor read %d: cell=(%d,%d) offset=(%g,%g) table-focus=%d notifications=%d\n",
+			page ? "Page Down" : "Down", trigger_read, row, column, ox, oy,
+			xuiGetFocusWidget(ui) == table, xuiTableViewGetSelectCount(table) - before);
+		CHECK(row == (provider.move_focus ? 8 : 7) && column == 3);
+		CHECK(xuiGetFocusWidget(ui) == (provider.move_focus ? provider.sibling : table));
+		CHECK(ox == x && oy == y);
+		CHECK(xuiTableViewGetSelectCount(table) == before);
+		navigation_accessible_cell(9, 2, 0);
+		navigation_accessible_cell(provider.move_focus ? 8 : 7, 3,
+			provider.move_focus ? XUI_ACCESSIBLE_STATE_SELECTED : selected_focused);
+	}
+
+	OK(xuiSetFocusWidget(ui, table));
+	OK(xuiTableViewSetSelectedCell(table, 8, 3));
+	OK(xuiTableViewSetOffset(table, x, y));
+	expect_key_cell(VK_DOWN, 0x150, 0, 9, 2);
+	navigation_accessible_cell(9, 2, selected_focused);
+	OK(xuiTableViewSetSelectedCell(table, 10 - (int)(view.fH / 24.75f), 3));
+	OK(xuiTableViewSetOffset(table, x, y));
+	expect_key_cell(VK_NEXT, 0x151, 0, 9, 2);
+	navigation_accessible_cell(9, 2, selected_focused);
+done:
+	OK(xuiTableViewSetAdapter(table, NULL, NULL, NULL));
+}
+
 typedef struct row_paint_t {
 	int row, calls, top;
 } row_paint_t;
@@ -357,19 +452,28 @@ static int frame(void* user)
 		xuiWidgetSetRect(table, (xui_rect_t){10, 10, 210, 155}) == XUI_OK && xuiLayout(ui) == XUI_OK);
 	ran = 1;
 	pump();
+	if (provider_reentry_only) {
+		keyboard_provider_reentry(root);
+		goto done;
+	}
 	keyboard();
 	keyboard_edges();
 	keyboard_merges();
 	headers(clip);
 	fractional_rows(&proxy);
+	keyboard_provider_reentry(root);
 done:
 	if (ui) xuiDestroy(ui);
 	xgeQuit();
 	return XGE_OK;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+	if (argc > 1) {
+		if (argc != 2 || strcmp(argv[1], "--provider-reentry") != 0) return 2;
+		provider_reentry_only = 1;
+	}
 	WCHAR name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	swprintf(name, sizeof(name) / sizeof(name[0]), L"XUI-TableView-Test-%lu", GetCurrentProcessId());
