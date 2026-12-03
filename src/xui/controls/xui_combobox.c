@@ -698,9 +698,14 @@ static uint32_t __xuiComboBoxState(xui_widget pWidget, xui_combobox_data_t* pDat
 
 static int __xuiComboBoxSyncState(xui_widget pWidget, xui_combobox_data_t* pData)
 {
+	uint32_t iOld = xuiWidgetGetStateId(pWidget);
 	uint32_t iState = __xuiComboBoxState(pWidget, pData);
-	if ( ((xuiWidgetGetStateId(pWidget) ^ iState) & XUI_COMBOBOX_STATE_OPEN) != 0 )
+	if ( ((iOld ^ iState) & XUI_COMBOBOX_STATE_OPEN) != 0 ) {
+#if defined(_WIN32)
+		xuiInternalNativeAccessibilityTrackComboExpansion(pWidget, (iOld & XUI_COMBOBOX_STATE_OPEN) != 0);
+#endif
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+	}
 	return xuiWidgetSetStateId(pWidget, iState);
 }
 

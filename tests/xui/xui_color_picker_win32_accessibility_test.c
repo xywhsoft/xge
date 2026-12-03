@@ -18,8 +18,8 @@
 enum { AUDIT_SYNC = WM_APP + 1, AUDIT_COLOR, AUDIT_KEY, AUDIT_NO_ALPHA, AUDIT_PALETTE, AUDIT_DRAFT,
 	AUDIT_SET_COLOR, AUDIT_TYPE, AUDIT_CALLBACK, AUDIT_ENABLE_ALPHA, AUDIT_PUMP, AUDIT_COLOR_ENABLED,
 	AUDIT_EDIT_READONLY, AUDIT_EDIT_FOCUS, AUDIT_EDIT_PROTECTED, AUDIT_EDIT_MODE, AUDIT_ROUND_TRIP,
-	AUDIT_LAYOUT_GENERATION };
-enum { AUDIT_CORE, PALETTE_DIRECT, PALETTE_CALLBACK, VALUE_EVENTS, OWNER_VALUES };
+	AUDIT_LAYOUT_GENERATION, AUDIT_COMBO_ENABLED, AUDIT_COMBO_ROUND_TRIP };
+enum { AUDIT_CORE, PALETTE_DIRECT, PALETTE_CALLBACK, VALUE_EVENTS, OWNER_VALUES, COMBO_EXPANSION };
 static xui_context context;
 static xui_widget picker, editable_combo;
 static const uint32_t initial_palette[] = {0x11223344u, 0x88776655u};
@@ -92,6 +92,17 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 	case AUDIT_EDIT_READONLY:
 		CHECK(xuiEditSetReadonly(editable_combo, wp != 0) == XUI_OK);
 		return 0;
+	case AUDIT_COMBO_ENABLED:
+		CHECK(xuiWidgetSetEnabled(editable_combo, wp != 0) == XUI_OK);
+		return xuiComboBoxIsOpen(editable_combo);
+	case AUDIT_COMBO_ROUND_TRIP: {
+		xui_call_scope_t scope = {0};
+		CHECK(xuiCallScopeBegin(context, &scope) == XUI_OK);
+		CHECK(xuiComboBoxOpen(editable_combo) == XUI_OK && xuiComboBoxIsOpen(editable_combo));
+		CHECK(xuiComboBoxClose(editable_combo) == XUI_OK && !xuiComboBoxIsOpen(editable_combo));
+		CHECK(xuiCallScopeEnd(&scope) == XUI_OK);
+		return 0;
+	}
 	case AUDIT_EDIT_FOCUS:
 		CHECK(xuiSetFocusWidget(context, xuiComboBoxGetInputWidget(editable_combo)) == XUI_OK);
 		return 0;
@@ -211,7 +222,7 @@ typedef struct client_args_t {
 	int scenario;
 } client_args_t;
 
-enum { HEX, RED, GREEN, BLUE, ALPHA, HUE, FIELD_COUNT };
+enum { HEX, RED, GREEN, BLUE, ALPHA, HUE, FIELD_COUNT, EXPANSION };
 static const wchar_t* const field_names[] = {L"Hex color", L"Red", L"Green", L"Blue", L"Alpha", L"Hue"};
 
 typedef struct value_probe_t {
@@ -249,7 +260,9 @@ static HRESULT STDMETHODCALLTYPE probe_changed(IUIAutomationPropertyChangedEvent
 	value_probe_t* probe = (value_probe_t*)handler;
 	(void)sender;
 	AcquireSRWLockExclusive(&probe->lock);
-	if (probe->field == HUE && id == UIA_RangeValueValuePropertyId && value.vt == VT_R8) {
+	if (probe->field == EXPANSION && id == UIA_ExpandCollapseExpandCollapseStatePropertyId && value.vt == VT_I4) {
+		probe->number = value.lVal;
+	} else if (probe->field == HUE && id == UIA_RangeValueValuePropertyId && value.vt == VT_R8) {
 		probe->number = value.dblVal;
 	} else if (probe->field != HUE && id == UIA_ValueValuePropertyId && value.vt == VT_BSTR &&
 		value.bstrVal && SysStringLen(value.bstrVal) < sizeof(probe->text) / sizeof(probe->text[0])) {
@@ -526,6 +539,76 @@ static void check_owner_values(HWND window, IUIAutomation* client, IUIAutomation
 	puts("ColorPicker and editable ComboBox owner ValuePattern passed");
 }
 
+static int check_expansion_event(HWND window, value_probe_t* probe, const char* step,
+	int expected_count, enum ExpandCollapseState expected_state)
+{
+	DWORD start = GetTickCount();
+	int ready, passed;
+	SendMessageW(window, AUDIT_PUMP, 0, 0);
+	do {
+		AcquireSRWLockShared(&probe->lock);
+		ready = probe->count >= expected_count;
+		ReleaseSRWLockShared(&probe->lock);
+		if (!ready) Sleep(10);
+	} while (!ready && GetTickCount() - start < 1000);
+	Sleep(150);
+	AcquireSRWLockExclusive(&probe->lock);
+	passed = probe->count == expected_count && !probe->invalid &&
+		(!expected_count || probe->number == expected_state);
+	printf("ComboBox UIA expansion %s: count=%d/%d state=%.0f%s\n",
+		step, probe->count, expected_count, probe->number, passed ? "" : " FAILED");
+	probe->count = probe->invalid = 0;
+	ReleaseSRWLockExclusive(&probe->lock);
+	return passed;
+}
+
+static void check_combo_expansion(HWND window, IUIAutomation* client, IUIAutomationElement* host)
+{
+	PROPERTYID changed = UIA_ExpandCollapseExpandCollapseStatePropertyId;
+	static value_probe_t probe = {.handler = {&probe_vtbl}, .refs = 1, .field = EXPANSION};
+	IUIAutomationElement* combo = find_named(client, host, L"Audit editable combo");
+	IUIAutomationExpandCollapsePattern* expand =
+		(IUIAutomationExpandCollapsePattern*)pattern(combo, UIA_ExpandCollapsePatternId);
+	enum ExpandCollapseState state;
+	int passed;
+	HR(IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(expand, &state));
+	CHECK(state == ExpandCollapseState_Collapsed);
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, combo, TreeScope_Element,
+		NULL, &probe.handler, &changed, 1));
+	HR(IUIAutomationExpandCollapsePattern_Expand(expand));
+	HR(IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(expand, &state));
+	CHECK(state == ExpandCollapseState_Expanded);
+	passed = check_expansion_event(window, &probe, "opened", 1, state);
+	HR(IUIAutomationExpandCollapsePattern_Expand(expand));
+	passed &= check_expansion_event(window, &probe, "already open", 0, state);
+	LRESULT open = SendMessageW(window, AUDIT_COMBO_ENABLED, 0, 0);
+	SendMessageW(window, AUDIT_PUMP, 0, 0);
+	HR(IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(expand, &state));
+	printf("ComboBox UIA expansion disabled query: widget=%lld automation=%d\n", (long long)open, (int)state);
+	passed &= !open && state == ExpandCollapseState_Collapsed;
+	IUnknown* disabled_pattern = NULL;
+	HR(IUIAutomationElement_GetCurrentPattern(combo, UIA_ExpandCollapsePatternId, &disabled_pattern));
+	passed &= disabled_pattern != NULL && FAILED(IUIAutomationExpandCollapsePattern_Expand(expand));
+	if (disabled_pattern) IUnknown_Release(disabled_pattern);
+	passed &= check_expansion_event(window, &probe, "disabled while open", 1, ExpandCollapseState_Collapsed);
+	SendMessageW(window, AUDIT_COMBO_ENABLED, 1, 0);
+	passed &= check_expansion_event(window, &probe, "enabled while closed", 0, ExpandCollapseState_Collapsed);
+	SendMessageW(window, AUDIT_EDIT_READONLY, 1, 0);
+	passed &= check_expansion_event(window, &probe, "read-only while closed", 0, state);
+	SendMessageW(window, AUDIT_EDIT_READONLY, 0, 0);
+	passed &= check_expansion_event(window, &probe, "writable while closed", 0, state);
+	SendMessageW(window, AUDIT_COMBO_ROUND_TRIP, 0, 0);
+	passed &= check_expansion_event(window, &probe, "coalesced round trip", 0, state);
+	HR(IUIAutomationExpandCollapsePattern_Expand(expand));
+	passed &= check_expansion_event(window, &probe, "reopened", 1, ExpandCollapseState_Expanded);
+	HR(IUIAutomationExpandCollapsePattern_Collapse(expand));
+	passed &= check_expansion_event(window, &probe, "explicit collapse", 1, ExpandCollapseState_Collapsed);
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, combo, &probe.handler));
+	IUIAutomationExpandCollapsePattern_Release(expand);
+	IUIAutomationElement_Release(combo);
+	CHECK(passed);
+}
+
 static DWORD WINAPI client_thread(void* arg)
 {
 	const client_args_t* args = arg;
@@ -552,6 +635,10 @@ static DWORD WINAPI client_thread(void* arg)
 	}
 	if (args->scenario == OWNER_VALUES) {
 		check_owner_values(window, client, host);
+		goto cleanup;
+	}
+	if (args->scenario == COMBO_EXPANSION) {
+		check_combo_expansion(window, client, host);
 		goto cleanup;
 	}
 	if (args->scenario != AUDIT_CORE) {
@@ -693,7 +780,7 @@ static void run_scenario(const WNDCLASSW* wc, int scenario, wchar_t* desktop_nam
 	MSG message;
 	DWORD started, result;
 	client_args_t args;
-	int remote = scenario == VALUE_EVENTS || scenario == OWNER_VALUES;
+	int remote = scenario == VALUE_EVENTS || scenario == OWNER_VALUES || scenario == COMBO_EXPANSION;
 
 	window = CreateWindowW(wc->lpszClassName, L"ColorPicker accessibility probe", WS_OVERLAPPEDWINDOW,
 		0, 0, 780, 550, NULL, NULL, wc->hInstance, NULL);
@@ -705,11 +792,15 @@ static void run_scenario(const WNDCLASSW* wc, int scenario, wchar_t* desktop_nam
 		xuiWidgetAddChild(root, picker) == XUI_OK && xuiWidgetSetRect(picker, (xui_rect_t){20, 20, 200, 30}) == XUI_OK &&
 		xuiSetFocusWidget(context, picker) == XUI_OK && xuiLayout(context) == XUI_OK &&
 		xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 740, 470}) == XUI_OK);
-	if (scenario == OWNER_VALUES) {
+	if (scenario == OWNER_VALUES || scenario == COMBO_EXPANSION) {
 		xui_widget select;
 		const char* items[] = {"only choice"};
 		xui_combobox_desc_t combo = {.iSize = sizeof(combo), .iMode = XUI_COMBOBOX_MODE_EDIT, .iSelected = -1,
 			.sText = "old text", .sPlaceholder = "Audit editable combo"};
+		if (scenario == COMBO_EXPANSION) {
+			combo.arrItems = items;
+			combo.iItemCount = 1;
+		}
 		CHECK(xuiComboBoxCreate(context, &editable_combo, &combo) == XUI_OK);
 		CHECK(xuiWidgetAddChild(root, editable_combo) == XUI_OK);
 		CHECK(xuiWidgetSetRect(editable_combo, (xui_rect_t){20, 54, 200, 30}) == XUI_OK);
@@ -745,7 +836,7 @@ int main(int argc, char** argv)
 {
 	if (argc == 4 && strcmp(argv[1], "--value-event-client") == 0) {
 		client_args_t args = {.window = (HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), .scenario = atoi(argv[3])};
-		CHECK(args.scenario == VALUE_EVENTS || args.scenario == OWNER_VALUES);
+		CHECK(args.scenario == VALUE_EVENTS || args.scenario == OWNER_VALUES || args.scenario == COMBO_EXPANSION);
 		return (int)client_thread(&args);
 	}
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
@@ -760,6 +851,7 @@ int main(int argc, char** argv)
 		else if (strcmp(argv[1], "--palette-callback") == 0) first = last = PALETTE_CALLBACK;
 		else if (strcmp(argv[1], "--value-events") == 0) first = last = VALUE_EVENTS;
 		else if (strcmp(argv[1], "--owner-values") == 0) first = last = OWNER_VALUES;
+		else if (strcmp(argv[1], "--combo-expansion") == 0) first = last = COMBO_EXPANSION;
 		else CHECK(0);
 	}
 	swprintf(name, 64, L"XUI-ColorPicker-UIA-%lu", GetCurrentProcessId());

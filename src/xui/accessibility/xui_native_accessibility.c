@@ -94,6 +94,9 @@ struct native_node {
     int index_hint;
     int radio_selection_before; /* 0 = untracked; 1 = unchecked; 2 = checked */
     int toggle_state_before; /* 0 = untracked; otherwise ToggleState + 1 */
+#if XUI_ENABLE_COMBOBOX
+    int combo_expansion_before; /* 0 = untracked; otherwise ExpandCollapseState + 1 */
+#endif
     unsigned window_state_before;
     native_dual_value value_before;
     native_range_slider_values range_slider_before;
@@ -577,6 +580,28 @@ static bool has_text_value(const native_node* node, const xui_accessible_node_t*
     }
     return progress_has_text_value(a);
 }
+static bool default_combo_expansion(const native_node* node, const xui_accessible_node_t* a)
+{
+#if XUI_ENABLE_COMBOBOX
+    xui_widget widget = node->widget;
+    if (a->iRole == XUI_ACCESSIBLE_ROLE_COMBOBOX && node->id == 1 && widget &&
+        !xuiInternalAccessibilityHasNodeProvider(widget)) {
+        xui_widget_type type = xuiWidgetFindType(widget->pContext, "combobox");
+        return type && xuiWidgetIsType(widget, type);
+    }
+#else
+    (void)node; (void)a;
+#endif
+    return false;
+}
+
+static enum ExpandCollapseState expand_state_from_flags(uint32_t state)
+{
+    if (state & XUI_ACCESSIBLE_STATE_EXPANDED) return ExpandCollapseState_Expanded;
+    if (state & XUI_ACCESSIBLE_STATE_COLLAPSED) return ExpandCollapseState_Collapsed;
+    return ExpandCollapseState_LeafNode;
+}
+
 static bool check_card_toggle(const native_node* node, const xui_accessible_node_t* a)
 {
 #if XUI_ENABLE_CHECK_CARD
@@ -625,8 +650,9 @@ static HRESULT STDMETHODCALLTYPE patterns(IRawElementProviderSimple* p, PATTERNI
              (a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION))))
             hr = native_query(n, &IID_ISelectionItemProvider, (void**)out);
         else if (id == UIA_ExpandCollapsePatternId &&
-            (a.iActions & (XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_EXPAND) |
-                           XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE))))
+            ((a.iActions & (XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_EXPAND) |
+                            XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE))) ||
+             default_combo_expansion(n, &a)))
             hr = native_query(n, &IID_IExpandCollapseProvider, (void**)out);
         else if (id == UIA_ScrollPatternId && scroll_container(n))
             hr = native_query(n, &IID_IScrollProvider, (void**)out);
@@ -1450,10 +1476,7 @@ static HRESULT STDMETHODCALLTYPE expand_state(IExpandCollapseProvider* p, enum E
     *out = ExpandCollapseState_LeafNode;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
     hr = read_node(n, &a);
-    if (SUCCEEDED(hr)) {
-        if (a.iState & XUI_ACCESSIBLE_STATE_EXPANDED) *out = ExpandCollapseState_Expanded;
-        else if (a.iState & XUI_ACCESSIBLE_STATE_COLLAPSED) *out = ExpandCollapseState_Collapsed;
-    }
+    if (SUCCEEDED(hr)) *out = expand_state_from_flags(a.iState);
     return native_end(context, hr);
 }
 static HRESULT STDMETHODCALLTYPE scroll_item_action(IScrollItemProvider* p)
@@ -1741,6 +1764,15 @@ void xuiInternalNativeAccessibilityTrackToggleState(xui_widget widget, uint32_t 
     if (node && !node->toggle_state_before)
         node->toggle_state_before = 1 + toggle_state_from_flags(previous_state);
 }
+
+#if XUI_ENABLE_COMBOBOX
+void xuiInternalNativeAccessibilityTrackComboExpansion(xui_widget widget, bool was_open)
+{
+    native_node* node = track_default_root(widget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+    if (node && !node->combo_expansion_before)
+        node->combo_expansion_before = 1 + (was_open ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed);
+}
+#endif
 
 void xuiInternalNativeAccessibilityTrackVirtualSelectionWithRemoval(xui_widget widget, uint64_t before,
     int before_index, uint64_t current, int index)
@@ -2155,6 +2187,9 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
     native_range_properties* range_properties_before = NULL;
     unsigned window_before = 0;
     int readonly_before = 0, toggle_before = 0, password_before = 0;
+#if XUI_ENABLE_COMBOBOX
+    int combo_before = 0;
+#endif
     int default_radio;
     HRESULT hr;
     if (event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) {
@@ -2202,6 +2237,10 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
         node->readonly_before = 0;
         toggle_before = node->toggle_state_before;
         node->toggle_state_before = 0;
+#if XUI_ENABLE_COMBOBOX
+        combo_before = node->combo_expansion_before;
+        node->combo_expansion_before = 0;
+#endif
     }
     accessible.iSize = sizeof(accessible);
     hr = read_node(node, &accessible);
@@ -2268,11 +2307,20 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
                 raise_int_property(node, UIA_ToggleToggleStatePropertyId, after);
             }
         }
-        if (node->bridge->context && has_expand && !default_window)
-            raise_int_property(node, UIA_ExpandCollapseExpandCollapseStatePropertyId,
-                (accessible.iState & XUI_ACCESSIBLE_STATE_EXPANDED) ? ExpandCollapseState_Expanded :
-                (accessible.iState & XUI_ACCESSIBLE_STATE_COLLAPSED) ? ExpandCollapseState_Collapsed :
-                ExpandCollapseState_LeafNode);
+        if (node->bridge->context && !default_window) {
+            const enum ExpandCollapseState after = expand_state_from_flags(accessible.iState);
+#if XUI_ENABLE_COMBOBOX
+            if (default_combo_expansion(node, &accessible)) {
+                if (combo_before && combo_before - 1 != (int)after && native_event_target_alive(node)) {
+                    VARIANT previous = {.vt = VT_I4}, current = {.vt = VT_I4};
+                    previous.lVal = combo_before - 1;
+                    current.lVal = after;
+                    (void)uia_property(&node->simple, UIA_ExpandCollapseExpandCollapseStatePropertyId, previous, current);
+                }
+            } else
+#endif
+            if (has_expand) raise_int_property(node, UIA_ExpandCollapseExpandCollapseStatePropertyId, after);
+        }
         if (node->bridge->context && !default_radio &&
             (accessible.iState & XUI_ACCESSIBLE_STATE_SELECTABLE))
             raise_bool_property(node, UIA_SelectionItemIsSelectedPropertyId,
@@ -2593,6 +2641,9 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
                     if (event->iType == XUI_ACCESSIBLE_EVENT_STATE_CHANGED) {
                         n->window_state_before = 0;
                         n->readonly_before = 0;
+#if XUI_ENABLE_COMBOBOX
+                        n->combo_expansion_before = 0;
+#endif
                     } else {
                         n->password_before = 0;
                         free(n->range_properties_before);

@@ -60,6 +60,9 @@ void xuiInternalNativeAccessibilityNotifyVirtualEnabledState(xui_widget, uint64_
 void xuiInternalNativeAccessibilityNotifyVirtualExpandCollapseState(xui_widget, uint64_t, bool previous, bool current);
 void xuiInternalNativeAccessibilityTrackRadioSelection(xui_widget, int was_checked);
 void xuiInternalNativeAccessibilityTrackToggleState(xui_widget, uint32_t previous_state);
+#if XUI_ENABLE_COMBOBOX
+void xuiInternalNativeAccessibilityTrackComboExpansion(xui_widget, bool was_open);
+#endif
 /* Track the first and final child IDs for the next container selection event. */
 void xuiInternalNativeAccessibilityTrackVirtualSelection(xui_widget, uint64_t before, uint64_t current, int index);
 /* A nonnegative previous index also permits reporting the surviving item when cleared. */
