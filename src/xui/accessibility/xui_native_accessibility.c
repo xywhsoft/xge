@@ -2033,15 +2033,22 @@ void xuiInternalNativeAccessibilityTrackComboExpansion(xui_widget widget, bool w
 void xuiInternalNativeAccessibilityTrackVirtualSelectionWithRemoval(xui_widget widget, uint64_t before,
     int before_index, uint64_t current, int index)
 {
-    if (!can_track_before(widget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED)) return;
+    const uint32_t bit = 1u << (XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED - 1);
+    const bool can_start = can_track_before(widget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+    if (!can_start && (!thread_has_bridge || (widget->iActiveAccessibilityEvents & bit) ||
+        !xuiWidgetIsAttachedToContext(widget))) return;
     for (native_bridge* b = bridges; b; b = b->next) if (b->context == widget->pContext) {
         if (!uia_listening || !uia_listening()) return;
-        native_node* node = provider(b, widget, 1, 0);
+        uint64_t key[2];
+        /* An earlier event in the same drain can change the final selection
+         * after its event was reserved. Update only a still-pending snapshot. */
+        native_node* node = can_start ? provider(b, widget, 1, 0) :
+            xrtMapGetPtr(&b->node_ids, native_node_key(key, widget, 1));
         if (!node) return;
         if (node->virtual_selection) {
             node->virtual_selection->current = current;
             node->virtual_selection->index = index;
-        } else if (before != current) {
+        } else if (can_start && before != current) {
             native_virtual_selection* change = malloc(sizeof(*change));
             if (change) {
                 *change = (native_virtual_selection){before, current, before_index, index};

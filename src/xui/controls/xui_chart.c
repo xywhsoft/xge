@@ -36,6 +36,11 @@ typedef struct xui_chart_point_id_run_t {
 	int iFirstItem;
 } xui_chart_point_id_run_t;
 
+typedef struct xui_chart_accessible_selection_t {
+	uint64_t iId;
+	int iIndex;
+} xui_chart_accessible_selection_t;
+
 typedef struct xui_chart_series_t {
 	int iType;
 	int bVisible;
@@ -1900,13 +1905,15 @@ static int __xuiChartSameTarget(const xui_chart_hit_t* pA, const xui_chart_hit_t
 	return pA->iPart == pB->iPart && pA->iSeries == pB->iSeries && pA->iItem == pB->iItem;
 }
 
-static void __xuiChartTrackAccessibleSelection(xui_widget pWidget, xui_chart_data_t* pData);
+static xui_chart_accessible_selection_t __xuiChartAccessibleSelection(const xui_chart_data_t* pData);
+static void __xuiChartTrackAccessibleSelection(xui_widget pWidget, xui_chart_data_t* pData,
+	const xui_chart_accessible_selection_t* pBefore);
 
 static int __xuiChartSelectTarget(xui_widget pWidget, xui_chart_data_t* pData, xui_chart_hit_t tHit)
 {
 	int bChanged = !__xuiChartSameTarget(&pData->tSelected, &tHit);
 	pData->tSelected = tHit;
-	if ( bChanged ) __xuiChartTrackAccessibleSelection(pWidget, pData);
+	if ( bChanged ) __xuiChartTrackAccessibleSelection(pWidget, pData, NULL);
 	return bChanged;
 }
 
@@ -1961,7 +1968,8 @@ static int __xuiChartCancelPointer(xui_widget pWidget, xui_chart_data_t* pData)
 		&pData->tPointerOwner);
 }
 
-static int __xuiChartSyncFocus(xui_widget pWidget, xui_chart_data_t* pData, int bCancelPointer)
+static int __xuiChartSyncFocus(xui_widget pWidget, xui_chart_data_t* pData, int bCancelPointer,
+	const xui_chart_accessible_selection_t* pBefore)
 {
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	xui_chart_hit_t tNone = {0};
@@ -1975,9 +1983,9 @@ static int __xuiChartSyncFocus(xui_widget pWidget, xui_chart_data_t* pData, int 
 	pData->bKeyboardBrush = 0;
 	if ( !__xuiChartTargetValid(pData, &pData->tHover) ) pData->tHover = tNone;
 	if ( !__xuiChartTargetValid(pData, &pData->tSelected) ) {
-		(void)__xuiChartSelectTarget(pWidget, pData,
-			bAutoFocusable && xuiGetFocusWidget(pContext) == pWidget ? tFirst : tNone);
+		pData->tSelected = bAutoFocusable && xuiGetFocusWidget(pContext) == pWidget ? tFirst : tNone;
 	}
+	__xuiChartTrackAccessibleSelection(pWidget, pData, pBefore);
 	xuiInternalOperationEnter(pContext);
 	if ( bChanged ) iRet = xuiWidgetSetTabStop(pWidget, bAutoFocusable);
 	if ( iRet == XUI_OK && bCancelPointer ) iRet = __xuiChartCancelPointer(pWidget, pData);
@@ -1990,13 +1998,14 @@ static int __xuiChartSyncFocus(xui_widget pWidget, xui_chart_data_t* pData, int 
 }
 
 static int __xuiChartInvalidateAndSyncFocus(xui_widget pWidget, xui_chart_data_t* pData,
-	uint32_t iChartDirty, uint32_t iWidgetDirty, int bCancelPointer)
+	uint32_t iChartDirty, uint32_t iWidgetDirty, int bCancelPointer,
+	const xui_chart_accessible_selection_t* pBefore)
 {
 	int iRet;
 
 	iRet = __xuiChartInvalidate(pWidget, pData, iChartDirty, iWidgetDirty);
 	if ( iRet != XUI_OK ) return iRet;
-	return __xuiChartSyncFocus(pWidget, pData, bCancelPointer);
+	return __xuiChartSyncFocus(pWidget, pData, bCancelPointer, pBefore);
 }
 
 /* Rebuild target geometry from the same data for both mouse and keyboard selection. */
@@ -3244,7 +3253,17 @@ static uint64_t __xuiChartAccessibleSelectedId(const xui_chart_data_t* pData)
 		__xuiChartAccessiblePointId(&pData->arrSeries[pHit->iSeries], pHit->iItem) : 0;
 }
 
-static void __xuiChartTrackAccessibleSelection(xui_widget pWidget, xui_chart_data_t* pData)
+static xui_chart_accessible_selection_t __xuiChartAccessibleSelection(const xui_chart_data_t* pData)
+{
+	xui_chart_accessible_selection_t tSelection = {__xuiChartAccessibleSelectedId(pData), -1};
+#if defined(_WIN32)
+	if ( tSelection.iId ) tSelection.iIndex = __xuiChartAccessibleTargetIndex(pData, &pData->tSelected);
+#endif
+	return tSelection;
+}
+
+static void __xuiChartTrackAccessibleSelection(xui_widget pWidget, xui_chart_data_t* pData,
+	const xui_chart_accessible_selection_t* pBefore)
 {
 	uint64_t iBefore = pData->iAccessibleSelectedId;
 	uint64_t iCurrent = __xuiChartAccessibleSelectedId(pData);
@@ -3253,11 +3272,19 @@ static void __xuiChartTrackAccessibleSelection(xui_widget pWidget, xui_chart_dat
 #if defined(_WIN32)
 	if ( pWidget->onAccessibleGet == __xuiChartAccessibleGet ) {
 		xui_chart_hit_t tBefore;
-		int iBeforeIndex = iBefore && __xuiChartAccessibleDecode(pData, iBefore, &tBefore) ?
-			__xuiChartAccessibleTargetIndex(pData, &tBefore) : -1;
+		/* The bridge revalidates the ID at delivery. A row hidden now can be
+		 * exposed again before the group drains, but a retired ID cannot. */
+		int iBeforeIndex = -1;
+		if ( pBefore != NULL && pBefore->iId == iBefore ) {
+			iBeforeIndex = pBefore->iIndex;
+		} else if ( iBefore && __xuiChartAccessibleDecode(pData, iBefore, &tBefore) ) {
+			iBeforeIndex = __xuiChartAccessibleTargetIndex(pData, &tBefore);
+		}
 		int iIndex = iCurrent ? __xuiChartAccessibleTargetIndex(pData, &pData->tSelected) : -1;
 		xuiInternalNativeAccessibilityTrackVirtualSelectionWithRemoval(pWidget, iBefore, iBeforeIndex, iCurrent, iIndex);
 	}
+#else
+	(void)pBefore;
 #endif
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 }
@@ -3414,7 +3441,7 @@ static int __xuiChartInit(xui_widget pWidget, void* pTypeData, const void* pCrea
 	pData->fAnimationDuration = 0.25f;
 	pData->fAnimationProgress = 1.0f;
 	pData->bAutoFocusable = -1;
-	iRet = __xuiChartSyncFocus(pWidget, pData, 0);
+	iRet = __xuiChartSyncFocus(pWidget, pData, 0, NULL);
 	if ( iRet != XUI_OK ) return iRet;
 	for ( i = 0; i < (int)(sizeof(arrEvents) / sizeof(arrEvents[0])); i++ ) {
 		iRet = xuiWidgetSetEventHandler(pWidget, arrEvents[i], __xuiChartEvent, NULL);
@@ -3722,7 +3749,7 @@ XUI_API int xuiChartSetLegendVisible(xui_widget pWidget, int bVisible)
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	return __xuiChartInvalidateAndSyncFocus(pWidget, pData,
 		XUI_CHART_DIRTY_STATIC | XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY,
-		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
+		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0, NULL);
 }
 
 XUI_API int xuiChartGetLegendVisible(xui_widget pWidget)
@@ -3739,7 +3766,7 @@ XUI_API int xuiChartSetTooltipVisible(xui_widget pWidget, int bVisible)
 	if ( pData->bTooltipVisible == bVisible ) return XUI_OK;
 	pData->bTooltipVisible = bVisible;
 	return __xuiChartInvalidateAndSyncFocus(pWidget, pData, XUI_CHART_DIRTY_OVERLAY,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
+		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0, NULL);
 }
 
 XUI_API int xuiChartGetTooltipVisible(xui_widget pWidget)
@@ -3795,7 +3822,7 @@ XUI_API int xuiChartSetContextMenuOwned(xui_widget pWidget, xui_chart_context_pr
 	pData->pContextUser = pUser;
 	xuiInternalCallbackUpdatePublish(&tUpdate);
 	iRet = __xuiChartInvalidateAndSyncFocus(pWidget, pData, XUI_CHART_DIRTY_OVERLAY,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
+		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0, NULL);
 	return xuiInternalCallbackUpdateEnd(&tUpdate, iRet);
 }
 
@@ -3809,7 +3836,7 @@ XUI_API int xuiChartSetContextMenu(xui_widget pWidget, xui_chart_context_proc on
 	pData->onContext = onContext;
 	pData->pContextUser = pUser;
 	return __xuiChartInvalidateAndSyncFocus(pWidget, pData, XUI_CHART_DIRTY_OVERLAY,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
+		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0, NULL);
 }
 
 XUI_API int xuiChartSetPadding(xui_widget pWidget, xui_thickness_t tPadding)
@@ -4033,7 +4060,7 @@ XUI_API int xuiChartAddSeries(xui_widget pWidget, int iType, const char* sName, 
 	__xuiChartStartAnimation(pData);
 	return __xuiChartInvalidateAndSyncFocus(pWidget, pData,
 		XUI_CHART_DIRTY_STATIC | XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 1);
+		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 1, NULL);
 }
 
 XUI_API int xuiChartClearSeries(xui_widget pWidget)
@@ -4050,6 +4077,7 @@ XUI_API int xuiChartClearSeries(xui_widget pWidget)
 	pData = __xuiChartGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iSeriesCount == 0 ) return XUI_OK;
+	xui_chart_accessible_selection_t tBefore = __xuiChartAccessibleSelection(pData);
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
 	iSeriesCount = pData->iSeriesCount;
@@ -4067,7 +4095,7 @@ XUI_API int xuiChartClearSeries(xui_widget pWidget)
 	__xuiChartStartAnimation(pData);
 	iRet = __xuiChartInvalidateAndSyncFocus(pWidget, pData,
 		XUI_CHART_DIRTY_STATIC | XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 1);
+		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 1, &tBefore);
 #if defined(_WIN32)
 	for ( i = 0; i < iSeriesCount && xuiInternalWidgetIsValid(pWidget); i++ )
 		xuiInternalNativeAccessibilityRetireVirtualNodes(pWidget, arrFirstId[i], arrLastId[i]);
@@ -4155,6 +4183,7 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 				if ( pNew[j].value > 0.0 ) pPieItems[k++] = j;
 		}
 	}
+	xui_chart_accessible_selection_t tBefore = __xuiChartAccessibleSelection(pData);
 	if ( iCount > pSeries->iCount ) {
 		iRet = __xuiChartAccessibleAppend(pData, iSeries, iCount);
 		if ( iRet != XUI_OK ) {
@@ -4186,7 +4215,7 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 	__xuiChartStartAnimation(pData);
 	iRet = __xuiChartInvalidateAndSyncFocus(pWidget, pData,
 		XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 1);
+		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 1, &tBefore);
 	if ( pContext != NULL ) {
 #if defined(_WIN32)
 		if ( xuiInternalWidgetIsValid(pWidget) )
@@ -4324,6 +4353,7 @@ XUI_API int xuiChartSetSeriesVisible(xui_widget pWidget, int iSeries, int bVisib
 	if ( (pData == NULL) || (iSeries < 0) || (iSeries >= pData->iSeriesCount) ) return XUI_ERROR_INVALID_ARGUMENT;
 	bVisible = bVisible ? 1 : 0;
 	if ( pData->arrSeries[iSeries].bVisible == bVisible ) return XUI_OK;
+	xui_chart_accessible_selection_t tBefore = __xuiChartAccessibleSelection(pData);
 	pData->arrSeries[iSeries].bVisible = bVisible;
 	pData->bDataRangeValid = 0;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
@@ -4331,7 +4361,7 @@ XUI_API int xuiChartSetSeriesVisible(xui_widget pWidget, int iSeries, int bVisib
 	__xuiChartStartAnimation(pData);
 	return __xuiChartInvalidateAndSyncFocus(pWidget, pData,
 		XUI_CHART_DIRTY_STATIC | XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 1);
+		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 1, &tBefore);
 }
 
 XUI_API int xuiChartGetSeriesVisible(xui_widget pWidget, int iSeries)

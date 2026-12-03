@@ -16,15 +16,19 @@ enum { WIDTH = 420, HEIGHT = 300, WARM = 32, EDIT = WM_APP + 1, REBUILD,
 	STALE_LOCAL, VISIBLE, WARM_NOOP, REENTRANT_FOCUS, RESIZE_TAIL, TAIL_MATRIX, TAIL_FOCUS, DESTROY_CHART,
 	SELECTION_STEP };
 enum { REBUILD_SERIES = 1, REBUILD_SUFFIX };
-enum { MODE_IDENTITY, MODE_TAIL, MODE_SELECTION };
+enum { MODE_IDENTITY, MODE_TAIL, MODE_SELECTION, MODE_TRANSITIONS, MODE_REENTRY_GAP };
+static const char* const mode_names[] = {"identity", "tail-gap", "selection", "transitions", "reentry-gap"};
+static const wchar_t* const mode_args[] = {L"", L" --tail-gap", L" --selection", L" --transitions", L" --reentry-gap"};
 enum { FLUSH_SELECTION, CLIP_SELECTION, CLEAR_SELECTION_FOCUS, FOCUS_LEGEND, SELECTION_SCALE,
-	SPARSE_PIE, ZERO_PIE, PRESENTATION };
+	SPARSE_PIE, ZERO_PIE, POSITIVE_PIE, PRESENTATION, HIDE_SHOW, ZERO_RESTORE,
+	RETIRE_REGROW, SWITCH_RETIRE, REENTER_SHOW, REENTER_FALLBACK };
 enum { LARGE_SERIES = 100000 };
 static xui_context context;
 static xui_widget chart;
 static xui_test_proxy_state_t proxy;
 static uint64_t old_point, old_legend;
 static int checks, failures, focus_rebuilds, rebuild_armed;
+static int transition_reentry, transition_calls;
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "Setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
@@ -122,6 +126,22 @@ static int point_action(uint64_t id, int action)
 	return xuiWidgetPerformAccessibleAction(chart, id, action, NULL);
 }
 
+static void reenter_selection_tree(xui_context ctx, xui_widget widget,
+	const xui_accessibility_event_t* event, void* user)
+{
+	(void)ctx;
+	(void)user;
+	if (widget != chart || event->iType != XUI_ACCESSIBLE_EVENT_TREE_CHANGED || !transition_reentry) return;
+	int step = transition_reentry;
+	transition_reentry = 0;
+	++transition_calls;
+	if (step == REENTER_SHOW) REQUIRE(xuiChartSetSeriesVisible(chart, 0, 1) == XUI_OK);
+	else {
+		const xui_chart_point_t points[4] = {[3] = {.value = 4, .label = "Last slice"}};
+		REQUIRE(xuiChartSetSeriesData(chart, 1, points, (int)COUNT(points)) == XUI_OK);
+	}
+}
+
 static int tail_matrix(void)
 {
 	const int sizes[] = {3, 5, 2, 4, 3, 6, 4, 7, 5, 8, 6, 8, 7, 8, 2, 7, 0, 6};
@@ -198,6 +218,35 @@ static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM wp, LPAR
 		case ZERO_PIE:
 			set_pie(0);
 			break;
+		case POSITIVE_PIE:
+			set_pie(1);
+			break;
+		case HIDE_SHOW:
+			REQUIRE(xuiChartSetSeriesVisible(chart, 0, 0) == XUI_OK);
+			REQUIRE(xuiChartSetSeriesVisible(chart, 0, 1) == XUI_OK);
+			break;
+		case ZERO_RESTORE:
+			set_pie(0);
+			REQUIRE(xuiChartSetSeriesVisible(chart, 0, 1) == XUI_OK);
+			set_pie(1);
+			break;
+		case RETIRE_REGROW:
+			set_tail_points(1, 1);
+			set_tail_points(2, 1);
+			break;
+		case SWITCH_RETIRE:
+			REQUIRE(!xuiWidgetGetEffectiveFocusable(chart));
+			REQUIRE(point_action(node_id(2), XUI_ACCESSIBLE_ACTION_SET_SELECTION) == XUI_OK);
+			set_tail_points(1, 1);
+			break;
+		case REENTER_SHOW:
+		case REENTER_FALLBACK:
+			REQUIRE(xuiSetAccessibilityEventCallback(context, reenter_selection_tree, NULL) == XUI_OK);
+			transition_reentry = (int)wp;
+			transition_calls = 0;
+			if (wp == REENTER_SHOW) REQUIRE(xuiChartSetSeriesVisible(chart, 0, 0) == XUI_OK);
+			else set_tail_points(0, 1);
+			break;
 		case PRESENTATION:
 			REQUIRE(xuiChartSetLegendVisible(chart, lp != 0) == XUI_OK);
 			REQUIRE(xuiChartSetTooltipVisible(chart, lp != 0) == XUI_OK);
@@ -215,6 +264,10 @@ static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM wp, LPAR
 		default: REQUIRE(0);
 		}
 		frame();
+		if (wp == REENTER_SHOW || wp == REENTER_FALLBACK) {
+			REQUIRE(transition_calls == 1 && !transition_reentry);
+			REQUIRE(xuiSetAccessibilityEventCallback(context, NULL, NULL) == XUI_OK);
+		}
 		REQUIRE(xuiDispatchPendingEvents(context) == XUI_OK);
 		return 1;
 	case WARM_NOOP: {
@@ -385,7 +438,11 @@ static void tail_client_run(HWND window, IUIAutomation* ui, IUIAutomationElement
 }
 
 enum { INVALIDATED, SELECTED_POINT, REMOVED_POINT, OTHER_EVENT, EVENT_COUNT };
-static volatile LONG selection_events[EVENT_COUNT];
+static const EVENTID selection_event_ids[] = {UIA_Selection_InvalidatedEventId,
+	UIA_SelectionItem_ElementSelectedEventId, UIA_SelectionItem_ElementRemovedFromSelectionEventId};
+static SRWLOCK selection_lock = SRWLOCK_INIT;
+static LONG selection_events[EVENT_COUNT];
+static SAFEARRAY* selection_senders[COUNT(selection_event_ids)];
 
 static ULONG STDMETHODCALLTYPE selection_ref(IUIAutomationEventHandler* self)
 { (void)self; return 1; }
@@ -403,38 +460,81 @@ static HRESULT STDMETHODCALLTYPE on_selection(IUIAutomationEventHandler* self,
 	IUIAutomationElement* sender, EVENTID event)
 {
 	(void)self;
-	BSTR name = NULL;
-	int code = OTHER_EVENT;
-	if (SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name) {
-		if (event == UIA_Selection_InvalidatedEventId && !wcscmp(name, L"Chart audit root")) code = INVALIDATED;
-		if (!wcscmp(name, L"Second point")) {
-			if (event == UIA_SelectionItem_ElementSelectedEventId) code = SELECTED_POINT;
-			if (event == UIA_SelectionItem_ElementRemovedFromSelectionEventId) code = REMOVED_POINT;
-		}
+	VARIANT id = {0};
+	size_t code;
+	for (code = 0; code < COUNT(selection_event_ids); ++code) {
+		if (selection_event_ids[code] == event) break;
 	}
-	SysFreeString(name);
-	InterlockedIncrement(&selection_events[code]);
+	if (code != OTHER_EVENT &&
+		(FAILED(IUIAutomationElement_GetCachedPropertyValue(sender, UIA_RuntimeIdPropertyId, &id)) ||
+		 id.vt != (VT_ARRAY | VT_I4) || !id.parray)) code = OTHER_EVENT;
+	AcquireSRWLockExclusive(&selection_lock);
+	if (++selection_events[code] == 1 && code != OTHER_EVENT) {
+		selection_senders[code] = id.parray;
+		id.vt = VT_EMPTY;
+	}
+	ReleaseSRWLockExclusive(&selection_lock);
+	VariantClear(&id);
 	return S_OK;
 }
 
 static IUIAutomationEventHandlerVtbl selection_vtable = {selection_query, selection_ref, selection_ref, on_selection};
 static IUIAutomationEventHandler selection_sink = {&selection_vtable};
 
-static void expect_selection_events(HWND window, int item, const char* label)
+static void listen_selection(IUIAutomation* ui, IUIAutomationElement* root, int enable)
+{
+	IUIAutomationCacheRequest* cache = NULL;
+	if (enable) {
+		HR(IUIAutomation_CreateCacheRequest(ui, &cache));
+		HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_RuntimeIdPropertyId));
+	}
+	for (size_t i = 0; i < COUNT(selection_event_ids); ++i) {
+		EVENTID event = selection_event_ids[i];
+		if (enable) HR(IUIAutomation_AddAutomationEventHandler(ui, event, root, TreeScope_Subtree, cache, &selection_sink));
+		else HR(IUIAutomation_RemoveAutomationEventHandler(ui, event, root, &selection_sink));
+	}
+	if (cache) IUIAutomationCacheRequest_Release(cache);
+}
+
+static int sender_matches(IUIAutomation* ui, SAFEARRAY* actual, IUIAutomationElement* expected)
+{
+	if (!actual || !expected) return 0;
+	SAFEARRAY* id = NULL;
+	BOOL equal = FALSE;
+	HR(IUIAutomationElement_GetRuntimeId(expected, &id));
+	HR(IUIAutomation_CompareRuntimeIds(ui, actual, id, &equal));
+	SafeArrayDestroy(id);
+	return equal != FALSE;
+}
+
+static void expect_selection_events(HWND window, IUIAutomation* ui, IUIAutomationElement* root,
+	int invalidated, int item, IUIAutomationElement* sender, const char* label)
 {
 	REQUIRE(SendMessageW(window, SELECTION_STEP, FLUSH_SELECTION, 0));
 	ULONGLONG start = GetTickCount64();
-	while (item >= 0 && GetTickCount64() - start < 1500 &&
-		(!InterlockedCompareExchange(&selection_events[INVALIDATED], 0, 0) ||
-		 !InterlockedCompareExchange(&selection_events[item], 0, 0))) Sleep(10);
+	while (invalidated && GetTickCount64() - start < 1200) {
+		AcquireSRWLockShared(&selection_lock);
+		int received = selection_events[INVALIDATED] && (item < 0 || selection_events[item]);
+		ReleaseSRWLockShared(&selection_lock);
+		if (received) break;
+		Sleep(10);
+	}
 	Sleep(150);
-	LONG invalidated = InterlockedExchange(&selection_events[INVALIDATED], 0);
-	LONG selected = InterlockedExchange(&selection_events[SELECTED_POINT], 0);
-	LONG removed = InterlockedExchange(&selection_events[REMOVED_POINT], 0);
-	LONG other = InterlockedExchange(&selection_events[OTHER_EVENT], 0);
-	printf("  Events: invalidated=%ld selected=%ld removed=%ld other=%ld\n", invalidated, selected, removed, other);
-	check(invalidated == (item >= 0) && selected == (item == SELECTED_POINT) &&
-		removed == (item == REMOVED_POINT) && other == 0, label);
+	LONG counts[EVENT_COUNT];
+	SAFEARRAY* senders[COUNT(selection_senders)];
+	AcquireSRWLockExclusive(&selection_lock);
+	memcpy(counts, selection_events, sizeof(counts));
+	memcpy(senders, selection_senders, sizeof(senders));
+	memset(selection_events, 0, sizeof(selection_events));
+	memset(selection_senders, 0, sizeof(selection_senders));
+	ReleaseSRWLockExclusive(&selection_lock);
+	int exact = (!invalidated || sender_matches(ui, senders[INVALIDATED], root)) &&
+		(item < 0 || sender_matches(ui, senders[item], sender));
+	printf("  UIA: invalidated=%ld selected=%ld removed=%ld other=%ld exact-senders=%d\n",
+		counts[INVALIDATED], counts[SELECTED_POINT], counts[REMOVED_POINT], counts[OTHER_EVENT], exact);
+	check(counts[INVALIDATED] == invalidated && counts[SELECTED_POINT] == (item == SELECTED_POINT) &&
+		counts[REMOVED_POINT] == (item == REMOVED_POINT) && counts[OTHER_EVENT] == 0 && exact, label);
+	for (size_t i = 0; i < COUNT(senders); ++i) if (senders[i]) SafeArrayDestroy(senders[i]);
 }
 
 static IUIAutomationElement* current_selection(IUIAutomationSelectionPattern* selection, int* count)
@@ -506,28 +606,20 @@ static void selection_client_run(HWND window, IUIAutomation* ui, IUIAutomationEl
 	check(selection_is(ui, selection, first), "Removing an unselected item leaves the selection unchanged");
 	REQUIRE(SendMessageW(window, SELECTION_STEP, FLUSH_SELECTION, 0));
 
-	IUIAutomationCacheRequest* cache = NULL;
-	HR(IUIAutomation_CreateCacheRequest(ui, &cache));
-	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
-	const EVENTID events[] = {UIA_Selection_InvalidatedEventId, UIA_SelectionItem_ElementSelectedEventId,
-		UIA_SelectionItem_ElementRemovedFromSelectionEventId};
-	for (size_t i = 0; i < COUNT(events); ++i)
-		HR(IUIAutomation_AddAutomationEventHandler(ui, events[i], root, TreeScope_Subtree, cache, &selection_sink));
+	listen_selection(ui, root, 1);
 	HR(IUIAutomationSelectionItemPattern_Select(b));
 	check(!item_selected(a) && item_selected(b) && selection_is(ui, selection, second), "Select replaces the previous item");
-	expect_selection_events(window, SELECTED_POINT, "Select reports the new item and invalidates its Chart once");
+	expect_selection_events(window, ui, root, 1, SELECTED_POINT, second, "Select reports the new item and invalidates its Chart once");
 	HR(IUIAutomationSelectionItemPattern_Select(b));
 	HR(IUIAutomationSelectionItemPattern_AddToSelection(b));
-	expect_selection_events(window, -1, "Restating selection emits no duplicate event");
+	expect_selection_events(window, ui, root, 0, -1, NULL, "Restating selection emits no duplicate event");
 	REQUIRE(SendMessageW(window, SELECTION_STEP, CLIP_SELECTION, 0));
 	HR(IUIAutomationElement_get_CurrentIsOffscreen(second, &offscreen));
 	check(offscreen && selection_is(ui, selection, second), "A plotted but clipped point stays selected and reports IsOffscreen");
 	HR(IUIAutomationSelectionItemPattern_RemoveFromSelection(b));
 	check(!item_selected(b) && selection_is(ui, selection, NULL), "Remove clears the optional selection");
-	expect_selection_events(window, REMOVED_POINT, "Remove reports its live item and invalidates its Chart once");
-	for (size_t i = 0; i < COUNT(events); ++i)
-		HR(IUIAutomation_RemoveAutomationEventHandler(ui, events[i], root, &selection_sink));
-	IUIAutomationCacheRequest_Release(cache);
+	expect_selection_events(window, ui, root, 1, REMOVED_POINT, second, "Remove reports its live item and invalidates its Chart once");
+	listen_selection(ui, root, 0);
 
 	REQUIRE(SendMessageW(window, SELECTION_STEP, FOCUS_LEGEND, 0));
 	check(selection_is(ui, selection, NULL), "Focusing the legend does not select it");
@@ -588,6 +680,135 @@ static void selection_client_run(HWND window, IUIAutomation* ui, IUIAutomationEl
 	IUIAutomationSelectionPattern_Release(selection);
 }
 
+static void transitions_client_run(HWND window, IUIAutomation* ui, IUIAutomationElement* root, int gap)
+{
+	IUIAutomationSelectionPattern* selection = (IUIAutomationSelectionPattern*)pattern(root, UIA_SelectionPatternId);
+	IUIAutomationElement* second = find(ui, root, L"Second point");
+	IUIAutomationElement* legend = find(ui, root, L"Original legend");
+	IUIAutomationSelectionItemPattern* b = (IUIAutomationSelectionItemPattern*)pattern(second, UIA_SelectionItemPatternId);
+	IUIAutomationTogglePattern* toggle = (IUIAutomationTogglePattern*)pattern(legend, UIA_TogglePatternId);
+	REQUIRE(SendMessageW(window, SELECTION_STEP, SPARSE_PIE, 0));
+	IUIAutomationElement* slice = find(ui, root, L"Last slice");
+	IUIAutomationElement* first_slice = find(ui, root, L"First slice");
+	IUIAutomationSelectionItemPattern* pie = (IUIAutomationSelectionItemPattern*)pattern(slice, UIA_SelectionItemPatternId);
+
+	listen_selection(ui, root, 1);
+	if (gap) {
+		HR(IUIAutomationSelectionItemPattern_Select(b));
+		expect_selection_events(window, ui, root, 1, SELECTED_POINT, second, "Reentry control: second point is selected");
+		REQUIRE(SendMessageW(window, SELECTION_STEP, REENTER_FALLBACK, 0));
+		check(selection_is(ui, selection, slice), "Tree callback changes the pending fallback to the last slice");
+		expect_selection_events(window, ui, root, 1, SELECTED_POINT, slice,
+			"Tree callback should report the final fallback, not the now-hidden first slice");
+		goto cleanup;
+	}
+
+	HR(IUIAutomationSelectionItemPattern_AddToSelection(b));
+	expect_selection_events(window, ui, root, 1, SELECTED_POINT, second, "Listener control: Add reports the selected point");
+	HR(IUIAutomationTogglePattern_Toggle(toggle));
+	check(selection_is(ui, selection, NULL) &&
+		IUIAutomationSelectionItemPattern_Select(b) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE,
+		"Hidden selected point is absent and unavailable");
+	expect_selection_events(window, ui, root, 1, -1, NULL, "Hide gives one root invalidation, no hidden sender");
+	HR(IUIAutomationTogglePattern_Toggle(toggle));
+	check(selection_is(ui, selection, NULL), "Showing a point does not reselect it");
+	expect_selection_events(window, ui, root, 0, -1, NULL, "Showing without selecting is silent");
+
+	HR(IUIAutomationSelectionItemPattern_AddToSelection(b));
+	expect_selection_events(window, ui, root, 1, SELECTED_POINT, second, "Listener control: before batched hide/show");
+	REQUIRE(SendMessageW(window, SELECTION_STEP, HIDE_SHOW, 0));
+	check(!item_selected(b) && selection_is(ui, selection, NULL), "Hide/show preserves row identity, not selection");
+	expect_selection_events(window, ui, root, 1, REMOVED_POINT, second,
+		"Batched hide/show reports removal from the same exposed point");
+
+	HR(IUIAutomationSelectionItemPattern_AddToSelection(b));
+	expect_selection_events(window, ui, root, 1, SELECTED_POINT, second, "Listener control: before reentrant show");
+	REQUIRE(SendMessageW(window, SELECTION_STEP, REENTER_SHOW, 0));
+	check(!item_selected(b) && selection_is(ui, selection, NULL), "Tree callback re-exposes a now-unselected point");
+	expect_selection_events(window, ui, root, 1, REMOVED_POINT, second,
+		"Reentrant show sends one removal from the original point");
+
+	HR(IUIAutomationSelectionItemPattern_AddToSelection(pie));
+	expect_selection_events(window, ui, root, 1, SELECTED_POINT, slice, "Listener control: sparse pie");
+	HR(IUIAutomationTogglePattern_Toggle(toggle));
+	check(item_selected(pie) && selection_is(ui, selection, slice), "A surviving selection can move provider index");
+	expect_selection_events(window, ui, root, 0, -1, NULL, "Index movement alone is silent");
+	REQUIRE(SendMessageW(window, SELECTION_STEP, ZERO_RESTORE, 0));
+	check(!item_selected(pie) && selection_is(ui, selection, NULL), "Positive/zero/positive preserves slice ID, not selection");
+	expect_selection_events(window, ui, root, 1, REMOVED_POINT, slice,
+		"Batched pie zero/restore reports removal from the same slice at its new index");
+	HR(IUIAutomationSelectionItemPattern_AddToSelection(pie));
+	expect_selection_events(window, ui, root, 1, SELECTED_POINT, slice, "Listener control: before zeroing selected pie slice");
+	REQUIRE(SendMessageW(window, SELECTION_STEP, ZERO_PIE, 0));
+	check(selection_is(ui, selection, NULL) &&
+		IUIAutomationSelectionItemPattern_Select(pie) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE,
+		"Zero-valued slice is absent and unavailable");
+	expect_selection_events(window, ui, root, 1, -1, NULL, "Persistent pie zero gives only a root invalidation");
+	REQUIRE(SendMessageW(window, SELECTION_STEP, POSITIVE_PIE, 0));
+	expect_selection_events(window, ui, root, 0, -1, NULL, "Positive slice returns unselected");
+
+	HR(IUIAutomationSelectionItemPattern_Select(b));
+	expect_selection_events(window, ui, root, 1, SELECTED_POINT, second, "Listener control: before focused hide");
+	HR(IUIAutomationTogglePattern_Toggle(toggle));
+	check(selection_is(ui, selection, first_slice), "Focused hide selects the first available point");
+	expect_selection_events(window, ui, root, 1, SELECTED_POINT, first_slice,
+		"Focused hide reports only the real fallback item plus root invalidation");
+	REQUIRE(SendMessageW(window, SELECTION_STEP, CLEAR_SELECTION_FOCUS, 0));
+	HR(IUIAutomationTogglePattern_Toggle(toggle));
+	IUIAutomationSelectionItemPattern* first_pie =
+		(IUIAutomationSelectionItemPattern*)pattern(first_slice, UIA_SelectionItemPatternId);
+	HR(IUIAutomationSelectionItemPattern_RemoveFromSelection(first_pie));
+	expect_selection_events(window, ui, root, 1, REMOVED_POINT, first_slice,
+		"Removal still works after the surviving point moves to a different index");
+	IUIAutomationSelectionItemPattern_Release(first_pie);
+
+	HR(IUIAutomationSelectionItemPattern_AddToSelection(b));
+	expect_selection_events(window, ui, root, 1, SELECTED_POINT, second, "Listener control: before tail retirement");
+	SAFEARRAY* second_id = NULL;
+	HR(IUIAutomationElement_GetRuntimeId(second, &second_id));
+	REQUIRE(SendMessageW(window, SELECTION_STEP, RETIRE_REGROW, 0));
+	IUIAutomationElement* regrown = find(ui, root, L"Regrown second point");
+	check(selection_is(ui, selection, NULL) && !sender_matches(ui, second_id, regrown) &&
+		IUIAutomationSelectionItemPattern_Select(b) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE,
+		"Tail replacement at the same index cannot inherit an old selection");
+	SafeArrayDestroy(second_id);
+	expect_selection_events(window, ui, root, 1, -1, NULL, "Retire/regrow does not report removal on the replacement row");
+	IUIAutomationSelectionItemPattern* fresh = (IUIAutomationSelectionItemPattern*)pattern(regrown, UIA_SelectionItemPatternId);
+	IUIAutomationElement* prefix = find(ui, root, L"Tail prefix");
+	IUIAutomationSelectionItemPattern* head = (IUIAutomationSelectionItemPattern*)pattern(prefix, UIA_SelectionItemPatternId);
+	REQUIRE(SendMessageW(window, SELECTION_STEP, PRESENTATION, 0));
+	HR(IUIAutomationSelectionItemPattern_AddToSelection(head));
+	expect_selection_events(window, ui, root, 1, SELECTED_POINT, prefix, "Listener control: select the surviving prefix");
+	REQUIRE(SendMessageW(window, SELECTION_STEP, SWITCH_RETIRE, 0));
+	check(selection_is(ui, selection, NULL) && !item_selected(head) &&
+		IUIAutomationSelectionItemPattern_Select(fresh) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE,
+		"The original prefix survives; the transient selection is retired");
+	expect_selection_events(window, ui, root, 1, REMOVED_POINT, prefix,
+		"A switch then retirement in one batch reports removal from the surviving original selection");
+	HR(IUIAutomationSelectionItemPattern_AddToSelection(head));
+	expect_selection_events(window, ui, root, 1, SELECTED_POINT, prefix, "Listener control: before full rebuild");
+	REQUIRE(SendMessageW(window, REBUILD, 0, 0));
+	check(selection_is(ui, selection, NULL) &&
+		IUIAutomationSelectionItemPattern_Select(head) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE,
+		"Clearing and rebuilding all series retires the selected ID");
+	expect_selection_events(window, ui, root, 1, -1, NULL, "Full rebuild gives one root invalidation, no retired sender");
+	IUIAutomationSelectionItemPattern_Release(head);
+	IUIAutomationElement_Release(prefix);
+	IUIAutomationSelectionItemPattern_Release(fresh);
+	IUIAutomationElement_Release(regrown);
+
+cleanup:
+	listen_selection(ui, root, 0);
+	IUIAutomationTogglePattern_Release(toggle);
+	IUIAutomationSelectionItemPattern_Release(b);
+	IUIAutomationSelectionItemPattern_Release(pie);
+	IUIAutomationElement_Release(second);
+	IUIAutomationElement_Release(first_slice);
+	IUIAutomationElement_Release(slice);
+	IUIAutomationElement_Release(legend);
+	IUIAutomationSelectionPattern_Release(selection);
+}
+
 static int client_run(HWND window, int mode)
 {
 	IUIAutomation* ui = NULL;
@@ -600,6 +821,10 @@ static int client_run(HWND window, int mode)
 	IUIAutomationElement* root = find(ui, host, L"Chart audit root");
 	if (mode == MODE_SELECTION) {
 		selection_client_run(window, ui, root);
+		goto release_client;
+	}
+	if (mode == MODE_TRANSITIONS || mode == MODE_REENTRY_GAP) {
+		transitions_client_run(window, ui, root, mode == MODE_REENTRY_GAP);
 		goto release_client;
 	}
 	if (mode == MODE_TAIL) {
@@ -669,15 +894,16 @@ release_client:
 	IUIAutomationElement_Release(host);
 	IUIAutomation_Release(ui);
 	CoUninitialize();
-	printf("Chart remote UIA %s: %d checks, %d failures\n", mode == MODE_SELECTION ? "selection" : "identity", checks, failures);
+	printf("Chart remote UIA %s: %d checks, %d failures\n", mode_names[mode], checks, failures);
 	return failures ? 1 : 0;
 }
 
 int main(int argc, char** argv)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
-	int mode = !strcmp(argv[argc - 1], "--tail-gap") ? MODE_TAIL :
-		(!strcmp(argv[argc - 1], "--selection") ? MODE_SELECTION : MODE_IDENTITY);
+	int mode = MODE_IDENTITY;
+	for (size_t i = 1; i < COUNT(mode_names); ++i)
+		if (!strncmp(argv[argc - 1], "--", 2) && !strcmp(argv[argc - 1] + 2, mode_names[i])) mode = (int)i;
 	int extra = mode != MODE_IDENTITY;
 	if (argc == 3 + extra && !strcmp(argv[1], "--client"))
 		return client_run((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), mode);
@@ -690,7 +916,7 @@ int main(int argc, char** argv)
 	wchar_t desktop_name[64], exe[MAX_PATH], command[MAX_PATH + 100];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	HDESK desktop = NULL;
-	if (mode != MODE_SELECTION) {
+	if (mode == MODE_IDENTITY || mode == MODE_TAIL) {
 		REQUIRE(swprintf(desktop_name, COUNT(desktop_name), L"XUI-ChartIdentity-%lu", GetCurrentProcessId()) > 0);
 		desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
 		REQUIRE(desktop && SetThreadDesktop(desktop));
@@ -747,7 +973,7 @@ int main(int argc, char** argv)
 	REQUIRE(length > 0 && length < COUNT(exe));
 	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls", exe,
 		(unsigned long long)(UINT_PTR)window,
-		mode == MODE_TAIL ? L" --tail-gap" : (mode == MODE_SELECTION ? L" --selection" : L"")) > 0);
+		mode_args[mode]) > 0);
 	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop ? desktop_name : NULL};
 	PROCESS_INFORMATION child;
 	REQUIRE(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
