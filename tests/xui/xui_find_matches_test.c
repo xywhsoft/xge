@@ -1,10 +1,11 @@
+#ifdef XGE_XRT_HOST
 #define XRT_MODULE_ALL
 #if defined(_WIN32)
 #define XRT_USE_SHARED
 #endif
+#endif
 #include "xui.h"
-#if !defined(XUI_TEST_STATIC)
-#include <xge_host_xrt.h>
+#if defined(XGE_XRT_HOST) && !defined(XGE_STATIC_BUILD) && !defined(XUI_TEST_STATIC)
 #include <xge_host_xrt_contract.h>
 #endif
 #undef NDEBUG
@@ -12,7 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#if !defined(XUI_TEST_STATIC)
+#if defined(XGE_XRT_HOST) && !defined(XGE_STATIC_BUILD) && !defined(XUI_TEST_STATIC)
 static xge_host_xrt_proc resolve(void* context,const char* name)
 {
     (void)context;
@@ -63,37 +64,55 @@ static void compareRawAndOwned(void)
     assert(!matches && diagnostic[0]);
 }
 
-static void rollbackAndAllocationShape(void)
+static size_t collectWithBudget(int length, size_t limit, bool reject)
 {
     char text[35];
     memset(text,'x',sizeof(text));
-    xmemdebugsnapshot before,after;
-    int failed=0;
-    for(int i=0;i<20;++i){
-        xui_find_matches_t* matches=NULL;
+    xallocationbudget* budget=NULL;
+    xallocationscope scope={0};
+    xallocationbudgetinfo info={.Size=sizeof(info)};
+    xui_find_matches_t* matches=NULL;
+    char diagnostic[48];
+    assert(xrtAllocationBudgetCreate(limit,&budget) && xrtAllocationBudgetEnter(budget,&scope));
+    xrtClearError();
+    int status=xuiFindCollectMatches(text,length,"x",0,-1,0,-1,&matches,diagnostic,sizeof(diagnostic));
+    assert(xrtAllocationBudgetLeave(&scope));
+    xrtClearError();
+    assert(xrtAllocationBudgetInfo(budget,&info));
+    if(reject){
+        assert(status==XUI_ERROR_OUT_OF_MEMORY && !matches && diagnostic[0]);
+        assert(info.Rejections==1);
+        printf("matches quota %zu: OOM, live=%zu blocks/%zu bytes, peak=%zu\n",
+            limit,info.LiveCount,info.LiveBytes,info.PeakBytes);
+    } else {
         const xui_find_result_t* items=NULL;
         size_t count=0;
-        xrtMemDebugSnapshot(&before);
-        assert(xrtMemDebugFailAfter(i));
-        int status=xuiFindCollectMatches(text,sizeof(text),"x",0,-1,0,-1,&matches,NULL,0);
-        bool triggered=xrtMemDebugFailTriggered();
-        xrtMemDebugFailClear();
-        xrtClearError();
-        if(triggered){
-            ++failed;
-            assert(status==XUI_ERROR_OUT_OF_MEMORY && !matches);
-        } else {
-            assert(status==XUI_OK && xuiFindMatchesCount(matches)==35);
-            assert(xuiFindMatchesGet(matches,&items,&count)==XUI_OK && count==35);
-            assert(items[34].iStart==34 && items[34].iEnd==35);
-            xuiFindMatchesRelease(matches);
-        }
-        xrtMemDebugSnapshot(&after);
-        assert(before.LiveCount==after.LiveCount && before.LiveBytes==after.LiveBytes);
-        assert(before.InvalidFreeCount==after.InvalidFreeCount && before.DoubleFreeCount==after.DoubleFreeCount);
-        if(!triggered)break;
+        assert(status==XUI_OK && !diagnostic[0] && xuiFindMatchesCount(matches)==length);
+        assert(xuiFindMatchesGet(matches,&items,&count)==XUI_OK && count==(size_t)length);
+        assert(items[count-1].iStart==length-1 && items[count-1].iEnd==length);
+        assert(info.Rejections==0 && info.LiveCount==1 && info.LiveBytes>0);
+        xuiFindMatchesRelease(matches);
     }
-    assert(failed>=4 && failed<20);
+    assert(xrtAllocationBudgetInfo(budget,&info) && info.LiveCount==0 && info.LiveBytes==0);
+    xrtAllocationBudgetFree(budget);
+    return info.PeakBytes;
+}
+
+static void rollbackAndAllocationShape(void)
+{
+    const int lengths[]={8,9,17,35};
+    size_t peak=0;
+    collectWithBudget(35,1,true);
+    /* Calibrate each growth step using the documented live-byte quota,
+     * including the simultaneous old and new blocks during realloc. */
+    for(size_t i=0;i<sizeof(lengths)/sizeof(lengths[0]);++i){
+        size_t next=collectWithBudget(lengths[i],SIZE_MAX,false);
+        assert(next>peak);
+        collectWithBudget(35,next-1,true);
+        peak=next;
+    }
+    assert(collectWithBudget(35,peak,false)==peak);
+    printf("matches: five OOM stages rolled back; 35 matches, peak=%zu bytes\n",peak);
 }
 
 static void replacementBytes(void)
@@ -122,11 +141,10 @@ static void replacementBytes(void)
 
 int main(void)
 {
-#if !defined(XUI_TEST_STATIC)
+#if defined(XGE_XRT_HOST) && !defined(XGE_STATIC_BUILD) && !defined(XUI_TEST_STATIC)
     const xge_host_xrt_contract_t abi=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;
     assert(xgeHostXrtBind(&abi,resolve,NULL,NULL)==XGE_HOST_XRT_OK);
 #endif
-    assert(xrtMemDebugEnabled() || xrtMemDebugEnable(true));
     compareRawAndOwned();
     rollbackAndAllocationShape();
     replacementBytes();
