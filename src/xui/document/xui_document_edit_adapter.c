@@ -291,7 +291,7 @@ typedef struct doc_accessible_frame {
 } doc_accessible_frame;
 typedef struct doc_accessible_entry {
     char* text;
-    uint64_t before, after;
+    uint64_t before, after, slot;
 } doc_accessible_entry;
 typedef struct doc_accessible_lookup {
     uint64_t id, index;
@@ -360,6 +360,7 @@ static int doc_accessible_build_index(xui_document_snapshot snapshot,
             if (cache) {
                 if (count && result_ids[count - 1] >= root->id) ordered = 0;
                 cache->entries[count].before = edge;
+                if (depth > 1) cache->entries[count].slot = frames[depth - 2].next_child - 1;
                 edge += 2;
             }
             result_ids[count++] = root->id; root = NULL;
@@ -1238,8 +1239,10 @@ static int doc_view_accessible_get(xui_widget w, int index, xui_accessible_node_
     if (!node) return XUI_DOC_ERROR_STALE;
     out->iId = id; out->iParentId = node->parent;
     out->iRole = doc_accessible_role(node);
-    if ((node->attrs->iMarks & XUI_DOC_LINK) && id == doc_view_focused_link(v))
-        out->iState |= XUI_ACCESSIBLE_STATE_FOCUSED | XUI_ACCESSIBLE_STATE_FOCUSABLE;
+    if (doc_view_can_focus_link(v, node, entry->slot)) {
+        out->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
+        if (id == doc_view_focused_link(v)) out->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
+    }
     out->sName = ""; out->sDescription = doc_string(node->title);
     if (xuiEditIsReadonly(w)) out->iState |= XUI_ACCESSIBLE_STATE_READONLY;
     else out->iState |= XUI_ACCESSIBLE_STATE_EDITABLE;
@@ -1504,8 +1507,14 @@ static int doc_view_accessible_action(xui_widget w, uint64_t id, int action, con
 {
     doc_view_data* v = user; doc_node* node; int result;
     if (!v) return XUI_ERROR_INVALID_ARGUMENT;
-    if (action == XUI_ACCESSIBLE_ACTION_FOCUS)
-        return xuiSetFocusWidget(xuiWidgetGetContext(w), w);
+    if (action == XUI_ACCESSIBLE_ACTION_FOCUS) {
+        if (id == 0 || id == DOC_ROOT) return xuiSetFocusWidget(xuiWidgetGetContext(w), w);
+        if (v->renderer->mode != XUI_DOC_VISUAL) return XUI_ERROR_UNSUPPORTED;
+        result = doc_view_accessible_index(v);
+        if (result != XUI_OK) return result;
+        const doc_accessible_entry* entry = doc_view_accessible_find(v, id);
+        return entry ? doc_view_set_link_focus(v, id, entry->slot) : XUI_ERROR_NOT_FOUND;
+    }
     if (action == XUI_ACCESSIBLE_ACTION_SET_SELECTION && v->desc.bDisableSelection)
         return XUI_ERROR_UNSUPPORTED;
     if ((id == 0 || id == DOC_ROOT) && (action == XUI_ACCESSIBLE_ACTION_SET_SELECTION ||

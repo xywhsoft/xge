@@ -88,14 +88,19 @@ typedef struct doc_view_link_cursor {
     unsigned depth;
 } doc_view_link_cursor;
 
-/* The editor embeds doc_view_data but does not participate in link traversal. */
-typedef struct doc_view_link_data {
-    doc_view_data view;
+typedef struct doc_view_link_target {
     doc_view_link_cursor cursor;
     xui_doc_range_t range;
     xui_doc_node_id node;
     uint64_t last_slot;
-    int enter_held, reveal_pending;
+} doc_view_link_target;
+
+/* The editor embeds doc_view_data but does not participate in link traversal. */
+typedef struct doc_view_link_data {
+    doc_view_data view;
+    doc_view_link_target target;
+    uint64_t generation;
+    int enter_held, reveal_pending, setting_focus, explicit_entry;
 } doc_view_link_data;
 
 static doc_view_link_data* doc_view_links(doc_view_data* v)
@@ -104,20 +109,26 @@ static doc_view_link_data* doc_view_links(doc_view_data* v)
         xuiWidgetGetContext(v->widget), "document-view") ? (doc_view_link_data*)v : NULL;
 }
 
+static int doc_view_links_enabled(const doc_view_data* v)
+{
+    return v->renderer->mode == XUI_DOC_VISUAL && (v->desc.onActivate || v->onActivateOwned);
+}
+
 xui_doc_node_id doc_view_focused_link(doc_view_data* v)
 {
     doc_view_link_data* links = doc_view_links(v);
-    return links && v->renderer->mode == XUI_DOC_VISUAL &&
-        (v->desc.onActivate || v->onActivateOwned) &&
-        xuiGetFocusWidget(xuiWidgetGetContext(v->widget)) == v->widget ? links->node : 0;
+    return links && doc_view_links_enabled(v) &&
+        xuiGetFocusWidget(xuiWidgetGetContext(v->widget)) == v->widget ? links->target.node : 0;
 }
 
 static void doc_view_clear_link(doc_view_data* v)
 {
     doc_view_link_data* links = doc_view_links(v);
-    if (!links || !links->node) return;
-    links->node = 0;
+    if (!links) return;
+    ++links->generation;
     links->reveal_pending = 0;
+    if (!links->target.node) return;
+    links->target.node = 0;
     if (xuiGetFocusWidget(xuiWidgetGetContext(v->widget)) == v->widget)
         xuiInternalAccessibilityQueue(v->widget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
     (void)xuiWidgetInvalidate(v->widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -630,13 +641,13 @@ XUI_API int xuiDocumentViewGetTableSelection(xui_widget widget, xui_doc_table_se
     if (!v->table_selection.iTableId) return XUI_ERROR_NOT_FOUND;
     *out = v->table_selection; return XUI_OK;
 }
-static int doc_view_set_scroll(doc_view_data* v, double x, double y)
+static int doc_view_scroll_offsets(doc_view_data* v, double x, double y, double* out_x, double* out_y)
 {
-    xui_widget widget = v->widget; xui_doc_rect_t size; int exact, result; xui_rect_t content;
-    double next_x, next_y;
-    result = doc_view_layout(v); if (result != XUI_OK) return result;
-    content = xuiWidgetGetContentRect(widget);
-    result = xuiDocumentRendererGetSize(v->renderer, &size, &exact);
+    xui_widget widget = v->widget; xui_doc_rect_t size; int exact, result;
+    xui_document_renderer renderer = v->renderer;
+    xui_rect_t content = xuiWidgetGetContentRect(widget);
+    double next_y;
+    result = xuiDocumentRendererGetSize(renderer, &size, &exact);
     if (result != XUI_OK) return result;
     next_y = fmin(fmax(0, y), fmax(0, size.height - content.fH));
     if (y == INFINITY && !exact && next_y != v->scroll_y && content.fH > 0) {
@@ -644,26 +655,39 @@ static int doc_view_set_scroll(doc_view_data* v, double x, double y)
          * neighborhood before committing the offset, not the full document. */
         for (unsigned pass = 0; pass < 4; ++pass) {
             double previous = next_y;
-            result = xuiDocumentRendererLayout(v->renderer, fmax(1, content.fW), next_y, content.fH);
+            result = xuiDocumentRendererLayout(renderer, fmax(1, content.fW), next_y, content.fH);
             if (result != XUI_OK) return result;
-            result = xuiDocumentRendererGetSize(v->renderer, &size, &exact);
+            if (!doc_view_data_alive(widget, v) || v->renderer != renderer) return XUI_ERROR_INVALID_STATE;
+            result = xuiDocumentRendererGetSize(renderer, &size, &exact);
             if (result != XUI_OK) return result;
             next_y = fmax(0, size.height - content.fH);
             if (next_y == previous || exact) break;
         }
     }
     if (x > 0) {
-        result = doc_render_cover_x(v->renderer, x + content.fW,
-            next_y, content.fH);
+        result = doc_render_cover_x(renderer, x + content.fW, next_y, content.fH);
         if (result != XUI_OK) return result;
-        result = xuiDocumentRendererGetSize(v->renderer, &size, &exact);
+        if (!doc_view_data_alive(widget, v) || v->renderer != renderer) return XUI_ERROR_INVALID_STATE;
+        result = xuiDocumentRendererGetSize(renderer, &size, &exact);
         if (result != XUI_OK) return result;
     }
-    next_x = fmin(fmax(0, x), fmax(0, size.width - content.fW));
-    next_y = fmin(y == INFINITY ? y : next_y, fmax(0, size.height - content.fH));
+    *out_x = fmin(fmax(0, x), fmax(0, size.width - content.fW));
+    *out_y = fmin(y == INFINITY ? y : next_y, fmax(0, size.height - content.fH));
+    return XUI_OK;
+}
+
+static int doc_view_commit_scroll(doc_view_data* v, double next_x, double next_y)
+{
     if (next_x == v->scroll_x && next_y == v->scroll_y) return XUI_OK;
     v->scroll_x = next_x; v->scroll_y = next_y;
-    return xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+    return xuiWidgetInvalidate(v->widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+
+static int doc_view_set_scroll(doc_view_data* v, double x, double y)
+{
+    int result = doc_view_layout(v);
+    if (result == XUI_OK) result = doc_view_scroll_offsets(v, x, y, &x, &y);
+    return result == XUI_OK ? doc_view_commit_scroll(v, x, y) : result;
 }
 
 static int doc_view_link_piece(const doc_node* node)
@@ -708,6 +732,23 @@ static const doc_node* doc_view_link_child(doc_state* state, const doc_node* nod
     return doc_index_get(state->index, doc_seq_get_id(node->children, slot));
 }
 
+int doc_view_can_focus_link(doc_view_data* v, const doc_node* node, uint64_t slot)
+{
+    if (!doc_view_link_piece(node) || !doc_view_links(v) || !doc_view_links_enabled(v) ||
+        !xuiInternalInputFocusAllowed(xuiWidgetGetContext(v->widget), v->widget)) return 0;
+    doc_state* state = v->renderer->snapshot->state;
+    uint64_t owner = doc_view_link_owner(state, node);
+    if (owner != DOC_NONE && slot) {
+        const doc_node* parent = doc_index_get(state->index, node->parent);
+        while (slot) {
+            const doc_node* prev = doc_view_link_child(state, parent, --slot);
+            if (doc_view_link_owner(state, prev) != owner) break;
+            if (doc_view_link_piece(prev)) return 0;
+        }
+    }
+    return 1;
+}
+
 /* Walk semantic child slots, not renderer blocks. Retaining the path avoids
  * re-scanning earlier siblings on each Tab in large documents. */
 static const doc_node* doc_view_link_step(doc_state* state, doc_view_link_cursor* cursor,
@@ -743,23 +784,45 @@ static xui_doc_position_t doc_view_link_edge(xui_document_snapshot snapshot,
         .iAffinity = last ? XUI_DOC_BEFORE : XUI_DOC_AFTER};
 }
 
-static int doc_view_reveal_link(doc_view_data* v, const xui_doc_range_t* range)
+typedef struct doc_view_link_guard {
+    xui_document_snapshot snapshot;
+    xui_widget focus;
+    uint64_t generation;
+} doc_view_link_guard;
+
+static int doc_view_link_valid(xui_widget widget, const doc_view_link_data* links,
+    const doc_view_link_guard* guard)
 {
+    const doc_view_data* v = &links->view;
+    return doc_view_data_alive(widget, v) && links->generation == guard->generation &&
+        v->renderer->snapshot == guard->snapshot && doc_view_links_enabled(v) &&
+        xuiGetFocusWidget(widget->pContext) == guard->focus &&
+        xuiInternalInputFocusAllowed(widget->pContext, widget);
+}
+
+static int doc_view_reveal_link(doc_view_link_data* links, const xui_doc_range_t* range,
+    const doc_view_link_guard* guard)
+{
+    doc_view_data* v = &links->view;
     xui_widget widget = v->widget;
-    xui_document_snapshot snapshot = v->renderer->snapshot;
     xui_doc_rect_t rect;
     uint64_t count = 0;
     int result = doc_view_layout(v);
     if (result != XUI_OK) return result;
-    if (!doc_view_data_alive(widget, v) || v->renderer->snapshot != snapshot ||
-        v->renderer->mode != XUI_DOC_VISUAL) return XUI_OK;
-    result = xuiDocumentRendererGetRangeRects(v->renderer, range, &rect, 1, &count);
+    if (!doc_view_link_valid(widget, links, guard)) return XUI_OK;
+    xui_document_renderer renderer = v->renderer;
+    result = xuiDocumentRendererGetRangeRects(renderer, range, &rect, 1, &count);
     if (result != XUI_OK || !count) return result;
+    if (!doc_view_link_valid(widget, links, guard)) return XUI_OK;
+    if (v->renderer != renderer) return XUI_ERROR_INVALID_STATE;
     xui_rect_t content = xuiWidgetGetContentRect(widget);
     if (!v->desc.bAutoHeight && content.fW > 0 && content.fH > 0) {
         double x = fmin(rect.x, fmax(v->scroll_x, rect.x + rect.width + 1 - content.fW));
         double y = fmin(rect.y, fmax(v->scroll_y, rect.y + rect.height + 1 - content.fH));
-        if (x != v->scroll_x || y != v->scroll_y) result = doc_view_set_scroll(v, x, y);
+        if (x == v->scroll_x && y == v->scroll_y) return XUI_OK;
+        result = doc_view_scroll_offsets(v, x, y, &x, &y);
+        if (result != XUI_OK || !doc_view_link_valid(widget, links, guard)) return result;
+        return v->renderer == renderer ? doc_view_commit_scroll(v, x, y) : XUI_ERROR_INVALID_STATE;
     }
 #if XUI_ENABLE_SCROLL_VIEW
     if (v->desc.bAutoHeight && result == XUI_OK) {
@@ -779,9 +842,12 @@ static int doc_view_reveal_link(doc_view_data* v, const xui_doc_range_t* range)
                 target.fW = fminf(target.fW + 1, viewport.fW);
                 target.fH = fminf(target.fH + 1, viewport.fH);
                 result = xuiScrollViewEnsureRectVisible(host, target);
-                if (result != XUI_OK || !doc_view_data_alive(widget, v) ||
-                    v->renderer->snapshot != snapshot || xuiGetFocusWidget(xuiWidgetGetContext(widget)) != widget)
+                if (result != XUI_OK || !doc_view_link_valid(widget, links, guard))
                     break;
+                if (v->renderer != renderer || !xuiInternalWidgetIsValid(host)) return XUI_ERROR_INVALID_STATE;
+                for (scan = xuiWidgetGetParent(widget); scan && scan != host;
+                    scan = xuiWidgetGetParent(scan)) {}
+                if (!scan) return XUI_ERROR_INVALID_STATE;
             }
         }
     }
@@ -789,30 +855,15 @@ static int doc_view_reveal_link(doc_view_data* v, const xui_doc_range_t* range)
     return result;
 }
 
-static int doc_view_focus_link(doc_view_link_data* links, int reverse, int entering)
+static void doc_view_link_resolve(xui_document_snapshot snapshot, const doc_node* node,
+    doc_view_link_target* target)
 {
-    doc_view_data* v = &links->view;
-    xui_widget widget = v->widget;
-    doc_view_link_cursor cursor = {0};
-    const doc_node *node, *parent, *first, *last;
-    int result = doc_view_sync(v);
-    if (result != XUI_OK) return result;
-    xui_document_snapshot snapshot = v->renderer->snapshot;
     doc_state* state = snapshot->state;
-    if (links->node) {
-        cursor = links->cursor;
-        if (!reverse) cursor.slots[cursor.depth - 1] = links->last_slot;
-        parent = doc_index_get(state->index, doc_index_get(state->index, links->node)->parent);
-        node = doc_view_link_child(state, parent, cursor.slots[cursor.depth - 1]);
-    } else node = doc_index_get(state->index, DOC_ROOT);
-    while ((node = doc_view_link_step(state, &cursor, node, reverse)) != NULL) {
-        if (doc_view_link_piece(node)) break;
-    }
-    if (!node) { doc_view_clear_link(v); return XUI_OK; }
-    parent = doc_index_get(state->index, node->parent);
-    uint64_t a = cursor.slots[cursor.depth - 1], b = a;
+    const doc_node* parent = doc_index_get(state->index, node->parent);
+    const doc_node *first = node, *last = node;
+    uint64_t* slot = &target->cursor.slots[target->cursor.depth - 1];
+    uint64_t a = *slot, b = a;
     uint64_t owner = doc_view_link_owner(state, node);
-    first = last = node;
     if (owner != DOC_NONE) {
         uint64_t count = doc_seq_size(parent->children);
         while (a > 0) {
@@ -832,25 +883,108 @@ static int doc_view_focus_link(doc_view_link_data* links, int reverse, int enter
             if (doc_view_link_piece(piece)) { node = piece; break; }
         }
     }
-    xui_doc_range_t range = {doc_view_link_edge(snapshot, first, a, 0),
+    target->range = (xui_doc_range_t){doc_view_link_edge(snapshot, first, a, 0),
         doc_view_link_edge(snapshot, last, b, 1)};
-    xui_doc_node_id id = node->id;
+    target->node = node->id;
+    target->last_slot = b;
+    *slot = a;
+}
+
+static int doc_view_publish_link(doc_view_link_data* links, const doc_view_link_target* target,
+    int defer_reveal)
+{
+    xui_widget widget = links->view.widget;
+    int changed = links->target.node != target->node;
+    links->target = *target;
+    links->reveal_pending = defer_reveal;
+    if (!changed) return XUI_OK;
+    xuiInternalAccessibilityQueue(widget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+    return xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+
+static int doc_view_focus_link(doc_view_link_data* links, int reverse, int entering)
+{
+    doc_view_data* v = &links->view;
+    xui_widget widget = v->widget;
+    doc_view_link_target target = {0};
+    const doc_node* node;
+    int result = doc_view_sync(v);
+    if (result != XUI_OK) return result;
+    xui_document_snapshot snapshot = v->renderer->snapshot;
+    doc_state* state = snapshot->state;
+    if (links->target.node) {
+        target.cursor = links->target.cursor;
+        uint64_t* slot = &target.cursor.slots[target.cursor.depth - 1];
+        if (!reverse) *slot = links->target.last_slot;
+        const doc_node* piece = doc_index_get(state->index, links->target.node);
+        node = doc_view_link_child(state, doc_index_get(state->index, piece->parent), *slot);
+    } else node = doc_index_get(state->index, DOC_ROOT);
+    while ((node = doc_view_link_step(state, &target.cursor, node, reverse)) != NULL) {
+        if (doc_view_link_piece(node)) break;
+    }
+    if (!node) { doc_view_clear_link(v); return XUI_OK; }
+    doc_view_link_resolve(snapshot, node, &target);
+    doc_view_link_guard guard = {snapshot, widget, ++links->generation};
     /* The ScrollView's focus bubble reveals the widget as a whole. Reveal
      * the link after that pass when entering an auto-height document. */
     int defer_reveal = entering && v->desc.bAutoHeight;
-    if (!defer_reveal) result = doc_view_reveal_link(v, &range);
-    if (result != XUI_OK || !doc_view_data_alive(widget, v) || v->renderer->snapshot != snapshot ||
-        v->renderer->mode != XUI_DOC_VISUAL || (!v->desc.onActivate && !v->onActivateOwned) ||
-        xuiGetFocusWidget(xuiWidgetGetContext(widget)) != widget)
-        return result;
-    cursor.slots[cursor.depth - 1] = a;
-    links->cursor = cursor; links->last_slot = b;
-    int changed = links->node != id;
-    links->range = range; links->node = id;
-    links->reveal_pending = defer_reveal;
-    if (changed) xuiInternalAccessibilityQueue(widget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
-    result = xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+    if (!defer_reveal) result = doc_view_reveal_link(links, &target.range, &guard);
+    if (result != XUI_OK || !doc_view_link_valid(widget, links, &guard)) return result;
+    result = doc_view_publish_link(links, &target, defer_reveal);
     return result == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : result;
+}
+
+int doc_view_set_link_focus(doc_view_data* v, xui_doc_node_id id, uint64_t slot)
+{
+    doc_view_link_data* links = doc_view_links(v);
+    xui_widget widget = v->widget;
+    xui_context context = widget->pContext;
+    xui_document_snapshot snapshot = v->renderer->snapshot;
+    doc_state* state = snapshot->state;
+    const doc_node* node = doc_index_get(state->index, id);
+    doc_view_link_target target = {0};
+    if (!node) return XUI_ERROR_NOT_FOUND;
+    if (!links || !doc_view_can_focus_link(v, node, slot)) return XUI_ERROR_UNSUPPORTED;
+    if (links->setting_focus) return XUI_ERROR_INVALID_STATE;
+
+    /* Build the same traversal cursor that Tab would have left at this link. */
+    const doc_node* child = node;
+    do {
+        const doc_node* parent = doc_index_get(state->index, child->parent);
+        if (!parent || slot == DOC_NONE || target.cursor.depth == DOC_MAX_DEPTH)
+            return XUI_DOC_ERROR_SCHEMA;
+        target.cursor.slots[target.cursor.depth++] = slot;
+        child = parent;
+        if (child->parent) {
+            parent = doc_index_get(state->index, child->parent);
+            if (!parent) return XUI_DOC_ERROR_SCHEMA;
+            slot = doc_child_index(parent, child->id);
+        }
+    } while (child->parent);
+    for (unsigned i = 0, j = target.cursor.depth - 1; i < j; ++i, --j) {
+        uint64_t swap = target.cursor.slots[i];
+        target.cursor.slots[i] = target.cursor.slots[j];
+        target.cursor.slots[j] = swap;
+    }
+    doc_view_link_resolve(snapshot, node, &target);
+
+    doc_view_link_guard guard = {snapshot, xuiGetFocusWidget(context), ++links->generation};
+    int entering = guard.focus != widget;
+    int result = doc_view_reveal_link(links, &target.range, &guard);
+    if (result != XUI_OK) return result;
+    if (!doc_view_link_valid(widget, links, &guard)) return XUI_ERROR_INVALID_STATE;
+    if (entering) {
+        links->setting_focus = links->explicit_entry = 1;
+        result = xuiSetFocusWidget(context, widget);
+        if (!doc_view_data_alive(widget, v)) return XUI_ERROR_INVALID_STATE;
+        links->setting_focus = 0;
+        guard.focus = widget;
+        if (result != XUI_OK || !doc_view_link_valid(widget, links, &guard)) {
+            links->explicit_entry = 0;
+            return result == XUI_OK ? XUI_ERROR_INVALID_STATE : result;
+        }
+    }
+    return doc_view_publish_link(links, &target, entering && v->desc.bAutoHeight);
 }
 
 static int doc_view_update_links(xui_widget widget, float delta, void* user)
@@ -860,9 +994,10 @@ static int doc_view_update_links(xui_widget widget, float delta, void* user)
     doc_view_link_data* links = v ? doc_view_links(v) : NULL;
     if (links && links->reveal_pending) {
         links->reveal_pending = 0;
-        if (xuiGetFocusWidget(xuiWidgetGetContext(widget)) == widget) {
-            xui_doc_range_t range = links->range;
-            result = doc_view_reveal_link(v, &range);
+        doc_view_link_guard guard = {v->renderer->snapshot, widget, links->generation};
+        if (doc_view_link_valid(widget, links, &guard)) {
+            xui_doc_range_t range = links->target.range;
+            result = doc_view_reveal_link(links, &range, &guard);
         }
     }
     return result;
@@ -1411,23 +1546,23 @@ static int doc_view_paint_link(doc_view_data* v, xui_draw_context draw, xui_rect
 {
     doc_view_link_data* links = doc_view_links(v);
     xui_document_renderer r = v->renderer;
-    if (!links || !links->node || !r->proxy->drawRectStroke ||
+    if (!links || !links->target.node || !r->proxy->drawRectStroke ||
         xuiGetFocusWidget(xuiWidgetGetContext(v->widget)) != v->widget) return XUI_OK;
-    size_t block = doc_render_find(r, links->node);
+    size_t block = doc_render_find(r, links->target.node);
     if (block == SIZE_MAX || block < doc_render_block_at(r, v->scroll_y) ||
         block > doc_render_block_at(r, v->scroll_y + content.fH)) return XUI_OK;
     uint32_t color = doc_view_style_color(v->widget, "document.border.focus_color", r->desc.iLinkColor);
     if (!color) color = r->desc.iTextColor;
     xui_doc_rect_t local[8], *rects = local;
     uint64_t count;
-    int result = xuiDocumentRendererGetRangeRects(r, &links->range, local, 8, &count);
+    int result = xuiDocumentRendererGetRangeRects(r, &links->target.range, local, 8, &count);
     if (result != XUI_OK) return result;
     if (count > 8) {
         if (count > SIZE_MAX / sizeof(*rects)) return XUI_DOC_ERROR_LIMIT;
         rects = malloc((size_t)count * sizeof(*rects));
         if (!rects) return XUI_ERROR_OUT_OF_MEMORY;
         uint64_t capacity = count;
-        result = xuiDocumentRendererGetRangeRects(r, &links->range, rects, capacity, &count);
+        result = xuiDocumentRendererGetRangeRects(r, &links->target.range, rects, capacity, &count);
         if (count > capacity) count = capacity;
     }
     for (uint64_t i = 0; result == XUI_OK && i < count; ++i) {
@@ -1669,15 +1804,26 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
     if (is_base_view && event->pTarget == widget) {
         doc_view_link_data* links = (doc_view_link_data*)v;
         uint32_t modifiers = event->iModifiers & (XUI_MOD_SHIFT | XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER);
-        int enabled = v->renderer->mode == XUI_DOC_VISUAL && (v->desc.onActivate || v->onActivateOwned);
+        int enabled = doc_view_links_enabled(v);
+        int has_focus = xuiGetFocusWidget(xuiWidgetGetContext(widget)) == widget;
+        int explicit_entry = links->explicit_entry;
         if (event->iType == XUI_EVENT_BLUR ||
             (event->iType == XUI_EVENT_KEY_UP && event->iKey == XUI_KEY_ENTER)) links->enter_held = 0;
-        if (event->iType == XUI_EVENT_BLUR ||
+        if ((event->iType == XUI_EVENT_BLUR && !has_focus) || event->iType == XUI_EVENT_FOCUS)
+            links->explicit_entry = 0;
+        /* A queued blur from before explicit entry must not clear the newer target. */
+        if ((event->iType == XUI_EVENT_BLUR && !(explicit_entry && has_focus)) ||
             (event->iType == XUI_EVENT_POINTER_DOWN && (event->iButton == XUI_POINTER_BUTTON_LEFT || !event->iButton)) ||
             (event->iType == XUI_EVENT_ENABLED_CHANGED && !xuiWidgetGetEffectiveEnabled(widget)) ||
             (event->iType == XUI_EVENT_VISIBLE_CHANGED && !xuiWidgetGetEffectiveVisible(widget)))
             doc_view_clear_link(v);
-        if (xuiGetFocusWidget(xuiWidgetGetContext(widget)) == widget) {
+        if (has_focus) {
+            if (event->iType == XUI_EVENT_FOCUS && (explicit_entry || links->setting_focus || links->target.node)) {
+                /* Explicit focus already chose the link. Let the normal focus
+                 * bubble run, then restore the link's reveal if it scrolled. */
+                links->reveal_pending = v->desc.bAutoHeight && links->target.node;
+                return XUI_OK;
+            }
             if (enabled && event->iType == XUI_EVENT_FOCUS && !(event->iFlags & XUI_INTERNAL_EVENT_FOCUS_POINTER) &&
                 !(modifiers & ~XUI_MOD_SHIFT)) {
                 result = doc_view_focus_link(links, !!(modifiers & XUI_MOD_SHIFT), 1);
@@ -1688,12 +1834,12 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
                 return doc_view_focus_link(links, !!(modifiers & XUI_MOD_SHIFT), 0);
             if (event->iType == XUI_EVENT_KEY_DOWN && event->iKey == XUI_KEY_ENTER && !modifiers) {
                 if (event->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) {
-                    if (links->enter_held || (enabled && links->node)) return XUI_EVENT_DISPATCH_STOP;
-                } else if (enabled && links->node) {
+                    if (links->enter_held || (enabled && links->target.node)) return XUI_EVENT_DISPATCH_STOP;
+                } else if (enabled && links->target.node) {
                     xui_document_snapshot retained = v->renderer->snapshot;
                     links->enter_held = 1;
                     xuiDocumentSnapshotRetain(retained);
-                    result = doc_view_activate(v, retained, links->node);
+                    result = doc_view_activate(v, retained, links->target.node);
                     xuiDocumentSnapshotRelease(retained);
                     return result == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : result;
                 }
