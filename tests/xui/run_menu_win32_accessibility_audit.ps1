@@ -1,11 +1,13 @@
 param(
     [Parameter(Mandatory)][string]$BaselineDir,
     [Parameter(Mandatory)][string]$OutDir,
-    [ValidateSet(0, 2, 8, 10)][int]$ExpectedBaselineExit = 8
+    [ValidateSet(0, 2, 8, 10, 16)][int]$ExpectedBaselineExit = 8,
+    [switch]$ItemState
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+if ($ItemState -and !$PSBoundParameters.ContainsKey('ExpectedBaselineExit')) { $ExpectedBaselineExit = 16 }
 $sdk = (Resolve-Path -LiteralPath $BaselineDir).Path.Replace('\', '/')
 $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir).Replace('\', '/')
 if ($out.StartsWith("$sdk/", [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be outside the SDK' }
@@ -71,13 +73,16 @@ try {
         $hash = (Get-FileHash -LiteralPath "$baseline/$name.exe").Hash
         if ($hash -ne (Get-FileHash -LiteralPath "$candidate/$name.exe").Hash) { throw "Executable differs: $name" }
         Write-Host "$name SHA256=$hash"
-        $modes = if ($name -eq $interaction) { 'default', 'win32' } else { 'default' }
+        $modes = if ($name -eq $native -and $ItemState) { 'item-state' } elseif ($name -eq $interaction) {
+            'default', 'win32'
+        } else { 'default' }
         foreach ($run in $baseline, $candidate) {
             Push-Location $run
             try {
                 foreach ($mode in $modes) {
-                    [string[]]$testArgs = if ($mode -eq 'win32') { @('--win32') } else { @() }
-                    $log = if ($mode -eq 'win32') { "$name-win32.log" } else { "$name.log" }
+                    $testArgs = @()
+                    if ($mode -ne 'default') { $testArgs = @("--$mode") }
+                    $log = if ($mode -ne 'default') { "$name-$mode.log" } else { "$name.log" }
                     & ".\$name.exe" @testArgs 2>&1 | Tee-Object -FilePath $log
                     $code = $LASTEXITCODE
                     $expected = if ($run -eq $baseline -and $name -eq $native) { $ExpectedBaselineExit } else { 0 }

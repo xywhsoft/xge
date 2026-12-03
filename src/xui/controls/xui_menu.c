@@ -1821,6 +1821,55 @@ static int __xuiMenuAccessibleItemIndex(const xui_menu_data_t* pData, uint64_t i
 	return iId >= iFirst && iId - iFirst < (uint64_t)pData->iItemCount ? (int)(iId - iFirst) : -1;
 }
 
+static int __xuiMenuItemStateCurrent(xui_context pContext, xui_widget pWidget, xui_menu_data_t* pData,
+	uint64_t iGeneration, int iIndex, uint32_t iState)
+{
+	return !xuiInternalContextDestroyPending(pContext) && __xuiMenuGetData(pWidget) == pData &&
+		pData->iItemsGeneration == iGeneration && iIndex >= 0 && iIndex < pData->iItemCount &&
+		pData->arrItems[iIndex].iState == iState;
+}
+
+#ifdef _WIN32
+static int __xuiMenuItemCanNotify(xui_context pContext, xui_widget pWidget, xui_menu_data_t* pData,
+	uint64_t iGeneration, int iIndex, uint32_t iState)
+{
+	return __xuiMenuItemStateCurrent(pContext, pWidget, pData, iGeneration, iIndex, iState) &&
+		pWidget->onAccessibleGet == __xuiMenuAccessibleGet && pWidget->pAccessibleUser == pData &&
+		xuiMenuIsOpen(pWidget);
+}
+
+static void __xuiMenuPublishItemState(xui_context pContext, xui_widget pWidget, xui_menu_data_t* pData,
+	uint64_t iGeneration, int iIndex, uint32_t iOld, uint32_t iNew)
+{
+	const uint32_t iChanged = iOld ^ iNew;
+	if ( (iChanged & (XUI_MENU_ITEM_ENABLED | XUI_MENU_ITEM_CHECKED)) == 0 ||
+	     !__xuiMenuItemCanNotify(pContext, pWidget, pData, iGeneration, iIndex, iNew) ) return;
+	const int iType = pData->arrItems[iIndex].iType;
+	if ( iType == XUI_MENU_ITEM_SEPARATOR ) return;
+	const uint64_t iId = __xuiMenuAccessibleFirstItemId(pData) + (uint64_t)iIndex;
+	if ( (iChanged & XUI_MENU_ITEM_ENABLED) && xuiWidgetGetEffectiveEnabled(pWidget) ) {
+		xuiInternalNativeAccessibilityNotifyVirtualEnabledState(pWidget, iId,
+			(iOld & XUI_MENU_ITEM_ENABLED) != 0, (iNew & XUI_MENU_ITEM_ENABLED) != 0);
+	}
+	if ( (iChanged & XUI_MENU_ITEM_CHECKED) &&
+	     (iType == XUI_MENU_ITEM_CHECK || iType == XUI_MENU_ITEM_RADIO) &&
+	     __xuiMenuItemCanNotify(pContext, pWidget, pData, iGeneration, iIndex, iNew) ) {
+		xuiInternalNativeAccessibilityNotifyVirtualToggleState(pWidget, iId,
+			(iOld & XUI_MENU_ITEM_CHECKED) != 0, (iNew & XUI_MENU_ITEM_CHECKED) != 0);
+	}
+}
+
+static void __xuiMenuPublishItemsState(xui_context pContext, xui_widget pWidget, xui_menu_data_t* pData,
+	const xui_menu_item_t* pOld, const xui_menu_item_t* pNew, int iCount)
+{
+	if ( !xuiMenuIsOpen(pWidget) || !xuiInternalNativeAccessibilityListening(pContext) ) return;
+	const uint64_t iGeneration = pData->iItemsGeneration;
+	for ( int i = 0; i < iCount; ++i ) {
+		__xuiMenuPublishItemState(pContext, pWidget, pData, iGeneration, i, pOld[i].iState, pNew[i].iState);
+	}
+}
+#endif
+
 static int __xuiMenuOpenSubmenuItem(const xui_menu_data_t* pData)
 {
 	const xui_menu_data_t* pChild = __xuiMenuGetData(pData->pOpenSubmenu);
@@ -2306,7 +2355,8 @@ int xuiInternalMenuCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_m
 }
 
 
-XUI_API int xuiMenuSetItems(xui_widget pWidget, const xui_menu_item_t* pItems, int iCount)
+static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
+	const xui_menu_item_t* pItems, int iCount)
 {
 	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
 	xui_menu_item_t arrNew[XUI_MENU_ITEM_CAPACITY];
@@ -2321,6 +2371,7 @@ XUI_API int xuiMenuSetItems(xui_widget pWidget, const xui_menu_item_t* pItems, i
 	if ( (pData == NULL) || (iCount < 0) || (iCount > XUI_MENU_ITEM_CAPACITY) || ((iCount > 0) && (pItems == NULL)) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	if ( xuiInternalContextDestroyPending(pContext) ) return XUI_OK;
 	for ( i = 0; i < iCount; i++ ) {
 		if ( !__xuiMenuItemValid(pWidget, &pItems[i]) ) {
 			return XUI_ERROR_INVALID_ARGUMENT;
@@ -2336,7 +2387,7 @@ XUI_API int xuiMenuSetItems(xui_widget pWidget, const xui_menu_item_t* pItems, i
 		__xuiMenuFreeItemStrings(arrNew, iCount);
 		return iRet;
 	}
-	if ( __xuiMenuGetData(pWidget) != pData ) {
+	if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pWidget) != pData ) {
 		__xuiMenuFreeItemStrings(arrNew, iCount);
 		return XUI_OK;
 	}
@@ -2346,6 +2397,16 @@ XUI_API int xuiMenuSetItems(xui_widget pWidget, const xui_menu_item_t* pItems, i
 	if ( iRet != XUI_OK ) {
 		__xuiMenuFreeItemStrings(arrNew, iCount);
 		return iRet;
+	}
+	if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pWidget) != pData ) {
+		__xuiMenuFreeItemStrings(arrNew, iCount);
+		return XUI_OK;
+	}
+	/* Closing the child may have run a callback that changed the old items. */
+	bSameRows = __xuiMenuItemsMatch(pData, arrNew, iCount, &bSameState);
+	if ( !bSameRows && pData->iItemsGeneration >= XUI_MENU_MAX_ITEMS_GENERATION ) {
+		__xuiMenuFreeItemStrings(arrNew, iCount);
+		return XUI_ERROR_INVALID_STATE;
 	}
 	memcpy(arrOld, pData->arrItems, sizeof(arrOld));
 	iOldCount = pData->iItemCount;
@@ -2371,7 +2432,22 @@ XUI_API int xuiMenuSetItems(xui_widget pWidget, const xui_menu_item_t* pItems, i
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	if ( iOldHover != pData->iHover || (!bSameRows && pData->iHover >= 0) )
 		__xuiMenuQueueAccessibleFocus(pWidget, pData);
+#ifdef _WIN32
+	if ( bSameRows ) __xuiMenuPublishItemsState(pContext, pWidget, pData, arrOld, arrNew, iCount);
+#endif
 	return XUI_OK;
+}
+
+XUI_API int xuiMenuSetItems(xui_widget pWidget, const xui_menu_item_t* pItems, int iCount)
+{
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	int iRet;
+
+	/* Capture cancellation and submenu closure may enter user callbacks. */
+	xuiInternalOperationEnter(pContext);
+	iRet = __xuiMenuSetItemsOperation(pContext, pWidget, pItems, iCount);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiMenuAddItem(xui_widget pWidget, const xui_menu_item_t* pItem)
@@ -2523,14 +2599,6 @@ XUI_API xui_rect_t xuiMenuGetItemRect(xui_widget pWidget, int iIndex)
 	return pData->arrItemRect[iIndex];
 }
 
-static int __xuiMenuItemStateCurrent(xui_context pContext, xui_widget pWidget, xui_menu_data_t* pData,
-	uint64_t iGeneration, int iIndex, uint32_t iState)
-{
-	return !xuiInternalContextDestroyPending(pContext) && __xuiMenuGetData(pWidget) == pData &&
-		pData->iItemsGeneration == iGeneration && iIndex >= 0 && iIndex < pData->iItemCount &&
-		pData->arrItems[iIndex].iState == iState;
-}
-
 static int __xuiMenuSetItemStateOperation(xui_context pContext, xui_widget pWidget, int iIndex,
 	uint32_t iMask, uint32_t iState)
 {
@@ -2583,6 +2651,9 @@ static int __xuiMenuSetItemStateOperation(xui_context pContext, xui_widget pWidg
 			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 			__xuiMenuQueueAccessibleFocus(pWidget, pData);
 		}
+#ifdef _WIN32
+		__xuiMenuPublishItemState(pContext, pWidget, pData, iGeneration, iIndex, iOld, iNew);
+#endif
 	}
 	return iRet;
 }

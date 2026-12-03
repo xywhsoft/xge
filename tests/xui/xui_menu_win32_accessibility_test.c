@@ -8,17 +8,20 @@
 #include "xui_test_proxy.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "Menu UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Menu UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 
 enum { EXPORT, PIN, RADIO_A, RADIO_B, DISABLED, BRANCH, ROWS };
-enum { SUBMENU_TOPOLOGY_MISMATCH = 8 };
-enum { READ_STATE = WM_APP + 1, PROBE_READY, MUTATE_ROWS };
+enum { SUBMENU_TOPOLOGY_MISMATCH = 8, ITEM_STATE_MISMATCH = 16 };
+enum { READ_STATE = WM_APP + 1, PROBE_READY, MUTATE_ROWS, MUTATE_ITEM_STATE };
+enum { CHANGE_ONE, REPEAT_ONE, CHANGE_BATCH, REPEAT_BATCH };
 enum { OPENS, COMMITS, LAST_INDEX, LAST_VALUE, MENU_OPEN, SUBMENU_OPEN, CHECK_FLAGS, REFS };
 
 static xui_context context;
 static xui_widget toolbar, menu, submenu;
+static int item_state_only;
 static struct menu_probe {
 	size_t refs;
 	int opens, commits, index, value, checks;
@@ -95,6 +98,21 @@ static void open_overflow(xui_widget widget, int first, int count, void* user)
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
 	if (message == PROBE_READY) return 1;
+	if (message == MUTATE_ITEM_STATE) {
+		if (wp == CHANGE_ONE || wp == REPEAT_ONE) {
+			CHECK(xuiMenuSetItemState(menu, EXPORT, XUI_MENU_ITEM_ENABLED, 0) == XUI_OK);
+			CHECK(xuiMenuSetItemState(menu, PIN, XUI_MENU_ITEM_CHECKED, XUI_MENU_ITEM_CHECKED) == XUI_OK);
+		} else {
+			xui_menu_item_t rows[ROWS + 1];
+			CHECK(xuiMenuGetItemCount(menu) == ROWS + 1);
+			for (int i = 0; i <= ROWS; ++i) rows[i] = *xuiMenuGetItem(menu, i);
+			rows[EXPORT].iState |= XUI_MENU_ITEM_ENABLED;
+			rows[PIN].iState &= ~XUI_MENU_ITEM_CHECKED;
+			CHECK(xuiMenuSetItems(menu, rows, ROWS + 1) == XUI_OK);
+		}
+		CHECK(xuiUpdate(context, 0.0f) == XUI_OK && xuiMenuIsOpen(menu));
+		return 1;
+	}
 	if (message == MUTATE_ROWS) {
 		const xui_menu_item_t appended = {.sText = "Appended command", .iType = XUI_MENU_ITEM_NORMAL,
 			.iState = XUI_MENU_ITEM_ENABLED};
@@ -278,6 +296,98 @@ static IUIAutomationElement* connect_host(IUIAutomation* client, HWND window)
 	}
 }
 
+typedef struct item_state_sink_t {
+	IUIAutomationPropertyChangedEventHandler handler;
+	LONG refs, count, last, bad;
+	PROPERTYID property;
+} item_state_sink_t;
+
+static ULONG STDMETHODCALLTYPE item_state_addref(IUIAutomationPropertyChangedEventHandler* handler)
+{ return (ULONG)InterlockedIncrement(&((item_state_sink_t*)handler)->refs); }
+
+static ULONG STDMETHODCALLTYPE item_state_release(IUIAutomationPropertyChangedEventHandler* handler)
+{ return (ULONG)InterlockedDecrement(&((item_state_sink_t*)handler)->refs); }
+
+static HRESULT STDMETHODCALLTYPE item_state_query(IUIAutomationPropertyChangedEventHandler* handler, REFIID iid, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationPropertyChangedEventHandler))
+		return E_NOINTERFACE;
+	*out = handler;
+	item_state_addref(handler);
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_item_state(IUIAutomationPropertyChangedEventHandler* handler,
+	IUIAutomationElement* sender, PROPERTYID property, VARIANT value)
+{
+	item_state_sink_t* sink = (item_state_sink_t*)handler;
+	(void)sender;
+	if (property == sink->property && property == UIA_IsEnabledPropertyId && value.vt == VT_BOOL)
+		InterlockedExchange(&sink->last, value.boolVal == VARIANT_TRUE);
+	else if (property == sink->property && property == UIA_ToggleToggleStatePropertyId && value.vt == VT_I4)
+		InterlockedExchange(&sink->last, value.lVal);
+	else InterlockedIncrement(&sink->bad);
+	InterlockedIncrement(&sink->count);
+	return S_OK;
+}
+
+static IUIAutomationPropertyChangedEventHandlerVtbl item_state_vtbl = {
+	item_state_query, item_state_addref, item_state_release, on_item_state
+};
+
+static LONG read_count(LONG* value) { return InterlockedCompareExchange(value, 0, 0); }
+
+static int got_item_state(item_state_sink_t* sink, LONG count, LONG value)
+{
+	const DWORD start = GetTickCount();
+	while (read_count(&sink->count) < count && GetTickCount() - start < 300) Sleep(5);
+	return read_count(&sink->count) == count && !read_count(&sink->bad) && read_count(&sink->last) == value;
+}
+
+static int check_item_state(HWND window, IUIAutomation* client, IUIAutomationElement* popup,
+	IUIAutomationElement* const* rows)
+{
+	static item_state_sink_t enabled = {.handler = {&item_state_vtbl}, .refs = 1, .property = UIA_IsEnabledPropertyId};
+	static item_state_sink_t toggle = {.handler = {&item_state_vtbl}, .refs = 1, .property = UIA_ToggleToggleStatePropertyId};
+	static item_state_sink_t sibling = {.handler = {&item_state_vtbl}, .refs = 1, .property = UIA_IsEnabledPropertyId};
+	item_state_sink_t* sinks[] = {&enabled, &toggle, &sibling};
+	const int indices[] = {EXPORT, PIN, DISABLED};
+	enum ToggleState checked;
+	BOOL active;
+	IUIAutomationTogglePattern* pin = pattern(rows[PIN], UIA_TogglePatternId);
+	CHECK(pin != NULL);
+	for (int i = 0; i < 3; ++i)
+		HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, rows[indices[i]], TreeScope_Element,
+			NULL, &sinks[i]->handler, &sinks[i]->property, 1));
+	CHECK(SendMessageW(window, MUTATE_ITEM_STATE, CHANGE_ONE, 0) == 1);
+	HR(IUIAutomationElement_get_CurrentIsEnabled(rows[EXPORT], &active));
+	HR(IUIAutomationTogglePattern_get_CurrentToggleState(pin, &checked));
+	CHECK(!active && checked == ToggleState_On);
+	int direct = got_item_state(&enabled, 1, 0) & got_item_state(&toggle, 1, ToggleState_On);
+	CHECK(SendMessageW(window, MUTATE_ITEM_STATE, REPEAT_ONE, 0) == 1);
+	Sleep(50);
+	int same = read_count(&enabled.count) == 1 && read_count(&toggle.count) == 1;
+	CHECK(SendMessageW(window, MUTATE_ITEM_STATE, CHANGE_BATCH, 0) == 1);
+	HR(IUIAutomationElement_get_CurrentIsEnabled(rows[EXPORT], &active));
+	HR(IUIAutomationTogglePattern_get_CurrentToggleState(pin, &checked));
+	CHECK(active && checked == ToggleState_Off);
+	int batch = got_item_state(&enabled, 2, 1) & got_item_state(&toggle, 2, ToggleState_Off);
+	IUIAutomationElement* fresh = find(client, popup, L"Export", TreeScope_Children);
+	int stable = same_element(client, fresh, rows[EXPORT]);
+	IUIAutomationElement_Release(fresh);
+	CHECK(SendMessageW(window, MUTATE_ITEM_STATE, REPEAT_BATCH, 0) == 1);
+	Sleep(50);
+	int quiet = !read_count(&sibling.count) && read_count(&enabled.count) == 2 && read_count(&toggle.count) == 2;
+	for (int i = 0; i < 3; ++i)
+		HR(IUIAutomation_RemovePropertyChangedEventHandler(client, rows[indices[i]], &sinks[i]->handler));
+	IUIAutomationTogglePattern_Release(pin);
+	printf("Menu UIA live item state: direct=%d batch=%d stable=%d no-op=%d; enabled=%ld toggle=%ld sibling=%ld\n",
+		direct, batch, stable, same && quiet, read_count(&enabled.count), read_count(&toggle.count), read_count(&sibling.count));
+	return direct && batch && stable && same && quiet ? 0 : ITEM_STATE_MISMATCH;
+}
+
 static DWORD WINAPI client_thread(void* user)
 {
 	static const wchar_t* names[ROWS] = {L"Export", L"Pin", L"Radio A", L"Radio B", L"Unavailable", L"Settings"};
@@ -322,6 +432,11 @@ static DWORD WINAPI client_thread(void* user)
 		}
 	}
 	CHECK(state(window, COMMITS) == 0 && state(window, MENU_OPEN));
+	if (item_state_only) {
+		result = check_item_state(window, client, popup, rows);
+		for (int i = 0; i < ROWS; ++i) IUIAutomationElement_Release(rows[i]);
+		goto cleanup;
+	}
 	invoke = pattern(rows[DISABLED], UIA_InvokePatternId);
 	if (invoke) {
 		CHECK(IUIAutomationInvokePattern_Invoke(invoke) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
@@ -394,6 +509,8 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationExpandCollapsePattern_Release(alternate);
 	IUIAutomationElement_Release(alternate_row);
 	for (int i = 0; i < ROWS; ++i) IUIAutomationElement_Release(rows[i]);
+	result |= (topology_ok && topology_after && one_open && transfer && reanchor) ? 0 : SUBMENU_TOPOLOGY_MISMATCH;
+cleanup:
 	IUIAutomationElement_Release(popup);
 	IUIAutomationInvokePattern_Release(open);
 	IUIAutomationElement_Release(more);
@@ -401,11 +518,10 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationElement_Release(host);
 	IUIAutomation_Release(client);
 	CoUninitialize();
-	return (DWORD)(result | ((topology_ok && topology_after && one_open && transfer && reanchor) ? 0 :
-		SUBMENU_TOPOLOGY_MISMATCH));
+	return (DWORD)result;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
 	static const xrtownershipops owner_ops = {ref_count, ref_trace};
 	const xui_callback_owner_t owner = {{&probe, &owner_ops}, ref_hold, ref_drop};
@@ -417,6 +533,8 @@ int main(void)
 	MSG message;
 	xui_test_proxy_state_t proxy;
 	xui_widget root = NULL;
+	item_state_only = argc == 2 && strcmp(argv[1], "--item-state") == 0;
+	CHECK(argc == 1 || item_state_only);
 
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	wc.lpfnWndProc = window_proc;
