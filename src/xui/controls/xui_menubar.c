@@ -1842,7 +1842,10 @@ static int __xuiMenuBarAccessibleGet(xui_widget pWidget, int iIndex,
 	pNode->iColumnCount = 1;
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tItem = pItem->tRect;
-	pNode->tBounds = (xui_rect_t){tWorld.fX + tItem.fX, tWorld.fY + tItem.fY, tItem.fW, tItem.fH};
+	/* Titles keep their natural layout width, but are drawn in the bar's cache. */
+	tItem.fX += tWorld.fX;
+	tItem.fY += tWorld.fY;
+	pNode->tBounds = xuiInternalRectIntersect(tItem, tWorld);
 	pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
 	if ( !__xuiMenuBarItemEnabled(pItem) ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
 	if ( iItem == pData->iHover ) {

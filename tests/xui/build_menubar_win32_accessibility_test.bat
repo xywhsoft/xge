@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Optional arguments: SDK directory, executable output directory, --shortcuts.
+rem Optional arguments: SDK directory, executable output directory, --shortcuts or --title-bounds.
 set "SDK_DIR=%~f1"
 set "OUT_DIR=%~f2"
 cd /d "%~dp0..\.." || exit /b 1
@@ -16,9 +16,9 @@ if /i not "%SDK_DIR%"=="%OUT_DIR%" copy /Y "%SDK_DIR%\xge.dll" "%OUT_DIR%\xge.dl
 set "TEST=%OUT_DIR%\xui_menubar_win32_accessibility_test.exe"
 gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%TEST%" tests\xui\xui_menubar_win32_accessibility_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -luser32 -lole32 -loleaut32 -lm
 if errorlevel 1 exit /b 1
-if "%~3"=="--shortcuts" (
-    "%TEST%" --shortcuts
-) else (
+if "%~3"=="" (
     "%TEST%"
+) else (
+    "%TEST%" "%~3"
 )
 exit /b %errorlevel%

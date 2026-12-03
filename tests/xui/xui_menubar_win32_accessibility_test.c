@@ -23,7 +23,8 @@ enum { UNCHANGED, DISABLE, NON_ASCII_MNEMONIC, APPEND, REPLACE, CLEAR_REPOPULATE
 	GEOMETRY_OPEN, GEOMETRY_MOVE_HWND, GEOMETRY_CLOSE,
 	MENU_FOCUS_CONTEXT, MENU_FOCUS_BAR, MENU_FOCUS_KEY,
 	MENU_REVEAL_AT, MENU_REVEAL_OWNER, MENU_REVEAL_BAR, MENU_REVEAL_DISABLED,
-	MENU_REVEAL_SCROLL_TOP, MENU_REVEAL_REOPEN, MENU_REVEAL_CLOSE, MENU_SHORTCUT_OPEN, MENU_SHORTCUT_KEY };
+	MENU_REVEAL_SCROLL_TOP, MENU_REVEAL_REOPEN, MENU_REVEAL_CLOSE, MENU_SHORTCUT_OPEN, MENU_SHORTCUT_KEY,
+	TITLE_BOUNDS_RESIZE };
 enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED, MENU_REVEAL_STATE, MENU_SHORTCUT_VALUE };
 enum { BAR_X = 17, BAR_Y = 13, BAR_WIDTH = 340, BAR_HEIGHT = 28 };
 enum { ACCESS_KEY_MISMATCH = 16 };
@@ -37,6 +38,7 @@ enum { MENU_FOCUS_MISMATCH = 2048 };
 enum { MENU_REVEAL_MISMATCH = 4096 };
 enum { CONTENT_VIEW_MISMATCH = 8192 };
 enum { MENU_SHORTCUT_MISMATCH = 16384, MENU_SCROLL_EVENTS_MISMATCH = 32768 };
+enum { TITLE_BOUNDS_MISMATCH = 65536 };
 enum { MENU_REVEAL_INDEX = 20, MENU_REVEAL_COUNT = 22 };
 
 static xui_context context;
@@ -173,6 +175,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		}
 		case GEOMETRY_CLOSE:
 			CHECK(xuiMenuBarClose(bar) == XUI_OK);
+			break;
+		case TITLE_BOUNDS_RESIZE:
+			CHECK(lp > 0 && lp <= BAR_WIDTH);
+			CHECK(xuiWidgetSetRect(bar, (xui_rect_t){BAR_X, BAR_Y, (float)lp, BAR_HEIGHT}) == XUI_OK);
 			break;
 		case MENU_FOCUS_CONTEXT:
 			CHECK(xuiSetFocusWidget(context, focus_anchor) == XUI_OK);
@@ -719,6 +725,19 @@ static BOOL same_element(IUIAutomation* client, IUIAutomationElement* a, IUIAuto
 	BOOL same;
 	HR(IUIAutomation_CompareElements(client, a, b, &same));
 	return same;
+}
+
+static int current_geometry_matches(IUIAutomationElement* element, BOOL hidden, RECT expected)
+{
+	RECT bounds;
+	BOOL offscreen;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(element, &bounds));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(element, &offscreen));
+	const int matches = offscreen == hidden && EqualRect(&bounds, &expected);
+	if (!matches)
+		printf("MenuBar UIA bounds: width=%ld offscreen=%d (expected width=%ld offscreen=%d)\n",
+			bounds.right - bounds.left, !!offscreen, expected.right - expected.left, !!hidden);
+	return matches;
 }
 
 static IUIAutomationElement* raw_parent(IUIAutomation* client, IUIAutomationElement* element)
@@ -1284,7 +1303,64 @@ static int run_shortcut_client(HWND window)
 	return result;
 }
 
-static HANDLE start_client(HWND window, int shortcut_only)
+static int run_title_bounds_client(HWND window)
+{
+	IUIAutomation* client = NULL;
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	IUIAutomationElement* host = connect_host(client, window);
+	IUIAutomationElement* menubar = find(client, host, L"MenuBar identity probe", TreeScope_Descendants);
+	IUIAutomationElement* first = find(client, menubar, L"Export", TreeScope_Children);
+	IUIAutomationElement* second = find(client, menubar, L"Help & Support", TreeScope_Children);
+	RECT bar_bounds, actual;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(menubar, &bar_bounds));
+	const RECT full_first = watch_geometry(client, first, &title_geometry);
+	const RECT full_second = watch_geometry(client, second, &row_geometry);
+	RECT partial = full_first;
+	partial.right = partial.left + (partial.right - partial.left) / 2;
+	const LONG width = partial.right - bar_bounds.left;
+	CHECK(width > 0 && width < BAR_WIDTH && partial.right > partial.left && full_second.left >= full_first.right);
+
+	CHECK(SendMessageW(window, MUTATE, TITLE_BOUNDS_RESIZE, width) == 1);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(menubar, &actual));
+	CHECK(actual.left == bar_bounds.left && actual.right == partial.right &&
+		actual.top == bar_bounds.top && actual.bottom == bar_bounds.bottom);
+	const int partial_ok = current_geometry_matches(first, FALSE, partial);
+	const int hidden_ok = current_geometry_matches(second, TRUE, (RECT){0});
+	const int narrow_events = geometry_matches(&title_geometry, 1, 0, FALSE, partial) &
+		geometry_matches(&row_geometry, 1, 1, TRUE, (RECT){0});
+	const LONG first_bounds = event_count(&title_geometry.bounds), first_hidden = event_count(&title_geometry.offscreen);
+	const LONG second_bounds = event_count(&row_geometry.bounds), second_hidden = event_count(&row_geometry.offscreen);
+	CHECK(SendMessageW(window, MUTATE, TITLE_BOUNDS_RESIZE, width) == 1);
+	Sleep(50);
+	const int no_op = event_count(&title_geometry.bounds) == first_bounds && event_count(&title_geometry.offscreen) == first_hidden &&
+		event_count(&row_geometry.bounds) == second_bounds && event_count(&row_geometry.offscreen) == second_hidden;
+
+	CHECK(SendMessageW(window, MUTATE, TITLE_BOUNDS_RESIZE, BAR_WIDTH) == 1);
+	const int restored = current_geometry_matches(first, FALSE, full_first) &&
+		current_geometry_matches(second, FALSE, full_second);
+	IUIAutomationElement* fresh_first = find(client, menubar, L"Export", TreeScope_Children);
+	IUIAutomationElement* fresh_second = find(client, menubar, L"Help & Support", TreeScope_Children);
+	const int identity = same_element(client, first, fresh_first) && same_element(client, second, fresh_second);
+	const int restore_events = geometry_matches(&title_geometry, 2, 0, FALSE, full_first) &
+		geometry_matches(&row_geometry, 2, 2, FALSE, full_second);
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, first, &title_geometry.handler));
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, second, &row_geometry.handler));
+	printf("MenuBar UIA own width: partial=%d hidden=%d narrow-events=%d no-op=%d restored=%d identity=%d restore-events=%d\n",
+		partial_ok, hidden_ok, narrow_events, no_op, restored, identity, restore_events);
+	IUIAutomationElement_Release(fresh_second);
+	IUIAutomationElement_Release(fresh_first);
+	IUIAutomationElement_Release(second);
+	IUIAutomationElement_Release(first);
+	IUIAutomationElement_Release(menubar);
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(client);
+	CoUninitialize();
+	return partial_ok && hidden_ok && narrow_events && no_op && restored && identity && restore_events ?
+		0 : TITLE_BOUNDS_MISMATCH;
+}
+
+static HANDLE start_client(HWND window, const wchar_t* mode)
 {
 	wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
 	STARTUPINFOW startup = {.cb = sizeof(startup)};
@@ -1292,7 +1368,7 @@ static HANDLE start_client(HWND window, int shortcut_only)
 	DWORD length = GetModuleFileNameW(NULL, executable, MAX_PATH);
 	CHECK(length > 0 && length < MAX_PATH);
 	CHECK(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --uia-client %llu%ls",
-		executable, (unsigned long long)(UINT_PTR)window, shortcut_only ? L" --shortcuts" : L"") > 0);
+		executable, (unsigned long long)(UINT_PTR)window, mode) > 0);
 	CHECK(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
 	CloseHandle(child.hThread);
 	return child.hProcess;
@@ -1304,11 +1380,13 @@ int main(int argc, char** argv)
 		setvbuf(stdout, NULL, _IONBF, 0);
 		HWND window = (HWND)(UINT_PTR)strtoull(argv[2], NULL, 10);
 		if (argc == 3) return run_client(window);
+		if (strcmp(argv[3], "--title-bounds") == 0) return run_title_bounds_client(window);
 		CHECK(strcmp(argv[3], "--shortcuts") == 0);
 		return run_shortcut_client(window);
 	}
 	const int shortcut_only = argc == 2 && strcmp(argv[1], "--shortcuts") == 0;
-	CHECK(argc == 1 || shortcut_only);
+	const int title_bounds_only = argc == 2 && strcmp(argv[1], "--title-bounds") == 0;
+	CHECK(argc == 1 || shortcut_only || title_bounds_only);
 	const xui_menu_item_t menu_item = {.sText = "Example command", .iType = XUI_MENU_ITEM_NORMAL,
 		.iState = XUI_MENU_ITEM_ENABLED};
 	WNDCLASSW wc = {0};
@@ -1363,7 +1441,7 @@ int main(int argc, char** argv)
 	CHECK(IsWindowVisible(window));
 	CHECK(GetForegroundWindow() != window);
 	started = GetTickCount();
-	child = start_client(window, shortcut_only);
+	child = start_client(window, shortcut_only ? L" --shortcuts" : title_bounds_only ? L" --title-bounds" : L"");
 	while (WaitForSingleObject(child, 0) == WAIT_TIMEOUT) {
 		if (GetTickCount() - started >= 20000) {
 			(void)TerminateProcess(child, 1);
