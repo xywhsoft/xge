@@ -1664,3 +1664,21 @@ FlowGraph 的[共享生命周期测试](../../tests/xui/build_flow_graph_shared_
 最终 Windows 合并 DLL 从提交快照重编 5 个生产翻译单元，保持 6,576 个命名导出及序号，回归 **279/279**，含 1,280 张原生弹层图像。变更单元通过 `UI_MIN`，以及分别禁用文档 UI、Chart／TimelineView、FlowGraph／Workflow 的严格编译。首轮 Chart 像素探针因工作目录缺字体无法初始化，改用固定素材目录后通过。TimelineView 进程外探针首轮在重排后的缩减步骤附近超时；同一 DLL 三次单独重放及最终全量回归均通过，首轮超时未定位原因。
 
 完整控件级 Windows 自动化验收提升到 **43/66**。Chart 的全数据范围原生交互、TimelineView 非当前帧的原生语义和此次超时、DocumentView 的原生 UIA 主动定位仍需继续核查。尚未验证实体读屏、物理输入和跨屏 DPI。
+
+## 第一百一十一批：树选择、链接焦点和极端范围
+
+三个子智能体并行检查 Chart、DocumentView 和 TimelineView；主线检查 TreeView 原生选择与焦点通知。生产对照为第 110 批 `9c5d54f5` 的 Windows 发布 DLL。
+
+| 控件 | 缺陷与修复 | 验证 |
+| --- | --- | --- |
+| TreeView | 结构变化按节点身份比较焦点，不再把行序变化当成焦点变动。插入保留独立焦点；刷新一次发布最终选区和焦点；折叠、展开与显露隐藏节点对实际变化的分支发送属性通知。 `d2af6c1a` | [进程外事件探针](../../tests/xui/build_tree_view_win32_events_test.bat) 同一 EXE 为 9/20 → 20/20，覆盖相邻分支变更、插入、重排、相同刷新、移除及根回焦。真实 UIA 回调在额外重放中有一次迟到和一次超时；扩大观测窗口后的持久入口两种模式通过。 |
+| TreeView | 嵌套项以树为选区容器，但保留文件夹作为原生树导航父节点。叶节点报告 `LeafNode`；选择新节点时由该行发一次事件。单选查询走已有 ID 索引，不枚举整树。 `df6a82f7` | 同一 EXE、16,384 节点上的 `--selection-scale` 三轮均为 3/6 → 6/6。覆盖计数的同一进程外工作负载中，节点提供器读取 **295,066 → 32,956**，含遍历与事件开销；16 次选区查询的运行时间受 UIA 回调及系统负载影响，不作为长期门槛。 |
+| Chart | 小量程平移不再被绝对容差吞掉；极值平移先约束位移，触边仍保持视窗跨度；不可表示的缩放结果不把自动量程误切成手动。 `08f028d1` | [原生量程探针](../../tests/xui/run_chart_win32_range_test.ps1) 同一 EXE 为 67/73 → 73/73。覆盖极小和极大范围、分类和值轴、退化尺度、边缘平移和拖动期间隐藏／换数据；Chart 基础、审计、键盘和四类原生投影回归通过。 |
+| DocumentView | 原生 `SetFocus` 选择同一规范链接并滚入视区，不激活链接或更改选区。已处于相同链接时不重复通知；滚入过程中发生重入时由较新的焦点状态优先。 `68a7e86b` | [私有桌面探针](../../tests/xui/build_document_view_win32_link_setfocus_test.bat) 同一 EXE 为 7/19 → 19/19，验证动作、焦点属性、XUI 通知、重绑退役和外层滚动。该桌面未收到可选的 Windows 全局焦点事件；已有屏幕外键盘事件 16/16 和 Win32 键盘 83/83 均通过。 |
+| TimelineView | 先在双精度坐标中求出能完整容纳目标帧的偏移区间，再按可表示的滚动值取整，避免远处的非尾帧在报告滚入成功后仍被裁切。 `a2454e95` | [进程外几何探针](../../tests/xui/run_timeline_win32_events_audit.ps1) 三组同一 EXE 均为 2/3 → 3/3。第 50,000,001 帧由 8×20 恢复到 10×20，双边命中、原生身份、轨道选择和帧选区验证通过。启用通知的专项有 37/37 结果，也观察到系统回调延迟；12 次分阶段重放没有复现第 110 批的 `SHRINK` 超时，不能确定原原因。 |
+
+Linux 默认发布版增量构建重编 31 个翻译单元，通过 TreeView 模型与 18K 暖态弹窗、TimelineView 模型、Chart 审计（含 65,536 点范围的 `--perf`，125/125）、X11 DocumentView 链接键盘（54 项、20 个原生按键事件）。未覆盖物理 Linux 输入、Wayland 或实际读屏。
+
+最终 Windows 合并 DLL 从提交快照重编 6 个生产翻译单元，6,576 个命名导出及序号不变；**284/284** 回归通过（含 1,280 张原生弹层图像）。其中 TimelineView 订阅模式 37/37，TreeView 事件 20/20、选区 6/6，Chart 量程 73/73，DocumentView 主动定位 19/19。`UI_MIN` 和分别禁用 TreeView／FileDialog、Chart／TimelineView、文档 UI 的严格编译通过。
+
+完整控件级 Windows 自动化验收仍为 **43/66**。TreeView 仍需补 UIA `AddToSelection`／`RemoveFromSelection` 和逐项状态变化审计；Chart 仍需验证原生数据点选择容器（当前 Chart 根是 `Group`，点暴露 `SelectionItem`）；TimelineView 仍待核查非当前帧的原生语义与偶发通知时序；DocumentView 的主动定位未在私有桌面验证 Windows 全局焦点回调。
