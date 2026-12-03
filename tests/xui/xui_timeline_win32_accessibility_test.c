@@ -16,7 +16,7 @@ enum { FOCUS_ONLY = WM_APP + 1, BLUR, NODE_COUNT, ACTIVE, SCROLL_STATE, MOVE,
 	REMOVE, SHRINK, REGROW, CLEAR, CLIP, WARM, VETO, REMOVE_ON_SELECT,
 	VIEWPORT_NAME, POINT_BLOCKER, SCROLLBAR_POINT, CLIP_PARENT };
 static xui_context context;
-static xui_widget timeline, other, blocker, clip_parent;
+static xui_widget timeline, other, blocker, blocker_parent, clip_parent;
 static int checks, failures, selection_base, frame_base, veto, remove_on_select;
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
@@ -123,8 +123,9 @@ static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM wp, LPAR
 			POINT where = {LOWORD(lp), HIWORD(lp)};
 			REQUIRE(ScreenToClient(window, &where));
 			OK(xuiWidgetSetRect(blocker, (xui_rect_t){(float)where.x - 5, (float)where.y - 5, 10, 10}));
+			OK(xuiWidgetSetLayer(blocker_parent, wp == 3 ? XUI_LAYER_FLOATING : XUI_LAYER_NORMAL, wp == 1 ? 0 : -1));
 		}
-		OK(xuiWidgetSetVisible(blocker, wp != 0));
+		OK(xuiWidgetSetVisible(blocker_parent, wp != 0));
 		break;
 	case SCROLLBAR_POINT: {
 		xui_widget bar = xuiScrollFrameGetVScrollBarWidget(xuiTimeLineViewGetFrameWidget(timeline));
@@ -306,7 +307,13 @@ static int client(HWND window)
 	check_point_name(ui, center, L"Named viewport", "an explicitly named implementation child remains discoverable");
 	REQUIRE(SendMessageW(window, VIEWPORT_NAME, 0, 0));
 	REQUIRE(SendMessageW(window, POINT_BLOCKER, 1, MAKELPARAM(center.x, center.y)));
-	check_point_name(ui, center, L"Point blocker", "a later physical sibling still wins over an underlying active frame");
+	check_point_name(ui, center, L"Point blocker", "a later physical branch wins at equal layer and z-index");
+	REQUIRE(SendMessageW(window, POINT_BLOCKER, 2, MAKELPARAM(center.x, center.y)));
+	point_element = element_at(ui, center);
+	CHECK(same(ui, frame, point_element), "a later branch with lower z-index cannot cover the active frame");
+	if (point_element) IUIAutomationElement_Release(point_element);
+	REQUIRE(SendMessageW(window, POINT_BLOCKER, 3, MAKELPARAM(center.x, center.y)));
+	check_point_name(ui, center, L"Point blocker", "a higher layer overrides a lower z-index in that branch");
 	REQUIRE(SendMessageW(window, POINT_BLOCKER, 0, 0));
 	LRESULT bar_pos = SendMessageW(window, SCROLLBAR_POINT, 0, 0);
 	point_element = element_at(ui, (POINT){LOWORD(bar_pos), HIWORD(bar_pos)});
@@ -427,10 +434,15 @@ int main(int argc, char** argv)
 	OK(xuiWidgetAddChild(clip_parent, timeline));
 	OK(xuiWidgetSetRect(timeline, (xui_rect_t){20, 20, 320, 108}));
 	OK(xuiWidgetSetAccessibleName(timeline, "Audit Timeline"));
+	OK(xuiWidgetCreate(context, &blocker_parent));
+	OK(xuiWidgetAddChild(root, blocker_parent));
+	OK(xuiWidgetSetLayoutType(blocker_parent, XUI_LAYOUT_MANUAL));
+	OK(xuiWidgetSetRect(blocker_parent, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
 	OK(xuiWidgetCreate(context, &blocker));
-	OK(xuiWidgetAddChild(root, blocker));
+	OK(xuiWidgetAddChild(blocker_parent, blocker));
+	OK(xuiWidgetSetLayer(blocker, XUI_LAYER_NORMAL, 100));
 	OK(xuiWidgetSetAccessibleName(blocker, "Point blocker"));
-	OK(xuiWidgetSetVisible(blocker, 0));
+	OK(xuiWidgetSetVisible(blocker_parent, 0));
 	for (int i = 0; i < TRACKS; ++i) {
 		char name[32];
 		snprintf(name, sizeof(name), "Track %d", i);

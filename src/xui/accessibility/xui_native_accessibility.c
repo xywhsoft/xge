@@ -1234,6 +1234,27 @@ static bool point_implementation_part(xui_widget widget, const xui_accessible_no
     return false;
 }
 
+static bool point_painted_after(xui_widget widget, size_t depth, xui_widget previous, size_t previous_depth)
+{
+    if (widget == previous || !xuiInternalWidgetIsValid(previous)) return true;
+    xui_widget left = widget, right = previous;
+    size_t d = depth, pd = previous_depth;
+    while (left && d > pd) { left = left->pParent; --d; }
+    while (right && pd > d) { right = right->pParent; --pd; }
+    if (left == right && left) return depth > previous_depth;
+
+    /* The divergent siblings, not their descendants, determine which branch
+     * is painted above the other. Equal keys preserve sibling insertion order. */
+    while (left && right && left->pParent != right->pParent) {
+        left = left->pParent;
+        right = right->pParent;
+    }
+    if (!left || !right || left == right) return true;
+    if (left->tLayout.iLayer != right->tLayout.iLayer)
+        return left->tLayout.iLayer > right->tLayout.iLayer;
+    return left->tLayout.iZIndex >= right->tLayout.iZIndex;
+}
+
 static HRESULT point_branch(xui_context context, double x, double y, xui_widget* out)
 {
     const xui_widget* children;
@@ -1262,6 +1283,7 @@ static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, 
     xui_widget hit = NULL;
     uint64_t hit_id = 0;
     int hit_index = 0;
+    size_t depth = 0, hit_depth = 0;
     if (!out) return E_POINTER;
     *out = NULL;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
@@ -1291,22 +1313,30 @@ static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, 
             if (xuiWidgetGetAccessibleNode(w, i, &a) != XUI_OK) break;
             if (!(a.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) &&
                 contains_point(a.tBounds, x, y)) {
-                if (!clip_checked && !contains_point(widget_ancestor_clip(w), x, y)) break;
+                if (!clip_checked && (!contains_point(widget_ancestor_clip(w), x, y) ||
+                    !point_painted_after(w, depth, hit, hit_depth))) break;
                 clip_checked = 1;
                 if (i == 0 && hit_index > 0 && point_implementation_part(w, &a, hit)) continue;
                 hit = w;
                 hit_id = a.iId;
                 hit_index = i;
+                hit_depth = depth;
             }
         }
-        if (xuiWidgetGetFirstChild(w)) w = xuiWidgetGetFirstChild(w);
-        else {
-            while (w && w != branch && !xuiWidgetGetNextSibling(w)) w = xuiWidgetGetParent(w);
+        xui_widget child = xuiWidgetGetFirstChild(w);
+        if (child) {
+            w = child;
+            ++depth;
+        } else {
+            while (w && w != branch && !xuiWidgetGetNextSibling(w)) {
+                w = xuiWidgetGetParent(w);
+                if (depth) --depth;
+            }
             w = w && w != branch ? xuiWidgetGetNextSibling(w) : NULL;
         }
     }
     if (xuiInternalContextDestroyPending(context)) return native_end(context, (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
-    if (hit && xuiInternalWidgetIsValid(hit)) {
+    if (widget_exposed(hit)) {
         found = provider_at(n->bridge, hit, hit_id, hit_index);
         if (!found) return native_end(context, E_OUTOFMEMORY);
     }
