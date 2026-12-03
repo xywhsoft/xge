@@ -594,23 +594,18 @@ static DWORD WINAPI run_client(void* user)
 	return 0;
 }
 
-int main(int argc, char** argv)
+typedef struct {
+	HDESK desktop;
+	wchar_t* name;
+	int remote, inherited_desktop;
+} host_fixture;
+
+static DWORD WINAPI run_host(void* user)
 {
-	(void)setvbuf(stdout, NULL, _IONBF, 0);
-	(void)setvbuf(stderr, NULL, _IONBF, 0);
-	if (argc == 3 && !strcmp(argv[1], "--remote-client"))
-		return run_remote((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
-	if (argc == 2 && !strcmp(argv[1], "--model")) return run_model();
-	provider_only = argc == 2 && !strcmp(argv[1], "--provider");
-	const int remote = argc == 2 && !strcmp(argv[1], "--remote");
-	const int inherited_desktop = argc == 2 && !strcmp(argv[1], "--check-inherited-desktop");
-	CHECK(argc == 1 || provider_only || remote || inherited_desktop);
-	wchar_t name[64];
-	desktop_name(name, GetCurrentProcessId());
-	trace("host creating private desktop");
-	HDESK original = GetThreadDesktop(GetCurrentThreadId());
-	HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
-	CHECK(original && desktop);
+	const host_fixture* fixture = user;
+	wchar_t* name = fixture->name;
+	const int remote = fixture->remote, inherited_desktop = fixture->inherited_desktop;
+	HDESK desktop = fixture->desktop;
 	attach_desktop(desktop);
 	verify_desktop("host before COM", name);
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
@@ -663,13 +658,42 @@ int main(int argc, char** argv)
 	}
 	if (remote) CHECK(GetExitCodeProcess(thread, &result));
 	else CHECK(GetExitCodeThread(thread, &result) && result == 0);
-	trace("host tearing down provider and desktop");
+	trace("host tearing down provider");
 	CloseHandle(thread);
 	xuiDestroy(context);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
-	CHECK(SetThreadDesktop(original));
-	CloseDesktop(desktop);
+	return result;
+}
+
+int main(int argc, char** argv)
+{
+	(void)setvbuf(stdout, NULL, _IONBF, 0);
+	(void)setvbuf(stderr, NULL, _IONBF, 0);
+	if (argc == 3 && !strcmp(argv[1], "--remote-client"))
+		return run_remote((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
+	if (argc == 2 && !strcmp(argv[1], "--model")) return run_model();
+	provider_only = argc == 2 && !strcmp(argv[1], "--provider");
+	const int remote = argc == 2 && !strcmp(argv[1], "--remote");
+	const int inherited_desktop = argc == 2 && !strcmp(argv[1], "--check-inherited-desktop");
+	CHECK(argc == 1 || provider_only || remote || inherited_desktop);
+	wchar_t name[64];
+	desktop_name(name, GetCurrentProcessId());
+	trace("fixture creating private desktop");
+	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	CHECK(original && desktop);
+	/* Leave the private desktop before any COM windows or hooks can exist. */
+	attach_desktop(original);
+	host_fixture fixture = {desktop, name, remote, inherited_desktop};
+	HANDLE host = CreateThread(NULL, 0, run_host, &fixture, 0, NULL);
+	CHECK(host != NULL);
+	CHECK(WaitForSingleObject(host, 30000) == WAIT_OBJECT_0);
+	DWORD result;
+	CHECK(GetExitCodeThread(host, &result));
+	CloseHandle(host);
+	trace("fixture closing private desktop after host exit");
+	CHECK(CloseDesktop(desktop));
 	return (int)result;
 }
