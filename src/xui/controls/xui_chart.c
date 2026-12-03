@@ -926,6 +926,10 @@ static int __xuiChartSetViewRangeData(xui_chart_data_t* pData, double fMinX, dou
 	     !isfinite(fMinY) || !isfinite(fMaxY) || (fMaxX <= fMinX) || (fMaxY <= fMinY) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	if ( !pData->bViewRange || pData->fViewMinX != fMinX || pData->fViewMaxX != fMaxX ||
+	     pData->fViewMinY != fMinY || pData->fViewMaxY != fMaxY ) {
+		pData->tHover = (xui_chart_hit_t){0};
+	}
 	pData->bViewRange = 1;
 	pData->fViewMinX = fMinX;
 	pData->fViewMaxX = fMaxX;
@@ -2043,6 +2047,31 @@ static xui_rect_t __xuiChartVisibleTargetWorldRect(const xui_chart_data_t* pData
 	return __xuiChartIntersectRect(tRect, tVisibleWorld);
 }
 
+static xui_rect_t __xuiChartTooltipRect(xui_widget pWidget, const xui_chart_data_t* pData,
+	const xui_chart_hit_t* pHit)
+{
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	xui_rect_t tVisible = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
+	if ( tVisible.fW <= 0 || tVisible.fH <= 0 ) return (xui_rect_t){0};
+	if ( pData->arrSeries[pHit->iSeries].iType != XUI_CHART_SERIES_PIE &&
+	     __xuiChartVisibleTargetWorldRect(pData, pHit, tWorld, tVisible).fW <= 0 ) return (xui_rect_t){0};
+
+	/* The tooltip may use the margins, but must fit inside the visible chart. */
+	float fLeft = ceilf(tVisible.fX - tWorld.fX);
+	float fRight = floorf(tVisible.fX + tVisible.fW - tWorld.fX);
+	float fTop = ceilf(tVisible.fY - tWorld.fY);
+	float fBottom = floorf(tVisible.fY + tVisible.fH - tWorld.fY);
+	if ( fRight <= fLeft || fBottom <= fTop ) return (xui_rect_t){0};
+	float fX = fmaxf(fLeft, fminf(pHit->fX, fRight));
+	float fY = fmaxf(fTop, fminf(pHit->fY, fBottom));
+	xui_rect_t tTip = {fX + 10.0f, fY - 28.0f, fminf(118.0f, fRight - fLeft), fminf(24.0f, fBottom - fTop)};
+	if ( tTip.fX + tTip.fW > fRight ) tTip.fX = fX - 10.0f - tTip.fW;
+	if ( tTip.fY < fTop ) tTip.fY = fY + 4.0f;
+	tTip.fX = fmaxf(fLeft, fminf(tTip.fX, fRight - tTip.fW));
+	tTip.fY = fmaxf(fTop, fminf(tTip.fY, fBottom - tTip.fH));
+	return xuiInternalSnapRect(tTip);
+}
+
 static int __xuiChartReadTooltip(xui_widget pWidget, xui_chart_data_t* pData, int iSeries, int iItem,
 	char* sText, int iCapacity)
 {
@@ -2120,7 +2149,8 @@ static int __xuiChartDrawSelection(xui_widget pWidget, xui_proxy pProxy, xui_dra
 		int iSeries = pHit->iSeries;
 		int iItem = pHit->iItem;
 		xui_chart_point_t* pPoint = &pData->arrSeries[iSeries].pPoints[iItem];
-		xui_rect_t tTip = {pHit->fX + 10.0f, pHit->fY - 28.0f, 118.0f, 24.0f};
+		xui_rect_t tTip = __xuiChartTooltipRect(pWidget, pData, pHit);
+		if ( tTip.fW <= 0 || tTip.fH <= 0 ) return XUI_OK;
 		snprintf(sDefault, sizeof(sDefault), "%s %.2f",
 			(pPoint->label != NULL) ? pPoint->label : pData->arrSeries[iSeries].sName,
 			pPoint->value != 0.0 ? pPoint->value : pPoint->y);
@@ -2134,10 +2164,6 @@ static int __xuiChartDrawSelection(xui_widget pWidget, xui_proxy pProxy, xui_dra
 			memcpy(sText, sDefault, strlen(sDefault) + 1u);
 		}
 		xuiInternalUtf8TrimIncomplete(sText);
-		tTip = xuiInternalSnapRect(tTip);
-		if ( (tTip.fW <= 0) || (tTip.fH <= 0) ) {
-			return XUI_OK;
-		}
 		iRet = pProxy->drawRectFill(pProxy, pDraw, tTip, iTooltipColor);
 		if ( iRet != XUI_OK ) return iRet;
 		iRet = __xuiChartDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTip, iTooltipTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
@@ -2560,6 +2586,7 @@ static int __xuiChartKey(xui_widget pWidget, xui_chart_data_t* pData, const xui_
 		double dx = 0.0, dy = 0.0;
 		if ( __xuiChartHasVisiblePie(pData) || (pEvent->iModifiers & XUI_MOD_SHIFT) != 0 ) return XUI_OK;
 		if ( iKey == XUI_KEY_HOME ) {
+			if ( pData->bViewRange ) pData->tHover = tNone;
 			pData->bViewRange = 0;
 			goto changed;
 		}
@@ -2677,6 +2704,14 @@ static int __xuiChartUpdateBrush(xui_widget pWidget, xui_chart_data_t* pData, fl
 	fY1 = __xuiChartUnmapY(pData, fY);
 	if ( fX0 == fX1 || fY0 == fY1 ) return XUI_OK;
 	return xuiChartSetBrushRange(pWidget, fX0, fX1, fY0, fY1);
+}
+
+static int __xuiChartUpdateHover(xui_widget pWidget, xui_chart_data_t* pData, xui_chart_hit_t tHit)
+{
+	if ( __xuiChartSameTarget(&pData->tHover, &tHit) ) return XUI_OK;
+	pData->tHover = tHit;
+	return __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_OVERLAY,
+		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
 static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
@@ -2800,12 +2835,7 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	if ( pEvent->iType == XUI_EVENT_POINTER_LEAVE ) {
-		if ( !pData->bPanning && !pData->bBrushing ) {
-			memset(&pData->tHover, 0, sizeof(pData->tHover));
-			iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-		return XUI_OK;
+		return __xuiChartUpdateHover(pWidget, pData, tHit);
 	}
 	if ( pEvent->iType == XUI_EVENT_POINTER_WHEEL ) {
 		double fAnchorX;
@@ -2826,8 +2856,13 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		fMaxX = __xuiChartLerp(fAnchorX, pData->fMaxX, fFactor);
 		fMinY = __xuiChartLerp(fAnchorY, pData->fMinY, fFactor);
 		fMaxY = __xuiChartLerp(fAnchorY, pData->fMaxY, fFactor);
+		int bHadHover = pData->tHover.iPart != XUI_CHART_HIT_NONE;
 		iRet = __xuiChartSetViewRangeData(pData, fMinX, fMaxX, fMinY, fMaxY);
 		if ( iRet != XUI_OK ) return iRet;
+		if ( bHadHover ) {
+			iRet = xuiChartHitTest(pWidget, pEvent->fX, pEvent->fY, &pData->tHover);
+			if ( iRet != XUI_OK ) return iRet;
+		}
 		iRet = __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
@@ -2853,7 +2888,8 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 				pData->bPointerDown = 0;
 				return iRet;
 			}
-			return XUI_EVENT_DISPATCH_STOP;
+			iRet = __xuiChartUpdateHover(pWidget, pData, tHit);
+			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
 		if ( !pData->bViewRange ) {
 			return XUI_OK;
@@ -2873,7 +2909,8 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 			pData->bPointerDown = 0;
 			return iRet;
 		}
-		return XUI_EVENT_DISPATCH_STOP;
+		iRet = __xuiChartUpdateHover(pWidget, pData, tHit);
+		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	if ( pEvent->iType == XUI_EVENT_POINTER_UP && (pData->bBrushing || pData->bPanning) ) {
 		int iActionRet;
@@ -2905,13 +2942,8 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 			iRet = __xuiChartActivate(pWidget, pData, tHit);
 			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
-		} else {
-			if ( __xuiChartSameTarget(&pData->tHover, &tHit) ) return XUI_OK;
-			pData->tHover = tHit;
 		}
-		iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_OK;
+		return __xuiChartUpdateHover(pWidget, pData, tHit);
 	}
 	return XUI_OK;
 }
@@ -3754,6 +3786,7 @@ XUI_API int xuiChartResetViewRange(xui_widget pWidget)
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	pData->bViewRange = 0;
+	pData->tHover = (xui_chart_hit_t){0};
 	__xuiChartStartAnimation(pData);
 	return __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
@@ -4024,6 +4057,7 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 	pSeries->iCount = iCount;
 	pSeries->bXOrdered = bXOrdered;
 	pData->bDataRangeValid = 0;
+	if ( pSeries->bVisible ) pData->tHover = (xui_chart_hit_t){0};
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	__xuiChartStartAnimation(pData);
 	iRet = __xuiChartInvalidateAndSyncFocus(pWidget, pData,
