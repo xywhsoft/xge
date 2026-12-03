@@ -598,6 +598,7 @@ static void test_message_long_paragraph_continuation(int inline_image)
     uint64_t shape_before_resize, resize_work;
     xui_doc_renderer_stats_t first_stats, second_stats, third_stats, font_stats, resize_stats;
     xui_rect_i_t damage = {0, 0, 480, 190};
+    message_font_switch switcher = {0};
     float body_x; size_t i;
     CHECK(text != NULL);
     for (i = 0; i < bytes; i += unit) memcpy(text + i, pattern, unit);
@@ -803,7 +804,6 @@ static void test_message_long_paragraph_continuation(int inline_image)
             (unsigned long long)(message_shaped_bytes - shape_before_image));
     }
     {
-        message_font_switch switcher = {0};
         xui_doc_position_t callback_reading, callback_after;
         uint64_t revision = xuiDocumentGetRevision(document);
         switcher.current = font;
