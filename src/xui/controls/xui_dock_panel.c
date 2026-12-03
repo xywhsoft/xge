@@ -1542,9 +1542,10 @@ static int __xuiDockSetWindowState(xui_widget pWidget, xui_dock_panel_data_t* pD
 	if ( pWin == NULL ) return 0;
 	oldState = pWin->iState;
 	if ( oldState == XUI_DOCK_PANEL_WINDOW_FLOATING && iState != oldState &&
-	     pData->iDragType == XUI_DOCK_DRAG_FLOAT && pData->iDragWindow == pWin->iWindow ) {
+	     pData->iDragWindow == pWin->iWindow &&
+	     (pData->iDragType == XUI_DOCK_DRAG_FLOAT || pData->iDragType == XUI_DOCK_DRAG_FLOAT_RESIZE) ) {
 		uint64_t iGeneration = pData->iModelGeneration;
-		/* A captured title drag belongs to the floating host, not its new pane. */
+		/* The same host can remain visible when docked; retire its floating gesture. */
 		(void)__xuiDockCancelPointerInteraction(pWidget, pData);
 		if ( !__xuiDockPanelWidgetAlive(pWidget, pData) || pData->iModelGeneration != iGeneration ) return 0;
 	}

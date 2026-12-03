@@ -105,6 +105,43 @@ static void check_docked(const fixture* f, const char* action, int region)
 	CHECK(OK(ret) && info.iState == XUI_DOCK_PANEL_WINDOW_DOCKED && info.iRegion == region);
 }
 
+static void test_resize_teardown(const fixture* f, xui_rect_t initial, POINT edge)
+{
+	const xui_rect_t replacement = {148, 116, 256, 178};
+	xui_dock_window_info_t info = {.iSize = sizeof(info)};
+	xui_rect_t world, expected = replacement;
+	POINT next_edge;
+
+	REQUIRE(OK(xuiDockPanelFloatWindow(f->dock, f->pane, initial)) && OK(xuiLayout(f->context)) && pump(f));
+	REQUIRE(press_edge(f, edge, XUI_CURSOR_RESIZE_EW) &&
+		mouse(f, WM_MOUSEMOVE, MK_LBUTTON, shift(edge, 12, 0)));
+	check_rect(f, "resize preview before application docks pane", initial);
+
+	REQUIRE(OK(xuiDockPanelDockWindow(f->dock, f->pane, XUI_DOCK_PANEL_REGION_RIGHT,
+		XUI_DOCK_PANEL_SIDE_FILL, 0, NULL)) && OK(xuiLayout(f->context)) && pump(f));
+	check_docked(f, "application docks pane while resize is held", XUI_DOCK_PANEL_REGION_RIGHT);
+	CHECK(xuiGetPointerCapture(f->context) == NULL);
+	/* Native capture tracks the physical button until up; the XUI gesture must be gone. */
+	CHECK(GetCapture() == f->window);
+
+	REQUIRE(OK(xuiDockPanelFloatWindow(f->dock, f->pane, replacement)) && OK(xuiLayout(f->context)) && pump(f) &&
+		OK(xuiDockPanelGetWindowInfo(f->dock, f->pane, &info)) && info.pHostWidget == f->host);
+	check_rect(f, "same host re-floated with an application-assigned rect", replacement);
+	REQUIRE(mouse(f, WM_LBUTTONUP, 0, shift(edge, 62, 0)) && OK(xuiLayout(f->context)));
+	check_rect(f, "stale resize release after dock and re-float", replacement);
+	CHECK(capture_clear(f));
+
+	world = xuiWidgetGetWorldRect(f->host);
+	next_edge = (POINT){world.fX + world.fW - 2, world.fY + world.fH / 2};
+	REQUIRE(press_edge(f, next_edge, XUI_CURSOR_RESIZE_EW) &&
+		mouse(f, WM_LBUTTONUP, 0, shift(next_edge, 18, 0)) && OK(xuiLayout(f->context)));
+	expected.fW += 18;
+	check_rect(f, "fresh resize after the state transition", expected);
+	CHECK(capture_clear(f));
+cleanup:
+	return;
+}
+
 static void test_title_drag(const fixture* f, xui_rect_t initial, POINT title)
 {
 	POINT intermediate = shift(title, 24, 20), interior = shift(title, 55, 46);
@@ -276,7 +313,8 @@ static int frame(void* user)
 	check_rect(&f, "top-left corner (release only, clamped to minimum)", expected);
 	CHECK(capture_clear(&f));
 
-	test_title_drag(&f, initial, (POINT){world.fX + 56, world.fY + 12});
+	test_resize_teardown(&f, initial, edge);
+	if (!setup_failed) test_title_drag(&f, initial, (POINT){world.fX + 56, world.fY + 12});
 	if (!setup_failed) test_title_teardown(&f, client, initial, (POINT){world.fX + 56, world.fY + 12});
 cleanup:
 	if (f.window && GetCapture() == f.window) ReleaseCapture();
