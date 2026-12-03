@@ -82,6 +82,58 @@ static int __xuiChartMeasureRenderAllocations(xui_context pContext, size_t* pPea
 	return 1;
 }
 
+static int __xuiChartCheckPieIndexBudget(xui_context pContext)
+{
+	xui_widget pChart = NULL;
+	int iSeries = -1;
+	xui_chart_point_t arrPoints[] = {{.value = 1.0}, {.value = 2.0}, {.value = 3.0}};
+	xallocationbudget* pBudget = NULL;
+	xallocationscope tScope = {0};
+	xallocationbudgetinfo tInfo = {.Size = sizeof(tInfo)};
+	uint64_t arrIds[3];
+	xui_accessible_node_t tNode;
+	int bPassed = 0;
+
+	if ( xuiChartCreate(pContext, &pChart, NULL) != XUI_OK ||
+	     xuiChartSetLegendVisible(pChart, 0) != XUI_OK ||
+	     xuiChartAddSeries(pChart, XUI_CHART_SERIES_PIE, "Allocation test", &iSeries) != XUI_OK ||
+	     xuiChartSetSeriesData(pChart, iSeries, arrPoints, 3) != XUI_OK ||
+	     xuiWidgetGetAccessibleNodeCount(pChart) != 4 ) goto cleanup;
+	for ( int i = 0; i < 3; ++i ) {
+		tNode = (xui_accessible_node_t){.iSize = sizeof(tNode)};
+		if ( xuiWidgetGetAccessibleNode(pChart, i + 1, &tNode) != XUI_OK ) goto cleanup;
+		arrIds[i] = tNode.iId;
+	}
+
+	/* Allow the replacement point buffer, but not its new sparse index. */
+	arrPoints[1].value = 0.0;
+	if ( !xrtAllocationBudgetCreate(sizeof(arrPoints), &pBudget) ||
+	     !xrtAllocationBudgetEnter(pBudget, &tScope) ) goto cleanup;
+	int iRet = xuiChartSetSeriesData(pChart, iSeries, arrPoints, 3);
+	int bLeft = xrtAllocationBudgetLeave(&tScope);
+	xrtClearError();
+	if ( !bLeft || !xrtAllocationBudgetInfo(pBudget, &tInfo) || iRet != XUI_ERROR_OUT_OF_MEMORY ||
+	     tInfo.PeakBytes != sizeof(arrPoints) || tInfo.Rejections != 1 ||
+	     tInfo.LiveBytes != 0 || tInfo.LiveCount != 0 ||
+	     xuiWidgetGetAccessibleNodeCount(pChart) != 4 ) goto cleanup;
+	for ( int i = 0; i < 3; ++i ) {
+		tNode = (xui_accessible_node_t){.iSize = sizeof(tNode)};
+		if ( xuiWidgetGetAccessibleNode(pChart, i + 1, &tNode) != XUI_OK ||
+		     tNode.iId != arrIds[i] || tNode.tRange.fValue != (double)(i + 1) ) goto cleanup;
+	}
+	if ( xuiChartSetSeriesData(pChart, iSeries, arrPoints, 3) != XUI_OK ||
+	     xuiWidgetGetAccessibleNodeCount(pChart) != 3 ) goto cleanup;
+	tNode = (xui_accessible_node_t){.iSize = sizeof(tNode)};
+	bPassed = xuiWidgetGetAccessibleNode(pChart, 2, &tNode) == XUI_OK &&
+		tNode.iId == arrIds[2] && tNode.tRange.fValue == 3.0;
+	if ( bPassed ) printf("Chart pie index quota: denied after %zu bytes; no live blocks; retry preserves IDs\n", tInfo.PeakBytes);
+
+cleanup:
+	if ( pChart != NULL ) xuiWidgetDestroy(pChart);
+	if ( pBudget != NULL ) xrtAllocationBudgetFree(pBudget);
+	return bPassed;
+}
+
 static int __xuiChartTooltip(xui_widget pWidget, int iSeries, int iItem, char* sBuffer, int iCapacity, void* pUser)
 {
 	(void)pWidget;
@@ -387,6 +439,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
+	XUI_TEST_CHECK(__xuiChartCheckPieIndexBudget(pContext), "pie index allocation failure and retry");
 
 	iRet = xuiWidgetCreate(pContext, &pRoot);
 	XUI_TEST_CHECK(iRet == XUI_OK && pRoot != NULL, "root create");
