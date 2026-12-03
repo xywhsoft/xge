@@ -21,6 +21,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef XUI_NATIVE_ACCESSIBILITY_TREE_CACHE_TEST_COUNT
+#define XUI_NATIVE_ACCESSIBILITY_TREE_CACHE_TEST_COUNT(field, count) ((void)0)
+#endif
 
 /* All queries and actions belong to the owning UI STA. UIA marshals its
  * calls there (UseComThreading); no worker may access an XUI widget. The
@@ -130,6 +133,9 @@ struct native_bridge {
     UINT_PTR retired_event_timer;
     int retired_event_count;
     bool overlay_structure_pending;
+#if XUI_ENABLE_TREE_VIEW
+    native_node* retired_tree_items;
+#endif
 #if XUI_ENABLE_MENU
     native_menu_geometry* menu_geometry;
     native_menu_geometry* menu_geometry_cursor;
@@ -144,6 +150,9 @@ static native_bridge* bridges;
 static DWORD owner_thread;
 static _Thread_local bool thread_has_bridge;
 static _Thread_local unsigned pending_overlay_bridges;
+#if XUI_ENABLE_TREE_VIEW
+static _Thread_local unsigned pending_tree_retire_bridges;
+#endif
 static LONG next_serial;
 static LRESULT (WINAPI *uia_return)(HWND, WPARAM, LPARAM, IRawElementProviderSimple*);
 static HRESULT (WINAPI *uia_host)(HWND, IRawElementProviderSimple**);
@@ -418,6 +427,19 @@ static xbytesview native_node_key(uint64_t key[2], xui_widget widget, uint64_t i
     key[0] = (uint64_t)(uintptr_t)widget;
     key[1] = id;
     return xuiXrtBytes(key, 2 * sizeof(*key));
+}
+
+static native_node* unlink_cached_node(native_bridge* b, native_node** link)
+{
+    native_node* n = *link;
+    uint64_t key[2];
+    *link = n->next;
+    xrtMapRemove(&b->node_ids, native_node_key(key, n->widget, n->id));
+#if XUI_ENABLE_MENU
+    untrack_menu_geometry(n);
+#endif
+    n->widget = NULL;
+    return n;
 }
 
 static native_node* provider(native_bridge* b, xui_widget w, uint64_t id, int host)
@@ -1822,18 +1844,54 @@ static IGridItemProviderVtbl grid_item_vtbl = {grid_item_query, grid_item_addref
     grid_item_column_span, grid_item_containing_grid};
 
 enum { EVENT_SENDER_HOLD_MS = 500, EVENT_SENDER_HOLD_LIMIT = 64 };
+static void disconnect_node(native_node* n)
+{
+    free_event_sender(n->event_sender);
+    n->event_sender = NULL;
+    uia_disconnect(&n->simple);
+    native_release(n);
+}
+
 static void disconnect_nodes(native_node* nodes)
 {
     /* Disconnect can reenter COM. Only iterate detached, still-owned nodes. */
     while (nodes) {
         native_node* n = nodes;
         nodes = n->next;
-        free_event_sender(n->event_sender);
-        n->event_sender = NULL;
-        uia_disconnect(&n->simple);
-        native_release(n);
+        disconnect_node(n);
     }
 }
+
+#if XUI_ENABLE_TREE_VIEW
+static void drain_retired_tree_items(native_bridge* b)
+{
+    native_node* item = b->retired_tree_items;
+    if (!item) return;
+    /* Detach the whole batch before making calls that may reenter COM. */
+    b->retired_tree_items = NULL;
+    --pending_tree_retire_bridges;
+    while (item) {
+        native_node* next = item->next;
+        XUI_NATIVE_ACCESSIBILITY_TREE_CACHE_TEST_COUNT(disconnected, 1);
+        disconnect_node(item);
+        item = next;
+    }
+}
+
+void xuiInternalNativeAccessibilityFlushRetiredTreeItems(xui_context context)
+{
+    if (!pending_tree_retire_bridges) return;
+    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
+        if (b->retired_tree_items) {
+            xerror* saved = xrtTakeError();
+            drain_retired_tree_items(b);
+            xrtClearError();
+            xrtSetErrorTake(saved);
+        }
+        return;
+    }
+}
+#endif
 
 static void expire_event_senders(native_bridge* b, bool all)
 {
@@ -1954,6 +2012,9 @@ XUI_API void xuiInternalNativeAccessibilityDetach(xui_context context)
         subclass_remove(b->window, window_proc, (UINT_PTR)b);
         b->context = NULL; uia_return(b->window, 0, 0, NULL);
         expire_event_senders(b, true);
+#if XUI_ENABLE_TREE_VIEW
+        drain_retired_tree_items(b);
+#endif
         n = b->nodes; b->nodes = b->host = NULL;
         xrtMapUnit(&b->node_ids);
         while (n) {
@@ -1986,13 +2047,7 @@ static void retire_widget_nodes(xui_widget widget, uint64_t first, uint64_t last
                 }
             }
             if (!n->host && n->widget == widget && n->id >= first && n->id <= last) {
-                *link = n->next;
-                uint64_t key[2];
-                xrtMapRemove(&b->node_ids, native_node_key(key, widget, n->id));
-#if XUI_ENABLE_MENU
-                untrack_menu_geometry(n);
-#endif
-                n->widget = NULL;
+                n = unlink_cached_node(b, link);
                 if (!hold_event_sender(n)) {
                     n->next = retired;
                     retired = n;
@@ -2927,15 +2982,20 @@ void xuiInternalNativeAccessibilityNotifyVirtualExpandCollapseState(xui_widget w
 }
 
 #if XUI_ENABLE_TREE_VIEW
-static native_bridge* tree_item_bridge(xui_widget widget)
+static native_bridge* tree_item_cache(xui_widget widget)
 {
     int root_index;
-    if (!thread_has_bridge || !uia_listening ||
-        xuiInternalTreeViewAccessibleNodeIndex(widget, 1, &root_index) != XUI_OK ||
-        !uia_listening() || !widget_exposed(widget)) return NULL;
+    if (!thread_has_bridge ||
+        xuiInternalTreeViewAccessibleNodeIndex(widget, 1, &root_index) != XUI_OK) return NULL;
     for (native_bridge* b = bridges; b; b = b->next)
         if (b->context == widget->pContext) return b;
     return NULL;
+}
+
+static native_bridge* tree_item_bridge(xui_widget widget)
+{
+    native_bridge* b = tree_item_cache(widget);
+    return b && uia_listening && uia_listening() && widget_exposed(widget) ? b : NULL;
 }
 
 static unsigned tree_item_flags(xui_widget widget, const void* model, uint64_t id, bool enabled)
@@ -2978,19 +3038,51 @@ void xuiInternalNativeAccessibilityTrackTreeViewItem(xui_widget widget, uint64_t
     track_tree_item(item, before, tree_item_flags(widget, NULL, id, enabled));
 }
 
-void xuiInternalNativeAccessibilityTrackTreeViewItems(xui_widget widget, const void* model, bool was_enabled)
+void xuiInternalNativeAccessibilityTrackTreeViewItems(xui_widget widget, bool was_enabled)
 {
     native_bridge* b = tree_item_bridge(widget);
     if (!b) return;
     const bool enabled = xuiWidgetGetEffectiveEnabled(widget);
-    if (model && widget->iPendingStateChanges) was_enabled = widget->bPendingStateOldEnabled;
     /* Only existing UIA providers can have item listeners. Never enumerate
      * the backing rows or publish new providers just to report changes. */
     for (native_node* item = b->nodes; item; item = item->next) {
+        XUI_NATIVE_ACCESSIBILITY_TREE_CACHE_TEST_COUNT(stateVisits, 1);
         if (item->widget != widget || item->id == 1 || item->host) continue;
-        unsigned before = tree_item_flags(widget, model, item->id, was_enabled);
+        unsigned before = tree_item_flags(widget, NULL, item->id, was_enabled);
         unsigned current = tree_item_flags(widget, NULL, item->id, enabled);
         track_tree_item(item, before, current);
+    }
+}
+
+void xuiInternalNativeAccessibilityPublishTreeViewItems(xui_widget widget, const void* old_model)
+{
+    native_bridge* b = tree_item_cache(widget);
+    if (!b) return;
+    const bool notify = old_model && uia_listening && uia_listening() && widget_exposed(widget);
+    const bool enabled = xuiWidgetGetEffectiveEnabled(widget);
+    const bool was_enabled = widget->iPendingStateChanges ? widget->bPendingStateOldEnabled : enabled;
+    native_node** link = &b->nodes;
+    while (*link) {
+        native_node* item = *link;
+        XUI_NATIVE_ACCESSIBILITY_TREE_CACHE_TEST_COUNT(publicationVisits, 1);
+        if (item->widget != widget || item->id == 1 || item->host) {
+            link = &item->next;
+            continue;
+        }
+        unsigned current = tree_item_flags(widget, NULL, item->id, enabled);
+        if (!(current & XUI_NATIVE_TREE_ITEM_PRESENT)) {
+            item = unlink_cached_node(b, link);
+            if (!b->retired_tree_items) ++pending_tree_retire_bridges;
+            item->next = b->retired_tree_items;
+            b->retired_tree_items = item;
+            XUI_NATIVE_ACCESSIBILITY_TREE_CACHE_TEST_COUNT(retired, 1);
+            continue;
+        }
+        /* A surviving incarnation is kept even if it is collapsed or clipped.
+         * Track its first old flags during this same pass. */
+        link = &item->next;
+        if (notify) track_tree_item(item,
+            tree_item_flags(widget, old_model, item->id, was_enabled), current);
     }
 }
 

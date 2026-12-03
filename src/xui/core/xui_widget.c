@@ -433,7 +433,7 @@ void xuiInternalStateChangeFlush(xui_context pContext)
 		     (bOldEnabled != __xuiWidgetEffectiveEnabled(pWidget)) ) {
 			iAccessibilityEvents |= 1u << (XUI_ACCESSIBLE_EVENT_STATE_CHANGED - 1);
 #if defined(_WIN32) && XUI_ENABLE_TREE_VIEW
-			xuiInternalNativeAccessibilityTrackTreeViewItems(pWidget, NULL, bOldEnabled);
+			xuiInternalNativeAccessibilityTrackTreeViewItems(pWidget, bOldEnabled);
 #endif
 			__xuiWidgetDispatchStateEvent(pContext, pWidget, XUI_EVENT_ENABLED_CHANGED,
 				"state.enabled_changed");

@@ -739,6 +739,10 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 #endif
 	}
 #if defined(_WIN32)
+#if XUI_ENABLE_TREE_VIEW
+	if ( !xuiInternalContextDestroyPending(pContext) )
+		xuiInternalNativeAccessibilityFlushRetiredTreeItems(pContext);
+#endif
 	if ( !xuiInternalContextDestroyPending(pContext) )
 		xuiInternalNativeAccessibilityFlushOverlayChange(pContext);
 #if XUI_ENABLE_MENU

@@ -108,7 +108,11 @@ enum {
 /* A non-NULL model is the previous publication, valid only during tracking. */
 unsigned xuiInternalTreeViewAccessibleItemFlags(xui_widget, const void* model, uint64_t id);
 void xuiInternalNativeAccessibilityTrackTreeViewItem(xui_widget, uint64_t id, unsigned before);
-void xuiInternalNativeAccessibilityTrackTreeViewItems(xui_widget, const void* model, bool was_enabled);
+void xuiInternalNativeAccessibilityTrackTreeViewItems(xui_widget, bool was_enabled);
+/* Reconcile the existing cache against the committed model. A NULL previous
+ * publication denotes Clear. COM disconnection waits for the update barrier. */
+void xuiInternalNativeAccessibilityPublishTreeViewItems(xui_widget, const void* old_model);
+void xuiInternalNativeAccessibilityFlushRetiredTreeItems(xui_context);
 int xuiInternalTreeViewAccessibleNodeIndex(xui_widget, uint64_t id, int* index);
 int xuiInternalTreeViewModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
 int xuiInternalTreeViewResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);

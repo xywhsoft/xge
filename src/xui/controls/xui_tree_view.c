@@ -3369,7 +3369,7 @@ static int __xuiTreeViewPublishNodes(xui_widget pWidget, xui_tree_view_data_t* p
 	}
 	pData->iChangeCount++;
 #if defined(_WIN32)
-	xuiInternalNativeAccessibilityTrackTreeViewItems(pWidget, &tOld, xuiWidgetGetEffectiveEnabled(pWidget));
+	xuiInternalNativeAccessibilityPublishTreeViewItems(pWidget, &tOld);
 #endif
 	__xuiTreeViewClearNodeStorage(&tOld);
 	__xuiTreeViewQueueSplice(pWidget, pData, tOld.iSelectedId, iOldFocusId);
@@ -3555,6 +3555,9 @@ static int __xuiTreeViewClearOperation(xui_widget pWidget, xui_tree_view_values_
 	pData->iHoverVisible = -1;
 	pData->iFocusVisible = -1;
 	pData->iChangeCount++;
+#if defined(_WIN32)
+	xuiInternalNativeAccessibilityPublishTreeViewItems(pWidget, NULL);
+#endif
 	__xuiTreeViewQueueSplice(pWidget, pData, iOldSelectedId, iOldFocusId);
 	__xuiTreeViewCancelPointer(pWidget, pData, 1);
 	return XUI_OK;
