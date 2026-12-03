@@ -330,11 +330,18 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint,
 #else
     (void)fields;
 #endif
-#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
+#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID || XUI_ENABLE_CHART
     int index;
-    int status = collection_node_index(widget, id, &index);
+    int status = XUI_ERROR_UNSUPPORTED;
+#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
+    status = collection_node_index(widget, id, &index);
+#endif
+#if XUI_ENABLE_CHART
+    if (status == XUI_ERROR_UNSUPPORTED)
+        status = xuiInternalChartAccessibleNodeIndex(widget, id, &index);
+#endif
     if (status != XUI_ERROR_UNSUPPORTED) {
-        if (status == XUI_OK && index < count &&
+        if (status == XUI_OK && index >= 0 && index < count &&
             xuiWidgetGetAccessibleNode(widget, index, out) == XUI_OK && out->iId == id) {
             *hint = index;
             return S_OK;
@@ -523,8 +530,17 @@ static int text_pattern_supported(native_node* n)
     if (range) range->ops->release(range);
     return result == XUI_OK;
 }
-static int selection_container_role(int role)
+static bool selection_container(const native_node* node, int role)
 {
+#if XUI_ENABLE_CHART
+    if (role == XUI_ACCESSIBLE_ROLE_GROUP && !node->host && node->id == 1) {
+        uint64_t id;
+        int index;
+        return xuiInternalChartResolveAccessibleSelection(node->widget, &id, &index) == XUI_OK;
+    }
+#else
+    (void)node;
+#endif
     return role == XUI_ACCESSIBLE_ROLE_LIST || role == XUI_ACCESSIBLE_ROLE_TREE ||
         role == XUI_ACCESSIBLE_ROLE_TABLE || role == XUI_ACCESSIBLE_ROLE_TAB_LIST ||
         role == XUI_ACCESSIBLE_ROLE_RADIO_GROUP;
@@ -706,7 +722,7 @@ static HRESULT STDMETHODCALLTYPE patterns(IRawElementProviderSimple* p, PATTERNI
         else if (id == UIA_TextPatternId && !(a.iState & XUI_ACCESSIBLE_STATE_PROTECTED) &&
             text_pattern_supported(n))
             hr = native_query(n, &IID_ITextProvider, (void**)out);
-        else if (id == UIA_SelectionPatternId && selection_container_role(a.iRole))
+        else if (id == UIA_SelectionPatternId && selection_container(n, a.iRole))
             hr = native_query(n, &IID_ISelectionProvider, (void**)out);
         else if (id == UIA_WindowPatternId &&
             (a.iRole == XUI_ACCESSIBLE_ROLE_WINDOW || a.iRole == XUI_ACCESSIBLE_ROLE_DIALOG))
@@ -1568,6 +1584,10 @@ static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_i
 #if XUI_ENABLE_TREE_VIEW
             if (status == XUI_ERROR_UNSUPPORTED)
                 status = xuiInternalTreeViewModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
+#endif
+#if XUI_ENABLE_CHART
+            if (status == XUI_ERROR_UNSUPPORTED)
+                status = xuiInternalChartModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
 #endif
 #if XUI_ENABLE_COMBOBOX
             if (status == XUI_ERROR_UNSUPPORTED)

@@ -99,6 +99,11 @@ int xuiInternalCascaderResolveAccessibleSelection(xui_widget, uint64_t* id, int*
 int xuiInternalTreeViewModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
 int xuiInternalTreeViewResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
 #endif
+#if XUI_ENABLE_CHART
+int xuiInternalChartAccessibleNodeIndex(xui_widget, uint64_t id, int* index);
+int xuiInternalChartModifyAccessibleSelection(xui_widget, uint64_t id, bool add);
+int xuiInternalChartResolveAccessibleSelection(xui_widget, uint64_t* id, int* index);
+#endif
 #if XUI_ENABLE_INVENTORY_GRID
 int xuiInternalInventoryGridAccessibleNodeIndex(xui_widget, uint64_t id, int* index);
 int xuiInternalInventoryGridNextAccessibleSelection(xui_widget, int after, uint64_t* id, int* index);
