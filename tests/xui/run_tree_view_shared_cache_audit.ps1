@@ -4,18 +4,25 @@ param(
     [Parameter(Mandatory)][string]$CandidateDir,
     [string]$BaselineRoot = (Join-Path $env:LOCALAPPDATA 'Temp/codex-r123-final'),
     [string]$BaselineCounterDir,
-    [string]$CandidateCounterDir
+    [string]$CandidateCounterDir,
+    [switch]$ScopedBudget
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 if ([bool]$BaselineCounterDir -ne [bool]$CandidateCounterDir) { throw 'Supply both counter builds or neither' }
+if ($ScopedBudget -and !$BaselineCounterDir) { throw 'Scoped budgets require the counter builds' }
+if ($ScopedBudget -and !$PSBoundParameters.ContainsKey('BaselineRoot')) {
+    $BaselineRoot = Join-Path $env:LOCALAPPDATA 'Temp/codex-r124-final'
+}
 $sdk = (Resolve-Path -LiteralPath $BaselineRoot).Path.Replace('\', '/')
 $src = (Resolve-Path -LiteralPath $SourceDir).Path.Replace('\', '/')
 $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir).Replace('\', '/')
 if (Test-Path -LiteralPath $out) { throw "Output already exists: $out" }
+$baselineHash = if ($ScopedBudget) { '703BF42E6CE60A670016F5EF7BAB6A646E04F0D3B0391E5D76D6348D3352CD18' }
+    else { '9B6061DD5757FF338485AFE81A6F3D5EA202B4143DC71CB5C55EFED80078E88C' }
 $pins = [ordered]@{
-    "$sdk/verified/xge.dll" = '9B6061DD5757FF338485AFE81A6F3D5EA202B4143DC71CB5C55EFED80078E88C'
+    "$sdk/verified/xge.dll" = $baselineHash
     "$src/include/xui.h" = '6FEFBB973C2679E518BB8EDF21FC3321B6793A5B6CE3A57BD752F14FD554AFEA'
 }
 $pins.GetEnumerator() | ForEach-Object {
@@ -47,25 +54,32 @@ try {
         Copy-Item -LiteralPath "$out/$test.exe" -Destination $dir
     }
     $rows = @(
-        foreach ($mode in 'sparse', 'dense') {
+        foreach ($mode in 'sparse', 'dense', 'geometry') {
             foreach ($side in $sides.Keys) {
+                if ($mode -eq 'geometry' -and $side.EndsWith('-counters')) { continue }
                 $dir = "$out/$side"
                 $log = "$dir/$mode.log"
                 $testArgs = @("--$mode")
-                if ($side.EndsWith('-counters')) { $testArgs += '--counters' }
+                if ($side.EndsWith('-counters')) { $testArgs += $(if ($ScopedBudget) { '--scoped-budget' } else { '--counters' }) }
                 if ((Get-FileHash -LiteralPath "$dir/$test.exe").Hash -cne $exeHash) { throw "Probe changed: $dir" }
                 Push-Location -LiteralPath $dir
                 try {
                     & ".\$test.exe" @testArgs 2>&1 | Tee-Object -FilePath $log | Out-Host
                     $code = $LASTEXITCODE
                 } finally { Pop-Location }
-                $native = Select-String -LiteralPath $log -Pattern '^Shared cache native assertions: 8/8$' -Quiet
+                $nativePattern = if ($mode -eq 'geometry') { '^Shared cache geometry assertions: 4/4$' }
+                    else { '^Shared cache native assertions: 8/8$' }
+                $native = Select-String -LiteralPath $log -Pattern $nativePattern -Quiet
                 $failures = @(Get-Content -LiteralPath $log | Where-Object { $_ -clike '*: FAIL' })
                 if ($side -eq 'baseline-counters') {
-                    $expected = @('Initial population skips publication scan: FAIL',
-                        'Repopulation before update skips publication scan: FAIL')
+                    $expected = if ($ScopedBudget) { @('Nonempty refresh retains providers: FAIL',
+                        'Inherited state walk exercised: FAIL', 'Update disconnects only the two retired rows: FAIL',
+                        'Rebind drains its two pending retired rows: FAIL') }
+                        else { @('Initial population skips publication scan: FAIL',
+                            'Repopulation before update skips publication scan: FAIL') }
+                    $passCount = 6 - $expected.Count
                     $matched = $native -and $code -eq 1 -and ($failures -join "`n") -ceq ($expected -join "`n") -and
-                        (Select-String -LiteralPath $log -Pattern '^Shared cache counter assertions: 4/6$' -Quiet)
+                        (Select-String -LiteralPath $log -Pattern "^Shared cache counter assertions: $passCount/6$" -Quiet)
                 } else {
                     $matched = $native -and $code -eq 0 -and !$failures.Count
                     if ($side -eq 'candidate-counters') {

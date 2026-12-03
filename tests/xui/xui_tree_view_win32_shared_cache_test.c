@@ -15,7 +15,7 @@
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { printf("ERROR line %d: %08lx %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(2); } } while (0)
 #define OK(c) CHECK((c) == XUI_OK)
 
-enum { POPULATE = WM_APP + 1, REORDER, MASK, CLEAR_REPOPULATE, REBIND, SIBLING_CHECKED };
+enum { POPULATE = WM_APP + 1, REORDER, MASK, CLEAR_REPOPULATE, REBIND, SIBLING_CHECKED, ROW_POINT, SCALE_DPI, SCALE_VIEWPORT };
 enum { SIBLING_ROWS = 2048 };
 static const xui_rect_t client_rect = {0, 0, 480, 200};
 static const xui_tree_view_node_t rows[] = {
@@ -28,7 +28,7 @@ typedef struct fixture {
     xui_widget group, active, sibling;
     HWND replacement;
     const xui_tree_cache_probe* cache;
-    int failures;
+    int failures, scoped_budget;
 } fixture;
 
 static void audit(int* failures, const char* label, int pass)
@@ -51,19 +51,36 @@ static void cache_step(fixture* f, UINT message, xui_tree_cache_probe before)
     if (message == POPULATE)
         audit(&f->failures, "Initial population skips publication scan", publication == 0);
     else if (message == REORDER)
-        audit(&f->failures, "Nonempty refresh retains providers", publication >= 2 && !retired);
+        audit(&f->failures, "Nonempty refresh retains providers", !retired &&
+            (f->scoped_budget ? publication == 2 : publication >= 2));
     else if (message == MASK)
-        audit(&f->failures, "Inherited state walk exercised", state >= 2 && !retired);
-    else if (message == CLEAR_REPOPULATE)
-        audit(&f->failures, "Update disconnects only the two retired rows", retired == 2 && disconnected == 2);
+        audit(&f->failures, "Inherited state walk exercised", !retired &&
+            (f->scoped_budget ? state == 2 : state >= 2));
     else
-        audit(&f->failures, "Rebind drains its two pending retired rows", retired == 2 && disconnected == 2);
+        audit(&f->failures, message == CLEAR_REPOPULATE ? "Update disconnects only the two retired rows" :
+            "Rebind drains its two pending retired rows", retired == 2 && disconnected == 2 &&
+            (!f->scoped_budget || publication == 2));
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
     fixture* f = (fixture*)GetWindowLongPtrW(window, GWLP_USERDATA);
     if (message == SIBLING_CHECKED) return xuiTreeViewGetNodeChecked(f->sibling, 0);
+    if (message == ROW_POINT) {
+        xui_accessible_node_t row = {.iSize = sizeof(row)};
+        OK(xuiWidgetGetAccessibleNode(f->active, 1, &row));
+        const xui_size_t viewport = xuiGetViewportSize(f->context);
+        CHECK(viewport.iW > 0 && viewport.iH > 0 && row.tBounds.fW > 0 && row.tBounds.fH > 0);
+        return MAKELRESULT((int)((row.tBounds.fX + row.tBounds.fW / 2) * client_rect.fW / viewport.iW),
+            (int)((row.tBounds.fY + row.tBounds.fH / 2) * client_rect.fH / viewport.iH));
+    }
+    if (message == SCALE_DPI || message == SCALE_VIEWPORT) {
+        if (message == SCALE_DPI) OK(xuiSetVirtualDpi(f->context, 1.5f));
+        else OK(xuiSetViewportSize(f->context, (int)client_rect.fW * 2 / 3, (int)client_rect.fH * 2 / 3));
+        OK(xuiLayout(f->context));
+        OK(xuiUpdate(f->context, 0));
+        return 1;
+    }
     if (message < POPULATE || message > REBIND) return DefWindowProcW(window, message, wp, lp);
     const xui_tree_cache_probe before = f->cache ? *f->cache : (xui_tree_cache_probe){0};
     switch (message) {
@@ -211,7 +228,60 @@ static int same_id(IUIAutomation* ui, SAFEARRAY* prior, IUIAutomationElement* it
     return !!same;
 }
 
-static int client(HWND window, int dense)
+static IUIAutomationElement* row_at_point(IUIAutomation* ui, HWND window, POINT* screen, RECT* bounds)
+{
+    const LRESULT packed = SendMessageW(window, ROW_POINT, 0, 0);
+    *screen = (POINT){LOWORD(packed), HIWORD(packed)};
+    CHECK(ClientToScreen(window, screen));
+    IUIAutomationElement* hit = NULL;
+    HR(IUIAutomation_ElementFromPoint(ui, *screen, &hit));
+    CHECK(hit);
+    HR(IUIAutomationElement_get_CurrentBoundingRectangle(hit, bounds));
+    return hit;
+}
+
+static int geometry_client(IUIAutomation* ui, HWND window)
+{
+    CHECK(SendMessageW(window, POPULATE, 0, 0) == 0);
+    int failures = 0;
+    POINT point;
+    RECT bounds, scaled_bounds;
+    IUIAutomationElement* hit = row_at_point(ui, window, &point, &bounds);
+    BSTR name = NULL;
+    HR(IUIAutomationElement_get_CurrentName(hit, &name));
+    audit(&failures, "Cold screen point hits the row before the tree is walked",
+        name && !wcscmp(name, L"Active zero") && PtInRect(&bounds, point));
+    SysFreeString(name);
+    SAFEARRAY* before_id = NULL;
+    HR(IUIAutomationElement_GetRuntimeId(hit, &before_id));
+    IUIAutomationElement* host = NULL;
+    HR(IUIAutomation_ElementFromHandle(ui, window, &host));
+    IUIAutomationElement* parent = named(ui, host, TreeScope_Descendants, L"Active tree");
+    IUIAutomationElement* walked = named(ui, parent, TreeScope_Children, L"Active zero");
+    audit(&failures, "Walking the tree reuses the point hit provider", same_id(ui, before_id, walked));
+    CHECK(SendMessageW(window, SCALE_DPI, 0, 0) == 1);
+    IUIAutomationElement* scaled = row_at_point(ui, window, &point, &scaled_bounds);
+    audit(&failures, "The retained row and scaled screen point agree at 150 percent virtual DPI",
+        same_id(ui, before_id, scaled) && PtInRect(&scaled_bounds, point));
+    IUIAutomationElement_Release(scaled);
+    CHECK(SendMessageW(window, SCALE_VIEWPORT, 0, 0) == 1);
+    RECT viewport_bounds;
+    IUIAutomationElement* resized = row_at_point(ui, window, &point, &viewport_bounds);
+    audit(&failures, "A changed host-to-viewport scale transforms bounds and hit testing together",
+        same_id(ui, before_id, resized) && PtInRect(&viewport_bounds, point) &&
+        viewport_bounds.right - viewport_bounds.left > scaled_bounds.right - scaled_bounds.left &&
+        viewport_bounds.bottom - viewport_bounds.top > scaled_bounds.bottom - scaled_bounds.top);
+    IUIAutomationElement_Release(resized);
+    IUIAutomationElement_Release(walked);
+    IUIAutomationElement_Release(parent);
+    IUIAutomationElement_Release(host);
+    SafeArrayDestroy(before_id);
+    IUIAutomationElement_Release(hit);
+    printf("Shared cache geometry assertions: %d/4\n", 4 - failures);
+    return failures ? 1 : 0;
+}
+
+static int client(HWND window, int dense, int geometry)
 {
     DWORD provider_pid = 0;
     CHECK(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
@@ -221,6 +291,12 @@ static int client(HWND window, int dense)
     IUIAutomation* ui = NULL;
     IUIAutomationElement *host = NULL, *new_host = NULL;
     HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&ui));
+    if (geometry) {
+        int result = geometry_client(ui, window);
+        IUIAutomation_Release(ui);
+        CoUninitialize();
+        return result;
+    }
     HR(IUIAutomation_ElementFromHandle(ui, window, &host));
     IUIAutomationElement* active = named(ui, host, TreeScope_Descendants, L"Active tree");
     IUIAutomationElement* sibling = named(ui, host, TreeScope_Descendants, L"Sibling tree");
@@ -301,17 +377,19 @@ static int client(HWND window, int dense)
 int main(int argc, char** argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
-    if (argc == 4 && !strcmp(argv[1], "--client"))
-        return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), atoi(argv[3]));
-    CHECK(argc >= 2 && argc <= 3 && (!strcmp(argv[1], "--sparse") || !strcmp(argv[1], "--dense")));
-    CHECK(argc != 3 || !strcmp(argv[2], "--counters"));
+    if (argc == 5 && !strcmp(argv[1], "--client"))
+        return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), atoi(argv[3]), atoi(argv[4]));
+    const int geometry = argc == 2 && !strcmp(argv[1], "--geometry");
+    CHECK(geometry || (argc >= 2 && argc <= 3 && (!strcmp(argv[1], "--sparse") || !strcmp(argv[1], "--dense"))));
+    const int scoped_budget = argc == 3 && !strcmp(argv[2], "--scoped-budget");
+    CHECK(argc != 3 || scoped_budget || !strcmp(argv[2], "--counters"));
     const int dense = !strcmp(argv[1], "--dense");
     wchar_t desktop_name[80];
     swprintf(desktop_name, ARRAYSIZE(desktop_name), L"XUI.TreeView.SharedCache.%lu", GetCurrentProcessId());
     HDESK desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
     CHECK(desktop && SetThreadDesktop(desktop));
     HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
-    fixture f = {0};
+    fixture f = {.scoped_budget = scoped_budget};
     HANDLE mapping = NULL;
     if (argc == 3) {
         wchar_t name[80];
@@ -366,8 +444,8 @@ int main(int argc, char** argv)
     wchar_t exe[MAX_PATH], command[MAX_PATH + 64];
     DWORD length = GetModuleFileNameW(NULL, exe, ARRAYSIZE(exe));
     CHECK(length && length < ARRAYSIZE(exe));
-    CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" --client %llu %d", exe,
-        (unsigned long long)(UINT_PTR)window, dense) > 0);
+    CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" --client %llu %d %d", exe,
+        (unsigned long long)(UINT_PTR)window, dense, geometry) > 0);
     STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
     PROCESS_INFORMATION child;
     CHECK(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));

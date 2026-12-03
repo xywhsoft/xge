@@ -445,10 +445,21 @@ static native_node* unlink_cached_node(native_bridge* b, native_node** link)
 static native_node* provider(native_bridge* b, xui_widget w, uint64_t id, int host)
 {
     native_node* n;
+    native_node** link = &b->nodes;
     uint64_t key[2];
     xbytesview lookup = native_node_key(key, w, id);
     n = host ? b->host : xrtMapGetPtr(&b->node_ids, lookup);
     if (n) return n;
+#if XUI_ENABLE_TREE_VIEW
+    int tree_root_index;
+    if (!host && id > 1 && xuiInternalTreeViewAccessibleNodeIndex(w, 1, &tree_root_index) == XUI_OK) {
+        /* Keep a built-in TreeView's rows contiguous after its cached root.
+         * Hit testing can materialize a row before the client walks its parent. */
+        native_node* root = provider(b, w, 1, 0);
+        if (!root) return NULL;
+        link = &root->next;
+    }
+#endif
     /* Never reuse a runtime id, including after widget address reuse. */
     if (next_serial == LONG_MAX) return NULL;
     n = calloc(1, sizeof(*n)); if (!n) return NULL;
@@ -468,7 +479,7 @@ static native_node* provider(native_bridge* b, xui_widget w, uint64_t id, int ho
     n->refs = 1; n->bridge = b; InterlockedIncrement(&b->refs);
     n->widget = w; n->id = id; n->host = host; n->index_hint = -1;
     n->serial = InterlockedIncrement(&next_serial);
-    n->next = b->nodes; b->nodes = n; return n;
+    n->next = *link; *link = n; return n;
 }
 static native_node* provider_at(native_bridge* b, xui_widget w, uint64_t id, int index)
 {
@@ -3078,6 +3089,12 @@ static native_bridge* tree_item_bridge(xui_widget widget)
     return b && uia_listening && uia_listening() && widget_exposed(widget) ? b : NULL;
 }
 
+static native_node* cached_tree_root(native_bridge* b, xui_widget widget)
+{
+    uint64_t key[2];
+    return xrtMapGetPtr(&b->node_ids, native_node_key(key, widget, 1));
+}
+
 static unsigned tree_item_flags(xui_widget widget, const void* model, uint64_t id, bool enabled)
 {
     unsigned flags = xuiInternalTreeViewAccessibleItemFlags(widget, model, id);
@@ -3131,13 +3148,12 @@ void xuiInternalNativeAccessibilityTrackTreeViewItem(xui_widget widget, uint64_t
 void xuiInternalNativeAccessibilityTrackTreeViewItems(xui_widget widget, bool was_enabled)
 {
     native_bridge* b = tree_item_bridge(widget);
-    if (!b) return;
+    native_node* root = b ? cached_tree_root(b, widget) : NULL;
+    if (!root) return;
     const bool enabled = xuiWidgetGetEffectiveEnabled(widget);
-    /* Only existing UIA providers can have item listeners. Never enumerate
-     * the backing rows or publish new providers just to report changes. */
-    for (native_node* item = b->nodes; item; item = item->next) {
+    /* Report changes only to rows already cached under this root. */
+    for (native_node* item = root->next; item && item->widget == widget; item = item->next) {
         XUI_NATIVE_ACCESSIBILITY_TREE_CACHE_TEST_COUNT(stateVisits, 1);
-        if (item->widget != widget || item->id == 1 || item->host) continue;
         unsigned before = tree_item_flags(widget, NULL, item->id, was_enabled);
         unsigned current = tree_item_flags(widget, NULL, item->id, enabled);
         track_tree_item(item, before, current, false);
@@ -3147,18 +3163,15 @@ void xuiInternalNativeAccessibilityTrackTreeViewItems(xui_widget widget, bool wa
 void xuiInternalNativeAccessibilityPublishTreeViewItems(xui_widget widget, const void* old_model)
 {
     native_bridge* b = tree_item_cache(widget);
-    if (!b) return;
+    native_node* root = b ? cached_tree_root(b, widget) : NULL;
+    if (!root) return;
     const bool notify = old_model && uia_listening && uia_listening() && widget_exposed(widget);
     const bool enabled = xuiWidgetGetEffectiveEnabled(widget);
     const bool was_enabled = widget->iPendingStateChanges ? widget->bPendingStateOldEnabled : enabled;
-    native_node** link = &b->nodes;
-    while (*link) {
+    native_node** link = &root->next;
+    while (*link && (*link)->widget == widget) {
         native_node* item = *link;
         XUI_NATIVE_ACCESSIBILITY_TREE_CACHE_TEST_COUNT(publicationVisits, 1);
-        if (item->widget != widget || item->id == 1 || item->host) {
-            link = &item->next;
-            continue;
-        }
         unsigned current = tree_item_flags(widget, NULL, item->id, true);
         if (!(current & XUI_NATIVE_TREE_ITEM_PRESENT)) {
             item = unlink_cached_node(b, link);
@@ -3219,8 +3232,7 @@ static void flush_tree_item_states(native_node* root, bool notify)
 
 static void discard_tree_item_states(native_bridge* b, xui_widget widget)
 {
-    uint64_t key[2];
-    native_node* root = xrtMapGetPtr(&b->node_ids, native_node_key(key, widget, 1));
+    native_node* root = cached_tree_root(b, widget);
     if (root) flush_tree_item_states(root, false);
 }
 #endif
