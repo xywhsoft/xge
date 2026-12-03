@@ -33,6 +33,11 @@ bool xuiInternalDocumentViewAccessibleRelation(xui_widget widget, uint64_t sourc
     int source_index, int count, enum xui_native_doc_relation relation,
     int* target_index, uint64_t* target_id);
 #endif
+#if XUI_ENABLE_TABLE_VIEW
+/* Built-in grid only; zero is the root. Custom projections use the bridge's
+ * ordinary enumeration. World coordinates are already normalized by UIA. */
+int xuiInternalTableViewAccessiblePoint(xui_widget, double x, double y, int* index);
+#endif
 enum {
     XUI_NATIVE_WINDOW_PRESENT = 1u,
     XUI_NATIVE_WINDOW_CAN_MAXIMIZE = 2u,

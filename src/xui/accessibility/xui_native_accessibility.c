@@ -1391,11 +1391,27 @@ static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, 
     /* Iterative widget walk: deeply nested documents never consume C stack. */
     w = branch;
     while (w && !xuiInternalContextDestroyPending(context)) {
-        int count = xuiWidgetGetEffectiveVisible(w) ? xuiWidgetGetAccessibleNodeCount(w) : 0;
+        int count = 0, point_index = 0;
+        if (xuiWidgetGetEffectiveVisible(w)) {
+#if XUI_ENABLE_TABLE_VIEW
+            int status = xuiInternalTableViewAccessiblePoint(w, x, y, &point_index);
+            if (status != XUI_ERROR_UNSUPPORTED) {
+                if (status != XUI_OK) point_index = 0;
+                count = point_index > 0 ? 2 : 1;
+            } else
+#endif
+                count = xuiWidgetGetAccessibleNodeCount(w);
+        }
         int clip_checked = 0;
-        for (int i = 0; i < count; i++) {
+        for (int ordinal = 0; ordinal < count; ++ordinal) {
+            /* A merged body hit owns the point. Try only that cell and its
+             * root; logical covered slots remain available through Grid. */
+            int i = point_index > 0 ? (ordinal == 0 ? point_index : 0) : ordinal;
             xui_accessible_node_t a = {.iSize = sizeof(a)};
-            if (xuiWidgetGetAccessibleNode(w, i, &a) != XUI_OK) break;
+            if (xuiWidgetGetAccessibleNode(w, i, &a) != XUI_OK) {
+                if (point_index > 0 && ordinal == 0) continue;
+                break;
+            }
             if (!(a.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) &&
                 contains_point(a.tBounds, x, y)) {
                 if (!clip_checked && (!contains_point(widget_ancestor_clip(w), x, y) ||
@@ -1406,6 +1422,7 @@ static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, 
                 hit_id = a.iId;
                 hit_index = i;
                 hit_depth = depth;
+                if (point_index > 0) break;
             }
         }
         xui_widget child = xuiWidgetGetFirstChild(w);
