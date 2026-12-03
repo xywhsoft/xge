@@ -35,6 +35,22 @@ static void test_bounds_scratch(void)
     xrtMemDebugSnapshot(&after);
     assert(before.AllocCount == after.AllocCount && before.ReallocCount == after.ReallocCount);
 
+    assert(xgeShapeExStrokeWidth(shape,2) == XGE_OK);
+    assert(xgeShapeExStrokeColor(shape,XGE_COLOR_RGBA(255,255,255,255)) == XGE_OK);
+    assert(xgeShapeExStrokeCap(shape,XGE_SHAPE_EX_CAP_BUTT) == XGE_OK);
+    assert(xrtMemDebugFailAfter(0));
+    assert(xgeShapeExGetBounds(shape,0.25f,&bounds) == XGE_OK);
+    assert(bounds.fX == 7 && bounds.fY == -14 && bounds.fW == 7 && bounds.fH == 7);
+    assert(xrtMemDebugFailAfter(-1));
+    assert(xgeShapeExReset(shape) == XGE_OK && xgeShapeExTransformIdentity(shape) == XGE_OK);
+    assert(xgeShapeExAppendSvgPath(shape,"M1 1 L1 1 Z M2 2") == XGE_OK);
+    assert(xgeShapeExGetBounds(shape,0.25f,&bounds) == XGE_OK);
+    assert(bounds.fX == 1 && bounds.fY == 1 && bounds.fW == 1 && bounds.fH == 1);
+    assert(xgeShapeExStrokeCap(shape,XGE_SHAPE_EX_CAP_ROUND) == XGE_OK);
+    assert(xgeShapeExGetBounds(shape,0.25f,&bounds) == XGE_OK);
+    assert(bounds.fX == 0 && bounds.fY == 0 && bounds.fW == 3 && bounds.fH == 3);
+    assert(xgeShapeExStrokeWidth(shape,0) == XGE_OK);
+
     assert(xgeShapeExReset(shape) == XGE_OK);
     assert(xgeShapeExTransformIdentity(shape) == XGE_OK);
     assert(xgeShapeExAppendSvgPath(shape,"M0 0 Q2 4 4 0") == XGE_OK);

@@ -3361,30 +3361,48 @@ static xge_rect_t __xgeShapeExFlatBounds(const xge_shape_ex_flat_path_t* pFlat)
 /* Stream the points that flattening would keep, including the effect of
  * CLOSE on the last accepted point before a subsequent LINE. */
 static int __xgeShapeExLineBounds(xge_shape_ex pShape, xge_shape_ex_matrix_t tMatrix,
-	xge_rect_t* pBounds)
+	xge_rect_t* pBounds, bool* pDrawable)
 {
 	xge_rect_t tBounds = {0};
 	xge_vec2_t tStart = {0};
 	xge_vec2_t tPrevious = {0};
+	xge_vec2_t tStrokePrevious = {0};
 	int iContourPoints = 0;
 	int iPoint = 0;
+	bool bClosed = false, bPair = false, bAwayFromStart = false;
+	bool bDrawable = false;
 	for ( int i = 0; i < pShape->iCommandCount; ++i ) {
 		uint8_t iCommand = pShape->pCommands[i];
 		xge_vec2_t tPoint;
 		if ( iCommand == XGE_SHAPE_EX_CMD_CLOSE ) {
 			if ( !iContourPoints ) continue;
 			tPoint = tStart;
+			bClosed = true;
 		} else {
 			if ( iCommand != XGE_SHAPE_EX_CMD_MOVE_TO && iCommand != XGE_SHAPE_EX_CMD_LINE_TO )
 				return 0;
 			if ( iPoint >= pShape->iPointCount ) return 0;
 			tPoint = __xgeShapeExMatrixPoint(tMatrix, pShape->pPoints[iPoint++]);
 			if ( iCommand == XGE_SHAPE_EX_CMD_MOVE_TO || !iContourPoints ) {
+				bDrawable |= bClosed ? bAwayFromStart : bPair;
+				bClosed = bPair = bAwayFromStart = false;
 				iContourPoints = 0;
 				tStart = tPoint;
 			}
 		}
 		if ( __xgeShapeExFlatSkipPoint(tPrevious, tPoint, iContourPoints) ) continue;
+		if ( pDrawable && !bDrawable ) {
+			if ( !iContourPoints ) {
+				tStrokePrevious = tPoint;
+				bDrawable = pShape->iLineCap != XGE_SHAPE_EX_CAP_BUTT;
+			} else if ( !__xgeShapeExSamePoint(tStrokePrevious, tPoint) ) {
+				bPair = true;
+				/* Closing trims every compacted point equal to the first
+				 * from the tail. A remaining second point must differ. */
+				bAwayFromStart |= !__xgeShapeExSamePoint(tStart, tPoint);
+				tStrokePrevious = tPoint;
+			}
+		}
 		tPrevious = tPoint;
 		if ( iContourPoints < 2 ) ++iContourPoints;
 		if ( iPoint == 1 && iContourPoints == 1 )
@@ -3402,6 +3420,7 @@ static int __xgeShapeExLineBounds(xge_shape_ex pShape, xge_shape_ex_matrix_t tMa
 	if ( tBounds.fW < 0.0f ) tBounds.fW = 0.0f;
 	if ( tBounds.fH < 0.0f ) tBounds.fH = 0.0f;
 	*pBounds = tBounds;
+	if ( pDrawable ) *pDrawable = bDrawable || (bClosed ? bAwayFromStart : bPair);
 	return 1;
 }
 
@@ -12376,6 +12395,23 @@ static xge_rect_t __xgeShapeExExpandBoundsForStroke(
 	xge_shape_ex_matrix_t tMatrix,
 	int bLogicalBounds
 );
+
+static xge_rect_t __xgeShapeExExpandLogicalStrokeBounds(xge_shape_ex pShape,
+	xge_rect_t tBounds, xge_shape_ex_matrix_t tMatrix)
+{
+	float fRadius = pShape->fStrokeWidth * 0.5f;
+	float fExpandX = fRadius;
+	float fExpandY = fRadius;
+	if ( !pShape->bStrokeNonScaling ) {
+		fExpandX *= hypotf(tMatrix.fA, tMatrix.fC);
+		fExpandY *= hypotf(tMatrix.fB, tMatrix.fD);
+	}
+	tBounds.fX -= fExpandX;
+	tBounds.fY -= fExpandY;
+	tBounds.fW += fExpandX * 2.0f;
+	tBounds.fH += fExpandY * 2.0f;
+	return tBounds;
+}
 static xge_rect_t __xgeShapeExMaskCombineBounds(xge_rect_t tSource, xge_rect_t tMask, int iMethod);
 static int __xgeShapeExSceneGetBoundsInternalEx(
 	xge_shape_ex_scene pScene,
@@ -12429,10 +12465,18 @@ static int __xgeShapeExGetBoundsInternalEx(
 	tMatrix = __xgeShapeExMatrixMul(tParent, pShape->tTransform);
 	const int bStroke = pShape->fStrokeWidth > 0.0f &&
 		__xgeShapeExStrokeVisible(pShape, pShape->iStrokeColor);
-	if ( !pShape->bTrimPath && !bStroke &&
-	     (!bIncludeDecorations || (!pShape->bClipRect && !pShape->iClipShapeCount &&
+	bool bDrawable = false;
+	if ( !pShape->bTrimPath &&
+	     (!bIncludeDecorations || (!bStroke && !pShape->bClipRect && !pShape->iClipShapeCount &&
 		pShape->iMaskTargetType == XGE_SHAPE_EX_MASK_TARGET_NONE)) &&
-	     __xgeShapeExLineBounds(pShape, tMatrix, pBounds) ) return XGE_OK;
+	     __xgeShapeExLineBounds(pShape, tMatrix, pBounds, bStroke ? &bDrawable : NULL) ) {
+		if ( bDrawable ) {
+			float fScale = pShape->bStrokeNonScaling ? 1.0f : __xgeShapeExMatrixStrokeScale(tMatrix);
+			if ( !(pShape->fStrokeWidth * fScale <= 0.0f) )
+				*pBounds = __xgeShapeExRectUnion(*pBounds, __xgeShapeExExpandLogicalStrokeBounds(pShape, *pBounds, tMatrix));
+		}
+		return XGE_OK;
+	}
 	if ( pShape->bTrimPath ) {
 		iRet = __xgeShapeExFlattenTrimmedPath(
 			pShape, tMatrix, fTolerance, 1, &tFlat
@@ -12877,21 +12921,7 @@ static xge_rect_t __xgeShapeExExpandBoundsForStroke(
 		return tBounds;
 	}
 	if ( bLogicalBounds ) {
-		float fExpandX;
-		float fExpandY;
-
-		if ( pShape->bStrokeNonScaling ) {
-			fExpandX = fStrokeWidth * 0.5f;
-			fExpandY = fExpandX;
-		} else {
-			fExpandX = pShape->fStrokeWidth * 0.5f * hypotf(tMatrix.fA, tMatrix.fC);
-			fExpandY = pShape->fStrokeWidth * 0.5f * hypotf(tMatrix.fB, tMatrix.fD);
-		}
-		tBounds.fX -= fExpandX;
-		tBounds.fY -= fExpandY;
-		tBounds.fW += fExpandX * 2.0f;
-		tBounds.fH += fExpandY * 2.0f;
-		return tBounds;
+		return __xgeShapeExExpandLogicalStrokeBounds(pShape, tBounds, tMatrix);
 	}
 	if ( !pShape->bStrokeNonScaling ) {
 		return __xgeShapeExExpandBoundsForTransformedStrokeOutlines(
