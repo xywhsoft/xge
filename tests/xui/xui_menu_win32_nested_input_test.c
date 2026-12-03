@@ -181,6 +181,71 @@ static int enabled_between_press_and_release(fixture_t* f)
 	return 1;
 }
 
+enum { LAST_LONG_ROW = 47, LONG_ROW_VALUE = 70 };
+
+static int open_long_leaf(fixture_t* f)
+{
+	xui_menu_item_t items[LAST_LONG_ROW + 1];
+	for (int i = 0; i <= LAST_LONG_ROW; ++i) {
+		items[i] = (xui_menu_item_t){.sText = "Command", .iType = XUI_MENU_ITEM_NORMAL,
+			.iValue = LONG_ROW_VALUE + i};
+	}
+	items[KEEP].iState = items[LAST_LONG_ROW].iState = XUI_MENU_ITEM_ENABLED;
+	items[2] = (xui_menu_item_t){.iType = XUI_MENU_ITEM_SEPARATOR};
+	OK(xuiMenuSetItems(f->leaf, items, LAST_LONG_ROW + 1));
+	return open_leaf(f);
+}
+
+static int long_row_visible(fixture_t* f, int index, int expected)
+{
+	xui_widget popup = xuiMenuGetPopupWidget(f->leaf);
+	xui_rect_t row = xuiMenuGetItemRect(f->leaf, index);
+	xui_rect_t viewport = xuiPopupGetViewportRect(popup);
+	float offset;
+	OK(xuiPopupGetScroll(popup, NULL, &offset));
+	CHECK(row.fH > 0 && viewport.fH > row.fH);
+	printf("  row %d: Y=[%d, %d), visible Y=[%.0f, %.0f)\n",
+		index, row.fY, row.fY + row.fH, offset, offset + viewport.fH);
+	if (expected) {
+		CHECK(row.fY >= offset && row.fY + row.fH <= offset + viewport.fH);
+	} else {
+		CHECK(row.fY + row.fH <= offset || row.fY >= offset + viewport.fH);
+	}
+	return 1;
+}
+
+static int disable_highlight_reveals_later_row(fixture_t* f)
+{
+	CHECK(open_long_leaf(f));
+	CHECK(xuiMenuGetHoverIndex(f->leaf) == KEEP && long_row_visible(f, LAST_LONG_ROW, 0));
+	OK(xuiMenuSetItemState(f->leaf, KEEP, XUI_MENU_ITEM_ENABLED, 0));
+	CHECK(xuiMenuGetHoverIndex(f->leaf) == LAST_LONG_ROW && f->calls == 0);
+	CHECK(xuiMenuIsOpen(f->leaf) && xuiGetFocusWidget(f->context) == f->leaf);
+	CHECK(long_row_visible(f, LAST_LONG_ROW, 1));
+	CHECK(key(f, XUI_KEY_ENTER, VK_RETURN));
+	CHECK(f->calls == 1 && f->selected == f->leaf && f->index == LAST_LONG_ROW &&
+		f->value == LONG_ROW_VALUE + LAST_LONG_ROW && f->settled);
+	return 1;
+}
+
+static int disable_highlight_reveals_wrapped_row(fixture_t* f)
+{
+	CHECK(open_long_leaf(f));
+	CHECK(key(f, XUI_KEY_END, VK_END));
+	CHECK(xuiMenuGetHoverIndex(f->leaf) == LAST_LONG_ROW && long_row_visible(f, KEEP, 0));
+	OK(xuiMenuSetItemState(f->leaf, LAST_LONG_ROW, XUI_MENU_ITEM_ENABLED, 0));
+	CHECK(xuiMenuGetHoverIndex(f->leaf) == KEEP && f->calls == 0);
+	CHECK(long_row_visible(f, KEEP, 1));
+	OK(xuiMenuSetItemState(f->leaf, KEEP, XUI_MENU_ITEM_ENABLED, 0));
+	CHECK(xuiMenuGetHoverIndex(f->leaf) == -1 && xuiGetFocusWidget(f->context) == f->leaf);
+	CHECK(key(f, XUI_KEY_ENTER, VK_RETURN));
+	CHECK(xuiMenuIsOpen(f->leaf) && f->calls == 0);
+	CHECK(key(f, XUI_KEY_ESCAPE, VK_ESCAPE));
+	CHECK(!xuiMenuIsOpen(f->leaf) && !xuiMenuIsOpen(f->child) && !xuiMenuIsOpen(f->menu));
+	CHECK(xuiGetFocusWidget(f->context) == f->owner && f->calls == 0);
+	return 1;
+}
+
 static int run(HWND window)
 {
 	const struct { const char* name; int (*test)(fixture_t*); } cases[] = {
@@ -188,6 +253,8 @@ static int run(HWND window)
 		{"disabled row stays disabled through release", disabled_release},
 		{"enabled click commits once with settled state in inherited callback", enabled_release},
 		{"enabling a disabled press requires a fresh click", enabled_between_press_and_release},
+		{"disabling highlight reveals the next enabled row before Enter", disable_highlight_reveals_later_row},
+		{"disabling highlight wraps visibly and handles no enabled rows", disable_highlight_reveals_wrapped_row},
 	};
 	int failures = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {

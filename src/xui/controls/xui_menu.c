@@ -2836,6 +2836,13 @@ static int __xuiMenuSetItemStateOperation(xui_context pContext, xui_widget pWidg
 		if ( iIndex == pData->iHover ) pData->iHover = __xuiMenuNextEnabled(pData, iIndex, 1);
 	}
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK && pData->iHover != iOldHover && pData->iHover >= 0 ) {
+		const int iNext = pData->iHover;
+		iRet = __xuiMenuEnsureItemVisible(pData, iNext);
+		/* Revealing a row can arrange the popup and reenter Menu. */
+		if ( !__xuiMenuItemStateCurrent(pContext, pWidget, pData, iGeneration, iIndex, iNew) ||
+		     (iRet != XUI_OK && pData->iHover != iNext) ) return iRet;
+	}
 	if ( iRet != XUI_OK ) {
 		pData->arrItems[iIndex].iState = iOld;
 		pData->iHover = iOldHover;
