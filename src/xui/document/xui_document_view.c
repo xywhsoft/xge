@@ -82,6 +82,36 @@ doc_view_data* doc_view_get(xui_widget widget)
 {
     return doc_view_lookup(widget, NULL);
 }
+
+typedef struct doc_view_link_cursor {
+    uint64_t slots[DOC_MAX_DEPTH];
+    unsigned depth;
+} doc_view_link_cursor;
+
+/* The editor embeds doc_view_data but does not participate in link traversal. */
+typedef struct doc_view_link_data {
+    doc_view_data view;
+    doc_view_link_cursor cursor;
+    xui_doc_range_t range;
+    xui_doc_node_id node;
+    uint64_t last_slot;
+    int enter_held, reveal_pending;
+} doc_view_link_data;
+
+static doc_view_link_data* doc_view_links(doc_view_data* v)
+{
+    return xuiWidgetGetType(v->widget) == xuiWidgetFindType(
+        xuiWidgetGetContext(v->widget), "document-view") ? (doc_view_link_data*)v : NULL;
+}
+
+static void doc_view_clear_link(doc_view_data* v)
+{
+    doc_view_link_data* links = doc_view_links(v);
+    if (!links || !links->node) return;
+    links->node = 0;
+    links->reveal_pending = 0;
+    (void)xuiWidgetInvalidate(v->widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
 void doc_view_find_invalidate(doc_view_data* v)
 {
     free(v->find_matches); v->find_matches = NULL;
@@ -241,6 +271,7 @@ static void doc_view_changed_impl(xui_document document, xui_document_change_set
     (void)document;
     doc_view_cancel_pointer(v, !v->replaying_input);
     if (!doc_view_data_alive(v->widget, v)) return;
+    doc_view_clear_link(v);
     content = xuiWidgetGetContentRect(v->widget);
     screen_y = fmin(20, content.fH / 4);
     if (changes && (changes->flags & XUI_DOC_CHANGE_STYLE) &&
@@ -364,6 +395,7 @@ static int doc_view_set_document(xui_widget widget, xui_document document)
     xrtownershipscope mutation={0};if(!xrtOwnershipMutationBegin(&mutation))abort();
     v->document = document; v->subscription = subscription; v->scroll_x = v->scroll_y = 0; v->needs_sync = 0;
     doc_model_mutation_end(&mutation);
+    doc_view_clear_link(v);
     if (old) doc_unsubscribe_native(old, oldSubscription);
     /* A different Document can reuse semantic ids. Disconnect its old OS
      * providers before publishing any new selection or callback. */
@@ -623,6 +655,206 @@ static int doc_view_set_scroll(doc_view_data* v, double x, double y)
     v->scroll_x = next_x; v->scroll_y = next_y;
     return xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
+
+static int doc_view_link_piece(const doc_node* node)
+{
+    return (node->attrs->iMarks & XUI_DOC_LINK) &&
+        (node->kind == XUI_DOC_IMAGE || (node->kind == XUI_DOC_TEXT && doc_seq_size(node->text)));
+}
+
+/* Markdown flattens link labels into inline atoms. Its source-ordered syntax
+ * records still identify the owning link, including reference/image labels. */
+static uint64_t doc_view_link_owner(doc_state* state, const doc_node* node)
+{
+    doc_node_source_range range;
+    xui_doc_inline_syntax_t syntax;
+    uint64_t low = 0, high = doc_seq_size(state->inline_syntax) / sizeof(syntax), index;
+    if (!high) return DOC_NONE;
+    if (!doc_view_link_piece(node) && node->kind != XUI_DOC_SOFT_BREAK && node->kind != XUI_DOC_HARD_BREAK)
+        return DOC_NONE;
+    doc_node_source_range_get(state, node, &range);
+    if (node->kind == XUI_DOC_IMAGE && range.syntax_start != DOC_NONE && range.syntax_end != DOC_NONE) {
+        range.source_start = range.syntax_start;
+        range.source_end = range.syntax_end;
+    }
+    if (range.source_start == DOC_NONE || range.source_end == DOC_NONE) return DOC_NONE;
+    while (low < high) {
+        uint64_t mid = low + (high - low) / 2;
+        if (doc_seq_read_syntax(state->inline_syntax, mid, &syntax) != XUI_OK) return DOC_NONE;
+        if (syntax.iSourceStart <= range.source_start) low = mid + 1;
+        else high = mid;
+    }
+    if (!low) return DOC_NONE;
+    for (index = low - 1; ; index = syntax.iParentIndex) {
+        if (doc_seq_read_syntax(state->inline_syntax, index, &syntax) != XUI_OK) return DOC_NONE;
+        if (syntax.iKind == XUI_DOC_SYNTAX_LINK && syntax.iContentStart <= range.source_start &&
+            range.source_end <= syntax.iContentEnd) return index;
+        if (syntax.iParentIndex >= index) return DOC_NONE;
+    }
+}
+
+static const doc_node* doc_view_link_child(doc_state* state, const doc_node* node, uint64_t slot)
+{
+    return doc_index_get(state->index, doc_seq_get_id(node->children, slot));
+}
+
+/* Walk semantic child slots, not renderer blocks. Retaining the path avoids
+ * re-scanning earlier siblings on each Tab in large documents. */
+static const doc_node* doc_view_link_step(doc_state* state, doc_view_link_cursor* cursor,
+    const doc_node* node, int reverse)
+{
+    uint64_t count = doc_seq_size(node->children);
+    if (count && cursor->depth < DOC_MAX_DEPTH) {
+        uint64_t slot = reverse ? count - 1 : 0;
+        cursor->slots[cursor->depth++] = slot;
+        return doc_view_link_child(state, node, slot);
+    }
+    while (cursor->depth) {
+        node = doc_index_get(state->index, node->parent);
+        uint64_t* slot = &cursor->slots[cursor->depth - 1];
+        if (reverse ? *slot > 0 : *slot + 1 < doc_seq_size(node->children)) {
+            *slot = reverse ? *slot - 1 : *slot + 1;
+            return doc_view_link_child(state, node, *slot);
+        }
+        --cursor->depth;
+    }
+    return NULL;
+}
+
+static xui_doc_position_t doc_view_link_edge(xui_document_snapshot snapshot,
+    const doc_node* node, uint64_t slot, int last)
+{
+    int text = node->kind == XUI_DOC_TEXT;
+    return (xui_doc_position_t){.iSize = sizeof(xui_doc_position_t),
+        .iDocumentId = snapshot->identity, .iRevision = snapshot->revision,
+        .iNodeId = text ? node->id : node->parent,
+        .iOffset = text ? (last ? doc_seq_size(node->text) : 0) : slot + last,
+        .iKind = text ? XUI_DOC_POSITION_TEXT : XUI_DOC_POSITION_GAP,
+        .iAffinity = last ? XUI_DOC_BEFORE : XUI_DOC_AFTER};
+}
+
+static int doc_view_reveal_link(doc_view_data* v, const xui_doc_range_t* range)
+{
+    xui_widget widget = v->widget;
+    xui_document_snapshot snapshot = v->renderer->snapshot;
+    xui_doc_rect_t rect;
+    uint64_t count = 0;
+    int result = doc_view_layout(v);
+    if (result != XUI_OK) return result;
+    if (!doc_view_data_alive(widget, v) || v->renderer->snapshot != snapshot ||
+        v->renderer->mode != XUI_DOC_VISUAL) return XUI_OK;
+    result = xuiDocumentRendererGetRangeRects(v->renderer, range, &rect, 1, &count);
+    if (result != XUI_OK || !count) return result;
+    xui_rect_t content = xuiWidgetGetContentRect(widget);
+    if (!v->desc.bAutoHeight && content.fW > 0 && content.fH > 0) {
+        double x = fmin(rect.x, fmax(v->scroll_x, rect.x + rect.width + 1 - content.fW));
+        double y = fmin(rect.y, fmax(v->scroll_y, rect.y + rect.height + 1 - content.fH));
+        if (x != v->scroll_x || y != v->scroll_y) result = doc_view_set_scroll(v, x, y);
+    }
+#if XUI_ENABLE_SCROLL_VIEW
+    if (v->desc.bAutoHeight && result == XUI_OK) {
+        xui_widget_type type = xuiWidgetFindType(xuiWidgetGetContext(widget), "scrollview");
+        for (xui_widget host = xuiWidgetGetParent(widget); type && host; host = xuiWidgetGetParent(host)) {
+            if (!xuiWidgetIsType(host, type)) continue;
+            xui_widget space = xuiScrollViewGetContentWidget(host), scan = widget;
+            xui_rect_t target = {content.fX + (float)(rect.x - v->scroll_x),
+                content.fY + (float)(rect.y - v->scroll_y), (float)rect.width, (float)rect.height};
+            while (scan && scan != space) {
+                xui_rect_t local = xuiWidgetGetRect(scan);
+                target.fX += local.fX; target.fY += local.fY;
+                scan = xuiWidgetGetParent(scan);
+            }
+            if (scan) {
+                xui_rect_t viewport = xuiScrollViewGetViewportRect(host);
+                target.fW = fminf(target.fW + 1, viewport.fW);
+                target.fH = fminf(target.fH + 1, viewport.fH);
+                result = xuiScrollViewEnsureRectVisible(host, target);
+                if (result != XUI_OK || !doc_view_data_alive(widget, v) ||
+                    v->renderer->snapshot != snapshot || xuiGetFocusWidget(xuiWidgetGetContext(widget)) != widget)
+                    break;
+            }
+        }
+    }
+#endif
+    return result;
+}
+
+static int doc_view_focus_link(doc_view_link_data* links, int reverse, int entering)
+{
+    doc_view_data* v = &links->view;
+    xui_widget widget = v->widget;
+    doc_view_link_cursor cursor = {0};
+    const doc_node *node, *parent, *first, *last;
+    int result = doc_view_sync(v);
+    if (result != XUI_OK) return result;
+    xui_document_snapshot snapshot = v->renderer->snapshot;
+    doc_state* state = snapshot->state;
+    if (links->node) {
+        cursor = links->cursor;
+        if (!reverse) cursor.slots[cursor.depth - 1] = links->last_slot;
+        parent = doc_index_get(state->index, doc_index_get(state->index, links->node)->parent);
+        node = doc_view_link_child(state, parent, cursor.slots[cursor.depth - 1]);
+    } else node = doc_index_get(state->index, DOC_ROOT);
+    while ((node = doc_view_link_step(state, &cursor, node, reverse)) != NULL) {
+        if (doc_view_link_piece(node)) break;
+    }
+    if (!node) { doc_view_clear_link(v); return XUI_OK; }
+    parent = doc_index_get(state->index, node->parent);
+    uint64_t a = cursor.slots[cursor.depth - 1], b = a;
+    uint64_t owner = doc_view_link_owner(state, node);
+    first = last = node;
+    if (owner != DOC_NONE) {
+        uint64_t count = doc_seq_size(parent->children);
+        while (a > 0) {
+            const doc_node* prev = doc_view_link_child(state, parent, a - 1);
+            if (doc_view_link_owner(state, prev) != owner) break;
+            --a; first = prev;
+        }
+        while (b + 1 < count) {
+            const doc_node* next = doc_view_link_child(state, parent, b + 1);
+            if (doc_view_link_owner(state, next) != owner) break;
+            ++b; last = next;
+        }
+        /* Select the same callback atom in either direction. Breaks are
+         * included in geometry, but are not themselves activation targets. */
+        for (uint64_t i = a; i <= b; ++i) {
+            const doc_node* piece = doc_view_link_child(state, parent, i);
+            if (doc_view_link_piece(piece)) { node = piece; break; }
+        }
+    }
+    xui_doc_range_t range = {doc_view_link_edge(snapshot, first, a, 0),
+        doc_view_link_edge(snapshot, last, b, 1)};
+    xui_doc_node_id id = node->id;
+    /* The ScrollView's focus bubble reveals the widget as a whole. Reveal
+     * the link after that pass when entering an auto-height document. */
+    int defer_reveal = entering && v->desc.bAutoHeight;
+    if (!defer_reveal) result = doc_view_reveal_link(v, &range);
+    if (result != XUI_OK || !doc_view_data_alive(widget, v) || v->renderer->snapshot != snapshot ||
+        v->renderer->mode != XUI_DOC_VISUAL || (!v->desc.onActivate && !v->onActivateOwned) ||
+        xuiGetFocusWidget(xuiWidgetGetContext(widget)) != widget)
+        return result;
+    cursor.slots[cursor.depth - 1] = a;
+    links->cursor = cursor; links->last_slot = b;
+    links->range = range; links->node = id;
+    links->reveal_pending = defer_reveal;
+    result = xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+    return result == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : result;
+}
+
+static int doc_view_update_links(xui_widget widget, float delta, void* user)
+{
+    int result = doc_view_update(widget, delta, user);
+    doc_view_data* v = result == XUI_OK ? doc_view_get(widget) : NULL;
+    doc_view_link_data* links = v ? doc_view_links(v) : NULL;
+    if (links && links->reveal_pending) {
+        links->reveal_pending = 0;
+        if (xuiGetFocusWidget(xuiWidgetGetContext(widget)) == widget) {
+            xui_doc_range_t range = links->range;
+            result = doc_view_reveal_link(v, &range);
+        }
+    }
+    return result;
+}
 XUI_API int xuiDocumentViewSetScroll(xui_widget widget, double x, double y)
 {
     doc_view_data* v = doc_view_get(widget); int result;
@@ -833,6 +1065,7 @@ XUI_API int xuiDocumentViewSetMode(xui_widget widget, uint32_t mode)
     same_text_domain = v->renderer->mode != XUI_DOC_VISUAL && mode != XUI_DOC_VISUAL;
     result = xuiDocumentRendererSetMode(v->renderer, mode);
     if (result != XUI_OK) return result;
+    doc_view_clear_link(v);
     if (scope_result == XUI_OK) {
         if (v->find_scope_active) v->find_scope = mapped_scope;
         doc_view_find_invalidate(v);
@@ -1162,6 +1395,42 @@ int doc_view_measure(xui_widget widget, xui_vec2_t constraint, xui_vec2_t* size,
     size->fX = (float)width; size->fY = v->desc.bAutoHeight ? (float)fmax(20, bounds.height) : 240;
     return XUI_OK;
 }
+static int doc_view_paint_link(doc_view_data* v, xui_draw_context draw, xui_rect_t content)
+{
+    doc_view_link_data* links = doc_view_links(v);
+    xui_document_renderer r = v->renderer;
+    if (!links || !links->node || !r->proxy->drawRectStroke ||
+        xuiGetFocusWidget(xuiWidgetGetContext(v->widget)) != v->widget) return XUI_OK;
+    size_t block = doc_render_find(r, links->node);
+    if (block == SIZE_MAX || block < doc_render_block_at(r, v->scroll_y) ||
+        block > doc_render_block_at(r, v->scroll_y + content.fH)) return XUI_OK;
+    uint32_t color = doc_view_style_color(v->widget, "document.border.focus_color", r->desc.iLinkColor);
+    if (!color) color = r->desc.iTextColor;
+    xui_doc_rect_t local[8], *rects = local;
+    uint64_t count;
+    int result = xuiDocumentRendererGetRangeRects(r, &links->range, local, 8, &count);
+    if (result != XUI_OK) return result;
+    if (count > 8) {
+        if (count > SIZE_MAX / sizeof(*rects)) return XUI_DOC_ERROR_LIMIT;
+        rects = malloc((size_t)count * sizeof(*rects));
+        if (!rects) return XUI_ERROR_OUT_OF_MEMORY;
+        uint64_t capacity = count;
+        result = xuiDocumentRendererGetRangeRects(r, &links->range, rects, capacity, &count);
+        if (count > capacity) count = capacity;
+    }
+    for (uint64_t i = 0; result == XUI_OK && i < count; ++i) {
+        xui_rect_t rect = {content.fX + (float)(rects[i].x - v->scroll_x),
+            content.fY + (float)(rects[i].y - v->scroll_y), (float)rects[i].width, (float)rects[i].height};
+        rect = xuiInternalRectIntersect(rect, content);
+        if (rect.fW > 1 && rect.fH > 1) {
+            rect.fX += .5f; rect.fY += .5f; rect.fW -= 1; rect.fH -= 1;
+            result = r->proxy->drawRectStroke(r->proxy, draw, rect, 1, color);
+        }
+    }
+    if (rects != local) free(rects);
+    return result;
+}
+
 int doc_view_render(xui_widget widget, xui_draw_context draw, uint32_t state, void* user)
 {
     doc_view_data* v = doc_view_get(widget); xui_rect_t content; int result;
@@ -1186,6 +1455,7 @@ int doc_view_render(xui_widget widget, xui_draw_context draw, uint32_t state, vo
         v->renderer->table_selection_color);
     memset(&v->renderer->table_selection, 0, sizeof(v->renderer->table_selection));
     v->renderer->find_matches = NULL; v->renderer->find_count = 0;
+    if (result == XUI_OK) result = doc_view_paint_link(v, draw, content);
     return result == XUI_OK ? doc_view_paint_border(v, draw, content) : result;
 }
 static void doc_view_table_drag(doc_view_data* v, const xui_doc_cell_hit_t* hit)
@@ -1384,6 +1654,40 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
     xui_rect_t world; xui_doc_position_t hit;
     (void)user;
     if (!v || !event) return XUI_ERROR_INVALID_ARGUMENT;
+    if (is_base_view && event->pTarget == widget) {
+        doc_view_link_data* links = (doc_view_link_data*)v;
+        uint32_t modifiers = event->iModifiers & (XUI_MOD_SHIFT | XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER);
+        int enabled = v->renderer->mode == XUI_DOC_VISUAL && (v->desc.onActivate || v->onActivateOwned);
+        if (event->iType == XUI_EVENT_BLUR ||
+            (event->iType == XUI_EVENT_KEY_UP && event->iKey == XUI_KEY_ENTER)) links->enter_held = 0;
+        if (event->iType == XUI_EVENT_BLUR ||
+            (event->iType == XUI_EVENT_POINTER_DOWN && (event->iButton == XUI_POINTER_BUTTON_LEFT || !event->iButton)) ||
+            (event->iType == XUI_EVENT_ENABLED_CHANGED && !xuiWidgetGetEffectiveEnabled(widget)) ||
+            (event->iType == XUI_EVENT_VISIBLE_CHANGED && !xuiWidgetGetEffectiveVisible(widget)))
+            doc_view_clear_link(v);
+        if (xuiGetFocusWidget(xuiWidgetGetContext(widget)) == widget) {
+            if (enabled && event->iType == XUI_EVENT_FOCUS && !(event->iFlags & XUI_INTERNAL_EVENT_FOCUS_POINTER) &&
+                !(modifiers & ~XUI_MOD_SHIFT)) {
+                result = doc_view_focus_link(links, !!(modifiers & XUI_MOD_SHIFT), 1);
+                return result == XUI_EVENT_DISPATCH_STOP ? XUI_OK : result;
+            }
+            if (event->iType == XUI_EVENT_KEY_DOWN && event->iKey == XUI_KEY_TAB &&
+                enabled && !(modifiers & ~XUI_MOD_SHIFT))
+                return doc_view_focus_link(links, !!(modifiers & XUI_MOD_SHIFT), 0);
+            if (event->iType == XUI_EVENT_KEY_DOWN && event->iKey == XUI_KEY_ENTER && !modifiers) {
+                if (event->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) {
+                    if (links->enter_held || (enabled && links->node)) return XUI_EVENT_DISPATCH_STOP;
+                } else if (enabled && links->node) {
+                    xui_document_snapshot retained = v->renderer->snapshot;
+                    links->enter_held = 1;
+                    xuiDocumentSnapshotRetain(retained);
+                    result = doc_view_activate(v, retained, links->node);
+                    xuiDocumentSnapshotRelease(retained);
+                    return result == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : result;
+                }
+            }
+        }
+    }
     world = xuiWidgetGetWorldRect(widget);
     if (event->iType == XUI_EVENT_KEY_DOWN &&
         (event->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SHIFT)) ==
@@ -1608,8 +1912,9 @@ int doc_view_init(xui_widget widget, void* data, const void* create, void* user)
     v->base_renderer = v->renderer->desc;
     result = xuiDocumentViewSetDocument(widget, desc->pDocument);
     if (result != XUI_OK) { xuiDocumentRendererRelease(v->renderer); v->renderer = NULL; return result; }
-    xuiWidgetSetFocusable(widget, !desc->bDisableSelection || !desc->bAutoHeight);
-    xuiWidgetSetTabStop(widget, !desc->bDisableSelection || !desc->bAutoHeight);
+    int focusable = !desc->bDisableSelection || !desc->bAutoHeight || (doc_view_links(v) && desc->onActivate);
+    xuiWidgetSetFocusable(widget, focusable);
+    xuiWidgetSetTabStop(widget, focusable);
     result = doc_view_register_edit(widget, 0);
     if (result == XUI_OK) result = xuiWidgetSetCancelAction(widget, doc_view_cancel_action, NULL);
     if (result == XUI_OK) result = xuiWidgetSetEventCallback(widget, doc_view_event, NULL);
@@ -1676,16 +1981,23 @@ XUI_API int xuiDocumentViewSetActivateOwned(xui_widget widget,xui_doc_view_activ
     doc_view_data* view=doc_view_get(widget);if(!view)return XUI_ERROR_INVALID_ARGUMENT;
     xui_callback_update_t update={0};int status=xuiInternalCallbackUpdateBegin(widget,&view->onActivateOwned,callback!=NULL,user,owner,&update);
     if(status!=XUI_OK)return status;
+    int was_interactive = view->onActivateOwned || view->desc.onActivate;
     view->onActivateOwned=callback;view->activateUser=user;view->desc.onActivate=NULL;
-    xuiInternalCallbackUpdatePublish(&update);return xuiInternalCallbackUpdateEnd(&update,XUI_OK);
+    xuiInternalCallbackUpdatePublish(&update);
+    if (!callback) doc_view_clear_link(view);
+    if (was_interactive != (callback != NULL) && view->desc.bAutoHeight && view->desc.bDisableSelection && doc_view_links(view)) {
+        status = xuiWidgetSetTabStop(widget, callback != NULL);
+        if (status == XUI_OK) status = xuiWidgetSetFocusable(widget, callback != NULL);
+    }
+    return xuiInternalCallbackUpdateEnd(&update,status);
 }
 XUI_API xui_widget_type xuiDocumentViewGetType(xui_context context)
 {
     xui_widget_type type = xuiWidgetFindType(context, "document-view"); xui_widget_type_desc_t desc = {0};
     if (type) return type;
-    desc.iSize = sizeof(desc); desc.sName = "document-view"; desc.pParent = xuiWidgetGetBaseType(); desc.iTypeDataSize = sizeof(doc_view_data);
+    desc.iSize = sizeof(desc); desc.sName = "document-view"; desc.pParent = xuiWidgetGetBaseType(); desc.iTypeDataSize = sizeof(doc_view_link_data);
     desc.onInit = doc_view_init; desc.onDestroy = doc_view_destroy; desc.onContentMeasure = doc_view_measure; desc.onCacheRender = doc_view_render;
-    desc.onUpdate = doc_view_update;
+    desc.onUpdate = doc_view_update_links;
     desc.iFlags = XUI_WIDGET_TYPE_DEFAULT_LAYOUT | XUI_WIDGET_TYPE_DEFAULT_CACHE_POLICY;
     desc.tLayout.iLayoutType = XUI_LAYOUT_MANUAL; desc.tLayout.iWidthMode = XUI_SIZE_FILL; desc.tLayout.iHeightMode = XUI_SIZE_CONTENT;
     desc.tLayout.iFlowMode = XUI_FLOW_BLOCK; desc.tLayout.iOverflow = XUI_OVERFLOW_HIDDEN;

@@ -25,7 +25,34 @@ typedef struct {
     xui_widget root, view;
     unsigned bubbled;
     int target_key;
+    unsigned activations;
+    xui_doc_node_id activated_node;
+    char destination[80];
+    xui_document replace_on_activate;
 } fixture;
+
+static unsigned focus_strokes;
+static xui_draw_rect_stroke_proc original_stroke;
+#define LINK_FOCUS_COLOR XUI_COLOR_RGBA(173, 91, 51, 255)
+
+static int record_stroke(xui_proxy proxy, xui_draw_context draw, xui_rect_t rect, float width, uint32_t color)
+{
+    if (color == LINK_FOCUS_COLOR && rect.fH > 1 && rect.fW > 1) ++focus_strokes;
+    return original_stroke(proxy, draw, rect, width, color);
+}
+
+static void activate(xui_widget widget, xui_doc_node_id node, const char* destination, void* user)
+{
+    fixture* f = user;
+    ++f->activations;
+    f->activated_node = node;
+    snprintf(f->destination, sizeof(f->destination), "%s", destination);
+    if (f->replace_on_activate) {
+        xui_document replacement = f->replace_on_activate;
+        f->replace_on_activate = NULL;
+        REQUIRE(xuiDocumentViewSetDocument(widget, replacement) == XUI_OK);
+    }
+}
 
 static int parent_event(xui_widget widget, const xui_event_t* event, void* user)
 {
@@ -42,6 +69,12 @@ static int target_key(xui_widget widget, const xui_event_t* event, void* user)
     return XUI_OK;
 }
 
+static void pump(fixture* f)
+{
+    REQUIRE(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
+    REQUIRE(xuiDispatchPendingEvents(f->context) == XUI_OK);
+}
+
 static void key(fixture* f, UINT vk, int expected, UINT modifier, unsigned repeats)
 {
     BYTE saved[256], state[256] = {0};
@@ -54,12 +87,14 @@ static void key(fixture* f, UINT vk, int expected, UINT modifier, unsigned repea
     if (modifier) state[modifier] = 0x80;
     REQUIRE(SetKeyboardState(state));
     SendMessageW(f->window, WM_KEYDOWN, vk, bits);
-    for (unsigned i = 0; i < repeats; ++i)
+    if (vk == VK_RETURN) SendMessageW(f->window, WM_CHAR, '\r', bits);
+    for (unsigned i = 0; i < repeats; ++i) {
         SendMessageW(f->window, WM_KEYDOWN, vk, bits | 0x40000000u);
+        if (vk == VK_RETURN) SendMessageW(f->window, WM_CHAR, '\r', bits | 0x40000000u);
+    }
     SendMessageW(f->window, WM_KEYUP, vk, bits | 0xc0000000u);
     REQUIRE(SetKeyboardState(saved));
-    REQUIRE(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
-    REQUIRE(xuiDispatchPendingEvents(f->context) == XUI_OK);
+    pump(f);
     if (expected) CHECK(f->target_key == expected);
 }
 
@@ -68,6 +103,57 @@ static xui_doc_rect_t scroll(fixture* f)
     xui_doc_rect_t position = {0};
     REQUIRE(xuiDocumentViewGetScroll(f->view, &position.x, &position.y) == XUI_OK);
     return position;
+}
+
+static void focus(fixture* f, xui_widget widget)
+{
+    REQUIRE(xuiSetFocusWidget(f->context, widget) == XUI_OK);
+    REQUIRE(xuiDispatchPendingEvents(f->context) == XUI_OK);
+}
+
+static xui_widget tab_neighbor(fixture* f, int tab_index)
+{
+    xui_widget widget;
+    REQUIRE(xuiWidgetCreate(f->context, &widget) == XUI_OK);
+    REQUIRE(xuiWidgetSetFocusable(widget, 1) == XUI_OK);
+    REQUIRE(xuiWidgetSetTabStop(widget, 1) == XUI_OK);
+    REQUIRE(xuiWidgetSetTabIndex(widget, tab_index) == XUI_OK);
+    REQUIRE(xuiWidgetAddChild(f->root, widget) == XUI_OK);
+    REQUIRE(xuiWidgetSetRect(widget, (xui_rect_t){20, 160 + 20 * (tab_index == 3), 100, 18}) == XUI_OK);
+    return widget;
+}
+
+static void link_enter(fixture* f, const char* destination, unsigned repeats)
+{
+    unsigned before = f->activations, bubbled = f->bubbled;
+    key(f, VK_RETURN, 0, 0, repeats);
+    CHECK(f->activations == before + 1 && !strcmp(f->destination, destination));
+    CHECK(f->bubbled == bubbled);
+}
+
+static void paint_links(fixture* f, xui_surface surface, int expected)
+{
+    xui_rect_i_t damage = {0, 0, WIDTH, HEIGHT};
+    focus_strokes = 0;
+    REQUIRE(xuiRender(f->context, surface, &damage, 1) == XUI_OK);
+    CHECK((focus_strokes > 0) == expected);
+}
+
+static LPARAM first_link_point(fixture* f)
+{
+    xui_rect_t world = xuiWidgetGetWorldRect(f->view);
+    for (int y = 8; y < VIEW_HEIGHT; ++y) {
+        for (int x = 6; x < 42; ++x) {
+            xui_doc_position_t hit;
+            int wx = (int)world.fX + x, wy = (int)world.fY + y;
+            if (xuiDocumentViewHitTest(f->view, x, y, &hit) == XUI_OK &&
+                hit.iKind == XUI_DOC_POSITION_TEXT && hit.iOffset == 2 &&
+                xuiQueryCursor(f->context, wx, wy) == XUI_CURSOR_HAND)
+                return MAKELPARAM(wx, wy);
+        }
+    }
+    REQUIRE(0 && "no hittable link pixel for the first text piece");
+    return 0;
 }
 
 static void view(fixture* f, xui_document document, int disabled_selection, int auto_height)
@@ -133,6 +219,223 @@ static void test_vertical(fixture* f, xui_document document)
     printf("Vertical: three arrows %.0f px, page %.0f px, bottom %.1f px\n", down, page, tail);
 }
 
+static void test_links(fixture* f, xui_proxy proxy)
+{
+    enum { GAP_ROWS = 4096 };
+    static const char start[] = "[first **bold** ![picture](a.png) end](/same)[separate](/same)\n\n![plain](plain.png)\n\n";
+    static const char middle[] = "An unlinked, unmeasured paragraph.\n\n";
+    static const char finish[] = "[![target](/image-source.png)](/image-link)\n";
+    static const char changed[] = "[changed](/changed)\n";
+    static const char replacement[] = "[replacement](/replacement)\n";
+    xui_doc_desc_t model = {.iSize = sizeof(model), .iProfile = XUI_DOCUMENT_MARKDOWN};
+    xui_document document, other;
+    xui_doc_renderer_stats_t before = {.iSize = sizeof(before)}, after = {.iSize = sizeof(after)};
+    xui_doc_range_t selection, current;
+    xui_document_snapshot snapshot;
+    int order;
+    LARGE_INTEGER timer, begin, end;
+    xui_surface surface;
+    xui_surface_desc_t surface_desc = {XUI_SURFACE_KIND_TEXTURE, XUI_SURFACE_FORMAT_RGBA8,
+        WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
+    xui_style_property_t style = {.iSize = sizeof(style), .sName = "document.border.focus_color",
+        .tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_COLOR, .iColor = LINK_FOCUS_COLOR}};
+    const size_t capacity = sizeof(start) + GAP_ROWS * (sizeof(middle) - 1) + sizeof(finish);
+    char* data = malloc(capacity);
+    char* out = data;
+    scenario = "inline-link fixture";
+    REQUIRE(data);
+    memcpy(out, start, sizeof(start) - 1); out += sizeof(start) - 1;
+    for (int i = 0; i < GAP_ROWS; ++i) { memcpy(out, middle, sizeof(middle) - 1); out += sizeof(middle) - 1; }
+    memcpy(out, finish, sizeof(finish) - 1); out += sizeof(finish) - 1;
+    REQUIRE(xuiDocumentCreate(&model, &document) == XUI_OK);
+    REQUIRE(xuiDocumentCreate(&model, &other) == XUI_OK);
+    REQUIRE(xuiDocumentLoadMarkdown(document, data, (size_t)(out - data)) == XUI_OK);
+    REQUIRE(xuiDocumentLoadMarkdown(other, replacement, sizeof(replacement) - 1) == XUI_OK);
+    free(data);
+    xuiWidgetDestroy(f->view);
+    xui_widget prev = tab_neighbor(f, 1), next = tab_neighbor(f, 3);
+    xui_doc_view_desc_t desc = {.iSize = sizeof(desc), .pDocument = document, .onActivate = activate, .pUser = f};
+    REQUIRE(xuiDocumentViewCreate(f->context, &desc, &f->view) == XUI_OK);
+    REQUIRE(xuiWidgetSetInlineStyle(f->view, &style, 1) == XUI_OK);
+    REQUIRE(xuiWidgetSetTabIndex(f->view, 2) == XUI_OK);
+    REQUIRE(xuiWidgetAddChild(f->root, f->view) == XUI_OK);
+    REQUIRE(xuiWidgetSetRect(f->view, (xui_rect_t){20, 20, 260, VIEW_HEIGHT}) == XUI_OK);
+    REQUIRE(xuiWidgetSetPadding(f->view, (xui_thickness_t){4, 8, 4, 8}) == XUI_OK);
+    REQUIRE(xuiLayout(f->context) == XUI_OK);
+    REQUIRE(proxy->surfaceCreate(proxy, &surface, &surface_desc) == XUI_OK);
+    REQUIRE(xuiDocumentViewHitTest(f->view, 7, 15, &selection.tAnchor) == XUI_OK);
+    REQUIRE(xuiDocumentViewHitTest(f->view, 31, 15, &selection.tCaret) == XUI_OK);
+    REQUIRE(xuiDocumentViewSetSelection(f->view, &selection) == XUI_OK);
+    REQUIRE(xuiDocumentViewGetSelection(f->view, &selection) == XUI_OK);
+    REQUIRE(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
+    REQUIRE(xuiDocumentSnapshotComparePositions(snapshot, &selection.tAnchor, &selection.tCaret, &order) == XUI_OK && order < 0);
+    xuiDocumentSnapshotRelease(snapshot);
+    uint64_t revision = xuiDocumentGetRevision(document);
+
+    scenario = "forward entry and semantic link grouping";
+    focus(f, prev);
+    key(f, VK_TAB, 0, 0, 0);
+    CHECK(xuiGetFocusWidget(f->context) == f->view);
+    paint_links(f, surface, 1);
+    link_enter(f, "/same", 3);
+    xui_doc_node_id first = f->activated_node;
+    key(f, VK_TAB, 0, 0, 0);
+    CHECK(xuiGetFocusWidget(f->context) == f->view);
+    link_enter(f, "/same", 0);
+    xui_doc_node_id second = f->activated_node;
+    CHECK(first && second && first != second);
+
+    scenario = "cold linked image reveal skips plain image and unlinked paragraphs";
+    REQUIRE(QueryPerformanceFrequency(&timer) && QueryPerformanceCounter(&begin));
+    REQUIRE(xuiDocumentViewGetRenderStats(f->view, &before) == XUI_OK);
+    key(f, VK_TAB, 0, 0, 0);
+    REQUIRE(xuiDocumentViewGetRenderStats(f->view, &after) == XUI_OK && QueryPerformanceCounter(&end));
+    CHECK(xuiGetFocusWidget(f->context) == f->view && scroll(f).y > 10000);
+    CHECK(after.iMeasuredBlocks - before.iMeasuredBlocks < 40 && after.iShapedBytes - before.iShapedBytes < 3000);
+    printf("Cold Tab across %d blocks: %.3f ms, %llu measured blocks, %llu shaped bytes, scroll Y %.1f\n",
+        GAP_ROWS, (end.QuadPart - begin.QuadPart) * 1000.0 / timer.QuadPart,
+        (unsigned long long)(after.iMeasuredBlocks - before.iMeasuredBlocks),
+        (unsigned long long)(after.iShapedBytes - before.iShapedBytes), scroll(f).y);
+    paint_links(f, surface, 1);
+    link_enter(f, "/image-link", 2);
+    xui_doc_node_id image = f->activated_node;
+    CHECK(image && image != first && image != second);
+    key(f, VK_TAB, 0, 0, 0);
+    CHECK(xuiGetFocusWidget(f->context) == next);
+    paint_links(f, surface, 0);
+
+    scenario = "reverse entry, reverse traversal, exit and unchanged selection";
+    focus(f, next);
+    key(f, VK_TAB, 0, VK_SHIFT, 0);
+    CHECK(xuiGetFocusWidget(f->context) == f->view);
+    link_enter(f, "/image-link", 0);
+    CHECK(f->activated_node == image);
+    key(f, VK_TAB, 0, VK_SHIFT, 0);
+    link_enter(f, "/same", 0);
+    CHECK(f->activated_node == second && scroll(f).y < 100);
+    key(f, VK_TAB, 0, VK_SHIFT, 0);
+    link_enter(f, "/same", 0);
+    CHECK(f->activated_node == first);
+    key(f, VK_TAB, 0, VK_SHIFT, 0);
+    CHECK(xuiGetFocusWidget(f->context) == prev);
+    REQUIRE(xuiDocumentViewGetSelection(f->view, &current) == XUI_OK);
+    REQUIRE(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
+    REQUIRE(xuiDocumentSnapshotComparePositions(snapshot, &selection.tAnchor, &current.tAnchor, &order) == XUI_OK);
+    CHECK(order == 0);
+    REQUIRE(xuiDocumentSnapshotComparePositions(snapshot, &selection.tCaret, &current.tCaret, &order) == XUI_OK);
+    CHECK(order == 0 && xuiDocumentGetRevision(document) == revision);
+    xuiDocumentSnapshotRelease(snapshot);
+
+    scenario = "pointer click, focus decoration clears, no stale Enter";
+    focus(f, prev);
+    REQUIRE(xuiDocumentViewSetScroll(f->view, 0, 0) == XUI_OK);
+    key(f, VK_TAB, 0, 0, 0);
+    unsigned hits = f->activations;
+    LPARAM link_point = first_link_point(f);
+    SendMessageW(f->window, WM_MOUSEMOVE, 0, link_point);
+    pump(f);
+    SendMessageW(f->window, WM_LBUTTONDOWN, MK_LBUTTON, link_point);
+    pump(f);
+    SendMessageW(f->window, WM_LBUTTONUP, 0, link_point);
+    pump(f);
+    CHECK(f->activations == hits + 1 && !strcmp(f->destination, "/same"));
+    paint_links(f, surface, 0);
+    hits = f->activations;
+    key(f, VK_RETURN, 0, 0, 0);
+    CHECK(f->activations == hits);
+
+    scenario = "mutation and reentrant rebind cannot activate stale links";
+    focus(f, prev);
+    key(f, VK_TAB, 0, 0, 0);
+    REQUIRE(xuiDocumentLoadMarkdown(document, changed, sizeof(changed) - 1) == XUI_OK);
+    hits = f->activations;
+    key(f, VK_RETURN, 0, 0, 0);
+    CHECK(f->activations == hits);
+    focus(f, f->view);
+    key(f, VK_TAB, 0, 0, 0);
+    f->replace_on_activate = other;
+    link_enter(f, "/changed", 2);
+    f->replace_on_activate = NULL;
+    CHECK(xuiDocumentViewGetDocument(f->view) == other);
+    hits = f->activations;
+    key(f, VK_RETURN, 0, 0, 0);
+    CHECK(f->activations == hits);
+    focus(f, f->view);
+    key(f, VK_TAB, 0, 0, 0);
+    link_enter(f, "/replacement", 0);
+
+    for (uint32_t mode = XUI_DOC_SOURCE_TEXT; mode <= XUI_DOC_LIVE_MARKDOWN; ++mode) {
+        scenario = mode == XUI_DOC_SOURCE_TEXT ? "source mode" : "live mode";
+        REQUIRE(xuiDocumentViewSetMode(f->view, mode) == XUI_OK);
+        focus(f, prev);
+        key(f, VK_TAB, 0, 0, 0);
+        CHECK(xuiGetFocusWidget(f->context) == f->view);
+        hits = f->activations;
+        key(f, VK_RETURN, 0, 0, 0);
+        CHECK(f->activations == hits);
+        key(f, VK_TAB, 0, 0, 0);
+        CHECK(xuiGetFocusWidget(f->context) == next);
+    }
+    proxy->surfaceDestroy(proxy, surface);
+
+#if XUI_ENABLE_SCROLL_VIEW
+    scenario = "nonselectable auto-height view in a ScrollView";
+    xui_scroll_view_desc_t scroll_desc = {.iSize = sizeof(scroll_desc)};
+    xui_widget host, content;
+    float offset_x, offset_y;
+    char small[1200];
+    out = small;
+    memcpy(out, start, sizeof(start) - 1); out += sizeof(start) - 1;
+    for (int i = 0; i < 24; ++i) { memcpy(out, middle, sizeof(middle) - 1); out += sizeof(middle) - 1; }
+    memcpy(out, finish, sizeof(finish) - 1); out += sizeof(finish) - 1;
+    REQUIRE(xuiDocumentLoadMarkdown(document, small, (size_t)(out - small)) == XUI_OK);
+    xuiWidgetDestroy(f->view);
+    REQUIRE(xuiScrollViewCreate(f->context, &host, &scroll_desc) == XUI_OK);
+    REQUIRE(xuiWidgetAddChild(f->root, host) == XUI_OK);
+    REQUIRE(xuiWidgetSetRect(host, (xui_rect_t){20, 20, 260, VIEW_HEIGHT}) == XUI_OK);
+    REQUIRE(xuiScrollViewSetContentSize(host, 220, 1500) == XUI_OK);
+    content = xuiScrollViewGetContentWidget(host);
+    REQUIRE(xuiWidgetSetLayoutType(content, XUI_LAYOUT_MANUAL) == XUI_OK);
+    desc.bAutoHeight = 1; desc.bDisableSelection = 1;
+    REQUIRE(xuiDocumentViewCreate(f->context, &desc, &f->view) == XUI_OK);
+    REQUIRE(xuiWidgetSetTabIndex(f->view, 2) == XUI_OK);
+    REQUIRE(xuiWidgetAddChild(content, f->view) == XUI_OK);
+    REQUIRE(xuiWidgetSetRect(f->view, (xui_rect_t){0, 0, 220, 1500}) == XUI_OK);
+    REQUIRE(xuiLayout(f->context) == XUI_OK);
+    focus(f, next);
+    key(f, VK_TAB, 0, VK_SHIFT, 0);
+    CHECK(xuiGetFocusWidget(f->context) == f->view);
+    REQUIRE(xuiUpdate(f->context, .016f) == XUI_OK);
+    link_enter(f, "/image-link", 0);
+    REQUIRE(xuiScrollViewGetOffset(host, &offset_x, &offset_y) == XUI_OK);
+    CHECK(offset_y > 650 && offset_y < 1100 && scroll(f).y == 0);
+    printf("Auto-height ScrollView reverse entry: Y %.1f\n", offset_y);
+    key(f, VK_TAB, 0, VK_SHIFT, 0);
+    REQUIRE(xuiScrollViewGetOffset(host, &offset_x, &offset_y) == XUI_OK);
+    CHECK(offset_y < 60 && scroll(f).y == 0);
+    xuiWidgetDestroy(host);
+    f->view = NULL;
+#endif
+#if XUI_ENABLE_DOCUMENT_EDITOR
+    scenario = "read-only DocumentEditor does not activate inline links from the keyboard";
+    if (f->view) xuiWidgetDestroy(f->view);
+    desc.pDocument = other; desc.bAutoHeight = desc.bDisableSelection = 0;
+    xui_doc_editor_desc_t editor = {.iSize = sizeof(editor), .tView = desc, .bReadOnly = 1};
+    REQUIRE(xuiDocumentEditorCreate(f->context, &editor, &f->view) == XUI_OK);
+    REQUIRE(xuiWidgetAddChild(f->root, f->view) == XUI_OK);
+    REQUIRE(xuiWidgetSetRect(f->view, (xui_rect_t){20, 20, 260, VIEW_HEIGHT}) == XUI_OK);
+    REQUIRE(xuiLayout(f->context) == XUI_OK);
+    focus(f, f->view);
+    hits = f->activations;
+    key(f, VK_RETURN, 0, 0, 2);
+    key(f, VK_TAB, 0, 0, 0);
+    key(f, VK_RETURN, 0, 0, 0);
+    CHECK(f->activations == hits);
+#endif
+    xuiDocumentRelease(other);
+    xuiDocumentRelease(document);
+}
+
 #if XUI_ENABLE_DOCUMENT_EDITOR
 static void test_editor(fixture* f, xui_document document)
 {
@@ -174,6 +477,8 @@ static int frame(void* arg)
     SetFocus(f.window);
     REQUIRE(GetFocus() == f.window);
     REQUIRE(xuiCreate(&f.context) == XUI_OK);
+    original_stroke = proxy.drawRectStroke;
+    proxy.drawRectStroke = record_stroke;
     REQUIRE(xuiSetProxy(f.context, &proxy) == XUI_OK);
     REQUIRE(proxy.fontLoadFile(&proxy, &font, arg, 16, 0) == XUI_OK);
     REQUIRE(xuiSetDefaultFont(f.context, font) == XUI_OK);
@@ -226,6 +531,7 @@ static int frame(void* arg)
 #if XUI_ENABLE_DOCUMENT_EDITOR
     test_editor(&f, document);
 #endif
+    test_links(&f, &proxy);
 
     xuiDestroy(f.context);
     xuiDocumentRelease(document);
