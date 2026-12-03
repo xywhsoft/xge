@@ -1,3 +1,6 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "xui.h"
 #include "xui_test_proxy.h"
 
@@ -7,7 +10,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#include <time.h>
+#endif
 
 #define PI 3.14159265358979323846
 #define CHECK(e) do { if (!(e)) { fprintf(stderr, "line %d: %s\n", __LINE__, #e); exit(1); } } while (0)
@@ -244,14 +251,37 @@ static int cmp_double(const void* a, const void* b)
 	return (x > y) - (x < y);
 }
 
+static double seconds_per_tick(void)
+{
+#if defined(_WIN32)
+	LARGE_INTEGER f;
+	CHECK(QueryPerformanceFrequency(&f));
+	return 1.0 / (double)f.QuadPart;
+#else
+	return 1e-9;
+#endif
+}
+
+static uint64_t ticks(void)
+{
+#if defined(_WIN32)
+	LARGE_INTEGER t;
+	CHECK(QueryPerformanceCounter(&t));
+	return (uint64_t)t.QuadPart;
+#else
+	struct timespec t;
+	CHECK(clock_gettime(CLOCK_MONOTONIC, &t) == 0);
+	return (uint64_t)t.tv_sec * UINT64_C(1000000000) + (uint64_t)t.tv_nsec;
+#endif
+}
+
 static void benchmark(void)
 {
 	enum { REPS = 2048, SAMPLES = 5, DRAWS = 9 };
 	const int sizes[] = {1024, 8192, 65536};
 	xui_vec2_t samples[REPS];
 	int series;
-	LARGE_INTEGER freq, start, end;
-	CHECK(QueryPerformanceFrequency(&freq));
+	const double tick_seconds = seconds_per_tick();
 	OK(xuiChartAddSeries(chart, XUI_CHART_SERIES_PIE, "Dense", &series));
 	for ( size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); ++s ) {
 		int n = sizes[s];
@@ -270,32 +300,30 @@ static void benchmark(void)
 		}
 		double node_us[SAMPLES], hit_us[SAMPLES], draw_ms[SAMPLES];
 		for ( int m = 0; m < SAMPLES; ++m ) {
-			QueryPerformanceCounter(&start);
+			uint64_t start = ticks();
 			for ( int i = 0; i < REPS; ++i ) {
 				int index = (i * 65521) % n + 1;
 				xui_accessible_node_t node = {.iSize = sizeof(node)};
 				OK(xuiWidgetGetAccessibleNode(chart, index, &node));
 				CHECK(node.iRow == index - 1 && node.tRange.fMax == 19.0);
 			}
-			QueryPerformanceCounter(&end);
-			node_us[m] = (end.QuadPart - start.QuadPart) * 1e6 / freq.QuadPart / REPS;
-			QueryPerformanceCounter(&start);
+			node_us[m] = (ticks() - start) * tick_seconds * 1e6 / REPS;
+			start = ticks();
 			for ( int i = 0; i < REPS; ++i ) {
 				xui_chart_hit_t hit;
 				OK(xuiChartHitTest(chart, samples[i].fX, samples[i].fY, &hit));
 				CHECK(hit.iPart == XUI_CHART_HIT_SERIES);
 			}
-			QueryPerformanceCounter(&end);
-			hit_us[m] = (end.QuadPart - start.QuadPart) * 1e6 / freq.QuadPart / REPS;
+			hit_us[m] = (ticks() - start) * tick_seconds * 1e6 / REPS;
 			meshes = 0;
-			QueryPerformanceCounter(&start);
+			start = ticks();
 			for ( int i = 0; i < DRAWS; ++i ) {
 				OK(xuiWidgetInvalidate(chart, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER));
 				OK(xuiRenderPrepare(context));
 			}
-			QueryPerformanceCounter(&end);
+			uint64_t end = ticks();
 			CHECK(meshes == n * DRAWS);
-			draw_ms[m] = (end.QuadPart - start.QuadPart) * 1e3 / freq.QuadPart / DRAWS;
+			draw_ms[m] = (end - start) * tick_seconds * 1e3 / DRAWS;
 		}
 		qsort(node_us, SAMPLES, sizeof(*node_us), cmp_double);
 		qsort(hit_us, SAMPLES, sizeof(*hit_us), cmp_double);
