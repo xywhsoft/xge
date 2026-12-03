@@ -22,11 +22,34 @@
 } } while (0)
 
 enum { PUMP = WM_APP + 1, OTHER_SELECTION, REVISION };
+enum { LARGE = 1, DESCENDANTS = 2, PROVIDER = 4 };
 static xui_context context;
 static xui_widget other;
 static xui_document document;
 static xui_doc_range_t other_range;
 static DWORD checks, failures;
+typedef struct lookup_watchdog {
+    HANDLE child, finished;
+} lookup_watchdog;
+
+static DWORD WINAPI bound_lookup(void* data)
+{
+    lookup_watchdog* watch = data;
+    if (WaitForSingleObject(watch->finished, 50000) == WAIT_TIMEOUT) {
+        fprintf(stderr, "native: Descendants run exceeded 50 seconds, including teardown\n");
+        fflush(stderr);
+        TerminateProcess(watch->child, 124);
+        TerminateProcess(GetCurrentProcess(), 124);
+    }
+    return 0;
+}
+
+static double milliseconds(void)
+{
+    LARGE_INTEGER now, frequency;
+    REQUIRE(QueryPerformanceCounter(&now) && QueryPerformanceFrequency(&frequency));
+    return 1000.0 * (double)now.QuadPart / (double)frequency.QuadPart;
+}
 
 static void check(int passed, const char* name)
 {
@@ -154,7 +177,7 @@ static void settle(HWND window, LONG view, LONG peer)
     Sleep(120);
 }
 
-static DWORD run_client(HWND window, int large)
+static DWORD run_client(HWND window, int mode)
 {
     IUIAutomation* client = NULL;
     IUIAutomationElement *host = NULL, *root, *view, *peer;
@@ -173,7 +196,14 @@ static DWORD run_client(HWND window, int large)
     /* The two views are direct siblings; do not enumerate their virtual document nodes. */
     root = find_named(client, host, TreeScope_Descendants, L"Audit document siblings");
     view = find_named(client, root, TreeScope_Children, L"Audit standalone document");
-    peer = find_named(client, root, TreeScope_Children, L"Audit independent document");
+    double started = milliseconds();
+    if (mode & DESCENDANTS) {
+        puts("native: starting Descendants lookup for the second view");
+        fflush(stdout);
+    }
+    peer = find_named(client, root, mode & DESCENDANTS ? TreeScope_Descendants : TreeScope_Children,
+        L"Audit independent document");
+    printf("native: second view found in %.3f ms\n", milliseconds() - started);
     IUIAutomationElement_Release(root);
     HR(IUIAutomationElement_get_CurrentControlType(view, &type));
     check(type == UIA_DocumentControlTypeId, "standalone view has Document role");
@@ -184,7 +214,7 @@ static DWORD run_client(HWND window, int large)
     HR(IUIAutomationTextRange_GetAttributeValue(whole, UIA_IsReadOnlyAttributeId, &readonly));
     check(readonly.vt == VT_BOOL && readonly.boolVal == VARIANT_TRUE, "text is read only");
     VariantClear(&readonly);
-    if (!large) check(text_is(whole, L"alpha beta \x03a9 omega\n"), "document range exposes exact text");
+    if (!(mode & LARGE)) check(text_is(whole, L"alpha beta \x03a9 omega\n"), "document range exposes exact text");
     HR(IUIAutomationTextRange_FindText(whole, query_text, FALSE, FALSE, &find));
     REQUIRE(find);
     register_events(client, view, &view_events, 1);
@@ -204,7 +234,7 @@ static DWORD run_client(HWND window, int large)
     check(view_text == 0 && peer_text == 0, "selection never reports a text mutation");
     check(SendMessageW(window, REVISION, 0, 0) == revision, "selection never changes the shared document revision");
     printf("DocumentView Win32 text events: large=%d checks=%lu failures=%lu selection=%ld/%ld text=%ld/%ld\n",
-        large, (unsigned long)checks, (unsigned long)failures, (long)view_selection,
+        !!(mode & LARGE), (unsigned long)checks, (unsigned long)failures, (long)view_selection,
         (long)peer_selection, (long)view_text, (long)peer_text);
     register_events(client, peer, &other_events, 0);
     register_events(client, view, &view_events, 0);
@@ -229,12 +259,122 @@ static uint64_t insert(xui_document_transaction t, uint64_t parent, uint32_t kin
     return id;
 }
 
+static void run_provider(xui_widget view, xui_test_proxy_state_t* proxy,
+    xui_doc_position_t first_text, uint64_t last_paragraph, uint64_t last_text, int paragraphs)
+{
+    const int samples = paragraphs > 256 ? 256 : paragraphs;
+    xui_doc_position_t first = first_text, last = first_text;
+    first.iNodeId = last.iNodeId = last_text;
+    first.iOffset = 5; last.iOffset = 1;
+    xui_doc_range_t tail = {first, last};
+    xui_accessible_node_t root = {.iSize = sizeof(root)};
+    double started = milliseconds();
+    REQUIRE(xuiDocumentViewSetSelection(view, &tail) == XUI_OK);
+    printf("provider: tail selection setup ms=%.3f\n", milliseconds() - started);
+    started = milliseconds();
+    REQUIRE(xuiWidgetGetAccessibleNodeCount(view) == 1 + 2 * paragraphs);
+    REQUIRE(xuiWidgetGetAccessibleNode(view, 0, &root) == XUI_OK);
+    REQUIRE(root.iRole == XUI_ACCESSIBLE_ROLE_DOCUMENT && root.sValue);
+    printf("provider: initial root read and index ms=%.3f\n", milliseconds() - started);
+    fflush(stdout);
+
+    for (int pass = 0; pass < 3; ++pass) {
+        xui_accessible_node_t node = {.iSize = sizeof(node)};
+        xuiTestProxyResetTextCounters(proxy);
+        started = milliseconds();
+        for (int i = 0; i < samples; ++i) {
+            int paragraph = samples == 1 ? 0 : (paragraphs - 1) * i / (samples - 1);
+            int index = 2 * paragraph + 1;
+            REQUIRE(xuiWidgetGetAccessibleNode(view, index, &node) == XUI_OK);
+            uint64_t parent = node.iId;
+            const char* expected = paragraph == 0 ? "alpha beta \xce\xa9 omega" : "one independent visual paragraph";
+            check(node.iRole == XUI_ACCESSIBLE_ROLE_PARAGRAPH && node.sValue &&
+                !strcmp(node.sValue, expected), "provider paragraph role and value");
+            check(!!(node.iState & XUI_ACCESSIBLE_STATE_SELECTED) == (paragraph == paragraphs - 1),
+                "provider paragraph selection membership");
+            if (paragraph == paragraphs - 1)
+                check(node.iTextStart == 5 && node.iTextEnd == 1, "provider reversed paragraph offsets");
+            REQUIRE(xuiWidgetGetAccessibleNode(view, index + 1, &node) == XUI_OK);
+            check(node.iRole == XUI_ACCESSIBLE_ROLE_TEXT && node.iParentId == parent &&
+                node.sValue && !strcmp(node.sValue, expected), "provider text role, parent and value");
+            check(!!(node.iState & XUI_ACCESSIBLE_STATE_SELECTED) == (paragraph == paragraphs - 1),
+                "provider text selection membership");
+            if (paragraph == paragraphs - 1)
+                check(node.iId == last_text && node.iTextStart == 5 && node.iTextEnd == 1,
+                    "provider reversed text offsets");
+        }
+        printf("provider: paragraphs=%d pass=%d reads=%d ms=%.3f shape_calls=%d shape_bytes=%zu\n",
+            paragraphs, pass, 2 * samples, milliseconds() - started,
+            xuiTestProxyGetTextShapeCount(proxy), xuiTestProxyGetTextShapeBytes(proxy));
+        fflush(stdout);
+    }
+
+    /* An ancestor gap must compare before its next child and after its previous child. */
+    if (paragraphs > 1) {
+        xui_doc_position_t gap = first_text;
+        gap.iNodeId = XUI_DOCUMENT_ROOT; gap.iKind = XUI_DOC_POSITION_GAP;
+        gap.iOffset = (uint64_t)paragraphs - 1;
+        xui_doc_range_t from_gap = {gap, first};
+        REQUIRE(xuiDocumentViewSetSelection(view, &from_gap) == XUI_OK);
+        xui_accessible_node_t node = {.iSize = sizeof(node)};
+        REQUIRE(xuiWidgetGetAccessibleNode(view, 2 * paragraphs - 2, &node) == XUI_OK);
+        check(!(node.iState & XUI_ACCESSIBLE_STATE_SELECTED), "gap excludes preceding text sibling");
+        for (int index = 2 * paragraphs - 1; index <= 2 * paragraphs; ++index) {
+            REQUIRE(xuiWidgetGetAccessibleNode(view, index, &node) == XUI_OK);
+            check((node.iState & XUI_ACCESSIBLE_STATE_SELECTED) && node.iTextStart == 0 && node.iTextEnd == 5,
+                "gap includes following paragraph and text from offset zero");
+        }
+    }
+    if (paragraphs == 3) {
+        /* A move makes snapshot preorder differ from numeric node ID order. */
+        xui_document_transaction t;
+        REQUIRE(xuiDocumentBeginTransaction(document, NULL, &t) == XUI_OK);
+        REQUIRE(xuiDocumentTxnMoveNode(t, last_paragraph, XUI_DOCUMENT_ROOT, 0) == XUI_OK);
+        REQUIRE(xuiDocumentTxnCommit(t, NULL) == XUI_OK);
+        xuiDocumentTxnRelease(t);
+        first.iRevision = first_text.iRevision = xuiDocumentGetRevision(document);
+        first.iOffset = 2; first_text.iOffset = 3;
+        xui_doc_range_t across = {first, first_text};
+        REQUIRE(xuiDocumentViewSetSelection(view, &across) == XUI_OK);
+        xui_accessible_node_t node = {.iSize = sizeof(node)};
+        REQUIRE(xuiWidgetGetAccessibleNodeCount(view) == 7);
+        REQUIRE(xuiWidgetGetAccessibleNode(view, 1, &node) == XUI_OK);
+        check(node.iId == last_paragraph && (node.iState & XUI_ACCESSIBLE_STATE_SELECTED) &&
+            node.iTextStart == 2 && node.iTextEnd == (int)strlen("one independent visual paragraph"),
+            "moved paragraph has partial start and clipped end");
+        REQUIRE(xuiWidgetGetAccessibleNode(view, 2, &node) == XUI_OK);
+        check(node.iId == last_text && node.iTextStart == 2 &&
+            node.iTextEnd == (int)strlen("one independent visual paragraph"), "moved text has clipped end");
+        REQUIRE(xuiWidgetGetAccessibleNode(view, 4, &node) == XUI_OK);
+        check(node.iId == first_text.iNodeId && node.iTextStart == 0 && node.iTextEnd == 3,
+            "following text has clipped start");
+        xui_doc_range_t collapsed = {first, first};
+        REQUIRE(xuiDocumentViewSetSelection(view, &collapsed) == XUI_OK);
+        for (int index = 1; index <= 2; ++index) {
+            REQUIRE(xuiWidgetGetAccessibleNode(view, index, &node) == XUI_OK);
+            check(!(node.iState & XUI_ACCESSIBLE_STATE_SELECTED) && node.iTextStart == 2 && node.iTextEnd == 2,
+                "collapsed caret stays inside moved paragraph and text");
+        }
+    }
+    printf("provider: checks=%lu failures=%lu\n", (unsigned long)checks, (unsigned long)failures);
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 4 && !strcmp(argv[1], "--client"))
         return (int)run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), atoi(argv[3]));
-    int large = argc == 2 && !strcmp(argv[1], "--large");
-    REQUIRE(argc == 1 || large);
+    int mode = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--large")) mode |= LARGE;
+        else if (!strcmp(argv[i], "--descendants")) mode |= DESCENDANTS;
+        else if (!strcmp(argv[i], "--provider")) mode |= PROVIDER;
+        else REQUIRE(0 && "unknown option");
+    }
+    REQUIRE((mode & (DESCENDANTS | PROVIDER)) != (DESCENDANTS | PROVIDER));
+    int paragraphs = mode & LARGE ? 10000 : mode & PROVIDER ? 3 : 1;
+    double started = milliseconds();
+    lookup_watchdog watch = {0};
+    HANDLE watchdog = NULL;
     WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
         .lpszClassName = L"XUI.DocumentView.TextEvents"};
     wchar_t desktop_name[64], executable[MAX_PATH], command[MAX_PATH + 80];
@@ -260,9 +400,10 @@ int main(int argc, char** argv)
     REQUIRE(xuiDocumentCreate(NULL, &document) == XUI_OK && xuiDocumentBeginTransaction(document, NULL, &t) == XUI_OK);
     uint64_t paragraph = insert(t, XUI_DOCUMENT_ROOT, XUI_DOC_PARAGRAPH, NULL);
     uint64_t node = insert(t, paragraph, XUI_DOC_TEXT, "alpha beta \xce\xa9 omega");
-    for (int i = 1; large && i < 10000; ++i) {
+    uint64_t last_text = node;
+    for (int i = 1; i < paragraphs; ++i) {
         paragraph = insert(t, XUI_DOCUMENT_ROOT, XUI_DOC_PARAGRAPH, NULL);
-        insert(t, paragraph, XUI_DOC_TEXT, "one independent visual paragraph");
+        last_text = insert(t, paragraph, XUI_DOC_TEXT, "one independent visual paragraph");
     }
     REQUIRE(xuiDocumentTxnCommit(t, NULL) == XUI_OK);
     xuiDocumentTxnRelease(t);
@@ -282,6 +423,12 @@ int main(int argc, char** argv)
     REQUIRE(xuiWidgetSetRect(view, (xui_rect_t){10, 10, 340, 380}) == XUI_OK &&
         xuiWidgetSetRect(other, (xui_rect_t){365, 10, 340, 380}) == XUI_OK);
     REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
+    printf("setup: paragraphs=%d ms=%.3f\n", paragraphs, milliseconds() - started);
+    fflush(stdout);
+    if (mode & PROVIDER) {
+        run_provider(view, &proxy, start, paragraph, last_text, paragraphs);
+        goto cleanup;
+    }
     REQUIRE(xuiInternalNativeAccessibilityBind(context, window,
         (xui_rect_t){0, 0, bounds.right, bounds.bottom}) == XUI_OK);
     ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -289,11 +436,18 @@ int main(int argc, char** argv)
     DWORD length = GetModuleFileNameW(NULL, executable, COUNT(executable));
     REQUIRE(length > 0 && length < COUNT(executable));
     REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu %d", executable,
-        (unsigned long long)(UINT_PTR)window, large) > 0);
+        (unsigned long long)(UINT_PTR)window, mode) > 0);
     STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
     PROCESS_INFORMATION child;
     REQUIRE(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
     CloseHandle(child.hThread);
+    if (mode & DESCENDANTS) {
+        watch.child = child.hProcess;
+        watch.finished = CreateEventW(NULL, TRUE, FALSE, NULL);
+        REQUIRE(watch.finished);
+        watchdog = CreateThread(NULL, 0, bound_lookup, &watch, 0, NULL);
+        REQUIRE(watchdog);
+    }
     ULONGLONG began = GetTickCount64();
     DWORD wait, result;
     while ((wait = MsgWaitForMultipleObjects(1, &child.hProcess, FALSE, 50, QS_ALLINPUT)) != WAIT_OBJECT_0) {
@@ -306,7 +460,12 @@ int main(int argc, char** argv)
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
     }
     REQUIRE(GetExitCodeProcess(child.hProcess, &result));
-    CloseHandle(child.hProcess);
+    failures = result;
+    if (mode & DESCENDANTS) {
+        printf("native: client exit=%lu, starting cleanup\n", (unsigned long)result);
+        fflush(stdout);
+    } else CloseHandle(child.hProcess);
+cleanup:
     xuiDestroy(context);
     xuiDocumentRelease(document);
     proxy.tProxy.fontDestroy(&proxy.tProxy, font);
@@ -315,5 +474,12 @@ int main(int argc, char** argv)
     CoUninitialize();
     SetThreadDesktop(old_desktop);
     CloseDesktop(desktop);
-    return (int)result;
+    if (watchdog) {
+        SetEvent(watch.finished);
+        WaitForSingleObject(watchdog, INFINITE);
+        CloseHandle(watchdog);
+        CloseHandle(watch.finished);
+        CloseHandle(watch.child);
+    }
+    return (int)failures;
 }

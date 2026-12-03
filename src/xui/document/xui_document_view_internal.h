@@ -3,6 +3,7 @@
 #include "xui_document_layout_internal.h"
 typedef struct doc_accessible_text_range doc_accessible_text_range;
 typedef struct doc_format_cache doc_format_cache;
+typedef struct doc_accessible_cache doc_accessible_cache;
 typedef struct doc_view_data {
     xui_widget widget;
     xui_document document;
@@ -45,7 +46,7 @@ typedef struct doc_view_data {
     doc_format_cache* text_formats; /* Disposable effective-format boundary index. */
     doc_accessible_text_range* accessible_ranges;
     xui_doc_node_id* accessible_ids;
-    char** accessible_text;
+    doc_accessible_cache* accessible_cache;
     uint64_t accessible_count, accessible_identity, accessible_revision;
     unsigned pending_edit_events;
 } doc_view_data;

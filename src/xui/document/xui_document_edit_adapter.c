@@ -286,32 +286,61 @@ static xui_rect_t doc_view_edit_caret(xui_widget w)
 typedef struct doc_accessible_frame {
     doc_node* node;
     uint64_t next_child;
+    uint64_t index;
 } doc_accessible_frame;
+typedef struct doc_accessible_entry {
+    char* text;
+    uint64_t before, after;
+} doc_accessible_entry;
+typedef struct doc_accessible_lookup {
+    uint64_t id, index;
+} doc_accessible_lookup;
+struct doc_accessible_cache {
+    doc_accessible_lookup* lookup;
+    doc_accessible_entry entries[];
+};
 void doc_view_accessible_clear(doc_view_data* v)
 {
-    uint64_t i;
     if (!v) return;
-    if (v->accessible_text)
-        for (i = 0; i < v->accessible_count; i++) xuiDocumentFreeBuffer(v->accessible_text[i]);
-    free(v->accessible_text); free(v->accessible_ids);
-    v->accessible_text = NULL; v->accessible_ids = NULL;
+    if (v->accessible_cache) {
+        for (uint64_t i = 0; i < v->accessible_count; i++)
+            xuiDocumentFreeBuffer(v->accessible_cache->entries[i].text);
+        free(v->accessible_cache->lookup);
+    }
+    free(v->accessible_cache); free(v->accessible_ids);
+    v->accessible_cache = NULL; v->accessible_ids = NULL;
     v->accessible_count = v->accessible_identity = v->accessible_revision = 0;
 }
-int doc_accessible_snapshot_ids(xui_document_snapshot snapshot,
-    xui_doc_node_id** ids, uint64_t* out_count)
+static int doc_accessible_lookup_order(const void* a, const void* b)
+{
+    uint64_t left = ((const doc_accessible_lookup*)a)->id;
+    uint64_t right = ((const doc_accessible_lookup*)b)->id;
+    return left < right ? -1 : left != right;
+}
+static int doc_accessible_build_index(xui_document_snapshot snapshot,
+    xui_doc_node_id** ids, uint64_t* out_count, doc_accessible_cache** out_cache)
 {
     doc_accessible_frame* frames = NULL;
-    doc_node* root; size_t depth = 0, capacity = 0; uint64_t count = 0, limit;
+    doc_accessible_cache* cache = NULL;
+    doc_node* root; size_t depth = 0, capacity = 0; uint64_t count = 0, limit, edge = 0;
     xui_doc_node_id* result_ids = NULL;
-    int result = XUI_OK;
+    int result = XUI_OK, ordered = 1;
     if (ids) *ids = NULL;
     if (out_count) *out_count = 0;
+    if (out_cache) *out_cache = NULL;
     if (!snapshot || !ids || !out_count) return XUI_ERROR_INVALID_ARGUMENT;
     limit = snapshot->state->node_count;
     if (!limit || limit > INT_MAX || limit > SIZE_MAX / sizeof(*result_ids))
         return XUI_DOC_ERROR_LIMIT;
     result_ids = malloc((size_t)limit * sizeof(*result_ids));
     if (!result_ids) return XUI_ERROR_OUT_OF_MEMORY;
+    if (out_cache) {
+        if (limit > (SIZE_MAX - sizeof(*cache)) / sizeof(*cache->entries)) {
+            result = XUI_DOC_ERROR_LIMIT; goto fail;
+        }
+        cache = calloc(1, sizeof(*cache) + (size_t)limit * sizeof(*cache->entries));
+        if (!cache) { result = XUI_ERROR_OUT_OF_MEMORY; goto fail; }
+    }
     root = doc_index_get(snapshot->state->index, DOC_ROOT);
     if (!root) { result = XUI_DOC_ERROR_SCHEMA; goto fail; }
     while (root || depth) {
@@ -325,8 +354,13 @@ int doc_accessible_snapshot_ids(xui_document_snapshot snapshot,
                 if (!grown) { result = XUI_ERROR_OUT_OF_MEMORY; goto fail; }
                 frames = grown; capacity = next;
             }
-            frames[depth++] = (doc_accessible_frame){root, 0};
             if (count >= limit) { result = XUI_DOC_ERROR_SCHEMA; goto fail; }
+            frames[depth++] = (doc_accessible_frame){root, 0, count};
+            if (cache) {
+                if (count && result_ids[count - 1] >= root->id) ordered = 0;
+                cache->entries[count].before = edge;
+                edge += 2;
+            }
             result_ids[count++] = root->id; root = NULL;
         }
         frame = &frames[depth - 1];
@@ -334,14 +368,31 @@ int doc_accessible_snapshot_ids(xui_document_snapshot snapshot,
             uint64_t child = doc_seq_get_id(frame->node->children, frame->next_child++);
             root = doc_index_get(snapshot->state->index, child);
             if (!root) { result = XUI_DOC_ERROR_SCHEMA; goto fail; }
-        } else depth--;
+        } else {
+            if (cache) cache->entries[frame->index].after = edge++;
+            depth--;
+        }
     }
     free(frames); frames = NULL;
     if (count != limit) { result = XUI_DOC_ERROR_SCHEMA; goto fail; }
+    if (cache && !ordered) {
+        cache->lookup = malloc((size_t)count * sizeof(*cache->lookup));
+        if (!cache->lookup) { result = XUI_ERROR_OUT_OF_MEMORY; goto fail; }
+        for (uint64_t i = 0; i < count; i++)
+            cache->lookup[i] = (doc_accessible_lookup){result_ids[i], i};
+        qsort(cache->lookup, (size_t)count, sizeof(*cache->lookup), doc_accessible_lookup_order);
+    }
     *ids = result_ids; *out_count = count;
+    if (out_cache) *out_cache = cache;
     return XUI_OK;
 fail:
-    free(frames); free(result_ids); return result;
+    if (cache) free(cache->lookup);
+    free(cache); free(frames); free(result_ids); return result;
+}
+int doc_accessible_snapshot_ids(xui_document_snapshot snapshot,
+    xui_doc_node_id** ids, uint64_t* out_count)
+{
+    return doc_accessible_build_index(snapshot, ids, out_count, NULL);
 }
 static int doc_view_accessible_index(doc_view_data* v)
 {
@@ -352,27 +403,72 @@ static int doc_view_accessible_index(doc_view_data* v)
     if (v->accessible_ids && v->accessible_identity == snapshot->identity &&
         v->accessible_revision == snapshot->revision) return XUI_OK;
     doc_view_accessible_clear(v);
-    result = doc_accessible_snapshot_ids(snapshot,
-        &v->accessible_ids, &v->accessible_count);
+    result = doc_accessible_build_index(snapshot,
+        &v->accessible_ids, &v->accessible_count, &v->accessible_cache);
     if (result != XUI_OK) return result;
-    v->accessible_text = calloc((size_t)v->accessible_count, sizeof(*v->accessible_text));
-    if (!v->accessible_text) {
-        doc_view_accessible_clear(v);
-        return XUI_ERROR_OUT_OF_MEMORY;
-    }
     v->accessible_identity = snapshot->identity;
     v->accessible_revision = snapshot->revision;
     return XUI_OK;
 }
+static const doc_accessible_entry* doc_view_accessible_find(doc_view_data* v, uint64_t id)
+{
+    const doc_accessible_lookup* lookup = v->accessible_cache->lookup;
+    uint64_t lo = 0, hi = v->accessible_count;
+    while (lo < hi) {
+        uint64_t mid = lo + (hi - lo) / 2;
+        uint64_t current = lookup ? lookup[mid].id : v->accessible_ids[mid];
+        if (current == id)
+            return &v->accessible_cache->entries[lookup ? lookup[mid].index : mid];
+        if (current < id) lo = mid + 1;
+        else hi = mid;
+    }
+    return NULL;
+}
+typedef struct doc_accessible_position {
+    uint64_t edge, offset;
+} doc_accessible_position;
+/* Preorder events preserve position order without rescanning sibling lists.
+ * A gap is before its next child (or at its parent's exit); text offsets
+ * share the event just inside their node's entry. */
+static int doc_view_accessible_position(doc_view_data* v,
+    const xui_doc_position_t* position, doc_accessible_position* out)
+{
+    doc_state* state = v->renderer->snapshot->state;
+    const doc_accessible_entry* entry;
+    doc_node* node;
+    if (!doc_position_valid(state, position) || position->iKind == XUI_DOC_POSITION_SOURCE)
+        return XUI_ERROR_INVALID_ARGUMENT;
+    entry = doc_view_accessible_find(v, position->iNodeId);
+    if (!entry) return XUI_DOC_ERROR_SCHEMA;
+    if (position->iKind == XUI_DOC_POSITION_TEXT) {
+        *out = (doc_accessible_position){entry->before + 1, position->iOffset};
+        return XUI_OK;
+    }
+    node = doc_index_get(state->index, position->iNodeId);
+    if (position->iOffset == doc_seq_size(node->children))
+        *out = (doc_accessible_position){entry->after, 0};
+    else {
+        entry = doc_view_accessible_find(v, doc_seq_get_id(node->children, position->iOffset));
+        if (!entry) return XUI_DOC_ERROR_SCHEMA;
+        *out = (doc_accessible_position){entry->before, 0};
+    }
+    return XUI_OK;
+}
+static int doc_accessible_position_order(doc_accessible_position a, doc_accessible_position b)
+{
+    if (a.edge != b.edge) return a.edge < b.edge ? -1 : 1;
+    return a.offset < b.offset ? -1 : a.offset != b.offset;
+}
 static const char* doc_view_accessible_text(doc_view_data* v, uint64_t index, doc_node* node)
 {
     uint64_t bytes = doc_seq_size(node->text); char* text;
+    doc_accessible_entry* entry = &v->accessible_cache->entries[index];
     if (!bytes) return "";
-    if (v->accessible_text[index]) return v->accessible_text[index];
+    if (entry->text) return entry->text;
     if (bytes >= SIZE_MAX) return NULL;
     text = xrtMalloc((size_t)bytes + 1); if (!text) return NULL;
     if (doc_seq_read(node->text, 0, text, bytes) != XUI_OK) { xrtFree(text); return NULL; }
-    text[bytes] = 0; v->accessible_text[index] = text; return text;
+    text[bytes] = 0; entry->text = text; return text;
 }
 static int doc_accessible_inline_container(uint32_t kind)
 {
@@ -418,17 +514,18 @@ static int doc_view_accessible_inline_text(doc_view_data* v, uint64_t index,
     doc_node* parent, const char** out, uint64_t* bytes)
 {
     char* text;
+    doc_accessible_entry* entry = &v->accessible_cache->entries[index];
     int result;
-    if (v->accessible_text[index]) {
+    if (entry->text) {
         result = doc_accessible_inline_measure(v->renderer->snapshot->state,
             parent, bytes);
-        if (result == XUI_OK) *out = v->accessible_text[index];
+        if (result == XUI_OK) *out = entry->text;
         return result;
     }
     result = doc_accessible_snapshot_value(v->renderer->snapshot,
         parent, &text, bytes);
     if (result != XUI_OK) return result;
-    v->accessible_text[index] = text; *out = text;
+    entry->text = text; *out = text;
     return XUI_OK;
 }
 static int doc_accessible_inline_boundary(doc_state* state, doc_node* parent,
@@ -475,24 +572,13 @@ static int doc_accessible_inline_unproject(xui_document_snapshot snapshot,
     if (offset != at) return XUI_ERROR_INVALID_ARGUMENT;
     out->iOffset = count; return XUI_OK;
 }
-static int doc_accessible_inline_project(doc_state* state, doc_node* parent,
-    const xui_doc_position_t* position, uint64_t total, uint64_t* out)
+static int doc_accessible_inline_project_inside(doc_state* state, doc_node* parent,
+    const xui_doc_position_t* position, uint64_t* out)
 {
-    xui_doc_position_t start = *position, end = *position;
     uint64_t i, count = doc_seq_size(parent->children), at = 0;
-    int order, result;
-    start.iNodeId = end.iNodeId = parent->id;
-    start.iKind = end.iKind = XUI_DOC_POSITION_GAP;
-    start.iOffset = 0; end.iOffset = count;
-    result = doc_position_compare(state, position, &start, &order);
-    if (result != XUI_OK) return result;
-    if (order <= 0) { *out = 0; return XUI_OK; }
-    result = doc_position_compare(state, position, &end, &order);
-    if (result != XUI_OK) return result;
-    if (order >= 0) { *out = total; return XUI_OK; }
     for (i = 0; i < count; i++) {
         doc_node* child; uint64_t part; const char* substitute;
-        result = doc_accessible_inline_part(state, parent, i,
+        int result = doc_accessible_inline_part(state, parent, i,
             &child, &part, &substitute);
         if (result != XUI_OK) return result;
         if (position->iNodeId == parent->id && position->iKind == XUI_DOC_POSITION_GAP &&
@@ -504,6 +590,22 @@ static int doc_accessible_inline_project(doc_state* state, doc_node* parent,
         at += part;
     }
     return XUI_ERROR_INVALID_ARGUMENT;
+}
+static int doc_accessible_inline_project(doc_state* state, doc_node* parent,
+    const xui_doc_position_t* position, uint64_t total, uint64_t* out)
+{
+    xui_doc_position_t start = *position, end = *position;
+    int order, result;
+    start.iNodeId = end.iNodeId = parent->id;
+    start.iKind = end.iKind = XUI_DOC_POSITION_GAP;
+    start.iOffset = 0; end.iOffset = doc_seq_size(parent->children);
+    result = doc_position_compare(state, position, &start, &order);
+    if (result != XUI_OK) return result;
+    if (order <= 0) { *out = 0; return XUI_OK; }
+    result = doc_position_compare(state, position, &end, &order);
+    if (result != XUI_OK) return result;
+    if (order >= 0) { *out = total; return XUI_OK; }
+    return doc_accessible_inline_project_inside(state, parent, position, out);
 }
 static int doc_accessible_structured_container(uint32_t kind)
 {
@@ -1014,89 +1116,84 @@ static void doc_view_accessible_cell_state(doc_view_data* v,
         (uint64_t)column + column_span <= (uint64_t)selected->iColumn + selected->iColumns)
         out->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
 }
-static void doc_view_accessible_text_state(doc_view_data* v,
-    doc_node* node, xui_accessible_node_t* out)
+static int doc_view_accessible_selection_positions(doc_view_data* v,
+    doc_accessible_position* anchor, doc_accessible_position* caret)
 {
-    doc_state* state = v->renderer->snapshot->state;
-    xui_doc_position_t start = v->selection.tAnchor, end = start;
-    const xui_doc_position_t *first, *last;
+    int result = doc_view_accessible_position(v, &v->selection.tAnchor, anchor);
+    return result == XUI_OK ? doc_view_accessible_position(v, &v->selection.tCaret, caret) : result;
+}
+static int doc_accessible_positions_overlap(doc_accessible_position anchor,
+    doc_accessible_position caret, int direction,
+    doc_accessible_position start, doc_accessible_position end)
+{
+    return doc_accessible_position_order(direction < 0 ? anchor : caret, end) < 0 &&
+        doc_accessible_position_order(direction < 0 ? caret : anchor, start) > 0;
+}
+static void doc_view_accessible_text_state(doc_view_data* v, doc_node* node,
+    const doc_accessible_entry* entry, xui_accessible_node_t* out)
+{
+    doc_accessible_position start = {entry->before + 1, 0}, end = start, anchor, caret;
     uint64_t bytes = doc_seq_size(node->text);
-    int direction, before_end, after_start, anchor_start, anchor_end;
-    int caret_start, caret_end;
+    int direction;
     if (bytes > INT_MAX) return; /* The accessibility range ABI uses int offsets. */
     if (!v->desc.bDisableSelection) {
         out->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
         out->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION);
     }
-    start.iNodeId = end.iNodeId = node->id;
-    start.iKind = end.iKind = XUI_DOC_POSITION_TEXT;
-    start.iOffset = 0; end.iOffset = bytes;
-    if (doc_position_compare(state, &v->selection.tAnchor,
-            &v->selection.tCaret, &direction) != XUI_OK) return;
+    end.offset = bytes;
+    if (doc_view_accessible_selection_positions(v, &anchor, &caret) != XUI_OK) return;
+    direction = doc_accessible_position_order(anchor, caret);
     if (!direction) {
         if (v->selection.tCaret.iKind == XUI_DOC_POSITION_TEXT &&
             v->selection.tCaret.iNodeId == node->id)
             out->iTextStart = out->iTextEnd = (int)v->selection.tCaret.iOffset;
         return;
     }
-    first = direction < 0 ? &v->selection.tAnchor : &v->selection.tCaret;
-    last = direction < 0 ? &v->selection.tCaret : &v->selection.tAnchor;
-    if (doc_position_compare(state, first, &end, &before_end) != XUI_OK ||
-        doc_position_compare(state, last, &start, &after_start) != XUI_OK ||
-        before_end >= 0 || after_start <= 0) return;
+    if (!doc_accessible_positions_overlap(anchor, caret, direction, start, end)) return;
     out->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
-    if (doc_position_compare(state, &v->selection.tAnchor, &start, &anchor_start) != XUI_OK ||
-        doc_position_compare(state, &v->selection.tAnchor, &end, &anchor_end) != XUI_OK ||
-        doc_position_compare(state, &v->selection.tCaret, &start, &caret_start) != XUI_OK ||
-        doc_position_compare(state, &v->selection.tCaret, &end, &caret_end) != XUI_OK) return;
-    out->iTextStart = anchor_start <= 0 ? 0 : anchor_end >= 0 ? (int)bytes :
-        (int)v->selection.tAnchor.iOffset;
-    out->iTextEnd = caret_start <= 0 ? 0 : caret_end >= 0 ? (int)bytes :
-        (int)v->selection.tCaret.iOffset;
+    out->iTextStart = anchor.edge < start.edge ? 0 : anchor.edge > start.edge ? (int)bytes : (int)anchor.offset;
+    out->iTextEnd = caret.edge < start.edge ? 0 : caret.edge > start.edge ? (int)bytes : (int)caret.offset;
 }
-static int doc_view_accessible_inline_state(doc_view_data* v,
-    doc_node* parent, uint64_t bytes, xui_accessible_node_t* out)
+static int doc_view_accessible_inline_offset(doc_state* state, doc_node* parent,
+    const xui_doc_position_t* position, doc_accessible_position key,
+    doc_accessible_position start, doc_accessible_position end, uint64_t bytes, uint64_t* out)
+{
+    if (key.edge <= start.edge) { *out = 0; return XUI_OK; }
+    if (key.edge >= end.edge) { *out = bytes; return XUI_OK; }
+    return doc_accessible_inline_project_inside(state, parent, position, out);
+}
+static int doc_view_accessible_inline_state(doc_view_data* v, doc_node* parent,
+    const doc_accessible_entry* entry, uint64_t bytes, xui_accessible_node_t* out)
 {
     doc_state* state = v->renderer->snapshot->state;
-    xui_doc_position_t start = v->selection.tAnchor, end = start;
-    const xui_doc_position_t *first, *last;
-    uint64_t anchor, caret; int direction, before_end, after_start, result;
+    doc_accessible_position start = {entry->before + 2, 0}, end = {entry->after, 0};
+    doc_accessible_position anchor, caret;
+    uint64_t anchor_offset, caret_offset;
+    int direction, result;
     if (!v->desc.bDisableSelection) {
         out->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
         out->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION);
     }
-    start.iNodeId = end.iNodeId = parent->id;
-    start.iKind = end.iKind = XUI_DOC_POSITION_GAP;
-    start.iOffset = 0; end.iOffset = doc_seq_size(parent->children);
-    result = doc_position_compare(state, &v->selection.tAnchor,
-        &v->selection.tCaret, &direction);
+    result = doc_view_accessible_selection_positions(v, &anchor, &caret);
     if (result != XUI_OK) return result;
+    direction = doc_accessible_position_order(anchor, caret);
     if (!direction) {
-        if (doc_position_compare(state, &v->selection.tCaret,
-                &start, &before_end) != XUI_OK ||
-            doc_position_compare(state, &v->selection.tCaret,
-                &end, &after_start) != XUI_OK) return XUI_ERROR_INVALID_ARGUMENT;
-        if (before_end >= 0 && after_start <= 0) {
-            result = doc_accessible_inline_project(state, parent,
-                &v->selection.tCaret, bytes, &caret);
+        if (caret.edge >= start.edge && caret.edge <= end.edge) {
+            result = doc_view_accessible_inline_offset(state, parent,
+                &v->selection.tCaret, caret, start, end, bytes, &caret_offset);
             if (result != XUI_OK) return result;
-            out->iTextStart = out->iTextEnd = (int)caret;
+            out->iTextStart = out->iTextEnd = (int)caret_offset;
         }
         return XUI_OK;
     }
-    first = direction < 0 ? &v->selection.tAnchor : &v->selection.tCaret;
-    last = direction < 0 ? &v->selection.tCaret : &v->selection.tAnchor;
-    if (doc_position_compare(state, first, &end, &before_end) != XUI_OK ||
-        doc_position_compare(state, last, &start, &after_start) != XUI_OK)
-        return XUI_ERROR_INVALID_ARGUMENT;
-    if (before_end >= 0 || after_start <= 0) return XUI_OK;
-    result = doc_accessible_inline_project(state, parent,
-        &v->selection.tAnchor, bytes, &anchor);
-    if (result == XUI_OK) result = doc_accessible_inline_project(state, parent,
-        &v->selection.tCaret, bytes, &caret);
+    if (!doc_accessible_positions_overlap(anchor, caret, direction, start, end)) return XUI_OK;
+    result = doc_view_accessible_inline_offset(state, parent,
+        &v->selection.tAnchor, anchor, start, end, bytes, &anchor_offset);
+    if (result == XUI_OK) result = doc_view_accessible_inline_offset(state, parent,
+        &v->selection.tCaret, caret, start, end, bytes, &caret_offset);
     if (result != XUI_OK) return result;
     out->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
-    out->iTextStart = (int)anchor; out->iTextEnd = (int)caret;
+    out->iTextStart = (int)anchor_offset; out->iTextEnd = (int)caret_offset;
     return XUI_OK;
 }
 static int doc_view_accessible_count(xui_widget w, void* user)
@@ -1109,6 +1206,7 @@ static int doc_view_accessible_count(xui_widget w, void* user)
 static int doc_view_accessible_get(xui_widget w, int index, xui_accessible_node_t* out, void* user)
 {
     doc_view_data* v = user; xui_document_snapshot snapshot; doc_node* node;
+    doc_accessible_entry* entry;
     xui_rect_t world, content; xui_doc_rect_t rect; uint64_t id;
     const char* text; uint64_t inline_bytes = 0; int result, has_bounds;
     if (!v || index < 0 || !out) return XUI_ERROR_INVALID_ARGUMENT;
@@ -1133,6 +1231,7 @@ static int doc_view_accessible_get(xui_widget w, int index, xui_accessible_node_
     }
     result = doc_view_accessible_index(v); if (result != XUI_OK) return result;
     if ((uint64_t)index >= v->accessible_count) return XUI_ERROR_NOT_FOUND;
+    entry = &v->accessible_cache->entries[index];
     snapshot = v->renderer->snapshot; id = v->accessible_ids[index];
     node = doc_index_get(snapshot->state->index, id);
     if (!node) return XUI_DOC_ERROR_STALE;
@@ -1164,11 +1263,11 @@ static int doc_view_accessible_get(xui_widget w, int index, xui_accessible_node_
         doc_plain_projection projection = {0};
         result = doc_accessible_projection_build(snapshot, node, &projection);
         if (result != XUI_OK) return result;
-        if (!v->accessible_text[index]) {
-            v->accessible_text[index] = projection.text;
+        if (!entry->text) {
+            entry->text = projection.text;
             projection.text = NULL;
         }
-        out->sValue = v->accessible_text[index];
+        out->sValue = entry->text;
         result = doc_view_accessible_structured_state(v, node, &projection, out);
         doc_accessible_projection_free(&projection);
         if (result != XUI_OK) return result;
@@ -1186,10 +1285,10 @@ static int doc_view_accessible_get(xui_widget w, int index, xui_accessible_node_
             if (node->kind == XUI_DOC_TEXT && (node->attrs->iMarks & XUI_DOC_LINK)) {
                 out->sName = text; out->sDescription = doc_string(node->resource);
             }
-            doc_view_accessible_text_state(v, node, out);
+            doc_view_accessible_text_state(v, node, entry, out);
         } else if (doc_accessible_inline_container(node->kind)) {
             out->sValue = text;
-            result = doc_view_accessible_inline_state(v, node, inline_bytes, out);
+            result = doc_view_accessible_inline_state(v, node, entry, inline_bytes, out);
             if (result != XUI_OK) return result;
         } else if (node->kind == XUI_DOC_IMAGE) {
             out->sName = text;
