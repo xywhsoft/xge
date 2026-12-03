@@ -104,6 +104,16 @@ static int frame(void* user)
 	/* The later regex hit starts at byte 1; the editor snaps the drawn selection to byte 0. */
 	REQUIRE(check_find_key(context, window, editor, "unprojected combining-mark overlap", 4, 1, 0, 4));
 
+	options.sPattern = "(needle[0-9]+)";
+	REQUIRE(OK(xuiCodeEditSetText(editor,
+		"needle01\nneedle02\nneedle03\nneedle04\nneedle05\nneedle06\n")) &&
+		OK(xuiCodeEditFindAll(editor, &options, &count)) && count == 6);
+	REQUIRE(check_find_key(context, window, editor, "dense regex, caret inside last match", 49, 1, 36, 44));
+	REQUIRE(check_find_key(context, window, editor, "dense regex, wrap from start", 0, 1, 45, 53));
+	REQUIRE(OK(xuiCodeEditSetText(editor,
+		"needle01\nneedle02\nneedle03\nneedle04\nneedle05\nremoved!\n")));
+	REQUIRE(check_find_key(context, window, editor, "same-length source change, wrap from start", 0, 1, 36, 44));
+
 cleanup:
 	if (context && !OK(xuiDestroyChecked(context))) {
 		fprintf(stderr, "SETUP: CodeEdit context cleanup failed\n");
@@ -129,7 +139,7 @@ static DWORD WINAPI run_on_desktop(LPVOID desktop)
 	}
 	printf("CodeEdit Win32 find wrap: cases=%d failures=%d setup_failures=%d status=%d\n",
 		cases, failures, setup_failures, status);
-	return status != XGE_OK || setup_failures || cases != 12 ? 2 : failures != 0;
+	return status != XGE_OK || setup_failures || cases != 15 ? 2 : failures != 0;
 }
 
 int main(void)

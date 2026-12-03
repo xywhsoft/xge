@@ -606,12 +606,16 @@ static int __xuiFindRegexBackward(xui_find_engine_t* pEngine, const char* sText,
 	int iStart, int iMatchEnd, int iRangeEnd, xui_find_result_t* pResult)
 {
 	enum { TAIL_BYTES = 32 };
-	if ( iMatchEnd - iStart > TAIL_BYTES && __xuiFindRegexHasByteEscape(pEngine) ) {
-		/* Byte alternatives can match at every offset. A hit in this suffix
-		 * is later than anything in the preceding range. The matcher still
-		 * sees the full input, so assertions and captures stay unchanged. */
-		int iRet = __xuiFindRegexBackwardRange(pEngine, sText, iTextLength,
-			iMatchEnd - TAIL_BYTES, iMatchEnd, iRangeEnd, pResult);
+	if ( iMatchEnd - iStart > TAIL_BYTES ) {
+		int iProbeStart = iMatchEnd - TAIL_BYTES;
+		int iRet;
+		/* Start at a scalar boundary on valid UTF-8, without slicing off
+		 * context for assertions. Byte regexes still retry within scalars. */
+		for ( int i = 0; i < 3 && iProbeStart > iStart &&
+		      ((unsigned char)sText[iProbeStart] & 0xc0) == 0x80; ++i ) --iProbeStart;
+		/* Any eligible hit here starts later than all skipped candidates. */
+		iRet = __xuiFindRegexBackwardRange(pEngine, sText, iTextLength,
+			iProbeStart, iMatchEnd, iRangeEnd, pResult);
 		if ( iRet != XUI_ERROR_UNSUPPORTED ) return iRet;
 	}
 	return __xuiFindRegexBackwardRange(pEngine, sText, iTextLength, iStart, iMatchEnd, iRangeEnd, pResult);

@@ -255,9 +255,58 @@ static int measure_reverse_byte_suffix(void)
 	return 0;
 }
 
+static int measure_reverse_scalar_suffix(void)
+{
+	enum { MAX_LINES = 4096, ITERATIONS = 12 };
+	static const char sLine[] = "needle12\n";
+	static const char sPattern[] = "(needle[0-9]+)";
+	const int iLineBytes = (int)sizeof(sLine) - 1;
+	char sText[MAX_LINES * (sizeof(sLine) - 1)];
+
+	for ( int i = 0; i < MAX_LINES; ++i ) memcpy(sText + i * iLineBytes, sLine, (size_t)iLineBytes);
+	for ( int iLines = 256; iLines <= MAX_LINES; iLines *= 4 ) {
+		int iLength = iLines * iLineBytes;
+		int iStart = iLength - iLineBytes, iEnd = iLength - 1;
+		clock_t iTime = clock();
+		for ( int i = 0; i < ITERATIONS; ++i ) {
+			xui_find_result_t tMatch;
+			int iRet = xuiFindLocateText(sText, iLength, sPattern, iLength, 0, -1,
+				RX | BACK | XUI_FIND_CASE_SENSITIVE, &tMatch, NULL, 0);
+			if ( iRet != 1 || tMatch.iStart != iStart || tMatch.iEnd != iEnd ||
+			     tMatch.iCaptureCount != 2 || tMatch.arrCaptures[1].iStart != iStart ||
+			     tMatch.arrCaptures[1].iEnd != iEnd ) {
+				fprintf(stderr, "Unexpected reverse scalar match for %d lines (status %d)\n", iLines, iRet);
+				return 1;
+			}
+		}
+		printf("%s: %d lines, %d bytes, %d searches, last span [%d,%d), %.3f ms\n",
+			sPattern, iLines, iLength, ITERATIONS, iStart, iEnd,
+			1000.0 * (double)(clock() - iTime) / CLOCKS_PER_SEC);
+	}
+	memset(sText + iLineBytes, 'x', sizeof(sText) - (size_t)iLineBytes);
+	for ( int iRangeStart = 0; iRangeStart <= iLineBytes; iRangeStart += iLineBytes ) {
+		int iExpected = iRangeStart == 0;
+		clock_t iTime = clock();
+		for ( int i = 0; i < ITERATIONS; ++i ) {
+			xui_find_result_t tMatch;
+			int iRet = xuiFindLocateText(sText, (int)sizeof(sText), sPattern, (int)sizeof(sText),
+				iRangeStart, -1, RX | BACK | XUI_FIND_CASE_SENSITIVE, &tMatch, NULL, 0);
+			if ( iRet != iExpected || (iExpected && (tMatch.iStart != 0 || tMatch.iEnd != iLineBytes - 1)) ) {
+				fprintf(stderr, "Unexpected reverse scalar %s result (status %d)\n",
+					iExpected ? "fallback" : "miss", iRet);
+				return 1;
+			}
+		}
+		printf("%s: %zu bytes, %d %s searches, %.3f ms\n", sPattern, sizeof(sText), ITERATIONS,
+			iExpected ? "fallback" : "miss", 1000.0 * (double)(clock() - iTime) / CLOCKS_PER_SEC);
+	}
+	return 0;
+}
+
 int main(int argc, char** argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "--mixed-perf")) return measure_reverse_byte_suffix();
+	if (argc == 2 && !strcmp(argv[1], "--reverse-perf")) return measure_reverse_scalar_suffix();
 	if (argc != 1) return 2;
 	static const find_case_t arrCases[] = {
 		{"backward dollar is not caret", "abc def", "$", 3, 0, -1, RX | BACK, -1, -1},
@@ -311,6 +360,13 @@ int main(int argc, char** argv)
 		{"reverse byte suffix falls back for a long earlier match", "A0123456789012345678901234567890123456789B", "(A.{40}B|\\CZ)", 42, 0, -1, RX | BACK, 0, 42},
 		{"reverse byte suffix preserves an end anchor after the caret", "head\n0123456789012345678901234567890123456789\nend", "(end$|\\CZ)", 46, 0, -1, RX | BACK, -1, -1},
 		{"reverse scalar regex still finds an entire scalar", "\xF0\x9F\x98\x80", "(.)", 4, 0, -1, RX | BACK, 0, 4},
+		{"reverse scalar suffix retains the absolute start", "head\n0123456789012345678901234567890123456789\nend", "(^head)", 49, 0, -1, RX | BACK, 0, 4},
+		{"reverse scalar suffix leaves full context for line anchors", "head\n0123456789012345678901234567890123456789\nend", "(^end$)", 49, 0, -1, RX | BACK | LINES, 46, 49},
+		{"reverse scalar suffix preserves long earlier matches", "A0123456789012345678901234567890123456789B", "(A.{40}B)", 42, 0, -1, RX | BACK, 0, 42},
+		{"reverse scalar suffix preserves zero-width wrap", "head\n0123456789012345678901234567890123456789\nend", "$", 0, 0, -1, RX | BACK | WRAP, 49, 49},
+		{"reverse scalar suffix can start inside a UTF-8 scalar", "\xF0\x9F\x98\x80" "0123456789012345678901234567n\xC3\xA9", "(.)", 35, 0, -1, RX | BACK, 33, 35},
+		{"reverse scalar suffix respects the caret but preserves its context", "head\n0123456789012345678901234567890123456789\nend!", "(end)$", 49, 0, -1, RX | BACK, -1, -1},
+		{"reverse scalar suffix rejects a word boundary created by the probe", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "(a)\\b", 35, 0, -1, RX | BACK, -1, -1},
 		{"forward wrap excludes crossing spans", "xxabc", "abc", 3, 0, -1, RX | WRAP, -1, -1},
 		{"UTF-8 interior caret cannot split scalar", "A\xF0\x9F\x98\x80" "B", ".", 3, 0, -1, RX | BACK, 0, 1},
 		{"UTF-8 boundary admits a full scalar", "A\xF0\x9F\x98\x80" "B", ".", 5, 0, -1, RX | BACK, 1, 5},
