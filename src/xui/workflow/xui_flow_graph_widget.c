@@ -236,6 +236,15 @@ static void __xuiFlowGraphWidgetPointToLocal(xui_widget pWidget, float fX, float
 	if ( pLocalY != NULL ) *pLocalY = fY - tWorld.fY;
 }
 
+static xui_rect_t __xuiFlowGraphWidgetVisibleContent(xui_widget pWidget, xui_rect_t tContent)
+{
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	xui_rect_t tVisible = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
+	tVisible.fX -= tWorld.fX;
+	tVisible.fY -= tWorld.fY;
+	return xuiInternalRectIntersect(tContent, tVisible);
+}
+
 static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser);
 static int __xuiFlowGraphWidgetCancelDrag(xui_widget pWidget, xui_flow_graph_widget_data_t* pData);
 static void __xuiFlowGraphWidgetPortCenter(xui_flow_graph pGraph, int iNode, int iPort, xui_rect_t tContent, float* pX, float* pY);
@@ -2812,6 +2821,7 @@ static int __xuiFlowGraphWidgetFinishMarquee(xui_widget pWidget, xui_flow_graph_
 	xui_flow_node_info_t tNode;
 	xui_flow_edge_info_t tEdge;
 	xui_rect_t tContent;
+	xui_rect_t tVisible;
 	xui_rect_t tMarquee;
 	xui_rect_t tNodeRect;
 	uint8_t* pState;
@@ -2824,13 +2834,18 @@ static int __xuiFlowGraphWidgetFinishMarquee(xui_widget pWidget, xui_flow_graph_
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pGraph == NULL) || !pData->bDraggingMarquee ) {
 		return XUI_OK;
 	}
+	tContent = xuiWidgetGetContentRect(pWidget);
+	tVisible = __xuiFlowGraphWidgetVisibleContent(pWidget, tContent);
+	if ( tVisible.fW <= 0 || tVisible.fH <= 0 ) return XUI_OK;
 	tMarquee = __xuiFlowGraphWidgetRectFromPoints(pData->fDragStartX, pData->fDragStartY, pData->fDragCurrentX, pData->fDragCurrentY);
 	if ( (tMarquee.fW < 2.0f) || (tMarquee.fH < 2.0f) ) {
 		return (pData->iMarqueeModifiers & (XUI_MOD_CTRL | XUI_MOD_SHIFT)) != 0u
 			? XUI_OK : xuiFlowGraphClearSelection(pData->pGraph);
 	}
+	/* Capture can extend the marquee past the rendered canvas. */
+	tMarquee = xuiInternalRectIntersect(tMarquee, tVisible);
+	if ( tMarquee.fW <= 0 || tMarquee.fH <= 0 ) return XUI_OK;
 	bToggle = ((pData->iMarqueeModifiers & XUI_MOD_SHIFT) != 0u) ? 1 : 0;
-	tContent = xuiWidgetGetContentRect(pWidget);
 	iCount = xuiFlowGraphGetNodeCount(pData->pGraph);
 	pState = NULL;
 	pTarget = NULL;
@@ -2853,7 +2868,8 @@ static int __xuiFlowGraphWidgetFinishMarquee(xui_widget pWidget, xui_flow_graph_
 		}
 		pState[i] = xuiFlowGraphIsNodeSelected(pData->pGraph, tNode.sId) ? 1u : 0u;
 		tNodeRect = __xuiFlowGraphWidgetNodeRect(pData->pGraph, &tNode, tContent);
-		pTarget[i] = __xuiFlowGraphWidgetRectsIntersect(tMarquee, tNodeRect) ? 1u : 0u;
+		tNodeRect = xuiInternalRectIntersect(tMarquee, tNodeRect);
+		pTarget[i] = (tNodeRect.fW > 0 && tNodeRect.fH > 0) ? 1u : 0u;
 	}
 	/* Add every target first. On failure, remove only additions made by this operation. */
 	for ( i = 0; i < iCount; ++i ) {
@@ -2932,6 +2948,17 @@ static int __xuiFlowGraphWidgetStartConnectionDrag(xui_widget pWidget,
 	return __xuiFlowGraphWidgetCaptureDrag(pWidget, pData, pEvent);
 }
 
+static int __xuiFlowGraphWidgetHitConnectionTarget(xui_widget pWidget, float fX, float fY, xui_flow_hit_t* pHit)
+{
+	xui_rect_t tVisible = __xuiFlowGraphWidgetVisibleContent(pWidget, xuiWidgetGetContentRect(pWidget));
+	if ( fX >= tVisible.fX && fY >= tVisible.fY &&
+	     fX < tVisible.fX + tVisible.fW && fY < tVisible.fY + tVisible.fH ) {
+		return __xuiFlowGraphWidgetHitTestLocal(pWidget, fX, fY, pHit);
+	}
+	__xuiFlowGraphWidgetSetHit(pHit, XUI_FLOW_HIT_NONE, -1, -1, -1, (xui_rect_t){0}, fX, fY);
+	return XUI_OK;
+}
+
 static int __xuiFlowGraphWidgetUpdateConnectionPreview(xui_widget pWidget, xui_flow_graph_widget_data_t* pData, float fX, float fY)
 {
 	xui_flow_hit_t tHit;
@@ -2942,9 +2969,7 @@ static int __xuiFlowGraphWidgetUpdateConnectionPreview(xui_widget pWidget, xui_f
 	}
 	pData->fDragCurrentX = fX;
 	pData->fDragCurrentY = fY;
-	memset(&tHit, 0, sizeof(tHit));
-	tHit.iSize = sizeof(tHit);
-	iRet = __xuiFlowGraphWidgetHitTestLocal(pWidget, fX, fY, &tHit);
+	iRet = __xuiFlowGraphWidgetHitConnectionTarget(pWidget, fX, fY, &tHit);
 	if ( iRet != XUI_OK ) {
 		pData->bDragConnectionValid = 0;
 		return iRet;
@@ -2965,14 +2990,9 @@ static int __xuiFlowGraphWidgetFinishConnectionDrag(xui_widget pWidget, xui_flow
 	if ( (pData == NULL) || !pData->bDraggingConnection || (pData->pGraph == NULL) || (pData->sDragNodeId == NULL) || (pData->sDragPortId == NULL) ) {
 		return XUI_OK;
 	}
-	memset(&tHit, 0, sizeof(tHit));
-	tHit.iSize = sizeof(tHit);
-	iRet = __xuiFlowGraphWidgetHitTestLocal(pWidget, fX, fY, &tHit);
+	iRet = __xuiFlowGraphWidgetHitConnectionTarget(pWidget, fX, fY, &tHit);
 	if ( iRet != XUI_OK ) {
 		return iRet;
-	}
-	if ( (tHit.iType != XUI_FLOW_HIT_PORT) || (tHit.iNode < 0) || (tHit.iPort < 0) ) {
-		return XUI_OK;
 	}
 	if ( !__xuiFlowGraphWidgetConnectionTargetValid(pData, &tHit) ) {
 		return XUI_OK;
