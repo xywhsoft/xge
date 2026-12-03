@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_COMBOBOX
 #include "xui_internal.h"
+#include "xui_combobox_internal.h"
 #include "xui_native_accessibility_internal.h"
 
 #include <limits.h>
@@ -607,7 +608,9 @@ static int __xuiComboBoxClearSelectionIfTextMismatch(xui_widget pWidget, xui_com
 	if ( strcmp(__xuiComboBoxSelectedText(pData), __xuiComboBoxText(sText)) == 0 ) {
 		return XUI_OK;
 	}
+	uint64_t iBefore = xuiInternalMenuComboSelectedId(pData->pMenu);
 	pData->iSelected = -1;
+	xuiInternalMenuComboSelectionChanged(pData->pMenu, iBefore);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -622,6 +625,7 @@ static int __xuiComboBoxSetSelectedInternal(xui_widget pWidget, xui_combobox_dat
 	int iOld;
 	int iValue;
 	int iRet;
+	uint64_t iBefore;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -649,9 +653,11 @@ static int __xuiComboBoxSetSelectedInternal(xui_widget pWidget, xui_combobox_dat
 		__xuiComboBoxFinishEditorText(pWidget, pData, &tBefore, 0);
 		goto done;
 	}
+	iBefore = xuiInternalMenuComboSelectedId(pData->pMenu);
 	pData->iSelected = iIndex;
 	__xuiComboBoxFinishEditorText(pWidget, pData, &tBefore, 1);
 	__xuiComboBoxChange(pWidget, pData);
+	xuiInternalMenuComboSelectionChanged(pData->pMenu, iBefore);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	pData->bUpdating = 0;
@@ -666,6 +672,15 @@ done:
 	xrtFree(tBefore.sText);
 	__xuiComboBoxEndUpdate(pContext, pWidget, pData);
 	return iRet;
+}
+
+int xuiInternalComboBoxSelectPopupItem(xui_widget pCombo, xui_widget pMenu, int iIndex)
+{
+	xui_combobox_data_t* pData = __xuiComboBoxGetData(pCombo);
+	if ( pData == NULL || pData->pMenu != pMenu || !xuiMenuIsOpen(pMenu) ) return XUI_ERROR_NOT_FOUND;
+	if ( !xuiInternalAccessibilityCanAct(pCombo) ||
+	     (iIndex >= 0 && !__xuiComboBoxItemEnabled(pData, iIndex)) ) return XUI_ERROR_INVALID_STATE;
+	return __xuiComboBoxSetSelectedInternal(pCombo, pData, iIndex, 1);
 }
 
 static uint32_t __xuiComboBoxState(xui_widget pWidget, xui_combobox_data_t* pData)
@@ -1010,6 +1025,7 @@ static int __xuiComboBoxSetItemsInternal(xui_widget pWidget, xui_combobox_data_t
 	int iSelected;
 	int i;
 	int iRet;
+	uint64_t iBefore;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (iCount < 0) ||
 	     (iCount > XUI_COMBOBOX_ITEM_CAPACITY) ||
@@ -1048,6 +1064,7 @@ static int __xuiComboBoxSetItemsInternal(xui_widget pWidget, xui_combobox_data_t
 	 * calling Menu, and publish ComboBox rows only after both have succeeded. */
 	if ( iRet == XUI_OK && sText != NULL ) iRet = __xuiComboBoxStageEditorText(pData, sText, &tBefore);
 	if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) goto done;
+	iBefore = xuiInternalMenuComboSelectedId(pData->pMenu);
 	if ( iRet == XUI_OK ) iRet = __xuiComboBoxSetMenuItems(pData->pMenu, arrNewItems, iCount);
 	if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) goto done;
 	if ( iRet != XUI_OK ) {
@@ -1061,10 +1078,12 @@ static int __xuiComboBoxSetItemsInternal(xui_widget pWidget, xui_combobox_data_t
 	pData->iSelected = iSelected;
 	iCount = 0; /* The candidate strings now belong to the control. */
 	__xuiComboBoxFinishEditorText(pWidget, pData, &tBefore, 1);
+	xuiInternalMenuComboSelectionChanged(pData->pMenu, iBefore);
 	__xuiComboBoxInvalidatePendingSelect(pWidget, pData);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	xuiInternalMenuPruneComboRows(pData->pMenu);
 done:
 	for ( i = 0; i < iCount; i++ ) xrtFree(arrNewTexts[i]);
 	xrtFree(tBefore.sText);
@@ -1888,6 +1907,7 @@ static int __xuiComboBoxCreateMenu(xui_widget pWidget, xui_combobox_data_t* pDat
 	tDesc.pFont = pData->pFont;
 	iRet = xuiInternalMenuCreatePart(pWidget,&pData->pMenu,&tDesc);
 	if ( iRet != XUI_OK ) return iRet;
+	xuiInternalMenuBindComboBox(pData->pMenu, pWidget);
 	iRet = xuiMenuSetSelect(pData->pMenu, __xuiComboBoxMenuSelected, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetGetEventHandler(pData->pMenu, XUI_EVENT_KEY_DOWN,
 		&pData->onMenuKey, &pData->pMenuKeyUser);
@@ -2237,6 +2257,7 @@ XUI_API int xuiComboBoxSetEnabledItems(xui_widget pWidget, const int* arrEnabled
 	xui_combobox_item_t arrNewItems[XUI_COMBOBOX_ITEM_CAPACITY];
 	xui_context pContext;
 	int bChanged, bSelectionChanged;
+	uint64_t iBefore;
 	int i;
 	int iRet;
 
@@ -2258,11 +2279,13 @@ XUI_API int xuiComboBoxSetEnabledItems(xui_widget pWidget, const int* arrEnabled
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
 	pData->bUpdating = 1;
+	iBefore = xuiInternalMenuComboSelectedId(pData->pMenu);
 	iRet = __xuiComboBoxSetMenuItems(pData->pMenu, arrNewItems, pData->iItemCount);
 	if ( iRet != XUI_OK || !__xuiComboBoxAlive(pContext, pWidget, pData) ) goto done;
 	memcpy(pData->arrItems, arrNewItems, sizeof(arrNewItems));
 	bSelectionChanged = pData->iSelected >= 0 && !__xuiComboBoxItemEnabled(pData, pData->iSelected);
 	if ( bSelectionChanged ) pData->iSelected = -1;
+	xuiInternalMenuComboSelectionChanged(pData->pMenu, iBefore);
 	__xuiComboBoxInvalidatePendingSelect(pWidget, pData);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	if ( bSelectionChanged ) {

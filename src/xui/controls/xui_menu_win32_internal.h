@@ -10,4 +10,9 @@ bool xuiInternalMenuWin32FocusItem(xui_widget pWidget, uint64_t* pItemId, int* p
 /* Returns the borrowed shortcut label only if the menu's key parser recognizes it. */
 const char* xuiInternalMenuWin32AcceleratorKey(xui_widget pWidget, uint64_t iItemId);
 
+#if XUI_ENABLE_COMBOBOX
+xui_widget xuiInternalComboBoxWin32OpenList(xui_widget pOwner);
+int xuiInternalMenuWin32ModifyComboSelection(xui_widget pMenu, uint64_t iId, bool bAdd);
+#endif
+
 #endif

@@ -796,12 +796,31 @@ static xui_widget menu_open_branch(xui_widget owner, uint64_t* item_id)
     return xuiInternalMenuWin32OpenSubmenu(owner, item_id);
 }
 
+#if XUI_ENABLE_COMBOBOX
+static xui_widget combo_list(xui_widget owner)
+{
+    return owner && owner->pFirstOwnedPart && widget_exposed(owner) &&
+        !xuiInternalAccessibilityHasNodeProvider(owner) ?
+        xuiInternalComboBoxWin32OpenList(owner) : NULL;
+}
+
+static xui_widget combo_list_owner(xui_widget list)
+{
+    if (!list || !list->pInternalOwner) return NULL;
+    xui_widget owner = xuiMenuGetOwner(list);
+    return owner && list->pInternalOwner == owner && combo_list(owner) == list ? owner : NULL;
+}
+#endif
+
 static xui_widget promoted_menu(xui_widget popup)
 {
     if (!popup || !popup->pInternalOwner) return NULL;
     xui_widget owner = xuiPopupGetOwner(popup);
     if (!widget_exposed(owner)) return NULL;
     xui_widget menu = menu_open_branch(owner, NULL);
+#if XUI_ENABLE_COMBOBOX
+    if (!menu) menu = combo_list(owner);
+#endif
     return menu && menu == popup->pInternalOwner && xuiMenuGetPopupWidget(menu) == popup ? menu : NULL;
 }
 
@@ -817,7 +836,7 @@ static native_node* widget_edge(native_bridge* bridge, xui_widget widget, int fo
 {
     for (; widget; widget = forward ? xuiWidgetGetNextSibling(widget) : xuiWidgetGetPrevSibling(widget)) {
 #if XUI_ENABLE_MENU
-        /* An owned cascade is reachable through its virtual opening item, not through popup chrome. */
+        /* Promoted menus and lists are reachable through their semantic owner, not popup chrome. */
         if (xuiWidgetGetParent(widget) == widget->pContext->pOverlayRoot && promoted_menu(widget))
             continue;
 #endif
@@ -838,6 +857,12 @@ static native_node* widget_sibling(native_bridge* bridge, xui_context context, x
     if (widget == root)
         return forward ? widget_edge(bridge, xuiWidgetGetFirstChild(overlay), 1) : NULL;
     sibling = widget_edge(bridge, forward ? xuiWidgetGetNextSibling(widget) : xuiWidgetGetPrevSibling(widget), forward);
+#if XUI_ENABLE_COMBOBOX
+    if (!sibling && forward) {
+        xui_widget list = combo_list(xuiWidgetGetParent(widget));
+        if (list) sibling = widget_root(bridge, list);
+    }
+#endif
     if (!sibling && !forward && overlay && xuiWidgetGetParent(widget) == overlay && widget_exposed(root))
         sibling = widget_root(bridge, root);
     return sibling;
@@ -846,6 +871,10 @@ static native_node* widget_sibling(native_bridge* bridge, xui_context context, x
 static native_node* parent_node(native_node* n, const xui_accessible_node_t* a, xui_context context)
 {
     if (n->index_hint == 0) {
+#if XUI_ENABLE_COMBOBOX
+        xui_widget combo = combo_list_owner(n->widget);
+        if (combo) return widget_root(n->bridge, combo);
+#endif
 #if XUI_ENABLE_MENU
         uint64_t item_id = 0;
         xui_widget owner = menu_item_owner(n->widget, &item_id);
@@ -900,7 +929,11 @@ static HRESULT STDMETHODCALLTYPE navigate(IRawElementProviderFragment* p, enum N
         /* Virtual children and exposed widget children form one ordered sibling list. */
         if (direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild) {
             int forward = direction == NavigateDirection_FirstChild;
-            if (!forward && is_root)
+#if XUI_ENABLE_COMBOBOX
+            xui_widget list = is_root ? combo_list(n->widget) : NULL;
+            if (!forward && list) result = widget_root(n->bridge, list);
+#endif
+            if (!result && !forward && is_root)
                 result = widget_edge(n->bridge, xuiWidgetGetLastChild(n->widget), 0);
             if (!result) hr = semantic_edge(n, forward, &result);
 #if XUI_ENABLE_MENU
@@ -912,12 +945,21 @@ static HRESULT STDMETHODCALLTYPE navigate(IRawElementProviderFragment* p, enum N
 #endif
             if (SUCCEEDED(hr) && !result && forward && is_root)
                 result = widget_edge(n->bridge, xuiWidgetGetFirstChild(n->widget), 1);
+#if XUI_ENABLE_COMBOBOX
+            if (SUCCEEDED(hr) && !result && forward && list)
+                result = widget_root(n->bridge, list);
+#endif
         } else if (is_root) {
+            int forward = direction == NavigateDirection_NextSibling;
+#if XUI_ENABLE_COMBOBOX
+            xui_widget combo = combo_list_owner(n->widget);
+            if (combo) return native_end(context, fragment_out(forward ? NULL :
+                widget_edge(n->bridge, xuiWidgetGetLastChild(combo), 0), out));
+#endif
 #if XUI_ENABLE_MENU
             if (menu_item_owner(n->widget, NULL))
                 return native_end(context, S_OK);
 #endif
-            int forward = direction == NavigateDirection_NextSibling;
             result = widget_sibling(n->bridge, context, n->widget, forward);
             if (!result && !forward) {
                 native_node* parent = parent_node(n, &a, context);
@@ -1374,6 +1416,10 @@ static HRESULT selection_item_action(ISelectionItemProvider* p, enum selection_i
 #if XUI_ENABLE_CASCADER
             if (status == XUI_ERROR_UNSUPPORTED)
                 status = xuiInternalCascaderModifyAccessibleSelection(n->widget, n->id, operation == ITEM_ADD);
+#endif
+#if XUI_ENABLE_COMBOBOX
+            if (status == XUI_ERROR_UNSUPPORTED)
+                status = xuiInternalMenuWin32ModifyComboSelection(n->widget, n->id, operation == ITEM_ADD);
 #endif
             return native_end(context, status == XUI_ERROR_UNSUPPORTED || status == XUI_ERROR_INVALID_STATE ?
                 (HRESULT)UIA_E_INVALIDOPERATION : action_result(status));

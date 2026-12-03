@@ -2,6 +2,9 @@
 #if XUI_ENABLE_MENU
 #include "xui_internal.h"
 #include "xui_pointer_press_internal.h"
+#if XUI_ENABLE_COMBOBOX
+#include "xui_combobox_internal.h"
+#endif
 #ifdef _WIN32
 #include "xui_menu_win32_internal.h"
 #include "xui_native_accessibility_internal.h"
@@ -35,6 +38,7 @@ typedef struct xui_menu_data_t {
 	xui_widget pPopup;
 	xui_widget pParentMenu;
 	xui_widget pOpenSubmenu;
+	xui_widget pComboOwner;
 	xui_font pFont;
 	xui_menu_item_t arrItems[XUI_MENU_ITEM_CAPACITY];
 	xui_rect_t arrItemRect[XUI_MENU_ITEM_CAPACITY];
@@ -48,6 +52,7 @@ typedef struct xui_menu_data_t {
 	float fContentH;
 	int iItemCount;
 	uint64_t iItemsGeneration;
+	bool bComboListReady;
 	int iHover;
 	int iPressed;
 	xui_pointer_owner_t tPointerOwner;
@@ -74,6 +79,12 @@ static int __xuiMenuApplyPopupSize(xui_widget pWidget, xui_menu_data_t* pData);
 static int __xuiMenuCloseSubmenu(xui_widget pWidget, xui_menu_data_t* pData);
 static int __xuiMenuUpdate(xui_widget pWidget, float fDelta, void* pUser);
 static int __xuiMenuAccessibleGet(xui_widget, int, xui_accessible_node_t*, void*);
+
+static void __xuiMenuQueueHoverSelection(xui_widget pWidget, const xui_menu_data_t* pData)
+{
+	if ( pData->pComboOwner == NULL )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+}
 
 static int __xuiMenuCancelPress(xui_widget pWidget, xui_menu_data_t* pData)
 {
@@ -727,7 +738,7 @@ static int __xuiMenuSetHover(xui_widget pWidget, xui_menu_data_t* pData, int iIn
 		(void)__xuiMenuInvalidateItem(pWidget, pData, iIndex);
 		return iRet;
 	}
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	__xuiMenuQueueHoverSelection(pWidget, pData);
 	__xuiMenuQueueAccessibleFocus(pWidget, pData);
 	return iRet;
 }
@@ -1723,6 +1734,13 @@ static void __xuiMenuPopupChanged(xui_widget pPopup, int bOpen, void* pUser)
 	if ( pData == NULL ) {
 		return;
 	}
+	if ( pData->pComboOwner != NULL ) {
+		/* Publish new row identities only after the popup finishes entering. */
+		pData->bComboListReady = bOpen && pData->iItemsGeneration < XUI_MENU_MAX_ITEMS_GENERATION;
+		if ( pData->bComboListReady ) ++pData->iItemsGeneration;
+		xuiInternalAccessibilityQueue(pData->pComboOwner, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+		if ( bOpen ) __xuiMenuQueueAccessibleFocus(pMenu, pData);
+	}
 	if ( !bOpen ) {
 		pContext = xuiWidgetGetContext(pMenu);
 		pParentMenu = pData->pParentMenu;
@@ -1756,6 +1774,9 @@ static void __xuiMenuPopupChanged(xui_widget pPopup, int bOpen, void* pUser)
 	else if ( pMenu->onAccessibleGet == __xuiMenuAccessibleGet ) {
 		xuiInternalNativeAccessibilityNotifyMenu(pMenu, true);
 	}
+#endif
+#if XUI_ENABLE_COMBOBOX
+	xuiInternalMenuPruneComboRows(pMenu);
 #endif
 }
 
@@ -1805,7 +1826,11 @@ static int __xuiMenuInitEvents(xui_widget pWidget)
 static int __xuiMenuAccessibleCount(xui_widget pWidget, void* pUser)
 {
 	xui_menu_data_t* pData = (xui_menu_data_t*)pUser;
-	(void)pWidget;
+	if ( pData != NULL && pData->pComboOwner != NULL &&
+	     (!pData->bComboListReady || !xuiMenuIsOpen(pWidget) ||
+	      xuiMenuGetOwner(pWidget) != pData->pComboOwner ||
+	      !xuiWidgetGetEffectiveVisible(pData->pComboOwner) || !xuiWidgetGetEffectiveVisible(pWidget)) )
+		return 0;
 	return (pData != NULL) ? pData->iItemCount + 1 : 0;
 }
 
@@ -1820,6 +1845,73 @@ static int __xuiMenuAccessibleItemIndex(const xui_menu_data_t* pData, uint64_t i
 	const uint64_t iFirst = __xuiMenuAccessibleFirstItemId(pData);
 	return iId >= iFirst && iId - iFirst < (uint64_t)pData->iItemCount ? (int)(iId - iFirst) : -1;
 }
+
+#if XUI_ENABLE_COMBOBOX
+static const xui_combobox_item_t* __xuiMenuComboItem(const xui_menu_data_t* pData, int iIndex)
+{
+	if ( iIndex < 0 || iIndex >= pData->iItemCount ) return NULL;
+	const xui_menu_item_t* pRow = &pData->arrItems[iIndex];
+	const xui_combobox_item_t* pItem = xuiComboBoxGetItem(pData->pComboOwner, iIndex);
+	/* A borrowed Menu widget can be restyled; do not use a mismatched row to change the ComboBox. */
+	return pItem != NULL && !pItem->bSeparator && pRow->iType == XUI_MENU_ITEM_NORMAL &&
+		pItem->iValue == pRow->iValue && pItem->iIcon == pRow->iIcon && pItem->pUser == pRow->pUser &&
+		strcmp(__xuiMenuText(pItem->sText), __xuiMenuText(pRow->sText)) == 0 ? pItem : NULL;
+}
+
+void xuiInternalMenuBindComboBox(xui_widget pMenu, xui_widget pCombo)
+{
+	xui_menu_data_t* pData = __xuiMenuGetData(pMenu);
+	if ( pData != NULL && pMenu->pInternalOwner == pCombo ) pData->pComboOwner = pCombo;
+}
+
+void xuiInternalMenuPruneComboRows(xui_widget pMenu)
+{
+#ifdef _WIN32
+	xui_menu_data_t* pData = __xuiMenuGetData(pMenu);
+	if ( pData == NULL || pData->pComboOwner == NULL ) return;
+	uint64_t iLast = __xuiMenuAccessibleFirstItemId(pData) - 1u;
+	if ( !pData->bComboListReady || !xuiMenuIsOpen(pMenu) ) iLast += XUI_MENU_ITEM_CAPACITY;
+	/* Disconnect may reenter: publish the popup and selection model before pruning old IDs. */
+	xuiInternalNativeAccessibilityRetireVirtualNodes(pMenu, 2u, iLast);
+#else
+	(void)pMenu;
+#endif
+}
+
+uint64_t xuiInternalMenuComboSelectedId(xui_widget pMenu)
+{
+	xui_menu_data_t* pData = __xuiMenuGetData(pMenu);
+	if ( pData == NULL || pData->pComboOwner == NULL || !__xuiMenuAccessibleCount(pMenu, pData) ||
+	     pMenu->onAccessibleGet != __xuiMenuAccessibleGet || pMenu->pAccessibleUser != pData ) return 0;
+	int iIndex = xuiComboBoxGetSelected(pData->pComboOwner);
+	return __xuiMenuComboItem(pData, iIndex) ? __xuiMenuAccessibleFirstItemId(pData) + (uint64_t)iIndex : 0;
+}
+
+void xuiInternalMenuComboSelectionChanged(xui_widget pMenu, uint64_t iBefore)
+{
+	xui_menu_data_t* pData = __xuiMenuGetData(pMenu);
+	if ( pData == NULL || !__xuiMenuAccessibleCount(pMenu, pData) ) return;
+	uint64_t iCurrent = xuiInternalMenuComboSelectedId(pMenu);
+	if ( iBefore == iCurrent ) return;
+#ifdef _WIN32
+	int iOldIndex = __xuiMenuAccessibleItemIndex(pData, iBefore);
+	int iIndex = __xuiMenuAccessibleItemIndex(pData, iCurrent);
+	xuiInternalNativeAccessibilityTrackVirtualSelectionWithRemoval(pMenu, iBefore,
+		iOldIndex < 0 ? -1 : iOldIndex + 1, iCurrent, iIndex < 0 ? -1 : iIndex + 1);
+#endif
+	xuiInternalAccessibilityQueue(pMenu, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+}
+
+#ifdef _WIN32
+xui_widget xuiInternalComboBoxWin32OpenList(xui_widget pOwner)
+{
+	xui_widget pMenu = xuiComboBoxGetMenuWidget(pOwner);
+	xui_menu_data_t* pData = __xuiMenuGetData(pMenu);
+	return pData != NULL && pData->pComboOwner == pOwner && __xuiMenuAccessibleCount(pMenu, pData) &&
+		pMenu->onAccessibleGet == __xuiMenuAccessibleGet && pMenu->pAccessibleUser == pData ? pMenu : NULL;
+}
+#endif
+#endif
 
 static int __xuiMenuItemStateCurrent(xui_context pContext, xui_widget pWidget, xui_menu_data_t* pData,
 	uint64_t iGeneration, int iIndex, uint32_t iState)
@@ -1889,17 +1981,19 @@ static int __xuiMenuAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_rect_t tItem;
 	int iItem;
 
-	if ( (pData == NULL) || (pNode == NULL) || (iIndex < 0) || (iIndex > pData->iItemCount) ) {
+	if ( pNode == NULL || iIndex < 0 || iIndex >= __xuiMenuAccessibleCount(pWidget, pData) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( iIndex == 0 ) {
 		pNode->iId = 1;
-		pNode->iRole = XUI_ACCESSIBLE_ROLE_MENU;
+		pNode->iRole = pData->pComboOwner != NULL ? XUI_ACCESSIBLE_ROLE_LIST : XUI_ACCESSIBLE_ROLE_MENU;
 		pNode->sName = xuiWidgetGetAccessibleName(pWidget) != NULL ?
-			xuiWidgetGetAccessibleName(pWidget) : "Menu";
+			xuiWidgetGetAccessibleName(pWidget) : pData->pComboOwner != NULL ? "ComboBox options" : "Menu";
 		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
 		pNode->tBounds = xuiWidgetGetWorldRect(pWidget);
-		pNode->iState |= xuiMenuIsOpen(pWidget) ? XUI_ACCESSIBLE_STATE_EXPANDED : XUI_ACCESSIBLE_STATE_COLLAPSED;
+		if ( pData->pComboOwner != NULL )
+			pNode->tBounds = xuiInternalWidgetVisibleWorldRect(pWidget, pNode->tBounds);
+		else pNode->iState |= xuiMenuIsOpen(pWidget) ? XUI_ACCESSIBLE_STATE_EXPANDED : XUI_ACCESSIBLE_STATE_COLLAPSED;
 		pNode->iRowCount = pData->iItemCount;
 		pNode->iColumnCount = 1;
 		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
@@ -1916,6 +2010,32 @@ static int __xuiMenuAccessibleGet(xui_widget pWidget, int iIndex,
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tItem = pData->arrItemRect[iItem];
 	pNode->tBounds = (xui_rect_t){tWorld.fX + tItem.fX, tWorld.fY + tItem.fY, tItem.fW, tItem.fH};
+#if XUI_ENABLE_COMBOBOX
+	if ( pData->pComboOwner != NULL ) {
+		const xui_combobox_item_t* pComboItem = __xuiMenuComboItem(pData, iItem);
+		pNode->tBounds = xuiInternalWidgetVisibleWorldRect(pWidget, pNode->tBounds);
+		if ( pNode->tBounds.fW <= 0.0f || pNode->tBounds.fH <= 0.0f )
+			pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
+		if ( pNode->iRole == XUI_ACCESSIBLE_ROLE_SEPARATOR ) return XUI_OK;
+		pNode->iRole = XUI_ACCESSIBLE_ROLE_LIST_ITEM;
+		if ( pComboItem != NULL ) {
+			pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
+			if ( iItem == xuiComboBoxGetSelected(pData->pComboOwner) )
+				pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
+		}
+		if ( pComboItem == NULL || !pComboItem->bEnabled || !__xuiMenuItemEnabled(pItem) ||
+		     !xuiWidgetGetEffectiveEnabled(pData->pComboOwner) ) {
+			pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
+			return XUI_OK;
+		}
+		if ( iItem == pData->iHover && xuiGetFocusWidget(pWidget->pContext) == pWidget )
+			pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
+		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
+			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION) |
+			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW);
+		return XUI_OK;
+	}
+#endif
 	if ( pItem->iType == XUI_MENU_ITEM_SEPARATOR ) return XUI_OK;
 	pNode->iRow = iItem;
 	pNode->iColumn = 0;
@@ -1959,6 +2079,7 @@ bool xuiInternalMenuWin32FocusItem(xui_widget pWidget, uint64_t* pItemId, int* p
 	if ( !xuiInternalWidgetIsValid(pWidget) || pWidget->onAccessibleGet != __xuiMenuAccessibleGet ) return false;
 	const xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
 	if ( pData == NULL || pWidget->pAccessibleUser != pData || !xuiMenuIsOpen(pWidget) ) return false;
+	if ( !__xuiMenuAccessibleCount(pWidget, (void*)pData) ) return false;
 	const int iItem = pData->iHover;
 	if ( iItem < 0 || iItem >= pData->iItemCount || !__xuiMenuItemEnabled(&pData->arrItems[iItem]) ) return false;
 	*pItemId = __xuiMenuAccessibleFirstItemId(pData) + (uint64_t)iItem;
@@ -1978,6 +2099,76 @@ xui_widget xuiInternalMenuWin32OpenSubmenu(xui_widget pWidget, uint64_t* pItemId
 }
 #endif
 
+#if XUI_ENABLE_COMBOBOX
+enum {
+	XUI_MENU_COMBO_ADD_SELECTION = 0x100,
+	XUI_MENU_COMBO_REMOVE_SELECTION
+};
+
+static int __xuiMenuComboAccessibleAction(xui_widget pMenu, xui_menu_data_t* pData,
+	uint64_t iId, int iAction)
+{
+	xui_context pContext = pMenu->pContext;
+	xui_widget pCombo = pData->pComboOwner;
+	int iIndex, iRet;
+
+	if ( !__xuiMenuAccessibleCount(pMenu, pData) ) return XUI_ERROR_NOT_FOUND;
+	if ( !xuiInternalAccessibilityCanAct(pCombo) ) return XUI_ERROR_INVALID_STATE;
+	if ( iId <= 1 ) return iAction == XUI_ACCESSIBLE_ACTION_FOCUS ?
+		xuiSetFocusWidget(pContext, pMenu) : XUI_ERROR_UNSUPPORTED;
+	if ( iAction != XUI_ACCESSIBLE_ACTION_FOCUS && iAction != XUI_ACCESSIBLE_ACTION_SET_SELECTION &&
+	     iAction != XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW && iAction != XUI_MENU_COMBO_ADD_SELECTION &&
+	     iAction != XUI_MENU_COMBO_REMOVE_SELECTION ) return XUI_ERROR_UNSUPPORTED;
+	iIndex = __xuiMenuAccessibleItemIndex(pData, iId);
+	if ( iIndex < 0 ) return XUI_ERROR_NOT_FOUND;
+	const xui_combobox_item_t* pItem = __xuiMenuComboItem(pData, iIndex);
+	if ( pItem == NULL || !pItem->bEnabled || !__xuiMenuItemEnabled(&pData->arrItems[iIndex]) )
+		return XUI_ERROR_INVALID_STATE;
+	if ( pData->tPointerOwner.bActive ) {
+		iRet = __xuiMenuCancelPress(pMenu, pData);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS && __xuiMenuGetData(pMenu) == pData &&
+	     __xuiMenuAccessibleCount(pMenu, pData) && __xuiMenuAccessibleItemIndex(pData, iId) == iIndex ) {
+		iRet = xuiSetFocusWidget(pContext, pMenu);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	/* Capture/focus callbacks can replace the rows or open a different popup visit. */
+	if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pMenu) != pData ||
+	     !__xuiMenuAccessibleCount(pMenu, pData) || __xuiMenuAccessibleItemIndex(pData, iId) != iIndex ||
+	     pMenu->onAccessibleGet != __xuiMenuAccessibleGet || pMenu->pAccessibleUser != pData )
+		return XUI_ERROR_NOT_FOUND;
+	pItem = __xuiMenuComboItem(pData, iIndex);
+	if ( pItem == NULL || !pItem->bEnabled || !__xuiMenuItemEnabled(&pData->arrItems[iIndex]) ||
+	     pData->tPointerOwner.bActive || !xuiInternalAccessibilityCanAct(pCombo) ||
+	     !xuiInternalAccessibilityCanAct(pMenu) ) return XUI_ERROR_INVALID_STATE;
+	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW )
+		return __xuiMenuEnsureItemVisible(pData, iIndex);
+	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) return xuiGetFocusWidget(pContext) == pMenu ?
+		__xuiMenuSetHover(pMenu, pData, iIndex) : XUI_ERROR_INVALID_STATE;
+	int iSelected = xuiComboBoxGetSelected(pCombo);
+	if ( iAction == XUI_MENU_COMBO_ADD_SELECTION && iSelected >= 0 && iSelected != iIndex )
+		return XUI_ERROR_INVALID_STATE;
+	if ( iAction == XUI_MENU_COMBO_REMOVE_SELECTION ) {
+		if ( iSelected != iIndex ) return XUI_OK;
+		iIndex = -1;
+	}
+	/* SelectionItem commits membership without dismissing the list. Native input still dismisses. */
+	return xuiInternalComboBoxSelectPopupItem(pCombo, pMenu, iIndex);
+}
+
+#ifdef _WIN32
+int xuiInternalMenuWin32ModifyComboSelection(xui_widget pMenu, uint64_t iId, bool bAdd)
+{
+	xui_menu_data_t* pData = __xuiMenuGetData(pMenu);
+	if ( pData == NULL || pData->pComboOwner == NULL || pMenu->onAccessibleGet != __xuiMenuAccessibleGet ||
+	     pMenu->pAccessibleUser != pData ) return XUI_ERROR_UNSUPPORTED;
+	return xuiWidgetPerformAccessibleAction(pMenu, iId,
+		bAdd ? XUI_MENU_COMBO_ADD_SELECTION : XUI_MENU_COMBO_REMOVE_SELECTION, NULL);
+}
+#endif
+#endif
+
 static int __xuiMenuAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)
 {
@@ -1987,6 +2178,9 @@ static int __xuiMenuAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 
 	(void)pPayload;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+#if XUI_ENABLE_COMBOBOX
+	if ( pData->pComboOwner != NULL ) return __xuiMenuComboAccessibleAction(pWidget, pData, iNodeId, iAction);
+#endif
 	if ( iNodeId == 0 || iNodeId == 1 ) {
 		return (iAction == XUI_ACCESSIBLE_ACTION_FOCUS) ?
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) : XUI_ERROR_UNSUPPORTED;
@@ -2147,7 +2341,7 @@ static void __xuiMenuDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
 				xuiInternalAccessibilityQueue(pScan->pWidget,
 					XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 				if ( iOldHover != pScan->iHover ) {
-					xuiInternalAccessibilityQueue(pScan->pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+					__xuiMenuQueueHoverSelection(pScan->pWidget, pScan);
 					__xuiMenuQueueAccessibleFocus(pScan->pWidget, pScan);
 				}
 			}
@@ -2429,7 +2623,7 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 	if ( !bSameRows ) ++pData->iItemsGeneration;
 	__xuiMenuFreeItemStrings(arrOld, iOldCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	__xuiMenuQueueHoverSelection(pWidget, pData);
 	if ( iOldHover != pData->iHover || (!bSameRows && pData->iHover >= 0) )
 		__xuiMenuQueueAccessibleFocus(pWidget, pData);
 #ifdef _WIN32
@@ -2551,7 +2745,7 @@ XUI_API int xuiMenuClear(xui_widget pWidget)
 	__xuiMenuFreeItemStrings(arrOld, iOldCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	if ( iOldHover >= 0 ) {
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+		__xuiMenuQueueHoverSelection(pWidget, pData);
 		__xuiMenuQueueAccessibleFocus(pWidget, pData);
 	}
 	return XUI_OK;
@@ -2648,7 +2842,7 @@ static int __xuiMenuSetItemStateOperation(xui_context pContext, xui_widget pWidg
 	if ( iRet == XUI_OK ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 		if ( pData->iHover != iOldHover ) {
-			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+			__xuiMenuQueueHoverSelection(pWidget, pData);
 			__xuiMenuQueueAccessibleFocus(pWidget, pData);
 		}
 #ifdef _WIN32
@@ -2910,13 +3104,14 @@ static int __xuiMenuOpenPrepared(xui_widget pWidget, xui_menu_data_t* pData, xui
 	pData->bLastPointer = 0;
 	pData->bAimActive = 0;
 	pData->iHover = __xuiMenuNextEnabled(pData, -1, 1);
+	if ( pData->pComboOwner != NULL && !xuiPopupIsOpen(pPopup) ) pData->bComboListReady = false;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet == XUI_OK ) iRet = xuiInternalPopupOpenPrepared(pPopup, __xuiMenuRevealInitialItem, pWidget);
 	if ( !xuiInternalContextDestroyPending(pContext) && __xuiMenuGetData(pWidget) == pData ) {
 		if ( iRet != XUI_OK ) pData->iHover = iOldHover;
 		else {
 			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+			__xuiMenuQueueHoverSelection(pWidget, pData);
 			if ( iOldHover != pData->iHover ) __xuiMenuQueueAccessibleFocus(pWidget, pData);
 		}
 	}
@@ -3011,7 +3206,8 @@ XUI_API int xuiMenuClose(xui_widget pWidget)
 	iCloseRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iCloseRet == XUI_OK ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+		xui_menu_data_t* pCurrent = __xuiMenuGetData(pWidget);
+		if ( pCurrent != NULL ) __xuiMenuQueueHoverSelection(pWidget, pCurrent);
 	}
 	return (iRet != XUI_OK) ? iRet : iCloseRet;
 }
