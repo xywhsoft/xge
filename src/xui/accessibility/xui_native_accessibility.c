@@ -886,9 +886,35 @@ static native_node* parent_node(native_node* n, const xui_accessible_node_t* a, 
     return a->iParentId ? provider(n->bridge, n->widget, a->iParentId, 0) : widget_root(n->bridge, n->widget);
 }
 
+#if XUI_ENABLE_DOCUMENT_VIEW
+static bool document_related_provider(native_node* n, int count, enum xui_native_doc_relation relation,
+    native_node** out, HRESULT* hr)
+{
+    int index;
+    uint64_t id;
+    if (!xuiInternalDocumentViewAccessibleRelation(n->widget, n->id, n->index_hint, count, relation, &index, &id))
+        return false;
+    *hr = S_OK;
+    if (index < 0) return true;
+    xui_accessible_node_t node = {.iSize = sizeof(node)};
+    if (xuiWidgetGetAccessibleNode(n->widget, index, &node) != XUI_OK || node.iId != id)
+        *hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+    else {
+        *out = provider_at(n->bridge, n->widget, id, index);
+        if (!*out) *hr = E_OUTOFMEMORY;
+    }
+    return true;
+}
+#endif
+
 static HRESULT semantic_edge(native_node* parent, int forward, native_node** out)
 {
     int count = xuiWidgetGetAccessibleNodeCount(parent->widget);
+#if XUI_ENABLE_DOCUMENT_VIEW
+    HRESULT hr;
+    if (document_related_provider(parent, count, forward ? XUI_NATIVE_DOC_FIRST_CHILD : XUI_NATIVE_DOC_LAST_CHILD,
+        out, &hr)) return hr;
+#endif
     for (int i = forward ? 1 : count - 1; i > 0 && i < count; i += forward ? 1 : -1) {
         xui_accessible_node_t child = {.iSize = sizeof(child)};
         if (xuiWidgetGetAccessibleNode(parent->widget, i, &child) != XUI_OK)
@@ -967,6 +993,10 @@ static HRESULT STDMETHODCALLTYPE navigate(IRawElementProviderFragment* p, enum N
             }
         } else {
             int step = direction == NavigateDirection_NextSibling ? 1 : -1;
+#if XUI_ENABLE_DOCUMENT_VIEW
+            if (!document_related_provider(n, count, step > 0 ? XUI_NATIVE_DOC_NEXT_SIBLING :
+                XUI_NATIVE_DOC_PREVIOUS_SIBLING, &result, &hr))
+#endif
             for (int i = n->index_hint + step; i > 0 && i < count; i += step) {
                 xui_accessible_node_t child = {.iSize = sizeof(child)};
                 if (xuiWidgetGetAccessibleNode(n->widget, i, &child) != XUI_OK) {

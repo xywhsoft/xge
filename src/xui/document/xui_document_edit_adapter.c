@@ -5,6 +5,7 @@
 #include "xui_internal.h"
 #include "xui_edit_internal.h"
 #include "xui_accessibility_text_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_unicode_core.h"
 #include "xui_document_image_resource_internal.h"
 #include <limits.h>
@@ -410,7 +411,7 @@ static int doc_view_accessible_index(doc_view_data* v)
     v->accessible_revision = snapshot->revision;
     return XUI_OK;
 }
-static const doc_accessible_entry* doc_view_accessible_find(doc_view_data* v, uint64_t id)
+static const doc_accessible_entry* doc_view_accessible_find(const doc_view_data* v, uint64_t id)
 {
     const doc_accessible_lookup* lookup = v->accessible_cache->lookup;
     uint64_t lo = 0, hi = v->accessible_count;
@@ -1367,6 +1368,77 @@ static int doc_view_accessible_get(xui_widget w, int index, xui_accessible_node_
         out->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE);
     return XUI_OK;
 }
+#if defined(_WIN32)
+bool xuiInternalDocumentViewAccessibleRelation(xui_widget widget, uint64_t source_id,
+    int source_index, int count, enum xui_native_doc_relation relation,
+    int* target_index, uint64_t* target_id)
+{
+    if (!xuiInternalWidgetIsValid(widget) || widget->onAccessibleGet != doc_view_accessible_get ||
+        widget->onAccessibleCount != doc_view_accessible_count)
+        return false;
+    const doc_view_data* view = widget->pAccessibleUser;
+    if (!view || !view->renderer || view->renderer->mode != XUI_DOC_VISUAL ||
+        !view->accessible_cache || !view->accessible_ids || view->accessible_count != (uint64_t)count ||
+        source_index < 0 || source_index >= count || view->accessible_ids[source_index] != source_id)
+        return false;
+    xui_document_snapshot snapshot = view->renderer->snapshot;
+    if (!snapshot || view->accessible_identity != snapshot->identity ||
+        view->accessible_revision != snapshot->revision)
+        return false;
+    doc_index* index = snapshot->state->index;
+    const doc_node* node = doc_index_get(index, source_id);
+    const doc_accessible_entry* entries = view->accessible_cache->entries;
+    if (!node) return false;
+    *target_index = -1;
+    *target_id = 0;
+
+    if (relation == XUI_NATIVE_DOC_FIRST_CHILD || relation == XUI_NATIVE_DOC_LAST_CHILD) {
+        uint64_t children = doc_seq_size(node->children);
+        if (!children) return true;
+        *target_id = doc_seq_get_id(node->children, relation == XUI_NATIVE_DOC_FIRST_CHILD ? 0 : children - 1);
+        if (relation == XUI_NATIVE_DOC_FIRST_CHILD && source_index + 1 < count &&
+            view->accessible_ids[source_index + 1] == *target_id) {
+            *target_index = source_index + 1;
+            return true;
+        }
+    } else if (relation == XUI_NATIVE_DOC_NEXT_SIBLING) {
+        int lo = source_index + 1, hi = count;
+        if (lo < hi && entries[lo].before <= entries[source_index].after) {
+            /* Skip this subtree without materializing any intervening nodes. */
+            while (lo < hi) {
+                int mid = lo + (hi - lo) / 2;
+                if (entries[mid].before <= entries[source_index].after) lo = mid + 1;
+                else hi = mid;
+            }
+        }
+        if (lo < count) {
+            const doc_node* next = doc_index_get(index, view->accessible_ids[lo]);
+            if (!next) return false;
+            if (next->parent == node->parent) {
+                *target_id = next->id;
+                *target_index = lo;
+            }
+        }
+        return true;
+    } else if (relation == XUI_NATIVE_DOC_PREVIOUS_SIBLING) {
+        const doc_node* parent = doc_index_get(index, node->parent);
+        if (source_index == 0 || !parent ||
+            doc_seq_get_id(parent->children, 0) == source_id)
+            return true;
+        const doc_node* prior = doc_index_get(index, view->accessible_ids[source_index - 1]);
+        while (prior && prior->parent != node->parent)
+            prior = doc_index_get(index, prior->parent);
+        if (!prior) return false;
+        *target_id = prior->id;
+    } else return false;
+
+    const doc_accessible_entry* target = doc_view_accessible_find(view, *target_id);
+    if (!target) return false;
+    *target_index = (int)(target - entries);
+    return true;
+}
+#endif
+
 static int doc_view_accessible_action(xui_widget w, uint64_t id, int action, const void* data, void* user)
 {
     doc_view_data* v = user; doc_node* node; int result;

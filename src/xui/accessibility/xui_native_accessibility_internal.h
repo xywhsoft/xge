@@ -14,6 +14,19 @@ bool xuiInternalAccessibilityHasNodeProvider(xui_widget);
 #define XUI_RANGE_SLIDER_ACCESSIBLE_START_ID 2u
 #define XUI_RANGE_SLIDER_ACCESSIBLE_END_ID 3u
 #if defined(_WIN32)
+#if XUI_ENABLE_DOCUMENT_VIEW
+enum xui_native_doc_relation {
+    XUI_NATIVE_DOC_FIRST_CHILD,
+    XUI_NATIVE_DOC_LAST_CHILD,
+    XUI_NATIVE_DOC_NEXT_SIBLING,
+    XUI_NATIVE_DOC_PREVIOUS_SIBLING
+};
+/* False delegates to generic enumeration. A true result with target_index
+ * set to -1 means there is no virtual node in that direction. */
+bool xuiInternalDocumentViewAccessibleRelation(xui_widget widget, uint64_t source_id,
+    int source_index, int count, enum xui_native_doc_relation relation,
+    int* target_index, uint64_t* target_id);
+#endif
 enum {
     XUI_NATIVE_WINDOW_PRESENT = 1u,
     XUI_NATIVE_WINDOW_CAN_MAXIMIZE = 2u,
