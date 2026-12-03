@@ -199,6 +199,11 @@ struct xui_dock_panel_data_t {
 	int iMenuPane;
 	int iPendingFocusWindow;
 	int iAutoHideExpandWindow;
+	int iAutoHideReturnWindow;
+	int bAutoHidePointerFocus;
+	int bAutoHideReturnFromDock;
+	xui_widget pAutoHideReturnFocus;
+	xui_lifetime_link_t tAutoHideReturnFocusWatch;
 	xui_rect_t tAutoHideExpandRect;
 	xui_rect_t tAutoHideExpandClientRect;
 	xui_rect_t tAutoHidePinRect;
@@ -715,6 +720,7 @@ static void __xuiDockDefaults(xui_dock_panel_data_t* pData)
 	pData->iMenuPane = -1;
 	pData->iPendingFocusWindow = -1;
 	pData->iAutoHideExpandWindow = -1;
+	pData->iAutoHideReturnWindow = -1;
 	pData->bTabScrollButtonsVisible = 1;
 	pData->tDragPreview.iSize = sizeof(pData->tDragPreview);
 	pData->tDragPreview.iWindow = -1;
@@ -1491,9 +1497,31 @@ static void __xuiDockModelChanged(xui_dock_panel_data_t* pData)
 	if ( pData->iModelGeneration == 0u ) pData->iModelGeneration = 1u;
 }
 
-static int __xuiDockSetAutoHideExpansion(xui_widget pWidget, xui_dock_panel_data_t* pData, int iWindow)
+static void __xuiDockAutoHideReturnFocusGone(void* pUser)
+{
+	((xui_dock_panel_data_t*)pUser)->pAutoHideReturnFocus = NULL;
+}
+
+static void __xuiDockWatchAutoHideReturnFocus(xui_dock_panel_data_t* pData, xui_widget pFocus)
+{
+	xuiLifetimeUnwatch(&pData->tAutoHideReturnFocusWatch);
+	pData->pAutoHideReturnFocus = NULL;
+	if ( pFocus != NULL && xuiWidgetLifetimeWatch(pFocus, &pData->tAutoHideReturnFocusWatch,
+	     __xuiDockAutoHideReturnFocusGone, pData) == XUI_OK ) pData->pAutoHideReturnFocus = pFocus;
+}
+
+static int __xuiDockFocusInAutoHideHost(xui_dock_panel_data_t* pData, int iWindow, xui_widget pFocus)
+{
+	xui_dock_window_slot_t* w = __xuiDockWindowAt(pData, iWindow);
+	return w != NULL && __xuiDockWidgetIsDescendantOf(pFocus, w->pHostWidget);
+}
+
+enum { XUI_DOCK_AUTO_HIDE_REPLACE, XUI_DOCK_AUTO_HIDE_DISMISS, XUI_DOCK_AUTO_HIDE_POINTER_DISMISS };
+
+static int __xuiDockSetAutoHideExpansion(xui_widget pWidget, xui_dock_panel_data_t* pData, int iWindow, int iMode)
 {
 	int iPrevious = pData->iAutoHideExpandWindow;
+	xui_widget pFocus;
 	if ( iPrevious == iWindow ) return 1;
 	if ( iPrevious >= 0 && pData->tPointerOwner.bActive ) {
 		xui_dock_window_slot_t* w = __xuiDockWindowAt(pData, iPrevious);
@@ -1509,9 +1537,55 @@ static int __xuiDockSetAutoHideExpansion(xui_widget pWidget, xui_dock_panel_data
 			     pData->iAutoHideExpandWindow != iPrevious ) return 0;
 		}
 	}
+	pFocus = xuiGetFocusWidget(xuiWidgetGetContext(pWidget));
+	if ( iWindow >= 0 ) {
+		int iOutgoing = iPrevious >= 0 ? iPrevious : pData->iAutoHideReturnWindow;
+		/* Switching overlays (or reopening before layout) carries the original return target. */
+		if ( !__xuiDockFocusInAutoHideHost(pData, iOutgoing, pFocus) &&
+		     !(pData->iAutoHideReturnWindow >= 0 && pData->bAutoHideReturnFromDock && pFocus == pWidget) ) {
+			__xuiDockWatchAutoHideReturnFocus(pData, pFocus);
+		}
+		pData->iAutoHideReturnWindow = -1;
+	} else {
+		pData->bAutoHideReturnFromDock = iMode == XUI_DOCK_AUTO_HIDE_POINTER_DISMISS && pFocus == pWidget;
+		if ( iMode != XUI_DOCK_AUTO_HIDE_REPLACE && pData->pAutoHideReturnFocus != NULL &&
+		     (pData->bAutoHideReturnFromDock || __xuiDockFocusInAutoHideHost(pData, iPrevious, pFocus)) ) {
+			pData->iAutoHideReturnWindow = iPrevious;
+		} else {
+			pData->iAutoHideReturnWindow = -1;
+			__xuiDockWatchAutoHideReturnFocus(pData, NULL);
+		}
+	}
+	pData->bAutoHidePointerFocus = 0;
 	pData->iAutoHideExpandWindow = iWindow;
 	if ( iPrevious >= 0 && pData->iPendingFocusWindow == iPrevious ) pData->iPendingFocusWindow = -1;
 	return 1;
+}
+
+static void __xuiDockApplyAutoHideReturnFocus(xui_widget pWidget, xui_dock_panel_data_t* pData)
+{
+	xui_context pContext;
+	xui_widget pFocus, pReturn;
+	int iWindow = pData->iAutoHideReturnWindow;
+	if ( iWindow < 0 ) return;
+	pContext = xuiWidgetGetContext(pWidget);
+	pFocus = xuiGetFocusWidget(pContext);
+	pReturn = pData->pAutoHideReturnFocus;
+	/* Decide just before layout hides the host, after click handling and state callbacks. */
+	if ( pData->iPendingFocusWindow >= 0 ||
+	     (!__xuiDockFocusInAutoHideHost(pData, iWindow, pFocus) && !(pData->bAutoHideReturnFromDock && pFocus == pWidget)) ||
+	     __xuiDockFocusInAutoHideHost(pData, iWindow, pReturn) || !xuiWidgetGetEffectiveFocusable(pReturn) ) pReturn = NULL;
+	pData->iAutoHideReturnWindow = -1;
+	__xuiDockWatchAutoHideReturnFocus(pData, NULL);
+	if ( pReturn != NULL ) (void)xuiSetFocusWidget(pContext, pReturn);
+}
+
+static void __xuiDockCollapseAutoHide(xui_widget pWidget, xui_dock_panel_data_t* pData, int iMode)
+{
+	if ( pData->iAutoHideExpandWindow < 0 || !__xuiDockSetAutoHideExpansion(pWidget, pData, -1, iMode) ) return;
+	pData->iChangeCount++;
+	__xuiDockInvalidate(pWidget, 1);
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 }
 
 static int __xuiDockNotifyState(xui_widget pWidget, xui_dock_panel_data_t* pData, xui_dock_window_slot_t* pWin, int iOldState, int iNewState)
@@ -1551,7 +1625,8 @@ static int __xuiDockSetWindowState(xui_widget pWidget, xui_dock_panel_data_t* pD
 	}
 	if ( oldState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE && iState != oldState &&
 	     pData->iAutoHideExpandWindow == pWin->iWindow &&
-	     !__xuiDockSetAutoHideExpansion(pWidget, pData, -1) ) return 0;
+	     !__xuiDockSetAutoHideExpansion(pWidget, pData, -1,
+		iState == XUI_DOCK_PANEL_WINDOW_HIDDEN ? XUI_DOCK_AUTO_HIDE_DISMISS : XUI_DOCK_AUTO_HIDE_REPLACE) ) return 0;
 	pWin->iState = iState;
 	if ( oldState != iState ) __xuiDockModelChanged(pData);
 	if ( oldState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE && iState != XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) {
@@ -3156,6 +3231,9 @@ static void __xuiDockLoadClearLayout(xui_widget pWidget, xui_dock_panel_data_t* 
 	pData->iHoverRegion = -1;
 	pData->iMenuPane = -1;
 	pData->iAutoHideExpandWindow = -1;
+	pData->iAutoHideReturnWindow = -1;
+	pData->bAutoHidePointerFocus = 0;
+	__xuiDockWatchAutoHideReturnFocus(pData, NULL);
 	__xuiDockFloatOrderClear(pData);
 	(void)__xuiDockSetDragPreview(pWidget, pData, NULL);
 	for ( i = 0; i < XUI_DOCK_PANEL_WINDOW_CAPACITY; i++ ) {
@@ -4135,6 +4213,7 @@ static void __xuiDockLayoutAutoHide(xui_dock_panel_data_t* pData, xui_rect_t r)
 	}
 	pExpand = __xuiDockWindowAt(pData, pData->iAutoHideExpandWindow);
 	if ( pExpand == NULL || pExpand->iState != XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) {
+		if ( pData->iAutoHideExpandWindow >= 0 ) __xuiDockWatchAutoHideReturnFocus(pData, NULL);
 		pData->iAutoHideExpandWindow = -1;
 		return;
 	}
@@ -4196,6 +4275,10 @@ static int __xuiDockPanelPrepare(xui_widget pWidget, void* pUser)
 	int i;
 	(void)pUser;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->iAutoHideReturnWindow >= 0 ) {
+		__xuiDockApplyAutoHideReturnFocus(pWidget, pData);
+		if ( !__xuiDockPanelWidgetAlive(pWidget, pData) ) return XUI_OK;
+	}
 	for ( i = 0; i < XUI_DOCK_PANEL_WINDOW_CAPACITY; ++i ) {
 		xui_dock_window_slot_t* pWin = &pData->arrWindows[i];
 		int bVisible;
@@ -5114,7 +5197,9 @@ static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		}
 		return XUI_OK;
 	}
-	case XUI_EVENT_POINTER_DOWN:
+	case XUI_EVENT_POINTER_DOWN: {
+		int iDismiss = pData->bAutoHidePointerFocus ? XUI_DOCK_AUTO_HIDE_POINTER_DISMISS : XUI_DOCK_AUTO_HIDE_DISMISS;
+		pData->bAutoHidePointerFocus = 0;
 		if ( !left && !middle ) break;
 		if ( pData->tPointerOwner.bActive ) return XUI_OK;
 		if ( __xuiDockHitLocal(pData, lx, ly, &hit) ) {
@@ -5125,13 +5210,16 @@ static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 				}
 				break;
 			}
-			(void)xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
 			if ( pData->iAutoHideExpandWindow >= 0 &&
 			     hit.iType != XUI_DOCK_PANEL_HIT_AUTO_HIDE_PANEL &&
 			     hit.iType != XUI_DOCK_PANEL_HIT_AUTO_HIDE_PIN &&
 			     hit.iType != XUI_DOCK_PANEL_HIT_AUTO_HIDE_CLOSE &&
 			     hit.iType != XUI_DOCK_PANEL_HIT_AUTO_HIDE ) {
-				(void)xuiDockPanelCollapseAutoHide(pWidget);
+				__xuiDockCollapseAutoHide(pWidget, pData, iDismiss);
+				if ( !__xuiDockPanelWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			} else if ( hit.iType != XUI_DOCK_PANEL_HIT_AUTO_HIDE &&
+			            hit.iType != XUI_DOCK_PANEL_HIT_AUTO_HIDE_CLOSE ) {
+				(void)xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
 			}
 			if ( hit.iType == XUI_DOCK_PANEL_HIT_PANE_TAB_CLOSE ) {
 				(void)__xuiDockCloseWindow(pWidget, pData, hit.iWindow);
@@ -5200,12 +5288,15 @@ static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 			return XUI_EVENT_DISPATCH_STOP;
 		} else if ( pData->iAutoHideExpandWindow >= 0 ) {
 			if ( !__xuiDockRectContains(pData->tAutoHideExpandRect, lx, ly) ) {
-				(void)xuiDockPanelCollapseAutoHide(pWidget);
+				__xuiDockCollapseAutoHide(pWidget, pData, iDismiss);
 				/* Dismissing the overlay must not consume a docked client's press. */
 				if ( pEvent->pTarget == pWidget ) return XUI_EVENT_DISPATCH_STOP;
 			}
+		} else if ( pEvent->pTarget == pWidget ) {
+			(void)xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
 		}
 		break;
+	}
 	case XUI_EVENT_POINTER_MOVE:
 		if ( pData->iDragType != XUI_DOCK_DRAG_NONE &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) &&
@@ -5392,9 +5483,21 @@ static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 			(void)__xuiDockCancelPointerInteraction(pWidget, pData);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
+		if ( pEvent->iKey == XUI_KEY_ESCAPE && pData->iAutoHideExpandWindow >= 0 &&
+		     (pEvent->pTarget == pWidget || __xuiDockFocusInAutoHideHost(pData, pData->iAutoHideExpandWindow, pEvent->pTarget)) ) {
+			(void)xuiDockPanelCollapseAutoHide(pWidget);
+			return XUI_EVENT_DISPATCH_STOP;
+		}
 		break;
 	case XUI_EVENT_FOCUS:
 	case XUI_EVENT_BLUR:
+		if ( pEvent->pTarget == pWidget ) {
+			/* A blank client press focuses its DockPanel ancestor before pointer dispatch. */
+			pData->bAutoHidePointerFocus = pEvent->iType == XUI_EVENT_FOCUS &&
+				(pEvent->iFlags & XUI_INTERNAL_EVENT_FOCUS_POINTER) != 0u &&
+				(pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) != 0u &&
+				__xuiDockFocusInAutoHideHost(pData, pData->iAutoHideExpandWindow, pEvent->pRelated);
+		}
 		__xuiDockInvalidate(pWidget, 0);
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_ENABLED_CHANGED:
@@ -6004,7 +6107,9 @@ static int __xuiDockHostButtonEvent(xui_widget pButton, const xui_event_t* pEven
 			if ( pWin->iState == XUI_DOCK_PANEL_WINDOW_FLOATING ) {
 				(void)__xuiDockFloatOrderBringToFront(pData, pWin->iWindow);
 			}
-			(void)__xuiDockRequestFocusWindow(pWin->pPanelWidget, pData, pWin->iWindow);
+			if ( pWin->iState != XUI_DOCK_PANEL_WINDOW_AUTO_HIDE || !__xuiDockHostButtonIsClose(pWin, pButton) ) {
+				(void)__xuiDockRequestFocusWindow(pWin->pPanelWidget, pData, pWin->iWindow);
+			}
 			iRet = __xuiDockBeginPointerInteraction(pData, pButton, pEvent);
 			if ( iRet != XUI_OK ) return iRet;
 			pData->pPressedHostButton = pButton;
@@ -6816,6 +6921,7 @@ static void __xuiDockPanelDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 	int i;
 	(void)pUser;
 	if ( pData != NULL ) {
+		__xuiDockWatchAutoHideReturnFocus(pData, NULL);
 		(void)__xuiDockCancelPointerInteraction(pWidget, pData);
 		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pOptionMenu);
 		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pOverflowMenu);
@@ -7044,6 +7150,8 @@ XUI_API xui_widget_type xuiDockPanelGetType(xui_context pContext)
 	desc.tLayout = layout;
 	desc.tCachePolicy = policy;
 	if ( xuiWidgetRegisterType(pContext, &pType, &desc) != XUI_OK ) return NULL;
+	/* Rail presses need the focused editor until expansion records its return target. */
+	pType->iFlags |= XUI_INTERNAL_WIDGET_TYPE_PRESERVE_POINTER_FOCUS;
 	pType->onPreparePaint = __xuiDockPreparePaint;
 	__xuiDockRegisterStyleProperties(pContext, pType);
 	    static const size_t fontOffsets[]={offsetof(xui_dock_panel_data_t,pFont)};
@@ -7162,6 +7270,7 @@ static int __xuiDockClear(xui_widget pWidget, xui_dock_panel_data_t* pData, xval
 	(void)xuiMenuClose(pOverflowMenu);
 	(void)xuiMenuClear(pOptionMenu);
 	(void)xuiMenuClear(pOverflowMenu);
+	__xuiDockWatchAutoHideReturnFocus(pData, NULL);
 	for ( i = 0; i < XUI_DOCK_PANEL_WINDOW_CAPACITY; i++ ) {
 		if ( pData->arrWindows[i].bUsed ) {
 			if ( pData->arrWindows[i].pClientWidget != NULL && xuiWidgetGetParent(pData->arrWindows[i].pClientWidget) == pData->arrWindows[i].pHostWidget ) {
@@ -7271,7 +7380,7 @@ XUI_API int xuiDockPanelAddWindow(xui_widget pWidget, const char* sTitle, xui_wi
 	ret = __xuiDockGetChromeType(xuiWidgetGetContext(pWidget), &pChromeType);
 	if ( ret != XUI_OK ) return ret;
 	ret = xuiInternalWidgetCreatePart(pWidget,pChromeType,&host,NULL);
-	if ( ret == XUI_OK ) ret = xuiInternalWidgetCreatePart(pWidget,NULL,&closeButton,NULL);
+	if ( ret == XUI_OK ) ret = xuiInternalWidgetCreatePart(pWidget,pChromeType,&closeButton,NULL);
 	if ( ret == XUI_OK ) ret = xuiInternalWidgetCreatePart(pWidget,pChromeType,&pinButton,NULL);
 	if ( ret != XUI_OK ) {
 		(void)xuiInternalWidgetDestroyPart(pWidget,host);
@@ -7871,7 +7980,7 @@ XUI_API int xuiDockPanelExpandAutoHideWindow(xui_widget pWidget, int iWindow)
 	if ( pData->iAutoHideExpandWindow == iWindow ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
-	if ( __xuiDockSetAutoHideExpansion(pWidget, pData, iWindow) ) {
+	if ( __xuiDockSetAutoHideExpansion(pWidget, pData, iWindow, XUI_DOCK_AUTO_HIDE_REPLACE) ) {
 		(void)__xuiDockRequestFocusWindow(pWidget, pData, iWindow);
 		pData->iChangeCount++;
 		__xuiDockInvalidate(pWidget, 1);
@@ -7889,11 +7998,7 @@ XUI_API int xuiDockPanelCollapseAutoHide(xui_widget pWidget)
 	if ( pData->iAutoHideExpandWindow < 0 ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
-	if ( __xuiDockSetAutoHideExpansion(pWidget, pData, -1) ) {
-		pData->iChangeCount++;
-		__xuiDockInvalidate(pWidget, 1);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-	}
+	__xuiDockCollapseAutoHide(pWidget, pData, XUI_DOCK_AUTO_HIDE_DISMISS);
 	xuiInternalOperationLeave(pContext);
 	return XUI_OK;
 }

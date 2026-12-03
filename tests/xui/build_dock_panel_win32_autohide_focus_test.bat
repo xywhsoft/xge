@@ -24,4 +24,6 @@ if errorlevel 1 exit /b %errorlevel%
 "%EXE%" --overlay-hit
 if errorlevel 1 exit /b %errorlevel%
 "%EXE%" --overlay-right-hit
+if errorlevel 1 exit /b %errorlevel%
+"%EXE%" --dismissal-focus
 exit /b %errorlevel%
