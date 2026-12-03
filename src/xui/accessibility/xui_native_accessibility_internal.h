@@ -72,6 +72,9 @@ void xuiInternalNativeAccessibilityRetireVirtualNodes(xui_widget, uint64_t first
 /* Both values and the live virtual text field ID are already known to the control. */
 void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context, xui_widget, uint64_t,
     const char* previous, const char* current);
+/* A value-only cell does not implement the Text pattern. */
+void xuiInternalNativeAccessibilityNotifyVirtualValue(xui_context, xui_widget, uint64_t,
+    const char* previous, const char* current);
 void xuiInternalNativeAccessibilityNotifyVirtualNumberValue(xui_context, xui_widget, uint64_t,
     double previous, double current);
 void xuiInternalNativeAccessibilityNotifyVirtualToggleState(xui_widget, uint64_t, bool previous, bool current);

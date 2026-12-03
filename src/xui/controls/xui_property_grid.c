@@ -108,6 +108,7 @@ static int __xuiPropertyGridCellDecorations(xui_widget, int, int, const xui_tabl
 static int __xuiPropertyGridDescriptionModeValid(int iMode);
 static int __xuiPropertyGridEditModeValid(int iMode);
 static int __xuiPropertyGridScrollbarModeValid(int iMode);
+static int __xuiPropertyGridAccessibleEdit(xui_property_grid_data_t*, int, int, const void*);
 
 static int __xuiPropertyGridWidgetAlive(xui_widget pWidget, xui_property_grid_data_t* pData)
 {
@@ -902,6 +903,35 @@ static int __xuiPropertyGridAccessibleCount(xui_widget pView, void* pUser)
 	return pData->onTableAccessibleCount(pView, pData->pTableAccessibleUser);
 }
 
+static bool __xuiPropertyGridHasAccessibleValue(const xui_property_grid_property_t* pProp)
+{
+	switch ( pProp->iType ) {
+	case XUI_TABLE_CELL_TYPE_TEXT:
+	case XUI_TABLE_CELL_TYPE_INT:
+	case XUI_TABLE_CELL_TYPE_FLOAT:
+	case XUI_TABLE_CELL_TYPE_ENUM:
+		return true;
+	case XUI_TABLE_CELL_TYPE_BOOL:
+		return (pProp->iFlags & XUI_PROPERTY_FLAG_READONLY) != 0;
+	default:
+		return false;
+	}
+}
+
+static bool __xuiPropertyGridAccessibleReadonly(const xui_property_grid_property_t* pProp)
+{
+	if ( pProp->iFlags & XUI_PROPERTY_FLAG_READONLY ) return true;
+	if ( pProp->iType != XUI_TABLE_CELL_TYPE_ENUM ) return false;
+	return !pProp->bHasEditorConfig || pProp->tEditorConfig.iEnumItemCount == 0;
+}
+
+static bool __xuiPropertyGridBoolValue(const char* sValue)
+{
+	int bValue = 0;
+	(void)__xuiPropertyGridParseBool(sValue, &bValue);
+	return bValue != 0;
+}
+
 static int __xuiPropertyGridAccessibleGet(xui_widget pView, int iIndex, xui_accessible_node_t* pNode, void* pUser)
 {
 	xui_property_grid_data_t* pData = pUser;
@@ -919,6 +949,24 @@ static int __xuiPropertyGridAccessibleGet(xui_widget pView, int iIndex, xui_acce
 				pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_EXPAND) |
 					XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE);
 			}
+		} else if ( iColumn == 1 ) {
+			int iProperty = __xuiPropertyGridVisibleRowProperty(pData, iRow);
+			const xui_table_view_column_t* pColumn = xuiTableViewGetColumn(pView, 1);
+			if ( iProperty < 0 || !pColumn || !pColumn->bVisible ) return iRet;
+			const xui_property_grid_property_t* pProp = &pData->arrProperties[iProperty];
+			bool bReadonly = __xuiPropertyGridAccessibleReadonly(pProp);
+			if ( pProp->iType == XUI_TABLE_CELL_TYPE_BOOL ) {
+				pNode->iState &= ~XUI_ACCESSIBLE_STATE_CHECKED;
+				if ( __xuiPropertyGridBoolValue(pProp->sValue) )
+					pNode->iState |= XUI_ACCESSIBLE_STATE_CHECKED;
+				if ( !bReadonly ) pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE);
+			}
+			if ( __xuiPropertyGridHasAccessibleValue(pProp) ) {
+				pNode->sValue = pProp->iType == XUI_TABLE_CELL_TYPE_BOOL ?
+					(__xuiPropertyGridBoolValue(pProp->sValue) ? "true" : "false") : pProp->sValue;
+				if ( !bReadonly ) pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE);
+			}
+			if ( bReadonly ) pNode->iState |= XUI_ACCESSIBLE_STATE_READONLY;
 		}
 	}
 	return iRet;
@@ -945,6 +993,11 @@ static int __xuiPropertyGridAccessibleAction(xui_widget pView, uint64_t iNodeId,
 		uint64_t iCell = iNodeId - iBase;
 		int iRow = pData->arrAccessibleRows[iCell / 2u] - 1;
 		if ( iRow < 0 ) return XUI_ERROR_NOT_FOUND;
+		if ( iAction == XUI_ACCESSIBLE_ACTION_SET_VALUE || iAction == XUI_ACCESSIBLE_ACTION_TOGGLE ) {
+			int iProperty = __xuiPropertyGridVisibleRowProperty(pData, iRow);
+			if ( iCell % 2u == 0 || iProperty < 0 ) return XUI_ERROR_UNSUPPORTED;
+			return __xuiPropertyGridAccessibleEdit(pData, iProperty, iAction, pPayload);
+		}
 		if ( iAction == XUI_ACCESSIBLE_ACTION_EXPAND || iAction == XUI_ACCESSIBLE_ACTION_COLLAPSE ) {
 			int iCategory = __xuiPropertyGridVisibleRowCategory(pData, iRow);
 			if ( iCell % 2u != 0 || iCategory < 0 ) return XUI_ERROR_UNSUPPORTED;
@@ -1423,22 +1476,13 @@ static void __xuiPropertyGridSetProc(xui_widget pWidget, int iRow, int iColumn, 
 	(void)xuiPropertyGridSetValue(pData->pWidget, iProperty, sValue);
 }
 
-static int __xuiPropertyGridValidateProc(xui_widget pWidget, int iRow, int iColumn, const char* sValue, int iType, void* pUser)
+static int __xuiPropertyGridValidateValue(xui_property_grid_data_t* pData, int iProperty, const char* sValue, int iType)
 {
-	xui_property_grid_data_t* pData;
 	xui_property_grid_property_t* pProp;
 	xui_property_grid_validate_proc onValidate;
 	void* pValidateUser;
 	xui_widget pOwner;
 	char sId[XUI_PROPERTY_GRID_ID_CAPACITY];
-	int iProperty;
-
-	(void)pWidget;
-	pData = (xui_property_grid_data_t*)pUser;
-	iProperty = __xuiPropertyGridVisibleRowProperty(pData, iRow);
-	if ( (iColumn != 1) || !__xuiPropertyGridValidProperty(pData, iProperty) ) {
-		return 0;
-	}
 	pProp = &pData->arrProperties[iProperty];
 	pOwner = pData->pWidget;
 	onValidate = pData->onValidate;
@@ -1452,28 +1496,29 @@ static int __xuiPropertyGridValidateProc(xui_widget pWidget, int iRow, int iColu
 	xui_callback_snapshot_t snapshot = {0};
 	int status = xuiInternalCallbackSnapshotBeginReturned(pOwner, &pData->onValidate, &pValidateUser, &snapshot);
 	int accepted = 0;
-	if ( status == XUI_OK && pData->iPropertyGeneration == generation )
+	if ( status == XUI_OK && __xuiPropertyGridWidgetAlive(pOwner, pData) &&
+	     !xuiInternalContextDestroyPending(context) && pData->iPropertyGeneration == generation )
 		accepted = onValidate(pOwner, iProperty, sId, sValue, iType, pValidateUser);
 	status = __xuiPropertyGridFinishCallback(context, &snapshot, status, accepted);
 	return status == XUI_OK && __xuiPropertyGridWidgetAlive(pOwner, pData) &&
 		pData->iPropertyGeneration == generation ? accepted : 0;
 }
 
-static void __xuiPropertyGridChangeProc(xui_widget pWidget, int iRow, int iColumn, const char* sValue, int iType, void* pUser)
+static int __xuiPropertyGridValidateProc(xui_widget pWidget, int iRow, int iColumn, const char* sValue, int iType, void* pUser)
 {
-	xui_property_grid_data_t* pData;
+	xui_property_grid_data_t* pData = pUser;
+	int iProperty = __xuiPropertyGridVisibleRowProperty(pData, iRow);
+	(void)pWidget;
+	return iColumn == 1 && __xuiPropertyGridValidProperty(pData, iProperty) ?
+		__xuiPropertyGridValidateValue(pData, iProperty, sValue, iType) : 0;
+}
+
+static void __xuiPropertyGridNotifyChange(xui_property_grid_data_t* pData, int iProperty, const char* sValue, int iType)
+{
 	xui_property_grid_property_t* pProp;
 	xui_property_grid_change_proc onChange;
 	xui_widget pOwner;
 	char sId[XUI_PROPERTY_GRID_ID_CAPACITY];
-	int iProperty;
-
-	(void)pWidget;
-	pData = (xui_property_grid_data_t*)pUser;
-	iProperty = __xuiPropertyGridVisibleRowProperty(pData, iRow);
-	if ( (iColumn != 1) || !__xuiPropertyGridValidProperty(pData, iProperty) ) {
-		return;
-	}
 	pProp = &pData->arrProperties[iProperty];
 	pOwner = pData->pWidget;
 	onChange = pData->onChange;
@@ -1486,6 +1531,139 @@ static void __xuiPropertyGridChangeProc(xui_widget pWidget, int iRow, int iColum
 	     (pData->iDescriptionMode == XUI_PROPERTY_GRID_DESCRIPTION_BOTH) ) {
 		(void)xuiWidgetInvalidate(pData->pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
+}
+
+static void __xuiPropertyGridChangeProc(xui_widget pWidget, int iRow, int iColumn, const char* sValue, int iType, void* pUser)
+{
+	xui_property_grid_data_t* pData = pUser;
+	int iProperty = __xuiPropertyGridVisibleRowProperty(pData, iRow);
+	(void)pWidget;
+	if ( iColumn == 1 && __xuiPropertyGridValidProperty(pData, iProperty) )
+		__xuiPropertyGridNotifyChange(pData, iProperty, sValue, iType);
+}
+
+static int __xuiPropertyGridNormalizeAccessibleValue(const xui_property_grid_property_t* pProp,
+	const char* sText, char sValue[XUI_PROPERTY_GRID_VALUE_CAPACITY])
+{
+	const xui_table_grid_editor_config_t* pConfig = &pProp->tEditorConfig;
+	size_t iLength = strlen(sText);
+	float fMin = -1000000000.0f, fMax = 1000000000.0f;
+	int iValue;
+	float fValue;
+
+	if ( iLength >= XUI_PROPERTY_GRID_VALUE_CAPACITY || !xrtUtf8Valid(xuiXrtText(sText, iLength), NULL) )
+		return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pProp->bHasEditorConfig && pConfig->fMin != pConfig->fMax ) {
+		fMin = pConfig->fMin;
+		fMax = pConfig->fMax;
+	}
+	switch ( pProp->iType ) {
+	case XUI_TABLE_CELL_TYPE_TEXT:
+		if ( strpbrk(sText, "\r\n") != NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+		break;
+	case XUI_TABLE_CELL_TYPE_INT:
+		if ( !__xuiPropertyGridParseInt(sText, &iValue) ||
+		     (double)iValue < fMin || (double)iValue > fMax ) return XUI_ERROR_INVALID_ARGUMENT;
+		snprintf(sValue, XUI_PROPERTY_GRID_VALUE_CAPACITY, "%d", iValue);
+		return XUI_OK;
+	case XUI_TABLE_CELL_TYPE_FLOAT: {
+		if ( strpbrk(sText, "xX") || !__xuiPropertyGridParseFloat(sText, &fValue) || fValue < fMin || fValue > fMax )
+			return XUI_ERROR_INVALID_ARGUMENT;
+		int iPrecision = pProp->bHasEditorConfig ? pConfig->iPrecision : -1;
+		if ( iPrecision < 0 ) {
+			const char* sDot = strchr(pProp->sValue, '.');
+			iPrecision = sDot ? 0 : 3;
+			if ( sDot )
+				while ( iPrecision < 6 && sDot[iPrecision + 1] >= '0' && sDot[iPrecision + 1] <= '9' )
+					iPrecision++;
+		}
+		char sFormat[] = {'.', (char)('0' + iPrecision), 'f', '\0'};
+		size_t iOutputSize = 0;
+		if ( !xrtNumFormatTo(fValue, xuiXrtText(sFormat, 3), sValue, XUI_PROPERTY_GRID_VALUE_CAPACITY, &iOutputSize) ||
+		     !__xuiPropertyGridParseFloat(sValue, &fValue) || fValue < fMin || fValue > fMax )
+			return XUI_ERROR_INVALID_ARGUMENT;
+		return XUI_OK;
+	}
+	case XUI_TABLE_CELL_TYPE_ENUM:
+		if ( pConfig->bEnumUseValue && !__xuiPropertyGridParseInt(sText, &iValue) ) return XUI_ERROR_INVALID_ARGUMENT;
+		for ( int i = 0; i < pConfig->iEnumItemCount; i++ ) {
+			const xui_combobox_item_t* pItem = pConfig->arrEnumItemData ? &pConfig->arrEnumItemData[i] : NULL;
+			const char* sLabel = pItem ? pItem->sText : pConfig->arrEnumItems[i];
+			if ( pConfig->bEnumUseValue ? (!pItem || pItem->iValue != iValue) : (!sLabel || strcmp(sLabel, sText) != 0) )
+				continue;
+			bool bEnabled = pConfig->arrEnumEnabled ? pConfig->arrEnumEnabled[i] != 0 : (!pItem || pItem->bEnabled);
+			if ( !bEnabled ) continue;
+			if ( pConfig->bEnumUseValue ) {
+				snprintf(sValue, XUI_PROPERTY_GRID_VALUE_CAPACITY, "%d", iValue);
+				return XUI_OK;
+			}
+			memcpy(sValue, sText, iLength + 1);
+			return XUI_OK;
+		}
+		return XUI_ERROR_INVALID_ARGUMENT;
+	default:
+		return XUI_ERROR_UNSUPPORTED;
+	}
+	memcpy(sValue, sText, iLength + 1);
+	return XUI_OK;
+}
+
+static int __xuiPropertyGridCheckAccessibleEdit(xui_property_grid_data_t* pData, int iProperty, int iAction)
+{
+	const xui_property_grid_property_t* pProp = &pData->arrProperties[iProperty];
+	const xui_table_view_column_t* pColumn = xuiTableViewGetColumn(pData->pTableView, 1);
+	if ( !pData->arrAccessibleRows[XUI_PROPERTY_GRID_CATEGORY_CAPACITY + iProperty] || !pColumn || !pColumn->bVisible )
+		return XUI_ERROR_NOT_FOUND;
+	if ( !__xuiPropertyGridCanInteract(pData->pTableView) || (pProp->iFlags & XUI_PROPERTY_FLAG_DISABLED) )
+		return XUI_ERROR_INVALID_STATE;
+	if ( __xuiPropertyGridAccessibleReadonly(pProp) ||
+	     (iAction == XUI_ACCESSIBLE_ACTION_TOGGLE ? pProp->iType != XUI_TABLE_CELL_TYPE_BOOL :
+	       pProp->iType == XUI_TABLE_CELL_TYPE_BOOL || !__xuiPropertyGridHasAccessibleValue(pProp)) )
+		return XUI_ERROR_UNSUPPORTED;
+	/* Do not let a direct write overwrite, commit or dismiss an editor's draft. */
+	if ( pData->bClearing || xuiTableGridIsEditing(pData->pTableGrid) ) return XUI_ERROR_BUSY;
+	return XUI_OK;
+}
+
+static int __xuiPropertyGridAccessibleEdit(xui_property_grid_data_t* pData, int iProperty, int iAction, const void* pPayload)
+{
+	int iRet = __xuiPropertyGridCheckAccessibleEdit(pData, iProperty, iAction);
+	if ( iRet != XUI_OK ) return iRet;
+	xui_widget pOwner = pData->pWidget;
+	xui_context pContext = xuiWidgetGetContext(pOwner);
+	uint64_t iGeneration = pData->iPropertyGeneration;
+	const xui_property_grid_property_t* pProp = &pData->arrProperties[iProperty];
+	int iType = pProp->iType;
+	char sOld[XUI_PROPERTY_GRID_VALUE_CAPACITY], sValue[XUI_PROPERTY_GRID_VALUE_CAPACITY];
+	const xui_accessible_value_t* pValue = pPayload;
+	if ( iAction == XUI_ACCESSIBLE_ACTION_TOGGLE ) {
+		strcpy(sValue, __xuiPropertyGridBoolValue(pProp->sValue) ? "false" : "true");
+	} else {
+		if ( !pValue || pValue->iSize < sizeof(*pValue) || pValue->iType != XUI_ACCESSIBLE_VALUE_TEXT || !pValue->sText )
+			return XUI_ERROR_INVALID_ARGUMENT;
+		iRet = __xuiPropertyGridNormalizeAccessibleValue(pProp, pValue->sText, sValue);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	strcpy(sOld, pProp->sValue);
+	int bAccepted = __xuiPropertyGridValidateValue(pData, iProperty, sValue, iType);
+	if ( xuiInternalContextDestroyPending(pContext) || !__xuiPropertyGridWidgetAlive(pOwner, pData) ||
+	     pData->iPropertyGeneration != iGeneration ) return XUI_ERROR_NOT_FOUND;
+	iRet = __xuiPropertyGridCheckAccessibleEdit(pData, iProperty, iAction);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !bAccepted || strcmp(sOld, pProp->sValue) != 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	/* An application validator can alter the current editor rules. */
+	if ( iAction == XUI_ACCESSIBLE_ACTION_SET_VALUE ) {
+		char sChecked[XUI_PROPERTY_GRID_VALUE_CAPACITY];
+		iRet = __xuiPropertyGridNormalizeAccessibleValue(pProp, sValue, sChecked);
+		if ( iRet != XUI_OK || strcmp(sChecked, sValue) != 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	}
+	if ( strcmp(sOld, sValue) == 0 ) return XUI_OK;
+	iRet = xuiPropertyGridSetValue(pOwner, iProperty, sValue);
+	if ( iRet == XUI_OK && !xuiInternalContextDestroyPending(pContext) &&
+	     __xuiPropertyGridWidgetAlive(pOwner, pData) && pData->iPropertyGeneration == iGeneration &&
+	     strcmp(pProp->sValue, sValue) == 0 )
+		__xuiPropertyGridNotifyChange(pData, iProperty, sValue, iType);
+	return iRet;
 }
 
 static int __xuiPropertyGridEditorProc(xui_widget pWidget, int iRow, int iColumn, const xui_table_view_cell_t* pCell, xui_rect_t tWorldRect, void* pUser)
@@ -2536,14 +2714,46 @@ XUI_API int xuiPropertyGridSetValue(xui_widget pWidget, int iProperty, const cha
 {
 	xui_property_grid_data_t* pData = __xuiPropertyGridGetData(pWidget);
 	char sNormalized[XUI_PROPERTY_GRID_VALUE_CAPACITY];
-	int iRet;
 	if ( !__xuiPropertyGridValidProperty(pData, iProperty) ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_property_grid_property_t* pProp = &pData->arrProperties[iProperty];
 	__xuiPropertyGridCopy(sNormalized, (int)sizeof(sNormalized), sValue);
-	if ( strcmp(pData->arrProperties[iProperty].sValue, sNormalized) == 0 ) return XUI_OK;
-	iRet = __xuiPropertyGridInvalidateCells(pData);
+	if ( strcmp(pProp->sValue, sNormalized) == 0 ) return XUI_OK;
+	int iRet = __xuiPropertyGridInvalidateCells(pData);
 	if ( iRet != XUI_OK ) return iRet;
-	memcpy(pData->arrProperties[iProperty].sValue, sNormalized, strlen(sNormalized) + 1u);
+#if defined(_WIN32)
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	bool bValue = __xuiPropertyGridHasAccessibleValue(pProp);
+	bool bBool = pProp->iType == XUI_TABLE_CELL_TYPE_BOOL;
+	uint64_t iNode = 0;
+	if ( (bValue || bBool) && xuiInternalNativeAccessibilityListening(pContext) ) {
+		int iRow = pData->arrAccessibleRows[XUI_PROPERTY_GRID_CATEGORY_CAPACITY + iProperty] - 1;
+		const xui_table_view_column_t* pColumn = xuiTableViewGetColumn(pData->pTableView, 1);
+		if ( iRow >= 0 && pColumn && pColumn->bVisible )
+			iNode = __xuiPropertyGridAccessibleCellId(pData, iRow, 1);
+	}
+	bool bBefore = bBool && iNode && __xuiPropertyGridBoolValue(pProp->sValue);
+	char sPrevious[XUI_PROPERTY_GRID_VALUE_CAPACITY];
+	if ( iNode && !bBool ) strcpy(sPrevious, pProp->sValue);
+#endif
+	memcpy(pProp->sValue, sNormalized, strlen(sNormalized) + 1u);
 	if ( pData->pTableView != NULL ) xuiInternalAccessibilityQueue(pData->pTableView, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+#if defined(_WIN32)
+	if ( iNode ) {
+		xui_widget pView = pData->pTableView;
+		xuiInternalOperationEnter(pContext);
+		if ( bBool ) {
+			bool bAfter = __xuiPropertyGridBoolValue(sNormalized);
+			if ( bBefore != bAfter ) {
+				if ( bValue ) xuiInternalNativeAccessibilityNotifyVirtualValue(pContext, pView, iNode,
+					bBefore ? "true" : "false", bAfter ? "true" : "false");
+				else xuiInternalNativeAccessibilityNotifyVirtualToggleState(pView, iNode, bBefore, bAfter);
+			}
+		} else {
+			xuiInternalNativeAccessibilityNotifyVirtualValue(pContext, pView, iNode, sPrevious, sNormalized);
+		}
+		xuiInternalOperationLeave(pContext);
+	}
+#endif
 	return XUI_OK;
 }
 

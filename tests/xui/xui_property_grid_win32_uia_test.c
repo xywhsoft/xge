@@ -29,6 +29,12 @@ static int commit_mode, commit_seen, commit_reentries;
 static xui_ime_set_enabled_proc proxy_ime;
 static DWORD provider_pid;
 static LONG focus_events[FOCUS_TARGETS], expansion_events[3]; /* collapsed, expanded, unexpected */
+static int values_mode;
+enum { P_BEFORE, P_TEXT, P_INT, P_FLOAT, P_BOOL, P_ENUM, P_ENUM_ID, P_LOCKED, P_FILE, P_ENUM_EMPTY, P_COUNT };
+enum { V_QUERY, V_DISABLE, V_READONLY, V_HIDE_CATEGORY, V_MOVE, V_ARM, V_DRAFT, V_CANCEL, V_UPDATE, V_PROGRAM };
+enum { REJECT = 1, REENTER, PROTECT, REPLACE };
+enum { V_VALIDATES, V_CHANGES, V_SELECTED, V_EDITING, V_REENTRY, V_READBACK };
+static int validates, changes, validate_mode, reentry_result;
 
 static void observed_focus(xui_context ctx, xui_widget widget, const xui_accessibility_event_t* event, void* user)
 {
@@ -40,6 +46,115 @@ static int add(int category, const char* name, const char* value)
 {
 	const xui_property_desc_t desc = {.sId = name, .sName = name, .sValue = value, .iType = XUI_TABLE_CELL_TYPE_TEXT};
 	return xuiPropertyGridAddProperty(property_grid, category, &desc);
+}
+
+static int add_value(int category, const char* id, const char* value, int type, int flags)
+{
+	const xui_property_desc_t desc = {.sId = id, .sName = id, .sValue = value, .iType = type, .iFlags = flags};
+	return xuiPropertyGridAddProperty(property_grid, category, &desc);
+}
+
+static int validate_value(xui_widget widget, int property, const char* id, const char* value, int type, void* user)
+{
+	(void)value; (void)user;
+	++validates;
+	REQUIRE(id && property > P_BEFORE);
+	if (validate_mode) {
+		int mode = validate_mode;
+		validate_mode = 0;
+		REQUIRE(property == P_TEXT && type == XUI_TABLE_CELL_TYPE_TEXT && !strcmp(id, "Text"));
+		if (mode == REJECT) return 0;
+		if (mode == PROTECT) OK(xuiPropertyGridSetPropertyFlags(widget, P_TEXT, XUI_PROPERTY_FLAG_READONLY));
+		if (mode == REENTER) {
+			xui_accessible_node_t node = {.iSize = sizeof(node)};
+			int found = 0;
+			for (int i = 0; i < xuiWidgetGetAccessibleNodeCount(view); ++i) {
+				if (xuiWidgetGetAccessibleNode(view, i, &node) == XUI_OK && node.iRow >= 0 &&
+					node.iColumn == 1 && node.sValue && !strcmp(node.sValue, "0")) {
+					found = 1;
+					break;
+				}
+			}
+			REQUIRE(found);
+			reentry_result = xuiWidgetSetAccessibleTextValue(view, node.iId, "5");
+		}
+		if (mode == REPLACE) {
+			OK(xuiPropertyGridClear(widget));
+			REQUIRE(xuiPropertyGridAddCategory(widget, "after", "Replacement", 1) == 0);
+			REQUIRE(add(0, "Before", "unused") == P_BEFORE);
+			REQUIRE(add(0, "Text", "replacement") == P_TEXT);
+		}
+	}
+	return 1;
+}
+
+static void value_changed(xui_widget widget, int property, const char* id, const char* value, int type, void* user)
+{
+	(void)type; (void)user;
+	REQUIRE(!strcmp(xuiPropertyGridGetValue(widget, property), value));
+	REQUIRE(id && !xuiPropertyGridIsEditing(widget));
+	++changes;
+}
+
+static void value_fixture(void)
+{
+	const char* names[] = {"Red", "Green", "Blocked"};
+	int enabled[] = {1, 1, 0};
+	xui_combobox_item_t ids[] = {{.sText = "Low", .iValue = 10, .bEnabled = 1},
+		{.sText = "High", .iValue = 42, .bEnabled = 1}, {.sText = "Hidden", .iValue = 19, .bEnabled = 0}};
+	xui_table_grid_editor_config_t config = {.fMin = -8, .fMax = 8, .iPrecision = 2};
+	REQUIRE(xuiPropertyGridAddCategory(property_grid, "before", "Before category", 1) == 0);
+	REQUIRE(xuiPropertyGridAddCategory(property_grid, "target", "Value category", 1) == 1);
+	REQUIRE(add(0, "Before", "unused") == P_BEFORE);
+	REQUIRE(add(1, "Text", "") == P_TEXT);
+	REQUIRE(add_value(1, "Integer", "4", XUI_TABLE_CELL_TYPE_INT, 0) == P_INT);
+	REQUIRE(add_value(1, "Float", "1.00", XUI_TABLE_CELL_TYPE_FLOAT, 0) == P_FLOAT);
+	REQUIRE(add_value(1, "Bool", "enabled", XUI_TABLE_CELL_TYPE_BOOL, 0) == P_BOOL);
+	REQUIRE(add_value(1, "EnumLabel", "Red", XUI_TABLE_CELL_TYPE_ENUM, 0) == P_ENUM);
+	REQUIRE(add_value(1, "EnumId", "10", XUI_TABLE_CELL_TYPE_ENUM, 0) == P_ENUM_ID);
+	REQUIRE(add_value(1, "Locked", "caption", XUI_TABLE_CELL_TYPE_TEXT, XUI_PROPERTY_FLAG_READONLY) == P_LOCKED);
+	REQUIRE(add_value(1, "File", "example.txt", XUI_TABLE_CELL_TYPE_FILE, 0) == P_FILE);
+	REQUIRE(add_value(1, "EnumEmpty", "legacy", XUI_TABLE_CELL_TYPE_ENUM, 0) == P_ENUM_EMPTY);
+	OK(xuiPropertyGridSetEditorConfig(property_grid, P_INT, &config));
+	OK(xuiPropertyGridSetEditorConfig(property_grid, P_FLOAT, &config));
+	config = (xui_table_grid_editor_config_t){.iEnumSelected = -1,
+		.iEnumItemCount = COUNT(names), .arrEnumItems = names, .arrEnumEnabled = enabled};
+	OK(xuiPropertyGridSetEditorConfig(property_grid, P_ENUM, &config));
+	config = (xui_table_grid_editor_config_t){.bEnumUseValue = 1,
+		.iEnumItemCount = COUNT(ids), .arrEnumItemData = ids};
+	OK(xuiPropertyGridSetEditorConfig(property_grid, P_ENUM_ID, &config));
+	OK(xuiPropertyGridSetValidate(property_grid, validate_value, NULL));
+	OK(xuiPropertyGridSetChange(property_grid, value_changed, NULL));
+}
+
+static LRESULT value_command(WPARAM wp, LPARAM lp)
+{
+	switch (wp) {
+	case V_QUERY:
+		switch (lp) {
+		case V_VALIDATES: return validates;
+		case V_CHANGES: return changes;
+		case V_SELECTED: return xuiPropertyGridGetSelected(property_grid);
+		case V_EDITING: return xuiPropertyGridIsEditing(property_grid);
+		case V_REENTRY: return reentry_result;
+		case V_READBACK: return !strcmp(xuiPropertyGridGetValue(property_grid, P_TEXT), "replacement");
+		}
+		break;
+	case V_DISABLE: OK(xuiWidgetSetEnabled(property_grid, !lp)); break;
+	case V_READONLY: OK(xuiPropertyGridSetPropertyFlags(property_grid, (int)(lp >> 1),
+		lp & 1 ? XUI_PROPERTY_FLAG_READONLY : 0)); break;
+	case V_HIDE_CATEGORY: OK(xuiPropertyGridSetCategoryExpanded(property_grid, 1, !lp)); break;
+	case V_MOVE: OK(xuiPropertyGridSetCategoryExpanded(property_grid, 0, 0)); break;
+	case V_ARM: validate_mode = (int)lp; break;
+	case V_DRAFT: REQUIRE(xuiPropertyGridBeginEdit(property_grid, P_TEXT)); break;
+	case V_CANCEL: REQUIRE(xuiPropertyGridEndEdit(property_grid, 0)); break;
+	case V_UPDATE: break;
+	case V_PROGRAM: OK(xuiPropertyGridSetValue(property_grid, P_BOOL, lp ? "true" : "yes")); break;
+	default: REQUIRE(0); break;
+	}
+	OK(xuiLayout(context));
+	OK(xuiUpdate(context, 0.01f));
+	return 0;
 }
 
 static void replace_model(const char* category_name)
@@ -91,6 +206,7 @@ static void selected(xui_widget widget, int property, const char* id, void* user
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
+	if (values_mode && message == COMMAND) return value_command(wp, lp);
 	if (message == STATE) {
 		switch (wp) {
 		case SELECTED: return xuiPropertyGridGetSelected(property_grid);
@@ -349,6 +465,277 @@ static void check_commit_reentry(HWND window, IUIAutomation* automation, IUIAuto
 	}
 }
 
+HANDLER(IUIAutomationPropertyChangedEventHandler, edit_event)
+HANDLER(IUIAutomationEventHandler, text_event)
+
+enum { EV_VALUE, EV_TOGGLE, EV_TEXT, EV_OTHER, EV_COUNT };
+static LONG edit_events[EV_COUNT];
+static LONG expected_value, expected_toggle;
+static const wchar_t* const event_values[] = {L"", L"Edit \x03a9 \xd83d\xde00", L"0", L"2.25", L"Green", L"42", L"guarded", L"moved"};
+
+static HRESULT STDMETHODCALLTYPE edit_event_changed(IUIAutomationPropertyChangedEventHandler* self,
+	IUIAutomationElement* sender, PROPERTYID id, VARIANT value)
+{
+	(void)self;
+	CONTROLTYPEID type = 0;
+	if (!from_provider(sender)) return S_OK;
+	(void)IUIAutomationElement_get_CachedControlType(sender, &type);
+	int event = EV_OTHER;
+	if (type == UIA_DataItemControlTypeId) {
+		if (id == UIA_ValueValuePropertyId && value.vt == VT_BSTR && value.bstrVal &&
+			!wcscmp(value.bstrVal, event_values[count(&expected_value)])) event = EV_VALUE;
+		if (id == UIA_ToggleToggleStatePropertyId && value.vt == VT_I4 &&
+			value.lVal == count(&expected_toggle)) event = EV_TOGGLE;
+	}
+	InterlockedIncrement(&edit_events[event]);
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE text_event_changed(IUIAutomationEventHandler* self, IUIAutomationElement* sender, EVENTID id)
+{
+	(void)self; (void)id;
+	if (from_provider(sender)) InterlockedIncrement(&edit_events[EV_TEXT]);
+	return S_OK;
+}
+
+static IUIAutomationPropertyChangedEventHandlerVtbl edit_event_vtbl = {
+	edit_event_query, edit_event_ref, edit_event_ref, edit_event_changed
+};
+static IUIAutomationEventHandlerVtbl text_event_vtbl = {
+	text_event_query, text_event_ref, text_event_ref, text_event_changed
+};
+static IUIAutomationPropertyChangedEventHandler edit_event_sink = {&edit_event_vtbl};
+static IUIAutomationEventHandler text_event_sink = {&text_event_vtbl};
+
+static LRESULT value_state(HWND window, int state)
+{
+	return SendMessageW(window, COMMAND, V_QUERY, state);
+}
+
+static BOOL current_value(IUIAutomationValuePattern* value, const wchar_t* expected, BOOL readonly)
+{
+	BOOL actual_readonly = !readonly;
+	BSTR actual = NULL;
+	BOOL match = IUIAutomationValuePattern_get_CurrentValue(value, &actual) == S_OK &&
+		actual && !wcscmp(actual, expected) &&
+		IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &actual_readonly) == S_OK &&
+		actual_readonly == readonly;
+	SysFreeString(actual);
+	return match;
+}
+
+static HRESULT set_client_value(IUIAutomationValuePattern* value, const wchar_t* text)
+{
+	BSTR input = SysAllocString(text);
+	REQUIRE(input);
+	HRESULT status = IUIAutomationValuePattern_SetValue(value, input);
+	SysFreeString(input);
+	return status;
+}
+
+static enum ToggleState current_toggle(IUIAutomationTogglePattern* toggle)
+{
+	enum ToggleState state;
+	HR(IUIAutomationTogglePattern_get_CurrentToggleState(toggle, &state));
+	return state;
+}
+
+static void check_edit_events(HWND window, int values, int toggles)
+{
+	SendMessageW(window, COMMAND, V_UPDATE, 0);
+	ULONGLONG until = GetTickCount64() + 950;
+	while ((count(&edit_events[EV_VALUE]) < values || count(&edit_events[EV_TOGGLE]) < toggles) &&
+		GetTickCount64() < until) Sleep(10);
+	Sleep(80);
+	CHECK(count(&edit_events[EV_VALUE]) == values && count(&edit_events[EV_TOGGLE]) == toggles &&
+		count(&edit_events[EV_TEXT]) == 0 && count(&edit_events[EV_OTHER]) == 0);
+}
+
+static int run_value_client(HWND window)
+{
+	IUIAutomation* automation = NULL;
+	IUIAutomationElement* host = NULL;
+	IUIAutomationCacheRequest* cache = NULL;
+	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
+	printf("cross-process UIA value audit: provider=%lu client=%lu\n", (unsigned long)provider_pid, (unsigned long)GetCurrentProcessId());
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&automation));
+	HR(IUIAutomation_ElementFromHandle(automation, window, &host));
+	VARIANT name = {.vt = VT_BSTR, .bstrVal = SysAllocString(L"PropertyGrid audit table")};
+	IUIAutomationElement* table = find(automation, host, UIA_NamePropertyId, name);
+	VariantClear(&name);
+	IUIAutomationGridPattern* grid = pattern(table, UIA_GridPatternId);
+	REQUIRE(grid);
+	IUIAutomationElement* el[P_COUNT] = {0};
+	IUIAutomationValuePattern* value[P_COUNT] = {0};
+	for (int i = P_TEXT; i < P_COUNT; ++i) {
+		el[i] = cell(grid, i + 2, 1);
+		value[i] = pattern(el[i], UIA_ValuePatternId);
+	}
+	IUIAutomationElement* label = cell(grid, P_TEXT + 2, 0);
+	IUIAutomationElement* category = cell(grid, 2, 0);
+	IUIAutomationTogglePattern* toggle = pattern(el[P_BOOL], UIA_TogglePatternId);
+	IUIAutomationInvokePattern* invoke = pattern(el[P_TEXT], UIA_InvokePatternId);
+	IUIAutomationGridItemPattern* item = pattern(el[P_TEXT], UIA_GridItemPatternId);
+	REQUIRE(invoke && item);
+	CHECK(!value[P_BOOL] && !value[P_FILE] && !pattern(label, UIA_ValuePatternId) &&
+		!pattern(category, UIA_ValuePatternId) && !pattern(table, UIA_ValuePatternId));
+	CHECK(value[P_TEXT] && value[P_INT] && value[P_FLOAT] && value[P_LOCKED]);
+	CHECK(value[P_ENUM] && value[P_ENUM_ID] && value[P_ENUM_EMPTY]);
+	CHECK(toggle != NULL);
+	printf("patterns: text/int/float/enum-label/enum-id/readonly/bool-toggle=%d/%d/%d/%d/%d/%d/%d\n",
+		!!value[P_TEXT], !!value[P_INT], !!value[P_FLOAT], !!value[P_ENUM], !!value[P_ENUM_ID], !!value[P_LOCKED], !!toggle);
+	HR(IUIAutomationInvokePattern_Invoke(invoke));
+	CHECK(value_state(window, V_SELECTED) == P_TEXT && !value_state(window, V_EDITING) && !value_state(window, V_CHANGES));
+	if (!toggle || !value[P_TEXT] || !value[P_INT] || !value[P_FLOAT] || !value[P_ENUM] ||
+		!value[P_ENUM_ID] || !value[P_ENUM_EMPTY] || !value[P_LOCKED]) goto cleanup;
+	CHECK(current_value(value[P_TEXT], L"", FALSE) && current_value(value[P_LOCKED], L"caption", TRUE) &&
+		current_value(value[P_ENUM_EMPTY], L"legacy", TRUE));
+	CHECK(current_value(value[P_ENUM_ID], L"10", FALSE) && current_toggle(toggle) == ToggleState_On);
+	HR(IUIAutomation_CreateCacheRequest(automation, &cache));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ControlTypePropertyId));
+	PROPERTYID ids[] = {UIA_ValueValuePropertyId, UIA_ToggleToggleStatePropertyId};
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(automation, table, TreeScope_Subtree,
+		cache, &edit_event_sink, ids, COUNT(ids)));
+	HR(IUIAutomation_AddAutomationEventHandler(automation, UIA_Text_TextChangedEventId, table,
+		TreeScope_Subtree, cache, &text_event_sink));
+	InterlockedExchange(&expected_value, 1);
+	HR(set_client_value(value[P_TEXT], event_values[1]));
+	CHECK(current_value(value[P_TEXT], event_values[1], FALSE) && value_state(window, V_CHANGES) == 1);
+	check_edit_events(window, 1, 0);
+	HR(set_client_value(value[P_TEXT], event_values[1]));
+	CHECK(value_state(window, V_VALIDATES) == 2 && value_state(window, V_CHANGES) == 1);
+	wchar_t oversized[XUI_PROPERTY_GRID_VALUE_CAPACITY + 1];
+	wmemset(oversized, L'x', COUNT(oversized) - 1);
+	oversized[COUNT(oversized) - 1] = L'\0';
+	CHECK(set_client_value(value[P_TEXT], oversized) == E_INVALIDARG);
+	CHECK(set_client_value(value[P_TEXT], L"x\ny") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_INT], L"12") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_INT], L"2147483648") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_INT], L"1.5") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_FLOAT], L"nan") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_FLOAT], L"1e99") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_FLOAT], L"0x1p2") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_FLOAT], L"-8.01") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_ENUM], L"Blocked") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_ENUM], L"Other") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_ENUM_ID], L"High") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_ENUM_ID], L"19") == E_INVALIDARG);
+	CHECK(set_client_value(value[P_LOCKED], L"no") == (HRESULT)UIA_E_INVALIDOPERATION);
+	CHECK(set_client_value(value[P_ENUM_EMPTY], L"no") == (HRESULT)UIA_E_INVALIDOPERATION);
+	CHECK(value_state(window, V_VALIDATES) == 2 && value_state(window, V_CHANGES) == 1);
+	check_edit_events(window, 1, 0);
+	InterlockedExchange(&expected_value, 2);
+	HR(set_client_value(value[P_INT], L"+000"));
+	CHECK(current_value(value[P_INT], L"0", FALSE));
+	check_edit_events(window, 2, 0);
+	InterlockedExchange(&expected_value, 3);
+	HR(set_client_value(value[P_FLOAT], L"2.254"));
+	CHECK(current_value(value[P_FLOAT], L"2.25", FALSE));
+	check_edit_events(window, 3, 0);
+	InterlockedExchange(&expected_value, 4);
+	HR(set_client_value(value[P_ENUM], L"Green"));
+	CHECK(current_value(value[P_ENUM], L"Green", FALSE));
+	check_edit_events(window, 4, 0);
+	InterlockedExchange(&expected_value, 5);
+	HR(set_client_value(value[P_ENUM_ID], L"+042"));
+	CHECK(current_value(value[P_ENUM_ID], L"42", FALSE));
+	check_edit_events(window, 5, 0);
+	InterlockedExchange(&expected_toggle, ToggleState_Off);
+	HR(IUIAutomationTogglePattern_Toggle(toggle));
+	CHECK(current_toggle(toggle) == ToggleState_Off && value_state(window, V_CHANGES) == 6);
+	check_edit_events(window, 5, 1);
+	InterlockedExchange(&expected_toggle, ToggleState_On);
+	SendMessageW(window, COMMAND, V_PROGRAM, 0);
+	CHECK(current_toggle(toggle) == ToggleState_On && value_state(window, V_CHANGES) == 6);
+	check_edit_events(window, 5, 2);
+	SendMessageW(window, COMMAND, V_PROGRAM, 1);
+	CHECK(current_toggle(toggle) == ToggleState_On && value_state(window, V_SELECTED) == P_TEXT && focused(el[P_TEXT]));
+	check_edit_events(window, 5, 2);
+	SendMessageW(window, COMMAND, V_DISABLE, 1);
+	CHECK(IUIAutomationTogglePattern_Toggle(toggle) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
+	HRESULT disabled_value = set_client_value(value[P_TEXT], L"disabled");
+	printf("retained disabled Value.SetValue: %08lx\n", (unsigned long)disabled_value);
+	BOOL enabled = TRUE;
+	HR(IUIAutomationElement_get_CurrentIsEnabled(el[P_TEXT], &enabled));
+	/* UIA's Value client can reject the request before calling the provider. */
+	CHECK(!enabled && (disabled_value == (HRESULT)UIA_E_ELEMENTNOTENABLED ||
+		disabled_value == (HRESULT)UIA_E_INVALIDOPERATION));
+	SendMessageW(window, COMMAND, V_DISABLE, 0);
+	SendMessageW(window, COMMAND, V_READONLY, P_BOOL * 2 + 1);
+	CHECK(IUIAutomationTogglePattern_Toggle(toggle) == (HRESULT)UIA_E_NOTSUPPORTED);
+	CHECK(!pattern(el[P_BOOL], UIA_TogglePatternId));
+	IUIAutomationValuePattern* locked_bool = pattern(el[P_BOOL], UIA_ValuePatternId);
+	CHECK(locked_bool && current_value(locked_bool, L"true", TRUE));
+	if (locked_bool) IUIAutomationValuePattern_Release(locked_bool);
+	SendMessageW(window, COMMAND, V_READONLY, P_BOOL * 2);
+	SendMessageW(window, COMMAND, V_DRAFT, 0);
+	CHECK(set_client_value(value[P_TEXT], L"external draft") == E_INVALIDARG &&
+		value_state(window, V_EDITING));
+	SendMessageW(window, COMMAND, V_CANCEL, 0);
+	SendMessageW(window, COMMAND, V_ARM, REJECT);
+	CHECK(set_client_value(value[P_TEXT], L"rejected") == E_INVALIDARG);
+	SendMessageW(window, COMMAND, V_ARM, PROTECT);
+	CHECK(set_client_value(value[P_TEXT], L"protected") == (HRESULT)UIA_E_NOTSUPPORTED);
+	CHECK(current_value(value[P_TEXT], event_values[1], TRUE));
+	SendMessageW(window, COMMAND, V_READONLY, P_TEXT * 2);
+	check_edit_events(window, 5, 2);
+	SendMessageW(window, COMMAND, V_ARM, REENTER);
+	InterlockedExchange(&expected_value, 6);
+	HR(set_client_value(value[P_TEXT], L"guarded"));
+	CHECK(value_state(window, V_REENTRY) == XUI_ERROR_INVALID_ARGUMENT && current_value(value[P_INT], L"0", FALSE));
+	check_edit_events(window, 6, 2);
+	SendMessageW(window, COMMAND, V_MOVE, 0);
+	int row = -1;
+	HR(IUIAutomationGridItemPattern_get_CurrentRow(item, &row));
+	CHECK(row == P_TEXT + 1);
+	InterlockedExchange(&expected_value, 7);
+	HR(set_client_value(value[P_TEXT], L"moved"));
+	CHECK(current_value(value[P_TEXT], L"moved", FALSE));
+	check_edit_events(window, 7, 2);
+	InterlockedExchange(&expected_value, 0);
+	HR(set_client_value(value[P_TEXT], L""));
+	CHECK(current_value(value[P_TEXT], L"", FALSE));
+	check_edit_events(window, 8, 2);
+	SendMessageW(window, COMMAND, V_HIDE_CATEGORY, 1);
+	HRESULT hidden_value = set_client_value(value[P_TEXT], L"hidden");
+	printf("retained collapsed Value.SetValue: %08lx\n", (unsigned long)hidden_value);
+	CHECK(hidden_value == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE || hidden_value == (HRESULT)UIA_E_INVALIDOPERATION);
+	CHECK(IUIAutomationTogglePattern_Toggle(toggle) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	SendMessageW(window, COMMAND, V_HIDE_CATEGORY, 0);
+	SendMessageW(window, COMMAND, V_ARM, REPLACE);
+	CHECK(set_client_value(value[P_TEXT], L"obsolete") == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	CHECK(value_state(window, V_READBACK) == 1 && value_state(window, V_CHANGES) == 9);
+	HRESULT stale_value = set_client_value(value[P_TEXT], L"stale");
+	printf("retained retired Value.SetValue: %08lx\n", (unsigned long)stale_value);
+	CHECK(stale_value == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE || stale_value == (HRESULT)UIA_E_INVALIDOPERATION);
+	check_edit_events(window, 8, 2);
+	printf("events: value=%ld toggle=%ld text=%ld unexpected=%ld; committed changes=%lld\n",
+		count(&edit_events[EV_VALUE]), count(&edit_events[EV_TOGGLE]), count(&edit_events[EV_TEXT]),
+		count(&edit_events[EV_OTHER]), (long long)value_state(window, V_CHANGES));
+	HR(IUIAutomation_RemoveAutomationEventHandler(automation, UIA_Text_TextChangedEventId, table, &text_event_sink));
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(automation, table, &edit_event_sink));
+	IUIAutomationCacheRequest_Release(cache);
+cleanup:
+	IUIAutomationGridItemPattern_Release(item);
+	IUIAutomationInvokePattern_Release(invoke);
+	if (toggle) IUIAutomationTogglePattern_Release(toggle);
+	for (int i = P_TEXT; i < P_COUNT; ++i) {
+		if (value[i]) IUIAutomationValuePattern_Release(value[i]);
+		IUIAutomationElement_Release(el[i]);
+	}
+	IUIAutomationElement_Release(category);
+	IUIAutomationElement_Release(label);
+	IUIAutomationGridPattern_Release(grid);
+	IUIAutomationElement_Release(table);
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(automation);
+	CoUninitialize();
+	printf("PropertyGrid Win32 UIA values: %d checks, %d regressions\n", checks, failures);
+	return failures ? 2 : 0;
+}
+
 static int run_client(HWND window)
 {
 	IUIAutomation* automation = NULL;
@@ -524,7 +911,10 @@ int main(int argc, char** argv)
 	setvbuf(stdout, NULL, _IONBF, 0);
 	if (argc == 3 && !strcmp(argv[1], "--client"))
 		return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
-	REQUIRE(argc == 1);
+	if (argc == 3 && !strcmp(argv[1], "--value-client"))
+		return run_value_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
+	values_mode = argc == 2 && !strcmp(argv[1], "--values");
+	REQUIRE(argc == 1 || values_mode);
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	REQUIRE(RegisterClassW(&wc));
 	int x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
@@ -551,13 +941,16 @@ int main(int argc, char** argv)
 	view = xuiPropertyGridGetTableView(property_grid);
 	REQUIRE(view);
 	OK(xuiWidgetSetAccessibleName(view, "PropertyGrid audit table"));
-	REQUIRE(xuiPropertyGridAddCategory(property_grid, "before", "Before category", 1) == 0);
-	REQUIRE(xuiPropertyGridAddCategory(property_grid, "target", "Target category", 1) == 1);
-	REQUIRE(xuiPropertyGridAddCategory(property_grid, "after", "After category", 1) == 2);
-	REQUIRE(add(0, "Before", "before source") == 0 && add(1, "Target", "draft source") == 1 &&
-		add(1, "Other", "other source") == 2 && add(2, "After", "after source") == 3);
-	OK(xuiPropertyGridSetSelect(property_grid, selected, NULL));
-	OK(xuiPropertyGridSetChange(property_grid, changed, NULL));
+	if (values_mode) value_fixture();
+	else {
+		REQUIRE(xuiPropertyGridAddCategory(property_grid, "before", "Before category", 1) == 0);
+		REQUIRE(xuiPropertyGridAddCategory(property_grid, "target", "Target category", 1) == 1);
+		REQUIRE(xuiPropertyGridAddCategory(property_grid, "after", "After category", 1) == 2);
+		REQUIRE(add(0, "Before", "before source") == 0 && add(1, "Target", "draft source") == 1 &&
+			add(1, "Other", "other source") == 2 && add(2, "After", "after source") == 3);
+		OK(xuiPropertyGridSetSelect(property_grid, selected, NULL));
+		OK(xuiPropertyGridSetChange(property_grid, changed, NULL));
+	}
 	OK(xuiLayout(context));
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 420, 320}));
 	OK(xuiSetAccessibilityEventCallback(context, observed_focus, NULL));
@@ -566,7 +959,8 @@ int main(int argc, char** argv)
 	wchar_t exe[MAX_PATH], command[MAX_PATH + 80];
 	DWORD length = GetModuleFileNameW(NULL, exe, COUNT(exe));
 	REQUIRE(length > 0 && length < COUNT(exe));
-	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu", exe, (unsigned long long)(UINT_PTR)window) > 0);
+	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" %ls %llu", exe,
+		values_mode ? L"--value-client" : L"--client", (unsigned long long)(UINT_PTR)window) > 0);
 	STARTUPINFOW startup = {.cb = sizeof(startup)};
 	PROCESS_INFORMATION child;
 	REQUIRE(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));

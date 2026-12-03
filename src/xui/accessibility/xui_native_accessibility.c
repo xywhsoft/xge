@@ -661,7 +661,7 @@ static int progress_has_text_value(const xui_accessible_node_t* node)
 static bool has_text_value(const native_node* node, const xui_accessible_node_t* a)
 {
     if (!a->sValue || (a->iState & XUI_ACCESSIBLE_STATE_PROTECTED)) return false;
-    if (a->iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX) return true;
+    if (a->iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX || a->iRole == XUI_ACCESSIBLE_ROLE_CELL) return true;
     if (a->iRole == XUI_ACCESSIBLE_ROLE_COMBOBOX) {
         /* Selection-only combos are readonly without an editor. */
         return !(a->iState & XUI_ACCESSIBLE_STATE_READONLY) ||
@@ -2577,7 +2577,8 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
             text_changed = raise_dual_value(node, &accessible, &value_before, has_text_value(node, &accessible));
         else if (accessible.tRange.iSize >= sizeof(accessible.tRange))
             raise_double_property(node, UIA_RangeValueValuePropertyId, accessible.tRange.fValue);
-        else if (!(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED))
+        else if (!(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED) &&
+                 (accessible.iRole != XUI_ACCESSIBLE_ROLE_TABLE || accessible.sValue))
             raise_text_property(node, UIA_ValueValuePropertyId, accessible.sValue);
         if (text_changed && !(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED) &&
             native_event_target_alive(node) &&
@@ -2838,8 +2839,8 @@ void xuiInternalNativeAccessibilityPrepareTransientInvoke(xui_widget widget, uin
     xrtClearError();
     xrtSetErrorTake(previous);
 }
-void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context context, xui_widget widget, uint64_t id,
-    const char* previous, const char* current)
+static void notify_virtual_text_value(xui_context context, xui_widget widget, uint64_t id,
+    const char* previous, const char* current, bool text_changed)
 {
     native_node* node = virtual_event_target(context, widget, id);
     if (!node) return;
@@ -2852,8 +2853,22 @@ void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context context, x
     }
     VariantClear(&new_value);
     VariantClear(&old_value);
-    if (native_event_target_alive(node)) (void)uia_event(&node->simple, UIA_Text_TextChangedEventId);
+    if (text_changed && native_event_target_alive(node))
+        (void)uia_event(&node->simple, UIA_Text_TextChangedEventId);
     native_release(node);
+}
+
+void xuiInternalNativeAccessibilityNotifyVirtualTextValue(xui_context context, xui_widget widget, uint64_t id,
+    const char* previous, const char* current)
+{
+    notify_virtual_text_value(context, widget, id, previous, current, true);
+}
+
+void xuiInternalNativeAccessibilityNotifyVirtualValue(xui_context context, xui_widget widget, uint64_t id,
+    const char* previous, const char* current)
+{
+    if (widget_exposed(widget) && previous && current && strcmp(previous, current) != 0)
+        notify_virtual_text_value(context, widget, id, previous, current, false);
 }
 void xuiInternalNativeAccessibilityNotifyVirtualNumberValue(xui_context context, xui_widget widget, uint64_t id,
     double previous, double current)
