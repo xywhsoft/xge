@@ -13,9 +13,10 @@
 
 enum { WIDTH = 420, HEIGHT = 300, TRACKS = 12, FRAMES = 1000000, START = 70 };
 enum { FOCUS_ONLY = WM_APP + 1, BLUR, NODE_COUNT, ACTIVE, SCROLL_STATE, MOVE,
-	REMOVE, SHRINK, REGROW, CLEAR, CLIP, WARM, VETO, REMOVE_ON_SELECT };
+	REMOVE, SHRINK, REGROW, CLEAR, CLIP, WARM, VETO, REMOVE_ON_SELECT,
+	VIEWPORT_NAME, POINT_BLOCKER, SCROLLBAR_POINT, CLIP_PARENT };
 static xui_context context;
-static xui_widget timeline, other;
+static xui_widget timeline, other, blocker, clip_parent;
 static int checks, failures, selection_base, frame_base, veto, remove_on_select;
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
@@ -96,6 +97,9 @@ static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM wp, LPAR
 		OK(xuiTimeLineViewSetOffset(timeline, 0, 0));
 		OK(xuiTimeLineViewSetCurrentFrame(timeline, 0));
 		break;
+	case CLIP_PARENT:
+		OK(xuiWidgetSetRect(clip_parent, (xui_rect_t){0, 0, WIDTH, HEIGHT - 3}));
+		break;
 	case WARM: {
 		update();
 		uint32_t before = xuiWidgetGetAccessibilityRevision(timeline);
@@ -111,6 +115,26 @@ static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM wp, LPAR
 	case REMOVE_ON_SELECT:
 		remove_on_select = 1;
 		break;
+	case VIEWPORT_NAME:
+		OK(xuiWidgetSetAccessibleName(xuiTimeLineViewGetViewportWidget(timeline), wp ? "Named viewport" : NULL));
+		break;
+	case POINT_BLOCKER:
+		if (wp) {
+			POINT where = {LOWORD(lp), HIWORD(lp)};
+			REQUIRE(ScreenToClient(window, &where));
+			OK(xuiWidgetSetRect(blocker, (xui_rect_t){(float)where.x - 5, (float)where.y - 5, 10, 10}));
+		}
+		OK(xuiWidgetSetVisible(blocker, wp != 0));
+		break;
+	case SCROLLBAR_POINT: {
+		xui_widget bar = xuiScrollFrameGetVScrollBarWidget(xuiTimeLineViewGetFrameWidget(timeline));
+		REQUIRE(bar && xuiWidgetGetEffectiveVisible(bar));
+		xui_rect_t rect = xuiWidgetGetWorldRect(bar);
+		REQUIRE(rect.fW >= 2 && rect.fH >= 2);
+		POINT where = {(LONG)(rect.fX + rect.fW / 2), (LONG)(rect.fY + rect.fH / 2)};
+		REQUIRE(ClientToScreen(window, &where));
+		return MAKELPARAM(where.x, where.y);
+	}
 	default:
 		return DefWindowProcW(window, message, wp, lp);
 	}
@@ -142,6 +166,23 @@ static int same(IUIAutomation* ui, IUIAutomationElement* a, IUIAutomationElement
 {
 	BOOL equal = FALSE;
 	return a && b && SUCCEEDED(IUIAutomation_CompareElements(ui, a, b, &equal)) && equal;
+}
+
+static IUIAutomationElement* element_at(IUIAutomation* ui, POINT point)
+{
+	IUIAutomationElement* element = NULL;
+	HR(IUIAutomation_ElementFromPoint(ui, point, &element));
+	return element;
+}
+
+static void check_point_name(IUIAutomation* ui, POINT point, const wchar_t* expected, const char* check)
+{
+	IUIAutomationElement* element = element_at(ui, point);
+	BSTR name = NULL;
+	if (element) HR(IUIAutomationElement_get_CurrentName(element, &name));
+	CHECK(name && !wcscmp(name, expected), check);
+	if (name) SysFreeString(name);
+	if (element) IUIAutomationElement_Release(element);
 }
 
 static int selected(IUIAutomation* ui, IUIAutomationSelectionPattern* selection, IUIAutomationElement* expected)
@@ -248,11 +289,30 @@ static int client(HWND window)
 		"active frame follows track selection and can reveal on both axes");
 	HR(IUIAutomationElement_get_CurrentBoundingRectangle(frame, &bounds));
 	CHECK(bounds.right - bounds.left == 10 && bounds.bottom - bounds.top == 20, "revealed frame has exact cell size");
-	IUIAutomationElement* point_element = NULL;
 	POINT center = {(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
-	HRESULT point_result = IUIAutomation_ElementFromPoint(ui, center, &point_element);
-	printf("ElementFromPoint at active cell center: HRESULT=%08lx, active-frame identity=%d\n",
-		(unsigned long)point_result, same(ui, frame, point_element));
+	IUIAutomationElement* point_element = element_at(ui, center);
+	if (point_element) {
+		BSTR point_name = NULL;
+		CONTROLTYPEID type = 0;
+		HR(IUIAutomationElement_get_CurrentName(point_element, &point_name));
+		HR(IUIAutomationElement_get_CurrentControlType(point_element, &type));
+		printf("Active frame screen point (%ld,%ld): role=%d name='%ls'\n", center.x, center.y,
+			(int)type, point_name ? point_name : L"");
+		if (point_name) SysFreeString(point_name);
+	}
+	CHECK(same(ui, frame, point_element), "screen point resolves active frame instead of unnamed viewport");
+	if (point_element) IUIAutomationElement_Release(point_element);
+	REQUIRE(SendMessageW(window, VIEWPORT_NAME, 1, 0));
+	check_point_name(ui, center, L"Named viewport", "an explicitly named implementation child remains discoverable");
+	REQUIRE(SendMessageW(window, VIEWPORT_NAME, 0, 0));
+	REQUIRE(SendMessageW(window, POINT_BLOCKER, 1, MAKELPARAM(center.x, center.y)));
+	check_point_name(ui, center, L"Point blocker", "a later physical sibling still wins over an underlying active frame");
+	REQUIRE(SendMessageW(window, POINT_BLOCKER, 0, 0));
+	LRESULT bar_pos = SendMessageW(window, SCROLLBAR_POINT, 0, 0);
+	point_element = element_at(ui, (POINT){LOWORD(bar_pos), HIWORD(bar_pos)});
+	CONTROLTYPEID bar_type = 0;
+	if (point_element) HR(IUIAutomationElement_get_CurrentControlType(point_element, &bar_type));
+	CHECK(bar_type == UIA_ScrollBarControlTypeId, "scrollbar remains the target over its painted hit area");
 	if (point_element) IUIAutomationElement_Release(point_element);
 	CHECK(SendMessageW(window, WARM, 0, 0) == 0, "32 idempotent playhead writes publish zero revisions");
 	REQUIRE(SendMessageW(window, MOVE, 0, 0));
@@ -278,6 +338,17 @@ static int client(HWND window)
 		bounds.left - origin.x, bounds.top - origin.y, bounds.right - origin.x, bounds.bottom - origin.y);
 	CHECK(!offscreen(next) && bounds.left == origin.x + 120 && bounds.top == origin.y + HEIGHT - 8 &&
 		bounds.right == origin.x + 130 && bounds.bottom == origin.y + HEIGHT, "active cell is clipped by the host viewport");
+	REQUIRE(SendMessageW(window, CLIP_PARENT, 0, 0));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(next, &bounds));
+	CHECK(bounds.bottom == origin.y + HEIGHT - 3, "added ancestor clip shortens the active frame's accessible bounds");
+	POINT clip_point = {(bounds.left + bounds.right) / 2, bounds.bottom - 1};
+	point_element = element_at(ui, clip_point);
+	CHECK(same(ui, next, point_element), "last visible pixel still hits the clipped frame");
+	if (point_element) IUIAutomationElement_Release(point_element);
+	clip_point.y++;
+	point_element = element_at(ui, clip_point);
+	CHECK(!same(ui, next, point_element), "first pixel outside the ancestor clip cannot hit the frame");
+	if (point_element) IUIAutomationElement_Release(point_element);
 	REQUIRE(SendMessageW(window, REMOVE, 0, 0));
 	CHECK(retired(last) && retired(next) &&
 		IUIAutomationSelectionItemPattern_Select(select_last) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE,
@@ -329,7 +400,7 @@ int main(int argc, char** argv)
 	WNDCLASSW wc = {.lpfnWndProc = provider_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"XUI.TimelineUIA"};
 	REQUIRE(RegisterClassW(&wc));
 	HWND window = CreateWindowW(wc.lpszClassName, L"TimelineView native UIA probe", WS_POPUP,
-		0, 0, WIDTH, HEIGHT, NULL, NULL, wc.hInstance, NULL);
+		42, 37, WIDTH, HEIGHT, NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window);
 	xui_widget root;
 	xui_test_proxy_state_t proxy;
@@ -347,10 +418,19 @@ int main(int argc, char** argv)
 	OK(xuiWidgetAddChild(root, other));
 	OK(xuiWidgetSetFocusable(other, 1));
 	OK(xuiWidgetSetRect(other, (xui_rect_t){360, 20, 40, 30}));
+	OK(xuiWidgetCreate(context, &clip_parent));
+	OK(xuiWidgetAddChild(root, clip_parent));
+	OK(xuiWidgetSetLayoutType(clip_parent, XUI_LAYOUT_MANUAL));
+	OK(xuiWidgetSetOverflow(clip_parent, XUI_OVERFLOW_HIDDEN));
+	OK(xuiWidgetSetRect(clip_parent, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
 	OK(xuiTimeLineViewCreate(context, &timeline, &desc));
-	OK(xuiWidgetAddChild(root, timeline));
+	OK(xuiWidgetAddChild(clip_parent, timeline));
 	OK(xuiWidgetSetRect(timeline, (xui_rect_t){20, 20, 320, 108}));
 	OK(xuiWidgetSetAccessibleName(timeline, "Audit Timeline"));
+	OK(xuiWidgetCreate(context, &blocker));
+	OK(xuiWidgetAddChild(root, blocker));
+	OK(xuiWidgetSetAccessibleName(blocker, "Point blocker"));
+	OK(xuiWidgetSetVisible(blocker, 0));
 	for (int i = 0; i < TRACKS; ++i) {
 		char name[32];
 		snprintf(name, sizeof(name), "Track %d", i);

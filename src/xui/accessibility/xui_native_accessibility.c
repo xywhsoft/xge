@@ -1219,6 +1219,21 @@ static int contains_point(xui_rect_t bounds, double x, double y)
         y < (double)bounds.fY + bounds.fH;
 }
 
+static bool point_implementation_part(xui_widget widget, const xui_accessible_node_t* node, xui_widget owner)
+{
+    if (node->iRole != XUI_ACCESSIBLE_ROLE_GENERIC || node->iActions ||
+        (node->iState & XUI_ACCESSIBLE_STATE_FOCUSABLE) || (node->sName && *node->sName) ||
+        (node->sDescription && *node->sDescription) || (node->sValue && *node->sValue) ||
+        xuiInternalAccessibilityHasNodeProvider(widget)) return false;
+    /* A composite's anonymous layout parts are not better hit targets than
+     * its virtual item. Real controls and unrelated siblings still compete. */
+    for (xui_widget part = (xui_widget)widget->pInternalOwner; xuiInternalWidgetIsValid(part);
+        part = (xui_widget)part->pInternalOwner) {
+        if (part == owner) return true;
+    }
+    return false;
+}
+
 static HRESULT point_branch(xui_context context, double x, double y, xui_widget* out)
 {
     const xui_widget* children;
@@ -1278,6 +1293,7 @@ static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, 
                 contains_point(a.tBounds, x, y)) {
                 if (!clip_checked && !contains_point(widget_ancestor_clip(w), x, y)) break;
                 clip_checked = 1;
+                if (i == 0 && hit_index > 0 && point_implementation_part(w, &a, hit)) continue;
                 hit = w;
                 hit_id = a.iId;
                 hit_index = i;
