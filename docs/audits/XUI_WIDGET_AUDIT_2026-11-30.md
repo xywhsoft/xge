@@ -1752,3 +1752,20 @@ Windows 合并版从提交快照重编 4 个生产翻译单元，6,576 个命名
 Ubuntu/WSL 从提交快照重编 4 个生产翻译单元，复用 142 个。通过 TextEdit、CodeEdit 和 DockPanel 模型测试，以及 TextEdit 零宽查找的 113 项检查。未在 Linux 运行 Win32 原生场景。
 
 本批不增加控件级验收数，仍为 **44/66**。TextEdit 的原生 Value 通知不等同于完整 UIA TextPattern；正文范围、原生选区和几何仍待验收。CodeEdit 的此项也未覆盖原生文字范围；DockPanel 未作实体触笔及跨屏 DPI；FileDialog 未覆盖不可访问的 Places、网络盘、移动盘及重入导航。
+
+## 第一百一十六批：多行原生文本与回调重入
+
+三个子智能体分别处理 TreeView、TableView 与 MenuBar；主线抽取共享文本范围、接通 TextEdit 并整体验证。对照为第 115 批 `822c61b3` 的 Windows 发布 DLL。
+
+| 控件 | 缺陷与修复 | 对照验证 |
+| --- | --- | --- |
+| Input／TextEdit | Input 的 UTF-8 范围、相对端点、查找、移动、编辑重定位与退役改为共用实现，几何和选择仍由控件提供。TextEdit 在现有 Value 之外提供 UIA TextPattern，复用绘制的选区矩形和指针命中，区分视觉折行与硬换行，滚入不改选区。预编辑不写入原生正文范围。 `b494cd73`、`fbbbaf70` | [模型探针](../../tests/xui/build_text_edit_accessible_text_test.bat) 旧版无文档范围，新版 154/154；覆盖 Unicode、折行和段落、横向裁剪、滚入、实际拖移、撤销重做、长度限制、模拟预编辑及销毁。 [Windows UIA 探针](../../tests/xui/build_input_widget_win32_accessibility_test.bat) 同一 EXE 旧版缺 TextPattern，新版 211/211；读取屏幕矩形、点到范围、选区与实际通知，旧范围随值更新、销毁后不可用。单独的 Input 迁移版通过九项伴随回归。 |
+| TreeView | SetNodes、适配器刷新和 Clear 先完成模型发布、选区／焦点、滚动恢复，再释放捕获；拖拽离开回调发布的新树不会被旧操作覆盖。 `4568c4f7` | [发布重入探针](../../tests/xui/xui_tree_view_round77_accessible_identity_test.c) 的 `--publication-reentry` 同一 EXE 三轮均为 0/3 → 3/3；回调安装的 32 行模型及选区、滚动得以保留。20 项伴随运行及 65,536 节点计数预算通过。 |
+| TableView | 键盘导航查询虚拟单元格、解析合并目标并准备滚入时，重新核对提供器、合并代次、焦点和选区；已被回调接管的操作不再滚动或二次选择。 `c52bd634` | [Win32 探针](../../tests/xui/xui_table_view_win32_test.c) 的 `--provider-reentry` 三轮均为 114/134 → 134/134；覆盖 Down、Page Down、分数滚动和正常合并锚点。完整套件 575/575，像素结果逐字节一致。单独旧版 UIA 套件在基线与候选都曾超时，不计作单独验证通过。 |
+| MenuBar | 原生标题矩形以标题条自身边界裁剪，保留自然布局宽度。被完全裁掉的兄弟标题报告离屏，重新加宽仍是原身份。 `48aaaaaf` | [Win32 UIA 探针](../../tests/xui/build_menubar_win32_accessibility_test.bat) 的 `--title-bounds` 同一 EXE 三轮旧版均失败、候选均过。半裁剪标题 68 px → 34 px；全裁剪标题不再报告 132 px 可见，测试覆盖实际矩形事件及相同尺寸不重发。第 115 批焦点漏报在第 115 批及另一历史 DLL 上各重跑四轮未复现，未放松断言。 |
+
+Windows 合并 DLL 从提交快照重编 6 个生产翻译单元，6,576 个命名导出及序号不变。全量 **302/302** 首跑通过，含四个新增入口、更新后的五个既有入口、TableView 原有原生无障碍套件及 1,280 张原生弹层图像。通过 `UI_MIN`、关闭 TreeView／FileDialog、关闭 ListView 及相关依赖三组裁剪编译。
+
+Ubuntu/WSL 默认发布库重编 8 个翻译单元，复用 138 个；TextEdit 的 154 项范围验证、TextEdit 和 Input 功能、MenuBar 模型以及 TreeView 的 18,000 节点暖态弹窗回归通过。未执行 Win32 原生客户端或实体设备测试。
+
+完整控件级验收仍为 **44/66**。TreeView 的持久 UIA 句柄保持身份，退役句柄不可用，但桥仍缓存已退役提供器。128 轮、每轮 64 行中反复替换一半，累计 4,096 个退役身份，两版进程私有内存均增加约 1.9 MiB；这不是提供器大小或扫描耗时。后续应验证桥回收后的数量、监听器扫描工作量、批次内祖先与节点启用交叉变更。TableView 两版的离屏模型均把部分可见合并单元格的上边界报告到表头内（36 px，正文始于 45 px），仍待原生屏幕坐标、覆盖单元格身份及操作专项。TextEdit 尚未做实际读屏、实体输入法、混合 DPI 或大文档原生查询预算，格式和分页沿用纯文本通用语义；CodeEdit 未接入这个范围实现。
