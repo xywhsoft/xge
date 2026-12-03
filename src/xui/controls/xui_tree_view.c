@@ -998,12 +998,18 @@ static int __xuiTreeViewKeyboardNode(const xui_tree_view_data_t* pData)
 }
 
 static void __xuiTreeViewNormalizeSplice(xui_tree_view_data_t* pData,
-	int iFallbackNodeId, int iOldSelectedId, int iFocusNode)
+	int iCollapsedNode, int iFocusNode)
 {
-	__xuiTreeViewNormalizeVisibleState(pData, iFallbackNodeId);
-	if ( pData->iSelectedId == iOldSelectedId && iFocusNode >= 0 &&
-	     pData->arrIndex[iFocusNode].iVisible >= 0 ) {
+	int iOldSelectedId = pData->iSelectedId;
+	int iSelectionFallback = (iCollapsedNode >= 0 && iOldSelectedId >= 0) ?
+		pData->arrNodes[iCollapsedNode].iId : -1;
+	__xuiTreeViewNormalizeVisibleState(pData, iSelectionFallback);
+	if ( pData->iSelectedId != iOldSelectedId || iFocusNode < 0 ) return;
+	if ( pData->arrIndex[iFocusNode].iVisible >= 0 ) {
 		pData->iFocusVisible = pData->arrIndex[iFocusNode].iVisible;
+	} else if ( __xuiTreeViewNodeEnabledData(pData, iCollapsedNode) ) {
+		/* The collapsed branch replaces its hidden descendant as the keyboard target. */
+		pData->iFocusVisible = pData->arrIndex[iCollapsedNode].iVisible;
 	}
 }
 
@@ -1105,8 +1111,7 @@ static int __xuiTreeViewSetExpandedData(xui_widget pWidget, xui_tree_view_data_t
 		}
 	}
 	pData->arrNodes[iNode].bExpanded = bExpanded;
-	__xuiTreeViewNormalizeSplice(pData, bExpanded ? -1 : pData->arrNodes[iNode].iId,
-		iOldSelectedId, iFocusNode);
+	__xuiTreeViewNormalizeSplice(pData, !bExpanded && iVisible >= 0 ? iNode : -1, iFocusNode);
 	pData->iChangeCount++;
 	if ( pWidget != NULL ) {
 		__xuiTreeViewQueueSplice(pWidget, pData, iOldSelectedId, iOldFocusVisible);
@@ -3947,13 +3952,12 @@ static int __xuiTreeViewPlanReveal(xui_tree_view_data_t* pData, int iNode, xui_t
 static void __xuiTreeViewApplyReveal(xui_tree_view_data_t* pData, const xui_tree_view_reveal_t* pReveal)
 {
 	/* Node insertion already reserves space for every row. */
-	int iOldSelectedId = pData->iSelectedId;
 	int iFocusNode = __xuiTreeViewFocusNode(pData);
 	__xuiTreeViewSetRevealPath(pData, pReveal, 1);
 	__xuiTreeViewMoveVisibleTail(pData, pReveal->iAt, pReveal->iAt + pReveal->iAdded);
 	(void)__xuiTreeViewWriteVisibleNodes(pData, pData->arrIndex[pReveal->iAnchor].iFirstChild,
 		pReveal->iAnchor, pReveal->iAt);
-	__xuiTreeViewNormalizeSplice(pData, -1, iOldSelectedId, iFocusNode);
+	__xuiTreeViewNormalizeSplice(pData, -1, iFocusNode);
 	pData->iChangeCount++;
 }
 
