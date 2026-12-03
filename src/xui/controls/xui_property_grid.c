@@ -908,7 +908,18 @@ static int __xuiPropertyGridAccessibleGet(xui_widget pView, int iIndex, xui_acce
 	if ( iIndex < 0 || iIndex > 2 * pData->iVisibleCount ) return XUI_ERROR_INVALID_ARGUMENT;
 	int iRet = pData->onTableAccessibleGet(pView, iIndex, pNode, pData->pTableAccessibleUser);
 	if ( iRet == XUI_OK && iIndex > 0 ) {
-		pNode->iId = __xuiPropertyGridAccessibleCellId(pData, (iIndex - 1) / 2, (iIndex - 1) % 2);
+		int iRow = (iIndex - 1) / 2;
+		int iColumn = (iIndex - 1) % 2;
+		pNode->iId = __xuiPropertyGridAccessibleCellId(pData, iRow, iColumn);
+		int iCategory = __xuiPropertyGridVisibleRowCategory(pData, iRow);
+		if ( iColumn == 0 && iCategory >= 0 ) {
+			pNode->iState |= pData->arrCategories[iCategory].bExpanded ?
+				XUI_ACCESSIBLE_STATE_EXPANDED : XUI_ACCESSIBLE_STATE_COLLAPSED;
+			if ( !(pNode->iState & XUI_ACCESSIBLE_STATE_DISABLED) && pNode->iActions != 0 ) {
+				pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_EXPAND) |
+					XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE);
+			}
+		}
 	}
 	return iRet;
 }
@@ -934,6 +945,13 @@ static int __xuiPropertyGridAccessibleAction(xui_widget pView, uint64_t iNodeId,
 		uint64_t iCell = iNodeId - iBase;
 		int iRow = pData->arrAccessibleRows[iCell / 2u] - 1;
 		if ( iRow < 0 ) return XUI_ERROR_NOT_FOUND;
+		if ( iAction == XUI_ACCESSIBLE_ACTION_EXPAND || iAction == XUI_ACCESSIBLE_ACTION_COLLAPSE ) {
+			int iCategory = __xuiPropertyGridVisibleRowCategory(pData, iRow);
+			if ( iCell % 2u != 0 || iCategory < 0 ) return XUI_ERROR_UNSUPPORTED;
+			if ( !__xuiPropertyGridCanInteract(pView) ) return XUI_ERROR_INVALID_STATE;
+			return xuiPropertyGridSetCategoryExpanded(pData->pWidget, iCategory,
+				iAction == XUI_ACCESSIBLE_ACTION_EXPAND);
+		}
 		iNodeId = 2u + 2u * (uint64_t)iRow + iCell % 2u;
 	}
 	return pData->onTableAccessibleAction(pView, iNodeId, iAction, pPayload, pData->pTableAccessibleUser);
@@ -2386,7 +2404,7 @@ XUI_API int xuiPropertyGridSetCategoryExpanded(xui_widget pWidget, int iCategory
 {
 	xui_context pContext;
 	xui_property_grid_data_t* pData;
-	int iOldToggleCount;
+	uint64_t iGeneration;
 	int bOldExpanded;
 	int iRet;
 
@@ -2394,33 +2412,52 @@ XUI_API int xuiPropertyGridSetCategoryExpanded(xui_widget pWidget, int iCategory
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
 	pData = __xuiPropertyGridGetData(pWidget);
+	iRet = XUI_ERROR_INVALID_ARGUMENT;
 	if ( !__xuiPropertyGridValidCategory(pData, iCategory) ) {
-		xuiInternalOperationLeave(pContext);
-		return XUI_ERROR_INVALID_ARGUMENT;
+		goto done;
 	}
 	bExpanded = bExpanded != 0;
+	iRet = XUI_OK;
 	if ( pData->arrCategories[iCategory].bExpanded == bExpanded ) {
-		xuiInternalOperationLeave(pContext);
-		return XUI_OK;
+		goto done;
 	}
+	iGeneration = pData->iPropertyGeneration;
 	iRet = __xuiPropertyGridFinishEditForMutation(pWidget, pData, 1);
-	if ( iRet != XUI_OK ) {
-		xuiInternalOperationLeave(pContext);
-		return iRet;
+	if ( iRet != XUI_OK ) goto done;
+	if ( pData->iPropertyGeneration != iGeneration ) {
+		iRet = XUI_ERROR_NOT_FOUND;
+		goto done;
 	}
 	bOldExpanded = pData->arrCategories[iCategory].bExpanded;
-	iOldToggleCount = pData->iToggleCount;
+	if ( bOldExpanded == bExpanded ) goto done;
 	pData->arrCategories[iCategory].bExpanded = bExpanded;
-	if ( pData->iToggleCount < INT_MAX ) pData->iToggleCount++;
 	iRet = __xuiPropertyGridRebuildVisible(pData);
+	/* Content-size changes can synchronously cancel an active drag. Never
+	 * roll back or notify against a category replaced during that callback. */
+	if ( !__xuiPropertyGridWidgetAlive(pWidget, pData) ) {
+		iRet = XUI_ERROR_INVALID_STATE;
+		goto done;
+	}
+	if ( pData->iPropertyGeneration != iGeneration ) {
+		iRet = XUI_ERROR_NOT_FOUND;
+		goto done;
+	}
+	if ( pData->arrCategories[iCategory].bExpanded != bExpanded ) {
+		if ( iRet == XUI_OK ) iRet = XUI_ERROR_INVALID_STATE;
+		goto done;
+	}
 	if ( iRet != XUI_OK ) {
 		pData->arrCategories[iCategory].bExpanded = bOldExpanded;
-		pData->iToggleCount = iOldToggleCount;
-		xuiInternalOperationLeave(pContext);
-		return iRet;
+		goto done;
 	}
+	if ( pData->iToggleCount < INT_MAX ) pData->iToggleCount++;
+#if defined(_WIN32)
+	xuiInternalNativeAccessibilityNotifyVirtualExpandCollapseState(pData->pTableView,
+		__xuiPropertyGridAccessibleBase(pData) + 2u * (uint64_t)iCategory, bOldExpanded, bExpanded);
+#endif
+done:
 	xuiInternalOperationLeave(pContext);
-	return XUI_OK;
+	return iRet;
 }
 
 XUI_API int xuiPropertyGridGetCategoryExpanded(xui_widget pWidget, int iCategory)
