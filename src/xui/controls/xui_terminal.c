@@ -365,6 +365,7 @@ typedef struct xui_terminal_data_t {
 	char* sAccessibleText;
 	int* pAccessibleRows;
 	int iAccessibleLength, iAccessibleRows;
+	bool bAccessibleTextDirty;
 #if defined(_WIN32)
 	xui_scroll_model_t tAccessibleScrollBefore;
 #endif
@@ -441,6 +442,7 @@ static int __xuiTerminalUtf8Next(const char* sText, int iRemaining, uint32_t* pC
 static xui_terminal_data_t* __xuiTerminalGetData(xui_widget);
 static void __xuiTerminalDiscardAccessibleText(xui_widget, xui_terminal_data_t*);
 static void __xuiTerminalAccessibleScrollChanged(xui_widget, xui_terminal_data_t*, const xui_scroll_model_t*);
+static int __xuiTerminalSelectionRange(xui_terminal_data_t*, int*, int*, int*, int*);
 static int __xuiTerminalSendInput(xui_widget pWidget, xui_terminal_data_t* pData,
 	const uint8_t* pBytes, int iSize, bool bFollowTail);
 static int __xuiTerminalEmitInput(xui_widget pWidget, xui_terminal_data_t* pData, const uint8_t* pBytes, int iSize);
@@ -967,7 +969,7 @@ static uint8_t* __xuiTerminalScreenWrapped(xui_terminal_data_t* pData)
 	return (pData != NULL && pData->bAltScreen) ? pData->pAltWrapped : ((pData != NULL) ? pData->pMainWrapped : NULL);
 }
 
-static void __xuiTerminalMarkDirtyRow(xui_terminal_data_t* pData, int iRow)
+static void __xuiTerminalMarkPaintRow(xui_terminal_data_t* pData, int iRow)
 {
 	if ( pData == NULL || pData->pDirtyRows == NULL || iRow < 0 || iRow >= pData->iRows ) {
 		return;
@@ -976,6 +978,13 @@ static void __xuiTerminalMarkDirtyRow(xui_terminal_data_t* pData, int iRow)
 		pData->pDirtyRows[iRow] = 1u;
 		pData->iDirtyRowCount++;
 	}
+}
+
+static void __xuiTerminalMarkDirtyRow(xui_terminal_data_t* pData, int iRow)
+{
+	/* Cell writes invalidate text; repainting only the caret does not. */
+	if ( pData ) pData->bAccessibleTextDirty = true;
+	__xuiTerminalMarkPaintRow(pData, iRow);
 }
 
 static void __xuiTerminalMarkDirtyRows(xui_terminal_data_t* pData, int iStartRow, int iEndRow)
@@ -2953,6 +2962,7 @@ static void __xuiTerminalSetAltScreen(xui_terminal_data_t* pData, int bEnabled, 
 	pData->bWrapPending = 0;
 	pData->iScrollTop = 0;
 	pData->iScrollBottom = pData->iRows - 1;
+	pData->bAccessibleTextDirty = true;
 	__xuiTerminalMarkFullCacheDirty(pData);
 }
 
@@ -3738,13 +3748,15 @@ static int __xuiTerminalProcessQueue(xui_widget pWidget, xui_terminal_data_t* pD
 		return XUI_OK;
 	}
 	pData->bProcessingQueue = 1;
-	__xuiTerminalDiscardAccessibleText(pWidget, pData);
+	pData->bAccessibleTextDirty = false;
 	pData->iImageStatus = XUI_OK;
+	int iOldCursorX = pData->iCursorX, iOldCursorY = pData->iCursorY;
+	int iOldHistory = pData->iScrollbackCount;
 	iCount = pData->iQueueSize;
 	if ( (iBudget > 0) && (iCount > iBudget) ) {
 		iCount = iBudget;
 	}
-	__xuiTerminalMarkDirtyRow(pData, pData->iCursorY);
+	__xuiTerminalMarkPaintRow(pData, pData->iCursorY);
 	iProcessed = 0;
 	for ( i = 0; i < iCount; i++ ) {
 		iIndex = pData->iQueueHead + i;
@@ -3757,12 +3769,17 @@ static int __xuiTerminalProcessQueue(xui_widget pWidget, xui_terminal_data_t* pD
 	if ( __xuiTerminalWidgetAlive(pWidget) && pData->iSearchLine >= 0 && pData->iSearchHistoryId == 0u ) {
 		__xuiTerminalClearFindMatch(pData);
 	}
-	__xuiTerminalMarkDirtyRow(pData, pData->iCursorY);
+	__xuiTerminalMarkPaintRow(pData, pData->iCursorY);
 	pData->iQueueHead = (pData->iQueueHead + iProcessed) % pData->iQueueCapacity;
 	pData->iQueueSize -= iProcessed;
 	if ( pData->iQueueSize == 0 ) pData->iQueueHead = 0;
 	if ( __xuiTerminalWidgetAlive(pWidget) ) {
 		__xuiTerminalSyncScrollModel(pWidget, pData);
+		if ( pData->bAccessibleTextDirty ) __xuiTerminalDiscardAccessibleText(pWidget, pData);
+		if ( (iOldCursorX != pData->iCursorX || iOldCursorY != pData->iCursorY ||
+		      iOldHistory != pData->iScrollbackCount) &&
+		     !__xuiTerminalSelectionRange(pData, NULL, NULL, NULL, NULL) )
+			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 		__xuiTerminalInvalidateDirty(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
 	int iResult = pData->iImageStatus;

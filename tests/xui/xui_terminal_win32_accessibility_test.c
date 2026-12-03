@@ -10,7 +10,7 @@
 #include <string.h>
 #include <wchar.h>
 
-enum { ENABLE = 1, DISABLE, MUTATE, DESTROY, COLLECT, HISTORY_BUDGET };
+enum { ENABLE = 1, DISABLE, CURSOR_ONLY, MUTATE, DESTROY, COLLECT, HISTORY_BUDGET };
 static xui_context context;
 static xui_widget terminal;
 static LONG checks, failures;
@@ -69,7 +69,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		switch ( wp ) {
 		case ENABLE: OK(xuiWidgetSetEnabled(terminal, 1)); break;
 		case DISABLE: OK(xuiWidgetSetEnabled(terminal, 0)); break;
-		case MUTATE: OK(xuiTerminalWriteText(terminal, "+")); OK(xuiTerminalFlush(terminal)); break;
+		case CURSOR_ONLY: OK(xuiTerminalWriteText(terminal, "\x1b[3;1H\x1b[31m")); OK(xuiTerminalFlush(terminal)); break;
+		case MUTATE: OK(xuiTerminalWriteText(terminal, "\x1b[3;5H+")); OK(xuiTerminalFlush(terminal)); break;
 		case HISTORY_BUDGET: history_budget(); break;
 		case DESTROY: xuiWidgetDestroy(terminal); terminal = NULL; break;
 		}
@@ -79,6 +80,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			REQUIRE(xuiTerminalGetSelectionText(terminal, selection, sizeof(selection)) >= 0);
 			CHECK(strcmp(selection, "e\xCC\x81\xCC\xA3\xE7\x95\x8C") == 0);
 			CHECK(selection_events == 1 && text_events == 0);
+		} else if ( wp == CURSOR_ONLY ) {
+			CHECK(text_events == 0 && selection_events == 1);
 		} else if ( wp == MUTATE ) {
 			CHECK(text_events == 1);
 		}
@@ -210,6 +213,8 @@ static DWORD WINAPI client_thread(void* argument)
 	CHECK(FAILED(IUIAutomationTextRange_Select(match)));
 	CHECK(FAILED(IUIAutomationScrollPattern_SetScrollPercent(scroll, -1, 0)));
 	REQUIRE(SendMessageW(window, WM_APP, ENABLE, 0) == 1);
+	REQUIRE(SendMessageW(window, WM_APP, CURSOR_ONLY, 0) == 1);
+	CHECK(range_text(document, transcript, true));
 	REQUIRE(SendMessageW(window, WM_APP, MUTATE, 0) == 1);
 	BSTR stale = NULL;
 	CHECK(IUIAutomationTextRange_GetText(document, -1, &stale) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && !stale);
