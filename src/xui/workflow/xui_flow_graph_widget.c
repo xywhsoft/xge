@@ -16,8 +16,6 @@
 #define XUI_FLOW_MIN_ZOOM 0.1f
 #define XUI_FLOW_MAX_ZOOM 4.0f
 #define XUI_FLOW_ACCESSIBLE_ROOT_ID UINT64_C(1)
-#define XUI_FLOW_ACCESSIBLE_NODE_KIND UINT64_C(1)
-#define XUI_FLOW_ACCESSIBLE_EDGE_KIND UINT64_C(2)
 
 #define XUI_FLOW_EXTRA_COLORS(X) \
 	X(NODE_HOVER, "flowgraph.node.hover_color", XUI_COLOR_RGBA(238,247,255,255)) \
@@ -120,6 +118,12 @@ typedef struct xui_flow_graph_edge_bucket_t {
 	xarray arrEdges;
 } xui_flow_graph_edge_bucket_t;
 
+typedef struct xui_flow_graph_accessible_item_t {
+	uint64_t iId;
+	xbytesview tKey;
+	bool bEdge;
+} xui_flow_graph_accessible_item_t;
+
 typedef struct xui_flow_graph_widget_data_t {
 	xui_flow_graph pGraph;
 	int bOwnGraph;
@@ -141,6 +145,11 @@ typedef struct xui_flow_graph_widget_data_t {
 	uint64_t iLastSelectionFingerprint;
 	int iLastNodeCount;
 	int iLastEdgeCount;
+	xmap arrAccessibleKeys[2];
+	xarray arrAccessibleItems;
+	uint64_t iLastAccessibleId;
+	uint64_t iAccessibleContentGeneration;
+	uint32_t iAccessibleGeometryRevision;
 	int bDraggingNode;
 	int bDraggingConnection;
 	int bDraggingMarquee;
@@ -1589,24 +1598,99 @@ cleanup:
 	return iRet;
 }
 
-static uint64_t __xuiFlowGraphWidgetAccessibleId(uint64_t iKind, int iIndex)
+static void __xuiFlowGraphWidgetClearAccessibleItems(xui_flow_graph_widget_data_t* pData)
 {
-	return (iKind << 60) | (uint64_t)(uint32_t)(iIndex + 1);
+	xrtArrayClear(&pData->arrAccessibleItems);
+	xrtMapClear(&pData->arrAccessibleKeys[0]);
+	xrtMapClear(&pData->arrAccessibleKeys[1]);
 }
 
-static int __xuiFlowGraphWidgetAccessibleDecode(uint64_t iId, int* pKind, int* pIndex)
+static int __xuiFlowGraphWidgetAccessibleFind(xui_flow_graph pGraph, const xui_flow_graph_accessible_item_t* pItem)
 {
-	uint64_t iKind;
-	uint32_t iIndex;
+	const char* sId = (const char*)pItem->tKey.Data;
+	return pItem->bEdge ? xuiFlowGraphFindEdge(pGraph, sId) : xuiFlowGraphFindNode(pGraph, sId);
+}
 
-	iKind = iId >> 60;
-	iIndex = (uint32_t)(iId & UINT64_C(0xffffffff));
-	if ( (iKind != XUI_FLOW_ACCESSIBLE_NODE_KIND && iKind != XUI_FLOW_ACCESSIBLE_EDGE_KIND) || iIndex == 0u ) {
-		return 0;
+static int __xuiFlowGraphWidgetSyncAccessibleItems(xui_flow_graph_widget_data_t* pData)
+{
+	uint64_t iGeneration;
+	uint32_t iRevision;
+	int iRet;
+
+	iRet = xuiInternalFlowGraphGetContentGeneration(pData->pGraph, &iGeneration);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalFlowGraphGetGeometryRevisionChecked(pData->pGraph, &iRevision);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( iGeneration != pData->iAccessibleContentGeneration ) {
+		__xuiFlowGraphWidgetClearAccessibleItems(pData);
+	} else if ( iRevision != pData->iAccessibleGeometryRevision && pData->arrAccessibleItems.Count != 0u ) {
+		xui_flow_graph_accessible_item_t* pItems = xrtArrayGet(&pData->arrAccessibleItems, 0u);
+		size_t i, iKept = 0u, iCount = pData->arrAccessibleItems.Count;
+
+		/* Keep only exposed keys still in the model, preserving serial order. The model
+		 * cannot report a same-key remove/reinsert completed between observations. */
+		for ( i = 0; i < iCount; ++i ) {
+			int iIndex = __xuiFlowGraphWidgetAccessibleFind(pData->pGraph, &pItems[i]);
+			if ( iIndex == -1 ) {
+				xrtMapRemove(&pData->arrAccessibleKeys[pItems[i].bEdge], pItems[i].tKey);
+			} else {
+				if ( iIndex < 0 ) iRet = iIndex;
+				pItems[iKept++] = pItems[i];
+			}
+		}
+		if ( iKept < iCount ) xrtArrayRemove(&pData->arrAccessibleItems, iKept, iCount - iKept);
+		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( pKind != NULL ) *pKind = (int)iKind;
-	if ( pIndex != NULL ) *pIndex = (int)iIndex - 1;
-	return 1;
+	pData->iAccessibleContentGeneration = iGeneration;
+	pData->iAccessibleGeometryRevision = iRevision;
+	return XUI_OK;
+}
+
+static int __xuiFlowGraphWidgetAccessibleId(xui_flow_graph_widget_data_t* pData,
+	bool bEdge, const char* sId, uint64_t* pId)
+{
+	xmap* pKeys = &pData->arrAccessibleKeys[bEdge];
+	xbytesview tKey = xuiXrtBytes(sId, strlen(sId) + 1u);
+	uint64_t* pStoredId = xrtMapGet(pKeys, tKey);
+	if ( pStoredId == NULL ) {
+		if ( pData->iLastAccessibleId == UINT64_MAX ) return XUI_ERROR_LIMIT_EXCEEDED;
+		pStoredId = xrtMapGetOrAdd(pKeys, tKey, NULL);
+		if ( pStoredId == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+		/* Include the terminator in the map's owned copy for the graph lookup API. */
+		xui_flow_graph_accessible_item_t tItem = {.bEdge = bEdge};
+		xrtMapStoredKey(pKeys, tKey, &tItem.tKey);
+		xui_flow_graph_accessible_item_t* pItem = xrtArrayAdd(&pData->arrAccessibleItems, 1u);
+		if ( pItem == NULL ) {
+			xrtMapRemove(pKeys, tKey);
+			return XUI_ERROR_OUT_OF_MEMORY;
+		}
+		*pStoredId = tItem.iId = ++pData->iLastAccessibleId;
+		*pItem = tItem;
+	}
+	*pId = *pStoredId;
+	return XUI_OK;
+}
+
+static int __xuiFlowGraphWidgetResolveAccessibleItem(xui_flow_graph_widget_data_t* pData,
+	uint64_t iId, bool* pEdge, int* pIndex)
+{
+	int iRet = __xuiFlowGraphWidgetSyncAccessibleItems(pData);
+	if ( iRet != XUI_OK ) return iRet;
+	size_t iFirst = 0u, iEnd = pData->arrAccessibleItems.Count;
+	while ( iFirst < iEnd ) {
+		size_t iMiddle = iFirst + (iEnd - iFirst) / 2u;
+		const xui_flow_graph_accessible_item_t* pItem = xrtArrayGet(&pData->arrAccessibleItems, iMiddle);
+		if ( iId == pItem->iId ) {
+			int iIndex = __xuiFlowGraphWidgetAccessibleFind(pData->pGraph, pItem);
+			if ( iIndex < 0 ) return iIndex == -1 ? XUI_ERROR_NOT_FOUND : iIndex;
+			*pEdge = pItem->bEdge;
+			*pIndex = iIndex;
+			return XUI_OK;
+		}
+		if ( iId < pItem->iId ) iEnd = iMiddle;
+		else iFirst = iMiddle + 1u;
+	}
+	return XUI_ERROR_NOT_FOUND;
 }
 
 static uint64_t __xuiFlowGraphWidgetHashText(uint64_t iHash, const char* sText)
@@ -1659,6 +1743,8 @@ static void __xuiFlowGraphWidgetSyncAccessibility(xui_widget pWidget,
 	if ( pWidget == NULL || pData == NULL ) return;
 	iGeometryRevision = 0;
 	if(pData->pGraph && __xuiFlowGraphWidgetGeometryRevision(pData->pGraph,&iGeometryRevision)!=XUI_OK)return;
+	if ( pData->pGraph && pData->arrAccessibleItems.Count != 0u )
+		(void)__xuiFlowGraphWidgetSyncAccessibleItems(pData);
 	iSelectionFingerprint = __xuiFlowGraphWidgetSelectionFingerprint(pData->pGraph);
 	iNodeCount = xuiFlowGraphGetNodeCount(pData->pGraph);
 	iEdgeCount = xuiFlowGraphGetEdgeCount(pData->pGraph);
@@ -1706,7 +1792,8 @@ static int __xuiFlowGraphWidgetAccessibleCount(xui_widget pWidget, void* pUser)
 	xui_flow_graph_widget_data_t* pData = (xui_flow_graph_widget_data_t*)pUser;
 	size_t iCount;
 
-	if ( __xuiFlowGraphWidgetGetData(pWidget) != pData || pData->pGraph == NULL ) return 0;
+	if ( __xuiFlowGraphWidgetGetData(pWidget) != pData || pData->pGraph == NULL ||
+	     __xuiFlowGraphWidgetSyncAccessibleItems(pData) != XUI_OK ) return 0;
 	iCount = 1u + (size_t)xuiFlowGraphGetNodeCount(pData->pGraph) +
 		(size_t)xuiFlowGraphGetEdgeCount(pData->pGraph);
 	return iCount <= 0x7fffffffu ? (int)iCount : 0;
@@ -1723,9 +1810,12 @@ static int __xuiFlowGraphWidgetAccessibleGet(xui_widget pWidget, int iIndex,
 	int iNodeCount;
 	int bDisabled;
 	int bOffscreen;
+	int iRet;
 
 	if ( pNode == NULL || iIndex < 0 || __xuiFlowGraphWidgetGetData(pWidget) != pData ||
 	     pData->pGraph == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	iRet = __xuiFlowGraphWidgetSyncAccessibleItems(pData);
+	if ( iRet != XUI_OK ) return iRet;
 	tContent = xuiWidgetGetContentRect(pWidget);
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	bDisabled = !xuiWidgetGetEffectiveEnabled(pWidget);
@@ -1751,7 +1841,8 @@ static int __xuiFlowGraphWidgetAccessibleGet(xui_widget pWidget, int iIndex,
 	if ( iIndex - 1 < iNodeCount ) {
 		iIndex--;
 		if ( xuiFlowGraphGetNode(pData->pGraph, iIndex, &tNode) != XUI_OK ) return XUI_ERROR_NOT_FOUND;
-		pNode->iId = __xuiFlowGraphWidgetAccessibleId(XUI_FLOW_ACCESSIBLE_NODE_KIND, iIndex);
+		iRet = __xuiFlowGraphWidgetAccessibleId(pData, false, tNode.sId, &pNode->iId);
+		if ( iRet != XUI_OK ) return iRet;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_GROUP;
 		pNode->sName = (tNode.sTitle != NULL && tNode.sTitle[0] != 0) ? tNode.sTitle : tNode.sId;
 		pNode->sValue = tNode.sRunPreview;
@@ -1763,7 +1854,8 @@ static int __xuiFlowGraphWidgetAccessibleGet(xui_widget pWidget, int iIndex,
 	} else {
 		iIndex -= iNodeCount + 1;
 		if ( xuiFlowGraphGetEdge(pData->pGraph, iIndex, &tEdge) != XUI_OK ) return XUI_ERROR_NOT_FOUND;
-		pNode->iId = __xuiFlowGraphWidgetAccessibleId(XUI_FLOW_ACCESSIBLE_EDGE_KIND, iIndex);
+		iRet = __xuiFlowGraphWidgetAccessibleId(pData, true, tEdge.sId, &pNode->iId);
+		if ( iRet != XUI_OK ) return iRet;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_GENERIC;
 		pNode->sName = tEdge.sId;
 		pNode->sValue = tEdge.sRunPreview;
@@ -1794,7 +1886,7 @@ static int __xuiFlowGraphWidgetAccessibleGet(xui_widget pWidget, int iIndex,
 }
 
 static int __xuiFlowGraphWidgetAccessibleScrollTo(xui_widget pWidget,
-	xui_flow_graph_widget_data_t* pData, int iKind, int iIndex)
+	xui_flow_graph_widget_data_t* pData, bool bEdge, int iIndex)
 {
 	xui_flow_viewport_t tViewport;
 	xui_flow_node_info_t tNode;
@@ -1809,7 +1901,7 @@ static int __xuiFlowGraphWidgetAccessibleScrollTo(xui_widget pWidget,
 	tContent = xuiWidgetGetContentRect(pWidget);
 	tVisible = __xuiFlowGraphWidgetVisibleContent(pWidget, tContent);
 	if ( tVisible.fW <= 0.0f || tVisible.fH <= 0.0f ) return XUI_ERROR_INVALID_STATE;
-	if ( iKind == (int)XUI_FLOW_ACCESSIBLE_NODE_KIND ) {
+	if ( !bEdge ) {
 		iRet = xuiFlowGraphGetNode(pData->pGraph, iIndex, &tNode);
 		if ( iRet != XUI_OK ) return XUI_ERROR_NOT_FOUND;
 		tTarget = __xuiFlowGraphWidgetNodeRect(pData->pGraph, &tNode, tContent);
@@ -1842,7 +1934,7 @@ static int __xuiFlowGraphWidgetAccessibleAction(xui_widget pWidget, uint64_t iNo
 	xui_flow_graph_widget_data_t* pData = (xui_flow_graph_widget_data_t*)pUser;
 	xui_flow_node_info_t tNode;
 	xui_flow_edge_info_t tEdge;
-	int iKind;
+	bool bEdge;
 	int iIndex;
 	int iRet;
 
@@ -1855,22 +1947,23 @@ static int __xuiFlowGraphWidgetAccessibleAction(xui_widget pWidget, uint64_t iNo
 		return iAction == XUI_ACCESSIBLE_ACTION_FOCUS ?
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) : XUI_ERROR_UNSUPPORTED;
 	}
-	if ( !__xuiFlowGraphWidgetAccessibleDecode(iNodeId, &iKind, &iIndex) ) return XUI_ERROR_NOT_FOUND;
+	iRet = __xuiFlowGraphWidgetResolveAccessibleItem(pData, iNodeId, &bEdge, &iIndex);
+	if ( iRet != XUI_OK ) return iRet;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) {
-		return __xuiFlowGraphWidgetAccessibleScrollTo(pWidget, pData, iKind, iIndex);
+		return __xuiFlowGraphWidgetAccessibleScrollTo(pWidget, pData, bEdge, iIndex);
 	}
 	if ( iAction != XUI_ACCESSIBLE_ACTION_FOCUS && iAction != XUI_ACCESSIBLE_ACTION_SET_SELECTION &&
 	     iAction != XUI_ACCESSIBLE_ACTION_ACTIVATE ) return XUI_ERROR_UNSUPPORTED;
 	iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
 	if ( iRet != XUI_OK || __xuiFlowGraphWidgetGetData(pWidget) != pData ) return iRet;
-	if ( iKind == (int)XUI_FLOW_ACCESSIBLE_NODE_KIND ) {
+	/* Focus callbacks may remove the item or replace the model before selection. */
+	iRet = __xuiFlowGraphWidgetResolveAccessibleItem(pData, iNodeId, &bEdge, &iIndex);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !bEdge ) {
 		if ( xuiFlowGraphGetNode(pData->pGraph, iIndex, &tNode) != XUI_OK ) return XUI_ERROR_NOT_FOUND;
-	} else {
-		if ( xuiFlowGraphGetEdge(pData->pGraph, iIndex, &tEdge) != XUI_OK ) return XUI_ERROR_NOT_FOUND;
-	}
-	if ( iKind == (int)XUI_FLOW_ACCESSIBLE_NODE_KIND ) {
 		iRet = __xuiFlowGraphWidgetSelectOnlyNode(pData->pGraph, tNode.sId);
 	} else {
+		if ( xuiFlowGraphGetEdge(pData->pGraph, iIndex, &tEdge) != XUI_OK ) return XUI_ERROR_NOT_FOUND;
 		iRet = __xuiFlowGraphWidgetSelectOnlyEdge(pData->pGraph, tEdge.sId);
 	}
 	if ( iRet != XUI_OK ) return iRet;
@@ -1904,6 +1997,9 @@ static void __xuiFlowGraphWidgetReleaseData(xui_flow_graph_widget_data_t* pData,
 	__xuiFlowGraphWidgetClearGridCache(pData);
 	__xuiFlowGraphWidgetClearNodeCardStates(pData);
 	__xuiFlowGraphWidgetClearEdgeLayerStates(pData);
+	xrtArrayUnit(&pData->arrAccessibleItems);
+	xrtMapUnit(&pData->arrAccessibleKeys[0]);
+	xrtMapUnit(&pData->arrAccessibleKeys[1]);
 	if ( bDestroyGraph && pData->pGraph != NULL ) xuiFlowGraphDestroy(pData->pGraph);
 	memset(pData, 0, sizeof(*pData));
 }
@@ -1966,6 +2062,10 @@ static int __xuiFlowGraphWidgetInitModel(xui_widget pWidget, void* pTypeData, co
 	xuiXrtArrayInit(&pData->arrGridLines, sizeof(xui_flow_graph_grid_line_t));
 	xuiXrtArrayInit(&pData->arrNodeCardStates, sizeof(xui_flow_graph_node_card_state_t));
 	xuiXrtArrayInit(&pData->arrEdgeLayerStates, sizeof(xui_flow_graph_edge_layer_state_t));
+	xuiXrtArrayInit(&pData->arrAccessibleItems, sizeof(xui_flow_graph_accessible_item_t));
+	xuiXrtMapInit(&pData->arrAccessibleKeys[0], sizeof(uint64_t));
+	xuiXrtMapInit(&pData->arrAccessibleKeys[1], sizeof(uint64_t));
+	pData->iLastAccessibleId = XUI_FLOW_ACCESSIBLE_ROOT_ID;
 	pData->iBackgroundColor = XUI_COLOR_RGBA(246, 248, 252, 255);
 	pData->iGridColor = XUI_COLOR_RGBA(214, 220, 230, 120);
 	pData->iNodeColor = XUI_COLOR_RGBA(255, 255, 255, 255);
@@ -2277,6 +2377,7 @@ static int __xuiFlowGraphWidgetSetGraph(xui_widget pWidget, xui_flow_graph pGrap
         pData->pGraph=NULL;pData->bOwnGraph=0;
 	}
     if(installed && bOwnGraph && (pData->pGraph!=pGraph || !pData->bOwnGraph))*installed=true;
+	if ( pData->pGraph != pGraph ) __xuiFlowGraphWidgetClearAccessibleItems(pData);
 	pData->pGraph = pGraph;
 	pData->bOwnGraph = bOwnGraph ? 1 : 0;
     if(published)*published=true;
