@@ -658,10 +658,14 @@ static xui_rect_t __xuiTimeLineCellRect(const xui_timeline_view_data_t* pData, x
 static xui_rect_t __xuiTimeLineSpanRect(const xui_timeline_view_data_t* pData, const xui_timeline_span_t* pSpan,
 	double fOffsetX, float fRowY, float fRowH)
 {
+	/* Narrow directly to the integer rectangle. A float origin and width
+	 * can each lose pixels before they cancel at the visible right edge. */
+	double fLeft = (double)pSpan->iStartFrame * pData->fFrameWidth - fOffsetX + 2.0;
+	double fWidth = (double)(pSpan->iEndFrame - pSpan->iStartFrame + 1) * pData->fFrameWidth - 4.0;
 	return xuiInternalSnapRect((xui_rect_t){
-		__xuiTimeLineFrameX(pData, pSpan->iStartFrame, fOffsetX) + 2.0f,
+		(int)fLeft,
 		fRowY + 4.0f,
-		__xuiTimeLineMax(1.0f, (float)(pSpan->iEndFrame - pSpan->iStartFrame + 1) * pData->fFrameWidth - 4.0f),
+		fWidth >= 1.0 ? (int)fWidth : 1,
 		__xuiTimeLineMax(1.0f, fRowH - 8.0f)
 	});
 }
@@ -1871,7 +1875,10 @@ static int __xuiTimeLineViewportRender(xui_widget pViewport, xui_draw_context pD
 			if ( !__xuiTimeLineAlive(pContext, pWidget, pData) || pData->iChangeCount != iGeneration ) return XUI_OK;
 			if ( bHandled ) continue;
 		}
-		iRet = __xuiTimeLineDrawRectFill(pProxy, pDraw, tSpan, (pData->arrSpanCustomColor[i] && pSpan->iColor != 0) ? pSpan->iColor : pPaint->tColors.iSpanColor);
+		/* Keep the custom-renderer and label origin, but submit a local fill
+		 * so a float-based renderer cannot lose the far-scrolled edge again. */
+		iRet = __xuiTimeLineDrawRectFill(pProxy, pDraw, xuiInternalRectIntersect(tSpan, tView),
+			(pData->arrSpanCustomColor[i] && pSpan->iColor != 0) ? pSpan->iColor : pPaint->tColors.iSpanColor);
 		if ( iRet != XUI_OK ) return iRet;
 		iRet = __xuiTimeLineDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pPaint->pFont, .sText=pSpan->sLabel, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tSpan.fX + 6.0f, tSpan.fY, __xuiTimeLineMax(0.0f, tSpan.fW - 12.0f), tSpan.fH}, pPaint->tColors.iSpanTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;

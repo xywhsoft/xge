@@ -617,6 +617,21 @@ typedef struct timeline_span_hit_audit_t {
 	xui_timeline_hit_t tContextHit;
 } timeline_span_hit_audit_t;
 
+static const uint32_t arrLargeSpanColors[] = {0x123456ffu, 0x654321ffu};
+static xui_rect_t arrLargeSpanFills[2];
+static int iLargeSpanFillMask;
+static xui_draw_rect_fill_proc onSpanAuditFill;
+
+static int __xuiTimelineSpanHitFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+{
+	for ( int i = 0; i < 2; ++i ) {
+		if ( iColor != arrLargeSpanColors[i] ) continue;
+		arrLargeSpanFills[i] = tRect;
+		iLargeSpanFillMask |= 1 << i;
+	}
+	return onSpanAuditFill(pProxy, pDraw, tRect, iColor);
+}
+
 static int __xuiTimelineSpanHitPaint(xui_widget pWidget, int iLayer, int iSpanId,
 	const xui_timeline_span_t* pSpan, xui_draw_context pDraw, xui_rect_t tRect, int iState, void* pUser)
 {
@@ -682,6 +697,8 @@ static int __xuiTimelineRunSpanHitAudit(void* pNativeWindow)
 } while ( 0 )
 
 	xuiTestProxyInit(&tState);
+	onSpanAuditFill = tState.tProxy.drawRectFill;
+	tState.tProxy.drawRectFill = __xuiTimelineSpanHitFill;
 	iRet = xuiCreate(&pContext);
 	if ( iRet == XUI_OK ) iRet = xuiSetProxy(pContext, &tState.tProxy);
 	if ( iRet == XUI_OK ) iRet = xuiInputViewport(pContext, 600, 340);
@@ -750,6 +767,61 @@ static int __xuiTimelineRunSpanHitAudit(void* pNativeWindow)
 		"the minimum-width span can be hit past the logical end of the last frame");
 	SPAN_EXPECT(xuiTimeLineViewHitTest(pTimeline, fX + tAudit.arrPaint[0].fW, fY, &tHit) == XUI_OK &&
 		tHit.iType == XUI_TIMELINE_HIT_NONE, "blank space beyond that painted span is still blank");
+
+	/* The far-left origin and width round independently at this offset. The
+	 * two visible right edges must land two pixels before 20 and 50. */
+	iRet = xuiTimeLineViewSetFrameWidth(pTimeline, 10);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrameCount(pTimeline, 100000000);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewRemoveSpan(pTimeline, tAudit.arrIds[0]);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewRemoveSpan(pTimeline, tAudit.arrIds[1]);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewAddSpan(pTimeline, 1, 0, 75000004, XUI_TIMELINE_SPAN_HOLD, "lower", &tAudit.arrIds[0]);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewAddSpan(pTimeline, 1, 0, 75000001, XUI_TIMELINE_SPAN_HOLD, "upper", &tAudit.arrIds[1]);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetSpanColor(pTimeline, tAudit.arrIds[0], arrLargeSpanColors[0]);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetSpanColor(pTimeline, tAudit.arrIds[1], arrLargeSpanColors[1]);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetOffset(pTimeline, 750000000, 0);
+	tAudit.iPainted = 0;
+	iLargeSpanFillMask = 0;
+	if ( iRet == XUI_OK ) iRet = __xuiTimelineTestRender(pContext, pTarget);
+	XUI_TEST_CHECK(iRet == XUI_OK, "large-span projection fixture");
+	tViewport = xuiWidgetGetWorldRect(xuiTimeLineViewGetViewportWidget(pTimeline));
+	fX = tViewport.fX - 20.0f;
+	fY = tViewport.fY - 20.0f + 30.0f;
+	printf("timeline span projection: paint mask=%d, right edges=%d, %d; fill mask=%d\n", tAudit.iPainted,
+		tAudit.iPainted & 1 ? tAudit.arrPaint[0].fX + tAudit.arrPaint[0].fW : -1,
+		tAudit.iPainted & 2 ? tAudit.arrPaint[1].fX + tAudit.arrPaint[1].fW : -1, iLargeSpanFillMask);
+	SPAN_EXPECT((tAudit.iPainted & 1) && tAudit.arrPaint[0].fX + tAudit.arrPaint[0].fW == 48,
+		"large lower span paints to its exact right edge");
+	SPAN_EXPECT((tAudit.iPainted & 2) && tAudit.arrPaint[1].fX + tAudit.arrPaint[1].fW == 18,
+		"large upper span does not disappear at the left clip");
+	SPAN_EXPECT(iLargeSpanFillMask == 3 && arrLargeSpanFills[0].fX == 0 && arrLargeSpanFills[0].fW == 48 &&
+		arrLargeSpanFills[1].fX == 0 && arrLargeSpanFills[1].fW == 18,
+		"built-in fills submit only the visible strips to the raster backend");
+	const struct { int iX, iSpan, iFrame; } arrHits[] = {
+		{0, 1, 75000000}, {17, 1, 75000001}, {18, 0, 75000001},
+		{47, 0, 75000004}, {48, -1, 75000004}, {63, -1, 75000006}
+	};
+	const int iChangeCount = xuiTimeLineViewGetChangeCount(pTimeline);
+	int iMismatches = 0;
+	for ( int i = 0; i < 128; ++i ) {
+		for ( size_t j = 0; j < sizeof(arrHits) / sizeof(arrHits[0]); ++j ) {
+			const int iSpan = arrHits[j].iSpan;
+			if ( xuiTimeLineViewHitTest(pTimeline, fX + arrHits[j].iX, fY, &tHit) != XUI_OK ||
+			     tHit.iLayer != 1 || tHit.iFrame != arrHits[j].iFrame ||
+			     (iSpan < 0 ? tHit.iType != XUI_TIMELINE_HIT_FRAME || tHit.iSpanId != -1 :
+			      tHit.iType != XUI_TIMELINE_HIT_SPAN || tHit.iSpanId != tAudit.arrIds[iSpan] ||
+			      tHit.tRect.fX + tHit.tRect.fW != fX + (iSpan == 0 ? 48 : 18)) ) iMismatches++;
+		}
+	}
+	printf("timeline span projection: %d/768 hit mismatches\n", iMismatches);
+	SPAN_EXPECT(iMismatches == 0, "repeated hit queries respect paint order and both exclusive right edges");
+	SPAN_EXPECT(xuiTimeLineViewGetChangeCount(pTimeline) == iChangeCount &&
+		xuiTimeLineViewHitTest(pTimeline, fX - 1, fY, &tHit) == XUI_OK && tHit.iSpanId == -1,
+		"geometry queries do not mutate state or hit spans through the fixed header");
+	tAudit.iContextCalls = 0;
+	iRet = __xuiTimelineSpanHitRightClick(pContext, pNativeWindow, 20 + fX + 17, 20 + fY);
+	SPAN_EXPECT(iRet == XUI_OK && tAudit.iContextCalls == 1 && tAudit.tContextHit.iSpanId == tAudit.arrIds[1],
+		"right-click targets the topmost long span inside its visible sliver");
 	printf("timeline span hit (%s): %d/%d checks passed\n", pNativeWindow ? "Win32" : "offscreen", iChecks - iFailed, iChecks);
 
 cleanup:
