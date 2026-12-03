@@ -92,23 +92,21 @@ typedef struct xui_flow_graph_node_card_state_t {
 	uint32_t iRunBadgeTextColor;
 } xui_flow_graph_node_card_state_t;
 
-typedef struct xui_flow_graph_edge_layer_state_t {
-	int iEdge;
-	float fX0;
-	float fY0;
-	float fX1;
-	float fY1;
-	int iRoutePointCount;
-	float arrRouteX[32];
-	float arrRouteY[32];
-	uint32_t iColor;
-} xui_flow_graph_edge_layer_state_t;
-
 typedef struct xui_flow_graph_route_t {
 	int iCount;
 	float arrX[32];
 	float arrY[32];
 } xui_flow_graph_route_t;
+
+typedef struct xui_flow_graph_visible_edge_t {
+	int iEdge;
+	xui_flow_graph_route_t tRoute;
+} xui_flow_graph_visible_edge_t;
+
+typedef struct xui_flow_graph_edge_layer_state_t {
+	uint32_t iVisibleEdge;
+	uint32_t iColor;
+} xui_flow_graph_edge_layer_state_t;
 
 typedef struct xui_flow_graph_node_bucket_t {
 	xarray arrNodes;
@@ -129,6 +127,7 @@ typedef struct xui_flow_graph_widget_data_t {
 	xui_flow_graph pGraph;
 	int bOwnGraph;
 	int bGraphMutationActive;
+	uint64_t iGraphBindingRevision;
 	xui_flow_context_proc onContext;
 	void* pContextUser;
 	uint32_t iBackgroundColor;
@@ -170,6 +169,7 @@ typedef struct xui_flow_graph_widget_data_t {
 	int iHoverEdge;
 	xarray arrNodeBuckets;
 	xarray arrVisibleNodes;
+	xarray arrNodeRects;
 	uint32_t iNodeBucketRevision;
 	xui_rect_t tNodeBucketContent;
 	int iNodeBucketCols;
@@ -254,8 +254,9 @@ static xui_rect_t __xuiFlowGraphWidgetVisibleContent(xui_widget pWidget, xui_rec
 static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser);
 static int __xuiFlowGraphWidgetCancelDrag(xui_widget pWidget, xui_flow_graph_widget_data_t* pData);
 static void __xuiFlowGraphWidgetPortCenter(xui_flow_graph pGraph, int iNode, int iPort, xui_rect_t tContent, float* pX, float* pY);
-static int __xuiFlowGraphWidgetSelectOnlyNode(xui_flow_graph pGraph, const char* sId);
-static int __xuiFlowGraphWidgetSelectOnlyEdge(xui_flow_graph pGraph, const char* sId);
+static void __xuiFlowGraphWidgetPortCenterInRect(xui_flow_graph pGraph, int iNode, int iPort, int iCount,
+	xui_rect_t tNodeRect, float* pX, float* pY);
+static int __xuiFlowGraphWidgetSelectOnly(xui_flow_graph pGraph, const char* sId, bool bEdge);
 
 static int __xuiFlowGraphWidgetSetHover(xui_widget pWidget, xui_flow_graph_widget_data_t* pData, const xui_flow_hit_t* pHit)
 {
@@ -400,6 +401,8 @@ static void __xuiFlowGraphWidgetClearNodeBuckets(xui_flow_graph_widget_data_t* p
 	xuiXrtArrayInit(&pData->arrNodeBuckets, sizeof(xui_flow_graph_node_bucket_t));
 	xrtArrayUnit(&pData->arrVisibleNodes);
 	xuiXrtArrayInit(&pData->arrVisibleNodes, sizeof(int));
+	xrtArrayUnit(&pData->arrNodeRects);
+	xuiXrtArrayInit(&pData->arrNodeRects, sizeof(xui_rect_t));
 	pData->iNodeBucketRevision = 0u;
 	pData->iNodeBucketCols = 0;
 	pData->iNodeBucketRows = 0;
@@ -421,7 +424,7 @@ static void __xuiFlowGraphWidgetClearEdgeBuckets(xui_flow_graph_widget_data_t* p
 	xrtArrayUnit(&pData->arrEdgeBuckets);
 	xuiXrtArrayInit(&pData->arrEdgeBuckets, sizeof(xui_flow_graph_edge_bucket_t));
 	xrtArrayUnit(&pData->arrVisibleEdges);
-	xuiXrtArrayInit(&pData->arrVisibleEdges, sizeof(int));
+	xuiXrtArrayInit(&pData->arrVisibleEdges, sizeof(xui_flow_graph_visible_edge_t));
 	pData->iEdgeBucketRevision = 0u;
 	pData->iEdgeBucketCols = 0;
 	pData->iEdgeBucketRows = 0;
@@ -871,6 +874,7 @@ static int __xuiFlowGraphWidgetRebuildNodeBuckets(xui_flow_graph_widget_data_t* 
 {
 	xui_flow_graph_node_bucket_t* pBucket;
 	xui_flow_node_info_t tNode;
+	xui_rect_t* arrRects = NULL;
 	xui_rect_t tNodeRect;
 	int iNodeCount;
 	int iBucketCount;
@@ -918,11 +922,25 @@ static int __xuiFlowGraphWidgetRebuildNodeBuckets(xui_flow_graph_widget_data_t* 
 		xuiXrtArrayInit(&pBucket->arrNodes, sizeof(int));
 	}
 	iNodeCount = xuiFlowGraphGetNodeCount(pData->pGraph);
-	for ( iNode = 0; iNode < iNodeCount; ++iNode ) {
-		if ( xuiFlowGraphGetNode(pData->pGraph, iNode, &tNode) != XUI_OK ) {
-			continue;
+	/* Offscreen nodes can still be the endpoints of visible edges. */
+	if ( iNodeCount > 0 ) {
+		arrRects = xrtArrayAdd(&pData->arrNodeRects, (uint32_t)iNodeCount);
+		if ( arrRects == NULL ) {
+			__xuiFlowGraphWidgetClearNodeBuckets(pData);
+			return XUI_ERROR_OUT_OF_MEMORY;
 		}
-		tNodeRect = __xuiFlowGraphWidgetInflateRect(__xuiFlowGraphWidgetNodeRect(pData->pGraph, &tNode, tContent), 8.0f);
+	}
+	for ( iNode = 0; iNode < iNodeCount; ++iNode ) {
+		iRet = xuiFlowGraphGetNode(pData->pGraph, iNode, &tNode);
+		if ( iRet != XUI_OK ) {
+			__xuiFlowGraphWidgetClearNodeBuckets(pData);
+			return iRet;
+		}
+		arrRects[iNode] = __xuiFlowGraphWidgetNodeRect(pData->pGraph, &tNode, tContent);
+		tNodeRect = __xuiFlowGraphWidgetInflateRect(arrRects[iNode], 8.0f);
+		/* Short cards that draw can have port centers up to 28 px below their top. */
+		if ( arrRects[iNode].fH < 27.0f && __xuiFlowGraphWidgetRectsIntersect(arrRects[iNode], tContent) )
+			tNodeRect.fH = 8.0f + 28.0f + 7.0f;
 		if ( !__xuiFlowGraphWidgetRectsIntersect(tNodeRect, tContent) ) {
 			continue;
 		}
@@ -949,9 +967,25 @@ static int __xuiFlowGraphWidgetRebuildNodeBuckets(xui_flow_graph_widget_data_t* 
 	return XUI_OK;
 }
 
+/* Called with node geometry already prepared for this content and revision. */
+static void __xuiFlowGraphWidgetIndexedPortCenter(xui_flow_graph_widget_data_t* pData,
+	int iNode, int iPort, xui_rect_t tContent, float* pX, float* pY)
+{
+	const xui_rect_t* pRect = iNode < 0 ? NULL :
+		xuiXrtArrayGet(&pData->arrNodeRects, (uint32_t)iNode + 1u);
+	if ( pRect == NULL ) {
+		*pX = tContent.fX;
+		*pY = tContent.fY;
+		return;
+	}
+	__xuiFlowGraphWidgetPortCenterInRect(pData->pGraph, iNode, iPort,
+		xuiFlowGraphGetNodePortCount(pData->pGraph, iNode), *pRect, pX, pY);
+}
+
 static int __xuiFlowGraphWidgetRebuildEdgeBuckets(xui_flow_graph_widget_data_t* pData, xui_rect_t tContent)
 {
 	xui_flow_graph_edge_bucket_t* pBucket;
+	xui_flow_graph_visible_edge_t* pVisible;
 	xui_flow_edge_info_t tEdge;
 	xui_flow_graph_route_t tRoute;
 	xui_rect_t tEdgeRect;
@@ -1009,18 +1043,21 @@ static int __xuiFlowGraphWidgetRebuildEdgeBuckets(xui_flow_graph_widget_data_t* 
 		if ( xuiFlowGraphGetEdge(pData->pGraph, iEdge, &tEdge) != XUI_OK ) {
 			continue;
 		}
-		__xuiFlowGraphWidgetPortCenter(pData->pGraph, tEdge.iFromNode, tEdge.iFromPort, tContent, &fX0, &fY0);
-		__xuiFlowGraphWidgetPortCenter(pData->pGraph, tEdge.iToNode, tEdge.iToPort, tContent, &fX1, &fY1);
+		__xuiFlowGraphWidgetIndexedPortCenter(pData, tEdge.iFromNode, tEdge.iFromPort, tContent, &fX0, &fY0);
+		__xuiFlowGraphWidgetIndexedPortCenter(pData, tEdge.iToNode, tEdge.iToPort, tContent, &fX1, &fY1);
 		__xuiFlowGraphWidgetBuildRoute(&tRoute, fX0, fY0, fX1, fY1, tEdge.iRouteStyle, tEdge.fRouteBias, tEdge.fRouteSourceOffset, tEdge.fRouteTargetOffset);
 		tEdgeRect = __xuiFlowGraphWidgetInflateRect(__xuiFlowGraphWidgetRouteBounds(&tRoute), 8.0f);
 		if ( !__xuiFlowGraphWidgetRectsIntersect(tEdgeRect, tContent) ) {
 			continue;
 		}
-		iRet = __xuiFlowGraphWidgetAppendInt(&pData->arrVisibleEdges, iEdge);
-		if ( iRet != XUI_OK ) {
+		iPos = xuiXrtArrayAppendSpace(&pData->arrVisibleEdges, 1u);
+		if ( iPos == 0u ) {
 			__xuiFlowGraphWidgetClearEdgeBuckets(pData);
-			return iRet;
+			return XUI_ERROR_OUT_OF_MEMORY;
 		}
+		pVisible = xuiXrtArrayGet(&pData->arrVisibleEdges, iPos);
+		pVisible->iEdge = iEdge;
+		pVisible->tRoute = tRoute;
 		iCol0 = __xuiFlowGraphWidgetClampInt((int)floorf((tEdgeRect.fX - tContent.fX) / XUI_FLOW_NODE_BUCKET_SIZE), 0, pData->iEdgeBucketCols - 1);
 		iCol1 = __xuiFlowGraphWidgetClampInt((int)floorf((tEdgeRect.fX + tEdgeRect.fW - tContent.fX) / XUI_FLOW_NODE_BUCKET_SIZE), 0, pData->iEdgeBucketCols - 1);
 		iRow0 = __xuiFlowGraphWidgetClampInt((int)floorf((tEdgeRect.fY - tContent.fY) / XUI_FLOW_NODE_BUCKET_SIZE), 0, pData->iEdgeBucketRows - 1);
@@ -1028,7 +1065,7 @@ static int __xuiFlowGraphWidgetRebuildEdgeBuckets(xui_flow_graph_widget_data_t* 
 		for ( iRow = iRow0; iRow <= iRow1; ++iRow ) {
 			for ( iCol = iCol0; iCol <= iCol1; ++iCol ) {
 				pBucket = (xui_flow_graph_edge_bucket_t*)xuiXrtArrayGet(&pData->arrEdgeBuckets, (uint32_t)(iRow * pData->iEdgeBucketCols + iCol) + 1u);
-				iRet = __xuiFlowGraphWidgetAppendInt(&pBucket->arrEdges, iEdge);
+				iRet = __xuiFlowGraphWidgetAppendInt(&pBucket->arrEdges, (int)iPos);
 				if ( iRet != XUI_OK ) {
 					__xuiFlowGraphWidgetClearEdgeBuckets(pData);
 					return iRet;
@@ -1139,7 +1176,7 @@ static int __xuiFlowGraphWidgetRebuildEdgeLayerStates(xui_flow_graph_widget_data
 {
 	xui_flow_graph_edge_layer_state_t* pState;
 	xui_flow_edge_info_t tEdge;
-	int* pEdgeIndex;
+	const xui_flow_graph_visible_edge_t* pVisible;
 	int i;
 	int iEdge;
 	uint32_t iRevision;
@@ -1163,11 +1200,8 @@ static int __xuiFlowGraphWidgetRebuildEdgeLayerStates(xui_flow_graph_widget_data
 	pData->iEdgeLayerHoverType = pData->iHoverType;
 	pData->iEdgeLayerHoverEdge = pData->iHoverEdge;
 	for ( i = 1; i <= (int)pData->arrVisibleEdges.Count; ++i ) {
-		pEdgeIndex = (int*)xuiXrtArrayGet(&pData->arrVisibleEdges, (uint32_t)i);
-		if ( pEdgeIndex == NULL ) {
-			continue;
-		}
-		iEdge = *pEdgeIndex;
+		pVisible = xuiXrtArrayGet(&pData->arrVisibleEdges, (uint32_t)i);
+		iEdge = pVisible->iEdge;
 		if ( xuiFlowGraphGetEdge(pData->pGraph, iEdge, &tEdge) != XUI_OK ) {
 			continue;
 		}
@@ -1176,21 +1210,7 @@ static int __xuiFlowGraphWidgetRebuildEdgeLayerStates(xui_flow_graph_widget_data
 			return XUI_ERROR_OUT_OF_MEMORY;
 		}
 		pState = (xui_flow_graph_edge_layer_state_t*)xuiXrtArrayGet(&pData->arrEdgeLayerStates, iPos);
-		memset(pState, 0, sizeof(*pState));
-		pState->iEdge = iEdge;
-		__xuiFlowGraphWidgetPortCenter(pData->pGraph, tEdge.iFromNode, tEdge.iFromPort, tContent, &pState->fX0, &pState->fY0);
-		__xuiFlowGraphWidgetPortCenter(pData->pGraph, tEdge.iToNode, tEdge.iToPort, tContent, &pState->fX1, &pState->fY1);
-		{
-			xui_flow_graph_route_t tRoute;
-			int iPoint;
-
-			__xuiFlowGraphWidgetBuildRoute(&tRoute, pState->fX0, pState->fY0, pState->fX1, pState->fY1, tEdge.iRouteStyle, tEdge.fRouteBias, tEdge.fRouteSourceOffset, tEdge.fRouteTargetOffset);
-			pState->iRoutePointCount = tRoute.iCount;
-			for ( iPoint = 0; iPoint < tRoute.iCount; ++iPoint ) {
-				pState->arrRouteX[iPoint] = tRoute.arrX[iPoint];
-				pState->arrRouteY[iPoint] = tRoute.arrY[iPoint];
-			}
-		}
+		pState->iVisibleEdge = (uint32_t)i;
 		iColor = xuiFlowGraphIsEdgeSelected(pData->pGraph, tEdge.sId) ? pData->iSelectedEdgeColor : pData->iEdgeColor;
 		iColor = __xuiFlowGraphWidgetEdgeRunColor(pData, tEdge.iRunState, iColor);
 		if ( pData->iHoverType == XUI_FLOW_HIT_EDGE && pData->iHoverEdge == iEdge ) {
@@ -1256,17 +1276,20 @@ static float __xuiFlowGraphWidgetDistanceToRoute(float fPX, float fPY, const xui
 static void __xuiFlowGraphWidgetPortCenter(xui_flow_graph pGraph, int iNode, int iPort, xui_rect_t tContent, float* pX, float* pY)
 {
 	xui_flow_node_info_t tNode;
-	xui_flow_port_info_t tPort;
-	xui_rect_t tNodeRect;
-	int iCount;
 
 	*pX = tContent.fX;
 	*pY = tContent.fY;
 	if ( xuiFlowGraphGetNode(pGraph, iNode, &tNode) != XUI_OK ) {
 		return;
 	}
-	tNodeRect = __xuiFlowGraphWidgetNodeRect(pGraph, &tNode, tContent);
-	iCount = xuiFlowGraphGetNodePortCount(pGraph, iNode);
+	__xuiFlowGraphWidgetPortCenterInRect(pGraph, iNode, iPort, xuiFlowGraphGetNodePortCount(pGraph, iNode),
+		__xuiFlowGraphWidgetNodeRect(pGraph, &tNode, tContent), pX, pY);
+}
+
+static void __xuiFlowGraphWidgetPortCenterInRect(xui_flow_graph pGraph, int iNode, int iPort, int iCount,
+	xui_rect_t tNodeRect, float* pX, float* pY)
+{
+	xui_flow_port_info_t tPort;
 	if ( iCount <= 0 ) iCount = 1;
 	*pY = tNodeRect.fY + 28.0f + ((float)iPort + 1.0f) * ((tNodeRect.fH - 36.0f) / ((float)iCount + 1.0f));
 	*pX = tNodeRect.fX;
@@ -1345,12 +1368,16 @@ static int __xuiFlowGraphWidgetDrawEdges(xui_proxy pProxy, xui_draw_context pDra
 	iRet = __xuiFlowGraphWidgetRebuildEdgeLayerStates(pData, tContent);
 	if ( iRet != XUI_OK ) return iRet;
 	for ( i = 1; i <= (int)pData->arrEdgeLayerStates.Count; ++i ) {
+		const xui_flow_graph_visible_edge_t* pVisible;
+		const xui_flow_graph_route_t* pRoute;
 		pState = (xui_flow_graph_edge_layer_state_t*)xuiXrtArrayGet(&pData->arrEdgeLayerStates, (uint32_t)i);
 		if ( pState == NULL ) {
 			continue;
 		}
-		for ( iPoint = 1; iPoint < pState->iRoutePointCount; ++iPoint ) {
-			iRet = pProxy->drawLine(pProxy, pDraw, pState->arrRouteX[iPoint - 1], pState->arrRouteY[iPoint - 1], pState->arrRouteX[iPoint], pState->arrRouteY[iPoint], 2.0f, pState->iColor);
+		pVisible = xuiXrtArrayGet(&pData->arrVisibleEdges, pState->iVisibleEdge);
+		pRoute = &pVisible->tRoute;
+		for ( iPoint = 1; iPoint < pRoute->iCount; ++iPoint ) {
+			iRet = pProxy->drawLine(pProxy, pDraw, pRoute->arrX[iPoint - 1], pRoute->arrY[iPoint - 1], pRoute->arrX[iPoint], pRoute->arrY[iPoint], 2.0f, pState->iColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -1938,10 +1965,10 @@ static int __xuiFlowGraphWidgetAccessibleAction(xui_widget pWidget, uint64_t iNo
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !bEdge ) {
 		if ( xuiFlowGraphGetNode(pData->pGraph, iIndex, &tNode) != XUI_OK ) return XUI_ERROR_NOT_FOUND;
-		iRet = __xuiFlowGraphWidgetSelectOnlyNode(pData->pGraph, tNode.sId);
+		iRet = __xuiFlowGraphWidgetSelectOnly(pData->pGraph, tNode.sId, false);
 	} else {
 		if ( xuiFlowGraphGetEdge(pData->pGraph, iIndex, &tEdge) != XUI_OK ) return XUI_ERROR_NOT_FOUND;
-		iRet = __xuiFlowGraphWidgetSelectOnlyEdge(pData->pGraph, tEdge.sId);
+		iRet = __xuiFlowGraphWidgetSelectOnly(pData->pGraph, tEdge.sId, true);
 	}
 	if ( iRet != XUI_OK ) return iRet;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
@@ -2034,8 +2061,9 @@ static int __xuiFlowGraphWidgetInitModel(xui_widget pWidget, void* pTypeData, co
 	memset(pData, 0, sizeof(*pData));
 	xuiXrtArrayInit(&pData->arrNodeBuckets, sizeof(xui_flow_graph_node_bucket_t));
 	xuiXrtArrayInit(&pData->arrVisibleNodes, sizeof(int));
+	xuiXrtArrayInit(&pData->arrNodeRects, sizeof(xui_rect_t));
 	xuiXrtArrayInit(&pData->arrEdgeBuckets, sizeof(xui_flow_graph_edge_bucket_t));
-	xuiXrtArrayInit(&pData->arrVisibleEdges, sizeof(int));
+	xuiXrtArrayInit(&pData->arrVisibleEdges, sizeof(xui_flow_graph_visible_edge_t));
 	xuiXrtArrayInit(&pData->arrGridLines, sizeof(xui_flow_graph_grid_line_t));
 	xuiXrtArrayInit(&pData->arrNodeCardStates, sizeof(xui_flow_graph_node_card_state_t));
 	xuiXrtArrayInit(&pData->arrEdgeLayerStates, sizeof(xui_flow_graph_edge_layer_state_t));
@@ -2358,6 +2386,7 @@ static int __xuiFlowGraphWidgetSetGraph(xui_widget pWidget, xui_flow_graph pGrap
 	if ( pData->pGraph != pGraph ) __xuiFlowGraphWidgetClearAccessibleItems(pData);
 	pData->pGraph = pGraph;
 	pData->bOwnGraph = bOwnGraph ? 1 : 0;
+	++pData->iGraphBindingRevision;
     if(published)*published=true;
 	pData->iHoverType = XUI_FLOW_HIT_NONE;
 	pData->iHoverNode = -1;
@@ -2460,23 +2489,14 @@ static int __xuiFlowGraphWidgetHitTestLocal(xui_widget pWidget, float fX, float 
 {
 	xui_flow_graph_widget_data_t* pData;
 	xui_flow_graph pGraph;
-	xui_flow_node_info_t tNode;
-	xui_flow_edge_info_t tEdge;
-	xui_flow_graph_route_t tRoute;
 	xui_rect_t tContent;
 	xui_rect_t tNodeRect;
 	xui_rect_t tPortRect;
 	xui_flow_graph_node_bucket_t* pBucket;
 	xui_flow_graph_edge_bucket_t* pEdgeBucket;
 	int* pNodeIndex;
-	int* pEdgeIndex;
 	float fPortX;
 	float fPortY;
-	float fEdgeX0;
-	float fEdgeY0;
-	float fEdgeX1;
-	float fEdgeY1;
-	float fDistance;
 	int i;
 	int j;
 	int iBucket;
@@ -2511,13 +2531,12 @@ static int __xuiFlowGraphWidgetHitTestLocal(xui_widget pWidget, float fX, float 
 			if ( pNodeIndex == NULL ) {
 				continue;
 			}
-			if ( xuiFlowGraphGetNode(pGraph, *pNodeIndex, &tNode) != XUI_OK ) {
-				continue;
-			}
-			tNodeRect = __xuiFlowGraphWidgetNodeRect(pGraph, &tNode, tContent);
-			iPortCount = xuiFlowGraphGetNodePortCount(pGraph, *pNodeIndex);
+			tNodeRect = *(const xui_rect_t*)xuiXrtArrayGet(&pData->arrNodeRects, (uint32_t)*pNodeIndex + 1u);
+			iPortCount = (fabsf(fX - tNodeRect.fX) <= 8.0f ||
+				fabsf(fX - (tNodeRect.fX + tNodeRect.fW)) <= 8.0f)
+				? xuiFlowGraphGetNodePortCount(pGraph, *pNodeIndex) : 0;
 			for ( j = 0; j < iPortCount; ++j ) {
-				__xuiFlowGraphWidgetPortCenter(pGraph, *pNodeIndex, j, tContent, &fPortX, &fPortY);
+				__xuiFlowGraphWidgetPortCenterInRect(pGraph, *pNodeIndex, j, iPortCount, tNodeRect, &fPortX, &fPortY);
 				tPortRect = (xui_rect_t){fPortX - 7.0f, fPortY - 7.0f, 14.0f, 14.0f};
 				if ( __xuiFlowGraphWidgetPointInRect(tPortRect, fX, fY) ) {
 					__xuiFlowGraphWidgetSetHit(pHit, XUI_FLOW_HIT_PORT, *pNodeIndex, j, -1, tPortRect, fX, fY);
@@ -2539,20 +2558,11 @@ static int __xuiFlowGraphWidgetHitTestLocal(xui_widget pWidget, float fX, float 
 	if ( iEdgeBucket >= 0 && (uint32_t)iEdgeBucket < pData->arrEdgeBuckets.Count ) {
 		pEdgeBucket = (xui_flow_graph_edge_bucket_t*)xuiXrtArrayGet(&pData->arrEdgeBuckets, (uint32_t)iEdgeBucket + 1u);
 		for ( i = (int)pEdgeBucket->arrEdges.Count; i >= 1; --i ) {
-			pEdgeIndex = (int*)xuiXrtArrayGet(&pEdgeBucket->arrEdges, (uint32_t)i);
-			if ( pEdgeIndex == NULL ) {
-				continue;
-			}
-			if ( xuiFlowGraphGetEdge(pGraph, *pEdgeIndex, &tEdge) != XUI_OK ) {
-				continue;
-			}
-			__xuiFlowGraphWidgetPortCenter(pGraph, tEdge.iFromNode, tEdge.iFromPort, tContent, &fEdgeX0, &fEdgeY0);
-			__xuiFlowGraphWidgetPortCenter(pGraph, tEdge.iToNode, tEdge.iToPort, tContent, &fEdgeX1, &fEdgeY1);
-			__xuiFlowGraphWidgetBuildRoute(&tRoute, fEdgeX0, fEdgeY0, fEdgeX1, fEdgeY1, tEdge.iRouteStyle, tEdge.fRouteBias, tEdge.fRouteSourceOffset, tEdge.fRouteTargetOffset);
-			fDistance = __xuiFlowGraphWidgetDistanceToRoute(fX, fY, &tRoute);
-			if ( fDistance <= 6.0f ) {
-				tPortRect = __xuiFlowGraphWidgetRouteBounds(&tRoute);
-				__xuiFlowGraphWidgetSetHit(pHit, XUI_FLOW_HIT_EDGE, -1, -1, *pEdgeIndex, tPortRect, fX, fY);
+			const int* pIndex = xuiXrtArrayGet(&pEdgeBucket->arrEdges, (uint32_t)i);
+			const xui_flow_graph_visible_edge_t* pVisible = xuiXrtArrayGet(&pData->arrVisibleEdges, (uint32_t)*pIndex);
+			if ( __xuiFlowGraphWidgetDistanceToRoute(fX, fY, &pVisible->tRoute) <= 6.0f ) {
+				tPortRect = __xuiFlowGraphWidgetRouteBounds(&pVisible->tRoute);
+				__xuiFlowGraphWidgetSetHit(pHit, XUI_FLOW_HIT_EDGE, -1, -1, pVisible->iEdge, tPortRect, fX, fY);
 				return XUI_OK;
 			}
 		}
@@ -2595,52 +2605,38 @@ XUI_API int xuiFlowGraphWidgetGetHoverHit(xui_widget pWidget, xui_flow_hit_t* pH
 	return XUI_OK;
 }
 
-static int __xuiFlowGraphWidgetSelectAt(xui_widget pWidget, float fX, float fY, uint32_t iModifiers, xui_flow_hit_t* pHit)
+static int __xuiFlowGraphWidgetSelectHit(xui_widget pWidget, xui_flow_graph pGraph,
+	const xui_flow_hit_t* pHit, uint32_t iModifiers)
 {
-	xui_flow_graph_widget_data_t* pData;
-	xui_flow_hit_t tHit;
 	xui_flow_node_info_t tNode;
 	xui_flow_edge_info_t tEdge;
 	int bToggle;
 	int bSelected;
-	int iRet;
+	int iRet = XUI_OK;
 
-	pData = __xuiFlowGraphWidgetGetData(pWidget);
-	if ( (pData == NULL) || (pData->pGraph == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	memset(&tHit, 0, sizeof(tHit));
-	tHit.iSize = sizeof(tHit);
-	iRet = xuiFlowGraphWidgetHitTest(pWidget, fX, fY, &tHit);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
 	bToggle = ((iModifiers & (XUI_MOD_CTRL | XUI_MOD_SHIFT)) != 0u) ? 1 : 0;
-	if ( tHit.iType == XUI_FLOW_HIT_PORT || tHit.iType == XUI_FLOW_HIT_NODE ) {
-		iRet = xuiFlowGraphGetNode(pData->pGraph, tHit.iNode, &tNode);
+	if ( pHit->iType == XUI_FLOW_HIT_PORT || pHit->iType == XUI_FLOW_HIT_NODE ) {
+		iRet = xuiFlowGraphGetNode(pGraph, pHit->iNode, &tNode);
 		if ( iRet == XUI_OK ) {
 			if ( bToggle ) {
-				bSelected = !xuiFlowGraphIsNodeSelected(pData->pGraph, tNode.sId);
-				iRet = xuiFlowGraphSelectNode(pData->pGraph, tNode.sId, bSelected);
+				bSelected = !xuiFlowGraphIsNodeSelected(pGraph, tNode.sId);
+				iRet = xuiFlowGraphSelectNode(pGraph, tNode.sId, bSelected);
 			} else {
-				iRet = __xuiFlowGraphWidgetSelectOnlyNode(pData->pGraph, tNode.sId);
+				iRet = __xuiFlowGraphWidgetSelectOnly(pGraph, tNode.sId, false);
 			}
 		}
-	} else if ( tHit.iType == XUI_FLOW_HIT_EDGE ) {
-		iRet = xuiFlowGraphGetEdge(pData->pGraph, tHit.iEdge, &tEdge);
+	} else if ( pHit->iType == XUI_FLOW_HIT_EDGE ) {
+		iRet = xuiFlowGraphGetEdge(pGraph, pHit->iEdge, &tEdge);
 		if ( iRet == XUI_OK ) {
 			if ( bToggle ) {
-				bSelected = !xuiFlowGraphIsEdgeSelected(pData->pGraph, tEdge.sId);
-				iRet = xuiFlowGraphSelectEdge(pData->pGraph, tEdge.sId, bSelected);
+				bSelected = !xuiFlowGraphIsEdgeSelected(pGraph, tEdge.sId);
+				iRet = xuiFlowGraphSelectEdge(pGraph, tEdge.sId, bSelected);
 			} else {
-				iRet = __xuiFlowGraphWidgetSelectOnlyEdge(pData->pGraph, tEdge.sId);
+				iRet = __xuiFlowGraphWidgetSelectOnly(pGraph, tEdge.sId, true);
 			}
 		}
 	} else if ( !bToggle ) {
-		iRet = xuiFlowGraphClearSelection(pData->pGraph);
-	}
-	if ( pHit != NULL ) {
-		*pHit = tHit;
+		iRet = xuiFlowGraphClearSelection(pGraph);
 	}
 	if ( iRet != XUI_OK ) {
 		return iRet;
@@ -2648,75 +2644,23 @@ static int __xuiFlowGraphWidgetSelectAt(xui_widget pWidget, float fX, float fY, 
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
-static int __xuiFlowGraphWidgetSelectOnlyNode(xui_flow_graph pGraph, const char* sId)
+static int __xuiFlowGraphWidgetSelectOnly(xui_flow_graph pGraph, const char* sId, bool bEdge)
 {
-	xui_flow_node_info_t tNode;
-	xui_flow_edge_info_t tEdge;
-	int i;
-	int iRet;
-
-	if ( (pGraph == NULL) || (sId == NULL) || (xuiFlowGraphFindNode(pGraph, sId) < 0) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
 	/* Selecting is the only allocation-prone step. Preserve the old selection until it succeeds. */
-	iRet = xuiFlowGraphSelectNode(pGraph, sId, 1);
+	int iRet = bEdge ? xuiFlowGraphSelectEdge(pGraph, sId, 1) : xuiFlowGraphSelectNode(pGraph, sId, 1);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	for ( i = 0; i < xuiFlowGraphGetNodeCount(pGraph); ++i ) {
-		iRet = xuiFlowGraphGetNode(pGraph, i, &tNode);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-		if ( strcmp(tNode.sId, sId) != 0 && xuiFlowGraphIsNodeSelected(pGraph, tNode.sId) ) {
-			iRet = xuiFlowGraphSelectNode(pGraph, tNode.sId, 0);
+	for ( int iKind = 0; iKind < 2; ++iKind ) {
+		const bool bSelectedEdge = iKind != 0;
+		const int iCount = bSelectedEdge ? xuiFlowGraphGetSelectedEdgeCount(pGraph) : xuiFlowGraphGetSelectedNodeCount(pGraph);
+		for ( int i = iCount - 1; i >= 0; --i ) {
+			const char* sSelected;
+			iRet = xuiInternalFlowGraphGetSelectedId(pGraph, bSelectedEdge, i, &sSelected);
 			if ( iRet != XUI_OK ) return iRet;
-		}
-	}
-	for ( i = 0; i < xuiFlowGraphGetEdgeCount(pGraph); ++i ) {
-		iRet = xuiFlowGraphGetEdge(pGraph, i, &tEdge);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-		if ( xuiFlowGraphIsEdgeSelected(pGraph, tEdge.sId) ) {
-			iRet = xuiFlowGraphSelectEdge(pGraph, tEdge.sId, 0);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-	}
-	return XUI_OK;
-}
-
-static int __xuiFlowGraphWidgetSelectOnlyEdge(xui_flow_graph pGraph, const char* sId)
-{
-	xui_flow_node_info_t tNode;
-	xui_flow_edge_info_t tEdge;
-	int i;
-	int iRet;
-
-	if ( (pGraph == NULL) || (sId == NULL) || (xuiFlowGraphFindEdge(pGraph, sId) < 0) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	iRet = xuiFlowGraphSelectEdge(pGraph, sId, 1);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	for ( i = 0; i < xuiFlowGraphGetNodeCount(pGraph); ++i ) {
-		iRet = xuiFlowGraphGetNode(pGraph, i, &tNode);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-		if ( xuiFlowGraphIsNodeSelected(pGraph, tNode.sId) ) {
-			iRet = xuiFlowGraphSelectNode(pGraph, tNode.sId, 0);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-	}
-	for ( i = 0; i < xuiFlowGraphGetEdgeCount(pGraph); ++i ) {
-		iRet = xuiFlowGraphGetEdge(pGraph, i, &tEdge);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-		if ( strcmp(tEdge.sId, sId) != 0 && xuiFlowGraphIsEdgeSelected(pGraph, tEdge.sId) ) {
-			iRet = xuiFlowGraphSelectEdge(pGraph, tEdge.sId, 0);
+			if ( bSelectedEdge == bEdge && strcmp(sSelected, sId) == 0 ) continue;
+			iRet = bSelectedEdge ? xuiFlowGraphSelectEdge(pGraph, sSelected, 0) :
+				xuiFlowGraphSelectNode(pGraph, sSelected, 0);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -3447,9 +3391,9 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 			tAnchor = __xuiFlowGraphWidgetKeyboardMenu(pWidget, pData->pGraph, &tHit);
 		} else {
 			int bSelected = 0;
-			__xuiFlowGraphWidgetSetHit(&tHit, XUI_FLOW_HIT_BACKGROUND, -1, -1, -1, (xui_rect_t){0}, 0, 0);
 			__xuiFlowGraphWidgetPointToLocal(pWidget, pEvent->fX, pEvent->fY, &fLocalX, &fLocalY);
-			(void)__xuiFlowGraphWidgetHitTestLocal(pWidget, fLocalX, fLocalY, &tHit);
+			iRet = __xuiFlowGraphWidgetHitTestLocal(pWidget, fLocalX, fLocalY, &tHit);
+			if ( iRet != XUI_OK ) return iRet;
 			if ( tHit.iType == XUI_FLOW_HIT_NODE || tHit.iType == XUI_FLOW_HIT_PORT ) {
 				if ( xuiFlowGraphGetNode(pData->pGraph, tHit.iNode, &tNode) == XUI_OK ) {
 					bSelected = xuiFlowGraphIsNodeSelected(pData->pGraph, tNode.sId);
@@ -3461,7 +3405,7 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 				}
 			}
 			if ( !bSelected && tHit.iType != XUI_FLOW_HIT_BACKGROUND ) {
-				iRet = __xuiFlowGraphWidgetSelectAt(pWidget, pEvent->fX, pEvent->fY, 0u, &tHit);
+				iRet = __xuiFlowGraphWidgetSelectHit(pWidget, pData->pGraph, &tHit, 0u);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
@@ -3474,15 +3418,38 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 		return XUI_OK;
 	}
 	if ( pEvent->iType == XUI_EVENT_POINTER_DOWN ) {
+		xui_context pContext;
+		xui_rect_t tWorld;
+		xui_rect_t tVisible;
+		uint64_t iBindingRevision;
+		uint64_t iContentGeneration;
+		uint64_t iCurrentGeneration;
+
 		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) {
 			return 0;
 		}
 		if ( pData->tPointerOwner.bActive ) return 0;
-		__xuiFlowGraphWidgetPointToLocal(pWidget, pEvent->fX, pEvent->fY, &fLocalX, &fLocalY);
-		iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
+		pContext = xuiWidgetGetContext(pWidget);
+		iBindingRevision = pData->iGraphBindingRevision;
+		iRet = xuiInternalFlowGraphGetContentGeneration(pData->pGraph, &iContentGeneration);
 		if ( iRet != XUI_OK ) return iRet;
-		memset(&tHit, 0, sizeof(tHit));
-		tHit.iSize = sizeof(tHit);
+		iRet = xuiSetFocusWidget(pContext, pWidget);
+		if ( iRet != XUI_OK ) return iRet;
+		/* Focus can synchronously call the host or the widget's IME callback. */
+		if ( !xuiInternalContextIsValid(pContext) || xuiInternalContextDestroyPending(pContext) ||
+		     !xuiInternalInputFocusAllowed(pContext, pWidget) || xuiGetFocusWidget(pContext) != pWidget ||
+		     __xuiFlowGraphWidgetGetData(pWidget) != pData || !xuiWidgetIsAttachedToContext(pWidget) ||
+		     pData->tPointerOwner.bActive || pData->iGraphBindingRevision != iBindingRevision ||
+		     pData->pGraph == NULL ) return XUI_EVENT_DISPATCH_STOP;
+		iRet = xuiInternalFlowGraphGetContentGeneration(pData->pGraph, &iCurrentGeneration);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( iContentGeneration != iCurrentGeneration ) return XUI_EVENT_DISPATCH_STOP;
+		tWorld = xuiWidgetGetWorldRect(pWidget);
+		tVisible = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
+		if ( tVisible.fW <= 0.0f || tVisible.fH <= 0.0f ||
+		     !__xuiFlowGraphWidgetPointInRect(tVisible, pEvent->fX, pEvent->fY) ) return XUI_EVENT_DISPATCH_STOP;
+		fLocalX = pEvent->fX - tWorld.fX;
+		fLocalY = pEvent->fY - tWorld.fY;
 		iRet = __xuiFlowGraphWidgetHitTestLocal(pWidget, fLocalX, fLocalY, &tHit);
 		if ( iRet != XUI_OK ) {
 			return 0;
@@ -3497,7 +3464,7 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 		}
 		/* A background press starts a preview. Only a completed gesture changes selection. */
 		if ( !bPreserveSelection && tHit.iType != XUI_FLOW_HIT_BACKGROUND ) {
-			iRet = __xuiFlowGraphWidgetSelectAt(pWidget, pEvent->fX, pEvent->fY, pEvent->iModifiers, &tHit);
+			iRet = __xuiFlowGraphWidgetSelectHit(pWidget, pData->pGraph, &tHit, pEvent->iModifiers);
 			if ( iRet != XUI_OK ) {
 				return 0;
 			}
@@ -3588,7 +3555,13 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 
 XUI_API int xuiFlowGraphWidgetSelectAt(xui_widget pWidget, float fX, float fY, xui_flow_hit_t* pHit)
 {
-	return __xuiFlowGraphWidgetSelectAt(pWidget, fX, fY, 0u, pHit);
+	xui_flow_hit_t tHit;
+	int iRet = xuiFlowGraphWidgetHitTest(pWidget, fX, fY, &tHit);
+	if ( iRet != XUI_OK ) return iRet;
+	xui_flow_graph_widget_data_t* pData = __xuiFlowGraphWidgetGetData(pWidget);
+	iRet = __xuiFlowGraphWidgetSelectHit(pWidget, pData->pGraph, &tHit, 0u);
+	if ( pHit != NULL ) *pHit = tHit;
+	return iRet;
 }
 
 #endif
