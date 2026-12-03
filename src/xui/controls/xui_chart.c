@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_CHART
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 
 #include <float.h>
@@ -17,8 +18,10 @@
 #define XUI_CHART_PIE_MAX_STEPS (XUI_CHART_PIE_SEGMENTS + 1)
 #define XUI_CHART_MAP_RATE_LIMIT 1000000.0
 #define XUI_CHART_ACCESSIBLE_ROOT_ID 1ull
-#define XUI_CHART_ACCESSIBLE_SERIES_KIND 1ull
-#define XUI_CHART_ACCESSIBLE_LEGEND_KIND 2ull
+#define XUI_CHART_ACCESSIBLE_GENERATION_SHIFT 36
+#define XUI_CHART_ACCESSIBLE_MAX_GENERATION (UINT64_MAX >> XUI_CHART_ACCESSIBLE_GENERATION_SHIFT)
+
+_Static_assert(XUI_CHART_MAX_SERIES <= 16, "Chart accessibility IDs reserve four series bits");
 
 typedef struct xui_chart_series_t {
 	int iType;
@@ -100,6 +103,7 @@ typedef struct xui_chart_data_t {
 	double fDataMaxY;
 	xui_chart_series_t arrSeries[XUI_CHART_MAX_SERIES];
 	int iSeriesCount;
+	uint32_t iAccessibleGeneration;
 	xui_chart_hit_t tHover;
 	xui_chart_hit_t tSelected;
 	int bAutoFocusable;
@@ -2857,12 +2861,11 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	return XUI_OK;
 }
 
-static uint64_t __xuiChartAccessibleId(int iPart, int iSeries, int iItem)
+static uint64_t __xuiChartAccessibleId(const xui_chart_data_t* pData, const xui_chart_hit_t* pHit)
 {
-	uint64_t iKind = iPart == XUI_CHART_HIT_LEGEND ?
-		XUI_CHART_ACCESSIBLE_LEGEND_KIND : XUI_CHART_ACCESSIBLE_SERIES_KIND;
-	return (iKind << 60) | ((uint64_t)(uint32_t)(iSeries + 1) << 32) |
-		(uint64_t)(uint32_t)(iItem + 1);
+	/* Contiguous generation range: four series bits, then a one-based point (zero for legend). */
+	return ((uint64_t)pData->iAccessibleGeneration << XUI_CHART_ACCESSIBLE_GENERATION_SHIFT) |
+		((uint64_t)pHit->iSeries << 32) | ((uint32_t)pHit->iItem + 1u);
 }
 
 static int __xuiChartAccessibleTargetAt(const xui_chart_data_t* pData, int iTarget,
@@ -2982,7 +2985,7 @@ static int __xuiChartAccessibleGet(xui_widget pWidget, int iIndex,
 	__xuiChartComputeRanges(pData);
 	pData->tPlotRect = __xuiChartComputePlotRect(pWidget, pData);
 	__xuiChartTargetRect(pWidget, pData, &tHit);
-	pNode->iId = __xuiChartAccessibleId(tHit.iPart, tHit.iSeries, tHit.iItem);
+	pNode->iId = __xuiChartAccessibleId(pData, &tHit);
 	pNode->iParentId = XUI_CHART_ACCESSIBLE_ROOT_ID;
 	pNode->tBounds = __xuiChartVisibleTargetWorldRect(pData, &tHit, tWorld, tVisible);
 	pNode->iColumn = tHit.iSeries;
@@ -3038,24 +3041,17 @@ static int __xuiChartAccessibleGet(xui_widget pWidget, int iIndex,
 	return XUI_OK;
 }
 
-static int __xuiChartAccessibleDecode(uint64_t iNodeId, xui_chart_hit_t* pHit)
+static int __xuiChartAccessibleDecode(const xui_chart_data_t* pData, uint64_t iNodeId, xui_chart_hit_t* pHit)
 {
-	uint64_t iKind;
-	uint32_t iSeries;
-	uint32_t iItem;
-
-	if ( pHit == NULL ) return 0;
-	iKind = iNodeId >> 60;
-	iSeries = (uint32_t)((iNodeId >> 32) & 0x0fffffffu);
-	iItem = (uint32_t)(iNodeId & 0xffffffffu);
-	if ( (iKind != XUI_CHART_ACCESSIBLE_SERIES_KIND && iKind != XUI_CHART_ACCESSIBLE_LEGEND_KIND) ||
-	     iSeries == 0u ) return 0;
+	uint32_t iItem = (uint32_t)iNodeId;
+	if ( (iNodeId >> XUI_CHART_ACCESSIBLE_GENERATION_SHIFT) != pData->iAccessibleGeneration ||
+	     iItem > INT32_MAX ) return 0;
 	memset(pHit, 0, sizeof(*pHit));
 	pHit->iSize = sizeof(*pHit);
-	pHit->iPart = iKind == XUI_CHART_ACCESSIBLE_LEGEND_KIND ? XUI_CHART_HIT_LEGEND : XUI_CHART_HIT_SERIES;
-	pHit->iSeries = (int)iSeries - 1;
-	pHit->iItem = pHit->iPart == XUI_CHART_HIT_LEGEND ? -1 : (iItem == 0u ? -1 : (int)iItem - 1);
-	return 1;
+	pHit->iPart = iItem == 0u ? XUI_CHART_HIT_LEGEND : XUI_CHART_HIT_SERIES;
+	pHit->iSeries = (int)((iNodeId >> 32) & 0xfu);
+	pHit->iItem = (int)iItem - 1;
+	return __xuiChartTargetValid(pData, pHit);
 }
 
 static int __xuiChartAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
@@ -3073,7 +3069,7 @@ static int __xuiChartAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		return iAction == XUI_ACCESSIBLE_ACTION_FOCUS ?
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) : XUI_ERROR_UNSUPPORTED;
 	}
-	if ( !__xuiChartAccessibleDecode(iNodeId, &tHit) || !__xuiChartTargetValid(pData, &tHit) )
+	if ( !__xuiChartAccessibleDecode(pData, iNodeId, &tHit) )
 		return XUI_ERROR_NOT_FOUND;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_TOGGLE || iAction == XUI_ACCESSIBLE_ACTION_ACTIVATE ) {
 		if ( tHit.iPart == XUI_CHART_HIT_LEGEND ) {
@@ -3088,7 +3084,9 @@ static int __xuiChartAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	}
 	if ( iAction != XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) {
 		iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
-		if ( iRet != XUI_OK || __xuiChartGetData(pWidget) != pData ) return iRet;
+		if ( iRet != XUI_OK ) return iRet;
+		if ( __xuiChartGetData(pWidget) != pData || !__xuiChartAccessibleDecode(pData, iNodeId, &tHit) )
+			return XUI_ERROR_NOT_FOUND;
 	}
 	__xuiChartComputeRanges(pData);
 	pData->tPlotRect = __xuiChartComputePlotRect(pWidget, pData);
@@ -3121,6 +3119,7 @@ static int __xuiChartInit(xui_widget pWidget, void* pTypeData, const void* pCrea
 	pData = (xui_chart_data_t*)pTypeData;
 	pDesc = (const xui_chart_desc_t*)pCreateData;
 	memset(pData, 0, sizeof(*pData));
+	pData->iAccessibleGeneration = 1u;
 	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	pData->sTitle = __xuiChartCopyString((pDesc != NULL) ? pDesc->sTitle : NULL);
 	if ( (pDesc != NULL) && (pDesc->sTitle != NULL) && (pData->sTitle == NULL) ) {
@@ -3745,6 +3744,7 @@ XUI_API int xuiChartAddSeries(xui_widget pWidget, int iType, const char* sName, 
 	pData = __xuiChartGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iSeriesCount >= XUI_CHART_MAX_SERIES ) return XUI_ERROR_OUT_OF_MEMORY;
+	if ( pData->iAccessibleGeneration > XUI_CHART_ACCESSIBLE_MAX_GENERATION ) return XUI_ERROR_LIMIT_EXCEEDED;
 	pSeries = &pData->arrSeries[pData->iSeriesCount];
 	memset(pSeries, 0, sizeof(*pSeries));
 	pSeries->iType = iType;
@@ -3769,11 +3769,18 @@ XUI_API int xuiChartAddSeries(xui_widget pWidget, int iType, const char* sName, 
 XUI_API int xuiChartClearSeries(xui_widget pWidget)
 {
 	xui_chart_data_t* pData;
+	xui_context pContext;
+	uint64_t iFirstId, iLastId;
+	int iRet;
 	int i;
 
 	pData = __xuiChartGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iSeriesCount == 0 ) return XUI_OK;
+	pContext = xuiWidgetGetContext(pWidget);
+	xuiInternalOperationEnter(pContext);
+	iFirstId = (uint64_t)pData->iAccessibleGeneration++ << XUI_CHART_ACCESSIBLE_GENERATION_SHIFT;
+	iLastId = iFirstId | ((1ull << XUI_CHART_ACCESSIBLE_GENERATION_SHIFT) - 1u);
 	for ( i = 0; i < pData->iSeriesCount; i++ ) {
 		__xuiChartFreeSeries(&pData->arrSeries[i]);
 	}
@@ -3782,9 +3789,13 @@ XUI_API int xuiChartClearSeries(xui_widget pWidget)
 	memset(&pData->tHover, 0, sizeof(pData->tHover));
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	__xuiChartStartAnimation(pData);
-	return __xuiChartInvalidateAndSyncFocus(pWidget, pData,
+	iRet = __xuiChartInvalidateAndSyncFocus(pWidget, pData,
 		XUI_CHART_DIRTY_STATIC | XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 1);
+	if ( xuiInternalWidgetIsValid(pWidget) )
+		xuiInternalNativeAccessibilityRetireVirtualNodes(pWidget, iFirstId, iLastId);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API int xuiChartGetSeriesCount(xui_widget pWidget)
