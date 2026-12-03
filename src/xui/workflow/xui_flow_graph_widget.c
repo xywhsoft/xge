@@ -1535,7 +1535,7 @@ static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_proxy pProxy, x
 		}
 		iPortCount = xuiFlowGraphGetNodePortCount(pGraph, iNode);
 		for ( j = 0; j < iPortCount; ++j ) {
-			__xuiFlowGraphWidgetPortCenter(pGraph, iNode, j, tContent, &fPortX, &fPortY);
+			__xuiFlowGraphWidgetPortCenterInRect(pGraph, iNode, j, iPortCount, tNodeRect, &fPortX, &fPortY);
 			if ( pData->iHoverType == XUI_FLOW_HIT_PORT && pData->iHoverNode == iNode && pData->iHoverPort == j ) {
 				iPort = pData->arrExtraColors[XUI_FLOW_COLOR_PORT_HOVER];
 			} else {
