@@ -354,6 +354,18 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint,
         xuiWidgetGetAccessibleNode(widget, *hint, out) == XUI_OK && out->iId == id)
         return S_OK;
     *hint = -1;
+#if XUI_ENABLE_TREE_VIEW
+    int tree_index;
+    int tree_status = xuiInternalTreeViewAccessibleNodeIndex(widget, id, &tree_index);
+    if (tree_status != XUI_ERROR_UNSUPPORTED) {
+        if (tree_status == XUI_OK && tree_index >= 0 && tree_index < count &&
+            xuiWidgetGetAccessibleNode(widget, tree_index, out) == XUI_OK && out->iId == id) {
+            *hint = tree_index;
+            return S_OK;
+        }
+        return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+    }
+#endif
 #if XUI_ENABLE_DOCUMENT_VIEW
     int document_index;
     if (xuiInternalDocumentViewAccessibleNodeIndex(widget, id, &document_index)) {

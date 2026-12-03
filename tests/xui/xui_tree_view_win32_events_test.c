@@ -20,11 +20,13 @@
 enum { STEP = WM_APP + 1 };
 enum { ENTER_CONTROL, ENTER_TREE, FOCUS_CHILD, INSERT_VISIBLE, REVEAL, REORDER, REFRESH,
        DROP_SELECTION, EMPTY, FLUSH, COLLAPSE_FOLDER, DISABLE_CHILD, ENABLE_CHILD,
-       DISABLE_TREE, ENABLE_TREE, CHECK_CHILD, UNCHECK_CHILD };
+       DISABLE_TREE, ENABLE_TREE, CHECK_CHILD, UNCHECK_CHILD, MOVE_CHILD_TO_END,
+       RESTORE_CHILD_POSITION, DROP_LARGE_CHILD };
 enum { CONTROL, TREE, FOLDER, CHILD, PEER, SELECTION, STRUCTURE, EXPANDED, COLLAPSED,
        SELECTED_ITEM, REMOVED_CHILD, REMOVED_PEER, ITEM_ENABLED, ITEM_DISABLED,
        ITEM_CHECKED, ITEM_UNCHECKED, EXTRA, COUNTERS };
-enum { MODE_EVENTS, MODE_SCALE, MODE_MEMBERSHIP, MODE_ITEM_STATE };
+enum { MODE_EVENTS, MODE_SCALE, MODE_MEMBERSHIP, MODE_ITEM_STATE, MODE_IDENTITY_SCALE };
+enum { LARGE_NODE_COUNT = 16384 };
 static const wchar_t* const names[] = {L"Tree audit control", L"Tree events audit", L"Folder", L"Child", L"Peer"};
 static const xui_tree_view_node_t nodes[] = {
     {.iId = 10, .iParent = -1, .sText = "Folder", .bExpanded = 1, .bEnabled = 1},
@@ -39,12 +41,24 @@ static unsigned checks, failures, dataset;
 static int mode;
 
 static int node_count(xui_widget widget, void* user)
-{ (void)widget; (void)user; return mode == MODE_SCALE ? 16384 : dataset <= 1 ? 3 : dataset == 2 ? 2 : 0; }
+{
+    (void)widget;
+    (void)user;
+    if (mode == MODE_SCALE || mode == MODE_IDENTITY_SCALE) return LARGE_NODE_COUNT - (dataset == 5);
+    return dataset <= 1 ? 3 : dataset == 2 ? 2 : 0;
+}
 
 static int node_at(xui_widget widget, int index, xui_tree_view_node_t* out, void* user)
 {
     static const int order[] = {2, 0, 1};
     (void)widget; (void)user;
+    if (mode == MODE_IDENTITY_SCALE && dataset >= 4) {
+        if (dataset == 4 && index == LARGE_NODE_COUNT - 1) {
+            *out = nodes[1];
+            return XUI_OK;
+        }
+        if (index > 0) ++index;
+    }
     if (index >= 3) {
         *out = (xui_tree_view_node_t){.iId = 100 + index, .iParent = -1, .sText = "Other", .bEnabled = 1};
         return XUI_OK;
@@ -81,6 +95,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
     case ENABLE_TREE: OK(xuiWidgetSetEnabled(tree, 1)); break;
     case CHECK_CHILD: OK(xuiTreeViewSetNodeChecked(tree, 20, 1)); break;
     case UNCHECK_CHILD: OK(xuiTreeViewSetNodeChecked(tree, 20, 0)); break;
+    case MOVE_CHILD_TO_END: dataset = 4; OK(xuiTreeViewRefreshAdapter(tree)); break;
+    case RESTORE_CHILD_POSITION: dataset = 0; OK(xuiTreeViewRefreshAdapter(tree)); break;
+    case DROP_LARGE_CHILD: dataset = 5; OK(xuiTreeViewRefreshAdapter(tree)); break;
     case FLUSH: break;
     default: REQUIRE(0);
     }
@@ -489,6 +506,33 @@ static void item_state_contract(HWND window, IUIAutomation* ui, IUIAutomationEle
     IUIAutomationTogglePattern_Release(toggle);
 }
 
+static void identity_scale_contract(HWND window, IUIAutomationElement* child, IUIAutomationElement* peer)
+{
+    LARGE_INTEGER freq, start, end;
+    LONGLONG ticks = 0;
+    int mismatches = 0;
+    BSTR name = NULL;
+    REQUIRE(QueryPerformanceFrequency(&freq));
+    for (int i = 0; i < 8; ++i) {
+        step(window, i % 2 ? RESTORE_CHILD_POSITION : MOVE_CHILD_TO_END);
+        QueryPerformanceCounter(&start);
+        HRESULT status = IUIAutomationElement_get_CurrentName(child, &name);
+        QueryPerformanceCounter(&end);
+        ticks += end.QuadPart - start.QuadPart;
+        mismatches += FAILED(status) || !name || wcscmp(name, names[CHILD]) != 0;
+        SysFreeString(name);
+        name = NULL;
+    }
+    check("retained child still resolves after eight large adapter reorders", mismatches == 0);
+    check("the retained peer remains selected", selected(peer));
+    step(window, DROP_LARGE_CHILD);
+    HRESULT status = IUIAutomationElement_get_CurrentName(child, &name);
+    check("removing the child invalidates its old provider in the large tree", status == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+    SysFreeString(name);
+    printf("TreeView retained identity: %d nodes, 8 reads after reorder, %.3f ms\n",
+        LARGE_NODE_COUNT, ticks * 1000.0 / freq.QuadPart);
+}
+
 static int run_client(HWND window)
 {
     IUIAutomation* ui = NULL;
@@ -514,9 +558,11 @@ static int run_client(HWND window)
     if (mode != MODE_EVENTS) {
         if (mode == MODE_SCALE) selection_contract(window, ui, root, folder, child, cache);
         else if (mode == MODE_MEMBERSHIP) membership_contract(window, ui, root, folder, child, peer, cache);
-        else item_state_contract(window, ui, child, peer, cache);
+        else if (mode == MODE_ITEM_STATE) item_state_contract(window, ui, child, peer, cache);
+        else identity_scale_contract(window, child, peer);
         printf("TreeView Win32 %s: %u checks, %u failures\n",
-            mode == MODE_SCALE ? "selection" : mode == MODE_MEMBERSHIP ? "membership" : "item state", checks, failures);
+            mode == MODE_SCALE ? "selection" : mode == MODE_MEMBERSHIP ? "membership" :
+            mode == MODE_ITEM_STATE ? "item state" : "identity scale", checks, failures);
         goto cleanup;
     }
     HR(IUIAutomation_AddFocusChangedEventHandler(ui, cache, &focus_sink));
@@ -585,6 +631,7 @@ int main(int argc, char** argv)
     if (argc > 1 && !strcmp(argv[argc - 1], "--selection-scale")) mode = MODE_SCALE;
     if (argc > 1 && !strcmp(argv[argc - 1], "--membership")) mode = MODE_MEMBERSHIP;
     if (argc > 1 && !strcmp(argv[argc - 1], "--item-state")) mode = MODE_ITEM_STATE;
+    if (argc > 1 && !strcmp(argv[argc - 1], "--identity-scale")) mode = MODE_IDENTITY_SCALE;
     if (argc == 3 + (mode != MODE_EVENTS) && !strcmp(argv[1], "--client"))
         return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
     REQUIRE(argc == 1 + (mode != MODE_EVENTS));
@@ -622,7 +669,8 @@ int main(int argc, char** argv)
     REQUIRE(length && length < COUNT(executable));
     REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls", executable,
         (unsigned long long)(UINT_PTR)window, mode == MODE_SCALE ? L" --selection-scale" :
-        mode == MODE_MEMBERSHIP ? L" --membership" : mode == MODE_ITEM_STATE ? L" --item-state" : L"") > 0);
+        mode == MODE_MEMBERSHIP ? L" --membership" : mode == MODE_ITEM_STATE ? L" --item-state" :
+        mode == MODE_IDENTITY_SCALE ? L" --identity-scale" : L"") > 0);
     STARTUPINFOW startup = {.cb = sizeof(startup)};
     PROCESS_INFORMATION child;
     REQUIRE(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));

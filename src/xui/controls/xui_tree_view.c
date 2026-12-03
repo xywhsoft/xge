@@ -2646,11 +2646,31 @@ enum {
 	XUI_TREE_VIEW_ACCESSIBLE_REMOVE_SELECTION
 };
 
-int xuiInternalTreeViewResolveAccessibleSelection(xui_widget pWidget, uint64_t* pId, int* pIndex)
+static const xui_tree_view_data_t* __xuiTreeViewAccessibleOwner(xui_widget pWidget)
 {
 	if ( !xuiInternalWidgetIsValid(pWidget) || pWidget->onAccessibleGet != __xuiTreeViewAccessibleGet ||
-	     pWidget->onAccessibleCount != __xuiTreeViewAccessibleCount ) return XUI_ERROR_UNSUPPORTED;
-	const xui_tree_view_data_t* pData = (const xui_tree_view_data_t*)pWidget->pAccessibleUser;
+	     pWidget->onAccessibleCount != __xuiTreeViewAccessibleCount ) return NULL;
+	return (const xui_tree_view_data_t*)pWidget->pAccessibleUser;
+}
+
+int xuiInternalTreeViewAccessibleNodeIndex(xui_widget pWidget, uint64_t iId, int* pIndex)
+{
+	const xui_tree_view_data_t* pData = __xuiTreeViewAccessibleOwner(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
+	if ( iId == XUI_TREE_VIEW_ACCESSIBLE_ROOT_ID ) {
+		*pIndex = 0;
+		return XUI_OK;
+	}
+	int iNode = __xuiTreeViewFindAccessibleItem(pData, iId);
+	if ( iNode < 0 ) return XUI_ERROR_NOT_FOUND;
+	*pIndex = iNode + 1;
+	return XUI_OK;
+}
+
+int xuiInternalTreeViewResolveAccessibleSelection(xui_widget pWidget, uint64_t* pId, int* pIndex)
+{
+	const xui_tree_view_data_t* pData = __xuiTreeViewAccessibleOwner(pWidget);
+	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
 	int iNode = __xuiTreeViewFindNodeData(pData, pData->iSelectedId);
 	*pId = iNode >= 0 ? __xuiTreeViewAccessibleItemId(pData, iNode) : 0;
 	*pIndex = iNode + 1;
