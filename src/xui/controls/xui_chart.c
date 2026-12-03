@@ -291,23 +291,6 @@ static double __xuiChartSaturatingAdd(double fA, double fB)
 	return fA + fB;
 }
 
-static double __xuiChartSaturatingScale(double fValue, double fFactor)
-{
-	double fAbsValue;
-	double fAbsFactor;
-
-	if ( (fValue == 0.0) || (fFactor == 0.0) ) return 0.0;
-	if ( !isfinite(fValue) || !isfinite(fFactor) ) {
-		return ((fValue < 0.0) != (fFactor < 0.0)) ? -DBL_MAX : DBL_MAX;
-	}
-	fAbsValue = fabs(fValue);
-	fAbsFactor = fabs(fFactor);
-	if ( fAbsFactor > DBL_MAX / fAbsValue ) {
-		return ((fValue < 0.0) != (fFactor < 0.0)) ? -DBL_MAX : DBL_MAX;
-	}
-	return fValue * fFactor;
-}
-
 static double __xuiChartRangeSpan(double fMin, double fMax)
 {
 	double fScale;
@@ -747,35 +730,53 @@ static void __xuiChartComputeRanges(xui_chart_data_t* pData)
 }
 
 static void __xuiChartClampPanAxis(double fDataMin, double fDataMax, double fPanMin, double fPanMax,
-	double fDelta, double* pMin, double* pMax)
+	double fFrom, double fTo, double fFactor, double* pMin, double* pMax)
 {
-	double fDataRange;
-	double fPanRange;
-	double fMin;
-	double fMax;
-	double fEpsilon;
+	double fDataRange, fPanRange, fDelta, fMin, fMax;
+	double fRestoreScale = 1.0;
 
-	if ( (pMin == NULL) || (pMax == NULL) ) return;
-	fDataRange = __xuiChartRangeSpan(fDataMin, fDataMax);
-	fPanRange = __xuiChartRangeSpan(fPanMin, fPanMax);
-	fEpsilon = (fabs(fDataRange) + 1.0) * 1.0e-9;
-	if ( (fDataRange <= fEpsilon) || (fPanRange >= fDataRange - fEpsilon) ) {
-		*pMin = fPanMin;
-		*pMax = fPanMax;
-		return;
+	*pMin = fPanMin;
+	*pMax = fPanMax;
+	if ( fFactor == 0.0 || fFrom == fTo ) return;
+	fPanRange = fPanMax - fPanMin;
+	fDelta = (fTo - fFrom) * fFactor;
+	/* Halve only on overflow, so tiny ranges keep their original precision. */
+	if ( !isfinite(fPanRange) || !isfinite(fDelta) ) {
+		fDataMin *= 0.5;
+		fDataMax *= 0.5;
+		fPanMin *= 0.5;
+		fPanMax *= 0.5;
+		fPanRange = fPanMax - fPanMin;
+		fDelta = (fTo * 0.5 - fFrom * 0.5) * fFactor;
+		fRestoreScale = 2.0;
 	}
-	fMin = __xuiChartSaturatingAdd(fPanMin, fDelta);
-	fMax = __xuiChartSaturatingAdd(fPanMax, fDelta);
-	if ( fMin < fDataMin ) {
-		fMax = __xuiChartSaturatingAdd(fMax, __xuiChartRangeSpan(fMin, fDataMin));
+	fDataRange = fDataMax - fDataMin;
+	if ( fDelta == 0.0 || fPanRange <= 0.0 ||
+	     (isfinite(fDataRange) && fPanRange >= fDataRange * (1.0 - 1.0e-9)) ) return;
+
+	/* Clamp the move before shifting either endpoint; saturation loses the original span. */
+	if ( fDelta <= fDataMin - fPanMin ) {
 		fMin = fDataMin;
-	}
-	if ( fMax > fDataMax ) {
-		fMin = __xuiChartSaturatingAdd(fMin, -__xuiChartRangeSpan(fDataMax, fMax));
+		fMax = fDataMin + fPanRange;
+	} else if ( fDelta >= fDataMax - fPanMax ) {
+		fMin = fDataMax - fPanRange;
 		fMax = fDataMax;
+	} else {
+		fMin = fPanMin + fDelta;
+		fMax = fPanMax + fDelta;
 	}
-	*pMin = fMin;
-	*pMax = fMax;
+	fMin = fmax(fMin, fDataMin) * fRestoreScale;
+	fMax = fmin(fMax, fDataMax) * fRestoreScale;
+	if ( fMin < fMax ) {
+		*pMin = fMin;
+		*pMax = fMax;
+	}
+}
+
+static void __xuiChartPanAxisBySpan(double fDataMin, double fDataMax, double fPanMin, double fPanMax,
+	double fFraction, double* pMin, double* pMax)
+{
+	__xuiChartClampPanAxis(fDataMin, fDataMax, fPanMin, fPanMax, fPanMin, fPanMax, fFraction, pMin, pMax);
 }
 
 static xui_rect_t __xuiChartComputePlotRect(xui_widget pWidget, xui_chart_data_t* pData)
@@ -940,6 +941,19 @@ static int __xuiChartSetViewRangeData(xui_chart_data_t* pData, double fMinX, dou
 	pData->fMinY = fMinY;
 	pData->fMaxY = fMaxY;
 	return XUI_OK;
+}
+
+static int __xuiChartZoomRange(xui_chart_data_t* pData, double fAnchorX, double fAnchorY, double fFactor)
+{
+	double fMinX = __xuiChartLerp(fAnchorX, pData->fMinX, fFactor);
+	double fMaxX = __xuiChartLerp(fAnchorX, pData->fMaxX, fFactor);
+	double fMinY = __xuiChartLerp(fAnchorY, pData->fMinY, fFactor);
+	double fMaxY = __xuiChartLerp(fAnchorY, pData->fMaxY, fFactor);
+	if ( fMinX >= fMaxX ) { fMinX = pData->fMinX; fMaxX = pData->fMaxX; }
+	if ( fMinY >= fMaxY ) { fMinY = pData->fMinY; fMaxY = pData->fMaxY; }
+	if ( fMinX == pData->fMinX && fMaxX == pData->fMaxX &&
+	     fMinY == pData->fMinY && fMaxY == pData->fMaxY ) return 0;
+	return __xuiChartSetViewRangeData(pData, fMinX, fMaxX, fMinY, fMaxY) == XUI_OK;
 }
 
 static int __xuiChartSetBrushRangeData(xui_chart_data_t* pData, double fMinX, double fMaxX, double fMinY, double fMaxY)
@@ -2520,7 +2534,7 @@ static int __xuiChartActivate(xui_widget pWidget, xui_chart_data_t* pData, xui_c
 
 static int __xuiChartEnsureTargetVisible(xui_chart_data_t* pData, const xui_chart_hit_t* pHit)
 {
-	double x, y, dx = 0.0, dy = 0.0;
+	double x, y;
 	double fMinX, fMaxX, fMinY, fMaxY;
 	if ( !pData->bViewRange || pHit->iPart != XUI_CHART_HIT_SERIES || __xuiChartHasVisiblePie(pData) ) return 0;
 	const xui_chart_series_t* pSeries = &pData->arrSeries[pHit->iSeries];
@@ -2531,13 +2545,10 @@ static int __xuiChartEnsureTargetVisible(xui_chart_data_t* pData, const xui_char
 		x = __xuiChartSeriesPointX(pData, pSeries, pHit->iItem);
 		y = pSeries->pPoints[pHit->iItem].y;
 	}
-	if ( x < pData->fMinX ) dx = x - pData->fMinX;
-	else if ( x > pData->fMaxX ) dx = x - pData->fMaxX;
-	if ( y < pData->fMinY ) dy = y - pData->fMinY;
-	else if ( y > pData->fMaxY ) dy = y - pData->fMaxY;
-	if ( dx == 0.0 && dy == 0.0 ) return 0;
-	__xuiChartClampPanAxis(pData->fDataMinX, pData->fDataMaxX, pData->fMinX, pData->fMaxX, dx, &fMinX, &fMaxX);
-	__xuiChartClampPanAxis(pData->fDataMinY, pData->fDataMaxY, pData->fMinY, pData->fMaxY, dy, &fMinY, &fMaxY);
+	__xuiChartClampPanAxis(pData->fDataMinX, pData->fDataMaxX, pData->fMinX, pData->fMaxX,
+		fmax(pData->fMinX, fmin(pData->fMaxX, x)), x, 1.0, &fMinX, &fMaxX);
+	__xuiChartClampPanAxis(pData->fDataMinY, pData->fDataMaxY, pData->fMinY, pData->fMaxY,
+		fmax(pData->fMinY, fmin(pData->fMaxY, y)), y, 1.0, &fMinY, &fMaxY);
 	if ( pData->fMinX == fMinX && pData->fMaxX == fMaxX &&
 	     pData->fMinY == fMinY && pData->fMaxY == fMaxY ) return 0;
 	return __xuiChartSetViewRangeData(pData, fMinX, fMaxX, fMinY, fMaxY) == XUI_OK;
@@ -2593,10 +2604,12 @@ static int __xuiChartKey(xui_widget pWidget, xui_chart_data_t* pData, const xui_
 		if ( !bArrow ) return XUI_OK;
 		pData->iActiveKey = 0;
 		if ( !pData->bViewRange ) return XUI_EVENT_DISPATCH_STOP;
-		if ( iKey == XUI_KEY_LEFT || iKey == XUI_KEY_RIGHT ) dx = __xuiChartRangeSpan(pData->fMinX, pData->fMaxX) * (iKey == XUI_KEY_LEFT ? -0.1 : 0.1);
-		else dy = __xuiChartRangeSpan(pData->fMinY, pData->fMaxY) * (iKey == XUI_KEY_DOWN ? -0.1 : 0.1);
-		__xuiChartClampPanAxis(pData->fDataMinX, pData->fDataMaxX, pData->fMinX, pData->fMaxX, dx, &fMinX, &fMaxX);
-		__xuiChartClampPanAxis(pData->fDataMinY, pData->fDataMaxY, pData->fMinY, pData->fMaxY, dy, &fMinY, &fMaxY);
+		if ( iKey == XUI_KEY_LEFT || iKey == XUI_KEY_RIGHT ) dx = iKey == XUI_KEY_LEFT ? -0.1 : 0.1;
+		else dy = iKey == XUI_KEY_DOWN ? -0.1 : 0.1;
+		__xuiChartPanAxisBySpan(pData->fDataMinX, pData->fDataMaxX, pData->fMinX, pData->fMaxX, dx, &fMinX, &fMaxX);
+		__xuiChartPanAxisBySpan(pData->fDataMinY, pData->fDataMaxY, pData->fMinY, pData->fMaxY, dy, &fMinY, &fMaxY);
+		if ( fMinX == pData->fMinX && fMaxX == pData->fMaxX &&
+		     fMinY == pData->fMinY && fMaxY == pData->fMaxY ) return XUI_EVENT_DISPATCH_STOP;
 		iRet = __xuiChartSetViewRangeData(pData, fMinX, fMaxX, fMinY, fMaxY);
 		if ( iRet != XUI_OK ) return iRet;
 		goto changed;
@@ -2606,12 +2619,7 @@ static int __xuiChartKey(xui_widget pWidget, xui_chart_data_t* pData, const xui_
 		double x = __xuiChartLerp(pData->fMinX, pData->fMaxX, 0.5);
 		double y = __xuiChartLerp(pData->fMinY, pData->fMaxY, 0.5);
 		if ( __xuiChartHasVisiblePie(pData) || pEvent->iModifiers != 0 ) return XUI_OK;
-		iRet = __xuiChartSetViewRangeData(pData,
-			__xuiChartLerp(x, pData->fMinX, fFactor),
-			__xuiChartLerp(x, pData->fMaxX, fFactor),
-			__xuiChartLerp(y, pData->fMinY, fFactor),
-			__xuiChartLerp(y, pData->fMaxY, fFactor));
-		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiChartZoomRange(pData, x, y, fFactor) ) return XUI_EVENT_DISPATCH_STOP;
 		goto changed;
 	}
 	if ( iKey == XUI_KEY_ENTER || iKey == XUI_KEY_SPACE ) {
@@ -2666,19 +2674,13 @@ changed:
 
 static int __xuiChartUpdatePan(xui_widget pWidget, xui_chart_data_t* pData, float fX, float fY)
 {
-	double fDx, fDy, fMinX, fMaxX, fMinY, fMaxY;
+	double fMinX, fMaxX, fMinY, fMaxY;
 	int iRet;
 	if ( pData->tPlotRect.fW <= 0.0f || pData->tPlotRect.fH <= 0.0f ) return XUI_OK;
-	fDx = __xuiChartSaturatingScale(__xuiChartRangeSpan(pData->fPanMinX, pData->fPanMaxX),
-		-((double)fX - pData->fPanStartX) / pData->tPlotRect.fW);
-	fDy = __xuiChartSaturatingScale(__xuiChartRangeSpan(pData->fPanMinY, pData->fPanMaxY),
-		((double)fY - pData->fPanStartY) / pData->tPlotRect.fH);
-	fMinX = pData->fPanMinX;
-	fMaxX = pData->fPanMaxX;
-	fMinY = pData->fPanMinY;
-	fMaxY = pData->fPanMaxY;
-	if ( fDx != 0.0 ) __xuiChartClampPanAxis(pData->fDataMinX, pData->fDataMaxX, fMinX, fMaxX, fDx, &fMinX, &fMaxX);
-	if ( fDy != 0.0 ) __xuiChartClampPanAxis(pData->fDataMinY, pData->fDataMaxY, fMinY, fMaxY, fDy, &fMinY, &fMaxY);
+	__xuiChartPanAxisBySpan(pData->fDataMinX, pData->fDataMaxX, pData->fPanMinX, pData->fPanMaxX,
+		((double)pData->fPanStartX - fX) / pData->tPlotRect.fW, &fMinX, &fMaxX);
+	__xuiChartPanAxisBySpan(pData->fDataMinY, pData->fDataMaxY, pData->fPanMinY, pData->fPanMaxY,
+		((double)fY - pData->fPanStartY) / pData->tPlotRect.fH, &fMinY, &fMaxY);
 	if ( pData->fViewMinX == fMinX && pData->fViewMaxX == fMaxX &&
 	     pData->fViewMinY == fMinY && pData->fViewMaxY == fMaxY ) return XUI_OK;
 	iRet = __xuiChartSetViewRangeData(pData, fMinX, fMaxX, fMinY, fMaxY);
@@ -2841,10 +2843,6 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		double fAnchorX;
 		double fAnchorY;
 		double fFactor;
-		double fMinX;
-		double fMaxX;
-		double fMinY;
-		double fMaxY;
 		if ( __xuiChartHasVisiblePie(pData) ) return XUI_OK;
 		__xuiChartComputeRanges(pData);
 		pData->tPlotRect = __xuiChartComputePlotRect(pWidget, pData);
@@ -2852,13 +2850,8 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 		fAnchorX = __xuiChartUnmapX(pData, pEvent->fX);
 		fAnchorY = __xuiChartUnmapY(pData, pEvent->fY);
 		fFactor = (pEvent->fWheelY > 0.0f) ? 0.8 : 1.25;
-		fMinX = __xuiChartLerp(fAnchorX, pData->fMinX, fFactor);
-		fMaxX = __xuiChartLerp(fAnchorX, pData->fMaxX, fFactor);
-		fMinY = __xuiChartLerp(fAnchorY, pData->fMinY, fFactor);
-		fMaxY = __xuiChartLerp(fAnchorY, pData->fMaxY, fFactor);
 		int bHadHover = pData->tHover.iPart != XUI_CHART_HIT_NONE;
-		iRet = __xuiChartSetViewRangeData(pData, fMinX, fMaxX, fMinY, fMaxY);
-		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiChartZoomRange(pData, fAnchorX, fAnchorY, fFactor) ) return XUI_EVENT_DISPATCH_STOP;
 		if ( bHadHover ) {
 			iRet = xuiChartHitTest(pWidget, pEvent->fX, pEvent->fY, &pData->tHover);
 			if ( iRet != XUI_OK ) return iRet;
