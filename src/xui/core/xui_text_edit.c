@@ -2,6 +2,7 @@
 #if XUI_ENABLE_TEXT_EDIT
 #include "xui_internal.h"
 #include "xui_find_layout_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 #include "xui_text_internal.h"
 
@@ -4901,6 +4902,7 @@ XUI_API int xuiTextEditGetMaxLength(xui_widget pWidget)
 XUI_API int xuiTextEditSetReadonly(xui_widget pWidget, int bReadonly)
 {
 	xui_text_edit_data_t* pData = __xuiTextEditGetData(pWidget);
+	xui_call_scope_t tScope = {0};
 	xui_context pContext;
 	xerror* pPaintError;
 	int bNewReadonly;
@@ -4910,20 +4912,26 @@ XUI_API int xuiTextEditSetReadonly(xui_widget pWidget, int bReadonly)
 	bNewReadonly = bReadonly != 0;
 	if ( pData->bReadonly == bNewReadonly ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
+	iRet = xuiCallScopeBegin(pContext, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
 	if ( bNewReadonly ) {
 		iRet = __xuiTextEditCancelPointer(pWidget, pData);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiTextEditAlive(pContext, pWidget, pData) ) return XUI_OK;
+		if ( iRet != XUI_OK || !__xuiTextEditAlive(pContext, pWidget, pData) ||
+		     pData->bReadonly == bNewReadonly ) goto done;
 	}
+#if defined(_WIN32)
+	xuiInternalNativeAccessibilityTrackValueReadonly(pWidget, pData->bReadonly != 0);
+#endif
 	pData->bReadonly = bNewReadonly;
 	if ( bNewReadonly && pData->bImeActive ) __xuiTextEditImeReset(pData);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	iRet = __xuiTextEditInvalidatePaint(pWidget);
 	pPaintError = (iRet != XUI_OK) ? xrtTakeError() : NULL;
 	iImeRet = xuiWidgetSetImeMode(pWidget, bNewReadonly ? XUI_IME_DISABLED : XUI_IME_AUTO);
-	if ( iRet == XUI_OK ) return iImeRet;
-	xrtSetErrorTake(pPaintError);
-	return iRet;
+	if ( iRet == XUI_OK ) iRet = iImeRet;
+	else xrtSetErrorTake(pPaintError);
+done:
+	return xuiInternalCallScopeEndRestored(&tScope, iRet, xrtTakeError());
 }
 
 XUI_API int xuiTextEditIsReadonly(xui_widget pWidget)

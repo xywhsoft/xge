@@ -20,7 +20,7 @@ enum { AUDIT_READONLY = WM_APP + 1, AUDIT_READONLY_ROUND_TRIP, AUDIT_PASSWORD,
 	AUDIT_PASSWORD_ROUND_TRIP, AUDIT_PROTECTED_TEXT, AUDIT_SET_SELECTION, AUDIT_GET_SELECTION,
 	AUDIT_CLIP, AUDIT_DESTROY_FIELD, AUDIT_TICK, AUDIT_SCROLL_FOCUS, AUDIT_SCROLL_PAINT,
 	AUDIT_SCROLL_SELECTION, AUDIT_RANGE_ASSIGN, AUDIT_RANGE_INSERT, AUDIT_RANGE_DELETE,
-	AUDIT_RANGE_HISTORY, AUDIT_RANGE_DRAG, AUDIT_RANGE_GRAPHEME };
+	AUDIT_RANGE_HISTORY, AUDIT_RANGE_DRAG, AUDIT_RANGE_GRAPHEME, AUDIT_MULTILINE_READONLY };
 enum { EVENT_READONLY, EVENT_PASSWORD, EVENT_VALUE, EVENT_TEXT_AVAILABLE, EVENT_COUNT };
 enum { SCROLL_VIEWPORT_WIDTH = 300, SCROLL_VIEWPORT_HEIGHT = 160 };
 
@@ -30,6 +30,7 @@ static PROPERTYID properties[EVENT_COUNT] = {
 };
 static xui_context context;
 static xui_widget field, clip, long_field;
+static xui_widget multiline;
 static xui_surface target;
 static const char long_text[] = "Head-marker "
 	"0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 Tail-marker";
@@ -59,6 +60,19 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		OK(xuiInputSetReadonly(field, 1));
 		OK(xuiInputSetReadonly(field, 0));
 		OK(xuiCallScopeEnd(&scope));
+		OK(xuiUpdate(context, 0));
+		return 0;
+	}
+	case AUDIT_MULTILINE_READONLY: {
+		if (lp) {
+			xui_call_scope_t scope = {0};
+			OK(xuiCallScopeBegin(context, &scope));
+			OK(xuiTextEditSetReadonly(multiline, wp == 0));
+			OK(xuiTextEditSetReadonly(multiline, wp != 0));
+			OK(xuiCallScopeEnd(&scope));
+		} else {
+			OK(xuiTextEditSetReadonly(multiline, wp != 0));
+		}
 		OK(xuiUpdate(context, 0));
 		return 0;
 	}
@@ -332,6 +346,43 @@ static void check_readonly(HWND window, IUIAutomationValuePattern* value, BOOL e
 	CHECK(actual == expected);
 	probe_result result = wait_events(EVENT_READONLY, before + 1, 1200);
 	CHECK(result.count == before + 1 && result.boolean == expected && !result.bad_payload);
+}
+
+static void check_multiline_readonly(HWND window, IUIAutomation* client, IUIAutomationElement* host)
+{
+	IUIAutomationElement* edit = find_input(client, host, L"Audit multiline edit");
+	IUIAutomationValuePattern* value = NULL;
+	PROPERTYID property = UIA_ValueIsReadOnlyPropertyId;
+	BOOL readonly = TRUE;
+	LONG before = read_events(EVENT_READONLY).count;
+	HR(IUIAutomationElement_GetCurrentPattern(edit, UIA_ValuePatternId, (IUnknown**)&value));
+	REQUIRE(value);
+	HR(IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &readonly));
+	CHECK(!readonly);
+	check_value(value, L"first\nsecond \x4e8c");
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, edit, TreeScope_Element,
+		NULL, &probe.iface, &property, 1));
+
+	for (int expected = 1; expected >= 0; --expected) {
+		SendMessageW(window, AUDIT_MULTILINE_READONLY, (WPARAM)expected, 0);
+		HR(IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &readonly));
+		CHECK(readonly == expected);
+		probe_result result = wait_events(EVENT_READONLY, before + 1, 1200);
+		CHECK(result.count == before + 1 && result.boolean == expected && !result.bad_payload);
+		before = result.count;
+		if (expected) {
+			CHECK(FAILED(IUIAutomationValuePattern_SetValue(value, L"rejected")));
+			check_value(value, L"first\nsecond \x4e8c");
+		}
+		SendMessageW(window, AUDIT_MULTILINE_READONLY, (WPARAM)expected, 0);
+		SendMessageW(window, AUDIT_MULTILINE_READONLY, (WPARAM)expected, 1);
+		CHECK(wait_events(EVENT_READONLY, before + 1, 250).count == before);
+	}
+	HR(IUIAutomationValuePattern_SetValue(value, L"new\nvalue"));
+	check_value(value, L"new\nvalue");
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, edit, &probe.iface));
+	IUIAutomationValuePattern_Release(value);
+	IUIAutomationElement_Release(edit);
 }
 
 static void check_password_transition(HWND window, IUIAutomationElement* element, BOOL password)
@@ -755,6 +806,7 @@ static DWORD WINAPI client_thread(void* arg)
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	REQUIRE(host);
+	check_multiline_readonly(window, client, host);
 	edit = find_input(client, host, L"Audit input");
 	password = find_input(client, host, L"Audit password");
 	IUIAutomationElement* long_edit = find_input(client, host, L"Audit long input");
@@ -939,6 +991,11 @@ int main(int argc, char** argv)
 	field = add_field(clip, "Audit input", "A\xf0\x9f\x98\x80" "W", 0, 8);
 	(void)add_field(root, "Audit password", "private initial", 1, 56);
 	long_field = add_field(root, "Audit long input", long_text, 0, 104);
+	xui_text_edit_desc_t multiline_desc = {.iSize = sizeof(multiline_desc), .sText = "first\nsecond \xe4\xba\x8c"};
+	OK(xuiTextEditCreate(context, &multiline, &multiline_desc));
+	OK(xuiWidgetAddChild(root, multiline));
+	OK(xuiWidgetSetRect(multiline, (xui_rect_t){220, 8, 72, 90}));
+	OK(xuiWidgetSetAccessibleName(multiline, "Audit multiline edit"));
 	OK(xuiLayout(context));
 	OK(xuiInternalNativeAccessibilityBind(context, window,
 		(xui_rect_t){0, 0, SCROLL_VIEWPORT_WIDTH, SCROLL_VIEWPORT_HEIGHT}));
