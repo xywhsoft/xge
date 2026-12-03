@@ -3432,7 +3432,9 @@ static int __xuiMessageKeyboardSelect(xui_widget pWidget,
 	iOldSelected = pData->iSelected;
 	iRet = xuiMessageListSetSelected(pWidget, iTarget);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiMessageListEnsureVisible(pWidget, iTarget);
+	/* End must reach the append-follow boundary, not just reveal the last row. */
+	iRet = pEvent->iKey == XUI_KEY_END ? xuiMessageListScrollToEnd(pWidget) :
+		xuiMessageListEnsureVisible(pWidget, iTarget);
 	if ( iRet != XUI_OK ) {
 		(void)xuiMessageListSetSelected(pWidget, iOldSelected);
 		return iRet;
