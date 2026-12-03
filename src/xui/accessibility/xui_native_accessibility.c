@@ -3004,11 +3004,11 @@ static unsigned tree_item_flags(xui_widget widget, const void* model, uint64_t i
     return enabled ? flags : flags & ~XUI_NATIVE_TREE_ITEM_ENABLED;
 }
 
-static void track_tree_item(native_node* item, unsigned before, unsigned current)
+static void track_tree_item(native_node* item, unsigned before, unsigned current, bool record_enabled)
 {
     if (!(before & current & XUI_NATIVE_TREE_ITEM_PRESENT)) return;
     const unsigned diff = before ^ current;
-    unsigned mask = diff & XUI_NATIVE_TREE_ITEM_ENABLED;
+    unsigned mask = record_enabled ? XUI_NATIVE_TREE_ITEM_ENABLED : diff & XUI_NATIVE_TREE_ITEM_ENABLED;
     if ((before & XUI_NATIVE_TREE_ITEM_CHECKABLE) &&
         (diff & (XUI_NATIVE_TREE_ITEM_CHECKABLE | XUI_NATIVE_TREE_ITEM_CHECKED)))
         mask |= XUI_NATIVE_TREE_ITEM_CHECKED;
@@ -3025,6 +3025,17 @@ static void track_tree_item(native_node* item, unsigned before, unsigned current
     item->tree_state_mask |= (uint8_t)add;
 }
 
+static void track_tree_item_edit(native_node* item, unsigned before, unsigned current,
+    bool was_enabled, bool enabled)
+{
+    /* An ancestor notification may follow this edit. Keep the effective
+     * pre-edit value even if the ancestor already masks the local change. */
+    const bool local_changed = ((before ^ current) & XUI_NATIVE_TREE_ITEM_ENABLED) != 0;
+    if (!was_enabled) before &= ~XUI_NATIVE_TREE_ITEM_ENABLED;
+    if (!enabled) current &= ~XUI_NATIVE_TREE_ITEM_ENABLED;
+    track_tree_item(item, before, current, local_changed);
+}
+
 void xuiInternalNativeAccessibilityTrackTreeViewItem(xui_widget widget, uint64_t id, unsigned before)
 {
     native_bridge* b = tree_item_bridge(widget);
@@ -3033,9 +3044,8 @@ void xuiInternalNativeAccessibilityTrackTreeViewItem(xui_widget widget, uint64_t
     native_node* item = xrtMapGetPtr(&b->node_ids, native_node_key(key, widget, id));
     if (!item) return;
     const bool enabled = xuiWidgetGetEffectiveEnabled(widget);
-    if (!(widget->iPendingStateChanges ? widget->bPendingStateOldEnabled : enabled))
-        before &= ~XUI_NATIVE_TREE_ITEM_ENABLED;
-    track_tree_item(item, before, tree_item_flags(widget, NULL, id, enabled));
+    const bool was_enabled = widget->iPendingStateChanges ? widget->bPendingStateOldEnabled : enabled;
+    track_tree_item_edit(item, before, tree_item_flags(widget, NULL, id, true), was_enabled, enabled);
 }
 
 void xuiInternalNativeAccessibilityTrackTreeViewItems(xui_widget widget, bool was_enabled)
@@ -3050,7 +3060,7 @@ void xuiInternalNativeAccessibilityTrackTreeViewItems(xui_widget widget, bool wa
         if (item->widget != widget || item->id == 1 || item->host) continue;
         unsigned before = tree_item_flags(widget, NULL, item->id, was_enabled);
         unsigned current = tree_item_flags(widget, NULL, item->id, enabled);
-        track_tree_item(item, before, current);
+        track_tree_item(item, before, current, false);
     }
 }
 
@@ -3069,7 +3079,7 @@ void xuiInternalNativeAccessibilityPublishTreeViewItems(xui_widget widget, const
             link = &item->next;
             continue;
         }
-        unsigned current = tree_item_flags(widget, NULL, item->id, enabled);
+        unsigned current = tree_item_flags(widget, NULL, item->id, true);
         if (!(current & XUI_NATIVE_TREE_ITEM_PRESENT)) {
             item = unlink_cached_node(b, link);
             if (!b->retired_tree_items) ++pending_tree_retire_bridges;
@@ -3081,8 +3091,8 @@ void xuiInternalNativeAccessibilityPublishTreeViewItems(xui_widget widget, const
         /* A surviving incarnation is kept even if it is collapsed or clipped.
          * Track its first old flags during this same pass. */
         link = &item->next;
-        if (notify) track_tree_item(item,
-            tree_item_flags(widget, old_model, item->id, was_enabled), current);
+        if (notify) track_tree_item_edit(item,
+            tree_item_flags(widget, old_model, item->id, true), current, was_enabled, enabled);
     }
 }
 

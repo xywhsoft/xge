@@ -23,9 +23,10 @@ enum action {
     REORDER_AND_CHANGE, REFRESH, COLLAPSE, UPDATE_COLLAPSED,
     ADAPTER_THEN_SETTER, SETTER_THEN_ADAPTER, DISABLE_PARENT, ENABLE_PARENT,
     MASKED_REFRESH, MASKED_SETTER, PULSE_PARENT, DISABLE_TREE, ENABLE_TREE,
-    REPLACE_ROW, READMIT_ROW, ADD_SCALE_ROWS, TIME_SCALE_UPDATES
+    REPLACE_ROW, READMIT_ROW, ADD_SCALE_ROWS, TIME_SCALE_UPDATES, MIX_ENABLED, SEED_LOCAL_MASK
 };
 enum row { FOLDER, WATCHED, DISABLED, ROW_COUNT };
+enum mixed_flags { ANCESTOR_ENABLED = 1, LOCAL_ENABLED = 2, LOCAL_FIRST = 4, ALSO_PUBLISH = 8 };
 enum { WATCHED_ID = 20, REPLACEMENT_ID = 21, DISABLED_ID = 30 };
 static const wchar_t tree_name[] = L"Batch state TreeView";
 static const wchar_t* const row_names[] = {L"Batch folder", L"Batch watched", L"Batch disabled"};
@@ -101,7 +102,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
     xui_call_scope_t scope = {0};
     switch (wp) {
     case CHECK_ROW: OK(xuiTreeViewSetNodeChecked(tree, WATCHED_ID, 1)); break;
-    case UNCHECK_ROW: OK(xuiTreeViewSetNodeChecked(tree, WATCHED_ID, 0)); break;
+    case UNCHECK_ROW:
+        OK(xuiTreeViewSetNodeChecked(tree, WATCHED_ID, 0));
+        model[WATCHED].bChecked = 0;
+        break;
     case CHECK_DISABLED: OK(xuiTreeViewSetNodeChecked(tree, DISABLED_ID, 1)); break;
     case UNCHECK_DISABLED: OK(xuiTreeViewSetNodeChecked(tree, DISABLED_ID, 0)); break;
     case DISABLE_ROW: OK(xuiTreeViewSetNodeEnabled(tree, WATCHED_ID, 0)); break;
@@ -157,6 +161,24 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
         break;
     case DISABLE_TREE: OK(xuiWidgetSetEnabled(tree, 0)); break;
     case ENABLE_TREE: OK(xuiWidgetSetEnabled(tree, 1)); break;
+    case SEED_LOCAL_MASK:
+        model[WATCHED].bEnabled = 0;
+        OK(xuiTreeViewSetNodeEnabled(tree, WATCHED_ID, 0));
+        break;
+    case MIX_ENABLED: {
+        const int ancestor_enabled = !!(lp & ANCESTOR_ENABLED), local_enabled = !!(lp & LOCAL_ENABLED);
+        OK(xuiCallScopeBegin(context, &scope));
+        if (lp & LOCAL_FIRST) OK(xuiTreeViewSetNodeEnabled(tree, WATCHED_ID, local_enabled));
+        OK(xuiWidgetSetEnabled(ancestor, ancestor_enabled));
+        if (!(lp & LOCAL_FIRST)) OK(xuiTreeViewSetNodeEnabled(tree, WATCHED_ID, local_enabled));
+        if (lp & ALSO_PUBLISH) {
+            model[WATCHED].bEnabled = local_enabled;
+            model[WATCHED].bChecked = 1;
+            OK(xuiTreeViewRefreshAdapter(tree));
+        }
+        OK(xuiCallScopeEnd(&scope));
+        break;
+    }
     case REPLACE_ROW:
         OK(xuiCallScopeBegin(context, &scope));
         /* A change is pending for the old identity, not for its same-name replacement. */
@@ -290,11 +312,16 @@ static void check(const char* label, int pass)
     printf("%s: %s\n", label, pass ? "PASS" : "FAIL");
 }
 
-static DWORD_PTR step(HWND window, enum action action)
+static DWORD_PTR step_with(HWND window, enum action action, LPARAM value)
 {
     DWORD_PTR result = 0;
-    REQUIRE(SendMessageTimeoutW(window, STEP, action, 0, SMTO_ABORTIFHUNG, 10000, &result) && result);
+    REQUIRE(SendMessageTimeoutW(window, STEP, action, value, SMTO_ABORTIFHUNG, 10000, &result) && result);
     return result;
+}
+
+static DWORD_PTR step(HWND window, enum action action)
+{
+    return step_with(window, action, 0);
 }
 
 typedef struct expected_event {
@@ -440,6 +467,55 @@ static void scale_client(HWND window, IUIAutomation* ui, IUIAutomationElement* r
     IUIAutomationTreeWalker_Release(walker);
 }
 
+static void mixed_enabled(HWND window, IUIAutomationElement* watched, IUIAutomationElement* disabled,
+    const runtime_id ids[ROW_COUNT])
+{
+    const expected_event off[] = {ENABLED(WATCHED, 0)}, on[] = {ENABLED(WATCHED, 1)};
+    const expected_event toggled[] = {TOGGLE(WATCHED, On)}, untoggled[] = {TOGGLE(WATCHED, Off)};
+    const struct {
+        const char* label;
+        int ancestor, local, expected;
+    } cases[] = {
+        {"both disabled", 0, 0, 0}, {"both enabled", 1, 1, 1},
+        {"mask transfers from ancestor to row", 1, 0, -1},
+        {"mask transfers from row to ancestor", 0, 1, -1}
+    };
+    for (int local_first = 0; local_first <= 1; ++local_first) {
+        const int order = local_first ? LOCAL_FIRST : 0;
+        for (unsigned i = 0; i < COUNT(cases); ++i) {
+            if (i == 2) {
+                step(window, DISABLE_PARENT);
+                report("mixed enabled: seed ancestor mask", ids, off, COUNT(off));
+            }
+            char label[128];
+            snprintf(label, sizeof(label), "mixed enabled (%s): %s",
+                local_first ? "row first" : "ancestor first", cases[i].label);
+            step_with(window, MIX_ENABLED, order | (cases[i].ancestor ? ANCESTOR_ENABLED : 0) |
+                (cases[i].local ? LOCAL_ENABLED : 0));
+            const int expected = cases[i].expected;
+            report(label, ids, expected < 0 ? NULL : expected ? on : off, expected >= 0);
+            snprintf(label, sizeof(label), "mixed enabled (%s): retained state after %s",
+                local_first ? "row first" : "ancestor first", cases[i].label);
+            check(label, row_semantics(watched, ids[WATCHED], cases[i].ancestor && cases[i].local, 1) &&
+                row_semantics(disabled, ids[DISABLED], 0, 1));
+        }
+        step(window, ENABLE_PARENT);
+        report("mixed enabled: reset ancestor mask", ids, on, COUNT(on));
+
+        step(window, SEED_LOCAL_MASK);
+        report("mixed enabled + publication: seed local mask", ids, off, COUNT(off));
+        step_with(window, MIX_ENABLED, order | LOCAL_ENABLED | ALSO_PUBLISH);
+        report(local_first ? "mixed enabled + publication (row first): Toggle only" :
+            "mixed enabled + publication (ancestor first): Toggle only", ids, toggled, COUNT(toggled));
+        check("mixed enabled + publication leaves retained row disabled and checked",
+            row_state(watched, ids[WATCHED], 0, ToggleState_On, 1) && row_semantics(disabled, ids[DISABLED], 0, 1));
+        step(window, ENABLE_PARENT);
+        report("mixed enabled + publication: reset ancestor mask", ids, on, COUNT(on));
+        step(window, UNCHECK_ROW);
+        report("mixed enabled + publication: reset checked state", ids, untoggled, COUNT(untoggled));
+    }
+}
+
 static int event_client(HWND window, IUIAutomation* ui, IUIAutomationElement* root)
 {
     IUIAutomationElement* items[ROW_COUNT];
@@ -540,6 +616,8 @@ static int event_client(HWND window, IUIAutomation* ui, IUIAutomationElement* ro
     check("tree reenable restores only the locally enabled leaf",
         row_state(watched, ids[WATCHED], 1, ToggleState_Off, 1) &&
         row_semantics(disabled, ids[DISABLED], 0, 1));
+
+    mixed_enabled(window, watched, disabled, ids);
 
     step(window, REPLACE_ROW);
     report("same-scope retirement drops the pending change, notifies neither identity", ids, NULL, 0);
