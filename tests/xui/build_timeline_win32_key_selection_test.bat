@@ -23,6 +23,8 @@ set "TEST=%OUT_DIR%\xui_timeline_win32_key_selection_test.exe"
 if errorlevel 1 goto failed
 "%TEST%"
 if errorlevel 1 goto failed
+"%TEST%" --focus-only
+if errorlevel 1 goto failed
 "%TEST%" --context-menu
 set "RESULT=%ERRORLEVEL%"
 popd

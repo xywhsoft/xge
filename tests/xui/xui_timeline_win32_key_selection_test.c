@@ -418,7 +418,9 @@ cleanup:
 	return status;
 }
 
-static int run(HWND window, int menu_only)
+static int keyboard_focus_only(HWND window, xui_context context, xui_widget timeline);
+
+static int run(HWND window, int menu_only, int focus_only)
 {
 	const xui_timeline_view_desc_t desc = {.iSize=sizeof(desc), .iFrameCount=LAST + 1,
 		.fLayerHeaderWidth=HEADER, .fFrameWidth=CELL, .fRowHeight=20, .fRulerHeight=24};
@@ -434,6 +436,10 @@ static int run(HWND window, int menu_only)
 		OK(xuiSetRootWidget(context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	REQUIRE(OK(xuiTimeLineViewCreate(context, &timeline, &desc)) && OK(xuiWidgetAddChild(root, timeline)) &&
 		OK(xuiWidgetSetRect(timeline, (xui_rect_t){20, 20, TIMELINE_WIDTH, 130})) && OK(xuiLayout(context)));
+	if (focus_only) {
+		status = keyboard_focus_only(window, context, timeline);
+		goto cleanup;
+	}
 	if (menu_only) {
 		status = keyboard_context_menu(window, context, timeline);
 		goto cleanup;
@@ -485,13 +491,42 @@ cleanup:
 	return status;
 }
 
-typedef struct native_run { int result, menu_only; } native_run;
+static int keyboard_focus_only(HWND window, xui_context context, xui_widget timeline)
+{
+	int checks = 0, failures = 0, calls = 0;
+	float x = -1, y = -1;
+
+	REQUIRE(OK(xuiTimeLineViewAddLayer(timeline, "Track", NULL)) && OK(xuiLayout(context)));
+	REQUIRE(OK(xuiTimeLineViewSelectFrame(timeline, 0, 2, 1)) &&
+		OK(xuiTimeLineViewSetCurrentFrame(timeline, 70)) && OK(xuiTimeLineViewSetOffset(timeline, 0, 0)) &&
+		OK(xuiTimeLineViewSetSelectionChange(timeline, on_selection, &calls)));
+	int selection = xuiTimeLineViewGetSelectionChangeCount(timeline);
+	int playhead = xuiTimeLineViewGetCurrentFrameChangeCount(timeline);
+	REQUIRE(xuiGetFocusWidget(context) == NULL && send_key(window, context, VK_TAB, 0x0f, 0, 0));
+	CHECK(xuiGetFocusWidget(context) == timeline);
+	CHECK(OK(xuiTimeLineViewGetOffset(timeline, &x, &y)) && x == 0 && y == 0);
+	CHECK(xuiTimeLineViewGetCurrentFrame(timeline) == 70 && xuiTimeLineViewGetCurrentFrameChangeCount(timeline) == playhead);
+	CHECK(xuiTimeLineViewIsFrameSelected(timeline, 0, 2) && xuiTimeLineViewGetSelectionCount(timeline) == 1 &&
+		xuiTimeLineViewGetSelectionChangeCount(timeline) == selection && calls == 0);
+	printf("Private HWND Tab: offsets=(%.0f,%.0f), playhead delta=%d, selection delta=%d, callbacks=%d\n",
+		x, y, xuiTimeLineViewGetCurrentFrameChangeCount(timeline) - playhead,
+		xuiTimeLineViewGetSelectionChangeCount(timeline) - selection, calls);
+	REQUIRE(send_key(window, context, VK_RIGHT, 0x14d, 0, 0));
+	CHECK(xuiTimeLineViewGetCurrentFrame(timeline) == 71 && xuiTimeLineViewGetCurrentFrameChangeCount(timeline) == playhead + 1);
+	CHECK(xuiTimeLineViewGetSelectionChangeCount(timeline) == selection && calls == 0);
+	printf("Private HWND focus-only keyboard: %d/%d assertions passed\n", checks - failures, checks);
+	return failures != 0;
+cleanup:
+	return 2;
+}
+
+typedef struct native_run { int result, menu_only, focus_only; } native_run;
 
 static int frame(void* user)
 {
 	native_run* test = user;
 	HWND window = xgePlatformNativeHandle();
-	if (window && IsWindow(window)) test->result = run(window, test->menu_only);
+	if (window && IsWindow(window)) test->result = run(window, test->menu_only, test->focus_only);
 	xgeQuit();
 	return XGE_OK;
 }
@@ -501,8 +536,9 @@ int main(int argc, char** argv)
 	const xge_desc_t desc = {.iWidth=WIDTH, .iHeight=HEIGHT, .iFlags=XGE_INIT_OFFSCREEN,
 		.iRunMode=XGE_RUN_GAME_LOOP, .sTitle="TimelineView keyboard and pointer selection test"};
 	char name[64];
-	native_run test = {.result = 2, .menu_only = argc == 2 && strcmp(argv[1], "--context-menu") == 0};
-	if (argc != 1 && !test.menu_only) return 2;
+	native_run test = {.result = 2, .menu_only = argc == 2 && strcmp(argv[1], "--context-menu") == 0,
+		.focus_only = argc == 2 && strcmp(argv[1], "--focus-only") == 0};
+	if (argc != 1 && !test.menu_only && !test.focus_only) return 2;
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	snprintf(name, sizeof(name), "XUI-TimelineView-Selection-%lu", GetCurrentProcessId());
 	HDESK desktop = CreateDesktopA(name, NULL, NULL, 0, GENERIC_ALL, NULL);
