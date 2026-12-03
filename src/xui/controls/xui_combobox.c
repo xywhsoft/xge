@@ -1316,6 +1316,33 @@ static int __xuiComboBoxInputText(xui_widget pInput, const xui_event_t* pEvent, 
 	return pData->onInputText != NULL ? pData->onInputText(pInput, pEvent, pData->pInputTextUser) : XUI_OK;
 }
 
+static int __xuiComboBoxPageMenu(xui_widget pMenu, const xui_combobox_data_t* pData, int iStep)
+{
+	int iCurrent = xuiMenuGetHoverIndex(pMenu);
+	int iTarget = iCurrent;
+	int i;
+	float fPage;
+	float fCurrentY;
+
+	if ( !__xuiComboBoxItemEnabled(pData, iCurrent) ) {
+		iTarget = __xuiComboBoxFindEnabled(pData, iStep > 0 ? -1 : pData->iItemCount, iStep);
+	} else {
+		fPage = xuiPopupGetViewportRect(xuiMenuGetPopupWidget(pMenu)).fH;
+		fCurrentY = xuiMenuGetItemRect(pMenu, iCurrent).fY;
+		/* Use row positions so disabled rows and separators still take space.
+		 * Cross a larger gap if needed, but never wrap at the list boundary. */
+		for ( i = iCurrent + iStep; i >= 0 && i < pData->iItemCount; i += iStep ) {
+			if ( !__xuiComboBoxItemEnabled(pData, i) ) continue;
+			if ( (xuiMenuGetItemRect(pMenu, i).fY - fCurrentY) * iStep > fPage ) {
+				if ( iTarget == iCurrent ) iTarget = i;
+				break;
+			}
+			iTarget = i;
+		}
+	}
+	return iTarget == iCurrent ? XUI_OK : xuiMenuSetHoverIndex(pMenu, iTarget);
+}
+
 static int __xuiComboBoxMenuKeyDown(xui_widget pMenu, const xui_event_t* pEvent, void* pUser)
 {
 	xui_widget pCombo = (xui_widget)pUser;
@@ -1342,6 +1369,11 @@ static int __xuiComboBoxMenuKeyDown(xui_widget pMenu, const xui_event_t* pEvent,
 		if ( __xuiComboBoxToggleKey(pEvent) ) {
 			if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
 			iRet = xuiComboBoxClose(pCombo);
+			if ( iRet != XUI_OK ) return iRet;
+			return XUI_EVENT_DISPATCH_STOP;
+		}
+		if ( pEvent->iModifiers == 0u && (pEvent->iKey == XUI_KEY_PAGE_UP || pEvent->iKey == XUI_KEY_PAGE_DOWN) ) {
+			iRet = __xuiComboBoxPageMenu(pMenu, pData, pEvent->iKey == XUI_KEY_PAGE_DOWN ? 1 : -1);
 			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
 		}
