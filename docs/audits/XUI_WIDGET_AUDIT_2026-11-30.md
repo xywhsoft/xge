@@ -1842,3 +1842,21 @@ Windows 集成发布 DLL 从提交快照重编 4 个生产翻译单元，6,576 �
 Ubuntu/WSL 默认发布库编译成功；PropertyGrid 编辑状态 370/370，TableView 列可见性 198/198、上下文菜单定位回归通过。索引内部测试不能直接链接发布 DLL 的隐藏符号，未计入 Linux 通过项；FileDialog 导航探针和 TableView 的 UIA 查询均仅在 Windows 验证。
 
 完整控件级验收仍为 **44/66**。TableView 尚无实体读屏或远处冷查询预算；FileDialog 的网络位置与文件系统故障仍有待核查；PropertyGrid 这次没有覆盖调试分配器故障注入或所有编辑器类型。
+
+## 第一百二十一批：消息选区、树菜单与工作流摘要
+
+两个子智能体分别负责 TreeView 和 Workflow；主线负责 MessageList 及集成验证。对照为第 120 批 `c2a49334` 的 Windows 发布 DLL。
+
+| 控件 | 缺陷与修复 | 对照验证 |
+| --- | --- | --- |
+| MessageList | Windows UIA 列表行选择不再把同一列表中被高亮的正文、内嵌表格单元格当成外层选中项。容器直接解析当前行，仅计入在它之前展开的嵌入文档跨度；行的添加、移除和切换遵循可为空的单选，不改原有文本选取和复制语义。自定义提供器仍走通用路径。 `b8a948ca` | [私有桌面 UIA 探针](../../tests/xui/build_message_list_win32_selection_test.bat) 同一 EXE 三轮旧版各 9 处失败、新版各无失败。旧版在正文高亮同时选中另一行时返回两项，取消外层选择后仍误报内嵌单元格；新版分别返回一项和零项。验证折叠后保留行身份、原有可复制的单元格内容、冲突选择规则、禁用及提供器换绑。 |
+| TreeView | 右键先完成行选择；如果选择回调转移焦点、隐藏或禁用树，取消随后对旧目标的菜单请求。保留提交的选择及正常右键、选中时重排节点的行为。 `c6a378f4` | [Win32 菜单探针](../../tests/xui/xui_tree_view_win32_context_test.c) 同一 EXE 各两轮，旧版三种场景各错误触发一次菜单回调，候选版均为零，选择仍各触发一次；恢复后普通右击通过。21 项定向回归通过，含进程外 UIA、16,384 节点选区和两种 1,024 轮稀疏身份/退役用例。 |
+| Workflow | 节点卡片的字段或整段摘要达到字节上限时，复用 XUI 的 UTF-8 截断工具去掉尾端的半个字符；不改字段或摘要容量，也不裁剪配置原值。 `be401734` | [组件绘制探针](../../tests/xui/build_workflow_widget_test.bat) 同一 EXE 2/4 → 4/4，同时校验存储摘要和提交给画布的文本。复现点分别是四字节字符在字段末尾被截断、三字节字符在总摘要末尾被截断；恰好符合容量和短 ASCII 的文本未变。六项伴随回归通过，含 Win32 捕获 90/90。 |
+
+MessageList 按 [Microsoft Selection](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingselection) 和 [SelectionItem](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingselectionitem) 的容器／项语义修正行选择。该路径不再为选区枚举所有消息行，但首次访问有嵌入文档的长列表时，仍可能投影当前行之前的文档。它也没有优化一般的 UIA 后代遍历：包含 4,096 行的初版夹具在两版都会在定位远端行的准备阶段触发私有桌面超时，最终探针用 24 行隔离并验证选区语义，不将该探针作为大列表基准。
+
+Windows 集成发布 DLL 从提交快照重编 4 个生产翻译单元，6,576 个命名导出及序号不变；变更单元通过 `UI_MIN` 及关闭本批控件和依赖它们的 FileDialog 两组裁剪编译。集成矩阵最终 **312/312**（首轮 **311/312**）。首轮 DocumentView 有一项 `Shift+Tab` 的原生焦点通知断言失败，直接查询的焦点正确；保留首跑记录，原断言及同一 EXE 不变，串行复跑中上批与本批 DLL 各通过三轮，未定位到首轮通知异常的原因。原生弹层矩阵核验 1,280 张图像。
+
+Ubuntu/WSL 默认发布库编译成功，33 个翻译单元重编、113 个复用。Workflow 的四种摘要、TreeView 的大树滚入与回调换树、MessageList 的内嵌文档无障碍滚入均通过；未验证 Linux 原生辅助技术。编译器仍在未触及的 Widget 所有权诊断和 Workflow 根生命周期路径发出警告。
+
+完整控件级验收仍为 **44/66**。MessageList 的长列表 UIA 后代遍历与细粒度选区事件尚未验证；TreeView 的同宿主多树缓存扫描预算、混合 DPI 和实体读屏未验收；Workflow 尚未核查原生字形像素、进程外 UIA 及分配器故障注入。
