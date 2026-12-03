@@ -1878,3 +1878,23 @@ Windows 集成发布 DLL 从提交快照重编 4 个生产翻译单元，6,576 �
 Ubuntu/WSL 默认发布库编译成功，合并源码的 Input 和 Menu 模型回归，以及 MessageList 内嵌文档滚入、排序、身份和变更回归均通过。未使用实体输入法或 Linux 原生辅助技术客户端。
 
 完整控件级验收仍为 **44/66**。MessageList 仍缺细粒度原生选区事件及密集内嵌文档的开销证据；单行 Input 本次用注入 IME 和绘制代理验证，实体输入法及像素结果未验证；Menu 此次未验证批量替换、混合 DPI 和实体读屏。
+
+## 第一百二十三批：时间轴跳帧、目录访问与下拉布局
+
+两个子智能体分别负责 FileDialog 和 ComboBox；主线负责 TimelineView 及集成验证。对照为第 122 批 `5144f219` 的 Windows 发布 DLL。
+
+| 控件 | 缺陷与修复 | 对照验证 |
+| --- | --- | --- |
+| TimelineView | 现有节点模型只暴露轨道和一个活动帧，UIA 客户端不能直接跳到任意帧。根节点现用 RangeValue 表达可设置的播放头，按显示帧号从 1 计数。复用现有帧变更许可和滚入逻辑，不枚举空帧，不改变轨道或帧范围选区。拒绝越界、非整数、禁用以及被回调拒绝或覆盖的请求。 `52a4f56a` | [进程外播放头探针](../../tests/xui/build_timeline_win32_accessibility_test.bat) 的 `--range-value` 模式旧版没有该接口，候选版 23/23；常规模式在两版均 33/33。覆盖百万帧末端、活动帧退役、范围收缩后值和上限通知、无变化不通知、150% 虚拟 DPI 及回调换绑。 |
+| FileDialog | 地址对应的目录存在但不可枚举时，Enter 原来会把后端错误冒泡成输入分发失败。现在显示地址错误并保留旧列表、选择及文件名草稿；恢复访问可重试。直接调用设置目录 API 仍返回后端失败。 `0bae1e10` | [ACL 地址探针](../../tests/xui/build_file_dialog_win32_navigation_enter_test.bat) 的 `--inaccessible-address` 模式用本地 Windows ACL 复现，旧版 26/28、新版 28/28。原有 87 项导航和十个伴随套件均通过。未使用实时 UNC 或 SMB。 |
+| ComboBox | 改变展开中的弹层高度、高度上限或行高时，之前完整可见的键盘高亮会被滚出视口。重排后滚入同一个高亮项；不反向覆盖用户刻意的滚动，也不提交选项或关闭弹层。 `3278a3db` | [动态布局探针](../../tests/xui/build_combobox_win32_page_keys_test.bat) 的 `--live-geometry` 模式用同一 EXE 在两版各跑三轮，146/149 → 149/149；完整分页探针 905/908 → 908/908。模型、Win32 提交 317/317 和注入 IME 146/146 均在两版通过。 |
+
+TimelineView 使用标准 [UIA RangeValue 模式](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingrangevalue)，没有另设连续值制或分页步长。探针关闭 [UIA 客户端的默认自动聚焦](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation2-put_autosetfocus)，以独立核查提供器不会主动抢焦点；夹具在专用宿主线程退出后关闭私有桌面，避免两版原本偶发的清理错误。
+
+TimelineView 的控件级证据：Win32 键鼠选区、上下文菜单及 Tab 焦点通过，播放头边缘抓取、松手和尺寸变化期间的边界限制通过；诊断模式验证远处内部帧的完整可见矩形及屏幕命中。Windows 的模型与 Win32 两种条带采样各为 0/768 命中偏差。生命周期验证覆盖选择回调中销毁控件、绘制期间销毁、许可回调中收缩或替换时间轴和保留 UIA 句柄退役。稀疏 UIA 模型在一亿帧的场景仍只投影四个节点。不逐帧暴露 UIA 元素是有意设计：轨道和活动帧可导航，RangeValue 可跳到任意合法帧，轨道选区与帧范围仍彼此独立。实现复用了已有播放头许可、滚入和范围属性发布代码，没有为每帧新增状态或独立的跳转逻辑。
+
+Windows 集成发布 DLL 按上批配置重编本批四个生产翻译单元并重链接，6,576 个命名导出及序号不变；变更单元通过 `UI_MIN` 和关闭 TimelineView／FileDialog 的裁剪编译。矩阵首轮 **312/316**，保留首轮并按同一 EXE 串行对照后为 **315/316**。FlowGraph 框选和 Chart 选区通知在两版各三轮通过；弹层图像矩阵首轮超时，单独对照两版各验证 1,280 张图像。时间轴既有焦点／选区通知没有按一次通过计入最终数字。
+
+Ubuntu/WSL 默认发布库编译成功，TimelineView 模型、播放头回调重入和 ComboBox 模型通过，TimelineView 条带命中 0/768 偏差。另用启用 `XRT_MODULE_MEMORY_DEBUG` 的诊断库通过 `timeline_values`，涵盖值引用的分配失败回滚、替换、释放与析构重入。未验证 Linux 原生辅助技术、实体读屏、实体跨屏 DPI 或实体输入法。
+
+完整控件级验收仍为 **44/66**。TimelineView 的新增值通知和直接状态查询通过，但既有进程外焦点／选区通知仍不稳定：用同一 EXE 串行重跑，旧版和候选版均只有 1/3 完整通过，另外两轮两版均有通知断言失败或客户端超时。保留为专项，不能据此确认事件投递稳定，也未确定延迟原因。FileDialog 的实时 UNC／SMB 和 ComboBox 的实体 IME、跨屏 DPI 仍缺少覆盖。
