@@ -11,6 +11,9 @@
 #define CHILD FIXTURE "\\child"
 #define MISSING FIXTURE "\\missing"
 #define DRAFT "draft"
+#define OLD_NAME "old.txt"
+#define REPLACEMENT "replacement.txt"
+#define SAVE_NAME "new-save"
 
 enum { WIDTH = 900, HEIGHT = 620, ENTER_SCAN = 0x1c, KEYPAD = 0x100 };
 
@@ -207,9 +210,56 @@ cleanup:
 	if (dialog) xuiFileDialogDestroy(dialog);
 }
 
+static int create_empty_file(const char* path)
+{
+	HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (file == INVALID_HANDLE_VALUE) return 0;
+	CloseHandle(file);
+	return 1;
+}
+
+static void reopen_name(const fixture_t* f, int mode)
+{
+	xui_file_dialog dialog = NULL;
+	result_t log = {0};
+	int save = mode == XUI_FILE_DIALOG_MODE_SAVE_FILE;
+	const char* replacement = save ? SAVE_NAME : REPLACEMENT;
+	const char* expected = save ? CHILD "\\" SAVE_NAME ".txt" : CHILD "\\" REPLACEMENT;
+	const xui_file_dialog_desc_t initial = {.iSize = sizeof(initial), .iMode = mode, .bModal = 1,
+		.sInitialDir = CHILD, .sFilter = "Text|*.txt", .onResult = on_result, .pResultUser = &log};
+	const xui_file_dialog_desc_t reuse = {.iSize = sizeof(reuse), .iMode = mode, .bModal = 1,
+		.sFileName = replacement, .onResult = on_result, .pResultUser = &log};
+	REQUIRE(OK(xuiFileDialogShow(f->context, &dialog, &initial)) && OK(xuiLayout(f->context)));
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	xui_widget window = xuiFileDialogGetWindowWidget(dialog);
+	REQUIRE(xuiFileDialogGetEntryCount(dialog) == 2 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), OLD_NAME));
+	REQUIRE(tab_to(f, list) && tap(f, VK_DOWN, 0x150));
+	REQUIRE(xuiListViewGetSelected(list) == 0 && !strcmp(xuiInputGetText(name), OLD_NAME));
+	REQUIRE(OK(xuiFileDialogSetOpen(dialog, 0)) && OK(xuiFileDialogShow(f->context, &dialog, NULL)));
+	CHECK(pending(dialog, &log) && xuiFileDialogGetWindowWidget(dialog) == window &&
+		xuiListViewGetSelected(list) == 0 && !strcmp(xuiInputGetText(name), OLD_NAME));
+	REQUIRE(OK(xuiFileDialogSetOpen(dialog, 0)) && OK(xuiFileDialogShow(f->context, &dialog, &reuse)) &&
+		OK(xuiLayout(f->context)));
+	CHECK(pending(dialog, &log) && xuiFileDialogGetWindowWidget(dialog) == window &&
+		!strcmp(xuiFileDialogGetDirectory(dialog), CHILD) && !strcmp(xuiInputGetText(name), replacement));
+	CHECK(xuiGetFocusWidget(f->context) == (save ? name : list));
+	int selected = xuiListViewGetSelected(list);
+	CHECK(selected == -1);
+	REQUIRE(tab_to(f, name) && tap(f, VK_RETURN, ENTER_SCAN));
+	xui_msgbox overwrite = xuiFileDialogGetOverwriteMsgBox(dialog);
+	printf("reopen %s with '%s': selected=%d overwrite=%d callbacks=%d path='%s'\n",
+		save ? "Save" : "Open", replacement, selected, overwrite && xuiMsgBoxIsOpen(overwrite), log.count, log.path);
+	CHECK(!xuiFileDialogIsOpen(dialog) && !overwrite && log.count == 1 && log.code == XUI_FILE_DIALOG_RESULT_OK &&
+		!strcmp(log.path, expected) && !strcmp(xuiFileDialogGetResultPath(dialog), expected));
+cleanup:
+	if (dialog) xuiFileDialogDestroy(dialog);
+}
+
 static int frame(void* user)
 {
 	(void)user;
+	int owns_old = 0, owns_replacement = 0;
 	xui_test_proxy_state_t proxy;
 	xui_widget root;
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
@@ -224,9 +274,15 @@ static int frame(void* user)
 	retry_address(&f, KEYPAD | ENTER_SCAN);
 	places_enter(&f);
 	selected_place_enter(&f);
+	REQUIRE((owns_old = create_empty_file(CHILD "\\" OLD_NAME)));
+	REQUIRE((owns_replacement = create_empty_file(CHILD "\\" REPLACEMENT)));
+	reopen_name(&f, XUI_FILE_DIALOG_MODE_OPEN_FILE);
+	reopen_name(&f, XUI_FILE_DIALOG_MODE_SAVE_FILE);
 	CHECK(xgeInputEventPendingCount() == 0);
 cleanup:
 	if (f.context) xuiDestroy(f.context);
+	if (owns_replacement) DeleteFileA(CHILD "\\" REPLACEMENT);
+	if (owns_old) DeleteFileA(CHILD "\\" OLD_NAME);
 	xgeQuit();
 	return XGE_OK;
 }

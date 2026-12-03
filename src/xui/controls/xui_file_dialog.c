@@ -1213,15 +1213,16 @@ static int __xuiFileDialogSetNameText(xui_file_dialog pDialog, const char* sText
 	return iRet;
 }
 
-static void __xuiFileDialogClearSelection(xui_file_dialog pDialog)
+static int __xuiFileDialogClearSelection(xui_file_dialog pDialog)
 {
 	if ( !__xuiFileDialogValid(pDialog) ) {
-		return;
+		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pDialog->iSelectedEntry = -1;
 	if ( pDialog->pFileList != NULL ) {
-		(void)xuiListViewSetSelected(pDialog->pFileList, -1);
+		return xuiListViewSetSelected(pDialog->pFileList, -1);
 	}
+	return XUI_OK;
 }
 
 static int __xuiFileDialogSetSelectedName(xui_file_dialog pDialog, int iIndex)
@@ -2249,7 +2250,7 @@ static void __xuiFileDialogNameChange(xui_widget pWidget, const char* sText, voi
 	(void)sText;
 	if ( __xuiFileDialogValid(pDialog) ) {
 		if ( !pDialog->bInternalNameChange ) {
-			__xuiFileDialogClearSelection(pDialog);
+			(void)__xuiFileDialogClearSelection(pDialog);
 		}
 	}
 	XUI_FILE_DIALOG_VOID_CHECK(xuiInputSetError(pWidget, 0));
@@ -3314,8 +3315,12 @@ XUI_API int xuiFileDialogShow(xui_context pContext, xui_file_dialog* ppDialog,
 	/* A directory change clears the old open-file name. Install the new name after it. */
 	if ( pDesc->sInitialDir != NULL )
 		iRet = __xuiFileDialogShowState(pDialog, 0, xuiFileDialogSetDirectory(pDialog, pDesc->sInitialDir));
-	if ( iRet == XUI_OK && sNewFileName != NULL )
+	if ( iRet == XUI_OK && sNewFileName != NULL ) {
 		iRet = __xuiFileDialogShowState(pDialog, 0, __xuiFileDialogSetNameText(pDialog, sNewFileName));
+		/* A filename supplied for the new session takes priority over the old row. */
+		if ( iRet == XUI_OK )
+			iRet = __xuiFileDialogShowState(pDialog, 0, __xuiFileDialogClearSelection(pDialog));
+	}
 	if ( iRet != XUI_OK ) {
 		if ( sNewFileName != NULL ) xrtFree(sNewFileName);
 		XUI_FILE_DIALOG_STATUS_RETURN(iRet);
