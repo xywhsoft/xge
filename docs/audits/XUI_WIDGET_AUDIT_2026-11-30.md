@@ -1802,3 +1802,25 @@ Windows 集成发布 DLL 重编 7 个生产翻译单元，6,576 个命名导出�
 Ubuntu/WSL 默认发布库重编 105 个生产翻译单元，复用 41 个。通过 Find 的 56 项回归、Terminal 和 TimelineView 模型、TimelineView 的跨度命中，以及私有 Xvfb 上 Rich、源码、可视和实时四种文档查找流程（合计 383 项）。Terminal 的旧测试源码在非 Windows 上对两个未使用变量保留警告，不影响产品库或用例执行。
 
 完整控件级验收仍为 **44/66**。Terminal 尚缺可读取原生选区的 TextPattern，未测真实系统剪贴板、ConPTY 或大选区复制预算。TimelineView 非当前帧及范围选择的原生语义、实体读屏和混合 DPI 仍待验证。Find 的暖态结论不覆盖其他编辑器的大文档预算。
+
+## 第一百一十九批：编辑器行边缘、弹层可见性与终端无障碍
+
+两个子智能体分别负责 CodeEdit 与 ComboBox；主线负责 Terminal 及集成验证。对照为第 118 批 `91e697c2` 的 Windows 发布 DLL。
+
+| 控件 | 缺陷与修复 | 对照验证 |
+| --- | --- | --- |
+| CodeEdit | 软折行的 Home／End 和带 Shift 的扩选以当前视觉行为目标；End 保留折行尾亲和性，重新计算垂直移动期望列，Ctrl+Home／End 仍到文档首尾。 `bd870bc6` | [Win32 软折行探针](../../tests/xui/build_code_edit_win32_wrap_keys_test.bat) 同一 EXE 的 32 项旧版失败 15、新版全过，另与私有桌面的原生多行 EDIT 对照。示例偏移 12 处 Home 0 → 11，End 24 → 14 且仍在当前视觉行。长行边栏裁剪、Padding、查找和通用编辑器回归通过。 |
+| ComboBox | 打开的下拉列表更换条目或启用状态后，滚入新高亮项；无变化的更新仍保留滚动。 `63c97541` | [Win32 翻页及动态列表探针](../../tests/xui/build_combobox_win32_page_keys_test.bat) 同一私有桌面 EXE 各跑三轮，旧版各失败 16／767，候选各 767／767。覆盖两种模式、Esc 保留草稿和文本选区、Enter 只提交一次；另有回焦、受控 IME、UIA 和 11 项迟到故障测试通过。新滚入操作自身未作故障注入。 |
+| Terminal | 复用共享的可撤销文本范围与滚动适配器，将终端输出作为只读文档暴露，支持文档、选区、可见文本、屏幕点、按范围滚动和设置选区。只在客户端实际读取时投影显示行；缓冲区变动后退役旧范围，光标移动或 SGR 设置不触发正文变更。 `c3f93897`、`0518dcba`、`cbea178c` | [Win32 UIA Text／Scroll 探针](../../tests/xui/build_terminal_win32_accessibility_test.bat) 同一 EXE 三轮最终集成版各 32／32；第 118 批缺两种模式，第 119 批首版三轮各因错误通知或范围失效失败 3 项。真实 UIA 客户端验证组合字与宽字符、矩形裁剪、按点取范围、行扩展、滚动、选中、禁用，以及输出改变和销毁前仍有效的范围。2,048 行历史冷读在一字节 XRT 限额下拒绝且无残留，重试成功，暖态 32 次核心范围读取无新增 XRT 分配。这不包含 COM 侧封送或全量取字的分配。 |
+
+Terminal 遵循 [Microsoft Text 和 TextRange 控件模式](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingtextandtextrange) 的单选、可见范围及可滚入语义。本批文本沿用现有复制的显示行分隔；未实现软折行逻辑段、流式历史增量索引。触及单元格的解析批次保守地使旧范围失效，活跃读屏在每批有正文写入后重查仍可能触发一次全量投影。独立进程外客户端在首版复现光标移动误报；用最终集成 DLL 确认选区存在时，仅移动光标不发通知、旧范围可读；追加正文、设置选区、竖向滚动各实收一次相应 UIA 通知，重复相同滚动不发。实体读屏、系统剪贴板和 ConPTY 未验收；CodeEdit 与 ComboBox 的实体 IME 和混合 DPI 仍待核查。
+
+最终矩阵中的 ComboBox 进程外 UIA 用例曾在全部查询和通知断言通过后，退出时切回原桌面失败。夹具改用专用 UIA 宿主线程，主线程等宿主退出后才关闭私有桌面；未改变产品或放松断言。这个顺序避开 [SetThreadDesktop](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setthreaddesktop) 对仍有窗口或钩子的线程限制，并满足 [CloseDesktop](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-closedesktop) 的句柄要求。修正后的同一 EXE 在第 118 批与最终 DLL 上各通过三次进程外、一次本地和一次模型验证；[常规测试入口](../../tests/xui/build_combobox_win32_accessibility_test.bat) 通过三个模式。 `9926af0b`
+
+Windows 集成发布 DLL 从提交快照重编 3 个生产翻译单元，6,576 个命名导出及序号不变。通过 `UI_MIN`、关闭 Terminal／TimelineView、关闭 CodeEdit 三组裁剪编译。三项定向探针均已接入常规 Windows 测试发现；Terminal 的 4 MiB 输出／20,000 行历史伴随回归也在最终集成 DLL 上通过。
+
+最终 Windows 矩阵确认 **310/310**（首轮 **307/310**，含中断后同一 DLL 续跑的 67 个入口）。ComboBox 的唯一异常是上述夹具退出；Find 和 FlowGraph 各有一项进程外通知未按时到达，直接查询的焦点或选区仍正确。原断言不变，串行复跑时最终 DLL 上两项各通过两轮；旧 DLL 的 Find 两轮通过，FlowGraph 一轮通过、一轮出现同类延迟。原始异常和重跑记录分别保留，未消除这些通知测试的偶发波动。矩阵包含 1,280 张原生弹层图像。
+
+Ubuntu/WSL 默认发布库重编 3 个翻译单元、复用 143 个。CodeEdit、ComboBox 和 Terminal 模型回归通过。光标误报修复后又重编 Terminal 并复跑其模型测试，仍通过；未作 Linux 原生可访问性客户端验证。
+
+完整控件级验收仍为 **44/66**。Terminal 已补上第 118 批记录的 Windows TextPattern／ScrollPattern 缺口，但持续输出时的原生文本查询成本、实体读屏及平台间覆盖仍待验证。
