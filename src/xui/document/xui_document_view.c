@@ -911,6 +911,13 @@ static int doc_view_hit_test(doc_view_data* v, double x, double y, xui_doc_posit
     content = xuiWidgetGetContentRect(v->widget);
     return xuiDocumentRendererHitTest(v->renderer, x - content.fX + v->scroll_x, y - content.fY + v->scroll_y, position);
 }
+static int doc_view_drag_hit(doc_view_data* v, xui_rect_t content, double x, double y,
+    xui_doc_position_t* hit)
+{
+    x = fmin(fmax(x, content.fX), content.fX + fmax(0, content.fW - 1));
+    y = fmin(fmax(y, content.fY), content.fY + fmax(0, content.fH - 1));
+    return doc_view_hit_test(v, x, y, hit);
+}
 XUI_API int xuiDocumentViewHitTest(xui_widget widget, double x, double y, xui_doc_position_t* position)
 {
     return doc_view_hit_test(doc_view_get(widget), x, y, position);
@@ -1444,6 +1451,7 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
                 }
             }
             v->dragging = 1; v->drag_pointer_active = 0;
+            v->drag_pointer_x = x; v->drag_pointer_y = y;
             v->pending_edit_events |= 2;
         }
         xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER |
@@ -1480,11 +1488,7 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
             xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
             return XUI_EVENT_DISPATCH_STOP;
         }
-        {
-            double x = fmin(fmax(v->drag_pointer_x, content.fX), content.fX + fmax(0, content.fW - 1));
-            double y = fmin(fmax(v->drag_pointer_y, content.fY), content.fY + fmax(0, content.fH - 1));
-            result = xuiDocumentViewHitTest(widget, x, y, &hit);
-        }
+        result = doc_view_drag_hit(v, content, v->drag_pointer_x, v->drag_pointer_y, &hit);
         if (result == XUI_OK) { v->selection.tCaret = hit; v->pending_edit_events |= 2; }
         v->pressed_node = 0; xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER |
             (v->renderer->mode == XUI_DOC_LIVE_MARKDOWN ? XUI_WIDGET_DIRTY_LAYOUT : 0)); return XUI_EVENT_DISPATCH_STOP;
@@ -1492,13 +1496,13 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
     if (event->iType == XUI_EVENT_POINTER_UP) {
         uint64_t pressed = v->pressed_node;
         int table_result = XUI_OK;
+        double x = event->fX - world.fX, y = event->fY - world.fY;
         if (is_base_view && event->iButton && event->iButton != XUI_POINTER_BUTTON_LEFT)
             return XUI_OK;
         if (!doc_view_pointer_matches(v, event)) return XUI_OK;
         if (v->table_selecting && v->table_selection.iTableId) {
             xui_doc_cell_hit_t cell = {0}; cell.iSize = sizeof(cell);
-            if (xuiDocumentViewHitTestCell(widget, event->fX - world.fX,
-                event->fY - world.fY, &cell) == XUI_OK &&
+            if (xuiDocumentViewHitTestCell(widget, x, y, &cell) == XUI_OK &&
                 cell.iTableId == v->table_anchor.iTableId)
                 doc_view_table_drag(v, &cell);
             table_result = doc_table_expand_selection(v->renderer->snapshot->state,
@@ -1509,12 +1513,29 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
                 memset(&v->table_selection, 0, sizeof(v->table_selection));
             v->pending_edit_events |= 2;
             xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+        } else if (is_base_view && v->dragging && !v->table_selecting &&
+            (x != v->drag_pointer_x || y != v->drag_pointer_y)) {
+            /* Button-up may be the only event carrying the final drag point. */
+            result = doc_view_drag_hit(v, xuiWidgetGetContentRect(widget), x, y, &hit);
+            if (!doc_view_data_alive(widget, v) || !doc_view_pointer_matches(v, event))
+                return XUI_EVENT_DISPATCH_STOP;
+            if (result == XUI_OK) {
+                const xui_doc_position_t* caret = &v->selection.tCaret;
+                int moved = hit.iKind != caret->iKind || hit.iNodeId != caret->iNodeId ||
+                    hit.iOffset != caret->iOffset;
+                if (moved) pressed = 0;
+                if (moved || hit.iAffinity != caret->iAffinity) {
+                    v->selection.tCaret = hit;
+                    v->pending_edit_events |= 2;
+                    xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER |
+                        (v->renderer->mode == XUI_DOC_LIVE_MARKDOWN ? XUI_WIDGET_DIRTY_LAYOUT : 0));
+                }
+            } else pressed = 0;
         }
         doc_view_cancel_pointer(v, !v->replaying_input);
         if (!doc_view_data_alive(widget, v)) return XUI_EVENT_DISPATCH_STOP;
         if (table_result != XUI_OK) return table_result;
         if (pressed && (v->onActivateOwned || v->desc.onActivate)) {
-            double x = event->fX - world.fX, y = event->fY - world.fY;
             result = doc_view_hit_test(v, x, y, &hit);
             if (result == XUI_OK && doc_view_activation_node(v, is_base_view, x, y, hit.iNodeId) == pressed) {
                 xui_document_snapshot retained = v->renderer->snapshot;
