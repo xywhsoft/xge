@@ -1815,6 +1815,12 @@ static uint64_t __xuiMenuAccessibleFirstItemId(const xui_menu_data_t* pData)
 	return 2u + pData->iItemsGeneration * XUI_MENU_ITEM_CAPACITY;
 }
 
+static int __xuiMenuAccessibleItemIndex(const xui_menu_data_t* pData, uint64_t iId)
+{
+	const uint64_t iFirst = __xuiMenuAccessibleFirstItemId(pData);
+	return iId >= iFirst && iId - iFirst < (uint64_t)pData->iItemCount ? (int)(iId - iFirst) : -1;
+}
+
 static int __xuiMenuOpenSubmenuItem(const xui_menu_data_t* pData)
 {
 	const xui_menu_data_t* pChild = __xuiMenuGetData(pData->pOpenSubmenu);
@@ -1886,6 +1892,19 @@ static int __xuiMenuAccessibleGet(xui_widget pWidget, int iIndex,
 }
 
 #ifdef _WIN32
+const char* xuiInternalMenuWin32AcceleratorKey(xui_widget pWidget, uint64_t iItemId)
+{
+	if ( !xuiInternalWidgetIsValid(pWidget) || pWidget->onAccessibleGet != __xuiMenuAccessibleGet ) return NULL;
+	const xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
+	if ( pData == NULL || pWidget->pAccessibleUser != pData ) return NULL;
+	const int iItem = __xuiMenuAccessibleItemIndex(pData, iItemId);
+	if ( iItem < 0 || pData->arrItems[iItem].iType == XUI_MENU_ITEM_SEPARATOR ) return NULL;
+	const char* sShortcut = pData->arrItems[iItem].sShortcut;
+	int iKey;
+	uint32_t iModifiers;
+	return __xuiMenuShortcutParse(sShortcut, &iKey, &iModifiers) ? sShortcut : NULL;
+}
+
 bool xuiInternalMenuWin32FocusItem(xui_widget pWidget, uint64_t* pItemId, int* pNodeIndex)
 {
 	if ( !xuiInternalWidgetIsValid(pWidget) || pWidget->onAccessibleGet != __xuiMenuAccessibleGet ) return false;
@@ -1914,7 +1933,6 @@ static int __xuiMenuAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)
 {
 	xui_menu_data_t* pData = (xui_menu_data_t*)pUser;
-	uint64_t iFirstItemId;
 	int iIndex;
 	int iRet;
 
@@ -1924,9 +1942,8 @@ static int __xuiMenuAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		return (iAction == XUI_ACCESSIBLE_ACTION_FOCUS) ?
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) : XUI_ERROR_UNSUPPORTED;
 	}
-	iFirstItemId = __xuiMenuAccessibleFirstItemId(pData);
-	if ( iNodeId < iFirstItemId || iNodeId - iFirstItemId >= (uint64_t)pData->iItemCount ) return XUI_ERROR_NOT_FOUND;
-	iIndex = (int)(iNodeId - iFirstItemId);
+	iIndex = __xuiMenuAccessibleItemIndex(pData, iNodeId);
+	if ( iIndex < 0 ) return XUI_ERROR_NOT_FOUND;
 	if ( !__xuiMenuItemEnabled(&pData->arrItems[iIndex]) ) return XUI_ERROR_INVALID_STATE;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
 		iRet = __xuiMenuSetHover(pWidget, pData, iIndex);

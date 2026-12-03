@@ -692,9 +692,16 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
     case UIA_NamePropertyId:
         text = a.sName && *a.sName ? a.sName :
             control_type(a.iRole) == UIA_TextControlTypeId ? a.sValue : ""; break;
+#if XUI_ENABLE_MENU
+    case UIA_AcceleratorKeyPropertyId:
+        if (!n->host && a.iRole == XUI_ACCESSIBLE_ROLE_MENU_ITEM)
+            text = xuiInternalMenuWin32AcceleratorKey(n->widget, n->id);
+        break;
+#endif
 #if XUI_ENABLE_MENUBAR
     case UIA_AccessKeyPropertyId:
-        if (!n->host && a.iRole == XUI_ACCESSIBLE_ROLE_MENU_ITEM) {
+        if (menu_bar_root(n, a.iRole)) text = "ALT";
+        else if (!n->host && a.iRole == XUI_ACCESSIBLE_ROLE_MENU_ITEM) {
             int key = xuiInternalMenuBarWin32TitleMnemonic(n->widget, n->id);
             if (key) {
                 access_key[4] = (char)key;

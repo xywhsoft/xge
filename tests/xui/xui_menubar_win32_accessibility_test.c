@@ -23,8 +23,8 @@ enum { UNCHANGED, DISABLE, NON_ASCII_MNEMONIC, APPEND, REPLACE, CLEAR_REPOPULATE
 	GEOMETRY_OPEN, GEOMETRY_MOVE_HWND, GEOMETRY_CLOSE,
 	MENU_FOCUS_CONTEXT, MENU_FOCUS_BAR, MENU_FOCUS_KEY,
 	MENU_REVEAL_AT, MENU_REVEAL_OWNER, MENU_REVEAL_BAR, MENU_REVEAL_DISABLED,
-	MENU_REVEAL_SCROLL_TOP, MENU_REVEAL_REOPEN, MENU_REVEAL_CLOSE };
-enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED, MENU_REVEAL_STATE };
+	MENU_REVEAL_SCROLL_TOP, MENU_REVEAL_REOPEN, MENU_REVEAL_CLOSE, MENU_SHORTCUT_OPEN, MENU_SHORTCUT_KEY };
+enum { CALLS, VALUE, INDEX, HOVER, ORIGINAL_OPEN, REPLACEMENT_OPEN, BAR_FOCUSED, MENU_REVEAL_STATE, MENU_SHORTCUT_VALUE };
 enum { BAR_X = 17, BAR_Y = 13, BAR_WIDTH = 340, BAR_HEIGHT = 28 };
 enum { ACCESS_KEY_MISMATCH = 16 };
 enum { ENABLE_EVENT_MISMATCH = 32 };
@@ -36,12 +36,14 @@ enum { GEOMETRY_EVENTS_MISMATCH = 1024 };
 enum { MENU_FOCUS_MISMATCH = 2048 };
 enum { MENU_REVEAL_MISMATCH = 4096 };
 enum { CONTENT_VIEW_MISMATCH = 8192 };
+enum { MENU_SHORTCUT_MISMATCH = 16384, MENU_SCROLL_EVENTS_MISMATCH = 32768 };
 enum { MENU_REVEAL_INDEX = 20, MENU_REVEAL_COUNT = 22 };
 
 static xui_context context;
 static xui_widget bar, bar_clip, original_menu, replacement_menu, standalone_menu, nested_menu;
 static xui_widget focus_anchor, focus_context_menu;
 static xui_widget reveal_menu;
+static int shortcut_value;
 static const xui_menu_item_t focus_items[] = {
 	{.sText = "Focus first", .iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED},
 	{.sText = "Focus disabled", .iType = XUI_MENU_ITEM_NORMAL},
@@ -64,6 +66,12 @@ static void on_select(xui_widget widget, int item, int selected, void* user)
 	++calls;
 	index = item;
 	value = selected;
+}
+
+static void on_shortcut_select(xui_widget widget, int item, int selected, void* user)
+{
+	CHECK(widget == focus_context_menu && item == 0 && user == NULL);
+	shortcut_value = selected;
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -207,6 +215,26 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			CHECK(xuiMenuClose(reveal_menu) == XUI_OK);
 			reveal_menu = NULL;
 			break;
+		case MENU_SHORTCUT_OPEN: {
+			const xui_menu_item_t items[] = {
+				{.sText = "Shortcut ready", .sShortcut = "Ctrl+K", .iType = XUI_MENU_ITEM_NORMAL,
+					.iValue = 78, .iState = XUI_MENU_ITEM_ENABLED},
+				{.sText = "Shortcut annotation", .sShortcut = "Touch gesture", .iType = XUI_MENU_ITEM_NORMAL,
+					.iState = XUI_MENU_ITEM_ENABLED},
+				{.sText = "Shortcut disabled", .sShortcut = "F5", .iType = XUI_MENU_ITEM_NORMAL},
+				{.sText = "Shortcut absent", .iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED}
+			};
+			shortcut_value = 0;
+			CHECK(xuiMenuSetItems(focus_context_menu, items, 4) == XUI_OK);
+			CHECK(xuiMenuSetSelect(focus_context_menu, on_shortcut_select, NULL) == XUI_OK);
+			CHECK(xuiMenuOpenAt(focus_context_menu, focus_anchor, 65, 55) == XUI_OK);
+			break;
+		}
+		case MENU_SHORTCUT_KEY:
+			CHECK(xuiInputKeyDown(context, 'K', XUI_MOD_CTRL) == XUI_OK);
+			CHECK(xuiInputKeyUp(context, 'K', XUI_MOD_CTRL) == XUI_OK);
+			CHECK(xuiDispatchPendingEvents(context) == XUI_OK);
+			break;
 		default: CHECK(0);
 		}
 		CHECK(xuiLayout(context) == XUI_OK);
@@ -222,6 +250,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case ORIGINAL_OPEN: return xuiMenuIsOpen(original_menu);
 		case REPLACEMENT_OPEN: return xuiMenuIsOpen(replacement_menu);
 		case BAR_FOCUSED: return xuiGetFocusWidget(context) == bar;
+		case MENU_SHORTCUT_VALUE: return shortcut_value;
 		case MENU_REVEAL_STATE: {
 			xui_scroll_model_t scroll = {.iSize = sizeof(scroll)};
 			const int hover = xuiMenuGetHoverIndex(reveal_menu);
@@ -502,6 +531,7 @@ static geometry_sink_t bar_geometry = {.handler = {&geometry_vtbl}, .refs = 1};
 static geometry_sink_t title_geometry = {.handler = {&geometry_vtbl}, .refs = 1};
 static geometry_sink_t popup_geometry = {.handler = {&geometry_vtbl}, .refs = 1};
 static geometry_sink_t row_geometry = {.handler = {&geometry_vtbl}, .refs = 1};
+static geometry_sink_t scroll_geometry = {.handler = {&geometry_vtbl}, .refs = 1};
 
 static RECT watch_geometry(IUIAutomation* client, IUIAutomationElement* element, geometry_sink_t* sink)
 {
@@ -755,7 +785,7 @@ static int check_bar(HWND window, IUIAutomation* client, IUIAutomationElement* m
 	return (type == UIA_MenuBarControlTypeId ? 0 : 4) | (content_matches ? 0 : CONTENT_VIEW_MISMATCH);
 }
 
-static int check_initial_reveal(HWND window, IUIAutomation* client, IUIAutomationElement* host)
+static int check_initial_reveal(HWND window, IUIAutomation* client, IUIAutomationElement* host, int watch_scroll)
 {
 	const UINT cases[] = {MENU_REVEAL_AT, MENU_REVEAL_OWNER, MENU_REVEAL_BAR, MENU_REVEAL_DISABLED};
 	const char* names[] = {"point", "owner", "bar", "all disabled"};
@@ -778,12 +808,27 @@ static int check_initial_reveal(HWND window, IUIAutomation* client, IUIAutomatio
 		if (local != (disabled ? 2 : 1) || !!offscreen != disabled || focused == disabled)
 			result |= MENU_REVEAL_MISMATCH;
 		if (cases[j] == MENU_REVEAL_AT) {
+			RECT visible = {0};
+			if (watch_scroll) visible = watch_geometry(client, row, &scroll_geometry);
 			CHECK(SendMessageW(window, MUTATE, MENU_REVEAL_SCROLL_TOP, 0) == 1);
 			HR(IUIAutomationElement_get_CurrentIsOffscreen(row, &offscreen));
 			CHECK(offscreen);
+			int clipped = 1, noop = 1;
+			if (watch_scroll) {
+				clipped = geometry_matches(&scroll_geometry, 1, 1, TRUE, (RECT){0});
+				CHECK(SendMessageW(window, MUTATE, MENU_REVEAL_SCROLL_TOP, 0) == 1);
+				Sleep(50);
+				noop = event_count(&scroll_geometry.bounds) == 1 && event_count(&scroll_geometry.offscreen) == 1;
+			}
 			CHECK(SendMessageW(window, MUTATE, MENU_REVEAL_REOPEN, 0) == 1);
 			HR(IUIAutomationElement_get_CurrentIsOffscreen(row, &offscreen));
 			const LRESULT reopened = SendMessageW(window, READ_STATE, MENU_REVEAL_STATE, 0);
+			if (watch_scroll) {
+				const int restored = geometry_matches(&scroll_geometry, 2, 2, FALSE, visible);
+				HR(IUIAutomation_RemovePropertyChangedEventHandler(client, row, &scroll_geometry.handler));
+				printf("Menu scroll geometry: clipped=%d no-op=%d restored=%d\n", clipped, noop, restored);
+				if (!clipped || !noop || !restored) result |= MENU_SCROLL_EVENTS_MISMATCH;
+			}
 			printf("Menu initial reveal same-open: local=%ld offscreen=%d\n", (long)reopened, !!offscreen);
 			if (reopened != 1 || offscreen || !has_focus(row)) result |= MENU_REVEAL_MISMATCH;
 		}
@@ -792,6 +837,43 @@ static int check_initial_reveal(HWND window, IUIAutomation* client, IUIAutomatio
 		CHECK(SendMessageW(window, MUTATE, MENU_REVEAL_CLOSE, 0) == 1);
 	}
 	return result;
+}
+
+static int check_accelerator(IUIAutomationElement* element, const wchar_t* expected)
+{
+	BSTR key = NULL;
+	HR(IUIAutomationElement_get_CurrentAcceleratorKey(element, &key));
+	const wchar_t* actual = key ? key : L"";
+	const int matches = wcscmp(actual, expected) == 0;
+	printf("Menu UIA accelerator: \"%ls\" expected \"%ls\"\n", actual, expected);
+	SysFreeString(key);
+	return matches;
+}
+
+static int check_menu_shortcuts(HWND window, IUIAutomation* client, IUIAutomationElement* host, IUIAutomationElement* menubar)
+{
+	int matches = check_access_key(menubar, "menu bar entry", L"ALT") == 0;
+	matches &= check_accelerator(menubar, L"");
+	CHECK(SendMessageW(window, MUTATE, MENU_SHORTCUT_OPEN, 0) == 1);
+	IUIAutomationElement* menu = find(client, host, L"Focus popup", TreeScope_Descendants);
+	const wchar_t* names[] = {L"Shortcut ready", L"Shortcut annotation", L"Shortcut disabled", L"Shortcut absent"};
+	const wchar_t* expected[] = {L"Ctrl+K", L"", L"F5", L""};
+	matches &= check_accelerator(menu, L"");
+	for (unsigned j = 0; j < sizeof(names) / sizeof(names[0]); ++j) {
+		IUIAutomationElement* item = find(client, menu, names[j], TreeScope_Children);
+		matches &= check_accelerator(item, expected[j]);
+		if (j == 1) {
+			BSTR help = NULL;
+			HR(IUIAutomationElement_get_CurrentHelpText(item, &help));
+			CHECK(help && !wcscmp(help, L"Touch gesture"));
+			SysFreeString(help);
+		}
+		IUIAutomationElement_Release(item);
+	}
+	CHECK(SendMessageW(window, MUTATE, MENU_SHORTCUT_KEY, 0) == 1);
+	CHECK(SendMessageW(window, READ_STATE, MENU_SHORTCUT_VALUE, 0) == 78);
+	IUIAutomationElement_Release(menu);
+	return matches ? 0 : MENU_SHORTCUT_MISMATCH;
 }
 
 static IUIAutomationElement* connect_host(IUIAutomation* client, HWND window)
@@ -1177,7 +1259,7 @@ static int run_client(HWND window)
 	result |= (DWORD)check_menu_focus(window, client, host, 1);
 	HR(IUIAutomation_RemoveFocusChangedEventHandler(client, &menu_focus_events.handler));
 	IUIAutomationCacheRequest_Release(menu_focus_cache);
-	result |= (DWORD)check_initial_reveal(window, client, host);
+	result |= (DWORD)check_initial_reveal(window, client, host, 0);
 	IUIAutomationElement_Release(other);
 	IUIAutomationElement_Release(menubar);
 	IUIAutomationElement_Release(host);
@@ -1186,15 +1268,31 @@ static int run_client(HWND window)
 	return (int)result;
 }
 
-static HANDLE start_client(HWND window)
+static int run_shortcut_client(HWND window)
+{
+	IUIAutomation* client = NULL;
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	IUIAutomationElement* host = connect_host(client, window);
+	IUIAutomationElement* menubar = find(client, host, L"MenuBar identity probe", TreeScope_Descendants);
+	int result = check_initial_reveal(window, client, host, 1);
+	result |= check_menu_shortcuts(window, client, host, menubar);
+	IUIAutomationElement_Release(menubar);
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(client);
+	CoUninitialize();
+	return result;
+}
+
+static HANDLE start_client(HWND window, int shortcut_only)
 {
 	wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
 	STARTUPINFOW startup = {.cb = sizeof(startup)};
 	PROCESS_INFORMATION child;
 	DWORD length = GetModuleFileNameW(NULL, executable, MAX_PATH);
 	CHECK(length > 0 && length < MAX_PATH);
-	CHECK(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --uia-client %llu",
-		executable, (unsigned long long)(UINT_PTR)window) > 0);
+	CHECK(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --uia-client %llu%ls",
+		executable, (unsigned long long)(UINT_PTR)window, shortcut_only ? L" --shortcuts" : L"") > 0);
 	CHECK(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
 	CloseHandle(child.hThread);
 	return child.hProcess;
@@ -1202,11 +1300,15 @@ static HANDLE start_client(HWND window)
 
 int main(int argc, char** argv)
 {
-	if (argc == 3 && strcmp(argv[1], "--uia-client") == 0) {
+	if ((argc == 3 || argc == 4) && strcmp(argv[1], "--uia-client") == 0) {
 		setvbuf(stdout, NULL, _IONBF, 0);
-		return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
+		HWND window = (HWND)(UINT_PTR)strtoull(argv[2], NULL, 10);
+		if (argc == 3) return run_client(window);
+		CHECK(strcmp(argv[3], "--shortcuts") == 0);
+		return run_shortcut_client(window);
 	}
-	CHECK(argc == 1);
+	const int shortcut_only = argc == 2 && strcmp(argv[1], "--shortcuts") == 0;
+	CHECK(argc == 1 || shortcut_only);
 	const xui_menu_item_t menu_item = {.sText = "Example command", .iType = XUI_MENU_ITEM_NORMAL,
 		.iState = XUI_MENU_ITEM_ENABLED};
 	WNDCLASSW wc = {0};
@@ -1239,6 +1341,7 @@ int main(int argc, char** argv)
 	CHECK(xuiMenuBarSetItems(bar, initial, 2) == XUI_OK && xuiMenuBarSetSelect(bar, on_select, NULL) == XUI_OK);
 	CHECK(xuiMenuCreate(context, &original_menu, NULL) == XUI_OK && xuiMenuSetItems(original_menu, &menu_item, 1) == XUI_OK);
 	CHECK(xuiMenuCreate(context, &replacement_menu, NULL) == XUI_OK && xuiMenuSetItems(replacement_menu, &menu_item, 1) == XUI_OK);
+	if (shortcut_only) CHECK(xuiMenuBarSetItemMenu(bar, 0, replacement_menu) == XUI_OK);
 	CHECK(xuiWidgetSetAccessibleName(original_menu, "Original popup") == XUI_OK);
 	CHECK(xuiWidgetSetAccessibleName(replacement_menu, "Replacement popup") == XUI_OK);
 	CHECK(xuiMenuCreate(context, &standalone_menu, NULL) == XUI_OK);
@@ -1260,7 +1363,7 @@ int main(int argc, char** argv)
 	CHECK(IsWindowVisible(window));
 	CHECK(GetForegroundWindow() != window);
 	started = GetTickCount();
-	child = start_client(window);
+	child = start_client(window, shortcut_only);
 	while (WaitForSingleObject(child, 0) == WAIT_TIMEOUT) {
 		if (GetTickCount() - started >= 20000) {
 			(void)TerminateProcess(child, 1);
