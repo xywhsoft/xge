@@ -314,6 +314,116 @@ static void test_name_click_reentry(pixel_fixture_t* f, int same_property, int r
 	PIXEL_CHECK(trace.selects == 1);
 }
 
+typedef struct enum_edit_trace_t {
+	int category;
+	int other;
+	int validates;
+	int changes;
+	int collapse_result;
+	int begin_result;
+	char validated[XUI_PROPERTY_GRID_VALUE_CAPACITY];
+} enum_edit_trace_t;
+
+static int validate_enum_edit(xui_widget grid, int property, const char* id, const char* value,
+	int type, void* user)
+{
+	enum_edit_trace_t* trace = user;
+	trace->validates++;
+	snprintf(trace->validated, sizeof(trace->validated), "%s", value);
+	if (strcmp(value, "Gamma") != 0) return 1;
+	trace->collapse_result = xuiPropertyGridSetCategoryExpanded(grid, trace->category, 0);
+	trace->begin_result = xuiPropertyGridBeginEdit(grid, trace->other);
+	return 0;
+}
+
+static void change_enum_edit(xui_widget grid, int property, const char* id, const char* value,
+	int type, void* user)
+{
+	((enum_edit_trace_t*)user)->changes++;
+}
+
+static void test_enum_reopen(pixel_fixture_t* f, int with_item_data)
+{
+	enum { Alpha, DisabledBeta, Beta, Gamma, Count };
+	const char* items[] = {"Alpha", "Beta", "Beta", "Gamma"};
+	const int enabled[] = {1, 0, 1, 1};
+	const xui_combobox_item_t item_data[] = {
+		{.sText = "Alpha", .iValue = 101, .bEnabled = 1},
+		{.sText = "Beta", .iValue = 102, .bEnabled = 0},
+		{.sText = "Beta", .iValue = 103, .bEnabled = 1},
+		{.sText = "Gamma", .iValue = 104, .bEnabled = 1},
+	};
+	const xui_property_desc_t property = {.sId = "choice", .sValue = "Alpha", .iType = XUI_TABLE_CELL_TYPE_ENUM};
+	const xui_table_grid_editor_config_t config = {
+		.arrEnumItems = with_item_data ? NULL : items,
+		.arrEnumItemData = with_item_data ? item_data : NULL,
+		.arrEnumEnabled = with_item_data ? NULL : enabled,
+		.iEnumItemCount = Count, .iEnumSelected = Alpha,
+	};
+	enum_edit_trace_t trace = {.collapse_result = XUI_OK, .begin_result = 1};
+	xui_widget grid = NULL;
+	printf("Keyboard enum reopen (%s)\n", with_item_data ? "item data" : "labels");
+	REQUIRE(xuiWidgetSetLayoutType(f->root, XUI_LAYOUT_MANUAL) == XUI_OK);
+	REQUIRE(xuiPropertyGridCreate(f->context, &grid, NULL) == XUI_OK && grid);
+	REQUIRE(xuiPropertyGridSetEditMode(grid, XUI_TABLE_GRID_EDIT_DISPLAY) == XUI_OK);
+	REQUIRE(xuiWidgetSetRect(grid, (xui_rect_t){20, 20, 360, 220}) == XUI_OK);
+	REQUIRE(xuiWidgetAddChild(f->root, grid) == XUI_OK);
+	trace.category = xuiPropertyGridAddCategory(grid, "group", "Group", 1);
+	REQUIRE(trace.category == 0);
+	int edited = xuiPropertyGridAddProperty(grid, trace.category, &property);
+	trace.other = add_text(grid, trace.category, "other", "other value");
+	REQUIRE(edited == 0 && trace.other == 1);
+	REQUIRE(xuiPropertyGridSetEditorConfig(grid, edited, &config) == XUI_OK);
+	REQUIRE(xuiPropertyGridSetValidate(grid, validate_enum_edit, &trace) == XUI_OK);
+	REQUIRE(xuiPropertyGridSetChange(grid, change_enum_edit, &trace) == XUI_OK);
+	xui_widget view = xuiPropertyGridGetTableView(grid);
+	xui_widget table = xuiPropertyGridGetTableGrid(grid);
+	REQUIRE(view && table && xuiLayout(f->context) == XUI_OK);
+	REQUIRE(xuiPropertyGridSetSelected(grid, edited) == XUI_OK);
+	REQUIRE(xuiSetFocusWidget(f->context, view) == XUI_OK);
+	REQUIRE(key(f->context, XUI_KEY_ENTER) == XUI_OK && xuiPropertyGridIsEditing(grid));
+	xui_widget combo = xuiGetFocusWidget(f->context);
+	REQUIRE(combo && combo != view && xuiComboBoxGetSelected(combo) == Alpha);
+	REQUIRE(xuiComboBoxSetSelected(combo, Beta) == XUI_OK);
+	REQUIRE(key(f->context, XUI_KEY_ENTER) == XUI_OK && !xuiPropertyGridIsEditing(grid));
+	REQUIRE(strcmp(xuiPropertyGridGetValue(grid, edited), "Beta") == 0 && trace.changes == 1);
+
+	REQUIRE(key(f->context, XUI_KEY_ENTER) == XUI_OK && xuiGetFocusWidget(f->context) == combo);
+	PIXEL_CHECK(xuiComboBoxGetSelected(combo) == Beta);
+	REQUIRE(key(f->context, XUI_KEY_ENTER) == XUI_OK && !xuiPropertyGridIsEditing(grid));
+	printf("Untouched reopen committed value=%s; change callbacks=%d\n",
+		xuiPropertyGridGetValue(grid, edited), trace.changes);
+	PIXEL_CHECK(strcmp(trace.validated, "Beta") == 0);
+	PIXEL_CHECK(strcmp(xuiPropertyGridGetValue(grid, edited), "Beta") == 0);
+	PIXEL_CHECK(trace.validates == 2 && trace.changes == 1 && xuiTableGridGetCommitCount(table) == 1);
+
+	/* Start the rejection case from the same model even on a regressing SDK. */
+	REQUIRE(xuiPropertyGridSetValue(grid, edited, "Beta") == XUI_OK);
+	int commits = xuiTableGridGetCommitCount(table), changes = trace.changes;
+	int selections = xuiPropertyGridGetSelectCount(grid);
+	REQUIRE(key(f->context, XUI_KEY_ENTER) == XUI_OK && xuiGetFocusWidget(f->context) == combo);
+	REQUIRE(xuiComboBoxSetSelected(combo, Gamma) == XUI_OK);
+	REQUIRE(key(f->context, XUI_KEY_ENTER) == XUI_OK);
+	check_selection(grid, view, edited);
+	check_editor_property(grid, table, edited);
+	PIXEL_CHECK(xuiGetFocusWidget(f->context) == combo && xuiComboBoxGetSelected(combo) == Gamma);
+	PIXEL_CHECK(trace.validates == 3 && strcmp(trace.validated, "Gamma") == 0 && trace.changes == changes);
+	PIXEL_CHECK(trace.collapse_result == XUI_ERROR_INVALID_STATE && trace.begin_result == 0);
+	PIXEL_CHECK(xuiPropertyGridGetCategoryExpanded(grid, trace.category) == 1 && xuiPropertyGridGetToggleCount(grid) == 0);
+	PIXEL_CHECK(strcmp(xuiPropertyGridGetValue(grid, edited), "Beta") == 0);
+	PIXEL_CHECK(strcmp(xuiPropertyGridGetValue(grid, trace.other), "other value") == 0);
+	PIXEL_CHECK(xuiTableGridGetCommitCount(table) == commits && xuiPropertyGridGetSelectCount(grid) == selections);
+	REQUIRE(key(f->context, XUI_KEY_ESCAPE) == XUI_OK && !xuiPropertyGridIsEditing(grid));
+	PIXEL_CHECK(xuiGetFocusWidget(f->context) == view && strcmp(xuiPropertyGridGetValue(grid, edited), "Beta") == 0);
+
+	/* A configured index still supplies the fallback for an unlisted model value. */
+	REQUIRE(xuiPropertyGridSetValue(grid, edited, "unlisted") == XUI_OK);
+	REQUIRE(key(f->context, XUI_KEY_ENTER) == XUI_OK && xuiGetFocusWidget(f->context) == combo);
+	PIXEL_CHECK(xuiComboBoxGetSelected(combo) == Alpha);
+	REQUIRE(key(f->context, XUI_KEY_ESCAPE) == XUI_OK && !xuiPropertyGridIsEditing(grid));
+	PIXEL_CHECK(strcmp(xuiPropertyGridGetValue(grid, edited), "unlisted") == 0);
+}
+
 int main(void)
 {
 	pixel_fixture_t f;
@@ -332,6 +442,12 @@ int main(void)
 		ready = pixel_init(&f);
 		PIXEL_CHECK(ready);
 		if (ready) test_name_click_reentry(&f, i == 1, i == 2);
+		pixel_cleanup(&f);
+	}
+	for (int i = 0; i < 2; ++i) {
+		ready = pixel_init(&f);
+		PIXEL_CHECK(ready);
+		if (ready) test_enum_reopen(&f, i);
 		pixel_cleanup(&f);
 	}
 	return pixel_result("PropertyGrid editor transitions");

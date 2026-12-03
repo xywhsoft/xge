@@ -1727,20 +1727,18 @@ static int __xuiPropertyGridEditorConfigProc(xui_widget pWidget, int iRow, int i
 			if ( !__xuiPropertyGridParseInt(pProp->sValue, &pConfig->iEnumSelectedValue) ) {
 				pConfig->iEnumSelectedValue = __xuiPropertyGridEnumMissingValue(pConfig);
 			}
-		} else if ( pConfig->iEnumSelected < 0 && pConfig->arrEnumItemData != NULL ) {
+		} else if ( pConfig->arrEnumItems != NULL ) {
+			/* Both option formats store labels here. The configured index is a
+			 * fallback, or a preference between enabled matches. */
+			int iMatch = -1;
 			for ( i = 0; i < pConfig->iEnumItemCount; i++ ) {
-				if ( pConfig->arrEnumItemData[i].sText != NULL && strcmp(pConfig->arrEnumItemData[i].sText, pProp->sValue) == 0 ) {
-					pConfig->iEnumSelected = i;
-					break;
-				}
-			}
-		} else if ( pConfig->iEnumSelected < 0 && pConfig->arrEnumItems != NULL ) {
-			for ( i = 0; i < pConfig->iEnumItemCount; i++ ) {
+				if ( pConfig->arrEnumEnabled != NULL && !pConfig->arrEnumEnabled[i] ) continue;
 				if ( pConfig->arrEnumItems[i] != NULL && strcmp(pConfig->arrEnumItems[i], pProp->sValue) == 0 ) {
-					pConfig->iEnumSelected = i;
-					break;
+					if ( i == pConfig->iEnumSelected ) return 1;
+					if ( iMatch < 0 ) iMatch = i;
 				}
 			}
+			if ( iMatch >= 0 ) pConfig->iEnumSelected = iMatch;
 		}
 	}
 	return 1;
