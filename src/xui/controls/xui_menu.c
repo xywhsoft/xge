@@ -2013,7 +2013,8 @@ static int __xuiMenuAccessibleGet(xui_widget pWidget, int iIndex,
 #if XUI_ENABLE_COMBOBOX
 	if ( pData->pComboOwner != NULL ) {
 		const xui_combobox_item_t* pComboItem = __xuiMenuComboItem(pData, iItem);
-		pNode->tBounds = xuiInternalWidgetVisibleWorldRect(pWidget, pNode->tBounds);
+		xui_rect_t tVisible = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
+		pNode->tBounds = xuiInternalRectIntersect(pNode->tBounds, tVisible);
 		if ( pNode->tBounds.fW <= 0.0f || pNode->tBounds.fH <= 0.0f )
 			pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 		if ( pNode->iRole == XUI_ACCESSIBLE_ROLE_SEPARATOR ) return XUI_OK;

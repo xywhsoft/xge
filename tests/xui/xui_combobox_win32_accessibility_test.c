@@ -4,6 +4,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -18,7 +19,7 @@
 
 enum { WIDTH = 400, HEIGHT = 240 };
 enum { FIRST, DIVIDER, DISABLED, SECOND, LAST };
-enum { AUDIT_HOVER = WM_APP + 1, AUDIT_REPLACE, AUDIT_STATE };
+enum { AUDIT_HOVER = WM_APP + 1, AUDIT_REPLACE, AUDIT_STATE, AUDIT_PUMP, AUDIT_SCROLL_TOP, AUDIT_ROW_POINT };
 static const xui_combobox_item_t options[] = {
 	{.sText="First choice", .iValue=10, .bEnabled=1},
 	{.bSeparator=1},
@@ -154,6 +155,23 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	case AUDIT_STATE:
 		CHECK(xuiComboBoxGetSelected(combo) == (int)wp && commits == (int)lp && xuiComboBoxIsOpen(combo));
 		return 1;
+	case AUDIT_PUMP:
+		OK(xuiLayout(context));
+		OK(xuiUpdate(context, 0));
+		return 1;
+	case AUDIT_SCROLL_TOP:
+		OK(xuiPopupSetScroll(xuiComboBoxGetPopupWidget(combo), 0, 0));
+		OK(xuiLayout(context));
+		OK(xuiUpdate(context, 0));
+		return 1;
+	case AUDIT_ROW_POINT: {
+		xui_rect_t world = xuiWidgetGetWorldRect(menu);
+		xui_rect_t row = xuiMenuGetItemRect(menu, (int)wp);
+		POINT point = {(LONG)(world.fX + row.fX + row.fW * .5f),
+			(LONG)(world.fY + row.fY + row.fH * .5f)};
+		CHECK(row.fW > 0 && row.fH > 0 && ClientToScreen(window, &point));
+		return MAKELRESULT((short)point.x, (short)point.y);
+	}
 	default:
 		return DefWindowProcW(window, message, wp, lp);
 	}
@@ -229,6 +247,171 @@ static void expect_selection(IUIAutomation* client, IUIAutomationSelectionPatter
 		RELEASE(item);
 	}
 	RELEASE(items);
+}
+
+static LONG count_now(LONG volatile* count)
+{
+	return InterlockedCompareExchange(count, 0, 0);
+}
+
+static LONG geometry_refs = 1, event_refs = 1;
+static LONG into_view, out_of_view, bounds_changes, bad_properties, selected_events, list_invalidations;
+static ULONG STDMETHODCALLTYPE geometry_add(IUIAutomationPropertyChangedEventHandler* handler)
+{ (void)handler; return (ULONG)InterlockedIncrement(&geometry_refs); }
+static ULONG STDMETHODCALLTYPE geometry_release(IUIAutomationPropertyChangedEventHandler* handler)
+{ (void)handler; return (ULONG)InterlockedDecrement(&geometry_refs); }
+static HRESULT STDMETHODCALLTYPE geometry_query(IUIAutomationPropertyChangedEventHandler* handler, REFIID iid, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationPropertyChangedEventHandler))
+		return E_NOINTERFACE;
+	*out = handler;
+	geometry_add(handler);
+	return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE geometry_change(IUIAutomationPropertyChangedEventHandler* handler,
+	IUIAutomationElement* sender, PROPERTYID property, VARIANT value)
+{
+	(void)handler;
+	(void)sender;
+	if (property == UIA_IsOffscreenPropertyId && value.vt == VT_BOOL) {
+		InterlockedIncrement(value.boolVal ? &out_of_view : &into_view);
+	} else if (property == UIA_BoundingRectanglePropertyId && value.vt == (VT_ARRAY | VT_R8) && value.parray) {
+		InterlockedIncrement(&bounds_changes);
+	} else {
+		InterlockedIncrement(&bad_properties);
+	}
+	return S_OK;
+}
+static IUIAutomationPropertyChangedEventHandlerVtbl geometry_vtbl =
+	{geometry_query, geometry_add, geometry_release, geometry_change};
+static IUIAutomationPropertyChangedEventHandler geometry_events = {&geometry_vtbl};
+
+static ULONG STDMETHODCALLTYPE event_add(IUIAutomationEventHandler* handler)
+{ (void)handler; return (ULONG)InterlockedIncrement(&event_refs); }
+static ULONG STDMETHODCALLTYPE event_release(IUIAutomationEventHandler* handler)
+{ (void)handler; return (ULONG)InterlockedDecrement(&event_refs); }
+static HRESULT STDMETHODCALLTYPE event_query(IUIAutomationEventHandler* handler, REFIID iid, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationEventHandler)) return E_NOINTERFACE;
+	*out = handler;
+	event_add(handler);
+	return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE event_change(IUIAutomationEventHandler* handler, IUIAutomationElement* sender, EVENTID id)
+{
+	(void)handler;
+	(void)sender;
+	if (id == UIA_SelectionItem_ElementSelectedEventId) InterlockedIncrement(&selected_events);
+	if (id == UIA_Selection_InvalidatedEventId) InterlockedIncrement(&list_invalidations);
+	return S_OK;
+}
+static IUIAutomationEventHandlerVtbl event_vtbl = {event_query, event_add, event_release, event_change};
+static IUIAutomationEventHandler selection_events = {&event_vtbl};
+
+static void wait_events(HWND window, LONG* a, LONG want_a, LONG* b, LONG want_b)
+{
+	CHECK(SendMessageW(window, AUDIT_PUMP, 0, 0));
+	DWORD began = GetTickCount();
+	while ((count_now(a) < want_a || count_now(b) < want_b) && GetTickCount() - began < 1300) Sleep(10);
+	Sleep(120);
+}
+
+static int hit_matches(IUIAutomation* client, POINT point, IUIAutomationElement* expected)
+{
+	IUIAutomationElement* hit = NULL;
+	BOOL same = FALSE;
+	HR(IUIAutomation_ElementFromPoint(client, point, &hit));
+	if (hit) {
+		HR(IUIAutomation_CompareElements(client, hit, expected, &same));
+		RELEASE(hit);
+	}
+	return same != FALSE;
+}
+
+static int run_remote(HWND window)
+{
+	IUIAutomation* client = NULL;
+	IUIAutomationElement *host = NULL, *owner, *list, *first, *last;
+	IUIAutomationExpandCollapsePattern* expand;
+	IUIAutomationSelectionPattern* selection;
+	IUIAutomationSelectionItemPattern* select;
+	IUIAutomationScrollItemPattern* scroll;
+	PROPERTYID interested[] = {UIA_BoundingRectanglePropertyId, UIA_IsOffscreenPropertyId};
+	RECT row;
+	BOOL offscreen;
+	DWORD provider_process = 0;
+	CHECK(GetWindowThreadProcessId(window, &provider_process) && provider_process != GetCurrentProcessId());
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	HR(IUIAutomation_ElementFromHandle(client, window, &host));
+	CHECK(host);
+	owner = find_named(client, host, TreeScope_Descendants, L"Choose a value", 1);
+	expand = pattern(owner, UIA_ExpandCollapsePatternId);
+	CHECK(expand);
+	HR(IUIAutomationExpandCollapsePattern_Expand(expand));
+	CHECK(SendMessageW(window, AUDIT_PUMP, 0, 0));
+	list = find_named(client, owner, TreeScope_Children, L"ComboBox options", 1);
+	first = find_named(client, list, TreeScope_Children, L"First choice", 1);
+	last = find_named(client, list, TreeScope_Children, L"Last choice", 1);
+	selection = pattern(list, UIA_SelectionPatternId);
+	select = pattern(last, UIA_SelectionItemPatternId);
+	scroll = pattern(last, UIA_ScrollItemPatternId);
+	CHECK(selection && select && scroll);
+	expect_selection(client, selection, first);
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(last, &offscreen));
+	CHECK(offscreen);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(last, &row));
+	CHECK(row.left == row.right && row.top == row.bottom);
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, last, TreeScope_Element, NULL,
+		&geometry_events, interested, 2));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_SelectionItem_ElementSelectedEventId, last,
+		TreeScope_Element, NULL, &selection_events));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Selection_InvalidatedEventId, list,
+		TreeScope_Element, NULL, &selection_events));
+
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+	wait_events(window, &into_view, 1, &bounds_changes, 1);
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(last, &offscreen));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(last, &row));
+	LRESULT point = SendMessageW(window, AUDIT_ROW_POINT, LAST, 0);
+	POINT origin = {(short)LOWORD(point), (short)HIWORD(point)};
+	int shown_by_query = !offscreen && row.left <= origin.x && origin.x < row.right &&
+		row.top <= origin.y && origin.y < row.bottom;
+	int hit_before_hide = hit_matches(client, origin, last);
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+	CHECK(SendMessageW(window, AUDIT_HOVER, LAST, 0));
+	wait_events(window, &into_view, 1, &bounds_changes, 1);
+	int no_op = count_now(&into_view) == 1 && count_now(&bounds_changes) == 1 &&
+		!count_now(&selected_events) && !count_now(&list_invalidations);
+	expect_selection(client, selection, first);
+	HR(IUIAutomationSelectionItemPattern_Select(select));
+	wait_events(window, &selected_events, 1, &list_invalidations, 1);
+	CHECK(SendMessageW(window, AUDIT_STATE, LAST, 1));
+	expect_selection(client, selection, last);
+
+	CHECK(SendMessageW(window, AUDIT_SCROLL_TOP, 0, 0));
+	wait_events(window, &out_of_view, 1, &bounds_changes, 2);
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(last, &offscreen));
+	CHECK(offscreen);
+	int misses_after_hide = !hit_matches(client, origin, last);
+	const LONG shown = count_now(&into_view), hidden = count_now(&out_of_view), geometry = count_now(&bounds_changes);
+	const LONG selected = count_now(&selected_events), invalidated = count_now(&list_invalidations);
+	printf("ComboBox remote UIA: query=%d hits=%d/%d geometry=%ld shown=%ld hidden=%ld select=%ld list=%ld no-op=%d invalid=%ld\n",
+		shown_by_query, hit_before_hide, misses_after_hide, (long)geometry, (long)shown, (long)hidden, (long)selected,
+		(long)invalidated, no_op, (long)count_now(&bad_properties));
+	int passed = shown_by_query && hit_before_hide && misses_after_hide && geometry == 2 && shown == 1 && hidden == 1 &&
+		selected == 1 && invalidated == 1 && no_op && !count_now(&bad_properties);
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, last, &geometry_events));
+	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_SelectionItem_ElementSelectedEventId, last, &selection_events));
+	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Selection_InvalidatedEventId, list, &selection_events));
+	void* refs[] = {scroll, select, selection, last, first, list, expand, owner, host, client};
+	for (size_t i = 0; i < sizeof(refs)/sizeof(*refs); ++i) RELEASE(refs[i]);
+	CoUninitialize();
+	return !passed;
 }
 
 static int provider_only;
@@ -338,9 +521,12 @@ static DWORD WINAPI run_client(void* user)
 
 int main(int argc, char** argv)
 {
+	if (argc == 3 && !strcmp(argv[1], "--remote-client"))
+		return run_remote((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
 	if (argc == 2 && !strcmp(argv[1], "--model")) return run_model();
 	provider_only = argc == 2 && !strcmp(argv[1], "--provider");
-	CHECK(argc == 1 || provider_only);
+	const int remote = argc == 2 && !strcmp(argv[1], "--remote");
+	CHECK(argc == 1 || provider_only || remote);
 	wchar_t name[64];
 	swprintf(name, sizeof(name)/sizeof(*name), L"XUI-ComboBox-%lu", GetCurrentProcessId());
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
@@ -356,19 +542,38 @@ int main(int argc, char** argv)
 	CHECK(window != NULL);
 	xui_test_proxy_state_t proxy;
 	setup(&proxy);
+	if (remote) OK(xuiComboBoxSetPopupMaxHeight(combo, 72));
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
 	ShowWindow(window, SW_SHOWNOACTIVATE);
-	HANDLE thread = CreateThread(NULL, 0, run_client, window, 0, NULL);
+	HANDLE thread;
+	if (remote) {
+		wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
+		DWORD length = GetModuleFileNameW(NULL, executable, sizeof(executable)/sizeof(*executable));
+		CHECK(length && length < sizeof(executable)/sizeof(*executable));
+		CHECK(swprintf(command, sizeof(command)/sizeof(*command), L"\"%ls\" --remote-client %llu",
+			executable, (unsigned long long)(UINT_PTR)window) > 0);
+		STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = name};
+		PROCESS_INFORMATION child;
+		CHECK(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+		CloseHandle(child.hThread);
+		thread = child.hProcess;
+	} else {
+		thread = CreateThread(NULL, 0, run_client, window, 0, NULL);
+	}
 	CHECK(thread != NULL);
 	DWORD start = GetTickCount(), result;
 	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
 		MSG message;
-		CHECK(GetTickCount() - start < 20000);
+		if (GetTickCount() - start >= 20000) {
+			if (remote) (void)TerminateProcess(thread, 2);
+			CHECK(0 && "UIA client timed out");
+		}
 		(void)MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 		OK(xuiLayout(context));
 	}
-	CHECK(GetExitCodeThread(thread, &result) && result == 0);
+	if (remote) CHECK(GetExitCodeProcess(thread, &result));
+	else CHECK(GetExitCodeThread(thread, &result) && result == 0);
 	CloseHandle(thread);
 	xuiDestroy(context);
 	DestroyWindow(window);
@@ -376,5 +581,5 @@ int main(int argc, char** argv)
 	CoUninitialize();
 	CHECK(SetThreadDesktop(original));
 	CloseDesktop(desktop);
-	return 0;
+	return (int)result;
 }

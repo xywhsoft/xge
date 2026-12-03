@@ -1027,10 +1027,21 @@ static HRESULT node_bounds_from_source(native_node* n, const xui_accessible_node
 }
 
 #if XUI_ENABLE_MENU
+static bool popup_geometry_role(const native_node* node, int role)
+{
+    if (role == XUI_ACCESSIBLE_ROLE_MENU || role == XUI_ACCESSIBLE_ROLE_MENU_ITEM) return true;
+#if XUI_ENABLE_COMBOBOX
+    if (role == XUI_ACCESSIBLE_ROLE_LIST || role == XUI_ACCESSIBLE_ROLE_LIST_ITEM)
+        return combo_list_owner(node->widget) != NULL;
+#else
+    (void)node;
+#endif
+    return false;
+}
+
 static void track_menu_geometry(native_node* node, const xui_accessible_node_t* source)
 {
-    if (node->menu_geometry || node->host ||
-        (source->iRole != XUI_ACCESSIBLE_ROLE_MENU && source->iRole != XUI_ACCESSIBLE_ROLE_MENU_ITEM) ||
+    if (node->menu_geometry || node->host || !popup_geometry_role(node, source->iRole) ||
         !widget_exposed(node->widget)) return;
     struct UiaRect bounds;
     if (FAILED(node_bounds_from_source(node, source, &bounds))) return;
@@ -2454,7 +2465,7 @@ static void refresh_menu_geometry(native_node* node)
     xui_accessible_node_t source;
     if (!node->menu_geometry || read_node(node, &source) != S_OK || !node->menu_geometry ||
         !native_event_target_alive(node) || xuiInternalContextDestroyPending(node->bridge->context)) return;
-    if (source.iRole != XUI_ACCESSIBLE_ROLE_MENU && source.iRole != XUI_ACCESSIBLE_ROLE_MENU_ITEM) {
+    if (!popup_geometry_role(node, source.iRole)) {
         untrack_menu_geometry(node);
         return;
     }
