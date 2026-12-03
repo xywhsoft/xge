@@ -149,6 +149,16 @@ int main(void)
     assert(b[0].fX == FLT_MAX && b[0].fY == -FLT_MAX);
     assert(b[1].fX == FLT_TRUE_MIN && b[1].fY == 0 && signbit(b[1].fY));
     xrtFree(text);
+    const char integers[] = "M-0 999999936 C-999999936 12 345 -6789 0 10000";
+    assert(xgeShapeExReset(shape) == XGE_OK);
+    assert(xgeShapeExMoveTo(shape,-0.0f,999999936.0f) == XGE_OK);
+    assert(xgeShapeExCubicTo(shape,-999999936.0f,12,345,-6789,0,10000) == XGE_OK);
+    assert(xgeShapeExGetSvgPathSize(shape,&measured) == XGE_OK && measured == sizeof(integers)-1);
+    assert(xgeShapeExExportSvgPathData(shape,&text,&bytes) == XGE_OK);
+    assert(bytes == measured && strcmp(text,integers) == 0);
+    assert(xgeShapeExGetSvgPathData(shape,small,sizeof(small),&required) == XGE_ERROR_BUFFER_TOO_SMALL);
+    assert(strcmp(small,"M-0") == 0 && required == sizeof(integers));
+    xrtFree(text);
     for (int i = 0; i < 512; ++i) assert(xgeShapeExLineTo(shape,(float)i,(float)-i) == XGE_OK);
     assert(xgeShapeExGetSvgPathSize(shape,&measured) == XGE_OK);
     assert(xgeShapeExExportSvgPathData(shape,&text,&bytes) == XGE_OK);

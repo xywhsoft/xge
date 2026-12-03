@@ -11229,18 +11229,62 @@ static bool __xgeShapeExSvgPathFitsNineDigits(const xge_vec2_t* pPoints, int iPo
 	return true;
 }
 
+static char* __xgeShapeExSvgPathWriteInteger(char* sOutput, int32_t iValue, bool bNegative)
+{
+	char aDigits[9];
+	unsigned iCount = 0;
+	uint32_t iMagnitude = bNegative ? (uint32_t)(-iValue) : (uint32_t)iValue;
+	if ( bNegative ) *sOutput++ = '-';
+	do {
+		aDigits[iCount++] = (char)('0' + iMagnitude % 10u);
+		iMagnitude /= 10u;
+	} while ( iMagnitude );
+	while ( iCount ) *sOutput++ = aDigits[--iCount];
+	return sOutput;
+}
+
 static int __xgeShapeExSvgPathAppendDotCommand(char* sBuffer, int iBufferSize, int* pLength,
 	const char* sCommand, const xge_vec2_t* pPoints, int iPoints)
 {
+	/* In this range %.9g spells exact integers without an exponent. */
+	int32_t aIntegers[6];
+	bool aNegative[6];
+	int iIntegerCount = 0;
+	size_t iRemaining = sBuffer && *pLength < iBufferSize ? (size_t)(iBufferSize - *pLength) : 0;
+	for ( int i = 0; i < iPoints * 2; ++i ) {
+		float fValue = i % 2 ? pPoints[i / 2].fY : pPoints[i / 2].fX;
+		if ( !(fValue > -1e9f && fValue < 1e9f) ) break;
+		int32_t iValue = (int32_t)fValue;
+		if ( (float)iValue != fValue ) break;
+		aIntegers[i] = iValue;
+		aNegative[i] = signbit(fValue) != 0;
+		++iIntegerCount;
+	}
+	if ( iIntegerCount == iPoints * 2 ) {
+		char aText[68]; /* command + six signed nine-digit integers + separators + NUL */
+		char* sText = iRemaining >= sizeof(aText) ? sBuffer + *pLength : aText;
+		char* sEnd = sText;
+		while ( *sCommand ) *sEnd++ = *sCommand++;
+		for ( int i = 0; i < iIntegerCount; ++i ) {
+			if ( i ) *sEnd++ = ' ';
+			sEnd = __xgeShapeExSvgPathWriteInteger(sEnd, aIntegers[i], aNegative[i]);
+		}
+		if ( sText != aText ) {
+			*sEnd = '\0';
+			*pLength += (int)(sEnd - sText);
+			return XGE_OK;
+		}
+		return __xgeShapeExSvgPathAppend(sBuffer, iBufferSize, pLength, aText, (size_t)(sEnd - aText));
+	}
 #if defined(_WIN32)
 	/* Call the OS CRT entry without MinGW's process-exit formatter hooks.
 	 * The scratch buffer holds the full command, including six coordinates. */
 	char sScratch[128];
-	char* sTarget = sScratch;
-	size_t iAvailable = sizeof(sScratch);
+	char* sTarget = iRemaining >= sizeof(sScratch) ? sBuffer + *pLength : sScratch;
+	size_t iAvailable = iRemaining >= sizeof(sScratch) ? iRemaining : sizeof(sScratch);
 #define XGE_SVG_PATH_SNPRINTF _snprintf
 #else
-	size_t iAvailable = sBuffer != NULL && *pLength < iBufferSize ? (size_t)(iBufferSize - *pLength) : 0;
+	size_t iAvailable = iRemaining;
 	char* sTarget = iAvailable ? sBuffer + *pLength : NULL;
 #define XGE_SVG_PATH_SNPRINTF snprintf
 #endif
@@ -11262,7 +11306,10 @@ static int __xgeShapeExSvgPathAppendDotCommand(char* sBuffer, int iBufferSize, i
 #undef XGE_SVG_PATH_SNPRINTF
 #if defined(_WIN32)
 	if ( iWritten < 0 || (size_t)iWritten >= iAvailable ) return XGE_ERROR_INVALID_ARGUMENT;
-	return __xgeShapeExSvgPathAppend(sBuffer, iBufferSize, pLength, sScratch, (size_t)iWritten);
+	if ( sTarget == sScratch )
+		return __xgeShapeExSvgPathAppend(sBuffer, iBufferSize, pLength, sScratch, (size_t)iWritten);
+	*pLength += iWritten;
+	return XGE_OK;
 #else
 	if ( iWritten < 0 || iWritten > INT_MAX - 1 - *pLength ) return XGE_ERROR_INVALID_ARGUMENT;
 	*pLength += iWritten;
