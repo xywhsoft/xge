@@ -13,23 +13,44 @@
 
 #define COUNT(a) (sizeof(a) / sizeof(*(a)))
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "Setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
-#define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "Setup line %d: %s (%08lx)\n", \
-	__LINE__, #c, (unsigned long)hr_); ExitProcess(2); } } while (0)
-#define OK(c) REQUIRE((c) == XUI_OK)
+#define HR(c) do { HRESULT hr_; TRACE("begin", #c, 0); hr_ = (c); TRACE("end", #c, hr_); \
+	if (FAILED(hr_)) { fprintf(stderr, "Setup line %d: %s (%08lx)\n", __LINE__, #c, (unsigned long)hr_); ExitProcess(2); } } while (0)
+#define OK(c) do { int status_; TRACE("begin", #c, 0); status_ = (c); TRACE("end", #c, status_); \
+	REQUIRE(status_ == XUI_OK); } while (0)
+#define TRACE(stage, operation, result) trace(stage, operation, __LINE__, (long)(result))
 
-enum { WIDTH = 420, HEIGHT = 180, STEP = WM_APP + 1, FRAMES = 100000003, CAP_FRAMES = 107374182 };
+enum { WIDTH = 420, HEIGHT = 180, STEP = WM_APP + 1, FRAMES = 100000003, CAP_FRAMES = 107374182,
+	INTERIOR = 50000000 };
 enum { ENTER, LEAVE, TAIL, ADD_RANGE, REMOVE_RANGE, REORDER, SHRINK, GROW, REMOVE_TRACK,
-	REMOVE_LAST, READD, CAP_TAIL, HIT, MODEL, FLUSH };
+	REMOVE_LAST, READD, CAP_TAIL, DEEP_FRAME, HIT, MODEL, FLUSH };
 static xui_context context;
 static xui_widget timeline, sibling;
 static HWND provider;
 static DWORD provider_pid;
 static IUIAutomation* ui;
 static int checks, failures;
+static const char* side = "provider";
+static int tracing;
+static const char* const steps[] = {"ENTER", "LEAVE", "TAIL", "ADD_RANGE", "REMOVE_RANGE", "REORDER",
+	"SHRINK", "GROW", "REMOVE_TRACK", "REMOVE_LAST", "READD", "CAP_TAIL", "DEEP_FRAME", "HIT", "MODEL", "FLUSH"};
+
+static void trace(const char* stage, const char* operation, int line, long result)
+{
+	if (!tracing) return;
+	char buffer[512];
+	int length = snprintf(buffer, sizeof(buffer), "%llu %s pid=%lu tid=%lu line=%d %s %s [%08lx]\n",
+		(unsigned long long)GetTickCount64(), side, GetCurrentProcessId(), GetCurrentThreadId(), line,
+		stage, operation, (unsigned long)result);
+	DWORD written;
+	if (length > 0 && (size_t)length < sizeof(buffer))
+		WriteFile(GetStdHandle(STD_ERROR_HANDLE), buffer, (DWORD)length, &written, NULL);
+}
 
 static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM action, LPARAM param)
 {
 	if (message != STEP) return DefWindowProcW(window, message, action, param);
+	REQUIRE(action < COUNT(steps));
+	TRACE("received", steps[action], 0);
 	switch (action) {
 	case ENTER: OK(xuiSetFocusWidget(context, timeline)); break;
 	case LEAVE: OK(xuiSetFocusWidget(context, sibling)); break;
@@ -47,6 +68,11 @@ static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM action, 
 		OK(xuiTimeLineViewSetOffset(timeline, 0, 0));
 		OK(xuiTimeLineViewSetCurrentFrame(timeline, CAP_FRAMES - 1));
 		break;
+	case DEEP_FRAME:
+		OK(xuiTimeLineViewSetOffset(timeline, 0, 0));
+		OK(xuiTimeLineViewSetCurrentFrame(timeline, INTERIOR));
+		OK(xuiTimeLineViewSelectRange(timeline, 0, INTERIOR - 1, 0, INTERIOR + 1, 1));
+		break;
 	case HIT: {
 		xui_timeline_hit_t hit;
 		OK(xuiTimeLineViewHitTest(timeline, (float)LOWORD(param) - 20, (float)HIWORD(param) - 40, &hit));
@@ -58,6 +84,7 @@ static LRESULT CALLBACK provider_proc(HWND window, UINT message, WPARAM action, 
 	}
 	OK(xuiLayout(context));
 	OK(xuiUpdate(context, 0));
+	TRACE("reply", steps[action], 1);
 	return 1;
 }
 
@@ -99,6 +126,7 @@ static HRESULT record(IUIAutomationElement* sender, EVENTID kind)
 {
 	int pid = 0;
 	if (FAILED(IUIAutomationElement_get_CachedProcessId(sender, &pid)) || (DWORD)pid != provider_pid) return S_OK;
+	TRACE("callback begin", "record cached event", kind);
 	event_row row = {.kind = kind};
 	VARIANT value;
 	VariantInit(&value);
@@ -113,6 +141,7 @@ static HRESULT record(IUIAutomationElement* sender, EVENTID kind)
 	REQUIRE(used < COUNT(journal));
 	journal[used++] = row;
 	ReleaseSRWLockExclusive(&journal_lock);
+	TRACE("callback end", "record cached event", kind);
 	return S_OK;
 }
 
@@ -156,7 +185,13 @@ static void check(int condition, const char* label)
 static LRESULT send_action(WPARAM action, LPARAM param)
 {
 	DWORD_PTR result;
-	REQUIRE(SendMessageTimeoutW(provider, STEP, action, param, SMTO_ABORTIFHUNG, 2500, &result));
+	TRACE("send", steps[action], 0);
+	SetLastError(0);
+	LRESULT sent = SendMessageTimeoutW(provider, STEP, action, param, SMTO_ABORTIFHUNG, 2500, &result);
+	DWORD error = GetLastError();
+	TRACE("receive", steps[action], sent ? (LRESULT)result : (long)error);
+	if (!sent) fprintf(stderr, "Provider step %s failed: Win32 error %lu\n", steps[action], error);
+	REQUIRE(sent);
 	return (LRESULT)result;
 }
 
@@ -194,18 +229,28 @@ static int focused(IUIAutomationElement* element)
 static int retired(IUIAutomationElement* element)
 {
 	BSTR name = NULL;
+	TRACE("begin", "get_CurrentName on retired element", 0);
 	HRESULT result = IUIAutomationElement_get_CurrentName(element, &name);
+	TRACE("end", "get_CurrentName on retired element", result);
 	SysFreeString(name);
 	return result == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
 }
 
-static int tail_bounds(IUIAutomationElement* frame, int frame_index)
+static int retired_reveal(IUIAutomationScrollItemPattern* reveal)
+{
+	TRACE("begin", "ScrollIntoView on retired element", 0);
+	HRESULT result = IUIAutomationScrollItemPattern_ScrollIntoView(reveal);
+	TRACE("end", "ScrollIntoView on retired element", result);
+	return result == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+}
+
+static int frame_bounds(IUIAutomationElement* frame, int frame_index)
 {
 	BOOL offscreen;
 	RECT bounds;
 	HR(IUIAutomationElement_get_CurrentIsOffscreen(frame, &offscreen));
 	HR(IUIAutomationElement_get_CurrentBoundingRectangle(frame, &bounds));
-	printf("  tail after reveal: IsOffscreen=%d, size=%ldx%ld\n", offscreen,
+	printf("  frame %d after reveal: IsOffscreen=%d, size=%ldx%ld\n", frame_index + 1, offscreen,
 		bounds.right - bounds.left, bounds.bottom - bounds.top);
 	if (offscreen || bounds.right - bounds.left != 10 || bounds.bottom - bounds.top != 20) return 0;
 	POINT left = {bounds.left, (bounds.top + bounds.bottom) / 2}, right = {bounds.right - 1, left.y};
@@ -232,6 +277,7 @@ static int selected(IUIAutomationSelectionPattern* selection_pattern, IUIAutomat
 static void events(const char* label, IUIAutomationElement* focused_element, IUIAutomationElement* invalidated,
 	IUIAutomationElement* selected_element)
 {
+	TRACE("expect events", label, 0);
 	runtime_id targets[3] = {
 		focused_element ? identity(focused_element) : (runtime_id){0},
 		invalidated ? identity(invalidated) : (runtime_id){0},
@@ -261,22 +307,55 @@ static void events(const char* label, IUIAutomationElement* focused_element, IUI
 	}
 	used = 0;
 	ReleaseSRWLockExclusive(&journal_lock);
+	TRACE("events drained", label, extra);
 	printf("  matched focus=%u invalidated=%u selected=%u unexpected=%u\n",
 		matched[0], matched[1], matched[2], extra);
 	check(!extra && matched[0] == (unsigned)(focused_element != NULL) &&
 		matched[1] == (unsigned)(invalidated != NULL) && matched[2] == (unsigned)(selected_element != NULL), label);
 }
 
-static int client(HWND window)
+static void interior_frame(IUIAutomationElement* track, IUIAutomationSelectionPattern* tracks,
+	IUIAutomationElement* cap_tail, IUIAutomationScrollItemPattern* reveal_cap, int subscribed)
 {
-	provider = window;
-	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
-	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
-	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&ui));
-	IUIAutomationElement* host = NULL;
-	HR(IUIAutomation_ElementFromHandle(ui, window, &host));
-	REQUIRE(host);
-	IUIAutomationElement* root = find(host, L"Audit Timeline");
+	step(DEEP_FRAME);
+	IUIAutomationElement* deep = find(track, L"Track B, frame 50000001");
+	runtime_id deep_id = identity(deep);
+	if (subscribed) events("move inside a large domain: only active-frame focus changes", deep, NULL, NULL);
+	IUIAutomationScrollItemPattern* reveal_deep = (IUIAutomationScrollItemPattern*)pattern(deep, UIA_ScrollItemPatternId);
+	REQUIRE(reveal_deep);
+	BOOL offscreen;
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(deep, &offscreen));
+	check(offscreen && retired(cap_tail) && retired_reveal(reveal_cap), "a distant interior frame starts offscreen and retires the old tail");
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(reveal_deep));
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(reveal_deep));
+	step(FLUSH);
+	if (subscribed) events("repeated interior reveal is focus- and selection-neutral", NULL, NULL, NULL);
+	check(frame_bounds(deep, INTERIOR), "a distant interior frame is fully visible and hittable");
+	check(send_step(MODEL) == MAKELRESULT(3, 3) && focused(deep) && selected(tracks, track) && same(deep_id, identity(deep)),
+		"revealing the active frame preserves its identity, the frame range, and track selection");
+	IUIAutomationScrollItemPattern_Release(reveal_deep);
+	IUIAutomationElement_Release(deep);
+}
+
+static void geometry_client(IUIAutomationElement* root)
+{
+	/* Match the one-track, narrow-viewport model of the subscribed probe. */
+	step(REMOVE_TRACK);
+	step(CAP_TAIL);
+	IUIAutomationElement* track = find(root, L"Track B");
+	IUIAutomationElement* tail = find(track, L"Track B, frame 107374182");
+	IUIAutomationSelectionPattern* tracks = (IUIAutomationSelectionPattern*)pattern(root, UIA_SelectionPatternId);
+	IUIAutomationScrollItemPattern* reveal = (IUIAutomationScrollItemPattern*)pattern(tail, UIA_ScrollItemPatternId);
+	REQUIRE(tracks && reveal);
+	interior_frame(track, tracks, tail, reveal, 0);
+	IUIAutomationScrollItemPattern_Release(reveal);
+	IUIAutomationSelectionPattern_Release(tracks);
+	IUIAutomationElement_Release(tail);
+	IUIAutomationElement_Release(track);
+}
+
+static void subscribed_client(IUIAutomationElement* host, IUIAutomationElement* root)
+{
 	IUIAutomationElement* control = find(host, L"Focus control");
 	IUIAutomationElement* a = find(root, L"Track A");
 	IUIAutomationElement* b = find(root, L"Track B");
@@ -324,7 +403,7 @@ static int client(HWND window)
 	HR(IUIAutomationScrollItemPattern_ScrollIntoView(reveal));
 	step(FLUSH);
 	events("ScrollIntoView is focus- and selection-neutral", NULL, NULL, NULL);
-	check(tail_bounds(tail, FRAMES - 1), "native ScrollIntoView exposes the full legal tail frame and agrees with hit testing");
+	check(frame_bounds(tail, FRAMES - 1), "native ScrollIntoView exposes the full legal tail frame and agrees with hit testing");
 
 	IUnknown* cell_range = pattern(tail, UIA_RangeValuePatternId);
 	IUnknown* root_range = pattern(root, UIA_RangeValuePatternId);
@@ -351,7 +430,7 @@ static int client(HWND window)
 	step(SHRINK);
 	IUIAutomationElement* clamped = find(b, L"Track B, frame 8");
 	events("shrink clamps focus to the new tail without invalidating track selection", clamped, NULL, NULL);
-	check(retired(tail) && (HRESULT)UIA_E_ELEMENTNOTAVAILABLE == IUIAutomationScrollItemPattern_ScrollIntoView(reveal) &&
+	check(retired(tail) && retired_reveal(reveal) &&
 		LOWORD(send_step(MODEL)) == 0 && selected(tracks, b), "tail retirement invalidates old actions and drops truncated selection");
 	step(GROW);
 	events("regrow without moving focus", NULL, NULL, NULL);
@@ -381,7 +460,9 @@ static int client(HWND window)
 	HR(IUIAutomationScrollItemPattern_ScrollIntoView(reveal_cap));
 	step(FLUSH);
 	events("repeated reveal at the layout extent limit is focus- and selection-neutral", NULL, NULL, NULL);
-	check(tail_bounds(cap_tail, CAP_FRAMES - 1), "tail at the layout extent limit is fully visible and hittable");
+	check(frame_bounds(cap_tail, CAP_FRAMES - 1), "tail at the layout extent limit is fully visible and hittable");
+
+	interior_frame(fresh, tracks, cap_tail, reveal_cap, 1);
 
 	HR(IUIAutomation_RemoveAllEventHandlers(ui));
 	IUIAutomationScrollItemPattern_Release(reveal_cap);
@@ -389,19 +470,44 @@ static int client(HWND window)
 	IUIAutomationSelectionItemPattern_Release(select_b);
 	IUIAutomationSelectionPattern_Release(tracks);
 	IUIAutomationCacheRequest_Release(cache);
-	IUIAutomationElement* elements[] = {host, root, control, a, b, a_first, b_first, tail, moved, clamped, revisit, fallback, fresh, fresh_frame, cap_tail};
+	IUIAutomationElement* elements[] = {control, a, b, a_first, b_first, tail, moved, clamped, revisit, fallback, fresh, fresh_frame, cap_tail};
 	for (size_t i = 0; i < COUNT(elements); ++i) IUIAutomationElement_Release(elements[i]);
+}
+
+static int client(HWND window, int geometry_only)
+{
+	provider = window;
+	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&ui));
+	IUIAutomationElement* host = NULL;
+	HR(IUIAutomation_ElementFromHandle(ui, window, &host));
+	REQUIRE(host);
+	IUIAutomationElement* root = find(host, L"Audit Timeline");
+	if (geometry_only) geometry_client(root);
+	else subscribed_client(host, root);
+	IUIAutomationElement_Release(root);
+	IUIAutomationElement_Release(host);
 	IUIAutomation_Release(ui);
 	CoUninitialize();
-	printf("TimelineView offscreen cross-process UIA: %d/%d assertions passed\n", checks - failures, checks);
+	printf("TimelineView offscreen cross-process UIA%s: %d/%d assertions passed\n",
+		geometry_only ? " geometry-only" : "", checks - failures, checks);
 	return failures != 0;
 }
 
 int main(int argc, char** argv)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
-	if (argc == 3 && !strcmp(argv[1], "--client")) return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
-	REQUIRE(argc == 1);
+	setvbuf(stderr, NULL, _IONBF, 0);
+	tracing = GetEnvironmentVariableW(L"XUI_TIMELINE_EVENT_TRACE", NULL, 0) != 0;
+	if (argc >= 3 && !strcmp(argv[1], "--client")) {
+		int geometry_only = argc == 4 && !strcmp(argv[3], "--geometry-only");
+		REQUIRE(argc == 3 || geometry_only);
+		side = "client";
+		return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), geometry_only);
+	}
+	int geometry_only = argc == 2 && !strcmp(argv[1], "--geometry-only");
+	REQUIRE(argc == 1 || geometry_only);
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	const WNDCLASSW wc = {.lpfnWndProc = provider_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.Timeline.Events"};
@@ -448,26 +554,34 @@ int main(int argc, char** argv)
 	HMODULE dll = GetModuleHandleW(L"xge.dll");
 	DWORD length = dll ? GetModuleFileNameW(dll, exe, COUNT(exe)) : 0;
 	REQUIRE(length && length < COUNT(exe));
-	printf("DLL: %ls\nfixture: cross-process MTA UIA, offscreen non-activating HWND\n", exe);
+	printf("DLL: %ls\nfixture: cross-process MTA UIA, offscreen non-activating HWND%s\n", exe,
+		geometry_only ? ", geometry-only (no event subscriptions)" : "");
 	length = GetModuleFileNameW(NULL, exe, COUNT(exe));
 	REQUIRE(length && length < COUNT(exe));
-	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu", exe, (unsigned long long)(UINT_PTR)window) > 0);
+	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls", exe, (unsigned long long)(UINT_PTR)window,
+		geometry_only ? L" --geometry-only" : L"") > 0);
 	STARTUPINFOW startup = {.cb = sizeof(startup)};
 	PROCESS_INFORMATION child;
 	REQUIRE(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+	TRACE("started", "client process", child.dwProcessId);
 	CloseHandle(child.hThread);
 	ULONGLONG start = GetTickCount64();
 	DWORD status, wait;
 	while ((wait = MsgWaitForMultipleObjects(1, &child.hProcess, FALSE, 50, QS_ALLINPUT)) != WAIT_OBJECT_0) {
 		REQUIRE(wait == WAIT_TIMEOUT || wait == WAIT_OBJECT_0 + 1);
-		if (GetTickCount64() - start > 40000 || GetForegroundWindow() == window) {
+		if (GetForegroundWindow() == window) {
 			TerminateProcess(child.hProcess, 2);
-			REQUIRE(0 && "UIA client timed out or provider unexpectedly activated");
+			REQUIRE(0 && "provider unexpectedly activated");
+		}
+		if (GetTickCount64() - start > 40000) {
+			TerminateProcess(child.hProcess, 2);
+			REQUIRE(0 && "UIA client timed out");
 		}
 		MSG message;
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
 	REQUIRE(GetExitCodeProcess(child.hProcess, &status));
+	TRACE("exited", "client process", status);
 	CloseHandle(child.hProcess);
 	REQUIRE(GetForegroundWindow() != window);
 	OK(xuiDestroyChecked(context));

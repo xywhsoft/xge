@@ -5109,6 +5109,37 @@ XUI_API int xuiTimeLineViewGetColors(xui_widget pWidget, xui_timeline_view_color
 	return XUI_OK;
 }
 
+static float __xuiTimeLineRevealFrameX(xui_timeline_view_data_t* pData, const xui_scroll_model_t* pModel, int iFrame)
+{
+	double fWidth = pData->fFrameWidth;
+	double fView = pModel->tViewportRect.fW;
+	double fLeft = (double)iFrame * fWidth;
+	double fMin = (double)(iFrame + 1) * fWidth - fView;
+	double fOffset = __xuiTimeLineFrameOffset(pData, NULL);
+	double fLogicalMax = (double)pData->iTotalFrames * fWidth - fView;
+	float fMax;
+	if ( fOffset >= fMin && fOffset <= fLeft ) return pModel->fScrollX;
+	if ( xuiScrollModelGetMaxOffset(pModel, &fMax, NULL) != XUI_OK ) return pModel->fScrollX;
+	/* Round toward the interval that contains the whole cell, rather than
+	 * rounding the absolute cell rectangle before making the comparison. */
+	float fFirst = 0.0f, fLast = fMax;
+	if ( fMin > 0.0 ) {
+		fFirst = (float)fMin;
+		if ( fFirst < fMin ) fFirst = nextafterf(fFirst, INFINITY);
+		if ( fMin >= fLogicalMax || fFirst > fMax ) fFirst = fMax;
+	}
+	if ( fLeft < fLogicalMax ) {
+		fLast = (float)fLeft;
+		if ( fLast > fLeft ) fLast = nextafterf(fLast, 0.0f);
+		if ( fLast >= fMax ) fLast = nextafterf(fMax, 0.0f);
+	}
+	if ( fFirst <= fLast ) return fOffset < fMin ? fFirst : fLast;
+	/* When neither offset fits, favor the one that clips less. Using the same
+	 * fallback in both directions keeps repeated reveals from oscillating. */
+	double fAfter = fFirst == fMax ? fLogicalMax : fFirst;
+	return fAfter - fLeft < fMin - fLast ? fFirst : fLast;
+}
+
 static int __xuiTimeLineEnsureFrameVisible(xui_widget pWidget, xui_timeline_view_data_t* pData, int iLayer, int iFrame)
 {
 	xui_context pContext;
@@ -5121,22 +5152,18 @@ static int __xuiTimeLineEnsureFrameVisible(xui_widget pWidget, xui_timeline_view
 	__xuiTimeLineScrollOffset(pData, &fOldX, &fOldY);
 	tRect.fX = __xuiTimeLineFrameX(pData, iFrame, 0.0f);
 	tRect.fW = pData->fFrameWidth;
-	if ( iFrame == pData->iTotalFrames - 1 ) {
-		const xui_scroll_model_t* pModel = xuiScrollFrameGetModel(pData->pFrame);
-		double fTail = (double)pData->iTotalFrames * pData->fFrameWidth;
-		if ( pModel != NULL && pModel->tViewportRect.fW >= pData->fFrameWidth ) {
-			double fViewX = __xuiTimeLineFrameOffset(pData, NULL);
-			/* A rounded absolute cell rect can miss the last few pixels.
-			 * Use the model's endpoint to reach the logical tail exactly. */
-			tRect.fX = fTail > fViewX + pModel->tViewportRect.fW || fTail - pData->fFrameWidth < fViewX ?
-				pModel->fContentWidth : fOldX;
-			tRect.fW = 0.0f;
-		}
-	}
 	/* The layerless ruler only needs horizontal scrolling. */
 	tRect.fY = iLayer >= 0 ? __xuiTimeLineLayerTop(pData, iLayer) : fOldY;
 	tRect.fH = iLayer >= 0 ? __xuiTimeLineLayerHeight(pData, iLayer) : 0.0f;
-	iRet = xuiScrollFrameEnsureRectVisible(pData->pFrame, tRect);
+	const xui_scroll_model_t* pModel = xuiScrollFrameGetModel(pData->pFrame);
+	if ( pModel != NULL && pModel->tViewportRect.fW >= pData->fFrameWidth ) {
+		xui_scroll_model_t tNext = *pModel;
+		float fTargetX = __xuiTimeLineRevealFrameX(pData, pModel, iFrame);
+		tRect.fX = fOldX;
+		tRect.fW = 0.0f;
+		iRet = xuiScrollModelEnsureRectVisible(&tNext, tRect);
+		if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetOffset(pData->pFrame, fTargetX, tNext.fScrollY);
+	} else iRet = xuiScrollFrameEnsureRectVisible(pData->pFrame, tRect);
 	return __xuiTimeLineSyncOffset(pContext, pWidget, pData, fOldX, fOldY, iRet);
 }
 
