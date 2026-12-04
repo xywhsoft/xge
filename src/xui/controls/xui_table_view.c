@@ -823,33 +823,39 @@ static int __xuiTableViewDimensionsValid(const xui_table_view_column_t* arrColum
 		fHeight >= 0.0 && fHeight <= (double)XUI_LAYOUT_UNBOUNDED;
 }
 
-typedef struct xui_table_view_row_retirement {
+typedef struct xui_table_view_cell_retirement {
 	uint32_t iBefore, iAfter;
 	bool bSelected, bFocused;
-} xui_table_view_row_retirement_t;
+} xui_table_view_cell_retirement_t;
 
 static xui_table_view_count_proc __xuiTableViewCountProvider(const xui_table_view_data_t* pData)
 {
 	return pData->bAdapterOwned ? pData->onCountOwned : pData->onCount;
 }
 
-static int __xuiTableViewBeginRowRetirement(xui_table_view_data_t* pData, int iCount,
-	xui_table_view_row_retirement_t* pChange)
+static void __xuiTableViewAdvanceCellEpoch(xui_table_view_data_t* pData,
+	xui_table_view_cell_retirement_t* pChange)
 {
-	/* Row positions have no model key. Preserve IDs when appending, but never
-	 * reissue a positional ID after a shrink lets that position be reused. */
-	if ( iCount >= pData->iRowCount || pData->iColumnCount == 0 ) return XUI_OK;
-	if ( pData->iIssuedAccessibleCellEpoch == UINT32_MAX ) return XUI_ERROR_INVALID_STATE;
 	pChange->iBefore = pData->iAccessibleCellEpoch;
 	pChange->iAfter = ++pData->iIssuedAccessibleCellEpoch;
 	pChange->bSelected = pData->iSelectedRow >= 0;
 	pChange->bFocused = pData->iFocusRow >= 0;
 	pData->iAccessibleCellEpoch = pChange->iAfter;
+}
+
+static int __xuiTableViewBeginRowRetirement(xui_table_view_data_t* pData, int iCount,
+	xui_table_view_cell_retirement_t* pChange)
+{
+	/* Row positions have no model key. Preserve IDs when appending, but never
+	 * reissue a positional ID after a shrink lets that position be reused. */
+	if ( iCount >= pData->iRowCount || pData->iColumnCount == 0 ) return XUI_OK;
+	if ( pData->iIssuedAccessibleCellEpoch == UINT32_MAX ) return XUI_ERROR_INVALID_STATE;
+	__xuiTableViewAdvanceCellEpoch(pData, pChange);
 	return XUI_OK;
 }
 
-static void __xuiTableViewFinishRowRetirement(xui_widget pWidget, xui_table_view_data_t* pData,
-	const xui_table_view_row_retirement_t* pChange)
+static void __xuiTableViewFinishCellRetirement(xui_widget pWidget, xui_table_view_data_t* pData,
+	const xui_table_view_cell_retirement_t* pChange)
 {
 	if ( pChange->iAfter == 0 || !__xuiTableViewWidgetAlive(pWidget, pData) ) return;
 #if defined(_WIN32)
@@ -865,13 +871,13 @@ static void __xuiTableViewFinishRowRetirement(xui_widget pWidget, xui_table_view
 }
 
 static int __xuiTableViewSyncRowCountInternal(xui_widget pWidget, xui_table_view_data_t* pData,
-	xui_table_view_row_retirement_t* pPending)
+	xui_table_view_cell_retirement_t* pPending)
 {
 	int iCount;
 	uint64_t iGeneration;
 	xui_table_view_count_read_t tRead;
 	xui_table_view_count_read_t* pRead;
-	xui_table_view_row_retirement_t tChange = {0};
+	xui_table_view_cell_retirement_t tChange = {0};
 
 	if ( pData == NULL ) {
 		return 0;
@@ -931,7 +937,7 @@ static int __xuiTableViewSyncRowCountInternal(xui_widget pWidget, xui_table_view
 		pData->iFocusRow = -1;
 		pData->iFocusColumn = -1;
 	}
-	if ( pPending == NULL ) __xuiTableViewFinishRowRetirement(pWidget, pData, &tChange);
+	if ( pPending == NULL ) __xuiTableViewFinishCellRetirement(pWidget, pData, &tChange);
 	return pData->iRowCount;
 }
 
@@ -4569,7 +4575,7 @@ static int __xuiTableViewSetRowsOperation(xui_widget pWidget, const xui_table_vi
 	int iOldFocusColumn;
 	int i;
 	int iRet;
-	xui_table_view_row_retirement_t tChange = {0};
+	xui_table_view_cell_retirement_t tChange = {0};
 
 	pData = __xuiTableViewGetData(pWidget);
 	if ( (pData == NULL) || (iCount < 0) ) {
@@ -4668,7 +4674,7 @@ static int __xuiTableViewSetRowsOperation(xui_widget pWidget, const xui_table_vi
 		pData->iFocusColumn = iOldFocusColumn;
 		if ( tChange.iAfter != 0 ) pData->iAccessibleCellEpoch = tChange.iBefore;
 		__xuiTableViewInvalidateMerges(pData);
-		__xuiTableViewFinishRowRetirement(pWidget, pData, &tChange);
+		__xuiTableViewFinishCellRetirement(pWidget, pData, &tChange);
 		(void)__xuiTableViewUpdateContentSizeCommitted(pWidget, pData);
 		xrtFree(arrNewRows);
 		xrtFree(arrPrefix);
@@ -4676,7 +4682,7 @@ static int __xuiTableViewSetRowsOperation(xui_widget pWidget, const xui_table_vi
 	}
 	xrtFree(arrOldRows);
 	xrtFree(arrOldPrefix);
-	__xuiTableViewFinishRowRetirement(pWidget, pData, &tChange);
+	__xuiTableViewFinishCellRetirement(pWidget, pData, &tChange);
 	pData->iChangeCount++;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
@@ -4770,7 +4776,7 @@ static int __xuiTableViewSetAdapterOperation(xui_widget pWidget, xui_table_view_
 	int iOldFocusRow;
 	int iOldFocusColumn;
 	int iRet;
-	xui_table_view_row_retirement_t tChange = {0};
+	xui_table_view_cell_retirement_t tChange = {0};
     bool oldOwned;uint64_t publication;
 
 	pData = __xuiTableViewGetData(pWidget);
@@ -4813,10 +4819,10 @@ static int __xuiTableViewSetAdapterOperation(xui_widget pWidget, xui_table_view_
 			__xuiTableViewInvalidateMerges(pData);
 			(void)__xuiTableViewUpdateContentSizeCommitted(pWidget, pData);
 		}
-		__xuiTableViewFinishRowRetirement(pWidget, pData, &tChange);
+		__xuiTableViewFinishCellRetirement(pWidget, pData, &tChange);
 		return iRet;
 	}
-	__xuiTableViewFinishRowRetirement(pWidget, pData, &tChange);
+	__xuiTableViewFinishCellRetirement(pWidget, pData, &tChange);
     if(oldOwned && pData->iAdapterPublication==publication){
         iRet=__xuiTableViewClearOwnedAdapter(pWidget,pData);if(iRet!=XUI_OK)return iRet;
         if(!__xuiTableViewWidgetAlive(pWidget,pData))return XUI_ERROR_INVALID_STATE;
@@ -4952,40 +4958,66 @@ XUI_API int xuiTableViewSetContextMenu(xui_widget pWidget, xui_table_view_contex
 	return XUI_OK;
 }
 
+static int __xuiTableViewValidateMergeEpoch(xui_widget pWidget, void* pUser)
+{
+	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
+	const bool bHasProvider = *(const bool*)pUser;
+	return (bHasProvider || pData->onMerge != NULL) && __xuiTableViewAccessibleCellCount(pData) > 0 &&
+		pData->iIssuedAccessibleCellEpoch == UINT32_MAX ? XUI_ERROR_INVALID_STATE : XUI_OK;
+}
+
+static void __xuiTableViewPublishMergeProvider(xui_table_view_data_t* pData,
+	xui_table_view_merge_proc onMerge, void* pUser, xui_table_view_cell_retirement_t* pChange)
+{
+	/* Publishing a new topology can turn a standalone cell into a covered
+	 * position. Retire positional IDs without reading the virtual model. */
+	if ( (onMerge != NULL || pData->onMerge != NULL) && __xuiTableViewAccessibleCellCount(pData) > 0 )
+		__xuiTableViewAdvanceCellEpoch(pData, pChange);
+    pData->onMerge = onMerge;
+	pData->pMergeUser = pUser;
+}
+
+static void __xuiTableViewFinishMergeProvider(xui_widget pWidget, xui_table_view_data_t* pData,
+	const xui_table_view_cell_retirement_t* pChange)
+{
+	__xuiTableViewInvalidateMerges(pData);
+	__xuiTableViewFinishCellRetirement(pWidget, pData, pChange);
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
+}
+
 XUI_API int xuiTableViewSetMergeProviderOwned(xui_widget pWidget, xui_table_view_merge_proc onMerge, void* pUser, const xui_callback_owner_t* pOwner)
 {
 	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
-	int iRet;
+	xui_table_view_cell_retirement_t tChange = {0};
+	xui_callback_update_t tUpdate = {0};
+	bool bHasProvider = onMerge != NULL;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiTableViewInvalidate(pWidget, pData,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	int iRet = __xuiTableViewInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	xui_callback_update_t ownedUpdate={0};
-    int ownedStatus=xuiInternalCallbackUpdateBegin(pWidget,&pData->onMerge,onMerge!=NULL,pUser,pOwner,&ownedUpdate);
-    if(ownedStatus!=XUI_OK)return ownedStatus;
-    pData->onMerge = onMerge;
-	pData->pMergeUser = pUser;
-    xuiInternalCallbackUpdatePublish(&ownedUpdate);
-	__xuiTableViewInvalidateMerges(pData);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
-	return xuiInternalCallbackUpdateEnd(&ownedUpdate,XUI_OK);
+	iRet = xuiInternalCallbackUpdateBeginValidated(pWidget, &pData->onMerge, bHasProvider, pUser, pOwner,
+		__xuiTableViewValidateMergeEpoch, &bHasProvider, &tUpdate);
+	if ( iRet != XUI_OK ) return iRet;
+	__xuiTableViewPublishMergeProvider(pData, onMerge, pUser, &tChange);
+	xuiInternalCallbackUpdatePublish(&tUpdate);
+	__xuiTableViewFinishMergeProvider(pWidget, pData, &tChange);
+	return xuiInternalCallbackUpdateEnd(&tUpdate, XUI_OK);
 }
 
 XUI_API int xuiTableViewSetMergeProvider(xui_widget pWidget, xui_table_view_merge_proc onMerge, void* pUser)
 {
 	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
-	int iRet;
+	xui_table_view_cell_retirement_t tChange = {0};
+	bool bHasProvider = onMerge != NULL;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiTableViewInvalidate(pWidget, pData,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( xuiInternalCallbackSlotOwned(pWidget, &pData->onMerge) )
+		return xuiTableViewSetMergeProviderOwned(pWidget, onMerge, pUser, NULL);
+	int iRet = __xuiTableViewValidateMergeEpoch(pWidget, &bHasProvider);
 	if ( iRet != XUI_OK ) return iRet;
-	if(xuiInternalCallbackSlotOwned(pWidget,&pData->onMerge))return xuiTableViewSetMergeProviderOwned(pWidget,onMerge,pUser,NULL);
-    pData->onMerge = onMerge;
-	pData->pMergeUser = pUser;
-	__xuiTableViewInvalidateMerges(pData);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
+	iRet = __xuiTableViewInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet != XUI_OK ) return iRet;
+	__xuiTableViewPublishMergeProvider(pData, onMerge, pUser, &tChange);
+	__xuiTableViewFinishMergeProvider(pWidget, pData, &tChange);
 	return XUI_OK;
 }
 

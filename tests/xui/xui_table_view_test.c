@@ -688,13 +688,14 @@ int main(void)
 		tAccessible.iRow == 0 && tAccessible.iColumn == 0 &&
 		(tAccessible.iState & XUI_ACCESSIBLE_STATE_SELECTABLE) != 0,
 		"table accessibility cell metadata");
+	const uint64_t iFirstCellId = tAccessible.iId;
 	memset(&tAccessible, 0, sizeof(tAccessible));
 	tAccessible.iSize = sizeof(tAccessible);
 	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pTable, 3, &tAccessible) == XUI_OK &&
 		(tAccessible.iState & XUI_ACCESSIBLE_STATE_CHECKED) != 0,
 		"table accessibility bool state");
 	iSelectBefore = tData.iSelectCallbackCount;
-	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pTable, 2u,
+	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pTable, iFirstCellId,
 		XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL) == XUI_OK &&
 		xuiTableViewGetSelectedCell(pTable, &iRow, &iColumn) == XUI_OK &&
 		iRow == 0 && iColumn == 0 && tData.iSelectCallbackCount == iSelectBefore + 1,
@@ -703,7 +704,7 @@ int main(void)
 		uint64_t iFocusedNodeId = 0;
 		XUI_TEST_CHECK(xuiSetFocusWidget(pContext, pTable) == XUI_OK &&
 			xuiInternalAccessibilityGetFocusedNode(pTable, &iFocusedNodeId) == XUI_OK &&
-			iFocusedNodeId == 2u,
+			iFocusedNodeId == iFirstCellId,
 			"table resolves focused accessible cell directly");
 	}
 	memset(&tAccessible, 0, sizeof(tAccessible));
@@ -711,7 +712,7 @@ int main(void)
 	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pTable, 25, &tAccessible) == XUI_OK &&
 		(tAccessible.iState & XUI_ACCESSIBLE_STATE_DISABLED) != 0 &&
 		tAccessible.iActions == 0 &&
-		xuiWidgetPerformAccessibleAction(pTable, 26u,
+		xuiWidgetPerformAccessibleAction(pTable, tAccessible.iId,
 			XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL) == XUI_ERROR_INVALID_STATE,
 		"disabled table row rejects accessibility action");
 	XUI_TEST_CHECK(xuiTableViewSetSelectedCell(pTable, -1, -1) == XUI_OK,

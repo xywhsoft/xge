@@ -16,7 +16,7 @@ if /i not "%SDK_DIR%"=="%OUT_DIR%" copy /Y "%SDK_DIR%\xge.dll" "%OUT_DIR%\xge.dl
 set "TEST=%OUT_DIR%\xui_table_view_win32_identity_test.exe"
 gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%TEST%" tests\xui\xui_table_view_win32_accessibility_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -luser32 -lole32 -loleaut32 -luuid -lm || exit /b 1
 "%TEST%" || exit /b 1
-for %%M in (--column-identity --row-identity --virtual-row-identity --owned-row-identity --action-reentry --grid-edit) do (
+for %%M in (--column-identity --row-identity --virtual-row-identity --owned-row-identity --merge-identity --owned-merge-identity --action-reentry --grid-edit) do (
     "%TEST%" %%M || exit /b 1
 )
 exit /b 0

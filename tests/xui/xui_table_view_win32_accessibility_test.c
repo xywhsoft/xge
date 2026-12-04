@@ -20,10 +20,10 @@ enum { ROWS = 32, COLS = 3, FAR_ROW = 24, TARGET_COL = 1 };
 enum { MUTATE = WM_APP + 1, READ_STATE };
 enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT, REMOVE_TAIL, RESTORE_TAIL, TRY_OLD_ID,
 	REMEMBER_CELL, SET_ROW_COUNT, SET_ROW_STYLE, ARM_HANDOFF, SET_TABLE_FOCUSABLE,
-	GRID_F2, GRID_ENTER, GRID_ESCAPE, GRID_HIDE_AND_ENTER };
+	GRID_F2, GRID_ENTER, GRID_ESCAPE, GRID_HIDE_AND_ENTER, REMEMBER_MERGE_CELL, SET_MERGE };
 enum { ROW, COLUMN, CALLS, AT_ORIGIN, HANDOFFS, GRID_WRITES, GRID_CANCELS, GRID_EDITING };
 enum { FULL_AUDIT, COLUMN_IDENTITY, EXPLICIT_ROW_IDENTITY, VIRTUAL_ROW_IDENTITY, OWNED_ROW_IDENTITY,
-	ACTION_REENTRY, GRID_EDIT };
+	ACTION_REENTRY, GRID_EDIT, MERGE_IDENTITY, OWNED_MERGE_IDENTITY };
 enum { REBIND_ADAPTER = 1, HIDE_TARGET, MOVE_SELECTION };
 
 static xui_context context;
@@ -38,6 +38,8 @@ static char replacement_names[ROWS][COLS][24];
 static int callbacks, callback_row, callback_column;
 static int audit_mode, virtual_rows = ROWS;
 static int handoff, handoffs;
+static unsigned cell_reads, merge_reads;
+static struct { size_t refs; bool reject; } merge_owner = {.refs = 1};
 #if XUI_ENABLE_TABLE_GRID
 static xui_widget edit_grid;
 static int edit_writes;
@@ -56,9 +58,48 @@ static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_
 {
 	(void)widget;
 	CHECK(row >= 0 && row < ROWS && column >= 0 && column < COLS);
+	++cell_reads;
 	cell->sText = user ? replacement_names[row][column] : names[row][column];
 	cell->bDisabled = row == 1 && column == 0;
 	return XUI_OK;
+}
+
+static int merge_target(xui_widget widget, int row, int column, int* rows, int* cols, void* user)
+{
+	(void)widget;
+	(void)cols;
+	CHECK(!user || (user == &merge_owner && merge_owner.refs >= 2));
+	++merge_reads;
+	if (row != FAR_ROW - 1 || column != TARGET_COL) return 0;
+	*rows = 2;
+	return 1;
+}
+
+static bool merge_owner_count(const void* owner, size_t* refs)
+{
+	CHECK(owner == &merge_owner);
+	*refs = merge_owner.refs;
+	return true;
+}
+
+static bool merge_owner_children(const void* owner, xrtownershipvisitor visit, void* user)
+{
+	return true;
+}
+
+static bool merge_owner_hold(const void* owner)
+{
+	CHECK(owner == &merge_owner);
+	if (merge_owner.reject) return false;
+	++merge_owner.refs;
+	return true;
+}
+
+static bool merge_owner_drop(const void* owner)
+{
+	CHECK(owner == &merge_owner && merge_owner.refs > 1);
+	--merge_owner.refs;
+	return true;
 }
 
 /* The input proxy runs synchronously after the widget focus changes. */
@@ -205,6 +246,30 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			return xuiWidgetPerformAccessibleAction(table, removed_id, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL);
 		case SET_TABLE_FOCUSABLE:
 			return xuiWidgetSetFocusable(table, lp != 0);
+		case REMEMBER_MERGE_CELL: {
+			xui_accessible_node_t node = {.iSize = sizeof(node)};
+			OK(xuiWidgetGetAccessibleNode(table, 1 + FAR_ROW * COLS + TARGET_COL, &node));
+			removed_id = node.iId;
+			return XUI_OK;
+		}
+		case SET_MERGE: {
+			const unsigned previous_cells = cell_reads, previous_merges = merge_reads;
+			if (audit_mode == OWNED_MERGE_IDENTITY) {
+				static const xrtownershipops ops = {merge_owner_count, merge_owner_children};
+				const xui_callback_owner_t owner = {{&merge_owner, &ops}, merge_owner_hold, merge_owner_drop};
+				merge_owner.reject = lp < 0;
+				int status = xuiTableViewSetMergeProviderOwned(table, lp ? merge_target : NULL,
+					lp ? &merge_owner : NULL, lp ? &owner : NULL);
+				CHECK(status == (lp < 0 ? XUI_ERROR_CALLBACK_FAILED : XUI_OK));
+				CHECK(merge_owner.refs == (lp > 0 ? 2u : 1u));
+				merge_owner.reject = false;
+			} else {
+				OK(xuiTableViewSetMergeProvider(table, lp ? merge_target : NULL, NULL));
+			}
+			CHECK(cell_reads == previous_cells && merge_reads == previous_merges);
+			printf("merge publication (%lld): cell reads=0, merge calls=0\n", (long long)lp);
+			break;
+		}
 #if XUI_ENABLE_TABLE_GRID
 		case GRID_F2: case GRID_ENTER: case GRID_ESCAPE: case GRID_HIDE_AND_ENTER:
 			return key_grid_cell(wp);
@@ -366,6 +431,108 @@ static void check_retired(HWND window, IUIAutomationElement* cell,
 	IDENTITY_CHECK((int)SendMessageW(window, MUTATE, TRY_OLD_ID, 0) == XUI_ERROR_NOT_FOUND);
 	IDENTITY_CHECK(unchanged(window, calls));
 	OK(SendMessageW(window, MUTATE, RESET, 0));
+}
+
+static int probe_retired_merge_cell(HWND window, IUIAutomationElement* cell,
+	IUIAutomationInvokePattern* invoke, IUIAutomationSelectionItemPattern* select,
+	IUIAutomationScrollItemPattern* scroll, const char* phase)
+{
+	const HRESULT unavailable = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+	BSTR name = NULL;
+	HRESULT get = IUIAutomationElement_get_CurrentName(cell, &name);
+	int read_rejected = get == unavailable;
+	SysFreeString(name);
+	int action_rejected = 0, preserved = 0;
+	for (int i = 0; i < 5; ++i) {
+		OK(SendMessageW(window, MUTATE, RESET, 0));
+		int calls = state(window, CALLS);
+		switch (i) {
+		case 0: action_rejected += IUIAutomationInvokePattern_Invoke(invoke) == unavailable; break;
+		case 1: action_rejected += IUIAutomationSelectionItemPattern_Select(select) == unavailable; break;
+		case 2: action_rejected += IUIAutomationScrollItemPattern_ScrollIntoView(scroll) == unavailable; break;
+		case 3: action_rejected += IUIAutomationElement_SetFocus(cell) == unavailable; break;
+		case 4:
+			action_rejected += (int)SendMessageW(window, MUTATE, TRY_OLD_ID, 0) == XUI_ERROR_NOT_FOUND;
+			break;
+		}
+		preserved += unchanged(window, calls);
+	}
+	printf("%s: unavailable read=%d/1 rejected actions=%d/5 unchanged state=%d/5\n",
+		phase, read_rejected, action_rejected, preserved);
+	return read_rejected && action_rejected == 5 && preserved == 5;
+}
+
+static int merge_identity(HWND window, IUIAutomation* client, IUIAutomationElement* host,
+	IUIAutomationElement* view, IUIAutomationGridPattern* grid, IUIAutomationSelectionPattern* selection)
+{
+	IUIAutomationElement *old, *anchor, *covered = NULL, *fresh;
+	SAFEARRAY *before = NULL, *after = NULL;
+	BOOL same, same_id;
+	int rows, calls;
+	OK(SendMessageW(window, MUTATE, RESET, 0));
+	old = grid_cell(grid, FAR_ROW, TARGET_COL);
+	HR(IUIAutomationElement_GetRuntimeId(old, &before));
+	CHECK(before);
+	IUIAutomationInvokePattern* invoke = pattern(old, UIA_InvokePatternId);
+	IUIAutomationSelectionItemPattern* select = pattern(old, UIA_SelectionItemPatternId);
+	IUIAutomationScrollItemPattern* scroll = pattern(old, UIA_ScrollItemPatternId);
+	CHECK(invoke && select && scroll);
+	OK(SendMessageW(window, MUTATE, REMEMBER_MERGE_CELL, 0));
+	if (audit_mode == OWNED_MERGE_IDENTITY) {
+		OK(SendMessageW(window, MUTATE, SET_MERGE, -1));
+		fresh = grid_cell(grid, FAR_ROW, TARGET_COL);
+		HR(IUIAutomation_CompareElements(client, old, fresh, &same));
+		CHECK(same);
+		IUIAutomationElement_Release(fresh);
+		puts("rejected owned publication: original cell identity preserved");
+	}
+	OK(SendMessageW(window, MUTATE, SET_MERGE, 1));
+	HR(IUIAutomationGridPattern_get_CurrentRowCount(grid, &rows));
+	CHECK(rows == ROWS);
+	int merged = probe_retired_merge_cell(window, old, invoke, select, scroll, "merged");
+	anchor = grid_cell(grid, FAR_ROW - 1, TARGET_COL);
+	HR(IUIAutomationGridPattern_GetItem(grid, FAR_ROW, TARGET_COL, &covered));
+	CHECK(covered);
+	HR(IUIAutomation_CompareElements(client, anchor, covered, &same));
+	CHECK(same);
+	IUIAutomationSelectionItemPattern* live = pattern(covered, UIA_SelectionItemPatternId);
+	CHECK(live);
+	calls = state(window, CALLS);
+	HR(IUIAutomationSelectionItemPattern_Select(live));
+	CHECK(state(window, ROW) == FAR_ROW - 1 && state(window, COLUMN) == TARGET_COL &&
+		state(window, CALLS) == calls + 1 && !state(window, AT_ORIGIN));
+	check_selection(client, selection, anchor);
+	IUIAutomationSelectionItemPattern_Release(live);
+	IUIAutomationElement_Release(covered);
+	IUIAutomationElement_Release(anchor);
+
+	OK(SendMessageW(window, MUTATE, SET_MERGE, 0));
+	int unmerged = probe_retired_merge_cell(window, old, invoke, select, scroll, "unmerged");
+	fresh = grid_cell(grid, FAR_ROW, TARGET_COL);
+	HR(IUIAutomationElement_GetRuntimeId(fresh, &after));
+	CHECK(after);
+	HR(IUIAutomation_CompareRuntimeIds(client, before, after, &same_id));
+	SafeArrayDestroy(before);
+	SafeArrayDestroy(after);
+	live = pattern(fresh, UIA_SelectionItemPatternId);
+	CHECK(live);
+	calls = state(window, CALLS);
+	HR(IUIAutomationSelectionItemPattern_Select(live));
+	CHECK(state(window, ROW) == FAR_ROW && state(window, COLUMN) == TARGET_COL &&
+		state(window, CALLS) == calls + 1 && !state(window, AT_ORIGIN));
+	check_selection(client, selection, fresh);
+	IUIAutomationElement* root = find_table(client, host);
+	HR(IUIAutomation_CompareElements(client, view, root, &same));
+	CHECK(same);
+	IUIAutomationElement_Release(root);
+	printf("unmerged: fresh identity=%d/1, fresh lookups/actions=2/2, stable root=1/1\n", !same_id);
+	IUIAutomationSelectionItemPattern_Release(live);
+	IUIAutomationElement_Release(fresh);
+	IUIAutomationScrollItemPattern_Release(scroll);
+	IUIAutomationSelectionItemPattern_Release(select);
+	IUIAutomationInvokePattern_Release(invoke);
+	IUIAutomationElement_Release(old);
+	return merged && unmerged && !same_id ? 0 : 2;
 }
 
 static int column_identity(HWND window, IUIAutomation* client, IUIAutomationElement* host,
@@ -692,6 +859,8 @@ static int client_main(HWND window)
 	if (audit_mode != FULL_AUDIT) {
 		int result = audit_mode == ACTION_REENTRY ? action_reentry(window, client, host, view, grid, selection) :
 			audit_mode == COLUMN_IDENTITY ? column_identity(window, client, host, view, grid, selection) :
+			(audit_mode == MERGE_IDENTITY || audit_mode == OWNED_MERGE_IDENTITY) ?
+				merge_identity(window, client, host, view, grid, selection) :
 			row_identity(window, client, host, view, grid, selection);
 		IUIAutomationSelectionPattern_Release(selection);
 		IUIAutomationGridPattern_Release(grid);
@@ -853,7 +1022,7 @@ int main(int argc, char** argv)
 		DWORD host_process;
 		audit_mode = atoi(argv[2]);
 		window = (HWND)(UINT_PTR)strtoull(argv[3], NULL, 10);
-		CHECK(audit_mode >= FULL_AUDIT && audit_mode <= GRID_EDIT);
+		CHECK(audit_mode >= FULL_AUDIT && audit_mode <= OWNED_MERGE_IDENTITY);
 		CHECK(GetWindowThreadProcessId(window, &host_process) && host_process != GetCurrentProcessId());
 		return client_main(window);
 	}
@@ -862,6 +1031,8 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--virtual-row-identity")) audit_mode = VIRTUAL_ROW_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--owned-row-identity")) audit_mode = OWNED_ROW_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--action-reentry")) audit_mode = ACTION_REENTRY;
+	else if (argc == 2 && !strcmp(argv[1], "--merge-identity")) audit_mode = MERGE_IDENTITY;
+	else if (argc == 2 && !strcmp(argv[1], "--owned-merge-identity")) audit_mode = OWNED_MERGE_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--grid-edit")) {
 #if XUI_ENABLE_TABLE_GRID
 		audit_mode = GRID_EDIT;
@@ -936,7 +1107,8 @@ int main(int argc, char** argv)
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, client.right, client.bottom}));
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 	started = GetTickCount();
-	if (audit_mode == ACTION_REENTRY || audit_mode == GRID_EDIT) {
+	if (audit_mode == ACTION_REENTRY || audit_mode == GRID_EDIT ||
+		audit_mode == MERGE_IDENTITY || audit_mode == OWNED_MERGE_IDENTITY) {
 		SetFocus(window);
 		CHECK(GetFocus() == window);
 	}
