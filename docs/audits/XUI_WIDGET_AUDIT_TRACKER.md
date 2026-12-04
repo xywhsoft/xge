@@ -9,7 +9,7 @@
 
 测试列为 `tests/xui/build_<名称>_test.bat` 的 `<名称>`。每个 `XUI_ENABLE_` 宏的后缀对应一行，基础控件单列为 `WIDGET`。
 
-最新专项：[第 155 批嵌套视口与原生动作](XUI_WIDGET_AUDIT_2026-11-30.md#第一百五十五批嵌套视口与原生动作)，覆盖 MessageList、CodeEdit、FileDialog 与 Terminal；专项通过不等于控件结案。
+最新专项：[第 156 批双向代码行与可见文本](XUI_WIDGET_AUDIT_2026-11-30.md#第一百五十六批双向代码行与可见文本)，覆盖 CodeEdit、DocumentEditor、TableView 与 Terminal；专项通过不等于控件结案。
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
