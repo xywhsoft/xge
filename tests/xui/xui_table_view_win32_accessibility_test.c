@@ -520,9 +520,8 @@ static int action_reentry(HWND window, IUIAutomation* client, IUIAutomationEleme
 }
 #undef IDENTITY_CHECK
 
-static DWORD WINAPI client_thread(void* user)
+static int client_main(HWND window)
 {
-	HWND window = user;
 	IUIAutomation* client = NULL;
 	IUIAutomationElement *host = NULL, *view, *anchor, *target, *disabled_cell, *disabled_row, *container;
 	IUIAutomationGridPattern* grid;
@@ -652,12 +651,12 @@ static DWORD WINAPI client_thread(void* user)
 	return fixed ? 0 : 2;
 }
 
-static HANDLE start_identity_client(HWND window, wchar_t* desktop_name)
+static HANDLE start_client(HWND window, wchar_t* desktop_name)
 {
 	wchar_t executable[1024], command[1152];
 	DWORD length = GetModuleFileNameW(NULL, executable, ARRAYSIZE(executable));
 	CHECK(length > 0 && length < ARRAYSIZE(executable));
-	CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" --identity-client %d %llu",
+	CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" --client %d %llu",
 		executable, audit_mode, (unsigned long long)(UINT_PTR)window) > 0);
 	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
 	PROCESS_INFORMATION client = {0};
@@ -684,13 +683,13 @@ int main(int argc, char** argv)
 		.fDefaultRowHeight = 24, .fHeaderHeight = 24, .iSelectionMode = XUI_TABLE_VIEW_SELECTION_CELL};
 
 	setvbuf(stdout, NULL, _IONBF, 0);
-	if (argc == 4 && !strcmp(argv[1], "--identity-client")) {
+	if (argc == 4 && !strcmp(argv[1], "--client")) {
 		DWORD host_process;
 		audit_mode = atoi(argv[2]);
 		window = (HWND)(UINT_PTR)strtoull(argv[3], NULL, 10);
-		CHECK(audit_mode >= COLUMN_IDENTITY && audit_mode <= ACTION_REENTRY);
+		CHECK(audit_mode >= FULL_AUDIT && audit_mode <= ACTION_REENTRY);
 		CHECK(GetWindowThreadProcessId(window, &host_process) && host_process != GetCurrentProcessId());
-		return (int)client_thread(window);
+		return client_main(window);
 	}
 	if (argc == 2 && !strcmp(argv[1], "--column-identity")) audit_mode = COLUMN_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--row-identity")) audit_mode = EXPLICIT_ROW_IDENTITY;
@@ -698,15 +697,14 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--owned-row-identity")) audit_mode = OWNED_ROW_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--action-reentry")) audit_mode = ACTION_REENTRY;
 	else if (argc != 1) return 1;
-	if (audit_mode != FULL_AUDIT) {
-		CHECK(swprintf(desktop_name, ARRAYSIZE(desktop_name), L"XUI-TableView-UIA-%lu", GetCurrentProcessId()) > 0);
-		previous = GetThreadDesktop(GetCurrentThreadId());
-		desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
-		CHECK(desktop && SetThreadDesktop(desktop));
-	}
+	/* All modes use a private desktop and a separate client process. */
+	CHECK(swprintf(desktop_name, ARRAYSIZE(desktop_name), L"XUI-TableView-UIA-%lu", GetCurrentProcessId()) > 0);
+	previous = GetThreadDesktop(GetCurrentThreadId());
+	desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	CHECK(desktop && SetThreadDesktop(desktop));
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	CHECK(RegisterClassW(&wc));
-	window = CreateWindowExW(audit_mode != FULL_AUDIT ? WS_EX_NOACTIVATE : 0,
+	window = CreateWindowExW(WS_EX_NOACTIVATE,
 		wc.lpszClassName, L"TableView accessibility probe", WS_OVERLAPPEDWINDOW,
 		20, 20,
 		390, 240, NULL, NULL, wc.hInstance, NULL);
@@ -753,18 +751,17 @@ int main(int argc, char** argv)
 		SetFocus(window);
 		CHECK(GetFocus() == window);
 	}
-	client_handle = audit_mode != FULL_AUDIT ? start_identity_client(window, desktop_name) :
-		CreateThread(NULL, 0, client_thread, window, 0, NULL);
+	client_handle = start_client(window, desktop_name);
 	CHECK(client_handle);
 	while (WaitForSingleObject(client_handle, 0) == WAIT_TIMEOUT) {
 		if (GetTickCount() - started >= (audit_mode == ACTION_REENTRY ? 40000u : 20000u)) {
-			if (audit_mode != FULL_AUDIT) TerminateProcess(client_handle, 1);
+			TerminateProcess(client_handle, 1);
 			CHECK(!"UIA client timeout");
 		}
 		CHECK(MsgWaitForMultipleObjects(1, &client_handle, FALSE, 50, QS_ALLINPUT) != WAIT_FAILED);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
-	CHECK(audit_mode != FULL_AUDIT ? GetExitCodeProcess(client_handle, &result) : GetExitCodeThread(client_handle, &result));
+	CHECK(GetExitCodeProcess(client_handle, &result));
 	CloseHandle(client_handle);
 	xuiDestroy(context);
 	DestroyWindow(window);
