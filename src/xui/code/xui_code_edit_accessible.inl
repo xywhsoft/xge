@@ -348,7 +348,7 @@ static int code_access_create(xui_widget widget, uint64_t id,
 			float x = (float)fmax(clip.fX, fmin(clip.fX + clip.fW, request->x));
 			float y = (float)fmax(clip.fY, fmin(nextafterf(clip.fY + clip.fH, clip.fY), request->y));
 			int at_wrap_end = 0;
-			status = __xuiCodeEditHitOffsetEx(widget, data, x, y, 1, &first, &at_wrap_end);
+			status = __xuiCodeEditHitOffsetEx(widget, data, x, y, 1, &first, &at_wrap_end, NULL);
 			last = first;
 			trailing = at_wrap_end != 0;
 		} else if ( !point ) {

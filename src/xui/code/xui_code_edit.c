@@ -4439,8 +4439,32 @@ static xui_rect_t __xuiCodeEditImeCandidateRect(xui_widget pWidget, void* pUser)
 	return tWorld;
 }
 
+static float __xuiCodeEditTextRowY(float fViewportY, float fScrollY,
+	float fLineHeight, int iVisualRow)
+{
+	return fViewportY + 4.0f + (float)iVisualRow * fLineHeight - fScrollY;
+}
+
+static int __xuiCodeEditTextRowAtY(float fY, float fViewportY, float fScrollY,
+	float fLineHeight, int iLastRow)
+{
+	if ( iLastRow <= 0 ) return 0;
+	double fRow = ((double)fY - fViewportY - 4.0 + fScrollY) / fLineHeight;
+	int iRow = !(fRow > 0.0) ? 0 : (fRow >= iLastRow ? iLastRow : (int)fRow);
+	/* The geometric estimate can miss the half-open pixel row by one at a
+	 * snapped edge, e.g. after fractional scrolling. */
+	if ( iRow < iLastRow && fY >= xuiInternalSnapPixel(
+		__xuiCodeEditTextRowY(fViewportY, fScrollY, fLineHeight, iRow + 1)) ) {
+		iRow++;
+	} else if ( iRow > 0 && fY < xuiInternalSnapPixel(
+		__xuiCodeEditTextRowY(fViewportY, fScrollY, fLineHeight, iRow)) ) {
+		iRow--;
+	}
+	return iRow;
+}
+
 static int __xuiCodeEditHitOffsetEx(xui_widget pWidget, xui_code_edit_data_t* pData,
-	float fX, float fY, int bClamp, int* pOffset, int* pWrapTrailing)
+	float fX, float fY, int bClamp, int* pOffset, int* pWrapTrailing, int* pVisualRow)
 {
 	xui_rect_t tViewport;
 	float fViewportX;
@@ -4493,7 +4517,10 @@ static int __xuiCodeEditHitOffsetEx(xui_widget pWidget, xui_code_edit_data_t* pD
 	(void)xuiCodeMarginModelGetTotalWidth(pData->pMargins, &fMarginWidth);
 	fColumnWidth = __xuiCodeEditColumnWidth(pWidget, pData);
 	fLineHeight = __xuiCodeEditLineHeight(pWidget, pData);
-	iVisualRow = (int)((fY - fViewportY - 4.0f + pData->fScrollY) / fLineHeight);
+	if ( !isfinite(fLineHeight) || fLineHeight <= 0.0f ) return XUI_ERROR_LAYOUT_UNSTABLE;
+	iVisualRow = __xuiCodeEditTextRowAtY(fY, fViewportY, pData->fScrollY, fLineHeight,
+		__xuiCodeEditVisibleLineCount(pData) - 1);
+	if ( pVisualRow != NULL ) *pVisualRow = iVisualRow;
 	iLine = __xuiCodeEditVisibleRowToLine(pData, iVisualRow);
 	fTextLocalX = fX - fViewportX - fMarginWidth - 4.0f + pData->fScrollX;
 	fSegmentStartX = 0.0f;
@@ -4538,7 +4565,7 @@ static int __xuiCodeEditHitOffsetEx(xui_widget pWidget, xui_code_edit_data_t* pD
 
 static int __xuiCodeEditHitOffset(xui_widget pWidget, xui_code_edit_data_t* pData, float fX, float fY, int* pOffset)
 {
-	return __xuiCodeEditHitOffsetEx(pWidget, pData, fX, fY, 0, pOffset, NULL);
+	return __xuiCodeEditHitOffsetEx(pWidget, pData, fX, fY, 0, pOffset, NULL, NULL);
 }
 
 static int __xuiCodeEditReserveDiagnosticScratch(
@@ -5454,7 +5481,7 @@ static int __xuiCodeEditPointerSelect(xui_widget pWidget, xui_code_edit_data_t* 
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __xuiCodeEditHitOffsetEx(pWidget, pData, pEvent->fX, pEvent->fY,
-		bExtend, &iOffset, &bWrapTrailing);
+		bExtend, &iOffset, &bWrapTrailing, NULL);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !bExtend ) pData->iDragAnchor = iOffset;
 	pData->tWrapNavigation.bActive = 0;
@@ -7716,7 +7743,7 @@ static int __xuiCodeEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 			iLine = __xuiCodeEditVisibleRowToLine(pData, iVisibleRow);
 		}
 		if ( iLine < 0 || iLine >= iLineCount ) break;
-		fY = tContent.fY + 4.0f + (float)iVisibleRow * fLineHeight - pData->fScrollY;
+		fY = __xuiCodeEditTextRowY(tContent.fY, pData->fScrollY, fLineHeight, iVisibleRow);
 		if ( fY + fLineHeight < tContent.fY ) {
 			continue;
 		}
@@ -7855,7 +7882,7 @@ static int __xuiCodeEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 					&iCaretVisualRow, NULL, NULL, &fCaretWrapX);
 				if ( iRet != XUI_OK ) return iRet;
 			}
-			fCaretLineY = tContent.fY + 4.0f + (float)iCaretVisualRow * fLineHeight - pData->fScrollY;
+			fCaretLineY = __xuiCodeEditTextRowY(tContent.fY, pData->fScrollY, fLineHeight, iCaretVisualRow);
 				tCaret = xuiInternalRectFromFloatNearest(
 				tTextContent.fX + 4.0f + ((fCaretWrapX >= 0.0f) ? fCaretWrapX :
 				__xuiCodeEditLineOffsetX(pProxy, pFont, pData, sText, 0,
@@ -9600,7 +9627,7 @@ static int __xuiCodeEditGetOffsetRectImpl(xui_widget pWidget, int iOffset,
 	tViewport = __xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect);
 	*pRect = xuiInternalRectFromFloatNearest(
 		tViewport.fX + fMarginWidth + 4.0f + fOffsetX - pData->fScrollX,
-		tViewport.fY + 4.0f + (float)iVisualRow * fLineHeight - pData->fScrollY,
+		__xuiCodeEditTextRowY(tViewport.fY, pData->fScrollY, fLineHeight, iVisualRow),
 		2.0f, fLineHeight);
 	return XUI_OK;
 }
@@ -9670,15 +9697,9 @@ static int __xuiCodeEditHitTestText(xui_widget pWidget, float fContextX,
 	if ( iRet != XUI_OK ) return iRet;
 	tViewport = __xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect);
 	iRet = __xuiCodeEditHitOffsetEx(pWidget, pData, fContextX, fContextY,
-		1, &iOffset, NULL);
+		1, &iOffset, NULL, &iVisualRow);
 	if ( iRet != XUI_OK ) return iRet;
 	fLineHeight = __xuiCodeEditLineHeight(pWidget, pData);
-	iVisualRow = (int)((fContextY - tViewport.fY - 4.0f +
-		pData->fScrollY) / fLineHeight);
-	if ( iVisualRow < 0 ) iVisualRow = 0;
-	if ( iVisualRow >= __xuiCodeEditVisibleLineCount(pData) ) {
-		iVisualRow = __xuiCodeEditVisibleLineCount(pData) - 1;
-	}
 	iRet = __xuiCodeEditWrapVisualSegment(pWidget, pData, iVisualRow,
 		&iLine, NULL, &iSegmentStart, &iSegmentEnd, &fSegmentStartX);
 	if ( iRet != XUI_OK ) return iRet;
@@ -9702,7 +9723,7 @@ static int __xuiCodeEditHitTestText(xui_widget pWidget, float fContextX,
 	(void)xuiCodeMarginModelGetTotalWidth(pData->pMargins, &fMarginWidth);
 	fTextViewportLeft = tViewport.fX + fMarginWidth;
 	fSegmentX = fTextViewportLeft + 4.0f - pData->fScrollX;
-	fSegmentY = tViewport.fY + 4.0f + (float)iVisualRow * fLineHeight - pData->fScrollY;
+	fSegmentY = __xuiCodeEditTextRowY(tViewport.fY, pData->fScrollY, fLineHeight, iVisualRow);
 	pHit->tLineRect = xuiInternalRectFromFloatNearest(fSegmentX, fSegmentY,
 		fSegmentEndX - fSegmentStartX, fLineHeight);
 	if ( pHit->tLineRect.fW < 0.0f ) pHit->tLineRect.fW = 0.0f;

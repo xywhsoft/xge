@@ -17,14 +17,14 @@ typedef struct fixture_t {
 	xui_test_proxy_state_t proxy;
 } fixture_t;
 
-static int failures, setup_failures, ran;
+static int checks, failures, setup_failures, ran;
 static xui_draw_text_proc original_draw_text;
 static xui_rect_t ghost_rows[3];
 static int ghost_draws[3];
 static const char* const ghost_fragments[] = {"ghostHead", "ghost\xd7\x90\xd7\x91", "ghostTail"};
 
 #define OK(expr) ((expr) == XUI_OK)
-#define CHECK(expr) do { if (!(expr)) { ++failures; \
+#define CHECK(expr) do { ++checks; if (!(expr)) { ++failures; \
 	fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #expr); } } while (0)
 #define REQUIRE(expr) do { if (!(expr)) { ++setup_failures; \
 	fprintf(stderr, "SETUP line %d: %s\n", __LINE__, #expr); goto cleanup; } } while (0)
@@ -91,6 +91,60 @@ static xui_code_edit_text_hit_t hit(const fixture_t* f, const char* label, POINT
 		result.tCharacterRect.fX, result.tCharacterRect.fY,
 		result.tCharacterRect.fW, result.tCharacterRect.fH);
 	return result;
+}
+
+static void run_scrolled_wrap_boundary(const fixture_t* f)
+{
+	static const float offsets[] = {1.0f, 1.75f, 1.5f, 1.25f};
+	static const char source[] = "ab-cdefghijklmnopqrstuvwxyz0123456789\nsecond logical line";
+	xui_rect_t last, next, glyph;
+	float scroll_y;
+	REQUIRE(OK(xuiCodeEditSetText(f->editor, source)) &&
+		OK(xuiWidgetSetRect(f->editor, (xui_rect_t){28, 19, 152, 70})) &&
+		OK(xuiLayout(f->context)));
+	uint32_t version = xuiCodeDocumentGetVersion(xuiCodeEditGetDocument(f->editor));
+
+	for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
+		REQUIRE(OK(xuiCodeEditSetScroll(f->editor, 0, offsets[i])) &&
+			OK(xuiCodeEditGetScroll(f->editor, NULL, &scroll_y)) && scroll_y == offsets[i] &&
+			OK(xuiCodeEditGetOffsetRect(f->editor, WRAP_OFFSET - 1, &last)) &&
+			OK(xuiCodeEditGetOffsetRect(f->editor, WRAP_OFFSET, &next)) &&
+			OK(xuiCodeEditGetOffsetRect(f->editor, WRAP_OFFSET + 1, &glyph)) &&
+			last.fY + last.fH == next.fY && next.fY == glyph.fY &&
+			glyph.fX - next.fX >= 4);
+		printf("scrolled wrap boundary: scrollY=%.2f next row=(%d,%d)\n",
+			scroll_y, next.fX, next.fY);
+		POINT first = {next.fX + 1, next.fY};
+		POINT previous = {first.x, first.y - 1};
+		xui_code_edit_text_hit_t a = hit(f, "last pixel of prior row", previous);
+		CHECK(a.iByteOffset == 0 && a.iVisualLine == 0 && a.bInsideText &&
+			a.tLineRect.fY + a.tLineRect.fH == first.y);
+		a = hit(f, "first pixel of continuation", first);
+		CHECK(a.iByteOffset == WRAP_OFFSET && a.iVisualLine == 1 && a.bInsideText &&
+			a.iClusterStart == WRAP_OFFSET && a.iClusterEnd == WRAP_OFFSET + 1 &&
+			a.tCharacterRect.fY == first.y);
+		if (offsets[i] == 1.75f) {
+			REQUIRE(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, first) &&
+				mouse(f, WM_LBUTTONUP, 0, first));
+			selection(f, "native click on first pixel of continuation", WRAP_OFFSET, WRAP_OFFSET);
+			caret_at(f, "native click caret follows continuation", next.fX, next.fY);
+			CHECK(OK(xuiCodeEditGetScroll(f->editor, NULL, &scroll_y)) && scroll_y == offsets[i]);
+			REQUIRE(OK(xuiRenderPrepare(f->context)));
+			xui_surface cache = xuiWidgetGetCacheSurface(f->editor, xuiWidgetGetStateId(f->editor));
+			xui_rect_t caret = xuiTestSurfaceGetLastRectFillColorRect(cache, XUI_COLOR_RGBA(15, 23, 42, 255));
+			xui_rect_t world = xuiWidgetGetWorldRect(f->editor);
+			caret.fX += world.fX;
+			caret.fY += world.fY;
+			printf("painted caret after click: (%d,%d,%d,%d)\n", caret.fX, caret.fY, caret.fW, caret.fH);
+			CHECK(cache && caret.fW == 1 && caret.fH > 0 && caret.fX == next.fX &&
+				caret.fY >= next.fY && caret.fY + caret.fH <= next.fY + next.fH);
+		}
+	}
+	CHECK(xuiCodeDocumentGetVersion(xuiCodeEditGetDocument(f->editor)) == version &&
+		!strcmp(xuiCodeEditGetText(f->editor), source));
+
+cleanup:
+	return;
 }
 
 static void run_completion(const fixture_t* f)
@@ -255,6 +309,7 @@ static void run(HWND window)
 	printf("row-end click with continuation offscreen: scrollY=%.1f (expected 0)\n", scroll_y);
 	CHECK(scroll_y == 0.0f);
 	run_completion(&f);
+	run_scrolled_wrap_boundary(&f);
 
 cleanup:
 	if (f.context) CHECK(OK(xuiDestroyChecked(f.context)));
@@ -293,7 +348,7 @@ int main(void)
 	}
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
-	printf("CodeEdit Win32 wrap hit: failures=%d setup_failures=%d ran=%d status=%d\n",
-		failures, setup_failures, ran, status);
+	printf("CodeEdit Win32 wrap hit: checks=%d failures=%d setup_failures=%d ran=%d status=%d\n",
+		checks, failures, setup_failures, ran, status);
 	return status != XGE_OK || !ran || setup_failures ? 2 : failures != 0;
 }
