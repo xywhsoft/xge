@@ -5094,12 +5094,17 @@ static void __xuiTableViewPublishMergeProvider(xui_table_view_data_t* pData,
 	pData->pMergeUser = pUser;
 }
 
+static void __xuiTableViewMarkMergeSelectionPending(xui_table_view_data_t* pData)
+{
+	pData->bMergeSelectionPending = pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL &&
+		(pData->iSelectedRow >= 0 || pData->iFocusRow >= 0);
+}
+
 static void __xuiTableViewFinishMergeProvider(xui_widget pWidget, xui_table_view_data_t* pData,
 	const xui_table_view_cell_retirement_t* pChange)
 {
 	__xuiTableViewInvalidateMerges(pData);
-	pData->bMergeSelectionPending = pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL &&
-		(pData->iSelectedRow >= 0 || pData->iFocusRow >= 0);
+	__xuiTableViewMarkMergeSelectionPending(pData);
 	__xuiTableViewFinishCellRetirement(pWidget, pData, pChange);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
@@ -5882,16 +5887,29 @@ XUI_API int xuiTableViewGetScrollbarColors(xui_widget pWidget, uint32_t* pTrack,
 	return XUI_OK;
 }
 
-static int __xuiTableViewRefreshOperation(xui_widget pWidget)
+static int __xuiTableViewRefreshOperation(xui_widget pWidget, bool bPublishTopology)
 {
-	xui_table_view_data_t* pData;
-	int iRet;
-
-	pData = __xuiTableViewGetData(pWidget);
+	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	const int iOldCount = pData->iRowCount;
 	__xuiTableViewInvalidateMerges(pData);
-	iRet = __xuiTableViewUpdateContentSize(pWidget, pData);
+	if ( __xuiTableViewSyncRowCount(pWidget, pData) < 0 ) return XUI_ERROR_INVALID_STATE;
+	/* Count growth is append-only for identity; shrink already retires IDs.
+	 * At the same count, any adapter can publish a different merge topology. */
+	const bool bPublishCells = bPublishTopology && pData->iRowCount == iOldCount &&
+		(pData->onMerge != NULL || pData->onCell != NULL || pData->onCellOwned != NULL) &&
+		__xuiTableViewAccessibleCellCount(pData) > 0;
+	if ( bPublishCells && pData->iIssuedAccessibleCellEpoch == UINT32_MAX ) return XUI_ERROR_INVALID_STATE;
+	const uint64_t iGeneration = pData->iCallbackGeneration;
+	int iRet = __xuiTableViewUpdateContentSizeCommitted(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iGeneration) ) return XUI_ERROR_INVALID_STATE;
+	if ( bPublishCells ) {
+		xui_table_view_cell_retirement_t tChange = {0};
+		__xuiTableViewAdvanceCellEpoch(pData, &tChange);
+		__xuiTableViewMarkMergeSelectionPending(pData);
+		__xuiTableViewFinishCellRetirement(pWidget, pData, &tChange);
+	}
 	pData->iChangeCount++;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
@@ -6252,14 +6270,24 @@ XUI_API int xuiTableViewGetItemAt(xui_widget pWidget, float fX, float fY, int* p
 	return iRet;
 }
 
-XUI_API int xuiTableViewRefresh(xui_widget pWidget)
+static int __xuiTableViewRefresh(xui_widget pWidget, bool bPublishTopology)
 {
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	int iRet;
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiTableViewRefreshOperation(pWidget);
+	iRet = __xuiTableViewRefreshOperation(pWidget, bPublishTopology);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
+}
+
+XUI_API int xuiTableViewRefresh(xui_widget pWidget)
+{
+	return __xuiTableViewRefresh(pWidget, true);
+}
+
+int xuiInternalTableViewRefreshPresentation(xui_widget pWidget)
+{
+	return __xuiTableViewRefresh(pWidget, false);
 }
 
 XUI_API int xuiTableViewEnsureCellVisible(xui_widget pWidget, int iRow, int iColumn)

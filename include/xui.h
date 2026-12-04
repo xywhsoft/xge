@@ -12664,7 +12664,7 @@ XUI_API int xuiTableViewSetAdapterOwned(xui_widget pWidget,
  * intact. Cleanup failure can follow a committed replacement. */
 XUI_API int xuiTableViewGetCellOwned(xui_widget pWidget, int iRow, int iColumn, xui_table_view_cell_output_t* pCell);
 XUI_API int xuiTableViewSetAdapter(xui_widget pWidget, xui_table_view_count_proc onCount, xui_table_view_cell_proc onCell, void* pUser);
-/* 数据源变更后请求重取（行数变化）。 */
+/* 同 xuiTableViewRefresh：重新读取适配器数据，包括行数及合并范围。 */
 XUI_API int xuiTableViewRefreshAdapter(xui_widget pWidget);
 /* 注册排序回调（同一表头按下并抬起时触发；回调可销毁控件或上下文）。 */
 XUI_API int xuiTableViewSetSort(xui_widget pWidget, xui_table_view_sort_proc onSort, void* pUser);
@@ -12778,7 +12778,8 @@ XUI_API int xuiTableViewSetDisabledTextColor(xui_widget pWidget, uint32_t iColor
 XUI_API int xuiTableViewSetScrollbarColors(xui_widget pWidget, uint32_t iTrack, uint32_t iThumb, uint32_t iHover, uint32_t iActive, uint32_t iFocus, uint32_t iDisabled);
 /* 批量输出滚动条六色。 */
 XUI_API int xuiTableViewGetScrollbarColors(xui_widget pWidget, uint32_t* pTrack, uint32_t* pThumb, uint32_t* pHover, uint32_t* pActive, uint32_t* pFocus, uint32_t* pDisabled);
-/* 请求重绘（数据内容变化）。 */
+/* 发布数据或合并范围变更并请求重绘。同数量的适配器刷新会使已有的虚拟单元格
+ * 辅助功能身份失效，表根不变；行数增加视为纯追加，保留原有位置的身份。 */
 XUI_API int xuiTableViewRefresh(xui_widget pWidget);
 /* 滚动到单元格可见。 */
 XUI_API int xuiTableViewEnsureCellVisible(xui_widget pWidget, int iRow, int iColumn);

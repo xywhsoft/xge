@@ -1101,7 +1101,7 @@ static void __xuiTableGridColorChange(xui_widget pWidget, uint32_t iColor, void*
 		(void)xuiTableGridEndEdit(pGrid, 0);
 	} else if ( iResult == XUI_TABLE_GRID_COMMIT_OK ) {
 		snprintf(pData->sOriginalValue, sizeof(pData->sOriginalValue), "%s", sValue);
-		(void)xuiTableViewRefresh(pData->pTable);
+		(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 	}
 }
 
@@ -2688,7 +2688,7 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		bOK = __xuiTableGridCommitValue(pWidget, pData, oldBool ? "false" : "true") == XUI_TABLE_GRID_COMMIT_OK;
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		__xuiTableGridClearEditState(pData);
-		(void)xuiTableViewRefresh(pData->pTable);
+		(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 		return bOK;
 	}
 	iRet = xuiTableViewEnsureCellVisible(pData->pTable, iRow, iColumn);
@@ -2714,27 +2714,27 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		if ( __xuiTableGridWidgetAlive(pWidget, pData) ) {
 			__xuiTableGridClearEditState(pData);
 			__xuiTableGridHideEditors(pData);
-			(void)xuiTableViewRefresh(pData->pTable);
+			(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 		}
 		return 0;
 	}
 	if ( iType == XUI_TABLE_CELL_TYPE_TEXTAREA ) {
-		(void)xuiTableViewRefresh(pData->pTable);
+		(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 		return __xuiTableGridOpenTextArea(pWidget, pData, tRect);
 	}
 	if ( __xuiTableGridIsPickerType(iType) ) {
-		(void)xuiTableViewRefresh(pData->pTable);
+		(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 		bOK = __xuiTableGridOpenPicker(pWidget, pData, &tCell,lease);
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		__xuiTableGridClearEditState(pData);
-		(void)xuiTableViewRefresh(pData->pTable);
+		(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 		return bOK;
 	}
 	if ( iType == XUI_TABLE_CELL_TYPE_ENUM ) {
 		bOK = __xuiTableGridBeginComboEdit(pWidget, pData, pData->sOriginalValue, tRect);
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		if ( bOK ) {
-			(void)xuiTableViewRefresh(pData->pTable);
+			(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 			if ( pData->iEditMode != XUI_TABLE_GRID_EDIT_DISPLAY ) {
 				(void)xuiComboBoxOpen(pData->pCombo);
 			}
@@ -2751,7 +2751,7 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		bOK = __xuiTableGridBeginColorEdit(pWidget, pData, pData->sOriginalValue, tRect);
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		if ( bOK ) {
-			(void)xuiTableViewRefresh(pData->pTable);
+			(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 			if ( pData->iEditMode != XUI_TABLE_GRID_EDIT_DISPLAY ) {
 				(void)xuiColorPickerOpen(pData->pColor);
 			}
@@ -2762,7 +2762,7 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		bOK = __xuiTableGridBeginDateEdit(pWidget, pData, pData->sOriginalValue, tRect, iType);
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		if ( bOK ) {
-			(void)xuiTableViewRefresh(pData->pTable);
+			(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 			return 1;
 		}
 	}
@@ -2778,19 +2778,19 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		bOK = __xuiTableGridBeginNumericEdit(pWidget, pData, pData->sOriginalValue, tRect, iType);
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		if ( bOK ) {
-			(void)xuiTableViewRefresh(pData->pTable);
+			(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 			return 1;
 		}
 	}
 	bOK = __xuiTableGridBeginInputEdit(pWidget, pData, pData->sOriginalValue, tRect, iColumn, iType);
 	if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 	if ( bOK ) {
-		(void)xuiTableViewRefresh(pData->pTable);
+		(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 		return 1;
 	}
 	__xuiTableGridClearEditState(pData);
 	__xuiTableGridHideEditors(pData);
-	(void)xuiTableViewRefresh(pData->pTable);
+	(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 	return 0;
 }
 
@@ -2858,7 +2858,7 @@ static int __xuiTableGridEndEditOperation(xui_widget pWidget, int bCommit)
 		if ( pFocus != pData->pTable && (pFocus == NULL || xuiInternalInputFocusContains(pWidget, pFocus)) &&
 		     xuiWidgetGetEffectiveEnabled(pWidget) && xuiWidgetGetEffectiveVisible(pWidget) )
 			(void)xuiSetFocusWidget(pContext, pData->pTable);
-		(void)xuiTableViewRefresh(pData->pTable);
+		(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 	}
 	return 1;
 }

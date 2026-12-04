@@ -21,11 +21,12 @@ enum { MUTATE = WM_APP + 1, READ_STATE };
 enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT, REMOVE_TAIL, RESTORE_TAIL, TRY_OLD_ID,
 	REMEMBER_CELL, SET_ROW_COUNT, SET_ROW_STYLE, ARM_HANDOFF, SET_TABLE_FOCUSABLE,
 	GRID_F2, GRID_ENTER, GRID_ESCAPE, GRID_HIDE_AND_ENTER, REMEMBER_MERGE_CELL, SET_MERGE,
-	SET_MERGE_WITHOUT_LAYOUT, ENTER_SELECTED, SELECT_WORK_ROW };
+	SET_MERGE_WITHOUT_LAYOUT, ENTER_SELECTED, SELECT_WORK_ROW, REFRESH_MERGE };
 enum { ROW, COLUMN, CALLS, AT_ORIGIN, HANDOFFS, GRID_WRITES, GRID_CANCELS, GRID_EDITING,
 	CALLBACK_ROW, CALLBACK_COLUMN, CELL_READS };
 enum { FULL_AUDIT, COLUMN_IDENTITY, EXPLICIT_ROW_IDENTITY, VIRTUAL_ROW_IDENTITY, OWNED_ROW_IDENTITY,
-	ACTION_REENTRY, GRID_EDIT, MERGE_IDENTITY, OWNED_MERGE_IDENTITY, MERGE_SELECTION, SELECTION_WORK };
+	ACTION_REENTRY, GRID_EDIT, MERGE_IDENTITY, OWNED_MERGE_IDENTITY, MERGE_SELECTION, SELECTION_WORK,
+	MERGE_REFRESH, INLINE_MERGE_REFRESH };
 enum { REBIND_ADAPTER = 1, HIDE_TARGET, MOVE_SELECTION };
 
 static xui_context context;
@@ -41,6 +42,7 @@ static int callbacks, callback_row, callback_column;
 static int audit_mode, virtual_rows = ROWS;
 static int handoff, handoffs;
 static unsigned cell_reads, merge_reads;
+static bool refresh_merge_enabled;
 static struct { size_t refs; bool reject; } merge_owner = {.refs = 1};
 #if XUI_ENABLE_TABLE_GRID
 static xui_widget edit_grid;
@@ -64,6 +66,8 @@ static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_
 	cell->sText = audit_mode == SELECTION_WORK ? "Virtual selection work" :
 		user ? replacement_names[row][column] : names[row][column];
 	cell->bDisabled = row == 1 && column == 0;
+	if (audit_mode == INLINE_MERGE_REFRESH && refresh_merge_enabled && row == FAR_ROW - 1 && column == TARGET_COL)
+		cell->iRowSpan = 2;
 	return XUI_OK;
 }
 
@@ -73,6 +77,7 @@ static int merge_target(xui_widget widget, int row, int column, int* rows, int* 
 	(void)cols;
 	CHECK(!user || (user == &merge_owner && merge_owner.refs >= 2));
 	++merge_reads;
+	if (audit_mode == MERGE_REFRESH && !refresh_merge_enabled) return 0;
 	if (row != FAR_ROW - 1 || column != TARGET_COL) return 0;
 	*rows = 2;
 	return 1;
@@ -261,6 +266,15 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case SET_MERGE_WITHOUT_LAYOUT:
 			OK(xuiTableViewSetOffset(table, 0, 0));
 			return xuiTableViewSetMergeProvider(table, merge_target, NULL);
+		case REFRESH_MERGE: {
+			const unsigned previous_cells = cell_reads, previous_merges = merge_reads;
+			OK(xuiTableViewSetOffset(table, 0, 0));
+			refresh_merge_enabled = lp != 0;
+			OK(audit_mode == MERGE_REFRESH ? xuiTableViewRefresh(table) : xuiTableViewRefreshAdapter(table));
+			CHECK(cell_reads == previous_cells && merge_reads == previous_merges);
+			printf("merge refresh (%lld): cell reads=0, merge calls=0\n", (long long)lp);
+			break;
+		}
 		case ENTER_SELECTED:
 			OK(xuiInputKeyDown(context, XUI_KEY_ENTER, 0));
 			return xuiDispatchPendingEvents(context);
@@ -549,17 +563,29 @@ static int merge_identity(HWND window, IUIAutomation* client, IUIAutomationEleme
 	return merged && unmerged && !same_id ? 0 : 2;
 }
 
-static int merged_selection(HWND window, IUIAutomation* client, IUIAutomationGridPattern* grid,
-	IUIAutomationSelectionPattern* selection)
+static int merged_selection(HWND window, IUIAutomation* client, IUIAutomationElement* host,
+	IUIAutomationElement* view, IUIAutomationGridPattern* grid, IUIAutomationSelectionPattern* selection)
 {
+	const bool refresh = audit_mode == MERGE_REFRESH || audit_mode == INLINE_MERGE_REFRESH;
+	IUIAutomationInvokePattern* invoke = NULL;
+	IUIAutomationScrollItemPattern* scroll = NULL;
+	SAFEARRAY *before = NULL, *after = NULL;
 	OK(SendMessageW(window, MUTATE, RESET, 0));
 	IUIAutomationElement* old = grid_cell(grid, FAR_ROW, TARGET_COL);
 	IUIAutomationSelectionItemPattern* selected = pattern(old, UIA_SelectionItemPatternId);
 	CHECK(selected);
+	if (refresh) {
+		invoke = pattern(old, UIA_InvokePatternId);
+		scroll = pattern(old, UIA_ScrollItemPatternId);
+		CHECK(invoke && scroll);
+		HR(IUIAutomationElement_GetRuntimeId(old, &before));
+		CHECK(before);
+		OK(SendMessageW(window, MUTATE, REMEMBER_MERGE_CELL, 0));
+	}
 	HR(IUIAutomationSelectionItemPattern_Select(selected));
 	check_selection(client, selection, old);
 	int calls = state(window, CALLS);
-	OK(SendMessageW(window, MUTATE, SET_MERGE_WITHOUT_LAYOUT, 0));
+	OK(SendMessageW(window, MUTATE, refresh ? REFRESH_MERGE : SET_MERGE_WITHOUT_LAYOUT, 1));
 	IUIAutomationElement* anchor = NULL;
 	HR(IUIAutomationGridPattern_GetItem(grid, FAR_ROW, TARGET_COL, &anchor));
 	CHECK(anchor);
@@ -576,11 +602,37 @@ static int merged_selection(HWND window, IUIAutomation* client, IUIAutomationGri
 	int enter_once = state(window, CALLS) == calls + 1;
 	printf("merged selection: model=(%d,%d), selected=%d focus=%d selection=%d unchanged=%d enter=(%d,%d) once=%d\n",
 		row, column, selected_state, focused, native_selection, unchanged, enter_row, enter_column, enter_once);
+	int identity = 1;
+	if (refresh) {
+		identity &= probe_retired_merge_cell(window, old, invoke, selected, scroll, "after refresh to merged");
+		OK(SendMessageW(window, MUTATE, REFRESH_MERGE, 0));
+		identity &= probe_retired_merge_cell(window, old, invoke, selected, scroll, "after refresh to unmerged");
+		IUIAutomationElement *root = find_table(client, host), *fresh = grid_cell(grid, FAR_ROW, TARGET_COL);
+		BOOL same_root = FALSE, same_id = TRUE;
+		HR(IUIAutomation_CompareElements(client, view, root, &same_root));
+		HR(IUIAutomationElement_GetRuntimeId(fresh, &after));
+		CHECK(after);
+		HR(IUIAutomation_CompareRuntimeIds(client, before, after, &same_id));
+		IUIAutomationSelectionItemPattern* fresh_item = pattern(fresh, UIA_SelectionItemPatternId);
+		CHECK(fresh_item);
+		HR(IUIAutomationSelectionItemPattern_Select(fresh_item));
+		BOOL fresh_selected = selection_matches(client, selection, fresh);
+		printf("refresh identity: stable root=%d new runtime ID=%d fresh selection=%d\n",
+			same_root, !same_id, fresh_selected);
+		identity &= same_root && !same_id && fresh_selected;
+		IUIAutomationSelectionItemPattern_Release(fresh_item);
+		IUIAutomationElement_Release(fresh);
+		IUIAutomationElement_Release(root);
+		SafeArrayDestroy(after);
+		SafeArrayDestroy(before);
+		IUIAutomationScrollItemPattern_Release(scroll);
+		IUIAutomationInvokePattern_Release(invoke);
+	}
 	IUIAutomationSelectionItemPattern_Release(anchor_item);
 	IUIAutomationElement_Release(anchor);
 	IUIAutomationSelectionItemPattern_Release(selected);
 	IUIAutomationElement_Release(old);
-	return row == FAR_ROW - 1 && column == TARGET_COL && selected_state && focused && native_selection &&
+	return identity && row == FAR_ROW - 1 && column == TARGET_COL && selected_state && focused && native_selection &&
 		unchanged && enter_row == FAR_ROW - 1 && enter_column == TARGET_COL && enter_once ? 0 : 2;
 }
 
@@ -961,7 +1013,8 @@ static int client_main(HWND window)
 			audit_mode == COLUMN_IDENTITY ? column_identity(window, client, host, view, grid, selection) :
 			(audit_mode == MERGE_IDENTITY || audit_mode == OWNED_MERGE_IDENTITY) ?
 				merge_identity(window, client, host, view, grid, selection) :
-			audit_mode == MERGE_SELECTION ? merged_selection(window, client, grid, selection) :
+			(audit_mode == MERGE_SELECTION || audit_mode == MERGE_REFRESH || audit_mode == INLINE_MERGE_REFRESH) ?
+				merged_selection(window, client, host, view, grid, selection) :
 			audit_mode == SELECTION_WORK ? selection_work(window, client, grid, selection) :
 			row_identity(window, client, host, view, grid, selection);
 		IUIAutomationSelectionPattern_Release(selection);
@@ -1124,7 +1177,7 @@ int main(int argc, char** argv)
 		DWORD host_process;
 		audit_mode = atoi(argv[2]);
 		window = (HWND)(UINT_PTR)strtoull(argv[3], NULL, 10);
-		CHECK(audit_mode >= FULL_AUDIT && audit_mode <= SELECTION_WORK);
+		CHECK(audit_mode >= FULL_AUDIT && audit_mode <= INLINE_MERGE_REFRESH);
 		CHECK(GetWindowThreadProcessId(window, &host_process) && host_process != GetCurrentProcessId());
 		return client_main(window);
 	}
@@ -1137,6 +1190,8 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--owned-merge-identity")) audit_mode = OWNED_MERGE_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--merge-selection")) audit_mode = MERGE_SELECTION;
 	else if (argc == 2 && !strcmp(argv[1], "--selection-work")) audit_mode = SELECTION_WORK;
+	else if (argc == 2 && !strcmp(argv[1], "--merge-refresh")) audit_mode = MERGE_REFRESH;
+	else if (argc == 2 && !strcmp(argv[1], "--inline-merge-refresh")) audit_mode = INLINE_MERGE_REFRESH;
 	else if (argc == 2 && !strcmp(argv[1], "--grid-edit")) {
 #if XUI_ENABLE_TABLE_GRID
 		audit_mode = GRID_EDIT;
@@ -1208,6 +1263,7 @@ int main(int argc, char** argv)
 		OK(xuiTableViewSetAdapter(table, row_count, get_cell, NULL));
 	}
 	OK(xuiTableViewSetSelect(table, on_select, NULL));
+	if (audit_mode == MERGE_REFRESH) OK(xuiTableViewSetMergeProvider(table, merge_target, NULL));
 	OK(xuiLayout(context));
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, client.right, client.bottom}));
 	ShowWindow(window, SW_SHOWNOACTIVATE);

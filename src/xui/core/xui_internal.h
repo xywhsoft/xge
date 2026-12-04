@@ -61,6 +61,8 @@ int xuiInternalTextEditCreatePart(xui_widget pOwner,xui_widget* ppWidget,const x
 int xuiInternalButtonCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_button_desc_t* pDesc);
 int xuiInternalTableViewCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_table_view_desc_t* pDesc);
 int xuiInternalTableViewGetRowCountChecked(xui_widget pWidget);
+/* Refresh presentation without republishing an unchanged same-count topology. */
+int xuiInternalTableViewRefreshPresentation(xui_widget pWidget);
 bool xuiInternalTableViewTakeCellClick(xui_widget pWidget, const xui_event_t* pEvent, int* pRow, int* pColumn);
 /* Translate built-in IDs for wrappers of TableView's provider, even when it is not installed. */
 int xuiInternalTableViewAccessibleIndexFromId(xui_widget pWidget, uint64_t iId);
