@@ -2255,3 +2255,22 @@ Windows 默认组合版替换三个生产单元（SHA-256 `61AAC7D7EE49B7FF9212A
 **Workflow**：合并既有的键鼠／上下文菜单、Win32 捕获、同模型和所有权变更、架构与序列化、可撤销历史、保存点及失败恢复。此前操作量探针验证单节点暖态重复绑定不再标脏或发树／选区事件。流程复用 FlowGraph 的绘制、输入和无障碍；本批增加了完整私有桌面原生焦点、混合删除通知和真实摘要字形像素。未验证实体读屏、实体跨应用焦点和全部字体组合，不计入本次自动化结果。
 
 默认 Windows 组合 DLL 替换五个生产单元（SHA-256 `B64658F5EDBC7FF5F8C05E7C6E7738A6BD5B9FE87558FB40C4163FAAB9B9919B`），6,576 个命名导出及序号不变，`UI_MIN` 语法检查 **5/5**，定向矩阵 **148/148**，另跑 Workflow 摘要像素 **6/6**。Ubuntu/WSL 默认库完成三阶段增量构建，MessageList 文档、交互及无障碍滚动，文档文本范围，以及最终 PropertyGrid 完整模型、分类释放 **103/103**、编辑迁移 **370/370**、TableView 基础及列显隐 **198/198** 均通过。**PropertyGrid 和 Workflow 本批通过控件级自动化验收，累计 57/66**；MessageList、DocumentEditor 与 TableView 继续保留专项。
+
+## 第一百四十七批：表格编辑目标对齐与原生文本缩放
+
+主线负责 TableGrid、输入路径与组合验证；三位子智能体分别核查 FileDialog、Terminal 及共享 UIA 缩放、DocumentEditor 表格选区。
+
+| 控件 | 修复或补充门槛 | 验证证据 |
+| --- | --- | --- |
+| TableGrid / TableView | 通用 Click 只保证同一控件，不能证明按下和抬起属于同一单元格。快编现在消费 TableView 确认的按键、指针和模型代次，复查抬起的合并坐标及当前焦点／选区；保留输入层的拖动取消规则。 `e413a17c` | [Win32 指针探针](../../tests/xui/build_table_grid_win32_immediate_selection_test.bat) 同一 EXE 三轮 **58/62 → 62/62**。新增一像素跨行、按住时刷新适配器、祖先消费按下和回调改选；正常点击、旧草稿接受与拒绝、表头、拖动返回及裸松手保持原行为。 |
+| TableGrid | 从所属 TableView 验证当前列是否仍可编辑；提交前、读行数后及验证回调返回后，隐藏或缺失的列取消编辑而不写回。 `f6011dc7` | [提交目标探针](../../tests/xui/run_table_grid_target_audit.ps1) 同一 EXE 三轮 **3 → 0** 处不符，覆盖提交前隐藏、接受及拒绝的验证器中隐藏、重新显示后的新草稿。新的[进程外 `--grid-edit`](../../tests/xui/build_table_view_win32_identity_test.bat) 实测 UIA SetFocus、F2、真实 Value 写入/读回、Enter、Esc、回到原单元格以及不经布局帧的隐藏提交：旧版隐藏草稿使总写回为 2 次，候选仍是 1 次，新增一次取消。可用仅构建 TableView 的配置运行其余模式。 `361a3cb1` |
+| FileDialog | UIA 取消选择回调报告被移除的行，而不是新选择。清除对话框保留的提交目标及其自动填入的同名内容；在保存窗口取消目录选择时保留用户草稿。 `73b10385` | [私有桌面 UIA 探针](../../tests/xui/build_file_dialog_win32_accessibility_test.bat) 同一 EXE 三轮 **170/175 → 175/175**，取消选择组 **19/24 → 24/24**。目录、Shell 身份与模态焦点 **55/55** 两版均通过，含同名替换、旧动作、刷新和取消回焦；地址导航 **87/87**、本地 ACL **28/28**、目录滚动 **536/536**、目录工作量 **2,118/2,118**。未验证实时 UNC/SMB 或移动盘变化。 |
+| Terminal | `ScrollIntoView` 用实际裁剪区域的上下边界计算终端自身滚动量，不移动任一祖先。对齐语义参见 [Windows ITextRangeProvider](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextrangeprovider-scrollintoview)。 `deea4740` | [进程外裁剪视口探针](../../tests/xui/build_terminal_win32_accessibility_test.bat) 在 200% 映射下三轮 **17/24 → 24/24**，含多行两端、部分行矩形、屏幕点以及选区和合成预编辑不变。工作区已有的 100% 本地探针保留，另跑 **50/50**，未把这些未提交用例纳入提交。 |
+| 原生文本桥 | `GetBoundingRectangles` 和 `RangeFromPoint` 原用整数运算求比例，分数倍率被截断。两者复用等同于其他原生几何的浮点比例计算。 `42da78b1` | 同一 Terminal-only DLL 与候选 DLL 三轮：125% 与 150% 各 **15/24 → 24/24**，200% 与普通模式原样通过。150% 矩形由错误的 **40×12** 变为 **60×18** px，四次点选都命中预期字符而非换行。测的是逻辑坐标映射，不宣称实体混合 DPI。 |
+| DocumentEditor | 嵌套表 `Selection.GetSelection` 对非活动表直接返回空；活动表以文档现有合并跨度算法遍历所属表锚点，保留文档顺序和节点身份，不展开无关语义节点。通用提供器保留原路径。 `53ac918e` | [进程外表格选区探针](../../tests/xui/build_document_editor_win32_table_selection_test.bat) 同一 EXE 三轮 **133/135 → 135/135**。1,578 节点下每 8 次服务端调用：活动内表 **3.31–4.23 亿 → 255–322 万**周期，非活动外表 **3.06–4.36 亿 → 94–113 万**。保留文本范围、MessageList 六模式及 1,024 行合并跨度几何通过；未量化冷建索引及单张超大表最坏成本。 |
+
+### TableGrid 自动化验收
+
+合并既有指针／键盘、选区模式、数值及布尔编辑、无效草稿、隐藏／移除目标、弹层裁剪与滚动锚点、回调故障与存活、更新范围和字体继承。无障碍采用 TableView 的原生选择和稳定单元格身份，活跃编辑器复用 Input 等控件，组件之间不传递过期的坐标。`grid_focus` **2,139/2,139**，暖态不额外获取行的既有字体／弹层门槛和原生编辑用例均有验证。不以自动化结果代替实体读屏、真实输入法或外部数据在相同行号下无通知更换的业务身份判断。
+
+最终 Windows 组合 DLL 替换八个生产单元（SHA-256 `4DD655887C0395ABFC6B043C5C4D03786864B85B333EE0E53DFE4DFA5E168F11`），6,576 个命名导出及序号不变，`UI_MIN` 语法检查 **8/8**，定向回归 **157/157**。Ubuntu/WSL 组合库重编 132 个单元、复用 14 个，通过 TableGrid 基础及提交目标、表格焦点、Terminal 基础和交互 **28/28**、文档表格几何和文本范围、MessageList 无障碍滚动。Terminal 基础用例将仅用于 Windows 的局部变量移回平台分支后，两个平台均通过严格编译和运行。**TableGrid 本批通过控件级自动化验收，累计 58/66**；TableView、FileDialog、Terminal 和 DocumentEditor 继续保留专项。
