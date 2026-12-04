@@ -101,20 +101,20 @@ static void run_case(const char* raw, int width, int wrap, const char* first,
     measured = __xuiTextEditMeasureRange(edit, data, font, 0, data->pLines[0].iEnd);
     CHECK(measured.fX == firstWidth);
     content = __xuiTextEditTextContentRect(edit, data);
-    (void)__xuiTextEditCursorFromPoint(edit, data, content.fX + firstWidth + 1,
-        content.fY + data->fLineHeight * 0.5f);
+    (void)__xuiTextEditOffsetFromPoint(edit, data, content.fX + firstWidth + 1,
+        content.fY + data->fLineHeight * 0.5f, 0, NULL, NULL);
     before = shapes;
     for (i = 0; i < 32; i++) {
-        CHECK(__xuiTextEditCursorFromPoint(edit, data, content.fX + firstWidth + 1,
-            content.fY + data->fLineHeight * 0.5f) == data->pLines[0].iEnd);
+        CHECK(__xuiTextEditOffsetFromPoint(edit, data, content.fX + firstWidth + 1,
+            content.fY + data->fLineHeight * 0.5f, 0, NULL, NULL) == data->pLines[0].iEnd);
     }
     CHECK(shapes == before);
     if (joined == 1) {
         CHECK(xuiInternalTextLayoutNextCaret(data->tTextLayout.pLayout, 1, length, &next) == XUI_OK);
         CHECK(next == length - 1);
         for (i = 0; i < 35; i++) {
-            int offset = __xuiTextEditCursorFromPoint(edit, data, content.fX + i,
-                content.fY + data->fLineHeight * 0.5f);
+            int offset = __xuiTextEditOffsetFromPoint(edit, data, content.fX + i,
+                content.fY + data->fLineHeight * 0.5f, 0, NULL, NULL);
             CHECK(offset == 0 || offset == 1 || offset == length - 1 || offset == length);
         }
     }
@@ -122,7 +122,7 @@ static void run_case(const char* raw, int width, int wrap, const char* first,
         for (i = 1; i < 20; i += 8) {
             int start = -1, end = -1;
             int offset = __xuiTextEditOffsetFromPoint(edit, data, content.fX + i,
-                content.fY + data->fLineHeight * 0.5f, 1);
+                content.fY + data->fLineHeight * 0.5f, 1, NULL, NULL);
             CHECK(__xuiTextEditSelectWordAt(edit, data, offset) == XUI_OK);
             CHECK(xuiTextEditGetSelection(edit, &start, &end) == XUI_OK);
             CHECK(start == (i < 10 ? 0 : 3) && end == (i < 10 ? 3 : 6));
