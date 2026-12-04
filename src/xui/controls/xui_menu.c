@@ -2615,7 +2615,7 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 		pData->iHover = __xuiMenuNextEnabled(pData, -1, 1);
 	else if ( !__xuiMenuItemEnabled(&pData->arrItems[iOldHover]) )
 		pData->iHover = __xuiMenuNextEnabled(pData, iOldHover, 1);
-	pData->bMeasureDirty = 1;
+	if ( !bSameRows ) pData->bMeasureDirty = 1;
 	iRet = __xuiMenuApplyPopupSize(pWidget, pData);
 	if ( iRet != XUI_OK ) {
 		memcpy(pData->arrItems, arrOld, sizeof(arrOld));

@@ -479,6 +479,22 @@ int main(void)
 		xuiMenuIsOpen(pSubmenu) &&
 		xuiTestProxyGetTextMeasureCount(&tState) == iMeasureCount,
 		"repeated items preserve active submenu and measurement cache");
+	tItemRect = xuiMenuGetItemRect(pMenu, 5);
+	for ( int update = 0; update < 16; ++update ) {
+		for ( i = 0; i < 7; i++ ) arrEquivalent[i] = *xuiMenuGetItem(pMenu, i);
+		arrEquivalent[1].iState ^= XUI_MENU_ITEM_CHECKED;
+		arrEquivalent[6].iState ^= XUI_MENU_ITEM_ENABLED;
+		iRet = xuiMenuSetItems(pMenu, arrEquivalent, 7);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiMenuGetItemState(pMenu, 1) == arrEquivalent[1].iState &&
+			xuiMenuGetItemState(pMenu, 6) == arrEquivalent[6].iState &&
+			xuiMenuGetHoverIndex(pMenu) == 5 && xuiMenuIsOpen(pSubmenu), "state batch updates rows without closing live branch");
+	}
+	xui_rect_t tAfterState = xuiMenuGetItemRect(pMenu, 5);
+	const int iStateMeasures = xuiTestProxyGetTextMeasureCount(&tState) - iMeasureCount;
+	printf("Menu state-only batches: 16 updates, %d text measurements\n", iStateMeasures);
+	XUI_TEST_CHECK(iStateMeasures == 0 && tAfterState.fX == tItemRect.fX && tAfterState.fY == tItemRect.fY &&
+		tAfterState.fW == tItemRect.fW && tAfterState.fH == tItemRect.fH,
+		"state-only batches reuse layout and text measurement");
 	tMenuWorld = xuiWidgetGetWorldRect(pMenu);
 	tItemRect = xuiMenuGetItemRect(pMenu, 6);
 	iRet = __xuiMenuDispatchMove(pContext,
