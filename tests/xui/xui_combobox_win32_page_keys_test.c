@@ -20,6 +20,13 @@ static const char* sCase = "setup";
 static xui_context pMetricContext;
 static xui_font_get_metrics_proc onFontMetrics;
 static xui_text_measure_proc onTextMeasure;
+static xui_draw_rect_fill_proc onRectFill;
+static int iOwnerPaints;
+static uint32_t iOwnerLastColor;
+
+#define OWNER_BG XUI_COLOR_RGBA(31, 53, 71, 255)
+#define OWNER_HOVER XUI_COLOR_RGBA(43, 71, 89, 255)
+#define OWNER_OPEN XUI_COLOR_RGBA(59, 83, 107, 255)
 
 static int check(int bPassed, int iLine, const char* sExpr)
 {
@@ -489,6 +496,72 @@ static void check_open_popup_reflow(fixture_t* p, xui_proxy pProxy)
 	}
 }
 
+static int count_owner_paint(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+{
+	if ( iColor == OWNER_BG || iColor == OWNER_HOVER || iColor == OWNER_OPEN ) {
+		++iOwnerPaints;
+		iOwnerLastColor = iColor;
+	}
+	return onRectFill(pProxy, pDraw, tRect, iColor);
+}
+
+static void mouse_move(fixture_t* p, int iX, int iY)
+{
+	SendMessageW(p->pWindow, WM_MOUSEMOVE, 0, MAKELPARAM(iX, iY));
+	pump(p);
+	CHECK(xuiRenderPrepare(p->pContext) == XUI_OK);
+}
+
+static void check_mouse_paint(fixture_t* p, int bEdit)
+{
+	const char* arrItems[] = {"North", "South"};
+	const xui_combobox_desc_t tDesc = {.iSize = sizeof(tDesc), .arrItems = arrItems, .iItemCount = 2,
+		.iMode = bEdit ? XUI_COMBOBOX_MODE_EDIT : XUI_COMBOBOX_MODE_SELECT, .iSelected = 0};
+	xui_widget pCombo = NULL, pInput, pFocus;
+	int iBefore, iStart, iEnd;
+
+	if ( !CHECK(xuiComboBoxCreate(p->pContext, &pCombo, &tDesc) == XUI_OK) ||
+	     !CHECK(xuiWidgetSetRect(pCombo, (xui_rect_t){24, 30, 180, 30}) == XUI_OK) ||
+	     !CHECK(xuiWidgetAddChild(p->pRoot, pCombo) == XUI_OK) ||
+	     !CHECK(xuiComboBoxSetColors(pCombo, 0xff000000u, 0xff000000u, OWNER_BG,
+		OWNER_HOVER, OWNER_OPEN, OWNER_BG) == XUI_OK) ) goto done;
+	pInput = xuiComboBoxGetInputWidget(pCombo);
+	pFocus = bEdit ? pInput : pCombo;
+	if ( !CHECK(pFocus != NULL) || !CHECK(xuiLayout(p->pContext) == XUI_OK) ) goto done;
+
+	mouse_move(p, 220, 45);
+	CHECK(iOwnerLastColor == OWNER_BG);
+	/* A real native enter must still paint the hover state before measuring moves. */
+	iBefore = iOwnerPaints;
+	mouse_move(p, 191, 45);
+	CHECK(iOwnerPaints > iBefore && iOwnerLastColor == OWNER_HOVER);
+	CHECK((xuiWidgetGetStateId(pCombo) & XUI_WIDGET_STATE_HOVER) != 0);
+	iBefore = iOwnerPaints;
+	for ( int i = 0; i < 16; ++i ) mouse_move(p, 190 + (i & 1), 45);
+	printf("ComboBox %s warm native pointer moves: %d owner background paints / 16 moves\n",
+		bEdit ? "editable" : "select-only", iOwnerPaints - iBefore);
+	CHECK(iOwnerPaints == iBefore);
+
+	iBefore = iOwnerPaints;
+	mouse_move(p, 220, 45);
+	CHECK(iOwnerPaints > iBefore && iOwnerLastColor == OWNER_BG);
+	CHECK((xuiWidgetGetStateId(pCombo) & XUI_WIDGET_STATE_HOVER) == 0);
+	CHECK(xuiSetFocusWidget(p->pContext, pFocus) == XUI_OK);
+	if ( bEdit ) CHECK(xuiInputSetSelection(pInput, 1, 4) == XUI_OK);
+	tap(p, VK_F4, 0x3eu);
+	CHECK(xuiComboBoxIsOpen(pCombo) && xuiRenderPrepare(p->pContext) == XUI_OK && iOwnerLastColor == OWNER_OPEN);
+	iBefore = iOwnerPaints;
+	CHECK(xuiWidgetSetRect(pCombo, (xui_rect_t){24, 30, 196, 30}) == XUI_OK);
+	CHECK(xuiRenderPrepare(p->pContext) == XUI_OK && iOwnerPaints > iBefore && iOwnerLastColor == OWNER_OPEN);
+	tap(p, VK_ESCAPE, 0x01u);
+	CHECK(!xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(p->pContext) == pFocus);
+	CHECK(xuiRenderPrepare(p->pContext) == XUI_OK && iOwnerLastColor == OWNER_BG);
+	CHECK(xuiComboBoxGetSelected(pCombo) == 0 && strcmp(xuiComboBoxGetText(pCombo), "North") == 0);
+	if ( bEdit ) CHECK(xuiInputGetSelection(pInput, &iStart, &iEnd) == XUI_OK && iStart == 1 && iEnd == 4);
+done:
+	if ( pCombo != NULL ) xuiWidgetDestroy(pCombo);
+}
+
 static int frame(void* pUser)
 {
 	xui_test_proxy_state_t tProxy;
@@ -503,6 +576,8 @@ static int frame(void* pUser)
 	onTextMeasure = tProxy.tProxy.textMeasure;
 	tProxy.tProxy.fontGetMetrics = scaled_metrics;
 	tProxy.tProxy.textMeasure = scaled_measure;
+	onRectFill = tProxy.tProxy.drawRectFill;
+	tProxy.tProxy.drawRectFill = count_owner_paint;
 	if ( CHECK(xuiSetProxy(t.pContext, &tProxy.tProxy) == XUI_OK) &&
 	     CHECK(xuiSetViewportSize(t.pContext, WIDTH, HEIGHT) == XUI_OK) &&
 	     CHECK(xuiWidgetCreate(t.pContext, &t.pRoot) == XUI_OK) &&
@@ -524,7 +599,7 @@ static int frame(void* pUser)
 			sCase = "editable draft live enable change";
 			check_live_update(&t, 1, 1);
 		}
-		if ( iMode != 2 ) {
+		if ( iMode == 0 || iMode == 1 ) {
 			sCase = "select mode live explicit height";
 			check_live_geometry(&t, 0, 0);
 			sCase = "editable draft live maximum height";
@@ -532,7 +607,13 @@ static int frame(void* pUser)
 			sCase = "select mode live row growth";
 			check_live_geometry(&t, 0, 2);
 		}
-		if ( iMode != 1 ) check_open_popup_reflow(&t, &tProxy.tProxy);
+		if ( iMode == 0 || iMode == 2 ) check_open_popup_reflow(&t, &tProxy.tProxy);
+		if ( iMode == 0 || iMode == 3 ) {
+			sCase = "select-only native mouse paint";
+			check_mouse_paint(&t, 0);
+			sCase = "editable native mouse paint";
+			check_mouse_paint(&t, 1);
+		}
 	}
 done:
 	if ( t.pContext != NULL ) xuiDestroy(t.pContext);
@@ -551,6 +632,7 @@ int main(int argc, char** argv)
 
 	if ( argc == 2 && strcmp(argv[1], "--live-geometry") == 0 ) iMode = 1;
 	else if ( argc == 2 && strcmp(argv[1], "--font-dpi") == 0 ) iMode = 2;
+	else if ( argc == 2 && strcmp(argv[1], "--mouse-paint") == 0 ) iMode = 3;
 	else if ( argc != 1 ) return 2;
 
 	swprintf(sName, sizeof(sName) / sizeof(sName[0]), L"XUI-ComboBox-PageKeys-%lu", GetCurrentProcessId());

@@ -1583,6 +1583,9 @@ static int __xuiComboBoxEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	case XUI_EVENT_POINTER_MOVE:
 	case XUI_EVENT_FOCUS:
 	case XUI_EVENT_BLUR:
+		/* Motion within the same state does not change the owner or editor style. */
+		if ( pEvent->iType == XUI_EVENT_POINTER_MOVE &&
+		     xuiWidgetGetStateId(pWidget) == __xuiComboBoxState(pWidget, pData) ) return XUI_OK;
 		iRet = __xuiComboBoxSyncInputStyle(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) return XUI_OK;
