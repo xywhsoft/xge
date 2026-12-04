@@ -124,11 +124,13 @@ static int text_edit_accessible_rects(xui_live_text_owner* owner, int a, int b,
 		int last = text_edit_accessible_row(&layout, (double)layout.clip.fY + layout.clip.fH - 1.0);
 		for ( int i = first; i <= last && data->pLines[i].iStart < b; ++i ) {
 			xui_rect_t rect;
-			if ( !__xuiTextEditRangeRect(widget, data, layout.font, layout.view, i, a, b, &rect) ) continue;
-			rect = xuiInternalRectIntersect(layout.clip, rect);
-			if ( rect.fW <= 0 || rect.fH <= 0 ) continue;
-			if ( *count < capacity ) out[*count] = rect;
-			++*count;
+			int next = 0;
+			while ( __xuiTextEditNextRangeRect(widget, data, layout.font, layout.view, i, a, b, &next, &rect) ) {
+				rect = xuiInternalRectIntersect(layout.clip, rect);
+				if ( rect.fW <= 0 || rect.fH <= 0 ) continue;
+				if ( *count < capacity ) out[*count] = rect;
+				++*count;
+			}
 		}
 	}
 	status = text_edit_accessible_end(&layout, XUI_OK);
@@ -152,15 +154,30 @@ static int text_edit_accessible_visible(const text_edit_accessible_layout* layou
 	for ( ; row <= bottom; ++row ) {
 		const xui_text_edit_line_t* line = &data->pLines[row];
 		int logical_end = row < bottom ? data->pLines[row + 1].iStart : line->iEnd;
-		if ( logical_end <= after || (left > 0 && left >= line->fW) ) continue;
+		if ( logical_end <= after ) continue;
+		const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(layout->widget, data, layout->font, row);
+		if ( bidi ) {
+			int next = after > line->iStart ? after - line->iStart : 0;
+			int a, b;
+			while ( xuiVisualBidiVisible(bidi, left, right, next, &a, &b) ) {
+				const int start = a + line->iStart;
+				if ( found && start > *last ) return found;
+				if ( !found ) *first = start;
+				*last = b + line->iStart == line->iEnd ? logical_end : b + line->iStart;
+				found = 1;
+				next = b;
+			}
+			continue;
+		}
+		if ( left > 0 && left >= line->fW ) continue;
 		int a = left <= 0 ? line->iStart :
-			__xuiTextEditOffsetOnLine(layout->widget, data, layout->font, row, left, 1);
+			__xuiTextEditOffsetOnLine(layout->widget, data, layout->font, row, left, 1, NULL);
 		int b;
 		if ( right >= line->fW )
 			b = logical_end;
 		else {
 			b = __xuiTextEditOffsetOnLine(layout->widget, data, layout->font, row,
-				nextafterf(right, left), 1);
+				nextafterf(right, left), 1, NULL);
 			b = __xuiTextEditNextVisualCaret(data, line->iEnd, b);
 		}
 		if ( a < after ) a = after;
@@ -260,7 +277,7 @@ static int __xuiTextEditCreateAccessibleText(xui_widget widget, uint64_t id,
 			double y = fmax(clip.fY, fmin((double)clip.fY + clip.fH - 1.0, request->y));
 			int row = text_edit_accessible_row(&layout, y);
 			a = b = __xuiTextEditOffsetOnLine(widget, data, layout.font, row,
-				(float)(x - layout.view.fX) + data->fScrollX, 0);
+				(float)(x - layout.view.fX) + data->fScrollX, 0, NULL);
 			at_wrap_start = row > 0 && data->pLines[row].iStart == a && data->pLines[row - 1].iEnd == a;
 		} else if ( !point ) {
 			int found = text_edit_accessible_visible(&layout, further ? (int)request->child : 0, &a, &b);

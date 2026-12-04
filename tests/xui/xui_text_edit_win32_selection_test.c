@@ -676,6 +676,104 @@ cleanup:
 	return XGE_OK;
 }
 
+static int bidi_frame(void* user)
+{
+	static const char text[] = "AB \xd7\x90\xd7\x91\xd7\x92 CD\nnext";
+	static const char prefix[] = "AB ";
+	static const char rtl[] = "\xd7\x90\xd7\x91\xd7\x92";
+	const char* mode = "TextEdit physical bidi line";
+	const xui_context_desc_t options = {.iSize = sizeof(options), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	const xui_surface_desc_t surface = {.iWidth = WIDTH, .iHeight = HEIGHT, .iKind = XUI_SURFACE_KIND_TEXTURE,
+		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
+	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = text,
+		.iCursorColor = XUI_COLOR_RGBA(255, 0, 255, 255), .iSelectionColor = XUI_COLOR_RGBA(0, 255, 255, 255)};
+	fixture f = {.host = xgePlatformNativeHandle(), .native = 1};
+	xui_proxy_t proxy = xuiProxyXge();
+	xui_surface image = NULL;
+	xui_font font = NULL;
+	xui_widget root;
+	xui_text_shape_t lead = {0}, hebrew = {0};
+	xui_internal_accessible_text_range *native_selection = NULL, *native_point = NULL;
+
+	REQUIRE(IsWindow(f.host) && proxy.surfaceReadRGBA &&
+		OK(proxy.fontLoadFile(&proxy, &font, user, 24.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(proxy.surfaceCreate(&proxy, &image, &surface)));
+	desc.pFont = font;
+	REQUIRE(OK(xuiCreateEx(&options, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
+		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
+		OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
+		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 250, 124})) && OK(xuiLayout(f.context)) &&
+		OK(xuiTextEditSetSelection(f.edit, 0, 0)));
+	xui_text_item_t item = {.iSize = sizeof(item), .pFont = font, .sText = prefix,
+		.iTextSize = sizeof(prefix) - 1, .iFlags = XUI_TEXT_SHAPE_DEFAULT};
+	REQUIRE(OK(xuiTextShape(f.context, &item, &lead)));
+	item.sText = rtl; item.iTextSize = sizeof(rtl) - 1; item.iFlags |= XUI_TEXT_SHAPE_RTL;
+	REQUIRE(OK(xuiTextShape(f.context, &item, &hebrew)) && hebrew.iClusterCount == 3 &&
+		hebrew.pClusters[0].iTextStart == 0 && hebrew.pClusters[2].iTextStart == 4);
+	const xui_rect_t world = xuiWidgetGetWorldRect(f.edit), view = xuiTextEditGetTextRect(f.edit);
+	const xui_rect_t cursor = xuiTextEditGetCursorRect(f.edit);
+	const int y = world.fY + cursor.fY + cursor.fH / 2;
+	const float origin = world.fX + view.fX, left = origin + lead.fWidth, right = left + hebrew.fWidth;
+	const float gimel = hebrew.pClusters[2].fAdvance, aleph = hebrew.pClusters[0].fAdvance;
+	const int before_rtl = (int)left - 1, after_rtl = (int)right - 1;
+	const int leftmost = (int)(left + gimel * .2f), selected_rtl = (int)(right - aleph * .5f);
+	REQUIRE(y > 2 && y < HEIGHT - 3 && gimel >= 5 && aleph >= 5 && right < WIDTH - 2);
+
+	REQUIRE(begin(&f, leftmost, y) && end(&f, leftmost, y));
+	CHECK(bounds(&f, 9, 9), "the physical left part of Gimel hits its logical trailing edge");
+	SendMessageW(f.host, WM_KEYDOWN, VK_RIGHT, 0x014d0001L);
+	SendMessageW(f.host, WM_KEYUP, VK_RIGHT, 0xc14d0001L);
+	REQUIRE(pump(&f));
+	CHECK(bounds(&f, 7, 7), "Right moves physically across Gimel toward Bet");
+
+	const int blank = (int)(origin + view.fW - 8);
+	REQUIRE(begin(&f, blank, y) && end(&f, blank, y) &&
+		begin(&f, before_rtl, y) && end(&f, before_rtl, y) && ime_render(&proxy, f.context, image, ime_pixels));
+	const int leading = (int)(world.fX + xuiTextEditGetCursorRect(f.edit).fX);
+	CHECK(bounds(&f, 3, 3) && leading >= (int)left - 1 && leading <= (int)left + 1 &&
+		caret_pixels_at(leading, y) == 5, "the LTR edge at byte 3 paints at the left split position");
+	REQUIRE(begin(&f, after_rtl, y) && end(&f, after_rtl, y) && ime_render(&proxy, f.context, image, ime_pixels));
+	const int trailing = (int)(world.fX + xuiTextEditGetCursorRect(f.edit).fX);
+	CHECK(bounds(&f, 3, 3) && trailing >= (int)right - 1 && trailing <= (int)right + 1 &&
+		caret_pixels_at(trailing, y) == 5, "the RTL edge at byte 3 paints at the right split position");
+
+	REQUIRE(OK(xuiTextEditSetSelection(f.edit, 0, 5)) && ime_render(&proxy, f.context, image, ime_pixels));
+	const int columns[] = {(int)(origin + lead.fWidth - 2), leftmost, selected_rtl};
+	int ink[3] = {0};
+	for (int i = 0; i < 3; ++i) for (int yy = y - 6; yy <= y + 6; ++yy) {
+		const unsigned char* p = ime_pixels[yy][columns[i]];
+		ink[i] += p[0] == 0 && p[1] == 255 && p[2] == 255 && p[3] == 255;
+	}
+	printf("bidi edges: left=%.1f right=%.1f; cursor=%d/%d; selection ink=%d/%d/%d\n",
+		left, right, leading, trailing, ink[0], ink[1], ink[2]);
+	CHECK(ink[0] > 0 && ink[1] == 0 && ink[2] > 0,
+		"logical selection paints two disjoint visual spans, excluding unselected RTL glyphs");
+	xui_internal_accessible_text_request query = {XUI_INTERNAL_TEXT_SELECTION, 0, 0, 0};
+	xui_rect_t rects[3];
+	uint64_t count = 0, a = 0, b = 0, bytes = 0;
+	REQUIRE(OK(xuiInternalAccessibilityCreateTextRange(f.edit, 1, &query, &native_selection)) &&
+		native_selection && OK(native_selection->ops->getRects(native_selection, rects, 3, &count)));
+	CHECK(count == 2 && rects[0].fX + rects[0].fW < leftmost && rects[1].fX > leftmost &&
+		rects[1].fX <= selected_rtl && rects[1].fX + rects[1].fW > selected_rtl,
+		"native range rectangles describe the two painted spans");
+	query = (xui_internal_accessible_text_request){XUI_INTERNAL_TEXT_POINT, 0, leftmost, y};
+	REQUIRE(OK(xuiInternalAccessibilityCreateTextRange(f.edit, 1, &query, &native_point)) &&
+		native_point && OK(native_point->ops->getOffsets(native_point, &a, &b, &bytes)));
+	CHECK(a == 9 && b == 9 && bytes >= b, "native point range uses the visual glyph hit");
+cleanup:
+	if (native_point) native_point->ops->release(native_point);
+	if (native_selection) native_selection->ops->release(native_selection);
+	xuiTextShapeFree(&hebrew);
+	xuiTextShapeFree(&lead);
+	if (GetCapture() == f.host) (void)ReleaseCapture();
+	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
+	if (image) proxy.surfaceDestroy(&proxy, image);
+	if (font) proxy.fontDestroy(&proxy, font);
+	xgeQuit();
+	return XGE_OK;
+}
+
 typedef struct {
 	HDESK desktop;
 	const char* font_path;
@@ -707,6 +805,7 @@ int main(int argc, char** argv)
 		else if (!strcmp(argv[2], "--explicit-ime-range")) frame_proc = ime_range_frame;
 		else if (!strcmp(argv[2], "--horizontal-pixels")) frame_proc = horizontal_pixels_frame;
 		else if (!strcmp(argv[2], "--wrap-affinity")) frame_proc = wrap_affinity_frame;
+		else if (!strcmp(argv[2], "--bidi")) frame_proc = bidi_frame;
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);

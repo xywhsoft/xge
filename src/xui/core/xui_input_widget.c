@@ -66,7 +66,7 @@ typedef struct xui_input_history_t {
 	bool bBeforeCaretTrailing, bAfterCaretTrailing;
 } xui_input_history_t;
 
-typedef struct xui_input_bidi_layout xui_input_bidi_layout;
+typedef struct xui_visual_bidi_line xui_input_bidi_layout;
 
 typedef struct xui_input_data_t {
     int bTextUpdating;
@@ -90,6 +90,11 @@ typedef struct xui_input_data_t {
 	xui_text_shape_t tTextShape;
 	double* pTextShapeAdvances;
 	xui_input_bidi_layout* pBidiLayout;
+	struct {
+		xui_font font;
+		uint32_t version, composition, dpi;
+		bool composing;
+	} tBidiCache;
 	uint32_t iBidiImeVersion;
 	bool bMaybeBidi, bImeMaybeBidi, bCaretTrailing, bBidiBuilding;
 	xui_internal_text_chunk_cache_t tTextChunks;
@@ -690,7 +695,7 @@ static int __xuiInputTextShapeClearOutcome(xui_widget widget,xui_input_data_t* d
     xui_context context=widget->pContext;bool managed=context->pOwnedProxy!=NULL;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,prior);
     int ready=xuiInternalTextShapeReady(&data->tTextShape,managed);
-    if(ready==XUI_OK)ready=__xuiInputBidiReady(data->pBidiLayout,managed);
+    if(ready==XUI_OK)ready=xuiVisualBidiReady(data->pBidiLayout,managed);
     if(ready==XUI_OK && chunks)ready=xuiInternalTextChunkCacheReady(&data->tTextChunks,managed);
     if(ready!=XUI_OK){xuiInternalCleanupAdd(&receipt,ready);return xuiInternalCleanupEnd(NULL,&receipt);}
     bool consumed=false,called=false;
@@ -766,7 +771,7 @@ static void __xuiInputTextChanging(xui_widget pWidget, xui_input_data_t* pData,
 	     (iLength != iInsertLength || (iLength > 0 && memcmp(pData->sText + iStart, sInsert, (size_t)iLength) != 0)) )
 		pData->onTextChanging(pWidget->pEditOwner, pWidget, pData->bPassword ? NULL : pData->sText);
 	if ( iLength == pData->iTextLength || !pData->bMaybeBidi )
-		pData->bMaybeBidi = __xuiInputBidiCandidate(sInsert, iInsertLength);
+		pData->bMaybeBidi = xuiVisualBidiCandidate(sInsert, iInsertLength);
 	pData->bCaretTrailing = false;
 }
 
@@ -1126,7 +1131,7 @@ static float __xuiInputCurrentCaretX(xui_widget widget, xui_input_data_t* data,
 {
 	int at = data->bImeComposing ? data->iImeAnchorStart + data->iImeCursor : data->iCursor;
 	const xui_input_bidi_layout* bidi = __xuiInputBidiEnsure(widget, data, font, display);
-	if ( bidi ) return (float)__xuiInputBidiCaretX(bidi, at, data->bImeComposing ? data->iImeCursor > 0 : data->bCaretTrailing);
+	if ( bidi ) return (float)xuiVisualBidiCaretX(bidi, at, data->bImeComposing ? data->iImeCursor > 0 : data->bCaretTrailing);
 	return data->bImeComposing ? __xuiInputMeasureDisplayPrefix(widget, data, font, display, at) :
 		__xuiInputMeasurePrefix(widget, data, font, at);
 }
@@ -1975,15 +1980,15 @@ static bool __xuiInputBidiArrow(xui_widget widget, xui_input_data_t* data,
 		int a, b, next = 0;
 		double left, edge;
 		__xuiInputSelectionRange(data, &a, &b);
-		if ( __xuiInputBidiNextSpan(bidi, a, b, &next, &left, &edge) ) {
+		if ( xuiVisualBidiNextSpan(bidi, a, b, &next, &left, &edge) ) {
 			if ( right ) {
 				double x, y;
-				while ( __xuiInputBidiNextSpan(bidi, a, b, &next, &x, &y) ) { left = x; edge = y; }
+				while ( xuiVisualBidiNextSpan(bidi, a, b, &next, &x, &y) ) { left = x; edge = y; }
 			}
-			at = __xuiInputBidiHit(bidi, right ? nextafter(edge, left) : left, &trailing);
+			at = xuiVisualBidiHit(bidi, right ? nextafter(edge, left) : left, &trailing);
 		}
 		if ( at < 0 ) at = right ? b : a;
-	} else at = __xuiInputBidiStep(bidi, data->iCursor, right, &trailing);
+	} else at = xuiVisualBidiStep(bidi, data->iCursor, right, &trailing);
 	*result = at < 0 ? XUI_OK : __xuiInputMoveCursorWithAffinity(widget, data, at, extend, trailing);
 	return true;
 }
@@ -2020,7 +2025,7 @@ static int __xuiInputCursorFromPoint(xui_widget pWidget, xui_input_data_t* pData
 	fOffset = (tDisplaySize.fX <= tContent.fW) ? __xuiInputAlignOffset(pData, tContent.fW, tDisplaySize.fX) : 0.0f;
 	fQuery = fX - tContent.fX - fOffset + pData->fScrollX;
 	const xui_input_bidi_layout* bidi = __xuiInputBidiEnsure(pWidget, pData, tResolved.pFont, sDisplay);
-	if ( bidi ) return __xuiInputBidiHit(bidi, fQuery, trailing);
+	if ( bidi ) return xuiVisualBidiHit(bidi, fQuery, trailing);
 	if ( fQuery <= 0.0f ) {
 		return 0;
 	}
@@ -2442,7 +2447,7 @@ static int __xuiInputDrawBidiRange(xui_proxy proxy, xui_draw_context draw, const
 {
 	double left, right;
 	int next = 0;
-	while ( __xuiInputBidiNextSpan(bidi, first, last, &next, &left, &right) ) {
+	while ( xuiVisualBidiNextSpan(bidi, first, last, &next, &left, &right) ) {
 		left = fmax(content.fX, origin + left);
 		right = fmin((double)content.fX + content.fW, origin + right);
 		if ( right <= left ) continue;
@@ -3285,7 +3290,7 @@ static int __xuiInputEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 			if ( iTextSize > 0 ) memcpy(pData->sImeText, pEvent->sText, (size_t)iTextSize);
 			pData->sImeText[iTextSize] = '\0';
 			pData->bImeComposing = 1;
-			pData->bImeMaybeBidi = __xuiInputBidiCandidate(pData->sImeText, iTextSize);
+			pData->bImeMaybeBidi = xuiVisualBidiCandidate(pData->sImeText, iTextSize);
 			++pData->iBidiImeVersion;
 			pData->iImeAttribute = pEvent->iCompositionAttribute;
 			pData->iImeCursor = __xuiInputUtf8Clamp(pData->sImeText, iTextSize, pEvent->iCompositionCursor);
@@ -3700,7 +3705,7 @@ static int input_text_rects(xui_live_text_owner* owner, int a, int b,
 		if ( bidi ) {
 			double origin = input_text_bidi_origin(data, bidi, content), left, right;
 			int next = 0;
-			while ( __xuiInputBidiNextSpan(bidi, a, b, &next, &left, &right) ) {
+			while ( xuiVisualBidiNextSpan(bidi, a, b, &next, &left, &right) ) {
 				left = fmax(clip.fX, origin + left);
 				right = fmin((double)clip.fX + clip.fW, origin + right);
 				if ( right <= left ) continue;
@@ -3748,7 +3753,7 @@ static int input_text_visible_range(xui_widget widget, xui_input_data_t* data,
 		const xui_input_bidi_layout* bidi = __xuiInputBidiEnsure(widget, data, resolved.pFont, data->sText);
 		if ( bidi && visible.fH > 0 ) {
 			double origin = input_text_bidi_origin(data, bidi, content);
-			found = __xuiInputBidiVisible(bidi, clip.fX - origin, (double)clip.fX + clip.fW - origin,
+			found = xuiVisualBidiVisible(bidi, clip.fX - origin, (double)clip.fX + clip.fW - origin,
 				after, first, last);
 		} else if ( !further && visible.fW > 0 && visible.fH > 0 ) {
 			float left = visible.fX - line.fX;
@@ -3805,12 +3810,12 @@ static int input_text_scroll(xui_live_text_owner* owner, int first, int last, bo
 		if ( bidi ) {
 			int next = 0;
 			double x, y;
-			left = (float)__xuiInputBidiCaretX(bidi, first, trailing);
+			left = (float)xuiVisualBidiCaretX(bidi, first, trailing);
 			right = left + 1;
-			if ( __xuiInputBidiNextSpan(bidi, first, last, &next, &x, &y) ) {
+			if ( xuiVisualBidiNextSpan(bidi, first, last, &next, &x, &y) ) {
 				left = (float)x;
 				right = (float)y;
-				while ( __xuiInputBidiNextSpan(bidi, first, last, &next, &x, &y) ) right = (float)y;
+				while ( xuiVisualBidiNextSpan(bidi, first, last, &next, &x, &y) ) right = (float)y;
 			}
 		} else {
 			float a = __xuiInputMeasurePrefix(widget, data, resolved.pFont, first);
@@ -3943,7 +3948,7 @@ static int __xuiInputDestroyReady(xui_widget widget,const void* raw)
     const xui_input_data_t* data=raw;bool managed=widget->pContext->pOwnedProxy!=NULL;
     if(data->bTextUpdating || data->bDecorationUpdating)return XUI_ERROR_BUSY;
     int status=xuiInternalTextShapeReady(&data->tTextShape,managed);
-    if(status==XUI_OK)status=__xuiInputBidiReady(data->pBidiLayout,managed);
+    if(status==XUI_OK)status=xuiVisualBidiReady(data->pBidiLayout,managed);
     return status!=XUI_OK ? status:xuiInternalTextChunkCacheReady(&data->tTextChunks,managed);
 }
 static bool __xuiInputTraceOwnership(xui_widget widget,const void* raw,xrtownershipvisitor visit,void* user)

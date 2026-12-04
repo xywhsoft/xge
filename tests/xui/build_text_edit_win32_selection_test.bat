@@ -28,4 +28,6 @@ if errorlevel 1 exit /b %errorlevel%
 "%TEST%" "res/xui/document_web/fonts/KaTeX_Typewriter-Regular.ttf" --horizontal-pixels
 if errorlevel 1 exit /b %errorlevel%
 "%TEST%" "%SystemRoot%\Fonts\arial.ttf" --wrap-affinity
+if errorlevel 1 exit /b %errorlevel%
+"%TEST%" "%SystemRoot%\Fonts\arial.ttf" --bidi
 exit /b %errorlevel%
