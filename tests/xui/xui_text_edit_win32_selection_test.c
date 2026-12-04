@@ -676,9 +676,105 @@ cleanup:
 	return XGE_OK;
 }
 
-static int bidi_frame(void* user)
+static int bidi_preedit(const fixture* f, const char* text, int start, int end, int cursor)
 {
-	static const char text[] = "AB \xd7\x90\xd7\x91\xd7\x92 CD\nnext";
+	const xge_input_event_t event = {.iSize=sizeof(event), .iType=XGE_EVENT_IME_UPDATE,
+		.sText=text, .iTextSize=(int)strlen(text), .iCursor=cursor, .iSelectStart=cursor,
+		.iSelectEnd=cursor, .bReplacementRange=1, .iReplacementStart=start, .iReplacementEnd=end,
+		.iAttribute=XGE_IME_ATTRIBUTE_INPUT_ERROR};
+	return xgeInputEventPost(&event) == XGE_OK && pump(f);
+}
+
+static int underline_red(const unsigned char pixel[4])
+{
+	return pixel[0] == 220 && pixel[1] == 38 && pixel[2] == 38;
+}
+
+static xui_text_shape_proc bidi_shape_next;
+static unsigned bidi_shape_calls;
+
+static int bidi_shape_count(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+{
+	++bidi_shape_calls;
+	return bidi_shape_next(proxy, item, shape);
+}
+
+static int bidi_ime_checks(const fixture* f, xui_proxy proxy, xui_surface image, const char* text,
+	int wrap, int origin, int top, int underline, float left, float right, float gimel, float aleph)
+{
+	const char* mode = wrap ? "TextEdit wrapped bidi preedit" : "TextEdit bidi preedit";
+	const int length = (int)strlen(text);
+	const int l = (int)(left + gimel * .5f), r = (int)(right - aleph * .5f);
+	xui_rect_t anchor;
+	REQUIRE(underline > top + 8 && underline < HEIGHT);
+	REQUIRE(OK(xuiSetFocusWidget(f->context, f->edit)) && OK(xuiTextEditSetSelection(f->edit, 1, 1)) &&
+		ime_render(proxy, f->context, image, ime_reference));
+	if (wrap) REQUIRE(xuiTextEditGetLineCount(f->edit) > 2);
+	REQUIRE(bidi_preedit(f, "\xd7\x92", 7, 9, 2) &&
+		ime_render(proxy, f->context, image, ime_pixels));
+	anchor = xuiGetImeCandidateRect(f->context);
+	int moved = 0;
+	for (int y = top + 2; y < underline - 1; ++y) for (int x = (int)left + 1; x < (int)right - 1; ++x) {
+		const unsigned char* before = ime_reference[y][x];
+		const unsigned char* after = ime_pixels[y][x];
+		if (x == anchor.fX) continue; /* The caret is not part of the glyph mask. */
+		if (before[0] > 200 && before[1] < 50 && before[2] < 50) continue;
+		if (after[0] > 200 && after[1] < 50 && after[2] < 50) continue;
+		moved += memcmp(before, after, 4) != 0;
+	}
+	printf("bidi IME: wrap=%d glyph differences=%d anchor x=%d expected=%.1f; error underline=%d/%d\n",
+		wrap, moved, anchor.fX, left, underline_red(ime_pixels[underline][l]), underline_red(ime_pixels[underline][r]));
+	CHECK(moved == 0, "preedit does not reverse the unchanged RTL body glyphs");
+	CHECK(xuiHasImeCandidateRect(f->context) && anchor.fX >= (int)left - 1 && anchor.fX <= (int)left + 1,
+		"candidate anchor follows the visual trailing edge of the preedit glyph");
+	CHECK(underline_red(ime_pixels[underline][l]) && !underline_red(ime_pixels[underline][r]),
+		"IME error underline marks the glyph at the visual left edge of the RTL run");
+	CHECK(bounds(f, 1, 1) && !strcmp(xuiTextEditGetText(f->edit), text),
+		"preedit leaves the committed document and selection unchanged");
+	xui_widget_ime_rect_proc get_candidate;
+	void* candidate_user = NULL;
+	REQUIRE(OK(xuiWidgetGetImeCandidateRect(f->edit, &get_candidate, &candidate_user)) && get_candidate);
+	const unsigned warm_calls = bidi_shape_calls;
+	xui_rect_t warm = get_candidate(f->edit, candidate_user);
+	(void)get_candidate(f->edit, candidate_user);
+	printf("bidi IME: wrap=%d warm candidate shape calls=%u\n", wrap, bidi_shape_calls - warm_calls);
+	CHECK(warm.fX == anchor.fX && warm.fY == anchor.fY && bidi_shape_calls == warm_calls,
+		"repeated candidate queries reuse the unchanged preedit layout and glyphs");
+	REQUIRE(bidi_preedit(f, "AB \xd7\x90", 0, 5, 0) &&
+		ime_render(proxy, f->context, image, ime_pixels));
+	CHECK(underline_red(ime_pixels[underline][origin + 2]) && !underline_red(ime_pixels[underline][l]) &&
+		underline_red(ime_pixels[underline][r]), "mixed preedit underline has two disjoint visual spans");
+	REQUIRE(bidi_preedit(f, "\xd7\x93", 7, 9, 0) &&
+		ime_render(proxy, f->context, image, ime_pixels));
+	anchor = xuiGetImeCandidateRect(f->context);
+	printf("bidi IME: wrap=%d RTL start x=%d; changed glyph pixels=%d\n", wrap,
+		anchor.fX, ime_changed_pixels((int)left + 2, top + 2, l, underline - 1));
+	CHECK(ime_changed_pixels((int)left + 2, top + 2, l, underline - 1) > 5,
+		"a different same-size preedit replaces the visible glyph");
+	REQUIRE(post_ime(f, XGE_EVENT_IME_END, "", -1, -1) && ime_render(proxy, f->context, image, ime_pixels));
+	CHECK(!underline_red(ime_pixels[underline][origin + 2]) && !underline_red(ime_pixels[underline][r]) &&
+		ime_changed_pixels((int)left + 1, top + 2, (int)right - 1, underline - 1) == 0 &&
+		bounds(f, 1, 1) && !strcmp(xuiTextEditGetText(f->edit), text),
+		"cancel removes the changed glyph and underlines and restores document geometry");
+	REQUIRE(bidi_preedit(f, "\xd7\x93", 7, 9, 2) &&
+		post_ime(f, XGE_EVENT_IME_COMMIT, "\xd7\x93", -1, -1) &&
+		post_ime(f, XGE_EVENT_IME_END, "", -1, -1));
+	const char* committed = xuiTextEditGetText(f->edit);
+	CHECK((int)strlen(committed) == length && !memcmp(text, committed, 7) &&
+		!memcmp(committed + 7, "\xd7\x93", 2) && !strcmp(text + 9, committed + 9),
+		"commit replaces only the original UTF-8 source bytes");
+	CHECK(OK(xuiTextEditUndo(f->edit)) && bounds(f, 1, 1) && !strcmp(xuiTextEditGetText(f->edit), text),
+		"undo after commit returns to the original document and selection");
+	return 1;
+cleanup:
+	return 0;
+}
+
+static int bidi_frame_impl(void* user, int composition)
+{
+	static const char short_text[] = "AB \xd7\x90\xd7\x91\xd7\x92 CD\nnext";
+	static const char wrap_text[] = "AB \xd7\x90\xd7\x91\xd7\x92 CD more words continue here\nnext";
+	const char* text = composition == 2 ? wrap_text : short_text;
 	static const char prefix[] = "AB ";
 	static const char rtl[] = "\xd7\x90\xd7\x91\xd7\x92";
 	const char* mode = "TextEdit physical bidi line";
@@ -689,6 +785,11 @@ static int bidi_frame(void* user)
 		.iCursorColor = XUI_COLOR_RGBA(255, 0, 255, 255), .iSelectionColor = XUI_COLOR_RGBA(0, 255, 255, 255)};
 	fixture f = {.host = xgePlatformNativeHandle(), .native = 1};
 	xui_proxy_t proxy = xuiProxyXge();
+	if (composition) {
+		bidi_shape_next = proxy.textShape;
+		bidi_shape_calls = 0;
+		proxy.textShape = bidi_shape_count;
+	}
 	xui_surface image = NULL;
 	xui_font font = NULL;
 	xui_widget root;
@@ -703,7 +804,8 @@ static int bidi_frame(void* user)
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
-		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 250, 124})) && OK(xuiLayout(f.context)) &&
+		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, composition == 2 ? 115 : 250, 124})) &&
+		OK(xuiTextEditSetWordWrap(f.edit, composition == 2)) && OK(xuiLayout(f.context)) &&
 		OK(xuiTextEditSetSelection(f.edit, 0, 0)));
 	xui_text_item_t item = {.iSize = sizeof(item), .pFont = font, .sText = prefix,
 		.iTextSize = sizeof(prefix) - 1, .iFlags = XUI_TEXT_SHAPE_DEFAULT};
@@ -719,6 +821,13 @@ static int bidi_frame(void* user)
 	const int before_rtl = (int)left - 1, after_rtl = (int)right - 1;
 	const int leftmost = (int)(left + gimel * .2f), selected_rtl = (int)(right - aleph * .5f);
 	REQUIRE(y > 2 && y < HEIGHT - 3 && gimel >= 5 && aleph >= 5 && right < WIDTH - 2);
+
+	if (composition) {
+		int top = world.fY + view.fY;
+		REQUIRE(bidi_ime_checks(&f, &proxy, image, text, composition == 2,
+			(int)origin, top, top + cursor.fH + 2, left, right, gimel, aleph));
+		goto cleanup;
+	}
 
 	REQUIRE(begin(&f, leftmost, y) && end(&f, leftmost, y));
 	CHECK(bounds(&f, 9, 9), "the physical left part of Gimel hits its logical trailing edge");
@@ -773,6 +882,9 @@ cleanup:
 	xgeQuit();
 	return XGE_OK;
 }
+static int bidi_frame(void* user) { return bidi_frame_impl(user, 0); }
+static int bidi_ime_frame(void* user) { return bidi_frame_impl(user, 1); }
+static int bidi_wrap_ime_frame(void* user) { return bidi_frame_impl(user, 2); }
 
 typedef struct {
 	HDESK desktop;
@@ -806,6 +918,8 @@ int main(int argc, char** argv)
 		else if (!strcmp(argv[2], "--horizontal-pixels")) frame_proc = horizontal_pixels_frame;
 		else if (!strcmp(argv[2], "--wrap-affinity")) frame_proc = wrap_affinity_frame;
 		else if (!strcmp(argv[2], "--bidi")) frame_proc = bidi_frame;
+		else if (!strcmp(argv[2], "--bidi-ime")) frame_proc = bidi_ime_frame;
+		else if (!strcmp(argv[2], "--bidi-ime-wrap")) frame_proc = bidi_wrap_ime_frame;
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);

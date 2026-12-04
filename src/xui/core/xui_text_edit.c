@@ -67,6 +67,7 @@ typedef struct xui_text_edit_paint_cache_t {
 	xui_internal_text_chunk_cache_t tChunks;
 	int bChunked;
 	int bValid;
+	bool bImeProjection;
 	xui_font pFont;
 	uint32_t iDpiGeneration;
 	uint32_t iUseStamp;
@@ -92,6 +93,7 @@ typedef struct xui_text_edit_data_t {
 	char* sImeDisplay;
 	int iImeDisplayCapacity;
 	int iImeDisplayLength;
+	bool bImeDisplayDirty;
 	char* sFocusText;
 	int iFocusTextCapacity;
 	char* sFindPattern;
@@ -103,13 +105,17 @@ typedef struct xui_text_edit_data_t {
 	int iLineCount;
 	int iLineCapacity;
 	xui_text_edit_line_t* pImeLines;
+	int iImeLineCount;
 	int iImeLineCapacity;
+	bool bImeLinesDirty, bImeDirectLayout, bImeWorkRebuilt;
+	float fImeLayoutWidth, fImeContentWidth, fImeContentHeight, fImeLineHeight;
 	xui_text_edit_layout_cache_t tTextLayout;
 	xui_text_edit_layout_cache_t tImeTextLayout;
 	xui_text_edit_paint_cache_t tWrapText;
 	xui_text_edit_paint_cache_t arrPaintCache[XUI_TEXT_EDIT_PAINT_CACHE_LIMIT];
 	xui_text_bidi pBidiParagraph;
 	int iBidiParagraphStart, iBidiParagraphEnd;
+	bool bBidiParagraphProjection;
 	int iPaintCacheCount;
 	uint32_t iPaintUseStamp;
 	xui_find_result_t* pFindResults;
@@ -480,6 +486,7 @@ static int __xuiTextEditImeSetText(xui_text_edit_data_t* pData, const char* sTex
 	if ( iRet != XUI_OK ) return iRet;
 	if ( iTextSize > 0 ) memcpy(pData->sImeText, sText, (size_t)iTextSize);
 	pData->sImeText[iTextSize] = '\0';
+	pData->bImeDisplayDirty = true;
 	return XUI_OK;
 }
 
@@ -494,6 +501,7 @@ static int __xuiTextEditImeBuildDisplay(xui_text_edit_data_t* pData)
 	int iRet;
 
 	if ( pData == NULL || pData->sText == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !pData->bImeDisplayDirty && pData->sImeDisplay != NULL ) return XUI_OK;
 	iDocumentSize = pData->iTextLength;
 	iCompositionSize = (pData->sImeText != NULL) ? (int)strlen(pData->sImeText) : 0;
 	iStart = __xuiTextEditUtf8Clamp(pData->sText, iDocumentSize, pData->iImeAnchorStart);
@@ -518,6 +526,8 @@ static int __xuiTextEditImeBuildDisplay(xui_text_edit_data_t* pData)
 	}
 	pData->sImeDisplay[iDisplaySize] = '\0';
 	pData->iImeDisplayLength = iDisplaySize;
+	pData->bImeDisplayDirty = false;
+	pData->bImeLinesDirty = true;
 	pData->iImeAnchorStart = iStart;
 	pData->iImeAnchorEnd = iEnd;
 	pData->iImeCursor = __xuiTextEditUtf8Clamp(pData->sImeText != NULL ? pData->sImeText : "",
@@ -949,6 +959,7 @@ static void __xuiTextEditCancelCacheEdit(xui_text_edit_data_t* data)
 static int __xuiTextEditContentPrepare(xui_text_edit_data_t* data,int line,
     int start,int end,int newEnd)
 {
+    data->bImeDisplayDirty=true;
     __xuiTextEditForgetBidiParagraph(data);
     int status=__xuiTextEditLayoutDrop(&data->pWorkLayout);
     if(status!=XUI_OK)return status;
@@ -968,7 +979,7 @@ static int __xuiTextEditContentPrepare(xui_text_edit_data_t* data,int line,
     int at=0;
     for(;at<data->iPaintCacheCount;++at) {
         xui_text_edit_paint_cache_t* entry=&data->arrPaintCache[at];
-        if(entry->iLine!=line)continue;
+        if(entry->iLine!=line || entry->bImeProjection)continue;
         int base=data->pLines[line].iStart;
         if(entry->bValid && entry->bChunked)
             status=xuiInternalTextChunkCachePrepareEdit(data->pContext,&entry->tChunks,start-base,end-base,newEnd-base);
@@ -992,10 +1003,12 @@ static int __xuiTextEditParagraphBoundary(const xui_text_edit_data_t* data, int 
 
 static xui_text_bidi __xuiTextEditBidiParagraph(xui_widget widget, xui_text_edit_data_t* data, int line)
 {
-	if ( data->bImeActive || line < 0 || line >= data->iLineCount ) return NULL;
+	if ( line < 0 || line >= data->iLineCount ) return NULL;
 	const xui_text_edit_line_t* row = &data->pLines[line];
 	if ( row->iStart >= row->iEnd ) return NULL;
-	if ( row->iStart >= data->iBidiParagraphStart && row->iEnd <= data->iBidiParagraphEnd )
+	const bool projection = data->sText == data->sImeDisplay;
+	if ( projection == data->bBidiParagraphProjection &&
+	     row->iStart >= data->iBidiParagraphStart && row->iEnd <= data->iBidiParagraphEnd )
 		return data->pBidiParagraph;
 	int first = line, after = line + 1;
 	if ( data->bWordWrap ) {
@@ -1007,6 +1020,7 @@ static xui_text_bidi __xuiTextEditBidiParagraph(xui_widget widget, xui_text_edit
 	__xuiTextEditForgetBidiParagraph(data);
 	data->iBidiParagraphStart = start;
 	data->iBidiParagraphEnd = end;
+	data->bBidiParagraphProjection = projection;
 	const char* text = data->sText + start;
 	if ( !xuiVisualBidiCandidate(text, end - start) ) return NULL;
 	xui_proxy proxy = xuiInternalContextGetProxy(widget->pContext);
@@ -1030,6 +1044,7 @@ static xui_text_edit_paint_cache_t* __xuiTextEditPaintCacheEnsureImpl(xui_widget
 	int iRet;
 
 	if ( pWidget == NULL || pData == NULL || pFont == NULL || sText == NULL || iTextSize <= 0 ) return NULL;
+	const bool projection = pData->sText == pData->sImeDisplay;
     for(int at=0;at<pData->iPaintCacheCount;++at)if(!pData->arrPaintCache[at].bValid) {
         bool complete=false;int status=__xuiTextEditPaintCacheEntryFree(pData,&pData->arrPaintCache[at],&complete);
         if(status!=XUI_OK || !complete)return NULL;
@@ -1039,7 +1054,7 @@ static xui_text_edit_paint_cache_t* __xuiTextEditPaintCacheEnsureImpl(xui_widget
 	iDpiGeneration = pWidget->pContext->iDpiGeneration;
 	for ( i = 0; i < pData->iPaintCacheCount; i++ ) {
 		pEntry = &pData->arrPaintCache[i];
-		if ( pEntry->bValid && pEntry->iLine == iLine && pEntry->pFont == pFont &&
+		if ( pEntry->bValid && pEntry->bImeProjection == projection && pEntry->iLine == iLine && pEntry->pFont == pFont &&
 		     pEntry->iDpiGeneration == iDpiGeneration && pEntry->iTextSize == iTextSize &&
 		     (pEntry->pBidi || (pEntry->bChunked && pEntry->tChunks.bValid) ||
 		      (!pEntry->bChunked && pEntry->sText != NULL)) ) {
@@ -1063,6 +1078,7 @@ static xui_text_edit_paint_cache_t* __xuiTextEditPaintCacheEnsureImpl(xui_widget
 	}
 	pEntry->iLine = iLine;
 	pEntry->iTextSize = iTextSize;
+	pEntry->bImeProjection = projection;
     iRet=xuiInternalFontAdmit(pData->pContext,pFont);
     if(iRet!=XUI_OK)return NULL;
 	pEntry->pFont = pFont;
@@ -1158,13 +1174,14 @@ static xui_text_edit_paint_cache_t* __xuiTextEditLineShapeEnsure(xui_widget pWid
 static const xui_visual_bidi_line* __xuiTextEditBidiLine(xui_widget widget,
 	xui_text_edit_data_t* data, xui_font font, int line)
 {
-	if ( !font || data->bImeActive || line < 0 || line >= data->iLineCount ) return NULL;
+	if ( !font || line < 0 || line >= data->iLineCount ) return NULL;
 	int size = data->pLines[line].iEnd - data->pLines[line].iStart;
 	if ( size <= 0 ) return NULL;
 	uint32_t dpi = widget->pContext->iDpiGeneration;
+	const bool projection = data->sText == data->sImeDisplay;
 	for ( int i = 0; i < data->iPaintCacheCount; ++i ) {
 		xui_text_edit_paint_cache_t* entry = &data->arrPaintCache[i];
-		if ( entry->bValid && entry->iLine == line && entry->pFont == font &&
+		if ( entry->bValid && entry->bImeProjection == projection && entry->iLine == line && entry->pFont == font &&
 		     entry->iDpiGeneration == dpi && entry->iTextSize == size ) {
 			entry->iUseStamp = ++data->iPaintUseStamp;
 			return entry->pBidi;
@@ -1196,7 +1213,7 @@ static void __xuiTextEditPaintCachePatchLine(xui_widget pWidget,
 	for ( i = pData->iPaintCacheCount - 1; i >= 0; i-- ) {
 		xui_text_edit_paint_cache_t* pEntry = &pData->arrPaintCache[i];
 		int bKeep = 0;
-		if ( pEntry->iLine != iLine ) continue;
+		if ( pEntry->iLine != iLine || pEntry->bImeProjection ) continue;
 		if ( !bPatched && pEntry->bChunked && (pEntry->tChunks.bValid || pEntry->tChunks.iPreparation==2) &&
 		     xuiInternalTextChunkCachePatch(xuiWidgetGetContext(pWidget),
 			 &pEntry->tChunks, pData->sText + iLineStart, iNewLineSize,
@@ -1700,6 +1717,7 @@ static int __xuiTextEditBuildLinesImpl(xui_widget pWidget, xui_text_edit_data_t*
 	if ( !pData->bLinesDirty && (!pData->bWordWrap || pData->fLastLayoutWidth == fWrapWidth) &&
 	     pData->tTextLayout.pFont == pFont && pData->tTextLayout.iDpiGeneration == iDpi &&
 	     pData->tTextLayout.fLineGap == fLineGap ) return XUI_OK;
+	if ( pData->sText == pData->sImeDisplay ) pData->bImeWorkRebuilt = true;
 	if ( pData->tTextLayout.pFont != pFont || pData->tTextLayout.iDpiGeneration != iDpi ) {
 		pData->bPreferredCaretX = 0;
 	}
@@ -3492,6 +3510,24 @@ static int __xuiTextEditDrawImeUnderlineLine(xui_widget pWidget, xui_draw_contex
 	iHitStart = (iStart > pLine->iStart) ? iStart : pLine->iStart;
 	iHitEnd = (iEnd < pLine->iEnd) ? iEnd : pLine->iEnd;
 	if ( iHitEnd <= iHitStart ) return XUI_OK;
+	const float y = tContent.fY + pLine->fY - pData->fScrollY + pData->fLineHeight - 2.0f;
+	const uint32_t color = pData->iImeAttribute == XUI_IME_ATTRIBUTE_INPUT_ERROR ?
+		XUI_COLOR_RGBA(220, 38, 38, 255) : pResolved->iCursorColor;
+	const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(pWidget, pData, pResolved->pFont, iLine);
+	if ( bidi ) {
+		int next = 0;
+		double left, right;
+		double origin = (double)tContent.fX - pData->fScrollX;
+		while ( xuiVisualBidiNextSpan(bidi, iHitStart - pLine->iStart, iHitEnd - pLine->iStart,
+		         &next, &left, &right) ) {
+			tUnderline = xuiInternalRectIntersect(tContent,
+				xuiInternalRectFromFloatNearest((float)(origin + left), y, (float)(right - left), 1.0f));
+			if ( tUnderline.fW <= 0 || tUnderline.fH <= 0 ) continue;
+			int result = __xuiTextEditDrawRectFill(pProxy, pDraw, tUnderline, color);
+			if ( result != XUI_OK ) return result;
+		}
+		return XUI_OK;
+	}
 	tPrefix0 = __xuiTextEditMeasureRange(pWidget, pData, pResolved->pFont, pLine->iStart, iHitStart);
 	tPrefix1 = __xuiTextEditMeasureRange(pWidget, pData, pResolved->pFont, pLine->iStart, iHitEnd);
 	fX0 = tContent.fX + tPrefix0.fX - pData->fScrollX;
@@ -3499,13 +3535,9 @@ static int __xuiTextEditDrawImeUnderlineLine(xui_widget pWidget, xui_draw_contex
 	if ( fX0 < tContent.fX ) fX0 = tContent.fX;
 	if ( fX1 > tContent.fX + tContent.fW ) fX1 = tContent.fX + tContent.fW;
 	if ( fX1 <= fX0 ) return XUI_OK;
-	tUnderline = xuiInternalRectFromFloatNearest(fX0,
-		tContent.fY + pLine->fY - pData->fScrollY + pData->fLineHeight - 2.0f,
-		fX1 - fX0, 1.0f);
+	tUnderline = xuiInternalRectFromFloatNearest(fX0, y, fX1 - fX0, 1.0f);
 	if ( tUnderline.fY < tContent.fY || tUnderline.fY >= tContent.fY + tContent.fH ) return XUI_OK;
-	return __xuiTextEditDrawRectFill(pProxy, pDraw, tUnderline,
-		pData->iImeAttribute == XUI_IME_ATTRIBUTE_INPUT_ERROR ?
-		XUI_COLOR_RGBA(220, 38, 38, 255) : pResolved->iCursorColor);
+	return __xuiTextEditDrawRectFill(pProxy, pDraw, tUnderline, color);
 }
 
 static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId,
@@ -3696,95 +3728,106 @@ text_done:
 	return XUI_OK;
 }
 
+typedef struct xui_text_edit_projection_t {
+	char* text;
+	xui_text_edit_line_t* lines;
+	xui_text_edit_layout_cache_t layout;
+	int capacity, length, lineCount, lineCapacity;
+	int cursor, anchor, selectionStart, selectionEnd;
+	int linesDirty, directLayout, atWrapStart, preferredX;
+	bool trailing;
+	float layoutWidth, contentWidth, contentHeight, lineHeight, caretX;
+} xui_text_edit_projection_t;
+
+/* The preedit has separate source offsets. Use the same projection for paint
+ * and candidate placement, without publishing it as document text. */
+static int __xuiTextEditImeProject(xui_text_edit_data_t* data, xui_text_edit_projection_t* saved)
+{
+	int status = __xuiTextEditImeBuildDisplay(data);
+	if ( status != XUI_OK ) return status;
+	*saved = (xui_text_edit_projection_t){
+		.text = data->sText, .lines = data->pLines, .layout = data->tTextLayout,
+		.capacity = data->iTextCapacity, .length = data->iTextLength,
+		.lineCount = data->iLineCount, .lineCapacity = data->iLineCapacity,
+		.cursor = data->iCursor, .anchor = data->iAnchor,
+		.selectionStart = data->iSelectStart, .selectionEnd = data->iSelectEnd,
+		.linesDirty = data->bLinesDirty, .directLayout = data->bDirectLayout,
+		.atWrapStart = data->bCaretAtWrapStart, .trailing = data->bCaretTrailing,
+		.preferredX = data->bPreferredCaretX, .caretX = data->fPreferredCaretX,
+		.layoutWidth = data->fLastLayoutWidth, .contentWidth = data->fContentWidth,
+		.contentHeight = data->fContentHeight, .lineHeight = data->fLineHeight
+	};
+	data->sText = data->sImeDisplay;
+	data->iTextCapacity = data->iImeDisplayCapacity;
+	data->iTextLength = data->iImeDisplayLength;
+	data->pLines = data->pImeLines;
+	data->iLineCount = data->iImeLineCount;
+	data->iLineCapacity = data->iImeLineCapacity;
+	data->tTextLayout = data->tImeTextLayout;
+	data->iCursor = data->iImeAnchorStart + data->iImeCursor;
+	data->bCaretAtWrapStart = data->iImeCursor == 0;
+	data->bCaretTrailing = data->iImeCursor > 0;
+	data->iAnchor = data->iImeAnchorStart + data->iImeSelectionStart;
+	data->iSelectStart = data->iAnchor;
+	data->iSelectEnd = data->iImeAnchorStart + data->iImeSelectionEnd;
+	data->bLinesDirty = data->bImeLinesDirty;
+	data->bDirectLayout = data->bImeDirectLayout;
+	data->fLastLayoutWidth = data->fImeLayoutWidth;
+	data->fContentWidth = data->fImeContentWidth;
+	data->fContentHeight = data->fImeContentHeight;
+	data->fLineHeight = data->fImeLineHeight;
+	data->bImeWorkRebuilt = false;
+	return XUI_OK;
+}
+
+static void __xuiTextEditImeUnproject(xui_text_edit_data_t* data, const xui_text_edit_projection_t* saved)
+{
+	data->pImeLines = data->pLines;
+	data->iImeLineCount = data->iLineCount;
+	data->iImeLineCapacity = data->iLineCapacity;
+	data->tImeTextLayout = data->tTextLayout;
+	data->bImeLinesDirty = data->bLinesDirty != 0;
+	data->bImeDirectLayout = data->bDirectLayout != 0;
+	data->fImeLayoutWidth = data->fLastLayoutWidth;
+	data->fImeContentWidth = data->fContentWidth;
+	data->fImeContentHeight = data->fContentHeight;
+	data->fImeLineHeight = data->fLineHeight;
+	data->sText = saved->text;
+	data->iTextCapacity = saved->capacity;
+	data->iTextLength = saved->length;
+	data->pLines = saved->lines;
+	data->iLineCount = saved->lineCount;
+	data->iLineCapacity = saved->lineCapacity;
+	data->tTextLayout = saved->layout;
+	data->iCursor = saved->cursor;
+	data->bCaretAtWrapStart = saved->atWrapStart;
+	data->bCaretTrailing = saved->trailing;
+	data->bPreferredCaretX = saved->preferredX;
+	data->fPreferredCaretX = saved->caretX;
+	data->iAnchor = saved->anchor;
+	data->iSelectStart = saved->selectionStart;
+	data->iSelectEnd = saved->selectionEnd;
+	/* Direct document metadata no longer owns the shared work layout. */
+	data->bLinesDirty = saved->linesDirty || (saved->directLayout && data->bImeWorkRebuilt);
+	data->bDirectLayout = saved->directLayout;
+	data->fLastLayoutWidth = saved->layoutWidth;
+	data->fContentWidth = saved->contentWidth;
+	data->fContentHeight = saved->contentHeight;
+	data->fLineHeight = saved->lineHeight;
+}
+
 static int __xuiTextEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
-	xui_text_edit_data_t* pData;
-	char* sDocument;
-	xui_text_edit_line_t* pDocumentLines;
-	xui_text_edit_layout_cache_t tDocumentLayout;
-	int iDocumentCapacity;
-	int iDocumentLength;
-	int iDocumentLineCount;
-	int iDocumentLineCapacity;
-	int iDocumentCursor;
-	int bDocumentCaretAtWrapStart;
-	int iDocumentAnchor;
-	int iDocumentSelectStart;
-	int iDocumentSelectEnd;
-	int bDocumentLinesDirty;
-	int bDocumentDirectLayout;
-	float fDocumentLastLayoutWidth;
-	float fDocumentContentWidth;
-	float fDocumentContentHeight;
-	float fDocumentLineHeight;
-	int iRet;
-
 	if ( pWidget == NULL || pDraw == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pData = __xuiTextEditGetData(pWidget);
-	if ( pData == NULL || !pData->bImeActive ) {
-		return __xuiTextEditCacheRenderCore(pWidget, pDraw, iStateId, pUser, pData);
-	}
-	iRet = __xuiTextEditImeBuildDisplay(pData);
-	if ( iRet != XUI_OK ) return iRet;
-	sDocument = pData->sText;
-	iDocumentCapacity = pData->iTextCapacity;
-	iDocumentLength = pData->iTextLength;
-	pDocumentLines = pData->pLines;
-	tDocumentLayout = pData->tTextLayout;
-	iDocumentLineCount = pData->iLineCount;
-	iDocumentLineCapacity = pData->iLineCapacity;
-	iDocumentCursor = pData->iCursor;
-	bDocumentCaretAtWrapStart = pData->bCaretAtWrapStart;
-	iDocumentAnchor = pData->iAnchor;
-	iDocumentSelectStart = pData->iSelectStart;
-	iDocumentSelectEnd = pData->iSelectEnd;
-	bDocumentLinesDirty = pData->bLinesDirty;
-	bDocumentDirectLayout = pData->bDirectLayout;
-	fDocumentLastLayoutWidth = pData->fLastLayoutWidth;
-	fDocumentContentWidth = pData->fContentWidth;
-	fDocumentContentHeight = pData->fContentHeight;
-	fDocumentLineHeight = pData->fLineHeight;
-
-	pData->sText = pData->sImeDisplay;
-	pData->iTextCapacity = pData->iImeDisplayCapacity;
-	pData->iTextLength = pData->iImeDisplayLength;
-	pData->pLines = pData->pImeLines;
-	pData->tTextLayout = pData->tImeTextLayout;
-	pData->iLineCount = 0;
-	pData->iLineCapacity = pData->iImeLineCapacity;
-	pData->iCursor = pData->iImeAnchorStart + pData->iImeCursor;
-	pData->bCaretAtWrapStart = 0;
-	pData->iAnchor = pData->iImeAnchorStart + pData->iImeSelectionStart;
-	pData->iSelectStart = pData->iAnchor;
-	pData->iSelectEnd = pData->iImeAnchorStart + pData->iImeSelectionEnd;
-	pData->bLinesDirty = 1;
-	pData->fLastLayoutWidth = -1.0f;
-	iRet = __xuiTextEditCacheRenderCore(pWidget, pDraw, iStateId, pUser, pData);
-
-	pData->pImeLines = pData->pLines;
-	pData->tImeTextLayout = pData->tTextLayout;
-	pData->iImeLineCapacity = pData->iLineCapacity;
-	pData->sText = sDocument;
-	pData->iTextCapacity = iDocumentCapacity;
-	pData->iTextLength = iDocumentLength;
-	pData->pLines = pDocumentLines;
-	pData->tTextLayout = tDocumentLayout;
-	pData->iLineCount = iDocumentLineCount;
-	pData->iLineCapacity = iDocumentLineCapacity;
-	pData->iCursor = iDocumentCursor;
-	pData->bCaretAtWrapStart = bDocumentCaretAtWrapStart;
-	pData->iAnchor = iDocumentAnchor;
-	pData->iSelectStart = iDocumentSelectStart;
-	pData->iSelectEnd = iDocumentSelectEnd;
-    /* Direct document metadata no longer owns the shared work Layout after
-     * composition has reused it. Refresh its Font/source key before reuse. */
-	pData->bLinesDirty = bDocumentLinesDirty || bDocumentDirectLayout;
-	pData->bDirectLayout = bDocumentDirectLayout;
-	pData->fLastLayoutWidth = fDocumentLastLayoutWidth;
-	pData->fContentWidth = fDocumentContentWidth;
-	pData->fContentHeight = fDocumentContentHeight;
-	pData->fLineHeight = fDocumentLineHeight;
-	return iRet;
+	xui_text_edit_data_t* data = __xuiTextEditGetData(pWidget);
+	if ( data == NULL || !data->bImeActive )
+		return __xuiTextEditCacheRenderCore(pWidget, pDraw, iStateId, pUser, data);
+	xui_text_edit_projection_t saved;
+	int status = __xuiTextEditImeProject(data, &saved);
+	if ( status != XUI_OK ) return status;
+	status = __xuiTextEditCacheRenderCore(pWidget, pDraw, iStateId, pUser, data);
+	__xuiTextEditImeUnproject(data, &saved);
+	return status;
 }
 static int __xuiTextEditCacheRender(xui_widget pWidget,xui_draw_context pDraw,uint32_t iStateId,void* pUser)
 {
@@ -4451,103 +4494,28 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	return XUI_OK;
 }
 
-static xui_rect_t __xuiTextEditImeRect(xui_widget pWidget, void* pUser)
+static xui_rect_t __xuiTextEditImeRect(xui_widget widget, void* user)
 {
-	xui_text_edit_data_t* pData;
-	xui_rect_t tWorld;
-	xui_rect_t tRect;
-	char* sDocument;
-	xui_text_edit_line_t* pDocumentLines;
-	xui_text_edit_layout_cache_t tDocumentLayout;
-	int iDocumentCapacity;
-	int iDocumentLength;
-	int iDocumentLineCount;
-	int iDocumentLineCapacity;
-	int iDocumentCursor;
-	int bDocumentCaretAtWrapStart;
-	int iDocumentAnchor;
-	int iDocumentSelectStart;
-	int iDocumentSelectEnd;
-	int bDocumentLinesDirty;
-	int bDocumentDirectLayout;
-	float fDocumentLastLayoutWidth;
-	float fDocumentContentWidth;
-	float fDocumentContentHeight;
-	float fDocumentLineHeight;
-	int iRet;
-
-	(void)pUser;
-	pData = __xuiTextEditGetData(pWidget);
-	memset(&tRect, 0, sizeof(tRect));
-	if ( pData == NULL ) {
-		return tRect;
+	(void)user;
+	xui_text_edit_data_t* data = __xuiTextEditGetData(widget);
+	if ( data == NULL ) return (xui_rect_t){0};
+	if ( !data->bImeActive ) {
+		(void)__xuiTextEditUpdateCursorRect(widget, data);
+	} else if ( data->sText != data->sImeDisplay ) {
+		xui_text_edit_projection_t saved;
+		int activity = data->iCacheActivity;
+		data->iCacheActivity = 2;
+		if ( __xuiTextEditImeProject(data, &saved) == XUI_OK ) {
+			(void)__xuiTextEditUpdateCursorRect(widget, data);
+			__xuiTextEditImeUnproject(data, &saved);
+		}
+		data->iCacheActivity = activity;
 	}
-	if ( !pData->bImeActive ) {
-		(void)__xuiTextEditUpdateCursorRect(pWidget, pData);
-	} else if ( __xuiTextEditImeBuildDisplay(pData) == XUI_OK ) {
-		sDocument = pData->sText;
-		iDocumentCapacity = pData->iTextCapacity;
-		iDocumentLength = pData->iTextLength;
-		pDocumentLines = pData->pLines;
-		tDocumentLayout = pData->tTextLayout;
-		iDocumentLineCount = pData->iLineCount;
-		iDocumentLineCapacity = pData->iLineCapacity;
-		iDocumentCursor = pData->iCursor;
-		bDocumentCaretAtWrapStart = pData->bCaretAtWrapStart;
-		iDocumentAnchor = pData->iAnchor;
-		iDocumentSelectStart = pData->iSelectStart;
-		iDocumentSelectEnd = pData->iSelectEnd;
-		bDocumentLinesDirty = pData->bLinesDirty;
-		bDocumentDirectLayout = pData->bDirectLayout;
-		fDocumentLastLayoutWidth = pData->fLastLayoutWidth;
-		fDocumentContentWidth = pData->fContentWidth;
-		fDocumentContentHeight = pData->fContentHeight;
-		fDocumentLineHeight = pData->fLineHeight;
-
-		pData->sText = pData->sImeDisplay;
-		pData->iTextCapacity = pData->iImeDisplayCapacity;
-		pData->iTextLength = pData->iImeDisplayLength;
-		pData->pLines = pData->pImeLines;
-		pData->tTextLayout = pData->tImeTextLayout;
-		pData->iLineCount = 0;
-		pData->iLineCapacity = pData->iImeLineCapacity;
-		pData->iCursor = pData->iImeAnchorStart + pData->iImeCursor;
-		pData->bCaretAtWrapStart = 0;
-		pData->iAnchor = pData->iImeAnchorStart + pData->iImeSelectionStart;
-		pData->iSelectStart = pData->iAnchor;
-		pData->iSelectEnd = pData->iImeAnchorStart + pData->iImeSelectionEnd;
-		pData->bLinesDirty = 1;
-		pData->fLastLayoutWidth = -1.0f;
-		iRet = __xuiTextEditUpdateCursorRect(pWidget, pData);
-
-		pData->pImeLines = pData->pLines;
-		pData->tImeTextLayout = pData->tTextLayout;
-		pData->iImeLineCapacity = pData->iLineCapacity;
-		pData->sText = sDocument;
-		pData->iTextCapacity = iDocumentCapacity;
-		pData->iTextLength = iDocumentLength;
-		pData->pLines = pDocumentLines;
-		pData->tTextLayout = tDocumentLayout;
-		pData->iLineCount = iDocumentLineCount;
-		pData->iLineCapacity = iDocumentLineCapacity;
-		pData->iCursor = iDocumentCursor;
-		pData->bCaretAtWrapStart = bDocumentCaretAtWrapStart;
-		pData->iAnchor = iDocumentAnchor;
-		pData->iSelectStart = iDocumentSelectStart;
-		pData->iSelectEnd = iDocumentSelectEnd;
-		pData->bLinesDirty = bDocumentLinesDirty;
-		pData->bDirectLayout = bDocumentDirectLayout;
-		pData->fLastLayoutWidth = fDocumentLastLayoutWidth;
-		pData->fContentWidth = fDocumentContentWidth;
-		pData->fContentHeight = fDocumentContentHeight;
-		pData->fLineHeight = fDocumentLineHeight;
-		(void)iRet;
-	}
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	tRect = pData->tCursorRect;
-	tRect.fX += tWorld.fX;
-	tRect.fY += tWorld.fY;
-	return tRect;
+	xui_rect_t world = xuiWidgetGetWorldRect(widget);
+	xui_rect_t rect = data->tCursorRect;
+	rect.fX += world.fX;
+	rect.fY += world.fY;
+	return rect;
 }
 
 static void __xuiTextEditDefaultLayout(xui_layout_t* pLayout)

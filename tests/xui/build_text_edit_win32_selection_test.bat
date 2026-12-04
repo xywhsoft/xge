@@ -30,4 +30,8 @@ if errorlevel 1 exit /b %errorlevel%
 "%TEST%" "%SystemRoot%\Fonts\arial.ttf" --wrap-affinity
 if errorlevel 1 exit /b %errorlevel%
 "%TEST%" "%SystemRoot%\Fonts\arial.ttf" --bidi
+if errorlevel 1 exit /b %errorlevel%
+"%TEST%" "%SystemRoot%\Fonts\arial.ttf" --bidi-ime
+if errorlevel 1 exit /b %errorlevel%
+"%TEST%" "%SystemRoot%\Fonts\arial.ttf" --bidi-ime-wrap
 exit /b %errorlevel%
