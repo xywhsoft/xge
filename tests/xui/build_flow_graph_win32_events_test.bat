@@ -1,11 +1,12 @@
 @echo off
 setlocal
-rem Arguments: SDK directory, output directory, optional --history-only or --publish-reentry-only.
+rem Arguments: SDK directory, output directory, optional --history-only, --publish-reentry-only or --rejected-undo-only.
 set "SDK_DIR=%~f1"
 set "OUT_DIR=%~f2"
 set "MODE="
 if /i "%~3"=="--history-only" set "MODE=--history-only"
 if /i "%~3"=="--publish-reentry-only" set "MODE=--publish-reentry-only"
+if /i "%~3"=="--rejected-undo-only" set "MODE=--rejected-undo-only"
 if not "%~3"=="" if not defined MODE exit /b 2
 cd /d "%~dp0..\.." || exit /b 1
 if not defined SDK_DIR (

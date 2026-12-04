@@ -20,13 +20,16 @@
 enum { STEP = WM_APP + 1, WIDTH = 480, HEIGHT = 320 };
 enum { FOCUS_SIBLING, FOCUS_GRAPH, PICK_B, REPLACE_B_WITH_C, REPLACE_OTHER, REPEAT, REMOVE_C, RECREATE_A, REMOVE_A,
 	REBIND_SELECTED, REBIND_SAME_KEYS, REBIND_EMPTY, REBIND_EMPTY_AGAIN, REMOVE_UNDO_A, REDO_A, UNDO_A,
-	KEY_DELETE, KEY_UNDO, KEY_REDO, PICK_B_THEN_A, FLUSH, READ_COUNTS, READ_TREE_COUNT, REBIND_FROM_TREE };
+	KEY_DELETE, KEY_UNDO, KEY_REDO, PICK_B_THEN_A, FLUSH, READ_COUNTS, READ_TREE_COUNT, REBIND_FROM_TREE,
+	QUOTA_PREPARE, QUOTA_DELETE, QUOTA_REJECT, READ_QUOTA_STATE, READ_CANVAS_COUNT };
+typedef enum { MODE_FULL, MODE_HISTORY, MODE_PUBLISH, MODE_QUOTA } test_mode;
 static xui_context context;
 static xui_widget workflow, canvas, sibling;
 static xui_workflow models[5];
 static xui_flow_graph graph;
-static unsigned queued_focus, queued_selection, queued_tree;
-static BOOL rebind_on_tree;
+static unsigned queued_focus, queued_selection, queued_tree, queued_canvas;
+static BOOL rebind_on_tree, quota_state_unchanged;
+static char quota_edge[4096];
 
 static void add_node(xui_flow_graph model, const char* id, const char* name, float x)
 {
@@ -39,6 +42,7 @@ static void observe(xui_context ctx, xui_widget widget, const xui_accessibility_
 {
 	(void)ctx;
 	(void)data;
+	if (widget == canvas) ++queued_canvas;
 	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED) ++queued_focus;
 	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED) ++queued_selection;
 	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) {
@@ -50,6 +54,45 @@ static void observe(xui_context ctx, xui_widget widget, const xui_accessibility_
 			REQUIRE(graph == xuiWorkflowGetGraph(models[1]));
 		}
 	}
+}
+
+static void prepare_quota_undo(void)
+{
+	xui_flow_port_desc_t port = {.iSize = sizeof(port), .sId = "out", .iDirection = XUI_FLOW_PORT_OUTPUT,
+		.iKind = XUI_FLOW_PORT_CONTROL};
+	OK(xuiFlowGraphAddPort(graph, xuiFlowGraphFindNode(graph, "a"), &port, NULL));
+	port.sId = "in";
+	port.iDirection = XUI_FLOW_PORT_INPUT;
+	OK(xuiFlowGraphAddPort(graph, xuiFlowGraphFindNode(graph, "b"), &port, NULL));
+	memset(quota_edge, 'e', sizeof(quota_edge) - 1);
+	const xui_flow_edge_desc_t edge = {.iSize = sizeof(edge), .sId = quota_edge, .iKind = XUI_FLOW_PORT_CONTROL,
+		.sFromNode = "a", .sFromPort = "out", .sToNode = "b", .sToPort = "in"};
+	OK(xuiFlowGraphAddEdge(graph, &edge, NULL));
+	OK(xuiFlowGraphClearSelection(graph));
+	OK(xuiFlowGraphSelectEdge(graph, quota_edge, 1));
+}
+
+static void reject_quota_undo(void)
+{
+	xallocationbudget* budget = NULL;
+	xallocationscope scope = {0};
+	xallocationbudgetinfo info = {.Size = sizeof(info)};
+	const uint32_t revision = xuiFlowGraphGetRevision(graph);
+	/* Fit the restored edge ID and index key, but not its selection ID. Keep
+	 * the update and the native bridge outside the fault scope. */
+	REQUIRE(xrtAllocationBudgetCreate(14500, &budget) && xrtAllocationBudgetEnter(budget, &scope));
+	const int status = xuiFlowGraphUndo(graph);
+	REQUIRE(xrtAllocationBudgetLeave(&scope));
+	xrtClearError();
+	REQUIRE(xrtAllocationBudgetInfo(budget, &info));
+	xrtAllocationBudgetFree(budget);
+	printf("Undo quota: status=%d, peak=%zu of %zu bytes, rejections=%u\n", status, info.PeakBytes, info.Limit,
+		(unsigned)info.Rejections);
+	REQUIRE(status == XUI_ERROR_OUT_OF_MEMORY && info.Rejections == 1 && info.PeakBytes >= 2 * sizeof(quota_edge));
+	quota_state_unchanged = xuiFlowGraphGetRevision(graph) == revision && !xuiFlowGraphIsDirty(graph) &&
+		xuiFlowGraphCanUndo(graph) && !xuiFlowGraphCanRedo(graph) && xuiFlowGraphGetEdgeCount(graph) == 0 &&
+		xuiFlowGraphGetSelectedEdgeCount(graph) == 0 && xuiFlowGraphGetSelectedNodeCount(graph) == 1 &&
+		xuiFlowGraphIsNodeSelected(graph, "b") && xuiGetFocusWidget(context) == canvas;
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -90,12 +133,18 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		break;
 	case REDO_A: OK(xuiFlowGraphRedo(graph)); break;
 	case UNDO_A: OK(xuiFlowGraphUndo(graph)); break;
-	case KEY_DELETE: case KEY_UNDO: case KEY_REDO: {
-		const int key = wp == KEY_DELETE ? XUI_KEY_DELETE : wp == KEY_UNDO ? 'Z' : 'Y';
-		const uint32_t mods = wp == KEY_DELETE ? 0 : XUI_MOD_CTRL;
+	case KEY_DELETE: case KEY_UNDO: case KEY_REDO: case QUOTA_DELETE: {
+		const BOOL deleting = wp == KEY_DELETE || wp == QUOTA_DELETE;
+		const int key = deleting ? XUI_KEY_DELETE : wp == KEY_UNDO ? 'Z' : 'Y';
+		const uint32_t mods = deleting ? 0 : XUI_MOD_CTRL;
 		OK(xuiInputKeyDown(context, key, mods));
 		OK(xuiInputKeyUp(context, key, mods));
 		OK(xuiDispatchPendingEvents(context));
+		if (wp == QUOTA_DELETE) {
+			REQUIRE(xuiFlowGraphGetEdgeCount(graph) == 0 && xuiFlowGraphCanUndo(graph));
+			OK(xuiFlowGraphSelectNode(graph, "b", 1));
+			OK(xuiFlowGraphMarkClean(graph));
+		}
 		break;
 	}
 	case PICK_B_THEN_A:
@@ -110,6 +159,14 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		OK(xuiFlowGraphSetNodePosition(xuiWorkflowGetGraph(models[1]), "a", 21, 32));
 		REQUIRE(xuiFlowGraphGetRevision(graph) == xuiFlowGraphGetRevision(xuiWorkflowGetGraph(models[1])));
 		break;
+	case QUOTA_PREPARE: prepare_quota_undo(); break;
+	case QUOTA_REJECT: reject_quota_undo(); break;
+	case READ_QUOTA_STATE: return quota_state_unchanged;
+	case READ_CANVAS_COUNT: {
+		LRESULT count = queued_canvas;
+		queued_canvas = 0;
+		return count;
+	}
 	case FLUSH: break;
 	case READ_TREE_COUNT: {
 		LRESULT count = queued_tree;
@@ -573,11 +630,61 @@ static void check_publish_reentry(IUIAutomationElement* root, IUIAutomationCache
 	IUIAutomationElement_Release(b);
 }
 
-static int run_client(HWND window, BOOL offscreen, BOOL history_only, BOOL publish_only)
+static void check_rejected_undo(IUIAutomationElement* root, IUIAutomationCacheRequest* cache)
+{
+	wchar_t edge_name[COUNT(quota_edge)] = {0};
+	for (size_t i = 0; i < COUNT(edge_name) - 1; ++i) edge_name[i] = L'e';
+	IUIAutomationElement* prior = find(root, edge_name);
+	IUIAutomationElement* b = find(root, L"Node B");
+	runtime_id old_edge = identity(prior), old_b = identity(b);
+	RECT edge_bounds, bounds;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(prior, &edge_bounds));
+	check(has_focus(prior) && selected(prior), "edge starts selected and focused");
+	HR(IUIAutomation_AddStructureChangedEventHandler(uia, root, TreeScope_Element, cache, &structure_sink));
+	(void)SendMessageW(provider, STEP, READ_TREE_COUNT, 0);
+	step(QUOTA_DELETE);
+	keyboard_history_event("Delete positive control: one tree, selection and XUI focus event", root, b);
+	check(IUIAutomationElement_get_CurrentBoundingRectangle(prior, &bounds) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE &&
+		selected(b) && has_focus(b), "Delete retires the edge and selects surviving B");
+	(void)SendMessageW(provider, STEP, READ_CANVAS_COUNT, 0);
+
+	step(QUOTA_REJECT);
+	step(FLUSH);
+	/* Watch both the rejection update and the next warm update in one quiet window. */
+	Sleep(1250);
+	history_event("rejected Undo: no UIA structure or selection notification and no XUI tree, selection or focus event",
+		root, FALSE);
+	check(!SendMessageW(provider, STEP, READ_CANVAS_COUNT, 0), "rejected Undo publishes no canvas event of any kind");
+	check(SendMessageW(provider, STEP, READ_QUOTA_STATE, 0) == 1, "rejected Undo preserves history, revision and save point");
+	IUIAutomationElement* current_b = find(root, L"Node B");
+	runtime_id new_b = identity(current_b);
+	check(IUIAutomationElement_get_CurrentBoundingRectangle(prior, &bounds) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE &&
+		same(&old_b, &new_b) && selected(b) && has_focus(b), "rejected Undo leaves the old edge retired and B's identity and state intact");
+
+	step(KEY_UNDO);
+	IUIAutomationElement* restored = find(root, edge_name);
+	keyboard_history_event("unlimited retry: one tree, selection and XUI focus event", root, restored);
+	runtime_id new_edge = identity(restored);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(restored, &bounds));
+	check(!same(&old_edge, &new_edge) && EqualRect(&edge_bounds, &bounds) && selected(restored) && has_focus(restored) &&
+		selected(b) && !has_focus(b) &&
+		IUIAutomationElement_get_CurrentBoundingRectangle(prior, &bounds) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE,
+		"retry restores edge geometry, selection and focus under a fresh identity");
+	step(FLUSH);
+	history_event("warm update does not repeat retry notifications", root, FALSE);
+
+	HR(IUIAutomation_RemoveStructureChangedEventHandler(uia, root, &structure_sink));
+	IUIAutomationElement_Release(restored);
+	IUIAutomationElement_Release(current_b);
+	IUIAutomationElement_Release(b);
+	IUIAutomationElement_Release(prior);
+}
+
+static int run_client(HWND window, BOOL offscreen, test_mode mode)
 {
 	provider = window;
 	client_start = GetTickCount64();
-	expect_native_focus = !history_only && !publish_only;
+	expect_native_focus = mode == MODE_FULL;
 	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
 	printf("client pid=%lu provider pid=%lu\n", GetCurrentProcessId(), provider_pid);
 	IUIAutomationElement* host = NULL;
@@ -595,11 +702,11 @@ static int run_client(HWND window, BOOL offscreen, BOOL history_only, BOOL publi
 	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
 	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_RuntimeIdPropertyId));
 	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
-	if (history_only || publish_only) {
+	if (mode != MODE_FULL) {
 		step(REBIND_EMPTY);
 		step(FOCUS_GRAPH);
-		step(PICK_B);
-		if (history_only) {
+		step(mode == MODE_QUOTA ? QUOTA_PREPARE : PICK_B);
+		if (mode == MODE_HISTORY) {
 			IUIAutomationElement* b = find(root, L"Node B");
 			check(has_focus(b) && selected(b), "B starts selected and focused before Undo");
 			IUIAutomationElement_Release(b);
@@ -609,8 +716,9 @@ static int run_client(HWND window, BOOL offscreen, BOOL history_only, BOOL publi
 	} else {
 		check_graph_events(host, root, cache, offscreen);
 	}
-	phase(publish_only ? "run publish reentry cases" : "run history cases");
-	if (publish_only) check_publish_reentry(root, cache);
+	phase(mode == MODE_QUOTA ? "run rejected Undo cases" : mode == MODE_PUBLISH ? "run publish reentry cases" : "run history cases");
+	if (mode == MODE_QUOTA) check_rejected_undo(root, cache);
+	else if (mode == MODE_PUBLISH) check_publish_reentry(root, cache);
 	else check_workflow_history(root, cache);
 	phase("RemoveAllEventHandlers");
 	HR(IUIAutomation_RemoveAllEventHandlers(uia));
@@ -619,9 +727,9 @@ static int run_client(HWND window, BOOL offscreen, BOOL history_only, BOOL publi
 	IUIAutomationCacheRequest_Release(cache);
 	IUIAutomation_Release(uia);
 	CoUninitialize();
-	if (history_only || publish_only) {
+	if (mode != MODE_FULL) {
 		printf("Workflow cross-process UIA %s: %u checks, %u failures\n",
-			publish_only ? "publish reentry" : "history", checks, failures);
+			mode == MODE_QUOTA ? "rejected Undo" : mode == MODE_PUBLISH ? "publish reentry" : "history", checks, failures);
 		return failures ? 1 : 0;
 	}
 	printf("FlowGraph cross-process UIA: %u checks, %u failures; native focus callbacks required\n", checks, failures);
@@ -643,15 +751,17 @@ int main(int argc, char** argv)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
 	BOOL client = argc >= 3 && !strcmp(argv[1], "--client");
-	BOOL in_popup = FALSE, offscreen = FALSE, history_only = FALSE, publish_only = FALSE;
+	BOOL in_popup = FALSE, offscreen = FALSE;
+	test_mode mode = MODE_FULL;
 	for (int i = client ? 3 : 1; i < argc; ++i) {
 		if (!strcmp(argv[i], "--popup") && !in_popup && !client) in_popup = TRUE;
 		else if (!strcmp(argv[i], "--offscreen") && !offscreen) offscreen = TRUE;
-		else if (!strcmp(argv[i], "--history-only") && !history_only && !publish_only) history_only = TRUE;
-		else if (!strcmp(argv[i], "--publish-reentry-only") && !history_only && !publish_only) publish_only = TRUE;
+		else if (!strcmp(argv[i], "--history-only") && mode == MODE_FULL) mode = MODE_HISTORY;
+		else if (!strcmp(argv[i], "--publish-reentry-only") && mode == MODE_FULL) mode = MODE_PUBLISH;
+		else if (!strcmp(argv[i], "--rejected-undo-only") && mode == MODE_FULL) mode = MODE_QUOTA;
 		else REQUIRE(0 && "unknown or repeated option");
 	}
-	if (client) return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), offscreen, history_only, publish_only);
+	if (client) return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), offscreen, mode);
 	wchar_t name[64], exe[MAX_PATH], command[MAX_PATH + 100];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	HDESK desktop = NULL;
@@ -731,7 +841,8 @@ int main(int argc, char** argv)
 	REQUIRE(len && len < COUNT(exe));
 	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls%ls", exe,
 		(unsigned long long)(UINT_PTR)window, offscreen ? L" --offscreen" : L"",
-		history_only ? L" --history-only" : publish_only ? L" --publish-reentry-only" : L"") > 0);
+		mode == MODE_QUOTA ? L" --rejected-undo-only" : mode == MODE_HISTORY ? L" --history-only" :
+		mode == MODE_PUBLISH ? L" --publish-reentry-only" : L"") > 0);
 	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = name};
 	PROCESS_INFORMATION child;
 	REQUIRE(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
