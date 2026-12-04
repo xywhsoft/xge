@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Optional arguments: SDK directory, executable output directory, --shortcuts or --title-bounds.
+rem Optional arguments: SDK directory, executable output directory, --shortcuts, --title-bounds or --focus.
 set "SDK_DIR=%~f1"
 set "OUT_DIR=%~f2"
 cd /d "%~dp0..\.." || exit /b 1

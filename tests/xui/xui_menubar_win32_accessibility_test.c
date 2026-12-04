@@ -701,6 +701,22 @@ static int check_menu_focus(HWND window, IUIAutomation* client, IUIAutomationEle
 		!disabled_events && !popup_events && restored_events == 1 ? 0 : MENU_FOCUS_MISMATCH;
 }
 
+static int check_focus_events(HWND window, IUIAutomation* client, IUIAutomationElement* host)
+{
+	IUIAutomationCacheRequest* request = NULL;
+	HR(IUIAutomation_CreateCacheRequest(client, &request));
+	HR(IUIAutomationCacheRequest_AddProperty(request, UIA_NamePropertyId));
+	puts("Menu UIA focus: registering system-wide handler");
+	const DWORD started = GetTickCount();
+	HR(IUIAutomation_AddFocusChangedEventHandler(client, request, &menu_focus_events.handler));
+	printf("Menu UIA focus: handler registered in %lu ms\n", GetTickCount() - started);
+	int result = check_menu_focus(window, client, host, 0);
+	result |= check_menu_focus(window, client, host, 1);
+	HR(IUIAutomation_RemoveFocusChangedEventHandler(client, &menu_focus_events.handler));
+	IUIAutomationCacheRequest_Release(request);
+	return result;
+}
+
 static int check_access_key(IUIAutomationElement* element, const char* label, const wchar_t* expected)
 {
 	BSTR key = NULL;
@@ -1270,14 +1286,7 @@ static int run_client(HWND window)
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(other, &title_focused));
 	CHECK(bar_focused && !title_focused);
 	result |= (DWORD)check_geometry_events(window, client, menubar, other);
-	IUIAutomationCacheRequest* menu_focus_cache = NULL;
-	HR(IUIAutomation_CreateCacheRequest(client, &menu_focus_cache));
-	HR(IUIAutomationCacheRequest_AddProperty(menu_focus_cache, UIA_NamePropertyId));
-	HR(IUIAutomation_AddFocusChangedEventHandler(client, menu_focus_cache, &menu_focus_events.handler));
-	result |= (DWORD)check_menu_focus(window, client, host, 0);
-	result |= (DWORD)check_menu_focus(window, client, host, 1);
-	HR(IUIAutomation_RemoveFocusChangedEventHandler(client, &menu_focus_events.handler));
-	IUIAutomationCacheRequest_Release(menu_focus_cache);
+	result |= (DWORD)check_focus_events(window, client, host);
 	result |= (DWORD)check_initial_reveal(window, client, host, 0);
 	IUIAutomationElement_Release(other);
 	IUIAutomationElement_Release(menubar);
@@ -1285,6 +1294,19 @@ static int run_client(HWND window)
 	IUIAutomation_Release(client);
 	CoUninitialize();
 	return (int)result;
+}
+
+static int run_focus_client(HWND window)
+{
+	IUIAutomation* client = NULL;
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	IUIAutomationElement* host = connect_host(client, window);
+	const int result = check_focus_events(window, client, host);
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(client);
+	CoUninitialize();
+	return result;
 }
 
 static int run_shortcut_client(HWND window)
@@ -1381,12 +1403,14 @@ int main(int argc, char** argv)
 		HWND window = (HWND)(UINT_PTR)strtoull(argv[2], NULL, 10);
 		if (argc == 3) return run_client(window);
 		if (strcmp(argv[3], "--title-bounds") == 0) return run_title_bounds_client(window);
+		if (strcmp(argv[3], "--focus") == 0) return run_focus_client(window);
 		CHECK(strcmp(argv[3], "--shortcuts") == 0);
 		return run_shortcut_client(window);
 	}
 	const int shortcut_only = argc == 2 && strcmp(argv[1], "--shortcuts") == 0;
 	const int title_bounds_only = argc == 2 && strcmp(argv[1], "--title-bounds") == 0;
-	CHECK(argc == 1 || shortcut_only || title_bounds_only);
+	const int focus_only = argc == 2 && strcmp(argv[1], "--focus") == 0;
+	CHECK(argc == 1 || shortcut_only || title_bounds_only || focus_only);
 	const xui_menu_item_t menu_item = {.sText = "Example command", .iType = XUI_MENU_ITEM_NORMAL,
 		.iState = XUI_MENU_ITEM_ENABLED};
 	WNDCLASSW wc = {0};
@@ -1419,7 +1443,7 @@ int main(int argc, char** argv)
 	CHECK(xuiMenuBarSetItems(bar, initial, 2) == XUI_OK && xuiMenuBarSetSelect(bar, on_select, NULL) == XUI_OK);
 	CHECK(xuiMenuCreate(context, &original_menu, NULL) == XUI_OK && xuiMenuSetItems(original_menu, &menu_item, 1) == XUI_OK);
 	CHECK(xuiMenuCreate(context, &replacement_menu, NULL) == XUI_OK && xuiMenuSetItems(replacement_menu, &menu_item, 1) == XUI_OK);
-	if (shortcut_only) CHECK(xuiMenuBarSetItemMenu(bar, 0, replacement_menu) == XUI_OK);
+	if (shortcut_only || focus_only) CHECK(xuiMenuBarSetItemMenu(bar, 0, replacement_menu) == XUI_OK);
 	CHECK(xuiWidgetSetAccessibleName(original_menu, "Original popup") == XUI_OK);
 	CHECK(xuiWidgetSetAccessibleName(replacement_menu, "Replacement popup") == XUI_OK);
 	CHECK(xuiMenuCreate(context, &standalone_menu, NULL) == XUI_OK);
@@ -1441,7 +1465,7 @@ int main(int argc, char** argv)
 	CHECK(IsWindowVisible(window));
 	CHECK(GetForegroundWindow() != window);
 	started = GetTickCount();
-	child = start_client(window, shortcut_only ? L" --shortcuts" : title_bounds_only ? L" --title-bounds" : L"");
+	child = start_client(window, shortcut_only ? L" --shortcuts" : title_bounds_only ? L" --title-bounds" : focus_only ? L" --focus" : L"");
 	while (WaitForSingleObject(child, 0) == WAIT_TIMEOUT) {
 		if (GetTickCount() - started >= 20000) {
 			(void)TerminateProcess(child, 1);
