@@ -2582,22 +2582,37 @@ static int __xuiCodeEditAdapterSetText(xui_widget pWidget, const char* sText)
 	return XUI_OK;
 }
 
+static void __xuiCodeEditPublishSelection(xui_widget pWidget, xui_code_edit_data_t* pData,
+	const xui_code_selection_t* pSelection)
+{
+	/* A callback can publish another selection before this call returns. */
+	pData->iEditNotifyAnchor = pSelection->iAnchorOffset;
+	pData->iEditNotifyCaret = pSelection->iCaretOffset;
+	(void)xuiInternalEditEmitSized(pWidget, XUI_EDIT_EVENT_SELECTION_CHANGED, NULL,
+		xuiCodeDocumentGetLength(pData->pDocument), pSelection->iAnchorOffset,
+		pSelection->iCaretOffset, 0, 0, 1);
+}
+
 static int __xuiCodeEditAdapterSetSelection(xui_widget pWidget, int iStart, int iEnd)
 {
 	xui_code_edit_data_t* pData = __xuiCodeEditGetData(pWidget);
-	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xui_call_scope_t scope = {0};
+	int iRet = xuiCallScopeBegin(pContext, &scope);
+	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiCodeSelectionSetRange(pData->pSelection, pData->pDocument, iStart, iEnd);
 	if ( iRet == XUI_OK ) {
+		xui_code_selection_t selection = {0};
 		pData->tWrapNavigation.bActive = 0;
-		(void)xuiInternalEditEmitSized(pWidget, XUI_EDIT_EVENT_SELECTION_CHANGED, NULL,
-			xuiCodeDocumentGetLength(pData->pDocument), iStart, iEnd, 0, 0, 1);
-		pData->iEditNotifyAnchor = iStart;
-		pData->iEditNotifyCaret = iEnd;
-		(void)xuiCodeEditEnsureCaretVisible(pWidget);
-		(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		if ( xuiCodeSelectionGetState(pData->pSelection, &selection) == XUI_OK )
+			__xuiCodeEditPublishSelection(pWidget, pData, &selection);
+		if ( __xuiCodeEditAlive(pContext, pWidget, pData) )
+			(void)xuiCodeEditEnsureCaretVisible(pWidget);
+		if ( __xuiCodeEditAlive(pContext, pWidget, pData) )
+			(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
-	return iRet;
+	return xuiInternalCallScopeEndRestored(&scope, iRet, xrtTakeError());
 }
 
 static int __xuiCodeEditAdapterGetSelection(xui_widget pWidget, int* pStart, int* pEnd)
@@ -10848,38 +10863,35 @@ static int __xuiCodeEditUpdate(xui_widget pWidget, float fDelta, void* pUser)
 	xui_context pContext;
 	xui_code_selection_t tSelection;
 	uint32_t iVersion;
-	int bSelectionChanged;
 	int bBracketChanged;
 	int iRet;
 
 	(void)pUser;
 	pData = __xuiCodeEditGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	pContext = xuiWidgetGetContext(pWidget);
 	__xuiCodeEditSyncAssistPaint(pWidget, pData);
 	iVersion = xuiCodeDocumentGetVersion(pData->pDocument);
-	memset(&tSelection, 0, sizeof(tSelection));
-	bSelectionChanged = xuiCodeSelectionGetState(pData->pSelection, &tSelection) == XUI_OK &&
-		(tSelection.iAnchorOffset != pData->iEditNotifyAnchor ||
-		 tSelection.iCaretOffset != pData->iEditNotifyCaret);
 	if ( iVersion != pData->iEditNotifyVersion ) {
+		memset(&tSelection, 0, sizeof(tSelection));
+		(void)xuiCodeSelectionGetState(pData->pSelection, &tSelection);
 		pData->iEditNotifyVersion = iVersion;
 		(void)xuiInternalEditEmitSized(pWidget, XUI_EDIT_EVENT_TEXT_CHANGED, NULL,
 			xuiCodeDocumentGetLength(pData->pDocument), tSelection.iAnchorOffset,
 			tSelection.iCaretOffset, 0, 0, 1);
+		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_OK;
 	}
-	if ( bSelectionChanged ) {
-		(void)xuiInternalEditEmitSized(pWidget, XUI_EDIT_EVENT_SELECTION_CHANGED, NULL,
-			xuiCodeDocumentGetLength(pData->pDocument), tSelection.iAnchorOffset,
-			tSelection.iCaretOffset, 0, 0, 1);
-		pData->iEditNotifyAnchor = tSelection.iAnchorOffset;
-		pData->iEditNotifyCaret = tSelection.iCaretOffset;
+	if ( xuiCodeSelectionGetState(pData->pSelection, &tSelection) == XUI_OK &&
+	     (tSelection.iAnchorOffset != pData->iEditNotifyAnchor ||
+	      tSelection.iCaretOffset != pData->iEditNotifyCaret) ) {
+		__xuiCodeEditPublishSelection(pWidget, pData, &tSelection);
+		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_OK;
 	}
 	bBracketChanged = 0;
 	(void)__xuiCodeEditSyncBracketMatch(pData, &bBracketChanged);
 	if ( bBracketChanged ) {
 		(void)__xuiCodeEditInvalidateView(pWidget);
 	}
-	pContext = xuiWidgetGetContext(pWidget);
 	if ( pData->iCompletionCount > 0 && pData->pCompletionPopup != NULL &&
 	     !xuiPopupIsOpen(pData->pCompletionPopup) ) {
 		__xuiCodeEditCompletionItemsClear(pData);

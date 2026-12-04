@@ -45,4 +45,8 @@ gcc %FLAGS% %INC% -o %GUTTER% tests\xui\xui_code_edit_gutter_test.c tests\xui\xu
 set COPY_SCROLL=%OUT_DIR%\xui_code_edit_copy_scroll_test.exe
 gcc %FLAGS% %INC% -o %COPY_SCROLL% tests\xui\xui_code_edit_copy_scroll_test.c tests\xui\xui_test_proxy.c %LIBS% || exit /b 1
 %COPY_SCROLL% || exit /b 1
+
+set SELECTION_REENTRY=%OUT_DIR%\xui_code_edit_selection_reentry_test.exe
+gcc %FLAGS% %INC% -o %SELECTION_REENTRY% tests\xui\xui_code_edit_selection_reentry_test.c tests\xui\xui_test_proxy.c %LIBS% || exit /b 1
+%SELECTION_REENTRY% || exit /b 1
 endlocal
