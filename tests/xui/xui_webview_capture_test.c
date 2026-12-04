@@ -12,6 +12,7 @@ static xui_context context;
 static xui_widget root, webview;
 static xui_web_request first, zoomed, paint, hidden, clipped, navigation, closed;
 static int phase, frames, phase_start, navigated, result = 1;
+static int between_updates, visibility_checks, visibility_failures;
 
 static void fail(const char* step)
 {
@@ -107,6 +108,63 @@ static int verify_zoom_marker(xui_web_request request, int expect_red)
     return ok;
 }
 
+static void visibility_check(const char* name, int ok)
+{
+    printf("%s %s\n", ok ? "PASS" : "FAIL", name);
+    visibility_checks++;
+    visibility_failures += !ok;
+}
+
+static void visibility_frame(void)
+{
+    static HWND parent, host;
+    const POINT point = {30, 30};
+    const UINT hit_flags = CWP_SKIPINVISIBLE | CWP_SKIPDISABLED;
+    if (phase == 0 && navigated && frames > 20) {
+        xui_web_request rejected = NULL;
+        parent = (HWND)xgePlatformNativeHandle();
+        host = FindWindowExW(parent, NULL, L"Static", NULL);
+        if (!parent || !host || ChildWindowFromPointEx(parent, point, hit_flags) != host ||
+                xuiWebViewCapturePngAsync(webview, &hidden) != XUI_OK ||
+                xuiWebRequestGetState(hidden) != XUI_WEB_REQUEST_PENDING) {
+            fail("native visibility fixture"); return;
+        }
+        ShowWindow(parent, SW_HIDE);
+        if (IsWindowVisible(parent)) { fail("native parent did not hide"); return; }
+        ShowWindow(parent, SW_SHOWNA);
+        if (!IsWindowVisible(parent)) { fail("native parent did not reshow"); return; }
+        visibility_check("restored parent does not expose a stale browser hit",
+            ChildWindowFromPointEx(parent, point, hit_flags) == parent);
+        visibility_check("in-flight real PNG is cancelled before resync",
+            xuiWebRequestGetState(hidden) == XUI_WEB_REQUEST_CANCELLED);
+        int status = xuiWebViewCapturePngAsync(webview, &rejected);
+        visibility_check("real PNG request is rejected before resync", status == XUI_ERROR_INVALID_STATE && !rejected);
+        if (rejected) xuiWebRequestRelease(rejected);
+        phase_start = frames;
+        phase = 1;
+    } else if (phase == 1 && frames > phase_start + 12) {
+        if (frames == phase_start + 13)
+            visibility_check("native hit returns after resync", ChildWindowFromPointEx(parent, point, hit_flags) == host);
+        int status = xuiWebViewCapturePngAsync(webview, &first);
+        /* The baseline can accept both pre-sync requests, filling the capture queue. */
+        if (status == XUI_ERROR_LIMIT_EXCEEDED && frames < phase_start + 180) return;
+        if (status != XUI_OK) {
+            printf("restored PNG start returned %d\n", status);
+            phase = 2;
+            return;
+        }
+        phase = 2;
+    } else if (phase == 2 && (!first || xuiWebRequestGetState(first) != XUI_WEB_REQUEST_PENDING ||
+            frames >= phase_start + 300)) {
+        visibility_check("restored real PNG has expected dimensions and pixels",
+            first && xuiWebRequestGetState(first) == XUI_WEB_REQUEST_COMPLETED && verify_png(first, 0x11, 0x59, 0xc9));
+        printf("Real WebView2 visibility: %d passed, %d failed\n",
+            visibility_checks - visibility_failures, visibility_failures);
+        result = visibility_failures != 0;
+        xgeQuit();
+    }
+}
+
 static int frame(void* user)
 {
     (void)user;
@@ -117,7 +175,9 @@ static int frame(void* user)
             xuiUpdate(context, .016f) != XUI_OK) {
         fail("layout/update"); return XGE_ERROR;
     }
-    if (phase == 0 && navigated && frames > 20) {
+    if (between_updates) {
+        visibility_frame();
+    } else if (phase == 0 && navigated && frames > 20) {
         if (xuiWebViewSetZoomFactor(webview, 1.0) != XUI_OK ||
                 xuiWebViewCapturePngAsync(webview, &first) != XUI_OK || !first) {
             fail("first capture"); return XGE_ERROR;
@@ -244,7 +304,9 @@ int main(int argc, char** argv)
 {
     static const wchar_t prefix[] = L"XUI-WebView-Capture-";
     wchar_t name[64];
-    if (argc == 2 && strcmp(argv[1], "--private-desktop") == 0) {
+    if (argc >= 2 && strcmp(argv[1], "--private-desktop") == 0) {
+        between_updates = argc == 3 && strcmp(argv[2], "--host-between-updates") == 0;
+        if (argc != 2 && !between_updates) return 2;
         if (!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME,
                 name, sizeof(name), NULL) || wcsncmp(name, prefix, ARRAYSIZE(prefix) - 1) != 0)
             return 2;
@@ -253,7 +315,11 @@ int main(int argc, char** argv)
 
     /* WebView2 needs the process to start on this desktop, not just move its UI thread. */
     wchar_t executable[MAX_PATH];
-    wchar_t command[] = L"webview-capture.exe --private-desktop";
+    wchar_t command[80];
+    between_updates = argc == 2 && strcmp(argv[1], "--host-between-updates") == 0;
+    if (argc != 1 && !between_updates) return 2;
+    swprintf(command, ARRAYSIZE(command), L"webview-capture.exe --private-desktop%ls",
+        between_updates ? L" --host-between-updates" : L"");
     DWORD length = GetModuleFileNameW(NULL, executable, ARRAYSIZE(executable));
     if (!length || length >= ARRAYSIZE(executable)) return 2;
     swprintf(name, ARRAYSIZE(name), L"%ls%lu", prefix, GetCurrentProcessId());

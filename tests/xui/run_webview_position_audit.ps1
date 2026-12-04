@@ -6,6 +6,7 @@ param(
     [switch]$RequireRegression,
     [switch]$RequireBoundaryRegression,
     [switch]$RequireHostVisibilityRegression,
+    [switch]$RequireBetweenUpdatesRegression,
     [switch]$RealCapture
 )
 
@@ -98,6 +99,11 @@ try {
         Invoke-Probe "$dir/webview-audit.exe" @('boundary') $allowed "$dir/boundary.log"
         $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireHostVisibilityRegression) { @(1) } else { @(0, 1) }
         Invoke-Probe "$dir/webview-audit.exe" @('host-visibility') $allowed "$dir/host-visibility.log"
+        $allowed = if ($variant -eq 'after') { @(0) } else { @(0, 1) }
+        Invoke-Probe "$dir/webview-audit.exe" @('host-minimize') $allowed "$dir/host-minimize.log"
+        $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireBetweenUpdatesRegression) { @(1) } else { @(0, 1) }
+        Invoke-Probe "$dir/webview-audit.exe" @('host-between-updates') $allowed "$dir/host-between-updates.log"
+        Invoke-Probe "$dir/webview-audit.exe" @('host-parent-destroy') @(0) "$dir/host-parent-destroy.log"
     }
     New-Item -ItemType Directory -Path "$Out/release" | Out-Null
     Copy-Item -LiteralPath "$Out/webview-audit.exe", "$ReleaseSdk/xge.dll" -Destination "$Out/release"
@@ -115,6 +121,9 @@ try {
                 "$nativeSdk/x64/WebView2Loader.dll" -Destination $dir
             $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile".Replace('/', '\')
             Invoke-Probe "$dir/webview-capture.exe" @() @(0) "$dir/capture.log"
+            $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireBetweenUpdatesRegression) { @(1) } else { @(0, 1) }
+            $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile-between-updates".Replace('/', '\')
+            Invoke-Probe "$dir/webview-capture.exe" @('--host-between-updates') $allowed "$dir/host-between-updates.log"
         }
     }
 } finally {

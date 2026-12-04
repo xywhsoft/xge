@@ -12,6 +12,7 @@
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <commctrl.h>
 #include <limits.h>
 #include "xge.h"
 #include "WebView2.h"
@@ -50,6 +51,8 @@ struct xui_webview_data {
     int com_initialized;
     HWND parent;
     HWND host;
+    int parent_watched;
+    int host_hide_pending;
     RECT host_rect;
     int host_visible;
     int restore_focusable;
@@ -404,8 +407,67 @@ static void webview_release_host_capture(HWND host)
     if (webview_window_in_host(host, GetCapture())) ReleaseCapture();
 }
 
+static INIT_ONCE webview_subclass_once = INIT_ONCE_STATIC_INIT;
+static BOOL (WINAPI* webview_set_subclass)(HWND, SUBCLASSPROC, UINT_PTR, DWORD_PTR);
+static BOOL (WINAPI* webview_remove_subclass)(HWND, SUBCLASSPROC, UINT_PTR);
+static LRESULT (WINAPI* webview_default_subclass)(HWND, UINT, WPARAM, LPARAM);
+
+static BOOL CALLBACK webview_load_subclass(PINIT_ONCE once, PVOID param, PVOID* result)
+{
+    (void)once; (void)param; (void)result;
+    HMODULE common = LoadLibraryExW(L"comctl32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!common) return FALSE;
+    FARPROC set = GetProcAddress(common, "SetWindowSubclass");
+    FARPROC remove = GetProcAddress(common, "RemoveWindowSubclass");
+    FARPROC def = GetProcAddress(common, "DefSubclassProc");
+    if (!set || !remove || !def) { FreeLibrary(common); return FALSE; }
+    /* Hold the system module for all callbacks, including reentrant teardown. */
+    memcpy(&webview_set_subclass, &set, sizeof(set));
+    memcpy(&webview_remove_subclass, &remove, sizeof(remove));
+    memcpy(&webview_default_subclass, &def, sizeof(def));
+    return TRUE;
+}
+
+static void webview_hide_window(HWND host)
+{
+    /* The parent can be hidden while this child still has WS_VISIBLE. */
+    if (GetWindowLongPtrW(host, GWL_STYLE) & WS_VISIBLE) ShowWindow(host, SW_HIDE);
+}
+
+static LRESULT CALLBACK webview_parent_proc(HWND window, UINT message, WPARAM wp, LPARAM lp,
+    UINT_PTR id, DWORD_PTR ref)
+{
+    xui_webview_data* data = (xui_webview_data*)ref;
+    if (message == WM_NCDESTROY) {
+        /* Child HWND teardown is finished; leave COM cleanup to WebView close. */
+        data->parent_watched = 0;
+        data->parent = data->host = NULL;
+        data->host_visible = data->host_hide_pending = 0;
+        webview_cancel_captures(data);
+        webview_remove_subclass(window, webview_parent_proc, id);
+    } else if (message == WM_WINDOWPOSCHANGED && (((const WINDOWPOS*)lp)->flags & SWP_HIDEWINDOW) &&
+            data->state == XUI_WEBVIEW_READY && data->host && !data->host_hide_pending) {
+        /* Disarm the viewport even if the parent shows again before xuiUpdate.
+         * Leave controller and XUI focus changes to the normal update path. */
+        webview_retain(data);
+        data->host_visible = 0;
+        data->host_hide_pending = 1;
+        webview_cancel_captures(data);
+        webview_hide_window(data->host);
+        LRESULT result = webview_default_subclass(window, message, wp, lp);
+        webview_release(data);
+        return result;
+    }
+    return webview_default_subclass(window, message, wp, lp);
+}
+
 static void webview_stop_backend(xui_webview_data* data)
 {
+    if (data->parent_watched) {
+        data->parent_watched = 0;
+        webview_remove_subclass(data->parent, webview_parent_proc, (UINT_PTR)data);
+    }
+    data->host_hide_pending = 0;
     webview_advance_page(data);
     webview_release_host_capture(data->host);
     if (webview_window_in_host(data->host, GetFocus()) &&
@@ -552,8 +614,7 @@ static void webview_hide_host(xui_webview_data* data)
         (void)xuiWidgetSetFocusable(data->widget, 0);
     }
     if (!data->host || data->state != XUI_WEBVIEW_READY) return;
-    /* The parent can be hidden while this child still has WS_VISIBLE. */
-    if (GetWindowLongPtrW(data->host, GWL_STYLE) & WS_VISIBLE) ShowWindow(data->host, SW_HIDE);
+    webview_hide_window(data->host);
     if (!data->host || data->state != XUI_WEBVIEW_READY) return;
     data->host_visible = 0;
     if (data->controller_visible) {
@@ -587,8 +648,15 @@ static void webview_sync_host(xui_webview_data* data)
         if (!data->host || data->state != XUI_WEBVIEW_READY) return;
     }
     if (!IsWindowVisible(data->parent) || !webview_host_geometry(data, &host_rect, &bounds)) {
+        data->host_hide_pending = 0;
         webview_hide_host(data);
         return;
+    }
+    if (data->host_hide_pending) {
+        data->host_hide_pending = 0;
+        webview_hide_host(data);
+        if (data->state != XUI_WEBVIEW_READY || !data->host || data->host_hide_pending ||
+                !IsWindowVisible(data->parent) || !webview_host_geometry(data, &host_rect, &bounds)) return;
     }
     if (!EqualRect(&host_rect, &data->host_rect) ||
             !EqualRect(&bounds, &data->controller_bounds)) webview_cancel_captures(data);
@@ -636,8 +704,13 @@ static void webview_sync_host(xui_webview_data* data)
             data->controller_visible = 1;
         }
     }
+    if (data->host_hide_pending) return;
     if (!data->host_visible) ShowWindow(data->host, SW_SHOWNA);
     if (!data->host || data->state != XUI_WEBVIEW_READY) return;
+    if (data->host_hide_pending) {
+        webview_hide_window(data->host);
+        return;
+    }
     data->host_visible = IsWindowVisible(data->host) != 0;
     if (data->state == XUI_WEBVIEW_READY && data->host_visible && data->controller_visible &&
             data->restore_focusable) {
@@ -645,7 +718,7 @@ static void webview_sync_host(xui_webview_data* data)
         (void)xuiWidgetSetFocusable(data->widget, 1);
     }
     /* The HWND can gain focus without a matching controller GotFocus callback. */
-    if (data->state == XUI_WEBVIEW_READY && is_enabled &&
+    if (data->state == XUI_WEBVIEW_READY && is_enabled && !data->host_hide_pending &&
             xuiGetFocusWidget(xuiWidgetGetContext(data->widget)) != data->widget &&
             webview_window_in_host(data->host, GetFocus()))
         (void)xuiSetFocusWidget(xuiWidgetGetContext(data->widget), data->widget);
@@ -1329,6 +1402,9 @@ static int webview_start(xui_webview_data* data)
     data->host = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_CLIPCHILDREN |
         WS_CLIPSIBLINGS, 0, 0, 1, 1, data->parent, NULL, GetModuleHandleW(NULL), NULL);
     if (!data->host) { hr = HRESULT_FROM_WIN32(GetLastError()); goto failed; }
+    /* If subclass registration fails, retain the update-time visibility checks. */
+    data->parent_watched = InitOnceExecuteOnce(&webview_subclass_once, webview_load_subclass, NULL, NULL) &&
+        webview_set_subclass(data->parent, webview_parent_proc, (UINT_PTR)data, (DWORD_PTR)data);
     environment = calloc(1, sizeof(*environment));
     if (!environment) { hr = E_OUTOFMEMORY; goto failed; }
     environment->iface.lpVtbl = &environment_vtable;

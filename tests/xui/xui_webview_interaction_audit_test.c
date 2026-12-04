@@ -383,7 +383,7 @@ static int boundary_cases(void)
     return failures != 0;
 }
 
-static int host_visibility_cases(void)
+static int host_visibility_cases(int minimize)
 {
     HWND parent = (HWND)xgePlatformNativeHandle();
     POINT point = {116, 45};
@@ -400,8 +400,15 @@ static int host_visibility_cases(void)
     REQUIRE(xuiWebViewLoadHtml(view, "<p>test</p>", 11) == XUI_OK);
     REQUIRE(capture_png(view, &request) == XUI_OK);
 
-    ShowWindow(parent, SW_HIDE);
-    REQUIRE(!IsWindowVisible(parent) && xuiWidgetGetVisible(clip));
+    ShowWindow(parent, minimize ? SW_MINIMIZE : SW_HIDE);
+    if (minimize) {
+        REQUIRE(IsIconic(parent) && IsWindowVisible(parent));
+        check("minimized parent rejects direct WebView focus before sync",
+            xuiWebViewFocus(view), XUI_ERROR_INVALID_STATE);
+    } else {
+        REQUIRE(!IsWindowVisible(parent));
+    }
+    REQUIRE(xuiWidgetGetVisible(clip));
     /* Model capture owned by a browser descendant on the host thread. */
     SetCapture(browser_child);
     REQUIRE(GetCapture() == browser_child);
@@ -421,14 +428,15 @@ static int host_visibility_cases(void)
     REQUIRE(tab_from_before());
     check("WebView is skipped by Tab while native parent is hidden", xuiGetFocusWidget(context) == after, 1);
     REQUIRE(xuiSetFocusWidget(context, after) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK);
-    REQUIRE(move_window(parent, 13, 17));
+    if (!minimize) REQUIRE(move_window(parent, 13, 17));
     for (int i = 0; i < 32; ++i) REQUIRE(update());
     check("moving the hidden parent defers the position notification", step(6, NULL) - positions, 0);
     check("hidden updates do not repeat the controller hide", step(12, NULL) - visibility_writes, 1);
     check("native parent hide does not rewrite unchanged browser bounds", step(7, NULL) - bounds_writes, 0);
 
-    ShowWindow(parent, SW_SHOWNA);
-    REQUIRE(IsWindowVisible(parent));
+    ShowWindow(parent, minimize ? SW_RESTORE : SW_SHOWNA);
+    REQUIRE(IsWindowVisible(parent) && !IsIconic(parent));
+    if (minimize) REQUIRE(move_window(parent, 13, 17));
     check("native parent reshow does not expose child before sync", ChildWindowFromPointEx(parent, point, hit_flags) == parent, 1);
     REQUIRE(update());
     check("resync restores the native hit", ChildWindowFromPointEx(parent, point, hit_flags) == host, 1);
@@ -446,6 +454,120 @@ static int host_visibility_cases(void)
     request_release(request);
     check("reshow does not emit a second READY", ready_events, 1);
     REQUIRE(xuiWebViewClose(view) == XUI_OK && xuiDestroyChecked(context) == XUI_OK);
+    return failures != 0;
+}
+
+static int host_hide_cases(void)
+{
+    return host_visibility_cases(0);
+}
+
+static int host_minimize_cases(void)
+{
+    return host_visibility_cases(1);
+}
+
+static WNDPROC observed_host_proc;
+static xui_web_request observed_capture;
+static int observed_hidden, observed_disarmed;
+
+static LRESULT CALLBACK observe_host_hide(HWND window, UINT message, WPARAM wp, LPARAM lp)
+{
+    if (message == WM_SHOWWINDOW && !wp && observed_capture) {
+        observed_hidden++;
+        observed_disarmed += request_state(observed_capture) == XUI_WEB_REQUEST_CANCELLED &&
+            xuiWebViewFocus(view) == XUI_ERROR_INVALID_STATE;
+    }
+    return CallWindowProcW(observed_host_proc, window, message, wp, lp);
+}
+
+static int host_between_updates_cases(void)
+{
+    HWND parent = (HWND)xgePlatformNativeHandle();
+    POINT point = {116, 45};
+    const UINT hit_flags = CWP_SKIPINVISIBLE | CWP_SKIPDISABLED;
+    xui_web_request request = NULL, rejected = NULL;
+    REQUIRE(parent && IsWindowVisible(parent) && fixture());
+    REQUIRE(xuiWebViewInitializeAsync(view) == XUI_OK && step(1, NULL) == 1 && update());
+    HWND host = FindWindowExW(parent, NULL, L"Static", NULL);
+    REQUIRE(host && ChildWindowFromPointEx(parent, point, hit_flags) == host);
+    REQUIRE(xuiWebViewLoadHtml(view, "<p>test</p>", 11) == XUI_OK);
+    observed_host_proc = (WNDPROC)SetWindowLongPtrW(host, GWLP_WNDPROC, (LONG_PTR)observe_host_hide);
+    REQUIRE(observed_host_proc);
+
+    for (int use_position = 0; use_position <= 1; ++use_position) {
+        puts(use_position ? "SetWindowPos hide/show:" : "ShowWindow hide/show:");
+        REQUIRE(tab_from_before() && GetFocus() == host);
+        REQUIRE(capture_png(view, &request) == XUI_OK);
+        observed_capture = request;
+        observed_hidden = observed_disarmed = 0;
+        int positions = step(6, NULL), bounds_writes = step(7, NULL), visibility_writes = step(12, NULL);
+        UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+
+        int stale_hits = 0;
+        for (int i = 0; i < 3; ++i) {
+            if (use_position) REQUIRE(SetWindowPos(parent, NULL, 0, 0, 0, 0, flags | SWP_HIDEWINDOW));
+            else ShowWindow(parent, SW_HIDE);
+            REQUIRE(!IsWindowVisible(parent));
+            if (use_position) REQUIRE(SetWindowPos(parent, NULL, 0, 0, 0, 0, flags | SWP_SHOWWINDOW));
+            else ShowWindow(parent, SW_SHOWNA);
+            REQUIRE(IsWindowVisible(parent));
+            stale_hits += ChildWindowFromPointEx(parent, point, hit_flags) != parent;
+        }
+        observed_capture = NULL;
+        check("three hide/show cycles expose no stale native hits before update", stale_hits, 0);
+        check("child hide reentrancy sees capture and focus disarmed, exactly once",
+            observed_hidden == 1 && observed_disarmed == 1, 1);
+        check("hide cancels the pending PNG before the backend replies", request_state(request),
+            XUI_WEB_REQUEST_CANCELLED);
+        REQUIRE(step(2, NULL) == 1);
+        check("PNG completion cannot cross a hide/show between updates", request_state(request),
+            XUI_WEB_REQUEST_CANCELLED);
+        request_release(request);
+        check("new PNG is rejected until the restored viewport is synchronized",
+            capture_png(view, &rejected), XUI_ERROR_INVALID_STATE);
+        if (rejected) { REQUIRE(step(2, NULL) == 1); request_release(rejected); rejected = NULL; }
+        check("direct native focus is rejected until sync", xuiWebViewFocus(view), XUI_ERROR_INVALID_STATE);
+        check("native notifications do not write controller visibility", step(12, NULL) - visibility_writes, 0);
+
+        REQUIRE(xuiSetFocusWidget(context, after) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK);
+        REQUIRE(update());
+        check("next update restores the native hit", ChildWindowFromPointEx(parent, point, hit_flags) == host, 1);
+        check("next update does not steal sibling focus", xuiGetFocusWidget(context) == after, 1);
+        check("next update hides and shows the controller once", step(12, NULL) - visibility_writes, 2);
+        check("unchanged restored geometry is not rewritten",
+            (step(6, NULL) - positions) + (step(7, NULL) - bounds_writes), 0);
+        REQUIRE(capture_png(view, &request) == XUI_OK && step(2, NULL) == 1);
+        check("new PNG completes after synchronization", request_state(request), XUI_WEB_REQUEST_COMPLETED);
+        request_release(request);
+    }
+    REQUIRE(xuiWebViewClose(view) == XUI_OK && xuiDestroyChecked(context) == XUI_OK);
+    ShowWindow(parent, SW_HIDE);
+    ShowWindow(parent, SW_SHOWNA);
+    check("retired WebView does not reappear when the parent shows", IsWindow(host) != 0, 0);
+    return failures != 0;
+}
+
+static int parent_destroy_cases(void)
+{
+    HWND parent = (HWND)xgePlatformNativeHandle();
+    xui_web_request request = NULL;
+    REQUIRE(parent && fixture());
+    REQUIRE(xuiWebViewInitializeAsync(view) == XUI_OK && step(1, NULL) == 1 && update());
+    HWND host = FindWindowExW(parent, NULL, L"Static", NULL);
+    REQUIRE(host && IsWindowVisible(host));
+    REQUIRE(xuiWebViewLoadHtml(view, "<p>test</p>", 11) == XUI_OK);
+    REQUIRE(capture_png(view, &request) == XUI_OK);
+
+    REQUIRE(DestroyWindow(parent));
+    check("parent teardown destroys the child HWND", !IsWindow(host), 1);
+    REQUIRE(step(2, NULL) == 1);
+    check("capture cannot complete after native parent teardown", request_state(request), XUI_WEB_REQUEST_CANCELLED);
+    request_release(request);
+    check("WebView still closes after the native parent is gone", xuiWebViewClose(view), XUI_OK);
+    check("controller closes exactly once", step(5, NULL), 1);
+    check("CLOSED emitted exactly once", closed_events, 1);
+    REQUIRE(xuiDestroyChecked(context) == XUI_OK);
     return failures != 0;
 }
 
@@ -478,7 +600,10 @@ static int native_main(int argc, char** argv)
     REQUIRE(xgeInit(&desc) == XGE_OK);
     int (*cases)(void) = native_cases;
     if (argc == 2 && strcmp(argv[1], "position") == 0) cases = position_cases;
-    if (argc == 2 && strcmp(argv[1], "host-visibility") == 0) cases = host_visibility_cases;
+    if (argc == 2 && strcmp(argv[1], "host-visibility") == 0) cases = host_hide_cases;
+    if (argc == 2 && strcmp(argv[1], "host-minimize") == 0) cases = host_minimize_cases;
+    if (argc == 2 && strcmp(argv[1], "host-between-updates") == 0) cases = host_between_updates_cases;
+    if (argc == 2 && strcmp(argv[1], "host-parent-destroy") == 0) cases = parent_destroy_cases;
     if (argc == 2 && strcmp(argv[1], "boundary") == 0) {
         REQUIRE(focus_request);
         cases = boundary_cases;
