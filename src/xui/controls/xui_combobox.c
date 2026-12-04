@@ -1645,12 +1645,20 @@ static int __xuiComboBoxContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 static int __xuiComboBoxLayoutPrepare(xui_widget pWidget, void* pUser)
 {
 	xui_combobox_data_t* pData;
+	xui_context pContext;
+	int iRet;
 
 	pData = (xui_combobox_data_t*)pUser;
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	return __xuiComboBoxSyncInputStyle(pWidget, pData);
+	pContext = xuiWidgetGetContext(pWidget);
+	iRet = __xuiComboBoxSyncInputStyle(pWidget, pData);
+	if ( iRet != XUI_OK || !__xuiComboBoxAlive(pContext, pWidget, pData) ) return iRet;
+	/* The overlay menu does not inherit the owner's font through the widget tree. */
+	if ( pData->pMenu != NULL && xuiMenuIsOpen(pData->pMenu) )
+		return xuiMenuSetFont(pData->pMenu, __xuiComboBoxStyleFont(pWidget, pData->pFont));
+	return XUI_OK;
 }
 
 static int __xuiComboBoxLayoutComplete(xui_widget pWidget, xui_rect_t tContentRect, void* pUser)
