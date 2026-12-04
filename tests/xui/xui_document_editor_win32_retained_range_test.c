@@ -24,9 +24,10 @@
 enum { JOIN_PARAGRAPHS = WM_APP + 1, PUBLISH, UNDO, REDO, REVISION,
     RESET_SCROLL, DOCUMENT_SCROLL, INNER_SCROLL, OUTER_SCROLL, SIBLING_FOCUSED, REBIND, DESTROY_EDITOR,
     TABLE_GEOMETRY_STEP, TABLE_GEOMETRY_WIDTH, TABLE_GEOMETRY_X, SOURCE_GEOMETRY_STEP,
-    SOURCE_GEOMETRY_EDIT, LIVE_GEOMETRY_STEP, LIVE_GEOMETRY_EDIT };
+    SOURCE_GEOMETRY_EDIT, LIVE_GEOMETRY_STEP, LIVE_GEOMETRY_EDIT, REVERSE_LIVE_STEP, REVERSE_LIVE_EDIT,
+    REVERSE_LIVE_CLIP, REVERSE_SOURCE_MODE };
 enum { RETAINED_RANGE, NESTED_EDITOR, NESTED_VIEW, CLONE_SCALE, TABLE_GEOMETRY, SOURCE_GEOMETRY,
-    LIVE_GEOMETRY };
+    LIVE_GEOMETRY, REVERSE_LIVE };
 enum { SPARSE_CLONES = 32, DENSE_CLONES = 16384, CLONE_BATCH = 64 };
 static const char original[] = "Keep these several wrapped words and then abcde\n\nfghij\n\nlater\n";
 static const char joined[] = "Keep these several wrapped words and then abcZhij\n\nlater\n";
@@ -41,6 +42,10 @@ static const char table_markdown[] =
 static const char source_markdown[] = "ABCDEFGHIJKL\r\nabcdefghijkl\r\n0123456789\n"
     "P\xd7\x90\xd7\x91\xd6\xb7\xd7\x92Q\n";
 static const char live_markdown[] = "# ABCDEFGHIJKL\r\nabcdefghijkl **&amp; &fjlig;**\n\n# Later\n";
+static const char reverse_markdown[] =
+    "## **ALPHA**bravo\r\n## SourceOne\r\n\r\n## **DELTA**echo&fjlig;\r\n## SourceTwo\r\n";
+static const char reverse_edited[] =
+    "## **ALPHA**bravo\r\n## !SourceOne\r\n\r\n## **DELTA**echo&fjlig;\r\n## SourceTwo\r\n";
 static xui_context context;
 static xui_widget editor;
 static xui_widget outer, inner, wrapper, sibling;
@@ -57,7 +62,7 @@ static void check(int passed, const char* label)
 static int source_is(const char* expected)
 {
     xui_document_snapshot snapshot;
-    char actual[sizeof(original)];
+    char actual[sizeof(reverse_edited) > sizeof(original) ? sizeof(reverse_edited) : sizeof(original)];
     uint64_t bytes;
     REQUIRE(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
     REQUIRE(xuiDocumentSnapshotCopySource(snapshot, actual, sizeof(actual), &bytes) == XUI_OK);
@@ -94,7 +99,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
             Sleep(1);
         } while (GetTickCount64() - start < 5000);
         REQUIRE(result == XUI_OK);
-        return !xuiDocumentHasPrepare(document) && source_is(joined);
+        return !xuiDocumentHasPrepare(document) && source_is(probe_mode == REVERSE_LIVE ? reverse_edited : joined);
     }
     case UNDO:
         REQUIRE(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_UNDO) == XUI_OK);
@@ -108,7 +113,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
         xui_doc_desc_t desc = {.iSize = sizeof(desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
         xui_document replacement;
         REQUIRE(xuiDocumentCreate(&desc, &replacement) == XUI_OK);
-        REQUIRE(xuiDocumentLoadMarkdown(replacement, original, sizeof(original) - 1) == XUI_OK);
+        const char* markdown = probe_mode == REVERSE_LIVE ? reverse_markdown : original;
+        REQUIRE(xuiDocumentLoadMarkdown(replacement, markdown, strlen(markdown)) == XUI_OK);
         REQUIRE(xuiDocumentViewSetDocument(editor, replacement) == XUI_OK);
         xuiDocumentRelease(document);
         document = replacement;
@@ -163,6 +169,27 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
         REQUIRE(xuiEditSetSelection(editor, 2, 2) == XUI_OK);
         REQUIRE(xuiDocumentEditorInsertText(editor, "!", 1) == XUI_OK);
         return xuiDocumentHasPrepare(document);
+    case REVERSE_LIVE_STEP: {
+        const char* markdown = wp ? reverse_edited : reverse_markdown;
+        const char* active = strstr(markdown, wp ? "SourceTwo" : "SourceOne");
+        REQUIRE(active);
+        uint64_t offset = (uint64_t)(active - markdown);
+        REQUIRE(xuiDocumentViewSetMode(editor, XUI_DOC_LIVE_MARKDOWN) == XUI_OK);
+        REQUIRE(xuiEditSetSelection(editor, offset, offset) == XUI_OK);
+        REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
+        return 1;
+    }
+    case REVERSE_LIVE_EDIT:
+        REQUIRE(xuiDocumentEditorInsertText(editor, "!", 1) == XUI_OK);
+        return xuiDocumentHasPrepare(document);
+    case REVERSE_LIVE_CLIP:
+        REQUIRE(xuiWidgetSetRect(wrapper, (xui_rect_t){20, 15, (float)wp, (float)lp}) == XUI_OK);
+        REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
+        return 1;
+    case REVERSE_SOURCE_MODE:
+        REQUIRE(xuiDocumentViewSetMode(editor, XUI_DOC_SOURCE_TEXT) == XUI_OK);
+        REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
+        return 1;
     case RESET_SCROLL:
         REQUIRE(xuiWidgetSetOverflow(wrapper, lp ? XUI_OVERFLOW_CLIP : XUI_OVERFLOW_VISIBLE) == XUI_OK);
         REQUIRE(xuiLayout(context) == XUI_OK);
@@ -671,6 +698,92 @@ static int range_is_retired(IUIAutomationTextRange* range)
     return retired;
 }
 
+static void reverse_live(HWND window, IUIAutomationElement* host, IUIAutomationCondition* named,
+    IUIAutomationTextPattern* text, IUIAutomationTextRange* whole)
+{
+    const wchar_t* const first[] = {L"ALPHA", L"bravo\r\n## SourceOne", L"DELTA", L"echo&fjlig;", L"SourceTwo"};
+    const wchar_t* const clipped[] = {L"ALPHA", L"br", L"## SourceO"};
+    const wchar_t* const pending[] = {L"ALPHA", L"bravo\r\n## !SourceOne", L"DELTA", L"echo&fjlig;", L"SourceTwo"};
+    const wchar_t* const second[] = {L"ALPHA", L"bravo", L"!SourceOne", L"DELTA", L"echo&fjlig;\r\n## SourceTwo"};
+    const wchar_t* const raw[] = {L"## **ALPHA**bravo\r\n## !SourceOne", L"## **DELTA**echo&fjlig;\r\n## SourceTwo"};
+    IUIAutomationTextRange* alpha = find_range(whole, L"ALPHA");
+    IUIAutomationTextRange* delta = find_range(whole, L"DELTA");
+    IUIAutomationTextRange* two = find_range(whole, L"SourceTwo");
+    IUIAutomationTextRange *live = NULL, *one, *first_crossing;
+    LRESULT revision = SendMessageW(window, REVISION, 0, 0);
+    double above[4] = {0}, below[4] = {0}, partial[4] = {0};
+
+    REQUIRE(SendMessageW(window, REVERSE_LIVE_STEP, 0, 0) == 1);
+    HR(IUIAutomationTextPattern_get_DocumentRange(text, &live));
+    REQUIRE(live);
+    one = find_range(live, L"SourceOne");
+    first_crossing = find_range(live, L"bravo\r\n## SourceOne");
+    check_visible_text(text, "First reverse transition joins only the adjacent CRLF", first, COUNT(first));
+    check(read_range_rects(first_crossing, above) == 2 && read_range_rects(one, below) == 1 && above[1] < below[1],
+        "The visual-to-source range has a rectangle on each row");
+    check(text_is(alpha, L"ALPHA") && text_is(delta, L"DELTA") && text_is(two, L"SourceTwo"),
+        "Ranges acquired in Visual still refer to their text in Live Markdown");
+
+    POINT clip_origin = {20, 15};
+    REQUIRE(ClientToScreen(window, &clip_origin));
+    /* Cut the heading partway through "bravo" and the source row halfway down. */
+    REQUIRE(SendMessageW(window, REVERSE_LIVE_CLIP, 75, (LPARAM)(below[1] - clip_origin.y + 8)) == 1);
+    check_visible_text(text, "Clipping the visual tail splits it from the partial source row",
+        clipped, COUNT(clipped));
+    check(read_range_rects(one, partial) == 1 && partial[2] > 0 && partial[2] < below[2] &&
+        partial[3] > 0 && partial[3] < below[3] && !range_visible(delta),
+        "The source range is clipped on both axes and the later visual section is offscreen");
+    REQUIRE(SendMessageW(window, REVERSE_LIVE_CLIP, 180, 160) == 1);
+
+    REQUIRE(SendMessageW(window, REVERSE_LIVE_EDIT, 0, 0) == 1);
+    check_visible_text(text, "First reverse transition uses the provisional source offsets", pending, COUNT(pending));
+    check(text_is(alpha, L"ALPHA") && text_is(delta, L"DELTA") && text_is(two, L"SourceTwo") &&
+        text_is(one, L"SourceOne") && text_is(first_crossing, L"bravo\r\n## !SourceOne"),
+        "Both sides of the edit and the range crossing it keep their endpoints");
+    IUIAutomationTextRange* provisional = find_range(live, L"bravo\r\n## !");
+    check(read_range_rects(provisional, NULL) == 2, "A range created during the edit still crosses both rows");
+    check(SendMessageW(window, REVISION, 0, 0) == revision, "Native range queries leave the edit provisional");
+    check(SendMessageW(window, PUBLISH, 0, 0) == 1 &&
+        SendMessageW(window, REVISION, 0, 0) == revision + 1, "The edit publishes exactly once");
+    check_visible_text(text, "Published reverse geometry matches the provisional projection", pending, COUNT(pending));
+    check(text_is(provisional, L"bravo\r\n## !") && read_range_rects(provisional, NULL) == 2,
+        "The range acquired during the edit keeps its text and geometry after publication");
+
+    REQUIRE(SendMessageW(window, REVERSE_LIVE_STEP, 1, 0) == 1);
+    check_visible_text(text, "Moving the caret activates the second reverse transition", second, COUNT(second));
+    check(text_is(alpha, L"ALPHA") && text_is(delta, L"DELTA") && text_is(one, L"SourceOne") &&
+        text_is(two, L"SourceTwo") && range_visible(alpha) && range_visible(delta) &&
+        range_visible(one) && range_visible(two), "Retained ranges follow both sections after activation");
+    IUIAutomationTextRange* second_crossing = find_range(live, L"echo&fjlig;\r\n## SourceTwo");
+    check(read_range_rects(second_crossing, above) == 2 &&
+        read_range_rects(two, below) == 1 && above[1] < below[1],
+        "The second visual-to-source range has a rectangle on each row");
+
+    REQUIRE(SendMessageW(window, REVERSE_SOURCE_MODE, 0, 0) == 1);
+    check_visible_text(text, "Source mode restores the markup hidden in both rendered headings", raw, COUNT(raw));
+    check(text_is(alpha, L"ALPHA") && text_is(delta, L"DELTA") &&
+        read_range_rects(first_crossing, NULL) == 2 && read_range_rects(second_crossing, NULL) == 2,
+        "The same native ranges work when both sections render as source");
+
+    REQUIRE(SendMessageW(window, REBIND, 0, 0) == 1);
+    check(range_is_retired(alpha) && range_is_retired(delta) && range_is_retired(one) &&
+        range_is_retired(two) && range_is_retired(first_crossing) && range_is_retired(second_crossing) &&
+        range_is_retired(provisional) && range_is_retired(live),
+        "Same-widget rebind retires ranges across both transitions");
+    REQUIRE(SendMessageW(window, REVERSE_LIVE_STEP, 0, 0) == 1);
+    IUIAutomationTextPattern* fresh = editor_text_pattern(host, named);
+    check_visible_text(fresh, "The replacement document exposes fresh reverse geometry", first, COUNT(first));
+    IUIAutomationTextPattern_Release(fresh);
+    IUIAutomationTextRange_Release(second_crossing);
+    IUIAutomationTextRange_Release(provisional);
+    IUIAutomationTextRange_Release(first_crossing);
+    IUIAutomationTextRange_Release(one);
+    IUIAutomationTextRange_Release(live);
+    IUIAutomationTextRange_Release(two);
+    IUIAutomationTextRange_Release(delta);
+    IUIAutomationTextRange_Release(alpha);
+}
+
 static void clone_scale(HWND window, IUIAutomationElement* host, IUIAutomationCondition* named,
     IUIAutomationTextRange* range, BSTR query)
 {
@@ -750,6 +863,10 @@ static int client(HWND window)
         live_geometry(window, text, whole);
         goto cleanup;
     }
+    if (probe_mode == REVERSE_LIVE) {
+        reverse_live(window, host, named, text, whole);
+        goto cleanup;
+    }
     if (probe_mode == NESTED_EDITOR || probe_mode == NESTED_VIEW) {
         nested_scroll(window, text, whole);
         goto cleanup;
@@ -811,7 +928,7 @@ int main(int argc, char** argv)
 {
     if (argc == 4 && !strcmp(argv[1], "--client")) {
         probe_mode = atoi(argv[3]);
-        REQUIRE(probe_mode >= RETAINED_RANGE && probe_mode <= LIVE_GEOMETRY);
+        REQUIRE(probe_mode >= RETAINED_RANGE && probe_mode <= REVERSE_LIVE);
         return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
     }
     if (argc == 2 && !strcmp(argv[1], "--nested-editor")) probe_mode = NESTED_EDITOR;
@@ -820,6 +937,7 @@ int main(int argc, char** argv)
     else if (argc == 2 && !strcmp(argv[1], "--table-geometry")) probe_mode = TABLE_GEOMETRY;
     else if (argc == 2 && !strcmp(argv[1], "--source-geometry")) probe_mode = SOURCE_GEOMETRY;
     else if (argc == 2 && !strcmp(argv[1], "--live-geometry")) probe_mode = LIVE_GEOMETRY;
+    else if (argc == 2 && !strcmp(argv[1], "--reverse-live")) probe_mode = REVERSE_LIVE;
     else REQUIRE(argc == 1);
     HDESK original_desktop = GetThreadDesktop(GetCurrentThreadId());
     wchar_t desktop_name[64], executable[MAX_PATH], command[MAX_PATH + 80];
@@ -851,6 +969,8 @@ int main(int argc, char** argv)
         REQUIRE(xuiDocumentLoadMarkdown(document, source_markdown, sizeof(source_markdown) - 1) == XUI_OK);
     else if (probe_mode == LIVE_GEOMETRY)
         REQUIRE(xuiDocumentLoadMarkdown(document, live_markdown, sizeof(live_markdown) - 1) == XUI_OK);
+    else if (probe_mode == REVERSE_LIVE)
+        REQUIRE(xuiDocumentLoadMarkdown(document, reverse_markdown, sizeof(reverse_markdown) - 1) == XUI_OK);
     else {
         char markdown[3072] = "Selected phrase.\n\n";
         size_t bytes = strlen(markdown);
@@ -877,16 +997,22 @@ int main(int argc, char** argv)
         REQUIRE(xuiWidgetAddChild(xuiScrollViewGetContentWidget(outer), editor) == XUI_OK);
         REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){0, 150, 295, 175}) == XUI_OK);
         REQUIRE(SendMessageW(window, TABLE_GEOMETRY_STEP, 150, 0) == 1);
-    } else if (probe_mode == SOURCE_GEOMETRY || probe_mode == LIVE_GEOMETRY) {
-        desc.iMode = probe_mode == SOURCE_GEOMETRY ? XUI_DOC_SOURCE_TEXT : XUI_DOC_LIVE_MARKDOWN;
+    } else if (probe_mode == SOURCE_GEOMETRY || probe_mode == LIVE_GEOMETRY || probe_mode == REVERSE_LIVE) {
+        if (probe_mode != REVERSE_LIVE)
+            desc.iMode = probe_mode == SOURCE_GEOMETRY ? XUI_DOC_SOURCE_TEXT : XUI_DOC_LIVE_MARKDOWN;
         REQUIRE(xuiWidgetCreate(context, &wrapper) == XUI_OK);
         REQUIRE(xuiWidgetSetLayoutType(wrapper, XUI_LAYOUT_MANUAL) == XUI_OK);
         REQUIRE(xuiWidgetSetOverflow(wrapper, XUI_OVERFLOW_CLIP) == XUI_OK);
         REQUIRE(xuiWidgetAddChild(root, wrapper) == XUI_OK);
         REQUIRE(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK);
         REQUIRE(xuiWidgetAddChild(wrapper, editor) == XUI_OK);
-        REQUIRE(SendMessageW(window, probe_mode == SOURCE_GEOMETRY ? SOURCE_GEOMETRY_STEP :
-            LIVE_GEOMETRY_STEP, 0, 0) == 1);
+        if (probe_mode == REVERSE_LIVE) {
+            REQUIRE(xuiWidgetSetRect(wrapper, (xui_rect_t){20, 15, 180, 160}) == XUI_OK);
+            REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){0, 0, 230, 180}) == XUI_OK);
+        } else {
+            REQUIRE(SendMessageW(window, probe_mode == SOURCE_GEOMETRY ? SOURCE_GEOMETRY_STEP :
+                LIVE_GEOMETRY_STEP, 0, 0) == 1);
+        }
     } else {
         outer = scroll_host(root, (xui_rect_t){20, 15, 260, 88}, 550);
         inner = scroll_host(xuiScrollViewGetContentWidget(outer),
