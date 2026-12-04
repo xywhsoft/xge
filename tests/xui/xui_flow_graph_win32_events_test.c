@@ -330,32 +330,24 @@ static void history_event(const char* label, IUIAutomationElement* root, BOOL ch
 		!got.other && !got.xui_focus && !got.xui_selection, label);
 }
 
-static int run_client(HWND window, BOOL offscreen)
+static void subscribe_selection(IUIAutomationElement* host, IUIAutomationCacheRequest* cache)
 {
-	provider = window;
-	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
-	printf("client pid=%lu provider pid=%lu\n", GetCurrentProcessId(), provider_pid);
-	IUIAutomationElement* host = NULL;
-	IUIAutomationCacheRequest* cache = NULL;
-	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
-	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&uia));
-	HR(IUIAutomation_ElementFromHandle(uia, window, &host));
-	REQUIRE(host);
-	IUIAutomationElement* root = find(host, L"Audit FlowGraph");
-	IUIAutomationElement* control = find(host, L"Focus control");
-	IUIAutomationElement* a = find(root, L"Node A");
-	IUIAutomationElement* b = find(root, L"Node B");
-	IUIAutomationElement* c = find(root, L"Node C");
-	HR(IUIAutomation_CreateCacheRequest(uia, &cache));
-	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
-	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_RuntimeIdPropertyId));
-	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
-	HR(IUIAutomation_AddFocusChangedEventHandler(uia, cache, &focus_sink));
 	const EVENTID ids[] = {UIA_Selection_InvalidatedEventId, UIA_SelectionItem_ElementSelectedEventId,
 		UIA_SelectionItem_ElementAddedToSelectionEventId, UIA_SelectionItem_ElementRemovedFromSelectionEventId,
 		UIA_Text_TextSelectionChangedEventId};
 	for (size_t i = 0; i < COUNT(ids); ++i)
 		HR(IUIAutomation_AddAutomationEventHandler(uia, ids[i], host, TreeScope_Subtree, cache, &selection_sink));
+}
+
+static void check_graph_events(IUIAutomationElement* host, IUIAutomationElement* root,
+	IUIAutomationCacheRequest* cache, BOOL offscreen)
+{
+	IUIAutomationElement* control = find(host, L"Focus control");
+	IUIAutomationElement* a = find(root, L"Node A");
+	IUIAutomationElement* b = find(root, L"Node B");
+	IUIAutomationElement* c = find(root, L"Node C");
+	HR(IUIAutomation_AddFocusChangedEventHandler(uia, cache, &focus_sink));
+	subscribe_selection(host, cache);
 	Sleep(250);
 	reset();
 
@@ -435,7 +427,17 @@ static int run_client(HWND window, BOOL offscreen)
 	step(FLUSH);
 	events("UIA focus from outside the graph: one focus and one selection update", newly_selected, root, TRUE, TRUE);
 	check(has_focus(newly_selected) && selected(newly_selected), "UIA focuses and selects B from outside the graph");
+	IUIAutomationElement_Release(newly_selected);
+	IUIAutomationElement_Release(replacement);
+	IUIAutomationElement_Release(c);
+	IUIAutomationElement_Release(b);
+	IUIAutomationElement_Release(a);
+	IUIAutomationElement_Release(control);
+}
 
+static void check_workflow_history(IUIAutomationElement* root, IUIAutomationCacheRequest* cache)
+{
+	IUIAutomationElement* selected_b = find(root, L"Node B");
 	HR(IUIAutomation_AddStructureChangedEventHandler(uia, root, TreeScope_Element, cache, &structure_sink));
 	(void)SendMessageW(provider, STEP, READ_TREE_COUNT, 0);
 	IUIAutomationElement* prior = find(root, L"Node A");
@@ -444,12 +446,12 @@ static int run_client(HWND window, BOOL offscreen)
 	step(REMOVE_UNDO_A);
 	history_event("remove and undo before update: one Workflow tree invalidation at unchanged node count", root, TRUE);
 	IUIAutomationElement* restored = find(root, L"Node A");
-	old_id = identity(prior);
-	new_id = identity(restored);
+	runtime_id old_id = identity(prior);
+	runtime_id new_id = identity(restored);
 	check(!same(&old_id, &new_id) &&
 		IUIAutomationElement_get_CurrentBoundingRectangle(prior, &after) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE &&
 		IUIAutomationElement_get_CurrentBoundingRectangle(restored, &after) == S_OK && EqualRect(&before, &after) &&
-		has_focus(newly_selected) && selected(newly_selected), "Undo restores geometry under a new identity without disturbing B");
+		has_focus(selected_b) && selected(selected_b), "Undo restores geometry under a new identity without disturbing B");
 	step(REDO_A);
 	history_event("redo publishes the removal once", root, TRUE);
 	step(UNDO_A);
@@ -459,19 +461,48 @@ static int run_client(HWND window, BOOL offscreen)
 	HR(IUIAutomation_RemoveStructureChangedEventHandler(uia, root, &structure_sink));
 	IUIAutomationElement_Release(restored);
 	IUIAutomationElement_Release(prior);
-	IUIAutomationElement_Release(newly_selected);
+	IUIAutomationElement_Release(selected_b);
+}
 
+static int run_client(HWND window, BOOL offscreen, BOOL history_only)
+{
+	provider = window;
+	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
+	printf("client pid=%lu provider pid=%lu\n", GetCurrentProcessId(), provider_pid);
+	IUIAutomationElement* host = NULL;
+	IUIAutomationCacheRequest* cache = NULL;
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&uia));
+	HR(IUIAutomation_ElementFromHandle(uia, window, &host));
+	REQUIRE(host);
+	IUIAutomationElement* root = find(host, L"Audit FlowGraph");
+	HR(IUIAutomation_CreateCacheRequest(uia, &cache));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_RuntimeIdPropertyId));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
+	if (history_only) {
+		step(REBIND_EMPTY);
+		step(FOCUS_GRAPH);
+		step(PICK_B);
+		IUIAutomationElement* b = find(root, L"Node B");
+		check(has_focus(b) && selected(b), "B starts selected and focused before Undo");
+		IUIAutomationElement_Release(b);
+		subscribe_selection(host, cache);
+		reset();
+	} else {
+		check_graph_events(host, root, cache, offscreen);
+	}
+	check_workflow_history(root, cache);
 	HR(IUIAutomation_RemoveAllEventHandlers(uia));
-	IUIAutomationElement_Release(replacement);
-	IUIAutomationElement_Release(c);
-	IUIAutomationElement_Release(b);
-	IUIAutomationElement_Release(a);
-	IUIAutomationElement_Release(control);
 	IUIAutomationElement_Release(root);
 	IUIAutomationElement_Release(host);
 	IUIAutomationCacheRequest_Release(cache);
 	IUIAutomation_Release(uia);
 	CoUninitialize();
+	if (history_only) {
+		printf("Workflow cross-process UIA history: %u checks, %u failures\n", checks, failures);
+		return failures ? 1 : 0;
+	}
 	printf("FlowGraph cross-process UIA: %u checks, %u failures; native focus callbacks %s\n",
 		checks, failures, native_focus ? "checked" : "unavailable");
 	return failures ? 1 : native_focus ? 0 : offscreen ? 1 : 3;
@@ -491,17 +522,15 @@ static void create_model(xui_workflow* model, BOOL with_selection)
 int main(int argc, char** argv)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
-	if (argc >= 3 && !strcmp(argv[1], "--client")) {
-		BOOL offscreen = argc == 4 && !strcmp(argv[3], "--offscreen");
-		REQUIRE(argc == 3 || offscreen);
-		return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), offscreen);
-	}
-	BOOL in_popup = FALSE, offscreen = FALSE;
-	for (int i = 1; i < argc; ++i) {
-		if (!strcmp(argv[i], "--popup") && !in_popup) in_popup = TRUE;
+	BOOL client = argc >= 3 && !strcmp(argv[1], "--client");
+	BOOL in_popup = FALSE, offscreen = FALSE, history_only = FALSE;
+	for (int i = client ? 3 : 1; i < argc; ++i) {
+		if (!strcmp(argv[i], "--popup") && !in_popup && !client) in_popup = TRUE;
 		else if (!strcmp(argv[i], "--offscreen") && !offscreen) offscreen = TRUE;
+		else if (!strcmp(argv[i], "--history-only") && !history_only) history_only = TRUE;
 		else REQUIRE(0 && "unknown or repeated option");
 	}
+	if (client) return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), offscreen, history_only);
 	wchar_t name[64], exe[MAX_PATH], command[MAX_PATH + 100];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	HDESK desktop = NULL;
@@ -579,8 +608,9 @@ int main(int argc, char** argv)
 		offscreen ? "offscreen, non-activating" : "private desktop");
 	len = GetModuleFileNameW(NULL, exe, COUNT(exe));
 	REQUIRE(len && len < COUNT(exe));
-	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls", exe,
-		(unsigned long long)(UINT_PTR)window, offscreen ? L" --offscreen" : L"") > 0);
+	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls%ls", exe,
+		(unsigned long long)(UINT_PTR)window, offscreen ? L" --offscreen" : L"",
+		history_only ? L" --history-only" : L"") > 0);
 	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = name};
 	PROCESS_INFORMATION child;
 	REQUIRE(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));

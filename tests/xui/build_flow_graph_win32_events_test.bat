@@ -1,8 +1,11 @@
 @echo off
 setlocal
-rem Arguments: SDK directory and output directory. Runs both non-activating HWND fixtures.
+rem Arguments: SDK directory, output directory, optional --history-only. Runs both HWND fixtures.
 set "SDK_DIR=%~f1"
 set "OUT_DIR=%~f2"
+set "MODE="
+if /i "%~3"=="--history-only" set "MODE=--history-only"
+if not "%~3"=="" if not defined MODE exit /b 2
 cd /d "%~dp0..\.." || exit /b 1
 if not defined SDK_DIR (
     call tools\build\ensure_xge_dll.bat || exit /b 1
@@ -17,7 +20,7 @@ if not defined CC set "CC=gcc"
 set "EXE=%OUT_DIR%\xui_flow_graph_win32_events_test.exe"
 "%CC%" -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%EXE%" tests\xui\xui_flow_graph_win32_events_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -lm -luser32 -lole32 -loleaut32 -luuid
 if errorlevel 1 exit /b 1
-"%EXE%" --offscreen
+"%EXE%" --offscreen %MODE%
 if errorlevel 1 exit /b %errorlevel%
-"%EXE%" --offscreen --popup
+"%EXE%" --offscreen --popup %MODE%
 exit /b %errorlevel%
