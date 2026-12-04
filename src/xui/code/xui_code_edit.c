@@ -3851,7 +3851,8 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 	}
 	__xuiCodeEditSetError(pData, (iRet == XUI_OK) ? "" : "CodeEdit command failed");
 	if ( iRet == XUI_OK && (pHandled == NULL || *pHandled) ) {
-		(void)xuiCodeEditEnsureCaretVisible(pWidget);
+		/* Copy must not undo a manual scroll away from the selection caret. */
+		if ( iCommand != XUI_CODE_COMMAND_COPY ) (void)xuiCodeEditEnsureCaretVisible(pWidget);
 		/* Document edits and scrollbar geometry already invalidate layout. */
 		(void)__xuiCodeEditInvalidateView(pWidget);
 	}
