@@ -1999,3 +1999,19 @@ Windows 对照为第 128 批的发布 DLL（SHA-256 `5206F38CF2557E7D090D37171A4
 Windows 组合版从 `dbceab9a` 重编 CodeEdit 与 ComboBox（DLL SHA-256 `3690669BF08ED224BE361E01911F64E0EB1609DE6750A1C37AAB69B2621487DE`），6,576 个命名导出及序号不变。定向矩阵首轮 **38/38**；未运行 Windows 全量回归。CodeEdit 单元的 `UI_MIN` 及关闭对应功能的编译检查通过。Ubuntu/WSL 默认库按顺序重编两个单元，最终复测 ComboBox 模型及 CodeEdit 选区四例通过；未做 Linux 原生界面验证。
 
 完整控件级验收仍为 **48/66**。本批没有新增 CodeEdit 原生 TextPattern。现有共享范围对象可作为基础，但仍需针对可见范围、折叠和软换行几何、屏幕点和滚入、直接变更文档后的范围失效，以及原生客户端验证。
+
+## 第一百三十批：代码编辑器原生文本与复合控件通知
+
+Windows 对照为第 129 批组合版 DLL（SHA-256 `3690669BF08ED224BE361E01911F64E0EB1609DE6750A1C37AAB69B2621487DE`）。未构建或提交工作区的未验证分支。
+
+| 控件 | 缺陷或改进 | 验证证据 |
+| --- | --- | --- |
+| CodeEdit | 新增 Win32 UIA [TextPattern](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingtextandtextrange)，复用共享范围、正文命中、折叠和软换行几何。文档底层的追加、替换、撤销重做及发布批次同步重定位已有范围；预编辑不暴露到正文，销毁后撤销范围。只读值的属性通知使用原有 Win32 跟踪。 `493e3594` | [模型探针](../../tests/xui/xui_code_edit_accessible_text_test.c) 旧版无法创建文档范围，候选版 **113/113**：反向选区、可见范围中排除折叠、横向与祖先裁剪、软换行矩形、独立滚入、直接编辑、预编辑与销毁。 [原生 Win32 客户端](../../tests/xui/build_input_widget_win32_accessibility_test.bat) 的 `--code-edit` 在独立 COM 客户端线程和私有桌面上，旧版在查询 ValuePattern 时退出，候选版 **32/32**：值、范围、屏幕点、选区和实际文本事件、只读事件去重与句柄退役。Ubuntu/WSL 同样通过 **113/113** 和上一批选区重入 **4/4**。`TextUnit_Line` 当前按物理行；软折行下的视觉行移动、原生跨进程、长文档通知与范围查询成本还需专项。 |
+| TableView | 合并锚点隐藏后修复选区、及重现后再次点选时，发布 Win32 单元格选择变化；不把重现本身当成选中。 `e5166378` | 同一 [原生合并交互探针](../../tests/xui/build_table_view_merged_interaction_test.bat) 三轮旧版均漏发两次 `ElementSelected`，候选版三轮通过。两版都观察到隐藏时空矩形和 `IsOffscreen`、恢复时几何完全一致且不抢选区，亦均发送布局失效；未观察到逐格边界、离屏或选中属性变化通知。九项伴随用例及像素对照通过，10 万行暖态查询通过，未测合并索引冷态。 |
+| ComboBox | 可编辑下拉写入相同文字时保留输入框选区；提交与草稿同文字的选项时只发真实的选择通知，不多发值通知。真实的文字修改仍由共享路径发布值变化。 `4634330e` | [进程外原生回归](../../tests/xui/build_combobox_win32_accessibility_test.bat) `--remote-reflow` 同一 EXE 三轮从 **36/38 到 38/38**；继承字体与菜单尺寸变化中，两个高亮焦点、屏幕点、同值和真实值变化均覆盖，八轮暖态重排不增加测量。另有 11 个伴随调用及候选版 11 个故障注入用例通过。实体 IME、跨屏 DPI 和实际读屏仍未测。 |
+
+Windows 组合版从 `4634330e` 重编四个翻译单元（DLL SHA-256 `7A3E253FD68364D3B42FFD60D8D35DB4BC4CC5D1102C25B8B70DAF577738903E`），6,576 个命名导出及序号不变。定向矩阵首轮 **51/52**：TableView 像素探针缺输出目录参数，未执行断言；补齐 `pixels strict` 后，同一 EXE 在基线和组合版均通过且像素字节相同，复核 **52/52**。未运行 Windows 全量矩阵。CodeEdit 与文档单元通过 `UI_MIN` 和关闭 CodeEdit 开关的编译检查。Ubuntu/WSL 默认库先按文档头依赖重编八个单元，再单独重编 ComboBox；最终库复测三个控件的模型通过，未做 Linux 原生界面验证。
+
+另修正 [选区模型测试入口](../../tests/xui/build_code_selection_test.bat)：旧脚本同时编译实现和导入库，在第 129 批和本批 SDK 都发生重复符号。输出改为只链接指定 SDK，并在同一轮对两版 SDK 验证通过。 `a9dbe5d8`
+
+完整控件级验收仍为 **48/66**；本节列出的原生和性能边界继续保留为专项。
