@@ -472,6 +472,188 @@ static void test_cross_message_selection(void)
     proxy.tProxy.fontDestroy(&proxy.tProxy, font);
 }
 
+static int same_message_position(const xui_doc_position_t* a, const xui_doc_position_t* b)
+{
+    return a->iSize == b->iSize && a->iDocumentId == b->iDocumentId &&
+        a->iRevision == b->iRevision && a->iKind == b->iKind &&
+        a->iNodeId == b->iNodeId && a->iOffset == b->iOffset && a->iAffinity == b->iAffinity;
+}
+
+static void set_message_reflow_width(xui_context context, xui_widget list, int width, int height)
+{
+    CHECK(xuiInputViewport(context, width, height) == XUI_OK);
+    CHECK(xuiWidgetSetRect(list, (xui_rect_t){0, 0, width, height}) == XUI_OK);
+}
+
+static void test_cross_row_drag_reflow(int with_plain)
+{
+    static const char* const ids[] = {"upper", "lower"};
+    static const char middle[] = "intervening plain row";
+    static const char* const bodies[] = {
+        "Alpha one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+        "fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree.",
+        "Omega red orange yellow green blue indigo violet black white gray silver gold copper bronze "
+        "teal coral pink burgundy lavender ivory beige ochre sage navy azure cobalt lime crimson "
+        "plum lilac amber salmon apricot olive aqua mint cyan magenta maroon ruby jade."
+    };
+    static const uint32_t colors[] = {0xffad2671, 0xff368a49};
+    enum { wide = 480, narrow = 344, height = 560 };
+    xui_test_proxy_state_t proxy;
+    xui_context context = NULL;
+    xui_widget list = NULL;
+    xui_font font = NULL;
+    xui_surface surface = NULL;
+    xui_document documents[2] = {NULL, NULL};
+    xui_doc_desc_t doc_desc = {0};
+    xui_message_list_desc_t list_desc = {0};
+    xui_message_node_t nodes[3] = {{0}};
+    xui_message_list_metrics_t metrics;
+    const int rows[] = {0, 1 + with_plain};
+    int activations = 0;
+
+    xuiTestProxyInit(&proxy);
+    CHECK(xuiCreate(&context) == XUI_OK);
+    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 16, 0) == XUI_OK);
+    CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
+    CHECK(xuiInputViewport(context, wide, height) == XUI_OK);
+    for (int i = 0; i <= rows[1]; ++i) {
+        nodes[i].iSize = sizeof(nodes[i]);
+        nodes[i].iType = XUI_MESSAGE_NODE_OTHER;
+        nodes[i].sSender = "Agent";
+    }
+    nodes[rows[0]].sId = ids[0];
+    nodes[rows[1]].sId = ids[1];
+    if (with_plain) {
+        nodes[1].sId = "middle";
+        nodes[1].sText = middle;
+    }
+    list_desc.iSize = sizeof(list_desc);
+    list_desc.arrNodes = nodes;
+    list_desc.iNodeCount = rows[1] + 1;
+    CHECK(xuiMessageListCreate(context, &list, &list_desc) == XUI_OK);
+    CHECK(xuiSetRootWidget(context, list) == XUI_OK);
+    CHECK(xuiMessageListSetAutoScroll(list, 0) == XUI_OK);
+    set_message_reflow_width(context, list, wide, height);
+    doc_desc.iSize = sizeof(doc_desc);
+    doc_desc.iProfile = XUI_DOCUMENT_MARKDOWN;
+    for (int i = 0; i < 2; ++i) {
+        char markdown[512];
+        xui_message_document_desc_t binding = {0};
+        int length = snprintf(markdown, sizeof(markdown), "[%s](https://example.tests/xge/rich)\n", bodies[i]);
+        CHECK(length > 0 && length < (int)sizeof(markdown));
+        CHECK(xuiDocumentCreate(&doc_desc, &documents[i]) == XUI_OK);
+        CHECK(xuiDocumentLoadMarkdown(documents[i], markdown, (size_t)length) == XUI_OK);
+        binding.iSize = sizeof(binding);
+        binding.pDocument = documents[i];
+        binding.iSelectionColor = colors[i];
+        binding.onActivate = activated;
+        binding.pUser = &activations;
+        CHECK(xuiMessageListSetNodeDocument(list, ids[i], &binding) == XUI_OK);
+    }
+    CHECK(xuiMessageListSetScroll(list, 0) == XUI_OK);
+    CHECK(xuiMessageListGetMetrics(list, &metrics) == XUI_OK);
+    CHECK(xuiTestSurfaceCreate(&proxy, &surface, wide, height, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
+
+    for (int reverse = 0; reverse < 2; ++reverse) {
+        const int from = reverse, to = 1 - from;
+        const int old_width = reverse ? narrow : wide, new_width = reverse ? wide : narrow;
+        const xui_rect_i_t damage = {0, 0, new_width, height};
+        xui_rect_t world, content, bubble, highlight;
+        xui_doc_position_t anchor, old_hit, new_hit, ends[2];
+        xui_doc_range_t ranges[2];
+        xui_surface cache;
+        float narrow_lower_y;
+        int press_x, press_y, release_x, release_y, length, bytes;
+        char expected[512], selected[512];
+
+        /* Establish both hit oracles up front, outside the captured gesture. */
+        set_message_reflow_width(context, list, narrow, height);
+        CHECK(xuiUpdate(context, .016f) == XUI_OK);
+        world = xuiWidgetGetWorldRect(list);
+        content = xuiWidgetGetContentRect(list);
+        narrow_lower_y = xuiMessageListGetBubbleRect(list, rows[1]).fY;
+        bubble = xuiMessageListGetBubbleRect(list, rows[to]);
+        release_x = (int)(world.fX + content.fX + bubble.fX + metrics.fBubblePaddingX + 43);
+        release_y = (int)(world.fY + content.fY + bubble.fY + metrics.fBubblePaddingY + (reverse ? 56 : 8));
+        set_message_reflow_width(context, list, new_width, height);
+        CHECK(xuiUpdate(context, .016f) == XUI_OK);
+        if (reverse) CHECK(xuiMessageListGetBubbleRect(list, rows[1]).fY < narrow_lower_y);
+        CHECK(xuiMessageListHitNodeDocument(list, ids[to], release_x, release_y, &new_hit) == XUI_OK);
+        set_message_reflow_width(context, list, old_width, height);
+        CHECK(xuiUpdate(context, .016f) == XUI_OK);
+        if (!reverse) CHECK(xuiMessageListGetBubbleRect(list, rows[1]).fY < narrow_lower_y);
+        CHECK(xuiMessageListHitNodeDocument(list, ids[to], release_x, release_y, &old_hit) == XUI_OK);
+        bubble = xuiMessageListGetBubbleRect(list, rows[from]);
+        press_x = (int)(world.fX + content.fX + bubble.fX + metrics.fBubblePaddingX + 29);
+        press_y = (int)(world.fY + content.fY + bubble.fY + metrics.fBubblePaddingY + 8);
+        CHECK(xuiMessageListHitNodeDocument(list, ids[from], press_x, press_y, &anchor) == XUI_OK);
+        CHECK(anchor.iKind == XUI_DOC_POSITION_TEXT && anchor.iDocumentId != new_hit.iDocumentId &&
+            old_hit.iKind == XUI_DOC_POSITION_TEXT && new_hit.iKind == XUI_DOC_POSITION_TEXT &&
+            old_hit.iDocumentId == new_hit.iDocumentId && old_hit.iNodeId == new_hit.iNodeId &&
+            old_hit.iOffset != new_hit.iOffset && anchor.iOffset > 0 && anchor.iOffset < strlen(bodies[from]) &&
+            new_hit.iOffset > 0 && new_hit.iOffset < strlen(bodies[to]));
+
+        CHECK(xuiInputPointerDown(context, press_x, press_y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+        dispatch(context);
+        CHECK(xuiInputPointerMove(context, release_x, release_y, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+        dispatch(context);
+        CHECK(xuiGetPointerCapture(context) == list);
+        CHECK(xuiMessageListGetNodeDocumentSelection(list, ids[to], &ranges[to]) == XUI_OK);
+        CHECK(same_message_position(to == 0 ? &ranges[to].tAnchor : &ranges[to].tCaret, &old_hit));
+        CHECK(xuiMessageListGetNodeDocumentSelection(list, ids[from], &ranges[from]) == XUI_OK);
+        CHECK(same_message_position(from == 0 ? &ranges[from].tAnchor : &ranges[from].tCaret, &anchor));
+
+        /* Same pixel as the last MOVE. Release without warming the resized list. */
+        set_message_reflow_width(context, list, new_width, height);
+        CHECK(xuiInputPointerUp(context, release_x, release_y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+        dispatch(context);
+        CHECK(xuiGetPointerCapture(context) == NULL && xuiMessageListGetScroll(list) == 0);
+        CHECK(xuiWidgetGetWorldRect(list).fW == new_width && activations == 0);
+        for (int i = 0; i < 2; ++i)
+            CHECK(xuiMessageListGetNodeDocumentSelection(list, ids[i], &ranges[i]) == XUI_OK);
+        printf("MessageList cross-row reflow (%s, %s, %d->%d): press=%llu move=%llu fresh=%llu actual=%llu\n",
+            with_plain ? "mixed" : "adjacent", reverse ? "reverse" : "forward", old_width, new_width,
+            (unsigned long long)anchor.iOffset, (unsigned long long)old_hit.iOffset,
+            (unsigned long long)new_hit.iOffset,
+            (unsigned long long)(to == 0 ? ranges[0].tAnchor.iOffset : ranges[1].tCaret.iOffset));
+        ends[from] = anchor;
+        ends[to] = new_hit;
+        CHECK(same_message_position(&ranges[0].tAnchor, &ends[0]) &&
+            same_message_position(&ranges[1].tCaret, &ends[1]));
+        CHECK(ranges[0].tCaret.iDocumentId == ends[0].iDocumentId &&
+            ranges[0].tCaret.iKind == XUI_DOC_POSITION_GAP &&
+            ranges[0].tCaret.iNodeId == XUI_DOCUMENT_ROOT && ranges[0].tCaret.iOffset == 1);
+        CHECK(ranges[1].tAnchor.iDocumentId == ends[1].iDocumentId &&
+            ranges[1].tAnchor.iKind == XUI_DOC_POSITION_GAP &&
+            ranges[1].tAnchor.iNodeId == XUI_DOCUMENT_ROOT && ranges[1].tAnchor.iOffset == 0);
+
+        /* The upper document contributes its paragraph newline before the list separator. */
+        length = snprintf(expected, sizeof(expected), "%s\n\n%s%s%.*s", bodies[0] + ends[0].iOffset,
+            with_plain ? middle : "", with_plain ? "\n" : "", (int)ends[1].iOffset, bodies[1]);
+        CHECK(length > 0 && length < (int)sizeof(expected));
+        bytes = xuiMessageListGetSelectedText(list, selected, sizeof(selected));
+        CHECK(bytes == length + 1 && !strcmp(selected, expected));
+        CHECK(xuiMessageListCopySelection(list) == XUI_OK);
+        CHECK(!strcmp(xuiTestProxyGetClipboardText(&proxy), expected));
+        CHECK(xuiUpdate(context, .016f) == XUI_OK);
+        CHECK(xuiRender(context, surface, &damage, 1) == XUI_OK);
+        cache = xuiWidgetGetCacheSurface(list, xuiWidgetGetStateId(list));
+        CHECK(cache != NULL && xuiTestSurfaceGetRectFillColorCount(cache, colors[0]) > 0 &&
+            xuiTestSurfaceGetRectFillColorCount(cache, colors[1]) > 0);
+        if (!reverse) {
+            highlight = xuiTestSurfaceGetLastRectFillColorRect(cache, colors[1]);
+            CHECK(highlight.fY <= release_y && release_y < highlight.fY + highlight.fH);
+        }
+        printf("MessageList cross-row release: %d bytes, scroll zero, capture clear, both rows highlighted\n", bytes - 1);
+        CHECK(xuiMessageListClearTextSelection(list) == XUI_OK);
+    }
+    proxy.tProxy.surfaceDestroy(&proxy.tProxy, surface);
+    xuiDestroy(context);
+    for (int i = 0; i < 2; ++i) xuiDocumentRelease(documents[i]);
+    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+}
+
 static const uint32_t reflow_selection_color = 0xffa62d91;
 
 static void test_long_message_drag_reflow(xui_context context, xui_widget list,
@@ -1823,6 +2005,9 @@ int main(int argc, char** argv)
         test_message_long_paragraph_continuation(1);
         return 0;
     }
+    test_cross_row_drag_reflow(0);
+    test_cross_row_drag_reflow(1);
+    if (argc == 2 && !strcmp(argv[1], "--cross-row-reflow")) return 0;
     test_message_task_toggle();
     test_message_accessibility();
     test_message_structured_accessibility();
