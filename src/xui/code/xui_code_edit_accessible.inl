@@ -254,20 +254,26 @@ static int code_access_rects(xui_live_text_owner* owner, int first, int last,
 	return code_access_end(&layout, status);
 }
 
-static int code_access_select(xui_live_text_owner* owner, int first, int last, bool point, bool trailing)
+static unsigned code_access_caret_affinity(xui_code_edit_data_t* data, const xui_code_selection_t* selection)
+{
+	if ( data->bWordWrap ) return __xuiCodeEditWrapCaretAffinity(data, selection);
+	return __xuiCodeEditBidiCaretTrailing(data, selection) ? XUI_LIVE_TEXT_AFFINITY_BIDI_TRAILING : 0;
+}
+
+static int code_access_select(xui_live_text_owner* owner, int first, int last, unsigned affinity)
 {
 	xui_widget widget = xuiInternalLiveTextWidget(owner);
 	xui_code_edit_data_t* data = __xuiCodeEditGetData(widget);
 	if ( !data || data->bImeComposing || !xuiInternalAccessibilityCanAct(widget) ) return XUI_ERROR_UNSUPPORTED;
-	xui_code_selection_t selection = {0};
-	bool previous_trailing = xuiCodeSelectionGetState(data->pSelection, &selection) == XUI_OK &&
-		(__xuiCodeEditWrapCaretTrailing(data, &selection) || __xuiCodeEditBidiCaretTrailing(data, &selection));
-	trailing = point && trailing && first == last;
-	if ( first == selection.iAnchorOffset && last == selection.iCaretOffset && trailing == previous_trailing ) return XUI_OK;
-	return __xuiCodeEditSetSelection(widget, first, last, trailing);
+	xui_code_selection_t selection;
+	if ( first != last ) affinity = 0;
+	if ( xuiCodeSelectionGetState(data->pSelection, &selection) == XUI_OK &&
+	     first == selection.iAnchorOffset && last == selection.iCaretOffset &&
+	     affinity == code_access_caret_affinity(data, &selection) ) return XUI_OK;
+	return __xuiCodeEditSetSelection(widget, first, last, affinity);
 }
 
-static int code_access_scroll(xui_live_text_owner* owner, int first, int last, bool trailing, int top)
+static int code_access_scroll(xui_live_text_owner* owner, int first, int last, unsigned affinity, int top)
 {
 	xui_widget widget = xuiInternalLiveTextWidget(owner);
 	if ( !xuiInternalAccessibilityCanAct(widget) ) return XUI_ERROR_UNSUPPORTED;
@@ -285,8 +291,9 @@ static int code_access_scroll(xui_live_text_owner* owner, int first, int last, b
 		if ( data->bWordWrap ) {
 			int row = 0;
 			float x = 0.0f;
-			status = __xuiCodeEditWrapOffsetGeometry(widget, data, offset,
-				first == last ? trailing : !top, &row, NULL, NULL, &x);
+			if ( first != last ) affinity = top ? 0 :
+				XUI_LIVE_TEXT_AFFINITY_WRAP | XUI_LIVE_TEXT_AFFINITY_BIDI_TRAILING;
+			status = __xuiCodeEditWrapOffsetGeometry(widget, data, offset, affinity, &row, NULL, NULL, &x);
 			rect = (xui_rect_t){layout.body.fX + 4.0f + x - data->fScrollX,
 				layout.body.fY + 4.0f + (float)row * layout.line_height - data->fScrollY, 2.0f, layout.line_height};
 		} else status = __xuiCodeEditGetOffsetRectImpl(widget, offset, NULL, &rect);
@@ -368,7 +375,7 @@ static int code_access_line_boundary(const xui_live_text_line_query* query,
 
 static const xui_live_text_source code_access_source = {
 	.readSegments = code_access_read_segments, .rects = code_access_rects,
-	.select = code_access_select, .scroll = code_access_scroll,
+	.selectAffinity = code_access_select, .scrollAffinity = code_access_scroll,
 	.prepareLines = code_access_prepare_line, .finishLines = code_access_finish_line,
 	.lineBoundary = code_access_line_boundary
 };
@@ -385,7 +392,7 @@ static int code_access_create(xui_widget widget, uint64_t id,
 	xui_code_edit_data_t* data = __xuiCodeEditGetData(widget);
 	if ( !data || id != 1 ) return XUI_ERROR_UNSUPPORTED;
 	int length = xuiCodeDocumentGetLength(data->pDocument), first = 0, last = length;
-	bool trailing = false;
+	unsigned affinity = 0;
 	switch ( request->kind ) {
 	case XUI_INTERNAL_TEXT_DOCUMENT: break;
 	case XUI_INTERNAL_TEXT_SELECTION:
@@ -395,7 +402,7 @@ static int code_access_create(xui_widget widget, uint64_t id,
 		if ( status != XUI_OK ) return status;
 		if ( request->kind == XUI_INTERNAL_TEXT_CARET ) {
 			first = last = selection.iCaretOffset;
-			trailing = __xuiCodeEditWrapCaretTrailing(data, &selection) || __xuiCodeEditBidiCaretTrailing(data, &selection);
+			affinity = code_access_caret_affinity(data, &selection);
 		} else {
 			first = selection.iAnchorOffset < selection.iCaretOffset ? selection.iAnchorOffset : selection.iCaretOffset;
 			last = selection.iAnchorOffset > selection.iCaretOffset ? selection.iAnchorOffset : selection.iCaretOffset;
@@ -421,10 +428,8 @@ static int code_access_create(xui_widget widget, uint64_t id,
 			const xui_rect_t clip = layout.clip;
 			float x = (float)fmax(clip.fX, fmin(clip.fX + clip.fW, request->x));
 			float y = (float)fmax(clip.fY, fmin(nextafterf(clip.fY + clip.fH, clip.fY), request->y));
-			int at_wrap_end = 0;
-			status = __xuiCodeEditHitOffsetEx(widget, data, x, y, 1, &first, &at_wrap_end, NULL);
+			status = __xuiCodeEditHitOffsetEx(widget, data, x, y, 1, &first, &affinity, NULL);
 			last = first;
-			trailing = at_wrap_end != 0;
 		} else if ( !point ) {
 			status = code_access_scan(&layout, next ? (int)request->child : 0, length, &first, &last, NULL, 0, NULL);
 			if ( status == XUI_OK && next && last == 0 ) status = XUI_ERROR_NOT_FOUND;
@@ -436,8 +441,8 @@ static int code_access_create(xui_widget widget, uint64_t id,
 	default: return XUI_ERROR_UNSUPPORTED;
 	}
 	bool attached = data->pAccessibleText != NULL;
-	int status = xuiInternalLiveTextCreate(&data->pAccessibleText, widget,
-		&code_access_source, first, last, request->kind, trailing, out);
+	int status = xuiInternalLiveTextCreateWithAffinity(&data->pAccessibleText, widget,
+		&code_access_source, first, last, request->kind, affinity, out);
 	if ( !attached ) {
 		if ( status == XUI_OK ) xuiInternalCodeDocumentSetRebase(data->pDocument, widget,
 			code_access_rebase, data->pAccessibleText);

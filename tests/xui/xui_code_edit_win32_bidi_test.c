@@ -1,15 +1,20 @@
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
+#define INITGUID
 #include <windows.h>
+#include <oleauto.h>
+#include <uiautomation.h>
 #include "xge.h"
 #include "xui.h"
 #include "xui_accessibility_text_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 enum { WIDTH = 320, HEIGHT = 168 };
-enum { TEST_UNWRAPPED, TEST_TAB, TEST_WRAP };
+enum { TEST_UNWRAPPED, TEST_TAB, TEST_WRAP, TEST_UIA_WRAP };
 enum { WRAP_LATIN_FIRST, WRAP_HEBREW_IN_LTR, WRAP_HEBREW_IN_RTL };
 static unsigned char pixels[HEIGHT][WIDTH][4];
 static int checks, failures, ran;
@@ -352,6 +357,132 @@ done:
 	return;
 }
 
+static void wrapped_uia(xui_context context, HWND window, xui_widget editor)
+{
+	static const char source[] = "Z\nWWWWW AB " HEBREW "CD\nZ\nZ\nZ\nZ\nZ\nZ\nZ\nZ\nZ\nZ\nZ\nZ";
+	enum { first_row = 2, soft = 8, split = 11, rtl_end = 17 };
+	IUIAutomation* client = NULL;
+	IUIAutomationElement *host = NULL, *edit = NULL;
+	IUIAutomationCondition* condition = NULL;
+	IUIAutomationTextPattern* pattern = NULL;
+	IUIAutomationTextRange *point = NULL, *clone = NULL, *retained = NULL;
+	VARIANT name = {.vt = VT_BSTR};
+	POINT origin = {0};
+	xui_rect_t head, prefix, rtl, end, next;
+	const xui_rect_t world = xuiWidgetGetWorldRect(editor);
+	bool initialized = SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+	NEED(initialized && ClientToScreen(window, &origin));
+	NEED(OK(xuiWidgetSetAccessibleName(editor, "Wrapped CodeEdit affinity")) &&
+		OK(xuiCodeEditSetText(editor, source)) && OK(xuiLayout(context)) &&
+		OK(xuiCodeEditSetScroll(editor, 0, 0)) &&
+		OK(xuiInternalNativeAccessibilityBind(context, window, viewport)));
+	name.bstrVal = SysAllocString(L"Wrapped CodeEdit affinity");
+	NEED(name.bstrVal &&
+		SUCCEEDED(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client)) &&
+		SUCCEEDED(IUIAutomation_ElementFromHandle(client, window, &host)) && host &&
+		SUCCEEDED(IUIAutomation_CreatePropertyCondition(client, UIA_NamePropertyId, name, &condition)) && condition &&
+		SUCCEEDED(IUIAutomationElement_FindFirst(host, TreeScope_Descendants, condition, &edit)) && edit &&
+		SUCCEEDED(IUIAutomationElement_GetCurrentPattern(edit, UIA_TextPatternId, (IUnknown**)&pattern)) && pattern);
+	NEED(OK(xuiCodeEditGetOffsetRect(editor, first_row, &head)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, soft, &prefix)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, split, &rtl)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, rtl_end, &end)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, rtl_end - 2, &next)));
+	NEED(prefix.fY == head.fY + head.fH && rtl.fY == prefix.fY && end.fY == prefix.fY &&
+		next.fY == prefix.fY && next.fX + 3 < rtl.fX && end.fX == rtl.fX);
+	xui_code_edit_text_hit_t gimel = {.iSize = sizeof(gimel)};
+	NEED(OK(xuiCodeEditHitTestText(editor, next.fX - 1, rtl.fY + rtl.fH / 2, &gimel)) &&
+		gimel.iClusterStart == rtl_end - 2 && gimel.iClusterEnd == rtl_end);
+	const struct { int x, y, byte, edge; const char* label; } probes[] = {
+		{gimel.tCharacterRect.fX + 1, rtl.fY, rtl_end, gimel.tCharacterRect.fX, "bidi trailing"},
+		{end.fX + 2, rtl.fY, rtl_end, end.fX, "bidi leading"},
+		{world.fX + world.fW - 14, head.fY, soft, 0, "upstream soft wrap"},
+		{prefix.fX + 2, prefix.fY, soft, prefix.fX, "downstream soft wrap"}
+	};
+	for (size_t i = 0; i < sizeof(probes) / sizeof(*probes); ++i) {
+		const int x = probes[i].x;
+		const int y = probes[i].y + (int)head.fH / 2, byte = probes[i].byte;
+		POINT at = {origin.x + x, origin.y + y};
+		NEED(SUCCEEDED(IUIAutomationTextPattern_RangeFromPoint(pattern, at, &point)) && point &&
+			SUCCEEDED(IUIAutomationTextRange_Clone(point, &clone)) && clone);
+		BOOL same = FALSE;
+		CHECK(SUCCEEDED(IUIAutomationTextRange_Compare(point, clone, &same)) && same,
+			"UIA Clone retains both endpoints");
+		/* A separated click on the first line resets the native multi-click sequence. */
+		NEED(click(context, window, prefix.fX + 2, world.fY + 12) && click(context, window, x, y));
+		const xui_rect_t physical = xuiEditGetCaretRect(editor);
+		const int physical_x = physical.fX + world.fX;
+		CHECK((!probes[i].edge || abs(physical_x - probes[i].edge) <= 1) &&
+			physical.fY + world.fY == probes[i].y, probes[i].label);
+		expect_caret(editor, byte, byte, physical_x, probes[i].y, "physical hit lands on the expected byte");
+		for (int copy = 0; copy <= 1; ++copy) {
+			if (copy) {
+				/* Change only the visual affinity at the same logical byte. */
+				NEED(click(context, window, prefix.fX + 2, world.fY + 12) &&
+					click(context, window, probes[i ^ 1].x, probes[i ^ 1].y + (int)head.fH / 2));
+				const xui_rect_t opposite = xuiEditGetCaretRect(editor);
+				expect_caret(editor, byte, byte, opposite.fX + world.fX, probes[i ^ 1].y,
+					"opposite point uses the same byte");
+				CHECK(opposite.fX != physical.fX || opposite.fY != physical.fY,
+					"opposite point has a distinct visual caret");
+			} else {
+				NEED(OK(xuiEditSetSelection(editor, 0, 0)));
+			}
+			NEED(SUCCEEDED(IUIAutomationTextRange_Select(copy ? clone : point)));
+			const xui_rect_t selected = xuiEditGetCaretRect(editor);
+			printf("  UIA %s %s: byte=%d pointer=(%d,%d) selected=(%d,%d)\n",
+				probes[i].label, copy ? "clone" : "point", byte, physical_x, probes[i].y,
+				(int)(selected.fX + world.fX), (int)(selected.fY + world.fY));
+			expect_caret(editor, byte, byte, physical_x, probes[i].y, "UIA Select restores the physical caret");
+		}
+		float scroll = 0;
+		NEED(OK(xuiCodeEditSetScroll(editor, 0, 0)) &&
+			SUCCEEDED(IUIAutomationTextRange_ScrollIntoView(clone, TRUE)) &&
+			OK(xuiCodeEditGetScroll(editor, NULL, &scroll)));
+		printf("  UIA %s scroll Y=%.1f expected %d\n", probes[i].label, scroll, probes[i].y - world.fY);
+		CHECK(fabsf(scroll - (probes[i].y - world.fY)) <= 1, "UIA ScrollIntoView aligns the hit row, not its neighbor");
+		NEED(OK(xuiCodeEditSetScroll(editor, 0, 0)));
+		if (i == 0) { retained = clone; clone = NULL; }
+		if (clone) { IUIAutomationTextRange_Release(clone); clone = NULL; }
+		IUIAutomationTextRange_Release(point); point = NULL;
+	}
+
+	/* Narrow until the former interior bidi stop becomes a soft break. Its
+	 * retained bidi edge did not also request the previous wrap row. */
+	int width;
+	for (width = 175; width >= 80; --width) {
+		NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, width, 140})) && OK(xuiLayout(context)) &&
+			OK(xuiCodeEditGetOffsetRect(editor, rtl_end - 2, &next)) &&
+			OK(xuiCodeEditGetOffsetRect(editor, rtl_end, &end)));
+		if (next.fY < end.fY) break;
+	}
+	NEED(width >= 80 && OK(xuiEditSetSelection(editor, 0, 0)));
+	const int expected_scroll = end.fY - world.fY;
+	float scroll = 0;
+	NEED(SUCCEEDED(IUIAutomationTextRange_ScrollIntoView(retained, TRUE)) &&
+		OK(xuiCodeEditGetScroll(editor, NULL, &scroll)));
+	printf("  UIA reflow width=%d: retained bidi scroll Y=%.1f expected %d\n", width, scroll, expected_scroll);
+	CHECK(fabsf(scroll - expected_scroll) <= 1, "retained bidi ScrollIntoView aligns the downstream row after reflow");
+	NEED(OK(xuiCodeEditSetScroll(editor, 0, 0)) && SUCCEEDED(IUIAutomationTextRange_Select(retained)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, rtl_end, &end)) && OK(xuiCodeEditGetScroll(editor, NULL, &scroll)));
+	printf("  UIA reflow Select: implicit scroll Y=%.1f downstream caret=(%d,%d)\n", scroll, end.fX, end.fY);
+	CHECK(scroll > 0 && end.fY + end.fH <= world.fY + world.fH, "implicit Select scroll reveals the downstream row");
+	expect_caret(editor, rtl_end, rtl_end, end.fX, end.fY,
+		"retained bidi affinity does not become upstream soft-wrap affinity after reflow");
+	++ran;
+done:
+	if (retained) IUIAutomationTextRange_Release(retained);
+	if (clone) IUIAutomationTextRange_Release(clone);
+	if (point) IUIAutomationTextRange_Release(point);
+	if (pattern) IUIAutomationTextPattern_Release(pattern);
+	if (edit) IUIAutomationElement_Release(edit);
+	if (condition) IUIAutomationCondition_Release(condition);
+	if (host) IUIAutomationElement_Release(host);
+	if (client) IUIAutomation_Release(client);
+	VariantClear(&name);
+	if (initialized) CoUninitialize();
+}
+
 static int frame(void* user)
 {
 	const int mode = *(const int*)user, tab = mode == TEST_TAB;
@@ -398,9 +529,13 @@ static int frame(void* user)
 		OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 260, 105})) &&
 		OK(xuiStyleSetDefault(context, style, mode == TEST_WRAP ? sizeof(style) / sizeof(*style) : 2)) &&
 		OK(xuiLayout(context)));
-	if (mode == TEST_WRAP) {
+	if (mode == TEST_WRAP || mode == TEST_UIA_WRAP) {
 		NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 176, 140})) &&
 			OK(xuiCodeEditSetDefaultMargins(editor, 1, 0, 0, 0)) && OK(xuiCodeEditSetWordWrap(editor, 1)));
+		if (mode == TEST_UIA_WRAP) {
+			wrapped_uia(context, window, editor);
+			goto done;
+		}
 		wrapped_case(context, window, editor, &proxy, image, font, WRAP_LATIN_FIRST);
 		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_IN_LTR);
 		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_IN_RTL);
@@ -521,6 +656,7 @@ int main(int argc, char** argv)
 	if (argc == 2) {
 		if (!strcmp(argv[1], "--tab")) mode = TEST_TAB;
 		else if (!strcmp(argv[1], "--wrap")) mode = TEST_WRAP;
+		else if (!strcmp(argv[1], "--uia-wrap")) mode = TEST_UIA_WRAP;
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);
