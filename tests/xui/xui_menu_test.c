@@ -453,7 +453,7 @@ int main(void)
 	tMenuWorld = xuiWidgetGetWorldRect(pMenu);
 	tItemRect = xuiMenuGetItemRect(pMenu, 5);
 	tSubAnchor = xuiPopupGetAnchorRect(xuiMenuGetPopupWidget(pSubmenu));
-	XUI_TEST_CHECK(__xuiMenuNear(tSubAnchor.fX, tMenuWorld.fX + tItemRect.fX + tItemRect.fW - 1.0f) &&
+	XUI_TEST_CHECK(__xuiMenuNear(tSubAnchor.fX + tSubAnchor.fW, tMenuWorld.fX + tItemRect.fX + tItemRect.fW - 1.0f) &&
 		__xuiMenuNear(tSubAnchor.fY, tMenuWorld.fY + tItemRect.fY),
 		"submenu anchor matches parent item");
 	iRet = xuiWidgetSetRect(pOwner, (xui_rect_t){176.0f, 42.0f, 120.0f, 28.0f});
@@ -461,7 +461,7 @@ int main(void)
 	tMenuWorld = xuiWidgetGetWorldRect(pMenu);
 	tItemRect = xuiMenuGetItemRect(pMenu, 5);
 	tSubAnchor = xuiPopupGetAnchorRect(xuiMenuGetPopupWidget(pSubmenu));
-	XUI_TEST_CHECK(__xuiMenuNear(tSubAnchor.fX, tMenuWorld.fX + tItemRect.fX + tItemRect.fW - 1.0f) &&
+	XUI_TEST_CHECK(__xuiMenuNear(tSubAnchor.fX + tSubAnchor.fW, tMenuWorld.fX + tItemRect.fX + tItemRect.fW - 1.0f) &&
 		__xuiMenuNear(tSubAnchor.fY, tMenuWorld.fY + tItemRect.fY),
 		"submenu follows moved parent menu");
 	iRet = xuiWidgetSetRect(pOwner, (xui_rect_t){36.0f, 30.0f, 120.0f, 28.0f});
@@ -469,7 +469,7 @@ int main(void)
 	tMenuWorld = xuiWidgetGetWorldRect(pMenu);
 	tItemRect = xuiMenuGetItemRect(pMenu, 5);
 	tSubAnchor = xuiPopupGetAnchorRect(xuiMenuGetPopupWidget(pSubmenu));
-	XUI_TEST_CHECK(__xuiMenuNear(tSubAnchor.fX, tMenuWorld.fX + tItemRect.fX + tItemRect.fW - 1.0f) &&
+	XUI_TEST_CHECK(__xuiMenuNear(tSubAnchor.fX + tSubAnchor.fW, tMenuWorld.fX + tItemRect.fX + tItemRect.fW - 1.0f) &&
 		__xuiMenuNear(tSubAnchor.fY, tMenuWorld.fY + tItemRect.fY),
 		"submenu follows restored parent menu");
 	for ( i = 0; i < 7; i++ ) arrEquivalent[i] = *xuiMenuGetItem(pMenu, i);

@@ -44,7 +44,7 @@ int main(void)
 	const xui_menu_item_t leaf = {.iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED,
 		.sText = "Child command", .iValue = 42};
 	xui_menu_desc_t child_desc = {.iSize = sizeof(child_desc)};
-	xui_rect_t old_menu, old_child, old_item, old_anchor, new_menu, new_child, item, world;
+	xui_rect_t old_menu, old_child, old_item, old_anchor, new_menu, new_child, new_anchor, item, world;
 	xui_theme_t theme = {.iSize = sizeof(theme)};
 	int x, y;
 	if ( !pixel_init_proxy(&f, configure) ) {
@@ -85,8 +85,9 @@ int main(void)
 	PIXEL_CHECK(new_menu.fW > old_menu.fW && new_menu.fH == old_menu.fH && new_menu.fX == old_menu.fX);
 	item = xuiMenuGetItemRect(menu, 0);
 	world = xuiWidgetGetWorldRect(menu);
-	PIXEL_CHECK(xuiPopupGetAnchorRect(child_popup).fX == world.fX + item.fX + item.fW - 1 &&
-		xuiPopupGetAnchorRect(child_popup).fX > old_anchor.fX);
+	new_anchor = xuiPopupGetAnchorRect(child_popup);
+	PIXEL_CHECK(new_anchor.fX + new_anchor.fW == world.fX + item.fX + item.fW - 1 &&
+		new_anchor.fX + new_anchor.fW > old_anchor.fX + old_anchor.fW);
 	PIXEL_CHECK(xuiMenuIsOpen(menu) && xuiMenuIsOpen(child) && xuiMenuGetHoverIndex(menu) == 0);
 
 	PIXEL_CHECK(xuiMenuSetFont(child, NULL) == XUI_OK && prepare(&f) && leaf_font == large);

@@ -87,6 +87,7 @@ typedef struct xui_menu_data_t {
 static xui_menu_data_t* __xuiMenuGetData(xui_widget pWidget);
 static int __xuiMenuApplyPopupSize(xui_widget pWidget, xui_menu_data_t* pData);
 static int __xuiMenuCloseSubmenu(xui_widget pWidget, xui_menu_data_t* pData);
+static int __xuiMenuOpenWithAnchor(xui_widget pWidget, xui_widget pOwner, xui_rect_t tAnchor, int iAnchor);
 static int __xuiMenuUpdate(xui_widget pWidget, float fDelta, void* pUser);
 static int __xuiMenuAccessibleGet(xui_widget, int, xui_accessible_node_t*, void*);
 
@@ -1109,10 +1110,11 @@ static xui_rect_t __xuiMenuSubmenuAnchorRect(xui_widget pWidget,
 	xui_rect_t tItem = pData->arrItemRect[iIndex];
 	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
 
+	/* Horizontal flips switch row edges; vertical flips keep the row's top. */
 	return (xui_rect_t){
-		tWorld.fX + tItem.fX + tItem.fW - 1.0f,
+		tWorld.fX + tItem.fX,
 		tWorld.fY + tItem.fY,
-		0.0f,
+		__xuiMenuMax(0.0f, tItem.fW - 1.0f),
 		0.0f
 	};
 }
@@ -1204,7 +1206,6 @@ static int __xuiMenuOpenSubmenu(xui_widget pWidget, xui_menu_data_t* pData, int 
 	xui_menu_data_t* pSubData;
 	xui_widget pSubmenu;
 	xui_rect_t tAnchor;
-	xui_widget pOwner;
 	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) {
@@ -1241,8 +1242,7 @@ static int __xuiMenuOpenSubmenu(xui_widget pWidget, xui_menu_data_t* pData, int 
 	pData->fDeferredHoverTime = 0.0f;
 	pData->bAimActive = 0;
 	tAnchor = __xuiMenuSubmenuAnchorRect(pWidget, pData, iIndex);
-	pOwner = pWidget;
-	iRet = xuiMenuOpenAt(pSubmenu, pOwner, tAnchor.fX, tAnchor.fY);
+	iRet = __xuiMenuOpenWithAnchor(pSubmenu, pWidget, tAnchor, XUI_POPUP_ANCHOR_TOP_RIGHT);
 	if ( iRet != XUI_OK ) {
 		if ( __xuiMenuGetData(pWidget) == pData && pData->pOpenSubmenu == pSubmenu ) pData->pOpenSubmenu = NULL;
 		pSubData = __xuiMenuGetData(pSubmenu);
@@ -3178,15 +3178,14 @@ done:
 	return iRet;
 }
 
-XUI_API int xuiMenuOpenAt(xui_widget pWidget, xui_widget pOwner, float fX, float fY)
+static int __xuiMenuOpenWithAnchor(xui_widget pWidget, xui_widget pOwner, xui_rect_t tAnchor, int iAnchor)
 {
 	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
-	xui_rect_t tAnchor;
 	xui_context pContext;
 	int iRet;
 
 	if ( pData == NULL || pData->pPopup == NULL ||
-	     !__xuiMenuCoordinateValid(fX) || !__xuiMenuCoordinateValid(fY) ) {
+	     !__xuiMenuCoordinateValid(tAnchor.fX) || !__xuiMenuCoordinateValid(tAnchor.fY) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pContext = xuiWidgetGetContext(pWidget);
@@ -3200,12 +3199,16 @@ XUI_API int xuiMenuOpenAt(xui_widget pWidget, xui_widget pOwner, float fX, float
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiMenuSetOpenPolicy(pWidget, pData, pOwner);
 	if ( iRet != XUI_OK || __xuiMenuGetData(pWidget) != pData ) return iRet;
-	tAnchor = (xui_rect_t){fX, fY, 0.0f, 0.0f};
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetAnchorRect(pData->pPopup, tAnchor);
-	if ( iRet == XUI_OK ) iRet = xuiPopupSetAnchor(pData->pPopup, XUI_POPUP_ANCHOR_FIXED);
+	if ( iRet == XUI_OK ) iRet = xuiPopupSetAnchor(pData->pPopup, iAnchor);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetDirection(pData->pPopup, XUI_POPUP_DIRECTION_RIGHT_DOWN);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetGap(pData->pPopup, 0.0f);
 	return iRet == XUI_OK ? __xuiMenuOpenPrepared(pWidget, pData, pContext) : iRet;
+}
+
+XUI_API int xuiMenuOpenAt(xui_widget pWidget, xui_widget pOwner, float fX, float fY)
+{
+	return __xuiMenuOpenWithAnchor(pWidget, pOwner, (xui_rect_t){fX, fY, 0.0f, 0.0f}, XUI_POPUP_ANCHOR_FIXED);
 }
 
 XUI_API int xuiMenuOpenForOwner(xui_widget pWidget, xui_widget pOwner)
