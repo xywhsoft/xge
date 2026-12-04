@@ -4,6 +4,7 @@
 #include "xui_callback_hold_internal.h"
 #include "xui_widget_callback_snapshot_internal.h"
 #include "xui_code_document_internal.h"
+#include "xui_code_editing_internal.h"
 #include "xui_accessibility_text_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_code_diagnostics_internal.h"
@@ -382,7 +383,8 @@ static int __xuiCodeEditCompletionPrefix(xui_code_edit_data_t* pData,
 static int __xuiCodeEditRefreshCompletionSession(xui_widget pWidget,
 	xui_code_edit_data_t* pData);
 static int __xuiCodeEditProcessTextInput(xui_widget pWidget, xui_code_edit_data_t* pData,
-	const char* sText, int iTextSize, int iSource, const xui_event_t* pSourceEvent);
+	const char* sText, int iTextSize, int iSource, const xui_event_t* pSourceEvent,
+	const xui_code_range_t* pReplacement);
 static int __xuiCodeEditApplyInputAction(xui_widget pWidget, xui_code_edit_data_t* pData,
 	const xui_code_input_action_t* pAction);
 static int __xuiCodeEditRequestSignatureInternal(xui_widget pWidget, xui_code_edit_data_t* pData);
@@ -3834,7 +3836,7 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 		iRet = xuiInternalClipboardReadProxy(&tProxy, &sClipboard, &iClipboardSize);
 		if ( iRet == XUI_OK && iClipboardSize > 0 ) {
 			iRet = __xuiCodeEditProcessTextInput(pWidget, pData, sClipboard,
-				iClipboardSize, XUI_CODE_INPUT_SOURCE_PASTE, NULL);
+				iClipboardSize, XUI_CODE_INPUT_SOURCE_PASTE, NULL, NULL);
 		}
 		xrtFree(sClipboard);
 		if ( pHandled != NULL && iRet == XUI_OK ) *pHandled = 1;
@@ -4074,9 +4076,10 @@ static int __xuiCodeEditDispatchInput(xui_widget pWidget, xui_code_edit_data_t* 
 	pData->bInputDispatch = 0;
 	if ( status != XUI_OK ) return status;
 	if ( !__xuiCodeEditAlive(context, pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
-	/* A legacy handler can edit the document directly. Its old ranges may
-	   no longer describe the input transaction after a reentrant change. */
-	if ( pEvent->iDocumentVersion != xuiCodeDocumentGetVersion(pData->pDocument) ) return XUI_ERROR_BUSY;
+	/* A reentrant change can invalidate the range even if the replacement
+	 * document happens to have the same version. */
+	if ( pEvent->pDocument != pData->pDocument ||
+	     pEvent->iDocumentVersion != xuiCodeDocumentGetVersion(pData->pDocument) ) return XUI_ERROR_BUSY;
 	return XUI_OK;
 }
 
@@ -4101,7 +4104,8 @@ static int __xuiCodeEditApplyAssistAction(xui_widget pWidget, xui_code_edit_data
 }
 
 static int __xuiCodeEditProcessTextInputImpl(xui_widget pWidget, xui_code_edit_data_t* pData,
-	const char* sText, int iTextSize, int iSource, const xui_event_t* pSourceEvent)
+	const char* sText, int iTextSize, int iSource, const xui_event_t* pSourceEvent,
+	const xui_code_range_t* pReplacement)
 {
 	xui_code_input_event_t tInput;
 	xui_code_input_response_t response;
@@ -4118,6 +4122,8 @@ static int __xuiCodeEditProcessTextInputImpl(xui_widget pWidget, xui_code_edit_d
 	if ( pWidget == NULL || pData == NULL || sText == NULL || iTextSize < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->bReadonly ) return XUI_ERROR_UNSUPPORTED;
 	if ( iTextSize == 0 ) return XUI_OK;
+	xui_context pContext = pWidget->pContext;
+	xui_code_document pDocument = pData->pDocument;
 	memset(&tBefore, 0, sizeof(tBefore));
 	memset(&tAfter, 0, sizeof(tAfter));
 	memset(&tChanged, 0, sizeof(tChanged));
@@ -4125,12 +4131,14 @@ static int __xuiCodeEditProcessTextInputImpl(xui_widget pWidget, xui_code_edit_d
 	iStart = tBefore.iAnchorOffset;
 	iEnd = tBefore.iCaretOffset;
 	if ( iStart > iEnd ) { int iSwap = iStart; iStart = iEnd; iEnd = iSwap; }
+	xui_code_range_t tRange = pReplacement != NULL ?
+		xuiInternalCodeEditingClampRange(pDocument, *pReplacement) : (xui_code_range_t){iStart, iEnd};
 	memset(&tInput, 0, sizeof(tInput));
 	tInput.iSize = sizeof(tInput);
 	tInput.iPhase = XUI_CODE_INPUT_PREVIEW;
 	tInput.iSource = iSource;
-	tInput.pDocument = pData->pDocument;
-	tInput.iDocumentVersion = xuiCodeDocumentGetVersion(pData->pDocument);
+	tInput.pDocument = pDocument;
+	tInput.iDocumentVersion = xuiCodeDocumentGetVersion(pDocument);
 	tInput.sText = sText;
 	tInput.iTextSize = iTextSize;
 	tInput.iCodepoint = (pSourceEvent != NULL) ? pSourceEvent->iCodepoint : 0u;
@@ -4138,12 +4146,12 @@ static int __xuiCodeEditProcessTextInputImpl(xui_widget pWidget, xui_code_edit_d
 	tInput.iModifiers = (pSourceEvent != NULL) ? pSourceEvent->iModifiers : 0u;
 	tInput.tSelectionBefore = tBefore;
 	tInput.tSelectionAfter = tBefore;
-	tInput.tReplacedRange = (xui_code_range_t){iStart, iEnd};
-	tInput.tInsertedRange = (xui_code_range_t){iStart, iStart};
+	tInput.tReplacedRange = tRange;
+	tInput.tInsertedRange = (xui_code_range_t){tRange.iStart, tRange.iStart};
 	iRet = __xuiCodeEditDispatchInput(pWidget, pData, &tInput, &response);
 	iAssistFlags = response.action.iFlags;
 	bChanged = 0;
-	if ( iRet == XUI_OK ) iRet = xuiCodeDocumentBeginEdit(pData->pDocument);
+	if ( iRet == XUI_OK ) iRet = xuiCodeDocumentBeginEdit(pDocument);
 	if ( iRet != XUI_OK ) {
 		xrtFree(response.storage);
 		return iRet;
@@ -4155,14 +4163,17 @@ static int __xuiCodeEditProcessTextInputImpl(xui_widget pWidget, xui_code_edit_d
 	}
 	xrtFree(response.storage);
 	if ( iRet == XUI_OK && (iAssistFlags & XUI_CODE_INPUT_ACTION_CONSUME) == 0 ) {
-		iRet = xuiCodeEditingInsertText(pData->pDocument, pData->pSelection, sText, pData->bReadonly);
+		/* The IME target is independent of the live selection unless the
+		 * preview provider explicitly redirects the default insertion. */
+		iRet = xuiInternalCodeEditingInsertText(pDocument, pData->pSelection, sText, pData->bReadonly,
+			(pReplacement != NULL && (iAssistFlags & XUI_CODE_INPUT_ACTION_SET_SELECTION) == 0) ? &tRange : NULL);
 		if ( iRet == XUI_OK ) bChanged = 1;
 	}
 	if ( iRet == XUI_OK && bChanged ) {
 		(void)xuiCodeSelectionGetState(pData->pSelection, &tAfter);
-		(void)xuiCodeDocumentGetLastEditRange(pData->pDocument, &tChanged);
+		(void)xuiCodeDocumentGetLastEditRange(pDocument, &tChanged);
 		tInput.iPhase = XUI_CODE_INPUT_COMMITTED;
-		tInput.iDocumentVersion = xuiCodeDocumentGetVersion(pData->pDocument);
+		tInput.iDocumentVersion = xuiCodeDocumentGetVersion(pDocument);
 		tInput.tSelectionAfter = tAfter;
 		tInput.tInsertedRange = tChanged;
 		iRet = __xuiCodeEditDispatchInput(pWidget, pData, &tInput, &response);
@@ -4175,10 +4186,12 @@ static int __xuiCodeEditProcessTextInputImpl(xui_widget pWidget, xui_code_edit_d
 	}
 	xui_cleanup_receipt_t receipt = {0};
 	xuiInternalCleanupStart(&receipt, iRet);
-	xuiInternalCleanupAdd(&receipt, xuiCodeDocumentEndEdit(pData->pDocument));
+	/* Document change callbacks run here and may destroy this editor. */
+	xuiInternalCleanupAdd(&receipt, xuiCodeDocumentEndEdit(pDocument));
 	iRet = xuiInternalCleanupEnd(NULL, &receipt);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiCodeEditAlive(pWidget->pContext, pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
+	if ( !__xuiCodeEditAlive(pContext, pWidget, pData) || pData->pDocument != pDocument )
+		return XUI_ERROR_INVALID_STATE;
 	if ( !bChanged ) return __xuiCodeEditApplyAssistAction(pWidget, pData, iAssistFlags);
 	bCompletionRetained = 0;
 	if ( (iAssistFlags & XUI_CODE_INPUT_ACTION_SHOW_COMPLETION) == 0 &&
@@ -4202,16 +4215,17 @@ static int __xuiCodeEditProcessTextInputImpl(xui_widget pWidget, xui_code_edit_d
 }
 
 static int __xuiCodeEditProcessTextInput(xui_widget pWidget, xui_code_edit_data_t* pData,
-	const char* sText, int iTextSize, int iSource, const xui_event_t* pSourceEvent)
+	const char* sText, int iTextSize, int iSource, const xui_event_t* pSourceEvent,
+	const xui_code_range_t* pReplacement)
 {
 	if ( pWidget == NULL || pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pWidget->pContext->iOperationDepth > 0 ) {
-		return __xuiCodeEditProcessTextInputImpl(pWidget, pData, sText, iTextSize, iSource, pSourceEvent);
+		return __xuiCodeEditProcessTextInputImpl(pWidget, pData, sText, iTextSize, iSource, pSourceEvent, pReplacement);
 	}
 	xui_call_scope_t scope = {0};
 	int status = xuiCallScopeBegin(pWidget->pContext, &scope);
 	if ( status != XUI_OK ) return status;
-	status = __xuiCodeEditProcessTextInputImpl(pWidget, pData, sText, iTextSize, iSource, pSourceEvent);
+	status = __xuiCodeEditProcessTextInputImpl(pWidget, pData, sText, iTextSize, iSource, pSourceEvent, pReplacement);
 	xerror* error = xrtTakeError();
 	return xuiInternalCallScopeEndRestored(&scope, status, error);
 }
@@ -4255,7 +4269,7 @@ static int __xuiCodeEditInsertEventText(xui_widget pWidget, xui_code_edit_data_t
 	}
 	bInlineCompletion = __xuiCodeEditInlineCompletionValid(pData);
 	iRet = __xuiCodeEditProcessTextInput(pWidget, pData, sText, iTextSize,
-		XUI_CODE_INPUT_SOURCE_KEYBOARD, pEvent);
+		XUI_CODE_INPUT_SOURCE_KEYBOARD, pEvent, NULL);
 	__xuiCodeEditSetError(pData, (iRet == XUI_OK) ? "" : "CodeEdit text insert failed");
 	if ( iRet == XUI_OK && bInlineCompletion ) {
 		(void)__xuiCodeEditInlineCompletionConsume(pData, sText, iTextSize);
@@ -4263,16 +4277,21 @@ static int __xuiCodeEditInsertEventText(xui_widget pWidget, xui_code_edit_data_t
 	return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 }
 
-static int __xuiCodeEditCommitText(xui_widget pWidget, xui_code_edit_data_t* pData, const char* sText)
+static int __xuiCodeEditCommitText(xui_widget pWidget, xui_code_edit_data_t* pData, const char* sText,
+	const xui_code_range_t* pReplacement)
 {
 	int iRet;
 
 	if ( pWidget == NULL || pData == NULL || sText == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->bReadonly ) return XUI_ERROR_UNSUPPORTED;
 	if ( sText[0] == '\0' ) return XUI_OK;
+	xui_context pContext = pWidget->pContext;
+	xui_code_document pDocument = pData->pDocument;
 	iRet = __xuiCodeEditProcessTextInput(pWidget, pData, sText, (int)strlen(sText),
-		XUI_CODE_INPUT_SOURCE_IME, NULL);
-	__xuiCodeEditSetError(pData, (iRet == XUI_OK) ? "" : "CodeEdit text insert failed");
+		XUI_CODE_INPUT_SOURCE_IME, NULL, pReplacement);
+	if ( __xuiCodeEditAlive(pContext, pWidget, pData) && pData->pDocument == pDocument ) {
+		__xuiCodeEditSetError(pData, (iRet == XUI_OK) ? "" : "CodeEdit text insert failed");
+	}
 	return iRet;
 }
 
@@ -4346,24 +4365,12 @@ static int __xuiCodeEditImeComposition(xui_widget pWidget, xui_code_edit_data_t*
 		(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		return XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( pEvent->bCompositionReplacementRange ) {
-		__xuiCodeEditImeSetReplacementRange(pData, pEvent);
-		iRet = xuiCodeSelectionSetRange(pData->pSelection, pData->pDocument,
-			pData->iImeAnchorStart, pData->iImeAnchorEnd);
-		if ( iRet != XUI_OK ) {
-			__xuiCodeEditImeReset(pData);
-			return iRet;
-		}
-	} else if ( pData->bImeComposing ) {
-		iRet = xuiCodeSelectionSetRange(pData->pSelection, pData->pDocument,
-			pData->iImeAnchorStart, pData->iImeAnchorEnd);
-		if ( iRet != XUI_OK ) {
-			__xuiCodeEditImeReset(pData);
-			return iRet;
-		}
-	}
+	if ( pEvent->bCompositionReplacementRange ) __xuiCodeEditImeSetReplacementRange(pData, pEvent);
+	const xui_code_range_t tReplacement = {pData->iImeAnchorStart, pData->iImeAnchorEnd};
+	const int bHadPreedit = pData->bImeComposing;
 	__xuiCodeEditImeReset(pData);
-	iRet = __xuiCodeEditCommitText(pWidget, pData, pEvent->sText);
+	iRet = __xuiCodeEditCommitText(pWidget, pData, pEvent->sText,
+		(pEvent->bCompositionReplacementRange || bHadPreedit) ? &tReplacement : NULL);
 	if ( iRet != XUI_OK ) return iRet;
 	return XUI_EVENT_DISPATCH_STOP;
 }
@@ -5234,7 +5241,7 @@ static int __xuiCodeEditCommitCompletionCharacter(xui_widget pWidget,
 	iRet = __xuiCodeEditCommitCompletionInternal(pWidget, pData, iSelected);
 	if ( iRet == XUI_OK ) {
 		iRet = __xuiCodeEditProcessTextInput(pWidget, pData, sText,
-			(int)strlen(sText), XUI_CODE_INPUT_SOURCE_KEYBOARD, NULL);
+			(int)strlen(sText), XUI_CODE_INPUT_SOURCE_KEYBOARD, NULL, NULL);
 	}
 	iEndRet = xuiCodeDocumentEndEdit(pData->pDocument);
 	if ( iRet == XUI_OK ) iRet = iEndRet;
@@ -5283,7 +5290,7 @@ static int __xuiCodeEditCommitCompletionInternal(xui_widget pWidget, xui_code_ed
 		(void)__xuiCodeEditCancelCompletionInternal(pData);
 		(void)__xuiCodeEditInlineCompletionClearData(pData);
 		iRet = __xuiCodeEditProcessTextInput(pWidget, pData, sInsertText,
-			(int)strlen(sInsertText), XUI_CODE_INPUT_SOURCE_COMPLETION, NULL);
+			(int)strlen(sInsertText), XUI_CODE_INPUT_SOURCE_COMPLETION, NULL, NULL);
 	}
 	xrtFree(sInsertText);
 	if ( iRet == XUI_OK ) {
@@ -5991,21 +5998,22 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		return __xuiCodeEditInsertEventText(pWidget, pData, pEvent);
 	case XUI_EVENT_IME_COMPOSITION: {
 		const bool bHadPreedit = pData->bImeComposing != 0;
+		xui_code_document pDocument = pData->pDocument;
 		if ( !bHadPreedit && !pEvent->bCompositionActive && pEvent->iTextSize == 0 )
 			return XUI_EVENT_DISPATCH_STOP;
 		__xuiCodeEditCancelPointerHover(pData);
 		pData->tWrapNavigation.bActive = 0;
 		(void)__xuiCodeEditInlineCompletionClearData(pData);
 		iRet = __xuiCodeEditImeComposition(pWidget, pData, pEvent);
-		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return iRet;
+		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) || pData->pDocument != pDocument ) return iRet;
 		const bool bSucceeded = iRet == XUI_OK || iRet == XUI_EVENT_DISPATCH_STOP;
 		const bool bInterrupted = !bSucceeded && bHadPreedit && !pData->bImeComposing;
 		xerror* pError = NULL;
-		if ( bInterrupted ) {
-			/* Failed IME events do not get the normal candidate-rectangle refresh. */
-			pError = xrtTakeError();
+		if ( bHadPreedit && !pData->bImeComposing ) {
+			if ( bInterrupted ) pError = xrtTakeError();
 			(void)xuiInternalWidgetInvalidatePaintIfNeeded(pWidget);
-			if ( xuiGetFocusWidget(pContext) == pWidget ) (void)xuiInternalInputRefreshIme(pContext);
+			/* Failed IME events do not get the normal candidate-rectangle refresh. */
+			if ( bInterrupted && xuiGetFocusWidget(pContext) == pWidget ) (void)xuiInternalInputRefreshIme(pContext);
 		}
 		if ( (bSucceeded || bInterrupted) && __xuiCodeEditAlive(pContext, pWidget, pData) ) {
 			(void)xuiInternalEditEmitSized(pWidget, XUI_EDIT_EVENT_COMPOSITION_CHANGED,

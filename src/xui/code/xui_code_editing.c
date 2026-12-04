@@ -3,6 +3,7 @@
 #include "xui_internal.h"
 
 #include "xui_code_document_internal.h"
+#include "xui_code_editing_internal.h"
 
 #include <limits.h>
 #include <string.h>
@@ -194,10 +195,18 @@ static int __xuiCodeEditingWordRight(xui_code_document pDocument, int iOffset)
 		iLength, iOffset, XUI_INTERNAL_WORD_IDENTIFIER);
 }
 
-XUI_API int xuiCodeEditingInsertText(xui_code_document pDocument, xui_code_selection_model pSelection, const char* sText, int bReadonly)
+xui_code_range_t xuiInternalCodeEditingClampRange(xui_code_document pDocument, xui_code_range_t tRange)
 {
-	int iStart;
-	int iEnd;
+	tRange.iStart = __xuiCodeEditingClampOffset(pDocument, tRange.iStart);
+	tRange.iEnd = __xuiCodeEditingClampOffset(pDocument, tRange.iEnd);
+	if ( tRange.iEnd < tRange.iStart ) tRange.iEnd = tRange.iStart;
+	return tRange;
+}
+
+int xuiInternalCodeEditingInsertText(xui_code_document pDocument, xui_code_selection_model pSelection,
+	const char* sText, int bReadonly, const xui_code_range_t* pReplacement)
+{
+	xui_code_range_t tRange;
 	int iLength;
 	int iOldDocumentLength;
 	int iRet;
@@ -205,14 +214,23 @@ XUI_API int xuiCodeEditingInsertText(xui_code_document pDocument, xui_code_selec
 	iRet = __xuiCodeEditingWritable(pDocument, pSelection, bReadonly);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( sText == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiCodeEditingSelectionRange(pDocument, pSelection, &iStart, &iEnd);
-	if ( iRet != XUI_OK ) return iRet;
+	if ( pReplacement != NULL ) {
+		tRange = xuiInternalCodeEditingClampRange(pDocument, *pReplacement);
+	} else {
+		iRet = __xuiCodeEditingSelectionRange(pDocument, pSelection, &tRange.iStart, &tRange.iEnd);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	iOldDocumentLength = xuiCodeDocumentGetLength(pDocument);
-	iRet = xuiCodeDocumentReplace(pDocument, iStart, iEnd, sText);
+	iRet = xuiCodeDocumentReplace(pDocument, tRange.iStart, tRange.iEnd, sText);
 	if ( iRet != XUI_OK ) return iRet;
 	iLength = xuiCodeDocumentGetLength(pDocument) -
-		(iOldDocumentLength - (iEnd - iStart));
-	return xuiCodeSelectionGotoOffset(pSelection, pDocument, iStart + iLength, 0);
+		(iOldDocumentLength - (tRange.iEnd - tRange.iStart));
+	return xuiCodeSelectionGotoOffset(pSelection, pDocument, tRange.iStart + iLength, 0);
+}
+
+XUI_API int xuiCodeEditingInsertText(xui_code_document pDocument, xui_code_selection_model pSelection, const char* sText, int bReadonly)
+{
+	return xuiInternalCodeEditingInsertText(pDocument, pSelection, sText, bReadonly, NULL);
 }
 
 XUI_API int xuiCodeEditingDeleteBackward(xui_code_document pDocument, xui_code_selection_model pSelection, int bReadonly)
