@@ -7110,37 +7110,34 @@ static int __xuiCodeEditRenderFindResults(xui_proxy pProxy, xui_draw_context pDr
 
 static int __xuiCodeEditRenderInlineCompletion(xui_proxy pProxy, xui_draw_context pDraw, xui_font pFont,
 	xui_code_edit_data_t* pData, xui_rect_t tTextContent, xui_rect_t tCaret,
-	float fCaretLineY, float fTextOffsetY, float fColumnWidth, float fLineHeight, uint32_t iColor)
+	float fCaretLineY, float fInlineAnchorY, float fTextOffsetY, float fColumnWidth, float fLineHeight, uint32_t iColor)
 {
 	const char* sText;
-	int iLength;
 	int iStart;
 	int iEnd;
 	int iLine;
 	int iRet;
 	float fTextX;
-	float fTextY;
+	float fRowY;
 
-	if ( pData == NULL || !__xuiCodeEditInlineCompletionValid((xui_code_edit_data_t*)pData) ) return XUI_OK;
+	if ( !__xuiCodeEditInlineCompletionValid(pData) ) return XUI_OK;
 	sText = pData->sInlineCompletion;
-	iLength = (int)strlen(sText);
 	iStart = 0;
-	iLine = 0;
-	while ( iStart <= iLength ) {
+	for ( iLine = 0; sText[iStart] != '\0'; iLine++ ) {
+		/* The head stays inline. Additional rows follow the last wrap segment. */
+		fRowY = iLine == 0 ? fCaretLineY : fInlineAnchorY + (float)iLine * fLineHeight;
+		if ( fRowY >= tTextContent.fY + tTextContent.fH ) break;
 		iEnd = iStart;
-		while ( iEnd < iLength && sText[iEnd] != '\n' && sText[iEnd] != '\r' ) iEnd++;
-		fTextX = (iLine == 0) ? (tCaret.fX - 4.0f + pData->fScrollX) : tTextContent.fX;
-		fTextY = fCaretLineY + fTextOffsetY + (float)iLine * fLineHeight;
-		if ( fTextY > tTextContent.fY + tTextContent.fH ) break;
-		if ( iEnd > iStart ) {
+		while ( sText[iEnd] != '\0' && sText[iEnd] != '\n' && sText[iEnd] != '\r' ) iEnd++;
+		if ( iEnd > iStart && fRowY + fLineHeight > tTextContent.fY ) {
+			fTextX = iLine == 0 ? tCaret.fX - 4.0f + pData->fScrollX : tTextContent.fX;
 			iRet = __xuiCodeEditRenderLineTextVisual(pProxy, pDraw, pFont, pData, sText,
-				iStart, iStart, iEnd, fTextX, fTextY, fColumnWidth, fLineHeight, iColor);
+				iStart, iStart, iEnd, fTextX, fRowY + fTextOffsetY, fColumnWidth, fLineHeight, iColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		if ( iEnd >= iLength ) break;
-		if ( sText[iEnd] == '\r' && iEnd + 1 < iLength && sText[iEnd + 1] == '\n' ) iEnd++;
+		if ( sText[iEnd] == '\0' ) break;
+		if ( sText[iEnd] == '\r' && sText[iEnd + 1] == '\n' ) iEnd++;
 		iStart = iEnd + 1;
-		iLine++;
 	}
 	return XUI_OK;
 }
@@ -7833,7 +7830,6 @@ static int __xuiCodeEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 		for ( iSelectionIndex = 0; iSelectionIndex < iSelectionCount; iSelectionIndex++ ) {
 			int bCaretVisible;
 			int bInlineVisible;
-			int iInlineExtraRows;
 			int iCaretOffset;
 
 			memset(&tSelection, 0, sizeof(tSelection));
@@ -7869,11 +7865,17 @@ static int __xuiCodeEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 					fCaretHeight);
 			bCaretVisible = tCaret.fX >= tContent.fX && tCaret.fX <= tContent.fX + tContent.fW &&
 				tCaret.fY + tCaret.fH >= tContent.fY && tCaret.fY <= tContent.fY + tContent.fH;
-			iInlineExtraRows = 0;
-			bInlineVisible = iSelectionIndex == XUI_CODE_SELECTION_PRIMARY && !pData->bImeComposing &&
-				__xuiCodeEditInlineCompletionLayout(pData, NULL, NULL, &iInlineExtraRows) &&
-				fCaretLineY + (float)(iInlineExtraRows + 1) * fLineHeight >= tContent.fY &&
-				fCaretLineY <= tContent.fY + tContent.fH;
+			int iInlineAnchorRow, iInlineExtraRows;
+			float fInlineAnchorY = fCaretLineY;
+			bInlineVisible = 0;
+			if ( iSelectionIndex == XUI_CODE_SELECTION_PRIMARY && !pData->bImeComposing &&
+			     __xuiCodeEditInlineCompletionLayout(pData, NULL, &iInlineAnchorRow, &iInlineExtraRows) ) {
+				fInlineAnchorY = tContent.fY + 4.0f + (float)iInlineAnchorRow * fLineHeight - pData->fScrollY;
+				float fBodyBottom = tContent.fY + tContent.fH;
+				bInlineVisible = (fCaretLineY + fLineHeight > tContent.fY && fCaretLineY < fBodyBottom) ||
+					(fInlineAnchorY + (1.0f + (float)iInlineExtraRows) * fLineHeight > tContent.fY &&
+					 fInlineAnchorY + fLineHeight < fBodyBottom);
+			}
 			if ( bCaretVisible || bInlineVisible ) {
 				xui_rect_t tOldClip;
 				int bHadOldClip;
@@ -7884,7 +7886,7 @@ static int __xuiCodeEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 				if ( iRet != XUI_OK ) return iRet;
 				if ( bInlineVisible || (iSelectionIndex == XUI_CODE_SELECTION_PRIMARY && !pData->bImeComposing && bCaretVisible) ) {
 					iRet = __xuiCodeEditRenderInlineCompletion(pProxy, pDraw, pFont, pData, tTextContent, tCaret,
-						fCaretLineY, fTextOffsetY, fColumnWidth, fLineHeight, iInlineCompletionColor);
+						fCaretLineY, fInlineAnchorY, fTextOffsetY, fColumnWidth, fLineHeight, iInlineCompletionColor);
 				}
 				if ( bCaretVisible && iSelectionIndex == XUI_CODE_SELECTION_PRIMARY && pData->bImeComposing && pData->sImeComposition != NULL ) {
 					int iImeLength = (int)strlen(pData->sImeComposition);
