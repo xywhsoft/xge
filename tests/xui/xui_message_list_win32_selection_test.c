@@ -16,7 +16,8 @@ enum { LIST_TOP = 20, LIST_HEIGHT = 220, CLIP_TOP = 88, CLIP_HEIGHT = 90, REVEAL
 enum { COMMAND = WM_APP + 1 };
 enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND, DISABLE, ENABLE,
 	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL, PREPARE_NESTED, REPLACE_DOCUMENT, REPLACE_MERGED,
-	UPDATE, SELECT_FIRST, POINTER_FIRST, ROUND_TRIP_ROWS };
+	UPDATE, SELECT_FIRST, POINTER_FIRST, ROUND_TRIP_ROWS, SELECT_RICH,
+	SELECT_PLAIN_BODY, SELECT_RICH_BODY, SELECT_RICH_CELL };
 enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID, ROW_EVENTS };
 
 static xui_context context;
@@ -102,7 +103,13 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 			XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL));
 		return xuiMessageListSetSelected(list, row_count - 1);
 	case NO_ROW:
-		return xuiMessageListSetSelected(list, -1);
+		OK(xuiMessageListSetSelected(list, -1));
+		if (arg) {
+			char text[16] = {0};
+			REQUIRE(xuiMessageListGetSelectedText(list, text, sizeof(text)) == 7 &&
+				!strcmp(text, "essage"));
+		}
+		return XUI_OK;
 	case CHECK_CELL_TEXT: {
 		char text[32] = {0};
 		return xuiMessageListGetSelectedText(list, text, sizeof(text)) > 0 && !strcmp(text, "Item");
@@ -140,17 +147,43 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 		return xuiUpdate(context, 0.0f);
 	case SELECT_FIRST:
 		return xuiMessageListSetSelected(list, 0);
+	case SELECT_RICH:
+		return xuiMessageListSetSelected(list, 1);
+	case SELECT_PLAIN_BODY:
+	case SELECT_RICH_BODY:
+	case SELECT_RICH_CELL: {
+		int rich = command != SELECT_PLAIN_BODY;
+		int cell = command == SELECT_RICH_CELL;
+		uint64_t id = find_id(rich ? 3 : 1, cell ? XUI_ACCESSIBLE_ROLE_CELL :
+			rich ? XUI_ACCESSIBLE_ROLE_DOCUMENT : 0);
+		char text[32] = {0};
+		const char* expected = cell ? "Item" : rich ? "Before" : arg ? "essage" : "message";
+		OK(cell ? xuiWidgetPerformAccessibleAction(list, id, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL) :
+			xuiWidgetPerformAccessibleSelection(list, id, arg ? 1 : 0, rich ? 6 : 7));
+		REQUIRE(xuiMessageListGetSelected(list) == rich);
+		REQUIRE(xuiMessageListGetSelectedText(list, text, sizeof(text)) > 0 && !strcmp(text, expected));
+		return XUI_OK;
+	}
 	case POINTER_FIRST: {
 		OK(xuiMessageListSetScroll(list, 0));
 		xui_rect_t row = xuiMessageListGetNodeRect(list, 0);
 		xui_rect_t world = xuiWidgetGetWorldRect(list), content = xuiWidgetGetContentRect(list);
-		const int x = (int)(world.fX + content.fX + row.fX + 5);
-		const int y = (int)(world.fY + content.fY + row.fY + row.fH / 2);
+		float x = row.fX + 5, y = row.fY + row.fH / 2;
+		if (arg) {
+			xui_message_list_metrics_t metrics = {.iSize = sizeof(metrics)};
+			OK(xuiMessageListGetMetrics(list, &metrics));
+			xui_rect_t bubble = xuiMessageListGetBubbleRect(list, 0);
+			x = bubble.fX + metrics.fBubblePaddingX + 2;
+			y = bubble.fY + metrics.fBubblePaddingY + 2;
+		}
+		x += world.fX + content.fX;
+		y += world.fY + content.fY;
 		REQUIRE(xuiMessageListGetNodeAt(list, x, y) == 0);
 		OK(xuiInputPointerDown(context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
 		OK(xuiDispatchPendingEvents(context));
 		OK(xuiInputPointerUp(context, x, y, XUI_POINTER_BUTTON_LEFT, 0));
 		OK(xuiDispatchPendingEvents(context));
+		if (arg) REQUIRE(xuiMessageListGetSelectedText(list, NULL, 0) == 0);
 		return xuiMessageListGetSelected(list) == 0 ? XUI_OK : XUI_ERROR_INVALID_STATE;
 	}
 	case ROUND_TRIP_ROWS:
@@ -621,7 +654,8 @@ static void check_dense_grid(HWND window, IUIAutomation* client, IUIAutomationEl
 	IUIAutomationTreeWalker_Release(walker);
 }
 
-enum { LIST_INVALIDATED, FIRST_SELECTED, TAIL_SELECTED, FIRST_REMOVED, TAIL_REMOVED, OTHER_EVENT, EVENT_COUNT };
+enum { LIST_INVALIDATED, FIRST_SELECTED, TAIL_SELECTED, FIRST_REMOVED, TAIL_REMOVED, RICH_SELECTED,
+	OTHER_EVENT, EVENT_COUNT };
 static LONG row_events[EVENT_COUNT];
 static LONG row_event_refs = 1;
 static ULONG STDMETHODCALLTYPE events_add_ref(IUIAutomationEventHandler* handler)
@@ -647,6 +681,7 @@ static HRESULT STDMETHODCALLTYPE events_receive(IUIAutomationEventHandler* handl
 		if (id == UIA_SelectionItem_ElementSelectedEventId) {
 			if (!wcscmp(name, L"Plain message")) index = FIRST_SELECTED;
 			if (!wcscmp(name, L"Tail message")) index = TAIL_SELECTED;
+			if (!wcscmp(name, L"Embedded document")) index = RICH_SELECTED;
 		}
 		if (id == UIA_SelectionItem_ElementRemovedFromSelectionEventId) {
 			if (!wcscmp(name, L"Plain message")) index = FIRST_REMOVED;
@@ -664,11 +699,19 @@ static void check_row_events(HWND window, IUIAutomation* client, IUIAutomationEl
 {
 	static const EVENTID ids[] = {UIA_Selection_InvalidatedEventId, UIA_SelectionItem_ElementSelectedEventId,
 		UIA_SelectionItem_ElementRemovedFromSelectionEventId};
-	const struct { const char* name; int command; int item; int invalidated; } steps[] = {
-		{"first", SELECT_FIRST, FIRST_SELECTED, 1}, {"tail via UIA", -1, TAIL_SELECTED, 1},
-		{"clear tail", NO_ROW, TAIL_REMOVED, 1}, {"pointer first", POINTER_FIRST, FIRST_SELECTED, 1},
-		{"same row", SELECT_FIRST, -1, 0}, {"coalesced round trip", ROUND_TRIP_ROWS, -1, 1},
-		{"clear first", NO_ROW, FIRST_REMOVED, 1}
+	const struct { const char* name; int command; int item; int invalidated; LPARAM arg; } steps[] = {
+		{"first", SELECT_FIRST, FIRST_SELECTED, 1, 0}, {"tail via UIA", -1, TAIL_SELECTED, 1, 0},
+		{"clear tail", NO_ROW, TAIL_REMOVED, 1, 0}, {"pointer first", POINTER_FIRST, FIRST_SELECTED, 1, 0},
+		{"same row", SELECT_FIRST, -1, 0, 0}, {"same pointer", POINTER_FIRST, -1, 0, 0},
+		{"plain body", SELECT_PLAIN_BODY, -1, 1, 0}, {"same plain body", SELECT_PLAIN_BODY, -1, 0, 0},
+		{"change plain body", SELECT_PLAIN_BODY, -1, 1, 1},
+		{"collapse plain body", POINTER_FIRST, -1, 1, 1}, {"same body click", POINTER_FIRST, -1, 0, 1},
+		{"restore plain body", SELECT_PLAIN_BODY, -1, 1, 1},
+		{"coalesced round trip", ROUND_TRIP_ROWS, -1, 1, 0},
+		{"clear first with retained highlight", NO_ROW, FIRST_REMOVED, 1, 1},
+		{"rich row", SELECT_RICH, RICH_SELECTED, 1, 0},
+		{"rich body", SELECT_RICH_BODY, -1, 1, 0}, {"same rich body", SELECT_RICH_BODY, -1, 0, 0},
+		{"rich cell", SELECT_RICH_CELL, -1, 1, 0}, {"same rich cell", SELECT_RICH_CELL, -1, 0, 0}
 	};
 	IUIAutomationCacheRequest* cache = NULL;
 	IUIAutomationElement* tail = find_named(client, view, L"Tail message");
@@ -683,7 +726,7 @@ static void check_row_events(HWND window, IUIAutomation* client, IUIAutomationEl
 		LONG before[EVENT_COUNT], delta[EVENT_COUNT];
 		for (int j = 0; j < EVENT_COUNT; ++j) before[j] = InterlockedCompareExchange(&row_events[j], 0, 0);
 		if (steps[i].command < 0) HR(IUIAutomationSelectionItemPattern_Select(tail_item));
-		else OK(SendMessageW(window, COMMAND, steps[i].command, 0));
+		else OK(SendMessageW(window, COMMAND, steps[i].command, steps[i].arg));
 		OK(SendMessageW(window, COMMAND, UPDATE, 0));
 		ULONGLONG started = GetTickCount64();
 		while (steps[i].invalidated && GetTickCount64() - started < 1300 &&
@@ -692,8 +735,9 @@ static void check_row_events(HWND window, IUIAutomation* client, IUIAutomationEl
 			Sleep(10);
 		Sleep(100);
 		for (int j = 0; j < EVENT_COUNT; ++j) delta[j] = InterlockedCompareExchange(&row_events[j], 0, 0) - before[j];
-		printf("Row event %s: root=%ld first=%ld tail=%ld removed=%ld/%ld other=%ld\n", steps[i].name,
-			delta[LIST_INVALIDATED], delta[FIRST_SELECTED], delta[TAIL_SELECTED], delta[FIRST_REMOVED], delta[TAIL_REMOVED], delta[OTHER_EVENT]);
+		printf("Row event %s: root=%ld first=%ld tail=%ld removed=%ld/%ld rich=%ld other=%ld\n", steps[i].name,
+			delta[LIST_INVALIDATED], delta[FIRST_SELECTED], delta[TAIL_SELECTED], delta[FIRST_REMOVED],
+			delta[TAIL_REMOVED], delta[RICH_SELECTED], delta[OTHER_EVENT]);
 		CHECK(delta[LIST_INVALIDATED] == steps[i].invalidated);
 		for (int j = 1; j < EVENT_COUNT; ++j) CHECK(delta[j] == (j == steps[i].item));
 	}
