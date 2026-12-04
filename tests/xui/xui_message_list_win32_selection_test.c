@@ -18,7 +18,8 @@ enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND
 	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL, PREPARE_NESTED, REPLACE_DOCUMENT, REPLACE_MERGED,
 	UPDATE, SELECT_FIRST, POINTER_FIRST, ROUND_TRIP_ROWS, SELECT_RICH,
 	SELECT_PLAIN_BODY, SELECT_RICH_BODY, SELECT_RICH_CELL, RESIZE_OBJECT, HIT_OBJECT,
-	PREPARE_OBJECT_REVEAL, OBJECT_SCROLL_STATE, CLIP_OBJECT, REPLACE_OBJECT, HIDE_OUTER_VIEWPORT };
+	PREPARE_OBJECT_REVEAL, OBJECT_SCROLL_STATE, CLIP_OBJECT, REPLACE_OBJECT, HIDE_OUTER_VIEWPORT,
+	PREPARE_LIMITED_OBJECT };
 enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID, ROW_EVENTS, OBJECT_BOUNDS };
 
 static xui_context context;
@@ -260,6 +261,14 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 	case HIDE_OUTER_VIEWPORT:
 		OK(xuiWidgetSetRect(outer, (xui_rect_t){WIDTH, 15, WIDTH, 82}));
 		return xuiLayout(context);
+	case PREPARE_LIMITED_OBJECT:
+		OK(xuiWidgetSetRect(outer, (xui_rect_t){WIDTH - 32, 15, WIDTH, 82}));
+		OK(xuiScrollViewSetContentSize(inner, arg == 1 ? 660 : 320, 480));
+		OK(xuiScrollViewSetContentSize(outer, arg == 2 ? 665 : WIDTH - 12, 480));
+		OK(xuiLayout(context));
+		OK(xuiScrollViewSetOffset(outer, arg == 2 ? 31 : 0, 0));
+		OK(xuiScrollViewSetOffset(inner, arg == 1 ? 53 : 0, 0));
+		return xuiMessageListScrollToEnd(list);
 	case PREPARE_NESTED:
 		OK(xuiScrollViewSetOffset(outer, 0, arg ? 480 : 0));
 		OK(xuiScrollViewSetOffset(inner, 0, arg ? 480 : 0));
@@ -444,6 +453,30 @@ static void check_nested_reveal(HWND window, IUIAutomation* client, IUIAutomatio
 	printf("Nested image behind entirely clipped viewport: hr=%08lx, offsets unchanged=%d\n",
 		(unsigned long)result, same_offsets);
 	CHECK(result == (HRESULT)UIA_E_NOTSUPPORTED && same_offsets);
+
+	static const char* travel[] = {"insufficient", "inner", "outer"};
+	for (int scenario = 0; scenario < 3; ++scenario) {
+		OK(SendMessageW(window, COMMAND, PREPARE_LIMITED_OBJECT, scenario));
+		/* The outside viewport has a visible strip even though the target starts offscreen. */
+		HR(IUIAutomationElement_get_CurrentIsOffscreen(image, &offscreen));
+		REQUIRE(offscreen);
+		OK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 0));
+		result = IUIAutomationScrollItemPattern_ScrollIntoView(scroll);
+		HR(IUIAutomationElement_get_CurrentIsOffscreen(image, &offscreen));
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(image, &bounds));
+		same_offsets = (int)SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 1);
+		printf("Nested sliver with %s horizontal travel: hr=%08lx offscreen=%d width=%ld, offsets unchanged=%d\n",
+			travel[scenario], (unsigned long)result, offscreen,
+			bounds.right - bounds.left, same_offsets);
+		if (!scenario) CHECK(result == (HRESULT)UIA_E_NOTSUPPORTED && offscreen && same_offsets);
+		else {
+			CHECK(result == S_OK && !offscreen && bounds.right - bounds.left == 32);
+			OK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 0));
+			HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+			HR(IUIAutomationElement_get_CurrentBoundingRectangle(image, &repeated));
+			CHECK(EqualRect(&bounds, &repeated) && SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 1));
+		}
+	}
 	IUIAutomationScrollItemPattern_Release(scroll);
 	IUIAutomationElement_Release(image);
 }

@@ -2694,15 +2694,136 @@ static int __xuiMessageObjectCanReachClip(const xui_message_list_data_t* pData,
 }
 
 
+#if XUI_ENABLE_SCROLL_VIEW
+typedef struct xui_message_reveal_stage_t {
+	xui_widget pHost;
+	xui_rect_t tAllowed;
+	float fScrollX, fScrollY, fMaxX, fMaxY;
+} xui_message_reveal_stage_t;
+
+static int __xuiMessageRevealObjectPlan(xui_widget pWidget, xui_widget_type pScrollType,
+	xui_widget pHost, xui_rect_t tContent, xui_message_reveal_stage_t* arrStages, size_t iCount)
+{
+	arrStages[0].tAllowed = __xuiMessageClipBeforeScroll(pWidget, xuiScrollViewGetContentWidget(pHost), tContent);
+	for ( size_t i = 1; i < iCount; ++i ) {
+		xui_message_reveal_stage_t* stage = &arrStages[i];
+		xui_scroll_model_t model = {.iSize = sizeof(model)};
+		xui_widget pViewport = xuiScrollViewGetViewportWidget(pHost);
+		xui_widget pNext = __xuiMessageScrollParent(pHost, pScrollType);
+		if ( pViewport == NULL ) return XUI_ERROR_BUSY;
+		stage->pHost = pHost;
+		stage->tAllowed = __xuiMessageRevealViewport(pHost, pViewport, pNext);
+		int iRet = xuiScrollViewGetScrollSnapshot(pHost, &model);
+		if ( iRet != XUI_OK ) return iRet;
+		iRet = xuiScrollModelGetMaxOffset(&model, &stage->fMaxX, &stage->fMaxY);
+		if ( iRet != XUI_OK ) return iRet;
+		stage->fScrollX = model.fScrollX;
+		stage->fScrollY = model.fScrollY;
+		pHost = pNext;
+	}
+	/* Pull each outer clip back through that host's full offset range. The resulting
+	 * inner target is both paintable locally and reachable from the next viewport. */
+	for ( size_t i = iCount - 1; i > 0; --i ) {
+		const xui_message_reveal_stage_t* stage = &arrStages[i];
+		xui_rect_t rect = stage->tAllowed;
+		if ( rect.fW <= 0 || rect.fH <= 0 ) return XUI_ERROR_UNSUPPORTED;
+		rect.fX -= stage->fScrollX;
+		rect.fY -= stage->fScrollY;
+		rect.fW += stage->fMaxX;
+		rect.fH += stage->fMaxY;
+		arrStages[i - 1].tAllowed = xuiInternalRectIntersect(arrStages[i - 1].tAllowed, rect);
+	}
+	return XUI_OK;
+}
+
+static int __xuiMessageRevealInScrollViews(xui_widget pWidget, xui_message_list_data_t* pData,
+	xui_doc_rect_t tTarget, enum xui_message_reveal_mode eMode, xui_widget_type pScrollType,
+	xui_widget pHost, const xui_message_reveal_stage_t* stages, size_t stageCount)
+{
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	const int bKeyboard = eMode == XUI_MESSAGE_REVEAL_KEYBOARD || eMode == XUI_MESSAGE_REVEAL_KEYBOARD_END;
+	xui_rect_t tLocal = xuiWidgetGetContentRect(pWidget);
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	xui_rect_t tContent = {tWorld.fX + tLocal.fX, tWorld.fY + tLocal.fY, tLocal.fW, tLocal.fH};
+	xui_rect_t tVisible;
+	xui_rect_t tRect;
+	xui_rect_t tClip;
+	int iChange = pData->iChangeCount;
+	int iSelect = pData->iSelectCount;
+	xui_widget pFocus = bKeyboard ? xuiGetFocusWidget(pContext) : NULL;
+	int iRet;
+	tClip = __xuiMessageClipBeforeScroll(pWidget, xuiScrollViewGetContentWidget(pHost), tContent);
+	if ( stages ) {
+		tClip = xuiInternalRectIntersect(tClip, stages[0].tAllowed);
+		if ( !__xuiMessageObjectCanReachClip(pData, tTarget, tContent, tClip) )
+			return XUI_ERROR_UNSUPPORTED;
+	} else if ( tClip.fW <= 0 || tClip.fH <= 0 ) return XUI_OK;
+	float fOffsetY = eMode == XUI_MESSAGE_REVEAL_KEYBOARD_END ? pData->fScrollY :
+		__xuiMessageRevealOffset(pData->fScrollY, (float)tTarget.y + tContent.fY - tClip.fY,
+			(float)(tTarget.y + tTarget.height) + tContent.fY - (tClip.fY + tClip.fH));
+	iRet = fOffsetY == pData->fScrollY ? XUI_OK : xuiMessageListSetScroll(pWidget, fOffsetY);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiMessageListAlive(pContext, pWidget, pData) || pData->iChangeCount != iChange ||
+	     (bKeyboard && (pData->iSelectCount != iSelect || xuiGetFocusWidget(pContext) != pFocus)) )
+		return XUI_ERROR_BUSY;
+	fOffsetY = pData->fScrollY;
+	size_t i = 1;
+	for ( ; pHost != NULL; ++i ) {
+		if ( stages && (i >= stageCount || pHost != stages[i].pHost) ) return XUI_ERROR_BUSY;
+		xui_widget pSpace = xuiScrollViewGetContentWidget(pHost);
+		xui_widget pViewport = xuiWidgetGetParent(pSpace);
+		xui_widget pNext = __xuiMessageScrollParent(pHost, pScrollType);
+		float fX, fY, fNewX, fNewY;
+		if ( pViewport == NULL || !__xuiMessageInside(pWidget, pSpace) ) return XUI_ERROR_BUSY;
+		tVisible = __xuiMessageRevealViewport(pHost, pViewport, pNext);
+		if ( stages ) tVisible = xuiInternalRectIntersect(tVisible, stages[i].tAllowed);
+		/* Recompute the target after each inner viewport has moved. */
+		tWorld = xuiWidgetGetWorldRect(pWidget);
+		tContent.fX = tWorld.fX + tLocal.fX;
+		tContent.fY = tWorld.fY + tLocal.fY;
+		tRect = __xuiMessageRevealWorldRect(tContent, tTarget, fOffsetY);
+		tRect = __xuiMessageClipBeforeScroll(pWidget, pSpace, xuiInternalRectIntersect(tRect, tContent));
+		if ( tRect.fW <= 0 || tRect.fH <= 0 || tVisible.fW <= 0 || tVisible.fH <= 0 )
+			return stages ? XUI_ERROR_BUSY : XUI_OK;
+		iRet = xuiScrollViewGetOffset(pHost, &fX, &fY);
+		if ( iRet != XUI_OK ) return iRet;
+		fNewX = bKeyboard ? fX : __xuiMessageRevealAxis(fX, tRect.fX, tRect.fW, tVisible.fX, tVisible.fW);
+		fNewY = __xuiMessageRevealAxis(fY, tRect.fY, tRect.fH, tVisible.fY, tVisible.fH);
+		if ( fNewX != fX || fNewY != fY ) {
+			iRet = xuiScrollViewSetOffset(pHost, fNewX, fNewY);
+			if ( iRet != XUI_OK ) return iRet;
+			/* ScrollView may call application code before returning. */
+			if ( !__xuiMessageListAlive(pContext, pWidget, pData) ||
+			     pData->iChangeCount != iChange || pData->fScrollY != fOffsetY ||
+			     (bKeyboard && (pData->iSelectCount != iSelect || xuiGetFocusWidget(pContext) != pFocus)) ||
+			     !xuiInternalAccessibilityCanAct(pWidget) || !__xuiMessageInside(pWidget, pSpace) )
+				return XUI_ERROR_BUSY;
+			tClip = xuiWidgetGetContentRect(pWidget);
+			if ( tClip.fX != tLocal.fX || tClip.fY != tLocal.fY || tClip.fW != tLocal.fW || tClip.fH != tLocal.fH ||
+			     __xuiMessageScrollParent(pHost, pScrollType) != pNext ) return XUI_ERROR_BUSY;
+		}
+		pHost = pNext;
+	}
+	if ( stages ) {
+		if ( i != stageCount ) return XUI_ERROR_BUSY;
+		tWorld = xuiWidgetGetWorldRect(pWidget);
+		tContent.fX = tWorld.fX + tLocal.fX;
+		tContent.fY = tWorld.fY + tLocal.fY;
+		tVisible = __xuiMessageVisibleContent(pWidget, tWorld, tLocal);
+		tRect = xuiInternalRectIntersect(tVisible, __xuiMessageRevealWorldRect(tContent, tTarget, fOffsetY));
+		if ( tRect.fW <= 0 || tRect.fH <= 0 ) return XUI_ERROR_BUSY;
+	}
+	return XUI_OK;
+}
+#endif
+
 static int __xuiMessageReveal(xui_widget pWidget, xui_message_list_data_t* pData,
 	xui_doc_rect_t tTarget, enum xui_message_reveal_mode eMode)
 {
 	float fOffsetY;
 	const int bObject = eMode == XUI_MESSAGE_REVEAL_ACCESSIBLE_OBJECT;
 #if XUI_ENABLE_SCROLL_VIEW
-	xui_context pContext = xuiWidgetGetContext(pWidget);
-	const int bKeyboard = eMode == XUI_MESSAGE_REVEAL_KEYBOARD || eMode == XUI_MESSAGE_REVEAL_KEYBOARD_END;
-	xui_widget_type pScrollType = xuiWidgetFindType(pContext, "scrollview");
+	xui_widget_type pScrollType = xuiWidgetFindType(xuiWidgetGetContext(pWidget), "scrollview");
 	xui_widget pHost = __xuiMessageScrollParent(pWidget, pScrollType);
 	if ( pHost != NULL ) {
 		xui_rect_t tLocal = xuiWidgetGetContentRect(pWidget);
@@ -2710,71 +2831,27 @@ static int __xuiMessageReveal(xui_widget pWidget, xui_message_list_data_t* pData
 		xui_rect_t tContent = {tWorld.fX + tLocal.fX, tWorld.fY + tLocal.fY, tLocal.fW, tLocal.fH};
 		xui_rect_t tVisible = __xuiMessageVisibleContent(pWidget, tWorld, tLocal);
 		xui_rect_t tRect = __xuiMessageRevealWorldRect(tContent, tTarget, pData->fScrollY);
-		xui_rect_t tClip;
-		int iChange = pData->iChangeCount;
-		int iSelect = pData->iSelectCount;
-		xui_widget pFocus = bKeyboard ? xuiGetFocusWidget(pContext) : NULL;
-		int iRet;
+		const int bKeyboard = eMode == XUI_MESSAGE_REVEAL_KEYBOARD || eMode == XUI_MESSAGE_REVEAL_KEYBOARD_END;
 		/* A short outer viewport can already sit entirely within a large target. */
 		if ( tVisible.fW > 0 && tVisible.fH > 0 && tRect.fW > 0 && tRect.fH > 0 &&
 		     (bKeyboard || __xuiMessageRevealAxis(0, tRect.fX, tRect.fW, tVisible.fX, tVisible.fW) == 0) &&
 		     __xuiMessageRevealAxis(0, tRect.fY, tRect.fH, tVisible.fY, tVisible.fH) == 0 ) return XUI_OK;
-		tClip = __xuiMessageClipBeforeScroll(pWidget, xuiScrollViewGetContentWidget(pHost), tContent);
-		if ( bObject ) {
-			if ( !__xuiMessageObjectCanReachClip(pData, tTarget, tContent, tClip) )
-				return XUI_ERROR_UNSUPPORTED;
-			/* A fixed clip can hide an entire viewport, regardless of its offset. */
-			for ( xui_widget pScan = pHost, pNext; pScan != NULL; pScan = pNext ) {
-				xui_widget pViewport = xuiWidgetGetParent(xuiScrollViewGetContentWidget(pScan));
-				if ( pViewport == NULL ) return XUI_ERROR_BUSY;
-				pNext = __xuiMessageScrollParent(pScan, pScrollType);
-				tVisible = __xuiMessageRevealViewport(pScan, pViewport, pNext);
-				if ( tVisible.fW <= 0 || tVisible.fH <= 0 ) return XUI_ERROR_UNSUPPORTED;
-			}
-		} else if ( tClip.fW <= 0 || tClip.fH <= 0 ) return XUI_OK;
-		fOffsetY = eMode == XUI_MESSAGE_REVEAL_KEYBOARD_END ? pData->fScrollY :
-			__xuiMessageRevealOffset(pData->fScrollY, (float)tTarget.y + tContent.fY - tClip.fY,
-				(float)(tTarget.y + tTarget.height) + tContent.fY - (tClip.fY + tClip.fH));
-		iRet = fOffsetY == pData->fScrollY ? XUI_OK : xuiMessageListSetScroll(pWidget, fOffsetY);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiMessageListAlive(pContext, pWidget, pData) || pData->iChangeCount != iChange ||
-		     (bKeyboard && (pData->iSelectCount != iSelect || xuiGetFocusWidget(pContext) != pFocus)) )
-			return XUI_ERROR_BUSY;
-		fOffsetY = pData->fScrollY;
-		while ( pHost != NULL ) {
-			xui_widget pSpace = xuiScrollViewGetContentWidget(pHost);
-			xui_widget pViewport = xuiWidgetGetParent(pSpace);
-			xui_widget pNext = __xuiMessageScrollParent(pHost, pScrollType);
-			float fX, fY, fNewX, fNewY;
-			if ( pViewport == NULL || !__xuiMessageInside(pWidget, pSpace) ) return XUI_ERROR_BUSY;
-			tVisible = __xuiMessageRevealViewport(pHost, pViewport, pNext);
-			/* Recompute the target after each inner viewport has moved. */
-			tWorld = xuiWidgetGetWorldRect(pWidget);
-			tContent.fX = tWorld.fX + tLocal.fX;
-			tContent.fY = tWorld.fY + tLocal.fY;
-			tRect = __xuiMessageRevealWorldRect(tContent, tTarget, fOffsetY);
-			tRect = __xuiMessageClipBeforeScroll(pWidget, pSpace, xuiInternalRectIntersect(tRect, tContent));
-			if ( tRect.fW <= 0 || tRect.fH <= 0 || tVisible.fW <= 0 || tVisible.fH <= 0 ) return XUI_OK;
-			iRet = xuiScrollViewGetOffset(pHost, &fX, &fY);
-			if ( iRet != XUI_OK ) return iRet;
-			fNewX = bKeyboard ? fX : __xuiMessageRevealAxis(fX, tRect.fX, tRect.fW, tVisible.fX, tVisible.fW);
-			fNewY = __xuiMessageRevealAxis(fY, tRect.fY, tRect.fH, tVisible.fY, tVisible.fH);
-			if ( fNewX != fX || fNewY != fY ) {
-				iRet = xuiScrollViewSetOffset(pHost, fNewX, fNewY);
-				if ( iRet != XUI_OK ) return iRet;
-				/* ScrollView may call application code before returning. */
-				if ( !__xuiMessageListAlive(pContext, pWidget, pData) ||
-				     pData->iChangeCount != iChange || pData->fScrollY != fOffsetY ||
-				     (bKeyboard && (pData->iSelectCount != iSelect || xuiGetFocusWidget(pContext) != pFocus)) ||
-				     !xuiInternalAccessibilityCanAct(pWidget) || !__xuiMessageInside(pWidget, pSpace) )
-					return XUI_ERROR_BUSY;
-				tClip = xuiWidgetGetContentRect(pWidget);
-				if ( tClip.fX != tLocal.fX || tClip.fY != tLocal.fY || tClip.fW != tLocal.fW || tClip.fH != tLocal.fH ||
-				     __xuiMessageScrollParent(pHost, pScrollType) != pNext ) return XUI_ERROR_BUSY;
-			}
-			pHost = pNext;
+		if ( !bObject )
+			return __xuiMessageRevealInScrollViews(pWidget, pData, tTarget, eMode, pScrollType, pHost, NULL, 0);
+		xui_message_reveal_stage_t local[8];
+		xui_message_reveal_stage_t* stages = local;
+		size_t count = 1;
+		for ( xui_widget scan = pHost; scan; scan = __xuiMessageScrollParent(scan, pScrollType) ) ++count;
+		if ( count > sizeof(local) / sizeof(local[0]) ) {
+			if ( count > SIZE_MAX / sizeof(*stages) ) return XUI_ERROR_OUT_OF_MEMORY;
+			stages = (xui_message_reveal_stage_t*)xrtMalloc(count * sizeof(*stages));
+			if ( stages == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
 		}
-		return XUI_OK;
+		int result = __xuiMessageRevealObjectPlan(pWidget, pScrollType, pHost, tContent, stages, count);
+		if ( result == XUI_OK )
+			result = __xuiMessageRevealInScrollViews(pWidget, pData, tTarget, eMode, pScrollType, pHost, stages, count);
+		if ( stages != local ) xrtFree(stages);
+		return result;
 	}
 #endif
 	if ( eMode == XUI_MESSAGE_REVEAL_KEYBOARD_END ) return XUI_OK;
