@@ -495,7 +495,7 @@ static native_node* provider_at(native_bridge* b, xui_widget w, uint64_t id, int
 static native_node* widget_root(native_bridge* b, xui_widget w)
 {
     xui_accessible_node_t a = {0}; a.iSize = sizeof(a);
-    if (!w || xuiWidgetGetAccessibleNode(w, 0, &a) != XUI_OK) return NULL;
+    if (!w || xuiInternalAccessibilityGetMetadata(w, 0, &a) != XUI_OK) return NULL;
     native_node* n = provider_at(b, w, a.iId, 0);
 #if XUI_ENABLE_MENU
     if (n) track_menu_geometry(n, &a);
@@ -1260,7 +1260,7 @@ static void track_menu_geometry(native_node* node, const xui_accessible_node_t* 
 static HRESULT node_bounds(native_node* n, struct UiaRect* out)
 {
     xui_accessible_node_t source;
-    HRESULT hr = read_node(n, &source);
+    HRESULT hr = read_node_metadata(n, &source);
     if (FAILED(hr)) return hr;
 #if XUI_ENABLE_MENU
     track_menu_geometry(n, &source);

@@ -23,4 +23,6 @@ if errorlevel 1 exit /b 1
 "%TEST%" --code-edit-wrap
 if errorlevel 1 exit /b 1
 "%TEST%" --code-edit-bounded
+if errorlevel 1 exit /b 1
+"%TEST%" --code-edit-bounded-remote
 exit /b %errorlevel%

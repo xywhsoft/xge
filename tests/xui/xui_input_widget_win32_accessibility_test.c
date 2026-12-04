@@ -38,7 +38,7 @@ static xui_surface target;
 static const char long_text[] = "Head-marker "
 	"0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 Tail-marker";
 static int checks, failures, require_password_events, require_text_pattern, audit_code_edit, audit_code_wrap;
-static int audit_code_bounded;
+static int audit_code_bounded, audit_code_remote;
 static xallocationbudget* range_budget;
 static xallocationscope range_budget_scope;
 static const char wrap_sample[] = "first\nalpha beta gamma delta epsilon zeta eta theta\nend";
@@ -966,6 +966,7 @@ static void check_code_wrap(HWND window, IUIAutomation* client, IUIAutomationEle
 
 static void check_code_bounded(HWND window, IUIAutomation* client, IUIAutomationElement* host)
 {
+	LRESULT size = audit_code_remote ? SendMessageW(window, AUDIT_CODE_BUDGET_START, 0, 0) : 0;
 	IUIAutomationElement* edit = find_input(client, host, L"Audit multiline edit");
 	IUIAutomationTextPattern *pattern = NULL, *again = NULL;
 	IUIAutomationTextRange* document = NULL;
@@ -973,7 +974,7 @@ static void check_code_bounded(HWND window, IUIAutomation* client, IUIAutomation
 	BOOL available = FALSE;
 	HR(IUIAutomationElement_GetCurrentPattern(edit, UIA_TextPatternId, (IUnknown**)&pattern));
 	REQUIRE(pattern);
-	LRESULT size = SendMessageW(window, AUDIT_CODE_BUDGET_START, 0, 0);
+	if (!audit_code_remote) size = SendMessageW(window, AUDIT_CODE_BUDGET_START, 0, 0);
 	REQUIRE(size > 8 * 1024 * 1024 - 100);
 	HR(IUIAutomationTextPattern_get_DocumentRange(pattern, &document));
 	REQUIRE(document);
@@ -997,6 +998,21 @@ static void check_code_bounded(HWND window, IUIAutomation* client, IUIAutomation
 		available = supported.vt == VT_BOOL && supported.boolVal == VARIANT_TRUE;
 	VariantClear(&supported);
 	CHECK(available);
+	if (audit_code_remote) {
+		for (int i = 0; i < 12; ++i) {
+			IUIAutomationElement* discovered = find_input(client, host, L"Audit multiline edit");
+			RECT bounds;
+			BOOL equal = FALSE;
+			CHECK(SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(discovered, &bounds)) &&
+				bounds.left < bounds.right && bounds.top < bounds.bottom &&
+				SUCCEEDED(IUIAutomation_CompareElements(client, edit, discovered, &equal)) && equal);
+			IUIAutomationElement_Release(discovered);
+			BSTR prefix = NULL;
+			CHECK(SUCCEEDED(IUIAutomationTextRange_GetText(document, 5, &prefix)) &&
+				prefix && !wcscmp(prefix, wanted[5]));
+			SysFreeString(prefix);
+		}
+	}
 	CHECK(SendMessageW(window, AUDIT_CODE_BUDGET_STOP, 0, 0) == 0);
 	IUIAutomationValuePattern* value = NULL;
 	BSTR full = NULL;
@@ -1182,7 +1198,7 @@ int main(int argc, char** argv)
 {
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.Input.UIA.Probe"};
-	HDESK original = GetThreadDesktop(GetCurrentThreadId()), desktop;
+	HDESK original = GetThreadDesktop(GetCurrentThreadId()), desktop = NULL;
 	wchar_t desktop_name[64];
 	xui_test_proxy_state_t proxy;
 	xui_font font = NULL;
@@ -1192,22 +1208,40 @@ int main(int argc, char** argv)
 	DWORD started, result;
 	MSG message;
 
+	setvbuf(stdout, NULL, _IONBF, 0);
+	if (argc == 3 && !strcmp(argv[1], "--code-edit-bounded-client")) {
+		window = (HWND)(UINT_PTR)strtoull(argv[2], NULL, 10);
+		DWORD owner;
+		REQUIRE(GetWindowThreadProcessId(window, &owner) && owner != GetCurrentProcessId());
+		printf("Bounded CodeEdit provider=%lu client=%lu\n", owner, GetCurrentProcessId());
+		audit_code_edit = audit_code_bounded = audit_code_remote = 1;
+		DWORD client_status = client_thread(window);
+		printf("Remote bounded CodeEdit UIA: %d checks, %d failures\n", checks, failures);
+		return client_status || failures ? 1 : 0;
+	}
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--require-password-events")) require_password_events = 1;
 		else if (!strcmp(argv[i], "--require-text-pattern")) require_text_pattern = 1;
 		else if (!strcmp(argv[i], "--code-edit")) audit_code_edit = 1;
 		else if (!strcmp(argv[i], "--code-edit-wrap")) audit_code_edit = audit_code_wrap = 1;
 		else if (!strcmp(argv[i], "--code-edit-bounded")) audit_code_edit = audit_code_bounded = 1;
+		else if (!strcmp(argv[i], "--code-edit-bounded-remote")) audit_code_edit = audit_code_bounded = audit_code_remote = 1;
 		else REQUIRE(0);
 	}
-	swprintf(desktop_name, sizeof(desktop_name) / sizeof(desktop_name[0]), L"XUI-Input-UIA-%lu", GetCurrentProcessId());
-	desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
-	REQUIRE(desktop && SetThreadDesktop(desktop));
+	int x = 0, y = 0;
+	if (audit_code_remote) {
+		x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
+		y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+	} else {
+		swprintf(desktop_name, sizeof(desktop_name) / sizeof(desktop_name[0]), L"XUI-Input-UIA-%lu", GetCurrentProcessId());
+		desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
+		REQUIRE(desktop && SetThreadDesktop(desktop));
+	}
 	REQUIRE(ImmDisableIME(0));
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	REQUIRE(RegisterClassW(&wc));
-	window = CreateWindowW(wc.lpszClassName, L"Input UIA probe", WS_OVERLAPPEDWINDOW,
-		0, 0, 320, 220, NULL, NULL, wc.hInstance, NULL);
+	window = CreateWindowExW(audit_code_remote ? WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW : 0,
+		wc.lpszClassName, L"Input UIA probe", WS_OVERLAPPEDWINDOW, x, y, 320, 220, NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 
@@ -1242,14 +1276,33 @@ int main(int argc, char** argv)
 		(xui_rect_t){0, 0, SCROLL_VIEWPORT_WIDTH, SCROLL_VIEWPORT_HEIGHT}));
 
 	started = GetTickCount();
-	thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
+	if (audit_code_remote) {
+		wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
+		DWORD length = GetModuleFileNameW(NULL, executable, MAX_PATH);
+		REQUIRE(length && length < MAX_PATH);
+		REQUIRE(swprintf(command, MAX_PATH + 80, L"\"%ls\" --code-edit-bounded-client %llu", executable,
+			(unsigned long long)(UINT_PTR)window) > 0);
+		STARTUPINFOW startup = {.cb = sizeof(startup)};
+		PROCESS_INFORMATION child;
+		REQUIRE(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+		CloseHandle(child.hThread);
+		thread = child.hProcess;
+	} else {
+		thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
+	}
 	REQUIRE(thread);
 	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
-		REQUIRE(GetTickCount() - started < 15000);
+		if (audit_code_remote && (GetTickCount() - started >= 30000 || GetForegroundWindow() == window)) {
+			TerminateProcess(thread, 2);
+			REQUIRE(0 && "remote client timed out or the offscreen host activated");
+		}
+		REQUIRE(audit_code_remote || GetTickCount() - started < 15000);
 		(void)MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
-	REQUIRE(GetExitCodeThread(thread, &result) && !result);
+	if (audit_code_remote) {
+		REQUIRE(GetExitCodeProcess(thread, &result) && GetForegroundWindow() != window);
+	} else REQUIRE(GetExitCodeThread(thread, &result) && !result);
 	CloseHandle(thread);
 	xuiDestroy(context);
 	proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
@@ -1257,8 +1310,8 @@ int main(int argc, char** argv)
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
-	SetThreadDesktop(original);
-	CloseDesktop(desktop);
+	if (desktop) REQUIRE(SetThreadDesktop(original) && CloseDesktop(desktop));
+	if (audit_code_remote) return (int)result;
 	printf("%s UIA: %d checks, %d failures\n", audit_code_bounded ? "Bounded CodeEdit" : audit_code_wrap ? "Wrapped CodeEdit" :
 		audit_code_edit ? "CodeEdit" : "Input", checks, failures);
 	return failures != 0;
