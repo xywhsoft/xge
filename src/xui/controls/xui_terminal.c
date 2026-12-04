@@ -2011,7 +2011,13 @@ static int __xuiTerminalReflowMain(const xui_terminal_data_t* pData,
 	return XUI_OK;
 }
 
-static int __xuiTerminalResizeBuffers(xui_terminal_data_t* pData, int iColumns, int iRows)
+typedef struct xui_terminal_resize_rows_t {
+	int64_t iLostRows;
+	bool bExact;
+} xui_terminal_resize_rows_t;
+
+static int __xuiTerminalResizeBuffers(xui_terminal_data_t* pData, int iColumns, int iRows,
+	xui_terminal_resize_rows_t* pRowMap)
 {
 	xui_terminal_cell_t* pNewMain;
 	xui_terminal_cell_t* pNewAlt;
@@ -2043,6 +2049,7 @@ static int __xuiTerminalResizeBuffers(xui_terminal_data_t* pData, int iColumns, 
 	int iDropRows;
 	int iRet;
 
+	if ( pRowMap != NULL ) *pRowMap = (xui_terminal_resize_rows_t){.bExact = true};
 	if ( (pData == NULL) || (iColumns <= 0) || (iRows <= 0) || (iColumns > 1000) || (iRows > 1000) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -2112,15 +2119,31 @@ static int __xuiTerminalResizeBuffers(xui_terminal_data_t* pData, int iColumns, 
 		xrtFree(pOldDirtyRows);
 	}
 	pData->bHistoryViewDirty = 1;
-	(void)__xuiTerminalRebuildHistoryView(pData);
+	iRet = __xuiTerminalRebuildHistoryView(pData);
+	if ( pRowMap != NULL && iRet != XUI_OK ) pRowMap->bExact = false;
 	if ( (pOldMain != NULL) && (pOldAlt != NULL) && (iOldColumns > 0) && (iOldRows > 0) ) {
 		iDropRows = __xuiTerminalMax(0, tReflow.iRows - iRows);
 		for ( y = 0; y < iDropRows; ++y ) {
-			(void)__xuiTerminalPushScrollback(pData,
+			int iEvicted;
+			int iBeforeHistory = pData->iScrollbackCount;
+			if ( pRowMap != NULL && pRowMap->bExact && pData->iScrollbackCount > 0 ) {
+				const xui_terminal_history_view_row_t* pTail = __xuiTerminalHistoryViewAt(pData, pData->iScrollbackCount - 1);
+				/* A prior width reflow can leave an open, partial history row. */
+				if ( pTail->pLine->bOpen && pTail->iEnd - pTail->iStart < iColumns ) pRowMap->bExact = false;
+			}
+			iRet = __xuiTerminalPushScrollback(pData,
 				tReflow.pCells + y * iColumns, iColumns,
-				tReflow.pWrapped != NULL ? tReflow.pWrapped[y] != 0u : 0, NULL);
+				tReflow.pWrapped != NULL ? tReflow.pWrapped[y] != 0u : 0,
+				pRowMap != NULL ? &iEvicted : NULL);
+			if ( pRowMap != NULL ) {
+				pRowMap->iLostRows += iEvicted;
+				if ( iRet != XUI_OK || pData->bHistoryViewDirty ||
+				     (int64_t)pData->iScrollbackCount != (int64_t)iBeforeHistory + 1 - iEvicted )
+					pRowMap->bExact = false;
+			}
 		}
-		(void)__xuiTerminalRebuildHistoryView(pData);
+		iRet = __xuiTerminalRebuildHistoryView(pData);
+		if ( pRowMap != NULL && iRet != XUI_OK ) pRowMap->bExact = false;
 		iRestoreRows = (iRows > tReflow.iRows - iDropRows) ?
 			__xuiTerminalMin(iRows - (tReflow.iRows - iDropRows), pData->iScrollbackCount) : 0;
 		for ( y = iRestoreRows - 1; y >= 0; y-- ) {
@@ -7132,7 +7155,7 @@ static int __xuiTerminalInit(xui_widget pWidget, void* pTypeData, const void* pC
 	if ( iRet != XUI_OK ) goto failed;
 	iColumns = (pDesc != NULL && pDesc->iColumns > 0) ? pDesc->iColumns : XUI_TERMINAL_DEFAULT_COLS;
 	iRows = (pDesc != NULL && pDesc->iRows > 0) ? pDesc->iRows : XUI_TERMINAL_DEFAULT_ROWS;
-	iRet = __xuiTerminalResizeBuffers(pData, iColumns, iRows);
+	iRet = __xuiTerminalResizeBuffers(pData, iColumns, iRows, NULL);
 	if ( iRet != XUI_OK ) goto failed;
 	iRet = xuiWidgetSetFocusable(pWidget, 1);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetTabStop(pWidget, 1);
@@ -7618,20 +7641,63 @@ XUI_API int xuiTerminalGetLigaturesEnabled(xui_widget pWidget)
 	return (pData != NULL) ? pData->bLigaturesEnabled : 0;
 }
 
+static int __xuiTerminalResizeSelection(xui_widget pWidget, xui_terminal_data_t* pData,
+	int iOldHistory, xui_terminal_resize_rows_t tRowMap)
+{
+	if ( pData->bSelectAll || pData->iSelectAnchorLine < 0 || pData->iSelectEndLine < 0 ) return XUI_OK;
+	if ( !tRowMap.bExact ) return __xuiTerminalResetSelection(pWidget, pData);
+	if ( pData->bAltScreen ) {
+		/* Main history may move independently of the alternate screen. */
+		if ( iOldHistory != pData->iScrollbackCount || (iOldHistory > 0 && tRowMap.iLostRows > 0) )
+			return __xuiTerminalResetSelection(pWidget, pData);
+		tRowMap.iLostRows = 0;
+	}
+	int iLast = __xuiTerminalLogicalLineCount(pData) - 1;
+	int64_t iAnchor = pData->iSelectAnchorLine - tRowMap.iLostRows;
+	int64_t iEnd = pData->iSelectEndLine - tRowMap.iLostRows;
+	if ( (iAnchor < 0 && iEnd < 0) || (iAnchor > iLast && iEnd > iLast) )
+		return __xuiTerminalResetSelection(pWidget, pData);
+
+	bool bClipped = iAnchor < 0 || iEnd < 0 || iAnchor > iLast || iEnd > iLast;
+	int iAnchorColumn = iAnchor < 0 ? 0 : (iAnchor > iLast ? pData->iColumns : pData->iSelectAnchorColumn);
+	int iEndColumn = iEnd < 0 ? 0 : (iEnd > iLast ? pData->iColumns : pData->iSelectEndColumn);
+	__xuiTerminalSetSelectionRange(pData, (int)(iAnchor < 0 ? 0 : iAnchor), iAnchorColumn,
+		(int)(iEnd < 0 ? 0 : iEnd), iEndColumn);
+	if ( bClipped && !__xuiTerminalSelectionRange(pData, NULL, NULL, NULL, NULL) )
+		return __xuiTerminalResetSelection(pWidget, pData);
+	return XUI_OK;
+}
+
 static int __xuiTerminalApplyResize(xui_widget pWidget, xui_terminal_data_t* pData,
 	int iColumns, int iRows)
 {
 	int iOldColumns = pData->iColumns;
 	int iOldRows = pData->iRows;
-	int iRet = __xuiTerminalResizeBuffers(pData, iColumns, iRows);
+	int iOldHistory = pData->iScrollbackCount;
+	bool bHeightOnly = iColumns == iOldColumns && iRows != iOldRows;
+	xui_terminal_resize_rows_t tRowMap = {0};
+	int iRet = __xuiTerminalResizeBuffers(pData, iColumns, iRows, bHeightOnly ? &tRowMap : NULL);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->iColumns != iOldColumns || pData->iRows != iOldRows )
 		__xuiTerminalDiscardAccessibleText(pWidget, pData);
+	if ( tRowMap.iLostRows > 0 && (!pData->bAltScreen || iOldHistory > 0) )
+		pData->iPendingViewEviction += (uint64_t)tRowMap.iLostRows;
 	__xuiTerminalSyncScrollModel(pWidget, pData);
 	if ( iColumns != iOldColumns && !pData->bSelectAll ) {
 		/* Reflow makes the old display coordinates unsafe to use for Copy. */
 		iRet = __xuiTerminalResetSelection(pWidget, pData);
 		if ( !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;
+	} else if ( bHeightOnly && !pData->bSelectAll ) {
+		int a = pData->iSelectAnchorLine, ac = pData->iSelectAnchorColumn;
+		int e = pData->iSelectEndLine, ec = pData->iSelectEndColumn;
+		iRet = __xuiTerminalResizeSelection(pWidget, pData, iOldHistory, tRowMap);
+		if ( !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;
+		if ( iRet == XUI_OK && (a != e || ac != ec) &&
+		     (a != pData->iSelectAnchorLine || ac != pData->iSelectAnchorColumn ||
+		      e != pData->iSelectEndLine || ec != pData->iSelectEndColumn) ) {
+			iRet = __xuiTerminalEmitSelectionChange(pWidget, pData);
+			if ( !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;
+		}
 	}
 	if ( __xuiTerminalNotifyResize(pWidget, pData) && __xuiTerminalWidgetAlive(pWidget) ) {
 		__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);

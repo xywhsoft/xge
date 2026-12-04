@@ -15,6 +15,7 @@ static xui_context context;
 static xui_widget terminal;
 static xui_test_proxy_state_t proxy;
 static int ran, failures, regressions, checks;
+static int selection_events, selection_start, selection_end;
 
 #define CHECK(expr) do { ++checks; if (!(expr)) { \
 	fprintf(stderr, "line %d: %s\n", __LINE__, #expr); ++failures; } } while (0)
@@ -29,21 +30,26 @@ static int pump(void)
 		OK(xuiDispatchPendingEvents(context));
 }
 
-static int fit_client(int width)
+static int fit_client_size(int width, int height)
 {
 	RECT outer, client;
 	if (!GetWindowRect(window, &outer) || !GetClientRect(window, &client) ||
 		!SetWindowPos(window, NULL, 0, 0, outer.right - outer.left + HOST_X + width - client.right,
-			outer.bottom - outer.top + HOST_Y + HEIGHT - client.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) ||
+			outer.bottom - outer.top + HOST_Y + height - client.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) ||
 		!GetClientRect(window, &client)) return 0;
-	if (client.right != HOST_X + width || client.bottom != HOST_Y + HEIGHT) {
-		printf("native client dimensions: expected %dx%d, got %ldx%ld\n", HOST_X + width, HOST_Y + HEIGHT,
+	if (client.right != HOST_X + width || client.bottom != HOST_Y + height) {
+		printf("native client dimensions: expected %dx%d, got %ldx%ld\n", HOST_X + width, HOST_Y + height,
 			client.right, client.bottom);
 		return 0;
 	}
 	return OK(xuiSetViewportSize(context, (int)client.right, (int)client.bottom)) &&
 		OK(xuiWidgetSetRect(terminal, (xui_rect_t){0, 0, (float)(client.right - HOST_X), (float)(client.bottom - HOST_Y)})) &&
 		OK(xuiLayout(context)) && pump();
+}
+
+static int fit_client(int width)
+{
+	return fit_client_size(width, HEIGHT);
 }
 
 static int mouse(UINT message, int column, int row)
@@ -93,6 +99,37 @@ static int all_selected(void)
 	return size > 0 && size < (int)sizeof(serialized) && strstr(serialized, "second") && selection(serialized);
 }
 
+static int history_rows(void)
+{
+	xui_terminal_stats_t stats = {.iSize = sizeof(stats)};
+	return OK(xuiTerminalGetStats(terminal, &stats)) ? stats.iHistoryDisplayRows : -1;
+}
+
+static int on_edit(xui_widget widget, const xui_edit_event_t* event, void* user)
+{
+	(void)widget;
+	(void)user;
+	if (event->iType == XUI_EDIT_EVENT_SELECTION_CHANGED) {
+		++selection_events;
+		selection_start = event->iSelectionStart;
+		selection_end = event->iSelectionEnd;
+	}
+	return XUI_OK;
+}
+
+static int load_history(int limit, const char* text)
+{
+	return fit_client(WIDTH) && OK(xuiTerminalClear(terminal)) &&
+		OK(xuiTerminalClearScrollback(terminal)) && OK(xuiTerminalSetScrollbackLimit(terminal, limit)) &&
+		OK(xuiTerminalWriteText(terminal, text)) && OK(xuiTerminalFlush(terminal));
+}
+
+static int shrink_one_row(void)
+{
+	return fit_client_size(WIDTH, HEIGHT - CELL_H) &&
+		xuiTerminalGetRows(terminal) == 3 && xuiTerminalGetColumns(terminal) == 12;
+}
+
 static int frame(void* user)
 {
 	(void)user;
@@ -103,6 +140,7 @@ static int frame(void* user)
 	const char* copied;
 	int selection_size;
 	int capture, anchor;
+	const char* const rows = "oldest\r\nkeep-A\r\nkeep-B\r\nkeep-C\r\nwrongD\r\ntail!!";
 
 	ran = 1;
 	window = (HWND)xgePlatformNativeHandle();
@@ -160,6 +198,61 @@ static int frame(void* user)
 	REQUIRE(OK(xuiTerminalSelectAll(terminal)) && all_selected() &&
 		fit_client(WIDTH) && fit_client(NARROW) && all_selected());
 
+	/* The row at the viewport origin and the selected row both survive the shrink. */
+	REQUIRE(load_history(2, rows) && history_rows() == 2 && OK(xuiTerminalSetScrollOffset(terminal, CELL_H + 3)));
+	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 1) && mouse(WM_MOUSEMOVE, 6, 1) &&
+		mouse(WM_LBUTTONUP, 6, 1) && selection("keep-B"));
+	REQUIRE(OK(xuiEditSetEvent(terminal, on_edit, NULL)));
+	REQUIRE(shrink_one_row() && history_rows() == 2);
+	printf("height shrink: %d selection events, range %d:%d (expected 1, 12:18)\n",
+		selection_events, selection_start, selection_end);
+	if (selection_events != 1 || selection_start != 12 || selection_end != 18) ++regressions;
+	xui_scroll_model_t scroll;
+	REQUIRE(OK(xuiTerminalGetScrollSnapshot(terminal, &scroll)));
+	printf("height shrink: viewport offset %.0f (expected 3)\n", scroll.fScrollY);
+	if (scroll.fScrollY != 3.0f) ++regressions;
+	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "height copy sentinel")) && copy_key());
+	copied = xuiTestProxyGetClipboardText(&proxy);
+	printf("height shrink: copied '%s' (expected 'keep-B')\n", copied);
+	if (strcmp(copied, "keep-B") != 0 || !selection("keep-B")) ++regressions;
+
+	/* An evicted drag must not latch on to the next line on a late mouse-up. */
+	REQUIRE(load_history(2, rows) && history_rows() == 2 && OK(xuiTerminalSetScrollOffset(terminal, 0)));
+	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 0) && mouse(WM_MOUSEMOVE, 6, 0) &&
+		GetCapture() == window && xuiGetPointerCapture(context) == terminal && selection("oldest"));
+	selection_events = 0;
+	REQUIRE(shrink_one_row());
+	capture = xuiGetPointerCapture(context) != NULL;
+	REQUIRE(mouse(WM_LBUTTONUP, 6, 0) && GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
+	selection_size = xuiTerminalGetSelectionText(terminal, NULL, 0);
+	printf("height shrink: evicted drag capture=%d, late mouse-up selection=%d B (expected 0, 0)\n",
+		capture, selection_size);
+	if (capture || selection_size != 0) ++regressions;
+	if (selection_events != 1 || selection_start != 0 || selection_end != 0) {
+		printf("evicted drag: %d selection events, range %d:%d (expected 1, 0:0)\n",
+			selection_events, selection_start, selection_end);
+		++regressions;
+	}
+	REQUIRE(OK(xuiEditSetEvent(terminal, NULL, NULL)));
+
+	/* One history slot can cover two display rows; clip the reversed range to the retained text. */
+	REQUIRE(load_history(2, "wrap-first-!wrap-second!\r\nkeep-A\r\nkeep-B\r\nkeep-C\r\nwrongD\r\ntail!!") &&
+		history_rows() == 3 && OK(xuiTerminalSetSelectionRange(terminal, 3, 6, 1, 2)) &&
+		selection("ap-second!\nkeep-A\nkeep-B") && OK(xuiTerminalSetScrollOffset(terminal, 2 * CELL_H + 3)));
+	REQUIRE(shrink_one_row() && history_rows() == 2 && OK(xuiTerminalGetScrollSnapshot(terminal, &scroll)));
+	printf("wrapped eviction: viewport offset %.0f (expected 3)\n", scroll.fScrollY);
+	if (!selection("keep-A\nkeep-B") || scroll.fScrollY != 3.0f) ++regressions;
+	else puts("wrapped eviction: reversed range clipped to keep-A and keep-B");
+
+	/* Transferring a row without eviction leaves the range and a live drag intact. */
+	REQUIRE(load_history(8, rows) && history_rows() == 2 && OK(xuiTerminalSetScrollOffset(terminal, 2 * CELL_H)));
+	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 1) && mouse(WM_MOUSEMOVE, 6, 1) && selection("keep-C"));
+	REQUIRE(shrink_one_row() && history_rows() == 3 && OK(xuiTerminalGetScrollSnapshot(terminal, &scroll)) &&
+		scroll.fScrollY == 3 * CELL_H && GetCapture() == window && xuiGetPointerCapture(context) == terminal &&
+		selection("keep-C") && mouse(WM_LBUTTONUP, 6, 0) && selection("keep-C"));
+	REQUIRE(fit_client(WIDTH) && history_rows() == 2 && selection("keep-C"));
+	puts("height change without eviction: live drag, selection, and tail following survived shrink and grow");
+
 done:
 	if (GetCapture() == window) ReleaseCapture();
 	if (context) xuiDestroy(context);
@@ -190,5 +283,5 @@ int main(void)
 	printf("Terminal Win32 selection resize: %d checks, %d setup/guard failures, %d regressions; frame=%d status=%d\n",
 		checks, failures, regressions, ran, status);
 	if (status != XGE_OK || !ran || failures != 0) return 1;
-	return regressions == 0 ? 0 : regressions == 3 ? 2 : 3;
+	return regressions == 0 ? 0 : 2;
 }
