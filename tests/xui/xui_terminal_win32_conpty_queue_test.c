@@ -21,6 +21,7 @@ typedef struct resize_case_t {
 	int rows_per_burst;
 	int coalesce;
 	int paste;
+	int drag_selection;
 } resize_case_t;
 
 /* Exercise the existing queue without moving the child application's cursor. */
@@ -188,17 +189,47 @@ static int paste_shortcut(xui_context context)
 	return SetKeyboardState(saved) && ok;
 }
 
+static int mouse(xui_context context, xui_widget terminal, UINT message, int column)
+{
+	HWND window = (HWND)xgePlatformNativeHandle();
+	RECT client;
+	xui_rect_t world = xuiWidgetGetWorldRect(terminal);
+	xui_rect_t content = xuiWidgetGetContentRect(terminal);
+	int x = (int)(world.fX + content.fX) + PAD + CELL_W / 2 + column * CELL_W;
+	int y = (int)(world.fY + content.fY) + PAD + CELL_H / 2;
+	if (!GetClientRect(window, &client)) return 0;
+	SendMessageW(window, message, message == WM_LBUTTONUP ? 0 : MK_LBUTTON, MAKELPARAM(x, y));
+	return pump(context, client);
+}
+
+static int selection(xui_widget terminal, const char* expected)
+{
+	char text[128] = {0};
+	int length = xuiTerminalGetSelectionText(terminal, text, sizeof(text));
+	if (length == (int)strlen(expected) && !strcmp(text, expected)) return 1;
+	fprintf(stderr, "selection: expected [%s], got [%s] (%d bytes)\n", expected, text, length);
+	return 0;
+}
+
+static int captured(xui_context context, xui_widget terminal)
+{
+	return GetCapture() == (HWND)xgePlatformNativeHandle() && xuiGetPointerCapture(context) == terminal;
+}
+
 static int check_resize(xui_context context, xui_widget terminal, xui_terminal_session_t* session,
 	const resize_case_t* test, HANDLE paste_received)
 {
 	xui_terminal_stats_t before, now, resized;
 	uint64_t max_read = 0, max_parsed = 0;
-	uint64_t paste_at = 0;
+	uint64_t requested_at = 0;
 	int step = 0, active = 0, running, waiting = 0, deferred = 0;
-	int old_columns = 0, old_rows = 0;
+	int old_columns = 0, old_rows = 0, moved_in_history = 0;
 	char line[64], latest[64];
 	const char* pos;
 	const char end[] = "R152:RESIZE-END";
+	const char* const selected[] = {"R149:ROW:00", "abcd"};
+	const char extended[] = "R149:ROW:00 a";
+	const int anchor[] = {0, 12}, endpoint[] = {11, 16};
 	const int rows_per_burst = test->rows_per_burst;
 	const int lines = (RESIZES + 1) * rows_per_burst;
 	ULONGLONG deadline = GetTickCount64() + TIMEOUT_MS;
@@ -224,20 +255,41 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 				/* Resize after the first row but before the rest of this burst is drained. */
 				format_line(latest, sizeof(latest), (step + 1) * rows_per_burst - 1);
 				REQUIRE(received && running && !strstr(screen, latest));
+				if (test->drag_selection) {
+					/* Start on row 00, first live and then in scrollback. */
+					REQUIRE((step != 0) == (now.iHistoryDisplayRows > 0));
+					REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, 0.0f)) &&
+						mouse(context, terminal, WM_LBUTTONDOWN, anchor[step]) &&
+						mouse(context, terminal, WM_MOUSEMOVE, endpoint[step]) &&
+						captured(context, terminal) && selection(terminal, selected[step]));
+				}
 				if (test->coalesce && !step) {
 					/* This request must never become the child-visible size. */
 					REQUIRE(OK(xuiTerminalResize(terminal, resize_steps[step].cols - 1, resize_steps[step].rows + 1)) &&
 						OK(xuiTerminalGetStats(terminal, &resized)));
 					REQUIRE(resized.iColumns == now.iColumns && resized.iRows == now.iRows && same_queue(now, resized));
 				}
-				REQUIRE(OK(xuiTerminalResize(terminal, resize_steps[step].cols, resize_steps[step].rows)) &&
-					OK(xuiTerminalGetStats(terminal, &resized)));
+				if (test->drag_selection) {
+					/* Layout must agree with the grid request while dispatching native input. */
+					REQUIRE(OK(xuiWidgetSetRect(terminal, (xui_rect_t){0, 0,
+						resize_steps[step].cols * CELL_W + 2 * PAD, resize_steps[step].rows * CELL_H + 2 * PAD})) &&
+						OK(xuiLayout(context)));
+				} else {
+					REQUIRE(OK(xuiTerminalResize(terminal, resize_steps[step].cols, resize_steps[step].rows)));
+				}
+				REQUIRE(OK(xuiTerminalGetStats(terminal, &resized)));
 				REQUIRE(same_queue(now, resized));
 				old_columns = now.iColumns;
 				old_rows = now.iRows;
+				requested_at = now.iOutputBytesParsed;
 				now = resized;
 				waiting = 1;
 				if (now.iColumns == old_columns && now.iRows == old_rows) ++deferred;
+				if (test->drag_selection && (now.iColumns != old_columns || now.iRows != old_rows)) {
+					fprintf(stderr, "selection window lost at step %d: resize applied immediately (%dx%d -> %dx%d)\n",
+						step, old_columns, old_rows, now.iColumns, now.iRows);
+					goto done;
+				}
 				if (paste_received && !step) {
 					if (now.iColumns != old_columns || now.iRows != old_rows)
 						fprintf(stderr, "paste window lost: resize applied immediately (%dx%d -> %dx%d)\n",
@@ -248,14 +300,34 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 					REQUIRE(WaitForSingleObject(paste_received, TIMEOUT_MS) == WAIT_OBJECT_0);
 					REQUIRE(OK(xuiTerminalGetStats(terminal, &resized)) && same_queue(now, resized) &&
 						resized.iColumns == old_columns && resized.iRows == old_rows);
-					paste_at = now.iOutputBytesParsed;
 				}
 			}
 		}
 		if (waiting && now.iColumns == resize_steps[step].cols && now.iRows == resize_steps[step].rows) {
+			if (test->drag_selection) {
+				REQUIRE(now.iOutputBytesParsed - requested_at > BUDGET && after_line(screen, latest));
+				if (!step) {
+					const char* expected = "R149:ROW:00 abc";
+					if (!captured(context, terminal)) fputs("selection: height commit lost pointer capture\n", stderr);
+					REQUIRE(moved_in_history && captured(context, terminal) && selection(terminal, extended));
+					REQUIRE(mouse(context, terminal, WM_MOUSEMOVE, 14) && selection(terminal, "R149:ROW:00 ab") &&
+						mouse(context, terminal, WM_LBUTTONUP, 15) && selection(terminal, expected) &&
+						OK(xuiTerminalCopySelection(terminal)) &&
+						!strcmp(xuiTestProxyGetClipboardText(&proxy), expected));
+					printf("selection: height resize retained capture and live-to-history text; copied [%s]\n", expected);
+				} else {
+					REQUIRE(xuiGetPointerCapture(context) == NULL && selection(terminal, ""));
+					REQUIRE(mouse(context, terminal, WM_MOUSEMOVE, 18) &&
+						xuiGetPointerCapture(context) == NULL && selection(terminal, ""));
+					REQUIRE(mouse(context, terminal, WM_LBUTTONUP, 18) && selection(terminal, ""));
+					puts("selection: width resize canceled drag; stale move and release did not restore it");
+				}
+				REQUIRE(GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
+				REQUIRE(OK(xuiTerminalGetStats(terminal, &resized)) && same_queue(now, resized));
+			}
 			if (paste_received && !step) {
-				uint64_t drained = now.iOutputBytesParsed - paste_at;
-				REQUIRE(paste_at && drained > BUDGET);
+				uint64_t drained = now.iOutputBytesParsed - requested_at;
+				REQUIRE(requested_at && drained > BUDGET);
 				printf("paste: child received %zu UTF-16 units at %dx%d; %" PRIu64 " output bytes parsed afterward before resize\n",
 					wcslen(paste_expected), old_columns, old_rows, drained);
 			}
@@ -266,6 +338,19 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 			waiting = 0;
 		} else if (waiting) {
 			REQUIRE(now.iColumns == old_columns && now.iRows == old_rows);
+			if (test->drag_selection) {
+				REQUIRE(captured(context, terminal) &&
+					selection(terminal, !step && moved_in_history ? extended : selected[step]));
+				if (!step && !moved_in_history && now.iHistoryDisplayRows > 0) {
+					/* Continue the held drag on row 00 after it enters history at the old size. */
+					REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, 0.0f)) &&
+						mouse(context, terminal, WM_MOUSEMOVE, 13) && captured(context, terminal) &&
+						selection(terminal, extended));
+					REQUIRE(OK(xuiTerminalGetStats(terminal, &resized)) && same_queue(now, resized) &&
+						resized.iColumns == old_columns && resized.iRows == old_rows);
+					moved_in_history = 1;
+				}
+			}
 		}
 		before = now;
 		if (!running && after_line(screen, end)) break;
@@ -460,6 +545,8 @@ int main(int argc, char** argv)
 	if (argc == 2 && strcmp(argv[1], "--resize-scroll") == 0) resize.rows_per_burst = SCROLL_RESIZE_ROWS;
 	if (argc == 2 && strcmp(argv[1], "--resize-coalesce") == 0) resize = (resize_case_t){.rows_per_burst = SCROLL_RESIZE_ROWS, .coalesce = 1};
 	if (argc == 2 && strcmp(argv[1], "--resize-paste") == 0) resize = (resize_case_t){.rows_per_burst = SCROLL_RESIZE_ROWS, .paste = 1};
+	if (argc == 2 && strcmp(argv[1], "--resize-select") == 0)
+		resize = (resize_case_t){.rows_per_burst = SCROLL_RESIZE_ROWS, .drag_selection = 1};
 
 	WCHAR name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
