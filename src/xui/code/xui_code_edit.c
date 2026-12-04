@@ -5526,7 +5526,7 @@ static int __xuiCodeEditMarginHit(xui_widget pWidget, xui_code_edit_data_t* pDat
 {
 	xui_rect_t tViewport;
 	float fLineHeight;
-	double fRow;
+	int iRowCount;
 	int iRet;
 
 	if ( pWidget == NULL || pData == NULL || pHit == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -5538,9 +5538,13 @@ static int __xuiCodeEditMarginHit(xui_widget pWidget, xui_code_edit_data_t* pDat
 	if ( iRet != XUI_OK ) return iRet;
 	/* A blank gutter still consumes the click, but must not clamp it to a line. */
 	pHit->iLine = -1;
-	fRow = ((double)fY - tViewport.fY - 4.0 + pData->fScrollY) / fLineHeight;
-	if ( fRow >= 0.0 && fRow < __xuiCodeEditVisibleLineCount(pData) ) {
-		int iLine = __xuiCodeEditVisibleRowToLine(pData, (int)fRow);
+	iRowCount = __xuiCodeEditVisibleLineCount(pData);
+	if ( iRowCount > 0 && fY >= xuiInternalSnapPixel(
+		__xuiCodeEditTextRowY(tViewport.fY, pData->fScrollY, fLineHeight, 0)) &&
+		fY < xuiInternalSnapPixel(
+			__xuiCodeEditTextRowY(tViewport.fY, pData->fScrollY, fLineHeight, iRowCount)) ) {
+		int iRow = __xuiCodeEditTextRowAtY(fY, tViewport.fY, pData->fScrollY, fLineHeight, iRowCount - 1);
+		int iLine = __xuiCodeEditVisibleRowToLine(pData, iRow);
 		if ( iLine >= 0 && iLine < xuiCodeDocumentGetLineCount(pData->pDocument) ) pHit->iLine = iLine;
 	}
 	return XUI_OK;
@@ -5575,7 +5579,6 @@ static int __xuiCodeEditLineAtPointerY(xui_widget pWidget,
 {
 	float fViewportY;
 	float fLineHeight;
-	float fRowY;
 	int iRow;
 	int iLineCount;
 
@@ -5584,8 +5587,8 @@ static int __xuiCodeEditLineAtPointerY(xui_widget pWidget,
 	fViewportY = __xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect).fY;
 	fLineHeight = __xuiCodeEditLineHeight(pWidget, pData);
 	if ( fLineHeight <= 0.0f ) return XUI_ERROR_INVALID_STATE;
-	fRowY = fY - fViewportY - 4.0f + pData->fScrollY;
-	iRow = (fRowY <= 0.0f) ? 0 : (int)(fRowY / fLineHeight);
+	iRow = __xuiCodeEditTextRowAtY(fY, fViewportY, pData->fScrollY, fLineHeight,
+		__xuiCodeEditVisibleLineCount(pData) - 1);
 	*pLine = __xuiCodeEditVisibleRowToLine(pData, iRow);
 	iLineCount = xuiCodeDocumentGetLineCount(pData->pDocument);
 	if ( iLineCount <= 0 ) return XUI_ERROR_INVALID_STATE;

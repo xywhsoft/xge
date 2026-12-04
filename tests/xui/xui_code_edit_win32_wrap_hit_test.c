@@ -224,6 +224,68 @@ cleanup:
 	return;
 }
 
+static void run_fractional_gutter(const fixture_t* f)
+{
+	static const char source[] = "alpha beta gamma\nsecond\nthird\nfourth\nfifth\nsixth\nseventh\neighth\nninth";
+	const int second = sizeof("alpha beta gamma\n") - 1;
+	const int third = second + sizeof("second\n") - 1;
+	const int fourth = third + sizeof("third\n") - 1;
+	const int end = sizeof(source) - 1;
+	const int ninth = end - (sizeof("ninth") - 1);
+	const float scroll = 1.75f;
+	REQUIRE(OK(xuiCodeEditSetDefaultMargins(f->editor, 1, 0, 0, 0)) &&
+		OK(xuiCodeEditSetText(f->editor, source)) &&
+		OK(xuiWidgetSetRect(f->editor, (xui_rect_t){28, 19, 152, 115})));
+	const xui_rect_t world = xuiWidgetGetWorldRect(f->editor);
+	const int x = world.fX + xuiWidgetGetContentRect(f->editor).fX + 4;
+	const uint32_t version = xuiCodeDocumentGetVersion(xuiCodeEditGetDocument(f->editor));
+	for (int wrap = 0; wrap <= 1; ++wrap) {
+		xui_rect_t first, next, last;
+		float scroll_y;
+		REQUIRE(OK(xuiCodeEditSetWordWrap(f->editor, wrap)) && OK(xuiLayout(f->context)) &&
+			OK(xuiCodeEditSetScroll(f->editor, 0, scroll)) &&
+			OK(xuiCodeEditGetScroll(f->editor, NULL, &scroll_y)) && scroll_y == scroll &&
+			OK(xuiCodeEditGetOffsetRect(f->editor, 0, &first)) &&
+			OK(xuiCodeEditGetOffsetRect(f->editor, second, &next)) &&
+			OK(xuiCodeEditGetOffsetRect(f->editor, third, &last)) &&
+			(next.fY > first.fY + first.fH) == wrap);
+		const POINT at = {x, next.fY}, before = {x, next.fY - 1};
+		const POINT from = {x, last.fY + last.fH / 2};
+		printf("gutter: wrap=%d scrollY=%.2f line-2 boundary=(%ld,%ld)\n", wrap, scroll_y, at.x, at.y);
+		REQUIRE(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, before) && mouse(f, WM_LBUTTONUP, 0, before));
+		selection(f, "gutter click just above line 2", 0, second);
+		REQUIRE(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, at) && mouse(f, WM_LBUTTONUP, 0, at));
+		selection(f, "gutter click on first pixel of line 2", second, third);
+		REQUIRE(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, from));
+		selection(f, "gutter drag starts on line 3", third, fourth);
+		REQUIRE(mouse(f, WM_MOUSEMOVE, MK_LBUTTON, at));
+		selection(f, "gutter drag to first pixel of line 2", fourth, second);
+		REQUIRE(mouse(f, WM_MOUSEMOVE, MK_LBUTTON, before) && mouse(f, WM_LBUTTONUP, 0, before));
+		selection(f, "gutter drag one pixel farther into line 1", fourth, 0);
+		CHECK(xuiGetPointerCapture(f->context) == NULL &&
+			OK(xuiCodeEditGetScroll(f->editor, NULL, &scroll_y)) && scroll_y == scroll);
+		const POINT top_blank = {x, first.fY - 1}, top_row = {x, first.fY};
+		REQUIRE(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, top_blank) && mouse(f, WM_LBUTTONUP, 0, top_blank));
+		selection(f, "gutter blank pixel above first row", fourth, 0);
+		REQUIRE(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, top_row) && mouse(f, WM_LBUTTONUP, 0, top_row));
+		selection(f, "gutter first pixel of first row", 0, second);
+		REQUIRE(OK(xuiCodeEditSetScroll(f->editor, 0, 10000)) &&
+			OK(xuiCodeEditGetScroll(f->editor, NULL, &scroll_y)) && scroll_y > 1.0f &&
+			OK(xuiCodeEditSetScroll(f->editor, 0, scroll_y - .25f)) &&
+			OK(xuiCodeEditGetOffsetRect(f->editor, end, &last)));
+		const POINT bottom_blank = {x, last.fY + last.fH}, bottom_row = {x, bottom_blank.y - 1};
+		REQUIRE(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, bottom_blank) && mouse(f, WM_LBUTTONUP, 0, bottom_blank));
+		selection(f, "gutter first blank pixel after last row", 0, second);
+		REQUIRE(mouse(f, WM_LBUTTONDOWN, MK_LBUTTON, bottom_row) && mouse(f, WM_LBUTTONUP, 0, bottom_row));
+		selection(f, "gutter last pixel of last row", ninth, end);
+	}
+	CHECK(xuiCodeDocumentGetVersion(xuiCodeEditGetDocument(f->editor)) == version &&
+		!strcmp(xuiCodeEditGetText(f->editor), source));
+
+cleanup:
+	return;
+}
+
 static void run(HWND window)
 {
 	fixture_t f = {.window = window};
@@ -310,6 +372,7 @@ static void run(HWND window)
 	CHECK(scroll_y == 0.0f);
 	run_completion(&f);
 	run_scrolled_wrap_boundary(&f);
+	run_fractional_gutter(&f);
 
 cleanup:
 	if (f.context) CHECK(OK(xuiDestroyChecked(f.context)));
