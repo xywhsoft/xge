@@ -12,11 +12,13 @@
 #include <string.h>
 
 enum { WIDTH = 360, HEIGHT = 240, ROWS = 24, LARGE_ROWS = 4096 };
+enum { LIST_TOP = 20, LIST_HEIGHT = 220, CLIP_TOP = 88, CLIP_HEIGHT = 90, REVEAL_ROW = 2 };
 enum { COMMAND = WM_APP + 1 };
-enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND, DISABLE, ENABLE, CUSTOM_PROVIDER };
+enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND, DISABLE, ENABLE,
+	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL };
 
 static xui_context context;
-static xui_widget list;
+static xui_widget list, clip_host;
 static int failures;
 static int row_count = ROWS;
 
@@ -83,6 +85,19 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 		return xuiWidgetSetEnabled(list, 1);
 	case CUSTOM_PROVIDER:
 		return xuiWidgetSetAccessibilityProvider(list, custom_count, custom_get, NULL, NULL);
+	case PREPARE_REVEAL: {
+		OK(xuiWidgetSetOverflow(clip_host, XUI_OVERFLOW_CLIP));
+		OK(xuiLayout(context));
+		xui_rect_t row = xuiMessageListGetNodeRect(list, REVEAL_ROW);
+		const float top = CLIP_TOP - LIST_TOP;
+		const float bottom = top + CLIP_HEIGHT;
+		REQUIRE(row.fH > 0 && row.fH + 2 < top && row.fH + 2 < LIST_HEIGHT - bottom);
+		OK(xuiMessageListSetScroll(list, arg ? row.fY + row.fH + 2 - top : row.fY - bottom - 2));
+		return (LRESULT)row.fH;
+	}
+	case RESET_REVEAL:
+		OK(xuiWidgetSetOverflow(clip_host, XUI_OVERFLOW_VISIBLE));
+		return xuiMessageListSetScroll(list, 0);
 	}
 	return XUI_ERROR_INVALID_ARGUMENT;
 }
@@ -108,6 +123,43 @@ static IUIAutomationSelectionItemPattern* selection_item(IUIAutomationElement* e
 		&IID_IUIAutomationSelectionItemPattern, (void**)&item));
 	REQUIRE(item);
 	return item;
+}
+
+static void check_clipped_reveal(HWND window, IUIAutomation* client, IUIAutomationElement* view)
+{
+	IUIAutomationElement* row = find_named(client, view, L"Clipped row");
+	IUIAutomationScrollItemPattern* scroll = NULL;
+	POINT origin = {0, 0};
+	REQUIRE(ClientToScreen(window, &origin));
+	HR(IUIAutomationElement_GetCurrentPatternAs(row, UIA_ScrollItemPatternId,
+		&IID_IUIAutomationScrollItemPattern, (void**)&scroll));
+	REQUIRE(scroll);
+	for (int above = 0; above <= 1; ++above) {
+		BOOL offscreen, same;
+		RECT before, after, repeated;
+		const LONG height = (LONG)SendMessageW(window, COMMAND, PREPARE_REVEAL, above);
+		const LONG edge = origin.y + CLIP_TOP + (above ? 0 : CLIP_HEIGHT);
+		REQUIRE(height > 0 && height < CLIP_HEIGHT);
+		HR(IUIAutomationElement_get_CurrentIsOffscreen(row, &offscreen));
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(row, &before));
+		REQUIRE(offscreen && before.bottom == before.top);
+		HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+		HR(IUIAutomationElement_get_CurrentIsOffscreen(row, &offscreen));
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(row, &after));
+		printf("UIA ScrollIntoView from %s clip: offscreen=%d, visible height=%ld/%ld\n",
+			above ? "above" : "below", offscreen, after.bottom - after.top, height);
+		CHECK(!offscreen && after.bottom - after.top == height && (above ? after.top : after.bottom) == edge);
+		HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(row, &repeated));
+		CHECK(EqualRect(&after, &repeated));
+		IUIAutomationElement* found = find_named(client, view, L"Clipped row");
+		HR(IUIAutomation_CompareElements(client, row, found, &same));
+		CHECK(same);
+		IUIAutomationElement_Release(found);
+	}
+	OK(SendMessageW(window, COMMAND, RESET_REVEAL, 0));
+	IUIAutomationScrollItemPattern_Release(scroll);
+	IUIAutomationElement_Release(row);
 }
 
 static int only_selected(IUIAutomationSelectionPattern* selection, const wchar_t* expected, const char* label)
@@ -269,6 +321,7 @@ static DWORD WINAPI client_thread(void* user)
 		return failures ? 1 : 0;
 	}
 	tail = find_named(client, view, L"Tail message");
+	check_clipped_reveal(window, client, view);
 	check_navigation(window, client, view, first, tail);
 	first_item = selection_item(first);
 	tail_item = selection_item(tail);
@@ -364,6 +417,7 @@ int main(int argc, char** argv)
 	rows[0].sSender = "Plain message";
 	rows[1] = (xui_message_node_t){.iSize = sizeof(*rows), .iType = XUI_MESSAGE_NODE_AUXILIARY,
 		.iFlags = XUI_MESSAGE_NODE_FLAG_COLLAPSIBLE, .sId = "document", .sTitle = "Embedded document"};
+	rows[REVEAL_ROW].sSender = "Clipped row";
 	rows[row_count - 1].sSender = "Tail message";
 	xuiTestProxyInit(&proxy);
 	OK(xuiCreate(&context));
@@ -374,9 +428,13 @@ int main(int argc, char** argv)
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));
 	OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL));
+	OK(xuiWidgetCreate(context, &clip_host));
+	OK(xuiWidgetAddChild(root, clip_host));
+	OK(xuiWidgetSetLayoutType(clip_host, XUI_LAYOUT_MANUAL));
+	OK(xuiWidgetSetRect(clip_host, (xui_rect_t){0, CLIP_TOP, WIDTH, CLIP_HEIGHT}));
 	OK(xuiMessageListCreate(context, &list, NULL));
-	OK(xuiWidgetAddChild(root, list));
-	OK(xuiWidgetSetRect(list, (xui_rect_t){20, 20, 320, 180}));
+	OK(xuiWidgetAddChild(clip_host, list));
+	OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP - CLIP_TOP, 320, LIST_HEIGHT}));
 	OK(xuiWidgetSetAccessibleName(list, "Message selection"));
 	OK(xuiMessageListSetAutoScroll(list, 0));
 	OK(xuiMessageListSetNodes(list, rows, row_count));
