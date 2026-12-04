@@ -11,6 +11,7 @@
 #define FIXTURE "file_dialog_navigation_enter_fixture"
 #define CHILD FIXTURE "\\child"
 #define MISSING FIXTURE "\\missing"
+#define MOVED FIXTURE "\\moved"
 #define DRAFT "draft"
 #define OLD_NAME "old.txt"
 #define REPLACEMENT "replacement.txt"
@@ -18,6 +19,7 @@
 
 enum { WIDTH = 900, HEIGHT = 620, ENTER_SCAN = 0x1c, KEYPAD = 0x100, SCROLL_FILES = 128 };
 enum folder_activation { ADDRESS_ENTER, ROW_ENTER, ROW_DOUBLE_CLICK };
+enum toolbar_failure { DENIED_UP, DENIED_REFRESH, MISSING_REFRESH };
 
 typedef struct fixture_t {
 	HWND window;
@@ -30,7 +32,7 @@ typedef struct result_t {
 } result_t;
 
 static int checks, failures, setup_failure, ran;
-static int test_inaccessible, test_inaccessible_row, test_directory_scroll;
+static int test_inaccessible, test_inaccessible_row, test_directory_scroll, test_toolbar_failure;
 
 #define OK(expr) ((expr) == XUI_OK)
 #define CHECK(expr) (++checks, (expr) ? 1 : (++failures, fprintf(stderr, "line %d: %s\n", __LINE__, #expr), 0))
@@ -315,32 +317,81 @@ static int activate_folder(const fixture_t* f, enum folder_activation activation
 	return 1;
 }
 
-static int visible_folder_tip(const fixture_t* f)
+static int visible_folder_tip(const fixture_t* f, const char* path)
 {
 	xui_widget_type type = xuiWidgetFindType(f->context, "msgtip");
 	for (xui_widget widget = xuiWidgetGetFirstChild(xuiOverlayRoot(f->context)); widget;
 	     widget = xuiWidgetGetNextSibling(widget)) {
 		if (xuiWidgetGetType(widget) == type && xuiWidgetGetEffectiveVisible(widget)) {
 			xui_accessible_node_t node = {0};
-			return OK(xuiWidgetGetAccessibleNode(widget, 0, &node)) && node.sName &&
-				strstr(node.sName, CHILD) != NULL;
+			if (!path) return 1;
+			if (OK(xuiWidgetGetAccessibleNode(widget, 0, &node)) && node.sName) {
+				size_t len = strlen(node.sName), path_len = strlen(path);
+				if (len >= path_len && !strcmp(node.sName + len - path_len, path)) return 1;
+			}
 		}
 	}
 	return 0;
+}
+
+typedef struct directory_denial_t {
+	HANDLE handle;
+	PSECURITY_DESCRIPTOR original;
+	PACL original_acl, denied_acl;
+	int active;
+} directory_denial_t;
+
+static int deny_listing(directory_denial_t* denial, const char* path, const char* pattern)
+{
+	BYTE everyone[SECURITY_MAX_SID_SIZE];
+	DWORD sid_size = sizeof(everyone);
+	EXPLICIT_ACCESSW deny = {0};
+	WIN32_FIND_DATAA data;
+
+	/* Deny only enumeration of a test-owned directory, not its attributes or children. */
+	denial->handle = CreateFileA(path, READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+	if (denial->handle == INVALID_HANDLE_VALUE || !CreateWellKnownSid(WinWorldSid, NULL, everyone, &sid_size) ||
+		GetSecurityInfo(denial->handle, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
+			&denial->original_acl, NULL, &denial->original) != ERROR_SUCCESS) return 0;
+	deny.grfAccessPermissions = FILE_LIST_DIRECTORY;
+	deny.grfAccessMode = DENY_ACCESS;
+	BuildTrusteeWithSidW(&deny.Trustee, everyone);
+	if (SetEntriesInAclW(1, &deny, denial->original_acl, &denial->denied_acl) != ERROR_SUCCESS ||
+		SetSecurityInfo(denial->handle, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
+			denial->denied_acl, NULL) != ERROR_SUCCESS) return 0;
+	denial->active = 1;
+	DWORD attributes = GetFileAttributesA(path);
+	if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) return 0;
+	HANDLE search = FindFirstFileA(pattern, &data);
+	if (search == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_ACCESS_DENIED;
+	FindClose(search);
+	return 0;
+}
+
+static int restore_listing(directory_denial_t* denial)
+{
+	if (!denial->active) return 1;
+	if (SetSecurityInfo(denial->handle, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
+		denial->original_acl, NULL) != ERROR_SUCCESS) return 0;
+	denial->active = 0;
+	return 1;
+}
+
+static void close_denial(directory_denial_t* denial)
+{
+	CHECK(restore_listing(denial));
+	if (denial->handle != INVALID_HANDLE_VALUE) CloseHandle(denial->handle);
+	if (denial->denied_acl) LocalFree(denial->denied_acl);
+	if (denial->original) LocalFree(denial->original);
 }
 
 static void inaccessible_folder(const fixture_t* f, enum folder_activation activation)
 {
 	xui_file_dialog dialog = NULL;
 	result_t log = {0};
-	HANDLE directory = INVALID_HANDLE_VALUE, search = INVALID_HANDLE_VALUE;
-	PSECURITY_DESCRIPTOR original = NULL;
-	PACL original_acl = NULL, denied_acl = NULL;
-	BYTE everyone[SECURITY_MAX_SID_SIZE];
-	DWORD sid_size = sizeof(everyone);
-	EXPLICIT_ACCESSW deny = {0};
-	WIN32_FIND_DATAA data;
-	int restricted = 0, owns_file = 0;
+	directory_denial_t denial = {.handle = INVALID_HANDLE_VALUE};
+	int owns_file = 0;
 	int from_address = activation == ADDRESS_ENTER;
 	LPARAM row_pos = 0;
 
@@ -363,28 +414,13 @@ static void inaccessible_folder(const fixture_t* f, enum folder_activation activ
 		row_pos = MAKELPARAM(x, y);
 	}
 
-	/* Deny only enumeration of this test-owned directory, without denying its attributes. */
-	directory = CreateFileA(CHILD, READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-		NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-	REQUIRE(directory != INVALID_HANDLE_VALUE && CreateWellKnownSid(WinWorldSid, NULL, everyone, &sid_size));
-	REQUIRE(GetSecurityInfo(directory, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
-		&original_acl, NULL, &original) == ERROR_SUCCESS);
-	deny.grfAccessPermissions = FILE_LIST_DIRECTORY;
-	deny.grfAccessMode = DENY_ACCESS;
-	BuildTrusteeWithSidW(&deny.Trustee, everyone);
-	REQUIRE(SetEntriesInAclW(1, &deny, original_acl, &denied_acl) == ERROR_SUCCESS);
-	REQUIRE((restricted = SetSecurityInfo(directory, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
-		denied_acl, NULL) == ERROR_SUCCESS));
-	DWORD attributes = GetFileAttributesA(CHILD);
-	REQUIRE(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY));
-	search = FindFirstFileA(CHILD "\\*", &data);
-	REQUIRE(search == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
+	REQUIRE(deny_listing(&denial, CHILD, CHILD "\\*"));
 	int api_status = xuiFileDialogSetDirectory(dialog, CHILD);
 	xrtClearError();
 	CHECK(api_status == XUI_ERROR_BACKEND_FAILED && !xuiInputGetError(address));
 
 	int dispatched = activate_folder(f, activation, row_pos);
-	int feedback = from_address ? xuiInputGetError(address) : visible_folder_tip(f);
+	int feedback = from_address ? xuiInputGetError(address) : visible_folder_tip(f, CHILD);
 	printf("Denied %s: direct_status=%d dispatch_ok=%d feedback=%d open=%d callbacks=%d\n",
 		from_address ? "address Enter" : activation == ROW_ENTER ? "row Enter" : "row double-click",
 		api_status, dispatched, feedback, xuiFileDialogIsOpen(dialog), log.count);
@@ -397,9 +433,7 @@ static void inaccessible_folder(const fixture_t* f, enum folder_activation activ
 		xuiListViewGetSelected(list) == 0 && xuiFileDialogGetEntryCount(dialog) == 1 &&
 		!strcmp(xuiFileDialogGetEntryName(dialog, 0), "child"));
 
-	REQUIRE(SetSecurityInfo(directory, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
-		original_acl, NULL) == ERROR_SUCCESS);
-	restricted = 0;
+	REQUIRE(restore_listing(&denial));
 	/* Each failed activation can be retried on the same row using a fresh key. */
 	REQUIRE(tap(f, VK_RETURN, ENTER_SCAN));
 	CHECK(pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), CHILD) &&
@@ -407,19 +441,102 @@ static void inaccessible_folder(const fixture_t* f, enum folder_activation activ
 		!xuiInputGetError(address) && !strcmp(xuiInputGetText(name), DRAFT) &&
 		xuiListViewGetSelected(list) == -1 && xuiFileDialogGetEntryCount(dialog) == 1 &&
 		!strcmp(xuiFileDialogGetEntryName(dialog, 0), OLD_NAME));
-	if (!from_address) CHECK(!visible_folder_tip(f));
+	if (!from_address) CHECK(!visible_folder_tip(f, NULL));
 	REQUIRE(tab_to(f, name) && tap(f, VK_RETURN, ENTER_SCAN));
 	CHECK(!xuiFileDialogIsOpen(dialog) && log.count == 1 && log.code == XUI_FILE_DIALOG_RESULT_OK &&
 		!strcmp(log.path, CHILD "\\" DRAFT ".txt"));
 cleanup:
-	if (restricted) CHECK(SetSecurityInfo(directory, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
-		NULL, NULL, original_acl, NULL) == ERROR_SUCCESS);
-	if (search != INVALID_HANDLE_VALUE) FindClose(search);
-	if (directory != INVALID_HANDLE_VALUE) CloseHandle(directory);
-	if (denied_acl) LocalFree(denied_acl);
-	if (original) LocalFree(original);
+	close_denial(&denial);
 	if (dialog) xuiFileDialogDestroy(dialog);
 	if (owns_file) CHECK(DeleteFileA(CHILD "\\" OLD_NAME));
+}
+
+static int invoke_toolbar(const fixture_t* f, LPARAM pos, int keyboard)
+{
+	if (keyboard) {
+		key_message(f, VK_SPACE, 0x39, 0);
+		key_message(f, VK_SPACE, 0x39, 0xc0000000u);
+	} else {
+		SendMessageW(f->window, WM_MOUSEMOVE, 0, pos);
+		SendMessageW(f->window, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+		SendMessageW(f->window, WM_LBUTTONUP, 0, pos);
+	}
+	int status = xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT});
+	return status == XUI_OK ? xuiDispatchPendingEvents(f->context) : status;
+}
+
+static void unavailable_toolbar_target(const fixture_t* f, enum toolbar_failure failure)
+{
+	xui_file_dialog dialog = NULL;
+	result_t log = {0};
+	directory_denial_t denial = {.handle = INVALID_HANDLE_VALUE};
+	int moved = 0, owns_file = 0, owns_new = 0;
+	int up = failure == DENIED_UP, missing = failure == MISSING_REFRESH;
+	const char* target = up ? FIXTURE : CHILD;
+	const char* replacement = up ? FIXTURE "\\" REPLACEMENT : CHILD "\\" REPLACEMENT;
+
+	REQUIRE((owns_file = create_empty_file(CHILD "\\" OLD_NAME)));
+	const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = CHILD,
+		.sFileName = DRAFT, .sFilter = "Text|*.txt|All|*.*", .onResult = on_result, .pResultUser = &log};
+	REQUIRE(OK(xuiSaveFileDialog(f->context, &dialog, &desc)) && OK(xuiLayout(f->context)));
+	xui_widget button = up ? xuiFileDialogGetUpButtonWidget(dialog) : xuiFileDialogGetRefreshButtonWidget(dialog);
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	xui_widget address = xuiFileDialogGetPathInputWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	REQUIRE(xuiFileDialogGetEntryCount(dialog) == 1 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), OLD_NAME));
+	REQUIRE(OK(xuiFileDialogSelectIndex(dialog, 0)) && xuiListViewGetSelected(list) == 0);
+	char saved_name[MAX_PATH];
+	snprintf(saved_name, sizeof(saved_name), "%s", xuiInputGetText(name));
+	xui_rect_t rect = xuiWidgetGetWorldRect(button);
+	int x = (int)(rect.fX + rect.fW / 2), y = (int)(rect.fY + rect.fH / 2);
+	LPARAM pos = MAKELPARAM(x, y);
+	REQUIRE(xuiHitTest(f->context, x, y, 0) == button && !visible_folder_tip(f, NULL));
+	if (missing) {
+		REQUIRE(tab_to(f, button));
+		REQUIRE((moved = !!MoveFileExA(CHILD, MOVED, 0)));
+		REQUIRE(GetFileAttributesA(CHILD) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+	} else {
+		REQUIRE(deny_listing(&denial, target, up ? FIXTURE "\\*" : CHILD "\\*"));
+	}
+	int api = up ? xuiFileDialogGoUp(dialog) : xuiFileDialogRefresh(dialog);
+	xrtClearError();
+	CHECK(api == (missing ? XUI_ERROR_FILE_NOT_FOUND : XUI_ERROR_BACKEND_FAILED) && !visible_folder_tip(f, NULL));
+
+	int dispatched = invoke_toolbar(f, pos, missing);
+	int runtime_error = xrtGetError() != NULL;
+	xrtClearError();
+	int feedback = visible_folder_tip(f, target);
+	printf("%s %s: api=%d dispatch=%d xrt_error=%d tip=%d open=%d callbacks=%d\n",
+		up ? "Up" : "Refresh", missing ? "missing" : "denied", api, dispatched, runtime_error, feedback,
+		xuiFileDialogIsOpen(dialog), log.count);
+	CHECK(dispatched == XUI_OK && !runtime_error);
+	CHECK(feedback);
+	CHECK(pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), CHILD) &&
+		!strcmp(xuiInputGetText(address), CHILD) && !xuiInputGetError(address) && !xuiWidgetGetVisible(address) &&
+		!strcmp(xuiInputGetText(name), saved_name) && xuiListViewGetSelected(list) == 0 &&
+		xuiFileDialogGetEntryCount(dialog) == 1 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), OLD_NAME));
+
+	REQUIRE(restore_listing(&denial));
+	if (moved) {
+		REQUIRE(MoveFileExA(MOVED, CHILD, 0));
+		moved = 0;
+	}
+	REQUIRE((owns_new = create_empty_file(replacement)));
+	int retry = invoke_toolbar(f, pos, missing);
+	printf("%s %s retry: dispatch=%d entries=%d tip=%d\n", up ? "Up" : "Refresh",
+		missing ? "missing" : "denied", retry, xuiFileDialogGetEntryCount(dialog), visible_folder_tip(f, NULL));
+	CHECK(retry == XUI_OK && !visible_folder_tip(f, NULL) && pending(dialog, &log) &&
+		!strcmp(xuiFileDialogGetDirectory(dialog), target) && !strcmp(xuiInputGetText(address), target) &&
+		!strcmp(xuiInputGetText(name), saved_name) && xuiListViewGetSelected(list) == -1 &&
+		xuiFileDialogGetEntryCount(dialog) == 2 &&
+		!strcmp(xuiFileDialogGetEntryName(dialog, 0), up ? "child" : OLD_NAME) &&
+		!strcmp(xuiFileDialogGetEntryName(dialog, 1), REPLACEMENT));
+cleanup:
+	close_denial(&denial);
+	if (dialog) xuiFileDialogDestroy(dialog);
+	if (owns_new) CHECK(DeleteFileA(replacement));
+	if (owns_file) CHECK(DeleteFileA(moved ? MOVED "\\" OLD_NAME : CHILD "\\" OLD_NAME));
+	if (moved) CHECK(MoveFileExA(MOVED, CHILD, 0));
 }
 
 static void reopen_name(const fixture_t* f, int mode)
@@ -481,6 +598,10 @@ static int frame(void* user)
 	} else if (test_inaccessible_row) {
 		inaccessible_folder(&f, ROW_ENTER);
 		inaccessible_folder(&f, ROW_DOUBLE_CLICK);
+	} else if (test_toolbar_failure) {
+		unavailable_toolbar_target(&f, DENIED_UP);
+		unavailable_toolbar_target(&f, DENIED_REFRESH);
+		unavailable_toolbar_target(&f, MISSING_REFRESH);
 	} else {
 		retry_address(&f, ENTER_SCAN);
 		retry_address(&f, KEYPAD | ENTER_SCAN);
@@ -510,6 +631,7 @@ int main(int argc, char** argv)
 	if (argc == 2 && !strcmp(argv[1], "--inaccessible-address")) test_inaccessible = 1;
 	else if (argc == 2 && !strcmp(argv[1], "--inaccessible-row")) test_inaccessible_row = 1;
 	else if (argc == 2 && !strcmp(argv[1], "--directory-scroll")) test_directory_scroll = 1;
+	else if (argc == 2 && !strcmp(argv[1], "--toolbar-failure")) test_toolbar_failure = 1;
 	else if (argc != 1) return 1;
 	REQUIRE((owns_fixture = !!CreateDirectoryA(FIXTURE, NULL)));
 	REQUIRE((owns_child = !!CreateDirectoryA(CHILD, NULL)));
@@ -530,7 +652,7 @@ cleanup:
 	if (owns_fixture) RemoveDirectoryA(FIXTURE);
 	printf("FileDialog Win32 %s: %d checks, %d failures; frame=%d status=%d\n",
 		test_directory_scroll ? "directory scroll" : test_inaccessible ? "inaccessible address" :
-		test_inaccessible_row ? "inaccessible row" : "navigation Enter",
+		test_inaccessible_row ? "inaccessible row" : test_toolbar_failure ? "toolbar failure" : "navigation Enter",
 		checks, failures, ran, status);
 	return setup_failure || status != XGE_OK || !ran ? 1 : failures ? 2 : 0;
 }
