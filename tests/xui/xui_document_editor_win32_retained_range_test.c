@@ -22,8 +22,9 @@
 } } while (0)
 
 enum { JOIN_PARAGRAPHS = WM_APP + 1, PUBLISH, UNDO, REDO, REVISION,
-    RESET_SCROLL, DOCUMENT_SCROLL, INNER_SCROLL, OUTER_SCROLL, SIBLING_FOCUSED };
-enum { RETAINED_RANGE, NESTED_EDITOR, NESTED_VIEW };
+    RESET_SCROLL, DOCUMENT_SCROLL, INNER_SCROLL, OUTER_SCROLL, SIBLING_FOCUSED, REBIND, DESTROY_EDITOR };
+enum { RETAINED_RANGE, NESTED_EDITOR, NESTED_VIEW, CLONE_SCALE };
+enum { SPARSE_CLONES = 32, DENSE_CLONES = 16384, CLONE_BATCH = 64 };
 static const char original[] = "Keep these several wrapped words and then abcde\n\nfghij\n\nlater\n";
 static const char joined[] = "Keep these several wrapped words and then abcZhij\n\nlater\n";
 static const wchar_t needle[] = L"these several wrapped words";
@@ -92,6 +93,20 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
         return source_is(joined);
     case REVISION:
         return (LRESULT)xuiDocumentGetRevision(document);
+    case REBIND: {
+        xui_doc_desc_t desc = {.iSize = sizeof(desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
+        xui_document replacement;
+        REQUIRE(xuiDocumentCreate(&desc, &replacement) == XUI_OK);
+        REQUIRE(xuiDocumentLoadMarkdown(replacement, original, sizeof(original) - 1) == XUI_OK);
+        REQUIRE(xuiDocumentViewSetDocument(editor, replacement) == XUI_OK);
+        xuiDocumentRelease(document);
+        document = replacement;
+        return 1;
+    }
+    case DESTROY_EDITOR:
+        xuiWidgetDestroy(editor);
+        editor = NULL;
+        return 1;
     case RESET_SCROLL:
         REQUIRE(xuiWidgetSetOverflow(wrapper, lp ? XUI_OVERFLOW_CLIP : XUI_OVERFLOW_VISIBLE) == XUI_OK);
         REQUIRE(xuiLayout(context) == XUI_OK);
@@ -240,10 +255,101 @@ static void nested_scroll(HWND window, IUIAutomationTextPattern* text, IUIAutoma
     SysFreeString(query);
 }
 
+static int compare_cycles(const void* a, const void* b)
+{
+    ULONG64 left = *(const ULONG64*)a, right = *(const ULONG64*)b;
+    return left < right ? -1 : left > right;
+}
+
+static ULONG64 clone_cycles(HANDLE thread, IUIAutomationTextRange* range)
+{
+    ULONG64 samples[5];
+    for (size_t i = 0; i < COUNT(samples); ++i) {
+        IUIAutomationTextRange* batch[CLONE_BATCH] = {0};
+        ULONG64 start, end;
+        REQUIRE(QueryThreadCycleTime(thread, &start));
+        for (size_t j = 0; j < COUNT(batch); ++j) {
+            HR(IUIAutomationTextRange_Clone(range, &batch[j]));
+            REQUIRE(batch[j]);
+        }
+        REQUIRE(QueryThreadCycleTime(thread, &end));
+        samples[i] = end - start;
+        for (size_t j = 0; j < COUNT(batch); ++j) IUIAutomationTextRange_Release(batch[j]);
+    }
+    qsort(samples, COUNT(samples), sizeof(samples[0]), compare_cycles);
+    return samples[COUNT(samples) / 2];
+}
+
+static IUIAutomationTextPattern* editor_text_pattern(IUIAutomationElement* host, IUIAutomationCondition* named)
+{
+    IUIAutomationElement* element = NULL;
+    IUIAutomationTextPattern* text = NULL;
+    HR(IUIAutomationElement_FindFirst(host, TreeScope_Descendants, named, &element));
+    REQUIRE(element);
+    HR(IUIAutomationElement_GetCurrentPattern(element, UIA_TextPatternId, (IUnknown**)&text));
+    IUIAutomationElement_Release(element);
+    REQUIRE(text);
+    return text;
+}
+
+static int range_is_retired(IUIAutomationTextRange* range)
+{
+    BSTR actual = NULL;
+    HRESULT hr = IUIAutomationTextRange_GetText(range, -1, &actual);
+    int retired = hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && !actual;
+    SysFreeString(actual);
+    return retired;
+}
+
+static void clone_scale(HWND window, IUIAutomationElement* host, IUIAutomationCondition* named,
+    IUIAutomationTextRange* range, BSTR query)
+{
+    IUIAutomationTextRange** clones = calloc(DENSE_CLONES, sizeof(*clones));
+    HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, GetWindowThreadProcessId(window, NULL));
+    ULONG64 sparse = 0, dense;
+    REQUIRE(clones && thread);
+    for (size_t i = 0; i < DENSE_CLONES; ++i) {
+        if (i == SPARSE_CLONES) sparse = clone_cycles(thread, range);
+        HR(IUIAutomationTextRange_Clone(range, &clones[i]));
+        REQUIRE(clones[i]);
+    }
+    dense = clone_cycles(thread, range);
+    CloseHandle(thread);
+    printf("Clone median provider cycles per %d calls at %d -> %d retained clones: %llu -> %llu\n",
+        CLONE_BATCH, SPARSE_CLONES, DENSE_CLONES, (unsigned long long)sparse, (unsigned long long)dense);
+    check(sparse > 0 && dense <= sparse * 2 + 1000000, "retained population does not dominate clone cost");
+
+    for (size_t i = 0; i < DENSE_CLONES; i += 2) IUIAutomationTextRange_Release(clones[i]);
+    const size_t survivors[] = {1, DENSE_CLONES / 2 + 1, DENSE_CLONES - 1};
+    REQUIRE(SendMessageW(window, JOIN_PARAGRAPHS, 0, 0) == 1);
+    for (size_t i = 0; i < COUNT(survivors); ++i)
+        check(text_is(clones[survivors[i]], needle), "survivor follows preview after interleaved release");
+    REQUIRE(SendMessageW(window, PUBLISH, 0, 0) == 1);
+    for (size_t i = 0; i < COUNT(survivors); ++i)
+        check(text_is(clones[survivors[i]], needle), "survivor follows publication after interleaved release");
+    REQUIRE(SendMessageW(window, REBIND, 0, 0) == 1);
+    for (size_t i = 0; i < COUNT(survivors); ++i)
+        check(range_is_retired(clones[survivors[i]]), "rebind retires old clone even with identical text");
+    IUIAutomationTextPattern* text = editor_text_pattern(host, named);
+    IUIAutomationTextRange *whole = NULL, *fresh = NULL;
+    HR(IUIAutomationTextPattern_get_DocumentRange(text, &whole));
+    REQUIRE(whole);
+    HR(IUIAutomationTextRange_FindText(whole, query, FALSE, FALSE, &fresh));
+    REQUIRE(fresh);
+    check(text_is(fresh, needle), "fresh range works after rebind");
+    REQUIRE(SendMessageW(window, DESTROY_EDITOR, 0, 0) == 1);
+    check(range_is_retired(fresh) && range_is_retired(whole), "editor destruction retires attached ranges");
+    IUIAutomationTextRange_Release(fresh);
+    IUIAutomationTextRange_Release(whole);
+    IUIAutomationTextPattern_Release(text);
+    for (size_t i = 1; i < DENSE_CLONES; i += 2) IUIAutomationTextRange_Release(clones[i]);
+    free(clones);
+}
+
 static int client(HWND window)
 {
     IUIAutomation* automation = NULL;
-    IUIAutomationElement *host = NULL, *element = NULL;
+    IUIAutomationElement* host = NULL;
     IUIAutomationCondition* named = NULL;
     IUIAutomationTextPattern* text = NULL;
     IUIAutomationTextRange *whole = NULL, *retained = NULL, *clone = NULL;
@@ -259,18 +365,19 @@ static int client(HWND window)
     HR(IUIAutomation_ElementFromHandle(automation, window, &host));
     REQUIRE(host);
     HR(IUIAutomation_CreatePropertyCondition(automation, UIA_NamePropertyId, name, &named));
-    HR(IUIAutomationElement_FindFirst(host, TreeScope_Descendants, named, &element));
-    REQUIRE(element);
-    HR(IUIAutomationElement_GetCurrentPattern(element, UIA_TextPatternId, (IUnknown**)&text));
-    REQUIRE(text);
+    text = editor_text_pattern(host, named);
     HR(IUIAutomationTextPattern_get_DocumentRange(text, &whole));
     REQUIRE(whole);
-    if (probe_mode != RETAINED_RANGE) {
+    if (probe_mode == NESTED_EDITOR || probe_mode == NESTED_VIEW) {
         nested_scroll(window, text, whole);
         goto cleanup;
     }
     HR(IUIAutomationTextRange_FindText(whole, query, FALSE, FALSE, &retained));
     REQUIRE(retained);
+    if (probe_mode == CLONE_SCALE) {
+        clone_scale(window, host, named, retained, query);
+        goto cleanup;
+    }
     HR(IUIAutomationTextRange_Clone(retained, &clone));
     REQUIRE(clone);
     check(text_is(retained, needle), "committed range has exact text");
@@ -299,7 +406,6 @@ cleanup:
     if (retained) IUIAutomationTextRange_Release(retained);
     IUIAutomationTextRange_Release(whole);
     IUIAutomationTextPattern_Release(text);
-    IUIAutomationElement_Release(element);
     IUIAutomationCondition_Release(named);
     IUIAutomationElement_Release(host);
     IUIAutomation_Release(automation);
@@ -323,11 +429,12 @@ int main(int argc, char** argv)
 {
     if (argc == 4 && !strcmp(argv[1], "--client")) {
         probe_mode = atoi(argv[3]);
-        REQUIRE(probe_mode >= RETAINED_RANGE && probe_mode <= NESTED_VIEW);
+        REQUIRE(probe_mode >= RETAINED_RANGE && probe_mode <= CLONE_SCALE);
         return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
     }
     if (argc == 2 && !strcmp(argv[1], "--nested-editor")) probe_mode = NESTED_EDITOR;
     else if (argc == 2 && !strcmp(argv[1], "--nested-view")) probe_mode = NESTED_VIEW;
+    else if (argc == 2 && !strcmp(argv[1], "--clone-scale")) probe_mode = CLONE_SCALE;
     else REQUIRE(argc == 1);
     HDESK original_desktop = GetThreadDesktop(GetCurrentThreadId());
     wchar_t desktop_name[64], executable[MAX_PATH], command[MAX_PATH + 80];
@@ -351,7 +458,7 @@ int main(int argc, char** argv)
         xuiSetViewportSize(context, bounds.right, bounds.bottom) == XUI_OK);
     xui_doc_desc_t doc = {.iSize = sizeof(doc), .iProfile = XUI_DOCUMENT_MARKDOWN};
     REQUIRE(xuiDocumentCreate(&doc, &document) == XUI_OK);
-    if (probe_mode == RETAINED_RANGE)
+    if (probe_mode == RETAINED_RANGE || probe_mode == CLONE_SCALE)
         REQUIRE(xuiDocumentLoadMarkdown(document, original, sizeof(original) - 1) == XUI_OK);
     else {
         char markdown[3072] = "Selected phrase.\n\n";
@@ -369,7 +476,7 @@ int main(int argc, char** argv)
         .iAsyncSourceThresholdBytes = 1, .tView = {.iSize = sizeof(desc.tView), .pDocument = document}};
     xui_widget root;
     REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
-    if (probe_mode == RETAINED_RANGE) {
+    if (probe_mode == RETAINED_RANGE || probe_mode == CLONE_SCALE) {
         REQUIRE(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK);
         REQUIRE(xuiWidgetAddChild(root, editor) == XUI_OK);
         REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){10, 10, 160, 310}) == XUI_OK);
@@ -413,7 +520,7 @@ int main(int argc, char** argv)
     DWORD wait, result;
     while ((wait = MsgWaitForMultipleObjects(1, &child.hProcess, FALSE, 50, QS_ALLINPUT)) != WAIT_OBJECT_0) {
         REQUIRE(wait == WAIT_TIMEOUT || wait == WAIT_OBJECT_0 + 1);
-        if (GetTickCount64() - start >= 20000) {
+        if (GetTickCount64() - start >= (probe_mode == CLONE_SCALE ? 45000 : 20000)) {
             (void)TerminateProcess(child.hProcess, 2);
             REQUIRE(0 && "remote UIA client timed out");
         }

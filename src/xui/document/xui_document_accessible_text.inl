@@ -9,6 +9,7 @@ struct doc_accessible_text_range {
     doc_accessible_text_range* next;
 };
 static const xui_internal_accessible_text_ops doc_text_ops;
+enum { DOC_EDITOR_TEXT_PRUNE_BUDGET = 8 };
 static void doc_text_tag_positions(doc_view_data* view, xui_doc_range_t* positions)
 {
     if (view->visual_input) {
@@ -25,20 +26,39 @@ static void doc_text_release(xui_internal_accessible_text_range* range)
 {
     if (atomic_fetch_sub(&doc_text_cast(range)->refs, 1) == 1) free(range);
 }
-static void doc_text_prune(doc_view_data* view)
+/* The UI thread owns the circular queue (accessible_ranges is its tail).
+ * A COM release can drop a reference on another thread, but cannot unlink. */
+static doc_accessible_text_range* doc_text_first(doc_view_data* view)
 {
-    doc_accessible_text_range** link = &view->accessible_ranges;
-    while (*link) {
-        doc_accessible_text_range* range = *link;
+    return view->accessible_ranges ? view->accessible_ranges->next : NULL;
+}
+static doc_accessible_text_range* doc_text_next(doc_view_data* view, doc_accessible_text_range* range)
+{
+    return range == view->accessible_ranges ? NULL : range->next;
+}
+static void doc_text_prune(doc_view_data* view, size_t budget)
+{
+    doc_accessible_text_range* tail = view->accessible_ranges;
+    doc_accessible_text_range* last = tail;
+    while (tail && budget) {
+        doc_accessible_text_range* range = tail->next;
+        int end = range == last;
+        --budget;
         if (atomic_load(&range->refs) == 1) {
-            *link = range->next; range->owner = NULL;
+            if (range == tail) tail = NULL;
+            else tail->next = range->next;
+            range->owner = NULL;
             doc_text_release(&range->base);
-        } else link = &range->next;
+        } else tail = range;
+        if (end) break;
     }
+    view->accessible_ranges = tail;
 }
 void doc_view_text_ranges_clear(doc_view_data* view)
 {
-    doc_accessible_text_range* range = view->accessible_ranges;
+    doc_accessible_text_range* range = doc_text_first(view);
+    if (!range) return;
+    view->accessible_ranges->next = NULL;
     view->accessible_ranges = NULL;
     while (range) {
         doc_accessible_text_range* next = range->next;
@@ -49,8 +69,8 @@ void doc_view_text_ranges_clear(doc_view_data* view)
 void doc_view_text_ranges_changed(doc_view_data* view, xui_document_change_set changes)
 {
     doc_accessible_text_range* range;
-    doc_text_prune(view);
-    for (range = view->accessible_ranges; range; range = range->next) {
+    doc_text_prune(view, SIZE_MAX);
+    for (range = doc_text_first(view); range; range = doc_text_next(view, range)) {
         xui_doc_range_t before = range->positions, mapped; int mapping, result = XUI_OK; unsigned i;
         if (range->stale) continue;
         /* External writes supersede accepted input. Restore its base positions
@@ -74,8 +94,8 @@ void doc_view_text_ranges_visual(doc_view_data* view, xui_document_prepare previ
     xui_document_prepare next)
 {
     doc_accessible_text_range* range;
-    doc_text_prune(view);
-    for (range = view->accessible_ranges; range; range = range->next) {
+    doc_text_prune(view, SIZE_MAX);
+    for (range = doc_text_first(view); range; range = doc_text_next(view, range)) {
         xui_doc_range_t mapped = range->positions; unsigned i; int result = XUI_OK, quality;
         if (range->stale) continue;
         for (i = 0; i < 2 && result == XUI_OK; i++) {
@@ -92,8 +112,8 @@ void doc_view_text_ranges_input(doc_view_data* view, xui_document_prepare previo
     xui_document_prepare next)
 {
     doc_accessible_text_range* range;
-    doc_text_prune(view);
-    for (range = view->accessible_ranges; range; range = range->next) {
+    doc_text_prune(view, SIZE_MAX);
+    for (range = doc_text_first(view); range; range = doc_text_next(view, range)) {
         xui_doc_range_t mapped = range->positions; unsigned i; int result = XUI_OK, quality;
         if (range->stale) continue;
         for (i = 0; i < 2 && result == XUI_OK; i++) {
@@ -171,12 +191,19 @@ static int doc_text_new(doc_view_data* view, const xui_doc_range_t* positions,
     xui_internal_accessible_text_range** out)
 {
     doc_accessible_text_range* range;
-    *out = NULL; doc_text_prune(view);
+    *out = NULL;
     range = calloc(1, sizeof(*range)); if (!range) return XUI_ERROR_OUT_OF_MEMORY;
     range->base.ops = &doc_text_ops; atomic_init(&range->refs, 2);
     range->owner = view; range->positions = *positions;
     doc_text_tag_positions(view, &range->positions);
-    range->next = view->accessible_ranges; view->accessible_ranges = range;
+    /* Only the editor's adapter registers Undo. Advance its sweep and append
+     * behind it; document edits and read-only views still sweep the whole queue. */
+    doc_text_prune(view, (xuiEditGetCapabilities(view->widget) & XUI_EDIT_CAP_UNDO) ?
+        DOC_EDITOR_TEXT_PRUNE_BUDGET : SIZE_MAX);
+    range->next = doc_text_first(view);
+    if (view->accessible_ranges) view->accessible_ranges->next = range;
+    else range->next = range;
+    view->accessible_ranges = range;
     *out = &range->base; return XUI_OK;
 }
 static int doc_text_clone(xui_internal_accessible_text_range* base,
