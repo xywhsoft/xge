@@ -7098,8 +7098,9 @@ XUI_API bool xuiContextTraceOwnership(xui_context pContext, xrtownershipvisitor 
         if(type->tCallbackOwner.onHold && !onVisit(type->tCallbackOwner.tReference,pUser))return false;
         if(type->pUserValue && !onVisit(xrtValueOwnership(type->pUserValue),pUser))return false;
     }
-    for(int i=0;i<pContext->iHotkeyCount;++i)
+    for(int i=0;i<pContext->iHotkeyCount;++i){
         if(pContext->pHotkeys[i].pOwned && !onVisit(pContext->pHotkeys[i].pOwned->tOwner.tReference,pUser))return false;
+    }
 	for ( xui_widget pWidget = pContext->pAllWidgets; pWidget != NULL; pWidget = pWidget->pContextNext ) {
         xvalue** state=__xuiWidgetStateSlot(pWidget);
         if(state && *state && !onVisit(xrtValueOwnership(*state),pUser))return false;

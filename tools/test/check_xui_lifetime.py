@@ -20,7 +20,8 @@ SOURCES = ['tests/xui/xui_test_xrt_impl.c', 'modules/xlayout/xlayout.c',
     'src/xui/controls/xui_range_slider.c',
     'src/xui/controls/xui_scrollbar.c',
     'src/xui/controls/xui_hyperlink.c', 'src/xui/controls/xui_page.c',
-    'src/xui/controls/xui_carousel.c', 'src/xui/controls/xui_breadcrumb.c']
+    'src/xui/controls/xui_carousel.c', 'src/xui/controls/xui_breadcrumb.c',
+    'tests/xui/xui_test_proxy.c']
 
 
 def main():
@@ -59,6 +60,11 @@ def main():
     common = ['-std=c11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
         '-Wno-unused-function', '-Wno-cast-function-type', '-DXGE_DEBUGMODE=0',
         '-DXRT_MODULE_MEMORY_DEBUG', '@config/includes.rsp']
+    if args.tests == ['owned_widget']:
+        # Base publishers need no optional controls. Match the linked source
+        # set to that profile instead of enabling unlinked native providers.
+        common += ['-DXGE_BUILD_PROFILE=XGE_PROFILE_UI_MIN']
+        report['buildProfile'] = 'ui-min'
     if args.sanitize: common += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-fno-pie']
     libraries = ['-lm', '-lws2_32', '-liphlpapi', '-lgdi32', '-luser32', '-lshell32', '-lopengl32',
                  '-lole32', '-loleaut32', '-lwinmm', '-lavrt'] if os.name == 'nt' else ['-lm', '-ldl', '-lpthread']

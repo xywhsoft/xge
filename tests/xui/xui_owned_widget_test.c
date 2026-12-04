@@ -2,6 +2,7 @@
 #define main xui_owned_event_regression_main
 #include "xui_owned_callback_test.c"
 #undef main
+#include "xui_test_proxy.h"
 
 enum { BASE_KEEP=200,BASE_CLEAR,BASE_CLOSE,BASE_NEST };
 typedef struct User {unsigned marker;Owner* owner;int slot;} User;
@@ -101,6 +102,81 @@ static void public_publishers(void)
         assert(owner.refs==1 && drop(&owner));
     }
 }
+
+static int public_action_failures(void)
+{
+    int failures=0;
+    for(int slot=0;slot<2;++slot)for(int checked=0;checked<2;++checked){
+        xui_context c=NULL;xui_widget w=NULL;create(&c,&w);setup_root(c,w);
+        Owner owner={.refs=1,.context=c,.action=BASE_KEEP};User user={0xCE11U,&owner,slot};
+        xui_callback_owner_t ref=descriptor(&owner);
+        assert(install(w,slot,&user,&ref)==XUI_OK);
+        owner.failHold=true;
+        xui_call_scope_t scope={0};
+        if(checked)assert(xuiCallScopeBegin(c,&scope)==XUI_OK);
+        int key=slot ? XUI_KEY_ESCAPE:XUI_KEY_ENTER;
+        uint32_t result=0;
+        int status=xuiInputKeyDownEx(c,key,0,&result);
+        int end=checked ? xuiCallScopeEnd(&scope):XUI_OK;
+        bool correct=status==XUI_ERROR_CALLBACK_FAILED &&
+            end==(checked ? XUI_ERROR_CALLBACK_FAILED:XUI_OK) && !result &&
+            !owner.calls && owner.refs==2 && !xrtGetError() && xuiGetFocusWidget(c)==w;
+        printf("%s (%s): input=%d scope=%d %s\n",slot ? "Escape":"Enter",
+            checked ? "checked":"direct",status,end,correct ? "PASS":"FAIL");
+        failures+=!correct;
+        owner.failHold=false;
+        assert(xuiInputKeyDownEx(c,key,0,&result)==XUI_OK && owner.calls==1 && owner.refs==2);
+        xuiDestroy(c);assert(drop(&owner));
+    }
+    return failures;
+}
+
+typedef struct FrameError {xui_widget widget;int stage;unsigned calls;} FrameError;
+static void capture_frame_error(xui_context context,const xui_error_info_t* info,void* raw)
+{
+    FrameError* observed=raw;(void)context;
+    assert(info->pWidget==observed->widget && info->iStage==observed->stage);
+    assert(info->iCode==XUI_ERROR_CALLBACK_FAILED && info->bRecoverable && !xrtGetError());
+    ++observed->calls;
+}
+
+static int frame_render(xui_widget w,xui_draw_context draw,uint32_t state,void* raw)
+{
+    assert(draw && state==0);body(w,raw);return XUI_OK;
+}
+
+static void public_frame_failures(void)
+{
+    for(int paint=0;paint<2;++paint){
+        xui_context c=NULL;xui_widget w=NULL,child=NULL;create(&c,&w);
+        assert(xuiSetRootWidget(c,w)==XUI_OK && xuiSetViewportSize(c,100,100)==XUI_OK);
+        assert(xuiWidgetCreate(c,&child)==XUI_OK && xuiWidgetAddChild(w,child)==XUI_OK);
+        assert(xuiWidgetSetRect(child,(xui_rect_t){0,0,30,30})==XUI_OK);
+        Owner owner={.refs=1,.context=c,.action=BASE_KEEP},peer={.refs=1,.context=c,.action=BASE_KEEP};
+        User user={0xCE11U,&owner,paint ? 4:5},peerUser={0xCE11U,&peer,paint ? 4:5};
+        xui_callback_owner_t ref=descriptor(&owner),peerRef=descriptor(&peer);
+        FrameError observed={w,paint ? XUI_ERROR_STAGE_CACHE:XUI_ERROR_STAGE_UPDATE,0};
+        xui_test_proxy_state_t proxy;
+        if(paint){
+            xuiTestProxyInit(&proxy);assert(xuiSetProxy(c,&proxy.tProxy)==XUI_OK);
+            xui_cache_policy_t policy={.iSize=sizeof(policy),.iPolicy=XUI_CACHE_POLICY_SELF};
+            assert(xuiWidgetSetCachePolicy(w,&policy)==XUI_OK && xuiWidgetSetCachePolicy(child,&policy)==XUI_OK);
+            assert(xuiWidgetSetCacheRenderCallbackOwned(w,frame_render,&user,&ref)==XUI_OK);
+            assert(xuiWidgetSetCacheRenderCallbackOwned(child,frame_render,&peerUser,&peerRef)==XUI_OK);
+        }else{
+            assert(install(w,5,&user,&ref)==XUI_OK && install(child,5,&peerUser,&peerRef)==XUI_OK);
+        }
+        assert(xuiSetErrorCallback(c,capture_frame_error,&observed)==XUI_OK);
+        owner.failHold=true;
+        xui_call_scope_t scope={0};assert(xuiCallScopeBegin(c,&scope)==XUI_OK);
+        assert((paint ? xuiRenderPrepare(c):xuiUpdate(c,0.25f))==XUI_OK);
+        assert(xuiCallScopeEnd(&scope)==(paint ? XUI_ERROR_CALLBACK_FAILED:XUI_OK));
+        assert(!owner.calls && peer.calls==1 && observed.calls==1 && !xrtGetError());
+        owner.failHold=false;
+        assert((paint ? xuiRenderPrepare(c):xuiUpdate(c,0.25f))==XUI_OK && owner.calls==1);
+        xuiDestroy(c);assert(drop(&owner) && drop(&peer));
+    }
+}
 static void graph_and_warm(void)
 {
     xui_context c=NULL;xui_widget w=NULL;create(&c,&w);
@@ -123,14 +199,19 @@ static void base_failures(void)
             assert(owner.refs==1 && !w->pEventOwners);}
         assert(install(w,slot,&user,&ref)==XUI_OK);owner.failHold=true;
         xui_call_scope_t scope={0};assert(xuiCallScopeBegin(c,&scope)==XUI_OK);
-        /* Errors surface through checked call scopes even for void / record /
-         * enum-returning callbacks that cannot return a status to the caller. */
+        /* Action/geometry entry points report to the scope. Render and update
+         * return their status to the tree walker, which applies frame policy. */
         xuiInternalOperationEnter(c);
-        switch(slot){case 0:(void)xuiInternalInvokeDefaultAction(w);break;case 1:(void)xuiInternalInvokeCancelAction(w);break;
-        case 2:(void)xuiInternalInvokeCursorQueryCallback(w,12,13);break;case 3:(void)xuiInternalInvokeImeCandidateRect(w);break;
-        case 4:(void)xuiInternalInvokeCacheRenderCallback(w,(xui_draw_context)(uintptr_t)0x1234,9);break;
-        default:(void)xuiInternalInvokeUpdateCallback(w,0.25f);break;}
-        xuiInternalOperationLeave(c);assert(xuiCallScopeEnd(&scope)==XUI_ERROR_CALLBACK_FAILED && !owner.calls && !xrtGetError());
+        switch(slot){
+        case 0:assert(xuiInternalInvokeDefaultAction(w)==XUI_ERROR_CALLBACK_FAILED);break;
+        case 1:assert(xuiInternalInvokeCancelAction(w)==XUI_ERROR_CALLBACK_FAILED);break;
+        case 2:assert(xuiInternalInvokeCursorQueryCallback(w,12,13)==-1);break;
+        case 3:{xui_rect_t rect=xuiInternalInvokeImeCandidateRect(w);assert(!rect.fX && !rect.fY && !rect.fW && !rect.fH);break;}
+        case 4:assert(xuiInternalInvokeCacheRenderCallback(w,(xui_draw_context)(uintptr_t)0x1234,9)==XUI_ERROR_CALLBACK_FAILED);break;
+        default:assert(xuiInternalInvokeUpdateCallback(w,0.25f)==XUI_ERROR_CALLBACK_FAILED);break;
+        }
+        xuiInternalOperationLeave(c);
+        assert(xuiCallScopeEnd(&scope)==(slot<4 ? XUI_ERROR_CALLBACK_FAILED:XUI_OK) && !owner.calls && !xrtGetError());
         owner.failHold=false;assert(clear_slot(w,slot)==XUI_OK && owner.refs==1);xuiDestroy(c);assert(drop(&owner));
     }
 }
@@ -163,10 +244,12 @@ static void base_registration_reentry(void)
         }
     }
 }
-int main(void)
+int main(int argc,char** argv)
 {
+    if(argc==2 && strcmp(argv[1],"--action-errors")==0)return public_action_failures()!=0;
     assert(xrtMemDebugEnable(true));xmemdebugsnapshot a,b;xrtMemDebugSnapshot(&a);
-    six_lifetimes();public_publishers();graph_and_warm();base_failures();base_registration_reentry();xrtClearError();xrtMemDebugSnapshot(&b);
+    six_lifetimes();public_publishers();assert(public_action_failures()==0);public_frame_failures();
+    graph_and_warm();base_failures();base_registration_reentry();xrtClearError();xrtMemDebugSnapshot(&b);
     assert(a.LiveCount==b.LiveCount && a.LiveBytes==b.LiveBytes && a.InvalidFreeCount==b.InvalidFreeCount && a.DoubleFreeCount==b.DoubleFreeCount);
     puts("six base widget owned callbacks: typed publishers, public entry points, close/reentry, graph, OOM and 200 warm calls passed");return 0;
 }

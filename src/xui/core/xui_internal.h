@@ -1072,7 +1072,7 @@ static inline int xuiInternalInvokeDefaultAction(xui_widget widget)
     if(!widget->pEventOwners || !widget->pEventOwners->pBindings){callback(widget,user);return XUI_OK;}
     xui_callback_snapshot_t snapshot={0};
     int result=xuiInternalCallbackSnapshotBeginReported(widget,&widget->onDefaultAction,&user,&snapshot);
-    if(result!=XUI_OK)return XUI_ERROR_INVALID_STATE;
+    if(result!=XUI_OK)return result;
     callback(widget,user);
     return xuiInternalCallbackSnapshotEnd(&snapshot,XUI_OK);
 }
@@ -1083,7 +1083,7 @@ static inline int xuiInternalInvokeCancelAction(xui_widget widget)
     if(!widget->pEventOwners || !widget->pEventOwners->pBindings){callback(widget,user);return XUI_OK;}
     xui_callback_snapshot_t snapshot={0};
     int result=xuiInternalCallbackSnapshotBeginReported(widget,&widget->onCancelAction,&user,&snapshot);
-    if(result!=XUI_OK)return XUI_ERROR_INVALID_STATE;
+    if(result!=XUI_OK)return result;
     callback(widget,user);
     return xuiInternalCallbackSnapshotEnd(&snapshot,XUI_OK);
 }
