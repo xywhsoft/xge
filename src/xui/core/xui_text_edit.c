@@ -3310,6 +3310,7 @@ static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDr
 	xui_rect_t tContent;
 	xui_rect_t tLine;
 	xui_rect_t tCursor;
+	xui_rect_t tOldClip;
 	xui_text_edit_line_t* pLine;
 	xui_text_edit_paint_cache_t* pPaintEntry;
 	const char* sLineText;
@@ -3319,8 +3320,9 @@ static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDr
 	uint32_t iBorder;
 	uint32_t iText;
 	float fY;
-	float fLineX;
-	float fLineW;
+	float fTextScrollX = 0.0f;
+	int bClipActive = 0;
+	int bOldClip = 0;
 	int i;
 	int iLen;
 	int iRet;
@@ -3379,6 +3381,24 @@ static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDr
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( iLen > 0 && (tResolved.pFont != NULL) && (pProxy->drawText != NULL) ) {
+		/* Move the text origin independently of the viewport. Without a clip
+		 * callback, retain the bounded draw used by legacy proxies. */
+		if ( !pData->bWordWrap && pData->fScrollX > 0.0f && pProxy->drawClipGet != NULL &&
+		     pProxy->drawClipSet != NULL && pProxy->drawClipClear != NULL ) {
+			xui_rect_t tClip = tContent;
+			iRet = pProxy->drawClipGet(pProxy, pDraw, &tOldClip, &bOldClip);
+			if ( iRet == XUI_OK ) {
+				if ( bOldClip ) tClip = xuiInternalRectIntersect(tClip, tOldClip);
+				if ( tClip.fW <= 0.0f || tClip.fH <= 0.0f ) goto text_done;
+				iRet = pProxy->drawClipSet(pProxy, pDraw, tClip);
+				if ( iRet == XUI_OK ) {
+					bClipActive = 1;
+					fTextScrollX = pData->fScrollX;
+				}
+			}
+			if ( iRet != XUI_OK && iRet != XUI_ERROR_UNSUPPORTED ) return iRet;
+			iRet = XUI_OK;
+		}
 		for ( i = 0; i < pData->iLineCount; i++ ) {
 			pLine = &pData->pLines[i];
 			fY = tContent.fY + pLine->fY - pData->fScrollY;
@@ -3390,32 +3410,22 @@ static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDr
 			}
 			if ( !pData->bImeActive ) {
 				iRet = __xuiTextEditDrawFindLine(pWidget, pDraw, pProxy, pData, &tResolved, tContent, i);
-				if ( iRet != XUI_OK ) return iRet;
+				if ( iRet != XUI_OK ) break;
 			}
 			iRet = __xuiTextEditDrawSelectionLine(pWidget, pDraw, pProxy, pData, &tResolved, tContent, i);
-			if ( iRet != XUI_OK ) return iRet;
+			if ( iRet != XUI_OK ) break;
 			iRet = __xuiTextEditDrawImeUnderlineLine(pWidget, pDraw, pProxy, pData, &tResolved, tContent, i);
-			if ( iRet != XUI_OK ) return iRet;
+			if ( iRet != XUI_OK ) break;
 			if ( pData->tTextLayout.pLayout != NULL ) {
 				iRet = xuiInternalTextLayoutGetDisplayLine(pData->tTextLayout.pLayout, i,
 					&sLineText, &iDisplaySize);
-				if ( iRet != XUI_OK ) return iRet;
+				if ( iRet != XUI_OK ) break;
 			} else {
 				sLineText = pData->sText + pLine->iStart;
 				iDisplaySize = pLine->iEnd - pLine->iStart;
 			}
-			fLineX = (float)tContent.fX;
-			fLineW = (float)tContent.fW;
-			if ( !pData->bWordWrap ) {
-				fLineX = tContent.fX - pData->fScrollX;
-				fLineW = tContent.fW + pData->fScrollX;
-				if ( fLineX < tContent.fX ) {
-					fLineW -= (tContent.fX - fLineX);
-					fLineX = (float)tContent.fX;
-				}
-			}
-			tLine = xuiInternalRectFromFloatNearest(fLineX, fY,
-				fLineW, pData->fLineHeight);
+			tLine = xuiInternalRectFromFloatNearest(tContent.fX - fTextScrollX, fY,
+				tContent.fW + fTextScrollX, pData->fLineHeight);
 			iText = ((iState & XUI_WIDGET_STATE_DISABLED) != 0) ? tResolved.iDisabledTextColor : tResolved.iTextColor;
 			if ( (__xuiTextEditAlpha(iText) != 0) && (tLine.fW > 0.0f) && (tLine.fH > 0.0f) ) {
 				pPaintEntry = NULL;
@@ -3441,10 +3451,17 @@ static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDr
 				if ( pPaintEntry == NULL ) {
 					iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=sLineText, .iTextSize=iDisplaySize, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLine, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 				}
-				if ( iRet != XUI_OK ) return iRet;
+				if ( iRet != XUI_OK ) break;
 			}
 		}
 	}
+text_done:
+	if ( bClipActive ) {
+		int iRestore = bOldClip ? pProxy->drawClipSet(pProxy, pDraw, tOldClip) :
+			pProxy->drawClipClear(pProxy, pDraw);
+		if ( iRet == XUI_OK ) iRet = iRestore;
+	}
+	if ( iRet != XUI_OK ) return iRet;
 	(void)__xuiTextEditUpdateCursorRect(pWidget, pData);
 	tCursor = pData->tCursorRect;
 	if ( tCursor.fX < tContent.fX ) tCursor.fX = tContent.fX;

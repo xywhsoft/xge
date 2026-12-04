@@ -24,4 +24,6 @@ if errorlevel 1 exit /b %errorlevel%
 "%TEST%" "res/xui/document_web/fonts/KaTeX_Typewriter-Regular.ttf" --rejected-ime-pixels
 if errorlevel 1 exit /b %errorlevel%
 "%TEST%" "res/xui/document_web/fonts/KaTeX_Typewriter-Regular.ttf" --explicit-ime-range
+if errorlevel 1 exit /b %errorlevel%
+"%TEST%" "res/xui/document_web/fonts/KaTeX_Typewriter-Regular.ttf" --horizontal-pixels
 exit /b %errorlevel%

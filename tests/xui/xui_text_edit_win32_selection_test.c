@@ -392,6 +392,72 @@ cleanup:
 	return XGE_OK;
 }
 
+static int horizontal_pixels_frame(void* user)
+{
+	const char* mode = "Win32 TextEdit horizontal pixels";
+	static const char initial[] =
+		"0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ !?@#0123456789\nHi\nlast";
+	enum { SCROLL = 72 };
+	const xui_context_desc_t options = {.iSize = sizeof(options), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	const xui_surface_desc_t surface = {.iWidth = WIDTH, .iHeight = HEIGHT, .iKind = XUI_SURFACE_KIND_TEXTURE,
+		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
+	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial};
+	fixture f = {.host = xgePlatformNativeHandle(), .native = 1};
+	xui_proxy_t proxy = xuiProxyXge();
+	xui_surface image = NULL;
+	xui_widget root;
+	xui_font font = NULL;
+
+	REQUIRE(IsWindow(f.host) && proxy.surfaceReadRGBA && proxy.drawTextShapeRange &&
+		OK(proxy.fontLoadFile(&proxy, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(proxy.surfaceCreate(&proxy, &image, &surface)));
+	desc.pFont = font;
+	for (int shaped = 1; shaped >= 0; --shaped) {
+		mode = shaped ? "Win32 TextEdit shaped horizontal pixels" : "Win32 TextEdit raw horizontal pixels";
+		if (!shaped) proxy.drawTextShapeRange = NULL;
+		REQUIRE(OK(xuiCreateEx(&options, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
+			OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+			OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
+			OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
+			OK(xuiTextEditSetWordWrap(f.edit, 0)) && OK(xuiTextEditSetLineNumbers(f.edit, 1, 36.0f)) &&
+			OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 200, 112})) && OK(xuiLayout(f.context)) &&
+			ime_render(&proxy, f.context, image, ime_reference));
+
+		const xui_rect_t world = xuiWidgetGetWorldRect(f.edit);
+		const xui_rect_t area = xuiTextEditGetTextRect(f.edit);
+		const int left = world.fX + area.fX, top = world.fY + area.fY;
+		const int right = left + area.fW, bottom = top + area.fH;
+		selection previous, current;
+		REQUIRE(right - left > SCROLL + 20 && bottom - top > 60 &&
+			OK(xuiTextEditSetScroll(f.edit, SCROLL, 0)) && sample(&f, &current) && current.x == SCROLL &&
+			ime_render(&proxy, f.context, image, ime_pixels));
+		int shifted = 0;
+		for (int y = top + 1; y < bottom - 1; ++y) {
+			for (int x = left + 2; x < right - SCROLL - 2; ++x)
+				shifted += memcmp(ime_pixels[y][x], ime_reference[y][x + SCROLL], 4) != 0;
+		}
+		CHECK(shifted == 0 && ime_changed_pixels(left + 2, top + 1, right - SCROLL - 2, bottom - 1) > 50,
+			"visible glyphs move by the exact scroll offset, including a short row entirely outside the viewport");
+		CHECK(ime_changed_pixels((int)world.fX, top, left, bottom) == 0,
+			"scrolled text does not paint over the line-number gutter");
+
+		const int hit = left + SCROLL + 26, y = top + 10;
+		REQUIRE(OK(xuiTextEditSetScroll(f.edit, 0, 0)) && begin(&f, hit, y) && end(&f, hit, y) &&
+			sample(&f, &previous) && previous.start > 2 && OK(xuiTextEditSetScroll(f.edit, SCROLL, 0)) &&
+			begin(&f, hit - SCROLL, y) && end(&f, hit - SCROLL, y) && sample(&f, &current));
+		CHECK(previous.start == previous.end && current.start == previous.start && current.end == previous.end &&
+			current.x == SCROLL, "click at the same translated glyph preserves the UTF-8 offset and scroll position");
+		REQUIRE(OK(xuiDestroyChecked(f.context)));
+		f.context = NULL;
+	}
+cleanup:
+	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
+	if (image) proxy.surfaceDestroy(&proxy, image);
+	if (font) proxy.fontDestroy(&proxy, font);
+	xgeQuit();
+	return XGE_OK;
+}
+
 typedef struct {
 	HDESK desktop;
 	const char* font_path;
@@ -421,6 +487,7 @@ int main(int argc, char** argv)
 	if (argc == 3) {
 		if (!strcmp(argv[2], "--rejected-ime-pixels")) frame_proc = ime_pixels_frame;
 		else if (!strcmp(argv[2], "--explicit-ime-range")) frame_proc = ime_range_frame;
+		else if (!strcmp(argv[2], "--horizontal-pixels")) frame_proc = horizontal_pixels_frame;
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);
