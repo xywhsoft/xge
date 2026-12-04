@@ -65,7 +65,7 @@ static int custom_get(xui_widget widget, int index, xui_accessible_node_t* node,
 		node->iColumnCount = 1;
 	} else {
 		node->iId = 9001;
-		node->iParentId = 1;
+		/* A virtual cell with no explicit parent belongs to the widget root. */
 		node->iRole = XUI_ACCESSIBLE_ROLE_CELL;
 		node->sName = "Custom cell";
 		node->iRow = node->iColumn = 0;
@@ -365,6 +365,18 @@ static DWORD WINAPI client_thread(void* user)
 	CHECK(FAILED(IUIAutomationGridPattern_GetItem(grid, 62, 0, &custom)) && !custom);
 	custom = grid_cell(grid, 0, 0);
 	delegated = check_grid_anchor(custom, 0, 0, L"Custom cell");
+	IUIAutomationGridItemPattern* custom_item = NULL;
+	IUIAutomationElement* custom_owner = NULL;
+	BOOL same_owner = FALSE;
+	HR(IUIAutomationElement_GetCurrentPatternAs(custom, UIA_GridItemPatternId,
+		&IID_IUIAutomationGridItemPattern, (void**)&custom_item));
+	CHECK(custom_item);
+	HR(IUIAutomationGridItemPattern_get_CurrentContainingGrid(custom_item, &custom_owner));
+	CHECK(custom_owner);
+	HR(IUIAutomation_CompareElements(client, view, custom_owner, &same_owner));
+	delegated &= !!same_owner;
+	IUIAutomationElement_Release(custom_owner);
+	IUIAutomationGridItemPattern_Release(custom_item);
 	printf("lookup interrupted by provider swap: stale result rejected; custom grid delegated=%d\n", delegated);
 	fixed &= delegated;
 	IUIAutomationElement_Release(custom);

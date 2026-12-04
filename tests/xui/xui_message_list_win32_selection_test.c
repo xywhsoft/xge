@@ -15,7 +15,8 @@ enum { WIDTH = 360, HEIGHT = 240, ROWS = 24, LARGE_ROWS = 4096 };
 enum { LIST_TOP = 20, LIST_HEIGHT = 220, CLIP_TOP = 88, CLIP_HEIGHT = 90, REVEAL_ROW = 2 };
 enum { COMMAND = WM_APP + 1 };
 enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND, DISABLE, ENABLE,
-	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL, PREPARE_NESTED };
+	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL, PREPARE_NESTED, REPLACE_DOCUMENT };
+enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID };
 
 static xui_context context;
 static xui_widget list, clip_host;
@@ -23,13 +24,23 @@ static int failures;
 static int row_count = ROWS;
 #if XUI_ENABLE_SCROLL_VIEW
 static xui_widget inner, outer;
-static int nested_scroll;
 #endif
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "MessageList UIA line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "MessageList UIA setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define OK(c) REQUIRE((c) == XUI_OK)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "MessageList UIA line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(2); } } while (0)
+
+static void set_document(const char* row_id, const char* markdown)
+{
+	const xui_doc_desc_t desc = {.iSize = sizeof(desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
+	xui_document doc = NULL;
+	OK(xuiDocumentCreate(&desc, &doc));
+	OK(xuiDocumentLoadMarkdown(doc, markdown, strlen(markdown)));
+	OK(xuiMessageListSetNodeDocument(list, row_id, &(xui_message_document_desc_t){
+		.iSize = sizeof(xui_message_document_desc_t), .pDocument = doc}));
+	xuiDocumentRelease(doc);
+}
 
 static uint64_t find_id(int ordinal, int role)
 {
@@ -102,6 +113,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 	case RESET_REVEAL:
 		OK(xuiWidgetSetOverflow(clip_host, XUI_OVERFLOW_VISIBLE));
 		return xuiMessageListSetScroll(list, 0);
+	case REPLACE_DOCUMENT:
+		set_document("second-document", "| New header |\n| --- |\n| Replacement |\n");
+		return XUI_OK;
 #if XUI_ENABLE_SCROLL_VIEW
 	case PREPARE_NESTED:
 		OK(xuiScrollViewSetOffset(outer, 0, arg ? 480 : 0));
@@ -336,9 +350,147 @@ static void check_navigation(HWND window, IUIAutomation* client, IUIAutomationEl
 	printf("mixed message/document navigation: %d failures so far\n", failures);
 }
 
-static DWORD WINAPI client_thread(void* user)
+static IUIAutomationElement* required_child(IUIAutomationTreeWalker* walker, IUIAutomationElement* from,
+	enum NavigateDirection direction, CONTROLTYPEID expected)
 {
-	HWND window = user;
+	IUIAutomationElement* child = walk(walker, from, direction);
+	CONTROLTYPEID type;
+	REQUIRE(child);
+	HR(IUIAutomationElement_get_CurrentControlType(child, &type));
+	if (type != expected) fprintf(stderr, "direction=%d expected type=%d actual type=%d\n", direction, expected, type);
+	REQUIRE(type == expected);
+	return child;
+}
+
+static IUIAutomationElement* document_table(IUIAutomation* client, IUIAutomationElement* view,
+	IUIAutomationTreeWalker* walker, const wchar_t* name)
+{
+	IUIAutomationElement* message = find_named(client, view, name);
+	IUIAutomationElement* doc = required_child(walker, message, NavigateDirection_FirstChild, UIA_DocumentControlTypeId);
+	IUIAutomationElement* table = required_child(walker, doc, NavigateDirection_FirstChild, UIA_TableControlTypeId);
+	IUIAutomationElement_Release(doc);
+	IUIAutomationElement_Release(message);
+	return table;
+}
+
+static IUIAutomationGridPattern* table_grid(IUIAutomationElement* table)
+{
+	IUIAutomationGridPattern* grid = NULL;
+	int rows, cols;
+	HR(IUIAutomationElement_GetCurrentPatternAs(table, UIA_GridPatternId, &IID_IUIAutomationGridPattern, (void**)&grid));
+	REQUIRE(grid);
+	HR(IUIAutomationGridPattern_get_CurrentRowCount(grid, &rows));
+	HR(IUIAutomationGridPattern_get_CurrentColumnCount(grid, &cols));
+	CHECK(rows == 2 && cols == 1);
+	return grid;
+}
+
+static IUIAutomationElement* expect_grid_cell(IUIAutomation* client, IUIAutomationTreeWalker* walker,
+	IUIAutomationElement* table, IUIAutomationGridPattern* grid, const wchar_t* expected)
+{
+	IUIAutomationElement* row = required_child(walker, table, NavigateDirection_LastChild, UIA_GroupControlTypeId);
+	IUIAutomationElement* tree_cell = required_child(walker, row, NavigateDirection_FirstChild, UIA_DataItemControlTypeId);
+	IUIAutomationElement *cell = NULL, *owner = NULL;
+	IUIAutomationGridItemPattern* item = NULL;
+	BOOL same, belongs;
+	VARIANT value;
+	IUIAutomationElement_Release(row);
+	HR(IUIAutomationGridPattern_GetItem(grid, 1, 0, &cell));
+	REQUIRE(cell);
+	HR(IUIAutomation_CompareElements(client, cell, tree_cell, &same));
+	HR(IUIAutomationElement_GetCurrentPatternAs(cell, UIA_GridItemPatternId,
+		&IID_IUIAutomationGridItemPattern, (void**)&item));
+	REQUIRE(item);
+	HR(IUIAutomationGridItemPattern_get_CurrentContainingGrid(item, &owner));
+	REQUIRE(owner);
+	HR(IUIAutomation_CompareElements(client, owner, table, &belongs));
+	HR(IUIAutomationElement_GetCurrentPropertyValue(cell, UIA_ValueValuePropertyId, &value));
+	const wchar_t* actual = value.vt == VT_BSTR && value.bstrVal ? value.bstrVal : L"(none)";
+	printf("Grid.GetItem(1,0): expected=%ls actual=%ls same-as-tree=%d containing-grid=%d\n",
+		expected, actual, same, belongs);
+	CHECK(same && belongs && !wcscmp(actual, expected));
+	VariantClear(&value);
+	IUIAutomationElement_Release(owner);
+	IUIAutomationGridItemPattern_Release(item);
+	IUIAutomationElement_Release(cell);
+	return tree_cell;
+}
+
+static void check_document_grid(HWND window, IUIAutomation* client, IUIAutomationElement* view)
+{
+	IUIAutomationTreeWalker* walker = NULL;
+	IUIAutomationElement *first, *later, *second, *cell, *replacement, *new_cell, *found, *stale = NULL;
+	IUIAutomationGridPattern *first_grid, *later_grid, *second_grid, *new_grid;
+	IUIAutomationScrollItemPattern* scroll = NULL;
+	BOOL offscreen, same;
+	RECT before, after, repeated;
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	REQUIRE(walker);
+	first = document_table(client, view, walker, L"Embedded document");
+	later = required_child(walker, first, NavigateDirection_NextSibling, UIA_TableControlTypeId);
+	second = document_table(client, view, walker, L"Second document");
+	first_grid = table_grid(first);
+	later_grid = table_grid(later);
+	second_grid = table_grid(second);
+	found = expect_grid_cell(client, walker, first, first_grid, L"First value");
+	IUIAutomationElement_Release(found);
+	found = expect_grid_cell(client, walker, later, later_grid, L"Later value");
+	IUIAutomationElement_Release(found);
+	cell = expect_grid_cell(client, walker, second, second_grid, L"Second value");
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(cell, &before));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(cell, &offscreen));
+	REQUIRE(offscreen && before.bottom == before.top);
+	HR(IUIAutomationElement_GetCurrentPatternAs(cell, UIA_ScrollItemPatternId,
+		&IID_IUIAutomationScrollItemPattern, (void**)&scroll));
+	REQUIRE(scroll);
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(cell, &offscreen));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(cell, &after));
+	printf("Remote document cell reveal: offscreen=%d width=%ld height=%ld\n",
+		offscreen, after.right - after.left, after.bottom - after.top);
+	CHECK(!offscreen && after.bottom - after.top == 34 && after.right > after.left);
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(cell, &repeated));
+	CHECK(EqualRect(&after, &repeated));
+	found = expect_grid_cell(client, walker, second, second_grid, L"Second value");
+	HR(IUIAutomation_CompareElements(client, cell, found, &same));
+	CHECK(same);
+	IUIAutomationElement_Release(found);
+
+	OK(SendMessageW(window, COMMAND, REPLACE_DOCUMENT, 0));
+	HRESULT old_result = IUIAutomationGridPattern_GetItem(second_grid, 1, 0, &stale);
+	printf("Replaced table GetItem: hr=%08lx\n", (unsigned long)old_result);
+	CHECK(old_result == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && !stale);
+	if (stale) IUIAutomationElement_Release(stale);
+	replacement = document_table(client, view, walker, L"Second document");
+	new_grid = table_grid(replacement);
+	new_cell = expect_grid_cell(client, walker, replacement, new_grid, L"Replacement");
+	HR(IUIAutomation_CompareElements(client, cell, new_cell, &same));
+	CHECK(!same);
+	found = expect_grid_cell(client, walker, first, first_grid, L"First value");
+	IUIAutomationElement_Release(found);
+	IUIAutomationElement_Release(new_cell);
+	IUIAutomationGridPattern_Release(new_grid);
+	IUIAutomationElement_Release(replacement);
+	IUIAutomationScrollItemPattern_Release(scroll);
+	IUIAutomationElement_Release(cell);
+	IUIAutomationGridPattern_Release(second_grid);
+	IUIAutomationGridPattern_Release(later_grid);
+	IUIAutomationGridPattern_Release(first_grid);
+	IUIAutomationElement_Release(second);
+	IUIAutomationElement_Release(later);
+	IUIAutomationElement_Release(first);
+	IUIAutomationTreeWalker_Release(walker);
+}
+
+static int client_main(HWND window, int mode, const char* desktop_name)
+{
+	char desktop[64];
+	DWORD server_pid;
+	REQUIRE(GetUserObjectInformationA(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, desktop, sizeof(desktop), NULL));
+	REQUIRE(!strcmp(desktop, desktop_name) && !strncmp(desktop, "XUI-MessageList-", sizeof("XUI-MessageList-") - 1));
+	REQUIRE(GetWindowThreadProcessId(window, &server_pid) && server_pid != GetCurrentProcessId());
+	printf("MessageList UIA: server=%lu client=%lu desktop=%s\n", server_pid, GetCurrentProcessId(), desktop);
 	IUIAutomation* client = NULL;
 	IUIAutomationElement *host = NULL, *view, *first, *tail, *owner = NULL;
 	IUIAutomationSelectionPattern* selection = NULL;
@@ -351,17 +503,11 @@ static DWORD WINAPI client_thread(void* user)
 	REQUIRE(host);
 	view = find_named(client, host, L"Message selection");
 #if XUI_ENABLE_SCROLL_VIEW
-	if (nested_scroll) {
-		check_nested_reveal(window, client, view);
-		IUIAutomationElement_Release(view);
-		IUIAutomationElement_Release(host);
-		IUIAutomation_Release(client);
-		CoUninitialize();
-		return failures ? 1 : 0;
-	}
+	if (mode == NESTED_SCROLL) { check_nested_reveal(window, client, view); goto done; }
 #endif
+	if (mode == DOCUMENT_GRID) { check_document_grid(window, client, view); goto done; }
 	first = find_named(client, view, L"Plain message");
-	if (row_count == LARGE_ROWS) {
+	if (mode == DESCENDANTS) {
 		IUIAutomationTreeWalker* walker = NULL;
 		IUIAutomationElement* child = NULL;
 		ULONGLONG start;
@@ -373,7 +519,7 @@ static DWORD WINAPI client_thread(void* user)
 		CHECK(!child);
 		if (child) IUIAutomationElement_Release(child);
 		IUIAutomationTreeWalker_Release(walker);
-		printf("dense FindFirst: searching %d rows for the last row\n", row_count);
+		printf("dense FindFirst: searching %d rows for the last row\n", LARGE_ROWS);
 		start = GetTickCount64();
 		tail = find_named(client, view, L"Tail message");
 		const ULONGLONG elapsed = GetTickCount64() - start;
@@ -381,11 +527,7 @@ static DWORD WINAPI client_thread(void* user)
 		CHECK(elapsed < 20000);
 		IUIAutomationElement_Release(tail);
 		IUIAutomationElement_Release(first);
-		IUIAutomationElement_Release(view);
-		IUIAutomationElement_Release(host);
-		IUIAutomation_Release(client);
-		CoUninitialize();
-		return failures ? 1 : 0;
+		goto done;
 	}
 	tail = find_named(client, view, L"Tail message");
 	check_clipped_reveal(window, client, view);
@@ -445,37 +587,48 @@ static DWORD WINAPI client_thread(void* user)
 	IUIAutomationSelectionPattern_Release(selection);
 	IUIAutomationElement_Release(tail);
 	IUIAutomationElement_Release(first);
+done:
 	IUIAutomationElement_Release(view);
 	IUIAutomationElement_Release(host);
 	IUIAutomation_Release(client);
 	CoUninitialize();
+	printf("MessageList Win32 UIA: %d failures\n", failures);
 	return failures ? 1 : 0;
 }
 
 int main(int argc, char** argv)
 {
 	static const char markdown[] = "Before table\n\n| Item |\n| --- |\n| Picked cell |\n\nAfter table\n";
-	const xui_doc_desc_t doc_desc = {.iSize = sizeof(doc_desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
+	static const char two_tables[] = "| First header |\n| --- |\n| First value |\n\n"
+		"| Later header |\n| --- |\n| Later value |\n";
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.MessageList.Selection"};
 	xui_test_proxy_state_t proxy;
 	xui_font font = NULL;
 	xui_widget root;
-	xui_document document = NULL;
 	xui_message_node_t* rows;
 	HWND window;
-	HANDLE thread;
+	char desktop_name[64], executable[MAX_PATH], command[MAX_PATH + 128];
+	PROCESS_INFORMATION child;
 	MSG message;
 	DWORD started, result;
+	int mode = SELECTION;
 
 	setvbuf(stdout, NULL, _IONBF, 0);
-	if (argc == 2 && !strcmp(argv[1], "--descendants")) row_count = LARGE_ROWS;
+	if (argc == 5 && !strcmp(argv[1], "--client"))
+		return client_main((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), atoi(argv[3]), argv[4]);
+	if (argc == 2 && !strcmp(argv[1], "--descendants")) { mode = DESCENDANTS; row_count = LARGE_ROWS; }
 #if XUI_ENABLE_SCROLL_VIEW
-	else if (argc == 2 && !strcmp(argv[1], "--nested-scroll")) nested_scroll = 1;
+	else if (argc == 2 && !strcmp(argv[1], "--nested-scroll")) mode = NESTED_SCROLL;
+	else if (argc == 2 && !strcmp(argv[1], "--document-grid")) mode = DOCUMENT_GRID;
 #endif
 	else REQUIRE(argc == 1);
 	rows = calloc((size_t)row_count, sizeof(*rows));
 	REQUIRE(rows);
+	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	snprintf(desktop_name, sizeof(desktop_name), "XUI-MessageList-%lu", GetCurrentProcessId());
+	HDESK desktop = CreateDesktopA(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	REQUIRE(desktop && SetThreadDesktop(desktop));
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	REQUIRE(RegisterClassW(&wc));
 	window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Message selection",
@@ -489,6 +642,8 @@ int main(int argc, char** argv)
 		.iFlags = XUI_MESSAGE_NODE_FLAG_COLLAPSIBLE, .sId = "document", .sTitle = "Embedded document"};
 	rows[REVEAL_ROW].sSender = "Clipped row";
 	rows[row_count - 1].sSender = "Tail message";
+	if (mode == DOCUMENT_GRID) rows[row_count - 2] = (xui_message_node_t){.iSize = sizeof(*rows),
+		.iType = XUI_MESSAGE_NODE_AUXILIARY, .sId = "second-document", .sTitle = "Second document"};
 	xuiTestProxyInit(&proxy);
 	OK(xuiCreate(&context));
 	OK(xuiSetProxy(context, &proxy.tProxy));
@@ -506,7 +661,7 @@ int main(int argc, char** argv)
 	OK(xuiWidgetAddChild(clip_host, list));
 	OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP - CLIP_TOP, 320, LIST_HEIGHT}));
 #if XUI_ENABLE_SCROLL_VIEW
-	if (nested_scroll) {
+	if (mode == NESTED_SCROLL || mode == DOCUMENT_GRID) {
 		outer = scroll_host(root, (xui_rect_t){0, 15, WIDTH, 82});
 		inner = scroll_host(xuiScrollViewGetContentWidget(outer), (xui_rect_t){0, 144, 338, 130});
 		OK(xuiWidgetRemoveFromParent(clip_host));
@@ -519,30 +674,38 @@ int main(int argc, char** argv)
 	OK(xuiMessageListSetAutoScroll(list, 0));
 	OK(xuiMessageListSetNodes(list, rows, row_count));
 	free(rows);
-	OK(xuiDocumentCreate(&doc_desc, &document));
-	OK(xuiDocumentLoadMarkdown(document, markdown, sizeof(markdown) - 1));
-	OK(xuiMessageListSetNodeDocument(list, "document", &(xui_message_document_desc_t){
-		.iSize = sizeof(xui_message_document_desc_t), .pDocument = document}));
-	xuiDocumentRelease(document);
+	set_document("document", mode == DOCUMENT_GRID ? two_tables : markdown);
+	if (mode == DOCUMENT_GRID) set_document("second-document", "| Second header |\n| --- |\n| Second value |\n");
 	OK(xuiLayout(context));
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
 	REQUIRE(SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
 		SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW));
-	thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
-	REQUIRE(thread);
+	DWORD length = GetModuleFileNameA(NULL, executable, MAX_PATH);
+	REQUIRE(length && length < MAX_PATH);
+	snprintf(command, sizeof(command), "\"%s\" --client %llu %d %s", executable,
+		(unsigned long long)(UINT_PTR)window, mode, desktop_name);
+	STARTUPINFOA startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
+	REQUIRE(CreateProcessA(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+	CloseHandle(child.hThread);
 	started = GetTickCount();
-	while (WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) {
-		REQUIRE(GetTickCount() - started < 40000);
-		REQUIRE(MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT) != WAIT_FAILED);
+	while (WaitForSingleObject(child.hProcess, 0) == WAIT_TIMEOUT) {
+		if (GetTickCount() - started >= 40000) {
+			fprintf(stderr, "MessageList UIA client timed out\n");
+			REQUIRE(TerminateProcess(child.hProcess, 2));
+			REQUIRE(WaitForSingleObject(child.hProcess, 5000) == WAIT_OBJECT_0);
+			break;
+		}
+		REQUIRE(MsgWaitForMultipleObjects(1, &child.hProcess, FALSE, 50, QS_ALLINPUT) != WAIT_FAILED);
 		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 	}
-	REQUIRE(GetExitCodeThread(thread, &result));
-	CloseHandle(thread);
+	REQUIRE(GetExitCodeProcess(child.hProcess, &result));
+	CloseHandle(child.hProcess);
 	xuiDestroy(context);
 	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
-	printf("MessageList Win32 row selection: %d failures\n", failures);
+	REQUIRE(SetThreadDesktop(original));
+	REQUIRE(CloseDesktop(desktop));
 	return (int)result;
 }

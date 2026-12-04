@@ -1846,6 +1846,35 @@ static bool tree_item_selection_root(xui_widget widget, int role, uint64_t* id)
     *id = root.iId;
     return true;
 }
+
+/* Row fragments can separate a cell from its nearest logical table. */
+static HRESULT cell_table_owner(xui_widget widget, uint64_t parent_id, int count,
+    int child_index, uint64_t* id, int* index)
+{
+    for (int depth = 0; depth < count; ++depth) {
+        xui_accessible_node_t parent = {.iSize = sizeof(parent)};
+        int hint = child_index - 1;
+        if (parent_id) {
+            HRESULT hr = read_widget_node(widget, parent_id, &hint, &parent, NULL, NATIVE_NODE_TREE);
+            if (FAILED(hr)) return hr;
+        } else {
+            if (child_index <= 0) return S_FALSE;
+            /* As in fragment navigation, omitted parents attach to the widget root. */
+            hint = 0;
+            if (xuiInternalAccessibilityGetMetadata(widget, hint, &parent) != XUI_OK)
+                return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+        }
+        if (parent.iRole == XUI_ACCESSIBLE_ROLE_TABLE) {
+            *id = parent.iId;
+            if (index) *index = hint;
+            return S_OK;
+        }
+        parent_id = parent.iParentId;
+        child_index = hint;
+    }
+    return parent_id || child_index > 0 ? (HRESULT)UIA_E_ELEMENTNOTAVAILABLE : S_FALSE;
+}
+
 static HRESULT STDMETHODCALLTYPE selection_item_container(ISelectionItemProvider* p,
     IRawElementProviderSimple** out)
 {
@@ -1870,6 +1899,19 @@ static HRESULT STDMETHODCALLTYPE selection_item_container(ISelectionItemProvider
             /* A folder is the fragment parent, but the tree owns selection. */
             parent = provider_at(n->bridge, n->widget, tree_root, 0);
             if (!parent) hr = E_OUTOFMEMORY;
+        } else if (a.iRole == XUI_ACCESSIBLE_ROLE_CELL &&
+                xuiInternalAccessibilityHasNodeProvider(n->widget)) {
+            uint64_t id;
+            int index;
+            hr = cell_table_owner(n->widget, a.iParentId, xuiWidgetGetAccessibleNodeCount(n->widget),
+                n->index_hint, &id, &index);
+            if (hr == S_OK) {
+                parent = provider_at(n->bridge, n->widget, id, index);
+                if (!parent) hr = E_OUTOFMEMORY;
+            } else if (hr == S_FALSE) {
+                hr = S_OK;
+                parent = parent_node(n, &a, context);
+            }
         } else parent = parent_node(n, &a, context);
         if (parent) { *out = &parent->simple; native_addref(parent); }
     }

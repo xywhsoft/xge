@@ -25,7 +25,7 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
     SAFEARRAY* array = NULL;
     HRESULT hr;
     int count = 0, capacity = 0, i, semantic_count = 0;
-    bool resolved = false;
+    bool resolved = false, nested_table = false;
     LONG index;
     if (!out) return E_POINTER;
     *out = NULL;
@@ -81,7 +81,15 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
         }
     }
 #endif
-    if (!resolved) semantic_count = xuiWidgetGetAccessibleNodeCount(node->widget);
+    if (!resolved) {
+        semantic_count = xuiWidgetGetAccessibleNodeCount(node->widget);
+        if (semantic_count > 1) {
+            xui_accessible_node_t container;
+            hr = read_node_metadata(node, &container);
+            if (FAILED(hr)) return native_end(context, hr);
+            nested_table = container.iRole == XUI_ACCESSIBLE_ROLE_TABLE && container.iParentId != 0;
+        }
+    }
     for (i = 1; SUCCEEDED(hr) && i < semantic_count; i++) {
         xui_accessible_node_t child = {0};
         native_node* item;
@@ -91,6 +99,13 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
             break;
         }
         if (!(child.iState & XUI_ACCESSIBLE_STATE_SELECTED)) continue;
+        if (nested_table) {
+            uint64_t id;
+            if (child.iRole != XUI_ACCESSIBLE_ROLE_CELL) continue;
+            hr = cell_table_owner(node->widget, child.iParentId, semantic_count, i, &id, NULL);
+            if (FAILED(hr)) break;
+            if (hr != S_OK || id != node->id) continue;
+        }
         item = provider_at(node->bridge, node->widget, child.iId, i);
         if (!item) hr = E_OUTOFMEMORY;
         else hr = selection_append(&selected, &count, &capacity, item);
@@ -203,6 +218,7 @@ static HRESULT STDMETHODCALLTYPE grid_get_item(IGridProvider* p, int row, int co
     for (i = 0; SUCCEEDED(hr) && i < count; i++) {
         xui_accessible_node_t cell = {0};
         int row_span, column_span;
+        uint64_t owner;
         native_node* result;
         cell.iSize = sizeof(cell);
         if (xuiWidgetGetAccessibleNode(node->widget, i, &cell) != XUI_OK) {
@@ -214,6 +230,9 @@ static HRESULT STDMETHODCALLTYPE grid_get_item(IGridProvider* p, int row, int co
         column_span = cell.iColumnCount > 0 ? cell.iColumnCount : 1;
         if (cell.iRow < 0 || cell.iColumn < 0 || row < cell.iRow || column < cell.iColumn ||
             row - cell.iRow >= row_span || column - cell.iColumn >= column_span) continue;
+        hr = cell_table_owner(node->widget, cell.iParentId, count, i, &owner, NULL);
+        if (FAILED(hr)) break;
+        if (hr != S_OK || owner != node->id) continue;
         result = provider_at(node->bridge, node->widget, cell.iId, i);
         if (!result) hr = E_OUTOFMEMORY;
         else { *out = &result->simple; native_addref(result); }
@@ -257,33 +276,20 @@ static HRESULT STDMETHODCALLTYPE grid_item_containing_grid(IGridItemProvider* p,
     xui_context context;
     xui_accessible_node_t current;
     HRESULT hr;
-    int count, depth;
+    uint64_t id;
+    int index;
     if (!out) return E_POINTER;
     *out = NULL;
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
-    hr = read_node(node, &current);
-    count = SUCCEEDED(hr) ? xuiWidgetGetAccessibleNodeCount(node->widget) : 0;
-    for (depth = 0; SUCCEEDED(hr) && current.iParentId && depth < count; depth++) {
-        xui_accessible_node_t parent = {0};
-        int i, found = 0;
-        parent.iSize = sizeof(parent);
-        for (i = 0; i < count; i++) {
-            if (xuiWidgetGetAccessibleNode(node->widget, i, &parent) != XUI_OK) {
-                hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
-                break;
-            }
-            if (parent.iId == current.iParentId) { found = 1; break; }
-        }
-        if (FAILED(hr)) break;
-        if (!found) { hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE; break; }
-        if (parent.iRole == XUI_ACCESSIBLE_ROLE_TABLE) {
-            native_node* result = provider_at(node->bridge, node->widget, parent.iId, i);
-            if (!result) hr = E_OUTOFMEMORY;
-            else { *out = &result->simple; native_addref(result); }
-            break;
-        }
-        current = parent;
+    hr = read_node_metadata(node, &current);
+    if (SUCCEEDED(hr))
+        hr = cell_table_owner(node->widget, current.iParentId, xuiWidgetGetAccessibleNodeCount(node->widget),
+            node->index_hint, &id, &index);
+    if (hr == S_OK) {
+        native_node* result = provider_at(node->bridge, node->widget, id, index);
+        if (!result) hr = E_OUTOFMEMORY;
+        else { *out = &result->simple; native_addref(result); }
     }
     if (SUCCEEDED(hr) && !*out) hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     return native_end(context, hr);
