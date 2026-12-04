@@ -2364,3 +2364,20 @@ Windows 最终组合 DLL（五个生产对象）通过 **177/177**，6,576 个�
 Ubuntu/WSL 默认组合库重编 105 个生产单元、复用 41 个。12 个可移植入口通过，覆盖 FileDialog 基础、TreeView 基础／适配器焦点／滚入、Breadcrumb、TextEdit、MessageList 的滚动／范围／交互与文档访问范围／表格几何。三个仅 Windows 的候选入口未纳入 Linux 结果；原生 Windows 的路径权限、UIA 与 ConPTY 不能由 WSL 替代。
 
 在最终 DLL 上另通过五项 TreeView 原生身份、焦点、退役、回调重入与折叠验证。累计控件级自动化验收仍为 **59/66**；本批涉及的专项未结案。
+
+## 第一百五十三批：终端积压与编辑器坐标
+
+主线跟踪 Terminal 的 ConPTY 滚屏复现；独立工作区分别检查 CodeEdit、DocumentEditor 与 MessageList。Windows 对照使用第 152 批 `929a6046` 的组合 DLL。
+
+| 控件 | 缺陷与修复 | 验证证据 |
+| --- | --- | --- |
+| Terminal | ConPTY 管道已排队的旧尺寸 VT 数据以前会被应用到新网格，增高后的主屏重绘覆盖了本应进入历史的行。ConPTY 队列仍有输出时保留旧网格，沿用每帧读和解析配额；队列排空后应用最后一次尺寸请求。ConPTY 历史不再回填到等待宿主重绘的主屏，其他会话仍保留原尺寸行为。 `8e7220f3` | 原始 VT 在字节 210、250 包含第 `05`、`06` 行；XUI 在仅收到 62 字节时先切换了本地网格，再向 ConPTY 发出增高请求。其后宿主从第 `07` 行起重绘。[真实 ConPTY 探针](../../tests/xui/xui_terminal_win32_conpty_queue_test.c) `--resize-scroll` 同一 EXE 三轮 **46/48 → 48/48**，`--resize-coalesce` 三轮 **48/48** 且未应用中间尺寸。两次调整本身零同步读取和解析；每次更新读取和解析各最多 31 B，Terminal／共享编辑的 23 项伴随回归通过。只有已见积压的顺序可验证；持续不排空的管道可能推迟尺寸提交，系统 VT 流与尺寸变更没有原子屏障（见 [Microsoft ConPTY 架构说明](https://github.com/microsoft/terminal/blob/main/doc/specs/%2313000%20-%20In-process%20ConPTY.md)）。 |
+| CodeEdit | 垂直滚动为分数像素时，软换行边界上可见的续行首像素按未对齐的位置去命中上一行。正文命中、视觉行坐标和原生查询统一使用绘制时对齐的像素边界。 `ea394e2e` | [Windows 折行命中夹具](../../tests/xui/xui_code_edit_win32_wrap_hit_test.c) 同一 EXE 三轮 **66/71 → 71/71**。滚动 `Y=1.75` 时命中从字节 0 改为 3，光标从 `(43,28)` 改为 `(43,44)` 且不跳滚；两版各过 12 个伴随用例。混合方向光标和实际显示器多 DPI 仍待验收。 |
+| DocumentEditor | 部分裁剪时，视觉模式原生 `GetVisibleRanges` 以前仍可能返回整段。现按排版字素与有效裁剪区求交，利用已存在的 `VISIBLE_NEXT` 协议返回实际可见的不连续范围。完全裁剪或可见区域无文字时仍返回一个零长度范围。 `65e79a3b` | [进程外范围探针](../../tests/xui/build_document_editor_win32_retained_range_test.bat) `--table-geometry` 三轮 **87/92 → 92/92**。底部裁剪从 130 减为 38 个 UTF-16 单元；左、右分别裁剪后各返回三段真实可见文字，恢复后重新合并；两版各过 **11/11** 项伴随回归。源码、Live Markdown、只读 DocumentView 和复杂双向字素裁剪仍专项。 |
+| MessageList | 读屏滚入内嵌对象时使用实际能绘制的范围，而非未裁掉的对象外接矩形。正文或固定祖先裁剪使目标不可达时返回不支持，不变更内外滚动偏移；普通行及继承滚入保持。 `02af8c42` | [进程外对象探针](../../tests/xui/build_message_list_win32_selection_test.bat) `--object-bounds` 三轮各 **2 → 0** 个失败，`--nested-scroll` 各 **3 → 0**；超宽对象露出 **180×24 px**，不多做横滚，两版各过 **15/15** 伴随用例。多层部分重叠但受各层滚动范围限制的组合，未专项验证。 |
+
+Windows 最终组合 DLL（四个生产对象）定向回归 **180/180**，6,576 个具名导出及序号不变，`UI_MIN` 语法 **4/4**。SHA-256：`19696AAC270D2364B0EFB17BEA4409F8F35AAB354E8960422F9785D250D066C1`。新增 [独立 ConPTY 缩放入口](../../tests/xui/build_terminal_win32_conpty_resize_test.bat) 接受现有 SDK 路径，三种缩放模式 **3/3**；不依赖旧批次审计所需的历史基线。 `3c79b941`
+
+Ubuntu/WSL 从已提交源码的默认组合库重编 145 个单元、复用 1 个。16 个可移植入口通过，覆盖 Terminal 模型与交互、CodeEdit 命中／复制／查找、文档编辑／表格与 MessageList 范围／滚动。文档编辑器在带 `build/document` 的临时目录中对照两版都通过；Windows 专用长行与 ConPTY 由 Windows 矩阵验证。
+
+累计控件级自动化验收 **59/66**，本批四个控件继续保留专项。
