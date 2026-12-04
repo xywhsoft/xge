@@ -3730,6 +3730,13 @@ static int __xuiTableViewAccessibleFocus(xui_widget pWidget,
 	return XUI_OK;
 }
 
+static bool __xuiTableViewCellContains(int iRow, int iColumn, const xui_table_view_cell_t* pCell,
+	int iTargetRow, int iTargetColumn)
+{
+	return iTargetRow >= iRow && iTargetRow - iRow < pCell->iRowSpan &&
+		iTargetColumn >= iColumn && iTargetColumn - iColumn < pCell->iColSpan;
+}
+
 static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser, xui_table_view_cell_lease_t* pLease)
 {
@@ -3767,12 +3774,11 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 		}
 		return XUI_OK;
 	}
-	int iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
-	if ( iRet != XUI_OK ) return iRet;
 	iCell = iIndex - 1;
 	iRow = iCell / pData->iColumnCount;
 	iColumn = iCell % pData->iColumnCount;
 	const uint64_t iId = __xuiTableViewAccessibleCellId(pData, iIndex);
+	const uint64_t iGeneration = pData->iCallbackGeneration;
 	if ( iRow < 0 || iRow >= pData->iRowCount ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( __xuiTableViewGetCell(pWidget, pData, iRow, iColumn, &tCell,pLease) != XUI_OK ) {
 		return XUI_ERROR_INVALID_STATE;
@@ -3790,6 +3796,19 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 			"Row %d, column %d", iRow + 1, iColumn + 1);
 		pData->sAccessibleName[sizeof(pData->sAccessibleName) - 1u] = '\0';
 	}
+	const bool bChecked = tCell.iType == XUI_TABLE_CELL_TYPE_BOOL && __xuiTableViewBoolFromText(sText);
+	/* An unrelated cell cannot acquire selection or focus from a merge rebase.
+	 * Keep its query independent of a potentially distant unindexed selection. */
+	bHidden = !pData->arrColumns[iColumn].bVisible;
+	if ( !bHidden && pData->bMergeSelectionPending && pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL &&
+	     (__xuiTableViewCellContains(iRow, iColumn, &tCell, pData->iSelectedRow, pData->iSelectedColumn) ||
+	      __xuiTableViewCellContains(iRow, iColumn, &tCell, pData->iFocusRow, pData->iFocusColumn)) ) {
+		/* Copy text and checked state before releasing borrowed or owned cell data. */
+		int iRet = __xuiTableViewEndGeometryRead(pWidget, pData, pLease, iGeneration);
+		if ( iRet != XUI_OK ) return iRet;
+		iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	pNode->iId = iId;
 	pNode->iParentId = 1;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_CELL;
@@ -3799,7 +3818,6 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 	pNode->iRowCount = tCell.iRowSpan;
 	pNode->iColumnCount = tCell.iColSpan;
 	/* Keep logical grid coordinates, but do not expose a hidden column as an interaction target. */
-	bHidden = !pData->arrColumns[iColumn].bVisible;
 	if ( !bHidden ) pNode->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
 	if ( !bHidden && pData->iSelectedRow == iRow &&
 	     (pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_ROW ||
@@ -3816,7 +3834,7 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 	bDisabled = __xuiTableViewRowDisabled(pData, iRow) || tCell.bDisabled ||
 		!xuiWidgetGetEffectiveEnabled(pWidget);
 	if ( bDisabled ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
-	if ( tCell.iType == XUI_TABLE_CELL_TYPE_BOOL && __xuiTableViewBoolFromText(sText) ) {
+	if ( bChecked ) {
 		pNode->iState |= XUI_ACCESSIBLE_STATE_CHECKED;
 	}
 	if ( !bHidden ) {

@@ -16,17 +16,17 @@
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "TableView UIA line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(1); } } while (0)
 #define OK(c) CHECK((c) == XUI_OK)
 
-enum { ROWS = 32, COLS = 3, FAR_ROW = 24, TARGET_COL = 1, WORK_ROWS = 20000 };
+enum { ROWS = 32, COLS = 3, FAR_ROW = 24, TARGET_COL = 1, WORK_ROWS = 20000, WORK_TARGET = WORK_ROWS - 5 };
 enum { MUTATE = WM_APP + 1, READ_STATE };
 enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT, REMOVE_TAIL, RESTORE_TAIL, TRY_OLD_ID,
 	REMEMBER_CELL, SET_ROW_COUNT, SET_ROW_STYLE, ARM_HANDOFF, SET_TABLE_FOCUSABLE,
 	GRID_F2, GRID_ENTER, GRID_ESCAPE, GRID_HIDE_AND_ENTER, REMEMBER_MERGE_CELL, SET_MERGE,
 	SET_MERGE_WITHOUT_LAYOUT, ENTER_SELECTED, SELECT_WORK_ROW, REFRESH_MERGE };
 enum { ROW, COLUMN, CALLS, AT_ORIGIN, HANDOFFS, GRID_WRITES, GRID_CANCELS, GRID_EDITING,
-	CALLBACK_ROW, CALLBACK_COLUMN, CELL_READS };
+	CALLBACK_ROW, CALLBACK_COLUMN, CELL_READS, SHALLOW_NODE_STATE };
 enum { FULL_AUDIT, COLUMN_IDENTITY, EXPLICIT_ROW_IDENTITY, VIRTUAL_ROW_IDENTITY, OWNED_ROW_IDENTITY,
 	ACTION_REENTRY, GRID_EDIT, MERGE_IDENTITY, OWNED_MERGE_IDENTITY, MERGE_SELECTION, SELECTION_WORK,
-	MERGE_REFRESH, INLINE_MERGE_REFRESH };
+	MERGE_REFRESH, INLINE_MERGE_REFRESH, MERGE_REFRESH_WORK };
 enum { REBIND_ADAPTER = 1, HIDE_TARGET, MOVE_SELECTION };
 
 static xui_context context;
@@ -61,13 +61,18 @@ static int row_count(xui_widget widget, void* user)
 static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_t* cell, void* user)
 {
 	(void)widget;
-	CHECK(row >= 0 && row < (audit_mode == SELECTION_WORK ? WORK_ROWS : ROWS) && column >= 0 && column < COLS);
+	const bool large = audit_mode == SELECTION_WORK || audit_mode == MERGE_REFRESH_WORK;
+	CHECK(row >= 0 && row < (large ? WORK_ROWS : ROWS) && column >= 0 && column < COLS);
 	++cell_reads;
-	cell->sText = audit_mode == SELECTION_WORK ? "Virtual selection work" :
+	cell->sText = large ? "Virtual selection work" :
 		user ? replacement_names[row][column] : names[row][column];
 	cell->bDisabled = row == 1 && column == 0;
 	if (audit_mode == INLINE_MERGE_REFRESH && refresh_merge_enabled && row == FAR_ROW - 1 && column == TARGET_COL)
 		cell->iRowSpan = 2;
+	if (audit_mode == MERGE_REFRESH_WORK && refresh_merge_enabled && column == TARGET_COL) {
+		if (row == WORK_TARGET - 1) cell->iRowSpan = 2;
+		else if (row == 0) cell->iRowSpan = 2;
+	}
 	return XUI_OK;
 }
 
@@ -192,6 +197,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case CALLBACK_ROW: return callback_row;
 		case CALLBACK_COLUMN: return callback_column;
 		case CELL_READS: return cell_reads;
+		case SHALLOW_NODE_STATE: {
+			xui_accessible_node_t node = {.iSize = sizeof(node)};
+			OK(xuiWidgetGetAccessibleNode(table, 1 + TARGET_COL, &node));
+			return node.iState;
+		}
 #if XUI_ENABLE_TABLE_GRID
 		case GRID_WRITES: return edit_writes;
 		case GRID_CANCELS: return xuiTableGridGetCancelCount(edit_grid);
@@ -687,6 +697,82 @@ static int selection_work(HWND window, IUIAutomation* client, IUIAutomationGridP
 	return passed ? 0 : 2;
 }
 
+static int merge_refresh_work(HWND window, IUIAutomation* client, IUIAutomationGridPattern* grid,
+	IUIAutomationSelectionPattern* selection)
+{
+	int rows;
+	HR(IUIAutomationGridPattern_get_CurrentRowCount(grid, &rows));
+	CHECK(rows == WORK_ROWS);
+	IUIAutomationElement* old = NULL;
+	HR(IUIAutomationGridPattern_GetItem(grid, WORK_TARGET, TARGET_COL, &old));
+	CHECK(old);
+	IUIAutomationSelectionItemPattern* old_item = pattern(old, UIA_SelectionItemPatternId);
+	CHECK(old_item);
+	HR(IUIAutomationSelectionItemPattern_Select(old_item));
+	const int calls = state(window, CALLS);
+	OK(SendMessageW(window, MUTATE, REFRESH_MERGE, 1));
+
+	int before = state(window, CELL_READS);
+	/* Same column and a real span, but its two rows cannot contain the selection. */
+	IUIAutomationElement* shallow = NULL;
+	HR(IUIAutomationGridPattern_GetItem(grid, 1, TARGET_COL, &shallow));
+	CHECK(shallow);
+	const int grid_reads = state(window, CELL_READS) - before;
+	IUIAutomationSelectionItemPattern* near_item = pattern(shallow, UIA_SelectionItemPatternId);
+	IUIAutomationGridItemPattern* near_grid_item = pattern(shallow, UIA_GridItemPatternId);
+	CHECK(near_item && near_grid_item);
+	BOOL near_selected = TRUE, near_focused = TRUE;
+	int near_row, near_span;
+	HR(IUIAutomationGridItemPattern_get_CurrentRow(near_grid_item, &near_row));
+	HR(IUIAutomationGridItemPattern_get_CurrentRowSpan(near_grid_item, &near_span));
+	HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(near_item, &near_selected));
+	const int shallow_state = state(window, SHALLOW_NODE_STATE);
+	int near_reads = state(window, CELL_READS) - before;
+	const int budget = 24;
+	printf("post-refresh near UIA target: row=%d span=%d selected=%d Grid.GetItem reads=%d total reads=%d budget=%d\n",
+		near_row, near_span, near_selected, grid_reads, near_reads, budget);
+
+	before = state(window, CELL_READS);
+	IUIAutomationElementArray* array = NULL;
+	IUIAutomationElement* selected = NULL;
+	int length;
+	HR(IUIAutomationSelectionPattern_GetCurrentSelection(selection, &array));
+	CHECK(array);
+	HR(IUIAutomationElementArray_get_Length(array, &length));
+	CHECK(length == 1);
+	HR(IUIAutomationElementArray_GetElement(array, 0, &selected));
+	CHECK(selected);
+	int selection_reads = state(window, CELL_READS) - before;
+	IUIAutomationElement* anchor = NULL;
+	HR(IUIAutomationGridPattern_GetItem(grid, WORK_TARGET, TARGET_COL, &anchor));
+	CHECK(anchor);
+	BOOL same = FALSE, focused = FALSE, selected_state = FALSE;
+	HR(IUIAutomation_CompareElements(client, selected, anchor, &same));
+	/* Native HasKeyboardFocus resolves the global focus target; check it after Selection. */
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(shallow, &near_focused));
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(anchor, &focused));
+	IUIAutomationSelectionItemPattern* anchor_item = pattern(anchor, UIA_SelectionItemPatternId);
+	CHECK(anchor_item);
+	HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(anchor_item, &selected_state));
+	int row = state(window, ROW), column = state(window, COLUMN);
+	int unchanged = state(window, AT_ORIGIN) && state(window, CALLS) == calls;
+	printf("post-refresh selection: row=%d col=%d same-anchor=%d selected=%d focused=%d unchanged=%d reads=%d\n",
+		row, column, same, selected_state, focused, unchanged, selection_reads);
+
+	IUIAutomationSelectionItemPattern_Release(anchor_item);
+	IUIAutomationElement_Release(anchor);
+	IUIAutomationElement_Release(selected);
+	IUIAutomationElementArray_Release(array);
+	IUIAutomationGridItemPattern_Release(near_grid_item);
+	IUIAutomationSelectionItemPattern_Release(near_item);
+	IUIAutomationElement_Release(shallow);
+	IUIAutomationSelectionItemPattern_Release(old_item);
+	IUIAutomationElement_Release(old);
+	return near_row == 0 && near_span == 2 && !near_selected && !near_focused && near_reads <= budget &&
+		!(shallow_state & (XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED)) &&
+		row == WORK_TARGET - 1 && column == TARGET_COL && same && selected_state && focused && unchanged ? 0 : 2;
+}
+
 static int column_identity(HWND window, IUIAutomation* client, IUIAutomationElement* host,
 	IUIAutomationElement* view, IUIAutomationGridPattern* grid, IUIAutomationSelectionPattern* selection)
 {
@@ -1016,6 +1102,7 @@ static int client_main(HWND window)
 			(audit_mode == MERGE_SELECTION || audit_mode == MERGE_REFRESH || audit_mode == INLINE_MERGE_REFRESH) ?
 				merged_selection(window, client, host, view, grid, selection) :
 			audit_mode == SELECTION_WORK ? selection_work(window, client, grid, selection) :
+			audit_mode == MERGE_REFRESH_WORK ? merge_refresh_work(window, client, grid, selection) :
 			row_identity(window, client, host, view, grid, selection);
 		IUIAutomationSelectionPattern_Release(selection);
 		IUIAutomationGridPattern_Release(grid);
@@ -1177,7 +1264,7 @@ int main(int argc, char** argv)
 		DWORD host_process;
 		audit_mode = atoi(argv[2]);
 		window = (HWND)(UINT_PTR)strtoull(argv[3], NULL, 10);
-		CHECK(audit_mode >= FULL_AUDIT && audit_mode <= INLINE_MERGE_REFRESH);
+		CHECK(audit_mode >= FULL_AUDIT && audit_mode <= MERGE_REFRESH_WORK);
 		CHECK(GetWindowThreadProcessId(window, &host_process) && host_process != GetCurrentProcessId());
 		return client_main(window);
 	}
@@ -1192,6 +1279,7 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--selection-work")) audit_mode = SELECTION_WORK;
 	else if (argc == 2 && !strcmp(argv[1], "--merge-refresh")) audit_mode = MERGE_REFRESH;
 	else if (argc == 2 && !strcmp(argv[1], "--inline-merge-refresh")) audit_mode = INLINE_MERGE_REFRESH;
+	else if (argc == 2 && !strcmp(argv[1], "--merge-refresh-work")) audit_mode = MERGE_REFRESH_WORK;
 	else if (argc == 2 && !strcmp(argv[1], "--grid-edit")) {
 #if XUI_ENABLE_TABLE_GRID
 		audit_mode = GRID_EDIT;
@@ -1258,7 +1346,7 @@ int main(int argc, char** argv)
 		OK(xuiTableViewSetAdapterOwned(table, row_count, NULL, NULL, get_owned_cell, NULL, NULL));
 	} else if (audit_mode != GRID_EDIT) {
 		if (audit_mode == VIRTUAL_ROW_IDENTITY) virtual_rows = ROWS / 2;
-		if (audit_mode == SELECTION_WORK) virtual_rows = WORK_ROWS;
+		if (audit_mode == SELECTION_WORK || audit_mode == MERGE_REFRESH_WORK) virtual_rows = WORK_ROWS;
 		OK(xuiTableViewSetRows(table, rows, ARRAYSIZE(rows)));
 		OK(xuiTableViewSetAdapter(table, row_count, get_cell, NULL));
 	}
