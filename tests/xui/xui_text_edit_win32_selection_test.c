@@ -98,6 +98,63 @@ static int reset(const fixture* f, float scroll)
 	return OK(xuiTextEditSetSelection(f->edit, 0, 0)) && OK(xuiTextEditSetScroll(f->edit, 0, scroll)) && pump(f);
 }
 
+static void selected_text_drop(const fixture* f, const char* mode, HWND other,
+	int press, int y0, int drop, int y2)
+{
+	static const char moved[] =
+		"\nrow01\nrow02row00\nrow03\nrow04\nrow05\nrow06\nrow07\nrow08\nrow09\nrow10\nrow11";
+	const int last = 3 * LINE_BYTES - 1;
+	for (int with_move = 1; with_move >= 0; --with_move) {
+		REQUIRE(OK(xuiTextEditSetSelection(f->edit, LINE_BYTES - 1, 0)) &&
+			begin(f, press, y0) && bounds(f, 0, LINE_BYTES - 1));
+		if (with_move) {
+			REQUIRE(mouse(f, WM_MOUSEMOVE, drop, y2));
+			CHECK(!strcmp(xuiTextEditGetText(f->edit), rows) && bounds(f, 0, LINE_BYTES - 1),
+				"moving a selection does not edit before release");
+		}
+		REQUIRE(end(f, drop, y2));
+		CHECK(!strcmp(xuiTextEditGetText(f->edit), moved) && bounds(f, last - (LINE_BYTES - 1), last),
+			with_move ? "drop after mouse move relocates the selected text" :
+				"release beyond drag slop without a mouse move relocates the same text");
+		int can_undo = xuiTextEditCanUndo(f->edit);
+		CHECK(can_undo && OK(xuiTextEditUndo(f->edit)) && !strcmp(xuiTextEditGetText(f->edit), rows) &&
+			bounds(f, 0, LINE_BYTES - 1) && !xuiTextEditCanUndo(f->edit),
+			with_move ? "one undo restores text and selection after a normal drop" :
+				"one undo restores text and selection after a release-only drop");
+	}
+
+	selection s;
+	REQUIRE(OK(xuiTextEditSetSelection(f->edit, 0, LINE_BYTES - 1)) &&
+		begin(f, press, y0) && end(f, press + 6, y0) && sample(f, &s));
+	CHECK(s.start == s.end && s.start > 0 && s.start < LINE_BYTES - 1 &&
+		!strcmp(xuiTextEditGetText(f->edit), rows) && !xuiTextEditCanUndo(f->edit),
+		"release at the drag threshold is a click, without an edit or undo");
+
+	REQUIRE(OK(xuiTextEditSetSelection(f->edit, 0, LINE_BYTES - 1)) && begin(f, press, y0) &&
+		mouse(f, WM_MOUSEMOVE, drop, y2) && end(f, press, y0));
+	CHECK(!strcmp(xuiTextEditGetText(f->edit), rows) && bounds(f, 0, LINE_BYTES - 1) &&
+		!xuiTextEditCanUndo(f->edit), "dragging back onto the original selection is a no-op");
+
+	REQUIRE(begin(f, press, y0));
+	if (f->native) {
+		SetCapture(other);
+		REQUIRE(GetCapture() == other && pump(f) && ReleaseCapture());
+	} else {
+		REQUIRE(OK(xuiReleasePointerCapture(f->context, f->edit)) && pump(f));
+	}
+	REQUIRE(!xuiGetPointerCapture(f->context) && end(f, drop, y2));
+	CHECK(!strcmp(xuiTextEditGetText(f->edit), rows) && bounds(f, 0, LINE_BYTES - 1) &&
+		!xuiTextEditCanUndo(f->edit), "release after selection capture loss cannot move text");
+
+	REQUIRE(begin(f, press, y0) && OK(xuiSetFocusWidget(f->context, NULL)) && pump(f) &&
+		!xuiGetFocusWidget(f->context) && !xuiGetPointerCapture(f->context) && end(f, drop, y2));
+	CHECK(!strcmp(xuiTextEditGetText(f->edit), rows) && bounds(f, 0, LINE_BYTES - 1) &&
+		!xuiTextEditCanUndo(f->edit), "release after selection loses focus cannot move text");
+
+cleanup:
+	return;
+}
+
 static void wrap_selection(const fixture* f, const char* mode)
 {
 	static const char body[] = "first elephant end\r\nCR\nLF";
@@ -230,6 +287,8 @@ static void run(int native, const char* font_path)
 	}
 	CHECK(strcmp(xuiTextEditGetText(f.edit), rows) == 0 && !xuiTextEditCanUndo(f.edit),
 		"range gestures neither edit the document nor create undo history");
+	REQUIRE(reset(&f, 0));
+	selected_text_drop(&f, mode, other, text + 10, y0, right, y2);
 
 	REQUIRE(OK(xuiTextEditSetText(f.edit, wrapped)) && OK(xuiTextEditSetWordWrap(f.edit, 1)) &&
 		reset(&f, 0) && xuiTextEditGetLineCount(f.edit) >= 5);

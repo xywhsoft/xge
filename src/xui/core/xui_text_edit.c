@@ -3873,6 +3873,13 @@ static int __xuiTextEditCancelPointer(xui_widget pWidget, xui_text_edit_data_t* 
 		&pData->tPointerOwner);
 }
 
+static int __xuiTextEditBeyondDragThreshold(const xui_text_edit_data_t* pData, const xui_event_t* pEvent)
+{
+	float fDX = pEvent->fX - pData->fPointerX;
+	float fDY = pEvent->fY - pData->fPointerY;
+	return (fDX * fDX + fDY * fDY) > 36.0f;
+}
+
 static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_text_edit_data_t* pData;
@@ -3886,8 +3893,6 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	int iStart;
 	int iEnd;
 	int iRet;
-	float fDX;
-	float fDY;
 
 	(void)pUser;
 	if ( (pWidget == NULL) || (pEvent == NULL) ) {
@@ -4018,9 +4023,7 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		if ( pData->bPressPending ) {
-			fDX = pEvent->fX - pData->fPointerX;
-			fDY = pEvent->fY - pData->fPointerY;
-			if ( (fDX * fDX + fDY * fDY) <= 36.0f ) {
+			if ( !__xuiTextEditBeyondDragThreshold(pData, pEvent) ) {
 				return XUI_EVENT_DISPATCH_STOP;
 			}
 			pData->bPressPending = 0;
@@ -4037,8 +4040,10 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		break;
 	case XUI_EVENT_POINTER_UP:
 		if ( pEvent->iButton == XUI_POINTER_BUTTON_LEFT || pEvent->iButton == 0 ) {
-			int bMoveSelection = pData->bMovingSelection;
-			int bSetCursor = pData->bPressPending;
+			/* Release can be the first event past the threshold. */
+			int bMoveSelection = pData->bMovingSelection ||
+				(pData->bPressPending && pData->bPressInsideSelection && __xuiTextEditBeyondDragThreshold(pData, pEvent));
+			int bSetCursor = pData->bPressPending && !bMoveSelection;
 			int bLineSelecting = pData->bLineSelecting;
 			/* A stationary release must not repeat an edge scroll from the last move. */
 			int bExtend = (bLineSelecting || pData->bDragging) &&
