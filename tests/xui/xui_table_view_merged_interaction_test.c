@@ -19,11 +19,14 @@
 
 enum { ROWS = 5, COLS = 4, ANCHOR_ROW = 1, ANCHOR_COL = 1, FALLBACK_COL = 3 };
 enum { COL_WIDTH = 60, ROW_HEIGHT = 24, WIDTH = 310, HEIGHT = 200 };
-enum { STEP = WM_APP + 1, CLICK_BLANK, RESTORE_ANCHOR };
+enum { STEP = WM_APP + 1, BODY_ORIGIN, HIDE_ANCHOR, CLICK_BLANK, SHOW_ANCHOR, CLICK_ANCHOR };
+enum { LAYOUT_EVENT, TABLE_SELECTION, FALLBACK_SELECTED, ANCHOR_SELECTED, BOUNDS_PROP,
+	OFFSCREEN_PROP, SELECTED_PROP, EVENT_COUNT };
 static xui_context context;
 static xui_widget table;
 static xui_test_proxy_state_t proxy;
 static int failures, calls, last_row, last_col;
+static volatile LONG native_events[EVENT_COUNT];
 static xui_table_view_column_t columns[COLS] = {
 	{.sTitle = "Lead", .fWidth = COL_WIDTH},
 	{.sTitle = "Anchor", .fWidth = COL_WIDTH, .bVisibleSet = 1, .bVisible = 1},
@@ -46,6 +49,8 @@ static int get_cell(xui_widget widget, int row, int col, xui_table_view_cell_t* 
 	if (row == ANCHOR_ROW && col == ANCHOR_COL) {
 		cell->sText = "Merged cell";
 		cell->iRowSpan = cell->iColSpan = 2;
+	} else if (row == ANCHOR_ROW && col == FALLBACK_COL) {
+		cell->sText = "Fallback cell";
 	}
 	return XUI_OK;
 }
@@ -147,11 +152,15 @@ static void probe_span(int visible)
 	OK(xuiDispatchPendingEvents(context));
 }
 
-static void enter_and_hide(void)
+static void enter_merge(void)
 {
 	key(XUI_KEY_RIGHT); /* Enter through a slot covered in both axes. */
 	check_active("Right into visible merge", ANCHOR_ROW, ANCHOR_COL);
 	CHECK(calls == 1 && last_row == ANCHOR_ROW && last_col == ANCHOR_COL);
+}
+
+static void hide_merge(void)
+{
 	set_anchor_visible(0);
 	check_active("hide active anchor", ANCHOR_ROW, FALLBACK_COL);
 	CHECK(calls == 1);
@@ -169,10 +178,9 @@ static void press_blank(void)
 	CHECK(calls == 2 && last_row == ANCHOR_ROW && last_col == FALLBACK_COL);
 }
 
-static void restore(void)
+static void click_merge(void)
 {
 	int before = calls;
-	set_anchor_visible(1);
 	probe_span(1);
 	check_active("click covered slot after re-show", ANCHOR_ROW, ANCHOR_COL);
 	CHECK(calls == before + 1 && last_row == ANCHOR_ROW && last_col == ANCHOR_COL);
@@ -181,9 +189,18 @@ static void restore(void)
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
 	if (message == STEP) {
-		if (wp == CLICK_BLANK) press_blank();
-		else if (wp == RESTORE_ANCHOR) restore();
+		if (wp == BODY_ORIGIN) {
+			xui_rect_t world = xuiWidgetGetWorldRect(table);
+			xui_rect_t body = xuiTableViewGetViewportRect(table);
+			POINT* origin = (POINT*)lp;
+			*origin = (POINT){world.fX + body.fX, world.fY + body.fY};
+			return ClientToScreen(window, origin);
+		} else if (wp == HIDE_ANCHOR) hide_merge();
+		else if (wp == CLICK_BLANK) press_blank();
+		else if (wp == SHOW_ANCHOR) set_anchor_visible(1);
+		else if (wp == CLICK_ANCHOR) click_merge();
 		else return 0;
+		OK(xuiUpdate(context, 0));
 		return 1;
 	}
 	return DefWindowProcW(window, message, wp, lp);
@@ -219,6 +236,83 @@ static int check_uia_active(const char* label, IUIAutomation* client, IUIAutomat
 	return count == 1 && same && focused;
 }
 
+#define HANDLER(Type, prefix) \
+static ULONG STDMETHODCALLTYPE prefix##_ref(Type* self) { (void)self; return 1; } \
+static HRESULT STDMETHODCALLTYPE prefix##_query(Type* self, REFIID iid, void** out) \
+{ \
+	if (!out) return E_POINTER; \
+	*out = NULL; \
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_##Type)) return E_NOINTERFACE; \
+	*out = self; return S_OK; \
+}
+HANDLER(IUIAutomationEventHandler, event)
+HANDLER(IUIAutomationPropertyChangedEventHandler, property)
+
+static HRESULT STDMETHODCALLTYPE on_event(IUIAutomationEventHandler* self, IUIAutomationElement* sender, EVENTID id)
+{
+	(void)self;
+	if (id == UIA_LayoutInvalidatedEventId) InterlockedIncrement(&native_events[LAYOUT_EVENT]);
+	else if (id == UIA_Selection_InvalidatedEventId) InterlockedIncrement(&native_events[TABLE_SELECTION]);
+	else if (id == UIA_SelectionItem_ElementSelectedEventId) {
+		BSTR name = NULL;
+		if (SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name) {
+			if (!wcscmp(name, L"Fallback cell")) InterlockedIncrement(&native_events[FALLBACK_SELECTED]);
+			if (!wcscmp(name, L"Merged cell")) InterlockedIncrement(&native_events[ANCHOR_SELECTED]);
+		}
+		SysFreeString(name);
+	}
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_property(IUIAutomationPropertyChangedEventHandler* self,
+	IUIAutomationElement* sender, PROPERTYID id, VARIANT value)
+{
+	(void)self; (void)sender; (void)value;
+	if (id == UIA_BoundingRectanglePropertyId) InterlockedIncrement(&native_events[BOUNDS_PROP]);
+	if (id == UIA_IsOffscreenPropertyId) InterlockedIncrement(&native_events[OFFSCREEN_PROP]);
+	if (id == UIA_SelectionItemIsSelectedPropertyId) InterlockedIncrement(&native_events[SELECTED_PROP]);
+	return S_OK;
+}
+
+static IUIAutomationEventHandlerVtbl event_vtbl = {event_query, event_ref, event_ref, on_event};
+static IUIAutomationPropertyChangedEventHandlerVtbl property_vtbl = {property_query, property_ref, property_ref, on_property};
+static IUIAutomationEventHandler event_sink = {&event_vtbl};
+static IUIAutomationPropertyChangedEventHandler property_sink = {&property_vtbl};
+
+static int check_events(const char* label, int layout, int selection, int fallback, int anchor)
+{
+	const LONG expected[] = {layout, selection, fallback, anchor};
+	LONG counts[EVENT_COUNT];
+	DWORD start = GetTickCount();
+	for (;;) {
+		int ready = 1;
+		for (int i = 0; i < BOUNDS_PROP; ++i)
+			if (InterlockedCompareExchange(&native_events[i], 0, 0) < expected[i]) ready = 0;
+		if (ready || GetTickCount() - start >= 1500) break;
+		Sleep(15);
+	}
+	Sleep(150);
+	for (int i = 0; i < EVENT_COUNT; ++i) counts[i] = InterlockedExchange(&native_events[i], 0);
+	/* The bridge reports layout invalidation for TableView, not per-cell geometry deltas. */
+	printf("UIA %s events: layout=%ld selection-invalidated=%ld fallback-selected=%ld anchor-selected=%ld"
+		" anchor-properties(bounds/offscreen/selected)=%ld/%ld/%ld\n", label,
+		counts[LAYOUT_EVENT], counts[TABLE_SELECTION], counts[FALLBACK_SELECTED], counts[ANCHOR_SELECTED],
+		counts[BOUNDS_PROP], counts[OFFSCREEN_PROP], counts[SELECTED_PROP]);
+	return !memcmp(counts, expected, sizeof(expected));
+}
+
+static int check_anchor_geometry(const char* label, IUIAutomationElement* anchor, const RECT* expected)
+{
+	RECT bounds;
+	BOOL offscreen;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(anchor, &bounds));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(anchor, &offscreen));
+	int pass = expected ? !offscreen && EqualRect(&bounds, expected) : offscreen && IsRectEmpty(&bounds);
+	printf("UIA %s anchor geometry: bounds=(%ld,%ld)-(%ld,%ld), offscreen=%d: %s\n",
+		label, bounds.left, bounds.top, bounds.right, bounds.bottom, !!offscreen, pass ? "PASS" : "FAIL");
+	return pass;
+}
+
 typedef struct {
 	HWND window;
 	HDESK desktop;
@@ -232,8 +326,9 @@ static DWORD WINAPI client_thread(void* raw)
 	IUIAutomationCondition* condition = NULL;
 	IUIAutomationGridPattern* grid = NULL;
 	IUIAutomationSelectionPattern* selection = NULL;
+	IUIAutomationCacheRequest* cache = NULL;
 	VARIANT name = {.vt = VT_BSTR};
-	BOOL same = FALSE, offscreen = FALSE, hidden_focused = FALSE;
+	BOOL same = FALSE, hidden_focused = FALSE;
 	int fixed;
 
 	REQUIRE(SetThreadDesktop(args->desktop));
@@ -254,19 +349,45 @@ static DWORD WINAPI client_thread(void* raw)
 	anchor = grid_cell(grid, ANCHOR_ROW, ANCHOR_COL);
 	covered = grid_cell(grid, ANCHOR_ROW + 1, ANCHOR_COL + 1);
 	fallback = grid_cell(grid, ANCHOR_ROW, FALLBACK_COL);
+	POINT origin = {0, 0};
+	REQUIRE(SendMessageW(args->window, STEP, BODY_ORIGIN, (LPARAM)&origin) == 1);
+	RECT bounds = {origin.x + ANCHOR_COL * COL_WIDTH, origin.y + ANCHOR_ROW * ROW_HEIGHT,
+		origin.x + (ANCHOR_COL + 2) * COL_WIDTH, origin.y + (ANCHOR_ROW + 2) * ROW_HEIGHT};
+	fixed = check_uia_active("before hide", client, selection, anchor);
+	fixed &= check_anchor_geometry("before hide", anchor, &bounds);
+	HR(IUIAutomation_CreateCacheRequest(client, &cache));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_LayoutInvalidatedEventId, view, TreeScope_Element, cache, &event_sink));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Selection_InvalidatedEventId, view, TreeScope_Element, cache, &event_sink));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_SelectionItem_ElementSelectedEventId, view, TreeScope_Descendants, cache, &event_sink));
+	PROPERTYID properties[] = {UIA_BoundingRectanglePropertyId, UIA_IsOffscreenPropertyId, UIA_SelectionItemIsSelectedPropertyId};
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, anchor, TreeScope_Element,
+		cache, &property_sink, properties, ARRAYSIZE(properties)));
+
+	REQUIRE(SendMessageW(args->window, STEP, HIDE_ANCHOR, 0) == 1);
+	IUIAutomationElement_Release(covered);
+	covered = grid_cell(grid, ANCHOR_ROW + 1, ANCHOR_COL + 1);
 	HR(IUIAutomation_CompareElements(client, anchor, covered, &same));
-	HR(IUIAutomationElement_get_CurrentIsOffscreen(anchor, &offscreen));
-	printf("UIA hidden merge: covered coordinate same anchor=%d offscreen=%d\n", !!same, !!offscreen);
-	fixed = same && offscreen;
+	printf("UIA hidden merge: covered coordinate same anchor=%d\n", !!same);
+	fixed &= same;
+	fixed &= check_anchor_geometry("after hide", anchor, NULL);
 	fixed &= check_uia_active("after hide", client, selection, fallback);
+	fixed &= check_events("hide", 1, 1, 1, 0);
 	REQUIRE(SendMessageW(args->window, STEP, CLICK_BLANK, 0) == 1);
 	fixed &= check_uia_active("after blank click and Enter", client, selection, fallback);
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(anchor, &hidden_focused));
 	printf("UIA hidden anchor focused=%d\n", !!hidden_focused);
 	fixed &= !hidden_focused;
-	REQUIRE(SendMessageW(args->window, STEP, RESTORE_ANCHOR, 0) == 1);
+	REQUIRE(SendMessageW(args->window, STEP, SHOW_ANCHOR, 0) == 1);
+	fixed &= check_anchor_geometry("after re-show", anchor, &bounds);
+	fixed &= check_uia_active("after re-show without click", client, selection, fallback);
+	fixed &= check_events("re-show", 1, 0, 0, 0);
+	REQUIRE(SendMessageW(args->window, STEP, CLICK_ANCHOR, 0) == 1);
 	fixed &= check_uia_active("after re-show and click", client, selection, anchor);
+	fixed &= check_events("click", 0, 1, 0, 1);
 
+	HR(IUIAutomation_RemoveAllEventHandlers(client));
+	IUIAutomationCacheRequest_Release(cache);
 	IUIAutomationElement_Release(fallback);
 	IUIAutomationElement_Release(covered);
 	IUIAutomationElement_Release(anchor);
@@ -276,6 +397,7 @@ static DWORD WINAPI client_thread(void* raw)
 	IUIAutomationElement_Release(host);
 	IUIAutomation_Release(client);
 	CoUninitialize();
+	printf("UIA merged-anchor contract: %s\n", fixed ? "PASS" : "FAIL");
 	return fixed ? 0 : 2;
 }
 
@@ -298,7 +420,8 @@ static int run_native(void)
 	setup();
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
 	ShowWindow(window, SW_SHOWNOACTIVATE);
-	enter_and_hide();
+	enter_merge();
+	OK(xuiUpdate(context, 0));
 	client_args_t args = {window, desktop};
 	HANDLE thread = CreateThread(NULL, 0, client_thread, &args, 0, NULL);
 	REQUIRE(thread);
@@ -329,9 +452,11 @@ int main(int argc, char** argv)
 		result = run_native();
 	} else {
 		setup();
-		enter_and_hide();
+		enter_merge();
+		hide_merge();
 		press_blank();
-		restore();
+		set_anchor_visible(1);
+		click_merge();
 		xuiDestroy(context);
 	}
 	printf("TableView merged interaction: %d failures\n", failures);

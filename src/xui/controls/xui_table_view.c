@@ -2,6 +2,7 @@
 #if XUI_ENABLE_TABLE_VIEW
 #include "xui_internal.h"
 #include "xui_callback_hold_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_table_view_paint.h"
 
 #include <ctype.h>
@@ -291,6 +292,10 @@ static int __xuiOwnedInvoke_xuiTableViewSetContextMenu(xui_widget widget,xui_tab
 
 
 static xui_table_view_data_t* __xuiTableViewGetData(xui_widget pWidget);
+#if defined(_WIN32)
+static int __xuiTableViewAccessibleCount(xui_widget pWidget, void* pUser);
+static int __xuiTableViewUsesAccessibleProvider(xui_widget pWidget, xui_table_view_data_t* pData);
+#endif
 static void __xuiTableViewCancelPointer(xui_widget pWidget,
 	xui_table_view_data_t* pData, int bReleaseCapture);
 static float __xuiTableViewRowHeight(const xui_table_view_data_t* pData, int iRow);
@@ -2094,6 +2099,30 @@ static void __xuiTableViewNotifySelect(xui_widget pWidget, xui_table_view_data_t
 	}
 }
 
+#if defined(_WIN32)
+static int __xuiTableViewAccessibleCellIndex(const xui_table_view_data_t* pData, int iRow, int iColumn)
+{
+	if ( iRow < 0 || iRow >= pData->iRowCount || iColumn < 0 || iColumn >= pData->iColumnCount ) return -1;
+	return 1 + iRow * pData->iColumnCount + iColumn;
+}
+#endif
+
+static void __xuiTableViewTrackCellSelection(xui_widget pWidget, xui_table_view_data_t* pData,
+	int iOldRow, int iOldColumn)
+{
+#if defined(_WIN32)
+	if ( pData->iSelectionMode != XUI_TABLE_VIEW_SELECTION_CELL ||
+	     !__xuiTableViewUsesAccessibleProvider(pWidget, pData) ||
+	     __xuiTableViewAccessibleCount(pWidget, pData) <= 1 ) return;
+	int iBefore = __xuiTableViewAccessibleCellIndex(pData, iOldRow, iOldColumn);
+	int iCurrent = __xuiTableViewAccessibleCellIndex(pData, pData->iSelectedRow, pData->iSelectedColumn);
+	xuiInternalNativeAccessibilityTrackVirtualSelection(pWidget,
+		(uint64_t)(iBefore + 1), (uint64_t)(iCurrent + 1), iCurrent);
+#else
+	(void)pWidget; (void)pData; (void)iOldRow; (void)iOldColumn;
+#endif
+}
+
 static int __xuiTableViewSelectInternal(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn,
 	int bNotify, const xui_table_view_navigation_t* pNavigation)
 {
@@ -2161,6 +2190,7 @@ static int __xuiTableViewSelectInternal(xui_widget pWidget, xui_table_view_data_
 		return iRet;
 	}
 	if ( iOldRow != iRow || iOldColumn != iColumn ) {
+		__xuiTableViewTrackCellSelection(pWidget, pData, iOldRow, iOldColumn);
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	}
 	if ( iOldFocusRow != pData->iFocusRow || iOldFocusColumn != pData->iFocusColumn ) {
@@ -4085,6 +4115,7 @@ static int __xuiTableViewRepairHiddenSelection(xui_widget pWidget, xui_table_vie
 	 * a reentrant selection or column change must win over this fallback. */
 	pData->iSelectedRow = pData->iFocusRow = -1;
 	pData->iSelectedColumn = pData->iFocusColumn = -1;
+	__xuiTableViewTrackCellSelection(pWidget, pData, iRow, iHidden);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	if ( iStatus != XUI_OK || __xuiTableViewRowDisabled(pData, iRow) ) return iStatus;
@@ -4115,6 +4146,7 @@ static int __xuiTableViewRepairHiddenSelection(xui_widget pWidget, xui_table_vie
 			if ( pData->iChangeCount == iChangeCount && pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL ) {
 				pData->iSelectedRow = pData->iFocusRow = iRow;
 				pData->iSelectedColumn = pData->iFocusColumn = iColumn;
+				__xuiTableViewTrackCellSelection(pWidget, pData, iRow, iHidden);
 			}
 			return XUI_OK;
 		}
