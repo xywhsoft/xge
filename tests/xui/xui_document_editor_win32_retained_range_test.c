@@ -23,7 +23,7 @@
 
 enum { JOIN_PARAGRAPHS = WM_APP + 1, PUBLISH, UNDO, REDO, REVISION,
     RESET_SCROLL, DOCUMENT_SCROLL, INNER_SCROLL, OUTER_SCROLL, SIBLING_FOCUSED, REBIND, DESTROY_EDITOR,
-    TABLE_GEOMETRY_STEP, TABLE_GEOMETRY_WIDTH };
+    TABLE_GEOMETRY_STEP, TABLE_GEOMETRY_WIDTH, TABLE_GEOMETRY_X };
 enum { RETAINED_RANGE, NESTED_EDITOR, NESTED_VIEW, CLONE_SCALE, TABLE_GEOMETRY };
 enum { SPARSE_CLONES = 32, DENSE_CLONES = 16384, CLONE_BATCH = 64 };
 static const char original[] = "Keep these several wrapped words and then abcde\n\nfghij\n\nlater\n";
@@ -120,6 +120,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
         return 1;
     case TABLE_GEOMETRY_WIDTH:
         REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){0, 150, (float)wp, 175}) == XUI_OK);
+        REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
+        return 1;
+    case TABLE_GEOMETRY_X:
+        REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){(float)lp, 150, 295, 175}) == XUI_OK);
         REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
         return 1;
     case RESET_SCROLL:
@@ -261,6 +265,32 @@ static UINT visible_text_units(IUIAutomationTextPattern* text, int* count)
     return units;
 }
 
+static void check_visible_text(IUIAutomationTextPattern* text, const char* name,
+    const wchar_t* const* expected, size_t expected_count)
+{
+    IUIAutomationTextRangeArray* ranges = NULL;
+    int count, match;
+    HR(IUIAutomationTextPattern_GetVisibleRanges(text, &ranges));
+    REQUIRE(ranges);
+    HR(IUIAutomationTextRangeArray_get_Length(ranges, &count));
+    match = count >= 0 && (size_t)count == expected_count;
+    printf("%s: %d visible ranges\n", name, count);
+    for (int i = 0; i < count; ++i) {
+        IUIAutomationTextRange* range = NULL;
+        BSTR value = NULL;
+        HR(IUIAutomationTextRangeArray_GetElement(ranges, i, &range));
+        REQUIRE(range);
+        HR(IUIAutomationTextRange_GetText(range, -1, &value));
+        REQUIRE(value);
+        printf("  [%ls]\n", value);
+        if ((size_t)i >= expected_count || wcscmp(value, expected[i])) match = 0;
+        SysFreeString(value);
+        IUIAutomationTextRange_Release(range);
+    }
+    check(match, name);
+    IUIAutomationTextRangeArray_Release(ranges);
+}
+
 static void table_geometry(HWND window, IUIAutomation* automation,
     IUIAutomationTextPattern* text, IUIAutomationTextRange* whole)
 {
@@ -297,6 +327,11 @@ static void table_geometry(HWND window, IUIAutomation* automation,
         REQUIRE(SendMessageW(window, TABLE_GEOMETRY_STEP, steps[i].ancestor, steps[i].scroll) == 1);
         const LONG rect_count = read_range_rects(amber, rect);
         const unsigned units = visible_text_units(text, &ranges);
+        if (steps[i].partial) {
+            const wchar_t* const expected[] = {L"Above table.\nFirst\tSecond\nAmber\tCobalt"};
+            check_visible_text(text, "bottom clip keeps the partial row and excludes the hidden rows",
+                expected, COUNT(expected));
+        }
         HR(IUIAutomationElement_get_CurrentBoundingRectangle(cell, &bounds));
         HR(IUIAutomationElement_get_CurrentIsOffscreen(cell, &offscreen));
         printf("%s: range rects=%ld (%.1f,%.1f %.1fx%.1f), visible ranges=%d UTF-16=%u, "
@@ -341,6 +376,22 @@ static void table_geometry(HWND window, IUIAutomation* automation,
     check(revision == SendMessageW(window, REVISION, 0, 0), "geometry queries and scrolling do not edit");
     IUIAutomationTextRange_Release(amber);
     IUIAutomationTextRange_Release(table_range);
+    REQUIRE(SendMessageW(window, TABLE_GEOMETRY_STEP, 107, 0) == 1);
+    REQUIRE(SendMessageW(window, TABLE_GEOMETRY_X, 0, -50) == 1);
+    const wchar_t* const left_clipped[] = {L"table.", L"Second", L"Cobalt"};
+    check_visible_text(text, "left and bottom clipping leaves three disjoint spans",
+        left_clipped, COUNT(left_clipped));
+    REQUIRE(SendMessageW(window, TABLE_GEOMETRY_X, 0, 300) == 1);
+    const wchar_t* const right_clipped[] = {L"Abo", L"Fi", L"Am"};
+    check_visible_text(text, "right and bottom clipping leaves only the intersecting prefixes",
+        right_clipped, COUNT(right_clipped));
+    REQUIRE(SendMessageW(window, TABLE_GEOMETRY_X, 0, -285) == 1);
+    const wchar_t* const no_text[] = {L""};
+    check_visible_text(text, "a visible strip with no text returns one degenerate span",
+        no_text, COUNT(no_text));
+    REQUIRE(SendMessageW(window, TABLE_GEOMETRY_X, 0, 0) == 1);
+    const wchar_t* const restored[] = {L"Above table.\nFirst\tSecond\nAmber\tCobalt"};
+    check_visible_text(text, "restoring X coalesces the visible spans again", restored, COUNT(restored));
     IUIAutomationElement_Release(cell);
     IUIAutomationGridPattern_Release(grid);
     IUIAutomationElement_Release(table);

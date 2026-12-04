@@ -293,6 +293,116 @@ static int doc_text_visible_clip(doc_view_data* view, double* left, double* top,
     }
     return *right > *left && *bottom > *top;
 }
+
+static int doc_text_visible_join(const doc_plain_projection* p, uint64_t end, uint64_t start)
+{
+    uint64_t lo = 0, hi = p->count;
+    if (start <= end) return 1;
+    if (start - end != 1) return 0;
+    /* Structural tabs/newlines have no box. Keep one between visible
+     * neighbours, but do not bridge any missing text or append a separator. */
+    while (lo < hi) {
+        uint64_t mid = lo + (hi - lo) / 2;
+        if (p->spans[mid].start < end) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < p->count && p->spans[lo].start == end && p->spans[lo].length == 1 && !p->spans[lo].literal;
+}
+
+static int doc_text_visible_visual(doc_view_data* view, uint64_t after, uint64_t* first, uint64_t* last)
+{
+    xui_widget widget = view->widget;
+    xui_document_renderer renderer;
+    const doc_plain_projection* p = &view->edit_projection;
+    double left, top, right, bottom;
+    xui_rect_t world, content;
+    int result = doc_view_layout(view);
+    if (result != XUI_OK) return result;
+    if (!xuiInternalWidgetIsValid(widget) || doc_view_get(widget) != view)
+        return XUI_ERROR_INVALID_STATE;
+    if (!doc_text_visible_clip(view, &left, &top, &right, &bottom)) return XUI_OK;
+    renderer = view->renderer;
+    if (renderer->mode != XUI_DOC_VISUAL || view->edit_snapshot != renderer->snapshot)
+        return XUI_ERROR_INVALID_STATE;
+    world = xuiWidgetGetWorldRect(widget); content = xuiWidgetGetContentRect(widget);
+    double x = (double)world.fX + content.fX - view->scroll_x;
+    double y = (double)world.fY + content.fY - view->scroll_y;
+    left -= x; right -= x; top = fmax(0, top - y); bottom -= y;
+    if (bottom <= top) return XUI_OK;
+    result = doc_render_cover_x(renderer, fmax(0, right), top, bottom - top);
+    if (result != XUI_OK) return result;
+    if (!xuiInternalWidgetIsValid(widget) || doc_view_get(widget) != view ||
+        view->renderer != renderer || renderer->mode != XUI_DOC_VISUAL ||
+        view->edit_snapshot != renderer->snapshot)
+        return XUI_ERROR_INVALID_STATE;
+
+    size_t index = doc_render_block_at(renderer, top);
+    if (after) {
+        xui_doc_position_t at = doc_plain_unproject(p, after, 0);
+        size_t previous = doc_render_find(renderer, at.iNodeId);
+        if (previous != SIZE_MAX && previous > index) index = previous;
+    }
+    for (; index < renderer->count; ++index) {
+        double block_top = doc_render_height_before(renderer, index);
+        if (block_top >= bottom) break;
+        const doc_render_block* block = &renderer->blocks[index];
+        size_t i = 0, limit = block->fragment_count;
+        if (block->lines_sorted && block->line_count) {
+            size_t lo = 0, hi = block->line_count;
+            while (lo < hi) {
+                size_t mid = lo + (hi - lo) / 2;
+                if (block_top + block->lines[mid].bottom <= top) lo = mid + 1;
+                else hi = mid;
+            }
+            if (lo == block->line_count) continue;
+            i = block->lines[lo].first;
+            hi = block->line_count;
+            while (lo < hi) {
+                size_t mid = lo + (hi - lo) / 2;
+                if (block_top + block->lines[mid].top < bottom) lo = mid + 1;
+                else hi = mid;
+            }
+            if (lo) limit = block->lines[lo - 1].end;
+        }
+        /* Fragments are in document order even when bidi layout or table
+         * cells make their positions non-monotonic in screen coordinates. */
+        while (i < limit) {
+            size_t head = i;
+            double l = block->fragments[i].x, r = l + block->fragments[i].width;
+            double t = block->fragments[i].y, b = t + block->fragments[i].height;
+            while (++i < limit && (block->fragments[i - 1].flags & DOC_GRAPHEME_JOIN)) {
+                const doc_fragment* f = &block->fragments[i];
+                l = fmin(l, f->x); r = fmax(r, f->x + f->width);
+                t = fmin(t, f->y); b = fmax(b, f->y + f->height);
+            }
+            if (r <= l || b <= t || r <= left || l >= right ||
+                block_top + b <= top || block_top + t >= bottom) continue;
+            const doc_fragment *begin = NULL, *end = NULL;
+            for (; head < i; ++head) {
+                const doc_fragment* f = &block->fragments[head];
+                if (f->run >= block->run_count || f->start == f->end || !doc_text_kind(f->kind)) continue;
+                if (!begin) begin = f;
+                end = f;
+            }
+            if (!begin) continue;
+            uint64_t a, z;
+            xui_doc_position_t at = p->origin;
+            at.iKind = XUI_DOC_POSITION_TEXT; at.iNodeId = begin->node; at.iOffset = begin->start;
+            result = doc_plain_project_position(p, &at, &a);
+            if (result != XUI_OK) return result;
+            at.iNodeId = end->node; at.iOffset = end->end;
+            result = doc_plain_project_position(p, &at, &z);
+            if (result != XUI_OK) return result;
+            if (a < after) a = after;
+            if (z <= a) continue;
+            if (!*last) *first = a;
+            else if (!doc_text_visible_join(p, *last, a)) return XUI_OK;
+            if (z > *last) *last = z;
+        }
+    }
+    return XUI_OK;
+}
+
 static int doc_text_rects(xui_internal_accessible_text_range* base,
     xui_rect_t* output, uint64_t capacity, uint64_t* total)
 {
@@ -444,14 +554,19 @@ static int doc_view_accessible_text_create(xui_widget widget, uint64_t id,
         range.tAnchor = doc_plain_unproject(projection, 0, 1);
         range.tCaret = doc_plain_unproject(projection, projection->bytes, 0);
         if (!projection->bytes) range.tCaret = range.tAnchor;
-    } else if (request->kind == XUI_INTERNAL_TEXT_VISIBLE) {
+    } else if (request->kind == XUI_INTERNAL_TEXT_VISIBLE || request->kind == XUI_INTERNAL_TEXT_VISIBLE_NEXT) {
+        int next = request->kind == XUI_INTERNAL_TEXT_VISIBLE_NEXT;
+        uint64_t after = next ? request->child : 0, first = 0, last = 0;
         double left, top, right, bottom;
-        /* The bridge's point fallback samples the editor's own bounds. It
-         * cannot tell when a rendering ancestor clips the whole editor. */
-        if (projection->bytes && doc_text_visible_clip(view, &left, &top, &right, &bottom))
-            return XUI_ERROR_UNSUPPORTED;
-        range.tAnchor = doc_plain_unproject(projection, 0, 1);
-        range.tCaret = range.tAnchor;
+        if (after < projection->bytes && doc_text_visible_clip(view, &left, &top, &right, &bottom)) {
+            if (view->renderer->mode != XUI_DOC_VISUAL || !(xuiEditGetCapabilities(widget) & XUI_EDIT_CAP_UNDO))
+                return next ? XUI_ERROR_NOT_FOUND : XUI_ERROR_UNSUPPORTED;
+            result = doc_text_visible_visual(view, after, &first, &last);
+            if (result != XUI_OK) return result;
+        }
+        if (next && !last) return XUI_ERROR_NOT_FOUND;
+        range.tAnchor = doc_plain_unproject(projection, first, 1);
+        range.tCaret = last ? doc_plain_unproject(projection, last, 0) : range.tAnchor;
     } else if (request->kind == XUI_INTERNAL_TEXT_SELECTION || request->kind == XUI_INTERNAL_TEXT_CARET) {
         if (view->desc.bDisableSelection) return XUI_ERROR_UNSUPPORTED;
         range = view->selection;
