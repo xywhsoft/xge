@@ -17,13 +17,15 @@ enum { COMMAND = WM_APP + 1 };
 enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND, DISABLE, ENABLE,
 	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL, PREPARE_NESTED, REPLACE_DOCUMENT, REPLACE_MERGED,
 	UPDATE, SELECT_FIRST, POINTER_FIRST, ROUND_TRIP_ROWS, SELECT_RICH,
-	SELECT_PLAIN_BODY, SELECT_RICH_BODY, SELECT_RICH_CELL, RESIZE_OBJECT, HIT_OBJECT };
+	SELECT_PLAIN_BODY, SELECT_RICH_BODY, SELECT_RICH_CELL, RESIZE_OBJECT, HIT_OBJECT,
+	PREPARE_OBJECT_REVEAL, OBJECT_SCROLL_STATE, CLIP_OBJECT, REPLACE_OBJECT, HIDE_OUTER_VIEWPORT };
 enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID, ROW_EVENTS, OBJECT_BOUNDS };
 
 static xui_context context;
 static xui_widget list, clip_host;
 static int failures;
 static int row_count = ROWS;
+static float object_scroll_state[5];
 #if XUI_ENABLE_SCROLL_VIEW
 static xui_widget inner, outer;
 #endif
@@ -168,8 +170,42 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 	case UPDATE:
 		return xuiUpdate(context, 0.0f);
 	case RESIZE_OBJECT:
-		OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP, (float)arg, LIST_HEIGHT}));
+		{
+			xui_rect_t rect = xuiWidgetGetRect(list);
+			rect.fW = (float)arg;
+			OK(xuiWidgetSetRect(list, rect));
+		}
 		return xuiLayout(context);
+	case CLIP_OBJECT:
+		OK(xuiWidgetSetRect(clip_host, (xui_rect_t){0, 0, (float)arg, HEIGHT}));
+		OK(xuiWidgetSetOverflow(clip_host, XUI_OVERFLOW_CLIP));
+		return xuiLayout(context);
+	case REPLACE_OBJECT:
+		set_wide_image_document();
+		return XUI_OK;
+	case PREPARE_OBJECT_REVEAL:
+#if XUI_ENABLE_SCROLL_VIEW
+		if (inner) {
+			OK(xuiScrollViewSetOffset(outer, 0, 0));
+			OK(xuiScrollViewSetOffset(inner, (float)arg, 0));
+		}
+#endif
+		return xuiMessageListScrollToEnd(list);
+	case OBJECT_SCROLL_STATE: {
+		float offsets[5] = {xuiMessageListGetScroll(list), 0, 0, 0, 0};
+#if XUI_ENABLE_SCROLL_VIEW
+		if (inner) {
+			OK(xuiScrollViewGetOffset(inner, &offsets[1], &offsets[2]));
+			OK(xuiScrollViewGetOffset(outer, &offsets[3], &offsets[4]));
+		}
+#endif
+		if (!arg) {
+			memcpy(object_scroll_state, offsets, sizeof(offsets));
+			return XUI_OK;
+		}
+		if (arg == 2) return offsets[1] == object_scroll_state[1] && offsets[3] == object_scroll_state[3];
+		return !memcmp(object_scroll_state, offsets, sizeof(offsets));
+	}
 	case HIT_OBJECT: {
 		POINT point = {(int)LOWORD(arg), (int)HIWORD(arg)};
 		xui_doc_position_t hit = {0};
@@ -221,6 +257,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 		OK(xuiMessageListSetSelected(list, row_count - 1));
 		return xuiMessageListSetSelected(list, 0);
 #if XUI_ENABLE_SCROLL_VIEW
+	case HIDE_OUTER_VIEWPORT:
+		OK(xuiWidgetSetRect(outer, (xui_rect_t){WIDTH, 15, WIDTH, 82}));
+		return xuiLayout(context);
 	case PREPARE_NESTED:
 		OK(xuiScrollViewSetOffset(outer, 0, arg ? 480 : 0));
 		OK(xuiScrollViewSetOffset(inner, 0, arg ? 480 : 0));
@@ -253,6 +292,32 @@ static IUIAutomationSelectionItemPattern* selection_item(IUIAutomationElement* e
 		&IID_IUIAutomationSelectionItemPattern, (void**)&item));
 	REQUIRE(item);
 	return item;
+}
+
+static IUIAutomationScrollItemPattern* scroll_item(IUIAutomationElement* element)
+{
+	IUIAutomationScrollItemPattern* scroll = NULL;
+	HR(IUIAutomationElement_GetCurrentPatternAs(element, UIA_ScrollItemPatternId,
+		&IID_IUIAutomationScrollItemPattern, (void**)&scroll));
+	REQUIRE(scroll);
+	return scroll;
+}
+
+static void check_revealed_image(HWND window, IUIAutomation* client, IUIAutomationElement* image,
+	const RECT* bounds, LONG width)
+{
+	BOOL offscreen, same;
+	IUIAutomationElement* hit = NULL;
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(image, &offscreen));
+	CHECK(!offscreen && bounds->right - bounds->left == width && bounds->bottom - bounds->top == 24);
+	if (offscreen || IsRectEmpty(bounds)) return;
+	POINT point = {(bounds->left + bounds->right) / 2, (bounds->top + bounds->bottom) / 2};
+	CHECK(SendMessageW(window, COMMAND, HIT_OBJECT, MAKELPARAM(point.x, point.y)) == XUI_OK);
+	HR(IUIAutomation_ElementFromPoint(client, point, &hit));
+	REQUIRE(hit);
+	HR(IUIAutomation_CompareElements(client, hit, image, &same));
+	CHECK(same);
+	IUIAutomationElement_Release(hit);
 }
 
 static void check_clipped_reveal(HWND window, IUIAutomation* client, IUIAutomationElement* view)
@@ -324,6 +389,63 @@ static void check_nested_reveal(HWND window, IUIAutomation* client, IUIAutomatio
 		IUIAutomationScrollItemPattern_Release(scroll);
 		IUIAutomationElement_Release(row);
 	}
+
+	IUIAutomationElement* image = find_named(client, view, L"Wide image");
+	IUIAutomationScrollItemPattern* scroll = scroll_item(image);
+	IUIAutomationScrollItemPattern* inherited = scroll_item(view);
+	BOOL offscreen;
+	RECT bounds, repeated;
+	OK(SendMessageW(window, COMMAND, PREPARE_OBJECT_REVEAL, 0));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(view, &offscreen));
+	REQUIRE(offscreen);
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(inherited));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(view, &offscreen));
+	CHECK(!offscreen);
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(image, &offscreen));
+	CHECK(offscreen);
+	puts("Inherited ScrollIntoView reveals the MessageList, not its virtual image");
+	IUIAutomationScrollItemPattern_Release(inherited);
+
+	/* At x=70 the paintable image fits; the renderer's overflow still does not. */
+	OK(SendMessageW(window, COMMAND, PREPARE_OBJECT_REVEAL, 70));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(image, &offscreen));
+	REQUIRE(offscreen);
+	OK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 0));
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(image, &bounds));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(image, &offscreen));
+	int same_x = (int)SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 2);
+	printf("Nested wide image reveal: offscreen=%d, size=%ldx%ld, horizontal offsets unchanged=%d\n",
+		offscreen, bounds.right - bounds.left, bounds.bottom - bounds.top, same_x);
+	check_revealed_image(window, client, image, &bounds, 180);
+	CHECK(same_x);
+	OK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 0));
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(image, &repeated));
+	CHECK(EqualRect(&bounds, &repeated) && SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 1));
+
+	OK(SendMessageW(window, COMMAND, RESIZE_OBJECT, 130));
+	OK(SendMessageW(window, COMMAND, PREPARE_OBJECT_REVEAL, 0));
+	OK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 0));
+	HRESULT result = IUIAutomationScrollItemPattern_ScrollIntoView(scroll);
+	int same_offsets = (int)SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 1);
+	printf("Nested fully body-clipped image: hr=%08lx, offsets unchanged=%d\n",
+		(unsigned long)result, same_offsets);
+	CHECK(result == (HRESULT)UIA_E_NOTSUPPORTED && same_offsets);
+
+	OK(SendMessageW(window, COMMAND, RESIZE_OBJECT, 320));
+	OK(SendMessageW(window, COMMAND, HIDE_OUTER_VIEWPORT, 0));
+	OK(SendMessageW(window, COMMAND, PREPARE_OBJECT_REVEAL, 0));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(image, &offscreen));
+	REQUIRE(offscreen);
+	OK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 0));
+	result = IUIAutomationScrollItemPattern_ScrollIntoView(scroll);
+	same_offsets = (int)SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 1);
+	printf("Nested image behind entirely clipped viewport: hr=%08lx, offsets unchanged=%d\n",
+		(unsigned long)result, same_offsets);
+	CHECK(result == (HRESULT)UIA_E_NOTSUPPORTED && same_offsets);
+	IUIAutomationScrollItemPattern_Release(scroll);
+	IUIAutomationElement_Release(image);
 }
 
 static xui_widget scroll_host(xui_widget parent, xui_rect_t rect)
@@ -498,6 +620,57 @@ static void check_object_bounds(HWND window, IUIAutomation* client, IUIAutomatio
 		CHECK(same);
 		IUIAutomationElement_Release(current);
 	}
+	IUIAutomationScrollItemPattern* scroll = scroll_item(image);
+	RECT revealed, repeated;
+	BOOL offscreen;
+	OK(SendMessageW(window, COMMAND, PREPARE_OBJECT_REVEAL, 0));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(image, &offscreen));
+	REQUIRE(offscreen);
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(image, &revealed));
+	check_revealed_image(window, client, image, &revealed, previous_width);
+	OK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 0));
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(image, &repeated));
+	CHECK(EqualRect(&revealed, &repeated) && SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 1));
+
+	OK(SendMessageW(window, COMMAND, RESIZE_OBJECT, 130));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(image, &revealed));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(image, &offscreen));
+	REQUIRE(offscreen && revealed.right == revealed.left);
+	OK(SendMessageW(window, COMMAND, PREPARE_OBJECT_REVEAL, 0));
+	OK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 0));
+	HRESULT result = IUIAutomationScrollItemPattern_ScrollIntoView(scroll);
+	int same_offsets = (int)SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 1);
+	printf("Fully body-clipped image: hr=%08lx, offset unchanged=%d\n", (unsigned long)result, same_offsets);
+	CHECK(result == (HRESULT)UIA_E_NOTSUPPORTED && same_offsets);
+	OK(SendMessageW(window, COMMAND, RESIZE_OBJECT, 220));
+	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(image, &revealed));
+	check_revealed_image(window, client, image, &revealed, previous_width);
+
+	/* The list intersects this clip, but the image is to its right and list scrolling is vertical. */
+	OK(SendMessageW(window, COMMAND, CLIP_OBJECT, 80));
+	OK(SendMessageW(window, COMMAND, PREPARE_OBJECT_REVEAL, 0));
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(image, &offscreen));
+	REQUIRE(offscreen);
+	OK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 0));
+	result = IUIAutomationScrollItemPattern_ScrollIntoView(scroll);
+	same_offsets = (int)SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 1);
+	printf("Image behind fixed horizontal clip: hr=%08lx, offset unchanged=%d\n", (unsigned long)result, same_offsets);
+	CHECK(result == (HRESULT)UIA_E_NOTSUPPORTED && same_offsets);
+	OK(SendMessageW(window, COMMAND, CLIP_OBJECT, WIDTH));
+
+	OK(SendMessageW(window, COMMAND, DISABLE, 0));
+	OK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 0));
+	CHECK(IUIAutomationScrollItemPattern_ScrollIntoView(scroll) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
+	CHECK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 1));
+	OK(SendMessageW(window, COMMAND, ENABLE, 0));
+	OK(SendMessageW(window, COMMAND, REPLACE_OBJECT, 0));
+	OK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 0));
+	CHECK(IUIAutomationScrollItemPattern_ScrollIntoView(scroll) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	CHECK(SendMessageW(window, COMMAND, OBJECT_SCROLL_STATE, 1));
+	IUIAutomationScrollItemPattern_Release(scroll);
 	IUIAutomationElement_Release(document);
 	IUIAutomationElement_Release(image);
 	IUIAutomationElement_Release(row);
@@ -1024,13 +1197,17 @@ int main(int argc, char** argv)
 		OK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(inner), clip_host));
 		OK(xuiWidgetSetRect(clip_host, (xui_rect_t){0, 160, 320, LIST_HEIGHT}));
 		OK(xuiWidgetSetRect(list, (xui_rect_t){0, 0, 320, LIST_HEIGHT}));
+		if (mode == NESTED_SCROLL) {
+			OK(xuiWidgetSetRect(clip_host, (xui_rect_t){150, 160, 320, LIST_HEIGHT}));
+			OK(xuiScrollViewSetContentSize(inner, 520, 480));
+		}
 	}
 #endif
 	OK(xuiWidgetSetAccessibleName(list, "Message selection"));
 	OK(xuiMessageListSetAutoScroll(list, 0));
 	OK(xuiMessageListSetNodes(list, rows, row_count));
 	free(rows);
-	if (mode == OBJECT_BOUNDS) set_wide_image_document();
+	if (mode == OBJECT_BOUNDS || mode == NESTED_SCROLL) set_wide_image_document();
 	else set_document("document", (mode == DOCUMENT_GRID || mode == DENSE_GRID) ? two_tables : markdown);
 	if (mode == DOCUMENT_GRID || mode == DENSE_GRID)
 		set_document("second-document", "| Second header |\n| --- |\n| Second value |\n");

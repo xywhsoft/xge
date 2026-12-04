@@ -2051,6 +2051,12 @@ static int __xuiMessageAccessibleDocumentRect(const xui_message_node_data_t* pMe
 	return xuiDocumentRendererGetNodeRect(pBinding->pRenderer, pNode->id, pRect);
 }
 
+static xui_rect_t __xuiMessageDocumentPaintRect(xui_rect_t tBody, xui_doc_rect_t tRect)
+{
+	return xuiInternalRectIntersect(tBody, (xui_rect_t){tBody.fX + (float)tRect.x,
+		tBody.fY + (float)tRect.y, (float)tRect.width, (float)tRect.height});
+}
+
 static int __xuiMessageAccessibleGetDocument(xui_widget pWidget,
 	xui_message_list_data_t* pData, int iMessage, uint64_t iDocumentIndex,
 	xui_accessible_node_t* pResult)
@@ -2210,14 +2216,10 @@ static int __xuiMessageAccessibleGetDocument(xui_widget pWidget,
 		xui_rect_t tBody = {tWorld.fX + tContent.fX + pMessage->tTextRect.fX,
 			tWorld.fY + tContent.fY + pMessage->tTextRect.fY - pData->fScrollY,
 			pMessage->tTextRect.fW, pMessage->tTextRect.fH};
-		pResult->tBounds = (xui_rect_t){
-			tBody.fX + (float)tNodeRect.x, tBody.fY + (float)tNodeRect.y,
-			(float)tNodeRect.width, (float)tNodeRect.height};
 		pResult->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW);
 		/* The renderer may lay out objects beyond the body it can paint into. */
-		tBody = xuiInternalRectIntersect(tBody, __xuiMessageVisibleContent(pWidget, tWorld, tContent));
-		pResult->tBounds = xuiInternalRectIntersect(pResult->tBounds,
-			tBody);
+		pResult->tBounds = xuiInternalRectIntersect(__xuiMessageDocumentPaintRect(tBody, tNodeRect),
+			__xuiMessageVisibleContent(pWidget, tWorld, tContent));
 		if ( pResult->tBounds.fW <= 0 || pResult->tBounds.fH <= 0 )
 			pResult->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 	} else pResult->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
@@ -2648,6 +2650,17 @@ static xui_rect_t __xuiMessageClipBeforeScroll(xui_widget pWidget, xui_widget pS
 	return tRect;
 }
 
+static xui_rect_t __xuiMessageRevealViewport(xui_widget pHost, xui_widget pViewport, xui_widget pNext)
+{
+	xui_rect_t tRect = xuiScrollViewGetViewportRect(pHost);
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pViewport);
+	xui_rect_t tContent = xuiWidgetGetContentRect(pViewport);
+	tRect.fX = tWorld.fX + tContent.fX;
+	tRect.fY = tWorld.fY + tContent.fY;
+	return __xuiMessageClipBeforeScroll(pViewport,
+		pNext ? xuiScrollViewGetContentWidget(pNext) : NULL, tRect);
+}
+
 static xui_rect_t __xuiMessageRevealWorldRect(xui_rect_t tContent, xui_doc_rect_t tTarget, float fScrollY)
 {
 	return (xui_rect_t){tContent.fX + (float)tTarget.x,
@@ -2663,17 +2676,32 @@ static float __xuiMessageRevealAxis(float fScroll, float fStart, float fLength, 
 
 enum xui_message_reveal_mode {
 	XUI_MESSAGE_REVEAL_ACCESSIBLE,
+	XUI_MESSAGE_REVEAL_ACCESSIBLE_OBJECT,
 	XUI_MESSAGE_REVEAL_KEYBOARD,
 	XUI_MESSAGE_REVEAL_KEYBOARD_END
 };
+
+static int __xuiMessageObjectCanReachClip(const xui_message_list_data_t* pData,
+	xui_doc_rect_t tTarget, xui_rect_t tContent, xui_rect_t tClip)
+{
+	float fX = tContent.fX + (float)tTarget.x;
+	float fY = tContent.fY + (float)tTarget.y;
+	float fMaxScroll = __xuiMessageMax(0.0f, pData->fContentHeight - tContent.fH);
+	/* Inside this clip, the MessageList can only move the object vertically. */
+	return tClip.fW > 0 && tClip.fH > 0 &&
+		fX < tClip.fX + tClip.fW && fX + (float)tTarget.width > tClip.fX &&
+		fY - fMaxScroll < tClip.fY + tClip.fH && fY + (float)tTarget.height > tClip.fY;
+}
+
 
 static int __xuiMessageReveal(xui_widget pWidget, xui_message_list_data_t* pData,
 	xui_doc_rect_t tTarget, enum xui_message_reveal_mode eMode)
 {
 	float fOffsetY;
+	const int bObject = eMode == XUI_MESSAGE_REVEAL_ACCESSIBLE_OBJECT;
 #if XUI_ENABLE_SCROLL_VIEW
 	xui_context pContext = xuiWidgetGetContext(pWidget);
-	const int bKeyboard = eMode != XUI_MESSAGE_REVEAL_ACCESSIBLE;
+	const int bKeyboard = eMode == XUI_MESSAGE_REVEAL_KEYBOARD || eMode == XUI_MESSAGE_REVEAL_KEYBOARD_END;
 	xui_widget_type pScrollType = xuiWidgetFindType(pContext, "scrollview");
 	xui_widget pHost = __xuiMessageScrollParent(pWidget, pScrollType);
 	if ( pHost != NULL ) {
@@ -2692,7 +2720,18 @@ static int __xuiMessageReveal(xui_widget pWidget, xui_message_list_data_t* pData
 		     (bKeyboard || __xuiMessageRevealAxis(0, tRect.fX, tRect.fW, tVisible.fX, tVisible.fW) == 0) &&
 		     __xuiMessageRevealAxis(0, tRect.fY, tRect.fH, tVisible.fY, tVisible.fH) == 0 ) return XUI_OK;
 		tClip = __xuiMessageClipBeforeScroll(pWidget, xuiScrollViewGetContentWidget(pHost), tContent);
-		if ( tClip.fW <= 0 || tClip.fH <= 0 ) return XUI_OK;
+		if ( bObject ) {
+			if ( !__xuiMessageObjectCanReachClip(pData, tTarget, tContent, tClip) )
+				return XUI_ERROR_UNSUPPORTED;
+			/* A fixed clip can hide an entire viewport, regardless of its offset. */
+			for ( xui_widget pScan = pHost, pNext; pScan != NULL; pScan = pNext ) {
+				xui_widget pViewport = xuiWidgetGetParent(xuiScrollViewGetContentWidget(pScan));
+				if ( pViewport == NULL ) return XUI_ERROR_BUSY;
+				pNext = __xuiMessageScrollParent(pScan, pScrollType);
+				tVisible = __xuiMessageRevealViewport(pScan, pViewport, pNext);
+				if ( tVisible.fW <= 0 || tVisible.fH <= 0 ) return XUI_ERROR_UNSUPPORTED;
+			}
+		} else if ( tClip.fW <= 0 || tClip.fH <= 0 ) return XUI_OK;
 		fOffsetY = eMode == XUI_MESSAGE_REVEAL_KEYBOARD_END ? pData->fScrollY :
 			__xuiMessageRevealOffset(pData->fScrollY, (float)tTarget.y + tContent.fY - tClip.fY,
 				(float)(tTarget.y + tTarget.height) + tContent.fY - (tClip.fY + tClip.fH));
@@ -2706,16 +2745,9 @@ static int __xuiMessageReveal(xui_widget pWidget, xui_message_list_data_t* pData
 			xui_widget pSpace = xuiScrollViewGetContentWidget(pHost);
 			xui_widget pViewport = xuiWidgetGetParent(pSpace);
 			xui_widget pNext = __xuiMessageScrollParent(pHost, pScrollType);
-			xui_rect_t tViewport;
 			float fX, fY, fNewX, fNewY;
 			if ( pViewport == NULL || !__xuiMessageInside(pWidget, pSpace) ) return XUI_ERROR_BUSY;
-			tViewport = xuiScrollViewGetViewportRect(pHost);
-			tWorld = xuiWidgetGetWorldRect(pViewport);
-			tClip = xuiWidgetGetContentRect(pViewport);
-			tViewport.fX = tWorld.fX + tClip.fX;
-			tViewport.fY = tWorld.fY + tClip.fY;
-			tVisible = __xuiMessageClipBeforeScroll(pViewport,
-				pNext ? xuiScrollViewGetContentWidget(pNext) : NULL, tViewport);
+			tVisible = __xuiMessageRevealViewport(pHost, pViewport, pNext);
 			/* Recompute the target after each inner viewport has moved. */
 			tWorld = xuiWidgetGetWorldRect(pWidget);
 			tContent.fX = tWorld.fX + tLocal.fX;
@@ -2746,6 +2778,14 @@ static int __xuiMessageReveal(xui_widget pWidget, xui_message_list_data_t* pData
 	}
 #endif
 	if ( eMode == XUI_MESSAGE_REVEAL_KEYBOARD_END ) return XUI_OK;
+	if ( bObject ) {
+		xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget), tContent = xuiWidgetGetContentRect(pWidget);
+		xui_rect_t tClip = __xuiMessageVisibleContent(pWidget, tWorld, tContent);
+		tContent.fX += tWorld.fX;
+		tContent.fY += tWorld.fY;
+		if ( !__xuiMessageObjectCanReachClip(pData, tTarget, tContent, tClip) )
+			return XUI_ERROR_UNSUPPORTED;
+	}
 	fOffsetY = __xuiMessageScrollOffsetToReveal(pWidget, pData->fScrollY, (float)tTarget.y, (float)tTarget.height);
 	return fOffsetY == pData->fScrollY ? XUI_OK : xuiMessageListSetScroll(pWidget, fOffsetY);
 }
@@ -2780,10 +2820,18 @@ static int __xuiMessageAccessibleDocumentAction(xui_widget pWidget,
 	if ( pNode == NULL ) { xuiDocumentSnapshotRelease(pSnapshot); return XUI_DOC_ERROR_STALE; }
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) {
 		xui_doc_rect_t tRect = {0};
+		int bObject = doc_selectable_object_kind(pNode->kind);
 		iRet = __xuiMessageAccessibleDocumentRect(pMessage, pNode, &tRect);
 		xuiDocumentSnapshotRelease(pSnapshot);
 		if ( iRet == XUI_ERROR_NOT_FOUND ) return XUI_ERROR_UNSUPPORTED;
 		if ( iRet != XUI_OK ) return iRet;
+		if ( bObject ) {
+			xui_rect_t tPaint = __xuiMessageDocumentPaintRect(pMessage->tTextRect, tRect);
+			/* An empty body intersection cannot be recovered by scrolling any container. */
+			if ( tPaint.fW <= 0 || tPaint.fH <= 0 ) return XUI_ERROR_UNSUPPORTED;
+			return __xuiMessageReveal(pWidget, pData,
+				(xui_doc_rect_t){tPaint.fX, tPaint.fY, tPaint.fW, tPaint.fH}, XUI_MESSAGE_REVEAL_ACCESSIBLE_OBJECT);
+		}
 		tRect.x += pMessage->tTextRect.fX;
 		tRect.y += pMessage->tTextRect.fY;
 		return __xuiMessageReveal(pWidget, pData, tRect, XUI_MESSAGE_REVEAL_ACCESSIBLE);
