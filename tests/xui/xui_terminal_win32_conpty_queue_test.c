@@ -9,7 +9,13 @@
 #include <wchar.h>
 
 enum { COLS = 56, ROWS = 10, CELL_W = 8, CELL_H = 16, PAD = 2,
-	BUDGET = 31, LINES = 48, TIMEOUT_MS = 6000 };
+	BUDGET = 31, LINES = 48, TIMEOUT_MS = 6000, RESIZE_ROWS = 8 };
+
+static const struct {
+	int cols, rows;
+	char ack;
+} resize_steps[] = {{COLS, ROWS + 2, 'h'}, {COLS - 4, ROWS + 2, 'w'}};
+enum { RESIZES = sizeof(resize_steps) / sizeof(resize_steps[0]) };
 
 /* Exercise the existing queue without moving the child application's cursor. */
 static const char local_bytes[117];
@@ -46,17 +52,21 @@ static void format_line(char* text, size_t size, int line)
 	snprintf(text, size, "R149:ROW:%02d abcdefghijklmnopqrstuvwxyz", line);
 }
 
+static int child_open(DWORD access)
+{
+	child_input = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE,
+		FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+	child_output = CreateFileW(L"CONOUT$", access,
+		FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+	return child_input != INVALID_HANDLE_VALUE && child_output != INVALID_HANDLE_VALUE &&
+		SetConsoleMode(child_input, 0);
+}
+
 static int child(void)
 {
 	char burst[4096] = "";
 	char line[64];
-	child_input = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE,
-		FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-	child_output = CreateFileW(L"CONOUT$", GENERIC_WRITE,
-		FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-	if (child_input == INVALID_HANDLE_VALUE || child_output == INVALID_HANDLE_VALUE ||
-		!SetConsoleMode(child_input, 0) ||
-		!child_write("R149:READY\r\n")) return 11;
+	if (!child_open(GENERIC_WRITE) || !child_write("R149:READY\r\n")) return 11;
 	if (!child_read(L'a') || !child_read(0x00e9) || !child_read(L'\r')) {
 		child_write("R149:BAD-INPUT\r\n");
 		return 12;
@@ -74,6 +84,36 @@ static int child(void)
 	return child_write("R149:UNLIMITED abcdefghijklmnopqrstuvwxyz\r\nR149:UNLIMITED-END\r\n") ? 0 : 17;
 }
 
+static int resize_child(void)
+{
+	if (!child_open(GENERIC_READ | GENERIC_WRITE)) return 21;
+	for (int step = 0; step <= RESIZES; ++step) {
+		/* Keep the first burst below the initial viewport's scroll boundary. */
+		char burst[RESIZE_ROWS * 64];
+		size_t used = 0;
+		for (int i = 0; i < RESIZE_ROWS; ++i) {
+			char line[64];
+			format_line(line, sizeof(line), step * RESIZE_ROWS + i);
+			int length = snprintf(burst + used, sizeof(burst) - used, "%s\r\n", line);
+			if (length < 0 || (size_t)length >= sizeof(burst) - used) return 22;
+			used += (size_t)length;
+		}
+		if (!child_write(burst)) return 22;
+		if (step == RESIZES) break;
+		if (!child_read(resize_steps[step].ack)) return 23;
+		ULONGLONG deadline = GetTickCount64() + TIMEOUT_MS;
+		for (;;) {
+			CONSOLE_SCREEN_BUFFER_INFO info;
+			if (!GetConsoleScreenBufferInfo(child_output, &info)) return 24;
+			if (info.srWindow.Right - info.srWindow.Left + 1 == resize_steps[step].cols &&
+				info.srWindow.Bottom - info.srWindow.Top + 1 == resize_steps[step].rows) break;
+			if (GetTickCount64() >= deadline) return 25;
+			Sleep(1);
+		}
+	}
+	return child_write("R152:RESIZE-END\r\n") ? 0 : 26;
+}
+
 static int snapshot(xui_widget terminal)
 {
 	int length = xuiTerminalSerializeText(terminal, screen, (int)sizeof(screen));
@@ -87,6 +127,71 @@ static const char* after_line(const char* from, const char* line)
 	match += strlen(line);
 	if (*match == '\r') ++match;
 	return *match == '\n' ? match + 1 : NULL;
+}
+
+static int check_resize(xui_context context, xui_widget terminal, xui_terminal_session_t* session)
+{
+	xui_terminal_stats_t before, now, resized;
+	uint64_t max_read = 0, max_parsed = 0;
+	int step = 0, active = 0, running;
+	char line[64], latest[64];
+	const char* pos;
+	const char end[] = "R152:RESIZE-END";
+	const int lines = (RESIZES + 1) * RESIZE_ROWS;
+	ULONGLONG deadline = GetTickCount64() + TIMEOUT_MS;
+
+	REQUIRE(OK(xuiTerminalGetStats(terminal, &before)));
+	do {
+		REQUIRE(OK(xuiUpdate(context, 0)) && OK(xuiTerminalGetStats(terminal, &now)));
+		const uint64_t received = now.iOutputBytesReceived - before.iOutputBytesReceived;
+		const uint64_t parsed = now.iOutputBytesParsed - before.iOutputBytesParsed;
+		const uint64_t room = before.iQueuedBytes >= BUDGET ? 0 : (uint64_t)(BUDGET - before.iQueuedBytes);
+		const uint64_t available = (uint64_t)before.iQueuedBytes + received;
+		REQUIRE(received <= room && parsed == (available < BUDGET ? available : BUDGET) &&
+			(uint64_t)now.iQueuedBytes == available - parsed);
+		if (received > max_read) max_read = received;
+		if (parsed > max_parsed) max_parsed = parsed;
+		if (received) ++active;
+		REQUIRE(snapshot(terminal));
+		running = xuiTerminalSessionIsRunning(session);
+		REQUIRE(running >= 0);
+		if (step < RESIZES) {
+			format_line(line, sizeof(line), step * RESIZE_ROWS);
+			if (after_line(screen, line)) {
+				/* Resize after the first row but before the rest of this burst is drained. */
+				format_line(latest, sizeof(latest), (step + 1) * RESIZE_ROWS - 1);
+				REQUIRE(received && running && !strstr(screen, latest));
+				REQUIRE(OK(xuiTerminalResize(terminal, resize_steps[step].cols, resize_steps[step].rows)) &&
+					OK(xuiTerminalGetStats(terminal, &resized)));
+				REQUIRE(resized.iColumns == resize_steps[step].cols && resized.iRows == resize_steps[step].rows &&
+					resized.iQueuedBytes == now.iQueuedBytes && resized.iOutputBytesReceived == now.iOutputBytesReceived &&
+					resized.iOutputBytesParsed == now.iOutputBytesParsed);
+				printf("resize: %dx%d -> %dx%d, at row %d of %d, no synchronous read or parse\n",
+					now.iColumns, now.iRows, resized.iColumns, resized.iRows, step * RESIZE_ROWS, lines);
+				REQUIRE(OK(xuiTerminalSessionWrite(session, &resize_steps[step].ack, 1)));
+				++step;
+			}
+		}
+		before = now;
+		if (!running && after_line(screen, end)) break;
+		Sleep(1);
+	} while (GetTickCount64() < deadline);
+	REQUIRE(step == RESIZES && !running && now.iQueuedBytes == 0 && after_line(screen, end));
+	REQUIRE(max_read == BUDGET && max_parsed == BUDGET);
+	format_line(line, sizeof(line), 0);
+	pos = strstr(screen, line);
+	for (int i = 0; i < lines; ++i) {
+		format_line(line, sizeof(line), i);
+		REQUIRE(pos && !strncmp(pos, line, strlen(line)));
+		pos = after_line(pos, line);
+	}
+	REQUIRE(pos && !strncmp(pos, end, strlen(end)));
+	printf("resize: ordered rows=%d/%d, active=%d, max read=%" PRIu64 " max parsed=%" PRIu64
+		" B/update (budget=%d)\n", lines, lines, active, max_read, max_parsed, BUDGET);
+	return 0;
+done:
+	fprintf(stderr, "resize: step=%d, active=%d, screen=[%s]\n", step, active, screen);
+	return 1;
 }
 
 static int pump(xui_context context, RECT client)
@@ -116,7 +221,7 @@ static int frame(void* user)
 		.fCellHeight = CELL_H, .fPadding = PAD};
 	const xui_terminal_process_desc_t process = {.iSize = sizeof(process), .iFlags = XUI_TERMINAL_PROCESS_CONPTY,
 		.iColumns = COLS, .iRows = ROWS, .sCommandLine = command};
-	(void)user;
+	const int resize = user != NULL;
 
 	REQUIRE(window && IsWindowUnicode(window));
 	SetFocus(window);
@@ -131,9 +236,13 @@ static int frame(void* user)
 	REQUIRE(xuiGetFocusWidget(context) == terminal && xuiTerminalGetParseBudget(terminal) == BUDGET);
 	DWORD length = GetModuleFileNameA(NULL, path, MAX_PATH);
 	REQUIRE(length > 0 && length < MAX_PATH);
-	snprintf(command, sizeof(command), "\"%s\" --child", path);
+	snprintf(command, sizeof(command), "\"%s\" %s", path, resize ? "--resize-child" : "--child");
 	REQUIRE((session = xuiTerminalCreateProcessSession(&process)) != NULL &&
 		OK(xuiTerminalAttachSession(terminal, session)));
+	if (resize) {
+		result = check_resize(context, terminal, session);
+		goto done;
+	}
 	deadline = GetTickCount64() + TIMEOUT_MS;
 	do {
 		REQUIRE(OK(xuiUpdate(context, 0)) && snapshot(terminal));
@@ -239,6 +348,8 @@ done:
 int main(int argc, char** argv)
 {
 	if (argc == 2 && strcmp(argv[1], "--child") == 0) return child();
+	if (argc == 2 && strcmp(argv[1], "--resize-child") == 0) return resize_child();
+	int resize = argc == 2 && strcmp(argv[1], "--resize") == 0;
 
 	WCHAR name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
@@ -253,7 +364,7 @@ int main(int argc, char** argv)
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
 	int status = xgeInit(&desc);
 	if (status == XGE_OK) {
-		status = xgeRun(frame, NULL);
+		status = xgeRun(frame, resize ? &resize : NULL);
 		xgeUnit();
 	}
 	SetThreadDesktop(original);
