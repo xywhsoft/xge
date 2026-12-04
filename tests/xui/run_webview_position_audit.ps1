@@ -8,7 +8,8 @@ param(
     [switch]$RequireHostVisibilityRegression,
     [switch]$RequireBetweenUpdatesRegression,
     [switch]$RealCapture,
-    [switch]$RequireMinimizeRestoreRegression
+    [switch]$RequireMinimizeRestoreRegression,
+    [switch]$RealAccessibility
 )
 
 $ErrorActionPreference = 'Stop'
@@ -111,24 +112,40 @@ try {
     Copy-Item -LiteralPath "$Out/webview-audit.exe", "$ReleaseSdk/xge.dll" -Destination "$Out/release"
     Invoke-Probe "$Out/release/webview-audit.exe" @('disabled') @(0) "$Out/release/disabled.log"
 
-    if ($RealCapture) {
+    if ($RealCapture -or $RealAccessibility) {
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--disable-background-networking --no-proxy-server --host-resolver-rules="MAP * ~NOTFOUND"'
-        Invoke-Native $compiler ($flags + @('-DXUI_WEBVIEW_TEST_EXPORTS', '-o', "$Out/webview-capture.exe",
-            'tests/xui/xui_webview_capture_test.c', "$Out/after/xge.lib", '-luser32'))
-        Write-Host "Real capture EXE SHA256: $((Get-FileHash -LiteralPath "$Out/webview-capture.exe").Hash)"
+        if ($RealCapture) {
+            Invoke-Native $compiler ($flags + @('-DXUI_WEBVIEW_TEST_EXPORTS', '-o', "$Out/webview-capture.exe",
+                'tests/xui/xui_webview_capture_test.c', "$Out/after/xge.lib", '-luser32'))
+            Write-Host "Real capture EXE SHA256: $((Get-FileHash -LiteralPath "$Out/webview-capture.exe").Hash)"
+        }
+        if ($RealAccessibility) {
+            Invoke-Native $compiler ($flags + @('-o', "$Out/webview-uia.exe",
+                'tests/xui/xui_webview_win32_accessibility_test.c', "$ReleaseSdk/xge.lib",
+                '-lole32', '-loleaut32', '-lcomctl32', '-luser32'))
+            Write-Host "Real UIA EXE SHA256: $((Get-FileHash -LiteralPath "$Out/webview-uia.exe").Hash)"
+        }
         foreach ($variant in @('before', 'after')) {
             $dir = "$Out/$variant-real"
             New-Item -ItemType Directory -Path $dir | Out-Null
-            Copy-Item -LiteralPath "$Out/$variant/xge.dll", "$Out/webview-capture.exe",
+            Copy-Item -LiteralPath "$Out/$variant/xge.dll",
                 "$nativeSdk/x64/WebView2Loader.dll" -Destination $dir
-            $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile".Replace('/', '\')
-            Invoke-Probe "$dir/webview-capture.exe" @() @(0) "$dir/capture.log"
-            $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireBetweenUpdatesRegression) { @(1) } else { @(0, 1) }
-            $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile-between-updates".Replace('/', '\')
-            Invoke-Probe "$dir/webview-capture.exe" @('--host-between-updates') $allowed "$dir/host-between-updates.log"
-            $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireMinimizeRestoreRegression) { @(1) } else { @(0, 1) }
-            $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile-minimize-restore".Replace('/', '\')
-            Invoke-Probe "$dir/webview-capture.exe" @('--host-minimize-restore') $allowed "$dir/host-minimize-restore.log"
+            if ($RealCapture) {
+                Copy-Item -LiteralPath "$Out/webview-capture.exe" -Destination $dir
+                $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile".Replace('/', '\')
+                Invoke-Probe "$dir/webview-capture.exe" @() @(0) "$dir/capture.log"
+                $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireBetweenUpdatesRegression) { @(1) } else { @(0, 1) }
+                $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile-between-updates".Replace('/', '\')
+                Invoke-Probe "$dir/webview-capture.exe" @('--host-between-updates') $allowed "$dir/host-between-updates.log"
+                $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireMinimizeRestoreRegression) { @(1) } else { @(0, 1) }
+                $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile-minimize-restore".Replace('/', '\')
+                Invoke-Probe "$dir/webview-capture.exe" @('--host-minimize-restore') $allowed "$dir/host-minimize-restore.log"
+            }
+            if ($RealAccessibility) {
+                Copy-Item -LiteralPath "$Out/webview-uia.exe" -Destination $dir
+                $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile-uia".Replace('/', '\')
+                Invoke-Probe "$dir/webview-uia.exe" @() @(0) "$dir/accessibility.log"
+            }
         }
     }
 } finally {
