@@ -3660,7 +3660,10 @@ static int __xuiMessageResolveSelectionEndpoint(xui_widget pWidget, xui_message_
 		return __xuiMessageDocumentBoundary(pNode->pDocumentBinding,
 			!bStart, pDocumentPosition) == XUI_OK;
 	}
-	/* An owned drag can still extend selection past the visible clip. */
+	/* Stay on the line when dragging sideways in the anchor body. Outside
+	 * other bodies, keep the whole-message behavior of cross-row drags. */
+	if ( iCandidate == iAnchorNode )
+		fLocalX = __xuiMessageClamp(fLocalX, tText.fX, tText.fX + tText.fW);
 	if ( __xuiMessageHitTextOffsetLocal(pWidget, pData, iCandidate, fLocalX, fLocalY, pOffset) ) return 1;
 	*pOffset = bStart ? 0 : (int)strlen(__xuiMessageText(pNode->sText));
 	return 1;

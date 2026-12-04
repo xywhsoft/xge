@@ -19,8 +19,10 @@ enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND
 	UPDATE, SELECT_FIRST, POINTER_FIRST, ROUND_TRIP_ROWS, SELECT_RICH,
 	SELECT_PLAIN_BODY, SELECT_RICH_BODY, SELECT_RICH_CELL, RESIZE_OBJECT, HIT_OBJECT,
 	PREPARE_OBJECT_REVEAL, OBJECT_SCROLL_STATE, CLIP_OBJECT, REPLACE_OBJECT, HIDE_OUTER_VIEWPORT,
-	PREPARE_LIMITED_OBJECT };
-enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID, ROW_EVENTS, OBJECT_BOUNDS };
+	PREPARE_LIMITED_OBJECT, DRAG_PLAIN_LINE };
+enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID, ROW_EVENTS, OBJECT_BOUNDS,
+	BODY_GEOMETRY };
+enum { OUTSIDE_BODY = 1, REVERSE_DRAG = 2, SEND_MOVE = 4, TEST_FONT_SIZE = 14 };
 
 static xui_context context;
 static xui_widget list, clip_host;
@@ -95,6 +97,20 @@ static uint64_t find_id(int ordinal, int role)
 	}
 	REQUIRE(0);
 	return 0;
+}
+
+static int check_plain_line(const char* phase, int flags)
+{
+	const int reverse = (flags & REVERSE_DRAG) != 0;
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	char text[32] = {0};
+	OK(xuiWidgetGetAccessibleNode(list, 1, &node));
+	int size = xuiMessageListGetSelectedText(list, text, sizeof(text));
+	printf("Plain line %s %s %s: anchor=%d caret=%d size=%d\n", phase,
+		(flags & OUTSIDE_BODY) ? "outside" : "inside", reverse ? "reverse" : "forward",
+		node.iTextStart, node.iTextEnd, size);
+	return size == sizeof("bravo") && !strcmp(text, "bravo") &&
+		node.iTextStart == (reverse ? 11 : 6) && node.iTextEnd == (reverse ? 6 : 11);
 }
 
 static int custom_count(xui_widget widget, void* user)
@@ -253,6 +269,35 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 		OK(xuiDispatchPendingEvents(context));
 		if (arg) REQUIRE(xuiMessageListGetSelectedText(list, NULL, 0) == 0);
 		return xuiMessageListGetSelected(list) == 0 ? XUI_OK : XUI_ERROR_INVALID_STATE;
+	}
+	case DRAG_PLAIN_LINE: {
+		xui_message_list_metrics_t metrics = {.iSize = sizeof(metrics)};
+		OK(xuiMessageListSetScroll(list, 0));
+		OK(xuiMessageListGetMetrics(list, &metrics));
+		xui_rect_t world = xuiWidgetGetWorldRect(list), content = xuiWidgetGetContentRect(list);
+		xui_rect_t bubble = xuiMessageListGetBubbleRect(list, 0);
+		float left = world.fX + content.fX + bubble.fX + metrics.fBubblePaddingX;
+		float right = left + bubble.fW - 2 * metrics.fBubblePaddingX;
+		float y = world.fY + content.fY + bubble.fY + metrics.fBubblePaddingY + TEST_FONT_SIZE + 5;
+		int reverse = (arg & REVERSE_DRAG) != 0;
+		float inset = (arg & OUTSIDE_BODY) ? -3.0f : 1.0f;
+		float down = reverse ? right - 1 : left + 1;
+		float end = reverse ? left + inset : right - inset;
+		REQUIRE(xuiMessageListGetNodeAt(list, down, y) == 0 &&
+			xuiMessageListGetNodeAt(list, end, y) == 0);
+		OK(xuiInputPointerDown(context, down, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+		OK(xuiDispatchPendingEvents(context));
+		REQUIRE(xuiGetPointerCapture(context) == list);
+		int matched = 1;
+		if (arg & SEND_MOVE) {
+			OK(xuiInputPointerMove(context, end, y, XUI_POINTER_BUTTON_LEFT));
+			OK(xuiDispatchPendingEvents(context));
+			matched = check_plain_line("move", (int)arg);
+		}
+		OK(xuiInputPointerUp(context, end, y, XUI_POINTER_BUTTON_LEFT, 0));
+		OK(xuiDispatchPendingEvents(context));
+		REQUIRE(xuiGetPointerCapture(context) == NULL && xuiMessageListGetSelected(list) == 0);
+		return check_plain_line("release", (int)arg) && matched;
 	}
 	case ROUND_TRIP_ROWS:
 		OK(xuiMessageListSetSelected(list, row_count - 1));
@@ -1035,6 +1080,41 @@ static void check_row_events(HWND window, IUIAutomation* client, IUIAutomationEl
 	IUIAutomationElement_Release(tail);
 }
 
+static void probe_text_pattern(IUIAutomationElement* element, const char* label)
+{
+	VARIANT available;
+	IUnknown* pattern = NULL;
+	HR(IUIAutomationElement_GetCurrentPropertyValue(element, UIA_IsTextPatternAvailablePropertyId, &available));
+	HRESULT hr = IUIAutomationElement_GetCurrentPattern(element, UIA_TextPatternId, &pattern);
+	printf("%s TextPattern: available=%d provider=%d hr=%08lx\n", label,
+		available.vt == VT_BOOL && available.boolVal == VARIANT_TRUE,
+		pattern != NULL, (unsigned long)hr);
+	if (pattern) IUnknown_Release(pattern);
+	VariantClear(&available);
+}
+
+static void check_body_geometry(HWND window, IUIAutomation* client, IUIAutomationElement* view)
+{
+	IUIAutomationTreeWalker* walker = NULL;
+	IUIAutomationElement* plain = find_named(client, view, L"Plain message");
+	IUIAutomationElement* rich = find_named(client, view, L"Embedded document");
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	REQUIRE(walker);
+	IUIAutomationElement* body = required_child(walker, rich, NavigateDirection_FirstChild, UIA_DocumentControlTypeId);
+	probe_text_pattern(plain, "Plain row");
+	probe_text_pattern(body, "Virtual document body");
+	IUIAutomationSelectionItemPattern* item = selection_item(plain);
+	CHECK(!is_selected(item));
+	for (int flags = 0; flags < 8; ++flags)
+		CHECK(SendMessageW(window, COMMAND, DRAG_PLAIN_LINE, flags) == TRUE);
+	CHECK(is_selected(item));
+	IUIAutomationSelectionItemPattern_Release(item);
+	IUIAutomationElement_Release(body);
+	IUIAutomationTreeWalker_Release(walker);
+	IUIAutomationElement_Release(rich);
+	IUIAutomationElement_Release(plain);
+}
+
 static int client_main(HWND window, int mode, const char* desktop_name)
 {
 	char desktop[64];
@@ -1061,6 +1141,7 @@ static int client_main(HWND window, int mode, const char* desktop_name)
 	if (mode == DENSE_GRID) { check_dense_grid(window, client, view); goto done; }
 	if (mode == ROW_EVENTS) { check_row_events(window, client, view); goto done; }
 	if (mode == OBJECT_BOUNDS) { check_object_bounds(window, client, view); goto done; }
+	if (mode == BODY_GEOMETRY) { check_body_geometry(window, client, view); goto done; }
 	first = find_named(client, view, L"Plain message");
 	if (mode == DESCENDANTS) {
 		IUIAutomationTreeWalker* walker = NULL;
@@ -1176,11 +1257,19 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--dense-grid")) { mode = DENSE_GRID; row_count = DENSE_GRID_ROWS; }
 	else if (argc == 2 && !strcmp(argv[1], "--row-events")) mode = ROW_EVENTS;
 	else if (argc == 2 && !strcmp(argv[1], "--object-bounds")) mode = OBJECT_BOUNDS;
+	else if (argc == 2 && !strcmp(argv[1], "--body-geometry")) mode = BODY_GEOMETRY;
 #if XUI_ENABLE_SCROLL_VIEW
 	else if (argc == 2 && !strcmp(argv[1], "--nested-scroll")) mode = NESTED_SCROLL;
 	else if (argc == 2 && !strcmp(argv[1], "--document-grid")) mode = DOCUMENT_GRID;
 #endif
 	else REQUIRE(argc == 1);
+	if (mode == BODY_GEOMETRY) {
+		char dll[MAX_PATH];
+		HMODULE module = GetModuleHandleW(L"xge.dll");
+		DWORD length = module ? GetModuleFileNameA(module, dll, sizeof(dll)) : 0;
+		REQUIRE(length && length < sizeof(dll));
+		printf("Loaded DLL: %s\n", dll);
+	}
 	rows = calloc((size_t)row_count, sizeof(*rows));
 	REQUIRE(rows);
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
@@ -1196,6 +1285,7 @@ int main(int argc, char** argv)
 		rows[i] = (xui_message_node_t){.iSize = sizeof(*rows), .iType = XUI_MESSAGE_NODE_OTHER,
 			.sText = "message body"};
 	rows[0].sSender = "Plain message";
+	if (mode == BODY_GEOMETRY) rows[0].sText = "alpha\nbravo\ncharlie";
 	rows[1] = (xui_message_node_t){.iSize = sizeof(*rows), .iType = XUI_MESSAGE_NODE_AUXILIARY,
 		.iFlags = XUI_MESSAGE_NODE_FLAG_COLLAPSIBLE, .sId = "document", .sTitle = "Embedded document"};
 	rows[REVEAL_ROW].sSender = "Clipped row";
@@ -1205,7 +1295,7 @@ int main(int argc, char** argv)
 	xuiTestProxyInit(&proxy);
 	OK(xuiCreate(&context));
 	OK(xuiSetProxy(context, &proxy.tProxy));
-	OK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 14, 0));
+	OK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, TEST_FONT_SIZE, 0));
 	OK(xuiSetDefaultFont(context, font));
 	OK(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(context, &root));
@@ -1218,7 +1308,7 @@ int main(int argc, char** argv)
 	OK(xuiMessageListCreate(context, &list, NULL));
 	OK(xuiWidgetAddChild(clip_host, list));
 	OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP - CLIP_TOP, 320, LIST_HEIGHT}));
-	if (mode == ROW_EVENTS || mode == OBJECT_BOUNDS) {
+	if (mode == ROW_EVENTS || mode == OBJECT_BOUNDS || mode == BODY_GEOMETRY) {
 		OK(xuiWidgetSetRect(clip_host, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
 		OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP, 320, LIST_HEIGHT}));
 	}

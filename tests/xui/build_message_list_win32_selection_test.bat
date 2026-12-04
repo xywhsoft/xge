@@ -29,4 +29,6 @@ if errorlevel 1 exit /b 1
 "%TEST%" --row-events
 if errorlevel 1 exit /b 1
 "%TEST%" --object-bounds
+if errorlevel 1 exit /b 1
+"%TEST%" --body-geometry
 exit /b %errorlevel%
