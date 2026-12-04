@@ -16,6 +16,7 @@ typedef struct fixture_t {
 	HWND window;
 	xui_widget selected;
 	int calls, index, value, settled;
+	int close_calls, close_status, close_saw_disabled;
 } fixture_t;
 
 #define CHECK(expr) do { if (!(expr)) { \
@@ -349,6 +350,46 @@ static int batch_state_keeps_open_branch(fixture_t* f)
 	return 1;
 }
 
+static void disable_command_on_leaf_close(xui_widget popup, int open, void* user)
+{
+	fixture_t* f = user;
+	(void)popup;
+	if (open) return;
+	++f->close_calls;
+	f->close_saw_disabled = !(xuiMenuGetItemState(f->child, 0) & XUI_MENU_ITEM_ENABLED);
+	f->close_status = xuiMenuSetItemState(f->child, 1, XUI_MENU_ITEM_ENABLED, 0);
+}
+
+static int batch_close_keeps_reentrant_state(fixture_t* f)
+{
+	xui_menu_item_t rows[] = {
+		*xuiMenuGetItem(f->child, 0),
+		{.sText = "Unavailable after close", .iState = XUI_MENU_ITEM_ENABLED, .iValue = 95},
+		{.sText = "Fallback", .iState = XUI_MENU_ITEM_ENABLED, .iValue = 96},
+	};
+	OK(xuiMenuSetItems(f->child, rows, 3));
+	CHECK(open_leaf(f));
+	CHECK(mouse_row(f, KEEP, 1));
+	CHECK(xuiGetPointerCapture(f->context) == f->leaf && xuiGetFocusWidget(f->context) == f->leaf);
+	OK(xuiPopupSetChange(xuiMenuGetPopupWidget(f->leaf), disable_command_on_leaf_close, f));
+	rows[0] = *xuiMenuGetItem(f->child, 0);
+	rows[0].iState = 0;
+	OK(xuiMenuSetItems(f->child, rows, 3));
+	CHECK(f->close_calls == 1 && f->close_status == XUI_OK);
+	CHECK(!xuiMenuIsOpen(f->leaf) && xuiMenuIsOpen(f->child) && xuiMenuIsOpen(f->menu));
+	CHECK(xuiGetPointerCapture(f->context) == NULL && xuiGetFocusWidget(f->context) == f->child);
+	CHECK(mouse_row(f, KEEP, 0));
+	CHECK(f->calls == 0 && xuiMenuGetSelectCount(f->leaf) == 0 && xuiMenuIsOpen(f->child));
+	const int command_enabled = (xuiMenuGetItemState(f->child, 1) & XUI_MENU_ITEM_ENABLED) != 0;
+	const int hover = xuiMenuGetHoverIndex(f->child);
+	CHECK(key(f, XUI_KEY_ENTER, VK_RETURN));
+	printf("  close saw disabled branch=%d, command enabled after close=%d, hover=%d, Enter value=%d\n",
+		f->close_saw_disabled, command_enabled, hover, f->value);
+	CHECK(f->close_saw_disabled && !command_enabled && hover == 2);
+	CHECK(f->calls == 1 && f->selected == f->child && f->index == 2 && f->value == 96 && f->settled);
+	return 1;
+}
+
 static int run(HWND window)
 {
 	const struct { const char* name; int (*test)(fixture_t*); } cases[] = {
@@ -362,6 +403,7 @@ static int run(HWND window)
 		{"reordering a pressed submenu row cancels its release and retires its ID", reorder_pressed_leaf},
 		{"replacing nested items reveals their new keyboard target", replace_reveals_keyboard_row},
 		{"batch state keeps a live branch until its opening row is disabled", batch_state_keeps_open_branch},
+		{"closing a captured branch during a batch keeps its callback's state update", batch_close_keeps_reentrant_state},
 	};
 	int failures = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {

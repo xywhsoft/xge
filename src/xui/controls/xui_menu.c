@@ -2559,7 +2559,6 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 	uint64_t iGeneration;
 	int iOldCount;
 	int iOldHover;
-	int iOpenItem;
 	int bSameRows;
 	int bSameState;
 	int iRet;
@@ -2589,9 +2588,7 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 		return XUI_OK;
 	}
 	bSameRows = __xuiMenuItemsMatch(pData, arrNew, iCount, &bSameState);
-	iOpenItem = __xuiMenuOpenSubmenuItem(pData);
-	/* Branch ownership follows the opening row, independent of the highlight. */
-	if ( !bSameRows || (iOpenItem >= 0 && !__xuiMenuItemEnabled(&arrNew[iOpenItem])) ) {
+	if ( !bSameRows ) {
 		iRet = __xuiMenuCloseSubmenu(pWidget, pData);
 		if ( iRet != XUI_OK || xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pWidget) != pData ) {
 			__xuiMenuFreeItemStrings(arrNew, iCount);
@@ -2631,8 +2628,22 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 		pData->bLastPointer = 0;
 	}
 	iGeneration = pData->iItemsGeneration;
+	if ( bSameRows ) {
+		const int iOpenItem = __xuiMenuOpenSubmenuItem(pData);
+		/* Publish the batch before closing a disabled opening row. Close callbacks
+		 * see the new state and can make further edits without being overwritten. */
+		if ( iOpenItem >= 0 && !__xuiMenuItemEnabled(&pData->arrItems[iOpenItem]) ) {
+			iRet = __xuiMenuCloseSubmenu(pWidget, pData);
+			if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pWidget) != pData ||
+			     pData->iItemsGeneration != iGeneration ) {
+				__xuiMenuFreeItemStrings(arrOld, iOldCount);
+				return iRet;
+			}
+		}
+	}
 	/* ComboBox reveals its hover after publishing the matching option data. */
-	if ( pData->pComboOwner == NULL && (iOldHover != pData->iHover || (!bSameRows && pData->iHover >= 0)) )
+	if ( iRet == XUI_OK && pData->pComboOwner == NULL &&
+	     (iOldHover != pData->iHover || (!bSameRows && pData->iHover >= 0)) )
 		iRet = __xuiMenuEnsureItemVisible(pData, pData->iHover);
 	if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pWidget) != pData ||
 	     pData->iItemsGeneration != iGeneration ) {
