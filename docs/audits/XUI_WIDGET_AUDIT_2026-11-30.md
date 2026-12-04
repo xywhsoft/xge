@@ -2234,3 +2234,24 @@ Windows 默认组合版替换三个生产单元（SHA-256 `61AAC7D7EE49B7FF9212A
 | DocumentEditor | 同一修复让嵌套表的 `Selection.GetSelection` 只枚举本表单元格，`SelectionItem` 返回所属表格，而非外层编辑器；普通根表仍走原路径。 `db77e09b` | [Win32 编辑器表格探针](../../tests/xui/build_document_editor_win32_table_selection_test.bat) 同一 EXE 三轮均为 **52/78 → 78/78**。覆盖远端单格选取、跨表矩形切换、列宽与合并的撤销／重做、失效单元格以及根文本选区通知次数。列宽变化时选区不变且不发根文本选区通知；未要求验证列宽专属的原生属性通知。 |
 
 默认 Windows 组合 DLL 替换 TableView 和原生无障碍两个生产单元（SHA-256 `EB94A5A9F114EC82840A18E549F291B97B61C7CB68373DF775394EBC37026A19`），保留 6,576 个命名导出及序号；两单元通过 `UI_MIN` 语法构建，定向矩阵 **133/133**。Ubuntu/WSL 默认构建通过 TableView 基础、列显隐 **198/198**、菜单滚入／重入、MessageList 无障碍滚动与交互、文档文本范围模型。本批三项仍为专项，尚未验证实体读屏、TableView 重入期间的原生通知及 MessageList 密集跨表冷态预算；控件级自动化验收仍为 **55/66**。
+
+## 第一百四十六批：跨控件表格定位与原生通知
+
+主线负责 MessageList、文档表格定位和 PropertyGrid 分类误编辑；三个子智能体分别核查 Workflow 原生事件、PropertyGrid 枚举资格及保留单元格句柄的回归。
+
+| 控件 | 修复或补充门槛 | 验证证据 |
+| --- | --- | --- |
+| MessageList / DocumentEditor | 内嵌文档的 `Grid.GetItem` 复用文档的合并网格定位，不再从控件首节点枚举到目标。MessageList 用该表的直接子关系定位原生 ID；独立文档用既有投影索引。自定义提供器保留一般枚举。 `8a999935` | [进程外消息网格探针](../../tests/xui/build_message_list_win32_selection_test.bat) `--dense-grid`，同一 EXE 在三轮先后查询 32,768 条消息列表的头部与尾部：尾部每 16 次调用的服务端线程周期由 **46.5–50.0 亿 → 335–399 万**，候选版与头部查询接近；旧版每轮 1 处预算失败，候选 0。`--document-grid` 两版均验证跨行覆盖坐标返回同一个锚点、邻格仍不同、越界拒绝、滚入及旧表退役。[编辑器探针](../../tests/xui/build_document_editor_win32_table_selection_test.bat) 两版 **78/78**。未测大量富文档同时首次建立投影的成本，大型合并表仍需在本表内定位跨度。 |
+| MessageList | 行选择原只发送列表失效通知。选择 API、指针和菜单目标复用已有原生选择跟踪，发送对应行的选中或清除事件，批量换回原行不产生项级事件。正文和表格选区通知规则不变。 `fc08fd26` | 同一进程外探针 `--row-events` 三轮 **5 → 0** 个失败。下发实际 UIA Select、程序选择和指针输入队列，验证事件目标、清除、同值重复、合并以及列表总通知次数；没有将正文文本或内嵌表格的细粒度通知计入此项。 |
+| PropertyGrid | 无可用选项的枚举仍可读，但不报告可写；恢复选项时原句柄可用。分类标题明确只读，阻止合成 Click 打开标题文本编辑器，仍可选中、展开和折叠。 `870ceac5` `8c87b3fb` | [枚举资格探针](../../tests/xui/run_property_grid_round146_audit.ps1) 同一 EXE 三轮各 **18/22 → 22/22**，根焦点资格 **6/6**、既有标量 UIA **64/64**。[分类释放](../../tests/xui/build_property_grid_category_release_test.bat) 同一 EXE 从 5 项失败到 **103/103**；补测同一点按下松开、展开后恢复行数、标题不抢焦点和下一个值正常快速编辑。此前失败的完整模型冒烟也通过。 |
+| PropertyGrid / TableView | PropertyGrid 原按扁平序号解释 TableView 单元格 ID；TableView 开始轮换 ID 代次后，保留的逻辑句柄虽未失效，却无法追踪焦点或转发 Invoke。改用 TableView 原有的编码和解码；未新增公开 API。 `8332f437` | 同一旧版专项 EXE 在第 138 批 **53/53**，第 139 批至本批未修版复现行移动后焦点丢失及 `UIA_E_ELEMENTNOTAVAILABLE`，修复版恢复 **53/53**。强化后仍验证句柄身份、实际焦点及原 Invoke 恰好调用一次目标属性的选择回调。独立 TableView 的六种模式通过。 |
+| Workflow | 稳定私有桌面的 Win32 焦点交接，进程外客户端仍必须收到独立的兄弟控件回调。另对包含节点和边的混合删除，检查配额拒绝及重试的树、选择和焦点通知；不改产品实现。 `ddbe2d2d` | [原生事件夹具](../../tests/xui/build_flow_graph_win32_events_test.bat)：同一第 145 批 DLL，在旧夹具 6 次中 3 次收到独立回调、4 次桌面清理失败；新夹具两种宿主共 8 次均 **45/45**。只恢复旧焦点交接的负对照仍失败。`--mixed-delete-only` 仅换回第 140 批前图对象时 **48/68**、当前 DLL **68/68**，拒绝时零通知、删除和重试的三类通知各一次，原有悬空边保留。[Windows UIA 焦点订阅](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation-addfocuschangedeventhandler) 是系统范围的，私有桌面结果不代表真实跨应用前台焦点。 |
+| Workflow | 补齐真实离屏摘要字形门槛，以同一张卡片和同一字体渲染文字参考；不改生产代码。 `9eac03c4` | [摘要像素探针](../../tests/xui/build_workflow_summary_pixel_test.bat) 在第 145 批及本批组合版 **6/6**。逐字段和整段截断的合法参考均 0 差异；更换尾字改变 71 像素、删尾字改变 42 像素，差异在末字范围内。临时关闭 UTF-8 尾部修整会让两项参考比较失败。 |
+
+### 控件级自动化验收
+
+**PropertyGrid**：合并既有的键鼠激活、选中／提交／取消及无效草稿、投影与字体几何、分类裁剪、回调销毁、缓存句柄退役和值变更通知。此次重复通过投影与字体 **207/207**、编辑状态 **370/370**、分类释放 **103/103**、两项 Win32 键盘 **33/33** 与 **25/25**。完整模型验证同值设置不刷新投影，配置和值变化只伤及必要区域；原生单元格复用网格身份编码和动作，不各自维护代次。实体读屏、实体输入和物理跨屏 DPI 未计入自动化验收。
+
+**Workflow**：合并既有的键鼠／上下文菜单、Win32 捕获、同模型和所有权变更、架构与序列化、可撤销历史、保存点及失败恢复。此前操作量探针验证单节点暖态重复绑定不再标脏或发树／选区事件。流程复用 FlowGraph 的绘制、输入和无障碍；本批增加了完整私有桌面原生焦点、混合删除通知和真实摘要字形像素。未验证实体读屏、实体跨应用焦点和全部字体组合，不计入本次自动化结果。
+
+默认 Windows 组合 DLL 替换五个生产单元（SHA-256 `B64658F5EDBC7FF5F8C05E7C6E7738A6BD5B9FE87558FB40C4163FAAB9B9919B`），6,576 个命名导出及序号不变，`UI_MIN` 语法检查 **5/5**，定向矩阵 **148/148**，另跑 Workflow 摘要像素 **6/6**。Ubuntu/WSL 默认库完成三阶段增量构建，MessageList 文档、交互及无障碍滚动，文档文本范围，以及最终 PropertyGrid 完整模型、分类释放 **103/103**、编辑迁移 **370/370**、TableView 基础及列显隐 **198/198** 均通过。**PropertyGrid 和 Workflow 本批通过控件级自动化验收，累计 57/66**；MessageList、DocumentEditor 与 TableView 继续保留专项。
