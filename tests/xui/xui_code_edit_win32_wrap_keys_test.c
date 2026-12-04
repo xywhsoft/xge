@@ -25,10 +25,10 @@ typedef struct provider_t {
 } provider_t;
 
 static const char text[] = "abcdefghij-ab-ABCDEFGHIJ\nxy\n0123456789\nlast";
-static int failures, setup_failures, cases;
+static int failures, setup_failures, cases, checks;
 
 #define OK(expr) ((expr) == XUI_OK)
-#define CHECK(expr) do { if (!(expr)) { ++failures; \
+#define CHECK(expr) do { ++checks; if (!(expr)) { ++failures; \
 	fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #expr); } } while (0)
 #define REQUIRE(expr) do { if (!(expr)) { ++setup_failures; \
 	fprintf(stderr, "SETUP line %d: %s\n", __LINE__, #expr); goto cleanup; } } while (0)
@@ -106,6 +106,107 @@ static int command_provider(xui_widget editor, int command, const void* data, in
 		}
 	}
 	return OK(p->status) ? XUI_ERROR_UNSUPPORTED : p->status;
+}
+
+static void expect_projected_caret(const fixture_t* f, int offset, int selected)
+{
+	xui_rect_t expected = {0};
+	xui_rect_t world = xuiWidgetGetWorldRect(f->editor);
+	xui_rect_t caret = xuiEditGetCaretRect(f->editor);
+	xui_scroll_model_t scroll = {0};
+	CHECK(OK(xuiCodeEditGetScrollSnapshot(f->editor, &scroll)));
+	xui_rect_t body = scroll.tViewportRect;
+	CHECK(OK(xuiCodeEditGetOffsetRect(f->editor, offset, &expected)) &&
+		caret.fX + world.fX == expected.fX && caret.fY + world.fY == expected.fY);
+	printf("projected row %d: y=[%d,%d) viewport=[%d,%d)\n", offset,
+		caret.fY, caret.fY + caret.fH, body.fY, body.fY + body.fH);
+	CHECK(caret.fH > 0 && caret.fY >= body.fY && caret.fY + caret.fH <= body.fY + body.fH);
+	CHECK(OK(xuiRenderPrepare(f->context)));
+	xui_surface cache = xuiWidgetGetCacheSurface(f->editor, xuiWidgetGetStateId(f->editor));
+	xui_rect_t painted = xuiTestSurfaceGetLastRectFillColorRect(cache,
+		selected ? XUI_COLOR_RGBA(74, 144, 239, 255) : XUI_COLOR_RGBA(15, 23, 42, 255));
+	printf("painted %s: x=[%d,%d) y=[%d,%d)\n", selected ? "selection" : "caret",
+		painted.fX, painted.fX + painted.fW, painted.fY, painted.fY + painted.fH);
+	CHECK(cache && (selected ? painted.fW > 1 && painted.fX + painted.fW == caret.fX :
+		painted.fW == 1 && painted.fX == caret.fX) && painted.fH > 0 &&
+		painted.fY >= caret.fY && painted.fY + painted.fH <= body.fY + body.fH);
+}
+
+static int count_selection(xui_widget editor, const xui_edit_event_t* event, void* user)
+{
+	(void)editor;
+	if (event->iType == XUI_EDIT_EVENT_SELECTION_CHANGED) ++*(int*)user;
+	return XUI_OK;
+}
+
+static void page_keys(const fixture_t* f, float glyph_width)
+{
+	const xui_code_fold_range_t fold = {.iSize = sizeof(fold), .iStartLine = 0, .iEndLine = 1,
+		.iFlags = XUI_CODE_FOLD_COLLAPSED};
+	xui_code_fold_state folds = xuiCodeEditGetFoldState(f->editor);
+	xui_scroll_model_t scroll = {0};
+	xui_rect_t first, second, third, after_fold;
+	int start_checks = checks, start_failures = failures, notifications = 0;
+	const uint64_t version = xuiCodeDocumentGetVersion(f->document);
+	float x = 0, y = 0;
+	REQUIRE(folds && OK(xuiCodeFoldStateSetRanges(folds, &fold, 1)) &&
+		OK(xuiWidgetSetRect(f->editor, (xui_rect_t){24, 20, 136, 70})) &&
+		OK(xuiWidgetSetPadding(f->editor, (xui_thickness_t){7, 11, 9, 11})) &&
+		OK(xuiLayout(f->context)) && place(f, 6) && OK(xuiCodeEditSetScroll(f->editor, 0, 0)));
+	REQUIRE(OK(xuiCodeEditGetOffsetRect(f->editor, 0, &first)) &&
+		OK(xuiCodeEditGetOffsetRect(f->editor, SHORT_ROW_START, &second)) &&
+		OK(xuiCodeEditGetOffsetRect(f->editor, SHORT_ROW_END, &third)) &&
+		OK(xuiCodeEditGetOffsetRect(f->editor, 28, &after_fold)) &&
+		first.fY + first.fH == second.fY && second.fY + first.fH == third.fY &&
+		third.fY + first.fH == after_fold.fY &&
+		(int)((xuiWidgetGetContentRect(f->editor).fH - 8) / first.fH) == 2);
+
+	REQUIRE(key(f, VK_NEXT, 0));
+	expect(f, "Page Down stays in the wrapped header", 20, 20);
+	expect_projected_caret(f, 20, 0);
+	REQUIRE(key(f, VK_PRIOR, 0));
+	expect(f, "Page Up restores the header column", 6, 6);
+	expect_projected_caret(f, 6, 0);
+
+	REQUIRE(place(f, 12) && OK(xuiUpdate(f->context, 0)) &&
+		OK(xuiEditSetEvent(f->editor, count_selection, &notifications)) &&
+		key(f, VK_NEXT, XUI_MOD_SHIFT) && OK(xuiUpdate(f->context, 0)));
+	expect(f, "Shift+Page Down crosses a collapsed line", 12, 29);
+	expect_projected_caret(f, 29, 1);
+	CHECK(OK(xuiCodeEditGetScroll(f->editor, &x, &y)) && x == 0 && y > 0);
+	CHECK(notifications == 1);
+	REQUIRE(key(f, VK_PRIOR, XUI_MOD_SHIFT) && OK(xuiUpdate(f->context, 0)));
+	expect(f, "Shift+Page Up returns to the original anchor", 12, 12);
+	expect_projected_caret(f, 12, 0);
+	CHECK(notifications == 2);
+
+	REQUIRE(place(f, 34) && key(f, VK_PRIOR, XUI_MOD_SHIFT));
+	expect(f, "Shift+Page Up clamps on the short continuation", 34, SHORT_ROW_END);
+	expect_short_row_edge(f, glyph_width, 1);
+	REQUIRE(key(f, VK_UP, XUI_MOD_SHIFT));
+	expect(f, "Shift+Up restores the page key's pixel goal", 34, 6);
+	REQUIRE(key(f, VK_PRIOR, XUI_MOD_SHIFT));
+	expect(f, "Shift+Page Up clamps at the first visual row", 34, 6);
+	REQUIRE(OK(xuiCodeFoldStateSetRanges(folds, NULL, 0)) && OK(xuiCodeEditSetWordWrap(f->editor, 0)) &&
+		OK(xuiWidgetSetRect(f->editor, (xui_rect_t){24, 20, 136, 58})) &&
+		OK(xuiWidgetSetPadding(f->editor, (xui_thickness_t){7, 3, 9, 3})) &&
+		OK(xuiLayout(f->context)) && place(f, 6) && OK(xuiCodeEditSetScroll(f->editor, 0, 0)) &&
+		OK(xuiCodeEditGetScrollSnapshot(f->editor, &scroll)) &&
+		scroll.tViewportRect.fH < xuiWidgetGetContentRect(f->editor).fH);
+	REQUIRE(key(f, VK_NEXT, 0));
+	expect(f, "Unwrapped Page Down retains its logical target above the horizontal bar", 34, 34);
+	expect_projected_caret(f, 34, 0);
+	CHECK(strcmp(xuiCodeEditGetText(f->editor), text) == 0 && xuiCodeDocumentGetVersion(f->document) == version);
+
+cleanup:
+	printf("CodeEdit visual page keys: checks=%d failures=%d\n",
+		checks - start_checks, failures - start_failures);
+	if (!OK(xuiCodeFoldStateSetRanges(folds, NULL, 0))) ++setup_failures;
+	if (!OK(xuiEditSetEvent(f->editor, NULL, NULL))) ++setup_failures;
+	if (!OK(xuiCodeEditSetWordWrap(f->editor, 1))) ++setup_failures;
+	if (!OK(xuiWidgetSetRect(f->editor, (xui_rect_t){24, 20, 136, 52}))) ++setup_failures;
+	if (!OK(xuiWidgetSetPadding(f->editor, (xui_thickness_t){7, 3, 9, 3}))) ++setup_failures;
+	if (!OK(xuiLayout(f->context))) ++setup_failures;
 }
 
 static int frame(void* user)
@@ -218,6 +319,7 @@ static int frame(void* user)
 	REQUIRE(key(&f, VK_UP, 0));
 	expect(&f, "Up to folded header lands on its last continuation", 20, 20);
 	REQUIRE(OK(xuiCodeFoldStateSetRanges(xuiCodeEditGetFoldState(f.editor), NULL, 0)));
+	page_keys(&f, glyph_width);
 
 	providers = xuiCodeEditGetProviders(f.editor);
 	REQUIRE(providers && OK(xuiCodeProviderSetCommand(providers, command_provider, &provider)) &&
@@ -278,9 +380,9 @@ static DWORD WINAPI run_on_desktop(LPVOID desktop)
 		status = xgeRun(frame, NULL);
 		xgeUnit();
 	}
-	printf("CodeEdit Win32 wrap keys: cases=%d failures=%d setup_failures=%d status=%d\n",
-		cases, failures, setup_failures, status);
-	return status != XGE_OK || setup_failures || cases != 32 ? 2 : failures != 0;
+	printf("CodeEdit Win32 wrap keys: cases=%d checks=%d failures=%d setup_failures=%d status=%d\n",
+		cases, checks, failures, setup_failures, status);
+	return status != XGE_OK || setup_failures || cases != 40 ? 2 : failures != 0;
 }
 
 int main(void)

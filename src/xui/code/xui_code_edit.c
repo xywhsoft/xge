@@ -349,6 +349,7 @@ struct xui_code_find_scope_t {
 };
 
 static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t* pData, int iCommand, const void* pCommandData, int* pHandled);
+static int __xuiCodeEditEnsureCaretVisible(xui_widget pWidget, bool bFromPointer);
 static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data_t* pData);
 static int __xuiCodeEditInvalidateView(xui_widget pWidget);
 static void __xuiCodeEditFindWindowApplyLanguage(xui_widget pOwner, xui_code_find_window_t* pUi);
@@ -3639,6 +3640,8 @@ typedef enum xui_code_edit_wrap_move_t {
 	XUI_CODE_EDIT_WRAP_MOVE_NONE,
 	XUI_CODE_EDIT_WRAP_MOVE_UP,
 	XUI_CODE_EDIT_WRAP_MOVE_DOWN,
+	XUI_CODE_EDIT_WRAP_MOVE_PAGE_UP,
+	XUI_CODE_EDIT_WRAP_MOVE_PAGE_DOWN,
 	XUI_CODE_EDIT_WRAP_MOVE_START,
 	XUI_CODE_EDIT_WRAP_MOVE_END
 } xui_code_edit_wrap_move_t;
@@ -3648,15 +3651,24 @@ static int __xuiCodeEditMoveWrapped(xui_widget pWidget, xui_code_edit_data_t* pD
 {
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	xui_code_selection_t tSelection;
-	xui_code_edit_line_layout_t* pLayout;
-	int iLine, iLineStart, iLineEnd, iRow, iSegment, iNextSegment, iStart, iEnd, iOffset;
+	xui_code_edit_line_layout_t* pLayout = NULL;
+	int iLine, iLineStart, iLineEnd, iRow, iNextSegment = 0, iStart, iEnd, iOffset;
+	int iRemaining = 1;
 	int bTrailing, bRemembered, bKeepGoal;
-	int iDirection = eMove == XUI_CODE_EDIT_WRAP_MOVE_UP ? -1 : 1;
+	int iDirection = (eMove == XUI_CODE_EDIT_WRAP_MOVE_UP || eMove == XUI_CODE_EDIT_WRAP_MOVE_PAGE_UP) ? -1 : 1;
 	int bRowEdge = eMove == XUI_CODE_EDIT_WRAP_MOVE_START || eMove == XUI_CODE_EDIT_WRAP_MOVE_END;
 	float fGoalX, fStartX;
 	int iRet = __xuiCodeEditUpdateScrollModel(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
+	if ( eMove == XUI_CODE_EDIT_WRAP_MOVE_PAGE_UP || eMove == XUI_CODE_EDIT_WRAP_MOVE_PAGE_DOWN ) {
+		float fLineHeight = __xuiCodeEditLineHeight(pWidget, pData);
+		if ( fLineHeight > 0.0f ) {
+			/* Page by the body height, excluding padding and the 4px text inset at each end. */
+			float fPageRows = (pData->tScrollViewportRect.fH - 8.0f) / fLineHeight;
+			if ( fPageRows > 1.0f ) iRemaining = (int)fPageRows;
+		}
+	}
 	iRet = xuiCodeSelectionGetState(pData->pSelection, &tSelection);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiCodeDocumentOffsetToLineColumn(pData->pDocument, tSelection.iCaretOffset,
@@ -3673,42 +3685,46 @@ static int __xuiCodeEditMoveWrapped(xui_widget pWidget, xui_code_edit_data_t* pD
 		iRet = __xuiCodeEditWrapEnsureLine(pWidget, pData, iLine, pData->fWrapLayoutWidth, &pLayout);
 		if ( iRet != XUI_OK ) return iRet;
 		iOffset = tSelection.iCaretOffset - iLineStart;
-		iSegment = __xuiCodeEditWrapSegmentForOffset(pLayout, iOffset, bTrailing);
-		if ( bRowEdge ) {
-			iNextSegment = iSegment;
-			goto target_segment;
-		}
+		iNextSegment = __xuiCodeEditWrapSegmentForOffset(pLayout, iOffset, bTrailing);
+		if ( bRowEdge ) goto target_segment;
 		if ( !bKeepGoal ) {
 			fGoalX = __xuiCodeEditLineLayoutOffsetX(pLayout, iOffset) -
-				__xuiCodeEditLineLayoutOffsetX(pLayout, pLayout->pWrapOffsets[iSegment]);
+				__xuiCodeEditLineLayoutOffsetX(pLayout, pLayout->pWrapOffsets[iNextSegment]);
 		}
-		iNextSegment = iSegment + iDirection;
-		if ( iNextSegment >= 0 && iNextSegment < pLayout->iWrapOffsetCount - 1 ) {
-			goto target_segment;
-		}
-		iRow += iDirection;
 	} else if ( bRowEdge ) {
 		/* A programmatic caret inside a fold has no visual row. */
 		iOffset = eMove == XUI_CODE_EDIT_WRAP_MOVE_START ? iLineStart : iLineEnd;
 		bTrailing = 0;
 		fGoalX = -1.0f;
 		goto apply;
-	} else if ( iDirection < 0 ) {
+	} else {
 		/* A programmatic caret inside a fold maps just before the next visible line. */
-		iRow--;
+		if ( iDirection < 0 ) iRow--;
+		iRemaining--;
 	}
-	if ( iRow < 0 || iRow >= __xuiCodeEditDocumentVisibleLineCount(pData) ) {
-		iOffset = tSelection.iCaretOffset;
-		goto apply;
+	int iVisibleLines = __xuiCodeEditDocumentVisibleLineCount(pData);
+	for (;;) {
+		if ( pLayout != NULL ) {
+			int iAvailable = iDirection < 0 ? iNextSegment : pLayout->iWrapOffsetCount - 2 - iNextSegment;
+			if ( iRemaining <= iAvailable || iRow + iDirection < 0 || iRow + iDirection >= iVisibleLines ) {
+				iNextSegment += iDirection * (iRemaining < iAvailable ? iRemaining : iAvailable);
+				break;
+			}
+			iRemaining -= iAvailable + 1;
+			iRow += iDirection;
+		}
+		if ( iRow < 0 || iRow >= iVisibleLines ) {
+			iOffset = tSelection.iCaretOffset;
+			goto apply;
+		}
+		/* Walk visible logical lines only. A cold line's indexed row count may be an estimate. */
+		iLine = __xuiCodeEditDocumentVisibleRowToLine(pData, iRow);
+		iRet = xuiCodeDocumentGetLineRange(pData->pDocument, iLine, &iLineStart, NULL);
+		if ( iRet != XUI_OK ) return iRet;
+		iRet = __xuiCodeEditWrapEnsureLine(pWidget, pData, iLine, pData->fWrapLayoutWidth, &pLayout);
+		if ( iRet != XUI_OK ) return iRet;
+		iNextSegment = iDirection < 0 ? pLayout->iWrapOffsetCount - 2 : 0;
 	}
-	/* Measure the adjacent logical line before choosing its first or last row.
-	 * Offscreen lines can still have an estimated wrap count of one. */
-	iLine = __xuiCodeEditDocumentVisibleRowToLine(pData, iRow);
-	iRet = xuiCodeDocumentGetLineRange(pData->pDocument, iLine, &iLineStart, NULL);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiCodeEditWrapEnsureLine(pWidget, pData, iLine, pData->fWrapLayoutWidth, &pLayout);
-	if ( iRet != XUI_OK ) return iRet;
-	iNextSegment = iDirection < 0 ? pLayout->iWrapOffsetCount - 2 : 0;
 
 target_segment:
 	iStart = pLayout->pWrapOffsets[iNextSegment];
@@ -3761,6 +3777,16 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 	case XUI_CODE_COMMAND_SELECT_DOWN:
 		eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_DOWN;
 		bWrapExtend = iCommand == XUI_CODE_COMMAND_SELECT_DOWN;
+		break;
+	case XUI_CODE_COMMAND_MOVE_PAGE_UP:
+	case XUI_CODE_COMMAND_SELECT_PAGE_UP:
+		eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_PAGE_UP;
+		bWrapExtend = iCommand == XUI_CODE_COMMAND_SELECT_PAGE_UP;
+		break;
+	case XUI_CODE_COMMAND_MOVE_PAGE_DOWN:
+	case XUI_CODE_COMMAND_SELECT_PAGE_DOWN:
+		eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_PAGE_DOWN;
+		bWrapExtend = iCommand == XUI_CODE_COMMAND_SELECT_PAGE_DOWN;
 		break;
 	case XUI_CODE_COMMAND_MOVE_LINE_START:
 	case XUI_CODE_COMMAND_SELECT_LINE_START:
@@ -5440,7 +5466,7 @@ static int __xuiCodeEditPointerSelect(xui_widget pWidget, xui_code_edit_data_t* 
 			/* The hit chooses the row, but the next vertical key starts a new pixel goal. */
 			__xuiCodeEditRememberWrapCaret(pData, &tSelection, 1, -1.0f);
 		}
-		(void)xuiCodeEditEnsureCaretVisible(pWidget);
+		(void)__xuiCodeEditEnsureCaretVisible(pWidget, true);
 		(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
 	return iRet;
@@ -11135,7 +11161,7 @@ XUI_API int xuiCodeEditGetScroll(xui_widget pWidget, float* pScrollX, float* pSc
 	return XUI_OK;
 }
 
-XUI_API int xuiCodeEditEnsureCaretVisible(xui_widget pWidget)
+static int __xuiCodeEditEnsureCaretVisible(xui_widget pWidget, bool bFromPointer)
 {
 	xui_code_edit_data_t* pData;
 	xui_code_edit_line_layout_t* pLayout;
@@ -11213,6 +11239,8 @@ XUI_API int xuiCodeEditEnsureCaretVisible(xui_widget pWidget)
 		__xuiCodeEditLineOffsetX(pProxy, pFont, pData, sText, 0,
 			tSelection.iCaretOffset - iStart, fColumnWidth);
 	fCaretY = (float)iCaretVisualRow * fLineHeight;
+	/* Reveal the actual painted row, but preserve the pointer's viewport on a partial row hit. */
+	if ( !bFromPointer ) fCaretY += 4.0f;
 	fCaretWidth = 4.0f + fColumnWidth;
 	fScrollX = pData->fScrollX;
 	fScrollY = pData->fScrollY;
@@ -11227,7 +11255,7 @@ XUI_API int xuiCodeEditEnsureCaretVisible(xui_widget pWidget)
 	} else if ( fCaretX + fCaretWidth > fScrollX + fTextViewportWidth ) {
 		fScrollX = fCaretX + fCaretWidth - fTextViewportWidth;
 	}
-	if ( fCaretY < fScrollY ) {
+	if ( fCaretY < fScrollY || (!bFromPointer && fLineHeight > pData->tScrollViewportRect.fH) ) {
 		fScrollY = fCaretY;
 	} else if ( fCaretY + fLineHeight >
 	            fScrollY + pData->tScrollViewportRect.fH ) {
@@ -11244,6 +11272,11 @@ XUI_API int xuiCodeEditEnsureCaretVisible(xui_widget pWidget)
 	 * editor's intrinsic size. Real geometry changes are tracked by the
 	 * scroll model and its child widgets. */
 	return xuiInternalInputRefreshIme(pContext);
+}
+
+XUI_API int xuiCodeEditEnsureCaretVisible(xui_widget pWidget)
+{
+	return __xuiCodeEditEnsureCaretVisible(pWidget, false);
 }
 
 XUI_API int xuiCodeEditSetDisplayOptions(xui_widget pWidget, uint32_t iOptions)
