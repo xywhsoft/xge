@@ -3595,6 +3595,8 @@ static int __xuiMessageKeyboardPageTarget(xui_widget pWidget,
 	xui_message_list_data_t* pData, int iCurrent, int iDirection, int* pTarget)
 {
 	xui_rect_t tContent;
+	xui_rect_t tClip;
+	float fPageHeight;
 	float fY;
 	int iRet;
 	int iTarget;
@@ -3604,8 +3606,10 @@ static int __xuiMessageKeyboardPageTarget(xui_widget pWidget,
 	iRet = __xuiMessageLayoutNodes(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	tContent = xuiWidgetGetContentRect(pWidget);
+	tClip = __xuiMessageVisibleContent(pWidget, xuiWidgetGetWorldRect(pWidget), tContent);
+	fPageHeight = tClip.fW > 0.0f && tClip.fH > 0.0f ? tClip.fH : tContent.fH;
 	fY = pData->arrNodes[iCurrent].tNodeRect.fY +
-		(iDirection < 0 ? -tContent.fH : tContent.fH);
+		(iDirection < 0 ? -fPageHeight : fPageHeight);
 	iTarget = __xuiMessageLowerBoundY(pData, fY);
 	if ( iTarget >= pData->iNodeCount ) iTarget = pData->iNodeCount - 1;
 	if ( iDirection < 0 && iTarget >= iCurrent ) iTarget = iCurrent - 1;

@@ -91,6 +91,10 @@ static int wheel(message_audit_t* pAudit, float fDelta)
 
 int main(void)
 {
+	static const struct { int iClipped, iKey, iStart, iExpected; } arrPageCases[] = {
+		{1, XUI_KEY_PAGE_DOWN, 0, 1}, {1, XUI_KEY_PAGE_UP, 2, 1},
+		{0, XUI_KEY_PAGE_DOWN, 0, 2}, {0, XUI_KEY_PAGE_UP, 2, 0},
+	};
 	static message_audit_t tAudit;
 	xui_widget pRoot;
 	xui_message_list_desc_t tDesc = {.iSize = sizeof(tDesc)};
@@ -165,6 +169,32 @@ int main(void)
 		tAudit.iHotkeys == 2 && (iResult & XUI_INPUT_RESULT_HOTKEY) && xuiMessageListGetSelected(tAudit.pList) == 0);
 	CHECK(xuiInputKeyDownEx(tAudit.pContext, XUI_KEY_END, 0, &iResult) == XUI_OK &&
 		(iResult & XUI_INPUT_RESULT_CONSUMED) && xuiMessageListGetSelected(tAudit.pList) == ROWS - 1);
+
+	for ( size_t j = 0; j < sizeof(arrPageCases) / sizeof(arrPageCases[0]); ++j ) {
+		int iKey = arrPageCases[j].iKey;
+		int iStartRow = arrPageCases[j].iStart;
+		int iSelected;
+		xui_rect_t tStart = xuiMessageListGetNodeRect(tAudit.pList, iStartRow);
+		REQUIRE(xuiWidgetSetOverflow(tAudit.pHost,
+			arrPageCases[j].iClipped ? XUI_OVERFLOW_CLIP : XUI_OVERFLOW_VISIBLE) == XUI_OK &&
+			xuiLayout(tAudit.pContext) == XUI_OK &&
+			xuiMessageListSetSelected(tAudit.pList, iStartRow) == XUI_OK &&
+			xuiMessageListSetScroll(tAudit.pList, tStart.fY) == XUI_OK);
+		CHECK(xuiInputKeyDownEx(tAudit.pContext, iKey, 0, &iResult) == XUI_OK &&
+			(iResult & XUI_INPUT_RESULT_CONSUMED));
+		iSelected = xuiMessageListGetSelected(tAudit.pList);
+		printf("MessageList Page %s (%s): row %d -> %d (expected %d)\n",
+			iKey == XUI_KEY_PAGE_UP ? "Up" : "Down",
+			arrPageCases[j].iClipped ? "clipped" : "unclipped",
+			iStartRow, iSelected, arrPageCases[j].iExpected);
+		CHECK(iSelected == arrPageCases[j].iExpected);
+		CHECK(xuiWidgetGetAccessibleNode(tAudit.pList, arrPageCases[j].iExpected + 1, &tNode) == XUI_OK &&
+			(tNode.iState & XUI_ACCESSIBLE_STATE_SELECTED) &&
+			!(tNode.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN));
+		REQUIRE(xuiInputKeyUp(tAudit.pContext, iKey, 0) == XUI_OK);
+	}
+	REQUIRE(xuiWidgetSetOverflow(tAudit.pHost, XUI_OVERFLOW_CLIP) == XUI_OK &&
+		xuiLayout(tAudit.pContext) == XUI_OK);
 
 	REQUIRE(xuiWidgetSetEventHandler(tAudit.pHost, XUI_EVENT_POINTER_WHEEL, parentWheel, &tAudit) == XUI_OK &&
 		xuiMessageListSetEvent(tAudit.pList, messageEvent, &tAudit) == XUI_OK &&
