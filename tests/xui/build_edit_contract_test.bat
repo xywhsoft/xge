@@ -20,5 +20,7 @@ gcc %FLAGS% %INC% -o %OUT% %SRC% %LIBS%
 if %errorlevel% neq 0 exit /b 1
 %OUT%
 if %errorlevel% neq 0 exit /b %errorlevel%
+%OUT% --clipboard-cut
+if %errorlevel% neq 0 exit /b %errorlevel%
 echo [XUI] Tests passed: %OUT%
 endlocal

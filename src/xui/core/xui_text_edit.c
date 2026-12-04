@@ -2,6 +2,7 @@
 #if XUI_ENABLE_TEXT_EDIT
 #include "xui_internal.h"
 #include "xui_accessibility_text_internal.h"
+#include "xui_edit_internal.h"
 #include "xui_find_layout_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
@@ -5333,11 +5334,8 @@ XUI_API int xuiTextEditCopy(xui_widget pWidget)
 
 XUI_API int xuiTextEditCut(xui_widget pWidget)
 {
-	xui_text_edit_data_t* pData = __xuiTextEditGetData(pWidget);
-	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->bReadonly ) return XUI_OK;
-	(void)__xuiTextEditCopySelection(pWidget, pData);
-	return xuiTextEditDeleteSelection(pWidget);
+	if ( !__xuiTextEditGetData(pWidget) ) return XUI_ERROR_INVALID_ARGUMENT;
+	return xuiInternalEditCutPlainText(pWidget, NULL);
 }
 
 XUI_API int xuiTextEditPaste(xui_widget pWidget)

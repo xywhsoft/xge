@@ -2,6 +2,7 @@
 #if XUI_ENABLE_INPUT
 #include "xui_internal.h"
 #include "xui_accessibility_text_internal.h"
+#include "xui_edit_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 #include "xui_text_bidi.h"
@@ -4365,11 +4366,8 @@ XUI_API int xuiInputCopy(xui_widget pWidget)
 
 XUI_API int xuiInputCut(xui_widget pWidget)
 {
-	xui_input_data_t* pData = __xuiInputGetData(pWidget);
-	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->bReadonly || pData->bPassword ) return XUI_OK;
-	(void)__xuiInputCopySelection(pWidget, pData);
-	return xuiInputDeleteSelection(pWidget);
+	if ( !__xuiInputGetData(pWidget) ) return XUI_ERROR_INVALID_ARGUMENT;
+	return xuiInternalEditCutPlainText(pWidget, xuiInputIsPassword);
 }
 
 XUI_API int xuiInputPaste(xui_widget pWidget)

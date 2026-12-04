@@ -359,6 +359,50 @@ XUI_API int xuiEditHasSelection(xui_widget pWidget)
 
 XUI_API int xuiEditSelectAll(xui_widget pWidget) { XUI_EDIT_CALL0(selectAll); }
 XUI_API int xuiEditCopy(xui_widget pWidget) { XUI_EDIT_CALL0(copy); }
+int xuiInternalEditCutPlainText(xui_widget widget, int (*isProtected)(xui_widget))
+{
+	if ( !xuiInternalWidgetIsValid(widget) ) return XUI_ERROR_INVALID_ARGUMENT;
+	const xui_internal_edit_adapter_t* adapter = widget->pEditAdapter;
+	if ( !adapter ) return XUI_ERROR_INVALID_STATE;
+	if ( adapter->isReadonly(widget) || (isProtected && isProtected(widget)) ) return XUI_OK;
+	int first, last;
+	int status = adapter->getSelection(widget, &first, &last);
+	if ( status != XUI_OK || first == last ) return status;
+	if ( first < 0 || last < first ) return XUI_ERROR_INVALID_STATE;
+
+	xui_context context = widget->pContext;
+	xui_proxy proxy = xuiInternalContextGetProxy(context);
+	if ( !proxy || !proxy->clipboardSetText ) return XUI_ERROR_UNSUPPORTED;
+	xui_call_scope_t scope = {0};
+	status = xuiCallScopeBegin(context, &scope);
+	if ( status != XUI_OK ) return status;
+	const char* text = adapter->getText(widget);
+	char small[256];
+	size_t size = (size_t)(last - first);
+	char* selected = size < sizeof(small) ? small : xrtMalloc(size + 1);
+	if ( !selected ) status = XUI_ERROR_OUT_OF_MEMORY;
+	else if ( !text ) status = XUI_ERROR_INVALID_STATE;
+	else {
+		memcpy(selected, text + first, size);
+		selected[size] = '\0';
+		status = proxy->clipboardSetText(proxy, selected);
+		if ( status == XUI_OK ) {
+			/* The clipboard callback may have changed the original edit target. */
+			int currentFirst, currentLast;
+			if ( xuiInternalContextDestroyPending(context) || !xuiInternalWidgetIsValid(widget) ||
+			     widget->pEditAdapter != adapter || adapter->isReadonly(widget) ||
+			     (isProtected && isProtected(widget)) ||
+			     adapter->getSelection(widget, &currentFirst, &currentLast) != XUI_OK ||
+			     currentFirst != first || currentLast != last ||
+			     !(text = adapter->getText(widget)) || memcmp(text + first, selected, size) )
+				status = XUI_ERROR_INVALID_STATE;
+			else status = adapter->deleteSelection(widget);
+		}
+	}
+	if ( selected != small ) xrtFree(selected);
+	return xuiInternalCallScopeEndRestored(&scope, status, xrtTakeError());
+}
+
 XUI_API int xuiEditCut(xui_widget pWidget) { XUI_EDIT_CALL0(cut); }
 XUI_API int xuiEditPaste(xui_widget pWidget) { XUI_EDIT_CALL0(paste); }
 XUI_API int xuiEditDeleteSelection(xui_widget pWidget) { XUI_EDIT_CALL0(deleteSelection); }

@@ -12,6 +12,9 @@ typedef enum xui_edit_event_mode_t {
 
 xui_edit_event_mode_t xuiInternalEditEventMode(xui_widget host);
 
+/* For plain editors whose selection offsets address the bytes from getText. */
+int xuiInternalEditCutPlainText(xui_widget widget, int (*isProtected)(xui_widget));
+
 /* The caller keeps counted, terminated text valid across callback reentry. */
 int xuiInternalEditEmitStable(xui_widget widget, int type, const char* text, int textSize,
 	int first, int last, int compositionStart, int compositionEnd, int valid);

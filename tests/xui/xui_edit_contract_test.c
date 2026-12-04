@@ -59,7 +59,117 @@ static void __xuiEditContractDestroy(xui_widget* ppWidget)
 	}
 }
 
-int main(void)
+enum { CUT_BUSY, CUT_HOTKEY, CUT_UNAVAILABLE, CUT_RESELECT, CUT_REPLACE, CUT_LOCK, CUT_PASSWORD, CUT_EMPTY, CUT_LARGE };
+
+static xui_widget cut_widget;
+static int cut_case, cut_writes, cut_callback_result;
+static unsigned cut_checks, cut_failures;
+static char cut_clipboard[384];
+
+static void cut_check(int pass, const char* widget, const char* scenario, const char* check)
+{
+	++cut_checks;
+	if (pass) return;
+	++cut_failures;
+	fprintf(stderr, "FAIL: %s / %s / %s\n", widget, scenario, check);
+}
+
+static int cut_write(xui_proxy proxy, const char* text)
+{
+	(void)proxy;
+	++cut_writes;
+	if (cut_case == CUT_BUSY || cut_case == CUT_HOTKEY) return XUI_ERROR_BUSY;
+	if (cut_case == CUT_UNAVAILABLE) return XUI_ERROR_UNSUPPORTED;
+	if (cut_case == CUT_RESELECT) cut_callback_result = xuiEditSetSelection(cut_widget, 0, 3);
+	if (cut_case == CUT_REPLACE) {
+		cut_callback_result = xuiEditSetText(cut_widget, "ABCghiXYZ");
+		if (cut_callback_result == XUI_OK) cut_callback_result = xuiEditSetSelection(cut_widget, 3, 6);
+	}
+	if (cut_case == CUT_LOCK) cut_callback_result = xuiEditSetReadonly(cut_widget, 1);
+	snprintf(cut_clipboard, sizeof(cut_clipboard), "%s", text);
+	return XUI_OK;
+}
+
+static int check_cut_contract(void)
+{
+	const char* scenarios[] = {"clipboard busy", "Ctrl+X with busy clipboard", "clipboard backend unavailable",
+		"callback selects different text", "callback replaces text at same offsets", "callback makes editor readonly",
+		"password", "empty selection", "large selected slice"};
+	char large[327];
+	memcpy(large, "ABC", 3);
+	memset(large + 3, 'q', 320);
+	memcpy(large + 323, "XYZ", 4);
+	for (int kind = 0; kind < 2; ++kind) {
+		const char* name = kind ? "TextEdit" : "Input";
+		for (int mode = CUT_BUSY; mode <= CUT_LARGE; ++mode) {
+			if (kind && mode == CUT_PASSWORD) continue;
+			xui_test_proxy_state_t proxy;
+			xui_context context = NULL;
+			xui_widget root = NULL;
+			xui_edit_contract_state_t events = {0};
+			xuiTestProxyInit(&proxy);
+			proxy.tProxy.clipboardSetText = cut_write;
+			if (xuiCreate(&context) != XUI_OK || xuiSetProxy(context, &proxy.tProxy) != XUI_OK ||
+				xuiWidgetCreate(context, &root) != XUI_OK || xuiSetRootWidget(context, root) != XUI_OK) return 2;
+			const char* original = mode == CUT_LARGE ? large : "ABCdefXYZ";
+			const xui_input_desc_t input = {.iSize = sizeof(input), .sText = original, .bPassword = mode == CUT_PASSWORD};
+			const xui_text_edit_desc_t multi = {.iSize = sizeof(multi), .sText = original};
+			if ((kind ? xuiTextEditCreate(context, &cut_widget, &multi) : xuiInputCreate(context, &cut_widget, &input)) != XUI_OK ||
+				xuiWidgetAddChild(root, cut_widget) != XUI_OK ||
+				xuiWidgetSetRect(cut_widget, (xui_rect_t){0, 0, 180, 50}) != XUI_OK ||
+				xuiSetFocusWidget(context, cut_widget) != XUI_OK || xuiDispatchPendingEvents(context) != XUI_OK ||
+				xuiEditSetSelection(cut_widget, 3, mode == CUT_EMPTY ? 3 : mode == CUT_LARGE ? 323 : 6) != XUI_OK ||
+				xuiEditSetEvent(cut_widget, __xuiEditContractEvent, &events) != XUI_OK) return 2;
+			cut_case = mode;
+			cut_writes = 0;
+			cut_callback_result = XUI_OK;
+			strcpy(cut_clipboard, "before");
+			int result;
+			if (mode == CUT_HOTKEY) {
+				if (xuiInputKeyDown(context, 'X', XUI_MOD_CTRL) != XUI_OK ||
+					xuiInputKeyUp(context, 'X', XUI_MOD_CTRL) != XUI_OK || xuiDispatchPendingEvents(context) != XUI_OK) return 2;
+				result = XUI_OK;
+			} else result = xuiEditCut(cut_widget);
+			const char* scenario = scenarios[mode];
+			if (mode == CUT_LARGE) {
+				cut_check(result == XUI_OK && !strcmp(xuiEditGetText(cut_widget), "ABCXYZ"), name, scenario, "text");
+				cut_check(cut_writes == 1 && strlen(cut_clipboard) == 320 && !memcmp(cut_clipboard, large + 3, 320),
+					name, scenario, "copied exact slice");
+				cut_check(events.iTextChanged == 1 && xuiEditUndo(cut_widget) == XUI_OK &&
+					!strcmp(xuiEditGetText(cut_widget), large), name, scenario, "normal undo");
+				xuiDestroy(context);
+				cut_widget = NULL;
+				continue;
+			}
+			const int expected = mode == CUT_BUSY ? XUI_ERROR_BUSY : mode == CUT_UNAVAILABLE ? XUI_ERROR_UNSUPPORTED :
+				(mode == CUT_RESELECT || mode == CUT_REPLACE || mode == CUT_LOCK) ? XUI_ERROR_INVALID_STATE : XUI_OK;
+			const int changed = mode == CUT_REPLACE;
+			const int copied = mode == CUT_RESELECT || mode == CUT_REPLACE || mode == CUT_LOCK;
+			int first = -1, last = -1;
+			cut_check(result == expected, name, scenario, "result");
+			cut_check(cut_callback_result == XUI_OK, name, scenario, "callback completed");
+			cut_check(!strcmp(xuiEditGetText(cut_widget), changed ? "ABCghiXYZ" : "ABCdefXYZ"), name, scenario, "text");
+			cut_check(xuiEditGetSelection(cut_widget, &first, &last) == XUI_OK && first == (mode == CUT_RESELECT ? 0 : 3) &&
+				last == ((mode == CUT_RESELECT || mode == CUT_EMPTY) ? 3 : 6), name, scenario, "selection");
+			cut_check(cut_writes == (copied || mode == CUT_BUSY || mode == CUT_HOTKEY || mode == CUT_UNAVAILABLE) &&
+				!strcmp(cut_clipboard, copied ? "def" : "before"), name, scenario, "clipboard");
+			cut_check(events.iTextChanged == changed && (changed || !xuiEditCanUndo(cut_widget)), name, scenario, "notifications and undo");
+			if (mode == CUT_BUSY) {
+				cut_case = -1;
+				cut_check(xuiEditCut(cut_widget) == XUI_OK && !strcmp(xuiEditGetText(cut_widget), "ABCXYZ") &&
+					!strcmp(cut_clipboard, "def"), name, scenario, "retry succeeds after writer returns");
+				cut_check(xuiEditUndo(cut_widget) == XUI_OK && !strcmp(xuiEditGetText(cut_widget), "ABCdefXYZ"),
+					name, scenario, "successful cut remains undoable");
+			}
+			xuiDestroy(context);
+			cut_widget = NULL;
+		}
+	}
+	printf("Input/TextEdit cut contract: %u/%u checks passed\n", cut_checks - cut_failures, cut_checks);
+	return cut_failures != 0;
+}
+
+int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t tProxyState;
 	xui_edit_contract_state_t tEventState;
@@ -90,6 +200,9 @@ int main(void)
 	int iEnd;
 	int iFailed = 0;
 	int iRet;
+
+	if (argc == 2 && !strcmp(argv[1], "--clipboard-cut")) return check_cut_contract();
+	if (argc != 1) return 2;
 
 	memset(&tEventState, 0, sizeof(tEventState));
 	xuiTestProxyInit(&tProxyState);
