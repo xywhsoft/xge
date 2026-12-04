@@ -14,6 +14,9 @@ static int failures;
 typedef struct model_t {
 	int rows, writes, changes, invalid_reads, shrink_on_write;
 	int last_row, last_column;
+	int validations, reject;
+	xui_widget table;
+	xui_table_view_column_t* columns;
 	char value[ROWS][COLS][32];
 } model_t;
 
@@ -56,6 +59,18 @@ static void change_cell(xui_widget widget, int row, int column, const char* text
 	(void)type;
 	CHECK(row == model->last_row && column == model->last_column && !strcmp(model->value[row][column], text));
 	++model->changes;
+}
+
+static int hide_on_validate(xui_widget widget, int row, int column, const char* value, int type, void* user)
+{
+	model_t* model = user;
+	(void)widget;
+	(void)value;
+	CHECK(row == 0 && column == HIDDEN_TEXT && type == XUI_TABLE_CELL_TYPE_TEXT);
+	++model->validations;
+	model->columns[HIDDEN_TEXT].bVisible = 0;
+	CHECK(OK(xuiTableViewSetColumnsCopy(model->table, model->columns, COLS)));
+	return !model->reject;
 }
 
 static int selected(xui_widget table, int row, int column)
@@ -135,6 +150,45 @@ int main(void)
 	REQUIRE(xuiTableGridBeginEdit(grid, 0, BOOL) && !xuiTableGridIsEditing(grid) && selected(table, 0, BOOL) &&
 		!strcmp(model.value[0][BOOL], "true") && model.last_column == BOOL);
 	puts("visible Boolean target still toggles the selected cell");
+
+	/* Bypass the grid setter, which cancels its draft before changing columns. */
+	model.table = table;
+	model.columns = columns;
+	for (int scenario = 0; scenario <= 2; ++scenario) {
+		int hide_during_validate = scenario != 0;
+		model.reject = scenario == 2;
+		columns[HIDDEN_TEXT].bVisible = 1;
+		REQUIRE(OK(xuiTableViewSetColumnsCopy(table, columns, COLS)) && OK(xuiLayout(context)));
+		REQUIRE(xuiTableGridBeginEdit(grid, 0, HIDDEN_TEXT));
+		editor = xuiGetFocusWidget(context);
+		REQUIRE(editor && editor != table && OK(xuiInputSetText(editor,
+			hide_during_validate ? "hidden by validator" : "hidden before commit")));
+		writes = model.writes;
+		int validations = model.validations, cancels = xuiTableGridGetCancelCount(grid);
+		if (hide_during_validate) {
+			REQUIRE(OK(xuiTableGridSetValidate(grid, hide_on_validate, &model)));
+		} else {
+			columns[HIDDEN_TEXT].bVisible = 0;
+			REQUIRE(OK(xuiTableViewSetColumnsCopy(table, columns, COLS)));
+		}
+		int closed = xuiTableGridEndEdit(grid, 1);
+		printf("column hidden %s: writes=%d, cancels=%d, validations=%d\n",
+			!hide_during_validate ? "before commit" : model.reject ? "in rejecting validator" : "in accepting validator",
+			model.writes - writes, xuiTableGridGetCancelCount(grid) - cancels, model.validations - validations);
+		CHECK(model.validations == validations + hide_during_validate);
+		CHECK(closed && !xuiTableGridIsEditing(grid) && model.writes == writes && model.changes == writes &&
+			xuiTableGridGetCancelCount(grid) == cancels + 1 && xuiGetFocusWidget(context) == table);
+		CHECK(xuiTableViewGetColumnWidth(table, HIDDEN_TEXT) == 0);
+		REQUIRE(xuiTableGridEndEdit(grid, 0) && OK(xuiTableGridSetValidate(grid, NULL, NULL)));
+	}
+	columns[HIDDEN_TEXT].bVisible = 1;
+	REQUIRE(OK(xuiTableViewSetColumnsCopy(table, columns, COLS)) && OK(xuiLayout(context)) &&
+		xuiTableGridBeginEdit(grid, 0, HIDDEN_TEXT));
+	editor = xuiGetFocusWidget(context);
+	REQUIRE(editor && editor != table && OK(xuiInputSetText(editor, "fresh draft")));
+	writes = model.writes;
+	REQUIRE(xuiTableGridEndEdit(grid, 1));
+	CHECK(model.writes == writes + 1 && model.changes == writes + 1 && !strcmp(model.value[0][HIDDEN_TEXT], "fresh draft"));
 
 	REQUIRE(xuiTableGridBeginEdit(grid, 0, TEXT));
 	editor = xuiGetFocusWidget(context);

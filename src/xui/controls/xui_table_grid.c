@@ -850,11 +850,12 @@ static xui_table_grid_commit_result_t __xuiTableGridCheckCommitTarget(
 	xui_widget pWidget, xui_table_grid_data_t* pData, int iRow, int iColumn)
 {
 	uint64_t iGeneration = pData->iAdapterGeneration;
+	if ( xuiTableViewGetColumnWidth(pData->pTable, iColumn) <= 0.0f ) return XUI_TABLE_GRID_COMMIT_TARGET_GONE;
 	/* The public count collapses provider errors into zero. */
 	int iRows = xuiInternalTableViewGetRowCountChecked(pData->pTable);
 	if ( !__xuiTableGridWidgetAlive(pWidget, pData) || pData->iAdapterGeneration != iGeneration || iRows < 0 )
 		return XUI_TABLE_GRID_COMMIT_BLOCKED;
-	return iRow >= iRows || iColumn >= xuiTableViewGetColumnCount(pData->pTable)
+	return iRow >= iRows || xuiTableViewGetColumnWidth(pData->pTable, iColumn) <= 0.0f
 		? XUI_TABLE_GRID_COMMIT_TARGET_GONE : XUI_TABLE_GRID_COMMIT_OK;
 }
 
