@@ -2381,3 +2381,20 @@ Windows 最终组合 DLL（四个生产对象）定向回归 **180/180**，6,576
 Ubuntu/WSL 从已提交源码的默认组合库重编 145 个单元、复用 1 个。16 个可移植入口通过，覆盖 Terminal 模型与交互、CodeEdit 命中／复制／查找、文档编辑／表格与 MessageList 范围／滚动。文档编辑器在带 `build/document` 的临时目录中对照两版都通过；Windows 专用长行与 ConPTY 由 Windows 矩阵验证。
 
 累计控件级自动化验收 **59/66**，本批四个控件继续保留专项。
+
+## 第一百五十四批：双向文本几何与原生交互
+
+主线检查多行 TextEdit，三个子智能体独立推进 TableView、DocumentEditor 和 FileDialog。Win32 对照使用第 153 批 `c6a716b7` 的组合 DLL。
+
+| 控件 | 缺陷与修复 | 验证证据 |
+| --- | --- | --- |
+| TextEdit／Input | TextEdit 混排原来用逻辑前缀宽度做鼠标命中、光标和选区几何。复用 Input 已有的双向视觉行算法，使字形绘制、点击、方向键、选区、查找高亮及原生文本范围使用视觉位置；保留同一字节的两种光标位置，按物理段落分析软折行。 `f9236778` | [Win32 选区入口](../../tests/xui/build_text_edit_win32_selection_test.bat) `--bidi` 同一 EXE 三轮 **1/7 → 7/7**；光标在同一偏移的两处位置实测为 X=66／98，非连续选区的两个片段与原生矩形一致，点命中从偏移 3 改为 9。原入口的拖选、预编辑、横向滚动和软折行旁证通过。尚未专项覆盖双向预编辑、含虚拟显示字符的源映射行和跨多段的方向键组合。 |
+| TableView | 合并拓扑刷新后，查询近处单元格会为远端待归并选区启动全表搜索。现在不相关单元格不会触发搜索；显式查询真实选区仍返回归并后的锚点。 `dde5c6f4` | [原生身份入口](../../tests/xui/build_table_view_win32_identity_test.bat) `--merge-refresh-work`，20,000 行三轮近端原生查询从 **60,001 → 18** 次提供器读取，最终焦点／选区均为 `(19994,1)`；没有滚入或业务通知，两版各过 26 个旁证，严格像素输出一致。冷态显式查找约需 60,000 次读取，不计为已优化。 |
+| DocumentEditor | 源码模式的原生 `GetVisibleRanges` 以前只按行裁剪，横向被裁文字仍被报告为可见。现在使用源码渲染的字素坐标和交集，区分不同可见片段，编辑未发布时仍使用当前源码坐标。 `7472d80b` | [进程外保留范围入口](../../tests/xui/build_document_editor_win32_retained_range_test.bat) `--source-geometry` **9/15 → 15/15**，分别返回 `CDEFGH` 和 `cdefgh`，并覆盖 CRLF、空白裁剪、组合附标和待发布编辑；九个旁证通过。未覆盖 Live Markdown 或系统字体的复杂混排。 |
+| FileDialog | 点击 Open 或用键盘触发 Save 时，如果选中目录已改名或不可访问，改用现有路径提示报告失败，保留目录、文件名、选择及会话。直接调用提交 API 仍返回原始错误。 `bc2377f7` | [导航入口](../../tests/xui/build_file_dialog_win32_navigation_enter_test.bat) `--selected-folder-failure`，实测改名和 ACL 权限失败三轮 **48/51 → 51/51**，原按钮可重试；六项导航旁证共 **810/810**。慢设备、主动枚举中改名、原生 UIA Invoke 发起同一失败未专项验证。 |
+
+Ubuntu/WSL 默认组合库重编 11 个单元、复用 135 个；TextEdit 基础／查找／可访问范围、TableView 基础／列显隐、DocumentEditor 基础／范围／表格几何和 FileDialog 模型共 **9/9**。Windows 原生结果不由 WSL 代替。
+
+最终 Windows 组合 DLL 替换六个生产对象：定向矩阵 **184/184**，`UI_MIN` 语法 **6/6**，6,576 个命名导出及序号不变。SHA-256：`0CCA762105D77BDD17FE884218656B203B2FE8A7A870C536E8BEEF09BD50F8FE`。Input 的 Win32 双向输入 **119/119**，希伯来文／阿拉伯文像素对照均零差异，暖态绘制选区没有产生额外整形调用。
+
+累计控件级自动化验收 **59/66**，本批没有提前关闭专项。
