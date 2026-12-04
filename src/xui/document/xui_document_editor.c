@@ -688,7 +688,7 @@ static int doc_editor_flush_input(doc_editor_data* e)
 {
     xui_widget w = e->view.widget; xui_doc_prepare_info_t info = {0}; doc_editor_bookmark* b;
     xui_document_change_set change = NULL; uint64_t visual_anchor = 0, visual_caret = 0;
-    int visual_selection_exact = 0, result;
+    int visual_selection_exact = 0, visual_selection_span = 0, result;
     if (!e) return XUI_ERROR_INVALID_ARGUMENT;
     if (!e->input) return XUI_OK;
     if (e->composing || e->committing) return XUI_DOC_ERROR_BUSY;
@@ -700,12 +700,16 @@ static int doc_editor_flush_input(doc_editor_data* e)
     }
     if (info.iState == XUI_DOC_PREPARE_FAILED) return info.iResult;
     if (info.iState != XUI_DOC_PREPARE_READY) { doc_input_schedule(e->worker, e->input); return XUI_DOC_ERROR_BUSY; }
-    if (e->visual_input)
+    if (e->visual_input) {
+        int order;
+        visual_selection_span = doc_render_compare(e->view.renderer, &e->view.selection.tAnchor,
+            &e->view.selection.tCaret, &order) == XUI_OK && order != 0;
         visual_selection_exact =
             doc_prepare_visual_position_source(e->view.document, e->input->prepare,
                 &e->view.selection.tAnchor, &visual_anchor) == XUI_OK &&
             doc_prepare_visual_position_source(e->view.document, e->input->prepare,
                 &e->view.selection.tCaret, &visual_caret) == XUI_OK;
+    }
     b = calloc(1, sizeof(*b)); if (!b) return XUI_ERROR_OUT_OF_MEMORY;
     b->start = e->input_start; b->end = e->input_end;
     b->end.tAnchor.iInputGeneration = b->end.tCaret.iInputGeneration = 0;
@@ -727,18 +731,31 @@ static int doc_editor_flush_input(doc_editor_data* e)
                     e->input_end = e->view.selection;
                     if (b) b->end = e->view.selection;
                 }
-                if (visual_selection_exact) {
-                    xui_doc_range_t selected;
-                    int anchor_mapping, caret_mapping;
-                    if (xuiDocumentSourceToPositionEx(published, visual_anchor,
+                if (visual_selection_exact || visual_selection_span) {
+                    xui_doc_range_t selected = e->publish_selection;
+                    int anchor_mapping, caret_mapping, exact = 0;
+                    if (visual_selection_exact)
+                        exact = xuiDocumentSourceToPositionEx(published, visual_anchor,
                             e->publish_selection.tAnchor.iAffinity,
                             &selected.tAnchor, &anchor_mapping) == XUI_OK &&
                         anchor_mapping == XUI_DOC_MAP_EXACT &&
                         xuiDocumentSourceToPositionEx(published, visual_caret,
                             e->publish_selection.tCaret.iAffinity,
                             &selected.tCaret, &caret_mapping) == XUI_OK &&
-                        caret_mapping == XUI_DOC_MAP_EXACT)
-                        e->view.selection = selected;
+                        caret_mapping == XUI_DOC_MAP_EXACT;
+                    if (!exact && visual_selection_span && change) {
+                        /* Joined preview text may not have exact source offsets,
+                         * even when both endpoints survive publication intact. */
+                        selected = e->publish_selection;
+                        selected.tAnchor.iInputGeneration = selected.tCaret.iInputGeneration = info.iGeneration;
+                        exact = xuiDocumentMapPosition(change, &selected.tAnchor,
+                            &selected.tAnchor, &anchor_mapping) == XUI_OK &&
+                            anchor_mapping == XUI_DOC_MAP_EXACT &&
+                            xuiDocumentMapPosition(change, &selected.tCaret,
+                                &selected.tCaret, &caret_mapping) == XUI_OK &&
+                            caret_mapping == XUI_DOC_MAP_EXACT;
+                    }
+                    if (exact) e->view.selection = selected;
                 }
                 xuiDocumentSnapshotRelease(published);
             }
