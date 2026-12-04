@@ -27,23 +27,33 @@ float doc_table_column_width(const doc_node* table, uint32_t column)
         memcpy(&width, table->column_widths->data + (size_t)column * sizeof(width), sizeof(width));
     return width;
 }
+typedef struct doc_table_cell_walk {
+    uint32_t first_row;
+    uint64_t end_row;
+    doc_table_cell_visit_fn visit;
+    void* user;
+} doc_table_cell_walk;
+
 static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64_t wanted_id,
-    uint32_t wanted_row, uint32_t wanted_column, doc_table_cell_slot* out)
+    uint32_t wanted_row, uint32_t wanted_column, doc_table_cell_slot* out,
+    const doc_table_cell_walk* walk)
 {
     doc_node* table = doc_index_get(state->index, table_id);
     uint32_t occupied[1024] = {0}, rows, columns, r, c;
     doc_table_cell_slot covering[1024] = {{0}};
-    if (!table || table->kind != XUI_DOC_TABLE || !out ||
+    if (!table || table->kind != XUI_DOC_TABLE || (!out && !walk) ||
         doc_seq_size(table->children) > UINT32_MAX) return XUI_ERROR_INVALID_ARGUMENT;
     rows = (uint32_t)doc_seq_size(table->children);
     columns = doc_table_column_count(state, table);
     if (!columns || columns > 1024) return XUI_DOC_ERROR_SCHEMA;
-    if (!wanted_id && (wanted_row >= rows || wanted_column >= columns)) return XUI_ERROR_INVALID_ARGUMENT;
-    for (r = 0; r < rows; r++) {
+    if (!walk && !wanted_id && (wanted_row >= rows || wanted_column >= columns))
+        return XUI_ERROR_INVALID_ARGUMENT;
+    /* Preceding rows can still occupy columns in the requested rows via row spans. */
+    for (r = 0; r < rows && (!walk || r < walk->end_row); r++) {
         doc_node* row = doc_index_get(state->index, doc_seq_get_id(table->children, r));
         uint32_t column = 0; uint64_t i;
         if (!row || row->kind != XUI_DOC_ROW) return XUI_DOC_ERROR_SCHEMA;
-        if (!wanted_id && r == wanted_row && occupied[wanted_column]) {
+        if (!walk && !wanted_id && r == wanted_row && occupied[wanted_column]) {
             *out = covering[wanted_column]; return XUI_OK;
         }
         for (i = 0; i < doc_seq_size(row->children); i++) {
@@ -54,22 +64,28 @@ static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64
             w = cell->attrs->iColumnSpan; h = cell->attrs->iRowSpan;
             if (!w || !h || column >= columns || w > columns - column || h > rows - r)
                 return XUI_DOC_ERROR_SCHEMA;
-            if ((wanted_id && cell->id == wanted_id) ||
-                (!wanted_id && r == wanted_row && wanted_column >= column && wanted_column - column < w)) {
+            if (!walk && ((wanted_id && cell->id == wanted_id) ||
+                (!wanted_id && r == wanted_row && wanted_column >= column && wanted_column - column < w))) {
                 *out = (doc_table_cell_slot){table_id, cell->id, r, column, h, w, rows, columns};
                 return XUI_OK;
             }
             for (k = 0; k < w; k++) {
                 if (occupied[column + k]) return XUI_DOC_ERROR_SCHEMA;
                 occupied[column + k] = h;
-                covering[column + k] = (doc_table_cell_slot){table_id, cell->id, r, column,
-                    h, w, rows, columns};
+                if (!walk)
+                    covering[column + k] = (doc_table_cell_slot){table_id, cell->id, r, column,
+                        h, w, rows, columns};
+            }
+            if (walk && r >= walk->first_row) {
+                doc_table_cell_slot slot = {table_id, cell->id, r, column, h, w, rows, columns};
+                int status = walk->visit(&slot, walk->user);
+                if (status != XUI_OK) return status;
             }
             column += w;
         }
         for (c = 0; c < columns; c++) if (occupied[c]) occupied[c]--;
     }
-    return XUI_ERROR_NOT_FOUND;
+    return walk ? XUI_OK : XUI_ERROR_NOT_FOUND;
 }
 int doc_table_locate_cell(const doc_state* state, uint64_t cell_id, doc_table_cell_slot* out)
 {
@@ -79,13 +95,21 @@ int doc_table_locate_cell(const doc_state* state, uint64_t cell_id, doc_table_ce
     if (!cell || cell->kind != XUI_DOC_CELL) return XUI_ERROR_NOT_FOUND;
     row = doc_index_get(state->index, cell->parent);
     if (!row || row->kind != XUI_DOC_ROW) return XUI_DOC_ERROR_SCHEMA;
-    return doc_table_walk_cell(state, row->parent, cell_id, 0, 0, out);
+    return doc_table_walk_cell(state, row->parent, cell_id, 0, 0, out, NULL);
 }
 int doc_table_cell_at(const doc_state* state, uint64_t table, uint32_t row, uint32_t column,
     doc_table_cell_slot* out)
 {
     if (!state || !out) return XUI_ERROR_INVALID_ARGUMENT;
-    return doc_table_walk_cell(state, table, 0, row, column, out);
+    return doc_table_walk_cell(state, table, 0, row, column, out, NULL);
+}
+int doc_table_visit_cells(const doc_state* state, uint64_t table, uint32_t first_row, uint32_t row_count,
+    doc_table_cell_visit_fn visit, void* user)
+{
+    if (!state || !visit) return XUI_ERROR_INVALID_ARGUMENT;
+    if (!row_count) return XUI_OK;
+    const doc_table_cell_walk walk = {first_row, (uint64_t)first_row + row_count, visit, user};
+    return doc_table_walk_cell(state, table, 0, 0, 0, NULL, &walk);
 }
 int doc_table_can_merge(const doc_state* state, uint64_t table_id, uint32_t row,
     uint32_t column, uint32_t rows, uint32_t columns)

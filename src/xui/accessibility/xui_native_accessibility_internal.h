@@ -23,6 +23,10 @@ int xuiInternalDocumentViewAccessibleSummary(xui_widget widget, uint64_t id, int
     int* index, bool name, xui_accessible_node_t* node);
 int xuiInternalDocumentViewAccessibleGridItem(xui_widget, uint64_t table, int row, int column,
     int* index, uint64_t* id);
+/* Visit selected cell anchors of a built-in table in document order. */
+typedef int (*xui_native_doc_selection_fn)(uint64_t id, int index, void* user);
+int xuiInternalDocumentViewAccessibleGridSelection(xui_widget, uint64_t table,
+    xui_native_doc_selection_fn, void* user);
 enum xui_native_doc_relation {
     XUI_NATIVE_DOC_FIRST_CHILD,
     XUI_NATIVE_DOC_LAST_CHILD,

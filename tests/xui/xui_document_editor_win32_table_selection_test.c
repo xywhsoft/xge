@@ -23,24 +23,48 @@
     fprintf(stderr, "%s line %d: %s\n", stage, __LINE__, #e); \
 } } while (0)
 
-enum { STEP = WM_APP + 1, REVISION };
-enum { PUMP, RECTANGLE, SWITCH_TABLE, MOVE_EDITOR, WIDTH, MERGE, UNDO, REDO };
+enum { STEP = WM_APP + 1, REVISION, SEMANTIC_COUNT };
+enum { PUMP, RECTANGLE, SWITCH_TABLE, MOVE_EDITOR, WIDTH, MERGE, UNDO, REDO,
+    INNER_RECTANGLE, ADD_UNRELATED_BLOCKS };
+enum { UNRELATED_BLOCKS = 512, SELECTION_CALLS = 8 };
 static xui_context context;
 static xui_widget editor;
 static xui_document document;
-static xui_doc_node_id ids[2];
+static xui_doc_node_id ids[2], inner_id;
 static unsigned checks, failures;
 static const char* stage;
+
+static void add_unrelated_blocks(void)
+{
+    static const char text[] = "Unrelated quoted text must not be projected by a grid selection query.";
+    const xui_doc_node_desc_t quote = {.iSize = sizeof(quote), .iKind = XUI_DOC_QUOTE};
+    const xui_doc_node_desc_t paragraph = {.iSize = sizeof(paragraph), .iKind = XUI_DOC_PARAGRAPH};
+    const xui_doc_node_desc_t run = {.iSize = sizeof(run), .iKind = XUI_DOC_TEXT,
+        .sText = text, .iTextBytes = sizeof(text) - 1};
+    xui_document_transaction txn;
+    REQUIRE(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
+    for (unsigned i = 0; i < UNRELATED_BLOCKS; ++i) {
+        xui_doc_node_id block, line, leaf;
+        REQUIRE(xuiDocumentTxnInsertNode(txn, XUI_DOCUMENT_ROOT, i + COUNT(ids), &quote, &block) == XUI_OK);
+        REQUIRE(xuiDocumentTxnInsertNode(txn, block, 0, &paragraph, &line) == XUI_OK);
+        REQUIRE(xuiDocumentTxnInsertNode(txn, line, 0, &run, &leaf) == XUI_OK);
+    }
+    REQUIRE(xuiDocumentTxnCommit(txn, NULL) == XUI_OK);
+    xuiDocumentTxnRelease(txn);
+}
 
 static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == REVISION) return (LRESULT)xuiDocumentGetRevision(document);
+    if (msg == SEMANTIC_COUNT) return xuiWidgetGetAccessibleNodeCount(editor);
     if (msg != STEP) return DefWindowProcW(window, msg, wp, lp);
     switch (wp) {
     case PUMP: break;
     case RECTANGLE:
-    case SWITCH_TABLE: {
-        xui_doc_table_selection_t rect = {.iSize = sizeof(rect), .iTableId = ids[wp == SWITCH_TABLE],
+    case SWITCH_TABLE:
+    case INNER_RECTANGLE: {
+        xui_doc_table_selection_t rect = {.iSize = sizeof(rect),
+            .iTableId = wp == INNER_RECTANGLE ? inner_id : ids[wp == SWITCH_TABLE],
             .iRows = 2, .iColumns = 2};
         REQUIRE(xuiDocumentViewSetTableSelection(editor, &rect) == XUI_OK);
         break;
@@ -54,6 +78,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
     case MERGE: REQUIRE(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_TABLE_MERGE_CELLS) == XUI_OK); break;
     case UNDO: REQUIRE(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_UNDO) == XUI_OK); break;
     case REDO: REQUIRE(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_REDO) == XUI_OK); break;
+    case ADD_UNRELATED_BLOCKS: add_unrelated_blocks(); break;
     default: return 0;
     }
     REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
@@ -157,7 +182,7 @@ static void check_selection(const remote_table* table, unsigned mask)
 {
     IUIAutomationElementArray* selected = NULL;
     unsigned actual = 0;
-    int length = 0, expected = 0;
+    int length = 0, expected = 0, previous = -1;
     HR(IUIAutomationSelectionPattern_GetCurrentSelection(table->selection, &selected));
     if (selected) HR(IUIAutomationElementArray_get_Length(selected, &length));
     for (int i = 0; i < 4; ++i) expected += !!(mask & (1u << i));
@@ -173,8 +198,14 @@ static void check_selection(const remote_table* table, unsigned mask)
             HR(IUIAutomationGridItemPattern_get_CurrentColumn(coordinates, &column));
             IUIAutomationGridItemPattern_Release(coordinates);
         }
-        if (same_element(grid, table->element) && row >= 0 && row < 2 && column >= 0 && column < 2)
-            actual |= 1u << (row * 2 + column);
+        if (same_element(grid, table->element) && row >= 0 && row < 2 && column >= 0 && column < 2) {
+            IUIAutomationElement* from_grid = cell_at(table, row, column);
+            int position = row * 2 + column;
+            CHECK(same_element(cell, from_grid) && position > previous);
+            IUIAutomationElement_Release(from_grid);
+            previous = position;
+            actual |= 1u << position;
+        }
         if (grid) IUIAutomationElement_Release(grid);
         IUIAutomationElement_Release(cell);
     }
@@ -183,6 +214,103 @@ static void check_selection(const remote_table* table, unsigned mask)
             stage, length, actual, expected, mask);
     CHECK(length == expected && actual == mask);
     if (selected) IUIAutomationElementArray_Release(selected);
+}
+
+static int compare_cycles(const void* a, const void* b)
+{
+    ULONG64 left = *(const ULONG64*)a, right = *(const ULONG64*)b;
+    return left < right ? -1 : left > right;
+}
+
+static ULONG64 selection_cycles(HANDLE thread, const remote_table* table, int expected)
+{
+    ULONG64 samples[3], start, finish;
+    /* Count CPU work on the provider thread, excluding the client and scheduler. */
+    for (size_t sample = 0; sample < COUNT(samples); ++sample) {
+        REQUIRE(QueryThreadCycleTime(thread, &start));
+        for (int i = 0; i < SELECTION_CALLS; ++i) {
+            IUIAutomationElementArray* selected = NULL;
+            int length = 0;
+            HR(IUIAutomationSelectionPattern_GetCurrentSelection(table->selection, &selected));
+            if (selected) {
+                HR(IUIAutomationElementArray_get_Length(selected, &length));
+                IUIAutomationElementArray_Release(selected);
+            }
+            REQUIRE(length == expected);
+        }
+        REQUIRE(QueryThreadCycleTime(thread, &finish));
+        samples[sample] = finish - start;
+    }
+    qsort(samples, COUNT(samples), sizeof(samples[0]), compare_cycles);
+    return samples[COUNT(samples) / 2];
+}
+
+static void check_nested_selection(HWND window, const remote_table* outer, IUIAutomationElement* outer_cell)
+{
+    remote_table inner = {0};
+    IUIAutomationCondition* condition = NULL;
+    VARIANT role = {.vt = VT_I4, .lVal = UIA_TableControlTypeId};
+    HR(IUIAutomation_CreatePropertyCondition(sink.client, UIA_ControlTypePropertyId, role, &condition));
+    HR(IUIAutomationElement_FindFirst(outer_cell, TreeScope_Children, condition, &inner.element));
+    IUIAutomationCondition_Release(condition);
+    REQUIRE(inner.element);
+    HR(IUIAutomationElement_GetCurrentPattern(inner.element, UIA_GridPatternId, (IUnknown**)&inner.grid));
+    HR(IUIAutomationElement_GetCurrentPattern(inner.element, UIA_SelectionPatternId, (IUnknown**)&inner.selection));
+    REQUIRE(inner.grid && inner.selection);
+    stage = "outer rectangle excludes inner table";
+    REQUIRE(SendMessageW(window, STEP, RECTANGLE, 0) == 1);
+    check_selection(outer, 15);
+    check_selection(&inner, 0);
+
+    stage = "select inner span by covered coordinate";
+    IUIAutomationElement* anchor = cell_at(&inner, 0, 0);
+    IUIAutomationElement* covered = cell_at(&inner, 1, 0);
+    CHECK(same_element(anchor, covered));
+    check_cell_owner(&inner, covered);
+    IUIAutomationSelectionItemPattern* item = selection_item(covered);
+    HR(IUIAutomationSelectionItemPattern_Select(item));
+    check_selection(&inner, 1);
+    check_selection(outer, 0);
+    IUIAutomationSelectionItemPattern_Release(item);
+    IUIAutomationElement_Release(covered);
+    IUIAutomationElement_Release(anchor);
+
+    stage = "select below an earlier row span";
+    IUIAutomationElement* lower_right = cell_at(&inner, 1, 1);
+    item = selection_item(lower_right);
+    HR(IUIAutomationSelectionItemPattern_Select(item));
+    check_selection(&inner, 8);
+    check_selection(outer, 0);
+    IUIAutomationSelectionItemPattern_Release(item);
+    IUIAutomationElement_Release(lower_right);
+
+    stage = "nested GetSelection cost";
+    HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, GetWindowThreadProcessId(window, NULL));
+    REQUIRE(thread);
+    REQUIRE(SendMessageW(window, STEP, INNER_RECTANGLE, 0) == 1);
+    LRESULT sparse = SendMessageW(window, SEMANTIC_COUNT, 0, 0);
+    check_selection(&inner, 11);
+    check_selection(outer, 0);
+    ULONG64 sparse_selected = selection_cycles(thread, &inner, 3);
+    ULONG64 sparse_empty = selection_cycles(thread, outer, 0);
+    REQUIRE(SendMessageW(window, STEP, ADD_UNRELATED_BLOCKS, 0) == 1);
+    REQUIRE(SendMessageW(window, STEP, INNER_RECTANGLE, 0) == 1);
+    LRESULT dense = SendMessageW(window, SEMANTIC_COUNT, 0, 0);
+    CHECK(sparse > 0 && dense - sparse == UNRELATED_BLOCKS * 3);
+    check_selection(&inner, 11);
+    check_selection(outer, 0);
+    ULONG64 dense_selected = selection_cycles(thread, &inner, 3);
+    ULONG64 dense_empty = selection_cycles(thread, outer, 0);
+    CloseHandle(thread);
+    printf("Nested GetSelection, %lld -> %lld nodes, median cycles per %d calls: "
+        "selected %llu -> %llu; empty %llu -> %llu\n", (long long)sparse, (long long)dense,
+        SELECTION_CALLS, (unsigned long long)sparse_selected, (unsigned long long)dense_selected,
+        (unsigned long long)sparse_empty, (unsigned long long)dense_empty);
+    CHECK(dense_selected <= sparse_selected * 8 + 1000000);
+    CHECK(dense_empty <= sparse_empty * 8 + 1000000);
+    IUIAutomationSelectionPattern_Release(inner.selection);
+    IUIAutomationGridPattern_Release(inner.grid);
+    IUIAutomationElement_Release(inner.element);
 }
 
 static DWORD run_client(HWND window)
@@ -303,6 +431,7 @@ static DWORD run_client(HWND window)
     CHECK(event_count(&sink.wrong) == 0);
     HR(IUIAutomation_RemoveAutomationEventHandler(sink.client, UIA_Text_TextSelectionChangedEventId,
         sink.editor, &sink.iface));
+    check_nested_selection(window, &table[0], cell[0]);
     for (int i = 0; i < 2; ++i) {
         IUIAutomationElement_Release(cell[i]);
         IUIAutomationSelectionPattern_Release(table[i].selection);
@@ -319,6 +448,7 @@ static DWORD run_client(HWND window)
 
 int main(int argc, char** argv)
 {
+    setvbuf(stdout, NULL, _IONBF, 0);
     if (argc == 2) return (int)run_client((HWND)(UINT_PTR)strtoull(argv[1], NULL, 10));
     REQUIRE(argc == 1);
     wchar_t desktop_name[64], exe[MAX_PATH], command[MAX_PATH + 64];
@@ -349,6 +479,17 @@ int main(int argc, char** argv)
         REQUIRE(xuiDocumentTxnSetTableColumnWidth(txn, ids[i], 0, 90) == XUI_OK);
         REQUIRE(xuiDocumentTxnSetTableColumnWidth(txn, ids[i], 1, 90) == XUI_OK);
     }
+    REQUIRE(xuiDocumentTxnCommit(txn, NULL) == XUI_OK);
+    xuiDocumentTxnRelease(txn);
+    xui_document_snapshot snapshot;
+    xui_doc_node_id row, cell, merged;
+    REQUIRE(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
+    REQUIRE(xuiDocumentSnapshotGetChild(snapshot, ids[0], 0, &row) == XUI_OK);
+    REQUIRE(xuiDocumentSnapshotGetChild(snapshot, row, 0, &cell) == XUI_OK);
+    xuiDocumentSnapshotRelease(snapshot);
+    REQUIRE(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
+    REQUIRE(xuiDocumentTxnInsertTable(txn, cell, 0, 2, 2, 0, &inner_id) == XUI_OK);
+    REQUIRE(xuiDocumentTxnMergeCells(txn, inner_id, 0, 0, 2, 1, &merged) == XUI_OK);
     REQUIRE(xuiDocumentTxnCommit(txn, NULL) == XUI_OK);
     xuiDocumentTxnRelease(txn);
     REQUIRE(xuiDocumentClearHistory(document) == XUI_OK);

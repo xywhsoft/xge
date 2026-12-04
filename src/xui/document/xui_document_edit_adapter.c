@@ -1100,11 +1100,19 @@ int doc_accessible_role(const doc_node* node)
     default: return XUI_ACCESSIBLE_ROLE_GENERIC;
     }
 }
+static bool doc_view_accessible_cell_selected(const xui_doc_table_selection_t* selected,
+    uint64_t table, uint32_t row, uint32_t column, uint32_t row_span, uint32_t column_span)
+{
+    return selected->iTableId == table && row >= selected->iRow &&
+        column >= selected->iColumn &&
+        (uint64_t)row + row_span <= (uint64_t)selected->iRow + selected->iRows &&
+        (uint64_t)column + column_span <= (uint64_t)selected->iColumn + selected->iColumns;
+}
+
 static void doc_view_accessible_cell_state(doc_view_data* v,
     xui_accessible_node_t* out, uint64_t table, uint32_t row,
     uint32_t column, uint32_t row_span, uint32_t column_span)
 {
-    const xui_doc_table_selection_t* selected = &v->table_selection;
     out->iRow = row > INT_MAX ? INT_MAX : (int)row;
     out->iColumn = column > INT_MAX ? INT_MAX : (int)column;
     out->iRowCount = row_span > INT_MAX ? INT_MAX : (int)row_span;
@@ -1112,10 +1120,7 @@ static void doc_view_accessible_cell_state(doc_view_data* v,
     if (v->desc.bDisableSelection) return;
     out->iState |= XUI_ACCESSIBLE_STATE_SELECTABLE;
     out->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION);
-    if (selected->iTableId == table && row >= selected->iRow &&
-        column >= selected->iColumn &&
-        (uint64_t)row + row_span <= (uint64_t)selected->iRow + selected->iRows &&
-        (uint64_t)column + column_span <= (uint64_t)selected->iColumn + selected->iColumns)
+    if (doc_view_accessible_cell_selected(&v->table_selection, table, row, column, row_span, column_span))
         out->iState |= XUI_ACCESSIBLE_STATE_SELECTED;
 }
 static int doc_view_accessible_selection_positions(doc_view_data* v,
@@ -1412,6 +1417,36 @@ int xuiInternalDocumentViewAccessibleGridItem(xui_widget widget, uint64_t table,
     *index = (int)(entry - view->accessible_cache->entries);
     *id = slot.cell;
     return XUI_OK;
+}
+
+typedef struct doc_accessible_grid_selection {
+    const doc_view_data* view;
+    xui_native_doc_selection_fn visit;
+    void* user;
+} doc_accessible_grid_selection;
+
+static int doc_view_accessible_visit_selected_cell(const doc_table_cell_slot* cell, void* user)
+{
+    const doc_accessible_grid_selection* selection = user;
+    const doc_view_data* view = selection->view;
+    if (!doc_view_accessible_cell_selected(&view->table_selection, cell->table,
+        cell->row, cell->column, cell->row_span, cell->column_span))
+        return XUI_OK;
+    const doc_accessible_entry* entry = doc_view_accessible_find(view, cell->cell);
+    if (!entry) return XUI_DOC_ERROR_STALE;
+    return selection->visit(cell->cell, (int)(entry - view->accessible_cache->entries), selection->user);
+}
+
+int xuiInternalDocumentViewAccessibleGridSelection(xui_widget widget, uint64_t table,
+    xui_native_doc_selection_fn visit, void* user)
+{
+    const doc_view_data* view = doc_view_accessible_warm_index(widget);
+    if (!view) return XUI_ERROR_UNSUPPORTED;
+    if (view->desc.bDisableSelection || view->table_selection.iTableId != table)
+        return XUI_OK;
+    doc_accessible_grid_selection selection = {view, visit, user};
+    return doc_table_visit_cells(view->renderer->snapshot->state, table, view->table_selection.iRow,
+        view->table_selection.iRows, doc_view_accessible_visit_selected_cell, &selection);
 }
 
 int xuiInternalDocumentViewAccessibleSummary(xui_widget widget, uint64_t id, int count,

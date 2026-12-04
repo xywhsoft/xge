@@ -517,6 +517,9 @@ typedef struct doc_table_cell_slot {
 int doc_table_locate_cell(const doc_state*, uint64_t cell, doc_table_cell_slot*);
 int doc_table_cell_at(const doc_state*, uint64_t table, uint32_t row, uint32_t column,
     doc_table_cell_slot*);
+typedef int (*doc_table_cell_visit_fn)(const doc_table_cell_slot*, void*);
+int doc_table_visit_cells(const doc_state*, uint64_t table, uint32_t first_row, uint32_t row_count,
+    doc_table_cell_visit_fn, void*);
 int doc_table_expand_selection(doc_state*, uint64_t table, uint32_t* row,
     uint32_t* column, uint32_t* rows, uint32_t* columns);
 int doc_table_can_merge(const doc_state*, uint64_t table, uint32_t row, uint32_t column,

@@ -16,6 +16,22 @@ static HRESULT selection_append(native_node*** items, int* count, int* capacity,
     (*items)[(*count)++] = item;
     return S_OK;
 }
+#if XUI_ENABLE_DOCUMENT_VIEW
+typedef struct native_document_selection {
+    native_node* table;
+    native_node** items;
+    int count, capacity;
+} native_document_selection;
+
+static int selection_append_document_cell(uint64_t id, int index, void* user)
+{
+    native_document_selection* selection = user;
+    native_node* table = selection->table;
+    native_node* item = provider_at(table->bridge, table->widget, id, index);
+    return item && SUCCEEDED(selection_append(&selection->items, &selection->count,
+        &selection->capacity, item)) ? XUI_OK : XUI_ERROR_OUT_OF_MEMORY;
+}
+#endif
 static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
     SAFEARRAY** out)
 {
@@ -89,6 +105,21 @@ static HRESULT STDMETHODCALLTYPE selection_get(ISelectionProvider* p,
             if (FAILED(hr)) return native_end(context, hr);
             nested_table = container.iRole == XUI_ACCESSIBLE_ROLE_TABLE && container.iParentId != 0;
         }
+#if XUI_ENABLE_DOCUMENT_VIEW
+        if (nested_table) {
+            native_document_selection selection = {.table = node};
+            int status = xuiInternalDocumentViewAccessibleGridSelection(node->widget, node->id,
+                selection_append_document_cell, &selection);
+            if (status != XUI_ERROR_UNSUPPORTED) {
+                selected = selection.items;
+                count = selection.count;
+                semantic_count = 0;
+                resolved = true;
+                if (status != XUI_OK)
+                    hr = status == XUI_ERROR_OUT_OF_MEMORY ? E_OUTOFMEMORY : (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+            }
+        }
+#endif
     }
     for (i = 1; SUCCEEDED(hr) && i < semantic_count; i++) {
         xui_accessible_node_t child = {0};
