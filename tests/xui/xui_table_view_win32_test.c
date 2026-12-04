@@ -18,7 +18,7 @@ static xui_table_view_row_t rows[20];
 static HWND window;
 static xui_context ui;
 static xui_widget table;
-static int checks, failures, ran, provider_reentry_only;
+static int checks, failures, ran, provider_reentry_only, removed_column_only;
 
 #define FAIL(expr) do { ++failures; \
 	fprintf(stderr, "TableView Win32 line %d: %s\n", __LINE__, #expr); } while (0)
@@ -218,6 +218,110 @@ static void keyboard_merges(void)
 	OK(xuiTableViewSetSelectedCell(table, 6, 3));
 	expect_key_cell(VK_UP, 0x148, 0, 5, 2);
 	expect_key_cell(VK_END, 0x14f, 1, 19, 3);
+	OK(xuiTableViewSetAdapter(table, NULL, NULL, NULL));
+}
+
+typedef struct activation_t {
+	int count, row, column, mode;
+} activation_t;
+
+typedef struct accessibility_events_t {
+	int selection, focus;
+} accessibility_events_t;
+
+static void record_activation(xui_widget widget, int row, int column, int mode, void* user)
+{
+	activation_t* activation = user;
+	(void)widget;
+	++activation->count;
+	activation->row = row;
+	activation->column = column;
+	activation->mode = mode;
+}
+
+static void record_accessibility(xui_context context, xui_widget widget,
+	const xui_accessibility_event_t* event, void* user)
+{
+	accessibility_events_t* events = user;
+	(void)context;
+	if (widget != table || event->iNodeId != 1) return;
+	if (event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED) ++events->selection;
+	if (event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED) ++events->focus;
+}
+
+static void expect_selection(const char* label, int row, int column,
+	const activation_t* activation, int calls)
+{
+	int actual_row = -2, actual_column = -2;
+	OK(xuiTableViewGetSelectedCell(table, &actual_row, &actual_column));
+	printf("%s: selection=(%d,%d) activations=%d last=(%d,%d)\n", label,
+		actual_row, actual_column, activation->count, activation->row, activation->column);
+	CHECK(actual_row == row && actual_column == column);
+	CHECK(activation->count == calls);
+	CHECK(xuiGetFocusWidget(ui) == table);
+}
+
+static void removed_column_keyboard(void)
+{
+	activation_t activation = {0, -1, -1, -1};
+	accessibility_events_t events = {0};
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	OK(xuiTableViewSetColumns(table, columns, 5));
+	OK(xuiTableViewSetAdapter(table, adapter_rows, keyboard_merge_cell, NULL));
+	OK(xuiTableViewSetSelect(table, record_activation, &activation));
+	OK(xuiSetFocusWidget(ui, table));
+
+	OK(xuiTableViewSetSelectedCell(table, 5, 2));
+	OK(xuiTableViewSetColumns(table, columns, 4));
+	OK(xuiLayout(ui));
+	OK(xuiWidgetGetAccessibleNode(table, 1 + 5 * 4 + 2, &node));
+	CHECK((node.iState & (XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED)) ==
+		(XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED) && node.iColumnCount == 2);
+	key(VK_RETURN, 0x1c);
+	expect_selection("unrelated column removed", 5, 2, &activation, 1);
+	CHECK(activation.row == 5 && activation.column == 2 && activation.mode == XUI_TABLE_VIEW_SELECTION_CELL);
+
+	OK(xuiTableViewSetColumns(table, columns, 5));
+	OK(xuiTableViewSetSelectedCell(table, 19, 3));
+	OK(xuiWidgetGetAccessibleNode(table, 1 + 19 * 5 + 3, &node));
+	CHECK((node.iState & (XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED)) ==
+		(XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED) && node.iColumnCount == 2);
+	OK(xuiUpdate(ui, 0));
+	OK(xuiSetAccessibilityEventCallback(ui, record_accessibility, &events));
+	OK(xuiTableViewSetColumnsCopy(table, columns, 3));
+	OK(xuiUpdate(ui, 0));
+	printf("column removal accessibility invalidations: selection=%d focus=%d\n",
+		events.selection, events.focus);
+	CHECK(events.selection == 1 && events.focus == 1);
+	OK(xuiSetAccessibilityEventCallback(ui, NULL, NULL));
+	expect_selection("selected merge anchor removed", -1, -1, &activation, 1);
+	OK(xuiWidgetGetAccessibleNode(table, 0, &node));
+	CHECK(node.iColumnCount == 3 && (node.iState & XUI_ACCESSIBLE_STATE_FOCUSED));
+	key(VK_RETURN, 0x1c);
+	expect_selection("Enter after removal", -1, -1, &activation, 1);
+	key(VK_SPACE, 0x39);
+	expect_selection("Space after removal", -1, -1, &activation, 1);
+	key(VK_DOWN, 0x150);
+	expect_selection("Down starts a new selection", 0, 0, &activation, 2);
+
+	activation.count = 0;
+	OK(xuiTableViewSetSelectedCell(table, 0, 0));
+	OK(xuiTableViewSetColumns(table, NULL, 0));
+	OK(xuiLayout(ui));
+	key(VK_RETURN, 0x1c);
+	expect_selection("no columns", -1, -1, &activation, 0);
+	CHECK(xuiWidgetGetAccessibleNodeCount(table) == 1);
+	OK(xuiTableViewSetColumns(table, columns, 5));
+	OK(xuiLayout(ui));
+	expect_selection("restoring columns does not restore selection", -1, -1, &activation, 0);
+
+	activation.count = 0;
+	OK(xuiTableViewSetSelectedRow(table, 4));
+	OK(xuiTableViewSetColumns(table, columns, 1));
+	key(VK_RETURN, 0x1c);
+	expect_selection("row selection is independent of removed columns", 4, -1, &activation, 1);
+	CHECK(activation.row == 4 && activation.column == -1 && activation.mode == XUI_TABLE_VIEW_SELECTION_ROW);
+	OK(xuiTableViewSetSelect(table, NULL, NULL));
 	OK(xuiTableViewSetAdapter(table, NULL, NULL, NULL));
 }
 
@@ -456,12 +560,17 @@ static int frame(void* user)
 		keyboard_provider_reentry(root);
 		goto done;
 	}
+	if (removed_column_only) {
+		removed_column_keyboard();
+		goto done;
+	}
 	keyboard();
 	keyboard_edges();
 	keyboard_merges();
 	headers(clip);
 	fractional_rows(&proxy);
 	keyboard_provider_reentry(root);
+	removed_column_keyboard();
 done:
 	if (ui) xuiDestroy(ui);
 	xgeQuit();
@@ -471,8 +580,10 @@ done:
 int main(int argc, char** argv)
 {
 	if (argc > 1) {
-		if (argc != 2 || strcmp(argv[1], "--provider-reentry") != 0) return 2;
-		provider_reentry_only = 1;
+		if (argc != 2) return 2;
+		if (strcmp(argv[1], "--provider-reentry") == 0) provider_reentry_only = 1;
+		else if (strcmp(argv[1], "--removed-column") == 0) removed_column_only = 1;
+		else return 2;
 	}
 	WCHAR name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());

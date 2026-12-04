@@ -4213,7 +4213,9 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
 	xui_table_view_column_t arrNewColumns[XUI_TABLE_VIEW_COLUMN_CAPACITY];
 	xui_table_view_column_t arrOldColumns[XUI_TABLE_VIEW_COLUMN_CAPACITY];
 	int iOldColumnCount;
+	int iOldSelectedRow;
 	int iOldSelectedColumn;
+	int iOldFocusRow;
 	int iOldFocusColumn;
 	int iOldHoverRow;
 	int iOldHoverColumn;
@@ -4261,7 +4263,9 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
 	}
 	memcpy(arrOldColumns, pData->arrColumns, sizeof(arrOldColumns));
 	iOldColumnCount = pData->iColumnCount;
+	iOldSelectedRow = pData->iSelectedRow;
 	iOldSelectedColumn = pData->iSelectedColumn;
+	iOldFocusRow = pData->iFocusRow;
 	iOldFocusColumn = pData->iFocusColumn;
 	iOldHoverRow = pData->iHoverRow;
 	iOldHoverColumn = pData->iHoverColumn;
@@ -4310,8 +4314,11 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
     __xuiTableColumnStorageRelease(previousStorage);
 	memcpy(pData->arrColumns, arrNewColumns, sizeof(arrNewColumns));
 	pData->iColumnCount = iCount;
-	if ( pData->iSelectedColumn >= iCount ) pData->iSelectedColumn = -1;
-	if ( pData->iFocusColumn >= iCount ) pData->iFocusColumn = -1;
+	/* Row selections use column -1 and survive a change to the column count. */
+	bool bSelectionRemoved = pData->iSelectedColumn >= iCount;
+	bool bFocusRemoved = pData->iFocusColumn >= iCount;
+	if ( bSelectionRemoved ) pData->iSelectedRow = pData->iSelectedColumn = -1;
+	if ( bFocusRemoved ) pData->iFocusRow = pData->iFocusColumn = -1;
 	if ( pData->iHoverColumn >= iCount ) { pData->iHoverRow = -1; pData->iHoverColumn = -1; }
 	if ( pData->iSortColumn >= iCount ) { pData->iSortColumn = -1; pData->bSortDescending = 0; }
 	__xuiTableViewInvalidateMerges(pData);
@@ -4336,7 +4343,9 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
         __xuiTableColumnStorageRelease(previousStorage);
 		memcpy(pData->arrColumns, arrOldColumns, sizeof(arrOldColumns));
 		pData->iColumnCount = iOldColumnCount;
+		pData->iSelectedRow = iOldSelectedRow;
 		pData->iSelectedColumn = iOldSelectedColumn;
+		pData->iFocusRow = iOldFocusRow;
 		pData->iFocusColumn = iOldFocusColumn;
 		pData->iHoverRow = iOldHoverRow;
 		pData->iHoverColumn = iOldHoverColumn;
@@ -4348,6 +4357,12 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
 		if ( setup != NULL ) (void)xuiScrollFrameSetOffset(pData->pFrame, oldOffsetX, oldOffsetY);
 		xrtSetErrorTake(first);
 		return iRet;
+	}
+	/* Cell IDs use the column count as their stride; do not track the removed
+	 * cell against the new grid. Invalidate selection at the table instead. */
+	if ( __xuiTableViewWidgetAlive(pWidget, pData) ) {
+		if ( bSelectionRemoved ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+		if ( bFocusRemoved ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	}
     __xuiTableColumnStorageRelease(oldStorage);
 	return iRet;
