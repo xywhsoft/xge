@@ -1,18 +1,20 @@
 #include "xge.h"
 #include "xui.h"
+#include "xui_document_ui.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 enum { WIDTH = 420, HEIGHT = 280, ROWS = 4096, TAIL = ROWS - 1 };
 static const char* font_path;
 static int ran, setup_failures, failures;
 
 typedef struct {
-	int selects, rendered, last_rendered;
+	int selects, last_selected, rendered, last_rendered;
 } events_t;
 
 #define OK(expr) ((expr) == XUI_OK)
@@ -34,21 +36,21 @@ static int pump(xui_context context)
 		OK(xuiDispatchPendingEvents(context));
 }
 
+static int native_key(HWND window, xui_context context, WPARAM key, LPARAM data)
+{
+	SendMessageW(window, WM_KEYDOWN, key, data);
+	SendMessageW(window, WM_KEYUP, key, data | 0xc0000000u);
+	return pump(context);
+}
+
 static int end_key(HWND window, xui_context context)
 {
-	const LPARAM data = 0x014f0001;
-	SendMessageW(window, WM_KEYDOWN, VK_END, data);
-	SendMessageW(window, WM_KEYUP, VK_END, data | 0xc0000000u);
-	return pump(context);
+	return native_key(window, context, VK_END, 0x014f0001);
 }
 
 static int page_key(HWND window, xui_context context, int down)
 {
-	const WPARAM key = down ? VK_NEXT : VK_PRIOR;
-	const LPARAM data = down ? 0x01510001 : 0x01490001;
-	SendMessageW(window, WM_KEYDOWN, key, data);
-	SendMessageW(window, WM_KEYUP, key, data | 0xc0000000u);
-	return pump(context);
+	return native_key(window, context, down ? VK_NEXT : VK_PRIOR, down ? 0x01510001 : 0x01490001);
 }
 
 static float end_offset(xui_widget list, xui_message_list_metrics_t metrics)
@@ -66,7 +68,11 @@ static uint64_t row_id(xui_widget list, int index)
 static void on_event(xui_widget list, const xui_message_list_event_t* event, void* user)
 {
 	(void)list;
-	if (event->iEvent == XUI_MESSAGE_EVENT_SELECT) ++((events_t*)user)->selects;
+	if (event->iEvent == XUI_MESSAGE_EVENT_SELECT) {
+		events_t* events = user;
+		++events->selects;
+		events->last_selected = event->iIndex;
+	}
 }
 
 static int on_render(xui_widget list, int index, const xui_message_node_t* node,
@@ -77,6 +83,125 @@ static int on_render(xui_widget list, int index, const xui_message_node_t* node,
 	++events->rendered;
 	events->last_rendered = index;
 	return 1;
+}
+
+typedef struct {
+	xui_widget list;
+	int calls, status;
+} arrange_t;
+
+static int replace_on_arrange(xui_widget widget, xui_rect_t rect, void* user)
+{
+	arrange_t* state = user;
+	const xui_message_node_t replacement = {.iSize = sizeof(replacement),
+		.iType = XUI_MESSAGE_NODE_OTHER, .sText = "Replacement"};
+	(void)widget; (void)rect;
+	if (++state->calls != 1) return XUI_OK;
+	state->status = xuiMessageListSetNodes(state->list, &replacement, 1);
+	return state->status;
+}
+
+static int make_scroll_host(xui_widget parent, xui_rect_t rect, xui_widget* host)
+{
+	return OK(xuiScrollViewCreate(xuiWidgetGetContext(parent), host, NULL)) &&
+		OK(xuiWidgetAddChild(parent, *host)) && OK(xuiWidgetSetRect(*host, rect)) &&
+		OK(xuiScrollViewSetContentSize(*host, 380, 320));
+}
+
+static void nested_mixed_keys(HWND window, xui_context context, xui_widget root)
+{
+	const xui_message_node_t rows[] = {
+		{.iSize = sizeof(rows[0]), .iType = XUI_MESSAGE_NODE_OTHER, .sId = "rich"},
+		{.iSize = sizeof(rows[0]), .iType = XUI_MESSAGE_NODE_OTHER, .sId = "plain", .sText = "Plain body"},
+	};
+	const xui_doc_desc_t doc_desc = {.iSize = sizeof(doc_desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
+	const xui_accessible_selection_t range = {.iSize = sizeof(range), .iAnchor = 0, .iCaret = 8};
+	xui_document document = NULL;
+	xui_widget outer = NULL, inner = NULL, list = NULL;
+	xui_accessible_node_t nodes[2] = {{.iSize = sizeof(nodes[0])}, {.iSize = sizeof(nodes[0])}};
+	int ordinals[2], found = 0;
+	events_t events = {0};
+	arrange_t arrange = {0};
+	float start_inner_x, start_inner_y, start_outer_x, start_outer_y, inner_x, inner_y, outer_x, outer_y;
+	char selected[32];
+	REQUIRE(make_scroll_host(root, (xui_rect_t){20, 20, 300, 96}, &outer) &&
+		make_scroll_host(xuiScrollViewGetContentWidget(outer), (xui_rect_t){0, 100, 270, 116}, &inner) &&
+		OK(xuiMessageListCreate(context, &list, NULL)) &&
+		OK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(inner), list)) &&
+		OK(xuiWidgetSetRect(list, (xui_rect_t){10, 100, 238, 180})) &&
+		OK(xuiMessageListSetNodes(list, rows, 2)) && OK(xuiDocumentCreate(&doc_desc, &document)) &&
+		OK(xuiDocumentLoadMarkdown(document, "Document body\n", 14)) &&
+		OK(xuiMessageListSetNodeDocument(list, "rich", &(xui_message_document_desc_t){
+			.iSize = sizeof(xui_message_document_desc_t), .pDocument = document})) &&
+		OK(xuiMessageListSetEvent(list, on_event, &events)) && OK(xuiLayout(context)) && pump(context));
+	for (int i = 1, count = xuiWidgetGetAccessibleNodeCountChecked(list); i < count; ++i) {
+		xui_accessible_node_t node = {.iSize = sizeof(node)};
+		REQUIRE(OK(xuiWidgetGetAccessibleNode(list, i, &node)));
+		if (node.iRole != XUI_ACCESSIBLE_ROLE_LIST_ITEM || node.iParentId != 1) continue;
+		REQUIRE(found < 2);
+		ordinals[found] = i;
+		nodes[found++] = node;
+	}
+	REQUIRE(found == 2 && nodes[0].iId && nodes[1].iId &&
+		OK(xuiWidgetPerformAccessibleAction(list, nodes[0].iId, XUI_ACCESSIBLE_ACTION_SET_SELECTION, &range)) &&
+		xuiMessageListGetSelectedText(list, selected, sizeof(selected)) == 9 && !strcmp(selected, "Document"));
+	for (int key = 0; key < 3; ++key) {
+		const int down = key != 0;
+		const WPARAM vk = key == 2 ? VK_END : down ? VK_DOWN : VK_UP;
+		const LPARAM scan = key == 2 ? 0x014f0001 : down ? 0x01500001 : 0x01480001;
+		const int start = 1 - down, target = down;
+		const int direction = down ? 1 : -1;
+		const xui_rect_t row = xuiMessageListGetNodeRect(list, target);
+		xui_accessible_node_t before = {.iSize = sizeof(before)}, after = {.iSize = sizeof(after)};
+		REQUIRE(OK(xuiScrollViewSetOffset(inner, 7, down ? 0 : 320)) &&
+			OK(xuiScrollViewSetOffset(outer, 5, down ? 0 : 320)) &&
+			OK(xuiWidgetPerformAccessibleAction(list, nodes[start].iId, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL)) &&
+			OK(xuiScrollViewGetOffset(inner, &inner_x, &inner_y)) &&
+			OK(xuiScrollViewSetOffset(inner, 46, inner_y)) &&
+			(!down || OK(xuiScrollViewSetOffset(outer, 5, 114))) &&
+			OK(xuiMessageListSetSelected(list, start)) && OK(xuiSetFocusWidget(context, list)) && pump(context) &&
+			OK(xuiScrollViewGetOffset(inner, &start_inner_x, &start_inner_y)) &&
+			OK(xuiScrollViewGetOffset(outer, &start_outer_x, &start_outer_y)) &&
+			OK(xuiWidgetGetAccessibleNode(list, ordinals[target], &before)) && before.tBounds.fH < row.fH);
+		const int selects = events.selects;
+		REQUIRE(native_key(window, context, vk, scan) &&
+			OK(xuiWidgetGetAccessibleNode(list, ordinals[target], &after)) &&
+			OK(xuiScrollViewGetOffset(inner, &inner_x, &inner_y)) && OK(xuiScrollViewGetOffset(outer, &outer_x, &outer_y)));
+		printf("nested mixed %s: visible %d -> %d/%d px, inner %.0f -> %.0f, outer %.0f -> %.0f\n",
+			key == 2 ? "End to plain" : down ? "Down to plain" : "Up to document", before.tBounds.fH, after.tBounds.fH, (int)row.fH,
+			start_inner_y, inner_y, start_outer_y, outer_y);
+		CHECK(after.tBounds.fH == row.fH && !(after.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN));
+		CHECK((outer_y - start_outer_y) * direction > 0 && (down ? inner_y > start_inner_y : inner_y == start_inner_y));
+		CHECK(inner_x == start_inner_x && outer_x == start_outer_x);
+		if (down) CHECK(after.tBounds.fW > 0 && after.tBounds.fW < row.fW);
+		CHECK(after.iId == nodes[target].iId && (after.iState & XUI_ACCESSIBLE_STATE_SELECTED) &&
+			xuiMessageListGetSelected(list) == target && xuiGetFocusWidget(context) == list &&
+			events.selects == selects + 1 && events.last_selected == target);
+		CHECK(xuiMessageListGetSelectedText(list, selected, sizeof(selected)) == 9 && !strcmp(selected, "Document"));
+		REQUIRE(native_key(window, context, vk, scan));
+		float repeat_x, repeat_y;
+		CHECK(OK(xuiScrollViewGetOffset(inner, &repeat_x, &repeat_y)) && repeat_x == inner_x && repeat_y == inner_y);
+		CHECK(OK(xuiScrollViewGetOffset(outer, &repeat_x, &repeat_y)) && repeat_x == outer_x && repeat_y == outer_y &&
+			events.selects == selects + 1);
+	}
+	REQUIRE(OK(xuiScrollViewSetOffset(inner, 0, 0)) && OK(xuiScrollViewSetOffset(outer, 0, 0)) &&
+		OK(xuiWidgetPerformAccessibleAction(list, nodes[0].iId, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL)) &&
+		OK(xuiScrollViewSetOffset(outer, 0, 114)) &&
+		OK(xuiMessageListSetSelected(list, 0)) && OK(xuiScrollViewGetOffset(outer, &start_outer_x, &start_outer_y)));
+	const int selects = events.selects;
+	arrange.list = list;
+	REQUIRE(OK(xuiWidgetSetLayoutCompleteCallback(list, replace_on_arrange, &arrange)));
+	/* Inject and dispatch before a separate layout pass can run the callback. */
+	REQUIRE(native_key(window, context, VK_DOWN, 0x01500001));
+	REQUIRE(OK(xuiScrollViewGetOffset(outer, &outer_x, &outer_y)));
+	printf("nested layout reentry: callback=%d status=%d, selected=%d, select events=%d, outer %.0f -> %.0f\n",
+		arrange.calls, arrange.status, xuiMessageListGetSelected(list), events.selects - selects, start_outer_y, outer_y);
+	CHECK(arrange.calls > 0 && OK(arrange.status) && xuiMessageListGetNodeCount(list) == 1);
+	CHECK(xuiMessageListGetSelected(list) == -1 && events.selects == selects && outer_y == start_outer_y);
+cleanup:
+	if (list) (void)xuiWidgetSetLayoutCompleteCallback(list, NULL, NULL);
+	if (outer) (void)xuiWidgetDestroy(outer);
+	if (document) xuiDocumentRelease(document);
 }
 
 static int frame(void* user)
@@ -195,6 +320,7 @@ static int frame(void* user)
 		CHECK(OK(xuiWidgetGetAccessibleNode(list, target_row + 1, &node)) &&
 			(node.iState & XUI_ACCESSIBLE_STATE_SELECTED) && !(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN));
 	}
+	nested_mixed_keys(window, context, root);
 cleanup:
 	if (target) proxy.surfaceDestroy(&proxy, target);
 	if (context && !OK(xuiDestroyChecked(context))) ++setup_failures;

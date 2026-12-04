@@ -2633,11 +2633,19 @@ static float __xuiMessageRevealAxis(float fScroll, float fStart, float fLength, 
 }
 #endif
 
-static int __xuiMessageAccessibleReveal(xui_widget pWidget, xui_message_list_data_t* pData, xui_doc_rect_t tTarget)
+enum xui_message_reveal_mode {
+	XUI_MESSAGE_REVEAL_ACCESSIBLE,
+	XUI_MESSAGE_REVEAL_KEYBOARD,
+	XUI_MESSAGE_REVEAL_KEYBOARD_END
+};
+
+static int __xuiMessageReveal(xui_widget pWidget, xui_message_list_data_t* pData,
+	xui_doc_rect_t tTarget, enum xui_message_reveal_mode eMode)
 {
 	float fOffsetY;
 #if XUI_ENABLE_SCROLL_VIEW
 	xui_context pContext = xuiWidgetGetContext(pWidget);
+	const int bKeyboard = eMode != XUI_MESSAGE_REVEAL_ACCESSIBLE;
 	xui_widget_type pScrollType = xuiWidgetFindType(pContext, "scrollview");
 	xui_widget pHost = __xuiMessageScrollParent(pWidget, pScrollType);
 	if ( pHost != NULL ) {
@@ -2648,19 +2656,22 @@ static int __xuiMessageAccessibleReveal(xui_widget pWidget, xui_message_list_dat
 		xui_rect_t tRect = __xuiMessageRevealWorldRect(tContent, tTarget, pData->fScrollY);
 		xui_rect_t tClip;
 		int iChange = pData->iChangeCount;
+		int iSelect = pData->iSelectCount;
+		xui_widget pFocus = bKeyboard ? xuiGetFocusWidget(pContext) : NULL;
 		int iRet;
 		/* A short outer viewport can already sit entirely within a large target. */
 		if ( tVisible.fW > 0 && tVisible.fH > 0 && tRect.fW > 0 && tRect.fH > 0 &&
-		     __xuiMessageRevealAxis(0, tRect.fX, tRect.fW, tVisible.fX, tVisible.fW) == 0 &&
+		     (bKeyboard || __xuiMessageRevealAxis(0, tRect.fX, tRect.fW, tVisible.fX, tVisible.fW) == 0) &&
 		     __xuiMessageRevealAxis(0, tRect.fY, tRect.fH, tVisible.fY, tVisible.fH) == 0 ) return XUI_OK;
 		tClip = __xuiMessageClipBeforeScroll(pWidget, xuiScrollViewGetContentWidget(pHost), tContent);
 		if ( tClip.fW <= 0 || tClip.fH <= 0 ) return XUI_OK;
-		fOffsetY = __xuiMessageRevealOffset(pData->fScrollY,
-			(float)tTarget.y + tContent.fY - tClip.fY,
-			(float)(tTarget.y + tTarget.height) + tContent.fY - (tClip.fY + tClip.fH));
+		fOffsetY = eMode == XUI_MESSAGE_REVEAL_KEYBOARD_END ? pData->fScrollY :
+			__xuiMessageRevealOffset(pData->fScrollY, (float)tTarget.y + tContent.fY - tClip.fY,
+				(float)(tTarget.y + tTarget.height) + tContent.fY - (tClip.fY + tClip.fH));
 		iRet = fOffsetY == pData->fScrollY ? XUI_OK : xuiMessageListSetScroll(pWidget, fOffsetY);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiMessageListAlive(pContext, pWidget, pData) || pData->iChangeCount != iChange )
+		if ( !__xuiMessageListAlive(pContext, pWidget, pData) || pData->iChangeCount != iChange ||
+		     (bKeyboard && (pData->iSelectCount != iSelect || xuiGetFocusWidget(pContext) != pFocus)) )
 			return XUI_ERROR_BUSY;
 		fOffsetY = pData->fScrollY;
 		while ( pHost != NULL ) {
@@ -2686,7 +2697,7 @@ static int __xuiMessageAccessibleReveal(xui_widget pWidget, xui_message_list_dat
 			if ( tRect.fW <= 0 || tRect.fH <= 0 || tVisible.fW <= 0 || tVisible.fH <= 0 ) return XUI_OK;
 			iRet = xuiScrollViewGetOffset(pHost, &fX, &fY);
 			if ( iRet != XUI_OK ) return iRet;
-			fNewX = __xuiMessageRevealAxis(fX, tRect.fX, tRect.fW, tVisible.fX, tVisible.fW);
+			fNewX = bKeyboard ? fX : __xuiMessageRevealAxis(fX, tRect.fX, tRect.fW, tVisible.fX, tVisible.fW);
 			fNewY = __xuiMessageRevealAxis(fY, tRect.fY, tRect.fH, tVisible.fY, tVisible.fH);
 			if ( fNewX != fX || fNewY != fY ) {
 				iRet = xuiScrollViewSetOffset(pHost, fNewX, fNewY);
@@ -2694,6 +2705,7 @@ static int __xuiMessageAccessibleReveal(xui_widget pWidget, xui_message_list_dat
 				/* ScrollView may call application code before returning. */
 				if ( !__xuiMessageListAlive(pContext, pWidget, pData) ||
 				     pData->iChangeCount != iChange || pData->fScrollY != fOffsetY ||
+				     (bKeyboard && (pData->iSelectCount != iSelect || xuiGetFocusWidget(pContext) != pFocus)) ||
 				     !xuiInternalAccessibilityCanAct(pWidget) || !__xuiMessageInside(pWidget, pSpace) )
 					return XUI_ERROR_BUSY;
 				tClip = xuiWidgetGetContentRect(pWidget);
@@ -2705,6 +2717,7 @@ static int __xuiMessageAccessibleReveal(xui_widget pWidget, xui_message_list_dat
 		return XUI_OK;
 	}
 #endif
+	if ( eMode == XUI_MESSAGE_REVEAL_KEYBOARD_END ) return XUI_OK;
 	fOffsetY = __xuiMessageScrollOffsetToReveal(pWidget, pData->fScrollY, (float)tTarget.y, (float)tTarget.height);
 	return fOffsetY == pData->fScrollY ? XUI_OK : xuiMessageListSetScroll(pWidget, fOffsetY);
 }
@@ -2745,7 +2758,7 @@ static int __xuiMessageAccessibleDocumentAction(xui_widget pWidget,
 		if ( iRet != XUI_OK ) return iRet;
 		tRect.x += pMessage->tTextRect.fX;
 		tRect.y += pMessage->tTextRect.fY;
-		return __xuiMessageAccessibleReveal(pWidget, pData, tRect);
+		return __xuiMessageReveal(pWidget, pData, tRect, XUI_MESSAGE_REVEAL_ACCESSIBLE);
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_TOGGLE &&
 	     pNode->kind == XUI_DOC_LIST_ITEM && (pNode->attrs->iFlags & XUI_DOC_TASK) &&
@@ -3039,8 +3052,8 @@ static int __xuiMessageAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		iRet = __xuiMessageLayoutNodes(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		tRect = pData->arrNodes[i].tNodeRect;
-		return __xuiMessageAccessibleReveal(pWidget, pData,
-			(xui_doc_rect_t){tRect.fX, tRect.fY, tRect.fW, tRect.fH});
+		return __xuiMessageReveal(pWidget, pData,
+			(xui_doc_rect_t){tRect.fX, tRect.fY, tRect.fW, tRect.fH}, XUI_MESSAGE_REVEAL_ACCESSIBLE);
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SET_SELECTION ) {
 		const xui_accessible_selection_t* pSelection = (const xui_accessible_selection_t*)pPayload;
@@ -3762,23 +3775,32 @@ static int __xuiMessageBeginPointerCapture(xui_widget pWidget,
 static int __xuiMessageKeyboardSelect(xui_widget pWidget,
 	xui_message_list_data_t* pData, int iTarget, const xui_event_t* pEvent)
 {
-	int iOldSelected;
-	int iRet;
 	if ( pData == NULL || iTarget < 0 || iTarget >= pData->iNodeCount )
 		return XUI_OK;
-	iOldSelected = pData->iSelected;
+	if ( pData->bRendering ) return XUI_ERROR_BUSY;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	xui_widget pFocus = xuiGetFocusWidget(pContext);
+	const int iChange = pData->iChangeCount, iSelect = pData->iSelectCount;
+	const int iOldSelected = pData->iSelected;
+	const int bEnd = pEvent->iKey == XUI_KEY_END;
+	/* End must reach the append-follow boundary, not just reveal the last row. */
+	int iRet = bEnd ? xuiMessageListScrollToEnd(pWidget) : __xuiMessageLayoutNodes(pWidget, pData);
+	if ( !__xuiMessageListAlive(pContext, pWidget, pData) || pData->iChangeCount != iChange ||
+	     pData->iSelectCount != iSelect || xuiGetFocusWidget(pContext) != pFocus )
+		return XUI_EVENT_DISPATCH_STOP;
+	if ( iRet != XUI_OK ) return iRet;
+	xui_rect_t tRect = pData->arrNodes[iTarget].tNodeRect;
+	iRet = __xuiMessageReveal(pWidget, pData, (xui_doc_rect_t){tRect.fX, tRect.fY, tRect.fW, tRect.fH},
+		bEnd ? XUI_MESSAGE_REVEAL_KEYBOARD_END : XUI_MESSAGE_REVEAL_KEYBOARD);
+	/* Scrolling an ancestor can replace the rows or supersede this key's selection. */
+	if ( !__xuiMessageListAlive(pContext, pWidget, pData) || pData->iChangeCount != iChange ||
+	     pData->iSelectCount != iSelect || xuiGetFocusWidget(pContext) != pFocus )
+		return XUI_EVENT_DISPATCH_STOP;
+	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiMessageListSetSelected(pWidget, iTarget);
 	if ( iRet != XUI_OK ) return iRet;
-	/* End must reach the append-follow boundary, not just reveal the last row. */
-	iRet = pEvent->iKey == XUI_KEY_END ? xuiMessageListScrollToEnd(pWidget) :
-		xuiMessageListEnsureVisible(pWidget, iTarget);
-	if ( iRet != XUI_OK ) {
-		(void)xuiMessageListSetSelected(pWidget, iOldSelected);
-		return iRet;
-	}
-	if ( iOldSelected != iTarget &&
-	     !__xuiMessageNotify(pWidget, pData, XUI_MESSAGE_EVENT_SELECT, iTarget, pEvent) )
-		return XUI_EVENT_DISPATCH_STOP;
+	if ( iOldSelected != iTarget )
+		(void)__xuiMessageNotify(pWidget, pData, XUI_MESSAGE_EVENT_SELECT, iTarget, pEvent);
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
