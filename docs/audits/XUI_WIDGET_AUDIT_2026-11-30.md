@@ -1969,3 +1969,19 @@ Windows 集成矩阵首轮 **332/335**；中断前已有 305 条完整记录，�
 Windows 组合版从 `60862f53` 重编三个生产单元（DLL SHA-256 `B1CFADE3B6BD6E03C16F86B0272BBBA09DD211FDE36A2ED5761E4A8D8C2EEEC7`），6,576 个命名导出及序号不变。定向矩阵 **41/42**，三个新增回归和 Terminal 原生选区、滚轮与 UIA、CodeEdit 原生软折行按键与命中、ComboBox 弹层和 Menu 原生项状态均过。例外为既有 MenuBar 默认原生通知用例：保持同一 EXE、原断言和时限，上一批 DLL 与本批 DLL 串行各 **0/3**，均在几何成功后、首个焦点结果前由宿主报告客户端超时；保留未通过，未确定根因。Ubuntu/WSL 默认发布库重编三个单元，三个新增模型回归通过。Menu 单元通过 `UI_MIN` 及关闭 ComboBox 和相关依赖控件的裁剪编译。未运行本批的全量 Windows 矩阵。
 
 完整控件级验收仍为 **48/66**。新增证据未覆盖 CodeEdit 原生文本范围、Terminal 持续输出时的原生读取成本及系统剪贴板，也没有关闭 Menu 的批量结构更新／回调重入验收缺口。
+
+## 第一百二十八批：表格隐藏合并项、消息跨行拖选与菜单栏
+
+子智能体独立检查 TableView 与 MessageList；主线检查 MenuBar、原生焦点通知和集成。Windows 对照为第 127 批发布 DLL（SHA-256 `B1CFADE3B6BD6E03C16F86B0272BBBA09DD211FDE36A2ED5761E4A8D8C2EEEC7`）。
+
+| 控件 | 缺陷或改进 | 验证证据 |
+| --- | --- | --- |
+| TableView | 合并锚点列隐藏时，正文绘制跳过该单元格，命中也应当跳过。点未绘制的覆盖位置不改当前选择，不误报激活；原生 `Grid.GetItem` 仍可按逻辑坐标取得原锚点。 `5b813d44` | [合并交互探针](../../tests/xui/build_table_view_merged_interaction_test.bat) 同一 EXE 在模型和原生 UIA 两个入口对照各三轮，均为旧版每轮 8 项失败 → 候选 0。隐藏后点空白保留键盘回退的 `(1,3)`，随后 Enter 激活 `(1,3)`；重新显示后能点回 `(1,1)`。隐藏锚点仍为同一离屏逻辑节点。严格像素产物两版字节一致，暖态屏幕点及 Grid 单次最大读取仍为 5 和 3。既有隐藏列 UIA 测试用原入口串行复测两版均过；额外私有桌面试验在两版超时，不判为产品差异。 |
+| MessageList | 增加拖选横跨两个富文本消息时，在捕获期间缩窄或放宽后直接松手的回归，覆盖夹有和不夹普通消息。未发现需要改动的生产行为。 `1bfda762` | [跨消息重排](../../tests/xui/xui_message_document_test.c) 的 `--cross-row-reflow` 在基线和集成版均通过四种布局及拖选方向。相同指针坐标处，缩窄时用于释放的偏移从旧几何的 159 变为 5，放宽时从 74 变为 118；选区、复制字节、两行高亮和释放捕获均符合预期。临时负对照故意保留旧偏移 159，测试会拒绝。这里只验证代理记录的绘制，不是原生窗口 resize、最终屏幕像素或 UIA 选区事件。 |
+| MenuBar | 批量修改启用状态或助记键时，只要标题身份及顺序不变，就复用现有标题矩形和测量；状态发布、热键、无障碍通知及会话行为不改。 `2bfca348` | 同一 [菜单栏模型回归](../../tests/xui/xui_menubar_test.c) 的 16 次更新从 **48 次标题测量到 0 次**，每次确认助记键、启用状态、矩形及无障碍身份。六个伴随调用通过，含字体、像素和 Win32 键盘导航。 |
+
+MenuBar 的[原生焦点入口](../../tests/xui/build_menubar_win32_accessibility_test.bat) 增加 `--focus` 和注册阶段计时，原默认路径的焦点断言以及 20 秒宿主上限均保留。诊断版使用相同 DLL 和 EXE 交错运行，默认和独立模式各 **3/4**；各一次在 Windows 系统级 `AddFocusChangedEventHandler` 返回前超时。成功轮次的注册耗时约 47 ms 至 15.1 s；另一次前置追踪测得约 16.3 s，另有一次注册返回后上下文菜单和菜单栏的焦点状态正确但均未收事件。最终定向复测的默认、独立焦点、快捷键和标题矩形模式在两版均通过。独立进程只能隔离诊断，不能消除全局注册波动，也不能证明漏报已修复。[Microsoft 焦点订阅说明](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation-addfocuschangedeventhandler)。 `66a46ff6`
+
+Windows 组合版从 `5b813d44` 重编 MenuBar 与 TableView（DLL SHA-256 `5206F38CF2557E7D090D37171A4E4E314545CDF8A347696025AC73A9143835F1`），6,576 个命名导出及序号不变。定向矩阵首轮 **41/42**；唯一失败的消息存盘用例需要运行目录中的 `build`，补齐目录后保持同一 EXE 和断言，旧版及候选版各 3/3，复核汇总 **42/42**。Ubuntu/WSL 默认发布库重编两个单元、复用 144 个；TableView 模型、上下文锚点、MenuBar 模型和 MessageList 跨行重排通过，未做 Linux 原生无障碍验证，也未运行本批 Windows 全矩阵。
+
+完整控件级验收仍为 **48/66**。TableView 的远端冷合并索引成本、活动锚点重排的交互与原生事件，MessageList 的原生重排及密集冷态成本，以及 MenuBar 的系统级焦点通知稳定性仍须专项核查。
