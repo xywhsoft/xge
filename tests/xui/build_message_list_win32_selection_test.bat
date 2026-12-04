@@ -25,4 +25,6 @@ if errorlevel 1 exit /b 1
 "%TEST%" --document-grid
 if errorlevel 1 exit /b 1
 "%TEST%" --dense-grid
+if errorlevel 1 exit /b 1
+"%TEST%" --row-events
 exit /b %errorlevel%

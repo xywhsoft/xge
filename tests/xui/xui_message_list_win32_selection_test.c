@@ -15,8 +15,9 @@ enum { WIDTH = 360, HEIGHT = 240, ROWS = 24, LARGE_ROWS = 4096, DENSE_GRID_ROWS 
 enum { LIST_TOP = 20, LIST_HEIGHT = 220, CLIP_TOP = 88, CLIP_HEIGHT = 90, REVEAL_ROW = 2 };
 enum { COMMAND = WM_APP + 1 };
 enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND, DISABLE, ENABLE,
-	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL, PREPARE_NESTED, REPLACE_DOCUMENT, REPLACE_MERGED };
-enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID };
+	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL, PREPARE_NESTED, REPLACE_DOCUMENT, REPLACE_MERGED,
+	UPDATE, SELECT_FIRST, POINTER_FIRST, ROUND_TRIP_ROWS };
+enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID, ROW_EVENTS };
 
 static xui_context context;
 static xui_widget list, clip_host;
@@ -135,6 +136,26 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 	case REPLACE_MERGED:
 		set_merged_document();
 		return XUI_OK;
+	case UPDATE:
+		return xuiUpdate(context, 0.0f);
+	case SELECT_FIRST:
+		return xuiMessageListSetSelected(list, 0);
+	case POINTER_FIRST: {
+		OK(xuiMessageListSetScroll(list, 0));
+		xui_rect_t row = xuiMessageListGetNodeRect(list, 0);
+		xui_rect_t world = xuiWidgetGetWorldRect(list), content = xuiWidgetGetContentRect(list);
+		const int x = (int)(world.fX + content.fX + row.fX + 5);
+		const int y = (int)(world.fY + content.fY + row.fY + row.fH / 2);
+		REQUIRE(xuiMessageListGetNodeAt(list, x, y) == 0);
+		OK(xuiInputPointerDown(context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+		OK(xuiDispatchPendingEvents(context));
+		OK(xuiInputPointerUp(context, x, y, XUI_POINTER_BUTTON_LEFT, 0));
+		OK(xuiDispatchPendingEvents(context));
+		return xuiMessageListGetSelected(list) == 0 ? XUI_OK : XUI_ERROR_INVALID_STATE;
+	}
+	case ROUND_TRIP_ROWS:
+		OK(xuiMessageListSetSelected(list, row_count - 1));
+		return xuiMessageListSetSelected(list, 0);
 #if XUI_ENABLE_SCROLL_VIEW
 	case PREPARE_NESTED:
 		OK(xuiScrollViewSetOffset(outer, 0, arg ? 480 : 0));
@@ -600,6 +621,89 @@ static void check_dense_grid(HWND window, IUIAutomation* client, IUIAutomationEl
 	IUIAutomationTreeWalker_Release(walker);
 }
 
+enum { LIST_INVALIDATED, FIRST_SELECTED, TAIL_SELECTED, FIRST_REMOVED, TAIL_REMOVED, OTHER_EVENT, EVENT_COUNT };
+static LONG row_events[EVENT_COUNT];
+static LONG row_event_refs = 1;
+static ULONG STDMETHODCALLTYPE events_add_ref(IUIAutomationEventHandler* handler)
+{ (void)handler; return (ULONG)InterlockedIncrement(&row_event_refs); }
+static ULONG STDMETHODCALLTYPE events_release(IUIAutomationEventHandler* handler)
+{ (void)handler; return (ULONG)InterlockedDecrement(&row_event_refs); }
+static HRESULT STDMETHODCALLTYPE events_query(IUIAutomationEventHandler* handler, REFIID iid, void** out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationEventHandler)) return E_NOINTERFACE;
+	events_add_ref(handler);
+	*out = handler;
+	return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE events_receive(IUIAutomationEventHandler* handler, IUIAutomationElement* sender, EVENTID id)
+{
+	(void)handler;
+	BSTR name = NULL;
+	int index = OTHER_EVENT;
+	if (sender && SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name) {
+		if (id == UIA_Selection_InvalidatedEventId && !wcscmp(name, L"Message selection")) index = LIST_INVALIDATED;
+		if (id == UIA_SelectionItem_ElementSelectedEventId) {
+			if (!wcscmp(name, L"Plain message")) index = FIRST_SELECTED;
+			if (!wcscmp(name, L"Tail message")) index = TAIL_SELECTED;
+		}
+		if (id == UIA_SelectionItem_ElementRemovedFromSelectionEventId) {
+			if (!wcscmp(name, L"Plain message")) index = FIRST_REMOVED;
+			if (!wcscmp(name, L"Tail message")) index = TAIL_REMOVED;
+		}
+	}
+	SysFreeString(name);
+	InterlockedIncrement(&row_events[index]);
+	return S_OK;
+}
+static IUIAutomationEventHandlerVtbl events_vtbl = {events_query, events_add_ref, events_release, events_receive};
+static IUIAutomationEventHandler row_event_sink = {&events_vtbl};
+
+static void check_row_events(HWND window, IUIAutomation* client, IUIAutomationElement* view)
+{
+	static const EVENTID ids[] = {UIA_Selection_InvalidatedEventId, UIA_SelectionItem_ElementSelectedEventId,
+		UIA_SelectionItem_ElementRemovedFromSelectionEventId};
+	const struct { const char* name; int command; int item; int invalidated; } steps[] = {
+		{"first", SELECT_FIRST, FIRST_SELECTED, 1}, {"tail via UIA", -1, TAIL_SELECTED, 1},
+		{"clear tail", NO_ROW, TAIL_REMOVED, 1}, {"pointer first", POINTER_FIRST, FIRST_SELECTED, 1},
+		{"same row", SELECT_FIRST, -1, 0}, {"coalesced round trip", ROUND_TRIP_ROWS, -1, 1},
+		{"clear first", NO_ROW, FIRST_REMOVED, 1}
+	};
+	IUIAutomationCacheRequest* cache = NULL;
+	IUIAutomationElement* tail = find_named(client, view, L"Tail message");
+	IUIAutomationSelectionItemPattern* tail_item = selection_item(tail);
+	HR(IUIAutomation_CreateCacheRequest(client, &cache));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
+	OK(SendMessageW(window, COMMAND, UPDATE, 0));
+	for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i)
+		HR(IUIAutomation_AddAutomationEventHandler(client, ids[i], view,
+			(i == 0 ? TreeScope_Element : TreeScope_Descendants), cache, &row_event_sink));
+	for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); ++i) {
+		LONG before[EVENT_COUNT], delta[EVENT_COUNT];
+		for (int j = 0; j < EVENT_COUNT; ++j) before[j] = InterlockedCompareExchange(&row_events[j], 0, 0);
+		if (steps[i].command < 0) HR(IUIAutomationSelectionItemPattern_Select(tail_item));
+		else OK(SendMessageW(window, COMMAND, steps[i].command, 0));
+		OK(SendMessageW(window, COMMAND, UPDATE, 0));
+		ULONGLONG started = GetTickCount64();
+		while (steps[i].invalidated && GetTickCount64() - started < 1300 &&
+		       (InterlockedCompareExchange(&row_events[LIST_INVALIDATED], 0, 0) == before[LIST_INVALIDATED] ||
+		       (steps[i].item >= 0 && InterlockedCompareExchange(&row_events[steps[i].item], 0, 0) == before[steps[i].item])))
+			Sleep(10);
+		Sleep(100);
+		for (int j = 0; j < EVENT_COUNT; ++j) delta[j] = InterlockedCompareExchange(&row_events[j], 0, 0) - before[j];
+		printf("Row event %s: root=%ld first=%ld tail=%ld removed=%ld/%ld other=%ld\n", steps[i].name,
+			delta[LIST_INVALIDATED], delta[FIRST_SELECTED], delta[TAIL_SELECTED], delta[FIRST_REMOVED], delta[TAIL_REMOVED], delta[OTHER_EVENT]);
+		CHECK(delta[LIST_INVALIDATED] == steps[i].invalidated);
+		for (int j = 1; j < EVENT_COUNT; ++j) CHECK(delta[j] == (j == steps[i].item));
+	}
+	for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i)
+		HR(IUIAutomation_RemoveAutomationEventHandler(client, ids[i], view, &row_event_sink));
+	IUIAutomationCacheRequest_Release(cache);
+	IUIAutomationSelectionItemPattern_Release(tail_item);
+	IUIAutomationElement_Release(tail);
+}
+
 static int client_main(HWND window, int mode, const char* desktop_name)
 {
 	char desktop[64];
@@ -624,6 +728,7 @@ static int client_main(HWND window, int mode, const char* desktop_name)
 #endif
 	if (mode == DOCUMENT_GRID) { check_document_grid(window, client, view); goto done; }
 	if (mode == DENSE_GRID) { check_dense_grid(window, client, view); goto done; }
+	if (mode == ROW_EVENTS) { check_row_events(window, client, view); goto done; }
 	first = find_named(client, view, L"Plain message");
 	if (mode == DESCENDANTS) {
 		IUIAutomationTreeWalker* walker = NULL;
@@ -737,6 +842,7 @@ int main(int argc, char** argv)
 		return client_main((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), atoi(argv[3]), argv[4]);
 	if (argc == 2 && !strcmp(argv[1], "--descendants")) { mode = DESCENDANTS; row_count = LARGE_ROWS; }
 	else if (argc == 2 && !strcmp(argv[1], "--dense-grid")) { mode = DENSE_GRID; row_count = DENSE_GRID_ROWS; }
+	else if (argc == 2 && !strcmp(argv[1], "--row-events")) mode = ROW_EVENTS;
 #if XUI_ENABLE_SCROLL_VIEW
 	else if (argc == 2 && !strcmp(argv[1], "--nested-scroll")) mode = NESTED_SCROLL;
 	else if (argc == 2 && !strcmp(argv[1], "--document-grid")) mode = DOCUMENT_GRID;
@@ -779,6 +885,10 @@ int main(int argc, char** argv)
 	OK(xuiMessageListCreate(context, &list, NULL));
 	OK(xuiWidgetAddChild(clip_host, list));
 	OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP - CLIP_TOP, 320, LIST_HEIGHT}));
+	if (mode == ROW_EVENTS) {
+		OK(xuiWidgetSetRect(clip_host, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
+		OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP, 320, LIST_HEIGHT}));
+	}
 #if XUI_ENABLE_SCROLL_VIEW
 	if (mode == NESTED_SCROLL || mode == DOCUMENT_GRID) {
 		outer = scroll_host(root, (xui_rect_t){0, 15, WIDTH, 82});

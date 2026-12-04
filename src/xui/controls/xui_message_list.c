@@ -2975,6 +2975,27 @@ int xuiInternalMessageListAccessibleRelation(xui_widget pWidget, uint64_t iId, i
 }
 #endif
 
+static void __xuiMessageQueueRowSelection(xui_widget pWidget, xui_message_list_data_t* pData, int iOldRow)
+{
+#ifdef _WIN32
+	const int iCurrentRow = pData->iSelected;
+	if ( iOldRow != iCurrentRow && xuiInternalNativeAccessibilityListening(pWidget->pContext) &&
+	     __xuiMessageBuiltInAccessibleData(pWidget) ) {
+		int iBefore = -1, iCurrent = -1;
+		if ( (iOldRow < 0 || __xuiMessageAccessibleRowOrdinal(pData, iOldRow, &iBefore) == XUI_OK) &&
+		     (iCurrentRow < 0 || __xuiMessageAccessibleRowOrdinal(pData, iCurrentRow, &iCurrent) == XUI_OK) ) {
+			xuiInternalNativeAccessibilityTrackVirtualSelectionWithRemoval(pWidget,
+				iOldRow < 0 ? 0 : pData->arrNodes[iOldRow].iAccessibleId, iBefore,
+				iCurrentRow < 0 ? 0 : pData->arrNodes[iCurrentRow].iAccessibleId, iCurrent);
+		}
+	}
+#else
+	(void)pData;
+	(void)iOldRow;
+#endif
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+}
+
 static int __xuiMessageAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)
 {
@@ -3933,9 +3954,10 @@ static int __xuiMessageEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		if ( iIndex >= 0 ) {
 			xui_message_node_data_t* arrNodesBefore = pData->arrNodes;
 			int iChangeBefore = pData->iChangeCount;
+			int iOldSelected = pData->iSelected;
 			pData->iSelected = iIndex;
 			pData->iSelectCount++;
-			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+			__xuiMessageQueueRowSelection(pWidget, pData, iOldSelected);
 			if ( !__xuiMessageNotify(pWidget, pData, XUI_MESSAGE_EVENT_SELECT, iIndex, pEvent) )
 				return XUI_EVENT_DISPATCH_STOP;
 			if ( pData->arrNodes != arrNodesBefore || pData->iChangeCount != iChangeBefore ||
@@ -4160,9 +4182,10 @@ static int __xuiMessageEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 			iIndex = __xuiMessageGetIndexAtData(pWidget, pData, pEvent->fX, pEvent->fY);
 		}
 		if ( iIndex >= 0 ) {
+			int iOldSelected = pData->iSelected;
 			pNode = &pData->arrNodes[iIndex];
 			pData->iSelected = iIndex;
-			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+			__xuiMessageQueueRowSelection(pWidget, pData, iOldSelected);
 			if ( __xuiMessageNodeCanSelectText(pNode) && __xuiMessagePositionCompare(pData->iSelectionAnchorNode, pData->iSelectionAnchorOffset, pData->iSelectionActiveNode, pData->iSelectionActiveOffset) == 0 ) {
 				__xuiMessageSetTextSelection(pData, iIndex, 0, iIndex, (int)strlen(__xuiMessageText(pNode->sText)));
 			}
@@ -5676,7 +5699,7 @@ XUI_API int xuiMessageListSetSelected(xui_widget pWidget, int iIndex)
 		return iRet;
 	}
 	pData->iSelectCount++;
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	__xuiMessageQueueRowSelection(pWidget, pData, iOldSelected);
 	return XUI_OK;
 }
 
