@@ -13,7 +13,6 @@
 
 enum { ENABLE = 1, DISABLE, CURSOR_ONLY, MUTATE, DESTROY, COLLECT, HISTORY_BUDGET,
 	PREEDIT_INTACT, CANCEL_PREEDIT };
-enum { VIEWPORT_SCALE = 2 };
 static xui_context context;
 static xui_widget terminal;
 static LONG checks, failures;
@@ -285,7 +284,7 @@ done:
 	return 0;
 }
 
-static bool row_rect(IUIAutomationTextRange* range, POINT origin, int y, int height)
+static bool row_rect(IUIAutomationTextRange* range, POINT origin, double scale, int y, int height)
 {
 	SAFEARRAY* array = NULL;
 	HR(IUIAutomationTextRange_GetBoundingRectangles(range, &array));
@@ -295,22 +294,22 @@ static bool row_rect(IUIAutomationTextRange* range, POINT origin, int y, int hei
 	if ( count == 4 ) {
 		double* box;
 		HR(SafeArrayAccessData(array, (void**)&box));
-		matches = box[0] == origin.x + 32 * VIEWPORT_SCALE && box[1] == origin.y + y * VIEWPORT_SCALE &&
-			box[2] == 40 * VIEWPORT_SCALE && box[3] == height * VIEWPORT_SCALE;
-		if ( !matches ) fprintf(stderr, "Range rectangle relative to binding: (%g,%g,%g,%g), expected (%d,%d,%d,%d)\n",
-			box[0] - origin.x, box[1] - origin.y, box[2], box[3], 32 * VIEWPORT_SCALE, y * VIEWPORT_SCALE,
-			40 * VIEWPORT_SCALE, height * VIEWPORT_SCALE);
+		matches = box[0] == origin.x + 32 * scale && box[1] == origin.y + y * scale &&
+			box[2] == 40 * scale && box[3] == height * scale;
+		if ( !matches ) fprintf(stderr, "Range rectangle relative to binding: (%g,%g,%g,%g), expected (%g,%g,%g,%g)\n",
+			box[0] - origin.x, box[1] - origin.y, box[2], box[3], 32 * scale, y * scale,
+			40 * scale, height * scale);
 		HR(SafeArrayUnaccessData(array));
 	} else fprintf(stderr, "Range rectangle has %lu coordinates, expected 4\n", (unsigned long)count);
 	SafeArrayDestroy(array);
 	return matches;
 }
 
-static void hit_digit(IUIAutomationTextPattern* text, POINT origin, LONG y, const wchar_t* digit)
+static void hit_digit(IUIAutomationTextPattern* text, POINT origin, double scale, int y, const wchar_t* digit)
 {
 	IUIAutomationTextRange* hit = NULL;
 	/* The last digit is the fifth cell, starting at logical x = 32 + 4 * 8. */
-	const POINT point = {origin.x + 68 * VIEWPORT_SCALE, origin.y + y * VIEWPORT_SCALE};
+	const POINT point = {origin.x + (LONG)(68 * scale), origin.y + (LONG)(y * scale)};
 	HR(IUIAutomationTextPattern_RangeFromPoint(text, point, &hit));
 	REQUIRE(hit);
 	CHECK(range_text(hit, L"", true));
@@ -329,8 +328,9 @@ static bool visible_text(IUIAutomationTextPattern* text, const wchar_t* expected
 	return matches;
 }
 
-static int clipped_client(HWND window, const char* desktop_name)
+static int clipped_client(HWND window, const char* desktop_name, int scale_percent)
 {
+	const double scale = scale_percent / 100.0;
 	DWORD provider_pid;
 	char actual_desktop[64];
 	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
@@ -362,30 +362,32 @@ static int clipped_client(HWND window, const char* desktop_name)
 	CHECK(SendMessageW(window, WM_APP, PREEDIT_INTACT, 0) == 1);
 	HR(IUIAutomationTextPattern_get_DocumentRange(text, &document));
 	CHECK(range_text(document, clipped_transcript, true));
-	HR(IUIAutomationScrollPattern_SetScrollPercent(scroll, -1, 50));
+	/* 66 of 128 logical pixels gives partial rows with integral screen bounds at all test scales. */
+	const double partial_scroll = 51.5625;
+	HR(IUIAutomationScrollPattern_SetScrollPercent(scroll, -1, partial_scroll));
 	HR(IUIAutomationScrollPattern_get_CurrentVerticalScrollPercent(scroll, &percent));
-	CHECK(percent == 50);
+	CHECK(percent == partial_scroll);
 	CHECK(visible_text(text, L"row05\nrow06\nrow07"));
 	row4 = find(document, L"row04");
 	row5 = find(document, L"row05");
 	row7 = find(document, L"row07");
-	CHECK(row_rect(row5, origin, 40, 14)); /* Top 2 logical pixels clipped. */
-	CHECK(row_rect(row7, origin, 70, 2)); /* Only the first 2 logical pixels of row07 remain. */
-	hit_digit(text, origin, 41, L"5");
-	hit_digit(text, origin, 71, L"7");
+	CHECK(row_rect(row5, origin, scale, 40, 12)); /* Top 4 logical pixels clipped. */
+	CHECK(row_rect(row7, origin, scale, 68, 4)); /* Only the first 4 logical pixels of row07 remain. */
+	hit_digit(text, origin, scale, 41, L"5");
+	hit_digit(text, origin, scale, 71, L"7");
 
 	span = find(document, L"row04\nrow05\nrow06");
 	HR(IUIAutomationTextRange_ScrollIntoView(span, TRUE));
-	CHECK(row_rect(row4, origin, 40, 16));
+	CHECK(row_rect(row4, origin, scale, 40, 16));
 	CHECK(visible_text(text, L"row04\nrow05"));
-	hit_digit(text, origin, 44, L"4");
+	hit_digit(text, origin, scale, 44, L"4");
 	HR(IUIAutomationTextRange_ScrollIntoView(span, FALSE));
 	IUIAutomationTextRange* row6 = find(document, L"row06");
-	CHECK(row_rect(row6, origin, 56, 16));
+	CHECK(row_rect(row6, origin, scale, 56, 16));
 	CHECK(visible_text(text, L"row05\nrow06"));
-	hit_digit(text, origin, 68, L"6");
+	hit_digit(text, origin, scale, 68, L"6");
 	HR(IUIAutomationTextRange_ScrollIntoView(span, FALSE));
-	CHECK(row_rect(row6, origin, 56, 16));
+	CHECK(row_rect(row6, origin, scale, 56, 16));
 
 	CHECK(range_text(document, clipped_transcript, true));
 	HR(IUIAutomationTextPattern_GetSelection(text, &ranges));
@@ -410,17 +412,17 @@ static int clipped_client(HWND window, const char* desktop_name)
 	IUIAutomation_Release(client);
 	CoUninitialize();
 	printf("Terminal Win32 clipped viewport (cross-process, %d%% mapping): %ld checks, %ld failures\n",
-		100 * VIEWPORT_SCALE, (long)checks, (long)failures);
+		scale_percent, (long)checks, (long)failures);
 	return failures ? 1 : 0;
 }
 
-static DWORD run_clipped_process(HWND window, wchar_t* desktop)
+static DWORD run_clipped_process(HWND window, wchar_t* desktop, int scale_percent)
 {
 	wchar_t exe[MAX_PATH], command[MAX_PATH + 128];
 	DWORD length = GetModuleFileNameW(NULL, exe, MAX_PATH);
 	REQUIRE(length > 0 && length < MAX_PATH);
-	REQUIRE(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --clipped-client %llu %ls",
-		exe, (unsigned long long)(UINT_PTR)window, desktop) > 0);
+	REQUIRE(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --clipped-client %llu %ls %d",
+		exe, (unsigned long long)(UINT_PTR)window, desktop, scale_percent) > 0);
 	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop};
 	PROCESS_INFORMATION child;
 	REQUIRE(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
@@ -442,12 +444,25 @@ static DWORD run_clipped_process(HWND window, wchar_t* desktop)
 	return result;
 }
 
+static int viewport_percent(const char* arg)
+{
+	if ( strcmp(arg, "125") == 0 ) return 125;
+	if ( strcmp(arg, "150") == 0 ) return 150;
+	if ( strcmp(arg, "200") == 0 ) return 200;
+	return 0;
+}
+
 int main(int argc, char** argv)
 {
-	if ( argc == 4 && strcmp(argv[1], "--clipped-client") == 0 )
-		return clipped_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), argv[3]);
-	bool clipped = argc == 2 && strcmp(argv[1], "--clipped-viewport") == 0;
-	REQUIRE(argc == 1 || clipped);
+	if ( argc == 5 && strcmp(argv[1], "--clipped-client") == 0 ) {
+		const int scale_percent = viewport_percent(argv[4]);
+		REQUIRE(scale_percent);
+		return clipped_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), argv[3], scale_percent);
+	}
+	const bool clipped = (argc == 2 || argc == 3) && strcmp(argv[1], "--clipped-viewport") == 0;
+	const int scale_percent = argc == 3 ? viewport_percent(argv[2]) : 200;
+	REQUIRE(argc == 1 || (clipped && scale_percent));
+	const int physical_width = 320 * scale_percent / 100, physical_height = 200 * scale_percent / 100;
 	wchar_t desktop_name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	swprintf(desktop_name, 64, L"XUI-Terminal-Range-%lu", GetCurrentProcessId());
@@ -457,7 +472,8 @@ int main(int argc, char** argv)
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"XUI.Terminal.Range"};
 	REQUIRE(RegisterClassW(&wc));
 	HWND window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Terminal fixture",
-		WS_POPUP, clipped ? 70 : 0, clipped ? 90 : 0, clipped ? 672 : 300, clipped ? 432 : 160,
+		WS_POPUP, clipped ? 70 : 0, clipped ? 90 : 0, clipped ? physical_width + 32 : 300,
+		clipped ? physical_height + 32 : 160,
 		NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -508,9 +524,8 @@ int main(int argc, char** argv)
 		OK(xuiDispatchPendingEvents(context));
 		OK(xuiUpdate(context, 0));
 		REQUIRE(preedits == 1 && !composition_ends && !input_bytes);
-		OK(xuiInternalNativeAccessibilityBind(context, window,
-			(xui_rect_t){12, 8, 320 * VIEWPORT_SCALE, 200 * VIEWPORT_SCALE}));
-		result = run_clipped_process(window, desktop_name);
+		OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){12, 8, physical_width, physical_height}));
+		result = run_clipped_process(window, desktop_name, scale_percent);
 	} else {
 		OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 300, 160}));
 		HANDLE thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);

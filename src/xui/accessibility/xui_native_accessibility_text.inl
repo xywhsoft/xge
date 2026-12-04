@@ -338,8 +338,8 @@ static HRESULT STDMETHODCALLTYPE text_range_rectangles(ITextRangeProvider* p,
     if (SUCCEEDED(hr) && !ClientToScreen(value->node->bridge->window, &origin))
         hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     viewport = xuiGetViewportSize(context);
-    sx = viewport.iW > 0 ? value->node->bridge->window_rect.fW / viewport.iW : 1;
-    sy = viewport.iH > 0 ? value->node->bridge->window_rect.fH / viewport.iH : 1;
+    sx = viewport_scale(value->node->bridge->window_rect.fW, viewport.iW);
+    sy = viewport_scale(value->node->bridge->window_rect.fH, viewport.iH);
     for (i = 0; SUCCEEDED(hr) && i < count; i++) {
         double values[4] = {
             origin.x + value->node->bridge->window_rect.fX + rects[i].fX * sx,
@@ -718,8 +718,8 @@ static HRESULT STDMETHODCALLTYPE text_range_from_point(ITextProvider* p,
     if (!ClientToScreen(node->bridge->window, &origin))
         return native_end(context, (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
     viewport = xuiGetViewportSize(context);
-    sx = viewport.iW > 0 ? node->bridge->window_rect.fW / viewport.iW : 1;
-    sy = viewport.iH > 0 ? node->bridge->window_rect.fH / viewport.iH : 1;
+    sx = viewport_scale(node->bridge->window_rect.fW, viewport.iW);
+    sy = viewport_scale(node->bridge->window_rect.fH, viewport.iH);
     if (sx <= 0 || sy <= 0) return native_end(context, (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
     x = (point.x - origin.x - node->bridge->window_rect.fX) / sx;
     y = (point.y - origin.y - node->bridge->window_rect.fY) / sy;

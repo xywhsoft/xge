@@ -18,5 +18,9 @@ gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @co
 if errorlevel 1 exit /b 1
 "%TEST%"
 if errorlevel 1 exit /b %errorlevel%
-"%TEST%" --clipped-viewport
+"%TEST%" --clipped-viewport 125
+if errorlevel 1 exit /b %errorlevel%
+"%TEST%" --clipped-viewport 150
+if errorlevel 1 exit /b %errorlevel%
+"%TEST%" --clipped-viewport 200
 exit /b %errorlevel%
