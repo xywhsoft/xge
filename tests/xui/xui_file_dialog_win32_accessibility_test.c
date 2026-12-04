@@ -14,7 +14,7 @@
 
 enum { WIDTH = 900, HEIGHT = 620 };
 enum { OPEN_DIALOG = WM_APP + 1, EDIT_ADDRESS, GET_BOUNDS, CHECK_CANCEL, DESTROY_DIALOG,
-	PREPARE_NAVIGATION, CHECK_REFRESH, CHECK_PARENT, CHECK_TOOLTIP };
+	PREPARE_NAVIGATION, CHECK_REFRESH, CHECK_PARENT, CHECK_TOOLTIP, PREPARE_SAVE, CHECK_SAVE };
 enum { ADDRESS, NAME, FILTER, FIELD_COUNT, UP_BUTTON = FIELD_COUNT, REFRESH_BUTTON, PART_COUNT };
 
 static const char* const markers[] = {"Audit address", "Audit name", "Audit filter", "Audit up", "Audit refresh"};
@@ -30,11 +30,14 @@ static const int modes[] = {XUI_FILE_DIALOG_MODE_OPEN_FILE, XUI_FILE_DIALOG_MODE
 	XUI_FILE_DIALOG_MODE_SELECT_FOLDER};
 static char directory[80], child[100], added[128];
 static const char added_name[] = "newly-added-folder";
+static const char save_name[] = "uia-draft.txt";
 static int owns_directory, owns_child, owns_added;
 static xui_context context;
 static xui_widget owner, fields[PART_COUNT];
 static xui_file_dialog dialog;
 static int results, cancelled, focus_restored, checks, failures;
+static int result_code;
+static char result_path[MAX_PATH];
 
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "FileDialog UIA setup line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 #define OK(c) REQUIRE((c) == XUI_OK)
@@ -58,19 +61,26 @@ static int listed(const char* name)
 	return 0;
 }
 
-static int at_directory(const char* expected)
+static int same_path(const char* actual, const char* expected)
 {
 	char current[MAX_PATH], want[MAX_PATH];
-	DWORD current_len = GetFullPathNameA(xuiFileDialogGetDirectory(dialog), MAX_PATH, current, NULL);
+	DWORD current_len = GetFullPathNameA(actual, MAX_PATH, current, NULL);
 	DWORD want_len = GetFullPathNameA(expected, MAX_PATH, want, NULL);
 	return current_len > 0 && current_len < MAX_PATH && want_len > 0 && want_len < MAX_PATH &&
 		lstrcmpiA(current, want) == 0;
+}
+
+static int at_directory(const char* expected)
+{
+	return same_path(xuiFileDialogGetDirectory(dialog), expected);
 }
 
 static void on_result(xui_file_dialog current, int code, const char* path, void* user)
 {
 	(void)user;
 	++results;
+	result_code = code;
+	snprintf(result_path, sizeof(result_path), "%s", path ? path : "");
 	cancelled = current == dialog && !xuiFileDialogIsOpen(current) &&
 		code == XUI_FILE_DIALOG_RESULT_CANCEL && (!path || !*path);
 	focus_restored = owner != NULL && xuiGetFocusWidget(context) == owner;
@@ -95,6 +105,8 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 		fields[REFRESH_BUTTON] = xuiFileDialogGetRefreshButtonWidget(dialog);
 		for (int i = 0; i < PART_COUNT; ++i) OK(xuiWidgetSetAccessibleDescription(fields[i], markers[i]));
 		results = cancelled = focus_restored = 0;
+		result_code = XUI_FILE_DIALOG_RESULT_NONE;
+		result_path[0] = 0;
 		OK(xuiFileDialogSetOpen(dialog, 1));
 		OK(xuiLayout(context));
 		if (lp == 1) OK(xuiWidgetSetEnabled(owner, 0));
@@ -138,6 +150,30 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 		wchar_t text[80];
 		return tooltip && tooltip->sText && MultiByteToWideChar(CP_UTF8, 0, tooltip->sText, -1, text, 80) &&
 			!wcscmp(text, (const wchar_t*)lp);
+	}
+	case PREPARE_SAVE:
+		OK(xuiInputSetText(fields[NAME], save_name));
+		return 1;
+	case CHECK_SAVE: {
+		int open = xuiFileDialogIsOpen(dialog);
+		int path_visible = xuiWidgetGetEffectiveVisible(fields[ADDRESS]);
+		int path_error = xuiInputGetError(fields[ADDRESS]);
+		const char* edit = xuiInputGetText(fields[ADDRESS]);
+		printf("Save Invoke (%s): open=%d results=%d code=%d directory='%s' address='%s' visible=%d error=%d path='%s'\n",
+			wp ? "corrected" : "invalid", open, results, result_code, xuiFileDialogGetDirectory(dialog),
+			edit, path_visible, path_error, result_path);
+		if (wp) {
+			char expected[MAX_PATH];
+			snprintf(expected, sizeof(expected), "%s\\%s", child, save_name);
+			CHECK(!open && results == 1 && result_code == XUI_FILE_DIALOG_RESULT_OK && focus_restored);
+			CHECK(at_directory(child) && same_path(result_path, expected) &&
+				same_path(xuiFileDialogGetResultPath(dialog), expected));
+		} else {
+			CHECK(open && results == 0 && xuiFileDialogGetResult(dialog) == XUI_FILE_DIALOG_RESULT_NONE);
+			CHECK(path_visible && path_error && !strcmp(edit, (const char*)lp));
+			CHECK(at_directory(directory) && !strcmp(xuiInputGetText(fields[NAME]), save_name));
+		}
+		return open;
 	}
 	case CHECK_CANCEL: {
 		int has_focus = owner != NULL && xuiGetFocusWidget(context) == owner;
@@ -268,6 +304,49 @@ static void check_navigation(HWND hwnd, IUIAutomation* client, IUIAutomationElem
 	}
 }
 
+static void invoke_save_at(IUIAutomation* client, IUIAutomationElement* host, const char* path)
+{
+	IUIAutomationElement* box = find(client, host, UIA_NamePropertyId, L"FileDialog audit");
+	REQUIRE(box);
+	IUIAutomationElement* address = find(client, box, UIA_HelpTextPropertyId, wide_markers[ADDRESS]);
+	IUIAutomationElement* save = find(client, box, UIA_NamePropertyId, L"Save");
+	IUIAutomationValuePattern* value = NULL;
+	wchar_t wide_path[MAX_PATH];
+	REQUIRE(address && save && MultiByteToWideChar(CP_UTF8, 0, path, -1, wide_path, MAX_PATH));
+	HR(IUIAutomationElement_GetCurrentPatternAs(address, UIA_ValuePatternId,
+		&IID_IUIAutomationValuePattern, (void**)&value));
+	REQUIRE(value);
+	HR(IUIAutomationValuePattern_SetValue(value, wide_path));
+	invoke_button(save);
+	IUIAutomationValuePattern_Release(value);
+	IUIAutomationElement_Release(address);
+	IUIAutomationElement_Release(save);
+	IUIAutomationElement_Release(box);
+}
+
+static void begin_save_edit(HWND hwnd)
+{
+	REQUIRE(SendMessageW(hwnd, OPEN_DIALOG, 1, 0) == 1);
+	REQUIRE(SendMessageW(hwnd, PREPARE_SAVE, 0, 0) == 1);
+	REQUIRE(SendMessageW(hwnd, EDIT_ADDRESS, 0, 0) == 1);
+}
+
+static void check_save_address(HWND hwnd, IUIAutomation* client, IUIAutomationElement* host)
+{
+	char missing[MAX_PATH];
+	snprintf(missing, sizeof(missing), "%s\\missing", directory);
+	begin_save_edit(hwnd);
+	invoke_save_at(client, host, missing);
+	if (!SendMessageW(hwnd, CHECK_SAVE, 0, (LPARAM)missing)) {
+		/* Still test a valid address on a DLL that prematurely ended the first session. */
+		REQUIRE(SendMessageW(hwnd, DESTROY_DIALOG, 0, 0) == 1);
+		begin_save_edit(hwnd);
+	}
+	invoke_save_at(client, host, child);
+	SendMessageW(hwnd, CHECK_SAVE, 1, 0);
+	REQUIRE(SendMessageW(hwnd, DESTROY_DIALOG, 0, 0) == 1);
+}
+
 static DWORD WINAPI client_thread(void* user)
 {
 	HWND hwnd = user;
@@ -304,6 +383,7 @@ static DWORD WINAPI client_thread(void* user)
 		IUIAutomationElement_Release(name);
 		IUIAutomationElement_Release(box);
 	}
+	check_save_address(hwnd, client, host);
 	/* An invoker disabled or destroyed during the modal session cannot take focus. */
 	for (LPARAM action = 1; action <= 2; ++action) {
 		REQUIRE(SendMessageW(hwnd, OPEN_DIALOG, 0, action) == 1);

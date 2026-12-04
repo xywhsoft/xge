@@ -2730,7 +2730,12 @@ static void __xuiFileDialogOkClick(xui_widget pWidget, void* pUser)
     int admission=xuiInternalManagerScopeBegin(&pDialog->tOwned,&managerCall);
     if(admission!=XUI_OK){xuiInternalContextRecordOutcome(pDialog->pContext,admission,xrtGetError());return;}
 	(void)pWidget;
-	XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogCommitNameInput(pDialog, 0));
+	/* UIA Invoke bypasses the pointer handler that applies the edited address. */
+	int iRet = __xuiFileDialogSyncPathInput(pDialog);
+	if ( iRet == XUI_OK && __xuiFileDialogValid(pDialog) && pDialog->bOpen ) {
+		iRet = __xuiFileDialogCommitNameInput(pDialog, 0);
+	}
+	if ( iRet != XUI_ERROR_FILE_NOT_FOUND ) XUI_FILE_DIALOG_VOID_CHECK(iRet);
 
     XUI_FILE_DIALOG_VOID_RETURN();
 }
