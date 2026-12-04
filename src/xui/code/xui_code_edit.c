@@ -1626,7 +1626,7 @@ static float __xuiCodeEditWrapRowCaretX(const xui_code_edit_line_layout_t* layou
 }
 
 static bool __xuiCodeEditWrapRowHit(const xui_code_edit_line_layout_t* layout, int row,
-	float x, int* offset, bool* trailing)
+	double x, int* offset, bool* trailing)
 {
 	const xui_visual_bidi_line* bidi = __xuiCodeEditWrapBidi(layout, row);
 	if ( !bidi ) return false;
@@ -3897,8 +3897,93 @@ typedef enum xui_code_edit_wrap_move_t {
 	XUI_CODE_EDIT_WRAP_MOVE_PAGE_UP,
 	XUI_CODE_EDIT_WRAP_MOVE_PAGE_DOWN,
 	XUI_CODE_EDIT_WRAP_MOVE_START,
-	XUI_CODE_EDIT_WRAP_MOVE_END
+	XUI_CODE_EDIT_WRAP_MOVE_END,
+	XUI_CODE_EDIT_WRAP_MOVE_LEFT,
+	XUI_CODE_EDIT_WRAP_MOVE_RIGHT
 } xui_code_edit_wrap_move_t;
+
+static int __xuiCodeEditMoveWrappedHorizontal(xui_widget widget, xui_code_edit_data_t* data,
+	xui_code_selection_t selection, bool right, bool extend)
+{
+	if ( xuiCodeSelectionGetCount(data->pSelection) != 1 ) return XUI_ERROR_UNSUPPORTED;
+	int first = selection.iAnchorOffset, last = selection.iCaretOffset;
+	if ( first > last ) { int swap = first; first = last; last = swap; }
+	bool collapse = !extend && first != last;
+	int at = collapse ? (right ? last : first) : selection.iCaretOffset;
+	bool trailing = collapse ? right : __xuiCodeEditWrapCaretTrailing(data, &selection);
+	int line, start, end;
+	int status = xuiCodeDocumentOffsetToLineColumn(data->pDocument, at, &line, NULL);
+	if ( status != XUI_OK ) return status;
+	if ( !__xuiCodeEditLineVisible(data, line) ) return XUI_ERROR_UNSUPPORTED;
+	status = xuiCodeDocumentGetLineRange(data->pDocument, line, &start, &end);
+	if ( status != XUI_OK ) return status;
+	xui_code_edit_line_layout_t* layout;
+	status = __xuiCodeEditWrapEnsureLine(widget, data, line, data->fWrapLayoutWidth, &layout);
+	if ( status != XUI_OK ) return status;
+	int row = __xuiCodeEditWrapSegmentForOffset(layout, at - start, trailing);
+	int rowStart = layout->pWrapOffsets[row];
+	const xui_visual_bidi_line* bidi = __xuiCodeEditWrapBidi(layout, row);
+	if ( collapse ) {
+		/* Collapse to the outside of the selected ink on the first/last selected row. */
+		if ( !bidi ) return XUI_ERROR_UNSUPPORTED;
+		int a = first - start - rowStart, b = last - start - rowStart;
+		int span = 0;
+		double left = 0.0, edge = 0.0;
+		if ( !xuiVisualBidiNextSpan(bidi, a, b, &span, &left, &edge) ) return XUI_ERROR_UNSUPPORTED;
+		if ( right ) {
+			double l, r;
+			while ( xuiVisualBidiNextSpan(bidi, a, b, &span, &l, &r) ) { left = l; edge = r; }
+		}
+		__xuiCodeEditWrapRowHit(layout, row, right ? nextafter(edge, left) : nextafter(left, edge), &at, &trailing);
+		at += start;
+		goto apply;
+	}
+	if ( bidi ) {
+		int offset = xuiVisualBidiStep(bidi, at - start - rowStart, right, &trailing);
+		if ( offset >= 0 ) {
+			at = rowStart + offset;
+			if ( at == rowStart ) trailing = false;
+			else if ( at == layout->pWrapOffsets[row + 1] ) trailing = true;
+			at += start;
+			goto apply;
+		}
+	} else if ( at != (right ? end : start) ) return XUI_ERROR_UNSUPPORTED;
+
+	/* Cross from the visual edge into the opposite edge of the adjacent row.
+	 * If neither side has bidi geometry, keep the model's logical stepping. */
+	bool fromBidi = bidi != NULL;
+	int step = right ? 1 : -1;
+	row += step;
+	if ( !fromBidi || row < 0 || row + 1 >= layout->iWrapOffsetCount ) {
+		int visible = __xuiCodeEditLineToDocumentVisibleRow(data, line) + step;
+		if ( visible < 0 || visible >= __xuiCodeEditDocumentVisibleLineCount(data) ) {
+			if ( !fromBidi ) return XUI_ERROR_UNSUPPORTED;
+			goto apply;
+		}
+		line = __xuiCodeEditDocumentVisibleRowToLine(data, visible);
+		status = xuiCodeDocumentGetLineRange(data->pDocument, line, &start, NULL);
+		if ( status != XUI_OK ) return status;
+		status = __xuiCodeEditWrapEnsureLine(widget, data, line, data->fWrapLayoutWidth, &layout);
+		if ( status != XUI_OK ) return status;
+		row = right ? 0 : layout->iWrapOffsetCount - 2;
+	}
+	bidi = __xuiCodeEditWrapBidi(layout, row);
+	if ( bidi ) {
+		__xuiCodeEditWrapRowHit(layout, row, right ? 0.0 : bidi->width, &at, &trailing);
+	} else {
+		if ( !fromBidi ) return XUI_ERROR_UNSUPPORTED;
+		at = layout->pWrapOffsets[row + !right];
+		trailing = !right;
+	}
+	at += start;
+
+apply:
+	status = xuiCodeSelectionGotoOffset(data->pSelection, data->pDocument, at, extend);
+	if ( status == XUI_OK ) status = xuiCodeSelectionGetState(data->pSelection, &selection);
+	if ( status == XUI_OK ) __xuiCodeEditRememberWrapCaret(data, &selection,
+		trailing && selection.iCaretOffset == at, -1.0f);
+	return status;
+}
 
 static int __xuiCodeEditMoveWrapped(xui_widget pWidget, xui_code_edit_data_t* pData,
 	xui_code_edit_wrap_move_t eMove, int bExtend)
@@ -3925,6 +4010,9 @@ static int __xuiCodeEditMoveWrapped(xui_widget pWidget, xui_code_edit_data_t* pD
 	}
 	iRet = xuiCodeSelectionGetState(pData->pSelection, &tSelection);
 	if ( iRet != XUI_OK ) return iRet;
+	if ( eMove == XUI_CODE_EDIT_WRAP_MOVE_LEFT || eMove == XUI_CODE_EDIT_WRAP_MOVE_RIGHT )
+		return __xuiCodeEditMoveWrappedHorizontal(pWidget, pData, tSelection,
+			eMove == XUI_CODE_EDIT_WRAP_MOVE_RIGHT, bExtend);
 	iRet = xuiCodeDocumentOffsetToLineColumn(pData->pDocument, tSelection.iCaretOffset,
 		&iLine, NULL);
 	if ( iRet != XUI_OK ) return iRet;
@@ -3984,7 +4072,10 @@ target_segment:
 	iEnd = pLayout->pWrapOffsets[iNextSegment + 1];
 	bool visualTrailing = false;
 	if ( bRowEdge ) {
-		iOffset = eMove == XUI_CODE_EDIT_WRAP_MOVE_START ? iStart : iEnd;
+		bool right = eMove == XUI_CODE_EDIT_WRAP_MOVE_END;
+		const xui_visual_bidi_line* bidi = __xuiCodeEditWrapBidi(pLayout, iNextSegment);
+		if ( !bidi || !__xuiCodeEditWrapRowHit(pLayout, iNextSegment,
+		     right ? bidi->width : 0.0, &iOffset, &visualTrailing) ) iOffset = right ? iEnd : iStart;
 		fGoalX = -1.0f; /* Reset the vertical goal without discarding row affinity. */
 	} else if ( !__xuiCodeEditWrapRowHit(pLayout, iNextSegment, fGoalX, &iOffset, &visualTrailing) ) {
 		fStartX = __xuiCodeEditLineLayoutOffsetX(pLayout, iStart);
@@ -4087,6 +4178,16 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 	if ( pData == NULL || iCommand <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->bCheckingCommandState ) return XUI_ERROR_BUSY;
 	switch ( iCommand ) {
+	case XUI_CODE_COMMAND_MOVE_LEFT:
+	case XUI_CODE_COMMAND_SELECT_LEFT:
+		eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_LEFT;
+		bWrapExtend = iCommand == XUI_CODE_COMMAND_SELECT_LEFT;
+		break;
+	case XUI_CODE_COMMAND_MOVE_RIGHT:
+	case XUI_CODE_COMMAND_SELECT_RIGHT:
+		eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_RIGHT;
+		bWrapExtend = iCommand == XUI_CODE_COMMAND_SELECT_RIGHT;
+		break;
 	case XUI_CODE_COMMAND_MOVE_UP:
 	case XUI_CODE_COMMAND_SELECT_UP:
 		eWrapMove = XUI_CODE_EDIT_WRAP_MOVE_UP;
@@ -4236,19 +4337,27 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 		if ( iRet == XUI_OK && bProviderHandled ) {
 			pData->tWrapNavigation.bActive = 0;
 			if ( pHandled != NULL ) *pHandled = 1;
-		} else if ( pData->bWordWrap && !pData->bImeComposing ) {
-			iRet = __xuiCodeEditMoveWrapped(pWidget, pData, eWrapMove, bWrapExtend);
-			if ( pHandled != NULL && iRet == XUI_OK ) *pHandled = 1;
 		} else {
-			/* A live provider can change the inputs as well as the editor mode. */
-			pData->tWrapNavigation.bActive = 0;
-			__xuiCodeEditBuildIndent(pData, sIndent, (int)sizeof(sIndent));
-			iRet = __xuiCodeEditCommandContext(pWidget, pData, &tProxy, &tContext);
-			if ( iRet == XUI_OK ) {
-				tContext.sIndent = sIndent;
-				tContext.pCommandData = pCommandData;
-				tContext.pProviders = NULL;
-				iRet = xuiCodeCommandExecute(&tContext, iCommand, pHandled);
+			bool fallback = !pData->bWordWrap || pData->bImeComposing;
+			if ( !fallback ) {
+				iRet = __xuiCodeEditMoveWrapped(pWidget, pData, eWrapMove, bWrapExtend);
+				fallback = iRet == XUI_ERROR_UNSUPPORTED &&
+					(eWrapMove == XUI_CODE_EDIT_WRAP_MOVE_LEFT || eWrapMove == XUI_CODE_EDIT_WRAP_MOVE_RIGHT);
+			}
+			if ( fallback ) {
+				if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
+				/* The provider has already seen the command and may have changed the editor inputs. */
+				pData->tWrapNavigation.bActive = 0;
+				__xuiCodeEditBuildIndent(pData, sIndent, (int)sizeof(sIndent));
+				iRet = __xuiCodeEditCommandContext(pWidget, pData, &tProxy, &tContext);
+				if ( iRet == XUI_OK ) {
+					tContext.sIndent = sIndent;
+					tContext.pCommandData = pCommandData;
+					tContext.pProviders = NULL;
+					iRet = xuiCodeCommandExecute(&tContext, iCommand, pHandled);
+				}
+			} else if ( pHandled != NULL && iRet == XUI_OK ) {
+				*pHandled = 1;
 			}
 		}
 	} else {

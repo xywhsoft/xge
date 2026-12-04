@@ -49,6 +49,34 @@ static int click(xui_context context, HWND window, int x, int y)
 	return OK(xuiProxyXgePumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context));
 }
 
+static int key(xui_context context, HWND window, UINT vk, bool shift)
+{
+	BYTE saved[256], keys[256] = {0};
+	const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+	if (!scan || !GetKeyboardState(saved)) return 0;
+	/* Sent messages do not update the window thread's modifier state. */
+	keys[VK_SHIFT] = keys[VK_LSHIFT] = shift ? 0x80 : 0;
+	if (!SetKeyboardState(keys)) return 0;
+	SendMessageW(window, WM_KEYDOWN, vk, (LPARAM)(0x01000001u | (scan << 16)));
+	int ok = OK(xuiProxyXgePumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context));
+	SendMessageW(window, WM_KEYUP, vk, (LPARAM)(0xc1000001u | (scan << 16)));
+	ok = OK(xuiProxyXgePumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context)) && ok;
+	return SetKeyboardState(saved) && ok;
+}
+
+static void expect_caret(xui_widget editor, int anchor, int offset, int x, int y, const char* label)
+{
+	xui_code_selection_t selection = {0};
+	xui_rect_t caret = xuiEditGetCaretRect(editor), world = xuiWidgetGetWorldRect(editor);
+	const int actual_x = caret.fX + world.fX, actual_y = caret.fY + world.fY;
+	int ok = OK(xuiCodeSelectionGetState(xuiCodeEditGetSelection(editor), &selection)) &&
+		selection.iAnchorOffset == anchor && selection.iCaretOffset == offset &&
+		caret.fH > 0 && abs(actual_x - x) <= 1 && actual_y == y;
+	if (!ok) printf("  %s: %d:%d at (%d,%d), expected %d:%d at (%d,%d)\n", label,
+		selection.iAnchorOffset, selection.iCaretOffset, actual_x, actual_y, anchor, offset, x, y);
+	CHECK(ok, label);
+}
+
 static int line_number_rect(xui_widget editor, xui_rect_t* rect)
 {
 	xui_rect_t content = xuiWidgetGetContentRect(editor);
@@ -163,6 +191,77 @@ static void wrapped_case(xui_context context, HWND window, xui_widget editor,
 		CHECK(caret.fH > 0 && abs(caret_x - edge) <= 1 && caret_y == row_top,
 			"native caret geometry places the caret at the expected edge of Gimel");
 	}
+	NEED(key(context, window, VK_LEFT, false));
+	expect_caret(editor, end, end, left, row_top, "Left crosses Gimel in visual order");
+	NEED(click(context, window, next.fX + 2, y + home.fH) &&
+		click(context, window, left + 1, y) && key(context, window, VK_RIGHT, false));
+	expect_caret(editor, gimel, gimel, right, row_top, "Right crosses Gimel in visual order");
+	NEED(OK(xuiEditSetSelection(editor, gimel, gimel)) && key(context, window, VK_LEFT, true));
+	expect_caret(editor, gimel, end, left, row_top, "Shift+Left retains the anchor in the RTL run");
+	NEED(click(context, window, next.fX + 2, y + home.fH) &&
+		click(context, window, left + 1, y) && key(context, window, VK_RIGHT, true));
+	expect_caret(editor, end, gimel, right, row_top, "Shift+Right extends to a smaller UTF-8 byte");
+	NEED(xuiCodeSelectionGetCount(model) == 1 && OK(xuiEditSetSelection(editor, end, gimel)) &&
+		key(context, window, VK_LEFT, false));
+	expect_caret(editor, end, end, left, row_top, "Left collapses to the visual left of the selected RTL cell");
+	NEED(OK(xuiEditSetSelection(editor, gimel, end)) && key(context, window, VK_RIGHT, false));
+	expect_caret(editor, gimel, gimel, right, row_top, "Right collapses to the visual right of the selected RTL cell");
+	NEED(OK(xuiEditSetSelection(editor, gimel, end)) && key(context, window, VK_LEFT, false));
+	expect_caret(editor, end, end, left, row_top, "Left collapses to the same visual edge with the endpoints swapped");
+	NEED(OK(xuiEditSetSelection(editor, end, gimel)) && key(context, window, VK_RIGHT, false));
+	expect_caret(editor, gimel, gimel, right, row_top, "Right collapses to the same visual edge with the endpoints swapped");
+
+	const int row_left = hit.tLineRect.fX, row_right = row_left + hit.tLineRect.fW;
+	xui_code_edit_text_hit_t home_hit = {.iSize=sizeof(home_hit)}, end_hit = {.iSize=sizeof(end_hit)};
+	NEED(OK(xuiCodeEditHitTestText(editor, row_left - 1, y, &home_hit)) &&
+		OK(xuiCodeEditHitTestText(editor, row_right + 1, y, &end_hit)));
+	NEED(key(context, window, VK_HOME, false));
+	expect_caret(editor, home_hit.iByteOffset, home_hit.iByteOffset, row_left, row_top,
+		"Home uses the visual row's left edge");
+	NEED(key(context, window, VK_END, true));
+	expect_caret(editor, home_hit.iByteOffset, end_hit.iByteOffset, row_right, row_top,
+		"Shift+End extends to the visual row's right edge");
+	NEED(key(context, window, VK_HOME, true));
+	expect_caret(editor, home_hit.iByteOffset, home_hit.iByteOffset, row_left, row_top,
+		"Shift+Home returns to the original anchor");
+	NEED(key(context, window, VK_END, false) && key(context, window, VK_RIGHT, false));
+	expect_caret(editor, next_line, next_line, next.fX, next.fY, "Right leaves the visual row at the hard break");
+	NEED(key(context, window, VK_LEFT, false));
+	expect_caret(editor, end_hit.iByteOffset, end_hit.iByteOffset, row_right, row_top,
+		"Left re-enters bidi from the next physical line at the visual right edge");
+
+	if (scenario == WRAP_LATIN_FIRST) {
+		xui_code_edit_text_hit_t upstream = {.iSize=sizeof(upstream)};
+		NEED(OK(xuiCodeEditHitTestText(editor, world.fX + world.fW - 12, y - home.fH, &upstream)) &&
+			upstream.iByteOffset == boundary && OK(xuiEditSetSelection(editor, boundary, boundary)) &&
+			key(context, window, VK_LEFT, true));
+		const int upstream_x = upstream.tLineRect.fX + upstream.tLineRect.fW;
+		expect_caret(editor, boundary, boundary, upstream_x, home.fY,
+			"Shift+Left can move only affinity, leaving an empty selection at the wrap byte");
+		NEED(key(context, window, VK_RIGHT, true));
+		expect_caret(editor, boundary, boundary, row_left, row_top,
+			"Shift+Right restores downstream affinity at the same byte");
+		NEED(OK(xuiEditSetSelection(editor, boundary - 1, end)) && key(context, window, VK_RIGHT, false));
+		expect_caret(editor, alef, alef, left + (int)lroundf(rtl.fWidth), row_top,
+			"Right collapses a cross-wrap selection to the rightmost selected edge on the last row");
+
+		xui_ime_composition_t preedit = {.iSize=sizeof(preedit), .sText="X", .iTextSize=1,
+			.bActive=1, .iCursor=1, .iSelectionStart=1, .iSelectionEnd=1};
+		NEED(OK(xuiEditSetSelection(editor, gimel, gimel)) && OK(xuiInputImeCompositionEx(context, &preedit)) &&
+			OK(xuiDispatchPendingEvents(context)) && key(context, window, VK_RIGHT, false) &&
+			OK(xuiCodeSelectionGetState(model, &selected)));
+		CHECK(selected.iAnchorOffset == end && selected.iCaretOffset == end,
+			"Right during active preedit retains the existing logical fallback");
+		SendMessageW(window, WM_CHAR, 'Q', 1);
+		NEED(OK(xuiProxyXgePumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context)));
+		CHECK(xuiCodeDocumentGetVersion(document) == version && !strcmp(xuiCodeEditGetText(editor), source),
+			"Right leaves preedit active and ordinary character input suppressed until cancellation");
+		preedit = (xui_ime_composition_t){.iSize=sizeof(preedit), .sText=""};
+		NEED(OK(xuiInputImeCompositionEx(context, &preedit)) && OK(xuiDispatchPendingEvents(context)) &&
+			OK(xuiEditSetSelection(editor, gimel, gimel)) && key(context, window, VK_LEFT, false));
+		expect_caret(editor, end, end, left, row_top, "Visual movement resumes after canceled preedit");
+	}
+
 	if (scenario == WRAP_HEBREW_IN_LTR) {
 		const int leading_edge = left + (int)lroundf(rtl.fWidth);
 		NEED(click(context, window, world.fX + world.fW - 12, y - home.fH) &&
@@ -170,6 +269,15 @@ static void wrapped_case(xui_context context, HWND window, xui_widget editor,
 		xui_rect_t caret = xuiEditGetCaretRect(editor);
 		CHECK(selected.iCaretOffset == boundary && caret.fY + world.fY == home.fY,
 			"a hit at the end of the first row keeps upstream soft-break affinity");
+		const int upstream_x = caret.fX + world.fX;
+		NEED(key(context, window, VK_RIGHT, false));
+		expect_caret(editor, end, end, left, row_top, "Right at the soft break enters the next row at its visual left edge");
+		NEED(key(context, window, VK_LEFT, false));
+		expect_caret(editor, boundary, boundary, upstream_x, home.fY, "Left returns to the previous row's right edge");
+		NEED(key(context, window, VK_RIGHT, true));
+		expect_caret(editor, boundary, end, left, row_top, "Shift+Right crosses the wrap with a fixed logical anchor");
+		NEED(key(context, window, VK_LEFT, true));
+		expect_caret(editor, boundary, boundary, upstream_x, home.fY, "Shift+Left restores the anchor and upstream affinity");
 		NEED(click(context, window, leading_edge - 1, y) && OK(xuiCodeSelectionGetState(model, &selected)));
 		caret = xuiEditGetCaretRect(editor);
 		CHECK(selected.iCaretOffset == boundary && abs(caret.fX + world.fX - leading_edge) <= 1 &&
@@ -217,6 +325,31 @@ done:
 	if (range) range->ops->release(range);
 	xuiTextShapeFree(&prefix);
 	xuiTextShapeFree(&rtl);
+}
+
+static void wrapped_tab(xui_context context, HWND window, xui_widget editor)
+{
+	static const char source[] = "WWWWW AB\tCD\nZ";
+	enum { BEFORE_WRAP = 5, AFTER_WRAP = 6, TAB = 8 };
+	xui_rect_t before, after, tab, next;
+	NEED(OK(xuiCodeEditSetText(editor, source)) && OK(xuiLayout(context)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, BEFORE_WRAP, &before)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, AFTER_WRAP, &after)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, TAB, &tab)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, TAB + 1, &next)));
+	CHECK(before.fY + before.fH == after.fY && after.fY == tab.fY &&
+		tab.fY == next.fY && tab.fX < next.fX, "the ASCII tab has an advance on the continuation row");
+	NEED(OK(xuiEditSetSelection(editor, BEFORE_WRAP, BEFORE_WRAP)) && key(context, window, VK_RIGHT, false));
+	expect_caret(editor, AFTER_WRAP, AFTER_WRAP, after.fX, after.fY, "ASCII Right crosses the wrap in one logical step");
+	NEED(key(context, window, VK_LEFT, false));
+	expect_caret(editor, BEFORE_WRAP, BEFORE_WRAP, before.fX, before.fY, "ASCII Left crosses back in one logical step");
+	NEED(OK(xuiEditSetSelection(editor, TAB, TAB)) && key(context, window, VK_RIGHT, false));
+	expect_caret(editor, TAB + 1, TAB + 1, next.fX, next.fY, "Right crosses a wrapped code tab in one step");
+	NEED(key(context, window, VK_LEFT, true));
+	expect_caret(editor, TAB + 1, TAB, tab.fX, tab.fY, "Shift+Left selects the wrapped code tab");
+	++ran;
+done:
+	return;
 }
 
 static int frame(void* user)
@@ -271,6 +404,7 @@ static int frame(void* user)
 		wrapped_case(context, window, editor, &proxy, image, font, WRAP_LATIN_FIRST);
 		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_IN_LTR);
 		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_IN_RTL);
+		wrapped_tab(context, window, editor);
 		goto done;
 	}
 	const int len = (int)strlen(source);
@@ -405,5 +539,5 @@ int main(int argc, char** argv)
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
 	printf("CodeEdit bidi: %d checks, %d failures, ran=%d, XGE=%d\n", checks, failures, ran, status);
-	return status != XGE_OK || ran != (mode == TEST_WRAP ? 3 : 1) ? 2 : failures != 0;
+	return status != XGE_OK || ran != (mode == TEST_WRAP ? 4 : 1) ? 2 : failures != 0;
 }
