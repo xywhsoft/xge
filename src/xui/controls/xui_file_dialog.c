@@ -2177,8 +2177,19 @@ static void __xuiFileDialogFileSelect(xui_widget pWidget, int iIndex, void* pUse
     int admission=xuiInternalManagerScopeBegin(&pDialog->tOwned,&managerCall);
     if(admission!=XUI_OK){xuiInternalContextRecordOutcome(pDialog->pContext,admission,xrtGetError());return;}
 
-	(void)pWidget;
 	if ( !__xuiFileDialogValid(pDialog) || iIndex < 0 || iIndex >= pDialog->iEntryCount ) {
+		XUI_FILE_DIALOG_VOID_RETURN();
+	}
+	/* Native selection removal reports the changed row, not the new selection. */
+	if ( xuiListViewGetSelected(pWidget) != iIndex ) {
+		if ( pDialog->iSelectedEntry == iIndex ) {
+			const xui_file_dialog_entry_t* pEntry = &pDialog->arrEntries[iIndex];
+			pDialog->iSelectedEntry = -1;
+			/* A folder selection in Save never replaces the user's draft. */
+			if ( !(pDialog->iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE && pEntry->bDir) &&
+			     strcmp(xuiInputGetText(pDialog->pNameInput), pEntry->sName) == 0 )
+				XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogSetNameText(pDialog, ""));
+		}
 		XUI_FILE_DIALOG_VOID_RETURN();
 	}
 	pDialog->iSelectedEntry = iIndex;

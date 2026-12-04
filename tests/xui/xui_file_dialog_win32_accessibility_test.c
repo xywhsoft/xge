@@ -14,11 +14,15 @@
 
 enum { WIDTH = 900, HEIGHT = 620 };
 enum { OPEN_DIALOG = WM_APP + 1, EDIT_ADDRESS, GET_BOUNDS, CHECK_CANCEL, DESTROY_DIALOG,
-	PREPARE_NAVIGATION, CHECK_REFRESH, CHECK_PARENT, CHECK_TOOLTIP, PREPARE_SAVE, CHECK_SAVE };
-enum { ADDRESS, NAME, FILTER, FIELD_COUNT, UP_BUTTON = FIELD_COUNT, REFRESH_BUTTON, PART_COUNT };
+	PREPARE_NAVIGATION, CHECK_REFRESH, CHECK_PARENT, CHECK_TOOLTIP, PREPARE_SAVE, CHECK_SAVE,
+	ENTER_ADDRESS, CHECK_TRANSITION, FOCUS_REFRESH, CHECK_REFRESH_FOCUS, CHECK_DESELECTION, CHECK_SUBMIT };
+enum { ADDRESS, NAME, FILTER, FIELD_COUNT, UP_BUTTON = FIELD_COUNT, REFRESH_BUTTON, FILE_LIST, PLACES, PART_COUNT };
+enum { BAD_ADDRESS, CHILD_ADDRESS, SHELL_ADDRESS, ROOT_ADDRESS };
 
-static const char* const markers[] = {"Audit address", "Audit name", "Audit filter", "Audit up", "Audit refresh"};
-static const wchar_t* const wide_markers[] = {L"Audit address", L"Audit name", L"Audit filter", L"Audit up", L"Audit refresh"};
+static const char* const markers[] = {"Audit address", "Audit name", "Audit filter", "Audit up", "Audit refresh",
+	"Audit files", "Audit places"};
+static const wchar_t* const wide_markers[] = {L"Audit address", L"Audit name", L"Audit filter", L"Audit up", L"Audit refresh",
+	L"Audit files", L"Audit places"};
 static const wchar_t* const field_names[][FIELD_COUNT] = {
 	{L"Path", L"File", L"Type"}, {L"Path", L"File", L"Type"}, {L"Chemin", L"Dossier", NULL}
 };
@@ -29,9 +33,10 @@ static const wchar_t* const navigation_names[][2] = {
 static const int modes[] = {XUI_FILE_DIALOG_MODE_OPEN_FILE, XUI_FILE_DIALOG_MODE_SAVE_FILE,
 	XUI_FILE_DIALOG_MODE_SELECT_FOLDER};
 static char directory[80], child[100], added[128];
+static char file_in_root[MAX_PATH], file_in_child[MAX_PATH], missing[MAX_PATH];
 static const char added_name[] = "newly-added-folder";
 static const char save_name[] = "uia-draft.txt";
-static int owns_directory, owns_child, owns_added;
+static int owns_directory, owns_child, owns_added, owns_file_in_root, owns_file_in_child;
 static xui_context context;
 static xui_widget owner, fields[PART_COUNT];
 static xui_file_dialog dialog;
@@ -46,9 +51,17 @@ static char result_path[MAX_PATH];
 
 static void remove_fixture(void)
 {
+	if (owns_file_in_root) DeleteFileA(file_in_root);
+	if (owns_file_in_child) DeleteFileA(file_in_child);
 	if (owns_added) RemoveDirectoryA(added);
 	if (owns_child) RemoveDirectoryA(child);
 	if (owns_directory) RemoveDirectoryA(directory);
+}
+
+static int create_fixture_file(const char* path)
+{
+	HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+	return file != INVALID_HANDLE_VALUE && CloseHandle(file);
 }
 
 static int listed(const char* name)
@@ -103,6 +116,8 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 		fields[FILTER] = xuiFileDialogGetFilterComboWidget(dialog);
 		fields[UP_BUTTON] = xuiFileDialogGetUpButtonWidget(dialog);
 		fields[REFRESH_BUTTON] = xuiFileDialogGetRefreshButtonWidget(dialog);
+		fields[FILE_LIST] = xuiFileDialogGetFileListWidget(dialog);
+		fields[PLACES] = xuiFileDialogGetRootListWidget(dialog);
 		for (int i = 0; i < PART_COUNT; ++i) OK(xuiWidgetSetAccessibleDescription(fields[i], markers[i]));
 		results = cancelled = focus_restored = 0;
 		result_code = XUI_FILE_DIALOG_RESULT_NONE;
@@ -145,6 +160,55 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 		return xuiFileDialogIsOpen(dialog) && at_directory(child) && listed(added_name);
 	case CHECK_PARENT:
 		return xuiFileDialogIsOpen(dialog) && at_directory(directory) && listed("child");
+	case ENTER_ADDRESS:
+		OK(xuiInputKeyDown(context, XUI_KEY_ENTER, 0));
+		OK(xuiDispatchPendingEvents(context));
+		OK(xuiInputKeyUp(context, XUI_KEY_ENTER, 0));
+		OK(xuiDispatchPendingEvents(context));
+		OK(xuiLayout(context));
+		return 1;
+	case CHECK_TRANSITION: {
+		int selected = xuiListViewGetSelected(fields[FILE_LIST]);
+		int editing = xuiWidgetGetEffectiveVisible(fields[ADDRESS]);
+		CHECK(xuiFileDialogIsOpen(dialog) && !results && xuiGetFocusWidget(context) ==
+			fields[wp == BAD_ADDRESS ? ADDRESS : FILE_LIST]);
+		if (wp == BAD_ADDRESS) {
+			CHECK(editing && xuiInputGetError(fields[ADDRESS]) && at_directory(directory));
+			CHECK(selected >= 0 && !strcmp(xuiFileDialogGetEntryName(dialog, selected), "same.txt") &&
+				!strcmp(xuiInputGetText(fields[NAME]), "same.txt"));
+		} else {
+			CHECK(!editing && !xuiInputGetError(fields[ADDRESS]) && selected == -1 && !xuiInputGetText(fields[NAME])[0]);
+			CHECK(wp == SHELL_ADDRESS ? (!xuiFileDialogGetDirectory(dialog)[0] && !listed("same.txt")) :
+				(at_directory(wp == CHILD_ADDRESS ? child : directory) && listed("same.txt")));
+		}
+		return 1;
+	}
+	case FOCUS_REFRESH:
+		OK(xuiSetFocusWidget(context, fields[REFRESH_BUTTON]));
+		return 1;
+	case CHECK_REFRESH_FOCUS:
+		OK(xuiLayout(context));
+		CHECK(xuiGetFocusWidget(context) == fields[REFRESH_BUTTON]);
+		return 1;
+	case CHECK_DESELECTION:
+		CHECK(xuiFileDialogIsOpen(dialog) && at_directory(directory) &&
+			xuiListViewGetSelected(fields[FILE_LIST]) == -1);
+		CHECK(!strcmp(xuiInputGetText(fields[NAME]), wp == 1 ? save_name : ""));
+		return 1;
+	case CHECK_SUBMIT: {
+		int open = xuiFileDialogIsOpen(dialog);
+		printf("Selection removal mode=%d: open=%d callbacks=%d directory='%s' result='%s'\n",
+			modes[wp], open, results, xuiFileDialogGetDirectory(dialog), result_path);
+		if (wp == 0) {
+			CHECK(open && !results && xuiFileDialogGetResult(dialog) == XUI_FILE_DIALOG_RESULT_NONE && at_directory(directory));
+		} else {
+			char expected[MAX_PATH];
+			snprintf(expected, sizeof(expected), "%s\\%s", directory, save_name);
+			CHECK(!open && results == 1 && result_code == XUI_FILE_DIALOG_RESULT_OK && focus_restored &&
+				same_path(result_path, wp == 1 ? expected : directory));
+		}
+		return 1;
+	}
 	case CHECK_TOOLTIP: {
 		const xui_tooltip_desc_t* tooltip = xuiWidgetGetTooltip(fields[wp]);
 		wchar_t text[80];
@@ -333,8 +397,6 @@ static void begin_save_edit(HWND hwnd)
 
 static void check_save_address(HWND hwnd, IUIAutomation* client, IUIAutomationElement* host)
 {
-	char missing[MAX_PATH];
-	snprintf(missing, sizeof(missing), "%s\\missing", directory);
 	begin_save_edit(hwnd);
 	invoke_save_at(client, host, missing);
 	if (!SendMessageW(hwnd, CHECK_SAVE, 0, (LPARAM)missing)) {
@@ -347,12 +409,211 @@ static void check_save_address(HWND hwnd, IUIAutomation* client, IUIAutomationEl
 	REQUIRE(SendMessageW(hwnd, DESTROY_DIALOG, 0, 0) == 1);
 }
 
+static IUIAutomationSelectionItemPattern* selection_item(IUIAutomationElement* row)
+{
+	IUIAutomationSelectionItemPattern* pattern = NULL;
+	REQUIRE(row);
+	HR(IUIAutomationElement_GetCurrentPatternAs(row, UIA_SelectionItemPatternId,
+		&IID_IUIAutomationSelectionItemPattern, (void**)&pattern));
+	REQUIRE(pattern);
+	return pattern;
+}
+
+static IUIAutomationSelectionItemPattern* select_row(IUIAutomationElement* row)
+{
+	IUIAutomationSelectionItemPattern* item = selection_item(row);
+	BOOL selected = FALSE;
+	HR(IUIAutomationSelectionItemPattern_Select(item));
+	HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(item, &selected));
+	CHECK(selected);
+	return item;
+}
+
+static void check_selection(IUIAutomation* client, IUIAutomationElement* list, IUIAutomationElement* row)
+{
+	IUIAutomationSelectionPattern* pattern = NULL;
+	IUIAutomationElementArray* items = NULL;
+	int count = 0;
+	HR(IUIAutomationElement_GetCurrentPatternAs(list, UIA_SelectionPatternId,
+		&IID_IUIAutomationSelectionPattern, (void**)&pattern));
+	REQUIRE(pattern);
+	HR(IUIAutomationSelectionPattern_GetCurrentSelection(pattern, &items));
+	if (items) HR(IUIAutomationElementArray_get_Length(items, &count));
+	CHECK(count == (row != NULL));
+	if (row && count == 1) {
+		IUIAutomationElement* current = NULL;
+		BOOL equal = FALSE;
+		HR(IUIAutomationElementArray_GetElement(items, 0, &current));
+		HR(IUIAutomation_CompareElements(client, current, row, &equal));
+		CHECK(equal);
+		IUIAutomationElement_Release(current);
+	}
+	if (items) IUIAutomationElementArray_Release(items);
+	IUIAutomationSelectionPattern_Release(pattern);
+}
+
+static void check_focus(IUIAutomationElement* element, const char* step)
+{
+	BOOL focused = FALSE;
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(element, &focused));
+	if (!focused) fprintf(stderr, "Expected UIA keyboard focus: %s\n", step);
+	CHECK(focused);
+}
+
+static void enter_address(HWND hwnd, IUIAutomationElement* address, const char* path)
+{
+	IUIAutomationValuePattern* value = NULL;
+	wchar_t text[MAX_PATH];
+	REQUIRE(address && MultiByteToWideChar(CP_UTF8, 0, path, -1, text, MAX_PATH));
+	HR(IUIAutomationElement_GetCurrentPatternAs(address, UIA_ValuePatternId,
+		&IID_IUIAutomationValuePattern, (void**)&value));
+	REQUIRE(value);
+	HR(IUIAutomationValuePattern_SetValue(value, text));
+	IUIAutomationValuePattern_Release(value);
+	REQUIRE(SendMessageW(hwnd, ENTER_ADDRESS, 0, 0) == 1);
+}
+
+static void check_retired(IUIAutomationElement* row, IUIAutomationSelectionItemPattern* item)
+{
+	BSTR name = NULL;
+	CHECK(IUIAutomationElement_get_CurrentName(row, &name) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	CHECK(IUIAutomationSelectionItemPattern_Select(item) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	CHECK(IUIAutomationSelectionItemPattern_RemoveFromSelection(item) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	SysFreeString(name);
+}
+
+static void check_selection_transitions(HWND hwnd, IUIAutomation* client, IUIAutomationElement* host)
+{
+	const int first_check = checks, first_failure = failures;
+	REQUIRE(SendMessageW(hwnd, OPEN_DIALOG, 0, 0) == 1);
+	IUIAutomationElement* box = find(client, host, UIA_NamePropertyId, L"FileDialog audit");
+	REQUIRE(box);
+	IUIAutomationElement* list = find(client, box, UIA_HelpTextPropertyId, wide_markers[FILE_LIST]);
+	IUIAutomationElement* places = find(client, box, UIA_HelpTextPropertyId, wide_markers[PLACES]);
+	REQUIRE(list && places);
+	IUIAutomationElement* computer = find(client, places, UIA_NamePropertyId, L"This PC");
+	REQUIRE(computer);
+	const char* paths[] = {missing, child, "", directory};
+	IUIAutomationElement* row = find(client, list, UIA_NamePropertyId, L"same.txt");
+	IUIAutomationSelectionItemPattern* item = select_row(row);
+	SAFEARRAY* root_id = NULL;
+	HR(IUIAutomationElement_GetRuntimeId(row, &root_id));
+	REQUIRE(root_id);
+	check_focus(row, "selected root file");
+	check_selection(client, list, row);
+	for (int step = BAD_ADDRESS; step <= ROOT_ADDRESS; ++step) {
+		if (step != CHILD_ADDRESS) REQUIRE(SendMessageW(hwnd, EDIT_ADDRESS, 0, 0) == 1);
+		IUIAutomationElement* address = find(client, box, UIA_HelpTextPropertyId, wide_markers[ADDRESS]);
+		REQUIRE(address);
+		check_focus(address, "address edit");
+		enter_address(hwnd, address, paths[step]);
+		REQUIRE(SendMessageW(hwnd, CHECK_TRANSITION, step, 0) == 1);
+		if (step == BAD_ADDRESS) {
+			check_focus(address, "rejected address");
+			check_selection(client, list, row);
+		} else {
+			check_absent(client, box, UIA_HelpTextPropertyId, wide_markers[ADDRESS]);
+			check_focus(list, "file list after address Enter");
+			if (row) {
+				check_retired(row, item);
+				IUIAutomationSelectionItemPattern_Release(item);
+				IUIAutomationElement_Release(row);
+			}
+			check_selection(client, list, NULL);
+			row = find(client, list, UIA_NamePropertyId, L"same.txt");
+			if (step == CHILD_ADDRESS) {
+				SAFEARRAY* child_id = NULL;
+				BOOL same_id = TRUE;
+				item = select_row(row);
+				HR(IUIAutomationElement_GetRuntimeId(row, &child_id));
+				REQUIRE(child_id);
+				HR(IUIAutomation_CompareRuntimeIds(client, root_id, child_id, &same_id));
+				CHECK(!same_id);
+				SafeArrayDestroy(child_id);
+				check_focus(row, "selected child file");
+				check_selection(client, list, row);
+			} else if (step == SHELL_ADDRESS) {
+				CHECK(row == NULL);
+				if (row) IUIAutomationElement_Release(row);
+				row = NULL;
+			}
+		}
+		IUIAutomationElement_Release(address);
+	}
+	item = select_row(row);
+	SafeArrayDestroy(root_id);
+	IUIAutomationElement* refresh = find(client, box, UIA_HelpTextPropertyId, wide_markers[REFRESH_BUTTON]);
+	REQUIRE(refresh && SendMessageW(hwnd, FOCUS_REFRESH, 0, 0) == 1);
+	check_focus(refresh, "Refresh before Invoke");
+	invoke_button(refresh);
+	REQUIRE(SendMessageW(hwnd, CHECK_REFRESH_FOCUS, 0, 0) == 1);
+	check_retired(row, item);
+	check_focus(refresh, "Refresh after Invoke");
+	check_selection(client, list, NULL);
+	IUIAutomationElement* still_computer = find(client, places, UIA_NamePropertyId, L"This PC");
+	BOOL same = FALSE;
+	REQUIRE(still_computer);
+	HR(IUIAutomation_CompareElements(client, still_computer, computer, &same));
+	CHECK(same);
+	IUIAutomationElement_Release(still_computer);
+	IUIAutomationSelectionItemPattern_Release(item);
+	IUIAutomationElement_Release(row);
+	IUIAutomationElement_Release(refresh);
+	IUIAutomationElement_Release(computer);
+	IUIAutomationElement_Release(places);
+	IUIAutomationElement_Release(list);
+	invoke_cancel(client, box, cancel_names[0]);
+	CHECK(SendMessageW(hwnd, CHECK_CANCEL, 0, 0) == 1);
+	IUIAutomationElement* invoker = find(client, host, UIA_NamePropertyId, L"Audit invoker");
+	REQUIRE(invoker);
+	check_focus(invoker, "invoker after Cancel Invoke");
+	IUIAutomationElement_Release(invoker);
+	IUIAutomationElement_Release(box);
+	REQUIRE(SendMessageW(hwnd, DESTROY_DIALOG, 0, 0) == 1);
+	printf("Directory/shell identity and focus: %d checks, %d failures\n", checks - first_check, failures - first_failure);
+}
+
+static void check_remove_selection(HWND hwnd, IUIAutomation* client, IUIAutomationElement* host)
+{
+	const int first_check = checks, first_failure = failures;
+	const wchar_t* const confirms[] = {L"Open", L"Save", L"Selectionner"};
+	for (int mode = 0; mode < 3; ++mode) {
+		REQUIRE(SendMessageW(hwnd, OPEN_DIALOG, mode, 0) == 1);
+		if (mode == 1) REQUIRE(SendMessageW(hwnd, PREPARE_SAVE, 0, 0) == 1);
+		IUIAutomationElement* box = find(client, host, UIA_NamePropertyId, L"FileDialog audit");
+		REQUIRE(box);
+		IUIAutomationElement* list = find(client, box, UIA_HelpTextPropertyId, wide_markers[FILE_LIST]);
+		REQUIRE(list);
+		IUIAutomationElement* row = find(client, list, UIA_NamePropertyId, mode == 0 ? L"same.txt" : L"child");
+		IUIAutomationSelectionItemPattern* item = select_row(row);
+		check_selection(client, list, row);
+		HR(IUIAutomationSelectionItemPattern_RemoveFromSelection(item));
+		HR(IUIAutomationSelectionItemPattern_RemoveFromSelection(item));
+		BOOL selected = TRUE;
+		HR(IUIAutomationSelectionItemPattern_get_CurrentIsSelected(item, &selected));
+		CHECK(!selected);
+		check_selection(client, list, NULL);
+		REQUIRE(SendMessageW(hwnd, CHECK_DESELECTION, mode, 0) == 1);
+		IUIAutomationElement* ok = find(client, box, UIA_NamePropertyId, confirms[mode]);
+		invoke_button(ok);
+		REQUIRE(SendMessageW(hwnd, CHECK_SUBMIT, mode, 0) == 1);
+		IUIAutomationElement_Release(ok);
+		IUIAutomationSelectionItemPattern_Release(item);
+		IUIAutomationElement_Release(row);
+		IUIAutomationElement_Release(list);
+		IUIAutomationElement_Release(box);
+		REQUIRE(SendMessageW(hwnd, DESTROY_DIALOG, 0, 0) == 1);
+	}
+	printf("Native selection removal: %d checks, %d failures\n", checks - first_check, failures - first_failure);
+}
+
 static DWORD WINAPI client_thread(void* user)
 {
 	HWND hwnd = user;
 	IUIAutomation* client = NULL;
 	IUIAutomationElement* host = NULL;
 	wchar_t wide_directory[80];
+	REQUIRE(SetThreadDesktop(GetThreadDesktop(GetWindowThreadProcessId(hwnd, NULL))));
 	REQUIRE(MultiByteToWideChar(CP_UTF8, 0, directory, -1, wide_directory, 80));
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
@@ -384,6 +645,8 @@ static DWORD WINAPI client_thread(void* user)
 		IUIAutomationElement_Release(box);
 	}
 	check_save_address(hwnd, client, host);
+	check_selection_transitions(hwnd, client, host);
+	check_remove_selection(hwnd, client, host);
 	/* An invoker disabled or destroyed during the modal session cannot take focus. */
 	for (LPARAM action = 1; action <= 2; ++action) {
 		REQUIRE(SendMessageW(hwnd, OPEN_DIALOG, 0, action) == 1);
@@ -417,7 +680,12 @@ int main(void)
 	REQUIRE(!atexit(remove_fixture) && (owns_directory = !!CreateDirectoryA(directory, NULL)));
 	snprintf(child, sizeof(child), "%s\\child", directory);
 	snprintf(added, sizeof(added), "%s\\%s", child, added_name);
+	snprintf(missing, sizeof(missing), "%s\\missing", directory);
+	snprintf(file_in_root, sizeof(file_in_root), "%s\\same.txt", directory);
+	snprintf(file_in_child, sizeof(file_in_child), "%s\\same.txt", child);
 	REQUIRE((owns_child = !!CreateDirectoryA(child, NULL)));
+	REQUIRE((owns_file_in_root = create_fixture_file(file_in_root)));
+	REQUIRE((owns_file_in_child = create_fixture_file(file_in_child)));
 	swprintf(desktop_name, sizeof(desktop_name) / sizeof(*desktop_name), L"XUI-FileDialog-UIA-%lu", pid);
 	HDESK desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
 	REQUIRE(desktop && SetThreadDesktop(desktop) && ImmDisableIME(0));
@@ -441,6 +709,7 @@ int main(void)
 	OK(xuiWidgetAddChild(root, owner));
 	OK(xuiWidgetSetRect(owner, (xui_rect_t){12, 12, 100, 30}));
 	OK(xuiWidgetSetFocusable(owner, 1));
+	OK(xuiWidgetSetAccessibleName(owner, "Audit invoker"));
 	OK(xuiSetFocusWidget(context, owner));
 	OK(xuiLayout(context));
 	OK(xuiInternalNativeAccessibilityBind(context, hwnd, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
