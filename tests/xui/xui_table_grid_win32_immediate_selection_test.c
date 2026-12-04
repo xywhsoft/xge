@@ -14,10 +14,12 @@ typedef struct fixture_t {
 	xui_widget grid, table;
 	char value[32];
 	int writes;
+	int validates;
+	int invalid_validation;
 } fixture_t;
 
 static int checks, failures, ran;
-#define CHECK(expr) (++checks, (expr) ? 1 : (++failures, fprintf(stderr, "TableGrid immediate selection line %d: %s\n", __LINE__, #expr), 0))
+#define CHECK(expr) (++checks, (expr) ? 1 : (++failures, fprintf(stderr, "TableGrid pointer editing line %d: %s\n", __LINE__, #expr), 0))
 #define REQUIRE(expr) do { if (!CHECK(expr)) goto done; } while (0)
 #define OK(expr) ((expr) == XUI_OK)
 
@@ -45,6 +47,15 @@ static void set_cell(xui_widget widget, int row, int column, const char* value, 
 		snprintf(f->value, sizeof(f->value), "%s", value);
 }
 
+static int reject_draft(xui_widget widget, int row, int column, const char* value, int type, void* user)
+{
+	fixture_t* f = user;
+	if (widget != f->grid || row != 0 || column != TEXT || type != XUI_TABLE_CELL_TYPE_TEXT ||
+		strcmp(value, "Rejected draft")) ++f->invalid_validation;
+	++f->validates;
+	return 0;
+}
+
 static int pump(const fixture_t* f)
 {
 	return OK(xuiProxyXgePumpInput(f->context)) && OK(xuiDispatchPendingEvents(f->context));
@@ -63,7 +74,7 @@ static int cell_point(const fixture_t* f, int row, int column, LPARAM* point)
 static int mouse(const fixture_t* f, UINT message, LPARAM point)
 {
 	if (message == WM_LBUTTONDOWN) SendMessageW(f->window, WM_MOUSEMOVE, 0, point);
-	SendMessageW(f->window, message, message == WM_LBUTTONDOWN ? MK_LBUTTON : 0, point);
+	SendMessageW(f->window, message, message == WM_LBUTTONDOWN || message == WM_MOUSEMOVE ? MK_LBUTTON : 0, point);
 	return pump(f);
 }
 
@@ -86,7 +97,7 @@ static void run(HWND window)
 	fixture_t f = {.window = window, .value = "Original"};
 	xui_test_proxy_state_t proxy;
 	xui_widget root, editor;
-	LPARAM text, readonly;
+	LPARAM text, readonly, other_text, header;
 	const xui_table_view_column_t columns[] = {
 		{.sTitle = "Text", .fWidth = 120, .iType = XUI_TABLE_CELL_TYPE_TEXT},
 		{.sTitle = "Read only", .fWidth = 120, .iType = XUI_TABLE_CELL_TYPE_TEXT},
@@ -128,6 +139,54 @@ static void run(HWND window)
 	CHECK(selected(&f, XUI_TABLE_VIEW_SELECTION_ROW, 1, -1));
 	CHECK(!xuiTableGridIsEditing(f.grid) && xuiGetFocusWidget(f.context) == f.table && f.writes == 1 &&
 		xuiTableGridGetCommitCount(f.grid) == 1 && !strcmp(f.value, "Draft"));
+
+	REQUIRE(OK(xuiTableGridSetEditMode(f.grid, XUI_TABLE_GRID_EDIT_QUICK)) &&
+		cell_point(&f, 1, TEXT, &other_text));
+	xui_rect_t world = xuiWidgetGetWorldRect(f.table);
+	header = MAKELPARAM((int)world.fX + 60, (int)world.fY + 12);
+
+	/* The table must receive the release for a header drag, not open a body editor. */
+	REQUIRE(mouse(&f, WM_LBUTTONDOWN, header) && xuiGetPointerCapture(f.context) == f.table &&
+		mouse(&f, WM_MOUSEMOVE, text) && mouse(&f, WM_LBUTTONUP, text));
+	CHECK(!xuiTableGridIsEditing(f.grid) && xuiGetPointerCapture(f.context) == NULL &&
+		xuiTableViewGetSortCount(f.table) == 0);
+	REQUIRE(xuiTableGridEndEdit(f.grid, 0));
+	REQUIRE(mouse(&f, WM_LBUTTONDOWN, header) && mouse(&f, WM_LBUTTONUP, header));
+	CHECK(!xuiTableGridIsEditing(f.grid) && xuiTableViewGetSortCount(f.table) == 1);
+
+	/* Crossing rows preserves the down selection; returning after a drag is not a click either. */
+	REQUIRE(mouse(&f, WM_LBUTTONDOWN, other_text) && mouse(&f, WM_MOUSEMOVE, text) &&
+		mouse(&f, WM_LBUTTONUP, text));
+	CHECK(!xuiTableGridIsEditing(f.grid) && selected(&f, XUI_TABLE_VIEW_SELECTION_ROW, 1, -1));
+	REQUIRE(xuiTableGridEndEdit(f.grid, 0));
+	REQUIRE(mouse(&f, WM_LBUTTONDOWN, text) && mouse(&f, WM_MOUSEMOVE, other_text) &&
+		mouse(&f, WM_MOUSEMOVE, text) && mouse(&f, WM_LBUTTONUP, text));
+	CHECK(!xuiTableGridIsEditing(f.grid));
+	REQUIRE(xuiTableGridEndEdit(f.grid, 0));
+	REQUIRE(mouse(&f, WM_LBUTTONUP, text));
+	CHECK(!xuiTableGridIsEditing(f.grid));
+	REQUIRE(xuiTableGridEndEdit(f.grid, 0));
+
+	/* A genuine click waits for release and still opens the focused inline editor. */
+	REQUIRE(mouse(&f, WM_LBUTTONDOWN, text) && !xuiTableGridIsEditing(f.grid) && mouse(&f, WM_LBUTTONUP, text));
+	REQUIRE(editing(&f, 0, TEXT));
+	CHECK(xuiGetPointerCapture(f.context) == NULL);
+	editor = xuiGetFocusWidget(f.context);
+	REQUIRE(editor && xuiWidgetIsType(editor, xuiInputGetType(f.context)) &&
+		OK(xuiInputSetText(editor, "Rejected draft")) && OK(xuiTableGridSetValidate(f.grid, reject_draft, &f)));
+	REQUIRE(mouse(&f, WM_LBUTTONDOWN, other_text) && f.validates == 1 && mouse(&f, WM_LBUTTONUP, other_text));
+	CHECK(f.validates == 1 && f.invalid_validation == 0 && xuiTableGridGetRejectCount(f.grid) == 1 && editing(&f, 0, TEXT) &&
+		selected(&f, XUI_TABLE_VIEW_SELECTION_ROW, 0, -1) && !strcmp(xuiInputGetText(editor), "Rejected draft"));
+	CHECK(f.writes == 1 && xuiTableGridGetCommitCount(f.grid) == 1 && !strcmp(f.value, "Draft"));
+
+	/* An accepted draft commits on press; the next editor opens on a genuine click. */
+	REQUIRE(OK(xuiTableGridSetValidate(f.grid, NULL, NULL)) && OK(xuiInputSetText(editor, "Accepted draft")) &&
+		mouse(&f, WM_LBUTTONDOWN, other_text));
+	CHECK(!xuiTableGridIsEditing(f.grid) && f.writes == 2 && xuiTableGridGetCommitCount(f.grid) == 2 &&
+		!strcmp(f.value, "Accepted draft"));
+	REQUIRE(mouse(&f, WM_LBUTTONUP, other_text));
+	CHECK(editing(&f, 1, TEXT) && selected(&f, XUI_TABLE_VIEW_SELECTION_ROW, 1, -1) && f.writes == 2);
+	REQUIRE(xuiTableGridEndEdit(f.grid, 0));
 	ran = 1;
 done:
 	if (f.context) xuiDestroy(f.context);
@@ -161,7 +220,7 @@ int main(void)
 	}
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
-	printf("TableGrid Win32 immediate selection: %d checks, %d failures; completed=%d status=%d\n",
+	printf("TableGrid Win32 immediate selection and quick edit: %d checks, %d failures; completed=%d status=%d\n",
 		checks, failures, ran, status);
 	return status != XGE_OK || !ran ? 2 : failures != 0;
 }

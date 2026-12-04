@@ -573,7 +573,7 @@ static int __xuiTableGridEventInActiveEditor(xui_widget pWidget, xui_table_grid_
 	if ( __xuiTableGridPointInWidget(pEditor, pEvent->fX, pEvent->fY) ) {
 		return 1;
 	}
-	/* Text selection may release outside the editor while the input still owns pointer capture. */
+	/* The editor can own the gesture even when the pointer is outside it. */
 	pCapture = xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget),
 		pEvent->iPointerId, pEvent->iPointerType);
 	return __xuiTableGridWidgetContains(pEditor, pCapture);
@@ -1523,14 +1523,15 @@ static int __xuiTableGridEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		pData = __xuiTableGridGetData(pWidget);
 		if ( pData == NULL ) return XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( pData->iEditingRow >= 0 &&
-	     (pEvent->iType == XUI_EVENT_POINTER_UP || pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK) &&
+	if ( pData->iEditingRow >= 0 && pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK &&
 	     __xuiTableGridEventInActiveEditor(pWidget, pData, pEvent) ) {
 		return XUI_OK;
 	}
+	/* A click follows TableView's release and excludes canceled gestures.
+	   If the press left a draft open, do not retry its commit on the click. */
 	if ( (pEvent->iButton == 0 || pEvent->iButton == XUI_POINTER_BUTTON_LEFT) &&
 	     ((pEvent->iType == XUI_EVENT_POINTER_DOWN && pData->iEditMode == XUI_TABLE_GRID_EDIT_IMMEDIATE) ||
-	      (pEvent->iType == XUI_EVENT_POINTER_UP && pData->iEditMode == XUI_TABLE_GRID_EDIT_QUICK) ||
+	      (pEvent->iType == XUI_EVENT_POINTER_CLICK && pData->iEditMode == XUI_TABLE_GRID_EDIT_QUICK && pData->iEditingRow < 0) ||
 	      (pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK && pData->iEditMode == XUI_TABLE_GRID_EDIT_DISPLAY)) ) {
 		tTableWorld = xuiWidgetGetWorldRect(pData->pTable);
 		fLocalX = pEvent->fX - tTableWorld.fX;
@@ -1738,7 +1739,7 @@ static int __xuiTableGridInitEvents(xui_widget pWidget)
 	int iRet;
 
 	iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOWN, __xuiTableGridEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_UP, __xuiTableGridEvent, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CLICK, __xuiTableGridEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOUBLE_CLICK, __xuiTableGridEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_WHEEL, __xuiTableGridEvent, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_KEY_DOWN, __xuiTableGridEvent, NULL);
