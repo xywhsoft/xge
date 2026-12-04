@@ -42,6 +42,15 @@ static int end_key(HWND window, xui_context context)
 	return pump(context);
 }
 
+static int page_key(HWND window, xui_context context, int down)
+{
+	const WPARAM key = down ? VK_NEXT : VK_PRIOR;
+	const LPARAM data = down ? 0x01510001 : 0x01490001;
+	SendMessageW(window, WM_KEYDOWN, key, data);
+	SendMessageW(window, WM_KEYUP, key, data | 0xc0000000u);
+	return pump(context);
+}
+
 static float end_offset(xui_widget list, xui_message_list_metrics_t metrics)
 {
 	const xui_rect_t row = xuiMessageListGetNodeRect(list, TAIL);
@@ -75,7 +84,7 @@ static int frame(void* user)
 	(void)user;
 	HWND window = (HWND)xgePlatformNativeHandle();
 	xui_context context = NULL;
-	xui_widget root = NULL, list = NULL;
+	xui_widget root = NULL, host = NULL, list = NULL;
 	xui_font font = NULL;
 	xui_surface target = NULL;
 	xui_proxy_t proxy = xuiProxyXge();
@@ -105,8 +114,10 @@ static int frame(void* user)
 		OK(proxy.fontLoadFile(&proxy, &font, font_path, 16, XUI_FONT_FORMAT_TTF)) &&
 		OK(xuiSetDefaultFont(context, font)) && OK(xuiSetViewportSize(context, WIDTH, HEIGHT)) &&
 		OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)) &&
-		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiMessageListCreate(context, &list, &desc)) &&
-		OK(xuiWidgetAddChild(root, list)) && OK(xuiWidgetSetRect(list, (xui_rect_t){28, 32, 350, 164})) &&
+		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiWidgetCreate(context, &host)) &&
+		OK(xuiWidgetSetLayoutType(host, XUI_LAYOUT_MANUAL)) && OK(xuiWidgetAddChild(root, host)) &&
+		OK(xuiWidgetSetRect(host, (xui_rect_t){0, 0, WIDTH, HEIGHT})) && OK(xuiMessageListCreate(context, &list, &desc)) &&
+		OK(xuiWidgetAddChild(host, list)) && OK(xuiWidgetSetRect(list, (xui_rect_t){28, 32, 350, 164})) &&
 		OK(xuiMessageListSetNodes(list, rows, ROWS)) && OK(xuiMessageListGetMetrics(list, &metrics)) &&
 		OK(xuiMessageListSetEvent(list, on_event, &events)) && OK(xuiLayout(context)) &&
 		OK(xuiSetFocusWidget(context, list)) && OK(xuiMessageListSetScroll(list, 0)) && pump(context));
@@ -161,6 +172,29 @@ static int frame(void* user)
 		ROWS, events.last_rendered, (unsigned long long)reading_id, (unsigned long long)tail_id);
 	REQUIRE(OK(xuiMessageListScrollToEnd(list)));
 	CHECK(xuiMessageListGetScroll(list) == appended);
+
+	const int page_start = 5;
+	const xui_rect_t page_row = xuiMessageListGetNodeRect(list, page_start);
+	const float pitch = xuiMessageListGetNodeRect(list, page_start + 1).fY - page_row.fY;
+	const xui_rect_t content = xuiWidgetGetContentRect(list);
+	const int clip_height = (int)floorf(pitch * 0.875f);
+	REQUIRE(clip_height > 0 && content.fH > pitch * 2 &&
+		OK(xuiWidgetSetOverflow(host, XUI_OVERFLOW_CLIP)) &&
+		OK(xuiWidgetSetRect(host, (xui_rect_t){0, 0, WIDTH,
+			xuiWidgetGetWorldRect(list).fY + content.fY + clip_height})) &&
+		OK(xuiLayout(context)));
+	for (int down = 0; down <= 1; ++down) {
+		const int target_row = page_start + (down ? 1 : -1);
+		xui_accessible_node_t node = {.iSize = sizeof(node)};
+		REQUIRE(OK(xuiMessageListSetSelected(list, page_start)) &&
+			OK(xuiMessageListSetScroll(list, page_row.fY)) && page_key(window, context, down));
+		int selected = xuiMessageListGetSelected(list);
+		printf("clipped native Page%s: height %d of %d, row %d -> %d (expected %d)\n",
+			down ? "Down" : "Up", clip_height, content.fH, page_start, selected, target_row);
+		CHECK(selected == target_row && xuiGetFocusWidget(context) == list);
+		CHECK(OK(xuiWidgetGetAccessibleNode(list, target_row + 1, &node)) &&
+			(node.iState & XUI_ACCESSIBLE_STATE_SELECTED) && !(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN));
+	}
 cleanup:
 	if (target) proxy.surfaceDestroy(&proxy, target);
 	if (context && !OK(xuiDestroyChecked(context))) ++setup_failures;
