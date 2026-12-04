@@ -23,6 +23,8 @@ set "TEST=%SDK_DIR%\xui_input_bidi_render_test.exe"
 if errorlevel 1 goto failed
 "%TEST%" "%SystemRoot%\Fonts\arial.ttf"
 if errorlevel 1 goto failed
+"%TEST%" "%SystemRoot%\Fonts\arial.ttf" --arabic
+if errorlevel 1 goto failed
 
 popd
 exit /b 0
