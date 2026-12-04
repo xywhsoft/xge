@@ -22,6 +22,10 @@ set "EXE=%OUT_DIR%\xui_flow_graph_win32_events_test.exe"
 "%CC%" -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%EXE%" tests\xui\xui_flow_graph_win32_events_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -lm -luser32 -lole32 -loleaut32 -luuid
 if errorlevel 1 exit /b 1
 "%EXE%" --offscreen %MODE%
-if errorlevel 1 exit /b %errorlevel%
+set "DIRECT_EXIT=%errorlevel%"
+rem Continue after a completed assertion failure, not after a setup failure or timeout.
+if not "%DIRECT_EXIT%"=="0" if not "%DIRECT_EXIT%"=="1" exit /b %DIRECT_EXIT%
 "%EXE%" --offscreen --popup %MODE%
-exit /b %errorlevel%
+set "POPUP_EXIT=%errorlevel%"
+if not "%POPUP_EXIT%"=="0" exit /b %POPUP_EXIT%
+exit /b %DIRECT_EXIT%

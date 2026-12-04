@@ -136,7 +136,13 @@ static DWORD provider_pid;
 static HWND provider;
 static IUIAutomation* uia;
 static unsigned checks, failures;
-static BOOL native_focus;
+static BOOL expect_native_focus;
+static ULONGLONG client_start;
+
+static void phase(const char* label)
+{
+	printf("client +%llu ms: %s\n", (unsigned long long)(GetTickCount64() - client_start), label);
+}
 
 static runtime_id read_id(SAFEARRAY* array)
 {
@@ -344,10 +350,10 @@ static counts capture(const char* phase, IUIAutomationElement* focus_target, IUI
 static void events(const char* label, IUIAutomationElement* focus_target, IUIAutomationElement* graph_root,
 	BOOL focus_expected, BOOL selection_expected)
 {
-	counts got = capture(label, focus_target, graph_root, native_focus && focus_expected, selection_expected, FALSE);
+	counts got = capture(label, focus_target, graph_root, expect_native_focus && focus_expected, selection_expected, FALSE);
 	check(got.xui_focus == (unsigned)focus_expected && got.xui_selection == (unsigned)selection_expected &&
 		got.invalidated == (unsigned)selection_expected && !got.other &&
-		got.focus == (unsigned)(native_focus && focus_expected), label);
+		got.focus == (unsigned)(expect_native_focus && focus_expected), label);
 }
 
 static void history_event(const char* label, IUIAutomationElement* root, BOOL changed)
@@ -361,10 +367,10 @@ static void history_event(const char* label, IUIAutomationElement* root, BOOL ch
 
 static void keyboard_history_event(const char* label, IUIAutomationElement* root, IUIAutomationElement* target)
 {
-	counts got = capture(label, target, root, native_focus, TRUE, TRUE);
+	counts got = capture(label, target, root, expect_native_focus, TRUE, TRUE);
 	LRESULT tree = SendMessageW(provider, STEP, READ_TREE_COUNT, 0);
 	check(tree == 1 && got.structure == 1 && got.invalidated == 1 && got.xui_focus == 1 &&
-		got.xui_selection == 1 && got.focus == (unsigned)native_focus && !got.other, label);
+		got.xui_selection == 1 && got.focus == (unsigned)expect_native_focus && !got.other, label);
 }
 
 static void subscribe_selection(IUIAutomationElement* host, IUIAutomationCacheRequest* cache)
@@ -379,26 +385,25 @@ static void subscribe_selection(IUIAutomationElement* host, IUIAutomationCacheRe
 static void check_graph_events(IUIAutomationElement* host, IUIAutomationElement* root,
 	IUIAutomationCacheRequest* cache, BOOL offscreen)
 {
+	phase("find graph test elements");
 	IUIAutomationElement* control = find(host, L"Focus control");
 	IUIAutomationElement* a = find(root, L"Node A");
 	IUIAutomationElement* b = find(root, L"Node B");
 	IUIAutomationElement* c = find(root, L"Node C");
+	phase("AddFocusChangedEventHandler");
+	const ULONGLONG registration_start = GetTickCount64();
 	HR(IUIAutomation_AddFocusChangedEventHandler(uia, cache, &focus_sink));
+	printf("native focus registration: %llu ms\n", (unsigned long long)(GetTickCount64() - registration_start));
+	phase("subscribe selection");
 	subscribe_selection(host, cache);
+	phase("run graph cases");
 	Sleep(250);
 	reset();
 
 	step(FOCUS_SIBLING);
 	counts positive = capture("sibling focus positive control", control, root, TRUE, FALSE, FALSE);
-	for (int attempt = 0; !positive.focus && attempt < 2; ++attempt) {
-		step(FOCUS_GRAPH);
-		(void)capture("focus delivery warm-up", a, root, TRUE, FALSE, FALSE);
-		step(FOCUS_SIBLING);
-		positive = capture("sibling focus positive control retry", control, root, TRUE, FALSE, FALSE);
-	}
-	check(has_focus(control) && !positive.other && !positive.invalidated, "sibling owns the current UIA focus");
-	native_focus = positive.focus != 0;
-	if (!native_focus) puts("GATE: no native focus callback for the sibling positive control on this desktop");
+	check(has_focus(control) && positive.focus == 1 && !positive.other && !positive.invalidated,
+		"sibling owns the current UIA focus and receives exactly one native callback");
 	step(FOCUS_GRAPH);
 	events("enter graph: one focus on its selected item A", a, root, TRUE, FALSE);
 	check(has_focus(a) && !has_focus(root) && !has_focus(b), "only A reports current UIA focus");
@@ -458,7 +463,7 @@ static void check_graph_events(IUIAutomationElement* host, IUIAutomationElement*
 	events("rebind with no selected items on either graph: no false notifications", NULL, root, FALSE, FALSE);
 
 	step(FOCUS_SIBLING);
-	(void)capture("return focus to sibling", control, root, native_focus, FALSE, FALSE);
+	(void)capture("return focus to sibling", control, root, expect_native_focus, FALSE, FALSE);
 	IUIAutomationElement* newly_selected = find(root, L"Node B");
 	focus_item(newly_selected, offscreen);
 	step(FLUSH);
@@ -518,12 +523,12 @@ static void check_workflow_history(IUIAutomationElement* root, IUIAutomationCach
 	IUIAutomationElement_Release(restored_b);
 	step(KEY_UNDO);
 	restored_b = find(root, L"Node B");
-	(void)capture("restore B for multi-selection setup", restored_b, root, native_focus, TRUE, TRUE);
+	(void)capture("restore B for multi-selection setup", restored_b, root, expect_native_focus, TRUE, TRUE);
 	(void)SendMessageW(provider, STEP, READ_TREE_COUNT, 0);
 	IUIAutomationElement* picked_a = find(root, L"Node A");
 	focus_item(picked_a, TRUE);
 	step(FLUSH);
-	(void)capture("focus A before the multi-selection", picked_a, root, native_focus, TRUE, FALSE);
+	(void)capture("focus A before the multi-selection", picked_a, root, expect_native_focus, TRUE, FALSE);
 	check(has_focus(picked_a) && !has_focus(restored_b), "A is the last item explicitly given focus before multi-selection");
 	step(PICK_B_THEN_A);
 	(void)capture("multi-selection setup", restored_b, root, FALSE, TRUE, FALSE);
@@ -571,14 +576,20 @@ static void check_publish_reentry(IUIAutomationElement* root, IUIAutomationCache
 static int run_client(HWND window, BOOL offscreen, BOOL history_only, BOOL publish_only)
 {
 	provider = window;
+	client_start = GetTickCount64();
+	expect_native_focus = !history_only && !publish_only;
 	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
 	printf("client pid=%lu provider pid=%lu\n", GetCurrentProcessId(), provider_pid);
 	IUIAutomationElement* host = NULL;
 	IUIAutomationCacheRequest* cache = NULL;
+	phase("initialize UIA client");
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
-	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&uia));
+	/* The legacy coclass can stall in system-wide focus registration on the input desktop. */
+	HR(CoCreateInstance(&CLSID_CUIAutomation8, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&uia));
+	phase("ElementFromHandle");
 	HR(IUIAutomation_ElementFromHandle(uia, window, &host));
 	REQUIRE(host);
+	phase("find Audit FlowGraph");
 	IUIAutomationElement* root = find(host, L"Audit FlowGraph");
 	HR(IUIAutomation_CreateCacheRequest(uia, &cache));
 	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
@@ -598,8 +609,10 @@ static int run_client(HWND window, BOOL offscreen, BOOL history_only, BOOL publi
 	} else {
 		check_graph_events(host, root, cache, offscreen);
 	}
+	phase(publish_only ? "run publish reentry cases" : "run history cases");
 	if (publish_only) check_publish_reentry(root, cache);
 	else check_workflow_history(root, cache);
+	phase("RemoveAllEventHandlers");
 	HR(IUIAutomation_RemoveAllEventHandlers(uia));
 	IUIAutomationElement_Release(root);
 	IUIAutomationElement_Release(host);
@@ -611,9 +624,8 @@ static int run_client(HWND window, BOOL offscreen, BOOL history_only, BOOL publi
 			publish_only ? "publish reentry" : "history", checks, failures);
 		return failures ? 1 : 0;
 	}
-	printf("FlowGraph cross-process UIA: %u checks, %u failures; native focus callbacks %s\n",
-		checks, failures, native_focus ? "checked" : "unavailable");
-	return failures ? 1 : native_focus ? 0 : offscreen ? 1 : 3;
+	printf("FlowGraph cross-process UIA: %u checks, %u failures; native focus callbacks required\n", checks, failures);
+	return failures ? 1 : 0;
 }
 
 static void create_model(xui_workflow* model, BOOL with_selection)
