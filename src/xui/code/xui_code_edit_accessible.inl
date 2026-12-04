@@ -116,6 +116,50 @@ static int code_access_clip_offset(const code_access_row* row, float x, bool end
 	return offset < row->start ? row->start : (offset > row->end ? row->end : offset);
 }
 
+static bool code_access_add_visible(int a, int b, int after, int* first, int* last)
+{
+	if ( a < after ) a = after;
+	if ( a >= b ) return true;
+	if ( *last && a > *last ) return false;
+	if ( !*last ) *first = a;
+	*last = b;
+	return true;
+}
+
+static bool code_access_visible_bidi(const code_access_row* row, xui_rect_t clip, int after, int* first, int* last)
+{
+	const xui_code_edit_line_layout_t* layout = row->layout;
+	int next = row->line_start;
+	for ( int i = 0; i <= layout->iSegmentCount; ++i ) {
+		const xui_code_edit_text_segment_t* part = i < layout->iSegmentCount ? &layout->pSegments[i] : NULL;
+		int begin = part ? row->line_start + part->iStart : row->end;
+		if ( next < begin ) {
+			int a = code_access_clip_offset(row, clip.fX, false);
+			int b = code_access_clip_offset(row, clip.fX + clip.fW, true);
+			if ( !code_access_add_visible(a > next ? a : next, b < begin ? b : begin, after, first, last) )
+				return false;
+		}
+		if ( !part ) break;
+		next = row->line_start + part->iEnd;
+		if ( part->pBidi ) {
+			double x = row->x + part->fX;
+			int cursor = after > begin ? after - begin : 0, a, b;
+			while ( xuiVisualBidiVisible(part->pBidi, clip.fX - x, clip.fX + clip.fW - x, cursor, &a, &b) ) {
+				if ( !code_access_add_visible(begin + a, begin + b, after, first, last) ) return false;
+				cursor = b;
+			}
+		} else {
+			int a = code_access_clip_offset(row, clip.fX, false);
+			int b = code_access_clip_offset(row, clip.fX + clip.fW, true);
+			if ( !code_access_add_visible(a > begin ? a : begin, b < next ? b : next, after, first, last) )
+				return false;
+		}
+	}
+	float end = code_access_offset_x(row, row->end);
+	return end < clip.fX || end >= clip.fX + clip.fW ||
+		code_access_add_visible(row->end, row->logical_end, after, first, last);
+}
+
 /* One pass over the painted rows. Adjacent visible spans coalesce, but a
  * fold or horizontal clipping must not make hidden bytes look visible. */
 static int code_access_scan(const code_access_layout* layout, int first, int last,
@@ -137,6 +181,18 @@ static int code_access_scan(const code_access_layout* layout, int first, int las
 			int a = first > row.start ? first : row.start;
 			int b = last < row.end ? last : row.end;
 			if ( a >= b ) continue;
+			if ( row.layout->bBidi ) {
+				xui_code_visual_spans cursor = {.at = a - row.line_start};
+				double left, right;
+				while ( __xuiCodeEditVisualSpan(row.layout, b - row.line_start, &cursor, &left, &right) ) {
+					xui_rect_t rect = xuiInternalRectIntersect(clip, xuiInternalRectFromFloatNearest(
+						(float)(row.x + left), row.y, (float)(right - left), layout->line_height));
+					if ( rect.fW <= 0 || rect.fH <= 0 ) continue;
+					if ( *count < capacity ) rects[*count] = rect;
+					++*count;
+				}
+				continue;
+			}
 			float x = code_access_offset_x(&row, a), right = code_access_offset_x(&row, b);
 			xui_rect_t rect = xuiInternalRectIntersect(clip,
 				xuiInternalRectFromFloatNearest(x, row.y, right - x, layout->line_height));
@@ -144,6 +200,10 @@ static int code_access_scan(const code_access_layout* layout, int first, int las
 			if ( *count < capacity ) rects[*count] = rect;
 			++*count;
 		} else {
+			if ( row.layout->bBidi ) {
+				if ( !code_access_visible_bidi(&row, clip, first, visible_first, visible_last) ) break;
+				continue;
+			}
 			float x = code_access_offset_x(&row, row.start), right = code_access_offset_x(&row, row.end);
 			if ( right < clip.fX || (right == clip.fX && row.start < row.end) || x >= clip.fX + clip.fW ) continue;
 			int a = x >= clip.fX ? row.start : code_access_clip_offset(&row, clip.fX, false);
@@ -187,7 +247,7 @@ static int code_access_select(xui_live_text_owner* owner, int first, int last, b
 	if ( !data || data->bImeComposing || !xuiInternalAccessibilityCanAct(widget) ) return XUI_ERROR_UNSUPPORTED;
 	xui_code_selection_t selection = {0};
 	bool previous_trailing = xuiCodeSelectionGetState(data->pSelection, &selection) == XUI_OK &&
-		__xuiCodeEditWrapCaretTrailing(data, &selection);
+		(__xuiCodeEditWrapCaretTrailing(data, &selection) || __xuiCodeEditBidiCaretTrailing(data, &selection));
 	trailing = point && trailing && first == last;
 	if ( first == selection.iAnchorOffset && last == selection.iCaretOffset && trailing == previous_trailing ) return XUI_OK;
 	return __xuiCodeEditSetSelection(widget, first, last, trailing);
@@ -321,7 +381,7 @@ static int code_access_create(xui_widget widget, uint64_t id,
 		if ( status != XUI_OK ) return status;
 		if ( request->kind == XUI_INTERNAL_TEXT_CARET ) {
 			first = last = selection.iCaretOffset;
-			trailing = __xuiCodeEditWrapCaretTrailing(data, &selection);
+			trailing = __xuiCodeEditWrapCaretTrailing(data, &selection) || __xuiCodeEditBidiCaretTrailing(data, &selection);
 		} else {
 			first = selection.iAnchorOffset < selection.iCaretOffset ? selection.iAnchorOffset : selection.iCaretOffset;
 			last = selection.iAnchorOffset > selection.iCaretOffset ? selection.iAnchorOffset : selection.iCaretOffset;

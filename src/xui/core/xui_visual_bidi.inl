@@ -36,6 +36,13 @@ static inline int xuiVisualBidiReady(const xui_visual_bidi_line* layout, bool ma
 	return XUI_OK;
 }
 
+static inline bool xuiVisualBidiTraceOwnership(const xui_visual_bidi_line* layout, xrtownershipvisitor visit, void* user)
+{
+	for ( int i = 0; layout && i < layout->count; ++i )
+		if ( !xuiInternalTextShapeTraceOwnership(&layout->runs[i].shape, visit, user) ) return false;
+	return true;
+}
+
 static inline void xuiVisualBidiCleanup(xui_context context, xui_visual_bidi_line** slot,
 	xui_cleanup_receipt_t* receipt, bool defer)
 {
@@ -299,8 +306,9 @@ static inline int xuiVisualBidiStep(const xui_visual_bidi_line* layout, int offs
 	return -1;
 }
 
-static inline int xuiVisualBidiDraw(xui_proxy proxy, xui_draw_context draw, const xui_visual_bidi_line* layout,
-	xui_font font, const char* text, xui_rect_t content, double origin, float top, uint32_t color, bool center)
+static inline int xuiVisualBidiDrawSpans(xui_proxy proxy, xui_draw_context draw, const xui_visual_bidi_line* layout,
+	xui_font font, const char* text, xui_rect_t content, double origin, float top, uint32_t color, bool center,
+	const xui_text_paint_span_t* spans, int spanCount)
 {
 	xui_rect_t previous;
 	int had_clip;
@@ -320,17 +328,36 @@ static inline int xuiVisualBidiDraw(xui_proxy proxy, xui_draw_context draw, cons
 			(float)ceil(run->width), (float)ceil(run->shape.fHeight));
 		uint32_t flags = run->rtl ? XUI_TEXT_RTL : 0;
 		result = XUI_ERROR_UNSUPPORTED;
-		if ( run->shape.pPaint && proxy->drawTextShapeRange )
+		xui_text_paint_span_t local[128];
+		int localCount = 0;
+		for ( int j = 0; j < spanCount && localCount < (int)(sizeof(local) / sizeof(local[0])); ++j ) {
+			int a = spans[j].iStart > run->first ? spans[j].iStart : run->first;
+			int b = spans[j].iEnd < run->last ? spans[j].iEnd : run->last;
+			if ( a < b ) local[localCount++] = (xui_text_paint_span_t){sizeof(*local), a - run->first,
+				b - run->first, spans[j].iColor};
+		}
+		if ( run->shape.pPaint && localCount && proxy->drawTextShapeRangeSpans )
+			result = proxy->drawTextShapeRangeSpans(proxy, draw, &run->shape, 0, run->last - run->first,
+				rect, color, flags, 0.0f, local, localCount);
+		else if ( run->shape.pPaint && !localCount && proxy->drawTextShapeRange )
 			result = proxy->drawTextShapeRange(proxy, draw, &run->shape, 0, run->last - run->first,
 				rect, color, flags);
 		if ( result == XUI_ERROR_UNSUPPORTED ) {
 			xui_text_item_t item = {.iSize=sizeof(item), .pFont=font, .sText=text + run->first,
 				.iTextSize=run->last - run->first,
 				.iFlags=XUI_TEXT_SHAPE_DEFAULT | (run->rtl ? XUI_TEXT_SHAPE_RTL : 0)};
-			result = proxy->drawText(proxy, draw, &item, rect, color, flags);
+			result = localCount && proxy->drawTextSpans ?
+				proxy->drawTextSpans(proxy, draw, &item, rect, color, flags, local, localCount) :
+				proxy->drawText(proxy, draw, &item, rect, color, flags);
 		}
 		if ( result != XUI_OK ) break;
 	}
 	int restore = had_clip ? proxy->drawClipSet(proxy, draw, previous) : proxy->drawClipClear(proxy, draw);
 	return result == XUI_OK ? restore : result;
+}
+
+static inline int xuiVisualBidiDraw(xui_proxy proxy, xui_draw_context draw, const xui_visual_bidi_line* layout,
+	xui_font font, const char* text, xui_rect_t content, double origin, float top, uint32_t color, bool center)
+{
+	return xuiVisualBidiDrawSpans(proxy, draw, layout, font, text, content, origin, top, color, center, NULL, 0);
 }
