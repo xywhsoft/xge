@@ -125,6 +125,40 @@ static void test_category_release(pixel_fixture_t* f, int rejected)
 	check_editor(grid, table, next);
 }
 
+static void test_category_click(pixel_fixture_t* f)
+{
+	xui_widget grid = NULL;
+	const xui_property_grid_desc_t desc = {.iSize = sizeof(desc), .iEditMode = XUI_TABLE_GRID_EDIT_QUICK};
+	REQUIRE(xuiWidgetSetLayoutType(f->root, XUI_LAYOUT_MANUAL) == XUI_OK);
+	REQUIRE(xuiPropertyGridCreate(f->context, &grid, &desc) == XUI_OK);
+	REQUIRE(xuiWidgetSetRect(grid, (xui_rect_t){20, 20, 360, 220}) == XUI_OK);
+	REQUIRE(xuiWidgetAddChild(f->root, grid) == XUI_OK);
+	int category = xuiPropertyGridAddCategory(grid, "category", "Category", 1);
+	REQUIRE(category == 0 && add_text(grid, category, "value", "Editable value") == 0);
+	xui_widget table = xuiPropertyGridGetTableGrid(grid);
+	xui_widget view = xuiPropertyGridGetTableView(grid);
+	REQUIRE(table && view && xuiLayout(f->context) == XUI_OK);
+	xui_rect_t world = xuiWidgetGetWorldRect(view), cell;
+	REQUIRE(xuiTableViewGetCellRect(view, 0, 0, &cell) == XUI_OK);
+	int x = (int)(world.fX + cell.fX + 10);
+	int y = (int)(world.fY + cell.fY + cell.fH / 2);
+	REQUIRE(pointer(f->context, x, y, 1) == XUI_OK);
+	PIXEL_CHECK(xuiPropertyGridGetCategoryExpanded(grid, category) == 0);
+	xui_widget focus = xuiGetFocusWidget(f->context);
+	REQUIRE(pointer(f->context, x, y, 0) == XUI_OK);
+	PIXEL_CHECK(!xuiPropertyGridIsEditing(grid));
+	PIXEL_CHECK(xuiGetFocusWidget(f->context) == focus);
+	PIXEL_CHECK(xuiPropertyGridSetCategoryExpanded(grid, category, 1) == XUI_OK);
+	PIXEL_CHECK(xuiPropertyGridGetVisibleCount(grid) == 2);
+	PIXEL_CHECK(!xuiTableGridBeginEdit(table, 0, 0));
+	REQUIRE(xuiTableViewGetCellRect(view, 1, 1, &cell) == XUI_OK);
+	x = (int)(world.fX + cell.fX + cell.fW / 2);
+	y = (int)(world.fY + cell.fY + cell.fH / 2);
+	REQUIRE(pointer(f->context, x, y, 1) == XUI_OK);
+	REQUIRE(pointer(f->context, x, y, 0) == XUI_OK);
+	check_editor(grid, table, 0);
+}
+
 int main(void)
 {
 	for (int rejected = 0; rejected <= 1; ++rejected) {
@@ -134,5 +168,10 @@ int main(void)
 		if (ready) test_category_release(&f, rejected);
 		pixel_cleanup(&f);
 	}
+	pixel_fixture_t f;
+	int ready = pixel_init(&f);
+	PIXEL_CHECK(ready);
+	if (ready) test_category_click(&f);
+	pixel_cleanup(&f);
 	return pixel_result("PropertyGrid category release");
 }

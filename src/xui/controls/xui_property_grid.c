@@ -1415,6 +1415,7 @@ static int __xuiPropertyGridCellProc(xui_widget pWidget, int iRow, int iColumn, 
 		pCell->sText = pCategory->sName;
 		pCell->iType = XUI_TABLE_CELL_TYPE_TEXT;
 		pCell->iColSpan = 2;
+		pCell->bReadOnly = 1;
 		pCell->onRender = __xuiPropertyGridCategoryRenderer;
 		pCell->pRenderUser = pData;
 		pCell->bHasStyle = 1;
