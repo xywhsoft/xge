@@ -189,7 +189,147 @@ static int __xuiTextEditTestClickMenuItem(xui_context pContext, xui_widget pMenu
 	return xuiDispatchPendingEvents(pContext);
 }
 
-int main(void)
+typedef struct {
+	int preedit;
+	int ended;
+	int changed;
+} text_edit_ime_observer_t;
+
+static int observe_ime_end(xui_widget widget, const xui_edit_event_t* event, void* user)
+{
+	(void)widget;
+	text_edit_ime_observer_t* watch = user;
+	if ( event->iType == XUI_EDIT_EVENT_TEXT_CHANGED ) ++watch->changed;
+	if ( event->iType == XUI_EDIT_EVENT_COMPOSITION_CHANGED ) {
+		if ( event->iTextSize ) ++watch->preedit;
+		else if ( event->iCompositionStart == 0 && event->iCompositionEnd == 0 ) ++watch->ended;
+	}
+	return XUI_OK;
+}
+
+static const char* text_edit_cache_text(xui_widget widget)
+{
+	xui_surface cache = xuiWidgetGetCacheSurface(widget, xuiWidgetGetStateId(widget));
+	const char* text = cache ? xuiTestSurfaceGetLastText(cache) : NULL;
+	return text ? text : "";
+}
+
+static int test_rejected_ime_commit(void)
+{
+	static const char initial[] = "top\nabc";
+	xui_test_proxy_state_t proxy;
+	text_edit_ime_observer_t watch = {0};
+	xui_context pContext = NULL;
+	xui_widget root = NULL, edit = NULL;
+	xui_surface target = NULL;
+	xui_font font = NULL;
+	xallocationbudget* budget = NULL;
+	xallocationscope scope = {0};
+	int in_budget = 0, iFailed = 0, checks = 0, fails = 0;
+	xui_context_desc_t context = {.iSize = sizeof(context), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial};
+	char large_commit[2048];
+	memset(large_commit, 'x', sizeof(large_commit) - 1);
+	large_commit[sizeof(large_commit) - 1] = '\0';
+	xuiTestProxyInit(&proxy);
+	xuiTestProxyEnableFrameClock(&proxy, 0.0);
+	XUI_TEST_CHECK(xuiCreateEx(&context, &pContext) == XUI_OK &&
+		xuiSetProxy(pContext, &proxy.tProxy) == XUI_OK &&
+		proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14.0f, 0) == XUI_OK &&
+		xuiWidgetCreate(pContext, &root) == XUI_OK && xuiSetRootWidget(pContext, root) == XUI_OK &&
+		xuiInputViewport(pContext, 520, 320) == XUI_OK &&
+		xuiWidgetSetRect(root, (xui_rect_t){0, 0, 520, 320}) == XUI_OK &&
+		xuiTestSurfaceCreate(&proxy, &target, 520, 320, XUI_SURFACE_USAGE_TARGET) == XUI_OK,
+		"IME rejection fixture");
+	desc.pFont = font;
+	XUI_TEST_CHECK(xuiTextEditCreate(pContext, &edit, &desc) == XUI_OK &&
+		xuiWidgetAddChild(root, edit) == XUI_OK &&
+		xuiWidgetSetRect(edit, (xui_rect_t){20, 20, 220, 120}) == XUI_OK &&
+		xuiSetFocusWidget(pContext, edit) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiEditSetEvent(edit, observe_ime_end, &watch) == XUI_OK, "focus TextEdit for IME rejection");
+
+#define CHECK_IME(expr) do { \
+	++checks; \
+	if ( !(expr) ) { \
+		++fails; \
+		fprintf(stderr, "IME rejection wrap=%d cause=%d line %d: %s\n", wrap, cause, __LINE__, #expr); \
+	} \
+} while ( 0 )
+	for ( int wrap = 0; wrap < 2; ++wrap ) {
+		for ( int cause = 0; cause < 3; ++cause ) {
+			const int len = (int)sizeof(initial) - 1;
+			const int limit = cause < 2 ? len + cause : 0;
+			XUI_TEST_CHECK(xuiTextEditSetWordWrap(edit, wrap) == XUI_OK &&
+				xuiTextEditSetMaxLength(edit, limit) == XUI_OK &&
+				xuiTextEditSetText(edit, initial) == XUI_OK &&
+				xuiTextEditSetSelection(edit, len, len) == XUI_OK &&
+				__xuiTextEditTestRender(pContext, target) == XUI_OK &&
+				!strcmp(text_edit_cache_text(edit), "abc") && !xuiTextEditCanUndo(edit),
+				"render committed text before IME");
+			const xui_rect_t caret = xuiTextEditGetCursorRect(edit);
+			watch = (text_edit_ime_observer_t){0};
+			XUI_TEST_CHECK(__xuiTextEditTestDispatchImePreedit(pContext, "pending") == XUI_OK &&
+				__xuiTextEditTestRender(pContext, target) == XUI_OK, "render active preedit");
+			XUI_TEST_CHECK(!strcmp(text_edit_cache_text(edit), "abcpending") &&
+				watch.preedit == 1, "cache contains active preedit");
+			const char* commit = cause < 2 ? "\xC3\xA9" : large_commit;
+			XUI_TEST_CHECK(xuiInputImeComposition(pContext, commit, -1, 0, 0) == XUI_OK, "enqueue IME commit");
+			xui_event_t event = {0};
+			XUI_TEST_CHECK(xuiPollEvent(pContext, &event) == 1 && event.iType == XUI_EVENT_IME_COMPOSITION &&
+				event.pTarget == edit && !event.bCompositionActive, "read the generated commit event");
+			if ( cause == 2 ) {
+				XUI_TEST_CHECK(xrtAllocationBudgetCreate(1, &budget), "create edit allocation budget");
+				in_budget = xrtAllocationBudgetEnter(budget, &scope);
+				XUI_TEST_CHECK(in_budget, "enter edit allocation budget");
+			}
+			const int status = xuiDispatchEvent(pContext, &event);
+			xrtErrorFree(xrtTakeError());
+			if ( in_budget ) {
+				XUI_TEST_CHECK(xrtAllocationBudgetLeave(&scope), "leave edit allocation budget");
+				in_budget = 0;
+				xrtAllocationBudgetFree(budget);
+				budget = NULL;
+			}
+			CHECK_IME(status == (cause == 2 ? XUI_ERROR_OUT_OF_MEMORY : XUI_OK));
+			int start = -1, end = -1;
+			CHECK_IME(!strcmp(xuiTextEditGetText(edit), initial) && !xuiTextEditCanUndo(edit) &&
+				xuiTextEditGetSelection(edit, &start, &end) == XUI_OK && start == len && end == len);
+			CHECK_IME(watch.changed == 0 && watch.preedit == 1 && watch.ended == 1);
+			XUI_TEST_CHECK(__xuiTextEditTestRender(pContext, target) == XUI_OK, "render after rejected IME");
+			const char* painted = text_edit_cache_text(edit);
+			printf("wrap=%d cause=%d: status=%d ended=%d painted='%s' caret=%d,%d\n",
+				wrap, cause, status, watch.ended, painted, xuiTextEditGetCursorRect(edit).fX,
+				xuiTextEditGetCursorRect(edit).fY);
+			CHECK_IME(!strcmp(painted, "abc"));
+			CHECK_IME(xuiTextEditGetCursorRect(edit).fX == caret.fX &&
+				xuiTextEditGetCursorRect(edit).fY == caret.fY);
+			if ( cause == 0 )
+				XUI_TEST_CHECK(__xuiTextEditTestDispatchKey(pContext, XUI_KEY_BACKSPACE, 0) == XUI_OK &&
+					xuiInputKeyUp(pContext, XUI_KEY_BACKSPACE, 0) == XUI_OK &&
+					xuiDispatchPendingEvents(pContext) == XUI_OK, "make room for the next input");
+			CHECK_IME(__xuiTextEditTestDispatchText(pContext, 'Z') == XUI_OK &&
+				!strcmp(xuiTextEditGetText(edit), cause == 0 ? "top\nabZ" : "top\nabcZ") &&
+				xuiTextEditCanUndo(edit) && watch.ended == 1);
+			if ( cause == 2 ) {
+				CHECK_IME(__xuiTextEditTestDispatchImePreedit(pContext, "retry") == XUI_OK &&
+					__xuiTextEditTestDispatchIme(pContext, large_commit) == XUI_OK &&
+					!strcmp(xuiTextEditGetText(edit) + len + 1, large_commit) && watch.ended == 2);
+			}
+		}
+	}
+#undef CHECK_IME
+cleanup:
+	if ( in_budget ) (void)xrtAllocationBudgetLeave(&scope);
+	if ( budget ) xrtAllocationBudgetFree(budget);
+	if ( target ) proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+	if ( pContext ) xuiDestroy(pContext);
+	if ( font ) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	printf("TextEdit rejected IME commit: %d/%d checks passed; setup=%s\n",
+		checks - fails, checks, iFailed ? "failed" : "ok");
+	return iFailed ? 2 : fails ? 1 : 0;
+}
+
+int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t tState;
 	xui_text_edit_change_t tChange;
@@ -241,6 +381,9 @@ int main(void)
 	int iFailed;
 	int iRet;
 	int i;
+
+	if ( argc == 2 && !strcmp(argv[1], "--rejected-ime") ) return test_rejected_ime_commit();
+	if ( argc != 1 ) return 2;
 
 	pContext = NULL;
 	pRoot = NULL;

@@ -4117,7 +4117,7 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_EVENT_IME_COMPOSITION:
+	case XUI_EVENT_IME_COMPOSITION: {
 		if ( pData->bReadonly ) {
 			return XUI_EVENT_DISPATCH_STOP;
 		}
@@ -4154,7 +4154,10 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 				pData->iImeAnchorStart + pEvent->iTextSize, 1);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
+		xerror* pCommitError = NULL;
+		iRet = XUI_OK;
 		if ( pEvent->iTextSize > 0 && pEvent->sText[0] != '\0' ) {
+			const int bHadPreedit = pData->bImeActive;
 			if ( pEvent->bCompositionReplacementRange ) {
 				iTextSize = pData->iTextLength;
 				iStart = __xuiTextEditUtf8Clamp(pData->sText, iTextSize,
@@ -4171,18 +4174,34 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 			__xuiTextEditImeReset(pData);
 			(void)__xuiTextEditSetSelectionData(pData, iStart, iEnd);
 			iRet = __xuiTextEditInsertText(pWidget, pData, pEvent->sText, pEvent->iTextSize);
-			if ( iRet != XUI_OK ) return iRet;
 			if ( !__xuiTextEditAlive(pContext, pWidget, pData) ) {
-				return XUI_EVENT_DISPATCH_STOP;
+				return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+			}
+			if ( bHadPreedit ) {
+				/* A rejected insertion can leave the preedit in the paint cache. */
+				if ( iRet != XUI_OK ) pCommitError = xrtTakeError();
+				const int iPaint = xuiInternalWidgetInvalidatePaintIfNeeded(pWidget);
+				if ( iRet == XUI_OK && iPaint != XUI_OK ) {
+					iRet = iPaint;
+					pCommitError = xrtTakeError();
+				}
+			} else if ( iRet != XUI_OK ) {
+				return iRet;
 			}
 		} else if ( pData->bImeActive ) {
 			__xuiTextEditImeReset(pData);
 			iRet = __xuiTextEditInvalidateText(pWidget);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		(void)xuiInternalEditEmit(pWidget, XUI_EDIT_EVENT_COMPOSITION_CHANGED, "",
-			pData->iSelectStart, pData->iSelectEnd, 0, 0, 1);
+		if ( __xuiTextEditAlive(pContext, pWidget, pData) )
+			(void)xuiInternalEditEmit(pWidget, XUI_EDIT_EVENT_COMPOSITION_CHANGED, "",
+				pData->iSelectStart, pData->iSelectEnd, 0, 0, 1);
+		if ( iRet != XUI_OK ) {
+			xrtSetErrorTake(pCommitError);
+			return iRet;
+		}
 		return XUI_EVENT_DISPATCH_STOP;
+	}
 	default:
 		break;
 	}

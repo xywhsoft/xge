@@ -226,9 +226,85 @@ static int frame(void* user)
 	return XGE_OK;
 }
 
+static unsigned char ime_reference[HEIGHT][WIDTH][4], ime_pixels[HEIGHT][WIDTH][4];
+
+static int ime_render(xui_proxy proxy, xui_context context, xui_surface image,
+	unsigned char pixels[HEIGHT][WIDTH][4])
+{
+	const xui_rect_i_t full = {0, 0, WIDTH, HEIGHT};
+	return OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) &&
+		OK(xuiRender(context, image, &full, 1)) &&
+		OK(proxy->surfaceReadRGBA(proxy, image, &pixels[0][0][0], WIDTH * 4));
+}
+
+static int ime_changed_pixels(int left, int top, int right, int bottom)
+{
+	int count = 0;
+	for (int y = top; y < bottom; ++y) {
+		for (int x = left; x < right; ++x)
+			count += memcmp(ime_pixels[y][x], ime_reference[y][x], 4) != 0;
+	}
+	return count;
+}
+
+static int ime_pixels_frame(void* user)
+{
+	const char* mode = "Win32 IME cache pixels";
+	const char* initial = "top\nabc";
+	const xui_context_desc_t options = {.iSize = sizeof(options), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	const xui_surface_desc_t surface = {.iWidth = WIDTH, .iHeight = HEIGHT, .iKind = XUI_SURFACE_KIND_TEXTURE,
+		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
+	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial, .iMaxLength = 8};
+	xui_proxy_t proxy = xuiProxyXge();
+	xui_surface image = NULL;
+	xui_context context = NULL;
+	xui_widget root, edit;
+	xui_font font = NULL;
+	REQUIRE(proxy.surfaceReadRGBA &&
+		OK(proxy.fontLoadFile(&proxy, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(proxy.surfaceCreate(&proxy, &image, &surface)) &&
+		OK(xuiCreateEx(&options, &context)) && OK(xuiSetProxy(context, &proxy)) &&
+		OK(xuiSetViewportSize(context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(context, &root)) &&
+		OK(xuiSetRootWidget(context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
+	desc.pFont = font;
+	REQUIRE(OK(xuiTextEditCreate(context, &edit, &desc)) && OK(xuiWidgetAddChild(root, edit)) &&
+		OK(xuiWidgetSetRect(edit, (xui_rect_t){23, 19, 240, 112})) && OK(xuiLayout(context)) &&
+		OK(xuiSetFocusWidget(context, edit)) && OK(xuiDispatchPendingEvents(context)));
+	for (int wrap = 0; wrap < 2; ++wrap) {
+		REQUIRE(OK(xuiTextEditSetWordWrap(edit, wrap)) && OK(xuiTextEditSetSelection(edit, 7, 7)) &&
+			ime_render(&proxy, context, image, ime_reference));
+		const xui_rect_t world = xuiWidgetGetWorldRect(edit);
+		const xui_rect_t caret = xuiTextEditGetCursorRect(edit);
+		const xui_rect_t text = xuiTextEditGetTextRect(edit);
+		/* Skip the blinking caret; compare the area where the preedit extends the line. */
+		const int left = world.fX + caret.fX + 3, right = world.fX + text.fX + text.fW - 4;
+		const int top = world.fY + caret.fY - 2, bottom = world.fY + caret.fY + caret.fH + 3;
+		REQUIRE(left >= 0 && top >= 0 && right > left + 50 && bottom > top &&
+			right <= WIDTH && bottom <= HEIGHT);
+		REQUIRE(OK(xuiInputImeComposition(context, "WWWW", 4, 0, 4)) &&
+			OK(xuiDispatchPendingEvents(context)) && ime_render(&proxy, context, image, ime_pixels));
+		const int active = ime_changed_pixels(left, top, right, bottom);
+		REQUIRE(active > 100);
+		REQUIRE(OK(xuiInputImeComposition(context, "\xC3\xA9", 2, 0, 0)) &&
+			OK(xuiDispatchPendingEvents(context)) && ime_render(&proxy, context, image, ime_pixels));
+		const int after = ime_changed_pixels(left, top, right, bottom);
+		printf("wrap=%d: preedit changed %d pixels, rejected commit leaves %d changed\n", wrap, active, after);
+		CHECK(after == 0, "cached glyphs and underline are removed after a rejected commit");
+		CHECK(!strcmp(xuiTextEditGetText(edit), initial) && !xuiTextEditCanUndo(edit),
+			"rejected commit does not modify the document or undo history");
+	}
+cleanup:
+	if (context && !OK(xuiDestroyChecked(context))) setup_failed = 1;
+	if (image) proxy.surfaceDestroy(&proxy, image);
+	if (font) proxy.fontDestroy(&proxy, font);
+	xgeQuit();
+	return XGE_OK;
+}
+
 typedef struct {
 	HDESK desktop;
 	const char* font_path;
+	int ime_pixels;
 } run_options;
 
 static DWORD WINAPI desktop_run(void* user)
@@ -239,7 +315,7 @@ static DWORD WINAPI desktop_run(void* user)
 	if (!SetThreadDesktop(options->desktop)) return 2;
 	int status = xgeInit(&desc);
 	if (status == XGE_OK) {
-		status = xgeRun(frame, (void*)options->font_path);
+		status = xgeRun(options->ime_pixels ? ime_pixels_frame : frame, (void*)options->font_path);
 		xgeUnit();
 	}
 	printf("TextEdit selection: %d checks, %d failures; XGE status=%d\n", checks, failures, status);
@@ -249,6 +325,7 @@ static DWORD WINAPI desktop_run(void* user)
 int main(int argc, char** argv)
 {
 	char name[64], dll[MAX_PATH];
+	if (argc > 3 || (argc == 3 && strcmp(argv[2], "--rejected-ime-pixels"))) return 2;
 	setvbuf(stdout, NULL, _IONBF, 0);
 	HMODULE module = GetModuleHandleW(L"xge.dll");
 	DWORD length = module ? GetModuleFileNameA(module, dll, MAX_PATH) : 0;
@@ -256,7 +333,8 @@ int main(int argc, char** argv)
 	printf("Loaded DLL: %s\n", dll);
 	snprintf(name, sizeof(name), "XUI-TextEdit-Selection-%lu", GetCurrentProcessId());
 	run_options options = {.desktop = CreateDesktopA(name, NULL, NULL, 0, GENERIC_ALL, NULL),
-		.font_path = argc > 1 ? argv[1] : "res/xui/document_web/fonts/KaTeX_Typewriter-Regular.ttf"};
+		.font_path = argc > 1 ? argv[1] : "res/xui/document_web/fonts/KaTeX_Typewriter-Regular.ttf",
+		.ime_pixels = argc == 3};
 	if (!options.desktop) {
 		fprintf(stderr, "Creating private Win32 desktop failed (%lu)\n", GetLastError());
 		return 2;

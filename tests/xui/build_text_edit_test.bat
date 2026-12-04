@@ -37,4 +37,6 @@ if %errorlevel% neq 0 (
 )
 
 echo [XUI] Tests passed: %OUT%
+%OUT% --rejected-ime
+if errorlevel 1 exit /b %errorlevel%
 endlocal

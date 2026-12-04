@@ -20,4 +20,6 @@ set "TEST=%OUT_DIR%\xui_text_edit_win32_selection_test.exe"
     -o "%TEST%" tests\xui\xui_text_edit_win32_selection_test.c "%SDK_DIR%\xge.lib" -Wl,--no-insert-timestamp -luser32
 if errorlevel 1 exit /b 2
 "%TEST%"
+if errorlevel 1 exit /b %errorlevel%
+"%TEST%" "res/xui/document_web/fonts/KaTeX_Typewriter-Regular.ttf" --rejected-ime-pixels
 exit /b %errorlevel%
