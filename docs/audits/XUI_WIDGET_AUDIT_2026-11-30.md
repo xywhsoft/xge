@@ -1938,3 +1938,20 @@ TreeView 的控件级验收综合先前的键鼠选择、原生菜单键、折�
 Windows 发布配置从固定提交重编三个生产单元，6,576 个命名导出及序号不变，`UI_MIN` 和关闭 TreeView／DockPanel／FileDialog 的裁剪编译均通过。Ubuntu/WSL 默认库重编 3 个单元、复用 143 个；Find 锚点、整词和逆向测量、CodeEdit 查找会话（82 项）、TreeView 长树、DockPanel 模型与自动隐藏交互通过。未验证 Linux 原生辅助技术或 Linux 原生窗口的回焦投递。
 
 Windows 集成矩阵最终 **324/324**（首轮 **320/324**，含首轮验证的 1,280 张原生弹层图像）。首轮 TimelineView、TreeView、Find 和 DocumentView 各有一个进程外通知用例漏报、迟发或超时。保持同一 EXE 和断言串行对照后，候选版四项各三轮全过；旧版 TimelineView、TreeView 各 3/3，Find 和 DocumentView 各 2/3（Find 一次通知不确定，DocumentView 一次断言失败）。保留首轮及对照日志，不将这些通知判为已消除间歇性。新增 Find 消费者预算另外用集成 DLL 通过，未计入 324 项。
+
+## 第一百二十六批：停靠分割释放与菜单批量更新
+
+主线检查 DockPanel。子智能体独立审计 Menu、MessageList 和 DockPanel 原生可访问性；另一路 PropertyGrid 未取得可验证结果，不计入本批。Windows 对照为第 125 批的合并发布 DLL（SHA-256 `A031BE541B6FF748C3BB50F2360A29A9185150637C329E9A05F7142289D4B04B`）。
+
+| 控件 | 缺陷或验收缺口 | 验证证据 |
+| --- | --- | --- |
+| DockPanel | 内部分割柄和区域分割柄松开时直接提交最后一条移动事件的缓存值，松手位置可能丢失。预览与松手复用位置和限位计算，仍用虚影预览；点按或拖回原点不产生布局修订。 `7a3cb321` | [Win32 Auto Hide 脚本](../../tests/xui/build_dock_panel_win32_autohide_focus_test.bat) 使用同一 EXE：四边嵌套分割均从 **24/26 到 26/26**，上次移动 12 px、松手 24 px 时，提交量 **12 → 24 px**；测试涵盖 150% 虚拟 DPI、遮挡前后命中、两个轴的光标和捕获。左右覆盖场景的底部区域分割均从 **32/37 到 37/37**，无中间移动时的提交量 **0 → 24 px**，拖过下限时停在 96 px。四边收起和回焦在两版各 **166/166**；原有调整宽度、输入和固定后回焦两版均 **31/31**。 |
+| Menu | 批量替换后，新的键盘高亮行先滚入可见区；仅改状态时，仍可用的高亮和打开分支不被重置，分支是否关闭由其发起行决定。 `5d1867b1` | [嵌套菜单探针](../../tests/xui/xui_menu_win32_nested_input_test.c) 用同一 EXE 在直接事件和 Win32 两种入口各跑三轮，均从 **8/10 到 10/10**。覆盖旧行身份退役、旧抬起不激活、Enter 只调用一次新命令且调用前恢复宿主焦点。11 个继承调用在两版通过，含已有原生 UIA、MenuBar、ComboBox 和 Popup 焦点；新增批量场景未验证进程外 UIA、分配失败或重入。 |
+| ComboBox | 保持弹层批量更新后从首个可用项重新定位的规则，并在选项模型发布后由 ComboBox 自己滚入高亮。普通菜单保留本批的新规则。 `dc235d17` | [Win32 弹层翻页](../../tests/xui/build_combobox_win32_page_keys_test.bat) 同一 EXE 的常规模式在上批、初次集成和最终候选分别为 **908/908、900/908、908/908**。三版的专用 `--live-geometry` 均 **149/149**；初次集成矩阵使用的旧 EXE 没有执行该参数的独立分支。直接事件和 Win32 的普通菜单批量回归在最终候选均保持通过。 |
+| MessageList | 增加拖选期间嵌入文档宽度重排的回归；旧版也满足断言，不改生产代码。测试的字体回调状态存活到文档解绑。 `0c51a528`、`c51a486c` | [长消息重排探针](../../tests/xui/xui_message_document_test.c) 的 `--reflow-selection` 验证同一行内 90,000 字节正文（纯文本、含内嵌图两种）：保留阅读锚点，按新松手点确定选区，复制逐字节匹配，代理记录的高亮覆盖释放所在行，释放后滚动位置保持。两种场景各 32 次暖态命中分别访问 1,632／1,568 个片段，整形 0 字节、布局 0 次。Windows 的基线和集成版输出一致，Ubuntu/WSL 完整及两个专用模式通过。未验证跨多个嵌入文档行拖选、Windows 实际窗口 resize 或最终像素、密集文档列表的冷重排。 |
+
+DockPanel 新增[跨进程 UIA 探针](../../tests/xui/run_dock_panel_win32_accessibility_test.ps1)，验证自动隐藏轨道项的折叠边界、展开与收起、RuntimeId 不变和模型状态同步；文档标签的 `SelectionItem.Select` 与 `Invoke` 可切换活动页。`21960b62`、`a2530062`。与既有 Ctrl+Tab 和反向遍历、浮动拖拽及失捕、触摸身份模型、热布局保持焦点、满容量回滚、覆盖层清理及像素测试合并，本批将 DockPanel 标为验收，进度 **48/66**。该结论不含物理跨屏 DPI、实体笔或读屏；DockPanel 的全局 UIA 事件投递也未在新探针中订阅。
+
+Windows 最终发布配置从 `dc235d17` 重编 DockPanel 和 Menu（DLL SHA-256 `1E72689C4FA91690E895B1D8E3ABA07CCE70FCDB9EDDB77BA81F956B8A1DC57B`），6,576 个命名导出及序号不变；两单元通过 `UI_MIN` 和关闭 TreeView／DockPanel／FileDialog 的裁剪编译。Ubuntu/WSL 默认库重编两单元、复用 144 个；DockPanel 模型与 Auto Hide 交互、Menu 模型和 MessageList 长文档回归通过。未验证 Linux 原生无障碍。
+
+Windows 集成矩阵首轮 **332/335**；中断前已有 305 条完整记录，未运行的 30 条补跑全过，保留原日志。对三个首轮异常用同一 EXE 和原时限做旧版、候选版串行对照，候选版各 3/3，汇总 **335/335**。旧版文档核心和文档规模各 3/3，MenuBar 原生通知 2/3（一次同类超时）。首轮异常的机制未确定，不把复测通过写成首轮全过或稳定性修复。
