@@ -19,11 +19,13 @@
 
 enum { STEP = WM_APP + 1, WIDTH = 480, HEIGHT = 320 };
 enum { FOCUS_SIBLING, FOCUS_GRAPH, PICK_B, REPLACE_B_WITH_C, REPLACE_OTHER, REPEAT, REMOVE_C, RECREATE_A, REMOVE_A,
-	REBIND_SELECTED, REBIND_SAME_KEYS, REBIND_EMPTY, REBIND_EMPTY_AGAIN, FLUSH, READ_COUNTS };
+	REBIND_SELECTED, REBIND_SAME_KEYS, REBIND_EMPTY, REBIND_EMPTY_AGAIN, REMOVE_UNDO_A, REDO_A, UNDO_A,
+	FLUSH, READ_COUNTS, READ_TREE_COUNT };
 static xui_context context;
-static xui_widget canvas, sibling;
-static xui_flow_graph graph, models[5];
-static unsigned queued_focus, queued_selection;
+static xui_widget workflow, canvas, sibling;
+static xui_workflow models[5];
+static xui_flow_graph graph;
+static unsigned queued_focus, queued_selection, queued_tree;
 
 static void add_node(xui_flow_graph model, const char* id, const char* name, float x)
 {
@@ -38,6 +40,7 @@ static void observe(xui_context ctx, xui_widget widget, const xui_accessibility_
 	(void)data;
 	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED) ++queued_focus;
 	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED) ++queued_selection;
+	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) ++queued_tree;
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -69,10 +72,21 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		break;
 	case REMOVE_A: OK(xuiFlowGraphRemoveNode(graph, "a")); break;
 	case REBIND_SELECTED: case REBIND_SAME_KEYS: case REBIND_EMPTY: case REBIND_EMPTY_AGAIN:
-		graph = models[1 + wp - REBIND_SELECTED];
-		OK(xuiFlowGraphWidgetSetGraph(canvas, graph, 0));
+		OK(xuiWorkflowWidgetSetWorkflow(workflow, models[1 + wp - REBIND_SELECTED], 0));
+		graph = xuiFlowGraphWidgetGetGraph(canvas);
 		break;
+	case REMOVE_UNDO_A:
+		OK(xuiFlowGraphCommandRemoveNode(graph, "a"));
+		OK(xuiFlowGraphUndo(graph));
+		break;
+	case REDO_A: OK(xuiFlowGraphRedo(graph)); break;
+	case UNDO_A: OK(xuiFlowGraphUndo(graph)); break;
 	case FLUSH: break;
+	case READ_TREE_COUNT: {
+		LRESULT count = queued_tree;
+		queued_tree = 0;
+		return count;
+	}
 	case READ_COUNTS: {
 		LRESULT counts = queued_focus | (queued_selection << 16);
 		queued_focus = queued_selection = 0;
@@ -156,6 +170,7 @@ static HRESULT record(IUIAutomationElement* sender, EVENTID kind)
 	}
 SINK(IUIAutomationFocusChangedEventHandler, focus)
 SINK(IUIAutomationEventHandler, selection)
+SINK(IUIAutomationStructureChangedEventHandler, structure)
 
 static HRESULT STDMETHODCALLTYPE on_focus(IUIAutomationFocusChangedEventHandler* self, IUIAutomationElement* sender)
 {
@@ -169,10 +184,21 @@ static HRESULT STDMETHODCALLTYPE on_selection(IUIAutomationEventHandler* self, I
 	return record(sender, kind);
 }
 
+static HRESULT STDMETHODCALLTYPE on_structure(IUIAutomationStructureChangedEventHandler* self,
+	IUIAutomationElement* sender, enum StructureChangeType change, SAFEARRAY* runtime)
+{
+	(void)self;
+	(void)runtime;
+	return record(sender, change == StructureChangeType_ChildrenInvalidated ? UIA_StructureChangedEventId : 0);
+}
+
 static IUIAutomationFocusChangedEventHandlerVtbl focus_vtbl = {focus_query, focus_add, focus_release, on_focus};
 static IUIAutomationEventHandlerVtbl selection_vtbl = {selection_query, selection_add, selection_release, on_selection};
+static IUIAutomationStructureChangedEventHandlerVtbl structure_vtbl = {
+	structure_query, structure_add, structure_release, on_structure};
 static IUIAutomationFocusChangedEventHandler focus_sink = {&focus_vtbl};
 static IUIAutomationEventHandler selection_sink = {&selection_vtbl};
+static IUIAutomationStructureChangedEventHandler structure_sink = {&structure_vtbl};
 
 static void check(BOOL condition, const char* label)
 {
@@ -245,10 +271,10 @@ static void reset(void)
 	(void)SendMessageW(provider, STEP, READ_COUNTS, 0);
 }
 
-typedef struct { unsigned focus, invalidated, other; unsigned xui_focus, xui_selection; } counts;
+typedef struct { unsigned focus, invalidated, structure, other; unsigned xui_focus, xui_selection; } counts;
 
 static counts capture(const char* phase, IUIAutomationElement* focus_target, IUIAutomationElement* graph_root,
-	BOOL expect_focus, BOOL expect_selection)
+	BOOL expect_focus, BOOL expect_selection, BOOL expect_structure)
 {
 	counts result;
 	runtime_id focus_id = focus_target ? identity(focus_target) : (runtime_id){0}, root_id = identity(graph_root);
@@ -261,17 +287,20 @@ static counts capture(const char* phase, IUIAutomationElement* focus_target, IUI
 			const recorded_event* row = &journal[i];
 			if (row->kind == UIA_AutomationFocusChangedEventId && same(&row->sender, &focus_id)) ++result.focus;
 			else if (row->kind == UIA_Selection_InvalidatedEventId && same(&row->sender, &root_id)) ++result.invalidated;
+			else if (row->kind == UIA_StructureChangedEventId && same(&row->sender, &root_id)) ++result.structure;
 			else ++result.other;
 		}
 		ULONGLONG now = GetTickCount64();
 		if (previous != used) { previous = used; quiet = now; }
 		if (now - start >= 1250 || (now - quiet >= 220 &&
-			(!expect_focus || result.focus) && (!expect_selection || result.invalidated))) break;
+			(!expect_focus || result.focus) && (!expect_selection || result.invalidated) &&
+			(!expect_structure || result.structure))) break;
 		ReleaseSRWLockShared(&journal_lock);
 		Sleep(15);
 		AcquireSRWLockShared(&journal_lock);
 	}
-	printf("%s: UIA focus=%u invalidated=%u other=%u\n", phase, result.focus, result.invalidated, result.other);
+	printf("%s: UIA focus=%u invalidated=%u structure=%u other=%u\n", phase, result.focus,
+		result.invalidated, result.structure, result.other);
 	for (size_t i = 0; i < used; ++i)
 		printf("  event %d on '%ls'\n", journal[i].kind, journal[i].name);
 	ReleaseSRWLockShared(&journal_lock);
@@ -286,10 +315,19 @@ static counts capture(const char* phase, IUIAutomationElement* focus_target, IUI
 static void events(const char* label, IUIAutomationElement* focus_target, IUIAutomationElement* graph_root,
 	BOOL focus_expected, BOOL selection_expected)
 {
-	counts got = capture(label, focus_target, graph_root, native_focus && focus_expected, selection_expected);
+	counts got = capture(label, focus_target, graph_root, native_focus && focus_expected, selection_expected, FALSE);
 	check(got.xui_focus == (unsigned)focus_expected && got.xui_selection == (unsigned)selection_expected &&
 		got.invalidated == (unsigned)selection_expected && !got.other &&
 		got.focus == (unsigned)(native_focus && focus_expected), label);
+}
+
+static void history_event(const char* label, IUIAutomationElement* root, BOOL changed)
+{
+	counts got = capture(label, NULL, root, FALSE, FALSE, changed);
+	LRESULT tree = SendMessageW(provider, STEP, READ_TREE_COUNT, 0);
+	printf("  XUI Workflow canvas tree=%ld\n", (long)tree);
+	check(tree == changed && got.structure == (unsigned)changed && !got.invalidated &&
+		!got.other && !got.xui_focus && !got.xui_selection, label);
 }
 
 static int run_client(HWND window, BOOL offscreen)
@@ -322,12 +360,12 @@ static int run_client(HWND window, BOOL offscreen)
 	reset();
 
 	step(FOCUS_SIBLING);
-	counts positive = capture("sibling focus positive control", control, root, TRUE, FALSE);
+	counts positive = capture("sibling focus positive control", control, root, TRUE, FALSE, FALSE);
 	for (int attempt = 0; !positive.focus && attempt < 2; ++attempt) {
 		step(FOCUS_GRAPH);
-		(void)capture("focus delivery warm-up", a, root, TRUE, FALSE);
+		(void)capture("focus delivery warm-up", a, root, TRUE, FALSE, FALSE);
 		step(FOCUS_SIBLING);
-		positive = capture("sibling focus positive control retry", control, root, TRUE, FALSE);
+		positive = capture("sibling focus positive control retry", control, root, TRUE, FALSE, FALSE);
 	}
 	check(has_focus(control) && !positive.other && !positive.invalidated, "sibling owns the current UIA focus");
 	native_focus = positive.focus != 0;
@@ -391,12 +429,36 @@ static int run_client(HWND window, BOOL offscreen)
 	events("rebind with no selected items on either graph: no false notifications", NULL, root, FALSE, FALSE);
 
 	step(FOCUS_SIBLING);
-	(void)capture("return focus to sibling", control, root, native_focus, FALSE);
+	(void)capture("return focus to sibling", control, root, native_focus, FALSE, FALSE);
 	IUIAutomationElement* newly_selected = find(root, L"Node B");
 	focus_item(newly_selected, offscreen);
 	step(FLUSH);
 	events("UIA focus from outside the graph: one focus and one selection update", newly_selected, root, TRUE, TRUE);
 	check(has_focus(newly_selected) && selected(newly_selected), "UIA focuses and selects B from outside the graph");
+
+	HR(IUIAutomation_AddStructureChangedEventHandler(uia, root, TreeScope_Element, cache, &structure_sink));
+	(void)SendMessageW(provider, STEP, READ_TREE_COUNT, 0);
+	IUIAutomationElement* prior = find(root, L"Node A");
+	RECT before, after;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(prior, &before));
+	step(REMOVE_UNDO_A);
+	history_event("remove and undo before update: one Workflow tree invalidation at unchanged node count", root, TRUE);
+	IUIAutomationElement* restored = find(root, L"Node A");
+	old_id = identity(prior);
+	new_id = identity(restored);
+	check(!same(&old_id, &new_id) &&
+		IUIAutomationElement_get_CurrentBoundingRectangle(prior, &after) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE &&
+		IUIAutomationElement_get_CurrentBoundingRectangle(restored, &after) == S_OK && EqualRect(&before, &after) &&
+		has_focus(newly_selected) && selected(newly_selected), "Undo restores geometry under a new identity without disturbing B");
+	step(REDO_A);
+	history_event("redo publishes the removal once", root, TRUE);
+	step(UNDO_A);
+	history_event("undo publishes the restoration once", root, TRUE);
+	step(FLUSH);
+	history_event("warm update does not repeat the Workflow tree invalidation", root, FALSE);
+	HR(IUIAutomation_RemoveStructureChangedEventHandler(uia, root, &structure_sink));
+	IUIAutomationElement_Release(restored);
+	IUIAutomationElement_Release(prior);
 	IUIAutomationElement_Release(newly_selected);
 
 	HR(IUIAutomation_RemoveAllEventHandlers(uia));
@@ -415,13 +477,15 @@ static int run_client(HWND window, BOOL offscreen)
 	return failures ? 1 : native_focus ? 0 : offscreen ? 1 : 3;
 }
 
-static void create_model(xui_flow_graph* model, BOOL with_selection)
+static void create_model(xui_workflow* model, BOOL with_selection)
 {
 	static const char* ids[] = {"a", "b", "c"};
 	static const char* names[] = {"Node A", "Node B", "Node C"};
-	OK(xuiFlowGraphCreate(model));
-	for (size_t i = 0; i < COUNT(ids); ++i) add_node(*model, ids[i], names[i], 20 + 90 * i);
-	if (with_selection) OK(xuiFlowGraphSelectNode(*model, "a", 1));
+	OK(xuiWorkflowCreate(model));
+	xui_flow_graph g = xuiWorkflowGetGraph(*model);
+	REQUIRE(g);
+	for (size_t i = 0; i < COUNT(ids); ++i) add_node(g, ids[i], names[i], 20 + 90 * i);
+	if (with_selection) OK(xuiFlowGraphSelectNode(g, "a", 1));
 }
 
 int main(int argc, char** argv)
@@ -487,12 +551,14 @@ int main(int argc, char** argv)
 		REQUIRE(parent);
 	}
 	for (size_t i = 0; i < COUNT(models); ++i) create_model(&models[i], i < 3);
-	graph = models[0];
-	const xui_flow_graph_desc_t canvas_desc = {.iSize = sizeof(canvas_desc), .pGraph = graph};
-	OK(xuiFlowGraphWidgetCreate(context, &canvas, &canvas_desc));
+	graph = xuiWorkflowGetGraph(models[0]);
+	const xui_workflow_desc_t workflow_desc = {.iSize = sizeof(workflow_desc), .pWorkflow = models[0]};
+	OK(xuiWorkflowWidgetCreate(context, &workflow, &workflow_desc));
+	canvas = xuiWorkflowWidgetGetCanvas(workflow);
+	REQUIRE(canvas && xuiFlowGraphWidgetGetGraph(canvas) == graph);
 	OK(xuiWidgetSetAccessibleName(canvas, "Audit FlowGraph"));
-	OK(xuiWidgetAddChild(parent, canvas));
-	OK(xuiWidgetSetRect(canvas, (xui_rect_t){0, in_popup ? 0 : 45, 338, 216}));
+	OK(xuiWidgetAddChild(parent, workflow));
+	OK(xuiWidgetSetRect(workflow, (xui_rect_t){0, in_popup ? 0 : 45, 338, 216}));
 	if (popup) OK(xuiPopupSetOpen(popup, 1));
 	OK(xuiLayout(context));
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
@@ -538,7 +604,7 @@ int main(int argc, char** argv)
 	CloseHandle(child.hProcess);
 	if (offscreen) REQUIRE(GetForegroundWindow() != window);
 	OK(xuiDestroyChecked(context));
-	for (size_t i = 0; i < COUNT(models); ++i) OK(xuiFlowGraphDestroyChecked(models[i]));
+	for (size_t i = 0; i < COUNT(models); ++i) OK(xuiWorkflowDestroyChecked(models[i]));
 	DestroyWindow(window);
 	UnregisterClassW(cls.lpszClassName, cls.hInstance);
 	CoUninitialize();

@@ -290,7 +290,8 @@ int xuiInternalFlowGraphGetWidgetState(xui_flow_graph pGraph, xui_flow_graph_wid
 		pGraph->iRevision, pGraph->iGeometryRevision,
 		(int)pGraph->arrNodes.Count, (int)pGraph->arrEdges.Count,
 		(int)pGraph->arrSelectedNodes.Count, (int)pGraph->arrSelectedEdges.Count,
-		pGraph->iNodeSelectionHash, pGraph->iEdgeSelectionHash, pGraph->iContentGeneration
+		pGraph->iNodeSelectionHash, pGraph->iEdgeSelectionHash, pGraph->iContentGeneration,
+		pGraph->iItemRemovalRevision
 	};
 	return __xuiFlowOperationEnd(&operation, XUI_OK, 0);
 }

@@ -1925,8 +1925,10 @@ static int __xuiFlowGraphWidgetSyncAccessibility(xui_widget pWidget, xui_flow_gr
 		int iRet = __xuiFlowGraphWidgetSyncFocus(pWidget, pData, pState, true, bGraphReplaced);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	xuiInternalAccessibilityQueue(pWidget, (bItemsReplaced || pState->iNodes != pLast->iNodes ||
-		pState->iEdges != pLast->iEdges) ? XUI_ACCESSIBLE_EVENT_TREE_CHANGED : XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
+	/* A removal followed by Undo can retire item identities without changing the counts. */
+	const bool bTreeChanged = bItemsReplaced || pState->iNodes != pLast->iNodes || pState->iEdges != pLast->iEdges ||
+		pState->iItemRemovalRevision != pLast->iItemRemovalRevision;
+	xuiInternalAccessibilityQueue(pWidget, bTreeChanged ? XUI_ACCESSIBLE_EVENT_TREE_CHANGED : XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
 	if ( pState->iGeometryRevision != pLast->iGeometryRevision )
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	if ( bSelectionChanged ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
