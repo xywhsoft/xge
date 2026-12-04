@@ -2202,3 +2202,13 @@ Windows 默认组合版替换三个生产单元（SHA-256 `61AAC7D7EE49B7FF9212A
 | DocumentEditor | 仅修改表格列宽也会走编辑提交，导致矩形选区消失；Undo 后有选区，Redo 又丢失。宽度事务的编辑书签保留矩形及原锚点、活动端，其他事务的选区规则不变。 `96c36c9a` | [Win32 列宽探针](../../tests/xui/xui_document_win32_column_drag_test.c) 同一 EXE 三轮 **69/74 → 74/74**，覆盖拖动、正反向扩选、撤销及重做。拖动使用真实 HWND 消息，键盘扩选用 XUI 注入。单元格键盘 **99/99**、保留范围 **14/14**、嵌套滚入 **18/18** 两版通过。未验证实体触控或读屏的矩形选区通知。 |
 
 默认 Windows DLL 替换三个生产单元（SHA-256 `1DAB506C2E2C2F3880619CA2F1040FA814AF614A01FD28749612D51915072BF7`），保留 6,576 个命名导出及序号，三个单元通过 `UI_MIN` 语法构建，定向矩阵 **123/123**；启用 WebView2 和测试入口的诊断版单独校验 6,590 个导出及序号。Ubuntu/WSL 默认库重编三个生产单元，Terminal 六个模型入口、DocumentEditor 基础和文档无障碍模型通过；持久文档套件通过 **6,332 个用例、22 个产品检查和 2 个 HTML 表格宽度**。三项继续保留专项，控件级自动化验收仍为 **54/66**。
+
+## 第一百四十四批：浏览器无障碍与原生动作验证
+
+主线负责 WebView，两位子智能体分别核查 TableView 和 Workflow。
+
+**WebView 通过 Windows 控件级自动化验收，累计 55/66。** 新增[进程外 UIA 探针](../../tests/xui/xui_webview_win32_accessibility_test.c)，由 [WebView 专项脚本](../../tests/xui/run_webview_position_audit.ps1) 的 `-RealAccessibility` 运行。无需前台输入，从同一 XGE HWND 找到普通 XUI 按钮和真实 WebView2 的网页按钮／输入框，验证 Invoke 改变页面、Value 写入与读回、保留节点跟随原生视口移动、隐藏不暴露可见内容、重显可操作、关闭后旧 Invoke 失败且 XUI 兄弟节点仍可读。使用 [Windows UIA HWND 宿主规则](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-serversideprovider) 区分应用根和原生浏览器提供器，未增加生产代理或公开 API。 `82006c71`
+
+本机 Runtime `158.0.4370.45` 配合 [WebView2 SDK 1.0.4191.47](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4191.47)：同一探针在上一批原生诊断 DLL 三轮 **6/6**；用脚本独立构建的两份原生诊断 DLL 各 **6/6**，并同时通过七个受控后端入口各 **156/156**、真实 PNG、更新间隐藏重显 **5/5**、最小化还原 **9/9** 及禁用后端 **7/7**。另重编启用真实 WebView2 但不含测试导出的生产 DLL（SHA-256 `159EC4313878892D15870482E22A05AD5FA9D71A0AFAC718D274473C3099814D`），6,576 个公开导出及序号保持不变，同一 UIA 探针 **6/6**。
+
+验收范围合并既有的键鼠／Tab、焦点移交、裁剪与 DPI 模型、应用显隐／挂载、异步初始化和关闭、捕获取消、暖态 256 次更新零重复几何写入和无后端行为。网页正文沿用系统浏览器提供器，复用原生几何／可见性和 XUI 既有焦点逻辑。实际读屏、实体中文 IME、跨物理屏 DPI 和跨线程捕获不在本次自动验收内，非 Windows 不声称具备原生浏览器后端。
