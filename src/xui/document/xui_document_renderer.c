@@ -773,7 +773,7 @@ static uint64_t doc_rows_priority(uint64_t serial)
     serial = (serial ^ (serial >> 27)) * UINT64_C(0x94d049bb133111eb);
     return serial ^ (serial >> 31);
 }
-static doc_render_block* doc_render_block_at_index(xui_document_renderer r, size_t index)
+doc_render_block* doc_render_block_at_index(xui_document_renderer r, size_t index)
 {
     doc_source_row* row;
     if (index >= r->count) return NULL;
@@ -1120,7 +1120,7 @@ static double* doc_render_build_heights(const doc_render_block* blocks, size_t c
     }
     return heights;
 }
-static size_t doc_render_source_at(xui_document_renderer r, uint64_t offset)
+size_t doc_render_source_at(xui_document_renderer r, uint64_t offset)
 {
     size_t low = 0, high = r->count;
     if (r->mode == XUI_DOC_SOURCE_TEXT) return doc_rows_source_at(r->source_rows, offset);
