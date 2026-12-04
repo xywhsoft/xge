@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 static int g_checks;
 static int g_failures;
@@ -135,13 +138,28 @@ static int compare_double(const void* a, const void* b)
 	return (lhs > rhs) - (lhs < rhs);
 }
 
+static double benchmark_microseconds(void)
+{
+#ifdef _WIN32
+	static LARGE_INTEGER frequency;
+	LARGE_INTEGER counter;
+	if ((frequency.QuadPart > 0 || QueryPerformanceFrequency(&frequency)) &&
+		QueryPerformanceCounter(&counter)) {
+		return (double)counter.QuadPart * 1e6 / (double)frequency.QuadPart;
+	}
+#endif
+	clock_t ticks = clock();
+	return ticks == (clock_t)-1 ? -1.0 : (double)ticks * 1e6 / CLOCKS_PER_SEC;
+}
+
 static double sample_cost(int count)
 {
 	enum { SAMPLES = 5, PAIRS = 16 };
 	xui_context context = NULL;
 	xui_widget root, first = NULL, second = NULL;
 	double samples[SAMPLES] = {0};
-	if (xuiCreate(&context) != XUI_OK) return 0;
+	int completed = 0;
+	if (xuiCreate(&context) != XUI_OK) return -1.0;
 	root = add_widget(context, NULL, -1, 0);
 	if (root == NULL || xuiSetRootWidget(context, root) != XUI_OK) goto cleanup;
 	for (int i = count; i > 0; --i) {
@@ -154,19 +172,21 @@ static double sample_cost(int count)
 	if (xuiFocusNext(context, 1) != XUI_OK || xuiGetFocusWidget(context) != second ||
 		xuiFocusNext(context, 0) != XUI_OK || xuiGetFocusWidget(context) != first) goto cleanup;
 	for (int sample = 0; sample < SAMPLES; ++sample) {
-		clock_t start = clock();
+		double start = benchmark_microseconds();
 		for (int i = 0; i < PAIRS; ++i) {
 			if (xuiFocusNext(context, 1) != XUI_OK || xuiGetFocusWidget(context) != second ||
 				xuiFocusNext(context, 0) != XUI_OK || xuiGetFocusWidget(context) != first) goto cleanup;
 			xuiClearEvents(context);
 		}
-		samples[sample] = ((double)(clock() - start) * 1e6) / (CLOCKS_PER_SEC * 2.0 * PAIRS);
+		double end = benchmark_microseconds();
+		if (start >= 0.0 && end >= start) samples[sample] = (end - start) / (2.0 * PAIRS);
 	}
+	completed = 1;
 
 cleanup:
 	xuiDestroy(context);
 	qsort(samples, SAMPLES, sizeof(samples[0]), compare_double);
-	return samples[0] > 0.0 ? samples[SAMPLES / 2] : 0.0;
+	return completed ? samples[SAMPLES / 2] : -1.0;
 }
 
 int main(int argc, char** argv)
@@ -177,8 +197,8 @@ int main(int argc, char** argv)
 		double large = sample_cost(8192);
 		printf("Reverse-order tab traversal: %.2f us (2048), %.2f us (8192), %.2fx\n",
 			small, large, small > 0.0 ? large / small : 0.0);
-		/* Timings are diagnostic; the warm allocation check is the regression gate. */
-		CHECK(small > 0.0 && large > 0.0);
+		/* A clock below sample resolution does not invalidate traversal. */
+		CHECK(small >= 0.0 && large >= 0.0);
 	}
 	printf("Widget tab order: %d checks, %d failures\n", g_checks, g_failures);
 	return g_failures != 0;
