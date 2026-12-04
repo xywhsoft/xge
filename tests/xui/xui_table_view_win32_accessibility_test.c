@@ -17,6 +17,7 @@
 #define OK(c) CHECK((c) == XUI_OK)
 
 enum { ROWS = 32, COLS = 3, FAR_ROW = 24, TARGET_COL = 1, WORK_ROWS = 20000, WORK_TARGET = WORK_ROWS - 5 };
+enum { MERGE_OFF, MERGE_SHORT, MERGE_LONG, WORK_EARLY_ANCHOR = 128 };
 enum { MUTATE = WM_APP + 1, READ_STATE };
 enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT, REMOVE_TAIL, RESTORE_TAIL, TRY_OLD_ID,
 	REMEMBER_CELL, SET_ROW_COUNT, SET_ROW_STYLE, ARM_HANDOFF, SET_TABLE_FOCUSABLE,
@@ -42,7 +43,7 @@ static int callbacks, callback_row, callback_column;
 static int audit_mode, virtual_rows = ROWS;
 static int handoff, handoffs;
 static unsigned cell_reads, merge_reads;
-static bool refresh_merge_enabled;
+static int refresh_merge;
 static struct { size_t refs; bool reject; } merge_owner = {.refs = 1};
 #if XUI_ENABLE_TABLE_GRID
 static xui_widget edit_grid;
@@ -67,11 +68,16 @@ static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_
 	cell->sText = large ? "Virtual selection work" :
 		user ? replacement_names[row][column] : names[row][column];
 	cell->bDisabled = row == 1 && column == 0;
-	if (audit_mode == INLINE_MERGE_REFRESH && refresh_merge_enabled && row == FAR_ROW - 1 && column == TARGET_COL)
+	if (audit_mode == INLINE_MERGE_REFRESH && refresh_merge && row == FAR_ROW - 1 && column == TARGET_COL)
 		cell->iRowSpan = 2;
-	if (audit_mode == MERGE_REFRESH_WORK && refresh_merge_enabled && column == TARGET_COL) {
-		if (row == WORK_TARGET - 1) cell->iRowSpan = 2;
-		else if (row == 0) cell->iRowSpan = 2;
+	if (audit_mode == MERGE_REFRESH_WORK && refresh_merge) {
+		if (column == TARGET_COL && row == 0) cell->iRowSpan = 2;
+		if (column == TARGET_COL && row == WORK_TARGET - 1)
+			cell->iRowSpan = refresh_merge == MERGE_LONG ? 4 : 2;
+		if (refresh_merge == MERGE_LONG && row == WORK_EARLY_ANCHOR && column == 0) {
+			cell->iRowSpan = WORK_TARGET + 1 - row;
+			cell->iColSpan = TARGET_COL + 1;
+		}
 	}
 	return XUI_OK;
 }
@@ -82,7 +88,7 @@ static int merge_target(xui_widget widget, int row, int column, int* rows, int* 
 	(void)cols;
 	CHECK(!user || (user == &merge_owner && merge_owner.refs >= 2));
 	++merge_reads;
-	if (audit_mode == MERGE_REFRESH && !refresh_merge_enabled) return 0;
+	if (audit_mode == MERGE_REFRESH && !refresh_merge) return 0;
 	if (row != FAR_ROW - 1 || column != TARGET_COL) return 0;
 	*rows = 2;
 	return 1;
@@ -279,7 +285,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case REFRESH_MERGE: {
 			const unsigned previous_cells = cell_reads, previous_merges = merge_reads;
 			OK(xuiTableViewSetOffset(table, 0, 0));
-			refresh_merge_enabled = lp != 0;
+			refresh_merge = (int)lp;
 			OK(audit_mode == MERGE_REFRESH ? xuiTableViewRefresh(table) : xuiTableViewRefreshAdapter(table));
 			CHECK(cell_reads == previous_cells && merge_reads == previous_merges);
 			printf("merge refresh (%lld): cell reads=0, merge calls=0\n", (long long)lp);
@@ -697,6 +703,64 @@ static int selection_work(HWND window, IUIAutomation* client, IUIAutomationGridP
 	return passed ? 0 : 2;
 }
 
+static int cold_long_merge_selection(HWND window, IUIAutomation* client, IUIAutomationGridPattern* grid,
+	IUIAutomationSelectionPattern* selection)
+{
+	const int calls = state(window, CALLS);
+	OK(SendMessageW(window, MUTATE, REFRESH_MERGE, MERGE_LONG));
+	const int before = state(window, CELL_READS);
+	IUIAutomationElementArray* array = NULL;
+	IUIAutomationElement* selected = NULL;
+	int length;
+	HR(IUIAutomationSelectionPattern_GetCurrentSelection(selection, &array));
+	CHECK(array);
+	HR(IUIAutomationElementArray_get_Length(array, &length));
+	CHECK(length == 1);
+	HR(IUIAutomationElementArray_GetElement(array, 0, &selected));
+	CHECK(selected);
+	const int reads = state(window, CELL_READS) - before;
+	const int budget = (WORK_EARLY_ANCHOR + 1) * COLS + 8;
+
+	IUIAutomationGridItemPattern* item = pattern(selected, UIA_GridItemPatternId);
+	CHECK(item);
+	int row, column, row_span, column_span;
+	BOOL focused;
+	HR(IUIAutomationGridItemPattern_get_CurrentRow(item, &row));
+	HR(IUIAutomationGridItemPattern_get_CurrentColumn(item, &column));
+	HR(IUIAutomationGridItemPattern_get_CurrentRowSpan(item, &row_span));
+	HR(IUIAutomationGridItemPattern_get_CurrentColumnSpan(item, &column_span));
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(selected, &focused));
+	const int same_position = state(window, ROW) == row && state(window, COLUMN) == column;
+	const int unchanged = state(window, AT_ORIGIN) && state(window, CALLS) == calls;
+	printf("cold long merge selection: anchor=(%d,%d) span=%dx%d focused=%d unchanged=%d reads=%d budget=%d\n",
+		row, column, row_span, column_span, focused, unchanged, reads, budget);
+
+	/* Extend the same index: the later overlap owns only the uncovered tail. */
+	IUIAutomationElement *covered = NULL, *tail = NULL;
+	BOOL same = FALSE;
+	HR(IUIAutomationGridPattern_GetItem(grid, WORK_TARGET, TARGET_COL, &covered));
+	CHECK(covered);
+	HR(IUIAutomation_CompareElements(client, selected, covered, &same));
+	HR(IUIAutomationGridPattern_GetItem(grid, WORK_TARGET + 1, TARGET_COL, &tail));
+	CHECK(tail);
+	IUIAutomationGridItemPattern* tail_item = pattern(tail, UIA_GridItemPatternId);
+	CHECK(tail_item);
+	int tail_row, tail_column;
+	HR(IUIAutomationGridItemPattern_get_CurrentRow(tail_item, &tail_row));
+	HR(IUIAutomationGridItemPattern_get_CurrentColumn(tail_item, &tail_column));
+	printf("continued merge index: covering anchor unchanged=%d overlap tail=(%d,%d)\n", same, tail_row, tail_column);
+
+	IUIAutomationGridItemPattern_Release(tail_item);
+	IUIAutomationElement_Release(tail);
+	IUIAutomationElement_Release(covered);
+	IUIAutomationGridItemPattern_Release(item);
+	IUIAutomationElement_Release(selected);
+	IUIAutomationElementArray_Release(array);
+	return row == WORK_EARLY_ANCHOR && column == 0 && row_span == WORK_TARGET + 1 - row &&
+		column_span == TARGET_COL + 1 && focused && same_position && unchanged && same &&
+		tail_row == WORK_TARGET - 1 && tail_column == TARGET_COL && reads <= budget ? 0 : 2;
+}
+
 static int merge_refresh_work(HWND window, IUIAutomation* client, IUIAutomationGridPattern* grid,
 	IUIAutomationSelectionPattern* selection)
 {
@@ -710,7 +774,7 @@ static int merge_refresh_work(HWND window, IUIAutomation* client, IUIAutomationG
 	CHECK(old_item);
 	HR(IUIAutomationSelectionItemPattern_Select(old_item));
 	const int calls = state(window, CALLS);
-	OK(SendMessageW(window, MUTATE, REFRESH_MERGE, 1));
+	OK(SendMessageW(window, MUTATE, REFRESH_MERGE, MERGE_SHORT));
 
 	int before = state(window, CELL_READS);
 	/* Same column and a real span, but its two rows cannot contain the selection. */
@@ -768,9 +832,10 @@ static int merge_refresh_work(HWND window, IUIAutomation* client, IUIAutomationG
 	IUIAutomationElement_Release(shallow);
 	IUIAutomationSelectionItemPattern_Release(old_item);
 	IUIAutomationElement_Release(old);
-	return near_row == 0 && near_span == 2 && !near_selected && !near_focused && near_reads <= budget &&
+	if (!(near_row == 0 && near_span == 2 && !near_selected && !near_focused && near_reads <= budget &&
 		!(shallow_state & (XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED)) &&
-		row == WORK_TARGET - 1 && column == TARGET_COL && same && selected_state && focused && unchanged ? 0 : 2;
+		row == WORK_TARGET - 1 && column == TARGET_COL && same && selected_state && focused && unchanged)) return 2;
+	return cold_long_merge_selection(window, client, grid, selection);
 }
 
 static int column_identity(HWND window, IUIAutomation* client, IUIAutomationElement* host,

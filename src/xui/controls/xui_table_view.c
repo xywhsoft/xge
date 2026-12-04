@@ -1312,7 +1312,7 @@ typedef struct {
 } xui_table_view_accessible_hit_t;
 
 static int __xuiTableViewIndexMerges(xui_widget pWidget, xui_table_view_data_t* pData, int iLastRow,
-	const xui_table_view_accessible_hit_t* pHit)
+	const xui_table_view_accessible_hit_t* pHit, const xui_table_view_merge_column_t* pStopColumn)
 {
 	xui_table_view_cell_t tCell;
     xui_table_view_cell_lease_t lease={0};
@@ -1337,6 +1337,12 @@ static int __xuiTableViewIndexMerges(xui_widget pWidget, xui_table_view_data_t* 
 	/* Either callback can supply spans. Discover each row once per data generation;
 	 * callers must Refresh after changing adapter spans without a count change. */
 	for ( r = pData->iMergeIndexedRows; r <= iLastRow; r++ ) {
+		/* The completed prefix already covers the requested coordinate if its
+		 * last band extends past it: any band starting after it can only be
+		 * an overlapping anchor's contiguous tail. Later rows cannot replace
+		 * that first owner. Leave the index resumable at this row. */
+		if ( pStopColumn && pStopColumn->iCount > 0 &&
+		     pStopColumn->arrBands[pStopColumn->iCount - 1].iEnd > iLastRow ) break;
 		for ( c = 0; c < pData->iColumnCount; c++ ) {
 			iRet = __xuiTableViewReadCell(pWidget, pData, r, c, &tCell, &lease, true);
 			if ( iRet != XUI_OK ) goto done;
@@ -1406,7 +1412,7 @@ static int __xuiTableViewMergeOwnerWithSpan(xui_widget pWidget, xui_table_view_d
 	if ( (pData == NULL) || (iRow < 0) || (iColumn < 0) ||
 	     (iRow >= pData->iRowCount) || (iColumn >= pData->iColumnCount) ||
 	     (pData->onMerge == NULL && pData->onCell == NULL && pData->onCellOwned == NULL) ) return 0;
-	iRet = __xuiTableViewIndexMerges(pWidget, pData, iRow, pHit);
+	iRet = __xuiTableViewIndexMerges(pWidget, pData, iRow, pHit, NULL);
 	if ( iRet != XUI_OK ) return iRet;
 	pColumn = &pData->arrMergeColumns[iColumn];
 	iBand = __xuiTableViewMergeBandAt(pColumn, iRow);
@@ -2050,22 +2056,22 @@ static int __xuiTableViewRebaseMergeCell(xui_widget pWidget, xui_table_view_data
 		*pRow = *pColumn = -1;
 		return XUI_OK;
 	}
-	if ( bIndexedOnly && iRow >= pData->iMergeIndexedRows && (pData->onMerge || pData->onCell || pData->onCellOwned) ) {
-		/* An indexed anchor can already cover a later row. Do not extend the
-		 * prefix just to paint a viewport that cannot see the selected cell. */
-		const xui_table_view_merge_column_t* pBands = &pData->arrMergeColumns[iColumn];
-		int iBand = __xuiTableViewMergeBandAt(pBands, iRow);
-		if ( iBand >= pBands->iCount || pBands->arrBands[iBand].iStart > iRow ) {
-			*pResolved = false;
-			return XUI_OK;
-		}
-		const xui_table_view_merge_t* pMerge = &pData->arrMerges[pBands->arrBands[iBand].iMerge];
-		*pRow = pMerge->iRow;
-		*pColumn = pMerge->iColumn;
-	} else {
-		iRet = __xuiTableViewMergeOwner(pWidget, pData, iRow, iColumn, pRow, pColumn);
-		if ( iRet < 0 ) return iRet;
+	if ( !pData->onMerge && !pData->onCell && !pData->onCellOwned ) return XUI_OK;
+	const xui_table_view_merge_column_t* pBands = &pData->arrMergeColumns[iColumn];
+	if ( !bIndexedOnly ) {
+		iRet = __xuiTableViewIndexMerges(pWidget, pData, iRow, NULL, pBands);
+		if ( iRet != XUI_OK ) return iRet;
 	}
+	const int iBand = __xuiTableViewMergeBandAt(pBands, iRow);
+	if ( iBand >= pBands->iCount || pBands->arrBands[iBand].iStart > iRow ) {
+		/* Paint may use a known owner, but must not extend the prefix for an
+		 * offscreen selection or infer that an unindexed cell is unmerged. */
+		if ( bIndexedOnly && iRow >= pData->iMergeIndexedRows ) *pResolved = false;
+		return XUI_OK;
+	}
+	const xui_table_view_merge_t* pMerge = &pData->arrMerges[pBands->arrBands[iBand].iMerge];
+	*pRow = pMerge->iRow;
+	*pColumn = pMerge->iColumn;
 	if ( *pRow == iRow && *pColumn == iColumn ) return XUI_OK;
 	iRet = pData->arrColumns[*pColumn].bVisible ? __xuiTableViewCellDisabled(pWidget, pData, *pRow, *pColumn) : 1;
 	if ( iRet < 0 ) return iRet;
@@ -3594,7 +3600,7 @@ static int __xuiTableViewViewportRenderOperation(xui_widget pViewport, xui_draw_
 	}
 	if ( iStart == iEnd || iColumnStart >= iColumnEnd || fViewportH <= 0.0f ) return XUI_OK;
 	iCallbackGeneration = pData->iCallbackGeneration;
-	iRet = __xuiTableViewIndexMerges(pWidget, pData, iEnd - 1, NULL);
+	iRet = __xuiTableViewIndexMerges(pWidget, pData, iEnd - 1, NULL, NULL);
 	if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iCallbackGeneration) ) return XUI_OK;
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, true);
