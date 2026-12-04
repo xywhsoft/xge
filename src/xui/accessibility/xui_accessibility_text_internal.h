@@ -69,12 +69,16 @@ typedef struct xui_internal_accessible_text_request {
 XUI_API int xuiInternalAccessibilityCreateTextRange(xui_widget, uint64_t,
     const xui_internal_accessible_text_request*, xui_internal_accessible_text_range**);
 /* Native metadata reads may omit an expensive built-in text value. Custom
- * providers and explicit Value queries still use the ordinary node contract. */
+ * providers still use the ordinary node contract. */
 int xuiInternalAccessibilityGetMetadata(xui_widget, int, xui_accessible_node_t*);
+/* Optional borrowed UTF-8 spans, split at scalar boundaries. Consume on the
+ * owning UI thread without entering callbacks or changing the widget. */
+int xuiInternalAccessibilityBorrowTextValue(xui_widget, uint64_t, xstrview[2]);
 int xuiInternalAccessibilityEditSummary(xui_widget, xui_accessible_node_t*);
 struct xui_internal_accessibility_adapter_t;
 int xuiInternalCodeEditAccessibleSummary(xui_widget, xui_accessible_node_t*,
     const struct xui_internal_accessibility_adapter_t*);
+int xuiInternalCodeEditAccessibleValue(xui_widget, const struct xui_internal_accessibility_adapter_t*, xstrview[2]);
 
 typedef struct xui_live_text_owner xui_live_text_owner;
 typedef struct xui_live_text_line_query {

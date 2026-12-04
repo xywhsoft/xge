@@ -23,7 +23,8 @@ enum { AUDIT_READONLY = WM_APP + 1, AUDIT_READONLY_ROUND_TRIP, AUDIT_PASSWORD,
 	AUDIT_SCROLL_SELECTION, AUDIT_RANGE_ASSIGN, AUDIT_RANGE_INSERT, AUDIT_RANGE_DELETE,
 	AUDIT_RANGE_HISTORY, AUDIT_RANGE_DRAG, AUDIT_RANGE_GRAPHEME, AUDIT_MULTILINE_READONLY,
 	AUDIT_DESTROY_MULTILINE, AUDIT_CODE_DOCUMENT_INSERT, AUDIT_CODE_WIDTH,
-	AUDIT_CODE_BUDGET_START, AUDIT_CODE_BUDGET_STOP };
+	AUDIT_CODE_BUDGET_START, AUDIT_CODE_BUDGET_STOP, AUDIT_CODE_BUDGET_EDIT, AUDIT_CODE_VALUE_SHORT,
+	AUDIT_CODE_VALUE_CUSTOM };
 enum { EVENT_READONLY, EVENT_PASSWORD, EVENT_VALUE, EVENT_TEXT_AVAILABLE, EVENT_COUNT };
 enum { SCROLL_VIEWPORT_WIDTH = 300, SCROLL_VIEWPORT_HEIGHT = 160 };
 
@@ -59,7 +60,24 @@ typedef struct {
 	LONG refs;
 	SRWLOCK lock;
 	probe_result events[EVENT_COUNT];
+	const wchar_t* value_prefix;
+	UINT value_length;
 } property_probe;
+
+static int custom_code_count(xui_widget widget, void* user)
+{
+	(void)widget; (void)user;
+	return 1;
+}
+
+static int custom_code_node(xui_widget widget, int index, xui_accessible_node_t* node, void* user)
+{
+	(void)user;
+	if (index != 0) return XUI_ERROR_INVALID_ARGUMENT;
+	*node = (xui_accessible_node_t){.iSize = sizeof(*node), .iId = 1, .iRole = XUI_ACCESSIBLE_ROLE_TEXTBOX,
+		.sName = "Audit multiline edit", .sValue = "projected value", .tBounds = xuiWidgetGetWorldRect(widget)};
+	return XUI_OK;
+}
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
@@ -107,7 +125,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		return 0;
 	case AUDIT_CODE_BUDGET_START: {
 		enum { payload = 8 * 1024 * 1024 };
-		static const char first[] = "A\xf0\x9f\x99\x82\xe4\xb8\xad" "B\n";
+		static const char first[] = "A\xf0\x9f\x99\x82\xe4\xb8\xad" "B\xf0\x9f\x98\x80\n";
 		static const char row[] = "ordinary code row and some more bytes\n";
 		char* document = malloc(payload + 1u);
 		REQUIRE(audit_code_bounded && document && !range_budget);
@@ -133,6 +151,22 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			(unsigned long long)info.Rejections, (unsigned long long)info.PeakBytes);
 		return (LRESULT)info.Rejections;
 	}
+	case AUDIT_CODE_BUDGET_EDIT:
+		REQUIRE(audit_code_remote && range_budget);
+		OK(xuiCodeDocumentReplace(xuiCodeEditGetDocument(multiline), 8, 9, "?"));
+		OK(xuiUpdate(context, 0));
+		return 1;
+	case AUDIT_CODE_VALUE_SHORT: {
+		static const char sample[] = "left\0right";
+		REQUIRE(audit_code_remote && !range_budget);
+		OK(xuiCodeDocumentSetTextLength(xuiCodeEditGetDocument(multiline), sample, wp ? (int)sizeof(sample) - 1 : 0));
+		return 1;
+	}
+	case AUDIT_CODE_VALUE_CUSTOM:
+		REQUIRE(audit_code_remote && !range_budget);
+		OK(xuiCodeDocumentSetText(xuiCodeEditGetDocument(multiline), "unprojected text"));
+		OK(xuiWidgetSetAccessibilityProvider(multiline, custom_code_count, custom_code_node, NULL, NULL));
+		return 1;
 	case AUDIT_PASSWORD:
 		OK(xuiInputSetPassword(field, wp != 0));
 		OK(xuiUpdate(context, 0));
@@ -250,7 +284,10 @@ static HRESULT STDMETHODCALLTYPE probe_event(IUIAutomationPropertyChangedEventHa
 		AcquireSRWLockExclusive(&probe->lock);
 		++probe->events[i].count;
 		if (i == EVENT_VALUE) {
-			if (value.vt != VT_BSTR || !value.bstrVal || wcscmp(value.bstrVal, L"public change"))
+			if (value.vt != VT_BSTR || !value.bstrVal || (probe->value_prefix ?
+				SysStringLen(value.bstrVal) != probe->value_length ||
+				wcsncmp(value.bstrVal, probe->value_prefix, wcslen(probe->value_prefix)) :
+				wcscmp(value.bstrVal, L"public change")))
 				++probe->events[i].bad_payload;
 		} else if (value.vt == VT_BOOL) {
 			probe->events[i].boolean = value.boolVal != VARIANT_FALSE;
@@ -1022,14 +1059,56 @@ static void check_code_bounded(HWND window, IUIAutomation* client, IUIAutomation
 			SUCCEEDED(IUIAutomation_CompareElements(client, edit, hit, &equal)) && equal);
 		if (hit) IUIAutomationElement_Release(hit);
 	}
-	CHECK(SendMessageW(window, AUDIT_CODE_BUDGET_STOP, 0, 0) == 0);
 	IUIAutomationValuePattern* value = NULL;
 	BSTR full = NULL;
 	HR(IUIAutomationElement_GetCurrentPattern(edit, UIA_ValuePatternId, (IUnknown**)&value));
 	REQUIRE(value);
+	const wchar_t* final_prefix = L"A\xd83d\xde42\x4e2d!B\xd83d\xde00\n";
+	const UINT value_length = (UINT)(size - 6);
+	if (audit_code_remote) {
+		CHECK(SUCCEEDED(IUIAutomationValuePattern_get_CurrentValue(value, &full)) && full &&
+			SysStringLen(full) == value_length && !wcsncmp(full, final_prefix, wcslen(final_prefix)));
+		SysFreeString(full);
+		full = NULL;
+		final_prefix = L"A\xd83d\xde42\x4e2d?B\xd83d\xde00\n";
+		AcquireSRWLockExclusive(&probe.lock);
+		probe.value_prefix = final_prefix;
+		probe.value_length = value_length;
+		ReleaseSRWLockExclusive(&probe.lock);
+		HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, edit, TreeScope_Element,
+			NULL, &probe.iface, &properties[EVENT_VALUE], 1));
+		HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Text_TextChangedEventId, edit,
+			TreeScope_Element, NULL, &text_probe.iface));
+		CHECK(SendMessageW(window, AUDIT_CODE_BUDGET_EDIT, 0, 0) == 1);
+		(void)wait_events(EVENT_VALUE, 1, 2000);
+		(void)wait_text_count(&text_probe.text, 1, 2000);
+		Sleep(200);
+		probe_result changed = read_events(EVENT_VALUE);
+		LONG text_changes = InterlockedCompareExchange(&text_probe.text, 0, 0);
+		printf("Large CodeEdit events: value=%ld bad_value=%ld text=%ld\n", changed.count, changed.bad_payload, text_changes);
+		CHECK(changed.count == 1 && changed.bad_payload == 0);
+		CHECK(text_changes == 1);
+		HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Text_TextChangedEventId, edit, &text_probe.iface));
+		HR(IUIAutomation_RemovePropertyChangedEventHandler(client, edit, &probe.iface));
+	}
+	CHECK(SendMessageW(window, AUDIT_CODE_BUDGET_STOP, 0, 0) == 0);
 	HR(IUIAutomationValuePattern_get_CurrentValue(value, &full));
-	CHECK(full && SysStringLen(full) == (UINT)(size - 4) && !wcsncmp(full, wanted[5], 5));
+	CHECK(full && SysStringLen(full) == value_length && !wcsncmp(full, final_prefix, wcslen(final_prefix)));
 	SysFreeString(full);
+	if (audit_code_remote) {
+		CHECK(SendMessageW(window, AUDIT_CODE_VALUE_SHORT, 1, 0) == 1);
+		check_value(value, L"left");
+		CHECK(SendMessageW(window, AUDIT_CODE_VALUE_SHORT, 0, 0) == 1);
+		check_value(value, L"");
+		CHECK(SendMessageW(window, AUDIT_CODE_VALUE_CUSTOM, 0, 0) == 1);
+		IUIAutomationElement* custom = find_input(client, host, L"Audit multiline edit");
+		IUIAutomationValuePattern* projected = NULL;
+		HR(IUIAutomationElement_GetCurrentPattern(custom, UIA_ValuePatternId, (IUnknown**)&projected));
+		REQUIRE(projected);
+		check_value(projected, L"projected value");
+		IUIAutomationValuePattern_Release(projected);
+		IUIAutomationElement_Release(custom);
+	}
 	IUIAutomationValuePattern_Release(value);
 	printf("Native bounded reads from %lld UTF-8 bytes\n", (long long)size);
 	IUIAutomationTextRange_Release(document);

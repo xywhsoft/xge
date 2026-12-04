@@ -17,6 +17,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include <stddef.h>
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -513,6 +514,44 @@ static BSTR wide(const char* s)
     result = SysAllocStringLen(NULL, (UINT)(chars - 1));
     if (result) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, result, chars);
     return result;
+}
+
+static HRESULT read_direct_text_value(native_node* node, BSTR* out)
+{
+    xstrview spans[2];
+    if (node->host) return (HRESULT)UIA_E_NOTSUPPORTED;
+    int status = xuiInternalAccessibilityBorrowTextValue(node->widget, node->id, spans);
+    if (status == XUI_ERROR_UNSUPPORTED) return (HRESULT)UIA_E_NOTSUPPORTED;
+    if (status != XUI_OK) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+
+    /* Preserve the existing C-string Value semantics. CodeEdit's gap is at
+     * a UTF-8 scalar boundary, so each span can be converted independently. */
+    int bytes[2] = {0}, units[2] = {0};
+    for (int i = 0; i < 2; ++i) {
+        const char* end = memchr(spans[i].Data, 0, spans[i].Size);
+        size_t size = end ? (size_t)(end - spans[i].Data) : spans[i].Size;
+        if (size > INT_MAX) return E_OUTOFMEMORY;
+        bytes[i] = (int)size;
+        if (bytes[i]) {
+            units[i] = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, spans[i].Data, bytes[i], NULL, 0);
+            if (!units[i]) return HRESULT_FROM_WIN32(GetLastError());
+        }
+        if (end) break;
+    }
+    size_t length = (size_t)units[0] + units[1];
+    if (length > UINT_MAX / sizeof(WCHAR) - 1) return E_OUTOFMEMORY;
+    BSTR value = SysAllocStringLen(NULL, (UINT)length);
+    if (!value) return E_OUTOFMEMORY;
+    for (int i = 0; i < 2; ++i) {
+        if (bytes[i] && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, spans[i].Data, bytes[i],
+                value + (i ? units[0] : 0), units[i]) != units[i]) {
+            HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
+            SysFreeString(value);
+            return hr;
+        }
+    }
+    *out = value;
+    return S_OK;
 }
 static int control_type(int role)
 {
@@ -1483,6 +1522,8 @@ static HRESULT STDMETHODCALLTYPE get_value(IValueProvider* p, BSTR* out)
     if (!out) return E_POINTER;
     *out = NULL;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
+    hr = read_direct_text_value(n, out);
+    if (hr != (HRESULT)UIA_E_NOTSUPPORTED) return native_end(context, hr);
     hr = read_node(n, &a);
     if (SUCCEEDED(hr) && (a.iState & XUI_ACCESSIBLE_STATE_PROTECTED)) hr = E_ACCESSDENIED;
     if (SUCCEEDED(hr) && !has_text_value(n, &a)) hr = (HRESULT)UIA_E_NOTSUPPORTED;
@@ -2670,6 +2711,18 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
     if (event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
         value_before = node->value_before;
         node->value_before = (native_dual_value){0};
+        BSTR text = NULL;
+        hr = read_direct_text_value(node, &text);
+        if (hr != (HRESULT)UIA_E_NOTSUPPORTED) {
+            if (SUCCEEDED(hr) && native_event_target_alive(node)) {
+                VARIANT value = {.vt = VT_BSTR, .bstrVal = text};
+                raise_property(node, UIA_ValueValuePropertyId, &value);
+            }
+            SysFreeString(text);
+            SysFreeString(value_before.text);
+            if (native_event_target_alive(node)) (void)uia_event(&node->simple, UIA_Text_TextChangedEventId);
+            return;
+        }
     }
     if (event->iType == XUI_ACCESSIBLE_EVENT_NODE_CHANGED) {
         range_properties_before = node->range_properties_before;

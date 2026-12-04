@@ -468,6 +468,17 @@ int xuiInternalAccessibilityGetMetadata(xui_widget widget, int index, xui_access
 	return __xuiWidgetGetAccessibleNode(widget, index, node, true);
 }
 
+int xuiInternalAccessibilityBorrowTextValue(xui_widget widget, uint64_t id, xstrview spans[2])
+{
+#if XUI_ENABLE_CODE_EDIT
+	if ( id == 1 && __xuiAccessibleValid(widget) && !xuiInternalAccessibilityHasNodeProvider(widget) )
+		return xuiInternalCodeEditAccessibleValue(widget, __xuiAccessibleAdapter(widget), spans);
+#else
+	(void)widget; (void)id; (void)spans;
+#endif
+	return XUI_ERROR_UNSUPPORTED;
+}
+
 XUI_API int xuiInternalAccessibilityCreateTextRange(xui_widget widget, uint64_t id,
 	const xui_internal_accessible_text_request* request,
 	xui_internal_accessible_text_range** out)

@@ -374,16 +374,28 @@ static int code_access_create(xui_widget widget, uint64_t id,
 
 static const xui_internal_accessibility_adapter_t g_xuiCodeEditAccessible;
 
+static bool code_access_default(xui_widget widget, const xui_internal_accessibility_adapter_t* adapter)
+{
+	return adapter == &g_xuiCodeEditAccessible && !widget->pEditDelegate && __xuiCodeEditGetData(widget);
+}
+
 int xuiInternalCodeEditAccessibleSummary(xui_widget widget, xui_accessible_node_t* node,
 	const xui_internal_accessibility_adapter_t* adapter)
 {
-	if ( adapter != &g_xuiCodeEditAccessible || !__xuiCodeEditGetData(widget) || widget->pEditDelegate )
-		return XUI_ERROR_UNSUPPORTED;
+	if ( !code_access_default(widget, adapter) ) return XUI_ERROR_UNSUPPORTED;
 	int status = xuiInternalAccessibilityEditSummary(widget, node);
 	/* The native bridge checks pointer presence to advertise ValuePattern. */
 	node->sValue = "";
 	if ( status == XUI_OK ) node->iState |= XUI_ACCESSIBLE_STATE_MULTILINE | XUI_ACCESSIBLE_STATE_SELECTABLE;
 	return status;
+}
+
+int xuiInternalCodeEditAccessibleValue(xui_widget widget, const xui_internal_accessibility_adapter_t* adapter,
+	xstrview spans[2])
+{
+	if ( !code_access_default(widget, adapter) ) return XUI_ERROR_UNSUPPORTED;
+	if ( widget->bAccessibleQueryActive ) return XUI_ERROR_BUSY;
+	return code_access_read_segments(widget, spans);
 }
 
 static int code_access_node(xui_widget widget, xui_accessible_node_t* node)
