@@ -21,7 +21,8 @@ struct xui_live_text_range {
 	xui_live_text_range* next;
 	xui_live_text_range** previous;
 	int first, last;
-	bool whole, point, trailing;
+	unsigned affinity;
+	bool whole, point;
 };
 
 static const xui_internal_accessible_text_ops live_text_ops;
@@ -171,7 +172,8 @@ static int live_text_new(xui_live_text_owner* owner, int first, int last, bool w
 	range->first = first;
 	range->last = last;
 	range->whole = whole;
-	range->point = range->trailing = false;
+	range->point = false;
+	range->affinity = 0;
 	live_text_lock(owner);
 	range->next = owner->ranges;
 	range->previous = &owner->ranges;
@@ -259,7 +261,7 @@ static int live_text_clone(xui_internal_accessible_text_range* base,
 	if ( result == XUI_OK ) {
 		xui_live_text_range* copy = (xui_live_text_range*)*out;
 		copy->point = range->point;
-		copy->trailing = range->trailing;
+		copy->affinity = range->affinity;
 	}
 	return result;
 }
@@ -598,7 +600,11 @@ static int live_text_select(xui_internal_accessible_text_range* base)
 	int first, last;
 	if ( !live_text_data(range, &view) ) return XUI_ERROR_INVALID_STATE;
 	live_text_geometry_bounds(&view, range, &first, &last);
-	return range->owner->source->select(range->owner, first, last, range->point, range->trailing);
+	const xui_live_text_source* source = range->owner->source;
+	if ( source->selectAffinity )
+		return source->selectAffinity(range->owner, first, last, range->point ? range->affinity : 0);
+	return source->select(range->owner, first, last, range->point,
+		(range->affinity & XUI_LIVE_TEXT_AFFINITY_WRAP) != 0);
 }
 
 static int live_text_scroll(xui_internal_accessible_text_range* base, int align_top)
@@ -608,7 +614,10 @@ static int live_text_scroll(xui_internal_accessible_text_range* base, int align_
 	int first, last;
 	if ( !live_text_data(range, &view) ) return XUI_ERROR_INVALID_STATE;
 	live_text_geometry_bounds(&view, range, &first, &last);
-	return range->owner->source->scroll(range->owner, first, last, range->point && range->trailing, align_top);
+	const xui_live_text_source* source = range->owner->source;
+	unsigned affinity = range->point ? range->affinity : 0;
+	if ( source->scrollAffinity ) return source->scrollAffinity(range->owner, first, last, affinity, align_top);
+	return source->scroll(range->owner, first, last, (affinity & XUI_LIVE_TEXT_AFFINITY_WRAP) != 0, align_top);
 }
 
 static const xui_internal_accessible_text_ops live_text_ops = {
@@ -620,8 +629,8 @@ static const xui_internal_accessible_text_ops live_text_ops = {
 	.move = live_text_move, .moveEndpoint = live_text_move_endpoint, .getTextPrefix = live_text_get_prefix
 };
 
-int xuiInternalLiveTextCreate(xui_live_text_owner** slot, xui_widget widget,
-	const xui_live_text_source* source, int first, int last, int kind, bool trailing,
+int xuiInternalLiveTextCreateWithAffinity(xui_live_text_owner** slot, xui_widget widget,
+	const xui_live_text_source* source, int first, int last, int kind, unsigned affinity,
 	xui_internal_accessible_text_range** out)
 {
 	if ( !*slot ) {
@@ -638,7 +647,15 @@ int xuiInternalLiveTextCreate(xui_live_text_owner** slot, xui_widget widget,
 	if ( result == XUI_OK && (kind == XUI_INTERNAL_TEXT_POINT || kind == XUI_INTERNAL_TEXT_CARET) ) {
 		xui_live_text_range* range = (xui_live_text_range*)*out;
 		range->point = true;
-		range->trailing = trailing;
+		range->affinity = affinity;
 	}
 	return result;
+}
+
+int xuiInternalLiveTextCreate(xui_live_text_owner** slot, xui_widget widget,
+	const xui_live_text_source* source, int first, int last, int kind, bool trailing,
+	xui_internal_accessible_text_range** out)
+{
+	return xuiInternalLiveTextCreateWithAffinity(slot, widget, source, first, last, kind,
+		trailing ? XUI_LIVE_TEXT_AFFINITY_WRAP : 0, out);
 }

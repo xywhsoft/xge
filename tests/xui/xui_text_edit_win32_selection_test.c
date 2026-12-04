@@ -795,6 +795,8 @@ static int bidi_frame_impl(void* user, int composition)
 	xui_widget root;
 	xui_text_shape_t lead = {0}, hebrew = {0};
 	xui_internal_accessible_text_range *native_selection = NULL, *native_point = NULL;
+	xui_internal_accessible_text_range *native_left = NULL, *native_right = NULL, *clone = NULL;
+	xui_internal_accessible_text_range *native_caret = NULL;
 
 	REQUIRE(IsWindow(f.host) && proxy.surfaceReadRGBA &&
 		OK(proxy.fontLoadFile(&proxy, &font, user, 24.0f, XUI_FONT_FORMAT_TTF)) &&
@@ -870,7 +872,41 @@ static int bidi_frame_impl(void* user, int composition)
 	REQUIRE(OK(xuiInternalAccessibilityCreateTextRange(f.edit, 1, &query, &native_point)) &&
 		native_point && OK(native_point->ops->getOffsets(native_point, &a, &b, &bytes)));
 	CHECK(a == 9 && b == 9 && bytes >= b, "native point range uses the visual glyph hit");
+	query = (xui_internal_accessible_text_request){XUI_INTERNAL_TEXT_POINT, 0, before_rtl, y};
+	REQUIRE(OK(xuiInternalAccessibilityCreateTextRange(f.edit, 1, &query, &native_left)) && native_left);
+	query.x = after_rtl;
+	REQUIRE(OK(xuiInternalAccessibilityCreateTextRange(f.edit, 1, &query, &native_right)) && native_right &&
+		OK(native_left->ops->clone(native_left, &clone)) && clone);
+	REQUIRE(OK(clone->ops->getOffsets(clone, &a, &b, &bytes)));
+	CHECK(a == 3 && b == 3, "the left native point and its clone represent byte 3");
+	REQUIRE(OK(native_right->ops->getOffsets(native_right, &a, &b, &bytes)));
+	CHECK(a == 3 && b == 3, "the right native point also represents byte 3");
+	REQUIRE(OK(clone->ops->select(clone)) && ime_render(&proxy, f.context, image, ime_pixels));
+	CHECK(bounds(&f, 3, 3) && (int)(world.fX + xuiTextEditGetCursorRect(f.edit).fX) == leading &&
+		caret_pixels_at(leading, y) == 5, "Select on the cloned left native range restores the left edge");
+	REQUIRE(OK(native_right->ops->select(native_right)) && ime_render(&proxy, f.context, image, ime_pixels));
+	CHECK(bounds(&f, 3, 3) && (int)(world.fX + xuiTextEditGetCursorRect(f.edit).fX) == trailing &&
+		caret_pixels_at(trailing, y) == 5, "Select on the right native range restores the right edge");
+	query = (xui_internal_accessible_text_request){XUI_INTERNAL_TEXT_CARET, 0, 0, 0};
+	REQUIRE(OK(native_left->ops->select(native_left)) &&
+		OK(xuiInternalAccessibilityCreateTextRange(f.edit, 1, &query, &native_caret)) && native_caret &&
+		OK(native_right->ops->select(native_right)) && OK(native_caret->ops->select(native_caret)));
+	CHECK(bounds(&f, 3, 3) && (int)(world.fX + xuiTextEditGetCursorRect(f.edit).fX) == leading,
+		"a native caret range restores the captured edge after another edge of the same byte is selected");
+	REQUIRE(OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 61, 124})) && OK(xuiLayout(f.context)) &&
+		OK(xuiTextEditSetScroll(f.edit, 0, 0)));
+	const float narrowed = xuiTextEditGetTextRect(f.edit).fW;
+	float scroll_x = 0, scroll_y = 0;
+	REQUIRE(narrowed > left - origin && narrowed < right - origin &&
+		OK(native_right->ops->scrollIntoView(native_right, 1)) &&
+		OK(xuiTextEditGetScroll(f.edit, &scroll_x, &scroll_y)));
+	CHECK(scroll_x >= right - origin - narrowed,
+		"ScrollIntoView reveals the native right edge even when the same byte's left edge is already visible");
 cleanup:
+	if (native_caret) native_caret->ops->release(native_caret);
+	if (clone) clone->ops->release(clone);
+	if (native_right) native_right->ops->release(native_right);
+	if (native_left) native_left->ops->release(native_left);
 	if (native_point) native_point->ops->release(native_point);
 	if (native_selection) native_selection->ops->release(native_selection);
 	xuiTextShapeFree(&hebrew);

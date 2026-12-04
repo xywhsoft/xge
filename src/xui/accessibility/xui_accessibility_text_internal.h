@@ -81,6 +81,10 @@ int xuiInternalCodeEditAccessibleSummary(xui_widget, xui_accessible_node_t*,
 int xuiInternalCodeEditAccessibleValue(xui_widget, const struct xui_internal_accessibility_adapter_t*, xstrview[2]);
 
 typedef struct xui_live_text_owner xui_live_text_owner;
+enum {
+    XUI_LIVE_TEXT_AFFINITY_WRAP = 1u << 0,
+    XUI_LIVE_TEXT_AFFINITY_BIDI_TRAILING = 1u << 1
+};
 typedef struct xui_live_text_line_query {
     xui_widget widget;
     int unit;
@@ -100,11 +104,16 @@ typedef struct xui_live_text_source {
     int (*lineBoundary)(const xui_live_text_line_query*, int offset, int direction, int* boundary);
     /* Two borrowed UTF-8 slices, valid until the next document mutation. */
     int (*readSegments)(xui_widget, xstrview segments[2]);
+    /* Optional visual affinity for a degenerate point or caret range. */
+    int (*selectAffinity)(xui_live_text_owner*, int, int, unsigned);
+    int (*scrollAffinity)(xui_live_text_owner*, int, int, unsigned, int);
 } xui_live_text_source;
 
 xui_widget xuiInternalLiveTextWidget(const xui_live_text_owner*);
 int xuiInternalLiveTextCreate(xui_live_text_owner**, xui_widget, const xui_live_text_source*,
     int first, int last, int kind, bool trailing, xui_internal_accessible_text_range**);
+int xuiInternalLiveTextCreateWithAffinity(xui_live_text_owner**, xui_widget, const xui_live_text_source*,
+    int first, int last, int kind, unsigned affinity, xui_internal_accessible_text_range**);
 void xuiInternalLiveTextRevoke(xui_live_text_owner**);
 void xuiInternalLiveTextReplace(xui_live_text_owner*, const char* old, int length,
     int start, int removed, const char* insert, int inserted);
