@@ -999,6 +999,21 @@ static int __xuiFlowRemoveEdgeAt(xui_flow_graph pGraph, int iEdge)
 	return XUI_OK;
 }
 
+static void __xuiFlowRemoveNodeAt(xui_flow_graph pGraph, uint32_t iPos)
+{
+	xui_flow_node_model_t* pNode = (xui_flow_node_model_t*)xuiXrtArrayGet(&pGraph->arrNodes, iPos);
+	__xuiFlowSelectionSet(&pGraph->arrSelectedNodes, &pGraph->mapSelectedNodes,
+		&pGraph->iNodeSelectionHash, pNode->sId, pNode->iLifetimeSerial, 0, NULL);
+	(void)xuiXrtMapRemove(&pGraph->mapNodes, pNode->sId, strlen(pNode->sId));
+	__xuiFlowFreeNode(pGraph, pNode);
+	xuiXrtArrayRemove(&pGraph->arrNodes, iPos, 1u);
+	++pGraph->iItemRemovalRevision;
+	__xuiFlowUpdateMapIndexes(&pGraph->mapNodes, &pGraph->arrNodes, iPos,
+		offsetof(xui_flow_node_model_t, sId));
+	__xuiFlowRefreshEdgeRefs(pGraph);
+	__xuiFlowBumpGeometryRevision(pGraph);
+}
+
 static int __xuiFlowCommandAppendPort(xui_flow_command_model_t* pCommand, const xui_flow_port_model_t* pPort)
 {
 	xui_flow_port_desc_t tPort;
@@ -1210,7 +1225,8 @@ static int __xuiFlowCommandRestoreRemovedEdge(xui_flow_graph pGraph,
 	return iRet;
 }
 
-static int __xuiFlowCommandRestoreRemovedNode(xui_flow_graph pGraph, const xui_flow_command_model_t* pCommand)
+static int __xuiFlowCommandRestoreRemovedNode(xui_flow_graph pGraph,
+	const xui_flow_command_model_t* pCommand, bool bRollbackOnFailure)
 {
 	xui_flow_edge_snapshot_t* pEdge;
 	uint32_t i;
@@ -1226,34 +1242,26 @@ static int __xuiFlowCommandRestoreRemovedNode(xui_flow_graph pGraph, const xui_f
 	}
 	for ( i = 1u; i <= pCommand->arrPorts.Count; ++i ) {
 		iRet = xuiFlowGraphAddPort(pGraph, iNode, (xui_flow_port_desc_t*)xuiXrtArrayGet((xarray*)&pCommand->arrPorts, i), NULL);
-		if ( iRet != XUI_OK ) {
-			(void)xuiFlowGraphRemoveNode(pGraph, pCommand->tNode.sId);
-			return iRet;
-		}
+		if ( iRet != XUI_OK ) goto restore_failed;
 	}
 	if ( pCommand->pOldConfig != NULL ) {
 		iRet = xuiFlowGraphSetNodeConfig(pGraph, pCommand->tNode.sId, pCommand->pOldConfig);
-		if ( iRet != XUI_OK ) {
-			(void)xuiFlowGraphRemoveNode(pGraph, pCommand->tNode.sId);
-			return iRet;
-		}
+		if ( iRet != XUI_OK ) goto restore_failed;
 	}
 	iRet = xuiFlowGraphSetNodeRunState(pGraph, pCommand->tNode.sId,
 		pCommand->iNodeRunState, pCommand->sNodeRunPreview);
-	if ( iRet != XUI_OK ) {
-		(void)xuiFlowGraphRemoveNode(pGraph, pCommand->tNode.sId);
-		return iRet;
-	}
+	if ( iRet != XUI_OK ) goto restore_failed;
 	for ( i = 1u; i <= pCommand->arrEdges.Count; ++i ) {
 		pEdge = (xui_flow_edge_snapshot_t*)xuiXrtArrayGet((xarray*)&pCommand->arrEdges, i);
 		iRet = (pEdge != NULL) ? __xuiFlowCommandRestoreRemovedEdge(pGraph,
 			&pEdge->tEdge, pEdge->iRunState, pEdge->sRunPreview) : XUI_ERROR_INVALID_STATE;
-		if ( iRet != XUI_OK ) {
-			(void)xuiFlowGraphRemoveNode(pGraph, pCommand->tNode.sId);
-			return iRet;
-		}
+		if ( iRet != XUI_OK ) goto restore_failed;
 	}
 	return XUI_OK;
+
+restore_failed:
+	if ( bRollbackOnFailure ) (void)xuiFlowGraphRemoveNode(pGraph, pCommand->tNode.sId);
+	return iRet;
 }
 
 static int __xuiFlowPortFind(const xui_flow_node_model_t* pNode, const char* sId)
@@ -1461,9 +1469,7 @@ XUI_API int xuiFlowGraphRemoveNode(xui_flow_graph pGraph, const char* sId)
     xui_flow_operation_t __ownedCall={0};
     int __ownedStatus=__xuiFlowOperationBegin(pGraph,&__ownedCall);
     if(__ownedStatus!=XUI_OK)return __ownedStatus;
-	xui_flow_node_model_t* pNode;
 	xui_flow_edge_model_t* pEdge;
-	uint32_t iPos;
 	int iNode;
 	int i;
 	int iRet;
@@ -1484,18 +1490,7 @@ XUI_API int xuiFlowGraphRemoveNode(xui_flow_graph pGraph, const char* sId)
 			}
 		}
 	}
-	iPos = (uint32_t)iNode + 1u;
-	pNode = (xui_flow_node_model_t*)xuiXrtArrayGet(&pGraph->arrNodes, iPos);
-	__xuiFlowSelectionSet(&pGraph->arrSelectedNodes, &pGraph->mapSelectedNodes,
-		&pGraph->iNodeSelectionHash, pNode->sId, pNode->iLifetimeSerial, 0, NULL);
-	(void)xuiXrtMapRemove(&pGraph->mapNodes, pNode->sId, strlen(pNode->sId));
-	__xuiFlowFreeNode(pGraph, pNode);
-	xuiXrtArrayRemove(&pGraph->arrNodes, iPos, 1u);
-	++pGraph->iItemRemovalRevision;
-	__xuiFlowUpdateMapIndexes(&pGraph->mapNodes, &pGraph->arrNodes, iPos,
-		offsetof(xui_flow_node_model_t, sId));
-	__xuiFlowRefreshEdgeRefs(pGraph);
-	__xuiFlowBumpGeometryRevision(pGraph);
+	__xuiFlowRemoveNodeAt(pGraph, (uint32_t)iNode + 1u);
 	return __xuiFlowOperationEnd(&__ownedCall, (XUI_OK), 0);
 }
 
@@ -2852,10 +2847,13 @@ static int __xuiFlowApplyDeleteSelectionCommand(xui_flow_graph pGraph,
 		}
 		return XUI_OK;
 	}
+	const uint32_t iNodes = pGraph->arrNodes.Count, iEdges = pGraph->arrEdges.Count;
+	const uint32_t iRevision = pGraph->iRevision, iGeometryRevision = pGraph->iGeometryRevision;
+	const uint64_t iRemovalRevision = pGraph->iItemRemovalRevision;
 	for ( i = 1u; i <= pCommand->arrCommands.Count; ++i ) {
 		pChild = (xui_flow_command_model_t*)xuiXrtArrayGet((xarray*)&pCommand->arrCommands, i);
 		if ( pChild->iType != XUI_FLOW_COMMAND_REMOVE_NODE ) continue;
-		iRet = __xuiFlowCommandRestoreRemovedNode(pGraph, pChild);
+		iRet = __xuiFlowCommandRestoreRemovedNode(pGraph, pChild, false);
 		if ( iRet != XUI_OK ) goto restore_failed;
 		iRet = xuiFlowGraphSelectNode(pGraph, pChild->tNode.sId, 1);
 		if ( iRet != XUI_OK ) goto restore_failed;
@@ -2874,19 +2872,15 @@ static int __xuiFlowApplyDeleteSelectionCommand(xui_flow_graph pGraph,
 	return XUI_OK;
 
 restore_failed:
-	/* All restored IDs were absent before the operation, so removing them restores the deleted state. */
-	for ( i = 1u; i <= pCommand->arrCommands.Count; ++i ) {
-		pChild = (xui_flow_command_model_t*)xuiXrtArrayGet((xarray*)&pCommand->arrCommands, i);
-		if ( pChild->iType == XUI_FLOW_COMMAND_REMOVE_EDGE &&
-		     xuiFlowGraphFindEdge(pGraph, pChild->tEdge.sId) >= 0 )
-			(void)xuiFlowGraphRemoveEdge(pGraph, pChild->tEdge.sId);
-	}
-	for ( i = 1u; i <= pCommand->arrCommands.Count; ++i ) {
-		pChild = (xui_flow_command_model_t*)xuiXrtArrayGet((xarray*)&pCommand->arrCommands, i);
-		if ( pChild->iType == XUI_FLOW_COMMAND_REMOVE_NODE &&
-		     xuiFlowGraphFindNode(pGraph, pChild->tNode.sId) >= 0 )
-			(void)xuiFlowGraphRemoveNode(pGraph, pChild->tNode.sId);
-	}
+	/* Only discard appended items; existing invalid edges may reference a restored node. */
+	while ( pGraph->arrEdges.Count > iEdges )
+		(void)__xuiFlowRemoveEdgeAt(pGraph, (int)(pGraph->arrEdges.Count - 1u));
+	while ( pGraph->arrNodes.Count > iNodes )
+		__xuiFlowRemoveNodeAt(pGraph, pGraph->arrNodes.Count);
+	/* Publish no mutation after a full rollback. Lifetime serials are never reused. */
+	pGraph->iRevision = iRevision;
+	pGraph->iGeometryRevision = iGeometryRevision;
+	pGraph->iItemRemovalRevision = iRemovalRevision;
 	return iRet;
 }
 
@@ -2992,7 +2986,7 @@ XUI_API int xuiFlowGraphUndo(xui_flow_graph pGraph)
 	if ( pCommand->iType == XUI_FLOW_COMMAND_ADD_NODE ) {
 		iRet = xuiFlowGraphRemoveNode(pGraph, pCommand->tNode.sId);
 	} else if ( pCommand->iType == XUI_FLOW_COMMAND_REMOVE_NODE ) {
-		iRet = __xuiFlowCommandRestoreRemovedNode(pGraph, pCommand);
+		iRet = __xuiFlowCommandRestoreRemovedNode(pGraph, pCommand, true);
 	} else if ( pCommand->iType == XUI_FLOW_COMMAND_MOVE_NODE ) {
 		iRet = __xuiFlowApplyCommandMove(pGraph, pCommand, 0);
 	} else if ( pCommand->iType == XUI_FLOW_COMMAND_ADD_EDGE ) {

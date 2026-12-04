@@ -84,13 +84,31 @@ static void transition(xui_context ctx, fixture* f, int code, uint32_t mods, boo
 	f->tracking = false;
 }
 
-static bool undo_under_budget(xui_flow_graph graph, const char* edge_id)
+static void count_canvas_events(xui_context ctx, xui_widget widget, const xui_accessibility_event_t* event, void* user)
 {
-	unsigned rejected = 0, rolled_back = 0;
+	fixture* f = user;
+	(void)ctx;
+	(void)event;
+	if (widget == f->canvas) ++f->events;
+}
+
+static bool undo_under_budget(xui_context ctx, fixture* f, const char* edge_id, uint64_t retired_id,
+	const char* dangling_id)
+{
+	xui_flow_graph graph = f->graph;
+	unsigned rejected = 0, revised = 0, dirty = 0, published = 0, notifications = 0;
+	bool retried = false;
+	const xui_accessible_node_t before = item_node(f->canvas, "b");
+	const uint32_t state = XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED;
+	if (!before.iId || (before.iState & state) != state) {
+		puts("Undo allocation fixture has no focused surviving node");
+		return false;
+	}
 	for (size_t bytes = 1; bytes <= 32768; bytes += 16) {
 		xallocationbudget* budget = NULL;
 		xallocationscope scope = {0};
 		const uint32_t revision = xuiFlowGraphGetRevision(graph);
+		f->events = 0;
 		if (!xrtAllocationBudgetCreate(bytes, &budget)) return false;
 		if (!xrtAllocationBudgetEnter(budget, &scope)) {
 			xrtAllocationBudgetFree(budget);
@@ -100,18 +118,45 @@ static bool undo_under_budget(xui_flow_graph graph, const char* edge_id)
 		bool left = xrtAllocationBudgetLeave(&scope);
 		xrtAllocationBudgetFree(budget);
 		xrtClearError();
-		if (!left || xuiFlowGraphGetSelectedNodeCount(graph) != 1 || !xuiFlowGraphIsNodeSelected(graph, "b")) return false;
-		if (status == XUI_OK) {
-			printf("Undo allocation budget: %u rejected attempts (%u after a model mutation) before success at %zu bytes\n",
-				rejected, rolled_back, bytes);
-			return rolled_back && xuiFlowGraphIsEdgeSelected(graph, edge_id) && xuiFlowGraphCanRedo(graph);
+		if (!left || xuiFlowGraphGetSelectedNodeCount(graph) != 1 + (status == XUI_OK && dangling_id != NULL) ||
+			!xuiFlowGraphIsNodeSelected(graph, "b")) {
+			printf("Undo at %zu bytes (status %d) did not preserve unrelated selection\n", bytes, status);
+			return false;
 		}
-		if (status != XUI_ERROR_OUT_OF_MEMORY || xuiFlowGraphGetEdgeCount(graph) ||
+		if (status == XUI_OK) {
+			const xui_accessible_node_t restored = item_node(f->canvas, edge_id);
+			retried = rejected && restored.iId && restored.iId != retired_id && xuiFlowGraphIsDirty(graph) == 1 &&
+				xuiFlowGraphIsEdgeSelected(graph, edge_id) && xuiFlowGraphCanRedo(graph) &&
+				(!dangling_id || (xuiFlowGraphFindEdge(graph, dangling_id) >= 0 && xuiFlowGraphIsNodeSelected(graph, "a"))) &&
+				!f->events && OK(xuiUpdate(ctx, 0)) && f->events > 0;
+			printf("%sUndo first success at %zu bytes\n", dangling_id ? "Mixed " : "", bytes);
+			break;
+		}
+		if (dangling_id) {
+			xui_flow_edge_info_t edge = {.iSize = sizeof(edge)};
+			if (!OK(xuiFlowGraphGetEdge(graph, xuiFlowGraphFindEdge(graph, dangling_id), &edge)) || !edge.bInvalid) {
+				printf("Rejected mixed Undo at %zu bytes did not preserve the pre-existing invalid edge\n", bytes);
+				break;
+			}
+			if (xuiFlowGraphFindNode(graph, "a") >= 0 || item_node(f->canvas, "a").iId) return false;
+		}
+		if (status != XUI_ERROR_OUT_OF_MEMORY || xuiFlowGraphGetEdgeCount(graph) != (dangling_id != NULL) ||
 			xuiFlowGraphGetSelectedEdgeCount(graph) || !xuiFlowGraphCanUndo(graph) || xuiFlowGraphCanRedo(graph)) return false;
 		++rejected;
-		if (xuiFlowGraphGetRevision(graph) != revision) ++rolled_back;
+		if (xuiFlowGraphGetRevision(graph) != revision) ++revised;
+		if (xuiFlowGraphIsDirty(graph) != 0) ++dirty;
+		if (!OK(xuiUpdate(ctx, 0))) return false;
+		if (f->events) ++published;
+		notifications += f->events;
+		const xui_accessible_node_t survivor = item_node(f->canvas, "b");
+		if (survivor.iId != before.iId || (survivor.iState & state) != state ||
+			xuiGetFocusWidget(ctx) != f->canvas || item_node(f->canvas, edge_id).iId) return false;
 	}
-	return false;
+	printf("  %u verified rejections: %u revision changes, %u dirty results, %u updates published %u canvas events\n",
+		rejected, revised, dirty, published, notifications);
+	CHECK(!revised && !dirty, "rejected Undo preserves the clean save point and model revision");
+	CHECK(!published, "rejected Undo publishes no canvas accessibility events");
+	return retried;
 }
 
 typedef struct {
@@ -243,9 +288,13 @@ int main(void)
 	CHECK(OK(xuiUpdate(ctx, 0)) && f.events == 3 && f.order == 123 && f.final_state,
 		"same-count round trip publishes tree, selection and new focus once, in order");
 	f.tracking = false;
-	REQUIRE(OK(xuiFlowGraphClearSelection(f.graph)) && OK(xuiFlowGraphSelectEdge(f.graph, f.item, 1)) &&
-		key(ctx, XUI_KEY_DELETE, 0) && OK(xuiFlowGraphSelectNode(f.graph, "b", 1)));
-	CHECK(undo_under_budget(f.graph, edge_id), "rejected Undo preserves the stack and unrelated selection, then retry merges selection");
+	const uint64_t before_fault_delete = item_node(f.canvas, edge_id).iId;
+	REQUIRE(before_fault_delete && OK(xuiFlowGraphClearSelection(f.graph)) && OK(xuiFlowGraphSelectEdge(f.graph, f.item, 1)) &&
+		key(ctx, XUI_KEY_DELETE, 0) && OK(xuiFlowGraphSelectNode(f.graph, "b", 1)) &&
+		OK(xuiFlowGraphMarkClean(f.graph)) && OK(xuiUpdate(ctx, 0)) &&
+		OK(xuiSetAccessibilityEventCallback(ctx, count_canvas_events, &f)));
+	CHECK(undo_under_budget(ctx, &f, edge_id, before_fault_delete, NULL),
+		"rejected Undo preserves history and unrelated focus; successful retry publishes a fresh selected edge");
 	CHECK(OK(xuiFlowGraphCommandRemoveEdge(f.graph, edge_id)) && OK(xuiFlowGraphUndo(f.graph)) &&
 		xuiFlowGraphFindEdge(f.graph, edge_id) >= 0 && !xuiFlowGraphIsEdgeSelected(f.graph, edge_id) &&
 		xuiFlowGraphIsNodeSelected(f.graph, "b"), "ordinary RemoveEdge Undo still restores the edge unselected");
@@ -253,6 +302,16 @@ int main(void)
 		xuiFlowGraphFindNode(f.graph, "b") >= 0 && !xuiFlowGraphIsNodeSelected(f.graph, "b") &&
 		xuiFlowGraphFindEdge(f.graph, edge_id) >= 0 && !xuiFlowGraphIsEdgeSelected(f.graph, edge_id),
 		"ordinary RemoveNode Undo still restores the node and incident edge unselected");
+
+	const uint64_t before_mixed_delete = item_node(f.canvas, edge_id).iId;
+	xui_flow_edge_desc_t dangling = edge;
+	dangling.sId = "dangling";
+	REQUIRE(before_mixed_delete && OK(xuiFlowGraphSelectNode(f.graph, "a", 1)) &&
+		OK(xuiFlowGraphSelectEdge(f.graph, edge_id, 1)) && key(ctx, XUI_KEY_DELETE, 0) &&
+		OK(xuiFlowGraphAddEdgePreserveInvalid(f.graph, &dangling, NULL)) && OK(xuiFlowGraphSelectNode(f.graph, "b", 1)) &&
+		OK(xuiFlowGraphMarkClean(f.graph)) && OK(xuiUpdate(ctx, 0)));
+	CHECK(undo_under_budget(ctx, &f, edge_id, before_mixed_delete, dangling.sId),
+		"rejected mixed Undo preserves a pre-existing invalid edge; retry restores the selected node and edge");
 	replacement = publish_reentry(ctx, &f);
 
 done:
