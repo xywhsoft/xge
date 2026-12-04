@@ -7,7 +7,8 @@
 typedef struct {
 	xui_context context;
 	xui_widget terminal;
-	char input[128];
+	xui_test_proxy_state_t* proxy;
+	char input[8192];
 	int inputSize;
 	int x;
 	int y;
@@ -70,6 +71,168 @@ static int selection_is(const fixture_t* f, const char* expected)
 	printf("  expected selection '%s', got '%.*s' (%d bytes)\n", expected,
 		size > 0 && size < (int)sizeof(selected) ? size : 0, selected, size);
 	return 0;
+}
+
+static int prepare_scrolled_selection(fixture_t* f)
+{
+	CHECK(populate_history(f));
+	CHECK(xuiTerminalSetSelectionRange(f->terminal, 1, 0, 1, 3) == XUI_OK);
+	CHECK(xuiTerminalSetScrollOffset(f->terminal, 16.0f) == XUI_OK);
+	CHECK(selection_is(f, "one") && has_offset(f, 16.0f));
+	return 1;
+}
+
+static int send_key(fixture_t* f, int key, uint32_t modifiers)
+{
+	uint32_t result = 0;
+	int status = xuiInputKeyDownEx(f->context, key, modifiers, &result);
+	if (status != XUI_OK || result != XUI_INPUT_RESULT_CONSUMED) {
+		printf("  key %#x modifiers %#x: status %d, flags %#x\n",
+			(unsigned)key, (unsigned)modifiers, status, (unsigned)result);
+		return 0;
+	}
+	return 1;
+}
+
+static int paste_was_noop(const fixture_t* f)
+{
+	xui_scroll_model_t scroll;
+	float offset;
+	int selected = selection_is(f, "one");
+	CHECK(xuiTerminalGetScrollSnapshot(f->terminal, &scroll) == XUI_OK);
+	CHECK(xuiScrollModelGetOffset(&scroll, NULL, &offset) == XUI_OK);
+	if (f->inputSize == 0 && offset == 16.0f && selected) return 1;
+	printf("  expected no paste at offset 16, got %d bytes at offset %g\n", f->inputSize, (double)offset);
+	return 0;
+}
+
+static int scrolled_clipboard_shortcuts(fixture_t* f)
+{
+	CHECK(prepare_scrolled_selection(f));
+	CHECK(send_key(f, 'C', XUI_MOD_CTRL | XUI_MOD_SHIFT));
+	CHECK(strcmp(xuiTestProxyGetClipboardText(f->proxy), "one") == 0);
+	CHECK(input_is(f, "") && has_offset(f, 16.0f) && selection_is(f, "one"));
+	CHECK(xuiTestProxySetClipboardText(f->proxy, "paste\n") == XUI_OK);
+	CHECK(send_key(f, 'V', XUI_MOD_CTRL | XUI_MOD_SHIFT));
+	CHECK(input_is(f, "paste\n") && has_offset(f, 64.0f) && selection_is(f, "one"));
+	f->inputSize = 0;
+	CHECK(xuiTerminalSetScrollOffset(f->terminal, 16.0f) == XUI_OK);
+	CHECK(write_output(f, "\x1b[?2004h"));
+	CHECK(send_key(f, 'V', XUI_MOD_CTRL | XUI_MOD_SHIFT));
+	CHECK(input_is(f, "\x1b[200~paste\n\x1b[201~"));
+	CHECK(has_offset(f, 64.0f) && selection_is(f, "one"));
+	return 1;
+}
+
+static int scrolled_long_clipboard_paste(fixture_t* f)
+{
+	char expected[6 + 4096 + 6 + 1];
+	CHECK(prepare_scrolled_selection(f));
+	CHECK(xuiTerminalSetBracketedPaste(f->terminal, 1) == XUI_OK);
+	memcpy(expected, "\x1b[200~", 6);
+	memset(expected + 6, 'x', 4096);
+	expected[6 + 4096] = '\0';
+	CHECK(xuiTestProxySetClipboardText(f->proxy, expected + 6) == XUI_OK);
+	memcpy(expected + 6 + 4096, "\x1b[201~", 7);
+	CHECK(send_key(f, 'V', XUI_MOD_CTRL | XUI_MOD_SHIFT));
+	CHECK(input_is(f, expected) && has_offset(f, 64.0f) && selection_is(f, "one"));
+	return 1;
+}
+
+static int scrolled_tui_control_keys(fixture_t* f)
+{
+	static const struct { int key; uint32_t modifiers; const char* bytes; } keys[] = {
+		{'A', XUI_MOD_CTRL, "\x01"}, {'C', XUI_MOD_CTRL, "\x03"},
+		{'V', XUI_MOD_CTRL, "\x16"}, {'X', XUI_MOD_CTRL, "\x18"},
+		{XUI_KEY_BACKSPACE, XUI_MOD_CTRL, "\x08"},
+		{XUI_KEY_INSERT, XUI_MOD_CTRL, "\x1b[2;5~"},
+		{XUI_KEY_INSERT, XUI_MOD_SHIFT, "\x1b[2;2~"},
+	};
+	CHECK(prepare_scrolled_selection(f));
+	CHECK(xuiTestProxySetClipboardText(f->proxy, "sentinel") == XUI_OK);
+	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+		f->inputSize = 0;
+		CHECK(xuiTerminalSetScrollOffset(f->terminal, 16.0f) == XUI_OK);
+		CHECK(send_key(f, keys[i].key, keys[i].modifiers));
+		CHECK(input_is(f, keys[i].bytes) && has_offset(f, 64.0f) && selection_is(f, "one"));
+		CHECK(strcmp(xuiTestProxyGetClipboardText(f->proxy), "sentinel") == 0);
+	}
+	return 1;
+}
+
+static int clipboard_unavailable(xui_proxy proxy, char* text, int capacity)
+{
+	if (capacity > 0) text[0] = '\0';
+	return XUI_ERROR_BACKEND_FAILED;
+}
+
+static int clipboard_becomes_empty(xui_proxy proxy, char* text, int capacity)
+{
+	if (capacity > 4096) {
+		text[0] = '\0';
+		return 0;
+	}
+	memset(text, 'x', (size_t)capacity - 1);
+	text[capacity - 1] = '\0';
+	return 4096;
+}
+
+static int clipboard_grows(xui_proxy proxy, char* text, int capacity)
+{
+	memset(text, 'x', (size_t)capacity - 1);
+	text[capacity - 1] = '\0';
+	return capacity;
+}
+
+static int empty_clipboard_paste(fixture_t* f)
+{
+	CHECK(prepare_scrolled_selection(f));
+	CHECK(xuiTerminalSetBracketedPaste(f->terminal, 1) == XUI_OK);
+	CHECK(send_key(f, 'V', XUI_MOD_CTRL | XUI_MOD_SHIFT));
+	CHECK(xuiEditPaste(f->terminal) == XUI_OK);
+	CHECK(paste_was_noop(f));
+	return 1;
+}
+
+static int unavailable_clipboard_paste(fixture_t* f)
+{
+	CHECK(prepare_scrolled_selection(f));
+	CHECK(xuiTerminalSetBracketedPaste(f->terminal, 1) == XUI_OK);
+	f->proxy->onClipboardGetText = clipboard_unavailable;
+	CHECK(xuiEditPaste(f->terminal) == XUI_ERROR_BACKEND_FAILED);
+	CHECK(send_key(f, 'V', XUI_MOD_CTRL | XUI_MOD_SHIFT));
+	CHECK(paste_was_noop(f));
+	return 1;
+}
+
+static int empty_paste_text(fixture_t* f)
+{
+	CHECK(prepare_scrolled_selection(f));
+	CHECK(xuiTerminalSetBracketedPaste(f->terminal, 1) == XUI_OK);
+	CHECK(xuiTerminalPasteText(f->terminal, "") == XUI_OK);
+	CHECK(paste_was_noop(f));
+	return 1;
+}
+
+static int paste_clipboard_cleared_during_read(fixture_t* f)
+{
+	CHECK(prepare_scrolled_selection(f));
+	CHECK(xuiTerminalSetBracketedPaste(f->terminal, 1) == XUI_OK);
+	f->proxy->onClipboardGetText = clipboard_becomes_empty;
+	CHECK(send_key(f, 'V', XUI_MOD_CTRL | XUI_MOD_SHIFT));
+	CHECK(paste_was_noop(f));
+	return 1;
+}
+
+static int paste_clipboard_grown_during_read(fixture_t* f)
+{
+	CHECK(prepare_scrolled_selection(f));
+	CHECK(xuiTerminalSetBracketedPaste(f->terminal, 1) == XUI_OK);
+	f->proxy->onClipboardGetText = clipboard_grows;
+	CHECK(send_key(f, 'V', XUI_MOD_CTRL | XUI_MOD_SHIFT));
+	CHECK(paste_was_noop(f));
+	CHECK(xuiEditPaste(f->terminal) == XUI_ERROR_BUFFER_TOO_SMALL);
+	return 1;
 }
 
 static int eviction_preserves_viewport(fixture_t* f)
@@ -296,6 +459,7 @@ static int setup(fixture_t* f, xui_test_proxy_state_t* proxy)
 	xui_rect_t world, content;
 	xui_terminal_desc_t desc = {.iSize = sizeof(desc), .iColumns = 12, .iRows = 4,
 		.iScrollbackLimit = 8, .fCellWidth = 8.0f, .fCellHeight = 16.0f, .fPadding = 2.0f};
+	f->proxy = proxy;
 	xuiTestProxyInit(proxy);
 	CHECK(xuiCreate(&f->context) == XUI_OK);
 	CHECK(xuiSetProxy(f->context, &proxy->tProxy) == XUI_OK);
@@ -319,6 +483,14 @@ static int setup(fixture_t* f, xui_test_proxy_state_t* proxy)
 int main(void)
 {
 	static const struct { const char* name; int (*run)(fixture_t*); } cases[] = {
+		{"scrolled_clipboard_shortcuts", scrolled_clipboard_shortcuts},
+		{"scrolled_long_clipboard_paste", scrolled_long_clipboard_paste},
+		{"scrolled_tui_control_keys", scrolled_tui_control_keys},
+		{"empty_clipboard_paste", empty_clipboard_paste},
+		{"unavailable_clipboard_paste", unavailable_clipboard_paste},
+		{"empty_paste_text", empty_paste_text},
+		{"paste_clipboard_cleared_during_read", paste_clipboard_cleared_during_read},
+		{"paste_clipboard_grown_during_read", paste_clipboard_grown_during_read},
 		{"protocol_reply_keeps_history", protocol_reply_keeps_history},
 		{"secondary_da_has_no_nul", secondary_da_has_no_nul},
 		{"focus_report_keeps_history", focus_report_keeps_history},

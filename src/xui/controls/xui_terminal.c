@@ -436,7 +436,7 @@ typedef struct xui_terminal_data_t {
 static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* pData);
 static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* pData,
 	const xui_event_t* pEvent, bool bClamp, int* pLine, int* pColumn);
-static int __xuiTerminalPasteClipboard(xui_widget pWidget, xui_terminal_data_t* pData);
+static int __xuiTerminalPasteClipboard(xui_widget pWidget, xui_terminal_data_t* pData, bool bFromShortcut);
 static int __xuiTerminalScrollOffsetPixels(xui_terminal_data_t* pData);
 static int __xuiTerminalUtf8Next(const char* sText, int iRemaining, uint32_t* pCodepoint, int* pBytes);
 static xui_terminal_data_t* __xuiTerminalGetData(xui_widget);
@@ -483,7 +483,7 @@ static int __xuiTerminalEditHasSelection(xui_widget pWidget)
 static int __xuiTerminalEditPaste(xui_widget pWidget)
 {
 	xui_terminal_data_t* pData = (xui_terminal_data_t*)xuiWidgetGetTypeData(pWidget);
-	return (pData != NULL) ? __xuiTerminalPasteClipboard(pWidget, pData) : XUI_ERROR_INVALID_ARGUMENT;
+	return (pData != NULL) ? __xuiTerminalPasteClipboard(pWidget, pData, false) : XUI_ERROR_INVALID_ARGUMENT;
 }
 
 static xui_rect_t __xuiTerminalEditCaretRect(xui_widget pWidget)
@@ -4811,7 +4811,7 @@ static int __xuiTerminalBuildModifiedTilde(char* sSeq, int iCapacity, int iPrefi
 	return snprintf(sSeq, (size_t)iCapacity, "\x1b[%d;%d~", iPrefix, iCode);
 }
 
-static int __xuiTerminalPasteClipboard(xui_widget pWidget, xui_terminal_data_t* pData)
+static int __xuiTerminalPasteClipboard(xui_widget pWidget, xui_terminal_data_t* pData, bool bFromShortcut)
 {
 	xui_proxy pProxy;
 	char sSmall[4096];
@@ -4821,19 +4821,25 @@ static int __xuiTerminalPasteClipboard(xui_widget pWidget, xui_terminal_data_t* 
 
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy == NULL) || (pProxy->clipboardGetText == NULL) ) return XUI_ERROR_UNSUPPORTED;
+	if ( (pProxy == NULL) || (pProxy->clipboardGetText == NULL) ) {
+		return bFromShortcut ? XUI_OK : XUI_ERROR_UNSUPPORTED;
+	}
 	memset(sSmall, 0, sizeof(sSmall));
 	iLength = pProxy->clipboardGetText(pProxy, sSmall, (int)sizeof(sSmall));
-	if ( iLength < 0 ) return iLength;
-	if ( iLength == 0 ) return XUI_OK;
+	if ( iLength <= 0 ) return bFromShortcut ? XUI_OK : iLength;
 	if ( iLength < (int)sizeof(sSmall) ) {
 		return xuiTerminalPasteText(pWidget, sSmall);
 	}
+	if ( iLength == INT_MAX ) return bFromShortcut ? XUI_OK : XUI_ERROR_BUFFER_TOO_SMALL;
 	sText = (char*)xrtMalloc((size_t)iLength + 1u);
 	if ( sText == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
 	iRet = pProxy->clipboardGetText(pProxy, sText, iLength + 1);
-	if ( iRet >= 0 ) {
+	/* The clipboard can change between reading the length and fetching the text. */
+	if ( iRet > iLength ) iRet = XUI_ERROR_BUFFER_TOO_SMALL;
+	if ( iRet > 0 ) {
 		iRet = xuiTerminalPasteText(pWidget, sText);
+	} else if ( bFromShortcut ) {
+		iRet = XUI_OK;
 	}
 	xrtFree(sText);
 	return iRet;
@@ -4961,7 +4967,9 @@ static int __xuiTerminalKeyDown(xui_widget pWidget, xui_terminal_data_t* pData, 
 		}
 		if ( ((pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_SHIFT)) == (XUI_MOD_CTRL | XUI_MOD_SHIFT)) &&
 		     (pEvent->iKey == 'V' || pEvent->iKey == 'v') ) {
-			return __xuiTerminalPasteClipboard(pWidget, pData) | XUI_EVENT_DISPATCH_STOP;
+			/* Keep the shortcut local even if the clipboard cannot be read. */
+			int iRet = __xuiTerminalPasteClipboard(pWidget, pData, true);
+			return iRet < 0 ? iRet : (int)XUI_EVENT_DISPATCH_STOP;
 		}
 		if ( ((pEvent->iModifiers & XUI_MOD_CTRL) != 0u) && pEvent->iKey >= 'A' && pEvent->iKey <= 'Z' ) {
 			b = (uint8_t)(pEvent->iKey - 'A' + 1);
@@ -5895,7 +5903,7 @@ static void __xuiTerminalMenuSelect(xui_widget pMenu, int iIndex, int iValue, vo
 		(void)xuiTerminalCopySelection(pTerminal);
 		break;
 	case XUI_TERMINAL_MENU_PASTE:
-		(void)__xuiTerminalPasteClipboard(pTerminal, pData);
+		(void)__xuiTerminalPasteClipboard(pTerminal, pData, false);
 		break;
 	case XUI_TERMINAL_MENU_SELECT_ALL:
 		(void)xuiTerminalSelectAll(pTerminal);
@@ -7900,7 +7908,7 @@ XUI_API int xuiTerminalPasteText(xui_widget pWidget, const char* sText)
 
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iRet = __xuiTerminalTextSize(sText, &iSize);
-	if ( iRet != XUI_OK ) return iRet;
+	if ( iRet != XUI_OK || iSize == 0 ) return iRet;
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
 	if ( pData->bBracketedPaste ) {
