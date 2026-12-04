@@ -3636,6 +3636,7 @@ static int __xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir
 	char* sNewDir;
 	char* sOldDir;
 	char* sOldName;
+	float fOldScrollY = 0.0f;
 	int bChanged;
 	int iRet;
 
@@ -3683,6 +3684,11 @@ static int __xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir
 	if ( iRet == XUI_OK ) iRet = __xuiFileDialogUpdateBreadcrumb(pDialog);
 	if ( iRet == XUI_OK ) iRet = __xuiFileDialogSyncRootSelection(pDialog);
 	if ( iRet == XUI_OK && sOldName != NULL ) iRet = __xuiFileDialogSetNameText(pDialog, "");
+	if ( iRet == XUI_OK && bChanged ) {
+		/* A different directory starts at the top. Reset before publishing its rows. */
+		fOldScrollY = xuiListViewGetScroll(pDialog->pFileList);
+		if ( fOldScrollY > 0.0f ) iRet = xuiListViewSetScroll(pDialog->pFileList, 0.0f);
+	}
 	if ( iRet == XUI_OK ) iRet = __xuiFileDialogReplaceEntries(pDialog, &tEntries);
 	if ( iRet != XUI_OK ) {
 		pDialog->sCurrentDir = sOldDir;
@@ -3690,6 +3696,7 @@ static int __xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir
 		(void)__xuiFileDialogUpdateBreadcrumb(pDialog);
 		(void)__xuiFileDialogSyncRootSelection(pDialog);
 		if ( sOldName != NULL ) (void)__xuiFileDialogSetNameText(pDialog, sOldName);
+		if ( fOldScrollY > 0.0f ) (void)xuiListViewSetScroll(pDialog->pFileList, fOldScrollY);
 		xrtFree(sNewDir);
 		if ( sOldName != NULL ) xrtFree(sOldName);
 		__xuiFileDialogReleaseEntryStorage(&tEntries);

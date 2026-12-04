@@ -16,7 +16,7 @@
 #define REPLACEMENT "replacement.txt"
 #define SAVE_NAME "new-save"
 
-enum { WIDTH = 900, HEIGHT = 620, ENTER_SCAN = 0x1c, KEYPAD = 0x100 };
+enum { WIDTH = 900, HEIGHT = 620, ENTER_SCAN = 0x1c, KEYPAD = 0x100, SCROLL_FILES = 128 };
 
 typedef struct fixture_t {
 	HWND window;
@@ -29,7 +29,7 @@ typedef struct result_t {
 } result_t;
 
 static int checks, failures, setup_failure, ran;
-static int test_inaccessible;
+static int test_inaccessible, test_directory_scroll;
 
 #define OK(expr) ((expr) == XUI_OK)
 #define CHECK(expr) (++checks, (expr) ? 1 : (++failures, fprintf(stderr, "line %d: %s\n", __LINE__, #expr), 0))
@@ -220,6 +220,88 @@ static int create_empty_file(const char* path)
 	return 1;
 }
 
+static void scroll_fixture_path(char path[MAX_PATH], int side, int index)
+{
+	snprintf(path, MAX_PATH, "%s\\%s-%03d.txt", side ? CHILD : FIXTURE, side ? "inner" : "outer", index);
+}
+
+static void check_directory_top(xui_widget list, const char* step)
+{
+	xui_rect_t viewport = xuiListViewGetViewportRect(list);
+	xui_rect_t first = xuiListViewGetItemRect(list, 0);
+	float offset = xuiListViewGetScroll(list);
+	printf("%s: offset=%.0f first_row_top=%d viewport_top=%d\n",
+		step, offset, first.fY, viewport.fY);
+	CHECK(offset == 0 && first.fH > 0 && first.fY == viewport.fY && first.fH <= viewport.fH);
+}
+
+static void directory_scroll(const fixture_t* f)
+{
+	xui_file_dialog dialog = NULL;
+	result_t log = {0};
+	int created[2] = {0};
+	char path[MAX_PATH];
+	xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = FIXTURE, .bModal = 1,
+		.onResult = on_result, .pResultUser = &log};
+	for (int side = 0; side < 2; ++side) {
+		for (; created[side] < SCROLL_FILES; ++created[side]) {
+			scroll_fixture_path(path, side, created[side]);
+			REQUIRE(create_empty_file(path));
+		}
+	}
+	REQUIRE(OK(xuiOpenFileDialog(f->context, &dialog, &desc)) && OK(xuiLayout(f->context)));
+	xui_widget window = xuiFileDialogGetWindowWidget(dialog);
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	xui_widget address = xuiFileDialogGetPathInputWidget(dialog);
+	REQUIRE(xuiFileDialogGetEntryCount(dialog) == SCROLL_FILES + 1 &&
+		xuiGetFocusWidget(f->context) == list && tap(f, VK_END, 0x14f));
+	float warm = xuiListViewGetScroll(list);
+	REQUIRE(warm > 0 && xuiListViewGetSelected(list) == SCROLL_FILES &&
+		!strcmp(xuiInputGetText(name), "outer-127.txt"));
+	REQUIRE(tap(f, VK_ESCAPE, 0x01) && !xuiFileDialogIsOpen(dialog) &&
+		log.count == 1 && log.code == XUI_FILE_DIALOG_RESULT_CANCEL);
+	log = (result_t){0};
+	REQUIRE(OK(xuiFileDialogShow(f->context, &dialog, NULL)) && OK(xuiLayout(f->context)));
+	CHECK(pending(dialog, &log) && xuiFileDialogGetWindowWidget(dialog) == window &&
+		xuiGetFocusWidget(f->context) == list && xuiListViewGetScroll(list) == warm &&
+		xuiListViewGetSelected(list) == SCROLL_FILES && !strcmp(xuiInputGetText(name), "outer-127.txt"));
+
+	REQUIRE(edit_address(f, dialog) && OK(xuiInputSetText(address, MISSING)) &&
+		tap(f, VK_RETURN, ENTER_SCAN));
+	CHECK(pending(dialog, &log) && xuiGetFocusWidget(f->context) == address && xuiInputGetError(address) &&
+		!strcmp(xuiFileDialogGetDirectory(dialog), FIXTURE) && xuiListViewGetScroll(list) == warm &&
+		xuiListViewGetSelected(list) == SCROLL_FILES && !strcmp(xuiInputGetText(name), "outer-127.txt"));
+	REQUIRE(OK(xuiInputSetText(address, CHILD)) && tap(f, VK_RETURN, ENTER_SCAN) && OK(xuiLayout(f->context)));
+	CHECK(pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), CHILD) &&
+		xuiGetFocusWidget(f->context) == list && !xuiInputGetError(address) && !xuiWidgetGetVisible(address) &&
+		xuiListViewGetSelected(list) == -1 && !xuiInputGetText(name)[0] &&
+		xuiFileDialogGetEntryCount(dialog) == SCROLL_FILES && !strcmp(xuiFileDialogGetEntryName(dialog, 0), "inner-000.txt"));
+	check_directory_top(list, "Address Enter into child");
+
+	REQUIRE(tap(f, VK_END, 0x14f) && xuiListViewGetScroll(list) > 0 &&
+		xuiListViewGetSelected(list) == SCROLL_FILES - 1);
+	REQUIRE(tap(f, VK_ESCAPE, 0x01) && !xuiFileDialogIsOpen(dialog) &&
+		log.count == 1 && log.code == XUI_FILE_DIALOG_RESULT_CANCEL);
+	log = (result_t){0};
+	REQUIRE(OK(xuiFileDialogShow(f->context, &dialog, &desc)) && OK(xuiLayout(f->context)));
+	CHECK(pending(dialog, &log) && xuiFileDialogGetWindowWidget(dialog) == window &&
+		!strcmp(xuiFileDialogGetDirectory(dialog), FIXTURE) && xuiGetFocusWidget(f->context) == list &&
+		xuiListViewGetSelected(list) == -1 && !xuiInputGetText(name)[0] &&
+		!strcmp(xuiFileDialogGetEntryName(dialog, 0), "child"));
+	check_directory_top(list, "Reopen with different directory");
+cleanup:
+	if (dialog) xuiFileDialogDestroy(dialog);
+	for (int side = 0; side < 2; ++side) {
+		for (int i = 0; i < created[side]; ++i) {
+			scroll_fixture_path(path, side, i);
+			if (!CHECK(DeleteFileA(path))) {
+				fprintf(stderr, "Could not remove fixture file: %s\n", path);
+			}
+		}
+	}
+}
+
 static void inaccessible_address(const fixture_t* f)
 {
 	xui_file_dialog dialog = NULL;
@@ -348,7 +430,9 @@ static int frame(void* user)
 	REQUIRE(OK(xuiCreateEx(&desc, &f.context)) && OK(xuiSetProxy(f.context, &proxy.tProxy)) &&
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)));
-	if (test_inaccessible) {
+	if (test_directory_scroll) {
+		directory_scroll(&f);
+	} else if (test_inaccessible) {
 		inaccessible_address(&f);
 	} else {
 		retry_address(&f, ENTER_SCAN);
@@ -377,6 +461,7 @@ int main(int argc, char** argv)
 	const xge_desc_t desc = {.sTitle = "FileDialog Win32 navigation Enter audit", .iWidth = WIDTH, .iHeight = HEIGHT,
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
 	if (argc == 2 && !strcmp(argv[1], "--inaccessible-address")) test_inaccessible = 1;
+	else if (argc == 2 && !strcmp(argv[1], "--directory-scroll")) test_directory_scroll = 1;
 	else if (argc != 1) return 1;
 	REQUIRE((owns_fixture = !!CreateDirectoryA(FIXTURE, NULL)));
 	REQUIRE((owns_child = !!CreateDirectoryA(CHILD, NULL)));
@@ -396,6 +481,7 @@ cleanup:
 	if (owns_child) RemoveDirectoryA(CHILD);
 	if (owns_fixture) RemoveDirectoryA(FIXTURE);
 	printf("FileDialog Win32 %s: %d checks, %d failures; frame=%d status=%d\n",
-		test_inaccessible ? "inaccessible address" : "navigation Enter", checks, failures, ran, status);
+		test_directory_scroll ? "directory scroll" : test_inaccessible ? "inaccessible address" : "navigation Enter",
+		checks, failures, ran, status);
 	return setup_failure || status != XGE_OK || !ran ? 1 : failures ? 2 : 0;
 }
