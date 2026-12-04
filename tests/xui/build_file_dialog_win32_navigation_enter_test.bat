@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Usage: build_file_dialog_win32_navigation_enter_test.bat [SDK_DIR] [OUT_DIR] [/build-only ^| --inaccessible-address ^| --inaccessible-row ^| --directory-scroll ^| --toolbar-failure]
+rem Usage: build_file_dialog_win32_navigation_enter_test.bat [SDK_DIR] [OUT_DIR] [/build-only ^| --inaccessible-address ^| --inaccessible-row ^| --directory-scroll ^| --toolbar-failure ^| --places-failure]
 set "SDK_DIR=%~f1"
 set "OUT_DIR=%~f2"
 cd /d "%~dp0..\.." || exit /b 1
@@ -19,6 +19,10 @@ gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-functio
 if errorlevel 1 exit /b 1
 if /i "%~3"=="/build-only" exit /b 0
 cd /d "%OUT_DIR%" || exit /b 1
+if /i "%~3"=="--places-failure" (
+    "%TEST%" --places-failure
+    exit /b
+)
 if /i "%~3"=="--toolbar-failure" (
     "%TEST%" --toolbar-failure
     exit /b

@@ -1487,7 +1487,7 @@ static int __xuiFileDialogSyncRootTree(xui_file_dialog pDialog,const xui_file_di
 	return iRet;
 }
 
-static int __xuiFileDialogSyncRootSelection(xui_file_dialog pDialog)
+static int __xuiFileDialogSyncRootSelection(xui_file_dialog pDialog, bool bKeepFocus)
 {
 	int iSelected = -1;
 	int i;
@@ -1501,7 +1501,8 @@ static int __xuiFileDialogSyncRootSelection(xui_file_dialog pDialog)
 			break;
 		}
 	}
-	return xuiTreeViewSetSelected(pDialog->pRootList, iSelected);
+	return bKeepFocus ? xuiInternalTreeViewSetSelectedPreserveFocus(pDialog->pRootList, iSelected) :
+		xuiTreeViewSetSelected(pDialog->pRootList, iSelected);
 }
 
 static int __xuiFileDialogDrawRootItem(xui_widget pWidget, int iNodeId, int iVisible,
@@ -2188,8 +2189,17 @@ static void __xuiFileDialogRootSelect(xui_widget pWidget, int iNodeId, void* pUs
 	(void)pWidget;
 	if ( !__xuiFileDialogValid(pDialog) ) XUI_FILE_DIALOG_VOID_RETURN();
 	pRoot = __xuiFileDialogFindRoot(pDialog, iNodeId, NULL);
-	if ( pRoot != NULL && pRoot->sPath != NULL && pRoot->sPath[0] != 0 )
-		XUI_FILE_DIALOG_VOID_CHECK(xuiFileDialogSetDirectory(pDialog, pRoot->sPath));
+	if ( pRoot != NULL && pRoot->sPath != NULL && pRoot->sPath[0] != 0 ) {
+		const char* sPath = pRoot->sPath;
+		int iPathFailure = XUI_OK;
+		int iRet = __xuiFileDialogSetDirectory(pDialog, sPath, &iPathFailure);
+		const bool bRejected = iPathFailure != XUI_OK && iRet == iPathFailure;
+		iRet = __xuiFileDialogNavigationOutcome(pDialog, bRejected ? sPath : NULL, iRet, iPathFailure);
+		/* The failed place keeps its keyboard focus, not the current directory selection. */
+		if ( bRejected && iRet == XUI_OK && __xuiFileDialogValid(pDialog) )
+			iRet = __xuiFileDialogSyncRootSelection(pDialog, true);
+		XUI_FILE_DIALOG_VOID_CHECK(iRet);
+	}
 
     XUI_FILE_DIALOG_VOID_RETURN();
 }
@@ -2448,7 +2458,7 @@ static void __xuiFileDialogBreadcrumbClick(xui_widget pWidget, int iIndex, int i
     xui_manager_scope_t managerCall={0};
     int admission=xuiInternalManagerScopeBegin(&pDialog->tOwned,&managerCall);
     if(admission!=XUI_OK){xuiInternalContextRecordOutcome(pDialog->pContext,admission,xrtGetError());return;}
-	char* sPath;
+	char* sPath = NULL;
 	size_t iLen;
 	int iRet;
 
@@ -2461,20 +2471,20 @@ static void __xuiFileDialogBreadcrumbClick(xui_widget pWidget, int iIndex, int i
 	if ( (size_t)iValue > iLen ) {
 		XUI_FILE_DIALOG_VOID_RETURN();
 	}
-	if ( iValue == 0 ) {
-		XUI_FILE_DIALOG_VOID_CHECK(xuiFileDialogSetDirectory(pDialog, ""));
-		XUI_FILE_DIALOG_VOID_RETURN();
+	if ( iValue != 0 ) {
+		sPath = (char*)xrtMalloc((size_t)iValue + 1u);
+		if ( sPath == NULL ) {
+			XUI_FILE_DIALOG_VOID_CHECK(XUI_ERROR_OUT_OF_MEMORY);
+			XUI_FILE_DIALOG_VOID_RETURN();
+		}
+		memcpy(sPath, pDialog->sCurrentDir, (size_t)iValue);
+		sPath[iValue] = 0;
 	}
-	sPath = (char*)xrtMalloc((size_t)iValue + 1u);
-	if ( sPath == NULL ) {
-		XUI_FILE_DIALOG_VOID_RETURN();
-	}
-	memcpy(sPath, pDialog->sCurrentDir, (size_t)iValue);
-	sPath[iValue] = 0;
-	iRet = xuiFileDialogSetDirectory(pDialog, sPath);
-    if(iRet<0)xuiInternalContextRecordOutcome(pDialog->pContext,iRet,xrtGetError());
+	const char* sTarget = sPath != NULL ? sPath : "";
+	int iPathFailure = XUI_OK;
+	iRet = __xuiFileDialogSetDirectory(pDialog, sTarget, &iPathFailure);
+	XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogNavigationOutcome(pDialog, sTarget, iRet, iPathFailure));
 	xrtFree(sPath);
-	(void)iRet;
 
     XUI_FILE_DIALOG_VOID_RETURN();
 }
@@ -3727,7 +3737,7 @@ static int __xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir
 	if ( iRet == XUI_OK ) iRet = xuiInputSetError(pDialog->pPathInput, 0);
 	if ( iRet == XUI_OK ) iRet = xuiInputSetError(pDialog->pNameInput, 0);
 	if ( iRet == XUI_OK ) iRet = __xuiFileDialogUpdateBreadcrumb(pDialog);
-	if ( iRet == XUI_OK ) iRet = __xuiFileDialogSyncRootSelection(pDialog);
+	if ( iRet == XUI_OK ) iRet = __xuiFileDialogSyncRootSelection(pDialog, false);
 	if ( iRet == XUI_OK && sOldName != NULL ) iRet = __xuiFileDialogSetNameText(pDialog, "");
 	if ( iRet == XUI_OK && bChanged ) {
 		/* A different directory starts at the top. Reset before publishing its rows. */
@@ -3739,7 +3749,7 @@ static int __xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir
 		pDialog->sCurrentDir = sOldDir;
 		(void)xuiInputSetText(pDialog->pPathInput, sOldDir != NULL ? sOldDir : "");
 		(void)__xuiFileDialogUpdateBreadcrumb(pDialog);
-		(void)__xuiFileDialogSyncRootSelection(pDialog);
+		(void)__xuiFileDialogSyncRootSelection(pDialog, false);
 		if ( sOldName != NULL ) (void)__xuiFileDialogSetNameText(pDialog, sOldName);
 		if ( fOldScrollY > 0.0f ) (void)xuiListViewSetScroll(pDialog->pFileList, fOldScrollY);
 		xrtFree(sNewDir);
@@ -3809,7 +3819,7 @@ static int __xuiFileDialogRefreshInternal(xui_file_dialog pDialog, int bRefreshR
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( bRootsChanged ) {
-		iRet = __xuiFileDialogSyncRootSelection(pDialog);
+		iRet = __xuiFileDialogSyncRootSelection(pDialog, false);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __xuiFileDialogBuildEntries(pDialog,
