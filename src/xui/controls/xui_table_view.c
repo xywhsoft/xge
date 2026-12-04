@@ -149,6 +149,9 @@ typedef struct xui_table_view_data_t {
 	xui_table_view_merge_column_t arrMergeColumns[XUI_TABLE_VIEW_COLUMN_CAPACITY];
 	uint32_t iAccessibleCellEpoch;
 	uint32_t iIssuedAccessibleCellEpoch;
+#if defined(_WIN32)
+	uint32_t iRefreshSelectionEpoch;
+#endif
 	xui_table_view_merge_t* arrMerges;
 	int iMergeCount;
 	int iMergeCapacity;
@@ -3765,6 +3768,22 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 	iCellCount = __xuiTableViewAccessibleCount(pWidget, pData) - 1;
 	if ( iIndex > iCellCount ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( iIndex == 0 ) {
+#if defined(_WIN32)
+		/* The bridge reads the root for the tree event before consuming the
+		 * pending selection snapshot. Resolve only for that publication. */
+		if ( pData->iRefreshSelectionEpoch != 0 &&
+		     pData->iRefreshSelectionEpoch == pData->iAccessibleCellEpoch &&
+		     (pWidget->iActiveAccessibilityEvents & (1u << (XUI_ACCESSIBLE_EVENT_TREE_CHANGED - 1))) &&
+		     pWidget->pContext->bAccessibilityFlushing &&
+		     (pWidget->iAccessibilitySeenEvents & (1u << (XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED - 1))) &&
+		     xuiInternalNativeAccessibilityListening(pWidget->pContext) ) {
+			pData->iRefreshSelectionEpoch = 0;
+			int iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
+			if ( !__xuiTableViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
+			if ( iRet == XUI_OK && !pData->bMergeSelectionPending )
+				__xuiTableViewTrackCellSelection(pWidget, pData, -1, -1);
+		}
+#endif
 		pNode->iId = 1;
 		pNode->iRole = XUI_ACCESSIBLE_ROLE_TABLE;
 		pNode->sName = xuiWidgetGetAccessibleName(pWidget) != NULL ?
@@ -5930,9 +5949,23 @@ static int __xuiTableViewRefreshOperation(xui_widget pWidget, bool bPublishTopol
 	if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iGeneration) ) return XUI_ERROR_INVALID_STATE;
 	if ( bPublishCells ) {
 		xui_table_view_cell_retirement_t tChange = {0};
+#if defined(_WIN32)
+		const uint64_t iSelected = pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL &&
+			__xuiTableViewUsesAccessibleProvider(pWidget, pData) ?
+			__xuiTableViewAccessibleCellId(pData,
+				__xuiTableViewAccessibleCellIndex(pData, pData->iSelectedRow, pData->iSelectedColumn)) : 0;
+#endif
 		__xuiTableViewAdvanceCellEpoch(pData, &tChange);
 		__xuiTableViewMarkMergeSelectionPending(pData);
 		__xuiTableViewFinishCellRetirement(pWidget, pData, &tChange);
+#if defined(_WIN32)
+		if ( iSelected ) {
+			/* Keep a pending snapshot without publishing the retired cell as
+			 * current (or trying to raise removal on a retired provider). */
+			xuiInternalNativeAccessibilityTrackVirtualSelection(pWidget, iSelected, 0, -1);
+			pData->iRefreshSelectionEpoch = tChange.iAfter;
+		}
+#endif
 	}
 	pData->iChangeCount++;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);

@@ -22,16 +22,18 @@ enum { MUTATE = WM_APP + 1, READ_STATE };
 enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT, REMOVE_TAIL, RESTORE_TAIL, TRY_OLD_ID,
 	REMEMBER_CELL, SET_ROW_COUNT, SET_ROW_STYLE, ARM_HANDOFF, SET_TABLE_FOCUSABLE,
 	GRID_F2, GRID_ENTER, GRID_ESCAPE, GRID_HIDE_AND_ENTER, REMEMBER_MERGE_CELL, SET_MERGE,
-	SET_MERGE_WITHOUT_LAYOUT, ENTER_SELECTED, SELECT_WORK_ROW, REFRESH_MERGE };
+	SET_MERGE_WITHOUT_LAYOUT, ENTER_SELECTED, SELECT_WORK_ROW, REFRESH_MERGE, PUBLISH_MERGE_EVENTS,
+	FLUSH_EVENTS, FOCUS_NATIVE_CONTROL, FOCUS_NATIVE_HOST };
 enum { ROW, COLUMN, CALLS, AT_ORIGIN, HANDOFFS, GRID_WRITES, GRID_CANCELS, GRID_EDITING,
-	CALLBACK_ROW, CALLBACK_COLUMN, CELL_READS, SHALLOW_NODE_STATE };
+	CALLBACK_ROW, CALLBACK_COLUMN, CELL_READS, SHALLOW_NODE_STATE, REFRESH_OFFSET_UNCHANGED };
 enum { FULL_AUDIT, COLUMN_IDENTITY, EXPLICIT_ROW_IDENTITY, VIRTUAL_ROW_IDENTITY, OWNED_ROW_IDENTITY,
 	ACTION_REENTRY, GRID_EDIT, MERGE_IDENTITY, OWNED_MERGE_IDENTITY, MERGE_SELECTION, SELECTION_WORK,
-	MERGE_REFRESH, INLINE_MERGE_REFRESH, MERGE_REFRESH_WORK };
+	MERGE_REFRESH, INLINE_MERGE_REFRESH, MERGE_REFRESH_WORK, MERGE_REFRESH_EVENTS, INLINE_MERGE_REFRESH_EVENTS };
 enum { REBIND_ADAPTER = 1, HIDE_TARGET, MOVE_SELECTION };
 
 static xui_context context;
 static xui_widget parent, table;
+static bool merge_event_mode(void);
 static xui_table_view_column_t columns[COLS] = {
 	{.sTitle = "Anchor", .fWidth = 72},
 	{.sTitle = "Target", .fWidth = 85, .bVisible = 1, .bVisibleSet = 1},
@@ -44,6 +46,8 @@ static int audit_mode, virtual_rows = ROWS;
 static int handoff, handoffs;
 static unsigned cell_reads, merge_reads;
 static int refresh_merge;
+static float refresh_offset_x, refresh_offset_y;
+static HWND native_focus_control;
 static struct { size_t refs; bool reject; } merge_owner = {.refs = 1};
 #if XUI_ENABLE_TABLE_GRID
 static xui_widget edit_grid;
@@ -68,7 +72,8 @@ static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_
 	cell->sText = large ? "Virtual selection work" :
 		user ? replacement_names[row][column] : names[row][column];
 	cell->bDisabled = row == 1 && column == 0;
-	if (audit_mode == INLINE_MERGE_REFRESH && refresh_merge && row == FAR_ROW - 1 && column == TARGET_COL)
+	if ((audit_mode == INLINE_MERGE_REFRESH || audit_mode == INLINE_MERGE_REFRESH_EVENTS) &&
+		refresh_merge && row == FAR_ROW - 1 && column == TARGET_COL)
 		cell->iRowSpan = 2;
 	if (audit_mode == MERGE_REFRESH_WORK && refresh_merge) {
 		if (column == TARGET_COL && row == 0) cell->iRowSpan = 2;
@@ -88,7 +93,7 @@ static int merge_target(xui_widget widget, int row, int column, int* rows, int* 
 	(void)cols;
 	CHECK(!user || (user == &merge_owner && merge_owner.refs >= 2));
 	++merge_reads;
-	if (audit_mode == MERGE_REFRESH && !refresh_merge) return 0;
+	if ((audit_mode == MERGE_REFRESH || audit_mode == MERGE_REFRESH_EVENTS) && !refresh_merge) return 0;
 	if (row != FAR_ROW - 1 || column != TARGET_COL) return 0;
 	*rows = 2;
 	return 1;
@@ -203,6 +208,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case CALLBACK_ROW: return callback_row;
 		case CALLBACK_COLUMN: return callback_column;
 		case CELL_READS: return cell_reads;
+		case REFRESH_OFFSET_UNCHANGED:
+			OK(xuiTableViewGetOffset(table, &x, &y));
+			return x == refresh_offset_x && y == refresh_offset_y;
 		case SHALLOW_NODE_STATE: {
 			xui_accessible_node_t node = {.iSize = sizeof(node)};
 			OK(xuiWidgetGetAccessibleNode(table, 1 + TARGET_COL, &node));
@@ -290,6 +298,23 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			CHECK(cell_reads == previous_cells && merge_reads == previous_merges);
 			printf("merge refresh (%lld): cell reads=0, merge calls=0\n", (long long)lp);
 			break;
+		}
+		case PUBLISH_MERGE_EVENTS: {
+			const unsigned previous_cells = cell_reads, previous_merges = merge_reads;
+			OK(xuiTableViewGetOffset(table, &refresh_offset_x, &refresh_offset_y));
+			refresh_merge = (int)lp;
+			OK(audit_mode == MERGE_REFRESH_EVENTS ? xuiTableViewRefresh(table) : xuiTableViewRefreshAdapter(table));
+			CHECK(cell_reads == previous_cells && merge_reads == previous_merges);
+			return XUI_OK;
+		}
+		case FLUSH_EVENTS:
+			return xuiUpdate(context, 0);
+		case FOCUS_NATIVE_CONTROL: case FOCUS_NATIVE_HOST: {
+			HWND focus = wp == FOCUS_NATIVE_CONTROL ? native_focus_control : window;
+			CHECK(focus);
+			SetFocus(focus);
+			CHECK(GetFocus() == focus);
+			return XUI_OK;
 		}
 		case ENTER_SELECTED:
 			OK(xuiInputKeyDown(context, XUI_KEY_ENTER, 0));
@@ -650,6 +675,238 @@ static int merged_selection(HWND window, IUIAutomation* client, IUIAutomationEle
 	IUIAutomationElement_Release(old);
 	return identity && row == FAR_ROW - 1 && column == TARGET_COL && selected_state && focused && native_selection &&
 		unchanged && enter_row == FAR_ROW - 1 && enter_column == TARGET_COL && enter_once ? 0 : 2;
+}
+
+typedef struct {
+	size_t count;
+	LONG data[16];
+} merge_runtime_id;
+
+static struct {
+	EVENTID kind;
+	merge_runtime_id sender;
+} merge_events[32];
+static size_t merge_event_count;
+static SRWLOCK merge_event_lock = SRWLOCK_INIT;
+static DWORD merge_host_pid;
+
+static merge_runtime_id read_merge_id(SAFEARRAY* array)
+{
+	merge_runtime_id id = {0};
+	LONG first, last, *data;
+	if (!array || SafeArrayGetDim(array) != 1 || FAILED(SafeArrayGetLBound(array, 1, &first)) ||
+		FAILED(SafeArrayGetUBound(array, 1, &last)) || last < first ||
+		(LONGLONG)last - first >= (LONGLONG)ARRAYSIZE(id.data) || FAILED(SafeArrayAccessData(array, (void**)&data))) return id;
+	id.count = (size_t)((LONGLONG)last - first + 1);
+	memcpy(id.data, data, id.count * sizeof(*data));
+	HR(SafeArrayUnaccessData(array));
+	return id;
+}
+
+static merge_runtime_id merge_element_id(IUIAutomationElement* element)
+{
+	SAFEARRAY* array = NULL;
+	HR(IUIAutomationElement_GetRuntimeId(element, &array));
+	merge_runtime_id id = read_merge_id(array);
+	SafeArrayDestroy(array);
+	CHECK(id.count);
+	return id;
+}
+
+static int same_merge_id(const merge_runtime_id* a, const merge_runtime_id* b)
+{
+	return a->count && a->count == b->count && !memcmp(a->data, b->data, a->count * sizeof(*a->data));
+}
+
+static HRESULT record_merge_event(IUIAutomationElement* sender, EVENTID kind)
+{
+	int pid = 0;
+	if (!sender) return S_OK;
+	(void)IUIAutomationElement_get_CachedProcessId(sender, &pid);
+	if ((DWORD)pid != merge_host_pid && (pid || kind == UIA_AutomationFocusChangedEventId)) return S_OK;
+	VARIANT value = {0};
+	merge_runtime_id id = {0};
+	if (SUCCEEDED(IUIAutomationElement_GetCachedPropertyValue(sender, UIA_RuntimeIdPropertyId, &value)) &&
+		value.vt == (VT_ARRAY | VT_I4)) id = read_merge_id(value.parray);
+	VariantClear(&value);
+	AcquireSRWLockExclusive(&merge_event_lock);
+	CHECK(merge_event_count < ARRAYSIZE(merge_events));
+	merge_events[merge_event_count].kind = kind;
+	merge_events[merge_event_count++].sender = id;
+	ReleaseSRWLockExclusive(&merge_event_lock);
+	return S_OK;
+}
+
+#define MERGE_SINK(Type, tag) \
+	static LONG tag##_refs = 1; \
+	static ULONG STDMETHODCALLTYPE tag##_add(Type* self) { (void)self; return InterlockedIncrement(&tag##_refs); } \
+	static ULONG STDMETHODCALLTYPE tag##_release(Type* self) { (void)self; return InterlockedDecrement(&tag##_refs); } \
+	static HRESULT STDMETHODCALLTYPE tag##_query(Type* self, REFIID iid, void** out) { \
+		if (!out) return E_POINTER; \
+		*out = NULL; \
+		if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_##Type)) return E_NOINTERFACE; \
+		*out = self; tag##_add(self); return S_OK; \
+	}
+MERGE_SINK(IUIAutomationEventHandler, merge_event)
+MERGE_SINK(IUIAutomationFocusChangedEventHandler, merge_focus)
+MERGE_SINK(IUIAutomationStructureChangedEventHandler, merge_structure)
+#undef MERGE_SINK
+
+static HRESULT STDMETHODCALLTYPE on_merge_event(IUIAutomationEventHandler* self, IUIAutomationElement* sender, EVENTID id)
+{
+	(void)self;
+	return record_merge_event(sender, id);
+}
+
+static HRESULT STDMETHODCALLTYPE on_merge_focus(IUIAutomationFocusChangedEventHandler* self, IUIAutomationElement* sender)
+{
+	(void)self;
+	return record_merge_event(sender, UIA_AutomationFocusChangedEventId);
+}
+
+static HRESULT STDMETHODCALLTYPE on_merge_structure(IUIAutomationStructureChangedEventHandler* self,
+	IUIAutomationElement* sender, enum StructureChangeType change, SAFEARRAY* runtime)
+{
+	(void)self;
+	(void)runtime;
+	return record_merge_event(sender, change == StructureChangeType_ChildrenInvalidated ? UIA_StructureChangedEventId : 0);
+}
+
+static IUIAutomationEventHandlerVtbl merge_event_vtbl = {
+	merge_event_query, merge_event_add, merge_event_release, on_merge_event};
+static IUIAutomationFocusChangedEventHandlerVtbl merge_focus_vtbl = {
+	merge_focus_query, merge_focus_add, merge_focus_release, on_merge_focus};
+static IUIAutomationStructureChangedEventHandlerVtbl merge_structure_vtbl = {
+	merge_structure_query, merge_structure_add, merge_structure_release, on_merge_structure};
+static IUIAutomationEventHandler merge_event_sink = {&merge_event_vtbl};
+static IUIAutomationFocusChangedEventHandler merge_focus_sink = {&merge_focus_vtbl};
+static IUIAutomationStructureChangedEventHandler merge_structure_sink = {&merge_structure_vtbl};
+static const EVENTID merge_event_ids[] = {UIA_Selection_InvalidatedEventId, UIA_SelectionItem_ElementSelectedEventId,
+	UIA_SelectionItem_ElementAddedToSelectionEventId, UIA_SelectionItem_ElementRemovedFromSelectionEventId};
+
+static size_t merge_received(void)
+{
+	AcquireSRWLockShared(&merge_event_lock);
+	const size_t count = merge_event_count;
+	ReleaseSRWLockShared(&merge_event_lock);
+	return count;
+}
+
+static size_t await_merge_events(size_t expected)
+{
+	const ULONGLONG start = GetTickCount64();
+	while (merge_received() < expected && GetTickCount64() - start < 1500) Sleep(15);
+	Sleep(200);
+	return merge_received();
+}
+
+static int check_merge_events(const char* label, const merge_runtime_id* root, const merge_runtime_id* current,
+	const merge_runtime_id* stale, int expect_tree, size_t received_before_read)
+{
+	int tree = 0, invalidated = 0, selected = 0, focus = 0, unexpected = 0;
+	const EVENTID order[] = {UIA_StructureChangedEventId, UIA_Selection_InvalidatedEventId,
+		UIA_SelectionItem_ElementSelectedEventId, UIA_AutomationFocusChangedEventId};
+	const size_t start = expect_tree ? 0 : 1;
+	AcquireSRWLockExclusive(&merge_event_lock);
+	int ordered = merge_event_count == ARRAYSIZE(order) - start;
+	const int delivered = merge_event_count == received_before_read;
+	for (size_t i = 0; i < merge_event_count; ++i) {
+		EVENTID kind = merge_events[i].kind;
+		const merge_runtime_id* sender = &merge_events[i].sender;
+		const int is_root = same_merge_id(sender, root), is_current = same_merge_id(sender, current);
+		if (i + start >= ARRAYSIZE(order) || kind != order[i + start]) ordered = 0;
+		printf("%s [%zu]: UIA %d sender=%s\n", label, i, kind,
+			is_root ? "root" : is_current ? "current" : same_merge_id(sender, stale) ? "stale" : "unexpected");
+		if (kind == UIA_StructureChangedEventId && is_root) ++tree;
+		else if (kind == UIA_Selection_InvalidatedEventId && is_root) ++invalidated;
+		else if (kind == UIA_SelectionItem_ElementSelectedEventId && is_current) ++selected;
+		else if (kind == UIA_AutomationFocusChangedEventId && is_current) ++focus;
+		else ++unexpected;
+	}
+	merge_event_count = 0;
+	ReleaseSRWLockExclusive(&merge_event_lock);
+	printf("%s: tree=%d invalidated=%d selected=%d focus=%d unexpected=%d ordered=%d before-read=%d\n",
+		label, tree, invalidated, selected, focus, unexpected, ordered, delivered);
+	return tree == expect_tree && invalidated == 1 && selected == 1 && focus == 1 && !unexpected && ordered && delivered;
+}
+
+static int merge_refresh_events(HWND window, IUIAutomation* client, IUIAutomationElement* host,
+	IUIAutomationElement* view, IUIAutomationGridPattern* grid, IUIAutomationSelectionPattern* selection)
+{
+	IUIAutomationCacheRequest* cache = NULL;
+	CHECK(GetWindowThreadProcessId(window, &merge_host_pid));
+	OK(SendMessageW(window, MUTATE, RESET, 0));
+	OK(SendMessageW(window, MUTATE, FLUSH_EVENTS, 0));
+	IUIAutomationElement* old = grid_cell(grid, FAR_ROW, TARGET_COL);
+	IUIAutomationSelectionItemPattern* item = pattern(old, UIA_SelectionItemPatternId);
+	CHECK(item);
+	const merge_runtime_id root_id = merge_element_id(view), old_id = merge_element_id(old), none = {0};
+	HR(IUIAutomation_CreateCacheRequest(client, &cache));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
+	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_RuntimeIdPropertyId));
+	HR(IUIAutomation_AddFocusChangedEventHandler(client, cache, &merge_focus_sink));
+	HR(IUIAutomation_AddStructureChangedEventHandler(client, view, TreeScope_Element, cache, &merge_structure_sink));
+	for (size_t i = 0; i < ARRAYSIZE(merge_event_ids); ++i)
+		HR(IUIAutomation_AddAutomationEventHandler(client, merge_event_ids[i], host, TreeScope_Subtree, cache, &merge_event_sink));
+
+	/* Arm desktop-wide focus callbacks by moving HWND focus after subscription. */
+	OK(SendMessageW(window, MUTATE, FOCUS_NATIVE_CONTROL, 0));
+	Sleep(150);
+	OK(SendMessageW(window, MUTATE, FOCUS_NATIVE_HOST, 0));
+	Sleep(150);
+	AcquireSRWLockExclusive(&merge_event_lock);
+	merge_event_count = 0;
+	ReleaseSRWLockExclusive(&merge_event_lock);
+
+	if (audit_mode == MERGE_REFRESH_EVENTS) HR(IUIAutomationSelectionItemPattern_Select(item));
+	else HR(IUIAutomationElement_SetFocus(old));
+	check_selection(client, selection, old);
+	BOOL focused = FALSE;
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(old, &focused));
+	CHECK(focused);
+	const int calls = state(window, CALLS);
+	OK(SendMessageW(window, MUTATE, FLUSH_EVENTS, 0));
+	size_t received = await_merge_events(3);
+	int passed = check_merge_events("UIA selection/focus positive control", &root_id, &old_id, &none, 0, received);
+
+	OK(SendMessageW(window, MUTATE, PUBLISH_MERGE_EVENTS, MERGE_SHORT));
+	OK(SendMessageW(window, MUTATE, FLUSH_EVENTS, 0));
+	/* Let callbacks arrive before querying current selection/focus or the new GridItem. */
+	received = await_merge_events(4);
+	IUIAutomationElement* anchor = grid_cell(grid, FAR_ROW - 1, TARGET_COL);
+	const merge_runtime_id anchor_id = merge_element_id(anchor);
+	passed &= check_merge_events("same-size merge refresh", &root_id, &anchor_id, &old_id, 1, received);
+	IUIAutomationElement* covered = NULL;
+	HR(IUIAutomationGridPattern_GetItem(grid, FAR_ROW, TARGET_COL, &covered));
+	CHECK(covered);
+	const merge_runtime_id covered_id = merge_element_id(covered);
+	passed &= same_merge_id(&anchor_id, &covered_id);
+	IUIAutomationElement* root = find_table(client, host);
+	const merge_runtime_id fresh_root_id = merge_element_id(root);
+	const int stable_identity = same_merge_id(&root_id, &fresh_root_id) && !same_merge_id(&old_id, &anchor_id);
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(anchor, &focused));
+	const int final_state = focused && selection_matches(client, selection, anchor) &&
+		state(window, ROW) == FAR_ROW - 1 && state(window, COLUMN) == TARGET_COL;
+	BSTR retired_name = NULL;
+	const HRESULT old_read = IUIAutomationElement_get_CurrentName(old, &retired_name);
+	SysFreeString(retired_name);
+	const int unchanged = state(window, REFRESH_OFFSET_UNCHANGED) && state(window, CALLS) == calls;
+	OK(SendMessageW(window, MUTATE, FLUSH_EVENTS, 0));
+	Sleep(250);
+	const size_t repeated = merge_received();
+	printf("refresh stable root/new cell=%d final anchor=%d stale unavailable=%d no scroll/callback=%d repeated=%zu\n",
+		stable_identity, final_state, FAILED(old_read), unchanged, repeated);
+	passed &= stable_identity && final_state && FAILED(old_read) && unchanged && repeated == 0;
+	printf("merge refresh event and state checks: %s\n", passed ? "PASS" : "FAIL");
+
+	HR(IUIAutomation_RemoveAllEventHandlers(client));
+	IUIAutomationCacheRequest_Release(cache);
+	IUIAutomationElement_Release(root);
+	IUIAutomationElement_Release(covered);
+	IUIAutomationElement_Release(anchor);
+	IUIAutomationSelectionItemPattern_Release(item);
+	IUIAutomationElement_Release(old);
+	return passed ? 0 : 2;
 }
 
 static int selection_work(HWND window, IUIAutomation* client, IUIAutomationGridPattern* grid,
@@ -1139,7 +1396,8 @@ static int client_main(HWND window)
 	int count, calls, hidden_selection, hidden_invoke, hidden_scroll, fixed;
 
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
-	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	HR(CoCreateInstance(merge_event_mode() ? &CLSID_CUIAutomation8 : &CLSID_CUIAutomation,
+		NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	CHECK(host);
 	view = find_table(client, host);
@@ -1168,6 +1426,8 @@ static int client_main(HWND window)
 				merged_selection(window, client, host, view, grid, selection) :
 			audit_mode == SELECTION_WORK ? selection_work(window, client, grid, selection) :
 			audit_mode == MERGE_REFRESH_WORK ? merge_refresh_work(window, client, grid, selection) :
+			audit_mode == MERGE_REFRESH_EVENTS || audit_mode == INLINE_MERGE_REFRESH_EVENTS ?
+				merge_refresh_events(window, client, host, view, grid, selection) :
 			row_identity(window, client, host, view, grid, selection);
 		IUIAutomationSelectionPattern_Release(selection);
 		IUIAutomationGridPattern_Release(grid);
@@ -1293,6 +1553,15 @@ static int client_main(HWND window)
 	return fixed && !focus_failures ? 0 : 2;
 }
 
+static HANDLE start_process(wchar_t* executable, wchar_t* command, wchar_t* desktop_name)
+{
+	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
+	PROCESS_INFORMATION process = {0};
+	CHECK(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &process));
+	CloseHandle(process.hThread);
+	return process.hProcess;
+}
+
 static HANDLE start_client(HWND window, wchar_t* desktop_name)
 {
 	wchar_t executable[1024], command[1152];
@@ -1300,11 +1569,12 @@ static HANDLE start_client(HWND window, wchar_t* desktop_name)
 	CHECK(length > 0 && length < ARRAYSIZE(executable));
 	CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" --client %d %llu",
 		executable, audit_mode, (unsigned long long)(UINT_PTR)window) > 0);
-	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
-	PROCESS_INFORMATION client = {0};
-	CHECK(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &client));
-	CloseHandle(client.hThread);
-	return client.hProcess;
+	return start_process(executable, command, desktop_name);
+}
+
+static bool merge_event_mode(void)
+{
+	return audit_mode == MERGE_REFRESH_EVENTS || audit_mode == INLINE_MERGE_REFRESH_EVENTS;
 }
 
 int main(int argc, char** argv)
@@ -1329,11 +1599,15 @@ int main(int argc, char** argv)
 		DWORD host_process;
 		audit_mode = atoi(argv[2]);
 		window = (HWND)(UINT_PTR)strtoull(argv[3], NULL, 10);
-		CHECK(audit_mode >= FULL_AUDIT && audit_mode <= MERGE_REFRESH_WORK);
+		CHECK(audit_mode >= FULL_AUDIT && audit_mode <= INLINE_MERGE_REFRESH_EVENTS);
 		CHECK(GetWindowThreadProcessId(window, &host_process) && host_process != GetCurrentProcessId());
 		return client_main(window);
 	}
-	if (argc == 2 && !strcmp(argv[1], "--column-identity")) audit_mode = COLUMN_IDENTITY;
+	const bool provider = argc == 3 && !strcmp(argv[1], "--provider");
+	if (provider) {
+		audit_mode = atoi(argv[2]);
+		CHECK(merge_event_mode());
+	} else if (argc == 2 && !strcmp(argv[1], "--column-identity")) audit_mode = COLUMN_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--row-identity")) audit_mode = EXPLICIT_ROW_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--virtual-row-identity")) audit_mode = VIRTUAL_ROW_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--owned-row-identity")) audit_mode = OWNED_ROW_IDENTITY;
@@ -1345,6 +1619,8 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--merge-refresh")) audit_mode = MERGE_REFRESH;
 	else if (argc == 2 && !strcmp(argv[1], "--inline-merge-refresh")) audit_mode = INLINE_MERGE_REFRESH;
 	else if (argc == 2 && !strcmp(argv[1], "--merge-refresh-work")) audit_mode = MERGE_REFRESH_WORK;
+	else if (argc == 2 && !strcmp(argv[1], "--merge-refresh-events")) audit_mode = MERGE_REFRESH_EVENTS;
+	else if (argc == 2 && !strcmp(argv[1], "--inline-merge-refresh-events")) audit_mode = INLINE_MERGE_REFRESH_EVENTS;
 	else if (argc == 2 && !strcmp(argv[1], "--grid-edit")) {
 #if XUI_ENABLE_TABLE_GRID
 		audit_mode = GRID_EDIT;
@@ -1354,18 +1630,44 @@ int main(int argc, char** argv)
 #endif
 	}
 	else if (argc != 1) return 1;
-	/* All modes use a private desktop and a separate client process. */
-	CHECK(swprintf(desktop_name, ARRAYSIZE(desktop_name), L"XUI-TableView-UIA-%lu", GetCurrentProcessId()) > 0);
 	previous = GetThreadDesktop(GetCurrentThreadId());
-	desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
-	CHECK(desktop && SetThreadDesktop(desktop));
+	if (provider) {
+		CHECK(GetUserObjectInformationW(previous, UOI_NAME, desktop_name, sizeof(desktop_name), NULL));
+		CHECK(!wcsncmp(desktop_name, L"XUI-TableView-UIA-", 18));
+	} else {
+		CHECK(swprintf(desktop_name, ARRAYSIZE(desktop_name), L"XUI-TableView-UIA-%lu", GetCurrentProcessId()) > 0);
+		desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
+		CHECK(desktop);
+		if (merge_event_mode()) {
+			/* UIA worker threads must inherit the private desktop in both processes. */
+			wchar_t executable[1024], command[1152];
+			DWORD length = GetModuleFileNameW(NULL, executable, ARRAYSIZE(executable));
+			CHECK(length > 0 && length < ARRAYSIZE(executable));
+			CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" --provider %d", executable, audit_mode) > 0);
+			HANDLE child = start_process(executable, command, desktop_name);
+			if (WaitForSingleObject(child, 30000) != WAIT_OBJECT_0) {
+				TerminateProcess(child, 1);
+				CHECK(!"TableView event provider timeout");
+			}
+			CHECK(GetExitCodeProcess(child, &result));
+			CloseHandle(child);
+			CHECK(CloseDesktop(desktop));
+			return (int)result;
+		}
+		CHECK(SetThreadDesktop(desktop));
+	}
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	CHECK(RegisterClassW(&wc));
-	window = CreateWindowExW(WS_EX_NOACTIVATE,
-		wc.lpszClassName, L"TableView accessibility probe", WS_OVERLAPPEDWINDOW,
+	window = CreateWindowExW(provider ? 0 : WS_EX_NOACTIVATE,
+		wc.lpszClassName, L"TableView accessibility probe", provider ? WS_POPUP : WS_OVERLAPPEDWINDOW,
 		20, 20,
 		390, 240, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window && GetClientRect(window, &client));
+	if (provider) {
+		native_focus_control = CreateWindowExW(0, L"BUTTON", L"Focus control", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+			310, 8, 60, 24, window, NULL, wc.hInstance, NULL);
+		CHECK(native_focus_control);
+	}
 	for (int row = 0; row < ROWS; ++row)
 		for (int col = 0; col < COLS; ++col) {
 			snprintf(names[row][col], sizeof(names[row][col]), "Adapter cell %d:%d", row, col);
@@ -1416,15 +1718,24 @@ int main(int argc, char** argv)
 		OK(xuiTableViewSetAdapter(table, row_count, get_cell, NULL));
 	}
 	OK(xuiTableViewSetSelect(table, on_select, NULL));
-	if (audit_mode == MERGE_REFRESH) OK(xuiTableViewSetMergeProvider(table, merge_target, NULL));
+	if (audit_mode == MERGE_REFRESH || audit_mode == MERGE_REFRESH_EVENTS)
+		OK(xuiTableViewSetMergeProvider(table, merge_target, NULL));
 	OK(xuiLayout(context));
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, client.right, client.bottom}));
-	ShowWindow(window, SW_SHOWNOACTIVATE);
+	ShowWindow(window, provider ? SW_SHOW : SW_SHOWNOACTIVATE);
+	if (provider) SetActiveWindow(window);
 	started = GetTickCount();
 	if (audit_mode == ACTION_REENTRY || audit_mode == GRID_EDIT ||
-		audit_mode == MERGE_IDENTITY || audit_mode == OWNED_MERGE_IDENTITY) {
+		audit_mode == MERGE_IDENTITY || audit_mode == OWNED_MERGE_IDENTITY ||
+		audit_mode == MERGE_REFRESH_EVENTS || audit_mode == INLINE_MERGE_REFRESH_EVENTS) {
 		SetFocus(window);
 		CHECK(GetFocus() == window);
+	}
+	if (provider) {
+		wchar_t dll_path[1024];
+		DWORD length = GetModuleFileNameW(GetModuleHandleW(L"xge.dll"), dll_path, ARRAYSIZE(dll_path));
+		CHECK(length > 0 && length < ARRAYSIZE(dll_path));
+		printf("provider DLL: %ls\n", dll_path);
 	}
 	client_handle = start_client(window, desktop_name);
 	CHECK(client_handle);
