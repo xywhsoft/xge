@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Usage: build_file_dialog_win32_navigation_enter_test.bat [SDK_DIR] [OUT_DIR] [/build-only ^| --inaccessible-address ^| --directory-scroll]
+rem Usage: build_file_dialog_win32_navigation_enter_test.bat [SDK_DIR] [OUT_DIR] [/build-only ^| --inaccessible-address ^| --inaccessible-row ^| --directory-scroll]
 set "SDK_DIR=%~f1"
 set "OUT_DIR=%~f2"
 cd /d "%~dp0..\.." || exit /b 1
@@ -25,6 +25,10 @@ if /i "%~3"=="--directory-scroll" (
 )
 if /i "%~3"=="--inaccessible-address" (
     "%TEST%" --inaccessible-address
+    exit /b
+)
+if /i "%~3"=="--inaccessible-row" (
+    "%TEST%" --inaccessible-row
     exit /b
 )
 "%TEST%"

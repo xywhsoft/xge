@@ -17,6 +17,7 @@
 #define SAVE_NAME "new-save"
 
 enum { WIDTH = 900, HEIGHT = 620, ENTER_SCAN = 0x1c, KEYPAD = 0x100, SCROLL_FILES = 128 };
+enum folder_activation { ADDRESS_ENTER, ROW_ENTER, ROW_DOUBLE_CLICK };
 
 typedef struct fixture_t {
 	HWND window;
@@ -29,7 +30,7 @@ typedef struct result_t {
 } result_t;
 
 static int checks, failures, setup_failure, ran;
-static int test_inaccessible, test_directory_scroll;
+static int test_inaccessible, test_inaccessible_row, test_directory_scroll;
 
 #define OK(expr) ((expr) == XUI_OK)
 #define CHECK(expr) (++checks, (expr) ? 1 : (++failures, fprintf(stderr, "line %d: %s\n", __LINE__, #expr), 0))
@@ -302,7 +303,33 @@ cleanup:
 	}
 }
 
-static void inaccessible_address(const fixture_t* f)
+static int activate_folder(const fixture_t* f, enum folder_activation activation, LPARAM row_pos)
+{
+	if (activation != ROW_DOUBLE_CLICK) return tap(f, VK_RETURN, ENTER_SCAN);
+	SendMessageW(f->window, WM_MOUSEMOVE, 0, row_pos);
+	for (int i = 0; i < 2; ++i) {
+		SendMessageW(f->window, WM_LBUTTONDOWN, MK_LBUTTON, row_pos);
+		SendMessageW(f->window, WM_LBUTTONUP, 0, row_pos);
+		if (!pump(f)) return 0;
+	}
+	return 1;
+}
+
+static int visible_folder_tip(const fixture_t* f)
+{
+	xui_widget_type type = xuiWidgetFindType(f->context, "msgtip");
+	for (xui_widget widget = xuiWidgetGetFirstChild(xuiOverlayRoot(f->context)); widget;
+	     widget = xuiWidgetGetNextSibling(widget)) {
+		if (xuiWidgetGetType(widget) == type && xuiWidgetGetEffectiveVisible(widget)) {
+			xui_accessible_node_t node = {0};
+			return OK(xuiWidgetGetAccessibleNode(widget, 0, &node)) && node.sName &&
+				strstr(node.sName, CHILD) != NULL;
+		}
+	}
+	return 0;
+}
+
+static void inaccessible_folder(const fixture_t* f, enum folder_activation activation)
 {
 	xui_file_dialog dialog = NULL;
 	result_t log = {0};
@@ -314,6 +341,8 @@ static void inaccessible_address(const fixture_t* f)
 	EXPLICIT_ACCESSW deny = {0};
 	WIN32_FIND_DATAA data;
 	int restricted = 0, owns_file = 0;
+	int from_address = activation == ADDRESS_ENTER;
+	LPARAM row_pos = 0;
 
 	REQUIRE((owns_file = create_empty_file(CHILD "\\" OLD_NAME)));
 	REQUIRE(open_save(f, &dialog, &log));
@@ -322,7 +351,17 @@ static void inaccessible_address(const fixture_t* f)
 	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
 	xui_widget crumb = xuiFileDialogGetPathBreadcrumbWidget(dialog);
 	REQUIRE(tab_to(f, list) && tap(f, VK_DOWN, 0x150) && xuiListViewGetSelected(list) == 0);
-	REQUIRE(edit_address(f, dialog) && OK(xuiInputSetText(address, CHILD)));
+	if (from_address) {
+		REQUIRE(edit_address(f, dialog) && OK(xuiInputSetText(address, CHILD)));
+	} else if (activation == ROW_DOUBLE_CLICK) {
+		xui_widget viewport = xuiListViewGetViewportWidget(list);
+		xui_rect_t world = xuiWidgetGetWorldRect(viewport);
+		xui_rect_t row = xuiListViewGetItemRect(list, 0);
+		int x = (int)(world.fX + row.fX + row.fW / 2);
+		int y = (int)(world.fY + row.fY + row.fH / 2);
+		REQUIRE(row.fH > 0 && xuiHitTest(f->context, x, y, 0) == viewport);
+		row_pos = MAKELPARAM(x, y);
+	}
 
 	/* Deny only enumeration of this test-owned directory, without denying its attributes. */
 	directory = CreateFileA(CHILD, READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -344,13 +383,16 @@ static void inaccessible_address(const fixture_t* f)
 	xrtClearError();
 	CHECK(api_status == XUI_ERROR_BACKEND_FAILED && !xuiInputGetError(address));
 
-	int dispatched = tap(f, VK_RETURN, ENTER_SCAN);
-	printf("Denied address Enter: direct_status=%d dispatch_ok=%d address_error=%d open=%d callbacks=%d\n",
-		api_status, dispatched, xuiInputGetError(address), xuiFileDialogIsOpen(dialog), log.count);
+	int dispatched = activate_folder(f, activation, row_pos);
+	int feedback = from_address ? xuiInputGetError(address) : visible_folder_tip(f);
+	printf("Denied %s: direct_status=%d dispatch_ok=%d feedback=%d open=%d callbacks=%d\n",
+		from_address ? "address Enter" : activation == ROW_ENTER ? "row Enter" : "row double-click",
+		api_status, dispatched, feedback, xuiFileDialogIsOpen(dialog), log.count);
 	CHECK(dispatched);
-	CHECK(xuiInputGetError(address));
-	CHECK(pending(dialog, &log) && xuiGetFocusWidget(f->context) == address &&
-		xuiWidgetGetVisible(address) && !xuiWidgetGetVisible(crumb) && !strcmp(xuiInputGetText(address), CHILD));
+	CHECK(feedback);
+	CHECK(pending(dialog, &log) && xuiGetFocusWidget(f->context) == (from_address ? address : list) &&
+		xuiWidgetGetVisible(address) == from_address && xuiWidgetGetVisible(crumb) != from_address &&
+		!strcmp(xuiInputGetText(address), from_address ? CHILD : FIXTURE));
 	CHECK(!strcmp(xuiFileDialogGetDirectory(dialog), FIXTURE) && !strcmp(xuiInputGetText(name), DRAFT) &&
 		xuiListViewGetSelected(list) == 0 && xuiFileDialogGetEntryCount(dialog) == 1 &&
 		!strcmp(xuiFileDialogGetEntryName(dialog, 0), "child"));
@@ -358,12 +400,14 @@ static void inaccessible_address(const fixture_t* f)
 	REQUIRE(SetSecurityInfo(directory, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
 		original_acl, NULL) == ERROR_SUCCESS);
 	restricted = 0;
+	/* Each failed activation can be retried on the same row using a fresh key. */
 	REQUIRE(tap(f, VK_RETURN, ENTER_SCAN));
 	CHECK(pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), CHILD) &&
 		xuiGetFocusWidget(f->context) == list && !xuiWidgetGetVisible(address) && xuiWidgetGetVisible(crumb) &&
 		!xuiInputGetError(address) && !strcmp(xuiInputGetText(name), DRAFT) &&
 		xuiListViewGetSelected(list) == -1 && xuiFileDialogGetEntryCount(dialog) == 1 &&
 		!strcmp(xuiFileDialogGetEntryName(dialog, 0), OLD_NAME));
+	if (!from_address) CHECK(!visible_folder_tip(f));
 	REQUIRE(tab_to(f, name) && tap(f, VK_RETURN, ENTER_SCAN));
 	CHECK(!xuiFileDialogIsOpen(dialog) && log.count == 1 && log.code == XUI_FILE_DIALOG_RESULT_OK &&
 		!strcmp(log.path, CHILD "\\" DRAFT ".txt"));
@@ -433,7 +477,10 @@ static int frame(void* user)
 	if (test_directory_scroll) {
 		directory_scroll(&f);
 	} else if (test_inaccessible) {
-		inaccessible_address(&f);
+		inaccessible_folder(&f, ADDRESS_ENTER);
+	} else if (test_inaccessible_row) {
+		inaccessible_folder(&f, ROW_ENTER);
+		inaccessible_folder(&f, ROW_DOUBLE_CLICK);
 	} else {
 		retry_address(&f, ENTER_SCAN);
 		retry_address(&f, KEYPAD | ENTER_SCAN);
@@ -461,6 +508,7 @@ int main(int argc, char** argv)
 	const xge_desc_t desc = {.sTitle = "FileDialog Win32 navigation Enter audit", .iWidth = WIDTH, .iHeight = HEIGHT,
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
 	if (argc == 2 && !strcmp(argv[1], "--inaccessible-address")) test_inaccessible = 1;
+	else if (argc == 2 && !strcmp(argv[1], "--inaccessible-row")) test_inaccessible_row = 1;
 	else if (argc == 2 && !strcmp(argv[1], "--directory-scroll")) test_directory_scroll = 1;
 	else if (argc != 1) return 1;
 	REQUIRE((owns_fixture = !!CreateDirectoryA(FIXTURE, NULL)));
@@ -481,7 +529,8 @@ cleanup:
 	if (owns_child) RemoveDirectoryA(CHILD);
 	if (owns_fixture) RemoveDirectoryA(FIXTURE);
 	printf("FileDialog Win32 %s: %d checks, %d failures; frame=%d status=%d\n",
-		test_directory_scroll ? "directory scroll" : test_inaccessible ? "inaccessible address" : "navigation Enter",
+		test_directory_scroll ? "directory scroll" : test_inaccessible ? "inaccessible address" :
+		test_inaccessible_row ? "inaccessible row" : "navigation Enter",
 		checks, failures, ran, status);
 	return setup_failure || status != XGE_OK || !ran ? 1 : failures ? 2 : 0;
 }
