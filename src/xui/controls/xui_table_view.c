@@ -2195,6 +2195,8 @@ static int __xuiTableViewHitBody(xui_widget pWidget, xui_table_view_data_t* pDat
 	if ( iRow < 0 ) return 0;
 	iRet = __xuiTableViewMergeOwnerWithSpan(pWidget, pData, iRow, iColumn, &iOwnerRow, &iOwnerColumn, &iRowSpan, pHit);
 	if ( iRet < 0 ) return iRet;
+	/* The logical span survives hiding, but painting skips it with its anchor. */
+	if ( __xuiTableViewColumnWidth(pData, iOwnerColumn) <= 0.0f ) return 0;
 	/* Independently truncated heights can leave a gap unless a merge covers it. */
 	__xuiTableViewSetRowRect(pData, iOwnerRow, iRowSpan, &tRow);
 	if ( fY >= __xuiTableViewProjectRowTop(tRow.fY, fOffsetY) + tRow.fH ) return 0;
@@ -3663,7 +3665,7 @@ int xuiInternalTableViewAccessiblePoint(xui_widget pWidget, double fX, double fY
 	     fCurrentX != fOffsetX || fCurrentY != fOffsetY ) return XUI_OK;
 
 	if ( iRow >= 0 && iRow < pData->iRowCount && iColumn >= 0 && iColumn < pData->iColumnCount &&
-	     __xuiTableViewColumnWidth(pData, iColumn) > 0 && __xuiTableViewAccessibleCount(pWidget, pData) > 1 )
+	     __xuiTableViewAccessibleCount(pWidget, pData) > 1 )
 		*pIndex = 1 + iRow * pData->iColumnCount + iColumn;
 	return XUI_OK;
 }
