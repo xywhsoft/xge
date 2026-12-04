@@ -31,9 +31,10 @@ static DWORD provider_pid;
 static LONG focus_events[FOCUS_TARGETS], expansion_events[3]; /* collapsed, expanded, unexpected */
 static int values_mode;
 enum { P_BEFORE, P_TEXT, P_INT, P_FLOAT, P_BOOL, P_ENUM, P_ENUM_ID, P_LOCKED, P_FILE, P_ENUM_EMPTY, P_COUNT };
-enum { V_QUERY, V_DISABLE, V_READONLY, V_HIDE_CATEGORY, V_MOVE, V_ARM, V_DRAFT, V_CANCEL, V_UPDATE, V_PROGRAM };
+enum { V_QUERY, V_DISABLE, V_READONLY, V_HIDE_CATEGORY, V_MOVE, V_ARM, V_DRAFT, V_CANCEL, V_UPDATE, V_PROGRAM,
+	V_ENUM_CONFIG, V_FOCUSABLE, V_FOCUS_CONTROL };
 enum { REJECT = 1, REENTER, PROTECT, REPLACE };
-enum { V_VALIDATES, V_CHANGES, V_SELECTED, V_EDITING, V_REENTRY, V_READBACK };
+enum { V_VALIDATES, V_CHANGES, V_SELECTED, V_EDITING, V_REENTRY, V_READBACK, V_CONTROL_FOCUSED };
 static int validates, changes, validate_mode, reentry_result;
 
 static void observed_focus(xui_context ctx, xui_widget widget, const xui_accessibility_event_t* event, void* user)
@@ -96,12 +97,22 @@ static void value_changed(xui_widget widget, int property, const char* id, const
 	++changes;
 }
 
-static void value_fixture(void)
+static void configure_enums(BOOL writable)
 {
 	const char* names[] = {"Red", "Green", "Blocked"};
-	int enabled[] = {1, 1, 0};
-	xui_combobox_item_t ids[] = {{.sText = "Low", .iValue = 10, .bEnabled = 1},
-		{.sText = "High", .iValue = 42, .bEnabled = 1}, {.sText = "Hidden", .iValue = 19, .bEnabled = 0}};
+	int enabled[] = {writable, writable, 0};
+	xui_combobox_item_t ids[] = {{.sText = "Low", .iValue = 10, .bEnabled = writable},
+		{.sText = "High", .iValue = 42, .bEnabled = writable}, {.sText = "Hidden", .iValue = 19, .bEnabled = 0}};
+	xui_table_grid_editor_config_t config = {.iEnumSelected = -1,
+		.iEnumItemCount = COUNT(names), .arrEnumItems = names, .arrEnumEnabled = enabled};
+	OK(xuiPropertyGridSetEditorConfig(property_grid, P_ENUM, &config));
+	config = (xui_table_grid_editor_config_t){.bEnumUseValue = 1,
+		.iEnumItemCount = COUNT(ids), .arrEnumItemData = ids};
+	OK(xuiPropertyGridSetEditorConfig(property_grid, P_ENUM_ID, &config));
+}
+
+static void value_fixture(void)
+{
 	xui_table_grid_editor_config_t config = {.fMin = -8, .fMax = 8, .iPrecision = 2};
 	REQUIRE(xuiPropertyGridAddCategory(property_grid, "before", "Before category", 1) == 0);
 	REQUIRE(xuiPropertyGridAddCategory(property_grid, "target", "Value category", 1) == 1);
@@ -117,12 +128,7 @@ static void value_fixture(void)
 	REQUIRE(add_value(1, "EnumEmpty", "legacy", XUI_TABLE_CELL_TYPE_ENUM, 0) == P_ENUM_EMPTY);
 	OK(xuiPropertyGridSetEditorConfig(property_grid, P_INT, &config));
 	OK(xuiPropertyGridSetEditorConfig(property_grid, P_FLOAT, &config));
-	config = (xui_table_grid_editor_config_t){.iEnumSelected = -1,
-		.iEnumItemCount = COUNT(names), .arrEnumItems = names, .arrEnumEnabled = enabled};
-	OK(xuiPropertyGridSetEditorConfig(property_grid, P_ENUM, &config));
-	config = (xui_table_grid_editor_config_t){.bEnumUseValue = 1,
-		.iEnumItemCount = COUNT(ids), .arrEnumItemData = ids};
-	OK(xuiPropertyGridSetEditorConfig(property_grid, P_ENUM_ID, &config));
+	configure_enums(TRUE);
 	OK(xuiPropertyGridSetValidate(property_grid, validate_value, NULL));
 	OK(xuiPropertyGridSetChange(property_grid, value_changed, NULL));
 }
@@ -138,6 +144,7 @@ static LRESULT value_command(WPARAM wp, LPARAM lp)
 		case V_EDITING: return xuiPropertyGridIsEditing(property_grid);
 		case V_REENTRY: return reentry_result;
 		case V_READBACK: return !strcmp(xuiPropertyGridGetValue(property_grid, P_TEXT), "replacement");
+		case V_CONTROL_FOCUSED: return xuiGetFocusWidget(context) == control;
 		}
 		break;
 	case V_DISABLE: OK(xuiWidgetSetEnabled(property_grid, !lp)); break;
@@ -150,6 +157,9 @@ static LRESULT value_command(WPARAM wp, LPARAM lp)
 	case V_CANCEL: REQUIRE(xuiPropertyGridEndEdit(property_grid, 0)); break;
 	case V_UPDATE: break;
 	case V_PROGRAM: OK(xuiPropertyGridSetValue(property_grid, P_BOOL, lp ? "true" : "yes")); break;
+	case V_ENUM_CONFIG: configure_enums(lp != 0); break;
+	case V_FOCUSABLE: OK(xuiWidgetSetFocusable(view, lp != 0)); break;
+	case V_FOCUS_CONTROL: OK(xuiSetFocusWidget(context, control)); break;
 	default: REQUIRE(0); break;
 	}
 	OK(xuiLayout(context));
@@ -551,6 +561,109 @@ static void check_edit_events(HWND window, int values, int toggles)
 		count(&edit_events[EV_TEXT]) == 0 && count(&edit_events[EV_OTHER]) == 0);
 }
 
+static void check_root_eligibility(HWND window, IUIAutomationElement* table, IUIAutomationElement* value_cell)
+{
+	BOOL table_focusable, cell_focusable, enabled;
+	for (int phase = 0; phase < 4; ++phase) {
+		if (phase == 1) SendMessageW(window, COMMAND, V_FOCUSABLE, 0);
+		if (phase == 2) {
+			SendMessageW(window, COMMAND, V_FOCUSABLE, 1);
+			SendMessageW(window, COMMAND, V_DISABLE, 1);
+		}
+		if (phase == 3) SendMessageW(window, COMMAND, V_DISABLE, 0);
+		BOOL expected = phase == 0 || phase == 3;
+		HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(table, &table_focusable));
+		HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(value_cell, &cell_focusable));
+		HR(IUIAutomationElement_get_CurrentIsEnabled(table, &enabled));
+		CHECK(table_focusable == expected && cell_focusable == expected && enabled == (phase != 2));
+		if (phase == 1) {
+			HRESULT result = IUIAutomationElement_SetFocus(table);
+			printf("nonfocusable PropertyGrid root SetFocus: %08lx\n", (unsigned long)result);
+			CHECK(FAILED(result) && value_state(window, V_CONTROL_FOCUSED));
+		}
+	}
+}
+
+static int run_eligibility_client(HWND window)
+{
+	IUIAutomation* automation = NULL;
+	IUIAutomationElement* host = NULL;
+	VARIANT name = {.vt = VT_BSTR, .bstrVal = SysAllocString(L"PropertyGrid audit table")};
+	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
+	printf("cross-process UIA eligibility audit: provider=%lu client=%lu\n",
+		(unsigned long)provider_pid, (unsigned long)GetCurrentProcessId());
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&automation));
+	HR(IUIAutomation_ElementFromHandle(automation, window, &host));
+	IUIAutomationElement* table = find(automation, host, UIA_NamePropertyId, name);
+	VariantClear(&name);
+	IUIAutomationGridPattern* grid = pattern(table, UIA_GridPatternId);
+	REQUIRE(grid);
+	IUIAutomationElement* labels = cell(grid, P_ENUM + 2, 1);
+	IUIAutomationElement* ids = cell(grid, P_ENUM_ID + 2, 1);
+	IUIAutomationGridItemPattern* item = pattern(labels, UIA_GridItemPatternId);
+	IUIAutomationValuePattern* label_value = pattern(labels, UIA_ValuePatternId);
+	IUIAutomationValuePattern* id_value = pattern(ids, UIA_ValuePatternId);
+	REQUIRE(item && label_value && id_value);
+	IUIAutomationElement* container = NULL;
+	BOOL same;
+	HR(IUIAutomationGridItemPattern_get_CurrentContainingGrid(item, &container));
+	REQUIRE(container);
+	HR(IUIAutomation_CompareElements(automation, table, container, &same));
+	CHECK(same);
+	IUIAutomationElement_Release(container);
+	SendMessageW(window, COMMAND, V_FOCUS_CONTROL, 0);
+	check_root_eligibility(window, table, labels);
+	printf("PropertyGrid Win32 UIA root: %d checks, %d regressions\n", checks, failures);
+
+	CHECK(current_value(label_value, L"Red", FALSE));
+	CHECK(current_value(id_value, L"10", FALSE));
+	LRESULT selected_property = value_state(window, V_SELECTED);
+	SendMessageW(window, COMMAND, V_ENUM_CONFIG, 0);
+	CHECK(current_value(label_value, L"Red", TRUE));
+	CHECK(current_value(id_value, L"10", TRUE));
+	HRESULT label_write = set_client_value(label_value, L"Green");
+	HRESULT id_write = set_client_value(id_value, L"42");
+	printf("retained Value.SetValue with all options disabled: label=%08lx id=%08lx\n",
+		(unsigned long)label_write, (unsigned long)id_write);
+	CHECK(label_write == (HRESULT)UIA_E_INVALIDOPERATION);
+	CHECK(id_write == (HRESULT)UIA_E_INVALIDOPERATION);
+	CHECK(!value_state(window, V_VALIDATES) && !value_state(window, V_CHANGES));
+	CHECK(value_state(window, V_SELECTED) == selected_property && !value_state(window, V_EDITING) &&
+		value_state(window, V_CONTROL_FOCUSED));
+	SendMessageW(window, COMMAND, V_ENUM_CONFIG, 1);
+	IUIAutomationElement* current = cell(grid, P_ENUM + 2, 1);
+	HR(IUIAutomation_CompareElements(automation, labels, current, &same));
+	CHECK(same);
+	IUIAutomationElement_Release(current);
+	current = cell(grid, P_ENUM_ID + 2, 1);
+	HR(IUIAutomation_CompareElements(automation, ids, current, &same));
+	CHECK(same);
+	IUIAutomationElement_Release(current);
+	CHECK(current_value(label_value, L"Red", FALSE));
+	CHECK(current_value(id_value, L"10", FALSE));
+	HR(set_client_value(label_value, L"Green"));
+	HR(set_client_value(id_value, L"42"));
+	CHECK(current_value(label_value, L"Green", FALSE));
+	CHECK(current_value(id_value, L"42", FALSE));
+	CHECK(value_state(window, V_VALIDATES) == 2 && value_state(window, V_CHANGES) == 2);
+	CHECK(value_state(window, V_SELECTED) == selected_property && !value_state(window, V_EDITING) &&
+		value_state(window, V_CONTROL_FOCUSED));
+
+	IUIAutomationValuePattern_Release(id_value);
+	IUIAutomationValuePattern_Release(label_value);
+	IUIAutomationGridItemPattern_Release(item);
+	IUIAutomationElement_Release(ids);
+	IUIAutomationElement_Release(labels);
+	IUIAutomationGridPattern_Release(grid);
+	IUIAutomationElement_Release(table);
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(automation);
+	CoUninitialize();
+	printf("PropertyGrid Win32 UIA eligibility: %d checks, %d regressions\n", checks, failures);
+	return failures ? 2 : 0;
+}
+
 static int run_value_client(HWND window)
 {
 	IUIAutomation* automation = NULL;
@@ -836,7 +949,9 @@ static int run_client(HWND window)
 	CHECK(SendMessageW(window, STATE, CALLS, 0) == calls_before_warm);
 	IUIAutomationElement* moved = cell(grid, 2, 1);
 	HR(IUIAutomation_CompareElements(automation, value, moved, &same));
-	CHECK(same && focused(moved));
+	int moved_focus = focused(moved);
+	printf("retained cell after row move: same=%d focused=%d\n", same, moved_focus);
+	CHECK(same && moved_focus);
 	IUIAutomationElement_Release(moved);
 	HR(IUIAutomationInvokePattern_Invoke(invoke));
 	LRESULT selected_property = SendMessageW(window, STATE, SELECTED, 0);
@@ -913,8 +1028,21 @@ int main(int argc, char** argv)
 		return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
 	if (argc == 3 && !strcmp(argv[1], "--value-client"))
 		return run_value_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
-	values_mode = argc == 2 && !strcmp(argv[1], "--values");
-	REQUIRE(argc == 1 || values_mode);
+	if (argc == 3 && !strcmp(argv[1], "--eligibility-client"))
+		return run_eligibility_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
+	int eligibility_mode = argc == 2 && !strcmp(argv[1], "--eligibility");
+	values_mode = eligibility_mode || (argc == 2 && !strcmp(argv[1], "--values"));
+	int private_desktop = values_mode || (argc == 2 && !strcmp(argv[1], "--legacy-private"));
+	REQUIRE(argc == 1 || private_desktop);
+	/* Share a private desktop with the UIA client without making it the input desktop. */
+	wchar_t desktop_name[64];
+	HDESK previous = NULL, desktop = NULL;
+	if (private_desktop) {
+		REQUIRE(swprintf(desktop_name, COUNT(desktop_name), L"XUI-PropertyGrid-UIA-%lu", GetCurrentProcessId()) > 0);
+		previous = GetThreadDesktop(GetCurrentThreadId());
+		desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
+		REQUIRE(previous && desktop && SetThreadDesktop(desktop));
+	}
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	REQUIRE(RegisterClassW(&wc));
 	int x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
@@ -960,8 +1088,9 @@ int main(int argc, char** argv)
 	DWORD length = GetModuleFileNameW(NULL, exe, COUNT(exe));
 	REQUIRE(length > 0 && length < COUNT(exe));
 	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" %ls %llu", exe,
-		values_mode ? L"--value-client" : L"--client", (unsigned long long)(UINT_PTR)window) > 0);
-	STARTUPINFOW startup = {.cb = sizeof(startup)};
+		eligibility_mode ? L"--eligibility-client" : values_mode ? L"--value-client" : L"--client",
+		(unsigned long long)(UINT_PTR)window) > 0);
+	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = private_desktop ? desktop_name : NULL};
 	PROCESS_INFORMATION child;
 	REQUIRE(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
 	CloseHandle(child.hThread);
@@ -983,5 +1112,6 @@ int main(int argc, char** argv)
 	xuiDestroy(context);
 	DestroyWindow(window);
 	CoUninitialize();
+	if (desktop && SetThreadDesktop(previous)) CloseDesktop(desktop);
 	return (int)result;
 }

@@ -918,11 +918,22 @@ static bool __xuiPropertyGridHasAccessibleValue(const xui_property_grid_property
 	}
 }
 
+static bool __xuiPropertyGridAccessibleEnumChoice(const xui_property_grid_property_t* pProp, int i)
+{
+	return pProp->arrEnumEnabled[i] &&
+		(pProp->tEditorConfig.bEnumUseValue || pProp->arrEnumItems[i] != NULL);
+}
+
 static bool __xuiPropertyGridAccessibleReadonly(const xui_property_grid_property_t* pProp)
 {
 	if ( pProp->iFlags & XUI_PROPERTY_FLAG_READONLY ) return true;
 	if ( pProp->iType != XUI_TABLE_CELL_TYPE_ENUM ) return false;
-	return !pProp->bHasEditorConfig || pProp->tEditorConfig.iEnumItemCount == 0;
+	if ( pProp->bHasEditorConfig ) {
+		for ( int i = 0; i < pProp->tEditorConfig.iEnumItemCount; i++ ) {
+			if ( __xuiPropertyGridAccessibleEnumChoice(pProp, i) ) return false;
+		}
+	}
+	return true;
 }
 
 static bool __xuiPropertyGridBoolValue(const char* sValue)
@@ -1587,12 +1598,11 @@ static int __xuiPropertyGridNormalizeAccessibleValue(const xui_property_grid_pro
 	case XUI_TABLE_CELL_TYPE_ENUM:
 		if ( pConfig->bEnumUseValue && !__xuiPropertyGridParseInt(sText, &iValue) ) return XUI_ERROR_INVALID_ARGUMENT;
 		for ( int i = 0; i < pConfig->iEnumItemCount; i++ ) {
+			if ( !__xuiPropertyGridAccessibleEnumChoice(pProp, i) ) continue;
 			const xui_combobox_item_t* pItem = pConfig->arrEnumItemData ? &pConfig->arrEnumItemData[i] : NULL;
 			const char* sLabel = pItem ? pItem->sText : pConfig->arrEnumItems[i];
 			if ( pConfig->bEnumUseValue ? (!pItem || pItem->iValue != iValue) : (!sLabel || strcmp(sLabel, sText) != 0) )
 				continue;
-			bool bEnabled = pConfig->arrEnumEnabled ? pConfig->arrEnumEnabled[i] != 0 : (!pItem || pItem->bEnabled);
-			if ( !bEnabled ) continue;
 			if ( pConfig->bEnumUseValue ) {
 				snprintf(sValue, XUI_PROPERTY_GRID_VALUE_CAPACITY, "%d", iValue);
 				return XUI_OK;
