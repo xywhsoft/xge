@@ -16,9 +16,9 @@
 
 enum { ROWS = 100000, COLS = 5, ANCHOR_ROW = 9, ANCHOR_COL = 2 };
 enum { MERGE_SPAN = 2, COVERED_ROW = ANCHOR_ROW + 1, COVERED_COL = ANCHOR_COL + 1 };
-enum { WARM_HITS = 4, WARM_LOOKUPS = 2, MAX_READS_PER_HIT = 16, PROBE_ROW = ROWS - 4 };
+enum { WARM_HITS = 4, WARM_LOOKUPS = 2, MAX_READS_PER_HIT = 16, PROBE_ROW = ROWS - 4, ADVANCE_ROWS = 2 };
 enum { SCENE = WM_APP + 1 };
-enum { CLIP_TOP_LEFT, CLIP_BOTTOM_RIGHT, SCROLLED_OUT, HIDDEN_ANCHOR, SWAP_PROVIDER };
+enum { CLIP_TOP_LEFT, CLIP_BOTTOM_RIGHT, SCROLLED_OUT, HIDDEN_ANCHOR, SWAP_PROVIDER, RESET_MERGES };
 
 typedef struct {
 	xui_rect_t body, cell;
@@ -104,6 +104,10 @@ static POINT body_hit(geometry_t* g, int x, int y, int expected_row, int expecte
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
 	if (message == SCENE) {
+		if (wp == RESET_MERGES) {
+			OK(xuiTableViewRefreshAdapter(table));
+			return XUI_OK;
+		}
 		if (wp == SWAP_PROVIDER) {
 			OK(xuiTableViewRefreshAdapter(table));
 			swap_provider = 1;
@@ -231,9 +235,15 @@ static int check_grid_anchor(IUIAutomationElement* element, int expected_row, in
 	return valid;
 }
 
-static int check_warmed_grid(IUIAutomation* client, IUIAutomationGridPattern* grid)
+static int check_grid_lookup_cost(HWND window, IUIAutomation* client, IUIAutomationGridPattern* grid)
 {
+	OK(SendMessageW(window, SCENE, RESET_MERGES, 0));
+	LONG before = InterlockedCompareExchange(&cell_reads, 0, 0);
 	IUIAutomationElement* anchor = grid_cell(grid, PROBE_ROW, COLS - 1);
+	LONG cold_reads = InterlockedCompareExchange(&cell_reads, 0, 0) - before;
+	const LONG cold_budget = (PROBE_ROW + 1) * COLS + MAX_READS_PER_HIT;
+	printf("cold Grid.GetItem(%d,%d): cell reads=%ld prefix budget=%ld\n",
+		PROBE_ROW, COLS - 1, cold_reads, cold_budget);
 	LONG max_reads = 0;
 	int all_same = 1;
 	for (int i = 0; i < WARM_LOOKUPS; i++) {
@@ -250,7 +260,18 @@ static int check_warmed_grid(IUIAutomation* client, IUIAutomationGridPattern* gr
 		PROBE_ROW, COLS - 1, WARM_LOOKUPS, all_same, max_reads, MAX_READS_PER_HIT);
 	all_same &= check_grid_anchor(anchor, PROBE_ROW, COLS - 1, L"Ordinary cell");
 	IUIAutomationElement_Release(anchor);
-	return all_same && max_reads <= MAX_READS_PER_HIT;
+
+	/* Extending a warm prefix by two rows must not rescan the preceding cells. */
+	before = InterlockedCompareExchange(&cell_reads, 0, 0);
+	IUIAutomationElement* next = grid_cell(grid, PROBE_ROW + ADVANCE_ROWS, COLS - 1);
+	LONG additional = InterlockedCompareExchange(&cell_reads, 0, 0) - before;
+	const LONG advance_budget = ADVANCE_ROWS * COLS + MAX_READS_PER_HIT;
+	printf("extend Grid.GetItem by %d rows: cell reads=%ld extension budget=%ld\n",
+		ADVANCE_ROWS, additional, advance_budget);
+	all_same &= check_grid_anchor(next, PROBE_ROW + ADVANCE_ROWS, COLS - 1, L"Ordinary cell");
+	IUIAutomationElement_Release(next);
+	return all_same && cold_reads > 0 && cold_reads <= cold_budget &&
+		max_reads <= MAX_READS_PER_HIT && additional <= advance_budget;
 }
 
 static int check_visible(IUIAutomationElement* anchor, const geometry_t* g, const char* label)
@@ -338,7 +359,7 @@ static DWORD WINAPI client_thread(void* user)
 	fixed &= check_offscreen(anchor, "scrolled-out anchor");
 	OK(SendMessageW(window, SCENE, HIDDEN_ANCHOR, (LPARAM)&g));
 	fixed &= check_offscreen(anchor, "hidden anchor with a visible covered column");
-	fixed &= check_warmed_grid(client, grid);
+	fixed &= check_grid_lookup_cost(window, client, grid);
 
 	OK(SendMessageW(window, SCENE, SWAP_PROVIDER, 0));
 	CHECK(FAILED(IUIAutomationGridPattern_GetItem(grid, 62, 0, &custom)) && !custom);
