@@ -801,6 +801,25 @@ static int doc_view_link_valid(xui_widget widget, const doc_view_link_data* link
         xuiInternalInputFocusAllowed(widget->pContext, widget);
 }
 
+#if XUI_ENABLE_SCROLL_VIEW
+static xui_widget doc_view_link_scroll_parent(xui_widget widget, xui_widget_type type)
+{
+    for (xui_widget host = xuiWidgetGetParent(widget); type && host; host = xuiWidgetGetParent(host)) {
+        if (xuiWidgetIsType(host, type)) return host;
+    }
+    return NULL;
+}
+#endif
+
+static int doc_view_link_defer_reveal(const doc_view_data* v)
+{
+#if XUI_ENABLE_SCROLL_VIEW
+    xui_widget_type type = xuiWidgetFindType(xuiWidgetGetContext(v->widget), "scrollview");
+    if (doc_view_link_scroll_parent(v->widget, type)) return 1;
+#endif
+    return v->desc.bAutoHeight;
+}
+
 static int doc_view_reveal_link(doc_view_link_data* links, const xui_doc_range_t* range,
     const doc_view_link_guard* guard)
 {
@@ -820,36 +839,44 @@ static int doc_view_reveal_link(doc_view_link_data* links, const xui_doc_range_t
     if (!v->desc.bAutoHeight && content.fW > 0 && content.fH > 0) {
         double x = fmin(rect.x, fmax(v->scroll_x, rect.x + rect.width + 1 - content.fW));
         double y = fmin(rect.y, fmax(v->scroll_y, rect.y + rect.height + 1 - content.fH));
-        if (x == v->scroll_x && y == v->scroll_y) return XUI_OK;
-        result = doc_view_scroll_offsets(v, x, y, &x, &y);
-        if (result != XUI_OK || !doc_view_link_valid(widget, links, guard)) return result;
-        return v->renderer == renderer ? doc_view_commit_scroll(v, x, y) : XUI_ERROR_INVALID_STATE;
+        if (x != v->scroll_x || y != v->scroll_y) {
+            result = doc_view_scroll_offsets(v, x, y, &x, &y);
+            if (result != XUI_OK || !doc_view_link_valid(widget, links, guard)) return result;
+            if (v->renderer != renderer) return XUI_ERROR_INVALID_STATE;
+            result = doc_view_commit_scroll(v, x, y);
+            if (result != XUI_OK || !doc_view_link_valid(widget, links, guard)) return result;
+        }
     }
 #if XUI_ENABLE_SCROLL_VIEW
-    if (v->desc.bAutoHeight && result == XUI_OK) {
-        xui_widget_type type = xuiWidgetFindType(xuiWidgetGetContext(widget), "scrollview");
-        for (xui_widget host = xuiWidgetGetParent(widget); type && host; host = xuiWidgetGetParent(host)) {
-            if (!xuiWidgetIsType(host, type)) continue;
-            xui_widget space = xuiScrollViewGetContentWidget(host), scan = widget;
-            xui_rect_t target = {content.fX + (float)(rect.x - v->scroll_x),
-                content.fY + (float)(rect.y - v->scroll_y), (float)rect.width, (float)rect.height};
-            while (scan && scan != space) {
-                xui_rect_t local = xuiWidgetGetRect(scan);
-                target.fX += local.fX; target.fY += local.fY;
-                scan = xuiWidgetGetParent(scan);
-            }
-            if (scan) {
-                xui_rect_t viewport = xuiScrollViewGetViewportRect(host);
-                target.fW = fminf(target.fW + 1, viewport.fW);
-                target.fH = fminf(target.fH + 1, viewport.fH);
-                result = xuiScrollViewEnsureRectVisible(host, target);
-                if (result != XUI_OK || !doc_view_link_valid(widget, links, guard))
-                    break;
-                if (v->renderer != renderer || !xuiInternalWidgetIsValid(host)) return XUI_ERROR_INVALID_STATE;
-                for (scan = xuiWidgetGetParent(widget); scan && scan != host;
-                    scan = xuiWidgetGetParent(scan)) {}
-                if (!scan) return XUI_ERROR_INVALID_STATE;
-            }
+    xui_widget_type type = xuiWidgetFindType(xuiWidgetGetContext(widget), "scrollview");
+    for (xui_widget host = doc_view_link_scroll_parent(widget, type); host;
+         host = doc_view_link_scroll_parent(host, type)) {
+        xui_widget space = xuiScrollViewGetContentWidget(host), scan = widget;
+        xui_rect_t target = {content.fX + (float)(rect.x - v->scroll_x),
+            content.fY + (float)(rect.y - v->scroll_y), (float)rect.width, (float)rect.height};
+        target = xuiInternalRectIntersect(target, content);
+        /* Resolve each outer target after the inner hosts have moved. Clips
+         * inside this host are fixed relative to its content and travel with it. */
+        while (scan && scan != space) {
+            xui_rect_t local = xuiWidgetGetRect(scan);
+            int overflow = xuiWidgetGetOverflow(scan);
+            if (overflow == XUI_OVERFLOW_HIDDEN || overflow == XUI_OVERFLOW_CLIP)
+                target = xuiInternalRectIntersect(target, (xui_rect_t){0, 0, local.fW, local.fH});
+            if (target.fW <= 0 || target.fH <= 0) return XUI_OK;
+            target.fX += local.fX; target.fY += local.fY;
+            scan = xuiWidgetGetParent(scan);
+        }
+        if (scan) {
+            xui_rect_t viewport = xuiScrollViewGetViewportRect(host);
+            if (viewport.fW <= 0 || viewport.fH <= 0) return XUI_OK;
+            target.fW = fminf(target.fW + 1, viewport.fW);
+            target.fH = fminf(target.fH + 1, viewport.fH);
+            result = xuiScrollViewEnsureRectVisible(host, target);
+            if (result != XUI_OK || !doc_view_link_valid(widget, links, guard)) return result;
+            if (v->renderer != renderer || !xuiInternalWidgetIsValid(host)) return XUI_ERROR_INVALID_STATE;
+            for (scan = xuiWidgetGetParent(widget); scan && scan != host;
+                scan = xuiWidgetGetParent(scan)) {}
+            if (!scan) return XUI_ERROR_INVALID_STATE;
         }
     }
 #endif
@@ -926,9 +953,8 @@ static int doc_view_focus_link(doc_view_link_data* links, int reverse, int enter
     if (!node) { doc_view_clear_link(v); return XUI_OK; }
     doc_view_link_resolve(snapshot, node, &target);
     doc_view_link_guard guard = {snapshot, widget, ++links->generation};
-    /* The ScrollView's focus bubble reveals the widget as a whole. Reveal
-     * the link after that pass when entering an auto-height document. */
-    int defer_reveal = entering && v->desc.bAutoHeight;
+    /* Reveal the link after a ScrollView's focus bubble reveals the whole widget. */
+    int defer_reveal = entering && doc_view_link_defer_reveal(v);
     if (!defer_reveal) result = doc_view_reveal_link(links, &target.range, &guard);
     if (result != XUI_OK || !doc_view_link_valid(widget, links, &guard)) return result;
     result = doc_view_publish_link(links, &target, defer_reveal);
@@ -985,7 +1011,7 @@ int doc_view_set_link_focus(doc_view_data* v, xui_doc_node_id id, uint64_t slot)
             return result == XUI_OK ? XUI_ERROR_INVALID_STATE : result;
         }
     }
-    return doc_view_publish_link(links, &target, entering && v->desc.bAutoHeight);
+    return doc_view_publish_link(links, &target, entering && doc_view_link_defer_reveal(v));
 }
 
 static int doc_view_update_links(xui_widget widget, float delta, void* user)
@@ -1822,7 +1848,7 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
             if (event->iType == XUI_EVENT_FOCUS && (explicit_entry || links->setting_focus || links->target.node)) {
                 /* Explicit focus already chose the link. Let the normal focus
                  * bubble run, then restore the link's reveal if it scrolled. */
-                links->reveal_pending = v->desc.bAutoHeight && links->target.node;
+                links->reveal_pending = links->target.node && doc_view_link_defer_reveal(v);
                 return XUI_OK;
             }
             if (enabled && event->iType == XUI_EVENT_FOCUS && !(event->iFlags & XUI_INTERNAL_EVENT_FOCUS_POINTER) &&

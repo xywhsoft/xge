@@ -463,8 +463,158 @@ static void test_editor(fixture* f, xui_document document)
 }
 #endif
 
+#if XUI_ENABLE_SCROLL_VIEW
+static xui_widget link_scroll_host(fixture* f, xui_widget parent, xui_rect_t rect, float height)
+{
+    xui_scroll_view_desc_t desc = {.iSize = sizeof(desc)};
+    xui_widget host;
+    REQUIRE(xuiScrollViewCreate(f->context, &host, &desc) == XUI_OK);
+    REQUIRE(xuiWidgetAddChild(parent, host) == XUI_OK);
+    REQUIRE(xuiWidgetSetRect(host, rect) == XUI_OK);
+    REQUIRE(xuiScrollViewSetContentSize(host, rect.fW - 20, height) == XUI_OK);
+    return host;
+}
+
+static int visible_link(fixture* f, xui_doc_node_id target)
+{
+    xui_rect_t world = xuiWidgetGetWorldRect(f->view);
+    xui_rect_t content = xuiWidgetGetContentRect(f->view);
+    /* The fixture links start their respective lines. Confirm an actual hand
+     * cursor and the correct node, not just a caret hit snapped from blank space. */
+    for (int y = 0; y < HEIGHT; y += 2) {
+        float local_y = y - world.fY;
+        if (local_y < content.fY || local_y >= content.fY + content.fH) continue;
+        for (int x = (int)(world.fX + content.fX) + 2; x < world.fX + content.fX + 32; x += 3) {
+            xui_doc_position_t hit = {0};
+            if (xuiQueryCursor(f->context, x, y) == XUI_CURSOR_HAND &&
+                xuiDocumentViewHitTest(f->view, x - world.fX, local_y, &hit) == XUI_OK &&
+                hit.iNodeId == target) return 1;
+        }
+    }
+    return 0;
+}
+
+static void nested_link_reveal(fixture* f, xui_document document)
+{
+    xui_doc_view_desc_t desc = {.iSize = sizeof(desc), .pDocument = document,
+        .onActivate = activate, .pUser = f};
+    xui_widget wrapper, next;
+    xui_doc_range_t selection = {0}, after = {0};
+    xui_document_snapshot snapshot;
+    int order;
+    float x, inner_start, outer_start, inner_far, outer_far, inner_back, outer_back;
+    static const char start[] = "[First](/first)\n\n";
+    static const char middle[] = "An intervening paragraph.\n\n";
+    char markdown[2048];
+    size_t used = sizeof(start) - 1;
+    memcpy(markdown, start, used);
+    for (int i = 0; i < 32; ++i) {
+        memcpy(markdown + used, middle, sizeof(middle) - 1);
+        used += sizeof(middle) - 1;
+    }
+    static const char finish[] = "[Last](/last)\n";
+    memcpy(markdown + used, finish, sizeof(finish) - 1);
+    REQUIRE(xuiDocumentLoadMarkdown(document, markdown, used + sizeof(finish) - 1) == XUI_OK);
+
+    scenario = "fixed view inside two ScrollView clips";
+    xui_widget previous = tab_neighbor(f, 1);
+    next = tab_neighbor(f, 3);
+    xui_widget outer = link_scroll_host(f, f->root, (xui_rect_t){20, 15, 260, 88}, 400);
+    xui_widget inner = link_scroll_host(f, xuiScrollViewGetContentWidget(outer),
+        (xui_rect_t){0, 150, 220, 125}, 300);
+    REQUIRE(xuiWidgetCreate(f->context, &wrapper) == XUI_OK);
+    REQUIRE(xuiWidgetSetLayoutType(wrapper, XUI_LAYOUT_MANUAL) == XUI_OK);
+    REQUIRE(xuiWidgetSetOverflow(wrapper, XUI_OVERFLOW_VISIBLE) == XUI_OK);
+    REQUIRE(xuiWidgetAddChild(xuiScrollViewGetContentWidget(inner), wrapper) == XUI_OK);
+    REQUIRE(xuiWidgetSetRect(wrapper, (xui_rect_t){0, 0, 190, 48}) == XUI_OK);
+    REQUIRE(xuiDocumentViewCreate(f->context, &desc, &f->view) == XUI_OK);
+    REQUIRE(xuiWidgetSetTabIndex(f->view, 2) == XUI_OK);
+    REQUIRE(xuiWidgetAddChild(wrapper, f->view) == XUI_OK);
+    REQUIRE(xuiWidgetSetRect(f->view, (xui_rect_t){0, 0, 190, 240}) == XUI_OK);
+    REQUIRE(xuiWidgetSetPadding(f->view, (xui_thickness_t){4, 8, 4, 8}) == XUI_OK);
+    REQUIRE(xuiLayout(f->context) == XUI_OK);
+    REQUIRE(xuiDocumentViewHitTest(f->view, 13, 16, &selection.tAnchor) == XUI_OK);
+    REQUIRE(xuiDocumentViewHitTest(f->view, 28, 16, &selection.tCaret) == XUI_OK);
+    REQUIRE(xuiDocumentViewSetSelection(f->view, &selection) == XUI_OK);
+    REQUIRE(xuiDocumentViewGetSelection(f->view, &selection) == XUI_OK);
+    REQUIRE(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
+    REQUIRE(xuiDocumentSnapshotComparePositions(snapshot, &selection.tAnchor, &selection.tCaret, &order) == XUI_OK && order < 0);
+
+    focus(f, previous);
+    key(f, VK_TAB, 0, 0, 0);
+    REQUIRE(xuiUpdate(f->context, .016f) == XUI_OK);
+    CHECK(xuiGetFocusWidget(f->context) == f->view);
+    link_enter(f, "/first", 0);
+    CHECK(visible_link(f, f->activated_node));
+    REQUIRE(xuiScrollViewGetOffset(inner, &x, &inner_start) == XUI_OK && x == 0);
+    REQUIRE(xuiScrollViewGetOffset(outer, &x, &outer_start) == XUI_OK && x == 0);
+
+    key(f, VK_TAB, 0, 0, 0);
+    CHECK(xuiGetFocusWidget(f->context) == f->view);
+    link_enter(f, "/last", 2);
+    int far_visible = visible_link(f, f->activated_node);
+    CHECK(far_visible);
+    double document_far = scroll(f).y;
+    CHECK(document_far > 400);
+    REQUIRE(xuiScrollViewGetOffset(inner, &x, &inner_far) == XUI_OK);
+    CHECK(inner_far > inner_start + 40 && x == 0);
+    REQUIRE(xuiScrollViewGetOffset(outer, &x, &outer_far) == XUI_OK);
+    CHECK(outer_far > outer_start + 12 && x == 0);
+    printf("Nested forward: document Y %.1f, inner Y %.1f -> %.1f, outer Y %.1f -> %.1f, visible %d\n",
+        document_far, inner_start, inner_far, outer_start, outer_far, far_visible);
+
+    key(f, VK_TAB, 0, VK_SHIFT, 0);
+    CHECK(xuiGetFocusWidget(f->context) == f->view);
+    link_enter(f, "/first", 0);
+    int back_visible = visible_link(f, f->activated_node);
+    CHECK(back_visible);
+    CHECK(scroll(f).y < 2);
+    REQUIRE(xuiScrollViewGetOffset(inner, &x, &inner_back) == XUI_OK);
+    REQUIRE(xuiScrollViewGetOffset(outer, &x, &outer_back) == XUI_OK);
+    CHECK(inner_back <= inner_start + 12 && outer_back <= outer_start + 12);
+    printf("Nested reverse: document Y %.1f, inner Y %.1f, outer Y %.1f, visible %d\n",
+        scroll(f).y, inner_back, outer_back, back_visible);
+
+    scenario = "an intervening fixed clip cannot be scrolled away";
+    REQUIRE(xuiWidgetSetOverflow(wrapper, XUI_OVERFLOW_CLIP) == XUI_OK);
+    REQUIRE(xuiLayout(f->context) == XUI_OK);
+    key(f, VK_TAB, 0, 0, 0);
+    link_enter(f, "/last", 0);
+    int clipped_visible = visible_link(f, f->activated_node);
+    double clipped_document = scroll(f).y;
+    CHECK(!clipped_visible);
+    CHECK(clipped_document > 400);
+    float clipped_inner, clipped_outer;
+    REQUIRE(xuiScrollViewGetOffset(inner, &x, &clipped_inner) == XUI_OK);
+    REQUIRE(xuiScrollViewGetOffset(outer, &x, &clipped_outer) == XUI_OK);
+    CHECK(clipped_inner == inner_back && clipped_outer == outer_back);
+    printf("Fixed clip: document Y %.1f, inner Y %.1f, outer Y %.1f, visible %d\n",
+        clipped_document, clipped_inner, clipped_outer, clipped_visible);
+    key(f, VK_TAB, 0, 0, 0);
+    CHECK(xuiGetFocusWidget(f->context) == next);
+
+    scenario = "reverse entry into the nested fixed view";
+    REQUIRE(xuiWidgetSetOverflow(wrapper, XUI_OVERFLOW_VISIBLE) == XUI_OK);
+    REQUIRE(xuiLayout(f->context) == XUI_OK);
+    key(f, VK_TAB, 0, VK_SHIFT, 0);
+    REQUIRE(xuiUpdate(f->context, .016f) == XUI_OK);
+    CHECK(xuiGetFocusWidget(f->context) == f->view);
+    link_enter(f, "/last", 0);
+    CHECK(visible_link(f, f->activated_node));
+    REQUIRE(xuiDocumentViewGetSelection(f->view, &after) == XUI_OK);
+    REQUIRE(xuiDocumentSnapshotComparePositions(snapshot, &selection.tAnchor, &after.tAnchor, &order) == XUI_OK);
+    CHECK(order == 0);
+    REQUIRE(xuiDocumentSnapshotComparePositions(snapshot, &selection.tCaret, &after.tCaret, &order) == XUI_OK);
+    CHECK(order == 0);
+    xuiDocumentSnapshotRelease(snapshot);
+}
+#endif
+
+typedef struct { const char* font; int nested; } keyboard_args;
+
 static int frame(void* arg)
 {
+    const keyboard_args* options = arg;
     fixture f = {.window = (HWND)xgePlatformNativeHandle()};
     xui_proxy_t proxy = xuiProxyXge();
     xui_doc_desc_t desc = {.iSize = sizeof(desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
@@ -480,7 +630,7 @@ static int frame(void* arg)
     original_stroke = proxy.drawRectStroke;
     proxy.drawRectStroke = record_stroke;
     REQUIRE(xuiSetProxy(f.context, &proxy) == XUI_OK);
-    REQUIRE(proxy.fontLoadFile(&proxy, &font, arg, 16, 0) == XUI_OK);
+    REQUIRE(proxy.fontLoadFile(&proxy, &font, options->font, 16, 0) == XUI_OK);
     REQUIRE(xuiSetDefaultFont(f.context, font) == XUI_OK);
     REQUIRE(xuiSetViewportSize(f.context, WIDTH, HEIGHT) == XUI_OK);
     REQUIRE(xuiWidgetCreate(f.context, &f.root) == XUI_OK);
@@ -489,6 +639,14 @@ static int frame(void* arg)
     REQUIRE(xuiWidgetSetRect(f.root, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
     REQUIRE(xuiWidgetSetEventCallback(f.root, parent_event, &f) == XUI_OK);
     REQUIRE(xuiDocumentCreate(&desc, &document) == XUI_OK);
+    if (options->nested) {
+#if XUI_ENABLE_SCROLL_VIEW
+        nested_link_reveal(&f, document);
+        goto cleanup;
+#else
+        REQUIRE(0 && "nested link reveal requires ScrollView");
+#endif
+    }
     for (int i = 0; i < ROWS; ++i) {
         int n = snprintf(data + used, sizeof(data) - used, "Paragraph %d%s\n\n", i,
             i % 5 ? " short" : " with words that wrap around the viewport and make this paragraph more than one rendered row long");
@@ -533,6 +691,9 @@ static int frame(void* arg)
 #endif
     test_links(&f, &proxy);
 
+#if XUI_ENABLE_SCROLL_VIEW
+cleanup:
+#endif
     xuiDestroy(f.context);
     xuiDocumentRelease(document);
     proxy.fontDestroy(&proxy, font);
@@ -546,12 +707,13 @@ int main(int argc, char** argv)
         .iHeight = HEIGHT, .iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
     char desktop_name[64];
     HDESK original = GetThreadDesktop(GetCurrentThreadId());
-    REQUIRE(argc == 2);
+    REQUIRE(argc == 2 || (argc == 3 && !strcmp(argv[2], "--nested-link-reveal")));
+    keyboard_args options = {argv[1], argc == 3};
     snprintf(desktop_name, sizeof(desktop_name), "XUI-DocumentView-Keyboard-%lu", GetCurrentProcessId());
     HDESK desktop = CreateDesktopA(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
     REQUIRE(desktop && SetThreadDesktop(desktop));
     REQUIRE(xgeInit(&desc) == XGE_OK);
-    REQUIRE(xgeRun(frame, argv[1]) == XGE_OK);
+    REQUIRE(xgeRun(frame, &options) == XGE_OK);
     xgeUnit();
     (void)SetThreadDesktop(original);
     (void)CloseDesktop(desktop);
