@@ -10837,9 +10837,10 @@ XUI_API int xuiTerminalGetColors(xui_widget pWidget, uint32_t* pBackground, uint
 XUI_API int xuiTerminalSetLigaturesEnabled(xui_widget pWidget, int bEnabled);
 /* 读取连字开关。 */
 XUI_API int xuiTerminalGetLigaturesEnabled(xui_widget pWidget);
-/* 按当前尺寸重算行列数（触发 resize 回调）。 */
+/* 按当前尺寸重算行列数（应用后触发 resize 回调）。 */
 XUI_API int xuiTerminalFit(xui_widget pWidget);
-/* 直接设置行列数。 */
+/* 设置行列数。ConPTY 有待处理输出时，由后续更新排空旧尺寸的输出后应用；
+ * 查询在应用前仍返回旧行列数，期间重复请求以最后一次为准。 */
 XUI_API int xuiTerminalResize(xui_widget pWidget, int iColumns, int iRows);
 /* 读取列数。 */
 XUI_API int xuiTerminalGetColumns(xui_widget pWidget);

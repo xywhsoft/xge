@@ -93,6 +93,16 @@ struct xui_terminal_session_t {
 #endif
 };
 
+static bool __xuiTerminalSessionIsConpty(const xui_terminal_session_t* pSession)
+{
+#if defined(_WIN32) || defined(_WIN64)
+	return pSession != NULL && pSession->hPseudoConsole != NULL;
+#else
+	(void)pSession;
+	return false;
+#endif
+}
+
 static xge_data_lifetime_t* __xuiTerminalSessionRoot(xui_terminal_session_t* session)
 {
 	return session && session->bManaged ? (xge_data_lifetime_t*)(session + 1) : NULL;
@@ -358,6 +368,8 @@ typedef struct xui_terminal_data_t {
 	int iQueueCapacity;
 	int iQueuePeak;
 	int iParseBudget;
+	int iPendingResizeColumns;
+	int iPendingResizeRows;
 	uint64_t iOutputBytesReceived;
 	uint64_t iOutputBytesParsed;
 	int iChangeCount;
@@ -449,6 +461,7 @@ static int __xuiTerminalEmitSelectionChange(xui_widget pWidget, xui_terminal_dat
 static int __xuiTerminalSendInput(xui_widget pWidget, xui_terminal_data_t* pData,
 	const uint8_t* pBytes, int iSize, bool bFollowTail);
 static int __xuiTerminalSessionPollWithLimit(xui_terminal_session_t* pSession, int iReadLimit);
+static int __xuiTerminalApplyResize(xui_widget pWidget, xui_terminal_data_t* pData, int iColumns, int iRows);
 static int __xuiTerminalEmitInput(xui_widget pWidget, xui_terminal_data_t* pData, const uint8_t* pBytes, int iSize);
 static void __xuiTerminalInsertCharacters(xui_terminal_data_t* pData, int iCount);
 static int __xuiTerminalOpenFindWindow(xui_widget pTerminal, xui_terminal_data_t* pData);
@@ -2144,7 +2157,8 @@ static int __xuiTerminalResizeBuffers(xui_terminal_data_t* pData, int iColumns, 
 		}
 		iRet = __xuiTerminalRebuildHistoryView(pData);
 		if ( pRowMap != NULL && iRet != XUI_OK ) pRowMap->bExact = false;
-		iRestoreRows = (iRows > tReflow.iRows - iDropRows) ?
+		/* ConPTY repaints from its live viewport; host history must stay outside it. */
+		iRestoreRows = (!__xuiTerminalSessionIsConpty(pData->pSession) && iRows > tReflow.iRows - iDropRows) ?
 			__xuiTerminalMin(iRows - (tReflow.iRows - iDropRows), pData->iScrollbackCount) : 0;
 		for ( y = iRestoreRows - 1; y >= 0; y-- ) {
 			pData->pMainWrapped[y] = (uint8_t)__xuiTerminalPopScrollbackRow(pData,
@@ -7035,6 +7049,21 @@ render_done:
 	return XUI_OK;
 }
 
+static bool __xuiTerminalConptyResizeBlocked(const xui_terminal_data_t* pData)
+{
+#if defined(_WIN32) || defined(_WIN64)
+	if ( __xuiTerminalSessionIsConpty(pData->pSession) ) {
+		DWORD iAvailable = 0;
+		return pData->bProcessingQueue || pData->iQueueSize > 0 ||
+			(pData->pSession->hOutputRead != NULL &&
+			 PeekNamedPipe(pData->pSession->hOutputRead, NULL, 0, NULL, &iAvailable, NULL) && iAvailable > 0);
+	}
+#else
+	(void)pData;
+#endif
+	return false;
+}
+
 static int __xuiTerminalUpdate(xui_widget pWidget, float fDelta, void* pUser)
 {
 	xui_terminal_data_t* pData;
@@ -7054,6 +7083,13 @@ static int __xuiTerminalUpdate(xui_widget pWidget, float fDelta, void* pUser)
 	if ( pData->iQueueSize > 0 ) __xuiTerminalClearHoverLinkData(pData);
 	iRet = __xuiTerminalProcessQueue(pWidget, pData, pData->iParseBudget);
 	if ( iRet != XUI_OK || !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;
+	if ( pData->iPendingResizeColumns && !__xuiTerminalConptyResizeBlocked(pData) ) {
+		const int iColumns = pData->iPendingResizeColumns, iRows = pData->iPendingResizeRows;
+		pData->iPendingResizeColumns = 0;
+		pData->iPendingResizeRows = 0;
+		iRet = __xuiTerminalApplyResize(pWidget, pData, iColumns, iRows);
+		if ( iRet != XUI_OK || !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;
+	}
 	if ( fDelta > 0.0f && pData->bSelectionDragOutside && pData->bSelecting && !pData->bSelectingWord &&
 	     __xuiTerminalCanInteract(pWidget) &&
 	     xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pData->iActivePointerId, pData->iActivePointerType) == pWidget ) {
@@ -7705,6 +7741,20 @@ static int __xuiTerminalApplyResize(xui_widget pWidget, xui_terminal_data_t* pDa
 	return iRet;
 }
 
+static int __xuiTerminalRequestResize(xui_widget pWidget, xui_terminal_data_t* pData, int iColumns, int iRows)
+{
+	if ( iColumns <= 0 || iRows <= 0 || iColumns > 1000 || iRows > 1000 ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( (pData->iColumns != iColumns || pData->iRows != iRows) && __xuiTerminalConptyResizeBlocked(pData) ) {
+		/* Keep already available old-size VT input in order without exceeding the frame budget. */
+		pData->iPendingResizeColumns = iColumns;
+		pData->iPendingResizeRows = iRows;
+		return XUI_OK;
+	}
+	pData->iPendingResizeColumns = 0;
+	pData->iPendingResizeRows = 0;
+	return __xuiTerminalApplyResize(pWidget, pData, iColumns, iRows);
+}
+
 XUI_API int xuiTerminalFit(xui_widget pWidget)
 {
 	xui_terminal_data_t* pData = __xuiTerminalGetData(pWidget);
@@ -7735,11 +7785,13 @@ XUI_API int xuiTerminalFit(xui_widget pWidget)
 	iColumns = (fColumns <= 1.0) ? 1 : ((fColumns >= 1000.0) ? 1000 : (int)fColumns);
 	iRows = (fRows <= 1.0) ? 1 : ((fRows >= 1000.0) ? 1000 : (int)fRows);
 	if ( iColumns == pData->iColumns && iRows == pData->iRows ) {
+		pData->iPendingResizeColumns = 0;
+		pData->iPendingResizeRows = 0;
 		__xuiTerminalSyncScrollModel(pWidget, pData);
 		xuiInternalOperationLeave(pContext);
 		return XUI_OK;
 	}
-	iRet = __xuiTerminalApplyResize(pWidget, pData, iColumns, iRows);
+	iRet = __xuiTerminalRequestResize(pWidget, pData, iColumns, iRows);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
@@ -7753,7 +7805,7 @@ XUI_API int xuiTerminalResize(xui_widget pWidget, int iColumns, int iRows)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiTerminalApplyResize(pWidget, pData, iColumns, iRows);
+	iRet = __xuiTerminalRequestResize(pWidget, pData, iColumns, iRows);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }

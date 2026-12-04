@@ -17,6 +17,11 @@ static const struct {
 } resize_steps[] = {{COLS, ROWS + 2, 'h'}, {COLS - 4, ROWS + 2, 'w'}};
 enum { RESIZES = sizeof(resize_steps) / sizeof(resize_steps[0]) };
 
+typedef struct resize_case_t {
+	int rows_per_burst;
+	int coalesce;
+} resize_case_t;
+
 /* Exercise the existing queue without moving the child application's cursor. */
 static const char local_bytes[117];
 static const char manual_line[] = "R149:MANUAL abcdefghijklmnopqrstuvwxyz";
@@ -129,14 +134,22 @@ static const char* after_line(const char* from, const char* line)
 	return *match == '\n' ? match + 1 : NULL;
 }
 
-static int check_resize(xui_context context, xui_widget terminal, xui_terminal_session_t* session, int rows_per_burst)
+static int same_queue(xui_terminal_stats_t first, xui_terminal_stats_t second)
+{
+	return first.iQueuedBytes == second.iQueuedBytes && first.iOutputBytesReceived == second.iOutputBytesReceived &&
+		first.iOutputBytesParsed == second.iOutputBytesParsed;
+}
+
+static int check_resize(xui_context context, xui_widget terminal, xui_terminal_session_t* session, const resize_case_t* test)
 {
 	xui_terminal_stats_t before, now, resized;
 	uint64_t max_read = 0, max_parsed = 0;
-	int step = 0, active = 0, running;
+	int step = 0, active = 0, running, waiting = 0, deferred = 0;
+	int old_columns = 0, old_rows = 0;
 	char line[64], latest[64];
 	const char* pos;
 	const char end[] = "R152:RESIZE-END";
+	const int rows_per_burst = test->rows_per_burst;
 	const int lines = (RESIZES + 1) * rows_per_burst;
 	ULONGLONG deadline = GetTickCount64() + TIMEOUT_MS;
 
@@ -155,22 +168,36 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 		REQUIRE(snapshot(terminal));
 		running = xuiTerminalSessionIsRunning(session);
 		REQUIRE(running >= 0);
-		if (step < RESIZES) {
+		if (step < RESIZES && !waiting) {
 			format_line(line, sizeof(line), step * rows_per_burst);
 			if (after_line(screen, line)) {
 				/* Resize after the first row but before the rest of this burst is drained. */
 				format_line(latest, sizeof(latest), (step + 1) * rows_per_burst - 1);
 				REQUIRE(received && running && !strstr(screen, latest));
+				if (test->coalesce && !step) {
+					/* This request must never become the child-visible size. */
+					REQUIRE(OK(xuiTerminalResize(terminal, resize_steps[step].cols - 1, resize_steps[step].rows + 1)) &&
+						OK(xuiTerminalGetStats(terminal, &resized)));
+					REQUIRE(resized.iColumns == now.iColumns && resized.iRows == now.iRows && same_queue(now, resized));
+				}
 				REQUIRE(OK(xuiTerminalResize(terminal, resize_steps[step].cols, resize_steps[step].rows)) &&
 					OK(xuiTerminalGetStats(terminal, &resized)));
-				REQUIRE(resized.iColumns == resize_steps[step].cols && resized.iRows == resize_steps[step].rows &&
-					resized.iQueuedBytes == now.iQueuedBytes && resized.iOutputBytesReceived == now.iOutputBytesReceived &&
-					resized.iOutputBytesParsed == now.iOutputBytesParsed);
-				printf("resize: %dx%d -> %dx%d, at row %d of %d, no synchronous read or parse\n",
-					now.iColumns, now.iRows, resized.iColumns, resized.iRows, step * rows_per_burst, lines);
-				REQUIRE(OK(xuiTerminalSessionWrite(session, &resize_steps[step].ack, 1)));
-				++step;
+				REQUIRE(same_queue(now, resized));
+				old_columns = now.iColumns;
+				old_rows = now.iRows;
+				now = resized;
+				waiting = 1;
+				if (now.iColumns == old_columns && now.iRows == old_rows) ++deferred;
 			}
+		}
+		if (waiting && now.iColumns == resize_steps[step].cols && now.iRows == resize_steps[step].rows) {
+			printf("resize: %dx%d -> %dx%d, requested at row %d of %d, no synchronous read or parse\n",
+				old_columns, old_rows, now.iColumns, now.iRows, step * rows_per_burst, lines);
+			REQUIRE(OK(xuiTerminalSessionWrite(session, &resize_steps[step].ack, 1)));
+			++step;
+			waiting = 0;
+		} else if (waiting) {
+			REQUIRE(now.iColumns == old_columns && now.iRows == old_rows);
 		}
 		before = now;
 		if (!running && after_line(screen, end)) break;
@@ -186,8 +213,9 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 		pos = after_line(pos, line);
 	}
 	REQUIRE(pos && !strncmp(pos, end, strlen(end)));
-	printf("resize: ordered rows=%d/%d, active=%d, max read=%" PRIu64 " max parsed=%" PRIu64
-		" B/update (budget=%d)\n", lines, lines, active, max_read, max_parsed, BUDGET);
+	if (rows_per_burst == SCROLL_RESIZE_ROWS) REQUIRE(deferred > 0);
+	printf("resize: ordered rows=%d/%d, active=%d, deferred=%d, max read=%" PRIu64 " max parsed=%" PRIu64
+		" B/update (budget=%d)\n", lines, lines, active, deferred, max_read, max_parsed, BUDGET);
 	return 0;
 done:
 	fprintf(stderr, "resize: step=%d, active=%d, screen=[%s]\n", step, active, screen);
@@ -221,7 +249,7 @@ static int frame(void* user)
 		.fCellHeight = CELL_H, .fPadding = PAD};
 	const xui_terminal_process_desc_t process = {.iSize = sizeof(process), .iFlags = XUI_TERMINAL_PROCESS_CONPTY,
 		.iColumns = COLS, .iRows = ROWS, .sCommandLine = command};
-	const int resize_rows = user ? *(const int*)user : 0;
+	const resize_case_t* resize = user;
 
 	REQUIRE(window && IsWindowUnicode(window));
 	SetFocus(window);
@@ -236,13 +264,13 @@ static int frame(void* user)
 	REQUIRE(xuiGetFocusWidget(context) == terminal && xuiTerminalGetParseBudget(terminal) == BUDGET);
 	DWORD length = GetModuleFileNameA(NULL, path, MAX_PATH);
 	REQUIRE(length > 0 && length < MAX_PATH);
-	const char* child_mode = !resize_rows ? "--child" :
-		resize_rows == SCROLL_RESIZE_ROWS ? "--resize-scroll-child" : "--resize-child";
+	const char* child_mode = !resize->rows_per_burst ? "--child" :
+		resize->rows_per_burst == SCROLL_RESIZE_ROWS ? "--resize-scroll-child" : "--resize-child";
 	snprintf(command, sizeof(command), "\"%s\" %s", path, child_mode);
 	REQUIRE((session = xuiTerminalCreateProcessSession(&process)) != NULL &&
 		OK(xuiTerminalAttachSession(terminal, session)));
-	if (resize_rows) {
-		result = check_resize(context, terminal, session, resize_rows);
+	if (resize->rows_per_burst) {
+		result = check_resize(context, terminal, session, resize);
 		goto done;
 	}
 	deadline = GetTickCount64() + TIMEOUT_MS;
@@ -352,10 +380,11 @@ int main(int argc, char** argv)
 	if (argc == 2 && strcmp(argv[1], "--child") == 0) return child();
 	if (argc == 2 && strcmp(argv[1], "--resize-child") == 0) return resize_child(RESIZE_ROWS);
 	if (argc == 2 && strcmp(argv[1], "--resize-scroll-child") == 0) return resize_child(SCROLL_RESIZE_ROWS);
-	int resize_rows = 0;
-	if (argc == 2 && strcmp(argv[1], "--resize") == 0) resize_rows = RESIZE_ROWS;
-	/* Opt-in diagnostic: this burst crosses the old viewport's scroll boundary. */
-	if (argc == 2 && strcmp(argv[1], "--resize-scroll") == 0) resize_rows = SCROLL_RESIZE_ROWS;
+	resize_case_t resize = {0};
+	if (argc == 2 && strcmp(argv[1], "--resize") == 0) resize.rows_per_burst = RESIZE_ROWS;
+	/* Cover a burst that crosses the old viewport's scroll boundary. */
+	if (argc == 2 && strcmp(argv[1], "--resize-scroll") == 0) resize.rows_per_burst = SCROLL_RESIZE_ROWS;
+	if (argc == 2 && strcmp(argv[1], "--resize-coalesce") == 0) resize = (resize_case_t){SCROLL_RESIZE_ROWS, 1};
 
 	WCHAR name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
@@ -370,7 +399,7 @@ int main(int argc, char** argv)
 		.iFlags = XGE_INIT_OFFSCREEN, .iRunMode = XGE_RUN_GAME_LOOP};
 	int status = xgeInit(&desc);
 	if (status == XGE_OK) {
-		status = xgeRun(frame, resize_rows ? &resize_rows : NULL);
+		status = xgeRun(frame, &resize);
 		xgeUnit();
 	}
 	SetThreadDesktop(original);
