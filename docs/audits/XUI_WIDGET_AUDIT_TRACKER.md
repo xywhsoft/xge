@@ -9,6 +9,8 @@
 
 测试列为 `tests/xui/build_<名称>_test.bat` 的 `<名称>`。每个 `XUI_ENABLE_` 宏的后缀对应一行，基础控件单列为 `WIDGET`。
 
+最新专项：[第 151 批合并刷新及文本交互](XUI_WIDGET_AUDIT_2026-11-30.md#第一百五十一批合并刷新及文本交互)，覆盖 TableView、TextEdit、CodeEdit 与 Terminal；专项通过不等于控件结案。
+
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
 | `WIDGET` | [验收](XUI_WIDGET_AUDIT_2026-11-30.md#第一百四十九批控件输入错误与状态边界) | `widget`, `input --layout-pointer` (命中测试中的布局与嵌套取消), `state_event`, `callback_lifetime`, `drag_drop`, `cache_transition`, `render_schedule`, `run_control_pointer_chord_test.ps1 -Win32`, `xui_inventory_grid_win32_context_test` (共享菜单键优先级、重复和回调换焦)，[Win32 原生节点入口](../../tests/xui/build_native_accessibility_win32_descendants_test.bat)（缓存退役与分配拒绝）；进程外屏幕点覆盖匿名内部件、重叠分支 Z 序和裁剪跳过预算。；[Tab 顺序、作用域及大树常量存储](../../tests/xui/build_widget_tab_order_test.bat)，`--bench` 覆盖逆序 2,048／8,192 个停靠点及暖态一字节配额；[`check_xui_lifetime.py --tests owned_widget`](../../tools/test/check_xui_lifetime.py) 覆盖 Enter／Esc 错误原样传播、缓存和更新帧的不同错误通道、六个拥有型回调、释放和 OOM；Windows O0／O2 与 Linux ASan／UBSan O0／O2 验证 |
