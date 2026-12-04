@@ -988,9 +988,9 @@ static int __xuiPropertyGridAccessibleFocus(xui_widget pView, uint64_t* pNodeId,
 	xui_property_grid_data_t* pData = pUser;
 	int iRet = pData->onTableAccessibleFocus(pView, pNodeId, pData->pTableAccessibleUser);
 	if ( iRet == XUI_OK && *pNodeId >= 2 ) {
-		uint64_t iCell = *pNodeId - 2u;
-		*pNodeId = iCell < 2u * (uint64_t)pData->iVisibleCount ?
-			__xuiPropertyGridAccessibleCellId(pData, (int)(iCell / 2u), (int)(iCell % 2u)) : 1;
+		int iIndex = xuiInternalTableViewAccessibleIndexFromId(pView, *pNodeId);
+		*pNodeId = iIndex > 0 && iIndex <= 2 * pData->iVisibleCount ?
+			__xuiPropertyGridAccessibleCellId(pData, (iIndex - 1) / 2, (iIndex - 1) % 2) : 1;
 	}
 	return iRet;
 }
@@ -1016,7 +1016,8 @@ static int __xuiPropertyGridAccessibleAction(xui_widget pView, uint64_t iNodeId,
 			return xuiPropertyGridSetCategoryExpanded(pData->pWidget, iCategory,
 				iAction == XUI_ACCESSIBLE_ACTION_EXPAND);
 		}
-		iNodeId = 2u + 2u * (uint64_t)iRow + iCell % 2u;
+		iNodeId = xuiInternalTableViewAccessibleCellId(pView, iRow, (int)(iCell % 2u));
+		if ( !iNodeId ) return XUI_ERROR_NOT_FOUND;
 	}
 	return pData->onTableAccessibleAction(pView, iNodeId, iAction, pPayload, pData->pTableAccessibleUser);
 }

@@ -956,7 +956,7 @@ static int run_client(HWND window)
 	HR(IUIAutomationInvokePattern_Invoke(invoke));
 	LRESULT selected_property = SendMessageW(window, STATE, SELECTED, 0);
 	printf("retained Invoke after row move: selected property=%lld (target=1)\n", (long long)selected_property);
-	CHECK(selected_property == 1);
+	CHECK(selected_property == 1 && SendMessageW(window, STATE, CALLS, 0) == calls_before_warm + 1);
 	IUIAutomationElement* moved_category = cell(grid, 1, 0);
 	HR(IUIAutomation_CompareElements(automation, category, moved_category, &same));
 	CHECK(same);

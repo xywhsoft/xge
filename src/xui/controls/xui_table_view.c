@@ -2187,6 +2187,19 @@ static int __xuiTableViewAccessibleIndexFromId(const xui_table_view_data_t* pDat
 	return (int)(iLocalId - 1u);
 }
 
+int xuiInternalTableViewAccessibleIndexFromId(xui_widget pWidget, uint64_t iId)
+{
+	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
+	return pData ? __xuiTableViewAccessibleIndexFromId(pData, iId) : -1;
+}
+
+uint64_t xuiInternalTableViewAccessibleCellId(xui_widget pWidget, int iRow, int iColumn)
+{
+	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
+	return pData ? __xuiTableViewAccessibleCellId(pData,
+		__xuiTableViewAccessibleCellIndex(pData, iRow, iColumn)) : 0;
+}
+
 #if defined(_WIN32)
 static void __xuiTableViewRetireAccessibleEpoch(xui_widget pWidget, uint32_t iEpoch)
 {

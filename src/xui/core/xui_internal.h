@@ -61,6 +61,9 @@ int xuiInternalTextEditCreatePart(xui_widget pOwner,xui_widget* ppWidget,const x
 int xuiInternalButtonCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_button_desc_t* pDesc);
 int xuiInternalTableViewCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_table_view_desc_t* pDesc);
 int xuiInternalTableViewGetRowCountChecked(xui_widget pWidget);
+/* Translate built-in IDs for wrappers of TableView's provider, even when it is not installed. */
+int xuiInternalTableViewAccessibleIndexFromId(xui_widget pWidget, uint64_t iId);
+uint64_t xuiInternalTableViewAccessibleCellId(xui_widget pWidget, int iRow, int iColumn);
 int xuiInternalTableGridCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_table_grid_desc_t* pDesc);
 int xuiInternalTableColumnsExpand(xui_table_view_column_t* pOutput, const xui_table_column_desc_t* pColumns, int iCount);
 int xuiInternalLabelCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_label_desc_t* pDesc);
