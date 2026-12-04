@@ -1146,6 +1146,8 @@ static int __xuiFileDialogBuildEntries(xui_file_dialog pDialog, const char* sDir
 		}
 		if ( iNext == XDIR_NEXT_ERROR && iRet == XUI_OK ) iRet = XUI_ERROR_BACKEND_FAILED;
 		if ( !xrtDirClose(tDir) && iRet == XUI_OK ) iRet = XUI_ERROR_BACKEND_FAILED;
+		/* An open iterator can finish after a rename. Do not publish rows for a vanished path. */
+		if ( iRet == XUI_OK && !xrtDirExists((str)sDir) ) iRet = XUI_ERROR_FILE_NOT_FOUND;
 		if ( iRet != XUI_OK ) goto cleanup;
 	}
 	iRet = __xuiFileDialogSortEntries(pEntries);

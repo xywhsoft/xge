@@ -33,7 +33,7 @@ typedef struct result_t {
 
 static int checks, failures, setup_failure, ran;
 static int test_inaccessible, test_inaccessible_row, test_directory_scroll, test_toolbar_failure, test_places_failure;
-static int test_selected_folder_failure;
+static int test_selected_folder_failure, test_active_rename;
 
 #define OK(expr) ((expr) == XUI_OK)
 #define CHECK(expr) (++checks, (expr) ? 1 : (++failures, fprintf(stderr, "line %d: %s\n", __LINE__, #expr), 0))
@@ -467,6 +467,125 @@ static int invoke_navigation(const fixture_t* f, LPARAM pos, UINT key)
 	return status == XUI_OK ? xuiDispatchPendingEvents(f->context) : status;
 }
 
+static _Thread_local struct {
+	DWORD rename_error, terminal_error;
+	HANDLE handle;
+	int armed, moved;
+} active_rename;
+
+static BOOL WINAPI rename_during_find(HANDLE handle, LPWIN32_FIND_DATAW data)
+{
+	BOOL found = FindNextFileW(handle, data);
+	DWORD error = GetLastError();
+	if (active_rename.armed) {
+		if (!active_rename.handle && found && !wcscmp(data->cFileName, L"" REPLACEMENT)) {
+			active_rename.handle = handle;
+			active_rename.moved = !!MoveFileExW(L"" CHILD, L"" MOVED, 0);
+			if (!active_rename.moved) active_rename.rename_error = GetLastError();
+		} else if (active_rename.handle == handle && !found) {
+			active_rename.terminal_error = error;
+		}
+	}
+	SetLastError(error);
+	return found;
+}
+
+/* Intercept only the SDK's FindNextFileW import; the find and rename are both real. */
+static ULONG_PTR* find_next_import(void)
+{
+	BYTE* base = (BYTE*)GetModuleHandleW(L"xge.dll");
+	const IMAGE_DOS_HEADER* dos = (const IMAGE_DOS_HEADER*)base;
+	if (!dos || dos->e_magic != IMAGE_DOS_SIGNATURE) return NULL;
+	const IMAGE_NT_HEADERS* pe = (const IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
+	if (pe->Signature != IMAGE_NT_SIGNATURE) return NULL;
+	DWORD imports = pe->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+	if (!imports) return NULL;
+	const IMAGE_IMPORT_DESCRIPTOR* dll = (const IMAGE_IMPORT_DESCRIPTOR*)(base + imports);
+	for (; dll->Name; ++dll) {
+		if (!dll->OriginalFirstThunk || !dll->FirstThunk) continue;
+		const IMAGE_THUNK_DATA* name = (const IMAGE_THUNK_DATA*)(base + dll->OriginalFirstThunk);
+		IMAGE_THUNK_DATA* slot = (IMAGE_THUNK_DATA*)(base + dll->FirstThunk);
+		for (; name->u1.AddressOfData; ++name, ++slot) {
+			if (IMAGE_SNAP_BY_ORDINAL(name->u1.Ordinal)) continue;
+			const IMAGE_IMPORT_BY_NAME* entry = (const IMAGE_IMPORT_BY_NAME*)(base + name->u1.AddressOfData);
+			if (!strcmp((const char*)entry->Name, "FindNextFileW")) return &slot->u1.Function;
+		}
+	}
+	return NULL;
+}
+
+static int set_find_next_import(ULONG_PTR* slot, ULONG_PTR value)
+{
+	DWORD protection, ignored;
+	if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &protection)) return 0;
+	InterlockedExchangePointer((PVOID volatile*)slot, (PVOID)value);
+	return !!VirtualProtect(slot, sizeof(*slot), protection, &ignored);
+}
+
+static void active_directory_rename(const fixture_t* f, int navigate)
+{
+	xui_file_dialog dialog = NULL;
+	result_t log = {0};
+	ULONG_PTR* slot = NULL;
+	ULONG_PTR original = 0;
+	int owns_old = 0, owns_new = 0;
+	const char* start = navigate ? FIXTURE : CHILD;
+	const char* initial_row = navigate ? "child" : OLD_NAME;
+	const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = start,
+		.sFileName = DRAFT, .sFilter = "Text|*.txt", .onResult = on_result, .pResultUser = &log};
+	memset(&active_rename, 0, sizeof(active_rename));
+	REQUIRE((owns_old = create_empty_file(CHILD "\\" OLD_NAME)));
+	REQUIRE(OK(xuiSaveFileDialog(f->context, &dialog, &desc)) && OK(xuiLayout(f->context)));
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	xui_widget address = xuiFileDialogGetPathInputWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	xui_widget button = xuiFileDialogGetRefreshButtonWidget(dialog);
+	xui_rect_t rect = xuiWidgetGetWorldRect(button);
+	int x = (int)(rect.fX + rect.fW / 2), y = (int)(rect.fY + rect.fH / 2);
+	LPARAM pos = MAKELPARAM(x, y);
+	REQUIRE(xuiFileDialogGetEntryCount(dialog) == 1 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), initial_row));
+	REQUIRE(OK(xuiFileDialogSelectIndex(dialog, 0)) && xuiListViewGetSelected(list) == 0);
+	REQUIRE(OK(xuiInputSetText(name, DRAFT)) && xuiHitTest(f->context, x, y, 0) == button);
+	REQUIRE((owns_new = create_empty_file(CHILD "\\" REPLACEMENT)));
+	REQUIRE((slot = find_next_import()) != NULL);
+	original = *slot;
+	REQUIRE(set_find_next_import(slot, (ULONG_PTR)rename_during_find));
+	active_rename.armed = 1;
+	int status = navigate ? xuiFileDialogSetDirectory(dialog, CHILD) : invoke_navigation(f, pos, 0);
+	active_rename.armed = 0;
+	REQUIRE(set_find_next_import(slot, original));
+	original = 0;
+	int runtime_error = xrtGetError() != NULL;
+	xrtClearError();
+	int tip = visible_folder_tip(f, CHILD);
+	printf("Active rename %s: moved=%d rename_error=%lu find_end=%lu status=%d rows=%d tip=%d\n",
+		navigate ? "SetDirectory" : "Refresh", active_rename.moved, active_rename.rename_error,
+		active_rename.terminal_error, status, xuiFileDialogGetEntryCount(dialog), tip);
+	REQUIRE(active_rename.moved && active_rename.terminal_error == ERROR_NO_MORE_FILES);
+	CHECK(GetFileAttributesA(CHILD) == INVALID_FILE_ATTRIBUTES && GetFileAttributesA(MOVED) != INVALID_FILE_ATTRIBUTES);
+	CHECK(status == (navigate ? XUI_ERROR_FILE_NOT_FOUND : XUI_OK) && !runtime_error);
+	CHECK(tip == !navigate);
+	CHECK(pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), start) &&
+		!strcmp(xuiInputGetText(address), start));
+	CHECK(xuiFileDialogGetEntryCount(dialog) == 1 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), initial_row));
+	CHECK(xuiListViewGetSelected(list) == 0 && !strcmp(xuiInputGetText(name), DRAFT));
+
+	REQUIRE(MoveFileExA(MOVED, CHILD, 0));
+	active_rename.moved = 0;
+	int retry = navigate ? xuiFileDialogSetDirectory(dialog, CHILD) : invoke_navigation(f, pos, 0);
+	CHECK(retry == XUI_OK && pending(dialog, &log) && !visible_folder_tip(f, NULL) &&
+		!strcmp(xuiFileDialogGetDirectory(dialog), CHILD) && !strcmp(xuiInputGetText(address), CHILD));
+	CHECK(xuiFileDialogGetEntryCount(dialog) == 2 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), OLD_NAME) &&
+		!strcmp(xuiFileDialogGetEntryName(dialog, 1), REPLACEMENT) && !strcmp(xuiInputGetText(name), DRAFT));
+cleanup:
+	active_rename.armed = 0;
+	if (original) CHECK(set_find_next_import(slot, original));
+	if (dialog) xuiFileDialogDestroy(dialog);
+	if (owns_new) CHECK(DeleteFileA(active_rename.moved ? MOVED "\\" REPLACEMENT : CHILD "\\" REPLACEMENT));
+	if (owns_old) CHECK(DeleteFileA(active_rename.moved ? MOVED "\\" OLD_NAME : CHILD "\\" OLD_NAME));
+	if (active_rename.moved) CHECK(MoveFileExA(MOVED, CHILD, 0));
+}
+
 static void unavailable_selected_folder(const fixture_t* f, int save)
 {
 	xui_file_dialog dialog = NULL;
@@ -785,6 +904,9 @@ static int frame(void* user)
 	} else if (test_selected_folder_failure) {
 		unavailable_selected_folder(&f, 0);
 		unavailable_selected_folder(&f, 1);
+	} else if (test_active_rename) {
+		active_directory_rename(&f, 0);
+		active_directory_rename(&f, 1);
 	} else {
 		retry_address(&f, ENTER_SCAN);
 		retry_address(&f, KEYPAD | ENTER_SCAN);
@@ -817,6 +939,7 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--toolbar-failure")) test_toolbar_failure = 1;
 	else if (argc == 2 && !strcmp(argv[1], "--places-failure")) test_places_failure = 1;
 	else if (argc == 2 && !strcmp(argv[1], "--selected-folder-failure")) test_selected_folder_failure = 1;
+	else if (argc == 2 && !strcmp(argv[1], "--active-rename")) test_active_rename = 1;
 	else if (argc != 1) return 1;
 	REQUIRE((owns_fixture = !!CreateDirectoryA(FIXTURE, NULL)));
 	REQUIRE((owns_child = !!CreateDirectoryA(CHILD, NULL)));
@@ -839,7 +962,7 @@ cleanup:
 		test_directory_scroll ? "directory scroll" : test_inaccessible ? "inaccessible address" :
 		test_inaccessible_row ? "inaccessible row" : test_toolbar_failure ? "toolbar failure" :
 		test_places_failure ? "Places and breadcrumb failure" :
-		test_selected_folder_failure ? "selected folder failure" : "navigation Enter",
+		test_selected_folder_failure ? "selected folder failure" : test_active_rename ? "active rename" : "navigation Enter",
 		checks, failures, ran, status);
 	return setup_failure || status != XGE_OK || !ran ? 1 : failures ? 2 : 0;
 }
