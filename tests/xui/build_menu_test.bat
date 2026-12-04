@@ -39,4 +39,5 @@ echo [XUI] Tests passed: %OUT%
 set PLACEMENT=%OUT_DIR%\xui_menu_submenu_placement_test.exe
 gcc %FLAGS% %INC% -o %PLACEMENT% tests\xui\xui_menu_submenu_placement_test.c tests\xui\xui_test_proxy.c %LIBS% || exit /b 1
 %PLACEMENT% || exit /b 1
+%PLACEMENT% --copy-failure || exit /b 1
 endlocal

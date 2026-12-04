@@ -2,6 +2,7 @@
 #include "xui_test_proxy.h"
 
 #include <stdio.h>
+#include <string.h>
 
 enum { WIDE = 460, NARROW = 350, HEIGHT = 240 };
 
@@ -152,8 +153,66 @@ static int run_left_pointer(menu_fixture_t* f)
 	return 1;
 }
 
-int main(void)
+static int run_copy_failure(menu_fixture_t* f)
 {
+	CHECK(setup(f, WIDE));
+	CHECK(key(f, XUI_KEY_DOWN) && key(f, XUI_KEY_RIGHT));
+	OK(xuiLayout(f->context));
+	CHECK(xuiMenuIsOpen(f->child) && xuiGetFocusWidget(f->context) == f->child);
+	xui_accessible_node_t original = {.iSize = sizeof(original)};
+	OK(xuiWidgetGetAccessibleNode(f->parent, 2, &original));
+	const xui_menu_item_t replacement[] = {
+		{.sText = "Other", .sShortcut = "F2", .iState = XUI_MENU_ITEM_ENABLED},
+		{.sText = "Later", .sShortcut = "F3", .iState = XUI_MENU_ITEM_ENABLED},
+	};
+	/* Cumulative bytes before each of the four label/shortcut copies. */
+	const size_t budgets[] = {1, 6, 9, 15};
+	for (size_t i = 0; i < sizeof(budgets) / sizeof(budgets[0]); ++i) {
+		xallocationbudget* budget = NULL;
+		xallocationscope scope = {0};
+		xallocationbudgetinfo info = {.Size = sizeof(info)};
+		CHECK(xrtAllocationBudgetCreate(budgets[i], &budget));
+		if (!xrtAllocationBudgetEnter(budget, &scope)) {
+			xrtAllocationBudgetFree(budget);
+			CHECK(0);
+		}
+		const int result = xuiMenuSetItems(f->parent, replacement, 2);
+		const int left = xrtAllocationBudgetLeave(&scope);
+		xrtErrorFree(xrtTakeError());
+		const int got_info = xrtAllocationBudgetInfo(budget, &info);
+		xrtAllocationBudgetFree(budget);
+		printf("Menu copy failure: budget=%zu peak=%zu live=%zu rejected=%llu status=%d\n",
+			budgets[i], info.PeakBytes, info.LiveBytes, (unsigned long long)info.Rejections, result);
+		CHECK(left && got_info && info.Rejections == 1 && info.LiveBytes == 0);
+		CHECK(info.PeakBytes == (i == 0 ? 0 : budgets[i]));
+		CHECK(result == XUI_ERROR_OUT_OF_MEMORY && xuiMenuGetItemCount(f->parent) == 2 &&
+			!strcmp(xuiMenuGetItem(f->parent, 0)->sText, "Command") &&
+			xuiMenuGetItem(f->parent, 1)->pSubmenu == f->child &&
+			xuiMenuGetHoverIndex(f->parent) == 1 && xuiMenuIsOpen(f->child) &&
+			xuiGetFocusWidget(f->context) == f->child && f->calls == 0);
+		xui_accessible_node_t retained = {.iSize = sizeof(retained)};
+		OK(xuiWidgetGetAccessibleNode(f->parent, 2, &retained));
+		CHECK(retained.iId == original.iId && (retained.iState & XUI_ACCESSIBLE_STATE_EXPANDED));
+	}
+	OK(xuiMenuSetItems(f->parent, replacement, 2));
+	xui_accessible_node_t replaced = {.iSize = sizeof(replaced)};
+	OK(xuiWidgetGetAccessibleNode(f->parent, 2, &replaced));
+	CHECK(!xuiMenuIsOpen(f->child) && replaced.iId != original.iId &&
+		!strcmp(xuiMenuGetItem(f->parent, 0)->sText, "Other") &&
+		f->calls == 0);
+	return 1;
+}
+
+int main(int argc, char** argv)
+{
+	if (argc == 2 && !strcmp(argv[1], "--copy-failure")) {
+		menu_fixture_t copy = {0};
+		int ok = run_copy_failure(&copy);
+		if (copy.context) xuiDestroy(copy.context);
+		printf("Menu item copy rollback: %s\n", ok ? "passed" : "failed");
+		return !ok;
+	}
+	if (argc != 1) return 2;
 	const struct { const char* name; int width, resize; } cases[] = {
 		{"right-side fit", WIDE, 0},
 		{"left-side fit", NARROW, 0},
