@@ -127,19 +127,25 @@ static HRESULT text_unknown_array(IUnknown* value, SAFEARRAY** out)
     else *out = array;
     return hr;
 }
-static HRESULT text_range_utf8(native_text_range* value, char** out,
+static HRESULT text_range_utf8(native_text_range* value, int max_length, char** out,
     uint64_t* bytes)
 {
+    const xui_internal_accessible_text_ops* ops = value->range->ops;
+    bool bounded = max_length >= 0 && ops->getTextPrefix != NULL;
+    /* At most three UTF-8 bytes per UTF-16 unit; never split a scalar. */
+    uint64_t limit = bounded ? (uint64_t)max_length * 3 : 0;
     int result;
     if (!out || !bytes) return E_POINTER;
     *out = NULL;
     *bytes = 0;
-    result = value->range->ops->getText(value->range, NULL, 0, bytes);
+    result = bounded ? ops->getTextPrefix(value->range, limit, NULL, 0, bytes) :
+        ops->getText(value->range, NULL, 0, bytes);
     if (result != XUI_OK) return text_status(result);
     if (*bytes > SIZE_MAX - 1) return E_OUTOFMEMORY;
     *out = malloc((size_t)*bytes + 1);
     if (!*out) return E_OUTOFMEMORY;
-    result = value->range->ops->getText(value->range, *out, *bytes + 1, bytes);
+    result = bounded ? ops->getTextPrefix(value->range, limit, *out, *bytes + 1, bytes) :
+        ops->getText(value->range, *out, *bytes + 1, bytes);
     if (result != XUI_OK) {
         free(*out);
         *out = NULL;
@@ -226,7 +232,7 @@ static HRESULT STDMETHODCALLTYPE text_range_find_attribute(ITextRangeProvider* p
         return S_OK;
     hr = text_range_begin(range, &context);
     if (FAILED(hr)) return hr;
-    hr = read_node(range->node, &node);
+    hr = read_node_metadata(range->node, &node);
     if (SUCCEEDED(hr) && value.boolVal ==
         ((node.iState & XUI_ACCESSIBLE_STATE_READONLY) ? VARIANT_TRUE : VARIANT_FALSE)) {
         hr = text_status(range->range->ops->clone(range->range, &clone));
@@ -284,7 +290,7 @@ static HRESULT STDMETHODCALLTYPE text_range_attribute(ITextRangeProvider* p,
     hr = text_range_validate(value);
     if (FAILED(hr)) return native_end(context, hr);
     if (attribute == UIA_IsReadOnlyAttributeId) {
-        hr = read_node(value->node, &node);
+        hr = read_node_metadata(value->node, &node);
         if (SUCCEEDED(hr)) {
             out->vt = VT_BOOL;
             out->boolVal = (node.iState & XUI_ACCESSIBLE_STATE_READONLY) ?
@@ -382,7 +388,7 @@ static HRESULT STDMETHODCALLTYPE text_range_get_text(ITextRangeProvider* p,
     if (max_length < -1) return E_INVALIDARG;
     hr = text_range_begin(value, &context);
     if (FAILED(hr)) return hr;
-    hr = text_range_utf8(value, &utf8, &bytes);
+    hr = text_range_utf8(value, max_length, &utf8, &bytes);
     if (SUCCEEDED(hr) && bytes) {
         if (bytes > INT_MAX) hr = E_OUTOFMEMORY;
         else {
@@ -733,7 +739,7 @@ static HRESULT STDMETHODCALLTYPE text_supported_selection(ITextProvider* p,
     *out = SupportedTextSelection_None;
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
-    hr = read_node(node, &accessible);
+    hr = read_node_metadata(node, &accessible);
     if (SUCCEEDED(hr) && (accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED))
         hr = (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     if (SUCCEEDED(hr) && (accessible.iState & XUI_ACCESSIBLE_STATE_SELECTABLE))

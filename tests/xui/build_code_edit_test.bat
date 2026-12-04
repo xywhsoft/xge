@@ -55,4 +55,5 @@ gcc %FLAGS% %INC% -o %ACCESSIBLE_TEXT% tests\xui\xui_code_edit_accessible_text_t
 %ACCESSIBLE_TEXT% || exit /b 1
 %ACCESSIBLE_TEXT% --line-units || exit /b 1
 %ACCESSIBLE_TEXT% --cold-line || exit /b 1
+%ACCESSIBLE_TEXT% --bounded || exit /b 1
 endlocal

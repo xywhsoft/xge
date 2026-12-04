@@ -10,7 +10,9 @@ struct xui_live_text_owner {
 
 typedef struct live_text_view {
 	const char* sText;
+	const char* sTail;
 	int iTextLength;
+	int iSplit;
 } live_text_view;
 struct xui_live_text_range {
 	xui_internal_accessible_text_range base;
@@ -106,8 +108,36 @@ static const live_text_view* live_text_data(const xui_live_text_range* range, li
 {
 	xui_live_text_owner* owner = range->owner;
 	if ( !owner->widget ) return NULL;
-	view->sText = owner->source->read(owner->widget, &view->iTextLength);
+	if ( owner->source->readSegments ) {
+		xstrview segments[2];
+		if ( owner->source->readSegments(owner->widget, segments) != XUI_OK ||
+		     segments[0].Size > INT_MAX || segments[1].Size > INT_MAX - segments[0].Size ) return NULL;
+		view->iTextLength = (int)(segments[0].Size + segments[1].Size);
+		view->sText = segments[0].Size || !segments[1].Size ? segments[0].Data : segments[1].Data;
+		bool split = segments[0].Size && segments[1].Size;
+		view->iSplit = split ? (int)segments[0].Size : view->iTextLength;
+		view->sTail = split ? segments[1].Data : NULL;
+	} else {
+		view->sText = owner->source->read(owner->widget, &view->iTextLength);
+		view->sTail = NULL;
+		view->iSplit = view->iTextLength;
+	}
 	return view->sText ? view : NULL;
+}
+
+static int live_text_read_byte(void* opaque, int offset, unsigned char* byte)
+{
+	const live_text_view* view = opaque;
+	if ( offset < 0 || offset >= view->iTextLength ) return 0;
+	*byte = (unsigned char)(offset < view->iSplit ? view->sText[offset] : view->sTail[offset - view->iSplit]);
+	return 1;
+}
+
+static void live_text_copy(const live_text_view* data, int a, int b, char* out)
+{
+	int middle = a < data->iSplit ? (b < data->iSplit ? b : data->iSplit) : a;
+	if ( middle > a ) memcpy(out, data->sText + a, (size_t)(middle - a));
+	if ( b > middle ) memcpy(out + (middle - a), data->sTail + (middle - data->iSplit), (size_t)(b - middle));
 }
 
 static void live_text_owner_release(xui_live_text_owner* owner)
@@ -174,8 +204,18 @@ static void live_text_release(xui_internal_accessible_text_range* base)
 static int live_text_clamp(const live_text_view* data, uint64_t at)
 {
 	if ( at >= (uint64_t)data->iTextLength ) return data->iTextLength;
-	while ( data->sText && at && ((unsigned char)data->sText[at] & 0xc0) == 0x80 ) --at;
+	while ( data->sText && at ) {
+		unsigned char byte;
+		if ( !live_text_read_byte((void*)data, (int)at, &byte) || (byte & 0xc0) != 0x80 ) break;
+		--at;
+	}
 	return (int)at;
+}
+
+static int live_text_grapheme_clamp(const live_text_view* data, int offset)
+{
+	return data->sTail ? xuiInternalTextGraphemeClampRead(live_text_read_byte, (void*)data, data->iTextLength, offset) :
+		xuiInternalTextGraphemeClamp(data->sText, data->iTextLength, offset);
 }
 
 static void live_text_bounds(const live_text_view* data,
@@ -191,11 +231,13 @@ static void live_text_geometry_bounds(const live_text_view* data,
 	int a, b;
 	live_text_bounds(data, range, &a, &b);
 	/* A literal text range can split a grapheme. Painting and editing cannot. */
-	*first = xuiInternalTextGraphemeClamp(data->sText, data->iTextLength, a);
+	*first = live_text_grapheme_clamp(data, a);
 	*last = *first;
 	if ( a != b ) {
-		int start = xuiInternalTextGraphemeClamp(data->sText, data->iTextLength, b);
-		*last = start == b ? b : xuiInternalTextGraphemeNext(data->sText, data->iTextLength, start);
+		int start = live_text_grapheme_clamp(data, b);
+		*last = start == b ? b : data->sTail ?
+			xuiInternalTextGraphemeNextRead(live_text_read_byte, (void*)data, data->iTextLength, start) :
+			xuiInternalTextGraphemeNext(data->sText, data->iTextLength, start);
 	}
 }
 
@@ -249,8 +291,8 @@ static int live_text_set_offsets(xui_internal_accessible_text_range* base,
 	return XUI_OK;
 }
 
-static int live_text_get(xui_internal_accessible_text_range* base, char* buffer,
-	uint64_t capacity, uint64_t* bytes)
+static int live_text_get_prefix(xui_internal_accessible_text_range* base, uint64_t limit,
+	char* buffer, uint64_t capacity, uint64_t* bytes)
 {
 	xui_live_text_range* range = (xui_live_text_range*)base;
 	live_text_view view;
@@ -259,12 +301,19 @@ static int live_text_get(xui_internal_accessible_text_range* base, char* buffer,
 	*bytes = 0;
 	if ( !data ) return XUI_ERROR_INVALID_STATE;
 	live_text_bounds(data, range, &a, &b);
+	if ( limit < (uint64_t)(b - a) ) b = live_text_clamp(data, (uint64_t)a + limit);
 	*bytes = (uint64_t)(b - a);
 	if ( !buffer ) return XUI_OK;
 	if ( capacity <= *bytes ) return XUI_ERROR_BUFFER_TOO_SMALL;
-	memcpy(buffer, data->sText + a, (size_t)*bytes);
+	live_text_copy(data, a, b, buffer);
 	buffer[*bytes] = 0;
 	return XUI_OK;
+}
+
+static int live_text_get(xui_internal_accessible_text_range* base, char* buffer,
+	uint64_t capacity, uint64_t* bytes)
+{
+	return live_text_get_prefix(base, UINT64_MAX, buffer, capacity, bytes);
 }
 
 static int live_text_peers(xui_live_text_range* range,
@@ -374,6 +423,14 @@ static int live_text_step(live_text_walk* walk, int at, bool forward)
 	if ( walk->status != XUI_OK ) return at;
 	const char* text = walk->view.sText;
 	int length = walk->view.iTextLength, unit = walk->line.unit;
+	if ( walk->view.sTail ) {
+		if ( unit == XUI_INTERNAL_TEXT_GRAPHEME ) return forward ?
+			xuiInternalTextGraphemeNextRead(live_text_read_byte, &walk->view, length, at) :
+			xuiInternalTextGraphemePrevRead(live_text_read_byte, &walk->view, length, at);
+		if ( unit == XUI_INTERNAL_TEXT_WORD ) return forward ?
+			xuiInternalTextWordNextRead(live_text_read_byte, &walk->view, length, at, XUI_INTERNAL_WORD_NATURAL) :
+			xuiInternalTextWordPrevRead(live_text_read_byte, &walk->view, length, at, XUI_INTERNAL_WORD_NATURAL);
+	}
 	if ( unit == XUI_INTERNAL_TEXT_GRAPHEME )
 		return forward ? xuiInternalTextGraphemeNext(text, length, at) : xuiInternalTextGraphemePrev(text, length, at);
 	if ( unit == XUI_INTERNAL_TEXT_WORD )
@@ -390,12 +447,14 @@ static int live_text_unit_start(live_text_walk* walk, int at)
 	int unit = walk->line.unit;
 	if ( unit == XUI_INTERNAL_TEXT_GRAPHEME )
 		return at == data->iTextLength ? live_text_step(walk, at, false) :
-			xuiInternalTextGraphemeClamp(data->sText, data->iTextLength, at);
+			live_text_grapheme_clamp(data, at);
 	if ( unit == XUI_INTERNAL_TEXT_WORD ) {
 		int first, last;
-		if ( xuiInternalTextWordRange(data->sText, data->iTextLength, at,
-			XUI_INTERNAL_WORD_NATURAL, &first, &last) == XUI_INTERNAL_WORD_TEXT )
-			return first;
+		xui_internal_word_kind_t kind = data->sTail ?
+			xuiInternalTextWordRangeRead(live_text_read_byte, &walk->view, data->iTextLength, at,
+				XUI_INTERNAL_WORD_NATURAL, &first, &last) :
+			xuiInternalTextWordRange(data->sText, data->iTextLength, at, XUI_INTERNAL_WORD_NATURAL, &first, &last);
+		if ( kind == XUI_INTERNAL_WORD_TEXT ) return first;
 		return live_text_step(walk, at, false);
 	}
 	if ( walk->source && walk->source->lineBoundary ) return live_text_walk_line(walk, at, 0);
@@ -484,7 +543,16 @@ static int live_text_find(xui_internal_accessible_text_range* base, const char* 
 	xregexmatcher* matcher = xrtRegexMatcherCreate(regex);
 	xrtRegexRelease(regex);
 	if ( !matcher ) return XUI_ERROR_OUT_OF_MEMORY;
-	xstrview text = {data->sText + a, (size_t)(b - a)};
+	char* flat = NULL;
+	xstrview text = {NULL, (size_t)(b - a)};
+	if ( b <= data->iSplit ) text.Data = data->sText + a;
+	else if ( a >= data->iSplit ) text.Data = data->sTail + (a - data->iSplit);
+	else {
+		flat = malloc(text.Size);
+		if ( !flat ) { xrtRegexMatcherFree(matcher); return XUI_ERROR_OUT_OF_MEMORY; }
+		live_text_copy(data, a, b, flat);
+		text.Data = flat;
+	}
 	for (;;) {
 		xregexcapture match = {0};
 		xregexresult state = xrtRegexMatcherFind(matcher, text, offset);
@@ -507,6 +575,7 @@ static int live_text_find(xui_internal_accessible_text_range* base, const char* 
 		if ( offset >= text.Size ) break;
 	}
 	xrtRegexMatcherFree(matcher);
+	free(flat);
 	return result == XUI_OK && first >= 0 ? live_text_new(range->owner, first, last, false, out) : result;
 }
 
@@ -548,7 +617,7 @@ static const xui_internal_accessible_text_ops live_text_ops = {
 	.getRects = live_text_rects, .select = live_text_select, .scrollIntoView = live_text_scroll,
 	.compare = live_text_compare, .compareEndpoints = live_text_compare_endpoints,
 	.setEndpoint = live_text_set_endpoint, .findText = live_text_find, .expand = live_text_expand,
-	.move = live_text_move, .moveEndpoint = live_text_move_endpoint
+	.move = live_text_move, .moveEndpoint = live_text_move_endpoint, .getTextPrefix = live_text_get_prefix
 };
 
 int xuiInternalLiveTextCreate(xui_live_text_owner** slot, xui_widget widget,

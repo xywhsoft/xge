@@ -5,6 +5,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -21,7 +22,8 @@ enum { AUDIT_READONLY = WM_APP + 1, AUDIT_READONLY_ROUND_TRIP, AUDIT_PASSWORD,
 	AUDIT_CLIP, AUDIT_DESTROY_FIELD, AUDIT_TICK, AUDIT_SCROLL_FOCUS, AUDIT_SCROLL_PAINT,
 	AUDIT_SCROLL_SELECTION, AUDIT_RANGE_ASSIGN, AUDIT_RANGE_INSERT, AUDIT_RANGE_DELETE,
 	AUDIT_RANGE_HISTORY, AUDIT_RANGE_DRAG, AUDIT_RANGE_GRAPHEME, AUDIT_MULTILINE_READONLY,
-	AUDIT_DESTROY_MULTILINE, AUDIT_CODE_DOCUMENT_INSERT, AUDIT_CODE_WIDTH };
+	AUDIT_DESTROY_MULTILINE, AUDIT_CODE_DOCUMENT_INSERT, AUDIT_CODE_WIDTH,
+	AUDIT_CODE_BUDGET_START, AUDIT_CODE_BUDGET_STOP };
 enum { EVENT_READONLY, EVENT_PASSWORD, EVENT_VALUE, EVENT_TEXT_AVAILABLE, EVENT_COUNT };
 enum { SCROLL_VIEWPORT_WIDTH = 300, SCROLL_VIEWPORT_HEIGHT = 160 };
 
@@ -36,6 +38,9 @@ static xui_surface target;
 static const char long_text[] = "Head-marker "
 	"0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 Tail-marker";
 static int checks, failures, require_password_events, require_text_pattern, audit_code_edit, audit_code_wrap;
+static int audit_code_bounded;
+static xallocationbudget* range_budget;
+static xallocationscope range_budget_scope;
 static const char wrap_sample[] = "first\nalpha beta gamma delta epsilon zeta eta theta\nend";
 static const wchar_t wrap_paragraph[] = L"alpha beta gamma delta epsilon zeta eta theta\n";
 
@@ -100,6 +105,34 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		OK(xuiWidgetSetRect(multiline, (xui_rect_t){16, 8, (float)wp, 90}));
 		OK(xuiLayout(context));
 		return 0;
+	case AUDIT_CODE_BUDGET_START: {
+		enum { payload = 8 * 1024 * 1024 };
+		static const char first[] = "A\xf0\x9f\x99\x82\xe4\xb8\xad" "B\n";
+		static const char row[] = "ordinary code row and some more bytes\n";
+		char* document = malloc(payload + 1u);
+		REQUIRE(audit_code_bounded && document && !range_budget);
+		int bytes = (int)sizeof(first) - 1;
+		memcpy(document, first, (size_t)bytes);
+		for ( ; bytes + (int)sizeof(row) < payload; bytes += (int)sizeof(row) - 1 )
+			memcpy(document + bytes, row, sizeof(row) - 1);
+		document[bytes] = '\0';
+		OK(xuiCodeDocumentSetTextLength(xuiCodeEditGetDocument(multiline), document, bytes));
+		free(document);
+		OK(xuiCodeDocumentInsert(xuiCodeEditGetDocument(multiline), 8, "!"));
+		OK(xuiLayout(context));
+		REQUIRE(xrtAllocationBudgetCreate(128 * 1024, &range_budget) &&
+			xrtAllocationBudgetEnter(range_budget, &range_budget_scope));
+		return bytes + 1;
+	}
+	case AUDIT_CODE_BUDGET_STOP: {
+		xallocationbudgetinfo info = {.Size = sizeof(info)};
+		REQUIRE(range_budget && xrtAllocationBudgetLeave(&range_budget_scope) && xrtAllocationBudgetInfo(range_budget, &info));
+		xrtAllocationBudgetFree(range_budget);
+		range_budget = NULL;
+		printf("UIA CodeEdit read budget: refusals=%llu peak=%llu\n",
+			(unsigned long long)info.Rejections, (unsigned long long)info.PeakBytes);
+		return (LRESULT)info.Rejections;
+	}
 	case AUDIT_PASSWORD:
 		OK(xuiInputSetPassword(field, wp != 0));
 		OK(xuiUpdate(context, 0));
@@ -931,6 +964,54 @@ static void check_code_wrap(HWND window, IUIAutomation* client, IUIAutomationEle
 	IUIAutomationElement_Release(edit);
 }
 
+static void check_code_bounded(HWND window, IUIAutomation* client, IUIAutomationElement* host)
+{
+	IUIAutomationElement* edit = find_input(client, host, L"Audit multiline edit");
+	IUIAutomationTextPattern *pattern = NULL, *again = NULL;
+	IUIAutomationTextRange* document = NULL;
+	IUIAutomationTextRangeArray* visible = NULL;
+	BOOL available = FALSE;
+	HR(IUIAutomationElement_GetCurrentPattern(edit, UIA_TextPatternId, (IUnknown**)&pattern));
+	REQUIRE(pattern);
+	LRESULT size = SendMessageW(window, AUDIT_CODE_BUDGET_START, 0, 0);
+	REQUIRE(size > 8 * 1024 * 1024 - 100);
+	HR(IUIAutomationTextPattern_get_DocumentRange(pattern, &document));
+	REQUIRE(document);
+	const wchar_t* wanted[] = {L"", L"A", L"A", L"A\xd83d\xde42", L"A\xd83d\xde42\x4e2d", L"A\xd83d\xde42\x4e2d!"};
+	for ( int i = 0; i < (int)(sizeof(wanted) / sizeof(wanted[0])); ++i ) {
+		BSTR string = NULL;
+		HRESULT hr = IUIAutomationTextRange_GetText(document, i, &string);
+		CHECK(SUCCEEDED(hr) && string && !wcscmp(string, wanted[i]));
+		SysFreeString(string);
+	}
+	CHECK(SUCCEEDED(IUIAutomationTextPattern_GetVisibleRanges(pattern, &visible)) && visible != NULL);
+	if (visible) IUIAutomationTextRangeArray_Release(visible);
+	IUIAutomationTextRange* cloned = NULL;
+	CHECK(SUCCEEDED(IUIAutomationTextRange_Clone(document, &cloned)) && cloned != NULL);
+	if (cloned) IUIAutomationTextRange_Release(cloned);
+	CHECK(SUCCEEDED(IUIAutomationElement_GetCurrentPattern(edit, UIA_TextPatternId, (IUnknown**)&again)) && again);
+	if (again) IUIAutomationTextPattern_Release(again);
+	VARIANT supported;
+	VariantInit(&supported);
+	if (SUCCEEDED(IUIAutomationElement_GetCurrentPropertyValue(edit, UIA_IsTextPatternAvailablePropertyId, &supported)))
+		available = supported.vt == VT_BOOL && supported.boolVal == VARIANT_TRUE;
+	VariantClear(&supported);
+	CHECK(available);
+	CHECK(SendMessageW(window, AUDIT_CODE_BUDGET_STOP, 0, 0) == 0);
+	IUIAutomationValuePattern* value = NULL;
+	BSTR full = NULL;
+	HR(IUIAutomationElement_GetCurrentPattern(edit, UIA_ValuePatternId, (IUnknown**)&value));
+	REQUIRE(value);
+	HR(IUIAutomationValuePattern_get_CurrentValue(value, &full));
+	CHECK(full && SysStringLen(full) == (UINT)(size - 4) && !wcsncmp(full, wanted[5], 5));
+	SysFreeString(full);
+	IUIAutomationValuePattern_Release(value);
+	printf("Native bounded reads from %lld UTF-8 bytes\n", (long long)size);
+	IUIAutomationTextRange_Release(document);
+	IUIAutomationTextPattern_Release(pattern);
+	IUIAutomationElement_Release(edit);
+}
+
 static DWORD WINAPI client_thread(void* arg)
 {
 	HWND window = arg;
@@ -948,7 +1029,8 @@ static DWORD WINAPI client_thread(void* arg)
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	REQUIRE(host);
-	if (audit_code_wrap) check_code_wrap(window, client, host);
+	if (audit_code_bounded) check_code_bounded(window, client, host);
+	else if (audit_code_wrap) check_code_wrap(window, client, host);
 	else {
 		check_multiline_readonly(window, client, host);
 		check_multiline_text(window, client, host);
@@ -1115,6 +1197,7 @@ int main(int argc, char** argv)
 		else if (!strcmp(argv[i], "--require-text-pattern")) require_text_pattern = 1;
 		else if (!strcmp(argv[i], "--code-edit")) audit_code_edit = 1;
 		else if (!strcmp(argv[i], "--code-edit-wrap")) audit_code_edit = audit_code_wrap = 1;
+		else if (!strcmp(argv[i], "--code-edit-bounded")) audit_code_edit = audit_code_bounded = 1;
 		else REQUIRE(0);
 	}
 	swprintf(desktop_name, sizeof(desktop_name) / sizeof(desktop_name[0]), L"XUI-Input-UIA-%lu", GetCurrentProcessId());
@@ -1176,7 +1259,7 @@ int main(int argc, char** argv)
 	CoUninitialize();
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
-	printf("%s UIA: %d checks, %d failures\n", audit_code_wrap ? "Wrapped CodeEdit" :
+	printf("%s UIA: %d checks, %d failures\n", audit_code_bounded ? "Bounded CodeEdit" : audit_code_wrap ? "Wrapped CodeEdit" :
 		audit_code_edit ? "CodeEdit" : "Input", checks, failures);
 	return failures != 0;
 }

@@ -159,14 +159,11 @@ static int code_access_scan(const code_access_layout* layout, int first, int las
 	return XUI_OK;
 }
 
-static const char* code_access_read(xui_widget widget, int* bytes)
+static int code_access_read_segments(xui_widget widget, xstrview segments[2])
 {
 	xui_code_edit_data_t* data = __xuiCodeEditGetData(widget);
-	xstrview view;
-	if ( !data || !__xuiCodeEditAlive(widget->pContext, widget, data) ||
-	     xuiCodeDocumentGetTextView(data->pDocument, &view) != XUI_OK ) return NULL;
-	*bytes = (int)view.Size;
-	return view.Data;
+	if ( !data || !__xuiCodeEditAlive(widget->pContext, widget, data) ) return XUI_ERROR_INVALID_STATE;
+	return xuiInternalCodeDocumentReadSegments(data->pDocument, segments);
 }
 
 static int code_access_rects(xui_live_text_owner* owner, int first, int last,
@@ -296,7 +293,7 @@ static int code_access_line_boundary(const xui_live_text_line_query* query,
 }
 
 static const xui_live_text_source code_access_source = {
-	.read = code_access_read, .rects = code_access_rects,
+	.readSegments = code_access_read_segments, .rects = code_access_rects,
 	.select = code_access_select, .scroll = code_access_scroll,
 	.prepareLines = code_access_prepare_line, .finishLines = code_access_finish_line,
 	.lineBoundary = code_access_line_boundary
@@ -372,6 +369,20 @@ static int code_access_create(xui_widget widget, uint64_t id,
 			code_access_rebase, data->pAccessibleText);
 		else xuiInternalLiveTextRevoke(&data->pAccessibleText);
 	}
+	return status;
+}
+
+static const xui_internal_accessibility_adapter_t g_xuiCodeEditAccessible;
+
+int xuiInternalCodeEditAccessibleSummary(xui_widget widget, xui_accessible_node_t* node,
+	const xui_internal_accessibility_adapter_t* adapter)
+{
+	if ( adapter != &g_xuiCodeEditAccessible || !__xuiCodeEditGetData(widget) || widget->pEditDelegate )
+		return XUI_ERROR_UNSUPPORTED;
+	int status = xuiInternalAccessibilityEditSummary(widget, node);
+	/* The native bridge checks pointer presence to advertise ValuePattern. */
+	node->sValue = "";
+	if ( status == XUI_OK ) node->iState |= XUI_ACCESSIBLE_STATE_MULTILINE | XUI_ACCESSIBLE_STATE_SELECTABLE;
 	return status;
 }
 

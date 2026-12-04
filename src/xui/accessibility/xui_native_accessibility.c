@@ -336,7 +336,7 @@ static int collection_next_selection(xui_widget widget, int after, uint64_t* id,
 }
 #endif
 
-enum native_node_fields { NATIVE_NODE_FULL, NATIVE_NODE_TREE, NATIVE_NODE_NAME };
+enum native_node_fields { NATIVE_NODE_FULL, NATIVE_NODE_TREE, NATIVE_NODE_NAME, NATIVE_NODE_METADATA };
 
 static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint,
     xui_accessible_node_t* out, int* node_count, enum native_node_fields fields)
@@ -346,8 +346,10 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint,
     if (!xuiInternalWidgetIsValid(widget)) return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     count = xuiWidgetGetAccessibleNodeCount(widget);
     if (node_count) *node_count = count;
+    int (*get_node)(xui_widget, int, xui_accessible_node_t*) = fields == NATIVE_NODE_FULL ?
+        xuiWidgetGetAccessibleNode : xuiInternalAccessibilityGetMetadata;
 #if XUI_ENABLE_DOCUMENT_VIEW
-    if (fields != NATIVE_NODE_FULL) {
+    if (fields == NATIVE_NODE_TREE || fields == NATIVE_NODE_NAME) {
         int result = xuiInternalDocumentViewAccessibleSummary(widget, id, count,
             hint, fields == NATIVE_NODE_NAME, out);
         if (result != XUI_ERROR_UNSUPPORTED)
@@ -368,7 +370,7 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint,
 #endif
     if (status != XUI_ERROR_UNSUPPORTED) {
         if (status == XUI_OK && index >= 0 && index < count &&
-            xuiWidgetGetAccessibleNode(widget, index, out) == XUI_OK && out->iId == id) {
+            get_node(widget, index, out) == XUI_OK && out->iId == id) {
             *hint = index;
             return S_OK;
         }
@@ -377,7 +379,7 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint,
 #endif
     /* The position is only a hint: provider identity belongs to the ID. */
     if (*hint >= 0 && *hint < count &&
-        xuiWidgetGetAccessibleNode(widget, *hint, out) == XUI_OK && out->iId == id)
+        get_node(widget, *hint, out) == XUI_OK && out->iId == id)
         return S_OK;
     *hint = -1;
 #if XUI_ENABLE_TREE_VIEW
@@ -385,7 +387,7 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint,
     int tree_status = xuiInternalTreeViewAccessibleNodeIndex(widget, id, &tree_index);
     if (tree_status != XUI_ERROR_UNSUPPORTED) {
         if (tree_status == XUI_OK && tree_index >= 0 && tree_index < count &&
-            xuiWidgetGetAccessibleNode(widget, tree_index, out) == XUI_OK && out->iId == id) {
+            get_node(widget, tree_index, out) == XUI_OK && out->iId == id) {
             *hint = tree_index;
             return S_OK;
         }
@@ -396,7 +398,7 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint,
     int document_index;
     if (xuiInternalDocumentViewAccessibleNodeIndex(widget, id, &document_index)) {
         if (document_index >= 0 && document_index < count &&
-            xuiWidgetGetAccessibleNode(widget, document_index, out) == XUI_OK && out->iId == id) {
+            get_node(widget, document_index, out) == XUI_OK && out->iId == id) {
             *hint = document_index;
             return S_OK;
         }
@@ -404,7 +406,7 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint,
     }
 #endif
     for (i = 0; i < count; i++) {
-        if (xuiWidgetGetAccessibleNode(widget, i, out) != XUI_OK)
+        if (get_node(widget, i, out) != XUI_OK)
             return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
         if (out->iId == id) { *hint = i; return S_OK; }
     }
@@ -421,6 +423,9 @@ static HRESULT read_node_position(native_node* n, xui_accessible_node_t* out,
 }
 static HRESULT read_node(native_node* n, xui_accessible_node_t* out)
 { return read_node_position(n, out, NULL, NATIVE_NODE_FULL); }
+
+static HRESULT read_node_metadata(native_node* n, xui_accessible_node_t* out)
+{ return read_node_position(n, out, NULL, NATIVE_NODE_METADATA); }
 
 static xbytesview native_node_key(uint64_t key[2], xui_widget widget, uint64_t id)
 {
@@ -769,7 +774,7 @@ static HRESULT STDMETHODCALLTYPE patterns(IRawElementProviderSimple* p, PATTERNI
     *out = NULL;
     hr = native_begin_query(n, &context, true); if (FAILED(hr)) return hr;
     if (retired_event_sender(n)) return native_end(context, S_OK);
-    hr = read_node(n, &a);
+    hr = read_node_metadata(n, &a);
     if (SUCCEEDED(hr)) {
         if (id == UIA_ValuePatternId && has_text_value(n, &a))
             hr = native_query(n, &IID_IValueProvider, (void**)out);
@@ -841,7 +846,7 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
         }
         return native_end(context, hr);
     }
-    enum native_node_fields fields = NATIVE_NODE_FULL;
+    enum native_node_fields fields = NATIVE_NODE_METADATA;
     switch (id) {
     case UIA_NamePropertyId: fields = NATIVE_NODE_NAME; break;
     case UIA_ControlTypePropertyId:
@@ -1490,7 +1495,7 @@ static HRESULT STDMETHODCALLTYPE value_readonly(IValueProvider* p, BOOL* out)
     if (!out) return E_POINTER;
     *out = TRUE;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
-    hr = read_node(n, &a);
+    hr = read_node_metadata(n, &a);
     if (SUCCEEDED(hr) && !has_text_value(n, &a)) hr = (HRESULT)UIA_E_NOTSUPPORTED;
     if (SUCCEEDED(hr)) *out = a.iRole == XUI_ACCESSIBLE_ROLE_PROGRESS ||
         !(a.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE));
@@ -1501,7 +1506,7 @@ static HRESULT STDMETHODCALLTYPE set_value(IValueProvider* p, LPCWSTR value)
     native_node* n = NODE(IValueProvider, value, p); xui_context context; HRESULT hr; char* text; int bytes;
     xui_accessible_node_t a; xui_accessible_value_t data = {0}; if (!value) return E_INVALIDARG;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
-    hr = read_node(n, &a);
+    hr = read_node_metadata(n, &a);
     if (FAILED(hr)) return native_end(context, hr);
     if (a.iState & XUI_ACCESSIBLE_STATE_PROTECTED) return native_end(context, E_ACCESSDENIED);
     if (!has_text_value(n, &a)) return native_end(context, (HRESULT)UIA_E_NOTSUPPORTED);
@@ -2654,7 +2659,7 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
         }
         (void)uia_event(&node->simple, UIA_Selection_InvalidatedEventId);
         raise_virtual_selection(node, change);
-        if (native_event_target_alive(node) && SUCCEEDED(read_node(node, &accessible)) &&
+        if (native_event_target_alive(node) && SUCCEEDED(read_node_metadata(node, &accessible)) &&
             (accessible.iRole == XUI_ACCESSIBLE_ROLE_TEXTBOX ||
              accessible.iRole == XUI_ACCESSIBLE_ROLE_DOCUMENT) &&
             !(accessible.iState & XUI_ACCESSIBLE_STATE_PROTECTED) && text_pattern_supported(node) &&
@@ -2685,7 +2690,8 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
 #endif
     }
     accessible.iSize = sizeof(accessible);
-    hr = read_node(node, &accessible);
+    hr = event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED ? read_node(node, &accessible) :
+        read_node_metadata(node, &accessible);
     if (FAILED(hr)) {
         free(range_properties_before);
         SysFreeString(value_before.text);

@@ -33,6 +33,8 @@ typedef struct xui_internal_accessible_text_ops {
     int (*expand)(xui_internal_accessible_text_range*, int);
     int (*move)(xui_internal_accessible_text_range*, int, int, int*);
     int (*moveEndpoint)(xui_internal_accessible_text_range*, int, int, int, int*);
+    /* Optional getText with a byte cap. The result ends at a UTF-8 scalar boundary. */
+    int (*getTextPrefix)(xui_internal_accessible_text_range*, uint64_t, char*, uint64_t, uint64_t*);
 } xui_internal_accessible_text_ops;
 struct xui_internal_accessible_text_range {
     const xui_internal_accessible_text_ops* ops;
@@ -66,6 +68,13 @@ typedef struct xui_internal_accessible_text_request {
 } xui_internal_accessible_text_request;
 XUI_API int xuiInternalAccessibilityCreateTextRange(xui_widget, uint64_t,
     const xui_internal_accessible_text_request*, xui_internal_accessible_text_range**);
+/* Native metadata reads may omit an expensive built-in text value. Custom
+ * providers and explicit Value queries still use the ordinary node contract. */
+int xuiInternalAccessibilityGetMetadata(xui_widget, int, xui_accessible_node_t*);
+int xuiInternalAccessibilityEditSummary(xui_widget, xui_accessible_node_t*);
+struct xui_internal_accessibility_adapter_t;
+int xuiInternalCodeEditAccessibleSummary(xui_widget, xui_accessible_node_t*,
+    const struct xui_internal_accessibility_adapter_t*);
 
 typedef struct xui_live_text_owner xui_live_text_owner;
 typedef struct xui_live_text_line_query {
@@ -85,6 +94,8 @@ typedef struct xui_live_text_source {
     int (*prepareLines)(xui_live_text_line_query*);
     int (*finishLines)(xui_live_text_line_query*, int status);
     int (*lineBoundary)(const xui_live_text_line_query*, int offset, int direction, int* boundary);
+    /* Two borrowed UTF-8 slices, valid until the next document mutation. */
+    int (*readSegments)(xui_widget, xstrview segments[2]);
 } xui_live_text_source;
 
 xui_widget xuiInternalLiveTextWidget(const xui_live_text_owner*);

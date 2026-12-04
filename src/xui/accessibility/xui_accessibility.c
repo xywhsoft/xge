@@ -6,6 +6,7 @@
 #include "xui_text_internal.h"
 
 #include <stddef.h>
+#include <limits.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -347,14 +348,22 @@ XUI_API int xuiWidgetGetAccessibleNodeCount(xui_widget pWidget)
 	return count > 0 ? count : 0;
 }
 
-static int __xuiAccessibleDefaultNode(xui_widget pWidget, xui_accessible_node_t* pNode)
+static int __xuiAccessibleDefaultNode(xui_widget pWidget, xui_accessible_node_t* pNode, bool metadata)
 {
 	const xui_internal_accessibility_adapter_t* pAdapter = __xuiAccessibleAdapter(pWidget);
 	int iRet = XUI_OK;
 	pNode->iId = 1;
 	pNode->iRole = __xuiAccessibleRole(pWidget);
 	pNode->tBounds = xuiWidgetGetWorldRect(pWidget);
-	if ( pAdapter != NULL && pAdapter->getNode != NULL ) iRet = pAdapter->getNode(pWidget, pNode);
+	if ( pAdapter != NULL && pAdapter->getNode != NULL ) {
+#if XUI_ENABLE_CODE_EDIT
+		iRet = metadata ? xuiInternalCodeEditAccessibleSummary(pWidget, pNode, pAdapter) : XUI_ERROR_UNSUPPORTED;
+		if ( iRet == XUI_ERROR_UNSUPPORTED )
+#else
+		(void)metadata;
+#endif
+			iRet = pAdapter->getNode(pWidget, pNode);
+	}
 	if ( pWidget->onDefaultAction == NULL && (pAdapter == NULL || pAdapter->performAction == NULL) )
 		pNode->iActions &= ~(XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE) |
 			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_TOGGLE));
@@ -362,7 +371,7 @@ static int __xuiAccessibleDefaultNode(xui_widget pWidget, xui_accessible_node_t*
 	return iRet;
 }
 
-XUI_API int xuiWidgetGetAccessibleNode(xui_widget pWidget, int iIndex, xui_accessible_node_t* pNode)
+static int __xuiWidgetGetAccessibleNode(xui_widget pWidget, int iIndex, xui_accessible_node_t* pNode, bool metadata)
 {
 	xui_context pContext;
 	xui_accessible_node_t tNode;
@@ -399,7 +408,7 @@ XUI_API int xuiWidgetGetAccessibleNode(xui_widget pWidget, int iIndex, xui_acces
 				iRet = xuiInternalCallbackSnapshotEnd(&snapshot, iRet);
 				if ( iRet == XUI_OK && !output.bSet ) iRet = XUI_ERROR_INVALID_STATE;
 			}
-		} else if ( iIndex == 0 ) iRet = __xuiAccessibleDefaultNode(pWidget, &tNode);
+		} else if ( iIndex == 0 ) iRet = __xuiAccessibleDefaultNode(pWidget, &tNode, metadata);
 	}
 	__xuiAccessibleDrain(pContext);
 	if ( !__xuiAccessibleValid(pWidget) || iGeneration != pWidget->iAccessibleProviderGeneration ||
@@ -447,6 +456,16 @@ XUI_API int xuiWidgetGetAccessibleNode(xui_widget pWidget, int iIndex, xui_acces
 	pWidget->bAccessibleQueryActive = 0;
 	xuiInternalOperationLeave(pContext);
 	return iRet;
+}
+
+XUI_API int xuiWidgetGetAccessibleNode(xui_widget widget, int index, xui_accessible_node_t* node)
+{
+	return __xuiWidgetGetAccessibleNode(widget, index, node, false);
+}
+
+int xuiInternalAccessibilityGetMetadata(xui_widget widget, int index, xui_accessible_node_t* node)
+{
+	return __xuiWidgetGetAccessibleNode(widget, index, node, true);
 }
 
 XUI_API int xuiInternalAccessibilityCreateTextRange(xui_widget widget, uint64_t id,
@@ -543,7 +562,7 @@ XUI_API int xuiWidgetPerformAccessibleAction(xui_widget pWidget, uint64_t iNodeI
 		memset(&tNode, 0, sizeof(tNode));
 		tNode.iSize = sizeof(tNode);
 		pAdapter = __xuiAccessibleAdapter(pWidget);
-		if ( __xuiAccessibleDefaultNode(pWidget, &tNode) == XUI_OK &&
+		if ( __xuiAccessibleDefaultNode(pWidget, &tNode, true) == XUI_OK &&
 			(tNode.iActions & XUI_ACCESSIBLE_ACTION_MASK(iAction)) != 0 ) {
 			if ( (iAction == XUI_ACCESSIBLE_ACTION_ACTIVATE || iAction == XUI_ACCESSIBLE_ACTION_TOGGLE) &&
 				pWidget->onDefaultAction != NULL ) {
@@ -753,15 +772,9 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 	pContext->bAccessibilityFlushing = 0;
 }
 
-int xuiInternalAccessibilityEditNode(xui_widget pWidget, xui_accessible_node_t* pNode)
+int xuiInternalAccessibilityEditSummary(xui_widget pWidget, xui_accessible_node_t* pNode)
 {
-	xui_widget pTarget = __xuiAccessibleEditTarget(pWidget);
-	if ( pTarget != NULL && pTarget != pWidget ) {
-		const xui_internal_accessibility_adapter_t* pAdapter = __xuiAccessibleAdapter(pTarget);
-		if ( pAdapter != NULL && pAdapter->getNode != NULL ) return pAdapter->getNode(pTarget, pNode);
-	}
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_TEXTBOX;
-	pNode->sValue = xuiEditGetText(pWidget);
 	pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION);
 	if ( xuiEditIsReadonly(pWidget) ) pNode->iState |= XUI_ACCESSIBLE_STATE_READONLY;
 	else {
@@ -770,6 +783,17 @@ int xuiInternalAccessibilityEditNode(xui_widget pWidget, xui_accessible_node_t* 
 	}
 	(void)xuiEditGetSelection(pWidget, &pNode->iTextStart, &pNode->iTextEnd);
 	return XUI_OK;
+}
+
+int xuiInternalAccessibilityEditNode(xui_widget pWidget, xui_accessible_node_t* pNode)
+{
+	xui_widget pTarget = __xuiAccessibleEditTarget(pWidget);
+	if ( pTarget != NULL && pTarget != pWidget ) {
+		const xui_internal_accessibility_adapter_t* pAdapter = __xuiAccessibleAdapter(pTarget);
+		if ( pAdapter != NULL && pAdapter->getNode != NULL ) return pAdapter->getNode(pTarget, pNode);
+	}
+	pNode->sValue = xuiEditGetText(pWidget);
+	return xuiInternalAccessibilityEditSummary(pWidget, pNode);
 }
 
 int xuiInternalAccessibilityEditAction(xui_widget pWidget, int iAction, const void* pData)

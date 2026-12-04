@@ -15,6 +15,7 @@ void xuiInternalCodeDocumentSetRebase(xui_code_document, xui_widget,
     xui_internal_code_document_rebase_proc, void*);
 /* The caller pins the document while validating output from a callback. */
 int xuiInternalCodeDocumentCheckVersions(xui_code_document,uint32_t version,uint32_t changeVersion);
+int xuiInternalCodeDocumentReadSegments(xui_code_document, xstrview segments[2]);
 /* Counted internal edit over exact UTF-8 byte boundaries (not grapheme-clamped).
  * Native transformations share public validation, history, observers and the
  * checked write lifetime; public C-string edits keep their grapheme behavior. */

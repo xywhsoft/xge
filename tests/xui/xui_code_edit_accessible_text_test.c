@@ -175,6 +175,67 @@ static void check_line_units(xui_context context, xui_widget editor, xui_test_pr
 	whole->ops->release(whole);
 }
 
+static void check_bounded_read(xui_context context, xui_widget editor)
+{
+	enum { payload = 4 * 1024 * 1024 };
+	static const char prefix[] = "A\xf0\x9f\x99\x82\xe4\xb8\xad" "e\xcc\x81 tail\n";
+	static const char record[] = "record payload with ordinary text\n";
+	char* input = malloc(payload + 1u);
+	CHECK(input != NULL);
+	int length = (int)strlen(prefix);
+	memcpy(input, prefix, (size_t)length);
+	for ( ; length + (int)sizeof(record) < payload; length += (int)sizeof(record) - 1 )
+		memcpy(input + length, record, sizeof(record) - 1);
+	input[length] = '\0';
+	xui_code_document document = xuiCodeEditGetDocument(editor);
+	OK(xuiCodeDocumentSetText(document, input));
+	free(input);
+	/* The live split is between the inserted ASCII and the original CJK character. */
+	OK(xuiCodeDocumentInsert(document, 5, "X"));
+	OK(xuiLayout(context));
+	OK(xuiEditSetSelection(editor, 1, 9));
+	xui_rect_t position;
+	OK(xuiCodeEditGetOffsetRect(editor, 1, &position));
+	range* whole = query(editor, XUI_INTERNAL_TEXT_DOCUMENT, 0, 0, 0);
+	range* selection = query(editor, XUI_INTERNAL_TEXT_SELECTION, 0, 0, 0);
+	xallocationbudget* budget = NULL;
+	xallocationscope scope = {0};
+	xallocationbudgetinfo info = {.Size = sizeof(info)};
+	uint64_t a = 0, b = 0, bytes = 0, copied = 0, nrect = 0;
+	char buffer[40] = {0};
+	int moved = 0;
+	int offset_result = XUI_OK, text_result = XUI_OK, geometry_result = XUI_OK, motion_result = XUI_OK;
+	CHECK(xrtAllocationBudgetCreate(65536, &budget) && xrtAllocationBudgetEnter(budget, &scope));
+	for ( int i = 0; i < 24; ++i ) {
+		offset_result = whole->ops->getOffsets(whole, &a, &b, &bytes);
+		text_result = selection->ops->getText(selection, buffer, sizeof(buffer), &copied);
+		geometry_result = selection->ops->getRects(selection, NULL, 0, &nrect);
+		motion_result = selection->ops->setOffsets(selection, 2, 2);
+		if ( motion_result == XUI_OK )
+			motion_result = selection->ops->move(selection, XUI_INTERNAL_TEXT_GRAPHEME, 2, &moved);
+		if ( motion_result == XUI_OK ) motion_result = selection->ops->setOffsets(selection, 1, 9);
+		if ( offset_result != XUI_OK || text_result != XUI_OK || geometry_result != XUI_OK || motion_result != XUI_OK ) break;
+	}
+	CHECK(xrtAllocationBudgetLeave(&scope) && xrtAllocationBudgetInfo(budget, &info));
+	printf("CodeEdit %d bytes with 64 KiB budget: offset=%d text=%d geometry=%d motion=%d refusals=%llu peak=%llu\n",
+		length + 1, offset_result, text_result, geometry_result, motion_result,
+		(unsigned long long)info.Rejections, (unsigned long long)info.PeakBytes);
+	CHECK(offset_result == XUI_OK && text_result == XUI_OK && geometry_result == XUI_OK && motion_result == XUI_OK);
+	CHECK(a == 0 && b == (uint64_t)(length + 1) && bytes == b);
+	CHECK(copied == 8 && !strcmp(buffer, "\xf0\x9f\x99\x82X\xe4\xb8\xad") && nrect == 1 && moved == 2);
+	CHECK(info.Rejections == 0 && info.PeakBytes <= 4096);
+	xrtAllocationBudgetFree(budget);
+	/* Regex and grapheme logic must still work when their input crosses the split. */
+	range* match = find(selection, "X\xe4\xb8\xad");
+	text(match, "X\xe4\xb8\xad");
+	match->ops->release(match);
+	OK(selection->ops->setOffsets(selection, 10, 11));
+	OK(selection->ops->expand(selection, XUI_INTERNAL_TEXT_GRAPHEME));
+	text(selection, "e\xcc\x81");
+	selection->ops->release(selection);
+	whole->ops->release(whole);
+}
+
 int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t proxy;
@@ -186,6 +247,7 @@ int main(int argc, char** argv)
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial, .bShowLineNumbers = 1};
 	xuiTestProxyInit(&proxy);
 	bool cold_only = argc == 2 && !strcmp(argv[1], "--cold-line");
+	bool bounded = argc == 2 && !strcmp(argv[1], "--bounded");
 	if ( cold_only ) {
 		original_shape = proxy.tProxy.textShape;
 		proxy.tProxy.textShape = watch_shape;
@@ -213,8 +275,9 @@ int main(int argc, char** argv)
 	OK(xuiCodeFoldStateSetRanges(folds, &fold, 1));
 	OK(xuiLayout(context));
 	OK(xuiSetFocusWidget(context, editor));
-	if ( cold_only || (argc == 2 && !strcmp(argv[1], "--line-units")) ) {
-		check_line_units(context, editor, &proxy, cold_only);
+	if ( bounded || cold_only || (argc == 2 && !strcmp(argv[1], "--line-units")) ) {
+		if ( bounded ) check_bounded_read(context, editor);
+		else check_line_units(context, editor, &proxy, cold_only);
 		(void)xuiDestroy(context);
 		proxy.tProxy.fontDestroy(&proxy.tProxy, font);
 		printf("CodeEdit %s: %d checks passed\n", argv[1], checks);

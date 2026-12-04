@@ -1251,6 +1251,16 @@ XUI_API int xuiCodeDocumentGetTextView(xui_code_document document,xstrview* view
     *view=(xstrview){document->sSnapshot,(size_t)document->iLength};return XUI_OK;
 }
 
+int xuiInternalCodeDocumentReadSegments(xui_code_document document, xstrview segments[2])
+{
+	int status = __xuiCodeDocumentReadStatus(document);
+	if ( status != XUI_OK ) return status;
+	const char* buffer = document->sBuffer;
+	segments[0] = (xstrview){buffer ? buffer : "", (size_t)document->iGapStart};
+	segments[1] = (xstrview){buffer ? buffer + document->iGapEnd : "",
+		(size_t)(document->iLength - document->iGapStart)};
+	return XUI_OK;
+}
 
 XUI_API int xuiCodeDocumentGetByte(xui_code_document pDocument, int iOffset, char* pByte)
 {
