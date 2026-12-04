@@ -22,14 +22,20 @@
 } } while (0)
 
 enum { JOIN_PARAGRAPHS = WM_APP + 1, PUBLISH, UNDO, REDO, REVISION,
-    RESET_SCROLL, DOCUMENT_SCROLL, INNER_SCROLL, OUTER_SCROLL, SIBLING_FOCUSED, REBIND, DESTROY_EDITOR };
-enum { RETAINED_RANGE, NESTED_EDITOR, NESTED_VIEW, CLONE_SCALE };
+    RESET_SCROLL, DOCUMENT_SCROLL, INNER_SCROLL, OUTER_SCROLL, SIBLING_FOCUSED, REBIND, DESTROY_EDITOR,
+    TABLE_GEOMETRY_STEP, TABLE_GEOMETRY_WIDTH };
+enum { RETAINED_RANGE, NESTED_EDITOR, NESTED_VIEW, CLONE_SCALE, TABLE_GEOMETRY };
 enum { SPARSE_CLONES = 32, DENSE_CLONES = 16384, CLONE_BATCH = 64 };
 static const char original[] = "Keep these several wrapped words and then abcde\n\nfghij\n\nlater\n";
 static const char joined[] = "Keep these several wrapped words and then abcZhij\n\nlater\n";
 static const wchar_t needle[] = L"these several wrapped words";
 static const wchar_t scroll_needle[] = L"scroll target";
 static const wchar_t kept_selection[] = L"Selected phrase";
+static const char table_markdown[] =
+    "Above table.\n\n| First | Second |\n| --- | --- |\n| Amber | Cobalt |\n\n"
+    "Below table.\n\nFirst trailing paragraph.\n\nSecond trailing paragraph.\n\n"
+    "Third trailing paragraph.\n\nFourth trailing paragraph.\n\nFifth trailing paragraph.\n\n"
+    "Sixth trailing paragraph.\n\nSeventh trailing paragraph.\n\nEighth trailing paragraph.\n";
 static xui_context context;
 static xui_widget editor;
 static xui_widget outer, inner, wrapper, sibling;
@@ -107,6 +113,15 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
         xuiWidgetDestroy(editor);
         editor = NULL;
         return 1;
+    case TABLE_GEOMETRY_STEP:
+        REQUIRE(xuiScrollViewSetOffset(outer, 0, (float)wp) == XUI_OK);
+        REQUIRE(xuiDocumentViewSetScroll(editor, 0, (double)lp) == XUI_OK);
+        REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
+        return 1;
+    case TABLE_GEOMETRY_WIDTH:
+        REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){0, 150, (float)wp, 175}) == XUI_OK);
+        REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
+        return 1;
     case RESET_SCROLL:
         REQUIRE(xuiWidgetSetOverflow(wrapper, lp ? XUI_OVERFLOW_CLIP : XUI_OVERFLOW_VISIBLE) == XUI_OK);
         REQUIRE(xuiLayout(context) == XUI_OK);
@@ -180,7 +195,7 @@ static int spans_wrapped_rows(IUIAutomationTextRange* range)
     return wrapped;
 }
 
-static int range_visible(IUIAutomationTextRange* range)
+static LONG read_range_rects(IUIAutomationTextRange* range, double first[4])
 {
     SAFEARRAY* rects = NULL;
     LONG low, high;
@@ -188,8 +203,148 @@ static int range_visible(IUIAutomationTextRange* range)
     REQUIRE(rects);
     HR(SafeArrayGetLBound(rects, 1, &low));
     HR(SafeArrayGetUBound(rects, 1, &high));
+    const LONG size = high - low + 1;
+    REQUIRE(size >= 0 && size % 4 == 0);
+    if (first && size) {
+        double* coordinates;
+        HR(SafeArrayAccessData(rects, (void**)&coordinates));
+        memcpy(first, coordinates, 4 * sizeof(*first));
+        HR(SafeArrayUnaccessData(rects));
+    }
     HR(SafeArrayDestroy(rects));
-    return high - low + 1 >= 4;
+    return size / 4;
+}
+
+static int range_visible(IUIAutomationTextRange* range)
+{
+    return read_range_rects(range, NULL) > 0;
+}
+
+static IUIAutomationElement* range_table(IUIAutomationTextRange* range)
+{
+    IUIAutomationElementArray* children = NULL;
+    IUIAutomationElement* table = NULL;
+    int count;
+    HR(IUIAutomationTextRange_GetChildren(range, &children));
+    REQUIRE(children);
+    HR(IUIAutomationElementArray_get_Length(children, &count));
+    for (int i = 0; i < count; ++i) {
+        IUIAutomationElement* child = NULL;
+        CONTROLTYPEID type;
+        HR(IUIAutomationElementArray_GetElement(children, i, &child));
+        REQUIRE(child);
+        HR(IUIAutomationElement_get_CurrentControlType(child, &type));
+        if (type == UIA_TableControlTypeId) { REQUIRE(!table); table = child; }
+        else IUIAutomationElement_Release(child);
+    }
+    return table;
+}
+
+static UINT visible_text_units(IUIAutomationTextPattern* text, int* count)
+{
+    IUIAutomationTextRangeArray* ranges = NULL;
+    unsigned units = 0;
+    HR(IUIAutomationTextPattern_GetVisibleRanges(text, &ranges));
+    REQUIRE(ranges);
+    HR(IUIAutomationTextRangeArray_get_Length(ranges, count));
+    for (int i = 0; i < *count; ++i) {
+        IUIAutomationTextRange* range = NULL;
+        BSTR value = NULL;
+        HR(IUIAutomationTextRangeArray_GetElement(ranges, i, &range));
+        REQUIRE(range);
+        HR(IUIAutomationTextRange_GetText(range, -1, &value));
+        units += SysStringLen(value);
+        SysFreeString(value);
+        IUIAutomationTextRange_Release(range);
+    }
+    IUIAutomationTextRangeArray_Release(ranges);
+    return units;
+}
+
+static void table_geometry(HWND window, IUIAutomation* automation,
+    IUIAutomationTextPattern* text, IUIAutomationTextRange* whole)
+{
+    IUIAutomationElement* table = range_table(whole);
+    IUIAutomationGridPattern* grid = NULL;
+    IUIAutomationElement* cell = NULL;
+    IUIAutomationTextRange *table_range = NULL, *amber = NULL;
+    BSTR query = SysAllocString(L"Amber");
+    LRESULT revision = SendMessageW(window, REVISION, 0, 0);
+    REQUIRE(table && query);
+    HR(IUIAutomationTextPattern_RangeFromChild(text, table, &table_range));
+    REQUIRE(table_range);
+    HR(IUIAutomationTextRange_FindText(table_range, query, FALSE, FALSE, &amber));
+    REQUIRE(amber);
+    HR(IUIAutomationElement_GetCurrentPattern(table, UIA_GridPatternId, (IUnknown**)&grid));
+    REQUIRE(grid);
+    HR(IUIAutomationGridPattern_GetItem(grid, 1, 0, &cell));
+    REQUIRE(cell);
+    const struct { const char* name; int ancestor, scroll, width, visible, partial; } steps[] = {
+        {"warm", 150, 0, 0, 1, 0}, {"cached editor scroll", 150, 10, 0, 1, 0},
+        {"ancestor clips text row", 107, 0, 0, 1, 1},
+        {"ancestor clips editor", 0, 10, 0, 0, 0}, {"restore", 150, 0, 0, 1, 0},
+        {"narrow layout", 150, 0, 235, 1, 0}, {"restore layout", 150, 0, 295, 1, 0}
+    };
+    RECT initial = {0};
+    double original_rect[4] = {0};
+    for (size_t i = 0; i < COUNT(steps); ++i) {
+        RECT bounds;
+        double rect[4] = {0};
+        BOOL offscreen, same = FALSE;
+        int ranges;
+        if (steps[i].width)
+            REQUIRE(SendMessageW(window, TABLE_GEOMETRY_WIDTH, steps[i].width, 0) == 1);
+        REQUIRE(SendMessageW(window, TABLE_GEOMETRY_STEP, steps[i].ancestor, steps[i].scroll) == 1);
+        const LONG rect_count = read_range_rects(amber, rect);
+        const unsigned units = visible_text_units(text, &ranges);
+        HR(IUIAutomationElement_get_CurrentBoundingRectangle(cell, &bounds));
+        HR(IUIAutomationElement_get_CurrentIsOffscreen(cell, &offscreen));
+        printf("%s: range rects=%ld (%.1f,%.1f %.1fx%.1f), visible ranges=%d UTF-16=%u, "
+            "cell=(%ld,%ld)-(%ld,%ld), offscreen=%d\n", steps[i].name, rect_count,
+            rect[0], rect[1], rect[2], rect[3], ranges, units, bounds.left, bounds.top, bounds.right, bounds.bottom, offscreen);
+        check(rect_count == steps[i].visible, "retained text range follows the effective clip");
+        check(steps[i].visible ? units > 0 : ranges == 1 && units == 0,
+            "GetVisibleRanges returns one degenerate span when fully clipped");
+        check((!offscreen) == steps[i].visible, "retained grid cell follows the effective clip");
+        if (!i) { initial = bounds; memcpy(original_rect, rect, sizeof(rect)); }
+        if (steps[i].visible) {
+            const int dy = steps[0].ancestor - steps[i].ancestor - steps[i].scroll;
+            check(bounds.right > bounds.left && bounds.bottom > bounds.top, "visible cell has bounds");
+            check(bounds.top == initial.top + dy, "cached cell Y tracks both scroll offsets");
+            check(rect[0] >= bounds.left && rect[1] >= bounds.top && rect[2] > 0 && rect[3] > 0 &&
+                rect[0] + rect[2] <= bounds.right && rect[1] + rect[3] <= bounds.bottom,
+                "visible text rectangle stays in its cell");
+            check(rect[1] == original_rect[1] + dy, "cached range Y tracks both scroll offsets");
+            check(steps[i].partial ? rect[3] < original_rect[3] : rect[3] == original_rect[3],
+                "partly visible text row is clipped to the scroll viewport");
+            int width_delta = (bounds.right - bounds.left) - (initial.right - initial.left);
+            check(steps[i].width == 235 ? width_delta < -20 : width_delta == 0,
+                "retained cell width changes and restores with layout");
+        } else {
+            check(IsRectEmpty(&bounds), "fully clipped cell has no native bounds");
+        }
+        IUIAutomationElement* from_children = range_table(whole);
+        if (from_children) HR(IUIAutomation_CompareElements(automation, table, from_children, &same));
+        check(same, "GetChildren retains the table even when it is offscreen");
+        if (from_children) IUIAutomationElement_Release(from_children);
+        from_children = range_table(amber);
+        check(!from_children, "a text range within one cell does not contain the table");
+        if (from_children) IUIAutomationElement_Release(from_children);
+        IUIAutomationElement* from_grid = NULL;
+        HR(IUIAutomationGridPattern_GetItem(grid, 1, 0, &from_grid));
+        same = FALSE;
+        if (from_grid) HR(IUIAutomation_CompareElements(automation, cell, from_grid, &same));
+        check(same, "Grid GetItem retains cell identity");
+        if (from_grid) IUIAutomationElement_Release(from_grid);
+        check(text_is(amber, L"Amber"), "layout and scrolling preserve retained child text");
+    }
+    check(revision == SendMessageW(window, REVISION, 0, 0), "geometry queries and scrolling do not edit");
+    IUIAutomationTextRange_Release(amber);
+    IUIAutomationTextRange_Release(table_range);
+    IUIAutomationElement_Release(cell);
+    IUIAutomationGridPattern_Release(grid);
+    IUIAutomationElement_Release(table);
+    SysFreeString(query);
 }
 
 static void nested_scroll(HWND window, IUIAutomationTextPattern* text, IUIAutomationTextRange* whole)
@@ -368,6 +523,10 @@ static int client(HWND window)
     text = editor_text_pattern(host, named);
     HR(IUIAutomationTextPattern_get_DocumentRange(text, &whole));
     REQUIRE(whole);
+    if (probe_mode == TABLE_GEOMETRY) {
+        table_geometry(window, automation, text, whole);
+        goto cleanup;
+    }
     if (probe_mode == NESTED_EDITOR || probe_mode == NESTED_VIEW) {
         nested_scroll(window, text, whole);
         goto cleanup;
@@ -429,12 +588,13 @@ int main(int argc, char** argv)
 {
     if (argc == 4 && !strcmp(argv[1], "--client")) {
         probe_mode = atoi(argv[3]);
-        REQUIRE(probe_mode >= RETAINED_RANGE && probe_mode <= CLONE_SCALE);
+        REQUIRE(probe_mode >= RETAINED_RANGE && probe_mode <= TABLE_GEOMETRY);
         return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
     }
     if (argc == 2 && !strcmp(argv[1], "--nested-editor")) probe_mode = NESTED_EDITOR;
     else if (argc == 2 && !strcmp(argv[1], "--nested-view")) probe_mode = NESTED_VIEW;
     else if (argc == 2 && !strcmp(argv[1], "--clone-scale")) probe_mode = CLONE_SCALE;
+    else if (argc == 2 && !strcmp(argv[1], "--table-geometry")) probe_mode = TABLE_GEOMETRY;
     else REQUIRE(argc == 1);
     HDESK original_desktop = GetThreadDesktop(GetCurrentThreadId());
     wchar_t desktop_name[64], executable[MAX_PATH], command[MAX_PATH + 80];
@@ -460,6 +620,8 @@ int main(int argc, char** argv)
     REQUIRE(xuiDocumentCreate(&doc, &document) == XUI_OK);
     if (probe_mode == RETAINED_RANGE || probe_mode == CLONE_SCALE)
         REQUIRE(xuiDocumentLoadMarkdown(document, original, sizeof(original) - 1) == XUI_OK);
+    else if (probe_mode == TABLE_GEOMETRY)
+        REQUIRE(xuiDocumentLoadMarkdown(document, table_markdown, sizeof(table_markdown) - 1) == XUI_OK);
     else {
         char markdown[3072] = "Selected phrase.\n\n";
         size_t bytes = strlen(markdown);
@@ -480,6 +642,12 @@ int main(int argc, char** argv)
         REQUIRE(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK);
         REQUIRE(xuiWidgetAddChild(root, editor) == XUI_OK);
         REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){10, 10, 160, 310}) == XUI_OK);
+    } else if (probe_mode == TABLE_GEOMETRY) {
+        outer = scroll_host(root, (xui_rect_t){20, 15, 330, 120}, 500);
+        REQUIRE(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK);
+        REQUIRE(xuiWidgetAddChild(xuiScrollViewGetContentWidget(outer), editor) == XUI_OK);
+        REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){0, 150, 295, 175}) == XUI_OK);
+        REQUIRE(SendMessageW(window, TABLE_GEOMETRY_STEP, 150, 0) == 1);
     } else {
         outer = scroll_host(root, (xui_rect_t){20, 15, 260, 88}, 550);
         inner = scroll_host(xuiScrollViewGetContentWidget(outer),

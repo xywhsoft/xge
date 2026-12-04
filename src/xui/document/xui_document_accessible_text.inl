@@ -444,6 +444,14 @@ static int doc_view_accessible_text_create(xui_widget widget, uint64_t id,
         range.tAnchor = doc_plain_unproject(projection, 0, 1);
         range.tCaret = doc_plain_unproject(projection, projection->bytes, 0);
         if (!projection->bytes) range.tCaret = range.tAnchor;
+    } else if (request->kind == XUI_INTERNAL_TEXT_VISIBLE) {
+        double left, top, right, bottom;
+        /* The bridge's point fallback samples the editor's own bounds. It
+         * cannot tell when a rendering ancestor clips the whole editor. */
+        if (projection->bytes && doc_text_visible_clip(view, &left, &top, &right, &bottom))
+            return XUI_ERROR_UNSUPPORTED;
+        range.tAnchor = doc_plain_unproject(projection, 0, 1);
+        range.tCaret = range.tAnchor;
     } else if (request->kind == XUI_INTERNAL_TEXT_SELECTION || request->kind == XUI_INTERNAL_TEXT_CARET) {
         if (view->desc.bDisableSelection) return XUI_ERROR_UNSUPPORTED;
         range = view->selection;
