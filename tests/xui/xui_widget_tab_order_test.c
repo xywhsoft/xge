@@ -1,0 +1,184 @@
+#include "xui.h"
+#include "xrt.h"
+
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static int g_checks;
+static int g_failures;
+
+#define CHECK(expr) do { ++g_checks; if (!(expr)) { ++g_failures; \
+	printf("FAIL line %d: %s\n", __LINE__, #expr); } } while (0)
+
+static xui_widget add_widget(xui_context context, xui_widget parent, int index, int tab_stop)
+{
+	xui_widget widget = NULL;
+	if (xuiWidgetCreate(context, &widget) != XUI_OK) return NULL;
+	if (xuiWidgetSetFocusable(widget, index >= 0) != XUI_OK ||
+		xuiWidgetSetTabStop(widget, tab_stop) != XUI_OK ||
+		(index >= 0 && xuiWidgetSetTabIndex(widget, index) != XUI_OK) ||
+		(parent != NULL && xuiWidgetAddChild(parent, widget) != XUI_OK)) {
+		xuiWidgetDestroy(widget);
+		return NULL;
+	}
+	return widget;
+}
+
+static void key_tab(xui_context context, int forward, xui_widget expected)
+{
+	uint32_t modifiers = forward ? 0 : XUI_MOD_SHIFT;
+	CHECK(xuiInputKeyDown(context, XUI_KEY_TAB, modifiers) == XUI_OK);
+	CHECK(xuiInputKeyUp(context, XUI_KEY_TAB, modifiers) == XUI_OK);
+	CHECK(xuiGetFocusWidget(context) == expected);
+	xuiClearEvents(context);
+}
+
+static void check_warm_allocation(xui_context context, xui_widget first, xui_widget second)
+{
+	xallocationbudget* budget = NULL;
+	xallocationscope scope = {0};
+	xallocationbudgetinfo info = {.Size = sizeof(info)};
+	int result;
+	xui_widget focused;
+	CHECK(xuiSetFocusWidget(context, first) == XUI_OK);
+	xuiClearEvents(context);
+	CHECK(xrtAllocationBudgetCreate(1, &budget));
+	if (budget == NULL) return;
+	if (!xrtAllocationBudgetEnter(budget, &scope)) {
+		CHECK(0);
+		xrtAllocationBudgetFree(budget);
+		return;
+	}
+	result = xuiFocusNext(context, 1);
+	focused = xuiGetFocusWidget(context);
+	CHECK(xrtAllocationBudgetLeave(&scope));
+	CHECK(xrtAllocationBudgetInfo(budget, &info));
+	xrtAllocationBudgetFree(budget);
+	printf("Warm focus navigation: %llu rejected allocations, %zu peak bytes\n",
+		(unsigned long long)info.Rejections, info.PeakBytes);
+	CHECK(result == XUI_OK && focused == second);
+	CHECK(info.Rejections == 0 && info.PeakBytes == 0);
+	xrtClearError();
+	xuiClearEvents(context);
+}
+
+static void check_order(void)
+{
+	xui_context context = NULL;
+	xui_widget root, automatic_a, low, branch, tie_a, tabless, automatic_b, maximum;
+	xui_widget tie_b, hidden, disabled, tail;
+	xui_widget order[7];
+	int count = (int)(sizeof(order) / sizeof(order[0]));
+	CHECK(xuiCreate(&context) == XUI_OK);
+	if (context == NULL) return;
+	CHECK(xuiFocusNext(context, 1) == XUI_OK && xuiGetFocusWidget(context) == NULL);
+	root = add_widget(context, NULL, -1, 0);
+	CHECK(root != NULL && xuiSetRootWidget(context, root) == XUI_OK);
+	if (root == NULL || xuiGetRootWidget(context) != root) goto cleanup;
+	automatic_a = add_widget(context, root, 0, 1);
+	low = add_widget(context, root, 1, 1);
+	branch = add_widget(context, root, -1, 0);
+	CHECK(branch != NULL);
+	if (branch == NULL) goto cleanup;
+	tie_a = add_widget(context, branch, 2, 1);
+	tabless = add_widget(context, branch, 1, 0);
+	automatic_b = add_widget(context, branch, 0, 1);
+	maximum = add_widget(context, branch, INT_MAX, 1);
+	tie_b = add_widget(context, root, 2, 1);
+	hidden = add_widget(context, root, -1, 0);
+	disabled = add_widget(context, root, -1, 0);
+	tail = add_widget(context, root, 0, 1);
+	CHECK(automatic_a && low && tie_a && tabless && automatic_b && maximum && tie_b && hidden && disabled && tail);
+	if (!hidden || !disabled) goto cleanup;
+	CHECK(add_widget(context, hidden, 1, 1) != NULL && xuiWidgetSetVisible(hidden, 0) == XUI_OK);
+	CHECK(add_widget(context, disabled, 1, 1) != NULL && xuiWidgetSetEnabled(disabled, 0) == XUI_OK);
+	order[0] = low;
+	order[1] = tie_a;
+	order[2] = tie_b;
+	order[3] = automatic_a;
+	order[4] = automatic_b;
+	order[5] = maximum;
+	order[6] = tail;
+	for (int i = 0; i < count; ++i) key_tab(context, 1, order[i]);
+	key_tab(context, 1, order[0]);
+	for (int i = count - 1; i >= 0; --i) key_tab(context, 0, order[i]);
+	check_warm_allocation(context, low, tie_a);
+	CHECK(xuiSetFocusWidget(context, tabless) == XUI_OK);
+	key_tab(context, 1, low);
+	CHECK(xuiSetFocusWidget(context, tabless) == XUI_OK);
+	key_tab(context, 0, tail);
+	CHECK(xuiWidgetSetTabIndex(tie_b, 1) == XUI_OK);
+	CHECK(xuiSetFocusWidget(context, low) == XUI_OK);
+	key_tab(context, 1, tie_b);
+	CHECK(xuiWidgetSetFocusScope(branch, 1) == XUI_OK);
+	CHECK(xuiSetFocusWidget(context, maximum) == XUI_OK);
+	key_tab(context, 1, tie_a);
+	key_tab(context, 0, maximum);
+	CHECK(xuiWidgetSetVisible(automatic_b, 0) == XUI_OK);
+	CHECK(xuiWidgetSetTabStop(maximum, 0) == XUI_OK);
+	key_tab(context, 0, tie_a);
+	key_tab(context, 1, tie_a);
+	CHECK(xuiWidgetSetTabStop(tie_a, 0) == XUI_OK);
+	key_tab(context, 1, tie_a);
+
+cleanup:
+	xuiDestroy(context);
+}
+
+static int compare_double(const void* a, const void* b)
+{
+	double lhs = *(const double*)a;
+	double rhs = *(const double*)b;
+	return (lhs > rhs) - (lhs < rhs);
+}
+
+static double sample_cost(int count)
+{
+	enum { SAMPLES = 5, PAIRS = 16 };
+	xui_context context = NULL;
+	xui_widget root, first = NULL, second = NULL;
+	double samples[SAMPLES] = {0};
+	if (xuiCreate(&context) != XUI_OK) return 0;
+	root = add_widget(context, NULL, -1, 0);
+	if (root == NULL || xuiSetRootWidget(context, root) != XUI_OK) goto cleanup;
+	for (int i = count; i > 0; --i) {
+		xui_widget child = add_widget(context, root, i, 1);
+		if (child == NULL) goto cleanup;
+		if (i == 2) second = child;
+		if (i == 1) first = child;
+	}
+	if (xuiSetFocusWidget(context, first) != XUI_OK) goto cleanup;
+	if (xuiFocusNext(context, 1) != XUI_OK || xuiGetFocusWidget(context) != second ||
+		xuiFocusNext(context, 0) != XUI_OK || xuiGetFocusWidget(context) != first) goto cleanup;
+	for (int sample = 0; sample < SAMPLES; ++sample) {
+		clock_t start = clock();
+		for (int i = 0; i < PAIRS; ++i) {
+			if (xuiFocusNext(context, 1) != XUI_OK || xuiGetFocusWidget(context) != second ||
+				xuiFocusNext(context, 0) != XUI_OK || xuiGetFocusWidget(context) != first) goto cleanup;
+			xuiClearEvents(context);
+		}
+		samples[sample] = ((double)(clock() - start) * 1e6) / (CLOCKS_PER_SEC * 2.0 * PAIRS);
+	}
+
+cleanup:
+	xuiDestroy(context);
+	qsort(samples, SAMPLES, sizeof(samples[0]), compare_double);
+	return samples[0] > 0.0 ? samples[SAMPLES / 2] : 0.0;
+}
+
+int main(int argc, char** argv)
+{
+	check_order();
+	if (argc == 2 && strcmp(argv[1], "--bench") == 0) {
+		double small = sample_cost(2048);
+		double large = sample_cost(8192);
+		printf("Reverse-order tab traversal: %.2f us (2048), %.2f us (8192), %.2fx\n",
+			small, large, small > 0.0 ? large / small : 0.0);
+		CHECK(small > 0.0 && large > 0.0 && large < small * 7.0);
+	}
+	printf("Widget tab order: %d checks, %d failures\n", g_checks, g_failures);
+	return g_failures != 0;
+}

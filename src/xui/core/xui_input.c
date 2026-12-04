@@ -3,17 +3,12 @@
 #include "xui_internal.h"
 #include "xui_callback_hold_internal.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define XUI_INPUT_CONTEXT_PRESS_SECONDS 0.55f
 #define XUI_INPUT_CONTEXT_PRESS_DISTANCE 6.0f
-
-typedef struct xui_input_focus_item_t {
-	xui_widget pWidget;
-	int iOrder;
-	int iTabIndex;
-} xui_input_focus_item_t;
 
 static int __xuiInputDispatchEventWithFlags(xui_context pContext, const xui_event_t* pEvent, int* pFlags);
 static int __xuiInputSetFocusWidget(xui_context pContext, xui_widget pWidget, uint32_t iFlags);
@@ -875,12 +870,11 @@ xui_widget xuiInternalInputModalRoot(xui_context pContext)
 	return pModal;
 }
 
-int xuiInternalInputFocusAllowed(xui_context pContext, xui_widget pWidget)
+static int __xuiInputFocusPathAllowed(xui_context pContext, xui_widget pWidget)
 {
 	xui_widget pScan;
 	xui_widget pSlow = pWidget;
 	xui_widget pFast = pWidget;
-	xui_widget pModal;
 
 	if ( !xuiInternalContextIsValid(pContext) || pContext->bDestroyPending || pContext->bDestroying ||
 		!xuiInternalWidgetIsValid(pWidget) || pWidget->pContext != pContext ||
@@ -892,21 +886,21 @@ int xuiInternalInputFocusAllowed(xui_context pContext, xui_widget pWidget)
 		pFast = xuiInternalInputFocusParent(xuiInternalInputFocusParent(pFast));
 		if ( pSlow != NULL && pSlow == pFast ) return 0;
 	}
+	return 1;
+}
+
+int xuiInternalInputFocusAllowed(xui_context pContext, xui_widget pWidget)
+{
+	xui_widget pModal;
+
+	if ( !__xuiInputFocusPathAllowed(pContext, pWidget) ) return 0;
 	pModal = xuiInternalInputModalRoot(pContext);
 	return pModal == NULL || xuiInternalInputFocusContains(pModal, pWidget);
 }
 
-static int __xuiInputFocusableForTab(xui_widget pWidget)
-{
-	return (pWidget != NULL) &&
-	       pWidget->bTabStop &&
-	       xuiInternalInputFocusAllowed(pWidget->pContext, pWidget);
-}
-
-static xui_widget __xuiInputFocusScopeRoot(xui_context pContext)
+static xui_widget __xuiInputFocusScopeRoot(xui_context pContext, xui_widget pModal)
 {
 	xui_widget pScan;
-	xui_widget pModal = xuiInternalInputModalRoot(pContext);
 
 	if ( pContext->pFocusWidget != NULL &&
 		(pModal == NULL || xuiInternalInputFocusContains(pModal, pContext->pFocusWidget)) ) {
@@ -920,144 +914,64 @@ static xui_widget __xuiInputFocusScopeRoot(xui_context pContext)
 	return (pContext->pRoot != NULL) ? pContext->pRoot : pContext->pOverlayRoot;
 }
 
-static int __xuiInputFocusListReserve(xui_input_focus_item_t** ppItems, int* pCapacity, int iCount)
+static xui_widget __xuiInputFocusWalkNext(xui_widget pScope, xui_widget pWidget, int bDescend)
 {
-	xui_input_focus_item_t* pItems;
-	int iCapacity;
-
-	if ( iCount <= *pCapacity ) {
-		return XUI_OK;
+	if ( bDescend && pWidget->pFirstChild != NULL ) return pWidget->pFirstChild;
+	for ( ; pWidget != pScope; pWidget = pWidget->pParent ) {
+		if ( pWidget->pNextSibling != NULL ) return pWidget->pNextSibling;
 	}
-	iCapacity = (*pCapacity > 0) ? (*pCapacity * 2) : 16;
-	if ( iCapacity < iCount ) {
-		iCapacity = iCount;
-	}
-	if ( *ppItems == NULL ) {
-		pItems = (xui_input_focus_item_t*)xrtMalloc(sizeof(*pItems) * (size_t)iCapacity);
-		if ( pItems == NULL ) {
-			return XUI_ERROR_OUT_OF_MEMORY;
-		}
-	} else {
-		pItems = (xui_input_focus_item_t*)xrtRealloc(*ppItems, sizeof(*pItems) * (size_t)iCapacity);
-		if ( pItems == NULL ) {
-			return XUI_ERROR_OUT_OF_MEMORY;
-		}
-	}
-	*ppItems = pItems;
-	*pCapacity = iCapacity;
-	return XUI_OK;
+	return NULL;
 }
 
-static int __xuiInputCollectFocusItems(xui_widget pWidget, xui_input_focus_item_t** ppItems, int* pCount, int* pCapacity, int* pOrder)
+static int __xuiInputTabRank(xui_widget pWidget)
 {
-	xui_widget pChild;
-	xui_input_focus_item_t* pItem;
-	int iRet;
-
-	if ( pWidget == NULL ) {
-		return XUI_OK;
-	}
-	if ( !pWidget->bVisible || !pWidget->bEnabled ) return XUI_OK;
-	if ( __xuiInputFocusableForTab(pWidget) ) {
-		iRet = __xuiInputFocusListReserve(ppItems, pCapacity, *pCount + 1);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-		pItem = &(*ppItems)[(*pCount)++];
-		pItem->pWidget = pWidget;
-		pItem->iOrder = *pOrder;
-		pItem->iTabIndex = pWidget->iTabIndex;
-	}
-	(*pOrder)++;
-	for ( pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
-		iRet = __xuiInputCollectFocusItems(pChild, ppItems, pCount, pCapacity, pOrder);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-	}
-	return XUI_OK;
+	return pWidget != NULL && pWidget->iTabIndex > 0 ? pWidget->iTabIndex : INT_MAX;
 }
 
-static int __xuiInputFocusItemAfter(const xui_input_focus_item_t* pA, const xui_input_focus_item_t* pB)
+static int __xuiInputPreferTabRank(int iCandidate, int iPrevious, int bForward)
 {
-	int iATab;
-	int iBTab;
-
-	iATab = (pA->iTabIndex > 0) ? pA->iTabIndex : 0x7fffffff;
-	iBTab = (pB->iTabIndex > 0) ? pB->iTabIndex : 0x7fffffff;
-	if ( iATab != iBTab ) {
-		return iATab > iBTab;
-	}
-	return pA->iOrder > pB->iOrder;
-}
-
-static void __xuiInputSortFocusItems(xui_input_focus_item_t* pItems, int iCount)
-{
-	xui_input_focus_item_t tItem;
-	int i;
-	int j;
-
-	for ( i = 1; i < iCount; i++ ) {
-		tItem = pItems[i];
-		j = i - 1;
-		while ( (j >= 0) && __xuiInputFocusItemAfter(&pItems[j], &tItem) ) {
-			pItems[j + 1] = pItems[j];
-			j--;
-		}
-		pItems[j + 1] = tItem;
-	}
+	/* Preorder is the tie breaker: first forward, last backward. */
+	return bForward ? iCandidate < iPrevious : iCandidate >= iPrevious;
 }
 
 static xui_widget __xuiInputFocusNextInScope(xui_context pContext, int iForward)
 {
-	xui_input_focus_item_t* pItems;
-	xui_widget pScope;
-	xui_widget pResult;
-	int iCapacity;
-	int iCount;
-	int iOrder;
-	int i;
-	int iCurrent;
-	int iRet;
+	xui_widget pModal = xuiInternalInputModalRoot(pContext);
+	xui_widget pScope = __xuiInputFocusScopeRoot(pContext, pModal);
+	xui_widget pCurrent = pContext->pFocusWidget;
+	xui_widget pWrap = NULL;
+	xui_widget pNext = NULL;
+	int bCurrentFound = 0;
+	int bForward = iForward != 0;
+	int bDescend;
+	int iCurrentRank = __xuiInputTabRank(pCurrent);
 
-	pScope = __xuiInputFocusScopeRoot(pContext);
-	if ( pScope == NULL ) {
-		return NULL;
-	}
-	pItems = NULL;
-	iCapacity = 0;
-	iCount = 0;
-	iOrder = 0;
-	iRet = __xuiInputCollectFocusItems(pScope, &pItems, &iCount, &iCapacity, &iOrder);
-	if ( iRet != XUI_OK ) {
-		if ( pItems != NULL ) {
-			xrtFree(pItems);
+	for ( xui_widget pWidget = pScope; pWidget != NULL;
+		pWidget = __xuiInputFocusWalkNext(pScope, pWidget, bDescend) ) {
+		int iRank;
+		int bAfter;
+
+		bDescend = pWidget->bVisible && pWidget->bEnabled;
+		if ( !bDescend || !pWidget->bTabStop || !__xuiInputFocusPathAllowed(pContext, pWidget) ||
+			(pModal != NULL && !xuiInternalInputFocusContains(pModal, pWidget)) ) continue;
+		iRank = __xuiInputTabRank(pWidget);
+		if ( pWrap == NULL || __xuiInputPreferTabRank(iRank, __xuiInputTabRank(pWrap), bForward) ) {
+			pWrap = pWidget;
 		}
-		return NULL;
-	}
-	if ( iCount <= 0 ) {
-		xrtFree(pItems);
-		if ( xuiInternalInputModalRoot(pContext) != NULL &&
-			xuiInternalInputFocusAllowed(pContext, pScope) ) return pScope;
-		return NULL;
-	}
-	__xuiInputSortFocusItems(pItems, iCount);
-	iCurrent = -1;
-	for ( i = 0; i < iCount; i++ ) {
-		if ( pItems[i].pWidget == pContext->pFocusWidget ) {
-			iCurrent = i;
-			break;
+		if ( pWidget == pCurrent ) {
+			bCurrentFound = 1;
+			continue;
+		}
+		bAfter = iRank > iCurrentRank || (iRank == iCurrentRank && bCurrentFound);
+		if ( bAfter == bForward &&
+			(pNext == NULL || __xuiInputPreferTabRank(iRank, __xuiInputTabRank(pNext), bForward)) ) {
+			pNext = pWidget;
 		}
 	}
-	if ( iCurrent < 0 ) {
-		pResult = iForward ? pItems[0].pWidget : pItems[iCount - 1].pWidget;
-	} else if ( iForward ) {
-		pResult = pItems[(iCurrent + 1) % iCount].pWidget;
-	} else {
-		pResult = pItems[(iCurrent + iCount - 1) % iCount].pWidget;
-	}
-	xrtFree(pItems);
-	return pResult;
+	if ( pWrap != NULL ) return bCurrentFound && pNext != NULL ? pNext : pWrap;
+	if ( pModal != NULL && __xuiInputFocusPathAllowed(pContext, pScope) &&
+		xuiInternalInputFocusContains(pModal, pScope) ) return pScope;
+	return NULL;
 }
 
 static int __xuiInputWidgetWantsDrag(xui_widget pWidget)
