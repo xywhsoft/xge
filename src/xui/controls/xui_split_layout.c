@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <string.h>
 
+enum { XUI_SPLIT_LAYOUT_SMALL_STEP = 8, XUI_SPLIT_LAYOUT_LARGE_STEP = 24 };
+
 typedef struct xui_split_layout_pane_t {
 	xui_widget pWidget;
 	float fWeight;
@@ -920,7 +922,7 @@ static int __xuiSplitLayoutUpdateShadow(xui_widget pSplit, xui_split_layout_data
 }
 
 static int __xuiSplitLayoutCommitAxis(xui_widget pSplit, xui_split_layout_data_t* pData,
-	int iDivider, float fAxis, int bFromDrag)
+	int iDivider, float fAxis, int bKeepConfiguration)
 {
 	xui_split_layout_pane_t* pBefore;
 	xui_split_layout_pane_t* pAfter;
@@ -953,9 +955,9 @@ static int __xuiSplitLayoutCommitAxis(xui_widget pSplit, xui_split_layout_data_t
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	fAxis = __xuiSplitLayoutClampDragAxis(pData, iDivider, fAxis);
-	if ( bFromDrag ) {
+	if ( bKeepConfiguration ) {
 		xui_widget pDivider = pData->arrDividers[iDivider].pWidget;
-		/* A release against an already reached limit must preserve the pane settings. */
+		/* A user action that does not move the divider must not rewrite pane settings. */
 		if ( pDivider != NULL && xuiInternalSnapPixel(fAxis) ==
 		     __xuiSplitLayoutAxisStart(pData, xuiWidgetGetRect(pDivider)) ) return XUI_OK;
 	}
@@ -1050,7 +1052,8 @@ static int __xuiSplitLayoutCommitDrag(xui_widget pSplit, xui_split_layout_data_t
 		__xuiSplitLayoutDragAxis(pData), 1);
 }
 
-static int __xuiSplitLayoutSetDividerAxis(xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider, float fAxis)
+static int __xuiSplitLayoutApplyDividerAxis(xui_widget pSplit, xui_split_layout_data_t* pData,
+	int iDivider, float fAxis, int bKeepConfiguration)
 {
 	if ( (pSplit == NULL) || (pData == NULL) || (iDivider < 0) || (iDivider >= pData->iPaneCount - 1) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iActiveDivider >= 0 ) {
@@ -1060,7 +1063,12 @@ static int __xuiSplitLayoutSetDividerAxis(xui_widget pSplit, xui_split_layout_da
 		if ( pData == NULL || iDivider >= pData->iPaneCount - 1 ) return XUI_ERROR_INVALID_STATE;
 	}
 	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
-	return __xuiSplitLayoutCommitAxis(pSplit, pData, iDivider, fAxis, 0);
+	return __xuiSplitLayoutCommitAxis(pSplit, pData, iDivider, fAxis, bKeepConfiguration);
+}
+
+static int __xuiSplitLayoutSetDividerAxis(xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider, float fAxis)
+{
+	return __xuiSplitLayoutApplyDividerAxis(pSplit, pData, iDivider, fAxis, 0);
 }
 
 static int __xuiSplitLayoutEqualizeDivider(xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider)
@@ -1089,6 +1097,20 @@ static int __xuiSplitLayoutDividerAccessibleCount(xui_widget pDivider, void* pUs
 	return (pData != NULL && __xuiSplitLayoutDividerIndex(pData, pDivider) >= 0) ? 1 : 0;
 }
 
+static xui_accessible_range_t __xuiSplitLayoutAccessibleRange(xui_split_layout_data_t* pData, int iDivider)
+{
+	/* The current value is a laid-out pixel. Advertise its limits in the
+	 * same coordinate system, then clamp actual writes to the pane constraints. */
+	return (xui_accessible_range_t){
+		.iSize = sizeof(xui_accessible_range_t),
+		.fValue = __xuiSplitLayoutAxisStart(pData, pData->arrDividers[iDivider].tLayoutRect),
+		.fMin = xuiInternalSnapPixel(__xuiSplitLayoutClampDragAxis(pData, iDivider, -XUI_LAYOUT_UNBOUNDED)),
+		.fMax = xuiInternalSnapPixel(__xuiSplitLayoutClampDragAxis(pData, iDivider, XUI_LAYOUT_UNBOUNDED)),
+		.fStep = XUI_SPLIT_LAYOUT_SMALL_STEP,
+		.fPageStep = XUI_SPLIT_LAYOUT_LARGE_STEP
+	};
+}
+
 static int __xuiSplitLayoutDividerAccessibleGet(xui_widget pDivider, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser)
 {
@@ -1096,7 +1118,6 @@ static int __xuiSplitLayoutDividerAccessibleGet(xui_widget pDivider, int iIndex,
 	xui_split_layout_data_t* pData;
 	xui_rect_t tWorld;
 	xui_rect_t tHit;
-	float fAxis;
 	int bDisabled;
 	int bOffscreen;
 	int iDivider;
@@ -1109,7 +1130,6 @@ static int __xuiSplitLayoutDividerAccessibleGet(xui_widget pDivider, int iIndex,
 	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
 	tWorld = xuiWidgetGetWorldRect(pSplit);
 	tHit = pData->arrDividers[iDivider].tHitRect;
-	fAxis = __xuiSplitLayoutAxisStart(pData, pData->arrDividers[iDivider].tLayoutRect);
 	pNode->iId = 1;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_SEPARATOR;
 	pNode->sName = xuiWidgetGetAccessibleName(pDivider) != NULL ?
@@ -1126,15 +1146,10 @@ static int __xuiSplitLayoutDividerAccessibleGet(xui_widget pDivider, int iIndex,
 	if ( pData->iOrientation == XUI_ORIENTATION_VERTICAL ) {
 		pNode->iState |= XUI_ACCESSIBLE_STATE_VERTICAL;
 	}
+	pNode->tRange = __xuiSplitLayoutAccessibleRange(pData, iDivider);
 	(void)snprintf(pDivider->sAccessibleValue, sizeof(pDivider->sAccessibleValue),
-		"%.9g", (double)fAxis);
+		"%.9g", pNode->tRange.fValue);
 	pNode->sValue = pDivider->sAccessibleValue;
-	pNode->tRange.iSize = sizeof(pNode->tRange);
-	pNode->tRange.fValue = fAxis;
-	pNode->tRange.fMin = __xuiSplitLayoutClampDragAxis(pData, iDivider, -XUI_LAYOUT_UNBOUNDED);
-	pNode->tRange.fMax = __xuiSplitLayoutClampDragAxis(pData, iDivider, XUI_LAYOUT_UNBOUNDED);
-	pNode->tRange.fStep = 8.0;
-	pNode->tRange.fPageStep = 24.0;
 	if ( !bDisabled && !bOffscreen ) {
 		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
 			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE) |
@@ -1151,8 +1166,6 @@ static int __xuiSplitLayoutDividerAccessibleAction(xui_widget pDivider, uint64_t
 	xui_split_layout_data_t* pData;
 	const xui_accessible_value_t* pValue;
 	float fAxis;
-	float fMin;
-	float fMax;
 	int iDivider;
 
 	pSplit = (xui_widget)pUser;
@@ -1167,25 +1180,24 @@ static int __xuiSplitLayoutDividerAccessibleAction(xui_widget pDivider, uint64_t
 		return xuiSetFocusWidget(xuiWidgetGetContext(pDivider), pDivider);
 	}
 	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
-	fAxis = __xuiSplitLayoutAxisStart(pData, pData->arrDividers[iDivider].tLayoutRect);
-	fMin = __xuiSplitLayoutClampDragAxis(pData, iDivider, -XUI_LAYOUT_UNBOUNDED);
-	fMax = __xuiSplitLayoutClampDragAxis(pData, iDivider, XUI_LAYOUT_UNBOUNDED);
+	const xui_accessible_range_t tRange = __xuiSplitLayoutAccessibleRange(pData, iDivider);
+	fAxis = (float)tRange.fValue;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SET_VALUE ) {
 		pValue = (const xui_accessible_value_t*)pPayload;
 		if ( pValue == NULL || pValue->iSize < sizeof(*pValue) ||
 		     pValue->iType != XUI_ACCESSIBLE_VALUE_NUMBER || !isfinite(pValue->fNumber) ||
-		     pValue->fNumber < (double)fMin || pValue->fNumber > (double)fMax ) {
+		     pValue->fNumber < tRange.fMin || pValue->fNumber > tRange.fMax ) {
 			return XUI_ERROR_INVALID_ARGUMENT;
 		}
 		fAxis = (float)pValue->fNumber;
 	} else if ( iAction == XUI_ACCESSIBLE_ACTION_INCREMENT ) {
-		fAxis += 8.0f;
+		fAxis += XUI_SPLIT_LAYOUT_SMALL_STEP;
 	} else if ( iAction == XUI_ACCESSIBLE_ACTION_DECREMENT ) {
-		fAxis -= 8.0f;
+		fAxis -= XUI_SPLIT_LAYOUT_SMALL_STEP;
 	} else {
 		return XUI_ERROR_UNSUPPORTED;
 	}
-	return __xuiSplitLayoutSetDividerAxis(pSplit, pData, iDivider, fAxis);
+	return __xuiSplitLayoutApplyDividerAxis(pSplit, pData, iDivider, fAxis, 1);
 }
 
 static int __xuiSplitLayoutPointerInside(xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider, const xui_event_t* pEvent)
@@ -1382,13 +1394,14 @@ static int __xuiSplitLayoutDividerEvent(xui_widget pDivider, const xui_event_t* 
 		}
 		if ( (pEvent->iKey == XUI_KEY_LEFT) || (pEvent->iKey == XUI_KEY_RIGHT) ||
 		     (pEvent->iKey == XUI_KEY_UP) || (pEvent->iKey == XUI_KEY_DOWN) ) {
-			xui_rect_t tDivider = pData->arrDividers[iDivider].tLayoutRect;
-			float fDelta = ((pEvent->iModifiers & XUI_MOD_SHIFT) != 0u) ? 24.0f : 8.0f;
+			xui_rect_t tDivider = xuiWidgetGetRect(pDivider);
+			float fDelta = ((pEvent->iModifiers & XUI_MOD_SHIFT) != 0u) ?
+				XUI_SPLIT_LAYOUT_LARGE_STEP : XUI_SPLIT_LAYOUT_SMALL_STEP;
 			int bHorizontal = (pData->iOrientation == XUI_ORIENTATION_HORIZONTAL);
 			if ( (bHorizontal && ((pEvent->iKey == XUI_KEY_UP) || (pEvent->iKey == XUI_KEY_LEFT))) ||
 			     (!bHorizontal && ((pEvent->iKey == XUI_KEY_LEFT) || (pEvent->iKey == XUI_KEY_UP))) ) fDelta = -fDelta;
-			return (__xuiSplitLayoutSetDividerAxis(pSplit, pData, iDivider,
-				__xuiSplitLayoutAxisStart(pData, tDivider) + fDelta) == XUI_OK) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+			return (__xuiSplitLayoutApplyDividerAxis(pSplit, pData, iDivider,
+				__xuiSplitLayoutAxisStart(pData, tDivider) + fDelta, 1) == XUI_OK) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 		}
 		break;
 	default:

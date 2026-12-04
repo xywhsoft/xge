@@ -186,6 +186,27 @@ static void constrained_noop_drag(int vertical, int at_max)
         vertical ? "x" : "y", at_max ? "max" : "min", configured,
         xuiSplitLayoutGetPaneFixedSize(split, 0), callbacks, xuiSplitLayoutGetChangeCount(split));
 
+    xui_widget divider = xuiWidgetGetLastChild(split);
+    xui_accessible_node_t node = {.iSize = sizeof(node)};
+    CHECK(xuiWidgetGetAccessibleNode(divider, 0, &node) == XUI_OK &&
+        node.tRange.fValue == floorf(limit + .5f));
+    CHECK((at_max ? node.tRange.fMax : node.tRange.fMin) == node.tRange.fValue);
+    xui_accessible_value_t value = {.iSize = sizeof(value), .iType = XUI_ACCESSIBLE_VALUE_NUMBER,
+        .fNumber = node.tRange.fValue};
+    CHECK(xuiWidgetPerformAccessibleAction(divider, node.iId, XUI_ACCESSIBLE_ACTION_SET_VALUE, &value) == XUI_OK);
+    CHECK(xuiWidgetPerformAccessibleAction(divider, node.iId,
+        at_max ? XUI_ACCESSIBLE_ACTION_INCREMENT : XUI_ACCESSIBLE_ACTION_DECREMENT, NULL) == XUI_OK);
+    CHECK(xuiSetFocusWidget(c, divider) == XUI_OK);
+    const int key = vertical ? (at_max ? XUI_KEY_RIGHT : XUI_KEY_LEFT) :
+        (at_max ? XUI_KEY_DOWN : XUI_KEY_UP);
+    uint32_t result = 0;
+    CHECK(xuiInputKeyDownEx(c, key, XUI_MOD_SHIFT, &result) == XUI_OK &&
+        (result & XUI_INPUT_RESULT_CONSUMED));
+    CHECK(xuiInputKeyUp(c, key, XUI_MOD_SHIFT) == XUI_OK && xuiLayout(c) == XUI_OK);
+    CHECK(same(layout, xuiSplitLayoutGetDividerLayoutRect(split, 0)) &&
+        xuiSplitLayoutGetPaneFixedSize(split, 0) == configured &&
+        callbacks == 0 && xuiSplitLayoutGetChangeCount(split) == 0);
+
     if (at_max) CHECK(xuiSplitLayoutSetPaneMaxSize(split, 0, 0.0f) == XUI_OK);
     else CHECK(xuiSplitLayoutSetPaneMinSize(split, 0, 0.0f) == XUI_OK);
     CHECK(xuiLayout(c) == XUI_OK);
