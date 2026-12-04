@@ -19,7 +19,7 @@
 enum { ROWS = 32, COLS = 3, FAR_ROW = 24, TARGET_COL = 1 };
 enum { MUTATE = WM_APP + 1, READ_STATE };
 enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT, REMOVE_TAIL, RESTORE_TAIL, TRY_OLD_ID,
-	REMEMBER_CELL, SET_ROW_COUNT, SET_ROW_STYLE, ARM_HANDOFF };
+	REMEMBER_CELL, SET_ROW_COUNT, SET_ROW_STYLE, ARM_HANDOFF, SET_TABLE_FOCUSABLE };
 enum { ROW, COLUMN, CALLS, AT_ORIGIN, HANDOFFS };
 enum { FULL_AUDIT, COLUMN_IDENTITY, EXPLICIT_ROW_IDENTITY, VIRTUAL_ROW_IDENTITY, OWNED_ROW_IDENTITY,
 	ACTION_REENTRY };
@@ -169,6 +169,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			return XUI_OK;
 		case TRY_OLD_ID:
 			return xuiWidgetPerformAccessibleAction(table, removed_id, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL);
+		case SET_TABLE_FOCUSABLE:
+			return xuiWidgetSetFocusable(table, lp != 0);
 		}
 		return xuiLayout(context);
 	}
@@ -275,6 +277,18 @@ static void check_disabled(IUIAutomationElement* element, IUIAutomationSelection
 	CHECK(!has_pattern(element, UIA_InvokePatternId) && !has_pattern(element, UIA_ScrollItemPatternId));
 	CHECK(IUIAutomationSelectionItemPattern_Select(item) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
 	CHECK(IUIAutomationElement_SetFocus(element) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
+}
+
+static unsigned focus_checks, focus_failures;
+static void check_focusable(IUIAutomationElement* element, BOOL expected, const char* label)
+{
+	BOOL actual;
+	HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(element, &actual));
+	++focus_checks;
+	if (!!actual != !!expected) {
+		++focus_failures;
+		fprintf(stderr, "%s: IsKeyboardFocusable=%d, expected %d\n", label, !!actual, !!expected);
+	}
 }
 
 static int hidden_action(HWND window, IUIAutomationElement* anchor, IUIAutomationElement* target,
@@ -577,6 +591,11 @@ static int client_main(HWND window)
 	check_selection(client, selection, anchor);
 	HR(IUIAutomationElement_get_CurrentIsOffscreen(target, &flag));
 	CHECK(flag);
+	check_focusable(view, TRUE, "enabled table");
+	check_focusable(anchor, TRUE, "visible enabled cell");
+	check_focusable(target, TRUE, "enabled cell outside the viewport");
+	check_focusable(disabled_cell, FALSE, "disabled cell");
+	check_focusable(disabled_row, FALSE, "disabled row's cell");
 	HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
 	HR(IUIAutomationElement_get_CurrentIsOffscreen(target, &flag));
 	CHECK(!flag && !state(window, AT_ORIGIN) && state(window, CALLS) == 0);
@@ -594,6 +613,8 @@ static int client_main(HWND window)
 	check_disabled(disabled_row, disabled_row_item);
 	CHECK(unchanged(window, 1));
 	OK(SendMessageW(window, MUTATE, DISABLE_PARENT, 0));
+	check_focusable(view, FALSE, "table under a disabled ancestor");
+	check_focusable(target, FALSE, "cell under a disabled ancestor");
 	check_disabled(target, item);
 	CHECK(IUIAutomationInvokePattern_Invoke(invoke) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
 	CHECK(IUIAutomationScrollItemPattern_ScrollIntoView(scroll) == (HRESULT)UIA_E_ELEMENTNOTENABLED);
@@ -609,6 +630,7 @@ static int client_main(HWND window)
 	IUIAutomationElement_Release(container);
 	HR(IUIAutomationElement_get_CurrentIsOffscreen(target, &flag));
 	CHECK(flag);
+	check_focusable(target, FALSE, "hidden column");
 	hidden_selection = has_pattern(target, UIA_SelectionItemPatternId);
 	hidden_invoke = has_pattern(target, UIA_InvokePatternId);
 	hidden_scroll = has_pattern(target, UIA_ScrollItemPatternId);
@@ -625,6 +647,7 @@ static int client_main(HWND window)
 	fixed &= hidden_action(window, anchor, target, "ScrollIntoView", IUIAutomationScrollItemPattern_ScrollIntoView(scroll), calls);
 	check_selection(client, selection, anchor);
 	OK(SendMessageW(window, MUTATE, REVEAL, 0));
+	check_focusable(target, TRUE, "re-shown column");
 	CHECK(has_pattern(target, UIA_SelectionItemPatternId) && has_pattern(target, UIA_InvokePatternId) &&
 		has_pattern(target, UIA_ScrollItemPatternId));
 	calls = state(window, CALLS);
@@ -632,6 +655,14 @@ static int client_main(HWND window)
 	CHECK(state(window, CALLS) == calls + 1);
 	check_selection(client, selection, target);
 	puts("re-shown column: same grid coordinate and cached SelectionItem restored");
+	OK(SendMessageW(window, MUTATE, SET_TABLE_FOCUSABLE, 0));
+	check_focusable(view, FALSE, "table configured nonfocusable");
+	check_focusable(target, FALSE, "cell in a nonfocusable table");
+	CHECK(has_pattern(target, UIA_ScrollItemPatternId));
+	OK(SendMessageW(window, MUTATE, SET_TABLE_FOCUSABLE, 1));
+	check_focusable(view, TRUE, "table made focusable again");
+	check_focusable(target, TRUE, "cell in a focusable table");
+	printf("TableView UIA keyboard focusability: %u/%u checks passed\n", focus_checks - focus_failures, focus_checks);
 
 	IUIAutomationSelectionItemPattern_Release(disabled_row_item);
 	IUIAutomationSelectionItemPattern_Release(disabled_item);
@@ -648,7 +679,7 @@ static int client_main(HWND window)
 	IUIAutomationElement_Release(host);
 	IUIAutomation_Release(client);
 	CoUninitialize();
-	return fixed ? 0 : 2;
+	return fixed && !focus_failures ? 0 : 2;
 }
 
 static HANDLE start_client(HWND window, wchar_t* desktop_name)

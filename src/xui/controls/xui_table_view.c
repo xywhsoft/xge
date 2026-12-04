@@ -3606,16 +3606,12 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 			xuiWidgetGetAccessibleName(pWidget) : "Table";
 		pNode->sDescription = xuiWidgetGetAccessibleDescription(pWidget);
 		pNode->tBounds = xuiWidgetGetWorldRect(pWidget);
-		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE | XUI_ACCESSIBLE_STATE_VERTICAL;
-		if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
-			pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
-		}
-		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
+		/* The shared accessibility layer supplies the root's focus state and action. */
+		pNode->iState |= XUI_ACCESSIBLE_STATE_VERTICAL;
 		pNode->iRowCount = pData->iRowCount;
 		pNode->iColumnCount = pData->iColumnCount;
 		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
 			pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
-			pNode->iActions = 0;
 		}
 		return XUI_OK;
 	}
