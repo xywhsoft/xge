@@ -9,7 +9,7 @@
 
 测试列为 `tests/xui/build_<名称>_test.bat` 的 `<名称>`。每个 `XUI_ENABLE_` 宏的后缀对应一行，基础控件单列为 `WIDGET`。
 
-最新专项：[第 151 批合并刷新及文本交互](XUI_WIDGET_AUDIT_2026-11-30.md#第一百五十一批合并刷新及文本交互)，覆盖 TableView、TextEdit、CodeEdit 与 Terminal；专项通过不等于控件结案。
+最新专项：[第 152 批导航拒绝与可见几何](XUI_WIDGET_AUDIT_2026-11-30.md#第一百五十二批导航拒绝与可见几何)，覆盖 FileDialog、MessageList、TextEdit、DocumentEditor 与 Terminal 压力测试；专项通过不等于控件结案。
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |

@@ -2346,3 +2346,21 @@ Windows 最终组合 DLL 的完整定向矩阵 **170/170**，另通过一组 **2
 Ubuntu/WSL 从两个提交的干净归档分别编译默认库，各重编 146 个生产单元。`107eda10` 的 TableView、TableGrid、TextEdit 及共享用例 **22/22**（含两套 ASan／UBSan 验证和三个临时探针）；最终 `414e2902` 的 CodeEdit／Terminal 用例 **16/16**。同一可移植定向探针对照，CodeEdit 折行绘制 **8/10 → 10/10**，Terminal 改高选区 **18/21 → 21/21**。可移植结果不代替 Windows 原生事件、进程外 UIA 或实际 ConPTY。
 
 本批四个控件仍处于专项阶段。累计控件级自动化验收 **59/66**；继续覆盖文本视觉坐标与读屏、Terminal 持续输入输出、文档与消息区域虚拟对象以及文件对话框设备／场所等边界。
+
+## 第一百五十二批：导航拒绝与可见几何
+
+主线修复 FileDialog 的导航错误恢复；三个独立工作区分别核查 MessageList、TextEdit 和 DocumentEditor，另一个独立工作区补充 Terminal 压力测试。Windows 对照使用第 151 批 `46500a13` 的最终 DLL，前后两版运行同一个测试 EXE。
+
+| 控件 | 缺陷与修复 | 验证证据 |
+| --- | --- | --- |
+| FileDialog／TreeView | 点击常用位置或路径面包屑遇到拒绝枚举、目录消失时，过去向事件分发返回错误且不提示。改为复用既有路径提示，保留目录、列表、选中项和名称草稿。常用位置恢复代表当前目录的选择，但保留失败条目的键盘焦点，鼠标和 Enter 都能就地重试。公开导航 API 仍返回原错误。 `718a277b` | [Windows 导航探针](../../tests/xui/build_file_dialog_win32_navigation_enter_test.bat) `--places-failure` 使用临时盘符、真实本地 ACL 和目录改名，同一 EXE 三轮均为 **56/63 → 63/63**。9 个文件对话框回归通过；TreeView 默认原生事件模式复跑两次均为 **20/20**，另外四种原生模式、批状态、TreeView 基础和两项 Breadcrumb 键盘／模型用例通过。一次初测出现通知到达顺序断言失败，基线一次超时、复跑通过；未把偶发通知时序视为本批已修复。远程驱动器及枚举时延仍待验证。 |
+| MessageList | 内嵌文档中的超宽对象被裁在正文宽度内，读屏命中却延伸到未绘制部分。原生矩形同时裁到正文和可见列表，内外分别命中对象和消息行，重排保留对象身份。 `e1724b0e` | [进程外对象探针](../../tests/xui/build_message_list_win32_selection_test.bat) `--object-bounds` 三轮均从 **4 个失败到 0**；两种宽度的图片矩形由 **250/150 px → 180/80 px**。两版各 **14/14** 相邻回归通过。未专项验证完全裁掉的对象及超宽对象的滚入，也没有新增正文 TextPattern。 |
+| TextEdit | 软换行两侧共享同一个 UTF-8 字节偏移；点击续行起点时，光标会画在上一行，随后 End 也按上一行执行。点选和拖选把命中的视觉行与字节位置一起提交。 `91a7aa34` | [Windows 选区探针](../../tests/xui/build_text_edit_win32_selection_test.bat) `--wrap-affinity` **6/15 → 15/15**。点击和拖动都保留视觉行；End 的落点由字节 16 改为 27。既有选区、捕获、IME、横向滚动和原生文本范围保持。未验收行内 RTL 命中、方向交界双位置及跨方向选区高亮。 |
+| DocumentEditor | 渲染祖先把编辑器全部裁掉后，原生可见范围仍返回全文片段。改为报告零长度可见范围，避免边界回退把不可见文本当作可见内容。 `4b440f33` | [进程外范围探针](../../tests/xui/build_document_editor_win32_retained_range_test.bat) `--table-geometry` 三轮 **86/87 → 87/87**，完全裁剪时从 130 个 UTF-16 单元变为 0。缓存滚动、部分裁剪时矩形尺寸、重排后的单元格身份及 GetChildren 均保留；相邻回归两版各 **10/10**。部分裁剪时，可见文本范围还未按可见行和列拆分。 |
+| Terminal | 增加持续真实 ConPTY 输出期间的调整尺寸测试；没有修改 Terminal 生产代码。 `7111a3c3`／`a7fe41d4` | [ConPTY 队列探针](../../tests/xui/xui_terminal_win32_conpty_queue_test.c) `--resize` 在最终 DLL 三次通过：56×10 → 56×12 → 52×12，24 行完整有序，调整尺寸本身不读、不解析；每次更新读取和解析均最多 31 B。默认入口另通过，保留 48 行。显式 `--resize-scroll` 跨过旧视口滚屏边界，在最终 DLL 三次均复现缺第 `05`、`06` 行；与正常矩阵分开记录。当前只有屏幕证据，仍需捕获原始 VT 流来区分 ConPTY 重绘和 XUI 屏幕／历史合并。 |
+
+Windows 最终组合 DLL（五个生产对象）通过 **177/177**，6,576 个命名导出及序号保持不变，`UI_MIN` 语法 **5/5**。SHA-256：`03FDA9ACFC5C48CAF129FA2EBB9C411C8479CD9C1F6757E746E67DAEEA13CDC3`。
+
+Ubuntu/WSL 默认组合库重编 105 个生产单元、复用 41 个。12 个可移植入口通过，覆盖 FileDialog 基础、TreeView 基础／适配器焦点／滚入、Breadcrumb、TextEdit、MessageList 的滚动／范围／交互与文档访问范围／表格几何。三个仅 Windows 的候选入口未纳入 Linux 结果；原生 Windows 的路径权限、UIA 与 ConPTY 不能由 WSL 替代。
+
+在最终 DLL 上另通过五项 TreeView 原生身份、焦点、退役、回调重入与折叠验证。累计控件级自动化验收仍为 **59/66**；本批涉及的专项未结案。
