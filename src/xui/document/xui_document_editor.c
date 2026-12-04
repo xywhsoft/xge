@@ -16,6 +16,7 @@ typedef struct doc_editor_bookmark {
     xui_doc_range_t start, end;
     xui_doc_table_selection_t start_table;
     xui_doc_cell_hit_t start_table_anchor, start_table_focus;
+    int keep_table;
     struct doc_editor_bookmark* next;
 } doc_editor_bookmark;
 typedef struct doc_editor_event_item {
@@ -24,6 +25,7 @@ typedef struct doc_editor_event_item {
     xui_event_t event;
 } doc_editor_event_item;
 enum doc_editor_input_kind { DOC_EDITOR_PROGRAM, DOC_EDITOR_TYPING, DOC_EDITOR_BACKSPACE, DOC_EDITOR_DELETE, DOC_EDITOR_ISOLATED };
+enum { DOC_EDITOR_COMMIT_REVEAL = 1, DOC_EDITOR_COMMIT_KEEP_TABLE = 2 };
 typedef struct doc_editor_data {
     doc_view_data view;
     xui_doc_editor_desc_t desc;
@@ -355,6 +357,7 @@ static void doc_editor_projection_changed(xui_widget w)
 static void doc_editor_changed(xui_document d, xui_document_change_set c, void* user)
 {
     doc_editor_data* e = user; doc_editor_bookmark* b;
+    const doc_editor_bookmark* table_bookmark = NULL;
     e->vertical_goal_active = 0;
     if (!e->committing) e->stream_open = 0;
     if (!e->committing) doc_editor_clear_events(e);
@@ -372,20 +375,25 @@ static void doc_editor_changed(xui_document d, xui_document_change_set c, void* 
         return;
     }
     if (!e->committing) doc_editor_cancel_composition(e);
-    if (e->publishing && c->origin == e->origin) e->view.selection = e->publish_selection;
-    else if (c->origin == e->origin) for (b = e->bookmarks; b; b = b->next) {
+    if (e->publishing && c->origin == e->origin) {
+        e->view.selection = e->publish_selection;
+        if (e->bookmarks && e->bookmarks->keep_table) table_bookmark = e->bookmarks;
+    } else if (c->origin == e->origin) for (b = e->bookmarks; b; b = b->next) {
         if (c->before->content_id == b->before && c->after->content_id == b->after) {
-            e->view.selection = b->end; break;
+            e->view.selection = b->end;
+            if (b->keep_table) table_bookmark = b;
+            break;
         }
         if (c->before->content_id == b->after && c->after->content_id == b->before) {
             e->view.selection = b->start;
-            if (e->view.renderer->mode == XUI_DOC_VISUAL) {
-                e->view.table_selection = b->start_table;
-                e->view.table_anchor = b->start_table_anchor;
-                e->view.table_focus = b->start_table_focus;
-            }
+            table_bookmark = b;
             break;
         }
+    }
+    if (table_bookmark && e->view.renderer->mode == XUI_DOC_VISUAL) {
+        e->view.table_selection = table_bookmark->start_table;
+        e->view.table_anchor = table_bookmark->start_table_anchor;
+        e->view.table_focus = table_bookmark->start_table_focus;
     }
     e->view.selection.tAnchor.iRevision = e->view.selection.tCaret.iRevision = xuiDocumentGetRevision(d);
     if (e->publishing) e->view.selection.tAnchor.iInputGeneration = e->view.selection.tCaret.iInputGeneration = 0;
@@ -427,7 +435,7 @@ static void doc_editor_reveal(doc_editor_data* e)
     xuiWidgetInvalidate(e->view.widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER |
         (e->view.renderer->mode == XUI_DOC_LIVE_MARKDOWN ? XUI_WIDGET_DIRTY_LAYOUT : 0));
 }
-static int doc_editor_commit_ex(doc_editor_data* e, xui_document_transaction t, const xui_doc_range_t* after, int reveal)
+static int doc_editor_commit_ex(doc_editor_data* e, xui_document_transaction t, const xui_doc_range_t* after, unsigned flags)
 {
     xui_widget w = e->view.widget; doc_editor_bookmark* b; int result;
     if (!t->count) return xuiDocumentTxnCommit(t, NULL);
@@ -436,6 +444,7 @@ static int doc_editor_commit_ex(doc_editor_data* e, xui_document_transaction t, 
     b->start_table = e->view.table_selection;
     b->start_table_anchor = e->view.table_anchor;
     b->start_table_focus = e->view.table_focus;
+    b->keep_table = (flags & DOC_EDITOR_COMMIT_KEEP_TABLE) && b->start_table.iTableId;
     b->before = t->base->content_id; b->after = t->document->next_state + 1;
     b->next = e->bookmarks; e->bookmarks = b; e->committing = e->publishing = 1; e->publish_selection = *after;
     result = xuiDocumentTxnCommit(t, NULL);
@@ -443,12 +452,12 @@ static int doc_editor_commit_ex(doc_editor_data* e, xui_document_transaction t, 
     e->committing = e->publishing = 0;
     if (result != XUI_OK) { e->bookmarks = b->next; free(b); return result; }
     doc_editor_keep_bookmark(e, b);
-    if (reveal) doc_editor_reveal(e);
+    if (flags & DOC_EDITOR_COMMIT_REVEAL) doc_editor_reveal(e);
     return XUI_OK;
 }
 static int doc_editor_commit(doc_editor_data* e, xui_document_transaction t, const xui_doc_range_t* after)
 {
-    return doc_editor_commit_ex(e, t, after, 1);
+    return doc_editor_commit_ex(e, t, after, DOC_EDITOR_COMMIT_REVEAL);
 }
 static void doc_editor_retire_inputs(doc_editor_data* e)
 {
@@ -985,7 +994,8 @@ static int doc_editor_apply_column_width(doc_editor_data* e, uint64_t table, uin
     result = doc_editor_begin(e, &t, group); if (result != XUI_OK) return result;
     result = doc_editor_pin_outer_auto_columns(e, t, table, column, pin_outer_auto);
     if (result == XUI_OK) result = xuiDocumentTxnSetTableColumnWidth(t, table, column, width);
-    if (result == XUI_OK) result = doc_editor_commit_ex(e, t, &after, 0);
+    /* Width changes reflow cells without changing the rectangle or its endpoints. */
+    if (result == XUI_OK) result = doc_editor_commit_ex(e, t, &after, DOC_EDITOR_COMMIT_KEEP_TABLE);
     xuiDocumentTxnRelease(t); return result;
 }
 static int doc_editor_toggle_task_item(doc_editor_data* e, xui_doc_node_id item_id)

@@ -139,6 +139,66 @@ static void check_history(fixture* f, float final_width)
     check_selection(f);
 }
 
+static void check_rectangle(const fixture* f, const char* stage, unsigned column, unsigned columns)
+{
+    xui_doc_table_selection_t selected = {.iSize = sizeof(selected)};
+    int result = xuiDocumentViewGetTableSelection(f->editor, &selected);
+    ++checks;
+    if (result != XUI_OK || selected.iTableId != f->table.table ||
+        selected.iRow != 0 || selected.iRows != 2 ||
+        selected.iColumn != column || selected.iColumns != columns) {
+        ++failures;
+        fprintf(stderr, "%s: %s selection result %d, row %u+%u column %u+%u, expected row 0+2 column %u+%u\n",
+            scenario, stage, result, selected.iRow, selected.iRows, selected.iColumn,
+            selected.iColumns, column, columns);
+    }
+}
+
+static void extend_rectangle(const fixture* f, int key)
+{
+    xui_event_t event = {.iSize = sizeof(event), .iType = XUI_EVENT_KEY_DOWN,
+        .pTarget = f->editor, .iKey = key, .iModifiers = XUI_MOD_ALT | XUI_MOD_SHIFT};
+    REQUIRE(xuiDispatchEvent(f->context, &event) == XUI_OK);
+}
+
+static void resize_with_rectangle(fixture* f)
+{
+    f->table = make_table();
+    xui_doc_table_selection_t selected = {.iSize = sizeof(selected), .iTableId = f->table.table,
+        .iRow = 1, .iColumn = 1, .iRows = 1, .iColumns = 1};
+    REQUIRE(xuiDocumentViewSetDocument(f->editor, f->table.document) == XUI_OK);
+    REQUIRE(xuiLayout(f->context) == XUI_OK);
+    REQUIRE(xuiDocumentViewSetTableSelection(f->editor, &selected) == XUI_OK);
+    extend_rectangle(f, XUI_KEY_LEFT);
+    extend_rectangle(f, XUI_KEY_UP);
+    check_rectangle(f, "before drag", 0, 2);
+
+    POINT edge = press(f);
+    mouse(f, WM_MOUSEMOVE, MK_LBUTTON, edge, 12);
+    widths(&f->table, FIRST_WIDTH + 12);
+    check_rectangle(f, "after move", 0, 2);
+    mouse(f, WM_LBUTTONUP, 0, edge, 44);
+    CHECK(uncaptured(f));
+    widths(&f->table, FIRST_WIDTH + 44);
+    check_rectangle(f, "after release", 0, 2);
+    extend_rectangle(f, XUI_KEY_RIGHT);
+    check_rectangle(f, "extend after release", 1, 1);
+
+    CHECK(xuiDocumentEditorExecute(f->editor, XUI_DOC_EDIT_UNDO) == XUI_OK);
+    widths(&f->table, FIRST_WIDTH);
+    CHECK(!xuiDocumentEditorCanExecute(f->editor, XUI_DOC_EDIT_UNDO));
+    check_rectangle(f, "after undo", 0, 2);
+    extend_rectangle(f, XUI_KEY_RIGHT);
+    check_rectangle(f, "extend after undo", 1, 1);
+    REQUIRE(xuiDocumentViewSetTableSelection(f->editor, NULL) == XUI_OK);
+    CHECK(xuiDocumentEditorExecute(f->editor, XUI_DOC_EDIT_REDO) == XUI_OK);
+    widths(&f->table, FIRST_WIDTH + 44);
+    check_rectangle(f, "after redo", 0, 2);
+    extend_rectangle(f, XUI_KEY_RIGHT);
+    check_rectangle(f, "extend after redo", 1, 1);
+    xuiDocumentRelease(f->table.document);
+}
+
 enum drag_case { RELEASE_ONLY, MOVE_THEN_RELEASE, SAME_RELEASE, STATIONARY,
     CAPTURE_LOST, READ_ONLY, REBIND };
 
@@ -235,6 +295,8 @@ static int frame(void* user)
         scenario = names[i];
         run_case(&f, (enum drag_case)i);
     }
+    scenario = "resize with reverse cell selection";
+    resize_with_rectangle(&f);
     xuiDestroy(f.context);
     proxy.fontDestroy(&proxy, font);
     xgeQuit();
