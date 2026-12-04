@@ -770,6 +770,113 @@ cleanup:
 	return 0;
 }
 
+static int bidi_selection_pixels(int left, int top, int right, int bottom)
+{
+	int count = 0;
+	for (int y = top; y < bottom; ++y) for (int x = left; x < right; ++x) {
+		const unsigned char* p = ime_pixels[y][x];
+		count += p[0] == 0 && p[1] == 255 && p[2] == 255 && p[3] == 255;
+	}
+	return count;
+}
+
+static void bidi_range_scroll_checks(const fixture* f, xui_proxy proxy, xui_surface image)
+{
+	const char* mode = "TextEdit bidi selection range scrolling";
+	const xui_internal_accessible_text_request query = {XUI_INTERNAL_TEXT_SELECTION, 0, 0, 0};
+	xui_internal_accessible_text_range* range = NULL;
+	for (int split = 0; split <= 1; ++split) {
+		const int start = split ? 0 : 3, end_pos = 5;
+		xui_rect_t reference[2], actual[2];
+		uint64_t count;
+		REQUIRE(OK(xuiWidgetSetRect(f->edit, (xui_rect_t){23, 19, 250, 124})) && OK(xuiLayout(f->context)) &&
+			OK(xuiTextEditSetSelection(f->edit, start, end_pos)) && OK(xuiTextEditSetScroll(f->edit, 0, 0)) &&
+			OK(xuiInternalAccessibilityCreateTextRange(f->edit, 1, &query, &range)) && range &&
+			OK(range->ops->getRects(range, reference, 2, &count)) && count == (uint64_t)(split + 1));
+		const xui_rect_t world = xuiWidgetGetWorldRect(f->edit);
+		const xui_rect_t wide = xuiTextEditGetTextRect(f->edit);
+		const int origin = world.fX + wide.fX;
+		const int top = world.fY + wide.fY;
+		const float gap_start = reference[0].fX + reference[0].fW - origin;
+		const float initial_x = split ? gap_start + 2 : 0;
+		REQUIRE(OK(xuiWidgetSetRect(f->edit, (xui_rect_t){23, 19, split ? 28 : 61, 124})) &&
+			OK(xuiLayout(f->context)));
+		const int width = xuiTextEditGetTextRect(f->edit).fW;
+		printf("bidi range setup: split=%d origin=%d viewport width=%d spans=[%d,%d]/[%d,%d]\n",
+			split, origin, width, reference[0].fX, reference[0].fX + reference[0].fW,
+			split ? reference[1].fX : 0, split ? reference[1].fX + reference[1].fW : 0);
+		REQUIRE(width > 4 && (split ? origin + initial_x + width < reference[1].fX :
+			origin + width < reference[0].fX && width > reference[0].fW));
+		for (int align_top = 1; align_top >= 0; --align_top) {
+			selection current, repeat;
+			REQUIRE(OK(xuiTextEditSetScroll(f->edit, initial_x, 0)) &&
+				OK(range->ops->getRects(range, NULL, 0, &count)) && count == 0 &&
+				ime_render(proxy, f->context, image, ime_pixels) &&
+				bidi_selection_pixels(origin, top, origin + width, top + 35) == 0 &&
+				OK(range->ops->scrollIntoView(range, align_top)) && sample(f, &current) &&
+				OK(range->ops->getRects(range, actual, 2, &count)) &&
+				ime_render(proxy, f->context, image, ime_pixels));
+			const int pixels = bidi_selection_pixels(origin, top, origin + width, top + 35);
+			const xui_rect_t expected = reference[split && !align_top];
+			const float expected_width = expected.fW < width ? expected.fW : width;
+			printf("bidi range: split=%d top=%d scroll x=%.1f->%.1f y=%.1f, rects=%llu width=%.1f/%.1f, pixels=%d\n",
+				split, align_top, initial_x, current.x, current.y, (unsigned long long)count,
+				count ? (double)actual[0].fW : 0.0, expected_width, pixels);
+			CHECK(count == 1 && actual[0].fW >= expected_width - 1 && pixels > 0 &&
+				actual[0].fX + current.x >= expected.fX - 1 &&
+				actual[0].fX + current.x + actual[0].fW <= expected.fX + expected.fW + 1,
+				split ? (align_top ? "top reveals the left selected span across a bidi gap" :
+					"bottom reveals the right selected span across a bidi gap") :
+				"an offscreen RTL glyph is fully revealed at either alignment");
+			REQUIRE(OK(range->ops->scrollIntoView(range, align_top)) && sample(f, &repeat));
+			CHECK(current.start == start && current.end == end_pos && current.y == 0 && same(repeat, current),
+				"range scrolling is stable and preserves the selection and single-line vertical position");
+		}
+		range->ops->release(range);
+		range = NULL;
+	}
+cleanup:
+	if (range) range->ops->release(range);
+}
+
+static void bidi_wrapped_range_scroll_checks(const fixture* f)
+{
+	const char* mode = "TextEdit wrapped bidi selection range scrolling";
+	static const char prefix[] = "above\nabove\nAB ";
+	static const char text[] = "above\nabove\nAB \xd7\x90\xd7\x91\xd7\x92 CD more words continue here\nbelow\nbelow\nbelow\nbelow";
+	const int a = sizeof(prefix) - 1, b = strstr(text, "\nbelow") - text;
+	const xui_internal_accessible_text_request query = {XUI_INTERNAL_TEXT_SELECTION, 0, 0, 0};
+	xui_internal_accessible_text_range* range = NULL;
+	xui_rect_t rects[12];
+	uint64_t count;
+	REQUIRE(OK(xuiTextEditSetText(f->edit, text)) && OK(xuiTextEditSetWordWrap(f->edit, 1)) &&
+		OK(xuiWidgetSetRect(f->edit, (xui_rect_t){23, 0, 115, HEIGHT})) && OK(xuiLayout(f->context)) &&
+		OK(xuiTextEditSetSelection(f->edit, a, b)) && OK(xuiTextEditSetScroll(f->edit, 0, 0)) &&
+		OK(xuiInternalAccessibilityCreateTextRange(f->edit, 1, &query, &range)) && range &&
+		OK(range->ops->getRects(range, rects, 12, &count)) && count > 1 && count <= 12 &&
+		rects[count - 1].fY > rects[0].fY);
+	const int first = rects[0].fY, last = rects[count - 1].fY + rects[count - 1].fH;
+	REQUIRE(OK(xuiWidgetSetRect(f->edit, (xui_rect_t){23, 0, 115, 54})) && OK(xuiLayout(f->context)));
+	const xui_rect_t view = xuiTextEditGetTextRect(f->edit);
+	REQUIRE(last - first > view.fH);
+	for (int align_top = 1; align_top >= 0; --align_top) {
+		selection current;
+		REQUIRE(OK(xuiTextEditSetScroll(f->edit, 0, 0)) && OK(range->ops->scrollIntoView(range, align_top)) &&
+			sample(f, &current) && OK(range->ops->getRects(range, rects, 12, &count)) && count > 0 && count <= 12);
+		const int edge = align_top ? rects[0].fY : rects[count - 1].fY + rects[count - 1].fH;
+		const int expected = align_top ? view.fY + 1 : view.fY + view.fH - 1;
+		const int reference = align_top ? first : last;
+		printf("wrapped bidi range: top=%d scroll=(%.1f,%.1f), edge=%d/%d\n",
+			align_top, current.x, current.y, edge, expected);
+		CHECK(edge >= expected - 1 && edge <= expected + 1 &&
+			edge + current.y >= reference - 1 && edge + current.y <= reference + 1 &&
+			current.x == 0 && current.start == a && current.end == b,
+			"the corresponding wrapped range row aligns vertically without horizontal scrolling or selection changes");
+	}
+cleanup:
+	if (range) range->ops->release(range);
+}
+
 static int bidi_frame_impl(void* user, int composition)
 {
 	static const char short_text[] = "AB \xd7\x90\xd7\x91\xd7\x92 CD\nnext";
@@ -902,6 +1009,8 @@ static int bidi_frame_impl(void* user, int composition)
 		OK(xuiTextEditGetScroll(f.edit, &scroll_x, &scroll_y)));
 	CHECK(scroll_x >= right - origin - narrowed,
 		"ScrollIntoView reveals the native right edge even when the same byte's left edge is already visible");
+	bidi_range_scroll_checks(&f, &proxy, image);
+	bidi_wrapped_range_scroll_checks(&f);
 cleanup:
 	if (native_caret) native_caret->ops->release(native_caret);
 	if (clone) clone->ops->release(clone);

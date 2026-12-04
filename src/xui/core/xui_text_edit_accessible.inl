@@ -215,6 +215,37 @@ static int text_edit_accessible_select(xui_live_text_owner* owner, int a, int b,
 	return text_edit_accessible_end(&layout, status);
 }
 
+static float text_edit_accessible_scroll_x(const text_edit_accessible_layout* layout,
+	int row, int a, int b, int align_top, unsigned affinity)
+{
+	xui_text_edit_data_t* data = layout->data;
+	const xui_text_edit_line_t* line = &data->pLines[row];
+	const float left = layout->clip.fX - layout->view.fX, width = layout->clip.fW;
+	const float scroll = data->fScrollX;
+	if ( a != b && a < line->iEnd && b > line->iStart ) {
+		const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(layout->widget, data, layout->font, row);
+		int next = 0;
+		double first, last, x, y;
+		if ( bidi && xuiVisualBidiNextSpan(bidi, a - line->iStart, b - line->iStart, &next, &first, &last) ) {
+			while ( xuiVisualBidiNextSpan(bidi, a - line->iStart, b - line->iStart, &next, &x, &y) )
+				last = y;
+			/* Reveal the selected spans on the aligned row. If they cannot all fit,
+			 * use the corresponding visual edge, as in single-line Input. */
+			if ( last - first > width ) return (float)(align_top ? first - left : last - left - width);
+			if ( first < scroll + left ) return (float)(first - left);
+			if ( last > scroll + left + width ) return (float)(last - left - width);
+			return scroll;
+		}
+	}
+	const int offset = align_top ? a : b;
+	float x = a == b ? __xuiTextEditCaretAdvance(layout->widget, data, layout->font, row, offset,
+		(affinity & XUI_LIVE_TEXT_AFFINITY_BIDI_TRAILING) != 0) :
+		__xuiTextEditMeasureRange(layout->widget, data, layout->font, line->iStart, offset).fX;
+	if ( x < scroll + left ) return x - left;
+	if ( x >= scroll + left + width ) return x - left - width + 1;
+	return scroll;
+}
+
 static int text_edit_accessible_scroll(xui_live_text_owner* owner, int a, int b,
 	unsigned affinity, int align_top)
 {
@@ -230,14 +261,9 @@ static int text_edit_accessible_scroll(xui_live_text_owner* owner, int a, int b,
 		int row = (a == b ? at_wrap_start : align_top) ? text_edit_accessible_line_at(data, offset) :
 			__xuiTextEditFindLineForPos(data, offset);
 		const xui_text_edit_line_t* line = &data->pLines[row];
-		float top = layout.clip.fY - layout.view.fY, left = layout.clip.fX - layout.view.fX;
-		float x = a == b ? __xuiTextEditCaretAdvance(widget, data, layout.font, row, offset,
-			(affinity & XUI_LIVE_TEXT_AFFINITY_BIDI_TRAILING) != 0) :
-			__xuiTextEditMeasureRange(widget, data, layout.font, line->iStart, offset).fX;
+		float top = layout.clip.fY - layout.view.fY;
 		float y = align_top ? line->fY - top : line->fY + data->fLineHeight - top - layout.clip.fH;
-		float scroll_x = data->fScrollX;
-		if ( x < scroll_x + left ) scroll_x = x - left;
-		else if ( x >= scroll_x + left + layout.clip.fW ) scroll_x = x - left - layout.clip.fW + 1;
+		float scroll_x = text_edit_accessible_scroll_x(&layout, row, a, b, align_top, affinity);
 		if ( __xuiTextEditAlive(layout.context, widget, data) )
 			status = xuiTextEditSetScrollImpl(widget, scroll_x, y);
 	}
