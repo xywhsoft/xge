@@ -20,6 +20,7 @@ enum { RESIZES = sizeof(resize_steps) / sizeof(resize_steps[0]) };
 typedef struct resize_case_t {
 	int rows_per_burst;
 	int coalesce;
+	int paste;
 } resize_case_t;
 
 /* Exercise the existing queue without moving the child application's cursor. */
@@ -28,6 +29,8 @@ static const char manual_line[] = "R149:MANUAL abcdefghijklmnopqrstuvwxyz";
 static const char automatic_end[] = "R149:AUTO-END";
 static const char manual_end[] = "R149:MANUAL-END";
 static const char unlimited_end[] = "R149:UNLIMITED-END";
+static const char paste_text[] = "R155 paste \xc3\xa9\xe7\x95\x8c abcdefghijklmnopqrstuvwxyz 0123456789!";
+static const WCHAR paste_expected[] = L"R155 paste \u00e9\u754c abcdefghijklmnopqrstuvwxyz 0123456789!";
 static char screen[8192];
 static xui_test_proxy_state_t proxy;
 static int result = 1;
@@ -89,11 +92,32 @@ static int child(void)
 	return child_write("R149:UNLIMITED abcdefghijklmnopqrstuvwxyz\r\nR149:UNLIMITED-END\r\n") ? 0 : 17;
 }
 
-static int resize_child(int rows_per_burst)
+static int child_size(int cols, int rows)
+{
+	CONSOLE_SCREEN_BUFFER_INFO info;
+	if (!GetConsoleScreenBufferInfo(child_output, &info)) return -1;
+	return info.srWindow.Right - info.srWindow.Left + 1 == cols &&
+		info.srWindow.Bottom - info.srWindow.Top + 1 == rows;
+}
+
+static int child_check_paste(const char* event_name)
+{
+	for (size_t i = 0; paste_expected[i]; ++i) {
+		if (!child_read(paste_expected[i])) return 0;
+	}
+	if (child_size(COLS, ROWS) != 1) return 0;
+	HANDLE received = OpenEventA(EVENT_MODIFY_STATE, FALSE, event_name);
+	if (!received) return 0;
+	int ok = SetEvent(received);
+	CloseHandle(received);
+	return ok;
+}
+
+static int resize_child(int rows_per_burst, const char* paste_event)
 {
 	if (!child_open(GENERIC_READ | GENERIC_WRITE)) return 21;
 	for (int step = 0; step <= RESIZES; ++step) {
-		/* Keep the first burst below the initial viewport's scroll boundary. */
+		/* The short variant stays below the initial viewport's scroll boundary. */
 		char burst[SCROLL_RESIZE_ROWS * 64];
 		size_t used = 0;
 		for (int i = 0; i < rows_per_burst; ++i) {
@@ -105,13 +129,13 @@ static int resize_child(int rows_per_burst)
 		}
 		if (!child_write(burst)) return 22;
 		if (step == RESIZES) break;
+		if (paste_event && !step && !child_check_paste(paste_event)) return 27;
 		if (!child_read(resize_steps[step].ack)) return 23;
 		ULONGLONG deadline = GetTickCount64() + TIMEOUT_MS;
 		for (;;) {
-			CONSOLE_SCREEN_BUFFER_INFO info;
-			if (!GetConsoleScreenBufferInfo(child_output, &info)) return 24;
-			if (info.srWindow.Right - info.srWindow.Left + 1 == resize_steps[step].cols &&
-				info.srWindow.Bottom - info.srWindow.Top + 1 == resize_steps[step].rows) break;
+			int size = child_size(resize_steps[step].cols, resize_steps[step].rows);
+			if (size < 0) return 24;
+			if (size) break;
 			if (GetTickCount64() >= deadline) return 25;
 			Sleep(1);
 		}
@@ -140,10 +164,36 @@ static int same_queue(xui_terminal_stats_t first, xui_terminal_stats_t second)
 		first.iOutputBytesParsed == second.iOutputBytesParsed;
 }
 
-static int check_resize(xui_context context, xui_widget terminal, xui_terminal_session_t* session, const resize_case_t* test)
+static int pump(xui_context context, RECT client)
+{
+	return OK(xuiProxyXgePumpInputRect(context,
+		(xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
+		OK(xuiDispatchPendingEvents(context));
+}
+
+static int paste_shortcut(xui_context context)
+{
+	HWND window = (HWND)xgePlatformNativeHandle();
+	RECT client;
+	BYTE saved[256], state[256] = {0};
+	if (!GetClientRect(window, &client) || !OK(xuiTestProxySetClipboardText(&proxy, paste_text)) ||
+		!GetKeyboardState(saved)) return 0;
+	state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
+	if (!SetKeyboardState(state)) return 0;
+	UINT scan = MapVirtualKeyW('V', MAPVK_VK_TO_VSC);
+	SendMessageW(window, WM_KEYDOWN, 'V', MAKELPARAM(1, scan));
+	int ok = pump(context, client);
+	SendMessageW(window, WM_KEYUP, 'V', MAKELPARAM(1, 0xc000 | scan));
+	ok = pump(context, client) && ok;
+	return SetKeyboardState(saved) && ok;
+}
+
+static int check_resize(xui_context context, xui_widget terminal, xui_terminal_session_t* session,
+	const resize_case_t* test, HANDLE paste_received)
 {
 	xui_terminal_stats_t before, now, resized;
 	uint64_t max_read = 0, max_parsed = 0;
+	uint64_t paste_at = 0;
 	int step = 0, active = 0, running, waiting = 0, deferred = 0;
 	int old_columns = 0, old_rows = 0;
 	char line[64], latest[64];
@@ -188,9 +238,27 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 				now = resized;
 				waiting = 1;
 				if (now.iColumns == old_columns && now.iRows == old_rows) ++deferred;
+				if (paste_received && !step) {
+					if (now.iColumns != old_columns || now.iRows != old_rows)
+						fprintf(stderr, "paste window lost: resize applied immediately (%dx%d -> %dx%d)\n",
+							old_columns, old_rows, now.iColumns, now.iRows);
+					REQUIRE(now.iColumns == old_columns && now.iRows == old_rows);
+					REQUIRE(paste_shortcut(context));
+					/* The child must receive the exact paste at the old size before the next Update. */
+					REQUIRE(WaitForSingleObject(paste_received, TIMEOUT_MS) == WAIT_OBJECT_0);
+					REQUIRE(OK(xuiTerminalGetStats(terminal, &resized)) && same_queue(now, resized) &&
+						resized.iColumns == old_columns && resized.iRows == old_rows);
+					paste_at = now.iOutputBytesParsed;
+				}
 			}
 		}
 		if (waiting && now.iColumns == resize_steps[step].cols && now.iRows == resize_steps[step].rows) {
+			if (paste_received && !step) {
+				uint64_t drained = now.iOutputBytesParsed - paste_at;
+				REQUIRE(paste_at && drained > BUDGET);
+				printf("paste: child received %zu UTF-16 units at %dx%d; %" PRIu64 " output bytes parsed afterward before resize\n",
+					wcslen(paste_expected), old_columns, old_rows, drained);
+			}
 			printf("resize: %dx%d -> %dx%d, requested at row %d of %d, no synchronous read or parse\n",
 				old_columns, old_rows, now.iColumns, now.iRows, step * rows_per_burst, lines);
 			REQUIRE(OK(xuiTerminalSessionWrite(session, &resize_steps[step].ack, 1)));
@@ -222,13 +290,6 @@ done:
 	return 1;
 }
 
-static int pump(xui_context context, RECT client)
-{
-	return OK(xuiProxyXgePumpInputRect(context,
-		(xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
-		OK(xuiDispatchPendingEvents(context));
-}
-
 static int frame(void* user)
 {
 	xui_context context = NULL;
@@ -236,7 +297,7 @@ static int frame(void* user)
 	xui_terminal_session_t* session = NULL;
 	xui_terminal_stats_t before, now;
 	RECT client;
-	char path[MAX_PATH], command[MAX_PATH + 24], line[64];
+	char path[MAX_PATH], command[MAX_PATH + 128], line[64];
 	const char* pos;
 	ULONGLONG deadline, start, elapsed;
 	uint64_t delta, maximum = 0, total = 0, read_maximum = 0;
@@ -250,6 +311,7 @@ static int frame(void* user)
 	const xui_terminal_process_desc_t process = {.iSize = sizeof(process), .iFlags = XUI_TERMINAL_PROCESS_CONPTY,
 		.iColumns = COLS, .iRows = ROWS, .sCommandLine = command};
 	const resize_case_t* resize = user;
+	HANDLE paste_received = NULL;
 
 	REQUIRE(window && IsWindowUnicode(window));
 	SetFocus(window);
@@ -266,11 +328,21 @@ static int frame(void* user)
 	REQUIRE(length > 0 && length < MAX_PATH);
 	const char* child_mode = !resize->rows_per_burst ? "--child" :
 		resize->rows_per_burst == SCROLL_RESIZE_ROWS ? "--resize-scroll-child" : "--resize-child";
-	snprintf(command, sizeof(command), "\"%s\" %s", path, child_mode);
+	if (resize->paste) {
+		/* Pass the name rather than inheriting a handle through ConPTY. */
+		char name[80];
+		snprintf(name, sizeof(name), "Local\\XUI-Terminal-Paste-%lu-%llu", GetCurrentProcessId(),
+			(unsigned long long)GetTickCount64());
+		paste_received = CreateEventA(NULL, TRUE, FALSE, name);
+		REQUIRE(paste_received && GetLastError() != ERROR_ALREADY_EXISTS);
+		snprintf(command, sizeof(command), "\"%s\" --resize-paste-child %s", path, name);
+	} else {
+		snprintf(command, sizeof(command), "\"%s\" %s", path, child_mode);
+	}
 	REQUIRE((session = xuiTerminalCreateProcessSession(&process)) != NULL &&
 		OK(xuiTerminalAttachSession(terminal, session)));
 	if (resize->rows_per_burst) {
-		result = check_resize(context, terminal, session, resize);
+		result = check_resize(context, terminal, session, resize, paste_received);
 		goto done;
 	}
 	deadline = GetTickCount64() + TIMEOUT_MS;
@@ -370,6 +442,7 @@ static int frame(void* user)
 	result = over || over_read ? 2 : 0;
 done:
 	if (session) xuiTerminalSessionDestroy(session);
+	if (paste_received) CloseHandle(paste_received);
 	if (context) xuiDestroy(context);
 	xgeQuit();
 	return XGE_OK;
@@ -378,13 +451,15 @@ done:
 int main(int argc, char** argv)
 {
 	if (argc == 2 && strcmp(argv[1], "--child") == 0) return child();
-	if (argc == 2 && strcmp(argv[1], "--resize-child") == 0) return resize_child(RESIZE_ROWS);
-	if (argc == 2 && strcmp(argv[1], "--resize-scroll-child") == 0) return resize_child(SCROLL_RESIZE_ROWS);
+	if (argc == 2 && strcmp(argv[1], "--resize-child") == 0) return resize_child(RESIZE_ROWS, NULL);
+	if (argc == 2 && strcmp(argv[1], "--resize-scroll-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, NULL);
+	if (argc == 3 && strcmp(argv[1], "--resize-paste-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, argv[2]);
 	resize_case_t resize = {0};
 	if (argc == 2 && strcmp(argv[1], "--resize") == 0) resize.rows_per_burst = RESIZE_ROWS;
 	/* Cover a burst that crosses the old viewport's scroll boundary. */
 	if (argc == 2 && strcmp(argv[1], "--resize-scroll") == 0) resize.rows_per_burst = SCROLL_RESIZE_ROWS;
-	if (argc == 2 && strcmp(argv[1], "--resize-coalesce") == 0) resize = (resize_case_t){SCROLL_RESIZE_ROWS, 1};
+	if (argc == 2 && strcmp(argv[1], "--resize-coalesce") == 0) resize = (resize_case_t){.rows_per_burst = SCROLL_RESIZE_ROWS, .coalesce = 1};
+	if (argc == 2 && strcmp(argv[1], "--resize-paste") == 0) resize = (resize_case_t){.rows_per_burst = SCROLL_RESIZE_ROWS, .paste = 1};
 
 	WCHAR name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
