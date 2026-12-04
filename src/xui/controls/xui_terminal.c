@@ -448,6 +448,7 @@ static int __xuiTerminalResetSelection(xui_widget pWidget, xui_terminal_data_t* 
 static int __xuiTerminalEmitSelectionChange(xui_widget pWidget, xui_terminal_data_t* pData);
 static int __xuiTerminalSendInput(xui_widget pWidget, xui_terminal_data_t* pData,
 	const uint8_t* pBytes, int iSize, bool bFollowTail);
+static int __xuiTerminalSessionPollWithLimit(xui_terminal_session_t* pSession, int iReadLimit);
 static int __xuiTerminalEmitInput(xui_widget pWidget, xui_terminal_data_t* pData, const uint8_t* pBytes, int iSize);
 static void __xuiTerminalInsertCharacters(xui_terminal_data_t* pData, int iCount);
 static int __xuiTerminalOpenFindWindow(xui_widget pTerminal, xui_terminal_data_t* pData);
@@ -7019,9 +7020,13 @@ static int __xuiTerminalUpdate(xui_widget pWidget, float fDelta, void* pUser)
 	pData = (xui_terminal_data_t*)pUser;
 	if ( pData == NULL ) return XUI_OK;
 	if ( pData->pSession != NULL ) {
-		iRet = xuiTerminalSessionPoll(pData->pSession);
-		if ( !__xuiTerminalDataAlive(pWidget, pData) ) return XUI_OK;
-		if ( iRet < 0 ) return iRet;
+		int iRoom = pData->iParseBudget - pData->iQueueSize;
+		/* Let queued bytes take this update's budget before reading from the process pipe. */
+		if ( pData->iParseBudget == 0 || iRoom > 0 ) {
+			iRet = __xuiTerminalSessionPollWithLimit(pData->pSession, pData->iParseBudget == 0 ? 0 : iRoom);
+			if ( !__xuiTerminalDataAlive(pWidget, pData) ) return XUI_OK;
+			if ( iRet < 0 ) return iRet;
+		}
 	}
 	if ( pData->iQueueSize > 0 ) __xuiTerminalClearHoverLinkData(pData);
 	iRet = __xuiTerminalProcessQueue(pWidget, pData, pData->iParseBudget);
@@ -8911,7 +8916,7 @@ XUI_API int xuiTerminalSessionWrite(xui_terminal_session_t* session, const void*
 	return __xuiTerminalSessionActivityEnd(root, ambient, status);
 }
 
-static int __xuiTerminalSessionPoll(xui_terminal_session_t* pSession)
+static int __xuiTerminalSessionPollTransport(xui_terminal_session_t* pSession, int iReadLimit)
 {
 #if defined(_WIN32) || defined(_WIN64)
 	xui_widget pAttachedWidget;
@@ -8934,6 +8939,7 @@ static int __xuiTerminalSessionPoll(xui_terminal_session_t* pSession)
 	}
 	iTotal = 0;
 	for ( iPoll = 0; iPoll < XUI_TERMINAL_PROCESS_POLL_LIMIT; iPoll++ ) {
+		if ( iReadLimit > 0 && iTotal >= iReadLimit ) break;
 		iAvailable = 0;
 		if ( !PeekNamedPipe(pSession->hOutputRead, NULL, 0, NULL, &iAvailable, NULL) ) {
 			iError = GetLastError();
@@ -8945,6 +8951,7 @@ static int __xuiTerminalSessionPoll(xui_terminal_session_t* pSession)
 		}
 		if ( iAvailable == 0 ) break;
 		iChunk = (iAvailable > XUI_TERMINAL_PROCESS_READ_CHUNK) ? XUI_TERMINAL_PROCESS_READ_CHUNK : iAvailable;
+		if ( iReadLimit > 0 && iChunk > (DWORD)(iReadLimit - iTotal) ) iChunk = (DWORD)(iReadLimit - iTotal);
 		if ( !ReadFile(pSession->hOutputRead, arrBuffer, iChunk, &iRead, NULL) ) {
 			iError = GetLastError();
 			if ( iError == ERROR_BROKEN_PIPE || iError == ERROR_HANDLE_EOF ) {
@@ -8960,7 +8967,8 @@ static int __xuiTerminalSessionPoll(xui_terminal_session_t* pSession)
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
-	if ( iTotal > 0 && pSession->pWidget != NULL ) {
+	/* Explicit polling still flushes immediately; a bounded poll leaves parsing to Update. */
+	if ( iReadLimit == 0 && iTotal > 0 && pSession->pWidget != NULL ) {
 		iRet = xuiTerminalFlush(pSession->pWidget);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( pAttachedWidget != NULL ) {
@@ -8972,19 +8980,25 @@ static int __xuiTerminalSessionPoll(xui_terminal_session_t* pSession)
 	(void)__xuiTerminalProcessRefreshRunning(pSession);
 	return iTotal;
 #else
+	(void)iReadLimit;
 	if ( pSession == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	return (pSession->iKind == XUI_TERMINAL_SESSION_PROCESS) ? XUI_ERROR_UNSUPPORTED : XUI_OK;
 #endif
 }
 
-XUI_API int xuiTerminalSessionPoll(xui_terminal_session_t* session)
+static int __xuiTerminalSessionPollWithLimit(xui_terminal_session_t* session, int iReadLimit)
 {
 	xge_data_lifetime_t* root = __xuiTerminalSessionRoot(session);
 	xerror* ambient = NULL;
 	int status = __xuiTerminalSessionActivity(root, &ambient);
 	if ( status != XUI_OK ) return status;
-	status = __xuiTerminalSessionPoll(session);
+	status = __xuiTerminalSessionPollTransport(session, iReadLimit);
 	return __xuiTerminalSessionActivityEnd(root, ambient, status);
+}
+
+XUI_API int xuiTerminalSessionPoll(xui_terminal_session_t* session)
+{
+	return __xuiTerminalSessionPollWithLimit(session, 0);
 }
 
 XUI_API int xuiTerminalSessionIsRunning(xui_terminal_session_t* pSession)
