@@ -21,7 +21,7 @@ enum { AUDIT_READONLY = WM_APP + 1, AUDIT_READONLY_ROUND_TRIP, AUDIT_PASSWORD,
 	AUDIT_CLIP, AUDIT_DESTROY_FIELD, AUDIT_TICK, AUDIT_SCROLL_FOCUS, AUDIT_SCROLL_PAINT,
 	AUDIT_SCROLL_SELECTION, AUDIT_RANGE_ASSIGN, AUDIT_RANGE_INSERT, AUDIT_RANGE_DELETE,
 	AUDIT_RANGE_HISTORY, AUDIT_RANGE_DRAG, AUDIT_RANGE_GRAPHEME, AUDIT_MULTILINE_READONLY,
-	AUDIT_DESTROY_MULTILINE, AUDIT_CODE_DOCUMENT_INSERT };
+	AUDIT_DESTROY_MULTILINE, AUDIT_CODE_DOCUMENT_INSERT, AUDIT_CODE_WIDTH };
 enum { EVENT_READONLY, EVENT_PASSWORD, EVENT_VALUE, EVENT_TEXT_AVAILABLE, EVENT_COUNT };
 enum { SCROLL_VIEWPORT_WIDTH = 300, SCROLL_VIEWPORT_HEIGHT = 160 };
 
@@ -35,7 +35,9 @@ static xui_widget multiline;
 static xui_surface target;
 static const char long_text[] = "Head-marker "
 	"0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 Tail-marker";
-static int checks, failures, require_password_events, require_text_pattern, audit_code_edit;
+static int checks, failures, require_password_events, require_text_pattern, audit_code_edit, audit_code_wrap;
+static const char wrap_sample[] = "first\nalpha beta gamma delta epsilon zeta eta theta\nend";
+static const wchar_t wrap_paragraph[] = L"alpha beta gamma delta epsilon zeta eta theta\n";
 
 static int multiline_readonly(int readonly)
 {
@@ -92,6 +94,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		REQUIRE(audit_code_edit);
 		OK(xuiCodeDocumentInsert(xuiCodeEditGetDocument(multiline), 0, "?"));
 		OK(xuiUpdate(context, 0));
+		return 0;
+	case AUDIT_CODE_WIDTH:
+		REQUIRE(audit_code_wrap);
+		OK(xuiWidgetSetRect(multiline, (xui_rect_t){16, 8, (float)wp, 90}));
+		OK(xuiLayout(context));
 		return 0;
 	case AUDIT_PASSWORD:
 		OK(xuiInputSetPassword(field, wp != 0));
@@ -423,6 +430,8 @@ static void check_range_text(IUIAutomationTextRange* range, const wchar_t* expec
 {
 	BSTR text = NULL;
 	HR(IUIAutomationTextRange_GetText(range, -1, &text));
+	if (audit_code_wrap && (!text || wcscmp(text, expected)))
+		fprintf(stderr, "Wrapped UIA expected [%ls], got [%ls]\n", expected, text ? text : L"(null)");
 	CHECK(text && !wcscmp(text, expected));
 	SysFreeString(text);
 }
@@ -886,6 +895,42 @@ static void check_multiline_text(HWND window, IUIAutomation* client, IUIAutomati
 	IUIAutomationElement_Release(edit);
 }
 
+static void check_code_wrap(HWND window, IUIAutomation* client, IUIAutomationElement* host)
+{
+	IUIAutomationElement* edit = find_input(client, host, L"Audit multiline edit");
+	IUIAutomationTextPattern* pattern = NULL;
+	IUIAutomationTextRange *document = NULL, *line, *paragraph;
+	int moved = 0;
+	HR(IUIAutomationElement_GetCurrentPattern(edit, UIA_TextPatternId, (IUnknown**)&pattern));
+	REQUIRE(pattern);
+	HR(IUIAutomationTextPattern_get_DocumentRange(pattern, &document));
+	REQUIRE(document);
+	line = find_text_range(document, L"alpha");
+	HR(IUIAutomationTextRange_Clone(line, &paragraph));
+	HR(IUIAutomationTextRange_ExpandToEnclosingUnit(line, TextUnit_Line));
+	check_range_text(line, L"alpha ");
+	HR(IUIAutomationTextRange_Move(line, TextUnit_Line, 1, &moved));
+	CHECK(moved == 1);
+	check_range_text(line, L"beta ");
+	HR(IUIAutomationTextRange_MoveEndpointByUnit(line, TextPatternRangeEndpoint_End, TextUnit_Line, 1, &moved));
+	CHECK(moved == 1);
+	check_range_text(line, L"beta gamma ");
+	HR(IUIAutomationTextRange_ExpandToEnclosingUnit(paragraph, TextUnit_Paragraph));
+	check_range_text(paragraph, wrap_paragraph);
+	IUIAutomationTextRange_Release(line);
+	line = find_text_range(document, L"alpha");
+	SendMessageW(window, AUDIT_CODE_WIDTH, 180, 0);
+	HR(IUIAutomationTextRange_ExpandToEnclosingUnit(line, TextUnit_Line));
+	check_range_text(line, L"alpha beta gamma ");
+	HR(IUIAutomationTextRange_ExpandToEnclosingUnit(line, TextUnit_Paragraph));
+	check_range_text(line, wrap_paragraph);
+	IUIAutomationTextRange_Release(paragraph);
+	IUIAutomationTextRange_Release(line);
+	IUIAutomationTextRange_Release(document);
+	IUIAutomationTextPattern_Release(pattern);
+	IUIAutomationElement_Release(edit);
+}
+
 static DWORD WINAPI client_thread(void* arg)
 {
 	HWND window = arg;
@@ -903,8 +948,11 @@ static DWORD WINAPI client_thread(void* arg)
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	REQUIRE(host);
-	check_multiline_readonly(window, client, host);
-	check_multiline_text(window, client, host);
+	if (audit_code_wrap) check_code_wrap(window, client, host);
+	else {
+		check_multiline_readonly(window, client, host);
+		check_multiline_text(window, client, host);
+	}
 	if (audit_code_edit) {
 		IUIAutomationElement_Release(host);
 		IUIAutomation_Release(client);
@@ -1066,6 +1114,7 @@ int main(int argc, char** argv)
 		if (!strcmp(argv[i], "--require-password-events")) require_password_events = 1;
 		else if (!strcmp(argv[i], "--require-text-pattern")) require_text_pattern = 1;
 		else if (!strcmp(argv[i], "--code-edit")) audit_code_edit = 1;
+		else if (!strcmp(argv[i], "--code-edit-wrap")) audit_code_edit = audit_code_wrap = 1;
 		else REQUIRE(0);
 	}
 	swprintf(desktop_name, sizeof(desktop_name) / sizeof(desktop_name[0]), L"XUI-Input-UIA-%lu", GetCurrentProcessId());
@@ -1098,11 +1147,12 @@ int main(int argc, char** argv)
 	long_field = add_field(root, "Audit long input", long_text, 0, 104);
 	xui_text_edit_desc_t multiline_desc = {.iSize = sizeof(multiline_desc), .sText = "first\nsecond \xe4\xba\x8c"};
 	if (audit_code_edit) {
-		xui_code_edit_desc_t code = {.iSize = sizeof(code), .sText = multiline_desc.sText};
+		xui_code_edit_desc_t code = {.iSize = sizeof(code),
+			.sText = audit_code_wrap ? wrap_sample : multiline_desc.sText, .bWordWrap = audit_code_wrap};
 		OK(xuiCodeEditCreate(context, &multiline, &code));
 	} else OK(xuiTextEditCreate(context, &multiline, &multiline_desc));
 	OK(xuiWidgetAddChild(root, multiline));
-	OK(xuiWidgetSetRect(multiline, (xui_rect_t){220, 8, 72, 90}));
+	OK(xuiWidgetSetRect(multiline, (xui_rect_t){audit_code_wrap ? 16 : 220, 8, 72, 90}));
 	OK(xuiWidgetSetAccessibleName(multiline, "Audit multiline edit"));
 	OK(xuiLayout(context));
 	OK(xuiInternalNativeAccessibilityBind(context, window,
@@ -1126,6 +1176,7 @@ int main(int argc, char** argv)
 	CoUninitialize();
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
-	printf("%s UIA: %d checks, %d failures\n", audit_code_edit ? "CodeEdit" : "Input", checks, failures);
+	printf("%s UIA: %d checks, %d failures\n", audit_code_wrap ? "Wrapped CodeEdit" :
+		audit_code_edit ? "CodeEdit" : "Input", checks, failures);
 	return failures != 0;
 }

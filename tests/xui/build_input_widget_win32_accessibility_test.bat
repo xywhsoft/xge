@@ -19,4 +19,6 @@ if errorlevel 1 exit /b 1
 "%TEST%" --require-password-events --require-text-pattern
 if errorlevel 1 exit /b 1
 "%TEST%" --code-edit
+if errorlevel 1 exit /b 1
+"%TEST%" --code-edit-wrap
 exit /b %errorlevel%

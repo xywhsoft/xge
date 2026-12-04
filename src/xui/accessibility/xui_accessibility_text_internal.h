@@ -68,15 +68,23 @@ XUI_API int xuiInternalAccessibilityCreateTextRange(xui_widget, uint64_t,
     const xui_internal_accessible_text_request*, xui_internal_accessible_text_range**);
 
 typedef struct xui_live_text_owner xui_live_text_owner;
+typedef struct xui_live_text_line_query {
+    xui_widget widget;
+    int unit;
+    int length; /* -1 uses read(); otherwise endpoints are already scalar-aligned. */
+    xui_call_scope_t scope;
+    void* layout;
+} xui_live_text_line_query;
 typedef struct xui_live_text_source {
     const char* (*read)(xui_widget, int*);
     int (*rects)(xui_live_text_owner*, int, int, xui_rect_t*, uint64_t, uint64_t*);
     int (*select)(xui_live_text_owner*, int, int, bool, bool);
     int (*scroll)(xui_live_text_owner*, int, int, bool, int);
-    /* Prepare once, then use the same layout for every step in a range move.
+    /* A successful preparation is paired with finish, even if a step fails.
      * Directions -1, 0, 1 mean previous, enclosing start, and next. */
-    int (*prepareLines)(xui_live_text_owner*);
-    int (*lineBoundary)(xui_widget, int unit, int offset, int direction);
+    int (*prepareLines)(xui_live_text_line_query*);
+    int (*finishLines)(xui_live_text_line_query*, int status);
+    int (*lineBoundary)(const xui_live_text_line_query*, int offset, int direction, int* boundary);
 } xui_live_text_source;
 
 xui_widget xuiInternalLiveTextWidget(const xui_live_text_owner*);

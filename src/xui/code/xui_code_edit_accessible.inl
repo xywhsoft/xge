@@ -18,29 +18,43 @@ typedef struct code_access_row {
 
 static int __xuiCodeEditGetOffsetRectImpl(xui_widget, int, const xui_code_selection_t*, xui_rect_t*);
 
+static int code_access_end_scope(xui_widget widget, xui_code_edit_data_t* data,
+	xui_call_scope_t* scope, int status)
+{
+	data->iCacheActivity = 0;
+	if ( status == XUI_OK && !__xuiCodeEditAlive(scope->pContext, widget, data) )
+		status = XUI_ERROR_INVALID_STATE;
+	return xuiInternalCallScopeEndRestored(scope, status, xrtTakeError());
+}
+
 static int code_access_end(code_access_layout* layout, int status)
 {
-	layout->data->iCacheActivity = 0;
-	if ( status == XUI_OK && !__xuiCodeEditAlive(layout->context, layout->widget, layout->data) )
-		status = XUI_ERROR_INVALID_STATE;
-	return xuiInternalCallScopeEndRestored(&layout->scope, status, xrtTakeError());
+	return code_access_end_scope(layout->widget, layout->data, &layout->scope, status);
+}
+
+static int code_access_begin_scope(xui_widget widget, xui_code_edit_data_t* data,
+	xui_call_scope_t* scope, bool measure)
+{
+	if ( !data ) return XUI_ERROR_INVALID_STATE;
+	if ( measure && data->bImeComposing ) return XUI_ERROR_UNSUPPORTED;
+	if ( data->iCacheActivity || data->bProducingLineLayout ) return XUI_ERROR_BUSY;
+	int status = xuiCallScopeBegin(widget->pContext, scope);
+	if ( status != XUI_OK ) return status;
+	data->iCacheActivity = 2;
+	if ( measure ) status = __xuiCodeEditUpdateScrollModel(widget, data);
+	if ( status != XUI_OK || !__xuiCodeEditAlive(scope->pContext, widget, data) )
+		return code_access_end_scope(widget, data, scope, status);
+	return XUI_OK;
 }
 
 static int code_access_begin(xui_widget widget, code_access_layout* layout)
 {
 	xui_code_edit_data_t* data = __xuiCodeEditGetData(widget);
-	if ( !data ) return XUI_ERROR_INVALID_STATE;
-	if ( data->bImeComposing ) return XUI_ERROR_UNSUPPORTED;
-	if ( data->iCacheActivity || data->bProducingLineLayout ) return XUI_ERROR_BUSY;
+	int status = code_access_begin_scope(widget, data, &layout->scope, true);
+	if ( status != XUI_OK ) return status;
 	layout->widget = widget;
 	layout->context = widget->pContext;
 	layout->data = data;
-	int status = xuiCallScopeBegin(layout->context, &layout->scope);
-	if ( status != XUI_OK ) return status;
-	data->iCacheActivity = 2;
-	status = __xuiCodeEditUpdateScrollModel(widget, data);
-	if ( status != XUI_OK || !__xuiCodeEditAlive(layout->context, widget, data) )
-		return code_access_end(layout, status);
 	layout->proxy = xuiInternalContextGetProxy(layout->context);
 	layout->font = __xuiCodeEditResolveFont(widget, data);
 	layout->line_height = __xuiCodeEditLineHeight(widget, data);
@@ -217,25 +231,75 @@ static int code_access_scroll(xui_live_text_owner* owner, int first, int last, b
 	return code_access_end(&layout, status);
 }
 
-static int code_access_line_boundary(xui_widget widget, int unit, int offset, int direction)
+static int code_access_prepare_line(xui_live_text_line_query* query)
 {
-	(void)unit;
-	xui_code_document document = __xuiCodeEditGetData(widget)->pDocument;
-	int line = 0, start = 0;
-	(void)xuiCodeDocumentOffsetToLineColumn(document, offset, &line, NULL);
-	(void)xuiCodeDocumentGetLineRange(document, line, &start, NULL);
-	if ( direction > 0 ) {
-		if ( xuiCodeDocumentGetLineRange(document, line + 1, &start, NULL) != XUI_OK )
-			return xuiCodeDocumentGetLength(document);
-	} else if ( direction < 0 && line > 0 && offset == start ) {
-		(void)xuiCodeDocumentGetLineRange(document, line - 1, &start, NULL);
+	xui_code_edit_data_t* data = __xuiCodeEditGetData(query->widget);
+	bool wrap = data && data->bWordWrap && query->unit == XUI_INTERNAL_TEXT_LINE;
+	int status = code_access_begin_scope(query->widget, data, &query->scope, wrap);
+	if ( status == XUI_OK ) {
+		query->layout = data;
+		query->length = xuiCodeDocumentGetLength(data->pDocument);
 	}
-	return start;
+	return status;
+}
+
+static int code_access_finish_line(xui_live_text_line_query* query, int status)
+{
+	return code_access_end_scope(query->widget, query->layout, &query->scope, status);
+}
+
+static int code_access_line_layout(const xui_live_text_line_query* query, int line, int* start,
+	xui_code_edit_line_layout_t** layout)
+{
+	xui_code_edit_data_t* data = query->layout;
+	*layout = NULL;
+	int status = xuiCodeDocumentGetLineRange(data->pDocument, line, start, NULL);
+	if ( status != XUI_OK || query->unit != XUI_INTERNAL_TEXT_LINE ||
+	     !data->bWordWrap || !__xuiCodeEditLineVisible(data, line) ) return status;
+	status = __xuiCodeEditWrapEnsureLine(query->widget, data, line, data->fWrapLayoutWidth, layout);
+	if ( !__xuiCodeEditAlive(query->scope.pContext, query->widget, data) ) return XUI_ERROR_INVALID_STATE;
+	return status;
+}
+
+static int code_access_line_boundary(const xui_live_text_line_query* query,
+	int offset, int direction, int* boundary)
+{
+	xui_code_edit_data_t* data = query->layout;
+	xui_code_document document = data->pDocument;
+	xui_code_edit_line_layout_t* layout;
+	int line, start;
+	int status = xuiCodeDocumentOffsetToLineColumn(document, offset, &line, NULL);
+	if ( status != XUI_OK ) return status;
+	status = code_access_line_layout(query, line, &start, &layout);
+	if ( status != XUI_OK ) return status;
+	int segment = layout ? __xuiCodeEditWrapSegmentForOffset(layout, offset - start, 0) : 0;
+	int row_start = layout ? start + layout->pWrapOffsets[segment] : start;
+	if ( direction > 0 ) {
+		if ( layout && segment + 2 < layout->iWrapOffsetCount )
+			*boundary = start + layout->pWrapOffsets[segment + 1];
+		else if ( line + 1 < xuiCodeDocumentGetLineCount(document) )
+			return xuiCodeDocumentGetLineRange(document, line + 1, boundary, NULL);
+		else *boundary = query->length;
+	} else if ( direction == 0 || offset > row_start || (line == 0 && segment == 0) ) {
+		*boundary = row_start;
+	} else if ( segment > 0 ) {
+		*boundary = start + layout->pWrapOffsets[segment - 1];
+	} else {
+		/* The previous logical line may be cold, folded, or only partly visible. */
+		status = code_access_line_layout(query, line - 1, &start, &layout);
+		if ( status != XUI_OK ) return status;
+		*boundary = start;
+		if ( layout && layout->iWrapOffsetCount > 1 )
+			*boundary += layout->pWrapOffsets[layout->iWrapOffsetCount - 2];
+	}
+	return XUI_OK;
 }
 
 static const xui_live_text_source code_access_source = {
 	.read = code_access_read, .rects = code_access_rects,
-	.select = code_access_select, .scroll = code_access_scroll, .lineBoundary = code_access_line_boundary
+	.select = code_access_select, .scroll = code_access_scroll,
+	.prepareLines = code_access_prepare_line, .finishLines = code_access_finish_line,
+	.lineBoundary = code_access_line_boundary
 };
 
 static void code_access_rebase(void* owner, const char* old, int length, int start,

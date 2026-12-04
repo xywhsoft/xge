@@ -62,7 +62,120 @@ static uint64_t rects(range* r, xui_rect_t* out, uint64_t capacity)
 	return count;
 }
 
-int main(void)
+static int visual_rows(xui_widget editor, int start, int end, uint64_t* rows, int capacity)
+{
+	xui_rect_t rect;
+	OK(xuiCodeEditGetOffsetRect(editor, start, &rect));
+	float y = rect.fY;
+	rows[0] = (uint64_t)start;
+	int count = 1;
+	for ( int at = start + 1; at < end; ++at ) {
+		OK(xuiCodeEditGetOffsetRect(editor, at, &rect));
+		if ( rect.fY == y ) continue;
+		CHECK(count < capacity);
+		rows[count++] = (uint64_t)at;
+		y = rect.fY;
+	}
+	return count;
+}
+
+static xui_widget watched_editor;
+static xui_text_shape_proc original_shape;
+static int observed_shape, attempted_wrap, attempted_tabs, attempted_close;
+
+static int watch_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+{
+	if ( watched_editor && item->iTextSize >= 12 && memcmp(item->sText, "unique-cold-", 12) == 0 ) {
+		xui_widget editor = watched_editor;
+		watched_editor = NULL;
+		++observed_shape;
+		attempted_wrap = xuiCodeEditSetWordWrap(editor, 0);
+		attempted_tabs = xuiCodeEditSetTabColumns(editor, 7);
+		attempted_close = xuiWidgetDestroyChecked(editor);
+	}
+	return original_shape(proxy, item, shape);
+}
+
+static void check_line_units(xui_context context, xui_widget editor, xui_test_proxy_state_t* proxy,
+	bool cold_only)
+{
+	OK(xuiCodeEditSetWordWrap(editor, 1));
+	OK(xuiLayout(context));
+	range* whole = query(editor, XUI_INTERNAL_TEXT_DOCUMENT, 0, 0, 0);
+	range* line;
+	int moved;
+	if ( !cold_only ) {
+		uint64_t rows[32], wider[32];
+		int first = (int)(strstr(initial, WRAP_TEXT) - initial);
+		int next = first + (int)strlen(WRAP_TEXT WRAP_TEXT) + 1;
+		int count = visual_rows(editor, first, next - 1, rows, 32);
+		CHECK(count >= 3);
+		line = find(whole, WRAP_TEXT WRAP_TEXT);
+		OK(line->ops->expand(line, XUI_INTERNAL_TEXT_LINE));
+		bounds(line, rows[0], rows[1]);
+		OK(line->ops->move(line, XUI_INTERNAL_TEXT_LINE, 1, &moved));
+		CHECK(moved == 1);
+		bounds(line, rows[1], rows[2]);
+		OK(line->ops->move(line, XUI_INTERNAL_TEXT_LINE, -1, &moved));
+		CHECK(moved == -1);
+		bounds(line, rows[0], rows[1]);
+		OK(line->ops->moveEndpoint(line, XUI_INTERNAL_TEXT_END, XUI_INTERNAL_TEXT_LINE, count - 1, &moved));
+		CHECK(moved == count - 1);
+		bounds(line, rows[0], (uint64_t)next);
+		OK(line->ops->moveEndpoint(line, XUI_INTERNAL_TEXT_END, XUI_INTERNAL_TEXT_LINE, -1, &moved));
+		bounds(line, rows[0], rows[count - 1]);
+		OK(line->ops->setOffsets(line, rows[1], rows[1]));
+		OK(line->ops->expand(line, XUI_INTERNAL_TEXT_LINE));
+		bounds(line, rows[1], rows[2]);
+		OK(line->ops->expand(line, XUI_INTERNAL_TEXT_PARAGRAPH));
+		bounds(line, rows[0], (uint64_t)next);
+		range* hidden = find(whole, "secret");
+		OK(hidden->ops->expand(hidden, XUI_INTERNAL_TEXT_LINE));
+		text(hidden, "hidden secret\n");
+		hidden->ops->release(hidden);
+		int before = xuiTestProxyGetTextShapeCount(proxy);
+		for ( int i = 0; i < 8; ++i ) {
+			OK(line->ops->expand(line, XUI_INTERNAL_TEXT_LINE));
+			OK(line->ops->move(line, XUI_INTERNAL_TEXT_LINE, 1, &moved));
+			OK(line->ops->move(line, XUI_INTERNAL_TEXT_LINE, -1, &moved));
+		}
+		CHECK(xuiTestProxyGetTextShapeCount(proxy) == before);
+		OK(xuiWidgetSetRect(editor, (xui_rect_t){6, 5, 280, 72}));
+		OK(xuiLayout(context));
+		CHECK(visual_rows(editor, first, next - 1, wider, 32) >= 2 && wider[1] > rows[1]);
+		OK(line->ops->expand(line, XUI_INTERNAL_TEXT_LINE));
+		bounds(line, wider[0], wider[1]);
+		OK(xuiCodeEditSetWordWrap(editor, 0));
+		OK(line->ops->expand(line, XUI_INTERNAL_TEXT_LINE));
+		bounds(line, rows[0], (uint64_t)next);
+		line->ops->release(line);
+	} else {
+		char input[16384];
+		int pos = 0;
+		for ( int i = 0; i < 700; ++i ) pos += snprintf(input + pos, sizeof(input) - (size_t)pos, "narrow %04d\n", i);
+		int previous = pos;
+		const char tail[] = "before-offscreen\nunique-cold-" WRAP_TEXT WRAP_TEXT "\nend";
+		memcpy(input + pos, tail, sizeof(tail));
+		OK(xuiCodeDocumentSetText(xuiCodeEditGetDocument(editor), input));
+		OK(xuiLayout(context));
+		line = query(editor, XUI_INTERNAL_TEXT_CARET, 0, 0, 0);
+		OK(line->ops->setOffsets(line, (uint64_t)previous, (uint64_t)previous));
+		watched_editor = editor;
+		int status = line->ops->move(line, XUI_INTERNAL_TEXT_LINE, 2, &moved);
+		watched_editor = NULL;
+		printf("Cold wrapped query: callback=%d wrap=%d tabs=%d close=%d move=%d steps=%d\n",
+			observed_shape, attempted_wrap, attempted_tabs, attempted_close, status, moved);
+		CHECK(observed_shape == 1 && attempted_wrap == XUI_ERROR_BUSY && attempted_tabs == XUI_ERROR_BUSY);
+		CHECK((attempted_close == XUI_OK || attempted_close == XUI_STATUS_DEFERRED) &&
+			status == XUI_ERROR_INVALID_STATE && moved == 0);
+		uint64_t a, b, bytes;
+		CHECK(whole->ops->getOffsets(whole, &a, &b, &bytes) == XUI_ERROR_INVALID_STATE);
+		line->ops->release(line);
+	}
+	whole->ops->release(whole);
+}
+
+int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t proxy;
 	xui_context context;
@@ -72,6 +185,11 @@ int main(void)
 	xui_context_desc_t host = {.iSize = sizeof(host), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial, .bShowLineNumbers = 1};
 	xuiTestProxyInit(&proxy);
+	bool cold_only = argc == 2 && !strcmp(argv[1], "--cold-line");
+	if ( cold_only ) {
+		original_shape = proxy.tProxy.textShape;
+		proxy.tProxy.textShape = watch_shape;
+	}
 	OK(xuiCreateEx(&host, &context));
 	OK(xuiSetProxy(context, &proxy.tProxy));
 	OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "code-probe.ttf", 16, 0));
@@ -95,6 +213,14 @@ int main(void)
 	OK(xuiCodeFoldStateSetRanges(folds, &fold, 1));
 	OK(xuiLayout(context));
 	OK(xuiSetFocusWidget(context, editor));
+	if ( cold_only || (argc == 2 && !strcmp(argv[1], "--line-units")) ) {
+		check_line_units(context, editor, &proxy, cold_only);
+		(void)xuiDestroy(context);
+		proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+		printf("CodeEdit %s: %d checks passed\n", argv[1], checks);
+		return 0;
+	}
+	CHECK(argc == 1);
 
 	range* whole = query(editor, XUI_INTERNAL_TEXT_DOCUMENT, 0, 0, 0);
 	text(whole, initial);

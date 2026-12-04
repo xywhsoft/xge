@@ -53,4 +53,6 @@ gcc %FLAGS% %INC% -o %SELECTION_REENTRY% tests\xui\xui_code_edit_selection_reent
 set ACCESSIBLE_TEXT=%OUT_DIR%\xui_code_edit_accessible_text_test.exe
 gcc %FLAGS% %INC% -o %ACCESSIBLE_TEXT% tests\xui\xui_code_edit_accessible_text_test.c tests\xui\xui_test_proxy.c %LIBS% || exit /b 1
 %ACCESSIBLE_TEXT% || exit /b 1
+%ACCESSIBLE_TEXT% --line-units || exit /b 1
+%ACCESSIBLE_TEXT% --cold-line || exit /b 1
 endlocal

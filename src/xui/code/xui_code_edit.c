@@ -2078,7 +2078,8 @@ static int __xuiCodeEditLineLayoutBuildWraps(xui_code_edit_line_layout_t* pLayou
 	if ( pLayout == NULL || pLayout->iStopCount <= 0 || fWrapWidth <= 0.0f ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( pLayout->iWrapOffsetCount > 0 &&
+	if ( pLayout->iWrapOffsetCount >= 2 &&
+		pLayout->pWrapOffsets[pLayout->iWrapOffsetCount - 1] == pLayout->iTextSize &&
 		fabsf(pLayout->fWrapWidth - fWrapWidth) < 0.01f ) return XUI_OK;
 	pLayout->iWrapOffsetCount = 0;
 	pLayout->fWrapWidth = fWrapWidth;
@@ -11320,6 +11321,7 @@ XUI_API int xuiCodeEditSetWordWrap(xui_widget pWidget, int bWordWrap)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bNext = bWordWrap ? 1 : 0;
 	if ( pData->bWordWrap == bNext ) return XUI_OK;
+	if ( pData->iCacheActivity ) return XUI_ERROR_BUSY;
 	pData->bWordWrap = bNext;
 	pData->fScrollX = 0.0f;
 	__xuiCodeEditLineLayoutsClear(pData);
@@ -11355,6 +11357,7 @@ XUI_API int xuiCodeEditSetTabColumns(xui_widget pWidget, int iTabColumns)
 
 	pData = __xuiCodeEditGetData(pWidget);
 	if ( pData == NULL || iTabColumns <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->iCacheActivity ) return XUI_ERROR_BUSY;
 	pData->iTabColumns = iTabColumns;
 	if ( pData->iIndentColumns <= 0 ) pData->iIndentColumns = iTabColumns;
 	pData->iMaxLineLengthVersion = 0;

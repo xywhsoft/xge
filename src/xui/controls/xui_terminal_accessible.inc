@@ -103,15 +103,15 @@ static int terminal_text_at_offset(const xui_terminal_data_t* data, int row, int
 	return __xuiTerminalUtf8DisplayColumns(data->sAccessibleText + start, end - start);
 }
 
-static int terminal_text_line_boundary(xui_widget widget, int unit, int offset, int direction)
+static int terminal_text_line_boundary(const xui_live_text_line_query* query,
+	int offset, int direction, int* boundary)
 {
-	xui_terminal_data_t* data = __xuiTerminalGetData(widget);
-	if ( unit == XUI_INTERNAL_TEXT_FORMAT || unit == XUI_INTERNAL_TEXT_PAGE ||
-	     unit == XUI_INTERNAL_TEXT_ALL ) return direction > 0 ? data->iAccessibleLength : 0;
+	xui_terminal_data_t* data = __xuiTerminalGetData(query->widget);
 	int row = terminal_text_row(data, offset);
-	if ( direction > 0 ) return data->pAccessibleRows[__xuiTerminalMin(data->iAccessibleRows, row + 1)];
+	if ( direction > 0 ) row = __xuiTerminalMin(data->iAccessibleRows, row + 1);
 	if ( direction < 0 && data->pAccessibleRows[row] == offset && row > 0 ) --row;
-	return data->pAccessibleRows[row];
+	*boundary = data->pAccessibleRows[row];
+	return XUI_OK;
 }
 
 typedef struct {

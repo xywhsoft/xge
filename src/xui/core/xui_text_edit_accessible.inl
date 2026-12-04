@@ -53,15 +53,14 @@ static const char* text_edit_accessible_read(xui_widget widget, int* bytes)
 	return data->sText ? data->sText : "";
 }
 
-static int text_edit_accessible_prepare_lines(xui_live_text_owner* owner)
+static int text_edit_accessible_prepare_lines(xui_live_text_line_query* query)
 {
 	text_edit_accessible_layout layout = {0};
-	int status = text_edit_accessible_begin(xuiInternalLiveTextWidget(owner), &layout);
+	int status = text_edit_accessible_begin(query->widget, &layout);
 	if ( status != XUI_OK ) return status;
 	status = text_edit_accessible_end(&layout, status);
 	if ( status != XUI_OK ) return status;
-	xui_widget widget = xuiInternalLiveTextWidget(owner);
-	xui_text_edit_data_t* data = __xuiTextEditGetData(widget);
+	xui_text_edit_data_t* data = __xuiTextEditGetData(query->widget);
 	if ( !data ) return XUI_ERROR_INVALID_STATE;
 	return data->bLinesDirty || data->bImeActive ? XUI_ERROR_BUSY : XUI_OK;
 }
@@ -90,18 +89,20 @@ static int text_edit_physical_boundary(const xui_text_edit_data_t* data, int phy
 	return first;
 }
 
-static int text_edit_accessible_boundary(xui_widget widget, int unit, int offset, int dir)
+static int text_edit_accessible_boundary(const xui_live_text_line_query* query,
+	int offset, int dir, int* boundary)
 {
-	xui_text_edit_data_t* data = __xuiTextEditGetData(widget);
+	xui_text_edit_data_t* data = __xuiTextEditGetData(query->widget);
 	int line = text_edit_accessible_line_at(data, offset);
-	if ( unit == XUI_INTERNAL_TEXT_PARAGRAPH ) {
+	if ( query->unit == XUI_INTERNAL_TEXT_PARAGRAPH ) {
 		int physical = data->pLines[line].iPhysicalLine;
 		line = text_edit_physical_boundary(data, physical, dir > 0);
 		if ( dir < 0 && line > 0 && offset == data->pLines[line].iStart )
 			line = text_edit_physical_boundary(data, data->pLines[line - 1].iPhysicalLine, 0);
 	} else if ( dir > 0 ) ++line;
 	else if ( dir < 0 && line > 0 && offset == data->pLines[line].iStart ) --line;
-	return line == data->iLineCount ? data->iTextLength : data->pLines[line].iStart;
+	*boundary = line == data->iLineCount ? data->iTextLength : data->pLines[line].iStart;
+	return XUI_OK;
 }
 
 static int text_edit_accessible_row(const text_edit_accessible_layout* layout, double y)
