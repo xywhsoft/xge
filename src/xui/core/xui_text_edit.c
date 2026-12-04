@@ -2778,9 +2778,10 @@ static int __xuiTextEditLineAtHeight(const xui_text_edit_data_t* pData, double f
 }
 
 static int __xuiTextEditOffsetFromPoint(xui_widget pWidget, xui_text_edit_data_t* pData,
-	float fLocalX, float fLocalY, int bGlyph)
+	float fLocalX, float fLocalY, int bGlyph, int* pHitLine)
 {
 	xui_text_edit_data_t tResolved;
+	if ( pHitLine != NULL ) *pHitLine = -1;
 	if ( pWidget == NULL || pData == NULL || pData->sText == NULL ) return 0;
 	__xuiTextEditResolve(pWidget, pData, &tResolved);
 	if ( __xuiTextEditUpdateScrollModel(pWidget, pData) != XUI_OK ) return pData->iCursor;
@@ -2791,26 +2792,26 @@ static int __xuiTextEditOffsetFromPoint(xui_widget pWidget, xui_text_edit_data_t
 		double fTop = pData->fScrollY;
 		fLineQuery = fmax(fTop, fmin(nextafter(fTop + tContent.fH, fTop), fLineQuery));
 	}
-	return __xuiTextEditOffsetOnLine(pWidget, pData, tResolved.pFont,
-		__xuiTextEditLineAtHeight(pData, fLineQuery), fLocalX - tContent.fX + pData->fScrollX, bGlyph);
-}
-
-static int __xuiTextEditCursorFromPoint(xui_widget pWidget, xui_text_edit_data_t* pData, float fLocalX, float fLocalY)
-{
-	return __xuiTextEditOffsetFromPoint(pWidget, pData, fLocalX, fLocalY, 0);
+	int iLine = __xuiTextEditLineAtHeight(pData, fLineQuery);
+	if ( pHitLine != NULL ) *pHitLine = iLine;
+	return __xuiTextEditOffsetOnLine(pWidget, pData, tResolved.pFont, iLine,
+		fLocalX - tContent.fX + pData->fScrollX, bGlyph);
 }
 
 static int __xuiTextEditHitSetCursor(xui_widget pWidget, xui_text_edit_data_t* pData, const xui_event_t* pEvent, int bExtend)
 {
 	xui_rect_t tWorld;
 	int iCursor;
+	int iLine;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (pEvent == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tWorld = xuiWidgetGetWorldRect(pWidget);
-	iCursor = __xuiTextEditCursorFromPoint(pWidget, pData, pEvent->fX - tWorld.fX, pEvent->fY - tWorld.fY);
-	return __xuiTextEditMoveCursor(pWidget, pData, iCursor, bExtend);
+	/* The two sides of a soft wrap can have the same byte offset. */
+	iCursor = __xuiTextEditOffsetFromPoint(pWidget, pData,
+		pEvent->fX - tWorld.fX, pEvent->fY - tWorld.fY, 0, &iLine);
+	return __xuiTextEditMoveCursorOnLine(pWidget, pData, iCursor, bExtend, iLine);
 }
 
 static int __xuiTextEditAutoScrollPointer(xui_widget pWidget, xui_text_edit_data_t* pData, const xui_event_t* pEvent)
@@ -4052,8 +4053,8 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 			iCursor = 0;
 			if ( bMoveSelection ) {
 				tWorld = xuiWidgetGetWorldRect(pWidget);
-				iCursor = __xuiTextEditCursorFromPoint(pWidget, pData,
-					pEvent->fX - tWorld.fX, pEvent->fY - tWorld.fY);
+				iCursor = __xuiTextEditOffsetFromPoint(pWidget, pData,
+					pEvent->fX - tWorld.fX, pEvent->fY - tWorld.fY, 0, NULL);
 			}
 			pData->bLineSelecting = 0;
 			pData->bPressPending = 0;
@@ -4099,7 +4100,8 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 			}
 			tWorld = xuiWidgetGetWorldRect(pWidget);
 			/* Select the glyph under the pointer, not the nearest insertion boundary. */
-			iCursor = __xuiTextEditOffsetFromPoint(pWidget, pData, pEvent->fX - tWorld.fX, pEvent->fY - tWorld.fY, 1);
+			iCursor = __xuiTextEditOffsetFromPoint(pWidget, pData,
+				pEvent->fX - tWorld.fX, pEvent->fY - tWorld.fY, 1, NULL);
 			iRet = __xuiTextEditSelectWordAt(pWidget, pData, iCursor);
 			if ( iRet != XUI_OK ) return iRet;
 		}

@@ -571,6 +571,111 @@ cleanup:
 	return XGE_OK;
 }
 
+static int caret_pixels_at(int x, int y)
+{
+	int count = 0;
+	for (int row = y - 2; row <= y + 2; ++row) {
+		const unsigned char* pixel = ime_pixels[row][x];
+		count += pixel[0] == 255 && pixel[1] == 0 && pixel[2] == 255 && pixel[3] == 255;
+	}
+	return count;
+}
+
+static int wrap_affinity_frame(void* user)
+{
+	static const struct { const char* mode; const char* text; } cases[] = {
+		{"mixed UTF-8", "firstfirstfirst-left \xd7\x90\xd7\x91\xd7\x92\nlast"},
+		{"mixed UTF-8 with a source-mapped row", "firstfirstfirst-left \xd7\x90\xd7\x91\xd7\x92\nlast\xe2\x80\x8b" "row"},
+		{"LTR control", "firstfirstfirst-left abc\nlast"}
+	};
+	const char* mode = "Win32 TextEdit wrap affinity";
+	const xui_context_desc_t options = {.iSize = sizeof(options), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	const xui_surface_desc_t surface = {.iWidth = WIDTH, .iHeight = HEIGHT, .iKind = XUI_SURFACE_KIND_TEXTURE,
+		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
+	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .bWordWrap = 1,
+		.iCursorColor = XUI_COLOR_RGBA(255, 0, 255, 255)};
+	fixture f = {.host = xgePlatformNativeHandle(), .native = 1};
+	xui_proxy_t proxy = xuiProxyXge();
+	xui_surface image = NULL;
+	xui_font font = NULL;
+	xui_text_layout layout = NULL;
+	xui_widget root;
+
+	REQUIRE(IsWindow(f.host) && proxy.surfaceReadRGBA &&
+		OK(proxy.fontLoadFile(&proxy, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(proxy.surfaceCreate(&proxy, &image, &surface)));
+	desc.pFont = font;
+	desc.sText = cases[0].text;
+	REQUIRE(OK(xuiCreateEx(&options, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
+		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
+		OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
+		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 131, 124})) && OK(xuiLayout(f.context)));
+	const xui_rect_t world = xuiWidgetGetWorldRect(f.edit);
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+		xui_text_line_t first = {0}, second = {0};
+		mode = cases[i].mode;
+		REQUIRE(OK(xuiTextEditSetText(f.edit, cases[i].text)) && reset(&f, 0));
+		const xui_rect_t area = xuiTextEditGetTextRect(f.edit);
+		const xui_text_layout_desc_t reference = {.iSize = sizeof(reference), .sText = cases[i].text,
+			.iTextSize = (int)strlen(cases[i].text), .pFont = font, .fMaxWidth = area.fW, .fMaxHeight = XUI_LAYOUT_UNBOUNDED,
+			.iWrapMode = XUI_TEXT_WRAP_WORD};
+		REQUIRE(OK(xuiTextLayoutCreate(f.context, &layout, &reference)) &&
+			OK(xuiTextLayoutGetLine(layout, 0, &first)) && OK(xuiTextLayoutGetLine(layout, 1, &second)));
+		printf("  width=%d; rows: [%d,%d) break=%d, [%d,%d) break=%d\n", area.fW,
+			first.iTextOffset, first.iTextOffset + first.iTextSize, first.iBreakType,
+			second.iTextOffset, second.iTextOffset + second.iTextSize, second.iBreakType);
+		REQUIRE(first.iBreakType == XUI_TEXT_BREAK_WRAP && second.iBreakType == XUI_TEXT_BREAK_NEWLINE &&
+			second.iTextOffset == first.iTextSize && second.iTextSize > 2);
+		xuiTextLayoutDestroy(layout);
+		layout = NULL;
+		const int boundary = second.iTextOffset;
+		REQUIRE(OK(xuiTextEditSetSelection(f.edit, boundary, boundary)));
+		const xui_rect_t previous = xuiTextEditGetCursorRect(f.edit);
+		REQUIRE(OK(xuiTextEditSetSelection(f.edit, boundary + 2, boundary + 2)));
+		const xui_rect_t inside = xuiTextEditGetCursorRect(f.edit);
+		const int left = world.fX + area.fX, right = world.fX + previous.fX;
+		const int y0 = world.fY + previous.fY + previous.fH / 2;
+		const int y1 = world.fY + inside.fY + inside.fH / 2;
+		REQUIRE(left >= 0 && right > left + 16 && right < world.fX + area.fX + area.fW &&
+			y0 >= 2 && y1 > y0 + 4 && y1 < HEIGHT - 2);
+
+		REQUIRE(begin(&f, right, y0) && end(&f, right, y0) &&
+			ime_render(&proxy, f.context, image, ime_pixels));
+		CHECK(bounds(&f, boundary, boundary) && caret_pixels_at(right, y0) == 5,
+			"previous row end paints the caret at the shared byte boundary");
+
+		REQUIRE(begin(&f, left, y1) && end(&f, left, y1) &&
+			ime_render(&proxy, f.context, image, ime_pixels));
+		const xui_rect_t actual = xuiTextEditGetCursorRect(f.edit);
+		printf("  byte=%d; clicked=(%d,%d); caret=(%d,%d); ink previous=%d, continuation=%d\n",
+			boundary, left, y1, world.fX + actual.fX, world.fY + actual.fY,
+			caret_pixels_at(right, y0), caret_pixels_at(left, y1));
+		CHECK(bounds(&f, boundary, boundary), "continuation start has the same UTF-8 offset as the previous row end");
+		CHECK(caret_pixels_at(left, y1) == 5 && caret_pixels_at(right, y0) == 0,
+			"continuation click paints the caret on the clicked row, not the previous row");
+		SendMessageW(f.host, WM_KEYDOWN, VK_END, 0x014f0001L);
+		SendMessageW(f.host, WM_KEYUP, VK_END, 0xc14f0001L);
+		REQUIRE(pump(&f));
+		const int continuation_end = boundary + second.iTextSize;
+		CHECK(bounds(&f, continuation_end, continuation_end),
+			"End after the click uses the clicked visual row");
+
+		REQUIRE(begin(&f, right, y0) && end(&f, left, y1) &&
+			ime_render(&proxy, f.context, image, ime_pixels));
+		CHECK(bounds(&f, boundary, boundary) && caret_pixels_at(left, y1) == 5 && caret_pixels_at(right, y0) == 0,
+			"drag release at the other side of the same byte boundary preserves its visual row");
+	}
+cleanup:
+	if (layout) xuiTextLayoutDestroy(layout);
+	if (GetCapture() == f.host) (void)ReleaseCapture();
+	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
+	if (image) proxy.surfaceDestroy(&proxy, image);
+	if (font) proxy.fontDestroy(&proxy, font);
+	xgeQuit();
+	return XGE_OK;
+}
+
 typedef struct {
 	HDESK desktop;
 	const char* font_path;
@@ -601,6 +706,7 @@ int main(int argc, char** argv)
 		if (!strcmp(argv[2], "--rejected-ime-pixels")) frame_proc = ime_pixels_frame;
 		else if (!strcmp(argv[2], "--explicit-ime-range")) frame_proc = ime_range_frame;
 		else if (!strcmp(argv[2], "--horizontal-pixels")) frame_proc = horizontal_pixels_frame;
+		else if (!strcmp(argv[2], "--wrap-affinity")) frame_proc = wrap_affinity_frame;
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);
