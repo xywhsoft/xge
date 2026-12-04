@@ -301,10 +301,101 @@ cleanup:
 	return XGE_OK;
 }
 
+static int post_ime(const fixture* f, int type, const char* text, int start, int end)
+{
+	const int size = (int)strlen(text);
+	const xge_input_event_t event = {.iSize = sizeof(event), .iType = type,
+		.sText = text, .iTextSize = size, .iCursor = size, .iSelectStart = size, .iSelectEnd = size,
+		.bReplacementRange = start >= 0, .iReplacementStart = start, .iReplacementEnd = end};
+	return xgeInputEventPost(&event) == XGE_OK && pump(f);
+}
+
+static int ime_range_frame(void* user)
+{
+	const char* mode = "Win32 explicit IME replacement";
+	static const char initial[] = "top\xC3\xA9\nline line line\nlast";
+	static const char committed[] = "topXline line line\nlast";
+	static const char typed[] = "top\xC3\xA9\nline line line\nZ";
+	enum { LAST_END = sizeof(initial) - 1, LAST_START = LAST_END - 4, START = 3, END = 6 };
+	const xui_context_desc_t options = {.iSize = sizeof(options), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	const xui_surface_desc_t surface = {.iWidth = WIDTH, .iHeight = HEIGHT, .iKind = XUI_SURFACE_KIND_TEXTURE,
+		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
+	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial, .iMaxLength = LAST_END};
+	xui_proxy_t proxy = xuiProxyXge();
+	xui_surface image = NULL;
+	xui_widget root;
+	xui_font font = NULL;
+	fixture f = {.host = xgePlatformNativeHandle(), .native = 1};
+
+	REQUIRE(IsWindow(f.host) && proxy.surfaceReadRGBA &&
+		OK(proxy.fontLoadFile(&proxy, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(proxy.surfaceCreate(&proxy, &image, &surface)) && OK(xuiCreateEx(&options, &f.context)) &&
+		OK(xuiSetProxy(f.context, &proxy)) && OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) &&
+		OK(xuiWidgetCreate(f.context, &root)) && OK(xuiSetRootWidget(f.context, root)) &&
+		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
+	desc.pFont = font;
+	REQUIRE(OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
+		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 120, 170})) && OK(xuiLayout(f.context)) &&
+		OK(xuiSetFocusWidget(f.context, f.edit)) && pump(&f));
+
+	for (int wrap = 0; wrap < 2; ++wrap) {
+		printf("wrap=%d\n", wrap);
+		REQUIRE(OK(xuiTextEditSetWordWrap(f.edit, wrap)) && OK(xuiTextEditSetText(f.edit, initial)) &&
+			OK(xuiTextEditSetSelection(f.edit, LAST_END, LAST_START)) &&
+			xuiTextEditGetLineCount(f.edit) >= 3 + wrap && ime_render(&proxy, f.context, image, ime_reference));
+		const xui_rect_t world = xuiWidgetGetWorldRect(f.edit);
+		const xui_rect_t area = xuiTextEditGetTextRect(f.edit);
+		const xui_rect_t caret = xuiTextEditGetCursorRect(f.edit);
+		const int left = world.fX + area.fX, top = world.fY + area.fY;
+		const int right = left + area.fW, bottom = world.fY + caret.fY - 2;
+		/* Compare the edited rows but exclude the original blinking caret on the last row. */
+		REQUIRE(left >= 0 && top >= 0 && right <= WIDTH && bottom <= HEIGHT && right > left && bottom > top);
+		REQUIRE(post_ime(&f, XGE_EVENT_IME_UPDATE, "WWWW", START, END) &&
+			ime_render(&proxy, f.context, image, ime_pixels));
+		const int active = ime_changed_pixels(left, top, right, bottom);
+		CHECK(active > 100 && !strcmp(xuiTextEditGetText(f.edit), initial) && bounds(&f, LAST_START, LAST_END),
+			"preedit paints the cross-line range without changing the document or selection");
+
+		/* Three bytes are available after replacing e-acute and its newline, not four. */
+		REQUIRE(post_ime(&f, XGE_EVENT_IME_COMMIT, "\xF0\x9F\x98\x80", START, END) &&
+			post_ime(&f, XGE_EVENT_IME_END, "", -1, -1) && ime_render(&proxy, f.context, image, ime_pixels));
+		const int after = ime_changed_pixels(left, top, right, bottom);
+		printf("preedit changed %d pixels; rejected replacement leaves %d changed\n", active, after);
+		CHECK(after == 0, "rejected replacement restores the original pixels above the caret");
+		CHECK(!strcmp(xuiTextEditGetText(f.edit), initial) && !xuiTextEditCanUndo(f.edit),
+			"rejected replacement does not change the document or history");
+		CHECK(bounds(&f, LAST_START, LAST_END), "rejected replacement preserves the disjoint selection");
+		SendMessageW(f.host, WM_CHAR, 'Z', 1);
+		REQUIRE(pump(&f));
+		CHECK(!strcmp(xuiTextEditGetText(f.edit), typed), "native typing replaces the original selection, not the IME range");
+
+		REQUIRE(OK(xuiTextEditSetText(f.edit, initial)) && OK(xuiTextEditSetSelection(f.edit, LAST_END, LAST_START)));
+		/* Exercise both explicit commit without preedit and a commit using the preedit anchor. */
+		if (wrap) REQUIRE(post_ime(&f, XGE_EVENT_IME_UPDATE, "WWWW", START, END));
+		REQUIRE(post_ime(&f, XGE_EVENT_IME_COMMIT, "X", wrap ? -1 : START, wrap ? -1 : END));
+		CHECK(!strcmp(xuiTextEditGetText(f.edit), committed) && bounds(&f, START + 1, START + 1) &&
+			xuiTextEditCanUndo(f.edit), "successful commit edits just the cross-line range and collapses at its end");
+		REQUIRE(OK(xuiTextEditUndo(f.edit)));
+		const xui_rect_t restored = xuiTextEditGetCursorRect(f.edit);
+		CHECK(!strcmp(xuiTextEditGetText(f.edit), initial) && bounds(&f, LAST_START, LAST_END) &&
+			restored.fX == caret.fX && restored.fY == caret.fY && !xuiTextEditCanUndo(f.edit),
+			"one undo restores the original bytes, selection, and active end");
+		REQUIRE(OK(xuiTextEditRedo(f.edit)));
+		CHECK(!strcmp(xuiTextEditGetText(f.edit), committed) && bounds(&f, START + 1, START + 1),
+			"redo restores the committed bytes and caret");
+	}
+cleanup:
+	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
+	if (image) proxy.surfaceDestroy(&proxy, image);
+	if (font) proxy.fontDestroy(&proxy, font);
+	xgeQuit();
+	return XGE_OK;
+}
+
 typedef struct {
 	HDESK desktop;
 	const char* font_path;
-	int ime_pixels;
+	int (*frame_proc)(void*);
 } run_options;
 
 static DWORD WINAPI desktop_run(void* user)
@@ -315,7 +406,7 @@ static DWORD WINAPI desktop_run(void* user)
 	if (!SetThreadDesktop(options->desktop)) return 2;
 	int status = xgeInit(&desc);
 	if (status == XGE_OK) {
-		status = xgeRun(options->ime_pixels ? ime_pixels_frame : frame, (void*)options->font_path);
+		status = xgeRun(options->frame_proc, (void*)options->font_path);
 		xgeUnit();
 	}
 	printf("TextEdit selection: %d checks, %d failures; XGE status=%d\n", checks, failures, status);
@@ -325,7 +416,13 @@ static DWORD WINAPI desktop_run(void* user)
 int main(int argc, char** argv)
 {
 	char name[64], dll[MAX_PATH];
-	if (argc > 3 || (argc == 3 && strcmp(argv[2], "--rejected-ime-pixels"))) return 2;
+	int (*frame_proc)(void*) = frame;
+	if (argc > 3) return 2;
+	if (argc == 3) {
+		if (!strcmp(argv[2], "--rejected-ime-pixels")) frame_proc = ime_pixels_frame;
+		else if (!strcmp(argv[2], "--explicit-ime-range")) frame_proc = ime_range_frame;
+		else return 2;
+	}
 	setvbuf(stdout, NULL, _IONBF, 0);
 	HMODULE module = GetModuleHandleW(L"xge.dll");
 	DWORD length = module ? GetModuleFileNameA(module, dll, MAX_PATH) : 0;
@@ -334,7 +431,7 @@ int main(int argc, char** argv)
 	snprintf(name, sizeof(name), "XUI-TextEdit-Selection-%lu", GetCurrentProcessId());
 	run_options options = {.desktop = CreateDesktopA(name, NULL, NULL, 0, GENERIC_ALL, NULL),
 		.font_path = argc > 1 ? argv[1] : "res/xui/document_web/fonts/KaTeX_Typewriter-Regular.ttf",
-		.ime_pixels = argc == 3};
+		.frame_proc = frame_proc};
 	if (!options.desktop) {
 		fprintf(stderr, "Creating private Win32 desktop failed (%lu)\n", GetLastError());
 		return 2;

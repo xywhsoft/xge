@@ -2244,12 +2244,12 @@ static int __xuiTextEditDeleteRange(xui_widget pWidget,xui_text_edit_data_t* pDa
 }
 
 
-static int __xuiTextEditInsertTextImpl(xui_widget pWidget, xui_text_edit_data_t* pData, const char* sInsert, int iInsertSize)
+static int __xuiTextEditInsertTextImpl(xui_widget pWidget, xui_text_edit_data_t* pData,
+	const char* sInsert, int iInsertSize, int iStart, int iEnd)
 {
 	xui_text_edit_history_t tHistory;
 	xui_text_edit_history_t* pGroupedHistory;
-	int iStart;
-	int iEnd;
+	const int bUseRange = iStart >= 0;
 	int iLen;
 	int iSelected;
 	int iAllowed;
@@ -2264,7 +2264,7 @@ static int __xuiTextEditInsertTextImpl(xui_widget pWidget, xui_text_edit_data_t*
 	if ( (pWidget == NULL) || (pData == NULL) || (sInsert == NULL) || pData->bReadonly ) {
 		return XUI_OK;
 	}
-	pData->bPreferredCaretX = 0;
+	if ( !bUseRange ) pData->bPreferredCaretX = 0;
 	if ( iInsertSize < 0 ) {
 		iRet = __xuiTextEditStringSize(sInsert, &iInsertSize);
 		if ( iRet != XUI_OK ) return iRet;
@@ -2272,8 +2272,14 @@ static int __xuiTextEditInsertTextImpl(xui_widget pWidget, xui_text_edit_data_t*
 	if ( iInsertSize <= 0 ) {
 		return XUI_OK;
 	}
-	__xuiTextEditSelectionRange(pData, &iStart, &iEnd);
 	iLen = pData->iTextLength;
+	if ( bUseRange ) {
+		iStart = __xuiTextEditUtf8Clamp(pData->sText, iLen, iStart);
+		iEnd = __xuiTextEditUtf8Clamp(pData->sText, iLen, iEnd);
+		if ( iEnd < iStart ) iEnd = iStart;
+	} else {
+		__xuiTextEditSelectionRange(pData, &iStart, &iEnd);
+	}
 	iSelected = iEnd - iStart;
 	if ( pData->iMaxLength > 0 ) {
 		iAllowed = pData->iMaxLength - (iLen - iSelected);
@@ -2294,7 +2300,7 @@ static int __xuiTextEditInsertTextImpl(xui_widget pWidget, xui_text_edit_data_t*
 	bGroupable = iSelected == 0 && memchr(sInsert, '\n', (size_t)iInsertSize) == NULL &&
 		memchr(sInsert, '\r', (size_t)iInsertSize) == NULL &&
 		xuiInternalTextGraphemeNext(sInsert, iInsertSize, 0) == iInsertSize;
-	bReuseUndo = bGroupable && pData->bUndoInsertGroup && pData->iUndoInsertEnd == iStart;
+	bReuseUndo = !bUseRange && bGroupable && pData->bUndoInsertGroup && pData->iUndoInsertEnd == iStart;
 	if ( bReuseUndo && pData->iUndoCount <= 0 ) bReuseUndo = 0;
 	if ( bReuseUndo ) {
 		xui_text_edit_history_t* pState = &pData->arrUndo[pData->iUndoCount - 1];
@@ -2327,6 +2333,7 @@ static int __xuiTextEditInsertTextImpl(xui_widget pWidget, xui_text_edit_data_t*
 	memmove(pData->sText + iStart + iInsertSize, pData->sText + iEnd, (size_t)(iLen - iEnd + 1));
 	memcpy(pData->sText + iStart, sInsert, (size_t)iInsertSize);
 	pData->iTextLength = iNewLen;
+	pData->bPreferredCaretX = 0;
 	pData->iCursor = iStart + iInsertSize;
 	(void)__xuiTextEditClearSelectionData(pData);
 	pData->bUndoInsertGroup = bGroupable;
@@ -2353,7 +2360,8 @@ static int __xuiTextEditInsertTextImpl(xui_widget pWidget, xui_text_edit_data_t*
 	__xuiTextEditNotifyChange(pWidget, pData);
 	return XUI_OK;
 }
-static int __xuiTextEditInsertText(xui_widget pWidget,xui_text_edit_data_t* pData,const char* sInsert,int iInsertSize)
+static int __xuiTextEditInsertTextInRange(xui_widget pWidget,xui_text_edit_data_t* pData,
+    const char* sInsert,int iInsertSize,int iStart,int iEnd)
 {
 
     if(!pData)return XUI_ERROR_INVALID_ARGUMENT;
@@ -2361,11 +2369,15 @@ static int __xuiTextEditInsertText(xui_widget pWidget,xui_text_edit_data_t* pDat
     xui_call_scope_t scope={0};int status=xuiCallScopeBegin(pWidget->pContext,&scope);
     if(status!=XUI_OK)return status;
     pData->iCacheActivity=1;
-    status=__xuiTextEditInsertTextImpl(pWidget,pData,sInsert,iInsertSize);
+    status=__xuiTextEditInsertTextImpl(pWidget,pData,sInsert,iInsertSize,iStart,iEnd);
     pData->iCacheActivity=0;
     xerror* error=xrtTakeError();return xuiInternalCallScopeEndRestored(&scope,status,error);
 }
 
+static int __xuiTextEditInsertText(xui_widget pWidget, xui_text_edit_data_t* pData, const char* sInsert, int iInsertSize)
+{
+	return __xuiTextEditInsertTextInRange(pWidget, pData, sInsert, iInsertSize, -1, -1);
+}
 
 static int __xuiTextEditMoveSelectionToCursorImpl(xui_widget pWidget, xui_text_edit_data_t* pData, int iTarget)
 {
@@ -4159,12 +4171,8 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( pEvent->iTextSize > 0 && pEvent->sText[0] != '\0' ) {
 			const int bHadPreedit = pData->bImeActive;
 			if ( pEvent->bCompositionReplacementRange ) {
-				iTextSize = pData->iTextLength;
-				iStart = __xuiTextEditUtf8Clamp(pData->sText, iTextSize,
-					pEvent->iCompositionReplacementStart);
-				iEnd = __xuiTextEditUtf8Clamp(pData->sText, iTextSize,
-					pEvent->iCompositionReplacementEnd);
-				if ( iEnd < iStart ) iEnd = iStart;
+				iStart = pEvent->iCompositionReplacementStart;
+				iEnd = pEvent->iCompositionReplacementEnd;
 			} else if ( pData->bImeActive ) {
 				iStart = pData->iImeAnchorStart;
 				iEnd = pData->iImeAnchorEnd;
@@ -4172,8 +4180,8 @@ static int __xuiTextEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 				__xuiTextEditSelectionRange(pData, &iStart, &iEnd);
 			}
 			__xuiTextEditImeReset(pData);
-			(void)__xuiTextEditSetSelectionData(pData, iStart, iEnd);
-			iRet = __xuiTextEditInsertText(pWidget, pData, pEvent->sText, pEvent->iTextSize);
+			/* The replacement range is not the selection that rejected commits and undo must preserve. */
+			iRet = __xuiTextEditInsertTextInRange(pWidget, pData, pEvent->sText, pEvent->iTextSize, iStart, iEnd);
 			if ( !__xuiTextEditAlive(pContext, pWidget, pData) ) {
 				return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 			}
