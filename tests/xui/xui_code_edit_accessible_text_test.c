@@ -1,0 +1,188 @@
+#include "xui.h"
+#include "xui_accessibility_text_internal.h"
+#include "xui_test_proxy.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int checks;
+#define CHECK(c) do { ++checks; if (!(c)) { fprintf(stderr, "CodeEdit text range %d: %s\n", __LINE__, #c); exit(1); } } while (0)
+#define OK(c) CHECK((c) == XUI_OK)
+
+typedef xui_internal_accessible_text_range range;
+
+#define WRAP_TEXT "wrap abc def ghi jkl mno pqr stu vwx yz 012 345 6789 "
+#define TAIL "\nintermediate\nspacer\nfinal row"
+static const char initial[] = "header e\xcc\x81\nhidden secret\nvisible marker\n" WRAP_TEXT WRAP_TEXT TAIL;
+static const char assigned[] = "other header\nhidden secret\nvisible marker\n" WRAP_TEXT WRAP_TEXT TAIL;
+static const char batched[] = "batch other header\nhidden secret\nvisible marker\n" WRAP_TEXT WRAP_TEXT TAIL;
+
+static range* query(xui_widget editor, int kind, uint64_t after, double x, double y)
+{
+	xui_internal_accessible_text_request request = {kind, after, x, y};
+	range* out = NULL;
+	int status = xuiInternalAccessibilityCreateTextRange(editor, 1, &request, &out);
+	if ( status != XUI_OK ) fprintf(stderr, "request=%d returned %d\n", kind, status);
+	OK(status);
+	CHECK(out != NULL);
+	return out;
+}
+
+static void text(range* r, const char* expected)
+{
+	char buffer[512];
+	uint64_t bytes = 0;
+	OK(r->ops->getText(r, buffer, sizeof(buffer), &bytes));
+	CHECK(bytes == strlen(expected) && !strcmp(buffer, expected));
+}
+
+static uint64_t bounds(range* r, uint64_t start, uint64_t end)
+{
+	uint64_t a, b, bytes;
+	OK(r->ops->getOffsets(r, &a, &b, &bytes));
+	if ( a != start || b != end ) fprintf(stderr, "range=%llu:%llu expected=%llu:%llu\n",
+		(unsigned long long)a, (unsigned long long)b, (unsigned long long)start, (unsigned long long)end);
+	CHECK(a == start && b == end && end <= bytes);
+	return b;
+}
+
+static range* find(range* r, const char* needle)
+{
+	range* out = NULL;
+	OK(r->ops->findText(r, needle, strlen(needle), 0, 0, &out));
+	CHECK(out != NULL);
+	return out;
+}
+
+static uint64_t rects(range* r, xui_rect_t* out, uint64_t capacity)
+{
+	uint64_t count = 0;
+	OK(r->ops->getRects(r, out, capacity, &count));
+	return count;
+}
+
+int main(void)
+{
+	xui_test_proxy_state_t proxy;
+	xui_context context;
+	xui_widget root, clip, editor;
+	xui_font font;
+	xui_rect_t box[12];
+	xui_context_desc_t host = {.iSize = sizeof(host), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial, .bShowLineNumbers = 1};
+	xuiTestProxyInit(&proxy);
+	OK(xuiCreateEx(&host, &context));
+	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "code-probe.ttf", 16, 0));
+	desc.pFont = font;
+	OK(xuiSetViewportSize(context, 360, 180));
+	OK(xuiWidgetCreate(context, &root));
+	OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL));
+	OK(xuiSetRootWidget(context, root));
+	OK(xuiWidgetCreate(context, &clip));
+	OK(xuiWidgetSetLayoutType(clip, XUI_LAYOUT_MANUAL));
+	OK(xuiWidgetSetOverflow(clip, XUI_OVERFLOW_CLIP));
+	OK(xuiWidgetAddChild(root, clip));
+	OK(xuiWidgetSetRect(clip, (xui_rect_t){17, 13, 182, 72}));
+	OK(xuiCodeEditCreate(context, &editor, &desc));
+	OK(xuiWidgetAddChild(clip, editor));
+	OK(xuiWidgetSetRect(editor, (xui_rect_t){6, 5, 210, 72}));
+	xui_code_document document = xuiCodeEditGetDocument(editor);
+	xui_code_fold_state folds = xuiCodeEditGetFoldState(editor);
+	xui_code_fold_range_t fold = {.iSize = sizeof(fold), .iStartLine = 0, .iEndLine = 1,
+		.iFlags = XUI_CODE_FOLD_HEADER | XUI_CODE_FOLD_COLLAPSED};
+	OK(xuiCodeFoldStateSetRanges(folds, &fold, 1));
+	OK(xuiLayout(context));
+	OK(xuiSetFocusWidget(context, editor));
+
+	range* whole = query(editor, XUI_INTERNAL_TEXT_DOCUMENT, 0, 0, 0);
+	text(whole, initial);
+	range* secret = find(whole, "secret");
+	CHECK(rects(secret, box, 12) == 0);
+	CHECK(secret->ops->scrollIntoView(secret, 1) == XUI_ERROR_UNSUPPORTED);
+	range* visible = query(editor, XUI_INTERNAL_TEXT_VISIBLE, 0, 0, 0);
+	uint64_t header_end = bounds(visible, 0, sizeof("header e\xcc\x81\n") - 1);
+	visible->ops->release(visible);
+	visible = query(editor, XUI_INTERNAL_TEXT_VISIBLE_NEXT, header_end, 0, 0);
+	uint64_t a, b, bytes;
+	OK(visible->ops->getOffsets(visible, &a, &b, &bytes));
+	CHECK(a == (uint64_t)(strstr(initial, "visible") - initial) && b > a);
+	visible->ops->release(visible);
+
+	range* marker = find(whole, "marker");
+	uint64_t start = (uint64_t)(strstr(initial, "marker") - initial);
+	CHECK(rects(marker, box, 12) == 1 && box[0].fX + box[0].fW <= 199.0f);
+	range* point = query(editor, XUI_INTERNAL_TEXT_POINT, 0, box[0].fX + 1, box[0].fY + 2);
+	bounds(point, start, start);
+	point->ops->release(point);
+	OK(xuiEditSetSelection(editor, (int)(start + 6), (int)start));
+	range* selection = query(editor, XUI_INTERNAL_TEXT_SELECTION, 0, 0, 0);
+	text(selection, "marker");
+	selection->ops->release(selection);
+	range* caret = query(editor, XUI_INTERNAL_TEXT_CARET, 0, 0, 0);
+	bounds(caret, start, start);
+	caret->ops->release(caret);
+	range* final = find(whole, "final row");
+	CHECK(rects(final, box, 12) == 0);
+	OK(final->ops->scrollIntoView(final, 0));
+	CHECK(rects(final, box, 12) == 1 && box[0].fY + box[0].fH <= 85);
+	xui_code_selection_t model_selection = {0};
+	OK(xuiCodeSelectionGetState(xuiCodeEditGetSelection(editor), &model_selection));
+	CHECK(model_selection.iAnchorOffset == (int)(start + 6) && model_selection.iCaretOffset == (int)start);
+	OK(xuiCodeEditSetScroll(editor, 10000, 0));
+	CHECK(rects(marker, box, 12) == 0);
+	visible = query(editor, XUI_INTERNAL_TEXT_VISIBLE, 0, 0, 0);
+	OK(visible->ops->getOffsets(visible, &a, &b, &bytes));
+	CHECK(a > start + 6 && b > a);
+	visible->ops->release(visible);
+	OK(xuiCodeEditSetWordWrap(editor, 1));
+	OK(xuiCodeEditSetScroll(editor, 0, 20));
+	range* wrapped = find(whole, WRAP_TEXT WRAP_TEXT);
+	uint64_t n = rects(wrapped, box, 12);
+	CHECK(n >= 2 && n <= 12);
+	for ( uint64_t i = 0; i < n; ++i )
+		CHECK(box[i].fX >= 23 && box[i].fX + box[i].fW <= 199 && box[i].fY + box[i].fH <= 85);
+	wrapped->ops->release(wrapped);
+
+	OK(xuiCodeDocumentInsert(document, 0, "?"));
+	bounds(marker, start + 1, start + 7);
+	OK(xuiCodeDocumentUndo(document));
+	bounds(marker, start, start + 6);
+	OK(xuiCodeDocumentRedo(document));
+	bounds(marker, start + 1, start + 7);
+	OK(xuiCodeDocumentSetText(document, assigned));
+	start = (uint64_t)(strstr(assigned, "marker") - assigned);
+	bounds(marker, start, start + 6);
+	text(whole, assigned);
+	xui_code_document_batch_item_t item = {document, xuiCodeDocumentGetChangeVersion(document),
+		{assigned, sizeof(assigned) - 1}, {batched, sizeof(batched) - 1}};
+	xui_code_document_batch batch = NULL;
+	bool committed = false;
+	OK(xuiCodeDocumentBatchPrepare(&item, 1, 0, &batch));
+	OK(xuiCodeDocumentBatchCommit(batch, &committed));
+	CHECK(committed);
+	OK(xuiCodeDocumentBatchDestroy(batch));
+	bounds(marker, start + 6, start + 12);
+	text(marker, "marker");
+	text(whole, batched);
+	OK(xuiCodeEditSetReadonly(editor, 1));
+	OK(marker->ops->select(marker));
+	CHECK(xuiWidgetSetAccessibleTextValue(editor, 1, "no") == XUI_ERROR_UNSUPPORTED);
+	OK(xuiCodeEditSetReadonly(editor, 0));
+	OK(xuiInputImeCompositionEx(context, &(xui_ime_composition_t){.iSize = sizeof(xui_ime_composition_t),
+		.bActive = 1, .sText = "draft", .iTextSize = 5, .iCursor = 5}));
+	OK(xuiDispatchPendingEvents(context));
+	text(whole, batched);
+	CHECK(rects(marker, box, 12) == 0);
+	CHECK(marker->ops->select(marker) == XUI_ERROR_UNSUPPORTED);
+	(void)xuiDestroy(context);
+	CHECK(marker->ops->getOffsets(marker, &a, &b, &bytes) == XUI_ERROR_INVALID_STATE);
+	marker->ops->release(marker);
+	whole->ops->release(whole);
+	secret->ops->release(secret);
+	final->ops->release(final);
+	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	printf("CodeEdit accessible text: %d checks passed\n", checks);
+	return 0;
+}

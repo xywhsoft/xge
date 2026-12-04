@@ -49,4 +49,8 @@ gcc %FLAGS% %INC% -o %COPY_SCROLL% tests\xui\xui_code_edit_copy_scroll_test.c te
 set SELECTION_REENTRY=%OUT_DIR%\xui_code_edit_selection_reentry_test.exe
 gcc %FLAGS% %INC% -o %SELECTION_REENTRY% tests\xui\xui_code_edit_selection_reentry_test.c tests\xui\xui_test_proxy.c %LIBS% || exit /b 1
 %SELECTION_REENTRY% || exit /b 1
+
+set ACCESSIBLE_TEXT=%OUT_DIR%\xui_code_edit_accessible_text_test.exe
+gcc %FLAGS% %INC% -o %ACCESSIBLE_TEXT% tests\xui\xui_code_edit_accessible_text_test.c tests\xui\xui_test_proxy.c %LIBS% || exit /b 1
+%ACCESSIBLE_TEXT% || exit /b 1
 endlocal

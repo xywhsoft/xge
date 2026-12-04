@@ -4,6 +4,8 @@
 #include "xui_callback_hold_internal.h"
 #include "xui_widget_callback_snapshot_internal.h"
 #include "xui_code_document_internal.h"
+#include "xui_accessibility_text_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_code_diagnostics_internal.h"
 #include "xui_code_margin_internal.h"
 #include "xui_pointer_press_internal.h"
@@ -115,6 +117,7 @@ typedef struct xui_code_edit_data_t {
 	xui_context pContext;
 	xui_widget pOwner;
 	xui_code_document pDocument;
+	xui_live_text_owner* pAccessibleText;
 	xui_code_selection_model pSelection;
 	xui_code_theme pTheme;
 	xui_code_fold_state pFoldState;
@@ -2593,7 +2596,7 @@ static void __xuiCodeEditPublishSelection(xui_widget pWidget, xui_code_edit_data
 		pSelection->iCaretOffset, 0, 0, 1);
 }
 
-static int __xuiCodeEditAdapterSetSelection(xui_widget pWidget, int iStart, int iEnd)
+static int __xuiCodeEditSetSelection(xui_widget pWidget, int iStart, int iEnd, bool trailing)
 {
 	xui_code_edit_data_t* pData = __xuiCodeEditGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -2605,14 +2608,22 @@ static int __xuiCodeEditAdapterSetSelection(xui_widget pWidget, int iStart, int 
 	if ( iRet == XUI_OK ) {
 		xui_code_selection_t selection = {0};
 		pData->tWrapNavigation.bActive = 0;
-		if ( xuiCodeSelectionGetState(pData->pSelection, &selection) == XUI_OK )
+		if ( xuiCodeSelectionGetState(pData->pSelection, &selection) == XUI_OK ) {
+			if ( trailing && selection.iAnchorOffset == iStart && selection.iCaretOffset == iEnd )
+				__xuiCodeEditRememberWrapCaret(pData, &selection, 1, -1.0f);
 			__xuiCodeEditPublishSelection(pWidget, pData, &selection);
+		}
 		if ( __xuiCodeEditAlive(pContext, pWidget, pData) )
 			(void)xuiCodeEditEnsureCaretVisible(pWidget);
 		if ( __xuiCodeEditAlive(pContext, pWidget, pData) )
 			(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
 	return xuiInternalCallScopeEndRestored(&scope, iRet, xrtTakeError());
+}
+
+static int __xuiCodeEditAdapterSetSelection(xui_widget pWidget, int iStart, int iEnd)
+{
+	return __xuiCodeEditSetSelection(pWidget, iStart, iEnd, false);
 }
 
 static int __xuiCodeEditAdapterGetSelection(xui_widget pWidget, int* pStart, int* pEnd)
@@ -2701,8 +2712,10 @@ static void __xuiCodeEditDestroyOwned(xui_widget pWidget,xui_code_edit_data_t* p
 	}
 	xuiInternalCodeBracketDestroy(&pData->tBracketMatch);
 	if ( pData->pDocument != NULL ) {
+		xuiInternalCodeDocumentSetRebase(pData->pDocument, pWidget, NULL, NULL);
 		(void)xuiInternalCodeDocumentSetEditObserver(pData->pDocument, NULL, NULL);
 	}
+	xuiInternalLiveTextRevoke(&pData->pAccessibleText);
 	if ( pData->pCompletionPopup != NULL ) {
 		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pCompletionPopup);
 		pData->pCompletionPopup = NULL;
@@ -8051,6 +8064,8 @@ static bool __xuiCodeEditTraceOwnership(xui_widget widget,const void* raw,xrtown
     }
     return true;
 }
+#include "xui_code_edit_accessible.inl"
+
 XUI_API xui_widget_type xuiCodeEditGetType(xui_context pContext)
 {
 	xui_widget_type_desc_t tDesc;
@@ -8080,6 +8095,7 @@ XUI_API xui_widget_type xuiCodeEditGetType(xui_context pContext)
 	iRet = xuiWidgetRegisterType(pContext, &pType, &tDesc);
 	if ( iRet != XUI_OK ) return NULL;
 	__xuiCodeEditRegisterStyleProperties(pContext, pType);
+	pType->pAccessibleAdapter = &g_xuiCodeEditAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_code_edit_data_t,pFont)};
     pType->onTraceOwnership=__xuiCodeEditTraceOwnership;pType->onDestroyReady=__xuiCodeEditDestroyReady;pType->onDestroyPrepare=__xuiCodeEditDestroyPrepare;
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
@@ -10986,23 +11002,31 @@ XUI_API int xuiCodeEditSetReadonly(xui_widget pWidget, int bReadonly)
 {
 	xui_code_edit_data_t* pData = __xuiCodeEditGetData(pWidget);
 	xui_context pContext;
+	xui_call_scope_t scope = {0};
 	int bNewReadonly;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	bNewReadonly = bReadonly ? 1 : 0;
 	if ( pData->bReadonly == bNewReadonly ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
+	iRet = xuiCallScopeBegin(pContext, &scope);
+	if ( iRet != XUI_OK ) return iRet;
 	if ( bNewReadonly ) {
 		iRet = __xuiCodeEditCancelPointer(pWidget, pData);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_OK;
+		if ( iRet != XUI_OK || !__xuiCodeEditAlive(pContext, pWidget, pData) ||
+		     pData->bReadonly == bNewReadonly ) goto done;
 		__xuiCodeEditImeReset(pData);
 	}
+#if defined(_WIN32)
+	xuiInternalNativeAccessibilityTrackValueReadonly(pWidget, pData->bReadonly != 0);
+#endif
 	pData->bReadonly = bNewReadonly;
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	iRet = xuiWidgetSetImeMode(pWidget, bNewReadonly ? XUI_IME_DISABLED : XUI_IME_ENABLED);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_OK;
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_STYLE | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK && __xuiCodeEditAlive(pContext, pWidget, pData) )
+		iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_STYLE | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+done:
+	return xuiInternalCallScopeEndRestored(&scope, iRet, xrtTakeError());
 }
 
 XUI_API int xuiCodeEditIsReadonly(xui_widget pWidget)

@@ -40,6 +40,8 @@ struct xui_code_document_t {
     bool bWriting,bDestroyPending,bDestroying;
     xui_lifetime_link_t* pLifetimeLinks;
     xui_widget pInternalOwner;
+    xui_internal_code_document_rebase_proc onRebase;
+    void* pRebaseUser;
     xui_context pObserverContext;
     xui_lifetime_link_t tObserverContextLink;
     xui_internal_code_document_prepare_proc onPrepareEdit;
@@ -443,6 +445,11 @@ static int __xuiCodeDocumentSetOwnedText(xui_code_document pDocument, char* sTex
 	}
 
 	/* All fallible work is complete. Install text and its derived line index together. */
+	if ( pDocument->onRebase ) {
+		(void)__xuiCodeDocumentMoveGap(pDocument, pDocument->iLength);
+		pDocument->onRebase(pDocument->pRebaseUser, pDocument->sBuffer,
+			pDocument->iLength, 0, pDocument->iLength, sNewBuffer, iLength);
+	}
 	sOldBuffer = pDocument->sBuffer;
 	pDocument->sBuffer = sNewBuffer;
 	pDocument->iLength = iLength;
@@ -733,6 +740,12 @@ static int __xuiCodeDocumentReplaceRaw(xui_code_document pDocument,
 	bInsertedLineBreak = (iInsertedLineBreaks > 0);
 	iRet = __xuiCodeDocumentMoveGap(pDocument, iStart);
 	if ( iRet != XUI_OK ) return iRet;
+	if ( pDocument->onRebase ) {
+		/* Deleted bytes follow the gap. The range engine reads only the replaced span. */
+		pDocument->onRebase(pDocument->pRebaseUser,
+			pDocument->sBuffer + (pDocument->iGapEnd - iStart), iOldLength,
+			iStart, iDeletedLength, sText, iTextLength);
+	}
 	pDocument->iGapEnd += iDeletedLength;
 	if ( iTextLength > 0 ) {
 		memcpy(pDocument->sBuffer + pDocument->iGapStart, sText, (size_t)iTextLength);
@@ -1151,6 +1164,14 @@ int xuiInternalCodeDocumentClaimOwner(xui_code_document document,xui_widget owne
 }
 int xuiInternalCodeDocumentDestroyOwned(xui_widget owner,xui_code_document document)
 {bool consumed=false;return __xuiCodeDocumentDestroyOwnerChecked(document,document && document->pInternalOwner ? owner:NULL,&consumed);}
+
+void xuiInternalCodeDocumentSetRebase(xui_code_document document, xui_widget widget,
+    xui_internal_code_document_rebase_proc rebase, void* user)
+{
+    if ( !document || !widget || document->pInternalOwner != widget ) return;
+    document->onRebase = rebase;
+    document->pRebaseUser = user;
+}
 XUI_API int xuiCodeDocumentDestroyChecked(xui_code_document document)
 {bool consumed=false;return xuiCodeDocumentDestroyOwnerChecked(document,&consumed);}
 XUI_API void xuiCodeDocumentDestroy(xui_code_document document)
@@ -2251,6 +2272,11 @@ XUI_API int xuiCodeDocumentBatchCommitChecked(xui_code_document_batch batch,
         for(size_t i=0;i<batch->count;++i){
             xui_document_batch_row_t* row=batch->rows+i;xui_code_document d=row->document;
             if(!row->changed)continue;
+            if(d->onRebase){
+                const xui_code_edit_action_t* action=row->group.pActions;
+                d->onRebase(d->pRebaseUser,action->sDeleted,row->beforeLength,
+                    0,row->beforeLength,action->sInserted,row->afterLength);
+            }
             if(row->undoCount)memcpy(row->undo,d->pUndo,(size_t)row->undoCount*sizeof(*row->undo));
             row->group.iBeforeState=d->iState;row->group.iAfterState=d->iNextState+1;
             row->undo[row->undoCount]=row->group;memset(&row->group,0,sizeof(row->group));

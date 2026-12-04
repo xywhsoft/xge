@@ -8,6 +8,11 @@ int xuiInternalCodeDocumentSetEditObserverChecked(xui_code_document,xui_context,
     xui_internal_code_document_prepare_proc,xui_internal_code_document_edit_proc,void*);
 int xuiInternalCodeDocumentClaimOwner(xui_code_document,xui_widget);
 int xuiInternalCodeDocumentDestroyOwned(xui_widget,xui_code_document);
+/* Non-failing internal observer, called once per committed replacement before
+ * its contiguous old bytes are overwritten. Never calls user code. */
+typedef void (*xui_internal_code_document_rebase_proc)(void*, const char*, int, int, int, const char*, int);
+void xuiInternalCodeDocumentSetRebase(xui_code_document, xui_widget,
+    xui_internal_code_document_rebase_proc, void*);
 /* The caller pins the document while validating output from a callback. */
 int xuiInternalCodeDocumentCheckVersions(xui_code_document,uint32_t version,uint32_t changeVersion);
 /* Counted internal edit over exact UTF-8 byte boundaries (not grapheme-clamped).

@@ -21,7 +21,7 @@ enum { AUDIT_READONLY = WM_APP + 1, AUDIT_READONLY_ROUND_TRIP, AUDIT_PASSWORD,
 	AUDIT_CLIP, AUDIT_DESTROY_FIELD, AUDIT_TICK, AUDIT_SCROLL_FOCUS, AUDIT_SCROLL_PAINT,
 	AUDIT_SCROLL_SELECTION, AUDIT_RANGE_ASSIGN, AUDIT_RANGE_INSERT, AUDIT_RANGE_DELETE,
 	AUDIT_RANGE_HISTORY, AUDIT_RANGE_DRAG, AUDIT_RANGE_GRAPHEME, AUDIT_MULTILINE_READONLY,
-	AUDIT_DESTROY_MULTILINE };
+	AUDIT_DESTROY_MULTILINE, AUDIT_CODE_DOCUMENT_INSERT };
 enum { EVENT_READONLY, EVENT_PASSWORD, EVENT_VALUE, EVENT_TEXT_AVAILABLE, EVENT_COUNT };
 enum { SCROLL_VIEWPORT_WIDTH = 300, SCROLL_VIEWPORT_HEIGHT = 160 };
 
@@ -35,7 +35,13 @@ static xui_widget multiline;
 static xui_surface target;
 static const char long_text[] = "Head-marker "
 	"0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 Tail-marker";
-static int checks, failures, require_password_events, require_text_pattern;
+static int checks, failures, require_password_events, require_text_pattern, audit_code_edit;
+
+static int multiline_readonly(int readonly)
+{
+	return audit_code_edit ? xuiCodeEditSetReadonly(multiline, readonly) :
+		xuiTextEditSetReadonly(multiline, readonly);
+}
 
 typedef struct {
 	LONG count, boolean, bad_payload;
@@ -68,11 +74,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		if (lp) {
 			xui_call_scope_t scope = {0};
 			OK(xuiCallScopeBegin(context, &scope));
-			OK(xuiTextEditSetReadonly(multiline, wp == 0));
-			OK(xuiTextEditSetReadonly(multiline, wp != 0));
+			OK(multiline_readonly(wp == 0));
+			OK(multiline_readonly(wp != 0));
 			OK(xuiCallScopeEnd(&scope));
 		} else {
-			OK(xuiTextEditSetReadonly(multiline, wp != 0));
+			OK(multiline_readonly(wp != 0));
 		}
 		OK(xuiUpdate(context, 0));
 		return 0;
@@ -80,6 +86,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	case AUDIT_DESTROY_MULTILINE:
 		xuiWidgetDestroy(multiline);
 		multiline = NULL;
+		OK(xuiUpdate(context, 0));
+		return 0;
+	case AUDIT_CODE_DOCUMENT_INSERT:
+		REQUIRE(audit_code_edit);
+		OK(xuiCodeDocumentInsert(xuiCodeEditGetDocument(multiline), 0, "?"));
 		OK(xuiUpdate(context, 0));
 		return 0;
 	case AUDIT_PASSWORD:
@@ -856,6 +867,12 @@ static void check_multiline_text(HWND window, IUIAutomation* client, IUIAutomati
 	check_range_text(match, L"new");
 	check_range_text(document, L"!new\nvalue");
 	CHECK(wait_text_count(&text_probe.text, changed + 1, 1200) == changed + 1);
+	if (audit_code_edit) {
+		SendMessageW(window, AUDIT_CODE_DOCUMENT_INSERT, 0, 0);
+		check_range_text(document, L"?!new\nvalue");
+		check_range_text(match, L"new");
+		CHECK(wait_text_count(&text_probe.text, changed + 2, 1200) == changed + 2);
+	}
 	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Text_TextChangedEventId, edit, &text_probe.iface));
 	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Text_TextSelectionChangedEventId, edit, &text_probe.iface));
 	SendMessageW(window, AUDIT_DESTROY_MULTILINE, 0, 0);
@@ -888,6 +905,12 @@ static DWORD WINAPI client_thread(void* arg)
 	REQUIRE(host);
 	check_multiline_readonly(window, client, host);
 	check_multiline_text(window, client, host);
+	if (audit_code_edit) {
+		IUIAutomationElement_Release(host);
+		IUIAutomation_Release(client);
+		CoUninitialize();
+		return 0;
+	}
 	edit = find_input(client, host, L"Audit input");
 	password = find_input(client, host, L"Audit password");
 	IUIAutomationElement* long_edit = find_input(client, host, L"Audit long input");
@@ -1042,6 +1065,7 @@ int main(int argc, char** argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--require-password-events")) require_password_events = 1;
 		else if (!strcmp(argv[i], "--require-text-pattern")) require_text_pattern = 1;
+		else if (!strcmp(argv[i], "--code-edit")) audit_code_edit = 1;
 		else REQUIRE(0);
 	}
 	swprintf(desktop_name, sizeof(desktop_name) / sizeof(desktop_name[0]), L"XUI-Input-UIA-%lu", GetCurrentProcessId());
@@ -1073,7 +1097,10 @@ int main(int argc, char** argv)
 	(void)add_field(root, "Audit password", "private initial", 1, 56);
 	long_field = add_field(root, "Audit long input", long_text, 0, 104);
 	xui_text_edit_desc_t multiline_desc = {.iSize = sizeof(multiline_desc), .sText = "first\nsecond \xe4\xba\x8c"};
-	OK(xuiTextEditCreate(context, &multiline, &multiline_desc));
+	if (audit_code_edit) {
+		xui_code_edit_desc_t code = {.iSize = sizeof(code), .sText = multiline_desc.sText};
+		OK(xuiCodeEditCreate(context, &multiline, &code));
+	} else OK(xuiTextEditCreate(context, &multiline, &multiline_desc));
 	OK(xuiWidgetAddChild(root, multiline));
 	OK(xuiWidgetSetRect(multiline, (xui_rect_t){220, 8, 72, 90}));
 	OK(xuiWidgetSetAccessibleName(multiline, "Audit multiline edit"));
@@ -1099,6 +1126,6 @@ int main(int argc, char** argv)
 	CoUninitialize();
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
-	printf("Input UIA: %d checks, %d failures\n", checks, failures);
+	printf("%s UIA: %d checks, %d failures\n", audit_code_edit ? "CodeEdit" : "Input", checks, failures);
 	return failures != 0;
 }
