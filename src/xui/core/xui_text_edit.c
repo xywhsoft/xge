@@ -3108,7 +3108,11 @@ static int __xuiTextEditRangeRect(xui_widget pWidget, xui_text_edit_data_t* pDat
 	pLine = &pData->pLines[iLine];
 	iSelStart = (iStart > pLine->iStart) ? iStart : pLine->iStart;
 	iSelEnd = (iEnd < pLine->iEnd) ? iEnd : pLine->iEnd;
-	if ( (iSelEnd <= iSelStart) && !((iStart <= pLine->iEnd) && (iEnd > pLine->iEnd)) ) {
+	/* Only a hard break owns a line-end selection marker. A soft wrap
+	 * must not turn blank space into a selection or a drag target. */
+	if ( iSelEnd <= iSelStart &&
+	     (iStart > pLine->iEnd || iEnd <= pLine->iEnd || iLine + 1 >= pData->iLineCount ||
+	      !__xuiTextEditLineStartsPhysicalLine(pData, iLine + 1)) ) {
 		return 0;
 	}
 	tPrefix0 = __xuiTextEditMeasureRange(pWidget, pData, pFont, pLine->iStart, iSelStart);

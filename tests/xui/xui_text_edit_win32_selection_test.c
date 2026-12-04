@@ -1,5 +1,6 @@
 #include "xge.h"
 #include "xui.h"
+#include "xui_accessibility_text_internal.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -95,6 +96,58 @@ static int same(selection a, selection b)
 static int reset(const fixture* f, float scroll)
 {
 	return OK(xuiTextEditSetSelection(f->edit, 0, 0)) && OK(xuiTextEditSetScroll(f->edit, 0, scroll)) && pump(f);
+}
+
+static void wrap_selection(const fixture* f, const char* mode)
+{
+	static const char body[] = "first elephant end\r\nCR\nLF";
+	const xui_rect_t wide = {23, 19, 240, 125}, narrow = {23, 19, 96, 125};
+	const xui_internal_accessible_text_request request = {XUI_INTERNAL_TEXT_DOCUMENT, 0, 0, 0};
+	xui_internal_accessible_text_range *whole = NULL, *word = NULL, *lf = NULL, *crlf = NULL;
+	xui_rect_t boxes[4];
+	uint64_t count, a, b, bytes;
+	REQUIRE(OK(xuiTextEditSetLineNumbers(f->edit, 0, 0)) && OK(xuiTextEditSetWordWrap(f->edit, 1)) &&
+		OK(xuiTextEditSetText(f->edit, body)) && OK(xuiWidgetSetRect(f->edit, wide)) &&
+		OK(xuiLayout(f->context)) && reset(f, 0) && xuiTextEditGetLineCount(f->edit) == 3);
+	REQUIRE(OK(xuiInternalAccessibilityCreateTextRange(f->edit, 1, &request, &whole)) && whole &&
+		OK(whole->ops->findText(whole, " elephant", 9, 0, 0, &word)) && word &&
+		OK(whole->ops->findText(whole, "\r\n", 2, 0, 0, &crlf)) && crlf &&
+		OK(whole->ops->findText(whole, "\n", 1, 1, 0, &lf)) && lf);
+	REQUIRE(OK(word->ops->getRects(word, boxes, 4, &count)) && count == 1);
+	const float unwrapped_y = boxes[0].fY;
+
+	REQUIRE(OK(xuiWidgetSetRect(f->edit, narrow)) && OK(xuiLayout(f->context)) &&
+		xuiTextEditGetLineCount(f->edit) > 3 && OK(word->ops->getOffsets(word, &a, &b, &bytes)));
+	CHECK(a == 5 && b == 14 && bytes == sizeof(body) - 1, "retained range keeps its bytes through reflow");
+	REQUIRE(OK(word->ops->getRects(word, boxes, 4, &count)));
+	CHECK(count == 1 && boxes[0].fY > unwrapped_y, "retained range has no rectangle on the preceding soft row");
+
+	REQUIRE(OK(crlf->ops->getRects(crlf, boxes, 4, &count)));
+	CHECK(count == 1 && boxes[0].fW == 4 && boxes[0].fY > unwrapped_y, "CRLF keeps its line-end rectangle");
+	const float crlf_y = boxes[0].fY;
+	REQUIRE(OK(lf->ops->getRects(lf, boxes, 4, &count)));
+	CHECK(count == 1 && boxes[0].fW == 4 && boxes[0].fY > crlf_y, "LF keeps its line-end rectangle");
+
+	REQUIRE(OK(xuiWidgetSetRect(f->edit, wide)) && OK(xuiLayout(f->context)) &&
+		OK(word->ops->getRects(word, boxes, 4, &count)));
+	CHECK(count == 1 && boxes[0].fY == unwrapped_y, "same range returns to one row after widening");
+
+	REQUIRE(OK(xuiWidgetSetRect(f->edit, narrow)) && OK(xuiLayout(f->context)) &&
+		OK(xuiTextEditSetSelection(f->edit, 5, 5)));
+	const xui_rect_t world = xuiWidgetGetWorldRect(f->edit);
+	const xui_rect_t edge = xuiTextEditGetCursorRect(f->edit);
+	const int blank = world.fX + edge.fX + 1, y = world.fY + edge.fY + edge.fH / 2;
+	const int left = world.fX + xuiTextEditGetTextRect(f->edit).fX;
+	REQUIRE(blank - left > 6 && OK(word->ops->select(word)) && bounds(f, 5, 14) &&
+		begin(f, blank, y) && mouse(f, WM_MOUSEMOVE, left, y) && end(f, left, y));
+	CHECK(!strcmp(xuiTextEditGetText(f->edit), body) && bounds(f, 0, 5),
+		"drag from blank space after a soft row selects text without moving the old selection");
+
+cleanup:
+	if (lf) lf->ops->release(lf);
+	if (crlf) crlf->ops->release(crlf);
+	if (word) word->ops->release(word);
+	if (whole) whole->ops->release(whole);
 }
 
 static void run(int native, const char* font_path)
@@ -209,6 +262,7 @@ static void run(int native, const char* font_path)
 		CHECK(!xuiGetPointerCapture(f.context) && bounds(&f, 0, 3 * LINE_BYTES),
 			"down and up queued together still use the release location and clear capture");
 	}
+	wrap_selection(&f, mode);
 
 cleanup:
 	if (native && (GetCapture() == f.host || GetCapture() == other)) (void)ReleaseCapture();
