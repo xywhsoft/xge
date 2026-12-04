@@ -114,11 +114,71 @@ static bool undo_under_budget(xui_flow_graph graph, const char* edge_id)
 	return false;
 }
 
+typedef struct {
+	fixture* original;
+	xui_workflow replacement;
+	unsigned order;
+	bool armed, installed, final_state;
+} publish_fixture;
+
+static void observe_publish(xui_context ctx, xui_widget widget, const xui_accessibility_event_t* event, void* user)
+{
+	publish_fixture* p = user;
+	fixture* f = p->original;
+	if (widget != f->canvas) return;
+	const unsigned kind = event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED ? 1 :
+		event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED ? 2 :
+		event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED ? 3 : 0;
+	if (!kind) return;
+	p->order = p->order * 10 + kind;
+	if (kind == 1 && p->armed) {
+		p->armed = false;
+		p->installed = item_node(widget, "trigger").iId &&
+			OK(xuiWorkflowWidgetSetWorkflow(f->workflow, p->replacement, 0)) &&
+			xuiWorkflowWidgetGetWorkflow(f->workflow) == p->replacement &&
+			xuiFlowGraphWidgetGetGraph(widget) == xuiWorkflowGetGraph(p->replacement) &&
+			!item_node(widget, "trigger").iId && OK(xuiUpdate(ctx, 0));
+		return;
+	}
+	const xui_accessible_node_t node = item_node(widget, "replacement");
+	const uint32_t state = XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED;
+	p->final_state = p->final_state && xuiGetFocusWidget(ctx) == widget && node.iId && (node.iState & state) == state;
+}
+
+static xui_workflow publish_reentry(xui_context ctx, fixture* f)
+{
+	publish_fixture p = {.original = f, .armed = true, .final_state = true};
+	xui_flow_node_desc_t node = {.iSize = sizeof(node), .sId = "replacement", .sTitle = "replacement",
+		.sType = "task", .fX = 20, .fY = 30, .fW = 80, .fH = 60};
+	REQUIRE(OK(xuiWorkflowCreate(&p.replacement)));
+	xui_flow_graph replacement = xuiWorkflowGetGraph(p.replacement);
+	REQUIRE(OK(xuiFlowGraphAddNode(replacement, &node, NULL)) &&
+		OK(xuiFlowGraphSelectNode(replacement, node.sId, 1)) &&
+		OK(xuiFlowGraphSelectNode(f->graph, "b", 1)) && OK(xuiUpdate(ctx, 0)));
+	REQUIRE(OK(xuiSetAccessibilityEventCallback(ctx, observe_publish, &p)));
+	node.sId = node.sTitle = "trigger";
+	REQUIRE(OK(xuiFlowGraphAddNode(f->graph, &node, NULL)) && OK(xuiUpdate(ctx, 0)));
+	printf("Publish reentry: first update order=%u\n", p.order);
+	CHECK(p.installed && !p.armed, "tree callback can immediately replace and query the Workflow model");
+	CHECK(p.order == 1, "reentrant replacement does not mix its selection and focus into the prior tree publication");
+	p.order = 0;
+	REQUIRE(OK(xuiUpdate(ctx, 0)));
+	printf("Publish reentry: second update order=%u\n", p.order);
+	CHECK(p.order == 123 && p.final_state, "replacement publishes tree, selection and focus once at the next update");
+	p.order = 0;
+	CHECK(OK(xuiUpdate(ctx, 0)) && !p.order, "warm update does not repeat replacement notifications");
+
+done:
+	CHECK(OK(xuiSetAccessibilityEventCallback(ctx, NULL, NULL)), "clear publish observer");
+	return p.replacement;
+}
+
 int main(void)
 {
 	fixture f = {0};
 	xui_context ctx = NULL;
 	xui_widget root = NULL, sibling = NULL;
+	xui_workflow replacement = NULL;
 	xui_test_proxy_state_t proxy;
 	xuiTestProxyInit(&proxy);
 	REQUIRE(OK(xuiCreate(&ctx)) && OK(xuiSetProxy(ctx, &proxy.tProxy)) && OK(xuiInputViewport(ctx, 350, 200)));
@@ -193,9 +253,11 @@ int main(void)
 		xuiFlowGraphFindNode(f.graph, "b") >= 0 && !xuiFlowGraphIsNodeSelected(f.graph, "b") &&
 		xuiFlowGraphFindEdge(f.graph, edge_id) >= 0 && !xuiFlowGraphIsEdgeSelected(f.graph, edge_id),
 		"ordinary RemoveNode Undo still restores the node and incident edge unselected");
+	replacement = publish_reentry(ctx, &f);
 
 done:
 	if (ctx) CHECK(OK(xuiDestroyChecked(ctx)), "destroy context");
+	if (replacement) CHECK(OK(xuiWorkflowDestroyChecked(replacement)), "destroy replacement Workflow");
 	if (f.model) CHECK(OK(xuiWorkflowDestroyChecked(f.model)), "destroy Workflow");
 	printf("Workflow keyboard history: %u/%u checks passed\n", checks - failures, checks);
 	return failures ? 1 : 0;

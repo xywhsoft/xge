@@ -20,12 +20,13 @@
 enum { STEP = WM_APP + 1, WIDTH = 480, HEIGHT = 320 };
 enum { FOCUS_SIBLING, FOCUS_GRAPH, PICK_B, REPLACE_B_WITH_C, REPLACE_OTHER, REPEAT, REMOVE_C, RECREATE_A, REMOVE_A,
 	REBIND_SELECTED, REBIND_SAME_KEYS, REBIND_EMPTY, REBIND_EMPTY_AGAIN, REMOVE_UNDO_A, REDO_A, UNDO_A,
-	KEY_DELETE, KEY_UNDO, KEY_REDO, PICK_B_THEN_A, FLUSH, READ_COUNTS, READ_TREE_COUNT };
+	KEY_DELETE, KEY_UNDO, KEY_REDO, PICK_B_THEN_A, FLUSH, READ_COUNTS, READ_TREE_COUNT, REBIND_FROM_TREE };
 static xui_context context;
 static xui_widget workflow, canvas, sibling;
 static xui_workflow models[5];
 static xui_flow_graph graph;
 static unsigned queued_focus, queued_selection, queued_tree;
+static BOOL rebind_on_tree;
 
 static void add_node(xui_flow_graph model, const char* id, const char* name, float x)
 {
@@ -40,7 +41,15 @@ static void observe(xui_context ctx, xui_widget widget, const xui_accessibility_
 	(void)data;
 	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED) ++queued_focus;
 	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED) ++queued_selection;
-	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) ++queued_tree;
+	if (widget == canvas && event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED) {
+		++queued_tree;
+		if (rebind_on_tree) {
+			rebind_on_tree = FALSE;
+			OK(xuiWorkflowWidgetSetWorkflow(workflow, models[1], 0));
+			graph = xuiFlowGraphWidgetGetGraph(canvas);
+			REQUIRE(graph == xuiWorkflowGetGraph(models[1]));
+		}
+	}
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -94,6 +103,12 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		OK(xuiFlowGraphClearSelection(graph));
 		OK(xuiFlowGraphSelectNode(graph, "b", 1));
 		OK(xuiFlowGraphSelectNode(graph, "a", 1));
+		break;
+	case REBIND_FROM_TREE:
+		rebind_on_tree = TRUE;
+		add_node(graph, "trigger", "Unselected trigger", 290);
+		OK(xuiFlowGraphSetNodePosition(xuiWorkflowGetGraph(models[1]), "a", 21, 32));
+		REQUIRE(xuiFlowGraphGetRevision(graph) == xuiFlowGraphGetRevision(xuiWorkflowGetGraph(models[1])));
 		break;
 	case FLUSH: break;
 	case READ_TREE_COUNT: {
@@ -533,7 +548,27 @@ static void check_workflow_history(IUIAutomationElement* root, IUIAutomationCach
 	IUIAutomationElement_Release(selected_b);
 }
 
-static int run_client(HWND window, BOOL offscreen, BOOL history_only)
+static void check_publish_reentry(IUIAutomationElement* root, IUIAutomationCacheRequest* cache)
+{
+	IUIAutomationElement* b = find(root, L"Node B");
+	check(has_focus(b) && selected(b), "original B starts selected and focused");
+	HR(IUIAutomation_AddStructureChangedEventHandler(uia, root, TreeScope_Element, cache, &structure_sink));
+	(void)SendMessageW(provider, STEP, READ_TREE_COUNT, 0);
+	step(REBIND_FROM_TREE);
+	IUIAutomationElement* a = find(root, L"Node A");
+	RECT old_bounds;
+	check(has_focus(a) && selected(a) && IUIAutomationElement_get_CurrentBoundingRectangle(b, &old_bounds) ==
+		(HRESULT)UIA_E_ELEMENTNOTAVAILABLE, "reentrant binding is visible immediately and old B has retired");
+	history_event("first update: just the original tree notification", root, TRUE);
+	step(FLUSH);
+	keyboard_history_event("next update: one replacement tree, selection and XUI focus notification", root, a);
+	step(FLUSH);
+	history_event("warm update: no repeated reentrant publication", root, FALSE);
+	IUIAutomationElement_Release(a);
+	IUIAutomationElement_Release(b);
+}
+
+static int run_client(HWND window, BOOL offscreen, BOOL history_only, BOOL publish_only)
 {
 	provider = window;
 	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
@@ -549,27 +584,31 @@ static int run_client(HWND window, BOOL offscreen, BOOL history_only)
 	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
 	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_RuntimeIdPropertyId));
 	HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
-	if (history_only) {
+	if (history_only || publish_only) {
 		step(REBIND_EMPTY);
 		step(FOCUS_GRAPH);
 		step(PICK_B);
-		IUIAutomationElement* b = find(root, L"Node B");
-		check(has_focus(b) && selected(b), "B starts selected and focused before Undo");
-		IUIAutomationElement_Release(b);
+		if (history_only) {
+			IUIAutomationElement* b = find(root, L"Node B");
+			check(has_focus(b) && selected(b), "B starts selected and focused before Undo");
+			IUIAutomationElement_Release(b);
+		}
 		subscribe_selection(host, cache);
 		reset();
 	} else {
 		check_graph_events(host, root, cache, offscreen);
 	}
-	check_workflow_history(root, cache);
+	if (publish_only) check_publish_reentry(root, cache);
+	else check_workflow_history(root, cache);
 	HR(IUIAutomation_RemoveAllEventHandlers(uia));
 	IUIAutomationElement_Release(root);
 	IUIAutomationElement_Release(host);
 	IUIAutomationCacheRequest_Release(cache);
 	IUIAutomation_Release(uia);
 	CoUninitialize();
-	if (history_only) {
-		printf("Workflow cross-process UIA history: %u checks, %u failures\n", checks, failures);
+	if (history_only || publish_only) {
+		printf("Workflow cross-process UIA %s: %u checks, %u failures\n",
+			publish_only ? "publish reentry" : "history", checks, failures);
 		return failures ? 1 : 0;
 	}
 	printf("FlowGraph cross-process UIA: %u checks, %u failures; native focus callbacks %s\n",
@@ -592,14 +631,15 @@ int main(int argc, char** argv)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
 	BOOL client = argc >= 3 && !strcmp(argv[1], "--client");
-	BOOL in_popup = FALSE, offscreen = FALSE, history_only = FALSE;
+	BOOL in_popup = FALSE, offscreen = FALSE, history_only = FALSE, publish_only = FALSE;
 	for (int i = client ? 3 : 1; i < argc; ++i) {
 		if (!strcmp(argv[i], "--popup") && !in_popup && !client) in_popup = TRUE;
 		else if (!strcmp(argv[i], "--offscreen") && !offscreen) offscreen = TRUE;
-		else if (!strcmp(argv[i], "--history-only") && !history_only) history_only = TRUE;
+		else if (!strcmp(argv[i], "--history-only") && !history_only && !publish_only) history_only = TRUE;
+		else if (!strcmp(argv[i], "--publish-reentry-only") && !history_only && !publish_only) publish_only = TRUE;
 		else REQUIRE(0 && "unknown or repeated option");
 	}
-	if (client) return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), offscreen, history_only);
+	if (client) return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), offscreen, history_only, publish_only);
 	wchar_t name[64], exe[MAX_PATH], command[MAX_PATH + 100];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	HDESK desktop = NULL;
@@ -679,7 +719,7 @@ int main(int argc, char** argv)
 	REQUIRE(len && len < COUNT(exe));
 	REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu%ls%ls", exe,
 		(unsigned long long)(UINT_PTR)window, offscreen ? L" --offscreen" : L"",
-		history_only ? L" --history-only" : L"") > 0);
+		history_only ? L" --history-only" : publish_only ? L" --publish-reentry-only" : L"") > 0);
 	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = name};
 	PROCESS_INFORMATION child;
 	REQUIRE(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
