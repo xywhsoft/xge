@@ -3819,13 +3819,13 @@ static int __xuiTableViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	iRow = (iIndex - 1) / pData->iColumnCount;
 	iColumn = (iIndex - 1) % pData->iColumnCount;
 	if ( !pData->arrColumns[iColumn].bVisible ) return XUI_ERROR_UNSUPPORTED;
+	xui_table_view_navigation_t tNavigation = __xuiTableViewNavigationStart(pWidget, pData);
 	iRet = __xuiTableViewCellDisabled(pWidget, pData, iRow, iColumn);
 	if ( iRet < 0 ) return iRet;
 	if ( !__xuiTableViewWidgetAlive(pWidget, pData) ||
 	     __xuiTableViewAccessibleIndexFromId(pData, iNodeId) != iIndex ) return XUI_ERROR_NOT_FOUND;
-	if ( iRet ) return XUI_ERROR_INVALID_STATE;
+	if ( iRet || !__xuiTableViewNavigationCurrent(pWidget, pData, &tNavigation) ) return XUI_ERROR_INVALID_STATE;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) {
-		xui_table_view_navigation_t tNavigation = __xuiTableViewNavigationStart(pWidget, pData);
 		iRet = __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn, &tNavigation);
 		return iRet == XUI_EVENT_DISPATCH_STOP ? XUI_ERROR_INVALID_STATE : iRet;
 	}
@@ -3836,8 +3836,10 @@ static int __xuiTableViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiTableViewWidgetAlive(pWidget, pData) ||
 	     __xuiTableViewAccessibleIndexFromId(pData, iNodeId) != iIndex ) return XUI_ERROR_NOT_FOUND;
-	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget ) return XUI_ERROR_INVALID_STATE;
-	xui_table_view_navigation_t tNavigation = __xuiTableViewNavigationStart(pWidget, pData);
+	/* Only the widget focus is expected to change during the handoff. A callback
+	 * can replace the model or selection without retiring the positional ID. */
+	tNavigation.pFocus = pWidget;
+	if ( !__xuiTableViewNavigationCurrent(pWidget, pData, &tNavigation) ) return XUI_ERROR_INVALID_STATE;
 	iRet = __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn, &tNavigation);
 	if ( iRet != XUI_OK ) return iRet == XUI_EVENT_DISPATCH_STOP ? XUI_ERROR_INVALID_STATE : iRet;
 	iRet = __xuiTableViewSelectInternal(pWidget, pData, iRow,

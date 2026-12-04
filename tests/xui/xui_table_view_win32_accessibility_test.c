@@ -19,9 +19,11 @@
 enum { ROWS = 32, COLS = 3, FAR_ROW = 24, TARGET_COL = 1 };
 enum { MUTATE = WM_APP + 1, READ_STATE };
 enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT, REMOVE_TAIL, RESTORE_TAIL, TRY_OLD_ID,
-	REMEMBER_CELL, SET_ROW_COUNT, SET_ROW_STYLE };
-enum { ROW, COLUMN, CALLS, AT_ORIGIN };
-enum { FULL_AUDIT, COLUMN_IDENTITY, EXPLICIT_ROW_IDENTITY, VIRTUAL_ROW_IDENTITY, OWNED_ROW_IDENTITY };
+	REMEMBER_CELL, SET_ROW_COUNT, SET_ROW_STYLE, ARM_HANDOFF };
+enum { ROW, COLUMN, CALLS, AT_ORIGIN, HANDOFFS };
+enum { FULL_AUDIT, COLUMN_IDENTITY, EXPLICIT_ROW_IDENTITY, VIRTUAL_ROW_IDENTITY, OWNED_ROW_IDENTITY,
+	ACTION_REENTRY };
+enum { REBIND_ADAPTER = 1, HIDE_TARGET, MOVE_SELECTION };
 
 static xui_context context;
 static xui_widget parent, table;
@@ -31,8 +33,11 @@ static xui_table_view_column_t columns[COLS] = {
 	{.sTitle = "Tail", .fWidth = 85},
 };
 static char names[ROWS][COLS][24];
+static char replacement_names[ROWS][COLS][24];
 static int callbacks, callback_row, callback_column;
 static int audit_mode, virtual_rows = ROWS;
+static int handoff, handoffs;
+static xui_ime_set_enabled_proc proxy_set_ime;
 static uint64_t removed_id;
 
 static int row_count(xui_widget widget, void* user)
@@ -45,11 +50,29 @@ static int row_count(xui_widget widget, void* user)
 static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_t* cell, void* user)
 {
 	(void)widget;
-	(void)user;
 	CHECK(row >= 0 && row < ROWS && column >= 0 && column < COLS);
-	cell->sText = names[row][column];
+	cell->sText = user ? replacement_names[row][column] : names[row][column];
 	cell->bDisabled = row == 1 && column == 0;
 	return XUI_OK;
+}
+
+/* The input proxy runs synchronously after the widget focus changes. */
+static int set_ime(xui_proxy proxy, int enabled)
+{
+	if (handoff && xuiGetFocusWidget(context) == table) {
+		int action = handoff;
+		handoff = 0;
+		++handoffs;
+		if (action == REBIND_ADAPTER) {
+			OK(xuiTableViewSetAdapter(table, row_count, get_cell, replacement_names));
+		} else if (action == HIDE_TARGET) {
+			columns[TARGET_COL].bVisible = 0;
+			OK(xuiTableViewSetColumns(table, columns, COLS));
+		} else {
+			OK(xuiTableViewSetSelectedCell(table, 0, 2));
+		}
+	}
+	return proxy_set_ime(proxy, enabled);
 }
 
 static int get_owned_cell(xui_widget widget, int row, int column, xui_table_view_cell_output_t* cell, void* user)
@@ -86,6 +109,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case AT_ORIGIN:
 			OK(xuiTableViewGetOffset(table, &x, &y));
 			return x == 0.0f && y == 0.0f;
+		case HANDOFFS:
+			return handoffs;
 		}
 	}
 	if (message == MUTATE) {
@@ -131,6 +156,17 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			OK(xuiTableViewSetRows(table, &custom, 1));
 			return XUI_OK;
 		}
+		case ARM_HANDOFF:
+			CHECK(!handoff);
+			columns[TARGET_COL].bVisible = 1;
+			OK(xuiTableViewSetColumns(table, columns, COLS));
+			OK(xuiTableViewSetAdapter(table, row_count, get_cell, NULL));
+			OK(xuiTableViewSetSelectedCell(table, 0, 0));
+			OK(xuiTableViewSetOffset(table, 0, 0));
+			OK(xuiSetFocusWidget(context, NULL));
+			OK(xuiLayout(context));
+			handoff = (int)lp;
+			return XUI_OK;
 		case TRY_OLD_ID:
 			return xuiWidgetPerformAccessibleAction(table, removed_id, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL);
 		}
@@ -204,7 +240,7 @@ static int unchanged(HWND window, int calls)
 		state(window, AT_ORIGIN) && state(window, CALLS) == calls;
 }
 
-static void check_selection(IUIAutomation* client, IUIAutomationSelectionPattern* selection,
+static BOOL selection_matches(IUIAutomation* client, IUIAutomationSelectionPattern* selection,
 	IUIAutomationElement* expected)
 {
 	IUIAutomationElementArray* array = NULL;
@@ -214,12 +250,20 @@ static void check_selection(IUIAutomation* client, IUIAutomationSelectionPattern
 	HR(IUIAutomationSelectionPattern_GetCurrentSelection(selection, &array));
 	CHECK(array);
 	HR(IUIAutomationElementArray_get_Length(array, &length));
-	CHECK(length == 1);
-	HR(IUIAutomationElementArray_GetElement(array, 0, &selected));
-	HR(IUIAutomation_CompareElements(client, selected, expected, &same));
-	CHECK(same);
-	IUIAutomationElement_Release(selected);
+	same = FALSE;
+	if (length == 1) {
+		HR(IUIAutomationElementArray_GetElement(array, 0, &selected));
+		HR(IUIAutomation_CompareElements(client, selected, expected, &same));
+		IUIAutomationElement_Release(selected);
+	}
 	IUIAutomationElementArray_Release(array);
+	return same;
+}
+
+static void check_selection(IUIAutomation* client, IUIAutomationSelectionPattern* selection,
+	IUIAutomationElement* expected)
+{
+	CHECK(selection_matches(client, selection, expected));
 }
 
 static void check_disabled(IUIAutomationElement* element, IUIAutomationSelectionItemPattern* item)
@@ -389,6 +433,91 @@ static int row_identity(HWND window, IUIAutomation* client, IUIAutomationElement
 		total_identity_checks - failed_identity_checks, total_identity_checks);
 	return failed_identity_checks ? 2 : 0;
 }
+
+enum { SELECT_CELL, INVOKE_CELL, FOCUS_CELL };
+
+static HRESULT cell_action(IUIAutomationElement* cell, IUIAutomationSelectionItemPattern* select,
+	IUIAutomationInvokePattern* invoke, int action)
+{
+	if (action == SELECT_CELL) return IUIAutomationSelectionItemPattern_Select(select);
+	if (action == INVOKE_CELL) return IUIAutomationInvokePattern_Invoke(invoke);
+	return IUIAutomationElement_SetFocus(cell);
+}
+
+static int action_reentry(HWND window, IUIAutomation* client, IUIAutomationElement* host,
+	IUIAutomationElement* view, IUIAutomationGridPattern* grid, IUIAutomationSelectionPattern* selection)
+{
+	IUIAutomationElement* anchor = grid_cell(grid, 0, 0);
+	IUIAutomationElement* alternate = grid_cell(grid, 0, 2);
+	IUIAutomationElement* target = grid_cell(grid, FAR_ROW, TARGET_COL);
+	IUIAutomationSelectionItemPattern* select = pattern(target, UIA_SelectionItemPatternId);
+	IUIAutomationInvokePattern* invoke = pattern(target, UIA_InvokePatternId);
+	CHECK(select && invoke);
+
+	const char* changes[] = {"rebind", "hide", "select elsewhere"};
+	const char* actions[] = {"Select", "Invoke", "SetFocus"};
+	for (int change = REBIND_ADAPTER; change <= MOVE_SELECTION; ++change) {
+		for (int action = SELECT_CELL; action <= FOCUS_CELL; ++action) {
+			OK(SendMessageW(window, MUTATE, ARM_HANDOFF, change));
+			const int calls = state(window, CALLS), handoff_count = state(window, HANDOFFS);
+			HRESULT hr = cell_action(target, select, invoke, action);
+			const int row = state(window, ROW), column = state(window, COLUMN);
+			BOOL expected_focused, target_focused, same;
+			const int origin = state(window, AT_ORIGIN), delta = state(window, CALLS) - calls;
+			IUIAutomationElement* expected = change == MOVE_SELECTION ? alternate : anchor;
+			HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(expected, &expected_focused));
+			HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(target, &target_focused));
+			printf("%s during %s: hr=%08lx selected=%d,%d origin=%d callback-delta=%d focus=%d/%d\n",
+				changes[change - 1], actions[action], (unsigned long)hr, row, column, origin, delta,
+				!!expected_focused, !!target_focused);
+			CHECK(state(window, HANDOFFS) == handoff_count + 1);
+			IDENTITY_CHECK(FAILED(hr));
+			IDENTITY_CHECK(row == 0 && column == (change == MOVE_SELECTION ? 2 : 0));
+			IDENTITY_CHECK(selection_matches(client, selection, expected));
+			IDENTITY_CHECK(expected_focused && !target_focused);
+			IDENTITY_CHECK(origin);
+			IDENTITY_CHECK(delta == 0);
+
+			IUIAutomationElement *current = NULL, *root = find_table(client, host);
+			HR(IUIAutomation_CompareElements(client, view, root, &same));
+			IDENTITY_CHECK(same);
+			IUIAutomationElement_Release(root);
+			HR(IUIAutomationGridPattern_GetItem(grid, FAR_ROW, TARGET_COL, &current));
+			CHECK(current);
+			HR(IUIAutomation_CompareElements(client, target, current, &same));
+			IDENTITY_CHECK(same);
+			IUIAutomationElement_Release(current);
+			if (change == REBIND_ADAPTER) {
+				BSTR name = NULL;
+				HR(IUIAutomationElement_get_CurrentName(target, &name));
+				IDENTITY_CHECK(name && !wcscmp(name, L"Replacement 24:1"));
+				SysFreeString(name);
+			} else if (change == HIDE_TARGET) {
+				BOOL offscreen;
+				HR(IUIAutomationElement_get_CurrentIsOffscreen(target, &offscreen));
+				IDENTITY_CHECK(offscreen);
+				OK(SendMessageW(window, MUTATE, REVEAL, 0));
+			}
+
+			/* Cached providers remain usable once the model and focus are stable. */
+			const int retry_calls = state(window, CALLS);
+			HR(cell_action(target, select, invoke, action));
+			HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(target, &target_focused));
+			IDENTITY_CHECK(state(window, ROW) == FAR_ROW && state(window, COLUMN) == TARGET_COL);
+			IDENTITY_CHECK(selection_matches(client, selection, target));
+			IDENTITY_CHECK(target_focused && !state(window, AT_ORIGIN));
+			IDENTITY_CHECK(state(window, CALLS) == retry_calls + (action != FOCUS_CELL));
+		}
+	}
+	IUIAutomationInvokePattern_Release(invoke);
+	IUIAutomationSelectionItemPattern_Release(select);
+	IUIAutomationElement_Release(target);
+	IUIAutomationElement_Release(alternate);
+	IUIAutomationElement_Release(anchor);
+	printf("TableView UIA action reentry: %u/%u checks passed\n",
+		total_identity_checks - failed_identity_checks, total_identity_checks);
+	return failed_identity_checks ? 2 : 0;
+}
 #undef IDENTITY_CHECK
 
 static DWORD WINAPI client_thread(void* user)
@@ -413,7 +542,8 @@ static DWORD WINAPI client_thread(void* user)
 	selection = pattern(view, UIA_SelectionPatternId);
 	CHECK(grid && selection);
 	if (audit_mode != FULL_AUDIT) {
-		int result = audit_mode == COLUMN_IDENTITY ? column_identity(window, client, host, view, grid, selection) :
+		int result = audit_mode == ACTION_REENTRY ? action_reentry(window, client, host, view, grid, selection) :
+			audit_mode == COLUMN_IDENTITY ? column_identity(window, client, host, view, grid, selection) :
 			row_identity(window, client, host, view, grid, selection);
 		IUIAutomationSelectionPattern_Release(selection);
 		IUIAutomationGridPattern_Release(grid);
@@ -522,14 +652,14 @@ static DWORD WINAPI client_thread(void* user)
 	return fixed ? 0 : 2;
 }
 
-static HANDLE start_identity_client(HWND window)
+static HANDLE start_identity_client(HWND window, wchar_t* desktop_name)
 {
 	wchar_t executable[1024], command[1152];
 	DWORD length = GetModuleFileNameW(NULL, executable, ARRAYSIZE(executable));
 	CHECK(length > 0 && length < ARRAYSIZE(executable));
 	CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" --identity-client %d %llu",
 		executable, audit_mode, (unsigned long long)(UINT_PTR)window) > 0);
-	STARTUPINFOW startup = {.cb = sizeof(startup)};
+	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
 	PROCESS_INFORMATION client = {0};
 	CHECK(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &client));
 	CloseHandle(client.hThread);
@@ -545,6 +675,8 @@ int main(int argc, char** argv)
 	HANDLE client_handle;
 	HWND window;
 	DWORD started, result;
+	wchar_t desktop_name[64];
+	HDESK previous = NULL, desktop = NULL;
 	xui_test_proxy_state_t proxy;
 	xui_widget root;
 	xui_table_view_row_t rows[3] = {[2] = {.bDisabled = 1}};
@@ -556,7 +688,7 @@ int main(int argc, char** argv)
 		DWORD host_process;
 		audit_mode = atoi(argv[2]);
 		window = (HWND)(UINT_PTR)strtoull(argv[3], NULL, 10);
-		CHECK(audit_mode >= COLUMN_IDENTITY && audit_mode <= OWNED_ROW_IDENTITY);
+		CHECK(audit_mode >= COLUMN_IDENTITY && audit_mode <= ACTION_REENTRY);
 		CHECK(GetWindowThreadProcessId(window, &host_process) && host_process != GetCurrentProcessId());
 		return (int)client_thread(window);
 	}
@@ -564,18 +696,31 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--row-identity")) audit_mode = EXPLICIT_ROW_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--virtual-row-identity")) audit_mode = VIRTUAL_ROW_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--owned-row-identity")) audit_mode = OWNED_ROW_IDENTITY;
+	else if (argc == 2 && !strcmp(argv[1], "--action-reentry")) audit_mode = ACTION_REENTRY;
 	else if (argc != 1) return 1;
+	if (audit_mode != FULL_AUDIT) {
+		CHECK(swprintf(desktop_name, ARRAYSIZE(desktop_name), L"XUI-TableView-UIA-%lu", GetCurrentProcessId()) > 0);
+		previous = GetThreadDesktop(GetCurrentThreadId());
+		desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
+		CHECK(desktop && SetThreadDesktop(desktop));
+	}
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	CHECK(RegisterClassW(&wc));
 	window = CreateWindowExW(audit_mode != FULL_AUDIT ? WS_EX_NOACTIVATE : 0,
 		wc.lpszClassName, L"TableView accessibility probe", WS_OVERLAPPEDWINDOW,
-		audit_mode != FULL_AUDIT ? -12000 : 20, audit_mode != FULL_AUDIT ? -12000 : 20,
+		20, 20,
 		390, 240, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window && GetClientRect(window, &client));
 	for (int row = 0; row < ROWS; ++row)
-		for (int col = 0; col < COLS; ++col)
+		for (int col = 0; col < COLS; ++col) {
 			snprintf(names[row][col], sizeof(names[row][col]), "Adapter cell %d:%d", row, col);
+			snprintf(replacement_names[row][col], sizeof(replacement_names[row][col]), "Replacement %d:%d", row, col);
+		}
 	xuiTestProxyInit(&proxy);
+	if (audit_mode == ACTION_REENTRY) {
+		proxy_set_ime = proxy.tProxy.imeSetEnabled;
+		proxy.tProxy.imeSetEnabled = set_ime;
+	}
 	OK(xuiCreate(&context));
 	OK(xuiSetProxy(context, &proxy.tProxy));
 	OK(xuiSetViewportSize(context, client.right, client.bottom));
@@ -604,11 +749,15 @@ int main(int argc, char** argv)
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, client.right, client.bottom}));
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 	started = GetTickCount();
-	client_handle = audit_mode != FULL_AUDIT ? start_identity_client(window) :
+	if (audit_mode == ACTION_REENTRY) {
+		SetFocus(window);
+		CHECK(GetFocus() == window);
+	}
+	client_handle = audit_mode != FULL_AUDIT ? start_identity_client(window, desktop_name) :
 		CreateThread(NULL, 0, client_thread, window, 0, NULL);
 	CHECK(client_handle);
 	while (WaitForSingleObject(client_handle, 0) == WAIT_TIMEOUT) {
-		if (GetTickCount() - started >= 20000) {
+		if (GetTickCount() - started >= (audit_mode == ACTION_REENTRY ? 40000u : 20000u)) {
 			if (audit_mode != FULL_AUDIT) TerminateProcess(client_handle, 1);
 			CHECK(!"UIA client timeout");
 		}
@@ -621,5 +770,6 @@ int main(int argc, char** argv)
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
+	if (desktop && SetThreadDesktop(previous)) CloseDesktop(desktop);
 	return (int)result;
 }
