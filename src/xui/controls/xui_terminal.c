@@ -295,7 +295,7 @@ typedef struct xui_terminal_data_t {
 	int iImagePayloadOffset;
 	int iImageColumn;
 	int iImageRow;
-	int iImageStatus;
+	int iOutputStatus;
 	char* sHoverLink;
 	char** ppLinks;
 	int iLinkCount;
@@ -366,6 +366,7 @@ typedef struct xui_terminal_data_t {
 	int* pAccessibleRows;
 	int iAccessibleLength, iAccessibleRows;
 	bool bAccessibleTextDirty;
+	bool bOutputSelectionChanged;
 #if defined(_WIN32)
 	xui_scroll_model_t tAccessibleScrollBefore;
 #endif
@@ -443,6 +444,8 @@ static xui_terminal_data_t* __xuiTerminalGetData(xui_widget);
 static void __xuiTerminalDiscardAccessibleText(xui_widget, xui_terminal_data_t*);
 static void __xuiTerminalAccessibleScrollChanged(xui_widget, xui_terminal_data_t*, const xui_scroll_model_t*);
 static int __xuiTerminalSelectionRange(xui_terminal_data_t*, int*, int*, int*, int*);
+static int __xuiTerminalResetSelection(xui_widget pWidget, xui_terminal_data_t* pData);
+static int __xuiTerminalEmitSelectionChange(xui_widget pWidget, xui_terminal_data_t* pData);
 static int __xuiTerminalSendInput(xui_widget pWidget, xui_terminal_data_t* pData,
 	const uint8_t* pBytes, int iSize, bool bFollowTail);
 static int __xuiTerminalEmitInput(xui_widget pWidget, xui_terminal_data_t* pData, const uint8_t* pBytes, int iSize);
@@ -1154,7 +1157,7 @@ static void __xuiTerminalHistoryViewClear(xui_terminal_data_t* pData)
 	pData->iScrollbackCount = 0;
 }
 
-static void __xuiTerminalFreeScrollback(xui_terminal_data_t* pData)
+static void __xuiTerminalClearHistory(xui_terminal_data_t* pData)
 {
 	int i;
 	int idx;
@@ -1167,16 +1170,22 @@ static void __xuiTerminalFreeScrollback(xui_terminal_data_t* pData)
 			pData->ppHistory[idx] = NULL;
 		}
 	}
-	xrtFree(pData->ppHistory);
 	xrtFree(pData->pHistoryView);
-	pData->ppHistory = NULL;
 	pData->pHistoryView = NULL;
 	pData->iScrollbackStart = 0;
 	pData->iHistoryCount = 0;
 	pData->iHistoryViewCapacity = 0;
-	pData->iHistoryViewColumns = 0;
-	pData->bHistoryViewDirty = 1;
+	pData->iHistoryViewColumns = pData->iColumns;
+	pData->bHistoryViewDirty = 0;
 	pData->iPendingViewEviction = 0;
+}
+
+static void __xuiTerminalFreeScrollback(xui_terminal_data_t* pData)
+{
+	if ( pData == NULL ) return;
+	__xuiTerminalClearHistory(pData);
+	xrtFree(pData->ppHistory);
+	pData->ppHistory = NULL;
 }
 
 static int __xuiTerminalAllocScrollback(xui_terminal_data_t* pData, int iLimit)
@@ -1192,8 +1201,6 @@ static int __xuiTerminalAllocScrollback(xui_terminal_data_t* pData, int iLimit)
 	__xuiTerminalFreeScrollback(pData);
 	pData->iScrollbackLimit = iNewLimit;
 	pData->ppHistory = ppNew;
-	pData->iHistoryViewColumns = pData->iColumns;
-	pData->bHistoryViewDirty = 0;
 	return XUI_OK;
 }
 
@@ -2962,8 +2969,17 @@ static void __xuiTerminalSetAltScreen(xui_terminal_data_t* pData, int bEnabled, 
 	pData->bWrapPending = 0;
 	pData->iScrollTop = 0;
 	pData->iScrollBottom = pData->iRows - 1;
+}
+
+static void __xuiTerminalResetOutputCoordinates(xui_widget pWidget, xui_terminal_data_t* pData)
+{
+	/* Buffer replacement and history erasure invalidate the old logical row numbers. */
+	pData->bOutputSelectionChanged |= __xuiTerminalSelectionRange(pData, NULL, NULL, NULL, NULL) != 0;
 	pData->bAccessibleTextDirty = true;
 	__xuiTerminalMarkFullCacheDirty(pData);
+	__xuiTerminalClearFindMatch(pData);
+	int iRet = __xuiTerminalResetSelection(pWidget, pData);
+	if ( pData->iOutputStatus == XUI_OK ) pData->iOutputStatus = iRet;
 }
 
 static void __xuiTerminalDispatchCsi(xui_widget pWidget, xui_terminal_data_t* pData, int iFinal)
@@ -2979,6 +2995,7 @@ static void __xuiTerminalDispatchCsi(xui_widget pWidget, xui_terminal_data_t* pD
 	int iSize;
 
 	if ( (pData == NULL) || (pData->iColumns <= 0) || (pData->iRows <= 0) ) return;
+	int bOldAltScreen = pData->bAltScreen;
 	iTop = pData->bOriginMode ? pData->iScrollTop : 0;
 	iBottom = pData->bOriginMode ? pData->iScrollBottom : pData->iRows - 1;
 	switch ( iFinal ) {
@@ -3060,7 +3077,10 @@ static void __xuiTerminalDispatchCsi(xui_widget pWidget, xui_terminal_data_t* pD
 		pData->bWrapPending = 0;
 		mode = __xuiTerminalParam(&pData->tParser, 0, 0);
 		if ( mode == 3 && !pData->bAltScreen ) {
-			(void)__xuiTerminalAllocScrollback(pData, pData->iScrollbackLimit);
+			if ( pData->iHistoryCount > 0 ) {
+				__xuiTerminalClearHistory(pData);
+				__xuiTerminalResetOutputCoordinates(pWidget, pData);
+			}
 		} else {
 			__xuiTerminalEraseDisplay(pData, mode);
 		}
@@ -3213,9 +3233,9 @@ static void __xuiTerminalDispatchCsi(xui_widget pWidget, xui_terminal_data_t* pD
 		}
 		break;
 	default:
-		(void)pWidget;
 		break;
 	}
+	if ( bOldAltScreen != pData->bAltScreen ) __xuiTerminalResetOutputCoordinates(pWidget, pData);
 }
 
 static void __xuiTerminalDispatchOsc8(xui_terminal_data_t* pData, const char* sPayload)
@@ -3258,15 +3278,15 @@ static void __xuiTerminalDeliverImage(xui_widget pWidget, xui_terminal_data_t* p
 {
 	if ( pData->onImage == NULL || iSize <= 0 ) return;
 	xui_call_scope_t tScope = {0};
-	pData->iImageStatus = xuiCallScopeBegin(xuiWidgetGetContext(pWidget), &tScope);
-	if ( pData->iImageStatus != XUI_OK ) return;
+	pData->iOutputStatus = xuiCallScopeBegin(xuiWidgetGetContext(pWidget), &tScope);
+	if ( pData->iOutputStatus != XUI_OK ) return;
 
 	const xui_terminal_image_t tImage = {
 		sizeof(tImage), iProtocol, iColumn, iRow, sOptions, sPayload, iSize
 	};
 	XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onImage, xui_terminal_image_proc,
 		pData->pImageUser, pWidget, &tImage);
-	pData->iImageStatus = xuiInternalCallScopeEndRestored(&tScope, XUI_OK, xrtTakeError());
+	pData->iOutputStatus = xuiInternalCallScopeEndRestored(&tScope, XUI_OK, xrtTakeError());
 }
 
 static bool __xuiTerminalImageInline(const char* sOptions, const char* sEnd)
@@ -3296,7 +3316,7 @@ static bool __xuiTerminalImagePartsAppend(xui_terminal_data_t* pData, const char
 		char* pNew = xrtRealloc(pData->pImageParts, (size_t)iCapacity);
 		if ( pNew == NULL ) {
 			__xuiTerminalImagePartsReset(pData);
-			pData->iImageStatus = XUI_ERROR_OUT_OF_MEMORY;
+			pData->iOutputStatus = XUI_ERROR_OUT_OF_MEMORY;
 			return false;
 		}
 		pData->pImageParts = pNew;
@@ -3376,7 +3396,7 @@ static void __xuiTerminalOscAppend(xui_terminal_data_t* pData, uint8_t b)
 		pParser->iStringLimit = XUI_TERMINAL_MAX_IMAGE_BYTES;
 	if ( !__xuiTerminalStringAppend(pParser, b) &&
 	     pData->onImage != NULL && __xuiTerminalImageOsc(pParser) ) {
-		if ( pParser->iOscSize < pParser->iStringLimit ) pData->iImageStatus = XUI_ERROR_OUT_OF_MEMORY;
+		if ( pParser->iOscSize < pParser->iStringLimit ) pData->iOutputStatus = XUI_ERROR_OUT_OF_MEMORY;
 		if ( pData->iImagePayloadOffset != 0 ) __xuiTerminalImagePartsReset(pData);
 	}
 }
@@ -3396,7 +3416,7 @@ static bool __xuiTerminalSixelAppend(xui_terminal_data_t* pData, uint8_t b)
 {
 	xui_terminal_parser_t* pParser = &pData->tParser;
 	if ( __xuiTerminalStringAppend(pParser, b) ) return true;
-	if ( pParser->iOscSize < pParser->iStringLimit ) pData->iImageStatus = XUI_ERROR_OUT_OF_MEMORY;
+		if ( pParser->iOscSize < pParser->iStringLimit ) pData->iOutputStatus = XUI_ERROR_OUT_OF_MEMORY;
 	pParser->iState = 5;
 	return false;
 }
@@ -3749,7 +3769,8 @@ static int __xuiTerminalProcessQueue(xui_widget pWidget, xui_terminal_data_t* pD
 	}
 	pData->bProcessingQueue = 1;
 	pData->bAccessibleTextDirty = false;
-	pData->iImageStatus = XUI_OK;
+	pData->bOutputSelectionChanged = false;
+	pData->iOutputStatus = XUI_OK;
 	int iOldCursorX = pData->iCursorX, iOldCursorY = pData->iCursorY;
 	int iOldHistory = pData->iScrollbackCount;
 	iCount = pData->iQueueSize;
@@ -3763,7 +3784,7 @@ static int __xuiTerminalProcessQueue(xui_widget pWidget, xui_terminal_data_t* pD
 		if ( iIndex >= pData->iQueueCapacity ) iIndex -= pData->iQueueCapacity;
 		__xuiTerminalProcessByte(pWidget, pData, pData->pQueue[iIndex]);
 		iProcessed++;
-		if ( pData->iImageStatus != XUI_OK || !__xuiTerminalWidgetAlive(pWidget) ) break;
+		if ( pData->iOutputStatus != XUI_OK || !__xuiTerminalWidgetAlive(pWidget) ) break;
 	}
 	pData->iOutputBytesParsed += (uint64_t)iProcessed;
 	if ( __xuiTerminalWidgetAlive(pWidget) && pData->iSearchLine >= 0 && pData->iSearchHistoryId == 0u ) {
@@ -3776,13 +3797,18 @@ static int __xuiTerminalProcessQueue(xui_widget pWidget, xui_terminal_data_t* pD
 	if ( __xuiTerminalWidgetAlive(pWidget) ) {
 		__xuiTerminalSyncScrollModel(pWidget, pData);
 		if ( pData->bAccessibleTextDirty ) __xuiTerminalDiscardAccessibleText(pWidget, pData);
-		if ( (iOldCursorX != pData->iCursorX || iOldCursorY != pData->iCursorY ||
+		if ( !pData->bOutputSelectionChanged &&
+		     (iOldCursorX != pData->iCursorX || iOldCursorY != pData->iCursorY ||
 		      iOldHistory != pData->iScrollbackCount) &&
 		     !__xuiTerminalSelectionRange(pData, NULL, NULL, NULL, NULL) )
 			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 		__xuiTerminalInvalidateDirty(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		if ( pData->bOutputSelectionChanged && __xuiTerminalDataAlive(pWidget, pData) ) {
+			int iRet = __xuiTerminalEmitSelectionChange(pWidget, pData);
+			if ( pData->iOutputStatus == XUI_OK ) pData->iOutputStatus = iRet;
+		}
 	}
-	int iResult = pData->iImageStatus;
+	int iResult = pData->iOutputStatus;
 	pData->bProcessingQueue = 0;
 	xuiInternalOperationLeave(pContext);
 	return iResult;
@@ -7378,7 +7404,7 @@ XUI_API int xuiTerminalClearScrollback(xui_widget pWidget)
 	xui_terminal_data_t* pData = __xuiTerminalGetData(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( __xuiTerminalAllocScrollback(pData, pData->iScrollbackLimit) != XUI_OK ) return XUI_ERROR_OUT_OF_MEMORY;
+	__xuiTerminalClearHistory(pData);
 	__xuiTerminalDiscardAccessibleText(pWidget, pData);
 	iRet = __xuiTerminalResetSelection(pWidget, pData);
 	if ( !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;

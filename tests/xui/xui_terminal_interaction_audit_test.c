@@ -12,6 +12,8 @@ typedef struct {
 	int inputSize;
 	int x;
 	int y;
+	int selectionCleared;
+	int unexpectedSelectionEvent;
 } fixture_t;
 
 #define CHECK(expr) do { if (!(expr)) { \
@@ -435,6 +437,103 @@ static int clear_screen(fixture_t* f) { return selection_reset_releases_capture(
 static int clear_history(fixture_t* f) { return selection_reset_releases_capture(f, 1); }
 static int change_history_limit(fixture_t* f) { return selection_reset_releases_capture(f, 2); }
 
+static int on_output_selection(xui_widget widget, const xui_edit_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	if (event->iType != XUI_EDIT_EVENT_SELECTION_CHANGED) return XUI_OK;
+	if (event->iSelectionStart == 0 && event->iSelectionEnd == 0 &&
+		xuiTerminalGetSelectionText(widget, NULL, 0) == 0) ++f->selectionCleared;
+	else ++f->unexpectedSelectionEvent;
+	return XUI_OK;
+}
+
+static int switch_buffer_clears_selection(fixture_t* f)
+{
+	char screen[96];
+	CHECK(write_output(f, "main"));
+	CHECK(xuiTerminalSetSelectionRange(f->terminal, 0, 0, 0, 4) == XUI_OK && selection_is(f, "main"));
+	CHECK(xuiEditSetEvent(f->terminal, on_output_selection, f) == XUI_OK);
+	CHECK(write_output(f, "\x1b[?1049h" "child"));
+	CHECK(selection_is(f, "") && f->selectionCleared == 1 && f->unexpectedSelectionEvent == 0);
+	CHECK(xuiTerminalSerializeText(f->terminal, screen, sizeof(screen)) > 0 && strncmp(screen, "child", 5) == 0);
+	CHECK(xuiEditSetEvent(f->terminal, NULL, NULL) == XUI_OK);
+	CHECK(xuiTerminalSetSelectionRange(f->terminal, 0, 0, 0, 5) == XUI_OK && selection_is(f, "child"));
+	CHECK(xuiEditSetEvent(f->terminal, on_output_selection, f) == XUI_OK);
+	CHECK(write_output(f, "\x1b[?1049h") && selection_is(f, "child") && f->selectionCleared == 1);
+	CHECK(write_output(f, "\x1b[?1049l") && selection_is(f, "") &&
+		f->selectionCleared == 2 && f->unexpectedSelectionEvent == 0);
+	CHECK(xuiTerminalSerializeText(f->terminal, screen, sizeof(screen)) > 0 && strncmp(screen, "main", 4) == 0);
+	CHECK(xuiEditSetEvent(f->terminal, NULL, NULL) == XUI_OK);
+	return 1;
+}
+
+static int begin_selection_drag(const fixture_t* f, int x, int y)
+{
+	return xuiInputPointerDown(f->context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(f->context) == XUI_OK &&
+		xuiInputPointerMove(f->context, x + 16, y, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(f->context) == XUI_OK &&
+		xuiGetPointerCapture(f->context) == f->terminal;
+}
+
+static int release_selection_drag(const fixture_t* f, int x, int y)
+{
+	return xuiInputPointerUp(f->context, x + 16, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(f->context) == XUI_OK && xuiGetPointerCapture(f->context) == NULL &&
+		selection_is(f, "");
+}
+
+static int switch_buffer_releases_selection_capture(fixture_t* f)
+{
+	CHECK(write_output(f, "main"));
+	CHECK(begin_selection_drag(f, f->x, f->y) && selection_is(f, "ma"));
+	CHECK(write_output(f, "\x1b[?47") && xuiGetPointerCapture(f->context) == f->terminal);
+	CHECK(write_output(f, "hchild") && xuiGetPointerCapture(f->context) == NULL);
+	CHECK(release_selection_drag(f, f->x, f->y));
+	CHECK(begin_selection_drag(f, f->x, f->y + 16) && xuiGetPointerCapture(f->context) == f->terminal);
+	CHECK(write_output(f, "\x1b[?47l") && xuiGetPointerCapture(f->context) == NULL);
+	return release_selection_drag(f, f->x, f->y + 16);
+}
+
+static int erase_history_releases_selection_capture(fixture_t* f)
+{
+	char screen[96];
+	CHECK(populate_history(f) && xuiTerminalSetScrollOffset(f->terminal, 16.0f) == XUI_OK);
+	CHECK(begin_selection_drag(f, f->x, f->y) && selection_is(f, "on"));
+	CHECK(xuiEditSetEvent(f->terminal, on_output_selection, f) == XUI_OK);
+	CHECK(write_output(f, "\x1b[3J\x1b[3J"));
+	CHECK(has_offset(f, 0) && xuiGetPointerCapture(f->context) == NULL &&
+		f->selectionCleared == 1 && f->unexpectedSelectionEvent == 0);
+	CHECK(release_selection_drag(f, f->x, f->y) && f->selectionCleared == 1);
+	CHECK(xuiTerminalSerializeText(f->terminal, screen, sizeof(screen)) > 0 && strncmp(screen, "four", 4) == 0);
+	CHECK(xuiEditSetEvent(f->terminal, NULL, NULL) == XUI_OK);
+	CHECK(xuiTerminalSetSelectionRange(f->terminal, 0, 0, 0, 4) == XUI_OK && selection_is(f, "four"));
+	CHECK(write_output(f, "\x1b[3J") && selection_is(f, "four"));
+	CHECK(write_output(f, "\r\neight\r\nnine") && has_offset(f, 32));
+	CHECK(xuiTerminalSetScrollOffset(f->terminal, 0) == XUI_OK && has_offset(f, 0));
+	return 1;
+}
+
+static int destroy_on_output_selection(xui_widget widget, const xui_edit_event_t* event, void* user)
+{
+	fixture_t* f = user;
+	(void)on_output_selection(widget, event, user);
+	if (f->selectionCleared != 1) return XUI_ERROR_INVALID_STATE;
+	xuiWidgetDestroy(widget);
+	return XUI_OK;
+}
+
+static int output_selection_callback_can_destroy(fixture_t* f)
+{
+	CHECK(write_output(f, "main"));
+	CHECK(xuiTerminalSelectAll(f->terminal) == XUI_OK);
+	CHECK(xuiEditSetEvent(f->terminal, destroy_on_output_selection, f) == XUI_OK);
+	CHECK(write_output(f, "\x1b[?1047h" "child") && f->selectionCleared == 1 &&
+		f->unexpectedSelectionEvent == 0);
+	CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK && xuiGetFocusWidget(f->context) != f->terminal);
+	return 1;
+}
+
 static int triple_click_selects_line(fixture_t* f)
 {
 	static const char* expected[] = {"", "beta", "alpha beta"};
@@ -502,6 +601,10 @@ int main(void)
 		{"clear_screen_releases_selection_capture", clear_screen},
 		{"clear_history_releases_selection_capture", clear_history},
 		{"change_history_limit_releases_selection_capture", change_history_limit},
+		{"switch_buffer_clears_selection", switch_buffer_clears_selection},
+		{"switch_buffer_releases_selection_capture", switch_buffer_releases_selection_capture},
+		{"erase_history_releases_selection_capture", erase_history_releases_selection_capture},
+		{"output_selection_callback_can_destroy", output_selection_callback_can_destroy},
 		{"triple_click_selects_line", triple_click_selects_line},
 		{"eviction_preserves_viewport", eviction_preserves_viewport},
 		{"eviction_preserves_selection", eviction_preserves_selection},

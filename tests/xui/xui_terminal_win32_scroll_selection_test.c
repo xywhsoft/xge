@@ -225,6 +225,38 @@ done:
 	return;
 }
 
+static void audit_output_replaces_selection(void)
+{
+	REQUIRE(load_rows() && mouse(WM_LBUTTONDOWN, 0, 0) && mouse(WM_MOUSEMOVE, 6, 0) &&
+		GetCapture() == window && xuiGetPointerCapture(context) == terminal &&
+		selection("main selection before alternate screen", 0, "first!"));
+	REQUIRE(output("\x1b[?1049h" "child!") && pump());
+	/* XGE keeps HWND capture until the physical button is released. */
+	EXPECT(xuiGetPointerCapture(context) == NULL);
+	EXPECT(selection_range("after switching to alternate", -1, 0, -1, 0, ""));
+	REQUIRE(mouse(WM_LBUTTONUP, 6, 0) && GetCapture() == NULL);
+	EXPECT(selection_range("after the old button release", -1, 0, -1, 0, ""));
+	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "copy sentinel") == 0);
+	REQUIRE(output("\x1b[?1049l") && screen_and_history("first!\nmove!!\nthird!\nfooter"));
+
+	REQUIRE(load_rows() && output("\x1b[r\x1b[4;1H\r\nfifth") && scroll_offset() == CELL_H &&
+		OK(xuiTerminalSetScrollOffset(terminal, 0)));
+	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 0) && mouse(WM_MOUSEMOVE, 6, 0) &&
+		GetCapture() == window && xuiGetPointerCapture(context) == terminal &&
+		selection("history selection before erase", 0, "first!"));
+	REQUIRE(output("\x1b[3J") && pump() && scroll_offset() == 0);
+	EXPECT(xuiGetPointerCapture(context) == NULL);
+	EXPECT(selection_range("after erasing history", -1, 0, -1, 0, ""));
+	REQUIRE(mouse(WM_LBUTTONUP, 6, 0) && GetCapture() == NULL &&
+		screen_and_history("move!!\nthird!\nfooter\nfifth"));
+	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "copy sentinel") == 0);
+
+done:
+	return;
+}
+
 static int frame(void* user)
 {
 	xui_widget root = NULL;
@@ -297,6 +329,7 @@ static int frame(void* user)
 
 	audit_drag_autoscroll();
 	if (!guards) audit_combining_selection();
+	if (!guards) audit_output_replaces_selection();
 
 done:
 	if (GetCapture() == window) ReleaseCapture();
