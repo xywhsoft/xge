@@ -21,4 +21,6 @@ if errorlevel 1 exit /b 1
 "%TEST%"
 if errorlevel 1 exit /b 1
 "%TEST%" --remote
+if errorlevel 1 exit /b 1
+"%TEST%" --remote-reflow
 exit /b %errorlevel%

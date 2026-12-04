@@ -21,7 +21,8 @@
 enum { WIDTH = 400, HEIGHT = 240 };
 enum { DESKTOP_FAILURE = 3, CLIENT_TIMEOUT = 124 };
 enum { FIRST, DIVIDER, DISABLED, SECOND, LAST };
-enum { AUDIT_HOVER = WM_APP + 1, AUDIT_REPLACE, AUDIT_STATE, AUDIT_PUMP, AUDIT_SCROLL_TOP, AUDIT_ROW_POINT };
+enum { AUDIT_HOVER = WM_APP + 1, AUDIT_REPLACE, AUDIT_STATE, AUDIT_PUMP, AUDIT_SCROLL_TOP, AUDIT_ROW_POINT,
+	AUDIT_REFLOW, AUDIT_MEASURE_COUNT, AUDIT_FOCUS_COUNT };
 static const xui_combobox_item_t options[] = {
 	{.sText="First choice", .iValue=10, .bEnabled=1},
 	{.bSeparator=1},
@@ -33,8 +34,9 @@ static const xui_combobox_item_t replacement[] = {
 	{.sText="Replacement choice", .iValue=99, .bEnabled=1}
 };
 static xui_context context;
-static xui_widget combo, menu;
-static int commits, list_events, reopen_on_select;
+static xui_widget root, combo, menu;
+static xui_test_proxy_state_t* host_proxy;
+static int commits, list_events, reopen_on_select, menu_focus_events, owner_value_events;
 
 static void on_select(xui_widget widget, int index, int value, void* user)
 {
@@ -53,11 +55,12 @@ static void on_event(xui_context ctx, xui_widget widget, const xui_accessibility
 	(void)ctx;
 	(void)user;
 	if (widget == menu && event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED) ++list_events;
+	if (widget == menu && event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED) ++menu_focus_events;
+	if (widget == combo && event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) ++owner_value_events;
 }
 
 static void setup(xui_test_proxy_state_t* proxy)
 {
-	xui_widget root;
 	const xui_combobox_desc_t desc = {.iSize=sizeof(desc), .arrItemData=options,
 		.iItemCount=sizeof(options)/sizeof(*options), .iSelected=FIRST,
 		.sPlaceholder="Choose a value", .fItemHeight=25, .fPopupMaxHeight=160};
@@ -132,6 +135,16 @@ static int run_model(void)
 	OK(xuiComboBoxOpen(combo));
 	OK(xuiComboBoxSetText(combo, "Typed text"));
 	CHECK(xuiComboBoxGetSelected(combo) == -1 && !(node(menu, SECOND+1).iState & XUI_ACCESSIBLE_STATE_SELECTED));
+	int start, end;
+	xui_widget input = xuiComboBoxGetInputWidget(combo);
+	OK(xuiInputSetSelection(input, 2, 5));
+	OK(xuiUpdate(context, 0));
+	const int changes = xuiComboBoxGetChangeCount(combo), value_events = owner_value_events;
+	OK(xuiWidgetSetAccessibleTextValue(combo, node(combo, 0).iId, "Typed text"));
+	OK(xuiUpdate(context, 0));
+	OK(xuiInputGetSelection(input, &start, &end));
+	CHECK(start == 2 && end == 5);
+	CHECK(xuiComboBoxGetChangeCount(combo) == changes && owner_value_events == value_events);
 	OK(xuiWidgetPerformAccessibleAction(menu, node(menu, FIRST+1).iId, XUI_ACCESSIBLE_ACTION_SET_SELECTION, NULL));
 	CHECK(commits == 3 && !strcmp(xuiComboBoxGetText(combo), "First choice"));
 	uint64_t before = node(menu, FIRST+1).iId;
@@ -174,6 +187,22 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		CHECK(row.fW > 0 && row.fH > 0 && ClientToScreen(window, &point));
 		return MAKELRESULT((short)point.x, (short)point.y);
 	}
+	case AUDIT_REFLOW: {
+		const xui_style_property_t style = {.iSize=sizeof(style), .sName="font.name",
+			.tValue={.iSize=sizeof(xui_style_value_t), .iType=XUI_STYLE_VALUE_STRING, .sText="audit-large"}};
+		if (wp) {
+			OK(xuiWidgetSetInlineStyle(root, &style, 1));
+			OK(xuiStyleRefresh(context));
+		} else {
+			OK(xuiComboBoxSetPopupMaxHeight(combo, 56));
+			OK(xuiComboBoxSetMetrics(combo, 30, 1));
+		}
+		return 1;
+	}
+	case AUDIT_MEASURE_COUNT:
+		return host_proxy->iTextMeasureCount;
+	case AUDIT_FOCUS_COUNT:
+		return menu_focus_events;
 	default:
 		return DefWindowProcW(window, message, wp, lp);
 	}
@@ -258,6 +287,7 @@ static LONG count_now(LONG volatile* count)
 
 static LONG geometry_refs = 1, event_refs = 1;
 static LONG into_view, out_of_view, bounds_changes, bad_properties, selected_events, list_invalidations;
+static LONG draft_values, changed_values;
 static ULONG STDMETHODCALLTYPE geometry_add(IUIAutomationPropertyChangedEventHandler* handler)
 { (void)handler; return (ULONG)InterlockedIncrement(&geometry_refs); }
 static ULONG STDMETHODCALLTYPE geometry_release(IUIAutomationPropertyChangedEventHandler* handler)
@@ -281,6 +311,10 @@ static HRESULT STDMETHODCALLTYPE geometry_change(IUIAutomationPropertyChangedEve
 		InterlockedIncrement(value.boolVal ? &out_of_view : &into_view);
 	} else if (property == UIA_BoundingRectanglePropertyId && value.vt == (VT_ARRAY | VT_R8) && value.parray) {
 		InterlockedIncrement(&bounds_changes);
+	} else if (property == UIA_ValueValuePropertyId && value.vt == VT_BSTR && value.bstrVal) {
+		if (!wcscmp(value.bstrVal, L"Last choice")) InterlockedIncrement(&draft_values);
+		else if (!wcscmp(value.bstrVal, L"First choice")) InterlockedIncrement(&changed_values);
+		else InterlockedIncrement(&bad_properties);
 	} else {
 		InterlockedIncrement(&bad_properties);
 	}
@@ -381,7 +415,129 @@ static void verify_desktop(const char* phase, const wchar_t* expected)
 	if (!matches) ExitProcess(DESKTOP_FAILURE);
 }
 
-static int run_remote(HWND window)
+static int reflow_checks, reflow_failures;
+#define REFLOW_CHECK(c) do { ++reflow_checks; if (!(c)) { ++reflow_failures; \
+	fprintf(stderr, "ComboBox reflow line %d: %s\n", __LINE__, #c); } } while (0)
+
+static void expect_focus(IUIAutomationElement* element, BOOL expected)
+{
+	BOOL focused;
+	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(element, &focused));
+	REFLOW_CHECK(!!focused == !!expected);
+}
+
+static void expect_value(IUIAutomationValuePattern* value, const wchar_t* expected)
+{
+	BSTR text = NULL;
+	HR(IUIAutomationValuePattern_get_CurrentValue(value, &text));
+	REFLOW_CHECK(text && !wcscmp(text, expected));
+	SysFreeString(text);
+}
+
+static int check_remote_reflow(HWND window, IUIAutomation* client, IUIAutomationElement* owner,
+	IUIAutomationExpandCollapsePattern* expand, IUIAutomationElement* list, IUIAutomationElement* first,
+	IUIAutomationElement* last, IUIAutomationSelectionPattern* selection, IUIAutomationSelectionItemPattern* select_last)
+{
+	IUIAutomationElement* second = find_named(client, list, TreeScope_Children, L"Second choice", 1);
+	IUIAutomationElement* input = find_named(client, owner, TreeScope_Descendants, L"Choose a value", 1);
+	IUIAutomationSelectionItemPattern* select_first = pattern(first, UIA_SelectionItemPatternId);
+	IUIAutomationValuePattern* value = pattern(owner, UIA_ValuePatternId);
+	PROPERTYID value_id = UIA_ValueValuePropertyId;
+	CHECK(select_first && value);
+	HR(IUIAutomation_AddPropertyChangedEventHandlerNativeArray(client, owner, TreeScope_Element, NULL,
+		&geometry_events, &value_id, 1));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_SelectionItem_ElementSelectedEventId, list,
+		TreeScope_Descendants, NULL, &selection_events));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Selection_InvalidatedEventId, list,
+		TreeScope_Element, NULL, &selection_events));
+
+	expect_focus(first, TRUE);
+	expect_focus(list, FALSE);
+	LRESULT focus_count = SendMessageW(window, AUDIT_FOCUS_COUNT, 0, 0);
+	CHECK(SendMessageW(window, AUDIT_HOVER, SECOND, 0) && SendMessageW(window, AUDIT_PUMP, 0, 0));
+	expect_focus(first, FALSE);
+	expect_focus(second, TRUE);
+	REFLOW_CHECK(SendMessageW(window, AUDIT_FOCUS_COUNT, 0, 0) == focus_count + 1);
+	CHECK(SendMessageW(window, AUDIT_HOVER, LAST, 0) && SendMessageW(window, AUDIT_PUMP, 0, 0));
+	expect_focus(second, FALSE);
+	expect_focus(last, TRUE);
+	REFLOW_CHECK(SendMessageW(window, AUDIT_FOCUS_COUNT, 0, 0) == focus_count + 2);
+	RECT before, font, geometry;
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(last, &before));
+	REFLOW_CHECK(before.right > before.left && before.bottom - before.top == 25);
+	CHECK(SendMessageW(window, AUDIT_REFLOW, 1, 0) && SendMessageW(window, AUDIT_PUMP, 0, 0));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(last, &font));
+	REFLOW_CHECK(font.right - font.left > before.right - before.left && font.bottom - font.top == 25);
+	expect_focus(last, TRUE);
+	CHECK(SendMessageW(window, AUDIT_REFLOW, 0, 0) && SendMessageW(window, AUDIT_PUMP, 0, 0));
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(last, &geometry));
+	REFLOW_CHECK(geometry.bottom - geometry.top == 30);
+	expect_focus(last, TRUE);
+	BOOL offscreen;
+	HR(IUIAutomationElement_get_CurrentIsOffscreen(last, &offscreen));
+	REFLOW_CHECK(!offscreen);
+	LRESULT point = SendMessageW(window, AUDIT_ROW_POINT, LAST, 0);
+	REFLOW_CHECK(hit_matches(client, (POINT){(short)LOWORD(point), (short)HIWORD(point)}, last));
+
+	const LRESULT measures = SendMessageW(window, AUDIT_MEASURE_COUNT, 0, 0);
+	REFLOW_CHECK(measures > 0);
+	for (int i = 0; i < 8; ++i) {
+		CHECK(SendMessageW(window, AUDIT_HOVER, LAST, 0) && SendMessageW(window, AUDIT_PUMP, 0, 0));
+		expect_focus(last, TRUE);
+	}
+	REFLOW_CHECK(SendMessageW(window, AUDIT_MEASURE_COUNT, 0, 0) == measures);
+	const LRESULT focus_delta = SendMessageW(window, AUDIT_FOCUS_COUNT, 0, 0) - focus_count;
+	REFLOW_CHECK(focus_delta == 2);
+	expect_value(value, L"Last choice");
+	expect_selection(client, selection, NULL);
+	HR(IUIAutomationValuePattern_SetValue(value, L"Last choice"));
+	wait_events(window, &draft_values, 0, &changed_values, 0);
+	const LONG draft_after_value = count_now(&draft_values);
+	REFLOW_CHECK(!draft_after_value && !count_now(&changed_values));
+	REFLOW_CHECK(!count_now(&selected_events) && !count_now(&list_invalidations));
+	CHECK(SendMessageW(window, AUDIT_STATE, (WPARAM)-1, 0));
+
+	HR(IUIAutomationSelectionItemPattern_Select(select_last));
+	wait_events(window, &selected_events, 1, &list_invalidations, 1);
+	expect_selection(client, selection, last);
+	expect_value(value, L"Last choice");
+	const LONG draft_after_select = count_now(&draft_values);
+	REFLOW_CHECK(draft_after_select == draft_after_value && !count_now(&changed_values));
+	REFLOW_CHECK(count_now(&selected_events) == 1 && count_now(&list_invalidations) == 1);
+	CHECK(SendMessageW(window, AUDIT_STATE, LAST, 1));
+	HR(IUIAutomationSelectionItemPattern_Select(select_last));
+	wait_events(window, &selected_events, 1, &list_invalidations, 1);
+	REFLOW_CHECK(count_now(&draft_values) == draft_after_select && !count_now(&changed_values));
+	REFLOW_CHECK(count_now(&selected_events) == 1 && count_now(&list_invalidations) == 1);
+	CHECK(SendMessageW(window, AUDIT_STATE, LAST, 1));
+
+	HR(IUIAutomationSelectionItemPattern_Select(select_first));
+	wait_events(window, &changed_values, 1, &selected_events, 2);
+	expect_selection(client, selection, first);
+	expect_value(value, L"First choice");
+	REFLOW_CHECK(count_now(&changed_values) == 1 && !count_now(&bad_properties));
+	REFLOW_CHECK(count_now(&selected_events) == 2 && count_now(&list_invalidations) == 2);
+	CHECK(SendMessageW(window, AUDIT_STATE, FIRST, 2));
+	HR(IUIAutomation_RemovePropertyChangedEventHandler(client, owner, &geometry_events));
+	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_SelectionItem_ElementSelectedEventId, list, &selection_events));
+	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Selection_InvalidatedEventId, list, &selection_events));
+	HR(IUIAutomationExpandCollapsePattern_Collapse(expand));
+	CHECK(SendMessageW(window, AUDIT_PUMP, 0, 0));
+	expect_focus(input, TRUE);
+	CHECK(IUIAutomationSelectionItemPattern_Select(select_last) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	printf("ComboBox remote reflow: %d named checks, %d failures; menu focus=%lld, warm measures=%lld, same/changed value=%ld/%ld, selected/list=%ld/%ld\n",
+		reflow_checks, reflow_failures, (long long)focus_delta,
+		(long long)(SendMessageW(window, AUDIT_MEASURE_COUNT, 0, 0) - measures),
+		(long)count_now(&draft_values), (long)count_now(&changed_values), (long)count_now(&selected_events),
+		(long)count_now(&list_invalidations));
+	RELEASE(value);
+	RELEASE(select_first);
+	RELEASE(input);
+	RELEASE(second);
+	return reflow_failures != 0;
+}
+
+static int run_remote(HWND window, int reflow)
 {
 	IUIAutomation* client = NULL;
 	IUIAutomationElement *host = NULL, *owner, *list, *first, *last;
@@ -404,7 +560,7 @@ static int run_remote(HWND window)
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	CHECK(host);
 	trace("remote expanding and querying options");
-	owner = find_named(client, host, TreeScope_Descendants, L"Choose a value", 1);
+	owner = find_named(client, host, TreeScope_Descendants, reflow ? L"Audit editable ComboBox" : L"Choose a value", 1);
 	expand = pattern(owner, UIA_ExpandCollapsePatternId);
 	CHECK(expand);
 	HR(IUIAutomationExpandCollapsePattern_Expand(expand));
@@ -416,6 +572,13 @@ static int run_remote(HWND window)
 	select = pattern(last, UIA_SelectionItemPatternId);
 	scroll = pattern(last, UIA_ScrollItemPatternId);
 	CHECK(selection && select && scroll);
+	if (reflow) {
+		int result = check_remote_reflow(window, client, owner, expand, list, first, last, selection, select);
+		void* refs[] = {scroll, select, selection, last, first, list, expand, owner, host, client};
+		for (size_t i = 0; i < sizeof(refs)/sizeof(*refs); ++i) RELEASE(refs[i]);
+		CoUninitialize();
+		return result;
+	}
 	expect_selection(client, selection, first);
 	HR(IUIAutomationElement_get_CurrentIsOffscreen(last, &offscreen));
 	CHECK(offscreen);
@@ -597,7 +760,7 @@ static DWORD WINAPI run_client(void* user)
 typedef struct {
 	HDESK desktop;
 	wchar_t* name;
-	int remote, inherited_desktop;
+	int remote, reflow, inherited_desktop;
 } host_fixture;
 
 static DWORD WINAPI run_host(void* user)
@@ -621,6 +784,19 @@ static DWORD WINAPI run_host(void* user)
 	xui_test_proxy_state_t proxy;
 	setup(&proxy);
 	if (remote) OK(xuiComboBoxSetPopupMaxHeight(combo, 72));
+	if (fixture->reflow) {
+		xui_font small = NULL, large = NULL;
+		host_proxy = &proxy;
+		OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &small, "small.ttf", 12, 0));
+		OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &large, "large.ttf", 32, 0));
+		OK(xuiSetDefaultFont(context, small));
+		OK(xuiRegisterFont(context, "audit-large", large));
+		OK(xuiComboBoxSetMode(combo, XUI_COMBOBOX_MODE_EDIT));
+		OK(xuiWidgetSetAccessibleName(combo, "Audit editable ComboBox"));
+		OK(xuiComboBoxSetText(combo, "Last choice"));
+		OK(xuiSetAccessibilityEventCallback(context, on_event, NULL));
+		OK(xuiUpdate(context, 0));
+	}
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 	verify_desktop("host before UIA exercises", name);
@@ -631,8 +807,9 @@ static DWORD WINAPI run_host(void* user)
 		wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
 		DWORD length = GetModuleFileNameW(NULL, executable, sizeof(executable)/sizeof(*executable));
 		CHECK(length && length < sizeof(executable)/sizeof(*executable));
-		CHECK(swprintf(command, sizeof(command)/sizeof(*command), L"\"%ls\" --remote-client %llu",
-			executable, (unsigned long long)(UINT_PTR)window) > 0);
+		CHECK(swprintf(command, sizeof(command)/sizeof(*command), L"\"%ls\" %ls %llu",
+			executable, fixture->reflow ? L"--remote-reflow-client" : L"--remote-client",
+			(unsigned long long)(UINT_PTR)window) > 0);
 		STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = name};
 		PROCESS_INFORMATION child;
 		CHECK(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
@@ -671,11 +848,12 @@ int main(int argc, char** argv)
 {
 	(void)setvbuf(stdout, NULL, _IONBF, 0);
 	(void)setvbuf(stderr, NULL, _IONBF, 0);
-	if (argc == 3 && !strcmp(argv[1], "--remote-client"))
-		return run_remote((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
+	if (argc == 3 && (!strcmp(argv[1], "--remote-client") || !strcmp(argv[1], "--remote-reflow-client")))
+		return run_remote((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), !strcmp(argv[1], "--remote-reflow-client"));
 	if (argc == 2 && !strcmp(argv[1], "--model")) return run_model();
 	provider_only = argc == 2 && !strcmp(argv[1], "--provider");
-	const int remote = argc == 2 && !strcmp(argv[1], "--remote");
+	const int reflow = argc == 2 && !strcmp(argv[1], "--remote-reflow");
+	const int remote = reflow || (argc == 2 && !strcmp(argv[1], "--remote"));
 	const int inherited_desktop = argc == 2 && !strcmp(argv[1], "--check-inherited-desktop");
 	CHECK(argc == 1 || provider_only || remote || inherited_desktop);
 	wchar_t name[64];
@@ -686,7 +864,7 @@ int main(int argc, char** argv)
 	CHECK(original && desktop);
 	/* Leave the private desktop before any COM windows or hooks can exist. */
 	attach_desktop(original);
-	host_fixture fixture = {desktop, name, remote, inherited_desktop};
+	host_fixture fixture = {desktop, name, remote, reflow, inherited_desktop};
 	HANDLE host = CreateThread(NULL, 0, run_host, &fixture, 0, NULL);
 	CHECK(host != NULL);
 	CHECK(WaitForSingleObject(host, 30000) == WAIT_OBJECT_0);

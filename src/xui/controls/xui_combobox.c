@@ -658,7 +658,10 @@ static int __xuiComboBoxSetSelectedInternal(xui_widget pWidget, xui_combobox_dat
 	__xuiComboBoxFinishEditorText(pWidget, pData, &tBefore, 1);
 	__xuiComboBoxChange(pWidget, pData);
 	xuiInternalMenuComboSelectionChanged(pData->pMenu, iBefore);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	/* Editable text changes are published by FinishEditorText; changing
+	 * membership alone must not announce the unchanged input value. */
+	if ( pData->iMode != XUI_COMBOBOX_MODE_EDIT )
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	pData->bUpdating = 0;
 	if ( bNotify && (iOld != iIndex) && (iIndex >= 0) ) {
@@ -2140,6 +2143,10 @@ static int __xuiComboBoxAccessibleAction(xui_widget pWidget, int iAction, const 
 			if ( iIndex != pValue->fNumber || !__xuiComboBoxItemEnabled(pData, iIndex) ) return XUI_ERROR_INVALID_ARGUMENT;
 			return __xuiComboBoxSetSelectedInternal(pWidget, pData, iIndex, 1);
 		}
+		/* Keep caret, selection and undo state on an accessible value round trip. */
+		if ( pData->iMode == XUI_COMBOBOX_MODE_EDIT && pValue->iType == XUI_ACCESSIBLE_VALUE_TEXT &&
+		     pValue->sText != NULL && xuiInternalAccessibilityCanAct(pData->pInput) && !xuiEditIsReadonly(pWidget) &&
+		     strcmp(xuiInputGetText(pData->pInput), pValue->sText) == 0 ) return XUI_OK;
 	}
 	if ( pData->iMode == XUI_COMBOBOX_MODE_EDIT ) return xuiInternalAccessibilityEditAction(pWidget, iAction, pPayload);
 	return XUI_ERROR_UNSUPPORTED;
