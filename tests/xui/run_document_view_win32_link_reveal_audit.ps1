@@ -58,9 +58,11 @@ try {
             'config', 'include', 'src', 'extlibs', 'modules', 'tests') "$out/archive.log") -ne 0 -or
         (Invoke-Logged tar @('-xf', "$out/source.tar") "$out/extract.log") -ne 0) { throw 'Pinned source extraction failed' }
     $keyboardSource = "tests/xui/$keyboard.c"
+    $setFocusSource = "tests/xui/$setFocus.c"
     Copy-Item -LiteralPath (Join-Path $repo $unit) -Destination $unit
     Copy-Item -LiteralPath (Join-Path $repo $keyboardSource) -Destination $keyboardSource
-    Get-FileHash -LiteralPath $unit, $keyboardSource, $PSCommandPath, $font |
+    Copy-Item -LiteralPath (Join-Path $repo $setFocusSource) -Destination $setFocusSource
+    Get-FileHash -LiteralPath $unit, $keyboardSource, $setFocusSource, $PSCommandPath, $font |
         Export-Csv -NoTypeInformation -Path "$out/overlay-sha256.csv"
 
     $common = @('-O2', '-Wall', '-Wextra', '-Werror', '-DXGE_DLL', '-DXUI_DLL', '-DXGE_DEBUGMODE=0', '@config/includes.rsp')
@@ -120,7 +122,7 @@ $probes = @(
 $results = foreach ($probe in $probes) {
     foreach ($round in 1..$probe.Runs) {
         foreach ($run in $base, $candidate) {
-            $expected = if ($run -eq $base -and $probe.Name -eq 'nested-link-reveal') { 1 } else { 0 }
+            $expected = if ($run -eq $base -and $probe.Name -in 'nested-link-reveal', 'uia-setfocus') { 1 } else { 0 }
             $log = "$run/$($probe.Name)-$round.log"
             $exe = "$run/$($probe.Exe).exe"
             Push-Location $run

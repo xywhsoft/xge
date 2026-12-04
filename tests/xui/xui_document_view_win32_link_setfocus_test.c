@@ -100,10 +100,12 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
         case 2: return !memcmp(&current, &selection, sizeof(current));
         case 3: return y > 0;
         case 4: return !strcmp(last_destination, "https://example.invalid/far");
-        case 5: {
+        case 5: case 6: case 7: {
             float host_x, host_y;
             OK(xuiScrollViewGetOffset(scroll_host, &host_x, &host_y));
-            return host_y > 800 && y == 0;
+            printf("  nested native focus: outer Y=%.1f, document Y=%.1f\n", host_y, y);
+            if (wp == 7) return host_y < 80 && y < 80;
+            return wp == 5 ? host_y > 800 && y == 0 : host_y > 0 && y > 0;
         }
         }
         return 0;
@@ -113,9 +115,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
     case NEST: {
         const xui_scroll_view_desc_t scroll = {.iSize = sizeof(scroll)};
         const xui_doc_view_desc_t doc = {.iSize = sizeof(doc), .pDocument = original,
-            .onActivate = activate, .bAutoHeight = 1, .bDisableSelection = 1};
+            .onActivate = activate, .bAutoHeight = wp == 0, .bDisableSelection = 1};
         OK(xuiSetFocusWidget(context, button));
         xuiWidgetDestroy(view);
+        if (scroll_host) xuiWidgetDestroy(scroll_host);
         OK(xuiScrollViewCreate(context, &scroll_host, &scroll));
         OK(xuiWidgetAddChild(root_widget, scroll_host));
         OK(xuiWidgetSetRect(scroll_host, (xui_rect_t){12, 48, 380, 160}));
@@ -125,7 +128,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
         OK(xuiDocumentViewCreate(context, &doc, &view));
         OK(xuiWidgetAddChild(content, view));
         OK(xuiWidgetSetAccessibleName(view, "SetFocus nested document"));
-        OK(xuiWidgetSetRect(view, (xui_rect_t){0, 0, 340, 2500}));
+        OK(xuiWidgetSetRect(view, (xui_rect_t){0, 0, 340, wp == 0 ? 2500 : 240}));
         OK(xuiLayout(context));
         break;
     }
@@ -352,6 +355,26 @@ static int run_client(HWND window)
     check("auto-height focus reveals the link in its scroll host after the focus bubble", SUCCEEDED(result) &&
         focused(nested) && !offscreen(nested) && SendMessageW(window, OBSERVE, 5, 0));
     IUIAutomationElement_Release(nested);
+
+    REQUIRE(SendMessageW(window, NEST, 1, 0));
+    IUIAutomationElement* fixed_doc = find(client, host, NESTED_DOC);
+    nested = find(client, fixed_doc, DISTANT);
+    const LONG_PTR prior_activations = SendMessageW(window, OBSERVE, 1, 0);
+    result = set_focus(nested, DISTANT);
+    REQUIRE(SendMessageW(window, FLUSH, 0, 0));
+    check("fixed-height SetFocus brings the exact link into both viewports without invoking it",
+        SUCCEEDED(result) && focused(nested) && !offscreen(nested) &&
+        SendMessageW(window, OBSERVE, 6, 0) && SendMessageW(window, OBSERVE, 1, 0) == prior_activations);
+    IUIAutomationElement* upper = find(client, fixed_doc, NEIGHBOR);
+    REQUIRE(offscreen(upper));
+    result = set_focus(upper, NEIGHBOR);
+    REQUIRE(SendMessageW(window, FLUSH, 0, 0));
+    check("SetFocus within the fixed-height view scrolls its clipped ancestor to the new link",
+        SUCCEEDED(result) && focused(upper) && !offscreen(upper) &&
+        SendMessageW(window, OBSERVE, 7, 0) && SendMessageW(window, OBSERVE, 1, 0) == prior_activations);
+    IUIAutomationElement_Release(upper);
+    IUIAutomationElement_Release(nested);
+    IUIAutomationElement_Release(fixed_doc);
 
     HR(IUIAutomation_RemoveFocusChangedEventHandler(client, &sink));
     IUIAutomationCacheRequest_Release(cache);
