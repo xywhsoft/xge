@@ -27,7 +27,7 @@ enum { FULL_AUDIT, COLUMN_IDENTITY, EXPLICIT_ROW_IDENTITY, VIRTUAL_ROW_IDENTITY,
 enum { REBIND_ADAPTER = 1, HIDE_TARGET, MOVE_SELECTION };
 
 static xui_context context;
-static xui_widget parent, table, edit_grid;
+static xui_widget parent, table;
 static xui_table_view_column_t columns[COLS] = {
 	{.sTitle = "Anchor", .fWidth = 72},
 	{.sTitle = "Target", .fWidth = 85, .bVisible = 1, .bVisibleSet = 1},
@@ -38,7 +38,10 @@ static char replacement_names[ROWS][COLS][24];
 static int callbacks, callback_row, callback_column;
 static int audit_mode, virtual_rows = ROWS;
 static int handoff, handoffs;
+#if XUI_ENABLE_TABLE_GRID
+static xui_widget edit_grid;
 static int edit_writes;
+#endif
 static xui_ime_set_enabled_proc proxy_set_ime;
 static uint64_t removed_id;
 
@@ -94,6 +97,7 @@ static void on_select(xui_widget widget, int row, int column, int mode, void* us
 	callback_column = column;
 }
 
+#if XUI_ENABLE_TABLE_GRID
 static void write_grid_cell(xui_widget widget, int row, int column, const char* text, int type, void* user)
 {
 	(void)user;
@@ -115,6 +119,7 @@ static int key_grid_cell(WPARAM command)
 	OK(xuiDispatchPendingEvents(context));
 	return xuiLayout(context);
 }
+#endif
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
@@ -135,9 +140,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			return x == 0.0f && y == 0.0f;
 		case HANDOFFS:
 			return handoffs;
+#if XUI_ENABLE_TABLE_GRID
 		case GRID_WRITES: return edit_writes;
 		case GRID_CANCELS: return xuiTableGridGetCancelCount(edit_grid);
 		case GRID_EDITING: return xuiTableGridIsEditing(edit_grid);
+#endif
 		}
 	}
 	if (message == MUTATE) {
@@ -198,8 +205,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			return xuiWidgetPerformAccessibleAction(table, removed_id, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL);
 		case SET_TABLE_FOCUSABLE:
 			return xuiWidgetSetFocusable(table, lp != 0);
+#if XUI_ENABLE_TABLE_GRID
 		case GRID_F2: case GRID_ENTER: case GRID_ESCAPE: case GRID_HIDE_AND_ENTER:
 			return key_grid_cell(wp);
+#endif
 		}
 		return xuiLayout(context);
 	}
@@ -563,6 +572,7 @@ static int action_reentry(HWND window, IUIAutomation* client, IUIAutomationEleme
 }
 #undef IDENTITY_CHECK
 
+#if XUI_ENABLE_TABLE_GRID
 static IUIAutomationElement* focused_edit(IUIAutomation* client, IUIAutomationElement* host)
 {
 	IUIAutomationCondition *kind = NULL, *focus = NULL, *both = NULL;
@@ -644,6 +654,7 @@ static void audit_grid_edit(HWND window, IUIAutomation* client, IUIAutomationEle
 	IUIAutomationElement_Release(target);
 	puts("TableGrid native edit: selection, commit, cancel, hidden target and cell focus passed");
 }
+#endif
 
 static int client_main(HWND window)
 {
@@ -662,6 +673,7 @@ static int client_main(HWND window)
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	CHECK(host);
 	view = find_table(client, host);
+#if XUI_ENABLE_TABLE_GRID
 	if (audit_mode == GRID_EDIT) {
 		grid = pattern(view, UIA_GridPatternId);
 		CHECK(grid);
@@ -673,6 +685,7 @@ static int client_main(HWND window)
 		CoUninitialize();
 		return 0;
 	}
+#endif
 	grid = pattern(view, UIA_GridPatternId);
 	selection = pattern(view, UIA_SelectionPatternId);
 	CHECK(grid && selection);
@@ -849,7 +862,14 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--virtual-row-identity")) audit_mode = VIRTUAL_ROW_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--owned-row-identity")) audit_mode = OWNED_ROW_IDENTITY;
 	else if (argc == 2 && !strcmp(argv[1], "--action-reentry")) audit_mode = ACTION_REENTRY;
-	else if (argc == 2 && !strcmp(argv[1], "--grid-edit")) audit_mode = GRID_EDIT;
+	else if (argc == 2 && !strcmp(argv[1], "--grid-edit")) {
+#if XUI_ENABLE_TABLE_GRID
+		audit_mode = GRID_EDIT;
+#else
+		puts("TableGrid disabled; skipping native edit probe");
+		return 0;
+#endif
+	}
 	else if (argc != 1) return 1;
 	/* All modes use a private desktop and a separate client process. */
 	CHECK(swprintf(desktop_name, ARRAYSIZE(desktop_name), L"XUI-TableView-UIA-%lu", GetCurrentProcessId()) > 0);
@@ -881,6 +901,7 @@ int main(int argc, char** argv)
 	OK(xuiWidgetCreate(context, &parent));
 	OK(xuiWidgetAddChild(root, parent));
 	OK(xuiWidgetSetRect(parent, (xui_rect_t){10, 10, 310, 180}));
+#if XUI_ENABLE_TABLE_GRID
 	if (audit_mode == GRID_EDIT) {
 		const xui_table_grid_desc_t edit_desc = {.iSize = sizeof(edit_desc), .arrColumns = columns, .iColumnCount = COLS,
 			.iEditMode = XUI_TABLE_GRID_EDIT_DISPLAY, .iSelectionMode = XUI_TABLE_VIEW_SELECTION_CELL,
@@ -891,7 +912,9 @@ int main(int argc, char** argv)
 		OK(xuiWidgetSetRect(edit_grid, (xui_rect_t){10, 10, 260, 145}));
 		table = xuiTableGridGetTableView(edit_grid);
 		CHECK(table);
-	} else {
+	} else
+#endif
+	{
 		OK(xuiTableViewCreate(context, &table, &desc));
 		OK(xuiWidgetAddChild(parent, table));
 		OK(xuiWidgetSetRect(table, (xui_rect_t){10, 10, 260, 145}));
