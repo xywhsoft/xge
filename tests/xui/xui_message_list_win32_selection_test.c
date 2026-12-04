@@ -17,8 +17,8 @@ enum { COMMAND = WM_APP + 1 };
 enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND, DISABLE, ENABLE,
 	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL, PREPARE_NESTED, REPLACE_DOCUMENT, REPLACE_MERGED,
 	UPDATE, SELECT_FIRST, POINTER_FIRST, ROUND_TRIP_ROWS, SELECT_RICH,
-	SELECT_PLAIN_BODY, SELECT_RICH_BODY, SELECT_RICH_CELL };
-enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID, ROW_EVENTS };
+	SELECT_PLAIN_BODY, SELECT_RICH_BODY, SELECT_RICH_CELL, RESIZE_OBJECT, HIT_OBJECT };
+enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID, ROW_EVENTS, OBJECT_BOUNDS };
 
 static xui_context context;
 static xui_widget list, clip_host;
@@ -41,6 +41,28 @@ static void set_document(const char* row_id, const char* markdown)
 	OK(xuiDocumentLoadMarkdown(doc, markdown, strlen(markdown)));
 	OK(xuiMessageListSetNodeDocument(list, row_id, &(xui_message_document_desc_t){
 		.iSize = sizeof(xui_message_document_desc_t), .pDocument = doc}));
+	xuiDocumentRelease(doc);
+}
+
+static int measure_wide_image(xui_document_snapshot snapshot, xui_doc_node_id node,
+	float width, float zoom, xui_vec2_t* size, float* baseline, void* user)
+{
+	(void)snapshot; (void)node; (void)zoom; (void)user;
+	*size = (xui_vec2_t){width + 96, 24};
+	*baseline = 24;
+	return XUI_OK;
+}
+
+static void set_wide_image_document(void)
+{
+	static const char markdown[] = "![Wide image](wide-image)\n";
+	const xui_doc_desc_t desc = {.iSize = sizeof(desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
+	xui_document doc = NULL;
+	OK(xuiDocumentCreate(&desc, &doc));
+	OK(xuiDocumentLoadMarkdown(doc, markdown, sizeof(markdown) - 1));
+	OK(xuiMessageListSetNodeDocument(list, "document", &(xui_message_document_desc_t){
+		.iSize = sizeof(xui_message_document_desc_t), .pDocument = doc,
+		.tRenderer = {.iSize = sizeof(xui_doc_renderer_desc_t), .onObjectMeasure = measure_wide_image}}));
 	xuiDocumentRelease(doc);
 }
 
@@ -145,6 +167,15 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 		return XUI_OK;
 	case UPDATE:
 		return xuiUpdate(context, 0.0f);
+	case RESIZE_OBJECT:
+		OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP, (float)arg, LIST_HEIGHT}));
+		return xuiLayout(context);
+	case HIT_OBJECT: {
+		POINT point = {(int)LOWORD(arg), (int)HIWORD(arg)};
+		xui_doc_position_t hit = {0};
+		REQUIRE(ScreenToClient(window, &point));
+		return xuiMessageListHitNodeDocument(list, "document", point.x, point.y, &hit);
+	}
 	case SELECT_FIRST:
 		return xuiMessageListSetSelected(list, 0);
 	case SELECT_RICH:
@@ -421,6 +452,56 @@ static void check_navigation(HWND window, IUIAutomation* client, IUIAutomationEl
 	IUIAutomationElement_Release(outer);
 	IUIAutomationTreeWalker_Release(walker);
 	printf("mixed message/document navigation: %d failures so far\n", failures);
+}
+
+static void check_object_bounds(HWND window, IUIAutomation* client, IUIAutomationElement* view)
+{
+	IUIAutomationTreeWalker* walker = NULL;
+	IUIAutomationElement* row = find_named(client, view, L"Embedded document");
+	IUIAutomationElement* image = find_named(client, row, L"Wide image");
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	REQUIRE(walker);
+	IUIAutomationElement* document = walk(walker, row, NavigateDirection_FirstChild);
+	REQUIRE(document);
+	LONG previous_width = 0;
+	const int widths[] = {320, 220};
+	for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); ++i) {
+		RECT body, object, row_bounds;
+		BOOL same, offscreen;
+		OK(SendMessageW(window, COMMAND, RESIZE_OBJECT, widths[i]));
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(document, &body));
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(image, &object));
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(row, &row_bounds));
+		HR(IUIAutomationElement_get_CurrentIsOffscreen(image, &offscreen));
+		REQUIRE(body.right > body.left + 4 && body.right + 2 < row_bounds.right &&
+			object.bottom > object.top && object.top >= body.top && object.bottom <= body.bottom);
+		if (i) REQUIRE(body.right - body.left < previous_width);
+		previous_width = body.right - body.left;
+		printf("Embedded image at list width %d: body=%ld px, UIA object=%ld px, overflow=%ld px\n",
+			widths[i], previous_width, object.right - object.left, object.right - body.right);
+		CHECK(!offscreen && object.left == body.left && object.right == body.right);
+		for (int outside = 0; outside <= 1; ++outside) {
+			POINT point = {body.right + (outside ? 2 : -2), (object.top + object.bottom) / 2};
+			IUIAutomationElement* hit = NULL;
+			REQUIRE(SendMessageW(window, COMMAND, HIT_OBJECT, MAKELPARAM(point.x, point.y)) ==
+				(outside ? XUI_ERROR_NOT_FOUND : XUI_OK));
+			HR(IUIAutomation_ElementFromPoint(client, point, &hit));
+			REQUIRE(hit);
+			HR(IUIAutomation_CompareElements(client, hit, outside ? row : image, &same));
+			printf("  %s body: hit expected %s=%d\n", outside ? "outside" : "inside",
+				outside ? "row" : "image", same);
+			CHECK(same);
+			IUIAutomationElement_Release(hit);
+		}
+		IUIAutomationElement* current = find_named(client, row, L"Wide image");
+		HR(IUIAutomation_CompareElements(client, image, current, &same));
+		CHECK(same);
+		IUIAutomationElement_Release(current);
+	}
+	IUIAutomationElement_Release(document);
+	IUIAutomationElement_Release(image);
+	IUIAutomationElement_Release(row);
+	IUIAutomationTreeWalker_Release(walker);
 }
 
 static IUIAutomationElement* required_child(IUIAutomationTreeWalker* walker, IUIAutomationElement* from,
@@ -773,6 +854,7 @@ static int client_main(HWND window, int mode, const char* desktop_name)
 	if (mode == DOCUMENT_GRID) { check_document_grid(window, client, view); goto done; }
 	if (mode == DENSE_GRID) { check_dense_grid(window, client, view); goto done; }
 	if (mode == ROW_EVENTS) { check_row_events(window, client, view); goto done; }
+	if (mode == OBJECT_BOUNDS) { check_object_bounds(window, client, view); goto done; }
 	first = find_named(client, view, L"Plain message");
 	if (mode == DESCENDANTS) {
 		IUIAutomationTreeWalker* walker = NULL;
@@ -887,6 +969,7 @@ int main(int argc, char** argv)
 	if (argc == 2 && !strcmp(argv[1], "--descendants")) { mode = DESCENDANTS; row_count = LARGE_ROWS; }
 	else if (argc == 2 && !strcmp(argv[1], "--dense-grid")) { mode = DENSE_GRID; row_count = DENSE_GRID_ROWS; }
 	else if (argc == 2 && !strcmp(argv[1], "--row-events")) mode = ROW_EVENTS;
+	else if (argc == 2 && !strcmp(argv[1], "--object-bounds")) mode = OBJECT_BOUNDS;
 #if XUI_ENABLE_SCROLL_VIEW
 	else if (argc == 2 && !strcmp(argv[1], "--nested-scroll")) mode = NESTED_SCROLL;
 	else if (argc == 2 && !strcmp(argv[1], "--document-grid")) mode = DOCUMENT_GRID;
@@ -929,7 +1012,7 @@ int main(int argc, char** argv)
 	OK(xuiMessageListCreate(context, &list, NULL));
 	OK(xuiWidgetAddChild(clip_host, list));
 	OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP - CLIP_TOP, 320, LIST_HEIGHT}));
-	if (mode == ROW_EVENTS) {
+	if (mode == ROW_EVENTS || mode == OBJECT_BOUNDS) {
 		OK(xuiWidgetSetRect(clip_host, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
 		OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP, 320, LIST_HEIGHT}));
 	}
@@ -947,7 +1030,8 @@ int main(int argc, char** argv)
 	OK(xuiMessageListSetAutoScroll(list, 0));
 	OK(xuiMessageListSetNodes(list, rows, row_count));
 	free(rows);
-	set_document("document", (mode == DOCUMENT_GRID || mode == DENSE_GRID) ? two_tables : markdown);
+	if (mode == OBJECT_BOUNDS) set_wide_image_document();
+	else set_document("document", (mode == DOCUMENT_GRID || mode == DENSE_GRID) ? two_tables : markdown);
 	if (mode == DOCUMENT_GRID || mode == DENSE_GRID)
 		set_document("second-document", "| Second header |\n| --- |\n| Second value |\n");
 	OK(xuiLayout(context));

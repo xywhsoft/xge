@@ -2207,14 +2207,17 @@ static int __xuiMessageAccessibleGetDocument(xui_widget pWidget,
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tContent = xuiWidgetGetContentRect(pWidget);
 	if ( iRet == XUI_OK ) {
+		xui_rect_t tBody = {tWorld.fX + tContent.fX + pMessage->tTextRect.fX,
+			tWorld.fY + tContent.fY + pMessage->tTextRect.fY - pData->fScrollY,
+			pMessage->tTextRect.fW, pMessage->tTextRect.fH};
 		pResult->tBounds = (xui_rect_t){
-			tWorld.fX + tContent.fX + pMessage->tTextRect.fX + (float)tNodeRect.x,
-			tWorld.fY + tContent.fY + pMessage->tTextRect.fY +
-				(float)tNodeRect.y - pData->fScrollY,
+			tBody.fX + (float)tNodeRect.x, tBody.fY + (float)tNodeRect.y,
 			(float)tNodeRect.width, (float)tNodeRect.height};
 		pResult->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW);
+		/* The renderer may lay out objects beyond the body it can paint into. */
+		tBody = xuiInternalRectIntersect(tBody, __xuiMessageVisibleContent(pWidget, tWorld, tContent));
 		pResult->tBounds = xuiInternalRectIntersect(pResult->tBounds,
-			__xuiMessageVisibleContent(pWidget, tWorld, tContent));
+			tBody);
 		if ( pResult->tBounds.fW <= 0 || pResult->tBounds.fH <= 0 )
 			pResult->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
 	} else pResult->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
