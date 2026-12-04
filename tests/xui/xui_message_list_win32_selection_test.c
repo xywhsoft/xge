@@ -15,12 +15,16 @@ enum { WIDTH = 360, HEIGHT = 240, ROWS = 24, LARGE_ROWS = 4096 };
 enum { LIST_TOP = 20, LIST_HEIGHT = 220, CLIP_TOP = 88, CLIP_HEIGHT = 90, REVEAL_ROW = 2 };
 enum { COMMAND = WM_APP + 1 };
 enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND, DISABLE, ENABLE,
-	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL };
+	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL, PREPARE_NESTED };
 
 static xui_context context;
 static xui_widget list, clip_host;
 static int failures;
 static int row_count = ROWS;
+#if XUI_ENABLE_SCROLL_VIEW
+static xui_widget inner, outer;
+static int nested_scroll;
+#endif
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "MessageList UIA line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "MessageList UIA setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
@@ -98,6 +102,14 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 	case RESET_REVEAL:
 		OK(xuiWidgetSetOverflow(clip_host, XUI_OVERFLOW_VISIBLE));
 		return xuiMessageListSetScroll(list, 0);
+#if XUI_ENABLE_SCROLL_VIEW
+	case PREPARE_NESTED:
+		OK(xuiScrollViewSetOffset(outer, 0, arg ? 480 : 0));
+		OK(xuiScrollViewSetOffset(inner, 0, arg ? 480 : 0));
+		if (arg) OK(xuiMessageListScrollToEnd(list));
+		else OK(xuiMessageListSetScroll(list, 0));
+		return xuiMessageListGetNodeRect(list, arg ? 0 : row_count - 1).fH;
+#endif
 	}
 	return XUI_ERROR_INVALID_ARGUMENT;
 }
@@ -161,6 +173,51 @@ static void check_clipped_reveal(HWND window, IUIAutomation* client, IUIAutomati
 	IUIAutomationScrollItemPattern_Release(scroll);
 	IUIAutomationElement_Release(row);
 }
+
+#if XUI_ENABLE_SCROLL_VIEW
+static void check_nested_reveal(HWND window, IUIAutomation* client, IUIAutomationElement* view)
+{
+	for (int above = 0; above <= 1; ++above) {
+		const wchar_t* name = above ? L"Plain message" : L"Tail message";
+		IUIAutomationElement* row = find_named(client, view, name);
+		IUIAutomationScrollItemPattern* scroll = NULL;
+		BOOL offscreen, same;
+		RECT after, repeated;
+		const LONG height = (LONG)SendMessageW(window, COMMAND, PREPARE_NESTED, above);
+		REQUIRE(height > 0 && height < 82);
+		HR(IUIAutomationElement_get_CurrentIsOffscreen(row, &offscreen));
+		REQUIRE(offscreen);
+		HR(IUIAutomationElement_GetCurrentPatternAs(row, UIA_ScrollItemPatternId,
+			&IID_IUIAutomationScrollItemPattern, (void**)&scroll));
+		REQUIRE(scroll);
+		HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+		HR(IUIAutomationElement_get_CurrentIsOffscreen(row, &offscreen));
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(row, &after));
+		printf("UIA nested ScrollIntoView from %s: offscreen=%d, visible height=%ld/%ld\n",
+			above ? "above" : "below", offscreen, after.bottom - after.top, height);
+		CHECK(!offscreen && after.bottom - after.top == height);
+		HR(IUIAutomationScrollItemPattern_ScrollIntoView(scroll));
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(row, &repeated));
+		CHECK(EqualRect(&after, &repeated));
+		IUIAutomationElement* found = find_named(client, view, name);
+		HR(IUIAutomation_CompareElements(client, row, found, &same));
+		CHECK(same);
+		IUIAutomationElement_Release(found);
+		IUIAutomationScrollItemPattern_Release(scroll);
+		IUIAutomationElement_Release(row);
+	}
+}
+
+static xui_widget scroll_host(xui_widget parent, xui_rect_t rect)
+{
+	xui_widget host;
+	OK(xuiScrollViewCreate(context, &host, NULL));
+	OK(xuiWidgetAddChild(parent, host));
+	OK(xuiWidgetSetRect(host, rect));
+	OK(xuiScrollViewSetContentSize(host, rect.fW - 12, 480));
+	return host;
+}
+#endif
 
 static int only_selected(IUIAutomationSelectionPattern* selection, const wchar_t* expected, const char* label)
 {
@@ -293,6 +350,16 @@ static DWORD WINAPI client_thread(void* user)
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
 	REQUIRE(host);
 	view = find_named(client, host, L"Message selection");
+#if XUI_ENABLE_SCROLL_VIEW
+	if (nested_scroll) {
+		check_nested_reveal(window, client, view);
+		IUIAutomationElement_Release(view);
+		IUIAutomationElement_Release(host);
+		IUIAutomation_Release(client);
+		CoUninitialize();
+		return failures ? 1 : 0;
+	}
+#endif
 	first = find_named(client, view, L"Plain message");
 	if (row_count == LARGE_ROWS) {
 		IUIAutomationTreeWalker* walker = NULL;
@@ -403,6 +470,9 @@ int main(int argc, char** argv)
 
 	setvbuf(stdout, NULL, _IONBF, 0);
 	if (argc == 2 && !strcmp(argv[1], "--descendants")) row_count = LARGE_ROWS;
+#if XUI_ENABLE_SCROLL_VIEW
+	else if (argc == 2 && !strcmp(argv[1], "--nested-scroll")) nested_scroll = 1;
+#endif
 	else REQUIRE(argc == 1);
 	rows = calloc((size_t)row_count, sizeof(*rows));
 	REQUIRE(rows);
@@ -435,6 +505,16 @@ int main(int argc, char** argv)
 	OK(xuiMessageListCreate(context, &list, NULL));
 	OK(xuiWidgetAddChild(clip_host, list));
 	OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP - CLIP_TOP, 320, LIST_HEIGHT}));
+#if XUI_ENABLE_SCROLL_VIEW
+	if (nested_scroll) {
+		outer = scroll_host(root, (xui_rect_t){0, 15, WIDTH, 82});
+		inner = scroll_host(xuiScrollViewGetContentWidget(outer), (xui_rect_t){0, 144, 338, 130});
+		OK(xuiWidgetRemoveFromParent(clip_host));
+		OK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(inner), clip_host));
+		OK(xuiWidgetSetRect(clip_host, (xui_rect_t){0, 160, 320, LIST_HEIGHT}));
+		OK(xuiWidgetSetRect(list, (xui_rect_t){0, 0, 320, LIST_HEIGHT}));
+	}
+#endif
 	OK(xuiWidgetSetAccessibleName(list, "Message selection"));
 	OK(xuiMessageListSetAutoScroll(list, 0));
 	OK(xuiMessageListSetNodes(list, rows, row_count));

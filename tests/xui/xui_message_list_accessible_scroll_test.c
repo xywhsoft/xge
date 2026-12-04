@@ -54,6 +54,79 @@ static void expect_reveal(xui_widget list, int index, int height, const char* sc
     CHECK(fabsf(xuiMessageListGetScroll(list) - scroll) < 0.01f);
 }
 
+#if XUI_ENABLE_SCROLL_VIEW
+static xui_widget scroll_host(xui_widget parent, xui_rect_t rect, float height)
+{
+    xui_widget host;
+    OK(xuiScrollViewCreate(xuiWidgetGetContext(parent), &host, NULL));
+    OK(xuiWidgetAddChild(parent, host));
+    OK(xuiWidgetSetRect(host, rect));
+    OK(xuiScrollViewSetContentSize(host, rect.fW - 16, height));
+    return host;
+}
+
+static float scroll_axis(xui_widget host, int horizontal)
+{
+    float x, y;
+    OK(xuiScrollViewGetOffset(host, &x, &y));
+    return horizontal ? x : y;
+}
+
+static void expect_nested_reveal(xui_widget list, int index, int height, xui_widget inner,
+    xui_widget outer, xui_widget focus, int direction, const char* scenario)
+{
+    float start_list = xuiMessageListGetScroll(list), start_inner = scroll_axis(inner, 0);
+    float start_outer = scroll_axis(outer, 0), end_list, end_inner, end_outer;
+    float end_inner_x, end_outer_x;
+    int selected = xuiMessageListGetSelected(list);
+    xui_accessible_node_t before = get_node(list, index), after;
+    CHECK(before.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN);
+    OK(xuiWidgetPerformAccessibleAction(list, before.iId, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL));
+    after = get_node(list, index);
+    end_list = xuiMessageListGetScroll(list);
+    end_inner = scroll_axis(inner, 0);
+    end_outer = scroll_axis(outer, 0);
+    end_inner_x = scroll_axis(inner, 1);
+    end_outer_x = scroll_axis(outer, 1);
+    printf("%s: height %d/%d; list %.0f -> %.0f, inner %.0f -> %.0f, outer %.0f -> %.0f\n",
+        scenario, after.tBounds.fH, height, start_list, end_list,
+        start_inner, end_inner, start_outer, end_outer);
+    CHECK(after.tBounds.fH == height && !(after.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN));
+    CHECK(after.iId == before.iId);
+    CHECK((end_list - start_list) * direction > 0);
+    CHECK((end_inner - start_inner) * direction > 0);
+    CHECK((end_outer - start_outer) * direction > 0);
+    OK(xuiWidgetPerformAccessibleAction(list, before.iId, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL));
+    CHECK(xuiMessageListGetScroll(list) == end_list && scroll_axis(inner, 0) == end_inner &&
+        scroll_axis(outer, 0) == end_outer && scroll_axis(inner, 1) == end_inner_x &&
+        scroll_axis(outer, 1) == end_outer_x);
+    CHECK(xuiGetFocusWidget(xuiWidgetGetContext(list)) == focus && xuiMessageListGetSelected(list) == selected);
+}
+
+static void expect_fixed_clip(xui_widget list, int index, xui_widget inner, xui_widget outer,
+    const char* scenario)
+{
+    float inner_x = scroll_axis(inner, 1), inner_y = scroll_axis(inner, 0);
+    float outer_x = scroll_axis(outer, 1), outer_y = scroll_axis(outer, 0);
+    xui_accessible_node_t node = get_node(list, index);
+    CHECK(node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN);
+    OK(xuiWidgetPerformAccessibleAction(list, node.iId, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL));
+    node = get_node(list, index);
+    CHECK((node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN) && node.tBounds.fH == 0);
+    CHECK(scroll_axis(inner, 1) == inner_x && scroll_axis(inner, 0) == inner_y &&
+        scroll_axis(outer, 1) == outer_x && scroll_axis(outer, 0) == outer_y);
+    printf("%s: height %d, inner %.0f/%.0f -> %.0f/%.0f, outer %.0f/%.0f -> %.0f/%.0f\n",
+        scenario, node.tBounds.fH, inner_x, inner_y, scroll_axis(inner, 1), scroll_axis(inner, 0),
+        outer_x, outer_y, scroll_axis(outer, 1), scroll_axis(outer, 0));
+}
+
+static int clear_on_arrange(xui_widget host, xui_rect_t rect, void* user)
+{
+    (void)host; (void)rect;
+    return xuiMessageListClear((xui_widget)user);
+}
+#endif
+
 int main(void)
 {
     static const char markdown[] = "Start marker\n\n"
@@ -140,6 +213,116 @@ int main(void)
     OK(xuiLayout(context));
     OK(xuiMessageListSetScroll(list, cell_top - content.fH + cell_height));
     expect_reveal(list, cell, cell_height, "table cell outside ancestor-clipped viewport");
+
+#if XUI_ENABLE_SCROLL_VIEW
+    {
+        xui_widget outer = scroll_host(root_widget, (xui_rect_t){0, 0, 350, 72}, 450);
+        xui_widget inner = scroll_host(xuiScrollViewGetContentWidget(outer),
+            (xui_rect_t){0, 140, 330, 104}, 460);
+        xui_widget focus;
+        int tail = find_node(list, XUI_ACCESSIBLE_ROLE_LIST_ITEM, "Later message");
+        int tail_height = xuiMessageListGetNodeRect(list, 1).fH;
+        int cell_width = get_node(list, cell).tBounds.fW;
+        uint64_t cell_id = get_node(list, cell).iId;
+        OK(xuiWidgetRemoveFromParent(host));
+        OK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(inner), host));
+        OK(xuiWidgetSetRect(host, (xui_rect_t){0, 160, 308, 136}));
+        OK(xuiWidgetSetRect(list, (xui_rect_t){12, -20, 280, 156}));
+        OK(xuiWidgetCreate(context, &focus));
+        OK(xuiWidgetAddChild(root_widget, focus));
+        OK(xuiWidgetSetRect(focus, (xui_rect_t){0, 150, 70, 30}));
+        OK(xuiWidgetSetFocusable(focus, 1));
+        OK(xuiLayout(context));
+        OK(xuiSetFocusWidget(context, focus));
+        OK(xuiMessageListSetSelected(list, 0));
+
+        OK(xuiMessageListSetScroll(list, 0));
+        expect_nested_reveal(list, tail, tail_height, inner, outer, focus, 1, "plain row below two hosts");
+        OK(xuiScrollViewSetOffset(inner, 0, 460));
+        OK(xuiScrollViewSetOffset(outer, 0, 450));
+        OK(xuiMessageListScrollToEnd(list));
+        expect_nested_reveal(list, first, first_height, inner, outer, focus, -1, "document text above two hosts");
+        OK(xuiScrollViewSetOffset(inner, 0, 0));
+        OK(xuiScrollViewSetOffset(outer, 0, 0));
+        OK(xuiMessageListSetScroll(list, 0));
+        expect_nested_reveal(list, cell, cell_height, inner, outer, focus, 1, "table cell below two hosts");
+
+        OK(xuiWidgetSetRect(inner, (xui_rect_t){380, 140, 330, 104}));
+        OK(xuiWidgetSetRect(host, (xui_rect_t){360, 160, 308, 136}));
+        OK(xuiScrollViewSetContentSize(inner, 700, 460));
+        OK(xuiScrollViewSetContentSize(outer, 750, 450));
+        OK(xuiLayout(context));
+        OK(xuiScrollViewSetOffset(inner, 0, 0));
+        OK(xuiScrollViewSetOffset(outer, 0, 0));
+        OK(xuiMessageListSetScroll(list, 0));
+        expect_nested_reveal(list, cell, cell_height, inner, outer, focus, 1, "table cell below and right");
+        CHECK(cell_width > 0 && get_node(list, cell).tBounds.fW == cell_width);
+        CHECK(scroll_axis(inner, 1) > 0 && scroll_axis(outer, 1) > 0);
+
+        node = get_node(list, cell);
+        if (node.tBounds.fH == cell_height) {
+            /* Place a short viewport inside the cell while the cell still crosses the list edge. */
+            float list_y = xuiMessageListGetScroll(list) - 10;
+            float inner_y = scroll_axis(inner, 0), inner_x = scroll_axis(inner, 1);
+            float outer_y = scroll_axis(outer, 0) + node.tBounds.fY + 12;
+            float outer_x = scroll_axis(outer, 1);
+            int scrollbar = 72 - xuiScrollViewGetViewportRect(outer).fH;
+            CHECK(scrollbar == 8);
+            for (int height = 12; height <= 20; height += 8) {
+                int short_height;
+                OK(xuiWidgetSetRect(outer, (xui_rect_t){0, 0, 350, height}));
+                OK(xuiLayout(context));
+                OK(xuiMessageListSetScroll(list, list_y));
+                OK(xuiScrollViewSetOffset(outer, outer_x, outer_y));
+                short_height = xuiScrollViewGetViewportRect(outer).fH;
+                node = get_node(list, cell);
+                printf("short ScrollView height %d: viewport %d, cell visible height %d\n",
+                    height, short_height, node.tBounds.fH);
+                CHECK(short_height == height - 8 && node.tBounds.fH == short_height);
+                OK(xuiWidgetPerformAccessibleAction(list, cell_id, XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL));
+                CHECK(xuiMessageListGetScroll(list) == list_y && scroll_axis(inner, 0) == inner_y &&
+                    scroll_axis(outer, 0) == outer_y && scroll_axis(inner, 1) == inner_x &&
+                    scroll_axis(outer, 1) == outer_x);
+            }
+            OK(xuiWidgetSetRect(outer, (xui_rect_t){0, 0, 350, 72}));
+            OK(xuiLayout(context));
+        }
+
+        OK(xuiWidgetSetRect(host, (xui_rect_t){360, 160, 308, 20}));
+        OK(xuiWidgetSetRect(list, (xui_rect_t){12, 40, 280, 156}));
+        OK(xuiLayout(context));
+        OK(xuiScrollViewSetOffset(inner, 70, 60));
+        OK(xuiScrollViewSetOffset(outer, 50, 90));
+        expect_fixed_clip(list, cell, inner, outer, "ordinary clip between list and inner ScrollView");
+        OK(xuiWidgetSetRect(host, (xui_rect_t){360, 160, 308, 136}));
+        OK(xuiWidgetSetRect(list, (xui_rect_t){12, -20, 280, 156}));
+
+        xui_widget fixed;
+        OK(xuiWidgetCreate(context, &fixed));
+        OK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(outer), fixed));
+        OK(xuiWidgetSetRect(fixed, (xui_rect_t){380, 100, 330, 20}));
+        OK(xuiWidgetSetOverflow(fixed, XUI_OVERFLOW_CLIP));
+        OK(xuiWidgetRemoveFromParent(inner));
+        OK(xuiWidgetAddChild(fixed, inner));
+        OK(xuiWidgetSetRect(inner, (xui_rect_t){0, 40, 330, 104}));
+        OK(xuiLayout(context));
+        expect_fixed_clip(list, cell, inner, outer, "ordinary clip between the two ScrollViews");
+        OK(xuiWidgetRemoveFromParent(inner));
+        OK(xuiWidgetAddChild(xuiScrollViewGetContentWidget(outer), inner));
+        OK(xuiWidgetSetRect(inner, (xui_rect_t){380, 140, 330, 104}));
+        OK(xuiLayout(context));
+
+        OK(xuiScrollViewSetOffset(inner, 0, 0));
+        OK(xuiScrollViewSetOffset(outer, 0, 0));
+        OK(xuiMessageListSetScroll(list, 0));
+        OK(xuiWidgetSetLayoutCompleteCallback(host, clear_on_arrange, list));
+        OK(xuiWidgetInvalidate(host, XUI_WIDGET_DIRTY_LAYOUT));
+        CHECK(xuiWidgetPerformAccessibleAction(list, cell_id,
+            XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW, NULL) == XUI_ERROR_BUSY);
+        CHECK(xuiMessageListGetNodeCount(list) == 0 && scroll_axis(outer, 0) == 0 && scroll_axis(outer, 1) == 0);
+        OK(xuiWidgetSetLayoutCompleteCallback(host, NULL, NULL));
+    }
+#endif
 
     xuiDocumentRelease(document);
     OK(xuiDestroyChecked(context));
