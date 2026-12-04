@@ -318,6 +318,31 @@ int main(void)
 	if ( iRet == XUI_OK ) iRet = __xuiMenuBarMoveToItem(pContext, pMenuBar, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestProxyGetTextMeasureCount(&tState) == iMeasureCount,
 		"pointer movement reuses menu bar layout measurements");
+	const xui_rect_t tViewBefore = xuiMenuBarGetItemRect(pMenuBar, 2);
+	tAccessible.iSize = sizeof(tAccessible);
+	iRet = xuiWidgetGetAccessibleNode(pMenuBar, 3, &tAccessible);
+	XUI_TEST_CHECK(iRet == XUI_OK, "initial View accessible node");
+	const uint64_t iViewId = tAccessible.iId;
+	iMeasureCount = xuiTestProxyGetTextMeasureCount(&tState);
+	for ( int j = 0; j < 16; ++j ) {
+		const int bEnabled = !(j % 2);
+		arrBarItems[2].iState = bEnabled ? XUI_MENUBAR_ITEM_ENABLED : 0;
+		arrBarItems[2].iMnemonic = bEnabled ? 'W' : 0;
+		iRet = xuiMenuBarSetItems(pMenuBar, arrBarItems, 3);
+		XUI_TEST_CHECK(iRet == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			xuiMenuBarIsItemEnabled(pMenuBar, 2) == bEnabled &&
+			xuiMenuBarGetItem(pMenuBar, 2)->iMnemonic == arrBarItems[2].iMnemonic,
+			"batch publishes enabled state and mnemonic");
+		tAccessible.iSize = sizeof(tAccessible);
+		const xui_rect_t tViewAfter = xuiMenuBarGetItemRect(pMenuBar, 2);
+		XUI_TEST_CHECK(tViewBefore.fX == tViewAfter.fX && tViewBefore.fY == tViewAfter.fY &&
+			tViewBefore.fW == tViewAfter.fW && tViewBefore.fH == tViewAfter.fH &&
+			xuiWidgetGetAccessibleNode(pMenuBar, 3, &tAccessible) == XUI_OK && tAccessible.iId == iViewId,
+			"batch preserves the retained title's geometry and accessible identity");
+	}
+	const int iBatchMeasures = xuiTestProxyGetTextMeasureCount(&tState) - iMeasureCount;
+	printf("MenuBar state and mnemonic batches: 16 updates, %d title measurements\n", iBatchMeasures);
+	XUI_TEST_CHECK(iBatchMeasures == 0, "state and mnemonic batches reuse title measurements");
 	XUI_TEST_CHECK(xuiWidgetGetAccessibleNodeCount(pMenuBar) == 4, "accessible item count");
 	memset(&tAccessible, 0, sizeof(tAccessible));
 	tAccessible.iSize = sizeof(tAccessible);

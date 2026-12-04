@@ -2162,6 +2162,7 @@ static int __xuiMenuBarSetItemsOperation(xui_widget pWidget, const xui_menubar_i
 	int iOldOpen;
 	int iOldChangeCount;
 	int bOldLayoutDirty;
+	int bReuseLayout;
 	int iRet;
 	int i;
 
@@ -2184,10 +2185,13 @@ static int __xuiMenuBarSetItemsOperation(xui_widget pWidget, const xui_menubar_i
 	}
 	/* No stable key is supplied by callers: preserve only unchanged titles in the same slot. */
 	iLastId = pData->iLastAccessibleItemId;
+	bReuseLayout = iCount == pData->iItemCount;
 	for ( i = 0; i < iCount; i++ ) {
 		if ( i < pData->iItemCount && __xuiMenuBarSameTitle(&pData->arrItems[i], &arrNew[i]) ) {
 			arrNewIds[i] = pData->arrAccessibleItemIds[i];
+			arrNew[i].tRect = pData->arrItems[i].tRect;
 		} else {
+			bReuseLayout = 0;
 			if ( iLastId == UINT64_MAX ) {
 				iRet = XUI_ERROR_INVALID_STATE;
 				goto failed_new;
@@ -2217,10 +2221,11 @@ static int __xuiMenuBarSetItemsOperation(xui_widget pWidget, const xui_menubar_i
 	pData->iActive = -1;
 	pData->iOpen = -1;
 	__xuiMenuBarMarkChanged(pData);
-	pData->bLayoutDirty = 1;
+	if ( !bReuseLayout ) pData->bLayoutDirty = 1;
 	iRet = __xuiMenuBarRegisterMnemonics(pWidget, pData);
 	if ( iRet == XUI_OK ) {
-		iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER |
+			(bReuseLayout ? 0u : XUI_WIDGET_DIRTY_LAYOUT));
 	}
 	if ( iRet != XUI_OK ) {
 		(void)__xuiMenuBarResetMnemonics(pWidget, pData);
