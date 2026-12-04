@@ -9,7 +9,7 @@
 
 测试列为 `tests/xui/build_<名称>_test.bat` 的 `<名称>`。每个 `XUI_ENABLE_` 宏的后缀对应一行，基础控件单列为 `WIDGET`。
 
-最新专项：[第 157 批输入法视觉位置与原生恢复](XUI_WIDGET_AUDIT_2026-11-30.md#第一百五十七批输入法视觉位置与原生恢复)，覆盖 TextEdit、CodeEdit、MessageList 与 FileDialog；专项通过不等于控件结案。
+最新专项：[第 158 批视觉光标与进程外通知](XUI_WIDGET_AUDIT_2026-11-30.md#第一百五十八批视觉光标与进程外通知)，覆盖 TextEdit、CodeEdit、DocumentEditor 与 TableView；专项通过不等于控件结案。
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
