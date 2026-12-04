@@ -370,8 +370,6 @@ int main(void)
 	int iSessionResizeBefore;
 	int iInputCallsBefore;
 	int iInputBytesBefore;
-	int iPoll;
-	int iPollBytes;
 	int i;
 	int iOscSize;
 	float fScrollY;
@@ -1537,6 +1535,9 @@ int main(void)
 		"SSH session rejects unknown process flags before launch");
 
 #if defined(_WIN32) || defined(_WIN64)
+	int iPoll;
+	int iPollBytes;
+
 	memset(&tProcessDesc, 0, sizeof(tProcessDesc));
 	tProcessDesc.iSize = sizeof(tProcessDesc);
 	tProcessDesc.sCommandLine = "cmd.exe /d /c echo xuiok";
