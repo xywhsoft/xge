@@ -7,16 +7,23 @@
 #include "xui_native_accessibility_internal.h"
 #include "xui_test_proxy.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
-enum { ENABLE = 1, DISABLE, CURSOR_ONLY, MUTATE, DESTROY, COLLECT, HISTORY_BUDGET };
+enum { ENABLE = 1, DISABLE, CURSOR_ONLY, MUTATE, DESTROY, COLLECT, HISTORY_BUDGET,
+	PREEDIT_INTACT, CANCEL_PREEDIT };
+enum { VIEWPORT_SCALE = 2 };
 static xui_context context;
 static xui_widget terminal;
 static LONG checks, failures;
 static int text_events, selection_events;
+static int preedits, composition_ends, input_bytes;
 static const wchar_t combining[] = L"e\x0301\x0323";
 static const wchar_t transcript[] = L"one\ne\x0301\x0323\x754c!\nthree\nfour\nfive";
+static const wchar_t clipped_transcript[] = L"row00\nrow01\nrow02\nrow03\nrow04\nrow05\n"
+	L"row06\nrow07\nrow08\nrow09\nrow10\nrow11";
+static const char preedit_text[] = "\xE3\x81\x82";
 
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "setup %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define OK(c) REQUIRE((c) == XUI_OK)
@@ -63,6 +70,27 @@ static void events(xui_context ctx, xui_widget widget, const xui_accessibility_e
 	if ( event->iType == XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED ) ++selection_events;
 }
 
+static int composition_event(xui_widget widget, const xui_edit_event_t* event, void* user)
+{
+	(void)user;
+	if ( widget == terminal && event->iType == XUI_EDIT_EVENT_COMPOSITION_CHANGED ) {
+		REQUIRE(event->bValid);
+		if ( event->iTextSize == 0 ) ++composition_ends;
+		else {
+			REQUIRE(event->iTextSize == sizeof(preedit_text) - 1 &&
+				memcmp(event->sText, preedit_text, sizeof(preedit_text) - 1) == 0);
+			++preedits;
+		}
+	}
+	return XUI_OK;
+}
+
+static void input(xui_widget widget, const uint8_t* bytes, int size, void* user)
+{
+	(void)widget; (void)bytes; (void)user;
+	input_bytes += size;
+}
+
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
 	if ( message == WM_APP ) {
@@ -73,6 +101,18 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case MUTATE: OK(xuiTerminalWriteText(terminal, "\x1b[3;5H+")); OK(xuiTerminalFlush(terminal)); break;
 		case HISTORY_BUDGET: history_budget(); break;
 		case DESTROY: xuiWidgetDestroy(terminal); terminal = NULL; break;
+		case PREEDIT_INTACT:
+			OK(xuiUpdate(context, 0));
+			return preedits == 1 && composition_ends == 0 && input_bytes == 0 &&
+				selection_events == 0 && text_events == 0 && xuiGetFocusWidget(context) == terminal;
+		case CANCEL_PREEDIT: {
+			const xui_ime_composition_t cancel = {.iSize = sizeof(cancel), .sText = ""};
+			OK(xuiInputImeCompositionEx(context, &cancel));
+			OK(xuiDispatchPendingEvents(context));
+			OK(xuiUpdate(context, 0));
+			return preedits == 1 && composition_ends == 1 && input_bytes == 0 &&
+				selection_events == 0 && text_events == 0;
+		}
 		}
 		OK(xuiUpdate(context, 0));
 		if ( wp == COLLECT ) {
@@ -245,8 +285,169 @@ done:
 	return 0;
 }
 
-int main(void)
+static bool row_rect(IUIAutomationTextRange* range, POINT origin, int y, int height)
 {
+	SAFEARRAY* array = NULL;
+	HR(IUIAutomationTextRange_GetBoundingRectangles(range, &array));
+	REQUIRE(array);
+	bool matches = false;
+	ULONG count = array->rgsabound[0].cElements;
+	if ( count == 4 ) {
+		double* box;
+		HR(SafeArrayAccessData(array, (void**)&box));
+		matches = box[0] == origin.x + 32 * VIEWPORT_SCALE && box[1] == origin.y + y * VIEWPORT_SCALE &&
+			box[2] == 40 * VIEWPORT_SCALE && box[3] == height * VIEWPORT_SCALE;
+		if ( !matches ) fprintf(stderr, "Range rectangle relative to binding: (%g,%g,%g,%g), expected (%d,%d,%d,%d)\n",
+			box[0] - origin.x, box[1] - origin.y, box[2], box[3], 32 * VIEWPORT_SCALE, y * VIEWPORT_SCALE,
+			40 * VIEWPORT_SCALE, height * VIEWPORT_SCALE);
+		HR(SafeArrayUnaccessData(array));
+	} else fprintf(stderr, "Range rectangle has %lu coordinates, expected 4\n", (unsigned long)count);
+	SafeArrayDestroy(array);
+	return matches;
+}
+
+static void hit_digit(IUIAutomationTextPattern* text, POINT origin, LONG y, const wchar_t* digit)
+{
+	IUIAutomationTextRange* hit = NULL;
+	/* The last digit is the fifth cell, starting at logical x = 32 + 4 * 8. */
+	const POINT point = {origin.x + 68 * VIEWPORT_SCALE, origin.y + y * VIEWPORT_SCALE};
+	HR(IUIAutomationTextPattern_RangeFromPoint(text, point, &hit));
+	REQUIRE(hit);
+	CHECK(range_text(hit, L"", true));
+	HR(IUIAutomationTextRange_ExpandToEnclosingUnit(hit, TextUnit_Character));
+	CHECK(range_text(hit, digit, true));
+	IUIAutomationTextRange_Release(hit);
+}
+
+static bool visible_text(IUIAutomationTextPattern* text, const wchar_t* expected)
+{
+	IUIAutomationTextRangeArray* ranges = NULL;
+	HR(IUIAutomationTextPattern_GetVisibleRanges(text, &ranges));
+	IUIAutomationTextRange* visible = first_range(ranges);
+	bool matches = range_text(visible, expected, true);
+	IUIAutomationTextRange_Release(visible);
+	return matches;
+}
+
+static int clipped_client(HWND window, const char* desktop_name)
+{
+	DWORD provider_pid;
+	char actual_desktop[64];
+	REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
+	REQUIRE(GetUserObjectInformationA(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME,
+		actual_desktop, sizeof(actual_desktop), NULL) && strcmp(actual_desktop, desktop_name) == 0);
+	POINT origin = {0};
+	REQUIRE(ClientToScreen(window, &origin));
+	origin.x += 12;
+	origin.y += 8;
+	IUIAutomation* client = NULL;
+	IUIAutomationElement *host = NULL, *element = NULL;
+	IUIAutomationCondition* condition = NULL;
+	IUIAutomationTextPattern* text = NULL;
+	IUIAutomationScrollPattern* scroll = NULL;
+	VARIANT name = {.vt = VT_BSTR, .bstrVal = SysAllocString(L"Terminal range fixture")};
+	REQUIRE(name.bstrVal);
+	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+	HR(IUIAutomation_ElementFromHandle(client, window, &host));
+	HR(IUIAutomation_CreatePropertyCondition(client, UIA_NamePropertyId, name, &condition));
+	HR(IUIAutomationElement_FindFirst(host, TreeScope_Descendants, condition, &element));
+	REQUIRE(element);
+	HR(IUIAutomationElement_GetCurrentPatternAs(element, UIA_TextPatternId, &IID_IUIAutomationTextPattern, (void**)&text));
+	HR(IUIAutomationElement_GetCurrentPatternAs(element, UIA_ScrollPatternId, &IID_IUIAutomationScrollPattern, (void**)&scroll));
+	REQUIRE(text && scroll);
+	IUIAutomationTextRange *document = NULL, *row4, *row5, *row7, *span;
+	IUIAutomationTextRangeArray* ranges = NULL;
+	double percent;
+	CHECK(SendMessageW(window, WM_APP, PREEDIT_INTACT, 0) == 1);
+	HR(IUIAutomationTextPattern_get_DocumentRange(text, &document));
+	CHECK(range_text(document, clipped_transcript, true));
+	HR(IUIAutomationScrollPattern_SetScrollPercent(scroll, -1, 50));
+	HR(IUIAutomationScrollPattern_get_CurrentVerticalScrollPercent(scroll, &percent));
+	CHECK(percent == 50);
+	CHECK(visible_text(text, L"row05\nrow06\nrow07"));
+	row4 = find(document, L"row04");
+	row5 = find(document, L"row05");
+	row7 = find(document, L"row07");
+	CHECK(row_rect(row5, origin, 40, 14)); /* Top 2 logical pixels clipped. */
+	CHECK(row_rect(row7, origin, 70, 2)); /* Only the first 2 logical pixels of row07 remain. */
+	hit_digit(text, origin, 41, L"5");
+	hit_digit(text, origin, 71, L"7");
+
+	span = find(document, L"row04\nrow05\nrow06");
+	HR(IUIAutomationTextRange_ScrollIntoView(span, TRUE));
+	CHECK(row_rect(row4, origin, 40, 16));
+	CHECK(visible_text(text, L"row04\nrow05"));
+	hit_digit(text, origin, 44, L"4");
+	HR(IUIAutomationTextRange_ScrollIntoView(span, FALSE));
+	IUIAutomationTextRange* row6 = find(document, L"row06");
+	CHECK(row_rect(row6, origin, 56, 16));
+	CHECK(visible_text(text, L"row05\nrow06"));
+	hit_digit(text, origin, 68, L"6");
+	HR(IUIAutomationTextRange_ScrollIntoView(span, FALSE));
+	CHECK(row_rect(row6, origin, 56, 16));
+
+	CHECK(range_text(document, clipped_transcript, true));
+	HR(IUIAutomationTextPattern_GetSelection(text, &ranges));
+	IUIAutomationTextRange* selection = first_range(ranges);
+	CHECK(range_text(selection, L"row01", true));
+	CHECK(SendMessageW(window, WM_APP, PREEDIT_INTACT, 0) == 1);
+	CHECK(SendMessageW(window, WM_APP, CANCEL_PREEDIT, 0) == 1);
+	CHECK(range_text(document, clipped_transcript, true));
+	IUIAutomationTextRange_Release(selection);
+	IUIAutomationTextRange_Release(span);
+	IUIAutomationTextRange_Release(row4);
+	IUIAutomationTextRange_Release(row5);
+	IUIAutomationTextRange_Release(row6);
+	IUIAutomationTextRange_Release(row7);
+	IUIAutomationTextRange_Release(document);
+	IUIAutomationScrollPattern_Release(scroll);
+	IUIAutomationTextPattern_Release(text);
+	IUIAutomationElement_Release(element);
+	IUIAutomationCondition_Release(condition);
+	VariantClear(&name);
+	IUIAutomationElement_Release(host);
+	IUIAutomation_Release(client);
+	CoUninitialize();
+	printf("Terminal Win32 clipped viewport (cross-process, %d%% mapping): %ld checks, %ld failures\n",
+		100 * VIEWPORT_SCALE, (long)checks, (long)failures);
+	return failures ? 1 : 0;
+}
+
+static DWORD run_clipped_process(HWND window, wchar_t* desktop)
+{
+	wchar_t exe[MAX_PATH], command[MAX_PATH + 128];
+	DWORD length = GetModuleFileNameW(NULL, exe, MAX_PATH);
+	REQUIRE(length > 0 && length < MAX_PATH);
+	REQUIRE(swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" --clipped-client %llu %ls",
+		exe, (unsigned long long)(UINT_PTR)window, desktop) > 0);
+	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop};
+	PROCESS_INFORMATION child;
+	REQUIRE(CreateProcessW(exe, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+	CloseHandle(child.hThread);
+	DWORD start = GetTickCount(), result = 2;
+	while ( WaitForSingleObject(child.hProcess, 0) == WAIT_TIMEOUT ) {
+		if ( GetTickCount() - start >= 15000 ) {
+			fputs("Terminal clipped viewport client timed out\n", stderr);
+			TerminateProcess(child.hProcess, 2);
+			WaitForSingleObject(child.hProcess, 1000);
+			break;
+		}
+		(void)MsgWaitForMultipleObjects(1, &child.hProcess, FALSE, 50, QS_ALLINPUT);
+		MSG message;
+		while ( PeekMessageW(&message, NULL, 0, 0, PM_REMOVE) ) DispatchMessageW(&message);
+	}
+	REQUIRE(GetExitCodeProcess(child.hProcess, &result));
+	CloseHandle(child.hProcess);
+	return result;
+}
+
+int main(int argc, char** argv)
+{
+	if ( argc == 4 && strcmp(argv[1], "--clipped-client") == 0 )
+		return clipped_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), argv[3]);
+	bool clipped = argc == 2 && strcmp(argv[1], "--clipped-viewport") == 0;
+	REQUIRE(argc == 1 || clipped);
 	wchar_t desktop_name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	swprintf(desktop_name, 64, L"XUI-Terminal-Range-%lu", GetCurrentProcessId());
@@ -256,49 +457,81 @@ int main(void)
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"XUI.Terminal.Range"};
 	REQUIRE(RegisterClassW(&wc));
 	HWND window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Terminal fixture",
-		WS_POPUP, 0, 0, 300, 160, NULL, NULL, wc.hInstance, NULL);
+		WS_POPUP, clipped ? 70 : 0, clipped ? 90 : 0, clipped ? 672 : 300, clipped ? 432 : 160,
+		NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 	xui_test_proxy_state_t proxy;
 	xuiTestProxyInit(&proxy);
 	xui_widget root;
 	const xui_context_desc_t ctx = {.iSize = sizeof(ctx), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	const xui_terminal_desc_t desc = {.iSize = sizeof(desc), .iColumns = 12, .iRows = 3,
+	const xui_terminal_desc_t desc = {.iSize = sizeof(desc), .iColumns = clipped ? 16 : 12, .iRows = clipped ? 4 : 3,
 		.iScrollbackLimit = 16, .fCellWidth = 8, .fCellHeight = 16, .fPadding = 2};
 	OK(xuiCreateEx(&ctx, &context));
 	OK(xuiSetProxy(context, &proxy.tProxy));
-	OK(xuiSetViewportSize(context, 300, 160));
+	OK(xuiSetViewportSize(context, clipped ? 320 : 300, clipped ? 200 : 160));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));
 	OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL));
 	OK(xuiTerminalCreate(context, &terminal, &desc));
-	OK(xuiWidgetAddChild(root, terminal));
-	OK(xuiWidgetSetRect(terminal, (xui_rect_t){20, 20, 100, 52}));
+	if ( clipped ) {
+		xui_widget clip;
+		OK(xuiWidgetCreate(context, &clip));
+		OK(xuiWidgetAddChild(root, clip));
+		OK(xuiWidgetSetLayoutType(clip, XUI_LAYOUT_MANUAL));
+		OK(xuiWidgetSetOverflow(clip, XUI_OVERFLOW_CLIP));
+		OK(xuiWidgetSetRect(clip, (xui_rect_t){30, 40, 140, 32}));
+		OK(xuiWidgetAddChild(clip, terminal));
+		OK(xuiWidgetSetRect(terminal, (xui_rect_t){0, -20, 132, 68}));
+	} else {
+		OK(xuiWidgetAddChild(root, terminal));
+		OK(xuiWidgetSetRect(terminal, (xui_rect_t){20, 20, 100, 52}));
+	}
 	OK(xuiWidgetSetAccessibleName(terminal, "Terminal range fixture"));
 	OK(xuiLayout(context));
-	OK(xuiTerminalWriteText(terminal, "one\r\ne\xCC\x81\xCC\xA3\xE7\x95\x8C!\r\nthree\r\nfour\r\nfive"));
+	OK(xuiTerminalWriteText(terminal, clipped ?
+		"row00\r\nrow01\r\nrow02\r\nrow03\r\nrow04\r\nrow05\r\nrow06\r\nrow07\r\nrow08\r\nrow09\r\nrow10\r\nrow11" :
+		"one\r\ne\xCC\x81\xCC\xA3\xE7\x95\x8C!\r\nthree\r\nfour\r\nfive"));
 	OK(xuiTerminalFlush(terminal));
-	OK(xuiTerminalSetSelectionRange(terminal, 1, 0, 1, 1));
+	OK(xuiTerminalSetSelectionRange(terminal, 1, 0, 1, clipped ? 5 : 1));
 	OK(xuiUpdate(context, 0));
 	OK(xuiSetAccessibilityEventCallback(context, events, NULL));
-	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 300, 160}));
-	HANDLE thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
-	REQUIRE(thread);
-	DWORD start = GetTickCount(), result;
-	while ( WaitForSingleObject(thread, 0) == WAIT_TIMEOUT ) {
-		MSG message;
-		REQUIRE(GetTickCount() - start < 15000);
-		(void)MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
-		while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+	DWORD result;
+	if ( clipped ) {
+		const xui_ime_composition_t composition = {.iSize = sizeof(composition), .sText = preedit_text,
+			.iTextSize = sizeof(preedit_text) - 1, .iCursor = sizeof(preedit_text) - 1, .bActive = 1};
+		OK(xuiEditSetEvent(terminal, composition_event, NULL));
+		OK(xuiTerminalSetInputCallback(terminal, input, NULL));
+		OK(xuiSetFocusWidget(context, terminal));
+		OK(xuiDispatchPendingEvents(context));
+		OK(xuiInputImeCompositionEx(context, &composition));
+		OK(xuiDispatchPendingEvents(context));
+		OK(xuiUpdate(context, 0));
+		REQUIRE(preedits == 1 && !composition_ends && !input_bytes);
+		OK(xuiInternalNativeAccessibilityBind(context, window,
+			(xui_rect_t){12, 8, 320 * VIEWPORT_SCALE, 200 * VIEWPORT_SCALE}));
+		result = run_clipped_process(window, desktop_name);
+	} else {
+		OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, 300, 160}));
+		HANDLE thread = CreateThread(NULL, 0, client_thread, window, 0, NULL);
+		REQUIRE(thread);
+		DWORD start = GetTickCount();
+		while ( WaitForSingleObject(thread, 0) == WAIT_TIMEOUT ) {
+			MSG message;
+			REQUIRE(GetTickCount() - start < 15000);
+			(void)MsgWaitForMultipleObjects(1, &thread, FALSE, 50, QS_ALLINPUT);
+			while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+		}
+		REQUIRE(GetExitCodeThread(thread, &result) && !result);
+		CloseHandle(thread);
 	}
-	REQUIRE(GetExitCodeThread(thread, &result) && !result);
-	CloseHandle(thread);
 	xuiDestroy(context);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
+	if ( clipped ) return (int)result;
 	printf("Terminal Win32 Text/Scroll: %ld checks, %ld failures\n", (long)checks, (long)failures);
 	return failures ? 1 : 0;
 }

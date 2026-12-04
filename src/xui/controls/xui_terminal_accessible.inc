@@ -120,14 +120,19 @@ typedef struct {
 	int top, first, end;
 } terminal_text_view;
 
+static xui_rect_t terminal_text_clip(xui_widget widget, xui_rect_t* content)
+{
+	xui_rect_t world = xuiWidgetGetWorldRect(widget);
+	*content = xuiWidgetGetContentRect(widget);
+	content->fX += world.fX;
+	content->fY += world.fY;
+	return xuiInternalRectIntersect(*content, xuiInternalWidgetVisibleWorldRect(widget, world));
+}
+
 static bool terminal_text_viewport(xui_widget widget, xui_terminal_data_t* data,
 	terminal_text_view* view)
 {
-	xui_rect_t world = xuiWidgetGetWorldRect(widget);
-	view->content = xuiWidgetGetContentRect(widget);
-	view->content.fX += world.fX;
-	view->content.fY += world.fY;
-	view->clip = xuiInternalRectIntersect(view->content, xuiInternalWidgetVisibleWorldRect(widget, world));
+	view->clip = terminal_text_clip(widget, &view->content);
 	if ( view->clip.fW <= 0 || view->clip.fH <= 0 ||
 	     data->fCellWidth <= 0 || data->fCellHeight <= 0 ) return false;
 	int remainder;
@@ -187,8 +192,12 @@ static int terminal_text_scroll(xui_live_text_owner* owner, int first, int last,
 	if ( !xuiInternalAccessibilityCanAct(widget) ) return XUI_ERROR_UNSUPPORTED;
 	(void)trailing;
 	int row = terminal_text_row(data, align_top || first == last ? first : last - 1);
-	double scroll = data->fPadding + (double)row * data->fCellHeight;
-	if ( !align_top ) scroll += data->fCellHeight - data->tScroll.tViewportRect.fH;
+	xui_rect_t content, clip = terminal_text_clip(widget, &content);
+	double edge = align_top ? 0 : data->tScroll.tViewportRect.fH;
+	/* Align inside the visible slice without moving any ancestor. */
+	if ( clip.fW > 0 && clip.fH > 0 )
+		edge = (double)clip.fY - content.fY + (align_top ? 0 : clip.fH);
+	double scroll = data->fPadding + ((double)row + !align_top) * data->fCellHeight - edge;
 	return xuiTerminalSetScrollOffset(widget, (float)fmax(0, scroll));
 }
 
