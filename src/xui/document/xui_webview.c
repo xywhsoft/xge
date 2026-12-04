@@ -586,7 +586,7 @@ static void webview_sync_host(xui_webview_data* data)
             (void)xuiSetFocusWidget(xuiWidgetGetContext(data->widget), NULL);
         if (!data->host || data->state != XUI_WEBVIEW_READY) return;
     }
-    if (!webview_host_geometry(data, &host_rect, &bounds)) {
+    if (!IsWindowVisible(data->parent) || !webview_host_geometry(data, &host_rect, &bounds)) {
         webview_hide_host(data);
         return;
     }

@@ -5,6 +5,7 @@ param(
     [string]$Out = (Join-Path ([IO.Path]::GetTempPath()) ('xge-webview-position-' + [guid]::NewGuid().ToString('N'))),
     [switch]$RequireRegression,
     [switch]$RequireBoundaryRegression,
+    [switch]$RequireHostVisibilityRegression,
     [switch]$RealCapture
 )
 
@@ -39,6 +40,8 @@ function Invoke-Probe([string]$Executable, [string[]]$Arguments, [int[]]$Allowed
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
 $previousTmpDir = $env:TMPDIR
+$previousBrowserArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+$previousProfile = $env:WEBVIEW2_USER_DATA_FOLDER
 Push-Location $root
 try {
     $base = "$Out/baseline-source"
@@ -48,7 +51,10 @@ try {
     $env:TMPDIR = "$Out/tmp"
     Write-Host "Release DLL SHA256: $((Get-FileHash -LiteralPath "$ReleaseSdk/xge.dll").Hash)"
     $source = 'src/xui/document/xui_webview.c'
-    Invoke-Native git @('archive', '--format=tar', "--output=$Out/baseline.tar", $Baseline, $source, 'include/xui.h')
+    $revision = Invoke-Native git @('rev-parse', '--verify', "$Baseline^{commit}")
+    Write-Host "Baseline source: $revision"
+    Invoke-Native git @('archive', '--format=tar', "--output=$Out/baseline.tar", $revision,
+        $source, 'include/xui.h', 'src/xui/core/xui_internal.h')
     Invoke-Native tar @('-xf', "$Out/baseline.tar", '-C', $base)
     $link = Get-Content -LiteralPath "$ReleaseSdk/link.rsp"
     if (@($link | Where-Object { $_ -match 'src_xui_document_xui_webview\.c\.o"$' }).Count -ne 1) {
@@ -56,7 +62,7 @@ try {
     }
     if ($link -like '*WebView2Loader.dll.lib"') { throw 'Expected the default non-WebView2 release SDK.' }
     $flags = @('-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-DXGE_DLL', '-DXUI_DLL',
-        "-I$base/include", '@config/includes.rsp')
+        "-I$base/include", "-I$base/src/xui/core", '@config/includes.rsp')
     $nativeFlags = $flags + @('-DXGE_BUILD_DLL', '-DXUI_BUILD_DLL', '-DXUI_ENABLE_WEBVIEW2',
         '-DXUI_WEBVIEW_TEST_EXPORTS', '-Wno-unused-function', '-isystem', "$nativeSdk/include")
     foreach ($variant in @('before', 'after')) {
@@ -81,6 +87,7 @@ try {
     Invoke-Native $compiler ($flags + @('-o', "$Out/webview-audit.exe", 'tests/xui/xui_webview_interaction_audit_test.c',
         "$ReleaseSdk/xge.lib", '-luser32'))
     Write-Host "Fake test EXE SHA256: $((Get-FileHash -LiteralPath "$Out/webview-audit.exe").Hash)"
+    Write-Host "Fake loader SHA256: $((Get-FileHash -LiteralPath "$Out/WebView2Loader.dll").Hash)"
     foreach ($variant in @('before', 'after')) {
         $dir = "$Out/$variant"
         Copy-Item -LiteralPath "$Out/webview-audit.exe", "$Out/WebView2Loader.dll" -Destination $dir
@@ -89,12 +96,15 @@ try {
         Invoke-Probe "$dir/webview-audit.exe" @('native') @(0) "$dir/native.log"
         $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireBoundaryRegression) { @(1) } else { @(0, 1) }
         Invoke-Probe "$dir/webview-audit.exe" @('boundary') $allowed "$dir/boundary.log"
+        $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireHostVisibilityRegression) { @(1) } else { @(0, 1) }
+        Invoke-Probe "$dir/webview-audit.exe" @('host-visibility') $allowed "$dir/host-visibility.log"
     }
     New-Item -ItemType Directory -Path "$Out/release" | Out-Null
     Copy-Item -LiteralPath "$Out/webview-audit.exe", "$ReleaseSdk/xge.dll" -Destination "$Out/release"
     Invoke-Probe "$Out/release/webview-audit.exe" @('disabled') @(0) "$Out/release/disabled.log"
 
     if ($RealCapture) {
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--disable-background-networking --no-proxy-server --host-resolver-rules="MAP * ~NOTFOUND"'
         Invoke-Native $compiler ($flags + @('-DXUI_WEBVIEW_TEST_EXPORTS', '-o', "$Out/webview-capture.exe",
             'tests/xui/xui_webview_capture_test.c', "$Out/after/xge.lib", '-luser32'))
         Write-Host "Real capture EXE SHA256: $((Get-FileHash -LiteralPath "$Out/webview-capture.exe").Hash)"
@@ -103,6 +113,7 @@ try {
             New-Item -ItemType Directory -Path $dir | Out-Null
             Copy-Item -LiteralPath "$Out/$variant/xge.dll", "$Out/webview-capture.exe",
                 "$nativeSdk/x64/WebView2Loader.dll" -Destination $dir
+            $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile".Replace('/', '\')
             Invoke-Probe "$dir/webview-capture.exe" @() @(0) "$dir/capture.log"
         }
     }
@@ -110,5 +121,7 @@ try {
     $env:TEMP = $previousTemp
     $env:TMP = $previousTmp
     $env:TMPDIR = $previousTmpDir
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousBrowserArgs
+    $env:WEBVIEW2_USER_DATA_FOLDER = $previousProfile
     Pop-Location
 }

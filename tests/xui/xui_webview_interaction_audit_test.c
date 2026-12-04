@@ -383,6 +383,72 @@ static int boundary_cases(void)
     return failures != 0;
 }
 
+static int host_visibility_cases(void)
+{
+    HWND parent = (HWND)xgePlatformNativeHandle();
+    POINT point = {116, 45};
+    const UINT hit_flags = CWP_SKIPINVISIBLE | CWP_SKIPDISABLED;
+    xui_web_request request = NULL, rejected = NULL;
+    int positions, visibility_writes, bounds_writes;
+    REQUIRE(parent && IsWindowVisible(parent) && fixture());
+    REQUIRE(xuiWebViewInitializeAsync(view) == XUI_OK && step(1, NULL) == 1 && update());
+    HWND host = FindWindowExW(parent, NULL, L"Static", NULL);
+    REQUIRE(host && ChildWindowFromPointEx(parent, point, hit_flags) == host);
+    HWND browser_child = CreateWindowExW(0, L"Static", NULL, WS_CHILD | WS_VISIBLE,
+        0, 0, 20, 20, host, NULL, NULL, NULL);
+    REQUIRE(browser_child && tab_from_before() && GetFocus() == host);
+    REQUIRE(xuiWebViewLoadHtml(view, "<p>test</p>", 11) == XUI_OK);
+    REQUIRE(capture_png(view, &request) == XUI_OK);
+
+    ShowWindow(parent, SW_HIDE);
+    REQUIRE(!IsWindowVisible(parent) && xuiWidgetGetVisible(clip));
+    /* Model capture owned by a browser descendant on the host thread. */
+    SetCapture(browser_child);
+    REQUIRE(GetCapture() == browser_child);
+    positions = step(6, NULL);
+    visibility_writes = step(12, NULL);
+    bounds_writes = step(7, NULL);
+    REQUIRE(update());
+    check("native parent hide clears child WS_VISIBLE", (GetWindowLongPtrW(host, GWL_STYLE) & WS_VISIBLE) != 0, 0);
+    check("native parent hide hides the controller once", step(12, NULL) - visibility_writes, 1);
+    check("native parent hide releases descendant mouse capture", GetCapture() == browser_child, 0);
+    if (GetCapture() == browser_child) ReleaseCapture();
+    check("native parent hide clears WebView logical focus", xuiGetFocusWidget(context) == NULL, 1);
+    check("native parent hide leaves no native focus in WebView", GetFocus() != host && GetFocus() != browser_child, 1);
+    check("native parent hide cancels PNG before backend completion", request_state(request), XUI_WEB_REQUEST_CANCELLED);
+    check("native parent hide rejects a new PNG", capture_png(view, &rejected), XUI_ERROR_INVALID_STATE);
+    check("rejected PNG leaves output empty", rejected == NULL, 1);
+    REQUIRE(tab_from_before());
+    check("WebView is skipped by Tab while native parent is hidden", xuiGetFocusWidget(context) == after, 1);
+    REQUIRE(xuiSetFocusWidget(context, after) == XUI_OK && xuiDispatchPendingEvents(context) == XUI_OK);
+    REQUIRE(move_window(parent, 13, 17));
+    for (int i = 0; i < 32; ++i) REQUIRE(update());
+    check("moving the hidden parent defers the position notification", step(6, NULL) - positions, 0);
+    check("hidden updates do not repeat the controller hide", step(12, NULL) - visibility_writes, 1);
+    check("native parent hide does not rewrite unchanged browser bounds", step(7, NULL) - bounds_writes, 0);
+
+    ShowWindow(parent, SW_SHOWNA);
+    REQUIRE(IsWindowVisible(parent));
+    check("native parent reshow does not expose child before sync", ChildWindowFromPointEx(parent, point, hit_flags) == parent, 1);
+    REQUIRE(update());
+    check("resync restores the native hit", ChildWindowFromPointEx(parent, point, hit_flags) == host, 1);
+    check("resync shows the controller once", step(12, NULL) - visibility_writes, 2);
+    check("resync reports the deferred position once", step(6, NULL) - positions, 1);
+    check("resync does not steal the sibling's logical focus", xuiGetFocusWidget(context) == after, 1);
+    REQUIRE(step(2, NULL) == 1);
+    check("late completion after reshow leaves old PNG cancelled", request_state(request), XUI_WEB_REQUEST_CANCELLED);
+    request_release(request);
+    if (rejected) request_release(rejected);
+    REQUIRE(tab_from_before());
+    check("resync restores Tab and native focus eligibility", xuiGetFocusWidget(context) == view && GetFocus() == host, 1);
+    REQUIRE(capture_png(view, &request) == XUI_OK && step(2, NULL) == 1);
+    check("new PNG completes after resync", request_state(request), XUI_WEB_REQUEST_COMPLETED);
+    request_release(request);
+    check("reshow does not emit a second READY", ready_events, 1);
+    REQUIRE(xuiWebViewClose(view) == XUI_OK && xuiDestroyChecked(context) == XUI_OK);
+    return failures != 0;
+}
+
 typedef struct native_run_t {
     int (*cases)(void);
     int result;
@@ -396,13 +462,8 @@ static int native_frame(void* result)
     return XGE_OK;
 }
 
-int main(int argc, char** argv)
+static int native_main(int argc, char** argv)
 {
-    if (argc == 2 && strcmp(argv[1], "disabled") == 0) {
-        int result = disabled();
-        printf("WebView audit: %d passed, %d failed\n", checks - failures, failures);
-        return result;
-    }
     HMODULE fake = GetModuleHandleW(L"WebView2Loader.dll");
     HMODULE dll = GetModuleHandleW(L"xge.dll");
     REQUIRE(fake && dll);
@@ -417,6 +478,7 @@ int main(int argc, char** argv)
     REQUIRE(xgeInit(&desc) == XGE_OK);
     int (*cases)(void) = native_cases;
     if (argc == 2 && strcmp(argv[1], "position") == 0) cases = position_cases;
+    if (argc == 2 && strcmp(argv[1], "host-visibility") == 0) cases = host_visibility_cases;
     if (argc == 2 && strcmp(argv[1], "boundary") == 0) {
         REQUIRE(focus_request);
         cases = boundary_cases;
@@ -426,4 +488,26 @@ int main(int argc, char** argv)
     xgeUnit();
     printf("WebView audit: %d passed, %d failed\n", checks - failures, failures);
     return run.result;
+}
+
+int main(int argc, char** argv)
+{
+    if (argc == 2 && strcmp(argv[1], "disabled") == 0) {
+        int result = disabled();
+        printf("WebView audit: %d passed, %d failed\n", checks - failures, failures);
+        return result;
+    }
+    char name[64];
+    HDESK original = GetThreadDesktop(GetCurrentThreadId());
+    snprintf(name, sizeof(name), "XUI-WebView-Audit-%lu", GetCurrentProcessId());
+    HDESK desktop = CreateDesktopA(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+    if (!desktop || !SetThreadDesktop(desktop)) {
+        fprintf(stderr, "Private Win32 desktop unavailable (%lu)\n", GetLastError());
+        if (desktop) CloseDesktop(desktop);
+        return 2;
+    }
+    int result = native_main(argc, argv);
+    SetThreadDesktop(original);
+    CloseDesktop(desktop);
+    return result;
 }

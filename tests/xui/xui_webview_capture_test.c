@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include <wchar.h>
 #include "xge.h"
 #include "xui.h"
 #include "src/xui/document/xui_webview_internal.h"
@@ -217,7 +218,7 @@ static int frame(void* user)
     return XGE_OK;
 }
 
-int main(void)
+static int run_capture(void)
 {
     xge_desc_t desc = {0};
     desc.iWidth = 320;
@@ -237,4 +238,41 @@ int main(void)
     if (context) xuiDestroy(context);
     xgeUnit();
     return result;
+}
+
+int main(int argc, char** argv)
+{
+    static const wchar_t prefix[] = L"XUI-WebView-Capture-";
+    wchar_t name[64];
+    if (argc == 2 && strcmp(argv[1], "--private-desktop") == 0) {
+        if (!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME,
+                name, sizeof(name), NULL) || wcsncmp(name, prefix, ARRAYSIZE(prefix) - 1) != 0)
+            return 2;
+        return run_capture();
+    }
+
+    /* WebView2 needs the process to start on this desktop, not just move its UI thread. */
+    wchar_t executable[MAX_PATH];
+    wchar_t command[] = L"webview-capture.exe --private-desktop";
+    DWORD length = GetModuleFileNameW(NULL, executable, ARRAYSIZE(executable));
+    if (!length || length >= ARRAYSIZE(executable)) return 2;
+    swprintf(name, ARRAYSIZE(name), L"%ls%lu", prefix, GetCurrentProcessId());
+    HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+    if (!desktop) {
+        fprintf(stderr, "Private Win32 desktop unavailable (%lu)\n", GetLastError());
+        return 2;
+    }
+    STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = name};
+    PROCESS_INFORMATION child;
+    DWORD status = 2;
+    if (CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child)) {
+        if (WaitForSingleObject(child.hProcess, INFINITE) == WAIT_OBJECT_0)
+            GetExitCodeProcess(child.hProcess, &status);
+        CloseHandle(child.hThread);
+        CloseHandle(child.hProcess);
+    } else {
+        fprintf(stderr, "Private capture process launch failed (%lu)\n", GetLastError());
+    }
+    CloseDesktop(desktop);
+    return (int)status;
 }
