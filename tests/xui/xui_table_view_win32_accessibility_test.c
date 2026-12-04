@@ -25,15 +25,18 @@ enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT, REMOVE_TAIL, RESTORE_
 	SET_MERGE_WITHOUT_LAYOUT, ENTER_SELECTED, SELECT_WORK_ROW, REFRESH_MERGE, PUBLISH_MERGE_EVENTS,
 	FLUSH_EVENTS, FOCUS_NATIVE_CONTROL, FOCUS_NATIVE_HOST };
 enum { ROW, COLUMN, CALLS, AT_ORIGIN, HANDOFFS, GRID_WRITES, GRID_CANCELS, GRID_EDITING,
-	CALLBACK_ROW, CALLBACK_COLUMN, CELL_READS, SHALLOW_NODE_STATE, REFRESH_OFFSET_UNCHANGED };
+	CALLBACK_ROW, CALLBACK_COLUMN, CELL_READS, SHALLOW_NODE_STATE, REFRESH_OFFSET_UNCHANGED, REFRESH_REENTRIES };
 enum { FULL_AUDIT, COLUMN_IDENTITY, EXPLICIT_ROW_IDENTITY, VIRTUAL_ROW_IDENTITY, OWNED_ROW_IDENTITY,
 	ACTION_REENTRY, GRID_EDIT, MERGE_IDENTITY, OWNED_MERGE_IDENTITY, MERGE_SELECTION, SELECTION_WORK,
-	MERGE_REFRESH, INLINE_MERGE_REFRESH, MERGE_REFRESH_WORK, MERGE_REFRESH_EVENTS, INLINE_MERGE_REFRESH_EVENTS };
+	MERGE_REFRESH, INLINE_MERGE_REFRESH, MERGE_REFRESH_WORK, MERGE_REFRESH_EVENTS, INLINE_MERGE_REFRESH_EVENTS,
+	BATCH_MERGE_REFRESH_EVENTS, INLINE_BATCH_MERGE_REFRESH_EVENTS,
+	REENTER_MERGE_REFRESH_EVENTS, INLINE_REENTER_MERGE_REFRESH_EVENTS };
 enum { REBIND_ADAPTER = 1, HIDE_TARGET, MOVE_SELECTION };
 
 static xui_context context;
 static xui_widget parent, table;
 static bool merge_event_mode(void);
+static void publish_merge_events(int shape);
 static xui_table_view_column_t columns[COLS] = {
 	{.sTitle = "Anchor", .fWidth = 72},
 	{.sTitle = "Target", .fWidth = 85, .bVisible = 1, .bVisibleSet = 1},
@@ -46,6 +49,8 @@ static int audit_mode, virtual_rows = ROWS;
 static int handoff, handoffs;
 static unsigned cell_reads, merge_reads;
 static int refresh_merge;
+static bool refresh_batch_pending, refresh_reentry_pending;
+static int refresh_reentries;
 static float refresh_offset_x, refresh_offset_y;
 static HWND native_focus_control;
 static struct { size_t refs; bool reject; } merge_owner = {.refs = 1};
@@ -55,6 +60,36 @@ static int edit_writes;
 #endif
 static xui_ime_set_enabled_proc proxy_set_ime;
 static uint64_t removed_id;
+
+static bool inline_merge_event_mode(void)
+{
+	return audit_mode == INLINE_MERGE_REFRESH_EVENTS || audit_mode == INLINE_BATCH_MERGE_REFRESH_EVENTS ||
+		audit_mode == INLINE_REENTER_MERGE_REFRESH_EVENTS;
+}
+
+static bool batch_merge_event_mode(void)
+{
+	return audit_mode == BATCH_MERGE_REFRESH_EVENTS || audit_mode == INLINE_BATCH_MERGE_REFRESH_EVENTS;
+}
+
+static bool reenter_merge_event_mode(void)
+{
+	return audit_mode == REENTER_MERGE_REFRESH_EVENTS || audit_mode == INLINE_REENTER_MERGE_REFRESH_EVENTS;
+}
+
+static int refresh_event_anchor(int merge)
+{
+	return FAR_ROW - (merge == MERGE_LONG ? 2 : 1);
+}
+
+static void reenter_merge_publication(int row, int column)
+{
+	if (refresh_reentry_pending && row == FAR_ROW - 1 && column == TARGET_COL) {
+		refresh_reentry_pending = false;
+		++refresh_reentries;
+		publish_merge_events(MERGE_LONG);
+	}
+}
 
 static int row_count(xui_widget widget, void* user)
 {
@@ -72,9 +107,11 @@ static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_
 	cell->sText = large ? "Virtual selection work" :
 		user ? replacement_names[row][column] : names[row][column];
 	cell->bDisabled = row == 1 && column == 0;
-	if ((audit_mode == INLINE_MERGE_REFRESH || audit_mode == INLINE_MERGE_REFRESH_EVENTS) &&
-		refresh_merge && row == FAR_ROW - 1 && column == TARGET_COL)
-		cell->iRowSpan = 2;
+	if ((audit_mode == INLINE_MERGE_REFRESH || inline_merge_event_mode()) &&
+		refresh_merge && row == refresh_event_anchor(refresh_merge) && column == TARGET_COL) {
+		cell->iRowSpan = FAR_ROW - row + 1;
+		reenter_merge_publication(row, column);
+	}
 	if (audit_mode == MERGE_REFRESH_WORK && refresh_merge) {
 		if (column == TARGET_COL && row == 0) cell->iRowSpan = 2;
 		if (column == TARGET_COL && row == WORK_TARGET - 1)
@@ -93,9 +130,11 @@ static int merge_target(xui_widget widget, int row, int column, int* rows, int* 
 	(void)cols;
 	CHECK(!user || (user == &merge_owner && merge_owner.refs >= 2));
 	++merge_reads;
-	if ((audit_mode == MERGE_REFRESH || audit_mode == MERGE_REFRESH_EVENTS) && !refresh_merge) return 0;
-	if (row != FAR_ROW - 1 || column != TARGET_COL) return 0;
-	*rows = 2;
+	const bool refresh = audit_mode == MERGE_REFRESH || merge_event_mode();
+	if (refresh && !refresh_merge) return 0;
+	if (row != refresh_event_anchor(refresh ? refresh_merge : MERGE_SHORT) || column != TARGET_COL) return 0;
+	*rows = FAR_ROW - row + 1;
+	reenter_merge_publication(row, column);
 	return 1;
 }
 
@@ -186,6 +225,27 @@ static int key_grid_cell(WPARAM command)
 }
 #endif
 
+static void publish_merge_events(int shape)
+{
+	const unsigned previous_cells = cell_reads, previous_merges = merge_reads;
+	refresh_merge = shape;
+	OK(inline_merge_event_mode() ? xuiTableViewRefreshAdapter(table) : xuiTableViewRefresh(table));
+	CHECK(cell_reads == previous_cells && merge_reads == previous_merges);
+	printf("merge event refresh anchor=%d: cell reads=0, merge calls=0\n", refresh_event_anchor(shape));
+}
+
+static int publish_merge_batch(xui_widget widget, float delta, void* user)
+{
+	(void)widget; (void)delta; (void)user;
+	if (refresh_batch_pending) {
+		refresh_batch_pending = false;
+		publish_merge_events(MERGE_SHORT);
+		if (reenter_merge_event_mode()) refresh_reentry_pending = true;
+		else publish_merge_events(MERGE_LONG);
+	}
+	return XUI_OK;
+}
+
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
 	if (message == READ_STATE) {
@@ -208,6 +268,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case CALLBACK_ROW: return callback_row;
 		case CALLBACK_COLUMN: return callback_column;
 		case CELL_READS: return cell_reads;
+		case REFRESH_REENTRIES: return refresh_reentries;
 		case REFRESH_OFFSET_UNCHANGED:
 			OK(xuiTableViewGetOffset(table, &x, &y));
 			return x == refresh_offset_x && y == refresh_offset_y;
@@ -300,11 +361,14 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			break;
 		}
 		case PUBLISH_MERGE_EVENTS: {
-			const unsigned previous_cells = cell_reads, previous_merges = merge_reads;
 			OK(xuiTableViewGetOffset(table, &refresh_offset_x, &refresh_offset_y));
-			refresh_merge = (int)lp;
-			OK(audit_mode == MERGE_REFRESH_EVENTS ? xuiTableViewRefresh(table) : xuiTableViewRefreshAdapter(table));
-			CHECK(cell_reads == previous_cells && merge_reads == previous_merges);
+			if (batch_merge_event_mode() || reenter_merge_event_mode()) {
+				refresh_batch_pending = true;
+				OK(xuiUpdate(context, 0));
+				CHECK(!refresh_batch_pending);
+			} else {
+				publish_merge_events((int)lp);
+			}
 			return XUI_OK;
 		}
 		case FLUSH_EVENTS:
@@ -858,7 +922,7 @@ static int merge_refresh_events(HWND window, IUIAutomation* client, IUIAutomatio
 	merge_event_count = 0;
 	ReleaseSRWLockExclusive(&merge_event_lock);
 
-	if (audit_mode == MERGE_REFRESH_EVENTS) HR(IUIAutomationSelectionItemPattern_Select(item));
+	if (!inline_merge_event_mode()) HR(IUIAutomationSelectionItemPattern_Select(item));
 	else HR(IUIAutomationElement_SetFocus(old));
 	check_selection(client, selection, old);
 	BOOL focused = FALSE;
@@ -873,9 +937,14 @@ static int merge_refresh_events(HWND window, IUIAutomation* client, IUIAutomatio
 	OK(SendMessageW(window, MUTATE, FLUSH_EVENTS, 0));
 	/* Let callbacks arrive before querying current selection/focus or the new GridItem. */
 	received = await_merge_events(4);
-	IUIAutomationElement* anchor = grid_cell(grid, FAR_ROW - 1, TARGET_COL);
+	const bool reenter = reenter_merge_event_mode();
+	const int reentries = state(window, REFRESH_REENTRIES);
+	const int final_row = refresh_event_anchor(batch_merge_event_mode() || reenter ? MERGE_LONG : MERGE_SHORT);
+	IUIAutomationElement* anchor = grid_cell(grid, final_row, TARGET_COL);
 	const merge_runtime_id anchor_id = merge_element_id(anchor);
-	passed &= check_merge_events("same-size merge refresh", &root_id, &anchor_id, &old_id, 1, received);
+	passed &= check_merge_events(reenter ? "reentrant same-size merge refresh" :
+		batch_merge_event_mode() ? "batched same-size merge refresh" : "same-size merge refresh",
+		&root_id, &anchor_id, &old_id, 1, received);
 	IUIAutomationElement* covered = NULL;
 	HR(IUIAutomationGridPattern_GetItem(grid, FAR_ROW, TARGET_COL, &covered));
 	CHECK(covered);
@@ -886,7 +955,7 @@ static int merge_refresh_events(HWND window, IUIAutomation* client, IUIAutomatio
 	const int stable_identity = same_merge_id(&root_id, &fresh_root_id) && !same_merge_id(&old_id, &anchor_id);
 	HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(anchor, &focused));
 	const int final_state = focused && selection_matches(client, selection, anchor) &&
-		state(window, ROW) == FAR_ROW - 1 && state(window, COLUMN) == TARGET_COL;
+		state(window, ROW) == final_row && state(window, COLUMN) == TARGET_COL;
 	BSTR retired_name = NULL;
 	const HRESULT old_read = IUIAutomationElement_get_CurrentName(old, &retired_name);
 	SysFreeString(retired_name);
@@ -894,9 +963,9 @@ static int merge_refresh_events(HWND window, IUIAutomation* client, IUIAutomatio
 	OK(SendMessageW(window, MUTATE, FLUSH_EVENTS, 0));
 	Sleep(250);
 	const size_t repeated = merge_received();
-	printf("refresh stable root/new cell=%d final anchor=%d stale unavailable=%d no scroll/callback=%d repeated=%zu\n",
-		stable_identity, final_state, FAILED(old_read), unchanged, repeated);
-	passed &= stable_identity && final_state && FAILED(old_read) && unchanged && repeated == 0;
+	printf("refresh stable root/new cell=%d final anchor=%d stale unavailable=%d no scroll/callback=%d repeated=%zu reentries=%d\n",
+		stable_identity, final_state, FAILED(old_read), unchanged, repeated, reentries);
+	passed &= stable_identity && final_state && FAILED(old_read) && unchanged && repeated == 0 && reentries == reenter;
 	printf("merge refresh event and state checks: %s\n", passed ? "PASS" : "FAIL");
 
 	HR(IUIAutomation_RemoveAllEventHandlers(client));
@@ -1426,7 +1495,7 @@ static int client_main(HWND window)
 				merged_selection(window, client, host, view, grid, selection) :
 			audit_mode == SELECTION_WORK ? selection_work(window, client, grid, selection) :
 			audit_mode == MERGE_REFRESH_WORK ? merge_refresh_work(window, client, grid, selection) :
-			audit_mode == MERGE_REFRESH_EVENTS || audit_mode == INLINE_MERGE_REFRESH_EVENTS ?
+			merge_event_mode() ?
 				merge_refresh_events(window, client, host, view, grid, selection) :
 			row_identity(window, client, host, view, grid, selection);
 		IUIAutomationSelectionPattern_Release(selection);
@@ -1574,7 +1643,7 @@ static HANDLE start_client(HWND window, wchar_t* desktop_name)
 
 static bool merge_event_mode(void)
 {
-	return audit_mode == MERGE_REFRESH_EVENTS || audit_mode == INLINE_MERGE_REFRESH_EVENTS;
+	return audit_mode == MERGE_REFRESH_EVENTS || inline_merge_event_mode() || batch_merge_event_mode() || reenter_merge_event_mode();
 }
 
 int main(int argc, char** argv)
@@ -1599,7 +1668,7 @@ int main(int argc, char** argv)
 		DWORD host_process;
 		audit_mode = atoi(argv[2]);
 		window = (HWND)(UINT_PTR)strtoull(argv[3], NULL, 10);
-		CHECK(audit_mode >= FULL_AUDIT && audit_mode <= INLINE_MERGE_REFRESH_EVENTS);
+		CHECK(audit_mode >= FULL_AUDIT && audit_mode <= INLINE_REENTER_MERGE_REFRESH_EVENTS);
 		CHECK(GetWindowThreadProcessId(window, &host_process) && host_process != GetCurrentProcessId());
 		return client_main(window);
 	}
@@ -1621,6 +1690,10 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--merge-refresh-work")) audit_mode = MERGE_REFRESH_WORK;
 	else if (argc == 2 && !strcmp(argv[1], "--merge-refresh-events")) audit_mode = MERGE_REFRESH_EVENTS;
 	else if (argc == 2 && !strcmp(argv[1], "--inline-merge-refresh-events")) audit_mode = INLINE_MERGE_REFRESH_EVENTS;
+	else if (argc == 2 && !strcmp(argv[1], "--batch-merge-refresh-events")) audit_mode = BATCH_MERGE_REFRESH_EVENTS;
+	else if (argc == 2 && !strcmp(argv[1], "--inline-batch-merge-refresh-events")) audit_mode = INLINE_BATCH_MERGE_REFRESH_EVENTS;
+	else if (argc == 2 && !strcmp(argv[1], "--reenter-merge-refresh-events")) audit_mode = REENTER_MERGE_REFRESH_EVENTS;
+	else if (argc == 2 && !strcmp(argv[1], "--inline-reenter-merge-refresh-events")) audit_mode = INLINE_REENTER_MERGE_REFRESH_EVENTS;
 	else if (argc == 2 && !strcmp(argv[1], "--grid-edit")) {
 #if XUI_ENABLE_TABLE_GRID
 		audit_mode = GRID_EDIT;
@@ -1718,8 +1791,10 @@ int main(int argc, char** argv)
 		OK(xuiTableViewSetAdapter(table, row_count, get_cell, NULL));
 	}
 	OK(xuiTableViewSetSelect(table, on_select, NULL));
-	if (audit_mode == MERGE_REFRESH || audit_mode == MERGE_REFRESH_EVENTS)
+	if (audit_mode == MERGE_REFRESH || (merge_event_mode() && !inline_merge_event_mode()))
 		OK(xuiTableViewSetMergeProvider(table, merge_target, NULL));
+	if (batch_merge_event_mode() || reenter_merge_event_mode())
+		OK(xuiWidgetSetUpdateCallback(parent, publish_merge_batch, NULL));
 	OK(xuiLayout(context));
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, client.right, client.bottom}));
 	ShowWindow(window, provider ? SW_SHOW : SW_SHOWNOACTIVATE);
@@ -1727,7 +1802,7 @@ int main(int argc, char** argv)
 	started = GetTickCount();
 	if (audit_mode == ACTION_REENTRY || audit_mode == GRID_EDIT ||
 		audit_mode == MERGE_IDENTITY || audit_mode == OWNED_MERGE_IDENTITY ||
-		audit_mode == MERGE_REFRESH_EVENTS || audit_mode == INLINE_MERGE_REFRESH_EVENTS) {
+		merge_event_mode()) {
 		SetFocus(window);
 		CHECK(GetFocus() == window);
 	}

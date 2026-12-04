@@ -151,6 +151,7 @@ typedef struct xui_table_view_data_t {
 	uint32_t iIssuedAccessibleCellEpoch;
 #if defined(_WIN32)
 	uint32_t iRefreshSelectionEpoch;
+	bool bResolvingRefreshSelection;
 #endif
 	xui_table_view_merge_t* arrMerges;
 	int iMergeCount;
@@ -829,8 +830,14 @@ static int __xuiTableViewDimensionsValid(const xui_table_view_column_t* arrColum
 
 typedef struct xui_table_view_cell_retirement {
 	uint32_t iBefore, iAfter;
+	uint32_t iReservedEvents;
 	bool bSelected, bFocused;
 } xui_table_view_cell_retirement_t;
+
+static void __xuiTableViewQueueUnreservedEvent(xui_widget pWidget, uint32_t iReserved, int iType)
+{
+	if ( !(iReserved & (1u << (iType - 1))) ) xuiInternalAccessibilityQueue(pWidget, iType);
+}
 
 static xui_table_view_count_proc __xuiTableViewCountProvider(const xui_table_view_data_t* pData)
 {
@@ -869,9 +876,10 @@ static void __xuiTableViewFinishCellRetirement(xui_widget pWidget, xui_table_vie
 	}
 #endif
 	if ( pData->iAccessibleCellEpoch == pChange->iBefore ) return;
-	if ( pChange->bSelected ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	if ( pChange->bSelected )
+		__xuiTableViewQueueUnreservedEvent(pWidget, pChange->iReservedEvents, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	if ( pChange->bFocused && xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget )
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+		__xuiTableViewQueueUnreservedEvent(pWidget, pChange->iReservedEvents, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 }
 
 static int __xuiTableViewSyncRowCountInternal(xui_widget pWidget, xui_table_view_data_t* pData,
@@ -3777,11 +3785,21 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 		     pWidget->pContext->bAccessibilityFlushing &&
 		     (pWidget->iAccessibilitySeenEvents & (1u << (XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED - 1))) &&
 		     xuiInternalNativeAccessibilityListening(pWidget->pContext) ) {
-			pData->iRefreshSelectionEpoch = 0;
-			int iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
-			if ( !__xuiTableViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
-			if ( iRet == XUI_OK && !pData->bMergeSelectionPending )
-				__xuiTableViewTrackCellSelection(pWidget, pData, -1, -1);
+			/* A provider can refresh again during resolution. Retry once for
+			 * the new cell epoch; do not chase a continuously changing model. */
+			pData->bResolvingRefreshSelection = true;
+			for ( int iAttempt = 0; iAttempt < 2; ++iAttempt ) {
+				pData->iRefreshSelectionEpoch = 0;
+				const int iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
+				if ( !__xuiTableViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
+				if ( iRet == XUI_OK && !pData->bMergeSelectionPending ) {
+					__xuiTableViewTrackCellSelection(pWidget, pData, -1, -1);
+					break;
+				}
+				if ( pData->iRefreshSelectionEpoch == 0 ||
+				     pData->iRefreshSelectionEpoch != pData->iAccessibleCellEpoch ) break;
+			}
+			pData->bResolvingRefreshSelection = false;
 		}
 #endif
 		pNode->iId = 1;
@@ -5947,14 +5965,20 @@ static int __xuiTableViewRefreshOperation(xui_widget pWidget, bool bPublishTopol
 	int iRet = __xuiTableViewUpdateContentSizeCommitted(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iGeneration) ) return XUI_ERROR_INVALID_STATE;
+	uint32_t iReservedEvents = 0;
 	if ( bPublishCells ) {
 		xui_table_view_cell_retirement_t tChange = {0};
 #if defined(_WIN32)
+		/* The active tree's root metadata read must not be invalidated by
+		 * requeuing the events it is already publishing for these cells. */
+		if ( pData->bResolvingRefreshSelection )
+			iReservedEvents = pWidget->iAccessibilitySeenEvents;
 		const uint64_t iSelected = pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL &&
 			__xuiTableViewUsesAccessibleProvider(pWidget, pData) ?
 			__xuiTableViewAccessibleCellId(pData,
 				__xuiTableViewAccessibleCellIndex(pData, pData->iSelectedRow, pData->iSelectedColumn)) : 0;
 #endif
+		tChange.iReservedEvents = iReservedEvents;
 		__xuiTableViewAdvanceCellEpoch(pData, &tChange);
 		__xuiTableViewMarkMergeSelectionPending(pData);
 		__xuiTableViewFinishCellRetirement(pWidget, pData, &tChange);
@@ -5968,8 +5992,8 @@ static int __xuiTableViewRefreshOperation(xui_widget pWidget, bool bPublishTopol
 #endif
 	}
 	pData->iChangeCount++;
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
+	__xuiTableViewQueueUnreservedEvent(pWidget, iReservedEvents, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+	__xuiTableViewQueueUnreservedEvent(pWidget, iReservedEvents, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	return __xuiTableViewInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
