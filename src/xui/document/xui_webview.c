@@ -445,9 +445,11 @@ static LRESULT CALLBACK webview_parent_proc(HWND window, UINT message, WPARAM wp
         data->host_visible = data->host_hide_pending = 0;
         webview_cancel_captures(data);
         webview_remove_subclass(window, webview_parent_proc, id);
-    } else if (message == WM_WINDOWPOSCHANGED && (((const WINDOWPOS*)lp)->flags & SWP_HIDEWINDOW) &&
-            data->state == XUI_WEBVIEW_READY && data->host && !data->host_hide_pending) {
-        /* Disarm the viewport even if the parent shows again before xuiUpdate.
+    } else if (message == WM_WINDOWPOSCHANGED && data->state == XUI_WEBVIEW_READY &&
+            data->host && !data->host_hide_pending &&
+            ((((const WINDOWPOS*)lp)->flags & SWP_HIDEWINDOW) || IsIconic(window))) {
+        /* Minimize can leave WS_VISIBLE set. Disarm before a show or restore can
+         * expose the viewport again without an intervening xuiUpdate.
          * Leave controller and XUI focus changes to the normal update path. */
         webview_retain(data);
         data->host_visible = 0;
@@ -554,7 +556,7 @@ static int webview_host_geometry(const xui_webview_data* data, RECT* host_rect, 
     xui_widget widget = data->widget;
     xui_rect_t world, visible;
     RECT client;
-    if (!data->host || !widget || !GetClientRect(data->parent, &client) ||
+    if (!data->host || !widget || IsIconic(data->parent) || !GetClientRect(data->parent, &client) ||
             !xuiWidgetIsAttachedToContext(widget) || !xuiWidgetGetEffectiveVisible(widget))
         return 0;
     world = xuiWidgetGetWorldRect(widget);

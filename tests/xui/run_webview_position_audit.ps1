@@ -7,11 +7,13 @@ param(
     [switch]$RequireBoundaryRegression,
     [switch]$RequireHostVisibilityRegression,
     [switch]$RequireBetweenUpdatesRegression,
-    [switch]$RealCapture
+    [switch]$RealCapture,
+    [switch]$RequireMinimizeRestoreRegression
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+if ($RequireMinimizeRestoreRegression -and !$RealCapture) { throw 'Minimize/restore regression requires -RealCapture.' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $ReleaseSdk = (Resolve-Path -LiteralPath $ReleaseSdk).Path
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
@@ -124,6 +126,9 @@ try {
             $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireBetweenUpdatesRegression) { @(1) } else { @(0, 1) }
             $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile-between-updates".Replace('/', '\')
             Invoke-Probe "$dir/webview-capture.exe" @('--host-between-updates') $allowed "$dir/host-between-updates.log"
+            $allowed = if ($variant -eq 'after') { @(0) } elseif ($RequireMinimizeRestoreRegression) { @(1) } else { @(0, 1) }
+            $env:WEBVIEW2_USER_DATA_FOLDER = "$dir/profile-minimize-restore".Replace('/', '\')
+            Invoke-Probe "$dir/webview-capture.exe" @('--host-minimize-restore') $allowed "$dir/host-minimize-restore.log"
         }
     }
 } finally {

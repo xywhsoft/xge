@@ -12,7 +12,8 @@ static xui_context context;
 static xui_widget root, webview;
 static xui_web_request first, zoomed, paint, hidden, clipped, navigation, closed;
 static int phase, frames, phase_start, navigated, result = 1;
-static int between_updates, visibility_checks, visibility_failures;
+enum { CAPTURE, HIDE_SHOW, MINIMIZE_RESTORE };
+static int mode, visibility_checks, visibility_failures;
 
 static void fail(const char* step)
 {
@@ -129,22 +130,39 @@ static void visibility_frame(void)
                 xuiWebRequestGetState(hidden) != XUI_WEB_REQUEST_PENDING) {
             fail("native visibility fixture"); return;
         }
-        ShowWindow(parent, SW_HIDE);
-        if (IsWindowVisible(parent)) { fail("native parent did not hide"); return; }
-        ShowWindow(parent, SW_SHOWNA);
-        if (!IsWindowVisible(parent)) { fail("native parent did not reshow"); return; }
+        /* Keep both native transitions in this frame, with no XUI update or pump between them. */
+        if (mode == MINIMIZE_RESTORE) {
+            ShowWindow(parent, SW_SHOWMINNOACTIVE);
+            if (!IsIconic(parent) || !IsWindowVisible(parent)) {
+                fail("native parent did not minimize while retaining WS_VISIBLE"); return;
+            }
+            visibility_check("minimized parent disarms the native child immediately",
+                !(GetWindowLongPtrW(host, GWL_STYLE) & WS_VISIBLE));
+            visibility_check("minimized parent rejects direct WebView focus",
+                xuiWebViewFocus(webview) == XUI_ERROR_INVALID_STATE);
+            ShowWindow(parent, SW_RESTORE);
+        } else {
+            ShowWindow(parent, SW_HIDE);
+            if (IsWindowVisible(parent)) { fail("native parent did not hide"); return; }
+            ShowWindow(parent, SW_SHOWNA);
+        }
+        if (!IsWindowVisible(parent) || IsIconic(parent)) { fail("native parent did not restore"); return; }
         visibility_check("restored parent does not expose a stale browser hit",
             ChildWindowFromPointEx(parent, point, hit_flags) == parent);
         visibility_check("in-flight real PNG is cancelled before resync",
             xuiWebRequestGetState(hidden) == XUI_WEB_REQUEST_CANCELLED);
+        if (mode == MINIMIZE_RESTORE)
+            visibility_check("restored parent rejects direct WebView focus before resync",
+                xuiWebViewFocus(webview) == XUI_ERROR_INVALID_STATE);
         int status = xuiWebViewCapturePngAsync(webview, &rejected);
         visibility_check("real PNG request is rejected before resync", status == XUI_ERROR_INVALID_STATE && !rejected);
         if (rejected) xuiWebRequestRelease(rejected);
         phase_start = frames;
         phase = 1;
-    } else if (phase == 1 && frames > phase_start + 12) {
-        if (frames == phase_start + 13)
-            visibility_check("native hit returns after resync", ChildWindowFromPointEx(parent, point, hit_flags) == host);
+    } else if (phase == 1) {
+        if (frames == phase_start + 1)
+            visibility_check("native hit returns on the next update", ChildWindowFromPointEx(parent, point, hit_flags) == host);
+        if (frames <= phase_start + 12) return;
         int status = xuiWebViewCapturePngAsync(webview, &first);
         /* The baseline can accept both pre-sync requests, filling the capture queue. */
         if (status == XUI_ERROR_LIMIT_EXCEEDED && frames < phase_start + 180) return;
@@ -158,6 +176,9 @@ static void visibility_frame(void)
             frames >= phase_start + 300)) {
         visibility_check("restored real PNG has expected dimensions and pixels",
             first && xuiWebRequestGetState(first) == XUI_WEB_REQUEST_COMPLETED && verify_png(first, 0x11, 0x59, 0xc9));
+        if (mode == MINIMIZE_RESTORE)
+            visibility_check("old PNG stays cancelled after restored capture completes",
+                xuiWebRequestGetState(hidden) == XUI_WEB_REQUEST_CANCELLED);
         printf("Real WebView2 visibility: %d passed, %d failed\n",
             visibility_checks - visibility_failures, visibility_failures);
         result = visibility_failures != 0;
@@ -175,7 +196,7 @@ static int frame(void* user)
             xuiUpdate(context, .016f) != XUI_OK) {
         fail("layout/update"); return XGE_ERROR;
     }
-    if (between_updates) {
+    if (mode != CAPTURE) {
         visibility_frame();
     } else if (phase == 0 && navigated && frames > 20) {
         if (xuiWebViewSetZoomFactor(webview, 1.0) != XUI_OK ||
@@ -300,13 +321,21 @@ static int run_capture(void)
     return result;
 }
 
+static int capture_mode(int argc, char** argv)
+{
+    if (!argc) return CAPTURE;
+    if (argc == 1 && strcmp(argv[0], "--host-between-updates") == 0) return HIDE_SHOW;
+    if (argc == 1 && strcmp(argv[0], "--host-minimize-restore") == 0) return MINIMIZE_RESTORE;
+    return -1;
+}
+
 int main(int argc, char** argv)
 {
     static const wchar_t prefix[] = L"XUI-WebView-Capture-";
     wchar_t name[64];
     if (argc >= 2 && strcmp(argv[1], "--private-desktop") == 0) {
-        between_updates = argc == 3 && strcmp(argv[2], "--host-between-updates") == 0;
-        if (argc != 2 && !between_updates) return 2;
+        mode = capture_mode(argc - 2, argv + 2);
+        if (mode < 0) return 2;
         if (!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME,
                 name, sizeof(name), NULL) || wcsncmp(name, prefix, ARRAYSIZE(prefix) - 1) != 0)
             return 2;
@@ -316,10 +345,11 @@ int main(int argc, char** argv)
     /* WebView2 needs the process to start on this desktop, not just move its UI thread. */
     wchar_t executable[MAX_PATH];
     wchar_t command[80];
-    between_updates = argc == 2 && strcmp(argv[1], "--host-between-updates") == 0;
-    if (argc != 1 && !between_updates) return 2;
+    mode = capture_mode(argc - 1, argv + 1);
+    if (mode < 0) return 2;
     swprintf(command, ARRAYSIZE(command), L"webview-capture.exe --private-desktop%ls",
-        between_updates ? L" --host-between-updates" : L"");
+        mode == HIDE_SHOW ? L" --host-between-updates" :
+        mode == MINIMIZE_RESTORE ? L" --host-minimize-restore" : L"");
     DWORD length = GetModuleFileNameW(NULL, executable, ARRAYSIZE(executable));
     if (!length || length >= ARRAYSIZE(executable)) return 2;
     swprintf(name, ARRAYSIZE(name), L"%ls%lu", prefix, GetCurrentProcessId());
