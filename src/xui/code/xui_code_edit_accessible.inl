@@ -11,6 +11,7 @@ typedef struct code_access_layout {
 
 typedef struct code_access_row {
 	xui_code_edit_line_layout_t* layout;
+	const xui_visual_bidi_line* wrap;
 	const char* text;
 	int start, end, line_start, line_end, logical_end;
 	float x, y;
@@ -80,18 +81,20 @@ static int code_access_get_row(const code_access_layout* layout, int visual_row,
 {
 	xui_code_edit_data_t* data = layout->data;
 	if ( __xuiCodeEditVisibleRowIsInlineCompletion(data, visual_row) ) return XUI_ERROR_NOT_FOUND;
-	int line;
+	int line, wrap_row;
 	float base_x;
 	int status = __xuiCodeEditWrapVisualSegment(layout->widget, data, visual_row,
-		&line, NULL, &row->start, &row->end, &base_x);
+		&line, &wrap_row, &row->start, &row->end, &base_x, &row->layout);
 	if ( status != XUI_OK ) return status;
 	status = xuiCodeDocumentGetLineRange(data->pDocument, line, &row->line_start, &row->line_end);
 	if ( status != XUI_OK ) return status;
 	status = __xuiCodeEditReadRange(data, row->line_start, row->line_end, &row->text);
 	if ( status != XUI_OK ) return status;
-	row->layout = __xuiCodeEditLineLayoutEnsure(layout->proxy, layout->font, data,
+	if ( !row->layout ) row->layout = __xuiCodeEditLineLayoutEnsure(layout->proxy, layout->font, data,
 		row->text, row->line_end - row->line_start, layout->column_width);
 	if ( !row->layout ) return XUI_ERROR_OUT_OF_MEMORY;
+	row->wrap = __xuiCodeEditWrapBidi(row->layout, wrap_row);
+	if ( row->wrap ) base_x = 0.0f;
 	row->x = layout->body.fX + 4.0f - data->fScrollX - base_x;
 	row->y = layout->body.fY + 4.0f + (float)visual_row * layout->line_height - data->fScrollY;
 	row->logical_end = row->end;
@@ -128,6 +131,16 @@ static bool code_access_add_visible(int a, int b, int after, int* first, int* la
 
 static bool code_access_visible_bidi(const code_access_row* row, xui_rect_t clip, int after, int* first, int* last)
 {
+	if ( row->wrap ) {
+		int cursor = after > row->start ? after - row->start : 0, a, b;
+		while ( xuiVisualBidiVisible(row->wrap, clip.fX - row->x, clip.fX + clip.fW - row->x, cursor, &a, &b) ) {
+			if ( !code_access_add_visible(row->start + a, row->start + b, after, first, last) ) return false;
+			cursor = b;
+		}
+		float x = xuiInternalSnapPixel(row->x + (float)xuiVisualBidiCaretX(row->wrap, row->end - row->start, true));
+		return x < clip.fX || x >= clip.fX + clip.fW ||
+			code_access_add_visible(row->end, row->logical_end, after, first, last);
+	}
 	const xui_code_edit_line_layout_t* layout = row->layout;
 	int next = row->line_start;
 	for ( int i = 0; i <= layout->iSegmentCount; ++i ) {
@@ -181,10 +194,11 @@ static int code_access_scan(const code_access_layout* layout, int first, int las
 			int a = first > row.start ? first : row.start;
 			int b = last < row.end ? last : row.end;
 			if ( a >= b ) continue;
-			if ( row.layout->bBidi ) {
-				xui_code_visual_spans cursor = {.at = a - row.line_start};
+			if ( row.wrap || row.layout->bBidi ) {
+				int start = row.wrap ? row.start : row.line_start;
+				xui_code_visual_spans cursor = {.at = a - start};
 				double left, right;
-				while ( __xuiCodeEditVisualSpan(row.layout, b - row.line_start, &cursor, &left, &right) ) {
+				while ( __xuiCodeEditRowSpan(row.layout, row.wrap, b - start, &cursor, &left, &right) ) {
 					xui_rect_t rect = xuiInternalRectIntersect(clip, xuiInternalRectFromFloatNearest(
 						(float)(row.x + left), row.y, (float)(right - left), layout->line_height));
 					if ( rect.fW <= 0 || rect.fH <= 0 ) continue;
@@ -200,7 +214,7 @@ static int code_access_scan(const code_access_layout* layout, int first, int las
 			if ( *count < capacity ) rects[*count] = rect;
 			++*count;
 		} else {
-			if ( row.layout->bBidi ) {
+			if ( row.wrap || row.layout->bBidi ) {
 				if ( !code_access_visible_bidi(&row, clip, first, visible_first, visible_last) ) break;
 				continue;
 			}

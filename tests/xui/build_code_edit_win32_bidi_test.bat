@@ -19,4 +19,6 @@ if errorlevel 1 exit /b 1
 "%TEST%"
 if errorlevel 1 exit /b 1
 "%TEST%" --tab
+if errorlevel 1 exit /b 1
+"%TEST%" --wrap
 exit /b %errorlevel%

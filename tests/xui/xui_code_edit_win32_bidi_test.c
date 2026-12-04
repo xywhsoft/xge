@@ -9,9 +9,12 @@
 #include <string.h>
 
 enum { WIDTH = 320, HEIGHT = 168 };
+enum { TEST_UNWRAPPED, TEST_TAB, TEST_WRAP };
+enum { WRAP_LATIN_FIRST, WRAP_HEBREW_IN_LTR, WRAP_HEBREW_IN_RTL };
 static unsigned char pixels[HEIGHT][WIDTH][4];
 static int checks, failures, ran;
-static const char line[] = "AB \xd7\x90\xd7\x91\xd7\x92 CD";
+#define HEBREW "\xd7\x90\xd7\x91\xd7\x92"
+static const char line[] = "AB " HEBREW " CD";
 static const xui_rect_i_t damage = {0, 0, WIDTH, HEIGHT};
 static const xui_rect_t viewport = {0, 0, WIDTH, HEIGHT};
 #define OK(x) ((x) == XUI_OK)
@@ -24,13 +27,18 @@ static int rgb_matches(int x, int y, int r, int g, int b)
 	return abs((int)p[0] - r) < 5 && abs((int)p[1] - g) < 5 && abs((int)p[2] - b) < 5;
 }
 
-static int magenta_ink(int x, int width)
+static int color_ink(int x, int y, int width, int height, int r, int g, int b)
 {
 	int count = 0;
-	for (int y = 23; y < 72; ++y)
+	for (int row = y; row < y + height; ++row)
 		for (int a = x; a < x + width; ++a)
-			count += rgb_matches(a, y, 255, 0, 255);
+			count += rgb_matches(a, row, r, g, b);
 	return count;
+}
+
+static int magenta_ink(int x, int width)
+{
+	return color_ink(x, 23, width, 49, 255, 0, 255);
 }
 
 static int click(xui_context context, HWND window, int x, int y)
@@ -41,9 +49,179 @@ static int click(xui_context context, HWND window, int x, int y)
 	return OK(xuiProxyXgePumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context));
 }
 
+static int line_number_rect(xui_widget editor, xui_rect_t* rect)
+{
+	xui_rect_t content = xuiWidgetGetContentRect(editor);
+	xui_rect_t world = xuiWidgetGetWorldRect(editor);
+	xui_code_margin_model margins = xuiCodeEditGetMargins(editor);
+	content.fX += world.fX;
+	content.fY += world.fY;
+	for (int i = 0; i < xuiCodeMarginModelGetCount(margins); ++i) {
+		xui_code_margin_info_t info = {0};
+		if (OK(xuiCodeMarginModelGet(margins, i, &info)) && info.iKind == XUI_CODE_MARGIN_LINE_NUMBER)
+			return OK(xuiCodeMarginModelGetRect(margins, info.iId, content, rect));
+	}
+	return 0;
+}
+
+static void wrapped_case(xui_context context, HWND window, xui_widget editor,
+	xui_proxy proxy, xui_surface image, xui_font font, int scenario)
+{
+	static const char* const labels[] = {
+		"Latin prefix before Hebrew", "Hebrew first on continuation, LTR paragraph",
+		"same Hebrew-first continuation, RTL paragraph"
+	};
+	const int rtl_paragraph = scenario == WRAP_HEBREW_IN_RTL;
+	const char* first_row = rtl_paragraph ? HEBREW HEBREW HEBREW " " : "WWWWW ";
+	const char* continuation = scenario == WRAP_LATIN_FIRST ? line : HEBREW " - CD";
+	const int boundary = (int)strlen(first_row), prefix_len = scenario == WRAP_LATIN_FIRST ? 3 : 0;
+	const int alef = boundary + prefix_len, gimel = alef + 4, end = gimel + 2;
+	char source[48];
+	snprintf(source, sizeof(source), "%s%s\nZ", first_row, continuation);
+	const int next_line = boundary + (int)strlen(continuation) + 1;
+	xui_text_shape_t prefix = {0}, rtl = {0};
+	xui_code_document document = xuiCodeEditGetDocument(editor);
+	xui_code_selection_model model = xuiCodeEditGetSelection(editor);
+	xui_rect_t home, before_wrap, after_wrap, next, gutter, offset;
+	xui_internal_accessible_text_range* range = NULL;
+	printf("Wrapped %s\n", labels[scenario]);
+	NEED(OK(xuiCodeEditSetText(editor, source)) && OK(xuiLayout(context)) &&
+		OK(xuiCodeEditSetScroll(editor, 0, 0)) && OK(xuiEditSetSelection(editor, 0, 0)));
+	const uint32_t version = xuiCodeDocumentGetVersion(document);
+	const xui_code_token_t token = {.iStartOffset=gimel, .iEndOffset=end,
+		.iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING};
+	NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), &token, 1, version,
+		0, (int)strlen(source))));
+	NEED(OK(xuiCodeEditGetOffsetRect(editor, 0, &home)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, boundary - 1, &before_wrap)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, boundary, &after_wrap)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, next_line, &next)) && line_number_rect(editor, &gutter));
+	const int row_top = home.fY + home.fH, y = row_top + home.fH / 2;
+	CHECK(xuiCodeDocumentGetLineCount(document) == 2 && before_wrap.fY == home.fY &&
+		after_wrap.fY == row_top && next.fY == row_top + home.fH,
+		"the first logical line occupies exactly two visual rows at the expected soft break");
+
+	/* The identical Hebrew-first continuation inherits its paragraph direction.
+	 * In the RTL paragraph, CD and its separator precede Gimel visually. Use
+	 * their font advances and the plain Z line's origin to predict Gimel's X. */
+	xui_text_item_t item = {.iSize=sizeof(item), .pFont=font,
+		.sText=rtl_paragraph ? " - CD" : continuation, .iTextSize=rtl_paragraph ? 5 : prefix_len,
+		.iFlags=XUI_TEXT_SHAPE_DEFAULT};
+	if (item.iTextSize) NEED(OK(xuiTextShape(context, &item, &prefix)));
+	item.sText = continuation + prefix_len;
+	item.iTextSize = end - alef;
+	item.iFlags |= XUI_TEXT_SHAPE_RTL;
+	NEED(OK(xuiTextShape(context, &item, &rtl)) && rtl.iClusterCount == 3);
+	const int left = next.fX + (int)lroundf(prefix.fWidth);
+	const int width = (int)lroundf(rtl.pClusters[2].fAdvance);
+	const int right = left + width;
+	NEED(width >= 4 && left > 0 && right < WIDTH && home.fH > 0 && home.fY >= 0 &&
+		row_top + 2 * home.fH <= HEIGHT && gutter.fX >= 0 && gutter.fW > 0 &&
+		gutter.fX + gutter.fW <= next.fX);
+	NEED(OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+		OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+	const int ink = color_ink(left, row_top, width, home.fH, 255, 0, 255);
+	const int row_ink = color_ink(0, row_top, WIDTH, home.fH, 255, 0, 255);
+	const int head_ink = color_ink(gutter.fX, home.fY, gutter.fW, home.fH, 0, 192, 0);
+	const int continuation_ink = color_ink(gutter.fX, row_top, gutter.fW, home.fH, 0, 192, 0);
+	const int next_ink = color_ink(gutter.fX, row_top + home.fH, gutter.fW, home.fH, 0, 192, 0);
+	printf("  Gimel [%d,%d) at X=%d..%d row Y=%d token pixels=%d/%d gutter=%d/%d/%d\n",
+		gimel, end, left, right, row_top, ink, row_ink, head_ink, continuation_ink, next_ink);
+	CHECK(ink >= 10 && ink == row_ink && row_ink == color_ink(0, 0, WIDTH, HEIGHT, 255, 0, 255),
+		"Gimel token pixels occupy the leftmost Hebrew cell on the continuation");
+	CHECK(head_ink > 4 && continuation_ink == 0 && next_ink > 4,
+		"gutter paints numbers for the two logical lines and leaves the continuation blank");
+
+	xui_code_edit_text_hit_t hit = {.iSize=sizeof(hit)};
+	NEED(OK(xuiCodeEditHitTestText(editor, left + 1, y, &hit)));
+	printf("  Hit byte=%d cluster=[%d,%d) rect=(%d,%d,%d) row=%d:%d trailing=%d\n",
+		hit.iByteOffset, hit.iClusterStart, hit.iClusterEnd, hit.tCharacterRect.fX,
+		hit.tCharacterRect.fY, hit.tCharacterRect.fW, hit.iLine, hit.iVisualLine, hit.bTrailing);
+	CHECK(hit.bInsideText && hit.iLine == 0 && hit.iVisualLine == 1 && hit.bTrailing &&
+		hit.iByteOffset == end && hit.iClusterStart == gimel && hit.iClusterEnd == end &&
+		abs(hit.tCharacterRect.fX - left) <= 1 && hit.tCharacterRect.fY == row_top &&
+		abs(hit.tCharacterRect.fW - width) <= 1,
+		"public hit finds the RTL grapheme and its trailing caret edge in visual row one");
+	NEED(OK(xuiCodeEditGetOffsetRect(editor, gimel, &offset)));
+	printf("  Offset rect=(%d,%d), expected=(%d,%d)\n", offset.fX, offset.fY, right, row_top);
+	CHECK(abs(offset.fX - right) <= 1 && offset.fY == row_top,
+		"programmatic caret geometry puts the start of Gimel on its right edge");
+
+	xui_code_selection_t selected;
+	const xui_rect_t world = xuiWidgetGetWorldRect(editor);
+	for (int leading = 0; leading <= 1; ++leading) {
+		const int edge = leading ? right : left, byte = leading ? gimel : end;
+		NEED(click(context, window, leading ? edge - 1 : edge + 1, y) &&
+			OK(xuiCodeSelectionGetState(model, &selected)));
+		const xui_rect_t caret = xuiEditGetCaretRect(editor);
+		const int caret_x = caret.fX + world.fX, caret_y = caret.fY + world.fY;
+		printf("  Native %s click selection=%d:%d caret=(%d,%d), expected byte=%d at (%d,%d)\n",
+			leading ? "right" : "left", selected.iAnchorOffset, selected.iCaretOffset,
+			caret_x, caret_y, byte, edge, row_top);
+		CHECK(selected.iAnchorOffset == byte && selected.iCaretOffset == byte,
+			"native click chooses the byte at the expected edge of Gimel");
+		CHECK(caret.fH > 0 && abs(caret_x - edge) <= 1 && caret_y == row_top,
+			"native caret geometry places the caret at the expected edge of Gimel");
+	}
+	if (scenario == WRAP_HEBREW_IN_LTR) {
+		const int leading_edge = left + (int)lroundf(rtl.fWidth);
+		NEED(click(context, window, world.fX + world.fW - 12, y - home.fH) &&
+			OK(xuiCodeSelectionGetState(model, &selected)));
+		xui_rect_t caret = xuiEditGetCaretRect(editor);
+		CHECK(selected.iCaretOffset == boundary && caret.fY + world.fY == home.fY,
+			"a hit at the end of the first row keeps upstream soft-break affinity");
+		NEED(click(context, window, leading_edge - 1, y) && OK(xuiCodeSelectionGetState(model, &selected)));
+		caret = xuiEditGetCaretRect(editor);
+		CHECK(selected.iCaretOffset == boundary && abs(caret.fX + world.fX - leading_edge) <= 1 &&
+			caret.fY + world.fY == row_top, "the same byte on the RTL leading edge keeps downstream affinity");
+		bool handled = false;
+		NEED(OK(xuiEditSetSelection(editor, 0, 0)) &&
+			OK(xuiCodeEditExecuteCommand(editor, XUI_CODE_COMMAND_MOVE_DOWN, &handled)) && handled &&
+			OK(xuiCodeSelectionGetState(model, &selected)));
+		caret = xuiEditGetCaretRect(editor);
+		CHECK(selected.iCaretOffset == end && abs(caret.fX + world.fX - left) <= 1 &&
+			caret.fY + world.fY == row_top, "Down preserves the visual X goal on the mixed continuation");
+	}
+	NEED(OK(xuiEditSetSelection(editor, gimel, end)) &&
+		OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+		OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+	const int selected_ink = color_ink(left, row_top, width, home.fH, 0, 248, 255);
+	CHECK(selected_ink > 4 && selected_ink == color_ink(left, row_top, WIDTH - left, home.fH, 0, 248, 255) &&
+		color_ink(0, row_top, left, home.fH, 0, 248, 255) == 0,
+		"the logical selection of Gimel fills only its visual cell");
+	xui_internal_accessible_text_request request = {XUI_INTERNAL_TEXT_SELECTION, 0, 0, 0};
+	xui_rect_t bounds[2];
+	uint64_t count = 0;
+	NEED(OK(xuiInternalAccessibilityCreateTextRange(editor, 1, &request, &range)) &&
+		range && OK(range->ops->getRects(range, bounds, 2, &count)));
+	CHECK(count == 1 && abs(bounds[0].fX - left) <= 1 && bounds[0].fY == row_top &&
+		abs(bounds[0].fW - width) <= 1, "the accessible selection range uses the same visual row and cell");
+
+	NEED(click(context, window, gutter.fX + gutter.fW / 2, y) && OK(xuiCodeSelectionGetState(model, &selected)));
+	CHECK(selected.iAnchorOffset == 0 && selected.iCaretOffset == next_line,
+		"clicking the blank continuation gutter selects its whole logical line");
+	CHECK(xuiCodeDocumentGetVersion(document) == version && !strcmp(xuiCodeEditGetText(editor), source),
+		"wrapping and pointer interaction preserve the document");
+	if (scenario == WRAP_LATIN_FIRST) {
+		NEED(OK(xuiEditSetSelection(editor, 0, 0)) &&
+			OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 295, 140})) && OK(xuiLayout(context)) &&
+			OK(xuiCodeEditGetOffsetRect(editor, gimel, &offset)));
+		CHECK(offset.fY == home.fY, "widening discards the continuation row");
+		NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 176, 140})) && OK(xuiLayout(context)) &&
+			OK(xuiCodeEditGetOffsetRect(editor, gimel, &offset)));
+		CHECK(abs(offset.fX - right) <= 1 && offset.fY == row_top,
+			"narrowing rebuilds the continuation with its original visual geometry");
+	}
+	++ran;
+done:
+	if (range) range->ops->release(range);
+	xuiTextShapeFree(&prefix);
+	xuiTextShapeFree(&rtl);
+}
+
 static int frame(void* user)
 {
-	const int tab = *(const int*)user;
+	const int mode = *(const int*)user, tab = mode == TEST_TAB;
 	char source[48];
 	snprintf(source, sizeof(source), "%s%s", tab ? "\t" : "", line);
 	const int gimel = 7 + tab, end = 9 + tab, split = 3 + tab;
@@ -63,7 +241,11 @@ static int frame(void* user)
 		{.iSize=sizeof(*style), .sName="codeedit.syntax.string.color",
 		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(255,0,255,255)}},
 		{.iSize=sizeof(*style), .sName="codeedit.selection.color",
-		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(0,248,255,255)}}
+		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(0,248,255,255)}},
+		{.iSize=sizeof(*style), .sName="codeedit.line_number.color",
+		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(0,192,0,255)}},
+		{.iSize=sizeof(*style), .sName="codeedit.line_number.active_color",
+		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(0,192,0,255)}}
 	};
 	NEED(IsWindow(window) && proxy.surfaceReadRGBA);
 	ShowWindow(window, SW_HIDE);
@@ -81,7 +263,16 @@ static int frame(void* user)
 		OK(xuiWidgetSetOverflow(clipper, XUI_OVERFLOW_CLIP)) && OK(xuiWidgetSetRect(clipper, viewport)) &&
 		OK(xuiCodeEditCreate(context, &editor, &desc)) && OK(xuiWidgetAddChild(clipper, editor)) &&
 		OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 260, 105})) &&
-		OK(xuiStyleSetDefault(context, style, 2)) && OK(xuiLayout(context)));
+		OK(xuiStyleSetDefault(context, style, mode == TEST_WRAP ? sizeof(style) / sizeof(*style) : 2)) &&
+		OK(xuiLayout(context)));
+	if (mode == TEST_WRAP) {
+		NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 176, 140})) &&
+			OK(xuiCodeEditSetDefaultMargins(editor, 1, 0, 0, 0)) && OK(xuiCodeEditSetWordWrap(editor, 1)));
+		wrapped_case(context, window, editor, &proxy, image, font, WRAP_LATIN_FIRST);
+		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_IN_LTR);
+		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_IN_RTL);
+		goto done;
+	}
 	const int len = (int)strlen(source);
 	const xui_code_token_t token = {.iStartOffset=gimel, .iEndOffset=end,
 		.iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING};
@@ -191,8 +382,14 @@ done:
 
 int main(int argc, char** argv)
 {
-	int tab = argc == 2 && !strcmp(argv[1], "--tab");
-	if (argc > 1 && !tab) return 2;
+	int mode = TEST_UNWRAPPED;
+	if (argc > 2) return 2;
+	if (argc == 2) {
+		if (!strcmp(argv[1], "--tab")) mode = TEST_TAB;
+		else if (!strcmp(argv[1], "--wrap")) mode = TEST_WRAP;
+		else return 2;
+	}
+	setvbuf(stdout, NULL, _IONBF, 0);
 	char name[64];
 	snprintf(name, sizeof(name), "XUI-CodeEdit-Bidi-%lu", GetCurrentProcessId());
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
@@ -202,11 +399,11 @@ int main(int argc, char** argv)
 		.iRunMode=XGE_RUN_GAME_LOOP, .sTitle="CodeEdit bidi"};
 	int status = xgeInit(&desc);
 	if (status == XGE_OK) {
-		status = xgeRun(frame, &tab);
+		status = xgeRun(frame, &mode);
 		xgeUnit();
 	}
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
 	printf("CodeEdit bidi: %d checks, %d failures, ran=%d, XGE=%d\n", checks, failures, ran, status);
-	return status != XGE_OK || !ran ? 2 : failures != 0;
+	return status != XGE_OK || ran != (mode == TEST_WRAP ? 3 : 1) ? 2 : failures != 0;
 }
