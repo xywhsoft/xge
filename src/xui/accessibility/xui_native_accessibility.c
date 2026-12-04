@@ -1438,7 +1438,7 @@ static HRESULT STDMETHODCALLTYPE from_point(IRawElementProviderFragmentRoot* p, 
              * root; logical covered slots remain available through Grid. */
             int i = point_index > 0 ? (ordinal == 0 ? point_index : 0) : ordinal;
             xui_accessible_node_t a = {.iSize = sizeof(a)};
-            if (xuiWidgetGetAccessibleNode(w, i, &a) != XUI_OK) {
+            if (xuiInternalAccessibilityGetMetadata(w, i, &a) != XUI_OK) {
                 if (point_index > 0 && ordinal == 0) continue;
                 break;
             }

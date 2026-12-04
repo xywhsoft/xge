@@ -1012,6 +1012,15 @@ static void check_code_bounded(HWND window, IUIAutomation* client, IUIAutomation
 				prefix && !wcscmp(prefix, wanted[5]));
 			SysFreeString(prefix);
 		}
+	} else {
+		RECT bounds;
+		IUIAutomationElement* hit = NULL;
+		BOOL equal = FALSE;
+		HR(IUIAutomationElement_get_CurrentBoundingRectangle(edit, &bounds));
+		POINT point = {bounds.left + (bounds.right - bounds.left) / 2, bounds.top + (bounds.bottom - bounds.top) / 2};
+		CHECK(SUCCEEDED(IUIAutomation_ElementFromPoint(client, point, &hit)) && hit &&
+			SUCCEEDED(IUIAutomation_CompareElements(client, edit, hit, &equal)) && equal);
+		if (hit) IUIAutomationElement_Release(hit);
 	}
 	CHECK(SendMessageW(window, AUDIT_CODE_BUDGET_STOP, 0, 0) == 0);
 	IUIAutomationValuePattern* value = NULL;
@@ -1041,6 +1050,10 @@ static DWORD WINAPI client_thread(void* arg)
 	HRESULT hr;
 	LONG readonly_count, password_count;
 
+	if (!audit_code_remote) {
+		HDESK desktop = GetThreadDesktop(GetWindowThreadProcessId(window, NULL));
+		REQUIRE(desktop && SetThreadDesktop(desktop));
+	}
 	HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
 	HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
 	HR(IUIAutomation_ElementFromHandle(client, window, &host));
