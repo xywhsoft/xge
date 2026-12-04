@@ -1767,6 +1767,15 @@ static int __xuiFileDialogNavigationOutcome(xui_file_dialog pDialog, const char*
 	return iRet;
 }
 
+static int __xuiFileDialogNavigateFolder(xui_file_dialog pDialog, const char* sPath)
+{
+	int iPathFailure = XUI_OK;
+	int iRet = __xuiFileDialogSetDirectory(pDialog, sPath, &iPathFailure);
+	/* On success the old row and its path may have been freed. */
+	return __xuiFileDialogNavigationOutcome(pDialog,
+		iPathFailure != XUI_OK && iRet == iPathFailure ? sPath : NULL, iRet, iPathFailure);
+}
+
 static void __xuiFileDialogShowPathError(xui_file_dialog pDialog, const char* sPath, int bUnreadable)
 {
 	(void)xuiInputSetError(pDialog->pPathInput, 1);
@@ -2247,11 +2256,7 @@ static void __xuiFileDialogFileActivate(xui_widget pWidget, int iIndex, int iBut
 	     iIndex < 0 || iIndex >= pDialog->iEntryCount ) XUI_FILE_DIALOG_VOID_RETURN();
 	pDialog->iSelectedEntry = iIndex;
 	if ( pDialog->arrEntries[iIndex].bDir ) {
-		const char* sPath = pDialog->arrEntries[iIndex].sPath;
-		int iPathFailure = XUI_OK;
-		int iRet = __xuiFileDialogSetDirectory(pDialog, sPath, &iPathFailure);
-		XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogNavigationOutcome(pDialog,
-			iPathFailure != XUI_OK ? sPath : NULL, iRet, iPathFailure));
+		XUI_FILE_DIALOG_VOID_CHECK(__xuiFileDialogNavigateFolder(pDialog, pDialog->arrEntries[iIndex].sPath));
 		XUI_FILE_DIALOG_VOID_RETURN();
 	}
 	int iRet = xuiFileDialogCommit(pDialog);
@@ -2410,6 +2415,11 @@ static int __xuiFileDialogCommitNameInput(xui_file_dialog pDialog, int bNameFocu
 			iRet = __xuiFileDialogCommitSaveName(pDialog, sName);
 			return iRet == XUI_ERROR_FILE_NOT_FOUND ? XUI_OK : iRet;
 		}
+	}
+	/* Open/Save on a selected folder is navigation, just like activating its row. */
+	if ( bSelected && pDialog->iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER &&
+	     pDialog->arrEntries[pDialog->iSelectedEntry].bDir ) {
+		return __xuiFileDialogNavigateFolder(pDialog, pDialog->arrEntries[pDialog->iSelectedEntry].sPath);
 	}
 	if ( !bSelected && pDialog->iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
 		sName = xuiInputGetText(pDialog->pNameInput);

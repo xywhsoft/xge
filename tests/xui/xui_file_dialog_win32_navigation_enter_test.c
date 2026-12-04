@@ -33,6 +33,7 @@ typedef struct result_t {
 
 static int checks, failures, setup_failure, ran;
 static int test_inaccessible, test_inaccessible_row, test_directory_scroll, test_toolbar_failure, test_places_failure;
+static int test_selected_folder_failure;
 
 #define OK(expr) ((expr) == XUI_OK)
 #define CHECK(expr) (++checks, (expr) ? 1 : (++failures, fprintf(stderr, "line %d: %s\n", __LINE__, #expr), 0))
@@ -466,6 +467,82 @@ static int invoke_navigation(const fixture_t* f, LPARAM pos, UINT key)
 	return status == XUI_OK ? xuiDispatchPendingEvents(f->context) : status;
 }
 
+static void unavailable_selected_folder(const fixture_t* f, int save)
+{
+	xui_file_dialog dialog = NULL;
+	result_t log = {0};
+	directory_denial_t denial = {.handle = INVALID_HANDLE_VALUE};
+	int moved = 0, owns_file = 0;
+	const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = FIXTURE,
+		.sFileName = DRAFT, .sFilter = "Text|*.txt|All|*.*", .onResult = on_result, .pResultUser = &log};
+
+	REQUIRE((owns_file = create_empty_file(CHILD "\\" OLD_NAME)));
+	REQUIRE(OK(save ? xuiSaveFileDialog(f->context, &dialog, &desc) :
+		xuiOpenFileDialog(f->context, &dialog, &desc)) && OK(xuiLayout(f->context)));
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	xui_widget address = xuiFileDialogGetPathInputWidget(dialog);
+	xui_widget button = xuiFileDialogGetOkButtonWidget(dialog);
+	REQUIRE(xuiFileDialogGetEntryCount(dialog) == 1 && xuiFileDialogEntryIsDir(dialog, 0));
+	REQUIRE(tab_to(f, list) && tap(f, VK_DOWN, 0x150) && xuiListViewGetSelected(list) == 0);
+	REQUIRE(!strcmp(xuiInputGetText(name), save ? DRAFT : "child"));
+	xui_rect_t rect = xuiWidgetGetWorldRect(button);
+	int x = (int)(rect.fX + rect.fW / 2), y = (int)(rect.fY + rect.fH / 2);
+	LPARAM pos = MAKELPARAM(x, y);
+	REQUIRE(xuiHitTest(f->context, x, y, 0) == button);
+	if (save) {
+		REQUIRE(tab_to(f, button));
+		REQUIRE(deny_listing(&denial, CHILD, CHILD "\\*"));
+	} else {
+		REQUIRE((moved = !!MoveFileExA(CHILD, MOVED, 0)));
+		REQUIRE(GetFileAttributesA(CHILD) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+	}
+
+	int api = xuiFileDialogCommit(dialog);
+	xrtClearError();
+	CHECK(api == (save ? XUI_ERROR_BACKEND_FAILED : XUI_ERROR_FILE_NOT_FOUND) && !visible_folder_tip(f, NULL));
+	int dispatched = invoke_navigation(f, pos, save ? VK_SPACE : 0);
+	int runtime_error = xrtGetError() != NULL;
+	xrtClearError();
+	int feedback = visible_folder_tip(f, CHILD);
+	printf("Selected folder %s: api=%d dispatch=%d xrt_error=%d tip=%d selected=%d result=%d callbacks=%d\n",
+		save ? "Save/ACL" : "Open/rename", api, dispatched, runtime_error, feedback,
+		xuiListViewGetSelected(list), xuiFileDialogGetResult(dialog), log.count);
+	CHECK(dispatched == XUI_OK && !runtime_error);
+	CHECK(feedback);
+	CHECK(pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), FIXTURE) &&
+		!strcmp(xuiInputGetText(address), FIXTURE) && !xuiWidgetGetVisible(address) && !xuiInputGetError(address) &&
+		!strcmp(xuiInputGetText(name), save ? DRAFT : "child") && !xuiInputGetError(name) &&
+		xuiListViewGetSelected(list) == 0 && xuiFileDialogGetEntryCount(dialog) == 1 &&
+		!strcmp(xuiFileDialogGetEntryName(dialog, 0), "child"));
+
+	REQUIRE(restore_listing(&denial));
+	if (moved) {
+		REQUIRE(MoveFileExA(MOVED, CHILD, 0));
+		moved = 0;
+	}
+	CHECK(invoke_navigation(f, pos, save ? VK_SPACE : 0) == XUI_OK);
+	CHECK(!visible_folder_tip(f, NULL));
+	REQUIRE(pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), CHILD) &&
+		!strcmp(xuiInputGetText(address), CHILD) && !strcmp(xuiInputGetText(name), save ? DRAFT : "") &&
+		xuiListViewGetSelected(list) == -1 && xuiFileDialogGetEntryCount(dialog) == 1 &&
+		!strcmp(xuiFileDialogGetEntryName(dialog, 0), OLD_NAME));
+	if (save) {
+		REQUIRE(tab_to(f, name));
+	} else {
+		REQUIRE(tab_to(f, list) && tap(f, VK_DOWN, 0x150) && xuiListViewGetSelected(list) == 0);
+	}
+	CHECK(tap(f, VK_RETURN, ENTER_SCAN));
+	CHECK(!xuiFileDialogIsOpen(dialog) && log.count == 1 && log.code == XUI_FILE_DIALOG_RESULT_OK &&
+		!strcmp(log.path, save ? CHILD "\\" DRAFT ".txt" : CHILD "\\" OLD_NAME) &&
+		!strcmp(xuiFileDialogGetResultPath(dialog), log.path));
+cleanup:
+	close_denial(&denial);
+	if (dialog) xuiFileDialogDestroy(dialog);
+	if (owns_file) CHECK(DeleteFileA(moved ? MOVED "\\" OLD_NAME : CHILD "\\" OLD_NAME));
+	if (moved) CHECK(MoveFileExA(MOVED, CHILD, 0));
+}
+
 static void unavailable_navigation_target(const fixture_t* f, enum navigation_failure failure)
 {
 	xui_file_dialog dialog = NULL;
@@ -705,6 +782,9 @@ static int frame(void* user)
 		unavailable_place(&f, 0);
 		unavailable_place(&f, 1);
 		unavailable_navigation_target(&f, DENIED_BREADCRUMB);
+	} else if (test_selected_folder_failure) {
+		unavailable_selected_folder(&f, 0);
+		unavailable_selected_folder(&f, 1);
 	} else {
 		retry_address(&f, ENTER_SCAN);
 		retry_address(&f, KEYPAD | ENTER_SCAN);
@@ -736,6 +816,7 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--directory-scroll")) test_directory_scroll = 1;
 	else if (argc == 2 && !strcmp(argv[1], "--toolbar-failure")) test_toolbar_failure = 1;
 	else if (argc == 2 && !strcmp(argv[1], "--places-failure")) test_places_failure = 1;
+	else if (argc == 2 && !strcmp(argv[1], "--selected-folder-failure")) test_selected_folder_failure = 1;
 	else if (argc != 1) return 1;
 	REQUIRE((owns_fixture = !!CreateDirectoryA(FIXTURE, NULL)));
 	REQUIRE((owns_child = !!CreateDirectoryA(CHILD, NULL)));
@@ -757,7 +838,8 @@ cleanup:
 	printf("FileDialog Win32 %s: %d checks, %d failures; frame=%d status=%d\n",
 		test_directory_scroll ? "directory scroll" : test_inaccessible ? "inaccessible address" :
 		test_inaccessible_row ? "inaccessible row" : test_toolbar_failure ? "toolbar failure" :
-		test_places_failure ? "Places and breadcrumb failure" : "navigation Enter",
+		test_places_failure ? "Places and breadcrumb failure" :
+		test_selected_folder_failure ? "selected folder failure" : "navigation Enter",
 		checks, failures, ran, status);
 	return setup_failure || status != XGE_OK || !ran ? 1 : failures ? 2 : 0;
 }
