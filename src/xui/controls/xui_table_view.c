@@ -154,6 +154,7 @@ typedef struct xui_table_view_data_t {
 	int iMergeCapacity;
 	int iMergeIndexedRows;
 	int bMergeBuilding;
+	bool bMergeSelectionPending;
 	uint64_t iMergeGeneration;
 	uint64_t iCallbackGeneration;
 	xui_table_view_count_read_t* pCountRead;
@@ -2039,6 +2040,75 @@ static int __xuiTableViewNavigationCurrent(xui_widget pWidget, xui_table_view_da
 		 pData->iMergeGeneration == pNavigation->iMergeGeneration);
 }
 
+static int __xuiTableViewRebaseMergeCell(xui_widget pWidget, xui_table_view_data_t* pData,
+	int* pRow, int* pColumn, bool bIndexedOnly, bool* pResolved)
+{
+	const int iRow = *pRow, iColumn = *pColumn;
+	int iRet;
+	if ( iRow < 0 || iColumn < 0 ) return XUI_OK;
+	if ( iRow >= pData->iRowCount || iColumn >= pData->iColumnCount ) {
+		*pRow = *pColumn = -1;
+		return XUI_OK;
+	}
+	if ( bIndexedOnly && iRow >= pData->iMergeIndexedRows && (pData->onMerge || pData->onCell || pData->onCellOwned) ) {
+		/* An indexed anchor can already cover a later row. Do not extend the
+		 * prefix just to paint a viewport that cannot see the selected cell. */
+		const xui_table_view_merge_column_t* pBands = &pData->arrMergeColumns[iColumn];
+		int iBand = __xuiTableViewMergeBandAt(pBands, iRow);
+		if ( iBand >= pBands->iCount || pBands->arrBands[iBand].iStart > iRow ) {
+			*pResolved = false;
+			return XUI_OK;
+		}
+		const xui_table_view_merge_t* pMerge = &pData->arrMerges[pBands->arrBands[iBand].iMerge];
+		*pRow = pMerge->iRow;
+		*pColumn = pMerge->iColumn;
+	} else {
+		iRet = __xuiTableViewMergeOwner(pWidget, pData, iRow, iColumn, pRow, pColumn);
+		if ( iRet < 0 ) return iRet;
+	}
+	if ( *pRow == iRow && *pColumn == iColumn ) return XUI_OK;
+	iRet = pData->arrColumns[*pColumn].bVisible ? __xuiTableViewCellDisabled(pWidget, pData, *pRow, *pColumn) : 1;
+	if ( iRet < 0 ) return iRet;
+	if ( iRet ) *pRow = *pColumn = -1;
+	return XUI_OK;
+}
+
+static int __xuiTableViewResolveMergeSelection(xui_widget pWidget, xui_table_view_data_t* pData, bool bIndexedOnly)
+{
+	if ( !pData->bMergeSelectionPending || pData->iSelectionMode != XUI_TABLE_VIEW_SELECTION_CELL ||
+	     pData->bMergeBuilding || pData->pCellRead != NULL ) return XUI_OK;
+	int iRow = pData->iSelectedRow, iColumn = pData->iSelectedColumn;
+	int iFocusRow = pData->iFocusRow, iFocusColumn = pData->iFocusColumn;
+	const int iOldFocusRow = iFocusRow, iOldFocusColumn = iFocusColumn;
+	const int iChange = pData->iChangeCount;
+	const xui_table_view_navigation_t tBefore = __xuiTableViewNavigationStart(pWidget, pData);
+	bool bResolved = true;
+	int iRet = __xuiTableViewRebaseMergeCell(pWidget, pData, &iRow, &iColumn, bIndexedOnly, &bResolved);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiTableViewCallbackCurrent(pWidget, pData, tBefore.iCallbackGeneration) ) return XUI_ERROR_INVALID_STATE;
+	if ( iFocusRow == tBefore.iRow && iFocusColumn == tBefore.iColumn ) {
+		iFocusRow = iRow;
+		iFocusColumn = iColumn;
+	} else {
+		iRet = __xuiTableViewRebaseMergeCell(pWidget, pData, &iFocusRow, &iFocusColumn, bIndexedOnly, &bResolved);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiTableViewCallbackCurrent(pWidget, pData, tBefore.iCallbackGeneration) ) return XUI_ERROR_INVALID_STATE;
+	}
+	if ( pData->iChangeCount != iChange || pData->iMergeGeneration != tBefore.iMergeGeneration ||
+	     pData->iSelectionMode != tBefore.iMode || pData->iSelectedRow != tBefore.iRow ||
+	     pData->iSelectedColumn != tBefore.iColumn || pData->iFocusRow != iOldFocusRow || pData->iFocusColumn != iOldFocusColumn )
+		return XUI_ERROR_INVALID_STATE;
+	if ( !bResolved ) return XUI_OK;
+	pData->bMergeSelectionPending = false;
+	/* The merge publication already queued accessibility changes. Do not
+	 * scroll the view or synthesize an application's selection callback. */
+	pData->iSelectedRow = iRow;
+	pData->iSelectedColumn = iColumn;
+	pData->iFocusRow = iFocusRow;
+	pData->iFocusColumn = iFocusColumn;
+	return XUI_OK;
+}
+
 static int __xuiTableViewFindSelectableCell(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn,
 	int iRowStep, int iColumnStep, bool bResolveCovered, const xui_table_view_navigation_t* pNavigation,
 	int* pOutRow, int* pOutColumn)
@@ -2797,6 +2867,8 @@ static int __xuiTableViewContextMenu(xui_widget pWidget, xui_table_view_data_t* 
 	if ( pEvent == NULL || pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE || !xuiWidgetGetEffectiveEnabled(pWidget) ) return XUI_OK;
 	if ( pEvent->iKey == XUI_KEY_CONTEXT_MENU ) {
 		if ( pData->onContext == NULL ) return XUI_OK;
+		iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
+		if ( iRet != XUI_OK ) return iRet;
 		iRow = pData->iSelectedRow;
 		iColumn = pData->iSelectedColumn;
 		iRet = __xuiTableViewKeyboardContextAnchor(pWidget, pData, iRow, iColumn, &tAnchor);
@@ -2907,6 +2979,13 @@ static int __xuiTableViewKeyDown(xui_widget pWidget, xui_table_view_data_t* pDat
 
 	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE) || !xuiWidgetGetEffectiveEnabled(pWidget) || (pData->iRowCount <= 0) ) {
 		return XUI_OK;
+	}
+	if ( pEvent->iKey == XUI_KEY_UP || pEvent->iKey == XUI_KEY_DOWN || pEvent->iKey == XUI_KEY_LEFT ||
+	     pEvent->iKey == XUI_KEY_RIGHT || pEvent->iKey == XUI_KEY_PAGE_UP || pEvent->iKey == XUI_KEY_PAGE_DOWN ||
+	     pEvent->iKey == XUI_KEY_HOME || pEvent->iKey == XUI_KEY_END || pEvent->iKey == XUI_KEY_ENTER ||
+	     pEvent->iKey == XUI_KEY_SPACE ) {
+		int iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
+		if ( iRet != XUI_OK ) return iRet;
 	}
 	iCurrentRow = (pData->iSelectedRow >= 0) ? pData->iSelectedRow : pData->iFocusRow;
 	iCurrentColumn = (pData->iSelectedColumn >= 0) ? pData->iSelectedColumn : pData->iFocusColumn;
@@ -3518,6 +3597,9 @@ static int __xuiTableViewViewportRenderOperation(xui_widget pViewport, xui_draw_
 	iRet = __xuiTableViewIndexMerges(pWidget, pData, iEnd - 1, NULL);
 	if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iCallbackGeneration) ) return XUI_OK;
 	if ( iRet != XUI_OK ) return iRet;
+	iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, true);
+	if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iCallbackGeneration) ) return XUI_OK;
+	if ( iRet != XUI_OK ) return iRet;
 	iGeneration = pData->iMergeGeneration;
 	pData->iPaintSerial++;
 	if ( pData->iPaintSerial == 0 ) {
@@ -3630,6 +3712,10 @@ static int __xuiTableViewAccessibleFocus(xui_widget pWidget,
 
 	if ( pData == NULL || pNodeId == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	*pNodeId = 1;
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
+		int iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget ||
 	     pData->iFocusRow < 0 || pData->iFocusRow >= pData->iRowCount ) {
 		return XUI_OK;
@@ -3681,6 +3767,8 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 		}
 		return XUI_OK;
 	}
+	int iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
+	if ( iRet != XUI_OK ) return iRet;
 	iCell = iIndex - 1;
 	iRow = iCell / pData->iColumnCount;
 	iColumn = iCell % pData->iColumnCount;
@@ -3775,6 +3863,35 @@ int xuiInternalTableViewAccessibleNodeIndex(xui_widget pWidget, uint64_t iId, in
 	if ( !pData || !__xuiTableViewUsesAccessibleProvider(pWidget, pData) ) return XUI_ERROR_UNSUPPORTED;
 	*pIndex = __xuiTableViewAccessibleIndexFromId(pData, iId);
 	return *pIndex >= 0 ? XUI_OK : XUI_ERROR_NOT_FOUND;
+}
+
+int xuiInternalTableViewNextAccessibleSelection(xui_widget pWidget, int iAfter, uint64_t* pId, int* pIndex)
+{
+	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
+	if ( !pData || !__xuiTableViewUsesAccessibleProvider(pWidget, pData) ) return XUI_ERROR_UNSUPPORTED;
+	*pId = 0;
+	int iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
+	if ( iRet != XUI_OK ) return iRet;
+	const int iRow = pData->iSelectedRow;
+	if ( iRow < 0 ) return XUI_OK;
+	if ( pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL ) {
+		int iColumn = pData->iSelectedColumn;
+		int iIndex = __xuiTableViewAccessibleCellIndex(pData, iRow, iColumn);
+		if ( iIndex > iAfter && pData->arrColumns[iColumn].bVisible ) {
+			*pIndex = iIndex;
+			*pId = __xuiTableViewAccessibleCellId(pData, iIndex);
+		}
+	} else {
+		const int iFirst = __xuiTableViewAccessibleCellIndex(pData, iRow, 0);
+		if ( iFirst < 0 || iAfter >= iFirst + pData->iColumnCount - 1 ) return XUI_OK;
+		for ( int c = iAfter >= iFirst ? iAfter - iFirst + 1 : 0; c < pData->iColumnCount; ++c ) {
+			if ( !pData->arrColumns[c].bVisible ) continue;
+			*pIndex = iFirst + c;
+			*pId = __xuiTableViewAccessibleCellId(pData, *pIndex);
+			break;
+		}
+	}
+	return XUI_OK;
 }
 
 int xuiInternalTableViewAccessibleGridItem(xui_widget pWidget, int iRow, int iColumn, int* pIndex, uint64_t* pId)
@@ -4981,6 +5098,8 @@ static void __xuiTableViewFinishMergeProvider(xui_widget pWidget, xui_table_view
 	const xui_table_view_cell_retirement_t* pChange)
 {
 	__xuiTableViewInvalidateMerges(pData);
+	pData->bMergeSelectionPending = pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL &&
+		(pData->iSelectedRow >= 0 || pData->iFocusRow >= 0);
 	__xuiTableViewFinishCellRetirement(pWidget, pData, pChange);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
@@ -5329,8 +5448,9 @@ static int __xuiTableViewSetSelectedRowOperation(xui_widget pWidget, int iRow)
 
 XUI_API int xuiTableViewGetSelectedRow(xui_widget pWidget)
 {
-	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
-	return (pData != NULL) ? pData->iSelectedRow : -1;
+	int iRow = -1;
+	(void)xuiTableViewGetSelectedCell(pWidget, &iRow, NULL);
+	return iRow;
 }
 
 static int __xuiTableViewSetSelectedCellOperation(xui_widget pWidget, int iRow, int iColumn)
@@ -5352,6 +5472,17 @@ XUI_API int xuiTableViewGetSelectedCell(xui_widget pWidget, int* pRow, int* pCol
 {
 	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->bMergeSelectionPending && pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL ) {
+		xui_context pContext = xuiWidgetGetContext(pWidget);
+		xuiInternalOperationEnter(pContext);
+		int iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
+		if ( iRet == XUI_OK ) {
+			if ( pRow != NULL ) *pRow = pData->iSelectedRow;
+			if ( pColumn != NULL ) *pColumn = pData->iSelectedColumn;
+		}
+		xuiInternalOperationLeave(pContext);
+		return iRet;
+	}
 	if ( pRow != NULL ) *pRow = pData->iSelectedRow;
 	if ( pColumn != NULL ) *pColumn = pData->iSelectedColumn;
 	return XUI_OK;

@@ -41,6 +41,7 @@ bool xuiInternalDocumentViewAccessibleRelation(xui_widget widget, uint64_t sourc
 #endif
 #if XUI_ENABLE_TABLE_VIEW
 int xuiInternalTableViewAccessibleNodeIndex(xui_widget, uint64_t id, int* index);
+int xuiInternalTableViewNextAccessibleSelection(xui_widget, int after, uint64_t* id, int* index);
 /* Built-in grid only; zero is the root. Custom projections use the bridge's
  * ordinary enumeration. World coordinates are already normalized by UIA. */
 int xuiInternalTableViewAccessiblePoint(xui_widget, double x, double y, int* index);
