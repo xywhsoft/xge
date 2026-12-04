@@ -1724,7 +1724,8 @@ static int __xuiFileDialogResetTransientState(xui_file_dialog pDialog)
 	return iRet;
 }
 
-static int __xuiFileDialogShowNavigationTip(xui_file_dialog pDialog, const char* sPath, int bUnreadable)
+static void __xuiFileDialogFormatNavigationTip(xui_file_dialog pDialog, const char* sPath, int bUnreadable,
+	char* sMessage, size_t iCapacity)
 {
 	static const char* const arrUnreadable[XUI_LANGUAGE_COUNT] = {
 		[XUI_LANGUAGE_EN] = "Cannot open folder: %s",
@@ -1734,21 +1735,24 @@ static int __xuiFileDialogShowNavigationTip(xui_file_dialog pDialog, const char*
 		[XUI_LANGUAGE_FR] = "Impossible d'ouvrir le dossier : %s",
 		[XUI_LANGUAGE_ES] = "No se puede abrir la carpeta: %s"
 	};
-	char sMessage[512];
 	const char* sFormat;
 
-	if ( !__xuiFileDialogValid(pDialog) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
 	if ( bUnreadable ) {
 		int iLanguage = xuiGetLanguage(pDialog->pContext);
 		sFormat = arrUnreadable[iLanguage >= 0 && iLanguage < XUI_LANGUAGE_COUNT ? iLanguage : XUI_LANGUAGE_EN];
 	} else {
 		sFormat = xuiTranslate(pDialog->pContext, XUI_TR_FILE_PATH_NOT_EXIST_FMT);
 	}
-	snprintf(sMessage, sizeof(sMessage), sFormat,
+	snprintf(sMessage, iCapacity, sFormat,
 		(sPath != NULL && sPath[0] != 0) ? sPath : xuiTranslate(pDialog->pContext, XUI_TR_FILE_EMPTY));
 	xuiInternalUtf8TrimIncomplete(sMessage);
+}
+
+static int __xuiFileDialogShowNavigationTip(xui_file_dialog pDialog, const char* sPath, int bUnreadable)
+{
+	char sMessage[512];
+	if ( !__xuiFileDialogValid(pDialog) ) return XUI_ERROR_INVALID_ARGUMENT;
+	__xuiFileDialogFormatNavigationTip(pDialog, sPath, bUnreadable, sMessage, sizeof(sMessage));
 	if ( pDialog->pPathTip != NULL ) {
 		return xuiMsgTipShow(pDialog->pPathTip, XUI_MSGTIP_ICON_ERROR, sMessage, 2.2f);
 	}
@@ -2038,8 +2042,6 @@ static int __xuiFileDialogFinishWithPath(xui_file_dialog pDialog, const char* sP
 	/* The filesystem can change after a row is selected or an overwrite is offered. */
 	if ( iMode == XUI_FILE_DIALOG_MODE_OPEN_FILE ) {
 		bInvalidPath = !xrtFileExists(sPath);
-	} else if ( iMode == XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
-		bInvalidPath = !xrtDirExists((str)sPath);
 	} else if ( iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE ) {
 		char* sParent = xrtPathParent(sPath);
 		if ( sParent == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
@@ -2068,6 +2070,29 @@ static int __xuiFileDialogFinishWithPath(xui_file_dialog pDialog, const char* sP
 	}
 	if ( sOldPath != NULL ) xrtFree(sOldPath);
 	return __xuiFileDialogNotify(pDialog, XUI_FILE_DIALOG_RESULT_OK);
+}
+
+static int __xuiFileDialogCommitFolder(xui_file_dialog pDialog, bool bInteractive)
+{
+	int iSelected = pDialog->iSelectedEntry;
+	const char* sPath = pDialog->sCurrentDir;
+	if ( iSelected >= 0 && iSelected < pDialog->iEntryCount && pDialog->arrEntries[iSelected].bDir ) {
+		sPath = pDialog->arrEntries[iSelected].sPath;
+	}
+	if ( sPath == NULL || sPath[0] == 0 ) return __xuiFileDialogShowFolderError(pDialog);
+	if ( xrtDirExists((str)sPath) ) return __xuiFileDialogFinishWithPath(pDialog, sPath);
+
+	char sMessage[512];
+	/* Validation observers may replace the listing and free the rejected path. */
+	if ( bInteractive ) __xuiFileDialogFormatNavigationTip(pDialog, sPath, 0, sMessage, sizeof(sMessage));
+	int iRet = xuiInputSetError(pDialog->pNameInput, 1);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !bInteractive ) return XUI_ERROR_FILE_NOT_FOUND;
+	if ( __xuiFileDialogValid(pDialog) && pDialog->bOpen && pDialog->pPathTip != NULL &&
+	     xuiInputGetError(pDialog->pNameInput) ) {
+		return xuiMsgTipShow(pDialog->pPathTip, XUI_MSGTIP_ICON_ERROR, sMessage, 2.2f);
+	}
+	return XUI_OK;
 }
 
 static void __xuiFileDialogOverwriteResult(xui_msgbox pBox, int iResult, void* pUser)
@@ -2406,6 +2431,9 @@ static int __xuiFileDialogCommitNameInput(xui_file_dialog pDialog, int bNameFocu
 	if ( !__xuiFileDialogValid(pDialog) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	if ( pDialog->iMode == XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
+		return __xuiFileDialogCommitFolder(pDialog, true);
+	}
 	bSelected = pDialog->iSelectedEntry >= 0 && pDialog->iSelectedEntry < pDialog->iEntryCount;
 	if ( bNameFocused && pDialog->iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE && bSelected &&
 	     pDialog->arrEntries[pDialog->iSelectedEntry].bDir ) {
@@ -2417,11 +2445,10 @@ static int __xuiFileDialogCommitNameInput(xui_file_dialog pDialog, int bNameFocu
 		}
 	}
 	/* Open/Save on a selected folder is navigation, just like activating its row. */
-	if ( bSelected && pDialog->iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER &&
-	     pDialog->arrEntries[pDialog->iSelectedEntry].bDir ) {
+	if ( bSelected && pDialog->arrEntries[pDialog->iSelectedEntry].bDir ) {
 		return __xuiFileDialogNavigateFolder(pDialog, pDialog->arrEntries[pDialog->iSelectedEntry].sPath);
 	}
-	if ( !bSelected && pDialog->iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
+	if ( !bSelected ) {
 		sName = xuiInputGetText(pDialog->pNameInput);
 		if ( sName == NULL || sName[0] == 0 ) {
 			(void)xuiInputSetError(pDialog->pNameInput, 1);
@@ -3883,25 +3910,19 @@ XUI_API int xuiFileDialogCommit(xui_file_dialog pDialog)
 	if ( !__xuiFileDialogValid(pDialog) ) {
 		XUI_FILE_DIALOG_STATUS_RETURN(XUI_ERROR_INVALID_ARGUMENT);
 	}
+	if ( pDialog->iMode == XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
+		XUI_FILE_DIALOG_STATUS_RETURN(__xuiFileDialogCommitFolder(pDialog, false));
+	}
 	if ( pDialog->iSelectedEntry >= 0 && pDialog->iSelectedEntry < pDialog->iEntryCount ) {
 		pEntry = &pDialog->arrEntries[pDialog->iSelectedEntry];
-		if ( pEntry->bDir && pDialog->iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
+		if ( pEntry->bDir ) {
 			XUI_FILE_DIALOG_STATUS_RETURN(xuiFileDialogSetDirectory(pDialog, pEntry->sPath));
 		}
-		if ( pDialog->iMode == XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
-			XUI_FILE_DIALOG_STATUS_RETURN(__xuiFileDialogFinishWithPath(pDialog,
-				pEntry->bDir ? pEntry->sPath : pDialog->sCurrentDir));
-		} else if ( pDialog->iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE ) {
+		if ( pDialog->iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE ) {
 			XUI_FILE_DIALOG_STATUS_RETURN(__xuiFileDialogCommitSavePath(pDialog, pEntry->sPath));
 		} else {
 			XUI_FILE_DIALOG_STATUS_RETURN(__xuiFileDialogFinishWithPath(pDialog, pEntry->sPath));
 		}
-	} else if ( pDialog->iMode == XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
-		if ( pDialog->sCurrentDir == NULL || pDialog->sCurrentDir[0] == 0 ) {
-			XUI_FILE_DIALOG_STATUS_RETURN(__xuiFileDialogShowFolderError(pDialog));
-		}
-		XUI_FILE_DIALOG_STATUS_RETURN(__xuiFileDialogFinishWithPath(pDialog,
-			pDialog->sCurrentDir != NULL ? pDialog->sCurrentDir : ""));
 	} else {
 		sName = xuiInputGetText(pDialog->pNameInput);
 		if ( pDialog->iMode == XUI_FILE_DIALOG_MODE_SAVE_FILE ) {

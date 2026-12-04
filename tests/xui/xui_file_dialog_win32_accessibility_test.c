@@ -15,9 +15,11 @@
 enum { WIDTH = 900, HEIGHT = 620 };
 enum { OPEN_DIALOG = WM_APP + 1, EDIT_ADDRESS, GET_BOUNDS, CHECK_CANCEL, DESTROY_DIALOG,
 	PREPARE_NAVIGATION, CHECK_REFRESH, CHECK_PARENT, CHECK_TOOLTIP, PREPARE_SAVE, CHECK_SAVE,
-	ENTER_ADDRESS, CHECK_TRANSITION, FOCUS_REFRESH, CHECK_REFRESH_FOCUS, CHECK_DESELECTION, CHECK_SUBMIT };
+	ENTER_ADDRESS, CHECK_TRANSITION, FOCUS_REFRESH, CHECK_REFRESH_FOCUS, CHECK_DESELECTION, CHECK_SUBMIT,
+	PREPARE_RENAME, COMMIT_RENAMED, CHECK_RENAMED, CHECK_RESTORED };
 enum { ADDRESS, NAME, FILTER, FIELD_COUNT, UP_BUTTON = FIELD_COUNT, REFRESH_BUTTON, FILE_LIST, PLACES, PART_COUNT };
 enum { BAD_ADDRESS, CHILD_ADDRESS, SHELL_ADDRESS, ROOT_ADDRESS };
+enum { RENAME_OPEN, RENAME_SAVE, RENAME_SELECTED, RENAME_CURRENT };
 
 static const char* const markers[] = {"Audit address", "Audit name", "Audit filter", "Audit up", "Audit refresh",
 	"Audit files", "Audit places"};
@@ -32,11 +34,12 @@ static const wchar_t* const navigation_names[][2] = {
 };
 static const int modes[] = {XUI_FILE_DIALOG_MODE_OPEN_FILE, XUI_FILE_DIALOG_MODE_SAVE_FILE,
 	XUI_FILE_DIALOG_MODE_SELECT_FOLDER};
-static char directory[80], child[100], added[128];
+static char directory[80], child[100], moved_child[100], added[128];
 static char file_in_root[MAX_PATH], file_in_child[MAX_PATH], missing[MAX_PATH];
 static const char added_name[] = "newly-added-folder";
 static const char save_name[] = "uia-draft.txt";
 static int owns_directory, owns_child, owns_added, owns_file_in_root, owns_file_in_child;
+static int child_moved;
 static xui_context context;
 static xui_widget owner, fields[PART_COUNT];
 static xui_file_dialog dialog;
@@ -51,6 +54,7 @@ static char result_path[MAX_PATH];
 
 static void remove_fixture(void)
 {
+	if (child_moved) MoveFileExA(moved_child, child, 0);
 	if (owns_file_in_root) DeleteFileA(file_in_root);
 	if (owns_file_in_child) DeleteFileA(file_in_child);
 	if (owns_added) RemoveDirectoryA(added);
@@ -209,6 +213,52 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM l
 		}
 		return 1;
 	}
+	case PREPARE_RENAME: {
+		if (wp == RENAME_CURRENT) OK(xuiFileDialogSetDirectory(dialog, child));
+		int selected = xuiListViewGetSelected(fields[FILE_LIST]);
+		const char* path = wp == RENAME_CURRENT ? xuiFileDialogGetDirectory(dialog) :
+			xuiFileDialogGetEntryPath(dialog, selected);
+		char tip[512];
+		REQUIRE(path && same_path(path, child));
+		snprintf(tip, sizeof(tip), xuiTranslate(context, XUI_TR_FILE_PATH_NOT_EXIST_FMT), path);
+		REQUIRE(MultiByteToWideChar(CP_UTF8, 0, tip, -1, (wchar_t*)lp, 512));
+		return 1;
+	}
+	case COMMIT_RENAMED: {
+		int status = xuiFileDialogCommit(dialog);
+		CHECK(status == XUI_ERROR_FILE_NOT_FOUND);
+		CHECK(xuiInputGetError(fields[NAME]) == (wp >= RENAME_SELECTED));
+		OK(xuiInputSetError(fields[NAME], 0));
+		xrtClearError();
+		return 1;
+	}
+	case CHECK_RENAMED: {
+		int selected = xuiListViewGetSelected(fields[FILE_LIST]);
+		CHECK(xrtGetError() == NULL);
+		xrtClearError();
+		OK(xuiLayout(context));
+		CHECK(xuiFileDialogIsOpen(dialog) && !results && !xuiFileDialogGetResultPath(dialog)[0] &&
+			xuiFileDialogGetResult(dialog) == XUI_FILE_DIALOG_RESULT_NONE);
+		CHECK(at_directory(wp == RENAME_CURRENT ? child : directory) &&
+			(wp == RENAME_CURRENT ? selected == -1 : selected >= 0 &&
+			 !strcmp(xuiFileDialogGetEntryName(dialog, selected), "child")));
+		CHECK(!strcmp(xuiInputGetText(fields[NAME]),
+			wp == RENAME_SAVE ? save_name : wp == RENAME_CURRENT ? "" : "child"));
+		CHECK(xuiGetFocusWidget(context) == xuiFileDialogGetOkButtonWidget(dialog) &&
+			!xuiInputGetError(fields[ADDRESS]) && xuiInputGetError(fields[NAME]) == (wp >= RENAME_SELECTED));
+		return 1;
+	}
+	case CHECK_RESTORED:
+		CHECK(at_directory(child) == (wp != RENAME_SELECTED));
+		if (wp >= RENAME_SELECTED) {
+			CHECK(!xuiFileDialogIsOpen(dialog) && results == 1 && result_code == XUI_FILE_DIALOG_RESULT_OK &&
+				focus_restored && same_path(result_path, child) &&
+				same_path(xuiFileDialogGetResultPath(dialog), child));
+		} else {
+			CHECK(xuiFileDialogIsOpen(dialog) && !results && xuiListViewGetSelected(fields[FILE_LIST]) == -1 &&
+				listed("same.txt") && !strcmp(xuiInputGetText(fields[NAME]), wp == RENAME_SAVE ? save_name : ""));
+		}
+		return 1;
 	case CHECK_TOOLTIP: {
 		const xui_tooltip_desc_t* tooltip = xuiWidgetGetTooltip(fields[wp]);
 		wchar_t text[80];
@@ -607,6 +657,54 @@ static void check_remove_selection(HWND hwnd, IUIAutomation* client, IUIAutomati
 	printf("Native selection removal: %d checks, %d failures\n", checks - first_check, failures - first_failure);
 }
 
+static void check_renamed_folders(HWND hwnd, IUIAutomation* client, IUIAutomationElement* host)
+{
+	const wchar_t* const confirms[] = {L"Open", L"Save", L"Selectionner"};
+	const char* const targets[] = {"Open", "Save", "Select Folder (selected)", "Select Folder (current)"};
+	for (int target = RENAME_OPEN; target <= RENAME_CURRENT; ++target) {
+		const int first_check = checks, first_failure = failures;
+		int mode = target == RENAME_CURRENT ? RENAME_SELECTED : target;
+		REQUIRE(SendMessageW(hwnd, OPEN_DIALOG, mode, 0) == 1);
+		if (target == RENAME_SAVE) REQUIRE(SendMessageW(hwnd, PREPARE_SAVE, 0, 0) == 1);
+		IUIAutomationElement* box = find(client, host, UIA_NamePropertyId, L"FileDialog audit");
+		REQUIRE(box);
+		IUIAutomationElement* ok = find(client, box, UIA_NamePropertyId, confirms[mode]);
+		REQUIRE(ok);
+		if (target != RENAME_CURRENT) {
+			IUIAutomationElement* list = find(client, box, UIA_HelpTextPropertyId, wide_markers[FILE_LIST]);
+			REQUIRE(list);
+			IUIAutomationElement* row = find(client, list, UIA_NamePropertyId, L"child");
+			IUIAutomationSelectionItemPattern* item = select_row(row);
+			check_selection(client, list, row);
+			IUIAutomationSelectionItemPattern_Release(item);
+			IUIAutomationElement_Release(row);
+			IUIAutomationElement_Release(list);
+		}
+		wchar_t tip_name[512];
+		REQUIRE(SendMessageW(hwnd, PREPARE_RENAME, target, (LPARAM)tip_name) == 1);
+		HR(IUIAutomationElement_SetFocus(ok));
+		REQUIRE((child_moved = !!MoveFileExA(child, moved_child, 0)));
+		REQUIRE(GetFileAttributesA(child) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+		REQUIRE(SendMessageW(hwnd, COMMIT_RENAMED, target, 0) == 1);
+		check_absent(client, host, UIA_NamePropertyId, tip_name);
+		invoke_button(ok);
+		REQUIRE(SendMessageW(hwnd, CHECK_RENAMED, target, 0) == 1);
+		IUIAutomationElement* tip = find(client, host, UIA_NamePropertyId, tip_name);
+		CHECK(tip != NULL);
+		if (tip) IUIAutomationElement_Release(tip);
+		REQUIRE(MoveFileExA(moved_child, child, 0));
+		child_moved = 0;
+		invoke_button(ok);
+		REQUIRE(SendMessageW(hwnd, CHECK_RESTORED, target, 0) == 1);
+		check_absent(client, host, UIA_NamePropertyId, tip_name);
+		IUIAutomationElement_Release(ok);
+		IUIAutomationElement_Release(box);
+		REQUIRE(SendMessageW(hwnd, DESTROY_DIALOG, 0, 0) == 1);
+		printf("Renamed folder %s: %d checks, %d failures\n", targets[target],
+			checks - first_check, failures - first_failure);
+	}
+}
+
 static DWORD WINAPI client_thread(void* user)
 {
 	HWND hwnd = user;
@@ -647,6 +745,7 @@ static DWORD WINAPI client_thread(void* user)
 	check_save_address(hwnd, client, host);
 	check_selection_transitions(hwnd, client, host);
 	check_remove_selection(hwnd, client, host);
+	check_renamed_folders(hwnd, client, host);
 	/* An invoker disabled or destroyed during the modal session cannot take focus. */
 	for (LPARAM action = 1; action <= 2; ++action) {
 		REQUIRE(SendMessageW(hwnd, OPEN_DIALOG, 0, action) == 1);
@@ -679,6 +778,7 @@ int main(void)
 	snprintf(directory, sizeof(directory), "file_dialog_uia_fixture_%lu", (unsigned long)pid);
 	REQUIRE(!atexit(remove_fixture) && (owns_directory = !!CreateDirectoryA(directory, NULL)));
 	snprintf(child, sizeof(child), "%s\\child", directory);
+	snprintf(moved_child, sizeof(moved_child), "%s\\moved-child", directory);
 	snprintf(added, sizeof(added), "%s\\%s", child, added_name);
 	snprintf(missing, sizeof(missing), "%s\\missing", directory);
 	snprintf(file_in_root, sizeof(file_in_root), "%s\\same.txt", directory);
