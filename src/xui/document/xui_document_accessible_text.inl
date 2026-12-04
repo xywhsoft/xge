@@ -321,25 +321,75 @@ static int doc_text_select(xui_internal_accessible_text_range* base)
     if (result == XUI_OK) result = xuiDocumentViewSetSelection(range->owner->widget, &mapped);
     return doc_text_end(context, result);
 }
+typedef struct doc_text_scroll_guard {
+    doc_accessible_text_range* range;
+    xui_document_renderer renderer;
+    xui_document_snapshot snapshot;
+    xui_document_prepare input, visual_input;
+    uint32_t mode;
+} doc_text_scroll_guard;
+
+static int doc_text_scroll_current(xui_widget widget, const doc_view_data* view, const void* state)
+{
+    const doc_text_scroll_guard* guard = state;
+    return xuiInternalWidgetIsValid(widget) && doc_view_get(widget) == view &&
+        guard->range->owner == view && !guard->range->stale &&
+        view->renderer == guard->renderer && view->renderer->snapshot == guard->snapshot &&
+        view->renderer->mode == guard->mode && view->input == guard->input &&
+        view->visual_input == guard->visual_input &&
+        xuiWidgetGetEffectiveVisible(widget) && xuiWidgetGetEffectiveEnabled(widget);
+}
+
 static int doc_text_scroll(xui_internal_accessible_text_range* base, int align_top)
 {
     doc_accessible_text_range* range = doc_text_cast(base); xui_context context;
     doc_view_data* view; xui_doc_range_t mapped; uint64_t first, last;
-    xui_doc_rect_t rect; xui_rect_t content; double x, y; int result;
+    xui_doc_rect_t rect; int result;
     result = doc_text_begin(range, &context, 1);
     if (result != XUI_OK) return result;
     view = range->owner;
-    result = doc_text_project(range, &mapped, &first, &last);
-    if (result == XUI_OK) result = doc_view_layout(view);
-    if (result == XUI_OK) result = xuiDocumentRendererGetCaretRect(view->renderer,
-        align_top ? &mapped.tAnchor : &mapped.tCaret, &rect);
-    if (result == XUI_OK) {
-        content = xuiWidgetGetContentRect(view->widget); x = view->scroll_x;
+    xui_widget widget = view->widget;
+    result = doc_view_layout(view);
+    if (result == XUI_OK && (!xuiInternalWidgetIsValid(widget) || range->owner != view || range->stale))
+        result = XUI_DOC_ERROR_STALE;
+    if (result == XUI_OK) result = doc_text_project(range, &mapped, &first, &last);
+    if (result != XUI_OK) return doc_text_end(context, result);
+    doc_text_scroll_guard guard = {range, view->renderer, view->renderer->snapshot,
+        view->input, view->visual_input, view->renderer->mode};
+    /* A cold jump can resolve estimated block heights near the requested
+     * position. Measure the viewport's prefix from that caret, not from
+     * an approximate numeric offset that can keep moving it. */
+    const xui_doc_position_t* edge = align_top ? &mapped.tAnchor : &mapped.tCaret;
+    for (unsigned pass = 0; ; ++pass) {
+        if (!doc_text_scroll_current(widget, view, &guard))
+            return doc_text_end(context, XUI_DOC_ERROR_STALE);
+        xui_rect_t content = xuiWidgetGetContentRect(widget);
+        result = !pass && !view->desc.bAutoHeight ?
+            doc_render_prepare_caret_viewport(view->renderer, edge, align_top ? 0 : content.fH, &rect) :
+            xuiDocumentRendererGetCaretRect(view->renderer, edge, &rect);
+        if (result != XUI_OK) return doc_text_end(context, result);
+        if (!doc_text_scroll_current(widget, view, &guard))
+            return doc_text_end(context, XUI_DOC_ERROR_STALE);
+        if (pass == 2) break;
+        double x = view->scroll_x, y = view->scroll_y;
         if (rect.x < x) x = rect.x;
         else if (rect.x + rect.width > x + content.fW) x = rect.x + rect.width - content.fW;
-        y = align_top ? rect.y : rect.y + rect.height - content.fH;
-        result = xuiDocumentViewSetScroll(view->widget, fmax(0, x), fmax(0, y));
+        if (!view->desc.bAutoHeight) y = align_top ? rect.y : rect.y + rect.height - content.fH;
+        x = fmax(0, x); y = fmax(0, y);
+        const double before_x = view->scroll_x, before_y = view->scroll_y;
+        if (x == before_x && y == before_y) break;
+        result = xuiDocumentViewSetScroll(widget, x, y);
+        if (result != XUI_OK) return doc_text_end(context, result);
+        if (!doc_text_scroll_current(widget, view, &guard))
+            return doc_text_end(context, XUI_DOC_ERROR_STALE);
+        if (view->scroll_x == before_x && view->scroll_y == before_y) break;
+        result = doc_view_layout(view);
+        if (result != XUI_OK) return doc_text_end(context, result);
     }
+    int align = view->desc.bAutoHeight ?
+        (align_top ? DOC_VIEW_REVEAL_TOP : DOC_VIEW_REVEAL_BOTTOM) : DOC_VIEW_REVEAL_NEAREST;
+    result = doc_view_reveal_ancestors(view, rect, align, doc_text_scroll_current, &guard);
+    if (result == XUI_OK && !doc_text_scroll_current(widget, view, &guard)) result = XUI_DOC_ERROR_STALE;
     return doc_text_end(context, result);
 }
 #include "xui_document_accessible_navigation.inl"

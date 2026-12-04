@@ -21,14 +21,20 @@
         __LINE__, (unsigned long)h_, #e); ExitProcess(2); \
 } } while (0)
 
-enum { JOIN_PARAGRAPHS = WM_APP + 1, PUBLISH, UNDO, REDO, REVISION };
+enum { JOIN_PARAGRAPHS = WM_APP + 1, PUBLISH, UNDO, REDO, REVISION,
+    RESET_SCROLL, DOCUMENT_SCROLL, INNER_SCROLL, OUTER_SCROLL, SIBLING_FOCUSED };
+enum { RETAINED_RANGE, NESTED_EDITOR, NESTED_VIEW };
 static const char original[] = "Keep these several wrapped words and then abcde\n\nfghij\n\nlater\n";
 static const char joined[] = "Keep these several wrapped words and then abcZhij\n\nlater\n";
 static const wchar_t needle[] = L"these several wrapped words";
+static const wchar_t scroll_needle[] = L"scroll target";
+static const wchar_t kept_selection[] = L"Selected phrase";
 static xui_context context;
 static xui_widget editor;
+static xui_widget outer, inner, wrapper, sibling;
 static xui_document document;
 static unsigned checks, failures;
+static int probe_mode;
 
 static void check(int passed, const char* label)
 {
@@ -86,6 +92,26 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
         return source_is(joined);
     case REVISION:
         return (LRESULT)xuiDocumentGetRevision(document);
+    case RESET_SCROLL:
+        REQUIRE(xuiWidgetSetOverflow(wrapper, lp ? XUI_OVERFLOW_CLIP : XUI_OVERFLOW_VISIBLE) == XUI_OK);
+        REQUIRE(xuiLayout(context) == XUI_OK);
+        REQUIRE(xuiDocumentViewSetScroll(editor, 0, 0) == XUI_OK);
+        REQUIRE(xuiScrollViewSetOffset(inner, 0, wp ? 70 : 0) == XUI_OK);
+        REQUIRE(xuiScrollViewSetOffset(outer, 0, wp ? 180 : 150) == XUI_OK);
+        REQUIRE(xuiSetFocusWidget(context, sibling) == XUI_OK);
+        return 1;
+    case DOCUMENT_SCROLL: {
+        double x, y;
+        REQUIRE(xuiDocumentViewGetScroll(editor, &x, &y) == XUI_OK);
+        return (LRESULT)y;
+    }
+    case INNER_SCROLL: case OUTER_SCROLL: {
+        float x, y;
+        REQUIRE(xuiScrollViewGetOffset(message == INNER_SCROLL ? inner : outer, &x, &y) == XUI_OK);
+        return (LRESULT)y;
+    }
+    case SIBLING_FOCUSED:
+        return xuiGetFocusWidget(context) == sibling;
     default:
         return DefWindowProcW(window, message, wp, lp);
     }
@@ -102,7 +128,7 @@ static int text_is(IUIAutomationTextRange* range, const wchar_t* expected)
     return same;
 }
 
-static int selection_matches(IUIAutomationTextPattern* text)
+static int selection_matches(IUIAutomationTextPattern* text, const wchar_t* expected)
 {
     IUIAutomationTextRangeArray* selections = NULL;
     int count;
@@ -114,7 +140,7 @@ static int selection_matches(IUIAutomationTextPattern* text)
         IUIAutomationTextRange* selected = NULL;
         HR(IUIAutomationTextRangeArray_GetElement(selections, 0, &selected));
         REQUIRE(selected);
-        same = text_is(selected, needle);
+        same = text_is(selected, expected);
         IUIAutomationTextRange_Release(selected);
     }
     IUIAutomationTextRangeArray_Release(selections);
@@ -139,6 +165,81 @@ static int spans_wrapped_rows(IUIAutomationTextRange* range)
     return wrapped;
 }
 
+static int range_visible(IUIAutomationTextRange* range)
+{
+    SAFEARRAY* rects = NULL;
+    LONG low, high;
+    HR(IUIAutomationTextRange_GetBoundingRectangles(range, &rects));
+    REQUIRE(rects);
+    HR(SafeArrayGetLBound(rects, 1, &low));
+    HR(SafeArrayGetUBound(rects, 1, &high));
+    HR(SafeArrayDestroy(rects));
+    return high - low + 1 >= 4;
+}
+
+static void nested_scroll(HWND window, IUIAutomationTextPattern* text, IUIAutomationTextRange* whole)
+{
+    IUIAutomationTextRange *target = NULL, *selection = NULL;
+    BSTR query = SysAllocString(scroll_needle), keep = SysAllocString(kept_selection);
+    LRESULT revision = SendMessageW(window, REVISION, 0, 0);
+    REQUIRE(query && keep);
+    HR(IUIAutomationTextRange_FindText(whole, query, FALSE, FALSE, &target));
+    HR(IUIAutomationTextRange_FindText(whole, keep, FALSE, FALSE, &selection));
+    REQUIRE(target && selection);
+    HR(IUIAutomationTextRange_Select(selection));
+    for (int top = 0; top <= 1; ++top) {
+        const int seed_high = top && probe_mode == NESTED_EDITOR;
+        REQUIRE(SendMessageW(window, RESET_SCROLL, seed_high, 0) == 1);
+        LRESULT inner_before = SendMessageW(window, INNER_SCROLL, 0, 0);
+        LRESULT outer_before = SendMessageW(window, OUTER_SCROLL, 0, 0);
+        check(!range_visible(target), "target starts outside the effective viewport");
+        HR(IUIAutomationTextRange_ScrollIntoView(target, top ? TRUE : FALSE));
+        const int visible = range_visible(target);
+        LRESULT document_y = SendMessageW(window, DOCUMENT_SCROLL, 0, 0);
+        LRESULT inner_y = SendMessageW(window, INNER_SCROLL, 0, 0);
+        LRESULT outer_y = SendMessageW(window, OUTER_SCROLL, 0, 0);
+        printf("ScrollIntoView(%s): document Y %ld, inner Y %ld -> %ld, outer Y %ld -> %ld, visible %d\n",
+            top ? "top" : "bottom", (long)document_y, (long)inner_before, (long)inner_y,
+            (long)outer_before, (long)outer_y, visible);
+        check(visible, "text is visible after native scroll");
+        check(probe_mode == NESTED_EDITOR ? document_y > 200 : document_y == 0,
+            "fixed editor scrolls internally; auto-height document stays at zero");
+        check(seed_high ? inner_y < inner_before : inner_y > inner_before,
+            "inner ancestor settled toward target");
+        check(seed_high ? outer_y < outer_before : !top ? outer_y > outer_before : outer_y >= outer_before,
+            "outer ancestor settled toward target");
+        check(text_is(target, scroll_needle) && selection_matches(text, kept_selection),
+            "native range and current selection remain unchanged");
+        check(SendMessageW(window, SIBLING_FOCUSED, 0, 0) == 1 &&
+            SendMessageW(window, REVISION, 0, 0) == revision,
+            "scroll neither focuses nor edits the document");
+        HR(IUIAutomationTextRange_ScrollIntoView(target, top ? TRUE : FALSE));
+        const int repeated_visible = range_visible(target);
+        LRESULT document_again = SendMessageW(window, DOCUMENT_SCROLL, 0, 0);
+        LRESULT inner_again = SendMessageW(window, INNER_SCROLL, 0, 0);
+        LRESULT outer_again = SendMessageW(window, OUTER_SCROLL, 0, 0);
+        printf("Repeated %s: document Y %ld, inner Y %ld, outer Y %ld, visible %d\n",
+            top ? "top" : "bottom", (long)document_again, (long)inner_again, (long)outer_again, repeated_visible);
+        check(repeated_visible && document_again == document_y && inner_again == inner_y &&
+            outer_again == outer_y, "repeating the same scroll keeps all three offsets");
+    }
+    if (probe_mode == NESTED_EDITOR) {
+        REQUIRE(SendMessageW(window, RESET_SCROLL, 0, 1) == 1);
+        LRESULT inner_before = SendMessageW(window, INNER_SCROLL, 0, 0);
+        LRESULT outer_before = SendMessageW(window, OUTER_SCROLL, 0, 0);
+        HR(IUIAutomationTextRange_ScrollIntoView(target, FALSE));
+        check(!range_visible(target) && SendMessageW(window, DOCUMENT_SCROLL, 0, 0) > 200,
+            "an intervening fixed clip is respected");
+        check(SendMessageW(window, INNER_SCROLL, 0, 0) == inner_before &&
+            SendMessageW(window, OUTER_SCROLL, 0, 0) == outer_before,
+            "ancestors do not move for a range entirely inside a fixed clip");
+    }
+    IUIAutomationTextRange_Release(selection);
+    IUIAutomationTextRange_Release(target);
+    SysFreeString(keep);
+    SysFreeString(query);
+}
+
 static int client(HWND window)
 {
     IUIAutomation* automation = NULL;
@@ -149,7 +250,9 @@ static int client(HWND window)
     VARIANT name = {.vt = VT_BSTR, .bstrVal = SysAllocString(L"Audit DocumentEditor")};
     BSTR query = SysAllocString(needle);
     LRESULT revision = SendMessageW(window, REVISION, 0, 0);
+    DWORD parent_process;
     REQUIRE(name.bstrVal && query && revision > 0);
+    REQUIRE(GetWindowThreadProcessId(window, &parent_process) && parent_process != GetCurrentProcessId());
     HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
     HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER,
         &IID_IUIAutomation, (void**)&automation));
@@ -162,6 +265,10 @@ static int client(HWND window)
     REQUIRE(text);
     HR(IUIAutomationTextPattern_get_DocumentRange(text, &whole));
     REQUIRE(whole);
+    if (probe_mode != RETAINED_RANGE) {
+        nested_scroll(window, text, whole);
+        goto cleanup;
+    }
     HR(IUIAutomationTextRange_FindText(whole, query, FALSE, FALSE, &retained));
     REQUIRE(retained);
     HR(IUIAutomationTextRange_Clone(retained, &clone));
@@ -173,22 +280,23 @@ static int client(HWND window)
     check(SendMessageW(window, REVISION, 0, 0) == revision, "join is still provisional");
     check(text_is(retained, needle), "retained range follows the preview");
     HR(IUIAutomationTextRange_Select(retained));
-    check(selection_matches(text), "native selection matches the retained range before publication");
+    check(selection_matches(text, needle), "native selection matches the retained range before publication");
     check(SendMessageW(window, REVISION, 0, 0) == revision, "native selection did not publish the edit");
 
     check(SendMessageW(window, PUBLISH, 0, 0) == 1, "published join has exact Markdown");
     check(SendMessageW(window, REVISION, 0, 0) == revision + 1, "join published exactly one revision");
     check(text_is(retained, needle) && text_is(clone, needle), "both retained ranges follow publication");
     check(spans_wrapped_rows(retained), "published range still spans multiple visual rows");
-    check(selection_matches(text), "native selection survives publication without selecting again");
+    check(selection_matches(text, needle), "native selection survives publication without selecting again");
     HR(IUIAutomationTextRange_Select(clone));
-    check(selection_matches(text), "the clone can still select after publication");
+    check(selection_matches(text, needle), "the clone can still select after publication");
     check(SendMessageW(window, UNDO, 0, 0) == 1, "Undo restores the exact original Markdown");
     check(SendMessageW(window, REDO, 0, 0) == 1, "Redo restores the exact joined Markdown");
 
-    printf("DocumentEditor Win32 retained range: %u checks, %u failures\n", checks, failures);
-    IUIAutomationTextRange_Release(clone);
-    IUIAutomationTextRange_Release(retained);
+cleanup:
+    printf("DocumentEditor Win32 mode %d: %u checks, %u failures\n", probe_mode, checks, failures);
+    if (clone) IUIAutomationTextRange_Release(clone);
+    if (retained) IUIAutomationTextRange_Release(retained);
     IUIAutomationTextRange_Release(whole);
     IUIAutomationTextPattern_Release(text);
     IUIAutomationElement_Release(element);
@@ -201,11 +309,26 @@ static int client(HWND window)
     return failures != 0;
 }
 
+static xui_widget scroll_host(xui_widget parent, xui_rect_t rect, float height)
+{
+    xui_scroll_view_desc_t desc = {.iSize = sizeof(desc)};
+    xui_widget host;
+    REQUIRE(xuiScrollViewCreate(context, &host, &desc) == XUI_OK);
+    REQUIRE(xuiWidgetAddChild(parent, host) == XUI_OK && xuiWidgetSetRect(host, rect) == XUI_OK);
+    REQUIRE(xuiScrollViewSetContentSize(host, rect.fW - 20, height) == XUI_OK);
+    return host;
+}
+
 int main(int argc, char** argv)
 {
-    if (argc == 3 && !strcmp(argv[1], "--client"))
+    if (argc == 4 && !strcmp(argv[1], "--client")) {
+        probe_mode = atoi(argv[3]);
+        REQUIRE(probe_mode >= RETAINED_RANGE && probe_mode <= NESTED_VIEW);
         return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
-    REQUIRE(argc == 1);
+    }
+    if (argc == 2 && !strcmp(argv[1], "--nested-editor")) probe_mode = NESTED_EDITOR;
+    else if (argc == 2 && !strcmp(argv[1], "--nested-view")) probe_mode = NESTED_VIEW;
+    else REQUIRE(argc == 1);
     HDESK original_desktop = GetThreadDesktop(GetCurrentThreadId());
     wchar_t desktop_name[64], executable[MAX_PATH], command[MAX_PATH + 80];
     REQUIRE(swprintf(desktop_name, COUNT(desktop_name), L"XUI-DocEditorRange-%lu", GetCurrentProcessId()) > 0);
@@ -228,16 +351,51 @@ int main(int argc, char** argv)
         xuiSetViewportSize(context, bounds.right, bounds.bottom) == XUI_OK);
     xui_doc_desc_t doc = {.iSize = sizeof(doc), .iProfile = XUI_DOCUMENT_MARKDOWN};
     REQUIRE(xuiDocumentCreate(&doc, &document) == XUI_OK);
-    REQUIRE(xuiDocumentLoadMarkdown(document, original, sizeof(original) - 1) == XUI_OK);
+    if (probe_mode == RETAINED_RANGE)
+        REQUIRE(xuiDocumentLoadMarkdown(document, original, sizeof(original) - 1) == XUI_OK);
+    else {
+        char markdown[3072] = "Selected phrase.\n\n";
+        size_t bytes = strlen(markdown);
+        for (int i = 0; i < 60; ++i) {
+            int added = snprintf(markdown + bytes, sizeof(markdown) - bytes,
+                i == 30 ? "The scroll target is here.\n\n" : "Paragraph %d.\n\n", i);
+            REQUIRE(added > 0 && (size_t)added < sizeof(markdown) - bytes);
+            bytes += (size_t)added;
+        }
+        REQUIRE(xuiDocumentLoadMarkdown(document, markdown, bytes) == XUI_OK);
+    }
     REQUIRE(xuiDocumentClearHistory(document) == XUI_OK);
     xui_doc_editor_desc_t desc = {.iSize = sizeof(desc), .iMode = XUI_DOC_VISUAL,
         .iAsyncSourceThresholdBytes = 1, .tView = {.iSize = sizeof(desc.tView), .pDocument = document}};
     xui_widget root;
     REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
-    REQUIRE(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK);
-    REQUIRE(xuiWidgetAddChild(root, editor) == XUI_OK);
+    if (probe_mode == RETAINED_RANGE) {
+        REQUIRE(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK);
+        REQUIRE(xuiWidgetAddChild(root, editor) == XUI_OK);
+        REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){10, 10, 160, 310}) == XUI_OK);
+    } else {
+        outer = scroll_host(root, (xui_rect_t){20, 15, 260, 88}, 550);
+        inner = scroll_host(xuiScrollViewGetContentWidget(outer),
+            (xui_rect_t){0, 150, 220, 125}, probe_mode == NESTED_EDITOR ? 300 : 3000);
+        REQUIRE(xuiWidgetCreate(context, &wrapper) == XUI_OK && xuiWidgetCreate(context, &sibling) == XUI_OK);
+        REQUIRE(xuiWidgetSetLayoutType(wrapper, XUI_LAYOUT_MANUAL) == XUI_OK);
+        REQUIRE(xuiWidgetSetOverflow(wrapper, XUI_OVERFLOW_VISIBLE) == XUI_OK);
+        REQUIRE(xuiWidgetAddChild(xuiScrollViewGetContentWidget(inner), wrapper) == XUI_OK);
+        REQUIRE(xuiWidgetSetRect(wrapper, (xui_rect_t){0, 0, 190, 48}) == XUI_OK);
+        if (probe_mode == NESTED_EDITOR)
+            REQUIRE(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK);
+        else {
+            desc.tView.bAutoHeight = 1;
+            REQUIRE(xuiDocumentViewCreate(context, &desc.tView, &editor) == XUI_OK);
+        }
+        REQUIRE(xuiWidgetAddChild(wrapper, editor) == XUI_OK);
+        REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){0, 0, 190, probe_mode == NESTED_EDITOR ? 240 : 2800}) == XUI_OK);
+        REQUIRE(xuiWidgetSetPadding(editor, (xui_thickness_t){4, 8, 4, 8}) == XUI_OK);
+        REQUIRE(xuiWidgetAddChild(root, sibling) == XUI_OK &&
+            xuiWidgetSetRect(sibling, (xui_rect_t){4, 120, 84, 24}) == XUI_OK &&
+            xuiWidgetSetFocusable(sibling, 1) == XUI_OK);
+    }
     REQUIRE(xuiWidgetSetAccessibleName(editor, "Audit DocumentEditor") == XUI_OK);
-    REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){10, 10, 160, 310}) == XUI_OK);
     REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
     REQUIRE(xuiInternalNativeAccessibilityBind(context, window,
         (xui_rect_t){0, 0, bounds.right, bounds.bottom}) == XUI_OK);
@@ -245,8 +403,8 @@ int main(int argc, char** argv)
 
     DWORD length = GetModuleFileNameW(NULL, executable, COUNT(executable));
     REQUIRE(length > 0 && length < COUNT(executable));
-    REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu", executable,
-        (unsigned long long)(UINT_PTR)window) > 0);
+    REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu %d", executable,
+        (unsigned long long)(UINT_PTR)window, probe_mode) > 0);
     STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
     PROCESS_INFORMATION child;
     REQUIRE(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));

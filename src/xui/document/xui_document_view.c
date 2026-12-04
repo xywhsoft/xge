@@ -802,7 +802,7 @@ static int doc_view_link_valid(xui_widget widget, const doc_view_link_data* link
 }
 
 #if XUI_ENABLE_SCROLL_VIEW
-static xui_widget doc_view_link_scroll_parent(xui_widget widget, xui_widget_type type)
+static xui_widget doc_view_scroll_parent(xui_widget widget, xui_widget_type type)
 {
     for (xui_widget host = xuiWidgetGetParent(widget); type && host; host = xuiWidgetGetParent(host)) {
         if (xuiWidgetIsType(host, type)) return host;
@@ -815,9 +815,70 @@ static int doc_view_link_defer_reveal(const doc_view_data* v)
 {
 #if XUI_ENABLE_SCROLL_VIEW
     xui_widget_type type = xuiWidgetFindType(xuiWidgetGetContext(v->widget), "scrollview");
-    if (doc_view_link_scroll_parent(v->widget, type)) return 1;
+    if (doc_view_scroll_parent(v->widget, type)) return 1;
 #endif
     return v->desc.bAutoHeight;
+}
+
+int doc_view_reveal_ancestors(doc_view_data* v, xui_doc_rect_t rect, int align,
+    doc_view_reveal_current_proc current, const void* guard)
+{
+#if XUI_ENABLE_SCROLL_VIEW
+    xui_widget widget = v->widget;
+    xui_document_renderer renderer = v->renderer;
+    xui_widget_type type = xuiWidgetFindType(xuiWidgetGetContext(widget), "scrollview");
+    for (xui_widget host = doc_view_scroll_parent(widget, type); host;
+         host = doc_view_scroll_parent(host, type)) {
+        xui_rect_t content = xuiWidgetGetContentRect(widget);
+        xui_widget space = xuiScrollViewGetContentWidget(host), scan = widget;
+        xui_rect_t target = {content.fX + (float)(rect.x - v->scroll_x),
+            content.fY + (float)(rect.y - v->scroll_y), (float)rect.width, (float)rect.height};
+        target = xuiInternalRectIntersect(target, content);
+        /* Resolve each outer target after the inner hosts have moved. Clips
+         * inside this host are fixed relative to its content and travel with it. */
+        while (scan && scan != space) {
+            xui_rect_t local = xuiWidgetGetRect(scan);
+            int overflow = xuiWidgetGetOverflow(scan);
+            if (overflow == XUI_OVERFLOW_HIDDEN || overflow == XUI_OVERFLOW_CLIP)
+                target = xuiInternalRectIntersect(target, (xui_rect_t){0, 0, local.fW, local.fH});
+            if (target.fW <= 0 || target.fH <= 0) return XUI_OK;
+            target.fX += local.fX; target.fY += local.fY;
+            scan = xuiWidgetGetParent(scan);
+        }
+        if (scan) {
+            xui_rect_t viewport = xuiScrollViewGetViewportRect(host);
+            int result;
+            if (viewport.fW <= 0 || viewport.fH <= 0) return XUI_OK;
+            target.fW = fminf(target.fW + 1, viewport.fW);
+            target.fH = fminf(target.fH + 1, viewport.fH);
+            if (align == DOC_VIEW_REVEAL_NEAREST) result = xuiScrollViewEnsureRectVisible(host, target);
+            else {
+                float x, y;
+                result = xuiScrollViewGetOffset(host, &x, &y);
+                if (result != XUI_OK) return result;
+                x = fminf(target.fX, fmaxf(x, target.fX + target.fW - viewport.fW));
+                y = align == DOC_VIEW_REVEAL_TOP ? target.fY : target.fY + target.fH - viewport.fH;
+                result = xuiScrollViewSetOffset(host, x, y);
+                /* An auto-height document uses its nearest scroll view as the
+                 * text viewport. More distant hosts only expose that target. */
+                align = DOC_VIEW_REVEAL_NEAREST;
+            }
+            if (result != XUI_OK || !current(widget, v, guard)) return result;
+            if (v->renderer != renderer || !xuiInternalWidgetIsValid(host)) return XUI_ERROR_INVALID_STATE;
+            for (scan = xuiWidgetGetParent(widget); scan && scan != host;
+                scan = xuiWidgetGetParent(scan)) {}
+            if (!scan) return XUI_ERROR_INVALID_STATE;
+        }
+    }
+#else
+    (void)v; (void)rect; (void)align; (void)current; (void)guard;
+#endif
+    return XUI_OK;
+}
+
+static int doc_view_link_reveal_current(xui_widget widget, const doc_view_data* v, const void* user)
+{
+    return doc_view_link_valid(widget, (const doc_view_link_data*)v, user);
 }
 
 static int doc_view_reveal_link(doc_view_link_data* links, const xui_doc_range_t* range,
@@ -847,40 +908,7 @@ static int doc_view_reveal_link(doc_view_link_data* links, const xui_doc_range_t
             if (result != XUI_OK || !doc_view_link_valid(widget, links, guard)) return result;
         }
     }
-#if XUI_ENABLE_SCROLL_VIEW
-    xui_widget_type type = xuiWidgetFindType(xuiWidgetGetContext(widget), "scrollview");
-    for (xui_widget host = doc_view_link_scroll_parent(widget, type); host;
-         host = doc_view_link_scroll_parent(host, type)) {
-        xui_widget space = xuiScrollViewGetContentWidget(host), scan = widget;
-        xui_rect_t target = {content.fX + (float)(rect.x - v->scroll_x),
-            content.fY + (float)(rect.y - v->scroll_y), (float)rect.width, (float)rect.height};
-        target = xuiInternalRectIntersect(target, content);
-        /* Resolve each outer target after the inner hosts have moved. Clips
-         * inside this host are fixed relative to its content and travel with it. */
-        while (scan && scan != space) {
-            xui_rect_t local = xuiWidgetGetRect(scan);
-            int overflow = xuiWidgetGetOverflow(scan);
-            if (overflow == XUI_OVERFLOW_HIDDEN || overflow == XUI_OVERFLOW_CLIP)
-                target = xuiInternalRectIntersect(target, (xui_rect_t){0, 0, local.fW, local.fH});
-            if (target.fW <= 0 || target.fH <= 0) return XUI_OK;
-            target.fX += local.fX; target.fY += local.fY;
-            scan = xuiWidgetGetParent(scan);
-        }
-        if (scan) {
-            xui_rect_t viewport = xuiScrollViewGetViewportRect(host);
-            if (viewport.fW <= 0 || viewport.fH <= 0) return XUI_OK;
-            target.fW = fminf(target.fW + 1, viewport.fW);
-            target.fH = fminf(target.fH + 1, viewport.fH);
-            result = xuiScrollViewEnsureRectVisible(host, target);
-            if (result != XUI_OK || !doc_view_link_valid(widget, links, guard)) return result;
-            if (v->renderer != renderer || !xuiInternalWidgetIsValid(host)) return XUI_ERROR_INVALID_STATE;
-            for (scan = xuiWidgetGetParent(widget); scan && scan != host;
-                scan = xuiWidgetGetParent(scan)) {}
-            if (!scan) return XUI_ERROR_INVALID_STATE;
-        }
-    }
-#endif
-    return result;
+    return doc_view_reveal_ancestors(v, rect, DOC_VIEW_REVEAL_NEAREST, doc_view_link_reveal_current, guard);
 }
 
 static void doc_view_link_resolve(xui_document_snapshot snapshot, const doc_node* node,
