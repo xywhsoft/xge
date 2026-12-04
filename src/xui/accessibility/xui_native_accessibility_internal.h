@@ -21,6 +21,8 @@ bool xuiInternalDocumentViewAccessibleNodeIndex(xui_widget widget, uint64_t id, 
  * Geometry, selection, and actions still require a complete node read. */
 int xuiInternalDocumentViewAccessibleSummary(xui_widget widget, uint64_t id, int count,
     int* index, bool name, xui_accessible_node_t* node);
+int xuiInternalDocumentViewAccessibleGridItem(xui_widget, uint64_t table, int row, int column,
+    int* index, uint64_t* id);
 enum xui_native_doc_relation {
     XUI_NATIVE_DOC_FIRST_CHILD,
     XUI_NATIVE_DOC_LAST_CHILD,
@@ -45,6 +47,8 @@ int xuiInternalTableViewAccessibleGridItem(xui_widget, int row, int column, int*
 int xuiInternalMessageListAccessibleSelection(xui_widget, uint64_t* id, int* index);
 /* Only outer message rows belong to the native List's selection. */
 int xuiInternalMessageListAccessibleRow(xui_widget, uint64_t id);
+int xuiInternalMessageListAccessibleGridItem(xui_widget, uint64_t table, int table_index,
+    int row, int column, int* index, uint64_t* id);
 int xuiInternalMessageListAccessibleRelation(xui_widget, uint64_t id, int source_index,
     enum xui_native_doc_relation, int* index, uint64_t* target_id);
 #endif

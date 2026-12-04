@@ -214,6 +214,26 @@ static HRESULT STDMETHODCALLTYPE grid_get_item(IGridProvider* p, int row, int co
         }
     }
 #endif
+    if (SUCCEEDED(hr) && table.iRole == XUI_ACCESSIBLE_ROLE_TABLE) {
+        int status = XUI_ERROR_UNSUPPORTED, index = -1;
+        uint64_t id = 0;
+#if XUI_ENABLE_DOCUMENT_VIEW
+        status = xuiInternalDocumentViewAccessibleGridItem(node->widget, table.iId, row, column, &index, &id);
+#endif
+#if XUI_ENABLE_MESSAGE_LIST
+        if (status == XUI_ERROR_UNSUPPORTED)
+            status = xuiInternalMessageListAccessibleGridItem(node->widget, table.iId, node->index_hint,
+                row, column, &index, &id);
+#endif
+        if (status != XUI_ERROR_UNSUPPORTED) {
+            if (status == XUI_OK) {
+                native_node* result = provider_at(node->bridge, node->widget, id, index);
+                if (result) { *out = &result->simple; native_addref(result); }
+                else hr = E_OUTOFMEMORY;
+            } else hr = status == XUI_ERROR_OUT_OF_MEMORY ? E_OUTOFMEMORY : (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+            return native_end(context, hr);
+        }
+    }
     count = SUCCEEDED(hr) ? xuiWidgetGetAccessibleNodeCount(node->widget) : 0;
     for (i = 0; SUCCEEDED(hr) && i < count; i++) {
         xui_accessible_node_t cell = {0};

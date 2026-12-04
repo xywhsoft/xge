@@ -11,12 +11,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { WIDTH = 360, HEIGHT = 240, ROWS = 24, LARGE_ROWS = 4096 };
+enum { WIDTH = 360, HEIGHT = 240, ROWS = 24, LARGE_ROWS = 4096, DENSE_GRID_ROWS = 32768 };
 enum { LIST_TOP = 20, LIST_HEIGHT = 220, CLIP_TOP = 88, CLIP_HEIGHT = 90, REVEAL_ROW = 2 };
 enum { COMMAND = WM_APP + 1 };
 enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND, DISABLE, ENABLE,
-	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL, PREPARE_NESTED, REPLACE_DOCUMENT };
-enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID };
+	CUSTOM_PROVIDER, PREPARE_REVEAL, RESET_REVEAL, PREPARE_NESTED, REPLACE_DOCUMENT, REPLACE_MERGED };
+enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID };
 
 static xui_context context;
 static xui_widget list, clip_host;
@@ -38,6 +38,22 @@ static void set_document(const char* row_id, const char* markdown)
 	OK(xuiDocumentCreate(&desc, &doc));
 	OK(xuiDocumentLoadMarkdown(doc, markdown, strlen(markdown)));
 	OK(xuiMessageListSetNodeDocument(list, row_id, &(xui_message_document_desc_t){
+		.iSize = sizeof(xui_message_document_desc_t), .pDocument = doc}));
+	xuiDocumentRelease(doc);
+}
+
+static void set_merged_document(void)
+{
+	xui_document doc = NULL;
+	xui_document_transaction txn = NULL;
+	xui_doc_node_id table = 0, merged = 0;
+	OK(xuiDocumentCreate(NULL, &doc));
+	OK(xuiDocumentBeginTransaction(doc, NULL, &txn));
+	OK(xuiDocumentTxnInsertTable(txn, XUI_DOCUMENT_ROOT, 0, 2, 3, 0, &table));
+	OK(xuiDocumentTxnMergeCells(txn, table, 0, 1, 2, 1, &merged));
+	OK(xuiDocumentTxnCommit(txn, NULL));
+	xuiDocumentTxnRelease(txn);
+	OK(xuiMessageListSetNodeDocument(list, "second-document", &(xui_message_document_desc_t){
 		.iSize = sizeof(xui_message_document_desc_t), .pDocument = doc}));
 	xuiDocumentRelease(doc);
 }
@@ -115,6 +131,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 		return xuiMessageListSetScroll(list, 0);
 	case REPLACE_DOCUMENT:
 		set_document("second-document", "| New header |\n| --- |\n| Replacement |\n");
+		return XUI_OK;
+	case REPLACE_MERGED:
+		set_merged_document();
 		return XUI_OK;
 #if XUI_ENABLE_SCROLL_VIEW
 	case PREPARE_NESTED:
@@ -416,6 +435,41 @@ static IUIAutomationElement* expect_grid_cell(IUIAutomation* client, IUIAutomati
 	return tree_cell;
 }
 
+static void check_merged_grid(HWND window, IUIAutomation* client, IUIAutomationElement* view,
+	IUIAutomationTreeWalker* walker)
+{
+	OK(SendMessageW(window, COMMAND, REPLACE_MERGED, 0));
+	IUIAutomationElement *table = document_table(client, view, walker, L"Second document");
+	IUIAutomationElement *anchor = NULL, *covered = NULL, *neighbor = NULL, *missing = NULL;
+	IUIAutomationGridPattern* grid = NULL;
+	IUIAutomationGridItemPattern* item = NULL;
+	BOOL same;
+	int span;
+	HR(IUIAutomationElement_GetCurrentPatternAs(table, UIA_GridPatternId, &IID_IUIAutomationGridPattern, (void**)&grid));
+	REQUIRE(grid);
+	HR(IUIAutomationGridPattern_GetItem(grid, 0, 1, &anchor));
+	HR(IUIAutomationGridPattern_GetItem(grid, 1, 1, &covered));
+	HR(IUIAutomationGridPattern_GetItem(grid, 1, 2, &neighbor));
+	REQUIRE(anchor && covered && neighbor);
+	HR(IUIAutomation_CompareElements(client, anchor, covered, &same));
+	CHECK(same);
+	HR(IUIAutomation_CompareElements(client, anchor, neighbor, &same));
+	CHECK(!same);
+	HR(IUIAutomationElement_GetCurrentPatternAs(covered, UIA_GridItemPatternId,
+		&IID_IUIAutomationGridItemPattern, (void**)&item));
+	REQUIRE(item);
+	HR(IUIAutomationGridItemPattern_get_CurrentRowSpan(item, &span));
+	CHECK(span == 2);
+	CHECK(FAILED(IUIAutomationGridPattern_GetItem(grid, 2, 1, &missing)) && !missing);
+	if (missing) IUIAutomationElement_Release(missing);
+	IUIAutomationGridItemPattern_Release(item);
+	IUIAutomationElement_Release(neighbor);
+	IUIAutomationElement_Release(covered);
+	IUIAutomationElement_Release(anchor);
+	IUIAutomationGridPattern_Release(grid);
+	IUIAutomationElement_Release(table);
+}
+
 static void check_document_grid(HWND window, IUIAutomation* client, IUIAutomationElement* view)
 {
 	IUIAutomationTreeWalker* walker = NULL;
@@ -480,6 +534,69 @@ static void check_document_grid(HWND window, IUIAutomation* client, IUIAutomatio
 	IUIAutomationElement_Release(second);
 	IUIAutomationElement_Release(later);
 	IUIAutomationElement_Release(first);
+	check_merged_grid(window, client, view, walker);
+	IUIAutomationTreeWalker_Release(walker);
+}
+
+static int compare_cycles(const void* a, const void* b)
+{
+	ULONG64 left = *(const ULONG64*)a, right = *(const ULONG64*)b;
+	return left < right ? -1 : left > right;
+}
+
+static ULONG64 grid_cycles(HANDLE thread, IUIAutomationGridPattern* grid)
+{
+	ULONG64 start, finish;
+	REQUIRE(QueryThreadCycleTime(thread, &start));
+	for (int i = 0; i < 16; ++i) {
+		IUIAutomationElement* cell = NULL;
+		HR(IUIAutomationGridPattern_GetItem(grid, i % 2, 0, &cell));
+		REQUIRE(cell);
+		IUIAutomationElement_Release(cell);
+	}
+	REQUIRE(QueryThreadCycleTime(thread, &finish));
+	return finish - start;
+}
+
+static void check_dense_grid(HWND window, IUIAutomation* client, IUIAutomationElement* view)
+{
+	IUIAutomationTreeWalker* walker = NULL;
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	REQUIRE(walker);
+	IUIAutomationElement* first = document_table(client, view, walker, L"Embedded document");
+	IUIAutomationElement* tail = required_child(walker, view, NavigateDirection_LastChild, UIA_ListItemControlTypeId);
+	IUIAutomationElement* message = required_child(walker, tail, NavigateDirection_PreviousSibling, UIA_GroupControlTypeId);
+	IUIAutomationElement* document = required_child(walker, message, NavigateDirection_FirstChild, UIA_DocumentControlTypeId);
+	IUIAutomationElement* second = required_child(walker, document, NavigateDirection_FirstChild, UIA_TableControlTypeId);
+	IUIAutomationGridPattern* early_grid = table_grid(first);
+	IUIAutomationGridPattern* late_grid = table_grid(second);
+	IUIAutomationElement* cell = expect_grid_cell(client, walker, first, early_grid, L"First value");
+	IUIAutomationElement_Release(cell);
+	cell = expect_grid_cell(client, walker, second, late_grid, L"Second value");
+	IUIAutomationElement_Release(cell);
+
+	HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, GetWindowThreadProcessId(window, NULL));
+	REQUIRE(thread);
+	ULONG64 early[5], late[5];
+	/* Compare CPU work in the same server thread, excluding client and scheduler time. */
+	for (int i = 0; i < 5; ++i) {
+		if (i % 2) late[i] = grid_cycles(thread, late_grid);
+		early[i] = grid_cycles(thread, early_grid);
+		if (!(i % 2)) late[i] = grid_cycles(thread, late_grid);
+	}
+	CloseHandle(thread);
+	qsort(early, 5, sizeof(early[0]), compare_cycles);
+	qsort(late, 5, sizeof(late[0]), compare_cycles);
+	printf("Dense Grid.GetItem across %d messages: early=%llu late=%llu cycles per 16 calls\n",
+		DENSE_GRID_ROWS, (unsigned long long)early[2], (unsigned long long)late[2]);
+	CHECK(late[2] <= early[2] * 8 + 1000000);
+	IUIAutomationGridPattern_Release(late_grid);
+	IUIAutomationGridPattern_Release(early_grid);
+	IUIAutomationElement_Release(second);
+	IUIAutomationElement_Release(document);
+	IUIAutomationElement_Release(message);
+	IUIAutomationElement_Release(tail);
+	IUIAutomationElement_Release(first);
 	IUIAutomationTreeWalker_Release(walker);
 }
 
@@ -506,6 +623,7 @@ static int client_main(HWND window, int mode, const char* desktop_name)
 	if (mode == NESTED_SCROLL) { check_nested_reveal(window, client, view); goto done; }
 #endif
 	if (mode == DOCUMENT_GRID) { check_document_grid(window, client, view); goto done; }
+	if (mode == DENSE_GRID) { check_dense_grid(window, client, view); goto done; }
 	first = find_named(client, view, L"Plain message");
 	if (mode == DESCENDANTS) {
 		IUIAutomationTreeWalker* walker = NULL;
@@ -618,6 +736,7 @@ int main(int argc, char** argv)
 	if (argc == 5 && !strcmp(argv[1], "--client"))
 		return client_main((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), atoi(argv[3]), argv[4]);
 	if (argc == 2 && !strcmp(argv[1], "--descendants")) { mode = DESCENDANTS; row_count = LARGE_ROWS; }
+	else if (argc == 2 && !strcmp(argv[1], "--dense-grid")) { mode = DENSE_GRID; row_count = DENSE_GRID_ROWS; }
 #if XUI_ENABLE_SCROLL_VIEW
 	else if (argc == 2 && !strcmp(argv[1], "--nested-scroll")) mode = NESTED_SCROLL;
 	else if (argc == 2 && !strcmp(argv[1], "--document-grid")) mode = DOCUMENT_GRID;
@@ -642,7 +761,7 @@ int main(int argc, char** argv)
 		.iFlags = XUI_MESSAGE_NODE_FLAG_COLLAPSIBLE, .sId = "document", .sTitle = "Embedded document"};
 	rows[REVEAL_ROW].sSender = "Clipped row";
 	rows[row_count - 1].sSender = "Tail message";
-	if (mode == DOCUMENT_GRID) rows[row_count - 2] = (xui_message_node_t){.iSize = sizeof(*rows),
+	if (mode == DOCUMENT_GRID || mode == DENSE_GRID) rows[row_count - 2] = (xui_message_node_t){.iSize = sizeof(*rows),
 		.iType = XUI_MESSAGE_NODE_AUXILIARY, .sId = "second-document", .sTitle = "Second document"};
 	xuiTestProxyInit(&proxy);
 	OK(xuiCreate(&context));
@@ -674,8 +793,9 @@ int main(int argc, char** argv)
 	OK(xuiMessageListSetAutoScroll(list, 0));
 	OK(xuiMessageListSetNodes(list, rows, row_count));
 	free(rows);
-	set_document("document", mode == DOCUMENT_GRID ? two_tables : markdown);
-	if (mode == DOCUMENT_GRID) set_document("second-document", "| Second header |\n| --- |\n| Second value |\n");
+	set_document("document", (mode == DOCUMENT_GRID || mode == DENSE_GRID) ? two_tables : markdown);
+	if (mode == DOCUMENT_GRID || mode == DENSE_GRID)
+		set_document("second-document", "| Second header |\n| --- |\n| Second value |\n");
 	OK(xuiLayout(context));
 	OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
 	REQUIRE(SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,

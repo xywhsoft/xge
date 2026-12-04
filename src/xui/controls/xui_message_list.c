@@ -2865,6 +2865,46 @@ int xuiInternalMessageListAccessibleSelection(xui_widget pWidget, uint64_t* pId,
 	return XUI_OK;
 }
 
+int xuiInternalMessageListAccessibleGridItem(xui_widget pWidget, uint64_t iTableId, int iTableIndex,
+	int iRow, int iColumn, int* pIndex, uint64_t* pId)
+{
+	xui_message_list_data_t* pData = __xuiMessageBuiltInAccessibleData(pWidget);
+	xui_document_snapshot pSnapshot = NULL;
+	uint64_t iDocumentIndex;
+	int iMessage;
+	if ( pData == NULL ) return XUI_ERROR_UNSUPPORTED;
+	int iRet = __xuiMessageAccessibleLocate(pData, iTableIndex, &iMessage, &iDocumentIndex);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( iDocumentIndex == UINT64_MAX ) return XUI_DOC_ERROR_STALE;
+	xui_message_document_binding_t* pBinding = pData->arrNodes[iMessage].pDocumentBinding;
+	const xui_message_accessible_document_node_t* arrNodes = pBinding->arrAccessibleNodes;
+	const xui_message_accessible_document_node_t* pTable = &arrNodes[iDocumentIndex];
+	if ( pTable->iAccessibleId != iTableId ) return XUI_DOC_ERROR_STALE;
+	iRet = xuiDocumentAcquireSnapshot(pBinding->pDocument, &pSnapshot);
+	if ( iRet != XUI_OK ) return iRet;
+	doc_table_cell_slot tSlot;
+	if ( pBinding->iAccessibleIdentity != pSnapshot->identity ||
+	     pBinding->iAccessibleRevision != pSnapshot->revision ) iRet = XUI_DOC_ERROR_STALE;
+	else iRet = doc_table_cell_at(pSnapshot->state, pTable->iDocumentNodeId,
+		(uint32_t)iRow, (uint32_t)iColumn, &tSlot);
+	xuiDocumentSnapshotRelease(pSnapshot);
+	if ( iRet != XUI_OK ) return iRet;
+	/* The slot's anchor can be in an earlier row. Use only this table's direct links. */
+	uint32_t iTarget = pTable->iFirstChild;
+	for ( uint32_t i = tSlot.row; i && iTarget; --i ) iTarget = arrNodes[iTarget - 1].iNextSibling;
+	if ( !iTarget ) return XUI_DOC_ERROR_STALE;
+	for ( iTarget = arrNodes[iTarget - 1].iFirstChild; iTarget; iTarget = arrNodes[iTarget - 1].iNextSibling ) {
+		const xui_message_accessible_document_node_t* pCell = &arrNodes[iTarget - 1];
+		if ( pCell->iDocumentNodeId != tSlot.cell ) continue;
+		uint64_t iOrdinal = (uint64_t)iTableIndex - iDocumentIndex + iTarget - 1;
+		if ( iOrdinal >= INT_MAX ) return XUI_ERROR_OUT_OF_MEMORY;
+		*pIndex = (int)iOrdinal;
+		*pId = pCell->iAccessibleId;
+		return XUI_OK;
+	}
+	return XUI_DOC_ERROR_STALE;
+}
+
 int xuiInternalMessageListAccessibleRelation(xui_widget pWidget, uint64_t iId, int iSourceIndex,
 	enum xui_native_doc_relation eRelation, int* pIndex, uint64_t* pId)
 {

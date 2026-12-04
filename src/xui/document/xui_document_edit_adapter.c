@@ -1399,6 +1399,21 @@ bool xuiInternalDocumentViewAccessibleNodeIndex(xui_widget widget, uint64_t id, 
     return true;
 }
 
+int xuiInternalDocumentViewAccessibleGridItem(xui_widget widget, uint64_t table, int row, int column,
+    int* index, uint64_t* id)
+{
+    const doc_view_data* view = doc_view_accessible_warm_index(widget);
+    if (!view) return XUI_ERROR_UNSUPPORTED;
+    doc_table_cell_slot slot;
+    int status = doc_table_cell_at(view->renderer->snapshot->state, table, (uint32_t)row, (uint32_t)column, &slot);
+    if (status != XUI_OK) return status;
+    const doc_accessible_entry* entry = doc_view_accessible_find(view, slot.cell);
+    if (!entry) return XUI_DOC_ERROR_STALE;
+    *index = (int)(entry - view->accessible_cache->entries);
+    *id = slot.cell;
+    return XUI_OK;
+}
+
 int xuiInternalDocumentViewAccessibleSummary(xui_widget widget, uint64_t id, int count,
     int* index, bool name, xui_accessible_node_t* out)
 {

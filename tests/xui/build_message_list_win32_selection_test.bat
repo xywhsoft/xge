@@ -23,4 +23,6 @@ if errorlevel 1 exit /b 1
 "%TEST%" --nested-scroll
 if errorlevel 1 exit /b 1
 "%TEST%" --document-grid
+if errorlevel 1 exit /b 1
+"%TEST%" --dense-grid
 exit /b %errorlevel%
