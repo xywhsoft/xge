@@ -4319,7 +4319,10 @@ static int __xuiCodeEditImeComposition(xui_widget pWidget, xui_code_edit_data_t*
 		if ( iTextSize < 0 ) iTextSize = 0;
 		iRet = __xuiCodeEditTextReserve(&pData->sImeComposition,
 			&pData->iImeCompositionCapacity, iTextSize + 1);
-		if ( iRet != XUI_OK ) return iRet;
+		if ( iRet != XUI_OK ) {
+			__xuiCodeEditImeReset(pData);
+			return iRet;
+		}
 		if ( iTextSize > 0 ) memcpy(pData->sImeComposition, pEvent->sText, (size_t)iTextSize);
 		pData->sImeComposition[iTextSize] = '\0';
 		pData->iImeCursor = __xuiCodeEditUtf8ClampOffset(pData->sImeComposition,
@@ -5986,21 +5989,36 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( pData->bImeComposing ) return XUI_EVENT_DISPATCH_STOP;
 		pData->tWrapNavigation.bActive = 0;
 		return __xuiCodeEditInsertEventText(pWidget, pData, pEvent);
-	case XUI_EVENT_IME_COMPOSITION:
+	case XUI_EVENT_IME_COMPOSITION: {
+		const bool bHadPreedit = pData->bImeComposing != 0;
+		if ( !bHadPreedit && !pEvent->bCompositionActive && pEvent->iTextSize == 0 )
+			return XUI_EVENT_DISPATCH_STOP;
 		__xuiCodeEditCancelPointerHover(pData);
 		pData->tWrapNavigation.bActive = 0;
 		(void)__xuiCodeEditInlineCompletionClearData(pData);
 		iRet = __xuiCodeEditImeComposition(pWidget, pData, pEvent);
-		if ( iRet == XUI_OK || iRet == XUI_EVENT_DISPATCH_STOP ) {
+		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return iRet;
+		const bool bSucceeded = iRet == XUI_OK || iRet == XUI_EVENT_DISPATCH_STOP;
+		const bool bInterrupted = !bSucceeded && bHadPreedit && !pData->bImeComposing;
+		xerror* pError = NULL;
+		if ( bInterrupted ) {
+			/* Failed IME events do not get the normal candidate-rectangle refresh. */
+			pError = xrtTakeError();
+			(void)xuiInternalWidgetInvalidatePaintIfNeeded(pWidget);
+			if ( xuiGetFocusWidget(pContext) == pWidget ) (void)xuiInternalInputRefreshIme(pContext);
+		}
+		if ( (bSucceeded || bInterrupted) && __xuiCodeEditAlive(pContext, pWidget, pData) ) {
 			(void)xuiInternalEditEmitSized(pWidget, XUI_EDIT_EVENT_COMPOSITION_CHANGED,
 				pData->bImeComposing ? pData->sImeComposition : NULL,
 				pData->bImeComposing && pData->sImeComposition != NULL ?
 				(int)strlen(pData->sImeComposition) : 0,
 				pData->iEditNotifyAnchor, pData->iEditNotifyCaret,
 				pData->bImeComposing ? pData->iImeAnchorStart : 0,
-				pData->bImeComposing ? pData->iImeAnchorEnd : 0, 1);
+				pData->bImeComposing ? pData->iImeAnchorEnd : 0, bSucceeded || !pEvent->bCompositionActive);
 		}
+		if ( bInterrupted ) xrtSetErrorTake(pError);
 		return iRet;
+	}
 	case XUI_EVENT_COMMAND:
 		__xuiCodeEditCancelPointerHover(pData);
 		if ( pEvent->iCommand != XUI_CODE_COMMAND_ACCEPT_INLINE_COMPLETION &&

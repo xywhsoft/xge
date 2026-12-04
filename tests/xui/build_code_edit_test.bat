@@ -38,6 +38,8 @@ if %errorlevel% neq 0 (
 
 echo [XUI] Tests passed: %OUT%
 
+%OUT% --interrupted-ime || exit /b 1
+
 set GUTTER=%OUT_DIR%\xui_code_edit_gutter_test.exe
 gcc %FLAGS% %INC% -o %GUTTER% tests\xui\xui_code_edit_gutter_test.c tests\xui\xui_test_proxy.c %LIBS% || exit /b 1
 %GUTTER% || exit /b 1

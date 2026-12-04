@@ -389,8 +389,176 @@ static void __xuiCodeEditFindActivated(xui_code_find_scope pScope, xui_widget pE
 	pState->iEnd = pResult->iEnd;
 }
 
-int main(void)
+enum { IME_CONSUMED, IME_REJECTED, IME_UPDATE_OOM };
+
+typedef struct {
+	int scenario, previews, starts, ends, changes, valid_end;
+} ime_failure_watch_t;
+
+static int code_ime_observe(xui_widget widget, const xui_edit_event_t* event, void* user)
 {
+	(void)widget;
+	ime_failure_watch_t* watch = user;
+	if ( event->iType == XUI_EDIT_EVENT_TEXT_CHANGED ) ++watch->changes;
+	if ( event->iType == XUI_EDIT_EVENT_COMPOSITION_CHANGED ) {
+		if ( event->iTextSize ) ++watch->starts;
+		else if ( event->iCompositionStart == 0 && event->iCompositionEnd == 0 ) {
+			++watch->ends;
+			watch->valid_end = event->bValid;
+		}
+	}
+	return XUI_OK;
+}
+
+static int code_ime_preview(xui_widget widget, const xui_code_input_event_t* event,
+	xui_code_input_response_t* response, void* user)
+{
+	(void)widget;
+	ime_failure_watch_t* watch = user;
+	if ( event->iPhase != XUI_CODE_INPUT_PREVIEW || event->iSource != XUI_CODE_INPUT_SOURCE_IME )
+		return XUI_OK;
+	++watch->previews;
+	if ( watch->scenario == IME_REJECTED ) return XUI_ERROR_BACKEND_FAILED;
+	if ( watch->scenario == IME_CONSUMED ) return xuiCodeInputResponseSetFlags(response, XUI_CODE_INPUT_ACTION_CONSUME);
+	return XUI_OK;
+}
+
+static uint32_t code_ime_cache_color(xui_widget widget)
+{
+	xui_surface cache = xuiWidgetGetCacheSurface(widget, xuiWidgetGetStateId(widget));
+	return cache ? xuiTestSurfaceGetLastTextColor(cache) : 0;
+}
+
+static int test_interrupted_ime(void)
+{
+	static const char initial[] = "alpha\nbeta";
+	const int caret = (int)sizeof(initial) - 1;
+	const uint32_t ime_color = XUI_COLOR_RGBA(213, 43, 110, 255);
+	const xui_style_property_t style = __xuiCodeEditStyleColorProp("codeedit.ime.color", ime_color);
+	const xui_rect_i_t full = {0, 0, 520, 320};
+	xui_context_desc_t context = {.iSize = sizeof(context), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial};
+	xui_test_proxy_state_t proxy;
+	xui_context ctx = NULL;
+	xui_widget root = NULL, edit = NULL;
+	xui_surface target = NULL;
+	xui_font font = NULL;
+	xallocationbudget* budget = NULL;
+	xallocationscope scope = {0};
+	ime_failure_watch_t watch = {0};
+	int in_budget = 0, iFailed = 0, checks = 0, failed = 0;
+	char oversized[2048];
+	memset(oversized, 'w', sizeof(oversized) - 1);
+	oversized[sizeof(oversized) - 1] = '\0';
+	xuiTestProxyInit(&proxy);
+	xuiTestProxyEnableFrameClock(&proxy, 0);
+	XUI_TEST_CHECK(xuiCreateEx(&context, &ctx) == XUI_OK && xuiSetProxy(ctx, &proxy.tProxy) == XUI_OK &&
+		proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK &&
+		xuiSetDefaultFont(ctx, font) == XUI_OK &&
+		xuiWidgetCreate(ctx, &root) == XUI_OK && xuiSetRootWidget(ctx, root) == XUI_OK &&
+		xuiWidgetSetRect(root, (xui_rect_t){0, 0, 520, 320}) == XUI_OK &&
+		xuiInputViewport(ctx, 520, 320) == XUI_OK &&
+		xuiTestSurfaceCreate(&proxy, &target, 520, 320, XUI_SURFACE_USAGE_TARGET) == XUI_OK,
+		"create IME interruption fixture");
+	XUI_TEST_CHECK(xuiCodeEditCreate(ctx, &edit, &desc) == XUI_OK &&
+		xuiWidgetAddChild(root, edit) == XUI_OK &&
+		xuiWidgetSetRect(edit, (xui_rect_t){20, 20, 320, 140}) == XUI_OK &&
+		xuiWidgetSetInlineStyle(edit, &style, 1) == XUI_OK &&
+		xuiLayout(ctx) == XUI_OK && xuiSetFocusWidget(ctx, edit) == XUI_OK &&
+		xuiDispatchPendingEvents(ctx) == XUI_OK && xuiEditSetEvent(edit, code_ime_observe, &watch) == XUI_OK &&
+		xuiCodeEditSetInputHandlerOwned(edit, code_ime_preview, &watch, NULL) == XUI_OK, "focus CodeEdit");
+	xui_code_document doc = xuiCodeEditGetDocument(edit);
+	xui_code_selection_model sel = xuiCodeEditGetSelection(edit);
+	XUI_TEST_CHECK(doc && sel, "CodeEdit document and selection");
+
+#define CHECK_IME(expr) do { \
+	++checks; \
+	if ( !(expr) ) { \
+		++failed; \
+		fprintf(stderr, "CodeEdit IME wrap=%d scenario=%d line %d: %s\n", wrap, scenario, __LINE__, #expr); \
+	} \
+} while ( 0 )
+	for ( int wrap = 0; wrap < 2; ++wrap ) {
+		for ( int scenario = IME_CONSUMED; scenario <= IME_UPDATE_OOM; ++scenario ) {
+			XUI_TEST_CHECK(xuiCodeEditSetWordWrap(edit, wrap) == XUI_OK &&
+				xuiCodeEditSetText(edit, initial) == XUI_OK &&
+				xuiCodeSelectionSetRange(sel, doc, caret, caret) == XUI_OK &&
+				xuiUpdate(ctx, 0) == XUI_OK && xuiLayout(ctx) == XUI_OK &&
+				xuiRender(ctx, target, &full, 1) == XUI_OK && !xuiCodeDocumentCanUndo(doc),
+				"initialize document and baseline paint");
+			const uint32_t original = code_ime_cache_color(edit);
+			const uint32_t version = xuiCodeDocumentGetVersion(doc);
+			const xui_rect_t original_candidate = xuiGetImeCandidateRect(ctx);
+			watch = (ime_failure_watch_t){.scenario = scenario};
+			XUI_TEST_CHECK(original != 0 && original != ime_color &&
+				__xuiCodeEditDispatchIme(ctx, "waiting", 7) == XUI_OK &&
+				xuiRender(ctx, target, &full, 1) == XUI_OK &&
+				code_ime_cache_color(edit) == ime_color && watch.starts == 1 && watch.ends == 0 &&
+				xuiHasImeCandidateRect(ctx) && xuiGetImeCandidateRect(ctx).fX > original_candidate.fX,
+				"cache contains active preedit");
+			const int active = scenario == IME_UPDATE_OOM;
+			XUI_TEST_CHECK(xuiInputImeComposition(ctx, active ? oversized : "Q", -1, 0, active) == XUI_OK,
+				"queue composition event");
+			xui_event_t event = {0};
+			XUI_TEST_CHECK(xuiPollEvent(ctx, &event) == 1 && event.iType == XUI_EVENT_IME_COMPOSITION &&
+				event.pTarget == edit && event.bCompositionActive == active, "read composition event");
+			if ( active ) {
+				XUI_TEST_CHECK(xrtAllocationBudgetCreate(1, &budget), "create allocation budget");
+				in_budget = xrtAllocationBudgetEnter(budget, &scope);
+				XUI_TEST_CHECK(in_budget, "enter allocation budget");
+			}
+			const int status = xuiDispatchEvent(ctx, &event);
+			if ( in_budget ) {
+				XUI_TEST_CHECK(xrtAllocationBudgetLeave(&scope), "leave allocation budget");
+				in_budget = 0;
+				xrtAllocationBudgetFree(budget);
+				budget = NULL;
+			}
+			xrtErrorFree(xrtTakeError());
+			CHECK_IME(status == (active ? XUI_ERROR_OUT_OF_MEMORY :
+				scenario == IME_REJECTED ? XUI_ERROR_BACKEND_FAILED : XUI_OK));
+			CHECK_IME(watch.starts == 1 && watch.ends == 1 && watch.valid_end == !active &&
+				watch.changes == 0 && watch.previews == !active);
+			int start = -1, end = -1;
+			CHECK_IME(xuiCodeSelectionGetRange(sel, &start, &end) == XUI_OK && start == caret && end == caret &&
+				xuiCodeDocumentGetVersion(doc) == version && !xuiCodeDocumentCanUndo(doc) &&
+				!strcmp(xuiCodeEditGetText(edit), initial));
+			const xui_rect_t candidate = xuiGetImeCandidateRect(ctx);
+			CHECK_IME(xuiHasImeCandidateRect(ctx) && candidate.fX == original_candidate.fX &&
+				candidate.fY == original_candidate.fY);
+			XUI_TEST_CHECK(xuiRender(ctx, target, &full, 1) == XUI_OK, "paint after interrupted IME");
+			const uint32_t painted = code_ime_cache_color(edit);
+			printf("wrap=%d scenario=%d status=%d ends=%d preedit-painted=%d\n",
+				wrap, scenario, status, watch.ends, painted == ime_color);
+			CHECK_IME(painted == original);
+			CHECK_IME(__xuiCodeEditDispatchText(ctx, 'Z') == XUI_OK && xuiUpdate(ctx, 0) == XUI_OK &&
+				!strcmp(xuiCodeEditGetText(edit), "alpha\nbetaZ") && watch.changes == 1 && watch.ends == 1);
+			const int ends_before_cancel = watch.ends;
+			CHECK_IME(__xuiCodeEditDispatchIme(ctx, "", 0) == XUI_OK &&
+				watch.ends == ends_before_cancel);
+			watch.scenario = IME_UPDATE_OOM; /* The provider accepts the retry. */
+			CHECK_IME(__xuiCodeEditDispatchIme(ctx, "next", 4) == XUI_OK &&
+				__xuiCodeEditDispatchIme(ctx, "N", 0) == XUI_OK &&
+				!strcmp(xuiCodeEditGetText(edit), "alpha\nbetaZN") && watch.ends == 2);
+		}
+	}
+#undef CHECK_IME
+cleanup:
+	if ( in_budget ) (void)xrtAllocationBudgetLeave(&scope);
+	if ( budget ) xrtAllocationBudgetFree(budget);
+	if ( target ) proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+	if ( ctx ) xuiDestroy(ctx);
+	if ( font ) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	printf("CodeEdit interrupted IME: %d/%d checks passed; setup=%s\n",
+		checks - failed, checks, iFailed ? "failed" : "ok");
+	return iFailed ? 2 : failed ? 1 : 0;
+}
+
+int main(int argc, char** argv)
+{
+	if ( argc == 2 && !strcmp(argv[1], "--interrupted-ime") ) return test_interrupted_ime();
+	if ( argc != 1 ) return 2;
+
 	xui_test_proxy_state_t tState;
 	xui_code_edit_find_activate_t tFindActivate;
 	xui_code_edit_diagnostic_hover_t tDiagnosticHover;
