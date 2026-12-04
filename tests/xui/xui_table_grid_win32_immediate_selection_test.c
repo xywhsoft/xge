@@ -92,6 +92,21 @@ static int editing(const fixture_t* f, int row, int column)
 		got_row == row && got_column == column;
 }
 
+static int consume_press(xui_widget widget, const xui_event_t* event, void* user)
+{
+	(void)widget;
+	(void)user;
+	return event->iPhase == XUI_EVENT_PHASE_CAPTURE ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+}
+
+static void redirect_selection(xui_widget widget, int row, int column, int mode, void* user)
+{
+	(void)column;
+	(void)mode;
+	(void)user;
+	if (row == 0) CHECK(OK(xuiTableViewSetSelectedRow(widget, 1)));
+}
+
 static void run(HWND window)
 {
 	fixture_t f = {.window = window, .value = "Original"};
@@ -166,6 +181,33 @@ static void run(HWND window)
 	REQUIRE(mouse(&f, WM_LBUTTONUP, text));
 	CHECK(!xuiTableGridIsEditing(f.grid));
 	REQUIRE(xuiTableGridEndEdit(f.grid, 0));
+
+	/* Crossing the row boundary by one pixel can still synthesize a widget Click. */
+	xui_rect_t last;
+	REQUIRE(OK(xuiTableViewGetCellRect(f.table, 0, TEXT, &last)));
+	int x = (int)(world.fX + last.fX + last.fW / 2);
+	int edge = (int)(world.fY + last.fY + last.fH);
+	int row = -1, column = -1;
+	REQUIRE(OK(xuiTableViewGetItemAt(f.table, x - world.fX, edge - 1 - world.fY, &row, &column)) && row == 0 && column == TEXT);
+	REQUIRE(OK(xuiTableViewGetItemAt(f.table, x - world.fX, edge - world.fY, &row, &column)) && row == 1 && column == TEXT);
+	REQUIRE(mouse(&f, WM_LBUTTONDOWN, MAKELPARAM(x, edge - 1)) && mouse(&f, WM_LBUTTONUP, MAKELPARAM(x, edge)));
+	CHECK(!xuiTableGridIsEditing(f.grid) && selected(&f, XUI_TABLE_VIEW_SELECTION_ROW, 0, -1));
+	REQUIRE(xuiTableGridEndEdit(f.grid, 0));
+
+	/* A refreshed adapter can replace data at the very same coordinates. */
+	REQUIRE(mouse(&f, WM_LBUTTONDOWN, text) && OK(xuiTableViewRefreshAdapter(f.table)) && mouse(&f, WM_LBUTTONUP, text));
+	CHECK(!xuiTableGridIsEditing(f.grid));
+	REQUIRE(xuiTableGridEndEdit(f.grid, 0));
+
+	REQUIRE(OK(xuiWidgetSetEventHandler(root, XUI_EVENT_POINTER_DOWN, consume_press, NULL)) &&
+		mouse(&f, WM_LBUTTONDOWN, text) && xuiGetPointerCapture(f.context) == NULL && mouse(&f, WM_LBUTTONUP, text));
+	CHECK(!xuiTableGridIsEditing(f.grid));
+	REQUIRE(xuiTableGridEndEdit(f.grid, 0) && OK(xuiWidgetSetEventHandler(root, XUI_EVENT_POINTER_DOWN, NULL, NULL)));
+
+	REQUIRE(OK(xuiTableViewSetSelectedRow(f.table, 1)) && OK(xuiTableViewSetSelect(f.table, redirect_selection, NULL)) &&
+		mouse(&f, WM_LBUTTONDOWN, text) && mouse(&f, WM_LBUTTONUP, text));
+	CHECK(!xuiTableGridIsEditing(f.grid) && selected(&f, XUI_TABLE_VIEW_SELECTION_ROW, 1, -1));
+	REQUIRE(xuiTableGridEndEdit(f.grid, 0) && OK(xuiTableViewSetSelect(f.table, NULL, NULL)));
 
 	/* A genuine click waits for release and still opens the focused inline editor. */
 	REQUIRE(mouse(&f, WM_LBUTTONDOWN, text) && !xuiTableGridIsEditing(f.grid) && mouse(&f, WM_LBUTTONUP, text));

@@ -130,6 +130,13 @@ static int __xuiTableColumnStorageAliases(const xui_table_column_storage_t* stor
     return 0;
 }
 
+typedef struct xui_table_view_cell_click_t {
+	uint64_t iGeneration, iPointerId;
+	int iRow, iColumn, iSelectionMode, iPointerType, iClickCount;
+	float fX, fY;
+	bool bPending;
+} xui_table_view_cell_click_t;
+
 typedef struct xui_table_view_data_t {
 	xui_widget pFrame;
 	xui_widget pViewport;
@@ -194,6 +201,7 @@ typedef struct xui_table_view_data_t {
 	int iActiveHeader;
 	uint64_t iActivePointerId;
 	int iActivePointerType;
+	xui_table_view_cell_click_t tCellClick;
 	int iFirstVisible;
 	int iPaintVisibleCount;
 	int iSortColumn;
@@ -1993,7 +2001,7 @@ static int __xuiTableViewFindEnabledRow(xui_widget pWidget, xui_table_view_data_
 	return -1;
 }
 
-static int __xuiTableViewKeyboardContextCurrent(xui_widget pWidget, xui_table_view_data_t* pData,
+static int __xuiTableViewSelectionContextCurrent(xui_widget pWidget, xui_table_view_data_t* pData,
 	xui_widget pFocus, uint64_t iGeneration, int iMode, int iRow, int iColumn)
 {
 	return __xuiTableViewCallbackCurrent(pWidget, pData, iGeneration) &&
@@ -2020,7 +2028,7 @@ static int __xuiTableViewNavigationCurrent(xui_widget pWidget, xui_table_view_da
 	const xui_table_view_navigation_t* pNavigation)
 {
 	return pNavigation == NULL ||
-		(__xuiTableViewKeyboardContextCurrent(pWidget, pData, pNavigation->pFocus,
+		(__xuiTableViewSelectionContextCurrent(pWidget, pData, pNavigation->pFocus,
 			pNavigation->iCallbackGeneration, pNavigation->iMode, pNavigation->iRow, pNavigation->iColumn) &&
 		 pData->iMergeGeneration == pNavigation->iMergeGeneration);
 }
@@ -2463,7 +2471,9 @@ static void __xuiTableViewCancelPointer(xui_widget pWidget,
 	uint64_t iPointerId;
 	int iPointerType;
 
-	if ( pWidget == NULL || pData == NULL || !__xuiTableViewHasActivePointer(pData) ) return;
+	if ( pWidget == NULL || pData == NULL ) return;
+	pData->tCellClick.bPending = false;
+	if ( !__xuiTableViewHasActivePointer(pData) ) return;
 	pContext = xuiWidgetGetContext(pWidget);
 	iPointerId = pData->iActivePointerId;
 	iPointerType = pData->iActivePointerType;
@@ -2584,6 +2594,7 @@ static int __xuiTableViewPointerDown(xui_widget pWidget, xui_table_view_data_t* 
 	if ( __xuiTableViewHasActivePointer(pData) ) {
 		return __xuiTableViewPointerMatches(pData, pEvent) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 	}
+	pData->tCellClick.bPending = false;
 	iResize = __xuiTableViewHeaderResizeAtWorld(pWidget, pData, pEvent->fX, pEvent->fY);
 	if ( iResize >= 0 ) {
 		iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
@@ -2613,6 +2624,8 @@ static int __xuiTableViewPointerDown(xui_widget pWidget, xui_table_view_data_t* 
 	iRet = __xuiTableViewHitCellWorld(pWidget, pData, pEvent->fX, pEvent->fY, &iRow, &iColumn);
 	if ( iRet < 0 ) return XUI_EVENT_DISPATCH_STOP;
 	if ( iRet ) {
+		const uint64_t iGeneration = pData->iCallbackGeneration;
+		const int iMode = pData->iSelectionMode;
 		iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
 		if ( iRet != XUI_OK || !__xuiTableViewWidgetAlive(pWidget, pData) ) return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		iRet = xuiSetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId,
@@ -2622,6 +2635,7 @@ static int __xuiTableViewPointerDown(xui_widget pWidget, xui_table_view_data_t* 
 		pData->iActiveColumn = iColumn;
 		pData->iActivePointerId = pEvent->iPointerId;
 		pData->iActivePointerType = pEvent->iPointerType;
+		pData->tCellClick = (xui_table_view_cell_click_t){.iGeneration = iGeneration, .iSelectionMode = iMode};
 		iRet = __xuiTableViewSetHover(pWidget, pData, iRow, iColumn);
 		if ( iRet != XUI_OK ) {
 			if ( __xuiTableViewWidgetAlive(pWidget, pData) ) {
@@ -2644,10 +2658,13 @@ static int __xuiTableViewPointerUp(xui_widget pWidget, xui_table_view_data_t* pD
 	int iResizeColumn;
 	int iHeader;
 	int iRet;
+	xui_table_view_cell_click_t tClick = {0};
 
 	if ( (pEvent == NULL) || (pEvent->iButton != XUI_POINTER_BUTTON_LEFT) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) ) {
 		return XUI_OK;
 	}
+	if ( pData->tCellClick.iPointerId == pEvent->iPointerId && pData->tCellClick.iPointerType == pEvent->iPointerType )
+		pData->tCellClick.bPending = false;
 	if ( !__xuiTableViewPointerMatches(pData, pEvent) ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
@@ -2657,7 +2674,15 @@ static int __xuiTableViewPointerUp(xui_widget pWidget, xui_table_view_data_t* pD
 	iActiveHeader = pData->iActiveHeader;
 	iResizeColumn = pData->iResizeColumn;
 	iHeader = (iActiveHeader >= 0) ? __xuiTableViewHeaderColumnAtWorld(pWidget, pData, pEvent->fX, pEvent->fY) : -1;
+	if ( pData->iActiveRow >= 0 && (pEvent->iFlags & XUI_INTERNAL_EVENT_POINTER_CLICK_PENDING) ) {
+		tClick = (xui_table_view_cell_click_t){.iGeneration = pData->tCellClick.iGeneration,
+			.iPointerId = pEvent->iPointerId, .iPointerType = pEvent->iPointerType,
+			.iRow = pData->iActiveRow, .iColumn = pData->iActiveColumn,
+			.iSelectionMode = pData->tCellClick.iSelectionMode, .iClickCount = pEvent->iClickCount,
+			.fX = pEvent->fX, .fY = pEvent->fY, .bPending = true};
+	}
 	__xuiTableViewCancelPointer(pWidget, pData, 1);
+	if ( !__xuiTableViewWidgetAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( iResizeColumn >= 0 && iResizeColumn < pData->iColumnCount && xuiWidgetGetEffectiveEnabled(pWidget) ) {
 		iRet = __xuiTableViewResizeAt(pWidget, pData, iResizeColumn, pEvent->fX);
 		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
@@ -2668,7 +2693,29 @@ static int __xuiTableViewPointerUp(xui_widget pWidget, xui_table_view_data_t* pD
 		iRet = __xuiTableViewActivateSort(pWidget, pData, iActiveHeader);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
+	if ( tClick.bPending && tClick.iGeneration == pData->iCallbackGeneration ) pData->tCellClick = tClick;
 	return XUI_EVENT_DISPATCH_STOP;
+}
+
+static bool __xuiTableViewCellClickCurrent(xui_widget pWidget, xui_table_view_data_t* pData,
+	const xui_table_view_cell_click_t* pClick)
+{
+	return __xuiTableViewSelectionContextCurrent(pWidget, pData, pWidget, pClick->iGeneration,
+		pClick->iSelectionMode, pClick->iRow, pClick->iSelectionMode == XUI_TABLE_VIEW_SELECTION_ROW ? -1 : pClick->iColumn);
+}
+
+bool xuiInternalTableViewTakeCellClick(xui_widget pWidget, const xui_event_t* pEvent, int* pRow, int* pColumn)
+{
+	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
+	if ( pData == NULL || !pData->tCellClick.bPending ) return false;
+	xui_table_view_cell_click_t tClick = pData->tCellClick;
+	if ( pEvent->iPointerId != tClick.iPointerId || pEvent->iPointerType != tClick.iPointerType ) return false;
+	pData->tCellClick.bPending = false;
+	if ( pEvent->fX != tClick.fX || pEvent->fY != tClick.fY || pEvent->iClickCount != tClick.iClickCount ||
+	     !__xuiTableViewCellClickCurrent(pWidget, pData, &tClick) ) return false;
+	/* A widget-level click can land in a different cell after a short move or reflow. */
+	return __xuiTableViewHitCellWorld(pWidget, pData, pEvent->fX, pEvent->fY, pRow, pColumn) == 1 &&
+		*pRow == tClick.iRow && *pColumn == tClick.iColumn && __xuiTableViewCellClickCurrent(pWidget, pData, &tClick);
 }
 
 static int __xuiTableViewKeyboardContextAnchor(xui_widget pWidget, xui_table_view_data_t* pData,
@@ -2686,31 +2733,31 @@ static int __xuiTableViewKeyboardContextAnchor(xui_widget pWidget, xui_table_vie
 
 	if ( iRow >= 0 ) {
 		iRet = __xuiTableViewSyncRowCount(pWidget, pData);
-		if ( iRet <= iRow || !__xuiTableViewKeyboardContextCurrent(pWidget, pData, pFocus, iGeneration, iMode, iRow, iColumn) )
+		if ( iRet <= iRow || !__xuiTableViewSelectionContextCurrent(pWidget, pData, pFocus, iGeneration, iMode, iRow, iColumn) )
 			return XUI_EVENT_DISPATCH_STOP;
 		if ( iColumn >= 0 ) {
 			if ( iColumn >= pData->iColumnCount ) return XUI_EVENT_DISPATCH_STOP;
 			/* Use one lease-backed geometry snapshot for both reveal and anchor. */
 			iRet = __xuiTableViewReadCellContentRect(pWidget, pData, iRow, iColumn, &tContent);
-			if ( iRet != XUI_OK || !__xuiTableViewKeyboardContextCurrent(pWidget, pData, pFocus, iGeneration, iMode, iRow, iColumn) )
+			if ( iRet != XUI_OK || !__xuiTableViewSelectionContextCurrent(pWidget, pData, pFocus, iGeneration, iMode, iRow, iColumn) )
 				return XUI_EVENT_DISPATCH_STOP;
 		}
 	}
 	iRet = xuiSetFocusWidget(pContext, pWidget);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiTableViewKeyboardContextCurrent(pWidget, pData, pWidget, iGeneration, iMode, iRow, iColumn) )
+	if ( !__xuiTableViewSelectionContextCurrent(pWidget, pData, pWidget, iGeneration, iMode, iRow, iColumn) )
 		return XUI_EVENT_DISPATCH_STOP;
 	if ( iRow < 0 ) {
 		*pAnchor = xuiWidgetGetWorldRect(pWidget);
 		return XUI_OK;
 	}
 	if ( __xuiTableViewSetHover(pWidget, pData, iRow, iColumn) != XUI_OK ||
-	     !__xuiTableViewKeyboardContextCurrent(pWidget, pData, pWidget, iGeneration, iMode, iRow, iColumn) )
+	     !__xuiTableViewSelectionContextCurrent(pWidget, pData, pWidget, iGeneration, iMode, iRow, iColumn) )
 		return XUI_EVENT_DISPATCH_STOP;
 
 	iRet = (iColumn >= 0) ? xuiScrollFrameEnsureRectVisible(pData->pFrame, tContent)
 		: __xuiTableViewEnsureRowVisible(pData, iRow);
-	if ( iRet != XUI_OK || !__xuiTableViewKeyboardContextCurrent(pWidget, pData, pWidget, iGeneration, iMode, iRow, iColumn) )
+	if ( iRet != XUI_OK || !__xuiTableViewSelectionContextCurrent(pWidget, pData, pWidget, iGeneration, iMode, iRow, iColumn) )
 		return XUI_EVENT_DISPATCH_STOP;
 	if ( xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY) != XUI_OK ) return XUI_EVENT_DISPATCH_STOP;
 	tViewport = __xuiTableViewViewportRectLocal(pWidget, pData);

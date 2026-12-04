@@ -1693,7 +1693,10 @@ static int __xuiInputPointerUpCurrent(xui_context pContext, int fX, int fY, int 
 	         !bEndDrag &&
 	         !(iButton == XUI_POINTER_BUTTON_LEFT && pContext->bContextPressFired);
 	if ( pTargetWidget != NULL ) {
-		iResult = __xuiInputPushPointerEvent(pContext, XUI_EVENT_POINTER_UP, pTargetWidget, pHitWidget, iButton, 0.0f, 0.0f);
+		xui_event_t tUp;
+		__xuiInputInitPointerEvent(&tUp, pContext, XUI_EVENT_POINTER_UP, pTargetWidget, pHitWidget, iButton);
+		if ( bClick ) tUp.iFlags |= XUI_INTERNAL_EVENT_POINTER_CLICK_PENDING;
+		iResult = __xuiInputPushEvent(pContext, &tUp);
 	}
 	iRet = __xuiInputSetPressWidget(pContext, pState, pPress, NULL);
 	__xuiInputCancelRememberError(&iResult, iRet);

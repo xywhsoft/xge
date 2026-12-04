@@ -61,6 +61,7 @@ int xuiInternalTextEditCreatePart(xui_widget pOwner,xui_widget* ppWidget,const x
 int xuiInternalButtonCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_button_desc_t* pDesc);
 int xuiInternalTableViewCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_table_view_desc_t* pDesc);
 int xuiInternalTableViewGetRowCountChecked(xui_widget pWidget);
+bool xuiInternalTableViewTakeCellClick(xui_widget pWidget, const xui_event_t* pEvent, int* pRow, int* pColumn);
 /* Translate built-in IDs for wrappers of TableView's provider, even when it is not installed. */
 int xuiInternalTableViewAccessibleIndexFromId(xui_widget pWidget, uint64_t iId);
 uint64_t xuiInternalTableViewAccessibleCellId(xui_widget pWidget, int iRow, int iColumn);
@@ -1175,6 +1176,7 @@ void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget, in
 #define XUI_INTERNAL_EVENT_KEY_REPEAT 0x01000000u
 #define XUI_INTERNAL_EVENT_FOCUS_POINTER 0x02000000u
 #define XUI_INTERNAL_EVENT_BLUR_DESTROY 0x04000000u
+#define XUI_INTERNAL_EVENT_POINTER_CLICK_PENDING 0x08000000u
 int xuiInternalInputNativeKeyDown(xui_context pContext, int iKey, uint32_t iModifiers,
 	int bRepeat, uint32_t* pResult);
 int xuiInternalInputCancelSubtree(xui_context pContext, xui_widget pWidget, int bDestroy);

@@ -1527,11 +1527,14 @@ static int __xuiTableGridEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	     __xuiTableGridEventInActiveEditor(pWidget, pData, pEvent) ) {
 		return XUI_OK;
 	}
-	/* A click follows TableView's release and excludes canceled gestures.
-	   If the press left a draft open, do not retry its commit on the click. */
+	if ( pEvent->iType == XUI_EVENT_POINTER_CLICK ) {
+		if ( pEvent->iButton == XUI_POINTER_BUTTON_LEFT && pData->iEditMode == XUI_TABLE_GRID_EDIT_QUICK &&
+		     pData->iEditingRow < 0 && xuiInternalTableViewTakeCellClick(pData->pTable, pEvent, &iRow, &iColumn) &&
+		     xuiTableGridBeginEdit(pWidget, iRow, iColumn) ) return XUI_EVENT_DISPATCH_STOP;
+		return XUI_OK;
+	}
 	if ( (pEvent->iButton == 0 || pEvent->iButton == XUI_POINTER_BUTTON_LEFT) &&
 	     ((pEvent->iType == XUI_EVENT_POINTER_DOWN && pData->iEditMode == XUI_TABLE_GRID_EDIT_IMMEDIATE) ||
-	      (pEvent->iType == XUI_EVENT_POINTER_CLICK && pData->iEditMode == XUI_TABLE_GRID_EDIT_QUICK && pData->iEditingRow < 0) ||
 	      (pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK && pData->iEditMode == XUI_TABLE_GRID_EDIT_DISPLAY)) ) {
 		tTableWorld = xuiWidgetGetWorldRect(pData->pTable);
 		fLocalX = pEvent->fX - tTableWorld.fX;
