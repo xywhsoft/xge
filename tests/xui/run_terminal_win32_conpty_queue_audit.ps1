@@ -1,5 +1,5 @@
 param(
-    [string]$BaselineDllDir = 'D:/GIT/xge/build/audit-r148/combined',
+    [string]$BaselineDllDir = (Join-Path $PSScriptRoot '../../build/audit-r148/combined'),
     [ValidateRange(1, 30)][int]$Runs = 5
 )
 
