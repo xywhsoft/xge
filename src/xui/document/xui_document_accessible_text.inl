@@ -313,11 +313,27 @@ static int doc_text_visible_join(const doc_plain_projection* p, uint64_t end, ui
     return lo < p->count && p->spans[lo].start == end && p->spans[lo].length == 1 && !p->spans[lo].literal;
 }
 
+static int doc_text_visible_live_edge(xui_document_renderer r, xui_doc_position_t* at,
+    unsigned affinity, uint64_t* offset)
+{
+    int mapping, result;
+    at->iAffinity = affinity;
+    result = xuiDocumentPositionToSource(r->snapshot, at, offset, &mapping);
+    if (result == XUI_OK && mapping == XUI_DOC_MAP_COLLAPSED) {
+        /* A glyph inside an expansion still represents its indivisible
+         * source token (for example, a multi-scalar character reference). */
+        at->iAffinity = affinity == XUI_DOC_AFTER ? XUI_DOC_BEFORE : XUI_DOC_AFTER;
+        result = xuiDocumentPositionToSource(r->snapshot, at, offset, &mapping);
+    }
+    return result == XUI_OK && r->input ? doc_render_live_base_to_input(r, *offset, offset) : result;
+}
+
 static int doc_text_visible(doc_view_data* view, uint64_t after, uint64_t* first, uint64_t* last)
 {
     xui_widget widget = view->widget;
     uint32_t mode = view->renderer->mode;
     int source = mode == XUI_DOC_SOURCE_TEXT;
+    int live = mode == XUI_DOC_LIVE_MARKDOWN;
     xui_document_prepare input = view->input;
     xui_document_renderer renderer;
     const doc_plain_projection* p = &view->edit_projection;
@@ -330,7 +346,7 @@ static int doc_text_visible(doc_view_data* view, uint64_t after, uint64_t* first
     if (!doc_text_visible_clip(view, &left, &top, &right, &bottom)) return XUI_OK;
     renderer = view->renderer;
     if (renderer->mode != mode || view->edit_snapshot != renderer->snapshot ||
-        (source && (view->input != input || renderer->input != input)))
+        ((source || live) && (view->input != input || renderer->input != input)))
         return XUI_ERROR_INVALID_STATE;
     world = xuiWidgetGetWorldRect(widget); content = xuiWidgetGetContentRect(widget);
     double x = (double)world.fX + content.fX - view->scroll_x;
@@ -342,11 +358,13 @@ static int doc_text_visible(doc_view_data* view, uint64_t after, uint64_t* first
     if (!xuiInternalWidgetIsValid(widget) || doc_view_get(widget) != view ||
         view->renderer != renderer || renderer->mode != mode ||
         view->edit_snapshot != renderer->snapshot ||
-        (source && (view->input != input || renderer->input != input)))
+        ((source || live) && (view->input != input || renderer->input != input)))
         return XUI_ERROR_INVALID_STATE;
 
     size_t index = doc_render_block_at(renderer, top);
-    if (after) {
+    /* Live blocks mix snapshot and candidate offsets; keep the viewport's
+     * starting block and compare only offsets in the current projection. */
+    if (after && !live) {
         size_t previous = source ? doc_render_source_at(renderer, after) :
             doc_render_find(renderer, doc_plain_unproject(p, after, 0).iNodeId);
         if (previous != SIZE_MAX && previous > index) index = previous;
@@ -355,6 +373,16 @@ static int doc_text_visible(doc_view_data* view, uint64_t after, uint64_t* first
         double block_top = doc_render_height_before(renderer, index);
         if (block_top >= bottom) break;
         const doc_render_block* block = doc_render_block_at_index(renderer, index);
+        int source_row = block->source_line;
+        if (source_row && after >= block->source_end) continue;
+        if (live && !source_row && after) {
+            uint64_t end = block->source_end;
+            if (input) {
+                result = doc_render_live_base_to_input(renderer, end, &end);
+                if (result != XUI_OK) return result;
+            }
+            if (after >= end) continue;
+        }
         size_t i = 0, limit = block->fragment_count;
         if (block->lines_sorted && block->line_count) {
             size_t lo = 0, hi = block->line_count;
@@ -373,8 +401,7 @@ static int doc_text_visible(doc_view_data* view, uint64_t after, uint64_t* first
             }
             if (lo) limit = block->lines[lo - 1].end;
         }
-        if (source && after > block->source_start) {
-            if (after >= block->source_end) continue;
+        if (source_row && after > block->source_start) {
             size_t lo = i, hi = limit;
             while (lo < hi) {
                 size_t mid = lo + (hi - lo) / 2;
@@ -406,16 +433,23 @@ static int doc_text_visible(doc_view_data* view, uint64_t after, uint64_t* first
             }
             if (!begin) continue;
             uint64_t a, z;
-            if (source) {
+            if (source_row) {
                 /* Source rows retain absolute offsets, including provisional input. */
                 a = begin->start; z = end->end;
             } else {
                 xui_doc_position_t at = p->origin;
                 at.iKind = XUI_DOC_POSITION_TEXT; at.iNodeId = begin->node; at.iOffset = begin->start;
-                result = doc_plain_project_position(p, &at, &a);
+                /* Inactive Live Markdown blocks retain snapshot positions
+                 * while the accessible text is the current Markdown source. */
+                at.iInputGeneration = 0;
+                result = live ? doc_text_visible_live_edge(renderer, &at, XUI_DOC_AFTER, &a) :
+                    doc_plain_project_position(p, &at, &a);
+                if (live && result == XUI_ERROR_NOT_FOUND) continue;
                 if (result != XUI_OK) return result;
                 at.iNodeId = end->node; at.iOffset = end->end;
-                result = doc_plain_project_position(p, &at, &z);
+                result = live ? doc_text_visible_live_edge(renderer, &at, XUI_DOC_BEFORE, &z) :
+                    doc_plain_project_position(p, &at, &z);
+                if (live && result == XUI_ERROR_NOT_FOUND) continue;
                 if (result != XUI_OK) return result;
             }
             if (a < after) a = after;
@@ -585,7 +619,7 @@ static int doc_view_accessible_text_create(xui_widget widget, uint64_t id,
         double left, top, right, bottom;
         if (after < projection->bytes && doc_text_visible_clip(view, &left, &top, &right, &bottom)) {
             uint32_t mode = view->renderer->mode;
-            if ((mode != XUI_DOC_VISUAL && mode != XUI_DOC_SOURCE_TEXT) ||
+            if ((mode != XUI_DOC_VISUAL && mode != XUI_DOC_SOURCE_TEXT && mode != XUI_DOC_LIVE_MARKDOWN) ||
                 !(xuiEditGetCapabilities(widget) & XUI_EDIT_CAP_UNDO))
                 return next ? XUI_ERROR_NOT_FOUND : XUI_ERROR_UNSUPPORTED;
             result = doc_text_visible(view, after, &first, &last);

@@ -15,7 +15,7 @@ gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -DXGE_DLL -DXUI_DLL
     "%runtime%\xge.lib" -lole32 -loleaut32 -luuid -lgdi32 -luser32
 if errorlevel 1 exit /b 1
 "%output%\xui_document_editor_win32_retained_range_test.exe" || exit /b 1
-for %%M in (--nested-editor --nested-view --clone-scale --table-geometry --source-geometry) do (
+for %%M in (--nested-editor --nested-view --clone-scale --table-geometry --source-geometry --live-geometry) do (
     "%output%\xui_document_editor_win32_retained_range_test.exe" %%M || exit /b 1
 )
 exit /b 0

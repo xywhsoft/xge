@@ -24,8 +24,9 @@
 enum { JOIN_PARAGRAPHS = WM_APP + 1, PUBLISH, UNDO, REDO, REVISION,
     RESET_SCROLL, DOCUMENT_SCROLL, INNER_SCROLL, OUTER_SCROLL, SIBLING_FOCUSED, REBIND, DESTROY_EDITOR,
     TABLE_GEOMETRY_STEP, TABLE_GEOMETRY_WIDTH, TABLE_GEOMETRY_X, SOURCE_GEOMETRY_STEP,
-    SOURCE_GEOMETRY_EDIT };
-enum { RETAINED_RANGE, NESTED_EDITOR, NESTED_VIEW, CLONE_SCALE, TABLE_GEOMETRY, SOURCE_GEOMETRY };
+    SOURCE_GEOMETRY_EDIT, LIVE_GEOMETRY_STEP, LIVE_GEOMETRY_EDIT };
+enum { RETAINED_RANGE, NESTED_EDITOR, NESTED_VIEW, CLONE_SCALE, TABLE_GEOMETRY, SOURCE_GEOMETRY,
+    LIVE_GEOMETRY };
 enum { SPARSE_CLONES = 32, DENSE_CLONES = 16384, CLONE_BATCH = 64 };
 static const char original[] = "Keep these several wrapped words and then abcde\n\nfghij\n\nlater\n";
 static const char joined[] = "Keep these several wrapped words and then abcZhij\n\nlater\n";
@@ -39,6 +40,7 @@ static const char table_markdown[] =
     "Sixth trailing paragraph.\n\nSeventh trailing paragraph.\n\nEighth trailing paragraph.\n";
 static const char source_markdown[] = "ABCDEFGHIJKL\r\nabcdefghijkl\r\n0123456789\n"
     "P\xd7\x90\xd7\x91\xd6\xb7\xd7\x92Q\n";
+static const char live_markdown[] = "# ABCDEFGHIJKL\r\nabcdefghijkl **&amp; &fjlig;**\n\n# Later\n";
 static xui_context context;
 static xui_widget editor;
 static xui_widget outer, inner, wrapper, sibling;
@@ -144,6 +146,21 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
     }
     case SOURCE_GEOMETRY_EDIT:
         REQUIRE(xuiEditSetSelection(editor, 0, 0) == XUI_OK);
+        REQUIRE(xuiDocumentEditorInsertText(editor, "!", 1) == XUI_OK);
+        return xuiDocumentHasPrepare(document);
+    case LIVE_GEOMETRY_STEP: {
+        static const struct { xui_rect_t rect; float width; } steps[] = {
+            {{-33, -5, 230, 100}, 44}, {{0, -5, 230, 100}, 160},
+            {{-180, -5, 230, 100}, 44}, {{0, 60, 230, 100}, 160}
+        };
+        REQUIRE(wp < COUNT(steps));
+        REQUIRE(xuiWidgetSetRect(wrapper, (xui_rect_t){20, 15, steps[wp].width, 32}) == XUI_OK);
+        REQUIRE(xuiWidgetSetRect(editor, steps[wp].rect) == XUI_OK);
+        REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
+        return 1;
+    }
+    case LIVE_GEOMETRY_EDIT:
+        REQUIRE(xuiEditSetSelection(editor, 2, 2) == XUI_OK);
         REQUIRE(xuiDocumentEditorInsertText(editor, "!", 1) == XUI_OK);
         return xuiDocumentHasPrepare(document);
     case RESET_SCROLL:
@@ -378,6 +395,64 @@ static void source_geometry(HWND window, IUIAutomationTextPattern* text, IUIAuto
     IUIAutomationTextRange_Release(below);
     IUIAutomationTextRange_Release(hebrew);
     IUIAutomationTextRange_Release(hidden);
+}
+
+static IUIAutomationTextRange* find_range(IUIAutomationTextRange* whole, const wchar_t* needle)
+{
+    IUIAutomationTextRange* range = NULL;
+    BSTR query = SysAllocString(needle);
+    REQUIRE(query);
+    HR(IUIAutomationTextRange_FindText(whole, query, FALSE, FALSE, &range));
+    SysFreeString(query);
+    REQUIRE(range);
+    return range;
+}
+
+static void live_geometry(HWND window, IUIAutomationTextPattern* text, IUIAutomationTextRange* whole)
+{
+    IUIAutomationTextRange* source = find_range(whole, L"C");
+    IUIAutomationTextRange* visual = find_range(whole, L"e");
+    IUIAutomationTextRange* marker = find_range(whole, L"#");
+    IUIAutomationTextRange* later = find_range(whole, L"Later");
+    LRESULT revision = SendMessageW(window, REVISION, 0, 0);
+    const wchar_t* const split[] = {L"CDEFGH", L"efghij"};
+    const wchar_t* const joined_rows[] = {L"# ABCDEFGHIJKL\r\nabcdefghijkl ", L"&amp; &fjlig;"};
+    const wchar_t* const pending_split[] = {L"BCDEFG", L"efghij"};
+    const wchar_t* const pending_join[] = {L"# !ABCDEFGHIJKL\r\nabcdefghijkl ", L"&amp; &fjlig;"};
+    const wchar_t* const empty[] = {L""};
+    double partial[4] = {0}, restored[4] = {0};
+    check(read_range_rects(source, partial) == 1 && partial[2] > 0 && partial[2] < 8 &&
+        partial[3] > 0 && partial[3] < 16, "LIVE source grapheme is clipped on both axes");
+    check(range_visible(visual) && !range_visible(marker) && !range_visible(later),
+        "LIVE neighbouring visual text intersects the clip but source marker and later heading do not");
+    check_visible_text(text, "LIVE splits clipped source and visual text at the hidden transition",
+        split, COUNT(split));
+
+    REQUIRE(SendMessageW(window, LIVE_GEOMETRY_STEP, 1, 0) == 1);
+    check(read_range_rects(source, restored) == 1 && restored[2] == 8 && restored[3] == partial[3] &&
+        range_visible(marker) && !range_visible(later), "LIVE horizontal restore leaves vertical clipping intact");
+    check_visible_text(text, "LIVE joins across CRLF but excludes the visual emphasis markers",
+        joined_rows, COUNT(joined_rows));
+
+    REQUIRE(SendMessageW(window, LIVE_GEOMETRY_STEP, 2, 0) == 1);
+    check_visible_text(text, "LIVE blank visible strip returns a degenerate range", empty, COUNT(empty));
+    REQUIRE(SendMessageW(window, LIVE_GEOMETRY_STEP, 3, 0) == 1);
+    check_visible_text(text, "LIVE fully clipped editor returns a degenerate range", empty, COUNT(empty));
+
+    REQUIRE(SendMessageW(window, LIVE_GEOMETRY_STEP, 0, 0) == 1);
+    REQUIRE(SendMessageW(window, LIVE_GEOMETRY_EDIT, 0, 0) == 1);
+    check_visible_text(text, "LIVE pending edit shifts source and visual offsets without joining clipped text",
+        pending_split, COUNT(pending_split));
+    REQUIRE(SendMessageW(window, LIVE_GEOMETRY_STEP, 1, 0) == 1);
+    check_visible_text(text, "LIVE fully visible neighbours still join with pending source offsets",
+        pending_join, COUNT(pending_join));
+    check(text_is(source, L"C") && text_is(visual, L"e") &&
+        revision == SendMessageW(window, REVISION, 0, 0),
+        "LIVE visible queries preserve the pending revision and retained ranges on both sides");
+    IUIAutomationTextRange_Release(source);
+    IUIAutomationTextRange_Release(visual);
+    IUIAutomationTextRange_Release(marker);
+    IUIAutomationTextRange_Release(later);
 }
 
 static void table_geometry(HWND window, IUIAutomation* automation,
@@ -671,6 +746,10 @@ static int client(HWND window)
         source_geometry(window, text, whole);
         goto cleanup;
     }
+    if (probe_mode == LIVE_GEOMETRY) {
+        live_geometry(window, text, whole);
+        goto cleanup;
+    }
     if (probe_mode == NESTED_EDITOR || probe_mode == NESTED_VIEW) {
         nested_scroll(window, text, whole);
         goto cleanup;
@@ -732,7 +811,7 @@ int main(int argc, char** argv)
 {
     if (argc == 4 && !strcmp(argv[1], "--client")) {
         probe_mode = atoi(argv[3]);
-        REQUIRE(probe_mode >= RETAINED_RANGE && probe_mode <= SOURCE_GEOMETRY);
+        REQUIRE(probe_mode >= RETAINED_RANGE && probe_mode <= LIVE_GEOMETRY);
         return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
     }
     if (argc == 2 && !strcmp(argv[1], "--nested-editor")) probe_mode = NESTED_EDITOR;
@@ -740,6 +819,7 @@ int main(int argc, char** argv)
     else if (argc == 2 && !strcmp(argv[1], "--clone-scale")) probe_mode = CLONE_SCALE;
     else if (argc == 2 && !strcmp(argv[1], "--table-geometry")) probe_mode = TABLE_GEOMETRY;
     else if (argc == 2 && !strcmp(argv[1], "--source-geometry")) probe_mode = SOURCE_GEOMETRY;
+    else if (argc == 2 && !strcmp(argv[1], "--live-geometry")) probe_mode = LIVE_GEOMETRY;
     else REQUIRE(argc == 1);
     HDESK original_desktop = GetThreadDesktop(GetCurrentThreadId());
     wchar_t desktop_name[64], executable[MAX_PATH], command[MAX_PATH + 80];
@@ -769,6 +849,8 @@ int main(int argc, char** argv)
         REQUIRE(xuiDocumentLoadMarkdown(document, table_markdown, sizeof(table_markdown) - 1) == XUI_OK);
     else if (probe_mode == SOURCE_GEOMETRY)
         REQUIRE(xuiDocumentLoadMarkdown(document, source_markdown, sizeof(source_markdown) - 1) == XUI_OK);
+    else if (probe_mode == LIVE_GEOMETRY)
+        REQUIRE(xuiDocumentLoadMarkdown(document, live_markdown, sizeof(live_markdown) - 1) == XUI_OK);
     else {
         char markdown[3072] = "Selected phrase.\n\n";
         size_t bytes = strlen(markdown);
@@ -795,15 +877,16 @@ int main(int argc, char** argv)
         REQUIRE(xuiWidgetAddChild(xuiScrollViewGetContentWidget(outer), editor) == XUI_OK);
         REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){0, 150, 295, 175}) == XUI_OK);
         REQUIRE(SendMessageW(window, TABLE_GEOMETRY_STEP, 150, 0) == 1);
-    } else if (probe_mode == SOURCE_GEOMETRY) {
-        desc.iMode = XUI_DOC_SOURCE_TEXT;
+    } else if (probe_mode == SOURCE_GEOMETRY || probe_mode == LIVE_GEOMETRY) {
+        desc.iMode = probe_mode == SOURCE_GEOMETRY ? XUI_DOC_SOURCE_TEXT : XUI_DOC_LIVE_MARKDOWN;
         REQUIRE(xuiWidgetCreate(context, &wrapper) == XUI_OK);
         REQUIRE(xuiWidgetSetLayoutType(wrapper, XUI_LAYOUT_MANUAL) == XUI_OK);
         REQUIRE(xuiWidgetSetOverflow(wrapper, XUI_OVERFLOW_CLIP) == XUI_OK);
         REQUIRE(xuiWidgetAddChild(root, wrapper) == XUI_OK);
         REQUIRE(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK);
         REQUIRE(xuiWidgetAddChild(wrapper, editor) == XUI_OK);
-        REQUIRE(SendMessageW(window, SOURCE_GEOMETRY_STEP, 0, 0) == 1);
+        REQUIRE(SendMessageW(window, probe_mode == SOURCE_GEOMETRY ? SOURCE_GEOMETRY_STEP :
+            LIVE_GEOMETRY_STEP, 0, 0) == 1);
     } else {
         outer = scroll_host(root, (xui_rect_t){20, 15, 260, 88}, 550);
         inner = scroll_host(xuiScrollViewGetContentWidget(outer),
