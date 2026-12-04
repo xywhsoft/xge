@@ -2290,4 +2290,4 @@ Ubuntu/WSL 默认组合库最后增量重编三单元、复用 143 个；已运�
 
 Windows 最终组合 DLL 替换四个生产单元（SHA-256 `6E02CCD1EAD5231C5AE8F3467CDF5D5DA8F0494992E6577F6BFE829FD22D0A65`），6,576 个命名导出及序号不变，`UI_MIN` 语法 **4/4**，定向矩阵 **161/161**。基础 Widget 另通过组件、事件状态、回调通用生命周期、拖放、缓存、渲染调度；原生旁证包括混合按键 **2,309/2,309**、捕获 **92/92**、键连发 **90/90**、匿名内部件与叠放／裁剪屏幕点 **33/33**、进程外后代导航及缓存配额五模式。共享焦点旁证包括 Popup **45/45** 和 IME 交接 **105/105**，不包含实体输入法会话。
 
-Widget 历史 `owned_widget` 官方 Windows 入口仍未通过：O0 先在 `xuiContextTraceOwnership` 遇到被视为错误的缩进警告，降级该警告后又因原生桥依赖的 ListView、DocumentView、InventoryGrid 等对象缺失而未能链接。这两次都未执行所有权断言，不能计为通过。四个控件本批继续保留专项，控件级自动化验收仍为 **58/66**。
+Widget 历史 `owned_widget` 官方 Windows 入口仍未通过：O0 先在 `xuiContextTraceOwnership` 遇到被视为错误的缩进警告，降级该警告后又因原生桥依赖的 ListView、DocumentView、InventoryGrid 等对象缺失而未能链接。独立 `UI_MIN` O0 诊断可执行公开输入与光标用例，但在[回调错误传播断言](../../tests/xui/xui_owned_widget_test.c#L133) 以退出码 3 失败，复现历史问题；Linux 诊断未完成编译，不作运行结论。四个控件本批继续保留专项，控件级自动化验收仍为 **58/66**。
