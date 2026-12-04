@@ -920,7 +920,7 @@ static int __xuiSplitLayoutUpdateShadow(xui_widget pSplit, xui_split_layout_data
 }
 
 static int __xuiSplitLayoutCommitAxis(xui_widget pSplit, xui_split_layout_data_t* pData,
-	int iDivider, float fAxis)
+	int iDivider, float fAxis, int bFromDrag)
 {
 	xui_split_layout_pane_t* pBefore;
 	xui_split_layout_pane_t* pAfter;
@@ -953,6 +953,12 @@ static int __xuiSplitLayoutCommitAxis(xui_widget pSplit, xui_split_layout_data_t
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	fAxis = __xuiSplitLayoutClampDragAxis(pData, iDivider, fAxis);
+	if ( bFromDrag ) {
+		xui_widget pDivider = pData->arrDividers[iDivider].pWidget;
+		/* A release against an already reached limit must preserve the pane settings. */
+		if ( pDivider != NULL && xuiInternalSnapPixel(fAxis) ==
+		     __xuiSplitLayoutAxisStart(pData, xuiWidgetGetRect(pDivider)) ) return XUI_OK;
+	}
 	tBeforeRect = xuiWidgetGetRect(pBefore->pWidget);
 	tAfterRect = xuiWidgetGetRect(pAfter->pWidget);
 	fBeforeStart = __xuiSplitLayoutAxisStart(pData, tBeforeRect);
@@ -1041,7 +1047,7 @@ static int __xuiSplitLayoutCommitDrag(xui_widget pSplit, xui_split_layout_data_t
 	/* Do not turn a click or a drag back to the start into a write of rounded sizes. */
 	if ( pData->fDragCurrentMouse == pData->fDragStartMouse ) return XUI_OK;
 	return __xuiSplitLayoutCommitAxis(pSplit, pData, pData->iActiveDivider,
-		__xuiSplitLayoutDragAxis(pData));
+		__xuiSplitLayoutDragAxis(pData), 1);
 }
 
 static int __xuiSplitLayoutSetDividerAxis(xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider, float fAxis)
@@ -1054,7 +1060,7 @@ static int __xuiSplitLayoutSetDividerAxis(xui_widget pSplit, xui_split_layout_da
 		if ( pData == NULL || iDivider >= pData->iPaneCount - 1 ) return XUI_ERROR_INVALID_STATE;
 	}
 	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
-	return __xuiSplitLayoutCommitAxis(pSplit, pData, iDivider, fAxis);
+	return __xuiSplitLayoutCommitAxis(pSplit, pData, iDivider, fAxis, 0);
 }
 
 static int __xuiSplitLayoutEqualizeDivider(xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider)

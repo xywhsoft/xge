@@ -111,12 +111,99 @@ static void geometry(int vertical, int odd, int offset)
     p.tProxy.surfaceDestroy(&p.tProxy, target);
     xuiDestroy(c);
 }
+
+static void count_change(xui_widget split, int divider, void* user)
+{
+    (void)split;
+    (void)divider;
+    ++*(int*)user;
+}
+
+static void constrained_noop_drag(int vertical, int at_max)
+{
+    xui_test_proxy_state_t p;
+    xui_context c = NULL;
+    xui_widget root = NULL, split = NULL;
+    xui_split_layout_desc_t d = {0};
+    xui_rect_t layout, visual, shadow, after, world;
+    const float configured = at_max ? 176.25f : 70.25f;
+    const float limit = at_max ? 130.25f : 90.25f;
+    const int delta = at_max ? 24 : -24;
+    const int dx = vertical ? delta : 0, dy = vertical ? 0 : delta;
+    int x, y, callbacks = 0;
+
+    xuiTestProxyInit(&p);
+    CHECK(xuiCreate(&c) == XUI_OK);
+    CHECK(xuiSetProxy(c, &p.tProxy) == XUI_OK);
+    CHECK(xuiSetViewportSize(c, 400, 360) == XUI_OK);
+    CHECK(xuiWidgetCreate(c, &root) == XUI_OK);
+    CHECK(xuiSetRootWidget(c, root) == XUI_OK);
+    CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
+    d.iSize = sizeof(d);
+    d.iOrientation = vertical ? XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL;
+    d.iPaneCount = 2;
+    d.fDividerSize = 6.0f;
+    d.fDividerVisualSize = 2.0f;
+    d.fDividerHitSize = 12.0f;
+    CHECK(xuiSplitLayoutCreate(c, &split, &d) == XUI_OK);
+    CHECK(xuiWidgetAddChild(root, split) == XUI_OK);
+    CHECK(xuiWidgetSetRect(split, (xui_rect_t){19, 27, 310, 280}) == XUI_OK);
+    CHECK(xuiSplitLayoutSetPaneMode(split, 0, XUI_SPLIT_PANE_FIXED) == XUI_OK);
+    CHECK(xuiSplitLayoutSetPaneFixedSize(split, 0, configured) == XUI_OK);
+    if (at_max) CHECK(xuiSplitLayoutSetPaneMaxSize(split, 0, limit) == XUI_OK);
+    else CHECK(xuiSplitLayoutSetPaneMinSize(split, 0, limit) == XUI_OK);
+    CHECK(xuiSplitLayoutSetChange(split, count_change, &callbacks) == XUI_OK);
+    CHECK(xuiLayout(c) == XUI_OK);
+    CHECK(xuiSplitLayoutGetPaneSize(split, 0) == floorf(limit + .5f));
+    layout = xuiSplitLayoutGetDividerLayoutRect(split, 0);
+    visual = xuiSplitLayoutGetDividerVisualRect(split, 0);
+    world = xuiWidgetGetWorldRect(split);
+    visual.fX += world.fX;
+    visual.fY += world.fY;
+    x = (int)(visual.fX + visual.fW * .5f);
+    y = (int)(visual.fY + visual.fH * .5f);
+
+    CHECK(xuiInputPointerDown(c, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(xuiSplitLayoutGetActiveDivider(split) == 0 && xuiGetPointerCapture(c) != NULL);
+    CHECK(xuiInputPointerMove(c, x + dx, y + dy, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(same(visual, xuiSplitLayoutGetShadowRect(split)));
+    CHECK(xuiInputPointerMove(c, x - dx, y - dy, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(c) == XUI_OK);
+    shadow = xuiSplitLayoutGetShadowRect(split);
+    CHECK((vertical ? shadow.fX - visual.fX : shadow.fY - visual.fY) == -delta);
+    CHECK(same(layout, xuiSplitLayoutGetDividerLayoutRect(split, 0)));
+    CHECK(xuiInputPointerUp(c, x + dx, y + dy, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(xuiLayout(c) == XUI_OK);
+    CHECK(xuiSplitLayoutGetActiveDivider(split) == -1 && xuiGetPointerCapture(c) == NULL);
+    CHECK(same((xui_rect_t){0}, xuiSplitLayoutGetShadowRect(split)));
+    CHECK(same(layout, xuiSplitLayoutGetDividerLayoutRect(split, 0)));
+    CHECK(xuiSplitLayoutGetPaneFixedSize(split, 0) == configured);
+    CHECK(callbacks == 0 && xuiSplitLayoutGetChangeCount(split) == 0);
+    printf("constrained release axis=%s limit=%s configured=%.2f actual=%.2f callbacks=%d changes=%d\n",
+        vertical ? "x" : "y", at_max ? "max" : "min", configured,
+        xuiSplitLayoutGetPaneFixedSize(split, 0), callbacks, xuiSplitLayoutGetChangeCount(split));
+
+    if (at_max) CHECK(xuiSplitLayoutSetPaneMaxSize(split, 0, 0.0f) == XUI_OK);
+    else CHECK(xuiSplitLayoutSetPaneMinSize(split, 0, 0.0f) == XUI_OK);
+    CHECK(xuiLayout(c) == XUI_OK);
+    after = xuiSplitLayoutGetPaneRect(split, 0);
+    CHECK((vertical ? after.fW : after.fH) == floorf(configured + .5f));
+    xuiDestroy(c);
+}
+
 int main(void)
 {
     int vertical, odd, offset;
     for (vertical = 0; vertical <= 1; ++vertical)
     for (odd = 0; odd <= 1; ++odd)
     for (offset = -17; offset <= 17; offset += 34) geometry(vertical, odd, offset);
+    for (vertical = 0; vertical <= 1; ++vertical) {
+        constrained_noop_drag(vertical, 0);
+        constrained_noop_drag(vertical, 1);
+    }
     printf("xui_split_layout_pixel_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
