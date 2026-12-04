@@ -22,6 +22,13 @@
 #define XUI_MENU_ITEM_STATE_MASK (XUI_MENU_ITEM_ENABLED | XUI_MENU_ITEM_CHECKED | XUI_MENU_ITEM_DEFAULT | XUI_MENU_ITEM_DANGER)
 #define XUI_MENU_MAX_ITEMS_GENERATION ((UINT64_MAX - 1u) / XUI_MENU_ITEM_CAPACITY - 1u)
 
+#ifdef _WIN32
+typedef struct xui_menu_item_state_batch_t {
+	uint64_t iGeneration;
+	int iCount;
+} xui_menu_item_state_batch_t;
+#endif
+
 /* Private bridge between these two overlay implementations, not a public API. */
 int xuiInternalPopupSetPanelColors(xui_widget pWidget, uint32_t iPanel, uint32_t iBorder, uint32_t iShadow);
 
@@ -52,6 +59,9 @@ typedef struct xui_menu_data_t {
 	float fContentH;
 	int iItemCount;
 	uint64_t iItemsGeneration;
+#ifdef _WIN32
+	const xui_menu_item_state_batch_t* pNativeStateBatch;
+#endif
 	bool bComboListReady;
 	int iHover;
 	int iPressed;
@@ -1925,9 +1935,11 @@ static int __xuiMenuItemStateCurrent(xui_context pContext, xui_widget pWidget, x
 static int __xuiMenuItemCanNotify(xui_context pContext, xui_widget pWidget, xui_menu_data_t* pData,
 	uint64_t iGeneration, int iIndex, uint32_t iState)
 {
-	return __xuiMenuItemStateCurrent(pContext, pWidget, pData, iGeneration, iIndex, iState) &&
-		pWidget->onAccessibleGet == __xuiMenuAccessibleGet && pWidget->pAccessibleUser == pData &&
-		xuiMenuIsOpen(pWidget);
+	if ( !__xuiMenuItemStateCurrent(pContext, pWidget, pData, iGeneration, iIndex, iState) ||
+	     pWidget->onAccessibleGet != __xuiMenuAccessibleGet || pWidget->pAccessibleUser != pData ||
+	     !xuiMenuIsOpen(pWidget) ) return 0;
+	const xui_menu_item_state_batch_t* pBatch = pData->pNativeStateBatch;
+	return pBatch == NULL || pBatch->iGeneration != iGeneration || iIndex >= pBatch->iCount;
 }
 
 static void __xuiMenuPublishItemState(xui_context pContext, xui_widget pWidget, xui_menu_data_t* pData,
@@ -1952,10 +1964,11 @@ static void __xuiMenuPublishItemState(xui_context pContext, xui_widget pWidget, 
 }
 
 static void __xuiMenuPublishItemsState(xui_context pContext, xui_widget pWidget, xui_menu_data_t* pData,
-	const xui_menu_item_t* pOld, const xui_menu_item_t* pNew, int iCount)
+	const xui_menu_item_t* pOld, xui_menu_item_t* pNew, int iCount)
 {
 	if ( !xuiMenuIsOpen(pWidget) || !xuiInternalNativeAccessibilityListening(pContext) ) return;
 	const uint64_t iGeneration = pData->iItemsGeneration;
+	for ( int i = 0; i < iCount; ++i ) pNew[i].iState = pData->arrItems[i].iState;
 	for ( int i = 0; i < iCount; ++i ) {
 		__xuiMenuPublishItemState(pContext, pWidget, pData, iGeneration, i, pOld[i].iState, pNew[i].iState);
 	}
@@ -2628,6 +2641,13 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 		pData->bLastPointer = 0;
 	}
 	iGeneration = pData->iItemsGeneration;
+#ifdef _WIN32
+	const xui_menu_item_state_batch_t tNativeBatch = {iGeneration, iCount};
+	const xui_menu_item_state_batch_t* pOuterBatch = pData->pNativeStateBatch;
+	const int bTrackNativeBatch = bSameRows && (pOuterBatch == NULL || pOuterBatch->iGeneration != iGeneration);
+	/* The outer batch reports the net property changes for its retained rows. */
+	if ( bTrackNativeBatch ) pData->pNativeStateBatch = &tNativeBatch;
+#endif
 	if ( bSameRows ) {
 		const int iOpenItem = __xuiMenuOpenSubmenuItem(pData);
 		/* Publish the batch before closing a disabled opening row. Close callbacks
@@ -2635,16 +2655,18 @@ static int __xuiMenuSetItemsOperation(xui_context pContext, xui_widget pWidget,
 		if ( iOpenItem >= 0 && !__xuiMenuItemEnabled(&pData->arrItems[iOpenItem]) ) {
 			iRet = __xuiMenuCloseSubmenu(pWidget, pData);
 			if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pWidget) != pData ||
-			     pData->iItemsGeneration != iGeneration ) {
-				__xuiMenuFreeItemStrings(arrOld, iOldCount);
-				return iRet;
-			}
+			     pData->iItemsGeneration != iGeneration ) goto complete;
 		}
 	}
 	/* ComboBox reveals its hover after publishing the matching option data. */
 	if ( iRet == XUI_OK && pData->pComboOwner == NULL &&
 	     (iOldHover != pData->iHover || (!bSameRows && pData->iHover >= 0)) )
 		iRet = __xuiMenuEnsureItemVisible(pData, pData->iHover);
+complete:
+#ifdef _WIN32
+	if ( bTrackNativeBatch && __xuiMenuGetData(pWidget) == pData )
+		pData->pNativeStateBatch = pOuterBatch;
+#endif
 	if ( xuiInternalContextDestroyPending(pContext) || __xuiMenuGetData(pWidget) != pData ||
 	     pData->iItemsGeneration != iGeneration ) {
 		__xuiMenuFreeItemStrings(arrOld, iOldCount);
