@@ -20,7 +20,7 @@
 enum { STEP = WM_APP + 1, WIDTH = 480, HEIGHT = 320 };
 enum { FOCUS_SIBLING, FOCUS_GRAPH, PICK_B, REPLACE_B_WITH_C, REPLACE_OTHER, REPEAT, REMOVE_C, RECREATE_A, REMOVE_A,
 	REBIND_SELECTED, REBIND_SAME_KEYS, REBIND_EMPTY, REBIND_EMPTY_AGAIN, REMOVE_UNDO_A, REDO_A, UNDO_A,
-	FLUSH, READ_COUNTS, READ_TREE_COUNT };
+	KEY_DELETE, KEY_UNDO, KEY_REDO, PICK_B_THEN_A, FLUSH, READ_COUNTS, READ_TREE_COUNT };
 static xui_context context;
 static xui_widget workflow, canvas, sibling;
 static xui_workflow models[5];
@@ -81,6 +81,20 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		break;
 	case REDO_A: OK(xuiFlowGraphRedo(graph)); break;
 	case UNDO_A: OK(xuiFlowGraphUndo(graph)); break;
+	case KEY_DELETE: case KEY_UNDO: case KEY_REDO: {
+		const int key = wp == KEY_DELETE ? XUI_KEY_DELETE : wp == KEY_UNDO ? 'Z' : 'Y';
+		const uint32_t mods = wp == KEY_DELETE ? 0 : XUI_MOD_CTRL;
+		OK(xuiInputKeyDown(context, key, mods));
+		OK(xuiInputKeyUp(context, key, mods));
+		OK(xuiDispatchPendingEvents(context));
+		break;
+	}
+	case PICK_B_THEN_A:
+		REQUIRE(xuiFlowGraphFindNode(graph, "b") > xuiFlowGraphFindNode(graph, "a"));
+		OK(xuiFlowGraphClearSelection(graph));
+		OK(xuiFlowGraphSelectNode(graph, "b", 1));
+		OK(xuiFlowGraphSelectNode(graph, "a", 1));
+		break;
 	case FLUSH: break;
 	case READ_TREE_COUNT: {
 		LRESULT count = queued_tree;
@@ -330,6 +344,14 @@ static void history_event(const char* label, IUIAutomationElement* root, BOOL ch
 		!got.other && !got.xui_focus && !got.xui_selection, label);
 }
 
+static void keyboard_history_event(const char* label, IUIAutomationElement* root, IUIAutomationElement* target)
+{
+	counts got = capture(label, target, root, native_focus, TRUE, TRUE);
+	LRESULT tree = SendMessageW(provider, STEP, READ_TREE_COUNT, 0);
+	check(tree == 1 && got.structure == 1 && got.invalidated == 1 && got.xui_focus == 1 &&
+		got.xui_selection == 1 && got.focus == (unsigned)native_focus && !got.other, label);
+}
+
 static void subscribe_selection(IUIAutomationElement* host, IUIAutomationCacheRequest* cache)
 {
 	const EVENTID ids[] = {UIA_Selection_InvalidatedEventId, UIA_SelectionItem_ElementSelectedEventId,
@@ -458,6 +480,53 @@ static void check_workflow_history(IUIAutomationElement* root, IUIAutomationCach
 	history_event("undo publishes the restoration once", root, TRUE);
 	step(FLUSH);
 	history_event("warm update does not repeat the Workflow tree invalidation", root, FALSE);
+
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(selected_b, &before));
+	step(KEY_DELETE);
+	keyboard_history_event("Delete selected B: publish tree, selection and root focus", root, root);
+	check(IUIAutomationElement_get_CurrentBoundingRectangle(selected_b, &after) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE &&
+		has_focus(root), "keyboard Delete retires B and leaves focus on the canvas");
+
+	step(KEY_UNDO);
+	IUIAutomationElement* restored_b = find(root, L"Node B");
+	keyboard_history_event("Ctrl+Z: publish tree, selection and restored B focus", root, restored_b);
+	HR(IUIAutomationElement_get_CurrentBoundingRectangle(restored_b, &after));
+	check(EqualRect(&before, &after) && has_focus(restored_b) && selected(restored_b) && !has_focus(root),
+		"keyboard Undo restores B's geometry, selection and focus");
+
+	step(KEY_REDO);
+	keyboard_history_event("Ctrl+Y: publish tree, selection and root focus", root, root);
+	check(IUIAutomationElement_get_CurrentBoundingRectangle(restored_b, &after) == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE &&
+		has_focus(root), "keyboard Redo retires restored B and leaves focus on the canvas");
+	step(FLUSH);
+	history_event("warm update does not repeat keyboard history notifications", root, FALSE);
+	IUIAutomationElement_Release(restored_b);
+	step(KEY_UNDO);
+	restored_b = find(root, L"Node B");
+	(void)capture("restore B for multi-selection setup", restored_b, root, native_focus, TRUE, TRUE);
+	(void)SendMessageW(provider, STEP, READ_TREE_COUNT, 0);
+	IUIAutomationElement* picked_a = find(root, L"Node A");
+	focus_item(picked_a, TRUE);
+	step(FLUSH);
+	(void)capture("focus A before the multi-selection", picked_a, root, native_focus, TRUE, FALSE);
+	check(has_focus(picked_a) && !has_focus(restored_b), "A is the last item explicitly given focus before multi-selection");
+	step(PICK_B_THEN_A);
+	(void)capture("multi-selection setup", restored_b, root, FALSE, TRUE, FALSE);
+	check(selected(picked_a) && selected(restored_b) && !has_focus(picked_a) && has_focus(restored_b),
+		"multi-selection focuses the later graph item B, not the last selected item A");
+	IUIAutomationElement_Release(picked_a);
+	IUIAutomationElement_Release(restored_b);
+	step(KEY_DELETE);
+	keyboard_history_event("multi-selection Delete: publish root focus", root, root);
+	step(KEY_UNDO);
+	picked_a = find(root, L"Node A");
+	restored_b = find(root, L"Node B");
+	keyboard_history_event("multi-selection Undo: publish focus on B", root, restored_b);
+	check(selected(picked_a) && selected(restored_b) && !has_focus(picked_a) && has_focus(restored_b),
+		"multi-selection Undo restores both selections and derives focus in graph order");
+	IUIAutomationElement_Release(picked_a);
+	IUIAutomationElement_Release(restored_b);
+
 	HR(IUIAutomation_RemoveStructureChangedEventHandler(uia, root, &structure_sink));
 	IUIAutomationElement_Release(restored);
 	IUIAutomationElement_Release(prior);

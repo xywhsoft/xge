@@ -81,6 +81,7 @@ typedef struct xui_flow_edge_snapshot_t {
 
 typedef struct xui_flow_command_model_t {
 	int iType;
+	bool bRestoreEdgeSelection; /* An explicitly selected edge, not just incident to a deleted node. */
 	xui_flow_node_desc_t tNode;
 	xui_flow_edge_desc_t tEdge;
 	xarray arrPorts;
@@ -2802,13 +2803,15 @@ static int __xuiFlowSnapshotDeleteSelection(xui_flow_graph pGraph,
 	for ( i = 1u; i <= pGraph->arrEdges.Count; ++i ) {
 		pEdge = (xui_flow_edge_model_t*)xuiXrtArrayGet(&pGraph->arrEdges, i);
 		if ( pEdge == NULL ) continue;
-		if ( !xuiFlowGraphIsEdgeSelected(pGraph, pEdge->sId) &&
+		const bool bSelected = xuiFlowGraphIsEdgeSelected(pGraph, pEdge->sId);
+		if ( !bSelected &&
 		     !xuiFlowGraphIsNodeSelected(pGraph, pEdge->sFromNode) &&
 		     !xuiFlowGraphIsNodeSelected(pGraph, pEdge->sToNode) ) continue;
 		pChild = __xuiFlowAppendChildCommand(pCommand);
 		if ( pChild == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
 		iRet = __xuiFlowCommandSnapshotRemoveEdge(pGraph, pEdge->sId, pChild);
 		if ( iRet != XUI_OK ) return iRet;
+		pChild->bRestoreEdgeSelection = bSelected;
 	}
 	return XUI_OK;
 }
@@ -2854,6 +2857,8 @@ static int __xuiFlowApplyDeleteSelectionCommand(xui_flow_graph pGraph,
 		if ( pChild->iType != XUI_FLOW_COMMAND_REMOVE_NODE ) continue;
 		iRet = __xuiFlowCommandRestoreRemovedNode(pGraph, pChild);
 		if ( iRet != XUI_OK ) goto restore_failed;
+		iRet = xuiFlowGraphSelectNode(pGraph, pChild->tNode.sId, 1);
+		if ( iRet != XUI_OK ) goto restore_failed;
 	}
 	for ( i = 1u; i <= pCommand->arrCommands.Count; ++i ) {
 		pChild = (xui_flow_command_model_t*)xuiXrtArrayGet((xarray*)&pCommand->arrCommands, i);
@@ -2861,6 +2866,10 @@ static int __xuiFlowApplyDeleteSelectionCommand(xui_flow_graph pGraph,
 		iRet = __xuiFlowCommandRestoreRemovedEdge(pGraph, &pChild->tEdge,
 			pChild->iEdgeRunState, pChild->sEdgeRunPreview);
 		if ( iRet != XUI_OK ) goto restore_failed;
+		if ( pChild->bRestoreEdgeSelection ) {
+			iRet = xuiFlowGraphSelectEdge(pGraph, pChild->tEdge.sId, 1);
+			if ( iRet != XUI_OK ) goto restore_failed;
+		}
 	}
 	return XUI_OK;
 

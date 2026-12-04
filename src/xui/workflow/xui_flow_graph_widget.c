@@ -3388,7 +3388,9 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 	if ( pEvent->iType == XUI_EVENT_BLUR ||
 	     (pEvent->iType == XUI_EVENT_ENABLED_CHANGED && !xuiWidgetGetEffectiveEnabled(pWidget)) ||
 	     (pEvent->iType == XUI_EVENT_VISIBLE_CHANGED && !xuiWidgetGetEffectiveVisible(pWidget)) ) {
-		pData->bAccessibleFocusTracked = false;
+		/* A queued blur can arrive after reentry and after a key changed the published target. */
+		if ( pEvent->iType != XUI_EVENT_BLUR || xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget )
+			pData->bAccessibleFocusTracked = false;
 		(void)__xuiFlowGraphWidgetCancelDrag(pWidget, pData);
 		(void)__xuiFlowGraphWidgetSetHover(pWidget, pData, NULL);
 		return 0;
