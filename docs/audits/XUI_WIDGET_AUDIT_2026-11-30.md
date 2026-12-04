@@ -2221,3 +2221,16 @@ Windows 默认组合版替换三个生产单元（SHA-256 `61AAC7D7EE49B7FF9212A
 | Workflow | 增加进程外 UIA 的拒绝发布门槛：仅撤销一条边，在配额不足时不得发送树或选区通知，之后重试必须恰好发布一次并生成新的边身份。当前生产代码已通过，不修改控件实现。 `0d114f74` | [Workflow 原生事件探针](../../tests/xui/build_flow_graph_win32_events_test.bat) 的 `--rejected-undo-only`，普通和 Popup 宿主各三轮：仅替换第 140 批前的图对象时 **7/10**，第 143 批当前 DLL **10/10**。旧对象会发送多余的 XUI 树和 UIA 结构事件；现版保留保存点、剩余单元身份和焦点，重试只发一次。Windows 两类伴随模式每宿主 **18/18**、**5/5**，Linux 五个兼容模型入口通过，含历史回滚 **69/69**。混合删除的原生通知和全局原生焦点回调仍不在本次门槛内。 |
 
 默认 Windows 组合 DLL 只替换 TableView 生产单元（SHA-256 `B37F50375B4F60280627B032E108EB0DBD33E6F68169E37F6B562E6963EBC7EF`），保留 6,576 个命名导出及序号，TableView 通过 `UI_MIN` 语法构建。组合矩阵 **130/131**，唯一未通过的是上述旧、新版均能复现的隐藏列 SetFocus 超时。Ubuntu/WSL 默认 DLL 重编 TableView、复用其余 145 单元，TableView 基础、列显隐 **198/198** 和菜单滚入／重入模型通过。本批只新增 WebView 验收，TableView 和 Workflow 继续保留专项，累计 **55/66**。
+
+## 第一百四十五批：表格焦点与原生归属
+
+主线负责 TableView，两位子智能体分别审计 MessageList 和 DocumentEditor。后两者各自复现了坐标跨表串用的问题，由主线合并为一处原生提供器修复，保留各自独立的测试夹具。
+
+| 控件 | 修复或补充门槛 | 验证证据 |
+| --- | --- | --- |
+| TableView | 将完整 UIA 用例迁到不切换的私有桌面，由独立客户端进程执行 `SetFocus`。旧 DLL 未改即通过新版夹具；旧夹具的超时条件未唯一定位，不作为产品缺陷修复。另移除表根无条件声明的焦点属性和动作，让 `xuiWidgetSetFocusable(0)` 由公共焦点资格判断。 `de24988f` `de84137f` | [进程外焦点与身份探针](../../tests/xui/build_table_view_win32_identity_test.bat)：完整用例对隐藏列发出真实调用，返回 `UIA_E_NOTSUPPORTED`，不改焦点、选区、滚动或回调，列恢复后提供器可用。独立焦点资格用同一 EXE 三轮 **12/13 → 13/13**，覆盖显隐、禁用、离屏和重新开启；动作重入 **114/114**。提供器动作和宿主 HWND 焦点的边界见 [Windows UIA SetFocus](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-irawelementproviderfragment-setfocus)。 |
+| TableView | 对 10 万行合并查询增加冷态、暖态和逐步扩展的适配器读取预算；未改变合并索引算法或消除冷态线性扫描。 `674cc443` | [原生 Grid 与屏幕点探针](../../tests/xui/build_table_view_win32_merged_bounds_test.bat)：冷态深行 **499,988** 次（上限 500,001），暖态 `GetItem` **3**、暖态 `ElementFromPoint` **5**（各上限 16），再推进两行 **13**（上限 26）。两版计数一致；另验证无显式父 ID 的扁平自定义单元格仍归表根。 |
+| MessageList | 共享原生提供器向上解析最近的语义表格，用该表限定 `Grid.GetItem`、`ContainingGrid` 和选区容器，避免同一列表中不同表的相同行列互相串用。 `db77e09b` | [Win32 消息选区探针](../../tests/xui/build_message_list_win32_selection_test.bat) `--document-grid` 同一 EXE 三轮均为 **4 项不符 → 0**。覆盖同文档和不同文档的多个表、真实单元格的值与身份、两层 ScrollView 滚入得到 **180×34 px** 的可见矩形、暖态重复操作及换绑后旧表退役。 |
+| DocumentEditor | 同一修复让嵌套表的 `Selection.GetSelection` 只枚举本表单元格，`SelectionItem` 返回所属表格，而非外层编辑器；普通根表仍走原路径。 `db77e09b` | [Win32 编辑器表格探针](../../tests/xui/build_document_editor_win32_table_selection_test.bat) 同一 EXE 三轮均为 **52/78 → 78/78**。覆盖远端单格选取、跨表矩形切换、列宽与合并的撤销／重做、失效单元格以及根文本选区通知次数。列宽变化时选区不变且不发根文本选区通知；未要求验证列宽专属的原生属性通知。 |
+
+默认 Windows 组合 DLL 替换 TableView 和原生无障碍两个生产单元（SHA-256 `EB94A5A9F114EC82840A18E549F291B97B61C7CB68373DF775394EBC37026A19`），保留 6,576 个命名导出及序号；两单元通过 `UI_MIN` 语法构建，定向矩阵 **133/133**。Ubuntu/WSL 默认构建通过 TableView 基础、列显隐 **198/198**、菜单滚入／重入、MessageList 无障碍滚动与交互、文档文本范围模型。本批三项仍为专项，尚未验证实体读屏、TableView 重入期间的原生通知及 MessageList 密集跨表冷态预算；控件级自动化验收仍为 **55/66**。
