@@ -174,18 +174,56 @@ done:
     if (failed) { failures++; fprintf(stderr,"Document clipboard case mode=%u operation=%u reverse=%d failed.\n",mode,operation,reverse); }
     return !failed;
 }
-int main(void)
+static void exercise_plain_cut(xui_test_proxy_state_t* proxy, xui_proxy native, HDESK desktop, int multiline)
+{
+    static const char message[]="before keep after";
+    const xui_input_desc_t input={.iSize=sizeof(input),.sText=message};
+    const xui_text_edit_desc_t text={.iSize=sizeof(text),.sText=message};
+    xui_proxy_t effective=proxy->tProxy;
+    xui_context context=NULL;
+    xui_widget editor=NULL;
+    clipboard_lock lock={0};
+    int first=-1,last=-1,failed=0;
+
+    original_set_text=native->clipboardSetText;
+    effective.clipboardSetText=observed_native_set_text;
+    native_text_writes=0;
+    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&effective)==XUI_OK);
+    CHECK((multiline ? xuiTextEditCreate(context,&editor,&text) : xuiInputCreate(context,&editor,&input))==XUI_OK);
+    CHECK(xuiEditSetSelection(editor,7,11)==XUI_OK && !xuiEditCanUndo(editor));
+    CHECK(lock_clipboard(&lock,desktop) && GetOpenClipboardWindow()!=NULL);
+    DWORD sequence=GetClipboardSequenceNumber();
+    int result=xuiEditCut(editor);
+    printf("%s locked cut result=%d, text unchanged=%d, can undo=%d\n",multiline ? "TextEdit" : "Input",
+        result,!strcmp(xuiEditGetText(editor),message),xuiEditCanUndo(editor));
+    CHECK(native_text_writes==1 && GetClipboardSequenceNumber()==sequence);
+    CHECK(result==XUI_ERROR_BACKEND_FAILED);
+    CHECK(!strcmp(xuiEditGetText(editor),message) && !xuiEditCanUndo(editor));
+    CHECK(xuiEditGetSelection(editor,&first,&last)==XUI_OK && first==7 && last==11);
+
+done:
+    unlock_clipboard(&lock);
+    if (context) xuiDestroy(context);
+    printf("%s locked native clipboard cut: %s\n",multiline ? "TextEdit" : "Input",failed ? "failed" : "preserved edit");
+    if (failed) failures++;
+}
+
+int main(int argc,char** argv)
 {
     HDESK desktop=GetThreadDesktop(GetCurrentThreadId());
     xui_test_proxy_state_t proxy; xui_proxy_t native;
     xge_desc_t desc={.iRunMode=XGE_RUN_MANUAL}; DWORD original_sequence=GetClipboardSequenceNumber(),final_sequence;
     HMODULE module=GetModuleHandleW(L"xge.dll"); char runtime[4096];
     int failed=0,xge_ready=0; unsigned modes=0;
+    int plain_only=argc==2 && !strcmp(argv[1],"--plain-cut");
+    if (argc!=1 && !plain_only) return 2;
     CHECK(module && GetModuleFileNameA(module,runtime,sizeof(runtime))>0);
     printf("Document native clipboard runtime: %s\n",runtime);
     CHECK(xgeInit(&desc)==XGE_OK); xge_ready=1;native=xuiProxyXge();
     xuiTestProxyInit(&proxy);
-    for (unsigned mode=0;mode<4;mode++) {
+    exercise_plain_cut(&proxy,&native,desktop,0);
+    exercise_plain_cut(&proxy,&native,desktop,1);
+    for (unsigned mode=0;!plain_only && mode<4;mode++) {
         for (unsigned operation=0;operation<=CHANGED_EMPTY_PASTE;operation++) {
             exercise(&proxy,&native,desktop,mode,operation,operation%2);
             if (operation<=LOCKED_CUT) exercise(&proxy,&native,desktop,mode,operation,!(operation%2));
