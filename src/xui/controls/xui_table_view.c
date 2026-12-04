@@ -140,6 +140,8 @@ typedef struct xui_table_view_data_t {
 	xui_table_view_row_t* arrRows;
 	xui_table_view_row_prefix_t* arrRowPrefix;
 	xui_table_view_merge_column_t arrMergeColumns[XUI_TABLE_VIEW_COLUMN_CAPACITY];
+	uint32_t iAccessibleCellEpoch;
+	uint32_t iIssuedAccessibleCellEpoch;
 	xui_table_view_merge_t* arrMerges;
 	int iMergeCount;
 	int iMergeCapacity;
@@ -2099,11 +2101,40 @@ static void __xuiTableViewNotifySelect(xui_widget pWidget, xui_table_view_data_t
 	}
 }
 
-#if defined(_WIN32)
+static int __xuiTableViewAccessibleCellCount(const xui_table_view_data_t* pData)
+{
+	if ( pData == NULL || pData->iRowCount <= 0 || pData->iColumnCount <= 0 ||
+	     pData->iRowCount > (INT_MAX - 1) / pData->iColumnCount ) return 0;
+	return pData->iRowCount * pData->iColumnCount;
+}
+
 static int __xuiTableViewAccessibleCellIndex(const xui_table_view_data_t* pData, int iRow, int iColumn)
 {
-	if ( iRow < 0 || iRow >= pData->iRowCount || iColumn < 0 || iColumn >= pData->iColumnCount ) return -1;
+	if ( iRow < 0 || iRow >= pData->iRowCount || iColumn < 0 || iColumn >= pData->iColumnCount ||
+	     !__xuiTableViewAccessibleCellCount(pData) ) return -1;
 	return 1 + iRow * pData->iColumnCount + iColumn;
+}
+
+static uint64_t __xuiTableViewAccessibleCellId(const xui_table_view_data_t* pData, int iIndex)
+{
+	return iIndex > 0 ? ((uint64_t)pData->iAccessibleCellEpoch << 32) | ((uint32_t)iIndex + 1u) : 0;
+}
+
+static int __xuiTableViewAccessibleIndexFromId(const xui_table_view_data_t* pData, uint64_t iId)
+{
+	if ( iId == 1 ) return 0;
+	const uint32_t iLocalId = (uint32_t)iId;
+	if ( (uint32_t)(iId >> 32) != pData->iAccessibleCellEpoch ||
+	     iLocalId < 2 || iLocalId - 2u >= (uint32_t)__xuiTableViewAccessibleCellCount(pData) )
+		return -1;
+	return (int)(iLocalId - 1u);
+}
+
+#if defined(_WIN32)
+static void __xuiTableViewRetireAccessibleEpoch(xui_widget pWidget, uint32_t iEpoch)
+{
+	const uint64_t iBase = (uint64_t)iEpoch << 32;
+	xuiInternalNativeAccessibilityRetireVirtualNodes(pWidget, iBase + 2u, iBase + UINT32_MAX);
 }
 #endif
 
@@ -2117,7 +2148,7 @@ static void __xuiTableViewTrackCellSelection(xui_widget pWidget, xui_table_view_
 	int iBefore = __xuiTableViewAccessibleCellIndex(pData, iOldRow, iOldColumn);
 	int iCurrent = __xuiTableViewAccessibleCellIndex(pData, pData->iSelectedRow, pData->iSelectedColumn);
 	xuiInternalNativeAccessibilityTrackVirtualSelection(pWidget,
-		(uint64_t)(iBefore + 1), (uint64_t)(iCurrent + 1), iCurrent);
+		__xuiTableViewAccessibleCellId(pData, iBefore), __xuiTableViewAccessibleCellId(pData, iCurrent), iCurrent);
 #else
 	(void)pWidget; (void)pData; (void)iOldRow; (void)iOldColumn;
 #endif
@@ -3464,12 +3495,8 @@ static int __xuiTableViewTooltipResolve(xui_context pContext, xui_widget pToolti
 
 static int __xuiTableViewAccessibleCount(xui_widget pWidget, void* pUser)
 {
-	xui_table_view_data_t* pData = (xui_table_view_data_t*)pUser;
-
 	(void)pWidget;
-	if ( pData == NULL || pData->iRowCount <= 0 || pData->iColumnCount <= 0 ) return 1;
-	if ( pData->iRowCount > (INT_MAX - 1) / pData->iColumnCount ) return 1;
-	return pData->iRowCount * pData->iColumnCount + 1;
+	return 1 + __xuiTableViewAccessibleCellCount(pUser);
 }
 
 static int __xuiTableViewAccessibleFocus(xui_widget pWidget,
@@ -3487,8 +3514,9 @@ static int __xuiTableViewAccessibleFocus(xui_widget pWidget,
 	iColumn = pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL ?
 		pData->iFocusColumn : __xuiTableViewFirstVisibleColumn(pData);
 	if ( iColumn >= 0 && iColumn < pData->iColumnCount && pData->arrColumns[iColumn].bVisible ) {
-		*pNodeId = (uint64_t)pData->iFocusRow * (uint64_t)pData->iColumnCount +
-			(uint64_t)iColumn + 2u;
+		uint64_t iId = __xuiTableViewAccessibleCellId(pData,
+			__xuiTableViewAccessibleCellIndex(pData, pData->iFocusRow, iColumn));
+		if ( iId ) *pNodeId = iId;
 	}
 	return XUI_OK;
 }
@@ -3537,6 +3565,7 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 	iCell = iIndex - 1;
 	iRow = iCell / pData->iColumnCount;
 	iColumn = iCell % pData->iColumnCount;
+	const uint64_t iId = __xuiTableViewAccessibleCellId(pData, iIndex);
 	if ( iRow < 0 || iRow >= pData->iRowCount ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( __xuiTableViewGetCell(pWidget, pData, iRow, iColumn, &tCell,pLease) != XUI_OK ) {
 		return XUI_ERROR_INVALID_STATE;
@@ -3544,6 +3573,8 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 	sText = __xuiTableViewCellText(pWidget, pData, iRow, iColumn, &tCell, pLease,
 		sBuffer, (int)sizeof(sBuffer));
 	if ( sText == NULL ) return pLease && pLease->failure!=XUI_OK ? pLease->failure:XUI_ERROR_INVALID_STATE;
+	if ( !__xuiTableViewWidgetAlive(pWidget, pData) ||
+	     __xuiTableViewAccessibleIndexFromId(pData, iId) != iIndex ) return XUI_ERROR_NOT_FOUND;
 	__xuiTableViewMakeTextSummary(sText, pData->sAccessibleName,
 		(int)sizeof(pData->sAccessibleName));
 	xuiInternalUtf8TrimIncomplete(pData->sAccessibleName);
@@ -3552,7 +3583,7 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 			"Row %d, column %d", iRow + 1, iColumn + 1);
 		pData->sAccessibleName[sizeof(pData->sAccessibleName) - 1u] = '\0';
 	}
-	pNode->iId = (uint64_t)iCell + 2u;
+	pNode->iId = iId;
 	pNode->iParentId = 1;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_CELL;
 	pNode->sName = pData->sAccessibleName;
@@ -3617,6 +3648,14 @@ static int __xuiTableViewUsesAccessibleProvider(xui_widget pWidget, xui_table_vi
 {
 	return pWidget->onAccessibleCount == __xuiTableViewAccessibleCount &&
 		pWidget->onAccessibleGet == __xuiTableViewAccessibleGet && pWidget->pAccessibleUser == pData;
+}
+
+int xuiInternalTableViewAccessibleNodeIndex(xui_widget pWidget, uint64_t iId, int* pIndex)
+{
+	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
+	if ( !pData || !__xuiTableViewUsesAccessibleProvider(pWidget, pData) ) return XUI_ERROR_UNSUPPORTED;
+	*pIndex = __xuiTableViewAccessibleIndexFromId(pData, iId);
+	return *pIndex >= 0 ? XUI_OK : XUI_ERROR_NOT_FOUND;
 }
 
 int xuiInternalTableViewAccessibleGridItem(xui_widget pWidget, int iRow, int iColumn, int* pIndex, uint64_t* pId)
@@ -3706,7 +3745,7 @@ static int __xuiTableViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)
 {
 	xui_table_view_data_t* pData = (xui_table_view_data_t*)pUser;
-	uint64_t iCell;
+	int iIndex;
 	int iRow;
 	int iColumn;
 	int iRet;
@@ -3718,30 +3757,36 @@ static int __xuiTableViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		return iAction == XUI_ACCESSIBLE_ACTION_FOCUS ?
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) : XUI_ERROR_UNSUPPORTED;
 	}
-	if ( pData->iColumnCount <= 0 || iNodeId < 2 ) return XUI_ERROR_NOT_FOUND;
-	iCell = iNodeId - 2u;
-	if ( iCell >= (uint64_t)pData->iRowCount * (uint64_t)pData->iColumnCount ) {
-		return XUI_ERROR_NOT_FOUND;
-	}
-	iRow = (int)(iCell / (uint64_t)pData->iColumnCount);
-	iColumn = (int)(iCell % (uint64_t)pData->iColumnCount);
+	iIndex = __xuiTableViewAccessibleIndexFromId(pData, iNodeId);
+	if ( iIndex <= 0 ) return XUI_ERROR_NOT_FOUND;
+	iRow = (iIndex - 1) / pData->iColumnCount;
+	iColumn = (iIndex - 1) % pData->iColumnCount;
 	if ( !pData->arrColumns[iColumn].bVisible ) return XUI_ERROR_UNSUPPORTED;
 	iRet = __xuiTableViewCellDisabled(pWidget, pData, iRow, iColumn);
 	if ( iRet < 0 ) return iRet;
+	if ( !__xuiTableViewWidgetAlive(pWidget, pData) ||
+	     __xuiTableViewAccessibleIndexFromId(pData, iNodeId) != iIndex ) return XUI_ERROR_NOT_FOUND;
 	if ( iRet ) return XUI_ERROR_INVALID_STATE;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) {
-		return xuiTableViewEnsureCellVisible(pWidget, iRow, iColumn);
+		xui_table_view_navigation_t tNavigation = __xuiTableViewNavigationStart(pWidget, pData);
+		iRet = __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn, &tNavigation);
+		return iRet == XUI_EVENT_DISPATCH_STOP ? XUI_ERROR_INVALID_STATE : iRet;
 	}
 	if ( iAction != XUI_ACCESSIBLE_ACTION_FOCUS &&
 	     iAction != XUI_ACCESSIBLE_ACTION_SET_SELECTION &&
 	     iAction != XUI_ACCESSIBLE_ACTION_ACTIVATE ) return XUI_ERROR_UNSUPPORTED;
 	iRet = xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
-	if ( iRet != XUI_OK || !__xuiTableViewWidgetAlive(pWidget, pData) ) return iRet;
-	iRet = __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn, NULL);
-	if ( iRet != XUI_OK || !__xuiTableViewWidgetAlive(pWidget, pData) ) return iRet;
-	return __xuiTableViewSelect(pWidget, pData, iRow,
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiTableViewWidgetAlive(pWidget, pData) ||
+	     __xuiTableViewAccessibleIndexFromId(pData, iNodeId) != iIndex ) return XUI_ERROR_NOT_FOUND;
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) != pWidget ) return XUI_ERROR_INVALID_STATE;
+	xui_table_view_navigation_t tNavigation = __xuiTableViewNavigationStart(pWidget, pData);
+	iRet = __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn, &tNavigation);
+	if ( iRet != XUI_OK ) return iRet == XUI_EVENT_DISPATCH_STOP ? XUI_ERROR_INVALID_STATE : iRet;
+	iRet = __xuiTableViewSelectInternal(pWidget, pData, iRow,
 		(pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_ROW) ? -1 : iColumn,
-		iAction != XUI_ACCESSIBLE_ACTION_FOCUS);
+		iAction != XUI_ACCESSIBLE_ACTION_FOCUS, &tNavigation);
+	return iRet == XUI_EVENT_DISPATCH_STOP ? XUI_ERROR_INVALID_STATE : iRet;
 }
 
 static void __xuiTableViewDefaultLayout(xui_layout_t* pLayout)
@@ -4213,6 +4258,7 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
 	xui_table_view_column_t arrNewColumns[XUI_TABLE_VIEW_COLUMN_CAPACITY];
 	xui_table_view_column_t arrOldColumns[XUI_TABLE_VIEW_COLUMN_CAPACITY];
 	int iOldColumnCount;
+	uint32_t iOldAccessibleEpoch;
 	int iOldSelectedRow;
 	int iOldSelectedColumn;
 	int iOldFocusRow;
@@ -4263,6 +4309,7 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
 	}
 	memcpy(arrOldColumns, pData->arrColumns, sizeof(arrOldColumns));
 	iOldColumnCount = pData->iColumnCount;
+	iOldAccessibleEpoch = pData->iAccessibleCellEpoch;
 	iOldSelectedRow = pData->iSelectedRow;
 	iOldSelectedColumn = pData->iSelectedColumn;
 	iOldFocusRow = pData->iFocusRow;
@@ -4271,6 +4318,10 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
 	iOldHoverColumn = pData->iHoverColumn;
 	iOldSortColumn = pData->iSortColumn;
 	bOldSortDescending = pData->bSortDescending;
+	const bool bNewAccessibleEpoch = iCount != iOldColumnCount &&
+		(iOldColumnCount > 0 || pData->iIssuedAccessibleCellEpoch != 0);
+	if ( bNewAccessibleEpoch && pData->iIssuedAccessibleCellEpoch == UINT32_MAX )
+		return XUI_ERROR_LIMIT_EXCEEDED;
     xui_table_column_storage_t* oldStorage = pData->pColumnStorage;
     if (!storage && __xuiTableColumnStorageAliases(oldStorage,arrColumns,iCount)) storage = oldStorage;
     if (__xuiTableColumnStorageRetain(oldStorage) != XUI_OK) return XUI_ERROR_LIMIT_EXCEEDED;
@@ -4282,6 +4333,7 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
 	bool hadCallbacks = pData->pColumnCallbacks != NULL;
 	if ( setup == NULL ) __xuiTableViewCancelPointer(pWidget, pData, 1);
     if (!__xuiTableViewWidgetAlive(pWidget,pData) ||
+        pData->iAccessibleCellEpoch != iOldAccessibleEpoch ||
         ((hadCallbacks || pData->pColumnCallbacks) && generation != pData->iCallbackGeneration)) {
         __xuiTableColumnStorageRelease(oldStorage);
         __xuiTableColumnStorageRelease(storage);
@@ -4296,7 +4348,8 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
         if (iRet == XUI_OK && __xuiTableViewCallbackCurrent(pWidget, pData, generation))
             iRet = __xuiTableViewInvalidate(pWidget, pData,
                 XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-        if (iRet == XUI_OK && !__xuiTableViewCallbackCurrent(pWidget, pData, generation)) iRet = XUI_ERROR_INVALID_STATE;
+        if (iRet == XUI_OK && (!__xuiTableViewCallbackCurrent(pWidget, pData, generation) ||
+                              pData->iAccessibleCellEpoch != iOldAccessibleEpoch)) iRet = XUI_ERROR_INVALID_STATE;
         if (iRet != XUI_OK) {
             xerror* first = xrtTakeError();
             if (__xuiTableViewWidgetAlive(pWidget, pData)) {
@@ -4309,6 +4362,10 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
             return iRet;
         }
     }
+	/* Cell indices use the current column count. Never reuse their identities
+	 * after changing the stride, including after a tentative update rolls back. */
+	if ( bNewAccessibleEpoch ) pData->iAccessibleCellEpoch = ++pData->iIssuedAccessibleCellEpoch;
+	const uint32_t iNewAccessibleEpoch = pData->iAccessibleCellEpoch;
     xui_table_column_storage_t* previousStorage = pData->pColumnStorage;
     pData->pColumnStorage = storage; /* transfer the reserved field reference */
     __xuiTableColumnStorageRelease(previousStorage);
@@ -4343,6 +4400,7 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
         __xuiTableColumnStorageRelease(previousStorage);
 		memcpy(pData->arrColumns, arrOldColumns, sizeof(arrOldColumns));
 		pData->iColumnCount = iOldColumnCount;
+		pData->iAccessibleCellEpoch = iOldAccessibleEpoch;
 		pData->iSelectedRow = iOldSelectedRow;
 		pData->iSelectedColumn = iOldSelectedColumn;
 		pData->iFocusRow = iOldFocusRow;
@@ -4353,16 +4411,27 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
 		pData->bSortDescending = bOldSortDescending;
 		__xuiTableViewInvalidateMerges(pData);
 		xerror* first = xrtTakeError();
+#if defined(_WIN32)
+		if ( iNewAccessibleEpoch != iOldAccessibleEpoch && __xuiTableViewUsesAccessibleProvider(pWidget, pData) )
+			__xuiTableViewRetireAccessibleEpoch(pWidget, iNewAccessibleEpoch);
+#endif
 		(void)__xuiTableViewUpdateContentSizeCommitted(pWidget, pData);
 		if ( setup != NULL ) (void)xuiScrollFrameSetOffset(pData->pFrame, oldOffsetX, oldOffsetY);
 		xrtSetErrorTake(first);
 		return iRet;
 	}
-	/* Cell IDs use the column count as their stride; do not track the removed
-	 * cell against the new grid. Invalidate selection at the table instead. */
 	if ( __xuiTableViewWidgetAlive(pWidget, pData) ) {
-		if ( bSelectionRemoved ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-		if ( bFocusRemoved ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+#if defined(_WIN32)
+		if ( iNewAccessibleEpoch != iOldAccessibleEpoch && __xuiTableViewUsesAccessibleProvider(pWidget, pData) )
+			__xuiTableViewRetireAccessibleEpoch(pWidget, iOldAccessibleEpoch);
+#else
+		(void)iNewAccessibleEpoch;
+#endif
+		if ( bSelectionRemoved || (bNewAccessibleEpoch && pData->iSelectedRow >= 0) )
+			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+		if ( bFocusRemoved || (bNewAccessibleEpoch && pData->iFocusRow >= 0 &&
+			xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) )
+			xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	}
     __xuiTableColumnStorageRelease(oldStorage);
 	return iRet;

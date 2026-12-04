@@ -8,6 +8,7 @@
 #include "xui_test_proxy.h"
 
 #include <stdio.h>
+#include <string.h>
 #include <wchar.h>
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "TableView UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
@@ -16,7 +17,7 @@
 
 enum { ROWS = 32, COLS = 3, FAR_ROW = 24, TARGET_COL = 1 };
 enum { MUTATE = WM_APP + 1, READ_STATE };
-enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT };
+enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT, REMOVE_TAIL, RESTORE_TAIL, TRY_OLD_ID };
 enum { ROW, COLUMN, CALLS, AT_ORIGIN };
 
 static xui_context context;
@@ -28,6 +29,8 @@ static xui_table_view_column_t columns[COLS] = {
 };
 static char names[ROWS][COLS][24];
 static int callbacks, callback_row, callback_column;
+static int column_identity_only;
+static uint64_t removed_id;
 
 static int row_count(xui_widget widget, void* user)
 {
@@ -66,7 +69,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			return wp == ROW ? row : column;
 		case CALLS:
 			CHECK(callbacks == xuiTableViewGetSelectCount(table));
-			if (callbacks) CHECK(callback_row == FAR_ROW && callback_column == TARGET_COL);
+			if (callbacks && !column_identity_only)
+				CHECK(callback_row == FAR_ROW && callback_column == TARGET_COL);
 			return callbacks;
 		case AT_ORIGIN:
 			OK(xuiTableViewGetOffset(table, &x, &y));
@@ -87,6 +91,18 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case DISABLE_PARENT: case ENABLE_PARENT:
 			OK(xuiWidgetSetEnabled(parent, wp == ENABLE_PARENT));
 			break;
+		case REMOVE_TAIL: {
+			xui_accessible_node_t node = {.iSize = sizeof(node)};
+			OK(xuiWidgetGetAccessibleNode(table, 1 + 5 * COLS + 2, &node));
+			removed_id = node.iId;
+			OK(xuiTableViewSetColumns(table, columns, COLS - 1));
+			break;
+		}
+		case RESTORE_TAIL:
+			OK(xuiTableViewSetColumns(table, columns, COLS));
+			break;
+		case TRY_OLD_ID:
+			return xuiWidgetPerformAccessibleAction(table, removed_id, XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL);
 		}
 		return xuiLayout(context);
 	}
@@ -202,6 +218,86 @@ static int hidden_action(HWND window, IUIAutomationElement* anchor, IUIAutomatio
 	return FAILED(hr) && kept && anchor_focused && !target_focused;
 }
 
+static unsigned total_identity_checks, failed_identity_checks;
+
+#define IDENTITY_CHECK(c) do { ++total_identity_checks; if (!(c)) { ++failed_identity_checks; \
+	fprintf(stderr, "TableView column identity line %d: %s\n", __LINE__, #c); } } while (0)
+
+static void check_retired(HWND window, IUIAutomationElement* cell,
+	IUIAutomationInvokePattern* invoke, IUIAutomationSelectionItemPattern* select,
+	IUIAutomationScrollItemPattern* scroll, const char* phase)
+{
+	const int calls = state(window, CALLS);
+	BSTR name = NULL;
+	HRESULT get = IUIAutomationElement_get_CurrentName(cell, &name);
+	printf("%s: previous 5:2 name hr=%08lx value=%ls\n", phase, (unsigned long)get, name ? name : L"");
+	SysFreeString(name);
+	IDENTITY_CHECK(FAILED(get));
+	IDENTITY_CHECK(FAILED(IUIAutomationInvokePattern_Invoke(invoke)));
+	IDENTITY_CHECK(FAILED(IUIAutomationSelectionItemPattern_Select(select)));
+	IDENTITY_CHECK(FAILED(IUIAutomationScrollItemPattern_ScrollIntoView(scroll)));
+	IDENTITY_CHECK(FAILED(IUIAutomationElement_SetFocus(cell)));
+	IDENTITY_CHECK((int)SendMessageW(window, MUTATE, TRY_OLD_ID, 0) == XUI_ERROR_NOT_FOUND);
+	IDENTITY_CHECK(unchanged(window, calls));
+	OK(SendMessageW(window, MUTATE, RESET, 0));
+}
+
+static int column_identity(HWND window, IUIAutomation* client, IUIAutomationElement* host,
+	IUIAutomationElement* view, IUIAutomationGridPattern* grid, IUIAutomationSelectionPattern* selection)
+{
+	OK(SendMessageW(window, MUTATE, RESET, 0));
+	IUIAutomationElement* old = grid_cell(grid, 5, 2);
+	IUIAutomationInvokePattern* invoke = pattern(old, UIA_InvokePatternId);
+	IUIAutomationSelectionItemPattern* select = pattern(old, UIA_SelectionItemPatternId);
+	IUIAutomationScrollItemPattern* scroll = pattern(old, UIA_ScrollItemPatternId);
+	CHECK(invoke && select && scroll);
+	SAFEARRAY *before = NULL, *after = NULL;
+	HR(IUIAutomationElement_GetRuntimeId(old, &before));
+	CHECK(before);
+
+	OK(SendMessageW(window, MUTATE, REMOVE_TAIL, 0));
+	check_retired(window, old, invoke, select, scroll, "after deleting column");
+	int count;
+	HR(IUIAutomationGridPattern_get_CurrentColumnCount(grid, &count));
+	IDENTITY_CHECK(count == COLS - 1);
+	IUIAutomationElement *fresh = grid_cell(grid, 8, 1);
+	IUIAutomationSelectionItemPattern* fresh_select = pattern(fresh, UIA_SelectionItemPatternId);
+	CHECK(fresh_select);
+	HR(IUIAutomationSelectionItemPattern_Select(fresh_select));
+	IDENTITY_CHECK(state(window, ROW) == 8 && state(window, COLUMN) == 1);
+	check_selection(client, selection, fresh);
+	IUIAutomationSelectionItemPattern_Release(fresh_select);
+	IUIAutomationElement_Release(fresh);
+	OK(SendMessageW(window, MUTATE, RESET, 0));
+
+	OK(SendMessageW(window, MUTATE, RESTORE_TAIL, 0));
+	check_retired(window, old, invoke, select, scroll, "after reinserting column");
+	HR(IUIAutomationGridPattern_get_CurrentColumnCount(grid, &count));
+	IDENTITY_CHECK(count == COLS);
+	fresh = grid_cell(grid, 5, 2);
+	HR(IUIAutomationElement_GetRuntimeId(fresh, &after));
+	CHECK(after);
+	BOOL same;
+	HR(IUIAutomation_CompareRuntimeIds(client, before, after, &same));
+	IDENTITY_CHECK(!same);
+	IUIAutomationElement* root = find_table(client, host);
+	HR(IUIAutomation_CompareElements(client, view, root, &same));
+	IDENTITY_CHECK(same);
+
+	IUIAutomationElement_Release(root);
+	IUIAutomationElement_Release(fresh);
+	SafeArrayDestroy(before);
+	SafeArrayDestroy(after);
+	IUIAutomationScrollItemPattern_Release(scroll);
+	IUIAutomationSelectionItemPattern_Release(select);
+	IUIAutomationInvokePattern_Release(invoke);
+	IUIAutomationElement_Release(old);
+	printf("TableView column identity: %u/%u checks passed\n",
+		total_identity_checks - failed_identity_checks, total_identity_checks);
+	return failed_identity_checks ? 2 : 0;
+}
+#undef IDENTITY_CHECK
+
 static DWORD WINAPI client_thread(void* user)
 {
 	HWND window = user;
@@ -223,6 +319,16 @@ static DWORD WINAPI client_thread(void* user)
 	grid = pattern(view, UIA_GridPatternId);
 	selection = pattern(view, UIA_SelectionPatternId);
 	CHECK(grid && selection);
+	if (column_identity_only) {
+		int result = column_identity(window, client, host, view, grid, selection);
+		IUIAutomationSelectionPattern_Release(selection);
+		IUIAutomationGridPattern_Release(grid);
+		IUIAutomationElement_Release(view);
+		IUIAutomationElement_Release(host);
+		IUIAutomation_Release(client);
+		CoUninitialize();
+		return result;
+	}
 	HR(IUIAutomationGridPattern_get_CurrentRowCount(grid, &count));
 	CHECK(count == ROWS);
 	HR(IUIAutomationGridPattern_get_CurrentColumnCount(grid, &count));
@@ -322,7 +428,7 @@ static DWORD WINAPI client_thread(void* user)
 	return fixed ? 0 : 2;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.TableView.UIA.Probe"};
@@ -337,11 +443,15 @@ int main(void)
 	xui_table_view_desc_t desc = {.iSize = sizeof(desc), .arrColumns = columns, .iColumnCount = COLS,
 		.fDefaultRowHeight = 24, .fHeaderHeight = 24, .iSelectionMode = XUI_TABLE_VIEW_SELECTION_CELL};
 
+	if (argc == 2 && !strcmp(argv[1], "--column-identity")) column_identity_only = 1;
+	else if (argc != 1) return 1;
 	setvbuf(stdout, NULL, _IONBF, 0);
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	CHECK(RegisterClassW(&wc));
-	window = CreateWindowW(wc.lpszClassName, L"TableView accessibility probe", WS_OVERLAPPEDWINDOW,
-		20, 20, 390, 240, NULL, NULL, wc.hInstance, NULL);
+	window = CreateWindowExW(column_identity_only ? WS_EX_NOACTIVATE : 0,
+		wc.lpszClassName, L"TableView accessibility probe", WS_OVERLAPPEDWINDOW,
+		column_identity_only ? -12000 : 20, column_identity_only ? -12000 : 20,
+		390, 240, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window && GetClientRect(window, &client));
 	for (int row = 0; row < ROWS; ++row)
 		for (int col = 0; col < COLS; ++col)

@@ -406,6 +406,18 @@ static HRESULT read_widget_node(xui_widget widget, uint64_t id, int* hint,
         return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
     }
 #endif
+#if XUI_ENABLE_TABLE_VIEW
+    int table_index;
+    int table_status = xuiInternalTableViewAccessibleNodeIndex(widget, id, &table_index);
+    if (table_status != XUI_ERROR_UNSUPPORTED) {
+        if (table_status == XUI_OK && table_index >= 0 && table_index < count &&
+            get_node(widget, table_index, out) == XUI_OK && out->iId == id) {
+            *hint = table_index;
+            return S_OK;
+        }
+        return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
+    }
+#endif
     for (i = 0; i < count; i++) {
         if (get_node(widget, i, out) != XUI_OK)
             return (HRESULT)UIA_E_ELEMENTNOTAVAILABLE;
