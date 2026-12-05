@@ -11,7 +11,7 @@
 #define XRT_VERSION_MAJOR	2
 #define XRT_VERSION_MINOR	0
 #define XRT_VERSION_PATCH	0
-#define XRT_VERSION_TEXT		"2.0.0-dev"
+#define XRT_VERSION_TEXT		"2.0.0"
 
 
 
@@ -80,6 +80,29 @@ typedef enum xseek {
 
 /* 绝对时间使用公元 1 年起算的 UTC 毫秒；该标量也是 xlang time 类型的底层表示。 */
 typedef int64 xtime;
+
+
+
+/* 货币金额的底层有符号整数，每单位包含 10000 个最小单位。 */
+typedef int64 xcurrency;
+
+
+
+/* 低字在前。整数的位布局不随编译器原生宽整数支持变化。 */
+typedef struct xint128 {
+	uint64 Low;
+	uint64 High;
+} xint128;
+
+typedef struct xuint128 {
+	uint64 Low;
+	uint64 High;
+} xuint128;
+
+/* 与 xcurrency 使用相同的小数位数。 */
+typedef struct xlongcurrency {
+	xint128 Raw;
+} xlongcurrency;
 
 
 

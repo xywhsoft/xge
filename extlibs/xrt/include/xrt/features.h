@@ -288,6 +288,19 @@
 #endif
 #endif
 
+/* process_pipe 及其直接依赖。 */
+#if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_PROCESS_PIPE)
+#ifndef XRT_FEATURE_PROCESS_PIPE
+#define XRT_FEATURE_PROCESS_PIPE
+#endif
+#ifndef XRT_MODULE_PROCESS
+#define XRT_MODULE_PROCESS
+#endif
+#ifndef XRT_MODULE_ATOMIC
+#define XRT_MODULE_ATOMIC
+#endif
+#endif
+
 /* process 及其直接依赖。 */
 #if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_PROCESS)
 #ifndef XRT_FEATURE_PROCESS
@@ -650,6 +663,12 @@
 #ifndef XRT_MODULE_VALUE_CONTAINER
 #define XRT_MODULE_VALUE_CONTAINER
 #endif
+#ifndef XRT_MODULE_CURRENCY
+#define XRT_MODULE_CURRENCY
+#endif
+#ifndef XRT_MODULE_LONG_CURRENCY
+#define XRT_MODULE_LONG_CURRENCY
+#endif
 #ifndef XRT_MODULE_NUMBER_FORMAT
 #define XRT_MODULE_NUMBER_FORMAT
 #endif
@@ -702,11 +721,24 @@
 #ifndef XRT_FEATURE_XLONL_READ
 #define XRT_FEATURE_XLONL_READ
 #endif
-#ifndef XRT_MODULE_XLONL_CORE
-#define XRT_MODULE_XLONL_CORE
+#ifndef XRT_MODULE_XLONL_SCAN
+#define XRT_MODULE_XLONL_SCAN
 #endif
 #ifndef XRT_MODULE_XLON_READ
 #define XRT_MODULE_XLON_READ
+#endif
+#endif
+
+/* xlonl_scan 及其直接依赖。 */
+#if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_XLONL_SCAN)
+#ifndef XRT_FEATURE_XLONL_SCAN
+#define XRT_FEATURE_XLONL_SCAN
+#endif
+#ifndef XRT_MODULE_XLONL_CORE
+#define XRT_MODULE_XLONL_CORE
+#endif
+#ifndef XRT_MODULE_XLON_SCAN
+#define XRT_MODULE_XLON_SCAN
 #endif
 #endif
 
@@ -761,11 +793,24 @@
 #ifndef XRT_FEATURE_JSONL_READ
 #define XRT_FEATURE_JSONL_READ
 #endif
-#ifndef XRT_MODULE_JSONL_CORE
-#define XRT_MODULE_JSONL_CORE
+#ifndef XRT_MODULE_JSONL_SCAN
+#define XRT_MODULE_JSONL_SCAN
 #endif
 #ifndef XRT_MODULE_JSON_READ
 #define XRT_MODULE_JSON_READ
+#endif
+#endif
+
+/* jsonl_scan 及其直接依赖。 */
+#if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_JSONL_SCAN)
+#ifndef XRT_FEATURE_JSONL_SCAN
+#define XRT_FEATURE_JSONL_SCAN
+#endif
+#ifndef XRT_MODULE_JSONL_CORE
+#define XRT_MODULE_JSONL_CORE
+#endif
+#ifndef XRT_MODULE_JSON_SCAN
+#define XRT_MODULE_JSON_SCAN
 #endif
 #endif
 
@@ -822,6 +867,12 @@
 #ifndef XRT_MODULE_TIME_TEXT
 #define XRT_MODULE_TIME_TEXT
 #endif
+#ifndef XRT_MODULE_CURRENCY
+#define XRT_MODULE_CURRENCY
+#endif
+#ifndef XRT_MODULE_LONG_CURRENCY
+#define XRT_MODULE_LONG_CURRENCY
+#endif
 #ifndef XRT_MODULE_NUMBER_INTEGER
 #define XRT_MODULE_NUMBER_INTEGER
 #endif
@@ -841,6 +892,19 @@
 #ifndef XRT_FEATURE_XLON_READ
 #define XRT_FEATURE_XLON_READ
 #endif
+#ifndef XRT_MODULE_XLON_SCAN
+#define XRT_MODULE_XLON_SCAN
+#endif
+#ifndef XRT_MODULE_VALUE_CONTAINER
+#define XRT_MODULE_VALUE_CONTAINER
+#endif
+#endif
+
+/* xlon_scan 及其直接依赖。 */
+#if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_XLON_SCAN)
+#ifndef XRT_FEATURE_XLON_SCAN
+#define XRT_FEATURE_XLON_SCAN
+#endif
 #ifndef XRT_MODULE_XLON_CORE
 #define XRT_MODULE_XLON_CORE
 #endif
@@ -853,6 +917,12 @@
 #ifndef XRT_MODULE_TIME_TEXT
 #define XRT_MODULE_TIME_TEXT
 #endif
+#ifndef XRT_MODULE_CURRENCY
+#define XRT_MODULE_CURRENCY
+#endif
+#ifndef XRT_MODULE_LONG_CURRENCY
+#define XRT_MODULE_LONG_CURRENCY
+#endif
 #ifndef XRT_MODULE_NUMBER_INTEGER
 #define XRT_MODULE_NUMBER_INTEGER
 #endif
@@ -861,9 +931,6 @@
 #endif
 #ifndef XRT_MODULE_UNICODE
 #define XRT_MODULE_UNICODE
-#endif
-#ifndef XRT_MODULE_VALUE_CONTAINER
-#define XRT_MODULE_VALUE_CONTAINER
 #endif
 #endif
 
@@ -930,6 +997,19 @@
 #ifndef XRT_FEATURE_JSON_READ
 #define XRT_FEATURE_JSON_READ
 #endif
+#ifndef XRT_MODULE_JSON_SCAN
+#define XRT_MODULE_JSON_SCAN
+#endif
+#ifndef XRT_MODULE_VALUE_CONTAINER
+#define XRT_MODULE_VALUE_CONTAINER
+#endif
+#endif
+
+/* json_scan 及其直接依赖。 */
+#if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_JSON_SCAN)
+#ifndef XRT_FEATURE_JSON_SCAN
+#define XRT_FEATURE_JSON_SCAN
+#endif
 #ifndef XRT_MODULE_JSON_CORE
 #define XRT_MODULE_JSON_CORE
 #endif
@@ -944,9 +1024,6 @@
 #endif
 #ifndef XRT_MODULE_UNICODE
 #define XRT_MODULE_UNICODE
-#endif
-#ifndef XRT_MODULE_VALUE_CONTAINER
-#define XRT_MODULE_VALUE_CONTAINER
 #endif
 #endif
 
@@ -4158,11 +4235,31 @@
 #ifndef XRT_FEATURE_NUMBER_FORMAT
 #define XRT_FEATURE_NUMBER_FORMAT
 #endif
-#ifndef XRT_MODULE_NUMBER_INTEGER
-#define XRT_MODULE_NUMBER_INTEGER
+#ifndef XRT_MODULE_NUMBER_FORMAT_INTEGER
+#define XRT_MODULE_NUMBER_FORMAT_INTEGER
+#endif
+#ifndef XRT_MODULE_NUMBER_FORMAT_FLOAT
+#define XRT_MODULE_NUMBER_FORMAT_FLOAT
+#endif
+#endif
+
+/* number_format_float 及其直接依赖。 */
+#if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_NUMBER_FORMAT_FLOAT)
+#ifndef XRT_FEATURE_NUMBER_FORMAT_FLOAT
+#define XRT_FEATURE_NUMBER_FORMAT_FLOAT
 #endif
 #ifndef XRT_MODULE_NUMBER_FLOAT
 #define XRT_MODULE_NUMBER_FLOAT
+#endif
+#endif
+
+/* number_format_integer 及其直接依赖。 */
+#if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_NUMBER_FORMAT_INTEGER)
+#ifndef XRT_FEATURE_NUMBER_FORMAT_INTEGER
+#define XRT_FEATURE_NUMBER_FORMAT_INTEGER
+#endif
+#ifndef XRT_MODULE_NUMBER_INTEGER
+#define XRT_MODULE_NUMBER_INTEGER
 #endif
 #ifndef XRT_MODULE_UNICODE
 #define XRT_MODULE_UNICODE
@@ -4173,6 +4270,39 @@
 #if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_NUMBER_FLOAT)
 #ifndef XRT_FEATURE_NUMBER_FLOAT
 #define XRT_FEATURE_NUMBER_FLOAT
+#endif
+#endif
+
+/* long_currency 及其直接依赖。 */
+#if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_LONG_CURRENCY)
+#ifndef XRT_FEATURE_LONG_CURRENCY
+#define XRT_FEATURE_LONG_CURRENCY
+#endif
+#ifndef XRT_MODULE_INT128
+#define XRT_MODULE_INT128
+#endif
+#ifndef XRT_MODULE_CURRENCY
+#define XRT_MODULE_CURRENCY
+#endif
+#endif
+
+/* currency 及其直接依赖。 */
+#if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_CURRENCY)
+#ifndef XRT_FEATURE_CURRENCY
+#define XRT_FEATURE_CURRENCY
+#endif
+#ifndef XRT_MODULE_NUMBER_INTEGER
+#define XRT_MODULE_NUMBER_INTEGER
+#endif
+#endif
+
+/* int128 及其直接依赖。 */
+#if defined(XRT_MODULE_ALL) || defined(XRT_MODULE_INT128)
+#ifndef XRT_FEATURE_INT128
+#define XRT_FEATURE_INT128
+#endif
+#ifndef XRT_MODULE_NUMBER_INTEGER
+#define XRT_MODULE_NUMBER_INTEGER
 #endif
 #endif
 

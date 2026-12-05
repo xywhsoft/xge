@@ -23,6 +23,9 @@
 #include <xrt/stack.h>
 #include <xrt/queue.h>
 #include <xrt/number.h>
+#include <xrt/int128.h>
+#include <xrt/currency.h>
+#include <xrt/long_currency.h>
 #include <xrt/string.h>
 #include <xrt/pattern.h>
 #include <xrt/regex.h>
@@ -69,6 +72,7 @@
 #include <xrt/environment.h>
 #include <xrt/signal.h>
 #include <xrt/process.h>
+#include <xrt/process_pipe.h>
 #include <xrt/net.h>
 #include <xrt/net_file.h>
 #include <xrt/net_file_future.h>

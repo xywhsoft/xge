@@ -41,6 +41,8 @@
 
 #define XRT_VALUE_DEPTH_MAX 256u
 
+/* Opaque in declarations even when the Value implementation is omitted. */
+typedef struct xvalue xvalue;
 
 
 #if defined(XRT_FEATURE_VALUE)
@@ -63,13 +65,14 @@ typedef enum xvaluetype {
 	XVALUE_OBJECT,
 	XVALUE_UINT,
 	/* Unicode scalar value. Appended to preserve all published type ids. */
-	XVALUE_CHAR
+	XVALUE_CHAR,
+	XVALUE_CURRENCY,
+	XVALUE_INT128,
+	XVALUE_UINT128,
+	XVALUE_LONG_CURRENCY
 } xvaluetype;
 
 
-
-/* 动态值结构保持不透明，所有权通过 Retain、Release 和 Take 系列表达。 */
-typedef struct xvalue xvalue;
 
 /* Physical shell/backing identities for quiescent ownership inspection.
  * Returning a reference does not retain the value. A shell owns one backing
@@ -305,6 +308,16 @@ XRT_API xvalue* xrtValueInt(int64 iValue);
 
 
 
+/* 创建不可变的金额值。每单位金额对应 10000 个原始整数单位。 */
+XRT_API xvalue* xrtValueCurrency(xcurrency Value);
+
+/* 复制宽标量并返回拥有的不可变值引用。 */
+XRT_API xvalue* xrtValueInt128(const xint128* pValue);
+XRT_API xvalue* xrtValueUInt128(const xuint128* pValue);
+XRT_API xvalue* xrtValueLongCurrency(const xlongcurrency* pValue);
+
+
+
 /* 创建不可变的 64 位无符号整数值。 */
 XRT_API xvalue* xrtValueUInt(uint64 iValue);
 
@@ -323,10 +336,18 @@ XRT_API xvalue* xrtValueFloat(double fValue);
 /* 复制字节并创建带末尾零但允许内嵌零的字符串值。 */
 XRT_API xvalue* xrtValueString(xstrview Text);
 
+/* 将两个只读字节视图直接复制到同一个带末尾零的字符串值中。
+ * 支持内嵌零和空视图；输入在调用期间须保持可读。 */
+XRT_API xvalue* xrtValueStringConcat(xstrview Left, xstrview Right);
+
 
 
 /* 接管 XRT 字符串并清空独立来源槽；来源槽不得位于被接管内存中。 */
 XRT_API xvalue* xrtValueStringTake(str* pText, size_t iSize);
+
+/* 接管已有末尾零的 XRT 分配，不修改或重分配缓冲区。非空来源必须有
+ * iSize + 1 个可读字节，独立来源槽只在成功时清空。NULL/0 表示空字符串。 */
+XRT_API xvalue* xrtValueStringTakeTerminated(str* pText, size_t iSize);
 
 
 
@@ -459,7 +480,7 @@ XRT_API bool xrtValueIs(const xvalue* pValue, xvaluetype Type);
 
 
 
-/* 判断值是否为整数或浮点数。 */
+/* 判断值是否为具有通用数值等价关系的整数、字符或浮点数。 */
 XRT_API bool xrtValueIsNumber(const xvalue* pValue);
 
 
@@ -481,6 +502,16 @@ XRT_API bool xrtValueGetBool(const xvalue* pValue, bool* pResult);
 
 /* 精确读取整数值，类型不匹配时失败。 */
 XRT_API bool xrtValueGetInt(const xvalue* pValue, int64* pResult);
+
+
+
+/* 精确读取金额值，类型不匹配时保持输出不变。 */
+XRT_API bool xrtValueGetCurrency(const xvalue* pValue, xcurrency* pResult);
+
+/* 精确读取宽标量，失败时保留输出。 */
+XRT_API bool xrtValueGetInt128(const xvalue* pValue, xint128* pResult);
+XRT_API bool xrtValueGetUInt128(const xvalue* pValue, xuint128* pResult);
+XRT_API bool xrtValueGetLongCurrency(const xvalue* pValue, xlongcurrency* pResult);
 
 
 
@@ -554,15 +585,7 @@ XRT_EXTERN_C_END
 
 
 
-#if defined(XRT_FEATURE_VALUE_CONTAINER)
-
-#include <xrt/array.h>
-#include <xrt/map.h>
-#include <xrt/set.h>
-
-
-
-/* 通用迭代键区分数组索引、稀疏整数键、对象字符串键和无键集合。 */
+/* 事件与迭代共享键的表示；类型本身不要求启用 Value 容器。 */
 typedef enum xvaluekeytype {
 	XVALUE_KEY_NONE = 0,
 	XVALUE_KEY_INDEX,
@@ -572,7 +595,7 @@ typedef enum xvaluekeytype {
 
 
 
-/* 迭代键只在下一次推进或迭代结束前有效。 */
+/* 字符串键的借用范围由提供键的 API 定义。 */
 typedef struct xvaluekey {
 	xvaluekeytype Type;
 	union {
@@ -581,6 +604,14 @@ typedef struct xvaluekey {
 		xstrview String;
 	};
 } xvaluekey;
+
+
+
+#if defined(XRT_FEATURE_VALUE_CONTAINER)
+
+#include <xrt/array.h>
+#include <xrt/map.h>
+#include <xrt/set.h>
 
 
 
@@ -614,6 +645,15 @@ typedef enum xvalueiterresult {
 	XVALUE_ITER_ITEM = 1
 } xvalueiterresult;
 
+/* Sequential insertion-order traversal within a live Object read view. The
+ * iterator owns nothing and needs no End. Start it again when a view is reopened.
+ * Keep both structs at their original addresses until iteration finishes. */
+typedef struct xvalueviewobjectiterv1 {
+	const struct xvalueviewobjectiterv1* Self;
+	const xvalueviewv1* View;
+	xmapiter Map;
+} xvalueviewobjectiterv1;
+
 /* Opaque, reference-owned snapshot cursor. Unlike the stack-compatible
  * xvalueiter, its storage and physical references can be pinned independently
  * by an ownership plan. The inline iteration state is not a second owner. */
@@ -623,6 +663,12 @@ typedef struct xvaluecursor xvaluecursor;
 
 XRT_EXTERN_C_BEGIN
 
+XRT_API bool xrtValueViewObjectIterBeginV1(const xvalueviewv1* pView,
+	xvalueviewobjectiterv1* pIterator);
+/* Both outputs borrow from the view. pValue is required, pKey is optional;
+ * both are cleared on END and ERROR. Advancing after END stays at END. */
+XRT_API xvalueiterresult xrtValueViewObjectIterNextV1(xvalueviewobjectiterv1* pIterator,
+	const xvalue** pValue, xstrview* pKey);
 
 
 /* 创建空的稠密动态值数组。 */

@@ -706,6 +706,14 @@ XRT_API bool xrtFileLock(xfile File, xfilelock Mode, bool bWait);
 /* 解除整个文件锁。 */
 XRT_API bool xrtFileUnlock(xfile File);
 
+/* Try one exclusive, whole-file lock on a synchronous writable native file.
+ * Conflicting independent opens report XERR_AGAIN, even in the same process.
+ * Acquire once per open. Release by closing File. Independent closes keep
+ * this lock intact. Do not duplicate/inherit the held native handle or mix
+ * unlock APIs on it. Windows and Linux with open-file-description lock support.
+ * Linux locks are advisory. Protect pathname replacement separately. */
+XRT_API bool xrtFileTryLockExclusiveUntilClose(xfile File);
+
 #endif
 
 
@@ -867,6 +875,11 @@ XRT_API bool xrtFileAppend(cstr sPath, xbytesview Data);
 
 /* 在同目录完整写入排他临时文件，再原子替换目标。 */
 XRT_API bool xrtFileWriteAtomic(cstr sPath, xbytesview Data);
+
+/* Flush and publish by one same-directory rename. On Windows the filesystem
+ * must support POSIX replacement. The new file uses the directory's inherited
+ * security and its own metadata. On POSIX this preserves the target mode. */
+XRT_API bool xrtFileWriteAtomicRename(cstr sPath, xbytesview Data);
 
 
 
