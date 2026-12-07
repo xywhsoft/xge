@@ -424,6 +424,81 @@ static void test_enum_reopen(pixel_fixture_t* f, int with_item_data)
 	PIXEL_CHECK(strcmp(xuiPropertyGridGetValue(grid, edited), "unlisted") == 0);
 }
 
+typedef struct {
+	xui_widget grid;
+	int property;
+	xui_widget_event_proc original;
+	void* original_user;
+	int calls;
+	int opened;
+	int wrote;
+	xui_widget editor;
+} focus_edit_trace_t;
+
+static int begin_edit_on_focus(xui_widget view, const xui_event_t* event, void* user)
+{
+	focus_edit_trace_t* trace = user;
+	int status = trace->original ? trace->original(view, event, trace->original_user) : XUI_OK;
+	if (trace->calls++ != 0) return status;
+	trace->opened = xuiPropertyGridBeginEdit(trace->grid, trace->property);
+	if (trace->opened) {
+		trace->editor = xuiGetFocusWidget(xuiWidgetGetContext(view));
+		trace->wrote = trace->editor != view && xuiInputSetText(trace->editor, "new draft") == XUI_OK;
+	}
+	return status;
+}
+
+static void test_focus_edit_reentry(pixel_fixture_t* f, int hide)
+{
+	xui_widget grid = NULL;
+	printf("Focus opens a replacement editor during %s\n", hide ? "property hide" : "category collapse");
+	REQUIRE(xuiWidgetSetLayoutType(f->root, XUI_LAYOUT_MANUAL) == XUI_OK);
+	REQUIRE(xuiPropertyGridCreate(f->context, &grid, NULL) == XUI_OK && grid);
+	REQUIRE(xuiWidgetSetRect(grid, (xui_rect_t){20, 20, 360, 220}) == XUI_OK);
+	REQUIRE(xuiWidgetAddChild(f->root, grid) == XUI_OK);
+	int category = xuiPropertyGridAddCategory(grid, "group", "Group", 1);
+	REQUIRE(category == 0);
+	int source = add_text(grid, category, "source", "old source");
+	int sibling = add_text(grid, category, "sibling", "old sibling");
+	REQUIRE(source == 0 && sibling == 1);
+	xui_widget view = xuiPropertyGridGetTableView(grid);
+	xui_widget table = xuiPropertyGridGetTableGrid(grid);
+	REQUIRE(view && table && xuiLayout(f->context) == XUI_OK);
+	REQUIRE(xuiPropertyGridBeginEdit(grid, source));
+	xui_widget editor = xuiGetFocusWidget(f->context);
+	REQUIRE(editor && editor != view && xuiInputSetText(editor, "first draft") == XUI_OK);
+
+	focus_edit_trace_t trace = {.grid = grid, .property = sibling};
+	REQUIRE(xuiWidgetGetEventHandler(view, XUI_EVENT_FOCUS, &trace.original, &trace.original_user) == XUI_OK);
+	REQUIRE(xuiWidgetSetEventHandler(view, XUI_EVENT_FOCUS, begin_edit_on_focus, &trace) == XUI_OK);
+	int result = hide ? xuiPropertyGridSetPropertyFlags(grid, sibling, XUI_PROPERTY_FLAG_HIDDEN) :
+		xuiPropertyGridSetCategoryExpanded(grid, category, 0);
+	REQUIRE(xuiWidgetSetEventHandler(view, XUI_EVENT_FOCUS, trace.original, trace.original_user) == XUI_OK);
+
+	int visible = xuiPropertyGridGetVisibleCount(grid);
+	printf("Mutation=%d, focus callback calls=%d, opened=%d, wrote=%d, rows=%d\n",
+		result, trace.calls, trace.opened, trace.wrote, visible);
+	PIXEL_CHECK(trace.calls == 1 && trace.opened && trace.wrote);
+	PIXEL_CHECK(result == XUI_ERROR_INVALID_STATE);
+	PIXEL_CHECK(xuiPropertyGridGetCategoryExpanded(grid, category) == 1 &&
+		xuiPropertyGridGetToggleCount(grid) == 0);
+	PIXEL_CHECK(xuiPropertyGridGetPropertyFlags(grid, sibling) == 0 && visible == 3);
+	PIXEL_CHECK(strcmp(xuiPropertyGridGetValue(grid, source), "first draft") == 0);
+	PIXEL_CHECK(strcmp(xuiPropertyGridGetValue(grid, sibling), "old sibling") == 0);
+	PIXEL_CHECK(xuiTableGridGetCommitCount(table) == 1 && xuiTableGridGetCancelCount(table) == 0);
+	check_selection(grid, view, sibling);
+	check_editor_property(grid, table, sibling);
+	const char* draft = trace.editor ? xuiInputGetText(trace.editor) : NULL;
+	PIXEL_CHECK(draft && strcmp(draft, "new draft") == 0 && xuiGetFocusWidget(f->context) == trace.editor);
+
+	PIXEL_CHECK(key(f->context, XUI_KEY_ENTER) == XUI_OK && !xuiPropertyGridIsEditing(grid));
+	PIXEL_CHECK(strcmp(xuiPropertyGridGetValue(grid, sibling), "new draft") == 0);
+	PIXEL_CHECK(xuiTableGridGetCommitCount(table) == 2 && xuiGetFocusWidget(f->context) == view);
+	PIXEL_CHECK((hide ? xuiPropertyGridSetPropertyFlags(grid, sibling, XUI_PROPERTY_FLAG_HIDDEN) :
+		xuiPropertyGridSetCategoryExpanded(grid, category, 0)) == XUI_OK);
+	PIXEL_CHECK(xuiPropertyGridGetVisibleCount(grid) == (hide ? 2 : 1));
+}
+
 int main(void)
 {
 	pixel_fixture_t f;
@@ -448,6 +523,12 @@ int main(void)
 		ready = pixel_init(&f);
 		PIXEL_CHECK(ready);
 		if (ready) test_enum_reopen(&f, i);
+		pixel_cleanup(&f);
+	}
+	for (int i = 0; i < 2; ++i) {
+		ready = pixel_init(&f);
+		PIXEL_CHECK(ready);
+		if (ready) test_focus_edit_reentry(&f, i);
 		pixel_cleanup(&f);
 	}
 	return pixel_result("PropertyGrid editor transitions");

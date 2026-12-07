@@ -1520,6 +1520,41 @@ int main(void)
 	               "action callback keeps id snapshot while destroying propertygrid");
 	pProbe = NULL;
 
+	iRet = __xuiPropertyGridCreateLifecycleGrid(pContext, pFont, XUI_TABLE_CELL_TYPE_INT, &pProbe, &iProbeProperty);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiWidgetSetRect(pProbe, (xui_rect_t){20,20,260,120}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pProbe) == XUI_OK && xuiLayout(pContext) == XUI_OK, "integer accessibility grid");
+	pTableView = xuiPropertyGridGetTableView(pProbe);
+	xui_accessible_node_t tIntegerNode = {.iSize = sizeof(tIntegerNode)};
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pTableView, 4, &tIntegerNode) == XUI_OK &&
+		tIntegerNode.iRow == 1 && tIntegerNode.iColumn == 1 &&
+		(tIntegerNode.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE)),
+		"integer value cell is accessible");
+	xui_accessible_value_t tIntegerValue = {
+		.iSize = sizeof(tIntegerValue), .iType = XUI_ACCESSIBLE_VALUE_TEXT, .sText = "2147483647"
+	};
+	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pTableView, tIntegerNode.iId, XUI_ACCESSIBLE_ACTION_SET_VALUE,
+		&tIntegerValue) == XUI_OK && strcmp(xuiPropertyGridGetValue(pProbe, iProbeProperty), "2147483647") == 0,
+		"accessible write keeps signed maximum exact");
+	tIntegerValue.sText = "-2147483648";
+	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pTableView, tIntegerNode.iId, XUI_ACCESSIBLE_ACTION_SET_VALUE,
+		&tIntegerValue) == XUI_OK && strcmp(xuiPropertyGridGetValue(pProbe, iProbeProperty), "-2147483648") == 0,
+		"accessible write keeps signed minimum exact");
+	tIntegerValue.sText = "2147483648";
+	XUI_TEST_CHECK(xuiWidgetPerformAccessibleAction(pTableView, tIntegerNode.iId, XUI_ACCESSIBLE_ACTION_SET_VALUE,
+		&tIntegerValue) == XUI_ERROR_INVALID_ARGUMENT && strcmp(xuiPropertyGridGetValue(pProbe, iProbeProperty), "-2147483648") == 0,
+		"accessible write rejects overflow");
+	const xui_table_grid_editor_config_t tWideInteger = {
+		.fMin = -1000000000.0f, .fMax = 2147483648.0f, .fStep = 1, .iPrecision = 0, .iEnumSelected = -1
+	};
+	XUI_TEST_CHECK(xuiPropertyGridSetEditorConfig(pProbe, iProbeProperty, &tWideInteger) == XUI_OK,
+		"one-sided integer editor config applies");
+	XUI_TEST_CHECK(xuiPropertyGridSetValue(pProbe, iProbeProperty, "2147483647") == XUI_OK,
+		"integer property accepts initial value");
+	XUI_TEST_CHECK(xuiPropertyGridBeginEdit(pProbe, iProbeProperty) > 0, "integer property begins editing");
+	XUI_TEST_CHECK(xuiPropertyGridEndEdit(pProbe, 1) > 0, "integer property commits unchanged editor");
+	XUI_TEST_CHECK(strcmp(xuiPropertyGridGetValue(pProbe, iProbeProperty), "2147483647") == 0,
+		"integer property retains its initial value when opened and committed");
+
 cleanup:
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

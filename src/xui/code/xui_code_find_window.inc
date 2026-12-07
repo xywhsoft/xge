@@ -188,15 +188,15 @@ static void __xuiCodeEditFindWindowOptions(xui_code_find_window_t* pData, xui_fi
 	pOptions->sPattern = (pData->pFindInput != NULL) ? xuiInputGetText(pData->pFindInput) : "";
 	pOptions->sReplacement = (pData->pReplaceInput != NULL) ? xuiInputGetText(pData->pReplaceInput) : "";
 	pOptions->iStartOffset = -1;
-	iFlags = 0u;
+	iFlags = pData->iConfiguredFlags;
 	if ( pData->pCaseCheck != NULL && xuiCheckBoxGetChecked(pData->pCaseCheck) ) iFlags |= XUI_FIND_CASE_SENSITIVE;
 	if ( pData->pWordCheck != NULL && xuiCheckBoxGetChecked(pData->pWordCheck) ) iFlags |= XUI_FIND_WHOLE_WORD;
 	if ( pData->pRegexCheck != NULL && xuiCheckBoxGetChecked(pData->pRegexCheck) ) iFlags |= XUI_FIND_REGEX;
 	if ( pData->pEscapeCheck != NULL && xuiCheckBoxGetChecked(pData->pEscapeCheck) ) iFlags |= XUI_FIND_ESCAPE;
 	if ( pData->pSelectionCheck != NULL && xuiCheckBoxGetChecked(pData->pSelectionCheck) ) iFlags |= XUI_FIND_SELECTION;
 	pOptions->iFlags = iFlags;
-	pOptions->iRangeStart = pData->iFindRangeStart;
-	pOptions->iRangeEnd = (iFlags & XUI_FIND_SELECTION) ? pData->iFindRangeEnd : -1;
+	pOptions->iRangeStart = (iFlags & XUI_FIND_SELECTION) ? pData->iFindRangeStart : pData->iConfiguredRangeStart;
+	pOptions->iRangeEnd = (iFlags & XUI_FIND_SELECTION) ? pData->iFindRangeEnd : pData->iConfiguredRangeEnd;
 }
 
 static int __xuiCodeEditFindWindowUseScope(xui_code_find_window_t* pData)
@@ -685,6 +685,7 @@ static int __xuiCodeFindWindowOwnerUpdate(xui_widget pOwner, float fDelta, void*
 		if (version!=pUi->iTargetVersion) {
 			pUi->iTargetVersion=version;
 			pUi->iFindRangeStart=pUi->iFindRangeEnd=0;
+			pUi->iConfiguredRangeStart=pUi->iConfiguredRangeEnd=0;
 			(void)xuiCheckBoxSetChecked(pUi->pSelectionCheck,0);
 			__xuiCodeFindWindowInvalidate(pUi);
 		}
@@ -740,6 +741,7 @@ XUI_API int xuiCodeFindScopeSetActiveEditor(xui_code_find_scope pScope, xui_widg
 	xui_code_find_window_t* pUi=pScope->pFindUi;
 	if(pUi!=NULL) {
 		pUi->pEditor=pEditor;pUi->iFindRangeStart=pUi->iFindRangeEnd=0;
+		pUi->iConfiguredRangeStart=pUi->iConfiguredRangeEnd=0;
 		pUi->iTargetVersion=pEditor ? xuiCodeDocumentGetVersion(xuiCodeEditGetDocument(pEditor)):0;
 		if(pEditor) (void)xuiCodeSelectionGetRange(xuiCodeEditGetSelection(pEditor),&pUi->iFindRangeStart,&pUi->iFindRangeEnd);
 		if(!__xuiCodeEditFindWindowUseScope(pUi)) __xuiCodeFindWindowInvalidate(pUi);
@@ -758,13 +760,41 @@ XUI_API xui_widget xuiCodeFindScopeGetFindWindow(xui_code_find_scope pScope)
 	return pScope && pScope->pFindUi ? pScope->pFindUi->pFindWindow:NULL;
 }
 
-static int __xuiCodeEditOpenFindWindow(xui_widget pEditor, int bReplace)
+static int __xuiCodeEditSetFindWindowInputs(xui_code_find_window_t* pUi, xui_code_edit_data_t* pData,
+	const xui_find_options_t* pOptions)
+{
+	const uint32_t flags[] = {XUI_FIND_CASE_SENSITIVE, XUI_FIND_WHOLE_WORD, XUI_FIND_REGEX,
+		XUI_FIND_ESCAPE, XUI_FIND_SELECTION};
+	xui_widget checks[] = {pUi->pCaseCheck, pUi->pWordCheck, pUi->pRegexCheck, pUi->pEscapeCheck, pUi->pSelectionCheck};
+	int result = xuiInputSetText(pUi->pFindInput, pOptions->sPattern ? pOptions->sPattern : "");
+	if ( result == XUI_OK )
+		result = xuiInputSetText(pUi->pReplaceInput, pOptions->sReplacement ? pOptions->sReplacement : "");
+	for ( size_t i = 0; result == XUI_OK && i < sizeof(flags)/sizeof(flags[0]); ++i )
+		result = xuiCheckBoxSetChecked(checks[i], (pOptions->iFlags & flags[i]) != 0);
+	if ( result == XUI_OK && pUi->pFindScope != NULL ) result = xuiCheckBoxSetChecked(pUi->pScopeCheck, 0);
+	if ( result != XUI_OK ) return result;
+	pUi->iConfiguredFlags = pOptions->iFlags & XUI_FIND_WRAP;
+	pUi->iConfiguredRangeStart = pOptions->iRangeStart;
+	pUi->iConfiguredRangeEnd = pOptions->iRangeEnd;
+	if ( (pOptions->iFlags & XUI_FIND_SELECTION) != 0 ) {
+		if ( __xuiCodeEditFindHasRange(pOptions) ) {
+			pUi->iFindRangeStart = pOptions->iRangeStart;
+			pUi->iFindRangeEnd = pOptions->iRangeEnd;
+		} else if ( pData->iFindRangeEnd > pData->iFindRangeStart ) {
+			pUi->iFindRangeStart = pData->iFindRangeStart;
+			pUi->iFindRangeEnd = pData->iFindRangeEnd;
+		}
+	}
+	return XUI_OK;
+}
+
+static int __xuiCodeEditOpenFindWindow(xui_widget pEditor, int bReplace, const xui_find_options_t* pOptions)
 {
 	xui_code_edit_data_t* pData=__xuiCodeEditGetData(pEditor);
 	if(pData==NULL)return XUI_ERROR_INVALID_ARGUMENT;
 	xui_code_find_scope pScope=pData->pFindScope;
 	xui_code_find_window_t** ppUi=pScope ? &pScope->pFindUi:&pData->pFindUi;
-	int result;
+	int result=XUI_OK;
 	if(pScope!=NULL){result=xuiCodeFindScopeSetActiveEditor(pScope,pEditor);if(result!=XUI_OK)return result;}
 	if(*ppUi==NULL){result=__xuiCodeFindWindowCreate(pEditor,pScope,ppUi);if(result!=XUI_OK)return result;}
 	xui_code_find_window_t* pUi=*ppUi;
@@ -773,12 +803,29 @@ static int __xuiCodeEditOpenFindWindow(xui_widget pEditor, int bReplace)
 	pUi->iFindRangeStart=pUi->iFindRangeEnd=0;
 	(void)xuiCodeSelectionGetRange(pData->pSelection,&pUi->iFindRangeStart,&pUi->iFindRangeEnd);
 	int size=pUi->iFindRangeEnd-pUi->iFindRangeStart;
-	if(!xuiWindowIsOpen(pUi->pFindWindow) && size>0 && size<256) {
+	if ( pOptions != NULL ) {
+		result = __xuiCodeEditSetFindWindowInputs(pUi, pData, pOptions);
+	} else {
+		pUi->iConfiguredRangeStart=pUi->iConfiguredRangeEnd=0;
+		pUi->iConfiguredFlags=0;
+	}
+	if(pOptions==NULL && !xuiWindowIsOpen(pUi->pFindWindow) && size>0 && size<256) {
 		char selected[256];
 		if(xuiCodeDocumentCopyRange(pData->pDocument,pUi->iFindRangeStart,pUi->iFindRangeEnd,selected,sizeof(selected),NULL)==XUI_OK)
 			(void)xuiInputSetText(pUi->pFindInput,selected);
 	}
 	pUi->bUpdating=0;
+	if ( result != XUI_OK ) return result;
+	/* Keep the search window above the dialog that contains the editor. */
+	xui_widget pOverlayRoot=xuiOverlayRoot(pData->pContext);
+	xui_widget pOverlayOwner=NULL;
+	for ( xui_widget pAnchor=pEditor; pOverlayRoot!=NULL && pAnchor!=NULL; pAnchor=xuiWidgetGetParent(pAnchor) ) {
+		if ( xuiWidgetGetParent(pAnchor)==pOverlayRoot ) {
+			pOverlayOwner=pAnchor;
+			break;
+		}
+	}
+	pUi->pFindWindow->pOverlayOwner=pOverlayOwner;
 	(void)xuiWidgetSetVisible(pUi->pScopeCheck,pScope!=NULL);
 	__xuiCodeEditFindWindowApplyLanguage(pUi->pOwner,pUi);
 	(void)__xuiCodeEditFindWindowLayout(pUi->pOwner,bReplace);
@@ -787,14 +834,42 @@ static int __xuiCodeEditOpenFindWindow(xui_widget pEditor, int bReplace)
 		window.fX=owner.fX+16;window.fY=owner.fY+16;
 		(void)xuiWidgetSetRect(pUi->pFindWindow,window);
 	}
-	(void)xuiWindowSetOpen(pUi->pFindWindow,1);
-	(void)xuiWindowBringToFront(pUi->pFindWindow);
-	__xuiCodeEditFindWindowRefresh(pUi->pOwner);
+	result=xuiWindowSetOpen(pUi->pFindWindow,1);
+	if(result!=XUI_OK)return result;
+	result=xuiWindowBringToFront(pUi->pFindWindow);
+	if(result!=XUI_OK)return result;
+	if ( pOptions == NULL ) __xuiCodeEditFindWindowRefresh(pUi->pOwner);
+	else {
+		xui_find_options_t options;
+		const char* pattern;
+		uint32_t flags;
+		int origin,first,last;
+		__xuiCodeEditFindWindowOptions(pUi,&options);
+		if ( __xuiCodeEditFindResolve(pData,&options,0,&pattern,NULL,&flags,&origin,&first,&last) != XUI_OK ||
+		     !__xuiCodeEditFindResultsCurrent(pData,pattern,flags,first,last) ) {
+			__xuiCodeEditFindWindowRefresh(pUi->pOwner);
+		} else {
+			char status[64];
+			pUi->bPending=0;
+			pUi->fPendingElapsed=0;
+			__xuiCodeFindWindowEnable(pUi);
+			result=__xuiCodeFindWindowRefreshTable(pUi,0,pData->iFindActiveIndex);
+			if ( result != XUI_OK ) return result;
+			snprintf(status,sizeof(status),xuiTranslate(pData->pContext,XUI_TR_FIND_MATCHES_FMT),pData->iFindResultCount);
+			__xuiCodeEditFindWindowSetStatus(pUi,status);
+		}
+	}
 	return xuiSetFocusWidget(xuiWidgetGetContext(pEditor),pUi->pFindInput);
 }
 
-XUI_API int xuiCodeEditOpenFind(xui_widget pEditor){return __xuiCodeEditOpenFindWindow(pEditor,0);}
-XUI_API int xuiCodeEditOpenReplace(xui_widget pEditor){return __xuiCodeEditOpenFindWindow(pEditor,1);}
+XUI_API int xuiCodeEditOpenFind(xui_widget pEditor){return __xuiCodeEditOpenFindWindow(pEditor,0,NULL);}
+XUI_API int xuiCodeEditOpenReplace(xui_widget pEditor){return __xuiCodeEditOpenFindWindow(pEditor,1,NULL);}
+XUI_API int xuiCodeEditOpenFindWithOptions(xui_widget pEditor, int bReplace, const xui_find_options_t* pOptions)
+{
+	if ( pOptions == NULL || (pOptions->iSize != 0 && pOptions->iSize < sizeof(*pOptions)) )
+		return XUI_ERROR_INVALID_ARGUMENT;
+	return __xuiCodeEditOpenFindWindow(pEditor,bReplace,pOptions);
+}
 XUI_API xui_widget xuiCodeEditGetFindWindow(xui_widget pEditor)
 {
 	xui_code_edit_data_t* pData=__xuiCodeEditGetData(pEditor);

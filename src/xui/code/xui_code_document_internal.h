@@ -20,6 +20,8 @@ int xuiInternalCodeDocumentReadSegments(xui_code_document, xstrview segments[2])
  * Native transformations share public validation, history, observers and the
  * checked write lifetime; public C-string edits keep their grapheme behavior. */
 int xuiInternalCodeDocumentReplaceLength(xui_code_document,int,int,const char*,int);
+/* A redo command with a selection places the caret at the end of the last replayed edit. */
+int xuiInternalCodeDocumentRedo(xui_code_document document, xui_code_selection_model selection);
 /* An editor owns its selection and binds it to exactly one document. */
 int xuiInternalCodeSelectionClaimOwner(xui_code_selection_model selection, xui_widget editor, xui_code_document document);
 void xuiInternalCodeSelectionDestroyOwned(xui_widget editor, xui_code_selection_model selection);

@@ -12,6 +12,7 @@
 
 typedef struct xui_scroll_frame_data_t {
 	xui_scroll_model_t tModel;
+	xui_vec2_t tPendingOffset;
 #if defined(_WIN32)
 	xui_scroll_model_t tAccessibleBefore;
 #endif
@@ -555,23 +556,35 @@ static void __xuiScrollFrameNotify(xui_widget pWidget, xui_scroll_frame_data_t* 
 enum {
 	XUI_SCROLL_FRAME_OFFSET_SILENT,
 	XUI_SCROLL_FRAME_OFFSET_NOTIFY,
-	XUI_SCROLL_FRAME_OFFSET_CANCEL_DRAG
+	XUI_SCROLL_FRAME_OFFSET_CANCEL_DRAG,
+	XUI_SCROLL_FRAME_OFFSET_REQUEST
 };
 
+static void __xuiScrollFrameSetPendingOffset(xui_scroll_frame_data_t* pData, xui_vec2_t tOffset)
+{
+	if ( pData->tPendingOffset.fX == tOffset.fX && pData->tPendingOffset.fY == tOffset.fY ) return;
+	pData->tPendingOffset = tOffset;
+	/* An offset-only request must also supersede an enclosing layout update. */
+	pData->iModelRevision++;
+}
+
 static int __xuiScrollFrameApplyOffset(xui_widget pWidget, xui_scroll_frame_data_t* pData,
-	const xui_scroll_model_t* pModel, int iAction)
+	const xui_scroll_model_t* pModel, int iAction, xui_vec2_t tPendingOffset)
 {
 	xui_context pContext;
 	int iRet;
 
-	if ( pModel->fScrollX == pData->tModel.fScrollX && pModel->fScrollY == pData->tModel.fScrollY )
+	if ( pModel->fScrollX == pData->tModel.fScrollX && pModel->fScrollY == pData->tModel.fScrollY ) {
+		__xuiScrollFrameSetPendingOffset(pData, tPendingOffset);
 		return XUI_OK;
+	}
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet == XUI_OK ) iRet = __xuiScrollFrameSyncBarModel(pWidget, pData, pModel, 0);
 	if ( iRet == XUI_OK ) {
 		__xuiScrollFramePublishModel(pWidget, pData, pModel);
+		__xuiScrollFrameSetPendingOffset(pData, tPendingOffset);
 		if ( iAction == XUI_SCROLL_FRAME_OFFSET_NOTIFY ) __xuiScrollFrameNotify(pWidget, pData);
 		if ( iAction == XUI_SCROLL_FRAME_OFFSET_CANCEL_DRAG ) __xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
 	}
@@ -583,6 +596,7 @@ static int __xuiScrollFrameSetOffsetInternal(xui_widget pWidget, xui_scroll_fram
 	float fOffsetX, float fOffsetY, int iAction)
 {
 	xui_scroll_model_t tModel;
+	xui_vec2_t tPendingOffset = {0};
 	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) {
@@ -593,7 +607,16 @@ static int __xuiScrollFrameSetOffsetInternal(xui_widget pWidget, xui_scroll_fram
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	return __xuiScrollFrameApplyOffset(pWidget, pData, &tModel, iAction);
+	if ( iAction == XUI_SCROLL_FRAME_OFFSET_REQUEST ) {
+		/* Preserve the requested offset when the current viewport is stale or absent. */
+		if ( !xuiWidgetGetEffectiveVisible(pWidget) || pData->pViewport == NULL || !pData->pViewport->bArrangeValid ||
+		     tModel.tViewportRect.fW <= 0.0f || tModel.tViewportRect.fH <= 0.0f ) {
+			tPendingOffset.fX = __xuiScrollFrameMaxFloat(fOffsetX, 0.0f);
+			tPendingOffset.fY = __xuiScrollFrameMaxFloat(fOffsetY, 0.0f);
+		}
+		iAction = XUI_SCROLL_FRAME_OFFSET_CANCEL_DRAG;
+	}
+	return __xuiScrollFrameApplyOffset(pWidget, pData, &tModel, iAction, tPendingOffset);
 }
 
 static int __xuiScrollFrameAccessibleSetOffset(xui_widget pWidget, float fX, float fY)
@@ -758,6 +781,7 @@ static int __xuiScrollFrameLayoutComplete(xui_widget pWidget, xui_rect_t tConten
 	xui_scroll_model_t tNewModel;
 	xui_rect_t tViewportWorld;
 	uint64_t iRevision;
+	int bApplyPending;
 	int iRet;
 	(void)tContentRect;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -765,6 +789,10 @@ static int __xuiScrollFrameLayoutComplete(xui_widget pWidget, xui_rect_t tConten
 	tNewModel = pData->tModel;
 	tViewportWorld = xuiWidgetGetWorldRect(pData->pViewport);
 	iRet = xuiScrollModelSetViewport(&tNewModel, tViewportWorld);
+	bApplyPending = (pData->tPendingOffset.fX > 0.0f || pData->tPendingOffset.fY > 0.0f) &&
+		tViewportWorld.fW > 0.0f && tViewportWorld.fH > 0.0f && xuiWidgetGetEffectiveVisible(pWidget);
+	if ( iRet == XUI_OK && bApplyPending )
+		iRet = xuiScrollModelSetOffset(&tNewModel, pData->tPendingOffset.fX, pData->tPendingOffset.fY);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( tOldModel.fScrollX != tNewModel.fScrollX ||
 	     tOldModel.fScrollY != tNewModel.fScrollY ) {
@@ -785,8 +813,9 @@ static int __xuiScrollFrameLayoutComplete(xui_widget pWidget, xui_rect_t tConten
 	__xuiScrollFramePublishModel(pWidget, pData, &tNewModel);
 	iRevision = pData->iModelRevision;
 	iRet = __xuiScrollFrameSyncChromeVisibility(pData);
-	if ( iRet != XUI_OK && __xuiScrollFrameDataAlive(pWidget, pData) && pData->iModelRevision == iRevision ) {
-		if ( __xuiScrollFrameSyncBars(pWidget, pData, &tOldModel) == XUI_OK )
+	if ( __xuiScrollFrameDataAlive(pWidget, pData) && pData->iModelRevision == iRevision ) {
+		if ( iRet == XUI_OK && bApplyPending ) __xuiScrollFrameSetPendingOffset(pData, (xui_vec2_t){0});
+		if ( iRet != XUI_OK && __xuiScrollFrameSyncBars(pWidget, pData, &tOldModel) == XUI_OK )
 			__xuiScrollFramePublishModel(pWidget, pData, &tOldModel);
 	}
 	return iRet;
@@ -1345,7 +1374,7 @@ XUI_API int xuiScrollFrameSetOffset(xui_widget pWidget, float fOffsetX, float fO
 {
 	xui_scroll_frame_data_t* pData = __xuiScrollFrameGetData(pWidget);
 	return __xuiScrollFrameSetOffsetInternal(pWidget, pData, fOffsetX, fOffsetY,
-		XUI_SCROLL_FRAME_OFFSET_CANCEL_DRAG);
+		XUI_SCROLL_FRAME_OFFSET_REQUEST);
 }
 
 XUI_API int xuiScrollFrameScrollBy(xui_widget pWidget, float fDeltaX, float fDeltaY)
@@ -1377,7 +1406,7 @@ XUI_API int xuiScrollFrameEnsureRectVisible(xui_widget pWidget, xui_rect_t tCont
 	tModel = pData->tModel;
 	iRet = xuiScrollModelEnsureRectVisible(&tModel, tContentRect);
 	if ( iRet != XUI_OK ) return iRet;
-	return __xuiScrollFrameApplyOffset(pWidget, pData, &tModel, XUI_SCROLL_FRAME_OFFSET_CANCEL_DRAG);
+	return __xuiScrollFrameApplyOffset(pWidget, pData, &tModel, XUI_SCROLL_FRAME_OFFSET_CANCEL_DRAG, (xui_vec2_t){0});
 }
 
 XUI_API int xuiScrollFrameSetScrollbarPolicy(xui_widget pWidget, int iPolicyX, int iPolicyY)

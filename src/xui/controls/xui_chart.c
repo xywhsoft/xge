@@ -297,7 +297,8 @@ static int __xuiChartPieModeValid(int iMode)
 
 static int __xuiChartSymbolValid(int iSymbol)
 {
-	return (iSymbol == XUI_CHART_SYMBOL_CIRCLE) ||
+	return (iSymbol == XUI_CHART_SYMBOL_NONE) ||
+	       (iSymbol == XUI_CHART_SYMBOL_CIRCLE) ||
 	       (iSymbol == XUI_CHART_SYMBOL_RECT) ||
 	       (iSymbol == XUI_CHART_SYMBOL_TRIANGLE) ||
 	       (iSymbol == XUI_CHART_SYMBOL_DIAMOND);
@@ -1223,7 +1224,8 @@ static int __xuiChartDrawSymbol(xui_proxy pProxy, xui_draw_context pDraw, float 
 {
 	float r;
 
-	if ( (pProxy == NULL) || (pDraw == NULL) || (fSize <= 0.0f) || (__xuiChartColorAlpha(iColor) == 0) || !__xuiChartDrawablePoint(fX, fY) ) {
+	if ( (iSymbol == XUI_CHART_SYMBOL_NONE) || (pProxy == NULL) || (pDraw == NULL) ||
+	     (fSize <= 0.0f) || (__xuiChartColorAlpha(iColor) == 0) || !__xuiChartDrawablePoint(fX, fY) ) {
 		return XUI_OK;
 	}
 	r = fSize * 0.5f;

@@ -25,6 +25,12 @@ def run(args, **kwargs):
     return subprocess.run([str(a) for a in args], check=True, cwd=ROOT, **kwargs)
 
 
+def response_argument(path, arguments):
+    quoted = ['"' + str(arg).replace('\\', '\\\\').replace('"', '\\"') + '"' for arg in arguments]
+    path.write_text("\n".join(quoted) + "\n", encoding="utf-8")
+    return "@" + str(path)
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
@@ -256,7 +262,8 @@ def main():
         nm = shutil.which("nm")
         if not nm:
             raise RuntimeError("nm is required to inventory hosted XRT imports")
-        undefined = run([nm, "-u", *link_objects], capture_output=True, text=True).stdout
+        nm_inputs = [response_argument(objects / "host-xrt-imports.rsp", link_objects)] if windows else link_objects
+        undefined = run([nm, "-u", *nm_inputs], capture_output=True, text=True).stdout
         host_imports = host_xrt.required_symbols(undefined, host_metadata)
         host_xrt.write_slots(host_generated, host_imports)
         compile_object("src/xge/core/xge_host_xrt.c", cc, flags)
@@ -278,10 +285,7 @@ def main():
         if link_record.exists():
             link_record.unlink()
         if windows:
-            response = out / "link.rsp"
-            arguments = ['"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"' for arg in link_args[1:]]
-            response.write_text("\n".join(arguments) + "\n", encoding="utf-8")
-            run([cc, "@" + str(response)])
+            run([cc, response_argument(out / "link.rsp", link_args[1:])])
         else:
             run(link_args)
         if args.host_xrt:

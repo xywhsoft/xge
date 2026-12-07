@@ -1,6 +1,7 @@
 #include "xui.h"
 #include "xui_test_proxy.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -554,10 +555,64 @@ cleanup:
 	return iFailed ? 2 : failed ? 1 : 0;
 }
 
+static int __xuiCodeEditCheckHiddenScroll(void)
+{
+	xui_test_proxy_state_t tState;
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL, pHost = NULL, pEdit = NULL;
+	xui_font pFont = NULL;
+	int iFailed = 0;
+	float fScrollX = 0.0f, fScrollY = 0.0f;
+	xui_code_edit_desc_t tDesc = {
+		.iSize = sizeof(tDesc),
+		.sText = "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\n"
+			"Line 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8\n"
+			"Line 9\nLine 10\nLine 11\nLine 12\nLine 13\nLine 14\nLine 15\n"
+	};
+	xuiTestProxyInit(&tState);
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
+		tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, "codeedit.ttf", 14.0f, 0) == XUI_OK &&
+		xuiSetDefaultFont(pContext, pFont) == XUI_OK && xuiInputViewport(pContext, 900, 600) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pHost) == XUI_OK && xuiWidgetAddChild(pRoot, pHost) == XUI_OK &&
+		xuiWidgetSetRect(pHost, (xui_rect_t){0, 0, 890, 590}) == XUI_OK &&
+		xuiCodeEditCreate(pContext, &pEdit, &tDesc) == XUI_OK &&
+		xuiWidgetAddChild(pHost, pEdit) == XUI_OK &&
+		xuiWidgetSetSizeMode(pEdit, XUI_SIZE_FIXED, XUI_SIZE_FIXED) == XUI_OK &&
+		xuiWidgetSetRect(pEdit, (xui_rect_t){0, 0, 850, 430}) == XUI_OK &&
+		xuiWidgetSetPreferredSize(pEdit, (xui_vec2_t){850, 430}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "hidden CodeEdit fixture");
+	XUI_TEST_CHECK(xuiWidgetSetVisible(pHost, 0) == XUI_OK &&
+		xuiCodeEditSetScroll(pEdit, 40.0f, 70.0f) == XUI_OK &&
+		xuiWidgetSetPreferredSize(pEdit, (xui_vec2_t){210, 110}) == XUI_OK &&
+		xuiWidgetSetRect(pEdit, (xui_rect_t){0, 0, 210, 110}) == XUI_OK &&
+		xuiWidgetSetVisible(pHost, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiCodeEditGetScroll(pEdit, &fScrollX, &fScrollY) == XUI_OK, "hidden editor resize and reveal");
+	printf("CodeEdit first reveal: viewport %dx%d, offset %.0f/%.0f\n",
+		xuiWidgetGetRect(pEdit).fW, xuiWidgetGetRect(pEdit).fH, fScrollX, fScrollY);
+	XUI_TEST_CHECK(xuiWidgetGetRect(pEdit).fW == 210 && xuiWidgetGetRect(pEdit).fH == 110 &&
+		fScrollX == 40.0f && fScrollY == 70.0f, "resize before reveal preserves offset");
+	XUI_TEST_CHECK(xuiCodeEditSetScroll(pEdit, NAN, 0.0f) == XUI_ERROR_INVALID_ARGUMENT &&
+		xuiCodeEditGetScroll(pEdit, &fScrollX, &fScrollY) == XUI_OK &&
+		fScrollX == 40.0f && fScrollY == 70.0f, "invalid request preserves offset");
+	XUI_TEST_CHECK(xuiWidgetSetVisible(pHost, 0) == XUI_OK &&
+		xuiCodeEditSetScroll(pEdit, 60.0f, 80.0f) == XUI_OK &&
+		xuiCodeEditSetScroll(pEdit, 0.0f, 0.0f) == XUI_OK &&
+		xuiWidgetSetVisible(pHost, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiCodeEditGetScroll(pEdit, &fScrollX, &fScrollY) == XUI_OK &&
+		fScrollX == 0.0f && fScrollY == 0.0f, "reset cancels hidden offset");
+cleanup:
+	if ( pContext ) xuiDestroy(pContext);
+	if ( pFont ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	return iFailed;
+}
+
 int main(int argc, char** argv)
 {
 	if ( argc == 2 && !strcmp(argv[1], "--interrupted-ime") ) return test_interrupted_ime();
+	if ( argc == 2 && !strcmp(argv[1], "--hidden-scroll") ) return __xuiCodeEditCheckHiddenScroll();
 	if ( argc != 1 ) return 2;
+	if ( __xuiCodeEditCheckHiddenScroll() ) return 1;
 
 	xui_test_proxy_state_t tState;
 	xui_code_edit_find_activate_t tFindActivate;
@@ -1538,6 +1593,38 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(iRet == XUI_OK, "codeedit escape find");
 	iRet = xuiCodeSelectionGetRange(xuiCodeEditGetSelection(pCodeEdit), &iSelectStart, &iSelectEnd);
 	XUI_TEST_CHECK(iRet == XUI_OK && iSelectStart == 0 && iSelectEnd == 3, "codeedit escape find selection");
+
+	iRet = xuiCodeEditSetText(pCodeEdit, "头 alpha\n尾 alpha\nalpha");
+	XUI_TEST_CHECK(iRet == XUI_OK, "codeedit authored range text");
+	iRet = xuiCodeSelectionSetRange(xuiCodeEditGetSelection(pCodeEdit), xuiCodeEditGetDocument(pCodeEdit), 0, 0);
+	XUI_TEST_CHECK(iRet == XUI_OK, "codeedit authored range with a collapsed caret");
+	tFind = (xui_find_options_t){.iSize=sizeof(tFind),.sPattern="alpha",.iFlags=XUI_FIND_SELECTION,
+		.iRangeStart=10,.iRangeEnd=19};
+	iRet = xuiCodeEditFindAll(pCodeEdit, &tFind, &iMarginCount);
+	XUI_TEST_CHECK(iRet == XUI_OK && iMarginCount == 1, "codeedit explicit bounds work with the selection flag");
+	iRet = xuiCodeEditGetFindResult(pCodeEdit, 0, &tFindResult);
+	XUI_TEST_CHECK(iRet == XUI_OK && tFindResult.iStart == 14 && tFindResult.iEnd == 19, "codeedit range uses UTF-8 offsets");
+	tFind.iFlags = 0;
+	tFind.iRangeStart = 20;
+	tFind.iRangeEnd = 0;
+	iRet = xuiCodeEditFindAll(pCodeEdit, &tFind, &iMarginCount);
+	XUI_TEST_CHECK(iRet == XUI_OK && iMarginCount == 1, "codeedit open-ended bounds search the suffix");
+	iRet = xuiCodeEditGetFindResult(pCodeEdit, 0, &tFindResult);
+	XUI_TEST_CHECK(iRet == XUI_OK && tFindResult.iStart == 20 && tFindResult.iEnd == 25, "codeedit suffix ignores preceding matches");
+	tFind.iFlags = XUI_FIND_SELECTION;
+	tFind.iRangeStart = 10;
+	tFind.iRangeEnd = 19;
+	iRet = xuiCodeEditOpenFindWithOptions(pCodeEdit, 1, &tFind);
+	pFindWindow = xuiCodeEditGetFindWindow(pCodeEdit);
+	XUI_TEST_CHECK(iRet == XUI_OK && pFindWindow != NULL && xuiWindowIsOpen(pFindWindow) &&
+		xuiCodeEditGetFindResultCount(pCodeEdit) == 1, "codeedit native replace window uses the authored bounds without a prior search");
+	iRet = xuiCodeEditGetFindResult(pCodeEdit, 0, &tFindResult);
+	XUI_TEST_CHECK(iRet == XUI_OK && tFindResult.iStart == 14 && tFindResult.iEnd == 19, "codeedit replace window ignores earlier and later matches");
+	xui_find_options_t tResetFind = {.iSize=sizeof(tResetFind),.sPattern=""};
+	XUI_TEST_CHECK(xuiCodeEditOpenFindWithOptions(pCodeEdit, 0, &tResetFind) == XUI_OK,
+		"reset find window settings before testing unscoped shortcuts");
+	XUI_TEST_CHECK(xuiWindowSetOpen(pFindWindow, 0) == XUI_OK, "codeedit close authored range window");
+	puts("CodeEdit find ranges: explicit bounds, suffix, and native window passed.");
 
 	iRet = xuiCodeEditSetText(pCodeEdit, "find me");
 	XUI_TEST_CHECK(iRet == XUI_OK, "codeedit hotkey find text");

@@ -602,21 +602,36 @@ static int __xuiWindowApplyRect(xui_widget pWidget, xui_window_data_t* pData, xu
 	return iRet;
 }
 
+static void __xuiWindowResolveLayerAndZ(xui_widget pWidget, xui_window_data_t* pData, int* pLayer, int* pZ)
+{
+	int iOwnerLayer;
+	int iOwnerZ;
+
+	*pLayer = XUI_LAYER_FLOATING;
+	*pZ = pData->bTopMost ? XUI_WINDOW_Z_TOPMOST : XUI_WINDOW_Z_NORMAL;
+	if ( pWidget->bModalFocus &&
+		xuiWidgetGetLayer(pWidget, pLayer, pZ) == XUI_OK ) {
+		if ( *pLayer < XUI_LAYER_MODAL ) {
+			*pLayer = XUI_LAYER_MODAL;
+			*pZ = 0;
+		}
+		return;
+	}
+	if ( pWidget->pOverlayOwner != NULL &&
+		xuiWidgetGetLayer(pWidget->pOverlayOwner, &iOwnerLayer, &iOwnerZ) == XUI_OK &&
+		(iOwnerLayer > *pLayer || (iOwnerLayer == *pLayer && iOwnerZ >= *pZ)) ) {
+		*pLayer = iOwnerLayer;
+		*pZ = iOwnerZ < INT_MAX ? iOwnerZ + 1 : iOwnerZ;
+	}
+}
+
 static int __xuiWindowApplyLayerAndZ(xui_widget pWidget, xui_window_data_t* pData)
 {
-	int iLayer;
-	int iZIndex;
+	int iLayer, iZIndex;
 
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pWidget->bModalFocus &&
-		xuiWidgetGetLayer(pWidget, &iLayer, &iZIndex) == XUI_OK &&
-		iLayer >= XUI_LAYER_MODAL ) {
-		return xuiInternalWidgetSetTreeLayer(pWidget, iLayer, iZIndex);
-	}
-	return xuiInternalWidgetSetTreeLayer(pWidget, XUI_LAYER_FLOATING,
-		pData->bTopMost ? XUI_WINDOW_Z_TOPMOST : XUI_WINDOW_Z_NORMAL);
+	if ( pWidget == NULL || pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	__xuiWindowResolveLayerAndZ(pWidget, pData, &iLayer, &iZIndex);
+	return xuiInternalWidgetSetTreeLayer(pWidget, iLayer, iZIndex);
 }
 
 static int __xuiWindowDeactivateActive(xui_context pContext, xui_widget pExcept)
@@ -632,7 +647,6 @@ static int __xuiWindowDeactivateActive(xui_context pContext, xui_widget pExcept)
 	pData = __xuiWindowGetData(pActive);
 	if ( pData != NULL && pData->bActive ) {
 		pData->bActive = 0;
-		(void)__xuiWindowApplyLayerAndZ(pActive, pData);
 		iRet = __xuiWindowInvalidateChrome(pActive, pData,
 			XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		if ( iRet != XUI_OK ) return iRet;
@@ -666,7 +680,10 @@ static int __xuiWindowActivate(xui_widget pWidget, xui_window_data_t* pData, int
 	if ( bRaise ) {
 		pOverlayRoot = xuiOverlayRoot(pContext);
 		if ( pWidget->pParent != pOverlayRoot ) {
-			iRet = (pWidget->pInternalOwner ? xuiInternalWidgetOverlayAttachPart((xui_widget)pWidget->pInternalOwner,NULL,pWidget,XUI_LAYER_FLOATING, pData->bTopMost ? XUI_WINDOW_Z_TOPMOST : XUI_WINDOW_Z_NORMAL) : xuiOverlayAttach(pContext,NULL,pWidget,XUI_LAYER_FLOATING, pData->bTopMost ? XUI_WINDOW_Z_TOPMOST : XUI_WINDOW_Z_NORMAL));
+			int iLayer, iZ;
+			__xuiWindowResolveLayerAndZ(pWidget, pData, &iLayer, &iZ);
+			iRet = pWidget->pInternalOwner ? xuiInternalWidgetOverlayAttachPart((xui_widget)pWidget->pInternalOwner,
+				pWidget->pOverlayOwner,pWidget,iLayer,iZ) : xuiOverlayAttach(pContext,pWidget->pOverlayOwner,pWidget,iLayer,iZ);
 			if ( iRet != XUI_OK ) return iRet;
 			if ( !__xuiWindowDataAlive(pWidget, pData) || !pData->bOpen ) return XUI_OK;
 			(void)__xuiWindowApplyLayerAndZ(pWidget, pData);
@@ -2324,21 +2341,14 @@ static int __xuiWindowSetOpenInternal(xui_widget pWidget, xui_window_data_t* pDa
 	}
 	if ( bOpen ) {
 		bOldActive = pData->bActive;
-		iOpenLayer = XUI_LAYER_FLOATING;
-		iOpenZ = pData->bTopMost ? XUI_WINDOW_Z_TOPMOST : XUI_WINDOW_Z_NORMAL;
-		/* Modal wrappers prepare the window before opening so activation is
-		 * evaluated inside the new modal focus scope, not the previous one. */
-		if ( pWidget->bModalFocus &&
-			xuiWidgetGetLayer(pWidget, &iOpenLayer, &iOpenZ) == XUI_OK &&
-			iOpenLayer < XUI_LAYER_MODAL ) {
-			iOpenLayer = XUI_LAYER_MODAL;
-			iOpenZ = 0;
-		}
+		__xuiWindowResolveLayerAndZ(pWidget, pData, &iOpenLayer, &iOpenZ);
 		pData->bOpen = 1;
 		iRet = xuiWidgetSetVisible(pWidget, 1);
 		if ( !__xuiWindowDataAlive(pWidget, pData) || !pData->bOpen ) return iRet;
 		if ( iRet != XUI_OK ) goto open_failed;
-		iRet = (pWidget->pInternalOwner ? xuiInternalWidgetOverlayAttachPart((xui_widget)pWidget->pInternalOwner,NULL,pWidget,iOpenLayer, iOpenZ) : xuiOverlayAttach(xuiWidgetGetContext(pWidget),NULL,pWidget,iOpenLayer, iOpenZ));
+		iRet = pWidget->pInternalOwner ? xuiInternalWidgetOverlayAttachPart((xui_widget)pWidget->pInternalOwner,
+			pWidget->pOverlayOwner,pWidget,iOpenLayer,iOpenZ) : xuiOverlayAttach(xuiWidgetGetContext(pWidget),
+			pWidget->pOverlayOwner,pWidget,iOpenLayer,iOpenZ);
 		if ( !__xuiWindowDataAlive(pWidget, pData) || !pData->bOpen ) return iRet;
 		if ( iRet != XUI_OK ) goto open_failed;
 		if ( xuiWidgetGetEffectiveEnabled(pWidget) ) {

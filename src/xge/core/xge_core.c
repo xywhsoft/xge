@@ -26,6 +26,15 @@ static char* g_xgeTitle;
 /* Logical Unit may precede the event loop's physical context teardown. Keep
  * the resolver and engine code until that boundary, or an OS-close retry. */
 static bool g_xgeUnitPending;
+static xatomicptr g_xgeOptionalVectorCacheCleanup;
+
+/* Global SVG cache use publishes its cleanup from the feature module. */
+static void __xgeVectorCacheCleanup(void)
+{
+    void (*cleanup)(void)=(void (*)(void))xrtAtomicPtrExchange(
+        &g_xgeOptionalVectorCacheCleanup,NULL,XMEMORY_ACQ_REL);
+    if(cleanup)cleanup();
+}
 
 static int __xgeUnitRetireCode(void)
 {
@@ -224,6 +233,7 @@ int xgeUnitChecked(void)
 	__xgeCallbackOutcome(xgeDragEventCallbackSetOwned(NULL,NULL,NULL),&result,&first);
 	__xgeCallbackOutcome(__xgeDragDropUnit(),&result,&first);
 #if defined(_WIN32) || defined(_WIN64)
+	__xgeImeWin32ResetStartupState();
 	__xgeCallbackOutcome(__xgeImeRetireTextClient(),&result,&first);
 #endif
 	__xgeCallbackOutcome(__xgeMiniProgramUnit(true),&result,&first);
@@ -234,6 +244,7 @@ int xgeUnitChecked(void)
 	XGE_UNIT_STEP(xgeSoundFallbackClear());
 #endif
 	if(!initialized){
+		XGE_UNIT_STEP(__xgeVectorCacheCleanup());
 #if XGE_ENABLE_EMOJI
 		XGE_UNIT_STEP(__xgeEmojiGlobalClear());
 #endif
@@ -254,9 +265,7 @@ int xgeUnitChecked(void)
 #if XGE_ENABLE_EMOJI
 	XGE_UNIT_STEP(__xgeEmojiGlobalClear());
 #endif
-#if XGE_ENABLE_SVG
-	XGE_UNIT_STEP(xgeSvgCacheClear());
-#endif
+	XGE_UNIT_STEP(__xgeVectorCacheCleanup());
 	XGE_UNIT_STEP(xgeTextureFallbackClear());
 #if XGE_ENABLE_TEXT
 	XGE_UNIT_STEP(xgeFontFallbackClear());

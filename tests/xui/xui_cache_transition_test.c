@@ -310,12 +310,305 @@ cleanup:
 	return !iFailed;
 }
 
+
+typedef struct transient_paint_probe {
+	int calls[2];
+	int fail;
+	int exposed;
+	uint32_t colors[2];
+} transient_paint_probe;
+
+static int paint_transient(xui_widget widget, xui_draw_context draw, uint32_t state, void* user)
+{
+	transient_paint_probe* probe = user;
+	if (state >= 2) return XUI_ERROR_INVALID_ARGUMENT;
+	++probe->calls[state];
+	probe->exposed |= xuiWidgetGetCacheSurface(widget, state) != NULL;
+	if (probe->fail) return XUI_ERROR_INVALID_STATE;
+	return __xuiTestSolidDraw(widget, draw, state, &probe->colors[state]);
+}
+
+static int transient_paint(void)
+{
+	xui_proxy_t proxy = __xuiTestProxy();
+	xui_context context = NULL;
+	xui_widget root = NULL, branch = NULL, leaf = NULL, sibling = NULL;
+	xui_surface target = NULL;
+	xui_surface_desc_t desc = {.iWidth = 64, .iHeight = 64, .iKind = XUI_SURFACE_KIND_TEXTURE,
+		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
+	xui_cache_policy_t policy = {.iSize = sizeof(policy), .iPolicy = XUI_CACHE_POLICY_SUBTREE,
+		.iFlags = XUI_CACHE_CLEAR_ON_UPDATE};
+	xui_rect_i_t damage = {0, 0, 64, 64};
+	uint32_t white = XUI_COLOR_WHITE;
+	transient_paint_probe probe = {{0, 0}, 0, 0,
+		{XUI_COLOR_RGBA(255, 0, 0, 128), XUI_COLOR_RGBA(0, 255, 0, 128)}};
+	content_paint_probe stationary = {{0, 0}, {XUI_COLOR_RGBA(0, 0, 255, 255), 0}};
+	int iFailed = 0;
+	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
+		xuiSetViewportSize(context, 64, 64) == XUI_OK &&
+		xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK &&
+		xuiWidgetSetCachePolicy(root, &policy) == XUI_OK &&
+		xuiWidgetSetCacheRenderCallback(root, __xuiTestSolidDraw, &white) == XUI_OK, "frame-only root");
+	XUI_TEST_CHECK(xuiWidgetCreate(context, &branch) == XUI_OK && xuiWidgetAddChild(root, branch) == XUI_OK &&
+		xuiWidgetSetRect(branch, (xui_rect_t){7, 9, 20, 20}) == XUI_OK &&
+		xuiWidgetSetOverflow(branch, XUI_OVERFLOW_CLIP) == XUI_OK &&
+		xuiWidgetSetCachePolicy(branch, &policy) == XUI_OK, "frame-only branch");
+	XUI_TEST_CHECK(xuiWidgetCreate(context, &leaf) == XUI_OK && xuiWidgetAddChild(branch, leaf) == XUI_OK &&
+		xuiWidgetSetRect(leaf, (xui_rect_t){4, 5, 30, 30}) == XUI_OK &&
+		xuiWidgetSetCacheStateCount(leaf, 2) == XUI_OK &&
+		xuiWidgetSetCacheRenderCallback(leaf, paint_transient, &probe) == XUI_OK, "frame-only leaf");
+	XUI_TEST_CHECK(xuiWidgetCreate(context, &sibling) == XUI_OK && xuiWidgetAddChild(root, sibling) == XUI_OK &&
+		xuiWidgetSetRect(sibling, (xui_rect_t){48, 6, 8, 8}) == XUI_OK &&
+		xuiWidgetSetCacheRenderCallback(sibling, paint_content_box, &stationary) == XUI_OK &&
+		proxy.surfaceCreate(&proxy, &target, &desc) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK, "warm retained frame");
+	int warm_sibling = stationary.calls[0];
+	XUI_TEST_CHECK(xuiWidgetGetCacheSurface(leaf, 0) != NULL, "warm retained leaf exists");
+
+	policy.iPolicy = XUI_CACHE_POLICY_NONE;
+	policy.iFlags = XUI_CACHE_DRAW_UNCACHED | XUI_CACHE_UPDATE_ALL_STATES | XUI_CACHE_PINNED;
+	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(leaf, &policy) == XUI_OK &&
+		xuiRenderPrepare(context) == XUI_OK && xuiWidgetGetCacheSurface(leaf, 0) == NULL,
+		"prepare alone releases old cache without creating a public frame surface");
+	xui_cache_stats_t before = {0}, after = {0};
+	XUI_TEST_CHECK(xuiGetCacheStats(context, &before) == XUI_OK, "retained cache baseline after prepare");
+	probe.calls[0] = probe.calls[1] = 0;
+	probe.exposed = 0;
+	for (int i = 0; i < 2; ++i) {
+		XUI_TEST_CHECK(xuiRender(context, target, &damage, 1) == XUI_OK &&
+			__xuiPixelEquals(target->pPixels, 256, 12, 15, 255, 127, 127, 255) &&
+			__xuiPixelEquals(target->pPixels, 256, 28, 15, 255, 255, 255, 255) &&
+			__xuiPixelEquals(target->pPixels, 256, 49, 7, 0, 0, 255, 255) &&
+			probe.calls[0] == i + 1 && probe.calls[1] == 0 &&
+			!probe.exposed && xuiWidgetGetCacheSurface(leaf, 0) == NULL &&
+			xuiWidgetGetCacheSurface(leaf, 1) == NULL && stationary.calls[0] == warm_sibling &&
+			xuiGetCacheStats(context, &after) == XUI_OK && after.iUsedBytes == before.iUsedBytes &&
+			after.iSurfaceCount == before.iSurfaceCount,
+			"active state repainted once with clipping and single alpha blend");
+	}
+	XUI_TEST_CHECK(xuiWidgetSetStateId(leaf, 1) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK && probe.calls[1] == 1 &&
+		__xuiPixelEquals(target->pPixels, 256, 12, 15, 127, 255, 127, 255),
+		"alternate state painted through the same frame path");
+	probe.fail = 1;
+	(void)xuiRender(context, target, &damage, 1);
+	XUI_TEST_CHECK(xuiWidgetGetCacheSurface(leaf, 1) == NULL &&
+		__xuiPixelEquals(target->pPixels, 256, 12, 15, 255, 255, 255, 255),
+		"failed paint releases the frame surface");
+	probe.fail = 0;
+	XUI_TEST_CHECK(xuiRender(context, target, &damage, 1) == XUI_OK &&
+		__xuiPixelEquals(target->pPixels, 256, 12, 15, 127, 255, 127, 255),
+		"frame painter recovers on next render");
+
+	policy.iFlags = 0;
+	int calls = probe.calls[1];
+	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(leaf, &policy) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK && probe.calls[1] == calls &&
+		__xuiPixelEquals(target->pPixels, 256, 12, 15, 255, 255, 255, 255),
+		"unflagged none preserves cache-only behavior");
+	policy.iPolicy = XUI_CACHE_POLICY_SELF;
+	policy.iFlags = XUI_CACHE_CLEAR_ON_UPDATE;
+	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(leaf, &policy) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK && probe.calls[1] == calls + 1 &&
+		xuiWidgetGetCacheSurface(leaf, 1) != NULL &&
+		__xuiPixelEquals(target->pPixels, 256, 12, 15, 127, 255, 127, 255),
+		"retained painting restored");
+	XUI_TEST_CHECK(xuiRender(context, target, &damage, 1) == XUI_OK &&
+		probe.calls[1] == calls + 1 && stationary.calls[0] == warm_sibling, "retained warm frame remained warm");
+cleanup:
+	if (target != NULL) proxy.surfaceDestroy(&proxy, target);
+	if (context != NULL) xuiDestroy(context);
+	return !iFailed;
+}
+
+
+typedef struct cache_budget_probe {
+	int calls[3];
+	uint32_t colors[3];
+} cache_budget_probe;
+
+static int paint_budget_state(xui_widget widget, xui_draw_context draw, uint32_t state, void* user)
+{
+	cache_budget_probe* probe = user;
+	if (state >= 3) return XUI_ERROR_INVALID_ARGUMENT;
+	++probe->calls[state];
+	return __xuiTestSolidDraw(widget, draw, state, &probe->colors[state]);
+}
+
+static int cache_budget(void)
+{
+	const size_t root_bytes = 64u * 64u * 4u;
+	const size_t state_bytes = 16u * 16u * 4u;
+	xui_proxy_t proxy = __xuiTestProxy();
+	xui_context context = NULL;
+	xui_widget root = NULL, card = NULL;
+	xui_surface target = NULL;
+	xui_draw_context draw = NULL;
+	xui_surface_desc_t desc = {.iWidth = 64, .iHeight = 64, .iKind = XUI_SURFACE_KIND_TEXTURE,
+		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
+	xui_cache_stats_t stats = {0};
+	xui_rect_i_t damage = {0, 0, 64, 64};
+	xui_cache_policy_t policy = {.iSize = sizeof(policy), .iPolicy = XUI_CACHE_POLICY_SUBTREE,
+		.iFlags = XUI_CACHE_CLEAR_ON_UPDATE};
+	uint32_t white = XUI_COLOR_WHITE;
+	cache_budget_probe probe = {{0, 0, 0}, {XUI_COLOR_RGBA(255, 0, 0, 128),
+		XUI_COLOR_RGBA(0, 255, 0, 128), XUI_COLOR_RGBA(0, 0, 255, 128)}};
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
+		xuiSetViewportSize(context, 64, 64) == XUI_OK &&
+		xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK &&
+		xuiWidgetSetLayoutType(root, XUI_LAYOUT_COLUMN) == XUI_OK &&
+		xuiWidgetSetCachePolicy(root, &policy) == XUI_OK &&
+		xuiWidgetSetCacheRenderCallback(root, __xuiTestSolidDraw, &white) == XUI_OK, "budget root");
+	policy.iPolicy = XUI_CACHE_POLICY_SELF;
+	policy.iFlags |= XUI_CACHE_UPDATE_ALL_STATES | XUI_CACHE_PINNED;
+	XUI_TEST_CHECK(xuiWidgetCreate(context, &card) == XUI_OK && xuiWidgetAddChild(root, card) == XUI_OK &&
+		xuiWidgetSetSizeMode(card, XUI_SIZE_FIXED, XUI_SIZE_FIXED) == XUI_OK &&
+		xuiWidgetSetPreferredSize(card, (xui_vec2_t){16, 16}) == XUI_OK &&
+		xuiWidgetSetCachePolicy(card, &policy) == XUI_OK &&
+		xuiWidgetSetCacheStateCount(card, 3) == XUI_OK &&
+		xuiWidgetSetCacheRenderCallback(card, paint_budget_state, &probe) == XUI_OK &&
+		proxy.surfaceCreate(&proxy, &target, &desc) == XUI_OK, "budget subject");
+	XUI_TEST_CHECK(xuiWidgetSetStateId(card, 2) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK &&
+		xuiGetCacheStats(context, &stats) == XUI_OK && stats.iUsedBytes == root_bytes + 3u * state_bytes,
+		"unlimited policy warms all states");
+	xui_rect_t bounds = xuiWidgetGetWorldRect(card);
+	int x = (int)bounds.fX + 2;
+	int y = (int)bounds.fY + 2;
+	XUI_TEST_CHECK(bounds.fW == 16.0f && bounds.fH == 16.0f &&
+		__xuiPixelEquals(target->pPixels, 256, x, y, 127, 127, 255, 255), "warm active state paints once");
+
+	policy.iMaxBytes = 2u * state_bytes;
+	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(card, &policy) == XUI_OK &&
+		xuiWidgetGetCachePolicy(card).iMaxBytes == policy.iMaxBytes &&
+		xuiGetCacheStats(context, &stats) == XUI_OK && stats.iUsedBytes == root_bytes + 2u * state_bytes &&
+		xuiWidgetGetCacheSurface(card, 0) && !xuiWidgetGetCacheSurface(card, 1) &&
+		xuiWidgetGetCacheSurface(card, 2), "budget-only edit trims immediately and keeps current state");
+	XUI_TEST_CHECK(xuiRender(context, target, &damage, 1) == XUI_OK &&
+		xuiWidgetGetCacheSurface(card, 2) && xuiWidgetGetCacheStateCount(card) == 3 &&
+		__xuiPixelEquals(target->pPixels, 256, x, y, 127, 127, 255, 255), "pinned surfaces remain locally capped");
+	int paint_count = probe.calls[0] + probe.calls[1] + probe.calls[2];
+	XUI_TEST_CHECK(xuiRender(context, target, &damage, 1) == XUI_OK &&
+		probe.calls[0] + probe.calls[1] + probe.calls[2] == paint_count, "budget keeps hot states warm");
+	XUI_TEST_CHECK(xuiWidgetSetStateId(card, 1) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK &&
+		xuiWidgetGetCacheSurface(card, 1) && !xuiWidgetGetCacheSurface(card, 2) &&
+		__xuiPixelEquals(target->pPixels, 256, x, y, 127, 255, 127, 255), "new active state takes precedence");
+
+	policy.iMaxBytes = state_bytes / 4u;
+	XUI_TEST_CHECK(xuiWidgetUpdateBegin(card, 1, 0, 0, &draw) == XUI_OK &&
+		xuiWidgetSetCachePolicy(card, &policy) == XUI_ERROR_BUSY &&
+		xuiWidgetGetCachePolicy(card).iMaxBytes == 2u * state_bytes &&
+		xuiWidgetUpdateEnd(card, 1, draw) == XUI_OK, "budget reduction waits for an active manual draw");
+	draw = NULL;
+	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(card, &policy) == XUI_OK &&
+		xuiWidgetUpdateBegin(card, 7, 0, 0, &draw) == XUI_ERROR_LIMIT_EXCEEDED && draw == NULL &&
+		xuiWidgetGetCacheStateCount(card) == 3, "oversize manual paint leaves state table unchanged");
+	XUI_TEST_CHECK(xuiRenderPrepare(context) == XUI_OK && !xuiWidgetGetCacheSurface(card, 1),
+		"prepare without a frame allocates no oversize cache");
+	XUI_TEST_CHECK(xuiRender(context, target, &damage, 1) == XUI_OK &&
+		__xuiPixelEquals(target->pPixels, 256, x, y, 127, 255, 127, 255) &&
+		!xuiWidgetGetCacheSurface(card, 1) && xuiGetCacheStats(context, &stats) == XUI_OK &&
+		stats.iUsedBytes == root_bytes, "oversize painter draws once through frame-only composition");
+
+	XUI_TEST_CHECK(xuiWidgetSetPreferredSize(card, (xui_vec2_t){8, 8}) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK &&
+		xuiWidgetGetCacheSurface(card, 1) && xuiGetCacheStats(context, &stats) == XUI_OK &&
+		stats.iUsedBytes == root_bytes + policy.iMaxBytes &&
+		__xuiPixelEquals(target->pPixels, 256, x, y, 127, 255, 127, 255), "layout shrink restores retained painting");
+	XUI_TEST_CHECK(xuiWidgetSetPreferredSize(card, (xui_vec2_t){16, 16}) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK &&
+		!xuiWidgetGetCacheSurface(card, 1) &&
+		__xuiPixelEquals(target->pPixels, 256, x, y, 127, 255, 127, 255), "layout growth uses frame-only painting again");
+
+	policy.iMaxBytes = 0u;
+	policy.iTileWidth = 32;
+	policy.iTileHeight = 40;
+	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(card, &policy) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK &&
+		xuiGetCacheStats(context, &stats) == XUI_OK && stats.iUsedBytes == root_bytes + 3u * state_bytes,
+		"clearing the limit restores all retained states");
+	policy.iTileWidth = 48;
+	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(card, &policy) == XUI_OK &&
+		xuiWidgetGetCachePolicy(card).iTileWidth == 48 && xuiWidgetGetCachePolicy(card).iTileHeight == 40,
+		"numeric policy changes are stored independently");
+cleanup:
+	if (draw != NULL) (void)xuiWidgetUpdateEnd(card, 1, draw);
+	if (target != NULL) proxy.surfaceDestroy(&proxy, target);
+	if (context != NULL) xuiDestroy(context);
+	return !iFailed;
+}
+
+static int cache_state_table_growth(void)
+{
+    const int largeCount=32769;
+    const uint32_t retained[]={17,UINT32_MAX,2,0};
+    xui_context context=NULL;
+    xui_widget widget=NULL;
+    xallocationbudget* budget=NULL;
+    xallocationscope scope={0};
+    xallocationbudgetinfo usage={.Size=sizeof(usage)};
+    uint32_t next=1;
+    int iFailed=0;
+    XUI_TEST_CHECK(xuiCreate(&context)==XUI_OK &&
+        xuiWidgetCreate(context,&widget)==XUI_OK && xuiSetRootWidget(context,widget)==XUI_OK,
+        "state table context");
+    XUI_TEST_CHECK(xrtAllocationBudgetCreate(SIZE_MAX,&budget) && xrtAllocationBudgetEnter(budget,&scope),
+        "measure state slot allocation");
+    int resize=xuiWidgetSetCacheStateCount(widget,2);
+    XUI_TEST_CHECK(xrtAllocationBudgetLeave(&scope) && resize==XUI_OK &&
+        xrtAllocationBudgetInfo(budget,&usage) && usage.LiveCount==1 && usage.LiveBytes>0 &&
+        usage.LiveBytes%2u==0 && usage.LiveBytes/2u<=SIZE_MAX/(size_t)largeCount, "state slot bytes");
+    size_t slotBudget=(usage.LiveBytes/2u)*(size_t)largeCount;
+    xrtAllocationBudgetFree(budget);
+    budget=NULL;
+    XUI_TEST_CHECK(xuiWidgetSetCacheStateCount(widget,4)==XUI_OK &&
+        xuiWidgetSetCacheStateId(widget,0,retained[0])==XUI_OK &&
+        xuiWidgetSetCacheStateId(widget,1,retained[1])==XUI_OK &&
+        xuiWidgetSetCacheStateId(widget,3,retained[3])==XUI_OK, "sparse retained IDs");
+    XUI_TEST_CHECK(xrtAllocationBudgetCreate(slotBudget,&budget) && xrtAllocationBudgetEnter(budget,&scope),
+        "allow new state slots without the bitmap");
+    resize=xuiWidgetSetCacheStateCount(widget,largeCount);
+    XUI_TEST_CHECK(xrtAllocationBudgetLeave(&scope) && xrtAllocationBudgetInfo(budget,&usage) &&
+        resize==XUI_ERROR_OUT_OF_MEMORY && usage.Rejections>0 && usage.PeakBytes==slotBudget &&
+        usage.LiveBytes==0 && xuiWidgetGetCacheStateCount(widget)==4,
+        "bitmap allocation failure preserves state table");
+    for (int i=0; i<4; ++i)
+        XUI_TEST_CHECK(xuiWidgetGetCacheStateId(widget,i)==retained[i], "failed growth preserves cache IDs");
+    puts("cache state bitmap allocation failure preserved retained cache state IDs");
+    XUI_TEST_CHECK(xuiWidgetSetCacheStateCount(widget,largeCount)==XUI_OK &&
+        xuiWidgetGetCacheStateCount(widget)==largeCount, "large state table");
+    for (int i=0; i<4; ++i)
+        XUI_TEST_CHECK(xuiWidgetGetCacheStateId(widget,i)==retained[i], "retained state ID");
+    for (int i=4; i<largeCount; ++i) {
+        if (next==2 || next==17) ++next;
+        XUI_TEST_CHECK(xuiWidgetGetCacheStateId(widget,i)==next++, "lowest free state ID");
+    }
+    XUI_TEST_CHECK(xuiWidgetSetCacheStateCount(widget,4)==XUI_OK &&
+        xuiWidgetSetCacheStateCount(widget,7)==XUI_OK &&
+        xuiWidgetGetCacheStateId(widget,4)==1 && xuiWidgetGetCacheStateId(widget,5)==3 &&
+        xuiWidgetGetCacheStateId(widget,6)==4, "resize across allocation paths");
+    XUI_TEST_CHECK(xuiWidgetSetCacheStateCount(widget,0)==XUI_OK &&
+        xuiWidgetSetCacheStateCount(widget,3)==XUI_OK &&
+        xuiWidgetGetCacheStateId(widget,0)==0 && xuiWidgetGetCacheStateId(widget,1)==1 &&
+        xuiWidgetGetCacheStateId(widget,2)==2, "grow from empty");
+cleanup:
+    if (budget) xrtAllocationBudgetFree(budget);
+    if (context) xuiDestroy(context);
+    return !iFailed;
+}
+
 int main(void)
 {
 	int standalone = content_box_cache_states(XUI_CACHE_POLICY_SELF, 0);
 	int subtree = content_box_cache_states(XUI_CACHE_POLICY_SUBTREE, 1);
 	if (!standalone || !subtree) return 1;
 	if (!cache_transitions()) return 1;
+	if (!transient_paint()) return 1;
+	if (!cache_budget()) return 1;
+	if (!cache_state_table_growth()) return 1;
 	if (!closed_window_empty_text_edit_first_paint()) return 1;
 	puts("xui_cache_transition_test: passed");
 	return 0;

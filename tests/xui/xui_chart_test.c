@@ -968,6 +968,17 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiChartGetLastLodStride(pChart) > 1 &&
 	               g_iChartLodCircles > 0 && fabsf(g_fChartLodMinY - tPixel.fY) < 1.0f,
 	               "lod render preserves interior extrema");
+	g_iChartLodCircles = 0;
+	g_iChartDashedLineCommands = 0;
+	g_iChartDashedCubicCommands = 0;
+	XUI_TEST_CHECK(xuiChartSetSeriesSymbol(pChart, iLine, XUI_CHART_SYMBOL_NONE) == XUI_OK &&
+	               xuiChartGetSeriesSymbol(pChart, iLine) == XUI_CHART_SYMBOL_NONE &&
+	               xuiRenderPrepare(pContext) == XUI_OK && g_iChartLodCircles == 0 &&
+	               g_iChartDashedLineCommands + g_iChartDashedCubicCommands > 0,
+	               "hidden symbols preserve the dashed line");
+	XUI_TEST_CHECK(xuiChartSetSeriesSymbol(pChart, iLine, XUI_CHART_SYMBOL_CIRCLE) == XUI_OK &&
+	               xuiRenderPrepare(pContext) == XUI_OK && g_iChartLodCircles > 0,
+	               "restoring the line symbol draws markers again");
 	iRet = xuiChartSetLodThreshold(pChart, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiChartGetLodThreshold(pChart) == 0, "lod disabled");
 	iRet = xuiChartSetAnimation(pChart, 1, NAN);
@@ -1096,6 +1107,14 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "scatter value radius set");
 	iRet = xuiChartGetSeriesValueRadius(pChart, iScatter, &fMinSize, &fMaxSize);
 	XUI_TEST_CHECK(iRet == 1 && fMinSize == 6.0f && fMaxSize == 18.0f, "scatter value radius get");
+	g_iChartLodCircles = 0;
+	XUI_TEST_CHECK(xuiChartSetSeriesSymbol(pChart, iScatter, XUI_CHART_SYMBOL_NONE) == XUI_OK &&
+	               xuiRenderPrepare(pContext) == XUI_OK && g_iChartLodCircles == 0,
+	               "hidden scatter symbols override mapped sizes");
+	XUI_TEST_CHECK(xuiChartSetSeriesSymbol(pChart, iScatter, XUI_CHART_SYMBOL_CIRCLE) == XUI_OK &&
+	               xuiRenderPrepare(pContext) == XUI_OK && g_iChartLodCircles > 0 &&
+	               xuiChartGetSeriesValueRadius(pChart, iScatter, &fMinSize, &fMaxSize) == 1 &&
+	               fMinSize == 6.0f && fMaxSize == 18.0f, "restoring scatter symbols keeps the authored radius range");
 	iRet = xuiChartSetSeriesValueRadius(pChart, iScatter, NAN, 20.0f);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && xuiChartGetSeriesValueRadius(pChart, iScatter, &fMinSize, &fMaxSize) == 1 && fMinSize == 6.0f && fMaxSize == 18.0f, "non-finite scatter radius rejected transactionally");
 	iRet = xuiChartSetSeriesValueColor(pChart, iScatter, XUI_COLOR_RGBA(42, 124, 221, 255), XUI_COLOR_RGBA(211, 75, 98, 255));

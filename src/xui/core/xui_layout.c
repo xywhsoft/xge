@@ -219,6 +219,23 @@ static void __xuiLayoutMapContainer(xui_widget widget, xlayout_style_t* style)
 	style->container.justify_items = XLAYOUT_ALIGN_STRETCH;
 }
 
+static void __xuiLayoutMapRequestedPosition(xui_widget widget, xui_widget parent, xlayout_style_t* style)
+{
+	style->item.x = widget->tRequestedRect.fX;
+	style->item.y = widget->tRequestedRect.fY;
+	if ( parent->tLayout.iLayoutType == XUI_LAYOUT_MANUAL &&
+		 widget->bLayoutParentLocalRect && widget->pInternalOwner == parent ) {
+		/* The owner already positioned this part from its outer origin. */
+		style->item.x -= parent->tLayout.tPadding.fLeft;
+		style->item.y -= parent->tLayout.tPadding.fTop;
+		style->item.margin = (xlayout_edges_t){0};
+	} else if ( widget->bRequestedRectParentLocal ) {
+		/* ArrangeChild takes parent-local pixels. The solver adds the content inset. */
+		style->item.x -= parent->tLayout.tPadding.fLeft + style->item.margin.left;
+		style->item.y -= parent->tLayout.tPadding.fTop + style->item.margin.top;
+	}
+}
+
 static void __xuiLayoutMapItem(
 	xui_widget widget,
 	xui_widget parent,
@@ -259,31 +276,23 @@ static void __xuiLayoutMapItem(
 			? XLAYOUT_ALIGN_STRETCH : __xuiLayoutAlign(widget->tLayout.iAlignX);
 		if ( widget->tLayout.iHeightMode == XUI_SIZE_FILL && style->item.grow <= 0.0f ) style->item.grow = 1.0f;
 	} else if ( parent->tLayout.iLayoutType == XUI_LAYOUT_MANUAL ) {
-		style->item.x = widget->tRect.fX;
-		style->item.y = widget->tRect.fY;
-		if ( widget->bLayoutParentLocalRect && widget->pInternalOwner == parent ) {
-			/* The owner already positioned this part from its outer origin. */
-			style->item.x -= parent->tLayout.tPadding.fLeft;
-			style->item.y -= parent->tLayout.tPadding.fTop;
-			style->item.margin = (xlayout_edges_t){0};
-		}
+		__xuiLayoutMapRequestedPosition(widget, parent, style);
 		style->item.justify_self = XLAYOUT_ALIGN_START;
 		style->item.align_self = XLAYOUT_ALIGN_START;
 		style->size.width.kind = XLAYOUT_LENGTH_FIXED;
-		style->size.width.value = widget->tRect.fW;
+		style->size.width.value = widget->tRequestedRect.fW;
 		style->size.height.kind = XLAYOUT_LENGTH_FIXED;
-		style->size.height.value = widget->tRect.fH;
+		style->size.height.value = widget->tRequestedRect.fH;
 	} else if ( parent->tLayout.iLayoutType == XUI_LAYOUT_OVERLAY ) {
 		if ( widget->tLayout.iFlowMode == XUI_FLOW_ABSOLUTE ) {
 			style->item.position = XLAYOUT_POSITION_ABSOLUTE;
-			style->item.x = widget->tRect.fX;
-			style->item.y = widget->tRect.fY;
+			__xuiLayoutMapRequestedPosition(widget, parent, style);
 			style->item.justify_self = XLAYOUT_ALIGN_START;
 			style->item.align_self = XLAYOUT_ALIGN_START;
 			style->size.width.kind = XLAYOUT_LENGTH_FIXED;
-			style->size.width.value = widget->tRect.fW;
+			style->size.width.value = widget->tRequestedRect.fW;
 			style->size.height.kind = XLAYOUT_LENGTH_FIXED;
-			style->size.height.value = widget->tRect.fH;
+			style->size.height.value = widget->tRequestedRect.fH;
 		} else {
 			style->item.x = 0.0f;
 			style->item.y = 0.0f;
@@ -292,8 +301,7 @@ static void __xuiLayoutMapItem(
 		style->item.position = (widget->tLayout.iFlowMode == XUI_FLOW_NONE || widget->tLayout.iFlowMode == XUI_FLOW_ABSOLUTE)
 			? XLAYOUT_POSITION_ABSOLUTE : XLAYOUT_POSITION_FLOW;
 		if ( widget->tLayout.iWidthMode == XUI_SIZE_FILL && style->item.grow <= 0.0f ) style->item.grow = 1.0f;
-		style->item.x = widget->tRect.fX;
-		style->item.y = widget->tRect.fY;
+		__xuiLayoutMapRequestedPosition(widget, parent, style);
 		style->item.break_before = widget->tLayout.iFlowMode == XUI_FLOW_BLOCK;
 		style->item.break_after = widget->tLayout.iFlowMode == XUI_FLOW_BLOCK;
 	} else if ( parent->tLayout.iLayoutType == XUI_LAYOUT_GRID ) {
@@ -473,9 +481,9 @@ static int __xuiLayoutApply(xui_widget widget, const xui_rect_t* local_root_rect
 		if ( widget->tRect.fW != rect.fW || widget->tRect.fH != rect.fH )
 			paint_flags |= XUI_WIDGET_DIRTY_CACHE;
 		xuiInternalStateRecordBoundsTree(widget);
-		xuiInternalWidgetMarkDirtyFlags(widget, paint_flags);
 		widget->bRenderGeometryDirty = 1;
 		widget->tRect = rect;
+		xuiInternalWidgetMarkDirtyFlags(widget, paint_flags);
 	}
 	widget->tMeasuredSize.fX = xuiInternalSnapSize(layout_result.rect.width);
 	widget->tMeasuredSize.fY = xuiInternalSnapSize(layout_result.rect.height);
@@ -611,7 +619,7 @@ static int __xuiLayoutArrangeChild(xui_widget parent, xui_widget child, xui_rect
 	 * an unchanged span must not feed that position back into its intrinsic
 	 * measurement/style inputs. Size changes retain the normal invalidation. */
 	if ( parent->onLayoutChildren == NULL || child->tRect.fW != rect.fW || child->tRect.fH != rect.fH ) {
-		result = xuiWidgetSetRect(child, rect);
+		result = xuiInternalWidgetSetRequestedRect(child, rect, 1);
 		if ( result != XUI_OK ) return result;
 	}
 	result = __xuiLayoutSyncNode(child, parent, __xuiLayoutVisibleIndex(child));

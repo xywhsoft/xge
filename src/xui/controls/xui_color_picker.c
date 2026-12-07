@@ -2825,23 +2825,6 @@ static int __xuiColorPickerInit(xui_widget pWidget, void* pTypeData, const void*
 	return iRet;
 }
 
-static void __xuiColorPickerDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
-{
-	xui_color_picker_data_t* pData;
-
-	(void)pUser;
-	pData = (xui_color_picker_data_t*)pTypeData;
-	if ( pData != NULL ) {
-		if ( pData->pPanel != NULL ) {
-			(void)__xuiColorPickerCancelPointer(pData->pPanel, pData);
-		}
-		if ( pData->pPopup != NULL ) {
-			(void)xuiInternalWidgetDestroyPart(pWidget,pData->pPopup);
-		}
-		memset(pData, 0, sizeof(*pData));
-	}
-}
-
 static void __xuiColorPickerRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
 {
 	xui_style_property_info_t tInfo;
@@ -3178,7 +3161,6 @@ XUI_API xui_widget_type xuiColorPickerGetType(xui_context pContext)
 	tDesc.iFlags = XUI_WIDGET_TYPE_DEFAULT_LAYOUT | XUI_WIDGET_TYPE_DEFAULT_CACHE_POLICY;
 	tDesc.iTypeDataSize = sizeof(xui_color_picker_data_t);
 	tDesc.onInit = __xuiColorPickerInit;
-	tDesc.onDestroy = __xuiColorPickerDestroy;
 	tDesc.onContentMeasure = __xuiColorPickerContentMeasure;
 	tDesc.onCacheRender = __xuiColorPickerCacheRender;
 	__xuiColorPickerDefaultLayout(&tDesc.tLayout);

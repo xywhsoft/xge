@@ -25,9 +25,17 @@ int main(void)
 	int iFailed;
 
 	iFailed = 0;
+	const xge_rect_t tStartupRect = {18.0f, 32.0f, 2.0f, 16.0f};
+	xge_rect_t tCandidate = {0};
+	TEST_CHECK(xgeImeSetCandidateRect(tStartupRect) == XGE_ERROR_NOT_INITIALIZED, "candidate rect requires xgeInit");
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iRunMode = XGE_RUN_MANUAL;
 	TEST_CHECK(xgeInit(&tDesc) == XGE_OK, "xgeInit");
+	TEST_CHECK(g_xgeWin32Ime.hWnd == NULL && xgeImeSetCandidateRect(tStartupRect) == XGE_OK &&
+		xgeImeGetCandidateRect(&tCandidate) == XGE_OK &&
+		tCandidate.fX == tStartupRect.fX && tCandidate.fY == tStartupRect.fY &&
+		tCandidate.fW == tStartupRect.fW && tCandidate.fH == tStartupRect.fH,
+		"startup candidate rect is retained before opening the native window");
 
 	/* Native mode delegates preedit and candidate presentation to Windows. */
 	g_xgeWin32Ime.iMode = XGE_IME_MODE_NATIVE;
@@ -110,6 +118,7 @@ int main(void)
 
 cleanup:
 	xgeUnit();
+	if ( !iFailed && xgeImeGetCandidateRect(&tCandidate) != XGE_ERROR_FILE_NOT_FOUND ) return 1;
 	if ( iFailed ) return 1;
 	printf("test_ime_mode_contract passed\n");
 	return 0;

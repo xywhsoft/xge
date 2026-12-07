@@ -150,6 +150,7 @@ typedef struct xui_text_edit_data_t {
 	uint32_t iFindLayoutStyle;
 	int bFindLayoutValid;
 	int bFindWindowReplace;
+	int bFindWindowSyncing;
 	uint32_t iFindLanguageRevision;
 	xui_widget pMenu;
 	xui_widget pHScrollBar;
@@ -185,6 +186,8 @@ typedef struct xui_text_edit_data_t {
 	float fPointerY;
 	float fScrollX;
 	float fScrollY;
+	xui_vec2_t tPendingScroll;
+	int bScrollPending;
 	float fContentWidth;
 	float fContentHeight;
 	xui_scroll_model_t tScrollModel;
@@ -401,6 +404,15 @@ static void __xuiTextEditResetFindRange(xui_text_edit_data_t* pData)
 	if ( pData == NULL ) return;
 	pData->iFindRangeStart = 0;
 	pData->iFindRangeEnd = 0;
+}
+
+static void __xuiTextEditSelectionChangedFindRange(xui_text_edit_data_t* pData)
+{
+	/* A caret move or navigation inside the find window keeps its captured scope. */
+	if ( (pData->iFindFlags & XUI_FIND_SELECTION) == 0 ||
+	     (pData->iSelectStart != pData->iSelectEnd &&
+	      (pData->pFindWindow == NULL || !xuiWindowIsOpen(pData->pFindWindow))) )
+		__xuiTextEditResetFindRange(pData);
 }
 
 static void __xuiTextEditInvalidateFindState(xui_text_edit_data_t* pData)
@@ -2721,7 +2733,7 @@ static int __xuiTextEditMoveCursorWithAffinity(xui_widget pWidget, xui_text_edit
 	iRet = __xuiTextEditSyncCursor(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->iSelectStart != iOldStart || pData->iSelectEnd != iOldEnd ) {
-		__xuiTextEditResetFindRange(pData);
+		__xuiTextEditSelectionChangedFindRange(pData);
 		(void)xuiInternalEditEmit(pWidget, XUI_EDIT_EVENT_SELECTION_CHANGED,
 			pData->sText, pData->iSelectStart, pData->iSelectEnd, 0, 0, 1);
 	}
@@ -4911,6 +4923,15 @@ static bool __xuiTextEditTraceOwnership(xui_widget widget,const void* raw,xrtown
     }
     return true;
 }
+static int __xuiTextEditLayoutComplete(xui_widget pWidget, xui_rect_t tContent, void* pUser)
+{
+	xui_text_edit_data_t* pData = __xuiTextEditGetData(pWidget);
+	(void)pUser;
+	if ( pData == NULL || !pData->bScrollPending || tContent.fW <= 0 || tContent.fH <= 0 ||
+	     !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_OK;
+	return xuiTextEditSetScroll(pWidget, pData->tPendingScroll.fX, pData->tPendingScroll.fY);
+}
+
 XUI_API xui_widget_type xuiTextEditGetType(xui_context pContext)
 {
 	xui_widget_type_desc_t tDesc;
@@ -4934,6 +4955,7 @@ XUI_API xui_widget_type xuiTextEditGetType(xui_context pContext)
 	tDesc.onInit = __xuiTextEditInit;
 	tDesc.onDestroy = __xuiTextEditDestroy;
 	tDesc.onContentMeasure = __xuiTextEditContentMeasure;
+	tDesc.onLayoutComplete = __xuiTextEditLayoutComplete;
 	tDesc.onCacheRender = __xuiTextEditCacheRender;
 	tDesc.onUpdate = __xuiTextEditUpdate;
 	tDesc.onQueryCursor = __xuiTextEditQueryCursor;
@@ -5203,7 +5225,10 @@ static int xuiTextEditSetWordWrapImpl(xui_widget pWidget, int bWordWrap)
     int cacheStatus=__xuiTextEditContentPrepare(pData,-1,0,0,0);
     if(cacheStatus!=XUI_OK)return cacheStatus;
 	pData->bWordWrap = bNewWordWrap;
-	if ( bNewWordWrap ) pData->fScrollX = 0.0f;
+	if ( bNewWordWrap ) {
+		pData->fScrollX = 0.0f;
+		pData->tPendingScroll.fX = 0.0f;
+	}
 	__xuiTextEditMarkLinesDirty(pData);
 	return __xuiTextEditInvalidateText(pWidget);
 }
@@ -5337,16 +5362,13 @@ static int __xuiTextEditFindResolve(xui_text_edit_data_t* pData, const xui_find_
 	iFlags = (pOptions != NULL) ? pOptions->iFlags : pData->iFindFlags;
 	if ( bBackward ) iFlags |= XUI_FIND_BACKWARD;
 	else iFlags &= ~XUI_FIND_BACKWARD;
-	iRet = __xuiTextEditFindSelectionSnapshot(pData, iFlags, &iStart, &iEnd);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( pOptions != NULL && (iFlags & XUI_FIND_SELECTION) == 0 && pOptions->iRangeEnd > pOptions->iRangeStart ) {
+	if ( pOptions != NULL && (pOptions->iRangeEnd > pOptions->iRangeStart ||
+	     (pOptions->iRangeEnd < 0 && pOptions->iRangeStart > 0)) ) {
 		iStart = __xuiTextEditUtf8Clamp(pData->sText, iLen, pOptions->iRangeStart);
-		iEnd = __xuiTextEditUtf8Clamp(pData->sText, iLen, pOptions->iRangeEnd);
-		if ( iEnd < iStart ) {
-			int iSwap = iStart;
-			iStart = iEnd;
-			iEnd = iSwap;
-		}
+		iEnd = pOptions->iRangeEnd < 0 ? iLen : __xuiTextEditUtf8Clamp(pData->sText, iLen, pOptions->iRangeEnd);
+	} else {
+		iRet = __xuiTextEditFindSelectionSnapshot(pData, iFlags, &iStart, &iEnd);
+		if ( iRet != XUI_OK ) return iRet;
 	}
 	__xuiTextEditSelectionRange(pData, &iSelStart, &iSelEnd);
 	if ( bBackward ) {
@@ -5491,6 +5513,10 @@ static int __xuiTextEditFindMove(xui_widget pWidget, const xui_find_options_t* p
 			iFlags | XUI_FIND_WRAP, &tResult, NULL, 0);
 	}
 	if ( iRet != XUI_OK ) {
+		if ( iRet == XUI_ERROR_UNSUPPORTED || iRet == XUI_ERROR_NOT_FOUND ) {
+			int iStore = __xuiTextEditStoreFindState(pData, sPattern, sReplacement, iFlags, iRangeStart, iRangeEnd);
+			if ( iStore != XUI_OK ) return iStore;
+		}
 		__xuiTextEditClearFindResults(pData);
 		(void)__xuiTextEditInvalidatePaint(pWidget);
 		return iRet;
@@ -5520,8 +5546,9 @@ static int xuiTextEditSetSelectionImpl(xui_widget pWidget, int iStart, int iEnd)
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiTextEditSyncCursor(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
+	pData->bScrollPending = 0;
 	if ( pData->iSelectStart != iOldStart || pData->iSelectEnd != iOldEnd ) {
-		__xuiTextEditResetFindRange(pData);
+		__xuiTextEditSelectionChangedFindRange(pData);
 		(void)xuiInternalEditEmit(pWidget, XUI_EDIT_EVENT_SELECTION_CHANGED,
 			pData->sText, pData->iSelectStart, pData->iSelectEnd, 0, 0, 1);
 	}
@@ -5670,7 +5697,7 @@ static void __xuiTextEditFindWindowRefresh(xui_widget pTextEdit)
 	char sStatus[64];
 
 	pData = __xuiTextEditGetData(pTextEdit);
-	if ( pData == NULL ) return;
+	if ( pData == NULL || pData->bFindWindowSyncing ) return;
 	__xuiTextEditFindWindowOptions(pData, &tOptions);
 	if ( tOptions.sPattern == NULL || tOptions.sPattern[0] == '\0' ) {
 		__xuiTextEditClearFindResults(pData);
@@ -5710,10 +5737,10 @@ static void __xuiTextEditFindCheckChange(xui_widget pWidget, int bChecked, void*
 	int iStart;
 	int iEnd;
 
-	(void)pWidget;
 	(void)bChecked;
 	pData = __xuiTextEditGetData((xui_widget)pUser);
-	if ( pData != NULL ) {
+	if ( pData == NULL || pData->bFindWindowSyncing ) return;
+	if ( pWidget == pData->pSelectionCheck ) {
 		pData->iFindRangeStart = 0;
 		pData->iFindRangeEnd = 0;
 		if ( pData->pSelectionCheck != NULL && xuiCheckBoxGetChecked(pData->pSelectionCheck) ) {
@@ -6077,6 +6104,7 @@ rollback: {
 static int __xuiTextEditOpenFindWindow(xui_widget pWidget, int bReplace)
 {
 	xui_text_edit_data_t* pData;
+	const char* sQuery = NULL;
 	xui_rect_t tOwner;
 	xui_rect_t tWindow;
 	int iStart;
@@ -6100,8 +6128,6 @@ static int __xuiTextEditOpenFindWindow(xui_widget pWidget, int bReplace)
 		__xuiTextEditFindWindowApplyLanguage(pWidget, pData);
 	}
 	__xuiTextEditSelectionRange(pData, &iStart, &iEnd);
-	pData->iFindRangeStart = 0;
-	pData->iFindRangeEnd = 0;
 	if ( iEnd > iStart ) {
 		pData->iFindRangeStart = iStart;
 		pData->iFindRangeEnd = iEnd;
@@ -6111,17 +6137,28 @@ static int __xuiTextEditOpenFindWindow(xui_widget pWidget, int bReplace)
 			if ( iRet != XUI_OK ) return iRet;
 			memcpy(pData->sScratch, pData->sText + iStart, (size_t)iLen);
 			pData->sScratch[iLen] = '\0';
-			(void)xuiInputSetText(pData->pFindInput, pData->sScratch);
+			sQuery = pData->sScratch;
 		}
-	} else if ( pData->sFindPattern != NULL && pData->sFindPattern[0] != '\0' ) {
-		(void)xuiInputSetText(pData->pFindInput, pData->sFindPattern);
+	} else {
+		if ( (pData->iFindFlags & XUI_FIND_SELECTION) == 0 ) {
+			pData->iFindRangeStart = 0;
+			pData->iFindRangeEnd = 0;
+		}
+		if ( pData->sFindPattern != NULL && pData->sFindPattern[0] != '\0' ) {
+			sQuery = pData->sFindPattern;
+		}
 	}
+	/* Field setters can refresh the search before the scoped checkbox is set. */
+	pData->bFindWindowSyncing = 1;
+	if ( sQuery != NULL ) (void)xuiInputSetText(pData->pFindInput, sQuery);
 	if ( pData->sFindReplacement != NULL ) {
 		(void)xuiInputSetText(pData->pReplaceInput, pData->sFindReplacement);
 	}
 	if ( pData->pSelectionCheck != NULL ) {
-		(void)xuiCheckBoxSetChecked(pData->pSelectionCheck, (iEnd > iStart && (pData->iFindFlags & XUI_FIND_SELECTION) != 0));
+		(void)xuiCheckBoxSetChecked(pData->pSelectionCheck,
+			(pData->iFindRangeEnd > pData->iFindRangeStart && (pData->iFindFlags & XUI_FIND_SELECTION) != 0));
 	}
+	pData->bFindWindowSyncing = 0;
 	if ( !xuiWindowIsOpen(pData->pFindWindow) ) {
 		tOwner = xuiWidgetGetWorldRect(pWidget);
 		tWindow = xuiWidgetGetRect(pData->pFindWindow);
@@ -6535,6 +6572,7 @@ XUI_API xui_widget xuiTextEditGetVScrollBarWidget(xui_widget widget)
 static int xuiTextEditSetScrollImpl(xui_widget pWidget, float fScrollX, float fScrollY)
 {
 	xui_text_edit_data_t* pData = __xuiTextEditGetData(pWidget);
+	xui_rect_t tContent;
 	float fOldScrollX;
 	float fOldScrollY;
 	int iRet;
@@ -6556,6 +6594,11 @@ static int xuiTextEditSetScrollImpl(xui_widget pWidget, float fScrollX, float fS
 	}
 	iRet = __xuiTextEditUpdateCursorRect(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
+	tContent = xuiWidgetGetContentRect(pWidget);
+	/* A hidden editor may still report the viewport from its previous layout. */
+	pData->bScrollPending = tContent.fW <= 0 || tContent.fH <= 0 || !xuiWidgetGetEffectiveVisible(pWidget);
+	if ( pData->bScrollPending )
+		pData->tPendingScroll = (xui_vec2_t){pData->bWordWrap ? 0.0f : fScrollX, fScrollY};
 	return __xuiTextEditInvalidatePaint(pWidget);
 }
 XUI_API int xuiTextEditSetScroll(xui_widget pWidget,float fScrollX,float fScrollY)

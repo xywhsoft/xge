@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_PROPERTY_GRID
 #include "xui_internal.h"
+#include "xui_numeric_input_internal.h"
 #include "xui_table_view_paint.h"
 #if defined(_WIN32)
 #include "xui_native_accessibility_internal.h"
@@ -1560,16 +1561,13 @@ static int __xuiPropertyGridNormalizeAccessibleValue(const xui_property_grid_pro
 {
 	const xui_table_grid_editor_config_t* pConfig = &pProp->tEditorConfig;
 	size_t iLength = strlen(sText);
-	float fMin = -1000000000.0f, fMax = 1000000000.0f;
+	double fMin, fMax;
 	int iValue;
 	float fValue;
 
 	if ( iLength >= XUI_PROPERTY_GRID_VALUE_CAPACITY || !xrtUtf8Valid(xuiXrtText(sText, iLength), NULL) )
 		return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pProp->bHasEditorConfig && pConfig->fMin != pConfig->fMax ) {
-		fMin = pConfig->fMin;
-		fMax = pConfig->fMax;
-	}
+	xuiInternalGridNumericRange(pProp->bHasEditorConfig ? pConfig : NULL, pProp->iType, &fMin, &fMax);
 	switch ( pProp->iType ) {
 	case XUI_TABLE_CELL_TYPE_TEXT:
 		if ( strpbrk(sText, "\r\n") != NULL ) return XUI_ERROR_INVALID_ARGUMENT;

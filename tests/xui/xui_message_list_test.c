@@ -181,8 +181,77 @@ cleanup:
 	return !iFailed;
 }
 
-int main(void)
+static int __xuiMessageCheckHiddenScroll(void)
 {
+	static const xui_message_node_t arrRows[] = {
+		{.iSize=sizeof(xui_message_node_t), .iType=XUI_MESSAGE_NODE_OTHER,
+		 .sId="one", .sSender="Dev", .sText="This bubble wraps when the conversation becomes narrow."},
+		{.iSize=sizeof(xui_message_node_t), .iType=XUI_MESSAGE_NODE_SELF,
+		 .sId="two", .sSender="Dev", .sText="A second bubble with a long line for the narrow viewport."},
+		{.iSize=sizeof(xui_message_node_t), .iType=XUI_MESSAGE_NODE_OTHER,
+		 .sId="three", .sSender="Dev", .sText="Third message"},
+		{.iSize=sizeof(xui_message_node_t), .iType=XUI_MESSAGE_NODE_SELF,
+		 .sId="four", .sSender="Dev", .sText="Fourth message"},
+		{.iSize=sizeof(xui_message_node_t), .iType=XUI_MESSAGE_NODE_OTHER,
+		 .sId="five", .sSender="Dev", .sText="Fifth message"}
+	};
+	xui_test_proxy_state_t tState;
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL, pHost = NULL, pMessages = NULL;
+	xui_font pFont = NULL;
+	int iFailed = 0;
+	const xui_message_list_desc_t tDesc = {.iSize=sizeof(tDesc)};
+	xuiTestProxyInit(&tState);
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
+		tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, "messages.ttf", 14.0f, 0) == XUI_OK &&
+		xuiSetDefaultFont(pContext, pFont) == XUI_OK && xuiInputViewport(pContext, 920, 700) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pHost) == XUI_OK && xuiWidgetAddChild(pRoot, pHost) == XUI_OK &&
+		xuiWidgetSetRect(pHost, (xui_rect_t){0, 0, 910, 690}) == XUI_OK &&
+		xuiMessageListCreate(pContext, &pMessages, &tDesc) == XUI_OK &&
+		xuiWidgetAddChild(pHost, pMessages) == XUI_OK &&
+		xuiWidgetSetSizeMode(pMessages, XUI_SIZE_FIXED, XUI_SIZE_FIXED) == XUI_OK &&
+		xuiWidgetSetRect(pMessages, (xui_rect_t){0, 0, 850, 600}) == XUI_OK &&
+		xuiWidgetSetPreferredSize(pMessages, (xui_vec2_t){850, 600}) == XUI_OK &&
+		xuiMessageListSetNodes(pMessages, arrRows, (int)(sizeof(arrRows)/sizeof(arrRows[0]))) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK, "hidden message list fixture");
+	XUI_TEST_CHECK(xuiWidgetSetVisible(pHost, 0) == XUI_OK &&
+		xuiMessageListSetAutoScroll(pMessages, 1) == XUI_OK &&
+		xuiMessageListSetScroll(pMessages, 74.0f) == XUI_OK &&
+		xuiMessageListSetScroll(pMessages, NAN) == XUI_ERROR_INVALID_ARGUMENT &&
+		xuiWidgetSetPreferredSize(pMessages, (xui_vec2_t){230, 104}) == XUI_OK &&
+		xuiWidgetSetRect(pMessages, (xui_rect_t){0, 0, 230, 104}) == XUI_OK &&
+		xuiWidgetSetVisible(pHost, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiMessageListGetNodeRect(pMessages, 0).fH > 0, "resize and reflow hidden messages");
+	printf("MessageList first reveal: %dx%d offset %.0f, auto-scroll %d\n",
+		xuiWidgetGetRect(pMessages).fW, xuiWidgetGetRect(pMessages).fH,
+		xuiMessageListGetScroll(pMessages), xuiMessageListGetAutoScroll(pMessages));
+	XUI_TEST_CHECK(xuiWidgetGetRect(pMessages).fW == 230 && xuiWidgetGetRect(pMessages).fH == 104 &&
+		xuiMessageListGetScroll(pMessages) == 74.0f && xuiMessageListGetAutoScroll(pMessages) == 1,
+		"revealing a message list restores the requested offset before auto-follow");
+	XUI_TEST_CHECK(xuiMessageListScrollToEnd(pMessages) == XUI_OK &&
+		xuiMessageListGetScroll(pMessages) > 74.0f, "scroll to end remains available");
+	XUI_TEST_CHECK(xuiWidgetSetPreferredSize(pMessages, (xui_vec2_t){850, 600}) == XUI_OK &&
+		xuiWidgetSetRect(pMessages, (xui_rect_t){0, 0, 850, 600}) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiWidgetSetVisible(pHost, 0) == XUI_OK &&
+		xuiMessageListSetScroll(pMessages, 62.0f) == XUI_OK &&
+		xuiMessageListSetScroll(pMessages, 0.0f) == XUI_OK &&
+		xuiWidgetSetPreferredSize(pMessages, (xui_vec2_t){230, 104}) == XUI_OK &&
+		xuiWidgetSetRect(pMessages, (xui_rect_t){0, 0, 230, 104}) == XUI_OK &&
+		xuiWidgetSetVisible(pHost, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiMessageListGetNodeRect(pMessages, 0).fH > 0 &&
+		xuiMessageListGetScroll(pMessages) == 0.0f, "explicit zero overrides auto-follow at first reveal");
+cleanup:
+	if ( pContext ) xuiDestroy(pContext);
+	if ( pFont ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	return iFailed;
+}
+
+int main(int argc, char** argv)
+{
+	if ( argc == 2 && !strcmp(argv[1], "--hidden-scroll") ) return __xuiMessageCheckHiddenScroll();
+	if ( argc != 1 ) return 2;
+	if ( __xuiMessageCheckHiddenScroll() ) return 1;
 	xui_message_node_t arrNodes[5];
 	xui_test_proxy_state_t tState;
 	xui_context pContext;

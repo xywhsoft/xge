@@ -2,6 +2,7 @@
 #if XGE_ENABLE_XUI
 #include "xui_internal.h"
 #include "xui_proxy_resource.h"
+#include "xui_xge_features.h"
 #include "xui_native_accessibility_internal.h"
 #include "xge.h"
 #include "xge_ime_owner_internal.h"
@@ -782,7 +783,6 @@ static int __xuiProxyXgeGetCaps(xui_proxy pProxy, xui_proxy_caps_t* pCaps)
 	if ( (pProxy == NULL) || (pCaps == NULL) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
-	(void)pProxy;
 	memset(pCaps, 0, sizeof(*pCaps));
 	pCaps->iSize = (uint32_t)sizeof(*pCaps);
 	pCaps->iCaps = XUI_PROXY_CAP_SURFACE_TARGET |
@@ -797,10 +797,11 @@ static int __xuiProxyXgeGetCaps(xui_proxy pProxy, xui_proxy_caps_t* pCaps)
 	               XUI_PROXY_CAP_PATH_STROKE |
 	               XUI_PROXY_CAP_PATH_DASH |
 	               XUI_PROXY_CAP_PATH_AA |
-	               XUI_PROXY_CAP_SVG_SURFACE |
 	               XUI_PROXY_CAP_FONT_TTF |
 	               XUI_PROXY_CAP_FONT_XRF |
 	               XUI_PROXY_CAP_TEXT | XUI_PROXY_CAP_TEXT_RANGE;
+    if(pProxy->surfaceLoadSvgFile && pProxy->surfaceLoadSvgMemory)
+        pCaps->iCaps |= XUI_PROXY_CAP_SVG_SURFACE;
 #if XGE_ENABLE_HARFBUZZ
 	pCaps->iCaps |= XUI_PROXY_CAP_TEXT_CONTEXT | XUI_PROXY_CAP_TEXT_SCRIPT |
 		XUI_PROXY_CAP_TEXT_LANGUAGE | XUI_PROXY_CAP_TEXT_RTL;
@@ -1707,7 +1708,7 @@ static void __xuiProxyXgeFontDestroy(xui_proxy pProxy, xui_font pFont)
 	if(!pFont->iPaintRefs)__xuiProxyXgeFontRelease(pFont);
 }
 
-static int __xuiProxyXgeZstdDecompress(xui_proxy pProxy, void* pOutput, int iOutputCapacity, const void* pInput, int iInputSize, int* pOutputSize)
+int xuiInternalXgeZstdDecompress(xui_proxy pProxy, void* pOutput, int iOutputCapacity, const void* pInput, int iInputSize, int* pOutputSize)
 {
 	(void)pProxy;
 	return xgeZstdDecompress(pOutput, iOutputCapacity, pInput, iInputSize, pOutputSize);
@@ -3530,7 +3531,7 @@ XUI_API int xuiProxyXgePumpInput(xui_context pContext)
 		(xui_rect_t){0.0f, 0.0f, (float)iFramebufferWidth, (float)iFramebufferHeight});
 }
 
-XUI_API xui_proxy_t xuiProxyXge(void)
+static xui_proxy_t __xuiProxyXgeCore(void)
 {
 	xui_proxy_t tProxy;
 
@@ -3548,15 +3549,8 @@ XUI_API xui_proxy_t xuiProxyXge(void)
 	tProxy.imeSetCandidateRect = __xuiProxyXgeImeSetCandidateRect;
 	tProxy.surfaceCreate = __xuiProxyXgeSurfaceCreate;
 	tProxy.surfaceCreateRGBA = __xuiProxyXgeSurfaceCreateRGBA;
-	tProxy.zstdDecompress = __xuiProxyXgeZstdDecompress;
 	tProxy.surfaceLoadFile = __xuiProxyXgeSurfaceLoadFile;
 	tProxy.surfaceLoadMemory = __xuiProxyXgeSurfaceLoadMemory;
-#if XGE_ENABLE_SVG
-	tProxy.surfaceLoadSvgFile = __xuiProxyXgeSurfaceLoadSvgFile;
-#endif
-#if XGE_ENABLE_SVG
-	tProxy.surfaceLoadSvgMemory = __xuiProxyXgeSurfaceLoadSvgMemory;
-#endif
 	tProxy.surfaceUpdateRGBA = __xuiProxyXgeSurfaceUpdateRGBA;
 	tProxy.surfaceReadRGBA = __xuiProxyXgeSurfaceReadRGBA;
 	tProxy.surfaceGetDesc = __xuiProxyXgeSurfaceGetDesc;
@@ -3620,19 +3614,106 @@ XUI_API xui_proxy_t xuiProxyXge(void)
 	return tProxy;
 }
 
+XUI_API xui_proxy_t xuiProxyXge(void)
+{
+#if defined(XGE_STATIC_BUILD) && XGE_ENABLE_EMOJI
+    xgeInternalEnableImplicitBuiltinEmoji();
+#endif
+    xui_proxy_t proxy=__xuiProxyXgeCore();
+    proxy.zstdDecompress=xuiInternalXgeZstdDecompress;
+#if XGE_ENABLE_SVG
+    /* Keep these addresses out of the common table's constant pool. */
+    volatile xui_proxy_t* optional=&proxy;
+    optional->surfaceLoadSvgFile=__xuiProxyXgeSurfaceLoadSvgFile;
+    optional->surfaceLoadSvgMemory=__xuiProxyXgeSurfaceLoadSvgMemory;
+#endif
+    return proxy;
+}
+
 static int __xuiProxyXgeStorageReleased(void)
 {return xgeInternalGraphicsOwnerRelease()==XGE_OK ? XUI_OK:XUI_ERROR_INVALID_STATE;}
-int xuiProxyXgeCreate(xui_proxy* output)
+
+static int __xuiProxyXgeCreateOwned(const xui_proxy_t* source,xui_proxy* output)
 {
-	if(!output)return XUI_ERROR_INVALID_ARGUMENT;
-	*output=NULL;
-	int admission=xgeInternalGraphicsOwnerAcquire();
-	if(admission!=XGE_OK)return admission==XGE_ERROR_OUT_OF_MEMORY ? XUI_ERROR_OUT_OF_MEMORY:
+    int admission=xgeInternalGraphicsOwnerAcquire();
+    if(admission!=XGE_OK)return admission==XGE_ERROR_OUT_OF_MEMORY ? XUI_ERROR_OUT_OF_MEMORY:
         admission==XGE_ERROR_INVALID_STATE ? XUI_ERROR_INVALID_STATE:XUI_ERROR_BUSY;
-	xui_proxy_t source=xuiProxyXge();
-	int result=xuiInternalProxyCreateOwnedStorage(&source,NULL,true,0,__xuiProxyXgeStorageReleased,output);
+    int result=xuiInternalProxyCreateOwnedStorage(source,NULL,true,0,__xuiProxyXgeStorageReleased,output);
     if(result!=XUI_OK)(void)xgeInternalGraphicsOwnerRelease();
     return result;
+}
+
+int xuiProxyXgeCreate(xui_proxy* output)
+{
+    if(!output)return XUI_ERROR_INVALID_ARGUMENT;
+    *output=NULL;
+    xui_proxy_t source=xuiProxyXge();
+    return __xuiProxyXgeCreateOwned(&source,output);
+}
+
+int xuiCreateXge(xui_context* output)
+{
+    if(!output)return XUI_ERROR_INVALID_ARGUMENT;
+    *output=NULL;
+#if defined(XGE_STATIC_BUILD)
+    xui_proxy_t source=__xuiProxyXgeCore();
+#else
+    xui_proxy_t source=xuiProxyXge();
+#endif
+    xui_proxy proxy=NULL;
+    int result=__xuiProxyXgeCreateOwned(&source,&proxy);
+    if(result!=XUI_OK)return result;
+    result=xuiInternalCreateXgeContext(proxy,output);
+    (void)xuiProxyReleaseChecked(proxy);
+    return result;
+}
+
+static xui_proxy __xuiContextXgeProxy(xui_context context)
+{
+    xui_proxy proxy=xuiGetProxyOwned(context);
+    return proxy && context->bXgeDefault && xuiInternalProxyCreator(proxy) ? proxy:NULL;
+}
+
+int xuiContextXgeLoadFont(xui_context context,xui_font* output,const char* path,float size,uint32_t flags)
+{
+    if(!output)return XUI_ERROR_INVALID_ARGUMENT;
+    *output=NULL;
+    return __xuiProxyXgeFontLoadFile(__xuiContextXgeProxy(context),output,path,size,flags);
+}
+
+int xuiContextXgeCreateSurfaceRGBA(xui_context context,xui_surface* output,int width,int height,
+    const void* pixels,int stride,uint32_t flags)
+{
+    if(!output)return XUI_ERROR_INVALID_ARGUMENT;
+    *output=NULL;
+    return __xuiProxyXgeSurfaceCreateRGBA(__xuiContextXgeProxy(context),output,width,height,pixels,stride,flags);
+}
+
+int xuiContextXgeClearSurface(xui_context context,xui_surface target,uint32_t color)
+{
+    xui_proxy proxy=__xuiContextXgeProxy(context);
+    if(!proxy || (target && xuiSurfaceGetProxy(target)!=proxy))return XUI_ERROR_INVALID_ARGUMENT;
+    return __xuiProxyXgeSurfaceClear(proxy,target,color);
+}
+
+int xuiContextXgeDrawSurface(xui_context context,xui_surface surface,xui_rect_t source,
+    xui_rect_t destination,uint32_t color,uint32_t flags)
+{
+    xui_proxy proxy=__xuiContextXgeProxy(context);
+    if(!proxy || xuiSurfaceGetProxy(surface)!=proxy)return XUI_ERROR_INVALID_ARGUMENT;
+    return __xuiProxyXgeSurfaceDraw(proxy,surface,source,destination,color,flags);
+}
+
+int xuiInternalXgeLoadSvgIcon(xui_proxy proxy,xui_surface* output,const char* path,
+    const void* memory,int size,int width,int height)
+{
+#if XGE_ENABLE_SVG
+    if(path)return __xuiProxyXgeSurfaceLoadSvgFile(proxy,output,path,width,height,0);
+    return __xuiProxyXgeSurfaceLoadSvgMemory(proxy,output,memory,size,width,height,0);
+#else
+    (void)proxy;(void)output;(void)path;(void)memory;(void)size;(void)width;(void)height;
+    return XUI_ERROR_UNSUPPORTED;
+#endif
 }
 
 #endif

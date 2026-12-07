@@ -397,6 +397,25 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(xuiCodeDocumentGetText(pDocument), "undoable") == 0,
 		"redo does not require selection");
 
+	iRet = xuiCodeDocumentSetText(pDocument, "head tail");
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiCodeDocumentInsert(pDocument, 5, "\xe4\xb8\xad") == XUI_OK &&
+		xuiCodeDocumentUndo(pDocument) == XUI_OK, "prepare Unicode insertion redo");
+	iRet = xuiCodeSelectionGotoOffset(pSelection, pDocument, 5, 0);
+	XUI_TEST_CHECK(iRet == XUI_OK, "place cursor before redoing insertion");
+	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_REDO, &iHandled);
+	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(xuiCodeDocumentGetText(pDocument), "head \xe4\xb8\xadtail") == 0 &&
+		xuiCodeSelectionGetState(pSelection, &tState) == XUI_OK && tState.iAnchorOffset == 8 && tState.iCaretOffset == 8,
+		"redo positions the caret after the restored UTF-8 text");
+
+	iRet = xuiCodeDocumentBeginEdit(pDocument);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiCodeDocumentReplace(pDocument, 8, 12, "TAIL") == XUI_OK &&
+		xuiCodeDocumentDelete(pDocument, 0, 4) == XUI_OK && xuiCodeDocumentEndEdit(pDocument) == XUI_OK &&
+		xuiCodeDocumentUndo(pDocument) == XUI_OK, "prepare grouped redo ending in deletion");
+	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_REDO, &iHandled);
+	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(xuiCodeDocumentGetText(pDocument), " \xe4\xb8\xadTAIL") == 0 &&
+		xuiCodeSelectionGetState(pSelection, &tState) == XUI_OK && tState.iAnchorOffset == 0 && tState.iCaretOffset == 0,
+		"group redo positions the caret at the final replayed deletion");
+
 cleanup:
 	xuiCodeProviderSetDestroy(pProviders);
 	xuiCodeFoldStateDestroy(pFoldState);

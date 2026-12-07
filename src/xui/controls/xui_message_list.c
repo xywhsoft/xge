@@ -149,6 +149,8 @@ typedef struct xui_message_list_data_t {
 	xui_message_list_node_renderer_proc onRenderNode;
 	void* pRenderNodeUser;
 	float fScrollY;
+	float fPendingScrollY;
+	int bScrollPending;
 	float fContentHeight;
 	int iHover;
 	int iSelected;
@@ -1173,6 +1175,7 @@ static void __xuiMessageClearData(xui_message_list_data_t* pData)
 	pData->iTableSelectionNode = -1;
 	pData->bTableSelecting = 0;
 	pData->fScrollY = 0.0f;
+	pData->bScrollPending = 0;
 	pData->fContentHeight = 0.0f;
 	pData->bLayoutValid = 0;
 	pData->iLayoutDirtyFrom = 0;
@@ -5095,6 +5098,15 @@ static bool __xuiMessageTraceOwnership(xui_widget widget,const void* raw,xrtowne
     }
     return true;
 }
+static int __xuiMessageLayoutComplete(xui_widget pWidget, xui_rect_t tContent, void* pUser)
+{
+	xui_message_list_data_t* pData = __xuiMessageListGetData(pWidget);
+	(void)pUser;
+	if ( pData == NULL || !pData->bScrollPending || tContent.fW <= 0 || tContent.fH <= 0 ||
+	     !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_OK;
+	return xuiMessageListSetScroll(pWidget, pData->fPendingScrollY);
+}
+
 XUI_API xui_widget_type xuiMessageListGetType(xui_context pContext)
 {
 	xui_widget_type_desc_t tDesc;
@@ -5113,6 +5125,7 @@ XUI_API xui_widget_type xuiMessageListGetType(xui_context pContext)
 	tDesc.onDestroy = __xuiMessageDestroy;
 	tDesc.onUpdate = __xuiMessageUpdate;
 	tDesc.onContentMeasure = __xuiMessageContentMeasure;
+	tDesc.onLayoutComplete = __xuiMessageLayoutComplete;
 	tDesc.onCacheRender = __xuiMessageCacheRender;
 	tDesc.onQueryCursor = __xuiMessageQueryCursor;
 	__xuiMessageDefaultLayout(&tDesc.tLayout);
@@ -5948,6 +5961,9 @@ XUI_API int xuiMessageListSetScroll(xui_widget pWidget, float fOffsetY)
 	iRet = __xuiMessageLayoutNodes(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	tContent = xuiWidgetGetContentRect(pWidget);
+	/* A hidden conversation may still have the layout from its old width. */
+	pData->bScrollPending = tContent.fW <= 0 || tContent.fH <= 0 || !xuiWidgetGetEffectiveVisible(pWidget);
+	if ( pData->bScrollPending ) pData->fPendingScrollY = __xuiMessageMax(0.0f, fOffsetY);
 	fOffsetY = __xuiMessageClamp(fOffsetY, 0.0f,
 		__xuiMessageMax(0.0f, pData->fContentHeight - tContent.fH));
 	if ( pData->fScrollY == fOffsetY ) return XUI_OK;
@@ -6009,6 +6025,7 @@ XUI_API int xuiMessageListScrollToEnd(xui_widget pWidget)
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	pData->fScrollY = __xuiMessageMax(0.0f, pData->fContentHeight - tContent.fH);
+	pData->bScrollPending = 0;
 	if ( pData->fScrollY == fOldScroll ) return XUI_OK;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -6544,6 +6561,7 @@ static int xuiMessageListImportTextImpl(xui_widget pWidget, const char* sText)
 	pData->iTableSelectionNode = -1;
 	pData->bTableSelecting = 0;
 	pData->fScrollY = 0.0f;
+	pData->bScrollPending = 0;
 	pData->fContentHeight = 0.0f;
 	pData->bLayoutValid = 0;
 	pData->iLayoutDirtyFrom = 0;

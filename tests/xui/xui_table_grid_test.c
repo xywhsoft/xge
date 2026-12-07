@@ -36,11 +36,24 @@ typedef struct table_grid_test_data_t {
 	int iReenterResult;
 	int bFloatCell;
 	int bInvalidConfig;
+	int bDateRanges;
 	int bReenterConfig;
 	int iConfigReenterCount;
 	int iConfigReenterResult;
 	char sLastValue[96];
 } table_grid_test_data_t;
+
+static const struct {
+	int iMode;
+	const char* sFormat;
+	const char* sSeparator;
+	const char* sText;
+} g_arrDateRanges[] = {
+	{XUI_DATE_PICKER_MODE_DATE_RANGE, "yyyy-mm-dd", "-", "2025-06-01-2025-06-03"},
+	{XUI_DATE_PICKER_MODE_DATETIME_RANGE, "yyyy/mm/dd hh:nn:ss", " 至 ", "2025/06/01 16:02:30 至 2025/07/03 10:45:37"},
+	{XUI_DATE_PICKER_MODE_TIME_RANGE, "hh:nn:ss", "", "08:15:3010:45:37"},
+	{XUI_DATE_PICKER_MODE_DATE_RANGE, "yyyy-mm-dd", " - ", ""},
+};
 
 typedef struct table_grid_adapter_test_data_t {
 	int iCount;
@@ -48,9 +61,13 @@ typedef struct table_grid_adapter_test_data_t {
 } table_grid_adapter_test_data_t;
 
 typedef struct table_grid_lifecycle_test_data_t {
-	char sText[64];
+	char sText[4097];
 	int iType;
 	int iCallbackCount;
+	const char* arrChoices[2];
+	const char* sExpected;
+	int bReject;
+	int iExactValidations;
 } table_grid_lifecycle_test_data_t;
 
 static int __xuiTableGridTestContext(xui_widget pWidget, int iPart, int iRow, int iColumn,
@@ -201,7 +218,6 @@ static int __xuiTableGridTestEditorConfig(xui_widget pWidget, int iRow, int iCol
 	table_grid_test_data_t* pData;
 
 	(void)pWidget;
-	(void)iRow;
 	pData = (table_grid_test_data_t*)pUser;
 	if ( pData != NULL ) {
 		pData->iConfigCount++;
@@ -217,6 +233,17 @@ static int __xuiTableGridTestEditorConfig(xui_widget pWidget, int iRow, int iCol
 	if ( pData != NULL && pData->bInvalidConfig ) {
 		pConfig->fMin = 10.0f;
 		pConfig->fMax = 1.0f;
+		return 1;
+	}
+	if ( pData != NULL && pData->bDateRanges && iColumn == 5 && iRow >= 0 &&
+	     (size_t)iRow < sizeof(g_arrDateRanges) / sizeof(g_arrDateRanges[0]) ) {
+		pConfig->bDateModeSet = 1;
+		pConfig->iDateMode = g_arrDateRanges[iRow].iMode;
+		pConfig->sDateFormat = g_arrDateRanges[iRow].sFormat;
+		pConfig->sRangeSeparator = g_arrDateRanges[iRow].sSeparator;
+		pConfig->bNullable = 1;
+		pConfig->bDateHasMin = 1;
+		pConfig->tDateMin = 0;
 		return 1;
 	}
 	if ( (iColumn == 3) && (iType == XUI_TABLE_CELL_TYPE_ENUM) ) {
@@ -306,6 +333,71 @@ static int __xuiTableGridDestroyEditor(xui_widget pWidget, int iRow, int iColumn
 	(void)tWorldRect;
 	if ( pData != NULL ) pData->iCallbackCount++;
 	xuiWidgetDestroy(pWidget);
+	return 1;
+}
+
+static void __xuiTableGridRecordLifecycleValue(xui_widget pWidget, int iRow, int iColumn,
+	const char* sText, int iType, void* pUser)
+{
+	table_grid_lifecycle_test_data_t* data = pUser;
+	(void)pWidget;
+	(void)iRow;
+	(void)iColumn;
+	(void)iType;
+	snprintf(data->sText, sizeof(data->sText), "%s", sText);
+	data->iCallbackCount++;
+}
+
+static int __xuiTableGridLongEnumConfig(xui_widget pWidget, int iRow, int iColumn,
+	int iType, xui_table_grid_editor_config_t* pConfig, void* pUser)
+{
+	(void)pWidget;
+	(void)iRow;
+	(void)iColumn;
+	(void)iType;
+	table_grid_lifecycle_test_data_t* pData = pUser;
+	pConfig->arrEnumItems = pData->arrChoices;
+	pConfig->iEnumItemCount = 2;
+	return 1;
+}
+
+static int __xuiTableGridValidateLongEnum(xui_widget pWidget, int iRow, int iColumn,
+	const char* sText, int iType, void* pUser)
+{
+	(void)pWidget;
+	table_grid_lifecycle_test_data_t* pData = pUser;
+	if ( iRow != 0 || iColumn != 0 || iType != XUI_TABLE_CELL_TYPE_ENUM || strcmp(sText, pData->sExpected) ) return 0;
+	pData->iExactValidations++;
+	return !pData->bReject;
+}
+
+static int __xuiTableGridSingleRow(xui_widget pWidget, void* pUser)
+{
+	(void)pWidget;
+	(void)pUser;
+	return 1;
+}
+
+static int __xuiTableGridLongEnumCellOwned(xui_widget pWidget, int iRow, int iColumn,
+	xui_table_view_cell_output_t* pCell, void* pUser)
+{
+	(void)pWidget;
+	table_grid_lifecycle_test_data_t* pData = pUser;
+	if ( iRow != 0 || iColumn != 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	pCell->iType = XUI_TABLE_CELL_TYPE_ENUM;
+	return xuiTableViewCellOutputSetText(pCell,(xstrview){pData->sText,strlen(pData->sText)});
+}
+
+static int __xuiTableGridWideIntegerConfig(xui_widget pWidget, int iRow, int iColumn,
+	int iType, xui_table_grid_editor_config_t* pConfig, void* pUser)
+{
+	(void)pWidget;
+	(void)iRow;
+	(void)iColumn;
+	(void)iType;
+	(void)pUser;
+	pConfig->fMin = -2147483648.0f;
+	pConfig->fMax = 2147483648.0f;
 	return 1;
 }
 
@@ -1117,6 +1209,100 @@ int main(void)
 	XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) != 0 && tLifecycle.iCallbackCount == 1 &&
 		xuiTableGridGetTableView(pTempGrid) == NULL, "editor callback may destroy grid");
 	pTempGrid = NULL;
+
+	tData.bDateRanges = 1;
+	for ( size_t k = 0; k < sizeof(g_arrDateRanges) / sizeof(g_arrDateRanges[0]); ++k ) {
+		const char* sExpected = g_arrDateRanges[k].sText;
+		snprintf(tData.arrText[k][5], sizeof(tData.arrText[k][5]), "%s", sExpected);
+		XUI_TEST_CHECK(xuiTableViewEnsureCellVisible(pTable, (int)k, 5) == XUI_OK &&
+			xuiTableGridBeginEdit(pGrid, (int)k, 5) > 0, "date range cell opens");
+		pEditor = __xuiTableGridTestFindChildType(pGrid, xuiDatePickerGetType(pContext));
+		XUI_TEST_CHECK(pEditor != NULL && xuiDatePickerGetMode(pEditor) == g_arrDateRanges[k].iMode &&
+			strcmp(xuiDatePickerGetText(pEditor), sExpected) == 0, "date range cell restores both endpoints or stays empty");
+		int bHasMin, bHasMax;
+		XUI_TEST_CHECK(xuiDatePickerGetLimitRange(pEditor, &bHasMin, NULL, &bHasMax, NULL) == XUI_OK &&
+			bHasMin && !bHasMax, "date range cell keeps its one-sided limit");
+		if ( *sExpected ) {
+			xtime tStart, tEnd;
+			XUI_TEST_CHECK(xuiDatePickerHasRangeValue(pEditor) && xuiDatePickerGetRangeValue(pEditor, &tStart, &tEnd) == XUI_OK &&
+				tStart < tEnd, "date range endpoints are distinct");
+		} else {
+			XUI_TEST_CHECK(!xuiDatePickerHasValue(pEditor), "nullable editor does not reuse the previous range");
+		}
+		XUI_TEST_CHECK(xuiTableGridEndEdit(pGrid, 1) > 0 && strcmp(tData.arrText[k][5], sExpected) == 0,
+			"unchanged range survives commit");
+	}
+	printf("TableGrid date ranges round-trip with custom separators, nullable values and one-sided limits.\n");
+
+	memset(&tLifecycle, 0, sizeof(tLifecycle));
+	snprintf(tLifecycle.sText, sizeof(tLifecycle.sText), "2147483647");
+	tLifecycle.iType = XUI_TABLE_CELL_TYPE_INT;
+	iRet = __xuiTableGridCreateLifecycleGrid(pContext, &pTempGrid, pFont, &tLifecycle,
+		NULL, __xuiTableGridRecordLifecycleValue, NULL);
+	XUI_TEST_CHECK(iRet == XUI_OK && pTempGrid != NULL, "wide integer grid create");
+	xuiWidgetSetRect(pTempGrid, (xui_rect_t){20.0f, 290.0f, 180.0f, 60.0f});
+	XUI_TEST_CHECK(xuiWidgetAddChild(pRoot, pTempGrid) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"wide integer grid attach");
+	XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0 && xuiTableGridEndEdit(pTempGrid, 1) > 0 &&
+		strcmp(tLifecycle.sText, "2147483647") == 0 && xuiTableGridGetCommitCount(pTempGrid) == 0,
+		"signed maximum survives an unchanged native edit");
+	XUI_TEST_CHECK(xuiTableGridSetEditorConfig(pTempGrid, __xuiTableGridWideIntegerConfig, NULL) == XUI_OK &&
+		xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0, "wide integer opens with explicit editor bounds");
+	pEditor = __xuiTableGridTestFindNumericEditor(pContext, pTempGrid);
+	XUI_TEST_CHECK(pEditor != NULL && xuiNumericInputStep(pEditor, -1) == XUI_OK &&
+		xuiTableGridEndEdit(pTempGrid, 1) > 0 && strcmp(tLifecycle.sText, "2147483646") == 0,
+		"native spinner moves one integer near the signed maximum");
+	XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0 && xuiNumericInputSetText(pEditor, "-2147483648") == XUI_OK &&
+		xuiNumericInputStep(pEditor, -1) == XUI_OK && xuiTableGridEndEdit(pTempGrid, 1) > 0 &&
+		strcmp(tLifecycle.sText, "-2147483648") == 0, "signed minimum commits and clamps the next step");
+	xuiWidgetDestroy(pTempGrid);
+	pTempGrid = NULL;
+
+	char sFirst[4097], sSecond[4097];
+	static const char sTail[] = "\r\n长选项 | 尾 \\";
+	size_t iPrefix = sizeof(sFirst) - sizeof(sTail);
+	memset(sFirst, 'x', iPrefix);
+	memcpy(sFirst + iPrefix, sTail, sizeof(sTail));
+	memcpy(sSecond, sFirst, sizeof(sFirst));
+	sSecond[iPrefix - 1] = 'y';
+	for ( int bOwned = 0; bOwned < 2; ++bOwned ) {
+		memset(&tLifecycle, 0, sizeof(tLifecycle));
+		memcpy(tLifecycle.sText, sFirst, sizeof(sFirst));
+		tLifecycle.iType = XUI_TABLE_CELL_TYPE_ENUM;
+		tLifecycle.arrChoices[0] = sFirst;
+		tLifecycle.arrChoices[1] = sSecond;
+		tLifecycle.sExpected = sFirst;
+		XUI_TEST_CHECK(__xuiTableGridCreateLifecycleGrid(pContext, &pTempGrid, pFont, &tLifecycle,
+			__xuiTableGridValidateLongEnum, __xuiTableGridRecordLifecycleValue, NULL) == XUI_OK, "create wide text enum grid");
+		if ( bOwned ) {
+			XUI_TEST_CHECK(xuiTableGridSetAdapterOwned(pTempGrid, __xuiTableGridSingleRow, NULL, NULL,
+				__xuiTableGridLongEnumCellOwned, &tLifecycle, NULL, NULL, NULL, NULL) == XUI_OK, "attach owned enum cell provider");
+		}
+		xuiWidgetSetRect(pTempGrid, (xui_rect_t){20.0f, 290.0f, 180.0f, 78.0f});
+		XUI_TEST_CHECK(xuiWidgetAddChild(pRoot, pTempGrid) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			xuiTableGridSetEditorConfig(pTempGrid, __xuiTableGridLongEnumConfig, &tLifecycle) == XUI_OK,
+			"attach wide text enum grid");
+		XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0, "open editor with full enum label");
+		pEditor = __xuiTableGridTestFindChildType(pTempGrid, xuiComboBoxGetType(pContext));
+		XUI_TEST_CHECK(pEditor && xuiComboBoxGetSelected(pEditor) == 0, "initial enum selection matches the full label");
+		XUI_TEST_CHECK(xuiTableGridEndEdit(pTempGrid, 1) > 0 && tLifecycle.iExactValidations == 1 &&
+			tLifecycle.iCallbackCount == 0 && strcmp(tLifecycle.sText, sFirst) == 0,
+			"unchanged full label validates without a change event");
+		XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0 && xuiComboBoxSetSelected(pEditor, 1) == XUI_OK,
+			"choose the full enum label with the same prefix");
+		tLifecycle.sExpected = sSecond;
+		tLifecycle.bReject = 1;
+		XUI_TEST_CHECK(xuiTableGridEndEdit(pTempGrid, 1) == 0 && tLifecycle.iExactValidations == 2 &&
+			xuiTableGridIsEditing(pTempGrid) && strcmp(tLifecycle.sText, sFirst) == 0,
+			"rejected full label stays editable without changing the value");
+		tLifecycle.bReject = 0;
+		XUI_TEST_CHECK(xuiTableGridEndEdit(pTempGrid, 1) > 0 && tLifecycle.iExactValidations == 3 &&
+			tLifecycle.iCallbackCount == 1 && strcmp(tLifecycle.sText, sSecond) == 0,
+			"validator and change event receive all 4096 bytes on retry");
+		xuiWidgetDestroy(pTempGrid);
+		pTempGrid = NULL;
+	}
+	puts("TableGrid commit by label preserved 4096 bytes for borrowed and owned cells.");
 
 cleanup:
 	if ( pTempGrid != NULL ) {

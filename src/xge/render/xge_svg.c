@@ -17537,7 +17537,17 @@ static void __xgeSvgCacheReset(xge_svg_cache_entry_t** ppHead)
 }
 
 int xgeSvgLoadCached(const char* uri,xge_svg* out)
-{return __xgeSvgCacheLoad(&g_xgeSvgCacheHead,uri,out);}
+{
+    if(!out)return XGE_ERROR_INVALID_ARGUMENT;
+    *out=NULL;
+    int status=xgeInternalGraphicsOwnerAcquire();
+    if(status!=XGE_OK)return status;
+    status=__xgeSvgCacheLoad(&g_xgeSvgCacheHead,uri,out);
+    if(status==XGE_OK)
+        xrtAtomicPtrStore(&g_xgeOptionalVectorCacheCleanup,(void*)xgeSvgCacheClear,XMEMORY_RELEASE);
+    (void)xgeInternalGraphicsOwnerRelease();
+    return status;
+}
 int xgeSvgCacheInvalidate(const char* uri)
 {return __xgeSvgCacheRemove(&g_xgeSvgCacheHead,uri);}
 void xgeSvgCacheClear(void)

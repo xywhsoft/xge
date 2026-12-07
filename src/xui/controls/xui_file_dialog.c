@@ -137,6 +137,7 @@ struct xui_file_dialog_t {
 	int iEntryCount;
 	int iEntryCapacity;
 	int iSelectedEntry;
+	uint64_t iSubmitRevision;
 	int iMode;
 	int iResult;
 	int iModalZ;
@@ -1204,6 +1205,7 @@ static int __xuiFileDialogReplaceEntries(xui_file_dialog pDialog, xui_file_dialo
 	pDialog->iEntryCount = pEntries->iEntryCount;
 	pDialog->iEntryCapacity = pEntries->iEntryCapacity;
 	pDialog->iSelectedEntry = -1;
+	++pDialog->iSubmitRevision;
 	pEntries->arrEntries = NULL;
 	pEntries->iEntryCount = 0;
 	pEntries->iEntryCapacity = 0;
@@ -2056,11 +2058,16 @@ static int __xuiFileDialogFinishWithPath(xui_file_dialog pDialog, const char* sP
 	}
 	sNewPath = xrtStrDup(sPath);
 	if ( sNewPath == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	/* Validation observers can relist the directory; keep our copy of the path. */
+	/* Validation observers can relist or replace the session before we submit. */
+	uint64_t iSubmitRevision = pDialog->iSubmitRevision;
 	iRet = xuiInputSetError(pDialog->pNameInput, 0);
 	if ( iRet != XUI_OK || !__xuiFileDialogValid(pDialog) ) {
 		xrtFree(sNewPath);
 		return iRet != XUI_OK ? iRet : XUI_ERROR_INVALID_STATE;
+	}
+	if ( pDialog->iSubmitRevision != iSubmitRevision ) {
+		xrtFree(sNewPath);
+		return XUI_OK;
 	}
 	sOldPath = pDialog->sResultPath;
 	pDialog->sResultPath = sNewPath;
@@ -3582,6 +3589,7 @@ XUI_API int xuiFileDialogSetOpen(xui_file_dialog pDialog, int bOpen)
 		}
 	}
 	if ( bNewOpen ) {
+		++pDialog->iSubmitRevision;
 		pDialog->iResult = XUI_FILE_DIALOG_RESULT_NONE;
 		if ( pDialog->sResultPath != NULL ) {
 			xrtFree(pDialog->sResultPath);
@@ -3592,6 +3600,7 @@ XUI_API int xuiFileDialogSetOpen(xui_file_dialog pDialog, int bOpen)
 			pDialog->sPendingSavePath = NULL;
 		}
 	} else if ( __xuiFileDialogValid(pDialog) && !pDialog->bOpen ) {
+		++pDialog->iSubmitRevision;
 		xui_context pContext = pDialog->pContext;
 		xui_widget pFocus = __xuiFileDialogTakeReturnFocus(pDialog);
 		/* Do not override focus chosen while the modal was being dismissed. */

@@ -4397,6 +4397,24 @@ XUI_API int xuiTreeViewGetItemAt(xui_widget pWidget, float fX, float fY)
 	return (iVisible >= 0 && iVisible < pData->iVisibleCount) ? iVisible : -1;
 }
 
+XUI_API int xuiTreeViewHitTest(xui_widget pWidget, float fX, float fY, int* pNodeId)
+{
+	xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);
+	if ( pNodeId != NULL ) *pNodeId = -1;
+	if ( (pData == NULL) || !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_TREE_VIEW_HIT_NONE;
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	fX += tWorld.fX;
+	fY += tWorld.fY;
+	int iVisible = __xuiTreeViewHitWorld(pWidget, pData, fX, fY);
+	if ( iVisible < 0 ) return XUI_TREE_VIEW_HIT_NONE;
+	if ( pNodeId != NULL ) *pNodeId = pData->arrNodes[pData->arrVisible[iVisible]].iId;
+	switch ( __xuiTreeViewHitPart(pWidget, pData, iVisible, fX, fY) ) {
+	case XUI_TREE_VIEW_ACTIVE_EXPANDER: return XUI_TREE_VIEW_HIT_EXPANDER;
+	case XUI_TREE_VIEW_ACTIVE_CHECK: return XUI_TREE_VIEW_HIT_CHECKBOX;
+	default: return XUI_TREE_VIEW_HIT_ROW;
+	}
+}
+
 XUI_API int xuiTreeViewGetHoverIndex(xui_widget pWidget)
 {
 	xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);

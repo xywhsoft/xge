@@ -316,6 +316,92 @@ static int __xuiTerminalTestCreateDisposable(xui_context pContext, xui_widget pR
 	return xuiWidgetSetRect(*ppWidget, (xui_rect_t){150.0f, 10.0f, 120.0f, 80.0f});
 }
 
+static int __xuiTerminalTestKeepGridOnBounds(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	(void)pWidget;
+	(void)pUser;
+	return pEvent->iPhase == XUI_EVENT_PHASE_TARGET ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+}
+
+static int __xuiTerminalTestInitialViewport(xui_context pContext, xui_widget pRoot, xui_font pFont)
+{
+	xui_terminal_desc_t tDesc = {
+		.iSize = sizeof(tDesc), .pFont = pFont, .iColumns = 30, .iRows = 10,
+		.iScrollbackLimit = 32, .fCellWidth = 8.0f, .fCellHeight = 18.0f,
+	};
+	xui_terminal_test_state_t tState = {0};
+	xui_widget pTerminal = NULL;
+	xui_scroll_model_t tScroll;
+	int iFailed = 0;
+	XUI_TEST_CHECK(xuiTerminalCreate(pContext, &pTerminal, &tDesc) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pTerminal) == XUI_OK, "startup terminal create");
+	XUI_TEST_CHECK(xuiWidgetSetEventHandler(pTerminal, XUI_EVENT_BOUNDS_CHANGED,
+		__xuiTerminalTestKeepGridOnBounds, NULL) == XUI_OK, "startup terminal keeps explicit grid");
+	XUI_TEST_CHECK(xuiWidgetSetRect(pTerminal, (xui_rect_t){0, 0, 240, 550}) == XUI_OK &&
+		xuiTerminalSetNewlineMode(pTerminal, XUI_TERMINAL_NEWLINE_TEXT) == XUI_OK &&
+		xuiTerminalWriteText(pTerminal, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve") == XUI_OK &&
+		xuiTerminalFlush(pTerminal) == XUI_OK, "startup terminal content");
+	XUI_TEST_CHECK(xuiTerminalSetResizeCallback(pTerminal, __xuiTerminalTestResize, &tState) == XUI_OK,
+		"startup terminal resize callback");
+	int iResizeCount = tState.iResizeCount;
+	XUI_TEST_CHECK(xuiWidgetSetVisible(pTerminal, 0) == XUI_OK &&
+		xuiTerminalSetScrollOffset(pTerminal, 92.0f) == XUI_OK &&
+		xuiWidgetSetRect(pTerminal, (xui_rect_t){0, 0, 240, 104}) == XUI_OK &&
+		xuiWidgetSetVisible(pTerminal, 1) == XUI_OK && xuiTerminalResize(pTerminal, 30, 10) == XUI_OK,
+		"startup terminal reveal at its final size");
+	XUI_TEST_CHECK(xuiTerminalGetScrollSnapshot(pTerminal, &tScroll) == XUI_OK &&
+		tScroll.tViewportRect.fH == 104.0f && tScroll.fScrollY == 92.0f,
+		"hidden terminal restores its requested offset against the final viewport");
+	XUI_TEST_CHECK(tState.iResizeCount == iResizeCount && xuiTerminalGetRows(pTerminal) == 10 &&
+		xuiTerminalGetColumns(pTerminal) == 30, "viewport-only change keeps grid and resize callback stable");
+	XUI_TEST_CHECK(xuiWidgetSetVisible(pTerminal, 0) == XUI_OK &&
+		xuiTerminalSetScrollOffset(pTerminal, 92.0f) == XUI_OK && xuiTerminalSetScrollOffset(pTerminal, 0.0f) == XUI_OK &&
+		xuiWidgetSetVisible(pTerminal, 1) == XUI_OK && xuiTerminalResize(pTerminal, 30, 10) == XUI_OK &&
+		xuiTerminalGetScrollSnapshot(pTerminal, &tScroll) == XUI_OK && tScroll.fScrollY == 0.0f,
+		"explicit startup zero supersedes the pending scroll offset");
+
+	XUI_TEST_CHECK(xuiWidgetSetVisible(pTerminal, 0) == XUI_OK &&
+		xuiTerminalSetScrollPosition(pTerminal, 64.0f, 36.0f) == XUI_OK &&
+		xuiTerminalSetScrollOffset(pTerminal, 18.0f) == XUI_OK &&
+		xuiWidgetSetRect(pTerminal, (xui_rect_t){0, 0, 104, 104}) == XUI_OK &&
+		xuiWidgetSetVisible(pTerminal, 1) == XUI_OK && xuiTerminalResize(pTerminal, 30, 10) == XUI_OK &&
+		xuiTerminalGetScrollSnapshot(pTerminal, &tScroll) == XUI_OK &&
+		tScroll.fContentWidth > tScroll.tViewportRect.fW && tScroll.fScrollX == 64.0f && tScroll.fScrollY == 18.0f,
+		"revealing a horizontally clipped terminal preserves both pending offsets");
+	XUI_TEST_CHECK(xuiTerminalSetScrollOffset(pTerminal, 36.0f) == XUI_OK &&
+		xuiTerminalScrollBy(pTerminal, -18.0f) == XUI_OK &&
+		xuiTerminalGetScrollSnapshot(pTerminal, &tScroll) == XUI_OK &&
+		tScroll.fScrollX == 64.0f && tScroll.fScrollY == 18.0f,
+		"legacy vertical scroll methods preserve the horizontal position");
+	xui_rect_t tCaret = xuiEditGetCaretRect(pTerminal);
+	XUI_TEST_CHECK(xuiTerminalSetScrollPosition(pTerminal, 0.0f, 18.0f) == XUI_OK &&
+		xuiEditGetCaretRect(pTerminal).fX == tCaret.fX + 64,
+		"the caret uses the same horizontal offset as the text");
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pTerminal);
+	xui_rect_t tContent = xuiWidgetGetContentRect(pTerminal);
+	float fWidth, fHeight, fPadding;
+	int iStart, iEnd;
+	XUI_TEST_CHECK(xuiTerminalGetMetrics(pTerminal, &fWidth, &fHeight, &fPadding) == XUI_OK &&
+		xuiTerminalSetScrollPosition(pTerminal, 64.0f, 0.0f) == XUI_OK,
+		"select within the horizontally scrolled viewport");
+	float fX = tWorld.fX + tContent.fX + fPadding + 1;
+	float fY = tWorld.fY + tContent.fY + fPadding + fHeight * 0.5f;
+	XUI_TEST_CHECK(__xuiTerminalTestDrag(pContext, fX, fY, fX + fWidth * 2.0f, fY) == XUI_OK &&
+		xuiTerminalGetSelectionRange(pTerminal, NULL, &iStart, NULL, &iEnd) == XUI_OK &&
+		iStart == (int)(64.0f / fWidth) && iEnd == iStart + 2,
+		"selection maps viewport coordinates to the scrolled text columns");
+	XUI_TEST_CHECK(xuiInputPointerWheel(pContext, (int)fX, (int)fY, -1.0f, 0.0f, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiTerminalGetScrollSnapshot(pTerminal, &tScroll) == XUI_OK &&
+		tScroll.fScrollX == 64.0f + fWidth * 3.0f && tScroll.fScrollY == 0.0f,
+		"horizontal wheel input moves only the horizontal position");
+	XUI_TEST_CHECK(xuiTerminalSetScrollPosition(pTerminal, NAN, 40.0f) == XUI_ERROR_INVALID_ARGUMENT &&
+		xuiTerminalGetScrollSnapshot(pTerminal, &tScroll) == XUI_OK && tScroll.fScrollY == 0.0f,
+		"an invalid horizontal offset does not partially change the viewport");
+cleanup:
+	if ( pTerminal != NULL ) xuiWidgetDestroy(pTerminal);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tProxyState;
@@ -419,6 +505,7 @@ int main(void)
 	(void)xuiWidgetSetRect(pRoot, (xui_rect_t){0.0f, 0.0f, 360.0f, 240.0f});
 	iRet = xuiSetRootWidget(pContext, pRoot);
 	XUI_TEST_CHECK(iRet == XUI_OK, "root set");
+	XUI_TEST_CHECK(__xuiTerminalTestInitialViewport(pContext, pRoot, pFont), "initial terminal viewport");
 
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.pFont = pFont;

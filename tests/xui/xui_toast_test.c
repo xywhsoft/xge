@@ -279,6 +279,48 @@ static int __xuiToastMetricsOomPreserves(xui_context pContext,
 	return bSawFailure && bSawSuccess;
 }
 
+static int __xuiTestToastPreviewType(xui_context pContext)
+{
+	xui_widget pPreview = NULL, pControl = NULL, pOverlay = xuiOverlayTop(pContext);
+	xui_toast pToast = NULL;
+	xui_widget_type pType = NULL;
+	xui_widget_cache_render_proc onPaint = NULL;
+	void* pPaintUser = NULL;
+	int iFailed = 0;
+	const xui_style_property_t tProperty = {
+		.iSize = sizeof(tProperty), .sName = "toast.background.color",
+		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_COLOR, .iColor = 0x245C91FFu}
+	};
+	xui_style_property_t tResolved = {.iSize = sizeof(tResolved)};
+	const xui_style_desc_t tStyle = {
+		.iSize = sizeof(tStyle), .pProperties = &tProperty, .iPropertyCount = 1
+	};
+	XUI_TEST_CHECK(xuiToastCreatePreviewWidget(pContext, &pPreview) == XUI_OK, "preview creation before any manager");
+	pType = xuiWidgetGetType(pPreview);
+	XUI_TEST_CHECK(pType && !strcmp(xuiWidgetTypeGetName(pType), "toast-item") &&
+		xuiWidgetGetVisible(pPreview) && xuiWidgetGetParent(pPreview) == NULL &&
+		xuiOverlayTop(pContext) == pOverlay, "preview is an ordinary detached Toast-styled widget");
+	XUI_TEST_CHECK(xuiWidgetGetCacheRenderCallback(pPreview, &onPaint, &pPaintUser) == XUI_OK &&
+		onPaint == NULL, "preview has no native card painter");
+	XUI_TEST_CHECK(xuiStyleSetType(pContext, pType, &tStyle) == XUI_OK &&
+		xuiToastCreate(pContext, &pToast, NULL) == XUI_OK, "registration for both preview and manager");
+	pControl = xuiToastGetItemWidget(pToast, 0);
+	XUI_TEST_CHECK(pControl && xuiWidgetGetType(pControl) == pType &&
+		xuiWidgetResolveStyle(pControl) == XUI_OK &&
+		xuiWidgetGetResolvedStyleProperty(pControl, tProperty.sName, &tResolved) == XUI_OK &&
+		tResolved.tValue.iColor == tProperty.tValue.iColor, "native card resolves the registered type style");
+	xuiToastDestroy(pToast);
+	pToast = NULL;
+	XUI_TEST_CHECK(xuiWidgetResolveStyle(pPreview) == XUI_OK &&
+		xuiWidgetGetResolvedStyleProperty(pPreview, tProperty.sName, &tResolved) == XUI_OK &&
+		tResolved.tValue.iColor == tProperty.tValue.iColor, "preview resolves the same style after manager destruction");
+cleanup:
+	if ( pToast ) xuiToastDestroy(pToast);
+	if ( pType ) (void)xuiStyleRemoveType(pContext, pType);
+	if ( pPreview ) (void)xuiWidgetDestroy(pPreview);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tProxyState;
@@ -331,6 +373,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "root rect");
 	iRet = xuiSetRootWidget(pContext, pRoot);
 	XUI_TEST_CHECK(iRet == XUI_OK, "root set");
+	XUI_TEST_CHECK(__xuiTestToastPreviewType(pContext), "preview and manager use the same type style");
 
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);

@@ -1,7 +1,9 @@
 #include "xui_config.h"
 #if XUI_ENABLE_TABLE_GRID
 #include "xui_internal.h"
+#include "xui_numeric_input_internal.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,6 +86,7 @@ typedef struct xui_table_grid_data_t {
 	int bStartingEdit;
 	uint32_t arrDefaultPalette[XUI_COLOR_PICKER_PALETTE_CAPACITY];
 	int iDefaultPaletteCount;
+	char* sLongEnumOriginal;
 	char sOriginalValue[XUI_TABLE_GRID_VALUE_CAPACITY];
 } xui_table_grid_data_t;
 
@@ -121,12 +124,6 @@ static int __xuiTableGridWidgetAlive(xui_widget pWidget, xui_table_grid_data_t* 
 static int __xuiTableGridFloatValid(float fValue)
 {
 	return (fValue == fValue) && (fValue >= 0.0f) && (fValue <= XUI_LAYOUT_UNBOUNDED);
-}
-
-static int __xuiTableGridFloatFinite(float fValue)
-{
-	return (fValue == fValue) &&
-		(fValue >= -XUI_LAYOUT_UNBOUNDED) && (fValue <= XUI_LAYOUT_UNBOUNDED);
 }
 
 static int __xuiTableGridSelectionModeValid(int iMode)
@@ -182,9 +179,8 @@ static int __xuiTableGridEditorConfigValid(const xui_table_grid_editor_config_t*
 	     pConfig->iEnumItemCount > XUI_COMBOBOX_ITEM_CAPACITY ||
 	     (pConfig->iEnumItemCount > 0 && pConfig->arrEnumItems == NULL &&
 	      pConfig->arrEnumItemData == NULL) ||
-	     !__xuiTableGridFloatFinite(pConfig->fMin) ||
-	     !__xuiTableGridFloatFinite(pConfig->fMax) ||
-	     !__xuiTableGridFloatFinite(pConfig->fStep) || pConfig->fStep < 0.0f ||
+	     !isfinite(pConfig->fMin) || !isfinite(pConfig->fMax) ||
+	     !isfinite(pConfig->fStep) || pConfig->fStep < 0.0f ||
 	     (pConfig->fMin != pConfig->fMax && pConfig->fMin > pConfig->fMax) ||
 	     pConfig->iPrecision < -1 || pConfig->iPrecision > 9 ||
 	     (pConfig->bDateModeSet && !__xuiTableGridDateModeValid(pConfig->iDateMode)) ||
@@ -600,6 +596,7 @@ typedef struct xui_table_grid_cell_lease_t {
     xui_table_view_cell_output_t output;
     xui_table_cell_format_t format;
     xui_context context;
+    char* sLongEnumOriginal;
     uint64_t generation;
     bool owned,reading;
 } xui_table_grid_cell_lease_t;
@@ -618,6 +615,7 @@ static int __xuiTableGridCellEnd(xui_table_grid_cell_lease_t* lease,int status)
     if(lease->format.context){status=xuiInternalTableCellFormatEndOutcome(&lease->format,status,first);first=xrtTakeError();}
     if(lease->reading){lease->reading=false;xuiInternalContextCleanupOutcome(lease->context,xuiInternalTableCellReadEnd(&lease->output),&status,&first);}
     if(lease->owned){lease->owned=false;xuiInternalContextCleanupOutcome(lease->context,xuiTableViewCellOutputDisposeChecked(&lease->output),&status,&first);}
+    if(lease->sLongEnumOriginal)xrtFree(lease->sLongEnumOriginal);
     memset(lease,0,sizeof(*lease));xrtSetErrorTake(first);return status;
 }
 static int __xuiTableGridGetCell(xui_widget pWidget, xui_table_grid_data_t* pData, int iRow, int iColumn, xui_table_view_cell_t* pCell, xui_table_grid_cell_lease_t* lease)
@@ -660,6 +658,11 @@ static const char* __xuiTableGridCellText(xui_widget pWidget, xui_table_grid_dat
 	sBuffer[0] = '\0';
 	if ( pCell == NULL ) return sBuffer;
 	if ( !lease->owned && pCell->sText != NULL ) {
+		if ( pCell->iType == XUI_TABLE_CELL_TYPE_ENUM && strlen(pCell->sText) >= (size_t)iCapacity ) {
+			lease->sLongEnumOriginal = xrtStrDup(pCell->sText);
+			if ( !lease->sLongEnumOriginal ) __xuiTableGridRecordFailure(lease->context, XUI_ERROR_OUT_OF_MEMORY);
+			return lease->sLongEnumOriginal;
+		}
 		snprintf(sBuffer, (size_t)iCapacity, "%s", pCell->sText);
 		sBuffer[iCapacity - 1] = '\0';
 		return sBuffer;
@@ -682,9 +685,16 @@ static const char* __xuiTableGridCellText(xui_widget pWidget, xui_table_grid_dat
                 }
             }
         }
-        if(status==XUI_OK && text.Size){
-            if(!text.Data || text.Size>=(size_t)iCapacity || memchr(text.Data,0,text.Size))status=XUI_ERROR_LIMIT_EXCEEDED;
-            else{memcpy(sBuffer,text.Data,text.Size);sBuffer[text.Size]=0;}
+        if ( status == XUI_OK && text.Size ) {
+            if ( !text.Data || memchr(text.Data,0,text.Size) ) status = XUI_ERROR_LIMIT_EXCEEDED;
+            else if ( text.Size < (size_t)iCapacity ) {
+                memcpy(sBuffer,text.Data,text.Size);
+                sBuffer[text.Size] = 0;
+            } else if ( pCell->iType == XUI_TABLE_CELL_TYPE_ENUM ) {
+                lease->sLongEnumOriginal = xrtStrDupView(text);
+                if ( lease->sLongEnumOriginal ) return lease->sLongEnumOriginal;
+                status = XUI_ERROR_OUT_OF_MEMORY;
+            } else status = XUI_ERROR_LIMIT_EXCEEDED;
         }
         if(status!=XUI_OK){__xuiTableGridRecordFailure(lease->context,status);return NULL;}
         return sBuffer;
@@ -794,6 +804,25 @@ static xtime __xuiTableGridParseDateValue(const char* sText, int iType, const ch
 	return xrtNow();
 }
 
+static int __xuiTableGridParseDateRange(const char* sText, const char* sFormat, const char* sSeparator,
+	xtime* pStart, xtime* pEnd)
+{
+	char sStart[XUI_TABLE_GRID_VALUE_CAPACITY];
+	const size_t iSeparatorLength = strlen(sSeparator);
+	const char* sEnd = sText + strlen(sText);
+	/* A separator may also occur inside a formatted endpoint, such as '-' in a date. */
+	for ( const char* sSplit = sText + 1; sSplit < sEnd; ++sSplit ) {
+		const size_t iStartLength = (size_t)(sSplit - sText);
+		if ( iStartLength >= sizeof(sStart) || (size_t)(sEnd - sSplit) <= iSeparatorLength ||
+		     strncmp(sSplit, sSeparator, iSeparatorLength) != 0 ) continue;
+		memcpy(sStart, sText, iStartLength);
+		sStart[iStartLength] = '\0';
+		if ( xuiXrtTryTimeParse(sStart, sFormat, pStart) &&
+		     xuiXrtTryTimeParse(sSplit + iSeparatorLength, sFormat, pEnd) ) return 1;
+	}
+	return 0;
+}
+
 static const char* __xuiTableGridCurrentEditorValue(xui_table_grid_data_t* pData, char* sBuffer, int iCapacity)
 {
 	const char* sText;
@@ -814,7 +843,7 @@ static const char* __xuiTableGridCurrentEditorValue(xui_table_grid_data_t* pData
 			snprintf(sBuffer, (size_t)iCapacity, "%d", xuiComboBoxGetSelectedValue(pData->pCombo));
 		} else {
 			pItem = xuiComboBoxGetItem(pData->pCombo, iIndex);
-			snprintf(sBuffer, (size_t)iCapacity, "%s", (pItem != NULL && pItem->sText != NULL) ? pItem->sText : "");
+			return pItem != NULL && pItem->sText != NULL ? pItem->sText : "";
 		}
 		sBuffer[iCapacity - 1] = '\0';
 		return sBuffer;
@@ -843,7 +872,14 @@ static void __xuiTableGridClearEditState(xui_table_grid_data_t* pData)
 	pData->iEditingColumn = -1;
 	pData->iEditingType = XUI_TABLE_CELL_TYPE_TEXT;
 	pData->iActiveEditor = XUI_TABLE_GRID_EDITOR_NONE;
+	if ( pData->sLongEnumOriginal ) xrtFree(pData->sLongEnumOriginal);
+	pData->sLongEnumOriginal = NULL;
 	pData->sOriginalValue[0] = '\0';
+}
+
+static const char* __xuiTableGridOriginalValue(const xui_table_grid_data_t* pData)
+{
+	return pData->sLongEnumOriginal ? pData->sLongEnumOriginal : pData->sOriginalValue;
 }
 
 static xui_table_grid_commit_result_t __xuiTableGridCheckCommitTarget(
@@ -868,7 +904,9 @@ static xui_table_grid_commit_result_t __xuiTableGridCommitValue(
 	void* pValidateUser;
 	void* pSetUser;
 	xui_widget pInput;
-	char sStable[XUI_TABLE_GRID_VALUE_CAPACITY];
+	char sInline[XUI_TABLE_GRID_VALUE_CAPACITY];
+	char* sOwned = NULL;
+	const char* sStable = sInline;
 	int iRow;
 	int iColumn;
 	int iType;
@@ -880,15 +918,25 @@ static xui_table_grid_commit_result_t __xuiTableGridCommitValue(
 	bool bOwnedAdapter;
 
 	if ( pData == NULL || pData->bCommitting ) return XUI_TABLE_GRID_COMMIT_BLOCKED;
-	snprintf(sStable, sizeof(sStable), "%s", (sValue != NULL) ? sValue : "");
-	sStable[sizeof(sStable) - 1] = '\0';
+	if ( !sValue ) sValue = "";
+	size_t iLength = strlen(sValue);
+	/* Callbacks may replace the options or destroy the editor during commit. */
+	if ( iLength < sizeof(sInline) ) memcpy(sInline, sValue, iLength + 1);
+	else {
+		sOwned = xrtStrDupN(sValue, iLength);
+		if ( !sOwned ) {
+			__xuiTableGridRecordFailure(xuiWidgetGetContext(pWidget), XUI_ERROR_OUT_OF_MEMORY);
+			return XUI_TABLE_GRID_COMMIT_BLOCKED;
+		}
+		sStable = sOwned;
+	}
 	iRow = pData->iEditingRow;
 	iColumn = pData->iEditingColumn;
 	iType = pData->iEditingType;
 	iActiveEditor = pData->iActiveEditor;
 	pData->bCommitting = 1;
 	iResult = __xuiTableGridCheckCommitTarget(pWidget, pData, iRow, iColumn);
-	if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return XUI_TABLE_GRID_COMMIT_OK;
+	if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) goto done;
 	if ( iResult != XUI_TABLE_GRID_COMMIT_OK ) goto done;
 	bOwnedAdapter = pData->bAdapterOwned;
 	iAdapterGeneration = pData->iAdapterGeneration;
@@ -897,7 +945,7 @@ static xui_table_grid_commit_result_t __xuiTableGridCommitValue(
 	onSet = pData->onSet;
 	pSetUser = pData->pSetUser;
 	onChange = pData->onChange;
-	bChanged = strcmp(pData->sOriginalValue, sStable) != 0;
+	bChanged = strcmp(__xuiTableGridOriginalValue(pData), sStable) != 0;
 	if ( onValidate != NULL ) {
         xui_callback_snapshot_t validateSnapshot={0};
         int status=xuiInternalCallbackSnapshotBeginReported(pWidget,&pData->onValidate,&pValidateUser,&validateSnapshot);
@@ -906,7 +954,7 @@ static xui_table_grid_commit_result_t __xuiTableGridCommitValue(
         if(ownedValidate && bAccepted<0){status=bAccepted;bAccepted=0;}
         status=xuiInternalCallbackSnapshotEnd(&validateSnapshot,status);
         if(status!=XUI_OK){__xuiTableGridRecordFailure(xuiWidgetGetContext(pWidget),status);bAccepted=0;}
-		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return XUI_TABLE_GRID_COMMIT_OK;
+		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) goto done;
 		if ( status == XUI_OK ) {
 			/* A normal validator return may have changed the model, even on rejection. */
 			if ( pData->iAdapterGeneration != iAdapterGeneration ) {
@@ -914,7 +962,7 @@ static xui_table_grid_commit_result_t __xuiTableGridCommitValue(
 				goto done;
 			}
 			iResult = __xuiTableGridCheckCommitTarget(pWidget, pData, iRow, iColumn);
-			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return XUI_TABLE_GRID_COMMIT_OK;
+			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) goto done;
 			if ( iResult != XUI_TABLE_GRID_COMMIT_OK ) goto done;
 		}
 		if ( bAccepted == 0 ) {
@@ -932,21 +980,23 @@ static xui_table_grid_commit_result_t __xuiTableGridCommitValue(
 	if ( bChanged ) {
         if(bOwnedAdapter && pData->onSetOwned){
             XUI_INTERNAL_CALLBACK_VOID(pWidget,pData->onSetOwned,xui_table_grid_set_proc,pData->pSetOwnedUser,pWidget,iRow,iColumn,sStable,iType);
-            if(!__xuiTableGridWidgetAlive(pWidget,pData))return XUI_TABLE_GRID_COMMIT_OK;
+            if(!__xuiTableGridWidgetAlive(pWidget,pData))goto done;
         }
 		if ( !bOwnedAdapter && onSet != NULL ) {
 			onSet(pWidget, iRow, iColumn, sStable, iType, pSetUser);
-			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return XUI_TABLE_GRID_COMMIT_OK;
+			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) goto done;
 		}
 		pData->iCommitCount++;
 		pData->iChangeCount++;
 		if ( onChange != NULL ) {
 			XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onChange, xui_table_grid_change_proc, pData->pChangeUser, pWidget, iRow, iColumn, sStable, iType);
-			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return XUI_TABLE_GRID_COMMIT_OK;
+			if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) goto done;
 		}
 	}
 done:
-	pData->bCommitting = 0;
+	if ( __xuiTableGridWidgetAlive(pWidget, pData) ) pData->bCommitting = 0;
+	else iResult = XUI_TABLE_GRID_COMMIT_OK;
+	if ( sOwned ) xrtFree(sOwned);
 	return iResult;
 }
 
@@ -1326,7 +1376,8 @@ static int __xuiTableGridBeginDateEdit(xui_widget pWidget, xui_table_grid_data_t
 	const char* sFormat;
 	int iMode;
 	int iRet;
-	xtime tValue;
+	xtime tStart;
+	xtime tEnd;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pDate == NULL) ) return 0;
 	iMode = pData->tEditorConfig.bDateModeSet ? pData->tEditorConfig.iDateMode : __xuiTableGridDateModeForType(iType);
@@ -1339,16 +1390,21 @@ static int __xuiTableGridBeginDateEdit(xui_widget pWidget, xui_table_grid_data_t
 		pData->tEditorConfig.sRangeSeparator != NULL ? pData->tEditorConfig.sRangeSeparator : " - ");
 	if ( iRet == XUI_OK ) iRet = xuiDatePickerSetDefaultRangeSpan(pData->pDate,
 		pData->tEditorConfig.tDefaultRangeSpan);
-	if ( iRet == XUI_OK && (pData->tEditorConfig.bDateHasMin || pData->tEditorConfig.bDateHasMax) ) {
-		iRet = xuiDatePickerSetLimits(pData->pDate,
-			pData->tEditorConfig.bDateHasMin ? pData->tEditorConfig.tDateMin : 0,
-			pData->tEditorConfig.bDateHasMax ? pData->tEditorConfig.tDateMax : (xtime)XRT_TIME_DAY * (xtime)365242);
-	} else if ( iRet == XUI_OK ) {
-		iRet = xuiDatePickerClearLimits(pData->pDate);
-	}
+	if ( iRet == XUI_OK ) iRet = xuiDatePickerSetLimitRange(pData->pDate,
+		pData->tEditorConfig.bDateHasMin, pData->tEditorConfig.tDateMin,
+		pData->tEditorConfig.bDateHasMax, pData->tEditorConfig.tDateMax);
 	if ( iRet != XUI_OK ) return 0;
-	tValue = __xuiTableGridParseDateValue(sText, iType, sFormat);
-	iRet = xuiDatePickerSetValue(pData->pDate, tValue);
+	sFormat = xuiDatePickerGetFormat(pData->pDate);
+	if ( (sText == NULL || sText[0] == '\0') && pData->tEditorConfig.bNullable ) {
+		iRet = xuiDatePickerClearValue(pData->pDate);
+	} else if ( sText != NULL && sText[0] != '\0' &&
+	            (iMode == XUI_DATE_PICKER_MODE_DATE_RANGE || iMode == XUI_DATE_PICKER_MODE_TIME_RANGE ||
+	             iMode == XUI_DATE_PICKER_MODE_DATETIME_RANGE) &&
+	            __xuiTableGridParseDateRange(sText, sFormat, xuiDatePickerGetRangeSeparator(pData->pDate), &tStart, &tEnd) ) {
+		iRet = xuiDatePickerSetRangeValue(pData->pDate, tStart, tEnd);
+	} else {
+		iRet = xuiDatePickerSetValue(pData->pDate, __xuiTableGridParseDateValue(sText, iType, sFormat));
+	}
 	if ( iRet != XUI_OK || __xuiTableGridPlaceEditor(pWidget, pData, pData->pDate, tRect) != XUI_OK ) return 0;
 	pData->iActiveEditor = XUI_TABLE_GRID_EDITOR_DATE;
 	if ( xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pData->pDate) != XUI_OK ) {
@@ -1362,30 +1418,25 @@ static int __xuiTableGridBeginDateEdit(xui_widget pWidget, xui_table_grid_data_t
 static int __xuiTableGridBeginNumericEdit(xui_widget pWidget, xui_table_grid_data_t* pData, const char* sText, xui_rect_t tRect, int iType)
 {
 	xui_widget pInput;
-	float fValue;
-	float fMin;
-	float fMax;
+	double fMin, fMax;
+	const bool integer = iType == XUI_TABLE_CELL_TYPE_INT;
 	int iPrecision;
 	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pNumeric == NULL) ) return 0;
 	iPrecision = (pData->tEditorConfig.iPrecision >= 0) ? pData->tEditorConfig.iPrecision : __xuiTableGridInferPrecision(sText, iType);
-	fMin = pData->tEditorConfig.fMin;
-	fMax = pData->tEditorConfig.fMax;
-	if ( fMin == fMax ) {
-		fMin = -1000000000.0f;
-		fMax = 1000000000.0f;
-	}
-	iRet = xuiNumericInputSetRange(pData->pNumeric, fMin, fMax);
-	if ( iRet == XUI_OK ) iRet = xuiNumericInputSetInteger(pData->pNumeric, iType == XUI_TABLE_CELL_TYPE_INT);
+	xuiInternalGridNumericRange(&pData->tEditorConfig, iType, &fMin, &fMax);
+	if ( fMin > fMax ) return 0;
+	iRet = integer ? XUI_OK : xuiNumericInputSetInteger(pData->pNumeric, 0);
+	if ( iRet == XUI_OK ) iRet = xuiInternalNumericInputSetRange(pData->pNumeric, fMin, fMax);
+	if ( iRet == XUI_OK && integer ) iRet = xuiNumericInputSetInteger(pData->pNumeric, 1);
 	if ( iRet == XUI_OK ) iRet = xuiNumericInputSetPrecision(pData->pNumeric, iPrecision);
 	if ( iRet == XUI_OK ) iRet = xuiNumericInputSetStep(pData->pNumeric,
 		(pData->tEditorConfig.fStep > 0.0f) ? pData->tEditorConfig.fStep : __xuiTableGridStepForPrecision(iPrecision));
 	if ( iRet == XUI_OK ) iRet = xuiNumericInputSetSpinnerVisible(pData->pNumeric, 1);
 	if ( iRet != XUI_OK ) return 0;
 	if ( sText != NULL && sText[0] != '\0' && __xuiTableGridValidateNumberText(sText, iType) ) {
-		fValue = (float)strtod(sText, NULL);
-		iRet = xuiNumericInputSetValue(pData->pNumeric, fValue);
+		iRet = xuiInternalNumericInputSetValue(pData->pNumeric, strtod(sText, NULL));
 		if ( iRet != XUI_OK ) return 0;
 	}
 	iRet = xuiNumericInputSetText(pData->pNumeric, sText != NULL ? sText : "");
@@ -2113,6 +2164,7 @@ static void __xuiTableGridDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 			(void)xuiInternalWidgetDestroyPart(pWidget,pData->pTextPopup);
 		}
 		xuiTableGridEditorConfigOutputDispose(&pData->tOwnedEditorConfig);
+		if ( pData->sLongEnumOriginal ) xrtFree(pData->sLongEnumOriginal);
 		memset(pData, 0, sizeof(*pData));
 	}
 }
@@ -2708,6 +2760,8 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		xuiWidgetGetWorldRect(pData->pTable) : xuiWidgetGetRect(pData->pTable));
 	pData->iEditingType = iType;
 	pData->iActiveEditor = XUI_TABLE_GRID_EDITOR_NONE;
+	pData->sLongEnumOriginal = lease->sLongEnumOriginal;
+	lease->sLongEnumOriginal = NULL;
 	snprintf(pData->sOriginalValue, sizeof(pData->sOriginalValue), "%s", sText != NULL ? sText : "");
 	if ( !__xuiTableGridLoadEditorConfig(pWidget, pData, iRow, iColumn, iType) ||
 	     !__xuiTableGridWidgetAlive(pWidget, pData) ) {
@@ -2731,7 +2785,7 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		return bOK;
 	}
 	if ( iType == XUI_TABLE_CELL_TYPE_ENUM ) {
-		bOK = __xuiTableGridBeginComboEdit(pWidget, pData, pData->sOriginalValue, tRect);
+		bOK = __xuiTableGridBeginComboEdit(pWidget, pData, __xuiTableGridOriginalValue(pData), tRect);
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		if ( bOK ) {
 			(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
@@ -2746,6 +2800,8 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 			__xuiTableGridClearEditState(pData);
 			return 1;
 		}
+		if ( pData->sLongEnumOriginal ) xrtFree(pData->sLongEnumOriginal);
+		pData->sLongEnumOriginal = NULL;
 	}
 	if ( iType == XUI_TABLE_CELL_TYPE_COLOR ) {
 		bOK = __xuiTableGridBeginColorEdit(pWidget, pData, pData->sOriginalValue, tRect);

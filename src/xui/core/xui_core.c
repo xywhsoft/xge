@@ -3,6 +3,7 @@
 #include "xui_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_proxy_resource.h"
+#include "xui_xge_features.h"
 
 #include <limits.h>
 #include <math.h>
@@ -1707,7 +1708,7 @@ static xui_rect_i_t __xuiContextFullRect(xui_context pContext)
 	return tRect;
 }
 
-static int __xuiProxyRequiredCallbacks(const xui_proxy_t* pProxy)
+static int __xuiProxyRequiredCallbacks(const xui_proxy_t* pProxy,bool xgeDefault)
 {
 	return (pProxy->getCaps != NULL) &&
 	       (pProxy->clipboardSetText != NULL) &&
@@ -1717,7 +1718,7 @@ static int __xuiProxyRequiredCallbacks(const xui_proxy_t* pProxy)
 	       (pProxy->imeSetCandidateRect != NULL) &&
 	       (pProxy->surfaceCreate != NULL) &&
 	       (pProxy->surfaceCreateRGBA != NULL) &&
-	       (pProxy->zstdDecompress != NULL) &&
+	       (xgeDefault || pProxy->zstdDecompress != NULL) &&
 	       (pProxy->surfaceLoadFile != NULL) &&
 	       (pProxy->surfaceLoadMemory != NULL) &&
 	       (pProxy->surfaceUpdateRGBA != NULL) &&
@@ -1765,7 +1766,7 @@ static int __xuiProxyRequiredCallbacks(const xui_proxy_t* pProxy)
 	       (pProxy->drawText != NULL);
 }
 
-static int __xuiContextValidateProxy(const xui_proxy_t* pProxy, xui_proxy_caps_t* pCaps)
+static int __xuiContextValidateProxy(const xui_proxy_t* pProxy, xui_proxy_caps_t* pCaps,bool xgeDefault)
 {
 	int iRet;
 
@@ -1777,7 +1778,7 @@ static int __xuiContextValidateProxy(const xui_proxy_t* pProxy, xui_proxy_caps_t
 	if ( (pProxy->iSize < offsetof(xui_proxy_t,fontLoadSystem)) || (pProxy->iVersion != XUI_PROXY_VERSION) ) {
 		return XUI_ERROR_UNSUPPORTED;
 	}
-	if ( !__xuiProxyRequiredCallbacks(pProxy) ) {
+	if ( !__xuiProxyRequiredCallbacks(pProxy,xgeDefault) ) {
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	memset(pCaps, 0, sizeof(*pCaps));
@@ -2032,7 +2033,7 @@ XUI_API int xuiCreateEx(const xui_context_desc_t* pDesc,xui_context* ppContext)
 XUI_API int xuiCreateOwned(xui_proxy pProxy,xui_context* ppContext)
 {return xuiCreateOwnedEx(pProxy,NULL,ppContext);}
 
-XUI_API int xuiCreateOwnedEx(xui_proxy pProxy,const xui_context_desc_t* pDesc,xui_context* ppContext)
+static int __xuiCreateOwnedEx(xui_proxy pProxy,const xui_context_desc_t* pDesc,xui_context* ppContext,bool xgeDefault)
 {
     if(!ppContext)return XUI_ERROR_INVALID_ARGUMENT;
     *ppContext=NULL;
@@ -2042,7 +2043,10 @@ XUI_API int xuiCreateOwnedEx(xui_proxy pProxy,const xui_context_desc_t* pDesc,xu
      * global mutation interval open across an arbitrary backend callback. */
     xui_context context=NULL;
     int status=xuiInternalProxyReady(pProxy) ? __xuiCreateContext(pDesc,&context):XUI_ERROR_BUSY;
-    if(status==XUI_OK)status=xuiSetProxyOwned(context,pProxy);
+    if(status==XUI_OK){
+        context->bXgeDefault=xgeDefault;
+        status=xuiSetProxyOwned(context,pProxy);
+    }
     if(status==XUI_OK)*ppContext=context;
     else if(context){
         /* This unpublished Context has no external owners or active calls.
@@ -2054,6 +2058,12 @@ XUI_API int xuiCreateOwnedEx(xui_proxy pProxy,const xui_context_desc_t* pDesc,xu
     }
     return status;
 }
+
+XUI_API int xuiCreateOwnedEx(xui_proxy pProxy,const xui_context_desc_t* pDesc,xui_context* ppContext)
+{return __xuiCreateOwnedEx(pProxy,pDesc,ppContext,false);}
+
+int xuiInternalCreateXgeContext(xui_proxy proxy,xui_context* output)
+{return __xuiCreateOwnedEx(proxy,NULL,output,true);}
 
 XUI_API xui_proxy xuiGetProxyOwned(xui_context pContext)
 {return __xuiContextValid(pContext) && !pContext->bCloseRequested && !pContext->bDestroyPending && !pContext->bDestroying ? pContext->pOwnedProxy:NULL;}
@@ -2338,7 +2348,7 @@ XUI_API int xuiSetProxy(xui_context pContext, const xui_proxy_t* pProxy)
 	if ( pContext->bHasProxy ) {
 		return XUI_ERROR_ALREADY_INITIALIZED;
 	}
-	iRet = __xuiContextValidateProxy(pProxy, &tCaps);
+	iRet = __xuiContextValidateProxy(pProxy,&tCaps,false);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
@@ -2375,7 +2385,7 @@ XUI_API int xuiSetProxyOwned(xui_context pContext,xui_proxy pProxy)
     xui_call_scope_t scope={0};int result=xuiCallScopeBegin(pContext,&scope);if(result!=XUI_OK)return result;
     result=xuiProxyAddRef(pProxy);bool retained=result==XUI_OK;
     xui_proxy_caps_t caps={0};
-    if(result==XUI_OK)result=__xuiContextValidateProxy(pProxy,&caps);
+    if(result==XUI_OK)result=__xuiContextValidateProxy(pProxy,&caps,pContext->bXgeDefault);
     if(result==XUI_OK && (pContext->bCloseRequested || pContext->bDestroyPending || pContext->bDestroying || pContext->bHasProxy))result=XUI_ERROR_INVALID_STATE;
     if(result==XUI_OK){
         xrtownershipscope mutation={0};
@@ -3790,14 +3800,6 @@ XUI_API int xuiPathGetCommand(xui_path pPath, int iIndex, xui_path_command_t* pC
 	return XUI_OK;
 }
 
-static int __xuiCoreEffectiveCachePolicy(xui_widget pWidget)
-{
-	if ( pWidget->tCachePolicy.iPolicy == XUI_CACHE_POLICY_AUTO ) {
-		return (pWidget->iChildCount > 0) ? XUI_CACHE_POLICY_SUBTREE : XUI_CACHE_POLICY_SELF;
-	}
-	return pWidget->tCachePolicy.iPolicy;
-}
-
 static xui_widget_cache_slot_t* __xuiCoreFindCacheSlot(xui_widget pWidget, uint32_t iStateId)
 {
 	int i;
@@ -3893,11 +3895,11 @@ static int __xuiCoreNodeCoveredBySubtreeCache(const xui_render_node_t* pNode)
 	xui_rect_t tParentRect;
 
 	for ( pParent = pNode->pWidget->pParent; pParent != NULL; pParent = pParent->pParent ) {
-		if ( __xuiCoreEffectiveCachePolicy(pParent) != XUI_CACHE_POLICY_SUBTREE ) {
+		if ( xuiInternalWidgetEffectiveCachePolicy(pParent) != XUI_CACHE_POLICY_SUBTREE ) {
 			continue;
 		}
 		pSlot = __xuiCoreFindCacheSlot(pParent, pParent->iStateId);
-		if ( (pSlot == NULL) || (pSlot->pSurface == NULL) ) {
+		if ( pSlot == NULL || pSlot->pSurface == NULL || pSlot->iContentPolicy != XUI_CACHE_POLICY_SUBTREE ) {
 			continue;
 		}
 		tParentRect = xuiWidgetGetWorldRect(pParent);
@@ -3929,10 +3931,11 @@ static int __xuiCoreDrawRenderNodeRegion(xui_context pContext, xui_surface pTarg
 	}
 	iPolicy = pNode->iCachePolicy;
 	if ( iPolicy == XUI_CACHE_POLICY_NONE ) {
-		return XUI_OK;
+		if ( !pContext->bRenderingFrame || !xuiInternalWidgetUsesTransientPaint(pNode->pWidget) ) return XUI_OK;
+		iPolicy = XUI_CACHE_CONTENT_TRANSIENT;
 	}
 	pSlot = __xuiCoreFindCacheSlot(pNode->pWidget, pNode->iStateId);
-	if ( (pSlot == NULL) || (pSlot->pSurface == NULL) ||
+	if ( (pSlot == NULL) || (pSlot->pSurface == NULL) || (pSlot->iContentPolicy != iPolicy) ||
 	     (pSlot->iWidth <= 0) || (pSlot->iHeight <= 0) ||
 	     (pNode->tWorldRect.fW <= 0.0f) || (pNode->tWorldRect.fH <= 0.0f) ) {
 		return XUI_OK;
@@ -3941,9 +3944,10 @@ static int __xuiCoreDrawRenderNodeRegion(xui_context pContext, xui_surface pTarg
 		return XUI_OK;
 	}
 	for ( ; pAncestor != NULL; pAncestor = pAncestor->pParent ) {
-		if ( __xuiCoreEffectiveCachePolicy(pAncestor) != XUI_CACHE_POLICY_SUBTREE ) continue;
+		if ( xuiInternalWidgetEffectiveCachePolicy(pAncestor) != XUI_CACHE_POLICY_SUBTREE ) continue;
 		pAncestorSlot = __xuiCoreFindCacheSlot(pAncestor, pAncestor->iStateId);
-		if ( pAncestorSlot == NULL || pAncestorSlot->pSurface == NULL ) continue;
+		if ( pAncestorSlot == NULL || pAncestorSlot->pSurface == NULL ||
+		     pAncestorSlot->iContentPolicy != XUI_CACHE_POLICY_SUBTREE ) continue;
 		iPartCount = xuiInternalRectSubtract(tClipRect, xuiWidgetGetWorldRect(pAncestor), arrParts);
 		if ( iPartCount == 1 && arrParts[0].fW == tClipRect.fW && arrParts[0].fH == tClipRect.fH ) continue;
 		/* Only compose pixels not already present in any ancestor subtree cache. */
@@ -4114,8 +4118,13 @@ XUI_API int xuiRender(xui_context pContext, xui_surface pTarget, const xui_rect_
 {
 	int iRet;
 
+	if ( !__xuiContextValid(pContext) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pContext->bRenderingFrame ) return XUI_ERROR_BUSY;
 	xuiInternalOperationEnter(pContext);
+	pContext->bRenderingFrame = true;
 	iRet = __xuiRenderOperation(pContext, pTarget, pRects, iRectCount);
+	xuiInternalWidgetReleaseTransientCaches(pContext);
+	pContext->bRenderingFrame = false;
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }

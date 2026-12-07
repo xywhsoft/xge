@@ -353,6 +353,9 @@ typedef struct xui_language_text_view_t {
 
 #define XUI_CACHE_UPDATE_ALL_STATES	0x00000001u
 #define XUI_CACHE_CLEAR_ON_UPDATE	0x00000002u
+/* With NONE, xuiRender paints the current state into a frame-only surface.
+ * Cached-only APIs still expose no surface, and children are drawn in stack order. */
+#define XUI_CACHE_DRAW_UNCACHED		0x00000008u
 #define XUI_CACHE_PINNED		0x00000004u
 
 #define XUI_WIDGET_TYPE_DEFAULT_LAYOUT		0x00000001u
@@ -1120,6 +1123,7 @@ typedef struct xui_language_text_view_t {
 #define XUI_CHART_BAR_HORIZONTAL	1
 #define XUI_CHART_PIE_NORMAL		0
 #define XUI_CHART_PIE_ROSE		1
+#define XUI_CHART_SYMBOL_NONE		0
 #define XUI_CHART_SYMBOL_CIRCLE		1
 #define XUI_CHART_SYMBOL_RECT		2
 #define XUI_CHART_SYMBOL_TRIANGLE	3
@@ -6652,6 +6656,14 @@ XUI_API int xuiCreateEx(const xui_context_desc_t* pDesc, xui_context* ppContext)
  * Raw userdata/array/provider pointers and raw callbacks are not made owning
  * by this constructor; use their documented Owned registrations where present. */
 XUI_API int xuiCreateOwned(xui_proxy pProxy, xui_context* ppContext);
+/* Default XGE Context. SVG document loading is selected by the icon factory. */
+XUI_API int xuiCreateXge(xui_context* ppContext);
+XUI_API int xuiContextXgeLoadFont(xui_context pContext, xui_font* ppFont, const char* sPath, float fSize, uint32_t iFlags);
+XUI_API int xuiContextXgeCreateSurfaceRGBA(xui_context pContext, xui_surface* ppSurface, int iWidth, int iHeight,
+    const void* pPixels, int iStride, uint32_t iFlags);
+XUI_API int xuiContextXgeClearSurface(xui_context pContext, xui_surface pTarget, uint32_t iColor);
+XUI_API int xuiContextXgeDrawSurface(xui_context pContext, xui_surface pSurface, xui_rect_t tSrc,
+    xui_rect_t tDst, uint32_t iColor, uint32_t iFlags);
 /* Managed-context variant with an explicit system-font policy descriptor. */
 XUI_API int xuiCreateOwnedEx(xui_proxy pProxy, const xui_context_desc_t* pDesc, xui_context* ppContext);
 XUI_API xui_proxy xuiGetProxyOwned(xui_context pContext);
@@ -9282,6 +9294,8 @@ XUI_API xui_code_find_scope xuiContextGetCodeFindScope(xui_context pContext, xui
 XUI_API int xuiCodeEditOpenFind(xui_widget pWidget);
 /* 打开查找替换窗口。 */
 XUI_API int xuiCodeEditOpenReplace(xui_widget pWidget);
+/* Opens the window with explicit inputs and displays the editor's existing find results. */
+XUI_API int xuiCodeEditOpenFindWithOptions(xui_widget pWidget, int bReplace, const xui_find_options_t* pOptions);
 /* 取查找窗口控件；未创建返回 NULL。 */
 XUI_API xui_widget xuiCodeEditGetFindWindow(xui_widget pWidget);
 /* 全文查找并高亮。 */
@@ -10880,6 +10894,9 @@ XUI_API xui_scroll_model_t* xuiTerminalGetScrollModel(xui_widget pWidget);
 /* 输出当前滚动模型值，快照独立于终端。 */
 XUI_API int xuiTerminalGetScrollSnapshot(xui_widget pWidget, xui_scroll_model_t* pSnapshot);
 /* 以像素设置绝对纵向偏移（0 为回滚区顶部），或在当前偏移上增减。 */
+#define XUI_TERMINAL_HAS_SCROLL_POSITION 1
+/* Set a pixel offset on both axes. The legacy vertical setter preserves X. */
+XUI_API int xuiTerminalSetScrollPosition(xui_widget pWidget, float fOffsetX, float fOffsetY);
 XUI_API int xuiTerminalSetScrollOffset(xui_widget pWidget, float fOffsetY);
 XUI_API int xuiTerminalScrollBy(xui_widget pWidget, float fDeltaY);
 /* 按列/行输出单元格（字符与属性，测试用）。 */
@@ -11047,6 +11064,10 @@ XUI_API xui_rect_t xuiSplitLayoutGetDividerLayoutRect(xui_widget pWidget, int iI
 XUI_API xui_rect_t xuiSplitLayoutGetDividerVisualRect(xui_widget pWidget, int iIndex);
 /* 读取分割条命中矩形。 */
 XUI_API xui_rect_t xuiSplitLayoutGetDividerHitRect(xui_widget pWidget, int iIndex);
+/* Returns the permitted divider start coordinates along the layout axis, in widget-local units. */
+XUI_API int xuiSplitLayoutGetDividerLimits(xui_widget widget, int divider, float* minimum, float* maximum);
+/* Moves a divider to a widget-local axis coordinate using the same constraints as pointer dragging. */
+XUI_API int xuiSplitLayoutSetDividerPosition(xui_widget widget, int divider, float position);
 /* 读取拖拽阴影矩形。 */
 XUI_API xui_rect_t xuiSplitLayoutGetShadowRect(xui_widget pWidget);
 /* 读取悬停分割条索引（无则 -1）。 */
@@ -11817,6 +11838,9 @@ XUI_API int xuiMsgTipGetChangeCount(xui_msgtip pTip);
 /* 创建 Toast 通知中心（多实例排队，覆盖层显示）；失败时总会清空 *ppToast。 */
 #if XUI_ENABLE_TOAST
 XUI_API int xuiToastCreate(xui_context pContext, xui_toast* ppToast, const xui_toast_desc_t* pDesc);
+/* 创建普通的 toast-item 样式预览控件。调用方可设置绘制回调并按普通控件管理其生命周期。 */
+#define XUI_HAS_TOAST_PREVIEW_WIDGET 1
+XUI_API int xuiToastCreatePreviewWidget(xui_context pContext, xui_widget* ppWidget);
 /* 释放通知中心。 */
 XUI_API void xuiToastDestroy(xui_toast pToast);
 XUI_API int xuiToastDestroyOwnerChecked(xui_toast pToast, bool* pConsumed);
@@ -12557,6 +12581,12 @@ XUI_API xui_rect_t xuiTreeViewGetViewportRect(xui_widget pWidget);
 XUI_API xui_rect_t xuiTreeViewGetItemRect(xui_widget pWidget, int iVisible);
 /* 坐标命中可见行。 */
 XUI_API int xuiTreeViewGetItemAt(xui_widget pWidget, float fX, float fY);
+#define XUI_TREE_VIEW_HIT_NONE      0
+#define XUI_TREE_VIEW_HIT_ROW       1
+#define XUI_TREE_VIEW_HIT_EXPANDER  2
+#define XUI_TREE_VIEW_HIT_CHECKBOX  3
+/* 命中控件局部坐标内的可见区域，可选输出稳定节点 ID（未命中为 -1）。禁用节点仍可命中。 */
+XUI_API int xuiTreeViewHitTest(xui_widget pWidget, float fX, float fY, int* pNodeId);
 /* 读取悬停行（无则 -1）。 */
 XUI_API int xuiTreeViewGetHoverIndex(xui_widget pWidget);
 /* 读取焦点行。 */

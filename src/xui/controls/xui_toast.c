@@ -583,7 +583,7 @@ static bool __xuiToastRefreshHover(xui_toast_model_t* pToast, bool bInvalidate, 
 		}
 		for ( int iSlot = 0; iSlot < pToast->iActiveCount; ++iSlot ) {
 			if ( pToast->arrWidgets[iSlot] != pWidget ) continue;
-			if ( pToast->arrActive[iSlot].bClosing || !xuiWidgetGetVisible(pWidget) ) break;
+			if ( pToast->arrActive[iSlot].bClosing || !xuiWidgetGetEffectiveHitTestVisible(pWidget) ) break;
 			xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
 			if ( !__xuiToastPointInRect(tWorld, iX, iY) ) break;
 			iHover |= 1u << iSlot;
@@ -658,7 +658,6 @@ static int __xuiToastHideSlots(xui_toast_model_t* pToast, int iStart)
 		if ( pWidget == NULL ) continue;
 		int iRet = xuiWidgetSetVisible(pWidget, 0);
 		if ( iRet == XUI_OK ) iRet = xuiWidgetSetEnabled(pWidget, 0);
-		if ( iRet == XUI_OK ) iRet = xuiWidgetSetHitTestVisible(pWidget, 0);
 		if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pWidget, tEmpty);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -881,7 +880,7 @@ static int __xuiToastLayout(xui_toast_model_t* pToast)
 			iRet = xuiWidgetSetRect(pToast->arrWidgets[i], pItem->tRect);
 			if ( iRet == XUI_OK ) iRet = xuiWidgetSetVisible(pToast->arrWidgets[i], 1);
 			if ( iRet == XUI_OK ) iRet = xuiWidgetSetEnabled(pToast->arrWidgets[i], 1);
-			if ( iRet == XUI_OK ) iRet = xuiWidgetSetHitTestVisible(pToast->arrWidgets[i], 1);
+			/* Visibility gates hits on unused slots. Active slots keep their input policy. */
 			if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayer(pToast->arrWidgets[i], XUI_LAYER_TOOLTIP, 120 + i);
 			if ( iRet != XUI_OK ) return iRet;
 		}
@@ -1749,10 +1748,14 @@ static int __xuiToastTypeInit(xui_widget pWidget, void* pTypeData, const void* p
 	int iRet;
 
 	(void)pUser;
-	if ( (pWidget == NULL) || (pTypeData == NULL) || (pCreateData == NULL) ) {
+	if ( (pWidget == NULL) || (pTypeData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pView = (xui_toast_item_view_t*)pTypeData;
+	if ( pCreateData == NULL ) {
+		pView->iSlot = -1;
+		return xuiWidgetSetCacheRenderCallback(pWidget, NULL, NULL);
+	}
 	pCreateView = (const xui_toast_item_view_t*)pCreateData;
 	*pView = *pCreateView;
 	memset(&tPolicy, 0, sizeof(tPolicy));
@@ -1769,7 +1772,6 @@ static int __xuiToastTypeInit(xui_widget pWidget, void* pTypeData, const void* p
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetTabStop(pWidget, 0);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetVisible(pWidget, 0);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEnabled(pWidget, 0);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetHitTestVisible(pWidget, 0);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayer(pWidget, XUI_LAYER_TOOLTIP, 120 + pView->iSlot);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCachePolicy(pWidget, &tPolicy);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAccessibilityProvider(pWidget, __xuiToastAccessibleCount,
@@ -1830,6 +1832,18 @@ static xui_widget_type __xuiToastEnsureType(xui_context pContext)
 		return xuiWidgetFindType(pContext, "toast-item");
 	}
 	return (iRet == XUI_OK) ? pType : NULL;
+}
+
+XUI_API int xuiToastCreatePreviewWidget(xui_context pContext, xui_widget* ppWidget)
+{
+	xui_widget_type pType;
+
+	if ( ppWidget == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	*ppWidget = NULL;
+	if ( !xuiInternalContextIsValid(pContext) ) return XUI_ERROR_INVALID_ARGUMENT;
+	pType = __xuiToastEnsureType(pContext);
+	if ( pType == NULL ) return XUI_ERROR_NOT_INITIALIZED;
+	return xuiWidgetCreateTyped(pContext, pType, ppWidget, NULL);
 }
 
 static void __xuiToastPartsInvalidated(void* raw)

@@ -380,6 +380,46 @@ cleanup:
 	dispose(&f);
 }
 
+static void slot_click_through_survives_reflow(void)
+{
+	fixture_t f = {0};
+	xui_toast_metrics_t metrics = {.iSize = sizeof(metrics)};
+	const uint64_t mouse = XUI_POINTER_ID_MOUSE;
+	const int type = XUI_POINTER_TYPE_MOUSE, left = XUI_POINTER_BUTTON_LEFT;
+	REQUIRE(open_fixture(&f, 640, 420, 1));
+	xui_widget slot = xuiToastGetItemWidget(f.toast, 0);
+	REQUIRE(slot && !xuiWidgetGetEffectiveHitTestVisible(slot) &&
+		xuiWidgetSetHitTestVisible(slot, 0) == XUI_OK);
+	REQUIRE(xuiToastGetMetrics(f.toast, &metrics) == XUI_OK);
+	metrics.iMaxVisible = 1;
+	REQUIRE(xuiToastSetMetrics(f.toast, &metrics) == XUI_OK);
+	int first = show(&f, 0.25f, clicked);
+	int queued = show(&f, 0, clicked);
+	REQUIRE(first > 0 && queued > 0 && xuiToastGetPendingCount(f.toast) == 1);
+	xui_rect_t rect = xuiToastGetItemRect(f.toast, 0);
+	int x = rect.fX + rect.fW / 2, y = rect.fY + rect.fH / 2;
+	REQUIRE(xuiWidgetGetEffectiveVisible(slot) && !xuiWidgetGetHitTestVisible(slot) &&
+		move(&f, x, y, 0) && xuiGetHoverWidget(f.context) == f.root);
+	REQUIRE(down(&f, mouse, type, x, y, left) && up(&f, mouse, type, x, y, left) &&
+		xuiUpdate(f.context, 0.25f) == XUI_OK && f.clicks == 0 &&
+		f.closes == 1 && f.closed == first && f.reason == XUI_TOAST_CLOSE_TIMEOUT);
+	REQUIRE(xuiToastGetPendingCount(f.toast) == 0 && xuiToastGetItemWidget(f.toast, 0) == slot);
+	REQUIRE(xuiToastSetPlacement(f.toast, XUI_TOAST_PLACEMENT_BOTTOM_LEFT) == XUI_OK);
+	rect = xuiToastGetItemRect(f.toast, 0);
+	x = rect.fX + rect.fW / 2;
+	y = rect.fY + rect.fH / 2;
+	REQUIRE(xuiWidgetGetEffectiveVisible(slot) && !xuiWidgetGetHitTestVisible(slot) &&
+		xuiHitTest(f.context, x, y, XUI_WIDGET_HIT_DEFAULT) == f.root);
+	REQUIRE(xuiWidgetSetHitTestVisible(slot, 1) == XUI_OK &&
+		xuiHitTest(f.context, x, y, XUI_WIDGET_HIT_DEFAULT) == slot);
+	CHECK(down(&f, mouse, type, x, y, left) && up(&f, mouse, type, x, y, left) &&
+		xuiUpdate(f.context, 0) == XUI_OK && f.clicks == 1 &&
+		f.closes == 2 && f.closed == queued && f.reason == XUI_TOAST_CLOSE_CLICK &&
+		!xuiWidgetGetEffectiveHitTestVisible(slot));
+cleanup:
+	dispose(&f);
+}
+
 static void accessible_query_budget(void)
 {
 	fixture_t f = {0};
@@ -485,6 +525,7 @@ int main(void)
 	puts("hovered timeout reflow"); hover_during_timeout_reflow();
 	puts("stationary pointer entered by timeout reflow"); hover_entered_by_timeout_reflow();
 	puts("stationary pointer covered by another overlay"); stationary_pointer_cover();
+	puts("click-through survives queue promotion and reflow"); slot_click_through_survives_reflow();
 	puts("accessible query budget and slot reuse"); accessible_query_budget();
 	puts("runtime visible limit"); lower_visible_limit();
 	printf("xui_toast_bounds_test: %d failure(s)\n", failures);

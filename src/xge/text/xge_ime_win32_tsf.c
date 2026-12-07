@@ -2358,6 +2358,14 @@ static LRESULT CALLBACK __xgeImeWindowProc(HWND hWnd, UINT iMessage, WPARAM wPar
 	return DefWindowProcW(hWnd, iMessage, wParam, lParam);
 }
 
+static int __xgeImeWin32SetCandidateRect(xge_rect_t tRect);
+
+static void __xgeImeWin32ResetStartupState(void)
+{
+	g_xgeWin32Ime.bEnabled = 0;
+	g_xgeWin32Ime.bHasCandidateRect = 0;
+}
+
 static void __xgeImeInstallWin32(void)
 {
 	WNDPROC pCurrent;
@@ -2365,7 +2373,6 @@ static void __xgeImeInstallWin32(void)
 
 	if ( g_xgeWin32Ime.hWnd != NULL ) return;
 	g_xgeWin32Ime.hWnd = (HWND)sapp_win32_get_hwnd();
-	g_xgeWin32Ime.bEnabled = 0;
 	g_xgeWin32Ime.iMode = g_xge.iImeMode;
 	if ( g_xgeWin32Ime.hWnd == NULL ) return;
 	if ( !__xgeTsfInitialize(g_xgeWin32Ime.hWnd) ) {
@@ -2382,7 +2389,8 @@ static void __xgeImeInstallWin32(void)
 	}
 	g_xgeWin32Ime.pOriginalWindowProc = (WNDPROC)iPrevious;
 	if ( g_xgeWin32Ime.pOriginalWindowProc == NULL ) g_xgeWin32Ime.pOriginalWindowProc = pCurrent;
-	__xgeTsfSetFocus(0);
+	if ( g_xgeWin32Ime.bHasCandidateRect ) (void)__xgeImeWin32SetCandidateRect(g_xgeWin32Ime.tCandidateRect);
+	__xgeTsfSetFocus(g_xgeWin32Ime.bEnabled && GetFocus() == g_xgeWin32Ime.hWnd);
 }
 
 static int __xgeImeUninstallWin32(void)
@@ -2398,8 +2406,7 @@ static int __xgeImeUninstallWin32(void)
 	 * stable static storage; only clear the detached window-facing state. */
 	g_xgeWin32Ime.hWnd = NULL;
 	g_xgeWin32Ime.pOriginalWindowProc = NULL;
-	g_xgeWin32Ime.bEnabled = 0;
-	g_xgeWin32Ime.bHasCandidateRect = 0;
+	__xgeImeWin32ResetStartupState();
 	return __xgeImeRetireTextClient();
 }
 
@@ -2436,7 +2443,11 @@ static int __xgeImeWin32SetCandidateRect(xge_rect_t tRect)
 	LONG iRight;
 	LONG iBottom;
 
-	if ( g_xgeWin32Ime.hWnd == NULL ) return XGE_ERROR_NOT_INITIALIZED;
+	if ( !g_xge.bInitialized ) return XGE_ERROR_NOT_INITIALIZED;
+	g_xgeWin32Ime.tCandidateRect = tRect;
+	g_xgeWin32Ime.bHasCandidateRect = 1;
+	/* A startup form may focus an input before the native window is created. */
+	if ( g_xgeWin32Ime.hWnd == NULL ) return XGE_OK;
 	memset(&tRuntime, 0, sizeof(tRuntime));
 	memset(&tClient, 0, sizeof(tClient));
 	fScaleX = 1.0f;
@@ -2449,8 +2460,6 @@ static int __xgeImeWin32SetCandidateRect(xge_rect_t tRect)
 	iTop = (LONG)floorf(tRect.fY * fScaleY + 0.5f);
 	iRight = (LONG)floorf((tRect.fX + ((tRect.fW > 1.0f) ? tRect.fW : 1.0f)) * fScaleX + 0.5f);
 	iBottom = (LONG)floorf((tRect.fY + ((tRect.fH > 1.0f) ? tRect.fH : 1.0f)) * fScaleY + 0.5f);
-	g_xgeWin32Ime.tCandidateRect = tRect;
-	g_xgeWin32Ime.bHasCandidateRect = 1;
 	g_xgeWin32Ime.tCandidateClientRect.left = iLeft;
 	g_xgeWin32Ime.tCandidateClientRect.top = iTop;
 	g_xgeWin32Ime.tCandidateClientRect.right = iRight;

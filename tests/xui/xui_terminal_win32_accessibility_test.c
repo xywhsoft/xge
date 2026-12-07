@@ -12,9 +12,9 @@
 #include <wchar.h>
 
 enum { ENABLE = 1, DISABLE, CURSOR_ONLY, MUTATE, DESTROY, COLLECT, HISTORY_BUDGET,
-	PREEDIT_INTACT, CANCEL_PREEDIT };
+	PREEDIT_INTACT, CANCEL_PREEDIT, CLIP_VIEW };
 static xui_context context;
-static xui_widget terminal;
+static xui_widget clip, terminal;
 static LONG checks, failures;
 static int text_events, selection_events;
 static int preedits, composition_ends, input_bytes;
@@ -99,6 +99,13 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		case CURSOR_ONLY: OK(xuiTerminalWriteText(terminal, "\x1b[3;1H\x1b[31m")); OK(xuiTerminalFlush(terminal)); break;
 		case MUTATE: OK(xuiTerminalWriteText(terminal, "\x1b[3;5H+")); OK(xuiTerminalFlush(terminal)); break;
 		case HISTORY_BUDGET: history_budget(); break;
+		case CLIP_VIEW: {
+			int top = LOWORD(lp), bottom = HIWORD(lp);
+			OK(xuiWidgetSetRect(clip, (xui_rect_t){20, 20 + top, 100, 52 - top - bottom}));
+			OK(xuiWidgetSetRect(terminal, (xui_rect_t){0, -top, 100, 52}));
+			OK(xuiLayout(context));
+			break;
+		}
 		case DESTROY: xuiWidgetDestroy(terminal); terminal = NULL; break;
 		case PREEDIT_INTACT:
 			OK(xuiUpdate(context, 0));
@@ -162,6 +169,54 @@ static IUIAutomationTextRange* find(IUIAutomationTextRange* root, const wchar_t*
 	SysFreeString(wanted);
 	REQUIRE(range);
 	return range;
+}
+
+static void clipped_scroll(HWND window, IUIAutomationTextRange* document, IUIAutomationScrollPattern* scroll)
+{
+	const struct {
+		const char* label;
+		const wchar_t* text;
+		int top, bottom;
+		BOOL align_top;
+		double initial, percent, y;
+	} cases[] = {
+		{"unclipped-top", L"e\x0301\x0323\x754c!", 0, 0, TRUE, 0, 56.25, 20},
+		{"clipped-top", L"three", 20, 0, TRUE, 0, 43.75, 40},
+		{"clipped-bottom", L"three", 0, 20, FALSE, 100, 56.25, 36},
+		{"clipped-both-first-row", L"three\nfour", 19, 9, TRUE, 0, 46.875, 39},
+		{"clipped-both-last-row", L"\x754c!\nthree", 9, 19, FALSE, 100, 53.125, 37},
+		{"unclipped-bottom", L"three", 0, 0, FALSE, 100, 0, 54},
+	};
+	POINT origin = {0};
+	REQUIRE(ClientToScreen(window, &origin));
+	for ( unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i ) {
+		REQUIRE(SendMessageW(window, WM_APP, CLIP_VIEW, MAKELPARAM(cases[i].top, cases[i].bottom)) == 1);
+		HR(IUIAutomationScrollPattern_SetScrollPercent(scroll, -1, cases[i].initial));
+		IUIAutomationTextRange* range = find(document, cases[i].text);
+		HR(IUIAutomationTextRange_ScrollIntoView(range, cases[i].align_top));
+		double percent;
+		HR(IUIAutomationScrollPattern_get_CurrentVerticalScrollPercent(scroll, &percent));
+		SAFEARRAY* boxes = NULL;
+		HR(IUIAutomationTextRange_GetBoundingRectangles(range, &boxes));
+		REQUIRE(boxes && boxes->rgsabound[0].cElements % 4 == 0);
+		unsigned long count = boxes->rgsabound[0].cElements / 4;
+		double y = -1, height = 0;
+		if ( count ) {
+			double* coords;
+			HR(SafeArrayAccessData(boxes, (void**)&coords));
+			unsigned long at = cases[i].align_top ? 0 : (count - 1) * 4;
+			y = coords[at + 1] - origin.y;
+			height = coords[at + 3];
+			HR(SafeArrayUnaccessData(boxes));
+		}
+		printf("%s: scroll=%.3f%% (want %.3f%%), rectangles=%lu, edge row y=%.0f h=%.0f (want %.0f/16)\n",
+			cases[i].label, percent, cases[i].percent, count, y, height, cases[i].y);
+		CHECK(percent == cases[i].percent);
+		CHECK(count > 0 && y == cases[i].y && height == 16);
+		CHECK(range_text(range, cases[i].text, true));
+		SafeArrayDestroy(boxes);
+		IUIAutomationTextRange_Release(range);
+	}
 }
 
 static DWORD WINAPI client_thread(void* argument)
@@ -244,6 +299,7 @@ static DWORD WINAPI client_thread(void* argument)
 	HR(IUIAutomationScrollPattern_get_CurrentVerticalScrollPercent(scroll, &percent));
 	CHECK(percent > 0);
 	IUIAutomationTextRange_Release(row);
+	clipped_scroll(window, document, scroll);
 
 	match = find(document, L"e\x0301\x0323\x754c");
 	HR(IUIAutomationTextRange_Select(match));
@@ -489,19 +545,18 @@ int main(int argc, char** argv)
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));
 	OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL));
+	OK(xuiWidgetCreate(context, &clip));
+	OK(xuiWidgetAddChild(root, clip));
+	OK(xuiWidgetSetLayoutType(clip, XUI_LAYOUT_MANUAL));
+	OK(xuiWidgetSetOverflow(clip, XUI_OVERFLOW_CLIP));
 	OK(xuiTerminalCreate(context, &terminal, &desc));
+	OK(xuiWidgetAddChild(clip, terminal));
 	if ( clipped ) {
-		xui_widget clip;
-		OK(xuiWidgetCreate(context, &clip));
-		OK(xuiWidgetAddChild(root, clip));
-		OK(xuiWidgetSetLayoutType(clip, XUI_LAYOUT_MANUAL));
-		OK(xuiWidgetSetOverflow(clip, XUI_OVERFLOW_CLIP));
 		OK(xuiWidgetSetRect(clip, (xui_rect_t){30, 40, 140, 32}));
-		OK(xuiWidgetAddChild(clip, terminal));
 		OK(xuiWidgetSetRect(terminal, (xui_rect_t){0, -20, 132, 68}));
 	} else {
-		OK(xuiWidgetAddChild(root, terminal));
-		OK(xuiWidgetSetRect(terminal, (xui_rect_t){20, 20, 100, 52}));
+		OK(xuiWidgetSetRect(clip, (xui_rect_t){20, 20, 100, 52}));
+		OK(xuiWidgetSetRect(terminal, (xui_rect_t){0, 0, 100, 52}));
 	}
 	OK(xuiWidgetSetAccessibleName(terminal, "Terminal range fixture"));
 	OK(xuiLayout(context));

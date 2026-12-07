@@ -447,6 +447,8 @@ struct xui_pointer_state_t {
 	xui_pointer_press_state_t arrPresses[XUI_INPUT_BUTTON_COUNT];
 };
 
+enum { XUI_CACHE_CONTENT_TRANSIENT = -1 };
+
 typedef struct xui_widget_cache_slot_t {
 	uint32_t iStateId;
 	xui_surface pSurface;
@@ -495,6 +497,7 @@ struct xui_context_t {
 	xui_proxy_t tProxy;
 	xui_proxy_caps_t tProxyCaps;
 	int bHasProxy;
+	bool bXgeDefault;
 	int fViewportWidth;
 	int fViewportHeight;
 	float fDpiScale;
@@ -589,6 +592,8 @@ struct xui_context_t {
 	int iDestroyFlushDepth;
 	int iWidgetCallbackDepth;
 	int iOperationDepth;
+	bool bRenderingFrame;
+	bool bHasTransientCaches;
 	bool bGuardedCallback;
 	bool bGuardedCallbackScopePending;
 	xui_call_scope_t* pCallScopes;
@@ -833,6 +838,7 @@ struct xui_widget_t {
 	xui_widget pStateChangeNext;
 	int iChildCount;
 	xui_rect_t tRect;
+	xui_rect_t tRequestedRect;
 	xui_layout_t tLayout;
 	xui_vec2_t tMeasuredSize;
 	xui_vec2_t tMeasureConstraint;
@@ -872,7 +878,7 @@ struct xui_widget_t {
 	int bRenderGeometryDirty;
 	int bRenderStructureDirty;
 	int bSubtreeRenderStructureDirty;
-	int bSubtreePrepareFrameDependent;
+	unsigned iSubtreePrepareFlags;
 	int bSubtreeHasUpdate;
 	int bSubtreeHasInactiveUpdate;
 	uint32_t iStateId;
@@ -903,6 +909,7 @@ struct xui_widget_t {
 	int iInlineStyleCount;
 	uint8_t iEditEventMode;
 	uint8_t bLayoutParentLocalRect;
+	uint8_t bRequestedRectParentLocal;
 	xui_style_prop_t* pResolvedStyle;
 	int iResolvedStyleCount;
 	uint32_t iResolvedStyleHash;
@@ -1161,6 +1168,8 @@ int xuiInternalLayoutTranslateClippedChild(xui_widget pParent, xui_widget pChild
 int xuiInternalEnsureLayout(xui_context pContext);
 int xuiInternalContextHasProxy(xui_context pContext);
 xui_proxy xuiInternalContextGetProxy(xui_context pContext);
+int xuiInternalXgeLoadSvgIcon(xui_proxy pProxy, xui_surface* ppSurface, const char* sPath,
+    const void* pMemory, int iSize, int iWidth, int iHeight);
 int xuiInternalSurfaceDependencySync(xui_proxy pProxy, xui_surface pSurface,
 	xui_surface_dependency_t* pDependencies, int iIndex);
 void xuiInternalUtf8TrimIncomplete(char* sText);
@@ -1301,6 +1310,10 @@ xui_rect_t xuiInternalWindowFrameResize(xui_rect_t tRect, xui_rect_t tBounds,
 	uint32_t iEdges, float fDX, float fDY, float fMinWidth, float fMinHeight);
 
 int xuiInternalWidgetIsValid(xui_widget pWidget);
+int xuiInternalWidgetSetRequestedRect(xui_widget pWidget, xui_rect_t tRect, int bParentLocal);
+int xuiInternalWidgetEffectiveCachePolicy(xui_widget pWidget);
+int xuiInternalWidgetUsesTransientPaint(xui_widget pWidget);
+void xuiInternalWidgetReleaseTransientCaches(xui_context pContext);
 /* Intersect a widget's world bounds with the viewport and clipping ancestors. */
 #if defined(__GNUC__) && !defined(_WIN32)
 __attribute__((visibility("hidden")))

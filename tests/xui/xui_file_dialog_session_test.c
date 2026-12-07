@@ -222,6 +222,55 @@ cleanup:
 	if (dialog) xuiFileDialogDestroy(dialog);
 }
 
+typedef struct validation_navigation {
+	result_log result_log;
+	int reuse, count, status;
+} validation_navigation;
+
+static int navigate_on_validation(xui_widget widget, const xui_edit_event_t* event, void* user)
+{
+	validation_navigation* probe = user;
+	result_log* log = &probe->result_log;
+	(void)widget;
+	if (event->iType != XUI_EDIT_EVENT_VALIDATION_CHANGED || ++probe->count != 1) return XUI_OK;
+	if (probe->reuse) {
+		xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sFileName = "",
+			.onResult = result, .pResultUser = log};
+		probe->status = xuiFileDialogSetOpen(*log->dialog, 0);
+		if (probe->status == XUI_OK) probe->status = xuiFileDialogShow(log->context, log->dialog, &desc);
+	} else {
+		probe->status = xuiFileDialogSetDirectory(*log->dialog, SUB);
+	}
+	return XUI_OK;
+}
+
+static void validation_supersedes_submit(xui_context context, int reuse_dialog)
+{
+	xui_file_dialog dialog = NULL;
+	validation_navigation probe = {.result_log = {.context = context, .dialog = &dialog}, .reuse = reuse_dialog};
+	result_log* log = &probe.result_log;
+	xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = FIXTURE,
+		.onResult = result, .pResultUser = log};
+	REQUIRE(xuiOpenFileDialog(context, &dialog, &desc) == XUI_OK);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	REQUIRE(xuiFileDialogSelectIndex(dialog, find_entry(dialog, "alpha.txt")) == XUI_OK);
+	REQUIRE(xuiInputSetError(name, 1) == XUI_OK && xuiEditSetEvent(name, navigate_on_validation, &probe) == XUI_OK);
+	int status = xuiFileDialogCommit(dialog);
+	printf("validation %s: submit=%d nested=%d open=%d results=%d path='%s'\n",
+		reuse_dialog ? "reuse" : "navigation", status, probe.status, xuiFileDialogIsOpen(dialog), log->count, log->path);
+	CHECK(status == XUI_OK && probe.count == 1 && probe.status == XUI_OK);
+	CHECK(!strcmp(xuiFileDialogGetDirectory(dialog), reuse_dialog ? FIXTURE : SUB));
+	CHECK(xuiListViewGetSelected(list) == -1 && !xuiInputGetText(name)[0]);
+	CHECK(xuiFileDialogGetResult(dialog) == XUI_FILE_DIALOG_RESULT_NONE && !xuiFileDialogGetResultPath(dialog)[0]);
+	REQUIRE(xuiFileDialogIsOpen(dialog) && log->count == 0);
+	REQUIRE(xuiFileDialogSelectIndex(dialog, find_entry(dialog, reuse_dialog ? "alpha.txt" : "inside.txt")) == XUI_OK);
+	CHECK(xuiFileDialogCommit(dialog) == XUI_OK && !xuiFileDialogIsOpen(dialog) && log->count == 1 &&
+		log->result == XUI_FILE_DIALOG_RESULT_OK && !strcmp(log->path, reuse_dialog ? FILE_A : FILE_B));
+cleanup:
+	if (dialog) xuiFileDialogDestroy(dialog);
+}
+
 static void blocked_modeless(xui_context context)
 {
 	xui_file_dialog modal = NULL, modeless = NULL;
@@ -413,6 +462,8 @@ int main(void)
 	save_activation(context, XGE_KEY_KP_ENTER);
 	save_activation(context, 0);
 	reuse(context);
+	validation_supersedes_submit(context, 0);
+	validation_supersedes_submit(context, 1);
 	blocked_modeless(context);
 	refresh_tree(context);
 	REQUIRE(xuiBuiltinAssetGetRect("file_dialog_folder", &icons[0]) == XUI_OK);

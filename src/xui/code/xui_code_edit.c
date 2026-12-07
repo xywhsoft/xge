@@ -90,6 +90,8 @@ typedef struct xui_code_find_window_t {
 	xui_widget pEditor;
 	xui_code_find_scope pFindScope;
 	int iFindRangeStart, iFindRangeEnd;
+	int iConfiguredRangeStart, iConfiguredRangeEnd;
+	uint32_t iConfiguredFlags;
 	int bUpdating, bPending;
 	float fPendingElapsed;
 	uint32_t iTargetVersion;
@@ -270,6 +272,7 @@ typedef struct xui_code_edit_data_t {
 	int iMarginSelectAnchorEnd;
 	float fScrollX;
 	float fScrollY;
+	xui_vec2_t tPendingScroll;
 	uint32_t iMaxLineLengthVersion;
 	int iMaxLineLengthTabColumns;
 	int iCachedMaxLineLength;
@@ -3888,6 +3891,15 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return iRet;
+}
+
+static int __xuiCodeEditLayoutComplete(xui_widget pWidget, xui_rect_t tContent, void* pUser)
+{
+	xui_code_edit_data_t* pData = __xuiCodeEditGetData(pWidget);
+	(void)pUser;
+	if ( pData == NULL || (pData->tPendingScroll.fX == 0.0f && pData->tPendingScroll.fY == 0.0f) ||
+	     tContent.fW <= 0 || tContent.fH <= 0 || !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_OK;
+	return xuiCodeEditSetScroll(pWidget, pData->tPendingScroll.fX, pData->tPendingScroll.fY);
 }
 
 typedef enum xui_code_edit_wrap_move_t {
@@ -8736,6 +8748,7 @@ XUI_API xui_widget_type xuiCodeEditGetType(xui_context pContext)
 	tDesc.onInit = __xuiCodeEditInit;
 	tDesc.onDestroy = __xuiCodeEditDestroy;
 	tDesc.onContentMeasure = __xuiCodeEditMeasure;
+	tDesc.onLayoutComplete = __xuiCodeEditLayoutComplete;
 	tDesc.onCacheRender = __xuiCodeEditCacheRender;
 	tDesc.onUpdate = __xuiCodeEditUpdate;
 	tDesc.onQueryCursor = __xuiCodeEditQueryCursor;
@@ -9389,6 +9402,12 @@ static int __xuiCodeEditFindSelectionSnapshot(xui_code_edit_data_t* pData, uint3
 	return XUI_OK;
 }
 
+static int __xuiCodeEditFindHasRange(const xui_find_options_t* pOptions)
+{
+	return pOptions != NULL && (pOptions->iRangeEnd > pOptions->iRangeStart ||
+		(pOptions->iRangeEnd <= 0 && pOptions->iRangeStart > 0));
+}
+
 static int __xuiCodeEditFindResolve(xui_code_edit_data_t* pData, const xui_find_options_t* pOptions, int bBackward, const char** psPattern, const char** psReplacement, uint32_t* pFlags, int* pStartOffset, int* pRangeStart, int* pRangeEnd)
 {
 	const char* sPattern;
@@ -9407,16 +9426,13 @@ static int __xuiCodeEditFindResolve(xui_code_edit_data_t* pData, const xui_find_
 	iFlags = (pOptions != NULL) ? pOptions->iFlags : pData->iFindFlags;
 	if ( bBackward ) iFlags |= XUI_FIND_BACKWARD;
 	else iFlags &= ~XUI_FIND_BACKWARD;
-	iRet = __xuiCodeEditFindSelectionSnapshot(pData, iFlags, &iStart, &iEnd);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( pOptions != NULL && (iFlags & XUI_FIND_SELECTION) == 0 && pOptions->iRangeEnd > pOptions->iRangeStart ) {
+	if ( __xuiCodeEditFindHasRange(pOptions) ) {
 		iStart = __xuiCodeEditClampOffset(pData, pOptions->iRangeStart);
-		iEnd = __xuiCodeEditClampOffset(pData, pOptions->iRangeEnd);
-		if ( iEnd < iStart ) {
-			int iSwap = iStart;
-			iStart = iEnd;
-			iEnd = iSwap;
-		}
+		iEnd = pOptions->iRangeEnd <= 0 ? xuiCodeDocumentGetLength(pData->pDocument) :
+			__xuiCodeEditClampOffset(pData, pOptions->iRangeEnd);
+	} else {
+		iRet = __xuiCodeEditFindSelectionSnapshot(pData, iFlags, &iStart, &iEnd);
+		if ( iRet != XUI_OK ) return iRet;
 	}
 	iSelStart = 0;
 	iSelEnd = 0;
@@ -10742,8 +10758,7 @@ static int __xuiCodeEditReplaceCurrentOperation(xui_widget pWidget, const xui_fi
 	sOutput = NULL;
 	iRet = __xuiCodeEditFindResolve(pData, pOptions, 0, &sPattern, &sReplacement, &iFlags, &iStartOffset, &iRangeStart, &iRangeEnd);
 	if ( iRet != XUI_OK ) return iRet;
-	bFullRange = !(iFlags & XUI_FIND_SELECTION) &&
-		(pOptions == NULL || pOptions->iRangeEnd <= pOptions->iRangeStart);
+	bFullRange = !(iFlags & XUI_FIND_SELECTION) && !__xuiCodeEditFindHasRange(pOptions);
 	const int bExplicitStart = pOptions != NULL && pOptions->iStartOffset > 0;
 	xui_find_options_t tMoveOptions = pOptions != NULL ? *pOptions :
 		(xui_find_options_t){.iSize = sizeof(tMoveOptions), .iFlags = iFlags, .iStartOffset = -1};
@@ -11749,12 +11764,21 @@ XUI_API xui_widget xuiCodeEditGetVScrollBarWidget(xui_widget pWidget)
 XUI_API int xuiCodeEditSetScroll(xui_widget pWidget, float fScrollX, float fScrollY)
 {
 	xui_code_edit_data_t* pData;
+	xui_rect_t tContent;
 	int iRet;
 
 	pData = __xuiCodeEditGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !isfinite(fScrollX) || !isfinite(fScrollY) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( fScrollX < 0.0f ) fScrollX = 0.0f;
 	if ( fScrollY < 0.0f ) fScrollY = 0.0f;
+	tContent = xuiWidgetGetContentRect(pWidget);
+	/* The current viewport can still describe the size before a hidden tab was resized. */
+	if ( !xuiWidgetGetEffectiveVisible(pWidget) || tContent.fW <= 0 || tContent.fH <= 0 ) {
+		pData->tPendingScroll = (xui_vec2_t){pData->bWordWrap ? 0.0f : fScrollX, fScrollY};
+	} else {
+		pData->tPendingScroll = (xui_vec2_t){0};
+	}
 	if ( pData->fScrollX != fScrollX || pData->fScrollY != fScrollY )
 		__xuiCodeEditCancelPointerHover(pData);
 	pData->fScrollX = fScrollX;
@@ -11877,6 +11901,7 @@ static int __xuiCodeEditEnsureCaretVisible(xui_widget pWidget, bool bFromPointer
 	}
 	iRet = xuiScrollModelSetOffset(&pData->tScrollModel, fScrollX, fScrollY);
 	if ( iRet != XUI_OK ) return iRet;
+	pData->tPendingScroll = (xui_vec2_t){0};
 	(void)xuiScrollModelGetOffset(&pData->tScrollModel, &fScrollX, &fScrollY);
 	pData->fScrollX = fScrollX;
 	pData->fScrollY = fScrollY;
@@ -11998,6 +12023,7 @@ XUI_API int xuiCodeEditSetWordWrap(xui_widget pWidget, int bWordWrap)
 	pData->bWordWrap = bNext;
 	pData->bBidiTrailing = false;
 	pData->fScrollX = 0.0f;
+	pData->tPendingScroll.fX = 0.0f;
 	__xuiCodeEditLineLayoutsClear(pData);
 	__xuiCodeEditWrapIndexClear(pData);
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);

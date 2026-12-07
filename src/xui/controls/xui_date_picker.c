@@ -3832,22 +3832,6 @@ static int __xuiDatePickerInit(xui_widget pWidget, void* pTypeData, const void* 
 	return __xuiDatePickerSyncState(pWidget, pData);
 }
 
-static void __xuiDatePickerDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
-{
-	xui_date_picker_data_t* pData;
-
-	(void)pWidget;
-	(void)pUser;
-	pData = (xui_date_picker_data_t*)pTypeData;
-	if ( pData != NULL ) {
-		if ( pData->pPanel != NULL ) {
-			(void)__xuiDatePickerPanelCancelPointer(pData->pPanel, pData);
-		}
-		if ( pData->pPopup != NULL ) (void)xuiInternalWidgetDestroyPart(pWidget,pData->pPopup);
-		memset(pData, 0, sizeof(*pData));
-	}
-}
-
 static void __xuiDatePickerRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
 {
 	xui_style_property_info_t tInfo;
@@ -3968,7 +3952,6 @@ XUI_API xui_widget_type xuiDatePickerGetType(xui_context pContext)
 	tDesc.iFlags = XUI_WIDGET_TYPE_DEFAULT_LAYOUT | XUI_WIDGET_TYPE_DEFAULT_CACHE_POLICY;
 	tDesc.iTypeDataSize = sizeof(xui_date_picker_data_t);
 	tDesc.onInit = __xuiDatePickerInit;
-	tDesc.onDestroy = __xuiDatePickerDestroy;
 	tDesc.onContentMeasure = __xuiDatePickerContentMeasure;
 	tDesc.onCacheRender = __xuiDatePickerCacheRender;
 	__xuiDatePickerDefaultLayout(&tDesc.tLayout);

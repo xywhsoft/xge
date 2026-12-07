@@ -3,6 +3,7 @@
 #include "xui_internal.h"
 
 #include "xui_code_command_internal.h"
+#include "xui_code_document_internal.h"
 
 #include <limits.h>
 #include <stdint.h>
@@ -597,7 +598,7 @@ XUI_API int xuiCodeCommandExecute(const xui_code_command_context_t* pContext, in
 		break;
 	case XUI_CODE_COMMAND_REDO:
 		if ( pContext->bReadonly ) return XUI_ERROR_UNSUPPORTED;
-		iRet = xuiCodeDocumentRedo(pContext->pDocument);
+		iRet = xuiInternalCodeDocumentRedo(pContext->pDocument, pContext->pSelection);
 		break;
 	case XUI_CODE_COMMAND_FOLD_TOGGLE:
 		if ( pContext->pFoldState == NULL || pContext->pDocument == NULL || pContext->pSelection == NULL ) return XUI_ERROR_INVALID_ARGUMENT;

@@ -2,6 +2,9 @@
 #if XGE_ENABLE_XUI
 #include "xui_internal.h"
 #include "xui_builtin_atlas.h"
+#if defined(XGE_STATIC_BUILD)
+#include "xui_xge_features.h"
+#endif
 
 #include <string.h>
 
@@ -122,7 +125,12 @@ static int __xuiBuiltinAssetGetAtlasOperation(xui_context pContext, xui_surface*
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( (pProxy == NULL) || (pProxy->surfaceCreateRGBA == NULL) || (pProxy->zstdDecompress == NULL) ) {
+    if(!pProxy || !pProxy->surfaceCreateRGBA)return XUI_ERROR_UNSUPPORTED;
+    xui_zstd_decompress_proc decompress=pProxy->zstdDecompress;
+#if defined(XGE_STATIC_BUILD)
+    if(pContext->bXgeDefault)decompress=xuiInternalXgeZstdDecompress;
+#endif
+    if(!decompress){
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	iPixelSize = g_iXuiBuiltinAtlasRgbaSize;
@@ -131,8 +139,8 @@ static int __xuiBuiltinAssetGetAtlasOperation(xui_context pContext, xui_surface*
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
 	iDecodedSize = 0;
-	iRet = pProxy->zstdDecompress(pProxy, pPixels, iPixelSize,
-		g_arrXuiBuiltinAtlasRgbaZstd, g_iXuiBuiltinAtlasRgbaZstdSize, &iDecodedSize);
+    iRet=decompress(pProxy,pPixels,iPixelSize,
+        g_arrXuiBuiltinAtlasRgbaZstd,g_iXuiBuiltinAtlasRgbaZstdSize,&iDecodedSize);
 	if ( (iRet != XUI_OK) || (iDecodedSize != iPixelSize) ) {
 		xrtFree(pPixels);
 		return (iRet != XUI_OK) ? iRet : XUI_ERROR_RESOURCE_FAILED;

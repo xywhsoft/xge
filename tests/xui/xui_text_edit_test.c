@@ -342,6 +342,51 @@ cleanup:
 	return iFailed ? 2 : fails ? 1 : 0;
 }
 
+static int __xuiTextEditCheckHiddenScroll(void)
+{
+	xui_test_proxy_state_t proxy;
+	xui_context ui=NULL;
+	xui_widget root=NULL,host=NULL,editor=NULL;
+	xui_font font=NULL;
+	float x=0,y=0;
+	int start=0,end=0,iFailed=0;
+	const xui_text_edit_desc_t desc={.iSize=sizeof(desc),
+		.sText="012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\n"
+			"line 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n"
+			"line 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\n"};
+	xuiTestProxyInit(&proxy);
+	XUI_TEST_CHECK(xuiCreate(&ui)==XUI_OK && xuiSetProxy(ui,&proxy.tProxy)==XUI_OK &&
+		proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"textedit.ttf",14.0f,0)==XUI_OK &&
+		xuiSetDefaultFont(ui,font)==XUI_OK && xuiInputViewport(ui,900,600)==XUI_OK &&
+		xuiWidgetCreate(ui,&root)==XUI_OK && xuiSetRootWidget(ui,root)==XUI_OK &&
+		xuiWidgetCreate(ui,&host)==XUI_OK && xuiWidgetAddChild(root,host)==XUI_OK &&
+		xuiWidgetSetRect(host,(xui_rect_t){0,0,890,590})==XUI_OK &&
+		xuiTextEditCreate(ui,&editor,&desc)==XUI_OK && xuiWidgetAddChild(host,editor)==XUI_OK &&
+		xuiWidgetSetSizeMode(editor,XUI_SIZE_FIXED,XUI_SIZE_FIXED)==XUI_OK &&
+		xuiWidgetSetRect(editor,(xui_rect_t){0,0,850,430})==XUI_OK &&
+		xuiWidgetSetPreferredSize(editor,(xui_vec2_t){850,430})==XUI_OK &&
+		xuiLayout(ui)==XUI_OK && xuiTextEditSetSelection(editor,1,6)==XUI_OK,"hidden TextEdit fixture");
+	XUI_TEST_CHECK(xuiWidgetSetVisible(host,0)==XUI_OK &&
+		xuiTextEditSetScroll(editor,45,75)==XUI_OK && xuiTextEditSetScroll(editor,NAN,0)==XUI_ERROR_INVALID_ARGUMENT &&
+		xuiWidgetSetPreferredSize(editor,(xui_vec2_t){220,104})==XUI_OK &&
+		xuiWidgetSetRect(editor,(xui_rect_t){0,0,220,104})==XUI_OK &&
+		xuiWidgetSetVisible(host,1)==XUI_OK && xuiLayout(ui)==XUI_OK &&
+		xuiTextEditGetScroll(editor,&x,&y)==XUI_OK && xuiTextEditGetSelection(editor,&start,&end)==XUI_OK,
+		"resize the hidden editor and reveal it");
+	printf("TextEdit first reveal: viewport %dx%d offset %.0f/%.0f selection %d/%d\n",
+		xuiWidgetGetRect(editor).fW,xuiWidgetGetRect(editor).fH,x,y,start,end);
+	XUI_TEST_CHECK(xuiWidgetGetRect(editor).fW==220 && xuiWidgetGetRect(editor).fH==104 &&
+		x==45 && y==75 && start==1 && end==6,"first reveal restores both offsets and keeps the selection");
+	XUI_TEST_CHECK(xuiWidgetSetVisible(host,0)==XUI_OK &&
+		xuiTextEditSetScroll(editor,50,80)==XUI_OK && xuiTextEditSetScroll(editor,0,0)==XUI_OK &&
+		xuiWidgetSetVisible(host,1)==XUI_OK && xuiLayout(ui)==XUI_OK &&
+		xuiTextEditGetScroll(editor,&x,&y)==XUI_OK && x==0 && y==0,"explicit zero replaces a pending offset");
+cleanup:
+	if ( ui ) xuiDestroy(ui);
+	if ( font ) proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+	return iFailed;
+}
+
 int main(int argc, char** argv)
 {
 	xui_test_proxy_state_t tState;
@@ -396,7 +441,9 @@ int main(int argc, char** argv)
 	int i;
 
 	if ( argc == 2 && !strcmp(argv[1], "--rejected-ime") ) return test_rejected_ime_commit();
+	if ( argc == 2 && !strcmp(argv[1], "--hidden-scroll") ) return __xuiTextEditCheckHiddenScroll();
 	if ( argc != 1 ) return 2;
+	if ( __xuiTextEditCheckHiddenScroll() ) return 1;
 
 	pContext = NULL;
 	pRoot = NULL;
@@ -1071,6 +1118,38 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(iRet == XUI_OK && iStart == 22 && iEnd == 27, "selection find stays in range");
 	iRet = xuiTextEditClearFind(pTextEdit);
 	XUI_TEST_CHECK(iRet == XUI_OK, "clear find");
+
+	/* Explicit ranges must win even when the caller supplies the selection flag. */
+	tFind.iRangeStart = 11;
+	tFind.iRangeEnd = 16;
+	iRet = xuiTextEditSetSelection(pTextEdit, 0, 0);
+	if ( iRet == XUI_OK ) iRet = xuiTextEditFindNext(pTextEdit, &tFind);
+	if ( iRet == XUI_OK ) iRet = xuiTextEditGetSelection(pTextEdit, &iStart, &iEnd);
+	XUI_TEST_CHECK(iRet == XUI_OK && iStart == 11 && iEnd == 16, "explicit selection range works with a collapsed caret");
+	tFind.sPattern = "beta";
+	tFind.iRangeStart = 0;
+	tFind.iRangeEnd = 5;
+	iRet = xuiTextEditFindNext(pTextEdit, &tFind);
+	XUI_TEST_CHECK(iRet == XUI_ERROR_UNSUPPORTED, "new explicit range wins over a previous scoped search");
+	iRet = xuiTextEditSetSelection(pTextEdit, 0, 0);
+	if ( iRet == XUI_OK ) iRet = xuiTextEditOpenFind(pTextEdit);
+	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiInputGetText(xuiGetFocusWidget(pContext)), "beta") == 0,
+		"find window keeps the authored phrase after a scoped search with no matches");
+	XUI_TEST_CHECK(xuiTextEditFindNext(pTextEdit, NULL) == XUI_ERROR_UNSUPPORTED,
+		"find window keeps the scoped range after the caret collapses");
+	iRet = xuiWindowSetOpen(xuiTextEditGetFindWindow(pTextEdit), 0);
+	XUI_TEST_CHECK(iRet == XUI_OK, "close range test find window");
+	tFind.iFlags = XUI_FIND_CASE_SENSITIVE;
+	tFind.sPattern = "alpha";
+	tFind.iRangeStart = 17;
+	tFind.iRangeEnd = -1;
+	iRet = xuiTextEditFindNext(pTextEdit, &tFind);
+	if ( iRet == XUI_OK ) iRet = xuiTextEditGetSelection(pTextEdit, &iStart, &iEnd);
+	XUI_TEST_CHECK(iRet == XUI_OK && iStart == 22 && iEnd == 27, "open-ended explicit range searches only the suffix");
+	tFind.iRangeStart = 0;
+	tFind.iRangeEnd = 0;
+	XUI_TEST_CHECK(xuiTextEditClearFind(pTextEdit) == XUI_OK, "clear range test find state");
+	puts("TextEdit find ranges: explicit bounds, suffix, and native window scope passed.");
 
 	tFind.iFlags = XUI_FIND_CASE_SENSITIVE;
 	iRet = xuiTextEditSetSelection(pTextEdit, 0, 0);

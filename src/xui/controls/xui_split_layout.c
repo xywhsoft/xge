@@ -1071,6 +1071,23 @@ static int __xuiSplitLayoutSetDividerAxis(xui_widget pSplit, xui_split_layout_da
 	return __xuiSplitLayoutApplyDividerAxis(pSplit, pData, iDivider, fAxis, 0);
 }
 
+XUI_API int xuiSplitLayoutGetDividerLimits(xui_widget widget, int divider, float* minimum, float* maximum)
+{
+	xui_split_layout_data_t* data = __xuiSplitLayoutGetData(widget);
+	if ( data == NULL || divider < 0 || divider >= data->iPaneCount - 1 ||
+	     (minimum == NULL && maximum == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
+	__xuiSplitLayoutRefreshGeometry(widget, data);
+	if ( minimum != NULL ) *minimum = __xuiSplitLayoutClampDragAxis(data, divider, -XUI_LAYOUT_UNBOUNDED);
+	if ( maximum != NULL ) *maximum = __xuiSplitLayoutClampDragAxis(data, divider, XUI_LAYOUT_UNBOUNDED);
+	return XUI_OK;
+}
+
+XUI_API int xuiSplitLayoutSetDividerPosition(xui_widget widget, int divider, float position)
+{
+	if ( !isfinite(position) ) return XUI_ERROR_INVALID_ARGUMENT;
+	return __xuiSplitLayoutSetDividerAxis(widget, __xuiSplitLayoutGetData(widget), divider, position);
+}
+
 static int __xuiSplitLayoutEqualizeDivider(xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider)
 {
 	xui_rect_t tBefore;

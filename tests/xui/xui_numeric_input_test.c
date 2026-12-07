@@ -790,6 +790,10 @@ int main(void)
 	iRet = xuiNumericInputSetRange(pNumeric, 2.2f, 2.8f);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT, "integer range rejects interval without integer");
 	iRet = xuiNumericInputSetRange(pNumeric, -FLT_MAX, FLT_MAX);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiNumericInputSetText(pNumeric, "16777217") == XUI_OK &&
+		xuiNumericInputCommit(pNumeric) == XUI_OK && strcmp(xuiNumericInputGetText(pNumeric), "16777217") == 0 &&
+		xuiNumericInputStep(pNumeric, 1) == XUI_OK && strcmp(xuiNumericInputGetText(pNumeric), "16777218") == 0,
+		"integer draft and spin retain precision above 2^24");
 	XUI_TEST_CHECK(iRet == XUI_OK, "large integer range set");
 	iRet = xuiNumericInputSetValue(pNumeric, FLT_MAX);
 	XUI_TEST_CHECK(iRet == XUI_OK && isfinite(xuiNumericInputGetValue(pNumeric)) &&

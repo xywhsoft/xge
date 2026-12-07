@@ -263,6 +263,16 @@ static int __xuiTreeViewDecorationHitRegression(xui_context pContext, xui_widget
 		fY = tWorld.fY + tItem.fY + 11.0f;
 		fExpanderX = tWorld.fX + tItem.fX + 8.0f + arrIndent[j];
 		iSelectCount = xuiTreeViewGetSelectCount(pTree);
+		int iNodeId = -1;
+		float fLocalX = fExpanderX - tWorld.fX;
+		float fLocalY = fY - tWorld.fY;
+		XUI_TEST_CHECK(xuiTreeViewHitTest(pTree, fLocalX + 15.5f, fLocalY, &iNodeId) == XUI_TREE_VIEW_HIT_CHECKBOX &&
+			iNodeId == 4110, "query uses the native checkbox precedence where padded parts overlap");
+		XUI_TEST_CHECK(xuiTreeViewHitTest(pTree, fLocalX + 7.0f, fLocalY, &iNodeId) == XUI_TREE_VIEW_HIT_EXPANDER &&
+			iNodeId == 4110, "query resolves the scrolled branch disclosure");
+		XUI_TEST_CHECK(xuiTreeViewHitTest(pTree, fLocalX + 38.0f, fLocalY, NULL) == XUI_TREE_VIEW_HIT_ROW &&
+			xuiTreeViewHitTest(pTree, fLocalX, -1.0f, &iNodeId) == XUI_TREE_VIEW_HIT_NONE && iNodeId == -1,
+			"query classifies labels and misses without mutating selection");
 
 		/* The checkbox starts 19 px after the disclosure origin; its label starts at 37 px. */
 		XUI_TEST_CHECK(__xuiTreeViewClick(pContext, fExpanderX + 19.0f, fY) == XUI_OK &&

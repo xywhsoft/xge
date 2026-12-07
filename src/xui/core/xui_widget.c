@@ -1652,9 +1652,14 @@ static void __xuiWidgetMarkDirtyOnly(xui_widget pWidget, uint32_t iFlags)
 	xuiInternalContextBumpGeneration(pWidget->pContext);
 }
 
+static void __xuiWidgetCacheSizeChanged(xui_widget pWidget);
+
 void xuiInternalWidgetMarkDirtyFlags(xui_widget pWidget, uint32_t iFlags)
 {
-	if ( __xuiWidgetValid(pWidget) ) __xuiWidgetMarkDirtyOnly(pWidget, iFlags);
+	if ( !__xuiWidgetValid(pWidget) ) return;
+	/* Layout can publish a new size before reporting cache invalidation. */
+	if ( (iFlags & XUI_WIDGET_DIRTY_CACHE) != 0 ) __xuiWidgetCacheSizeChanged(pWidget);
+	__xuiWidgetMarkDirtyOnly(pWidget, iFlags);
 }
 
 static void __xuiWidgetMarkDescendantPaintDirty(xui_widget pWidget, uint32_t iFlags)
@@ -1780,27 +1785,31 @@ static int __xuiWidgetIndexOfState(xui_widget pWidget, uint32_t iStateId)
 	return -1;
 }
 
-static int __xuiWidgetSlotsHaveState(const xui_widget_cache_slot_t* pSlots, int iCount, uint32_t iStateId)
+static int __xuiWidgetInitializeCacheSlotIds(xui_widget_cache_slot_t* slots,
+    const xui_widget_cache_slot_t* retained, int retainedCount, int count)
 {
-	int i;
+    if (!retainedCount) {
+        for (int i=0; i<count; ++i) slots[i].iStateId=(uint32_t)i;
+        return XUI_OK;
+    }
 
-	for ( i = 0; i < iCount; i++ ) {
-		if ( pSlots[i].iStateId == iStateId ) {
-			return 1;
-		}
-	}
-	return 0;
-}
+    unsigned char small[32]={0};
+    size_t bytes=((size_t)count+7u)/8u;
+    unsigned char* used=bytes<=sizeof(small) ? small : xrtCalloc(bytes,1);
+    if (!used) return XUI_ERROR_OUT_OF_MEMORY;
 
-static uint32_t __xuiWidgetNextFreeStateId(const xui_widget_cache_slot_t* pSlots, int iCount)
-{
-	uint32_t iStateId;
-
-	iStateId = 0;
-	while ( __xuiWidgetSlotsHaveState(pSlots, iCount, iStateId) ) {
-		iStateId++;
-	}
-	return iStateId;
+    /* At most retainedCount IDs in [0, count) can already be occupied. */
+    for (int i=0; i<retainedCount; ++i) {
+        uint32_t id=retained[i].iStateId;
+        if (id<(uint32_t)count) used[id/8u]|=(unsigned char)(1u<<(id%8u));
+    }
+    uint32_t next=0;
+    for (int i=retainedCount; i<count; ++i) {
+        while (used[next/8u]&(1u<<(next%8u))) ++next;
+        slots[i].iStateId=next++;
+    }
+    if (used!=small) xrtFree(used);
+    return XUI_OK;
 }
 
 static xui_widget_cache_slot_t* __xuiWidgetFindCacheSlot(xui_widget pWidget, uint32_t iStateId)
@@ -1860,12 +1869,17 @@ static int __xuiWidgetDestroyAllCaches(xui_widget widget)
     return all ? result:(result<0 ? result:XUI_STATUS_DEFERRED);
 }
 
+static size_t __xuiWidgetCacheBytes(int iWidth, int iHeight)
+{
+	if ( iWidth <= 0 || iHeight <= 0 ) return 0u;
+	if ( (size_t)iWidth > SIZE_MAX / 4u / (size_t)iHeight ) return SIZE_MAX;
+	return (size_t)iWidth * (size_t)iHeight * 4u;
+}
+
 static size_t __xuiWidgetCacheSlotBytes(const xui_widget_cache_slot_t* pSlot)
 {
-	if ( (pSlot == NULL) || (pSlot->pSurface == NULL) || (pSlot->iWidth <= 0) || (pSlot->iHeight <= 0) ) {
-		return 0u;
-	}
-	return (size_t)pSlot->iWidth * (size_t)pSlot->iHeight * 4u;
+	if ( pSlot == NULL || pSlot->pSurface == NULL ) return 0u;
+	return __xuiWidgetCacheBytes(pSlot->iWidth, pSlot->iHeight);
 }
 
 static void __xuiWidgetCollectCacheStats(xui_widget pWidget, size_t* pUsedBytes, int* pSurfaceCount)
@@ -1893,10 +1907,61 @@ static void __xuiWidgetPurgeCacheSlotSurface(xui_widget widget,xui_widget_cache_
     uint32_t state=slot->iStateId;
     (void)__xuiWidgetDestroyCacheSlot(widget,slot);
     slot->iStateId=state;
-    if(slot->pSurface)return;
+    if(slot->pSurface || !__xuiWidgetValid(widget))return;
     slot->iFlags|=XUI_WIDGET_DIRTY_CACHE;
-    widget->iDirtyFlags|=XUI_WIDGET_DIRTY_CACHE|XUI_WIDGET_DIRTY_RENDER;
-    widget->iSubtreeDirtyFlags|=XUI_WIDGET_DIRTY_CACHE|XUI_WIDGET_DIRTY_RENDER;
+    __xuiWidgetMarkDirtyOnly(widget,XUI_WIDGET_DIRTY_CACHE|XUI_WIDGET_DIRTY_RENDER);
+}
+
+static int __xuiWidgetFitCacheSlot(xui_widget pWidget, xui_widget_cache_slot_t* pSlot, size_t* pRemaining)
+{
+	if ( pSlot == NULL || pSlot->iContentPolicy == XUI_CACHE_CONTENT_TRANSIENT ) return XUI_OK;
+	size_t iBytes = __xuiWidgetCacheSlotBytes(pSlot);
+	if ( iBytes <= *pRemaining ) {
+		*pRemaining -= iBytes;
+		return XUI_OK;
+	}
+	__xuiWidgetPurgeCacheSlotSurface(pWidget, pSlot);
+	if ( !__xuiWidgetValid(pWidget) || xuiInternalContextDestroyPending(pWidget->pContext) ) {
+		return XUI_ERROR_INVALID_STATE;
+	}
+	return pSlot->pSurface ? XUI_ERROR_BUSY : XUI_OK;
+}
+
+static int __xuiWidgetFitCacheBudget(xui_widget pWidget, size_t iLimit,
+	xui_widget_cache_slot_t* pReserved, size_t iRequested)
+{
+	if ( iLimit == 0u ) return XUI_OK;
+	if ( iRequested > iLimit ) return XUI_ERROR_LIMIT_EXCEEDED;
+	size_t iRemaining = iLimit - iRequested;
+	/* Reserve room for the requested state and keep the visible state next. */
+	xui_widget_cache_slot_t* pCurrent = __xuiWidgetFindCacheSlot(pWidget, pWidget->iStateId);
+	int iRet = pCurrent != pReserved ? __xuiWidgetFitCacheSlot(pWidget, pCurrent, &iRemaining) : XUI_OK;
+	for ( int i = 0; iRet == XUI_OK && i < pWidget->iCacheCount; ++i ) {
+		xui_widget_cache_slot_t* pSlot = &pWidget->pCacheSlots[i];
+		if ( pSlot != pReserved && pSlot != pCurrent ) {
+			iRet = __xuiWidgetFitCacheSlot(pWidget, pSlot, &iRemaining);
+		}
+	}
+	return iRet;
+}
+
+void xuiInternalWidgetReleaseTransientCaches(xui_context pContext)
+{
+	if ( !pContext->bHasTransientCaches ) return;
+	pContext->bHasTransientCaches = false;
+	for ( xui_widget pWidget = pContext->pAllWidgets; pWidget != NULL; pWidget = pWidget->pContextNext ) {
+		for ( int i = 0; i < pWidget->iCacheCount; ++i ) {
+			xui_widget_cache_slot_t* pSlot = &pWidget->pCacheSlots[i];
+			if ( pSlot->iContentPolicy != XUI_CACHE_CONTENT_TRANSIENT ) continue;
+			uint32_t iStateId = pSlot->iStateId;
+			if ( pSlot != pWidget->pActiveUpdateSlot ) {
+				(void)__xuiWidgetDestroyCacheSlot(pWidget, pSlot);
+				pSlot->iStateId = iStateId;
+			}
+			/* A checked proxy release can fail without consuming the surface. */
+			if ( pSlot->pSurface != NULL ) pContext->bHasTransientCaches = true;
+		}
+	}
 }
 
 static void __xuiWidgetPurgeCachesToTarget(xui_widget pWidget, size_t* pUsedBytes, size_t iTargetBytes)
@@ -2027,12 +2092,56 @@ static int __xuiWidgetEnsureSingleCacheSlot(xui_widget pWidget, uint32_t iStateI
 	return XUI_OK;
 }
 
-static int __xuiWidgetEffectiveCachePolicy(xui_widget pWidget)
+enum {
+	XUI_PREPARE_FRAME_DEPENDENT = 1u,
+	XUI_PREPARE_UNCACHED_PAINT = 2u
+};
+
+static size_t __xuiWidgetRequestedCacheBytes(xui_widget pWidget)
 {
-	if ( pWidget->tCachePolicy.iPolicy == XUI_CACHE_POLICY_AUTO ) {
-		return (pWidget->iChildCount > 0) ? XUI_CACHE_POLICY_SUBTREE : XUI_CACHE_POLICY_SELF;
+	return __xuiWidgetCacheBytes(xuiInternalPixelCeil(pWidget->tRect.fW),
+		xuiInternalPixelCeil(pWidget->tRect.fH));
+}
+
+static int __xuiWidgetCacheSurfaceExceedsBudget(xui_widget pWidget)
+{
+	return pWidget->tCachePolicy.iMaxBytes != 0u &&
+		__xuiWidgetRequestedCacheBytes(pWidget) > pWidget->tCachePolicy.iMaxBytes;
+}
+
+int xuiInternalWidgetUsesTransientPaint(xui_widget pWidget)
+{
+	if ( pWidget->onCacheRender == NULL ) return 0;
+	if ( pWidget->tCachePolicy.iPolicy == XUI_CACHE_POLICY_NONE ) {
+		return (pWidget->tCachePolicy.iFlags & XUI_CACHE_DRAW_UNCACHED) != 0;
 	}
-	return pWidget->tCachePolicy.iPolicy;
+	return __xuiWidgetCacheSurfaceExceedsBudget(pWidget);
+}
+
+int xuiInternalWidgetEffectiveCachePolicy(xui_widget pWidget)
+{
+	int iPolicy = pWidget->tCachePolicy.iPolicy;
+	if ( iPolicy == XUI_CACHE_POLICY_NONE || __xuiWidgetCacheSurfaceExceedsBudget(pWidget) ) {
+		return XUI_CACHE_POLICY_NONE;
+	}
+	if ( iPolicy == XUI_CACHE_POLICY_AUTO ) {
+		iPolicy = pWidget->iChildCount > 0 ? XUI_CACHE_POLICY_SUBTREE : XUI_CACHE_POLICY_SELF;
+	}
+	/* A retained subtree cannot contain frame-only pixels. Compose its own
+	 * paint and each child separately while an uncached painter is present. */
+	if ( iPolicy == XUI_CACHE_POLICY_SUBTREE &&
+	     (pWidget->iSubtreePrepareFlags & XUI_PREPARE_UNCACHED_PAINT) != 0 ) {
+		return XUI_CACHE_POLICY_SELF;
+	}
+	return iPolicy;
+}
+
+static int __xuiWidgetCacheContentPolicy(xui_widget pWidget)
+{
+	if ( pWidget->pContext->bRenderingFrame && xuiInternalWidgetUsesTransientPaint(pWidget) ) {
+		return XUI_CACHE_CONTENT_TRANSIENT;
+	}
+	return xuiInternalWidgetEffectiveCachePolicy(pWidget);
 }
 
 static xui_rect_t __xuiWidgetIntersectRect(xui_rect_t tA, xui_rect_t tB)
@@ -2087,7 +2196,7 @@ static void __xuiWidgetFillRenderNode(xui_widget pWidget, xui_rect_t tPaintRect)
 	pNode->iLayer = pWidget->tLayout.iLayer;
 	pNode->iZIndex = pWidget->tLayout.iZIndex;
 	pNode->iStateId = pWidget->iStateId;
-	pNode->iCachePolicy = __xuiWidgetEffectiveCachePolicy(pWidget);
+	pNode->iCachePolicy = xuiInternalWidgetEffectiveCachePolicy(pWidget);
 	pNode->iFlags = pWidget->iDirtyFlags;
 	pWidget->bRenderGeometryDirty = 0;
 }
@@ -2632,26 +2741,45 @@ static int __xuiWidgetTypePrepareFrameDependent(xui_widget_type pType)
 	return 0;
 }
 
-static int __xuiWidgetAggregatePrepareFrameDependent(xui_widget pWidget)
+static unsigned __xuiWidgetOwnPrepareFlags(xui_widget pWidget)
 {
-	xui_widget pChild;
-	if ( __xuiWidgetTypePrepareFrameDependent(pWidget->pType) ) return 1;
-	for ( pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
-		if ( pChild->bSubtreePrepareFrameDependent ) return 1;
-	}
-	return 0;
+	return (__xuiWidgetTypePrepareFrameDependent(pWidget->pType) ? XUI_PREPARE_FRAME_DEPENDENT : 0u) |
+		(xuiInternalWidgetUsesTransientPaint(pWidget) ? XUI_PREPARE_UNCACHED_PAINT : 0u);
 }
 
-static void __xuiWidgetRepairPrepareFrameDependentToRoot(xui_widget pWidget)
+static unsigned __xuiWidgetAggregatePrepareFlags(xui_widget pWidget)
 {
-	xui_widget pScan;
-	int bOld;
-	int bNew;
-	for ( pScan = pWidget; pScan != NULL; pScan = pScan->pParent ) {
-		bOld = pScan->bSubtreePrepareFrameDependent;
-		bNew = __xuiWidgetAggregatePrepareFrameDependent(pScan);
-		pScan->bSubtreePrepareFrameDependent = bNew;
-		if ( bNew == bOld ) break;
+	unsigned iFlags = __xuiWidgetOwnPrepareFlags(pWidget);
+	for ( xui_widget pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
+		iFlags |= pChild->iSubtreePrepareFlags;
+		if ( iFlags == (XUI_PREPARE_FRAME_DEPENDENT | XUI_PREPARE_UNCACHED_PAINT) ) break;
+	}
+	return iFlags;
+}
+
+static void __xuiWidgetSetPrepareFlags(xui_widget pWidget, unsigned iFlags)
+{
+	int iOldPolicy = xuiInternalWidgetEffectiveCachePolicy(pWidget);
+	pWidget->iSubtreePrepareFlags = iFlags;
+	if ( iOldPolicy != xuiInternalWidgetEffectiveCachePolicy(pWidget) ) {
+		__xuiWidgetMarkDirtyOnly(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	}
+}
+
+static void __xuiWidgetRepairPrepareFlagsToRoot(xui_widget pWidget)
+{
+	for ( xui_widget pScan = pWidget; pScan != NULL; pScan = pScan->pParent ) {
+		unsigned iFlags = __xuiWidgetAggregatePrepareFlags(pScan);
+		if ( iFlags == pScan->iSubtreePrepareFlags ) break;
+		__xuiWidgetSetPrepareFlags(pScan, iFlags);
+	}
+}
+
+static void __xuiWidgetCacheSizeChanged(xui_widget pWidget)
+{
+	if ( pWidget->tCachePolicy.iMaxBytes != 0u && pWidget->onCacheRender != NULL &&
+	     pWidget->tCachePolicy.iPolicy != XUI_CACHE_POLICY_NONE ) {
+		__xuiWidgetRepairPrepareFlagsToRoot(pWidget);
 	}
 }
 
@@ -4398,7 +4526,6 @@ static int __xuiWidgetCreateInternal(xui_context pContext, xui_widget_type pType
 	pWidget->iMagic = XUI_WIDGET_MAGIC;
 	pWidget->pContext = pContext;
 	pWidget->pType = pType;
-	pWidget->bSubtreePrepareFrameDependent = __xuiWidgetTypePrepareFrameDependent(pType);
 
     if(pNativeOwner && __xuiWidgetStablePartSlot((xui_widget)pNativeOwner,ppWidget))pWidget->ppInternalOwnerSlot=ppWidget;
 	__xuiWidgetInitStackingChildren(pWidget);
@@ -4468,6 +4595,7 @@ static int __xuiWidgetCreateInternal(xui_context pContext, xui_widget_type pType
 		pWidget->onUpdate = pOwner->onUpdate;
 		pWidget->pUpdateUser = __xuiWidgetTypeVirtualUser(pOwner, pWidget);
 	}
+	pWidget->iSubtreePrepareFlags = __xuiWidgetOwnPrepareFlags(pWidget);
 	pWidget->bSubtreeHasUpdate = pWidget->onUpdate != NULL;
 	pWidget->bSubtreeHasInactiveUpdate = pWidget->onUpdate != NULL &&
 		(pType->iFlags & XUI_WIDGET_TYPE_UPDATE_ON_INACTIVE) != 0;
@@ -4806,7 +4934,7 @@ static void __xuiWidgetDestroyNow(xui_widget pWidget, bool bVisualDetached)
         pWidget->pParent=NULL;pWidget->pPrevSibling=NULL;pWidget->pNextSibling=NULL;
 		__xuiWidgetUpdateEventMasksToRoot(visualParent);
 		__xuiWidgetRepairDirtyToRoot(visualParent);
-		__xuiWidgetRepairPrepareFrameDependentToRoot(visualParent);
+		__xuiWidgetRepairPrepareFlagsToRoot(visualParent);
 		__xuiWidgetRepairUpdateStateToRoot(visualParent);
 		__xuiWidgetMarkDirtyOnly(visualParent,
 			XUI_WIDGET_DIRTY_TREE | XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_RENDER);
@@ -5181,11 +5309,11 @@ static int __xuiWidgetInsertBeforeOperation(xui_widget pParent, xui_widget pChil
 	}
 	pChild->pParent = pParent;
 	pParent->iChildCount++;
-	if ( pChild->bSubtreePrepareFrameDependent ) {
-		xui_widget pScan;
-		for ( pScan = pParent; pScan != NULL; pScan = pScan->pParent ) {
-			if ( pScan->bSubtreePrepareFrameDependent ) break;
-			pScan->bSubtreePrepareFrameDependent = 1;
+	if ( pChild->iSubtreePrepareFlags != 0 ) {
+		for ( xui_widget pScan = pParent; pScan != NULL; pScan = pScan->pParent ) {
+			unsigned iFlags = pScan->iSubtreePrepareFlags | pChild->iSubtreePrepareFlags;
+			if ( iFlags == pScan->iSubtreePrepareFlags ) break;
+			__xuiWidgetSetPrepareFlags(pScan, iFlags);
 		}
 	}
 	if ( pChild->bSubtreeHasUpdate || pChild->bSubtreeHasInactiveUpdate ) {
@@ -5303,7 +5431,7 @@ static int __xuiWidgetRemoveFromParentOperation(xui_widget pWidget,const void* p
 	__xuiWidgetBumpLayoutVersion(pParent);
 	__xuiWidgetUpdateEventMasksToRoot(pParent);
 	__xuiWidgetRepairDirtyToRoot(pParent);
-	__xuiWidgetRepairPrepareFrameDependentToRoot(pParent);
+	__xuiWidgetRepairPrepareFlagsToRoot(pParent);
 	__xuiWidgetRepairUpdateStateToRoot(pParent);
 	(void)__xuiWidgetInvalidateWorldRect(pParent, tWorldRect, XUI_WIDGET_DIRTY_TREE | XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_RENDER);
 	__xuiWidgetNotifyParentChanged(pWidget, pParent, NULL);
@@ -5341,7 +5469,12 @@ XUI_API int xuiWidgetGetChildCount(xui_widget pWidget)
 	return __xuiWidgetValid(pWidget) ? pWidget->iChildCount : 0;
 }
 
-static int __xuiWidgetSetRectOperation(xui_widget pWidget, xui_rect_t tRect)
+static int __xuiWidgetRectsEqual(xui_rect_t a, xui_rect_t b)
+{
+	return a.fX == b.fX && a.fY == b.fY && a.fW == b.fW && a.fH == b.fH;
+}
+
+int xuiInternalWidgetSetRequestedRect(xui_widget pWidget, xui_rect_t tRect, int bParentLocal)
 {
 	xui_rect_t tOldRect;
 	xui_rect_t tNewRect;
@@ -5351,15 +5484,22 @@ static int __xuiWidgetSetRectOperation(xui_widget pWidget, xui_rect_t tRect)
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tRect = xuiInternalSnapRect(tRect);
-	if ( (pWidget->tRect.fX == tRect.fX) &&
-	     (pWidget->tRect.fY == tRect.fY) &&
-	     (pWidget->tRect.fW == tRect.fW) &&
-	     (pWidget->tRect.fH == tRect.fH) ) {
-		return XUI_OK;
+	bParentLocal = bParentLocal != 0;
+	if ( __xuiWidgetRectsEqual(pWidget->tRect, tRect) ) {
+		if ( __xuiWidgetRectsEqual(pWidget->tRequestedRect, tRect) &&
+			 pWidget->bRequestedRectParentLocal == bParentLocal ) return XUI_OK;
+		pWidget->tRequestedRect = tRect;
+		pWidget->bRequestedRectParentLocal = bParentLocal;
+		__xuiWidgetBumpLayoutVersion(pWidget);
+		return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT);
 	}
 	tOldRect = xuiWidgetGetWorldRect(pWidget);
 	xuiInternalStateRecordBoundsTree(pWidget);
+	int bSizeChanged = pWidget->tRect.fW != tRect.fW || pWidget->tRect.fH != tRect.fH;
+	pWidget->tRequestedRect = tRect;
+	pWidget->bRequestedRectParentLocal = bParentLocal;
 	pWidget->tRect = tRect;
+	if ( bSizeChanged ) __xuiWidgetCacheSizeChanged(pWidget);
 	__xuiWidgetBumpLayoutVersion(pWidget);
 	tNewRect = xuiWidgetGetWorldRect(pWidget);
 	iRet = __xuiWidgetInvalidateWorldRect(pWidget, tOldRect, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -5376,7 +5516,7 @@ XUI_API int xuiWidgetSetRect(xui_widget pWidget, xui_rect_t tRect)
 
 	pContext = __xuiWidgetValid(pWidget) ? pWidget->pContext : NULL;
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiWidgetSetRectOperation(pWidget, tRect);
+	iRet = xuiInternalWidgetSetRequestedRect(pWidget, tRect, 0);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
@@ -6209,6 +6349,12 @@ static int __xuiWidgetArrangeOperation(xui_widget pParent, xui_widget pWidget, x
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tOldRect = xuiWidgetGetWorldRect(pWidget);
+	if ( pParent == NULL && pWidget->pParent == NULL &&
+		 (pWidget->bRequestedRectParentLocal || !__xuiWidgetRectsEqual(pWidget->tRequestedRect, tRect)) ) {
+		pWidget->tRequestedRect = xuiInternalSnapRect(tRect);
+		pWidget->bRequestedRectParentLocal = 0;
+		__xuiWidgetBumpLayoutVersion(pWidget);
+	}
 	iRet = pParent != NULL ? xuiInternalLayoutArrangeChild(pParent, pWidget, tRect)
 		: xuiInternalLayoutArrange(pWidget, tRect);
 	if ( iRet != XUI_OK ) {
@@ -8867,7 +9013,7 @@ XUI_API uint32_t xuiWidgetGetStateId(xui_widget pWidget)
 	return __xuiWidgetValid(pWidget) ? pWidget->iStateId : 0;
 }
 
-XUI_API int xuiWidgetSetCachePolicy(xui_widget pWidget, const xui_cache_policy_t* pPolicy)
+static int __xuiWidgetSetCachePolicyOperation(xui_widget pWidget, const xui_cache_policy_t* pPolicy)
 {
 	xui_cache_policy_t tPolicy;
 
@@ -8883,11 +9029,34 @@ XUI_API int xuiWidgetSetCachePolicy(xui_widget pWidget, const xui_cache_policy_t
 	}
 	if ( (pWidget->tCachePolicy.iPolicy == tPolicy.iPolicy) &&
 	     (pWidget->tCachePolicy.iFlags == tPolicy.iFlags) &&
-	     (pWidget->tCachePolicy.iClearColor == tPolicy.iClearColor) ) {
+	     (pWidget->tCachePolicy.iClearColor == tPolicy.iClearColor) &&
+	     (pWidget->tCachePolicy.iTileWidth == tPolicy.iTileWidth) &&
+	     (pWidget->tCachePolicy.iTileHeight == tPolicy.iTileHeight) &&
+	     (pWidget->tCachePolicy.iMaxBytes == tPolicy.iMaxBytes) ) {
 		return XUI_OK;
 	}
+	if ( pWidget->bCacheMutationActive ) return XUI_ERROR_BUSY;
+	size_t iOldLimit = pWidget->tCachePolicy.iMaxBytes;
+	if ( tPolicy.iMaxBytes != 0u && (iOldLimit == 0u || tPolicy.iMaxBytes < iOldLimit) ) {
+		if ( pWidget->pActiveUpdateSlot != NULL ) return XUI_ERROR_BUSY;
+		int iRet = __xuiWidgetFitCacheBudget(pWidget, tPolicy.iMaxBytes, NULL, 0u);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	int bUsedTransientPaint = xuiInternalWidgetUsesTransientPaint(pWidget);
 	pWidget->tCachePolicy = tPolicy;
+	if ( bUsedTransientPaint != xuiInternalWidgetUsesTransientPaint(pWidget) ) {
+		__xuiWidgetRepairPrepareFlagsToRoot(pWidget);
+	}
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+
+XUI_API int xuiWidgetSetCachePolicy(xui_widget pWidget, const xui_cache_policy_t* pPolicy)
+{
+	xui_context pContext = __xuiWidgetValid(pWidget) ? pWidget->pContext : NULL;
+	xuiInternalOperationEnter(pContext);
+	int iRet = __xuiWidgetSetCachePolicyOperation(pWidget, pPolicy);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
 }
 
 XUI_API xui_cache_policy_t xuiWidgetGetCachePolicy(xui_widget pWidget)
@@ -8929,7 +9098,9 @@ XUI_API int xuiWidgetSetCacheRenderCallbackOwned(xui_widget pWidget,xui_widget_c
     xui_callback_update_t update={0};
     int result=xuiInternalCallbackUpdateBegin(pWidget,&pWidget->onCacheRender,onRender!=NULL,pUser,pOwner,&update);
     if(result!=XUI_OK)return result;
+    int bUsedTransientPaint=xuiInternalWidgetUsesTransientPaint(pWidget);
     pWidget->onCacheRender=onRender;pWidget->pCacheRenderUser=pUser;
+    if(bUsedTransientPaint!=xuiInternalWidgetUsesTransientPaint(pWidget))__xuiWidgetRepairPrepareFlagsToRoot(pWidget);
     xuiInternalCallbackUpdatePublish(&update);
     result=xuiWidgetInvalidate(pWidget,XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
     return xuiInternalCallbackUpdateEnd(&update,result);
@@ -8945,8 +9116,12 @@ XUI_API int xuiWidgetSetCacheRenderCallback(xui_widget pWidget, xui_widget_cache
 	if ( (pWidget->onCacheRender == onRender) && (pWidget->pCacheRenderUser == pUser) ) {
 		return XUI_OK;
 	}
+	int bUsedTransientPaint = xuiInternalWidgetUsesTransientPaint(pWidget);
 	pWidget->onCacheRender = onRender;
 	pWidget->pCacheRenderUser = pUser;
+	if ( bUsedTransientPaint != xuiInternalWidgetUsesTransientPaint(pWidget) ) {
+		__xuiWidgetRepairPrepareFlagsToRoot(pWidget);
+	}
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
@@ -8975,6 +9150,8 @@ XUI_API int xuiWidgetSetCacheStateCount(xui_widget widget,int count)
     xui_widget_cache_slot_t* slots=count ? xrtCalloc((size_t)count,sizeof(*slots)):NULL;
     bool complete=true;
     if(count && !slots)status=XUI_ERROR_OUT_OF_MEMORY;
+    if(status==XUI_OK && count>widget->iCacheCount)
+        status=__xuiWidgetInitializeCacheSlotIds(slots,widget->pCacheSlots,widget->iCacheCount,count);
     if(status==XUI_OK){
         for(int i=count;i<widget->iCacheCount;++i){
             bool consumed=false;int next=__xuiWidgetReleaseCacheSlot(widget,&widget->pCacheSlots[i],&consumed);
@@ -8985,7 +9162,6 @@ XUI_API int xuiWidgetSetCacheStateCount(xui_widget widget,int count)
     if(status==XUI_OK && complete && __xuiWidgetValid(widget) && !widget->pContext->bCloseRequested){
         int copy=widget->iCacheCount<count ? widget->iCacheCount:count;
         for(int i=0;i<copy;++i){slots[i]=widget->pCacheSlots[i];memset(&widget->pCacheSlots[i],0,sizeof(widget->pCacheSlots[i]));}
-        for(int i=copy;i<count;++i)slots[i].iStateId=__xuiWidgetNextFreeStateId(slots,i);
         xrtFree(widget->pCacheSlots);widget->pCacheSlots=slots;widget->iCacheCount=count;slots=NULL;
         status=xuiWidgetInvalidate(widget,XUI_WIDGET_DIRTY_CACHE|XUI_WIDGET_DIRTY_RENDER);
     }else if(status==XUI_OK)status=XUI_ERROR_INVALID_STATE;
@@ -9035,12 +9211,12 @@ XUI_API xui_surface xuiWidgetGetCacheSurface(xui_widget pWidget, uint32_t iState
 		return NULL;
 	}
 	pSlot = __xuiWidgetFindCacheSlot(pWidget, iStateId);
-	return (pSlot != NULL) ? pSlot->pSurface : NULL;
+	return (pSlot != NULL && pSlot->iContentPolicy != XUI_CACHE_CONTENT_TRANSIENT) ? pSlot->pSurface : NULL;
 }
 
 static int __xuiWidgetEnsureCacheStateSlot(xui_widget pWidget, uint32_t iStateId);
 
-static int __xuiWidgetUpdateBeginOperation(xui_widget pWidget, uint32_t iStateId, uint32_t iFlags, uint32_t iClearColor, xui_draw_context* ppDraw)
+static int __xuiWidgetUpdateBeginOperation(xui_widget pWidget, uint32_t iStateId, uint32_t iFlags, uint32_t iClearColor, xui_draw_context* ppDraw, int bTransient)
 {
 	xui_widget_cache_slot_t* pSlot;
 	xui_proxy pProxy;
@@ -9055,6 +9231,9 @@ static int __xuiWidgetUpdateBeginOperation(xui_widget pWidget, uint32_t iStateId
 	if ( pWidget->pActiveUpdateDraw != NULL ) {
 		return XUI_ERROR_ALREADY_INITIALIZED;
 	}
+	if ( !bTransient && __xuiWidgetCacheSurfaceExceedsBudget(pWidget) ) {
+		return XUI_ERROR_LIMIT_EXCEEDED;
+	}
 	pProxy = xuiInternalContextGetProxy(pWidget->pContext);
 	if ( pProxy == NULL ) {
 		return XUI_ERROR_NOT_INITIALIZED;
@@ -9067,14 +9246,25 @@ static int __xuiWidgetUpdateBeginOperation(xui_widget pWidget, uint32_t iStateId
 	if ( pSlot == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( pSlot->iContentPolicy != __xuiWidgetEffectiveCachePolicy(pWidget) ) {
+	if ( !bTransient && pWidget->tCachePolicy.iMaxBytes != 0u ) {
+		iRet = __xuiWidgetFitCacheBudget(pWidget, pWidget->tCachePolicy.iMaxBytes,
+			pSlot, __xuiWidgetRequestedCacheBytes(pWidget));
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	int iContentPolicy = bTransient ? XUI_CACHE_CONTENT_TRANSIENT : xuiInternalWidgetEffectiveCachePolicy(pWidget);
+	if ( pSlot->iContentPolicy != iContentPolicy ) {
 		__xuiWidgetPurgeCacheSlotSurface(pWidget, pSlot);
+		if ( pSlot->pSurface != NULL ) return XUI_ERROR_BUSY;
 	}
 	pWidget->iActiveUpdateStateId = iStateId;
 	iRet = __xuiWidgetEnsureCacheSurface(pWidget, pSlot);
 	if ( iRet != XUI_OK ) {
 		pWidget->iActiveUpdateStateId = 0;
 		return iRet;
+	}
+	if ( bTransient ) {
+		pSlot->iContentPolicy = XUI_CACHE_CONTENT_TRANSIENT;
+		pWidget->pContext->bHasTransientCaches = true;
 	}
     pWidget->bCacheMutationActive=1;
     iRet=pProxy->drawBegin(pProxy,&pWidget->pActiveUpdateDraw,pSlot->pSurface);
@@ -9109,7 +9299,7 @@ static int __xuiWidgetUpdateBeginOperation(xui_widget pWidget, uint32_t iStateId
 	pWidget->pActiveUpdateDraw = *ppDraw;
 	pWidget->pActiveUpdateSlot = pSlot;
 	pSlot->iDpiGeneration = pWidget->pContext->iDpiGeneration;
-	pSlot->iContentPolicy = __xuiWidgetEffectiveCachePolicy(pWidget);
+	pSlot->iContentPolicy = iContentPolicy;
 	return XUI_OK;
 }
 
@@ -9118,20 +9308,26 @@ static void __xuiWidgetCacheOutputInvalidated(void* raw)
 {
     xui_cache_output_watch_t* watch=raw;watch->invalid=true;*watch->output=NULL;
 }
-XUI_API int xuiWidgetUpdateBegin(xui_widget widget,uint32_t state,uint32_t flags,uint32_t clear,xui_draw_context* output)
+static int __xuiWidgetUpdateBeginScoped(xui_widget widget,uint32_t state,uint32_t flags,uint32_t clear,
+    xui_draw_context* output,int bTransient)
 {
     if(output)*output=NULL;
     if(!__xuiWidgetValid(widget) || !output)return XUI_ERROR_INVALID_ARGUMENT;
     xui_call_scope_t scope={0};int status=xuiCallScopeBegin(widget->pContext,&scope);if(status!=XUI_OK)return status;
     xui_lifetime_link_t link={0};xui_cache_output_watch_t watch={false,output};
     status=xuiWidgetLifetimeWatch(widget,&link,__xuiWidgetCacheOutputInvalidated,&watch);
-    if(status==XUI_OK)status=__xuiWidgetUpdateBeginOperation(widget,state,flags,clear,output);
+    if(status==XUI_OK)status=__xuiWidgetUpdateBeginOperation(widget,state,flags,clear,output,bTransient);
     xerror* first=status!=XUI_OK ? xrtTakeError():NULL;
     status=xuiInternalCallScopeEndOutcome(&scope,status,&first);
     xuiLifetimeUnwatch(&link);
     if(status==XUI_OK && watch.invalid){xrtErrorFree(first);first=NULL;status=XUI_ERROR_INVALID_STATE;}
     if(status!=XUI_OK)*output=NULL;
     xrtSetErrorTake(first);return status;
+}
+
+XUI_API int xuiWidgetUpdateBegin(xui_widget widget,uint32_t state,uint32_t flags,uint32_t clear,xui_draw_context* output)
+{
+    return __xuiWidgetUpdateBeginScoped(widget,state,flags,clear,output,0);
 }
 
 XUI_API int xuiWidgetUpdateEnd(xui_widget widget,uint32_t state,xui_draw_context draw)
@@ -9174,6 +9370,7 @@ static int __xuiWidgetEnsureCacheStateSlot(xui_widget pWidget, uint32_t iStateId
 		return __xuiWidgetEnsureSingleCacheSlot(pWidget, iStateId);
 	}
 	iOldCount = pWidget->iCacheCount;
+	if ( iOldCount == INT_MAX ) return XUI_ERROR_LIMIT_EXCEEDED;
 	iRet = xuiWidgetSetCacheStateCount(pWidget, iOldCount + 1);
 	if ( iRet != XUI_OK ) {
 		return iRet;
@@ -9197,7 +9394,7 @@ static int __xuiWidgetRenderCacheToDraw(xui_widget pWidget, xui_draw_context pDr
 	int iPolicy;
 	int iRet;
 
-	iPolicy = __xuiWidgetEffectiveCachePolicy(pWidget);
+	iPolicy = xuiInternalWidgetEffectiveCachePolicy(pWidget);
 	if ( !pWidget->bVisible || (iPolicy == XUI_CACHE_POLICY_NONE) ) {
 		return XUI_OK;
 	}
@@ -9241,7 +9438,7 @@ static int __xuiWidgetRenderTreeToDraw(xui_widget pWidget, xui_draw_context pDra
 	if ( !pWidget->bVisible || tClip.fW <= 0 || tClip.fH <= 0 ) {
 		return XUI_OK;
 	}
-	iPolicy = __xuiWidgetEffectiveCachePolicy(pWidget);
+	iPolicy = xuiInternalWidgetEffectiveCachePolicy(pWidget);
 	iRet = __xuiWidgetRenderCacheToDraw(pWidget, pDraw, tTargetWorld, tClip);
 	if ( iRet != XUI_OK ) {
 		return iRet;
@@ -9292,7 +9489,7 @@ static int __xuiWidgetCacheStateNeedsUpdate(xui_widget pWidget, xui_widget_cache
 	if ( (pWidget->iDirtyFlags & XUI_RENDER_CACHE_DIRTY_FLAGS) != 0 ) {
 		return 1;
 	}
-	iPolicy = __xuiWidgetEffectiveCachePolicy(pWidget);
+	iPolicy = xuiInternalWidgetEffectiveCachePolicy(pWidget);
 	if ( (iPolicy == XUI_CACHE_POLICY_SUBTREE) &&
 	     ((pWidget->iSubtreeDirtyFlags & XUI_RENDER_SUBTREE_DIRTY_FLAGS) != 0) ) {
 		return 1;
@@ -9313,13 +9510,19 @@ static int __xuiWidgetUpdateCacheState(xui_widget pWidget, uint32_t iStateId, ui
 	int iRet;
 	int iEndRet;
 
-	iPolicy = __xuiWidgetEffectiveCachePolicy(pWidget);
+	iPolicy = xuiInternalWidgetEffectiveCachePolicy(pWidget);
 	pDraw = NULL;
 	iUpdateFlags = 0;
 	if ( (pWidget->tCachePolicy.iFlags & XUI_CACHE_CLEAR_ON_UPDATE) != 0 ) {
 		iUpdateFlags |= XUI_WIDGET_UPDATE_CLEAR;
 	}
-	iRet = xuiWidgetUpdateBegin(pWidget, iStateId, iUpdateFlags, pWidget->tCachePolicy.iClearColor, &pDraw);
+	uint32_t iClearColor = pWidget->tCachePolicy.iClearColor;
+	int bTransient = __xuiWidgetCacheContentPolicy(pWidget) == XUI_CACHE_CONTENT_TRANSIENT;
+	if ( bTransient && (iUpdateFlags & XUI_WIDGET_UPDATE_CLEAR) == 0 ) {
+		iUpdateFlags |= XUI_WIDGET_UPDATE_CLEAR;
+		iClearColor = 0;
+	}
+	iRet = __xuiWidgetUpdateBeginScoped(pWidget, iStateId, iUpdateFlags, iClearColor, &pDraw, bTransient);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
@@ -9413,7 +9616,7 @@ static int __xuiWidgetPrepareCache(xui_widget pWidget)
 	int iPolicy;
 	int bForceAll;
 
-	iPolicy = __xuiWidgetEffectiveCachePolicy(pWidget);
+	iPolicy = __xuiWidgetCacheContentPolicy(pWidget);
 	/* AUTO can change meaning when its last child is detached. Keep all state
 	 * slots consistent, including manual SELF caches without a paint callback. */
 	for ( i = 0; i < pWidget->iCacheCount; ++i ) {
@@ -9424,6 +9627,9 @@ static int __xuiWidgetPrepareCache(xui_widget pWidget)
 	}
 	if ( !pWidget->bVisible ) {
 		return XUI_OK;
+	}
+	if ( iPolicy == XUI_CACHE_CONTENT_TRANSIENT ) {
+		return __xuiWidgetPrepareCacheState(pWidget, pWidget->iStateId, 1, &iPendingFlags);
 	}
 	if ( iPolicy == XUI_CACHE_POLICY_NONE ) {
 		pWidget->iDirtyFlags &= ~(XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_STYLE | XUI_WIDGET_DIRTY_TREE);
@@ -9438,18 +9644,31 @@ static int __xuiWidgetPrepareCache(xui_widget pWidget)
 		            ((iPolicy == XUI_CACHE_POLICY_SUBTREE) &&
 		             ((pWidget->iSubtreeDirtyFlags & XUI_RENDER_SUBTREE_DIRTY_FLAGS) != 0));
 		iCount = pWidget->iCacheCount;
-		for ( i = 0; i < iCount; i++ ) {
-			iRet = __xuiWidgetPrepareCacheState(pWidget, pWidget->pCacheSlots[i].iStateId, bForceAll, &iPendingFlags);
-			if ( !__xuiWidgetValid(pWidget) || xuiInternalContextDestroyPending(pWidget->pContext) ) return XUI_OK;
-			if ( iRet != XUI_OK ) {
-				pWidget->iDirtyFlags |= iPendingFlags;
-				return iRet;
-			}
+		int iRemaining = iCount;
+		size_t iLimit = pWidget->tCachePolicy.iMaxBytes;
+		size_t iBytes = iLimit != 0u ? __xuiWidgetRequestedCacheBytes(pWidget) : 0u;
+		uint32_t iCurrent = pWidget->iStateId;
+		int bCurrentFirst = iBytes != 0u &&
+			(iLimit / iBytes < (size_t)iCount || __xuiWidgetFindCacheSlot(pWidget, iCurrent) == NULL);
+		iRet = XUI_OK;
+		if ( bCurrentFirst ) {
+			size_t iCapacity = iLimit / iBytes;
+			if ( iCapacity <= (size_t)iCount ) iRemaining = (int)iCapacity - 1;
+			iRet = __xuiWidgetPrepareCacheState(pWidget, iCurrent, bForceAll, &iPendingFlags);
 		}
+		for ( i = 0; iRet == XUI_OK && iRemaining > 0 && i < iCount; ++i ) {
+			if ( !__xuiWidgetValid(pWidget) || xuiInternalContextDestroyPending(pWidget->pContext) ) return XUI_OK;
+			if ( i >= pWidget->iCacheCount ) break;
+			uint32_t iState = pWidget->pCacheSlots[i].iStateId;
+			if ( bCurrentFirst && iState == iCurrent ) continue;
+			--iRemaining;
+			iRet = __xuiWidgetPrepareCacheState(pWidget, iState, bForceAll, &iPendingFlags);
+		}
+		if ( !__xuiWidgetValid(pWidget) || xuiInternalContextDestroyPending(pWidget->pContext) ) return XUI_OK;
 		/* A later cache state can consume flags raised by an earlier one.
 		 * Preserve those flags so that the earlier state is refreshed too. */
 		pWidget->iDirtyFlags |= iPendingFlags;
-		return XUI_OK;
+		return iRet;
 	}
 	return __xuiWidgetPrepareCacheState(pWidget, pWidget->iStateId, 0, &iPendingFlags);
 }
@@ -9464,8 +9683,10 @@ static void __xuiWidgetRenderPrepareTree(xui_widget pWidget)
 	if ( !__xuiWidgetValid(pWidget) || xuiInternalContextDestroyPending(pWidget->pContext) || !pWidget->bVisible ) {
 		return;
 	}
+	unsigned iPrepareFlags = XUI_PREPARE_FRAME_DEPENDENT;
+	if ( pWidget->pContext->bRenderingFrame ) iPrepareFlags |= XUI_PREPARE_UNCACHED_PAINT;
 	if ( (pWidget->iSubtreeDirtyFlags & XUI_RENDER_SUBTREE_DIRTY_FLAGS) == 0 &&
-	     !pWidget->bSubtreePrepareFrameDependent &&
+	     (pWidget->iSubtreePrepareFlags & iPrepareFlags) == 0 &&
 	     pWidget->iResolvedStyleGeneration == pWidget->pContext->iStyleGeneration ) {
 		pWidget->pContext->tRenderStats.iPrepareSkippedSubtrees++;
 		return;
@@ -9938,7 +10159,7 @@ static int __xuiWidgetVerifyRenderChainRecursive(xui_widget pWidget, xui_rect_t 
 	     memcmp(&pNode->tPaintRect, &tPaintRect, sizeof(tPaintRect)) != 0 ||
 	     pNode->iLayer != pWidget->tLayout.iLayer || pNode->iZIndex != pWidget->tLayout.iZIndex ||
 	     pNode->iStateId != pWidget->iStateId ||
-	     pNode->iCachePolicy != __xuiWidgetEffectiveCachePolicy(pWidget) )
+	     pNode->iCachePolicy != xuiInternalWidgetEffectiveCachePolicy(pWidget) )
 	{
 		fprintf(stderr, "XUI incremental verification failed: render node geometry/state\n");
 		return XUI_ERROR_INVALID_STATE;
@@ -10128,7 +10349,7 @@ XUI_API int xuiWidgetRenderCache(xui_widget pWidget, xui_surface pTarget)
 	if ( !__xuiWidgetValid(pWidget) || (pTarget == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	iPolicy = __xuiWidgetEffectiveCachePolicy(pWidget);
+	iPolicy = xuiInternalWidgetEffectiveCachePolicy(pWidget);
 	if ( !pWidget->bVisible || (iPolicy == XUI_CACHE_POLICY_NONE) ) {
 		return XUI_OK;
 	}
@@ -10162,7 +10383,7 @@ static int __xuiWidgetRenderTreeToSurface(xui_widget pWidget, xui_surface pTarge
 	if ( !pWidget->bVisible ) {
 		return XUI_OK;
 	}
-	iPolicy = __xuiWidgetEffectiveCachePolicy(pWidget);
+	iPolicy = xuiInternalWidgetEffectiveCachePolicy(pWidget);
 	iRet = xuiWidgetRenderCache(pWidget, pTarget);
 	if ( iRet != XUI_OK ) {
 		return iRet;

@@ -89,6 +89,53 @@ cleanup:
 	return !iFailed;
 }
 
+static int __xuiTestStableAuthoredRect(void)
+{
+	xui_context context = NULL;
+	xui_widget root = NULL, child = NULL, sibling = NULL;
+	int iFailed = 0;
+	const int layouts[] = {XUI_LAYOUT_MANUAL, XUI_LAYOUT_OVERLAY, XUI_LAYOUT_FLOW};
+	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiSetViewportSize(context, 300, 180) == XUI_OK,
+		"authored-rect context");
+	XUI_TEST_CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiWidgetCreate(context, &child) == XUI_OK &&
+		xuiWidgetCreate(context, &sibling) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK &&
+		xuiWidgetAddChild(root, child) == XUI_OK && xuiWidgetAddChild(root, sibling) == XUI_OK,
+		"authored-rect widgets");
+	XUI_TEST_CHECK(xuiWidgetSetFlowMode(child, XUI_FLOW_ABSOLUTE) == XUI_OK &&
+		xuiWidgetSetRect(sibling, (xui_rect_t){80, 20, 20, 20}) == XUI_OK,
+		"authored-rect fixture");
+	for (size_t i = 0; i < sizeof(layouts) / sizeof(layouts[0]); ++i) {
+		XUI_TEST_CHECK(xuiWidgetSetLayoutType(root, layouts[i]) == XUI_OK &&
+			xuiWidgetSetPadding(root, __xuiTestThickness(10, 11, 7, 8)) == XUI_OK &&
+			xuiWidgetSetMargin(child, __xuiTestThickness(3, 4, 0, 0)) == XUI_OK &&
+			xuiWidgetSetRect(child, (xui_rect_t){22, 28, 40, 30}) == XUI_OK && xuiLayout(context) == XUI_OK,
+			"initial authored rectangle");
+		XUI_TEST_CHECK(__xuiTestRectEquals(xuiWidgetGetRect(child), 35, 43, 40, 30), "initial inset applied once");
+		for (int visible = 0; visible < 2; ++visible) {
+			XUI_TEST_CHECK(xuiWidgetSetVisible(sibling, visible) == XUI_OK && xuiLayout(context) == XUI_OK &&
+				__xuiTestRectEquals(xuiWidgetGetRect(child), 35, 43, 40, 30), "inset accumulated on relayout");
+		}
+		XUI_TEST_CHECK(xuiWidgetSetPadding(root, __xuiTestThickness(18, 9, 7, 8)) == XUI_OK && xuiLayout(context) == XUI_OK &&
+			__xuiTestRectEquals(xuiWidgetGetRect(child), 43, 41, 40, 30), "padding change used stale arranged bounds");
+		XUI_TEST_CHECK(xuiWidgetSetRect(child, xuiWidgetGetRect(child)) == XUI_OK && xuiLayout(context) == XUI_OK &&
+			__xuiTestRectEquals(xuiWidgetGetRect(child), 64, 54, 40, 30), "same-pixel SetRect failed to change authored bounds");
+		XUI_TEST_CHECK(xuiWidgetArrangeChild(root, child, (xui_rect_t){62, 59, 42, 31}) == XUI_OK &&
+			__xuiTestRectEquals(xuiWidgetGetRect(child), 62, 59, 42, 31), "parent-local immediate arrange");
+		XUI_TEST_CHECK(xuiWidgetSetPadding(root, __xuiTestThickness(17, 8, 7, 8)) == XUI_OK && xuiLayout(context) == XUI_OK &&
+			__xuiTestRectEquals(xuiWidgetGetRect(child), 62, 59, 42, 31), "layout displaced a parent-local arrangement");
+		XUI_TEST_CHECK(xuiWidgetSetRect(child, (xui_rect_t){62, 59, 42, 31}) == XUI_OK && xuiLayout(context) == XUI_OK &&
+			__xuiTestRectEquals(xuiWidgetGetRect(child), 82, 71, 42, 31), "SetRect did not restore content-relative positioning");
+	}
+	XUI_TEST_CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_ROW) == XUI_OK &&
+		xuiWidgetSetSizeMode(child, XUI_SIZE_FILL, XUI_SIZE_FILL) == XUI_OK && xuiLayout(context) == XUI_OK &&
+		xuiWidgetGetRect(child).fW > 42, "row did not arrange the child at a different size");
+	XUI_TEST_CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK && xuiLayout(context) == XUI_OK &&
+		__xuiTestRectEquals(xuiWidgetGetRect(child), 82, 71, 42, 31), "manual layout lost the authored rectangle after a layout change");
+cleanup:
+	if (context != NULL) xuiDestroy(context);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_context pContext;
@@ -451,6 +498,7 @@ int main(void)
 	iRet = xuiWidgetSetMeasureContainment(pA, XUI_MEASURE_CONTAIN_BOTH | 4);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT, "invalid measure containment accepted");
 	XUI_TEST_CHECK(__xuiTestAttachedArrange(), "attached arrange regression");
+	XUI_TEST_CHECK(__xuiTestStableAuthoredRect(), "authored rectangle regression");
 
 cleanup:
 	if ( pContext != NULL ) {

@@ -272,6 +272,46 @@ static int __xuiScrollFrameRender(xui_context pContext, xui_surface pTarget)
 	return xuiRender(pContext, pTarget, &tFullRect, 1);
 }
 
+static int __xuiScrollFrameCheckHiddenOffset(void)
+{
+	xui_context pContext = NULL;
+	xui_widget pRoot = NULL;
+	xui_widget pHost = NULL;
+	xui_widget pFrame = NULL;
+	xui_scroll_frame_desc_t tDesc = {.iSize=sizeof(tDesc), .fContentWidth=300, .fContentHeight=270};
+	float fX = 0, fY = 0;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetViewportSize(pContext, 500, 380) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
+		xuiWidgetCreate(pContext, &pHost) == XUI_OK && xuiWidgetAddChild(pRoot, pHost) == XUI_OK &&
+		xuiWidgetSetRect(pHost, (xui_rect_t){0,0,450,350}) == XUI_OK &&
+		xuiScrollFrameCreate(pContext, &pFrame, &tDesc) == XUI_OK && xuiWidgetAddChild(pHost, pFrame) == XUI_OK &&
+		xuiWidgetSetSizeMode(pFrame, XUI_SIZE_FIXED, XUI_SIZE_FIXED) == XUI_OK &&
+		xuiWidgetSetPreferredSize(pFrame, (xui_vec2_t){400,330}) == XUI_OK &&
+		xuiWidgetSetRect(pFrame, (xui_rect_t){0,0,400,330}) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiWidgetGetRect(pFrame).fW == 400 && xuiWidgetGetRect(pFrame).fH == 330, "initialize wide viewport");
+	XUI_TEST_CHECK(xuiWidgetSetVisible(pHost, 0) == XUI_OK &&
+		xuiWidgetSetPreferredSize(pFrame, (xui_vec2_t){200,110}) == XUI_OK &&
+		xuiWidgetSetRect(pFrame, (xui_rect_t){0,0,200,110}) == XUI_OK &&
+		xuiScrollFrameSetOffset(pFrame, 80, 90) == XUI_OK &&
+		xuiScrollFrameGetOffset(pFrame, &fX, &fY) == XUI_OK && fX == 0 && fY == 0 &&
+		xuiScrollFrameSetOffset(pFrame, NAN, 0) == XUI_ERROR_INVALID_ARGUMENT &&
+		xuiWidgetSetVisible(pHost, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiScrollFrameGetOffset(pFrame, &fX, &fY) == XUI_OK && fX == 80 && fY == 90,
+		"hidden resize restores the latest valid absolute offset");
+	XUI_TEST_CHECK(xuiWidgetSetVisible(pHost, 0) == XUI_OK &&
+		xuiScrollFrameSetOffset(pFrame, 90, 110) == XUI_OK && xuiScrollFrameSetOffset(pFrame, 0, 0) == XUI_OK &&
+		xuiWidgetSetVisible(pHost, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiScrollFrameGetOffset(pFrame, &fX, &fY) == XUI_OK && fX == 0 && fY == 0,
+		"explicit zero supersedes the deferred offset");
+	XUI_TEST_CHECK(xuiScrollFrameGetChangeCount(pFrame) == 0, "arranging pending offsets is silent");
+
+cleanup:
+	if ( pContext != NULL ) xuiDestroy(pContext);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -887,6 +927,7 @@ cleanup:
 	}
 	for ( int i = XUI_TEST_SCROLL_DRAG_TRANSFER; i <= XUI_TEST_SCROLL_DRAG_PLAIN; ++i )
 		iAuditFailures += __xuiScrollFrameCheckDragReentry(i);
+	iAuditFailures += __xuiScrollFrameCheckHiddenOffset();
 	if ( iFailed || iAuditFailures ) {
 		return 1;
 	}

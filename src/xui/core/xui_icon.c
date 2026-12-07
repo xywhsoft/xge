@@ -81,6 +81,7 @@ struct xui_icon_t {
 	int bOwnSurface;
 	xui_icon pAlias;
 	xui_icon_custom_desc_t tCustom;
+	xatomicptr onLoadSvg;
 	xui_icon_cache_entry_t* pCache;
 	int iCacheCount;
 	int iCacheCapacity;
@@ -729,11 +730,15 @@ static int __xuiIconLoadSvgSurface(xui_icon pIcon, int iWidth, int iHeight, xui_
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	*ppSurface = NULL;
-	if ( (pIcon->pContext->tProxyCaps.iCaps & XUI_PROXY_CAP_SVG_SURFACE) == 0 ) {
-		return XUI_ERROR_UNSUPPORTED;
-	}
 	pProxy = &pIcon->pContext->tProxy;
-	if ( pIcon->iSourceType == XUI_ICON_SOURCE_SVG_FILE ) {
+#if defined(XGE_STATIC_BUILD)
+    if(pIcon->pContext->bXgeDefault){
+        iRet=xuiInternalXgeLoadSvgIcon(pProxy,ppSurface,pIcon->sPath,pIcon->pMemory,pIcon->iMemorySize,iWidth,iHeight);
+    } else
+#endif
+    if((pIcon->pContext->tProxyCaps.iCaps & XUI_PROXY_CAP_SVG_SURFACE)==0){
+        return XUI_ERROR_UNSUPPORTED;
+    } else if ( pIcon->iSourceType == XUI_ICON_SOURCE_SVG_FILE ) {
 		if ( pProxy->surfaceLoadSvgFile == NULL ) return XUI_ERROR_UNSUPPORTED;
 		iRet = pProxy->surfaceLoadSvgFile(pProxy, ppSurface, pIcon->sPath,
 			iWidth, iHeight, 0);
@@ -768,7 +773,11 @@ static int __xuiIconEnsureSvgCache(xui_icon pIcon, int iWidth, int iHeight,
 		*ppEntry = pEntry;
 		return XUI_OK;
 	}
-	iRet = __xuiIconLoadSvgSurface(pIcon, iWidth, iHeight, &pSurface);
+    /* Keep the separately selected SVG loader indirect in optimized builds. */
+    int (*loadSvg)(xui_icon,int,int,xui_surface*)=
+        (int (*)(xui_icon,int,int,xui_surface*))xrtAtomicPtrLoad(&pIcon->onLoadSvg,XMEMORY_RELAXED);
+    if(!loadSvg)return XUI_ERROR_UNSUPPORTED;
+    iRet=loadSvg(pIcon,iWidth,iHeight,&pSurface);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pSurface == NULL ) return XUI_ERROR_BACKEND_FAILED;
 	iCapacity = __xuiIconCacheCapacity(pIcon);
@@ -1727,6 +1736,7 @@ XUI_API int xuiIconAddSvgFile(xui_icon_category pCategory, const char* sName, co
 	if ( (sPath == NULL) || (sPath[0] == '\0') ) return XUI_ERROR_INVALID_ARGUMENT;
 	iRet = __xuiIconRegister(pCategory, sName, XUI_ICON_SOURCE_SVG_FILE, pDesc, &pIcon);
 	if ( iRet != XUI_OK ) return iRet;
+	xrtAtomicPtrInit(&pIcon->onLoadSvg,(void*)__xuiIconLoadSvgSurface);
 	pIcon->sPath = __xuiIconStringDuplicate(sPath);
 	if ( pIcon->sPath == NULL ) {
 		__xuiIconRollbackRegistration(pIcon);
@@ -1757,7 +1767,14 @@ static int __xuiIconAddMemory(xui_icon_category pCategory, const char* sName, co
 
 XUI_API int xuiIconAddSvgMemory(xui_icon_category pCategory, const char* sName, const void* pData, int iSize, const xui_icon_desc_t* pDesc, xui_icon* ppIcon)
 {
-	return __xuiIconAddMemory(pCategory, sName, pData, iSize, XUI_ICON_SOURCE_SVG_MEMORY, pDesc, ppIcon);
+    xui_icon icon=NULL;
+    if(ppIcon)*ppIcon=NULL;
+    int result=__xuiIconAddMemory(pCategory,sName,pData,iSize,XUI_ICON_SOURCE_SVG_MEMORY,pDesc,&icon);
+    if(result==XUI_OK){
+        xrtAtomicPtrInit(&icon->onLoadSvg,(void*)__xuiIconLoadSvgSurface);
+        if(ppIcon)*ppIcon=icon;
+    }
+    return result;
 }
 
 XUI_API int xuiIconAddRasterFile(xui_icon_category pCategory, const char* sName, const char* sPath, const xui_icon_desc_t* pDesc, xui_icon* ppIcon)

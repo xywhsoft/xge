@@ -14,6 +14,7 @@ typedef struct xge_emoji_source_t {
 
 typedef struct xge_emoji_cache_t {
 	xge_svg pSvg;
+	xatomicptr destroySvg;
 	struct xge_emoji_cache_t* pNext;
 	uint64_t iDrawThread;
 	unsigned iReferences;
@@ -59,12 +60,23 @@ struct xge_emoji_pack_t {
 	int iCachedSvgCount;
 	uint64_t iCachedSourceBytes;
 	int bBuiltin;
+	xatomicptr drawSvg;
 };
 
 #include "xge_builtin_emoji.inc"
 
 static xge_emoji_pack g_xgeBuiltinEmojiPack;
 static xge_emoji_pack g_xgeDefaultEmojiPack;
+#if defined(XGE_STATIC_BUILD)
+static xatomicptr g_xgeImplicitEmojiBuiltin;
+
+void xgeInternalEnableImplicitBuiltinEmoji(void)
+{
+    xrtAtomicPtrStore(&g_xgeImplicitEmojiBuiltin,(void*)xgeEmojiPackLoadBuiltin,XMEMORY_RELEASE);
+}
+#endif
+
+static int __xgeEmojiDrawSvg(xge_emoji_pack pack,uint32_t id,xge_rect_t rect,int screenSpace);
 static uint64_t g_xgeEmojiGeneration;
 static xspinlock g_xgeEmojiGlobalSpin = XRT_SPIN_INIT;
 static xge_emoji_cache_t* g_xgeEmojiRetired;
@@ -82,7 +94,8 @@ static void __xgeEmojiGlobalUnlock(void)
 
 static void __xgeEmojiCacheDestroy(xge_emoji_cache_t* cache)
 {
-	xgeSvgDestroy(cache->pSvg);
+    void (*destroy)(xge_svg)=(void (*)(xge_svg))xrtAtomicPtrLoad(&cache->destroySvg,XMEMORY_RELAXED);
+    destroy(cache->pSvg);
 	xrtFree(cache);
 }
 
@@ -387,6 +400,7 @@ int xgeEmojiPackCreate(xge_emoji_pack* ppPack)
 		xrtFree(pPack);
 		return XGE_ERROR_OUT_OF_MEMORY;
 	}
+    xrtAtomicPtrInit(&pPack->drawSvg,NULL);
 	xrtAtomic32Store(&pPack->iRefCount, 1, XMEMORY_RELAXED);
 	pPack->iNodeCount = 1;
 	pPack->pNodes[0].iChild = -1;
@@ -478,6 +492,7 @@ int xgeEmojiPackAddSvgMemory(xge_emoji_pack pPack, const char* sSequence, const 
 		return XGE_ERROR_OUT_OF_MEMORY;
 	}
 	pSource->iReferences = 1;
+    xrtAtomicPtrStore(&pPack->drawSvg,(void*)__xgeEmojiDrawSvg,XMEMORY_RELEASE);
 	memcpy(pSource->arrData, pSvgData, (size_t)iSvgSize);
 	memcpy(sSequenceCopy, sSequence, sequenceSize + 1u);
 
@@ -709,6 +724,7 @@ static int __xgeEmojiBuiltinLoad(xge_emoji_pack* ppPack)
 	iRet = xgeEmojiPackCreate(&pPack);
 	if ( iRet != XGE_OK ) return iRet;
 	pPack->bBuiltin = 1;
+    xrtAtomicPtrStore(&pPack->drawSvg,(void*)__xgeEmojiDrawSvg,XMEMORY_RELEASE);
 	pPack->pDictionary = pPackage + iDictionaryOffset;
 	pPack->iDictionarySize = (int)iDictionarySize;
 	pPack->pZstdContext = ZSTD_createDCtx();
@@ -838,7 +854,7 @@ int xgeEmojiPackSetDefault(xge_emoji_pack pPack)
 	return XGE_OK;
 }
 
-int xgeEmojiPackGetDefault(xge_emoji_pack* ppPack)
+static int __xgeEmojiPackGetDefault(xge_emoji_pack* ppPack,int (*loadBuiltin)(xge_emoji_pack*))
 {
 	if ( !ppPack ) return XGE_ERROR_INVALID_ARGUMENT;
 	*ppPack = NULL;
@@ -858,8 +874,9 @@ int xgeEmojiPackGetDefault(xge_emoji_pack* ppPack)
 		*ppPack = pResult;
 		return XGE_OK;
 	}
+    if(!loadBuiltin)return XGE_ERROR_UNSUPPORTED;
 	xge_emoji_pack pPack = NULL;
-	int status = xgeEmojiPackLoadBuiltin(&pPack);
+	int status = loadBuiltin(&pPack);
 	if ( status != XGE_OK ) return status;
 	__xgeEmojiGlobalLock();
 	if ( generation != g_xgeEmojiGeneration ||
@@ -881,11 +898,22 @@ int xgeEmojiPackGetDefault(xge_emoji_pack* ppPack)
 	return XGE_OK;
 }
 
+int xgeEmojiPackGetDefault(xge_emoji_pack* output)
+{
+    return __xgeEmojiPackGetDefault(output,xgeEmojiPackLoadBuiltin);
+}
+
 static xge_emoji_pack __xgeEmojiDefaultAcquire(void)
 {
-	xge_emoji_pack pPack = NULL;
-	(void)xgeEmojiPackGetDefault(&pPack);
-	return pPack;
+    xge_emoji_pack pack=NULL;
+#if defined(XGE_STATIC_BUILD)
+    int (*loadBuiltin)(xge_emoji_pack*)=(int (*)(xge_emoji_pack*))
+        xrtAtomicPtrLoad(&g_xgeImplicitEmojiBuiltin,XMEMORY_ACQUIRE);
+#else
+    int (*loadBuiltin)(xge_emoji_pack*)=xgeEmojiPackLoadBuiltin;
+#endif
+    (void)__xgeEmojiPackGetDefault(&pack,loadBuiltin);
+    return pack;
 }
 
 void xgeEmojiPackClearDefault(void)
@@ -1094,6 +1122,7 @@ static int __xgeEmojiEntryAcquire(xge_emoji_pack pPack, int iEntry, uint64_t dra
 	/* SVG parsing can invoke resource providers. Run it outside the pack
 	 * mutex and publish only if this is still the same entry revision. */
 	xge_emoji_cache_t* cache = xrtCalloc(1, sizeof(*cache));
+    if(cache)xrtAtomicPtrInit(&cache->destroySvg,(void*)xgeSvgDestroy);
 	int status = cache ? xgeSvgCreate(&cache->pSvg) : XGE_ERROR_OUT_OF_MEMORY;
 	if ( status == XGE_OK ) status = xgeSvgLoadMemory(cache->pSvg, svgData, svgSize);
 	xrtFree(decoded);
@@ -1136,7 +1165,7 @@ static void __xgeEmojiEntryRelease(xge_emoji_pack pPack, xge_emoji_cache_t* cach
 	xrtMutexUnlock(pPack->pCacheMutex);
 }
 
-static int __xgeEmojiDraw(xge_emoji_pack pPack, uint32_t iEmojiId, xge_rect_t tDst,
+static int __xgeEmojiDrawSvg(xge_emoji_pack pPack, uint32_t iEmojiId, xge_rect_t tDst,
 	int bScreenSpace)
 {
 	if ( pPack == NULL || iEmojiId == 0 || iEmojiId > INT32_MAX ) {
@@ -1149,4 +1178,12 @@ static int __xgeEmojiDraw(xge_emoji_pack pPack, uint32_t iEmojiId, xge_rect_t tD
 		xgeSvgDraw(cache->pSvg, tDst, 0.35f);
 	__xgeEmojiEntryRelease(pPack, cache);
 	return iRet;
+}
+
+static int __xgeEmojiDraw(xge_emoji_pack pack,uint32_t id,xge_rect_t rect,int screenSpace)
+{
+    if(!pack)return XGE_ERROR_INVALID_ARGUMENT;
+    int (*draw)(xge_emoji_pack,uint32_t,xge_rect_t,int)=(int (*)(xge_emoji_pack,uint32_t,xge_rect_t,int))
+        xrtAtomicPtrLoad(&pack->drawSvg,XMEMORY_ACQUIRE);
+    return draw ? draw(pack,id,rect,screenSpace):XGE_ERROR_UNSUPPORTED;
 }

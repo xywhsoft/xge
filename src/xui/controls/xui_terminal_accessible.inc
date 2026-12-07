@@ -138,7 +138,7 @@ static bool terminal_text_viewport(xui_widget widget, xui_terminal_data_t* data,
 	int remainder;
 	int visible = __xuiTerminalViewportRows(data, __xuiTerminalScrollOffsetPixels(data),
 		&view->top, &remainder);
-	view->x = (double)view->content.fX + data->fPadding;
+	view->x = (double)view->content.fX + data->fPadding - __xuiTerminalScrollXPixels(data);
 	view->y = (double)view->content.fY + data->fPadding - remainder;
 	double first = view->top + floor((view->clip.fY - view->y) / data->fCellHeight);
 	double end = view->top + ceil(((double)view->clip.fY + view->clip.fH - view->y) / data->fCellHeight);
@@ -193,12 +193,13 @@ static int terminal_text_scroll(xui_live_text_owner* owner, int first, int last,
 	(void)trailing;
 	int row = terminal_text_row(data, align_top || first == last ? first : last - 1);
 	xui_rect_t content, clip = terminal_text_clip(widget, &content);
+	/* Align to the same visible edge used by text rectangles. If fully clipped,
+	 * keep the previous content-relative alignment. */
 	double edge = align_top ? 0 : data->tScroll.tViewportRect.fH;
-	/* Align inside the visible slice without moving any ancestor. */
 	if ( clip.fW > 0 && clip.fH > 0 )
 		edge = (double)clip.fY - content.fY + (align_top ? 0 : clip.fH);
-	double scroll = data->fPadding + ((double)row + !align_top) * data->fCellHeight - edge;
-	return xuiTerminalSetScrollOffset(widget, (float)fmax(0, scroll));
+	double row_edge = data->fPadding + ((double)row + !align_top) * data->fCellHeight;
+	return xuiTerminalSetScrollOffset(widget, (float)fmax(0, row_edge - edge));
 }
 
 static const xui_live_text_source g_terminal_text = {
@@ -317,8 +318,7 @@ static float terminal_scroll_step(xui_widget widget)
 
 static int terminal_scroll_set(xui_widget widget, float x, float y)
 {
-	(void)x;
-	return xuiTerminalSetScrollOffset(widget, y);
+	return xuiTerminalSetScrollPosition(widget, x, y);
 }
 
 static const xui_scroll_model_t* terminal_scroll_before(xui_widget widget)

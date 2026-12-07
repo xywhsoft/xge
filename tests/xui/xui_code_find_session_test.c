@@ -81,6 +81,50 @@ static int statusIs(xui_context context,xui_widget status,int translation)
     return 0;
 }
 
+static int checkConfiguredFind(xui_context context,xui_widget root)
+{
+    int failed=0,checks=0,count=0;
+    xui_widget target=NULL,host=NULL;
+    xui_code_find_result_t match={.iSize=sizeof(match)};
+    xui_find_options_t options={.iSize=sizeof(options),.sPattern="alpha",.sReplacement="OMEGA",
+        .iFlags=XUI_FIND_WHOLE_WORD,.iStartOffset=-1,.iRangeEnd=14};
+    CHECK(editor(context,root,"int alpha = 1;\nint beta = alpha;\n",&target)==XUI_OK);
+    CHECK(xuiWidgetSetRect(target,(xui_rect_t){0,0,640,420})==XUI_OK &&
+          xuiCodeSelectionSetRange(xuiCodeEditGetSelection(target),xuiCodeEditGetDocument(target),4,8)==XUI_OK);
+    CHECK(xuiCodeEditFindAll(target,&options,&count)==XUI_OK && count==1);
+    CHECK(xuiCodeEditOpenFindWithOptions(target,1,&options)==XUI_OK);
+    xui_widget window=xuiCodeEditGetFindWindow(target);
+    xui_widget query=control(context,window,"input",0,0),replace=control(context,window,"input",0,1);
+    xui_widget results=control(context,window,"tableview",0,0);
+    CHECK(xuiWindowIsOpen(window) && query && replace && results && xuiWidgetGetVisible(replace));
+    CHECK(!strcmp(xuiInputGetText(query),"alpha") && !strcmp(xuiInputGetText(replace),"OMEGA"));
+    CHECK(xuiDispatchPendingEvents(context)==XUI_OK && xuiUpdate(context,.1f)==XUI_OK &&
+          selectedRange(target,4,8) && xuiTableViewGetRowCount(results)==1 &&
+          xuiCodeEditGetFindResult(target,0,&match)==XUI_OK && match.iStart==4 && match.iEnd==9);
+    CHECK(typeQuery(context,query,"beta") && xuiUpdate(context,.1f)==XUI_OK && xuiTableViewGetRowCount(results)==0);
+    CHECK(typeQuery(context,query,"alpha") && xuiUpdate(context,.1f)==XUI_OK && xuiTableViewGetRowCount(results)==1);
+    CHECK(xuiWindowSetOpen(window,0)==XUI_OK && xuiCodeEditOpenFind(target)==XUI_OK &&
+          !strcmp(xuiInputGetText(query),"alph") && xuiTableViewGetRowCount(results)==0);
+    CHECK(xuiWindowSetOpen(window,0)==XUI_OK);
+    xui_window_desc_t dialog={.iSize=sizeof(dialog),.bClosed=1,.sTitle="Search options"};
+    CHECK(xuiWindowCreate(context,&host,&dialog)==XUI_OK);
+    CHECK(xuiWidgetSetRect(host,(xui_rect_t){40,40,640,420})==XUI_OK && xuiWindowSetOpen(host,1)==XUI_OK);
+    CHECK(xuiWidgetRemoveFromParent(target)==XUI_OK &&
+          xuiWidgetAddChild(xuiWindowGetClientWidget(host),target)==XUI_OK && xuiLayout(context)==XUI_OK);
+    CHECK(xuiWidgetSetLayer(host,XUI_LAYER_FLOATING,2001)==XUI_OK && xuiCodeEditOpenFindWithOptions(target,1,&options)==XUI_OK);
+    CHECK(xuiWidgetSetLayer(host,XUI_LAYER_FLOATING,2001)==XUI_OK && xuiLayout(context)==XUI_OK);
+    window=xuiCodeEditGetFindWindow(target);
+    CHECK(xuiOverlayGetOwner(window)==host);
+    CHECK(xuiOverlayTop(context)==window);
+    query=control(context,window,"input",0,0);
+    CHECK(query && click(context,query) && xuiGetFocusWidget(context)==query);
+    printf("configured find: %d checks\n",checks);
+cleanup:
+    if(target)(void)xuiWidgetDestroyChecked(target);
+    if(host)(void)xuiWidgetDestroyChecked(host);
+    return !failed;
+}
+
 static int checkNavigation(xui_context context,xui_widget root)
 {
     int failed=0,checks=0,mismatches=0;
@@ -383,7 +427,8 @@ int main(void)
     CHECK(state.tProxy.fontLoadFile(&state.tProxy,&font,"find.ttf",14,0)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
     CHECK(xuiInputViewport(context,800,600)==XUI_OK && xuiWidgetCreate(context,&root)==XUI_OK && xuiSetRootWidget(context,root)==XUI_OK);
     CHECK(xuiWidgetSetRect(root,(xui_rect_t){0,0,800,600})==XUI_OK && editor(context,root,"alpha\n",&a)==XUI_OK && editor(context,root,"alpha alpha\n",&b)==XUI_OK);
-    int navigation=checkNavigation(context,root);
+    int navigation=checkConfiguredFind(context,root);
+    navigation &= checkNavigation(context,root);
     navigation &= checkZeroWidthNavigation(context,root);
     navigation &= checkWarmNavigationBudget(context,root);
     navigation &= checkFindCompatibility(context,root);

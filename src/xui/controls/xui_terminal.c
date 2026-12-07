@@ -274,6 +274,9 @@ typedef struct xui_terminal_data_t {
 	xui_font pBaseFont;
 	xui_font pFont;
 	xui_scroll_model_t tScroll;
+	float fPendingScrollX;
+	float fPendingScrollY;
+	bool bScrollPending;
 	xui_terminal_parser_t tParser;
 	xui_terminal_session_t* pSession;
 	xui_widget pMenu;
@@ -384,6 +387,7 @@ typedef struct xui_terminal_data_t {
 #endif
 	int iDirtyRowCount;
 	int iLastRenderTopLine;
+	int iLastRenderOffsetX;
 	int iLastRenderOffsetY;
 	int iLastRenderColumns;
 	int iLastRenderRows;
@@ -451,6 +455,8 @@ static int __xuiTerminalPointerToCell(xui_widget pWidget, xui_terminal_data_t* p
 	const xui_event_t* pEvent, bool bClamp, int* pLine, int* pColumn);
 static int __xuiTerminalPasteClipboard(xui_widget pWidget, xui_terminal_data_t* pData, bool bFromShortcut);
 static int __xuiTerminalScrollOffsetPixels(xui_terminal_data_t* pData);
+static int __xuiTerminalScrollXPixels(const xui_terminal_data_t* pData);
+static int __xuiTerminalChangeScroll(xui_widget pWidget, float fX, float fY, bool bSetX, bool bRelative);
 static int __xuiTerminalUtf8Next(const char* sText, int iRemaining, uint32_t* pCodepoint, int* pBytes);
 static xui_terminal_data_t* __xuiTerminalGetData(xui_widget);
 static void __xuiTerminalDiscardAccessibleText(xui_widget, xui_terminal_data_t*);
@@ -513,7 +519,8 @@ static xui_rect_t __xuiTerminalEditCaretRect(xui_widget pWidget)
 	__xuiTerminalResolveStyle(pWidget, pData);
 	tContent = xuiWidgetGetContentRect(pWidget);
 	iOffsetY = __xuiTerminalScrollOffsetPixels(pData);
-	tRect.fX = tContent.fX + pData->fPadding + (float)pData->iCursorX * pData->fCellWidth;
+	tRect.fX = tContent.fX + pData->fPadding + (float)pData->iCursorX * pData->fCellWidth -
+		(float)__xuiTerminalScrollXPixels(pData);
 	tRect.fY = tContent.fY + pData->fPadding +
 		(float)(pData->iCursorY + pData->iScrollbackCount) * pData->fCellHeight - (float)iOffsetY;
 	tRect.fW = pData->fCellWidth;
@@ -2263,6 +2270,11 @@ static int __xuiTerminalScrollOffsetPixels(xui_terminal_data_t* pData)
 	return xuiInternalSnapPixel(fOffsetY);
 }
 
+static int __xuiTerminalScrollXPixels(const xui_terminal_data_t* pData)
+{
+	return pData != NULL && pData->tScroll.fScrollX > 0.0f ? xuiInternalSnapPixel(pData->tScroll.fScrollX) : 0;
+}
+
 static int __xuiTerminalViewportRows(const xui_terminal_data_t* pData, int iOffsetY,
 	int* pTop, int* pRemainder)
 {
@@ -2297,8 +2309,12 @@ static void __xuiTerminalSyncScrollModel(xui_widget pWidget, xui_terminal_data_t
 		fVisibleHeight = tViewport.fH;
 	}
 	fContentHeight = (float)pData->iScrollbackCount * pData->fCellHeight + fVisibleHeight;
-	xuiScrollModelSetContentSize(&pData->tScroll, tViewport.fW, fContentHeight);
-	if ( bFollowBottom ) {
+	float fContentWidth = (float)pData->iColumns * pData->fCellWidth + pData->fPadding * 2.0f;
+	xuiScrollModelSetContentSize(&pData->tScroll, fmaxf(tViewport.fW, fContentWidth), fContentHeight);
+	if ( pData->bScrollPending && tViewport.fW > 0 && tViewport.fH > 0 && xuiWidgetGetEffectiveVisible(pWidget) ) {
+		if ( xuiScrollModelSetOffset(&pData->tScroll, pData->fPendingScrollX, pData->fPendingScrollY) == XUI_OK )
+			pData->bScrollPending = false;
+	} else if ( bFollowBottom ) {
 		(void)__xuiTerminalScrollToBottom(pData);
 	} else if ( pData->iPendingViewEviction != 0u ) {
 		/* Rebase the pre-clamp offset: a wrapped eviction can also lower max scroll. */
@@ -4492,7 +4508,15 @@ static int __xuiTerminalFindNavigate(xui_widget pWidget, xui_terminal_data_t* pD
 		if ( pColumn != NULL ) *pColumn = pData->iSearchColumn;
 		__xuiTerminalSyncScrollModel(pWidget, pData);
 		xui_scroll_model_t tBefore = pData->tScroll;
-		(void)xuiScrollModelSetOffset(&pData->tScroll, 0.0f, (float)iLine * pData->fCellHeight);
+		float fX = tBefore.fScrollX;
+		float fWidth = tBefore.tViewportRect.fW;
+		float fStart = pData->fPadding + pData->iSearchColumn * pData->fCellWidth;
+		float fEnd = fStart + pData->iSearchLength * pData->fCellWidth;
+		if ( fWidth > 0.0f ) {
+			if ( fStart < fX || fEnd - fStart >= fWidth ) fX = fStart;
+			else if ( fEnd > fX + fWidth ) fX = fEnd - fWidth;
+		}
+		(void)xuiScrollModelSetOffset(&pData->tScroll, fX, (float)iLine * pData->fCellHeight);
 		__xuiTerminalAccessibleScrollChanged(pWidget, pData, &tBefore);
 	}
 	__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -4591,7 +4615,7 @@ static int __xuiTerminalContentPointToCell(xui_terminal_data_t* pData,
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	iOffsetY = __xuiTerminalScrollOffsetPixels(pData);
-	fColumn = ((double)fX - pData->fPadding) / pData->fCellWidth;
+	fColumn = ((double)fX - pData->fPadding + __xuiTerminalScrollXPixels(pData)) / pData->fCellWidth;
 	fLine = ((double)fY - pData->fPadding + iOffsetY) / pData->fCellHeight;
 	iLineCount = __xuiTerminalLogicalLineCount(pData);
 	if ( iLineCount <= 0 || pData->iColumns <= 0 ) return XUI_ERROR_UNSUPPORTED;
@@ -6008,7 +6032,8 @@ static int __xuiTerminalContextMenu(xui_widget pWidget, xui_terminal_data_t* pDa
 		tWorld = xuiWidgetGetWorldRect(pWidget);
 		tContent = xuiWidgetGetContentRect(pWidget);
 		iOffsetY = __xuiTerminalScrollOffsetPixels(pData);
-		fX = tWorld.fX + tContent.fX + pData->fPadding + (float)pData->iCursorX * pData->fCellWidth;
+		fX = tWorld.fX + tContent.fX + pData->fPadding + (float)pData->iCursorX * pData->fCellWidth -
+			(float)__xuiTerminalScrollXPixels(pData);
 		fY = tWorld.fY + tContent.fY + pData->fPadding +
 			(float)(pData->iCursorY + pData->iScrollbackCount + 1) * pData->fCellHeight - (float)iOffsetY;
 		if ( fX < tWorld.fX ) fX = tWorld.fX;
@@ -6078,9 +6103,13 @@ static int __xuiTerminalPointerWheel(xui_widget pWidget, xui_terminal_data_t* pD
 	}
 	pData->fMouseWheelRemainderX = pData->fMouseWheelRemainderY = 0.0;
 	__xuiTerminalResolveStyle(pWidget, pData);
-	// The input router swaps the axes for Shift, which also bypasses mouse reporting.
-	fDelta = (pEvent->iModifiers & XUI_MOD_SHIFT) != 0u ? pEvent->fWheelX : pEvent->fWheelY;
-	iRet = xuiTerminalScrollBy(pWidget, -fDelta * pData->fCellHeight * 3.0f);
+	/* The input router swaps the axes for Shift. Keep vertical scrolling on terminals that fit. */
+	float fMaxX = 0.0f;
+	(void)xuiScrollModelGetMaxOffset(&pData->tScroll, &fMaxX, NULL);
+	float fDeltaX = fMaxX > 0.0f ? pEvent->fWheelX : 0.0f;
+	fDelta = fMaxX <= 0.0f && (pEvent->iModifiers & XUI_MOD_SHIFT) != 0u ? pEvent->fWheelX : pEvent->fWheelY;
+	iRet = __xuiTerminalChangeScroll(pWidget, -fDeltaX * pData->fCellWidth * 3.0f,
+		-fDelta * pData->fCellHeight * 3.0f, true, true);
 	if ( iRet != XUI_OK ) return iRet;
 	return XUI_EVENT_DISPATCH_STOP;
 }
@@ -6905,13 +6934,15 @@ static int __xuiTerminalCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	__xuiTerminalSyncScrollModel(pWidget, pData);
 	bCaretBlinkVisible = xuiInternalCaretBlinkVisible(pWidget);
 	tRect = xuiWidgetGetContentRect(pWidget);
+	int iOffsetX = __xuiTerminalScrollXPixels(pData);
 	iOffsetY = __xuiTerminalScrollOffsetPixels(pData);
 	iRenderRows = __xuiTerminalViewportRows(pData, iOffsetY, &iTopLine, &iScrollRemainder);
-	fLineX = tRect.fX + pData->fPadding;
+	fLineX = tRect.fX + pData->fPadding - (float)iOffsetX;
 	fLineY = tRect.fY + pData->fPadding - (float)iScrollRemainder;
 	bFullRender = pData->bFullCacheDirty ||
 	              !pData->bCacheRendered ||
 	              pData->bLastCaretBlinkVisible != bCaretBlinkVisible ||
+	              pData->iLastRenderOffsetX != iOffsetX ||
 	              pData->iLastRenderOffsetY != iOffsetY ||
 	              pData->iLastRenderTopLine != iTopLine ||
 	              pData->iLastRenderColumns != pData->iColumns ||
@@ -7043,6 +7074,7 @@ render_done:
 	pData->bLastCaretBlinkVisible = bCaretBlinkVisible;
 	pData->iLastCacheEpoch = iCacheEpoch;
 	pData->iLastRenderTopLine = iTopLine;
+	pData->iLastRenderOffsetX = iOffsetX;
 	pData->iLastRenderOffsetY = iOffsetY;
 	pData->iLastRenderColumns = pData->iColumns;
 	pData->iLastRenderRows = pData->iRows;
@@ -7744,7 +7776,13 @@ static int __xuiTerminalApplyResize(xui_widget pWidget, xui_terminal_data_t* pDa
 static int __xuiTerminalRequestResize(xui_widget pWidget, xui_terminal_data_t* pData, int iColumns, int iRows)
 {
 	if ( iColumns <= 0 || iRows <= 0 || iColumns > 1000 || iRows > 1000 ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( (pData->iColumns != iColumns || pData->iRows != iRows) && __xuiTerminalConptyResizeBlocked(pData) ) {
+	if ( pData->iColumns == iColumns && pData->iRows == iRows ) {
+		pData->iPendingResizeColumns = 0;
+		pData->iPendingResizeRows = 0;
+		__xuiTerminalSyncScrollModel(pWidget, pData);
+		return XUI_OK;
+	}
+	if ( __xuiTerminalConptyResizeBlocked(pData) ) {
 		/* Keep already available old-size VT input in order without exceeding the frame budget. */
 		pData->iPendingResizeColumns = iColumns;
 		pData->iPendingResizeRows = iRows;
@@ -7784,13 +7822,6 @@ XUI_API int xuiTerminalFit(xui_widget pWidget)
 	fRows = ((double)tRect.fH - (double)pData->fPadding * 2.0) / (double)pData->fCellHeight;
 	iColumns = (fColumns <= 1.0) ? 1 : ((fColumns >= 1000.0) ? 1000 : (int)fColumns);
 	iRows = (fRows <= 1.0) ? 1 : ((fRows >= 1000.0) ? 1000 : (int)fRows);
-	if ( iColumns == pData->iColumns && iRows == pData->iRows ) {
-		pData->iPendingResizeColumns = 0;
-		pData->iPendingResizeRows = 0;
-		__xuiTerminalSyncScrollModel(pWidget, pData);
-		xuiInternalOperationLeave(pContext);
-		return XUI_OK;
-	}
 	iRet = __xuiTerminalRequestResize(pWidget, pData, iColumns, iRows);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
@@ -7980,15 +8011,27 @@ XUI_API int xuiTerminalGetScrollSnapshot(xui_widget pWidget, xui_scroll_model_t*
 	return XUI_OK;
 }
 
-static int __xuiTerminalChangeScroll(xui_widget pWidget, float fY, bool bRelative)
+static int __xuiTerminalChangeScroll(xui_widget pWidget, float fX, float fY, bool bSetX, bool bRelative)
 {
 	xui_terminal_data_t* pData = __xuiTerminalGetData(pWidget);
-	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData == NULL || !isfinite(fX) || !isfinite(fY) ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_rect_t tViewport = xuiWidgetGetContentRect(pWidget);
+	xui_rect_t tPreviousViewport = pData->tScroll.tViewportRect;
+	if ( tViewport.fX != tPreviousViewport.fX || tViewport.fY != tPreviousViewport.fY ||
+	     tViewport.fW != tPreviousViewport.fW || tViewport.fH != tPreviousViewport.fH ) {
+		__xuiTerminalSyncScrollModel(pWidget, pData);
+	}
 	xui_scroll_model_t tNext = pData->tScroll;
-	int iRet = bRelative ? xuiScrollModelScrollBy(&tNext, 0.0f, fY)
-	                     : xuiScrollModelSetOffset(&tNext, 0.0f, fY);
+	if ( !bRelative && !bSetX ) fX = pData->bScrollPending ? pData->fPendingScrollX : tNext.fScrollX;
+	int iRet = bRelative ? xuiScrollModelScrollBy(&tNext, fX, fY)
+	                     : xuiScrollModelSetOffset(&tNext, fX, fY);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( pData->tScroll.fScrollY == tNext.fScrollY ) return XUI_OK;
+	pData->bScrollPending = !bRelative && (tViewport.fW <= 0 || tViewport.fH <= 0 || !xuiWidgetGetEffectiveVisible(pWidget));
+	if ( pData->bScrollPending ) {
+		pData->fPendingScrollX = fmaxf(0.0f, fX);
+		pData->fPendingScrollY = fmaxf(0.0f, fY);
+	}
+	if ( pData->tScroll.fScrollX == tNext.fScrollX && pData->tScroll.fScrollY == tNext.fScrollY ) return XUI_OK;
 	xui_scroll_model_t tBefore = pData->tScroll;
 	pData->tScroll = tNext;
 	__xuiTerminalAccessibleScrollChanged(pWidget, pData, &tBefore);
@@ -7996,14 +8039,19 @@ static int __xuiTerminalChangeScroll(xui_widget pWidget, float fY, bool bRelativ
 	return XUI_OK;
 }
 
+XUI_API int xuiTerminalSetScrollPosition(xui_widget pWidget, float fOffsetX, float fOffsetY)
+{
+	return __xuiTerminalChangeScroll(pWidget, fOffsetX, fOffsetY, true, false);
+}
+
 XUI_API int xuiTerminalSetScrollOffset(xui_widget pWidget, float fOffsetY)
 {
-	return __xuiTerminalChangeScroll(pWidget, fOffsetY, false);
+	return __xuiTerminalChangeScroll(pWidget, 0.0f, fOffsetY, false, false);
 }
 
 XUI_API int xuiTerminalScrollBy(xui_widget pWidget, float fDeltaY)
 {
-	return __xuiTerminalChangeScroll(pWidget, fDeltaY, true);
+	return __xuiTerminalChangeScroll(pWidget, 0.0f, fDeltaY, false, true);
 }
 
 XUI_API int xuiTerminalGetCell(xui_widget pWidget, int iColumn, int iRow, xui_terminal_cell_t* pCell)

@@ -194,6 +194,64 @@ static int __xuiTabsDispatchContext(xui_context pContext, float fX, float fY)
 	return iRet;
 }
 
+static int __xuiTabsTestPendingScroll(xui_context pContext, xui_widget pRoot)
+{
+	static const char* sOuterItems[] = {"Front", "Hidden"};
+	static const char* sInnerItems[] = {"One", "Two", "Three", "Four", "Five"};
+	xui_tabs_desc_t tOuter = {.iSize=sizeof(tOuter), .arrItems=sOuterItems, .iItemCount=2};
+	xui_tabs_desc_t tInner = {.iSize=sizeof(tInner), .arrItems=sInnerItems, .iItemCount=5,
+		.bScrollable=1, .fTabWidth=110.0f, .fTabHeight=30.0f};
+	xui_widget pOuter = NULL;
+	xui_widget pInner = NULL;
+	int iFailed = 0;
+
+	XUI_TEST_CHECK(xuiTabsCreate(pContext, &pOuter, &tOuter) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pOuter) == XUI_OK &&
+		xuiWidgetSetRect(pOuter, (xui_rect_t){0, 0, 620, 300}) == XUI_OK &&
+		xuiWidgetSetSizeMode(pOuter, XUI_SIZE_FIXED, XUI_SIZE_FIXED) == XUI_OK &&
+		xuiWidgetSetPreferredSize(pOuter, (xui_vec2_t){620, 300}) == XUI_OK &&
+		xuiTabsCreate(pContext, &pInner, &tInner) == XUI_OK &&
+		xuiTabsAddPageChild(pOuter, 1, pInner) == XUI_OK &&
+		xuiWidgetSetRect(pInner, (xui_rect_t){0, 0, 235, 100}) == XUI_OK &&
+		xuiWidgetSetSizeMode(pInner, XUI_SIZE_FIXED, XUI_SIZE_FIXED) == XUI_OK &&
+		xuiWidgetSetPreferredSize(pInner, (xui_vec2_t){235, 100}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && !xuiWidgetGetEffectiveVisible(pInner), "inactive nested tabs setup");
+	XUI_TEST_CHECK(xuiTabsSetScroll(pInner, 109) == XUI_OK && xuiTabsGetScroll(pInner) == 0 &&
+		xuiTabsSetSelected(pOuter, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+		xuiTabsGetScroll(pInner) == 109 && xuiTabsGetTabRect(pInner, 0).fW == 0,
+		"authored scroll survives the first layout of an inactive page");
+
+	XUI_TEST_CHECK(xuiWidgetSetPreferredSize(pInner, (xui_vec2_t){600, 100}) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiTabsGetMaxScroll(pInner) == 0 &&
+		xuiTabsSetSelected(pOuter, 0) == XUI_OK &&
+		xuiWidgetSetPreferredSize(pInner, (xui_vec2_t){235, 100}) == XUI_OK &&
+		xuiTabsSetScroll(pInner, 218) == XUI_OK && xuiTabsSetSelected(pOuter, 1) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiTabsGetScroll(pInner) == 218,
+		"hidden resize applies scroll against the new strip width");
+
+	XUI_TEST_CHECK(xuiTabsSetSelected(pOuter, 0) == XUI_OK && xuiTabsSetScroll(pInner, 109) == XUI_OK &&
+		xuiTabsSetScroll(pInner, 0) == XUI_OK && xuiTabsSetSelected(pOuter, 1) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiTabsGetScroll(pInner) == 0,
+		"reset supersedes queued scroll");
+	XUI_TEST_CHECK(xuiTabsSetSelected(pOuter, 0) == XUI_OK && xuiTabsSetScroll(pInner, 109) == XUI_OK &&
+		xuiTabsSetSelected(pInner, 0) == XUI_OK && xuiTabsSetSelected(pOuter, 1) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiTabsGetScroll(pInner) == 0,
+		"explicit selection supersedes queued scroll");
+	XUI_TEST_CHECK(xuiTabsSetSelected(pOuter, 0) == XUI_OK && xuiTabsSetScroll(pInner, 109) == XUI_OK &&
+		xuiTabsSetPlacement(pInner, XUI_TABS_PLACEMENT_BOTTOM) == XUI_OK && xuiTabsSetSelected(pOuter, 1) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiTabsGetScroll(pInner) == 0,
+		"changing placement clears queued scroll");
+	XUI_TEST_CHECK(xuiTabsSetSelected(pOuter, 0) == XUI_OK && xuiTabsSetScroll(pInner, 109) == XUI_OK &&
+		xuiTabsSetScrollable(pInner, 0) == XUI_OK && xuiTabsSetSelected(pOuter, 1) == XUI_OK &&
+		xuiLayout(pContext) == XUI_OK && xuiTabsGetScroll(pInner) == 0,
+		"disabling scroll clears queued scroll");
+
+cleanup:
+	if ( pInner != NULL && xuiWidgetGetParent(pInner) == NULL ) xuiWidgetDestroy(pInner);
+	if ( pOuter != NULL ) xuiWidgetDestroy(pOuter);
+	return !iFailed;
+}
+
 int main(void)
 {
 	static const char* arrItems[] = {
@@ -967,6 +1025,7 @@ int main(void)
 		tWorld.fY + tTab.fY + tTab.fH * 0.5f);
 	XUI_TEST_CHECK(iRet == XUI_OK && pDestroyTabs == NULL && tDestroyEvents.iSelectCount == 1,
 		"select callback may destroy tabs");
+	XUI_TEST_CHECK(__xuiTabsTestPendingScroll(pContext, pRoot), "inactive and newly arranged tab scroll");
 
 cleanup:
 	if ( pUtf8Tabs != NULL ) {

@@ -65,6 +65,7 @@ typedef struct xui_tabs_data_t {
 	float fResolvedTabWidth;
 	float fResolvedTabHeight;
 	float fScrollX;
+	float fPendingScrollX;
 	float fMaxScroll;
 	float fTotalAxis;
 	xui_rect_t tTabBarRect;
@@ -645,6 +646,13 @@ static float __xuiTabsOverflowButtonAxis(const xui_tabs_data_t* pData)
 	return XUI_TABS_OVERFLOW_BUTTON;
 }
 
+static int __xuiTabsHasScrollGeometry(xui_widget pTabs, const xui_tabs_data_t* pData)
+{
+	float fReserved = pData->bTabListButtonVisible ? __xuiTabsOverflowButtonAxis(pData) + XUI_TABS_OVERFLOW_GAP : 0.0f;
+	return pData->fResolvedTabWidth > 0.0f && __xuiTabsVisibleAxis(pData) > fReserved &&
+		xuiWidgetGetEffectiveVisible(pTabs);
+}
+
 static float __xuiTabsTabStep(const xui_tabs_data_t* pData)
 {
 	if ( (pData == NULL) || (pData->fResolvedTabWidth <= XUI_TABS_TAB_OVERLAP) ) {
@@ -750,6 +758,7 @@ static int __xuiTabsScrollWindow(xui_widget pTabs, xui_tabs_data_t* pData, int i
 	if ( iFirst > tWindow.iMaxFirst ) iFirst = tWindow.iMaxFirst;
 	if ( iFirst == tWindow.iFirst ) return XUI_OK;
 	pData->bRevealSelected = 0;
+	pData->fPendingScrollX = 0.0f;
 	pData->fScrollX = (float)iFirst * __xuiTabsTabStep(pData);
 	if ( pbMoved != NULL ) *pbMoved = 1;
 	return __xuiTabsInvalidateAll(pTabs, pData,
@@ -823,6 +832,7 @@ static int __xuiTabsSelectInternal(xui_widget pTabs, xui_tabs_data_t* pData, int
 	}
 	if ( pData->iSelected == iIndex ) {
 		fOldScroll = pData->fScrollX;
+		pData->fPendingScrollX = 0.0f;
 		__xuiTabsEnsureVisibleInternal(pData, iIndex);
 		pData->bRevealSelected = 1;
 		if ( fOldScroll == pData->fScrollX ) return XUI_OK;
@@ -847,6 +857,7 @@ static int __xuiTabsSelectInternal(xui_widget pTabs, xui_tabs_data_t* pData, int
 		(void)__xuiTabsSyncPages(pTabs, pData);
 		return iRet;
 	}
+	pData->fPendingScrollX = 0.0f;
 	pData->bRevealSelected = 1;
 	__xuiTabsAccessibleSelectionChanged(pTabs, pData, iOldSelectedId);
 	if ( bNotify && (pData->onSelect != NULL) ) {
@@ -2106,11 +2117,15 @@ static int __xuiTabsLayoutButtons(xui_widget pTabBar, xui_rect_t tContentRect, v
 	}
 	fStrip = pData->fResolvedTabHeight + 2.0f;
 	pData->tTabBarRect = xuiInternalSnapRect(tContentRect);
-	/* Selection can precede the first usable strip geometry. */
-	if ( pData->bRevealSelected && __xuiTabsVisibleAxis(pData) >
-	     (pData->bTabListButtonVisible ? XUI_TABS_OVERFLOW_BUTTON + XUI_TABS_OVERFLOW_GAP : 0.0f) ) {
+	/* Scroll or selection can precede the first usable strip geometry. */
+	if ( (pData->fPendingScrollX > 0.0f || pData->bRevealSelected) && __xuiTabsHasScrollGeometry(pTabs, pData) ) {
+		if ( pData->fPendingScrollX > 0.0f ) {
+			pData->fScrollX = pData->fPendingScrollX;
+			pData->fPendingScrollX = 0.0f;
+		} else {
+			__xuiTabsEnsureVisibleInternal(pData, pData->iSelected);
+		}
 		pData->bRevealSelected = 0;
-		__xuiTabsEnsureVisibleInternal(pData, pData->iSelected);
 	}
 	fBarAxis = __xuiTabsVertical(pData->iPlacement) ? pData->tTabBarRect.fH : pData->tTabBarRect.fW;
 	fButtonAxis = __xuiTabsOverflowButtonAxis(pData);
@@ -3306,6 +3321,7 @@ XUI_API int xuiTabsSetPlacement(xui_widget pWidget, int iPlacement)
 	if ( (pData == NULL) || !__xuiTabsPlacementValid(iPlacement) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iPlacement == iPlacement ) return XUI_OK;
 	pData->iPlacement = iPlacement;
+	pData->fPendingScrollX = 0.0f;
 	pData->fScrollX = 0.0f;
 	return __xuiTabsInvalidateAll(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
@@ -3332,6 +3348,7 @@ XUI_API int xuiTabsSetScrollable(xui_widget pWidget, int bScrollable)
 	pData->bScrollable = bScrollable;
 	if ( !pData->bScrollable ) {
 		pData->iScrollHover = XUI_TABS_SCROLL_NONE;
+		pData->fPendingScrollX = 0.0f;
 		pData->fScrollX = 0.0f;
 		__xuiTabsEnsureVisibleInternal(pData, pData->iSelected);
 	}
@@ -3410,9 +3427,16 @@ XUI_API int xuiTabsSetScroll(xui_widget pWidget, float fScrollX)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !isfinite(fScrollX) || fScrollX > XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( fScrollX < 0.0f ) fScrollX = 0.0f;
+	pData->bRevealSelected = 0;
+	/* A hidden page can retain strip geometry from its previous size. */
+	if ( fScrollX > 0.0f && !__xuiTabsHasScrollGeometry(pWidget, pData) ) {
+		if ( pData->fPendingScrollX == fScrollX ) return XUI_OK;
+		pData->fPendingScrollX = fScrollX;
+		return __xuiTabsInvalidateAll(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	}
+	pData->fPendingScrollX = 0.0f;
 	__xuiTabsUpdateMaxScroll(pData);
 	fScrollX = __xuiTabsClampFloat(fScrollX, 0.0f, pData->fMaxScroll);
-	pData->bRevealSelected = 0;
 	if ( pData->fScrollX == fScrollX ) return XUI_OK;
 	pData->fScrollX = fScrollX;
 	return __xuiTabsInvalidateAll(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -3442,6 +3466,7 @@ XUI_API int xuiTabsEnsureVisible(xui_widget pWidget, int iIndex)
 
 	pData = __xuiTabsGetData(pWidget);
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iPageCount) ) return XUI_ERROR_INVALID_ARGUMENT;
+	pData->fPendingScrollX = 0.0f;
 	pData->bRevealSelected = 0;
 	__xuiTabsEnsureVisibleInternal(pData, iIndex);
 	return __xuiTabsInvalidateAll(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);

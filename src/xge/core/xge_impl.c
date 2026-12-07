@@ -457,6 +457,7 @@ static void __xgeEmojiDrainRetired(void);
 #if defined(_WIN32) || defined(_WIN64)
 static void __xgeImeInstallWin32(void);
 static int __xgeImeUninstallWin32(void);
+static void __xgeImeWin32ResetStartupState(void);
 static int __xgeImeRetireTextClient(void);
 #endif
 
