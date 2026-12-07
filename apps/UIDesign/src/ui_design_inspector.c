@@ -1,7 +1,11 @@
 #include "ui_design_inspector.h"
 #include "ui_design_registry.h"
 #include "ui_design_codegen.h"
+#include "ui_design_canvas.h"
+#include "ui_design_document.h"
 
+#include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +22,49 @@ static void __uiDesignComplexEditorRefreshMembers(ui_design_app_t* pApp);
 static void __uiDesignComplexEditorRefreshDetails(ui_design_app_t* pApp);
 static void __uiDesignComplexEditorRefreshPreview(ui_design_app_t* pApp);
 static void __uiDesignComplexEditorCancel(xui_widget pWidget, void* pUser);
+static void __uiDesignComplexEditorDeleteRow(xui_widget pWidget, void* pUser);
+static void __uiDesignComplexEditorLoadProperty(ui_design_app_t* pApp, const ui_design_node_t* pNode, const char* sId, const char* sValue);
+static void __uiDesignComplexEditorAddRow(xui_widget pWidget, void* pUser);
 static int __uiDesignComplexValidateCapacity(ui_design_app_t* pApp, int iRow, int iColumn, const char* sValue);
+static int __uiDesignComplexGridValidate(xui_widget pWidget, int iRow, int iColumn, const char* sValue, int iType, void* pUser);
+static void __uiDesignComplexEditorSetStructuredVisible(ui_design_app_t* pApp);
+
+enum {
+	UI_DESIGN_MEMBER_EDITOR_NONE, UI_DESIGN_MEMBER_EDITOR_LIST, UI_DESIGN_MEMBER_EDITOR_DOCK,
+	UI_DESIGN_MEMBER_EDITOR_COLUMNS, UI_DESIGN_MEMBER_EDITOR_ROWS, UI_DESIGN_MEMBER_EDITOR_MERGES
+};
+
+static const char* const g_arrTableEditorProperties[] = {"data.columns", "data.rows", "data.merges"};
+static const char* const g_arrTableEditorNames[] = {"Columns", "Sample data", "Merged cells"};
+
+static int __uiDesignMemberEditor(const ui_design_node_t* pNode, const char* sId)
+{
+	if ( pNode == NULL ) return UI_DESIGN_MEMBER_EDITOR_NONE;
+	if ( pNode->iType == UI_DESIGN_NODE_LISTVIEW && strcmp(sId, "data.items") == 0 ) return UI_DESIGN_MEMBER_EDITOR_LIST;
+	if ( pNode->iType == UI_DESIGN_NODE_DOCK_PANEL && strcmp(sId, "data.windows") == 0 ) return UI_DESIGN_MEMBER_EDITOR_DOCK;
+	if ( pNode->iType == UI_DESIGN_NODE_TABLEGRID ) {
+		for ( int i = 0; i < UI_DESIGN_COUNT_OF(g_arrTableEditorProperties); ++i )
+			if ( strcmp(sId, g_arrTableEditorProperties[i]) == 0 ) return UI_DESIGN_MEMBER_EDITOR_COLUMNS + i;
+	}
+	return UI_DESIGN_MEMBER_EDITOR_NONE;
+}
+
+static int __uiDesignMemberTextVisible(const ui_design_app_t* pApp)
+{
+	return pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_LIST ||
+		pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK || pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS;
+}
+
+static int __uiDesignMemberTextLimit(const ui_design_app_t* pApp)
+{
+	return (pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK ?
+		XUI_DOCK_PANEL_TITLE_CAPACITY : UI_DESIGN_RUNTIME_TEXT_CAPACITY) - 1;
+}
+
+static int __uiDesignMemberUsesCodec(const ui_design_app_t* pApp)
+{
+	return pApp->iMemberEditor != UI_DESIGN_MEMBER_EDITOR_NONE && pApp->iMemberEditor != UI_DESIGN_MEMBER_EDITOR_MERGES;
+}
 
 #define UI_DESIGN_TREE_MENU_COPY 1
 #define UI_DESIGN_TREE_MENU_CUT 2
@@ -285,49 +331,163 @@ static void __uiDesignInspectorFormatNode(const ui_design_node_t* pNode, char* s
 	sBuffer[iCapacity - 1] = '\0';
 }
 
+static const ui_design_tree_part_t* __uiDesignInspectorTreePart(const ui_design_app_t* pApp, int iTreeId)
+{
+	for ( int i = 0; i < pApp->iTreePartCount; ++i ) {
+		if ( pApp->pTreeParts[i].iTreeId == iTreeId ) return &pApp->pTreeParts[i];
+	}
+	return NULL;
+}
+
+static int __uiDesignInspectorPartCount(const ui_design_node_t* pNode)
+{
+	if ( pNode->iType == UI_DESIGN_NODE_SPLIT_LAYOUT ) {
+		ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+		return uiDesignSplitReadPanes(pNode, arrPanes);
+	}
+	if ( pNode->pWidget == NULL ) return 0;
+	switch ( pNode->iType ) {
+	case UI_DESIGN_NODE_DOCK_PANEL: return xuiDockPanelGetWindowCount(pNode->pWidget);
+	case UI_DESIGN_NODE_ACCORDION: return xuiAccordionGetSectionCount(pNode->pWidget);
+	case UI_DESIGN_NODE_TABS: return xuiTabsGetItemCount(pNode->pWidget);
+	case UI_DESIGN_NODE_TABLEVIEW:
+	case UI_DESIGN_NODE_TABLEGRID: return xuiTableViewGetColumnCount(uiDesignRegistryTableView(pNode));
+	default: return 0;
+	}
+}
+
+static const char* __uiDesignInspectorPartTitle(const ui_design_node_t* pNode, int iPart)
+{
+	switch ( pNode->iType ) {
+	case UI_DESIGN_NODE_DOCK_PANEL: return xuiDockPanelGetWindowTitle(pNode->pWidget, iPart);
+	case UI_DESIGN_NODE_ACCORDION: return xuiAccordionGetSectionTitle(pNode->pWidget, iPart);
+	case UI_DESIGN_NODE_TABS: return xuiTabsGetItemText(pNode->pWidget, iPart);
+	case UI_DESIGN_NODE_TABLEVIEW:
+	case UI_DESIGN_NODE_TABLEGRID: {
+		const xui_table_view_column_t* pColumn = xuiTableViewGetColumn(uiDesignRegistryTableView(pNode), iPart);
+		return pColumn != NULL ? pColumn->sTitle : NULL;
+	}
+	default: return NULL;
+	}
+}
+
+static int __uiDesignInspectorChildPart(const ui_design_node_t* pParent, const ui_design_node_t* pChild, int iCount)
+{
+	if ( pParent->iType == UI_DESIGN_NODE_SPLIT_LAYOUT ) return uiDesignSplitChildPane(pParent, pChild);
+	xui_widget pAttached = pChild->pWidget != NULL ? xuiWidgetGetParent(pChild->pWidget) : NULL;
+	for ( int i = 0; pAttached != NULL && i < iCount; ++i ) {
+		xui_widget pHost = NULL;
+		if ( pParent->iType == UI_DESIGN_NODE_DOCK_PANEL ) pHost = xuiDockPanelGetWindowClient(pParent->pWidget, i);
+		else if ( pParent->iType == UI_DESIGN_NODE_ACCORDION ) pHost = xuiAccordionGetSectionWidget(pParent->pWidget, i);
+		else if ( pParent->iType == UI_DESIGN_NODE_TABS ) pHost = xuiTabsGetPageWidget(pParent->pWidget, i);
+		if ( pHost == pAttached ) return i;
+	}
+	return -1;
+}
+
 static int __uiDesignInspectorRefreshTree(ui_design_app_t* pApp)
 {
-	xui_tree_view_node_t arrNodes[UI_DESIGN_MAX_NODES + 1];
-	ui_design_node_t* pNode;
-	char arrText[UI_DESIGN_MAX_NODES + 1][160];
-	int i;
-	int n;
+	ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+	int arrPaneStarts[UI_DESIGN_MAX_NODES] = {0};
+	int arrPaneCounts[UI_DESIGN_MAX_NODES] = {0};
+	unsigned char arrAdded[UI_DESIGN_MAX_NODES] = {0};
+	int iNextTreeId = INT_MAX;
+	int iSelected;
+	int iCapacity;
+	int iRemaining;
+	int iCount = 1;
 	int iRet;
+	xui_tree_view_node_t* pRows;
+	char (*pText)[160];
+	const ui_design_model_t* pModel;
 
-	if ( (pApp == NULL) || (pApp->pTree == NULL) ) return XUI_OK;
-	memset(arrNodes, 0, sizeof(arrNodes));
-	memset(arrText, 0, sizeof(arrText));
-	n = 0;
-	snprintf(arrText[n], sizeof(arrText[n]), "Root");
-	arrNodes[n].iId = 0;
-	arrNodes[n].iParent = -1;
-	arrNodes[n].sText = arrText[n];
-	arrNodes[n].bExpanded = 1;
-	arrNodes[n].bEnabled = 1;
-	arrNodes[n].bHasChildren = __uiDesignInspectorHasChildren(pApp, 0);
-	arrNodes[n].bIconReserved = 1;
-	n++;
-	for ( i = 0; i < pApp->pSession->tModel.iNodeCount && n < UI_DESIGN_MAX_NODES + 1; i++ ) {
-		pNode = &pApp->pSession->tModel.arrNodes[i];
-		__uiDesignInspectorFormatNode(pNode, arrText[n], (int)sizeof(arrText[n]));
-		arrNodes[n].iId = pNode->iId;
-		arrNodes[n].iParent = pNode->iParentId;
-		arrNodes[n].sText = arrText[n];
-		arrNodes[n].bExpanded = 1;
-		arrNodes[n].bEnabled = 1;
-		arrNodes[n].bHasChildren = __uiDesignInspectorHasChildren(pApp, pNode->iId);
-		arrNodes[n].bIconReserved = 1;
-		n++;
+	if ( pApp == NULL || pApp->pTree == NULL ) return XUI_OK;
+	pModel = &pApp->pSession->tModel;
+	iRemaining = pModel->iNodeCount;
+	iSelected = pModel->iSelectedId;
+	iCapacity = 1 + iRemaining;
+	for ( int i = 0; i < iRemaining; ++i ) {
+		arrPaneCounts[i] = __uiDesignInspectorPartCount(&pModel->arrNodes[i]);
+		iCapacity += arrPaneCounts[i];
+	}
+	int iPartCount = iCapacity - 1 - iRemaining;
+	if ( iPartCount > pApp->iTreePartCapacity ) {
+		ui_design_tree_part_t* pParts = realloc(pApp->pTreeParts, sizeof(*pParts) * (size_t)iPartCount);
+		if ( pParts == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+		pApp->pTreeParts = pParts;
+		pApp->iTreePartCapacity = iPartCount;
+	}
+	pRows = calloc((size_t)iCapacity, sizeof(*pRows));
+	pText = calloc((size_t)iCapacity, sizeof(*pText));
+	if ( pRows == NULL || pText == NULL ) {
+		free(pRows);
+		free(pText);
+		return XUI_ERROR_OUT_OF_MEMORY;
+	}
+	pApp->iTreePartCount = 0;
+	pRows[0].iParent = -1;
+	pRows[0].sText = "Root";
+	pRows[0].bExpanded = pRows[0].bEnabled = pRows[0].bIconReserved = 1;
+	pRows[0].bHasChildren = iRemaining > 0;
+	while ( iRemaining > 0 ) {
+		int iBefore = iRemaining;
+		for ( int i = 0; i < pModel->iNodeCount; ++i ) {
+			const ui_design_node_t* pNode = &pModel->arrNodes[i];
+			const ui_design_node_t* pParent;
+			int iParent = pNode->iParentId;
+			if ( arrAdded[i] ) continue;
+			pParent = uiDesignModelGetNodeConst(pModel, iParent);
+			if ( pParent != NULL ) {
+				int iIndex = (int)(pParent - pModel->arrNodes);
+				if ( !arrAdded[iIndex] ) continue;
+				if ( arrPaneCounts[iIndex] > 0 ) {
+					int iPart = __uiDesignInspectorChildPart(pParent, pNode, arrPaneCounts[iIndex]);
+					if ( iPart >= 0 && iPart < arrPaneCounts[iIndex] ) {
+						const ui_design_tree_part_t* pPane = &pApp->pTreeParts[arrPaneStarts[iIndex] + iPart];
+						iParent = pPane->iTreeId;
+						pRows[pPane->iRow].bHasChildren = 1;
+					}
+				}
+			}
+			__uiDesignInspectorFormatNode(pNode, pText[iCount], sizeof(pText[iCount]));
+			pRows[iCount].iId = pNode->iId;
+			pRows[iCount].iParent = iParent;
+			pRows[iCount].sText = pText[iCount];
+			pRows[iCount].bExpanded = pRows[iCount].bEnabled = pRows[iCount].bIconReserved = 1;
+			pRows[iCount].bHasChildren = arrPaneCounts[i] > 0 || __uiDesignInspectorHasChildren(pApp, pNode->iId);
+			++iCount;
+			if ( arrPaneCounts[i] > 0 ) {
+				int bSplit = pNode->iType == UI_DESIGN_NODE_SPLIT_LAYOUT;
+				if ( bSplit ) (void)uiDesignSplitReadPanes(pNode, arrPanes);
+				arrPaneStarts[i] = pApp->iTreePartCount;
+				for ( int j = 0; j < arrPaneCounts[i]; ++j ) {
+					ui_design_tree_part_t* pPane = &pApp->pTreeParts[pApp->iTreePartCount++];
+					while ( uiDesignModelGetNodeConst(pModel, iNextTreeId) != NULL ) --iNextTreeId;
+					*pPane = (ui_design_tree_part_t){iNextTreeId--, pNode->iId, bSplit ? arrPanes[j].iId : j + 1, iCount};
+					const char* sTitle = bSplit ? arrPanes[j].sTitle : __uiDesignInspectorPartTitle(pNode, j);
+					if ( sTitle != NULL && sTitle[0] != '\0' ) snprintf(pText[iCount], sizeof(*pText), "%.*s", (int)sizeof(*pText) - 1, sTitle);
+					else snprintf(pText[iCount], sizeof(*pText), "Item %d", j + 1);
+					pRows[iCount].iId = pPane->iTreeId;
+					pRows[iCount].iParent = pNode->iId;
+					pRows[iCount].sText = pText[iCount];
+					pRows[iCount].bExpanded = pRows[iCount].bEnabled = pRows[iCount].bIconReserved = 1;
+					if ( pNode->iId == pModel->iSelectedId && pNode->iId == pApp->iSelectedPartNodeId &&
+					     pPane->iPaneId == pApp->iSelectedPartId ) iSelected = pPane->iTreeId;
+					++iCount;
+				}
+			}
+			arrAdded[i] = 1;
+			--iRemaining;
+		}
+		if ( iRemaining == iBefore ) break;
 	}
 	pApp->bSyncingTree = 1;
-	iRet = xuiTreeViewSetNodes(pApp->pTree, arrNodes, n);
-	if ( iRet == XUI_OK ) {
-		iRet = xuiTreeViewSetSelected(pApp->pTree, pApp->pSession->tModel.iSelectedId);
-	}
-	if ( iRet == XUI_OK ) {
-		(void)xuiTreeViewEnsureVisible(pApp->pTree, pApp->pSession->tModel.iSelectedId);
-	}
+	iRet = xuiTreeViewSetNodes(pApp->pTree, pRows, iCount);
+	if ( iRet == XUI_OK ) iRet = xuiTreeViewSetSelected(pApp->pTree, iSelected);
+	if ( iRet == XUI_OK ) (void)xuiTreeViewEnsureVisible(pApp->pTree, iSelected);
 	pApp->bSyncingTree = 0;
+	free(pRows);
+	free(pText);
 	return iRet;
 }
 
@@ -1244,7 +1404,7 @@ static void __uiDesignComplexColumnConfig(const ui_design_node_t* pNode, const c
 	}
 	if ( __uiDesignComplexEquals(sId, "data.panes") ) {
 		if ( iColumn == 1 ) __uiDesignComplexColumnSetEnum(pConfig, g_arrComplexSplitPaneModeEnum, UI_DESIGN_COUNT_OF(g_arrComplexSplitPaneModeEnum), 0);
-		if ( iColumn >= 2 ) {
+		if ( iColumn >= 2 && iColumn <= 5 ) {
 			pConfig->iType = XUI_TABLE_CELL_TYPE_FLOAT;
 			__uiDesignComplexColumnSetRange(pConfig, 0.0f, 100000.0f, 2);
 		}
@@ -1608,7 +1768,9 @@ static ui_design_complex_schema_t __uiDesignComplexSchema(const ui_design_node_t
 		return tSchema;
 	}
 	if ( __uiDesignComplexEquals(sId, "data.columns") ) {
-		tSchema.sColumns = "Title|Width|Type|Id|Visible|Resizable|Align|Min|Max|Background|Text|Grid";
+		tSchema.sColumns = __uiDesignMemberEditor(pNode, sId) == UI_DESIGN_MEMBER_EDITOR_COLUMNS ?
+			"Title|Width|Type|Id|Visible|Resizable|Align|Min|Max|Background|Text|Grid|Minimum value|Maximum value|Precision|Allow empty" :
+			"Title|Width|Type|Id|Visible|Resizable|Align|Min|Max|Background|Text|Grid";
 		tSchema.bExplodeCommaRows = 1;
 		return tSchema;
 	}
@@ -1654,7 +1816,7 @@ static ui_design_complex_schema_t __uiDesignComplexSchema(const ui_design_node_t
 		return tSchema;
 	}
 	if ( __uiDesignComplexEquals(sId, "data.panes") ) {
-		tSchema.sColumns = "Title|Mode|Weight|Fixed|Min|Max";
+		tSchema.sColumns = "Title|Mode|Weight|Fixed|Min|Max|Pane Id";
 		return tSchema;
 	}
 	if ( __uiDesignComplexEquals(sId, "data.sections") ) {
@@ -2242,15 +2404,15 @@ static int __uiDesignComplexGridValidate(xui_widget pWidget, int iRow, int iColu
 	pApp = (ui_design_app_t*)pUser;
 	if ( (pApp == NULL) || (iRow < 0) || (iColumn < 0) || (iColumn >= pApp->iComplexEditorColumnCount) ) return 0;
 	if ( sValue != NULL && (strlen(sValue) >= UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY ||
-	     strchr(sValue, '\n') != NULL || strchr(sValue, '\r') != NULL ||
-	     (pApp->cComplexEditorDelimiter != 0 && strchr(sValue, pApp->cComplexEditorDelimiter) != NULL)) ) {
+	     (!__uiDesignMemberUsesCodec(pApp) && (strpbrk(sValue, "\r\n") != NULL ||
+	     (pApp->cComplexEditorDelimiter != 0 && strchr(sValue, pApp->cComplexEditorDelimiter) != NULL)))) ) {
 		(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Value is too long or contains a reserved row/field separator.");
 		return 0;
 	}
+	if ( pWidget != NULL && !__uiDesignComplexValidateCapacity(pApp, iRow, iColumn, sValue) ) return 0;
 	iCellType = __uiDesignComplexCellType(pApp, iRow, iColumn);
 	__uiDesignComplexCopy(sWork, sizeof(sWork), sValue);
 	__uiDesignComplexTrim(sWork);
-	if ( !__uiDesignComplexValidateCapacity(pApp, iRow, iColumn, sValue) ) return 0;
 	if ( sWork[0] == '\0' ) {
 		if ( !pApp->arrComplexEditorColumnRequired[iColumn] ) return 1;
 		for ( i = 0; i < pApp->iComplexEditorColumnCount; ++i ) {
@@ -2406,11 +2568,17 @@ static int __uiDesignComplexEditorSetupTableRowColumns(ui_design_app_t* pApp, co
 	iCount = 0;
 	sColumns = uiDesignNodeGetProperty(pNode, "data.columns", "Name,Width,Height");
 	sCursor = (sColumns != NULL) ? sColumns : "";
-	while ( __uiDesignComplexNextLine(&sCursor, sLine, sizeof(sLine)) && iCount < UI_DESIGN_COMPLEX_EDITOR_MAX_COLUMNS ) {
-		__uiDesignComplexCopy(sWork, sizeof(sWork), sLine);
-		__uiDesignComplexTrim(sWork);
-		if ( sWork[0] == '\0' ) continue;
-		if ( strchr(sWork, '|') == NULL && strchr(sWork, ',') != NULL ) {
+	int bEncoded = uiDesignRegistryBeginCollection(&sCursor);
+	while ( iCount < UI_DESIGN_COMPLEX_EDITOR_MAX_COLUMNS ) {
+		if ( bEncoded ) {
+			iFieldCount = uiDesignRegistryReadCollectionRow(&sCursor, sWork, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+			if ( iFieldCount == 0 ) break;
+		} else {
+			if ( !__uiDesignComplexNextLine(&sCursor, sLine, sizeof(sLine)) ) break;
+			__uiDesignComplexCopy(sWork, sizeof(sWork), sLine);
+			__uiDesignComplexTrim(sWork);
+		}
+		if ( !bEncoded && strchr(sWork, '|') == NULL && strchr(sWork, ',') != NULL ) {
 			iFieldCount = __uiDesignComplexSplit(sWork, ',', arrFields, UI_DESIGN_COMPLEX_EDITOR_MAX_COLUMNS, 1);
 			for ( i = 0; i < iFieldCount && iCount < UI_DESIGN_COMPLEX_EDITOR_MAX_COLUMNS; ++i ) {
 				if ( arrFields[i][0] == '\0' ) continue;
@@ -2421,7 +2589,7 @@ static int __uiDesignComplexEditorSetupTableRowColumns(ui_design_app_t* pApp, co
 			}
 			continue;
 		}
-		iFieldCount = __uiDesignComplexSplit(sWork, '|', arrFields, UI_DESIGN_COMPLEX_EDITOR_MAX_COLUMNS, 1);
+		if ( !bEncoded ) iFieldCount = __uiDesignComplexSplit(sWork, '|', arrFields, UI_DESIGN_COMPLEX_EDITOR_MAX_COLUMNS, 1);
 		if ( iFieldCount <= 0 || arrFields[0][0] == '\0' ) continue;
 		sTitle = arrFields[0];
 		sType = (iFieldCount > 2) ? arrFields[2] : "";
@@ -2475,6 +2643,10 @@ static void __uiDesignComplexEditorSetupColumns(ui_design_app_t* pApp, const ui_
 		snprintf(pApp->arrComplexEditorColumnId[i], UI_DESIGN_COMPLEX_EDITOR_COLUMN_CAPACITY, "c%d", i + 1);
 		pApp->arrComplexEditorColumnId[i][UI_DESIGN_COMPLEX_EDITOR_COLUMN_CAPACITY - 1] = '\0';
 		__uiDesignComplexColumnConfig(pNode, sId, i, pApp->arrComplexEditorColumnTitle[i], &tConfig);
+		if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS && i >= 12 ) {
+			tConfig.iType = i == 15 ? XUI_TABLE_CELL_TYPE_BOOL : i == 14 ? XUI_TABLE_CELL_TYPE_INT : XUI_TABLE_CELL_TYPE_FLOAT;
+			if ( i == 14 ) __uiDesignComplexColumnSetRange(&tConfig, 0, 9, 0);
+		}
 		pApp->arrComplexEditorColumnType[i] = tConfig.iType;
 		pApp->arrComplexEditorColumnRequired[i] = tConfig.bRequired;
 		pApp->arrComplexEditorColumnRangeSet[i] = tConfig.bRangeSet;
@@ -2735,6 +2907,14 @@ static void __uiDesignComplexEditorLoadStructured(ui_design_app_t* pApp, const u
 		return;
 	}
 	sCursor = (sValue != NULL) ? sValue : "";
+	if ( __uiDesignMemberUsesCodec(pApp) && uiDesignRegistryBeginCollection(&sCursor) ) {
+		while ( pApp->iComplexEditorRowCount < UI_DESIGN_COMPLEX_EDITOR_MAX_ROWS &&
+		        (iFieldCount = uiDesignRegistryReadCollectionRow(&sCursor, sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields))) > 0 )
+			__uiDesignComplexEditorAddParsedRow(pApp, arrFields, iFieldCount);
+		__uiDesignComplexEditorRefreshGrid(pApp);
+		return;
+	}
+	int bExplicitListSelection = 0;
 	while ( __uiDesignComplexNextLine(&sCursor, sLine, sizeof(sLine)) && pApp->iComplexEditorRowCount < UI_DESIGN_COMPLEX_EDITOR_MAX_ROWS ) {
 		if ( sLine[0] == '\0' ) continue;
 		if ( pSchema->bExplodeCommaRows && strchr(sLine, '|') == NULL && strchr(sLine, ',') != NULL ) {
@@ -2749,8 +2929,20 @@ static void __uiDesignComplexEditorLoadStructured(ui_design_app_t* pApp, const u
 		}
 		__uiDesignComplexCopy(sWork, sizeof(sWork), sLine);
 		bSplit = (pSchema->cDelimiter != 0 && strchr(sWork, pSchema->cDelimiter) != NULL);
-		iFieldCount = __uiDesignComplexSplit(sWork, bSplit ? pSchema->cDelimiter : 0, arrFields, UI_DESIGN_COMPLEX_EDITOR_MAX_COLUMNS, bSplit);
+		char cDelimiter = bSplit ? pSchema->cDelimiter : 0;
+		if ( !bSplit && pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK && strchr(sWork, ':') ) cDelimiter = ':';
+		if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_ROWS && strchr(sWork, ',') ) cDelimiter = ',';
+		iFieldCount = __uiDesignComplexSplit(sWork, cDelimiter, arrFields, UI_DESIGN_COMPLEX_EDITOR_MAX_COLUMNS, cDelimiter != 0);
+		if ( __uiDesignMemberTextVisible(pApp) && !arrFields[0][0] ) continue;
+		if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_LIST && iFieldCount >= 3 ) bExplicitListSelection = 1;
 		__uiDesignComplexEditorAddParsedRow(pApp, arrFields, iFieldCount);
+	}
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_LIST && !bExplicitListSelection ) {
+		int iSelected = uiDesignNodeGetPropertyInt(pNode, "data.selected", 0);
+		for ( i = 0; i < pApp->iComplexEditorRowCount; ++i ) {
+			char (*pRow)[UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY] = pApp->arrComplexEditorCellText[i];
+			__uiDesignComplexCopy(pRow[2], sizeof(pRow[2]), i == iSelected ? "true" : "false");
+		}
 	}
 	if ( pApp->iComplexEditorRowCount == 0 ) {
 		pApp->iComplexEditorRowCount = 1;
@@ -2771,6 +2963,26 @@ static int __uiDesignComplexEditorSerializeStructured(ui_design_app_t* pApp, cha
 	sBuffer[0] = '\0';
 	if ( pApp == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iLength = 0;
+	if ( __uiDesignMemberUsesCodec(pApp) ) {
+		size_t iUsed = 0;
+		for ( iRow = 0; iRow < pApp->iComplexEditorRowCount; ++iRow ) {
+			const char* arrFields[UI_DESIGN_COMPLEX_EDITOR_MAX_COLUMNS];
+			iLast = pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_ROWS ? 0 : -1;
+			for ( iColumn = 0; iColumn < pApp->iComplexEditorColumnCount; ++iColumn ) {
+				arrFields[iColumn] = pApp->arrComplexEditorCellText[iRow][iColumn];
+				if ( arrFields[iColumn][0] ) iLast = iColumn;
+			}
+			if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_ROWS && iLast == 0 && !arrFields[0][0] ) {
+				arrFields[1] = "";
+				iLast = 1;
+			}
+			if ( iLast >= 0 ) {
+				int iRet = uiDesignRegistryWriteCollectionRow(sBuffer, iCapacity, &iUsed, arrFields, iLast + 1);
+				if ( iRet != XUI_OK ) return iRet;
+			}
+		}
+		return XUI_OK;
+	}
 	bNeedNewline = 0;
 	for ( iRow = 0; iRow < pApp->iComplexEditorRowCount; ++iRow ) {
 		iLast = -1;
@@ -2821,6 +3033,11 @@ static void __uiDesignComplexSummary(const ui_design_node_t* pNode, const char* 
 	else if ( __uiDesignComplexEquals(sId, "data.rows") ) sUnit = bChinese ? "\u884c\u6570\u636e" : "rows";
 	else if ( __uiDesignComplexEquals(sId, "data.nodes") ) sUnit = bChinese ? "\u4e2a\u8282\u70b9" : "nodes";
 	else if ( __uiDesignComplexEquals(sId, "data.properties") ) sUnit = bChinese ? "\u4e2a\u5c5e\u6027" : "properties";
+	if ( uiDesignRegistryBeginCollection(&sCursor) ) {
+		while ( uiDesignRegistryReadCollectionRow(&sCursor, sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields)) > 0 ) ++iCount;
+		snprintf(sBuffer, iCapacity, "%d %s", iCount, sUnit);
+		return;
+	}
 	while ( __uiDesignComplexNextLine(&sCursor, sLine, sizeof(sLine)) ) {
 		__uiDesignComplexTrim(sLine);
 		if ( !sLine[0] ) continue;
@@ -2893,6 +3110,12 @@ static void __uiDesignComplexEditorRefreshPreview(ui_design_app_t* pApp)
 	(void)xuiWidgetSetFlowMode(pPreview->pWidget, XUI_FLOW_ABSOLUTE);
 	__uiDesignComplexPreviewLayer(pPreview->pWidget);
 	(void)xuiWidgetSetHitTestVisible(pPreview->pWidget, 0);
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS && pApp->iComplexEditorSelected >= 0 ) {
+		xui_widget pTable = uiDesignRegistryTableView(pPreview);
+		(void)xuiTableViewSetSelectionMode(pTable, XUI_TABLE_VIEW_SELECTION_CELL);
+		(void)xuiTableViewSetSelectedCell(pTable, 0, pApp->iComplexEditorSelected);
+		(void)xuiTableViewEnsureCellVisible(pTable, 0, pApp->iComplexEditorSelected);
+	}
 }
 
 static int __uiDesignComplexEditorApply(ui_design_app_t* pApp)
@@ -2903,8 +3126,17 @@ static int __uiDesignComplexEditorApply(ui_design_app_t* pApp)
 	if ( pApp == NULL || pApp->iComplexEditorNodeId <= 0 || pApp->bSyncingComplexEditor || !pApp->bComplexEditorModified ) return XUI_OK;
 	if ( pApp->bComplexEditorStructured ) {
 		for ( iRow = 0; iRow < pApp->iComplexEditorRowCount; ++iRow ) {
+			if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS ) {
+				float fMin, fMax;
+				if ( __uiDesignComplexParseFloatStrict(pApp->arrComplexEditorCellText[iRow][12], &fMin) &&
+				     __uiDesignComplexParseFloatStrict(pApp->arrComplexEditorCellText[iRow][13], &fMax) && fMin > fMax ) {
+					(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Minimum value must be at most the maximum value.");
+					return XUI_ERROR_INVALID_ARGUMENT;
+				}
+			}
 			for ( iColumn = 0; iColumn < pApp->iComplexEditorColumnCount; ++iColumn ) {
-				if ( !__uiDesignComplexGridValidate(NULL, iRow, iColumn, pApp->arrComplexEditorCellText[iRow][iColumn], 0, pApp) ) {
+				if ( pApp->iMemberEditor != UI_DESIGN_MEMBER_EDITOR_ROWS &&
+				     !__uiDesignComplexGridValidate(NULL, iRow, iColumn, pApp->arrComplexEditorCellText[iRow][iColumn], 0, pApp) ) {
 					(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Correct the invalid member property before applying.");
 					return XUI_ERROR_INVALID_ARGUMENT;
 				}
@@ -2919,8 +3151,23 @@ static int __uiDesignComplexEditorApply(ui_design_app_t* pApp)
 	} else sText = xuiTextEditGetText(pApp->pComplexEditorText);
 	if ( sText == NULL ) sText = "";
 	if ( strcmp(sText, pApp->sComplexEditorApplied) == 0 ) return XUI_OK;
-	iRet = uiDesignAppSetNodeProperty(pApp, pApp->iComplexEditorNodeId, pApp->sComplexEditorPropertyId, sText);
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK && pApp->iDockRemovedWindow >= 0 ) {
+		ui_design_model_t* pModel = &pApp->pSession->tModel;
+		ui_design_node_t* pNode = uiDesignModelGetNode(pModel, pApp->iComplexEditorNodeId);
+		iRet = uiDesignRegistryRemoveDockWindowFromLayout(pNode, pApp->iDockRemovedWindow);
+		if ( iRet == XUI_OK ) iRet = uiDesignModelSetProperty(pModel, pNode->iId, pApp->sComplexEditorPropertyId, sText);
+		if ( iRet == XUI_OK ) iRet = uiDesignAppSyncNodeWidget(pApp, pNode);
+		if ( iRet == XUI_OK ) (void)uiDesignInspectorRefresh(pApp);
+		pApp->iDockRemovedWindow = -1;
+	} else iRet = uiDesignAppSetNodeProperty(pApp, pApp->iComplexEditorNodeId, pApp->sComplexEditorPropertyId, sText);
 	if ( iRet != XUI_OK ) return iRet;
+	pApp->bComplexEditorChanged = 1;
+	if ( __uiDesignComplexEquals(pApp->sComplexEditorPropertyId, "data.panes") ) {
+		char sCount[16];
+		snprintf(sCount, sizeof(sCount), "%d", pApp->iComplexEditorRowCount);
+		iRet = uiDesignAppSetNodeProperty(pApp, pApp->iComplexEditorNodeId, "data.paneCount", sCount);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	__uiDesignComplexCopy(pApp->sComplexEditorApplied, sizeof(pApp->sComplexEditorApplied), sText);
 	(void)xuiLabelSetText(pApp->pComplexEditorMessage, "");
 	__uiDesignComplexEditorRefreshPreview(pApp);
@@ -2939,8 +3186,35 @@ static void __uiDesignComplexEditorRefreshMembers(ui_design_app_t* pApp)
 	}
 	for ( iRow = 0; iRow < pApp->iComplexEditorRowCount; ++iRow ) {
 		const char* sName = pApp->arrComplexEditorCellText[iRow][iName];
+		const char* sState = "";
+		if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_LIST ) {
+			const char* sEnabled = pApp->arrComplexEditorCellText[iRow][1];
+			const char* sSelected = pApp->arrComplexEditorCellText[iRow][2];
+			if ( strcmp(sEnabled, "false") == 0 ) sState = "  · Disabled";
+			else if ( strcmp(sSelected, "true") == 0 ) sState = "  · Selected";
+		}
+		if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK ) {
+			ui_design_node_t* pNode = uiDesignModelGetNode(&pApp->pSession->tModel, pApp->iComplexEditorNodeId);
+			xui_dock_window_info_t tInfo = {0};
+			if ( pNode && xuiDockPanelGetWindowInfo(pNode->pWidget, iRow, &tInfo) == XUI_OK ) {
+				if ( tInfo.iState == XUI_DOCK_PANEL_WINDOW_HIDDEN ) sState = "  · Hidden";
+				else if ( tInfo.iState == XUI_DOCK_PANEL_WINDOW_FLOATING ) sState = "  · Floating";
+				else if ( tInfo.iState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) sState = "  · Auto-hide";
+				else sState = "  · Docked";
+			}
+		}
+		int iTitleLength = (int)strcspn(sName, "\r\n");
 		snprintf(pApp->arrComplexEditorMemberText[iRow], sizeof(pApp->arrComplexEditorMemberText[iRow]),
-			"%d. %s", iRow + 1, sName[0] ? sName : "(new member)");
+			"%.*s%s%s", iTitleLength, sName, sName[0] ? "" : "(untitled)", sState);
+		if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_NONE )
+			snprintf(pApp->arrComplexEditorMemberText[iRow], sizeof(pApp->arrComplexEditorMemberText[iRow]),
+				"%d. %s", iRow + 1, sName[0] ? sName : "(new member)");
+		if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_MERGES ) {
+			snprintf(pApp->arrComplexEditorMemberText[iRow], sizeof(pApp->arrComplexEditorMemberText[iRow]),
+				"R%d C%d  ·  %d × %d", atoi(pApp->arrComplexEditorCellText[iRow][0]) + 1,
+				atoi(pApp->arrComplexEditorCellText[iRow][1]) + 1, atoi(pApp->arrComplexEditorCellText[iRow][2]),
+				atoi(pApp->arrComplexEditorCellText[iRow][3]));
+		}
 		pApp->arrComplexEditorMembers[iRow] = pApp->arrComplexEditorMemberText[iRow];
 	}
 	pApp->bSyncingComplexEditor = 1;
@@ -2948,9 +3222,16 @@ static void __uiDesignComplexEditorRefreshMembers(ui_design_app_t* pApp)
 	if ( pApp->iComplexEditorSelected >= pApp->iComplexEditorRowCount ) pApp->iComplexEditorSelected = pApp->iComplexEditorRowCount - 1;
 	(void)xuiListViewSetSelected(pApp->pComplexEditorMembers, pApp->iComplexEditorSelected);
 	pApp->bSyncingComplexEditor = 0;
-	snprintf(sSummary, sizeof(sSummary), "Members (%d)", pApp->iComplexEditorRowCount);
+	const char* sGroup = pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_LIST ? "Items" :
+		pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK ? "Window library" :
+		pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS ? "Columns" :
+		pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_MERGES ? "Merged regions" : "Members";
+	snprintf(sSummary, sizeof(sSummary), "%s (%d)", sGroup, pApp->iComplexEditorRowCount);
 	(void)xuiLabelSetText(pApp->pComplexEditorMembersTitle, sSummary);
-	(void)xuiWidgetSetEnabled(pApp->pComplexEditorDelete, pApp->iComplexEditorSelected >= 0);
+	if ( !pApp->bDockChoosingDestination ) (void)xuiButtonSetText(pApp->pComplexEditorDelete,
+		pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_NONE ? "Del" : "Remove");
+	(void)xuiWidgetSetEnabled(pApp->pComplexEditorDelete, pApp->iComplexEditorSelected >= 0 &&
+		(!pApp->bDockChoosingDestination || xuiComboBoxGetSelected(pApp->pDockMoveDestination) >= 0));
 	(void)xuiWidgetSetEnabled(pApp->pComplexEditorUp, pApp->iComplexEditorSelected > 0);
 	(void)xuiWidgetSetEnabled(pApp->pComplexEditorDown, pApp->iComplexEditorSelected >= 0 && pApp->iComplexEditorSelected + 1 < pApp->iComplexEditorRowCount);
 }
@@ -2977,10 +3258,21 @@ static const char* __uiDesignComplexMemberValue(ui_design_app_t* pApp, int iRow,
 	}
 }
 
+static int __uiDesignMemberFlag(ui_design_app_t* pApp, int iRow, int iFlag)
+{
+	int bDock = pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK;
+	const char* sValue = pApp->arrComplexEditorCellText[iRow][(bDock ? 3 : 1) + iFlag];
+	if ( !sValue[0] ) return bDock || iFlag == 0;
+	return __uiDesignComplexTextEqualsNoCase(sValue, "true") || strcmp(sValue, "1") == 0 ||
+		__uiDesignComplexTextEqualsNoCase(sValue, "yes") || __uiDesignComplexTextEqualsNoCase(sValue, "on") ||
+		__uiDesignComplexTextEqualsNoCase(sValue, iFlag ? "selected" : "enabled");
+}
+
 static void __uiDesignComplexEditorRefreshDetails(ui_design_app_t* pApp)
 {
 	static const char* arrColumnNames[] = {"Field title", "Width", "Data type", "Identifier", "Visible", "Resizable",
-		"Alignment", "Minimum width", "Maximum width", "Background color", "Text color", "Grid color"};
+		"Alignment", "Minimum width", "Maximum width", "Background color", "Text color", "Grid color",
+		"Minimum value", "Maximum value", "Decimal places", "Allow empty value"};
 	int iRow = pApp->iComplexEditorSelected;
 	int iColumn, iProperty, iCategory, iType;
 	int bFields = __uiDesignComplexEquals(pApp->sComplexEditorPropertyId, "data.columns");
@@ -2989,12 +3281,45 @@ static void __uiDesignComplexEditorRefreshDetails(ui_design_app_t* pApp)
 	xui_table_grid_editor_config_t tConfig;
 	pApp->bComplexEditorRefreshDetails = 0;
 	if ( !pApp->bComplexEditorCollection || pApp->pComplexEditorDetails == NULL ) return;
+	int bHasMember = iRow >= 0 && iRow < pApp->iComplexEditorRowCount;
+	int bList = pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_LIST;
+	int bDock = pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK;
+	int bTable = pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS;
 	pApp->bSyncingComplexEditor = 1;
+	(void)xuiLabelSetText(pApp->pComplexEditorDetailsTitle, bList ? "Item text" : bDock ? "Window title" :
+		bTable ? "Column title" : pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_MERGES ? "Region" : "Properties");
+	if ( __uiDesignMemberTextVisible(pApp) ) {
+		const char* sText = bHasMember ? pApp->arrComplexEditorCellText[iRow][0] : "";
+		int iLimit = __uiDesignMemberTextLimit(pApp);
+		int iLength = (int)strlen(sText);
+		(void)xuiTextEditSetMaxLength(pApp->pMemberText, iLimit > iLength ? iLimit : iLength);
+		if ( strcmp(xuiTextEditGetText(pApp->pMemberText), sText) != 0 ) (void)xuiTextEditSetText(pApp->pMemberText, sText);
+		(void)xuiWidgetSetEnabled(pApp->pMemberText, bHasMember);
+	}
+	if ( bList || bDock ) {
+		(void)xuiCheckBoxSetText(pApp->arrMemberChecks[0], bDock ? "Allow closing" : "Enabled");
+		(void)xuiCheckBoxSetText(pApp->arrMemberChecks[1], bDock ? "Allow docking" : "Initially selected");
+		for ( int i = 0; i < 2; ++i )
+			(void)xuiCheckBoxSetChecked(pApp->arrMemberChecks[i], bHasMember && __uiDesignMemberFlag(pApp, iRow, i) &&
+				(bDock || i == 0 || __uiDesignMemberFlag(pApp, iRow, 0)));
+		(void)xuiWidgetSetEnabled(pApp->arrMemberChecks[0], bHasMember);
+		(void)xuiWidgetSetEnabled(pApp->arrMemberChecks[1], bHasMember && (bDock || __uiDesignMemberFlag(pApp, iRow, 0)));
+	}
 	(void)xuiPropertyGridClear(pApp->pComplexEditorDetails);
-	if ( iRow >= 0 && iRow < pApp->iComplexEditorRowCount ) {
-		iCategory = xuiPropertyGridAddCategory(pApp->pComplexEditorDetails, "member", "Member Properties", 1);
+	if ( bHasMember && !bList && !bDock ) {
+		iCategory = xuiPropertyGridAddCategory(pApp->pComplexEditorDetails, "member", bTable ? "Column settings" : "Member Properties", 1);
+		int iSampleType = bTable ? __uiDesignComplexTableCellTypeFromText(__uiDesignComplexMemberValue(pApp, iRow, 2), XUI_TABLE_CELL_TYPE_TEXT) : 0;
+		int bNumeric = iSampleType == XUI_TABLE_CELL_TYPE_FLOAT || iSampleType == XUI_TABLE_CELL_TYPE_INT;
 		for ( iColumn = 0; iColumn < pApp->iComplexEditorColumnCount; ++iColumn ) {
+			if ( bTable ) {
+				if ( iColumn == 0 || iColumn == 3 ) continue;
+				if ( !pApp->bMemberAdvanced && iColumn != 1 && iColumn != 2 && iColumn != 6 ) continue;
+				if ( (!bNumeric && iColumn >= 12 && iColumn <= 14) ||
+				     (iColumn == 14 && iSampleType != XUI_TABLE_CELL_TYPE_FLOAT) ) continue;
+			}
 			memset(&tProperty, 0, sizeof(tProperty));
+			if ( iColumn == 6 && __uiDesignComplexEquals(pApp->sComplexEditorPropertyId, "data.panes") ) tProperty.iFlags = XUI_PROPERTY_FLAG_READONLY;
+			if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_MERGES && iColumn < 4 ) tProperty.iFlags = XUI_PROPERTY_FLAG_READONLY;
 			iType = __uiDesignComplexCellType(pApp, iRow, iColumn);
 			tProperty.sId = pApp->arrComplexEditorColumnId[iColumn];
 			tProperty.sName = bFields && iColumn < UI_DESIGN_COUNT_OF(arrColumnNames) ? arrColumnNames[iColumn] : pApp->arrComplexEditorColumnTitle[iColumn];
@@ -3029,7 +3354,8 @@ static int __uiDesignComplexDetailsValidate(xui_widget pWidget, int iProperty, c
 	if ( pApp->bSyncingComplexEditor ) return 1;
 	for ( i = 0; i < pApp->iComplexEditorColumnCount; ++i ) {
 		if ( strcmp(sId, pApp->arrComplexEditorColumnId[i]) == 0 )
-			return __uiDesignComplexGridValidate(NULL, pApp->iComplexEditorSelected, i, sValue, iType, pApp);
+			return __uiDesignComplexGridValidate(NULL, pApp->iComplexEditorSelected, i, sValue, iType, pApp) &&
+				__uiDesignComplexValidateCapacity(pApp, pApp->iComplexEditorSelected, i, sValue);
 	}
 	return 0;
 }
@@ -3070,6 +3396,14 @@ static void __uiDesignComplexDetailsChange(xui_widget pWidget, int iProperty, co
 static int __uiDesignComplexEditorFinishEdit(ui_design_app_t* pApp)
 {
 	int iRet;
+	if ( __uiDesignMemberTextVisible(pApp) && pApp->iComplexEditorSelected >= 0 ) {
+		int iRow = pApp->iComplexEditorSelected;
+		const char* sText = xuiTextEditGetText(pApp->pMemberText);
+		if ( strcmp(sText, pApp->arrComplexEditorCellText[iRow][0]) != 0 ) {
+			(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Enter a title or text before continuing.");
+			return XUI_ERROR_INVALID_ARGUMENT;
+		}
+	}
 	if ( pApp->bComplexEditorCollection ) {
 		iRet = xuiPropertyGridEndEdit(pApp->pComplexEditorDetails, 1);
 		if ( iRet <= 0 || xuiPropertyGridIsEditing(pApp->pComplexEditorDetails) ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -3091,8 +3425,15 @@ static void __uiDesignComplexMemberSelect(xui_widget pWidget, int iIndex, void* 
 		return;
 	}
 	pApp->iComplexEditorSelected = iIndex;
+	pApp->bDockChoosingDestination = 0;
+	__uiDesignComplexEditorSetStructuredVisible(pApp);
 	__uiDesignComplexEditorRefreshDetails(pApp);
 	__uiDesignComplexEditorRefreshMembers(pApp);
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS && pApp->pComplexPreviewNode ) {
+		xui_widget pTable = uiDesignRegistryTableView(pApp->pComplexPreviewNode);
+		(void)xuiTableViewSetSelectedCell(pTable, 0, iIndex);
+		(void)xuiTableViewEnsureCellVisible(pTable, 0, iIndex);
+	}
 }
 
 static void __uiDesignComplexTextChange(xui_widget pWidget, const char* sText, void* pUser)
@@ -3104,6 +3445,96 @@ static void __uiDesignComplexTextChange(xui_widget pWidget, const char* sText, v
 	(void)__uiDesignComplexEditorApply(pApp);
 }
 
+static void __uiDesignMemberTextChange(xui_widget pWidget, const char* sText, void* pUser)
+{
+	ui_design_app_t* pApp = pUser;
+	int iRow = pApp->iComplexEditorSelected;
+	(void)pWidget;
+	if ( pApp->bSyncingComplexEditor || iRow < 0 ) return;
+	if ( sText[strspn(sText, " \r\n\t")] == '\0' ) {
+		(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Enter a title or text before continuing.");
+		return;
+	}
+	if ( strlen(sText) > (size_t)__uiDesignMemberTextLimit(pApp) ) {
+		(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Shorten the text to fit this control.");
+		return;
+	}
+	char (*pRow)[UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY] = pApp->arrComplexEditorCellText[iRow];
+	int bPreserveId = pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS && !pRow[3][0];
+	if ( bPreserveId ) __uiDesignComplexCopy(pRow[3], sizeof(pRow[3]), pRow[0]);
+	if ( !__uiDesignComplexValidateCapacity(pApp, iRow, 0, sText) ) {
+		if ( bPreserveId ) pRow[3][0] = '\0';
+		return;
+	}
+	__uiDesignComplexCopy(pApp->arrComplexEditorCellText[iRow][0], UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY, sText);
+	pApp->bComplexEditorModified = 1;
+	(void)__uiDesignComplexEditorApply(pApp);
+	__uiDesignComplexEditorRefreshMembers(pApp);
+}
+
+static void __uiDesignMemberCheckChange(xui_widget pWidget, int iState, void* pUser)
+{
+	ui_design_app_t* pApp = pUser;
+	int iRow = pApp->iComplexEditorSelected;
+	int iFlag = pWidget == pApp->arrMemberChecks[1];
+	int bList = pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_LIST;
+	int bChecked = iState != 0;
+	if ( pApp->bSyncingComplexEditor || iRow < 0 ) return;
+	if ( bList && iFlag && bChecked ) {
+		ui_design_node_t* pNode = uiDesignModelGetNode(&pApp->pSession->tModel, pApp->iComplexEditorNodeId);
+		if ( pNode && xuiListViewGetSelectionMode(pNode->pWidget) == XUI_SELECTION_SINGLE ) {
+			for ( int i = 0; i < pApp->iComplexEditorRowCount; ++i )
+				__uiDesignComplexCopy(pApp->arrComplexEditorCellText[i][2], UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY, "false");
+		}
+	}
+	int iColumn = (bList ? 1 : 3) + iFlag;
+	__uiDesignComplexCopy(pApp->arrComplexEditorCellText[iRow][iColumn], UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY, bChecked ? "true" : "false");
+	if ( bList && !iFlag && !bChecked )
+		__uiDesignComplexCopy(pApp->arrComplexEditorCellText[iRow][2], UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY, "false");
+	pApp->bComplexEditorModified = 1;
+	(void)__uiDesignComplexEditorApply(pApp);
+	pApp->bSyncingComplexEditor = 1;
+	if ( bList && !iFlag ) {
+		if ( !bChecked ) (void)xuiCheckBoxSetChecked(pApp->arrMemberChecks[1], 0);
+		(void)xuiWidgetSetEnabled(pApp->arrMemberChecks[1], bChecked);
+	}
+	pApp->bSyncingComplexEditor = 0;
+	__uiDesignComplexEditorRefreshMembers(pApp);
+}
+
+static void __uiDesignMemberAdvancedClick(xui_widget pWidget, void* pUser)
+{
+	ui_design_app_t* pApp = pUser;
+	if ( __uiDesignComplexEditorFinishEdit(pApp) != XUI_OK ) return;
+	pApp->bMemberAdvanced = !pApp->bMemberAdvanced;
+	(void)xuiButtonSetText(pWidget, pApp->bMemberAdvanced ? "Hide advanced" : "Advanced");
+	__uiDesignComplexEditorRefreshDetails(pApp);
+}
+
+static void __uiDesignTableEditorSelect(xui_widget pWidget, void* pUser)
+{
+	ui_design_app_t* pApp = pUser;
+	int iSection = 0;
+	while ( iSection < UI_DESIGN_COUNT_OF(g_arrTableEditorProperties) && pWidget != pApp->arrTableEditorSections[iSection] ) ++iSection;
+	if ( iSection == UI_DESIGN_COUNT_OF(g_arrTableEditorProperties) ) return;
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS + iSection ||
+	     __uiDesignComplexEditorFinishEdit(pApp) != XUI_OK ) {
+		(void)xuiButtonSetSelected(pWidget, pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS + iSection);
+		return;
+	}
+	ui_design_node_t* pNode = uiDesignModelGetNode(&pApp->pSession->tModel, pApp->iComplexEditorNodeId);
+	if ( pNode == NULL ) return;
+	const char* sId = g_arrTableEditorProperties[iSection];
+	const ui_design_property_def_t* pDef = uiDesignRegistryFindProperty(uiDesignRegistryFind(pNode->iType), sId);
+	if ( pDef == NULL ) return;
+	__uiDesignComplexEditorLoadProperty(pApp, pNode, sId, uiDesignNodeGetProperty(pNode, sId, pDef->sDefaultValue));
+	__uiDesignComplexEditorSetStructuredVisible(pApp);
+	__uiDesignComplexEditorRefreshMembers(pApp);
+	__uiDesignComplexEditorRefreshDetails(pApp);
+	(void)xuiLayout(pApp->pContext);
+	__uiDesignComplexEditorRefreshPreview(pApp);
+}
+
 static void __uiDesignComplexEditorSetStructuredVisible(ui_design_app_t* pApp)
 {
 	int bStructured;
@@ -3113,13 +3544,30 @@ static void __uiDesignComplexEditorSetStructuredVisible(ui_design_app_t* pApp)
 	if ( pApp->pComplexEditorText != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorText, !bStructured);
 	if ( pApp->pComplexEditorGrid != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorGrid, bStructured && !pApp->bComplexEditorCollection);
 	if ( pApp->pComplexEditorMembers != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorMembers, pApp->bComplexEditorCollection);
-	if ( pApp->pComplexEditorDetails != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorDetails, pApp->bComplexEditorCollection);
+	int bTiered = pApp->iMemberEditor >= UI_DESIGN_MEMBER_EDITOR_COLUMNS;
+	int bChecks = pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_LIST || pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK;
+	if ( pApp->pComplexEditorDetails != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorDetails, pApp->bComplexEditorCollection && !bChecks);
 	if ( pApp->pComplexEditorMembersTitle != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorMembersTitle, pApp->bComplexEditorCollection);
 	if ( pApp->pComplexEditorDetailsTitle != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorDetailsTitle, pApp->bComplexEditorCollection);
 	if ( pApp->pComplexEditorAdd != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorAdd, bStructured);
 	if ( pApp->pComplexEditorDelete != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorDelete, bStructured);
-	if ( pApp->pComplexEditorUp != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorUp, bStructured);
-	if ( pApp->pComplexEditorDown != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorDown, bStructured);
+	int bReorder = bStructured && pApp->iMemberEditor != UI_DESIGN_MEMBER_EDITOR_DOCK && pApp->iMemberEditor != UI_DESIGN_MEMBER_EDITOR_MERGES;
+	if ( pApp->pComplexEditorUp != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorUp, bReorder);
+	if ( pApp->pComplexEditorDown != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorDown, bReorder);
+	if ( pApp->pMemberText == NULL ) return;
+	(void)xuiWidgetSetVisible(pApp->pMemberText, __uiDesignMemberTextVisible(pApp));
+	for ( int i = 0; i < 2; ++i ) (void)xuiWidgetSetVisible(pApp->arrMemberChecks[i], bChecks);
+	(void)xuiWidgetSetVisible(pApp->pMemberAdvanced, pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS);
+	(void)xuiWidgetSetVisible(pApp->pDockMoveDestination, pApp->bDockChoosingDestination);
+	(void)xuiWidgetSetVisible(pApp->pTableMergeGuide, 0);
+	(void)xuiWidgetSetHitTestVisible(pApp->pComplexEditorPreview, pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_MERGES);
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_MERGES ) (void)xuiWidgetSetVisible(pApp->pComplexEditorAdd, 0);
+	for ( int i = 0; i < UI_DESIGN_COUNT_OF(g_arrTableEditorProperties); ++i ) {
+		(void)xuiWidgetSetVisible(pApp->arrTableEditorSections[i], bTiered);
+		(void)xuiButtonSetSelected(pApp->arrTableEditorSections[i], pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS + i);
+	}
+	(void)xuiLabelSetText(pApp->pComplexEditorPreviewTitle, bTiered ? "Table preview" : pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK ? "Dock layout" :
+		pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_LIST ? "List preview" : "Preview");
 }
 
 static const char* __uiDesignComplexDefaultBoolText(const char* sTitle)
@@ -3248,15 +3696,49 @@ static void __uiDesignComplexEditorAddRow(xui_widget pWidget, void* pUser)
 	(void)pWidget;
 	pApp = (ui_design_app_t*)pUser;
 	if ( (pApp == NULL) || !pApp->bComplexEditorStructured || pApp->iComplexEditorRowCount >= UI_DESIGN_COMPLEX_EDITOR_MAX_ROWS ) return;
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_LIST && pApp->iComplexEditorRowCount >= 64 ) {
+		(void)xuiLabelSetText(pApp->pComplexEditorMessage, "The list supports up to 64 items.");
+		return;
+	}
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_ROWS && pApp->iComplexEditorRowCount >= UI_DESIGN_RUNTIME_TABLE_ROWS ) {
+		(void)xuiLabelSetText(pApp->pComplexEditorMessage, "The preview supports up to 64 sample rows.");
+		return;
+	}
 	if ( __uiDesignComplexEquals(pApp->sComplexEditorPropertyId, "data.columns") && pApp->iComplexEditorRowCount >= UI_DESIGN_RUNTIME_TABLE_COLUMNS ) {
 		(void)xuiLabelSetText(pApp->pComplexEditorMessage, "The table supports at most 16 fields.");
 		return;
 	}
+	if ( __uiDesignComplexEquals(pApp->sComplexEditorPropertyId, "data.panes") && pApp->iComplexEditorRowCount >= XUI_SPLIT_LAYOUT_MAX_PANES ) return;
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK && pApp->iComplexEditorRowCount >= XUI_DOCK_PANEL_WINDOW_CAPACITY ) return;
 	if ( __uiDesignComplexEditorFinishEdit(pApp) != XUI_OK ) return;
 	iRow = pApp->iComplexEditorRowCount++;
 	pApp->arrComplexEditorRows[iRow].fHeight = 24.0f;
 	for ( i = 0; i < pApp->iComplexEditorColumnCount; ++i ) {
 		__uiDesignComplexEditorDefaultCell(pApp, iRow, i, pApp->arrComplexEditorCellText[iRow][i], UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY);
+	}
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK ) {
+		char (*pRow)[UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY] = pApp->arrComplexEditorCellText[iRow];
+		memset(pRow, 0, sizeof(pApp->arrComplexEditorCellText[iRow]));
+		snprintf(pRow[0], sizeof(pRow[0]), "Window %d", iRow + 1);
+		__uiDesignComplexCopy(pRow[1], sizeof(pRow[1]), "fill");
+		__uiDesignComplexCopy(pRow[3], sizeof(pRow[3]), "true");
+		__uiDesignComplexCopy(pRow[4], sizeof(pRow[4]), "true");
+	}
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS ) {
+		char (*pRow)[UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY] = pApp->arrComplexEditorCellText[iRow];
+		snprintf(pRow[0], sizeof(pRow[0]), "Column %d", iRow + 1);
+		for ( i = 9; i < pApp->iComplexEditorColumnCount; ++i ) pRow[i][0] = '\0';
+	}
+	if ( __uiDesignComplexEquals(pApp->sComplexEditorPropertyId, "data.panes") ) {
+		int iPaneId = 1;
+		for ( i = 0; i < iRow; ++i ) {
+			if ( atoi(pApp->arrComplexEditorCellText[i][6]) == iPaneId ) {
+				++iPaneId;
+				i = -1;
+			}
+		}
+		snprintf(pApp->arrComplexEditorCellText[iRow][0], UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY, "Pane %d", iRow + 1);
+		snprintf(pApp->arrComplexEditorCellText[iRow][6], UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY, "%d", iPaneId);
 	}
 	pApp->iComplexEditorSelected = iRow;
 	pApp->bComplexEditorModified = 1;
@@ -3269,6 +3751,190 @@ static void __uiDesignComplexEditorAddRow(xui_widget pWidget, void* pUser)
 		(void)xuiTableViewSetSelectedRow(pTable, iRow);
 		(void)xuiTableViewEnsureCellVisible(pTable, iRow, 0);
 	}
+}
+
+static int __uiDesignDockChildWindow(const ui_design_node_t* pChild, int iCount)
+{
+	int iWindow = uiDesignNodeGetPropertyInt(pChild, "layout.dockWindow", 0);
+	if ( iWindow < 0 ) return 0;
+	return iWindow < iCount ? iWindow : iCount - 1;
+}
+
+static void __uiDesignDockMoveSelect(xui_widget pWidget, int iIndex, int iValue, void* pUser)
+{
+	(void)iValue;
+	ui_design_app_t* pApp = pUser;
+	if ( pApp->bSyncingComplexEditor || !pApp->bDockChoosingDestination || iIndex < 0 ) return;
+	(void)xuiWidgetSetEnabled(pApp->pComplexEditorDelete, 1);
+	(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Click Move & Remove to confirm.");
+	(void)pWidget;
+}
+
+static int __uiDesignDockPrepareDelete(ui_design_app_t* pApp, int iRow)
+{
+	ui_design_model_t* pModel = &pApp->pSession->tModel;
+	int iCount = pApp->iComplexEditorRowCount;
+	int bOccupied = 0;
+	for ( int i = 0; i < pModel->iNodeCount; ++i ) {
+		const ui_design_node_t* pChild = &pModel->arrNodes[i];
+		if ( pChild->iParentId == pApp->iComplexEditorNodeId && __uiDesignDockChildWindow(pChild, iCount) == iRow ) bOccupied = 1;
+	}
+	int iMoveTo = -1;
+	if ( bOccupied ) {
+		if ( iCount <= 1 ) {
+			(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Add another window to receive these controls.");
+			return 0;
+		}
+		if ( !pApp->bDockChoosingDestination ) {
+			const char* arrTargets[XUI_DOCK_PANEL_WINDOW_CAPACITY];
+			for ( int i = 0; i < iCount - 1; ++i ) arrTargets[i] = pApp->arrComplexEditorMembers[i + (i >= iRow)];
+			pApp->bSyncingComplexEditor = 1;
+			(void)xuiComboBoxSetItems(pApp->pDockMoveDestination, arrTargets, iCount - 1);
+			(void)xuiComboBoxSetSelected(pApp->pDockMoveDestination, -1);
+			pApp->bSyncingComplexEditor = 0;
+			pApp->bDockChoosingDestination = 1;
+			__uiDesignComplexEditorSetStructuredVisible(pApp);
+			(void)xuiButtonSetText(pApp->pComplexEditorDelete, "Move & Remove");
+			(void)xuiWidgetSetEnabled(pApp->pComplexEditorDelete, 0);
+			(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Choose a destination for this window's controls.");
+			(void)xuiSetFocusWidget(pApp->pContext, pApp->pDockMoveDestination);
+			return 0;
+		}
+		iMoveTo = xuiComboBoxGetSelected(pApp->pDockMoveDestination);
+		if ( iMoveTo < 0 || iMoveTo >= iCount - 1 ) return 0;
+	}
+	for ( int i = 0; i < pModel->iNodeCount; ++i ) {
+		ui_design_node_t* pChild = &pModel->arrNodes[i];
+		if ( pChild->iParentId != pApp->iComplexEditorNodeId ) continue;
+		int iWindow = __uiDesignDockChildWindow(pChild, iCount);
+		int iNext = iWindow == iRow ? iMoveTo : iWindow - (iWindow > iRow);
+		if ( iNext != uiDesignNodeGetPropertyInt(pChild, "layout.dockWindow", 0) ) {
+			char sSlot[24];
+			snprintf(sSlot, sizeof(sSlot), "%d", iNext);
+			if ( uiDesignModelSetProperty(pModel, pChild->iId, "layout.dockWindow", sSlot) != XUI_OK ) {
+				pApp->bComplexEditorChanged = 1;
+				uiDesignInspectorCloseComplexEditor(pApp);
+				return 0;
+			}
+			pApp->bComplexEditorChanged = 1;
+		}
+	}
+	pApp->bDockChoosingDestination = 0;
+	pApp->iDockRemovedWindow = iRow;
+	if ( xuiGetFocusWidget(pApp->pContext) == pApp->pDockMoveDestination )
+		(void)xuiSetFocusWidget(pApp->pContext, pApp->pMemberText);
+	__uiDesignComplexEditorSetStructuredVisible(pApp);
+	return 1;
+}
+
+static int __uiDesignTableMapIndex(int iValue, int iSource, int iTarget)
+{
+	if ( iValue < 0 ) return iValue;
+	if ( iTarget < 0 ) return iValue == iSource ? -1 : iValue - (iValue > iSource);
+	return iValue == iSource ? iTarget : iValue == iTarget ? iSource : iValue;
+}
+
+static int __uiDesignTableRemapSampleRows(const ui_design_node_t* pNode, int iSource, int iTarget, char* sOut)
+{
+	const char* sCursor = uiDesignNodeGetProperty(pNode, "data.rows", "Button,118,32\nInput,180,30\nTable,320,180");
+	int bEncoded = uiDesignRegistryBeginCollection(&sCursor);
+	size_t iLength = 0;
+	while ( *sCursor ) {
+		char sLine[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+		char* arrFields[UI_DESIGN_RUNTIME_TABLE_COLUMNS];
+		const char* arrOrdered[UI_DESIGN_RUNTIME_TABLE_COLUMNS];
+		int iCount;
+		if ( bEncoded ) iCount = uiDesignRegistryReadCollectionRow(&sCursor, sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+		else {
+			if ( !__uiDesignComplexNextLine(&sCursor, sLine, sizeof(sLine)) ) break;
+			if ( !sLine[0] ) continue;
+			iCount = __uiDesignComplexSplit(sLine, strchr(sLine, ',') ? ',' : '|', arrFields, UI_DESIGN_COUNT_OF(arrFields), 1);
+		}
+		int iLast = 0;
+		for ( int i = 0; i < UI_DESIGN_COUNT_OF(arrOrdered); ++i ) arrOrdered[i] = "";
+		for ( int i = 0; i < iCount; ++i ) {
+			int iMapped = __uiDesignTableMapIndex(i, iSource, iTarget);
+			if ( iMapped < 0 ) continue;
+			arrOrdered[iMapped] = arrFields[i];
+			if ( arrFields[i][0] && iMapped > iLast ) iLast = iMapped;
+		}
+		int iRet = uiDesignRegistryWriteCollectionRow(sOut, UI_DESIGN_PROPERTY_VALUE_CAPACITY, &iLength, arrOrdered,
+			(iLast == 0 && !arrOrdered[0][0]) ? 2 : iLast + 1);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	return XUI_OK;
+}
+
+static int __uiDesignTableRemapReferences(const char* sCursor, int iField, int iSpan, int iSource, int iTarget, char* sOut)
+{
+	int iLength = 0;
+	char sLine[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+	while ( __uiDesignComplexNextLine(&sCursor, sLine, sizeof(sLine)) ) {
+		char* arrFields[UI_DESIGN_COMPLEX_EDITOR_MAX_COLUMNS];
+		char sIndex[24], sSpan[24];
+		int iCount = __uiDesignComplexSplit(sLine, '|', arrFields, UI_DESIGN_COUNT_OF(arrFields), 0);
+		int iIndex;
+		if ( iCount > iField && __uiDesignComplexParseIntStrict(arrFields[iField], &iIndex) && iIndex >= 0 ) {
+			int iSize = iCount > iSpan && iSpan >= 0 ? atoi(arrFields[iSpan]) : 1;
+			if ( iSize > 1 ) {
+				int bFrom = iSource >= iIndex && iSource - iIndex < iSize;
+				int bTo = iTarget >= iIndex && iTarget - iIndex < iSize;
+				if ( iTarget >= 0 && bFrom != bTo ) return XUI_ERROR_INVALID_STATE;
+				if ( iTarget < 0 && bFrom ) {
+					snprintf(sSpan, sizeof(sSpan), "%d", iSize - 1);
+					arrFields[iSpan] = sSpan;
+				}
+				if ( iTarget < 0 ) iIndex -= iIndex > iSource;
+			} else iIndex = __uiDesignTableMapIndex(iIndex, iSource, iTarget);
+			if ( iIndex < 0 ) continue;
+			snprintf(sIndex, sizeof(sIndex), "%d", iIndex);
+			arrFields[iField] = sIndex;
+		}
+		if ( iCount == 0 || !*arrFields[0] ) continue;
+		if ( iLength && !__uiDesignComplexAppend(sOut, UI_DESIGN_PROPERTY_VALUE_CAPACITY, &iLength, "\n") ) return XUI_ERROR_BUFFER_TOO_SMALL;
+		for ( int i = 0; i < iCount; ++i ) {
+			if ( (i && !__uiDesignComplexAppend(sOut, UI_DESIGN_PROPERTY_VALUE_CAPACITY, &iLength, "|")) ||
+			     !__uiDesignComplexAppend(sOut, UI_DESIGN_PROPERTY_VALUE_CAPACITY, &iLength, arrFields[i]) ) return XUI_ERROR_BUFFER_TOO_SMALL;
+		}
+	}
+	return XUI_OK;
+}
+
+static int __uiDesignTablePrepareMove(ui_design_app_t* pApp, int iSource, int iTarget)
+{
+	static const char* const arrProperties[] = {"data.rows", "data.rowStyles", "data.cellStyles", "data.merges", "data.editorConfigs"};
+	char arrNew[UI_DESIGN_COUNT_OF(arrProperties)][UI_DESIGN_PROPERTY_VALUE_CAPACITY] = {{0}};
+	int arrChanged[UI_DESIGN_COUNT_OF(arrProperties)] = {0};
+	int bColumns = pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS;
+	if ( !bColumns && pApp->iMemberEditor != UI_DESIGN_MEMBER_EDITOR_ROWS ) return 1;
+	ui_design_model_t* pModel = &pApp->pSession->tModel;
+	ui_design_node_t* pNode = uiDesignModelGetNode(pModel, pApp->iComplexEditorNodeId);
+	if ( !pNode ) return 0;
+	for ( int i = 0; i < UI_DESIGN_COUNT_OF(arrProperties); ++i ) {
+		if ( (bColumns && i == 1) || (!bColumns && i == 0) ) continue;
+		const char* sOld = uiDesignNodeGetProperty(pNode, arrProperties[i], "");
+		int iRet;
+		if ( i == 0 ) iRet = __uiDesignTableRemapSampleRows(pNode, iSource, iTarget, arrNew[i]);
+		else {
+			int iSpan = i == 2 ? 4 + bColumns : i == 3 ? 2 + bColumns : -1;
+			iRet = __uiDesignTableRemapReferences(sOld, bColumns, iSpan, iSource, iTarget, arrNew[i]);
+		}
+		if ( iRet != XUI_OK ) {
+			(void)xuiLabelSetText(pApp->pComplexEditorMessage, iRet == XUI_ERROR_INVALID_STATE ?
+				"Remove the merged region before moving a row or column across it." : "The updated table exceeds the document property limit.");
+			return 0;
+		}
+		arrChanged[i] = strcmp(sOld, arrNew[i]) != 0;
+	}
+	for ( int i = 0; i < UI_DESIGN_COUNT_OF(arrProperties); ++i ) {
+		if ( !arrChanged[i] ) continue;
+		if ( uiDesignModelSetProperty(pModel, pNode->iId, arrProperties[i], arrNew[i]) != XUI_OK ) {
+			uiDesignInspectorCloseComplexEditor(pApp);
+			return 0;
+		}
+		pApp->bComplexEditorChanged = 1;
+	}
+	return 1;
 }
 
 static void __uiDesignComplexEditorDeleteRow(xui_widget pWidget, void* pUser)
@@ -3285,6 +3951,23 @@ static void __uiDesignComplexEditorDeleteRow(xui_widget pWidget, void* pUser)
 	iRow = __uiDesignComplexEditorSelectedRow(pApp);
 	if ( iRow < 0 ) iRow = pApp->iComplexEditorRowCount - 1;
 	if ( iRow < 0 ) return;
+	if ( !__uiDesignTablePrepareMove(pApp, iRow, -1) ) return;
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK && !__uiDesignDockPrepareDelete(pApp, iRow) ) return;
+	if ( __uiDesignComplexEquals(pApp->sComplexEditorPropertyId, "data.panes") ) {
+		const ui_design_model_t* pModel = &pApp->pSession->tModel;
+		const ui_design_node_t* pSplit = uiDesignModelGetNodeConst(pModel, pApp->iComplexEditorNodeId);
+		ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+		int iPaneId = atoi(pApp->arrComplexEditorCellText[iRow][6]);
+		if ( pSplit == NULL || pApp->iComplexEditorRowCount <= 1 ) return;
+		(void)uiDesignSplitReadPanes(pSplit, arrPanes);
+		for ( i = 0; i < pModel->iNodeCount; ++i ) {
+			const ui_design_node_t* pChild = &pModel->arrNodes[i];
+			if ( pChild->iParentId == pSplit->iId && arrPanes[uiDesignSplitChildPane(pSplit, pChild)].iId == iPaneId ) {
+				(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Move this pane's controls before deleting the pane.");
+				return;
+			}
+		}
+	}
 	for ( i = iRow; i < pApp->iComplexEditorRowCount - 1; ++i ) {
 		pApp->arrComplexEditorRows[i] = pApp->arrComplexEditorRows[i + 1];
 		memcpy(pApp->arrComplexEditorCellText[i], pApp->arrComplexEditorCellText[i + 1], sizeof(pApp->arrComplexEditorCellText[i]));
@@ -3292,7 +3975,11 @@ static void __uiDesignComplexEditorDeleteRow(xui_widget pWidget, void* pUser)
 	if ( pApp->iComplexEditorRowCount > 0 ) --pApp->iComplexEditorRowCount;
 	pApp->iComplexEditorSelected = iRow < pApp->iComplexEditorRowCount ? iRow : pApp->iComplexEditorRowCount - 1;
 	pApp->bComplexEditorModified = 1;
-	(void)__uiDesignComplexEditorApply(pApp);
+	if ( __uiDesignComplexEditorApply(pApp) != XUI_OK && pApp->iMemberEditor != UI_DESIGN_MEMBER_EDITOR_NONE ) {
+		__uiDesignComplexEditorCancel(NULL, pApp);
+		uiDesignAppSetStatus(pApp, "The collection change could not be saved");
+		return;
+	}
 	__uiDesignComplexEditorRefreshGrid(pApp);
 	__uiDesignComplexEditorRefreshMembers(pApp);
 	__uiDesignComplexEditorRefreshDetails(pApp);
@@ -3316,6 +4003,7 @@ static void __uiDesignComplexEditorMoveRow(ui_design_app_t* pApp, int iDelta)
 	iRow = __uiDesignComplexEditorSelectedRow(pApp);
 	iTarget = iRow + iDelta;
 	if ( iRow < 0 || iTarget < 0 || iTarget >= pApp->iComplexEditorRowCount ) return;
+	if ( !__uiDesignTablePrepareMove(pApp, iRow, iTarget) ) return;
 	tRow = pApp->arrComplexEditorRows[iRow];
 	memcpy(arrCells, pApp->arrComplexEditorCellText[iRow], sizeof(arrCells));
 	pApp->arrComplexEditorRows[iRow] = pApp->arrComplexEditorRows[iTarget];
@@ -3350,6 +4038,8 @@ static void __uiDesignComplexEditorMoveDown(xui_widget pWidget, void* pUser)
 static void __uiDesignComplexEditorClose(ui_design_app_t* pApp)
 {
 	if ( pApp == NULL ) return;
+	if ( xuiGetPointerCapture(pApp->pContext) == pApp->pComplexEditorPreview )
+		(void)xuiReleasePointerCapture(pApp->pContext, pApp->pComplexEditorPreview);
 	__uiDesignComplexEditorDestroyPreview(pApp);
 	if ( pApp->pComplexEditorWindow != NULL ) {
 		(void)xuiWindowSetOpen(pApp->pComplexEditorWindow, 0);
@@ -3358,6 +4048,9 @@ static void __uiDesignComplexEditorClose(ui_design_app_t* pApp)
 	pApp->sComplexEditorPropertyId[0] = '\0';
 	pApp->bComplexEditorStructured = 0;
 	pApp->bComplexEditorCollection = 0;
+	pApp->iMemberEditor = UI_DESIGN_MEMBER_EDITOR_NONE;
+	pApp->bDockChoosingDestination = 0;
+	pApp->iDockRemovedWindow = -1;
 	pApp->bComplexEditorRefreshDetails = 0;
 	if ( pApp->pComplexEditorBlocker != NULL ) (void)xuiWidgetSetVisible(pApp->pComplexEditorBlocker, 0);
 	(void)xuiSetFocusWidget(pApp->pContext, pApp->pPropertyGrid);
@@ -3385,7 +4078,7 @@ static void __uiDesignComplexEditorCancel(xui_widget pWidget, void* pUser)
 	int bModified;
 	(void)pWidget;
 	if ( pApp == NULL || pApp->iComplexEditorNodeId <= 0 ) return;
-	bModified = pApp->bComplexEditorModified;
+	bModified = pApp->bComplexEditorModified || pApp->bComplexEditorChanged;
 	(void)xuiPropertyGridEndEdit(pApp->pComplexEditorDetails, 0);
 	(void)xuiTableGridEndEdit(pApp->pComplexEditorGrid, 0);
 	__uiDesignComplexEditorClose(pApp);
@@ -3405,6 +4098,88 @@ static void __uiDesignComplexEditorOk(xui_widget pWidget, void* pUser)
 	__uiDesignComplexEditorClose(pApp);
 }
 
+static int __uiDesignTableMergePointer(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	ui_design_app_t* pApp = pUser;
+	int iRow = -1, iColumn = -1;
+	xui_rect_t tHit = {0};
+	if ( pEvent->iPhase != XUI_EVENT_PHASE_TARGET || pApp->iMemberEditor != UI_DESIGN_MEMBER_EDITOR_MERGES ||
+	     !pApp->pComplexPreviewNode ) return XUI_OK;
+	int bCaptured = xuiGetPointerCapture(pApp->pContext) == pWidget;
+	xui_widget pTable = uiDesignRegistryTableView(pApp->pComplexPreviewNode);
+	if ( pEvent->iType == XUI_EVENT_POINTER_WHEEL && !bCaptured ) {
+		float fX, fY;
+		if ( xuiTableViewGetOffset(pTable, &fX, &fY) == XUI_OK ) {
+			if ( pEvent->iModifiers & XUI_MOD_SHIFT ) fX -= pEvent->fWheelY * 36;
+			else fY -= pEvent->fWheelY * 36;
+			(void)xuiTableViewSetOffset(pTable, fX - pEvent->fWheelX * 36, fY);
+		}
+		return XUI_EVENT_DISPATCH_STOP;
+	}
+	if ( !(pEvent->iType == XUI_EVENT_POINTER_DOWN && pEvent->iButton == XUI_POINTER_BUTTON_LEFT) &&
+	     !(bCaptured && (pEvent->iType == XUI_EVENT_POINTER_MOVE || pEvent->iType == XUI_EVENT_POINTER_UP)) ) return XUI_OK;
+	xui_rect_t tTable = xuiWidgetGetWorldRect(pTable);
+	for ( int i = 0; i < xuiTableViewGetRowCount(pTable) && iRow < 0; ++i ) {
+		for ( int j = 0; j < xuiTableViewGetColumnCount(pTable); ++j ) {
+			xui_rect_t tCell;
+			if ( xuiTableViewGetCellRect(pTable, i, j, &tCell) == XUI_OK &&
+			     pEvent->fX - tTable.fX >= tCell.fX && pEvent->fY - tTable.fY >= tCell.fY &&
+			     pEvent->fX - tTable.fX < tCell.fX + tCell.fW && pEvent->fY - tTable.fY < tCell.fY + tCell.fH ) {
+				iRow = i;
+				iColumn = j;
+				tHit = tCell;
+				break;
+			}
+		}
+	}
+	if ( pEvent->iType == XUI_EVENT_POINTER_DOWN ) {
+		if ( iRow < 0 || __uiDesignComplexEditorFinishEdit(pApp) != XUI_OK ) return XUI_EVENT_DISPATCH_STOP;
+		if ( xuiSetPointerCapture(pApp->pContext, pWidget) != XUI_OK ) return XUI_EVENT_DISPATCH_STOP;
+		pApp->iTableMergeStartRow = iRow;
+		pApp->iTableMergeStartColumn = iColumn;
+	}
+	if ( iRow >= 0 && pEvent->iType != XUI_EVENT_POINTER_UP ) {
+		xui_rect_t tStart;
+		if ( xuiTableViewGetCellRect(pTable, pApp->iTableMergeStartRow, pApp->iTableMergeStartColumn, &tStart) == XUI_OK ) {
+			xui_rect_t tHost = xuiWidgetGetWorldRect(pWidget);
+			float fLeft = fminf(tStart.fX, tHit.fX), fTop = fminf(tStart.fY, tHit.fY);
+			(void)xuiWidgetSetRect(pApp->pTableMergeGuide, (xui_rect_t){tTable.fX - tHost.fX + fLeft, tTable.fY - tHost.fY + fTop,
+				fmaxf(tStart.fX + tStart.fW, tHit.fX + tHit.fW) - fLeft, fmaxf(tStart.fY + tStart.fH, tHit.fY + tHit.fH) - fTop});
+			(void)xuiWidgetSetVisible(pApp->pTableMergeGuide, 1);
+		}
+	}
+	if ( pEvent->iType != XUI_EVENT_POINTER_UP ) return XUI_EVENT_DISPATCH_STOP;
+	(void)xuiReleasePointerCapture(pApp->pContext, pWidget);
+	(void)xuiWidgetSetVisible(pApp->pTableMergeGuide, 0);
+	if ( iRow < 0 || pApp->iComplexEditorRowCount >= UI_DESIGN_COMPLEX_EDITOR_MAX_ROWS ) return XUI_EVENT_DISPATCH_STOP;
+	int iFirstRow = iRow < pApp->iTableMergeStartRow ? iRow : pApp->iTableMergeStartRow;
+	int iFirstColumn = iColumn < pApp->iTableMergeStartColumn ? iColumn : pApp->iTableMergeStartColumn;
+	int iRows = abs(iRow - pApp->iTableMergeStartRow) + 1;
+	int iColumns = abs(iColumn - pApp->iTableMergeStartColumn) + 1;
+	for ( int i = 0; i < pApp->iComplexEditorRowCount; ++i ) {
+		char (*pRow)[UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY] = pApp->arrComplexEditorCellText[i];
+		int r = atoi(pRow[0]), c = atoi(pRow[1]);
+		if ( iFirstRow < r + atoi(pRow[2]) && r < iFirstRow + iRows &&
+		     iFirstColumn < c + atoi(pRow[3]) && c < iFirstColumn + iColumns ) {
+			__uiDesignComplexMemberSelect(pApp->pComplexEditorMembers, i, pApp);
+			(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Remove the existing region before merging overlapping cells.");
+			return XUI_EVENT_DISPATCH_STOP;
+		}
+	}
+	if ( iRows == 1 && iColumns == 1 ) return XUI_EVENT_DISPATCH_STOP;
+	int iNew = pApp->iComplexEditorRowCount++;
+	char (*pNew)[UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY] = pApp->arrComplexEditorCellText[iNew];
+	int arrValues[] = {iFirstRow, iFirstColumn, iRows, iColumns};
+	for ( int i = 0; i < UI_DESIGN_COUNT_OF(arrValues); ++i ) snprintf(pNew[i], sizeof(pNew[i]), "%d", arrValues[i]);
+	__uiDesignComplexCopy(pNew[4], sizeof(pNew[4]), "true");
+	pApp->iComplexEditorSelected = iNew;
+	pApp->bComplexEditorModified = 1;
+	if ( __uiDesignComplexEditorApply(pApp) != XUI_OK ) pApp->iComplexEditorSelected = --pApp->iComplexEditorRowCount - 1;
+	__uiDesignComplexEditorRefreshMembers(pApp);
+	__uiDesignComplexEditorRefreshDetails(pApp);
+	return XUI_EVENT_DISPATCH_STOP;
+}
+
 static int __uiDesignComplexEditorClientLayout(xui_widget pWidget, xui_rect_t tContent, void* pUser)
 {
 	ui_design_app_t* pApp = pUser;
@@ -3412,26 +4187,53 @@ static int __uiDesignComplexEditorClientLayout(xui_widget pWidget, xui_rect_t tC
 	float fMembers = fW * 0.23f, fDetails = fW * 0.36f;
 	float fPreviewX = fMembers + fDetails + 36;
 	float fBodyH = fH - 88;
+	int bTiered = pApp->iMemberEditor >= UI_DESIGN_MEMBER_EDITOR_COLUMNS;
+	float fTop = bTiered ? 52 : 12;
 	xui_widget arrButtons[] = {pApp->pComplexEditorAdd, pApp->pComplexEditorDelete, pApp->pComplexEditorUp, pApp->pComplexEditorDown};
 	int i;
 	#define ARRANGE(widget, x, y, w, h) (void)xuiLayoutArrangeChild(pWidget, widget, (xui_rect_t){tContent.fX + (x), tContent.fY + (y), (w), (h)})
-	ARRANGE(pApp->pComplexEditorMembersTitle, 12, 12, fMembers, 26);
-	ARRANGE(pApp->pComplexEditorDetailsTitle, fMembers + 24, 12, fDetails, 26);
-	ARRANGE(pApp->pComplexEditorPreviewTitle, fPreviewX, 12, fW - fPreviewX + 12, 26);
+	if ( bTiered ) {
+		for ( i = 0; i < UI_DESIGN_COUNT_OF(g_arrTableEditorProperties); ++i )
+			ARRANGE(pApp->arrTableEditorSections[i], 12 + i * 132, 10, 124, 34);
+	}
+	ARRANGE(pApp->pComplexEditorMembersTitle, 12, fTop, fMembers, 26);
+	ARRANGE(pApp->pComplexEditorDetailsTitle, fMembers + 24, fTop, fDetails, 26);
+	ARRANGE(pApp->pComplexEditorPreviewTitle, fPreviewX, fTop, fW - fPreviewX + 12, 26);
 	for ( i = 0; i < 4; ++i ) {
 		float fButtonW = (fMembers - 18) / 4;
-		ARRANGE(arrButtons[i], 12 + i * (fButtonW + 6), 44, fButtonW, 32);
+		if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK || pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_MERGES ) {
+			if ( i >= 2 ) break;
+			fButtonW = i == 0 ? fMembers * 0.34f : fMembers * 0.66f - 6;
+			ARRANGE(arrButtons[i], i == 0 ? 12 : 18 + fMembers * 0.34f, fTop + 32, fButtonW, 32);
+		} else if ( pApp->iMemberEditor != UI_DESIGN_MEMBER_EDITOR_NONE ) {
+			float fNarrow = (fMembers - 18) * 0.16f;
+			float fWide = (fMembers - 18) * 0.34f;
+			float fButtonX = i < 2 ? 12 + i * (fWide + 6) : 24 + fWide * 2 + (i - 2) * (fNarrow + 6);
+			ARRANGE(arrButtons[i], fButtonX, fTop + 32, i < 2 ? fWide : fNarrow, 32);
+		} else ARRANGE(arrButtons[i], 12 + i * (fButtonW + 6), fTop + 32, fButtonW, 32);
 	}
-	ARRANGE(pApp->pComplexEditorMembers, 12, 84, fMembers, fBodyH - 46);
-	ARRANGE(pApp->pComplexEditorDetails, fMembers + 24, 44, fDetails, fBodyH - 6);
-	ARRANGE(pApp->pComplexEditorPreview, fPreviewX, 44, fW - fPreviewX + 12, fBodyH - 6);
+	ARRANGE(pApp->pComplexEditorMembers, 12, fTop + 72, fMembers, fBodyH - fTop - 34);
+	ARRANGE(pApp->pComplexEditorDetails, fMembers + 24, fTop + 32, fDetails, fBodyH - fTop + 6);
+	ARRANGE(pApp->pComplexEditorPreview, fPreviewX, fTop + 32, fW - fPreviewX + 12, fBodyH - fTop + 6);
+	if ( __uiDesignMemberTextVisible(pApp) ) {
+		ARRANGE(pApp->pMemberText, fMembers + 24, fTop + 32, fDetails, 68);
+		ARRANGE(pApp->arrMemberChecks[0], fMembers + 24, fTop + 108, fDetails, 30);
+		ARRANGE(pApp->arrMemberChecks[1], fMembers + 24, fTop + 144, fDetails, 30);
+		ARRANGE(pApp->pDockMoveDestination, fMembers + 24, fTop + 192, fDetails, 34);
+	}
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS ) {
+		ARRANGE(pApp->pMemberAdvanced, fMembers + 24, fTop + 106, 144, 30);
+		ARRANGE(pApp->pComplexEditorDetails, fMembers + 24, fTop + 144, fDetails, fBodyH - fTop - 106);
+	}
 	if ( !pApp->bComplexEditorCollection ) {
 		float fGridW = fW * 0.65f;
-		ARRANGE(pApp->pComplexEditorGrid, 12, 84, fGridW, fBodyH - 46);
+		ARRANGE(pApp->pComplexEditorGrid, 12, fTop + 72, fGridW, fBodyH - fTop - 34);
 		ARRANGE(pApp->pComplexEditorText, 12, 44, fGridW, fBodyH - 6);
-		ARRANGE(pApp->pComplexEditorPreviewTitle, fGridW + 24, 12, fW - fGridW - 12, 26);
-		ARRANGE(pApp->pComplexEditorPreview, fGridW + 24, 44, fW - fGridW - 12, fBodyH - 6);
+		ARRANGE(pApp->pComplexEditorPreviewTitle, fGridW + 24, fTop, fW - fGridW - 12, 26);
+		ARRANGE(pApp->pComplexEditorPreview, fGridW + 24, fTop + 32, fW - fGridW - 12, fBodyH - fTop + 6);
 	}
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_MERGES )
+		ARRANGE(pApp->pComplexEditorDelete, 12, fTop + 32, fMembers, 32);
 	ARRANGE(pApp->pComplexEditorMessage, 12, fH - 36, fW - 216, 38);
 	ARRANGE(pApp->pComplexEditorOk, fW - 184, fH - 34, 84, 34);
 	ARRANGE(pApp->pComplexEditorCancel, fW - 88, fH - 34, 100, 34);
@@ -3473,6 +4275,9 @@ static int __uiDesignComplexEditorEnsure(ui_design_app_t* pApp)
 	xui_list_view_desc_t tList;
 	xui_property_grid_desc_t tDetails;
 	xui_label_desc_t tLabel;
+	xui_checkbox_desc_t tCheck = {.iSize = sizeof(tCheck)};
+	xui_combobox_desc_t tDestination = {.iSize = sizeof(tDestination)};
+	xui_panel_desc_t tMergeGuide = {.iSize = sizeof(tMergeGuide)};
 	xui_widget pClient;
 	int iRet;
 
@@ -3582,6 +4387,15 @@ static int __uiDesignComplexEditorEnsure(ui_design_app_t* pApp)
 	(void)xuiWidgetSetLayoutType(pApp->pComplexEditorPreview, XUI_LAYOUT_MANUAL);
 	(void)xuiWidgetSetOverflow(pApp->pComplexEditorPreview, XUI_OVERFLOW_HIDDEN);
 	(void)xuiWidgetSetHitTestVisible(pApp->pComplexEditorPreview, 0);
+	(void)xuiWidgetSetEventCallback(pApp->pComplexEditorPreview, __uiDesignTableMergePointer, pApp);
+	(void)xuiWidgetSetEventInterest(pApp->pComplexEditorPreview, XUI_EVENT_MASK_POINTER, 1);
+	if ( iRet == XUI_OK ) iRet = xuiPanelCreate(pApp->pContext, &pApp->pTableMergeGuide, &tMergeGuide);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pApp->pComplexEditorPreview, pApp->pTableMergeGuide);
+	(void)xuiPanelSetBackgroundColor(pApp->pTableMergeGuide, XUI_COLOR_RGBA(41, 114, 218, 42));
+	(void)xuiPanelSetBorder(pApp->pTableMergeGuide, 2.0f, XUI_COLOR_RGBA(41, 114, 218, 255));
+	(void)xuiWidgetSetFlowMode(pApp->pTableMergeGuide, XUI_FLOW_ABSOLUTE);
+	(void)xuiWidgetSetLayer(pApp->pTableMergeGuide, XUI_LAYER_NORMAL, 1000);
+	(void)xuiWidgetSetHitTestVisible(pApp->pTableMergeGuide, 0);
 	memset(&tLabel, 0, sizeof(tLabel));
 	tLabel.iSize = sizeof(tLabel);
 	tLabel.pFont = pApp->pFont;
@@ -3610,7 +4424,33 @@ static int __uiDesignComplexEditorEnsure(ui_design_app_t* pApp)
 	if ( iRet == XUI_OK ) iRet = xuiButtonCreate(pApp->pContext, &pApp->pComplexEditorOk, &tButton);
 	tButton.sText = "Cancel";
 	if ( iRet == XUI_OK ) iRet = xuiButtonCreate(pApp->pContext, &pApp->pComplexEditorCancel, &tButton);
+	tButton.sText = "Advanced";
+	if ( iRet == XUI_OK ) iRet = xuiButtonCreate(pApp->pContext, &pApp->pMemberAdvanced, &tButton);
+	for ( int i = 0; i < UI_DESIGN_COUNT_OF(g_arrTableEditorNames) && iRet == XUI_OK; ++i ) {
+		tButton.sText = g_arrTableEditorNames[i];
+		iRet = xuiButtonCreate(pApp->pContext, &pApp->arrTableEditorSections[i], &tButton);
+	}
+	tText.bLineNumbers = 0;
+	tText.bWordWrap = 1;
+	tText.iMaxLength = UI_DESIGN_RUNTIME_TEXT_CAPACITY - 1;
+	tText.sPlaceholder = "Enter text";
+	if ( iRet == XUI_OK ) iRet = xuiTextEditCreate(pApp->pContext, &pApp->pMemberText, &tText);
+	tCheck.pFont = pApp->pFont;
+	for ( int i = 0; i < 2 && iRet == XUI_OK; ++i )
+		iRet = xuiCheckBoxCreate(pApp->pContext, &pApp->arrMemberChecks[i], &tCheck);
+	tDestination.pFont = pApp->pFont;
+	tDestination.sPlaceholder = "Choose destination";
+	tDestination.iSelected = -1;
+	if ( iRet == XUI_OK ) iRet = xuiComboBoxCreate(pApp->pContext, &pApp->pDockMoveDestination, &tDestination);
 	if ( iRet != XUI_OK ) return iRet;
+	(void)xuiTextEditSetChange(pApp->pMemberText, __uiDesignMemberTextChange, pApp);
+	(void)xuiButtonSetClick(pApp->pMemberAdvanced, __uiDesignMemberAdvancedClick, pApp);
+	(void)xuiComboBoxSetSelect(pApp->pDockMoveDestination, __uiDesignDockMoveSelect, pApp);
+	for ( int i = 0; i < 2; ++i ) (void)xuiCheckBoxSetChange(pApp->arrMemberChecks[i], __uiDesignMemberCheckChange, pApp);
+	for ( int i = 0; i < UI_DESIGN_COUNT_OF(g_arrTableEditorNames); ++i ) {
+		(void)xuiButtonSetSelectable(pApp->arrTableEditorSections[i], 1);
+		(void)xuiButtonSetClick(pApp->arrTableEditorSections[i], __uiDesignTableEditorSelect, pApp);
+	}
 	(void)xuiButtonSetClick(pApp->pComplexEditorAdd, __uiDesignComplexEditorAddRow, pApp);
 	(void)xuiButtonSetClick(pApp->pComplexEditorDelete, __uiDesignComplexEditorDeleteRow, pApp);
 	(void)xuiButtonSetClick(pApp->pComplexEditorUp, __uiDesignComplexEditorMoveUp, pApp);
@@ -3634,6 +4474,10 @@ static int __uiDesignComplexEditorEnsure(ui_design_app_t* pApp)
 	if ( iRet == XUI_OK ) iRet = xuiWindowAddChild(pApp->pComplexEditorWindow, pApp->pComplexEditorDown);
 	if ( iRet == XUI_OK ) iRet = xuiWindowAddChild(pApp->pComplexEditorWindow, pApp->pComplexEditorOk);
 	if ( iRet == XUI_OK ) iRet = xuiWindowAddChild(pApp->pComplexEditorWindow, pApp->pComplexEditorCancel);
+	xui_widget arrDedicated[] = {pApp->pMemberText, pApp->arrMemberChecks[0], pApp->arrMemberChecks[1],
+		pApp->pMemberAdvanced, pApp->pDockMoveDestination, pApp->arrTableEditorSections[0], pApp->arrTableEditorSections[1], pApp->arrTableEditorSections[2]};
+	for ( int i = 0; i < UI_DESIGN_COUNT_OF(arrDedicated) && iRet == XUI_OK; ++i )
+		iRet = xuiWindowAddChild(pApp->pComplexEditorWindow, arrDedicated[i]);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pApp->pRoot, pApp->pComplexEditorWindow);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(pApp->pContext, &pApp->pComplexEditorBlocker);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pApp->pRoot, pApp->pComplexEditorBlocker);
@@ -3645,13 +4489,33 @@ static int __uiDesignComplexEditorEnsure(ui_design_app_t* pApp)
 	return XUI_OK;
 }
 
+static void __uiDesignComplexEditorLoadProperty(ui_design_app_t* pApp, const ui_design_node_t* pNode, const char* sId, const char* sValue)
+{
+	ui_design_complex_schema_t tSchema = __uiDesignComplexSchema(pNode, sId);
+	pApp->iMemberEditor = __uiDesignMemberEditor(pNode, sId);
+	__uiDesignComplexCopy(pApp->sComplexEditorPropertyId, sizeof(pApp->sComplexEditorPropertyId), sId);
+	pApp->bComplexEditorStructured = tSchema.bStructured;
+	pApp->bComplexEditorCollection = tSchema.bStructured && !__uiDesignComplexEquals(sId, "data.rows");
+	pApp->bComplexEditorModified = 0;
+	pApp->bSyncingComplexEditor = 1;
+	__uiDesignComplexCopy(pApp->sComplexEditorApplied, sizeof(pApp->sComplexEditorApplied), sValue);
+	if ( pApp->bComplexEditorStructured ) __uiDesignComplexEditorLoadStructured(pApp, pNode, sId, &tSchema, sValue);
+	else (void)xuiTextEditSetText(pApp->pComplexEditorText, sValue);
+	if ( sValue == NULL || sValue[0] == '\0' ) pApp->iComplexEditorRowCount = 0;
+	pApp->iComplexEditorSelected = pApp->iComplexEditorRowCount > 0 ? 0 : -1;
+	pApp->bSyncingComplexEditor = 0;
+	if ( pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_MERGES )
+		(void)xuiLabelSetText(pApp->pComplexEditorMessage, "Drag across cells in the preview to merge them.");
+	else (void)xuiLabelSetText(pApp->pComplexEditorMessage, "");
+}
+
 static int __uiDesignComplexEditorOpen(ui_design_app_t* pApp, const char* sId)
 {
 	ui_design_node_t* pNode;
 	const ui_design_control_desc_t* pDesc;
 	const ui_design_property_def_t* pDef;
-	ui_design_complex_schema_t tSchema;
 	const char* sValue;
+	char sPanes[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
 	char sTitle[128];
 	int iRet;
 
@@ -3667,28 +4531,34 @@ static int __uiDesignComplexEditorOpen(ui_design_app_t* pApp, const char* sId)
 	iRet = uiDesignAppBeginHistoryTransaction(pApp, UI_DESIGN_COMMAND_NONE, "Edit Collection");
 	if ( iRet != XUI_OK ) return iRet;
 	pApp->iComplexEditorNodeId = pNode->iId;
-	snprintf(pApp->sComplexEditorPropertyId, sizeof(pApp->sComplexEditorPropertyId), "%s", sId);
-	pApp->sComplexEditorPropertyId[sizeof(pApp->sComplexEditorPropertyId) - 1] = '\0';
-	snprintf(sTitle, sizeof(sTitle), "%s - %s #%d", (pDef != NULL && pDef->sName != NULL) ? pDef->sName : sId,
+	pApp->bComplexEditorChanged = 0;
+	pApp->bMemberAdvanced = 0;
+	pApp->bDockChoosingDestination = 0;
+	pApp->iDockRemovedWindow = -1;
+	(void)xuiButtonSetText(pApp->pMemberAdvanced, "Advanced");
+	int iEditor = __uiDesignMemberEditor(pNode, sId);
+	if ( iEditor == UI_DESIGN_MEMBER_EDITOR_LIST ) snprintf(sTitle, sizeof(sTitle), "Edit list items");
+	else if ( iEditor == UI_DESIGN_MEMBER_EDITOR_DOCK ) snprintf(sTitle, sizeof(sTitle), "DockPanel window library");
+	else if ( iEditor >= UI_DESIGN_MEMBER_EDITOR_COLUMNS ) snprintf(sTitle, sizeof(sTitle), "Edit TableGrid");
+	else snprintf(sTitle, sizeof(sTitle), "%s - %s #%d", (pDef != NULL && pDef->sName != NULL) ? pDef->sName : sId,
 		pDesc != NULL ? pDesc->sTitle : "Control", pNode->iId);
 	sTitle[sizeof(sTitle) - 1] = '\0';
 	(void)xuiWindowSetTitle(pApp->pComplexEditorWindow, sTitle);
 	sValue = uiDesignNodeGetProperty(pNode, sId, (pDef != NULL) ? pDef->sDefaultValue : "");
-	tSchema = __uiDesignComplexSchema(pNode, sId);
-	pApp->bComplexEditorStructured = tSchema.bStructured;
-	pApp->bComplexEditorCollection = tSchema.bStructured && !__uiDesignComplexEquals(sId, "data.rows");
-	pApp->bComplexEditorModified = 0;
-	pApp->bSyncingComplexEditor = 1;
-	__uiDesignComplexCopy(pApp->sComplexEditorApplied, sizeof(pApp->sComplexEditorApplied), sValue);
-	if ( pApp->bComplexEditorStructured ) {
-		__uiDesignComplexEditorLoadStructured(pApp, pNode, sId, &tSchema, sValue);
-	} else {
-		(void)xuiTextEditSetText(pApp->pComplexEditorText, sValue);
+	if ( pNode->iType == UI_DESIGN_NODE_SPLIT_LAYOUT && __uiDesignComplexEquals(sId, "data.panes") ) {
+		ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+		int iCount = uiDesignSplitReadPanes(pNode, arrPanes);
+		iRet = uiDesignSplitFormatPanes(arrPanes, iCount, sPanes, sizeof(sPanes));
+		if ( iRet != XUI_OK ) {
+			uiDesignAppCancelHistoryTransaction(pApp);
+			pApp->iComplexEditorNodeId = 0;
+			return iRet;
+		}
+		sValue = sPanes;
 	}
-	if ( sValue == NULL || sValue[0] == '\0' ) pApp->iComplexEditorRowCount = 0;
-	pApp->iComplexEditorSelected = pApp->iComplexEditorRowCount > 0 ? 0 : -1;
-	pApp->bSyncingComplexEditor = 0;
-	(void)xuiLabelSetText(pApp->pComplexEditorMessage, "");
+	__uiDesignComplexEditorLoadProperty(pApp, pNode, sId, sValue);
+	if ( pApp->bComplexEditorCollection && pNode->iType != UI_DESIGN_NODE_SPLIT_LAYOUT && iEditor != UI_DESIGN_MEMBER_EDITOR_MERGES && pApp->iSelectedPartNodeId == pNode->iId &&
+	     pApp->iSelectedPartId > 0 && pApp->iSelectedPartId <= pApp->iComplexEditorRowCount ) pApp->iComplexEditorSelected = pApp->iSelectedPartId - 1;
 	__uiDesignComplexEditorLayout(pApp);
 	__uiDesignComplexEditorRefreshMembers(pApp);
 	__uiDesignComplexEditorRefreshDetails(pApp);
@@ -3698,12 +4568,35 @@ static int __uiDesignComplexEditorOpen(ui_design_app_t* pApp, const char* sId)
 	(void)xuiWindowBringToFront(pApp->pComplexEditorWindow);
 	(void)xuiLayout(pApp->pContext);
 	__uiDesignComplexEditorRefreshPreview(pApp);
+	(void)xuiLayout(pApp->pContext);
 	(void)xuiSetFocusWidget(pApp->pContext, pApp->bComplexEditorCollection ? pApp->pComplexEditorMembers :
 		pApp->bComplexEditorStructured ? pApp->pComplexEditorGrid : pApp->pComplexEditorText);
 	uiDesignAppUpdateCommandUI(pApp);
 	return XUI_OK;
 }
 
+int uiDesignInspectorOpenMemberEditor(ui_design_app_t* pApp, int iNodeId, int iMember)
+{
+	ui_design_node_t* pNode = uiDesignModelGetNode(&pApp->pSession->tModel, iNodeId);
+	if ( pNode == NULL ) return XUI_ERROR_NOT_FOUND;
+	const char* sProperty;
+	switch ( pNode->iType ) {
+	case UI_DESIGN_NODE_TABLEGRID: sProperty = "data.columns"; break;
+	case UI_DESIGN_NODE_DOCK_PANEL: sProperty = "data.windows"; break;
+	case UI_DESIGN_NODE_LISTVIEW: sProperty = "data.items"; break;
+	default: return XUI_ERROR_UNSUPPORTED;
+	}
+	int iRet = uiDesignAppSelectPart(pApp, iNodeId, pNode->iType == UI_DESIGN_NODE_LISTVIEW ? 0 : iMember + 1);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = __uiDesignComplexEditorOpen(pApp, sProperty);
+	if ( iRet == XUI_OK && iMember >= 0 && iMember < pApp->iComplexEditorRowCount ) {
+		pApp->iComplexEditorSelected = iMember;
+		__uiDesignComplexEditorRefreshMembers(pApp);
+		__uiDesignComplexEditorRefreshDetails(pApp);
+		(void)xuiSetFocusWidget(pApp->pContext, pApp->pMemberText);
+	}
+	return iRet;
+}
 void uiDesignInspectorUpdateComplexEditor(ui_design_app_t* pApp)
 {
 	if ( pApp == NULL || pApp->iComplexEditorNodeId <= 0 ) return;
@@ -3746,6 +4639,29 @@ static int __uiDesignInspectorAddCollectionProperty(ui_design_app_t* pApp, const
 	char sSummary[96], sDefaultSummary[96];
 	int iProperty;
 	int bChinese = xuiGetLanguage(pApp->pContext) == XUI_LANGUAGE_ZH;
+	int iEditor = __uiDesignMemberEditor(pNode, sId);
+	switch ( iEditor ) {
+	case UI_DESIGN_MEMBER_EDITOR_LIST:
+		sName = "Edit items";
+		sDescription = "Add and reorder items, change their text and set initial selection.";
+		break;
+	case UI_DESIGN_MEMBER_EDITOR_DOCK:
+		sName = "Window library";
+		sDescription = "Find and edit docked, floating, hidden and auto-hide windows.";
+		break;
+	case UI_DESIGN_MEMBER_EDITOR_COLUMNS:
+		sName = "Edit columns";
+		sDescription = "Set column titles, types, widths and alignment.";
+		break;
+	case UI_DESIGN_MEMBER_EDITOR_ROWS:
+		sName = "Edit sample data";
+		sDescription = "Add rows and edit cells using the configured column types.";
+		break;
+	case UI_DESIGN_MEMBER_EDITOR_MERGES:
+		sName = "Edit merged cells";
+		sDescription = "Define and preview merged cell regions.";
+		break;
+	}
 	__uiDesignComplexSummary(pNode, sId, sValue, bChinese, sSummary, sizeof(sSummary));
 	__uiDesignComplexSummary(pNode, sId, sDefault, bChinese, sDefaultSummary, sizeof(sDefaultSummary));
 	iProperty = __uiDesignInspectorAddMetadataProperty(pApp->pPropertyGrid, iCategory, sId, sName, sDescription,
@@ -3760,11 +4676,19 @@ static int __uiDesignInspectorAddLayoutProperties(ui_design_app_t* pApp, const u
 	const char* sValue;
 	int iProperty;
 	int i;
+	char sPaneIndex[16];
 
 	if ( (pApp == NULL) || (pNode == NULL) || (pApp->pPropertyGrid == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	for ( i = 0; i < UI_DESIGN_COUNT_OF(g_arrLayoutProperties); i++ ) {
 		pDef = &g_arrLayoutProperties[i];
 		sValue = uiDesignNodeGetProperty(pNode, pDef->sId, pDef->sDefaultValue);
+		if ( strcmp(pDef->sId, "layout.splitPane") == 0 ) {
+			const ui_design_node_t* pParent = uiDesignModelGetNodeConst(&pApp->pSession->tModel, pNode->iParentId);
+			if ( pParent != NULL && pParent->iType == UI_DESIGN_NODE_SPLIT_LAYOUT ) {
+				snprintf(sPaneIndex, sizeof(sPaneIndex), "%d", uiDesignSplitChildPane(pParent, pNode));
+				sValue = sPaneIndex;
+			}
+		}
 		if ( pDef->iType == XUI_TABLE_CELL_TYPE_CUSTOM ) {
 			(void)__uiDesignInspectorAddCollectionProperty(pApp, pNode, iCategory, pDef->sId, pDef->sName, pDef->sDescription, sValue, pDef->sDefaultValue);
 			continue;
@@ -3943,6 +4867,78 @@ static int __uiDesignInspectorIsGeometryId(const char* sId)
 		 strcmp(sId, "height") == 0);
 }
 
+static const char* const g_arrSplitFieldIds[] = {"pane.title", "pane.mode", "pane.weight", "pane.fixed", "pane.min", "pane.max"};
+static const char* const g_arrSplitFieldNames[] = {"Title", "Sizing Mode", "Weight", "Fixed Size", "Minimum", "Maximum"};
+static const xui_combobox_item_t g_arrSplitFieldModes[] = {
+	{"Grow", XUI_SPLIT_PANE_GROW, 1, 0, 0, NULL}, {"Fixed", XUI_SPLIT_PANE_FIXED, 1, 0, 0, NULL}
+};
+
+static int __uiDesignInspectorPaneProperties(ui_design_app_t* pApp, const ui_design_node_t* pNode)
+{
+	ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+	int iCount = uiDesignSplitReadPanes(pNode, arrPanes);
+	int iPane = uiDesignSplitFindPane(arrPanes, iCount, pApp->iSelectedPartId);
+	char sValue[64];
+	if ( iPane < 0 ) return XUI_ERROR_NOT_FOUND;
+	const ui_design_split_pane_t* pPane = &arrPanes[iPane];
+	int iCategory = xuiPropertyGridAddCategory(pApp->pPropertyGrid, "pane", "Split Pane", 1);
+	if ( iCategory < 0 ) return XUI_ERROR;
+	float arrValues[] = {pPane->fWeight, pPane->fFixedSize, pPane->fMinSize, pPane->fMaxSize};
+	for ( int i = 0; i < UI_DESIGN_COUNT_OF(g_arrSplitFieldIds); ++i ) {
+		const char* sText = sValue;
+		int iType = XUI_TABLE_CELL_TYPE_FLOAT;
+		int iProperty;
+		if ( i == 0 ) {
+			sText = pPane->sTitle;
+			iType = XUI_TABLE_CELL_TYPE_TEXT;
+		} else if ( i == 1 ) {
+			snprintf(sValue, sizeof(sValue), "%d", pPane->iMode);
+			iType = XUI_TABLE_CELL_TYPE_ENUM;
+		} else {
+			snprintf(sValue, sizeof(sValue), "%.9g", (double)arrValues[i - 2]);
+		}
+		iProperty = __uiDesignInspectorAddProperty(pApp->pPropertyGrid, iCategory, g_arrSplitFieldIds[i],
+			g_arrSplitFieldNames[i], i == 5 ? "Zero means no upper limit." : "", iType, sText, 0);
+		if ( iProperty < 0 ) return iProperty;
+		if ( i == 1 ) __uiDesignInspectorSetEnumConfig(pApp->pPropertyGrid, iProperty, g_arrSplitFieldModes, UI_DESIGN_COUNT_OF(g_arrSplitFieldModes), sValue);
+	}
+	return XUI_OK;
+}
+
+static const char* __uiDesignInspectorPartCollection(const ui_design_node_t* pNode)
+{
+	switch ( pNode->iType ) {
+	case UI_DESIGN_NODE_DOCK_PANEL: return "data.windows";
+	case UI_DESIGN_NODE_ACCORDION: return "data.sections";
+	case UI_DESIGN_NODE_TABS: return "data.items";
+	case UI_DESIGN_NODE_TABLEVIEW:
+	case UI_DESIGN_NODE_TABLEGRID: return "data.columns";
+	default: return NULL;
+	}
+}
+
+static int __uiDesignInspectorPartProperties(ui_design_app_t* pApp, const ui_design_node_t* pNode)
+{
+	const char* sProperty = __uiDesignInspectorPartCollection(pNode);
+	int iPart = pApp->iSelectedPartId - 1;
+	if ( sProperty == NULL || iPart < 0 || iPart >= __uiDesignInspectorPartCount(pNode) ) return XUI_ERROR_NOT_FOUND;
+	const ui_design_property_def_t* pDef = uiDesignRegistryFindProperty(uiDesignRegistryFind(pNode->iType), sProperty);
+	const char* sTitle = __uiDesignInspectorPartTitle(pNode, iPart);
+	int iCategory = xuiPropertyGridAddCategory(pApp->pPropertyGrid, "member", pDef != NULL ? pDef->sName : "Member", 1);
+	if ( iCategory < 0 ) return iCategory;
+	(void)__uiDesignInspectorAddProperty(pApp->pPropertyGrid, iCategory, "member.title", "Title", "", XUI_TABLE_CELL_TYPE_TEXT,
+		sTitle != NULL ? sTitle : "", 0);
+	xui_widget pTable = uiDesignRegistryTableView(pNode);
+	if ( pTable != NULL ) {
+		char sWidth[32];
+		snprintf(sWidth, sizeof(sWidth), "%.9g", (double)xuiTableViewGetColumnWidth(pTable, iPart));
+		(void)__uiDesignInspectorAddProperty(pApp->pPropertyGrid, iCategory, "member.width", "Width", "Column width.", XUI_TABLE_CELL_TYPE_FLOAT, sWidth, 0);
+	}
+	const char* sDefault = pDef != NULL ? pDef->sDefaultValue : "";
+	(void)__uiDesignInspectorAddCollectionProperty(pApp, pNode, iCategory, sProperty, "Manage Items", "", uiDesignNodeGetProperty(pNode, sProperty, sDefault), sDefault);
+	return XUI_OK;
+}
+
 static int __uiDesignInspectorRefreshProperties(ui_design_app_t* pApp)
 {
 	ui_design_node_t* pNode;
@@ -3969,6 +4965,14 @@ static int __uiDesignInspectorRefreshProperties(ui_design_app_t* pApp)
 		return iRet;
 	}
 	pNode = uiDesignModelGetSelected(&pApp->pSession->tModel);
+	if ( pNode != NULL && pApp->iSelectedPartNodeId == pNode->iId ) {
+		iRet = pNode->iType == UI_DESIGN_NODE_SPLIT_LAYOUT ? __uiDesignInspectorPaneProperties(pApp, pNode) : __uiDesignInspectorPartProperties(pApp, pNode);
+		if ( iRet != XUI_ERROR_NOT_FOUND ) {
+			pApp->bSyncingInspector = 0;
+			return iRet;
+		}
+		pApp->iSelectedPartNodeId = pApp->iSelectedPartId = 0;
+	}
 	if ( pNode == NULL ) {
 		iIdentity = xuiPropertyGridAddCategory(pApp->pPropertyGrid, "selection", "Selection", 1);
 		if ( iIdentity >= 0 ) {
@@ -4070,6 +5074,28 @@ static int __uiDesignInspectorValidate(xui_widget pWidget, int iProperty, const 
 	if ( sId == NULL ) return 1;
 	pApp = (ui_design_app_t*)pUser;
 	pNode = (pApp != NULL) ? uiDesignModelGetSelected(&pApp->pSession->tModel) : NULL;
+	if ( strcmp(sId, "member.title") == 0 ) return sValue != NULL && sValue[strspn(sValue, " \t")] != '\0' && strpbrk(sValue, "|\r\n") == NULL;
+	if ( strcmp(sId, "member.width") == 0 && pNode != NULL ) {
+		xui_widget pTable = uiDesignRegistryTableView(pNode);
+		const xui_table_view_column_t* pColumn = xuiTableViewGetColumn(pTable, pApp->iSelectedPartId - 1);
+		return pColumn != NULL && __uiDesignInspectorParseFloat(sValue, &fValue) && isfinite(fValue) &&
+			fValue >= pColumn->fMinWidth && (pColumn->fMaxWidth <= 0 || fValue <= pColumn->fMaxWidth);
+	}
+	if ( strncmp(sId, "pane.", 5) == 0 ) {
+		if ( sValue == NULL ) return 0;
+		if ( strcmp(sId, "pane.title") == 0 ) return sValue[strspn(sValue, " \t")] != '\0' && strpbrk(sValue, "|\r\n") == NULL;
+		if ( strcmp(sId, "pane.mode") == 0 ) return strcmp(sValue, "0") == 0 || strcmp(sValue, "1") == 0;
+		if ( !__uiDesignInspectorParseFloat(sValue, &fValue) || !isfinite(fValue) || fValue < 0.0f ) return 0;
+		if ( pNode != NULL && (strcmp(sId, "pane.min") == 0 || strcmp(sId, "pane.max") == 0) ) {
+			ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+			int iCount = uiDesignSplitReadPanes(pNode, arrPanes);
+			int iPane = uiDesignSplitFindPane(arrPanes, iCount, pApp->iSelectedPartId);
+			if ( iPane < 0 ) return 0;
+			if ( strcmp(sId, "pane.min") == 0 ) return arrPanes[iPane].fMaxSize == 0.0f || fValue <= arrPanes[iPane].fMaxSize;
+			return fValue == 0.0f || fValue >= arrPanes[iPane].fMinSize;
+		}
+		return strcmp(sId, "pane.weight") != 0 || fValue > 0.0f;
+	}
 	if ( __uiDesignInspectorIsGeometryId(sId) && !__uiDesignInspectorCanEditGeometry(pApp, pNode) ) return 0;
 	if ( strcmp(sId, "width") == 0 || strcmp(sId, "height") == 0 ) {
 		return __uiDesignInspectorParseFloat(sValue, &fValue) && fValue >= 8.0f;
@@ -4079,6 +5105,8 @@ static int __uiDesignInspectorValidate(xui_widget pWidget, int iProperty, const 
 	}
 	if ( iType == XUI_TABLE_CELL_TYPE_FLOAT ) {
 		if ( !__uiDesignInspectorParseFloat(sValue, &fValue) ) return 0;
+		if ( strcmp(sId, "metrics.lineNumberPadding") == 0 ) return fValue >= 0.0f && fValue <= 64.0f;
+		if ( strcmp(sId, "value.documentZoom") == 0 ) return fValue >= 0.1f && fValue <= 10.0f;
 		if ( strcmp(sId, "metrics.offsetX") == 0 ||
 		     strcmp(sId, "metrics.offsetY") == 0 ) return 1;
 		if ( strncmp(sId, "metrics.", 8) == 0 ||
@@ -4122,6 +5150,13 @@ static int __uiDesignInspectorValidate(xui_widget pWidget, int iProperty, const 
 	if ( iType == XUI_TABLE_CELL_TYPE_INT || iType == XUI_TABLE_CELL_TYPE_ENUM ) {
 		if ( (sValue == NULL) || (sValue[0] == '\0') ) return 0;
 		iValue = atoi(sValue);
+		if ( strcmp(sId, "layout.splitPane") == 0 && pNode != NULL ) {
+			const ui_design_node_t* pParent = uiDesignModelGetNodeConst(&pApp->pSession->tModel, pNode->iParentId);
+			if ( pParent != NULL && pParent->iType == UI_DESIGN_NODE_SPLIT_LAYOUT ) {
+				ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+				return iValue >= 0 && iValue < uiDesignSplitReadPanes(pParent, arrPanes);
+			}
+		}
 		if ( strcmp(sId, "layout.tableRows") == 0 ||
 		     strcmp(sId, "layout.tableColumns") == 0 ||
 		     strcmp(sId, "layout.gridColumns") == 0 ||
@@ -4166,6 +5201,41 @@ static void __uiDesignInspectorChange(xui_widget pWidget, int iProperty, const c
 	if ( (pApp == NULL) || (pWidget == NULL) || (sId == NULL) || pApp->bSyncingInspector ) return;
 	pNode = uiDesignModelGetSelected(&pApp->pSession->tModel);
 	if ( pNode == NULL ) return;
+	if ( pNode->iId == pApp->iSelectedPartNodeId && strncmp(sId, "member.", 7) == 0 ) {
+		const char* sProperty = __uiDesignInspectorPartCollection(pNode);
+		char sCollection[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+		int iField = strcmp(sId, "member.width") == 0;
+		if ( sProperty == NULL || uiDesignRegistryFormatMember(pNode, sProperty, pApp->iSelectedPartId - 1, iField, sValue,
+			sCollection, sizeof(sCollection)) != XUI_OK ) return;
+		pApp->bSyncingInspector = 1;
+		(void)uiDesignAppCommandSetNodeProperty(pApp, pNode->iId, sProperty, sCollection);
+		pApp->bSyncingInspector = 0;
+		(void)__uiDesignInspectorRefreshTree(pApp);
+		return;
+	}
+	if ( pNode->iId == pApp->iSelectedPartNodeId && strncmp(sId, "pane.", 5) == 0 ) {
+		ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+		int iCount = uiDesignSplitReadPanes(pNode, arrPanes);
+		int iPane = uiDesignSplitFindPane(arrPanes, iCount, pApp->iSelectedPartId);
+		int iRet;
+		if ( iPane < 0 || uiDesignAppBeginHistoryTransaction(pApp, UI_DESIGN_COMMAND_NONE, "Edit Split Pane") != XUI_OK ) return;
+		ui_design_split_pane_t* pPane = &arrPanes[iPane];
+		if ( strcmp(sId, "pane.title") == 0 ) snprintf(pPane->sTitle, sizeof(pPane->sTitle), "%s", sValue);
+		else if ( strcmp(sId, "pane.mode") == 0 ) pPane->iMode = atoi(sValue);
+		else if ( __uiDesignInspectorParseFloat(sValue, &fValue) ) {
+			if ( strcmp(sId, "pane.weight") == 0 ) pPane->fWeight = fValue;
+			else if ( strcmp(sId, "pane.fixed") == 0 ) pPane->fFixedSize = fValue;
+			else if ( strcmp(sId, "pane.min") == 0 ) pPane->fMinSize = fValue;
+			else if ( strcmp(sId, "pane.max") == 0 ) pPane->fMaxSize = fValue;
+		}
+		pApp->bSyncingInspector = 1;
+		iRet = uiDesignAppSetSplitPanes(pApp, pNode->iId, arrPanes, iCount);
+		if ( iRet == XUI_OK ) (void)uiDesignAppCommitHistoryTransaction(pApp);
+		else (void)uiDesignAppRollbackHistoryTransaction(pApp);
+		pApp->bSyncingInspector = 0;
+		(void)__uiDesignInspectorRefreshTree(pApp);
+		return;
+	}
 	if ( __uiDesignInspectorIsGeometryId(sId) && !__uiDesignInspectorCanEditGeometry(pApp, pNode) ) return;
 	tRect = pNode->tRect;
 	bTreeChanged = 0;
@@ -4221,7 +5291,21 @@ static void __uiDesignInspectorSelectTree(xui_widget pWidget, int iNodeId, void*
 	(void)pWidget;
 	pApp = (ui_design_app_t*)pUser;
 	if ( (pApp == NULL) || pApp->bSyncingTree ) return;
-	(void)uiDesignAppSelectNode(pApp, iNodeId);
+	const ui_design_tree_part_t* pPane = __uiDesignInspectorTreePart(pApp, iNodeId);
+	if ( pPane != NULL ) {
+		ui_design_node_t* pNode = uiDesignModelGetNode(&pApp->pSession->tModel, pPane->iOwnerId);
+		int iIndex = pPane->iPaneId - 1;
+		if ( pNode != NULL && pNode->pWidget != NULL ) {
+			if ( pNode->iType == UI_DESIGN_NODE_DOCK_PANEL ) {
+				xui_dock_window_info_t tInfo = {.iSize = sizeof(tInfo)};
+				if ( xuiDockPanelGetWindowInfo(pNode->pWidget, iIndex, &tInfo) == XUI_OK && tInfo.iPane >= 0 )
+					(void)xuiDockPanelSetPaneActiveWindow(pNode->pWidget, tInfo.iPane, iIndex);
+			} else if ( pNode->iType == UI_DESIGN_NODE_TABS ) (void)xuiTabsSetSelected(pNode->pWidget, iIndex);
+			else if ( pNode->iType == UI_DESIGN_NODE_ACCORDION ) (void)xuiAccordionSetExpanded(pNode->pWidget, iIndex, 1);
+		}
+		(void)uiDesignAppSelectPart(pApp, pPane->iOwnerId, pPane->iPaneId);
+	}
+	else (void)uiDesignAppSelectNode(pApp, iNodeId);
 }
 
 static int __uiDesignInspectorTreeTargetCanContain(ui_design_app_t* pApp, int iNodeId)
@@ -4358,23 +5442,13 @@ static int __uiDesignInspectorOpenTreeMenu(ui_design_app_t* pApp, xui_widget pOw
 	return xuiMenuOpenAt(pApp->pTreeContextMenu, pOwner, fWorldX, fWorldY);
 }
 
-static int __uiDesignInspectorTreeEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+static int __uiDesignInspectorTreeContext(xui_widget pWidget, int iNodeId, int iVisible, float fX, float fY, void* pUser)
 {
-	ui_design_app_t* pApp;
-	xui_rect_t tWorld;
-	int iVisible;
-	int iNodeId;
-
-	pApp = (ui_design_app_t*)pUser;
-	if ( (pWidget == NULL) || (pEvent == NULL) || (pApp == NULL) ) return XUI_OK;
-	if ( pEvent->iType != XUI_EVENT_POINTER_DOWN || pEvent->iPhase != XUI_EVENT_PHASE_TARGET || pEvent->iButton != XUI_POINTER_BUTTON_RIGHT ) return XUI_OK;
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	iVisible = xuiTreeViewGetItemAt(pWidget, pEvent->fX - tWorld.fX, pEvent->fY - tWorld.fY);
-	iNodeId = (iVisible >= 0) ? xuiTreeViewGetVisibleNodeId(pWidget, iVisible) : 0;
-	if ( iNodeId > 0 || iVisible >= 0 ) {
-		(void)uiDesignAppSelectNode(pApp, iNodeId);
+	ui_design_app_t* pApp = (ui_design_app_t*)pUser;
+	if ( pApp == NULL ) return XUI_OK;
+	if ( __uiDesignInspectorTreePart(pApp, iNodeId) == NULL ) {
+		(void)__uiDesignInspectorOpenTreeMenu(pApp, pWidget, fX, fY, (iVisible >= 0) ? iNodeId : 0);
 	}
-	(void)__uiDesignInspectorOpenTreeMenu(pApp, pWidget, pEvent->fX, pEvent->fY, iNodeId);
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
@@ -4394,7 +5468,7 @@ static int __uiDesignInspectorExerciseOneComplex(ui_design_app_t* pApp, ui_desig
 			uiDesignNodeTypeName(pNode->iType), pNode->iId, sPropertyId, iRet);
 		return iRet;
 	}
-	if ( pApp->bComplexEditorCollection &&
+	if ( pApp->bComplexEditorCollection && pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_NONE &&
 	     (xuiListViewGetItemCount(pApp->pComplexEditorMembers) != pApp->iComplexEditorRowCount ||
 	      xuiPropertyGridGetPropertyCount(pApp->pComplexEditorDetails) != pApp->iComplexEditorColumnCount) ) return XUI_ERROR;
 	if ( __uiDesignComplexIsTableRowEditor(pNode, sPropertyId) ) {
@@ -4450,6 +5524,19 @@ static int __uiDesignInspectorExerciseOneComplex(ui_design_app_t* pApp, ui_desig
 	return XUI_OK;
 }
 
+static int __uiDesignExerciseMemberDoubleClick(ui_design_app_t* pApp, int iX, int iY)
+{
+	xui_context pContext = pApp->pContext;
+	for ( int i = 0; i < 2; ++i ) {
+		if ( xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) != XUI_OK ||
+		     xuiDispatchPendingEvents(pContext) != XUI_OK ||
+		     xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, 0) != XUI_OK ||
+		     xuiDispatchPendingEvents(pContext) != XUI_OK ) return XUI_ERROR;
+		uiDesignCanvasFinishNativeEdit(pApp);
+	}
+	return XUI_OK;
+}
+
 int uiDesignInspectorExerciseCollectionEditors(ui_design_app_t* pApp)
 {
 	ui_design_node_t* pNode = NULL;
@@ -4458,10 +5545,16 @@ int uiDesignInspectorExerciseCollectionEditors(ui_design_app_t* pApp)
 	char sBefore[UI_DESIGN_PROPERTY_VALUE_CAPACITY], sSummary[96];
 	int i, iId, iUndo, iOldSelection = pApp->pSession->tModel.iSelectedId;
 	#define COLLECTION_CHECK(condition) do { if ( !(condition) ) { \
-		printf("xui_uidesign collection-test-failed line=%d\n", __LINE__); \
+		printf("xui_uidesign collection-test-failed line=%d: %s\n", __LINE__, #condition); \
 		uiDesignInspectorCloseComplexEditor(pApp); return XUI_ERROR; } } while (0)
 	for ( i = 0; i < pApp->pSession->tModel.iNodeCount; ++i ) {
 		if ( pApp->pSession->tModel.arrNodes[i].iType == UI_DESIGN_NODE_TABLEGRID ) { pNode = &pApp->pSession->tModel.arrNodes[i]; break; }
+	}
+	if ( pNode == NULL ) {
+		COLLECTION_CHECK(uiDesignInspectorShowCollectionDemo(pApp) == XUI_OK);
+		iId = pApp->iComplexEditorNodeId;
+		__uiDesignComplexEditorCancel(NULL, pApp);
+		pNode = uiDesignModelGetNode(&pApp->pSession->tModel, iId);
 	}
 	COLLECTION_CHECK(pNode != NULL);
 	iId = pNode->iId;
@@ -4472,23 +5565,34 @@ int uiDesignInspectorExerciseCollectionEditors(ui_design_app_t* pApp)
 	COLLECTION_CHECK(i >= 0 && strstr(xuiPropertyGridGetValue(pApp->pPropertyGrid, i), "fields") != NULL);
 	COLLECTION_CHECK(xuiPropertyGridBeginEdit(pApp->pPropertyGrid, i) > 0);
 	COLLECTION_CHECK(pApp->bComplexEditorCollection && pApp->pComplexPreviewNode != NULL);
-	COLLECTION_CHECK(xuiPropertyGridGetPropertyCount(pApp->pComplexEditorDetails) == 12);
+	COLLECTION_CHECK(xuiPropertyGridGetPropertyCount(pApp->pComplexEditorDetails) == 3);
 	__uiDesignComplexSummary(pNode, "data.columns", "Name,Width,Height", 1, sSummary, sizeof(sSummary));
 	COLLECTION_CHECK(strcmp(sSummary, "3 \u4e2a\u5b57\u6bb5") == 0);
 	__uiDesignComplexEditorOk(NULL, pApp);
 	COLLECTION_CHECK(pApp->iComplexEditorNodeId == 0 && pApp->pSession->iUndoCount == iUndo);
 	COLLECTION_CHECK(strcmp(sBefore, uiDesignNodeGetProperty(pNode, "data.columns", "")) == 0);
 
-	COLLECTION_CHECK(__uiDesignComplexEditorOpen(pApp, "data.columns") == XUI_OK);
-	i = xuiPropertyGridFindProperty(pApp->pComplexEditorDetails, "c1");
-	COLLECTION_CHECK(xuiPropertyGridBeginEdit(pApp->pComplexEditorDetails, i) > 0);
-	pFocus = xuiGetFocusWidget(pApp->pContext);
-	COLLECTION_CHECK(xuiInputSetText(pFocus, "Live field") == XUI_OK);
-	COLLECTION_CHECK(xuiPropertyGridEndEdit(pApp->pComplexEditorDetails, 1) > 0);
-	COLLECTION_CHECK(strstr(uiDesignNodeGetProperty(pNode, "data.columns", ""), "Live field") != NULL);
+	COLLECTION_CHECK(xuiLayout(pApp->pContext) == XUI_OK);
+	xui_widget pCanvasTable = uiDesignRegistryTableView(pNode);
+	xui_rect_t tCanvasTable = xuiWidgetGetWorldRect(pCanvasTable);
+	xui_rect_t tViewport = xuiTableViewGetViewportRect(pCanvasTable);
+	COLLECTION_CHECK(__uiDesignExerciseMemberDoubleClick(pApp, (int)(tCanvasTable.fX + tViewport.fX + 16),
+		(int)(tCanvasTable.fY + tViewport.fY - 9)) == XUI_OK);
+	COLLECTION_CHECK(pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_COLUMNS && pApp->iComplexEditorSelected == 0);
+	pFocus = pApp->pMemberText;
+	COLLECTION_CHECK(xuiSetFocusWidget(pApp->pContext, pFocus) == XUI_OK);
+	COLLECTION_CHECK(xuiTextEditSetSelection(pFocus, 0, (int)strlen(xuiTextEditGetText(pFocus))) == XUI_OK);
+	COLLECTION_CHECK(xuiInputText(pApp->pContext, '|') == XUI_OK);
+	COLLECTION_CHECK(xuiDispatchPendingEvents(pApp->pContext) == XUI_OK);
+	COLLECTION_CHECK(xuiInputKeyDown(pApp->pContext, XUI_KEY_ENTER, 0) == XUI_OK);
+	COLLECTION_CHECK(xuiInputKeyUp(pApp->pContext, XUI_KEY_ENTER, 0) == XUI_OK);
+	COLLECTION_CHECK(xuiInputText(pApp->pContext, 'X') == XUI_OK && xuiDispatchPendingEvents(pApp->pContext) == XUI_OK);
 	pColumn = xuiTableViewGetColumn(xuiTableGridGetTableView(pApp->pComplexPreviewNode->pWidget), 0);
-	COLLECTION_CHECK(pColumn != NULL && strcmp(pColumn->sTitle, "Live field") == 0);
-	COLLECTION_CHECK(!__uiDesignComplexDetailsValidate(NULL, i, "c1", "Bad|field", XUI_TABLE_CELL_TYPE_TEXT, pApp));
+	COLLECTION_CHECK(pColumn != NULL && strcmp(pColumn->sTitle, "|\nX") == 0);
+	__uiDesignMemberAdvancedClick(pApp->pMemberAdvanced, pApp);
+	COLLECTION_CHECK(xuiPropertyGridFindProperty(pApp->pComplexEditorDetails, "c13") < 0);
+	__uiDesignComplexMemberSelect(pApp->pComplexEditorMembers, 1, pApp);
+	COLLECTION_CHECK(xuiPropertyGridFindProperty(pApp->pComplexEditorDetails, "c13") >= 0);
 	__uiDesignComplexEditorCancel(NULL, pApp);
 	pNode = uiDesignModelGetNode(&pApp->pSession->tModel, iId);
 	COLLECTION_CHECK(pNode != NULL && strcmp(sBefore, uiDesignNodeGetProperty(pNode, "data.columns", "")) == 0);
@@ -4515,8 +5619,28 @@ int uiDesignInspectorExerciseCollectionEditors(ui_design_app_t* pApp)
 	COLLECTION_CHECK(strcmp(sBefore, uiDesignNodeGetProperty(pNode, "data.columns", "")) == 0);
 
 	COLLECTION_CHECK(__uiDesignComplexEditorOpen(pApp, "data.columns") == XUI_OK);
-	__uiDesignComplexGridSet(NULL, 0, 0, "Committed field", XUI_TABLE_CELL_TYPE_TEXT, pApp);
+	COLLECTION_CHECK(xuiTextEditSetText(pApp->pMemberText, "Committed field") == XUI_OK);
+	__uiDesignMemberTextChange(pApp->pMemberText, "Committed field", pApp);
 	__uiDesignComplexGridSet(NULL, 0, 1, "177", XUI_TABLE_CELL_TYPE_FLOAT, pApp);
+	__uiDesignTableEditorSelect(pApp->arrTableEditorSections[1], pApp);
+	COLLECTION_CHECK(pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_ROWS && pApp->arrComplexEditorColumnType[1] == XUI_TABLE_CELL_TYPE_FLOAT);
+	__uiDesignComplexGridSet(NULL, 0, 0, "Sample|line\n2", XUI_TABLE_CELL_TYPE_TEXT, pApp);
+	__uiDesignTableEditorSelect(pApp->arrTableEditorSections[2], pApp);
+	COLLECTION_CHECK(pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_MERGES);
+	COLLECTION_CHECK(xuiLayout(pApp->pContext) == XUI_OK);
+	xui_widget pTable = uiDesignRegistryTableView(pApp->pComplexPreviewNode);
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pTable), tFirst, tLast;
+	COLLECTION_CHECK(xuiTableViewGetCellRect(pTable, 0, 0, &tFirst) == XUI_OK);
+	COLLECTION_CHECK(xuiTableViewGetCellRect(pTable, 0, 1, &tLast) == XUI_OK);
+	int iX1 = (int)(tWorld.fX + tFirst.fX + tFirst.fW * 0.5f);
+	int iX2 = (int)(tWorld.fX + tLast.fX + tLast.fW * 0.5f);
+	int iY = (int)(tWorld.fY + tFirst.fY + tFirst.fH * 0.5f);
+	COLLECTION_CHECK(xuiInputPointerDown(pApp->pContext, iX1, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	COLLECTION_CHECK(xuiDispatchPendingEvents(pApp->pContext) == XUI_OK && xuiGetPointerCapture(pApp->pContext) == pApp->pComplexEditorPreview);
+	COLLECTION_CHECK(xuiInputPointerMove(pApp->pContext, iX2, iY, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	COLLECTION_CHECK(xuiInputPointerUp(pApp->pContext, iX2, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+	COLLECTION_CHECK(xuiDispatchPendingEvents(pApp->pContext) == XUI_OK);
+	COLLECTION_CHECK(strcmp(uiDesignNodeGetProperty(pNode, "data.merges", ""), "0|0|1|2|true") == 0);
 	__uiDesignComplexEditorOk(NULL, pApp);
 	COLLECTION_CHECK(pApp->iComplexEditorNodeId == 0);
 	COLLECTION_CHECK(pApp->pSession->iUndoCount == iUndo + 1 || pApp->pSession->iUndoCount == UI_DESIGN_HISTORY_LIMIT);
@@ -4525,16 +5649,132 @@ int uiDesignInspectorExerciseCollectionEditors(ui_design_app_t* pApp)
 	COLLECTION_CHECK(strcmp(sBefore, uiDesignNodeGetProperty(pNode, "data.columns", "")) == 0);
 	COLLECTION_CHECK(__uiDesignComplexDefaultTableCellType("Text", 1, 1) == XUI_TABLE_CELL_TYPE_TEXT);
 	COLLECTION_CHECK(__uiDesignComplexDefaultTableCellType("Type", 2, 1) == XUI_TABLE_CELL_TYPE_TEXT);
+	printf("xui_uidesign TableGrid editor passed: columns, advanced fields, typed rows, drag merge, text round-trip, cancel and undo\n");
+
+	int iList;
+	COLLECTION_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_LISTVIEW, 60, 520, &iList) == XUI_OK);
+	COLLECTION_CHECK(uiDesignAppSetNodeRect(pApp, iList, (xui_rect_t){60, 520, 260, 140}) == XUI_OK);
+	COLLECTION_CHECK(uiDesignAppSetNodeProperty(pApp, iList, "data.items", "Alpha\nBeta\nGamma") == XUI_OK);
+	COLLECTION_CHECK(uiDesignAppSetNodeProperty(pApp, iList, "data.selected", "1") == XUI_OK);
+	COLLECTION_CHECK(xuiLayout(pApp->pContext) == XUI_OK);
+	pNode = uiDesignModelGetNode(&pApp->pSession->tModel, iList);
+	tWorld = xuiWidgetGetWorldRect(pNode->pWidget);
+	tFirst = xuiListViewGetItemRect(pNode->pWidget, 1);
+	iX1 = (int)(tWorld.fX + tFirst.fX + 20);
+	iY = (int)(tWorld.fY + tFirst.fY + tFirst.fH * 0.5f);
+	COLLECTION_CHECK(__uiDesignExerciseMemberDoubleClick(pApp, iX1, iY) == XUI_OK);
+	COLLECTION_CHECK(pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_LIST && pApp->iComplexEditorSelected == 1);
+	COLLECTION_CHECK(xuiCheckBoxGetChecked(pApp->arrMemberChecks[1]));
+	COLLECTION_CHECK(xuiTextEditSetText(pApp->pMemberText, "Beta|first\nsecond") == XUI_OK);
+	__uiDesignMemberTextChange(pApp->pMemberText, xuiTextEditGetText(pApp->pMemberText), pApp);
+	__uiDesignComplexEditorMoveUp(NULL, pApp);
+	COLLECTION_CHECK(strcmp(xuiListViewGetItemText(pNode->pWidget, 0), "Beta|first\nsecond") == 0 && xuiListViewIsItemSelected(pNode->pWidget, 0));
+	__uiDesignMemberCheckChange(pApp->arrMemberChecks[0], 0, pApp);
+	COLLECTION_CHECK(!xuiListViewIsItemEnabled(pNode->pWidget, 0) && !xuiListViewIsItemSelected(pNode->pWidget, 0));
+	__uiDesignComplexEditorOk(NULL, pApp);
+	COLLECTION_CHECK(pApp->iComplexEditorNodeId == 0);
+	char* sSnapshot = NULL;
+	ui_design_model_t* pSaved = NULL;
+	COLLECTION_CHECK(uiDesignDocumentSaveModel(&pApp->pSession->tModel, &sSnapshot) == XUI_OK);
+	int iLoadResult = uiDesignDocumentLoadModel(sSnapshot, &pSaved);
+	free(sSnapshot);
+	COLLECTION_CHECK(iLoadResult == XUI_OK);
+	int bSaved = strcmp(uiDesignNodeGetProperty(uiDesignModelGetNode(pSaved, iList), "data.items", ""),
+		uiDesignNodeGetProperty(pNode, "data.items", "")) == 0;
+	uiDesignModelDestroy(pSaved);
+	free(pSaved);
+	COLLECTION_CHECK(bSaved);
+	printf("xui_uidesign ListView editor passed: canvas double-click, multiline text, reorder, selection and document round-trip\n");
+
+	int iDock, iChild;
+	COLLECTION_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_DOCK_PANEL, 410, 340, &iDock) == XUI_OK);
+	COLLECTION_CHECK(uiDesignAppSetNodeRect(pApp, iDock, (xui_rect_t){410, 340, 490, 270}) == XUI_OK);
+	COLLECTION_CHECK(uiDesignAppSetNodeProperty(pApp, iDock, "data.windows", "Source:fill\nTarget|left|0.3\nFloater|right|0.3") == XUI_OK);
+	pNode = uiDesignModelGetNode(&pApp->pSession->tModel, iDock);
+	xui_widget pDock = pNode->pWidget;
+	COLLECTION_CHECK(xuiDockPanelFloatWindow(pDock, 2, (xui_rect_t){95, 45, 245, 152}) == XUI_OK);
+	COLLECTION_CHECK(uiDesignRegistrySaveDockLayout(pNode) == XUI_OK && xuiLayout(pApp->pContext) == XUI_OK);
+	COLLECTION_CHECK(uiDesignCanvasGetSlotRect(pApp, pNode, 0, &tFirst) == XUI_OK);
+	COLLECTION_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_LABEL, tFirst.fX + 14, tFirst.fY + 10, &iChild) == XUI_OK);
+	COLLECTION_CHECK(uiDesignModelGetNode(&pApp->pSession->tModel, iChild)->iParentId == iDock);
+	COLLECTION_CHECK(xuiLayout(pApp->pContext) == XUI_OK);
+	xui_dock_window_info_t tSource = {.iSize = sizeof(tSource)};
+	xui_dock_pane_info_t tSourcePane = {.iSize = sizeof(tSourcePane)};
+	COLLECTION_CHECK(xuiDockPanelGetWindowInfo(pDock, 0, &tSource) == XUI_OK);
+	COLLECTION_CHECK(xuiDockPanelGetPaneInfo(pDock, tSource.iPane, &tSourcePane) == XUI_OK);
+	tWorld = xuiWidgetGetWorldRect(pDock);
+	COLLECTION_CHECK(__uiDesignExerciseMemberDoubleClick(pApp, (int)(tWorld.fX + tSourcePane.tCaptionRect.fX + 14),
+		(int)(tWorld.fY + tSourcePane.tCaptionRect.fY + tSourcePane.tCaptionRect.fH * 0.5f)) == XUI_OK);
+	COLLECTION_CHECK(pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_DOCK && pApp->iComplexEditorSelected == 0);
+	COLLECTION_CHECK(strstr(pApp->arrComplexEditorMembers[2], "Floating") != NULL);
+	COLLECTION_CHECK(xuiTextEditSetText(pApp->pMemberText, "Source|\nUpdated") == XUI_OK);
+	__uiDesignMemberTextChange(pApp->pMemberText, xuiTextEditGetText(pApp->pMemberText), pApp);
+	COLLECTION_CHECK(strcmp(xuiDockPanelGetWindowTitle(pDock, 0), "Source|\nUpdated") == 0);
+	__uiDesignComplexEditorDeleteRow(NULL, pApp);
+	COLLECTION_CHECK(pApp->bDockChoosingDestination && pApp->iComplexEditorRowCount == 3);
+	COLLECTION_CHECK(xuiComboBoxSetSelected(pApp->pDockMoveDestination, 0) == XUI_OK);
+	__uiDesignDockMoveSelect(pApp->pDockMoveDestination, 0, 0, pApp);
+	COLLECTION_CHECK(xuiLayout(pApp->pContext) == XUI_OK);
+	xui_rect_t tRemove = xuiWidgetGetWorldRect(pApp->pComplexEditorDelete);
+	int iRemoveX = (int)(tRemove.fX + tRemove.fW / 2);
+	int iRemoveY = (int)(tRemove.fY + tRemove.fH / 2);
+	COLLECTION_CHECK(xuiInputPointerDown(pApp->pContext, iRemoveX, iRemoveY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+	COLLECTION_CHECK(xuiDispatchPendingEvents(pApp->pContext) == XUI_OK);
+	COLLECTION_CHECK(xuiInputPointerUp(pApp->pContext, iRemoveX, iRemoveY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+	COLLECTION_CHECK(xuiDispatchPendingEvents(pApp->pContext) == XUI_OK);
+	COLLECTION_CHECK(pApp->iComplexEditorRowCount == 2 && xuiDockPanelGetWindowCount(pDock) == 2);
+	xui_dock_window_info_t tFloating = {.iSize = sizeof(tFloating)};
+	COLLECTION_CHECK(xuiDockPanelGetWindowInfo(pDock, 1, &tFloating) == XUI_OK && tFloating.iState == XUI_DOCK_PANEL_WINDOW_FLOATING);
+	ui_design_node_t* pChild = uiDesignModelGetNode(&pApp->pSession->tModel, iChild);
+	COLLECTION_CHECK(pChild->iParentId == iDock && xuiWidgetGetParent(pChild->pWidget) == xuiDockPanelGetWindowClient(pDock, 0));
+	__uiDesignComplexEditorOk(NULL, pApp);
+	COLLECTION_CHECK(pApp->iComplexEditorNodeId == 0);
+	printf("xui_uidesign DockPanel editor passed: window library, multiline title, child migration and floating layout preservation\n");
 	(void)uiDesignAppSelectNode(pApp, iOldSelection);
-	printf("xui_uidesign collection-test passed: summary, member-properties, live-preview, add/delete/reorder/clear, cancel, no-op, undo, validation\n");
 	#undef COLLECTION_CHECK
+	return XUI_OK;
+}
+
+static int __uiDesignExerciseCatalogPreview(ui_design_app_t* pApp, int iId)
+{
+	ui_design_node_t* pNode = uiDesignModelGetNode(&pApp->pSession->tModel, iId);
+	float fWidth, fHeight;
+	if ( pNode == NULL || pNode->pWidget == NULL ) return XUI_ERROR;
+	switch ( pNode->iType ) {
+	case UI_DESIGN_NODE_MENU: {
+		xui_widget pMenu = xuiWidgetGetFirstChild(pNode->pWidget);
+		const xui_menu_item_t* pMore = xuiMenuGetItem(pMenu, 5);
+		if ( pMore == NULL || pMore->pSubmenu == NULL || xuiMenuGetPopupWidget(pMenu) != NULL ||
+		     xuiMenuGetItemCount(pMore->pSubmenu) != 2 || xuiMenuGetPopupWidget(pMore->pSubmenu) == NULL )
+			return XUI_ERROR;
+		break;
+	}
+	case UI_DESIGN_NODE_COLOR_PICKER:
+		if ( xuiColorPickerGetPopupSize(pNode->pWidget, &fWidth, &fHeight) != XUI_OK ||
+		     fWidth != 408.0f || fHeight != 260.0f ||
+		     uiDesignNodeGetPropertyFloat(pNode, "metrics.popupWidth", 260.0f) != 260.0f )
+			return XUI_ERROR;
+		break;
+	case UI_DESIGN_NODE_DATE_PICKER:
+		if ( xuiDatePickerGetPopupSize(pNode->pWidget, &fWidth, &fHeight) != XUI_OK ||
+		     fWidth != 324.0f || fHeight != 300.0f ||
+		     uiDesignNodeGetPropertyFloat(pNode, "metrics.popupWidth", 280.0f) != 280.0f )
+			return XUI_ERROR;
+		if ( uiDesignAppSetNodeProperty(pApp, iId, "behavior.mode", "5") != XUI_OK ||
+		     xuiDatePickerGetMode(pNode->pWidget) != XUI_DATE_PICKER_MODE_DATETIME_RANGE ||
+		     xuiDatePickerGetPopupSize(pNode->pWidget, &fWidth, &fHeight) != XUI_OK ||
+		     fWidth != 380.0f || fHeight != 386.0f )
+			return XUI_ERROR;
+		break;
+	default:
+		break;
+	}
 	return XUI_OK;
 }
 
 int uiDesignInspectorExerciseCollectionCatalog(ui_design_app_t* pApp)
 {
 	int i, j, iId, iRet, iCount = 0;
-	ui_design_node_t* pNode;
 	const ui_design_control_desc_t* pDesc;
 	iRet = uiDesignInspectorShowCollectionDemo(pApp);
 	if ( iRet != XUI_OK ) return iRet;
@@ -4543,16 +5783,25 @@ int uiDesignInspectorExerciseCollectionCatalog(ui_design_app_t* pApp)
 	if ( iRet != XUI_OK ) return iRet;
 	for ( i = 0; i < uiDesignRegistryGetCount(); ++i ) {
 		pDesc = uiDesignRegistryGetAt(i);
-		(void)uiDesignModelClearSelection(&pApp->pSession->tModel);
-		iRet = uiDesignAppAddNodeAt(pApp, pDesc->iType, 2400 + i * 4, 1500, &iId);
-		if ( iRet != XUI_OK ) return iRet;
-		pNode = uiDesignModelGetNode(&pApp->pSession->tModel, iId);
+		iId = 0;
 		for ( j = 0; j < pDesc->iPropertyCount; ++j ) {
 			const ui_design_property_def_t* pDef = &pDesc->pProperties[j];
 			if ( pDef->iEditorKind != UI_DESIGN_PROPERTY_COMPLEX ) continue;
+			if ( iId == 0 ) {
+				iRet = uiDesignAppAddNodeAt(pApp, pDesc->iType, 32, 45, &iId);
+				if ( iRet != XUI_OK ) {
+					printf("xui_uidesign collection-catalog-create-failed type=%s ret=%d\n", pDesc->sTypeName, iRet);
+					return iRet;
+				}
+				iRet = __uiDesignExerciseCatalogPreview(pApp, iId);
+				if ( iRet != XUI_OK ) {
+					printf("xui_uidesign collection-catalog-preview-failed type=%s ret=%d\n", pDesc->sTypeName, iRet);
+					return iRet;
+				}
+			}
 			iRet = __uiDesignComplexEditorOpen(pApp, pDef->sId);
 			if ( iRet != XUI_OK || !pApp->bComplexEditorStructured ||
-			     (pApp->bComplexEditorCollection && pApp->iComplexEditorRowCount > 0 &&
+			     (pApp->bComplexEditorCollection && pApp->iMemberEditor == UI_DESIGN_MEMBER_EDITOR_NONE && pApp->iComplexEditorRowCount > 0 &&
 			      xuiPropertyGridGetPropertyCount(pApp->pComplexEditorDetails) != pApp->iComplexEditorColumnCount) ) {
 				printf("xui_uidesign collection-catalog-failed type=%s property=%s ret=%d\n", pDesc->sTypeName, pDef->sId, iRet);
 				uiDesignInspectorCloseComplexEditor(pApp);
@@ -4562,7 +5811,10 @@ int uiDesignInspectorExerciseCollectionCatalog(ui_design_app_t* pApp)
 			__uiDesignComplexEditorCancel(NULL, pApp);
 			++iCount;
 		}
-		(void)pNode;
+		if ( iId != 0 ) {
+			iRet = uiDesignAppDeleteNode(pApp, iId);
+			if ( iRet != XUI_OK ) return iRet;
+		}
 	}
 	printf("xui_uidesign collection-catalog passed editors=%d\n", iCount);
 	return XUI_OK;
@@ -5524,7 +6776,7 @@ int uiDesignInspectorCreate(ui_design_app_t* pApp)
 	iRet = xuiTreeViewCreate(pApp->pContext, &pApp->pTree, &tTreeDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiTreeViewSetSelect(pApp->pTree, __uiDesignInspectorSelectTree, pApp);
-	(void)xuiWidgetSetEventHandler(pApp->pTree, XUI_EVENT_POINTER_DOWN, __uiDesignInspectorTreeEvent, pApp);
+	(void)xuiTreeViewSetContextMenu(pApp->pTree, __uiDesignInspectorTreeContext, pApp);
 	memset(&tMenuDesc, 0, sizeof(tMenuDesc));
 	tMenuDesc.iSize = sizeof(tMenuDesc);
 	tMenuDesc.pOwner = pApp->pTree;

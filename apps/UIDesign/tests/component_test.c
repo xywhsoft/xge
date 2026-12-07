@@ -379,7 +379,7 @@ static int view_tests(void) {
     grid = uidEditorPropertyGrid(ea);
     row = xuiPropertyGridFindProperty(grid, "name");
     T(row >= 0);
-    T(xuiPropertyGridBeginEdit(grid, row));
+    T(xuiPropertyGridBeginEditChecked(grid, row) == 1);
     focus = xuiGetFocusWidget(x);
     T(focus);
     T(!xuiInputSetText(focus, "btnEdited"));
@@ -389,7 +389,7 @@ static int view_tests(void) {
     T(!xuiLayout(x));
     row = xuiPropertyGridFindProperty(grid, "width");
     T(row >= 0);
-    T(xuiPropertyGridBeginEdit(grid, row));
+    T(xuiPropertyGridBeginEditChecked(grid, row) == 1);
     focus = xuiGetFocusWidget(x);
     T(!xuiInputSetText(focus, "-100"));
     T(uidEditorFlushPendingEdits(ea) != UID_OK);

@@ -30,7 +30,7 @@ if not exist "%XGE_LIB%" set NEED_XGE_BUILD=1
 if not exist "%XGE_DLL%" set NEED_XGE_BUILD=1
 if "%NEED_XGE_BUILD%"=="0" (
 	for /f %%I in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "$dll=(Get-Item -LiteralPath '%XGE_DLL%').LastWriteTimeUtc; $inputs=@('%ROOT%\tools\build\build.py','%ROOT%\single\xge.c','%ROOT%\platform\windows\xge.rc','%ROOT%\include\xui.h','%ROOT%\config\modules.json') + (Get-ChildItem -LiteralPath '%ROOT%\src' -Include '*.c','*.h' -File -Recurse | ForEach-Object FullName); if ($inputs | Where-Object { (Test-Path -LiteralPath $_) -and ((Get-Item -LiteralPath $_).LastWriteTimeUtc -gt $dll) }) { '1' } else { '0' }"') do set NEED_XGE_BUILD=%%I
-	for /f %%I in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "$dll=(Get-Item -LiteralPath '%XGE_DLL%').LastWriteTimeUtc; if (@('%ROOT%\include\xge.h','%ROOT%\extlibs\xrt\xrt.h','%ROOT%\extlibs\xrt\xrt_config.h') | Where-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc -gt $dll }) { '1' } else { '0' }"') do if "%%I"=="1" set NEED_XGE_BUILD=1
+	for /f %%I in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "$dll=(Get-Item -LiteralPath '%XGE_DLL%').LastWriteTimeUtc; if (@('%ROOT%\include\xge.h','%ROOT%\include\xui_document.h','%ROOT%\include\xui_document_ui.h','%ROOT%\extlibs\xrt\xrt.h','%ROOT%\extlibs\xrt\xrt_config.h') | Where-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc -gt $dll }) { '1' } else { '0' }"') do if "%%I"=="1" set NEED_XGE_BUILD=1
 )
 
 if "%NEED_XGE_BUILD%"=="1" (

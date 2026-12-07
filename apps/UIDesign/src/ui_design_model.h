@@ -87,7 +87,9 @@ typedef enum ui_design_node_type_t {
 	UI_DESIGN_NODE_CODE_EDIT,
 	UI_DESIGN_NODE_FLOW_GRAPH,
 	UI_DESIGN_NODE_WORKFLOW,
-	UI_DESIGN_NODE_LAST = UI_DESIGN_NODE_WORKFLOW
+	UI_DESIGN_NODE_DOCUMENT_VIEW,
+	UI_DESIGN_NODE_DOCUMENT_EDITOR,
+	UI_DESIGN_NODE_LAST = UI_DESIGN_NODE_DOCUMENT_EDITOR
 } ui_design_node_type_t;
 
 typedef struct ui_design_property_value_t {
@@ -103,6 +105,7 @@ typedef struct ui_design_property_value_t {
  * in all 512 document slots.
  */
 typedef struct ui_design_node_runtime_t {
+	char sAppliedMarkdown[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
 	xui_font pRuntimeFont;
 	char sRuntimeFontSource[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
 	float fRuntimeFontSize;
@@ -111,7 +114,7 @@ typedef struct ui_design_node_runtime_t {
 	char sRuntimeSurfaceSource[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
 	xui_surface arrRuntimeSurface[UI_DESIGN_RUNTIME_SURFACE_COUNT];
 	char arrRuntimeSurfaceSource[UI_DESIGN_RUNTIME_SURFACE_COUNT][UI_DESIGN_PROPERTY_VALUE_CAPACITY];
-	xui_widget arrRuntimeMenuPopup[UI_DESIGN_RUNTIME_MENUBAR_MENUS];
+	xui_widget arrRuntimeMenus[UI_DESIGN_RUNTIME_MENUBAR_MENUS];
 	char arrRuntimeText[UI_DESIGN_RUNTIME_TEXT_COUNT][UI_DESIGN_RUNTIME_TEXT_CAPACITY];
 	int iRuntimeTextCount;
 	int iRuntimeTableRowCount;
@@ -154,7 +157,7 @@ typedef struct ui_design_node_t {
 #define sRuntimeSurfaceSource pRuntime->sRuntimeSurfaceSource
 #define arrRuntimeSurface pRuntime->arrRuntimeSurface
 #define arrRuntimeSurfaceSource pRuntime->arrRuntimeSurfaceSource
-#define arrRuntimeMenuPopup pRuntime->arrRuntimeMenuPopup
+#define arrRuntimeMenus pRuntime->arrRuntimeMenus
 #define arrRuntimeText pRuntime->arrRuntimeText
 #define iRuntimeTextCount pRuntime->iRuntimeTextCount
 #define iRuntimeTableRowCount pRuntime->iRuntimeTableRowCount
@@ -175,6 +178,16 @@ typedef struct ui_design_flat_node_t {
 	int iId;
 	int iDepth;
 } ui_design_flat_node_t;
+
+typedef struct ui_design_split_pane_t {
+	int iId;
+	char sTitle[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+	int iMode;
+	float fWeight;
+	float fFixedSize;
+	float fMinSize;
+	float fMaxSize;
+} ui_design_split_pane_t;
 
 typedef struct ui_design_model_t {
 	ui_design_node_t arrNodes[UI_DESIGN_MAX_NODES];
@@ -224,6 +237,12 @@ int uiDesignModelGetChildHostRect(const ui_design_model_t* pModel, int iId, xui_
 int uiDesignModelHitTest(const ui_design_model_t* pModel, float fX, float fY);
 int uiDesignModelFindDropParent(const ui_design_model_t* pModel, float fX, float fY);
 int uiDesignModelFlatten(const ui_design_model_t* pModel, ui_design_flat_node_t* pItems, int iCapacity);
+int uiDesignSplitReadPanes(const ui_design_node_t* pNode, ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES]);
+int uiDesignSplitFindPane(const ui_design_split_pane_t* pPanes, int iCount, int iPaneId);
+int uiDesignSplitChildPane(const ui_design_node_t* pSplit, const ui_design_node_t* pChild);
+int uiDesignSplitBindChild(ui_design_node_t* pChild, int iPane, int iPaneId);
+int uiDesignSplitFormatPanes(const ui_design_split_pane_t* pPanes, int iCount, char* sRows, size_t iCapacity);
+int uiDesignSplitWritePanes(ui_design_node_t* pNode, const ui_design_split_pane_t* pPanes, int iCount);
 
 #ifdef __cplusplus
 }

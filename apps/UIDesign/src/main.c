@@ -6,6 +6,7 @@
 #include "ui_design_registry.h"
 #include "ui_design_toolbox.h"
 #include "ui_design_workbench.h"
+#include "xui_document_ui.h"
 #include "src/xui/core/xui_xrt_port.h"
 
 #if defined(_WIN32) && !defined(WIN32_LEAN_AND_MEAN)
@@ -13,6 +14,7 @@
 #endif
 
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #if defined(_WIN32)
@@ -40,17 +42,19 @@ static void __uiDesignUsage(void)
 	printf("       --font FILE --font-size 14..24 (default: Chinese-capable font, 18px)\n");
 	printf("       --workspace FILE --screenshot FILE --workbench-exercise\n");
 	printf("       --collection-demo opens the field collection editor\n");
+	printf("       --member-editor-exercise exercises the TableGrid, DockPanel and ListView editors\n");
+	printf("       --preview-size WIDTHxHEIGHT sets the preview viewport\n");
 	printf("       no duration option means run until the window is closed.\n");
 }
 
 static int __uiDesignAppDefaultSurfaceWidth(const ui_design_app_t* pApp)
 {
-	return (pApp != NULL && pApp->bPreviewRunner) ? UI_DESIGN_PREVIEW_W : UI_DESIGN_TARGET_W;
+	return (pApp != NULL && pApp->bPreviewRunner) ? (pApp->iPreviewWidth > 0 ? pApp->iPreviewWidth : UI_DESIGN_PREVIEW_W) : UI_DESIGN_TARGET_W;
 }
 
 static int __uiDesignAppDefaultSurfaceHeight(const ui_design_app_t* pApp)
 {
-	return (pApp != NULL && pApp->bPreviewRunner) ? UI_DESIGN_PREVIEW_H : UI_DESIGN_TARGET_H;
+	return (pApp != NULL && pApp->bPreviewRunner) ? (pApp->iPreviewHeight > 0 ? pApp->iPreviewHeight : UI_DESIGN_PREVIEW_H) : UI_DESIGN_TARGET_H;
 }
 
 static int __uiDesignAppSurfaceWidth(const ui_design_app_t* pApp)
@@ -93,6 +97,19 @@ static int __uiDesignAppApplyViewportLayout(ui_design_app_t* pApp, int iWidth, i
 	}
 	if ( pApp->bPreviewRunner ) {
 		pApp->pArtboard = pApp->pRoot;
+		if ( pApp->pSession != NULL ) {
+			ui_design_model_t* pModel = &pApp->pSession->tModel;
+			for ( int i = 0; i < pModel->iNodeCount; ++i ) {
+				ui_design_node_t* pNode = &pModel->arrNodes[i];
+				if ( pNode->iParentId != 0 || pNode->pWidget == NULL ) continue;
+				xui_rect_t tRect = pNode->tRect;
+				int bFillWidth = uiDesignNodeGetPropertyInt(pNode, "layout.widthMode", XUI_SIZE_FIXED) == XUI_SIZE_FILL;
+				int bFillHeight = uiDesignNodeGetPropertyInt(pNode, "layout.heightMode", XUI_SIZE_FIXED) == XUI_SIZE_FILL;
+				if ( bFillWidth ) tRect.fW = fmaxf(0, iWidth - tRect.fX);
+				if ( bFillHeight ) tRect.fH = fmaxf(0, iHeight - tRect.fY);
+				if ( bFillWidth || bFillHeight ) (void)xuiWidgetSetRect(pNode->pWidget, tRect);
+			}
+		}
 		uiDesignAppInvalidate(pApp);
 		return XUI_OK;
 	}
@@ -168,6 +185,19 @@ static int __uiDesignAppRefreshWindowSize(ui_design_app_t* pApp)
 	return __uiDesignAppResizeTarget(pApp, iWidth, iHeight);
 }
 
+static int __uiDesignParsePreviewSize(const char* sValue, int* pWidth, int* pHeight)
+{
+	char* sNext;
+	long iWidth = strtol(sValue, &sNext, 10);
+	if ( (sNext == sValue) || (*sNext != 'x' && *sNext != 'X') ) return 0;
+	sValue = sNext + 1;
+	long iHeight = strtol(sValue, &sNext, 10);
+	if ( sNext == sValue || *sNext != '\0' || iWidth < 64 || iWidth > 4096 || iHeight < 64 || iHeight > 4096 ) return 0;
+	*pWidth = (int)iWidth;
+	*pHeight = (int)iHeight;
+	return 1;
+}
+
 static int __uiDesignParseArgs(ui_design_app_t* pApp, int argc, char** argv)
 {
 	int i;
@@ -193,8 +223,14 @@ static int __uiDesignParseArgs(ui_design_app_t* pApp, int argc, char** argv)
 			pApp->bCollectionDemo = 1;
 		} else if ( strcmp(argv[i], "--collection-exercise") == 0 ) {
 			pApp->bCollectionExercise = 1;
+		} else if ( strcmp(argv[i], "--member-editor-exercise") == 0 ) {
+			pApp->bMemberEditorExercise = 1;
 		} else if ( strcmp(argv[i], "--workbench-exercise") == 0 ) {
 			pApp->bWorkbenchExercise = 1;
+		} else if ( strcmp(argv[i], "--split-exercise") == 0 ) {
+			pApp->bSplitExercise = 1;
+		} else if ( strcmp(argv[i], "--direct-edit-exercise") == 0 ) {
+			pApp->bDirectEditExercise = 1;
 		} else if ( strcmp(argv[i], "--workspace") == 0 ) {
 			if ( i + 1 >= argc || strlen(argv[i + 1]) >= sizeof(pApp->sWorkspacePath) ) return XGE_ERROR_INVALID_ARGUMENT;
 			pApp->bWorkspaceExplicit = 1;
@@ -218,6 +254,8 @@ static int __uiDesignParseArgs(ui_design_app_t* pApp, int argc, char** argv)
 			snprintf(pApp->sPreviewPath, sizeof(pApp->sPreviewPath), "%s", argv[i] + 10);
 		} else if ( strcmp(argv[i], "--preview-delete") == 0 ) {
 			pApp->bPreviewDeleteFile = 1;
+		} else if ( strcmp(argv[i], "--preview-size") == 0 ) {
+			if ( i + 1 >= argc || !__uiDesignParsePreviewSize(argv[++i], &pApp->iPreviewWidth, &pApp->iPreviewHeight) ) return XGE_ERROR_INVALID_ARGUMENT;
 		} else if ( strcmp(argv[i], "--generate") == 0 ) {
 			if ( i + 2 >= argc ) return XGE_ERROR_INVALID_ARGUMENT;
 			pApp->bGenerate = 1;
@@ -232,6 +270,7 @@ static int __uiDesignParseArgs(ui_design_app_t* pApp, int argc, char** argv)
 	}
 	if ( pApp->bGenerate && pApp->bPreviewRunner ) return XGE_ERROR_INVALID_ARGUMENT;
 	if ( pApp->bWorkbenchExercise && (!pApp->bWorkspaceExplicit || !pApp->sWorkspacePath[0] || pApp->iMaxFrames <= 0 || pApp->bExercise || pApp->bPreviewRunner) ) return XGE_ERROR_INVALID_ARGUMENT;
+	if ( (pApp->bSplitExercise || pApp->bDirectEditExercise) && (pApp->iMaxFrames <= 0 || pApp->bExercise || pApp->bPreviewRunner) ) return XGE_ERROR_INVALID_ARGUMENT;
 	return XGE_OK;
 }
 
@@ -256,7 +295,7 @@ static int __uiDesignAppRefreshInspector(ui_design_app_t* pApp)
 	return uiDesignInspectorRefresh(pApp);
 }
 
-int uiDesignAppSelectNode(ui_design_app_t* pApp, int iId)
+int uiDesignAppSelectPart(ui_design_app_t* pApp, int iId, int iPaneId)
 {
 	int iRet;
 
@@ -266,11 +305,19 @@ int uiDesignAppSelectNode(ui_design_app_t* pApp, int iId)
 	pApp->iEditLength = 0;
 	iRet = uiDesignModelSetSelected(&pApp->pSession->tModel, iId);
 	if ( iRet != XUI_OK ) return iRet;
+	pApp->iSelectedPartNodeId = iPaneId > 0 ? iId : 0;
+	pApp->iSelectedPartId = iPaneId;
+	pApp->tCanvasHoverRow = (xui_rect_t){0};
 	(void)__uiDesignAppRefreshInspector(pApp);
 	uiDesignAppSetStatus(pApp, (iId > 0) ? "Selected control" : "Ready");
 	uiDesignAppUpdateCommandUI(pApp);
 	uiDesignAppInvalidate(pApp);
 	return XUI_OK;
+}
+
+int uiDesignAppSelectNode(ui_design_app_t* pApp, int iId)
+{
+	return uiDesignAppSelectPart(pApp, iId, 0);
 }
 
 int uiDesignAppAddNodeSelection(ui_design_app_t* pApp, int iId)
@@ -283,6 +330,7 @@ int uiDesignAppAddNodeSelection(ui_design_app_t* pApp, int iId)
 	pApp->iEditLength = 0;
 	iRet = uiDesignModelAddSelection(&pApp->pSession->tModel, iId);
 	if ( iRet != XUI_OK ) return iRet;
+	pApp->iSelectedPartNodeId = pApp->iSelectedPartId = 0;
 	(void)__uiDesignAppRefreshInspector(pApp);
 	uiDesignAppSetStatus(pApp, "Selection changed");
 	uiDesignAppUpdateCommandUI(pApp);
@@ -300,6 +348,7 @@ int uiDesignAppToggleNodeSelection(ui_design_app_t* pApp, int iId)
 	pApp->iEditLength = 0;
 	iRet = uiDesignModelToggleSelection(&pApp->pSession->tModel, iId);
 	if ( iRet != XUI_OK ) return iRet;
+	pApp->iSelectedPartNodeId = pApp->iSelectedPartId = 0;
 	(void)__uiDesignAppRefreshInspector(pApp);
 	uiDesignAppSetStatus(pApp, "Selection changed");
 	uiDesignAppUpdateCommandUI(pApp);
@@ -320,32 +369,6 @@ static int __uiDesignAppCarouselPage(ui_design_node_t* pParentNode, ui_design_no
 	if ( iPage < 0 ) iPage = 0;
 	if ( iPage >= iPageCount ) iPage = iPageCount - 1;
 	return iPage;
-}
-
-static int __uiDesignAppSplitPane(ui_design_node_t* pParentNode, ui_design_node_t* pChildNode, float fDesignX, float fDesignY)
-{
-	int iPane;
-	int iPaneCount;
-	int iOrientation;
-	float fRatio;
-
-	if ( pParentNode == NULL ) return 0;
-	iPaneCount = uiDesignNodeGetPropertyInt(pParentNode, "data.paneCount", 2);
-	if ( iPaneCount < 1 ) iPaneCount = 1;
-	if ( iPaneCount > XUI_SPLIT_LAYOUT_MAX_PANES ) iPaneCount = XUI_SPLIT_LAYOUT_MAX_PANES;
-	iPane = (pChildNode != NULL) ? uiDesignNodeGetPropertyInt(pChildNode, "layout.splitPane", -1) : -1;
-	if ( iPane < 0 ) {
-		iOrientation = uiDesignNodeGetPropertyInt(pParentNode, "behavior.orientation", XUI_ORIENTATION_VERTICAL);
-		if ( iOrientation == XUI_ORIENTATION_VERTICAL ) {
-			fRatio = (pParentNode->tRect.fW > 1.0f) ? (fDesignX / pParentNode->tRect.fW) : 0.0f;
-		} else {
-			fRatio = (pParentNode->tRect.fH > 1.0f) ? (fDesignY / pParentNode->tRect.fH) : 0.0f;
-		}
-		iPane = (int)(fRatio * (float)iPaneCount);
-	}
-	if ( iPane < 0 ) iPane = 0;
-	if ( iPane >= iPaneCount ) iPane = iPaneCount - 1;
-	return iPane;
 }
 
 static int __uiDesignAppTabsPage(ui_design_node_t* pParentNode, ui_design_node_t* pChildNode)
@@ -697,7 +720,7 @@ static int __uiDesignAppAttachNodeWidget(ui_design_node_t* pParentNode, ui_desig
 		iPage = __uiDesignAppCarouselPage(pParentNode, pChildNode);
 		return xuiCarouselAddPageChild(pParent, iPage, pChild);
 	case UI_DESIGN_NODE_SPLIT_LAYOUT:
-		iPane = __uiDesignAppSplitPane(pParentNode, pChildNode, 0.0f, 0.0f);
+		iPane = uiDesignSplitChildPane(pParentNode, pChildNode);
 		return xuiSplitLayoutAddPaneChild(pParent, iPane, pChild);
 	case UI_DESIGN_NODE_TABS:
 		iPage = __uiDesignAppTabsPage(pParentNode, pChildNode);
@@ -764,6 +787,41 @@ int uiDesignAppSyncNodeWidget(ui_design_app_t* pApp, ui_design_node_t* pNode)
 	pDesc = uiDesignRegistryFind(pNode->iType);
 	if ( (pDesc == NULL) || (pDesc->onApply == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	return pDesc->onApply(pApp, pNode);
+}
+
+int uiDesignAppSetSplitPanes(ui_design_app_t* pApp, int iSplit, const ui_design_split_pane_t* pPanes, int iCount)
+{
+	ui_design_model_t* pModel = &pApp->pSession->tModel;
+	ui_design_node_t* pNode = uiDesignModelGetNode(pModel, iSplit);
+	int iRet;
+	if ( pNode == NULL || pNode->iType != UI_DESIGN_NODE_SPLIT_LAYOUT ) return XUI_ERROR_INVALID_ARGUMENT;
+	iRet = uiDesignSplitWritePanes(pNode, pPanes, iCount);
+	if ( iRet != XUI_OK ) return iRet;
+	pModel->iRevision++;
+	iRet = uiDesignAppSyncNodeWidget(pApp, pNode);
+	(void)__uiDesignAppRefreshInspector(pApp);
+	uiDesignAppInvalidate(pApp);
+	return iRet;
+}
+
+int uiDesignAppCommitSplitDivider(ui_design_app_t* pApp, int iSplit, int iDivider, float fPosition)
+{
+	ui_design_node_t* pNode = uiDesignModelGetNode(&pApp->pSession->tModel, iSplit);
+	ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+	int iCount;
+	int iBefore;
+	int iRet;
+	if ( pNode == NULL || pNode->pWidget == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	iCount = uiDesignSplitReadPanes(pNode, arrPanes);
+	if ( iDivider < 0 || iDivider >= iCount - 1 ) return XUI_ERROR_INVALID_ARGUMENT;
+	iBefore = xuiSplitLayoutGetChangeCount(pNode->pWidget);
+	iRet = xuiSplitLayoutSetDividerPosition(pNode->pWidget, iDivider, fPosition);
+	if ( iRet != XUI_OK || iBefore == xuiSplitLayoutGetChangeCount(pNode->pWidget) ) return iRet;
+	for ( int i = iDivider; i <= iDivider + 1; ++i ) {
+		arrPanes[i].fWeight = xuiSplitLayoutGetPaneWeight(pNode->pWidget, i);
+		arrPanes[i].fFixedSize = xuiSplitLayoutGetPaneFixedSize(pNode->pWidget, i) / pApp->pSession->fZoom;
+	}
+	return uiDesignAppSetSplitPanes(pApp, iSplit, arrPanes, iCount);
 }
 
 static int __uiDesignAppDropDockSide(float fW, float fH, float fX, float fY)
@@ -979,6 +1037,53 @@ static int __uiDesignAppNodeIsDescendantOf(const ui_design_model_t* pModel, int 
 	return 0;
 }
 
+int uiDesignAppMoveNodeToSlot(ui_design_app_t* pApp, int iId, int iContainer, int iSlot, float fX, float fY)
+{
+	ui_design_model_t* pModel = &pApp->pSession->tModel;
+	ui_design_node_t* pNode = uiDesignModelGetNode(pModel, iId);
+	ui_design_node_t* pParent = uiDesignModelGetNode(pModel, iContainer);
+	xui_rect_t tHost;
+	const char* sProperty;
+	int iCurrent;
+	int iRet;
+	if ( pNode == NULL || pParent == NULL || iId == iContainer || __uiDesignAppNodeIsDescendantOf(pModel, iContainer, iId) ||
+	     uiDesignCanvasGetSlotRect(pApp, pParent, iSlot, &tHost) != XUI_OK ) return XUI_ERROR_INVALID_ARGUMENT;
+	switch ( pParent->iType ) {
+	case UI_DESIGN_NODE_SPLIT_LAYOUT: sProperty = NULL; iCurrent = uiDesignSplitChildPane(pParent, pNode); break;
+	case UI_DESIGN_NODE_DOCK_PANEL: sProperty = "layout.dockWindow"; iCurrent = __uiDesignAppDockWindow(pParent, pNode); break;
+	case UI_DESIGN_NODE_TABS: sProperty = "layout.tabPage"; iCurrent = __uiDesignAppTabsPage(pParent, pNode); break;
+	case UI_DESIGN_NODE_ACCORDION: sProperty = "layout.accordionSection"; iCurrent = __uiDesignAppAccordionSection(pParent, pNode); break;
+	case UI_DESIGN_NODE_CAROUSEL: sProperty = "layout.carouselPage"; iCurrent = __uiDesignAppCarouselPage(pParent, pNode); break;
+	default: return XUI_ERROR_INVALID_ARGUMENT;
+	}
+	if ( pNode->iParentId == iContainer && iCurrent == iSlot ) return XUI_OK;
+	if ( sProperty == NULL ) {
+		ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+		if ( iSlot >= uiDesignSplitReadPanes(pParent, arrPanes) ) return XUI_ERROR_INVALID_ARGUMENT;
+		iRet = uiDesignSplitBindChild(pNode, iSlot, arrPanes[iSlot].iId);
+	} else {
+		char sValue[16];
+		snprintf(sValue, sizeof(sValue), "%d", iSlot);
+		iRet = uiDesignNodeSetProperty(pNode, sProperty, sValue);
+	}
+	if ( iRet != XUI_OK ) return iRet;
+	pNode->iParentId = iContainer;
+	if ( uiDesignModelCanFreeTransformNode(pModel, pNode) ||
+	     uiDesignNodeGetPropertyInt(pNode, "layout.flowMode", XUI_FLOW_BLOCK) == XUI_FLOW_ABSOLUTE ) {
+		pNode->tRect.fX = fX > tHost.fX ? fX - tHost.fX : 0;
+		pNode->tRect.fY = fY > tHost.fY ? fY - tHost.fY : 0;
+	}
+	pModel->iRevision++;
+	iRet = uiDesignAppSyncNodeWidget(pApp, pParent);
+	if ( iRet == XUI_OK && pParent->iType != UI_DESIGN_NODE_SPLIT_LAYOUT && pParent->iType != UI_DESIGN_NODE_DOCK_PANEL ) {
+		iRet = __uiDesignAppAttachNodeWidget(pParent, pNode, pParent->pWidget, pNode->pWidget);
+	}
+	if ( iRet == XUI_OK ) iRet = uiDesignAppSyncNodeWidget(pApp, pNode);
+	(void)__uiDesignAppRefreshInspector(pApp);
+	uiDesignAppInvalidate(pApp);
+	return iRet;
+}
+
 void uiDesignAppReleaseNodeRuntime(ui_design_app_t* pApp, ui_design_node_t* pNode)
 {
 	int j;
@@ -1004,16 +1109,16 @@ void uiDesignAppReleaseNodeRuntime(ui_design_app_t* pApp, ui_design_node_t* pNod
 		}
 	}
 	for ( j = 0; j < UI_DESIGN_RUNTIME_MENUBAR_MENUS; j++ ) {
-		if ( pNode->arrRuntimeMenuPopup[j] != NULL ) {
-			xuiWidgetDestroy(pNode->arrRuntimeMenuPopup[j]);
-			pNode->arrRuntimeMenuPopup[j] = NULL;
+		if ( pNode->arrRuntimeMenus[j] != NULL ) {
+			xuiWidgetDestroy(pNode->arrRuntimeMenus[j]);
+			pNode->arrRuntimeMenus[j] = NULL;
 		}
 	}
 	free(pNode->pRuntime);
 	pNode->pRuntime = NULL;
 }
 
-static void __uiDesignAppApplyDropLayoutProperties(ui_design_app_t* pApp, ui_design_node_t* pNode, int iParentId, xui_rect_t tParentRect, int bHasParentHost, float fLocalDropX, float fLocalDropY)
+static void __uiDesignAppApplyDropLayoutProperties(ui_design_app_t* pApp, ui_design_node_t* pNode, int iParentId, xui_rect_t tParentRect, int bHasParentHost, float fLocalDropX, float fLocalDropY, int iPane)
 {
 	ui_design_node_t* pParentNode;
 	char sValue[16];
@@ -1052,19 +1157,21 @@ static void __uiDesignAppApplyDropLayoutProperties(ui_design_app_t* pApp, ui_des
 		(void)uiDesignNodeSetProperty(pNode, "layout.dock", sValue);
 	}
 	if ( pParentNode->iType == UI_DESIGN_NODE_CAROUSEL ) {
-		snprintf(sValue, sizeof(sValue), "%d", __uiDesignAppCarouselPage(pParentNode, pNode));
+		snprintf(sValue, sizeof(sValue), "%d", iPane >= 0 ? iPane : __uiDesignAppCarouselPage(pParentNode, pNode));
 		(void)uiDesignNodeSetProperty(pNode, "layout.carouselPage", sValue);
 	} else if ( pParentNode->iType == UI_DESIGN_NODE_SPLIT_LAYOUT ) {
-		snprintf(sValue, sizeof(sValue), "%d", __uiDesignAppSplitPane(pParentNode, pNode, pNode->tRect.fX + pNode->tRect.fW * 0.5f, pNode->tRect.fY + pNode->tRect.fH * 0.5f));
-		(void)uiDesignNodeSetProperty(pNode, "layout.splitPane", sValue);
+		ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+		(void)uiDesignSplitReadPanes(pParentNode, arrPanes);
+		if ( iPane < 0 ) iPane = 0;
+		(void)uiDesignSplitBindChild(pNode, iPane, arrPanes[iPane].iId);
 	} else if ( pParentNode->iType == UI_DESIGN_NODE_TABS ) {
-		snprintf(sValue, sizeof(sValue), "%d", __uiDesignAppTabsPage(pParentNode, pNode));
+		snprintf(sValue, sizeof(sValue), "%d", iPane >= 0 ? iPane : __uiDesignAppTabsPage(pParentNode, pNode));
 		(void)uiDesignNodeSetProperty(pNode, "layout.tabPage", sValue);
 	} else if ( pParentNode->iType == UI_DESIGN_NODE_ACCORDION ) {
-		snprintf(sValue, sizeof(sValue), "%d", __uiDesignAppAccordionSection(pParentNode, pNode));
+		snprintf(sValue, sizeof(sValue), "%d", iPane >= 0 ? iPane : __uiDesignAppAccordionSection(pParentNode, pNode));
 		(void)uiDesignNodeSetProperty(pNode, "layout.accordionSection", sValue);
 	} else if ( pParentNode->iType == UI_DESIGN_NODE_DOCK_PANEL ) {
-		snprintf(sValue, sizeof(sValue), "%d", __uiDesignAppDockWindow(pParentNode, pNode));
+		snprintf(sValue, sizeof(sValue), "%d", iPane >= 0 ? iPane : __uiDesignAppDockWindow(pParentNode, pNode));
 		(void)uiDesignNodeSetProperty(pNode, "layout.dockWindow", sValue);
 	}
 }
@@ -1182,6 +1289,7 @@ static int __uiDesignAppPasteClipboardAt(ui_design_app_t* pApp, float fDesignX, 
 	int arrOriginalIds[UI_DESIGN_MAX_NODES];
 	int arrNewIds[UI_DESIGN_MAX_NODES];
 	int iParentId;
+	int iPane = -1;
 	int iMappedParent;
 	int iNewId;
 	int iRootNewId;
@@ -1202,12 +1310,12 @@ static int __uiDesignAppPasteClipboardAt(ui_design_app_t* pApp, float fDesignX, 
 		}
 		iParentId = iForcedParentId;
 	} else {
-		iParentId = uiDesignModelFindDropParent(&pApp->pSession->tModel, fDesignX, fDesignY);
+		iParentId = uiDesignCanvasFindDropTarget(pApp, fDesignX, fDesignY, 0, &iPane, &tParentRect);
 	}
 	fLocalX = fDesignX;
 	fLocalY = fDesignY;
 	bHasParentHost = 0;
-	if ( iParentId != 0 && uiDesignModelGetChildHostRect(&pApp->pSession->tModel, iParentId, &tParentRect) == XUI_OK ) {
+	if ( iParentId != 0 && (iForcedParentId < 0 || uiDesignModelGetChildHostRect(&pApp->pSession->tModel, iParentId, &tParentRect) == XUI_OK) ) {
 		bHasParentHost = 1;
 		fLocalX = fDesignX - tParentRect.fX;
 		fLocalY = fDesignY - tParentRect.fY;
@@ -1249,14 +1357,14 @@ static int __uiDesignAppPasteClipboardAt(ui_design_app_t* pApp, float fDesignX, 
 			iRet = uiDesignNodeSetProperty(pNode, pClip->arrProperties[j].sId, pClip->arrProperties[j].sValue);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		if ( i == 0 ) {
-			__uiDesignAppApplyDropLayoutProperties(pApp, pNode, iMappedParent, tParentRect, bHasParentHost, fLocalX, fLocalY);
+		bPasteRoot = (pClip->iOriginalParentId == 0) || !__uiDesignAppClipboardHasOriginalId(pApp, pClip->iOriginalParentId);
+		if ( bPasteRoot && (i == 0 || iPane >= 0) ) {
+			__uiDesignAppApplyDropLayoutProperties(pApp, pNode, iMappedParent, tParentRect, bHasParentHost, fLocalX, fLocalY, iPane);
 		}
 		iRet = uiDesignAppCreateNodeWidget(pApp, pNode);
 		if ( iRet != XUI_OK ) return iRet;
 		arrOriginalIds[i] = pClip->iOriginalId;
 		arrNewIds[i] = iNewId;
-		bPasteRoot = (pClip->iOriginalParentId == 0) || !__uiDesignAppClipboardHasOriginalId(pApp, pClip->iOriginalParentId);
 		if ( bPasteRoot && iRootNewId == 0 ) iRootNewId = iNewId;
 	}
 	if ( iParentId != 0 ) {
@@ -1321,11 +1429,11 @@ int uiDesignAppAddNodeAt(ui_design_app_t* pApp, ui_design_node_type_t iType, flo
 	float fLocalDropX;
 	float fLocalDropY;
 	char sPage[16];
-	char sPane[16];
 	char sSection[16];
 	char sDockWindow[16];
 	char sLayoutValue[16];
 	int iParentId;
+	int iPane;
 	int iNewId;
 	int iParentLayout;
 	int iRows;
@@ -1341,13 +1449,13 @@ int uiDesignAppAddNodeAt(ui_design_app_t* pApp, ui_design_node_type_t iType, flo
 	if ( pDesc == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	fW = pDesc->fDefaultW;
 	fH = pDesc->fDefaultH;
-	iParentId = uiDesignModelFindDropParent(&pApp->pSession->tModel, fDesignX, fDesignY);
+	iParentId = uiDesignCanvasFindDropTarget(pApp, fDesignX, fDesignY, 0, &iPane, &tParentRect);
 	fX = fDesignX - fW * 0.5f;
 	fY = fDesignY - fH * 0.5f;
 	fLocalDropX = fDesignX;
 	fLocalDropY = fDesignY;
 	bHasParentHost = 0;
-	if ( iParentId != 0 && uiDesignModelGetChildHostRect(&pApp->pSession->tModel, iParentId, &tParentRect) == XUI_OK ) {
+	if ( iParentId != 0 ) {
 		bHasParentHost = 1;
 		fLocalDropX = fDesignX - tParentRect.fX;
 		fLocalDropY = fDesignY - tParentRect.fY;
@@ -1397,23 +1505,25 @@ int uiDesignAppAddNodeAt(ui_design_app_t* pApp, ui_design_node_type_t iType, flo
 				}
 			}
 			if ( (pParentNode != NULL) && (pParentNode->iType == UI_DESIGN_NODE_CAROUSEL) ) {
-				snprintf(sPage, sizeof(sPage), "%d", __uiDesignAppCarouselPage(pParentNode, pNode));
+				snprintf(sPage, sizeof(sPage), "%d", iPane >= 0 ? iPane : __uiDesignAppCarouselPage(pParentNode, pNode));
 				iRet = uiDesignModelSetProperty(&pApp->pSession->tModel, iNewId, "layout.carouselPage", sPage);
 				if ( iRet != XUI_OK ) return iRet;
 			} else if ( (pParentNode != NULL) && (pParentNode->iType == UI_DESIGN_NODE_SPLIT_LAYOUT) ) {
-				snprintf(sPane, sizeof(sPane), "%d", __uiDesignAppSplitPane(pParentNode, pNode, fX + fW * 0.5f, fY + fH * 0.5f));
-				iRet = uiDesignModelSetProperty(&pApp->pSession->tModel, iNewId, "layout.splitPane", sPane);
+				ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+				(void)uiDesignSplitReadPanes(pParentNode, arrPanes);
+				if ( iPane < 0 ) iPane = 0;
+				iRet = uiDesignSplitBindChild(pNode, iPane, arrPanes[iPane].iId);
 				if ( iRet != XUI_OK ) return iRet;
 			} else if ( (pParentNode != NULL) && (pParentNode->iType == UI_DESIGN_NODE_TABS) ) {
-				snprintf(sPage, sizeof(sPage), "%d", __uiDesignAppTabsPage(pParentNode, pNode));
+				snprintf(sPage, sizeof(sPage), "%d", iPane >= 0 ? iPane : __uiDesignAppTabsPage(pParentNode, pNode));
 				iRet = uiDesignModelSetProperty(&pApp->pSession->tModel, iNewId, "layout.tabPage", sPage);
 				if ( iRet != XUI_OK ) return iRet;
 			} else if ( (pParentNode != NULL) && (pParentNode->iType == UI_DESIGN_NODE_ACCORDION) ) {
-				snprintf(sSection, sizeof(sSection), "%d", __uiDesignAppAccordionSection(pParentNode, pNode));
+				snprintf(sSection, sizeof(sSection), "%d", iPane >= 0 ? iPane : __uiDesignAppAccordionSection(pParentNode, pNode));
 				iRet = uiDesignModelSetProperty(&pApp->pSession->tModel, iNewId, "layout.accordionSection", sSection);
 				if ( iRet != XUI_OK ) return iRet;
 			} else if ( (pParentNode != NULL) && (pParentNode->iType == UI_DESIGN_NODE_DOCK_PANEL) ) {
-				snprintf(sDockWindow, sizeof(sDockWindow), "%d", __uiDesignAppDockWindow(pParentNode, pNode));
+				snprintf(sDockWindow, sizeof(sDockWindow), "%d", iPane >= 0 ? iPane : __uiDesignAppDockWindow(pParentNode, pNode));
 				iRet = uiDesignModelSetProperty(&pApp->pSession->tModel, iNewId, "layout.dockWindow", sDockWindow);
 				if ( iRet != XUI_OK ) return iRet;
 				iRet = uiDesignAppSyncNodeWidget(pApp, pParentNode);
@@ -1514,6 +1624,26 @@ int uiDesignAppSetNodeProperty(ui_design_app_t* pApp, int iId, const char* sProp
 	int bChecked;
 
 	if ( (pApp == NULL) || (sPropertyId == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
+	pNode = uiDesignModelGetNode(&pApp->pSession->tModel, iId);
+	if ( pNode == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pNode->iType == UI_DESIGN_NODE_SPLIT_LAYOUT && strcmp(sPropertyId, "data.panes") == 0 ) {
+		ui_design_model_t* pModel = &pApp->pSession->tModel;
+		ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+		(void)uiDesignSplitReadPanes(pNode, arrPanes);
+		for ( int i = 0; i < pModel->iNodeCount; ++i ) {
+			ui_design_node_t* pChild = &pModel->arrNodes[i];
+			if ( pChild->iParentId == iId ) {
+				int iPane = uiDesignSplitChildPane(pNode, pChild);
+				iRet = uiDesignSplitBindChild(pChild, iPane, arrPanes[iPane].iId);
+				if ( iRet != XUI_OK ) return iRet;
+			}
+		}
+	}
+	if ( pNode->iType == UI_DESIGN_NODE_DOCK_PANEL && (strcmp(sPropertyId, "data.windows") == 0 || strcmp(sPropertyId, "data.regions") == 0) ) {
+		iRet = uiDesignRegistryUpdateDockDefinitions(pNode, sPropertyId, sValue);
+		if ( iRet == XUI_ERROR_NOT_FOUND ) uiDesignRegistryClearDockLayout(pNode);
+		else if ( iRet != XUI_OK ) return iRet;
+	}
 	iRet = uiDesignModelSetProperty(&pApp->pSession->tModel, iId, sPropertyId, sValue);
 	if ( iRet != XUI_OK ) return iRet;
 	pNode = uiDesignModelGetNode(&pApp->pSession->tModel, iId);
@@ -1525,10 +1655,19 @@ int uiDesignAppSetNodeProperty(ui_design_app_t* pApp, int iId, const char* sProp
 	if ( (strcmp(sPropertyId, "layout.carouselPage") == 0 ||
 	      strcmp(sPropertyId, "layout.splitPane") == 0 ||
 	      strcmp(sPropertyId, "layout.tabPage") == 0 ||
+	      strcmp(sPropertyId, "layout.dockWindow") == 0 ||
 	      strcmp(sPropertyId, "layout.accordionSection") == 0) &&
 	     pNode->pWidget != NULL && pNode->iParentId != 0 ) {
 		pParentNode = uiDesignModelGetNode(&pApp->pSession->tModel, pNode->iParentId);
 		if ( (pParentNode != NULL) && (pParentNode->pWidget != NULL) ) {
+			if ( pParentNode->iType == UI_DESIGN_NODE_SPLIT_LAYOUT && strcmp(sPropertyId, "layout.splitPane") == 0 ) {
+				ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+				int iCount = uiDesignSplitReadPanes(pParentNode, arrPanes);
+				int iPane = uiDesignNodeGetPropertyInt(pNode, "layout.splitPane", 0);
+				if ( iPane < 0 || iPane >= iCount ) return XUI_ERROR_INVALID_ARGUMENT;
+				iRet = uiDesignSplitBindChild(pNode, iPane, arrPanes[iPane].iId);
+				if ( iRet != XUI_OK ) return iRet;
+			}
 			iRet = __uiDesignAppAttachNodeWidget(pParentNode, pNode, pParentNode->pWidget, pNode->pWidget);
 			if ( iRet != XUI_OK ) return iRet;
 		}
@@ -1724,9 +1863,40 @@ static int __uiDesignExercisePreviewRuntime(ui_design_app_t* pApp)
 	if ( (pApp == NULL) || !pApp->bPreviewRunner ) return XUI_OK;
 	pNode = NULL;
 	for ( i = 0; i < pApp->pSession->tModel.iNodeCount; ++i ) {
-		if ( pApp->pSession->tModel.arrNodes[i].iType == UI_DESIGN_NODE_SPLIT_LAYOUT ) {
-			pNode = &pApp->pSession->tModel.arrNodes[i];
-			break;
+		ui_design_node_t* pItem = &pApp->pSession->tModel.arrNodes[i];
+		if ( pItem->iType == UI_DESIGN_NODE_SPLIT_LAYOUT && pNode == NULL ) pNode = pItem;
+		if ( pItem->iType == UI_DESIGN_NODE_DOCUMENT_VIEW || pItem->iType == UI_DESIGN_NODE_DOCUMENT_EDITOR ) {
+			xui_document pDocument = xuiDocumentViewGetDocument(pItem->pWidget);
+			xui_document_snapshot pSnapshot = NULL;
+			const ui_design_property_def_t* pSource = uiDesignRegistryFindProperty(uiDesignRegistryFind(pItem->iType), "data.markdown");
+			const char* sMarkdown = uiDesignNodeGetProperty(pItem, "data.markdown", pSource->sDefaultValue);
+			char sSource[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+			uint64_t iBytes = 0;
+			int bEditor = pItem->iType == UI_DESIGN_NODE_DOCUMENT_EDITOR;
+			uint32_t iMode = (uint32_t)uiDesignNodeGetPropertyInt(pItem, "behavior.displayMode",
+				bEditor ? XUI_DOC_LIVE_MARKDOWN : XUI_DOC_VISUAL);
+			iRet = xuiDocumentAcquireSnapshot(pDocument, &pSnapshot);
+			if ( iRet != XUI_OK ) return iRet;
+			iRet = xuiDocumentSnapshotCopySource(pSnapshot, sSource, sizeof(sSource), &iBytes);
+			xuiDocumentSnapshotRelease(pSnapshot);
+			if ( iRet != XUI_OK || strlen(sMarkdown) != iBytes || memcmp(sSource, sMarkdown, iBytes) != 0 ||
+			     xuiDocumentViewGetMode(pItem->pWidget) != iMode ||
+			     (bEditor && xuiDocumentEditorGetReadOnly(pItem->pWidget) != uiDesignNodeGetPropertyBool(pItem, "behavior.readonly", 0)) ) {
+				printf("xui_uidesign preview-document-properties-failed id=%d\n", pItem->iId);
+				return XUI_ERROR;
+			}
+		} else if ( pItem->iType == UI_DESIGN_NODE_CODE_EDIT ) {
+			float fPadding;
+			uint32_t iAlign;
+			int bAutomatic;
+			int iSizing = uiDesignNodeGetPropertyInt(pItem, "metrics.lineNumberSizing", 0);
+			iRet = xuiCodeEditGetLineNumberLayout(pItem->pWidget, &bAutomatic, &fPadding, &iAlign);
+			if ( iRet != XUI_OK || fPadding != uiDesignNodeGetPropertyFloat(pItem, "metrics.lineNumberPadding", 2.0f) ||
+			     iAlign != (uint32_t)uiDesignNodeGetPropertyInt(pItem, "metrics.lineNumberAlign", XUI_TEXT_ALIGN_RIGHT) ||
+			     (iSizing == 1 && !bAutomatic) || (iSizing == 2 && bAutomatic) ) {
+				printf("xui_uidesign preview-code-edit-gutter-failed id=%d\n", pItem->iId);
+				return XUI_ERROR;
+			}
 		}
 	}
 	if ( pNode == NULL ) return XUI_OK;
@@ -1817,18 +1987,18 @@ static int __uiDesignExercisePreviewRuntime(ui_design_app_t* pApp)
 
 void uiDesignAppCancelGesture(ui_design_app_t* pApp)
 {
-	char* before = pApp->pSession->sHistoryTransactionBefore;
-	pApp->pSession->sHistoryTransactionBefore = NULL;
+	xui_widget pCapture = xuiGetPointerCapture(pApp->pContext);
 	pApp->iCanvasDragMode = 0;
 	pApp->bDraggingTool = 0;
 	pApp->iDraggingTool = UI_DESIGN_NODE_NONE;
 	pApp->iActiveTool = UI_DESIGN_NODE_NONE;
 	pApp->iCanvasDragNodeCount = 0;
-	(void)xuiReleasePointerCapture(pApp->pContext, pApp->pOverlay);
-	if ( before ) {
-		if ( __uiDesignAppRestoreSnapshot(pApp, before) != XUI_OK ) uiDesignAppSetStatus(pApp, "Could not restore the cancelled operation");
-		free(before);
-	}
+	pApp->iCanvasDropNodeId = 0;
+	pApp->iCanvasDragNodeId = 0;
+	pApp->tCanvasHoverRow = (xui_rect_t){0};
+	uiDesignCanvasClearLayoutTracks(pApp);
+	if ( pCapture != NULL ) (void)xuiReleasePointerCapture(pApp->pContext, pCapture);
+	if ( uiDesignAppRollbackHistoryTransaction(pApp) != XUI_OK ) uiDesignAppSetStatus(pApp, "Could not restore the cancelled operation");
 	uiDesignAppUpdateCommandUI(pApp);
 	uiDesignAppInvalidate(pApp);
 }
@@ -2341,6 +2511,46 @@ static int __uiDesignAppReorderPrimary(ui_design_app_t* pApp, int bForward)
 	return iRet;
 }
 
+int uiDesignAppReorderChild(ui_design_app_t* pApp, int iSource, int iTarget, int bAfter)
+{
+	ui_design_model_t* pModel = &pApp->pSession->tModel;
+	int iFrom = __uiDesignAppNodeIndexById(pModel, iSource);
+	int iTo = __uiDesignAppNodeIndexById(pModel, iTarget);
+	if ( iFrom < 0 || iTo < 0 || pModel->arrNodes[iFrom].iParentId != pModel->arrNodes[iTo].iParentId ) return XUI_ERROR_INVALID_ARGUMENT;
+	int iInsert = iTo + (bAfter != 0);
+	if ( iInsert == iFrom || iInsert == iFrom + 1 ) return XUI_OK;
+	__uiDesignAppClearNodeRuntime(pApp);
+	int iRet = __uiDesignMoveNodeBlock(pModel, iFrom, iFrom + 1, iInsert);
+	int iRebuild = __uiDesignAppRebuildNodeRuntime(pApp);
+	(void)__uiDesignAppRefreshInspector(pApp);
+	uiDesignAppInvalidate(pApp);
+	return iRet == XUI_OK ? iRebuild : iRet;
+}
+
+int uiDesignAppSetTablePlacement(ui_design_app_t* pApp, int iId, int iRow, int iColumn, int iRowSpan, int iColumnSpan)
+{
+	static const char* const arrFields[] = {"layout.tableCellRow", "layout.tableCellColumn", "layout.tableCellRowSpan", "layout.tableCellColumnSpan"};
+	int arrValues[] = {iRow, iColumn, iRowSpan, iColumnSpan};
+	ui_design_model_t* pModel = &pApp->pSession->tModel;
+	ui_design_node_t* pNode = uiDesignModelGetNode(pModel, iId);
+	if ( pNode == NULL || iRow < 0 || iColumn < 0 || iRowSpan <= 0 || iColumnSpan <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	int bChanged = 0;
+	for ( int i = 0; i < 4; ++i ) {
+		if ( uiDesignNodeGetPropertyInt(pNode, arrFields[i], i < 2 ? 0 : 1) == arrValues[i] ) continue;
+		char sValue[16];
+		snprintf(sValue, sizeof(sValue), "%d", arrValues[i]);
+		int iRet = uiDesignNodeSetProperty(pNode, arrFields[i], sValue);
+		if ( iRet != XUI_OK ) return iRet;
+		bChanged = 1;
+	}
+	if ( !bChanged ) return XUI_OK;
+	++pModel->iRevision;
+	int iRet = uiDesignAppSyncNodeWidget(pApp, pNode);
+	(void)__uiDesignAppRefreshInspector(pApp);
+	uiDesignAppInvalidate(pApp);
+	return iRet;
+}
+
 int uiDesignAppPromoteNode(ui_design_app_t* pApp, int iId)
 {
 	ui_design_node_t* pNode;
@@ -2381,7 +2591,7 @@ int uiDesignAppPromoteNode(ui_design_app_t* pApp, int iId)
 	if ( pNode == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pNode->iParentId = iNewParentId;
 	pNode->tRect = tLocal;
-	__uiDesignAppApplyDropLayoutProperties(pApp, pNode, iNewParentId, tNewParentHost, bHasNewParentHost, tLocal.fX + tLocal.fW * 0.5f, tLocal.fY + tLocal.fH * 0.5f);
+	__uiDesignAppApplyDropLayoutProperties(pApp, pNode, iNewParentId, tNewParentHost, bHasNewParentHost, tLocal.fX + tLocal.fW * 0.5f, tLocal.fY + tLocal.fH * 0.5f, -1);
 	pApp->pSession->tModel.iRevision++;
 	iRet = __uiDesignAppRebuildNodeRuntime(pApp);
 	(void)__uiDesignAppRefreshInspector(pApp);
@@ -2619,7 +2829,7 @@ int uiDesignAppSwitchSession(ui_design_app_t* pApp, int iIndex)
 		__uiDesignAppClearNodeRuntime(pApp);
 		pApp->pSession = previous;
 		(void)__uiDesignAppRebuildNodeRuntime(pApp);
-	}
+	} else pApp->iSelectedPartNodeId = pApp->iSelectedPartId = 0;
 	pApp->iEditingProperty = UI_DESIGN_PROPERTY_NONE;
 	pApp->iContextMenuNodeId = pApp->iTreeContextMenuNodeId = 0;
 	(void)__uiDesignAppRefreshInspector(pApp);
@@ -2726,7 +2936,7 @@ static int __uiDesignRunGenerate(ui_design_app_t* pApp)
 	return iRet;
 }
 
-static int __uiDesignAppLaunchPreview(ui_design_app_t* pApp)
+static int __uiDesignAppLaunchPreview(ui_design_app_t* pApp, int iWidth, int iHeight)
 {
 #if defined(_WIN32)
 	char* sSnapshot;
@@ -2734,6 +2944,7 @@ static int __uiDesignAppLaunchPreview(ui_design_app_t* pApp)
 	char sTempFile[UI_DESIGN_PATH_CAPACITY];
 	char sExe[UI_DESIGN_PATH_CAPACITY];
 	char sParams[UI_DESIGN_PATH_CAPACITY * 2];
+	char sStatus[64];
 	DWORD iLen;
 	HINSTANCE hExec;
 	int iRet;
@@ -2762,19 +2973,83 @@ static int __uiDesignAppLaunchPreview(ui_design_app_t* pApp)
 		(void)remove(sTempFile);
 		return XUI_ERROR_BUFFER_TOO_SMALL;
 	}
-	snprintf(sParams, sizeof(sParams), "--preview-delete --preview \"%s\"", sTempFile);
+	snprintf(sParams, sizeof(sParams), "--preview-delete --preview \"%s\" --preview-size %dx%d", sTempFile, iWidth, iHeight);
 	hExec = ShellExecuteA(NULL, "open", sExe, sParams, NULL, SW_SHOWNORMAL);
 	if ( (INT_PTR)hExec <= 32 ) {
 		(void)remove(sTempFile);
 		return XUI_ERROR;
 	}
 	pApp->bPreviewMode = 0;
-	uiDesignAppSetStatus(pApp, "Preview window opened");
+	snprintf(sStatus, sizeof(sStatus), "Preview opened at %d x %d", iWidth, iHeight);
+	uiDesignAppSetStatus(pApp, sStatus);
 	return XUI_OK;
 #else
 	(void)pApp;
 	return XUI_ERROR_UNSUPPORTED;
 #endif
+}
+
+static void __uiDesignPreviewSizeSubmit(xui_widget pWidget, void* pUser)
+{
+	ui_design_app_t* pApp = pUser;
+	int iWidth;
+	int iHeight;
+	(void)pWidget;
+	if ( !__uiDesignParsePreviewSize(xuiInputGetText(pApp->pPreviewSizeInput), &iWidth, &iHeight) ) {
+		(void)xuiInputSetError(pApp->pPreviewSizeInput, 1);
+		uiDesignAppSetStatus(pApp, "Enter WIDTHxHEIGHT, with each dimension from 64 to 4096");
+		return;
+	}
+	(void)xuiWindowSetOpen(pApp->pPreviewSizeWindow, 0);
+	if ( __uiDesignAppLaunchPreview(pApp, iWidth, iHeight) != XUI_OK ) uiDesignAppSetStatus(pApp, "Preview failed");
+}
+
+static int __uiDesignPreviewSizeKey(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+{
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) return XUI_OK;
+	if ( pEvent->iKey == XUI_KEY_ESCAPE ) (void)xuiWindowSetOpen(pWidget, 0);
+	else if ( pEvent->iKey == XUI_KEY_ENTER ) __uiDesignPreviewSizeSubmit(pWidget, pUser);
+	else return XUI_OK;
+	return XUI_EVENT_DISPATCH_STOP;
+}
+
+static int __uiDesignOpenPreviewSize(ui_design_app_t* pApp)
+{
+	if ( pApp->pPreviewSizeWindow == NULL ) {
+		xui_widget pWindow = NULL;
+		xui_widget pInput = NULL;
+		xui_widget pButton = NULL;
+		xui_window_desc_t tWindow = {.iSize = sizeof(tWindow), .sTitle = "Preview Size (width x height)", .pFont = pApp->pFont,
+			.bClosed = 1, .bTopMost = 1, .bHideCollapse = 1, .bHideMaximize = 1};
+		xui_input_desc_t tInput = {.iSize = sizeof(tInput), .pFont = pApp->pFont};
+		xui_button_desc_t tButton = {.iSize = sizeof(tButton), .pFont = pApp->pFont, .sText = "Preview"};
+		int iRet = xuiWindowCreate(pApp->pContext, &pWindow, &tWindow);
+		if ( iRet == XUI_OK ) iRet = xuiInputCreate(pApp->pContext, &pInput, &tInput);
+		if ( iRet == XUI_OK ) iRet = xuiWindowAddChild(pWindow, pInput);
+		if ( iRet == XUI_OK ) iRet = xuiButtonCreate(pApp->pContext, &pButton, &tButton);
+		if ( iRet == XUI_OK ) iRet = xuiWindowAddChild(pWindow, pButton);
+		if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pApp->pRoot, pWindow);
+		if ( iRet != XUI_OK ) {
+			if ( pInput != NULL && xuiWidgetGetParent(pInput) == NULL ) xuiWidgetDestroy(pInput);
+			if ( pButton != NULL && xuiWidgetGetParent(pButton) == NULL ) xuiWidgetDestroy(pButton);
+			if ( pWindow != NULL ) xuiWidgetDestroy(pWindow);
+			return iRet;
+		}
+		(void)xuiWidgetSetLayoutType(xuiWindowGetClientWidget(pWindow), XUI_LAYOUT_MANUAL);
+		(void)xuiWidgetSetRect(pInput, (xui_rect_t){12, 14, 166, 34});
+		(void)xuiWidgetSetRect(pButton, (xui_rect_t){190, 14, 98, 34});
+		(void)xuiInputSetText(pInput, "900x600");
+		(void)xuiButtonSetClick(pButton, __uiDesignPreviewSizeSubmit, pApp);
+		(void)xuiWidgetSetEventHandler(pWindow, XUI_EVENT_KEY_DOWN, __uiDesignPreviewSizeKey, pApp);
+		pApp->pPreviewSizeWindow = pWindow;
+		pApp->pPreviewSizeInput = pInput;
+	}
+	(void)xuiInputSetError(pApp->pPreviewSizeInput, 0);
+	(void)xuiWidgetSetRect(pApp->pPreviewSizeWindow, (xui_rect_t){(__uiDesignAppSurfaceWidth(pApp) - 304) / 2, 130, 304, 106});
+	(void)xuiWindowSetOpen(pApp->pPreviewSizeWindow, 1);
+	(void)xuiWindowBringToFront(pApp->pPreviewSizeWindow);
+	(void)xuiLayout(pApp->pContext);
+	return xuiSetFocusWidget(pApp->pContext, pApp->pPreviewSizeInput);
 }
 
 static int __uiDesignAppContinueDestructiveCommand(ui_design_app_t* pApp, ui_design_command_t iCommand);
@@ -3213,8 +3488,15 @@ int uiDesignAppExecuteCommand(ui_design_app_t* pApp, ui_design_command_t iComman
 	case UI_DESIGN_COMMAND_TOOL_INPUT: pApp->iActiveTool = UI_DESIGN_NODE_INPUT; break;
 	case UI_DESIGN_COMMAND_TOOL_TEXT_EDIT: pApp->iActiveTool = UI_DESIGN_NODE_TEXT_EDIT; break;
 	case UI_DESIGN_COMMAND_PREVIEW:
-		iRet = __uiDesignAppLaunchPreview(pApp);
+	case UI_DESIGN_COMMAND_PREVIEW_NARROW:
+	case UI_DESIGN_COMMAND_PREVIEW_WIDE:
+		iRet = __uiDesignAppLaunchPreview(pApp, iCommand == UI_DESIGN_COMMAND_PREVIEW_NARROW ? 480 :
+			iCommand == UI_DESIGN_COMMAND_PREVIEW_WIDE ? 1280 : UI_DESIGN_PREVIEW_W,
+			iCommand == UI_DESIGN_COMMAND_PREVIEW_WIDE ? 720 : UI_DESIGN_PREVIEW_H);
 		if ( iRet != XUI_OK ) uiDesignAppSetStatus(pApp, "Preview failed");
+		break;
+	case UI_DESIGN_COMMAND_PREVIEW_CUSTOM:
+		iRet = __uiDesignOpenPreviewSize(pApp);
 		break;
 	case UI_DESIGN_COMMAND_VIEW_TOOLBOX:
 		iRet = __uiDesignAppToggleDockWindow(pApp, pApp->iToolboxWindow, XUI_DOCK_PANEL_SIDE_LEFT, 0.20f, "Toolbox");
@@ -3309,7 +3591,7 @@ static void __uiDesignMenuItem(ui_design_app_t* pApp, xui_menu_item_t* pItem, co
 
 static void __uiDesignAppRefreshMenus(ui_design_app_t* pApp)
 {
-	xui_menu_item_t arrItems[16];
+	xui_menu_item_t arrItems[20];
 	int n;
 
 	if ( pApp == NULL ) return;
@@ -3372,6 +3654,10 @@ static void __uiDesignAppRefreshMenus(ui_design_app_t* pApp)
 		__uiDesignMenuItem(pApp, &arrItems[n++], "Zoom Fit", NULL, XUI_MENU_ITEM_NORMAL, UI_DESIGN_COMMAND_VIEW_ZOOM_FIT);
 		__uiDesignMenuItem(pApp, &arrItems[n++], "100%", NULL, XUI_MENU_ITEM_NORMAL, UI_DESIGN_COMMAND_VIEW_ZOOM_100);
 		__uiDesignMenuItem(pApp, &arrItems[n++], "Reset Layout", NULL, XUI_MENU_ITEM_NORMAL, UI_DESIGN_COMMAND_VIEW_RESET_LAYOUT);
+		__uiDesignMenuItem(pApp, &arrItems[n++], NULL, NULL, XUI_MENU_ITEM_SEPARATOR, UI_DESIGN_COMMAND_NONE);
+		__uiDesignMenuItem(pApp, &arrItems[n++], "Preview 480 x 600", NULL, XUI_MENU_ITEM_NORMAL, UI_DESIGN_COMMAND_PREVIEW_NARROW);
+		__uiDesignMenuItem(pApp, &arrItems[n++], "Preview 1280 x 720", NULL, XUI_MENU_ITEM_NORMAL, UI_DESIGN_COMMAND_PREVIEW_WIDE);
+		__uiDesignMenuItem(pApp, &arrItems[n++], "Custom Preview Size...", NULL, XUI_MENU_ITEM_NORMAL, UI_DESIGN_COMMAND_PREVIEW_CUSTOM);
 		(void)xuiMenuSetItems(pApp->pViewMenu, arrItems, n);
 	}
 	if ( pApp->pToolsMenu != NULL ) {
@@ -6603,7 +6889,7 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 		     (fScrollX != 0.0f) || (fScrollY != 0.0f) ||
 		     (sFindTitle == NULL) || (strcmp(sFindTitle, "Find Text") != 0) ||
 		     (sReplaceTitle == NULL) || (strcmp(sReplaceTitle, "Replace Text") != 0) ||
-		     (xuiCodeEditGetFindWindow(pCodeNode->pWidget) == NULL) ) {
+		     !xuiWindowIsOpen(xuiCodeEditGetFindWindow(pCodeNode->pWidget)) ) {
 			printf("xui_uidesign exercise-code-edit-core-failed id=%d options=%u\n", iCodeEdit, iOptions);
 			return XUI_ERROR;
 		}
@@ -6696,6 +6982,8 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 				bDefaultDiagnosticMargin);
 			return XUI_ERROR;
 		}
+		if ( uiDesignAppSetNodeProperty(pApp, iCodeEdit, "behavior.findWindow", "0") != XUI_OK ||
+		     xuiWindowIsOpen(xuiCodeEditGetFindWindow(pCodeNode->pWidget)) ) return XUI_ERROR;
 	}
 	if ( iWindow != 0 ) {
 		ui_design_node_t* pWindowNode = uiDesignModelGetNode(&pApp->pSession->tModel, iWindow);
@@ -6976,6 +7264,9 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 				fScrollbarSize);
 			return XUI_ERROR;
 		}
+		/* Release the modal preview before the next control exercises focus. */
+		if ( uiDesignAppSetNodeProperty(pApp, iPopup, "behavior.open", "false") != XUI_OK ||
+		     xuiPopupIsOpen(pPopupNode->pWidget) ) return XUI_ERROR;
 	}
 	{
 		int iPopupContent;
@@ -7019,6 +7310,8 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 			printf("xui_uidesign exercise-popup-content-failed id=%d\n", iPopupContent);
 			return XUI_ERROR;
 		}
+		if ( uiDesignAppSetNodeProperty(pApp, iPopupContent, "behavior.open", "false") != XUI_OK ||
+		     xuiPopupIsOpen(pPopupContentNode->pWidget) ) return XUI_ERROR;
 	}
 	if ( iRadioGroup != 0 ) {
 		ui_design_node_t* pGroupNode = uiDesignModelGetNode(&pApp->pSession->tModel, iRadioGroup);
@@ -7273,7 +7566,6 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 	}
 	if ( iMenu != 0 ) {
 		ui_design_node_t* pMenuNode = uiDesignModelGetNode(&pApp->pSession->tModel, iMenu);
-		xui_widget pMenuContent;
 		xui_widget pMenuWidget;
 		const xui_menu_item_t* pRunItem;
 		const xui_menu_item_t* pItem;
@@ -7311,8 +7603,7 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 		(void)uiDesignAppSetNodeProperty(pApp, iMenu, "appearance.markColor", "#A0A1A2");
 		(void)uiDesignAppSetNodeProperty(pApp, iMenu, "appearance.separatorColor", "#B0B1B2");
 		(void)uiDesignAppSetNodeProperty(pApp, iMenu, "appearance.focusColor", "#C0C1C2");
-		pMenuContent = (pMenuNode != NULL && pMenuNode->pWidget != NULL) ? xuiPopupGetContentWidget(pMenuNode->pWidget) : NULL;
-		pMenuWidget = (pMenuContent != NULL) ? xuiWidgetGetFirstChild(pMenuContent) : NULL;
+		pMenuWidget = (pMenuNode != NULL && pMenuNode->pWidget != NULL) ? xuiWidgetGetFirstChild(pMenuNode->pWidget) : NULL;
 		pRunItem = (pMenuWidget != NULL) ? xuiMenuGetItem(pMenuWidget, 0) : NULL;
 		pItem = (pMenuWidget != NULL) ? xuiMenuGetItem(pMenuWidget, 1) : NULL;
 		pMoreItem = (pMenuWidget != NULL) ? xuiMenuGetItem(pMenuWidget, 2) : NULL;
@@ -7322,8 +7613,8 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 			(void)xuiMenuGetColors(pMenuWidget, &tMenuColors);
 		}
 		if ( (pMenuNode == NULL) || (pMenuNode->pWidget == NULL) ||
-		     (xuiPopupIsOpen(pMenuNode->pWidget) == 0) ||
 		     (pMenuWidget == NULL) ||
+		     !xuiWidgetGetVisible(pMenuWidget) || xuiMenuGetPopupWidget(pMenuWidget) != NULL ||
 		     (xuiMenuGetItemCount(pMenuWidget) != 3) ||
 		     (xuiMenuGetHoverIndex(pMenuWidget) != 0) ||
 		     (pRunItem == NULL) ||
@@ -7377,6 +7668,8 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 				tMenuColors.iPanelColor);
 			return XUI_ERROR;
 		}
+		if ( uiDesignAppSetNodeProperty(pApp, iMenu, "behavior.previewOpen", "false") != XUI_OK ||
+		     xuiMenuIsOpen(pMenuWidget) ) return XUI_ERROR;
 	}
 	if ( iMsgBox != 0 ) {
 		ui_design_node_t* pMsgNode = uiDesignModelGetNode(&pApp->pSession->tModel, iMsgBox);
@@ -8401,6 +8694,8 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 			}
 			return XUI_ERROR;
 		}
+		if ( uiDesignAppSetNodeProperty(pApp, iMenuBar, "data.openIndex", "-1") != XUI_OK ||
+		     xuiMenuBarIsOpen(pMenuNode->pWidget) ) return XUI_ERROR;
 	}
 	if ( iToolbar != 0 ) {
 		ui_design_node_t* pToolbarNode = uiDesignModelGetNode(&pApp->pSession->tModel, iToolbar);
@@ -8704,10 +8999,10 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 		iAnimFlags = 0u;
 		iAnimTint = 0u;
 		fAnimScale = 0.0f;
-		(void)uiDesignAppSetNodeProperty(pApp, iInventoryGrid, "data.slots", "Gem|4|G|selected+cooldown+durability+radial|#112233|2001|10|7|0.25|0.8|2|3|#AABBCC||||||5|1.5|#445566\nKey|1|K|locked|#223344|2002|1|8|0|1|0|0|#FFFFFF||||||0|1|#FFFFFF");
+		(void)uiDesignAppSetNodeProperty(pApp, iInventoryGrid, "data.slots", "Gem|4|G|selected+cooldown+durability+radial|#112233|2001|10|7|0.25|0.8|2|3|#AABBCC||||||5|1.5|#445566\nKey|1|K||#223344|2002|1|8|0|1|0|0|#FFFFFF||||||0|1|#FFFFFF\nLocked box|1|B|locked|#334455|2003|1|9");
 		(void)uiDesignAppSetNodeProperty(pApp, iInventoryGrid, "data.slotCount", "6");
 		(void)uiDesignAppSetNodeProperty(pApp, iInventoryGrid, "data.current", "0");
-		(void)uiDesignAppSetNodeProperty(pApp, iInventoryGrid, "data.selectedSlots", "0|true\n1|true");
+		(void)uiDesignAppSetNodeProperty(pApp, iInventoryGrid, "data.selectedSlots", "0|true\n1|true\n2|true");
 		(void)uiDesignAppSetNodeProperty(pApp, iInventoryGrid, "metrics.columns", "3");
 		(void)uiDesignAppSetNodeProperty(pApp, iInventoryGrid, "metrics.slotSize", "50");
 		(void)uiDesignAppSetNodeProperty(pApp, iInventoryGrid, "metrics.slotGap", "4");
@@ -8769,6 +9064,7 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 		     (xuiInventoryGridGetCurrent(pInventoryNode->pWidget) != 0) ||
 		     (xuiInventoryGridGetSelected(pInventoryNode->pWidget, 0) == 0) ||
 		     (xuiInventoryGridGetSelected(pInventoryNode->pWidget, 1) == 0) ||
+		     (xuiInventoryGridGetSelected(pInventoryNode->pWidget, 2) != 0) ||
 		     (xuiInventoryGridGetTooltipVisible(pInventoryNode->pWidget) != 0) ||
 		     (strcmp(tSlot.sText, "Gem") != 0) ||
 		     (strcmp(tSlot.sHotkey, "G") != 0) ||
@@ -9981,7 +10277,8 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 		     (xuiColorPickerGetColor(pColorNode->pWidget) != XUI_COLOR_RGBA(17, 34, 51, 255)) ||
 		     (xuiColorPickerGetPaletteCount(pColorNode->pWidget) != 3) ||
 		     (xuiColorPickerGetPaletteColor(pColorNode->pWidget, 1) != XUI_COLOR_RGBA(160, 176, 192, 255)) ||
-		     (fA != 320.0f) || (fB != 260.0f) ||
+		     (fA != 408.0f) || (fB != 260.0f) ||
+		     (uiDesignNodeGetPropertyFloat(pColorNode, "metrics.popupWidth", 0.0f) != 320.0f) ||
 		     (xuiColorPickerGetPopupPlacement(pColorNode->pWidget) != XUI_COLOR_PICKER_POPUP_BOTTOM) ) {
 			printf("xui_uidesign exercise-color-picker-properties-failed id=%d\n", iColorPicker);
 			return XUI_ERROR;
@@ -10614,7 +10911,7 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 		(void)uiDesignAppSetNodeProperty(pApp, iTabs, "appearance.activeTextColor", "#717273");
 		(void)uiDesignAppSetNodeProperty(pApp, iTabs, "appearance.borderColor", "#102030");
 		(void)uiDesignAppSetNodeProperty(pApp, iTabs, "appearance.clientColor", "#203040");
-		(void)uiDesignAppSetNodeProperty(pApp, iTabs, "value.scrollX", "24");
+		(void)uiDesignAppSetNodeProperty(pApp, iTabs, "value.scrollX", "109");
 		fA = fB = 0.0f;
 		if ( pTabsNode != NULL && pTabsNode->pWidget != NULL ) {
 			fScrollBeforeLayout = xuiTabsGetScroll(pTabsNode->pWidget);
@@ -10644,7 +10941,9 @@ static int __uiDesignSeedExercise(ui_design_app_t* pApp)
 		     (xuiTabsGetSelected(pTabsNode->pWidget) != 1) ||
 		     (xuiTabsGetPlacement(pTabsNode->pWidget) != XUI_TABS_PLACEMENT_BOTTOM) ||
 		     (xuiTabsIsScrollable(pTabsNode->pWidget) != 1) ||
-		     (fScrollBeforeLayout != 24.0f) ||
+		     (fScrollBeforeLayout != 109.0f) ||
+		     (xuiTabsGetScroll(pTabsNode->pWidget) != 109.0f) ||
+		     (xuiTabsGetTabRect(pTabsNode->pWidget, 0).fW != 0.0f) ||
 		     (tCloseRect.fW <= 0.0f) || (tCloseRect.fH <= 0.0f) ||
 		     (fA != 110.0f) || (fB != 34.0f) ||
 		     (iBackgroundColor != XUI_COLOR_RGBA(1, 2, 3, 255)) ||
@@ -11022,7 +11321,8 @@ static int __uiDesignExerciseWorkbench(ui_design_app_t* pApp)
 	WB_CHECK(xuiDockPanelGetWindowInfo(pApp->pDock, pApp->iToolboxWindow, &info) == XUI_OK && info.iState == XUI_DOCK_PANEL_WINDOW_HIDDEN);
 	WB_CHECK(uiDesignWorkbenchResetLayout(pApp) == XUI_OK);
 	WB_CHECK(uiDesignFileWrite(pApp->sWorkspacePath, "broken workspace") == XUI_OK);
-	WB_CHECK(uiDesignWorkbenchLoadLayout(pApp) != XUI_OK && pApp->bWorkspaceLoadFailed);
+	const xerror* pPriorError = xrtGetError();
+	WB_CHECK(uiDesignWorkbenchLoadLayout(pApp) != XUI_OK && pApp->bWorkspaceLoadFailed && xrtGetError() == pPriorError);
 	WB_CHECK(uiDesignWorkbenchSaveLayout(pApp) == XUI_OK);
 	text = uiDesignFileRead(pApp->sWorkspacePath, 1024);
 	WB_CHECK(text && strcmp(text, "broken workspace") == 0); free(text);
@@ -11035,6 +11335,334 @@ static int __uiDesignExerciseWorkbench(ui_design_app_t* pApp)
 	uiDesignAppSetStatus(pApp, "Workbench checks passed / 字体清晰度测试");
 	printf("workbench-tests: sessions, undo isolation, guarded exit, native close/input, conflicts and layout passed\n");
 #undef WB_CHECK
+	return XUI_OK;
+}
+
+static int __uiDesignExerciseSplitLayout(ui_design_app_t* pApp)
+{
+	ui_design_model_t* pModel = &pApp->pSession->tModel;
+	xui_context pContext = pApp->pContext;
+	ui_design_node_t* pSplit;
+	ui_design_node_t* pChild;
+	xui_rect_t tWorld;
+	xui_rect_t tPane;
+	xui_rect_t tDivider;
+	char* sSaved = NULL;
+	int iSplit;
+	int iChild;
+	int iX;
+	int iY;
+	int iHistory;
+	int iRet;
+#define SPLIT_CHECK(condition) do { if ( !(condition) ) { printf("UIDesign split exercise failed at %d: %s\n", __LINE__, #condition); return XUI_ERROR; } } while (0)
+	SPLIT_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_SPLIT_LAYOUT, 350, 220, &iSplit) == XUI_OK);
+	SPLIT_CHECK(uiDesignAppSetNodeRect(pApp, iSplit, (xui_rect_t){50, 70, 600, 250}) == XUI_OK);
+	SPLIT_CHECK(uiDesignAppSetNodeProperty(pApp, iSplit, "data.panes", "Navigation|fixed|1|240|80|350|17\nDetails|grow|1|0|40|0|31") == XUI_OK);
+	SPLIT_CHECK(xuiLayout(pContext) == XUI_OK);
+	pSplit = uiDesignModelGetNode(pModel, iSplit);
+	SPLIT_CHECK(uiDesignCanvasGetSplitPaneRect(pApp, pSplit, 1, &tPane) == XUI_OK);
+	SPLIT_CHECK(tPane.fX == 293 && tPane.fW == 357);
+	SPLIT_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_LABEL, 310, 120, &iChild) == XUI_OK);
+	pChild = uiDesignModelGetNode(pModel, iChild);
+	SPLIT_CHECK(pChild->iParentId == iSplit && uiDesignNodeGetPropertyInt(pChild, "layout.splitPaneId", 0) == 31);
+	SPLIT_CHECK(xuiLayout(pContext) == XUI_OK);
+	float fChildLayoutX = xuiWidgetGetRect(pChild->pWidget).fX;
+	tWorld = xuiWidgetGetWorldRect(pChild->pWidget);
+	iX = tWorld.fX + 8;
+	iY = tWorld.fY + 8;
+	xui_rect_t tDestination = xuiWidgetGetWorldRect(xuiSplitLayoutGetPaneWidget(pSplit->pWidget, 0));
+	iHistory = pApp->pSession->iUndoCount;
+	SPLIT_CHECK(xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pApp->pOverlay);
+	SPLIT_CHECK(xuiInputPointerMove(pContext, tDestination.fX + 90, iY, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && pApp->iCanvasDropPane == 0);
+	SPLIT_CHECK(xuiInputPointerUp(pContext, tDestination.fX + 90, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK);
+	SPLIT_CHECK(uiDesignNodeGetPropertyInt(pChild, "layout.splitPaneId", 0) == 17 && pApp->pSession->iUndoCount == iHistory + 1);
+	SPLIT_CHECK(xuiLayout(pContext) == XUI_OK && xuiWidgetGetRect(pChild->pWidget).fX == fChildLayoutX &&
+		xuiWidgetGetParent(pChild->pWidget) == xuiSplitLayoutGetPaneWidget(pSplit->pWidget, 0));
+	SPLIT_CHECK(uiDesignAppExecuteCommand(pApp, UI_DESIGN_COMMAND_EDIT_UNDO) == XUI_OK);
+	pSplit = uiDesignModelGetNode(pModel, iSplit);
+	pChild = uiDesignModelGetNode(pModel, iChild);
+	SPLIT_CHECK(uiDesignNodeGetPropertyInt(pChild, "layout.splitPaneId", 0) == 31);
+	SPLIT_CHECK(pApp->iTreePartCount == 2 && xuiLayout(pContext) == XUI_OK);
+	int iTreeRow = xuiTreeViewGetVisibleIndexOfId(pApp->pTree, pApp->pTreeParts[0].iTreeId);
+	SPLIT_CHECK(iTreeRow >= 0);
+	tWorld = xuiWidgetGetWorldRect(pApp->pTree);
+	tPane = xuiTreeViewGetItemRect(pApp->pTree, iTreeRow);
+	iX = tWorld.fX + tPane.fX + tPane.fW / 2;
+	iY = tWorld.fY + tPane.fY + tPane.fH / 2;
+	SPLIT_CHECK(xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK);
+	SPLIT_CHECK(pApp->iSelectedPartId == 17 && xuiPropertyGridFindProperty(pApp->pPropertyGrid, "pane.fixed") >= 0);
+	SPLIT_CHECK(xuiLayout(pContext) == XUI_OK);
+	tWorld = xuiWidgetGetWorldRect(xuiSplitLayoutGetPaneWidget(pSplit->pWidget, 1));
+	iX = tWorld.fX + 8;
+	iY = tWorld.fY + 10;
+	SPLIT_CHECK(xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK);
+	SPLIT_CHECK(pApp->iSelectedPartId == 31 && xuiLayout(pContext) == XUI_OK);
+	tWorld = xuiWidgetGetWorldRect(pSplit->pWidget);
+	tDivider = xuiSplitLayoutGetDividerLayoutRect(pSplit->pWidget, 0);
+	iX = tWorld.fX + tDivider.fX;
+	iY = tWorld.fY + tDivider.fY + 50;
+	iHistory = pApp->pSession->iUndoCount;
+	SPLIT_CHECK(xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pApp->pOverlay);
+	SPLIT_CHECK(xuiInputPointerMove(pContext, iX + 200, iY, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && pApp->fCanvasDividerPosition == 350);
+	SPLIT_CHECK(xuiInputPointerMove(pContext, iX + 40, iY, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiSplitLayoutGetPaneFixedSize(pSplit->pWidget, 0) == 240);
+	SPLIT_CHECK(xuiInputPointerUp(pContext, iX + 40, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && pApp->pSession->iUndoCount == iHistory + 1);
+	SPLIT_CHECK(xuiSplitLayoutGetPaneFixedSize(pSplit->pWidget, 0) == 280);
+	SPLIT_CHECK(uiDesignAppExecuteCommand(pApp, UI_DESIGN_COMMAND_EDIT_UNDO) == XUI_OK);
+	pSplit = uiDesignModelGetNode(pModel, iSplit);
+	SPLIT_CHECK(xuiSplitLayoutGetPaneFixedSize(pSplit->pWidget, 0) == 240);
+	SPLIT_CHECK(uiDesignAppExecuteCommand(pApp, UI_DESIGN_COMMAND_EDIT_REDO) == XUI_OK);
+	pSplit = uiDesignModelGetNode(pModel, iSplit);
+	SPLIT_CHECK(xuiSplitLayoutGetPaneFixedSize(pSplit->pWidget, 0) == 280);
+	SPLIT_CHECK(uiDesignDocumentSaveModel(pModel, &sSaved) == XUI_OK);
+	iRet = __uiDesignAppRestoreSnapshot(pApp, sSaved);
+	free(sSaved);
+	SPLIT_CHECK(iRet == XUI_OK);
+	pSplit = uiDesignModelGetNode(pModel, iSplit);
+	pChild = uiDesignModelGetNode(pModel, iChild);
+	SPLIT_CHECK(xuiWidgetGetParent(pChild->pWidget) == xuiSplitLayoutGetPaneWidget(pSplit->pWidget, 1));
+	SPLIT_CHECK(uiDesignAppSetNodeRect(pApp, iSplit, (xui_rect_t){50, 70, 680, 250}) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	SPLIT_CHECK(xuiSplitLayoutGetPaneSize(pSplit->pWidget, 0) == 280 && xuiSplitLayoutGetPaneSize(pSplit->pWidget, 1) == 397);
+	SPLIT_CHECK(uiDesignAppSetNodeProperty(pApp, iSplit, "data.panes", "Details|grow|1|0|40|0|31\nNavigation|fixed|1|280|80|350|17") == XUI_OK);
+	SPLIT_CHECK(xuiWidgetGetParent(pChild->pWidget) == xuiSplitLayoutGetPaneWidget(pSplit->pWidget, 0));
+	printf("UIDesign split exercise passed: hit testing, pane selection, reparent, undo, divider limits, persistence and reordering\n");
+#undef SPLIT_CHECK
+	return XUI_OK;
+}
+
+static int __uiDesignExerciseDrag(ui_design_app_t* pApp, xui_widget pCapture, int iX, int iY, int iToX, int iToY)
+{
+	xui_context pContext = pApp->pContext;
+	if ( xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) != XUI_OK ||
+	     xuiDispatchPendingEvents(pContext) != XUI_OK || xuiGetPointerCapture(pContext) != pCapture ) return XUI_ERROR_INVALID_STATE;
+	if ( xuiLayout(pContext) != XUI_OK ) return XUI_ERROR;
+	if ( xuiInputPointerMove(pContext, iToX, iToY, XUI_POINTER_BUTTON_LEFT) != XUI_OK ||
+	     xuiDispatchPendingEvents(pContext) != XUI_OK ||
+	     xuiInputPointerUp(pContext, iToX, iToY, XUI_POINTER_BUTTON_LEFT, 0) != XUI_OK ||
+	     xuiDispatchPendingEvents(pContext) != XUI_OK ) return XUI_ERROR;
+	uiDesignCanvasFinishNativeEdit(pApp);
+	return xuiLayout(pContext);
+}
+
+static int __uiDesignExerciseDirectEdit(ui_design_app_t* pApp)
+{
+	ui_design_model_t* pModel = &pApp->pSession->tModel;
+	xui_context pContext = pApp->pContext;
+	ui_design_node_t* pNode;
+	int iId;
+	int iHistory;
+	char* sSnapshot = NULL;
+#define EDIT_CHECK(condition) do { if ( !(condition) ) { printf("UIDesign direct edit exercise failed at %d: %s\n", __LINE__, #condition); return XUI_ERROR; } } while (0)
+	for ( int i = 0; i < 2; ++i ) {
+		ui_design_node_type_t iType = i == 0 ? UI_DESIGN_NODE_TABLEVIEW : UI_DESIGN_NODE_TABLEGRID;
+		EDIT_CHECK(uiDesignAppAddNodeAt(pApp, iType, 100 + i * 440, 90, &iId) == XUI_OK);
+		EDIT_CHECK(uiDesignAppSetNodeRect(pApp, iId, (xui_rect_t){30 + i * 440, 35, 385, 155}) == XUI_OK);
+		EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iId, "data.columns", "Name|130|text|name|true|true|left|48|170\nWidth|82|float|width") == XUI_OK);
+		EDIT_CHECK(uiDesignAppSelectNode(pApp, iId) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+		pNode = uiDesignModelGetNode(pModel, iId);
+		xui_widget pTable = uiDesignRegistryTableView(pNode);
+		xui_rect_t tWorld = xuiWidgetGetWorldRect(pTable);
+		xui_rect_t tViewport = xuiTableViewGetViewportRect(pTable);
+		int iX = (int)(tWorld.fX + tViewport.fX + 130);
+		int iY = (int)(tWorld.fY + tViewport.fY - 9);
+		iHistory = pApp->pSession->iUndoCount;
+		EDIT_CHECK(__uiDesignExerciseDrag(pApp, pApp->pOverlay, iX, iY, iX + 70, iY) == XUI_OK);
+		EDIT_CHECK(xuiTableViewGetColumnWidth(pTable, 0) == 170 && pApp->pSession->iUndoCount == iHistory + 1);
+		EDIT_CHECK(strcmp(uiDesignNodeGetProperty(pNode, "data.columns", ""), "Name|170|text|name|true|true|left|48|170\nWidth|82|float|width") == 0);
+	}
+	EDIT_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_LISTVIEW, 95, 290, &iId) == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetNodeRect(pApp, iId, (xui_rect_t){30, 225, 190, 140}) == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iId, "data.items", "Alpha|true|true\nBeta|false|false\nGamma|true|false") == XUI_OK);
+	EDIT_CHECK(uiDesignAppSelectNode(pApp, iId) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	pNode = uiDesignModelGetNode(pModel, iId);
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pNode->pWidget);
+	xui_rect_t tFirst = xuiListViewGetItemRect(pNode->pWidget, 0);
+	xui_rect_t tLast = xuiListViewGetItemRect(pNode->pWidget, 2);
+	int iX = (int)(tWorld.fX + tFirst.fX + 36);
+	iHistory = pApp->pSession->iUndoCount;
+	EDIT_CHECK(__uiDesignExerciseDrag(pApp, pApp->pOverlay, iX, tWorld.fY + tFirst.fY + 10, iX, tWorld.fY + tLast.fY + tLast.fH - 4) == XUI_OK);
+	EDIT_CHECK(strcmp(xuiListViewGetItemText(pNode->pWidget, 2), "Alpha") == 0 && xuiListViewIsItemSelected(pNode->pWidget, 2) &&
+		!xuiListViewIsItemEnabled(pNode->pWidget, 0) && pApp->pSession->iUndoCount == iHistory + 1);
+	EDIT_CHECK(uiDesignAppExecuteCommand(pApp, UI_DESIGN_COMMAND_EDIT_UNDO) == XUI_OK);
+	pNode = uiDesignModelGetNode(pModel, iId);
+	EDIT_CHECK(strcmp(xuiListViewGetItemText(pNode->pWidget, 0), "Alpha") == 0);
+	EDIT_CHECK(uiDesignAppExecuteCommand(pApp, UI_DESIGN_COMMAND_EDIT_REDO) == XUI_OK);
+	EDIT_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_TREEVIEW, 320, 290, &iId) == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetNodeRect(pApp, iId, (xui_rect_t){240, 225, 190, 140}) == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iId, "data.nodes", "1|-1|0|Parent\n2|1|1|Child\n3|-1|0|Other") == XUI_OK);
+	EDIT_CHECK(uiDesignAppSelectNode(pApp, iId) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	pNode = uiDesignModelGetNode(pModel, iId);
+	tWorld = xuiWidgetGetWorldRect(pNode->pWidget);
+	tFirst = xuiTreeViewGetItemRect(pNode->pWidget, 0);
+	tLast = xuiTreeViewGetItemRect(pNode->pWidget, 2);
+	iX = (int)(tWorld.fX + tFirst.fX + 55);
+	EDIT_CHECK(__uiDesignExerciseDrag(pApp, pApp->pOverlay, iX, tWorld.fY + tFirst.fY + 10, iX, tWorld.fY + tLast.fY + tLast.fH - 4) == XUI_OK);
+	EDIT_CHECK(xuiTreeViewGetVisibleNodeId(pNode->pWidget, 0) == 3 && xuiTreeViewGetVisibleNodeId(pNode->pWidget, 2) == 2 &&
+		xuiTreeViewGetNodeById(pNode->pWidget, 2)->iParent == 1);
+	int iDock;
+	EDIT_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_DOCK_PANEL, 590, 310, &iDock) == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetNodeRect(pApp, iDock, (xui_rect_t){460, 225, 425, 290}) == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iDock, "data.windows", "Main|fill|0|true|true|Main|doc|true\nPreview|fill|0|true|true|Preview|doc\nTools|left|0.4|true|true|Tools|tools") == XUI_OK);
+	EDIT_CHECK(uiDesignAppSelectNode(pApp, iDock) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	pNode = uiDesignModelGetNode(pModel, iDock);
+	xui_widget pDock = pNode->pWidget;
+	xui_dock_window_info_t tPreview = {.iSize = sizeof(tPreview)}, tTools = {.iSize = sizeof(tTools)};
+	EDIT_CHECK(xuiDockPanelGetWindowInfo(pDock, 1, &tPreview) == XUI_OK && xuiDockPanelGetWindowInfo(pDock, 2, &tTools) == XUI_OK);
+	xui_dock_pane_info_t tToolPane = {.iSize = sizeof(tToolPane)};
+	EDIT_CHECK(xuiDockPanelGetPaneInfo(pDock, tTools.iPane, &tToolPane) == XUI_OK);
+	tWorld = xuiWidgetGetWorldRect(pDock);
+	iHistory = pApp->pSession->iUndoCount;
+	EDIT_CHECK(__uiDesignExerciseDrag(pApp, pDock, tWorld.fX + tPreview.tTabRect.fX + 12, tWorld.fY + tPreview.tTabRect.fY + 9,
+		tWorld.fX + tToolPane.tRect.fX + tToolPane.tRect.fW / 2, tWorld.fY + tToolPane.tRect.fY + tToolPane.tRect.fH / 2) == XUI_OK);
+	EDIT_CHECK(xuiDockPanelGetWindowInfo(pDock, 1, &tPreview) == XUI_OK && tPreview.iPane == tTools.iPane && pApp->pSession->iUndoCount == iHistory + 1);
+	EDIT_CHECK(pApp->iSelectedPartNodeId == iDock && pApp->iSelectedPartId == 2 && xuiPropertyGridFindProperty(pApp->pPropertyGrid, "member.title") >= 0);
+	EDIT_CHECK(xuiDockPanelGetPaneInfo(pDock, tTools.iPane, &tToolPane) == XUI_OK);
+	float fDockWidth = tToolPane.tRect.fW;
+	int iSeparator = (int)(tToolPane.tRect.fX + fDockWidth) + 1;
+	int iSeparatorY = (int)(tToolPane.tRect.fY + tToolPane.tRect.fH / 2);
+	xui_dock_hit_t tHit = {.iSize = sizeof(tHit)};
+	EDIT_CHECK(xuiDockPanelHitTest(pDock, iSeparator, iSeparatorY, &tHit) == XUI_OK && tHit.iType == XUI_DOCK_PANEL_HIT_SPLITTER);
+	iHistory = pApp->pSession->iUndoCount;
+	EDIT_CHECK(__uiDesignExerciseDrag(pApp, pDock, tWorld.fX + iSeparator, tWorld.fY + iSeparatorY,
+		tWorld.fX + iSeparator + 25, tWorld.fY + iSeparatorY) == XUI_OK);
+	EDIT_CHECK(xuiDockPanelGetPaneInfo(pDock, tTools.iPane, &tToolPane) == XUI_OK && tToolPane.tRect.fW > fDockWidth &&
+		pApp->pSession->iUndoCount == iHistory + 1);
+	fDockWidth = tToolPane.tRect.fW;
+	EDIT_CHECK(uiDesignAppSelectPart(pApp, iDock, 2) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	int iTitle = xuiPropertyGridFindProperty(pApp->pPropertyGrid, "member.title");
+	EDIT_CHECK(iTitle >= 0 && xuiPropertyGridBeginEditChecked(pApp->pPropertyGrid, iTitle) > 0);
+	EDIT_CHECK(xuiInputSetText(xuiGetFocusWidget(pContext), "Inspector Preview") == XUI_OK && xuiPropertyGridEndEdit(pApp->pPropertyGrid, 1) > 0);
+	pNode = uiDesignModelGetNode(pModel, iDock);
+	pDock = pNode->pWidget;
+	EDIT_CHECK(xuiLayout(pContext) == XUI_OK && strcmp(xuiDockPanelGetWindowTitle(pDock, 1), "Inspector Preview") == 0);
+	EDIT_CHECK(xuiDockPanelGetWindowInfo(pDock, 1, &tPreview) == XUI_OK && xuiDockPanelGetWindowInfo(pDock, 2, &tTools) == XUI_OK && tPreview.iPane == tTools.iPane);
+	EDIT_CHECK(xuiDockPanelGetPaneInfo(pDock, tTools.iPane, &tToolPane) == XUI_OK && tToolPane.tRect.fW == fDockWidth);
+	EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iDock, "data.regions", "right|pixel|100") == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	int iSizeMode;
+	float fRegionSize;
+	EDIT_CHECK(xuiDockPanelGetRegionSize(pDock, XUI_DOCK_PANEL_REGION_RIGHT, &iSizeMode, &fRegionSize) == XUI_OK &&
+		iSizeMode == XUI_DOCK_PANEL_SIZE_PIXEL && fRegionSize == 100);
+	EDIT_CHECK(xuiDockPanelGetPaneInfo(pDock, tTools.iPane, &tToolPane) == XUI_OK && tToolPane.tRect.fW == fDockWidth);
+	int iWindow = tToolPane.iActiveWindow;
+	xui_rect_t tClient;
+	EDIT_CHECK(uiDesignCanvasGetSlotRect(pApp, pNode, iWindow, &tClient) == XUI_OK);
+	int iDockChild;
+	EDIT_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_LABEL, tClient.fX + 18, tClient.fY + 18, &iDockChild) == XUI_OK);
+	ui_design_node_t* pChild = uiDesignModelGetNode(pModel, iDockChild);
+	EDIT_CHECK(pChild->iParentId == iDock && uiDesignNodeGetPropertyInt(pChild, "layout.dockWindow", -1) == iWindow);
+	EDIT_CHECK(xuiWidgetGetParent(pChild->pWidget) == xuiDockPanelGetWindowClient(pDock, iWindow));
+	EDIT_CHECK(uiDesignDocumentSaveModel(pModel, &sSnapshot) == XUI_OK);
+	int iRet = __uiDesignAppRestoreSnapshot(pApp, sSnapshot);
+	free(sSnapshot);
+	EDIT_CHECK(iRet == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	pDock = uiDesignModelGetNode(pModel, iDock)->pWidget;
+	EDIT_CHECK(xuiDockPanelGetWindowInfo(pDock, 1, &tPreview) == XUI_OK && xuiDockPanelGetWindowInfo(pDock, 2, &tTools) == XUI_OK && tPreview.iPane == tTools.iPane);
+	EDIT_CHECK(xuiDockPanelGetPaneInfo(pDock, tTools.iPane, &tToolPane) == XUI_OK && tToolPane.tRect.fW == fDockWidth);
+	EDIT_CHECK(strcmp(xuiDockPanelGetWindowTitle(pDock, 1), "Inspector Preview") == 0);
+	pChild = uiDesignModelGetNode(pModel, iDockChild);
+	EDIT_CHECK(xuiWidgetGetParent(pChild->pWidget) == xuiDockPanelGetWindowClient(pDock, iWindow));
+	for ( int i = 0; i < 2; ++i ) {
+		ui_design_node_type_t iType = i == 0 ? UI_DESIGN_NODE_TABS : UI_DESIGN_NODE_ACCORDION;
+		EDIT_CHECK(uiDesignAppAddNodeAt(pApp, iType, 85 + i * 225, 270, &iId) == XUI_OK);
+		EDIT_CHECK(uiDesignAppSetNodeRect(pApp, iId, (xui_rect_t){30 + i * 225, 225, 200, 165}) == XUI_OK);
+		if ( i == 0 ) {
+			EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iId, "data.items", "One|true|false\nTwo|true|false") == XUI_OK);
+			EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iId, "metrics.tabWidth", "72") == XUI_OK);
+		}
+		EDIT_CHECK(uiDesignAppSelectNode(pApp, iId) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+		pNode = uiDesignModelGetNode(pModel, iId);
+		xui_widget pWidget = pNode->pWidget;
+		tWorld = xuiWidgetGetWorldRect(pWidget);
+		xui_rect_t tHeader = i == 0 ? xuiTabsGetTabRect(pWidget, 1) : xuiAccordionGetHeaderRect(pWidget, 1);
+		EDIT_CHECK(tHeader.fW > 12.0f && tHeader.fH > 9.0f);
+		int iHeaderX = tWorld.fX + tHeader.fX + 12;
+		int iHeaderY = tWorld.fY + tHeader.fY + 9;
+		EDIT_CHECK(xuiInputPointerDown(pContext, iHeaderX, iHeaderY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiInputPointerUp(pContext, iHeaderX, iHeaderY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+		if ( i == 0 ) EDIT_CHECK(xuiTabsGetSelected(pWidget) == 1);
+		else EDIT_CHECK(xuiAccordionIsExpanded(pWidget, 1));
+		EDIT_CHECK(uiDesignCanvasGetSlotRect(pApp, pNode, 1, &tClient) == XUI_OK && tClient.fH > 0);
+		EDIT_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_LABEL, tClient.fX + 10, tClient.fY + 10, &iDockChild) == XUI_OK);
+		pChild = uiDesignModelGetNode(pModel, iDockChild);
+		EDIT_CHECK(pChild->iParentId == iId && uiDesignNodeGetPropertyInt(pChild, i == 0 ? "layout.tabPage" : "layout.accordionSection", -1) == 1);
+		if ( i == 0 ) {
+			EDIT_CHECK(xuiLayout(pContext) == XUI_OK);
+			xui_rect_t tSource = xuiWidgetGetWorldRect(pChild->pWidget);
+			xui_rect_t tTab = xuiTabsGetTabRect(pWidget, 0);
+			int iHoverX = (int)(tWorld.fX + tTab.fX + 12), iHoverY = (int)(tWorld.fY + tTab.fY + 9);
+			iHistory = pApp->pSession->iUndoCount;
+			EDIT_CHECK(xuiInputPointerDown(pContext, tSource.fX + 9, tSource.fY + 9, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pApp->pOverlay);
+			EDIT_CHECK(xuiInputPointerMove(pContext, iHoverX, iHoverY, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK && xuiTabsGetSelected(pWidget) == 0);
+			xui_rect_t tTarget = xuiWidgetGetWorldRect(xuiTabsGetPageWidget(pWidget, 0));
+			EDIT_CHECK(xuiInputPointerUp(pContext, tTarget.fX + 30, tTarget.fY + 38, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+				xuiDispatchPendingEvents(pContext) == XUI_OK);
+			EDIT_CHECK(uiDesignNodeGetPropertyInt(pChild, "layout.tabPage", -1) == 0 && pApp->pSession->iUndoCount == iHistory + 1);
+		}
+	}
+	int iContainer;
+	int iFirst;
+	int iSecond;
+	EDIT_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_WIDGET, 115, 140, &iContainer) == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetNodeRect(pApp, iContainer, (xui_rect_t){40, 42, 315, 151}) == XUI_OK);
+	char sLayout[12];
+	snprintf(sLayout, sizeof(sLayout), "%d", XUI_LAYOUT_ROW);
+	EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iContainer, "layout.type", sLayout) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	EDIT_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_LABEL, 58, 58, &iFirst) == XUI_OK);
+	EDIT_CHECK(uiDesignAppAddNodeAt(pApp, UI_DESIGN_NODE_LABEL, 182, 58, &iSecond) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	xui_rect_t tFrom = xuiWidgetGetWorldRect(uiDesignModelGetNode(pModel, iFirst)->pWidget);
+	xui_rect_t tTo = xuiWidgetGetWorldRect(uiDesignModelGetNode(pModel, iSecond)->pWidget);
+	iHistory = pApp->pSession->iUndoCount;
+	EDIT_CHECK(__uiDesignExerciseDrag(pApp, pApp->pOverlay, tFrom.fX + 12, tFrom.fY + 12, tTo.fX + tTo.fW - 4, tTo.fY + 12) == XUI_OK);
+	EDIT_CHECK(__uiDesignAppNodeIndexById(pModel, iSecond) < __uiDesignAppNodeIndexById(pModel, iFirst) && pApp->pSession->iUndoCount == iHistory + 1);
+	EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iContainer, "layout.gap", "12") == XUI_OK);
+	EDIT_CHECK(uiDesignAppSelectNode(pApp, iContainer) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	tFrom = xuiWidgetGetWorldRect(uiDesignModelGetNode(pModel, iSecond)->pWidget);
+	tTo = xuiWidgetGetWorldRect(uiDesignModelGetNode(pModel, iFirst)->pWidget);
+	int iGapX = (int)((tFrom.fX + tFrom.fW + tTo.fX) / 2);
+	int iGapY = (int)(tFrom.fY + 14);
+	EDIT_CHECK(xuiInputSetModifiers(pContext, XUI_MOD_ALT) == XUI_OK);
+	EDIT_CHECK(__uiDesignExerciseDrag(pApp, pApp->pOverlay, iGapX, iGapY, iGapX + 10, iGapY) == XUI_OK);
+	EDIT_CHECK(xuiInputSetModifiers(pContext, 0) == XUI_OK);
+	EDIT_CHECK(uiDesignNodeGetPropertyInt(uiDesignModelGetNode(pModel, iContainer), "layout.gap", 0) == 22);
+	snprintf(sLayout, sizeof(sLayout), "%d", XUI_LAYOUT_TABLE);
+	EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iContainer, "layout.type", sLayout) == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iContainer, "layout.tableRows", "2") == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iContainer, "layout.tableColumns", "2") == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iContainer, "layout.tableRowsConfig", "0|fixed|36\n1|fill|1") == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetNodeProperty(pApp, iContainer, "layout.tableColumnsConfig", "0|fixed|65\n1|fill|1") == XUI_OK);
+	EDIT_CHECK(uiDesignAppSetTablePlacement(pApp, iFirst, 0, 0, 1, 1) == XUI_OK && uiDesignAppSetTablePlacement(pApp, iSecond, 0, 1, 1, 1) == XUI_OK);
+	EDIT_CHECK(uiDesignAppSelectNode(pApp, iFirst) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	pNode = uiDesignModelGetNode(pModel, iFirst);
+	tFrom = xuiWidgetGetWorldRect(pNode->pWidget);
+	tWorld = xuiWidgetGetWorldRect(uiDesignModelGetNode(pModel, iContainer)->pWidget);
+	EDIT_CHECK(__uiDesignExerciseDrag(pApp, pApp->pOverlay, tFrom.fX + 12, tFrom.fY + 12, tWorld.fX + 105, tWorld.fY + 65) == XUI_OK);
+	EDIT_CHECK(uiDesignNodeGetPropertyInt(pNode, "layout.tableCellRow", 0) == 1 && uiDesignNodeGetPropertyInt(pNode, "layout.tableCellColumn", 0) == 1);
+	EDIT_CHECK(uiDesignAppExecuteCommand(pApp, UI_DESIGN_COMMAND_EDIT_UNDO) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	pNode = uiDesignModelGetNode(pModel, iFirst);
+	tFrom = xuiWidgetGetWorldRect(pNode->pWidget);
+	EDIT_CHECK(__uiDesignExerciseDrag(pApp, pApp->pOverlay, tFrom.fX + tFrom.fW, tFrom.fY + tFrom.fH, tWorld.fX + 105, tWorld.fY + 65) == XUI_OK);
+	EDIT_CHECK(uiDesignNodeGetPropertyInt(pNode, "layout.tableCellRowSpan", 1) == 2 && uiDesignNodeGetPropertyInt(pNode, "layout.tableCellColumnSpan", 1) == 2);
+	tFrom = xuiWidgetGetWorldRect(pNode->pWidget);
+	iHistory = pApp->pSession->iUndoCount;
+	EDIT_CHECK(xuiInputPointerDown(pContext, tFrom.fX + 12, tFrom.fY + 12, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == pApp->pOverlay);
+	EDIT_CHECK(xuiInputPointerMove(pContext, tWorld.fX + 105, tWorld.fY + 65, XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK);
+	EDIT_CHECK(xuiInputKeyDown(pContext, XUI_KEY_ESCAPE, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK);
+	EDIT_CHECK(xuiInputPointerUp(pContext, tWorld.fX + 105, tWorld.fY + 65, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK);
+	EDIT_CHECK(pApp->iCanvasDragMode == 0 && pApp->pSession->iUndoCount == iHistory);
+	printf("UIDesign direct edit exercise passed: list and table edits, dock inspector rename, layout ordering and spans\n");
+#undef EDIT_CHECK
 	return XUI_OK;
 }
 
@@ -11067,6 +11695,8 @@ static int __uiDesignCreateAssets(ui_design_app_t* pApp)
 		iRet = __uiDesignAppRestoreSnapshot(pApp, sSnapshot);
 		free(sSnapshot);
 		if ( iRet != XUI_OK ) return iRet;
+		iRet = __uiDesignAppApplyViewportLayout(pApp, __uiDesignAppSurfaceWidth(pApp), __uiDesignAppSurfaceHeight(pApp));
+		if ( iRet != XUI_OK ) return iRet;
 		if ( pApp->bExercise ) {
 			iRet = __uiDesignExercisePreviewRuntime(pApp);
 			if ( iRet != XUI_OK ) return iRet;
@@ -11093,9 +11723,9 @@ static int __uiDesignCreateAssets(ui_design_app_t* pApp)
 	/* Dock clients become effectively visible during layout, before any
 	 * control preview is allowed to open an owned popup. */
 	if ( iRet == XUI_OK ) iRet = xuiLayout(pApp->pContext);
+	if ( iRet == XUI_OK && pApp->bSplitExercise ) iRet = __uiDesignExerciseSplitLayout(pApp);
 	if ( iRet == XUI_OK && pApp->bExercise ) iRet = __uiDesignSeedExercise(pApp);
 	if ( iRet == XUI_OK && pApp->bCollectionDemo ) iRet = uiDesignInspectorShowCollectionDemo(pApp);
-	if ( iRet == XUI_OK && pApp->bCollectionExercise ) iRet = uiDesignInspectorExerciseCollectionCatalog(pApp);
 	if ( iRet == XUI_OK ) {
 		sSnapshot = NULL;
 		iRet = __uiDesignCaptureSnapshot(pApp, &sSnapshot);
@@ -11109,12 +11739,15 @@ static void __uiDesignDestroyAssets(ui_design_app_t* pApp)
 {
 	int i;
 	if ( pApp == NULL ) return;
+	uiDesignCanvasClearLayoutTracks(pApp);
 	uiDesignWorkbenchShutdown(pApp);
 	uiDesignInspectorCloseComplexEditor(pApp);
 	if ( pApp->pSession ) __uiDesignAppClearNodeRuntime(pApp);
 	if ( pApp->pFileDialog ) xuiFileDialogDestroy(pApp->pFileDialog);
 	if ( pApp->pUnsavedBox ) xuiMsgBoxDestroy(pApp->pUnsavedBox);
 	if ( pApp->pContext ) { xuiDestroy(pApp->pContext); pApp->pContext = NULL; }
+	free(pApp->pTreeParts);
+	pApp->pTreeParts = NULL;
 	free(pApp->arrComplexEditorCellText);
 	pApp->arrComplexEditorCellText = NULL;
 	for ( i = 0; i < pApp->iSessionCount; ++i ) uiDesignSessionDestroy(pApp->arrSessions[i]);
@@ -11250,11 +11883,11 @@ static int __uiDesignPreviewFrame(ui_design_app_t* pApp)
 	     (pApp->fMaxSeconds > 0.0 && xgeTimer() >= pApp->fMaxSeconds) ) {
 		memset(&tStats, 0, sizeof(tStats));
 		(void)xuiGetRenderStats(pApp->pContext, &tStats);
-		printf("xui_uidesign preview-summary frames=%d nodes=%d caches=%d/%d\n",
+		printf("xui_uidesign preview-summary frames=%d nodes=%d caches=%d/%d viewport=%dx%d\n",
 			pApp->iFrame,
 			pApp->pSession->tModel.iNodeCount,
 			tStats.iUpdatedCaches,
-			tStats.iDrawnCaches);
+			tStats.iDrawnCaches, iWidth, iHeight);
 		xgeQuit();
 	}
 	return XGE_OK;
@@ -11285,6 +11918,14 @@ static int __uiDesignFrame(void* pUser)
 	iRet = xuiDispatchPendingEvents(pApp->pContext);
 	if ( iRet != XUI_OK ) return __uiDesignFrameFail("dispatchEvents", iRet);
 	uiDesignInspectorUpdateComplexEditor(pApp);
+	uiDesignCanvasFinishNativeEdit(pApp);
+	if ( pApp->iFrame == 0 && (pApp->bCollectionExercise || pApp->bMemberEditorExercise || pApp->bDirectEditExercise) ) {
+		/* These exercises focus text editors after the platform input bridge is attached. */
+		if ( pApp->bCollectionExercise ) iRet = uiDesignInspectorExerciseCollectionCatalog(pApp);
+		else if ( pApp->bMemberEditorExercise ) iRet = uiDesignInspectorExerciseCollectionEditors(pApp);
+		if ( iRet == XUI_OK && pApp->bDirectEditExercise ) iRet = __uiDesignExerciseDirectEdit(pApp);
+		if ( iRet != XUI_OK ) return __uiDesignFrameFail("editor-exercise", iRet);
+	}
 	iRet = xuiLayout(pApp->pContext);
 	if ( iRet != XUI_OK ) return __uiDesignFrameFail("layout", iRet);
 	iRet = xuiUpdate(pApp->pContext, xgeGetDelta());

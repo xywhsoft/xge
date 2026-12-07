@@ -65,6 +65,9 @@ typedef enum ui_design_command_t {
 	UI_DESIGN_COMMAND_TOOL_INPUT,
 	UI_DESIGN_COMMAND_TOOL_TEXT_EDIT,
 	UI_DESIGN_COMMAND_PREVIEW,
+	UI_DESIGN_COMMAND_PREVIEW_NARROW,
+	UI_DESIGN_COMMAND_PREVIEW_WIDE,
+	UI_DESIGN_COMMAND_PREVIEW_CUSTOM,
 	UI_DESIGN_COMMAND_HELP_ABOUT,
 	UI_DESIGN_COMMAND_HELP_SHORTCUTS
 } ui_design_command_t;
@@ -91,11 +94,22 @@ typedef struct ui_design_clipboard_node_t {
 	int iPropertyCount;
 } ui_design_clipboard_node_t;
 
+typedef struct ui_design_tree_part_t {
+	int iTreeId;
+	int iOwnerId;
+	int iPaneId;
+	int iRow;
+} ui_design_tree_part_t;
+
 typedef struct ui_design_app_t {
 	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	int iSurfaceWidth;
+	int iPreviewWidth;
+	int iPreviewHeight;
+	xui_widget pPreviewSizeWindow;
+	xui_widget pPreviewSizeInput;
 	int iSurfaceHeight;
 	xui_font pFont;
 	xui_widget pRoot;
@@ -139,6 +153,12 @@ typedef struct ui_design_app_t {
 	xui_widget pComplexEditorDown;
 	xui_widget pComplexEditorOk;
 	xui_widget pComplexEditorCancel;
+	xui_widget pMemberText;
+	xui_widget arrMemberChecks[2];
+	xui_widget pMemberAdvanced;
+	xui_widget arrTableEditorSections[3];
+	xui_widget pDockMoveDestination;
+	xui_widget pTableMergeGuide;
 	xui_file_dialog pFileDialog;
 	xui_msgbox pUnsavedBox;
 	int iToolboxWindow;
@@ -164,6 +184,8 @@ typedef struct ui_design_app_t {
 	int bWorkspaceLoadFailed;
 	int iLastLayoutChange;
 	int bWorkbenchExercise;
+	int bSplitExercise;
+	int bDirectEditExercise;
 	char sScreenshotPath[UI_DESIGN_PATH_CAPACITY];
 	char sFontPath[UI_DESIGN_PATH_CAPACITY];
 	float fFontSize;
@@ -197,12 +219,36 @@ typedef struct ui_design_app_t {
 	uint32_t iToolboxCollapsedMask;
 	int bSyncingInspector;
 	int bSyncingTree;
+	int iTreePartCount;
+	ui_design_tree_part_t* pTreeParts;
+	int iTreePartCapacity;
 	int iCanvasDragMode;
 	int iCanvasDragHandle;
 	int iCanvasDragNodeId;
 	int arrCanvasDragNodeIds[UI_DESIGN_MAX_NODES];
 	xui_rect_t arrCanvasDragStartRects[UI_DESIGN_MAX_NODES];
 	int iCanvasDragNodeCount;
+	int iCanvasDropNodeId;
+	int iCanvasDropPane;
+	int iCanvasEditTarget;
+	int iCanvasMemberEditorNodeId;
+	int iCanvasMemberEditorIndex;
+	int bCanvasEditAfter;
+	int iCanvasNativeChange;
+	float fCanvasEditValue;
+	xui_rect_t tCanvasEditGuide;
+	xui_rect_t tCanvasHoverRow;
+	xui_rect_t* pCanvasTableTracks;
+	int iCanvasTableRows;
+	int iCanvasTableColumns;
+	int iCanvasLayoutKind;
+	int iCanvasTableRow;
+	int iCanvasTableColumn;
+	int bCanvasTableSpan;
+	float fCanvasDividerStart;
+	float fCanvasDividerPosition;
+	int iSelectedPartNodeId;
+	int iSelectedPartId;
 	float fCanvasDragStartX;
 	float fCanvasDragStartY;
 	xui_rect_t tCanvasDragStartRect;
@@ -216,6 +262,13 @@ typedef struct ui_design_app_t {
 	int bSyncingComplexEditor;
 	int bComplexEditorRefreshDetails;
 	int bComplexEditorModified;
+	int bComplexEditorChanged;
+	int iMemberEditor;
+	int bMemberAdvanced;
+	int bDockChoosingDestination;
+	int iDockRemovedWindow;
+	int iTableMergeStartRow;
+	int iTableMergeStartColumn;
 	int iComplexEditorSelected;
 	char sComplexEditorApplied[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
 	char arrComplexEditorMemberText[UI_DESIGN_COMPLEX_EDITOR_MAX_ROWS][UI_DESIGN_COMPLEX_EDITOR_CELL_CAPACITY + 32];
@@ -243,6 +296,7 @@ typedef struct ui_design_app_t {
 	int bExercise;
 	int bCollectionDemo;
 	int bCollectionExercise;
+	int bMemberEditorExercise;
 	int bExerciseSeeded;
 	int bPreviewRunner;
 	int bPreviewDeleteFile;
@@ -262,6 +316,12 @@ typedef struct ui_design_app_t {
 
 void uiDesignAppInvalidate(ui_design_app_t* pApp);
 int uiDesignAppSelectNode(ui_design_app_t* pApp, int iId);
+int uiDesignAppSelectPart(ui_design_app_t* pApp, int iId, int iPaneId);
+int uiDesignAppMoveNodeToSlot(ui_design_app_t* pApp, int iId, int iContainer, int iSlot, float fX, float fY);
+int uiDesignAppReorderChild(ui_design_app_t* pApp, int iSource, int iTarget, int bAfter);
+int uiDesignAppSetTablePlacement(ui_design_app_t* pApp, int iId, int iRow, int iColumn, int iRowSpan, int iColumnSpan);
+int uiDesignAppCommitSplitDivider(ui_design_app_t* pApp, int iSplit, int iDivider, float fPosition);
+int uiDesignAppSetSplitPanes(ui_design_app_t* pApp, int iSplit, const ui_design_split_pane_t* pPanes, int iCount);
 int uiDesignAppAddNodeSelection(ui_design_app_t* pApp, int iId);
 int uiDesignAppToggleNodeSelection(ui_design_app_t* pApp, int iId);
 int uiDesignAppAddNodeAt(ui_design_app_t* pApp, ui_design_node_type_t iType, float fDesignX, float fDesignY, int* pId);

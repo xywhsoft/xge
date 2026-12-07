@@ -17,7 +17,7 @@ if (!(Test-Path -LiteralPath $runtime) -or !(Test-Path -LiteralPath $import)) {
     throw 'Build the matching XGE/XUI SDK first. This script never overwrites the shared root build.'
 }
 $inputs = @($runtime, $import, (Join-Path $sdk 'include/xui.h'), (Join-Path $sdk 'include/xge.h'))
-$before = @($inputs | Get-FileHash -Algorithm SHA256)
+$before = @(Get-FileHash -LiteralPath $inputs -Algorithm SHA256)
 $shellSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'shell') -Filter '*.c')
 if ($shellSources | Select-String -Pattern '#include.*(uid_internal|uid_xui_internal|src/xui)') {
     throw 'The reference host must not use private component/XUI headers.'
@@ -48,7 +48,7 @@ if (Test-Path -LiteralPath $testSource) {
     & $Compiler @flags $testSource (Join-Path $sdk 'tests/xui/xui_test_proxy.c') $library $import '-o' (Join-Path $out 'component_test.exe')
     if ($LASTEXITCODE) { throw 'Test build failed' }
 }
-$after = @($inputs | Get-FileHash -Algorithm SHA256)
+$after = @(Get-FileHash -LiteralPath $inputs -Algorithm SHA256)
 for ($i = 0; $i -lt $before.Count; $i++) {
     if ($before[$i].Hash -ne $after[$i].Hash) { throw 'Shared SDK changed during build. Retry after the other build finishes.' }
 }

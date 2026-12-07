@@ -353,14 +353,16 @@ static int __uiDesignToolboxEvent(xui_widget pWidget, const xui_event_t* pEvent,
 		if ( pApp->bDraggingTool ) {
 			pApp->fDragX = pEvent->fX;
 			pApp->fDragY = pEvent->fY;
+			uiDesignCanvasRevealDropSlot(pApp, pEvent->fX, pEvent->fY, 0);
+			uiDesignAppInvalidate(pApp);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		break;
 	case XUI_EVENT_POINTER_UP:
 		if ( pEvent->iButton == XUI_POINTER_BUTTON_LEFT && pApp->bDraggingTool ) {
+			pApp->bDraggingTool = 0;
 			(void)xuiReleasePointerCapture(pApp->pContext, pWidget);
 			(void)uiDesignCanvasDropTool(pApp, pApp->iDraggingTool, pEvent->fX, pEvent->fY);
-			pApp->bDraggingTool = 0;
 			pApp->iDraggingTool = UI_DESIGN_NODE_NONE;
 			uiDesignAppInvalidate(pApp);
 			return XUI_EVENT_DISPATCH_STOP;
@@ -387,6 +389,7 @@ static int __uiDesignToolboxEvent(xui_widget pWidget, const xui_event_t* pEvent,
 		}
 		break;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
+		if ( pApp->bDraggingTool ) (void)uiDesignAppRollbackHistoryTransaction(pApp);
 		pApp->bDraggingTool = 0;
 		pApp->iDraggingTool = UI_DESIGN_NODE_NONE;
 		uiDesignAppInvalidate(pApp);

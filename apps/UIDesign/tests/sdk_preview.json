@@ -1,0 +1,42 @@
+{
+  "format": "xui.uidesign",
+  "version": 1,
+  "model": {
+    "nextId": 4,
+    "selectedId": 0,
+    "selection": [],
+    "nodes": [
+      {
+        "id": 1, "type": "code_edit", "parentId": 0,
+        "rect": {"x": 16, "y": 16, "w": 840, "h": 170},
+        "text": "Code", "visible": true, "enabled": true,
+        "properties": [
+          {"id": "metrics.lineNumberSizing", "value": "1"},
+          {"id": "metrics.lineNumberPadding", "value": "9"},
+          {"id": "metrics.lineNumberAlign", "value": "1"},
+          {"id": "behavior.changeMargin", "value": "false"}
+        ]
+      },
+      {
+        "id": 2, "type": "document_view", "parentId": 0,
+        "rect": {"x": 16, "y": 205, "w": 400, "h": 250},
+        "text": "Document view", "visible": true, "enabled": true,
+        "properties": [
+          {"id": "data.markdown", "value": "# Preview\n\n**Rendered** Markdown.\n"},
+          {"id": "behavior.displayMode", "value": "1"},
+          {"id": "value.documentZoom", "value": "1.25"}
+        ]
+      },
+      {
+        "id": 3, "type": "document_editor", "parentId": 0,
+        "rect": {"x": 442, "y": 205, "w": 414, "h": 250},
+        "text": "Document editor", "visible": true, "enabled": true,
+        "properties": [
+          {"id": "data.markdown", "value": "# Source\n\n- **Markdown**\n"},
+          {"id": "behavior.displayMode", "value": "2"},
+          {"id": "behavior.readonly", "value": "true"}
+        ]
+      }
+    ]
+  }
+}

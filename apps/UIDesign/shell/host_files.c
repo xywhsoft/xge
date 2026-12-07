@@ -153,9 +153,9 @@ int host_start_compiler(const char *compiler, const char *sdk, const char *work,
     n = snprintf(
         command, sizeof(command),
         "\"%s\" -std=c11 -shared -O0 -g -Wall -Wextra -Werror=implicit-function-declaration "
-        "-I\"%s\" -I\"%s/apps/UIDesign/component/include\" form.generated.c business.c "
-        "\"%s/build/xge.extlibs\" -o form.dll",
-        compiler, sdk, sdk, sdk);
+        "-I\"%s\" -I\"%s/include\" -I\"%s/apps/UIDesign/component/include\" "
+        "form.generated.c business.c \"%s/build/xge.lib\" -o form.dll",
+        compiler, sdk, sdk, sdk, sdk);
     if (n < 0 || n >= (int)sizeof(command) || !wide(command, cmd, HOST_PATH * 6) ||
         !wide(work, cwd, HOST_PATH) || !wide(compiler, exe, HOST_PATH) ||
         !host_path(path, sizeof(path), work, "build.log") || !wide(path, logpath, HOST_PATH))

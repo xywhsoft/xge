@@ -49,6 +49,18 @@ int uiDesignRegistryGetCategoryCount(void);
 const char* uiDesignRegistryGetCategory(int iIndex);
 const ui_design_property_def_t* uiDesignRegistryFindProperty(const ui_design_control_desc_t* pDesc, const char* sId);
 int uiDesignRegistryInitNodeProperties(const ui_design_control_desc_t* pDesc, ui_design_node_t* pNode);
+xui_widget uiDesignRegistryTableView(const ui_design_node_t* pNode);
+int uiDesignRegistryFormatTableWidth(const ui_design_node_t* pNode, int iColumn, float fWidth, char* sText, size_t iCapacity);
+int uiDesignRegistryFormatMember(const ui_design_node_t* pNode, const char* sProperty, int iMember, int iField, const char* sValue, char* sText, size_t iCapacity);
+int uiDesignRegistryFormatRowOrder(const ui_design_node_t* pNode, int iSource, int iTarget, int bAfter, char* sText, size_t iCapacity);
+int uiDesignRegistryBeginCollection(const char** ppText);
+int uiDesignRegistryReadCollectionRow(const char** ppText, char* sRow, char** ppFields, int iCapacity);
+int uiDesignRegistryWriteCollectionRow(char* sText, size_t iCapacity, size_t* pLength,
+	const char* const* ppFields, int iCount);
+int uiDesignRegistrySaveDockLayout(ui_design_node_t* pNode);
+int uiDesignRegistryRemoveDockWindowFromLayout(ui_design_node_t* pNode, int iWindow);
+void uiDesignRegistryClearDockLayout(ui_design_node_t* pNode);
+int uiDesignRegistryUpdateDockDefinitions(ui_design_node_t* pNode, const char* sProperty, const char* sValue);
 int uiDesignRegistryResolveTableGridEditorConfig(ui_design_node_t* pNode, xui_widget pWidget, int iRow, int iColumn, int iType, xui_table_grid_editor_config_t* pConfig);
 
 #ifdef __cplusplus

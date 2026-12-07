@@ -1,6 +1,7 @@
 #include "ui_design_model.h"
 
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -126,6 +127,8 @@ const char* uiDesignNodeTypeName(ui_design_node_type_t iType)
 	case UI_DESIGN_NODE_CODE_EDIT: return "code_edit";
 	case UI_DESIGN_NODE_FLOW_GRAPH: return "flow_graph";
 	case UI_DESIGN_NODE_WORKFLOW: return "workflow";
+	case UI_DESIGN_NODE_DOCUMENT_VIEW: return "document_view";
+	case UI_DESIGN_NODE_DOCUMENT_EDITOR: return "document_editor";
 	default: return "none";
 	}
 }
@@ -398,6 +401,8 @@ void uiDesignNodeTypeDefaultSize(ui_design_node_type_t iType, float* pW, float* 
 		fH = 30.0f;
 		break;
 	case UI_DESIGN_NODE_CODE_EDIT:
+	case UI_DESIGN_NODE_DOCUMENT_VIEW:
+	case UI_DESIGN_NODE_DOCUMENT_EDITOR:
 		fW = 360.0f;
 		fH = 220.0f;
 		break;
@@ -852,6 +857,136 @@ static int __uiDesignCountRows(const char* sText, int iMaxRows)
 	return iRows;
 }
 
+int uiDesignSplitFindPane(const ui_design_split_pane_t* pPanes, int iCount, int iPaneId)
+{
+	if ( iPaneId > 0 ) {
+		for ( int i = 0; i < iCount; ++i ) if ( pPanes[i].iId == iPaneId ) return i;
+	}
+	return -1;
+}
+
+static float __uiDesignSplitNumber(const char* sText, float fDefault)
+{
+	char* sEnd;
+	float fValue = strtof(sText, &sEnd);
+	return sEnd != sText && isfinite(fValue) ? fValue : fDefault;
+}
+
+int uiDesignSplitReadPanes(const ui_design_node_t* pNode, ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES])
+{
+	char sRows[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+	char sProperty[40];
+	char* sLine;
+	char* sNext;
+	int iRows = 0;
+	int iCount;
+
+	memset(arrPanes, 0, sizeof(*arrPanes) * XUI_SPLIT_LAYOUT_MAX_PANES);
+	__uiDesignCopyText(sRows, sizeof(sRows), uiDesignNodeGetProperty(pNode, "data.panes", ""));
+	for ( sLine = sRows; sLine != NULL && iRows < XUI_SPLIT_LAYOUT_MAX_PANES; sLine = sNext ) {
+		char* arrFields[7];
+		int iFields = 0;
+		sNext = strpbrk(sLine, "\r\n");
+		if ( sNext != NULL ) *sNext++ = '\0';
+		if ( sLine[0] == '\0' ) continue;
+		while ( sLine != NULL && iFields < 7 ) {
+			char* sSeparator = strchr(sLine, '|');
+			if ( sSeparator != NULL ) *sSeparator++ = '\0';
+			sLine += strspn(sLine, " \t");
+			char* sEnd = sLine + strlen(sLine);
+			while ( sEnd > sLine && (sEnd[-1] == ' ' || sEnd[-1] == '\t') ) *--sEnd = '\0';
+			arrFields[iFields++] = sLine;
+			sLine = sSeparator;
+		}
+		if ( arrFields[0][0] == '\0' ) continue;
+		ui_design_split_pane_t* pPane = &arrPanes[iRows];
+		__uiDesignCopyText(pPane->sTitle, sizeof(pPane->sTitle), arrFields[0]);
+		pPane->iMode = -1;
+		if ( iFields > 1 && arrFields[1][0] != '\0' ) {
+			const char* sMode = arrFields[1];
+			if ( __uiDesignTextNoCaseEqual(sMode, "fixed") || __uiDesignTextNoCaseEqual(sMode, "pixel") ||
+			     __uiDesignTextNoCaseEqual(sMode, "px") || strcmp(sMode, "1") == 0 ) pPane->iMode = XUI_SPLIT_PANE_FIXED;
+			else if ( __uiDesignTextNoCaseEqual(sMode, "grow") || __uiDesignTextNoCaseEqual(sMode, "weight") ||
+			          __uiDesignTextNoCaseEqual(sMode, "stretch") || strcmp(sMode, "0") == 0 ) pPane->iMode = XUI_SPLIT_PANE_GROW;
+		}
+		pPane->fWeight = (iFields > 2) ? __uiDesignSplitNumber(arrFields[2], 1.0f) : 1.0f;
+		pPane->fFixedSize = (iFields > 3) ? __uiDesignSplitNumber(arrFields[3], 0.0f) : 0.0f;
+		pPane->fMinSize = (iFields > 4) ? __uiDesignSplitNumber(arrFields[4], 0.0f) : 0.0f;
+		pPane->fMaxSize = (iFields > 5) ? __uiDesignSplitNumber(arrFields[5], 0.0f) : 0.0f;
+		if ( iFields > 6 ) {
+			char* sEnd;
+			long iId = strtol(arrFields[6], &sEnd, 10);
+			if ( *sEnd == '\0' && iId > 0 && iId <= INT_MAX && uiDesignSplitFindPane(arrPanes, iRows, (int)iId) < 0 ) pPane->iId = (int)iId;
+		}
+		++iRows;
+	}
+	iCount = uiDesignNodeGetPropertyInt(pNode, "data.paneCount", iRows != 0 ? iRows : 2);
+	if ( iCount < iRows ) iCount = iRows;
+	iCount = __uiDesignClampIntRange(iCount, 1, XUI_SPLIT_LAYOUT_MAX_PANES);
+	for ( int i = 0; i < iCount; ++i ) {
+		ui_design_split_pane_t* pPane = &arrPanes[i];
+		if ( pPane->iId == 0 ) {
+			int iId = i + 1;
+			while ( uiDesignSplitFindPane(arrPanes, iCount, iId) >= 0 ) ++iId;
+			pPane->iId = iId;
+		}
+		if ( i >= iRows ) snprintf(pPane->sTitle, sizeof(pPane->sTitle), "Pane %d", i + 1);
+		if ( i >= iRows || pPane->iMode < 0 ) {
+			snprintf(sProperty, sizeof(sProperty), "behavior.pane%dMode", i);
+			pPane->iMode = uiDesignNodeGetPropertyInt(pNode, sProperty, XUI_SPLIT_PANE_GROW);
+		}
+		if ( pPane->fWeight <= 0.0f ) pPane->fWeight = 1.0f;
+	}
+	return iCount;
+}
+
+int uiDesignSplitChildPane(const ui_design_node_t* pSplit, const ui_design_node_t* pChild)
+{
+	ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+	int iCount = uiDesignSplitReadPanes(pSplit, arrPanes);
+	int iIndex = uiDesignSplitFindPane(arrPanes, iCount, uiDesignNodeGetPropertyInt(pChild, "layout.splitPaneId", 0));
+	if ( iIndex >= 0 ) return iIndex;
+	return __uiDesignClampIntRange(uiDesignNodeGetPropertyInt(pChild, "layout.splitPane", 0), 0, iCount - 1);
+}
+
+int uiDesignSplitBindChild(ui_design_node_t* pChild, int iPane, int iPaneId)
+{
+	char sValue[24];
+	int iRet;
+	if ( pChild == NULL || iPane < 0 || iPaneId <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pChild->iPropertyCount + (__uiDesignNodeFindProperty(pChild, "layout.splitPane") < 0) +
+	     (__uiDesignNodeFindProperty(pChild, "layout.splitPaneId") < 0) > UI_DESIGN_MAX_NODE_PROPERTIES ) return XUI_ERROR_OUT_OF_MEMORY;
+
+	snprintf(sValue, sizeof(sValue), "%d", iPane);
+	iRet = uiDesignNodeSetProperty(pChild, "layout.splitPane", sValue);
+	if ( iRet != XUI_OK ) return iRet;
+	snprintf(sValue, sizeof(sValue), "%d", iPaneId);
+	return uiDesignNodeSetProperty(pChild, "layout.splitPaneId", sValue);
+}
+
+int uiDesignSplitFormatPanes(const ui_design_split_pane_t* pPanes, int iCount, char* sRows, size_t iCapacity)
+{
+	size_t iLength = 0;
+
+	if ( iCount < 1 || iCount > XUI_SPLIT_LAYOUT_MAX_PANES ) return XUI_ERROR_INVALID_ARGUMENT;
+	for ( int i = 0; i < iCount; ++i ) {
+		const ui_design_split_pane_t* pPane = &pPanes[i];
+		int iWritten = snprintf(sRows + iLength, iCapacity - iLength, "%s%s|%s|%.9g|%.9g|%.9g|%.9g|%d",
+			i == 0 ? "" : "\n", pPane->sTitle, pPane->iMode == XUI_SPLIT_PANE_FIXED ? "fixed" : "grow",
+			(double)pPane->fWeight, (double)pPane->fFixedSize, (double)pPane->fMinSize, (double)pPane->fMaxSize, pPane->iId);
+		if ( iWritten < 0 || (size_t)iWritten >= iCapacity - iLength ) return XUI_ERROR_BUFFER_TOO_SMALL;
+		iLength += (size_t)iWritten;
+	}
+	return XUI_OK;
+}
+
+int uiDesignSplitWritePanes(ui_design_node_t* pNode, const ui_design_split_pane_t* pPanes, int iCount)
+{
+	char sRows[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+	int iRet = uiDesignSplitFormatPanes(pPanes, iCount, sRows, sizeof(sRows));
+	return iRet == XUI_OK ? uiDesignNodeSetProperty(pNode, "data.panes", sRows) : iRet;
+}
+
 static void __uiDesignApplyChildHostRect(const ui_design_node_t* pNode, const ui_design_node_t* pChild, xui_rect_t* pRect)
 {
 	float fHeader;
@@ -890,12 +1025,10 @@ static void __uiDesignApplyChildHostRect(const ui_design_node_t* pNode, const ui
 		pRect->fW = __uiDesignMaxFloat(0.0f, pRect->fW - fBorder * 2.0f);
 		pRect->fH = __uiDesignMaxFloat(0.0f, pRect->fH - fBorder * 2.0f - fTitle);
 		break;
-	case UI_DESIGN_NODE_SPLIT_LAYOUT:
-		iCount = uiDesignNodeGetPropertyInt(pNode, "data.paneCount", __uiDesignCountRows(uiDesignNodeGetProperty(pNode, "data.panes", ""), XUI_SPLIT_LAYOUT_MAX_PANES));
-		if ( iCount < 1 ) iCount = 1;
-		if ( iCount > XUI_SPLIT_LAYOUT_MAX_PANES ) iCount = XUI_SPLIT_LAYOUT_MAX_PANES;
-		iIndex = (pChild != NULL) ? uiDesignNodeGetPropertyInt(pChild, "layout.splitPane", 0) : 0;
-		iIndex = __uiDesignClampIntRange(iIndex, 0, iCount - 1);
+	case UI_DESIGN_NODE_SPLIT_LAYOUT: {
+		ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+		iCount = uiDesignSplitReadPanes(pNode, arrPanes);
+		iIndex = pChild != NULL ? uiDesignSplitChildPane(pNode, pChild) : 0;
 		fDivider = uiDesignNodeGetPropertyFloat(pNode, "metrics.dividerSize", 3.0f);
 		fDivider = __uiDesignClampRange(fDivider, 0.0f, 1000.0f);
 		iOrientation = uiDesignNodeGetPropertyInt(pNode, "behavior.orientation", XUI_ORIENTATION_VERTICAL);
@@ -909,6 +1042,7 @@ static void __uiDesignApplyChildHostRect(const ui_design_node_t* pNode, const ui
 			pRect->fH = fPaneSize;
 		}
 		break;
+	}
 	case UI_DESIGN_NODE_TABS:
 		iPlacement = uiDesignNodeGetPropertyInt(pNode, "behavior.placement", XUI_TABS_PLACEMENT_TOP);
 		fTabH = uiDesignNodeGetPropertyFloat(pNode, "metrics.tabHeight", 30.0f);

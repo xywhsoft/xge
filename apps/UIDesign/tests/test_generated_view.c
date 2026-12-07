@@ -69,6 +69,8 @@ int main(void)
 	/* A host attaches the generated root before sending interactive input. */
 	if ( xuiSetRootWidget(pContext, tView.pRoot) != XUI_OK ||
 	     xuiSetViewportSize(pContext, 900, 600) != XUI_OK || xuiLayout(pContext) != XUI_OK ) return 7;
+	if ( xuiTabsGetScroll(tView.tabs_7) != 109.0f || xuiTabsGetTabRect(tView.tabs_7, 0).fW != 0.0f ||
+	     xuiTabsGetTabRect(tView.tabs_7, 1).fW <= 0.0f ) return 8;
 	if ( xuiSetFocusWidget(pContext, tView.button_4) != XUI_OK ||
 	     xuiInputKeyDown(pContext, XUI_KEY_SPACE, 0u) != XUI_OK ||
 	     xuiDispatchPendingEvents(pContext) != XUI_OK ||

@@ -1,5 +1,6 @@
 #include "ui_design_registry.h"
 #include "ui_design_app.h"
+#include "xui_document_ui.h"
 #include "src/xui/core/xui_xrt_port.h"
 
 #include <stdio.h>
@@ -75,6 +76,7 @@ static int __uiDesignCreateCascader(struct ui_design_app_t* pApp, ui_design_node
 static int __uiDesignCreateColorPicker(struct ui_design_app_t* pApp, ui_design_node_t* pNode, xui_widget* ppWidget);
 static int __uiDesignCreateDatePicker(struct ui_design_app_t* pApp, ui_design_node_t* pNode, xui_widget* ppWidget);
 static int __uiDesignCreateCodeEdit(struct ui_design_app_t* pApp, ui_design_node_t* pNode, xui_widget* ppWidget);
+static int __uiDesignCreateDocument(struct ui_design_app_t* pApp, ui_design_node_t* pNode, xui_widget* ppWidget);
 static int __uiDesignCreateFlowGraph(struct ui_design_app_t* pApp, ui_design_node_t* pNode, xui_widget* ppWidget);
 static int __uiDesignCreateWorkflow(struct ui_design_app_t* pApp, ui_design_node_t* pNode, xui_widget* ppWidget);
 static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* pNode);
@@ -1223,10 +1225,10 @@ static const ui_design_property_def_t g_arrTableViewProperties[] = {
 static const ui_design_property_def_t g_arrTableGridProperties[] = {
 	UI_DESIGN_PROP("data.columns", "Columns", "Data", "Column definitions: title|width|type|id|visible|resizable|align|min|max|background|text|grid.", "Name|130|text|name|true|true|left|48|0|#EEF5FC|#233246|#D0DBE8\nWidth|82|float|width|true|true|right|48|0|#EEF5FC|#233246|#D0DBE8\nHeight|82|float|height|true|true|right|48|0|#EEF5FC|#233246|#D0DBE8", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
 	UI_DESIGN_PROP("data.rows", "Rows", "Data", "Editable row data.", "Button,118,32\nInput,180,30\nTable,320,180", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
-	UI_DESIGN_PROP("data.rowStyles", "Row Styles", "Data", "Row style rows: row|height|selected|disabled|background|text|grid.", "1|24|false|false|#F9FCFF|#233246|#D0DBE8", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
-	UI_DESIGN_PROP("data.cellStyles", "Cell Styles", "Data", "Cell style rows: row|column|type|tooltip|rowSpan|colSpan|disabled|editing|invalid|dirty|background|text|grid.", "1|1|float|Editable width|1|1|false|true|false|true|#FFFFFF|#233246|#D0DBE8", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
+	UI_DESIGN_PROP("data.rowStyles", "Row Styles", "Data", "Set individual row heights, states and colors.", "1|24|false|false|#F9FCFF|#233246|#D0DBE8", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
+	UI_DESIGN_PROP("data.cellStyles", "Cell Styles", "Data", "Set individual cell tooltips, states and appearance.", "1|1|float|Editable width|1|1|false|true|false|true|#FFFFFF|#233246|#D0DBE8", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
 	UI_DESIGN_PROP("data.merges", "Merged Cells", "Data", "Merged cell regions: row|column|rowSpan|colSpan|enabled.", "", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
-	UI_DESIGN_PROP("data.editorConfigs", "Editor Configs", "Data", "Rows: row|column|type|options|min|max|step|precision|nullable|alpha|actionText|fileFilter|dateMode|showSecond|dateFormat|dateMin|dateMax|defaultSpan|rangeSeparator|palette|enumValues|enumEnabled|enumSelected|enumUseValue|enumSelectedValue. Use -1 as wildcard.", "-1|1|float||0|1000|1|0", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
+	UI_DESIGN_PROP("data.editorConfigs", "Cell Editor Overrides", "Data", "Adjust the editor for a particular cell, row or column.", "-1|1|float||0|1000|1|0", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
 	UI_DESIGN_ENUM_PROP("behavior.selectionMode", "Selection Mode", "Behavior", "Selection mode.", "1", g_arrTableSelectionEnum, UI_DESIGN_PROPERTY_INLINE),
 	UI_DESIGN_ENUM_PROP("behavior.scrollbarMode", "Scrollbar Mode", "Behavior", "Scrollbar visual mode.", "0", g_arrScrollbarModeEnum, UI_DESIGN_PROPERTY_INLINE),
 	UI_DESIGN_ENUM_PROP("behavior.editMode", "Edit Mode", "Behavior", "Table grid edit mode.", "1", g_arrTableGridEditModeEnum, UI_DESIGN_PROPERTY_INLINE),
@@ -1850,7 +1852,7 @@ static const ui_design_property_def_t g_arrStatusBarProperties[] = {
 
 static const ui_design_property_def_t g_arrDockPanelProperties[] = {
 	UI_DESIGN_PROP("data.windows", "Windows", "Data", "Rows: title|side|ratio|closable|dockable|content|pane|active|autoHide|region|hidden|floating|floatX|floatY|floatW|floatH.", "Document|fill|0|true|true|Document|doc|true|false|document|false|false|80|70|260|180\nPreview|fill|0|true|true|Preview|doc|false|false|document|false|false|80|70|260|180\nToolbox|left|0.22|true|true|Toolbox|leftTools|true|false|document|false|false|80|70|260|180\nAssets|left|0.22|true|true|Assets|leftTools|false|false|document|false|false|80|70|260|180\nProperties|right|0.24|true|true|Properties|rightTools|true|false|document|false|false|80|70|260|180\nOutput|bottom|0.24|true|true|Output|bottom|true|false|document|false|false|80|70|260|180", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
-	UI_DESIGN_PROP("data.regions", "Regions", "Layout", "Rows: region|mode|value. Regions: document,left,right,top,bottom. Modes: portion,pixel.", "left|portion|0.22\nright|portion|0.24\nbottom|portion|0.24", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
+	UI_DESIGN_PROP("data.regions", "Regions", "Layout", "Set each docking region to a proportional or fixed size.", "left|portion|0.22\nright|portion|0.24\nbottom|portion|0.24", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
 	UI_DESIGN_PROP("data.menuTitles", "Menu Titles", "Data", "Rows: command|title. Commands: float, autoHide, close, closeOthers, closeAll.", "", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
 	UI_DESIGN_PROP("data.tooltips", "Tooltips", "Data", "Rows: target|text. Targets: close, autoHide, options, moreTabs, dock.", "", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
 	UI_DESIGN_PROP("metrics.captionHeight", "Caption Height", "Metrics", "Pane caption height.", "24", XUI_TABLE_CELL_TYPE_FLOAT, 0, UI_DESIGN_PROPERTY_INLINE),
@@ -2232,6 +2234,24 @@ static const ui_design_property_def_t g_arrDatePickerProperties[] = {
 	UI_DESIGN_PROP("appearance.popupSeparatorColor", "Popup Separator", "Popup", "Popup separator color.", "#D0DBE8", XUI_TABLE_CELL_TYPE_COLOR, 0, UI_DESIGN_PROPERTY_INLINE)
 };
 
+enum {
+	UI_DESIGN_LINE_NUMBER_FOLLOW_MARGINS,
+	UI_DESIGN_LINE_NUMBER_AUTOMATIC,
+	UI_DESIGN_LINE_NUMBER_FIXED
+};
+
+static const xui_combobox_item_t g_arrCodeLineNumberSizing[] = {
+	{"Follow Margins", UI_DESIGN_LINE_NUMBER_FOLLOW_MARGINS, 1, 0, 0, NULL},
+	{"Automatic", UI_DESIGN_LINE_NUMBER_AUTOMATIC, 1, 0, 0, NULL},
+	{"Fixed", UI_DESIGN_LINE_NUMBER_FIXED, 1, 0, 0, NULL}
+};
+
+static const xui_combobox_item_t g_arrCodeLineNumberAlign[] = {
+	{"Left", XUI_TEXT_ALIGN_LEFT, 1, 0, 0, NULL},
+	{"Center", XUI_TEXT_ALIGN_CENTER, 1, 0, 0, NULL},
+	{"Right", XUI_TEXT_ALIGN_RIGHT, 1, 0, 0, NULL}
+};
+
 static const ui_design_property_def_t g_arrCodeEditProperties[] = {
 	UI_DESIGN_PROP("data.text", "Text", "Data", "Editor text.", "int main(void) {\n    return 0;\n}", XUI_TABLE_CELL_TYPE_TEXTAREA, 0, UI_DESIGN_PROPERTY_INLINE),
 	UI_DESIGN_PROP("data.markers", "Markers", "Data", "Rows: line|marker|flags|tooltip. Line is 1-based.", "1|breakpoint|0|Breakpoint\n2|bookmark|0|Bookmark", XUI_TABLE_CELL_TYPE_CUSTOM, 0, UI_DESIGN_PROPERTY_COMPLEX),
@@ -2268,6 +2288,10 @@ static const ui_design_property_def_t g_arrCodeEditProperties[] = {
 	UI_DESIGN_PROP("behavior.markerMargin", "Marker Margin", "Behavior", "Show marker margin.", "true", XUI_TABLE_CELL_TYPE_BOOL, 0, UI_DESIGN_PROPERTY_INLINE),
 	UI_DESIGN_PROP("behavior.foldMargin", "Fold Margin", "Behavior", "Show code folding margin.", "true", XUI_TABLE_CELL_TYPE_BOOL, 0, UI_DESIGN_PROPERTY_INLINE),
 	UI_DESIGN_PROP("behavior.diagnosticMargin", "Diagnostic Margin", "Behavior", "Show diagnostic margin.", "true", XUI_TABLE_CELL_TYPE_BOOL, 0, UI_DESIGN_PROPERTY_INLINE),
+	UI_DESIGN_PROP("behavior.changeMargin", "Change Margin", "Behavior", "Show edited lines in the default margin set. Custom margins use their own visibility.", "true", XUI_TABLE_CELL_TYPE_BOOL, 0, UI_DESIGN_PROPERTY_INLINE),
+	UI_DESIGN_ENUM_PROP("metrics.lineNumberSizing", "Line Number Sizing", "Metrics", "Follow Margins uses automatic width for the default margins and preserves widths in custom rows.", "0", g_arrCodeLineNumberSizing, UI_DESIGN_PROPERTY_INLINE),
+	UI_DESIGN_PROP("metrics.lineNumberPadding", "Line Number Padding", "Metrics", "Horizontal padding on each side of the row number (0 to 64).", "2", XUI_TABLE_CELL_TYPE_FLOAT, 0, UI_DESIGN_PROPERTY_INLINE),
+	UI_DESIGN_ENUM_PROP("metrics.lineNumberAlign", "Line Number Align", "Metrics", "Align numbers within the gutter.", "2", g_arrCodeLineNumberAlign, UI_DESIGN_PROPERTY_INLINE),
 	UI_DESIGN_ENUM_PROP("behavior.findWindow", "Find Window", "Behavior", "Open the built-in find or replace window in the designer preview.", "0", g_arrFindWindowEnum, UI_DESIGN_PROPERTY_INLINE),
 	UI_DESIGN_PROP("metrics.tabColumns", "Tab Columns", "Metrics", "Tab width in columns.", "4", XUI_TABLE_CELL_TYPE_INT, 0, UI_DESIGN_PROPERTY_INLINE),
 	UI_DESIGN_PROP("metrics.indentColumns", "Indent Columns", "Metrics", "Indent width in columns.", "4", XUI_TABLE_CELL_TYPE_INT, 0, UI_DESIGN_PROPERTY_INLINE),
@@ -2350,6 +2374,29 @@ static const ui_design_property_def_t g_arrWorkflowProperties[] = {
 	UI_DESIGN_PROP("appearance.selectedEdgeColor", "Selected Edge", "Appearance", "Selected edge color.", "#1A73E8", XUI_TABLE_CELL_TYPE_COLOR, 0, UI_DESIGN_PROPERTY_INLINE)
 };
 
+static const xui_combobox_item_t g_arrDocumentModes[] = {
+	{"Visual", XUI_DOC_VISUAL, 1, 0, 0, NULL},
+	{"Source", XUI_DOC_SOURCE_TEXT, 1, 0, 0, NULL},
+	{"Live Markdown", XUI_DOC_LIVE_MARKDOWN, 1, 0, 0, NULL}
+};
+
+static const char g_sDesignMarkdown[] = "# Document\n\nEdit the **Markdown** property to set the initial content.\n\n- First item\n- Second item\n";
+
+#define UI_DESIGN_DOCUMENT_PROPERTIES(mode) \
+	UI_DESIGN_PROP("data.markdown", "Markdown", "Data", "Initial Markdown source.", g_sDesignMarkdown, XUI_TABLE_CELL_TYPE_TEXTAREA, 0, UI_DESIGN_PROPERTY_INLINE), \
+	UI_DESIGN_ENUM_PROP("behavior.displayMode", "Display Mode", "Behavior", "How the document is displayed and edited.", mode, g_arrDocumentModes, UI_DESIGN_PROPERTY_INLINE), \
+	UI_DESIGN_PROP("value.documentZoom", "Document Zoom", "Viewport", "Document zoom factor, independent of the design canvas.", "1", XUI_TABLE_CELL_TYPE_FLOAT, 0, UI_DESIGN_PROPERTY_INLINE)
+
+static const ui_design_property_def_t g_arrDocumentViewProperties[] = {
+	UI_DESIGN_DOCUMENT_PROPERTIES("1")
+};
+
+static const ui_design_property_def_t g_arrDocumentEditorProperties[] = {
+	UI_DESIGN_DOCUMENT_PROPERTIES("3"),
+	UI_DESIGN_PROP("behavior.readonly", "Readonly", "Behavior", "Disable editing in the runtime preview.", "false", XUI_TABLE_CELL_TYPE_BOOL, 0, UI_DESIGN_PROPERTY_INLINE)
+};
+#undef UI_DESIGN_DOCUMENT_PROPERTIES
+
 static const ui_design_control_desc_t g_arrControls[] = {
 	{UI_DESIGN_NODE_WIDGET, "widget", "Widget", "Containers", UI_DESIGN_CONTROL_CONTAINER, 180.0f, 116.0f, g_arrWidgetProperties, UI_DESIGN_COUNT_OF(g_arrWidgetProperties), __uiDesignCreateWidget, __uiDesignApplyNode},
 	{UI_DESIGN_NODE_PANEL, "panel", "Panel", "Containers", UI_DESIGN_CONTROL_CONTAINER, 260.0f, 160.0f, g_arrPanelProperties, UI_DESIGN_COUNT_OF(g_arrPanelProperties), __uiDesignCreatePanel, __uiDesignApplyNode},
@@ -2409,6 +2456,8 @@ static const ui_design_control_desc_t g_arrControls[] = {
 	{UI_DESIGN_NODE_COLOR_PICKER, "color_picker", "ColorPicker", "Pickers", 0u, 190.0f, 30.0f, g_arrColorPickerProperties, UI_DESIGN_COUNT_OF(g_arrColorPickerProperties), __uiDesignCreateColorPicker, __uiDesignApplyNode},
 	{UI_DESIGN_NODE_DATE_PICKER, "date_picker", "DatePicker", "Pickers", 0u, 190.0f, 30.0f, g_arrDatePickerProperties, UI_DESIGN_COUNT_OF(g_arrDatePickerProperties), __uiDesignCreateDatePicker, __uiDesignApplyNode},
 	{UI_DESIGN_NODE_CODE_EDIT, "code_edit", "CodeEdit", "Editors", 0u, 360.0f, 220.0f, g_arrCodeEditProperties, UI_DESIGN_COUNT_OF(g_arrCodeEditProperties), __uiDesignCreateCodeEdit, __uiDesignApplyNode},
+	{UI_DESIGN_NODE_DOCUMENT_VIEW, "document_view", "DocumentView", "Editors", 0u, 360.0f, 220.0f, g_arrDocumentViewProperties, UI_DESIGN_COUNT_OF(g_arrDocumentViewProperties), __uiDesignCreateDocument, __uiDesignApplyNode},
+	{UI_DESIGN_NODE_DOCUMENT_EDITOR, "document_editor", "DocumentEditor", "Editors", 0u, 360.0f, 220.0f, g_arrDocumentEditorProperties, UI_DESIGN_COUNT_OF(g_arrDocumentEditorProperties), __uiDesignCreateDocument, __uiDesignApplyNode},
 	{UI_DESIGN_NODE_FLOW_GRAPH, "flow_graph", "FlowGraph", "Graphs", 0u, 420.0f, 260.0f, g_arrFlowGraphProperties, UI_DESIGN_COUNT_OF(g_arrFlowGraphProperties), __uiDesignCreateFlowGraph, __uiDesignApplyNode},
 	{UI_DESIGN_NODE_WORKFLOW, "workflow", "Workflow", "Graphs", 0u, 460.0f, 280.0f, g_arrWorkflowProperties, UI_DESIGN_COUNT_OF(g_arrWorkflowProperties), __uiDesignCreateWorkflow, __uiDesignApplyNode}
 };
@@ -2510,16 +2559,6 @@ typedef struct ui_design_node_config_table_t {
 	xvalue* pConfig;
 } ui_design_node_config_table_t;
 
-typedef struct ui_design_split_pane_def_t {
-	const char* sTitle;
-	int iMode;
-	int bModeSet;
-	float fWeight;
-	float fFixedSize;
-	float fMinSize;
-	float fMaxSize;
-} ui_design_split_pane_def_t;
-
 typedef struct ui_design_msgbox_button_preview_t {
 	const char* sText;
 	int iResult;
@@ -2543,9 +2582,9 @@ typedef struct ui_design_file_dialog_entry_preview_t {
 } ui_design_file_dialog_entry_preview_t;
 
 typedef struct ui_design_dock_window_def_t {
-	const char* sTitle;
-	const char* sContent;
-	const char* sPane;
+	char sTitle[512];
+	char sContent[512];
+	char sPane[512];
 	int iSide;
 	int iRegion;
 	float fRatio;
@@ -2638,6 +2677,74 @@ static int __uiDesignNextLine(const char** ppText, char* sLine, int iCapacity)
 	__uiDesignTrim(sLine);
 	*ppText = sText;
 	return 1;
+}
+
+/* The version marker leaves legacy property strings untouched. Each decoded row
+ * fits in a property-sized buffer, since escaping only increases its length. */
+static const char g_sCollectionHeader[] = "@uidesign:cells:1\n";
+
+int uiDesignRegistryBeginCollection(const char** ppText)
+{
+	size_t iLength = sizeof(g_sCollectionHeader) - 1;
+	if ( *ppText == NULL || strncmp(*ppText, g_sCollectionHeader, iLength) != 0 ) return 0;
+	*ppText += iLength;
+	return 1;
+}
+
+int uiDesignRegistryReadCollectionRow(const char** ppText, char* sRow, char** ppFields, int iCapacity)
+{
+	const char* sRead = *ppText;
+	char* sWrite = sRow;
+	int iCount = 1;
+	if ( !*sRead || iCapacity <= 0 ) return 0;
+	ppFields[0] = sWrite;
+	while ( *sRead && *sRead != '\n' ) {
+		char c = *sRead++;
+		if ( c == '|' ) {
+			*sWrite++ = '\0';
+			if ( iCount < iCapacity ) ppFields[iCount++] = sWrite;
+			continue;
+		}
+		if ( c == '\\' && *sRead && *sRead != '\n' ) {
+			switch ( *sRead ) {
+			case 'r': c = '\r'; ++sRead; break;
+			case 'n': c = '\n'; ++sRead; break;
+			case '|': case '\\': c = *sRead++; break;
+			}
+		}
+		*sWrite++ = c;
+	}
+	*sWrite = '\0';
+	*ppText = *sRead ? sRead + 1 : sRead;
+	return iCount;
+}
+
+int uiDesignRegistryWriteCollectionRow(char* sText, size_t iCapacity, size_t* pLength,
+	const char* const* ppFields, int iCount)
+{
+	size_t i = *pLength;
+	const char* sStart = i ? "\n" : g_sCollectionHeader;
+	size_t iStart = strlen(sStart);
+	if ( i >= iCapacity || iStart >= iCapacity - i ) return XUI_ERROR_BUFFER_TOO_SMALL;
+	memcpy(sText + i, sStart, iStart);
+	i += iStart;
+	for ( int j = 0; j < iCount; ++j ) {
+		const char* sField = ppFields[j] ? ppFields[j] : "";
+		if ( j ) {
+			if ( i + 1 >= iCapacity ) return XUI_ERROR_BUFFER_TOO_SMALL;
+			sText[i++] = '|';
+		}
+		for ( ; *sField; ++sField ) {
+			char c = *sField;
+			int bEscape = c == '\\' || c == '|' || c == '\n' || c == '\r';
+			if ( i + 1 + bEscape >= iCapacity ) return XUI_ERROR_BUFFER_TOO_SMALL;
+			if ( bEscape ) sText[i++] = '\\';
+			sText[i++] = c == '\n' ? 'n' : c == '\r' ? 'r' : c;
+		}
+	}
+	sText[i] = '\0';
+	*pLength = i;
+	return XUI_OK;
 }
 
 static int __uiDesignSplitFields(char* sLine, char** arrFields, int iCapacity)
@@ -2845,7 +2952,6 @@ static xui_font __uiDesignResolveNodeFont(struct ui_design_app_t* pApp, ui_desig
 
 static int __uiDesignApplyNodeFont(struct ui_design_app_t* pApp, ui_design_node_t* pNode)
 {
-	xui_widget pMenuContent;
 	xui_widget pMenuWidget;
 	xui_font pFont;
 
@@ -3004,8 +3110,7 @@ static int __uiDesignApplyNodeFont(struct ui_design_app_t* pApp, ui_design_node_
 		(void)xuiDockPanelSetFont(pNode->pWidget, pFont);
 		break;
 	case UI_DESIGN_NODE_MENU:
-		pMenuContent = xuiPopupGetContentWidget(pNode->pWidget);
-		pMenuWidget = (pMenuContent != NULL) ? xuiWidgetGetFirstChild(pMenuContent) : NULL;
+		pMenuWidget = xuiWidgetGetFirstChild(pNode->pWidget);
 		if ( pMenuWidget != NULL ) (void)xuiMenuSetFont(pMenuWidget, pFont);
 		break;
 	case UI_DESIGN_NODE_MSG_BOX:
@@ -3480,7 +3585,7 @@ static int __uiDesignBuildComboBoxItems(ui_design_node_t* pNode, xui_combobox_it
 static int __uiDesignBuildListViewItems(ui_design_node_t* pNode, const char** ppItems, int* pEnabled, int* pSelected, int iCapacity, int* pExplicitSelection)
 {
 	const char* sCursor;
-	char sLine[512];
+	char sLine[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
 	char* arrFields[3];
 	int iCount;
 	int iFieldCount;
@@ -3493,9 +3598,15 @@ static int __uiDesignBuildListViewItems(ui_design_node_t* pNode, const char** pp
 	memset(pSelected, 0, (size_t)iCapacity * sizeof(*pSelected));
 	iCount = 0;
 	sCursor = __uiDesignText(pNode, "data.items", "");
-	while ( __uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) && iCount < iCapacity ) {
-		if ( sLine[0] == 0 ) continue;
-		iFieldCount = __uiDesignSplitFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+	int bEncoded = uiDesignRegistryBeginCollection(&sCursor);
+	while ( iCount < iCapacity ) {
+		if ( bEncoded ) {
+			iFieldCount = uiDesignRegistryReadCollectionRow(&sCursor, sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+			if ( iFieldCount == 0 ) break;
+		} else {
+			if ( !__uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) ) break;
+			iFieldCount = __uiDesignSplitFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+		}
 		if ( arrFields[0][0] == 0 ) continue;
 		ppItems[iCount] = __uiDesignTextPoolAdd(pNode, arrFields[0]);
 		pEnabled[iCount] = (iFieldCount > 1) ? __uiDesignItemEnabledText(arrFields[1], 1) : 1;
@@ -3674,13 +3785,9 @@ static void __uiDesignApplyTerminalFind(ui_design_node_t* pNode, xui_widget pWid
 
 static void __uiDesignApplyTerminalScroll(ui_design_node_t* pNode, xui_widget pWidget)
 {
-	xui_scroll_model_t* pScroll;
-
 	if ( (pNode == NULL) || (pWidget == NULL) ) return;
 	if ( !__uiDesignBool(pNode, "behavior.useScroll", 0) ) return;
-	pScroll = xuiTerminalGetScrollModel(pWidget);
-	if ( pScroll == NULL ) return;
-	(void)xuiScrollModelSetOffset(pScroll,
+	(void)xuiTerminalSetScrollPosition(pWidget,
 		__uiDesignFloat(pNode, "value.scrollX", 0.0f),
 		__uiDesignFloat(pNode, "value.scrollY", 0.0f));
 }
@@ -3731,8 +3838,7 @@ static int __uiDesignParseDatePickerValue(const char* sText, int iMode, xtime* p
 	if ( sText[0] == '\0' ) return 0;
 	if ( (iMode == XUI_DATE_PICKER_MODE_TIME) || (iMode == XUI_DATE_PICKER_MODE_TIME_RANGE) ) {
 		if ( __uiDesignParseDatePickerTime(sText, pValue) ) return 1;
-		tParsed = xuiXrtTimeParse(sText, "hh:nn:ss");
-		if ( tParsed > 0 ) {
+		if ( xuiXrtTryTimeParse(sText, "hh:nn:ss", &tParsed) ) {
 			*pValue = xrtTimePart(tParsed);
 			return 1;
 		}
@@ -3756,13 +3862,8 @@ static int __uiDesignParseDatePickerValue(const char* sText, int iMode, xtime* p
 		if ( iRead >= 5 ) *pValue += (xtime)iHour * XRT_TIME_HOUR + (xtime)iMinute * XRT_TIME_MINUTE + (xtime)iSecond;
 		return 1;
 	}
-	tParsed = xuiXrtTimeParse(sText, "yyyy-mm-dd hh:nn:ss");
-	if ( tParsed > 0 ) {
-		*pValue = tParsed;
-		return 1;
-	}
-	tParsed = xuiXrtTimeParse(sText, "yyyy-mm-dd");
-	if ( tParsed > 0 ) {
+	if ( xuiXrtTryTimeParse(sText, "yyyy-mm-dd hh:nn:ss", &tParsed) ||
+	     xuiXrtTryTimeParse(sText, "yyyy-mm-dd", &tParsed) ) {
 		*pValue = tParsed;
 		return 1;
 	}
@@ -4637,11 +4738,160 @@ static int __uiDesignBuildTreeNodes(ui_design_node_t* pNode, xui_tree_view_node_
 	return iCount;
 }
 
+xui_widget uiDesignRegistryTableView(const ui_design_node_t* pNode)
+{
+	if ( pNode->iType == UI_DESIGN_NODE_TABLEVIEW ) return pNode->pWidget;
+	if ( pNode->iType == UI_DESIGN_NODE_TABLEGRID ) return xuiTableGridGetTableView(pNode->pWidget);
+	return NULL;
+}
+
+int uiDesignRegistryFormatMember(const ui_design_node_t* pNode, const char* sProperty, int iMember, int iField, const char* sValue, char* sText, size_t iCapacity)
+{
+	int bColumns = strcmp(sProperty, "data.columns") == 0;
+	const char* sCursor = uiDesignNodeGetProperty(pNode, sProperty, bColumns ? "Name,Width,Height" : "");
+	char sLine[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+	int iIndex = 0;
+	size_t iLength = 0;
+	if ( iMember < 0 || (iField != 0 && iField != 1) || sValue == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( uiDesignRegistryBeginCollection(&sCursor) ) {
+		char* arrDecoded[32];
+		int iFields;
+		while ( (iFields = uiDesignRegistryReadCollectionRow(&sCursor, sLine, arrDecoded, UI_DESIGN_COUNT_OF(arrDecoded))) > 0 ) {
+			const char* arrFields[UI_DESIGN_COUNT_OF(arrDecoded)];
+			for ( int i = 0; i < iFields; ++i ) arrFields[i] = arrDecoded[i];
+			if ( iIndex++ == iMember ) {
+				while ( iFields <= iField ) arrFields[iFields++] = "";
+				arrFields[iField] = sValue;
+			}
+			int iRet = uiDesignRegistryWriteCollectionRow(sText, iCapacity, &iLength, arrFields, iFields);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+		return iMember < iIndex ? XUI_OK : XUI_ERROR_NOT_FOUND;
+	}
+	if ( strpbrk(sValue, "|\r\n") != NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	while ( __uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) ) {
+		char* arrFields[12];
+		char* sSeparator = strchr(sLine, '|');
+		int bLegacyCsv = bColumns && sSeparator == NULL && strchr(sLine, ',') != NULL;
+		int iFields = bLegacyCsv ? __uiDesignSplitDataFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields)) : 1;
+		if ( !bLegacyCsv ) arrFields[0] = sLine;
+		for ( int i = 0; i < iFields; ++i ) {
+			const char* sRow = arrFields[i];
+			char sEdited[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+			if ( sRow[0] == '\0' || sRow[0] == '|' ) continue;
+			if ( iIndex == iMember ) {
+				int iWritten;
+				if ( iField == 0 ) iWritten = snprintf(sEdited, sizeof(sEdited), "%s%s", sValue, sSeparator != NULL ? sSeparator : "");
+				else {
+					const char* sTail = sSeparator != NULL ? strchr(sSeparator + 1, '|') : NULL;
+					int iTitle = sSeparator != NULL ? (int)(sSeparator - sLine) : (int)strlen(sRow);
+					iWritten = snprintf(sEdited, sizeof(sEdited), "%.*s|%s%s", iTitle, sRow, sValue, sTail != NULL ? sTail : "");
+				}
+				if ( iWritten < 0 || (size_t)iWritten >= sizeof(sEdited) ) return XUI_ERROR_BUFFER_TOO_SMALL;
+				sRow = sEdited;
+			}
+			int iWritten = snprintf(sText + iLength, iCapacity - iLength, "%s%s", iIndex == 0 ? "" : "\n", sRow);
+			if ( iWritten < 0 || (size_t)iWritten >= iCapacity - iLength ) return XUI_ERROR_BUFFER_TOO_SMALL;
+			iLength += (size_t)iWritten;
+			++iIndex;
+		}
+	}
+	return iMember < iIndex ? XUI_OK : XUI_ERROR_NOT_FOUND;
+}
+
+int uiDesignRegistryFormatTableWidth(const ui_design_node_t* pNode, int iColumn, float fWidth, char* sText, size_t iCapacity)
+{
+	char sValue[32];
+	snprintf(sValue, sizeof(sValue), "%.9g", (double)fWidth);
+	return uiDesignRegistryFormatMember(pNode, "data.columns", iColumn, 1, sValue, sText, iCapacity);
+}
+
+static int __uiDesignFormatTreeRows(const xui_tree_view_node_t* const* ppRows, int iCount, int iParent,
+	char* sText, size_t iCapacity, size_t* pLength)
+{
+	for ( int i = 0; i < iCount; ++i ) {
+		const xui_tree_view_node_t* pRow = ppRows[i];
+		if ( iParent < 0 ? pRow->iParent >= 0 : pRow->iParent != iParent ) continue;
+		int iWritten = snprintf(sText + *pLength, iCapacity - *pLength, "%s%d|%d|%d|%s|%d|%d|%d|%d|%d",
+			*pLength == 0 ? "" : "\n", pRow->iId, pRow->iParent, pRow->iDepth, pRow->sText, pRow->bExpanded, pRow->bEnabled,
+			pRow->bIconReserved, pRow->bCheckReserved, pRow->bChecked);
+		if ( iWritten < 0 || (size_t)iWritten >= iCapacity - *pLength ) return XUI_ERROR_BUFFER_TOO_SMALL;
+		*pLength += (size_t)iWritten;
+		if ( pRow->bHasChildren ) {
+			int iRet = __uiDesignFormatTreeRows(ppRows, iCount, pRow->iId, sText, iCapacity, pLength);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+	}
+	return XUI_OK;
+}
+
+int uiDesignRegistryFormatRowOrder(const ui_design_node_t* pNode, int iSource, int iTarget, int bAfter, char* sText, size_t iCapacity)
+{
+	xui_widget pWidget = pNode->pWidget;
+	int bTree = pNode->iType == UI_DESIGN_NODE_TREEVIEW;
+	int iCount = bTree ? xuiTreeViewGetNodeCount(pWidget) : xuiListViewGetItemCount(pWidget);
+	char sItems[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+	const char* arrItems[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+	const xui_tree_view_node_t* arrTree[UI_DESIGN_RUNTIME_TABLE_ROWS];
+	int iItemCount = 0;
+	size_t iLength = 0;
+	if ( bTree ) {
+		const xui_tree_view_node_t* pSource = xuiTreeViewGetNodeById(pWidget, iSource);
+		const xui_tree_view_node_t* pTarget = xuiTreeViewGetNodeById(pWidget, iTarget);
+		if ( pSource == NULL || pTarget == NULL || pSource->iParent != pTarget->iParent || iCount > UI_DESIGN_COUNT_OF(arrTree) ) return XUI_ERROR_INVALID_ARGUMENT;
+		iSource = xuiTreeViewFindNode(pWidget, iSource);
+		iTarget = xuiTreeViewFindNode(pWidget, iTarget);
+	} else {
+		__uiDesignCopyText(sItems, sizeof(sItems), uiDesignNodeGetProperty(pNode, "data.items", ""));
+		for ( char* sRow = sItems; sRow != NULL; ) {
+			char* sEnd = strpbrk(sRow, "\r\n");
+			if ( sEnd != NULL ) *sEnd++ = '\0';
+			sRow += strspn(sRow, " \t");
+			if ( sRow[0] != '\0' && sRow[0] != '|' ) arrItems[iItemCount++] = sRow;
+			sRow = sEnd;
+		}
+	}
+	if ( iSource < 0 || iSource >= iCount || iTarget < 0 || iTarget >= iCount ) return XUI_ERROR_INVALID_ARGUMENT;
+	int iInsert = iTarget - (iSource < iTarget) + bAfter;
+	if ( iSource == iTarget || iInsert == iSource ) return XUI_ERROR_NOT_FOUND;
+	const char* sEncoded = uiDesignNodeGetProperty(pNode, "data.items", "");
+	int bEncoded = !bTree && uiDesignRegistryBeginCollection(&sEncoded);
+	for ( int i = 0; i < iCount; ++i ) {
+		int iRow = i == iInsert ? iSource : i - (i > iInsert);
+		if ( i != iInsert && iRow >= iSource ) ++iRow;
+		if ( bTree ) {
+			arrTree[i] = xuiTreeViewGetNode(pWidget, iRow);
+			continue;
+		}
+		if ( bEncoded ) {
+			const char* sCursor = sEncoded;
+			char sRow[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
+			char* arrDecoded[8];
+			const char* arrFields[UI_DESIGN_COUNT_OF(arrDecoded)];
+			int iFields = 0;
+			for ( int j = 0; j <= iRow; ++j ) {
+				iFields = uiDesignRegistryReadCollectionRow(&sCursor, sRow, arrDecoded, UI_DESIGN_COUNT_OF(arrDecoded));
+				if ( iFields <= 0 ) return XUI_ERROR_INVALID_STATE;
+				if ( !arrDecoded[0][0] ) --j;
+			}
+			for ( int j = 0; j < iFields; ++j ) arrFields[j] = arrDecoded[j];
+			int iRet = uiDesignRegistryWriteCollectionRow(sText, iCapacity, &iLength, arrFields, iFields);
+			if ( iRet != XUI_OK ) return iRet;
+			continue;
+		}
+		const char* sRow = iItemCount == iCount ? arrItems[iRow] : xuiListViewGetItemText(pWidget, iRow);
+		int iWritten = snprintf(sText + iLength, iCapacity - iLength, "%s%s", i == 0 ? "" : "\n", sRow);
+		if ( iWritten < 0 || (size_t)iWritten >= iCapacity - iLength ) return XUI_ERROR_BUFFER_TOO_SMALL;
+		iLength += (size_t)iWritten;
+	}
+	return bTree ? __uiDesignFormatTreeRows(arrTree, iCount, -1, sText, iCapacity, &iLength) : XUI_OK;
+}
+
 static int __uiDesignBuildTableColumns(ui_design_node_t* pNode, xui_table_view_column_t* pColumns, int iCapacity, float fDefaultWidth, int bGrid)
 {
 	const char* sCursor;
 	const char* sTitle;
-	char sLine[512];
+	char sLine[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
 	char* arrFields[12];
 	int iCount;
 	int iFieldCount;
@@ -4652,9 +4902,13 @@ static int __uiDesignBuildTableColumns(ui_design_node_t* pNode, xui_table_view_c
 	memset(pColumns, 0, (size_t)iCapacity * sizeof(*pColumns));
 	iCount = 0;
 	sCursor = __uiDesignText(pNode, "data.columns", "Name,Width,Height");
-	while ( __uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) && iCount < iCapacity ) {
-		if ( sLine[0] == 0 ) continue;
-		if ( strchr(sLine, '|') == NULL && strchr(sLine, ',') != NULL ) {
+	int bEncoded = uiDesignRegistryBeginCollection(&sCursor);
+	while ( iCount < iCapacity ) {
+		if ( bEncoded ) {
+			iFieldCount = uiDesignRegistryReadCollectionRow(&sCursor, sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+			if ( iFieldCount == 0 ) break;
+		} else if ( !__uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) ) break;
+		if ( !bEncoded && strchr(sLine, '|') == NULL && strchr(sLine, ',') != NULL ) {
 			iFieldCount = __uiDesignSplitDataFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
 			for ( i = 0; i < iFieldCount && iCount < iCapacity; ++i ) {
 				if ( arrFields[i][0] == 0 ) continue;
@@ -4675,7 +4929,7 @@ static int __uiDesignBuildTableColumns(ui_design_node_t* pNode, xui_table_view_c
 			}
 			continue;
 		}
-		iFieldCount = __uiDesignSplitFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+		if ( !bEncoded ) iFieldCount = __uiDesignSplitFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
 		if ( arrFields[0][0] == 0 ) continue;
 		sTitle = __uiDesignTextPoolAdd(pNode, arrFields[0]);
 		iType = __uiDesignTableCellTypeFromText(__uiDesignField(arrFields, iFieldCount, 2, ""), __uiDesignDefaultTableCellType(sTitle, iCount, bGrid));
@@ -4740,10 +4994,17 @@ static int __uiDesignBuildTableRows(ui_design_node_t* pNode, xui_table_view_row_
 	memset(pRows, 0, (size_t)iCapacity * sizeof(*pRows));
 	iCount = 0;
 	sCursor = __uiDesignText(pNode, "data.rows", "Button,118,32\nInput,180,30\nTable,320,180");
-	while ( __uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) && iCount < iCapacity ) {
-		if ( sLine[0] == 0 ) continue;
-		iFieldCount = __uiDesignSplitDataFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
-		if ( iFieldCount <= 0 ) continue;
+	int bEncoded = uiDesignRegistryBeginCollection(&sCursor);
+	while ( iCount < iCapacity ) {
+		if ( bEncoded ) {
+			iFieldCount = uiDesignRegistryReadCollectionRow(&sCursor, sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+			if ( iFieldCount == 0 ) break;
+		} else {
+			if ( !__uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) ) break;
+			if ( !sLine[0] ) continue;
+			iFieldCount = __uiDesignSplitDataFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+			if ( iFieldCount <= 0 ) continue;
+		}
 		pRows[iCount].fHeight = fRowHeight;
 		for ( i = 0; i < iColumnCount && i < UI_DESIGN_RUNTIME_TABLE_COLUMNS; ++i ) {
 			iTextIndex = __uiDesignTextPoolAddIndex(pNode, (i < iFieldCount) ? arrFields[i] : "");
@@ -9684,17 +9945,16 @@ static void __uiDesignApplyTextEditFindWindow(xui_widget pWidget, int iMode)
 	if ( pWindow != NULL ) (void)xuiWindowSetOpen(pWindow, 0);
 }
 
-static void __uiDesignApplyCodeEditFindWindow(xui_widget pWidget, int iMode)
+static void __uiDesignApplyCodeEditFindWindow(ui_design_node_t* pNode, xui_widget pWidget)
 {
 	xui_widget pWindow;
+	int iMode = __uiDesignInt(pNode, "behavior.findWindow", 0);
 
 	if ( pWidget == NULL ) return;
-	if ( iMode == 1 ) {
-		(void)xuiCodeEditOpenFind(pWidget);
-		return;
-	}
-	if ( iMode == 2 ) {
-		(void)xuiCodeEditOpenReplace(pWidget);
+	if ( iMode == 1 || iMode == 2 ) {
+		xui_find_options_t options;
+		__uiDesignFillFindOptions(pNode, &options);
+		(void)xuiCodeEditOpenFindWithOptions(pWidget, iMode == 2, &options);
 		return;
 	}
 	pWindow = xuiCodeEditGetFindWindow(pWidget);
@@ -10028,6 +10288,7 @@ static int __uiDesignApplyCodeEditMargins(ui_design_node_t* pNode, xui_widget pW
 {
 	xui_code_margin_model pMargins;
 	xui_code_margin_desc_t tDesc;
+	xui_code_margin_state_t tState;
 	const char* sRows;
 	const char* sCursor;
 	char sLine[512];
@@ -10035,20 +10296,44 @@ static int __uiDesignApplyCodeEditMargins(ui_design_node_t* pNode, xui_widget pW
 	int iFieldCount;
 	int iId;
 	int iKind;
+	int bCustomMargins;
+	int bAutoWidth;
+	int iSizing;
+	int iRet;
+	int i;
 	float fWidth;
 	uint32_t iFlags;
 
 	if ( (pNode == NULL) || (pWidget == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	sRows = __uiDesignText(pNode, "data.margins", "");
-	if ( (sRows == NULL) || (sRows[0] == 0) ) {
-		return xuiCodeEditSetDefaultMargins(pWidget,
+	bCustomMargins = sRows[0] != '\0';
+	iSizing = __uiDesignInt(pNode, "metrics.lineNumberSizing", UI_DESIGN_LINE_NUMBER_FOLLOW_MARGINS);
+	bAutoWidth = iSizing == UI_DESIGN_LINE_NUMBER_AUTOMATIC ||
+		(iSizing == UI_DESIGN_LINE_NUMBER_FOLLOW_MARGINS && !bCustomMargins);
+	iRet = xuiCodeEditSetLineNumberLayout(pWidget, bAutoWidth,
+		__uiDesignFloat(pNode, "metrics.lineNumberPadding", 2.0f),
+		(uint32_t)__uiDesignInt(pNode, "metrics.lineNumberAlign", XUI_TEXT_ALIGN_RIGHT));
+	if ( iRet != XUI_OK ) return iRet;
+	pMargins = xuiCodeEditGetMargins(pWidget);
+	if ( pMargins == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !bCustomMargins ) {
+		iRet = xuiCodeEditSetDefaultMargins(pWidget,
 			__uiDesignBool(pNode, "behavior.lineNumbers", 1),
 			__uiDesignBool(pNode, "behavior.markerMargin", 1),
 			__uiDesignBool(pNode, "behavior.foldMargin", 1),
 			__uiDesignBool(pNode, "behavior.diagnosticMargin", 1));
+		if ( iRet != XUI_OK ) return iRet;
+		for ( i = 0; i < xuiCodeMarginModelGetCount(pMargins); ++i ) {
+			tState.iSize = sizeof(tState);
+			iRet = xuiCodeMarginModelGetState(pMargins, i, &tState);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( tState.iKind == XUI_CODE_MARGIN_CHANGE ) {
+				return xuiCodeMarginModelSetVisible(pMargins, tState.iId,
+					__uiDesignBool(pNode, "behavior.changeMargin", 1));
+			}
+		}
+		return XUI_OK;
 	}
-	pMargins = xuiCodeEditGetMargins(pWidget);
-	if ( pMargins == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	xuiCodeMarginModelClear(pMargins);
 	sCursor = sRows;
 	while ( __uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) ) {
@@ -10551,9 +10836,9 @@ static void __uiDesignClearRuntimeMenus(ui_design_node_t* pNode)
 
 	if ( pNode == NULL ) return;
 	for ( i = 0; i < UI_DESIGN_RUNTIME_MENUBAR_MENUS; ++i ) {
-		if ( pNode->arrRuntimeMenuPopup[i] != NULL ) {
-			xuiWidgetDestroy(pNode->arrRuntimeMenuPopup[i]);
-			pNode->arrRuntimeMenuPopup[i] = NULL;
+		if ( pNode->arrRuntimeMenus[i] != NULL ) {
+			xuiWidgetDestroy(pNode->arrRuntimeMenus[i]);
+			pNode->arrRuntimeMenus[i] = NULL;
 		}
 	}
 }
@@ -10656,14 +10941,14 @@ static int __uiDesignBuildMenuSubmenuItems(ui_design_node_t* pNode, const xui_me
 	return iCount;
 }
 
-static int __uiDesignStoreRuntimeMenuPopup(ui_design_node_t* pNode, xui_widget pPopup)
+static int __uiDesignStoreRuntimeMenu(ui_design_node_t* pNode, xui_widget pMenu)
 {
 	int i;
 
-	if ( (pNode == NULL) || (pPopup == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( (pNode == NULL) || (pMenu == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	for ( i = 0; i < UI_DESIGN_RUNTIME_MENUBAR_MENUS; ++i ) {
-		if ( pNode->arrRuntimeMenuPopup[i] == NULL ) {
-			pNode->arrRuntimeMenuPopup[i] = pPopup;
+		if ( pNode->arrRuntimeMenus[i] == NULL ) {
+			pNode->arrRuntimeMenus[i] = pMenu;
 			return XUI_OK;
 		}
 	}
@@ -10675,7 +10960,6 @@ static int __uiDesignCreateRuntimeMenu(struct ui_design_app_t* pApp, ui_design_n
 {
 	xui_menu_desc_t tDesc;
 	xui_widget pMenu;
-	xui_widget pPopup;
 	int iRet;
 
 	if ( (pApp == NULL) || (pNode == NULL) || (pItems == NULL) || (iItemCount <= 0) || (ppMenu == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -10694,18 +10978,9 @@ static int __uiDesignCreateRuntimeMenu(struct ui_design_app_t* pApp, ui_design_n
 	iRet = xuiMenuCreate(pApp->pContext, &pMenu, &tDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiMenuSetItems(pMenu, pItems, iItemCount);
+	if ( iRet == XUI_OK ) iRet = __uiDesignStoreRuntimeMenu(pNode, pMenu);
 	if ( iRet != XUI_OK ) {
-		xuiWidgetDestroy(xuiMenuGetPopupWidget(pMenu));
-		return iRet;
-	}
-	pPopup = xuiMenuGetPopupWidget(pMenu);
-	if ( pPopup == NULL ) {
 		xuiWidgetDestroy(pMenu);
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	iRet = __uiDesignStoreRuntimeMenuPopup(pNode, pPopup);
-	if ( iRet != XUI_OK ) {
-		xuiWidgetDestroy(pPopup);
 		return iRet;
 	}
 	*ppMenu = pMenu;
@@ -11056,62 +11331,6 @@ static int __uiDesignSplitDockFields(char* sLine, char** arrFields, int iCapacit
 	return 1;
 }
 
-static int __uiDesignSplitPaneModeFromText(const char* sText, int* pMode)
-{
-	if ( pMode == NULL ) return 0;
-	if ( __uiDesignTokenIs(sText, "grow") || __uiDesignTokenIs(sText, "weight") || __uiDesignTokenIs(sText, "stretch") ) {
-		*pMode = XUI_SPLIT_PANE_GROW;
-		return 1;
-	}
-	if ( __uiDesignTokenIs(sText, "fixed") || __uiDesignTokenIs(sText, "pixel") || __uiDesignTokenIs(sText, "px") ) {
-		*pMode = XUI_SPLIT_PANE_FIXED;
-		return 1;
-	}
-	if ( __uiDesignLooksIntText(sText) ) {
-		*pMode = __uiDesignParseIntText(sText, XUI_SPLIT_PANE_GROW);
-		return 1;
-	}
-	return 0;
-}
-
-static int __uiDesignBuildSplitPaneDefs(ui_design_node_t* pNode, ui_design_split_pane_def_t* pPanes, int iCapacity)
-{
-	const char* sCursor;
-	char sLine[512];
-	char* arrFields[8];
-	int iCount;
-	int iFieldCount;
-	int iMode;
-
-	if ( (pNode == NULL) || (pPanes == NULL) || (iCapacity <= 0) ) return 0;
-	__uiDesignTextPoolReset(pNode);
-	iCount = 0;
-	sCursor = __uiDesignText(pNode, "data.panes", "");
-	while ( __uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) && iCount < iCapacity ) {
-		if ( sLine[0] == 0 ) continue;
-		iFieldCount = __uiDesignSplitFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
-		if ( (iFieldCount <= 0) || (arrFields[0][0] == 0) ) continue;
-		memset(&pPanes[iCount], 0, sizeof(pPanes[iCount]));
-		pPanes[iCount].sTitle = __uiDesignTextPoolAdd(pNode, arrFields[0]);
-		pPanes[iCount].iMode = XUI_SPLIT_PANE_GROW;
-		pPanes[iCount].fWeight = 1.0f;
-		pPanes[iCount].fFixedSize = 0.0f;
-		pPanes[iCount].fMinSize = 0.0f;
-		pPanes[iCount].fMaxSize = 0.0f;
-		if ( (iFieldCount > 1) && __uiDesignSplitPaneModeFromText(arrFields[1], &iMode) ) {
-			pPanes[iCount].iMode = iMode;
-			pPanes[iCount].bModeSet = 1;
-		}
-		pPanes[iCount].fWeight = (iFieldCount > 2) ? __uiDesignParseFloatText(arrFields[2], 1.0f) : 1.0f;
-		pPanes[iCount].fFixedSize = (iFieldCount > 3) ? __uiDesignParseFloatText(arrFields[3], 0.0f) : 0.0f;
-		pPanes[iCount].fMinSize = (iFieldCount > 4) ? __uiDesignParseFloatText(arrFields[4], 0.0f) : 0.0f;
-		pPanes[iCount].fMaxSize = (iFieldCount > 5) ? __uiDesignParseFloatText(arrFields[5], 0.0f) : 0.0f;
-		if ( pPanes[iCount].fWeight <= 0.0f ) pPanes[iCount].fWeight = 1.0f;
-		++iCount;
-	}
-	return iCount;
-}
-
 static int __uiDesignContainerHasModelChildren(const ui_design_app_t* pApp, const ui_design_node_t* pNode)
 {
 	int i;
@@ -11213,8 +11432,7 @@ static int __uiDesignAttachContainerModelChild(ui_design_app_t* pApp, ui_design_
 		iSlot = __uiDesignClampSlot(__uiDesignInt(pChild, "layout.carouselPage", 0), iCount);
 		return xuiCarouselAddPageChild(pParent->pWidget, iSlot, pChild->pWidget);
 	case UI_DESIGN_NODE_SPLIT_LAYOUT:
-		iCount = xuiSplitLayoutGetPaneCount(pParent->pWidget);
-		iSlot = __uiDesignClampSlot(__uiDesignInt(pChild, "layout.splitPane", 0), iCount);
+		iSlot = uiDesignSplitChildPane(pParent, pChild);
 		return xuiSplitLayoutAddPaneChild(pParent->pWidget, iSlot, pChild->pWidget);
 	case UI_DESIGN_NODE_TABS:
 		iCount = xuiTabsGetItemCount(pParent->pWidget);
@@ -11294,53 +11512,194 @@ static int __uiDesignRefreshContainerModelChildren(ui_design_app_t* pApp, ui_des
 
 static int __uiDesignApplySplitLayoutPanes(ui_design_app_t* pApp, ui_design_node_t* pNode)
 {
-	ui_design_split_pane_def_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
-	xui_widget pPane;
-	char sPropertyId[64];
-	char sTitle[64];
-	int bHasModelChildren;
-	int iPaneCount;
-	int iDefCount;
-	int iMode;
-	int i;
-
-	if ( (pApp == NULL) || (pNode == NULL) || (pNode->pWidget == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	iDefCount = __uiDesignBuildSplitPaneDefs(pNode, arrPanes, UI_DESIGN_COUNT_OF(arrPanes));
-	iPaneCount = __uiDesignInt(pNode, "data.paneCount", (iDefCount > 0) ? iDefCount : 2);
-	if ( iPaneCount < iDefCount ) iPaneCount = iDefCount;
-	if ( iPaneCount < 1 ) iPaneCount = 1;
-	if ( iPaneCount > XUI_SPLIT_LAYOUT_MAX_PANES ) iPaneCount = XUI_SPLIT_LAYOUT_MAX_PANES;
-	(void)xuiSplitLayoutSetPaneCount(pNode->pWidget, iPaneCount);
-	bHasModelChildren = __uiDesignContainerHasModelChildren(pApp, pNode);
-	for ( i = 0; i < iPaneCount; ++i ) {
-		if ( i < iDefCount && arrPanes[i].bModeSet ) {
-			iMode = arrPanes[i].iMode;
-		} else {
-			snprintf(sPropertyId, sizeof(sPropertyId), "behavior.pane%dMode", i);
-			iMode = __uiDesignInt(pNode, sPropertyId, XUI_SPLIT_PANE_GROW);
+	ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+	float fScale = pApp->bPreviewRunner ? 1.0f : pApp->pSession->fZoom;
+	int bHasModelChildren = __uiDesignContainerHasModelChildren(pApp, pNode);
+	int iPaneCount = uiDesignSplitReadPanes(pNode, arrPanes);
+	int iRet = xuiSplitLayoutSetPaneCount(pNode->pWidget, iPaneCount);
+	if ( iRet != XUI_OK ) return iRet;
+	for ( int i = 0; i < iPaneCount; ++i ) {
+		const ui_design_split_pane_t* pPane = &arrPanes[i];
+		xui_widget pHost = xuiSplitLayoutGetPaneWidget(pNode->pWidget, i);
+		float fMinSize = pPane->fMinSize * fScale;
+		float fMaxSize = pPane->fMaxSize * fScale;
+		float fPreviousMax = xuiSplitLayoutGetPaneMaxSize(pNode->pWidget, i);
+		(void)xuiSplitLayoutSetPaneMode(pNode->pWidget, i, pPane->iMode);
+		(void)xuiSplitLayoutSetPaneWeight(pNode->pWidget, i, pPane->fWeight);
+		(void)xuiSplitLayoutSetPaneFixedSize(pNode->pWidget, i, pPane->fFixedSize * fScale);
+		if ( fPreviousMax > 0.0f && fMinSize > fPreviousMax ) {
+			(void)xuiSplitLayoutSetPaneMaxSize(pNode->pWidget, i, fMaxSize);
 		}
-		(void)xuiSplitLayoutSetPaneMode(pNode->pWidget, i, iMode);
-		(void)xuiSplitLayoutSetPaneWeight(pNode->pWidget, i, (i < iDefCount) ? arrPanes[i].fWeight : 1.0f);
-		(void)xuiSplitLayoutSetPaneFixedSize(pNode->pWidget, i, (i < iDefCount) ? arrPanes[i].fFixedSize : 0.0f);
-		(void)xuiSplitLayoutSetPaneMinSize(pNode->pWidget, i, (i < iDefCount) ? arrPanes[i].fMinSize : 0.0f);
-		(void)xuiSplitLayoutSetPaneMaxSize(pNode->pWidget, i, (i < iDefCount) ? arrPanes[i].fMaxSize : 0.0f);
-		pPane = xuiSplitLayoutGetPaneWidget(pNode->pWidget, i);
-		if ( pPane != NULL ) {
-			__uiDesignClearChildren(pPane);
-			if ( bHasModelChildren ) {
-				continue;
-			}
-			if ( i < iDefCount && arrPanes[i].sTitle != NULL && arrPanes[i].sTitle[0] != 0 ) {
-				(void)__uiDesignAddPreviewLabelEx(pApp, pPane, arrPanes[i].sTitle, (xui_rect_t){8.0f, 8.0f, 130.0f, 24.0f},
-					XUI_COLOR_RGBA(53, 73, 96, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-			} else {
-				snprintf(sTitle, sizeof(sTitle), "Pane %d", i + 1);
-				(void)__uiDesignAddPreviewLabelEx(pApp, pPane, sTitle, (xui_rect_t){8.0f, 8.0f, 130.0f, 24.0f},
+		(void)xuiSplitLayoutSetPaneMinSize(pNode->pWidget, i, fMinSize);
+		(void)xuiSplitLayoutSetPaneMaxSize(pNode->pWidget, i, fMaxSize);
+		if ( pHost != NULL ) {
+			__uiDesignClearChildren(pHost);
+			if ( !bHasModelChildren ) {
+				(void)__uiDesignAddPreviewLabelEx(pApp, pHost, pPane->sTitle, (xui_rect_t){8, 8, 130, 24},
 					XUI_COLOR_RGBA(53, 73, 96, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			}
 		}
 	}
 	return XUI_OK;
+}
+
+static const char g_sDockLayoutPrefix[] = "data.dockLayout.";
+
+static int __uiDesignDockLayoutProperty(const char* sId)
+{
+	return strncmp(sId, g_sDockLayoutPrefix, sizeof(g_sDockLayoutPrefix) - 1) == 0;
+}
+
+void uiDesignRegistryClearDockLayout(ui_design_node_t* pNode)
+{
+	int iOut = 0;
+	for ( int i = 0; i < pNode->iPropertyCount; ++i ) {
+		if ( __uiDesignDockLayoutProperty(pNode->arrProperties[i].sId) ) continue;
+		if ( iOut != i ) pNode->arrProperties[iOut] = pNode->arrProperties[i];
+		++iOut;
+	}
+	pNode->iPropertyCount = iOut;
+}
+
+static int __uiDesignWriteDockLayout(ui_design_node_t* pNode, xvalue* pState)
+{
+	size_t iLength = 0;
+	int iOther = 0;
+	int iCount = 0;
+	int iRet = XUI_OK;
+	char* sJson = xrtJsonStringify(pState, 0, &iLength);
+	if ( sJson == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+	for ( int i = 0; i < pNode->iPropertyCount; ++i ) {
+		if ( !__uiDesignDockLayoutProperty(pNode->arrProperties[i].sId) ) ++iOther;
+	}
+	/* Use the existing document property limits and keep each JSON fragment valid UTF-8. */
+	size_t arrEnds[UI_DESIGN_MAX_NODE_PROPERTIES];
+	for ( size_t iOffset = 0; iOffset < iLength; ) {
+		if ( iCount >= UI_DESIGN_MAX_NODE_PROPERTIES - iOther ) {
+			xrtFree(sJson);
+			return XUI_ERROR_BUFFER_TOO_SMALL;
+		}
+		size_t iEnd = iOffset + UI_DESIGN_PROPERTY_VALUE_CAPACITY - 1;
+		if ( iEnd > iLength ) iEnd = iLength;
+		while ( ((unsigned char)sJson[iEnd] & 0xc0) == 0x80 ) --iEnd;
+		arrEnds[iCount++] = iEnd;
+		iOffset = iEnd;
+	}
+	uiDesignRegistryClearDockLayout(pNode);
+	for ( int i = 0; i < iCount; ++i ) {
+		char sId[UI_DESIGN_PROPERTY_ID_CAPACITY];
+		size_t iEnd = arrEnds[i];
+		char cSaved = sJson[iEnd];
+		sJson[iEnd] = '\0';
+		snprintf(sId, sizeof(sId), "%s%d", g_sDockLayoutPrefix, i);
+		iRet = uiDesignNodeSetProperty(pNode, sId, sJson + (i > 0 ? arrEnds[i - 1] : 0));
+		sJson[iEnd] = cSaved;
+		if ( iRet != XUI_OK ) break;
+	}
+	xrtFree(sJson);
+	return iRet;
+}
+
+int uiDesignRegistrySaveDockLayout(ui_design_node_t* pNode)
+{
+	xvalue* pState = NULL;
+	int iRet = xuiDockPanelSaveState(pNode->pWidget, &pState);
+	if ( iRet == XUI_OK ) iRet = __uiDesignWriteDockLayout(pNode, pState);
+	xuiDockPanelStateFree(pState);
+	return iRet;
+}
+
+static int __uiDesignShiftDockTabIds(xvalue* pParent, const char* sKey, int iRemoved)
+{
+	xvalue* pBranch = xuiXrtValueObjectGet(pParent, sKey, 0);
+	if ( pBranch == NULL ) return 0;
+	if ( xuiXrtValueType(pBranch) == XVALUE_NULL ) return 1;
+	pBranch = xrtValueObjectEdit(pParent, xuiXrtText(sKey, 0));
+	if ( pBranch == NULL ) return 0;
+	const char* sType = xuiXrtValueObjectGetText(pBranch, "type", 0);
+	if ( sType && strcmp(sType, "split") == 0 )
+		return __uiDesignShiftDockTabIds(pBranch, "first", iRemoved) && __uiDesignShiftDockTabIds(pBranch, "second", iRemoved);
+	xvalue* pTabs = xrtValueObjectEdit(pBranch, xuiXrtText("tabs", 0));
+	if ( !pTabs ) return 0;
+	for ( size_t i = 0; i < xrtValueCount(pTabs); ++i ) {
+		int64 iId = xuiXrtValueGetInt(xuiXrtValueArrayGet(pTabs, i));
+		if ( iId == iRemoved || (iId > iRemoved && !xrtValueArraySetNew(pTabs, i, xrtValueInt(iId - 1))) ) return 0;
+	}
+	return 1;
+}
+
+/* Hiding the window lets XUI prune its pane and repair the active tab. The
+ * remaining native slot numbers are then made contiguous for document reload. */
+int uiDesignRegistryRemoveDockWindowFromLayout(ui_design_node_t* pNode, int iWindow)
+{
+	xvalue* pBefore = NULL;
+	xvalue* pAfter = NULL;
+	xui_widget pDock = pNode->pWidget;
+	int iRet = xuiDockPanelSaveState(pDock, &pBefore);
+	if ( iRet != XUI_OK ) return iRet;
+	xui_widget pScratch = NULL;
+	xui_dock_panel_desc_t tDesc = {.iSize = sizeof(tDesc)};
+	iRet = xuiDockPanelCreate(xuiWidgetGetContext(pDock), &pScratch, &tDesc);
+	int iCount = xuiDockPanelGetWindowCount(pDock);
+	for ( int i = 0; iRet == XUI_OK && i < iCount; ++i )
+		iRet = xuiDockPanelAddWindow(pScratch, xuiDockPanelGetWindowTitle(pDock, i), NULL, NULL);
+	if ( iRet == XUI_OK ) iRet = xuiDockPanelLoadState(pScratch, pBefore);
+	if ( iRet == XUI_OK ) iRet = xuiDockPanelHideWindow(pScratch, iWindow);
+	if ( iRet == XUI_OK ) iRet = xuiDockPanelSaveState(pScratch, &pAfter);
+	if ( pScratch ) xuiWidgetDestroy(pScratch);
+	xuiDockPanelStateFree(pBefore);
+	if ( iRet != XUI_OK ) return iRet;
+
+	static const char* const arrLists[] = {"windows", "floating"};
+	for ( int i = 0; iRet == XUI_OK && i < UI_DESIGN_COUNT_OF(arrLists); ++i ) {
+		xvalue* pEntries = xrtValueObjectEdit(pAfter, xuiXrtText(arrLists[i], 0));
+		for ( size_t j = xrtValueCount(pEntries); j > 0; --j ) {
+			xvalue* pEntry = xrtValueArrayEdit(pEntries, j - 1);
+			int64 iId = xuiXrtValueObjectGetInt(pEntry, "id", 0);
+			if ( iId == iWindow && !xrtValueArrayRemove(pEntries, j - 1, 1) ) iRet = XUI_ERROR_OUT_OF_MEMORY;
+			if ( iId > iWindow && !xuiXrtValueObjectSetInt(pEntry, "id", 0, iId - 1) ) iRet = XUI_ERROR_OUT_OF_MEMORY;
+		}
+	}
+	xvalue* pRegions = xrtValueObjectEdit(pAfter, xuiXrtText("regions", 0));
+	for ( size_t i = 0; iRet == XUI_OK && i < xrtValueCount(pRegions); ++i ) {
+		xvalue* pRegion = xrtValueArrayEdit(pRegions, i);
+		if ( !__uiDesignShiftDockTabIds(pRegion, "root", iWindow) )
+			iRet = XUI_ERROR_INVALID_STATE;
+	}
+	if ( iRet == XUI_OK ) iRet = __uiDesignWriteDockLayout(pNode, pAfter);
+	xuiDockPanelStateFree(pAfter);
+	return iRet;
+}
+
+static void __uiDesignRestoreDockLayout(ui_design_node_t* pNode)
+{
+	const char* arrParts[UI_DESIGN_MAX_NODE_PROPERTIES];
+	size_t iLength = 0;
+	int iCount = 0;
+	for ( ; iCount < UI_DESIGN_MAX_NODE_PROPERTIES; ++iCount ) {
+		char sId[UI_DESIGN_PROPERTY_ID_CAPACITY];
+		snprintf(sId, sizeof(sId), "%s%d", g_sDockLayoutPrefix, iCount);
+		const char* sPart = uiDesignNodeGetProperty(pNode, sId, "");
+		if ( sPart[0] == '\0' ) break;
+		arrParts[iCount] = sPart;
+		iLength += strlen(sPart);
+	}
+	if ( iCount == 0 ) return;
+	char* sJson = malloc(iLength + 1);
+	if ( sJson == NULL ) return;
+	char* sNext = sJson;
+	for ( int i = 0; i < iCount; ++i ) {
+		size_t iPartLength = strlen(arrParts[i]);
+		memcpy(sNext, arrParts[i], iPartLength);
+		sNext += iPartLength;
+	}
+	*sNext = '\0';
+	xvalue* pState = xrtJsonParse(xuiXrtText(sJson, iLength));
+	free(sJson);
+	if ( pState != NULL ) {
+		(void)xuiDockPanelLoadState(pNode->pWidget, pState);
+		xrtValueRelease(pState);
+	}
 }
 
 static int __uiDesignDockSideFromText(const char* sText, int iDefault)
@@ -11390,30 +11749,33 @@ static float __uiDesignDockDefaultRatio(ui_design_node_t* pNode, int iSide)
 	}
 }
 
-static int __uiDesignBuildDockWindowDefs(ui_design_node_t* pNode, ui_design_dock_window_def_t* pWindows, int iCapacity)
+static int __uiDesignBuildDockWindowDefs(ui_design_node_t* pNode, const char* sCursor, ui_design_dock_window_def_t* pWindows, int iCapacity)
 {
-	const char* sCursor;
-	char sLine[512];
+	char sLine[UI_DESIGN_PROPERTY_VALUE_CAPACITY];
 	char* arrFields[16];
 	int iCount;
 	int iFieldCount;
 
 	if ( (pNode == NULL) || (pWindows == NULL) || (iCapacity <= 0) ) return 0;
-	__uiDesignTextPoolReset(pNode);
 	iCount = 0;
-	sCursor = __uiDesignText(pNode, "data.windows", "");
-	while ( __uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) && iCount < iCapacity ) {
-		if ( sLine[0] == 0 ) continue;
-		iFieldCount = __uiDesignSplitDockFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+	int bEncoded = uiDesignRegistryBeginCollection(&sCursor);
+	while ( iCount < iCapacity ) {
+		if ( bEncoded ) {
+			iFieldCount = uiDesignRegistryReadCollectionRow(&sCursor, sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+			if ( iFieldCount == 0 ) break;
+		} else {
+			if ( !__uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) ) break;
+			iFieldCount = __uiDesignSplitDockFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
+		}
 		if ( (iFieldCount <= 0) || (arrFields[0][0] == 0) ) continue;
 		memset(&pWindows[iCount], 0, sizeof(pWindows[iCount]));
-		pWindows[iCount].sTitle = __uiDesignTextPoolAdd(pNode, arrFields[0]);
+		__uiDesignCopyText(pWindows[iCount].sTitle, sizeof(pWindows[iCount].sTitle), arrFields[0]);
 		pWindows[iCount].iSide = (iFieldCount > 1) ? __uiDesignDockSideFromText(arrFields[1], XUI_DOCK_PANEL_SIDE_FILL) : XUI_DOCK_PANEL_SIDE_FILL;
 		pWindows[iCount].fRatio = (iFieldCount > 2) ? __uiDesignParseFloatText(arrFields[2], __uiDesignDockDefaultRatio(pNode, pWindows[iCount].iSide)) : __uiDesignDockDefaultRatio(pNode, pWindows[iCount].iSide);
 		pWindows[iCount].bClosable = (iFieldCount > 3) ? __uiDesignParseBoolText(arrFields[3], 1) : 1;
 		pWindows[iCount].bDockable = (iFieldCount > 4) ? __uiDesignParseBoolText(arrFields[4], 1) : 1;
-		pWindows[iCount].sContent = __uiDesignTextPoolAdd(pNode, __uiDesignField(arrFields, iFieldCount, 5, arrFields[0]));
-		pWindows[iCount].sPane = __uiDesignTextPoolAdd(pNode, __uiDesignField(arrFields, iFieldCount, 6, ""));
+		__uiDesignCopyText(pWindows[iCount].sContent, sizeof(pWindows[iCount].sContent), __uiDesignField(arrFields, iFieldCount, 5, arrFields[0]));
+		__uiDesignCopyText(pWindows[iCount].sPane, sizeof(pWindows[iCount].sPane), __uiDesignField(arrFields, iFieldCount, 6, ""));
 		pWindows[iCount].bActive = (iFieldCount > 7) ? __uiDesignParseBoolText(arrFields[7], 0) : 0;
 		pWindows[iCount].bAutoHide = (iFieldCount > 8) ? __uiDesignParseBoolText(arrFields[8], 0) : 0;
 		pWindows[iCount].iRegion = (iFieldCount > 9) ? __uiDesignDockRegionFromText(arrFields[9], XUI_DOCK_PANEL_REGION_DOCUMENT) : XUI_DOCK_PANEL_REGION_DOCUMENT;
@@ -11474,7 +11836,7 @@ static int __uiDesignApplyDockPanelWindows(ui_design_app_t* pApp, ui_design_node
 	int i;
 
 	if ( (pApp == NULL) || (pNode == NULL) || (pNode->pWidget == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	iWindowCount = __uiDesignBuildDockWindowDefs(pNode, arrWindows, UI_DESIGN_COUNT_OF(arrWindows));
+	iWindowCount = __uiDesignBuildDockWindowDefs(pNode, __uiDesignText(pNode, "data.windows", ""), arrWindows, UI_DESIGN_COUNT_OF(arrWindows));
 	bHasModelChildren = __uiDesignContainerHasModelChildren(pApp, pNode);
 	if ( bHasModelChildren ) __uiDesignDetachContainerModelChildren(pApp, pNode);
 	__uiDesignDestroyDockClients(pNode->pWidget);
@@ -11549,9 +11911,8 @@ static int __uiDesignApplyDockPanelWindows(ui_design_app_t* pApp, ui_design_node
 	return XUI_OK;
 }
 
-static int __uiDesignApplyDockPanelRegions(ui_design_node_t* pNode)
+static void __uiDesignReadDockPanelRegions(const char* sCursor, int* arrModes, float* arrValues)
 {
-	const char* sCursor;
 	char sLine[256];
 	char* arrFields[4];
 	int iFieldCount;
@@ -11559,8 +11920,7 @@ static int __uiDesignApplyDockPanelRegions(ui_design_node_t* pNode)
 	int iMode;
 	float fValue;
 
-	if ( (pNode == NULL) || (pNode->pWidget == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	sCursor = __uiDesignText(pNode, "data.regions", "");
+	for ( int i = 0; i < XUI_DOCK_PANEL_REGION_COUNT; ++i ) arrModes[i] = -1;
 	while ( __uiDesignNextLine(&sCursor, sLine, sizeof(sLine)) ) {
 		if ( sLine[0] == 0 ) continue;
 		iFieldCount = __uiDesignSplitFields(sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields));
@@ -11571,9 +11931,76 @@ static int __uiDesignApplyDockPanelRegions(ui_design_node_t* pNode)
 		if ( iMode != XUI_DOCK_PANEL_SIZE_PIXEL ) iMode = XUI_DOCK_PANEL_SIZE_PORTION;
 		fValue = __uiDesignParseFloatText(arrFields[2], 0.0f);
 		if ( fValue < 0.0f ) fValue = 0.0f;
-		(void)xuiDockPanelSetRegionSize(pNode->pWidget, iRegion, iMode, fValue);
+		arrModes[iRegion] = iMode;
+		arrValues[iRegion] = fValue;
+	}
+}
+
+static int __uiDesignApplyDockPanelRegions(ui_design_node_t* pNode)
+{
+	int arrModes[XUI_DOCK_PANEL_REGION_COUNT];
+	float arrValues[XUI_DOCK_PANEL_REGION_COUNT];
+	if ( pNode == NULL || pNode->pWidget == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	__uiDesignReadDockPanelRegions(__uiDesignText(pNode, "data.regions", ""), arrModes, arrValues);
+	for ( int i = 0; i < XUI_DOCK_PANEL_REGION_COUNT; ++i ) {
+		if ( arrModes[i] >= 0 ) (void)xuiDockPanelSetRegionSize(pNode->pWidget, i, arrModes[i], arrValues[i]);
 	}
 	return XUI_OK;
+}
+
+static int __uiDesignSameDockPlacement(const ui_design_dock_window_def_t* pOld, const ui_design_dock_window_def_t* pNew)
+{
+	return pOld->iSide == pNew->iSide && pOld->iRegion == pNew->iRegion && pOld->fRatio == pNew->fRatio &&
+	       pOld->bActive == pNew->bActive && pOld->bAutoHide == pNew->bAutoHide && pOld->bHidden == pNew->bHidden &&
+	       pOld->bFloating == pNew->bFloating && strcmp(pOld->sPane, pNew->sPane) == 0 &&
+	       memcmp(&pOld->tFloatRect, &pNew->tFloatRect, sizeof(pOld->tFloatRect)) == 0;
+}
+
+int uiDesignRegistryUpdateDockDefinitions(ui_design_node_t* pNode, const char* sProperty, const char* sValue)
+{
+	if ( pNode == NULL || pNode->pWidget == NULL ) return XUI_ERROR_NOT_FOUND;
+	xui_widget pDock = pNode->pWidget;
+	const char* sOld = __uiDesignText(pNode, sProperty, "");
+	if ( sValue == NULL ) sValue = "";
+	if ( strcmp(sOld, sValue) == 0 ) return XUI_OK;
+	if ( strcmp(sProperty, "data.windows") == 0 ) {
+		ui_design_dock_window_def_t arrOld[XUI_DOCK_PANEL_WINDOW_CAPACITY];
+		ui_design_dock_window_def_t arrNew[XUI_DOCK_PANEL_WINDOW_CAPACITY];
+		int iCount = __uiDesignBuildDockWindowDefs(pNode, sOld, arrOld, UI_DESIGN_COUNT_OF(arrOld));
+		int iNewCount = __uiDesignBuildDockWindowDefs(pNode, sValue, arrNew, UI_DESIGN_COUNT_OF(arrNew));
+		if ( iCount != xuiDockPanelGetWindowCount(pDock) ||
+		     (iCount != iNewCount && iCount + 1 != iNewCount) ) return XUI_ERROR_NOT_FOUND;
+		for ( int i = 0; i < iCount; ++i ) {
+			if ( !__uiDesignSameDockPlacement(&arrOld[i], &arrNew[i]) ) return XUI_ERROR_NOT_FOUND;
+		}
+		for ( int i = 0; i < iCount; ++i ) {
+			int iRet = xuiDockPanelSetWindowTitle(pDock, i, arrNew[i].sTitle);
+			if ( iRet == XUI_OK ) iRet = xuiDockPanelSetWindowFlags(pDock, i, arrNew[i].bClosable, arrNew[i].bDockable);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+		if ( iCount < iNewCount ) {
+			ui_design_dock_window_def_t* pNew = &arrNew[iCount];
+			if ( pNew->iSide != XUI_DOCK_PANEL_SIDE_FILL || pNew->sPane[0] ||
+			     pNew->bActive || pNew->bAutoHide || pNew->bHidden || pNew->bFloating ) return XUI_ERROR_NOT_FOUND;
+			int iWindow;
+			int iRet = xuiDockPanelAddWindow(pDock, pNew->sTitle, NULL, &iWindow);
+			if ( iRet == XUI_OK ) iRet = xuiDockPanelDockWindow(pDock, iWindow, pNew->iRegion, XUI_DOCK_PANEL_SIDE_FILL, 0, NULL);
+			if ( iRet == XUI_OK ) iRet = xuiDockPanelSetWindowFlags(pDock, iWindow, pNew->bClosable, pNew->bDockable);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+	} else {
+		int arrOldModes[XUI_DOCK_PANEL_REGION_COUNT], arrModes[XUI_DOCK_PANEL_REGION_COUNT];
+		float arrOldValues[XUI_DOCK_PANEL_REGION_COUNT], arrValues[XUI_DOCK_PANEL_REGION_COUNT];
+		__uiDesignReadDockPanelRegions(sOld, arrOldModes, arrOldValues);
+		__uiDesignReadDockPanelRegions(sValue, arrModes, arrValues);
+		for ( int i = 0; i < XUI_DOCK_PANEL_REGION_COUNT; ++i ) {
+			if ( arrModes[i] == arrOldModes[i] && (arrModes[i] < 0 || arrValues[i] == arrOldValues[i]) ) continue;
+			float fValue = arrModes[i] >= 0 ? arrValues[i] : i == XUI_DOCK_PANEL_REGION_DOCUMENT ? 1.0f : __uiDesignDockDefaultRatio(pNode, i);
+			int iRet = xuiDockPanelSetRegionSize(pDock, i, arrModes[i] >= 0 ? arrModes[i] : XUI_DOCK_PANEL_SIZE_PORTION, fValue);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+	}
+	return uiDesignRegistrySaveDockLayout(pNode);
 }
 
 static int __uiDesignApplyPopupContent(ui_design_app_t* pApp, ui_design_node_t* pNode)
@@ -13630,6 +14057,7 @@ static int __uiDesignCreateDockPanel(struct ui_design_app_t* pApp, ui_design_nod
 	pNode->pWidget = pDock;
 	iRet = __uiDesignApplyDockPanelWindows(pApp, pNode);
 	if ( iRet == XUI_OK ) iRet = __uiDesignApplyDockPanelRegions(pNode);
+	if ( iRet == XUI_OK ) __uiDesignRestoreDockLayout(pNode);
 	if ( iRet == XUI_OK ) iRet = __uiDesignApplyDockPanelMenuTitles(pNode, pDock);
 	if ( iRet == XUI_OK ) iRet = __uiDesignApplyDockPanelTooltips(pNode, pDock);
 	pNode->pWidget = pOldWidget;
@@ -13677,49 +14105,27 @@ static int __uiDesignCreatePopup(struct ui_design_app_t* pApp, ui_design_node_t*
 static int __uiDesignCreateMenu(struct ui_design_app_t* pApp, ui_design_node_t* pNode, xui_widget* ppWidget)
 {
 	xui_menu_desc_t tDesc;
-	xui_menu_item_t arrItems[XUI_MENU_ITEM_CAPACITY];
-	xui_menu_metrics_t tMetrics;
-	xui_menu_colors_t tColors;
-	xui_widget pMenu;
-	xui_widget pPopup;
-	int iItemCount;
+	xui_widget pHost = NULL;
+	xui_widget pMenu = NULL;
 	int iRet;
 
 	if ( (pApp == NULL) || (pNode == NULL) || (ppWidget == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppWidget = NULL;
-	__uiDesignClearRuntimeMenus(pNode);
-	__uiDesignTextPoolReset(pNode);
-	iItemCount = __uiDesignBuildMenuItems(pNode, arrItems, UI_DESIGN_COUNT_OF(arrItems));
-	__uiDesignFillMenuMetrics(pNode, &tMetrics);
-	__uiDesignFillMenuColors(pNode, &tColors);
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.pFont = __uiDesignResolveNodeFont(pApp, pNode);
-	tDesc.bHasMetrics = 1;
-	tDesc.bHasColors = 1;
-	tDesc.tMetrics = tMetrics;
-	tDesc.tColors = tColors;
-	iRet = xuiMenuCreate(pApp->pContext, &pMenu, &tDesc);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = __uiDesignApplyMenuItemSubmenus(pApp, pNode, pMenu, NULL, -1, 0, arrItems, iItemCount, "", &tMetrics, &tColors);
+	/* The artboard owns the preview. A native Menu owns its popup and keeps it in the overlay. */
+	iRet = xuiWidgetCreate(pApp->pContext, &pHost);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayoutType(pHost, XUI_LAYOUT_MANUAL);
+	if ( iRet == XUI_OK )
+		iRet = xuiWidgetCreateTyped(pApp->pContext, xuiMenuGetType(pApp->pContext), &pMenu, &tDesc);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pHost, pMenu);
 	if ( iRet != XUI_OK ) {
-		__uiDesignClearRuntimeMenus(pNode);
-		xuiWidgetDestroy(xuiMenuGetPopupWidget(pMenu));
+		if ( pMenu != NULL && xuiWidgetGetParent(pMenu) != pHost ) xuiWidgetDestroy(pMenu);
+		if ( pHost != NULL ) xuiWidgetDestroy(pHost);
 		return iRet;
 	}
-	iRet = xuiMenuSetItems(pMenu, arrItems, iItemCount);
-	if ( iRet != XUI_OK ) {
-		__uiDesignClearRuntimeMenus(pNode);
-		xuiWidgetDestroy(xuiMenuGetPopupWidget(pMenu));
-		return iRet;
-	}
-	pPopup = xuiMenuGetPopupWidget(pMenu);
-	if ( pPopup == NULL ) {
-		__uiDesignClearRuntimeMenus(pNode);
-		xuiWidgetDestroy(pMenu);
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	*ppWidget = pPopup;
+	*ppWidget = pHost;
 	return XUI_OK;
 }
 
@@ -13783,6 +14189,32 @@ static int __uiDesignCreateCascader(struct ui_design_app_t* pApp, ui_design_node
 	return xuiCascaderCreate(pApp->pContext, ppWidget, &tDesc);
 }
 
+static void __uiDesignDatePopupMinimum(int iMode, int bNullable, float* pWidth, float* pHeight)
+{
+	float fWidth = 268.0f;
+	float fHeight = 290.0f;
+	switch ( iMode ) {
+	case XUI_DATE_PICKER_MODE_TIME:
+	case XUI_DATE_PICKER_MODE_TIME_RANGE: fHeight = 148.0f; break;
+	case XUI_DATE_PICKER_MODE_DATETIME: fWidth = 420.0f; break;
+	case XUI_DATE_PICKER_MODE_DATE_RANGE: fWidth = 380.0f; break;
+	case XUI_DATE_PICKER_MODE_DATETIME_RANGE: fWidth = 380.0f; fHeight = 386.0f; break;
+	default: break;
+	}
+	*pWidth = bNullable && fWidth < 324.0f ? 324.0f : fWidth;
+	*pHeight = fHeight;
+}
+
+static void __uiDesignPickerPopupSize(const ui_design_node_t* pNode, float fMinWidth, float fMinHeight,
+	float fDefaultWidth, float fDefaultHeight, float* pWidth, float* pHeight)
+{
+	float fWidth = __uiDesignFloat(pNode, "metrics.popupWidth", fDefaultWidth);
+	float fHeight = __uiDesignFloat(pNode, "metrics.popupHeight", fDefaultHeight);
+	/* Keep legacy dimensions in the model and use the native minimum for display. */
+	*pWidth = fWidth > 0.0f ? (fWidth < fMinWidth ? fMinWidth : fWidth) : 0.0f;
+	*pHeight = fHeight > 0.0f ? (fHeight < fMinHeight ? fMinHeight : fHeight) : 0.0f;
+}
+
 static int __uiDesignCreateColorPicker(struct ui_design_app_t* pApp, ui_design_node_t* pNode, xui_widget* ppWidget)
 {
 	xui_color_picker_desc_t tDesc;
@@ -13798,8 +14230,8 @@ static int __uiDesignCreateColorPicker(struct ui_design_app_t* pApp, ui_design_n
 	tDesc.iPaletteCount = iPaletteCount;
 	tDesc.bAlphaEnabled = __uiDesignBool(pNode, "behavior.alphaEnabled", 1);
 	tDesc.pFont = __uiDesignResolveNodeFont(pApp, pNode);
-	tDesc.fPopupWidth = __uiDesignFloat(pNode, "metrics.popupWidth", 260.0f);
-	tDesc.fPopupHeight = __uiDesignFloat(pNode, "metrics.popupHeight", 250.0f);
+	__uiDesignPickerPopupSize(pNode, 408.0f, 260.0f, 260.0f, 250.0f,
+		&tDesc.fPopupWidth, &tDesc.fPopupHeight);
 	tDesc.iPopupPlacement = __uiDesignInt(pNode, "behavior.popupPlacement", XUI_COLOR_PICKER_POPUP_AUTO);
 	tDesc.iTextColor = __uiDesignColor(pNode, "appearance.textColor", XUI_COLOR_RGBA(35, 50, 70, 255));
 	tDesc.iDisabledTextColor = __uiDesignColor(pNode, "appearance.disabledTextColor", XUI_COLOR_RGBA(140, 154, 175, 255));
@@ -13831,6 +14263,7 @@ static int __uiDesignCreateColorPicker(struct ui_design_app_t* pApp, ui_design_n
 static int __uiDesignCreateDatePicker(struct ui_design_app_t* pApp, ui_design_node_t* pNode, xui_widget* ppWidget)
 {
 	xui_date_picker_desc_t tDesc;
+	float fMinWidth, fMinHeight;
 
 	if ( (pApp == NULL) || (pNode == NULL) || (ppWidget == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	memset(&tDesc, 0, sizeof(tDesc));
@@ -13842,8 +14275,9 @@ static int __uiDesignCreateDatePicker(struct ui_design_app_t* pApp, ui_design_no
 	tDesc.pFont = __uiDesignResolveNodeFont(pApp, pNode);
 	tDesc.sFormat = __uiDesignText(pNode, "text.format", "yyyy-mm-dd");
 	tDesc.sRangeSeparator = __uiDesignText(pNode, "text.rangeSeparator", " - ");
-	tDesc.fPopupWidth = __uiDesignFloat(pNode, "metrics.popupWidth", 280.0f);
-	tDesc.fPopupHeight = __uiDesignFloat(pNode, "metrics.popupHeight", 300.0f);
+	__uiDesignDatePopupMinimum(tDesc.iMode, tDesc.bNullable, &fMinWidth, &fMinHeight);
+	__uiDesignPickerPopupSize(pNode, fMinWidth, fMinHeight, 280.0f, 300.0f,
+		&tDesc.fPopupWidth, &tDesc.fPopupHeight);
 	tDesc.iPopupPlacement = __uiDesignInt(pNode, "behavior.popupPlacement", XUI_DATE_PICKER_POPUP_AUTO);
 	__uiDesignFillDatePickerValue(pNode, &tDesc);
 	tDesc.iTextColor = __uiDesignColor(pNode, "appearance.textColor", XUI_COLOR_RGBA(35, 50, 70, 255));
@@ -13893,6 +14327,58 @@ static int __uiDesignCreateCodeEdit(struct ui_design_app_t* pApp, ui_design_node
 	tDesc.iIndentColumns = __uiDesignInt(pNode, "metrics.indentColumns", 4);
 	tDesc.iFlags = (int)__uiDesignCodeEditOptions(pNode);
 	return xuiCodeEditCreate(pApp->pContext, ppWidget, &tDesc);
+}
+
+static int __uiDesignCreateDocument(struct ui_design_app_t* pApp, ui_design_node_t* pNode, xui_widget* ppWidget)
+{
+	xui_doc_desc_t tDocument = { .iSize = sizeof(tDocument), .iProfile = XUI_DOCUMENT_MARKDOWN };
+	xui_doc_editor_desc_t tDesc = {0};
+	xui_document pDocument = NULL;
+	const char* sMarkdown = __uiDesignText(pNode, "data.markdown", g_sDesignMarkdown);
+	int iRet = xuiDocumentCreate(&tDocument, &pDocument);
+
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiDocumentLoadMarkdown(pDocument, sMarkdown, strlen(sMarkdown));
+	if ( iRet == XUI_OK ) {
+		tDesc.iSize = sizeof(tDesc);
+		tDesc.tView.iSize = sizeof(tDesc.tView);
+		tDesc.tView.pDocument = pDocument;
+		tDesc.tView.tRenderer.iSize = sizeof(tDesc.tView.tRenderer);
+		tDesc.tView.tRenderer.tFonts.normal = pApp->pFont;
+		if ( pNode->iType == UI_DESIGN_NODE_DOCUMENT_EDITOR ) {
+			iRet = xuiDocumentEditorCreate(pApp->pContext, &tDesc, ppWidget);
+		} else {
+			iRet = xuiDocumentViewCreate(pApp->pContext, &tDesc.tView, ppWidget);
+		}
+	}
+	xuiDocumentRelease(pDocument);
+	if ( iRet == XUI_OK ) {
+		__uiDesignCopyText(pNode->pRuntime->sAppliedMarkdown, sizeof(pNode->pRuntime->sAppliedMarkdown), sMarkdown);
+	}
+	return iRet;
+}
+
+static int __uiDesignApplyDocument(ui_design_node_t* pNode)
+{
+	xui_widget pWidget = pNode->pWidget;
+	const char* sMarkdown = __uiDesignText(pNode, "data.markdown", g_sDesignMarkdown);
+	int bEditor = pNode->iType == UI_DESIGN_NODE_DOCUMENT_EDITOR;
+	uint32_t iMode = (uint32_t)__uiDesignInt(pNode, "behavior.displayMode", bEditor ? XUI_DOC_LIVE_MARKDOWN : XUI_DOC_VISUAL);
+	int iRet;
+
+	if ( strcmp(pNode->pRuntime->sAppliedMarkdown, sMarkdown) != 0 ) {
+		iRet = xuiDocumentLoadMarkdown(xuiDocumentViewGetDocument(pWidget), sMarkdown, strlen(sMarkdown));
+		if ( iRet != XUI_OK ) return iRet;
+		__uiDesignCopyText(pNode->pRuntime->sAppliedMarkdown, sizeof(pNode->pRuntime->sAppliedMarkdown), sMarkdown);
+	}
+	iRet = xuiDocumentViewSetMode(pWidget, iMode);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiDocumentViewSetZoom(pWidget, __uiDesignFloat(pNode, "value.documentZoom", 1.0f));
+	if ( iRet != XUI_OK ) return iRet;
+	if ( bEditor ) {
+		return xuiDocumentEditorSetReadOnly(pWidget, __uiDesignBool(pNode, "behavior.readonly", 0));
+	}
+	return XUI_OK;
 }
 
 static int __uiDesignCreateFlowGraph(struct ui_design_app_t* pApp, ui_design_node_t* pNode, xui_widget* ppWidget)
@@ -14202,6 +14688,35 @@ static int __uiDesignTableGridEditorConfig(xui_widget pWidget, int iRow, int iCo
 			if ( sField[0] != 0 ) pConfig->tDefaultRangeSpan = __uiDesignParseDatePickerSpan(sField, pConfig->tDefaultRangeSpan);
 			sField = __uiDesignField(arrFields, iFieldCount, 18, "");
 			if ( sField[0] != 0 ) pConfig->sRangeSeparator = __uiDesignTextPoolAdd(pNode, sField);
+		}
+	}
+	/* A column owns its basic editor settings; cell-specific legacy options
+	 * remain available for properties the column leaves at their defaults. */
+	sCursor = __uiDesignText(pNode, "data.columns", "");
+	if ( iColumn >= 0 && uiDesignRegistryBeginCollection(&sCursor) ) {
+		int iIndex = 0;
+		while ( (iFieldCount = uiDesignRegistryReadCollectionRow(&sCursor, sLine, arrFields, UI_DESIGN_COUNT_OF(arrFields))) > 0 ) {
+			if ( !arrFields[0][0] || iIndex++ != iColumn ) continue;
+			if ( iType == XUI_TABLE_CELL_TYPE_INT || iType == XUI_TABLE_CELL_TYPE_FLOAT ) {
+				const char* sMin = __uiDesignField(arrFields, iFieldCount, 12, "");
+				const char* sMax = __uiDesignField(arrFields, iFieldCount, 13, "");
+				if ( sMin[0] || sMax[0] ) {
+					pConfig->fMin = __uiDesignParseFloatText(sMin, -1000000000.0f);
+					pConfig->fMax = __uiDesignParseFloatText(sMax, 1000000000.0f);
+					bMatched = 1;
+				}
+				sField = __uiDesignField(arrFields, iFieldCount, 14, "");
+				if ( iType == XUI_TABLE_CELL_TYPE_FLOAT && sField[0] ) {
+					pConfig->iPrecision = __uiDesignParseIntText(sField, pConfig->iPrecision);
+					bMatched = 1;
+				}
+			}
+			sField = __uiDesignField(arrFields, iFieldCount, 15, "");
+			if ( sField[0] ) {
+				pConfig->bNullable = __uiDesignParseBoolText(sField, pConfig->bNullable);
+				bMatched = 1;
+			}
+			break;
 		}
 	}
 	return bMatched;
@@ -15646,13 +16161,14 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 		__uiDesignApplyTerminalFind(pNode, pWidget);
 		__uiDesignApplyTerminalScroll(pNode, pWidget);
 		break;
-	case UI_DESIGN_NODE_SPLIT_LAYOUT:
+	case UI_DESIGN_NODE_SPLIT_LAYOUT: {
+		float fScale = pApp->bPreviewRunner ? 1.0f : pApp->pSession->fZoom;
 		__uiDesignDetachContainerModelChildren(pApp, pNode);
 		(void)xuiSplitLayoutSetOrientation(pWidget, __uiDesignInt(pNode, "behavior.orientation", XUI_ORIENTATION_VERTICAL));
 		(void)xuiSplitLayoutSetDividerMetrics(pWidget,
-			__uiDesignFloat(pNode, "metrics.dividerSize", 3.0f),
-			__uiDesignFloat(pNode, "metrics.dividerVisualSize", 3.0f),
-			__uiDesignFloat(pNode, "metrics.dividerHitSize", 12.0f));
+			__uiDesignFloat(pNode, "metrics.dividerSize", 3.0f) * fScale,
+			__uiDesignFloat(pNode, "metrics.dividerVisualSize", 3.0f) * fScale,
+			__uiDesignFloat(pNode, "metrics.dividerHitSize", 12.0f) * fScale);
 		(void)xuiSplitLayoutSetColors(pWidget,
 			__uiDesignColor(pNode, "appearance.dividerColor", XUI_COLOR_RGBA(202, 214, 228, 255)),
 			__uiDesignColor(pNode, "appearance.hoverColor", XUI_COLOR_RGBA(142, 166, 192, 255)),
@@ -15661,7 +16177,9 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 		(void)__uiDesignApplySplitLayoutPanes(pApp, pNode);
 		(void)__uiDesignAttachContainerModelChildren(pApp, pNode);
 		break;
-	case UI_DESIGN_NODE_TABS:
+	}
+	case UI_DESIGN_NODE_TABS: {
+		float fTabScroll = __uiDesignFloat(pNode, "value.scrollX", 0.0f);
 		__uiDesignDetachContainerModelChildren(pApp, pNode);
 		__uiDesignTextPoolReset(pNode);
 		iTabItemCount = __uiDesignBuildTabsItems(pApp, pNode, arrTabItems, arrTabEnabled, arrTabDirty, arrTabIcons, arrTabIconSrc, UI_DESIGN_COUNT_OF(arrTabItems));
@@ -15672,7 +16190,6 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 		(void)xuiTabsSetSelected(pWidget, __uiDesignInt(pNode, "data.selected", 0));
 		(void)xuiTabsSetPlacement(pWidget, __uiDesignInt(pNode, "behavior.placement", XUI_TABS_PLACEMENT_TOP));
 		(void)xuiTabsSetScrollable(pWidget, __uiDesignBool(pNode, "behavior.scrollable", 1));
-		(void)xuiTabsSetScroll(pWidget, __uiDesignFloat(pNode, "value.scrollX", 0.0f));
 		(void)xuiTabsSetClose(pWidget, __uiDesignTabsCloseNoop, __uiDesignBool(pNode, "behavior.closeButtons", 1), NULL);
 		(void)xuiTabsSetTabSize(pWidget, __uiDesignFloat(pNode, "metrics.tabWidth", 92.0f), __uiDesignFloat(pNode, "metrics.tabHeight", 30.0f));
 		(void)xuiTabsSetColors(pWidget,
@@ -15688,7 +16205,16 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 			__uiDesignColor(pNode, "appearance.borderColor", XUI_COLOR_RGBA(158, 182, 209, 255)),
 			__uiDesignColor(pNode, "appearance.clientColor", XUI_COLOR_WHITE));
 		(void)__uiDesignAttachContainerModelChildren(pApp, pNode);
+		/* The native setter clamps to the overflow of the arranged strip. */
+		if ( !(fTabScroll > 0.0f) || fTabScroll > XUI_LAYOUT_UNBOUNDED ) fTabScroll = 0.0f;
+		if ( fTabScroll > 0.0f ) {
+			iRet = xuiLayout(pApp->pContext);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+		iRet = xuiTabsSetScroll(pWidget, fTabScroll);
+		if ( iRet != XUI_OK ) return iRet;
 		break;
+	}
 	case UI_DESIGN_NODE_ACCORDION:
 		__uiDesignDetachContainerModelChildren(pApp, pNode);
 		__uiDesignTextPoolReset(pNode);
@@ -15837,6 +16363,7 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 		(void)xuiDockPanelSetColors(pWidget, &tDockColors);
 		(void)__uiDesignApplyDockPanelWindows(pApp, pNode);
 		(void)__uiDesignApplyDockPanelRegions(pNode);
+		__uiDesignRestoreDockLayout(pNode);
 		(void)__uiDesignApplyDockPanelMenuTitles(pNode, pWidget);
 		(void)__uiDesignApplyDockPanelTooltips(pNode, pWidget);
 		break;
@@ -15892,8 +16419,7 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 	case UI_DESIGN_NODE_MENU:
 		__uiDesignFillMenuMetrics(pNode, &tMenuMetrics);
 		__uiDesignFillMenuColors(pNode, &tMenuColors);
-		pMenuContent = xuiPopupGetContentWidget(pWidget);
-		pMenuWidget = (pMenuContent != NULL) ? xuiWidgetGetFirstChild(pMenuContent) : NULL;
+		pMenuWidget = xuiWidgetGetFirstChild(pWidget);
 		if ( pMenuWidget != NULL ) {
 			(void)xuiMenuSetFont(pMenuWidget, __uiDesignResolveNodeFont(pApp, pNode));
 			__uiDesignClearRuntimeMenus(pNode);
@@ -15905,15 +16431,8 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 			(void)xuiMenuSetMetrics(pMenuWidget, &tMenuMetrics);
 			(void)xuiMenuSetColors(pMenuWidget, &tMenuColors);
 			(void)xuiMenuSetHoverIndex(pMenuWidget, __uiDesignInt(pNode, "data.hoverIndex", -1));
+			(void)xuiWidgetSetVisible(pMenuWidget, __uiDesignBool(pNode, "behavior.previewOpen", 1));
 		}
-		tPreviewAnchor = (xui_rect_t){pNode->tRect.fX, pNode->tRect.fY, 0.0f, 0.0f};
-		(void)xuiPopupSetClosePolicy(pWidget, XUI_POPUP_OUTSIDE_IGNORE, XUI_POPUP_OWNER_PASSTHROUGH, XUI_POPUP_ESCAPE_IGNORE);
-		(void)xuiPopupSetAnchorRect(pWidget, tPreviewAnchor);
-		(void)xuiPopupSetAnchor(pWidget, XUI_POPUP_ANCHOR_FIXED);
-		(void)xuiPopupSetDirection(pWidget, XUI_POPUP_DIRECTION_RIGHT_DOWN);
-		(void)xuiPopupSetGap(pWidget, 0.0f);
-		(void)xuiPopupApplyPlacement(pWidget);
-		(void)xuiPopupSetOpen(pWidget, pNode->bVisible && __uiDesignBool(pNode, "behavior.previewOpen", 1));
 		break;
 	case UI_DESIGN_NODE_MSG_BOX:
 	case UI_DESIGN_NODE_FILE_DIALOG:
@@ -15972,7 +16491,8 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 		if ( __uiDesignBool(pNode, "behavior.open", 0) ) (void)xuiCascaderOpen(pWidget);
 		else (void)xuiCascaderClose(pWidget);
 		break;
-	case UI_DESIGN_NODE_COLOR_PICKER:
+	case UI_DESIGN_NODE_COLOR_PICKER: {
+		float fWidth, fHeight;
 		(void)xuiColorPickerSetAlphaEnabled(pWidget, __uiDesignBool(pNode, "behavior.alphaEnabled", 1));
 		(void)xuiColorPickerSetColor(pWidget, __uiDesignColorPickerValue(pNode));
 		if ( __uiDesignBool(pNode, "value.useHex", 0) ) {
@@ -15980,7 +16500,8 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 		}
 		iPaletteCount = __uiDesignBuildColorPalette(pNode, arrPalette, UI_DESIGN_COUNT_OF(arrPalette));
 		(void)xuiColorPickerSetPalette(pWidget, arrPalette, iPaletteCount);
-		(void)xuiColorPickerSetPopupSize(pWidget, __uiDesignFloat(pNode, "metrics.popupWidth", 260.0f), __uiDesignFloat(pNode, "metrics.popupHeight", 250.0f));
+		__uiDesignPickerPopupSize(pNode, 408.0f, 260.0f, 260.0f, 250.0f, &fWidth, &fHeight);
+		(void)xuiColorPickerSetPopupSize(pWidget, fWidth, fHeight);
 		(void)xuiColorPickerSetPopupPlacement(pWidget, __uiDesignInt(pNode, "behavior.popupPlacement", XUI_COLOR_PICKER_POPUP_AUTO));
 		(void)xuiColorPickerSetMetrics(pWidget, __uiDesignFloat(pNode, "metrics.borderWidth", 1.0f));
 		(void)xuiColorPickerSetColors(pWidget,
@@ -16014,15 +16535,31 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 		if ( __uiDesignBool(pNode, "behavior.open", 0) ) (void)xuiColorPickerOpen(pWidget);
 		else (void)xuiColorPickerClose(pWidget);
 		break;
-	case UI_DESIGN_NODE_DATE_PICKER:
-		(void)xuiDatePickerSetMode(pWidget, __uiDesignInt(pNode, "behavior.mode", XUI_DATE_PICKER_MODE_DATE));
-		(void)xuiDatePickerSetNullable(pWidget, __uiDesignBool(pNode, "behavior.nullable", 1));
+	}
+	case UI_DESIGN_NODE_DATE_PICKER: {
+		int iMode = __uiDesignInt(pNode, "behavior.mode", XUI_DATE_PICKER_MODE_DATE);
+		int bNullable = __uiDesignBool(pNode, "behavior.nullable", 1);
+		float fMinWidth, fMinHeight, fWidth, fHeight;
+		__uiDesignDatePopupMinimum(iMode, bNullable, &fMinWidth, &fMinHeight);
+		if ( iMode != xuiDatePickerGetMode(pWidget) || bNullable != xuiDatePickerGetNullable(pWidget) ) {
+			float fCurrentWidth, fCurrentHeight;
+			/* The native mode setters validate the current custom dimensions. */
+			if ( xuiDatePickerGetPopupSize(pWidget, &fCurrentWidth, &fCurrentHeight) == XUI_OK &&
+			     (fCurrentWidth < fMinWidth || fCurrentHeight < fMinHeight) ) {
+				(void)xuiDatePickerSetPopupSize(pWidget,
+					fCurrentWidth < fMinWidth ? fMinWidth : fCurrentWidth,
+					fCurrentHeight < fMinHeight ? fMinHeight : fCurrentHeight);
+			}
+		}
+		(void)xuiDatePickerSetMode(pWidget, iMode);
+		(void)xuiDatePickerSetNullable(pWidget, bNullable);
 		(void)xuiDatePickerSetFormat(pWidget, __uiDesignText(pNode, "text.format", "yyyy-mm-dd"));
 		(void)xuiDatePickerSetRangeSeparator(pWidget, __uiDesignText(pNode, "text.rangeSeparator", " - "));
 		(void)xuiDatePickerSetShowSecond(pWidget, __uiDesignBool(pNode, "behavior.showSecond", 0));
 		(void)xuiDatePickerSetFirstDayOfWeek(pWidget, __uiDesignInt(pNode, "behavior.firstDayOfWeek", 1));
 		__uiDesignApplyDatePickerValue(pNode, pWidget);
-		(void)xuiDatePickerSetPopupSize(pWidget, __uiDesignFloat(pNode, "metrics.popupWidth", 280.0f), __uiDesignFloat(pNode, "metrics.popupHeight", 300.0f));
+		__uiDesignPickerPopupSize(pNode, fMinWidth, fMinHeight, 280.0f, 300.0f, &fWidth, &fHeight);
+		(void)xuiDatePickerSetPopupSize(pWidget, fWidth, fHeight);
 		(void)xuiDatePickerSetPopupPlacement(pWidget, __uiDesignInt(pNode, "behavior.popupPlacement", XUI_DATE_PICKER_POPUP_AUTO));
 		(void)xuiDatePickerSetMetrics(pWidget, __uiDesignFloat(pNode, "metrics.borderWidth", 1.0f));
 		(void)xuiDatePickerSetColors(pWidget,
@@ -16054,6 +16591,7 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 		if ( __uiDesignBool(pNode, "behavior.open", 0) ) (void)xuiDatePickerOpen(pWidget);
 		else (void)xuiDatePickerClose(pWidget);
 		break;
+	}
 	case UI_DESIGN_NODE_CODE_EDIT:
 		__uiDesignTextPoolReset(pNode);
 		(void)xuiCodeEditSetText(pWidget, __uiDesignText(pNode, "data.text", "int main(void) {\n    return 0;\n}"));
@@ -16062,7 +16600,8 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 		(void)xuiCodeEditSetWordWrap(pWidget, __uiDesignBool(pNode, "behavior.wordWrap", 0));
 		(void)xuiCodeEditSetEolMode(pWidget, __uiDesignInt(pNode, "behavior.eolMode", XUI_CODE_EOL_LF));
 		(void)xuiCodeEditSetDisplayOptions(pWidget, __uiDesignCodeEditOptions(pNode));
-		(void)__uiDesignApplyCodeEditMargins(pNode, pWidget);
+		iRet = __uiDesignApplyCodeEditMargins(pNode, pWidget);
+		if ( iRet != XUI_OK ) return iRet;
 		(void)xuiCodeEditSetTabColumns(pWidget, __uiDesignInt(pNode, "metrics.tabColumns", 4));
 		(void)xuiCodeEditSetIndentColumns(pWidget, __uiDesignInt(pNode, "metrics.indentColumns", 4));
 		(void)xuiCodeEditSetExpandTabs(pWidget, __uiDesignBool(pNode, "behavior.expandTabs", 1));
@@ -16073,7 +16612,12 @@ static int __uiDesignApplyNode(struct ui_design_app_t* pApp, ui_design_node_t* p
 		__uiDesignApplyCodeEditFolds(pNode, pWidget);
 		__uiDesignApplyCodeEditSelections(pNode, pWidget);
 		__uiDesignApplyCodeEditFindPreview(pNode, pWidget);
-		__uiDesignApplyCodeEditFindWindow(pWidget, __uiDesignInt(pNode, "behavior.findWindow", 0));
+		__uiDesignApplyCodeEditFindWindow(pNode, pWidget);
+		break;
+	case UI_DESIGN_NODE_DOCUMENT_VIEW:
+	case UI_DESIGN_NODE_DOCUMENT_EDITOR:
+		iRet = __uiDesignApplyDocument(pNode);
+		if ( iRet != XUI_OK ) return iRet;
 		break;
 	case UI_DESIGN_NODE_FLOW_GRAPH:
 		(void)__uiDesignApplyFlowGraph(pNode);

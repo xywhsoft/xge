@@ -82,6 +82,15 @@ if not "!RESULT!"=="0" goto cleanup
 "%TOOL_DIR%\release\xui_uidesign.exe" --preview "%FIXTURE%" --frames 2
 set RESULT=!ERRORLEVEL!
 if not "!RESULT!"=="0" goto cleanup
+"%TOOL_DIR%\release\xui_uidesign.exe" --preview "%TOOL_DIR%\tests\sdk_preview.json" --exercise --frames 2
+set RESULT=!ERRORLEVEL!
+if not "!RESULT!"=="0" goto cleanup
+"%TOOL_DIR%\release\xui_uidesign.exe" --split-exercise --frames 2
+set RESULT=!ERRORLEVEL!
+if not "!RESULT!"=="0" goto cleanup
+"%TOOL_DIR%\release\xui_uidesign.exe" --direct-edit-exercise --frames 2
+set RESULT=!ERRORLEVEL!
+if not "!RESULT!"=="0" goto cleanup
 "%TOOL_DIR%\release\xui_uidesign.exe" --collection-exercise --frames 3
 set RESULT=!ERRORLEVEL!
 if not "!RESULT!"=="0" goto cleanup

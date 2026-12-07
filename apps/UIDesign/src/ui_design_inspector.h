@@ -3,6 +3,8 @@
 
 #include "ui_design_app.h"
 
+int uiDesignInspectorOpenMemberEditor(ui_design_app_t* pApp, int iNodeId, int iMember);
+
 #ifdef __cplusplus
 extern "C" {
 #endif

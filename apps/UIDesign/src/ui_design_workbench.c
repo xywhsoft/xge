@@ -186,10 +186,12 @@ int uiDesignWorkbenchLoadLayout(ui_design_app_t* app)
 {
 	char* text;
 	xvalue* state;
+	xerror* priorError;
 	int64 version;
 	int ret = XUI_ERROR_INVALID_ARGUMENT;
 	xui_dock_window_info_t info = {0};
 	if ( !app->sWorkspacePath[0] || !uiDesignFileStamp(app->sWorkspacePath).bPresent ) return XUI_OK;
+	priorError = xrtTakeError();
 	text = uiDesignFileRead(app->sWorkspacePath, 1024u * 1024u);
 	state = text ? xrtXlonParse(__view(text)) : NULL;
 	free(text);
@@ -209,6 +211,9 @@ int uiDesignWorkbenchLoadLayout(ui_design_app_t* app)
 	info.iSize = sizeof(info);
 	if ( xuiDockPanelGetWindowInfo(app->pDock, app->iCanvasWindow, &info) == XUI_OK ) app->iCanvasPane = info.iPane;
 	(void)xuiDockPanelSetWindowFlags(app->pDock, app->iCanvasWindow, 0, 1);
+	/* The return code and the fallback status already report a rejected layout. */
+	xrtErrorFree(xrtTakeError());
+	xrtSetErrorTake(priorError);
 	return ret;
 }
 
@@ -234,7 +239,7 @@ static int __hotkey(xui_widget widget, const xui_event_t* event, void* user)
 	int design = xuiGetFocusWidget(app->pContext) == app->pOverlay;
 	(void)widget;
 	if ( event->iKey == XUI_KEY_ESCAPE ) {
-		if ( design ) { uiDesignAppCancelGesture(app); return XUI_EVENT_DISPATCH_STOP; }
+		if ( design || app->iCanvasDragMode || app->bDraggingTool ) { uiDesignAppCancelGesture(app); return XUI_EVENT_DISPATCH_STOP; }
 		return XUI_OK;
 	}
 	if ( event->iModifiers & XUI_MOD_CTRL ) {

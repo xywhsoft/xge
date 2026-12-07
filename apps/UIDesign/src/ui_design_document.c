@@ -516,6 +516,16 @@ int uiDesignDocumentLoadModel(const char* sSnapshot, ui_design_model_t** ppModel
 	}
 	iRet = __uiDesignDocumentValidateModel(pModel);
 	if ( iRet != XUI_OK ) goto fail;
+	for ( i = 0; i < (uint32_t)pModel->iNodeCount; ++i ) {
+		ui_design_node_t* pChild = &pModel->arrNodes[i];
+		const ui_design_node_t* pParent = uiDesignModelGetNodeConst(pModel, pChild->iParentId);
+		if ( pParent == NULL || pParent->iType != UI_DESIGN_NODE_SPLIT_LAYOUT ||
+		     uiDesignNodeGetPropertyInt(pChild, "layout.splitPaneId", 0) > 0 ) continue;
+		ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+		int iPane = uiDesignSplitChildPane(pParent, pChild);
+		(void)uiDesignSplitReadPanes(pParent, arrPanes);
+		(void)uiDesignSplitBindChild(pChild, iPane, arrPanes[iPane].iId);
+	}
 	if ( iMaxId >= INT_MAX - 1 ) goto fail;
 	if ( pModel->iNextId <= iMaxId ) pModel->iNextId = iMaxId + 1;
 	if ( pModel->iNextId <= 0 ) pModel->iNextId = 1;

@@ -178,7 +178,9 @@ static int __testBuildModel(ui_design_model_t* pModel)
 
 	TEST_CHECK(uiDesignModelAddNode(pModel, UI_DESIGN_NODE_TABS, iWidget, 390.0f, 24.0f, &iTabs) == XUI_OK, "add tabs");
 	TEST_CHECK(uiDesignModelSetRect(pModel, iTabs, (xui_rect_t){390, 24, 330, 260}) == XUI_OK, "tabs rect");
-	TEST_CHECK(uiDesignModelSetProperty(pModel, iTabs, "data.items", "General|true|false|||||\nPreview|true|true|||||") == XUI_OK, "tabs data");
+	TEST_CHECK(uiDesignModelSetProperty(pModel, iTabs, "data.items", "General|true|false|||||\nPreview|true|true|||||\nDetails|true|false|||||\nExtra|true|false|||||") == XUI_OK, "tabs data");
+	TEST_CHECK(uiDesignModelSetProperty(pModel, iTabs, "metrics.tabWidth", "110") == XUI_OK &&
+	           uiDesignModelSetProperty(pModel, iTabs, "value.scrollX", "109") == XUI_OK, "tabs startup scroll");
 
 	TEST_CHECK(uiDesignModelAddNode(pModel, UI_DESIGN_NODE_IMAGE, iTabs, 12.0f, 18.0f, &iImage) == XUI_OK, "add image");
 	TEST_CHECK(uiDesignModelSetRect(pModel, iImage, (xui_rect_t){12, 18, 180, 120}) == XUI_OK, "image rect");
@@ -217,6 +219,46 @@ static int __testDocumentSizeLimit(void)
 	return 0;
 }
 
+static int __testSplitPaneIdentity(void)
+{
+	ui_design_model_t tLegacy;
+	ui_design_model_t* pLoaded = NULL;
+	ui_design_split_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
+	ui_design_split_pane_t tSwap;
+	char* sSnapshot = NULL;
+	int iSplit;
+	int iChild;
+	uiDesignModelInit(&tLegacy);
+	TEST_CHECK(uiDesignModelAddNode(&tLegacy, UI_DESIGN_NODE_SPLIT_LAYOUT, 0, 0, 0, &iSplit) == XUI_OK &&
+		uiDesignModelSetProperty(&tLegacy, iSplit, "data.panes", "Left|fixed|1|240|60|350\nRight|grow|2|0|40|0") == XUI_OK &&
+		uiDesignModelAddNode(&tLegacy, UI_DESIGN_NODE_LABEL, iSplit, 0, 0, &iChild) == XUI_OK &&
+		uiDesignModelSetProperty(&tLegacy, iChild, "layout.splitPane", "1") == XUI_OK, "make legacy split fixture");
+	TEST_CHECK(uiDesignDocumentSaveModel(&tLegacy, &sSnapshot) == XUI_OK && uiDesignDocumentLoadModel(sSnapshot, &pLoaded) == XUI_OK,
+		"load split with legacy pane index");
+	free(sSnapshot);
+	uiDesignModelDestroy(&tLegacy);
+	ui_design_node_t* pSplit = uiDesignModelGetNode(pLoaded, iSplit);
+	ui_design_node_t* pChild = uiDesignModelGetNode(pLoaded, iChild);
+	TEST_CHECK(uiDesignSplitReadPanes(pSplit, arrPanes) == 2 && arrPanes[0].fFixedSize == 240 &&
+		uiDesignNodeGetPropertyInt(pChild, "layout.splitPaneId", 0) == arrPanes[1].iId, "migrate legacy child to pane identity");
+	tSwap = arrPanes[0];
+	arrPanes[0] = arrPanes[1];
+	arrPanes[1] = tSwap;
+	TEST_CHECK(uiDesignSplitWritePanes(pSplit, arrPanes, 2) == XUI_OK && uiDesignSplitChildPane(pSplit, pChild) == 0,
+		"reorder panes while keeping the child with its pane");
+	TEST_CHECK(uiDesignDocumentSaveModel(pLoaded, &sSnapshot) == XUI_OK, "persist reordered panes");
+	uiDesignModelDestroy(pLoaded);
+	free(pLoaded);
+	pLoaded = NULL;
+	TEST_CHECK(uiDesignDocumentLoadModel(sSnapshot, &pLoaded) == XUI_OK &&
+		uiDesignSplitChildPane(uiDesignModelGetNode(pLoaded, iSplit), uiDesignModelGetNode(pLoaded, iChild)) == 0,
+		"reopen with pane assignment intact");
+	free(sSnapshot);
+	uiDesignModelDestroy(pLoaded);
+	free(pLoaded);
+	return 0;
+}
+
 int main(int argc, char** argv)
 {
 	ui_design_model_t tModel;
@@ -228,6 +270,8 @@ int main(int argc, char** argv)
 	char* sGenerated;
 	char sHeaderPath[1024];
 	int iRadio;
+	int iDocumentView;
+	int iDocumentEditor;
 	int iRet;
 
 	TEST_CHECK(argc == 3, "expected fixture and generated C paths");
@@ -235,6 +279,7 @@ int main(int argc, char** argv)
 	TEST_CHECK(sizeof(ui_design_model_t) <= 100000u, "empty model size budget");
 	TEST_CHECK(sizeof(ui_design_app_t) <= 1024u * 1024u, "empty app size budget");
 	TEST_CHECK(__testDocumentSizeLimit() == 0, "document size limit");
+	TEST_CHECK(__testSplitPaneIdentity() == 0, "split pane identity");
 	TEST_CHECK(__testBuildModel(&tModel) == 0, "build model");
 	sSnapshot = NULL;
 	TEST_CHECK(uiDesignDocumentSaveModel(&tModel, &sSnapshot) == XUI_OK && sSnapshot != NULL, "serialize model");
@@ -266,6 +311,21 @@ int main(int argc, char** argv)
 	uiDesignModelInit(&tUnsupported);
 	TEST_CHECK(uiDesignModelAddNode(&tUnsupported, UI_DESIGN_NODE_RADIO, 0, 0.0f, 0.0f, &iRadio) == XUI_OK, "add unsupported node");
 	TEST_CHECK(uiDesignCodegenExport(&tUnsupported, argv[2], "unsupported", NULL, 0) == XUI_ERROR_UNSUPPORTED, "reject partial export");
+	TEST_CHECK(uiDesignModelAddNode(&tUnsupported, UI_DESIGN_NODE_DOCUMENT_VIEW, 0, 0, 0, &iDocumentView) == XUI_OK &&
+	           uiDesignModelAddNode(&tUnsupported, UI_DESIGN_NODE_DOCUMENT_EDITOR, 0, 0, 0, &iDocumentEditor) == XUI_OK &&
+	           uiDesignModelSetProperty(&tUnsupported, iDocumentView, "data.markdown", "# Viewer\n\n**Text**\n") == XUI_OK &&
+	           uiDesignModelSetProperty(&tUnsupported, iDocumentEditor, "behavior.displayMode", "3") == XUI_OK,
+	           "configure document controls");
+	{
+		char* sDocumentControls = NULL;
+		ui_design_model_t* pDocumentControls = NULL;
+		TEST_CHECK(uiDesignDocumentSaveModel(&tUnsupported, &sDocumentControls) == XUI_OK &&
+		           uiDesignDocumentLoadModel(sDocumentControls, &pDocumentControls) == XUI_OK &&
+		           __testModelsEqual(&tUnsupported, pDocumentControls), "round-trip document controls");
+		uiDesignModelDestroy(pDocumentControls);
+		free(pDocumentControls);
+		free(sDocumentControls);
+	}
 	uiDesignModelDestroy(&tUnsupported);
 
 	printf("uidesign-test passed: node=%zu model=%zu app=%zu runtime=%zu snapshot=%zu\n",

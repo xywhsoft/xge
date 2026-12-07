@@ -10,7 +10,8 @@ function Get-SdkHash([string]$path) {
     try { return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '') }
     finally { $sha.Dispose(); $stream.Dispose() }
 }
-$inputFiles = @('include/xge.h', 'include/xui.h', 'extlibs/xrt/xrt.h', 'extlibs/xrt/xrt_config.h', 'src/xui/core/xui_xrt_port.h')
+$inputFiles = @('include/xge.h', 'include/xui.h', 'include/xui_document.h', 'include/xui_document_ui.h',
+    'extlibs/xrt/xrt.h', 'extlibs/xrt/xrt_config.h', 'src/xui/core/xui_xrt_port.h')
 $inputHashes = [ordered]@{}
 foreach ($file in $inputFiles) { $inputHashes[$file] = Get-SdkHash (Join-Path $projectRoot $file) }
 if ($Capture) {
@@ -26,10 +27,11 @@ if (-not $Verify) {
 $requiredExports = @(
     'xuiProxyXgePumpInput', 'xuiHotKeyRegister', 'xuiDockPanelSaveState',
     'xuiDockPanelLoadState', 'xuiTabsCreate', 'xgeRenderRequest',
-    'xgeRenderRequestAfter', 'xgePlatformNativeHandle', 'xrtFileWriteAtomic'
+    'xgeRenderRequestAfter', 'xgePlatformNativeHandle', 'xrtFileWriteAtomic',
+    'xuiCodeEditSetLineNumberLayout', 'xuiDocumentViewCreate', 'xuiDocumentEditorCreate',
+    'xuiSplitLayoutGetDividerLimits', 'xuiSplitLayoutSetDividerPosition', 'xuiTreeViewSetContextMenu'
 )
-$files = @('include/xge.h', 'include/xui.h', 'extlibs/xrt/xrt.h', 'extlibs/xrt/xrt_config.h',
-    'src/xui/core/xui_xrt_port.h', 'build/xge.lib', 'build/xge.dll',
+$files = $inputFiles + @('build/xge.lib', 'build/xge.dll',
     'apps/UIDesign/release/xge.dll', 'apps/UIDesign/release/xui_uidesign.exe')
 $hashes = [ordered]@{}
 foreach ($file in $files) {
