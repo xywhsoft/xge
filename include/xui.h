@@ -6658,10 +6658,14 @@ XUI_API int xuiCreateEx(const xui_context_desc_t* pDesc, xui_context* ppContext)
 XUI_API int xuiCreateOwned(xui_proxy pProxy, xui_context* ppContext);
 /* Default XGE Context. SVG document loading is selected by the icon factory. */
 XUI_API int xuiCreateXge(xui_context* ppContext);
+/* Loads a font file through the context's default XGE proxy. Clears *ppFont on failure. */
 XUI_API int xuiContextXgeLoadFont(xui_context pContext, xui_font* ppFont, const char* sPath, float fSize, uint32_t iFlags);
+/* Creates a surface owned by the default XGE proxy, optionally uploading RGBA pixels with a byte stride. */
 XUI_API int xuiContextXgeCreateSurfaceRGBA(xui_context pContext, xui_surface* ppSurface, int iWidth, int iHeight,
     const void* pPixels, int iStride, uint32_t iFlags);
+/* Clears a render-target surface created by the context's default XGE proxy. */
 XUI_API int xuiContextXgeClearSurface(xui_context pContext, xui_surface pTarget, uint32_t iColor);
+/* Draws a region of a surface from the context's default XGE proxy into the active XGE pass. */
 XUI_API int xuiContextXgeDrawSurface(xui_context pContext, xui_surface pSurface, xui_rect_t tSrc,
     xui_rect_t tDst, uint32_t iColor, uint32_t iFlags);
 /* Managed-context variant with an explicit system-font policy descriptor. */
@@ -10893,11 +10897,12 @@ XUI_API uint32_t xuiTerminalGetPalette(xui_widget pWidget, int iIndex);
 XUI_API xui_scroll_model_t* xuiTerminalGetScrollModel(xui_widget pWidget);
 /* 输出当前滚动模型值，快照独立于终端。 */
 XUI_API int xuiTerminalGetScrollSnapshot(xui_widget pWidget, xui_scroll_model_t* pSnapshot);
-/* 以像素设置绝对纵向偏移（0 为回滚区顶部），或在当前偏移上增减。 */
 #define XUI_TERMINAL_HAS_SCROLL_POSITION 1
 /* Set a pixel offset on both axes. The legacy vertical setter preserves X. */
 XUI_API int xuiTerminalSetScrollPosition(xui_widget pWidget, float fOffsetX, float fOffsetY);
+/* Sets the absolute vertical pixel offset (zero is the top of scrollback); preserves X. */
 XUI_API int xuiTerminalSetScrollOffset(xui_widget pWidget, float fOffsetY);
+/* Changes the vertical offset by a pixel delta without moving horizontally. */
 XUI_API int xuiTerminalScrollBy(xui_widget pWidget, float fDeltaY);
 /* 按列/行输出单元格（字符与属性，测试用）。 */
 XUI_API int xuiTerminalGetCell(xui_widget pWidget, int iColumn, int iRow, xui_terminal_cell_t* pCell);
@@ -11838,8 +11843,8 @@ XUI_API int xuiMsgTipGetChangeCount(xui_msgtip pTip);
 /* 创建 Toast 通知中心（多实例排队，覆盖层显示）；失败时总会清空 *ppToast。 */
 #if XUI_ENABLE_TOAST
 XUI_API int xuiToastCreate(xui_context pContext, xui_toast* ppToast, const xui_toast_desc_t* pDesc);
-/* 创建普通的 toast-item 样式预览控件。调用方可设置绘制回调并按普通控件管理其生命周期。 */
 #define XUI_HAS_TOAST_PREVIEW_WIDGET 1
+/* 创建普通的 toast-item 样式预览控件。调用方可设置绘制回调并按普通控件管理其生命周期。 */
 XUI_API int xuiToastCreatePreviewWidget(xui_context pContext, xui_widget* ppWidget);
 /* 释放通知中心。 */
 XUI_API void xuiToastDestroy(xui_toast pToast);
