@@ -879,7 +879,8 @@ static int __xuiComboBoxApplyInputColors(xui_widget pWidget, xui_combobox_data_t
 	return XUI_OK;
 }
 
-static int __xuiComboBoxSyncInputStyleForMode(xui_widget pWidget, xui_combobox_data_t* pData, int iMode)
+static int __xuiComboBoxSyncInputStyleForMode(xui_widget pWidget, xui_combobox_data_t* pData,
+                                            int iMode, int bApplyFocusDefaults)
 {
 	xui_context pContext;
 	xui_widget pInput;
@@ -925,7 +926,9 @@ static int __xuiComboBoxSyncInputStyleForMode(xui_widget pWidget, xui_combobox_d
 	iRet = xuiWidgetSetHitTestVisible(pInput, bEdit);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) return XUI_OK;
-	iRet = xuiWidgetSetFocusable(pInput, bEdit && bEnabled);
+	/* Focus eligibility follows the active part's configured values between mode changes. */
+	if ( !bApplyFocusDefaults ) return XUI_OK;
+	iRet = xuiWidgetSetFocusable(pInput, bEdit);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) return XUI_OK;
 	iRet = xuiWidgetSetTabStop(pInput, bEdit);
@@ -940,7 +943,7 @@ static int __xuiComboBoxSyncInputStyleForMode(xui_widget pWidget, xui_combobox_d
 
 static int __xuiComboBoxSyncInputStyle(xui_widget pWidget, xui_combobox_data_t* pData)
 {
-	return (pData != NULL) ? __xuiComboBoxSyncInputStyleForMode(pWidget, pData, pData->iMode) : XUI_OK;
+	return (pData != NULL) ? __xuiComboBoxSyncInputStyleForMode(pWidget, pData, pData->iMode, 0) : XUI_OK;
 }
 
 static int __xuiComboBoxSyncStyle(xui_widget pWidget)
@@ -2024,7 +2027,7 @@ static int __xuiComboBoxInit(xui_widget pWidget, void* pTypeData, const void* pC
 	} else {
 		iRet = __xuiComboBoxSyncInputTextFromSelection(pWidget, pData);
 	}
-	if ( iRet == XUI_OK ) iRet = __xuiComboBoxSyncInputStyle(pWidget, pData);
+	if ( iRet == XUI_OK ) iRet = __xuiComboBoxSyncInputStyleForMode(pWidget, pData, pData->iMode, 1);
 	if ( iRet == XUI_OK ) iRet = __xuiComboBoxSyncState(pWidget, pData);
 	return iRet;
 }
@@ -2472,7 +2475,7 @@ XUI_API int xuiComboBoxSetMode(xui_widget pWidget, int iMode)
 			goto rollback;
 		}
 	}
-	iRet = __xuiComboBoxSyncInputStyleForMode(pWidget, pData, iMode);
+	iRet = __xuiComboBoxSyncInputStyleForMode(pWidget, pData, iMode, 1);
 	if ( !__xuiComboBoxAlive(pContext, pWidget, pData) ) goto done;
 	if ( iRet != XUI_OK ) goto rollback;
 	iRet = __xuiComboBoxSyncState(pWidget, pData);
