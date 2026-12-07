@@ -13,19 +13,22 @@
                             "xrtFileWriteAtomic",
                             "xuiCodeEditSetLineNumberLayout",
                             "xuiDocumentViewCreate",
-                            "xuiDocumentEditorCreate"
+                            "xuiDocumentEditorCreate",
+                            "xuiSplitLayoutGetDividerLimits",
+                            "xuiSplitLayoutSetDividerPosition",
+                            "xuiTreeViewSetContextMenu"
                         ],
     "sha256":  {
-                   "include/xge.h":  "71E9B32FAE9739115B66F9777A47644C9EFF9BAA15BEA3C62076C8F6925F6E09",
-                   "include/xui.h":  "0FCEB2998FD24EFE372E5C26FA83679CD150ECE65B1816D0387CA3DD3415E3A2",
+                   "include/xge.h":  "08D9975A9DFC006FB19CF91D2E00D3479743548A28E80F50A8D5B96E0CBF5F2E",
+                   "include/xui.h":  "DF41B5AE41D3A478224D5198539DACDE0971387FE6F073AC300CBDB5F554A41B",
                    "include/xui_document.h":  "ED43D60AA1DEDB167AFF20177C02478813B0F28BF5083758E288DF9F07572693",
                    "include/xui_document_ui.h":  "F71B81BA01D0CEE4FD17A3B1286B94EED83E3809FB05B00C0C5E36309F238775",
-                   "extlibs/xrt/xrt.h":  "7DD32C65C0779E94E630768902CC3E6EB79E25C7DDBC2D264603D36BAE7220B0",
-                   "extlibs/xrt/xrt_config.h":  "39CCEE0945DDA3855F92CD68E1497F05F4D953826764F0302AC33BAECC627149",
+                   "extlibs/xrt/xrt.h":  "FE851D14D352BF9F330B88CA5D464FF7A5F7238476A7E171560E8AA5296CF9F6",
+                   "extlibs/xrt/xrt_config.h":  "3F9E457889C53F3A26EE9A81EF49E88CFA5C880906BEF0D70DBE3EB4D1AF9DDA",
                    "src/xui/core/xui_xrt_port.h":  "C28EB74DEEFE4E842427E9F53F08CBCA198D122C6557068BE8F6113A3B9B2E6B",
-                   "build/xge.lib":  "E3BC9DB7B557ECA30C7A42F0E166776D08A0A3E210FD2BC2DC22C45339B09C81",
-                   "build/xge.dll":  "0425109A5E010F9268A3357C541FB2B1F3E608E7992699E7C5FEF7B02B4ECACF",
-                   "apps/UIDesign/release/xge.dll":  "0425109A5E010F9268A3357C541FB2B1F3E608E7992699E7C5FEF7B02B4ECACF",
-                   "apps/UIDesign/release/xui_uidesign.exe":  "2999D96A12CA5AF216237525DFA71BDE092F8F6859306096E650606DE544B1E7"
+                   "build/xge.lib":  "896BCED622D2782AD863D151B4A426AE83150EDC4871596F01983B0C6B3FDE49",
+                   "build/xge.dll":  "C5180F372469B6E0BC2A288C9DC76E51B702438F0C5B5B4ACD34809517FB1318",
+                   "apps/UIDesign/release/xge.dll":  "C5180F372469B6E0BC2A288C9DC76E51B702438F0C5B5B4ACD34809517FB1318",
+                   "apps/UIDesign/release/xui_uidesign.exe":  "BA0032408EDEE83CDA17F8D57FAD5D3AD922C8C9B3DD0C7BD51F09C29E98D329"
                }
 }
