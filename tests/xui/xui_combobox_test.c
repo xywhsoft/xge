@@ -824,6 +824,22 @@ int main(void)
 	}
 	pEditInput = xuiComboBoxGetInputWidget(pEditCombo);
 	XUI_TEST_CHECK(pEditInput != NULL && xuiWidgetGetVisible(pEditInput), "editable input visible");
+	XUI_TEST_CHECK(xuiWidgetGetFocusable(pEditInput) && xuiWidgetGetTabStop(pEditInput),
+	               "editable input starts with focus defaults");
+	XUI_TEST_CHECK(xuiWidgetSetFocusable(pEditInput, 0) == XUI_OK &&
+	               xuiWidgetSetTabStop(pEditInput, 0) == XUI_OK, "configure editable input focus");
+	XUI_TEST_CHECK(xuiWidgetSetEnabled(pEditCombo, 0) == XUI_OK &&
+	               xuiWidgetSetEnabled(pEditCombo, 1) == XUI_OK &&
+	               xuiWidgetSetVisible(pEditCombo, 0) == XUI_OK &&
+	               xuiWidgetSetVisible(pEditCombo, 1) == XUI_OK &&
+	               xuiDispatchPendingEvents(pContext) == XUI_OK, "sync editable input state");
+	XUI_TEST_CHECK(!xuiWidgetGetFocusable(pEditInput) && !xuiWidgetGetTabStop(pEditInput),
+	               "editable focus settings survive state sync");
+	XUI_TEST_CHECK(xuiComboBoxOpen(pEditCombo) == XUI_OK && xuiComboBoxClose(pEditCombo) == XUI_OK &&
+	               !xuiWidgetGetFocusable(pEditInput) && !xuiWidgetGetTabStop(pEditInput),
+	               "editable focus settings survive popup sync");
+	XUI_TEST_CHECK(xuiWidgetSetFocusable(pEditInput, 1) == XUI_OK &&
+	               xuiWidgetSetTabStop(pEditInput, 1) == XUI_OK, "restore editable input focus");
 	tButton = xuiComboBoxGetButtonRect(pEditCombo);
 	tInputRect = xuiWidgetGetRect(pEditInput);
 	XUI_TEST_CHECK(tButton.fW == 30.0f && tInputRect.fX == 1.0f &&
