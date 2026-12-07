@@ -3,10 +3,9 @@ setlocal
 
 set OUT_DIR=build
 set OUT=%OUT_DIR%\xui_code_command_test.exe
-set SRC=tests\xui\xui_code_command_test.c src\xui\code\xui_code_command.c src\xui\code\xui_code_document.c src\xui\code\xui_code_selection.c src\xui\code\xui_code_editing.c src\xui\code\xui_code_fold.c src\xui\code\xui_code_fold_state.c src\xui\code\xui_code_provider.c
-set SRC=src\xui\core\xui_unicode.c %SRC%
+set SRC=tests\xui\xui_code_command_test.c
 set INC=@config/includes.rsp
-set FLAGS=-O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXGE_DEBUGMODE=0
+set FLAGS=-O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 -DXUI_CODE_COMMAND_TEST_PACKAGE
 set XGE_LIB=%OUT_DIR%\xge.lib
 set LIBS=%XGE_LIB% -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -lwinmm -lavrt
 
