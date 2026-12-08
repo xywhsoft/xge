@@ -543,8 +543,9 @@ static char* __xgeStrDup(const char* sText)
 /* A relative application-directory probe may recover from a non-memory
  * failure, but must never hide OOM or leave a recovered diagnostic on success.
  * Path APIs have no user callbacks; preserve the caller's ambient error. */
-static int __xgePathResolve(const char* sPath,char** output)
+static int __xgePathResolve(const char* sPath,char** output,bool* appRelative)
 {
+    if(appRelative)*appRelative=false;
     if(!output)return XGE_ERROR_INVALID_ARGUMENT;
     *output=NULL;if(!sPath)return XGE_ERROR_INVALID_ARGUMENT;
     int scheme=__xgeUriSchemeLen(sPath);
@@ -561,6 +562,7 @@ static int __xgePathResolve(const char* sPath,char** output)
     str result=app ? xrtPathJoin(app,sPath):NULL;xrtFree(app);
     if(!result && xrtErrorKind(xrtGetError())==XERR_MEMORY){xrtErrorFree(ambient);return XGE_ERROR_OUT_OF_MEMORY;}
     xrtClearError();xrtSetErrorTake(ambient);
+    if(appRelative)*appRelative=result!=NULL;
     if(!result)result=__xgeStrDup(sPath);
     *output=result;return result ? XGE_OK:XGE_ERROR_OUT_OF_MEMORY;
 }

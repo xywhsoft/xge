@@ -1,14 +1,16 @@
 /* Native owned allocation, not a language bridge. Admission covers creation
  * itself, including allocation/error callbacks, and transfers to the record
  * on success. Ordinary updates/draws keep their original native entry points. */
-static void* __xgeOwnedGraphicsAllocate(size_t bytes,int* result)
+static void* __xgeOwnedGraphicsAllocateKind(size_t bytes,int* result,bool font)
 {
-    *result=__xgeGraphicsOwnerAcquire(&g_xgeGraphicsLifetime);
+    *result=__xgeGraphicsOwnerAcquireKind(&g_xgeGraphicsLifetime,font);
     if(*result!=XGE_OK)return NULL;
     void* record=xrtCalloc(1,bytes);
-    if(!record){(void)__xgeGraphicsOwnerRelease(&g_xgeGraphicsLifetime);*result=XGE_ERROR_OUT_OF_MEMORY;}
+    if(!record){(void)__xgeGraphicsOwnerReleaseKind(&g_xgeGraphicsLifetime,font);*result=XGE_ERROR_OUT_OF_MEMORY;}
     return record;
 }
+static void* __xgeOwnedGraphicsAllocate(size_t bytes,int* result)
+{return __xgeOwnedGraphicsAllocateKind(bytes,result,false);}
 #define XGE_OWNED_GRAPHICS_FINISH(Output,Record,Result,Release,Mark) do { \
     if((Result)!=XGE_OK){Release(Record);xrtFree(Record); \
         (void)__xgeGraphicsOwnerRelease(&g_xgeGraphicsLifetime);return (Result);} \
@@ -150,78 +152,91 @@ int xgeRenderTargetWindowOwned(xge_render_target* out)
     XGE_OWNED_GRAPHICS_FINISH(out,target,result,xgeRenderTargetFree,target->_iOwnerReferences=1);
 }
 #if XGE_ENABLE_TEXT
+static int __xgeOwnedFontFinish(xge_font* out,xge_font font,int result)
+{
+    if(result!=XGE_OK){
+        xgeFontFree(font);
+        xrtFree(font);
+        (void)__xgeGraphicsOwnerReleaseKind(&g_xgeGraphicsLifetime,true);
+        return result;
+    }
+    xge_font_instance_backend_t* backend=font->pBackend;
+    backend->storage=XGE_FONT_STORAGE_GRAPHICS_OWNED;
+    *out=font;
+    return XGE_OK;
+}
 int xgeFontLoadOwned(xge_font* out,const char* path,float size)
 {
     if(!out)return XGE_ERROR_INVALID_ARGUMENT;
-    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocate(sizeof(*font),&result);
+    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocateKind(sizeof(*font),&result,true);
     if(!font)return result;
     result=xgeFontLoad(font,path,size);
-    XGE_OWNED_GRAPHICS_FINISH(out,font,result,xgeFontFree,((xge_font_instance_backend_t*)font->pBackend)->storage=XGE_FONT_STORAGE_GRAPHICS_OWNED);
+    return __xgeOwnedFontFinish(out,font,result);
 }
 int xgeFontLoadMemoryOwned(xge_font* out,const void* data,int bytes,float size)
 {
     if(!out)return XGE_ERROR_INVALID_ARGUMENT;
-    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocate(sizeof(*font),&result);
+    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocateKind(sizeof(*font),&result,true);
     if(!font)return result;
     result=xgeFontLoadMemory(font,data,bytes,size);
-    XGE_OWNED_GRAPHICS_FINISH(out,font,result,xgeFontFree,((xge_font_instance_backend_t*)font->pBackend)->storage=XGE_FONT_STORAGE_GRAPHICS_OWNED);
+    return __xgeOwnedFontFinish(out,font,result);
 }
 int xgeFontLoadSystemOwned(xge_font* out,const xge_system_font_desc_t* desc)
 {
     if(!out)return XGE_ERROR_INVALID_ARGUMENT;
     *out=NULL;
-    int result;xge_font font=__xgeOwnedGraphicsAllocate(sizeof(*font),&result);
+    int result;xge_font font=__xgeOwnedGraphicsAllocateKind(sizeof(*font),&result,true);
     if(!font)return result;
     result=xgeFontLoadSystem(font,desc);
-    XGE_OWNED_GRAPHICS_FINISH(out,font,result,xgeFontFree,((xge_font_instance_backend_t*)font->pBackend)->storage=XGE_FONT_STORAGE_GRAPHICS_OWNED);
+    return __xgeOwnedFontFinish(out,font,result);
 }
 int xgeFontCreateSizedOwned(xge_font* out,xge_font source,float size)
 {
     if(!out)return XGE_ERROR_INVALID_ARGUMENT;
-    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocate(sizeof(*font),&result);
+    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocateKind(sizeof(*font),&result,true);
     if(!font)return result;
     result=xgeFontCreateSized(font,source,size);
-    XGE_OWNED_GRAPHICS_FINISH(out,font,result,xgeFontFree,((xge_font_instance_backend_t*)font->pBackend)->storage=XGE_FONT_STORAGE_GRAPHICS_OWNED);
+    return __xgeOwnedFontFinish(out,font,result);
 }
 int xgeFontCreateOwned(xge_font* out,xge_font_face face,const xge_font_instance_desc_t* desc)
 {
     if(!out)return XGE_ERROR_INVALID_ARGUMENT;
-    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocate(sizeof(*font),&result);
+    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocateKind(sizeof(*font),&result,true);
     if(!font)return result;
     result=xgeFontCreate(font,face,desc);
-    XGE_OWNED_GRAPHICS_FINISH(out,font,result,xgeFontFree,((xge_font_instance_backend_t*)font->pBackend)->storage=XGE_FONT_STORAGE_GRAPHICS_OWNED);
+    return __xgeOwnedFontFinish(out,font,result);
 }
 int xgeFontLoadXRFOwned(xge_font* out,const char* path)
 {
     if(!out)return XGE_ERROR_INVALID_ARGUMENT;
-    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocate(sizeof(*font),&result);
+    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocateKind(sizeof(*font),&result,true);
     if(!font)return result;
     result=xgeFontLoadXRF(font,path);
-    XGE_OWNED_GRAPHICS_FINISH(out,font,result,xgeFontFree,((xge_font_instance_backend_t*)font->pBackend)->storage=XGE_FONT_STORAGE_GRAPHICS_OWNED);
+    return __xgeOwnedFontFinish(out,font,result);
 }
 int xgeFontLoadXRFMemoryOwned(xge_font* out,const void* data,int bytes)
 {
     if(!out)return XGE_ERROR_INVALID_ARGUMENT;
-    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocate(sizeof(*font),&result);
+    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocateKind(sizeof(*font),&result,true);
     if(!font)return result;
     result=xgeFontLoadXRFMemory(font,data,bytes);
-    XGE_OWNED_GRAPHICS_FINISH(out,font,result,xgeFontFree,((xge_font_instance_backend_t*)font->pBackend)->storage=XGE_FONT_STORAGE_GRAPHICS_OWNED);
+    return __xgeOwnedFontFinish(out,font,result);
 }
 int xgeFontLoadCachedOwned(xge_font* out,const char* ttf,const char* xrf,float size,uint32_t first,uint32_t count)
 {
     if(!out)return XGE_ERROR_INVALID_ARGUMENT;
-    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocate(sizeof(*font),&result);
+    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocateKind(sizeof(*font),&result,true);
     if(!font)return result;
     result=xgeFontLoadCached(font,ttf,xrf,size,first,count);
-    XGE_OWNED_GRAPHICS_FINISH(out,font,result,xgeFontFree,((xge_font_instance_backend_t*)font->pBackend)->storage=XGE_FONT_STORAGE_GRAPHICS_OWNED);
+    return __xgeOwnedFontFinish(out,font,result);
 }
 int xgeFontFallbackGetOwned(xge_font* out,float size,uint32_t flags)
 {
     if(!out)return XGE_ERROR_INVALID_ARGUMENT;
-    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocate(sizeof(*font),&result);
+    *out=NULL;int result;xge_font font=__xgeOwnedGraphicsAllocateKind(sizeof(*font),&result,true);
     if(!font)return result;
     result=xgeFontFallbackGetEx(font,size,flags);
-    XGE_OWNED_GRAPHICS_FINISH(out,font,result,xgeFontFree,((xge_font_instance_backend_t*)font->pBackend)->storage=XGE_FONT_STORAGE_GRAPHICS_OWNED);
+    return __xgeOwnedFontFinish(out,font,result);
 }
 #endif
 #undef XGE_OWNED_GRAPHICS_FINISH

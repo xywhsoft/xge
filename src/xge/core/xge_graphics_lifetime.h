@@ -11,6 +11,7 @@ typedef enum xge_graphics_phase {
 typedef struct xge_graphics_lifetime {
     xspinlock lock;
     uint64_t owners;
+    uint64_t fontOwners; /* Subset of owners retaining a graphics Font. */
     /* Audio-engine children which do not depend on a graphics context.
      * They block Unit, but must not delay an independent renderer's close. */
     uint64_t audioOwners;
@@ -20,7 +21,7 @@ typedef struct xge_graphics_lifetime {
     bool initializing;
     bool explicitHost;
 } xge_graphics_lifetime;
-#define XGE_GRAPHICS_LIFETIME_INIT {XRT_SPIN_INIT,0,0,0,XGE_GRAPHICS_COLD,false,false,false}
+#define XGE_GRAPHICS_LIFETIME_INIT {XRT_SPIN_INIT,0,0,0,0,XGE_GRAPHICS_COLD,false,false,false}
 
 static int __xgeAudioOwnerAcquire(xge_graphics_lifetime* state)
 {
@@ -44,23 +45,34 @@ static int __xgeAudioOwnerRelease(xge_graphics_lifetime* state)
     (void)xrtSpinUnlock(&state->lock);return result;
 }
 
-static int __xgeGraphicsOwnerAcquire(xge_graphics_lifetime* state)
+static int __xgeGraphicsOwnerAcquireKind(xge_graphics_lifetime* state, bool font)
 {
     (void)xrtSpinLock(&state->lock);
     int result=XGE_OK;
     if(state->closing || state->phase==XGE_GRAPHICS_ATTACHING || state->phase==XGE_GRAPHICS_ENDED || state->phase==XGE_GRAPHICS_CLOSED)result=XGE_ERROR_BUSY;
     else if(state->creatorThread && state->creatorThread!=xrtThreadCurrentId())result=XGE_ERROR_INVALID_STATE;
     else if(state->owners==UINT64_MAX)result=XGE_ERROR_OUT_OF_MEMORY;
-    else {if(!state->creatorThread)state->creatorThread=xrtThreadCurrentId();++state->owners;}
+    else {if(!state->creatorThread)state->creatorThread=xrtThreadCurrentId();++state->owners;if(font)++state->fontOwners;}
     (void)xrtSpinUnlock(&state->lock);return result;
 }
-static int __xgeGraphicsOwnerRelease(xge_graphics_lifetime* state)
+static int __xgeGraphicsOwnerAcquire(xge_graphics_lifetime* state)
+{return __xgeGraphicsOwnerAcquireKind(state,false);}
+
+static int __xgeGraphicsOwnerReleaseKind(xge_graphics_lifetime* state, bool font)
 {
     (void)xrtSpinLock(&state->lock);
-    int result=state->owners ? (--state->owners,XGE_OK):XGE_ERROR_INVALID_STATE;
+    int result=XGE_ERROR_INVALID_STATE;
+    if ((font && state->fontOwners) || (!font && state->owners > state->fontOwners)) {
+        state->owners--;
+        if (font) state->fontOwners--;
+        result=XGE_OK;
+    }
     if(!state->owners && !state->audioOwners && state->phase==XGE_GRAPHICS_COLD && !state->initializing)state->creatorThread=0;
     (void)xrtSpinUnlock(&state->lock);return result;
 }
+static int __xgeGraphicsOwnerRelease(xge_graphics_lifetime* state)
+{return __xgeGraphicsOwnerReleaseKind(state,false);}
+
 static int __xgeGraphicsOwnerAccess(xge_graphics_lifetime* state)
 {
     (void)xrtSpinLock(&state->lock);
@@ -75,12 +87,21 @@ static uint64_t __xgeGraphicsOwnerCount(xge_graphics_lifetime* state)
     (void)xrtSpinLock(&state->lock);uint64_t result=state->owners;
     (void)xrtSpinUnlock(&state->lock);return result;
 }
-static int __xgeGraphicsCloseBegin(xge_graphics_lifetime* state)
+typedef struct xge_graphics_shutdown_blockers {
+    uint64_t fonts, otherGraphics, audio;
+    bool lifecycleActive;
+} xge_graphics_shutdown_blockers;
+
+static int __xgeGraphicsCloseBegin(xge_graphics_lifetime* state, xge_graphics_shutdown_blockers* blockers)
 {
     (void)xrtSpinLock(&state->lock);
     int result=state->closing || state->initializing || state->owners || state->audioOwners ? XGE_ERROR_BUSY:XGE_OK;
     if(state->phase!=XGE_GRAPHICS_COLD && state->creatorThread && state->creatorThread!=xrtThreadCurrentId())result=XGE_ERROR_INVALID_STATE;
     if(result==XGE_OK)state->closing=true;
+    else if(result==XGE_ERROR_BUSY) {
+        *blockers=(xge_graphics_shutdown_blockers){state->fontOwners,
+            state->owners-state->fontOwners,state->audioOwners,state->closing || state->initializing};
+    }
     (void)xrtSpinUnlock(&state->lock);return result;
 }
 static void __xgeGraphicsCloseAbort(xge_graphics_lifetime* state)

@@ -104,6 +104,7 @@ static int __xgeAudioLoadPath(void* pObject, const char* sPath, int iType, uint3
 	char* sFullPath;
 	ma_uint32 iMaFlags;
 	ma_result iMaResult;
+	bool appRelative;
 
 	if ( (pObject == NULL) || (sPath == NULL) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
@@ -124,7 +125,7 @@ static int __xgeAudioLoadPath(void* pObject, const char* sPath, int iType, uint3
 		(void)__xgeAudioOwnerRelease(&g_xgeGraphicsLifetime);
 		return XGE_ERROR_OUT_OF_MEMORY;
 	}
-	access = __xgePathResolve(sPath,&sFullPath);
+	access = __xgePathResolve(sPath,&sFullPath,&appRelative);
 	if ( access != XGE_OK ) {
 		xrtFree(backend);(void)__xgeAudioOwnerRelease(&g_xgeGraphicsLifetime);
 		__xgeLogFormat(XGE_LOG_WARN, "audio", "audio path resolve failed: %s", sPath);
@@ -158,11 +159,23 @@ static int __xgeAudioLoadPath(void* pObject, const char* sPath, int iType, uint3
 	iMaResult = ma_sound_init_from_file((ma_engine*)g_xge.pAudioEngine, sFullPath, iMaFlags, pMaGroup, NULL, pMaSound);
 	#endif
 	if ( iMaResult != MA_SUCCESS ) {
-		__xgeLogFormat(XGE_LOG_WARN, "audio", "audio load failed: %s", sFullPath);
+		int status=iMaResult==MA_OUT_OF_MEMORY ? XGE_ERROR_OUT_OF_MEMORY:XGE_ERROR_AUDIO_FAILED;
+		if(!xrtGetError()){
+			str message=xrtFormat("audio load failed for '%s'; attempted '%s'%s",sPath,sFullPath,
+				appRelative ? " (relative paths resolve from the executable directory)" : "");
+			if(message){
+				xerrordesc error={0};error.Kind=XERR_STATE;error.Domain="xge.audio";
+				error.Code=status;error.SystemCode=iMaResult;error.Operation="load audio";
+				error.Message=message;error.Data=sPath;
+				xerror* diagnostic=xrtErrorBuild(&error);
+				if(diagnostic)xrtSetErrorTake(diagnostic);
+				xrtFree(message);
+			}
+		}
 		xrtFree(sFullPath);
 		__xgeAudioGroupRelease((__xge_audio_group*)pMaGroup);
 		xrtFree(backend);(void)__xgeAudioOwnerRelease(&g_xgeGraphicsLifetime);
-		return iMaResult==MA_OUT_OF_MEMORY ? XGE_ERROR_OUT_OF_MEMORY:XGE_ERROR_AUDIO_FAILED;
+		return status;
 	}
 	xrtFree(sFullPath);
 	backend->group=(__xge_audio_group*)pMaGroup;
@@ -182,16 +195,24 @@ static int __xgeAudioLoadFallback(void* pObject, int iType, uint32_t iFlags, xge
 	if ( iType != XGE_AUDIO_SOUND ) {
 		return iOriginalError;
 	}
-	__xge_audio_fallback_path* path=NULL;iRet=__xgeSoundFallbackAcquire(&path);
-	if(iRet!=XGE_OK)return iRet==XGE_ERROR_RESOURCE_FAILED ? iOriginalError:iRet;
+	xerror* original=xrtTakeError();
+	__xge_audio_fallback_path* path=NULL;
+	iRet=__xgeSoundFallbackAcquire(&path);
+	if(iRet==XGE_ERROR_RESOURCE_FAILED){
+		xrtSetErrorTake(original);
+		return iOriginalError;
+	}
+	if(iRet!=XGE_OK){xrtErrorFree(original);return iRet;}
 	iRet = __xgeAudioLoadPath(pObject, path->text, iType, iFlags, pGroup);
 	__xgeSoundFallbackDrop(path);
-	if ( iRet != XGE_OK ) {
-		/* Preserve the original ordinary file failure, but never conceal an
-		 * allocation, admission or argument failure in the fallback attempt. */
-		return iRet==XGE_ERROR_AUDIO_FAILED || iRet==XGE_ERROR_RESOURCE_FAILED ||
-			iRet==XGE_ERROR_UNSUPPORTED ? iOriginalError:iRet;
+	/* Keep the diagnostic corresponding to the returned status. A recovered
+	 * initial failure must leave no audio error in the successful result. */
+	if(iRet==XGE_ERROR_AUDIO_FAILED || iRet==XGE_ERROR_RESOURCE_FAILED || iRet==XGE_ERROR_UNSUPPORTED){
+		xrtSetErrorTake(original);
+		return iOriginalError;
 	}
+	xrtErrorFree(original);
+	if(iRet!=XGE_OK)return iRet;
 	pSound = __xgeAudioAsSound(pObject);
 	XGE_AUDIO_FLAGS(pSound) |= XGE_SOUND_FALLBACK;
 	return XGE_OK;
@@ -199,12 +220,14 @@ static int __xgeAudioLoadFallback(void* pObject, int iType, uint32_t iFlags, xge
 
 static int __xgeAudioLoad(void* pObject, const char* sPath, int iType, uint32_t iFlags, xge_audio_group pGroup)
 {
-	int iRet;
-
-	iRet = __xgeAudioLoadPath(pObject, sPath, iType, iFlags, pGroup);
+	/* The fallback may discard a recovered audio error. A native caller's
+	 * earlier diagnostic still belongs to that caller. */
+	xerror* ambient=xrtTakeError();
+	int iRet = __xgeAudioLoadPath(pObject, sPath, iType, iFlags, pGroup);
 	if ( iRet == XGE_ERROR_AUDIO_FAILED || iRet == XGE_ERROR_RESOURCE_FAILED || iRet == XGE_ERROR_UNSUPPORTED ) {
-		return __xgeAudioLoadFallback(pObject, iType, iFlags, pGroup, iRet);
+		iRet = __xgeAudioLoadFallback(pObject, iType, iFlags, pGroup, iRet);
 	}
+	if(ambient)xrtSetErrorTake(ambient);
 	return iRet;
 }
 

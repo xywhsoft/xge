@@ -188,6 +188,36 @@ void xgeUnit(void)
 	if(result!=XGE_OK && !xrtGetError())xrtSetErrorKind(XERR_STATE);
 }
 
+static int __xgeUnitError(int status,const char* message)
+{
+    if(!xrtGetError()){
+        xerrordesc error={0};error.Kind=XERR_STATE;error.Domain="xge.cleanup";
+        error.Code=status;error.Operation="xgeUnitChecked";error.Message=message;
+        xerror* diagnostic=xrtErrorBuild(&error);
+        if(diagnostic)xrtSetErrorTake(diagnostic);
+    }
+    return status;
+}
+
+static int __xgeUnitAdmissionError(int status,xge_graphics_shutdown_blockers blockers)
+{
+    if(status!=XGE_ERROR_BUSY)
+        return __xgeUnitError(status,"xge.unit() must run on the graphics owner thread");
+    if(blockers.lifecycleActive)
+        return __xgeUnitError(status,"xge.unit() cannot run while XGE is being initialized or shut down");
+    char message[256];
+    if(blockers.fonts)
+        snprintf(message,sizeof(message),
+            "xge.unit() blocked by %llu live Font(s), %llu other graphics and %llu audio resource(s); call Font.close() and release remaining resources before retrying",
+            (unsigned long long)blockers.fonts,(unsigned long long)blockers.otherGraphics,
+            (unsigned long long)blockers.audio);
+    else
+        snprintf(message,sizeof(message),
+            "xge.unit() blocked by %llu live graphics and %llu audio resource(s); close them before retrying",
+            (unsigned long long)blockers.otherGraphics,(unsigned long long)blockers.audio);
+    return __xgeUnitError(status,message);
+}
+
 int xgeUnitChecked(void)
 {
 	int i;
@@ -204,8 +234,12 @@ int xgeUnitChecked(void)
     (void)xrtSpinUnlock(&g_xgeGraphicsLifetime.lock);
     if(!needsCurrent)__xgeEmojiDrainRetired();
 #endif
-    int graphicsAdmission=__xgeGraphicsCloseBegin(&g_xgeGraphicsLifetime);
-    if(graphicsAdmission!=XGE_OK){(void)xrtSpinUnlock(&g_xgeFrameSpin);return graphicsAdmission;}
+    xge_graphics_shutdown_blockers blockers={0};
+    int graphicsAdmission=__xgeGraphicsCloseBegin(&g_xgeGraphicsLifetime,&blockers);
+    if(graphicsAdmission!=XGE_OK){
+        (void)xrtSpinUnlock(&g_xgeFrameSpin);
+        return __xgeUnitAdmissionError(graphicsAdmission,blockers);
+    }
 	bool shutdown=!busyFrame && xrtAtomic32CompareExchange(&g_xgeCallbackShutdown,&expected,1,XMEMORY_ACQ_REL,XMEMORY_ACQUIRE);
 	(void)xrtSpinUnlock(&g_xgeFrameSpin);
 	if(!shutdown){__xgeGraphicsCloseAbort(&g_xgeGraphicsLifetime);return XGE_ERROR_INVALID_STATE;}

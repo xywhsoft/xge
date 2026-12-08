@@ -1583,7 +1583,7 @@ int xgeFontSaveXRF(xge_font pFont, const char* sPath, uint32_t iFirstCodepoint, 
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
-	iRet = __xgePathResolve(sPath,&sFullPath);
+	iRet = __xgePathResolve(sPath,&sFullPath,NULL);
 	if ( iRet != XGE_OK ) {
 		xrtFree(pData);
 		return iRet;
@@ -1689,7 +1689,7 @@ int xgeFontAdoptStorage(xge_font pFont)
     if(!pFont || pFont->iRefCount!=1 || !pFont->pBackend)return XGE_ERROR_INVALID_STATE;
     xge_font_instance_backend_t* backend=(xge_font_instance_backend_t*)pFont->pBackend;
     if(backend->storage!=XGE_FONT_STORAGE_CALLER)return XGE_ERROR_INVALID_STATE;
-    int result=__xgeGraphicsOwnerAcquire(&g_xgeGraphicsLifetime);
+    int result=__xgeGraphicsOwnerAcquireKind(&g_xgeGraphicsLifetime,true);
     if(result!=XGE_OK)return result;
     backend->storage=XGE_FONT_STORAGE_GRAPHICS_OWNED;
     return XGE_OK;
@@ -1738,7 +1738,7 @@ void xgeFontFree(xge_font pFont)
 	__xgeFontAtlasFree(pFont);
 	memset(pFont, 0, sizeof(*pFont));
     if(storage!=XGE_FONT_STORAGE_CALLER)xrtFree(pFont);
-    if(storage==XGE_FONT_STORAGE_GRAPHICS_OWNED)(void)__xgeGraphicsOwnerRelease(&g_xgeGraphicsLifetime);
+    if(storage==XGE_FONT_STORAGE_GRAPHICS_OWNED)(void)__xgeGraphicsOwnerReleaseKind(&g_xgeGraphicsLifetime,true);
 }
 
 int xgeFontSetFallbackChecked(xge_font pFont,xge_font pFallback)
