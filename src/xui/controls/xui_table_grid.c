@@ -88,7 +88,7 @@ typedef struct xui_table_grid_data_t {
 	int bStartingEdit;
 	uint32_t arrDefaultPalette[XUI_COLOR_PICKER_PALETTE_CAPACITY];
 	int iDefaultPaletteCount;
-	char* sLongEnumOriginal;
+	char* sFullOriginal;
 	char sOriginalValue[XUI_TABLE_GRID_VALUE_CAPACITY];
 } xui_table_grid_data_t;
 
@@ -263,6 +263,12 @@ static int __xuiTableGridEditModeValid(int iMode)
 static int __xuiTableGridIsNumericType(int iType)
 {
 	return (iType == XUI_TABLE_CELL_TYPE_INT) || (iType == XUI_TABLE_CELL_TYPE_FLOAT);
+}
+
+static int __xuiTableGridAllowsFullText(int iType)
+{
+	return iType == XUI_TABLE_CELL_TYPE_TEXT || iType == XUI_TABLE_CELL_TYPE_TEXTAREA ||
+	       iType == XUI_TABLE_CELL_TYPE_ENUM;
 }
 
 static int __xuiTableGridIsPickerType(int iType)
@@ -598,7 +604,7 @@ typedef struct xui_table_grid_cell_lease_t {
     xui_table_view_cell_output_t output;
     xui_table_cell_format_t format;
     xui_context context;
-    char* sLongEnumOriginal;
+    char* sFullOriginal;
     uint64_t generation;
     bool owned,reading;
 } xui_table_grid_cell_lease_t;
@@ -617,7 +623,7 @@ static int __xuiTableGridCellEnd(xui_table_grid_cell_lease_t* lease,int status)
     if(lease->format.context){status=xuiInternalTableCellFormatEndOutcome(&lease->format,status,first);first=xrtTakeError();}
     if(lease->reading){lease->reading=false;xuiInternalContextCleanupOutcome(lease->context,xuiInternalTableCellReadEnd(&lease->output),&status,&first);}
     if(lease->owned){lease->owned=false;xuiInternalContextCleanupOutcome(lease->context,xuiTableViewCellOutputDisposeChecked(&lease->output),&status,&first);}
-    if(lease->sLongEnumOriginal)xrtFree(lease->sLongEnumOriginal);
+    if(lease->sFullOriginal)xrtFree(lease->sFullOriginal);
     memset(lease,0,sizeof(*lease));xrtSetErrorTake(first);return status;
 }
 static int __xuiTableGridGetCell(xui_widget pWidget, xui_table_grid_data_t* pData, int iRow, int iColumn, xui_table_view_cell_t* pCell, xui_table_grid_cell_lease_t* lease)
@@ -660,10 +666,10 @@ static const char* __xuiTableGridCellText(xui_widget pWidget, xui_table_grid_dat
 	sBuffer[0] = '\0';
 	if ( pCell == NULL ) return sBuffer;
 	if ( !lease->owned && pCell->sText != NULL ) {
-		if ( pCell->iType == XUI_TABLE_CELL_TYPE_ENUM && strlen(pCell->sText) >= (size_t)iCapacity ) {
-			lease->sLongEnumOriginal = xrtStrDup(pCell->sText);
-			if ( !lease->sLongEnumOriginal ) __xuiTableGridRecordFailure(lease->context, XUI_ERROR_OUT_OF_MEMORY);
-			return lease->sLongEnumOriginal;
+		if ( __xuiTableGridAllowsFullText(pCell->iType) && strlen(pCell->sText) >= (size_t)iCapacity ) {
+			lease->sFullOriginal = xrtStrDup(pCell->sText);
+			if ( !lease->sFullOriginal ) __xuiTableGridRecordFailure(lease->context, XUI_ERROR_OUT_OF_MEMORY);
+			return lease->sFullOriginal;
 		}
 		snprintf(sBuffer, (size_t)iCapacity, "%s", pCell->sText);
 		sBuffer[iCapacity - 1] = '\0';
@@ -692,9 +698,9 @@ static const char* __xuiTableGridCellText(xui_widget pWidget, xui_table_grid_dat
             else if ( text.Size < (size_t)iCapacity ) {
                 memcpy(sBuffer,text.Data,text.Size);
                 sBuffer[text.Size] = 0;
-            } else if ( pCell->iType == XUI_TABLE_CELL_TYPE_ENUM ) {
-                lease->sLongEnumOriginal = xrtStrDupView(text);
-                if ( lease->sLongEnumOriginal ) return lease->sLongEnumOriginal;
+            } else if ( __xuiTableGridAllowsFullText(pCell->iType) ) {
+                lease->sFullOriginal = xrtStrDupView(text);
+                if ( lease->sFullOriginal ) return lease->sFullOriginal;
                 status = XUI_ERROR_OUT_OF_MEMORY;
             } else status = XUI_ERROR_LIMIT_EXCEEDED;
         }
@@ -827,7 +833,7 @@ static int __xuiTableGridParseDateRange(const char* sText, const char* sFormat, 
 
 static const char* __xuiTableGridOriginalValue(const xui_table_grid_data_t* pData)
 {
-	return pData->sLongEnumOriginal ? pData->sLongEnumOriginal : pData->sOriginalValue;
+	return pData->sFullOriginal ? pData->sFullOriginal : pData->sOriginalValue;
 }
 
 static const char* __xuiTableGridCurrentEditorValue(xui_table_grid_data_t* pData, char* sBuffer, int iCapacity)
@@ -880,8 +886,8 @@ static void __xuiTableGridClearEditState(xui_table_grid_data_t* pData)
 	pData->iEditingColumn = -1;
 	pData->iEditingType = XUI_TABLE_CELL_TYPE_TEXT;
 	pData->iActiveEditor = XUI_TABLE_GRID_EDITOR_NONE;
-	if ( pData->sLongEnumOriginal ) xrtFree(pData->sLongEnumOriginal);
-	pData->sLongEnumOriginal = NULL;
+	if ( pData->sFullOriginal ) xrtFree(pData->sFullOriginal);
+	pData->sFullOriginal = NULL;
 	pData->sOriginalValue[0] = '\0';
 }
 
@@ -1234,10 +1240,7 @@ static int __xuiTableGridOpenTextArea(xui_widget pWidget, xui_table_grid_data_t*
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pTextPopup == NULL) ) return 0;
 	fW = 380.0f;
 	fH = 238.0f;
-	/* The enum fallback needs the full existing value. Ordinary text areas retain their limit. */
-	iRet = xuiTextEditSetMaxLength(pData->pTextEdit,
-		pData->iEditingType == XUI_TABLE_CELL_TYPE_ENUM ? 0 : XUI_TABLE_GRID_VALUE_CAPACITY - 1);
-	if ( iRet == XUI_OK ) iRet = xuiTextEditSetText(pData->pTextEdit, __xuiTableGridOriginalValue(pData));
+	iRet = xuiTextEditSetText(pData->pTextEdit, __xuiTableGridOriginalValue(pData));
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetOwner(pData->pTextPopup, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetFocusRestore(pData->pTextPopup, pData->pTable);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetAnchorRect(pData->pTextPopup, tAnchor);
@@ -1491,6 +1494,8 @@ static int __xuiTableGridBeginInputEdit(xui_widget pWidget, xui_table_grid_data_
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pInput == NULL) ) return 0;
 	iRet = xuiInputSetReadonly(pData->pInput, 0);
 	if ( iRet == XUI_OK ) iRet = xuiInputSetError(pData->pInput, 0);
+	if ( iRet == XUI_OK ) iRet = xuiInputSetMaxLength(pData->pInput,
+		__xuiTableGridAllowsFullText(iType) ? 0 : XUI_TABLE_GRID_VALUE_CAPACITY - 1);
 	if ( iRet == XUI_OK ) iRet = xuiInputSetText(pData->pInput, sText != NULL ? sText : "");
 	if ( iRet == XUI_OK ) iRet = xuiInputSelectAll(pData->pInput);
 	if ( iRet != XUI_OK ) return 0;
@@ -1991,7 +1996,6 @@ static int __xuiTableGridCreateEditors(xui_widget pWidget, xui_table_grid_data_t
 	tTextEdit.iSize = sizeof(tTextEdit);
 	tTextEdit.pFont = pData->pFont;
 	tTextEdit.bWordWrap = 1;
-	tTextEdit.iMaxLength = XUI_TABLE_GRID_VALUE_CAPACITY - 1;
 	iRet = xuiInternalTextEditCreatePart(pWidget,&pData->pTextEdit,&tTextEdit);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInternalWidgetInsertPart(pWidget,pContent,pData->pTextEdit,NULL);
@@ -2190,7 +2194,7 @@ static void __xuiTableGridDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 			(void)xuiInternalWidgetDestroyPart(pWidget,pData->pTextPopup);
 		}
 		xuiTableGridEditorConfigOutputDispose(&pData->tOwnedEditorConfig);
-		if ( pData->sLongEnumOriginal ) xrtFree(pData->sLongEnumOriginal);
+		if ( pData->sFullOriginal ) xrtFree(pData->sFullOriginal);
 		memset(pData, 0, sizeof(*pData));
 	}
 }
@@ -2785,9 +2789,9 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 	tInlineRect = __xuiTableGridOffsetRect(tRect, xuiWidgetGetRect(pData->pTable));
 	pData->iEditingType = iType;
 	pData->iActiveEditor = XUI_TABLE_GRID_EDITOR_NONE;
-	pData->sLongEnumOriginal = lease->sLongEnumOriginal;
-	lease->sLongEnumOriginal = NULL;
-	snprintf(pData->sOriginalValue, sizeof(pData->sOriginalValue), "%s", sText != NULL ? sText : "");
+	pData->sFullOriginal = lease->sFullOriginal;
+	lease->sFullOriginal = NULL;
+	if ( !pData->sFullOriginal ) snprintf(pData->sOriginalValue, sizeof(pData->sOriginalValue), "%s", sText);
 	if ( !__xuiTableGridLoadEditorConfig(pWidget, pData, iRow, iColumn, iType) ||
 	     !__xuiTableGridWidgetAlive(pWidget, pData) ) {
 		if ( __xuiTableGridWidgetAlive(pWidget, pData) ) {
@@ -2857,12 +2861,13 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 			return 1;
 		}
 	}
-	if ( iType == XUI_TABLE_CELL_TYPE_TEXTAREA || (iType == XUI_TABLE_CELL_TYPE_ENUM &&
-		(pData->sLongEnumOriginal || strpbrk(pData->sOriginalValue, "\r\n"))) ) {
+	sText = __xuiTableGridOriginalValue(pData);
+	if ( iType == XUI_TABLE_CELL_TYPE_TEXTAREA || (iType == XUI_TABLE_CELL_TYPE_ENUM && pData->sFullOriginal) ||
+		(__xuiTableGridAllowsFullText(iType) && strpbrk(sText, "\r\n")) ) {
 		xui_rect_t tAnchor = __xuiTableGridOffsetRect(tRect, xuiWidgetGetWorldRect(pData->pTable));
 		bOK = __xuiTableGridOpenTextArea(pWidget, pData, tAnchor);
 	} else {
-		bOK = __xuiTableGridBeginInputEdit(pWidget, pData, pData->sOriginalValue, tInlineRect, iColumn, iType);
+		bOK = __xuiTableGridBeginInputEdit(pWidget, pData, sText, tInlineRect, iColumn, iType);
 	}
 	if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 	if ( bOK ) {

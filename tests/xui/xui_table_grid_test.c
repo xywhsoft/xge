@@ -384,12 +384,12 @@ static int __xuiTableGridLongEnumConfig(xui_widget pWidget, int iRow, int iColum
 	return 1;
 }
 
-static int __xuiTableGridValidateLongEnum(xui_widget pWidget, int iRow, int iColumn,
+static int __xuiTableGridValidateExactText(xui_widget pWidget, int iRow, int iColumn,
 	const char* sText, int iType, void* pUser)
 {
 	(void)pWidget;
 	table_grid_lifecycle_test_data_t* pData = pUser;
-	if ( iRow != 0 || iColumn != 0 || iType != XUI_TABLE_CELL_TYPE_ENUM || strcmp(sText, pData->sExpected) ) return 0;
+	if ( iRow != 0 || iColumn != 0 || iType != pData->iType || strcmp(sText, pData->sExpected) ) return 0;
 	pData->iExactValidations++;
 	return !pData->bReject;
 }
@@ -401,13 +401,13 @@ static int __xuiTableGridSingleRow(xui_widget pWidget, void* pUser)
 	return 1;
 }
 
-static int __xuiTableGridLongEnumCellOwned(xui_widget pWidget, int iRow, int iColumn,
+static int __xuiTableGridLifecycleCellOwned(xui_widget pWidget, int iRow, int iColumn,
 	xui_table_view_cell_output_t* pCell, void* pUser)
 {
 	(void)pWidget;
 	table_grid_lifecycle_test_data_t* pData = pUser;
 	if ( iRow != 0 || iColumn != 0 ) return XUI_ERROR_INVALID_ARGUMENT;
-	pCell->iType = XUI_TABLE_CELL_TYPE_ENUM;
+	pCell->iType = pData->iType;
 	return xuiTableViewCellOutputSetText(pCell,(xstrview){pData->sText,strlen(pData->sText)});
 }
 
@@ -1005,9 +1005,7 @@ int main(void)
 	iRet = xuiTableGridBeginEdit(pGrid, 0, 6);
 	XUI_TEST_CHECK(iRet != 0 && xuiTableGridIsEditing(pGrid), "textarea begin");
 	pEditor = xuiGetFocusWidget(pContext);
-	XUI_TEST_CHECK(pEditor != NULL && xuiWidgetIsType(pEditor, xuiTextEditGetType(pContext)) &&
-		xuiTextEditGetMaxLength(pEditor) == XUI_TABLE_GRID_VALUE_CAPACITY - 1,
-		"textarea uses bounded value capacity");
+	XUI_TEST_CHECK(pEditor != NULL && xuiWidgetIsType(pEditor, xuiTextEditGetType(pContext)), "textarea uses the native editor");
 	XUI_TEST_CHECK(xuiTextEditGetColors(pEditor, &iBackground, &iText, &iBorder, &iFocus) == XUI_OK &&
 		iBackground == tPalette.iRowColor && iText == tPalette.iTextColor &&
 		iBorder == tPalette.iGridColor && iFocus == tPalette.iFocusRingColor,
@@ -1319,13 +1317,16 @@ int main(void)
 	xuiWidgetDestroy(pTempGrid);
 	pTempGrid = NULL;
 
-	char sFirst[4097], sSecond[4097];
+	char sFirst[4097], sSecond[4097], sSingleLine[4097];
 	static const char sTail[] = "\r\n长选项 | 尾 \\";
 	size_t iPrefix = sizeof(sFirst) - sizeof(sTail);
 	memset(sFirst, 'x', iPrefix);
 	memcpy(sFirst + iPrefix, sTail, sizeof(sTail));
 	memcpy(sSecond, sFirst, sizeof(sFirst));
 	sSecond[iPrefix - 1] = 'y';
+	memcpy(sSingleLine, sFirst, sizeof(sFirst));
+	sSingleLine[iPrefix] = ':';
+	sSingleLine[iPrefix + 1] = ' ';
 	for ( int bOwned = 0; bOwned < 2; ++bOwned ) {
 		memset(&tLifecycle, 0, sizeof(tLifecycle));
 		memcpy(tLifecycle.sText, sFirst, sizeof(sFirst));
@@ -1334,10 +1335,10 @@ int main(void)
 		tLifecycle.arrChoices[1] = sSecond;
 		tLifecycle.sExpected = sFirst;
 		XUI_TEST_CHECK(__xuiTableGridCreateLifecycleGrid(pContext, &pTempGrid, pFont, &tLifecycle,
-			__xuiTableGridValidateLongEnum, __xuiTableGridRecordLifecycleValue, NULL) == XUI_OK, "create wide text enum grid");
+			__xuiTableGridValidateExactText, __xuiTableGridRecordLifecycleValue, NULL) == XUI_OK, "create wide text enum grid");
 		if ( bOwned ) {
 			XUI_TEST_CHECK(xuiTableGridSetAdapterOwned(pTempGrid, __xuiTableGridSingleRow, NULL, NULL,
-				__xuiTableGridLongEnumCellOwned, &tLifecycle, NULL, NULL, NULL, NULL) == XUI_OK, "attach owned enum cell provider");
+				__xuiTableGridLifecycleCellOwned, &tLifecycle, NULL, NULL, NULL, NULL) == XUI_OK, "attach owned cell provider");
 		}
 		xuiWidgetSetRect(pTempGrid, (xui_rect_t){20.0f, 290.0f, 180.0f, 78.0f});
 		XUI_TEST_CHECK(xuiWidgetAddChild(pRoot, pTempGrid) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
@@ -1383,17 +1384,43 @@ int main(void)
 			strcmp(xuiTextEditGetText(pEditor), "First\nSecond") == 0 && xuiTableGridEndEdit(pTempGrid, 1) > 0 &&
 			tLifecycle.iExactValidations == 6 && tLifecycle.iCallbackCount == 2,
 			"short multiline fallback also uses the text area");
-		if ( !bOwned ) {
-			tLifecycle.iType = XUI_TABLE_CELL_TYPE_TEXTAREA;
+		for ( int iCase = 0; iCase < 3; ++iCase ) {
+			int bTextArea = iCase != 0;
+			const char* sWide = bTextArea ? sFirst : sSingleLine;
+			const char* sShort = iCase == 1 ? "First\nSecond" : "Short";
+			xui_widget_type pEditorType = bTextArea ? xuiTextEditGetType(pContext) : xuiInputGetType(pContext);
+			const char* (*getText)(xui_widget) = bTextArea ? xuiTextEditGetText : xuiInputGetText;
+			int (*setText)(xui_widget, const char*) = bTextArea ? xuiTextEditSetText : xuiInputSetText;
+			int iExactBefore = tLifecycle.iExactValidations;
+			int iChangesBefore = tLifecycle.iCallbackCount;
+			tLifecycle.iType = iCase == 2 ? XUI_TABLE_CELL_TYPE_TEXTAREA : XUI_TABLE_CELL_TYPE_TEXT;
+			strcpy(tLifecycle.sText, sWide);
+			tLifecycle.sExpected = sWide;
+			XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0, "open the full ordinary cell value");
+			pEditor = xuiGetFocusWidget(pContext);
+			XUI_TEST_CHECK(pEditor && xuiWidgetIsType(pEditor, pEditorType) && strcmp(getText(pEditor), sWide) == 0,
+				"ordinary editor opens with the complete value");
+			XUI_TEST_CHECK(xuiTableGridEndEdit(pTempGrid, 1) > 0 && tLifecycle.iExactValidations == iExactBefore + 1 &&
+				tLifecycle.iCallbackCount == iChangesBefore, "unchanged wide value validates without a change event");
+			strcpy(tLifecycle.sText, sShort);
 			XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0 && xuiGetFocusWidget(pContext) == pEditor &&
-				xuiTextEditGetMaxLength(pEditor) == XUI_TABLE_GRID_VALUE_CAPACITY - 1 &&
-				xuiTableGridEndEdit(pTempGrid, 0) > 0, "ordinary text area restores its limit after an enum fallback");
+				strcmp(getText(pEditor), sShort) == 0 && setText(pEditor, sWide) == XUI_OK &&
+				xuiTableGridEndEdit(pTempGrid, 0) > 0 && strcmp(tLifecycle.sText, sShort) == 0 &&
+				tLifecycle.iCallbackCount == iChangesBefore, "cancelling expanded text keeps the previous short value");
+			XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0 && setText(pEditor, sWide) == XUI_OK &&
+				xuiTableGridEndEdit(pTempGrid, 1) > 0 && tLifecycle.iExactValidations == iExactBefore + 2 &&
+				tLifecycle.iCallbackCount == iChangesBefore + 1 && strcmp(tLifecycle.sText, sWide) == 0,
+				"ordinary editor commits the complete expanded value");
+			XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0 && xuiGetFocusWidget(pContext) == pEditor &&
+				strcmp(getText(pEditor), sWide) == 0 && xuiTableGridEndEdit(pTempGrid, 0) > 0,
+				"expanded ordinary value reopens intact");
 		}
 		xuiWidgetDestroy(pTempGrid);
 		pTempGrid = NULL;
 	}
 	puts("TableGrid commit by label preserved 4096 bytes for borrowed and owned cells.");
 	puts("TableGrid preserved unselected enums and edited full fallback text for borrowed and owned cells.");
+	puts("TableGrid ordinary text editors reopened, cancelled and committed full UTF-8 values for borrowed and owned cells.");
 
 cleanup:
 	if ( pTempGrid != NULL ) {
