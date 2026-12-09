@@ -825,6 +825,11 @@ static int __xuiTableGridParseDateRange(const char* sText, const char* sFormat, 
 	return 0;
 }
 
+static const char* __xuiTableGridOriginalValue(const xui_table_grid_data_t* pData)
+{
+	return pData->sLongEnumOriginal ? pData->sLongEnumOriginal : pData->sOriginalValue;
+}
+
 static const char* __xuiTableGridCurrentEditorValue(xui_table_grid_data_t* pData, char* sBuffer, int iCapacity)
 {
 	const char* sText;
@@ -841,6 +846,7 @@ static const char* __xuiTableGridCurrentEditorValue(xui_table_grid_data_t* pData
 	switch ( pData->iActiveEditor ) {
 	case XUI_TABLE_GRID_EDITOR_COMBO:
 		iIndex = xuiComboBoxGetSelected(pData->pCombo);
+		if ( iIndex < 0 ) return __xuiTableGridOriginalValue(pData);
 		if ( pData->tEditorConfig.bEnumUseValue ) {
 			snprintf(sBuffer, (size_t)iCapacity, "%d", xuiComboBoxGetSelectedValue(pData->pCombo));
 		} else {
@@ -877,11 +883,6 @@ static void __xuiTableGridClearEditState(xui_table_grid_data_t* pData)
 	if ( pData->sLongEnumOriginal ) xrtFree(pData->sLongEnumOriginal);
 	pData->sLongEnumOriginal = NULL;
 	pData->sOriginalValue[0] = '\0';
-}
-
-static const char* __xuiTableGridOriginalValue(const xui_table_grid_data_t* pData)
-{
-	return pData->sLongEnumOriginal ? pData->sLongEnumOriginal : pData->sOriginalValue;
 }
 
 static xui_table_grid_commit_result_t __xuiTableGridCheckCommitTarget(
@@ -1233,7 +1234,10 @@ static int __xuiTableGridOpenTextArea(xui_widget pWidget, xui_table_grid_data_t*
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pTextPopup == NULL) ) return 0;
 	fW = 380.0f;
 	fH = 238.0f;
-	iRet = xuiTextEditSetText(pData->pTextEdit, pData->sOriginalValue);
+	/* The enum fallback needs the full existing value. Ordinary text areas retain their limit. */
+	iRet = xuiTextEditSetMaxLength(pData->pTextEdit,
+		pData->iEditingType == XUI_TABLE_CELL_TYPE_ENUM ? 0 : XUI_TABLE_GRID_VALUE_CAPACITY - 1);
+	if ( iRet == XUI_OK ) iRet = xuiTextEditSetText(pData->pTextEdit, __xuiTableGridOriginalValue(pData));
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetOwner(pData->pTextPopup, pWidget);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetFocusRestore(pData->pTextPopup, pData->pTable);
 	if ( iRet == XUI_OK ) iRet = xuiPopupSetAnchorRect(pData->pTextPopup, tAnchor);
@@ -2723,6 +2727,7 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 	xui_table_grid_data_t* pData;
 	xui_table_view_cell_t tCell;
 	xui_rect_t tRect;
+	xui_rect_t tInlineRect;
 	char sValue[XUI_TABLE_GRID_VALUE_CAPACITY];
 	const char* sText;
 	int iType;
@@ -2777,9 +2782,7 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		__xuiTableGridClearEditState(pData);
 		return 0;
 	}
-	/* The popup anchors to world coordinates; inline editors are grid children. */
-	tRect = __xuiTableGridOffsetRect(tRect, iType == XUI_TABLE_CELL_TYPE_TEXTAREA ?
-		xuiWidgetGetWorldRect(pData->pTable) : xuiWidgetGetRect(pData->pTable));
+	tInlineRect = __xuiTableGridOffsetRect(tRect, xuiWidgetGetRect(pData->pTable));
 	pData->iEditingType = iType;
 	pData->iActiveEditor = XUI_TABLE_GRID_EDITOR_NONE;
 	pData->sLongEnumOriginal = lease->sLongEnumOriginal;
@@ -2794,10 +2797,6 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		}
 		return 0;
 	}
-	if ( iType == XUI_TABLE_CELL_TYPE_TEXTAREA ) {
-		(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
-		return __xuiTableGridOpenTextArea(pWidget, pData, tRect);
-	}
 	if ( __xuiTableGridIsPickerType(iType) ) {
 		(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 		bOK = __xuiTableGridOpenPicker(pWidget, pData, &tCell,lease);
@@ -2807,7 +2806,7 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		return bOK;
 	}
 	if ( iType == XUI_TABLE_CELL_TYPE_ENUM ) {
-		bOK = __xuiTableGridBeginComboEdit(pWidget, pData, __xuiTableGridOriginalValue(pData), tRect);
+		bOK = __xuiTableGridBeginComboEdit(pWidget, pData, __xuiTableGridOriginalValue(pData), tInlineRect);
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		if ( bOK ) {
 			(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
@@ -2822,11 +2821,9 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 			__xuiTableGridClearEditState(pData);
 			return 1;
 		}
-		if ( pData->sLongEnumOriginal ) xrtFree(pData->sLongEnumOriginal);
-		pData->sLongEnumOriginal = NULL;
 	}
 	if ( iType == XUI_TABLE_CELL_TYPE_COLOR ) {
-		bOK = __xuiTableGridBeginColorEdit(pWidget, pData, pData->sOriginalValue, tRect);
+		bOK = __xuiTableGridBeginColorEdit(pWidget, pData, pData->sOriginalValue, tInlineRect);
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		if ( bOK ) {
 			(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
@@ -2837,7 +2834,7 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		}
 	}
 	if ( __xuiTableGridIsDateType(iType) ) {
-		bOK = __xuiTableGridBeginDateEdit(pWidget, pData, pData->sOriginalValue, tRect, iType);
+		bOK = __xuiTableGridBeginDateEdit(pWidget, pData, pData->sOriginalValue, tInlineRect, iType);
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		if ( bOK ) {
 			(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
@@ -2853,14 +2850,20 @@ static int __xuiTableGridBeginEditBody(xui_widget pWidget, int iRow, int iColumn
 		}
 	}
 	if ( __xuiTableGridIsNumericType(iType) ) {
-		bOK = __xuiTableGridBeginNumericEdit(pWidget, pData, pData->sOriginalValue, tRect, iType);
+		bOK = __xuiTableGridBeginNumericEdit(pWidget, pData, pData->sOriginalValue, tInlineRect, iType);
 		if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 		if ( bOK ) {
 			(void)xuiInternalTableViewRefreshPresentation(pData->pTable);
 			return 1;
 		}
 	}
-	bOK = __xuiTableGridBeginInputEdit(pWidget, pData, pData->sOriginalValue, tRect, iColumn, iType);
+	if ( iType == XUI_TABLE_CELL_TYPE_TEXTAREA || (iType == XUI_TABLE_CELL_TYPE_ENUM &&
+		(pData->sLongEnumOriginal || strpbrk(pData->sOriginalValue, "\r\n"))) ) {
+		xui_rect_t tAnchor = __xuiTableGridOffsetRect(tRect, xuiWidgetGetWorldRect(pData->pTable));
+		bOK = __xuiTableGridOpenTextArea(pWidget, pData, tAnchor);
+	} else {
+		bOK = __xuiTableGridBeginInputEdit(pWidget, pData, pData->sOriginalValue, tInlineRect, iColumn, iType);
+	}
 	if ( !__xuiTableGridWidgetAlive(pWidget, pData) ) return bOK;
 	if ( bOK ) {
 		(void)xuiInternalTableViewRefreshPresentation(pData->pTable);

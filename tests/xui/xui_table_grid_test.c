@@ -37,6 +37,7 @@ typedef struct table_grid_test_data_t {
 	int iReenterResult;
 	int bFloatCell;
 	int bValueEnum;
+	int bDisableEnumOptions;
 	int bInvalidConfig;
 	int bDateRanges;
 	int bReenterConfig;
@@ -249,6 +250,7 @@ static int __xuiTableGridTestEditorConfig(xui_widget pWidget, int iRow, int iCol
 		return 1;
 	}
 	if ( (iColumn == 3) && (iType == XUI_TABLE_CELL_TYPE_ENUM) ) {
+		static const int arrDisabled[] = {0, 0, 0};
 		if ( pData != NULL && pData->bValueEnum ) {
 			static const xui_combobox_item_t arrOptions[] = {
 				{.sText="Ready", .iValue=31, .bEnabled=1},
@@ -257,7 +259,7 @@ static int __xuiTableGridTestEditorConfig(xui_widget pWidget, int iRow, int iCol
 			};
 			static const int arrEnabled[] = {1, 1, 0};
 			pConfig->arrEnumItemData = arrOptions;
-			pConfig->arrEnumEnabled = arrEnabled;
+			pConfig->arrEnumEnabled = pData->bDisableEnumOptions ? arrDisabled : arrEnabled;
 			pConfig->iEnumItemCount = 3;
 			pConfig->bEnumUseValue = 1;
 			pConfig->iEnumSelectedValue = 31;
@@ -265,7 +267,12 @@ static int __xuiTableGridTestEditorConfig(xui_widget pWidget, int iRow, int iCol
 		}
 		pConfig->arrEnumItems = arrStatus;
 		pConfig->iEnumItemCount = 3;
-		pConfig->iEnumSelected = 2;
+		if ( pData != NULL && pData->bDisableEnumOptions ) {
+			pConfig->arrEnumEnabled = arrDisabled;
+			pConfig->iEnumSelected = -1;
+		} else {
+			pConfig->iEnumSelected = 2;
+		}
 		return 1;
 	}
 	if ( (iColumn == 1) && (iType == XUI_TABLE_CELL_TYPE_INT) ) {
@@ -962,7 +969,22 @@ int main(void)
 		XUI_TEST_CHECK(xuiTableGridEndEdit(pGrid, 0) > 0 && strcmp(tData.arrText[0][3], arrFallbackValues[i]) == 0,
 			"cancel preserves the stored value");
 	}
+	int iSetBeforeDisabledEnum = tData.iSetCount;
+	int iChangeBeforeDisabledEnum = tData.iChangeCount;
+	tData.bDisableEnumOptions = 1;
+	strcpy(tData.arrText[0][3], "-2147483648");
+	XUI_TEST_CHECK(xuiTableGridBeginEdit(pGrid, 0, 3) > 0 && xuiComboBoxGetSelected(pEditor) == -1,
+		"disabled value choices leave the combo unselected");
+	XUI_TEST_CHECK(xuiTableGridEndEdit(pGrid, 1) > 0 && strcmp(tData.arrText[0][3], "-2147483648") == 0,
+		"confirming an unselected value enum preserves the stored value");
 	tData.bValueEnum = 0;
+	strcpy(tData.arrText[0][3], "Unlisted label");
+	XUI_TEST_CHECK(xuiTableGridBeginEdit(pGrid, 0, 3) > 0 && xuiComboBoxGetSelected(pEditor) == -1 &&
+		xuiTableGridEndEdit(pGrid, 1) > 0 && strcmp(tData.arrText[0][3], "Unlisted label") == 0,
+		"confirming an unselected label enum preserves the stored value");
+	XUI_TEST_CHECK(tData.iSetCount == iSetBeforeDisabledEnum && tData.iChangeCount == iChangeBeforeDisabledEnum,
+		"unselected enum confirmation triggers neither a write nor a change event");
+	tData.bDisableEnumOptions = 0;
 	strcpy(tData.arrText[0][3], "Done");
 
 	iRet = xuiTableGridBeginEdit(pGrid, 0, 4);
@@ -1338,10 +1360,40 @@ int main(void)
 		XUI_TEST_CHECK(xuiTableGridEndEdit(pTempGrid, 1) > 0 && tLifecycle.iExactValidations == 3 &&
 			tLifecycle.iCallbackCount == 1 && strcmp(tLifecycle.sText, sSecond) == 0,
 			"validator and change event receive all 4096 bytes on retry");
+		XUI_TEST_CHECK(xuiTableGridSetEditorConfig(pTempGrid, NULL, NULL) == XUI_OK &&
+			xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0, "open the full value of an enum without choices");
+		pEditor = xuiGetFocusWidget(pContext);
+		XUI_TEST_CHECK(pEditor && xuiWidgetIsType(pEditor, xuiTextEditGetType(pContext)) &&
+			strcmp(xuiTextEditGetText(pEditor), sSecond) == 0, "enum without choices opens with all 4096 bytes");
+		XUI_TEST_CHECK(xuiTableGridEndEdit(pTempGrid, 1) > 0 && tLifecycle.iExactValidations == 4 &&
+			tLifecycle.iCallbackCount == 1 && strcmp(tLifecycle.sText, sSecond) == 0,
+			"unchanged full fallback validates without a change event");
+		XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0 && xuiGetFocusWidget(pContext) == pEditor &&
+			xuiTextEditSetText(pEditor, sFirst) == XUI_OK && xuiTableGridEndEdit(pTempGrid, 0) > 0 &&
+			strcmp(tLifecycle.sText, sSecond) == 0 && tLifecycle.iCallbackCount == 1,
+			"cancel restores the previous enum value");
+		tLifecycle.sExpected = sFirst;
+		XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0 && xuiTextEditSetText(pEditor, sFirst) == XUI_OK &&
+			xuiTableGridEndEdit(pTempGrid, 1) > 0 && tLifecycle.iExactValidations == 5 &&
+			tLifecycle.iCallbackCount == 2 && strcmp(tLifecycle.sText, sFirst) == 0,
+			"editing the full fallback commits the complete replacement");
+		strcpy(tLifecycle.sText, "First\nSecond");
+		tLifecycle.sExpected = "First\nSecond";
+		XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0 && xuiGetFocusWidget(pContext) == pEditor &&
+			strcmp(xuiTextEditGetText(pEditor), "First\nSecond") == 0 && xuiTableGridEndEdit(pTempGrid, 1) > 0 &&
+			tLifecycle.iExactValidations == 6 && tLifecycle.iCallbackCount == 2,
+			"short multiline fallback also uses the text area");
+		if ( !bOwned ) {
+			tLifecycle.iType = XUI_TABLE_CELL_TYPE_TEXTAREA;
+			XUI_TEST_CHECK(xuiTableGridBeginEdit(pTempGrid, 0, 0) > 0 && xuiGetFocusWidget(pContext) == pEditor &&
+				xuiTextEditGetMaxLength(pEditor) == XUI_TABLE_GRID_VALUE_CAPACITY - 1 &&
+				xuiTableGridEndEdit(pTempGrid, 0) > 0, "ordinary text area restores its limit after an enum fallback");
+		}
 		xuiWidgetDestroy(pTempGrid);
 		pTempGrid = NULL;
 	}
 	puts("TableGrid commit by label preserved 4096 bytes for borrowed and owned cells.");
+	puts("TableGrid preserved unselected enums and edited full fallback text for borrowed and owned cells.");
 
 cleanup:
 	if ( pTempGrid != NULL ) {
