@@ -227,6 +227,45 @@ cleanup:
 	return iFailed;
 }
 
+static int __xuiRadioGroupTabPolicyTest(xui_context pContext, xui_widget pRoot)
+{
+	xui_widget pGroup = NULL, pFirst = NULL, pSecond = NULL;
+	xui_radio_desc_t tDesc = {.iSize = sizeof(tDesc), .sText = "Option"};
+	int iFailed = 0;
+	XUI_TEST_CHECK(xuiRadioGroupCreate(pContext, &pGroup, NULL) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pGroup) == XUI_OK &&
+		xuiRadioGroupAddOption(pGroup, &pFirst, &tDesc) == XUI_OK &&
+		xuiRadioGroupAddOption(pGroup, &pSecond, &tDesc) == XUI_OK,
+		"create group for Tab policy");
+	XUI_TEST_CHECK(xuiWidgetSetTabStop(pGroup, 0) == XUI_OK &&
+		!xuiWidgetGetTabStop(pFirst) && !xuiWidgetGetTabStop(pSecond),
+		"disabling Tab on the group closes its roving entry");
+	XUI_TEST_CHECK(xuiRadioGroupSetSelectedWidget(pGroup, pSecond) == XUI_OK &&
+		xuiRadioGroupGetSelectedWidget(pGroup) == pSecond &&
+		!xuiWidgetGetTabStop(pFirst) && !xuiWidgetGetTabStop(pSecond),
+		"selection keeps the group out of Tab navigation");
+	XUI_TEST_CHECK(xuiWidgetSetTabStop(pSecond, 0) == XUI_OK &&
+		xuiWidgetSetTabStop(pGroup, 1) == XUI_OK &&
+		xuiWidgetGetTabStop(pFirst) == 1 && !xuiWidgetGetTabStop(pSecond) &&
+		xuiRadioGroupGetSelectedWidget(pGroup) == pSecond,
+		"the selected option can opt out while another option receives Tab");
+	XUI_TEST_CHECK(xuiWidgetSetEnabled(pFirst, 0) == XUI_OK &&
+		!xuiWidgetGetTabStop(pFirst) && !xuiWidgetGetTabStop(pSecond) &&
+		xuiWidgetGetEffectiveFocusable(pSecond),
+		"an opted-out option remains focusable without a Tab stop");
+	XUI_TEST_CHECK(xuiWidgetRemoveFromParent(pSecond) == XUI_OK &&
+		!xuiWidgetGetTabStop(pSecond) &&
+		xuiRadioGroupAddRadio(pGroup, pSecond) == XUI_OK && !xuiWidgetGetTabStop(pSecond),
+		"the explicit option preference survives detaching and reattaching");
+	XUI_TEST_CHECK(xuiWidgetSetTabStop(pSecond, 1) == XUI_OK &&
+		xuiWidgetGetTabStop(pSecond) == 1 && !xuiWidgetGetTabStop(pFirst),
+		"reenabling Tab immediately restores the eligible entry");
+cleanup:
+	if ( pSecond != NULL && xuiWidgetGetParent(pSecond) == NULL ) xuiWidgetDestroy(pSecond);
+	if ( pGroup != NULL ) xuiWidgetDestroy(pGroup);
+	return iFailed;
+}
+
 int main(void)
 {
 	xui_test_proxy_state_t tState;
@@ -729,6 +768,7 @@ int main(void)
 		"invalid group context clears output");
 
 	iFailed |= __xuiRadioGroupCheckedInsertTest(pContext, pRoot);
+	iFailed |= __xuiRadioGroupTabPolicyTest(pContext, pRoot);
 	iFailed |= __xuiRadioGroupReentryTest(pContext, pRoot, XUI_TEST_GROUP_MOVE_LATER);
 	iFailed |= __xuiRadioGroupReentryTest(pContext, pRoot, XUI_TEST_GROUP_MOVE_EARLIER);
 	iFailed |= __xuiRadioGroupReentryTest(pContext, pRoot, XUI_TEST_GROUP_RESELECT_SAME);

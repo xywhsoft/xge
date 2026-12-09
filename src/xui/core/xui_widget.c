@@ -4533,7 +4533,7 @@ static int __xuiWidgetCreateInternal(xui_context pContext, xui_widget_type pType
 	pWidget->bVisible = 1;
 	pWidget->bEnabled = 1;
 	pWidget->bHitTestVisible = 1;
-	pWidget->bTabStop = 1;
+	pWidget->bTabStop = XUI_INTERNAL_TAB_STOP_DEFAULT;
 	pWidget->iImeMode = XUI_IME_DISABLED;
 	pWidget->iDirtyFlags = XUI_WIDGET_DIRTY_ALL;
 	pWidget->iSubtreeDirtyFlags = XUI_WIDGET_DIRTY_ALL;
@@ -6615,13 +6615,17 @@ XUI_API int xuiWidgetSetTabStop(xui_widget pWidget, int bTabStop)
 	if ( !__xuiWidgetValid(pWidget) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pWidget->bTabStop = bTabStop ? 1 : 0;
+	pWidget->bTabStop = bTabStop ? XUI_INTERNAL_TAB_STOP_DEFAULT : 0;
+#if XUI_ENABLE_RADIO_GROUP
+	return xuiInternalRadioGroupTabStopChanged(pWidget);
+#else
 	return XUI_OK;
+#endif
 }
 
 XUI_API int xuiWidgetGetTabStop(xui_widget pWidget)
 {
-	return __xuiWidgetValid(pWidget) ? pWidget->bTabStop : 0;
+	return __xuiWidgetValid(pWidget) && (pWidget->bTabStop & XUI_INTERNAL_TAB_STOP_ACTIVE) != 0;
 }
 
 XUI_API int xuiWidgetSetTabIndex(xui_widget pWidget, int iTabIndex)
@@ -10447,7 +10451,7 @@ XUI_API int xuiDebugWidgetInspect(xui_widget pWidget, xui_debug_widget_info_t* p
 	tInfo.bVisible = pWidget->bVisible;
 	tInfo.bEnabled = pWidget->bEnabled;
 	tInfo.bFocusable = pWidget->bFocusable;
-	tInfo.bTabStop = pWidget->bTabStop;
+	tInfo.bTabStop = xuiWidgetGetTabStop(pWidget);
 	tInfo.bFocusScope = pWidget->bFocusScope;
 	tInfo.bHitTestVisible = pWidget->bHitTestVisible;
 	tInfo.bDragEnabled = pWidget->bDragEnabled;

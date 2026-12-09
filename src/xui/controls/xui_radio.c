@@ -1641,7 +1641,8 @@ static int __xuiRadioGroupReconcileIndex(xui_widget pGroup, xui_radio_group_data
 static int __xuiRadioGroupCanEnterOn(xui_widget pOption)
 {
 	/* A detached group still needs a Tab entry before it is first attached. */
-	return xuiWidgetGetFocusable(pOption) && xuiWidgetGetEffectiveEnabled(pOption) &&
+	return xuiWidgetGetFocusable(pOption) && (pOption->bTabStop & XUI_INTERNAL_TAB_STOP_REQUESTED) &&
+		xuiWidgetGetEffectiveEnabled(pOption) &&
 		xuiWidgetGetEffectiveVisible(pOption);
 }
 
@@ -1650,29 +1651,39 @@ int xuiInternalRadioGroupSyncTabStops(xui_widget pGroup)
 	xui_radio_group_data_t* pData;
 	xui_widget pChild;
 	xui_widget pEntry;
-	int iRet;
-
 	pData = __xuiRadioGroupGetData(pGroup);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pEntry = __xuiRadioGroupRadioAt(pGroup,
-		__xuiRadioGroupReconcileIndex(pGroup, pData));
-	if ( !__xuiRadioGroupCanEnterOn(pEntry) ) {
-		pEntry = NULL;
-		for ( pChild = xuiWidgetGetFirstChild(pGroup); pChild != NULL;
-		     pChild = xuiWidgetGetNextSibling(pChild) ) {
-			if ( __xuiRadioGroupIsOption(pChild) &&
-			     __xuiRadioGroupCanEnterOn(pChild) ) {
-				pEntry = pChild;
-				break;
+	pEntry = NULL;
+	if ( xuiWidgetGetTabStop(pGroup) ) {
+		pEntry = __xuiRadioGroupRadioAt(pGroup,
+			__xuiRadioGroupReconcileIndex(pGroup, pData));
+		if ( !__xuiRadioGroupCanEnterOn(pEntry) ) {
+			pEntry = NULL;
+			for ( pChild = xuiWidgetGetFirstChild(pGroup); pChild != NULL;
+			     pChild = xuiWidgetGetNextSibling(pChild) ) {
+				if ( __xuiRadioGroupIsOption(pChild) &&
+				     __xuiRadioGroupCanEnterOn(pChild) ) {
+					pEntry = pChild;
+					break;
+				}
 			}
 		}
 	}
 	for ( pChild = xuiWidgetGetFirstChild(pGroup); pChild != NULL;
 	     pChild = xuiWidgetGetNextSibling(pChild) ) {
 		if ( !__xuiRadioGroupIsOption(pChild) ) continue;
-		iRet = xuiWidgetSetTabStop(pChild, pChild == pEntry);
-		if ( iRet != XUI_OK ) return iRet;
+		pChild->bTabStop &= XUI_INTERNAL_TAB_STOP_REQUESTED;
+		if ( pChild == pEntry ) pChild->bTabStop |= XUI_INTERNAL_TAB_STOP_ACTIVE;
 	}
+	return XUI_OK;
+}
+
+int xuiInternalRadioGroupTabStopChanged(xui_widget pWidget)
+{
+	xui_widget pGroup;
+	if ( __xuiRadioGroupGetData(pWidget) != NULL ) return xuiInternalRadioGroupSyncTabStops(pWidget);
+	pGroup = __xuiRadioFindGroup(pWidget);
+	if ( pGroup != NULL && __xuiRadioGroupIsOption(pWidget) ) return xuiInternalRadioGroupSyncTabStops(pGroup);
 	return XUI_OK;
 }
 
@@ -1713,8 +1724,7 @@ int xuiInternalRadioGroupRemoveOption(xui_widget pGroup, xui_widget pOption, int
 	iRet = xuiWidgetRemoveFromParent(pOption);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)__xuiRadioGroupReconcileIndex(pGroup, pData);
-	iRet = xuiWidgetSetTabStop(pOption, 1);
-	if ( iRet == XUI_OK ) iRet = xuiInternalRadioGroupSyncTabStops(pGroup);
+	iRet = xuiInternalRadioGroupSyncTabStops(pGroup);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pSelected == pOption ) {
 		pData->iSelectionVersion++;
@@ -1865,7 +1875,7 @@ void xuiInternalRadioGroupOptionParentChanged(xui_widget pWidget,
 	xui_widget pOldParent, xui_widget pNewParent)
 {
 	if ( pOldParent != pNewParent && __xuiRadioGroupGetData(pOldParent) != NULL ) {
-		(void)xuiWidgetSetTabStop(pWidget, 1);
+		pWidget->bTabStop = (pWidget->bTabStop & XUI_INTERNAL_TAB_STOP_REQUESTED) ? XUI_INTERNAL_TAB_STOP_DEFAULT : 0;
 		(void)xuiInternalRadioGroupSyncTabStops(pOldParent);
 	}
 	if ( __xuiRadioGroupGetData(pNewParent) == NULL ) return;

@@ -2,6 +2,7 @@
 #if XGE_ENABLE_XUI
 #include "xui_internal.h"
 #include "xui_callback_hold_internal.h"
+#include "xui_choice_internal.h"
 
 #include <limits.h>
 #include <stdlib.h>
@@ -952,7 +953,7 @@ static xui_widget __xuiInputFocusNextInScope(xui_context pContext, int iForward)
 		int bAfter;
 
 		bDescend = pWidget->bVisible && pWidget->bEnabled;
-		if ( !bDescend || !pWidget->bTabStop || !__xuiInputFocusPathAllowed(pContext, pWidget) ||
+		if ( !bDescend || !(pWidget->bTabStop & XUI_INTERNAL_TAB_STOP_ACTIVE) || !__xuiInputFocusPathAllowed(pContext, pWidget) ||
 			(pModal != NULL && !xuiInternalInputFocusContains(pModal, pWidget)) ) continue;
 		iRank = __xuiInputTabRank(pWidget);
 		if ( pWrap == NULL || __xuiInputPreferTabRank(iRank, __xuiInputTabRank(pWrap), bForward) ) {
