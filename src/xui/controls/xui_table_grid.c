@@ -3,6 +3,8 @@
 #include "xui_internal.h"
 #include "xui_numeric_input_internal.h"
 
+#include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1288,6 +1290,21 @@ static int __xuiTableGridOpenPicker(xui_widget pWidget, xui_table_grid_data_t* p
 	return 0;
 }
 
+static int __xuiTableGridStoredEnumValue(const char* sText, int* pValue)
+{
+	char* sEnd;
+	long iValue;
+
+	if ( sText == NULL ) return 0;
+	errno = 0;
+	iValue = strtol(sText, &sEnd, 10);
+	if ( sEnd == sText || errno == ERANGE || iValue < INT_MIN || iValue > INT_MAX ) return 0;
+	while ( *sEnd == ' ' || *sEnd == '\t' || *sEnd == '\r' || *sEnd == '\n' ) sEnd++;
+	if ( *sEnd != '\0' ) return 0;
+	*pValue = (int)iValue;
+	return 1;
+}
+
 static int __xuiTableGridBeginComboEdit(xui_widget pWidget, xui_table_grid_data_t* pData, const char* sText, xui_rect_t tRect)
 {
 	const xui_combobox_item_t* pItem;
@@ -1299,10 +1316,6 @@ static int __xuiTableGridBeginComboEdit(xui_widget pWidget, xui_table_grid_data_
 	if ( pData->tEditorConfig.arrEnumItemData != NULL && pData->tEditorConfig.iEnumItemCount > 0 ) {
 		iRet = xuiComboBoxSetItemData(pData->pCombo, pData->tEditorConfig.arrEnumItemData, pData->tEditorConfig.iEnumItemCount);
 		if ( iRet != XUI_OK ) return 0;
-		if ( pData->tEditorConfig.bEnumUseValue ) {
-			iRet = xuiComboBoxSetSelectedValue(pData->pCombo, pData->tEditorConfig.iEnumSelectedValue);
-			if ( iRet != XUI_OK ) return 0;
-		}
 	} else if ( pData->tEditorConfig.arrEnumItems != NULL && pData->tEditorConfig.iEnumItemCount > 0 ) {
 		iRet = xuiComboBoxSetItems(pData->pCombo, pData->tEditorConfig.arrEnumItems, pData->tEditorConfig.iEnumItemCount);
 		if ( iRet != XUI_OK ) return 0;
@@ -1314,7 +1327,16 @@ static int __xuiTableGridBeginComboEdit(xui_widget pWidget, xui_table_grid_data_
         if(iRet!=XUI_OK)return 0;
     }
 	if ( pData->tEditorConfig.bEnumUseValue && pData->tEditorConfig.arrEnumItemData != NULL ) {
-		iSelected = xuiComboBoxGetSelected(pData->pCombo);
+		int iValue;
+		int bStoredValue = __xuiTableGridStoredEnumValue(sText, &iValue);
+		if ( bStoredValue ) {
+			iRet = xuiComboBoxSetSelectedValue(pData->pCombo, iValue);
+			if ( iRet != XUI_OK ) return 0;
+		}
+		if ( !bStoredValue || xuiComboBoxGetSelected(pData->pCombo) < 0 ) {
+			iRet = xuiComboBoxSetSelectedValue(pData->pCombo, pData->tEditorConfig.iEnumSelectedValue);
+			if ( iRet != XUI_OK ) return 0;
+		}
 	} else {
 		iSelected = pData->tEditorConfig.iEnumSelected;
 		if ( iSelected < 0 && sText != NULL ) {

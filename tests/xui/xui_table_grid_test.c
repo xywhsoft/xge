@@ -1,6 +1,7 @@
 #include "xui.h"
 #include "xui_test_proxy.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,7 @@ typedef struct table_grid_test_data_t {
 	int iReenterCount;
 	int iReenterResult;
 	int bFloatCell;
+	int bValueEnum;
 	int bInvalidConfig;
 	int bDateRanges;
 	int bReenterConfig;
@@ -247,6 +249,20 @@ static int __xuiTableGridTestEditorConfig(xui_widget pWidget, int iRow, int iCol
 		return 1;
 	}
 	if ( (iColumn == 3) && (iType == XUI_TABLE_CELL_TYPE_ENUM) ) {
+		if ( pData != NULL && pData->bValueEnum ) {
+			static const xui_combobox_item_t arrOptions[] = {
+				{.sText="Ready", .iValue=31, .bEnabled=1},
+				{.sText="Minimum", .iValue=INT_MIN},
+				{.sText="Maximum", .iValue=INT_MAX, .bEnabled=1}
+			};
+			static const int arrEnabled[] = {1, 1, 0};
+			pConfig->arrEnumItemData = arrOptions;
+			pConfig->arrEnumEnabled = arrEnabled;
+			pConfig->iEnumItemCount = 3;
+			pConfig->bEnumUseValue = 1;
+			pConfig->iEnumSelectedValue = 31;
+			return 1;
+		}
 		pConfig->arrEnumItems = arrStatus;
 		pConfig->iEnumItemCount = 3;
 		pConfig->iEnumSelected = 2;
@@ -927,6 +943,28 @@ int main(void)
 	XUI_TEST_CHECK(iRet != 0 && strcmp(tData.arrText[0][3], "Done") == 0, "enum commit");
 	XUI_TEST_CHECK(tData.iConfigCount >= 2, "editor config used");
 
+	tData.bValueEnum = 1;
+	strcpy(tData.arrText[0][3], "31");
+	XUI_TEST_CHECK(xuiTableGridBeginEdit(pGrid, 0, 3) > 0, "value enum begin");
+	pEditor = __xuiTableGridTestFindChildType(pGrid, xuiComboBoxGetType(pContext));
+	XUI_TEST_CHECK(pEditor && xuiComboBoxGetSelected(pEditor) == 0 &&
+		xuiComboBoxSetSelected(pEditor, 1) == XUI_OK && xuiTableGridEndEdit(pGrid, 1) > 0 &&
+		strcmp(tData.arrText[0][3], "-2147483648") == 0, "value enum commit");
+	XUI_TEST_CHECK(xuiTableGridBeginEdit(pGrid, 0, 3) > 0 && xuiComboBoxGetSelected(pEditor) == 1,
+		"value enum reopens the committed signed value");
+	XUI_TEST_CHECK(xuiTableGridEndEdit(pGrid, 1) > 0 && strcmp(tData.arrText[0][3], "-2147483648") == 0,
+		"confirming the reopened value preserves it");
+	const char* arrFallbackValues[] = {"", "31x", "2147483648", "2147483647", "42"};
+	for ( size_t i = 0; i < sizeof(arrFallbackValues) / sizeof(arrFallbackValues[0]); i++ ) {
+		strcpy(tData.arrText[0][3], arrFallbackValues[i]);
+		XUI_TEST_CHECK(xuiTableGridBeginEdit(pGrid, 0, 3) > 0 && xuiComboBoxGetSelectedValue(pEditor) == 31,
+			"value enum falls back for empty, invalid, disabled, or unknown values");
+		XUI_TEST_CHECK(xuiTableGridEndEdit(pGrid, 0) > 0 && strcmp(tData.arrText[0][3], arrFallbackValues[i]) == 0,
+			"cancel preserves the stored value");
+	}
+	tData.bValueEnum = 0;
+	strcpy(tData.arrText[0][3], "Done");
+
 	iRet = xuiTableGridBeginEdit(pGrid, 0, 4);
 	XUI_TEST_CHECK(iRet != 0 && xuiTableGridIsEditing(pGrid), "color begin");
 	iRet = xuiLayout(pContext);
@@ -941,6 +979,7 @@ int main(void)
 	iRet = xuiTableGridEndEdit(pGrid, 0);
 	XUI_TEST_CHECK(iRet != 0 && !xuiTableGridIsEditing(pGrid), "date cancel");
 
+	int iCancelBeforeTextarea = xuiTableGridGetCancelCount(pGrid);
 	iRet = xuiTableGridBeginEdit(pGrid, 0, 6);
 	XUI_TEST_CHECK(iRet != 0 && xuiTableGridIsEditing(pGrid), "textarea begin");
 	pEditor = xuiGetFocusWidget(pContext);
@@ -952,7 +991,7 @@ int main(void)
 		iBorder == tPalette.iGridColor && iFocus == tPalette.iFocusRingColor,
 		"textarea editor inherits palette");
 	iRet = xuiTableGridEndEdit(pGrid, 0);
-	XUI_TEST_CHECK(iRet != 0 && xuiTableGridGetCancelCount(pGrid) == 5, "textarea cancel");
+	XUI_TEST_CHECK(iRet != 0 && xuiTableGridGetCancelCount(pGrid) == iCancelBeforeTextarea + 1, "textarea cancel");
 
 	iRet = xuiTableGridBeginEdit(pGrid, 0, 7);
 	XUI_TEST_CHECK(iRet != 0 && !xuiTableGridIsEditing(pGrid), "picker begin");
