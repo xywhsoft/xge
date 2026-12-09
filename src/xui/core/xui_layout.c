@@ -201,6 +201,7 @@ static void __xuiLayoutMapContainer(xui_widget widget, xlayout_style_t* style)
 		style->container.format = XLAYOUT_FORMAT_TRACK;
 		break;
 	case XUI_LAYOUT_OVERLAY:
+	case XUI_LAYOUT_MANUAL_FILL:
 	case XUI_LAYOUT_MANUAL:
 	default:
 		style->container.format = XLAYOUT_FORMAT_LAYER;
@@ -223,7 +224,8 @@ static void __xuiLayoutMapRequestedPosition(xui_widget widget, xui_widget parent
 {
 	style->item.x = widget->tRequestedRect.fX;
 	style->item.y = widget->tRequestedRect.fY;
-	if ( parent->tLayout.iLayoutType == XUI_LAYOUT_MANUAL &&
+	if ( (parent->tLayout.iLayoutType == XUI_LAYOUT_MANUAL ||
+	      parent->tLayout.iLayoutType == XUI_LAYOUT_MANUAL_FILL) &&
 		 widget->bLayoutParentLocalRect && widget->pInternalOwner == parent ) {
 		/* The owner already positioned this part from its outer origin. */
 		style->item.x -= parent->tLayout.tPadding.fLeft;
@@ -275,7 +277,8 @@ static void __xuiLayoutMapItem(
 		style->item.align_self = widget->tLayout.iWidthMode == XUI_SIZE_FILL
 			? XLAYOUT_ALIGN_STRETCH : __xuiLayoutAlign(widget->tLayout.iAlignX);
 		if ( widget->tLayout.iHeightMode == XUI_SIZE_FILL && style->item.grow <= 0.0f ) style->item.grow = 1.0f;
-	} else if ( parent->tLayout.iLayoutType == XUI_LAYOUT_MANUAL ) {
+	} else if ( parent->tLayout.iLayoutType == XUI_LAYOUT_MANUAL ||
+	            parent->tLayout.iLayoutType == XUI_LAYOUT_MANUAL_FILL ) {
 		__xuiLayoutMapRequestedPosition(widget, parent, style);
 		style->item.justify_self = XLAYOUT_ALIGN_START;
 		style->item.align_self = XLAYOUT_ALIGN_START;
@@ -283,6 +286,18 @@ static void __xuiLayoutMapItem(
 		style->size.width.value = widget->tRequestedRect.fW;
 		style->size.height.kind = XLAYOUT_LENGTH_FIXED;
 		style->size.height.value = widget->tRequestedRect.fH;
+		if ( parent->tLayout.iLayoutType == XUI_LAYOUT_MANUAL_FILL ) {
+			/* The requested origin determines the extent. Preserve the manual
+			   leading margin in the position without consuming it again. */
+			if ( widget->tLayout.iWidthMode == XUI_SIZE_FILL ) {
+				style->item.justify_self = XLAYOUT_ALIGN_STRETCH;
+				style->item.margin.right = -style->item.margin.left;
+			}
+			if ( widget->tLayout.iHeightMode == XUI_SIZE_FILL ) {
+				style->item.align_self = XLAYOUT_ALIGN_STRETCH;
+				style->item.margin.bottom = -style->item.margin.top;
+			}
+		}
 	} else if ( parent->tLayout.iLayoutType == XUI_LAYOUT_OVERLAY ) {
 		if ( widget->tLayout.iFlowMode == XUI_FLOW_ABSOLUTE ) {
 			style->item.position = XLAYOUT_POSITION_ABSOLUTE;

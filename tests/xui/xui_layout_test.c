@@ -136,6 +136,37 @@ cleanup:
 	return !iFailed;
 }
 
+static int __xuiTestManualFill(void)
+{
+	xui_context context = NULL;
+	xui_widget root = NULL, fill = NULL, fixed = NULL;
+	int iFailed = 0;
+	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiSetViewportSize(context, 300, 180) == XUI_OK,
+		"manual fill context");
+	XUI_TEST_CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiWidgetCreate(context, &fill) == XUI_OK &&
+		xuiWidgetCreate(context, &fixed) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK &&
+		xuiWidgetAddChild(root, fill) == XUI_OK && xuiWidgetAddChild(root, fixed) == XUI_OK, "manual fill widgets");
+	XUI_TEST_CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL_FILL) == XUI_OK &&
+		xuiWidgetSetPadding(root, __xuiTestThickness(10, 11, 7, 8)) == XUI_OK &&
+		xuiWidgetSetMargin(fill, __xuiTestThickness(3, 4, 17, 19)) == XUI_OK &&
+		xuiWidgetSetRect(fill, (xui_rect_t){-12, 29, 42, 31}) == XUI_OK &&
+		xuiWidgetSetRect(fixed, (xui_rect_t){20, 30, 40, 50}) == XUI_OK &&
+		xuiWidgetSetSizeMode(fill, XUI_SIZE_FILL, XUI_SIZE_FILL) == XUI_OK && xuiLayout(context) == XUI_OK,
+		"manual fill initial layout");
+	XUI_TEST_CHECK(__xuiTestRectEquals(xuiWidgetGetRect(fill), 1, 44, 295, 132) &&
+		__xuiTestRectEquals(xuiWidgetGetRect(fixed), 30, 41, 40, 50), "manual fill respects offsets and fixed siblings");
+	XUI_TEST_CHECK(xuiSetViewportSize(context, 120, 38) == XUI_OK && xuiLayout(context) == XUI_OK &&
+		__xuiTestRectEquals(xuiWidgetGetRect(fill), 1, 44, 115, 0), "manual fill can shrink past its origin");
+	XUI_TEST_CHECK(xuiWidgetSetSizeMode(fill, XUI_SIZE_CONTENT, XUI_SIZE_FILL) == XUI_OK &&
+		xuiSetViewportSize(context, 360, 220) == XUI_OK && xuiLayout(context) == XUI_OK &&
+		__xuiTestRectEquals(xuiWidgetGetRect(fill), 1, 44, 42, 172), "manual fill keeps the other authored axis");
+	XUI_TEST_CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK && xuiLayout(context) == XUI_OK &&
+		__xuiTestRectEquals(xuiWidgetGetRect(fill), 1, 44, 42, 31), "manual mode restores the authored rectangle");
+cleanup:
+	if ( context != NULL ) xuiDestroy(context);
+	return !iFailed;
+}
+
 int main(void)
 {
 	xui_context pContext;
@@ -499,6 +530,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT, "invalid measure containment accepted");
 	XUI_TEST_CHECK(__xuiTestAttachedArrange(), "attached arrange regression");
 	XUI_TEST_CHECK(__xuiTestStableAuthoredRect(), "authored rectangle regression");
+	XUI_TEST_CHECK(__xuiTestManualFill(), "manual fill regression");
 
 cleanup:
 	if ( pContext != NULL ) {

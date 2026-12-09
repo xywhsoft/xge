@@ -605,7 +605,8 @@ static int __xuiLayoutTypeValid(int iLayoutType)
 	       (iLayoutType == XUI_LAYOUT_FLOW) ||
 	       (iLayoutType == XUI_LAYOUT_TABLE) ||
 	       (iLayoutType == XUI_LAYOUT_DOCK) ||
-	       (iLayoutType == XUI_LAYOUT_GRID);
+	       (iLayoutType == XUI_LAYOUT_GRID) ||
+	       (iLayoutType == XUI_LAYOUT_MANUAL_FILL);
 }
 
 static int __xuiSizeModeValid(int iSizeMode)
