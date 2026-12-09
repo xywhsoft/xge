@@ -1523,8 +1523,11 @@ static int __xuiPropertyGridValidateProc(xui_widget pWidget, int iRow, int iColu
 	xui_property_grid_data_t* pData = pUser;
 	int iProperty = __xuiPropertyGridVisibleRowProperty(pData, iRow);
 	(void)pWidget;
-	return iColumn == 1 && __xuiPropertyGridValidProperty(pData, iProperty) ?
-		__xuiPropertyGridValidateValue(pData, iProperty, sValue, iType) : 0;
+	if ( iColumn != 1 || !__xuiPropertyGridValidProperty(pData, iProperty) ||
+	     !__xuiPropertyGridValidateValue(pData, iProperty, sValue, iType) ) return 0;
+	/* Keep the complete draft editable if it cannot be stored in the property. */
+	size_t iLength = strlen(sValue);
+	return iLength < XUI_PROPERTY_GRID_VALUE_CAPACITY && xrtUtf8Valid(xuiXrtText(sValue, iLength), NULL);
 }
 
 static void __xuiPropertyGridNotifyChange(xui_property_grid_data_t* pData, int iProperty, const char* sValue, int iType)

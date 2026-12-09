@@ -26,7 +26,7 @@ typedef struct property_grid_test_data_t {
 	int iContextCategory;
 	int iContextProperty;
 	char sLastId[64];
-	char sLastValue[128];
+	char sLastValue[XUI_PROPERTY_GRID_VALUE_CAPACITY];
 } property_grid_test_data_t;
 
 typedef struct property_grid_lifecycle_data_t {
@@ -1421,6 +1421,46 @@ int main(void)
 	iRet = __xuiPropertyGridTestRender(pContext, pTarget);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pTarget) > 0, "final render");
 	XUI_TEST_CHECK(xuiTableViewGetColumnCount(pTableView) == 2, "column count");
+
+	for ( int bMultiline = 0; bMultiline < 2; ++bMultiline ) {
+		char sLimit[XUI_PROPERTY_GRID_VALUE_CAPACITY];
+		char sOversized[sizeof(sLimit) + 1];
+		static const char sTail[] = "\xE4\xB8\xAD";
+		memset(sLimit, 'a', sizeof(sLimit) - sizeof(sTail));
+		memcpy(sLimit + sizeof(sLimit) - sizeof(sTail), sTail, sizeof(sTail));
+		if ( bMultiline ) sLimit[40] = '\n';
+		memcpy(sOversized, sLimit, sizeof(sLimit) - 1);
+		sOversized[sizeof(sLimit) - 1] = '!';
+		sOversized[sizeof(sLimit)] = '\0';
+		property_grid_test_data_t tDraft = {0};
+		int iType = bMultiline ? XUI_TABLE_CELL_TYPE_TEXTAREA : XUI_TABLE_CELL_TYPE_TEXT;
+		xui_widget_type pEditorType = bMultiline ? xuiTextEditGetType(pContext) : xuiInputGetType(pContext);
+		int (*setText)(xui_widget, const char*) = bMultiline ? xuiTextEditSetText : xuiInputSetText;
+		const char* (*getText)(xui_widget) = bMultiline ? xuiTextEditGetText : xuiInputGetText;
+		XUI_TEST_CHECK(__xuiPropertyGridCreateLifecycleGrid(pContext, pFont, iType, &pProbe, &iProbeProperty) == XUI_OK &&
+			xuiWidgetSetRect(pProbe, (xui_rect_t){20.0f, 20.0f, 260.0f, 120.0f}) == XUI_OK &&
+			xuiWidgetAddChild(pRoot, pProbe) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			xuiPropertyGridSetValidate(pProbe, __xuiPropertyGridValidate, &tDraft) == XUI_OK &&
+			xuiPropertyGridSetChange(pProbe, __xuiPropertyGridChange, &tDraft) == XUI_OK,
+			"bounded text fixture setup");
+		XUI_TEST_CHECK(xuiPropertyGridBeginEdit(pProbe, iProbeProperty) > 0, "open bounded property text");
+		xui_widget pText = xuiGetFocusWidget(pContext);
+		XUI_TEST_CHECK(pText && xuiWidgetIsType(pText, pEditorType) && setText(pText, sOversized) == XUI_OK &&
+			strcmp(getText(pText), sOversized) == 0, "editor keeps the attempted text");
+		XUI_TEST_CHECK(xuiPropertyGridEndEdit(pProbe, 1) == 0 && xuiPropertyGridIsEditing(pProbe) &&
+			strcmp(getText(pText), sOversized) == 0 && strcmp(xuiPropertyGridGetValue(pProbe, iProbeProperty), "initial") == 0 &&
+			tDraft.iValidateCount == 1 && tDraft.iChangeCount == 0,
+			"oversized property draft is rejected without a write or change");
+		XUI_TEST_CHECK(setText(pText, sLimit) == XUI_OK && xuiPropertyGridEndEdit(pProbe, 1) > 0 &&
+			strcmp(xuiPropertyGridGetValue(pProbe, iProbeProperty), sLimit) == 0 && tDraft.iValidateCount == 2 &&
+			tDraft.iChangeCount == 1 && strcmp(tDraft.sLastValue, sLimit) == 0,
+			"the full 1023-byte edit is stored and reported once");
+		XUI_TEST_CHECK(xuiPropertyGridBeginEdit(pProbe, iProbeProperty) > 0 && strcmp(getText(pText), sLimit) == 0 &&
+			xuiPropertyGridEndEdit(pProbe, 0) > 0, "the accepted value reopens unchanged");
+		xuiWidgetDestroy(pProbe);
+		pProbe = NULL;
+	}
+	puts("PropertyGrid kept oversized drafts editable and committed 1023-byte values in both text editors.");
 
 	iRet = __xuiPropertyGridCreateLifecycleGrid(pContext, pFont, XUI_TABLE_CELL_TYPE_TEXT, &pProbe, &iProbeProperty);
 	XUI_TEST_CHECK(iRet == XUI_OK, "clear lifecycle grid create");
