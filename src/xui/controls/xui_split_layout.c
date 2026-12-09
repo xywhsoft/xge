@@ -1137,6 +1137,7 @@ static int __xuiSplitLayoutDividerAccessibleGet(xui_widget pDivider, int iIndex,
 	xui_rect_t tHit;
 	int bDisabled;
 	int bOffscreen;
+	int bFocusable;
 	int iDivider;
 
 	pSplit = (xui_widget)pUser;
@@ -1154,7 +1155,8 @@ static int __xuiSplitLayoutDividerAccessibleGet(xui_widget pDivider, int iIndex,
 	pNode->tBounds = (xui_rect_t){tWorld.fX + tHit.fX, tWorld.fY + tHit.fY, tHit.fW, tHit.fH};
 	bDisabled = !xuiWidgetGetEffectiveEnabled(pDivider);
 	bOffscreen = !xuiWidgetGetEffectiveVisible(pDivider);
-	pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
+	bFocusable = xuiWidgetGetEffectiveFocusable(pDivider);
+	if ( bFocusable ) pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
 	if ( xuiGetFocusWidget(xuiWidgetGetContext(pDivider)) == pDivider ) {
 		pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
 	}
@@ -1168,10 +1170,10 @@ static int __xuiSplitLayoutDividerAccessibleGet(xui_widget pDivider, int iIndex,
 		"%.9g", pNode->tRange.fValue);
 	pNode->sValue = pDivider->sAccessibleValue;
 	if ( !bDisabled && !bOffscreen ) {
-		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS) |
-			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE) |
+		pNode->iActions = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE) |
 			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_INCREMENT) |
 			XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_DECREMENT);
+		if ( bFocusable ) pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS);
 	}
 	return XUI_OK;
 }
@@ -1251,8 +1253,10 @@ static int __xuiSplitLayoutDividerPointerDown(xui_widget pDivider, xui_widget pS
 	}
 	if ( pData->iActiveDivider >= 0 ) return XUI_EVENT_DISPATCH_STOP;
 	pContext = xuiWidgetGetContext(pSplit);
-	iRet = xuiSetFocusWidget(pContext, pDivider);
-	if ( iRet != XUI_OK || !__xuiSplitLayoutWidgetAlive(pSplit) ) return iRet;
+	if ( xuiWidgetGetEffectiveFocusable(pDivider) ) {
+		iRet = xuiSetFocusWidget(pContext, pDivider);
+		if ( iRet != XUI_OK || !__xuiSplitLayoutWidgetAlive(pSplit) ) return iRet;
+	}
 	iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pDivider);
 	if ( iRet != XUI_OK || !__xuiSplitLayoutWidgetAlive(pSplit) ) return iRet;
 	fMouse = __xuiSplitLayoutEventAxis(pSplit, pData, pEvent);

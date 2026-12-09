@@ -869,6 +869,29 @@ int main(void)
 		xuiSplitLayoutGetChangeCount(pMultiSplit) == 4 && iMultiChanged == 4,
 		"releasing at the starting position preserves the pane model without a change event");
 
+	iRet = xuiWidgetSetFocusable(pDividerWidget, 0);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerDown(pContext, fX, fY,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == pDividerWidget &&
+		xuiGetFocusWidget(pContext) != pDividerWidget, "a divider without focus can start dragging");
+	iRet = xuiInputPointerMove(pContext, fX + 16.0f, fY, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerUp(pContext, fX + 16.0f, fY,
+		XUI_POINTER_BUTTON_LEFT, 0u);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+		xuiSplitLayoutGetChangeCount(pMultiSplit) == 5 && iMultiChanged == 5,
+		"dragging without focus commits the pane size");
+	memset(&tAccessibleNode, 0, sizeof(tAccessibleNode));
+	tAccessibleNode.iSize = sizeof(tAccessibleNode);
+	iRet = xuiWidgetGetAccessibleNode(pDividerWidget, 0, &tAccessibleNode);
+	XUI_TEST_CHECK(iRet == XUI_OK &&
+		(tAccessibleNode.iState & XUI_ACCESSIBLE_STATE_FOCUSABLE) == 0u &&
+		(tAccessibleNode.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_FOCUS)) == 0u &&
+		(tAccessibleNode.iActions & XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_VALUE)) != 0u,
+		"a divider without focus still supports accessible resizing");
+
 	iRet = xuiSplitLayoutCreate(pContext, &pDestroySplit, &tDesc);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(pRoot, pDestroySplit);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pDestroySplit, (xui_rect_t){20.0f, 220.0f, 280.0f, 100.0f});
