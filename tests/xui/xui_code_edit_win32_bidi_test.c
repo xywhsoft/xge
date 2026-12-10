@@ -402,7 +402,8 @@ done:
 	return;
 }
 
-static void wrapped_bounds(xui_context context, xui_widget editor)
+static void wrapped_bounds(xui_context context, HWND window, xui_widget editor,
+	xui_proxy proxy, xui_surface image)
 {
 	enum { BOUND = 16 * 1024, ALEF = 8, GIMEL = 12 };
 	static const char prefix[] = "\t" HEBREW " " HEBREW " - CD ";
@@ -435,10 +436,98 @@ static void wrapped_bounds(xui_context context, xui_widget editor)
 			1000.0 * (cold.QuadPart - start.QuadPart) / frequency.QuadPart,
 			1000.0 * (warm.QuadPart - cold.QuadPart) / frequency.QuadPart);
 		CHECK(gimel.fY == first.fY + first.fH && gimel.fY == alef.fY, "the probe glyphs share a continuation");
-		if (bytes < BOUND)
-			CHECK(gimel.fX < alef.fX && shape_work.rtl_calls > 0, "bidi glyph order is retained just below 16 KiB");
+		CHECK(gimel.fX < alef.fX && shape_work.rtl_calls > 0, "bidi glyph order survives the long-line threshold");
 		CHECK(shape_work.retained_bytes <= 2 * BOUND, "cold retained shaping is bounded independently of line bytes");
 		CHECK(shape_work.calls == cold_calls, "warm offset queries do not reshape the paragraph");
+		if (bytes < BOUND) continue;
+
+		CHECK(shape_work.retained_bytes <= 256 && shape_work.bytes <= bytes + 256,
+			"long bidi geometry adds only requested rows to the existing measurement pass");
+		xui_code_edit_text_hit_t hit = {.iSize=sizeof(hit)};
+		const int y = gimel.fY + gimel.fH / 2;
+		NEED(OK(xuiCodeEditHitTestText(editor, gimel.fX - 2, y, &hit)));
+		CHECK(hit.iClusterStart == GIMEL && hit.iClusterEnd == GIMEL + 2 && hit.iByteOffset == GIMEL,
+			"long continuation hit testing uses the RTL cluster's leading edge");
+		NEED(click(context, window, gimel.fX - 2, y) && key(context, window, VK_LEFT, false));
+		xui_code_selection_t selection;
+		NEED(OK(xuiCodeSelectionGetState(xuiCodeEditGetSelection(editor), &selection)));
+		CHECK(selection.iCaretOffset == GIMEL + 2, "Left follows visual order on the long continuation");
+
+		xui_code_document document = xuiCodeEditGetDocument(editor);
+		const uint32_t version = xuiCodeDocumentGetVersion(document);
+		const xui_code_token_t token = {.iStartOffset=GIMEL, .iEndOffset=GIMEL + 2,
+			.iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING};
+		NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), &token, 1, version, 0, bytes)) &&
+			OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+			OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+		CHECK(color_ink(gimel.fX - 11, gimel.fY, 11, gimel.fH, 255, 0, 255) > 0,
+			"retained long-row paint colors the RTL glyph on the correct side of its caret");
+		const int painted_calls = shape_work.calls;
+		NEED(OK(xuiWidgetInvalidate(editor, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER)) &&
+			OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)));
+		CHECK(shape_work.calls == painted_calls, "warm paints do not reshape visible rows");
+
+		NEED(OK(xuiEditSetSelection(editor, GIMEL, GIMEL)) &&
+			OK(xuiCodeEditSetInlineCompletion(editor, GIMEL, "M")) &&
+			OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+			OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+		CHECK(color_ink(gimel.fX, gimel.fY, 27, gimel.fH, 24, 151, 195) > 0,
+			"inline completion paints at the wrapped visual caret");
+		NEED(OK(xuiCodeEditClearInlineCompletion(editor)));
+		xui_ime_composition_t preedit = {.iSize=sizeof(preedit), .sText="X", .iTextSize=1, .bActive=1,
+			.iCursor=1, .iSelectionStart=1, .iSelectionEnd=1};
+		NEED(OK(xuiInputImeCompositionEx(context, &preedit)) && OK(xuiDispatchPendingEvents(context)) &&
+			OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+			OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+		CHECK(color_ink(gimel.fX, gimel.fY, 24, gimel.fH, 37, 99, 235) > 0,
+			"synthetic IME preedit paints at the wrapped visual caret");
+		preedit = (xui_ime_composition_t){.iSize=sizeof(preedit), .sText=""};
+		NEED(OK(xuiInputImeCompositionEx(context, &preedit)) && OK(xuiDispatchPendingEvents(context)));
+		xui_rect_t restored;
+		NEED(OK(xuiCodeEditGetOffsetRect(editor, GIMEL, &restored)));
+		CHECK(restored.fX == gimel.fX && restored.fY == gimel.fY &&
+			xuiCodeDocumentGetVersion(document) == version && !strcmp(xuiCodeEditGetText(editor), source),
+			"inline and IME overlays leave the paragraph and caret geometry intact");
+
+		/* Walk more distinct rows than the retained cache can hold, without
+		 * scrolling or shaping any of the rows between the sampled offsets. */
+		memset(&shape_work, 0, sizeof(shape_work));
+		enum { SAMPLED_ROWS = 160 };
+		for (int j = 1; j <= SAMPLED_ROWS; ++j)
+			NEED(OK(xuiCodeEditGetOffsetRect(editor, j * 64, &restored)));
+		const int visited_bytes = shape_work.retained_bytes;
+		NEED(OK(xuiCodeEditGetOffsetRect(editor, GIMEL, &restored)));
+		printf("  Row cache walk: retained bytes=%d revisit bytes=%d\n",
+			visited_bytes, shape_work.retained_bytes - visited_bytes);
+		CHECK(visited_bytes >= SAMPLED_ROWS && visited_bytes <= SAMPLED_ROWS * 32 &&
+			shape_work.retained_bytes > visited_bytes && shape_work.retained_bytes <= visited_bytes + 32,
+			"scattered requests shape only sampled rows and evict the old row");
+		CHECK(restored.fX == gimel.fX && restored.fY == gimel.fY,
+			"rebuilding an evicted row retains its original visual geometry");
+		NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 260, 140})) && OK(xuiLayout(context)) &&
+			OK(xuiCodeEditGetOffsetRect(editor, GIMEL, &restored)));
+		CHECK(restored.fY == first.fY, "reflow discards the old continuation row");
+		NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 176, 140})) && OK(xuiLayout(context)) &&
+			OK(xuiCodeEditGetOffsetRect(editor, GIMEL, &restored)));
+		CHECK(restored.fX == gimel.fX && restored.fY == gimel.fY, "narrowing rebuilds the bidi row at the new width");
+	}
+
+	/* The same far-away row starts with Hebrew in both documents, so resolving
+	 * it in isolation would place the Latin run on the same side in both. */
+	static const char tail[] = " " HEBREW " - CD";
+	const int tail_start = 4 * BOUND - (int)(sizeof(tail) - 1);
+	NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 260, 140})));
+	memcpy(source + tail_start, tail, sizeof(tail));
+	for (int ltr = 0; ltr <= 1; ++ltr) {
+		source[0] = ltr ? 'A' : '\t';
+		xui_rect_t hebrew, latin;
+		NEED(OK(xuiCodeEditSetText(editor, source)) && OK(xuiLayout(context)) &&
+			OK(xuiCodeEditGetOffsetRect(editor, tail_start + 3, &hebrew)) &&
+			OK(xuiCodeEditGetOffsetRect(editor, 4 * BOUND - 2, &latin)));
+		printf("  Distant continuation %s: Hebrew=(%d,%d) Latin=(%d,%d)\n",
+			ltr ? "LTR paragraph" : "RTL paragraph", hebrew.fX, hebrew.fY, latin.fX, latin.fY);
+		CHECK(hebrew.fY == latin.fY && (hebrew.fX < latin.fX) == ltr,
+			"a distant mixed continuation inherits its physical paragraph direction");
 	}
 	++ran;
 done:
@@ -601,7 +690,9 @@ static int frame(void* user)
 		{.iSize=sizeof(*style), .sName="codeedit.line_number.color",
 		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(0,192,0,255)}},
 		{.iSize=sizeof(*style), .sName="codeedit.line_number.active_color",
-		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(0,192,0,255)}}
+		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(0,192,0,255)}},
+		{.iSize=sizeof(*style), .sName="codeedit.inline_completion.color",
+		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(24,151,195,255)}}
 	};
 	NEED(IsWindow(window) && proxy.surfaceReadRGBA);
 	ShowWindow(window, SW_HIDE);
@@ -619,13 +710,14 @@ static int frame(void* user)
 		OK(xuiWidgetSetOverflow(clipper, XUI_OVERFLOW_CLIP)) && OK(xuiWidgetSetRect(clipper, viewport)) &&
 		OK(xuiCodeEditCreate(context, &editor, &desc)) && OK(xuiWidgetAddChild(clipper, editor)) &&
 		OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 260, 105})) &&
-		OK(xuiStyleSetDefault(context, style, mode == TEST_WRAP ? sizeof(style) / sizeof(*style) : 2)) &&
+		OK(xuiStyleSetDefault(context, style,
+			(mode == TEST_WRAP || mode == TEST_WRAP_BOUNDS) ? sizeof(style) / sizeof(*style) : 2)) &&
 		OK(xuiLayout(context)));
 	if (mode == TEST_WRAP || mode == TEST_UIA_WRAP || mode == TEST_WRAP_BOUNDS) {
 		NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 176, 140})) &&
 			OK(xuiCodeEditSetDefaultMargins(editor, 1, 0, 0, 0)) && OK(xuiCodeEditSetWordWrap(editor, 1)));
 		if (mode == TEST_WRAP_BOUNDS) {
-			wrapped_bounds(context, editor);
+			wrapped_bounds(context, window, editor, &proxy, image);
 			goto done;
 		}
 		if (mode == TEST_UIA_WRAP) {
