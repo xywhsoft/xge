@@ -6647,6 +6647,7 @@ typedef struct xui_context_desc_t {
 /* 创建 XUI 上下文（根与覆盖根就绪；渲染前需 xuiSetProxy 绑定后端）。 */
 #if XGE_ENABLE_XUI
 XUI_API void xuiContextDescDefault(xui_context_desc_t* pDesc);
+/* 使用默认配置创建上下文及根节点；渲染前需用 xuiSetProxy 绑定后端。 */
 XUI_API int xuiCreate(xui_context* ppContext);
 /* Extended constructor. The legacy constructor is equivalent to a default
  * descriptor (AUTO system font, loaded lazily after a proxy is bound). */
@@ -7557,6 +7558,7 @@ XUI_API int xuiTextShapeGetPaintValueOwned(const xui_text_shape_t* pShape, xvalu
  * cleanup. A pre-existing diagnostic is preserved; status reports cleanup
  * failure independently, including failure with a NULL diagnostic. */
 XUI_API int xuiTextShapeFreeChecked(xui_text_shape_t* pShape);
+/* 释放整形输出；需要检查释放状态时使用 xuiTextShapeFreeChecked。 */
 XUI_API void xuiTextShapeFree(xui_text_shape_t* pShape);
 #endif
 
@@ -9081,6 +9083,7 @@ XUI_API int xuiCodeCommandMapCreate(xui_code_command_map* ppMap);
 XUI_API int xuiCodeCommandMapDestroyChecked(xui_code_command_map map);
 XUI_API int xuiCodeCommandMapEditorLifetimeWatch(xui_code_command_map map, xui_lifetime_link_t* link,
     xui_lifetime_invalidate_proc invalidate, void* user);
+/* 销毁调用方创建的键位映射表；不要销毁从编辑器借用的映射表。 */
 XUI_API void xuiCodeCommandMapDestroy(xui_code_command_map pMap);
 /* 装入默认编辑器键位。 */
 XUI_API int xuiCodeCommandMapLoadDefaults(xui_code_command_map pMap);
@@ -9106,6 +9109,7 @@ XUI_API xui_code_document xuiCodeEditGetDocument(xui_widget pWidget);
 /* 输出当前选区（锚点/光标偏移）。 */
 /* The document callback is anchored to the editor and survives release of a borrowed view. */
 XUI_API int xuiCodeEditSetDocumentChangeCallbackOwned(xui_widget pWidget, xui_code_document_change_proc onChange, void* pUser, const xui_callback_owner_t* pOwner);
+/* 返回当前选区模型（锚点和光标的 UTF-8 字节偏移）。 */
 XUI_API xui_code_selection_model xuiCodeEditGetSelection(xui_widget pWidget);
 /* 输出当前语法配色主题。 */
 XUI_API xui_code_theme xuiCodeEditGetTheme(xui_widget pWidget);
@@ -9149,6 +9153,7 @@ XUI_API int xuiCodeEditFindDiagnostic(xui_widget widget, float x, float y, xui_c
 XUI_API int xuiCodeEditSetCompletionProviderOwned(xui_widget pWidget, xui_code_completion_reply_proc callback, void* user, const xui_callback_owner_t* owner);
 XUI_API int xuiCodeEditSetHoverProviderOwned(xui_widget pWidget, xui_code_hover_reply_proc callback, void* user, const xui_callback_owner_t* owner);
 XUI_API int xuiCodeEditSetSignatureProviderOwned(xui_widget pWidget, xui_code_signature_reply_proc callback, void* user, const xui_callback_owner_t* owner);
+/* 设置诊断悬停提示回调；onHover 为 NULL 时取消注册。 */
 XUI_API int xuiCodeEditSetDiagnosticHover(xui_widget pWidget, xui_code_diagnostic_hover_proc onHover, void* pUser);
 XUI_API int xuiCodeEditSetDiagnosticHoverOwned(xui_widget pWidget, xui_code_diagnostic_hover_proc onHover, void* pUser, const xui_callback_owner_t* pOwner);
 /* 取 token 缓冲（词法缓存，编辑器持有）。 */
@@ -9171,6 +9176,7 @@ XUI_API int xuiCodeEditSetCommandEnabledProviderOwned(xui_widget widget,
 XUI_API int xuiCodeEditQueryCommandEnabled(xui_widget widget, int command, bool* hasDecision, bool* enabled);
 /* False means disabled or unhandled. Native failures are returned separately. */
 XUI_API int xuiCodeEditExecuteCommand(xui_widget widget, int command, bool* handled);
+/* 取得键位映射表的借用视图；映射表由编辑器持有。 */
 XUI_API xui_code_command_map xuiCodeEditGetCommandMap(xui_widget pWidget);
 /* 取语言注册表（编辑器持有）。 */
 XUI_API xui_code_language_registry xuiCodeEditGetLanguageRegistry(xui_widget pWidget);
@@ -9265,6 +9271,7 @@ XUI_API int xuiCodeEditRequestHoverHint(xui_widget pWidget, int offset);
 /* Optional mouse dwell in seconds. Disabled by default. Zero fires on the next update. */
 XUI_API int xuiCodeEditSetHoverOptions(xui_widget pWidget, bool enabled, float delay);
 XUI_API int xuiCodeEditGetHoverOptions(xui_widget pWidget, bool* enabled, float* delay);
+/* 在提示描述指定的文本偏移处显示浮层。 */
 XUI_API int xuiCodeEditShowHint(xui_widget pWidget, const xui_code_hover_t* pHint);
 /* 关闭悬浮提示。 */
 XUI_API int xuiCodeEditCloseHint(xui_widget pWidget);
@@ -12702,6 +12709,7 @@ XUI_API int xuiTableViewSetAdapterOwned(xui_widget pWidget,
 /* pCell is an initialized caller-owned record. Provider/clone failure leaves it
  * intact. Cleanup failure can follow a committed replacement. */
 XUI_API int xuiTableViewGetCellOwned(xui_widget pWidget, int iRow, int iColumn, xui_table_view_cell_output_t* pCell);
+/* 设置虚拟表的行数和按需读取单元格的回调；pUser 由调用方持有。 */
 XUI_API int xuiTableViewSetAdapter(xui_widget pWidget, xui_table_view_count_proc onCount, xui_table_view_cell_proc onCell, void* pUser);
 /* 同 xuiTableViewRefresh：重新读取适配器数据，包括行数及合并范围。 */
 XUI_API int xuiTableViewRefreshAdapter(xui_widget pWidget);
@@ -12866,6 +12874,7 @@ XUI_API int xuiTableGridSetAdapterOwned(xui_widget pWidget,
     xui_table_grid_set_proc onSet, void* pSetUser, const xui_callback_owner_t* pSetOwner);
 XUI_API int xuiTableGridSetValidateOwned(xui_widget pWidget, xui_table_grid_validate_proc onValidate, void* pUser, const xui_callback_owner_t* pOwner);
 XUI_API int xuiTableGridSetEditorOwned(xui_widget pWidget, xui_table_grid_editor_owned_proc onEditor, void* pUser, const xui_callback_owner_t* pOwner);
+/* 设置虚拟表的行数、按需读取和编辑写回回调；pUser 由调用方持有。 */
 XUI_API int xuiTableGridSetAdapter(xui_widget pWidget, xui_table_view_count_proc onCount, xui_table_view_cell_proc onCell, xui_table_grid_set_proc onSet, void* pUser);
 /* 注册单元格写回校验回调（拒绝非法值）。 */
 XUI_API int xuiTableGridSetValidate(xui_widget pWidget, xui_table_grid_validate_proc onValidate, void* pUser);
@@ -14392,6 +14401,7 @@ XUI_API int xuiWidgetCreateTyped(xui_context pContext, xui_widget_type pType, xu
  * native state or hierarchy. Ordinary application widgets retain their existing
  * lifecycle. A rejected close leaves the borrowed widget usable. */
 XUI_API int xuiWidgetDestroyChecked(xui_widget pWidget);
+/* 请求销毁控件及其子树；需要检查状态时使用 xuiWidgetDestroyChecked。 */
 XUI_API void xuiWidgetDestroy(xui_widget pWidget);
 /* 取所属上下文。 */
 XUI_API xui_context xuiWidgetGetContext(xui_widget pWidget);
@@ -14821,6 +14831,7 @@ XUI_API xui_cache_policy_t xuiWidgetGetCachePolicy(xui_widget pWidget);
 XUI_API int xuiWidgetSetUpdateCallback(xui_widget pWidget, xui_widget_update_proc onUpdate, void* pUser);
 XUI_API int xuiWidgetSetUpdateCallbackOwned(xui_widget pWidget,xui_widget_update_proc onUpdate,void* pUser,const xui_callback_owner_t* pOwner);
 
+/* 设置缓存启用时用于绘制缓存内容的回调；onRender 为 NULL 时移除。 */
 XUI_API int xuiWidgetSetCacheRenderCallback(xui_widget pWidget, xui_widget_cache_render_proc onRender, void* pUser);
 XUI_API int xuiWidgetSetCacheRenderCallbackOwned(xui_widget pWidget,xui_widget_cache_render_proc onRender,void* pUser,const xui_callback_owner_t* pOwner);
 /* 输出缓存绘制回调与用户指针。 */

@@ -144,6 +144,7 @@ XUI_API int xuiDocumentImageResourceCancel(xui_doc_image_request request);
  * checked cleanup error. No worker destroys/unloads itself at its return tail. */
 XUI_API int xuiDocumentImageResourceReleaseOwnerChecked(xui_doc_image_request request,bool* consumed);
 XUI_API int xuiDocumentImageResourceReleaseChecked(xui_doc_image_request request);
+/* Release the image request. Use the checked variant to observe a rejected release. */
 XUI_API void xuiDocumentImageResourceRelease(xui_doc_image_request request);
 XUI_API xui_context xuiDocumentImageResourceGetContext(xui_doc_image_request request);
 XUI_API int xuiDocumentImageResourceLifetimeWatch(xui_doc_image_request request,
@@ -322,6 +323,7 @@ XUI_API int xuiDocumentWebProviderCreate(const xui_doc_web_provider_desc_t* desc
 XUI_API int xuiDocumentWebProviderReleaseOwnerChecked(xui_doc_web_provider provider,
     bool* consumed);
 XUI_API int xuiDocumentWebProviderReleaseChecked(xui_doc_web_provider provider);
+/* Release the provider and its worker. Use the checked variant to observe a rejected release. */
 XUI_API void xuiDocumentWebProviderRelease(xui_doc_web_provider provider);
 XUI_API xui_context xuiDocumentWebProviderGetContext(xui_doc_web_provider provider);
 XUI_API int xuiDocumentWebProviderLifetimeWatch(xui_doc_web_provider provider,
