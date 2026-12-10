@@ -28,6 +28,7 @@ typedef struct resize_case_t {
 	int drag_selection;
 	int pressure;
 	int cancel;
+	int split_line;
 } resize_case_t;
 
 /* Exercise the existing queue without moving the child application's cursor. */
@@ -396,6 +397,40 @@ done:
 	return status;
 }
 
+static int check_split_line(xui_context context, xui_widget terminal, xui_terminal_session_t* session)
+{
+	xui_terminal_stats_t stats;
+	REQUIRE(await_output(context, terminal, "R161:READY"));
+	/* Drain the child's initial repaint before injecting an exact split. */
+	Sleep(70);
+	REQUIRE(xuiTerminalSessionPoll(session) >= 0 && OK(xuiTerminalClear(terminal)));
+	REQUIRE(OK(xuiTerminalWriteText(terminal, "\x1b[Hkeep-first-row\x1b[10;1Hbottom\r")) &&
+		OK(xuiTerminalFlush(terminal)));
+	REQUIRE(OK(xuiTerminalResize(terminal, COLS, ROWS + 2)) &&
+		OK(xuiTerminalGetStats(terminal, &stats)));
+	printf("split line: before LF grid=%dx%d history=%d\n", stats.iColumns, stats.iRows, stats.iHistoryDisplayRows);
+	REQUIRE(stats.iRows == ROWS && stats.iHistoryDisplayRows == 0);
+	REQUIRE(OK(xuiTerminalWriteText(terminal, "\n")) && OK(xuiTerminalFlush(terminal)) && OK(xuiUpdate(context, 0)) &&
+		OK(xuiTerminalGetStats(terminal, &stats)));
+	printf("split line: after LF grid=%dx%d history=%d\n", stats.iColumns, stats.iRows, stats.iHistoryDisplayRows);
+	REQUIRE(stats.iRows == ROWS + 2 && stats.iHistoryDisplayRows == 1 &&
+		snapshot(terminal) && after_line(screen, "keep-first-row"));
+
+	Sleep(70);
+	REQUIRE(xuiTerminalSessionPoll(session) >= 0 && OK(xuiTerminalGetStats(terminal, &stats)));
+	int history = stats.iHistoryDisplayRows;
+	REQUIRE(OK(xuiTerminalWriteText(terminal, "\x1b[12;1Hlone-return\r")) && OK(xuiTerminalFlush(terminal)));
+	REQUIRE(OK(xuiTerminalResize(terminal, COLS, ROWS + 3)) && OK(xuiTerminalGetStats(terminal, &stats)));
+	REQUIRE(stats.iRows == ROWS + 2);
+	Sleep(100);
+	REQUIRE(OK(xuiUpdate(context, 0)) && OK(xuiTerminalGetStats(terminal, &stats)));
+	REQUIRE(stats.iRows == ROWS + 3 && stats.iHistoryDisplayRows == history);
+	puts("split line: final LF stored the old row; lone CR did not indefinitely delay resize");
+	return 0;
+done:
+	return 1;
+}
+
 static int check_resize(xui_context context, xui_widget terminal, xui_terminal_session_t* session,
 	const resize_case_t* test, HANDLE paste_event)
 {
@@ -633,7 +668,7 @@ static int frame(void* user)
 	if (resize->pressure) REQUIRE(OK(xuiTerminalSetBracketedPaste(terminal, 1)));
 	DWORD length = GetModuleFileNameA(NULL, path, MAX_PATH);
 	REQUIRE(length > 0 && length < MAX_PATH);
-	const char* child_mode = resize->cancel ? "--input-cancel-child" : !resize->rows_per_burst ? "--child" :
+	const char* child_mode = resize->cancel || resize->split_line ? "--input-cancel-child" : !resize->rows_per_burst ? "--child" :
 		resize->rows_per_burst == SCROLL_RESIZE_ROWS ? "--resize-scroll-child" : "--resize-child";
 	if (resize->paste || resize->pressure) {
 		/* Pass the name rather than inheriting a handle through ConPTY. */
@@ -649,6 +684,10 @@ static int frame(void* user)
 	}
 	REQUIRE((session = xuiTerminalCreateProcessSession(&process)) != NULL &&
 		OK(xuiTerminalAttachSession(terminal, session)));
+	if (resize->split_line) {
+		result = check_split_line(context, terminal, session);
+		goto done;
+	}
 	if (resize->cancel) {
 		result = check_input_cancel(context, terminal, &session, resize->cancel);
 		goto done;
@@ -769,6 +808,7 @@ int main(int argc, char** argv)
 	if (argc == 3 && strcmp(argv[1], "--resize-paste-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, argv[2], 0);
 	if (argc == 3 && strcmp(argv[1], "--compound-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, argv[2], 1);
 	resize_case_t resize = {0};
+	if (argc == 2 && strcmp(argv[1], "--resize-split-line") == 0) resize.split_line = 1;
 	if (argc == 2 && strcmp(argv[1], "--input-terminate") == 0) resize.cancel = 1;
 	if (argc == 2 && strcmp(argv[1], "--input-destroy") == 0) resize.cancel = 2;
 	if (argc == 2 && strcmp(argv[1], "--resize") == 0) resize.rows_per_burst = RESIZE_ROWS;

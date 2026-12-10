@@ -55,6 +55,7 @@ enum {
 #define XUI_TERMINAL_PROCESS_READ_CHUNK 4096
 #define XUI_TERMINAL_PROCESS_POLL_LIMIT 16
 #define XUI_TERMINAL_CONPTY_INPUT_LIMIT (16u * 1024u * 1024u)
+#define XUI_TERMINAL_CONPTY_CR_GRACE_MS 50
 #define XUI_TERMINAL_PASTE_MARKER_SIZE 6
 #define XUI_TERMINAL_MENU_TITLE_COUNT 6
 #define XUI_TERMINAL_HISTORY_INITIAL_VIEW 128
@@ -398,6 +399,9 @@ typedef struct xui_terminal_data_t {
 	int iParseBudget;
 	int iPendingResizeColumns;
 	int iPendingResizeRows;
+#if defined(_WIN32) || defined(_WIN64)
+	uint64_t iConptyTailCRUntil;
+#endif
 	uint64_t iOutputBytesReceived;
 	uint64_t iOutputBytesParsed;
 	int iChangeCount;
@@ -3835,6 +3839,9 @@ static int __xuiTerminalProcessQueue(xui_widget pWidget, xui_terminal_data_t* pD
 	int iProcessed;
 	int i;
 	int iIndex;
+#if defined(_WIN32) || defined(_WIN64)
+	uint8_t last = 0;
+#endif
 
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->bProcessingQueue ) return XUI_ERROR_INVALID_STATE;
@@ -3861,7 +3868,11 @@ static int __xuiTerminalProcessQueue(xui_widget pWidget, xui_terminal_data_t* pD
 	for ( i = 0; i < iCount; i++ ) {
 		iIndex = pData->iQueueHead + i;
 		if ( iIndex >= pData->iQueueCapacity ) iIndex -= pData->iQueueCapacity;
-		__xuiTerminalProcessByte(pWidget, pData, pData->pQueue[iIndex]);
+		uint8_t byte = pData->pQueue[iIndex];
+		__xuiTerminalProcessByte(pWidget, pData, byte);
+#if defined(_WIN32) || defined(_WIN64)
+		last = byte;
+#endif
 		iProcessed++;
 		if ( pData->iOutputStatus != XUI_OK || !__xuiTerminalWidgetAlive(pWidget) ) break;
 	}
@@ -3873,6 +3884,11 @@ static int __xuiTerminalProcessQueue(xui_widget pWidget, xui_terminal_data_t* pD
 	pData->iQueueHead = (pData->iQueueHead + iProcessed) % pData->iQueueCapacity;
 	pData->iQueueSize -= iProcessed;
 	if ( pData->iQueueSize == 0 ) pData->iQueueHead = 0;
+#if defined(_WIN32) || defined(_WIN64)
+	pData->iConptyTailCRUntil = (last == '\r' && pData->tParser.iState == 0 &&
+		pData->iCursorY == pData->iScrollBottom && __xuiTerminalSessionIsConpty(pData->pSession)) ?
+		GetTickCount64() + XUI_TERMINAL_CONPTY_CR_GRACE_MS : 0;
+#endif
 	if ( __xuiTerminalWidgetAlive(pWidget) ) {
 		__xuiTerminalSyncScrollModel(pWidget, pData);
 		if ( pData->bAccessibleTextDirty ) __xuiTerminalDiscardAccessibleText(pWidget, pData);
@@ -7113,7 +7129,10 @@ static bool __xuiTerminalConptyResizeBlocked(const xui_terminal_data_t* pData)
 #if defined(_WIN32) || defined(_WIN64)
 	if ( __xuiTerminalSessionIsConpty(pData->pSession) ) {
 		DWORD iAvailable = 0;
+		/* A split CR/LF at the old bottom must scroll before ConPTY repaints.
+		 * A bare CR, as used by progress displays, can only delay one resize briefly. */
 		return pData->bProcessingQueue || pData->iQueueSize > 0 ||
+			(pData->iConptyTailCRUntil && GetTickCount64() < pData->iConptyTailCRUntil) ||
 			(pData->pSession->hOutputRead != NULL &&
 			 PeekNamedPipe(pData->pSession->hOutputRead, NULL, 0, NULL, &iAvailable, NULL) && iAvailable > 0);
 	}
@@ -7514,6 +7533,9 @@ XUI_API int xuiTerminalClear(xui_widget pWidget)
 	pData->iCursorX = 0;
 	pData->iCursorY = 0;
 	pData->bWrapPending = 0;
+#if defined(_WIN32) || defined(_WIN64)
+	pData->iConptyTailCRUntil = 0;
+#endif
 	iRet = __xuiTerminalResetSelection(pWidget, pData);
 	if ( !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;
 	__xuiTerminalClearFindMatch(pData);
@@ -7766,6 +7788,9 @@ static int __xuiTerminalResizeSelection(xui_widget pWidget, xui_terminal_data_t*
 static int __xuiTerminalApplyResize(xui_widget pWidget, xui_terminal_data_t* pData,
 	int iColumns, int iRows)
 {
+#if defined(_WIN32) || defined(_WIN64)
+	pData->iConptyTailCRUntil = 0;
+#endif
 	int iOldColumns = pData->iColumns;
 	int iOldRows = pData->iRows;
 	int iOldHistory = pData->iScrollbackCount;
@@ -8516,6 +8541,9 @@ XUI_API int xuiTerminalAttachSession(xui_widget pWidget, xui_terminal_session_t*
 	}
 	if ( pData->pSession != NULL && pData->pSession->pWidget == pWidget ) pData->pSession->pWidget = NULL;
 	pData->pSession = pSession;
+#if defined(_WIN32) || defined(_WIN64)
+	pData->iConptyTailCRUntil = 0;
+#endif
 	pSession->pWidget = pWidget;
 	iRet = XUI_OK;
 	if ( __xuiTerminalNotifyResize(pWidget, pData) && __xuiTerminalWidgetAlive(pWidget) &&
