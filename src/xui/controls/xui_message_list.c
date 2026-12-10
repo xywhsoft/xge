@@ -3256,6 +3256,14 @@ static int __xuiMessageAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 			if ( (iAnchor < (int)iBytes && ((unsigned char)sValue[iAnchor] & 0xc0u) == 0x80u) ||
 			     (iCaret < (int)iBytes && ((unsigned char)sValue[iCaret] & 0xc0u) == 0x80u) )
 				return XUI_DOC_ERROR_UTF8;
+			xui_context pContext = pWidget->pContext;
+			int iChange = pData->iChangeCount;
+			uint32_t iProvider = pWidget->iAccessibleProviderGeneration;
+			iRet = __xuiMessageCancelPointer(pWidget, pData);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( !__xuiMessageListAlive(pContext, pWidget, pData) ||
+			     pData->iChangeCount != iChange || pWidget->iAccessibleProviderGeneration != iProvider ||
+			     !xuiInternalAccessibilityCanAct(pWidget) ) return XUI_ERROR_INVALID_STATE;
 			bChanged = __xuiMessageSetBodySelection(pData, i, iAnchor, iCaret, NULL);
 		} else if ( pSelection != NULL ) return XUI_ERROR_UNSUPPORTED;
 		return __xuiMessageFinishAccessibleSelection(pWidget, pData, i, bChanged);

@@ -1,4 +1,4 @@
-# MessageList body selection (Round 157)
+# MessageList body selection
 
 ## Retained geometry regression
 
@@ -16,6 +16,14 @@ After the fix all eight select only `bravo`. The change is local to the
 captured endpoint in the anchor's plain body: initial hits still require the
 body. Vertical fallback, selecting a whole other message from its blank
 space, and embedded-document hit testing are unchanged.
+
+The same mode also exercises a standard XUI accessibility selection action
+during an active plain-body drag. An invalid UTF-8 endpoint must leave the
+gesture captured. A valid reversed range must release capture, and subsequent
+move and release events from the old gesture must not change that range.
+The process-out client also checks that the native row SelectionItem remains
+selected. The action is dispatched in the server because no UIA TextPattern
+provider exists yet.
 
 ## Native provider gap
 
@@ -45,5 +53,6 @@ need:
   SelectionItem independent. Use a process-out client to verify pattern calls,
   sender identity, idempotent notifications and stale ranges after mutation.
 
-This round does not add an event-only notification or partially advertise
-TextPattern. It does not change the shared native bridge or text layout.
+The capture fix does not add an event-only notification or partially
+advertise TextPattern. It does not change the shared native bridge or text
+layout.

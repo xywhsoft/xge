@@ -19,7 +19,7 @@ enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND
 	UPDATE, SELECT_FIRST, POINTER_FIRST, ROUND_TRIP_ROWS, SELECT_RICH,
 	SELECT_PLAIN_BODY, SELECT_RICH_BODY, SELECT_RICH_CELL, RESIZE_OBJECT, HIT_OBJECT,
 	PREPARE_OBJECT_REVEAL, OBJECT_SCROLL_STATE, CLIP_OBJECT, REPLACE_OBJECT, HIDE_OUTER_VIEWPORT,
-	PREPARE_LIMITED_OBJECT, DRAG_PLAIN_LINE };
+	PREPARE_LIMITED_OBJECT, DRAG_PLAIN_LINE, SELECT_DURING_PLAIN_DRAG };
 enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID, ROW_EVENTS, OBJECT_BOUNDS,
 	BODY_GEOMETRY };
 enum { OUTSIDE_BODY = 1, REVERSE_DRAG = 2, SEND_MOVE = 4, TEST_FONT_SIZE = 14 };
@@ -111,6 +111,40 @@ static int check_plain_line(const char* phase, int flags)
 		node.iTextStart, node.iTextEnd, size);
 	return size == sizeof("bravo") && !strcmp(text, "bravo") &&
 		node.iTextStart == (reverse ? 11 : 6) && node.iTextEnd == (reverse ? 6 : 11);
+}
+
+static int check_selection_during_plain_drag(void)
+{
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	xui_message_list_metrics_t metrics = {.iSize = sizeof(metrics)};
+	OK(xuiMessageListSetScroll(list, 0));
+	OK(xuiMessageListGetMetrics(list, &metrics));
+	OK(xuiWidgetGetAccessibleNode(list, 1, &node));
+	xui_rect_t world = xuiWidgetGetWorldRect(list), content = xuiWidgetGetContentRect(list);
+	xui_rect_t bubble = xuiMessageListGetBubbleRect(list, 0);
+	float left = world.fX + content.fX + bubble.fX + metrics.fBubblePaddingX;
+	float right = left + bubble.fW - 2 * metrics.fBubblePaddingX;
+	float y = world.fY + content.fY + bubble.fY + metrics.fBubblePaddingY + TEST_FONT_SIZE + 5;
+	OK(xuiInputPointerDown(context, left + 1, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+	OK(xuiDispatchPendingEvents(context));
+	REQUIRE(xuiGetPointerCapture(context) == list);
+	/* Offset 19 is inside the last UTF-8 scalar, so it must not cancel the drag. */
+	int rejected = xuiWidgetPerformAccessibleSelection(list, node.iId, 0, 19);
+	int kept_capture = xuiGetPointerCapture(context) == list;
+	OK(xuiWidgetPerformAccessibleSelection(list, node.iId, 5, 0));
+	int released_capture = xuiGetPointerCapture(context) == NULL;
+	OK(xuiInputPointerMove(context, right - 1, y, XUI_POINTER_BUTTON_LEFT));
+	OK(xuiDispatchPendingEvents(context));
+	OK(xuiInputPointerUp(context, right - 1, y, XUI_POINTER_BUTTON_LEFT, 0));
+	OK(xuiDispatchPendingEvents(context));
+	OK(xuiWidgetGetAccessibleNode(list, 1, &node));
+	char text[32] = {0};
+	int size = xuiMessageListGetSelectedText(list, text, sizeof(text));
+	printf("Plain accessibility selection during drag: invalid=%d kept=%d released=%d anchor=%d caret=%d text=[%s]\n",
+		rejected, kept_capture, released_capture, node.iTextStart, node.iTextEnd, text);
+	return rejected == XUI_DOC_ERROR_UTF8 && kept_capture && released_capture &&
+		size == sizeof("alpha") && !strcmp(text, "alpha") && node.iTextStart == 5 &&
+		node.iTextEnd == 0 && xuiMessageListGetSelected(list) == 0;
 }
 
 static int custom_count(xui_widget widget, void* user)
@@ -270,6 +304,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 		if (arg) REQUIRE(xuiMessageListGetSelectedText(list, NULL, 0) == 0);
 		return xuiMessageListGetSelected(list) == 0 ? XUI_OK : XUI_ERROR_INVALID_STATE;
 	}
+	case SELECT_DURING_PLAIN_DRAG:
+		return check_selection_during_plain_drag();
 	case DRAG_PLAIN_LINE: {
 		xui_message_list_metrics_t metrics = {.iSize = sizeof(metrics)};
 		OK(xuiMessageListSetScroll(list, 0));
@@ -1107,6 +1143,7 @@ static void check_body_geometry(HWND window, IUIAutomation* client, IUIAutomatio
 	CHECK(!is_selected(item));
 	for (int flags = 0; flags < 8; ++flags)
 		CHECK(SendMessageW(window, COMMAND, DRAG_PLAIN_LINE, flags) == TRUE);
+	CHECK(SendMessageW(window, COMMAND, SELECT_DURING_PLAIN_DRAG, 0) == TRUE);
 	CHECK(is_selected(item));
 	IUIAutomationSelectionItemPattern_Release(item);
 	IUIAutomationElement_Release(body);
@@ -1285,7 +1322,7 @@ int main(int argc, char** argv)
 		rows[i] = (xui_message_node_t){.iSize = sizeof(*rows), .iType = XUI_MESSAGE_NODE_OTHER,
 			.sText = "message body"};
 	rows[0].sSender = "Plain message";
-	if (mode == BODY_GEOMETRY) rows[0].sText = "alpha\nbravo\ncharlie";
+	if (mode == BODY_GEOMETRY) rows[0].sText = "alpha\nbravo\ncharli\xc3\xa9";
 	rows[1] = (xui_message_node_t){.iSize = sizeof(*rows), .iType = XUI_MESSAGE_NODE_AUXILIARY,
 		.iFlags = XUI_MESSAGE_NODE_FLAG_COLLAPSIBLE, .sId = "document", .sTitle = "Embedded document"};
 	rows[REVEAL_ROW].sSender = "Clipped row";
