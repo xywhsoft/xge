@@ -226,6 +226,16 @@ static int cancel_child(void)
 	return 35;
 }
 
+static int split_line_child(const char* event_name)
+{
+	HANDLE finished = OpenEventA(SYNCHRONIZE, FALSE, event_name);
+	if (!finished) return 36;
+	int ok = child_open(GENERIC_READ | GENERIC_WRITE) && child_write("R161:READY\r\n") &&
+		WaitForSingleObject(finished, COMPOUND_TIMEOUT_MS) == WAIT_OBJECT_0;
+	CloseHandle(finished);
+	return ok ? 0 : 37;
+}
+
 static int resize_child(int rows_per_burst, const char* paste_event, int pressure)
 {
 	if (!child_open(GENERIC_READ | GENERIC_WRITE)) return 21;
@@ -425,7 +435,10 @@ static int check_split_line(xui_context context, xui_widget terminal, xui_termin
 	Sleep(100);
 	REQUIRE(OK(xuiUpdate(context, 0)) && OK(xuiTerminalGetStats(terminal, &stats)));
 	REQUIRE(stats.iRows == ROWS + 3 && stats.iHistoryDisplayRows == history);
-	puts("split line: final LF stored the old row; lone CR did not indefinitely delay resize");
+	REQUIRE(OK(xuiTerminalWriteText(terminal, "\n")) && OK(xuiTerminalFlush(terminal)) &&
+		OK(xuiTerminalGetStats(terminal, &stats)));
+	REQUIRE(stats.iRows == ROWS + 3 && stats.iHistoryDisplayRows == history + 1);
+	puts("split line: before and after the resize timeout, LF stored the old row; lone CR did not block resize");
 	return 0;
 done:
 	return 1;
@@ -668,17 +681,18 @@ static int frame(void* user)
 	if (resize->pressure) REQUIRE(OK(xuiTerminalSetBracketedPaste(terminal, 1)));
 	DWORD length = GetModuleFileNameA(NULL, path, MAX_PATH);
 	REQUIRE(length > 0 && length < MAX_PATH);
-	const char* child_mode = resize->cancel || resize->split_line ? "--input-cancel-child" : !resize->rows_per_burst ? "--child" :
+	const char* child_mode = resize->cancel ? "--input-cancel-child" : !resize->rows_per_burst ? "--child" :
 		resize->rows_per_burst == SCROLL_RESIZE_ROWS ? "--resize-scroll-child" : "--resize-child";
-	if (resize->paste || resize->pressure) {
+	if (resize->paste || resize->pressure || resize->split_line) {
 		/* Pass the name rather than inheriting a handle through ConPTY. */
 		char name[80];
 		snprintf(name, sizeof(name), "Local\\XUI-Terminal-Paste-%lu-%llu", GetCurrentProcessId(),
 			(unsigned long long)GetTickCount64());
 		paste_event = CreateEventA(NULL, TRUE, FALSE, name);
 		REQUIRE(paste_event && GetLastError() != ERROR_ALREADY_EXISTS);
-		snprintf(command, sizeof(command), "\"%s\" %s %s", path,
-			resize->pressure ? "--compound-child" : "--resize-paste-child", name);
+		const char* mode = resize->split_line ? "--split-line-child" :
+			resize->pressure ? "--compound-child" : "--resize-paste-child";
+		snprintf(command, sizeof(command), "\"%s\" %s %s", path, mode, name);
 	} else {
 		snprintf(command, sizeof(command), "\"%s\" %s", path, child_mode);
 	}
@@ -686,6 +700,15 @@ static int frame(void* user)
 		OK(xuiTerminalAttachSession(terminal, session)));
 	if (resize->split_line) {
 		result = check_split_line(context, terminal, session);
+		/* This tests line ordering, not forced process termination. Leave
+		 * native shutdown to a normally exiting child after both resizes. */
+		REQUIRE(SetEvent(paste_event));
+		deadline = GetTickCount64() + TIMEOUT_MS;
+		while (xuiTerminalSessionIsRunning(session) == 1 && GetTickCount64() < deadline) {
+			if (xuiTerminalSessionPoll(session) < 0) { result = 1; break; }
+			Sleep(1);
+		}
+		if (xuiTerminalSessionIsRunning(session) != 0 || xuiTerminalSessionPoll(session) < 0) result = 1;
 		goto done;
 	}
 	if (resize->cancel) {
@@ -803,6 +826,7 @@ int main(int argc, char** argv)
 {
 	if (argc == 2 && strcmp(argv[1], "--child") == 0) return child();
 	if (argc == 2 && strcmp(argv[1], "--input-cancel-child") == 0) return cancel_child();
+	if (argc == 3 && strcmp(argv[1], "--split-line-child") == 0) return split_line_child(argv[2]);
 	if (argc == 2 && strcmp(argv[1], "--resize-child") == 0) return resize_child(RESIZE_ROWS, NULL, 0);
 	if (argc == 2 && strcmp(argv[1], "--resize-scroll-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, NULL, 0);
 	if (argc == 3 && strcmp(argv[1], "--resize-paste-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, argv[2], 0);

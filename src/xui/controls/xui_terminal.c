@@ -401,6 +401,7 @@ typedef struct xui_terminal_data_t {
 	int iPendingResizeRows;
 #if defined(_WIN32) || defined(_WIN64)
 	uint64_t iConptyTailCRUntil;
+	int iConptyGrownCRRows;
 #endif
 	uint64_t iOutputBytesReceived;
 	uint64_t iOutputBytesParsed;
@@ -3869,10 +3870,20 @@ static int __xuiTerminalProcessQueue(xui_widget pWidget, xui_terminal_data_t* pD
 		iIndex = pData->iQueueHead + i;
 		if ( iIndex >= pData->iQueueCapacity ) iIndex -= pData->iQueueCapacity;
 		uint8_t byte = pData->pQueue[iIndex];
-		__xuiTerminalProcessByte(pWidget, pData, byte);
 #if defined(_WIN32) || defined(_WIN64)
 		last = byte;
+		int beforeGrow = pData->iConptyGrownCRRows;
+		pData->iConptyGrownCRRows = 0;
+		if ( beforeGrow && byte == '\n' && __xuiTerminalSessionIsConpty(pData->pSession) ) {
+			/* This LF finishes the CR at the old bottom. The added rows
+			 * must not absorb a scroll that precedes ConPTY's repaint. */
+			pData->bWrapPending = 0;
+			(void)__xuiTerminalScrollUp(pWidget, pData, 0, beforeGrow - 1, 1);
+		} else
 #endif
+		{
+			__xuiTerminalProcessByte(pWidget, pData, byte);
+		}
 		iProcessed++;
 		if ( pData->iOutputStatus != XUI_OK || !__xuiTerminalWidgetAlive(pWidget) ) break;
 	}
@@ -7535,6 +7546,7 @@ XUI_API int xuiTerminalClear(xui_widget pWidget)
 	pData->bWrapPending = 0;
 #if defined(_WIN32) || defined(_WIN64)
 	pData->iConptyTailCRUntil = 0;
+	pData->iConptyGrownCRRows = 0;
 #endif
 	iRet = __xuiTerminalResetSelection(pWidget, pData);
 	if ( !__xuiTerminalDataAlive(pWidget, pData) ) return iRet;
@@ -7788,16 +7800,26 @@ static int __xuiTerminalResizeSelection(xui_widget pWidget, xui_terminal_data_t*
 static int __xuiTerminalApplyResize(xui_widget pWidget, xui_terminal_data_t* pData,
 	int iColumns, int iRows)
 {
-#if defined(_WIN32) || defined(_WIN64)
-	pData->iConptyTailCRUntil = 0;
-#endif
 	int iOldColumns = pData->iColumns;
 	int iOldRows = pData->iRows;
 	int iOldHistory = pData->iScrollbackCount;
 	bool bHeightOnly = iColumns == iOldColumns && iRows != iOldRows;
+#if defined(_WIN32) || defined(_WIN64)
+	int beforeGrow = 0;
+	if ( bHeightOnly && iRows > iOldRows && __xuiTerminalSessionIsConpty(pData->pSession) &&
+	     !pData->bAltScreen && pData->iScrollTop == 0 && pData->iScrollBottom == iOldRows - 1 ) {
+		beforeGrow = pData->iConptyGrownCRRows;
+		if ( !beforeGrow && pData->iConptyTailCRUntil && pData->iCursorY == iOldRows - 1 )
+			beforeGrow = iOldRows;
+	}
+#endif
 	xui_terminal_resize_rows_t tRowMap = {0};
 	int iRet = __xuiTerminalResizeBuffers(pData, iColumns, iRows, bHeightOnly ? &tRowMap : NULL);
 	if ( iRet != XUI_OK ) return iRet;
+#if defined(_WIN32) || defined(_WIN64)
+	pData->iConptyTailCRUntil = 0;
+	pData->iConptyGrownCRRows = beforeGrow;
+#endif
 	if ( pData->iColumns != iOldColumns || pData->iRows != iOldRows )
 		__xuiTerminalDiscardAccessibleText(pWidget, pData);
 	if ( tRowMap.iLostRows > 0 && (!pData->bAltScreen || iOldHistory > 0) )
@@ -8543,6 +8565,7 @@ XUI_API int xuiTerminalAttachSession(xui_widget pWidget, xui_terminal_session_t*
 	pData->pSession = pSession;
 #if defined(_WIN32) || defined(_WIN64)
 	pData->iConptyTailCRUntil = 0;
+	pData->iConptyGrownCRRows = 0;
 #endif
 	pSession->pWidget = pWidget;
 	iRet = XUI_OK;
