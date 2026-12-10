@@ -54,6 +54,8 @@ enum {
 #define XUI_TERMINAL_SESSION_PROCESS 2
 #define XUI_TERMINAL_PROCESS_READ_CHUNK 4096
 #define XUI_TERMINAL_PROCESS_POLL_LIMIT 16
+#define XUI_TERMINAL_CONPTY_INPUT_LIMIT (16u * 1024u * 1024u)
+#define XUI_TERMINAL_PASTE_MARKER_SIZE 6
 #define XUI_TERMINAL_MENU_TITLE_COUNT 6
 #define XUI_TERMINAL_HISTORY_INITIAL_VIEW 128
 #define XUI_TERMINAL_HISTORY_TEXT_STRIDE 32
@@ -69,6 +71,14 @@ enum {
 #endif
 
 static int __xuiTerminalQueryCursor(xui_widget pWidget, int iX, int iY, void* pUser);
+
+#if defined(_WIN32) || defined(_WIN64)
+typedef struct xui_terminal_process_input_t {
+	struct xui_terminal_process_input_t* next;
+	size_t size;
+	uint8_t bytes[];
+} xui_terminal_process_input_t;
+#endif
 
 struct xui_terminal_session_t {
 	xui_widget pWidget;
@@ -90,6 +100,14 @@ struct xui_terminal_session_t {
 	HANDLE hInputWrite;
 	HANDLE hOutputRead;
 	HPCON hPseudoConsole;
+	HANDLE hInputThread;
+	SRWLOCK tInputLock;
+	CONDITION_VARIABLE tInputReady;
+	xui_terminal_process_input_t* pInputFirst;
+	xui_terminal_process_input_t* pInputLast;
+	size_t iInputMemory;
+	atomic_bool bInputStop;
+	bool bInputFailed;
 #endif
 };
 
@@ -142,6 +160,13 @@ static xui_terminal_session_t* __xuiTerminalSessionAllocate(bool managed)
 	size_t size = sizeof(xui_terminal_session_t);
 	if ( managed ) size += sizeof(xge_data_lifetime_t);
 	xui_terminal_session_t* session = xrtCalloc(1, size);
+#if defined(_WIN32) || defined(_WIN64)
+	if ( session ) {
+		InitializeSRWLock(&session->tInputLock);
+		InitializeConditionVariable(&session->tInputReady);
+		atomic_init(&session->bInputStop, false);
+	}
+#endif
 	if ( session && managed ) {
 		session->bManaged = true;
 		atomic_init(&session->iReferences, 1u);
@@ -4918,6 +4943,8 @@ static int __xuiTerminalPasteClipboard(xui_widget pWidget, xui_terminal_data_t* 
 	if ( iLength < (int)sizeof(sSmall) ) {
 		return xuiTerminalPasteText(pWidget, sSmall);
 	}
+	if ( __xuiTerminalSessionIsConpty(pData->pSession) && (size_t)iLength > XUI_TERMINAL_CONPTY_INPUT_LIMIT )
+		return XUI_ERROR_BUFFER_TOO_SMALL;
 	if ( iLength == INT_MAX ) return bFromShortcut ? XUI_OK : XUI_ERROR_BUFFER_TOO_SMALL;
 	sText = (char*)xrtMalloc((size_t)iLength + 1u);
 	if ( sText == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
@@ -8106,6 +8133,22 @@ XUI_API int xuiTerminalPasteText(xui_widget pWidget, const char* sText)
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iRet = __xuiTerminalTextSize(sText, &iSize);
 	if ( iRet != XUI_OK || iSize == 0 ) return iRet;
+	if ( pData->bBracketedPaste && __xuiTerminalSessionIsConpty(pData->pSession) ) {
+		const int markers = 2 * XUI_TERMINAL_PASTE_MARKER_SIZE;
+		if ( (size_t)iSize > XUI_TERMINAL_CONPTY_INPUT_LIMIT - (size_t)markers )
+			return XUI_ERROR_BUFFER_TOO_SMALL;
+		uint8_t small[256];
+		const size_t total = (size_t)iSize + (size_t)markers;
+		uint8_t* bytes = total <= sizeof(small) ? small : xrtMalloc(total);
+		if ( !bytes ) return XUI_ERROR_OUT_OF_MEMORY;
+		memcpy(bytes, "\x1b[200~", XUI_TERMINAL_PASTE_MARKER_SIZE);
+		memcpy(bytes + XUI_TERMINAL_PASTE_MARKER_SIZE, sText, (size_t)iSize);
+		memcpy(bytes + XUI_TERMINAL_PASTE_MARKER_SIZE + iSize, "\x1b[201~", XUI_TERMINAL_PASTE_MARKER_SIZE);
+		/* Open marker, body and close marker must enter the queue together. */
+		iRet = __xuiTerminalEmitInput(pWidget, pData, bytes, iSize + markers);
+		if ( bytes != small ) xrtFree(bytes);
+		return iRet;
+	}
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
 	if ( pData->bBracketedPaste ) {
@@ -8498,18 +8541,115 @@ XUI_API int xuiTerminalDetachSession(xui_widget pWidget)
 	return XUI_OK;
 }
 
-static void __xuiTerminalProcessCloseHandles(xui_terminal_session_t* pSession)
-{
 #if defined(_WIN32) || defined(_WIN64)
-	xui_terminal_conpty_api_t tApi;
-
-	if ( pSession == NULL ) return;
-	if ( pSession->hPseudoConsole != NULL ) {
-		if ( __xuiTerminalConptyGetApi(&tApi) ) {
-			tApi.closePseudoConsole(pSession->hPseudoConsole);
-		}
-		pSession->hPseudoConsole = NULL;
+static void __xuiTerminalProcessFreeInput(xui_terminal_process_input_t* input)
+{
+	while ( input ) {
+		xui_terminal_process_input_t* next = input->next;
+		xrtFree(input);
+		input = next;
 	}
+}
+
+static DWORD WINAPI __xuiTerminalProcessInputThread(void* raw)
+{
+	xui_terminal_session_t* session = raw;
+	for (;;) {
+		AcquireSRWLockExclusive(&session->tInputLock);
+		while ( !session->pInputFirst && !atomic_load(&session->bInputStop) )
+			SleepConditionVariableSRW(&session->tInputReady, &session->tInputLock, INFINITE, 0);
+		if ( atomic_load(&session->bInputStop) ) {
+			ReleaseSRWLockExclusive(&session->tInputLock);
+			return 0;
+		}
+		xui_terminal_process_input_t* input = session->pInputFirst;
+		session->pInputFirst = input->next;
+		if ( !session->pInputFirst ) session->pInputLast = NULL;
+		ReleaseSRWLockExclusive(&session->tInputLock);
+
+		bool failed = false;
+		for ( size_t sent = 0; sent < input->size && !atomic_load(&session->bInputStop); ) {
+			DWORD written = 0;
+			DWORD size = (DWORD)(input->size - sent);
+			if ( !WriteFile(session->hInputWrite, input->bytes + sent, size, &written, NULL) || !written ) {
+				failed = true;
+				break;
+			}
+			sent += written;
+		}
+
+		AcquireSRWLockExclusive(&session->tInputLock);
+		session->iInputMemory -= sizeof(*input) + input->size;
+		xui_terminal_process_input_t* rest = NULL;
+		if ( failed ) {
+			session->bInputFailed = true;
+			rest = session->pInputFirst;
+			session->pInputFirst = session->pInputLast = NULL;
+			session->iInputMemory = 0;
+		}
+		ReleaseSRWLockExclusive(&session->tInputLock);
+		xrtFree(input);
+		__xuiTerminalProcessFreeInput(rest);
+		if ( failed ) return 0;
+	}
+}
+
+static int __xuiTerminalProcessQueueInput(xui_terminal_session_t* session, const void* bytes, size_t size)
+{
+	if ( size > XUI_TERMINAL_CONPTY_INPUT_LIMIT - sizeof(xui_terminal_process_input_t) )
+		return XUI_ERROR_BUFFER_TOO_SMALL;
+	AcquireSRWLockExclusive(&session->tInputLock);
+	int status = XUI_OK;
+	const size_t required = sizeof(xui_terminal_process_input_t) + size;
+	xui_terminal_process_input_t* input = NULL;
+	if ( session->bInputFailed || atomic_load(&session->bInputStop) ) status = XUI_ERROR_BACKEND_FAILED;
+	else if ( required > XUI_TERMINAL_CONPTY_INPUT_LIMIT - session->iInputMemory ) status = XUI_ERROR_BUSY;
+	else {
+		input = xrtMalloc(required);
+		if ( !input ) status = XUI_ERROR_OUT_OF_MEMORY;
+	}
+	if ( status == XUI_OK && !session->hInputThread ) {
+		session->hInputThread = CreateThread(NULL, 0, __xuiTerminalProcessInputThread, session, 0, NULL);
+		if ( !session->hInputThread ) status = XUI_ERROR_BACKEND_FAILED;
+	}
+	if ( status == XUI_OK ) {
+		input->next = NULL;
+		input->size = size;
+		memcpy(input->bytes, bytes, size);
+		if ( session->pInputLast ) session->pInputLast->next = input;
+		else session->pInputFirst = input;
+		session->pInputLast = input;
+		session->iInputMemory += required;
+		WakeConditionVariable(&session->tInputReady);
+	}
+	ReleaseSRWLockExclusive(&session->tInputLock);
+	if ( status != XUI_OK ) xrtFree(input);
+	return status;
+}
+
+static void __xuiTerminalProcessStopInput(xui_terminal_session_t* session)
+{
+	if ( !session->hInputThread ) return;
+	AcquireSRWLockExclusive(&session->tInputLock);
+	atomic_store(&session->bInputStop, true);
+	WakeConditionVariable(&session->tInputReady);
+	ReleaseSRWLockExclusive(&session->tInputLock);
+	/* Cancellation can race the worker between its stop check and WriteFile. */
+	do {
+		(void)CancelSynchronousIo(session->hInputThread);
+	} while ( WaitForSingleObject(session->hInputThread, 10) == WAIT_TIMEOUT );
+	CloseHandle(session->hInputThread);
+	session->hInputThread = NULL;
+	__xuiTerminalProcessFreeInput(session->pInputFirst);
+	session->pInputFirst = session->pInputLast = NULL;
+	session->iInputMemory = 0;
+}
+#endif
+
+#if defined(_WIN32) || defined(_WIN64)
+static void __xuiTerminalProcessClosePipes(xui_terminal_session_t* pSession)
+{
+	__xuiTerminalProcessStopInput(pSession);
 	if ( pSession->hInputWrite != NULL ) {
 		CloseHandle(pSession->hInputWrite);
 		pSession->hInputWrite = NULL;
@@ -8517,6 +8657,23 @@ static void __xuiTerminalProcessCloseHandles(xui_terminal_session_t* pSession)
 	if ( pSession->hOutputRead != NULL ) {
 		CloseHandle(pSession->hOutputRead);
 		pSession->hOutputRead = NULL;
+	}
+}
+#endif
+
+static void __xuiTerminalProcessCloseHandles(xui_terminal_session_t* pSession)
+{
+#if defined(_WIN32) || defined(_WIN64)
+	xui_terminal_conpty_api_t tApi;
+
+	if ( pSession == NULL ) return;
+	__xuiTerminalProcessClosePipes(pSession);
+	/* Older ConPTY implementations can wait for undrained output on close. */
+	if ( pSession->hPseudoConsole != NULL ) {
+		if ( __xuiTerminalConptyGetApi(&tApi) ) {
+			tApi.closePseudoConsole(pSession->hPseudoConsole);
+		}
+		pSession->hPseudoConsole = NULL;
 	}
 	if ( pSession->hProcess != NULL ) {
 		CloseHandle(pSession->hProcess);
@@ -8575,6 +8732,7 @@ static int __xuiTerminalProcessTerminate(xui_terminal_session_t* pSession)
 
 	if ( pSession == NULL || pSession->iKind != XUI_TERMINAL_SESSION_PROCESS ) return XUI_OK;
 	iRet = XUI_OK;
+	if ( pSession->hPseudoConsole ) __xuiTerminalProcessClosePipes(pSession);
 	if ( pSession->hProcess != NULL && __xuiTerminalProcessRefreshRunning(pSession) ) {
 		if ( !TerminateProcess(pSession->hProcess, 1u) ) {
 			iRet = XUI_ERROR_BACKEND_FAILED;
@@ -8768,11 +8926,11 @@ static int __xuiTerminalProcessCreateConptyTransport(xui_terminal_session_t* pSe
 failed:
 	if ( bAttributeListReady ) DeleteProcThreadAttributeList(pAttributeList);
 	if ( pAttributeList != NULL ) xrtFree(pAttributeList);
-	if ( hPseudoConsole != NULL ) tApi.closePseudoConsole(hPseudoConsole);
 	if ( hInputRead != NULL ) CloseHandle(hInputRead);
 	if ( hInputWrite != NULL ) CloseHandle(hInputWrite);
 	if ( hOutputRead != NULL ) CloseHandle(hOutputRead);
 	if ( hOutputWrite != NULL ) CloseHandle(hOutputWrite);
+	if ( hPseudoConsole != NULL ) tApi.closePseudoConsole(hPseudoConsole);
 	return XUI_ERROR_BACKEND_FAILED;
 #else
 	(void)pSession;
@@ -9047,6 +9205,8 @@ static int __xuiTerminalSessionWrite(xui_terminal_session_t* pSession, const voi
 	if ( pSession->iKind == XUI_TERMINAL_SESSION_PROCESS ) {
 #if defined(_WIN32) || defined(_WIN64)
 		if ( pSession->hInputWrite == NULL || !__xuiTerminalProcessRefreshRunning(pSession) ) return XUI_ERROR_BACKEND_FAILED;
+		if ( __xuiTerminalSessionIsConpty(pSession) )
+			return __xuiTerminalProcessQueueInput(pSession, pDataBytes, (size_t)iSize);
 		if ( !WriteFile(pSession->hInputWrite, pDataBytes, (DWORD)iSize, &iWritten, NULL) || iWritten != (DWORD)iSize ) return XUI_ERROR_BACKEND_FAILED;
 		return XUI_OK;
 #else

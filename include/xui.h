@@ -10922,7 +10922,7 @@ XUI_API int xuiTerminalSetBracketedPaste(xui_widget pWidget, int bEnabled);
 XUI_API int xuiTerminalGetBracketedPaste(xui_widget pWidget);
 /* 以键盘输入语义回传文本。 */
 XUI_API int xuiTerminalInputText(xui_widget pWidget, const char* sText);
-/* 以粘贴语义回传文本（走括号模式）。 */
+/* 以粘贴语义回传文本。ConPTY 的括号标记和正文一起入队。 */
 XUI_API int xuiTerminalPasteText(xui_widget pWidget, const char* sText);
 /* 全选。 */
 XUI_API int xuiTerminalSelectAll(xui_widget pWidget);
@@ -10995,7 +10995,9 @@ XUI_API int xuiTerminalCreateSshSessionOwned(xui_terminal_session_t** ppSession,
 /* 销毁会话（终止进程/管道）。 */
 #if XUI_ENABLE_TERMINAL
 XUI_API void xuiTerminalSessionDestroy(xui_terminal_session_t* pSession);
-/* 向会话写入（终端输入方向）。 */
+/* 向会话写入（终端输入方向）。Win32 ConPTY 按序异步发送，XUI_OK 表示已入队；
+ * 队列空间不足返回 XUI_ERROR_BUSY，单次写入超过容量返回 XUI_ERROR_BUFFER_TOO_SMALL。
+ * 拒绝时不发送该次写入的数据。会话终止时放弃未发送的数据。 */
 XUI_API int xuiTerminalSessionWrite(xui_terminal_session_t* pSession, const void* pData, int iSize);
 /* 轮询会话输出（非阻塞）。 */
 XUI_API int xuiTerminalSessionPoll(xui_terminal_session_t* pSession);
