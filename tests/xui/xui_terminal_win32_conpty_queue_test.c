@@ -128,7 +128,7 @@ static int pressure_clipboard(xui_proxy proxy, char* text, int capacity)
 	return bytes;
 }
 
-static int child_pressure_paste(const char* event_name, const char* output)
+static int child_pressure_paste(const char* output)
 {
 	int arrived = 0;
 	ULONGLONG deadline = GetTickCount64() + TIMEOUT_MS;
@@ -145,14 +145,8 @@ static int child_pressure_paste(const char* event_name, const char* output)
 		Sleep(1);
 	} while (GetTickCount64() < deadline);
 	if (!arrived || !child_write(output) || child_size(COLS, ROWS) != 1) return 0;
-	HANDLE returned = OpenEventA(SYNCHRONIZE, FALSE, event_name);
-	if (!returned) return 0;
-	DWORD wait = WaitForSingleObject(returned, PASTE_HOLD_MS);
-	CloseHandle(returned);
-	if (wait != WAIT_TIMEOUT) {
-		child_write("R160:PASTE-DID-NOT-BLOCK\r\n");
-		return 0;
-	}
+	/* The console may buffer the input before this process reads any of it. */
+	Sleep(PASTE_HOLD_MS);
 
 	const DWORD stride = sizeof(paste_expected) / sizeof(paste_expected[0]) - 1;
 	const DWORD units = PASTE_BLOCKS * stride;
@@ -172,7 +166,7 @@ static int child_pressure_paste(const char* event_name, const char* output)
 	return 1;
 }
 
-static int resize_child(int rows_per_burst, const char* paste_event, const char* pressure_event)
+static int resize_child(int rows_per_burst, const char* paste_event, int pressure)
 {
 	if (!child_open(GENERIC_READ | GENERIC_WRITE)) return 21;
 	for (int step = 0; step <= RESIZES; ++step) {
@@ -188,13 +182,13 @@ static int resize_child(int rows_per_burst, const char* paste_event, const char*
 			if (length < 0 || (size_t)length >= sizeof(burst) - used) return 22;
 			used += (size_t)length;
 		}
-		if (pressure_event && !step) {
-			/* Leave the final rows for the interval in which the native write is pending. */
+		if (pressure && !step) {
+			/* Leave the final rows for the interval in which the paste is unread. */
 			char first = burst[late];
 			burst[late] = '\0';
 			if (!child_write(burst)) return 22;
 			burst[late] = first;
-			if (!child_pressure_paste(pressure_event, burst + late)) return 28;
+			if (!child_pressure_paste(burst + late)) return 28;
 		} else if (!child_write(burst)) return 22;
 		if (step == RESIZES) break;
 		if (paste_event && !step && !child_check_paste(paste_event)) return 27;
@@ -375,7 +369,7 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 					int pasted = paste_shortcut(context);
 					ULONGLONG elapsed = GetTickCount64() - start;
 					proxy.onClipboardGetText = NULL;
-					REQUIRE(SetEvent(paste_event) && pasted && captured(context, terminal) &&
+					REQUIRE(pasted && captured(context, terminal) &&
 						selection(terminal, selected[step]) && scroll_position(terminal, 0, 1));
 					REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, view_offset)) &&
 						OK(xuiTerminalGetStats(terminal, &resized)) && same_queue(now, resized) &&
@@ -464,7 +458,7 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 	REQUIRE(pos && !strncmp(pos, end, strlen(end)));
 	if (rows_per_burst == SCROLL_RESIZE_ROWS) REQUIRE(deferred > 0);
 	if (test->pressure)
-		printf("compound: child emitted %d rows under write pressure at %dx%d, withheld reads for %d ms,"
+		printf("compound: child emitted %d rows with unread input at %dx%d, withheld reads for %d ms,"
 			" verified %zu UTF-16 units and both committed sizes\n",
 			SCROLL_RESIZE_ROWS - COMPOUND_LATE_ROW, COLS, ROWS, PASTE_HOLD_MS, PASTE_BLOCKS * wcslen(paste_expected));
 	printf("resize: ordered rows=%d/%d, active=%d, deferred=%d, max read=%" PRIu64 " max parsed=%" PRIu64
@@ -511,7 +505,7 @@ static int frame(void* user)
 	REQUIRE(xuiGetFocusWidget(context) == terminal && xuiTerminalGetParseBudget(terminal) == BUDGET);
 	DWORD length = GetModuleFileNameA(NULL, path, MAX_PATH);
 	REQUIRE(length > 0 && length < MAX_PATH);
-	const char* child_mode = !resize->rows_per_burst ? "--child" :
+	const char* child_mode = resize->pressure ? "--compound-child" : !resize->rows_per_burst ? "--child" :
 		resize->rows_per_burst == SCROLL_RESIZE_ROWS ? "--resize-scroll-child" : "--resize-child";
 	if (resize->paste) {
 		/* Pass the name rather than inheriting a handle through ConPTY. */
@@ -520,8 +514,7 @@ static int frame(void* user)
 			(unsigned long long)GetTickCount64());
 		paste_event = CreateEventA(NULL, TRUE, FALSE, name);
 		REQUIRE(paste_event && GetLastError() != ERROR_ALREADY_EXISTS);
-		snprintf(command, sizeof(command), "\"%s\" %s %s", path,
-			resize->pressure ? "--compound-child" : "--resize-paste-child", name);
+		snprintf(command, sizeof(command), "\"%s\" --resize-paste-child %s", path, name);
 	} else {
 		snprintf(command, sizeof(command), "\"%s\" %s", path, child_mode);
 	}
@@ -637,10 +630,10 @@ done:
 int main(int argc, char** argv)
 {
 	if (argc == 2 && strcmp(argv[1], "--child") == 0) return child();
-	if (argc == 2 && strcmp(argv[1], "--resize-child") == 0) return resize_child(RESIZE_ROWS, NULL, NULL);
-	if (argc == 2 && strcmp(argv[1], "--resize-scroll-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, NULL, NULL);
-	if (argc == 3 && strcmp(argv[1], "--resize-paste-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, argv[2], NULL);
-	if (argc == 3 && strcmp(argv[1], "--compound-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, NULL, argv[2]);
+	if (argc == 2 && strcmp(argv[1], "--resize-child") == 0) return resize_child(RESIZE_ROWS, NULL, 0);
+	if (argc == 2 && strcmp(argv[1], "--resize-scroll-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, NULL, 0);
+	if (argc == 3 && strcmp(argv[1], "--resize-paste-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, argv[2], 0);
+	if (argc == 2 && strcmp(argv[1], "--compound-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, NULL, 1);
 	resize_case_t resize = {0};
 	if (argc == 2 && strcmp(argv[1], "--resize") == 0) resize.rows_per_burst = RESIZE_ROWS;
 	/* Cover a burst that crosses the old viewport's scroll boundary. */
@@ -650,7 +643,7 @@ int main(int argc, char** argv)
 	if (argc == 2 && strcmp(argv[1], "--resize-select") == 0)
 		resize = (resize_case_t){.rows_per_burst = SCROLL_RESIZE_ROWS, .drag_selection = 1};
 	if (argc == 2 && strcmp(argv[1], "--resize-compound") == 0)
-		resize = (resize_case_t){.rows_per_burst = SCROLL_RESIZE_ROWS, .coalesce = 1, .paste = 1,
+		resize = (resize_case_t){.rows_per_burst = SCROLL_RESIZE_ROWS, .coalesce = 1,
 			.drag_selection = 1, .pressure = 1};
 
 	WCHAR name[64];
