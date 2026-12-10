@@ -19,9 +19,11 @@ enum { TEXT_SELECTION, CELL_SELECTION, NO_ROW, CHECK_CELL_TEXT, COLLAPSE, EXPAND
 	UPDATE, SELECT_FIRST, POINTER_FIRST, ROUND_TRIP_ROWS, SELECT_RICH,
 	SELECT_PLAIN_BODY, SELECT_RICH_BODY, SELECT_RICH_CELL, RESIZE_OBJECT, HIT_OBJECT,
 	PREPARE_OBJECT_REVEAL, OBJECT_SCROLL_STATE, CLIP_OBJECT, REPLACE_OBJECT, HIDE_OUTER_VIEWPORT,
-	PREPARE_LIMITED_OBJECT, DRAG_PLAIN_LINE, SELECT_DURING_PLAIN_DRAG };
+	PREPARE_LIMITED_OBJECT, DRAG_PLAIN_LINE, SELECT_DURING_PLAIN_DRAG,
+	BODY_POINTER_DOWN, BODY_POINTER_UP, ROUND_TRIP_BODY, CLEAR_BODY, EDIT_PLAIN, EDIT_RICH,
+	REPLACE_RICH, CLEAR_ROWS, ADD_BODY, DESTROY_LIST };
 enum { SELECTION, DESCENDANTS, NESTED_SCROLL, DOCUMENT_GRID, DENSE_GRID, ROW_EVENTS, OBJECT_BOUNDS,
-	BODY_GEOMETRY };
+	BODY_GEOMETRY, BODY_TEXT };
 enum { OUTSIDE_BODY = 1, REVERSE_DRAG = 2, SEND_MOVE = 4, TEST_FONT_SIZE = 14 };
 
 static xui_context context;
@@ -220,6 +222,42 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM command, L
 		return XUI_OK;
 	case UPDATE:
 		return xuiUpdate(context, 0.0f);
+	case BODY_POINTER_DOWN:
+	case BODY_POINTER_UP: {
+		POINT point = {(int)LOWORD(arg), (int)HIWORD(arg)};
+		REQUIRE(ScreenToClient(window, &point));
+		if (command == BODY_POINTER_DOWN)
+			OK(xuiInputPointerDown(context, point.x, point.y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+		else OK(xuiInputPointerUp(context, point.x, point.y, XUI_POINTER_BUTTON_LEFT, 0));
+		return xuiDispatchPendingEvents(context);
+	}
+	case CLEAR_BODY:
+		return xuiMessageListClearTextSelection(list);
+	case ROUND_TRIP_BODY: {
+		uint64_t id = find_id(3, XUI_ACCESSIBLE_ROLE_DOCUMENT);
+		OK(xuiWidgetPerformAccessibleSelection(list, id, 0, 7));
+		return xuiWidgetPerformAccessibleSelection(list, id, 0, 6);
+	}
+	case EDIT_PLAIN:
+		return xuiMessageListUpdateNodeText(list, "plain", "updated plain body");
+	case EDIT_RICH: {
+		const char markdown[] = "Edited **document**\n";
+		xui_document doc = xuiMessageListGetNodeDocument(list, "document");
+		REQUIRE(doc);
+		return xuiDocumentLoadMarkdown(doc, markdown, sizeof(markdown) - 1);
+	}
+	case REPLACE_RICH:
+		set_document("document", "Replacement body\n");
+		return XUI_OK;
+	case CLEAR_ROWS:
+		return xuiMessageListClear(list);
+	case ADD_BODY:
+		return xuiMessageListAddNode(list, &(xui_message_node_t){.iSize = sizeof(xui_message_node_t),
+			.iType = XUI_MESSAGE_NODE_OTHER, .sSender = "New plain row", .sText = "Still live"});
+	case DESTROY_LIST:
+		xuiWidgetDestroy(list);
+		list = NULL;
+		return XUI_OK;
 	case RESIZE_OBJECT:
 		{
 			xui_rect_t rect = xuiWidgetGetRect(list);
@@ -1116,7 +1154,7 @@ static void check_row_events(HWND window, IUIAutomation* client, IUIAutomationEl
 	IUIAutomationElement_Release(tail);
 }
 
-static void probe_text_pattern(IUIAutomationElement* element, const char* label)
+static int probe_text_pattern(IUIAutomationElement* element, const char* label)
 {
 	VARIANT available;
 	IUnknown* pattern = NULL;
@@ -1125,8 +1163,10 @@ static void probe_text_pattern(IUIAutomationElement* element, const char* label)
 	printf("%s TextPattern: available=%d provider=%d hr=%08lx\n", label,
 		available.vt == VT_BOOL && available.boolVal == VARIANT_TRUE,
 		pattern != NULL, (unsigned long)hr);
+	int supported = available.vt == VT_BOOL && available.boolVal == VARIANT_TRUE && pattern;
 	if (pattern) IUnknown_Release(pattern);
 	VariantClear(&available);
+	return supported;
 }
 
 static void check_body_geometry(HWND window, IUIAutomation* client, IUIAutomationElement* view)
@@ -1146,6 +1186,322 @@ static void check_body_geometry(HWND window, IUIAutomation* client, IUIAutomatio
 	CHECK(SendMessageW(window, COMMAND, SELECT_DURING_PLAIN_DRAG, 0) == TRUE);
 	CHECK(is_selected(item));
 	IUIAutomationSelectionItemPattern_Release(item);
+	IUIAutomationElement_Release(body);
+	IUIAutomationTreeWalker_Release(walker);
+	IUIAutomationElement_Release(rich);
+	IUIAutomationElement_Release(plain);
+}
+
+static IUIAutomationTextPattern* body_pattern(IUIAutomationElement* element)
+{
+	IUIAutomationTextPattern* pattern = NULL;
+	HR(IUIAutomationElement_GetCurrentPatternAs(element, UIA_TextPatternId,
+		&IID_IUIAutomationTextPattern, (void**)&pattern));
+	REQUIRE(pattern);
+	return pattern;
+}
+
+static void body_text_is(IUIAutomationTextRange* range, int max, const wchar_t* expected)
+{
+	BSTR text = NULL;
+	HR(IUIAutomationTextRange_GetText(range, max, &text));
+	if (!text || wcscmp(text, expected)) {
+		fprintf(stderr, "Body text mismatch: got [%ls], expected [%ls]\n", text ? text : L"(null)", expected);
+		CHECK(0);
+	}
+	SysFreeString(text);
+}
+
+static IUIAutomationTextRange* body_find(IUIAutomationTextRange* range, const wchar_t* value)
+{
+	IUIAutomationTextRange* match = NULL;
+	BSTR text = SysAllocString(value);
+	REQUIRE(text);
+	HR(IUIAutomationTextRange_FindText(range, text, FALSE, FALSE, &match));
+	SysFreeString(text);
+	REQUIRE(match);
+	return match;
+}
+
+static int body_rect(IUIAutomationTextRange* range, POINT* point)
+{
+	SAFEARRAY* rects = NULL;
+	LONG upper = -1;
+	HR(IUIAutomationTextRange_GetBoundingRectangles(range, &rects));
+	REQUIRE(rects);
+	HR(SafeArrayGetUBound(rects, 1, &upper));
+	if (upper >= 3 && point) {
+		double* p;
+		HR(SafeArrayAccessData(rects, (void**)&p));
+		CHECK(p[2] > 0 && p[3] > 0);
+		*point = (POINT){(LONG)(p[0] + p[2] / 2), (LONG)(p[1] + p[3] / 2)};
+		HR(SafeArrayUnaccessData(rects));
+	}
+	SafeArrayDestroy(rects);
+	return (int)(upper + 1) / 4;
+}
+
+static void body_array(IUIAutomationTextPattern* pattern, int visible, const wchar_t* expected)
+{
+	IUIAutomationTextRangeArray* ranges = NULL;
+	int count = -1;
+	HR(visible ? IUIAutomationTextPattern_GetVisibleRanges(pattern, &ranges) :
+		IUIAutomationTextPattern_GetSelection(pattern, &ranges));
+	REQUIRE(ranges);
+	HR(IUIAutomationTextRangeArray_get_Length(ranges, &count));
+	CHECK(count == (expected != NULL));
+	if (expected && count) {
+		IUIAutomationTextRange* range = NULL;
+		HR(IUIAutomationTextRangeArray_GetElement(ranges, 0, &range));
+		body_text_is(range, -1, expected);
+		IUIAutomationTextRange_Release(range);
+	}
+	IUIAutomationTextRangeArray_Release(ranges);
+}
+
+static void body_stale(IUIAutomationTextRange* range, const char* phase)
+{
+	BSTR text = NULL;
+	HRESULT hr = IUIAutomationTextRange_GetText(range, -1, &text);
+	printf("Retained %s: hr=%08lx\n", phase, (unsigned long)hr);
+	CHECK(hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE && !text);
+	SysFreeString(text);
+}
+
+static volatile LONG body_events[3];
+static SAFEARRAY *plain_runtime, *rich_runtime;
+static IUIAutomation* body_event_client;
+static HRESULT STDMETHODCALLTYPE body_receive(IUIAutomationEventHandler* handler, IUIAutomationElement* sender, EVENTID id)
+{
+	(void)handler;
+	SAFEARRAY* runtime = NULL;
+	int index = 2;
+	if (id == UIA_Text_TextSelectionChangedEventId && sender &&
+	    SUCCEEDED(IUIAutomationElement_GetRuntimeId(sender, &runtime)) && runtime) {
+		BOOL equal = FALSE;
+		if (SUCCEEDED(IUIAutomation_CompareRuntimeIds(body_event_client, runtime, plain_runtime, &equal)) && equal)
+			index = 0;
+		else if (SUCCEEDED(IUIAutomation_CompareRuntimeIds(body_event_client, runtime, rich_runtime, &equal)) && equal)
+			index = 1;
+	}
+	if (runtime) SafeArrayDestroy(runtime);
+	InterlockedIncrement(&body_events[index]);
+	return S_OK;
+}
+static IUIAutomationEventHandlerVtbl body_events_vtbl = {events_query, events_add_ref, events_release, body_receive};
+static IUIAutomationEventHandler body_event_sink = {&body_events_vtbl};
+
+static void body_event_count(HWND window, LONG plain, LONG rich, const char* phase)
+{
+	OK(SendMessageW(window, COMMAND, UPDATE, 0));
+	ULONGLONG started = GetTickCount64();
+	while (GetTickCount64() - started < 1800 &&
+	       (InterlockedCompareExchange(&body_events[0], 0, 0) < plain ||
+	        InterlockedCompareExchange(&body_events[1], 0, 0) < rich)) Sleep(10);
+	Sleep(120);
+	printf("Text selection %s: plain=%ld rich=%ld other=%ld\n", phase,
+		body_events[0], body_events[1], body_events[2]);
+	CHECK(body_events[0] == plain && body_events[1] == rich && !body_events[2]);
+}
+
+static void check_body_text(HWND window, IUIAutomation* client, IUIAutomationElement* view)
+{
+	static const wchar_t plain_text[] = L"alpha\nbravo\ncharli\x00e9 \xd83d\xde00";
+	static const wchar_t rich_text[] = L"Before table\nItem\nPicked cell\nAfter table\n";
+	IUIAutomationTreeWalker* walker = NULL;
+	IUIAutomationElement* plain = find_named(client, view, L"Plain message");
+	IUIAutomationElement* rich = find_named(client, view, L"Embedded document");
+	HR(IUIAutomation_get_RawViewWalker(client, &walker));
+	IUIAutomationElement* body = required_child(walker, rich, NavigateDirection_FirstChild, UIA_DocumentControlTypeId);
+	int plain_supported = probe_text_pattern(plain, "Plain row");
+	int rich_supported = probe_text_pattern(body, "Virtual document body");
+	CHECK(plain_supported && rich_supported);
+	if (!plain_supported || !rich_supported) goto done;
+	CHECK(!probe_text_pattern(view, "List root"));
+	CHECK(!probe_text_pattern(rich, "Rich outer row"));
+	IUIAutomationSelectionItemPattern* item = selection_item(plain);
+	IUIAutomationTextPattern* pt = body_pattern(plain);
+	IUIAutomationTextPattern* rt = body_pattern(body);
+	IUIAutomationTextRange *pd = NULL, *rd = NULL, *copy = NULL, *range = NULL, *point = NULL;
+	IUIAutomationElement* enclosing = NULL;
+	enum SupportedTextSelection supported;
+	BOOL same = FALSE;
+	HR(IUIAutomationTextPattern_get_SupportedTextSelection(pt, &supported));
+	CHECK(supported == SupportedTextSelection_Single);
+	HR(IUIAutomationTextPattern_get_SupportedTextSelection(rt, &supported));
+	CHECK(supported == SupportedTextSelection_Single);
+	HR(IUIAutomationTextPattern_get_DocumentRange(pt, &pd));
+	HR(IUIAutomationTextPattern_get_DocumentRange(rt, &rd));
+	body_text_is(pd, -1, plain_text);
+	body_text_is(rd, -1, rich_text);
+	body_text_is(pd, 20, L"alpha\nbravo\ncharli\x00e9 ");
+	body_array(pt, 0, NULL);
+	body_array(rt, 0, NULL);
+	HR(IUIAutomationTextRange_Clone(pd, &copy));
+	HR(IUIAutomationTextRange_Compare(pd, copy, &same));
+	CHECK(same);
+	enum TextPatternRangeEndpoint start = TextPatternRangeEndpoint_Start, end = TextPatternRangeEndpoint_End;
+	CHECK(FAILED(IUIAutomationTextRange_MoveEndpointByRange(copy, start, rd, start)));
+	IUIAutomationTextRange_Release(copy);
+	IUIAutomationTextRange* bravo = body_find(pd, L"bravo");
+	IUIAutomationTextRange* before = body_find(rd, L"Before");
+	IUIAutomationTextRange* emoji = body_find(pd, L"\xd83d\xde00");
+	body_text_is(emoji, 1, L"");
+	body_text_is(emoji, 2, L"\xd83d\xde00");
+	IUIAutomationTextRange_Release(emoji);
+	POINT plain_point = {0}, rich_point = {0};
+	CHECK(body_rect(bravo, &plain_point) == 1);
+	CHECK(body_rect(before, &rich_point) == 1);
+	const wchar_t* visible_rich = L"Before table\nItem\nPicked cell";
+	body_array(pt, 1, plain_text);
+	body_array(rt, 1, visible_rich);
+	HR(IUIAutomationTextPattern_RangeFromPoint(pt, plain_point, &point));
+	body_text_is(point, -1, L"");
+	HR(IUIAutomationTextRange_ExpandToEnclosingUnit(point, TextUnit_Line));
+	body_text_is(point, -1, L"bravo\n");
+	IUIAutomationTextRange_Release(point);
+	HR(IUIAutomationTextPattern_RangeFromPoint(rt, rich_point, &point));
+	HR(IUIAutomationTextRange_ExpandToEnclosingUnit(point, TextUnit_Line));
+	body_text_is(point, -1, L"Before table\n");
+	IUIAutomationTextRange_Release(point);
+	HR(IUIAutomationTextRange_GetEnclosingElement(before, &enclosing));
+	HR(IUIAutomation_CompareElements(client, enclosing, body, &same));
+	CHECK(same);
+	IUIAutomationElement_Release(enclosing);
+	IUIAutomationElement* paragraph = walk(walker, body, NavigateDirection_FirstChild);
+	REQUIRE(paragraph);
+	HR(IUIAutomationTextPattern_RangeFromChild(rt, paragraph, &range));
+	body_text_is(range, -1, L"Before table");
+	int moved = 0;
+	HR(IUIAutomationTextRange_MoveEndpointByUnit(range, end, TextUnit_Character, -1, &moved));
+	CHECK(moved == -1);
+	body_text_is(range, -1, L"Before tabl");
+	IUIAutomationTextRange_Release(range);
+	range = NULL;
+	CHECK(FAILED(IUIAutomationTextPattern_RangeFromChild(rt, plain, &range)) && !range);
+	IUIAutomationElementArray* children = NULL;
+	int child_count = 0;
+	HR(IUIAutomationTextRange_GetChildren(rd, &children));
+	HR(IUIAutomationElementArray_get_Length(children, &child_count));
+	CHECK(child_count >= 2);
+	IUIAutomationElementArray_Release(children);
+	IUIAutomationElement_Release(paragraph);
+
+	IUIAutomationCacheRequest* cache = NULL;
+	body_event_client = client;
+	HR(IUIAutomationElement_GetRuntimeId(plain, &plain_runtime));
+	HR(IUIAutomationElement_GetRuntimeId(body, &rich_runtime));
+	HR(IUIAutomation_CreateCacheRequest(client, &cache));
+	HR(IUIAutomation_AddAutomationEventHandler(client, UIA_Text_TextSelectionChangedEventId,
+		view, TreeScope_Subtree, cache, &body_event_sink));
+	HR(IUIAutomationTextRange_Select(bravo));
+	body_event_count(window, 1, 0, "plain selected");
+	body_array(pt, 0, L"bravo");
+	CHECK(!is_selected(item));
+	HR(IUIAutomationTextRange_Select(bravo));
+	body_event_count(window, 1, 0, "same range");
+	HR(IUIAutomationTextRange_Select(before));
+	body_event_count(window, 2, 1, "rich selected, plain cleared");
+	body_array(pt, 0, NULL);
+	body_array(rt, 0, L"Before");
+	OK(SendMessageW(window, COMMAND, ROUND_TRIP_BODY, 0));
+	body_event_count(window, 2, 1, "coalesced round trip");
+	OK(SendMessageW(window, COMMAND, BODY_POINTER_DOWN, MAKELPARAM(plain_point.x, plain_point.y)));
+	OK(SendMessageW(window, COMMAND, BODY_POINTER_UP, MAKELPARAM(rich_point.x, rich_point.y)));
+	IUIAutomationTextRangeArray *plain_cross = NULL, *rich_cross = NULL;
+	int plain_count = 0, rich_count = 0;
+	HR(IUIAutomationTextPattern_GetSelection(pt, &plain_cross));
+	HR(IUIAutomationTextPattern_GetSelection(rt, &rich_cross));
+	HR(IUIAutomationTextRangeArray_get_Length(plain_cross, &plain_count));
+	HR(IUIAutomationTextRangeArray_get_Length(rich_cross, &rich_count));
+	CHECK(plain_count == 1 && rich_count == 1);
+	if (plain_count == 1 && rich_count == 1) {
+		int order;
+		HR(IUIAutomationTextRangeArray_GetElement(plain_cross, 0, &range));
+		HR(IUIAutomationTextPattern_RangeFromPoint(pt, plain_point, &point));
+		HR(IUIAutomationTextRange_CompareEndpoints(range, start, point, start, &order));
+		CHECK(order == 0);
+		HR(IUIAutomationTextRange_CompareEndpoints(range, end, pd, end, &order));
+		CHECK(order == 0);
+		IUIAutomationTextRange_Release(point);
+		IUIAutomationTextRange_Release(range);
+		HR(IUIAutomationTextRangeArray_GetElement(rich_cross, 0, &range));
+		HR(IUIAutomationTextPattern_RangeFromPoint(rt, rich_point, &point));
+		HR(IUIAutomationTextRange_CompareEndpoints(range, start, rd, start, &order));
+		CHECK(order == 0);
+		HR(IUIAutomationTextRange_CompareEndpoints(range, end, point, end, &order));
+		CHECK(order == 0);
+		IUIAutomationTextRange_Release(point);
+		IUIAutomationTextRange_Release(range);
+	}
+	IUIAutomationTextRangeArray_Release(plain_cross);
+	IUIAutomationTextRangeArray_Release(rich_cross);
+	body_event_count(window, 3, 2, "cross-body drag");
+	OK(SendMessageW(window, COMMAND, CLEAR_BODY, 0));
+	body_event_count(window, 4, 3, "clear both projected ranges");
+	body_array(pt, 0, NULL);
+	body_array(rt, 0, NULL);
+	HR(IUIAutomation_RemoveAutomationEventHandler(client, UIA_Text_TextSelectionChangedEventId, view, &body_event_sink));
+	IUIAutomationCacheRequest_Release(cache);
+	SafeArrayDestroy(plain_runtime);
+	SafeArrayDestroy(rich_runtime);
+
+	OK(SendMessageW(window, COMMAND, PREPARE_OBJECT_REVEAL, 0));
+	CHECK(!body_rect(bravo, NULL) && !body_rect(before, NULL));
+	body_array(pt, 1, NULL);
+	body_array(rt, 1, NULL);
+	HR(IUIAutomationTextRange_ScrollIntoView(before, TRUE));
+	CHECK(body_rect(before, NULL) == 1);
+	HR(IUIAutomationTextRange_ScrollIntoView(bravo, FALSE));
+	CHECK(body_rect(bravo, NULL) == 1);
+	OK(SendMessageW(window, COMMAND, EDIT_PLAIN, 0));
+	body_stale(pd, "plain edit");
+	HR(IUIAutomationTextPattern_get_DocumentRange(pt, &copy));
+	body_text_is(copy, -1, L"updated plain body");
+	IUIAutomationTextRange_Release(copy);
+
+	OK(SendMessageW(window, COMMAND, COLLAPSE, 0));
+	body_stale(rd, "rich fold");
+	OK(SendMessageW(window, COMMAND, EXPAND, 0));
+	body_stale(rd, "rich unfold");
+	HR(IUIAutomationTextPattern_get_DocumentRange(rt, &copy));
+	body_text_is(copy, -1, rich_text);
+	OK(SendMessageW(window, COMMAND, EDIT_RICH, 0));
+	body_stale(copy, "rich edit in place");
+	IUIAutomationTextRange_Release(copy);
+	HR(IUIAutomationTextPattern_get_DocumentRange(rt, &copy));
+	body_text_is(copy, -1, L"Edited document\n");
+	OK(SendMessageW(window, COMMAND, REPLACE_RICH, 0));
+	body_stale(copy, "rich replacement");
+	IUIAutomationTextRange_Release(copy);
+	IUIAutomationTextPattern_Release(rt);
+	IUIAutomationElement_Release(body);
+	body = required_child(walker, rich, NavigateDirection_FirstChild, UIA_DocumentControlTypeId);
+	rt = body_pattern(body);
+	HR(IUIAutomationTextPattern_get_DocumentRange(rt, &copy));
+	body_text_is(copy, -1, L"Replacement body\n");
+	OK(SendMessageW(window, COMMAND, CLEAR_ROWS, 0));
+	body_stale(copy, "row removal");
+	IUIAutomationTextRange_Release(copy);
+	OK(SendMessageW(window, COMMAND, ADD_BODY, 0));
+	IUIAutomationElement* live = find_named(client, view, L"New plain row");
+	IUIAutomationTextPattern* live_pattern = body_pattern(live);
+	HR(IUIAutomationTextPattern_get_DocumentRange(live_pattern, &copy));
+	body_text_is(copy, -1, L"Still live");
+	OK(SendMessageW(window, COMMAND, DESTROY_LIST, 0));
+	body_stale(copy, "list destruction");
+	IUIAutomationTextRange_Release(copy);
+	IUIAutomationTextPattern_Release(live_pattern);
+	IUIAutomationElement_Release(live);
+
+	IUIAutomationTextRange_Release(bravo);
+	IUIAutomationTextRange_Release(before);
+	IUIAutomationTextRange_Release(pd);
+	IUIAutomationTextRange_Release(rd);
+	IUIAutomationTextPattern_Release(pt);
+	IUIAutomationTextPattern_Release(rt);
+	IUIAutomationSelectionItemPattern_Release(item);
+done:
 	IUIAutomationElement_Release(body);
 	IUIAutomationTreeWalker_Release(walker);
 	IUIAutomationElement_Release(rich);
@@ -1179,6 +1535,7 @@ static int client_main(HWND window, int mode, const char* desktop_name)
 	if (mode == ROW_EVENTS) { check_row_events(window, client, view); goto done; }
 	if (mode == OBJECT_BOUNDS) { check_object_bounds(window, client, view); goto done; }
 	if (mode == BODY_GEOMETRY) { check_body_geometry(window, client, view); goto done; }
+	if (mode == BODY_TEXT) { check_body_text(window, client, view); goto done; }
 	first = find_named(client, view, L"Plain message");
 	if (mode == DESCENDANTS) {
 		IUIAutomationTreeWalker* walker = NULL;
@@ -1295,12 +1652,13 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--row-events")) mode = ROW_EVENTS;
 	else if (argc == 2 && !strcmp(argv[1], "--object-bounds")) mode = OBJECT_BOUNDS;
 	else if (argc == 2 && !strcmp(argv[1], "--body-geometry")) mode = BODY_GEOMETRY;
+	else if (argc == 2 && !strcmp(argv[1], "--body-text")) mode = BODY_TEXT;
 #if XUI_ENABLE_SCROLL_VIEW
 	else if (argc == 2 && !strcmp(argv[1], "--nested-scroll")) mode = NESTED_SCROLL;
 	else if (argc == 2 && !strcmp(argv[1], "--document-grid")) mode = DOCUMENT_GRID;
 #endif
 	else REQUIRE(argc == 1);
-	if (mode == BODY_GEOMETRY) {
+	if (mode == BODY_GEOMETRY || mode == BODY_TEXT) {
 		char dll[MAX_PATH];
 		HMODULE module = GetModuleHandleW(L"xge.dll");
 		DWORD length = module ? GetModuleFileNameA(module, dll, sizeof(dll)) : 0;
@@ -1322,7 +1680,9 @@ int main(int argc, char** argv)
 		rows[i] = (xui_message_node_t){.iSize = sizeof(*rows), .iType = XUI_MESSAGE_NODE_OTHER,
 			.sText = "message body"};
 	rows[0].sSender = "Plain message";
+	rows[0].sId = "plain";
 	if (mode == BODY_GEOMETRY) rows[0].sText = "alpha\nbravo\ncharli\xc3\xa9";
+	if (mode == BODY_TEXT) rows[0].sText = "alpha\nbravo\ncharli\xc3\xa9 \xf0\x9f\x98\x80";
 	rows[1] = (xui_message_node_t){.iSize = sizeof(*rows), .iType = XUI_MESSAGE_NODE_AUXILIARY,
 		.iFlags = XUI_MESSAGE_NODE_FLAG_COLLAPSIBLE, .sId = "document", .sTitle = "Embedded document"};
 	rows[REVEAL_ROW].sSender = "Clipped row";
@@ -1345,7 +1705,7 @@ int main(int argc, char** argv)
 	OK(xuiMessageListCreate(context, &list, NULL));
 	OK(xuiWidgetAddChild(clip_host, list));
 	OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP - CLIP_TOP, 320, LIST_HEIGHT}));
-	if (mode == ROW_EVENTS || mode == OBJECT_BOUNDS || mode == BODY_GEOMETRY) {
+	if (mode == ROW_EVENTS || mode == OBJECT_BOUNDS || mode == BODY_GEOMETRY || mode == BODY_TEXT) {
 		OK(xuiWidgetSetRect(clip_host, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
 		OK(xuiWidgetSetRect(list, (xui_rect_t){20, LIST_TOP, 320, LIST_HEIGHT}));
 	}

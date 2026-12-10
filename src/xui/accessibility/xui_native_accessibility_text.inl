@@ -108,8 +108,9 @@ static HRESULT text_create(native_node* node, int kind, uint64_t child,
     request.y = y;
     result = xuiInternalAccessibilityCreateTextRange(node->widget, node->id,
         &request, &range);
-    if (kind == XUI_INTERNAL_TEXT_VISIBLE_NEXT && (result == XUI_ERROR_NOT_FOUND ||
-        result == XUI_ERROR_UNSUPPORTED || result == XUI_ERROR_INVALID_ARGUMENT)) return S_FALSE;
+    if ((kind == XUI_INTERNAL_TEXT_VISIBLE && result == XUI_ERROR_NOT_FOUND) ||
+        (kind == XUI_INTERNAL_TEXT_VISIBLE_NEXT && (result == XUI_ERROR_NOT_FOUND ||
+        result == XUI_ERROR_UNSUPPORTED || result == XUI_ERROR_INVALID_ARGUMENT))) return S_FALSE;
     if (result != XUI_OK) return text_status(result);
     return text_range_new(node, range, out);
 }
@@ -660,6 +661,7 @@ static HRESULT STDMETHODCALLTYPE text_get_visible_ranges(ITextProvider* p,
     hr = native_begin(node, &context);
     if (FAILED(hr)) return hr;
     hr = text_create(node, XUI_INTERNAL_TEXT_VISIBLE, 0, 0, 0, &first);
+    if (hr == S_FALSE) return native_end(context, text_unknown_array(NULL, out));
     /* Legacy adapters reject the optional request and still use point ranges. */
     if (hr != E_INVALIDARG && hr != (HRESULT)UIA_E_NOTSUPPORTED) {
         if (SUCCEEDED(hr)) {

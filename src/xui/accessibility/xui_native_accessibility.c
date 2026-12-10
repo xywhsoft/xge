@@ -3414,6 +3414,18 @@ XUI_API void xuiInternalNativeAccessibilityNotify(xui_context context, xui_widge
             native_release(scroll);
             return;
         }
+#if XUI_ENABLE_MESSAGE_LIST
+        if (event->iType == XUI_INTERNAL_ACCESSIBLE_EVENT_MESSAGE_TEXT_SELECTION) {
+            native_node* text = widget_exposed(widget) ? provider(b, widget, event->iNodeId, 0) : NULL;
+            if (text) {
+                native_addref(text);
+                if (native_event_target_alive(text))
+                    (void)uia_event(&text->simple, UIA_Text_TextSelectionChangedEventId);
+                native_release(text);
+            }
+            return;
+        }
+#endif
         native_node* node = event_node(b, widget, event);
         if (!node) {
 #if XUI_ENABLE_TREE_VIEW

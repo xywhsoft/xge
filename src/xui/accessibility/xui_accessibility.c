@@ -695,6 +695,13 @@ void xuiInternalAccessibilityQueueItemStateChange(xui_widget widget)
 }
 
 #if defined(_WIN32)
+#if XUI_ENABLE_MESSAGE_LIST
+bool xuiInternalAccessibilityQueueMessageTextSelection(xui_widget widget)
+{
+	return __xuiAccessibleValid(widget) &&
+		__xuiAccessibleEnqueue(widget, XUI_INTERNAL_ACCESSIBLE_EVENT_MESSAGE_TEXT_SELECTION);
+}
+#endif
 bool xuiInternalAccessibilityQueueScrollChange(xui_widget pWidget)
 {
 	return __xuiAccessibleValid(pWidget) &&
@@ -760,6 +767,11 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 					iType != XUI_ACCESSIBLE_EVENT_STATE_CHANGED || root_state);
 		}
 #if defined(_WIN32)
+#if XUI_ENABLE_MESSAGE_LIST
+		if ( (iEvents & XUI_A11Y_BIT(XUI_INTERNAL_ACCESSIBLE_EVENT_MESSAGE_TEXT_SELECTION)) != 0 &&
+		     __xuiAccessibleValid(pWidget) )
+			xuiInternalMessageListFlushTextSelection(pWidget);
+#endif
 		if ( (iEvents & XUI_A11Y_BIT(XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED)) != 0 &&
 		     __xuiAccessibleValid(pWidget) ) {
 			const xui_accessibility_event_t tEvent = {sizeof(tEvent), XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED,

@@ -31,4 +31,6 @@ if errorlevel 1 exit /b 1
 "%TEST%" --object-bounds
 if errorlevel 1 exit /b 1
 "%TEST%" --body-geometry
+if errorlevel 1 exit /b 1
+"%TEST%" --body-text
 exit /b %errorlevel%

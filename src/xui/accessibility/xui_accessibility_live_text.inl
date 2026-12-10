@@ -6,6 +6,8 @@ struct xui_live_text_owner {
 	xui_widget widget; /* Only the UI thread reads or clears this pointer. */
 	const xui_live_text_source* source;
 	xui_live_text_range* ranges;
+	uint64_t scope;
+	const char* (*readScoped)(xui_live_text_owner*, int*);
 };
 
 typedef struct live_text_view {
@@ -109,7 +111,11 @@ static const live_text_view* live_text_data(const xui_live_text_range* range, li
 {
 	xui_live_text_owner* owner = range->owner;
 	if ( !owner->widget ) return NULL;
-	if ( owner->source->readSegments ) {
+	if ( owner->readScoped ) {
+		view->sText = owner->readScoped(owner, &view->iTextLength);
+		view->iSplit = view->iTextLength;
+		view->sTail = NULL;
+	} else if ( owner->source->readSegments ) {
 		xstrview segments[2];
 		if ( owner->source->readSegments(owner->widget, segments) != XUI_OK ||
 		     segments[0].Size > INT_MAX || segments[1].Size > INT_MAX - segments[0].Size ) return NULL;
@@ -149,6 +155,11 @@ static void live_text_owner_release(xui_live_text_owner* owner)
 xui_widget xuiInternalLiveTextWidget(const xui_live_text_owner* owner)
 {
 	return owner->widget;
+}
+
+uint64_t xuiInternalLiveTextScope(const xui_live_text_owner* owner)
+{
+	return owner->scope;
 }
 
 void xuiInternalLiveTextRevoke(xui_live_text_owner** slot)
@@ -393,7 +404,9 @@ static int live_text_walk_begin(xui_live_text_range* range, int unit, live_text_
 	xui_live_text_owner* owner = range->owner;
 	if ( !owner->widget ) return XUI_ERROR_INVALID_STATE;
 	if ( (unsigned)unit > XUI_INTERNAL_TEXT_ALL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( owner->readScoped && unit == XUI_INTERNAL_TEXT_FORMAT ) unit = XUI_INTERNAL_TEXT_WORD;
 	walk->line.widget = owner->widget;
+	walk->line.owner = owner;
 	walk->line.unit = unit;
 	walk->line.length = -1;
 	if ( live_text_is_line_unit(unit) ) {
@@ -629,8 +642,9 @@ static const xui_internal_accessible_text_ops live_text_ops = {
 	.move = live_text_move, .moveEndpoint = live_text_move_endpoint, .getTextPrefix = live_text_get_prefix
 };
 
-int xuiInternalLiveTextCreateWithAffinity(xui_live_text_owner** slot, xui_widget widget,
-	const xui_live_text_source* source, int first, int last, int kind, unsigned affinity,
+int xuiInternalLiveTextCreateScoped(xui_live_text_owner** slot, xui_widget widget, uint64_t scope,
+	const xui_live_text_source* source, const char* (*readScoped)(xui_live_text_owner*, int*),
+	int first, int last, int kind, unsigned affinity,
 	xui_internal_accessible_text_range** out)
 {
 	if ( !*slot ) {
@@ -641,6 +655,8 @@ int xuiInternalLiveTextCreateWithAffinity(xui_live_text_owner** slot, xui_widget
 		owner->widget = widget;
 		owner->source = source;
 		owner->ranges = NULL;
+		owner->scope = scope;
+		owner->readScoped = readScoped;
 		*slot = owner;
 	}
 	int result = live_text_new(*slot, first, last, kind == XUI_INTERNAL_TEXT_DOCUMENT, out);
@@ -650,6 +666,14 @@ int xuiInternalLiveTextCreateWithAffinity(xui_live_text_owner** slot, xui_widget
 		range->affinity = affinity;
 	}
 	return result;
+}
+
+int xuiInternalLiveTextCreateWithAffinity(xui_live_text_owner** slot, xui_widget widget,
+	const xui_live_text_source* source, int first, int last, int kind, unsigned affinity,
+	xui_internal_accessible_text_range** out)
+{
+	return xuiInternalLiveTextCreateScoped(slot, widget, 0, source, NULL,
+		first, last, kind, affinity, out);
 }
 
 int xuiInternalLiveTextCreate(xui_live_text_owner** slot, xui_widget widget,

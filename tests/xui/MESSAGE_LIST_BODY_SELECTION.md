@@ -22,37 +22,40 @@ during an active plain-body drag. An invalid UTF-8 endpoint must leave the
 gesture captured. A valid reversed range must release capture, and subsequent
 move and release events from the old gesture must not change that range.
 The process-out client also checks that the native row SelectionItem remains
-selected. The action is dispatched in the server because no UIA TextPattern
-provider exists yet.
+selected. This mode dispatches the XUI selection action in the server;
+`--body-text` separately exercises the real native provider.
 
-## Native provider gap
+## Win32 TextPattern
 
-The same process-out client queries both `IsTextPatternAvailable` and
-`GetCurrentPattern` on the plain row and on the rich row's virtual Document
-child. Both currently report false availability and a null provider. The
-probe logs these results rather than making absence a requirement. Existing
-`--row-events` checks that a changed body range invalidates the list once,
-without publishing another row-selection event. This is not a body
-`TextSelectionChanged` event.
+Run `build_message_list_win32_selection_test.bat`, or pass `--body-text` to
+the resulting EXE. The Win32 client runs in a separate process on the
+fixture's private desktop. On the exact original `8c1bfbcf` DLL it exits
+with a failure because both body providers are absent; on the candidate
+it requires both. The list and the rich outer row remain non-text owners.
 
-The native bridge already probes `CreateTextRange(widget, nodeId, DOCUMENT)`
-to decide TextPattern availability. MessageList registers node metadata and
-actions, but no `createTextRange` adapter. Its byte offsets and selection
-action do not implement the retained range contract. A complete provider would
-need:
+- The plain row keeps its existing runtime ID. Its range covers only the
+  body, not the sender, time or title. The rich row's virtual Document
+  owns the semantic text projection, with paragraph breaks and table
+  separators, not the row or Markdown source. Text-bearing rich descendants
+  in that Document can be resolved through `RangeFromChild`.
+- Ranges compare and move only within the same body revision. Text changes,
+  a new document binding, collapse, row removal and destruction revoke held
+  ranges; scrolling and reflow do not. Reopening a collapsed body does not
+  revive its old ranges. Plain fallback text edits under a rich binding do
+  not change the rich scope.
+- Point, visible and rectangle queries use retained plain carets or rich
+  renderer geometry. The list, viewport and clipping ancestors constrain
+  visible results. No visible text returns an empty range array.
+- A cross-row selection projects independently into every body it covers.
+  Native `TextSelectionChanged` is addressed to each changed body, including
+  a body whose projection was cleared. Repeated selection and a coalesced
+  round trip do not send another text event. Native `TextRange.Select` does
+  not select the row; `--row-events` separately verifies the existing list
+  and row selection behavior.
 
-- A stable body ID and range owner. A rich body has a virtual Document node;
-  plain text is exposed through its row today. Define lifetime and staleness
-  after text edits, document replacement, collapse, removal, and destruction.
-- Body-scoped document, selection, point, visible and relevant child ranges,
-  with real text, movement, comparison, selection and scrolling operations.
-  Project cross-message selection into the owning body, preserve UTF-8
-  boundaries, and use painted, viewport-clipped geometry for native rectangles.
-- Child-targeted text-selection notification when its projected range changes,
-  including old bodies whose range was cleared. Keep list/row Selection and
-  SelectionItem independent. Use a process-out client to verify pattern calls,
-  sender identity, idempotent notifications and stale ranges after mutation.
-
-The capture fix does not add an event-only notification or partially
-advertise TextPattern. It does not change the shared native bridge or text
-layout.
+The fixture checks text and UTF-16 limits, endpoint movement, foreign-range
+and foreign-child rejection, point-to-line expansion, child and enclosing
+identity, viewport visibility, range scrolling, exact cross-body endpoints,
+and event sender runtime IDs. It also checks stale plain and rich ranges
+after edit, fold/unfold, document replacement, row removal, and destruction
+while a range is live.

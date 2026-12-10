@@ -49,6 +49,8 @@ int xuiInternalTableViewAccessiblePoint(xui_widget, double x, double y, int* ind
 int xuiInternalTableViewAccessibleGridItem(xui_widget, int row, int column, int* index, uint64_t* id);
 #endif
 #if XUI_ENABLE_MESSAGE_LIST
+void xuiInternalMessageListFlushTextSelection(xui_widget);
+bool xuiInternalAccessibilityQueueMessageTextSelection(xui_widget);
 int xuiInternalMessageListAccessibleSelection(xui_widget, uint64_t* id, int* index);
 /* Only outer message rows belong to the native List's selection. */
 int xuiInternalMessageListAccessibleRow(xui_widget, uint64_t id);
@@ -68,6 +70,7 @@ unsigned xuiInternalWindowAccessibilityState(xui_widget);
 void xuiInternalNativeAccessibilityTrackWindowState(xui_widget, unsigned before);
 /* Last bit in the shared pending-event mask; never delivered to application observers. */
 #define XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED 32
+#define XUI_INTERNAL_ACCESSIBLE_EVENT_MESSAGE_TEXT_SELECTION 30
 bool xuiInternalAccessibilityQueueScrollChange(xui_widget);
 bool xuiInternalNativeAccessibilityListening(xui_context);
 void xuiInternalNativeAccessibilityAnnounce(xui_widget, const char* title, const char* body, bool most_recent);

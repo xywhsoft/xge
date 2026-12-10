@@ -55,7 +55,7 @@ enum {
     XUI_INTERNAL_TEXT_CARET,
     XUI_INTERNAL_TEXT_CHILD,
     XUI_INTERNAL_TEXT_POINT,
-    /* Optional: one visible span, or a degenerate range if no text is visible. */
+    /* Optional: one visible span, or NOT_FOUND if no text is visible. */
     XUI_INTERNAL_TEXT_VISIBLE,
     /* Optional further visible span; child is the previous logical end.
      * Return NOT_FOUND when no disjoint span follows. */
@@ -91,6 +91,7 @@ typedef struct xui_live_text_line_query {
     int length; /* -1 uses read(); otherwise endpoints are already scalar-aligned. */
     xui_call_scope_t scope;
     void* layout;
+    xui_live_text_owner* owner;
 } xui_live_text_line_query;
 typedef struct xui_live_text_source {
     const char* (*read)(xui_widget, int*);
@@ -110,6 +111,10 @@ typedef struct xui_live_text_source {
 } xui_live_text_source;
 
 xui_widget xuiInternalLiveTextWidget(const xui_live_text_owner*);
+uint64_t xuiInternalLiveTextScope(const xui_live_text_owner*);
+int xuiInternalLiveTextCreateScoped(xui_live_text_owner**, xui_widget, uint64_t,
+    const xui_live_text_source*, const char* (*)(xui_live_text_owner*, int*),
+    int, int, int, unsigned, xui_internal_accessible_text_range**);
 int xuiInternalLiveTextCreate(xui_live_text_owner**, xui_widget, const xui_live_text_source*,
     int first, int last, int kind, bool trailing, xui_internal_accessible_text_range**);
 int xuiInternalLiveTextCreateWithAffinity(xui_live_text_owner**, xui_widget, const xui_live_text_source*,
