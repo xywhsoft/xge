@@ -19,4 +19,5 @@ gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-functio
 for %%M in (--column-identity --row-identity --virtual-row-identity --owned-row-identity --merge-identity --owned-merge-identity --merge-selection --merge-refresh --inline-merge-refresh --merge-refresh-work --merge-refresh-events --inline-merge-refresh-events --batch-merge-refresh-events --inline-batch-merge-refresh-events --reenter-merge-refresh-events --inline-reenter-merge-refresh-events --selection-work --action-reentry --grid-edit) do (
     "%TEST%" %%M || exit /b 1
 )
+"%TEST%" --merge-refresh-late-work || exit /b 1
 exit /b 0
