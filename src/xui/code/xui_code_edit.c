@@ -79,7 +79,10 @@ typedef struct xui_code_edit_line_layout_t {
 	int iWrapOffsetCount;
 	int iWrapOffsetCapacity;
 	float fWrapWidth;
+	float fWrapCountWidth;
+	int iWrapCountRows;
 	xui_text_bidi pWrapParagraph;
+	char* sWrapPaintText;
 	xui_visual_bidi_line** ppWrapBidi;
 	int iWrapBidiCount;
 	uint32_t iUseStamp;
@@ -1461,6 +1464,7 @@ static int __xuiCodeEditLineLayoutClear(xui_context context,xui_code_edit_line_l
         int result=xuiInternalCleanupEnd(NULL,&receipt);return result==XUI_OK ? XUI_STATUS_DEFERRED:result;
     }
     xuiInternalTextBidiFree(layout->pWrapParagraph);
+    xrtFree(layout->sWrapPaintText);
     xrtFree(layout->sText);xrtFree(layout->pSegments);xrtFree(layout->pStops);xrtFree(layout->pWrapOffsets);
     memset(layout,0,sizeof(*layout));*complete=true;return xuiInternalCleanupEnd(NULL,&receipt);
 }
@@ -1729,6 +1733,131 @@ static int __xuiCodeEditLineLayoutAddStop(xui_code_edit_line_layout_t* pLayout, 
 	return XUI_OK;
 }
 
+static int __xuiCodeEditBidiStops(xui_code_edit_line_layout_t* layout,
+	const xui_visual_bidi_line* bidi, int start, float x)
+{
+	int status = XUI_OK;
+	for ( int j = 0; j < bidi->count && status == XUI_OK; ++j ) {
+		const xui_visual_bidi_run* run = &bidi->runs[bidi->logical[j].visual];
+		for ( int k = 0; k < run->shape.iClusterCount && status == XUI_OK; ++k ) {
+			const xui_text_cluster_t* cluster = &run->shape.pClusters[k];
+			status = __xuiCodeEditLineLayoutAddStop(layout, start + run->first + cluster->iTextStart,
+				(float)(x + run->logical_x + run->advance[k]));
+			if ( status == XUI_OK ) status = __xuiCodeEditLineLayoutAddStop(layout,
+				start + run->first + cluster->iTextEnd, (float)(x + run->logical_x + run->advance[k + 1]));
+		}
+	}
+	return status;
+}
+
+static int __xuiCodeEditTabPartEnd(const char* text, int first, int last)
+{
+	if ( text[first] == '\t' ) return first + 1;
+	const char* tab = memchr(text + first, '\t', (size_t)(last - first));
+	return tab ? (int)(tab - text) : last;
+}
+
+/* Keep the paragraph's resolved runs, but split shaping at each Tab. Tabs
+ * are blank one-byte cells whose advances come from the logical code grid. */
+static int __xuiCodeEditBuildTabbedBidi(xui_widget widget, xui_code_edit_line_layout_t* layout,
+	int start, int end, float tabWidth, xui_visual_bidi_line** slot)
+{
+	xui_bidi_line_t line = {0};
+	const char* text = layout->sText;
+	xui_context context = widget->pContext;
+	int status = xuiInternalTextBidiLine(layout->pWrapParagraph, (size_t)start, (size_t)end, &line);
+	if ( status != XUI_OK ) return status;
+	int count = 0;
+	for ( size_t i = 0; i < line.count; ++i )
+		for ( int at = (int)line.runs[i].start; at < (int)line.runs[i].end; ++count )
+			at = __xuiCodeEditTabPartEnd(text, at, (int)line.runs[i].end);
+	xui_visual_bidi_line* row = xrtCalloc(1, sizeof(*row) + (size_t)count * sizeof(*row->runs));
+	if ( !row ) { status = XUI_ERROR_OUT_OF_MEMORY; goto done; }
+	*slot = row;
+	row->logical = xrtCalloc((size_t)count, sizeof(*row->logical));
+	if ( !row->logical ) { status = XUI_ERROR_OUT_OF_MEMORY; goto done; }
+	row->count = count;
+	int visual = 0;
+	for ( size_t i = 0; i < line.count && status == XUI_OK; ++i ) {
+		const int first = (int)line.runs[i].start, last = (int)line.runs[i].end;
+		const bool rtl = (line.runs[i].level & 1) != 0;
+		int after = visual;
+		for ( int at = first; at < last; ++after ) at = __xuiCodeEditTabPartEnd(text, at, last);
+		int index = rtl ? after - 1 : visual;
+		for ( int at = first; at < last && status == XUI_OK; index += rtl ? -1 : 1 ) {
+			const int next = __xuiCodeEditTabPartEnd(text, at, last);
+			xui_visual_bidi_run* run = &row->runs[index];
+			run->first = at - start;
+			run->last = next - start;
+			run->rtl = rtl;
+			row->logical[index] = (xui_visual_bidi_order){run->first, index};
+			if ( text[at] == '\t' ) {
+				run->shape.pClusters = xrtCalloc(1, sizeof(*run->shape.pClusters));
+				if ( !run->shape.pClusters ) { status = XUI_ERROR_OUT_OF_MEMORY; break; }
+				run->shape.iSize = sizeof(run->shape);
+				run->shape.iTextSize = 1;
+				run->shape.pClusters[0].iTextEnd = 1;
+				run->shape.iClusterCount = 1;
+			} else {
+				xui_text_item_t item = {.iSize=sizeof(item), .pFont=layout->pFont,
+					.sText=text + at, .iTextSize=next - at, .iFlags=XUI_TEXT_SHAPE_DEFAULT |
+						XUI_TEXT_SHAPE_RETAIN_PAINT | (rtl ? XUI_TEXT_SHAPE_RTL : 0)};
+				status = xuiTextShape(context, &item, &run->shape);
+				if ( status != XUI_OK ) break;
+				if ( !xuiInternalContextIsValid(context) || !xuiInternalWidgetIsValid(widget) ) {
+					status = XUI_ERROR_INVALID_STATE;
+					break;
+				}
+				status = xuiInternalTextShapeCaretFragments(item.sText, item.iTextSize, &run->shape);
+				if ( status != XUI_OK ) break;
+			}
+			const int clusters = run->shape.iClusterCount;
+			run->advance = xrtCalloc((size_t)clusters + 1, sizeof(*run->advance));
+			if ( !run->advance ) { status = XUI_ERROR_OUT_OF_MEMORY; break; }
+			for ( int j = 0; j < clusters; ++j )
+				run->advance[j + 1] = run->advance[j] + run->shape.pClusters[j].fAdvance;
+			run->width = run->advance[clusters];
+			row->height = fmaxf(row->height, run->shape.fHeight);
+			at = next;
+		}
+		visual = after;
+	}
+	if ( status != XUI_OK ) goto done;
+	qsort(row->logical, (size_t)count, sizeof(*row->logical), xuiVisualBidiCompare);
+	double x = 0.0;
+	for ( int i = 0; i < count; ++i ) {
+		xui_visual_bidi_run* run = &row->runs[row->logical[i].visual];
+		const int at = start + run->first;
+		run->logical_x = x;
+		if ( text[at] == '\t' ) {
+			run->width = tabWidth > 0 ? (floor(x / tabWidth) + 1) * tabWidth - x :
+				__xuiCodeEditLineLayoutOffsetX(layout, at + 1) - __xuiCodeEditLineLayoutOffsetX(layout, at);
+			run->advance[1] = run->width;
+			run->shape.pClusters[0].fAdvance = run->shape.fWidth = (float)run->width;
+			run->shape.fHeight = fmaxf(1.0f, row->height);
+		}
+		x += run->width;
+	}
+	x = 0.0;
+	for ( int i = 0; i < count; ++i ) {
+		row->runs[i].x = x;
+		x += row->runs[i].width;
+	}
+	row->width = (float)x;
+	row->valid = true;
+done:
+	xuiInternalTextBidiLineFree(&line);
+	return status;
+}
+
+static bool __xuiCodeEditCanBidi(xui_proxy proxy, xui_context context, const char* text, int bytes)
+{
+	xui_proxy_caps_t caps;
+	return bytes < XUI_INTERNAL_TEXT_CHUNK_THRESHOLD && proxy->drawClipGet && proxy->drawClipSet &&
+		proxy->drawClipClear && proxy->drawText && proxy->drawTextSpans && xuiVisualBidiCandidate(text, bytes) &&
+		xuiGetProxyCaps(context, &caps) == XUI_OK && (caps.iCaps & XUI_PROXY_CAP_TEXT_RTL);
+}
+
 static int __xuiCodeEditShapeText(xui_proxy pProxy, xui_font pFont, const char* sText, int iTextSize, xui_text_shape_t* pShape)
 {
 	xui_vec2_t tSize;
@@ -1979,6 +2108,30 @@ static xui_code_edit_line_layout_t* __xuiCodeEditLineLayoutEnsureImpl(xui_proxy 
 	fX = 0.0f;
 	iRet = __xuiCodeEditLineLayoutAddStop(pLayout, 0, fX);
 	if ( iRet != XUI_OK ) { __xuiCodeEditDiscardLine(pData,pLayout); return NULL; }
+	if ( pData->bWordWrap && iTextSize < XUI_INTERNAL_TEXT_CHUNK_THRESHOLD &&
+	     memchr(pLayout->sText, '\t', (size_t)iTextSize) &&
+	     __xuiCodeEditCanBidi(pProxy, pData->pContext, pLayout->sText, iTextSize) ) {
+		xui_text_bidi bidi = NULL;
+		iRet = xuiInternalTextBidiCreate(pLayout->sText, (size_t)iTextSize, XUI_BIDI_AUTO_LTR, &bidi);
+		if ( iRet == XUI_OK && xuiInternalTextBidiParagraphCount(bidi) == 1 ) {
+			pLayout->pWrapParagraph = bidi;
+			pLayout->sWrapPaintText = xrtMalloc((size_t)iTextSize + 1u);
+			iRet = pLayout->sWrapPaintText ? __xuiCodeEditLineLayoutReserveSegments(pLayout, 1) : XUI_ERROR_OUT_OF_MEMORY;
+			if ( iRet == XUI_OK ) {
+				/* Normal paint fallback must see a space, not a tab glyph from the font. */
+				for ( i = 0; i < iTextSize; ++i ) pLayout->sWrapPaintText[i] = pLayout->sText[i] == '\t' ? ' ' : pLayout->sText[i];
+				pLayout->sWrapPaintText[iTextSize] = '\0';
+				xui_code_edit_text_segment_t* segment = &pLayout->pSegments[pLayout->iSegmentCount++];
+				*segment = (xui_code_edit_text_segment_t){.iEnd=iTextSize};
+				iRet = __xuiCodeEditBuildTabbedBidi(pData->pOwner, pLayout, 0, iTextSize, fTabWidth, &segment->pBidi);
+				if ( iRet == XUI_OK ) iRet = __xuiCodeEditBidiStops(pLayout, segment->pBidi, 0, 0.0f);
+				if ( iRet == XUI_OK ) fX = segment->fWidth = segment->pBidi->width;
+			}
+			if ( iRet != XUI_OK ) { __xuiCodeEditDiscardLine(pData,pLayout); return NULL; }
+			goto measured;
+		}
+		xuiInternalTextBidiFree(bidi);
+	}
 	for ( i = 0; i < iTextSize; ) {
 		if ( pLayout->sText[i] == '\t' ) {
 			fX = (floorf(fX / fTabWidth) + 1.0f) * fTabWidth;
@@ -2028,14 +2181,8 @@ static xui_code_edit_line_layout_t* __xuiCodeEditLineLayoutEnsureImpl(xui_proxy 
 			}
 		}
 		xui_code_edit_text_segment_t* segment = &pLayout->pSegments[segmentIndex];
-		xui_proxy_caps_t caps;
-		/* A wrapped visual row is currently supported for one bounded, tab-free paragraph. */
 		if ( (!pData->bWordWrap || (iStart == 0 && i == iTextSize)) &&
-		     i - iStart < XUI_INTERNAL_TEXT_CHUNK_THRESHOLD &&
-		     pProxy->drawClipGet && pProxy->drawClipSet && pProxy->drawClipClear &&
-		     pProxy->drawText && pProxy->drawTextSpans &&
-		     xuiVisualBidiCandidate(pLayout->sText + iStart, i - iStart) &&
-		     xuiGetProxyCaps(pData->pContext, &caps) == XUI_OK && (caps.iCaps & XUI_PROXY_CAP_TEXT_RTL) ) {
+		     __xuiCodeEditCanBidi(pProxy, pData->pContext, pLayout->sText + iStart, i - iStart) ) {
 			xui_text_bidi bidi = NULL;
 			iRet = xuiInternalTextBidiCreate(pLayout->sText + iStart, (size_t)(i - iStart), XUI_BIDI_AUTO_LTR, &bidi);
 			if ( iRet == XUI_OK )
@@ -2045,16 +2192,7 @@ static xui_code_edit_line_layout_t* __xuiCodeEditLineLayoutEnsureImpl(xui_proxy 
 			else xuiInternalTextBidiFree(bidi);
 			if ( iRet == XUI_OK ) {
 				const xui_visual_bidi_line* layout = segment->pBidi;
-				for ( int j = 0; j < layout->count && iRet == XUI_OK; ++j ) {
-					const xui_visual_bidi_run* run = &layout->runs[layout->logical[j].visual];
-					for ( int k = 0; k < run->shape.iClusterCount && iRet == XUI_OK; ++k ) {
-						const xui_text_cluster_t* cluster = &run->shape.pClusters[k];
-						iRet = __xuiCodeEditLineLayoutAddStop(pLayout, iStart + run->first + cluster->iTextStart,
-							(float)(fX + run->logical_x + run->advance[k]));
-						if ( iRet == XUI_OK ) iRet = __xuiCodeEditLineLayoutAddStop(pLayout,
-							iStart + run->first + cluster->iTextEnd, (float)(fX + run->logical_x + run->advance[k + 1]));
-					}
-				}
+				iRet = __xuiCodeEditBidiStops(pLayout, layout, iStart, fX);
 				if ( iRet != XUI_OK ) { __xuiCodeEditDiscardLine(pData,pLayout); return NULL; }
 				segment->fWidth = layout->width;
 				fX += layout->width;
@@ -2080,6 +2218,7 @@ static xui_code_edit_line_layout_t* __xuiCodeEditLineLayoutEnsureImpl(xui_proxy 
 		pLayout->pSegments[segmentIndex].fWidth =
 			fX - pLayout->pSegments[segmentIndex].fX;
 	}
+measured:
 	pLayout->fWidth = fX;
 	if ( __xuiCodeEditLineLayoutAddStop(pLayout, iTextSize, fX) != XUI_OK ) { __xuiCodeEditDiscardLine(pData,pLayout); return NULL; }
     pLayout->bValid=1;
@@ -2373,8 +2512,11 @@ static int __xuiCodeEditWrapBuildVisualRows(xui_widget widget, xui_code_edit_dat
 		if ( !layout->ppWrapBidi ) status = XUI_ERROR_OUT_OF_MEMORY;
 		else layout->iWrapBidiCount = count;
 		for ( int row = 0; status == XUI_OK && row < count; ++row ) {
-			status = xuiVisualBidiBuild(widget, layout->pFont, layout->sText, layout->pWrapParagraph,
-				(size_t)layout->pWrapOffsets[row], (size_t)layout->pWrapOffsets[row + 1], &layout->ppWrapBidi[row]);
+			const int start = layout->pWrapOffsets[row], end = layout->pWrapOffsets[row + 1];
+			if ( layout->sWrapPaintText && memchr(layout->sText + start, '\t', (size_t)(end - start)) )
+				status = __xuiCodeEditBuildTabbedBidi(widget, layout, start, end, 0.0f, &layout->ppWrapBidi[row]);
+			else status = xuiVisualBidiBuild(widget, layout->pFont, layout->sText, layout->pWrapParagraph,
+				(size_t)start, (size_t)end, &layout->ppWrapBidi[row]);
 		}
 	}
 	if ( status == XUI_OK && (context->bCloseRequested || context->bDestroyPending) ) status = XUI_ERROR_INVALID_STATE;
@@ -2385,6 +2527,29 @@ static int __xuiCodeEditWrapBuildVisualRows(xui_widget widget, xui_code_edit_dat
 	}
 	data->bProducingLineLayout = 0;
 	data->iCacheActivity = previous;
+	return status;
+}
+
+static int __xuiCodeEditWrapCountRows(xui_code_edit_line_layout_t* layout, float width, int* rows)
+{
+	if ( layout->iWrapOffsetCount >= 2 && fabsf(layout->fWrapWidth - width) < 0.01f ) {
+		*rows = layout->iWrapOffsetCount - 1;
+		return XUI_OK;
+	}
+	if ( layout->iWrapCountRows && fabsf(layout->fWrapCountWidth - width) < 0.01f ) {
+		*rows = layout->iWrapCountRows;
+		return XUI_OK;
+	}
+	/* Scrollbar negotiation probes a second width. Do not evict the final
+	 * width's retained row shapes just to count rows at the other width. */
+	xui_code_edit_line_layout_t scratch = {.sText=layout->sText, .iTextSize=layout->iTextSize,
+		.pStops=layout->pStops, .iStopCount=layout->iStopCount};
+	int status = __xuiCodeEditLineLayoutBuildWraps(&scratch, width);
+	xrtFree(scratch.pWrapOffsets);
+	if ( status == XUI_OK ) {
+		layout->fWrapCountWidth = width;
+		*rows = layout->iWrapCountRows = scratch.iWrapOffsetCount - 1;
+	}
 	return status;
 }
 
@@ -2664,11 +2829,15 @@ static int __xuiCodeEditWrapEnsureLine(xui_widget pWidget,
 	pLayout = __xuiCodeEditLineLayoutEnsure(pProxy, pFont, pData,
 		sText, iEnd - iStart, fColumnWidth);
 	if ( pLayout == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	iRet = __xuiCodeEditWrapBuildVisualRows(pWidget, pData, pLayout, fWrapWidth);
+	if ( !ppLayout && pLayout->pWrapParagraph ) {
+		iRet = __xuiCodeEditWrapCountRows(pLayout, fWrapWidth, &iRows);
+	} else {
+		iRet = __xuiCodeEditWrapBuildVisualRows(pWidget, pData, pLayout, fWrapWidth);
+		iRows = pLayout->iWrapOffsetCount - 1;
+	}
 	if ( iRet != XUI_OK ) return iRet;
 	iRow = __xuiCodeEditLineToDocumentVisibleRow(pData, iLine);
 	if ( iRow >= 0 && iRow < pData->iWrapIndexCount ) {
-		iRows = pLayout->iWrapOffsetCount - 1;
 		if ( iRows < 1 ) iRows = 1;
 		__xuiCodeEditWrapTreeSet(pData, iRow, iRows);
 		pData->pWrapMeasured[iRow] = 1u;
@@ -8412,7 +8581,8 @@ static int __xuiCodeEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 			}
 			if ( iRet == XUI_OK ) {
 				iRet = __xuiCodeEditRenderStyledLine(pWidget, pProxy, pDraw, pFont,
-					pData, sText, 0, iStart, iRenderStart - iStart, iRenderEnd - iStart,
+					pData, wrap && wrapLayout->sWrapPaintText ? wrapLayout->sWrapPaintText : sText,
+					0, iStart, iRenderStart - iStart, iRenderEnd - iStart,
 					arrTokens, iTokenCount, tTextContent, fTextBaseX, fTextY,
 					fColumnWidth, fLineHeight, iTextColor, pResolver, wrap, fWrapStartX);
 			}

@@ -14,8 +14,8 @@
 #include <string.h>
 
 enum { WIDTH = 320, HEIGHT = 168 };
-enum { TEST_UNWRAPPED, TEST_TAB, TEST_WRAP, TEST_UIA_WRAP };
-enum { WRAP_LATIN_FIRST, WRAP_HEBREW_IN_LTR, WRAP_HEBREW_IN_RTL };
+enum { TEST_UNWRAPPED, TEST_TAB, TEST_WRAP, TEST_UIA_WRAP, TEST_WRAP_BOUNDS };
+enum { WRAP_LATIN_FIRST, WRAP_HEBREW_IN_LTR, WRAP_HEBREW_IN_RTL, WRAP_HEBREW_AFTER_RTL_TAB, WRAP_HEBREW_THEN_TAB };
 static unsigned char pixels[HEIGHT][WIDTH][4];
 static int checks, failures, ran;
 #define HEBREW "\xd7\x90\xd7\x91\xd7\x92"
@@ -25,6 +25,20 @@ static const xui_rect_t viewport = {0, 0, WIDTH, HEIGHT};
 #define OK(x) ((x) == XUI_OK)
 #define NEED(x) do { if (!(x)) { fprintf(stderr, "setup %d: %s\n", __LINE__, #x); goto done; } } while (0)
 #define CHECK(x, label) do { ++checks; if (!(x)) { ++failures; fprintf(stderr, "FAIL: %s\n", label); } } while (0)
+
+static xui_text_shape_proc native_shape;
+static struct { int calls, bytes, max_bytes, retained_bytes, rtl_calls; } shape_work;
+
+static int count_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+{
+	const int bytes = item->iTextSize < 0 ? (int)strlen(item->sText) : item->iTextSize;
+	++shape_work.calls;
+	shape_work.bytes += bytes;
+	if (bytes > shape_work.max_bytes) shape_work.max_bytes = bytes;
+	if (item->iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT) shape_work.retained_bytes += bytes;
+	if (item->iFlags & XUI_TEXT_SHAPE_RTL) ++shape_work.rtl_calls;
+	return native_shape(proxy, item, shape);
+}
 
 static int rgb_matches(int x, int y, int r, int g, int b)
 {
@@ -102,11 +116,15 @@ static void wrapped_case(xui_context context, HWND window, xui_widget editor,
 {
 	static const char* const labels[] = {
 		"Latin prefix before Hebrew", "Hebrew first on continuation, LTR paragraph",
-		"same Hebrew-first continuation, RTL paragraph"
+		"same Hebrew-first continuation, RTL paragraph",
+		"same Hebrew-first continuation, RTL paragraph with a Tab before the wrap",
+		"Hebrew followed by a Tab and Latin letter on an LTR continuation"
 	};
-	const int rtl_paragraph = scenario == WRAP_HEBREW_IN_RTL;
-	const char* first_row = rtl_paragraph ? HEBREW HEBREW HEBREW " " : "WWWWW ";
-	const char* continuation = scenario == WRAP_LATIN_FIRST ? line : HEBREW " - CD";
+	const int rtl_paragraph = scenario == WRAP_HEBREW_IN_RTL || scenario == WRAP_HEBREW_AFTER_RTL_TAB;
+	const int inline_tab = scenario == WRAP_HEBREW_THEN_TAB;
+	const char* first_row = scenario == WRAP_HEBREW_AFTER_RTL_TAB ? "\t" HEBREW " " :
+		rtl_paragraph ? HEBREW HEBREW HEBREW " " : "WWWWW ";
+	const char* continuation = scenario == WRAP_LATIN_FIRST ? line : inline_tab ? HEBREW "\tZ" : HEBREW " - CD";
 	const int boundary = (int)strlen(first_row), prefix_len = scenario == WRAP_LATIN_FIRST ? 3 : 0;
 	const int alef = boundary + prefix_len, gimel = alef + 4, end = gimel + 2;
 	char source[48];
@@ -121,9 +139,11 @@ static void wrapped_case(xui_context context, HWND window, xui_widget editor,
 	NEED(OK(xuiCodeEditSetText(editor, source)) && OK(xuiLayout(context)) &&
 		OK(xuiCodeEditSetScroll(editor, 0, 0)) && OK(xuiEditSetSelection(editor, 0, 0)));
 	const uint32_t version = xuiCodeDocumentGetVersion(document);
-	const xui_code_token_t token = {.iStartOffset=gimel, .iEndOffset=end,
-		.iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING};
-	NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), &token, 1, version,
+	const xui_code_token_t tokens[] = {
+		{.iStartOffset=gimel, .iEndOffset=end, .iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING},
+		{.iStartOffset=end, .iEndOffset=end + 1, .iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING}
+	};
+	NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), tokens, inline_tab ? 2 : 1, version,
 		0, (int)strlen(source))));
 	NEED(OK(xuiCodeEditGetOffsetRect(editor, 0, &home)) &&
 		OK(xuiCodeEditGetOffsetRect(editor, boundary - 1, &before_wrap)) &&
@@ -310,6 +330,31 @@ static void wrapped_case(xui_context context, HWND window, xui_widget editor,
 	CHECK(count == 1 && abs(bounds[0].fX - left) <= 1 && bounds[0].fY == row_top &&
 		abs(bounds[0].fW - width) <= 1, "the accessible selection range uses the same visual row and cell");
 
+	if (inline_tab) {
+		xui_rect_t tab, latin;
+		NEED(OK(xuiCodeEditGetOffsetRect(editor, end, &tab)) && OK(xuiCodeEditGetOffsetRect(editor, end + 1, &latin)));
+		const int tab_width = latin.fX - tab.fX;
+		NEED(tab_width >= 4 && tab.fX >= 0 && latin.fX < WIDTH);
+		printf("  Tab [%d,%d) has cell X=%d..%d row Y=%d\n", end, end + 1, tab.fX, latin.fX, tab.fY);
+		CHECK(tab.fY == row_top && latin.fY == row_top &&
+			abs(tab.fX - left - (int)lroundf(rtl.fWidth)) <= 1,
+			"a Tab follows the whole visually reversed Hebrew run, before Latin text");
+		NEED(OK(xuiCodeEditHitTestText(editor, tab.fX + 1, y, &hit)));
+		CHECK(hit.iByteOffset == end && hit.iClusterStart == end && hit.iClusterEnd == end + 1 &&
+			!hit.bTrailing && abs(hit.tCharacterRect.fW - tab_width) <= 1,
+			"the blank Tab is a hit-testable one-byte cluster");
+		NEED(click(context, window, tab.fX + 1, y));
+		expect_caret(editor, end, end, tab.fX, row_top, "native click finds the leading Tab edge");
+		NEED(key(context, window, VK_RIGHT, true));
+		expect_caret(editor, end, end + 1, latin.fX, row_top, "Shift+Right selects exactly one Tab byte");
+		NEED(OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+			OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+		CHECK(color_ink(tab.fX, row_top, tab_width, home.fH, 0, 248, 255) > 4 &&
+			color_ink(0, row_top, tab.fX, home.fH, 0, 248, 255) == 0 &&
+			color_ink(latin.fX, row_top, WIDTH - latin.fX, home.fH, 0, 248, 255) == 0,
+			"selecting only the Tab fills its advance and neither neighboring run");
+	}
+
 	NEED(click(context, window, gutter.fX + gutter.fW / 2, y) && OK(xuiCodeSelectionGetState(model, &selected)));
 	CHECK(selected.iAnchorOffset == 0 && selected.iCaretOffset == next_line,
 		"clicking the blank continuation gutter selects its whole logical line");
@@ -355,6 +400,49 @@ static void wrapped_tab(xui_context context, HWND window, xui_widget editor)
 	++ran;
 done:
 	return;
+}
+
+static void wrapped_bounds(xui_context context, xui_widget editor)
+{
+	enum { BOUND = 16 * 1024, ALEF = 8, GIMEL = 12 };
+	static const char prefix[] = "\t" HEBREW " " HEBREW " - CD ";
+	static const int sizes[] = {BOUND - 1, BOUND, 4 * BOUND};
+	char* source = malloc(4 * BOUND + 1);
+	LARGE_INTEGER frequency, start, cold, warm;
+	NEED(source && QueryPerformanceFrequency(&frequency));
+	memcpy(source, prefix, sizeof(prefix) - 1);
+	for (size_t i = 0; i < sizeof(sizes) / sizeof(*sizes); ++i) {
+		const int bytes = sizes[i];
+		memset(source + sizeof(prefix) - 1, 'W', (size_t)bytes - (sizeof(prefix) - 1));
+		source[bytes] = '\0';
+		memset(&shape_work, 0, sizeof(shape_work));
+		QueryPerformanceCounter(&start);
+		xui_rect_t alef, gimel, first;
+		NEED(OK(xuiCodeEditSetText(editor, source)) && OK(xuiLayout(context)) &&
+			OK(xuiCodeEditSetScroll(editor, 0, 0)) && OK(xuiCodeEditGetOffsetRect(editor, 0, &first)) &&
+			OK(xuiCodeEditGetOffsetRect(editor, ALEF, &alef)) && OK(xuiCodeEditGetOffsetRect(editor, GIMEL, &gimel)));
+		QueryPerformanceCounter(&cold);
+		const int cold_calls = shape_work.calls;
+		for (int j = 0; j < 32; ++j) {
+			xui_rect_t repeat;
+			NEED(OK(xuiCodeEditGetOffsetRect(editor, GIMEL, &repeat)) && repeat.fX == gimel.fX && repeat.fY == gimel.fY);
+		}
+		QueryPerformanceCounter(&warm);
+		printf("  Wrapped bytes=%d continuation alef/gimel=%d/%d row=%d shape calls=%d bytes=%d largest=%d"
+			" retained=%d RTL calls=%d warm calls=%d cold_ms=%.3f warm_32_ms=%.3f\n",
+			bytes, alef.fX, gimel.fX, gimel.fY, cold_calls, shape_work.bytes, shape_work.max_bytes,
+			shape_work.retained_bytes, shape_work.rtl_calls, shape_work.calls - cold_calls,
+			1000.0 * (cold.QuadPart - start.QuadPart) / frequency.QuadPart,
+			1000.0 * (warm.QuadPart - cold.QuadPart) / frequency.QuadPart);
+		CHECK(gimel.fY == first.fY + first.fH && gimel.fY == alef.fY, "the probe glyphs share a continuation");
+		if (bytes < BOUND)
+			CHECK(gimel.fX < alef.fX && shape_work.rtl_calls > 0, "bidi glyph order is retained just below 16 KiB");
+		CHECK(shape_work.retained_bytes <= 2 * BOUND, "cold retained shaping is bounded independently of line bytes");
+		CHECK(shape_work.calls == cold_calls, "warm offset queries do not reshape the paragraph");
+	}
+	++ran;
+done:
+	free(source);
 }
 
 static void wrapped_uia(xui_context context, HWND window, xui_widget editor)
@@ -494,6 +582,10 @@ static int frame(void* user)
 	xui_font font = NULL;
 	xui_widget root, clipper, editor;
 	xui_proxy_t proxy = xuiProxyXge();
+	if (mode == TEST_WRAP_BOUNDS) {
+		native_shape = proxy.textShape;
+		proxy.textShape = count_shape;
+	}
 	xui_internal_accessible_text_range *point = NULL, *selection = NULL;
 	xui_text_shape_t prefix = {0}, rtl = {0};
 	HWND window = xgePlatformNativeHandle();
@@ -529,9 +621,13 @@ static int frame(void* user)
 		OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 260, 105})) &&
 		OK(xuiStyleSetDefault(context, style, mode == TEST_WRAP ? sizeof(style) / sizeof(*style) : 2)) &&
 		OK(xuiLayout(context)));
-	if (mode == TEST_WRAP || mode == TEST_UIA_WRAP) {
+	if (mode == TEST_WRAP || mode == TEST_UIA_WRAP || mode == TEST_WRAP_BOUNDS) {
 		NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 176, 140})) &&
 			OK(xuiCodeEditSetDefaultMargins(editor, 1, 0, 0, 0)) && OK(xuiCodeEditSetWordWrap(editor, 1)));
+		if (mode == TEST_WRAP_BOUNDS) {
+			wrapped_bounds(context, editor);
+			goto done;
+		}
 		if (mode == TEST_UIA_WRAP) {
 			wrapped_uia(context, window, editor);
 			goto done;
@@ -539,6 +635,8 @@ static int frame(void* user)
 		wrapped_case(context, window, editor, &proxy, image, font, WRAP_LATIN_FIRST);
 		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_IN_LTR);
 		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_IN_RTL);
+		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_AFTER_RTL_TAB);
+		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_THEN_TAB);
 		wrapped_tab(context, window, editor);
 		goto done;
 	}
@@ -657,6 +755,7 @@ int main(int argc, char** argv)
 		if (!strcmp(argv[1], "--tab")) mode = TEST_TAB;
 		else if (!strcmp(argv[1], "--wrap")) mode = TEST_WRAP;
 		else if (!strcmp(argv[1], "--uia-wrap")) mode = TEST_UIA_WRAP;
+		else if (!strcmp(argv[1], "--wrap-bounds")) mode = TEST_WRAP_BOUNDS;
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -675,5 +774,5 @@ int main(int argc, char** argv)
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
 	printf("CodeEdit bidi: %d checks, %d failures, ran=%d, XGE=%d\n", checks, failures, ran, status);
-	return status != XGE_OK || ran != (mode == TEST_WRAP ? 4 : 1) ? 2 : failures != 0;
+	return status != XGE_OK || ran != (mode == TEST_WRAP ? 6 : 1) ? 2 : failures != 0;
 }
