@@ -96,6 +96,7 @@ struct xui_code_document_call_t {
     xui_internal_code_document_prepare_proc prepare;
     xui_internal_code_document_edit_proc edited;
     void* user;
+    xerror* entryError;
     int callbackStatus;
 };
 static int __xuiCodeDocumentDestroyNow(xui_code_document);
@@ -111,6 +112,25 @@ static int __xuiCodeDocumentCallBegin(xui_code_document document,xui_code_docume
     call->document=document;call->prepare=document->onPrepareEdit;call->edited=document->onEdit;call->user=document->pEditUser;
     return XUI_OK;
 }
+
+static int __xuiCodeDocumentMutationBegin(xui_code_document document,xui_code_document_call_t* call)
+{
+    int status=__xuiCodeDocumentCallBegin(document,call);
+    /* A Context scope already isolates entry diagnostics. Detached, single
+     * mutations need the same boundary without changing the batch receipt. */
+    if(status==XUI_OK && !call->context)call->entryError=xrtTakeError();
+    return status;
+}
+
+static int __xuiCodeDocumentRestoreEntryError(xerror* entryError,int status)
+{
+    if(entryError){
+        if(!xrtGetError())xrtSetErrorTake(entryError);
+        else xrtErrorFree(entryError);
+    }
+    return status;
+}
+
 static int __xuiCodeDocumentCallEnd(xui_code_document_call_t* call,int status)
 {
     if(!call->document)return status;
@@ -125,7 +145,9 @@ static int __xuiCodeDocumentCallEnd(xui_code_document_call_t* call,int status)
     receipt.status=xuiInternalCallScopeEndOutcome(&call->scope,receipt.status,&receipt.error);
     document->pActiveCall=NULL;document->bWriting=false;--document->iActiveCalls;
     if(document->bDestroyPending && !document->iActiveCalls)xuiInternalCleanupAdd(&receipt,__xuiCodeDocumentDestroyNow(document));
-    call->document=NULL;return xuiInternalCleanupEnd(NULL,&receipt);
+    call->document=NULL;
+    status=xuiInternalCleanupEnd(NULL,&receipt);
+    return __xuiCodeDocumentRestoreEntryError(call->entryError,status);
 }
 static int __xuiCodeDocumentPrepareEdit(xui_code_document document,int start,int end,
     const char* text,int bytes,bool reset)
@@ -1814,14 +1836,14 @@ XUI_API const char* xuiCodeDocumentGetLastError(xui_code_document pDocument)
 
 XUI_API int xuiCodeDocumentSetTextLength(xui_code_document pDocument, const char* sText, int iLength)
 {
-    xui_code_document_call_t call={0};int status=__xuiCodeDocumentCallBegin(pDocument,&call);
+    xui_code_document_call_t call={0};int status=__xuiCodeDocumentMutationBegin(pDocument,&call);
     if(status==XUI_OK)status=__xuiCodeDocumentImplSetTextLength(pDocument,sText,iLength);
     return __xuiCodeDocumentCallEnd(&call,status);
 }
 
 XUI_API int xuiCodeDocumentLoadTextFile(xui_code_document pDocument, const char* sPath, int iCharset)
 {
-    xui_code_document_call_t call={0};int status=__xuiCodeDocumentCallBegin(pDocument,&call);
+    xui_code_document_call_t call={0};int status=__xuiCodeDocumentMutationBegin(pDocument,&call);
     if(status==XUI_OK)status=__xuiCodeDocumentImplLoadTextFile(pDocument,sPath,iCharset);
     return __xuiCodeDocumentCallEnd(&call,status);
 }
@@ -1830,14 +1852,17 @@ XUI_API int xuiCodeDocumentSaveTextFile(xui_code_document pDocument, const char*
 {
     xui_code_document_scope_t scope={0};int status=xuiCodeDocumentCallBegin(pDocument,&scope);
     if(status!=XUI_OK)return status;
+    xerror* entryError=scope.pContext ? NULL:xrtTakeError();
     status=__xuiCodeDocumentImplSaveTextFile(pDocument,sPath,iCharset);
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,status);
-    xuiInternalCleanupAdd(&receipt,xuiCodeDocumentCallEnd(&scope));return xuiInternalCleanupEnd(NULL,&receipt);
+    xuiInternalCleanupAdd(&receipt,xuiCodeDocumentCallEnd(&scope));
+    status=xuiInternalCleanupEnd(NULL,&receipt);
+    return __xuiCodeDocumentRestoreEntryError(entryError,status);
 }
 
 XUI_API int xuiCodeDocumentReplace(xui_code_document pDocument, int iStart, int iEnd, const char* sText)
 {
-    xui_code_document_call_t call={0};int status=__xuiCodeDocumentCallBegin(pDocument,&call);
+    xui_code_document_call_t call={0};int status=__xuiCodeDocumentMutationBegin(pDocument,&call);
     if(status==XUI_OK)status=__xuiCodeDocumentImplReplace(pDocument,iStart,iEnd,sText,-1);
     return __xuiCodeDocumentCallEnd(&call,status);
 }
@@ -1845,28 +1870,28 @@ XUI_API int xuiCodeDocumentReplace(xui_code_document pDocument, int iStart, int 
 int xuiInternalCodeDocumentReplaceLength(xui_code_document document,int start,int end,const char* text,int bytes)
 {
     if(bytes<0)return XUI_ERROR_INVALID_ARGUMENT;
-    xui_code_document_call_t call={0};int status=__xuiCodeDocumentCallBegin(document,&call);
+    xui_code_document_call_t call={0};int status=__xuiCodeDocumentMutationBegin(document,&call);
     if(status==XUI_OK)status=__xuiCodeDocumentImplReplace(document,start,end,text,bytes);
     return __xuiCodeDocumentCallEnd(&call,status);
 }
 
 XUI_API int xuiCodeDocumentBeginEdit(xui_code_document pDocument)
 {
-    xui_code_document_call_t call={0};int status=__xuiCodeDocumentCallBegin(pDocument,&call);
+    xui_code_document_call_t call={0};int status=__xuiCodeDocumentMutationBegin(pDocument,&call);
     if(status==XUI_OK)status=__xuiCodeDocumentImplBeginEdit(pDocument);
     return __xuiCodeDocumentCallEnd(&call,status);
 }
 
 XUI_API int xuiCodeDocumentEndEdit(xui_code_document pDocument)
 {
-    xui_code_document_call_t call={0};int status=__xuiCodeDocumentCallBegin(pDocument,&call);
+    xui_code_document_call_t call={0};int status=__xuiCodeDocumentMutationBegin(pDocument,&call);
     if(status==XUI_OK)status=__xuiCodeDocumentImplEndEdit(pDocument);
     return __xuiCodeDocumentCallEnd(&call,status);
 }
 
 XUI_API int xuiCodeDocumentUndo(xui_code_document pDocument)
 {
-    xui_code_document_call_t call={0};int status=__xuiCodeDocumentCallBegin(pDocument,&call);
+    xui_code_document_call_t call={0};int status=__xuiCodeDocumentMutationBegin(pDocument,&call);
     if(status==XUI_OK)status=__xuiCodeDocumentImplUndo(pDocument);
     return __xuiCodeDocumentCallEnd(&call,status);
 }
@@ -1874,7 +1899,7 @@ XUI_API int xuiCodeDocumentUndo(xui_code_document pDocument)
 int xuiInternalCodeDocumentRedo(xui_code_document pDocument, xui_code_selection_model pSelection)
 {
 	xui_code_document_call_t call = {0};
-	int status = __xuiCodeDocumentCallBegin(pDocument, &call);
+	int status = __xuiCodeDocumentMutationBegin(pDocument, &call);
 	if ( status == XUI_OK && pSelection != NULL ) {
 		status = xuiInternalCodeSelectionPrepare(pSelection, pDocument);
 	}

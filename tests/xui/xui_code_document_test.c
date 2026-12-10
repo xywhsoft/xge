@@ -43,6 +43,7 @@ typedef struct xui_code_document_change_test_t {
 	int iCount;
 	xui_code_range_t tRange;
 	uint32_t iVersion;
+	int iDiagnostic;
 } xui_code_document_change_test_t;
 
 typedef struct xui_code_document_edit_test_t {
@@ -66,6 +67,8 @@ static void __xuiCodeDocumentChange(xui_code_document pDocument, xui_code_range_
 	pState->iCount++;
 	pState->tRange = tRange;
 	pState->iVersion = iVersion;
+	if ( pState->iDiagnostic )
+		xrtSetErrorInfo(XERR_IO, "code-document-test", pState->iDiagnostic, "new change diagnostic");
 }
 
 static void __xuiCodeDocumentEdit(xui_code_document pDocument,
@@ -281,7 +284,7 @@ failed:
 	return 0;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
 	xui_code_document pDocument;
 	xui_code_document_change_test_t tChange;
@@ -309,7 +312,7 @@ int main(void)
 
 	pDocument = NULL;
 	iFailed = 0;
-	sFile = "build\\xui_code_document_tmp.txt";
+	sFile = argc > 1 ? argv[1] : "build/xui_code_document_tmp.txt";
 	sBadUtf8 = "\xC3\x28";
 	memset(&tChange, 0, sizeof(tChange));
 
@@ -488,12 +491,17 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "set file text");
 	XUI_TEST_CHECK(__xuiCodeDocumentSaveSnapshotFailureTest(sFile),
 		"save propagates snapshot allocation failure");
+	xrtSetErrorInfo(XERR_IO, "code-document-test", 123, "existing diagnostic");
+	const xerror* ambient = xrtGetError();
+	XUI_TEST_CHECK(ambient != NULL, "inject existing diagnostic");
 	iRet = xuiCodeDocumentInsert(pDocument, xuiCodeDocumentGetLength(pDocument), "!");
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiCodeDocumentGetDirty(pDocument),
-		"file edit is dirty before save");
+	XUI_TEST_CHECK(iRet == XUI_OK, "an existing diagnostic does not fail a detached edit");
+	XUI_TEST_CHECK(xuiCodeDocumentGetDirty(pDocument), "file edit is dirty before save");
+	XUI_TEST_CHECK(xrtGetError() == ambient, "detached edit preserves the existing diagnostic");
 	iRet = xuiCodeDocumentSaveTextFile(pDocument, sFile, XENCODING_UTF8);
 	XUI_TEST_CHECK(iRet == XUI_OK && !xuiCodeDocumentGetDirty(pDocument),
 		"successful save establishes clean baseline");
+	XUI_TEST_CHECK(xrtGetError() == ambient, "detached save preserves the existing diagnostic");
 	iRet = xuiCodeDocumentUndo(pDocument);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiCodeDocumentGetDirty(pDocument),
 		"undo away from saved state is dirty");
@@ -505,6 +513,13 @@ int main(void)
 	iRet = xuiCodeDocumentLoadTextFile(pDocument, sFile, XENCODING_UTF8);
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiCodeDocumentGetText(pDocument), "file\ntext!") == 0 &&
 		!xuiCodeDocumentGetDirty(pDocument), "load text file");
+	XUI_TEST_CHECK(xrtGetError() == ambient, "detached load and history preserve the existing diagnostic");
+	tChange.iDiagnostic = 456;
+	iRet = xuiCodeDocumentInsert(pDocument, 0, "x");
+	XUI_TEST_CHECK(iRet == XUI_ERROR_CALLBACK_FAILED && xrtErrorCode(xrtGetError()) == 456,
+		"a new callback diagnostic is still reported instead of the existing one");
+	tChange.iDiagnostic = 0;
+	xrtErrorFree(xrtTakeError());
 	XUI_TEST_CHECK(__xuiCodeDocumentAllocationRollbackTest(),
 		"allocation failures preserve document state");
 
