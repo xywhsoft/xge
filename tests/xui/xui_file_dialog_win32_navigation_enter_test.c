@@ -22,6 +22,7 @@
 enum { WIDTH = 900, HEIGHT = 620, ENTER_SCAN = 0x1c, KEYPAD = 0x100, SCROLL_FILES = 128 };
 enum folder_activation { ADDRESS_ENTER, ROW_ENTER, ROW_DOUBLE_CLICK };
 enum navigation_failure { DENIED_UP, DENIED_REFRESH, MISSING_REFRESH, DENIED_BREADCRUMB };
+enum find_reentry { FIND_NAVIGATE, FIND_NAVIGATE_FAIL, FIND_DIRECT_FAIL, FIND_CLOSE, FIND_NEW_SESSION };
 
 typedef struct fixture_t {
 	HWND window;
@@ -35,7 +36,7 @@ typedef struct result_t {
 
 static int checks, failures, setup_failure, ran;
 static int test_inaccessible, test_inaccessible_row, test_directory_scroll, test_toolbar_failure, test_places_failure;
-static int test_selected_folder_failure, test_active_rename;
+static int test_selected_folder_failure, test_active_rename, test_find_reentry;
 
 #define OK(expr) ((expr) == XUI_OK)
 #define CHECK(expr) (++checks, (expr) ? 1 : (++failures, fprintf(stderr, "line %d: %s\n", __LINE__, #expr), 0))
@@ -528,6 +529,129 @@ static int set_find_next_import(ULONG_PTR* slot, ULONG_PTR value)
 	return !!VirtualProtect(slot, sizeof(*slot), protection, &ignored);
 }
 
+typedef struct find_reentry_t {
+	const fixture_t* fixture;
+	xui_file_dialog* dialog;
+	result_t* result;
+	enum find_reentry action;
+	DWORD thread, fired_thread;
+	int nested_status;
+} find_reentry_t;
+
+static _Thread_local find_reentry_t* find_reentry;
+
+static BOOL WINAPI reenter_during_find(HANDLE handle, LPWIN32_FIND_DATAW data)
+{
+	BOOL found = FindNextFileW(handle, data);
+	DWORD error = GetLastError();
+	find_reentry_t* probe = find_reentry;
+	if (probe && !probe->fired_thread && found && !wcscmp(data->cFileName, L"" REPLACEMENT)) {
+		probe->fired_thread = GetCurrentThreadId();
+		if (probe->action == FIND_CLOSE) {
+			probe->nested_status = xuiFileDialogSetOpen(*probe->dialog, 0);
+		} else if (probe->action == FIND_NEW_SESSION) {
+			const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = SWAP,
+				.sFileName = SAVE_NAME, .onResult = on_result, .pResultUser = probe->result, .bModal = 1};
+			probe->nested_status = xuiFileDialogShow(probe->fixture->context, probe->dialog, &desc);
+		} else {
+			probe->nested_status = xuiFileDialogSetDirectory(*probe->dialog, SWAP);
+			if (probe->nested_status == XUI_OK)
+				probe->nested_status = xuiFileDialogSelectIndex(*probe->dialog, 0);
+			if (probe->action == FIND_NAVIGATE_FAIL || probe->action == FIND_DIRECT_FAIL) {
+				/* The OS produced a real item; only this obsolete completion is faulted. */
+				found = FALSE;
+				error = ERROR_ACCESS_DENIED;
+			}
+		}
+	}
+	SetLastError(error);
+	return found;
+}
+
+static void count_error(xui_context context, const xui_error_info_t* error, void* user)
+{
+	(void)context;
+	(void)error;
+	++*(int*)user;
+}
+
+static void active_find_reentry(const fixture_t* f, enum find_reentry action)
+{
+	const char* label = action == FIND_CLOSE ? "close" : action == FIND_NEW_SESSION ? "new session" :
+		action == FIND_NAVIGATE_FAIL ? "navigate + obsolete toolbar error" :
+		action == FIND_DIRECT_FAIL ? "navigate + obsolete API error" : "navigate";
+	xui_file_dialog dialog = NULL;
+	result_t log = {0}, new_log = {0}, obsolete_log = {0};
+	find_reentry_t probe = {.fixture = f, .dialog = &dialog, .result = &new_log, .action = action,
+		.thread = GetCurrentThreadId(), .nested_status = XUI_ERROR_INVALID_STATE};
+	const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = CHILD,
+		.sFileName = DRAFT, .sFilter = "Text|*.txt", .onResult = on_result, .pResultUser = &log};
+	const xui_file_dialog_desc_t obsolete = {.iSize = sizeof(obsolete), .sInitialDir = CHILD,
+		.sFileName = "obsolete", .onResult = on_result, .pResultUser = &obsolete_log, .bModal = 1};
+	ULONG_PTR* slot = NULL;
+	ULONG_PTR original = 0;
+	int old_file = 0, replacement = 0, swap_dir = 0, marker = 0, error_hook = 0, errors = 0;
+	REQUIRE((old_file = create_empty_file(CHILD "\\" OLD_NAME)));
+	REQUIRE((swap_dir = !!CreateDirectoryA(SWAP, NULL)) && (marker = create_empty_file(SWAP "\\" SWAP_NAME)));
+	REQUIRE(OK(xuiSaveFileDialog(f->context, &dialog, &desc)) && OK(xuiLayout(f->context)));
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	xui_widget address = xuiFileDialogGetPathInputWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	xui_widget button = xuiFileDialogGetRefreshButtonWidget(dialog);
+	xui_rect_t rect = xuiWidgetGetWorldRect(button);
+	int x = (int)(rect.fX + rect.fW / 2), y = (int)(rect.fY + rect.fH / 2);
+	REQUIRE(xuiHitTest(f->context, x, y, 0) == button && xuiFileDialogGetEntryCount(dialog) == 1);
+	REQUIRE(OK(xuiFileDialogSelectIndex(dialog, 0)) && xuiListViewGetSelected(list) == 0);
+	REQUIRE((replacement = create_empty_file(CHILD "\\" REPLACEMENT)));
+	if (action == FIND_NEW_SESSION) REQUIRE(OK(xuiFileDialogSetOpen(dialog, 0)));
+	REQUIRE((error_hook = OK(xuiSetErrorCallback(f->context, count_error, &errors))));
+	REQUIRE((slot = find_next_import()) != NULL);
+	original = *slot;
+	REQUIRE(set_find_next_import(slot, (ULONG_PTR)reenter_during_find));
+	find_reentry = &probe;
+	int status = action == FIND_NEW_SESSION ? xuiFileDialogShow(f->context, &dialog, &obsolete) :
+		action == FIND_DIRECT_FAIL ? xuiFileDialogRefresh(dialog) : invoke_navigation(f, MAKELPARAM(x, y), 0);
+	find_reentry = NULL;
+	REQUIRE(set_find_next_import(slot, original));
+	original = 0;
+	int runtime_error = xrtGetError() != NULL;
+	xrtClearError();
+	int tip = visible_folder_tip(f, NULL);
+	int rows = xuiFileDialogGetEntryCount(dialog);
+	const char* first = xuiFileDialogGetEntryName(dialog, 0);
+	printf("Find re-entry %s: same_thread=%d nested=%d outer=%d open=%d dir='%s' rows=%d first='%s' "
+		"selected=%d result_callbacks=%d errors=%d runtime_error=%d tip=%d\n", label,
+		probe.fired_thread == probe.thread, probe.nested_status, status, xuiFileDialogIsOpen(dialog),
+		xuiFileDialogGetDirectory(dialog), rows, first ? first : "", xuiListViewGetSelected(list),
+		log.count + new_log.count + obsolete_log.count, errors, runtime_error, tip);
+	REQUIRE(probe.fired_thread == probe.thread && OK(probe.nested_status));
+	CHECK(OK(status) && !errors && !runtime_error && !tip && !xuiInputGetError(address));
+	CHECK(xuiFileDialogIsOpen(dialog) == (action != FIND_CLOSE) &&
+		xuiFileDialogGetResult(dialog) == XUI_FILE_DIALOG_RESULT_NONE && !xuiFileDialogGetResultPath(dialog)[0] &&
+		!log.count && !new_log.count && !obsolete_log.count);
+	const char* expected_dir = action == FIND_CLOSE ? CHILD : SWAP;
+	CHECK(!strcmp(xuiFileDialogGetDirectory(dialog), expected_dir) && !strcmp(xuiInputGetText(address), expected_dir));
+	CHECK(rows == 1 && first && !strcmp(first, action == FIND_CLOSE ? OLD_NAME : SWAP_NAME));
+	CHECK(xuiListViewGetSelected(list) == (action == FIND_NEW_SESSION ? -1 : 0));
+	if (action == FIND_NEW_SESSION) {
+		CHECK(!strcmp(xuiInputGetText(name), SAVE_NAME));
+		CHECK(OK(xuiFileDialogCommit(dialog)) && new_log.count == 1 && new_log.code == XUI_FILE_DIALOG_RESULT_OK &&
+			!strcmp(new_log.path, SWAP "\\" SAVE_NAME ".txt") && !log.count && !obsolete_log.count && !errors);
+	} else if (action == FIND_CLOSE) {
+		CHECK(OK(xuiFileDialogShow(f->context, &dialog, NULL)) && pending(dialog, &log));
+		CHECK(OK(xuiFileDialogRefresh(dialog)) && xuiFileDialogGetEntryCount(dialog) == 2);
+	}
+cleanup:
+	find_reentry = NULL;
+	if (original) CHECK(set_find_next_import(slot, original));
+	if (error_hook) CHECK(OK(xuiSetErrorCallback(f->context, NULL, NULL)));
+	if (dialog) CHECK(OK(xuiFileDialogDestroyChecked(dialog)));
+	if (marker) CHECK(DeleteFileA(SWAP "\\" SWAP_NAME));
+	if (swap_dir) CHECK(RemoveDirectoryA(SWAP));
+	if (replacement) CHECK(DeleteFileA(CHILD "\\" REPLACEMENT));
+	if (old_file) CHECK(DeleteFileA(CHILD "\\" OLD_NAME));
+}
+
 static void active_directory_rename(const fixture_t* f, int navigate, int replace)
 {
 	xui_file_dialog dialog = NULL;
@@ -943,6 +1067,12 @@ static int frame(void* user)
 		active_directory_rename(&f, 1, 0);
 		active_directory_rename(&f, 0, 1);
 		active_directory_rename(&f, 1, 1);
+	} else if (test_find_reentry) {
+		active_find_reentry(&f, FIND_NAVIGATE);
+		active_find_reentry(&f, FIND_NAVIGATE_FAIL);
+		active_find_reentry(&f, FIND_DIRECT_FAIL);
+		active_find_reentry(&f, FIND_CLOSE);
+		active_find_reentry(&f, FIND_NEW_SESSION);
 	} else {
 		retry_address(&f, ENTER_SCAN);
 		retry_address(&f, KEYPAD | ENTER_SCAN);
@@ -976,6 +1106,7 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--places-failure")) test_places_failure = 1;
 	else if (argc == 2 && !strcmp(argv[1], "--selected-folder-failure")) test_selected_folder_failure = 1;
 	else if (argc == 2 && !strcmp(argv[1], "--active-rename")) test_active_rename = 1;
+	else if (argc == 2 && !strcmp(argv[1], "--find-reentry")) test_find_reentry = 1;
 	else if (argc != 1) return 1;
 	REQUIRE((owns_fixture = !!CreateDirectoryA(FIXTURE, NULL)));
 	REQUIRE((owns_child = !!CreateDirectoryA(CHILD, NULL)));
@@ -998,7 +1129,8 @@ cleanup:
 		test_directory_scroll ? "directory scroll" : test_inaccessible ? "inaccessible address" :
 		test_inaccessible_row ? "inaccessible row" : test_toolbar_failure ? "toolbar failure" :
 		test_places_failure ? "Places and breadcrumb failure" :
-		test_selected_folder_failure ? "selected folder failure" : test_active_rename ? "active rename" : "navigation Enter",
+		test_selected_folder_failure ? "selected folder failure" : test_active_rename ? "active rename" :
+		test_find_reentry ? "find re-entry" : "navigation Enter",
 		checks, failures, ran, status);
 	return setup_failure || status != XGE_OK || !ran ? 1 : failures ? 2 : 0;
 }
