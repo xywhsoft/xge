@@ -1078,6 +1078,17 @@ static void __xuiFileDialogSetPathFailure(int* piPathFailure, int iRet)
 		*piPathFailure = iRet;
 }
 
+static int __xuiFileDialogReadDirectoryIdentity(const char* sDir, xfileinfo* pInfo)
+{
+	if ( !xrtPathStat(sDir, true, pInfo) ) {
+		if ( xrtErrorIs(xrtGetError(), XERR_MEMORY) ) return XUI_ERROR_OUT_OF_MEMORY;
+		/* Keep the previous existence check's quiet result for an unavailable path. */
+		xrtClearError();
+		return XUI_ERROR_FILE_NOT_FOUND;
+	}
+	return pInfo->Type == XFILE_TYPE_DIRECTORY ? XUI_OK : XUI_ERROR_FILE_NOT_FOUND;
+}
+
 static int __xuiFileDialogBuildEntries(xui_file_dialog pDialog, const char* sDir,
 	xui_file_dialog pEntries)
 {
@@ -1115,7 +1126,9 @@ static int __xuiFileDialogBuildEntries(xui_file_dialog pDialog, const char* sDir
 			}
 		}
 	} else {
-		if ( !xrtDirExists((str)sDir) ) return XUI_ERROR_FILE_NOT_FOUND;
+		xfileinfo tBefore, tAfter;
+		iRet = __xuiFileDialogReadDirectoryIdentity(sDir, &tBefore);
+		if ( iRet != XUI_OK ) return iRet;
 		tDir = xrtDirOpen(sDir, 0u);
 		if ( tDir == NULL ) return XUI_ERROR_BACKEND_FAILED;
 		iNext = XDIR_NEXT_END;
@@ -1147,8 +1160,12 @@ static int __xuiFileDialogBuildEntries(xui_file_dialog pDialog, const char* sDir
 		}
 		if ( iNext == XDIR_NEXT_ERROR && iRet == XUI_OK ) iRet = XUI_ERROR_BACKEND_FAILED;
 		if ( !xrtDirClose(tDir) && iRet == XUI_OK ) iRet = XUI_ERROR_BACKEND_FAILED;
-		/* An open iterator can finish after a rename. Do not publish rows for a vanished path. */
-		if ( iRet == XUI_OK && !xrtDirExists((str)sDir) ) iRet = XUI_ERROR_FILE_NOT_FOUND;
+		/* An open iterator can reach EOF after its directory is renamed or replaced. */
+		if ( iRet == XUI_OK ) iRet = __xuiFileDialogReadDirectoryIdentity(sDir, &tAfter);
+		if ( iRet == XUI_OK && (tBefore.Available & tAfter.Available & XFILE_INFO_IDENTITY) != 0u &&
+		     (tBefore.Device != tAfter.Device || tBefore.Identity != tAfter.Identity) ) {
+			iRet = XUI_ERROR_BACKEND_FAILED;
+		}
 		if ( iRet != XUI_OK ) goto cleanup;
 	}
 	iRet = __xuiFileDialogSortEntries(pEntries);
