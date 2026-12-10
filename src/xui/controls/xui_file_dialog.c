@@ -58,7 +58,7 @@ enum {
 };
 
 /* Internal only: skip the rest of a navigation without reporting a failure. */
-enum { XUI_FILE_DIALOG_LIST_SUPERSEDED = 1 };
+enum { XUI_FILE_DIALOG_LIST_SUPERSEDED = 2 };
 
 typedef struct xui_file_dialog_entry_t {
 	char* sName;
