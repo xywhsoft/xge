@@ -25,9 +25,10 @@ enum { JOIN_PARAGRAPHS = WM_APP + 1, PUBLISH, UNDO, REDO, REVISION,
     RESET_SCROLL, DOCUMENT_SCROLL, INNER_SCROLL, OUTER_SCROLL, SIBLING_FOCUSED, REBIND, DESTROY_EDITOR,
     TABLE_GEOMETRY_STEP, TABLE_GEOMETRY_WIDTH, TABLE_GEOMETRY_X, SOURCE_GEOMETRY_STEP,
     SOURCE_GEOMETRY_EDIT, LIVE_GEOMETRY_STEP, LIVE_GEOMETRY_EDIT, REVERSE_LIVE_STEP, REVERSE_LIVE_EDIT,
-    REVERSE_LIVE_CLIP, REVERSE_SOURCE_MODE };
+    REVERSE_LIVE_CLIP, REVERSE_SOURCE_MODE, RTL_RENDERED_STEP, RTL_RENDERED_CLIP, RTL_RENDERED_STRIP,
+    RTL_RENDERED_EDIT };
 enum { RETAINED_RANGE, NESTED_EDITOR, NESTED_VIEW, CLONE_SCALE, TABLE_GEOMETRY, SOURCE_GEOMETRY,
-    LIVE_GEOMETRY, REVERSE_LIVE };
+    LIVE_GEOMETRY, REVERSE_LIVE, RTL_RENDERED };
 enum { SPARSE_CLONES = 32, DENSE_CLONES = 16384, CLONE_BATCH = 64 };
 static const char original[] = "Keep these several wrapped words and then abcde\n\nfghij\n\nlater\n";
 static const char joined[] = "Keep these several wrapped words and then abcZhij\n\nlater\n";
@@ -46,6 +47,10 @@ static const char reverse_markdown[] =
     "## **ALPHA**bravo\r\n## SourceOne\r\n\r\n## **DELTA**echo&fjlig;\r\n## SourceTwo\r\n";
 static const char reverse_edited[] =
     "## **ALPHA**bravo\r\n## !SourceOne\r\n\r\n## **DELTA**echo&fjlig;\r\n## SourceTwo\r\n";
+#define RTL_HEADING "## **\xd7\x90\xd7\x91&#x5B7;\xd7\x92** ID42&fjlig; \xd7\x93\xd7\x94\r\n"
+static const char rtl_markdown[] = RTL_HEADING "## SourceRow\r\n";
+static const char rtl_edited[] = RTL_HEADING "## !SourceRow\r\n";
+#undef RTL_HEADING
 static xui_context context;
 static xui_widget editor;
 static xui_widget outer, inner, wrapper, sibling;
@@ -99,7 +104,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
             Sleep(1);
         } while (GetTickCount64() - start < 5000);
         REQUIRE(result == XUI_OK);
-        return !xuiDocumentHasPrepare(document) && source_is(probe_mode == REVERSE_LIVE ? reverse_edited : joined);
+        const char* expected = probe_mode == RTL_RENDERED ? rtl_edited :
+            probe_mode == REVERSE_LIVE ? reverse_edited : joined;
+        return !xuiDocumentHasPrepare(document) && source_is(expected);
     }
     case UNDO:
         REQUIRE(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_UNDO) == XUI_OK);
@@ -190,6 +197,30 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
         REQUIRE(xuiDocumentViewSetMode(editor, XUI_DOC_SOURCE_TEXT) == XUI_OK);
         REQUIRE(xuiLayout(context) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
         return 1;
+    case RTL_RENDERED_STEP: {
+        const char* row = strstr(rtl_markdown, wp == 1 ? "SourceRow" : "ID42");
+        REQUIRE(xuiDocumentViewSetMode(editor, wp ? XUI_DOC_LIVE_MARKDOWN : XUI_DOC_VISUAL) == XUI_OK);
+        if (wp) {
+            REQUIRE(row);
+            REQUIRE(xuiEditSetSelection(editor, row - rtl_markdown, row - rtl_markdown) == XUI_OK);
+        }
+        REQUIRE(xuiLayout(context) == XUI_OK);
+        REQUIRE(xuiDocumentViewSetScroll(editor, 0, 0) == XUI_OK && xuiUpdate(context, 0.0f) == XUI_OK);
+        return 1;
+    }
+    case RTL_RENDERED_CLIP:
+        REQUIRE(xuiWidgetSetRect(wrapper, (xui_rect_t){20, 15, (float)wp, (float)lp}) == XUI_OK);
+        /* An update can publish the worker result during the preview check. */
+        REQUIRE(xuiLayout(context) == XUI_OK);
+        return 1;
+    case RTL_RENDERED_STRIP:
+        REQUIRE(xuiWidgetSetRect(wrapper, (xui_rect_t){20 + (float)wp, 15, (float)lp, 24}) == XUI_OK);
+        REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){-(float)wp, 0, 260, 180}) == XUI_OK);
+        REQUIRE(xuiLayout(context) == XUI_OK);
+        return 1;
+    case RTL_RENDERED_EDIT:
+        REQUIRE(xuiDocumentEditorInsertText(editor, "!", 1) == XUI_OK);
+        return xuiDocumentHasPrepare(document) && source_is(rtl_markdown);
     case RESET_SCROLL:
         REQUIRE(xuiWidgetSetOverflow(wrapper, lp ? XUI_OVERFLOW_CLIP : XUI_OVERFLOW_VISIBLE) == XUI_OK);
         REQUIRE(xuiLayout(context) == XUI_OK);
@@ -698,6 +729,165 @@ static int range_is_retired(IUIAutomationTextRange* range)
     return retired;
 }
 
+static int point_matches_edge(IUIAutomationTextPattern* text, const double rect[4], int right,
+    IUIAutomationTextRange* reference, enum TextPatternRangeEndpoint edge)
+{
+    POINT at = {(LONG)(rect[0] + rect[2] * (right ? .75 : .25)), (LONG)(rect[1] + rect[3] * .5)};
+    IUIAutomationTextRange* hit = NULL;
+    int order = 1;
+    HR(IUIAutomationTextPattern_RangeFromPoint(text, at, &hit));
+    REQUIRE(hit);
+    HR(IUIAutomationTextRange_CompareEndpoints(hit, TextPatternRangeEndpoint_Start, reference, edge, &order));
+    int same = !order && text_is(hit, L"");
+    if (!same) fprintf(stderr, "Point (%ld,%ld), right %d: endpoint comparison %d\n", at.x, at.y, right, order);
+    IUIAutomationTextRange_Release(hit);
+    return same;
+}
+
+static void rtl_second_glyph_strip(HWND window, IUIAutomationTextPattern* text,
+    IUIAutomationTextRange* range, const double j[4], const wchar_t* expected, const char* phase)
+{
+    POINT origin = {20, 15};
+    REQUIRE(ClientToScreen(window, &origin));
+    const LONG strip_x = (LONG)(j[0] + j[2] / 4), strip_width = (LONG)(j[2] / 2);
+    REQUIRE(SendMessageW(window, RTL_RENDERED_STRIP, strip_x - origin.x, strip_width) == 1);
+    const wchar_t* const entity_strip[] = {expected};
+    check_visible_text(text, "Only the second rendered glyph intersects the clip strip",
+        entity_strip, COUNT(entity_strip));
+    double rect[4] = {0};
+    LONG rect_count = read_range_rects(range, rect);
+    printf("%s second-glyph strip: rects=%ld, expected x/width %ld/%ld, got %.1f/%.1f\n",
+        phase, rect_count, strip_x, strip_width, rect[0], rect[2]);
+    check(rect_count == 1 && rect[0] == strip_x && rect[2] == strip_width,
+        "The visible range has geometry even when only the token's second glyph is visible");
+    REQUIRE(SendMessageW(window, RTL_RENDERED_STRIP, 0, 260) == 1);
+    REQUIRE(SendMessageW(window, RTL_RENDERED_CLIP, 260, 160) == 1);
+}
+
+static void rtl_rendered(HWND window, IUIAutomationTextPattern* text, IUIAutomationTextRange* whole)
+{
+    const wchar_t* visual_cluster = L"\x05d1\x05b7";
+    const wchar_t* live_cluster = L"\x05d1&#x5B7;";
+    const wchar_t* const visual[] = {L"\x05d0\x05d1\x05b7\x05d2 ID42fj \x05d3\x05d4\nSourceRow"};
+    const wchar_t* const live_rows[] = {L"\x05d0\x05d1&#x5B7;\x05d2", L" ID42&fjlig; \x05d3\x05d4\r\n## SourceRow"};
+    const wchar_t* const active_rows[] = {L"## **\x05d0\x05d1&#x5B7;\x05d2** ID42&fjlig; \x05d3\x05d4",
+        L"SourceRow"};
+    IUIAutomationTextRange* retained = find_range(whole, visual_cluster);
+    IUIAutomationTextRange *clone = NULL, *live = NULL;
+    HR(IUIAutomationTextRange_Clone(retained, &clone));
+    REQUIRE(clone);
+    LRESULT revision = SendMessageW(window, REVISION, 0, 0);
+    double j[4] = {0};
+    IUIAutomationTextRange* visual_j = find_range(whole, L"j");
+    REQUIRE(read_range_rects(visual_j, j) == 1 && j[2] >= 4);
+    IUIAutomationTextRange_Release(visual_j);
+
+    for (int mode = 0; mode < 2; ++mode) {
+        if (mode) {
+            REQUIRE(SendMessageW(window, RTL_RENDERED_STEP, 1, 0) == 1);
+            HR(IUIAutomationTextPattern_get_DocumentRange(text, &live));
+            REQUIRE(live);
+        }
+        check_visible_text(text, mode ? "LIVE omits markup from the rendered RTL heading" :
+            "VISUAL exposes the heading in logical order", mode ? live_rows : visual,
+            mode ? COUNT(live_rows) : COUNT(visual));
+        IUIAutomationTextRange* current = mode ? live : whole;
+        IUIAutomationTextRange* cluster = find_range(current, mode ? live_cluster : visual_cluster);
+        IUIAutomationTextRange* alef = find_range(current, L"\x05d0");
+        IUIAutomationTextRange* gimel = find_range(current, L"\x05d2");
+        IUIAutomationTextRange* four = find_range(current, L"4");
+        IUIAutomationTextRange* two = find_range(current, L"2");
+        IUIAutomationTextRange* source = find_range(current, L"SourceRow");
+        double b[4] = {0}, a[4] = {0}, g[4] = {0}, d4[4] = {0}, d2[4] = {0}, row[4] = {0}, partial[4] = {0};
+        REQUIRE(read_range_rects(cluster, b) == 1 && read_range_rects(alef, a) == 1 &&
+            read_range_rects(gimel, g) == 1 && read_range_rects(four, d4) == 1 &&
+            read_range_rects(two, d2) == 1 && read_range_rects(source, row) == 1);
+        printf("%s: gimel %.1f, cluster %.1f+%.1f, alef %.1f, digits %.1f/%.1f, y %.1f/%.1f\n",
+            mode ? "LIVE" : "VISUAL", g[0], b[0], b[2], a[0], d4[0], d2[0], b[1], row[1]);
+        check(g[0] < b[0] && b[0] < a[0] && d4[0] < d2[0] && b[1] == d4[1] && b[1] < row[1],
+            "Rendered Hebrew reverses visually while the embedded digits advance left to right");
+        check(point_matches_edge(text, b, 0, cluster, TextPatternRangeEndpoint_End),
+            mode ? "LIVE left quarter hits the trailing source edge of the RTL grapheme" :
+            "VISUAL left quarter hits the logical end of the RTL grapheme");
+        check(point_matches_edge(text, b, 1, cluster, TextPatternRangeEndpoint_Start),
+            "The RTL grapheme's right quarter hits its logical start");
+        check(point_matches_edge(text, g, 0, gimel, TextPatternRangeEndpoint_End),
+            "The trailing edge of a styled RTL run hits before its closing syntax");
+        check(point_matches_edge(text, d4, 0, four, TextPatternRangeEndpoint_Start) &&
+            point_matches_edge(text, d4, 1, four, TextPatternRangeEndpoint_End),
+            "The digit's physical quarters map in the opposite direction to Hebrew");
+        check(text_is(retained, mode ? live_cluster : visual_cluster) &&
+            text_is(clone, mode ? live_cluster : visual_cluster), "Retained cluster and clone track the mode projection");
+        if (mode) {
+            IUIAutomationTextRange* syntax = find_range(current, L"**");
+            IUIAutomationTextRange* crossing = find_range(current, L"\x05d3\x05d4\r\n## SourceRow");
+            check(!range_visible(syntax), "Hidden emphasis syntax does not have rendered geometry");
+            check(read_range_rects(crossing, partial) == 2 && partial[1] < row[1],
+                "RTL-to-source crossing has geometry on both rows");
+            IUIAutomationTextRange_Release(crossing);
+            IUIAutomationTextRange_Release(syntax);
+        }
+
+        POINT origin = {20, 15};
+        REQUIRE(ClientToScreen(window, &origin));
+        REQUIRE(SendMessageW(window, RTL_RENDERED_CLIP, (WPARAM)(b[0] + b[2] / 2 - origin.x),
+            (LPARAM)(b[1] + b[3] / 2 - origin.y)) == 1);
+        check(read_range_rects(cluster, partial) == 1 && partial[2] > 0 && partial[2] < b[2] &&
+            partial[3] > 0 && partial[3] < b[3] && !range_visible(alef) && !range_visible(source),
+            "Ancestor clips the rendered grapheme on both axes without exposing its hidden neighbour");
+        const wchar_t* const visual_clip[] = {L"\x05d1\x05b7\x05d2 ID42fj \x05d3\x05d4"};
+        const wchar_t* const live_clip[] = {L"\x05d1&#x5B7;\x05d2", L" ID42&fjlig; \x05d3\x05d4"};
+        check_visible_text(text, "Visible ranges keep the whole partially visible RTL grapheme in logical order",
+            mode ? live_clip : visual_clip, mode ? COUNT(live_clip) : COUNT(visual_clip));
+        REQUIRE(SendMessageW(window, RTL_RENDERED_CLIP, (WPARAM)(d4[0] + d4[2] / 2 - origin.x),
+            (LPARAM)(b[1] + b[3] / 2 - origin.y)) == 1);
+        const wchar_t* const split[] = {L"ID4", L" \x05d3\x05d4"};
+        check_visible_text(text, "Clipping embedded digits leaves disjoint logical ranges in both modes",
+            split, COUNT(split));
+        const wchar_t* strip_text = mode ? L"&fjlig;" : L"j";
+        IUIAutomationTextRange* expansion = find_range(current, strip_text);
+        rtl_second_glyph_strip(window, text, expansion, j, strip_text, mode ? "LIVE" : "VISUAL");
+        IUIAutomationTextRange_Release(expansion);
+        IUIAutomationTextRange_Release(source);
+        IUIAutomationTextRange_Release(two);
+        IUIAutomationTextRange_Release(four);
+        IUIAutomationTextRange_Release(gimel);
+        IUIAutomationTextRange_Release(alef);
+        IUIAutomationTextRange_Release(cluster);
+    }
+    REQUIRE(SendMessageW(window, RTL_RENDERED_STEP, 2, 0) == 1);
+    check_visible_text(text, "Activating the RTL heading exposes source syntax only on its active row",
+        active_rows, COUNT(active_rows));
+    check(text_is(retained, live_cluster) && range_visible(retained), "Retained RTL grapheme survives source activation");
+    REQUIRE(SendMessageW(window, RTL_RENDERED_STEP, 1, 0) == 1);
+    check_visible_text(text, "Returning the caret to the adjacent row restores the rendered RTL heading",
+        live_rows, COUNT(live_rows));
+    REQUIRE(SendMessageW(window, RTL_RENDERED_STEP, 0, 0) == 1);
+    check(text_is(retained, visual_cluster) && text_is(clone, visual_cluster) && range_visible(clone) &&
+        SendMessageW(window, REVISION, 0, 0) == revision,
+        "Mode and geometry queries do not edit the document or collapse either retained range");
+    REQUIRE(SendMessageW(window, RTL_RENDERED_STEP, 1, 0) == 1);
+    IUIAutomationTextRange* entity = find_range(live, L"&fjlig;");
+    REQUIRE(SendMessageW(window, RTL_RENDERED_EDIT, 0, 0) == 1);
+    rtl_second_glyph_strip(window, text, entity, j, L"&fjlig;", "LIVE pending");
+    check(text_is(retained, live_cluster) && text_is(entity, L"&fjlig;") &&
+        SendMessageW(window, REVISION, 0, 0) == revision,
+        "A pending edit on the source row preserves rendered ranges and does not publish");
+    check(SendMessageW(window, PUBLISH, 0, 0) == 1 &&
+        SendMessageW(window, REVISION, 0, 0) == revision + 1, "The source row edit publishes exactly once");
+    rtl_second_glyph_strip(window, text, entity, j, L"&fjlig;", "LIVE published");
+    check(text_is(clone, live_cluster) && text_is(entity, L"&fjlig;"),
+        "Publication preserves the retained RTL and entity ranges");
+    REQUIRE(SendMessageW(window, DESTROY_EDITOR, 0, 0) == 1);
+    check(range_is_retired(retained) && range_is_retired(clone) && range_is_retired(live) &&
+        range_is_retired(entity),
+        "Destroying the editor invalidates all retained RTL ranges");
+    IUIAutomationTextRange_Release(entity);
+    IUIAutomationTextRange_Release(live);
+    IUIAutomationTextRange_Release(clone);
+    IUIAutomationTextRange_Release(retained);
+}
+
 static void reverse_live(HWND window, IUIAutomationElement* host, IUIAutomationCondition* named,
     IUIAutomationTextPattern* text, IUIAutomationTextRange* whole)
 {
@@ -867,6 +1057,10 @@ static int client(HWND window)
         reverse_live(window, host, named, text, whole);
         goto cleanup;
     }
+    if (probe_mode == RTL_RENDERED) {
+        rtl_rendered(window, text, whole);
+        goto cleanup;
+    }
     if (probe_mode == NESTED_EDITOR || probe_mode == NESTED_VIEW) {
         nested_scroll(window, text, whole);
         goto cleanup;
@@ -928,7 +1122,7 @@ int main(int argc, char** argv)
 {
     if (argc == 4 && !strcmp(argv[1], "--client")) {
         probe_mode = atoi(argv[3]);
-        REQUIRE(probe_mode >= RETAINED_RANGE && probe_mode <= REVERSE_LIVE);
+        REQUIRE(probe_mode >= RETAINED_RANGE && probe_mode <= RTL_RENDERED);
         return client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
     }
     if (argc == 2 && !strcmp(argv[1], "--nested-editor")) probe_mode = NESTED_EDITOR;
@@ -938,6 +1132,7 @@ int main(int argc, char** argv)
     else if (argc == 2 && !strcmp(argv[1], "--source-geometry")) probe_mode = SOURCE_GEOMETRY;
     else if (argc == 2 && !strcmp(argv[1], "--live-geometry")) probe_mode = LIVE_GEOMETRY;
     else if (argc == 2 && !strcmp(argv[1], "--reverse-live")) probe_mode = REVERSE_LIVE;
+    else if (argc == 2 && !strcmp(argv[1], "--rtl-rendered")) probe_mode = RTL_RENDERED;
     else REQUIRE(argc == 1);
     HDESK original_desktop = GetThreadDesktop(GetCurrentThreadId());
     wchar_t desktop_name[64], executable[MAX_PATH], command[MAX_PATH + 80];
@@ -971,6 +1166,8 @@ int main(int argc, char** argv)
         REQUIRE(xuiDocumentLoadMarkdown(document, live_markdown, sizeof(live_markdown) - 1) == XUI_OK);
     else if (probe_mode == REVERSE_LIVE)
         REQUIRE(xuiDocumentLoadMarkdown(document, reverse_markdown, sizeof(reverse_markdown) - 1) == XUI_OK);
+    else if (probe_mode == RTL_RENDERED)
+        REQUIRE(xuiDocumentLoadMarkdown(document, rtl_markdown, sizeof(rtl_markdown) - 1) == XUI_OK);
     else {
         char markdown[3072] = "Selected phrase.\n\n";
         size_t bytes = strlen(markdown);
@@ -997,8 +1194,9 @@ int main(int argc, char** argv)
         REQUIRE(xuiWidgetAddChild(xuiScrollViewGetContentWidget(outer), editor) == XUI_OK);
         REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){0, 150, 295, 175}) == XUI_OK);
         REQUIRE(SendMessageW(window, TABLE_GEOMETRY_STEP, 150, 0) == 1);
-    } else if (probe_mode == SOURCE_GEOMETRY || probe_mode == LIVE_GEOMETRY || probe_mode == REVERSE_LIVE) {
-        if (probe_mode != REVERSE_LIVE)
+    } else if (probe_mode == SOURCE_GEOMETRY || probe_mode == LIVE_GEOMETRY ||
+        probe_mode == REVERSE_LIVE || probe_mode == RTL_RENDERED) {
+        if (probe_mode == SOURCE_GEOMETRY || probe_mode == LIVE_GEOMETRY)
             desc.iMode = probe_mode == SOURCE_GEOMETRY ? XUI_DOC_SOURCE_TEXT : XUI_DOC_LIVE_MARKDOWN;
         REQUIRE(xuiWidgetCreate(context, &wrapper) == XUI_OK);
         REQUIRE(xuiWidgetSetLayoutType(wrapper, XUI_LAYOUT_MANUAL) == XUI_OK);
@@ -1006,9 +1204,10 @@ int main(int argc, char** argv)
         REQUIRE(xuiWidgetAddChild(root, wrapper) == XUI_OK);
         REQUIRE(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK);
         REQUIRE(xuiWidgetAddChild(wrapper, editor) == XUI_OK);
-        if (probe_mode == REVERSE_LIVE) {
-            REQUIRE(xuiWidgetSetRect(wrapper, (xui_rect_t){20, 15, 180, 160}) == XUI_OK);
-            REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){0, 0, 230, 180}) == XUI_OK);
+        if (probe_mode == REVERSE_LIVE || probe_mode == RTL_RENDERED) {
+            float width = probe_mode == RTL_RENDERED ? 260 : 230;
+            REQUIRE(xuiWidgetSetRect(wrapper, (xui_rect_t){20, 15, probe_mode == RTL_RENDERED ? width : 180, 160}) == XUI_OK);
+            REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){0, 0, width, 180}) == XUI_OK);
         } else {
             REQUIRE(SendMessageW(window, probe_mode == SOURCE_GEOMETRY ? SOURCE_GEOMETRY_STEP :
                 LIVE_GEOMETRY_STEP, 0, 0) == 1);

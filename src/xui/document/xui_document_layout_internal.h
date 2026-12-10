@@ -361,6 +361,8 @@ int doc_render_materialize(xui_document_renderer, size_t);
 doc_sequence* doc_render_source(xui_document_renderer);
 int doc_render_live_partition(xui_document_renderer, uint64_t, uint64_t*, uint64_t*, uint64_t*);
 int doc_render_live_base_to_input(xui_document_renderer, uint64_t, uint64_t*);
+int doc_render_live_text_edge(xui_document_renderer, xui_doc_node_id, uint64_t,
+    unsigned, uint64_t*);
 int doc_render_live_input_to_base(xui_document_renderer, uint64_t, uint64_t*);
 int doc_render_live_position_source(xui_document_renderer, const xui_doc_position_t*, uint64_t*);
 int doc_render_compare(xui_document_renderer, const xui_doc_position_t*, const xui_doc_position_t*, int*);

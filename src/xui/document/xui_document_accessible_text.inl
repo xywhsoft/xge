@@ -313,21 +313,6 @@ static int doc_text_visible_join(const doc_plain_projection* p, uint64_t end, ui
     return lo < p->count && p->spans[lo].start == end && p->spans[lo].length == 1 && !p->spans[lo].literal;
 }
 
-static int doc_text_visible_live_edge(xui_document_renderer r, xui_doc_position_t* at,
-    unsigned affinity, uint64_t* offset)
-{
-    int mapping, result;
-    at->iAffinity = affinity;
-    result = xuiDocumentPositionToSource(r->snapshot, at, offset, &mapping);
-    if (result == XUI_OK && mapping == XUI_DOC_MAP_COLLAPSED) {
-        /* A glyph inside an expansion still represents its indivisible
-         * source token (for example, a multi-scalar character reference). */
-        at->iAffinity = affinity == XUI_DOC_AFTER ? XUI_DOC_BEFORE : XUI_DOC_AFTER;
-        result = xuiDocumentPositionToSource(r->snapshot, at, offset, &mapping);
-    }
-    return result == XUI_OK && r->input ? doc_render_live_base_to_input(r, *offset, offset) : result;
-}
-
 static int doc_text_visible(doc_view_data* view, uint64_t after, uint64_t* first, uint64_t* last)
 {
     xui_widget widget = view->widget;
@@ -442,12 +427,12 @@ static int doc_text_visible(doc_view_data* view, uint64_t after, uint64_t* first
                 /* Inactive Live Markdown blocks retain snapshot positions
                  * while the accessible text is the current Markdown source. */
                 at.iInputGeneration = 0;
-                result = live ? doc_text_visible_live_edge(renderer, &at, XUI_DOC_AFTER, &a) :
+                result = live ? doc_render_live_text_edge(renderer, at.iNodeId, at.iOffset, XUI_DOC_AFTER, &a) :
                     doc_plain_project_position(p, &at, &a);
                 if (live && result == XUI_ERROR_NOT_FOUND) continue;
                 if (result != XUI_OK) return result;
                 at.iNodeId = end->node; at.iOffset = end->end;
-                result = live ? doc_text_visible_live_edge(renderer, &at, XUI_DOC_BEFORE, &z) :
+                result = live ? doc_render_live_text_edge(renderer, at.iNodeId, at.iOffset, XUI_DOC_BEFORE, &z) :
                     doc_plain_project_position(p, &at, &z);
                 if (live && result == XUI_ERROR_NOT_FOUND) continue;
                 if (result != XUI_OK) return result;

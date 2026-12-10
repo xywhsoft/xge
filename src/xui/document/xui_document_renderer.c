@@ -815,6 +815,20 @@ int doc_render_live_input_to_base(xui_document_renderer r, uint64_t input, uint6
     }
     return XUI_OK;
 }
+int doc_render_live_text_edge(xui_document_renderer r, xui_doc_node_id node,
+    uint64_t offset, unsigned affinity, uint64_t* source)
+{
+    xui_doc_position_t at = {.iSize = sizeof(at), .iDocumentId = r->snapshot->identity,
+        .iRevision = r->snapshot->revision, .iKind = XUI_DOC_POSITION_TEXT,
+        .iNodeId = node, .iOffset = offset, .iAffinity = affinity};
+    int mapping, result = xuiDocumentPositionToSource(r->snapshot, &at, source, &mapping);
+    if (result == XUI_OK && mapping == XUI_DOC_MAP_COLLAPSED) {
+        /* A partial expansion still covers the entire source token. */
+        at.iAffinity = affinity == XUI_DOC_AFTER ? XUI_DOC_BEFORE : XUI_DOC_AFTER;
+        result = xuiDocumentPositionToSource(r->snapshot, &at, source, &mapping);
+    }
+    return result == XUI_OK && r->input ? doc_render_live_base_to_input(r, *source, source) : result;
+}
 int doc_render_live_position_source(xui_document_renderer r,
     const xui_doc_position_t* p, uint64_t* source)
 {
@@ -3391,7 +3405,17 @@ static int doc_render_selected(xui_document_renderer r, const doc_fragment* f, c
         range->tCaret.iRevision != r->snapshot->revision) return 0;
     if (doc_render_compare(r, &range->tAnchor, &range->tCaret, &order) != XUI_OK || !order) return 0;
     a = order < 0 ? &range->tAnchor : &range->tCaret; b = order < 0 ? &range->tCaret : &range->tAnchor;
-    if (doc_render_fragment_range(r, f, &fragment) != XUI_OK) return 0;
+    if (r->mode == XUI_DOC_LIVE_MARKDOWN && f->node != DOC_ROOT &&
+        f->run != UINT32_MAX && doc_text_kind(f->kind)) {
+        uint64_t start, end;
+        /* Intersect the source coverage, not the caret positions: two
+         * glyphs from one character reference can have the same caret offset. */
+        if (doc_render_live_text_edge(r, f->node, f->start, XUI_DOC_AFTER, &start) != XUI_OK ||
+            doc_render_live_text_edge(r, f->node, f->end, XUI_DOC_BEFORE, &end) != XUI_OK) return 0;
+        doc_render_position(r, DOC_ROOT, start, &fragment.tAnchor);
+        doc_render_position(r, DOC_ROOT, end, &fragment.tCaret);
+        fragment.tCaret.iAffinity = XUI_DOC_BEFORE;
+    } else if (doc_render_fragment_range(r, f, &fragment) != XUI_OK) return 0;
     return doc_render_compare(r, a, &fragment.tCaret, &left) == XUI_OK && left < 0 &&
         doc_render_compare(r, b, &fragment.tAnchor, &right) == XUI_OK && right > 0;
 }
