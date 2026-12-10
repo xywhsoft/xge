@@ -1031,6 +1031,93 @@ static int bidi_frame(void* user) { return bidi_frame_impl(user, 0); }
 static int bidi_ime_frame(void* user) { return bidi_frame_impl(user, 1); }
 static int bidi_wrap_ime_frame(void* user) { return bidi_frame_impl(user, 2); }
 
+static int bidi_paragraph_frame(void* user)
+{
+	static const char text[] = "L0\r\n" "\xd7\x90\xd7\x91 CD \xd7\x92\xd7\x93" "\nR1";
+	enum { TOP_INNER = 1, TOP_END = 2, RTL_RIGHT = 4, RTL_RIGHT_INNER = 6,
+		RTL_LEFT_INNER = 14, RTL_LEFT = 16, BOTTOM_START = 17, BOTTOM_INNER = 18 };
+	static const int positions[] = {TOP_INNER, TOP_END, RTL_RIGHT, RTL_RIGHT_INNER,
+		RTL_LEFT_INNER, RTL_LEFT, BOTTOM_START, BOTTOM_INNER};
+	static const struct {
+		const char* name;
+		int anchor, key, shift, count;
+		int cursor[5];
+	} cases[] = {
+		{"Right enters left edge across CRLF; Left exits", TOP_END, XUI_KEY_RIGHT, 0, 2,
+			{RTL_LEFT, TOP_END}},
+		{"Left enters right edge across LF; Right exits", BOTTOM_START, XUI_KEY_LEFT, 0, 2,
+			{RTL_RIGHT, BOTTOM_START}},
+		{"Shift+Right enters mixed row and reverses through LTR anchor", TOP_END, XUI_KEY_RIGHT, 1, 5,
+			{RTL_LEFT, RTL_LEFT_INNER, RTL_LEFT, TOP_END, TOP_INNER}},
+		{"Shift+Left enters mixed row and reverses through LTR anchor", BOTTOM_START, XUI_KEY_LEFT, 1, 5,
+			{RTL_RIGHT, RTL_RIGHT_INNER, RTL_RIGHT, BOTTOM_START, BOTTOM_INNER}},
+		{"Shift+Left exits mixed row and reenters through RTL anchor", RTL_LEFT, XUI_KEY_LEFT, 1, 5,
+			{TOP_END, TOP_INNER, TOP_END, RTL_LEFT, RTL_LEFT_INNER}},
+		{"Shift+Right exits mixed row and reenters through RTL anchor", RTL_RIGHT, XUI_KEY_RIGHT, 1, 5,
+			{BOTTOM_START, BOTTOM_INNER, BOTTOM_START, RTL_RIGHT, RTL_RIGHT_INNER}},
+	};
+	const char* mode = "TextEdit adjacent bidi paragraphs";
+	const xui_context_desc_t options = {.iSize = sizeof(options), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = text};
+	fixture f = {.host = xgePlatformNativeHandle()};
+	xui_proxy_t proxy = xuiProxyXge();
+	xui_font font = NULL;
+	xui_widget root;
+	xui_rect_t caret[sizeof(text)] = {0};
+
+	REQUIRE(IsWindow(f.host) && OK(proxy.fontLoadFile(&proxy, &font, user, 24.0f, XUI_FONT_FORMAT_TTF)));
+	desc.pFont = font;
+	REQUIRE(OK(xuiCreateEx(&options, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
+		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
+		OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
+		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 250, 135})) && OK(xuiLayout(f.context)) &&
+		OK(xuiSetFocusWidget(f.context, f.edit)) && pump(&f) && xuiTextEditGetLineCount(f.edit) == 3);
+	for (size_t i = 0; i < sizeof(positions) / sizeof(positions[0]); ++i) {
+		const int at = positions[i];
+		REQUIRE(OK(xuiTextEditSetSelection(f.edit, at, at)) && bounds(&f, at, at));
+		caret[at] = xuiTextEditGetCursorRect(f.edit);
+	}
+	const int left = xuiTextEditGetTextRect(f.edit).fX;
+	REQUIRE(caret[RTL_LEFT].fX == left && caret[RTL_LEFT_INNER].fX > left &&
+		caret[RTL_RIGHT].fX > caret[RTL_RIGHT_INNER].fX &&
+		caret[RTL_RIGHT_INNER].fX > caret[RTL_LEFT_INNER].fX &&
+		caret[RTL_RIGHT].fY == caret[RTL_LEFT].fY && caret[TOP_END].fY < caret[RTL_LEFT].fY &&
+		caret[RTL_RIGHT].fY < caret[BOTTOM_START].fY);
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+		const int anchor = cases[i].anchor, first = cases[i].key;
+		const int opposite = first == XUI_KEY_LEFT ? XUI_KEY_RIGHT : XUI_KEY_LEFT;
+		const uint32_t mods = cases[i].shift ? XUI_MOD_SHIFT : 0;
+		mode = cases[i].name;
+		REQUIRE(OK(xuiTextEditSetSelection(f.edit, anchor, anchor)));
+		for (int step = 0; step < cases[i].count; ++step) {
+			const int key = step < (cases[i].shift ? 2 : 1) ? first : opposite;
+			const int at = cases[i].cursor[step];
+			const int fixed = cases[i].shift ? anchor : at;
+			char label[80];
+			snprintf(label, sizeof(label), "step %d: %s, anchor=%d cursor=%d", step + 1,
+				key == XUI_KEY_LEFT ? "Left" : "Right", fixed, at);
+			REQUIRE(OK(xuiInputKeyDown(f.context, key, mods)) &&
+				OK(xuiInputKeyUp(f.context, key, mods)) && pump(&f));
+			const xui_rect_t actual = xuiTextEditGetCursorRect(f.edit);
+			if (actual.fX != caret[at].fX || actual.fY != caret[at].fY)
+				fprintf(stderr, "  caret=(%d,%d), expected=(%d,%d)\n",
+					actual.fX, actual.fY, caret[at].fX, caret[at].fY);
+			CHECK(bounds(&f, fixed < at ? fixed : at, fixed > at ? fixed : at) &&
+				actual.fX == caret[at].fX && actual.fY == caret[at].fY, label);
+		}
+	}
+	mode = "TextEdit adjacent bidi paragraphs";
+	CHECK(!strcmp(xuiTextEditGetText(f.edit), text) && !xuiTextEditCanUndo(f.edit),
+		"keyboard selection does not edit text or add undo history");
+cleanup:
+	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
+	if (font) proxy.fontDestroy(&proxy, font);
+	xgeQuit();
+	return XGE_OK;
+}
+
 typedef struct {
 	HDESK desktop;
 	const char* font_path;
@@ -1065,6 +1152,7 @@ int main(int argc, char** argv)
 		else if (!strcmp(argv[2], "--bidi")) frame_proc = bidi_frame;
 		else if (!strcmp(argv[2], "--bidi-ime")) frame_proc = bidi_ime_frame;
 		else if (!strcmp(argv[2], "--bidi-ime-wrap")) frame_proc = bidi_wrap_ime_frame;
+		else if (!strcmp(argv[2], "--bidi-paragraphs")) frame_proc = bidi_paragraph_frame;
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);

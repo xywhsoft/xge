@@ -2758,11 +2758,11 @@ static bool __xuiTextEditBidiArrow(xui_widget widget, xui_text_edit_data_t* data
 	__xuiTextEditResolve(widget, data, &resolved);
 	int line = __xuiTextEditFindLineForCursor(data);
 	const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(widget, data, resolved.pFont, line);
-	if ( !bidi ) return false;
 	const xui_text_edit_line_t* row = &data->pLines[line];
 	bool trailing = data->bCaretTrailing;
 	int at;
 	if ( !extend && __xuiTextEditHasSelectionData(data) ) {
+		if ( !bidi ) return false;
 		int first, last, next = 0;
 		double left, edge;
 		__xuiTextEditSelectionRange(data, &first, &last);
@@ -2776,12 +2776,21 @@ static bool __xuiTextEditBidiArrow(xui_widget widget, xui_text_edit_data_t* data
 			}
 		}
 		at = xuiVisualBidiHit(bidi, right ? nextafter(edge, left) : left, &trailing);
-	} else at = xuiVisualBidiStep(bidi, data->iCursor - row->iStart, right, &trailing);
+	} else if ( bidi ) {
+		at = xuiVisualBidiStep(bidi, data->iCursor - row->iStart, right, &trailing);
+	} else {
+		if ( data->iCursor != (right ? row->iEnd : row->iStart) ) return false;
+		at = -1;
+	}
 	if ( at < 0 ) {
+		const bool fromBidi = bidi != NULL;
 		line += right ? 1 : -1;
-		if ( line < 0 || line >= data->iLineCount ) return true;
+		if ( line < 0 || line >= data->iLineCount ) return fromBidi;
+		/* Leave ordinary LTR stepping alone except when entering a bidi paragraph. */
+		if ( !fromBidi && data->pLines[line].iPhysicalLine == row->iPhysicalLine ) return false;
 		row = &data->pLines[line];
 		bidi = __xuiTextEditBidiLine(widget, data, resolved.pFont, line);
+		if ( !bidi && !fromBidi ) return false;
 		trailing = !right;
 		at = bidi ? xuiVisualBidiHit(bidi, right ? 0.0 : bidi->width, &trailing) :
 			(right ? 0 : row->iEnd - row->iStart);
