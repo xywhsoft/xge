@@ -12,9 +12,11 @@
 #define CHILD FIXTURE "\\child"
 #define MISSING FIXTURE "\\missing"
 #define MOVED FIXTURE "\\moved"
+#define SWAP FIXTURE "\\swap"
 #define DRAFT "draft"
 #define OLD_NAME "old.txt"
 #define REPLACEMENT "replacement.txt"
+#define SWAP_NAME "current.txt"
 #define SAVE_NAME "new-save"
 
 enum { WIDTH = 900, HEIGHT = 620, ENTER_SCAN = 0x1c, KEYPAD = 0x100, SCROLL_FILES = 128 };
@@ -468,9 +470,9 @@ static int invoke_navigation(const fixture_t* f, LPARAM pos, UINT key)
 }
 
 static _Thread_local struct {
-	DWORD rename_error, terminal_error;
+	DWORD rename_error, swap_error, terminal_error;
 	HANDLE handle;
-	int armed, moved;
+	int armed, moved, replace, swapped;
 } active_rename;
 
 static BOOL WINAPI rename_during_find(HANDLE handle, LPWIN32_FIND_DATAW data)
@@ -482,6 +484,10 @@ static BOOL WINAPI rename_during_find(HANDLE handle, LPWIN32_FIND_DATAW data)
 			active_rename.handle = handle;
 			active_rename.moved = !!MoveFileExW(L"" CHILD, L"" MOVED, 0);
 			if (!active_rename.moved) active_rename.rename_error = GetLastError();
+			if (active_rename.moved && active_rename.replace) {
+				active_rename.swapped = !!MoveFileExW(L"" SWAP, L"" CHILD, 0);
+				if (!active_rename.swapped) active_rename.swap_error = GetLastError();
+			}
 		} else if (active_rename.handle == handle && !found) {
 			active_rename.terminal_error = error;
 		}
@@ -522,18 +528,19 @@ static int set_find_next_import(ULONG_PTR* slot, ULONG_PTR value)
 	return !!VirtualProtect(slot, sizeof(*slot), protection, &ignored);
 }
 
-static void active_directory_rename(const fixture_t* f, int navigate)
+static void active_directory_rename(const fixture_t* f, int navigate, int replace)
 {
 	xui_file_dialog dialog = NULL;
 	result_t log = {0};
 	ULONG_PTR* slot = NULL;
 	ULONG_PTR original = 0;
-	int owns_old = 0, owns_new = 0;
+	int owns_old = 0, owns_new = 0, owns_swap = 0, owns_marker = 0;
 	const char* start = navigate ? FIXTURE : CHILD;
 	const char* initial_row = navigate ? "child" : OLD_NAME;
 	const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = start,
 		.sFileName = DRAFT, .sFilter = "Text|*.txt", .onResult = on_result, .pResultUser = &log};
 	memset(&active_rename, 0, sizeof(active_rename));
+	active_rename.replace = replace;
 	REQUIRE((owns_old = create_empty_file(CHILD "\\" OLD_NAME)));
 	REQUIRE(OK(xuiSaveFileDialog(f->context, &dialog, &desc)) && OK(xuiLayout(f->context)));
 	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
@@ -547,6 +554,10 @@ static void active_directory_rename(const fixture_t* f, int navigate)
 	REQUIRE(OK(xuiFileDialogSelectIndex(dialog, 0)) && xuiListViewGetSelected(list) == 0);
 	REQUIRE(OK(xuiInputSetText(name, DRAFT)) && xuiHitTest(f->context, x, y, 0) == button);
 	REQUIRE((owns_new = create_empty_file(CHILD "\\" REPLACEMENT)));
+	if (replace) {
+		REQUIRE((owns_swap = !!CreateDirectoryA(SWAP, NULL)));
+		REQUIRE((owns_marker = create_empty_file(SWAP "\\" SWAP_NAME)));
+	}
 	REQUIRE((slot = find_next_import()) != NULL);
 	original = *slot;
 	REQUIRE(set_find_next_import(slot, (ULONG_PTR)rename_during_find));
@@ -558,29 +569,52 @@ static void active_directory_rename(const fixture_t* f, int navigate)
 	int runtime_error = xrtGetError() != NULL;
 	xrtClearError();
 	int tip = visible_folder_tip(f, CHILD);
-	printf("Active rename %s: moved=%d rename_error=%lu find_end=%lu status=%d rows=%d tip=%d\n",
-		navigate ? "SetDirectory" : "Refresh", active_rename.moved, active_rename.rename_error,
-		active_rename.terminal_error, status, xuiFileDialogGetEntryCount(dialog), tip);
-	REQUIRE(active_rename.moved && active_rename.terminal_error == ERROR_NO_MORE_FILES);
-	CHECK(GetFileAttributesA(CHILD) == INVALID_FILE_ATTRIBUTES && GetFileAttributesA(MOVED) != INVALID_FILE_ATTRIBUTES);
-	CHECK(status == (navigate ? XUI_ERROR_FILE_NOT_FOUND : XUI_OK) && !runtime_error);
+	int rows = xuiFileDialogGetEntryCount(dialog);
+	int stale = 0;
+	for (int i = 0; i < rows; ++i)
+		if (!strcmp(xuiFileDialogGetEntryName(dialog, i), REPLACEMENT)) stale = 1;
+	printf("Active rename %s %s: moved=%d rename_error=%lu swapped=%d swap_error=%lu find_end=%lu "
+		"status=%d rows=%d stale=%d tip=%d runtime_error=%d\n",
+		replace ? "replacement" : "vanished", navigate ? "SetDirectory" : "Refresh",
+		active_rename.moved, active_rename.rename_error, active_rename.swapped, active_rename.swap_error,
+		active_rename.terminal_error, status, rows, stale, tip, runtime_error);
+	REQUIRE(active_rename.moved && active_rename.swapped == replace &&
+		active_rename.terminal_error == ERROR_NO_MORE_FILES);
+	CHECK(GetFileAttributesA(MOVED "\\" REPLACEMENT) != INVALID_FILE_ATTRIBUTES);
+	CHECK(replace ? GetFileAttributesA(CHILD "\\" SWAP_NAME) != INVALID_FILE_ATTRIBUTES &&
+		GetFileAttributesA(CHILD "\\" REPLACEMENT) == INVALID_FILE_ATTRIBUTES :
+		GetFileAttributesA(CHILD) == INVALID_FILE_ATTRIBUTES);
+	CHECK(status == (navigate ? (replace ? XUI_ERROR_BACKEND_FAILED : XUI_ERROR_FILE_NOT_FOUND) : XUI_OK) &&
+		!runtime_error);
 	CHECK(tip == !navigate);
 	CHECK(pending(dialog, &log) && !strcmp(xuiFileDialogGetDirectory(dialog), start) &&
 		!strcmp(xuiInputGetText(address), start));
-	CHECK(xuiFileDialogGetEntryCount(dialog) == 1 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), initial_row));
+	CHECK(!stale && rows == 1 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), initial_row));
 	CHECK(xuiListViewGetSelected(list) == 0 && !strcmp(xuiInputGetText(name), DRAFT));
 
-	REQUIRE(MoveFileExA(MOVED, CHILD, 0));
-	active_rename.moved = 0;
+	if (!replace) {
+		REQUIRE(MoveFileExA(MOVED, CHILD, 0));
+		active_rename.moved = 0;
+	}
 	int retry = navigate ? xuiFileDialogSetDirectory(dialog, CHILD) : invoke_navigation(f, pos, 0);
+	printf("Active rename %s %s retry: status=%d rows=%d first=%s\n",
+		replace ? "replacement" : "vanished", navigate ? "SetDirectory" : "Refresh",
+		retry, xuiFileDialogGetEntryCount(dialog), xuiFileDialogGetEntryName(dialog, 0));
 	CHECK(retry == XUI_OK && pending(dialog, &log) && !visible_folder_tip(f, NULL) &&
 		!strcmp(xuiFileDialogGetDirectory(dialog), CHILD) && !strcmp(xuiInputGetText(address), CHILD));
-	CHECK(xuiFileDialogGetEntryCount(dialog) == 2 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), OLD_NAME) &&
-		!strcmp(xuiFileDialogGetEntryName(dialog, 1), REPLACEMENT) && !strcmp(xuiInputGetText(name), DRAFT));
+	if (replace) {
+		CHECK(xuiFileDialogGetEntryCount(dialog) == 1 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), SWAP_NAME));
+	} else {
+		CHECK(xuiFileDialogGetEntryCount(dialog) == 2 && !strcmp(xuiFileDialogGetEntryName(dialog, 0), OLD_NAME) &&
+			!strcmp(xuiFileDialogGetEntryName(dialog, 1), REPLACEMENT));
+	}
+	CHECK(!strcmp(xuiInputGetText(name), DRAFT));
 cleanup:
 	active_rename.armed = 0;
 	if (original) CHECK(set_find_next_import(slot, original));
 	if (dialog) xuiFileDialogDestroy(dialog);
+	if (owns_marker) CHECK(DeleteFileA(active_rename.swapped ? CHILD "\\" SWAP_NAME : SWAP "\\" SWAP_NAME));
+	if (owns_swap) CHECK(RemoveDirectoryA(active_rename.swapped ? CHILD : SWAP));
 	if (owns_new) CHECK(DeleteFileA(active_rename.moved ? MOVED "\\" REPLACEMENT : CHILD "\\" REPLACEMENT));
 	if (owns_old) CHECK(DeleteFileA(active_rename.moved ? MOVED "\\" OLD_NAME : CHILD "\\" OLD_NAME));
 	if (active_rename.moved) CHECK(MoveFileExA(MOVED, CHILD, 0));
@@ -905,8 +939,10 @@ static int frame(void* user)
 		unavailable_selected_folder(&f, 0);
 		unavailable_selected_folder(&f, 1);
 	} else if (test_active_rename) {
-		active_directory_rename(&f, 0);
-		active_directory_rename(&f, 1);
+		active_directory_rename(&f, 0, 0);
+		active_directory_rename(&f, 1, 0);
+		active_directory_rename(&f, 0, 1);
+		active_directory_rename(&f, 1, 1);
 	} else {
 		retry_address(&f, ENTER_SCAN);
 		retry_address(&f, KEYPAD | ENTER_SCAN);
