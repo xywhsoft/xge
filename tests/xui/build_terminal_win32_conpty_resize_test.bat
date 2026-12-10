@@ -15,7 +15,7 @@ set "TEST=%OUT_DIR%\xui_terminal_win32_conpty_queue_test.exe"
 "%CC%" -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%TEST%" tests\xui\xui_terminal_win32_conpty_queue_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib"
 if errorlevel 1 exit /b 1
 cd /d "%OUT_DIR%" || exit /b 2
-for %%M in (--resize --resize-scroll --resize-coalesce --resize-paste --resize-select) do (
+for %%M in (--resize --resize-scroll --resize-coalesce --resize-paste --resize-select --resize-compound) do (
     "%TEST%" %%M || exit /b 1
 )
 exit /b 0

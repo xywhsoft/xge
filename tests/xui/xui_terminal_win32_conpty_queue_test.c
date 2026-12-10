@@ -9,7 +9,9 @@
 #include <wchar.h>
 
 enum { COLS = 56, ROWS = 10, CELL_W = 8, CELL_H = 16, PAD = 2,
-	BUDGET = 31, LINES = 48, TIMEOUT_MS = 6000, RESIZE_ROWS = 8, SCROLL_RESIZE_ROWS = 16 };
+	BUDGET = 31, LINES = 48, TIMEOUT_MS = 6000, RESIZE_ROWS = 8, SCROLL_RESIZE_ROWS = 16,
+	PASTE_BLOCKS = 16384, PASTE_HOLD_MS = 150, COMPOUND_TIMEOUT_MS = 15000,
+	COMPOUND_REQUEST_ROW = ROWS + 2, COMPOUND_LATE_ROW = SCROLL_RESIZE_ROWS - 2 };
 
 static const struct {
 	int cols, rows;
@@ -22,6 +24,7 @@ typedef struct resize_case_t {
 	int coalesce;
 	int paste;
 	int drag_selection;
+	int pressure;
 } resize_case_t;
 
 /* Exercise the existing queue without moving the child application's cursor. */
@@ -114,21 +117,85 @@ static int child_check_paste(const char* event_name)
 	return ok;
 }
 
-static int resize_child(int rows_per_burst, const char* paste_event)
+static int pressure_clipboard(xui_proxy proxy, char* text, int capacity)
+{
+	const int stride = sizeof(paste_text) - 1;
+	const int bytes = PASTE_BLOCKS * stride;
+	for (int i = 0; text && i < capacity && i <= bytes; ++i) {
+		if (i == capacity - 1 || i == bytes) text[i] = '\0';
+		else text[i] = i % stride ? paste_text[i % stride] : 'A' + (i / stride) % 26;
+	}
+	return bytes;
+}
+
+static int child_pressure_paste(const char* event_name, const char* output)
+{
+	int arrived = 0;
+	ULONGLONG deadline = GetTickCount64() + TIMEOUT_MS;
+	/* Produce more output only once the paste has reached the console; leave input unread. */
+	do {
+		INPUT_RECORD records[16];
+		DWORD pending;
+		if (!PeekConsoleInputW(child_input, records, ARRAYSIZE(records), &pending)) return 0;
+		for (DWORD i = 0; i < pending; ++i) {
+			if (records[i].EventType == KEY_EVENT && records[i].Event.KeyEvent.bKeyDown &&
+				records[i].Event.KeyEvent.uChar.UnicodeChar == L'A') arrived = 1;
+		}
+		if (arrived) break;
+		Sleep(1);
+	} while (GetTickCount64() < deadline);
+	if (!arrived || !child_write(output) || child_size(COLS, ROWS) != 1) return 0;
+	HANDLE returned = OpenEventA(SYNCHRONIZE, FALSE, event_name);
+	if (!returned) return 0;
+	DWORD wait = WaitForSingleObject(returned, PASTE_HOLD_MS);
+	CloseHandle(returned);
+	if (wait != WAIT_TIMEOUT) {
+		child_write("R160:PASTE-DID-NOT-BLOCK\r\n");
+		return 0;
+	}
+
+	const DWORD stride = sizeof(paste_expected) / sizeof(paste_expected[0]) - 1;
+	const DWORD units = PASTE_BLOCKS * stride;
+	for (DWORD done = 0; done < units;) {
+		WCHAR input[1024];
+		DWORD count, want = units - done;
+		if (want > sizeof(input) / sizeof(input[0])) want = sizeof(input) / sizeof(input[0]);
+		if (!ReadConsoleW(child_input, input, want, &count, NULL) || !count) return 0;
+		for (DWORD i = 0; i < count; ++i, ++done) {
+			WCHAR expected = done % stride ? paste_expected[done % stride] : L'A' + (done / stride) % 26;
+			if (input[i] != expected) {
+				child_write("R160:PASTE-CORRUPTED\r\n");
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
+static int resize_child(int rows_per_burst, const char* paste_event, const char* pressure_event)
 {
 	if (!child_open(GENERIC_READ | GENERIC_WRITE)) return 21;
 	for (int step = 0; step <= RESIZES; ++step) {
 		/* The short variant stays below the initial viewport's scroll boundary. */
 		char burst[SCROLL_RESIZE_ROWS * 64];
 		size_t used = 0;
+		size_t late = 0;
 		for (int i = 0; i < rows_per_burst; ++i) {
 			char line[64];
+			if (i == COMPOUND_LATE_ROW) late = used;
 			format_line(line, sizeof(line), step * rows_per_burst + i);
 			int length = snprintf(burst + used, sizeof(burst) - used, "%s\r\n", line);
 			if (length < 0 || (size_t)length >= sizeof(burst) - used) return 22;
 			used += (size_t)length;
 		}
-		if (!child_write(burst)) return 22;
+		if (pressure_event && !step) {
+			/* Leave the final rows for the interval in which the native write is pending. */
+			char first = burst[late];
+			burst[late] = '\0';
+			if (!child_write(burst)) return 22;
+			burst[late] = first;
+			if (!child_pressure_paste(pressure_event, burst + late)) return 28;
+		} else if (!child_write(burst)) return 22;
 		if (step == RESIZES) break;
 		if (paste_event && !step && !child_check_paste(paste_event)) return 27;
 		if (!child_read(resize_steps[step].ack)) return 23;
@@ -216,8 +283,17 @@ static int captured(xui_context context, xui_widget terminal)
 	return GetCapture() == (HWND)xgePlatformNativeHandle() && xuiGetPointerCapture(context) == terminal;
 }
 
+static int scroll_position(xui_widget terminal, float offset, int at_tail)
+{
+	xui_scroll_model_t scroll;
+	float max_y;
+	return OK(xuiTerminalGetScrollSnapshot(terminal, &scroll)) &&
+		OK(xuiScrollModelGetMaxOffset(&scroll, NULL, &max_y)) &&
+		(at_tail ? max_y > 0 && scroll.fScrollY == max_y : scroll.fScrollY == offset && offset < max_y);
+}
+
 static int check_resize(xui_context context, xui_widget terminal, xui_terminal_session_t* session,
-	const resize_case_t* test, HANDLE paste_received)
+	const resize_case_t* test, HANDLE paste_event)
 {
 	xui_terminal_stats_t before, now, resized;
 	uint64_t max_read = 0, max_parsed = 0;
@@ -227,12 +303,13 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 	char line[64], latest[64];
 	const char* pos;
 	const char end[] = "R152:RESIZE-END";
-	const char* const selected[] = {"R149:ROW:00", "abcd"};
-	const char extended[] = "R149:ROW:00 a";
+	const char* const selected[] = {test->pressure ? "R149:ROW:01" : "R149:ROW:00", "abcd"};
+	const char* extended = test->pressure ? "R149:ROW:01 a" : "R149:ROW:00 a";
 	const int anchor[] = {0, 12}, endpoint[] = {11, 16};
 	const int rows_per_burst = test->rows_per_burst;
 	const int lines = (RESIZES + 1) * rows_per_burst;
-	ULONGLONG deadline = GetTickCount64() + TIMEOUT_MS;
+	const float view_offset = test->pressure ? CELL_H : 0.0f;
+	ULONGLONG deadline = GetTickCount64() + (test->pressure ? COMPOUND_TIMEOUT_MS : TIMEOUT_MS);
 
 	REQUIRE(OK(xuiTerminalGetStats(terminal, &before)));
 	do {
@@ -250,15 +327,16 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 		running = xuiTerminalSessionIsRunning(session);
 		REQUIRE(running >= 0);
 		if (step < RESIZES && !waiting) {
-			format_line(line, sizeof(line), step * rows_per_burst);
+			int request_row = test->pressure && !step ? COMPOUND_REQUEST_ROW : step * rows_per_burst;
+			format_line(line, sizeof(line), request_row);
 			if (after_line(screen, line)) {
 				/* Resize after the first row but before the rest of this burst is drained. */
 				format_line(latest, sizeof(latest), (step + 1) * rows_per_burst - 1);
 				REQUIRE(received && running && !strstr(screen, latest));
 				if (test->drag_selection) {
-					/* Start on row 00, first live and then in scrollback. */
-					REQUIRE((step != 0) == (now.iHistoryDisplayRows > 0));
-					REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, 0.0f)) &&
+					/* The compound mode starts on history row 01 with a nonzero viewport offset. */
+					REQUIRE((step != 0 || test->pressure) == (now.iHistoryDisplayRows > 0));
+					REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, step ? 0.0f : view_offset)) &&
 						mouse(context, terminal, WM_LBUTTONDOWN, anchor[step]) &&
 						mouse(context, terminal, WM_MOUSEMOVE, endpoint[step]) &&
 						captured(context, terminal) && selection(terminal, selected[step]));
@@ -290,14 +368,28 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 						step, old_columns, old_rows, now.iColumns, now.iRows);
 					goto done;
 				}
-				if (paste_received && !step) {
+				if (test->pressure && !step) {
+					REQUIRE(scroll_position(terminal, view_offset, 0));
+					proxy.onClipboardGetText = pressure_clipboard;
+					ULONGLONG start = GetTickCount64();
+					int pasted = paste_shortcut(context);
+					ULONGLONG elapsed = GetTickCount64() - start;
+					proxy.onClipboardGetText = NULL;
+					REQUIRE(SetEvent(paste_event) && pasted && captured(context, terminal) &&
+						selection(terminal, selected[step]) && scroll_position(terminal, 0, 1));
+					REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, view_offset)) &&
+						OK(xuiTerminalGetStats(terminal, &resized)) && same_queue(now, resized) &&
+						resized.iColumns == old_columns && resized.iRows == old_rows);
+					printf("compound paste: %zu UTF-8 bytes, dispatch=%llu ms, retained drag and followed tail\n",
+						PASTE_BLOCKS * (sizeof(paste_text) - 1), (unsigned long long)elapsed);
+				} else if (paste_event && !step) {
 					if (now.iColumns != old_columns || now.iRows != old_rows)
 						fprintf(stderr, "paste window lost: resize applied immediately (%dx%d -> %dx%d)\n",
 							old_columns, old_rows, now.iColumns, now.iRows);
 					REQUIRE(now.iColumns == old_columns && now.iRows == old_rows);
 					REQUIRE(paste_shortcut(context));
 					/* The child must receive the exact paste at the old size before the next Update. */
-					REQUIRE(WaitForSingleObject(paste_received, TIMEOUT_MS) == WAIT_OBJECT_0);
+					REQUIRE(WaitForSingleObject(paste_event, TIMEOUT_MS) == WAIT_OBJECT_0);
 					REQUIRE(OK(xuiTerminalGetStats(terminal, &resized)) && same_queue(now, resized) &&
 						resized.iColumns == old_columns && resized.iRows == old_rows);
 				}
@@ -307,14 +399,17 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 			if (test->drag_selection) {
 				REQUIRE(now.iOutputBytesParsed - requested_at > BUDGET && after_line(screen, latest));
 				if (!step) {
-					const char* expected = "R149:ROW:00 abc";
+					const char* expected = test->pressure ? "R149:ROW:01 abc" : "R149:ROW:00 abc";
+					const char* moved = test->pressure ? "R149:ROW:01 ab" : "R149:ROW:00 ab";
 					if (!captured(context, terminal)) fputs("selection: height commit lost pointer capture\n", stderr);
 					REQUIRE(moved_in_history && captured(context, terminal) && selection(terminal, extended));
-					REQUIRE(mouse(context, terminal, WM_MOUSEMOVE, 14) && selection(terminal, "R149:ROW:00 ab") &&
+					REQUIRE(!test->pressure || scroll_position(terminal, view_offset, 0));
+					REQUIRE(mouse(context, terminal, WM_MOUSEMOVE, 14) && selection(terminal, moved) &&
 						mouse(context, terminal, WM_LBUTTONUP, 15) && selection(terminal, expected) &&
 						OK(xuiTerminalCopySelection(terminal)) &&
 						!strcmp(xuiTestProxyGetClipboardText(&proxy), expected));
-					printf("selection: height resize retained capture and live-to-history text; copied [%s]\n", expected);
+					printf("selection: height resize retained capture and %s text; copied [%s]\n",
+						test->pressure ? "scrolled history" : "live-to-history", expected);
 				} else {
 					REQUIRE(xuiGetPointerCapture(context) == NULL && selection(terminal, ""));
 					REQUIRE(mouse(context, terminal, WM_MOUSEMOVE, 18) &&
@@ -325,14 +420,15 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 				REQUIRE(GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
 				REQUIRE(OK(xuiTerminalGetStats(terminal, &resized)) && same_queue(now, resized));
 			}
-			if (paste_received && !step) {
+			if (paste_event && !test->pressure && !step) {
 				uint64_t drained = now.iOutputBytesParsed - requested_at;
 				REQUIRE(requested_at && drained > BUDGET);
 				printf("paste: child received %zu UTF-16 units at %dx%d; %" PRIu64 " output bytes parsed afterward before resize\n",
 					wcslen(paste_expected), old_columns, old_rows, drained);
 			}
 			printf("resize: %dx%d -> %dx%d, requested at row %d of %d, no synchronous read or parse\n",
-				old_columns, old_rows, now.iColumns, now.iRows, step * rows_per_burst, lines);
+				old_columns, old_rows, now.iColumns, now.iRows,
+				test->pressure && !step ? COMPOUND_REQUEST_ROW : step * rows_per_burst, lines);
 			REQUIRE(OK(xuiTerminalSessionWrite(session, &resize_steps[step].ack, 1)));
 			++step;
 			waiting = 0;
@@ -342,8 +438,8 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 				REQUIRE(captured(context, terminal) &&
 					selection(terminal, !step && moved_in_history ? extended : selected[step]));
 				if (!step && !moved_in_history && now.iHistoryDisplayRows > 0) {
-					/* Continue the held drag on row 00 after it enters history at the old size. */
-					REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, 0.0f)) &&
+					/* Continue the held drag in history at the old size. */
+					REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, view_offset)) &&
 						mouse(context, terminal, WM_MOUSEMOVE, 13) && captured(context, terminal) &&
 						selection(terminal, extended));
 					REQUIRE(OK(xuiTerminalGetStats(terminal, &resized)) && same_queue(now, resized) &&
@@ -367,6 +463,10 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 	}
 	REQUIRE(pos && !strncmp(pos, end, strlen(end)));
 	if (rows_per_burst == SCROLL_RESIZE_ROWS) REQUIRE(deferred > 0);
+	if (test->pressure)
+		printf("compound: child emitted %d rows under write pressure at %dx%d, withheld reads for %d ms,"
+			" verified %zu UTF-16 units and both committed sizes\n",
+			SCROLL_RESIZE_ROWS - COMPOUND_LATE_ROW, COLS, ROWS, PASTE_HOLD_MS, PASTE_BLOCKS * wcslen(paste_expected));
 	printf("resize: ordered rows=%d/%d, active=%d, deferred=%d, max read=%" PRIu64 " max parsed=%" PRIu64
 		" B/update (budget=%d)\n", lines, lines, active, deferred, max_read, max_parsed, BUDGET);
 	return 0;
@@ -396,7 +496,7 @@ static int frame(void* user)
 	const xui_terminal_process_desc_t process = {.iSize = sizeof(process), .iFlags = XUI_TERMINAL_PROCESS_CONPTY,
 		.iColumns = COLS, .iRows = ROWS, .sCommandLine = command};
 	const resize_case_t* resize = user;
-	HANDLE paste_received = NULL;
+	HANDLE paste_event = NULL;
 
 	REQUIRE(window && IsWindowUnicode(window));
 	SetFocus(window);
@@ -418,16 +518,17 @@ static int frame(void* user)
 		char name[80];
 		snprintf(name, sizeof(name), "Local\\XUI-Terminal-Paste-%lu-%llu", GetCurrentProcessId(),
 			(unsigned long long)GetTickCount64());
-		paste_received = CreateEventA(NULL, TRUE, FALSE, name);
-		REQUIRE(paste_received && GetLastError() != ERROR_ALREADY_EXISTS);
-		snprintf(command, sizeof(command), "\"%s\" --resize-paste-child %s", path, name);
+		paste_event = CreateEventA(NULL, TRUE, FALSE, name);
+		REQUIRE(paste_event && GetLastError() != ERROR_ALREADY_EXISTS);
+		snprintf(command, sizeof(command), "\"%s\" %s %s", path,
+			resize->pressure ? "--compound-child" : "--resize-paste-child", name);
 	} else {
 		snprintf(command, sizeof(command), "\"%s\" %s", path, child_mode);
 	}
 	REQUIRE((session = xuiTerminalCreateProcessSession(&process)) != NULL &&
 		OK(xuiTerminalAttachSession(terminal, session)));
 	if (resize->rows_per_burst) {
-		result = check_resize(context, terminal, session, resize, paste_received);
+		result = check_resize(context, terminal, session, resize, paste_event);
 		goto done;
 	}
 	deadline = GetTickCount64() + TIMEOUT_MS;
@@ -527,7 +628,7 @@ static int frame(void* user)
 	result = over || over_read ? 2 : 0;
 done:
 	if (session) xuiTerminalSessionDestroy(session);
-	if (paste_received) CloseHandle(paste_received);
+	if (paste_event) CloseHandle(paste_event);
 	if (context) xuiDestroy(context);
 	xgeQuit();
 	return XGE_OK;
@@ -536,9 +637,10 @@ done:
 int main(int argc, char** argv)
 {
 	if (argc == 2 && strcmp(argv[1], "--child") == 0) return child();
-	if (argc == 2 && strcmp(argv[1], "--resize-child") == 0) return resize_child(RESIZE_ROWS, NULL);
-	if (argc == 2 && strcmp(argv[1], "--resize-scroll-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, NULL);
-	if (argc == 3 && strcmp(argv[1], "--resize-paste-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, argv[2]);
+	if (argc == 2 && strcmp(argv[1], "--resize-child") == 0) return resize_child(RESIZE_ROWS, NULL, NULL);
+	if (argc == 2 && strcmp(argv[1], "--resize-scroll-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, NULL, NULL);
+	if (argc == 3 && strcmp(argv[1], "--resize-paste-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, argv[2], NULL);
+	if (argc == 3 && strcmp(argv[1], "--compound-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, NULL, argv[2]);
 	resize_case_t resize = {0};
 	if (argc == 2 && strcmp(argv[1], "--resize") == 0) resize.rows_per_burst = RESIZE_ROWS;
 	/* Cover a burst that crosses the old viewport's scroll boundary. */
@@ -547,6 +649,9 @@ int main(int argc, char** argv)
 	if (argc == 2 && strcmp(argv[1], "--resize-paste") == 0) resize = (resize_case_t){.rows_per_burst = SCROLL_RESIZE_ROWS, .paste = 1};
 	if (argc == 2 && strcmp(argv[1], "--resize-select") == 0)
 		resize = (resize_case_t){.rows_per_burst = SCROLL_RESIZE_ROWS, .drag_selection = 1};
+	if (argc == 2 && strcmp(argv[1], "--resize-compound") == 0)
+		resize = (resize_case_t){.rows_per_burst = SCROLL_RESIZE_ROWS, .coalesce = 1, .paste = 1,
+			.drag_selection = 1, .pressure = 1};
 
 	WCHAR name[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
