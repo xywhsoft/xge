@@ -1107,6 +1107,57 @@ static void send_pointer(xui_context context, xui_widget editor, int kind, int x
 {
     send_pointer_mod(context, editor, kind, x, y, buttons, 0);
 }
+
+static void live_markdown_scroll_case(xui_context context, int height, int long_document)
+{
+    /* Start on the second heading before the first layout, as in --sr-rtl. */
+    static const char source[] =
+        "## **\xd7\x90\xd7\x91&#x5B7;\xd7\x92** ID42&fjlig; \xd7\x93\xd7\x94\r\n"
+        "## SourceRow"
+        "\n# a\n# b\n# c\n# d\n# e\n# f\n# g\n# h\n# i\n# j"
+        "\n# k\n# l\n# m\n# n\n# o\n# p\n# q\n# r\n# s\n# t";
+    const int row = (int)(strstr(source, "SourceRow") - source);
+    const size_t length = long_document ? sizeof(source) - 1 : row + strlen("SourceRow");
+    xui_doc_desc_t md = {.iSize = sizeof(md), .iProfile = XUI_DOCUMENT_MARKDOWN};
+    xui_doc_editor_desc_t desc = {.iSize = sizeof(desc), .iMode = XUI_DOC_LIVE_MARKDOWN};
+    xui_document document;
+    xui_widget root, editor;
+    xui_doc_rect_t size;
+    double x, y;
+    int exact;
+
+    CHECK(xuiDocumentCreate(&md, &document) == XUI_OK);
+    CHECK(xuiDocumentLoadMarkdown(document, source, length) == XUI_OK);
+    CHECK(xuiWidgetCreate(context, &root) == XUI_OK);
+    CHECK(xuiSetRootWidget(context, root) == XUI_OK);
+    CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
+    desc.tView.iSize = sizeof(desc.tView);
+    desc.tView.pDocument = document;
+    CHECK(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK);
+    CHECK(xuiWidgetSetRect(editor, (xui_rect_t){20, 76, 574, height}) == XUI_OK);
+    CHECK(xuiWidgetAddChild(root, editor) == XUI_OK);
+    CHECK(xuiInputViewport(context, 622, 260) == XUI_OK);
+    CHECK(xuiEditSetSelection(editor, row, row) == XUI_OK);
+    CHECK(xuiSetFocusWidget(context, editor) == XUI_OK);
+    CHECK(xuiUpdate(context, .016f) == XUI_OK);
+    CHECK(xuiDocumentViewGetContentSize(editor, &size, &exact) == XUI_OK);
+    CHECK(xuiDocumentViewGetScroll(editor, &x, &y) == XUI_OK);
+    CHECK(xuiWidgetGetContentRect(editor).fW == 574 && xuiWidgetGetContentRect(editor).fH == height);
+    if (long_document) {
+        CHECK(!exact && y > 0 && y + height < size.height);
+        CHECK(xuiDocumentViewSetScroll(editor, 0, 7) == XUI_OK);
+        CHECK(xuiDocumentViewGetContentSize(editor, &size, &exact) == XUI_OK);
+        CHECK(xuiDocumentViewGetScroll(editor, &x, &y) == XUI_OK && y == 7);
+    } else if (height == 142) {
+        CHECK(exact && size.height > 0 && size.height <= height);
+        CHECK(y == 0);
+    } else {
+        CHECK(exact && size.height > height && y == size.height - height);
+    }
+    xuiWidgetDestroy(root);
+    xuiDocumentRelease(document);
+}
+
 static void drag_autoscroll_cases(xui_context context)
 {
     xui_doc_editor_desc_t editor_desc = {0}; xui_doc_view_desc_t view_desc = {0};
@@ -7660,6 +7711,10 @@ int main(void)
     cell_alignment_command_state_cases(context);
     text_style_editor_cases(context);
     language_editor_cases(context);
+    live_markdown_scroll_case(context, 142, 0);
+    live_markdown_scroll_case(context, 40, 0);
+    live_markdown_scroll_case(context, 142, 1);
+    puts("Live Markdown: initial heading visibility, scroll limit, lazy anchor and explicit scroll passed");
     drag_autoscroll_cases(context);
     semantic_accessibility_cases(context);
     accessible_text_range_cases(context);

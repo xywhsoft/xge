@@ -471,8 +471,18 @@ int doc_view_layout(doc_view_data* v)
         result = xuiDocumentRendererSetActivePosition(v->renderer, &v->selection.tCaret);
         if (result == XUI_OK && anchored && (start != v->renderer->live_start || end != v->renderer->live_end)) {
             result = xuiDocumentRendererLayout(v->renderer, fmax(1, content.fW), v->scroll_y, fmax(1, content.fH));
-            if (result == XUI_OK && xuiDocumentRendererGetCaretRect(v->renderer, &v->selection.tCaret, &after) == XUI_OK)
-                v->scroll_y = fmax(0, v->scroll_y + after.y - before.y);
+            if (result == XUI_OK && xuiDocumentRendererGetCaretRect(v->renderer, &v->selection.tCaret, &after) == XUI_OK) {
+                double next_y = fmax(0, v->scroll_y + after.y - before.y);
+                /* Only query exactness near the end: GetSize can scan all blocks.
+                 * An estimated height must not displace a valid caret anchor. */
+                if (next_y > 0 && next_y + content.fH > doc_render_height_before(v->renderer, v->renderer->count)) {
+                    xui_doc_rect_t size; int exact;
+                    result = xuiDocumentRendererGetSize(v->renderer, &size, &exact);
+                    if (result != XUI_OK) return result;
+                    if (exact) next_y = fmin(next_y, fmax(0, size.height - content.fH));
+                }
+                v->scroll_y = next_y;
+            }
         }
     }
     return result == XUI_OK ? xuiDocumentRendererLayout(v->renderer, fmax(1, content.fW), v->scroll_y, fmax(1, content.fH)) : result;
