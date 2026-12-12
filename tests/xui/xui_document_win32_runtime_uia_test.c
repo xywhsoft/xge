@@ -143,26 +143,74 @@ static void select_document(IUIAutomationTextPattern* pattern)
     IUIAutomationTextRange_Release(whole);
 }
 
-static void check_projection(IUIAutomationTextPattern* pattern, int mode, int clipped)
+static int exact_text(IUIAutomationTextRange* range, const wchar_t* expected, size_t length)
 {
-    IUIAutomationTextRangeArray *selection = NULL, *visible = NULL;
-    int count = 0, row = 0, syntax = 0, nonempty = 0;
-    const wchar_t* expected = mode == VISUAL ? rendered : markdown;
+    BSTR text = NULL;
+    HR(IUIAutomationTextRange_GetText(range, -1, &text));
+    int same = SysStringLen(text) == length && (!length || !wmemcmp(text, expected, length));
+    if (!same) printf("  UTF-16 length=%u expected=%zu\n", SysStringLen(text), length);
+    SysFreeString(text);
+    return same;
+}
+
+static IUIAutomationTextRange* selection_range(IUIAutomationTextPattern* pattern)
+{
+    IUIAutomationTextRangeArray* selection = NULL;
+    IUIAutomationTextRange* range = NULL;
+    int count = 0;
     HR(IUIAutomationTextPattern_GetSelection(pattern, &selection));
     REQUIRE(selection);
     HR(IUIAutomationTextRangeArray_get_Length(selection, &count));
-    BSTR text = NULL;
-    if (count == 1) {
-        IUIAutomationTextRange* range = NULL;
-        HR(IUIAutomationTextRangeArray_GetElement(selection, 0, &range));
-        HR(IUIAutomationTextRange_GetText(range, -1, &text));
-        IUIAutomationTextRange_Release(range);
-    }
-    int same = text && SysStringLen(text) == wcslen(expected) && !wcscmp(text, expected);
-    if (!same) printf("  selections=%d UTF-16 length=%u expected=%zu\n", count, SysStringLen(text), wcslen(expected));
-    check(clipped ? "clipped selection" : "selection", mode, same);
-    SysFreeString(text);
+    REQUIRE(count == 1);
+    HR(IUIAutomationTextRangeArray_GetElement(selection, 0, &range));
+    REQUIRE(range);
     IUIAutomationTextRangeArray_Release(selection);
+    return range;
+}
+
+static void check_caret(IUIAutomationTextPattern* pattern)
+{
+    IUIAutomationTextRange* line = selection_range(pattern);
+    IUIAutomationTextRange* tail = NULL;
+    int moved = 0;
+    check("initial insertion point", EDITOR, exact_text(line, L"", 0));
+    HR(IUIAutomationTextRange_Clone(line, &tail));
+    HR(IUIAutomationTextRange_ExpandToEnclosingUnit(line, TextUnit_Line));
+    const wchar_t* current = wcschr(markdown, L'\n') + 1;
+    check("current line", EDITOR, exact_text(line, current, wcslen(current)));
+    HR(IUIAutomationTextRange_MoveEndpointByUnit(tail, TextPatternRangeEndpoint_End,
+        TextUnit_Document, 1, &moved));
+    check("caret to end", EDITOR, moved == 1 && exact_text(tail, L"SourceRow", COUNT(L"SourceRow") - 1));
+    IUIAutomationTextRange_Release(tail);
+    IUIAutomationTextRange_Release(line);
+}
+
+static void check_projection(IUIAutomationTextPattern* pattern, int mode, int clipped)
+{
+    IUIAutomationTextRangeArray* visible = NULL;
+    int count = 0, row = 0, syntax = 0, nonempty = 0, moved = 0;
+    const wchar_t* expected = mode == VISUAL ? rendered : markdown;
+    const wchar_t* second = wcschr(expected, L'\n') + 1;
+    IUIAutomationTextRange* range = selection_range(pattern);
+    check(clipped ? "clipped selection" : "selection", mode, exact_text(range, expected, wcslen(expected)));
+
+    /* Reader line navigation must work even if the second line is offscreen. */
+    HR(IUIAutomationTextRange_ExpandToEnclosingUnit(range, TextUnit_Line));
+    check("first line", mode, exact_text(range, expected, second - expected));
+    HR(IUIAutomationTextRange_Move(range, TextUnit_Line, 1, &moved));
+    check("next line", mode, moved == 1 && exact_text(range, second, wcslen(second)));
+    SAFEARRAY* rects = NULL;
+    LONG low, high;
+    HR(IUIAutomationTextRange_GetBoundingRectangles(range, &rects));
+    REQUIRE(rects);
+    HR(SafeArrayGetLBound(rects, 1, &low));
+    HR(SafeArrayGetUBound(rects, 1, &high));
+    LONG size = high - low + 1;
+    check("second line geometry", mode, clipped ? size == 0 : size > 0 && size % 4 == 0);
+    HR(SafeArrayDestroy(rects));
+    HR(IUIAutomationTextRange_Move(range, TextUnit_Line, -1, &moved));
+    check("previous line", mode, moved == -1 && exact_text(range, expected, second - expected));
+    IUIAutomationTextRange_Release(range);
 
     /* GetSelection is logical; only GetVisibleRanges follows the crop. */
     HR(IUIAutomationTextPattern_GetVisibleRanges(pattern, &visible));
@@ -171,7 +219,7 @@ static void check_projection(IUIAutomationTextPattern* pattern, int mode, int cl
     for (int i = 0; i < count; ++i) {
         IUIAutomationTextRange* range = NULL;
         HR(IUIAutomationTextRangeArray_GetElement(visible, i, &range));
-        text = NULL;
+        BSTR text = NULL;
         HR(IUIAutomationTextRange_GetText(range, -1, &text));
         if (text && *text) {
             nonempty = 1;
@@ -216,6 +264,7 @@ static void projection_cycle(HWND window, IUIAutomationElement** controls)
     HR(IUIAutomationElement_GetCurrentPatternAs(controls[EDITOR], UIA_TextPatternId,
         &IID_IUIAutomationTextPattern, (void**)&pattern));
     REQUIRE(pattern);
+    check_caret(pattern);
     select_document(pattern);
     for (int mode = LIVE; mode <= SOURCE; ++mode) {
         if (mode == SOURCE) activate(window, controls, SOURCE);

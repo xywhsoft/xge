@@ -36,11 +36,15 @@ the window is minimized, and checks focus after restore. Both runs check
 the names, roles, TextPattern document, individual keyboard focus and
 MSAA client focus. A UIA-only tree walk can miss a broken MSAA route.
 
-After checking the unprimed cold launch, the listener selects the document
-with TextPattern and sends Tab and Space through the window's message queue.
+After checking the unprimed cold launch, the listener expands the initial
+caret to a line (`## SourceRow`) and separately extends a copy to the end of
+the document (`SourceRow`). It then selects the document with TextPattern
+and sends Tab and Space through the window's message queue.
 It checks the exact UTF-16 selection (including Hebrew, the combining mark
 and digits), visible ranges, and editor focus after clipping, restoring and
-changing modes. In particular, the translated Space character must not
+changing modes. It walks both lines in both directions: the second line
+remains readable while clipped but must return no bounding rectangles.
+In particular, the translated Space character must not
 replace the selection when a button returns focus on key release. The
 Visual document range includes a final block separator. These checks do
 not exercise a reader's speech engine or replace the keyboard steps below.
