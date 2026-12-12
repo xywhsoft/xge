@@ -9,7 +9,7 @@
 
 测试列为 `tests/xui/build_<名称>_test.bat` 的 `<名称>`。每个 `XUI_ENABLE_` 宏的后缀对应一行，基础控件单列为 `WIDGET`。
 
-最新专项：[第 165 批 ConPTY 关闭与读屏实机入口](XUI_WIDGET_AUDIT_2026-11-30.md#第一百六十五批conpty-关闭与读屏实机入口)。Terminal 的 Win10 原生关闭通过验收，四个控件仍待结案。
+最新专项：[第 166 批 CodeEdit 跨软折行预览](XUI_WIDGET_AUDIT_2026-11-30.md#第一百六十六批codeedit-跨软折行预览)。含 Tab 的短混排段落预览已能重排软折行，四个控件仍待结案。
 
 | 组件 | 状态 | 测试入口 |
 | --- | --- | --- |
