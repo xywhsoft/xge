@@ -5035,30 +5035,53 @@ XGE_API int xge3dMeshCreate(const xge3d_mesh_desc_t *desc, xge3d_mesh **out);
  * thread. A NULL index array with count zero selects non-indexed triangles. */
 XGE_API int xge3dMeshCreateOwned(const xge3d_vertex_t *vertices,size_t vertex_count,
     const uint16_t *indices,size_t index_count,xge3d_mesh **out);
+/* Create a managed mesh by copying vertices and 32-bit indices. An index
+ * count of zero selects non-indexed triangles. Failure clears *out. */
 XGE_API int xge3dMeshCreateU32Owned(const xge3d_vertex_t *vertices,size_t vertex_count,
     const uint32_t *indices,size_t index_count,xge3d_mesh **out);
+/* Retain the same mesh as a managed reference, promoting a legacy mesh on
+ * success. Release the returned reference separately from the original. */
 XGE_API int xge3dMeshShareOwned(xge3d_mesh *mesh,xge3d_mesh **out);
+/* Release one managed mesh reference on its creator thread. Discard that
+ * reference iff *consumed is true, even if final cleanup reports an error. */
 XGE_API int xge3dMeshReleaseOwnerChecked(xge3d_mesh *mesh,bool *consumed);
+/* Release one managed mesh reference without reporting consumption. Use
+ * MeshReleaseOwnerChecked when recovery depends on whether it was consumed. */
 XGE_API int xge3dMeshReleaseChecked(xge3d_mesh *mesh);
 /* Retain the current CPU geometry of a managed mesh on its creator thread.
  * The arrays stay readable across mesh updates and release. The geometry has
  * its own CPU lifetime. It does not retain the mesh or its GPU resources. */
 XGE_API int xge3dMeshAcquireGeometry(xge3d_mesh *mesh,xge3d_mesh_geometry **out);
+/* Retain one CPU geometry reference. Wrong thread or reference count overflow
+ * returns XGE_ERROR_INVALID_STATE without retaining. */
 XGE_API int xge3dMeshGeometryAddRef(xge3d_mesh_geometry *geometry);
+/* Drop one CPU geometry reference on its creator thread; a wrong-thread
+ * call returns XGE_ERROR_INVALID_STATE without consuming the reference. */
 XGE_API int xge3dMeshGeometryReleaseChecked(xge3d_mesh_geometry *geometry);
+/* Borrow the immutable vertex array and its element count on the geometry's
+ * creator thread. Keep a geometry reference alive while using the array. */
 XGE_API int xge3dMeshGeometryVertices(const xge3d_mesh_geometry *geometry,
     const xge3d_vertex_t **data,size_t *count);
 /* Both index accessors return empty for non-indexed geometry. On indexed
  * geometry, requesting the other width fails with XGE_ERROR_INVALID_ARGUMENT. */
 XGE_API int xge3dMeshGeometryIndicesU16(const xge3d_mesh_geometry *geometry,
     const uint16_t **data,size_t *count);
+/* Borrow 32-bit indices for the lifetime of the retained geometry. Returns
+ * NULL/zero for non-indexed geometry, or XGE_ERROR_INVALID_ARGUMENT for U16. */
 XGE_API int xge3dMeshGeometryIndicesU32(const xge3d_mesh_geometry *geometry,
     const uint32_t **data,size_t *count);
+/* Return 16 or 32 for indexed geometry, 0 for non-indexed geometry, or an
+ * error for a NULL handle or wrong thread. */
 XGE_API int xge3dMeshGeometryIndexBits(const xge3d_mesh_geometry *geometry);
 /* 用新描述替换网格 CPU 数据并使 GPU 上传状态失效。 */
 XGE_API int xge3dMeshUpdate(xge3d_mesh *mesh, const xge3d_mesh_desc_t *desc);
+/* Replace the geometry with copied vertices and 16-bit indices. A zero
+ * index count selects non-indexed triangles. Failure leaves the mesh intact. */
 XGE_API int xge3dMeshUpdateU16(xge3d_mesh *mesh,const xge3d_vertex_t *vertices,size_t vertex_count,
     const uint16_t *indices,size_t index_count);
+/* Replace the geometry with copied vertices and 32-bit indices. As with
+ * MeshUpdateU16, immutable meshes reject the update and failure leaves the
+ * mesh intact. */
 XGE_API int xge3dMeshUpdateU32(xge3d_mesh *mesh,const xge3d_vertex_t *vertices,size_t vertex_count,
     const uint32_t *indices,size_t index_count);
 /* 释放一个网格引用，最终 GPU 释放须在所属上下文线程执行。 */
@@ -5087,15 +5110,27 @@ typedef struct xge3d_terrain_options_t {
     int format;float cell_size,height_scale,height_offset;
     size_t chunk_cells;int lod_count;float lod_distances[3],skirt_depth;
 } xge3d_terrain_options_t;
+/* Start with packed F32 heights, unit cell size and height scale, and three
+ * LODs in 32-cell chunks. Set width and depth before creating terrain. */
 XGE_API xge3d_terrain_options_t xge3dTerrainOptionsDefault(void);
 /* A counted height span and optional managed material. Generated meshes
  * retain independent graphics ownership and reject MeshUpdate. */
 XGE_API int xge3dTerrainCreateOwned(const void *heights,size_t bytes,
     const xge3d_terrain_options_t *options,xge3d_material *material,xge3d_terrain **out);
+/* Release managed terrain and its chunk and material references on its
+ * creator thread. Discard the terrain iff *consumed is true. */
 XGE_API int xge3dTerrainReleaseOwnerChecked(xge3d_terrain *terrain,bool *consumed);
+/* Release managed terrain without reporting consumption. Use
+ * TerrainReleaseOwnerChecked to tell whether the handle was consumed. */
 XGE_API int xge3dTerrainReleaseChecked(xge3d_terrain *terrain);
+/* Copy dimensions, chunk and LOD counts, and bounds excluding skirts. A
+ * non-NULL output is zeroed on failure. */
 XGE_API int xge3dTerrainInfoChecked(const xge3d_terrain *terrain,xge3d_terrain_info_t *out);
+/* Retain a managed terrain's immutable mesh at a zero-based chunk and LOD
+ * (0 is most detailed). The reference survives terrain release. */
 XGE_API int xge3dTerrainChunkMeshOwned(const xge3d_terrain *terrain,size_t chunk,int lod,xge3d_mesh **out);
+/* Copy the chunk center in terrain-local coordinates, with Y equal to zero.
+ * A non-NULL output is zeroed on failure. */
 XGE_API int xge3dTerrainChunkPosition(const xge3d_terrain *terrain,size_t chunk,xge3d_vec3_t *out);
 /* 返回地形创建描述的默认值。 */
 XGE_API xge3d_terrain_desc_t xge3dTerrainDefault(void);
@@ -5132,11 +5167,17 @@ XGE_API int xge3dTextureCreateRGBAOwned(int width,int height,const void *pixels,
  * keeps the image alive only for this call. NULL selects the default sampler. */
 XGE_API int xge3dTextureCreateFromImageOwned(const xge_image_t *image,int srgb,
     const xge3d_sampler_t *sampler,xge3d_texture **out);
+/* Retain the same texture as a managed reference, promoting a legacy
+ * texture on success. Pixel data is shared, not copied. */
 XGE_API int xge3dTextureShareOwned(xge3d_texture *texture,xge3d_texture **out);
 /* Bounds the last row by bytes. A stride of zero uses tightly packed RGBA8. */
 XGE_API int xge3dTextureUpdateRGBA(xge3d_texture *texture,int x,int y,int width,int height,
     const void *pixels,size_t bytes,int stride);
+/* Release one managed texture reference on its creator thread. Discard that
+ * reference iff *consumed is true, even if final cleanup reports an error. */
 XGE_API int xge3dTextureReleaseOwnerChecked(xge3d_texture *texture,bool *consumed);
+/* Release one managed texture reference without reporting consumption.
+ * TextureReleaseOwnerChecked distinguishes rejected release from cleanup. */
 XGE_API int xge3dTextureReleaseChecked(xge3d_texture *texture);
 /* 释放一个 3D 纹理引用。 */
 XGE_API void xge3dTextureFree(xge3d_texture *texture);
@@ -5147,23 +5188,48 @@ XGE_API int xge3dMaterialCreate(const xge3d_material_desc_t *desc, xge3d_materia
 /* Managed material, on the graphics creator thread. NULL selects defaults.
  * Maps and shaders retain independent native references. */
 XGE_API xge3d_material_params_t xge3dMaterialParamsDefault(void);
+/* Return the identity UV transform on coordinate set 0. */
 XGE_API xge3d_texture_mapping_t xge3dTextureMappingDefault(void);
+/* Return default metallic/roughness parameters and identity UV mappings for
+ * every texture slot. The settings contain no texture references. */
 XGE_API xge3d_material_settings_t xge3dMaterialSettingsDefault(void);
+/* Create a managed material with copied parameters and empty texture slots.
+ * NULL params selects defaults; failure clears *out. */
 XGE_API int xge3dMaterialCreateOwned(const xge3d_material_params_t *params,xge3d_material **out);
+/* Create a managed material from a non-NULL state. Copies settings and
+ * retains each supplied texture; failure clears *out. */
 XGE_API int xge3dMaterialCreateStateOwned(const xge3d_material_state_t *state,xge3d_material **out);
 /* Replaces all factors, mappings and texture slots as one transaction.
  * A NULL texture clears its slot. Failure leaves the prior state in place.
  * Returns UNSUPPORTED when dynamic material updates are disabled. */
 XGE_API int xge3dMaterialSetState(xge3d_material *material,const xge3d_material_state_t *state);
+/* Copy the current parameters and mappings by value, without acquiring or
+ * exposing any texture references. */
 XGE_API int xge3dMaterialGetSettings(const xge3d_material *material,xge3d_material_settings_t *out);
+/* Retain the same material as a managed reference, promoting a legacy
+ * material on success. Subsequent updates are visible through either handle. */
 XGE_API int xge3dMaterialShareOwned(xge3d_material *material,xge3d_material **out);
+/* Release one managed material reference on its creator thread. Discard it
+ * iff *consumed is true. The last reference drops the retained maps and shader. */
 XGE_API int xge3dMaterialReleaseOwnerChecked(xge3d_material *material,bool *consumed);
+/* Release one managed material reference without reporting consumption.
+ * Use MaterialReleaseOwnerChecked to determine whether an error consumed it. */
 XGE_API int xge3dMaterialReleaseChecked(xge3d_material *material);
+/* Copy the numeric material parameters only, without changing mappings or
+ * retaining texture references. Failure leaves *out unchanged. */
 XGE_API int xge3dMaterialGetParams(const xge3d_material *material,xge3d_material_params_t *out);
+/* Validate and replace the numeric parameters without changing maps or the
+ * shader. NULL parameters and updates to immutable materials are rejected. */
 XGE_API int xge3dMaterialSetParams(xge3d_material *material,const xge3d_material_params_t *params);
+/* Copy one slot's UV mapping, even if the slot has no texture. An invalid
+ * slot leaves *out unchanged. */
 XGE_API int xge3dMaterialGetMapping(const xge3d_material *material,int slot,xge3d_texture_mapping_t *out);
+/* Replace one slot, retaining the new texture and dropping the old one.
+ * NULL texture clears the slot; NULL mapping selects the identity UV mapping. */
 XGE_API int xge3dMaterialSetMap(xge3d_material *material,int slot,xge3d_texture *texture,
     const xge3d_texture_mapping_t *mapping);
+/* Acquire a managed reference to the slot's texture, independent of the
+ * material's lifetime. An empty slot returns XGE_OK with *out set to NULL. */
 XGE_API int xge3dMaterialMapTextureOwned(const xge3d_material *material,int slot,xge3d_texture **out);
 /* 释放一个材质引用。 */
 XGE_API void xge3dMaterialFree(xge3d_material *material);
@@ -5172,12 +5238,23 @@ XGE_API int xge3dMaterialGetDesc(const xge3d_material *material, xge3d_material_
 /* Capture material settings and all texture references on the calling thread.
  * Texture contents remain shared; each acquired texture has its own lifetime. */
 XGE_API int xge3dMaterialCaptureOwned(const xge3d_material *material,xge3d_material_snapshot **out);
+/* Copy captured parameters and mappings on the snapshot's creating thread.
+ * Later changes to the source material do not affect these settings. */
 XGE_API int xge3dMaterialSnapshotGetSettings(const xge3d_material_snapshot *snapshot,xge3d_material_settings_t *out);
+/* Acquire an independent managed reference to the captured texture. An
+ * empty slot returns XGE_OK with *out set to NULL. Pixels are still shared. */
 XGE_API int xge3dMaterialSnapshotMapTextureOwned(const xge3d_material_snapshot *snapshot,int slot,xge3d_texture **out);
+/* Release the snapshot and its retained textures on its creating thread.
+ * If any texture cannot be released, the snapshot stays intact. Discard it
+ * iff *consumed is true, even if final cleanup reports an error. */
 XGE_API int xge3dMaterialSnapshotReleaseOwnerChecked(xge3d_material_snapshot *snapshot,bool *consumed);
+/* Release the snapshot without reporting consumption. Use
+ * MaterialSnapshotReleaseOwnerChecked to distinguish rejection from cleanup. */
 XGE_API int xge3dMaterialSnapshotReleaseChecked(xge3d_material_snapshot *snapshot);
 /* 为节点设置材质并由节点持有相应引用。 */
 XGE_API int xge3dNodeSetMaterial(xge3d_scene *scene, xge3d_node_t node, xge3d_material *material);
+/* Acquire a managed reference to the node's explicitly assigned material.
+ * An unassigned node returns XGE_OK with *out set to NULL, not a default. */
 XGE_API int xge3dNodeGetMaterialOwned(xge3d_scene *scene,xge3d_node_t node,xge3d_material **out);
 /* Apply to mesh nodes under root, including imported multi-primitive children.
  * Unrelated scene nodes are unchanged. Validation/allocation failure publishes
@@ -5193,10 +5270,18 @@ XGE_API int xge3dEnvironmentCreate(const xge3d_environment_desc_t *desc, xge3d_e
  * packed form takes exactly edge*edge*4*6 bytes, without row padding. */
 XGE_API int xge3dEnvironmentCreateImagesOwned(xge_image_t *const *faces,size_t count,int srgb,
     xge3d_environment **out);
+/* Copy six tightly packed RGBA8 square faces in +X,-X,+Y,-Y,+Z,-Z order
+ * into a managed environment. Requires exactly edge*edge*4*6 bytes. */
 XGE_API int xge3dEnvironmentCreateRGBAOwned(int edge,const void *pixels,size_t bytes,int srgb,
     xge3d_environment **out);
+/* Retain the same environment as a managed reference, promoting a legacy
+ * environment on success. Sky and lighting data are shared, not copied. */
 XGE_API int xge3dEnvironmentShareOwned(xge3d_environment *environment,xge3d_environment **out);
+/* Release one managed environment reference on its creator thread. Discard
+ * that reference iff *consumed is true, regardless of the cleanup status. */
 XGE_API int xge3dEnvironmentReleaseOwnerChecked(xge3d_environment *environment,bool *consumed);
+/* Release one managed environment reference without reporting consumption.
+ * Use EnvironmentReleaseOwnerChecked to determine whether it was consumed. */
 XGE_API int xge3dEnvironmentReleaseChecked(xge3d_environment *environment);
 /* 释放环境贴图及其 GPU 资源。 */
 XGE_API void xge3dEnvironmentFree(xge3d_environment *environment);
@@ -5210,10 +5295,16 @@ XGE_API int xge3dEnvironmentSetIBL(xge3d_environment *environment, const xge3d_i
 XGE_API int xge3dEnvironmentSetIBLImages(xge3d_environment *environment,
     xge_image_t *const *irradiance,size_t irradiance_count,
     xge_image_t *const *prefiltered,size_t prefiltered_count,const xge_image_t *brdf);
+/* Copy tightly packed linear RGBA8: six irradiance faces, a complete
+ * power-of-two prefiltered mip chain (six faces per level, largest first),
+ * and a BRDF lookup image. Spans must match exactly; failure preserves prior
+ * lighting. Returns XGE_ERROR_UNSUPPORTED when IBL is disabled. */
 XGE_API int xge3dEnvironmentSetIBLRGBA(xge3d_environment *environment,
     int irradiance_edge,const void *irradiance,size_t irradiance_bytes,
     int prefiltered_edge,const void *prefiltered,size_t prefiltered_bytes,
     int brdf_width,int brdf_height,const void *brdf,size_t brdf_bytes);
+/* Remove image-based lighting without changing the sky cube. Returns
+ * XGE_ERROR_UNSUPPORTED when IBL is disabled. */
 XGE_API int xge3dEnvironmentClearIBL(xge3d_environment *environment);
 /* Renderer/targets require the active context. All GPU objects must be freed
  * before context destruction. Existing targets remain valid if resize fails. */
@@ -5567,7 +5658,11 @@ XGE_API int xge3dSceneRaycast(xge3d_scene *scene, const xge3d_ray_t *ray,
     float max_distance, xge3d_hit_t *out);
 /* Borrowed immutable CPU geometry, valid until mesh update or final release. */
 XGE_API int xge3dMeshGetData(const xge3d_mesh *mesh, xge3d_mesh_desc_t *out);
+/* Copy the vertex at a zero-based index. Out-of-range returns
+ * XGE_ERROR_NOT_FOUND and leaves *out unchanged. */
 XGE_API int xge3dMeshVertexAt(const xge3d_mesh *mesh,size_t index,xge3d_vertex_t *out);
+/* Copy the index at a zero-based offset, widening U16 to U32 if needed.
+ * Out-of-range and non-indexed meshes return XGE_ERROR_NOT_FOUND. */
 XGE_API int xge3dMeshIndexAt(const xge3d_mesh *mesh,size_t index,uint32_t *out);
 /* 返回网格在模型局部空间中的轴对齐边界。 */
 XGE_API int xge3dMeshGetBounds(const xge3d_mesh *mesh, xge3d_aabb_t *out);
@@ -6077,12 +6172,26 @@ typedef struct xge3d_shader_desc_t {
 /* Compile on context thread. The same hooks feed normal/skinned/instanced and
  * shadow programs. Four vec4 xge3dParams uniforms are copied per material. */
 XGE_API int xge3dShaderCreate(const xge3d_shader_desc_t *desc,xge3d_shader **out);
+/* Drop one shader reference; material references keep the shader alive.
+ * This form does not report release failures. */
 XGE_API void xge3dShaderFree(xge3d_shader *shader);
 #endif
+/* Compile a managed shader on the graphics creator thread with an active
+ * context. Failure clears *out; disabled shaders return XGE_ERROR_UNSUPPORTED. */
 XGE_API int xge3dShaderCreateOwned(const xge3d_shader_desc_t *desc,xge3d_shader **out);
+/* Retain the same compiled shader, promoting a legacy shader on success.
+ * Failure clears *out; disabled shaders return XGE_ERROR_UNSUPPORTED. */
 XGE_API int xge3dShaderShareOwned(xge3d_shader *shader,xge3d_shader **out);
+/* Release one managed shader reference on its creator thread. Discard it iff
+ * *consumed is true. When disabled, returns XGE_ERROR_UNSUPPORTED with no
+ * consumption (the consumed output is still required). */
 XGE_API int xge3dShaderReleaseOwnerChecked(xge3d_shader *shader,bool *consumed);
+/* Same status as ShaderReleaseOwnerChecked, including when disabled, but
+ * without reporting whether the reference was consumed. */
 XGE_API int xge3dShaderReleaseChecked(xge3d_shader *shader);
+/* Retain a new custom shader and copy 16 finite floats; NULL parameters
+ * uses zeros and NULL shader removes the custom shader. Returns
+ * XGE_ERROR_UNSUPPORTED when custom shaders are disabled. */
 XGE_API int xge3dMaterialSetShader(xge3d_material *material,xge3d_shader *shader,const float parameters[16]);
 
 #if XGE3D_ENABLE_BILLBOARD
