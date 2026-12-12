@@ -14,7 +14,8 @@
 #include <string.h>
 
 enum { WIDTH = 320, HEIGHT = 168 };
-enum { TEST_UNWRAPPED, TEST_TAB, TEST_WRAP, TEST_UIA_WRAP, TEST_WRAP_BOUNDS, TEST_VIRTUAL, TEST_VIRTUAL_LONG };
+enum { TEST_UNWRAPPED, TEST_TAB, TEST_WRAP, TEST_UIA_WRAP, TEST_WRAP_BOUNDS, TEST_VIRTUAL, TEST_VIRTUAL_LONG,
+	TEST_VIRTUAL_TABS };
 enum { WRAP_LATIN_FIRST, WRAP_HEBREW_IN_LTR, WRAP_HEBREW_IN_RTL, WRAP_HEBREW_AFTER_RTL_TAB, WRAP_HEBREW_THEN_TAB };
 static unsigned char pixels[HEIGHT][WIDTH][4];
 static int checks, failures, ran;
@@ -424,8 +425,11 @@ static void mixed_virtual_case(xui_context context, xui_widget editor, xui_proxy
 	xui_surface image, int wrap, int ime, int replace, int long_bytes)
 {
 	static const char preview[] = "\xd7\x93" "x" "\xd7\x94";
-	const char* body = wrap == 4 ? "AB " HEBREW "\tCD" : "AB " HEBREW " CD";
-	const char* prefix = wrap >= 3 ? "\tWWWWWW " : wrap == 2 ? "WWWWWWWWW " : "";
+	const char* body = wrap >= 4 ? "AB " HEBREW "\tCD" : "AB " HEBREW " CD";
+	const char* prefix = wrap == 6 ? HEBREW "\t" : wrap == 5 ? "\t" :
+		wrap >= 3 ? "\tWWWWWW " : wrap == 2 ? "WWWWWWWWW " : "";
+	const bool wrapping = wrap > 0 && wrap <= 4;
+	const bool tabbed = wrap >= 5;
 	const int prefixBytes = (int)strlen(prefix), anchor = prefixBytes + 5, cursor = 2;
 	const int removed = replace ? 2 : 0;
 	const int size = (int)sizeof(preview) - 1, after = anchor + size;
@@ -450,14 +454,19 @@ static void mixed_virtual_case(xui_context context, xui_widget editor, xui_proxy
 	}
 	memcpy(source + source_bytes, "\nZ", 3);
 	memcpy(committed + committed_bytes, "\nZ", 3);
-	NEED(OK(xuiCodeEditSetWordWrap(editor, wrap != 0)) && OK(xuiCodeEditSetText(editor, source)) &&
+	NEED(OK(xuiCodeEditSetWordWrap(editor, wrapping)) && OK(xuiCodeEditSetText(editor, source)) &&
 		OK(xuiLayout(context)) && OK(xuiSetFocusWidget(context, editor)) &&
 		OK(xuiEditSetSelection(editor, anchor, anchor)) && OK(xuiCodeEditGetOffsetRect(editor, anchor, &row)) &&
-		OK(xuiCodeEditGetOffsetRect(editor, 0, &home)) && (wrap < 2 || row.fY > home.fY));
+		OK(xuiCodeEditGetOffsetRect(editor, 0, &home)) && (!wrapping || wrap < 2 || row.fY > home.fY));
 	const uint32_t version = xuiCodeDocumentGetVersion(document);
-	const xui_code_token_t token = {.iStartOffset=prefixBytes + 7, .iEndOffset=prefixBytes + 9,
-		.iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING};
-	NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), &token, 1, version, 0, (int)strlen(source))));
+	const xui_code_token_t source_tokens[] = {
+		{.iStartOffset=prefixBytes + 7, .iEndOffset=prefixBytes + 9,
+		 .iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING},
+		{.iStartOffset=source_bytes - 2, .iEndOffset=source_bytes,
+		 .iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING}
+	};
+	NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), source_tokens,
+		tabbed ? 2 : 1, version, 0, source_bytes + 2)));
 	if (long_bytes) {
 		NEED(render_pixels(context, proxy, image));
 		memset(&shape_work, 0, sizeof(shape_work));
@@ -527,11 +536,14 @@ static void mixed_virtual_case(xui_context context, xui_widget editor, xui_proxy
 	const int kind = ime ? XUI_CODE_TOKEN_KEYWORD : XUI_CODE_TOKEN_COMMENT;
 	const xui_code_token_t tokens[] = {
 		{.iStartOffset=anchor, .iEndOffset=after, .iKind=kind, .iStyle=kind},
-		{.iStartOffset=token.iStartOffset + size - removed, .iEndOffset=token.iEndOffset + size - removed,
+		{.iStartOffset=source_tokens[0].iStartOffset + size - removed,
+		 .iEndOffset=source_tokens[0].iEndOffset + size - removed,
+		 .iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING},
+		{.iStartOffset=committed_bytes - 2, .iEndOffset=committed_bytes,
 			.iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING}
 	};
-	NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), tokens, 2,
-		xuiCodeDocumentGetVersion(document), 0, (int)strlen(committed))) &&
+	NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), tokens, tabbed ? 3 : 2,
+		xuiCodeDocumentGetVersion(document), 0, committed_bytes + 2)) &&
 		OK(xuiCodeEditGetOffsetRect(editor, anchor + cursor, &expected)) &&
 		expected.fY == row.fY && render_pixels(context, proxy, image));
 	int diff[3] = {0}, reference = 0;
@@ -549,6 +561,15 @@ static void mixed_virtual_case(xui_context context, xui_widget editor, xui_proxy
 	putchar('\n');
 	CHECK(reference > 20 && diff[0] == 0, "mixed virtual glyphs are shaped in document context");
 	CHECK(diff[1] == 0 && diff[2] == 0, "document glyphs and suffix syntax colors move without overlap");
+	if (tabbed) {
+		xui_rect_t suffix;
+		NEED(OK(xuiCodeEditGetOffsetRect(editor, committed_bytes - 2, &suffix)));
+		int suffix_ink = 0;
+		for (int y = row.fY; y < row.fY + row.fH - 3; ++y)
+			for (int x = suffix.fX; x >= 0 && x < WIDTH; ++x)
+				suffix_ink += (ink[y][x] & 4) != 0;
+		CHECK(suffix_ink > 10, "colored suffix beyond the trailing Tab remains visible in the projected view");
+	}
 	if (ime) CHECK(candidate.fX == expected.fX && candidate.fY == expected.fY,
 		"synthetic composition candidate follows the visual cursor in the projected row");
 	++ran;
@@ -873,7 +894,7 @@ static int frame(void* user)
 		OK(xuiCodeEditCreate(context, &editor, &desc)) && OK(xuiWidgetAddChild(clipper, editor)) &&
 		OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 260, 105})) &&
 		OK(xuiStyleSetDefault(context, style,
-			(mode == TEST_VIRTUAL || mode == TEST_VIRTUAL_LONG) ? sizeof(style) / sizeof(*style) :
+			(mode == TEST_VIRTUAL || mode == TEST_VIRTUAL_LONG || mode == TEST_VIRTUAL_TABS) ? sizeof(style) / sizeof(*style) :
 			(mode == TEST_WRAP || mode == TEST_WRAP_BOUNDS) ? 5 : 2)) &&
 		OK(xuiLayout(context)));
 	if (mode == TEST_VIRTUAL) {
@@ -881,6 +902,15 @@ static int frame(void* user)
 			mixed_virtual_case(context, editor, &proxy, image, wrap, 0, 0, 0);
 			mixed_virtual_case(context, editor, &proxy, image, wrap, 1, 0, 0);
 			mixed_virtual_case(context, editor, &proxy, image, wrap, 1, 1, 0);
+		}
+		goto done;
+	}
+	if (mode == TEST_VIRTUAL_TABS) {
+		NEED(OK(xuiCodeEditSetTabColumns(editor, 2)));
+		for (int tab = 5; tab <= 6; ++tab) {
+			mixed_virtual_case(context, editor, &proxy, image, tab, 0, 0, 0);
+			mixed_virtual_case(context, editor, &proxy, image, tab, 1, 0, 0);
+			mixed_virtual_case(context, editor, &proxy, image, tab, 1, 1, 0);
 		}
 		goto done;
 	}
@@ -1030,6 +1060,7 @@ int main(int argc, char** argv)
 		else if (!strcmp(argv[1], "--wrap-bounds")) mode = TEST_WRAP_BOUNDS;
 		else if (!strcmp(argv[1], "--virtual")) mode = TEST_VIRTUAL;
 		else if (!strcmp(argv[1], "--virtual-long")) mode = TEST_VIRTUAL_LONG;
+		else if (!strcmp(argv[1], "--virtual-tabs")) mode = TEST_VIRTUAL_TABS;
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -1049,5 +1080,5 @@ int main(int argc, char** argv)
 	CloseDesktop(desktop);
 	printf("CodeEdit bidi: %d checks, %d failures, ran=%d, XGE=%d\n", checks, failures, ran, status);
 	return status != XGE_OK || ran != (mode == TEST_VIRTUAL ? 12 : mode == TEST_VIRTUAL_LONG ? 8 :
-		mode == TEST_WRAP ? 6 : 1) ? 2 : failures != 0;
+		(mode == TEST_WRAP || mode == TEST_VIRTUAL_TABS) ? 6 : 1) ? 2 : failures != 0;
 }

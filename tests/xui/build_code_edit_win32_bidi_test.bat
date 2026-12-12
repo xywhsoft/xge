@@ -29,4 +29,6 @@ if errorlevel 1 exit /b 1
 "%TEST%" --virtual
 if errorlevel 1 exit /b 1
 "%TEST%" --virtual-long
+if errorlevel 1 exit /b 1
+"%TEST%" --virtual-tabs
 exit /b %errorlevel%
