@@ -2673,28 +2673,51 @@ XGE_API int xgeAsyncThreadingSet(int bEnabled);
 XGE_API int xgeAsyncThreadingGet(void);
 /* Returns an XGE_ASYNC_* status. A completion callback may release pRequest. */
 XGE_API int xgeAsyncPoll(xge_async_request pRequest);
-/* Code owner hooks follow xgeSceneCreateOwnedWithCode's resident-tail rule.
- * NULL is reserved for C hosts which independently guarantee code residency. */
+/* Create an empty image request on its creator thread, clearing *out on failure.
+ * All owned request factories retain codeOwner until final teardown; its hooks
+ * must cover their own native return tails (see xgeSceneCreateOwnedWithCode).
+ * NULL is for C hosts that independently keep the code resident. */
 XGE_API int xgeAsyncImageCreateOwned(xge_async_owned* out,const xge_callback_owner_t* codeOwner);
+/* Create an empty texture request with the owned request code-residency
+ * contract. No texture or graphics admission is acquired until Start. */
 XGE_API int xgeAsyncTextureCreateOwned(xge_async_owned* out,const xge_callback_owner_t* codeOwner);
 #if XGE_ENABLE_TEXT
+/* Create an empty font request with the owned request code-residency contract.
+ * Register completion before Start if it must observe the synchronous load. */
 XGE_API int xgeAsyncFontCreateOwned(xge_async_owned* out,const xge_callback_owner_t* codeOwner);
 #endif
 #if XGE_ENABLE_AUDIO
+/* Create an empty sound request with the owned request code-residency contract.
+ * This does not load a sound or acquire an audio engine obligation yet. */
 XGE_API int xgeAsyncSoundCreateOwned(xge_async_owned* out,const xge_callback_owner_t* codeOwner);
 #endif
+/* On the creator thread, acquire another reference to the same request, not
+ * a copy of its state or result. Clears *out on failure. */
 XGE_API int xgeAsyncLoadShareOwned(xge_async_owned request,xge_async_owned* out);
+/* Drop one reference. Unfinished final teardown requires the creator thread.
+ * If decoding is still running, final release requests cancellation and can
+ * return XGE_STATUS_DEFERRED; retry release when the worker has exited.
+ * Discard this reference iff *consumed is true, even on a cleanup error. */
 XGE_API int xgeAsyncLoadReleaseOwnerChecked(xge_async_owned request,bool* consumed);
+/* Same release without reporting consumption. Use ReleaseOwnerChecked when
+ * deciding whether a non-OK return left a reference to release. */
 XGE_API int xgeAsyncLoadReleaseChecked(xge_async_owned request);
+/* On the creator thread, copy the current request state without polling or
+ * invoking completion. Set out->size to sizeof(*out) before calling. */
 XGE_API int xgeAsyncLoadInfoGet(xge_async_owned request,xge_async_load_info_t* out);
-/* Start accepts a valid operation, even if a synchronous provider completes
- * with a load error. Inspect status or ThrowIfFailed for that stored error.
- * Callback failures are delivered by the initiating Start/Poll boundary. */
+/* Start a pending image request on its creator thread. Eligible file IO may
+ * decode on a worker; provider-backed loads complete in this call. XGE_OK can
+ * mean a load error was stored; inspect InfoGet or ThrowIfFailed. Invocation
+ * failures are reported at the Start or Poll boundary that encounters them. */
 XGE_API int xgeAsyncImageStartOwned(xge_async_owned request,const char* path,uint32_t flags);
+/* Start a pending texture request on its creator/graphics owner thread. Uses
+ * the image request's completion and error rules; a worker decodes pixels,
+ * but Poll creates the texture on the calling thread. */
 XGE_API int xgeAsyncTextureStartOwned(xge_async_owned request,const char* path,uint32_t flags);
 #if XGE_ENABLE_TEXT
-/* Matches the native FONT request contract: caller-thread load/completion,
- * including registered providers. ThreadingSet does not make font IO async. */
+/* Start a pending font request on its creator/graphics owner thread. Font IO
+ * and completion are synchronous even with threading enabled. Inspect the
+ * stored load result separately from this call's return status. */
 XGE_API int xgeAsyncFontStartOwned(xge_async_owned request,const char* path,float pixelSize);
 #endif
 #if XGE_ENABLE_AUDIO
@@ -2702,20 +2725,36 @@ XGE_API int xgeAsyncFontStartOwned(xge_async_owned request,const char* path,floa
  * The unclaimed stable Sound keeps the audio engine alive until Take/reset. */
 XGE_API int xgeAsyncSoundStartOwned(xge_async_owned request,const char* path);
 #endif
+/* Poll on the creator thread without waiting for an active worker. If ready,
+ * settle its result and deliver eligible completion. On success *status is
+ * XGE_ASYNC_*, not the stored load result. A callback can release the request. */
 XGE_API int xgeAsyncLoadPollOwned(xge_async_owned request,int* status);
+/* Mark a pending or loading request cancelled and suppress completion. Does
+ * not join a worker. Already cancelled is OK; ready or failed is unsupported. */
 XGE_API int xgeAsyncLoadCancelOwned(xge_async_owned request);
 /* Reset is explicit and nonblocking: active decoding/callbacks return BUSY.
  * It discards an unclaimed result and error; the callback remains registered. */
 XGE_API int xgeAsyncLoadResetOwned(xge_async_owned request);
+/* Return the stored failure status and install a reference to its diagnostic
+ * if present. Cancellation returns XGE_ERROR_INVALID_STATE with XERR_CANCELLED;
+ * other nonfailed states return XGE_OK. Does not clear the stored result. */
 XGE_API int xgeAsyncLoadThrowIfFailed(xge_async_owned request);
+/* Set or replace completion on the creator thread. Retain the supplied owner
+ * for registration and protect the invocation through return. NULL callback
+ * with NULL owner clears it; no earlier completion is replayed. An old-owner
+ * drop can fail after the new registration has been installed. */
 XGE_API int xgeAsyncLoadCallbackSetOwned(xge_async_owned request,xge_scene_proc callback,void* user,const xge_callback_owner_t* owner);
-/* One-time move; failure leaves the request's result intact. Image output
- * must be empty caller storage. Texture output is an independent owned ref. */
+/* Move a ready, unclaimed image into caller storage with no live pixels.
+ * A failed take leaves the image in the request. Free it with xgeImageFree. */
 XGE_API int xgeAsyncImageTakeOwned(xge_async_owned request,xge_image output);
+/* Move the ready texture's stable record to *output once, without copying it.
+ * A failed storage adoption leaves the result unclaimed. A non-NULL output
+ * owns the texture reference; release it with xgeTextureFree. */
 XGE_API int xgeAsyncTextureTakeOwned(xge_async_owned request,xge_texture* output);
 #if XGE_ENABLE_TEXT
-/* Transfers the private stable Font record without copying or allocating.
- * A failed adoption leaves the unclaimed result in the request. */
+/* Move the ready font's stable record to *output once, without copying or
+ * allocating it. A failed storage adoption leaves the result unclaimed.
+ * A non-NULL output owns the font reference; release it with xgeFontFree. */
 XGE_API int xgeAsyncFontTakeOwned(xge_async_owned request,xge_font* output);
 #endif
 #if XGE_ENABLE_AUDIO
@@ -2723,12 +2762,26 @@ XGE_API int xgeAsyncFontTakeOwned(xge_async_owned request,xge_font* output);
  * Taking twice is invalid; a failed language adoption must leave it unclaimed. */
 XGE_API int xgeAsyncSoundTakeOwned(xge_async_owned request,xge_sound* output);
 #endif
+/* Borrow the request's graph identity without retaining it. The graph traces
+ * the code owner, completion owner and stored XRT error. NULL yields an empty ref. */
 XGE_API xrtownershipref xgeAsyncLoadOwnership(xge_async_owned request);
+/* Get the static XRT hold/drop and collection adapter, or NULL for a ref
+ * outside the owned request family. */
 XGE_API const xrtownershipadapterv1* xgeAsyncLoadOwnershipAdapterV1(xrtownershipref ref);
+/* Get the static collection claim-preparation hooks, or NULL for a foreign ref.
+ * Preparation checks creator-thread admission and active native operations. */
 XGE_API const xrtownershippreparationv1* xgeAsyncLoadOwnershipPreparationV1(xrtownershipref ref);
+/* Get the static collection busy probe, or NULL for a foreign ref. A nonbusy
+ * probe does not guarantee that the decoder worker has exited. */
 XGE_API const xrtownershipquiescencev1* xgeAsyncLoadOwnershipQuiescenceV1(xrtownershipref ref);
+/* Get the static finish and checked-drop hooks, or NULL for a foreign ref.
+ * Finish releases the code owner after finalization. */
 XGE_API const xrtownershipfinishv2* xgeAsyncLoadOwnershipCompletionV2(xrtownershipref ref);
+/* Get the static finalization hooks, or NULL for a foreign ref. Finalization
+ * can report incomplete while the cancelled worker is still exiting. */
 XGE_API const xrtownershipfinalizationv1* xgeAsyncLoadOwnershipFinalizationV1(xrtownershipref ref);
+/* Test whether ref belongs to this family and is outside finalization,
+ * clearing and finishing states. This is not a creator-thread admission check. */
 XGE_API bool xgeAsyncLoadOwnershipReadReady(xrtownershipref ref);
 /* 异步解码图片（可走工作线程）。 */
 XGE_API int xgeAsyncImageLoad(xge_async_request pRequest, xge_image pImage, const char* sPath, uint32_t iFlags, xge_async_proc onComplete, void* pUser);
@@ -3025,22 +3078,49 @@ XGE_API void xgeEmojiPackClearDefault(void);
 /* 整形 UTF-8 文本为字形 run（kerning/emoji 识别由 desc 开关）。 */
 #if XGE_ENABLE_TEXT
 XGE_API int xgeTextShape(const xge_text_shape_desc_t* pDesc, xge_glyph_run_t* pRun);
-/* Immutable heap run; retained fonts must themselves own their records.
- * The descriptor/text/context are consumed synchronously, not retained. */
+/* Shape to an immutable heap run; clears *out on failure. Every retained font
+ * must own its record. The descriptor, UTF-8 text and context are read during
+ * the call only. Release the run with xgeGlyphRunFree; do not copy the record. */
 XGE_API int xgeTextShapeOwned(xge_glyph_run_t** out,const xge_text_shape_desc_t* desc);
-/* Positive native reference count; only runs created by TextShapeOwned. */
+/* Retain a live TextShapeOwned result. Returns the new count, or zero for
+ * an invalid run or overflow; the count is not atomic. */
 XGE_API int xgeGlyphRunAddRef(const xge_glyph_run_t* run);
+/* Borrow the immutable glyph array of a TextShapeOwned result. Keep a run
+ * reference while using it. Both outputs are required; failure clears any
+ * supplied outputs to NULL and zero. Count is in glyph records, not bytes. */
 XGE_API int xgeGlyphRunGetGlyphs(const xge_glyph_run_t* run,const xge_glyph_position_t** data,size_t* count);
+/* Borrow the run's interior caret records, which may be empty on success.
+ * Requires a live owned run and both outputs. Failure clears any supplied
+ * outputs to NULL and zero. Keep a run reference while reading the array. */
 XGE_API int xgeGlyphRunGetCarets(const xge_glyph_run_t* run,const xge_glyph_caret_t** data,size_t* count);
-/* New reference, or NULL for an item without a font; never a borrowed pointer. */
+/* Get the font at a zero-based glyph array index, not a text offset. Clears
+ * *out on failure; success gives an independent xgeFontFree reference or NULL
+ * for an item without a font. */
 XGE_API int xgeGlyphRunGetFont(const xge_glyph_run_t* run,size_t index,xge_font* out);
+/* Rasterize a code point, following the font's fallback chain on missing
+ * glyphs. *out is NULL on failure. The owned bitmap does not retain font;
+ * release the result with xgeGlyphBitmapResourceFree. */
 XGE_API int xgeFontGlyphRasterizeOwned(xge_glyph_bitmap_resource* out,xge_font font,uint32_t codepoint);
+/* Rasterize a glyph index in the given outline font without fallback lookup.
+ * *out is NULL on failure. Release the independent result with
+ * xgeGlyphBitmapResourceFree. */
 XGE_API int xgeFontGlyphRasterizeByIndexOwned(xge_glyph_bitmap_resource* out,xge_font font,int index);
+/* Retain a live bitmap resource. Returns the new count, or zero for NULL
+ * or overflow; the count is not atomic. */
 XGE_API int xgeGlyphBitmapResourceAddRef(xge_glyph_bitmap_resource bitmap);
+/* Drop one reference; the final drop frees both pixels and the resource.
+ * NULL is allowed. Do not free a pixel view separately. */
 XGE_API void xgeGlyphBitmapResourceFree(xge_glyph_bitmap_resource bitmap);
+/* Copy bitmap metrics, format and pixel byte count. Initialize info->iSize
+ * to sizeof(*info); failure leaves the supplied record unchanged. */
 XGE_API int xgeGlyphBitmapResourceGetInfo(xge_glyph_bitmap_resource bitmap,xge_glyph_bitmap_info_t* info);
+/* Borrow bitmap bytes while retaining the resource. Count is stride times
+ * height in bytes and may be zero. Both outputs are required; failure clears
+ * any supplied outputs to NULL and zero. */
 XGE_API int xgeGlyphBitmapResourceGetPixels(xge_glyph_bitmap_resource bitmap,const unsigned char** data,size_t* count);
-/* 释放整形输出的字形 run。 */
+/* Drop one owned run reference, freeing the record and its arrays on the
+ * final drop. For a caller-storage run, free its contents and zero the record
+ * without freeing the record itself. NULL is allowed. */
 XGE_API void xgeGlyphRunFree(xge_glyph_run_t* pRun);
 /* Return owned run storage in bytes; shared fonts and atlas resources are excluded. */
 XGE_API size_t xgeGlyphRunRetainedBytes(const xge_glyph_run_t* pRun);
@@ -3276,16 +3356,39 @@ XGE_API int xgePassCreateOwned(xge_pass* out,xge_render_target target,uint32_t c
 XGE_API int xgePassReleaseOwnerChecked(xge_pass pass,bool* consumed);
 XGE_API void xgePassFree(xge_pass pass);
 #if XGE_ENABLE_TEXT
+/* Owned font factories run on the graphics owner thread, clear *out on
+ * failure, and return one reference to release with xgeFontFree. Load a face
+ * from a resource path at positive pixel size; an ordinary load failure may
+ * use the configured global fallback. */
 XGE_API int xgeFontLoadOwned(xge_font* out,const char* path,float size);
+/* Load an owned font from bytes at positive pixel size. The face copies the
+ * input; the caller can release data on return. No global fallback on error. */
 XGE_API int xgeFontLoadMemoryOwned(xge_font* out,const void* data,int bytes,float size);
+/* Load an owned platform system font. NULL desc selects the default UI role;
+ * zero pixel size requests the platform default size. Unsupported platforms
+ * can return XGE_ERROR_UNSUPPORTED. The descriptor is call-scoped. */
 XGE_API int xgeFontLoadSystemOwned(xge_font* out,const xge_system_font_desc_t* desc);
+/* Create an owned instance at positive pixel size, retaining the source face
+ * and preserving its EM-sizing flag, but not sharing the source instance's
+ * atlas. A live source with an outline face is required. */
 XGE_API int xgeFontCreateSizedOwned(xge_font* out,xge_font source,float size);
 /* Native owned-record creation; desc is call-scoped and the face is retained. */
 XGE_API int xgeFontCreateOwned(xge_font* out,xge_font_face face,const xge_font_instance_desc_t* desc);
+/* Load an owned bitmap font from an XRF resource. Size and atlas contents
+ * come from the resource; no outline face is loaded. */
 XGE_API int xgeFontLoadXRFOwned(xge_font* out,const char* path);
+/* Load an owned XRF bitmap font from memory. Decoded atlas and glyph data
+ * are owned by the font; the input bytes are not retained. */
 XGE_API int xgeFontLoadXRFMemoryOwned(xge_font* out,const void* data,int bytes);
+/* Load the XRF cache with the outline face when compatible. A missing or
+ * unusable cache can fall back to an outline load and a write to xrf for the
+ * range starting at first with count code points. Some cache errors are fatal. */
 XGE_API int xgeFontLoadCachedOwned(xge_font* out,const char* ttf,const char* xrf,float size,uint32_t first,uint32_t count);
+/* Create a new owned instance of the configured global fallback face at
+ * size with flags. Reports XGE_ERROR_RESOURCE_FAILED when no face is set. */
 XGE_API int xgeFontFallbackGetOwned(xge_font* out,float size,uint32_t flags);
+/* Test whether a font record is native-refcount-owned, including CPU-owned
+ * cache records. Does not retain the font or imply graphics ownership. */
 XGE_API bool xgeFontIsOwned(const xge_font_t* font);
 #endif
 /* 编译顶点+片段着色器对。 */
