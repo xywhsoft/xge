@@ -155,15 +155,15 @@ static int text_edit_accessible_visible(const text_edit_accessible_layout* layou
 		const xui_text_edit_line_t* line = &data->pLines[row];
 		int logical_end = row < bottom ? data->pLines[row + 1].iStart : line->iEnd;
 		if ( logical_end <= after ) continue;
-		const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(layout->widget, data, layout->font, row);
+		const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(layout->widget, data, layout->font, row);
 		if ( bidi ) {
-			int next = after > line->iStart ? after - line->iStart : 0;
+			int next = __xuiTextEditBidiDisplayOffset(bidi, after > line->iStart ? after - line->iStart : 0);
 			int a, b;
-			while ( xuiVisualBidiVisible(bidi, left, right, next, &a, &b) ) {
-				const int start = a + line->iStart;
+			while ( xuiVisualBidiVisible(bidi->pBidi, left, right, next, &a, &b) ) {
+				const int start = __xuiTextEditSourceOffset(bidi, a, false) + line->iStart;
 				if ( found && start > *last ) return found;
 				if ( !found ) *first = start;
-				*last = b + line->iStart == line->iEnd ? logical_end : b + line->iStart;
+				*last = b == bidi->iTextSize ? logical_end : __xuiTextEditSourceOffset(bidi, b, true) + line->iStart;
 				found = 1;
 				next = b;
 			}
@@ -223,11 +223,11 @@ static float text_edit_accessible_scroll_x(const text_edit_accessible_layout* la
 	const float left = layout->clip.fX - layout->view.fX, width = layout->clip.fW;
 	const float scroll = data->fScrollX;
 	if ( a != b && a < line->iEnd && b > line->iStart ) {
-		const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(layout->widget, data, layout->font, row);
+		const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(layout->widget, data, layout->font, row);
 		int next = 0;
 		double first, last, x, y;
-		if ( bidi && xuiVisualBidiNextSpan(bidi, a - line->iStart, b - line->iStart, &next, &first, &last) ) {
-			while ( xuiVisualBidiNextSpan(bidi, a - line->iStart, b - line->iStart, &next, &x, &y) )
+		if ( bidi && __xuiTextEditBidiNextSpan(bidi, a - line->iStart, b - line->iStart, &next, &first, &last) ) {
+			while ( __xuiTextEditBidiNextSpan(bidi, a - line->iStart, b - line->iStart, &next, &x, &y) )
 				last = y;
 			/* Reveal the selected spans on the aligned row. If they cannot all fit,
 			 * use the corresponding visual edge, as in single-line Input. */

@@ -35,5 +35,7 @@ if errorlevel 1 exit /b %errorlevel%
 if errorlevel 1 exit /b %errorlevel%
 "%TEST%" "%SystemRoot%\Fonts\arial.ttf" --bidi-ime-wrap
 if errorlevel 1 exit /b %errorlevel%
+"%TEST%" "%SystemRoot%\Fonts\arial.ttf" --bidi-shy
+if errorlevel 1 exit /b %errorlevel%
 "%TEST%" "%SystemRoot%\Fonts\arial.ttf" --bidi-paragraphs
 exit /b %errorlevel%

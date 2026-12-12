@@ -4,6 +4,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -1031,6 +1032,179 @@ static int bidi_frame(void* user) { return bidi_frame_impl(user, 0); }
 static int bidi_ime_frame(void* user) { return bidi_frame_impl(user, 1); }
 static int bidi_wrap_ime_frame(void* user) { return bidi_frame_impl(user, 2); }
 
+static const char shy_word[] = "\xd7\x90\xd7\x91\xd7\x92-";
+static xui_draw_text_shape_range_proc shy_draw_next;
+static const void* shy_rtl_paint;
+static unsigned shy_paint_calls, shy_rtl_calls, shy_rtl_draws;
+
+static int shy_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+{
+	const int suffix = (int)sizeof(shy_word) - 1;
+	int result = bidi_shape_next(proxy, item, shape);
+	if (OK(result) && (item->iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT) && item->iTextSize >= suffix &&
+		!memcmp(item->sText + item->iTextSize - suffix, shy_word, suffix)) {
+		++shy_paint_calls;
+		if (item->iTextSize == suffix && (item->iFlags & XUI_TEXT_SHAPE_RTL)) {
+			++shy_rtl_calls;
+			shy_rtl_paint = shape->pPaint;
+		}
+	}
+	return result;
+}
+
+static int shy_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_shape_t* shape,
+	int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags)
+{
+	int result = shy_draw_next(proxy, draw, shape, start, end, rect, color, flags);
+	if (OK(result) && shy_rtl_paint && shy_rtl_paint == shape->pPaint && (flags & XUI_TEXT_RTL) &&
+		start == 0 && end == (int)sizeof(shy_word) - 1) ++shy_rtl_draws;
+	return result;
+}
+
+static int bidi_shy_frame(void* user)
+{
+	static const char text[] = "top\nAB \xd7\x90\xd7\x91\xd7\x92\xc2\xad"
+		"\xd7\x93\xd7\x94\xd7\x95\xd7\x96 CD";
+	static const char marked[] = "top\nAB \xd7\x90\xd7\x91\xe2\x80\x8e\xd7\x92\xd7\x93 CD";
+	enum { ROW_START = 4, ALEPH_END = 9, SHY_START = 13, SHY_END = 15, BYTES = sizeof(text) - 1 };
+	const char* mode = "TextEdit bidi display soft hyphen";
+	const xui_context_desc_t options = {.iSize = sizeof(options), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	const xui_surface_desc_t surface = {.iWidth = WIDTH, .iHeight = HEIGHT, .iKind = XUI_SURFACE_KIND_TEXTURE,
+		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
+	fixture f = {.host = xgePlatformNativeHandle(), .native = 1};
+	xui_proxy_t proxy = xuiProxyXge();
+	bidi_shape_next = proxy.textShape;
+	shy_draw_next = proxy.drawTextShapeRange;
+	proxy.textShape = shy_shape;
+	proxy.drawTextShapeRange = shy_draw;
+	xui_surface image = NULL;
+	xui_font font = NULL;
+	xui_widget root;
+	xui_text_shape_t lead = {0}, rtl = {0};
+	xui_internal_accessible_text_range* range = NULL;
+	xui_rect_t rects[3];
+	uint64_t a, b, bytes, count;
+	char source[sizeof(text)];
+
+	REQUIRE(IsWindow(f.host) && proxy.surfaceReadRGBA && shy_draw_next &&
+		OK(proxy.fontLoadFile(&proxy, &font, user, 24.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(proxy.surfaceCreate(&proxy, &image, &surface)));
+	const xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .pFont = font, .sText = text, .bWordWrap = 1,
+		.iSelectionColor = XUI_COLOR_RGBA(0, 255, 255, 255)};
+	REQUIRE(OK(xuiCreateEx(&options, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
+		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
+		OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
+		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 250, 196})) && OK(xuiLayout(f.context)) &&
+		ime_render(&proxy, f.context, image, ime_pixels));
+	xui_text_item_t item = {.iSize = sizeof(item), .pFont = font, .sText = "AB ", .iTextSize = 3};
+	REQUIRE(OK(xuiTextShape(f.context, &item, &lead)));
+	item.sText = shy_word; item.iTextSize = sizeof(shy_word) - 1; item.iFlags = XUI_TEXT_SHAPE_RTL;
+	REQUIRE(OK(xuiTextShape(f.context, &item, &rtl)) && rtl.iClusterCount == 4 &&
+		rtl.pClusters[3].iTextStart == 6 && rtl.pClusters[3].fAdvance >= 5);
+	const int outer_width = (int)ceilf(250 - xuiTextEditGetTextRect(f.edit).fW + lead.fWidth + rtl.fWidth + 2);
+	const float hyphen_width = rtl.pClusters[3].fAdvance;
+	for (int pass = 0; pass < 3; ++pass) {
+		const int narrow = pass != 1;
+		shy_paint_calls = shy_rtl_calls = shy_rtl_draws = 0;
+		shy_rtl_paint = NULL;
+		REQUIRE(OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, narrow ? outer_width : 250, 196})) &&
+			OK(xuiLayout(f.context)) && OK(xuiTextEditSetSelection(f.edit, SHY_START, SHY_END)) &&
+			ime_render(&proxy, f.context, image, ime_pixels));
+		const xui_rect_t world = xuiWidgetGetWorldRect(f.edit), view = xuiTextEditGetTextRect(f.edit);
+		const xui_rect_t caret = xuiTextEditGetCursorRect(f.edit);
+		const float left = world.fX + view.fX + lead.fWidth;
+		const int y = world.fY + caret.fY + caret.fH / 2;
+		const int hyphen = (int)roundf(left + hyphen_width * .25f);
+		const int near_word = (int)roundf(left + hyphen_width * .75f);
+		const int aleph = (int)(left + rtl.fWidth - rtl.pClusters[0].fAdvance * .5f);
+		const int lines = xuiTextEditGetLineCount(f.edit);
+		printf("  pass=%d width=%d rows=%d y=%d hyphen x=%.1f..%.1f, shape=%u (RTL=%u), RTL draw=%u\n",
+			pass, view.fW, lines, y, left, left + hyphen_width, shy_paint_calls, shy_rtl_calls, shy_rtl_draws);
+		REQUIRE(y >= 6 && y + 6 < HEIGHT && hyphen >= 0 && aleph < WIDTH);
+		xui_internal_accessible_text_request request = {XUI_INTERNAL_TEXT_SELECTION, 0, 0, 0};
+		REQUIRE(OK(xuiInternalAccessibilityCreateTextRange(f.edit, 1, &request, &range)) && range &&
+			OK(range->ops->getOffsets(range, &a, &b, &bytes)) &&
+			OK(range->ops->getText(range, source, sizeof(source), &count)));
+		CHECK(a == SHY_START && b == SHY_END && bytes == BYTES && count == 2 && !strcmp(source, "\xc2\xad"),
+			"the selected bytes contain U+00AD, never a literal ASCII hyphen");
+		REQUIRE(OK(range->ops->getRects(range, rects, 3, &count)));
+		if (narrow) {
+			CHECK(lines > 2 && shy_paint_calls > 0, "the wrapped display provider sends a real '-' with the Hebrew word to native shaping");
+			CHECK(shy_rtl_calls > 0 && shy_rtl_draws > 0,
+				"the virtual hyphen is shaped and drawn with the RTL run, not the LTR prefix");
+			CHECK(count == 1 && fabsf(rects[0].fX - left) <= 1 &&
+				fabsf(rects[0].fW - hyphen_width) <= 1 &&
+				bidi_selection_pixels(hyphen, y - 6, hyphen + 1, y + 6) > 0 &&
+				bidi_selection_pixels(aleph, y - 6, aleph + 1, y + 6) == 0,
+				"selecting only SHY highlights the visible hyphen at the left edge of the RTL run");
+		} else {
+			CHECK(lines == 2 && !shy_paint_calls && !count,
+				"widening removes the virtual glyph and leaves the same source selection at zero width");
+		}
+		range->ops->release(range); range = NULL;
+		if (!narrow) {
+			request = (xui_internal_accessible_text_request){XUI_INTERNAL_TEXT_POINT, 0, left + 1, y};
+			REQUIRE(OK(xuiInternalAccessibilityCreateTextRange(f.edit, 1, &request, &range)) && range &&
+				OK(range->ops->getOffsets(range, &a, &b, &bytes)));
+			CHECK(a == 23 && b == 23 && bytes == BYTES,
+				"the left edge of the widened RTL run still maps past the hidden SHY to the source word end");
+			range->ops->release(range); range = NULL;
+			continue;
+		}
+
+		if (pass == 0) {
+			REQUIRE(OK(xuiTextEditSetSelection(f.edit, 0, 0)) && begin(&f, hyphen, y) && end(&f, hyphen, y));
+			const xui_rect_t hit = xuiTextEditGetCursorRect(f.edit);
+			CHECK(bounds(&f, SHY_END, SHY_END) && hit.fY == caret.fY && fabsf(world.fX + hit.fX - left) <= 1,
+				"clicking the left half of the RTL hyphen hits its source end on the wrapped row");
+		}
+		request = (xui_internal_accessible_text_request){XUI_INTERNAL_TEXT_POINT, 0, near_word, y};
+		REQUIRE(OK(xuiInternalAccessibilityCreateTextRange(f.edit, 1, &request, &range)) && range &&
+			OK(range->ops->getOffsets(range, &a, &b, &bytes)) && OK(range->ops->select(range)));
+		CHECK(a == SHY_START && b == SHY_START && bytes == BYTES && bounds(&f, SHY_START, SHY_START),
+			"the other half returns the source start through the native point range");
+		range->ops->release(range); range = NULL;
+
+		REQUIRE(OK(xuiTextEditSetSelection(f.edit, ROW_START, ALEPH_END)) &&
+			ime_render(&proxy, f.context, image, ime_pixels));
+		CHECK(bidi_selection_pixels((int)left - 2, y - 6, (int)left - 1, y + 6) > 0 &&
+			bidi_selection_pixels(hyphen, y - 6, hyphen + 1, y + 6) == 0 &&
+			bidi_selection_pixels(aleph, y - 6, aleph + 1, y + 6) > 0,
+			"a logical mixed selection paints separated LTR and RTL spans, excluding the virtual hyphen");
+	}
+	xui_internal_accessible_text_request document = {XUI_INTERNAL_TEXT_DOCUMENT, 0, 0, 0};
+	REQUIRE(OK(xuiInternalAccessibilityCreateTextRange(f.edit, 1, &document, &range)) && range &&
+		OK(range->ops->getOffsets(range, &a, &b, &bytes)) &&
+		OK(range->ops->getText(range, source, sizeof(source), &count)));
+	CHECK(a == 0 && b == BYTES && bytes == BYTES && count == BYTES && !strcmp(source, text) &&
+		!strcmp(xuiTextEditGetText(f.edit), text) && !xuiTextEditCanUndo(f.edit),
+		"the document range and editor retain the exact UTF-8 before and after the wrap");
+	range->ops->release(range); range = NULL;
+
+	REQUIRE(OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 250, 196})) &&
+		OK(xuiTextEditSetText(f.edit, marked)) && OK(xuiLayout(f.context)) &&
+		OK(xuiTextEditSetSelection(f.edit, 11, 14)) && ime_render(&proxy, f.context, image, ime_pixels));
+	const xui_rect_t world = xuiWidgetGetWorldRect(f.edit), view = xuiTextEditGetTextRect(f.edit);
+	const xui_rect_t caret = xuiTextEditGetCursorRect(f.edit);
+	xui_internal_accessible_text_request point = {XUI_INTERNAL_TEXT_POINT, 0,
+		world.fX + view.fX + lead.fWidth + 1, world.fY + caret.fY + caret.fH / 2};
+	REQUIRE(OK(xuiInternalAccessibilityCreateTextRange(f.edit, 1, &point, &range)) && range &&
+		OK(range->ops->getOffsets(range, &a, &b, &bytes)));
+	CHECK(a == 11 && b == 11 && bytes == sizeof(marked) - 1,
+		"a stripped LRM still separates two RTL runs; the left edge hits the end of the first run");
+cleanup:
+	if (range) range->ops->release(range);
+	xuiTextShapeFree(&rtl);
+	xuiTextShapeFree(&lead);
+	if (GetCapture() == f.host) (void)ReleaseCapture();
+	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
+	if (image) proxy.surfaceDestroy(&proxy, image);
+	if (font) proxy.fontDestroy(&proxy, font);
+	xgeQuit();
+	return XGE_OK;
+}
+
 static int bidi_paragraph_frame(void* user)
 {
 	static const char text[] = "L0\r\n" "\xd7\x90\xd7\x91 CD \xd7\x92\xd7\x93" "\nR1";
@@ -1152,6 +1326,7 @@ int main(int argc, char** argv)
 		else if (!strcmp(argv[2], "--bidi")) frame_proc = bidi_frame;
 		else if (!strcmp(argv[2], "--bidi-ime")) frame_proc = bidi_ime_frame;
 		else if (!strcmp(argv[2], "--bidi-ime-wrap")) frame_proc = bidi_wrap_ime_frame;
+		else if (!strcmp(argv[2], "--bidi-shy")) frame_proc = bidi_shy_frame;
 		else if (!strcmp(argv[2], "--bidi-paragraphs")) frame_proc = bidi_paragraph_frame;
 		else return 2;
 	}

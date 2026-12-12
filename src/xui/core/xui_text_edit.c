@@ -73,7 +73,11 @@ typedef struct xui_text_edit_paint_cache_t {
 	uint32_t iUseStamp;
 	xui_text_shape_t tShape;
 	xui_visual_bidi_line* pBidi;
+	int* pDisplaySource;
+	bool bDisplayHyphen;
 } xui_text_edit_paint_cache_t;
+
+#include "xui_text_edit_bidi.inl"
 
 typedef struct xui_text_edit_data_t {
 	xui_live_text_owner* pAccessibleText;
@@ -915,7 +919,8 @@ static int __xuiTextEditPaintCacheEntryFree(xui_text_edit_data_t* data,
         if(fontConsumed)entry->pFont=NULL;else waiting=true;
     }
     if(!waiting) {
-        xrtFree(entry->sText);xrtFree(entry->pAdvances);memset(entry,0,sizeof(*entry));*complete=true;
+        xrtFree(entry->sText);xrtFree(entry->pAdvances);xrtFree(entry->pDisplaySource);
+        memset(entry,0,sizeof(*entry));*complete=true;
     }
     status=xuiInternalCleanupEnd(NULL,&receipt);
     return status!=XUI_OK ? status:waiting ? XUI_STATUS_DEFERRED:XUI_OK;
@@ -1097,18 +1102,18 @@ static xui_text_edit_paint_cache_t* __xuiTextEditPaintCacheEnsureImpl(xui_widget
 	pEntry->iDpiGeneration = iDpiGeneration;
 	pEntry->iUseStamp = ++pData->iPaintUseStamp;
 	const xui_text_edit_line_t* row = &pData->pLines[iLine];
-	if ( iTextSize == row->iEnd - row->iStart &&
-	     xuiInternalTextCopyDisplay(pData->sText + row->iStart, iTextSize, NULL) == iTextSize ) {
-		xui_text_bidi bidi = __xuiTextEditBidiParagraph(pWidget, pData, iLine);
-		if ( bidi != NULL ) {
-			int start = pData->iBidiParagraphStart;
+	xui_text_bidi bidi = __xuiTextEditBidiParagraph(pWidget, pData, iLine);
+	const bool mappedBidi = bidi && iTextSize != row->iEnd - row->iStart;
+	if ( bidi != NULL ) {
+		int start = pData->iBidiParagraphStart;
+		if ( iTextSize == row->iEnd - row->iStart ) {
 			iRet = xuiVisualBidiBuild(pWidget, pFont, xuiInternalTextBidiText(bidi), bidi,
 				(size_t)(row->iStart - start), (size_t)(row->iEnd - start), &pEntry->pBidi);
 			if ( iRet == XUI_OK ) { pEntry->bValid = 1; return pEntry; }
 			if ( pEntry->pBidi ) return NULL;
 		}
 	}
-	if ( bChunked ) {
+	if ( bChunked && !mappedBidi ) {
 		iRet = xuiInternalTextChunkCacheEnsure(xuiWidgetGetContext(pWidget),
 			&pEntry->tChunks, pFont, sText, iTextSize, iDpiGeneration);
 		if ( iRet == XUI_OK ) {
@@ -1127,6 +1132,13 @@ static xui_text_edit_paint_cache_t* __xuiTextEditPaintCacheEnsureImpl(xui_widget
 	}
 	memcpy(pEntry->sText, sText, (size_t)iTextSize);
 	pEntry->sText[iTextSize] = '\0';
+	if ( mappedBidi ) {
+		int start = pData->iBidiParagraphStart;
+		iRet = __xuiTextEditBuildProjectedBidi(pWidget, pFont, bidi,
+			(size_t)(row->iStart - start), (size_t)(row->iEnd - start), pEntry);
+		if ( iRet == XUI_OK ) { pEntry->bValid = 1; return pEntry; }
+		if ( pEntry->pBidi ) return NULL;
+	}
 	memset(&tItem, 0, sizeof(tItem));
 	tItem.iSize = sizeof(tItem);
 	tItem.pFont = pFont;
@@ -1179,11 +1191,15 @@ static xui_text_edit_paint_cache_t* __xuiTextEditLineShapeEnsure(xui_widget pWid
 	if ( pData == NULL || iLine < 0 || iLine >= pData->iLineCount ) return NULL;
 	pLine = &pData->pLines[iLine];
 	if ( pLine->iEnd <= pLine->iStart ) return NULL;
-	return __xuiTextEditPaintCacheEnsure(pWidget, pData, pFont, iLine,
-		pData->sText + pLine->iStart, pLine->iEnd - pLine->iStart);
+	const char* text = pData->sText + pLine->iStart;
+	int bytes = pLine->iEnd - pLine->iStart;
+	if ( pData->tTextLayout.pLayout &&
+	     xuiInternalTextLayoutGetDisplayLine(pData->tTextLayout.pLayout, iLine, &text, &bytes) != XUI_OK )
+		return NULL;
+	return __xuiTextEditPaintCacheEnsure(pWidget, pData, pFont, iLine, text, bytes);
 }
 
-static const xui_visual_bidi_line* __xuiTextEditBidiLine(xui_widget widget,
+static const xui_text_edit_paint_cache_t* __xuiTextEditBidiLine(xui_widget widget,
 	xui_text_edit_data_t* data, xui_font font, int line)
 {
 	if ( !font || line < 0 || line >= data->iLineCount ) return NULL;
@@ -1191,17 +1207,19 @@ static const xui_visual_bidi_line* __xuiTextEditBidiLine(xui_widget widget,
 	if ( size <= 0 ) return NULL;
 	uint32_t dpi = widget->pContext->iDpiGeneration;
 	const bool projection = data->sText == data->sImeDisplay;
+	/* Rebuilds invalidate the row entries. Their size is in display bytes,
+	 * so it is not necessarily the length of the source row. */
 	for ( int i = 0; i < data->iPaintCacheCount; ++i ) {
 		xui_text_edit_paint_cache_t* entry = &data->arrPaintCache[i];
 		if ( entry->bValid && entry->bImeProjection == projection && entry->iLine == line && entry->pFont == font &&
-		     entry->iDpiGeneration == dpi && entry->iTextSize == size ) {
+		     entry->iDpiGeneration == dpi ) {
 			entry->iUseStamp = ++data->iPaintUseStamp;
-			return entry->pBidi;
+			return entry->pBidi ? entry : NULL;
 		}
 	}
 	if ( !__xuiTextEditBidiParagraph(widget, data, line) ) return NULL;
 	xui_text_edit_paint_cache_t* entry = __xuiTextEditLineShapeEnsure(widget, data, font, line);
-	return entry ? entry->pBidi : NULL;
+	return entry && entry->pBidi ? entry : NULL;
 }
 
 static float __xuiTextEditPaintCacheWidth(const xui_text_edit_paint_cache_t* pEntry)
@@ -1256,7 +1274,7 @@ static int __xuiTextEditLineShapeAdvance(xui_text_edit_paint_cache_t* pEntry,
 	int iLo;
 	int iHi;
 	if ( pEntry != NULL && pAdvance != NULL && pEntry->pBidi != NULL ) {
-		*pAdvance = (float)xuiVisualBidiLogicalAdvance(pEntry->pBidi, iOffset);
+		*pAdvance = (float)xuiVisualBidiLogicalAdvance(pEntry->pBidi, __xuiTextEditBidiDisplayOffset(pEntry, iOffset));
 		return XUI_OK;
 	}
 	if ( pEntry == NULL || pAdvance == NULL || pEntry->pAdvances == NULL )
@@ -1632,9 +1650,9 @@ static xui_vec2_t __xuiTextEditMeasureRange(xui_widget pWidget, xui_text_edit_da
 static float __xuiTextEditCaretAdvance(xui_widget widget, xui_text_edit_data_t* data,
 	xui_font font, int line, int cursor, bool trailing)
 {
-	const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(widget, data, font, line);
+	const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(widget, data, font, line);
 	const int start = data->pLines[line].iStart;
-	return bidi ? (float)xuiVisualBidiCaretX(bidi, cursor - start, trailing) :
+	return bidi ? (float)__xuiTextEditBidiCaretX(bidi, cursor - start, trailing) :
 		__xuiTextEditMeasureRange(widget, data, font, start, cursor).fX;
 }
 
@@ -2757,7 +2775,7 @@ static bool __xuiTextEditBidiArrow(xui_widget widget, xui_text_edit_data_t* data
 	xui_text_edit_data_t resolved;
 	__xuiTextEditResolve(widget, data, &resolved);
 	int line = __xuiTextEditFindLineForCursor(data);
-	const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(widget, data, resolved.pFont, line);
+	const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(widget, data, resolved.pFont, line);
 	const xui_text_edit_line_t* row = &data->pLines[line];
 	bool trailing = data->bCaretTrailing;
 	int at;
@@ -2767,17 +2785,18 @@ static bool __xuiTextEditBidiArrow(xui_widget widget, xui_text_edit_data_t* data
 		double left, edge;
 		__xuiTextEditSelectionRange(data, &first, &last);
 		if ( first < row->iStart || last > row->iEnd ||
-		     !xuiVisualBidiNextSpan(bidi, first - row->iStart, last - row->iStart, &next, &left, &edge) )
+		     !__xuiTextEditBidiNextSpan(bidi, first - row->iStart, last - row->iStart, &next, &left, &edge) )
 			return false;
 		if ( right ) {
 			double a, b;
-			while ( xuiVisualBidiNextSpan(bidi, first - row->iStart, last - row->iStart, &next, &a, &b) ) {
+			while ( __xuiTextEditBidiNextSpan(bidi, first - row->iStart, last - row->iStart, &next, &a, &b) ) {
 				left = a; edge = b;
 			}
 		}
-		at = xuiVisualBidiHit(bidi, right ? nextafter(edge, left) : left, &trailing);
+		at = __xuiTextEditBidiHit(bidi, right ? nextafter(edge, left) : left, false, &trailing);
 	} else if ( bidi ) {
-		at = xuiVisualBidiStep(bidi, data->iCursor - row->iStart, right, &trailing);
+		at = xuiVisualBidiStep(bidi->pBidi, __xuiTextEditBidiDisplayOffset(bidi, data->iCursor - row->iStart), right, &trailing);
+		at = __xuiTextEditSourceOffset(bidi, at, trailing);
 	} else {
 		if ( data->iCursor != (right ? row->iEnd : row->iStart) ) return false;
 		at = -1;
@@ -2792,7 +2811,7 @@ static bool __xuiTextEditBidiArrow(xui_widget widget, xui_text_edit_data_t* data
 		bidi = __xuiTextEditBidiLine(widget, data, resolved.pFont, line);
 		if ( !bidi && !fromBidi ) return false;
 		trailing = !right;
-		at = bidi ? xuiVisualBidiHit(bidi, right ? 0.0 : bidi->width, &trailing) :
+		at = bidi ? __xuiTextEditBidiHit(bidi, right ? 0.0 : bidi->pBidi->width, false, &trailing) :
 			(right ? 0 : row->iEnd - row->iStart);
 	}
 	(void)__xuiTextEditMoveCursorWithAffinity(widget, data, row->iStart + at, extend, line, trailing);
@@ -2862,9 +2881,9 @@ static int __xuiTextEditMoveCursorVertical(xui_widget pWidget, xui_text_edit_dat
 	}
 	fQueryX = pData->fPreferredCaretX;
 	pLine = &pData->pLines[iTarget];
-	const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(pWidget, pData, tResolved.pFont, iTarget);
+	const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(pWidget, pData, tResolved.pFont, iTarget);
 	if ( bidi ) {
-		iPos = pLine->iStart + xuiVisualBidiHit(bidi, fQueryX, &trailing);
+		iPos = pLine->iStart + __xuiTextEditBidiHit(bidi, fQueryX, false, &trailing);
 		goto move;
 	}
 	if ( pData->tTextLayout.pLayout != NULL &&
@@ -2935,8 +2954,8 @@ static int __xuiTextEditOffsetOnLine(xui_widget pWidget, xui_text_edit_data_t* p
 	float fPrev, fNext;
 	int iPos, iNext;
 	if ( trailing ) *trailing = false;
-	const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(pWidget, pData, pFont, iLine);
-	if ( bidi ) return pLine->iStart + xuiVisualBidiHitMode(bidi, fQueryX, bGlyph != 0, trailing);
+	const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(pWidget, pData, pFont, iLine);
+	if ( bidi ) return pLine->iStart + __xuiTextEditBidiHit(bidi, fQueryX, bGlyph != 0, trailing);
 	if ( fQueryX <= 0.0f ) {
 		return pLine->iStart;
 	}
@@ -3351,14 +3370,14 @@ static int __xuiTextEditNextRangeRect(xui_widget widget, xui_text_edit_data_t* d
 	const xui_text_edit_line_t* row = &data->pLines[line];
 	int a = (first > row->iStart ? first : row->iStart) - row->iStart;
 	int b = (last < row->iEnd ? last : row->iEnd) - row->iStart;
-	const xui_visual_bidi_line* bidi = a < b ? __xuiTextEditBidiLine(widget, data, font, line) : NULL;
+	const xui_text_edit_paint_cache_t* bidi = a < b ? __xuiTextEditBidiLine(widget, data, font, line) : NULL;
 	if ( !bidi ) {
 		if ( *next ) return 0;
 		*next = 1;
 		return __xuiTextEditRangeRect(widget, data, font, view, line, first, last, rect);
 	}
 	double left, right;
-	while ( xuiVisualBidiNextSpan(bidi, a, b, next, &left, &right) ) {
+	while ( __xuiTextEditBidiNextSpan(bidi, a, b, next, &left, &right) ) {
 		const double origin = (double)view.fX - data->fScrollX;
 		left = fmax(left + origin, view.fX);
 		right = fmin(right + origin, (double)view.fX + view.fW);
@@ -3440,7 +3459,7 @@ static int __xuiTextEditDrawFindRangeLine(xui_widget pWidget, xui_draw_context p
 	} else if ( (iHitEnd <= iHitStart) && !((iStart <= pLine->iEnd) && (iEnd > pLine->iEnd)) ) {
 		return XUI_OK;
 	}
-	const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(pWidget, pData, pResolved->pFont, iLine);
+	const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(pWidget, pData, pResolved->pFont, iLine);
 	if ( bidi != NULL && iHitEnd > iHitStart ) {
 		int next = 0;
 		while ( __xuiTextEditNextRangeRect(pWidget, pData, pResolved->pFont, tContent, iLine,
@@ -3456,7 +3475,7 @@ static int __xuiTextEditDrawFindRangeLine(xui_widget pWidget, xui_draw_context p
 	fX1 = tContent.fX + tPrefix1.fX - pData->fScrollX;
 	if ( bidi != NULL ) {
 		fX0 = fX1 = tContent.fX - pData->fScrollX +
-			(float)xuiVisualBidiCaretX(bidi, iHitStart - pLine->iStart, false);
+			(float)__xuiTextEditBidiCaretX(bidi, iHitStart - pLine->iStart, false);
 	}
 	if ( fX1 <= fX0 ) fX1 = fX0 + 3.0f;
 	if ( fX0 < tContent.fX ) fX0 = tContent.fX;
@@ -3534,12 +3553,12 @@ static int __xuiTextEditDrawImeUnderlineLine(xui_widget pWidget, xui_draw_contex
 	const float y = tContent.fY + pLine->fY - pData->fScrollY + pData->fLineHeight - 2.0f;
 	const uint32_t color = pData->iImeAttribute == XUI_IME_ATTRIBUTE_INPUT_ERROR ?
 		XUI_COLOR_RGBA(220, 38, 38, 255) : pResolved->iCursorColor;
-	const xui_visual_bidi_line* bidi = __xuiTextEditBidiLine(pWidget, pData, pResolved->pFont, iLine);
+	const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(pWidget, pData, pResolved->pFont, iLine);
 	if ( bidi ) {
 		int next = 0;
 		double left, right;
 		double origin = (double)tContent.fX - pData->fScrollX;
-		while ( xuiVisualBidiNextSpan(bidi, iHitStart - pLine->iStart, iHitEnd - pLine->iStart,
+		while ( __xuiTextEditBidiNextSpan(bidi, iHitStart - pLine->iStart, iHitEnd - pLine->iStart,
 		         &next, &left, &right) ) {
 			tUnderline = xuiInternalRectIntersect(tContent,
 				xuiInternalRectFromFloatNearest((float)(origin + left), y, (float)(right - left), 1.0f));
@@ -3695,7 +3714,8 @@ static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDr
 				}
 				if ( pPaintEntry != NULL && pPaintEntry->pBidi != NULL ) {
 					iRet = xuiVisualBidiDraw(pProxy, pDraw, pPaintEntry->pBidi, tResolved.pFont,
-						sLineText, tContent, tContent.fX - pData->fScrollX, fY, iText, false);
+						pPaintEntry->sText ? pPaintEntry->sText : sLineText, tContent,
+						tContent.fX - pData->fScrollX, fY, iText, false);
 				} else if ( pPaintEntry != NULL && pPaintEntry->bChunked ) {
 					iRet = xuiInternalTextChunkCacheDraw(pProxy, pDraw,
 						&pPaintEntry->tChunks, tContent,
