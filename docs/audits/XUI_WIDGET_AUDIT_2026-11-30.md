@@ -2561,3 +2561,14 @@ MessageList 正文 TextPattern、DocumentEditor 复杂 RTL 的进程外范围、
 接口注释再补齐 **62 项**：XGE 字体请求及字形所有权 37 项（`d73b71ad`），XUI 终端、文件对话框、消息列表及共享调用域 25 项（`298bfb81`）。门禁欠注释 **795 → 733**，未改声明、门禁或基线；公开头语法检查通过。完整 Windows SDK 的 6,670 个导出名称和序号不变；公开头注释仍会改变精确 ABI 指纹。最终 DLL 复跑 CodeEdit 八组双向用例及 CodeDocument 保存状态白盒均通过。
 
 DocumentEditor 实际读屏及 Win10 ConPTY 缩放后强制关闭未测。累计控件级验收 **61/66**。
+
+## 第一百六十五批：ConPTY 关闭与读屏实机入口
+
+| 控件 | 本轮结果 | 仍需验收 |
+| --- | --- | --- |
+| Terminal | Win10 19045 上的原生缩放完成后，旧 DLL 销毁仍存活的 ConPTY 客户端时 **23/24** 次通过，另一次超过 6 秒。只调换关闭和强制终止顺序仍出现超时。修复在关闭期间保持输出端可读，由独立读取线程排空尾部输出；停止和回收管道线程，不进入控件或回调。依据 [ClosePseudoConsole 文档](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole) 处理旧版同步关闭。[原生回归](../../tests/xui/build_terminal_win32_conpty_resize_test.bat)在最终 DLL 上通过 **13 个模式**，包含持续输出、缩放、拖选和粘贴背压；反复缩放后销毁 **48/48**、显式终止 **16/16**、有未读粘贴时缩放并终止 **16/16**，三项实测最长 **16 ms**。 `a36e46ea` | 本轮列入验收；未在本轮补跑其他 Windows 版本。 |
+| DocumentEditor | 新增 [Narrator／NVDA 实机步骤](../../tests/xui/DOCUMENT_EDITOR_WIN32_SCREEN_READER.md)，配套 `xui_document --sr-rtl` 提供同一份 RTL／CRLF／字符实体样本及可恢复裁剪，并区分系统键盘焦点、真实朗读和 UIA 范围。范例链接最终 SDK；夹具离屏核查 Tab 顺序、焦点返回、双向选区及裁剪保持，独立进程的 9 个 UIA 模式 **234/234**。 `d9834145` | 尚未运行真实读屏软件。 |
+
+API 注释门禁补齐 **95 项**：XGE 3D 资源所有权 52 项（`39b10859`），XUI 控件生命周期、输入及无障碍桥接 43 项（`2b81fd21`）。欠注释 **733 → 638**，公开头语法、CodeDocument 保存状态白盒均通过，未改门禁或基线。SDK 的 6,670 个命名导出和序号不变；公开头注释仍会改变精确 ABI 指纹。
+
+累计控件级验收 **62/66**。四项仍开放：CodeEdit 的跨软折行预编辑及实体 IME、TextEdit 实体 IME、DocumentEditor 实际读屏、FileDialog 的 SMB 和移动盘。本轮未使用模拟结果代替实机验收。
