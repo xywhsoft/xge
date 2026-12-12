@@ -58,9 +58,7 @@ typedef struct xui_proxy_xge_input_transform_t {
 	xui_context pContext;
 	xui_rect_t tWindowRect;
 	xui_size_t tViewport;
-	xui_rect_t tCandidateLocalRect;
 	int bValid;
-	int bHasCandidateLocalRect;
 } xui_proxy_xge_input_transform_t;
 
 static xui_proxy_xge_input_transform_t g_xuiProxyXgeInputTransform;
@@ -902,8 +900,6 @@ static int __xuiProxyXgeImeSetCandidateRect(xui_proxy pProxy, xui_rect_t tRect)
 	}
 	(void)pProxy;
 	pTransform = &g_xuiProxyXgeInputTransform;
-	pTransform->tCandidateLocalRect = tRect;
-	pTransform->bHasCandidateLocalRect = 1;
 	if ( pTransform->bValid && pTransform->tViewport.iW > 0 &&
 	     pTransform->tViewport.iH > 0 ) {
 		tXgeRect.fX = pTransform->tWindowRect.fX +
@@ -2821,7 +2817,6 @@ fail:
 static int __xuiProxyXgeImeCandidateSync(xui_context pContext)
 {
 	xge_ime_candidate_info_t tInfo;
-	xge_rect_t tCandidateRect;
 	xui_proxy_t tProxy;
 	xui_proxy pProxy;
 	xui_font pFont;
@@ -2907,16 +2902,8 @@ static int __xuiProxyXgeImeCandidateSync(xui_context pContext)
 			(xui_rect_t){0.0f, 0.0f, fWidth, (float)iRows * 28.0f});
 		(void)xuiPopupSetOwner(g_xuiProxyXgeImeUi.pPopup, pFocus);
 		(void)xuiPopupSetContentSize(g_xuiProxyXgeImeUi.pPopup, fWidth, (float)iRows * 28.0f);
-		memset(&tCandidateRect, 0, sizeof(tCandidateRect));
-		if ( g_xuiProxyXgeInputTransform.pContext == pContext &&
-		     g_xuiProxyXgeInputTransform.bHasCandidateLocalRect ) {
-			tAnchor = g_xuiProxyXgeInputTransform.tCandidateLocalRect;
-		} else if ( xgeImeGetCandidateRect(&tCandidateRect) == XGE_OK ) {
-			tAnchor = (xui_rect_t){tCandidateRect.fX, tCandidateRect.fY,
-				tCandidateRect.fW, tCandidateRect.fH};
-		} else {
-			tAnchor = xuiWidgetGetWorldRect(pFocus);
-		}
+		tAnchor = xuiHasImeCandidateRect(pContext) ?
+			xuiGetImeCandidateRect(pContext) : xuiWidgetGetWorldRect(pFocus);
 		(void)xuiPopupSetAnchorRect(g_xuiProxyXgeImeUi.pPopup, tAnchor);
 		(void)xuiPopupSetOpen(g_xuiProxyXgeImeUi.pPopup, 1);
 	}
@@ -3480,6 +3467,17 @@ static int __xuiProxyXgePumpQueuedInput(xui_context pContext,
 	iModifiers = __xuiProxyXgeInputModifiers();
 	iRet = xuiInputSetModifiers(pContext, iModifiers);
 	if ( iRet != XUI_OK ) return iRet;
+#if XUI_ENABLE_POPUP && XUI_ENABLE_LIST_VIEW
+	/* TSF can publish the list before the corresponding preedit. Use the
+	 * final local caret without refreshing the list or reopening the popup. */
+	xui_widget popup = g_xuiProxyXgeImeUi.pPopup;
+	if ( g_xuiProxyXgeImeUi.pContext == pContext && popup && !g_xuiProxyXgeImeUi.bSyncing &&
+	     xuiHasImeCandidateRect(pContext) && xuiPopupIsOpen(popup) &&
+	     xuiPopupGetOwner(popup) == xuiGetFocusWidget(pContext) ) {
+		iRet = xuiPopupSetAnchorRect(popup, xuiGetImeCandidateRect(pContext));
+		if ( iRet != XUI_OK || xuiInternalContextDestroyPending(pContext) ) return iRet;
+	}
+#endif
 	iRet = xgeImeRefreshTextClient();
 	if ( iRet != XGE_OK && iRet != XGE_ERROR_UNSUPPORTED && iRet != XGE_ERROR_NOT_INITIALIZED ) return iRet;
 	return XUI_OK;

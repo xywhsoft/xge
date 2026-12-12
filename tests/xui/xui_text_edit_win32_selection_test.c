@@ -1,5 +1,13 @@
 #include "xge.h"
 #include "xui.h"
+#ifdef __GNUC__
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+#include "xui_internal.h"
+#ifdef __GNUC__
+#pragma GCC diagnostic pop
+#endif
 #include "xui_accessibility_text_internal.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -1331,6 +1339,20 @@ static int bidi_paragraph_frame(void* user)
 			"L0\r\n\xd7\x90\xd7\x91 \xd7\x94R1"},
 	};
 	f.native = 1; /* Pump synthetic XGE events through the proxy, without a replacement range. */
+	/* Emulate a candidate list that arrived before the preedit on a private
+	 * desktop. The proxy creates the real popup; this is not a live TSF run. */
+	xui_widget previous_head = f.context->pAllWidgets;
+	const int ime_status = xgeImeSetMode(XGE_IME_MODE_FULL);
+	REQUIRE((ime_status == XGE_OK || ime_status == XGE_ERROR_UNSUPPORTED) &&
+		xgeImeGetMode() == XGE_IME_MODE_FULL && pump(&f));
+	xui_widget popup = NULL;
+	for (xui_widget w = f.context->pAllWidgets; w && w != previous_head; w = w->pContextNext) {
+		if (xuiWidgetIsType(w, xuiPopupGetType(f.context)) && xuiPopupGetOwner(w) == f.edit) {
+			REQUIRE(!popup);
+			popup = w;
+		}
+	}
+	REQUIRE(popup && !xuiPopupIsOpen(popup));
 	for (size_t i = 0; i < sizeof(ime_cases) / sizeof(ime_cases[0]); ++i) {
 		const int key = ime_cases[i].key, anchor = ime_cases[i].anchor;
 		const int start = ime_cases[i].start, end = ime_cases[i].end;
@@ -1340,8 +1362,13 @@ static int bidi_paragraph_frame(void* user)
 		REQUIRE(bounds(&f, start, end));
 		const xui_rect_t before = xuiTextEditGetCursorRect(f.edit);
 		const xui_rect_t world = xuiWidgetGetWorldRect(f.edit);
+		REQUIRE(OK(xuiPopupSetAnchorRect(popup, xuiGetImeCandidateRect(f.context))) &&
+			OK(xuiPopupSetOpen(popup, 1)) && xuiGetFocusWidget(f.context) == f.edit);
 		REQUIRE(post_ime(&f, XGE_EVENT_IME_START, "", -1, -1));
 		const xui_rect_t empty = xuiGetImeCandidateRect(f.context);
+		const xui_rect_t initial_anchor = xuiPopupGetAnchorRect(popup);
+		CHECK(initial_anchor.fX == empty.fX && initial_anchor.fY == empty.fY,
+			"early candidate popup follows the first selected row as soon as preedit starts");
 		CHECK(xuiHasImeCandidateRect(f.context) && empty.fY == world.fY +
 			(start == TOP_END ? caret[TOP_END].fY : caret[RTL_RIGHT].fY) &&
 			bounds(&f, start, end) && !strcmp(xuiTextEditGetText(f.edit), text) && !xuiTextEditCanUndo(f.edit),
@@ -1351,7 +1378,12 @@ static int bidi_paragraph_frame(void* user)
 		CHECK(active.fY == empty.fY && active.fX != empty.fX && bounds(&f, start, end) &&
 			!strcmp(xuiTextEditGetText(f.edit), text) && !xuiTextEditCanUndo(f.edit),
 			"preedit moves only the candidate caret");
+		const xui_rect_t moved_anchor = xuiPopupGetAnchorRect(popup);
+		CHECK(xuiPopupIsOpen(popup) && moved_anchor.fX == active.fX && moved_anchor.fY == active.fY,
+			"open candidate popup follows the updated caret without another candidate event");
+		REQUIRE(OK(xuiPopupSetOpen(popup, 0)));
 		REQUIRE(post_ime(&f, XGE_EVENT_IME_END, "", -1, -1));
+		CHECK(!xuiPopupIsOpen(popup), "moving the caret does not reopen a dismissed candidate list");
 		const xui_rect_t cancel = xuiGetImeCandidateRect(f.context);
 		CHECK(cancel.fX == world.fX + before.fX && cancel.fY == world.fY + before.fY &&
 			bounds(&f, start, end) && !strcmp(xuiTextEditGetText(f.edit), text) && !xuiTextEditCanUndo(f.edit),
