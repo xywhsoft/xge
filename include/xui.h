@@ -6679,6 +6679,8 @@ XUI_API int xuiContextXgeDrawSurface(xui_context pContext, xui_surface pSurface,
     xui_rect_t tDst, uint32_t iColor, uint32_t iFlags);
 /* Managed-context variant with an explicit system-font policy descriptor. */
 XUI_API int xuiCreateOwnedEx(xui_proxy pProxy, const xui_context_desc_t* pDesc, xui_context* ppContext);
+/* Borrows the Context's managed Proxy without adding a reference. Returns
+ * NULL if none is installed or the Context is invalid or closing. */
 XUI_API xui_proxy xuiGetProxyOwned(xui_context pContext);
 /* Request is logical only; the caller still owns the Context until its
  * checked destructor consumes it after active calls and retained data end. */
@@ -6700,6 +6702,9 @@ XUI_API void xuiDestroy(xui_context pContext);
  * remains with the caller and pConsumed stays false. Retry on the owning
  * thread. A checked failure and owner consumption are independent outcomes. */
 XUI_API int xuiDestroyOwnerChecked(xui_context pContext, bool* pConsumed);
+/* Attempts nonblocking Context destruction. XUI_STATUS_DEFERRED leaves the
+ * owner with the caller. Use xuiDestroyOwnerChecked to distinguish a cleanup
+ * error that consumed the owner from one that did not. */
 XUI_API int xuiDestroyChecked(xui_context pContext);
 /* Watch logical destruction, before user destructors and physical free.
  * Context close also invalidates all widget links, including unattached
@@ -6712,6 +6717,9 @@ XUI_API int xuiContextLifetimeWatch(xui_context pContext, xui_lifetime_link_t* p
  * Context owner, after all retryable cleanup and before storage is freed. */
 XUI_API int xuiContextRetirementWatch(xui_context pContext, xui_lifetime_link_t* pLink,
 	xui_lifetime_invalidate_proc onInvalidate, void* pUser);
+/* Registers a caller-owned zeroed link, without allocation or retention.
+ * Widget destruction or Context teardown detaches it before notification.
+ * Keep the link, callback and user data alive until notification or unwatch. */
 XUI_API int xuiWidgetLifetimeWatch(xui_widget pWidget, xui_lifetime_link_t* pLink,
 	xui_lifetime_invalidate_proc onInvalidate, void* pUser);
 /* O(1), idempotent; NULL is allowed. Never reads a destroyed native object. */
@@ -9511,6 +9519,8 @@ XUI_API xui_widget_type xuiInputGetType(xui_context pContext);
 XUI_API int xuiInputCreate(xui_context pContext, xui_widget* ppWidget, const xui_input_desc_t* pDesc);
 /* 注册文本变更回调。 */
 XUI_API int xuiInputSetChange(xui_widget pWidget, xui_input_change_proc onChange, void* pUser);
+/* Registers the text-change callback with an optional retained owner.
+ * NULL onChange with NULL pOwner clears it. xuiInputSetText does not invoke it. */
 XUI_API int xuiInputSetChangeOwned(xui_widget pWidget, xui_input_change_proc onChange, void* pUser, const xui_callback_owner_t* pOwner);
 /* 整体替换并复制文本；NULL 视为空串。成功后清空撤销/重做状态，且不触发变更回调。 */
 XUI_API int xuiInputSetText(xui_widget pWidget, const char* sText);
@@ -9592,10 +9602,15 @@ XUI_API int xuiInputDecorationAddOwned(xui_widget pWidget, int iSide, xui_input_
 	const xui_input_decoration_desc_t* pDesc, const xui_callback_owner_t* pOwner);
 /* 覆盖装饰描述。 */
 XUI_API int xuiInputDecorationSet(xui_widget pWidget, xui_input_decoration pDecoration, const xui_input_decoration_desc_t* pDesc);
+/* Replaces the decoration in place, preserving its handle and side. Copies
+ * the description text and retains any compatible managed Surface and one
+ * shared owner for the click and paint callbacks before retiring old fields. */
 XUI_API int xuiInputDecorationSetOwned(xui_widget pWidget, xui_input_decoration pDecoration,
 	const xui_input_decoration_desc_t* pDesc, const xui_callback_owner_t* pOwner);
 /* 移除装饰。 */
 XUI_API int xuiInputDecorationRemove(xui_widget pWidget, xui_input_decoration pDecoration);
+/* Removes a live decoration from its recorded Input owner. Once unlinked,
+ * its handle is invalid even if retiring its resources reports an error. */
 XUI_API int xuiInputDecorationRemoveFromOwner(xui_input_decoration pDecoration);
 /* 清空指定侧全部装饰。 */
 XUI_API int xuiInputDecorationClear(xui_widget pWidget, int iSide);
@@ -9640,9 +9655,13 @@ XUI_API xui_widget_type xuiTagInputGetType(xui_context pContext);
 XUI_API int xuiTagInputCreate(xui_context pContext, xui_widget* ppWidget, const xui_tag_input_desc_t* pDesc);
 /* 注册标签集变更回调；同步调用，回调可销毁控件或上下文。 */
 XUI_API int xuiTagInputSetChange(xui_widget pWidget, xui_tag_input_change_proc onChange, void* pUser);
+/* Retains the owner of the synchronous tag-set change callback until
+ * replacement, clear or destruction. Pass NULL for callback and owner to clear. */
 XUI_API int xuiTagInputSetChangeOwned(xui_widget pWidget, xui_tag_input_change_proc onChange, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册右键回调；同步调用，回调可销毁控件或上下文。 */
 XUI_API int xuiTagInputSetContextMenu(xui_widget pWidget, xui_tag_input_context_proc onContext, void* pUser);
+/* Registers the synchronous context-menu callback with an optional retained
+ * owner. Pass NULL for callback and owner to clear this slot. */
 XUI_API int xuiTagInputSetContextMenuOwned(xui_widget pWidget, xui_tag_input_context_proc onContext, void* pUser, const xui_callback_owner_t* pOwner);
 /* 追加一个标签。 */
 XUI_API int xuiTagInputAddTag(xui_widget pWidget, const char* sText);
@@ -9711,9 +9730,13 @@ XUI_API xui_widget_type xuiNumericInputGetType(xui_context pContext);
 XUI_API int xuiNumericInputCreate(xui_context pContext, xui_widget* ppWidget, const xui_numeric_input_desc_t* pDesc);
 /* 注册值变更回调；同步调用，回调可销毁控件或上下文。 */
 XUI_API int xuiNumericInputSetChange(xui_widget pWidget, xui_numeric_input_change_proc onChange, void* pUser);
+/* Registers the synchronous numeric-value change callback with an optional
+ * retained owner. Pass NULL for callback and owner to clear this slot. */
 XUI_API int xuiNumericInputSetChangeOwned(xui_widget pWidget, xui_numeric_input_change_proc onChange, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册非法输入错误回调；同步调用，回调可销毁控件或上下文。 */
 XUI_API int xuiNumericInputSetErrorChange(xui_widget pWidget, xui_numeric_input_error_proc onError, void* pUser);
+/* Registers the synchronous input-error callback with an optional retained
+ * owner, independent of the value-change slot. NULL callback and owner clear it. */
 XUI_API int xuiNumericInputSetErrorChangeOwned(xui_widget pWidget, xui_numeric_input_error_proc onError, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册显示格式化回调（单位/千分位）；同步调用，回调可销毁控件或上下文。 */
 XUI_API int xuiNumericInputSetFormatter(xui_widget pWidget, xui_numeric_input_format_proc onFormat, void* pUser);
@@ -14563,6 +14586,8 @@ XUI_API void* xuiWidgetTypeGetUserData(xui_widget_type pType);
  * NULL clears the slot. The getter transfers one reference or returns NULL
  * for an empty slot. The process-wide base type is read-only. */
 XUI_API int xuiWidgetTypeSetUserValue(xui_widget_type pType, xvalue* pValue);
+/* Returns one retained type value for the caller to release with
+ * xrtValueRelease. An empty slot or the base type succeeds with NULL. */
 XUI_API int xuiWidgetTypeGetUserValue(xui_widget_type pType, xvalue** ppValue);
 
 /* 创建基类型控件实例（未挂父级）；无 widget 级引用计数，
@@ -14593,6 +14618,9 @@ XUI_API void* xuiWidgetGetTypeData(xui_widget pWidget);
  * Get transfers one retained result and accepts reads in the type destructor.
  * Writes are rejected once widget destruction has been requested. */
 XUI_API int xuiWidgetSetInstanceState(xui_widget pWidget, xvalue* pValue);
+/* On the managed Context's creator thread, returns one retained instance
+ * state value (or NULL if empty). Reads are also allowed in the type destructor.
+ * A widget without a managed state slot returns XUI_ERROR_UNSUPPORTED. */
 XUI_API int xuiWidgetGetInstanceState(xui_widget pWidget, xvalue** ppValue);
 /* 设置实例用户指针。 */
 XUI_API void xuiWidgetSetUserData(xui_widget pWidget, void* pUser);
@@ -14601,6 +14629,8 @@ XUI_API void* xuiWidgetGetUserData(xui_widget pWidget);
 /* The value is independent of the raw user pointer and managed instance state.
  * Set retains it, NULL clears it, and Get transfers one retained reference. */
 XUI_API int xuiWidgetSetUserValue(xui_widget pWidget, xvalue* pValue);
+/* Returns one retained instance user value for the caller to release with
+ * xrtValueRelease. An empty slot succeeds with NULL; errors clear the output. */
 XUI_API int xuiWidgetGetUserValue(xui_widget pWidget, xvalue** ppValue);
 
 /* 追加尚无父级的子控件；迁移现有子控件须先调用 xuiWidgetRemoveFromParent。此后由本控件持有。 */
@@ -14638,16 +14668,22 @@ XUI_API int xuiWidgetSetLayout(xui_widget pWidget, const xui_layout_t* pLayout);
 XUI_API xui_layout_t xuiWidgetGetLayout(xui_widget pWidget);
 /* 注册内容测量回调（子布局外的自定义内容尺寸）。 */
 XUI_API int xuiWidgetSetContentMeasureCallback(xui_widget pWidget, xui_widget_content_measure_proc onMeasure, void* pUser);
+/* Sets the content-measure callback, retaining any supplied owner, and
+ * invalidates layout. Pass NULL for callback and owner to clear. */
 XUI_API int xuiWidgetSetContentMeasureCallbackOwned(xui_widget pWidget, xui_widget_content_measure_proc onMeasure, void* pUser, const xui_callback_owner_t* pOwner);
 /* 输出内容测量回调与用户指针。 */
 XUI_API int xuiWidgetGetContentMeasureCallback(xui_widget pWidget, xui_widget_content_measure_proc* pMeasure, void** ppUser);
 /* 注册布局准备回调（子控件布局前调用）。 */
 XUI_API int xuiWidgetSetLayoutPrepareCallback(xui_widget pWidget, xui_widget_layout_prepare_proc onPrepare, void* pUser);
+/* Sets the pre-child-layout callback and retains any supplied owner until
+ * replacement, clear or destruction. Changing the slot invalidates layout. */
 XUI_API int xuiWidgetSetLayoutPrepareCallbackOwned(xui_widget pWidget, xui_widget_layout_prepare_proc onPrepare, void* pUser, const xui_callback_owner_t* pOwner);
 /* 输出布局准备回调与用户指针。 */
 XUI_API int xuiWidgetGetLayoutPrepareCallback(xui_widget pWidget, xui_widget_layout_prepare_proc* pPrepare, void** ppUser);
 /* 注册子控件排布回调（自定义容器布局）。 */
 XUI_API int xuiWidgetSetLayoutChildrenCallback(xui_widget pWidget, xui_widget_layout_children_proc onChildren, void* pUser);
+/* Sets the custom child-arrangement callback with an optional retained owner
+ * and invalidates layout. Use xuiLayoutArrangeChild from this callback. */
 XUI_API int xuiWidgetSetLayoutChildrenCallbackOwned(xui_widget pWidget, xui_widget_layout_children_proc onChildren, void* pUser, const xui_callback_owner_t* pOwner);
 /* 输出子控件排布回调与用户指针。 */
 XUI_API int xuiWidgetGetLayoutChildrenCallback(xui_widget pWidget, xui_widget_layout_children_proc* pChildren, void** ppUser);
@@ -14655,6 +14691,8 @@ XUI_API int xuiWidgetGetLayoutChildrenCallback(xui_widget pWidget, xui_widget_la
 XUI_API int xuiLayoutArrangeChild(xui_widget pParent, xui_widget pChild, xui_rect_t tRect);
 /* 注册布局完成回调（布局结果就绪后调用）。 */
 XUI_API int xuiWidgetSetLayoutCompleteCallback(xui_widget pWidget, xui_widget_layout_complete_proc onComplete, void* pUser);
+/* Sets the post-layout callback and retains any supplied owner until
+ * replacement, clear or destruction. Changing the slot invalidates layout. */
 XUI_API int xuiWidgetSetLayoutCompleteCallbackOwned(xui_widget pWidget, xui_widget_layout_complete_proc onComplete, void* pUser, const xui_callback_owner_t* pOwner);
 /* 输出布局完成回调与用户指针。 */
 XUI_API int xuiWidgetGetLayoutCompleteCallback(xui_widget pWidget, xui_widget_layout_complete_proc* pComplete, void** ppUser);
@@ -14664,17 +14702,40 @@ XUI_API int xuiWidgetGetLayoutCompleteCallback(xui_widget pWidget, xui_widget_la
  * registration without an owner returns XUI_ERROR_UNSUPPORTED. Snapshots
  * can be installed on this thread and reused until released. */
 XUI_API int xuiWidgetCaptureContentMeasureCallback(xui_widget widget, xui_widget_callback_snapshot_t** output);
+/* Captures the instance's layout-prepare slot under the same ownership and
+ * empty-slot rules as xuiWidgetCaptureContentMeasureCallback. */
 XUI_API int xuiWidgetCaptureLayoutPrepareCallback(xui_widget widget, xui_widget_callback_snapshot_t** output);
+/* Captures the instance's layout-children slot under the same ownership and
+ * empty-slot rules as xuiWidgetCaptureContentMeasureCallback. */
 XUI_API int xuiWidgetCaptureLayoutChildrenCallback(xui_widget widget, xui_widget_callback_snapshot_t** output);
+/* Captures the instance's layout-complete slot under the same ownership and
+ * empty-slot rules as xuiWidgetCaptureContentMeasureCallback. */
 XUI_API int xuiWidgetCaptureLayoutCompleteCallback(xui_widget widget, xui_widget_callback_snapshot_t** output);
+/* Captures the instance's IME candidate-rectangle slot under the same ownership
+ * and empty-slot rules as xuiWidgetCaptureContentMeasureCallback. */
 XUI_API int xuiWidgetCaptureImeCandidateRect(xui_widget widget, xui_widget_callback_snapshot_t** output);
+/* Captures the instance's cursor-query slot under the same ownership and
+ * empty-slot rules as xuiWidgetCaptureContentMeasureCallback. */
 XUI_API int xuiWidgetCaptureCursorQueryCallback(xui_widget widget, xui_widget_callback_snapshot_t** output);
+/* Captures the instance's cache-render slot under the same ownership and
+ * empty-slot rules as xuiWidgetCaptureContentMeasureCallback. */
 XUI_API int xuiWidgetCaptureCacheRenderCallback(xui_widget widget, xui_widget_callback_snapshot_t** output);
+/* Installs the captured callback in the matching slot on the target widget,
+ * which takes its own owner hold. Does not consume the snapshot; installation
+ * from another thread or while the snapshot is in use returns XUI_ERROR_BUSY. */
 XUI_API int xuiWidgetCallbackSnapshotInstall(xui_widget_callback_snapshot_t* snapshot, xui_widget widget);
+/* On the capture thread, drops the retained owner and frees an idle snapshot.
+ * If *consumed is true, the snapshot is gone even if Drop reports an error. */
 XUI_API int xuiWidgetCallbackSnapshotReleaseOwnerChecked(xui_widget_callback_snapshot_t* snapshot, bool* consumed);
+/* Releases a snapshot without returning its consumption flag. Use
+ * xuiWidgetCallbackSnapshotReleaseOwnerChecked to tell whether an error
+ * left a live snapshot. */
 XUI_API int xuiWidgetCallbackSnapshotRelease(xui_widget_callback_snapshot_t* snapshot);
+/* Visits the idle snapshot's retained owner reference on the capture thread.
+ * Returns false without visiting when busy or when no visitor is supplied. */
 XUI_API bool xuiWidgetCallbackSnapshotTraceOwnership(const xui_widget_callback_snapshot_t* snapshot,
     xrtownershipvisitor visit, void* user);
+/* True for NULL, off the capture thread, or during installation or release. */
 XUI_API bool xuiWidgetCallbackSnapshotOwnershipBusy(const xui_widget_callback_snapshot_t* snapshot);
 /* 以约束尺寸测量内容（触发内容测量回调）。 */
 XUI_API int xuiWidgetMeasureContent(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pContentSize);
@@ -14804,9 +14865,13 @@ XUI_API int xuiWidgetSetFocusScope(xui_widget pWidget, int bFocusScope);
 XUI_API int xuiWidgetGetFocusScope(xui_widget pWidget);
 /* 注册默认动作回调（域内回车触发，如默认按钮）。 */
 XUI_API int xuiWidgetSetDefaultAction(xui_widget pWidget, xui_widget_action_proc onAction, void* pUser);
+/* Sets the focus-scope default action with an optional retained owner.
+ * Pass NULL for callback and owner to clear it. */
 XUI_API int xuiWidgetSetDefaultActionOwned(xui_widget pWidget,xui_widget_action_proc onAction,void* pUser,const xui_callback_owner_t* pOwner);
 /* 注册取消动作回调（域内 Esc 触发）。 */
 XUI_API int xuiWidgetSetCancelAction(xui_widget pWidget, xui_widget_action_proc onAction, void* pUser);
+/* Sets the focus-scope cancel action with an optional retained owner.
+ * Pass NULL for callback and owner to clear it. */
 XUI_API int xuiWidgetSetCancelActionOwned(xui_widget pWidget,xui_widget_action_proc onAction,void* pUser,const xui_callback_owner_t* pOwner);
 /* 设置允许作为拖拽源。 */
 XUI_API int xuiWidgetSetDragEnabled(xui_widget pWidget, int bEnabled);
@@ -14822,6 +14887,8 @@ XUI_API int xuiWidgetSetImeMode(xui_widget pWidget, int iImeMode);
 XUI_API int xuiWidgetGetImeMode(xui_widget pWidget);
 /* 注册候选框锚点矩形回调（聚焦时询问位置）。 */
 XUI_API int xuiWidgetSetImeCandidateRect(xui_widget pWidget, xui_widget_ime_rect_proc onRect, void* pUser);
+/* Sets the IME candidate-rectangle callback with an optional retained owner.
+ * Immediately resynchronizes IME state if this widget has focus. */
 XUI_API int xuiWidgetSetImeCandidateRectOwned(xui_widget pWidget,xui_widget_ime_rect_proc onRect,void* pUser,const xui_callback_owner_t* pOwner);
 /* 输出候选框锚点回调与用户指针。 */
 XUI_API int xuiWidgetGetImeCandidateRect(xui_widget pWidget, xui_widget_ime_rect_proc* pRect, void** ppUser);
@@ -14833,6 +14900,8 @@ XUI_API int xuiWidgetSetAccessibilityProvider(xui_widget pWidget, xui_accessible
  * until the next successful provider query, replacement or widget destruction. */
 XUI_API int xuiWidgetSetAccessibilityProviderOwned(xui_widget pWidget,
 	const xui_accessible_provider_desc_t* pDesc, const xui_callback_owner_t* pOwner);
+/* Fills a provider's call-scoped node reply. Copies the values and any
+ * supplied name, value and description strings; NULL pText supplies no text. */
 XUI_API int xuiAccessibleNodeOutputSet(xui_accessible_node_output_t* pOutput,
 	const xui_accessible_node_values_t* pValues, const xui_accessible_node_text_t* pText);
 /* 设置无障碍名称。 */
@@ -14845,6 +14914,8 @@ XUI_API int xuiWidgetSetAccessibleDescription(xui_widget pWidget, const char* sD
 XUI_API const char* xuiWidgetGetAccessibleDescription(xui_widget pWidget);
 /* 读取无障碍子节点数量。 */
 XUI_API int xuiWidgetGetAccessibleNodeCount(xui_widget pWidget);
+/* Returns the nonnegative local node count (one with no provider) or a
+ * negative error. Rejects reentry and discards a count invalidated by mutation. */
 XUI_API int xuiWidgetGetAccessibleNodeCountChecked(xui_widget pWidget);
 /* Every ordinary widget exposes one local node (id 1). Enumerate the physical
  * tree with the Widget parent/child APIs; provider node ids remain widget-local.
@@ -14857,8 +14928,14 @@ XUI_API int xuiWidgetGetAccessibleNodeCountChecked(xui_widget pWidget);
 XUI_API int xuiWidgetGetAccessibleNode(xui_widget pWidget, int iIndex, xui_accessible_node_t* pNode);
 /* 对指定无障碍节点执行动作（激活/聚焦/取值等）。 */
 XUI_API int xuiWidgetPerformAccessibleAction(xui_widget pWidget, uint64_t iNodeId, int iAction, const void* pData);
+/* Dispatches SET_SELECTION synchronously to a widget-local node, passing
+ * anchor and caret unchanged to the action implementation. */
 XUI_API int xuiWidgetPerformAccessibleSelection(xui_widget pWidget, uint64_t iNodeId, int iAnchor, int iCaret);
+/* Dispatches a text SET_VALUE action to a widget-local node. The non-NULL
+ * string is borrowed for this call; the node must support the action. */
 XUI_API int xuiWidgetSetAccessibleTextValue(xui_widget pWidget, uint64_t iNodeId, const char* sText);
+/* Dispatches a numeric SET_VALUE action to a widget-local node. NaN and
+ * infinities are rejected before dispatch. */
 XUI_API int xuiWidgetSetAccessibleNumberValue(xui_widget pWidget, uint64_t iNodeId, double fNumber);
 /* 读取无障碍树修订号（变更自增）。 */
 XUI_API uint32_t xuiWidgetGetAccessibilityRevision(xui_widget pWidget);
@@ -14871,12 +14948,16 @@ XUI_API xui_rect_t xuiGetImeCandidateRect(xui_context pContext);
 /* 注册全类型事件回调（CAPTURE/TARGET/BUBBLE 三阶段都会收到；
  * 回调返回 XUI_EVENT_DISPATCH_STOP 可中断传播）。 */
 XUI_API int xuiWidgetSetEventCallback(xui_widget pWidget, xui_widget_event_proc onEvent, void* pUser);
+/* Sets the all-types event callback for capture, target and bubble, retaining
+ * any supplied owner. Pass NULL for callback and owner to clear the slot. */
 XUI_API int xuiWidgetSetEventCallbackOwned(xui_widget pWidget, xui_widget_event_proc onEvent, void* pUser,
 	const xui_callback_owner_t* pOwner);
 /* 输出全类型事件回调与用户指针。 */
 XUI_API int xuiWidgetGetEventCallback(xui_widget pWidget, xui_widget_event_proc* pEvent, void** ppUser);
 /* 按事件类型注册回调（替换该类型原有回调）。 */
 XUI_API int xuiWidgetSetEventHandler(xui_widget pWidget, int iEventType, xui_widget_event_proc onEvent, void* pUser);
+/* Replaces only the handler and retained owner for iEventType. Pass NULL for
+ * callback and owner to clear that slot; the all-types callback is unchanged. */
 XUI_API int xuiWidgetSetEventHandlerOwned(xui_widget pWidget, int iEventType, xui_widget_event_proc onEvent, void* pUser,
 	const xui_callback_owner_t* pOwner);
 /* Frozen, creator-thread read of these event slots ONLY. This is not a
@@ -14887,6 +14968,9 @@ XUI_API bool xuiContextTraceEventOwners(xui_context pContext, xrtownershipvisito
  * including unattached widgets. Caller holds whole-domain Freeze and keeps
  * the context on its creator thread, quiescent for the entire enumeration. */
 XUI_API bool xuiContextTraceOwnership(xui_context pContext, xrtownershipvisitor onVisit, void* pUser);
+/* Tests current Context ownership readiness, including active native calls,
+ * managed resources and unattached widgets. A true result does not request
+ * close; a false result does not reserve readiness for a later operation. */
 XUI_API bool xuiContextOwnershipBusy(xui_context pContext);
 /* 按事件类型输出回调与用户指针。 */
 XUI_API int xuiWidgetGetEventHandler(xui_widget pWidget, int iEventType, xui_widget_event_proc* pEvent, void** ppUser);
@@ -14898,6 +14982,8 @@ XUI_API uint64_t xuiWidgetGetEventMask(xui_widget pWidget);
 XUI_API uint64_t xuiWidgetGetSubtreeEventMask(xui_widget pWidget);
 /* 注册光标查询回调（悬停时决定光标形状）。 */
 XUI_API int xuiWidgetSetCursorQueryCallback(xui_widget pWidget, xui_widget_cursor_proc onQueryCursor, void* pUser);
+/* Sets the cursor-query callback with an optional retained owner. Pass NULL
+ * for callback and owner to clear it. */
 XUI_API int xuiWidgetSetCursorQueryCallbackOwned(xui_widget pWidget,xui_widget_cursor_proc onQueryCursor,void* pUser,const xui_callback_owner_t* pOwner);
 /* 输出光标查询回调与用户指针。 */
 XUI_API int xuiWidgetGetCursorQueryCallback(xui_widget pWidget, xui_widget_cursor_proc* pQueryCursor, void** ppUser);
@@ -14929,6 +15015,9 @@ XUI_API int xuiWidgetSetTooltipResolverOwned(xui_widget pWidget, const xui_toolt
 /* Replies are valid only during resolution. Text is UTF-8 without embedded
  * NUL. Empty text clears the reply. NULL placement selects native defaults. */
 XUI_API int xuiTooltipReplySetText(xui_tooltip_reply_t* pReply, xstrview tText, const xui_tooltip_placement_t* pPlacement);
+/* Selects custom rendering in a resolver reply using its registered measure
+ * and paint callbacks; both are required. Replaces any reply text. A NULL
+ * placement selects native defaults. */
 XUI_API int xuiTooltipReplySetCustom(xui_tooltip_reply_t* pReply, const xui_tooltip_placement_t* pPlacement);
 /* 移除工具提示。 */
 XUI_API int xuiWidgetClearTooltip(xui_widget pWidget);
@@ -15006,10 +15095,14 @@ XUI_API int xuiWidgetSetCachePolicy(xui_widget pWidget, const xui_cache_policy_t
 XUI_API xui_cache_policy_t xuiWidgetGetCachePolicy(xui_widget pWidget);
 /* 注册缓存位图绘制回调（策略生效时以此绘制）。 */
 XUI_API int xuiWidgetSetUpdateCallback(xui_widget pWidget, xui_widget_update_proc onUpdate, void* pUser);
+/* Sets the frame-update callback with an optional retained owner.
+ * Pass NULL for callback and owner to clear it. */
 XUI_API int xuiWidgetSetUpdateCallbackOwned(xui_widget pWidget,xui_widget_update_proc onUpdate,void* pUser,const xui_callback_owner_t* pOwner);
 
 /* 设置缓存启用时用于绘制缓存内容的回调；onRender 为 NULL 时移除。 */
 XUI_API int xuiWidgetSetCacheRenderCallback(xui_widget pWidget, xui_widget_cache_render_proc onRender, void* pUser);
+/* Sets the cache-render callback with an optional retained owner and
+ * invalidates cache and render state. NULL callback and owner clear the slot. */
 XUI_API int xuiWidgetSetCacheRenderCallbackOwned(xui_widget pWidget,xui_widget_cache_render_proc onRender,void* pUser,const xui_callback_owner_t* pOwner);
 /* 输出缓存绘制回调与用户指针。 */
 XUI_API int xuiWidgetGetCacheRenderCallback(xui_widget pWidget, xui_widget_cache_render_proc* pRender, void** ppUser);
