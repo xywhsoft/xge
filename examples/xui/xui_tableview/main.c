@@ -166,19 +166,6 @@ static int __xuiTableViewCell(xui_widget pWidget, int iRow, int iColumn, xui_tab
 	return 1;
 }
 
-static int __xuiTableViewMerge(xui_widget pWidget, int iRow, int iColumn, int* pRowSpan, int* pColSpan, void* pUser)
-{
-	xui_tableview_demo_t* pDemo;
-
-	pDemo = (xui_tableview_demo_t*)pUser;
-	if ( (pDemo != NULL) && (__xuiTableViewIndexOf(pDemo, pWidget) == 2) && (iRow == 2) && (iColumn == 1) ) {
-		*pRowSpan = 2;
-		*pColSpan = 2;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiTableViewSelect(xui_widget pWidget, int iRow, int iColumn, int iMode, void* pUser)
 {
 	xui_tableview_demo_t* pDemo;
@@ -272,8 +259,13 @@ static int __xuiTableViewAddTable(xui_tableview_demo_t* pDemo, int iIndex, xui_r
 	tDesc.fHeaderHeight = 25.0f;
 	iRet = xuiTableViewCreate(pDemo->pContext, &pTable, &tDesc);
 	if ( iRet != XUI_OK ) return iRet;
+	const xui_table_view_merge_span_t span = {2, 1, 2, 2};
+	iRet = xuiTableViewSetMergeSpans(pTable, iIndex == 2 ? &span : NULL, iIndex == 2 ? 1 : 0);
+	if ( iRet != XUI_OK ) {
+		xuiWidgetDestroy(pTable);
+		return iRet;
+	}
 	(void)xuiTableViewSetSelect(pTable, __xuiTableViewSelect, pDemo);
-	(void)xuiTableViewSetMergeProvider(pTable, __xuiTableViewMerge, pDemo);
 	if ( iIndex == 0 ) {
 		(void)xuiTableViewSetSelectionMode(pTable, XUI_TABLE_VIEW_SELECTION_ROW);
 	} else if ( iIndex == 2 ) {

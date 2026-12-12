@@ -81,7 +81,13 @@
 - 签名: `XUI_API int xuiTableViewSetMergeProvider(xui_widget pWidget, xui_table_view_merge_proc onMerge, void* pUser);`
 - 实现: src/xui/controls/xui_table_view.c:2935（体 9 行）
 - 返回码: XUI_ERROR_INVALID_ARGUMENT
-- 用法: examples/xui/xui_tableview/main.c:276; tests/xui/xui_table_provider_lifetime_test.c:187; tests/xui/xui_table_view_index_test.c:119
+- 用法: tests/xui/xui_table_provider_lifetime_test.c; tests/xui/xui_table_view_index_test.c
+
+## xuiTableViewSetMergeSpans / xuiTableViewClearMergeSpans
+- 模型已知全部合并区域时，传入稀疏清单；坐标从零开始，行跨度、列跨度为正数。控件复制清单，配置时不读单元格。重叠处分配给按行列排序先出现的锚点。
+- 设置期间只以清单为准，忽略单元格回调给出的跨度和旧合并回调。空清单明确表示不合并；调用 `xuiTableViewClearMergeSpans` 才恢复旧路径。
+- 清单在刷新后保留。模型排序、插入或删除导致锚点移动时，应用需要按新坐标发布清单。更新成功会使旧的原生单元格身份失效。
+- [TableView 范例](../../../examples/xui/xui_tableview/main.c) 使用一个 2×2 合并及显式空清单；进程外 UIA 夹具的 `--merge-spans-work` 核查 20,000 行的冷查询和旧路径恢复。
 
 ## xuiTableViewSetHeaderRenderer
 - 位置: xui.h:9937  已注释: 否

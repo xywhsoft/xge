@@ -20,4 +20,5 @@ for %%M in (--column-identity --row-identity --virtual-row-identity --owned-row-
     "%TEST%" %%M || exit /b 1
 )
 "%TEST%" --merge-refresh-late-work || exit /b 1
+"%TEST%" --merge-spans-work || exit /b 1
 exit /b 0

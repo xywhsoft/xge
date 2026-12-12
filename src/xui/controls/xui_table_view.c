@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define XUI_TABLE_VIEW_DEFAULT_COLUMN_WIDTH 80.0f
@@ -157,6 +158,9 @@ typedef struct xui_table_view_data_t {
 	int iMergeCount;
 	int iMergeCapacity;
 	int iMergeIndexedRows;
+	xui_table_view_merge_span_t* pMergeSpans;
+	int iMergeSpanCount, iMergeSpanCursor;
+	bool bExplicitMergeSpans;
 	int bMergeBuilding;
 	bool bMergeSelectionPending;
 	uint64_t iMergeGeneration;
@@ -771,6 +775,7 @@ static void __xuiTableViewInvalidateMerges(xui_table_view_data_t* pData)
 	pData->iMergeGeneration++;
 	pData->iCallbackGeneration++;
 	pData->iMergeIndexedRows = 0;
+	pData->iMergeSpanCursor = 0;
 	pData->iMergeCount = 0;
 	for ( i = 0; i < XUI_TABLE_VIEW_COLUMN_CAPACITY; i++ ) {
 		pData->arrMergeColumns[i].iCount = 0;
@@ -1199,6 +1204,34 @@ static void __xuiTableViewLeaseOutcome(int next,int* result,xerror** first)
 }
 static void __xuiTableViewRecordFailure(xui_context context,int result)
 {xuiInternalContextRecordFailure(context,result);}
+
+static int __xuiTableViewCompareAnchors(const void* first, const void* second)
+{
+	const xui_table_view_merge_span_t* a = first;
+	const xui_table_view_merge_span_t* b = second;
+	if ( a->iRow != b->iRow ) return a->iRow < b->iRow ? -1 : 1;
+	return (a->iColumn > b->iColumn) - (a->iColumn < b->iColumn);
+}
+
+static const xui_table_view_merge_span_t* __xuiTableViewFindMergeSpan(
+	const xui_table_view_data_t* data, int row, int column)
+{
+	const xui_table_view_merge_span_t key = {.iRow=row, .iColumn=column};
+	int low = 0, high = data->iMergeSpanCount;
+	while ( low < high ) {
+		int middle = low + (high - low) / 2;
+		if ( __xuiTableViewCompareAnchors(&data->pMergeSpans[middle], &key) < 0 ) low = middle + 1;
+		else high = middle;
+	}
+	return low < data->iMergeSpanCount && __xuiTableViewCompareAnchors(&data->pMergeSpans[low], &key) == 0 ?
+		&data->pMergeSpans[low] : NULL;
+}
+
+static bool __xuiTableViewHasMergeSource(const xui_table_view_data_t* data)
+{
+	return data->bExplicitMergeSpans ? data->iMergeSpanCount != 0 :
+		data->onMerge || data->onCell || data->onCellOwned;
+}
 static int __xuiTableViewLeaseEnd(xui_table_view_cell_lease_t* lease,int result)
 {
     xui_table_view_data_t* data=lease->data;
@@ -1256,7 +1289,11 @@ static int __xuiTableViewReadCell(xui_widget pWidget,xui_table_view_data_t* pDat
         (void)pData->onCell(pWidget,iRow,iColumn,pCell,pData->pAdapterUser);
         if(!__xuiTableViewCallbackCurrent(pWidget,pData,generation)){result=XUI_ERROR_INVALID_STATE;goto failed;}
     }
-    if(pData->onMerge){
+    if ( pData->bExplicitMergeSpans ) {
+        const xui_table_view_merge_span_t* span = __xuiTableViewFindMergeSpan(pData, iRow, iColumn);
+        pCell->iRowSpan = span ? span->iRowSpan : 1;
+        pCell->iColSpan = span ? span->iColSpan : 1;
+    } else if(pData->onMerge){
         iRowSpan=pCell->iRowSpan;iColSpan=pCell->iColSpan;
         iHandled=__xuiOwnedInvoke_xuiTableViewSetMergeProvider(pWidget,pData,pData->onMerge,pData->pMergeUser,iRow,iColumn,&iRowSpan,&iColSpan,generation);
         if(!__xuiTableViewCallbackCurrent(pWidget,pData,generation)){result=XUI_ERROR_INVALID_STATE;goto failed;}
@@ -1322,28 +1359,70 @@ typedef struct {
 	int bPaintable;
 } xui_table_view_accessible_hit_t;
 
+static int __xuiTableViewIndexMergeSpan(xui_table_view_data_t* data,
+	int row, int column, int rowSpan, int columnSpan)
+{
+	const int end = row + rowSpan;
+	const int stop = column + columnSpan;
+	int j = column;
+	for ( ; j < stop; ++j ) {
+		const xui_table_view_merge_column_t* bands = &data->arrMergeColumns[j];
+		if ( !bands->iCount || bands->arrBands[bands->iCount - 1].iEnd < end ) break;
+	}
+	if ( j == stop ) return XUI_OK;
+	const xui_table_view_merge_column_t* anchor = &data->arrMergeColumns[column];
+	const bool paintable = !anchor->iCount || anchor->arrBands[anchor->iCount - 1].iEnd <= row;
+	xui_table_view_merge_t* merges = __xuiTableViewGrowIndex(data->arrMerges, &data->iMergeCapacity,
+		data->iMergeCount, sizeof(*merges));
+	if ( !merges ) return XUI_ERROR_OUT_OF_MEMORY;
+	data->arrMerges = merges;
+	merges[data->iMergeCount] = (xui_table_view_merge_t){row, column, paintable, 0};
+	/* Row-major discovery preserves first-owner overlap precedence. */
+	for ( ; j < stop; ++j ) {
+		xui_table_view_merge_column_t* bands = &data->arrMergeColumns[j];
+		const int previous = bands->iCount ? bands->arrBands[bands->iCount - 1].iEnd : row;
+		const int start = previous > row ? previous : row;
+		if ( start >= end ) continue;
+		xui_table_view_merge_band_t* storage = __xuiTableViewGrowIndex(bands->arrBands,
+			&bands->iCapacity, bands->iCount, sizeof(*storage));
+		if ( !storage ) return XUI_ERROR_OUT_OF_MEMORY;
+		bands->arrBands = storage;
+		storage[bands->iCount++] = (xui_table_view_merge_band_t){start, end, data->iMergeCount};
+	}
+	++data->iMergeCount;
+	return XUI_OK;
+}
+
 static int __xuiTableViewIndexMerges(xui_widget pWidget, xui_table_view_data_t* pData, int iLastRow,
 	const xui_table_view_accessible_hit_t* pHit, const xui_table_view_merge_column_t* pStopColumn)
 {
 	xui_table_view_cell_t tCell;
     xui_table_view_cell_lease_t lease={0};
-	xui_table_view_merge_column_t* pColumn;
-	xui_table_view_merge_band_t* pBands;
-	xui_table_view_merge_t* pMerges;
 	uint64_t iGeneration, iCallbackGeneration;
-	int iStart;
-	int iEnd;
-	int bPaintable;
-	int bContributes;
 	int r;
 	int c;
-	int j;
 	int iRet = XUI_OK;
 
-	if ( (pData->onMerge == NULL && pData->onCell == NULL && pData->onCellOwned == NULL) || iLastRow < pData->iMergeIndexedRows ) return XUI_OK;
+	if ( !__xuiTableViewHasMergeSource(pData) || iLastRow < pData->iMergeIndexedRows ) return XUI_OK;
 	if ( pData->bMergeBuilding || pData->pCellRead != NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pData->bMergeBuilding = 1;
 	iGeneration = pData->iMergeGeneration;
+	if ( pData->bExplicitMergeSpans ) {
+		while ( pData->iMergeSpanCursor < pData->iMergeSpanCount ) {
+			const xui_table_view_merge_span_t* span = &pData->pMergeSpans[pData->iMergeSpanCursor];
+			if ( span->iRow > iLastRow || span->iRow >= pData->iRowCount ) break;
+			++pData->iMergeSpanCursor;
+			if ( span->iColumn >= pData->iColumnCount ) continue;
+			int rows = pData->iRowCount - span->iRow, columns = pData->iColumnCount - span->iColumn;
+			if ( rows > span->iRowSpan ) rows = span->iRowSpan;
+			if ( columns > span->iColSpan ) columns = span->iColSpan;
+			if ( rows == 1 && columns == 1 ) continue;
+			iRet = __xuiTableViewIndexMergeSpan(pData, span->iRow, span->iColumn, rows, columns);
+			if ( iRet != XUI_OK ) goto done;
+		}
+		pData->iMergeIndexedRows = iLastRow + 1;
+		goto done;
+	}
 	iCallbackGeneration = pData->iCallbackGeneration;
 	/* Either callback can supply spans. Discover each row once per data generation;
 	 * callers must Refresh after changing adapter spans without a count change. */
@@ -1366,39 +1445,8 @@ static int __xuiTableViewIndexMerges(xui_widget pWidget, xui_table_view_data_t* 
 				goto done;
 			}
 			if ( tCell.iRowSpan <= 1 && tCell.iColSpan <= 1 ) continue;
-			iEnd = r + tCell.iRowSpan;
-			bContributes = 0;
-			for ( j = c; j < c + tCell.iColSpan; j++ ) {
-				pColumn = &pData->arrMergeColumns[j];
-				if ( pColumn->iCount == 0 || pColumn->arrBands[pColumn->iCount - 1].iEnd < iEnd ) {
-					bContributes = 1;
-					break;
-				}
-			}
-			if ( !bContributes ) continue;
-			pColumn = &pData->arrMergeColumns[c];
-			/* All discovered anchors start at or above r. A band starting below r
-			 * can only extend the preceding band without a gap. */
-			bPaintable = (pColumn->iCount == 0 || pColumn->arrBands[pColumn->iCount - 1].iEnd <= r);
-			pMerges = (xui_table_view_merge_t*)__xuiTableViewGrowIndex(pData->arrMerges, &pData->iMergeCapacity, pData->iMergeCount, sizeof(*pMerges));
-			if ( pMerges == NULL ) { iRet = XUI_ERROR_OUT_OF_MEMORY; goto done; }
-			pData->arrMerges = pMerges;
-			pMerges[pData->iMergeCount] = (xui_table_view_merge_t){r, c, bPaintable, 0};
-			/* Row-major discovery makes only the uncovered tail appendable. Keeping
-			 * disjoint bands preserves the original first-owner overlap precedence. */
-			for ( j = c; j < c + tCell.iColSpan; j++ ) {
-				pColumn = &pData->arrMergeColumns[j];
-				iStart = r;
-				if ( pColumn->iCount > 0 && pColumn->arrBands[pColumn->iCount - 1].iEnd > iStart ) {
-					iStart = pColumn->arrBands[pColumn->iCount - 1].iEnd;
-				}
-				if ( iStart >= iEnd ) continue;
-				pBands = (xui_table_view_merge_band_t*)__xuiTableViewGrowIndex(pColumn->arrBands, &pColumn->iCapacity, pColumn->iCount, sizeof(*pBands));
-				if ( pBands == NULL ) { iRet = XUI_ERROR_OUT_OF_MEMORY; goto done; }
-				pColumn->arrBands = pBands;
-				pBands[pColumn->iCount++] = (xui_table_view_merge_band_t){iStart, iEnd, pData->iMergeCount};
-			}
-			pData->iMergeCount++;
+			iRet = __xuiTableViewIndexMergeSpan(pData, r, c, tCell.iRowSpan, tCell.iColSpan);
+			if ( iRet != XUI_OK ) goto done;
 		}
 		pData->iMergeIndexedRows = r + 1;
 	}
@@ -1422,7 +1470,7 @@ static int __xuiTableViewMergeOwnerWithSpan(xui_widget pWidget, xui_table_view_d
 	if ( pHit ) pHit->bPaintable = 1;
 	if ( (pData == NULL) || (iRow < 0) || (iColumn < 0) ||
 	     (iRow >= pData->iRowCount) || (iColumn >= pData->iColumnCount) ||
-	     (pData->onMerge == NULL && pData->onCell == NULL && pData->onCellOwned == NULL) ) return 0;
+	     !__xuiTableViewHasMergeSource(pData) ) return 0;
 	iRet = __xuiTableViewIndexMerges(pWidget, pData, iRow, pHit, NULL);
 	if ( iRet != XUI_OK ) return iRet;
 	pColumn = &pData->arrMergeColumns[iColumn];
@@ -2067,7 +2115,7 @@ static int __xuiTableViewRebaseMergeCell(xui_widget pWidget, xui_table_view_data
 		*pRow = *pColumn = -1;
 		return XUI_OK;
 	}
-	if ( !pData->onMerge && !pData->onCell && !pData->onCellOwned ) return XUI_OK;
+	if ( !__xuiTableViewHasMergeSource(pData) ) return XUI_OK;
 	const xui_table_view_merge_column_t* pBands = &pData->arrMergeColumns[iColumn];
 	if ( !bIndexedOnly ) {
 		iRet = __xuiTableViewIndexMerges(pWidget, pData, iRow, NULL, pBands);
@@ -4289,6 +4337,7 @@ static void __xuiTableViewDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 		}
 		xrtFree(pData->arrRowPrefix);
 		xrtFree(pData->arrMerges);
+		xrtFree(pData->pMergeSpans);
 		for ( i = 0; i < XUI_TABLE_VIEW_COLUMN_CAPACITY; i++ ) {
 			xrtFree(pData->arrMergeColumns[i].arrBands);
 		}
@@ -5161,6 +5210,40 @@ static void __xuiTableViewMarkMergeSelectionPending(xui_table_view_data_t* pData
 		(pData->iSelectedRow >= 0 || pData->iFocusRow >= 0);
 }
 
+static void __xuiTableViewPublishMergeEpoch(xui_widget widget, xui_table_view_data_t* data,
+	uint32_t reserved)
+{
+	xui_table_view_cell_retirement_t change = {.iReservedEvents=reserved};
+#if defined(_WIN32)
+	const uint64_t selected = data->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL &&
+		__xuiTableViewUsesAccessibleProvider(widget, data) ?
+		__xuiTableViewAccessibleCellId(data,
+			__xuiTableViewAccessibleCellIndex(data, data->iSelectedRow, data->iSelectedColumn)) : 0;
+#endif
+	__xuiTableViewAdvanceCellEpoch(data, &change);
+	__xuiTableViewMarkMergeSelectionPending(data);
+	__xuiTableViewFinishCellRetirement(widget, data, &change);
+#if defined(_WIN32)
+	if ( selected ) {
+		/* Queue publication against the new anchor, never against the retired cell. */
+		xuiInternalNativeAccessibilityTrackVirtualSelection(widget, selected, 0, -1);
+		data->iRefreshSelectionEpoch = change.iAfter;
+	}
+#endif
+}
+
+static uint32_t __xuiTableViewMergeReservedEvents(xui_widget widget, const xui_table_view_data_t* data)
+{
+#if defined(_WIN32)
+	/* Do not requeue the events already being published for these cells. */
+	if ( data->bResolvingRefreshSelection ) return widget->iAccessibilitySeenEvents;
+#else
+	(void)widget;
+	(void)data;
+#endif
+	return 0;
+}
+
 static void __xuiTableViewFinishMergeProvider(xui_widget pWidget, xui_table_view_data_t* pData,
 	const xui_table_view_cell_retirement_t* pChange)
 {
@@ -5204,6 +5287,73 @@ XUI_API int xuiTableViewSetMergeProvider(xui_widget pWidget, xui_table_view_merg
 	__xuiTableViewPublishMergeProvider(pData, onMerge, pUser, &tChange);
 	__xuiTableViewFinishMergeProvider(pWidget, pData, &tChange);
 	return XUI_OK;
+}
+
+static int __xuiTableViewSetMergeSpans(xui_widget widget, const xui_table_view_merge_span_t* spans,
+	int count, bool enabled)
+{
+	xui_table_view_data_t* data = __xuiTableViewGetData(widget);
+	if ( !data || count < 0 || (count && !spans) ||
+	     (size_t)count > SIZE_MAX / sizeof(*spans) ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_table_view_merge_span_t* copy = NULL;
+	if ( count ) {
+		copy = xrtMalloc((size_t)count * sizeof(*copy));
+		if ( !copy ) return XUI_ERROR_OUT_OF_MEMORY;
+		memcpy(copy, spans, (size_t)count * sizeof(*copy));
+		qsort(copy, (size_t)count, sizeof(*copy), __xuiTableViewCompareAnchors);
+		for ( int i = 0; i < count; ++i ) {
+			if ( copy[i].iRow < 0 || copy[i].iColumn < 0 ||
+			     copy[i].iRowSpan <= 0 || copy[i].iColSpan <= 0 ||
+			     (i && __xuiTableViewCompareAnchors(&copy[i - 1], &copy[i]) == 0) ) {
+				xrtFree(copy);
+				return XUI_ERROR_INVALID_ARGUMENT;
+			}
+		}
+	}
+	if ( data->bExplicitMergeSpans == enabled && data->iMergeSpanCount == count &&
+	     (!count || memcmp(copy, data->pMergeSpans, (size_t)count * sizeof(*copy)) == 0) ) {
+		xrtFree(copy);
+		return XUI_OK;
+	}
+	const bool retire = __xuiTableViewAccessibleCellCount(data) > 0;
+	const uint64_t generation = data->iCallbackGeneration;
+	int result = retire && data->iIssuedAccessibleCellEpoch == UINT32_MAX ? XUI_ERROR_INVALID_STATE : XUI_OK;
+	if ( result == XUI_OK )
+		result = __xuiTableViewInvalidate(widget, data, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( result == XUI_OK && !__xuiTableViewCallbackCurrent(widget, data, generation) )
+		result = XUI_ERROR_INVALID_STATE;
+	if ( result != XUI_OK ) {
+		xrtFree(copy);
+		return result;
+	}
+	xrtFree(data->pMergeSpans);
+	data->pMergeSpans = copy;
+	data->iMergeSpanCount = count;
+	data->bExplicitMergeSpans = enabled;
+	__xuiTableViewInvalidateMerges(data);
+	const uint32_t reserved = __xuiTableViewMergeReservedEvents(widget, data);
+	if ( retire ) __xuiTableViewPublishMergeEpoch(widget, data, reserved);
+	__xuiTableViewQueueUnreservedEvent(widget, reserved, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
+	__xuiTableViewQueueUnreservedEvent(widget, reserved, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
+	return XUI_OK;
+}
+
+XUI_API int xuiTableViewSetMergeSpans(xui_widget widget, const xui_table_view_merge_span_t* spans, int count)
+{
+	xui_context context = xuiWidgetGetContext(widget);
+	xuiInternalOperationEnter(context);
+	int result = __xuiTableViewSetMergeSpans(widget, spans, count, true);
+	xuiInternalOperationLeave(context);
+	return result;
+}
+
+XUI_API int xuiTableViewClearMergeSpans(xui_widget widget)
+{
+	xui_context context = xuiWidgetGetContext(widget);
+	xuiInternalOperationEnter(context);
+	int result = __xuiTableViewSetMergeSpans(widget, NULL, 0, false);
+	xuiInternalOperationLeave(context);
+	return result;
 }
 
 XUI_API int xuiTableViewSetHeaderRendererOwned(xui_widget widget,
@@ -5967,29 +6117,8 @@ static int __xuiTableViewRefreshOperation(xui_widget pWidget, bool bPublishTopol
 	if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iGeneration) ) return XUI_ERROR_INVALID_STATE;
 	uint32_t iReservedEvents = 0;
 	if ( bPublishCells ) {
-		xui_table_view_cell_retirement_t tChange = {0};
-#if defined(_WIN32)
-		/* The active tree's root metadata read must not be invalidated by
-		 * requeuing the events it is already publishing for these cells. */
-		if ( pData->bResolvingRefreshSelection )
-			iReservedEvents = pWidget->iAccessibilitySeenEvents;
-		const uint64_t iSelected = pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_CELL &&
-			__xuiTableViewUsesAccessibleProvider(pWidget, pData) ?
-			__xuiTableViewAccessibleCellId(pData,
-				__xuiTableViewAccessibleCellIndex(pData, pData->iSelectedRow, pData->iSelectedColumn)) : 0;
-#endif
-		tChange.iReservedEvents = iReservedEvents;
-		__xuiTableViewAdvanceCellEpoch(pData, &tChange);
-		__xuiTableViewMarkMergeSelectionPending(pData);
-		__xuiTableViewFinishCellRetirement(pWidget, pData, &tChange);
-#if defined(_WIN32)
-		if ( iSelected ) {
-			/* Keep a pending snapshot without publishing the retired cell as
-			 * current (or trying to raise removal on a retired provider). */
-			xuiInternalNativeAccessibilityTrackVirtualSelection(pWidget, iSelected, 0, -1);
-			pData->iRefreshSelectionEpoch = tChange.iAfter;
-		}
-#endif
+		iReservedEvents = __xuiTableViewMergeReservedEvents(pWidget, pData);
+		__xuiTableViewPublishMergeEpoch(pWidget, pData, iReservedEvents);
 	}
 	pData->iChangeCount++;
 	__xuiTableViewQueueUnreservedEvent(pWidget, iReservedEvents, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);

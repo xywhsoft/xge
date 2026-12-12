@@ -23,12 +23,12 @@ enum { RESET, HIDE, REVEAL, DISABLE_PARENT, ENABLE_PARENT, REMOVE_TAIL, RESTORE_
 	REMEMBER_CELL, SET_ROW_COUNT, SET_ROW_STYLE, ARM_HANDOFF, SET_TABLE_FOCUSABLE,
 	GRID_F2, GRID_ENTER, GRID_ESCAPE, GRID_HIDE_AND_ENTER, REMEMBER_MERGE_CELL, SET_MERGE,
 	SET_MERGE_WITHOUT_LAYOUT, ENTER_SELECTED, SELECT_WORK_ROW, REFRESH_MERGE, PUBLISH_MERGE_EVENTS,
-	FLUSH_EVENTS, FOCUS_NATIVE_CONTROL, FOCUS_NATIVE_HOST };
+	FLUSH_EVENTS, FOCUS_NATIVE_CONTROL, FOCUS_NATIVE_HOST, RESET_MERGE_SPANS };
 enum { ROW, COLUMN, CALLS, AT_ORIGIN, HANDOFFS, GRID_WRITES, GRID_CANCELS, GRID_EDITING,
 	CALLBACK_ROW, CALLBACK_COLUMN, CELL_READS, SHALLOW_NODE_STATE, REFRESH_OFFSET_UNCHANGED, REFRESH_REENTRIES };
 enum { FULL_AUDIT, COLUMN_IDENTITY, EXPLICIT_ROW_IDENTITY, VIRTUAL_ROW_IDENTITY, OWNED_ROW_IDENTITY,
 	ACTION_REENTRY, GRID_EDIT, MERGE_IDENTITY, OWNED_MERGE_IDENTITY, MERGE_SELECTION, SELECTION_WORK,
-	MERGE_REFRESH, INLINE_MERGE_REFRESH, MERGE_REFRESH_WORK, MERGE_REFRESH_LATE_WORK,
+	MERGE_REFRESH, INLINE_MERGE_REFRESH, MERGE_REFRESH_WORK, MERGE_REFRESH_LATE_WORK, MERGE_SPANS_WORK,
 	MERGE_REFRESH_EVENTS, INLINE_MERGE_REFRESH_EVENTS,
 	BATCH_MERGE_REFRESH_EVENTS, INLINE_BATCH_MERGE_REFRESH_EVENTS,
 	REENTER_MERGE_REFRESH_EVENTS, INLINE_REENTER_MERGE_REFRESH_EVENTS };
@@ -61,6 +61,8 @@ static int edit_writes;
 #endif
 static xui_ime_set_enabled_proc proxy_set_ime;
 static uint64_t removed_id;
+static int (*set_merge_spans)(xui_widget, const xui_table_view_merge_span_t*, int);
+static int (*clear_merge_spans)(xui_widget);
 
 static bool inline_merge_event_mode(void)
 {
@@ -101,12 +103,26 @@ static int row_count(xui_widget widget, void* user)
 
 static bool merge_refresh_work_mode(void)
 {
-	return audit_mode == MERGE_REFRESH_WORK || audit_mode == MERGE_REFRESH_LATE_WORK;
+	return audit_mode == MERGE_REFRESH_WORK || audit_mode == MERGE_REFRESH_LATE_WORK || audit_mode == MERGE_SPANS_WORK;
 }
 
 static int work_long_anchor(void)
 {
-	return audit_mode == MERGE_REFRESH_LATE_WORK ? WORK_TARGET - 2 : WORK_EARLY_ANCHOR;
+	return audit_mode == MERGE_REFRESH_WORK ? WORK_EARLY_ANCHOR : WORK_TARGET - 2;
+}
+
+static void publish_merge_spans(int shape)
+{
+	int anchor = work_long_anchor();
+	xui_table_view_merge_span_t spans[] = {
+		{WORK_TARGET - 1, TARGET_COL, shape == MERGE_LONG ? 4 : 2, 1},
+		{0, TARGET_COL, 2, 1},
+		{anchor, 0, WORK_TARGET + 1 - anchor, TARGET_COL + 1},
+	};
+	int count = shape == MERGE_LONG ? 3 : 2;
+	OK(set_merge_spans(table, spans, count));
+	spans[1] = spans[0];
+	CHECK(set_merge_spans(table, spans, count) == XUI_ERROR_INVALID_ARGUMENT);
 }
 
 static int get_cell(xui_widget widget, int row, int column, xui_table_view_cell_t* cell, void* user)
@@ -366,11 +382,15 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 			const unsigned previous_cells = cell_reads, previous_merges = merge_reads;
 			OK(xuiTableViewSetOffset(table, 0, 0));
 			refresh_merge = (int)lp;
-			OK(audit_mode == MERGE_REFRESH ? xuiTableViewRefresh(table) : xuiTableViewRefreshAdapter(table));
+			if (set_merge_spans) publish_merge_spans(refresh_merge);
+			else OK(audit_mode == MERGE_REFRESH ? xuiTableViewRefresh(table) : xuiTableViewRefreshAdapter(table));
 			CHECK(cell_reads == previous_cells && merge_reads == previous_merges);
 			printf("merge refresh (%lld): cell reads=0, merge calls=0\n", (long long)lp);
 			break;
 		}
+		case RESET_MERGE_SPANS:
+			CHECK(merge_reads == 0);
+			return lp ? clear_merge_spans(table) : set_merge_spans(table, NULL, 0);
 		case PUBLISH_MERGE_EVENTS: {
 			OK(xuiTableViewGetOffset(table, &refresh_offset_x, &refresh_offset_y));
 			if (batch_merge_event_mode() || reenter_merge_event_mode()) {
@@ -1057,7 +1077,7 @@ static int cold_long_merge_selection(HWND window, IUIAutomation* client, IUIAuto
 	CHECK(selected);
 	const int reads = state(window, CELL_READS) - before;
 	const int anchor = work_long_anchor();
-	const int budget = (anchor + 1) * COLS + 8;
+	const int budget = audit_mode == MERGE_SPANS_WORK ? 8 : (anchor + 1) * COLS + 8;
 	const int warm_before = state(window, CELL_READS);
 	IUIAutomationElementArray* again = NULL;
 	IUIAutomationElement* same_anchor = NULL;
@@ -1128,6 +1148,12 @@ static int merge_refresh_work(HWND window, IUIAutomation* client, IUIAutomationG
 	HR(IUIAutomationSelectionItemPattern_Select(old_item));
 	const int calls = state(window, CALLS);
 	OK(SendMessageW(window, MUTATE, REFRESH_MERGE, MERGE_SHORT));
+	if (audit_mode == MERGE_SPANS_WORK) {
+		BSTR stale = NULL;
+		HRESULT hr = IUIAutomationElement_get_CurrentName(old, &stale);
+		SysFreeString(stale);
+		CHECK(hr == (HRESULT)UIA_E_ELEMENTNOTAVAILABLE);
+	}
 
 	int before = state(window, CELL_READS);
 	/* Same column and a real span, but its two rows cannot contain the selection. */
@@ -1188,7 +1214,24 @@ static int merge_refresh_work(HWND window, IUIAutomation* client, IUIAutomationG
 	if (!(near_row == 0 && near_span == 2 && !near_selected && !near_focused && near_reads <= budget &&
 		!(shallow_state & (XUI_ACCESSIBLE_STATE_SELECTED | XUI_ACCESSIBLE_STATE_FOCUSED)) &&
 		row == WORK_TARGET - 1 && column == TARGET_COL && same && selected_state && focused && unchanged)) return 2;
-	return cold_long_merge_selection(window, client, grid, selection);
+	int result = cold_long_merge_selection(window, client, grid, selection);
+	if (result || audit_mode != MERGE_SPANS_WORK) return result;
+	CHECK(selection_reads <= 8);
+	for (int reset = 0; reset <= 1; ++reset) {
+		OK(SendMessageW(window, MUTATE, RESET_MERGE_SPANS, reset));
+		IUIAutomationElement* element = NULL;
+		HR(IUIAutomationGridPattern_GetItem(grid, 1, TARGET_COL, &element));
+		CHECK(element);
+		IUIAutomationGridItemPattern* item = pattern(element, UIA_GridItemPatternId);
+		CHECK(item);
+		int row;
+		HR(IUIAutomationGridItemPattern_get_CurrentRow(item, &row));
+		CHECK(row == (reset ? 0 : 1));
+		IUIAutomationGridItemPattern_Release(item);
+		IUIAutomationElement_Release(element);
+	}
+	printf("sparse merge spans: explicit empty state and fallback restored\n");
+	return 0;
 }
 
 static int column_identity(HWND window, IUIAutomation* client, IUIAutomationElement* host,
@@ -1716,6 +1759,7 @@ int main(int argc, char** argv)
 	else if (argc == 2 && !strcmp(argv[1], "--inline-merge-refresh")) audit_mode = INLINE_MERGE_REFRESH;
 	else if (argc == 2 && !strcmp(argv[1], "--merge-refresh-work")) audit_mode = MERGE_REFRESH_WORK;
 	else if (argc == 2 && !strcmp(argv[1], "--merge-refresh-late-work")) audit_mode = MERGE_REFRESH_LATE_WORK;
+	else if (argc == 2 && !strcmp(argv[1], "--merge-spans-work")) audit_mode = MERGE_SPANS_WORK;
 	else if (argc == 2 && !strcmp(argv[1], "--merge-refresh-events")) audit_mode = MERGE_REFRESH_EVENTS;
 	else if (argc == 2 && !strcmp(argv[1], "--inline-merge-refresh-events")) audit_mode = INLINE_MERGE_REFRESH_EVENTS;
 	else if (argc == 2 && !strcmp(argv[1], "--batch-merge-refresh-events")) audit_mode = BATCH_MERGE_REFRESH_EVENTS;
@@ -1819,6 +1863,16 @@ int main(int argc, char** argv)
 		OK(xuiTableViewSetAdapter(table, row_count, get_cell, NULL));
 	}
 	OK(xuiTableViewSetSelect(table, on_select, NULL));
+	if (audit_mode == MERGE_SPANS_WORK) {
+		HMODULE module = GetModuleHandleW(L"xge.dll");
+		set_merge_spans = (void*)GetProcAddress(module, "xuiTableViewSetMergeSpans");
+		clear_merge_spans = (void*)GetProcAddress(module, "xuiTableViewClearMergeSpans");
+		CHECK((set_merge_spans == NULL) == (clear_merge_spans == NULL));
+		if (set_merge_spans) {
+			OK(set_merge_spans(table, NULL, 0));
+			OK(xuiTableViewSetMergeProvider(table, merge_target, NULL));
+		}
+	}
 	if (audit_mode == MERGE_REFRESH || (merge_event_mode() && !inline_merge_event_mode()))
 		OK(xuiTableViewSetMergeProvider(table, merge_target, NULL));
 	if (batch_merge_event_mode() || reenter_merge_event_mode())

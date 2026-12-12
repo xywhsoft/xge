@@ -4908,6 +4908,11 @@ struct xui_table_view_cell_t {
 	int bReadOnly;
 };
 
+/* An explicit TableView merge at a zero-based model cell. Spans are counts. */
+typedef struct xui_table_view_merge_span_t {
+	int iRow, iColumn, iRowSpan, iColSpan;
+} xui_table_view_merge_span_t;
+
 /* Address-stable owning cell. Only scalar/style fields are public data.
  * All _ fields are private native state. Never copy/move an initialized record;
  * use Use for a no-copy payload snapshot or the setters for owned copies.
@@ -12733,6 +12738,14 @@ XUI_API int xuiTableViewSetContextMenuOwned(xui_widget pWidget, xui_table_view_c
 /* 注册单元格合并判定回调；同步调用，允许重入修改/销毁并中止当前外层读取。 */
 XUI_API int xuiTableViewSetMergeProvider(xui_widget pWidget, xui_table_view_merge_proc onMerge, void* pUser);
 XUI_API int xuiTableViewSetMergeProviderOwned(xui_widget pWidget, xui_table_view_merge_proc onMerge, void* pUser, const xui_callback_owner_t* pOwner);
+/* Copy the complete merge topology, including an empty list for no merges.
+ * While set, adapter spans and the merge callback are ignored. Anchors must
+ * be unique and spans positive. Out-of-range anchors are ignored and spans
+ * are clipped to current dimensions. Overlaps use the first row-major anchor.
+ * Retained across refresh; publish a new list if the model changes coordinates. */
+XUI_API int xuiTableViewSetMergeSpans(xui_widget pWidget, const xui_table_view_merge_span_t* spans, int count);
+/* Discard the explicit topology and use the installed adapter and merge callback again. */
+XUI_API int xuiTableViewClearMergeSpans(xui_widget pWidget);
 /* 注册表头自绘回调；传入列描述仅在回调期间有效，回调可销毁控件或上下文。 */
 XUI_API int xuiTableViewSetHeaderRenderer(xui_widget pWidget, xui_table_view_header_renderer_proc onRender, void* pUser);
 /* Owns the callback through paint. The column and its strings are valid until the callback returns. */
