@@ -14,7 +14,7 @@
 #include <string.h>
 
 enum { WIDTH = 320, HEIGHT = 168 };
-enum { TEST_UNWRAPPED, TEST_TAB, TEST_WRAP, TEST_UIA_WRAP, TEST_WRAP_BOUNDS };
+enum { TEST_UNWRAPPED, TEST_TAB, TEST_WRAP, TEST_UIA_WRAP, TEST_WRAP_BOUNDS, TEST_VIRTUAL };
 enum { WRAP_LATIN_FIRST, WRAP_HEBREW_IN_LTR, WRAP_HEBREW_IN_RTL, WRAP_HEBREW_AFTER_RTL_TAB, WRAP_HEBREW_THEN_TAB };
 static unsigned char pixels[HEIGHT][WIDTH][4];
 static int checks, failures, ran;
@@ -402,6 +402,133 @@ done:
 	return;
 }
 
+static int render_pixels(xui_context context, xui_proxy proxy, xui_surface image)
+{
+	return OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) &&
+		OK(xuiRender(context, image, &damage, 1)) &&
+		OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4));
+}
+
+static int color_islands(int y, int r, int g, int b)
+{
+	int islands = 0, previous = 0;
+	for (int x = 0; x < WIDTH; ++x) {
+		const int here = rgb_matches(x, y, r, g, b);
+		islands += here && !previous;
+		previous = here;
+	}
+	return islands;
+}
+
+static void mixed_virtual_case(xui_context context, xui_widget editor, xui_proxy proxy,
+	xui_surface image, int wrap, int ime, int replace)
+{
+	static const char body[] = "AB " HEBREW " CD";
+	static const char preview[] = "\xd7\x93" "x" "\xd7\x94";
+	const char* prefix = wrap == 3 ? "\tWWWWWW " : wrap == 2 ? "WWWWWWWWW " : "";
+	const int prefixBytes = (int)strlen(prefix), anchor = prefixBytes + 5, cursor = 2;
+	const int removed = replace ? 2 : 0;
+	const int size = (int)sizeof(preview) - 1, after = anchor + size;
+	char source[64], committed[64];
+	xui_code_document document = xuiCodeEditGetDocument(editor);
+	xui_rect_t candidate = {0}, expected, row, home;
+	xui_code_selection_t selection;
+	unsigned char ink[HEIGHT][WIDTH] = {0};
+	snprintf(source, sizeof(source), "%s%s\nZ", prefix, body);
+	snprintf(committed, sizeof(committed), "%s%.*s%s%s\nZ", prefix, 5, body, preview, body + 5 + removed);
+	NEED(OK(xuiCodeEditSetWordWrap(editor, wrap != 0)) && OK(xuiCodeEditSetText(editor, source)) &&
+		OK(xuiLayout(context)) && OK(xuiSetFocusWidget(context, editor)) &&
+		OK(xuiEditSetSelection(editor, anchor, anchor)) && OK(xuiCodeEditGetOffsetRect(editor, anchor, &row)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, 0, &home)) && (wrap < 2 || row.fY > home.fY));
+	const uint32_t version = xuiCodeDocumentGetVersion(document);
+	const xui_code_token_t token = {.iStartOffset=prefixBytes + 7, .iEndOffset=prefixBytes + 9,
+		.iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING};
+	NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), &token, 1, version, 0, (int)strlen(source))));
+	if (ime) {
+		const xui_ime_composition_t composition = {.iSize=sizeof(composition), .sText=preview, .iTextSize=size,
+			.bActive=1, .iCursor=cursor, .iSelectionStart=cursor, .iSelectionEnd=cursor, .bReplacementRange=1,
+			.iReplacementStart=anchor, .iReplacementEnd=anchor + removed, .iAttribute=XUI_IME_ATTRIBUTE_INPUT_ERROR};
+		NEED(OK(xuiInputImeCompositionEx(context, &composition)) && OK(xuiDispatchPendingEvents(context)) &&
+			xuiHasImeCandidateRect(context));
+		candidate = xuiGetImeCandidateRect(context);
+	} else {
+		NEED(OK(xuiCodeEditSetInlineCompletion(editor, anchor, preview)));
+	}
+	NEED(row.fY >= 0 && row.fH >= 8 && row.fY + row.fH <= HEIGHT && render_pixels(context, proxy, image));
+	/* Compare against normal token painting in the same colors. */
+	int virtual_pixels = 0;
+	for (int y = row.fY; y < row.fY + row.fH - 3; ++y)
+		for (int x = 0; x < WIDTH; ++x) {
+			const int ghost = ime ? rgb_matches(x, y, 37, 99, 235) : rgb_matches(x, y, 24, 151, 195);
+			ink[y][x] = ghost | (rgb_matches(x, y, 15, 23, 42) << 1) |
+				(rgb_matches(x, y, 255, 0, 255) << 2);
+			virtual_pixels += ghost;
+		}
+	CHECK(virtual_pixels > 20, "virtual text actually paints");
+	CHECK(xuiCodeDocumentGetVersion(document) == version && !strcmp(xuiCodeEditGetText(editor), source) &&
+		OK(xuiCodeSelectionGetState(xuiCodeEditGetSelection(editor), &selection)) &&
+		selection.iAnchorOffset == anchor && selection.iCaretOffset == anchor,
+		"preview does not mutate document, selection, or version");
+	if (ime) {
+		const xui_ime_composition_t clause = {.iSize=sizeof(clause), .sText=preview, .iTextSize=size,
+			.bActive=1, .iCursor=cursor, .iSelectionStart=0, .iSelectionEnd=size, .bReplacementRange=1,
+			.iReplacementStart=anchor, .iReplacementEnd=anchor + removed, .iAttribute=XUI_IME_ATTRIBUTE_INPUT_ERROR};
+		NEED(OK(xuiInputImeCompositionEx(context, &clause)) && OK(xuiDispatchPendingEvents(context)) &&
+			render_pixels(context, proxy, image));
+		CHECK(color_islands(row.fY + 1, 0, 248, 255) >= 2 &&
+			color_islands(row.fY + row.fH - 2, 220, 38, 38) >= 2,
+			"the IME clause and underline leave the intervening document glyph cells unmarked");
+		xui_rect_t next, unchanged;
+		const int nextByte = (int)strlen(source) - 1;
+		NEED(OK(xuiCodeEditGetOffsetRect(editor, nextByte, &next)) &&
+			OK(xuiCodeEditSetInlineCompletion(editor, anchor, "ghost\nextra")) &&
+			OK(xuiLayout(context)) &&
+			OK(xuiCodeEditGetOffsetRect(editor, nextByte, &unchanged)));
+		CHECK(!xuiCodeEditHasInlineCompletion(editor) && next.fY == unchanged.fY,
+			"a completion arriving during preedit neither becomes actionable nor adds rows");
+		const xui_ime_composition_t cancel = {.iSize=sizeof(cancel), .sText=""};
+		NEED(OK(xuiInputImeCompositionEx(context, &cancel)) && OK(xuiDispatchPendingEvents(context)));
+		CHECK(abs(xuiGetImeCandidateRect(context).fX - row.fX) <= 1, "cancel restores candidate origin");
+	} else {
+		NEED(OK(xuiCodeEditClearInlineCompletion(editor)));
+	}
+	NEED(render_pixels(context, proxy, image));
+	CHECK(color_ink(0, row.fY, WIDTH, row.fH, ime ? 37 : 24, ime ? 99 : 151, ime ? 235 : 195) == 0,
+		"cancel clears virtual glyphs");
+
+	NEED(OK(xuiCodeEditSetText(editor, committed)) && OK(xuiLayout(context)));
+	const int kind = ime ? XUI_CODE_TOKEN_KEYWORD : XUI_CODE_TOKEN_COMMENT;
+	const xui_code_token_t tokens[] = {
+		{.iStartOffset=anchor, .iEndOffset=after, .iKind=kind, .iStyle=kind},
+		{.iStartOffset=token.iStartOffset + size - removed, .iEndOffset=token.iEndOffset + size - removed,
+			.iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING}
+	};
+	NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), tokens, 2,
+		xuiCodeDocumentGetVersion(document), 0, (int)strlen(committed))) &&
+		OK(xuiCodeEditGetOffsetRect(editor, anchor + cursor, &expected)) &&
+		expected.fY == row.fY && render_pixels(context, proxy, image));
+	int diff[3] = {0}, reference = 0;
+	for (int y = row.fY; y < row.fY + row.fH - 3; ++y)
+		for (int x = 0; x < WIDTH; ++x) {
+			const int target = ime ? rgb_matches(x, y, 37, 99, 235) : rgb_matches(x, y, 24, 151, 195);
+			diff[0] += target != (ink[y][x] & 1);
+			diff[1] += rgb_matches(x, y, 15, 23, 42) != ((ink[y][x] >> 1) & 1);
+			diff[2] += rgb_matches(x, y, 255, 0, 255) != ((ink[y][x] >> 2) & 1);
+			reference += target;
+		}
+	printf("Virtual wrap=%d ime=%d replace=%d: virtual/reference=%d/%d mask differences=%d/%d/%d",
+		wrap, ime, replace, virtual_pixels, reference, diff[0], diff[1], diff[2]);
+	if (ime) printf(" candidate=(%d,%d) expected=(%d,%d)", candidate.fX, candidate.fY, expected.fX, expected.fY);
+	putchar('\n');
+	CHECK(reference > 20 && diff[0] == 0, "mixed virtual glyphs are shaped in document context");
+	CHECK(diff[1] == 0 && diff[2] == 0, "document glyphs and suffix syntax colors move without overlap");
+	if (ime) CHECK(candidate.fX == expected.fX && candidate.fY == expected.fY,
+		"synthetic composition candidate follows the visual cursor in the projected row");
+	++ran;
+done:
+	return;
+}
+
 static void wrapped_bounds(xui_context context, HWND window, xui_widget editor,
 	xui_proxy proxy, xui_surface image)
 {
@@ -692,7 +819,13 @@ static int frame(void* user)
 		{.iSize=sizeof(*style), .sName="codeedit.line_number.active_color",
 		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(0,192,0,255)}},
 		{.iSize=sizeof(*style), .sName="codeedit.inline_completion.color",
-		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(24,151,195,255)}}
+		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(24,151,195,255)}},
+		{.iSize=sizeof(*style), .sName="codeedit.syntax.keyword.color",
+		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(37,99,235,255)}},
+		{.iSize=sizeof(*style), .sName="codeedit.syntax.comment.color",
+		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=XUI_COLOR_RGBA(24,151,195,255)}},
+		{.iSize=sizeof(*style), .sName="codeedit.caret.color",
+		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=0}}
 	};
 	NEED(IsWindow(window) && proxy.surfaceReadRGBA);
 	ShowWindow(window, SW_HIDE);
@@ -711,8 +844,17 @@ static int frame(void* user)
 		OK(xuiCodeEditCreate(context, &editor, &desc)) && OK(xuiWidgetAddChild(clipper, editor)) &&
 		OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 260, 105})) &&
 		OK(xuiStyleSetDefault(context, style,
-			(mode == TEST_WRAP || mode == TEST_WRAP_BOUNDS) ? sizeof(style) / sizeof(*style) : 2)) &&
+			mode == TEST_VIRTUAL ? sizeof(style) / sizeof(*style) :
+			(mode == TEST_WRAP || mode == TEST_WRAP_BOUNDS) ? 5 : 2)) &&
 		OK(xuiLayout(context)));
+	if (mode == TEST_VIRTUAL) {
+		for (int wrap = 0; wrap <= 3; ++wrap) {
+			mixed_virtual_case(context, editor, &proxy, image, wrap, 0, 0);
+			mixed_virtual_case(context, editor, &proxy, image, wrap, 1, 0);
+			mixed_virtual_case(context, editor, &proxy, image, wrap, 1, 1);
+		}
+		goto done;
+	}
 	if (mode == TEST_WRAP || mode == TEST_UIA_WRAP || mode == TEST_WRAP_BOUNDS) {
 		NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 176, 140})) &&
 			OK(xuiCodeEditSetDefaultMargins(editor, 1, 0, 0, 0)) && OK(xuiCodeEditSetWordWrap(editor, 1)));
@@ -848,6 +990,7 @@ int main(int argc, char** argv)
 		else if (!strcmp(argv[1], "--wrap")) mode = TEST_WRAP;
 		else if (!strcmp(argv[1], "--uia-wrap")) mode = TEST_UIA_WRAP;
 		else if (!strcmp(argv[1], "--wrap-bounds")) mode = TEST_WRAP_BOUNDS;
+		else if (!strcmp(argv[1], "--virtual")) mode = TEST_VIRTUAL;
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -866,5 +1009,5 @@ int main(int argc, char** argv)
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
 	printf("CodeEdit bidi: %d checks, %d failures, ran=%d, XGE=%d\n", checks, failures, ran, status);
-	return status != XGE_OK || ran != (mode == TEST_WRAP ? 6 : 1) ? 2 : failures != 0;
+	return status != XGE_OK || ran != (mode == TEST_VIRTUAL ? 12 : mode == TEST_WRAP ? 6 : 1) ? 2 : failures != 0;
 }

@@ -25,4 +25,6 @@ if errorlevel 1 exit /b 1
 "%TEST%" --uia-wrap
 if errorlevel 1 exit /b 1
 "%TEST%" --wrap-bounds
+if errorlevel 1 exit /b 1
+"%TEST%" --virtual
 exit /b %errorlevel%
