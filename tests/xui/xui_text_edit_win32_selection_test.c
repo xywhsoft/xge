@@ -582,6 +582,12 @@ static int caret_pixels_at(int x, int y)
 	return count;
 }
 
+static int shift_key(const fixture* f, int key)
+{
+	return OK(xuiInputKeyDown(f->context, key, XUI_MOD_SHIFT)) &&
+		OK(xuiInputKeyUp(f->context, key, XUI_MOD_SHIFT)) && pump(f);
+}
+
 static int wrap_affinity_frame(void* user)
 {
 	static const struct { const char* mode; const char* text; } cases[] = {
@@ -666,6 +672,33 @@ static int wrap_affinity_frame(void* user)
 			ime_render(&proxy, f.context, image, ime_pixels));
 		CHECK(bounds(&f, boundary, boundary) && caret_pixels_at(left, y1) == 5 && caret_pixels_at(right, y0) == 0,
 			"drag release at the other side of the same byte boundary preserves its visual row");
+
+		/* Select back across LF to either visual side of the same soft-wrap offset. */
+		const int anchor = continuation_end + 1;
+		for (int at_start = 0; at_start <= 1; ++at_start) {
+			const xui_rect_t expected = at_start ? actual : previous;
+			REQUIRE(OK(xuiTextEditSetSelection(f.edit, anchor, anchor)) && shift_key(&f, XUI_KEY_UP));
+			if (!at_start) REQUIRE(shift_key(&f, XUI_KEY_UP) && shift_key(&f, XUI_KEY_END));
+			const xui_rect_t before = xuiTextEditGetCursorRect(f.edit);
+			REQUIRE(bounds(&f, boundary, anchor) && before.fX == expected.fX && before.fY == expected.fY);
+			REQUIRE(post_ime(&f, XGE_EVENT_IME_START, "", -1, -1) &&
+				post_ime(&f, XGE_EVENT_IME_UPDATE, "WW", -1, -1) &&
+				post_ime(&f, XGE_EVENT_IME_COMMIT, "X", -1, -1) &&
+				post_ime(&f, XGE_EVENT_IME_END, "", -1, -1));
+			const char* edited = xuiTextEditGetText(f.edit);
+			REQUIRE(!strncmp(edited, cases[i].text, boundary) && edited[boundary] == 'X' &&
+				!strcmp(edited + boundary + 1, cases[i].text + anchor) && bounds(&f, boundary + 1, boundary + 1));
+			REQUIRE(OK(xuiTextEditUndo(f.edit)));
+			const xui_rect_t restored = xuiTextEditGetCursorRect(f.edit);
+			printf("  injected IME: bytes=[%d,%d] caret=(%d,%d) undo=(%d,%d)\n",
+				boundary, anchor, before.fX, before.fY, restored.fX, restored.fY);
+			CHECK(!strcmp(xuiTextEditGetText(f.edit), cases[i].text) && bounds(&f, boundary, anchor) &&
+				restored.fX == before.fX && restored.fY == before.fY && !xuiTextEditCanUndo(f.edit),
+				at_start ? "undo restores the continuation start" : "undo restores the previous row end");
+			REQUIRE(shift_key(&f, XUI_KEY_END));
+			CHECK(bounds(&f, at_start ? continuation_end : boundary, anchor),
+				"Shift+End after undo extends on the original visual row");
+		}
 	}
 cleanup:
 	if (layout) xuiTextLayoutDestroy(layout);
@@ -1285,6 +1318,63 @@ static int bidi_paragraph_frame(void* user)
 	mode = "TextEdit adjacent bidi paragraphs";
 	CHECK(!strcmp(xuiTextEditGetText(f.edit), text) && !xuiTextEditCanUndo(f.edit),
 		"keyboard selection does not edit text or add undo history");
+
+	/* Four visual steps reach opposite sides of CD. Byte 9 has two caret positions. */
+	static const struct {
+		const char* name;
+		int anchor, key, start, end;
+		const char* committed;
+	} ime_cases[] = {
+		{"Shift+Right across CRLF, injected IME", TOP_END, XUI_KEY_RIGHT, TOP_END, 11,
+			"L0\xd7\x94 \xd7\x92\xd7\x93\nR1"},
+		{"Shift+Left across LF, injected IME", BOTTOM_START, XUI_KEY_LEFT, 9, BOTTOM_START,
+			"L0\r\n\xd7\x90\xd7\x91 \xd7\x94R1"},
+	};
+	f.native = 1; /* Pump synthetic XGE events through the proxy, without a replacement range. */
+	for (size_t i = 0; i < sizeof(ime_cases) / sizeof(ime_cases[0]); ++i) {
+		const int key = ime_cases[i].key, anchor = ime_cases[i].anchor;
+		const int start = ime_cases[i].start, end = ime_cases[i].end;
+		mode = ime_cases[i].name;
+		REQUIRE(OK(xuiTextEditSetSelection(f.edit, anchor, anchor)));
+		for (int step = 0; step < 4; ++step) REQUIRE(shift_key(&f, key));
+		REQUIRE(bounds(&f, start, end));
+		const xui_rect_t before = xuiTextEditGetCursorRect(f.edit);
+		const xui_rect_t world = xuiWidgetGetWorldRect(f.edit);
+		REQUIRE(post_ime(&f, XGE_EVENT_IME_START, "", -1, -1));
+		const xui_rect_t empty = xuiGetImeCandidateRect(f.context);
+		CHECK(xuiHasImeCandidateRect(f.context) && empty.fY == world.fY +
+			(start == TOP_END ? caret[TOP_END].fY : caret[RTL_RIGHT].fY) &&
+			bounds(&f, start, end) && !strcmp(xuiTextEditGetText(f.edit), text) && !xuiTextEditCanUndo(f.edit),
+			"empty start projects the first selected row without editing");
+		REQUIRE(post_ime(&f, XGE_EVENT_IME_UPDATE, "WW", -1, -1));
+		const xui_rect_t active = xuiGetImeCandidateRect(f.context);
+		CHECK(active.fY == empty.fY && active.fX != empty.fX && bounds(&f, start, end) &&
+			!strcmp(xuiTextEditGetText(f.edit), text) && !xuiTextEditCanUndo(f.edit),
+			"preedit moves only the candidate caret");
+		REQUIRE(post_ime(&f, XGE_EVENT_IME_END, "", -1, -1));
+		const xui_rect_t cancel = xuiGetImeCandidateRect(f.context);
+		CHECK(cancel.fX == world.fX + before.fX && cancel.fY == world.fY + before.fY &&
+			bounds(&f, start, end) && !strcmp(xuiTextEditGetText(f.edit), text) && !xuiTextEditCanUndo(f.edit),
+			"cancel restores the visual active end without undo history");
+
+		REQUIRE(post_ime(&f, XGE_EVENT_IME_START, "", -1, -1) &&
+			post_ime(&f, XGE_EVENT_IME_UPDATE, "WW", -1, -1) &&
+			post_ime(&f, XGE_EVENT_IME_COMMIT, "\xd7\x94", -1, -1) &&
+			post_ime(&f, XGE_EVENT_IME_END, "", -1, -1));
+		CHECK(!strcmp(xuiTextEditGetText(f.edit), ime_cases[i].committed) &&
+			bounds(&f, start + 2, start + 2) && xuiTextEditCanUndo(f.edit),
+			"commit replaces exactly the keyboard selection including its line break");
+		REQUIRE(OK(xuiTextEditUndo(f.edit)));
+		const xui_rect_t restored = xuiTextEditGetCursorRect(f.edit);
+		printf("paragraph IME: bytes=[%d,%d] caret=(%d,%d) undo=(%d,%d)\n",
+			start, end, before.fX, before.fY, restored.fX, restored.fY);
+		CHECK(!strcmp(xuiTextEditGetText(f.edit), text) && bounds(&f, start, end) &&
+			restored.fX == before.fX && restored.fY == before.fY && !xuiTextEditCanUndo(f.edit),
+			"one undo restores bytes, selection and visual active end");
+		REQUIRE(shift_key(&f, key));
+		CHECK(bounds(&f, anchor == TOP_END ? anchor : 10, anchor == TOP_END ? 10 : anchor),
+			"the next Shift step enters CD from the restored edge with the same anchor");
+	}
 cleanup:
 	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
 	if (font) proxy.fontDestroy(&proxy, font);

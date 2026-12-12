@@ -50,6 +50,9 @@ typedef struct xui_text_edit_history_t {
 	float fAfterScrollX;
 	float fAfterScrollY;
 	int iMoveStart, iMoveLength, iMoveDestination;
+	/* Soft wraps and bidi run boundaries can share a byte offset between visual carets. */
+	bool bBeforeCaretAtWrapStart, bAfterCaretAtWrapStart;
+	bool bBeforeCaretTrailing, bAfterCaretTrailing;
 } xui_text_edit_history_t;
 
 typedef struct xui_text_edit_layout_cache_t {
@@ -1461,6 +1464,8 @@ static int __xuiTextEditHistoryBegin(xui_text_edit_data_t* pData,
 	pState->iRemovedLength = iEnd - iStart;
 	pState->iInsertedLength = iInsertedLength;
 	pState->iBeforeCursor = pData->iCursor;
+	pState->bBeforeCaretAtWrapStart = pData->bCaretAtWrapStart;
+	pState->bBeforeCaretTrailing = pData->bCaretTrailing;
 	pState->iBeforeSelectStart = pData->iSelectStart;
 	pState->iBeforeSelectEnd = pData->iSelectEnd;
 	pState->fBeforeScrollX = pData->fScrollX;
@@ -1479,6 +1484,8 @@ static void __xuiTextEditHistoryFinish(xui_text_edit_data_t* pData,
 {
 	if ( pData == NULL || pState == NULL ) return;
 	pState->iAfterCursor = pData->iCursor;
+	pState->bAfterCaretAtWrapStart = pData->bCaretAtWrapStart;
+	pState->bAfterCaretTrailing = pData->bCaretTrailing;
 	pState->iAfterSelectStart = pData->iSelectStart;
 	pState->iAfterSelectEnd = pData->iSelectEnd;
 	pState->fAfterScrollX = pData->fScrollX;
@@ -6447,7 +6454,8 @@ static int __xuiTextEditApplyHistoryStateImpl(xui_widget pWidget,
 	iLen = pData->iTextLength;
 	pData->iCursor = __xuiTextEditUtf8Clamp(pData->sText, iLen,
 		bRedo ? pState->iAfterCursor : pState->iBeforeCursor);
-	pData->bCaretAtWrapStart = 0;
+	pData->bCaretAtWrapStart = bRedo ? pState->bAfterCaretAtWrapStart : pState->bBeforeCaretAtWrapStart;
+	pData->bCaretTrailing = bRedo ? pState->bAfterCaretTrailing : pState->bBeforeCaretTrailing;
 	pData->iSelectStart = __xuiTextEditUtf8Clamp(pData->sText, iLen,
 		bRedo ? pState->iAfterSelectStart : pState->iBeforeSelectStart);
 	pData->iSelectEnd = __xuiTextEditUtf8Clamp(pData->sText, iLen,
