@@ -593,12 +593,10 @@ XUI_API int xuiCodeCommandExecute(const xui_code_command_context_t* pContext, in
 		iRet = xuiCodeEditingToggleLineComment(pContext->pDocument, pContext->pSelection, sLineComment, pContext->bReadonly);
 		break;
 	case XUI_CODE_COMMAND_UNDO:
-		if ( pContext->bReadonly ) return XUI_ERROR_UNSUPPORTED;
-		iRet = xuiCodeDocumentUndo(pContext->pDocument);
-		break;
 	case XUI_CODE_COMMAND_REDO:
 		if ( pContext->bReadonly ) return XUI_ERROR_UNSUPPORTED;
-		iRet = xuiInternalCodeDocumentRedo(pContext->pDocument, pContext->pSelection);
+		iRet = xuiInternalCodeDocumentApplyHistory(pContext->pDocument, pContext->pSelection,
+			iCommand == XUI_CODE_COMMAND_UNDO);
 		break;
 	case XUI_CODE_COMMAND_FOLD_TOGGLE:
 		if ( pContext->pFoldState == NULL || pContext->pDocument == NULL || pContext->pSelection == NULL ) return XUI_ERROR_INVALID_ARGUMENT;

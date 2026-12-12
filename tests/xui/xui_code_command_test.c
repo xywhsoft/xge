@@ -415,6 +415,10 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(xuiCodeDocumentGetText(pDocument), " \xe4\xb8\xadTAIL") == 0 &&
 		xuiCodeSelectionGetState(pSelection, &tState) == XUI_OK && tState.iAnchorOffset == 0 && tState.iCaretOffset == 0,
 		"group redo positions the caret at the final replayed deletion");
+	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_UNDO, &iHandled);
+	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(xuiCodeDocumentGetText(pDocument), "head \xe4\xb8\xadtail") == 0 &&
+		xuiCodeSelectionGetState(pSelection, &tState) == XUI_OK && tState.iAnchorOffset == 12 && tState.iCaretOffset == 12,
+		"group undo positions the caret after the first action's restored text");
 
 cleanup:
 	xuiCodeProviderSetDestroy(pProviders);

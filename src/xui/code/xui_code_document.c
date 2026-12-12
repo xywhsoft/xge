@@ -193,7 +193,7 @@ XUI_API int xuiCodeDocumentEditorLifetimeWatch(xui_code_document document,
 
 static int __xuiCodeDocumentImplBeginEdit(xui_code_document pDocument);
 static int __xuiCodeDocumentImplEndEdit(xui_code_document pDocument);
-static int __xuiCodeDocumentImplUndo(xui_code_document pDocument);
+static int __xuiCodeDocumentImplUndo(xui_code_document pDocument, xui_code_selection_model pSelection);
 static int __xuiCodeDocumentImplRedo(xui_code_document pDocument, xui_code_selection_model pSelection);
 static int __xuiCodeDocumentRebuildLines(xui_code_document pDocument);
 static int __xuiCodeDocumentReserveLines(xui_code_document pDocument, int iCapacity);
@@ -1691,7 +1691,7 @@ XUI_API int xuiCodeDocumentSetChangeCallback(xui_code_document pDocument, xui_co
     return xuiCodeDocumentSetChangeCallbackOwned(pDocument,onChange,pUser,NULL);
 }
 
-static int __xuiCodeDocumentImplUndo(xui_code_document pDocument)
+static int __xuiCodeDocumentImplUndo(xui_code_document pDocument, xui_code_selection_model pSelection)
 {
 	xui_code_edit_group_t* pGroup;
 	xui_code_edit_action_t* pAction;
@@ -1729,6 +1729,12 @@ static int __xuiCodeDocumentImplUndo(xui_code_document pDocument)
 		pDocument->pRedo[pDocument->iRedoCount++] = *pGroup;
 		memset(pGroup, 0, sizeof(*pGroup));
 		pDocument->iUndoCount--;
+		if ( pSelection != NULL ) {
+			/* Undo replays the first action last, restoring its deleted bytes. */
+			pAction = &pDocument->pRedo[pDocument->iRedoCount - 1].pActions[0];
+			iRet = xuiCodeSelectionGotoOffset(pSelection, pDocument,
+				pAction->iStart + pAction->iDeletedLength, 0);
+		}
 		__xuiCodeDocumentNotifyChanged(pDocument);
 	}
 	return iRet;
@@ -1889,27 +1895,28 @@ XUI_API int xuiCodeDocumentEndEdit(xui_code_document pDocument)
     return __xuiCodeDocumentCallEnd(&call,status);
 }
 
-XUI_API int xuiCodeDocumentUndo(xui_code_document pDocument)
-{
-    xui_code_document_call_t call={0};int status=__xuiCodeDocumentMutationBegin(pDocument,&call);
-    if(status==XUI_OK)status=__xuiCodeDocumentImplUndo(pDocument);
-    return __xuiCodeDocumentCallEnd(&call,status);
-}
-
-int xuiInternalCodeDocumentRedo(xui_code_document pDocument, xui_code_selection_model pSelection)
+int xuiInternalCodeDocumentApplyHistory(xui_code_document pDocument, xui_code_selection_model pSelection, int bUndo)
 {
 	xui_code_document_call_t call = {0};
 	int status = __xuiCodeDocumentMutationBegin(pDocument, &call);
 	if ( status == XUI_OK && pSelection != NULL ) {
 		status = xuiInternalCodeSelectionPrepare(pSelection, pDocument);
 	}
-	if ( status == XUI_OK ) status = __xuiCodeDocumentImplRedo(pDocument, pSelection);
+	if ( status == XUI_OK ) {
+		status = bUndo ? __xuiCodeDocumentImplUndo(pDocument, pSelection) :
+			__xuiCodeDocumentImplRedo(pDocument, pSelection);
+	}
 	return __xuiCodeDocumentCallEnd(&call, status);
+}
+
+XUI_API int xuiCodeDocumentUndo(xui_code_document pDocument)
+{
+	return xuiInternalCodeDocumentApplyHistory(pDocument, NULL, 1);
 }
 
 XUI_API int xuiCodeDocumentRedo(xui_code_document pDocument)
 {
-	return xuiInternalCodeDocumentRedo(pDocument, NULL);
+	return xuiInternalCodeDocumentApplyHistory(pDocument, NULL, 0);
 }
 
 /* Additive XUI document primitive. Included in the Document implementation,
