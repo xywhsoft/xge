@@ -2,15 +2,15 @@
 
 This is the manual follow-up to `d7eaf04c` and the
 [DocumentEditor audit](../../docs/audits/XUI_WIDGET_AUDIT_2026-11-30.md#第一百六十一批正文无障碍与原生输入).
-The existing Win32 UIA test checks ranges in a private desktop; it does not test
-speech. Neither Narrator nor NVDA is started by the build or the example.
+The Win32 tests check provider integration and ranges on private desktops,
+not speech. Neither Narrator nor NVDA is started by the build or the example.
 
 ## Build Only
 
 From the checkout root in `cmd.exe`, with Python, GCC and windres on PATH:
 
 ```bat
-call build.bat default build\document-sr
+call build.bat default build\document-sr --define XGE_ENABLE_HARFBUZZ=1
 call examples\xui\xui_document\build.bat build\document-sr
 ```
 
@@ -18,6 +18,27 @@ This places `xui_document.exe` beside the matching `xge.dll` in
 `build\document-sr`. The second command can be repeated against that SDK.
 Neither command runs the example. Use an SDK built from the checkout under
 test, not an older DLL from PATH.
+
+## Runtime Regression
+
+From the checkout root, after building the SDK and example above:
+
+```bat
+call tests\xui\build_document_win32_runtime_uia_test.bat build\document-sr\xui_document.exe
+call tests\xui\build_document_view_win32_link_focus_test.bat build\document-sr build\document-sr-focus
+```
+
+The first script runs the real XGE window twice. In the cold run, the
+out-of-process listener subscribes **before** application launch and does
+not request the UIA tree until the initial focus and five Tab events have
+arrived. In the late run it inspects the running window, subscribes while
+the window is minimized, and checks focus after restore. Both runs check
+the names, roles, TextPattern document, individual keyboard focus and
+MSAA client focus. A UIA-only tree walk can miss a broken MSAA route.
+
+The second script moves focus between a native button and XUI links,
+including a logical selection change while the HWND is unfocused. These
+scripts do not switch the operator's desktop or use the installed reader.
 
 ## Live Desktop Run
 
@@ -130,5 +151,26 @@ F1/L1/L2/L3/C1/S1/V1 (one row per step): PASS | FAIL | BLOCKED | NOT RUN
 SYNTHETIC: commit/DLL hash, command, exit code, per-mode check counts, log path
 ```
 
-Preparation is build-only for the live fixture. Real Narrator and NVDA
-results remain `NOT RUN` until an operator records them.
+Building the live fixture alone is not a speech test.
+
+### 2026-12-13: Windows Narrator, XGE f23addb8
+
+Windows 10 build 19045. Narrator was running **before** the application
+started. Evidence: operator feedback, not a recording. Voice settings, DPI,
+punctuation and exact reader version were not recorded.
+
+- EXE SHA-256: `068D4D863AC174D71AB4ED7F01F313763A75329CE2C0F66FD1DC757B0BD584C4`
+- DLL SHA-256: `EEDA5541B133AD5FFB461B2CFA24B0D76CF7D3C7B41095A85BBE44B3530EE691`
+
+| Step | Result | Operator observation |
+| --- | --- | --- |
+| F1 | PASS | The four buttons and editor were spoken, including the return to the editor. No reader restart was necessary. |
+| L1 | PARTIAL | Read selection spoke `SourceRow`. The separate Read current line command was not tested. |
+| L2, L3 | PARTIAL | English and digits sounded correct in both directions. Hebrew run order could not be confirmed by ear. |
+| C1, S1, V1 | NOT RUN | Cropping, restoration and mode changes deferred. |
+| NVDA | NOT RUN | No live observations for this reader. |
+
+These observations apply to the binaries above. A separate automated cold
+run later reported an unnamed pane and duplicate initial editor focus.
+Keep the exact event count assertion: correct speech in F1 does not settle
+that intermittent event-ordering issue.

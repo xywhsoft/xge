@@ -2627,3 +2627,22 @@ API 注释门禁补齐 **95 项**：XGE 3D 资源所有权 52 项（`39b10859`�
 - DocumentEditor 进程外保留范围套件通过，其中渲染 RTL **38/38**；FileDialog 本地导航 **87/87**、枚举回调重入 **122/122**、活动枚举改名和同路径替换 **106/106**。
 
 结合前批覆盖，TextEdit 和 CodeEdit 本轮验收，累计 **64/66**。两项外部验收仍为 **NOT RUN**：已构建 [DocumentEditor 读屏样本](../../tests/xui/DOCUMENT_EDITOR_WIN32_SCREEN_READER.md)，待操作员记录 Narrator／NVDA 实际朗读；[FileDialog 真实卷探针](../../tests/xui/file_dialog_win32_real_volume.md) 仅执行 `-BuildOnly`，本机均为固定盘，无已映射共享或指定的远程测试目录，待真实 SMB 目录改名和移动盘安全拔插。不用 UIA 或本地目录测试替代。
+
+## 第一百七十批：Win32 讲述人冷启动与焦点恢复
+
+2026-12-13。讲述人先于程序启动时，原版只读窗口标题。原有的测试 HWND 在显示前已经初始化 STA，不能代表真实 XGE 启动顺序。新增[运行时进程外测试](../../tests/xui/xui_document_win32_runtime_uia_test.c)，在独立桌面启动真实的 `xui_document.exe --sr-rtl`，同时检查 UIA 和 MSAA。
+
+- `69255e54` 修复 Live Markdown 初始定位：两行文档小于视口时，切换活动标题曾使首行向上滚出 15 px。仅在逼近文末且高度已精确时限制锚点，短文档、窄视口、长文档惰性布局与显式滚动回归通过。
+- 在创建 HWND 前建立 UI 线程 STA；否则预先订阅事件时部分 UIA 查询在非所属线程进入并返回 `RPC_E_WRONG_THREAD`。不解除线程保护。Win32 有 UIA 监听且不是离屏启动时，首帧后再显示窗口，让提供器先完成挂接。
+- 仅处理 `UiaRootObjectId` 时，UIA 树可见但 MSAA `accFocus` 仍为空。将 `WM_GETOBJECT` 的参数完整交给 `UiaReturnRawElementProvider`，让兼容客户端可以回查焦点对象。窗口失焦保留逻辑光标，切回时在更新末尾合并焦点通知。
+- 正式 DLL SHA-256 `EEDA5541B133AD5FFB461B2CFA24B0D76CF7D3C7B41095A85BBE44B3530EE691`，6,670 个导出名称和序号不变。预先监听和后接入再还原共 **40/40**，连续三轮通过。链接焦点 **22/22** 和 **25/25**；文件对话框 **232/232**，ComboBox、文档保留范围及编辑器回归通过。UI_MIN 和禁用 XUI 的 Win32 语法检查通过。
+- [人工验收](../../tests/xui/DOCUMENT_EDITOR_WIN32_SCREEN_READER.md)：Windows 讲述人保持运行，直接启动正式版，操作员确认四个按钮、正反向切换后返回编辑器及选区 `SourceRow` 均正确朗读。正向和反向选取混排正文时英文与数字正常，希伯来文实际朗读无法确认。裁剪、模式切换的听读和 NVDA 尚未实测，不把自动化检查当作整个控件的验收。
+
+后续复核：
+
+- 上述听读对应 `f23addb8`。同一 DLL 在独立桌面的一次冷启动中先收到空 Pane，再收到两次编辑器初始焦点，后续五次 Tab 均正常。紧接着六次冷启动及一轮完整测试未复现。保留“恰好一次”的断言，不宣称已解决该间歇问题。开启 UIA 监听时，依赖首帧回调内 HWND 已可见的 WebView 宿主用例亦待复测（本机没有配置 WebView2 SDK）。
+- `46993d32` 修复复核中重现的两个兼容问题：独立链接 XUI 时不再引用 `xgePlatformNativeHandle`，由 XGE 适配层指定 HWND 焦点策略；UIA 未处理的 `WM_GETOBJECT` 回到宿主原窗口过程。TextEdit 独立显示 **11,900/11,900**、生命周期 **11/11**。自定义对象请求修复前两种启动方式均失败，修复后链接焦点 **23/23**、**26/26**。
+- 后续 DLL SHA-256 `F41B03C85CC48F941F6A4D0CBC0E73FEBE2D3E770DB3D8031852D95FCF266F12`。导出名称及序号未变；将 MSAA 检查扩展至全部 Tab 停靠点后，真实 XGE 进程外测试 **48/48**，FileDialog **232/232**，文档保留范围 9 个模式均通过（渲染 RTL **38/38**）。这是自动化复测，未重新听读该 DLL。
+- API 注释 **5,965/5,965**、校验器测试 **9/9**，CodeDocument 保存状态白盒复跑通过。FileDialog 真实卷探针在听读版本上仅执行 `-BuildOnly`。当前没有指定的 SMB 测试共享或可拔插测试盘，实机验证暂缓。
+
+维持 **64/66**。余下 DocumentEditor 的读屏核对和 FileDialog 的真实卷测试均未结案。
