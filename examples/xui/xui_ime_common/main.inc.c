@@ -21,6 +21,7 @@
 #define IME_DEMO_H 680
 #define IME_DEMO_OFFSET_X 10.0f
 #define IME_DEMO_OFFSET_Y 20.0f
+#define IME_DEMO_RTL "\xd7\x90\xd7\x91\xd7\x92"
 
 typedef struct xui_ime_demo_t {
 	xui_proxy_t tProxy;
@@ -34,6 +35,8 @@ typedef struct xui_ime_demo_t {
 	xui_widget pCodeEdit;
 	int iFrame;
 	int iMaxFrames;
+	bool bWrap;
+	bool bLong;
 } xui_ime_demo_t;
 
 static const char* __xuiImeDemoFindFont(void)
@@ -96,6 +99,14 @@ static int __xuiImeDemoAddLabel(xui_ime_demo_t* pDemo, xui_widget* ppWidget,
 
 static int __xuiImeDemoCreateUi(xui_ime_demo_t* pDemo)
 {
+	static const char sCodeText[] =
+		"# CodeEdit IME test\n"
+		"def greet(name):\n"
+		"\tmessage = f\"Hello, {name}\"\n"
+		"\treturn message\n"
+		"\n"
+		"# Mixed text\n"
+		"\t# AB " IME_DEMO_RTL "\tCD 12345 ";
 	xui_widget pTitle;
 	xui_input_desc_t tInput;
 	xui_text_edit_desc_t tTextEdit;
@@ -136,7 +147,9 @@ static int __xuiImeDemoCreateUi(xui_ime_demo_t* pDemo)
 	memset(&tTextEdit, 0, sizeof(tTextEdit));
 	tTextEdit.iSize = sizeof(tTextEdit);
 	tTextEdit.pFont = pDemo->pFont;
-	tTextEdit.sText = "TextEdit marked-text test:\n1. Put the caret inside 12345.\n2. Start IME composition.\n3. Press Backspace inside the IME.\nThe document must not be deleted twice.";
+	tTextEdit.sText = "TextEdit marked-text test:\n"
+		"AB 12345 " IME_DEMO_RTL " CD\n"
+		"Next paragraph. AB " IME_DEMO_RTL " CD";
 	tTextEdit.bWordWrap = 1;
 	tTextEdit.bLineNumbers = 1;
 	iRet = xuiTextEditCreate(pDemo->pContext, &pDemo->pTextEdit, &tTextEdit);
@@ -150,19 +163,25 @@ static int __xuiImeDemoCreateUi(xui_ime_demo_t* pDemo)
 	tCodeEdit.iSize = sizeof(tCodeEdit);
 	tCodeEdit.pFont = pDemo->pFont;
 	tCodeEdit.sLanguage = "python";
-	tCodeEdit.sText =
-		"# CodeEdit IME tests\xge\n"
-		"def greet(name):\n"
-		"\tmessage = f\"Hello, {name}\"\n"
-		"\treturn message\n"
-		"\n"
-		"# Start composition at the caret. Preedit text must not alter the document.\n";
+	tCodeEdit.sText = sCodeText;
+	char* sLongText = NULL;
+	if ( pDemo->bLong ) {
+		const size_t tail = 65536;
+		sLongText = malloc(sizeof(sCodeText) + tail);
+		if ( !sLongText ) return XUI_ERROR_OUT_OF_MEMORY;
+		memcpy(sLongText, sCodeText, sizeof(sCodeText) - 1);
+		memset(sLongText + sizeof(sCodeText) - 1, 'W', tail);
+		sLongText[sizeof(sCodeText) - 1 + tail] = '\0';
+		tCodeEdit.sText = sLongText;
+	}
+	tCodeEdit.bWordWrap = pDemo->bWrap;
 	tCodeEdit.bShowLineNumbers = 1;
 	tCodeEdit.bShowFoldMargin = 1;
 	tCodeEdit.bShowMarkerMargin = 1;
 	tCodeEdit.iTabColumns = 4;
 	tCodeEdit.iIndentColumns = 4;
 	iRet = xuiCodeEditCreate(pDemo->pContext, &pDemo->pCodeEdit, &tCodeEdit);
+	free(sLongText);
 	if ( iRet != XUI_OK ) { fprintf(stderr, "code edit create failed: %d\n", iRet); return iRet; }
 	(void)xuiWidgetSetSizeMode(pDemo->pCodeEdit, XUI_SIZE_FILL, XUI_SIZE_FILL);
 	(void)xuiWidgetSetFlex(pDemo->pCodeEdit, 1.0f, 1.0f);
@@ -293,12 +312,16 @@ int main(int argc, char** argv)
 	int iRet;
 
 	memset(&tDemo, 0, sizeof(tDemo));
-	if ( argc == 3 && strcmp(argv[1], "--frames") == 0 ) {
-		tDemo.iMaxFrames = atoi(argv[2]);
-		if ( tDemo.iMaxFrames <= 0 ) return 1;
-	} else if ( argc != 1 ) {
-		printf("usage: %s [--frames N]\n", argv[0]);
-		return 1;
+	for ( int i = 1; i < argc; ++i ) {
+		if ( strcmp(argv[i], "--wrap") == 0 ) tDemo.bWrap = true;
+		else if ( strcmp(argv[i], "--long") == 0 ) tDemo.bLong = true;
+		else if ( strcmp(argv[i], "--frames") == 0 && i + 1 < argc ) {
+			tDemo.iMaxFrames = atoi(argv[++i]);
+			if ( tDemo.iMaxFrames <= 0 ) return 1;
+		} else {
+			printf("usage: %s [--wrap] [--long] [--frames N]\n", argv[0]);
+			return 1;
+		}
 	}
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iWidth = IME_DEMO_W + 20;
