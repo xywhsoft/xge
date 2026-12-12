@@ -2539,3 +2539,13 @@ Windows 默认 SDK 完整构建后重编最终 Terminal 单元链接，其余受
 CodeDocument 保存状态白盒继续通过。为 `xui_document_ui.h` 的 35 项补齐接口契约，达到 **181/181**；全库余 **896** 项，门禁未通过，基线未改（`41fc5443`）。Windows 默认 SDK 构建通过；6,668 个既有命名导出无移除，增加两个 TableView 合并清单接口。
 
 FileDialog 本机盘符均为固定盘，未见映射共享；未将本地盘用例计作 SMB 或可移动盘验收。Terminal 的 Windows 10 缩放后强制关闭和 DocumentEditor 实际读屏在本批未结案。累计控件级验收 **61/66**。
+
+## 第一百六十三批：长混排预览与公开接口注释
+
+| 控件 | 本轮结果 | 仍需验收 |
+| --- | --- | --- |
+| CodeEdit | 长混排行的合成预编辑和行内补全不再合成到独立的覆盖层。按投影后的整段解析双向顺序，只保留并整形受影响的可视行，绘制和候选窗复用缓存。16 KiB 和 64 KiB、含行内 Tab 的 [Win32 像素回归](../../tests/xui/build_code_edit_win32_bidi_test.bat) `--virtual-long` 同一 EXE **50/78 → 78/78**；预览新增 **15–18 字节**整形，仅更改 IME 选区时新增保留整形 **0 字节**。既有短行混排、折行命中 110 项、折行键盘 143 项、IME 范围 41 项及超长单行性能用例通过。 `8e28959f` | 整段方向解析仍随段落长度增长。本轮只投影能容纳在已提交折行内的预览；需要重新折行或未折行 Tab 分段仍未验收。合成事件不替代实体 IME。 |
+
+接口注释门禁独立补齐 **101 项**：XGE 后端及宿主会话 56 项（`a4e81fef`），XUI 的 CodeEdit、TextEdit、TableView 45 项（`8c93b2e0`）。声明、门禁和基线未改；全库欠注释 **896 → 795**，门禁仍失败。Windows 默认 SDK 构建、CodeDocument 保存状态白盒和 CodeEdit 的 `UI_MIN` 语法检查通过。SDK 的 6,670 个导出名称和序号不变；构建脚本把公开头文件全文计入指纹，注释修改也会改变指纹，启用精确指纹校验的项目需使用同一 SDK 的 DLL 和配置头。
+
+MessageList 正文 TextPattern、DocumentEditor 复杂 RTL 的进程外范围、FileDialog 本地目录变更及 Terminal 真实 ConPTY 缩放、粘贴背压均复测通过。本机仍未发现已映射 SMB 盘、非管理 SMB 共享或可移动盘。本轮未运行实体 IME 或读屏，也未覆盖 Windows 10 ConPTY 缩放后强制关闭。累计控件级验收 **61/66**。
