@@ -2594,3 +2594,19 @@ API 注释门禁补齐 **95 项**：XGE 3D 资源所有权 52 项（`39b10859`�
 **独立门禁**：XGE 补 181 项（`6c5841d8`），XUI 补 362 项（`71166c13`），未改声明、脚本或基线。`python -B docs/api-audit/tools/comment_lint.py --verify` 的缺项 **543 → 0**，四份公开头合计 **5,965/5,965**，语法及 9 个门禁单测通过。两项既有失败均已解除。
 
 **仍为 62/66**。本轮原生范例的画面及无障碍树未能确认编辑区焦点，未向不确定目标发送按键。CodeEdit、TextEdit 仍需真实 IME；CodeEdit 的跨硬换行替换不在本轮软折行用例内。DocumentEditor 仍需真实读屏，FileDialog 仍缺 SMB 及物理移动盘夹具。
+
+## 第一百六十八批：混排撤销、字距与实机输入
+
+| 路径 | 复现、修复及回归 |
+| --- | --- |
+| TextEdit（`92edac04`） | 同一字节可以是折行前一行末或后一行首，也可对应双向字串的两个视觉侧。编辑历史现在保存并恢复这两种状态，撤销后继续 Shift 选择不再跳动。[Win32 选区回归](../../tests/xui/build_text_edit_win32_selection_test.bat) `--wrap-affinity` **21/27 → 27/27**、`--bidi-paragraphs` **35/37 → 37/37**。十组共 **220/220**。 |
+| CodeEdit（`dfd79ada`） | 在 A 和 V 间拼接缓存会丢失字距，足以让折行与提交错一行。测量包含拼接点两侧的上下文，仅计入局部范围；有字形簇跨界时放弃拼接。[双向回归](../../tests/xui/build_code_edit_win32_bidi_test.bat) `--reflow-kerning` 以实际接受补全后的布局作基准，Calibri、Arial **19/24 → 24/24**。十一组共 **602/602**，长段落重排样本新增整形 77 至 156 字节。 |
+| Win32（`e7e4e25a`） | 没有扫描码的虚拟键消息原先丢失方向和快捷键。按虚拟键补全键位，不改原始扫描码；有物理扫描码时仍优先用它。[折行键盘](../../tests/xui/build_code_edit_win32_wrap_keys_test.bat) **150/153 → 153/153**，含 Shift+Down、Ctrl+A 和 Unicode 包。 |
+
+[原生 IME 范例](../../examples/xui/xui_ime_common/README.md)（`8e431cbc`）使用 Segoe UI 和中文回退，标题显示焦点控件、选区、预编辑字节与正文变更次数。三个模式均通过 8 帧启动检查。Windows 10 19045 上通过桌面自动化逐键驱动系统中文拼音输入法，出现真实候选，未注入组合事件。未独立确认输入法版本。
+
+- Composition 对照：TextEdit 预编辑从 1 到 2 字节、退格、Esc 后归零；重输、提交和菜单撤销正常。该次在修正字体和扫描码之前运行，不计为最终版本验收。
+- Full 最终版：TextEdit 的 Shift+Down 形成跨段选区 [32,51]，组合和取消均不改正文，提交“你”后光标到 35，Ctrl+Z 恢复选区与原文。首次输入 n 时预编辑在第二行，候选列表却停在第三行下方，再输 i 后才移回第二行。
+- Full 最终版：CodeEdit 在含 Tab 的 64 KiB 混排段落偏移 210 输入 nihao，预编辑跨软折行，提交“你好”到 216，Ctrl+Z 撤掉两个字后光标仍在 216；候选列表亦有位置滞后。两类现象仍待修复及实机复测。
+
+最终 SDK 的 IME 替换范围 41 项、折行命中 110 项、超长单行及 CodeDocument 白盒均通过；6,670 个导出名称和序号不变。累计 **62/66**，DocumentEditor 读屏及 FileDialog 真实卷条件未变。
