@@ -35,4 +35,6 @@ if errorlevel 1 exit /b 1
 "%TEST%" --virtual-reflow
 if errorlevel 1 exit /b 1
 "%TEST%" --reflow-long
+if errorlevel 1 exit /b 1
+"%TEST%" --reflow-kerning
 exit /b %errorlevel%

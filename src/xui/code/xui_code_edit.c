@@ -2145,6 +2145,11 @@ typedef struct {
 	int start, first, last;
 } xui_code_edit_projection_edit_t;
 
+typedef struct {
+	int begin, end;
+	int shapeBegin, shapeEnd;
+} xui_code_edit_projection_span_t;
+
 static int __xuiCodeEditAppendCluster(xui_code_edit_line_layout_t* layout, int start,
 	const xui_text_cluster_t* cluster, float* x)
 {
@@ -2159,7 +2164,7 @@ static int __xuiCodeEditAppendCluster(xui_code_edit_line_layout_t* layout, int s
  * the complete projected paragraph when the first row is requested. */
 static const xui_code_edit_line_layout_t* __xuiCodeEditProjectionSource(
 	const xui_code_edit_data_t* data, const xui_code_edit_projection_edit_t* edit,
-	const xui_code_edit_line_layout_t* layout, int* begin, int* end)
+	const xui_code_edit_line_layout_t* layout, xui_code_edit_projection_span_t* span)
 {
 	for ( int i = 0; i < data->iLineLayoutCount; ++i ) {
 		const xui_code_edit_line_layout_t* source = &data->pLineLayouts[i];
@@ -2172,18 +2177,31 @@ static const xui_code_edit_line_layout_t* __xuiCodeEditProjectionSource(
 		 * together and include neighboring clusters even for ASCII edits. */
 		const unsigned char* text = (const unsigned char*)source->sText;
 		const int bytes = source->iTextSize;
+		const int shift = layout->iTextSize - bytes;
+		int left = 0, right = source->iStopCount - 1;
 		for ( int j = 1; j < source->iStopCount - 1; ++j ) {
 			const int at = source->pStops[j].iOffset;
 			if ( at <= 0 || at >= bytes ) continue;
 			const bool space = text[at - 1] == ' ' || text[at - 1] == '\t';
 			const bool ascii = text[at - 1] < 128 && text[at] < 128;
 			if ( at < edit->first && (space || (ascii && edit->first - at >= XUI_CODE_EDIT_PROJECTION_ASCII_CONTEXT)) )
-				*begin = at;
+				left = j;
 			if ( at > edit->last && (space || (ascii && at - edit->last >= XUI_CODE_EDIT_PROJECTION_ASCII_CONTEXT)) ) {
-				*end = layout->iTextSize - (bytes - at);
+				right = j;
 				break;
 			}
 		}
+		/* A cluster boundary can still split a kerned pair (A|V). Shape
+		 * both sides of each join, but consume the overlap only once.
+		 * Tabs separate independent shaping runs. */
+		span->begin = span->shapeBegin = source->pStops[left].iOffset;
+		span->end = span->shapeEnd = source->pStops[right].iOffset + shift;
+		while ( left > 0 && span->begin - span->shapeBegin < XUI_CODE_EDIT_PROJECTION_ASCII_CONTEXT &&
+		        text[span->shapeBegin - 1] != '\t' )
+			span->shapeBegin = source->pStops[--left].iOffset;
+		while ( right + 1 < source->iStopCount && span->shapeEnd - span->end < XUI_CODE_EDIT_PROJECTION_ASCII_CONTEXT &&
+		        text[span->shapeEnd - shift] != '\t' )
+			span->shapeEnd = source->pStops[++right].iOffset + shift;
 		return source;
 	}
 	return NULL;
@@ -2236,6 +2254,7 @@ static xui_code_edit_line_layout_t* __xuiCodeEditLineLayoutEnsureImpl(xui_proxy 
 	int iSlot;
 	int iOldest;
 	int iPatchSlot;
+	bool reuse = projected != NULL;
 
 	if ( pData == NULL || pData->pDocument == NULL || pProxy == NULL || pFont == NULL || sText == NULL ) return NULL;
 	if ( iTextSize < 0 ) iTextSize = (int)strlen(sText);
@@ -2352,9 +2371,10 @@ build:
 		}
 		xuiInternalTextBidiFree(bidi);
 	}
-	int begin = 0, end = iTextSize;
-	const xui_code_edit_line_layout_t* source = projected && pLayout->bLongWrapBidi ?
-		__xuiCodeEditProjectionSource(pData, projected, pLayout, &begin, &end) : NULL;
+	xui_code_edit_projection_span_t span = {0, iTextSize, 0, iTextSize};
+	const xui_code_edit_line_layout_t* source = reuse && pLayout->bLongWrapBidi ?
+		__xuiCodeEditProjectionSource(pData, projected, pLayout, &span) : NULL;
+	const int begin = span.begin, end = span.end;
 	if ( source && begin ) {
 		int count = 1;
 		while ( count < source->iStopCount && source->pStops[count].iOffset <= begin ) ++count;
@@ -2439,12 +2459,23 @@ build:
 				return NULL;
 			}
 		}
-		iRet = __xuiCodeEditShapeText(pProxy, pFont, pLayout->sText + iStart, i - iStart,
+		const int shapeBegin = iStart == begin ? span.shapeBegin : iStart;
+		const int shapeEnd = i == end ? span.shapeEnd : i;
+		iRet = __xuiCodeEditShapeText(pProxy, pFont, pLayout->sText + shapeBegin, shapeEnd - shapeBegin,
 			&pLayout->pSegments[segmentIndex].tShape);
 		if ( iRet != XUI_OK ) { __xuiCodeEditDiscardLine(pData,pLayout); return NULL; }
-		for ( iStart = 0; iStart < pLayout->pSegments[segmentIndex].tShape.iClusterCount; iStart++ ) {
-			xui_text_cluster_t* pCluster = &pLayout->pSegments[segmentIndex].tShape.pClusters[iStart];
-			iRet = __xuiCodeEditAppendCluster(pLayout, segment->iStart, pCluster, &fX);
+		for ( int j = 0; j < segment->tShape.iClusterCount; ++j ) {
+			const xui_text_cluster_t* pCluster = &segment->tShape.pClusters[j];
+			if ( source ) {
+				const int first = shapeBegin + pCluster->iTextStart, last = shapeBegin + pCluster->iTextEnd;
+				if ( last <= begin || first >= end ) continue;
+				if ( first < begin || last > end ) {
+					/* The edit changed clustering at a join. Rebuild without splicing. */
+					reuse = false;
+					goto build;
+				}
+			}
+			iRet = __xuiCodeEditAppendCluster(pLayout, shapeBegin, pCluster, &fX);
 			if ( iRet != XUI_OK ) { __xuiCodeEditDiscardLine(pData,pLayout); return NULL; }
 		}
 		pLayout->pSegments[segmentIndex].fWidth =

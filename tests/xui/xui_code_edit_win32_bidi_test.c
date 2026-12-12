@@ -745,6 +745,77 @@ done:
 	return;
 }
 
+/* Keep the accepted paragraph identical. Moving the insertion by one byte
+ * puts either edge of the 48-byte shaping context at A|V or AV|x. */
+static int reflow_kerning(void)
+{
+	static const char prefix[] = "ab " HEBREW " a";
+	static const char suffix[] = "\tXYZ " HEBREW " e\xcc\x81 ffi ";
+	static const struct { const char* face; int width; } cases[] = {{"calibri.ttf", 203}, {"arial.ttf", 209}};
+	enum { span = 48, v = sizeof(prefix) + span, tab = v + span + 3, bytes = 16 * 1024 + 1 };
+	const int offsets[] = {v, tab + 1, bytes + 1};
+	enum { faceCount = sizeof(cases) / sizeof(*cases), samples = sizeof(offsets) / sizeof(*offsets) };
+	char accepted[bytes + 16], source[sizeof(accepted)], windows[MAX_PATH], path[MAX_PATH + 32];
+	xui_context context = NULL;
+	xui_font fonts[faceCount] = {0};
+	xui_widget root, editor;
+	int result = 2;
+	const UINT length = GetWindowsDirectoryA(windows, sizeof(windows));
+	NEED(length && length < sizeof(windows) && OK(xuiCreateXge(&context)));
+	NEED(OK(xuiSetViewportSize(context, WIDTH, 320)) && OK(xuiWidgetCreate(context, &root)) &&
+		OK(xuiSetRootWidget(context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
+	memset(accepted, 'x', tab);
+	memcpy(accepted, prefix, sizeof(prefix) - 1);
+	memcpy(accepted + v - 1, "AV", 2);
+	memcpy(accepted + tab, suffix, sizeof(suffix) - 1);
+	memset(accepted + tab + sizeof(suffix) - 1, 'W', bytes - tab - sizeof(suffix) + 1);
+	strcpy(accepted + bytes, "\nFOLLOW");
+	for (int f = 0; f < faceCount; ++f) {
+		const int width = cases[f].width;
+		snprintf(path, sizeof(path), "%s/Fonts/%s", windows, cases[f].face);
+		if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
+			printf("SKIP CodeEdit kerning: missing %s\n", cases[f].face);
+			continue;
+		}
+		NEED(OK(xuiContextXgeLoadFont(context, &fonts[f], path, 24, XUI_FONT_FORMAT_TTF)));
+		const xui_code_edit_desc_t desc = {.iSize=sizeof(desc), .pFont=fonts[f], .sText="", .iTabColumns=4};
+		NEED(OK(xuiCodeEditCreate(context, &editor, &desc)) && OK(xuiWidgetAddChild(root, editor)) &&
+			OK(xuiWidgetSetRect(editor, (xui_rect_t){0, 0, width, 320})) &&
+			OK(xuiCodeEditSetDefaultMargins(editor, 0, 0, 0, 0)) && OK(xuiCodeEditSetWordWrap(editor, 1)));
+		for (int left = 0; left <= 1; ++left) for (int control = 0; control <= 1; ++control) {
+			const int first = v + (left ? span : -span - 1) + control;
+			xui_rect_t before[samples], after;
+			/* Remove one x, then warm the unmodified line before proposing it back. */
+			memcpy(source, accepted, first);
+			strcpy(source + first, accepted + first + 1);
+			NEED(OK(xuiCodeEditSetText(editor, source)) && OK(xuiLayout(context)) &&
+				OK(xuiEditSetSelection(editor, first, first)) && OK(xuiCodeEditGetOffsetRect(editor, first, &after)) &&
+				OK(xuiCodeEditSetInlineCompletion(editor, first, "x")) && OK(xuiLayout(context)) &&
+				OK(xuiCodeEditSetScroll(editor, 0, 0)));
+			for (int i = 0; i < samples; ++i)
+				NEED(OK(xuiCodeEditGetOffsetRect(editor, offsets[i] - (offsets[i] > first), &before[i])));
+			NEED(OK(xuiCodeEditAcceptInlineCompletion(editor)) && OK(xuiLayout(context)) &&
+				OK(xuiCodeEditSetScroll(editor, 0, 0)) && !strcmp(xuiCodeEditGetText(editor), accepted));
+			for (int i = 0; i < samples; ++i) {
+				NEED(OK(xuiCodeEditGetOffsetRect(editor, offsets[i], &after)));
+				const bool same = before[i].fX == after.fX && before[i].fY == after.fY;
+				if (!same) fprintf(stderr, "%s width=%d %s %s offset=%d preview=(%d,%d) accepted=(%d,%d)\n",
+					cases[f].face, width, left ? "left" : "right", control ? "AV|x" : "A|V", offsets[i],
+					before[i].fX, before[i].fY, after.fX, after.fY);
+				CHECK(same, "long mixed preview preserves kerning at the shaping boundary");
+			}
+			++ran;
+		}
+	}
+	printf("CodeEdit kerning: %d cases, %d checks, %d failures\n", ran, checks, failures);
+	result = failures != 0;
+done:
+	if (context) xuiDestroy(context);
+	for (int f = 0; f < faceCount; ++f)
+		if (fonts[f] && !OK(xuiFontReleaseChecked(fonts[f]))) result = 2;
+	return result;
+}
+
 static void reflow_candidate_scroll(xui_context context, xui_widget editor)
 {
 	static const char original[] = "AB " HEBREW " CD\nFOLLOW\nONE\nTWO";
@@ -1280,6 +1351,7 @@ int main(int argc, char** argv)
 		else if (!strcmp(argv[1], "--virtual-tabs")) mode = TEST_VIRTUAL_TABS;
 		else if (!strcmp(argv[1], "--virtual-reflow")) mode = TEST_REFLOW;
 		else if (!strcmp(argv[1], "--reflow-long")) mode = TEST_REFLOW_LONG;
+		else if (!strcmp(argv[1], "--reflow-kerning")) return reflow_kerning();
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);
