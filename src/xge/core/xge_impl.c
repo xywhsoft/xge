@@ -25,6 +25,10 @@
 #if defined(_WIN32) || defined(_WIN64)
 static int __xgeWin32PreTranslateMessage(const void* pMessage);
 #define SOKOL_WIN32_PRETRANSLATE_MESSAGE(pMessage) __xgeWin32PreTranslateMessage((const void*)(pMessage))
+#if XGE_ENABLE_XUI
+static bool __xgeWin32DeferShow(void);
+#define SOKOL_WIN32_DEFER_SHOW() __xgeWin32DeferShow()
+#endif
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
 static bool __xgeX11ClipboardSelectionRequest(void* event);
@@ -1484,6 +1488,21 @@ uint64_t __xge3dContext(void)
 #endif
 
 static sapp_mouse_cursor __xgeSokolCursor(int iCursor);
+
+#if defined(_WIN32) && XGE_ENABLE_XUI
+static bool __xgeWin32DeferShow(void)
+{
+    if (g_xge.objDesc.iFlags & XGE_INIT_OFFSCREEN) return false;
+    /* Narrator can cache a window-only proxy if the first show precedes
+     * the XUI provider. Leave ordinary startup alone without a listener. */
+    HMODULE module = LoadLibraryW(L"UIAutomationCore.dll");
+    if (!module) return false;
+    BOOL (WINAPI *listening)(void) = (BOOL (WINAPI *)(void))GetProcAddress(module, "UiaClientsAreListening");
+    bool defer = listening && listening();
+    FreeLibrary(module);
+    return defer;
+}
+#endif
 
 // Sokol 初始化回调
 static void __xgeSokolInit(void)

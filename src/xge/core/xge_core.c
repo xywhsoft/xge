@@ -450,9 +450,17 @@ int xgeRunOwnedWithTransfer(xge_scene_proc procFrame,void* pUser,const xge_callb
 #if defined(_WIN32) || defined(_WIN64)
 	iOldErrorMode = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX | SEM_NOGPFAULTERRORBOX);
 	SetErrorMode(iOldErrorMode | SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX | SEM_NOGPFAULTERRORBOX);
+#if XGE_ENABLE_XUI
+	/* A screen reader can query the HWND as soon as Sokol shows it. Establish
+	 * its STA before that first query, not just when XUI binds on frame one. */
+	HRESULT uiApartment = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+#endif
 #endif
 	sapp_run(&objDesc);
 #if defined(_WIN32) || defined(_WIN64)
+#if XGE_ENABLE_XUI
+	if (SUCCEEDED(uiApartment)) CoUninitialize();
+#endif
 	SetErrorMode(iOldErrorMode);
 #endif
 #endif

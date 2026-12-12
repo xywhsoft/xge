@@ -786,7 +786,7 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 		xuiInternalNativeAccessibilityFlushRetiredTreeItems(pContext);
 #endif
 	if ( !xuiInternalContextDestroyPending(pContext) )
-		xuiInternalNativeAccessibilityFlushOverlayChange(pContext);
+		xuiInternalNativeAccessibilityFlushWindowChanges(pContext);
 #if XUI_ENABLE_MENU
 	if ( !xuiInternalContextDestroyPending(pContext) )
 		xuiInternalNativeAccessibilityFlushMenuGeometry(pContext);

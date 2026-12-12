@@ -4,6 +4,7 @@
 #include "xui_accessibility_text_internal.h"
 #include "xui_internal.h"
 #if defined(_WIN32)
+#include "xge.h"
 #if XUI_ENABLE_MENU
 #include "../controls/xui_menu_win32_internal.h"
 #endif
@@ -134,6 +135,8 @@ struct native_bridge {
     UINT_PTR retired_event_timer;
     int retired_event_count;
     bool overlay_structure_pending;
+    bool follows_hwnd_focus;
+    bool restore_focus_pending;
 #if XUI_ENABLE_TREE_VIEW
     native_node* retired_tree_items;
 #endif
@@ -150,7 +153,7 @@ struct native_bridge {
 static native_bridge* bridges;
 static DWORD owner_thread;
 static _Thread_local bool thread_has_bridge;
-static _Thread_local unsigned pending_overlay_bridges;
+static _Thread_local unsigned pending_window_changes;
 #if XUI_ENABLE_TREE_VIEW
 static _Thread_local unsigned pending_tree_retire_bridges;
 #endif
@@ -637,6 +640,13 @@ static native_node* focused_node(native_bridge* b, xui_context context)
     }
     return result;
 }
+static native_node* keyboard_focus(native_bridge* b, xui_context context)
+{
+    /* Keep the logical caret for SetFocus/activation. Non-activating hosts
+     * can manage virtual focus until their HWND takes keyboard focus. */
+    if (b->follows_hwnd_focus && GetFocus() != b->window) return NULL;
+    return focused_node(b, context);
+}
 static int text_pattern_supported(native_node* n)
 {
     xui_internal_accessible_text_request request = {0};
@@ -964,7 +974,7 @@ static HRESULT STDMETHODCALLTYPE property(IRawElementProviderSimple* p, PROPERTY
         break;
     case UIA_HasKeyboardFocusPropertyId:
         out->vt = VT_BOOL;
-        out->boolVal = focused_node(n->bridge, context) == n ? VARIANT_TRUE : VARIANT_FALSE;
+        out->boolVal = keyboard_focus(n->bridge, context) == n ? VARIANT_TRUE : VARIANT_FALSE;
         break;
     case UIA_IsKeyboardFocusablePropertyId:
         out->vt = VT_BOOL;
@@ -1375,7 +1385,7 @@ static HRESULT STDMETHODCALLTYPE get_focus(IRawElementProviderFragmentRoot* p, I
     if (!out) return E_POINTER;
     *out = NULL;
     hr = native_begin(n, &context); if (FAILED(hr)) return hr;
-    hr = fragment_out(focused_node(n->bridge, context), out);
+    hr = fragment_out(keyboard_focus(n->bridge, context), out);
     return native_end(context, hr);
 }
 
@@ -2103,7 +2113,18 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
     if (b->menu_geometry && (message == WM_WINDOWPOSCHANGED || message == WM_SHOWWINDOW || message == WM_SIZE))
         b->menu_geometry_dirty = true;
 #endif
-    if (message == WM_GETOBJECT && (LONG)lp == UiaRootObjectId && b->context)
+    if (message == WM_SETFOCUS || message == WM_KILLFOCUS) {
+        b->follows_hwnd_focus = true;
+        /* Resolve the current widget at the update barrier, never inside
+         * SetFocus. A click can still move focus during this input batch. */
+        if (message == WM_SETFOCUS && !b->restore_focus_pending) {
+            b->restore_focus_pending = true;
+            ++pending_window_changes;
+        }
+    }
+    /* UIA also maps MSAA event object IDs back to the originating provider.
+     * Forward both parameters unchanged, not just UiaRootObjectId requests. */
+    if (message == WM_GETOBJECT && b->context)
         return uia_return(window, wp, lp, &b->host->simple);
     if (message == WM_TIMER && b->retired_event_timer && wp == b->retired_event_timer) {
         expire_event_senders(b, false);
@@ -2158,13 +2179,20 @@ XUI_API int xuiInternalNativeAccessibilityBind(xui_context context, void* native
         free(b); CoUninitialize(); return XUI_ERROR_OUT_OF_MEMORY;
     }
     b->refs = 1; b->thread = GetCurrentThreadId(); b->window = window; b->context = context; b->window_rect = rect;
+    b->follows_hwnd_focus = GetFocus() == window || xgePlatformNativeHandle() == window;
     b->host = provider(b, NULL, 0, 1);
     if (!b->host || !subclass_set(window, window_proc, (UINT_PTR)b, (DWORD_PTR)b)) {
         if (b->host) native_release(b->host);
         xrtMapUnit(&b->node_ids);
         bridge_release(b); CoUninitialize(); return XUI_ERROR_OUT_OF_MEMORY;
     }
-    thread_has_bridge = true; owner_thread = b->thread; b->next = bridges; bridges = b; return XUI_OK;
+    thread_has_bridge = true; owner_thread = b->thread; b->next = bridges; bridges = b;
+    /* XGE can show and focus the HWND before its first XUI frame. Let an
+     * already listening reader discover the newly installed fragment root.
+     * Only announce on attachment, never on per-frame viewport updates. */
+    if (GetFocus() == window && !host_offscreen(b) && uia_listening())
+        NotifyWinEvent(EVENT_OBJECT_FOCUS, window, OBJID_CLIENT, CHILDID_SELF);
+    return XUI_OK;
 }
 XUI_API void xuiInternalNativeAccessibilityDetach(xui_context context)
 {
@@ -2173,7 +2201,8 @@ XUI_API void xuiInternalNativeAccessibilityDetach(xui_context context)
         native_bridge* b = *link; native_node* n;
         if (b->context != context) { link = &b->next; continue; }
         *link = b->next;
-        if (b->overlay_structure_pending) --pending_overlay_bridges;
+        if (b->overlay_structure_pending) --pending_window_changes;
+        if (b->restore_focus_pending) --pending_window_changes;
         subclass_remove(b->window, window_proc, (UINT_PTR)b);
         b->context = NULL; uia_return(b->window, 0, 0, NULL);
         expire_event_senders(b, true);
@@ -2475,25 +2504,38 @@ void xuiInternalNativeAccessibilityQueueOverlayChange(xui_context context)
     for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
         if (!b->overlay_structure_pending) {
             b->overlay_structure_pending = true;
-            ++pending_overlay_bridges;
+            ++pending_window_changes;
         }
         return;
     }
 }
 
-void xuiInternalNativeAccessibilityFlushOverlayChange(xui_context context)
+void xuiInternalNativeAccessibilityFlushWindowChanges(xui_context context)
 {
-    if (!pending_overlay_bridges) return;
+    if (!pending_window_changes) return;
     for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
-        if (!b->overlay_structure_pending) return;
-        b->overlay_structure_pending = false;
-        --pending_overlay_bridges;
-        if (uia_listening && uia_listening()) {
-            native_node* host = b->host;
-            native_addref(host);
-            (void)uia_structure(&host->simple, StructureChangeType_ChildrenInvalidated, NULL, 0);
-            native_release(host);
+        if (!b->overlay_structure_pending && !b->restore_focus_pending) return;
+        native_node* host = b->host;
+        native_addref(host);
+        if (b->overlay_structure_pending) {
+            b->overlay_structure_pending = false;
+            --pending_window_changes;
+            if (uia_listening())
+                (void)uia_structure(&host->simple, StructureChangeType_ChildrenInvalidated, NULL, 0);
         }
+        if (b->context && b->restore_focus_pending) {
+            b->restore_focus_pending = false;
+            --pending_window_changes;
+            if (uia_listening() && !host_offscreen(b)) {
+                native_node* node = keyboard_focus(b, context);
+                if (node) {
+                    native_addref(node);
+                    (void)uia_event(&node->simple, UIA_AutomationFocusChangedEventId);
+                    native_release(node);
+                }
+            }
+        }
+        native_release(host);
         return;
     }
 }
@@ -2507,7 +2549,7 @@ static native_node* event_node(native_bridge* bridge, xui_widget widget,
         /* Blur and edit-host propagation are for XUI observers. Only the
          * current focus widget owns the queued native focus event. */
         if (context->bAccessibilityFlushing && widget != xuiGetFocusWidget(context)) return NULL;
-        return focused_node(bridge, context);
+        return keyboard_focus(bridge, context);
     }
     if (widget == bridge->context->pOverlayRoot ||
         (event->iType == XUI_ACCESSIBLE_EVENT_TREE_CHANGED && !widget_exposed(widget))) return NULL;
@@ -2738,6 +2780,10 @@ static void raise_semantic_event(native_node* node, const xui_accessibility_even
         return;
     }
     if (event->iType == XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED) {
+        if (node->bridge->restore_focus_pending) {
+            node->bridge->restore_focus_pending = false;
+            --pending_window_changes;
+        }
         (void)uia_event(&node->simple, UIA_AutomationFocusChangedEventId);
         return;
     }

@@ -3509,7 +3509,22 @@ XUI_API int xuiProxyXgePumpInputRect(xui_context context,xui_rect_t window)
     }
     g_xuiProxyXgeInputTransform.pContext=context;g_xuiProxyXgeInputTransform.tWindowRect=window;
     g_xuiProxyXgeInputTransform.tViewport=viewport;g_xuiProxyXgeInputTransform.bValid=1;
-	(void)xuiInternalNativeAccessibilityBind(context,xgePlatformNativeHandle(),window);
+#if defined(_WIN32)
+    /* A missing provider must not disable keyboard/mouse input. Diagnose
+     * transitions only: this path also runs on every steady-state frame. */
+    HWND hwnd=(HWND)xgePlatformNativeHandle();
+    if(hwnd){
+        static _Thread_local int lastBindStatus;
+        int bound=xuiInternalNativeAccessibilityBind(context,hwnd,window);
+        if(bound!=XUI_OK && bound!=lastBindStatus){
+            char message[128];
+            snprintf(message,sizeof(message),"XUI: UI Automation bind failed (HWND=%p, thread=%lu, status=%d)\n",
+                (void*)hwnd,GetCurrentThreadId(),bound);
+            OutputDebugStringA(message);
+        }
+        lastBindStatus=bound;
+    }
+#endif
     status=xuiInternalContextDestroyPending(context) ? XUI_OK:__xuiProxyXgePumpQueuedInput(context,window,viewport);
 finish:
     {xerror* first=xrtTakeError();status=xuiInternalCallScopeEndOutcome(&scope,status,&first);xrtSetErrorTake(first);}

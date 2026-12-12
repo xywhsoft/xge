@@ -93,7 +93,7 @@ static inline bool xuiInternalScrollModelSameAccessibleMetrics(
 }
 /* Exposed top-level overlays are children of the native host, not of a widget. */
 void xuiInternalNativeAccessibilityQueueOverlayChange(xui_context);
-void xuiInternalNativeAccessibilityFlushOverlayChange(xui_context);
+void xuiInternalNativeAccessibilityFlushWindowChanges(xui_context);
 /* Retire an inclusive range of virtual IDs without resetting the widget root. */
 void xuiInternalNativeAccessibilityRetireVirtualNodes(xui_widget, uint64_t first, uint64_t last);
 /* Both values and the live virtual text field ID are already known to the control. */

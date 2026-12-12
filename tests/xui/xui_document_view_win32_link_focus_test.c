@@ -17,7 +17,7 @@
 #define HR(e) do { HRESULT h = (e); if (FAILED(h)) { fprintf(stderr, "Document link HRESULT line %d: %08lx (%s)\n", __LINE__, (unsigned long)h, #e); ExitProcess(2); } } while (0)
 #define OK(e) REQUIRE((e) == XUI_OK)
 
-enum { SET_CONTROL = WM_APP + 1, SEND_KEY, REBIND, READ_ACTIVATIONS, PUMP };
+enum { SET_CONTROL = WM_APP + 1, SEND_KEY, REBIND, READ_ACTIVATIONS, PUMP, BIND_FOCUSED, SET_HWND_FOCUS };
 enum { CONTROL, VIEW, ALPHA, BETA, FRESH, TARGETS };
 static const wchar_t* const names[TARGETS] = {
     L"Document link positive control", L"Document link focus audit", L"Alpha-link", L"Beta-link", L"Fresh-link"
@@ -25,8 +25,9 @@ static const wchar_t* const names[TARGETS] = {
 static xui_context context;
 static xui_widget control, view;
 static xui_document other;
+static HWND native_button;
 static DWORD provider_pid;
-static volatile LONG focus_events[TARGETS];
+static volatile LONG focus_events[TARGETS], inconsistent_events;
 static unsigned activations, checks, failures;
 
 static void check(const char* label, int passed)
@@ -47,7 +48,18 @@ static void activate(xui_widget widget, xui_doc_node_id id, const char* destinat
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
     switch (message) {
+    case BIND_FOCUSED: {
+        RECT bounds;
+        REQUIRE(GetFocus() == window && GetClientRect(window, &bounds));
+        OK(xuiSetFocusWidget(context, control));
+        OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, bounds.right, bounds.bottom}));
+        break;
+    }
     case SET_CONTROL: OK(xuiSetFocusWidget(context, control)); break;
+    case SET_HWND_FOCUS:
+        REQUIRE(GetFocus() == (wp ? native_button : window));
+        SetFocus(wp ? window : native_button);
+        break;
     case SEND_KEY:
         OK(xuiInputKeyDown(context, (int)wp, (uint32_t)lp));
         OK(xuiDispatchPendingEvents(context));
@@ -60,6 +72,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
     }
     OK(xuiDispatchPendingEvents(context));
     OK(xuiUpdate(context, 0.1f));
+    if (message == SET_HWND_FOCUS) REQUIRE(GetFocus() == (wp ? window : native_button));
     return 1;
 }
 
@@ -85,9 +98,16 @@ static HRESULT STDMETHODCALLTYPE sink_focus(IUIAutomationFocusChangedEventHandle
     if (sender && SUCCEEDED(IUIAutomationElement_get_CachedProcessId(sender, &pid)) && (DWORD)pid == provider_pid &&
         SUCCEEDED(IUIAutomationElement_get_CachedControlType(sender, &type)) &&
         SUCCEEDED(IUIAutomationElement_get_CachedName(sender, &name)) && name) {
-        for (int i = 0; i < TARGETS; ++i)
-            if (!wcscmp(name, names[i]) && (i < ALPHA || type == UIA_HyperlinkControlTypeId))
+        /* Ignore the native button and HWND itself, but count every link
+         * callback, even if the HWND proxy and provider announce the same link. */
+        for (int i = 0; i < TARGETS; ++i) {
+            if (!wcscmp(name, names[i]) && (i < ALPHA || type == UIA_HyperlinkControlTypeId)) {
+                BOOL has = FALSE;
+                if (FAILED(IUIAutomationElement_get_CachedHasKeyboardFocus(sender, &has)) || !has)
+                    InterlockedIncrement(&inconsistent_events);
                 InterlockedIncrement(&focus_events[i]);
+            }
+        }
     }
     SysFreeString(name);
     return S_OK;
@@ -107,8 +127,13 @@ static int event_matches(const LONG* before, int target)
     ULONGLONG until = GetTickCount64() + 1200;
     while (target >= 0 && count(target) == before[target] && GetTickCount64() < until) Sleep(10);
     Sleep(90);
-    for (int i = 0; i < TARGETS; ++i)
-        if (count(i) != before[i] + (target == i)) return 0;
+    for (int i = 0; i < TARGETS; ++i) {
+        LONG delta = count(i) - before[i];
+        if (delta != (target == i)) {
+            printf("  %ls focus events: expected %d, got %ld\n", names[i], target == i, delta);
+            return 0;
+        }
+    }
     return 1;
 }
 
@@ -149,7 +174,7 @@ static int focus_matches(IUIAutomationElement* current, IUIAutomationElement* pr
     return a && !b && !c;
 }
 
-static int run_client(HWND window)
+static int run_client(HWND window, int startup)
 {
     IUIAutomation* client = NULL;
     IUIAutomationCacheRequest* cache = NULL;
@@ -158,17 +183,34 @@ static int run_client(HWND window)
     REQUIRE(GetWindowThreadProcessId(window, &provider_pid) && provider_pid != GetCurrentProcessId());
     HR(CoInitializeEx(NULL, COINIT_MULTITHREADED));
     HR(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void**)&client));
+    HR(IUIAutomation_CreateCacheRequest(client, &cache));
+    HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
+    HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
+    HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ControlTypePropertyId));
+    HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_HasKeyboardFocusPropertyId));
+    if (startup) {
+        /* A running reader subscribes before XGE's first frame. Do not prime
+         * the client's provider cache by looking up the window or its tree. */
+        HR(IUIAutomation_AddFocusChangedEventHandler(client, cache, &sink));
+        snapshot(before);
+        REQUIRE(SendMessageW(window, BIND_FOCUSED, 0, 0));
+        check("pre-existing listener receives the initial control once", event_matches(before, CONTROL));
+        snapshot(before);
+        REQUIRE(SendMessageW(window, SEND_KEY, XUI_KEY_TAB, 0));
+        check("first Tab reaches listener without prior tree inspection", event_matches(before, ALPHA));
+    }
     HR(IUIAutomation_ElementFromHandle(client, window, &host));
     REQUIRE(host);
     button = find(client, host, CONTROL);
     doc = find(client, host, VIEW);
     alpha = find(client, doc, ALPHA);
     beta = find(client, doc, BETA);
-    HR(IUIAutomation_CreateCacheRequest(client, &cache));
-    HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ProcessIdPropertyId));
-    HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_NamePropertyId));
-    HR(IUIAutomationCacheRequest_AddProperty(cache, UIA_ControlTypePropertyId));
-    HR(IUIAutomation_AddFocusChangedEventHandler(client, cache, &sink));
+    if (!startup) {
+        HR(IUIAutomation_AddFocusChangedEventHandler(client, cache, &sink));
+        snapshot(before);
+        REQUIRE(SendMessageW(window, SET_HWND_FOCUS, 1, 0));
+        check("HWND focus alone does not announce an XUI target", event_matches(before, -1));
+    }
 
     snapshot(before);
     REQUIRE(SendMessageW(window, SET_CONTROL, 0, 0));
@@ -196,6 +238,25 @@ static int run_client(HWND window)
     if (observable) check("Shift+Tab publishes exactly one event for the first link", event_matches(before, ALPHA));
 
     snapshot(before);
+    REQUIRE(SendMessageW(window, SET_HWND_FOCUS, 0, 0));
+    check("HWND blur clears native focus", !focused(alpha) && !focused(beta) && !focused(doc) && !focused(button));
+    check("HWND blur announces no XUI target", event_matches(before, -1));
+    if (startup) {
+        /* Change logical focus while the HWND has no keyboard focus. */
+        REQUIRE(SendMessageW(window, SEND_KEY, XUI_KEY_TAB, 0));
+        check("background Tab leaves native focus clear", !focused(beta) && !focused(alpha) && !focused(doc) && !focused(button));
+        check("background Tab announces no XUI target", event_matches(before, -1));
+    }
+    snapshot(before);
+    REQUIRE(SendMessageW(window, SET_HWND_FOCUS, 1, 0));
+    check("HWND refocus restores only the current link",
+        focus_matches(startup ? beta : alpha, startup ? alpha : beta, doc) && !focused(button));
+    int target = startup ? BETA : ALPHA;
+    int restored = event_matches(before, target);
+    REQUIRE(SendMessageW(window, PUMP, 0, 0));
+    check("HWND refocus announces the link exactly once through idle", restored && event_matches(before, target));
+
+    snapshot(before);
     REQUIRE(SendMessageW(window, REBIND, 0, 0));
     IUIAutomationElement_Release(doc);
     doc = find(client, host, VIEW);
@@ -217,6 +278,7 @@ static int run_client(HWND window)
     if (observable) check("idle frame emits no duplicate focus event", event_matches(before, -1));
 
     HR(IUIAutomation_RemoveFocusChangedEventHandler(client, &sink));
+    check("focus event senders report cached keyboard focus", !InterlockedCompareExchange(&inconsistent_events, 0, 0));
     IUIAutomationCacheRequest_Release(cache);
     IUIAutomationElement_Release(fresh); IUIAutomationElement_Release(beta); IUIAutomationElement_Release(alpha);
     IUIAutomationElement_Release(doc); IUIAutomationElement_Release(button); IUIAutomationElement_Release(host);
@@ -230,16 +292,22 @@ static int run_client(HWND window)
 int main(int argc, char** argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
-    if (argc == 3 && !strcmp(argv[1], "--client"))
-        return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
-    REQUIRE(argc == 1);
+    if (argc == 3 && (!strcmp(argv[1], "--client") || !strcmp(argv[1], "--startup-client")))
+        return run_client((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10), !strcmp(argv[1], "--startup-client"));
+    int late_bind = argc == 2 && !strcmp(argv[1], "--startup");
+    REQUIRE(argc == 1 || late_bind);
+    HDESK original = GetThreadDesktop(GetCurrentThreadId());
+    wchar_t desktop_name[64];
+    REQUIRE(swprintf(desktop_name, COUNT(desktop_name), L"XUI-LinkFocus-%lu", GetCurrentProcessId()) > 0);
+    HDESK desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
+    REQUIRE(desktop && SetThreadDesktop(desktop));
     wchar_t executable[MAX_PATH], command[MAX_PATH + 80];
     WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"XUI.DocumentView.LinkFocus"};
     HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
     REQUIRE(RegisterClassW(&wc));
     int x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
     int y = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    HWND window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Document link focus probe",
+    HWND window = CreateWindowExW(0, wc.lpszClassName, L"Document link focus probe",
         WS_OVERLAPPEDWINDOW, x, y, 520, 420, NULL, NULL, wc.hInstance, NULL);
     RECT bounds;
     REQUIRE(window && GetClientRect(window, &bounds));
@@ -266,13 +334,20 @@ int main(int argc, char** argv)
     OK(xuiWidgetSetAccessibleName(view, "Document link focus audit"));
     OK(xuiWidgetSetRect(view, (xui_rect_t){12, 48, 400, 270}));
     OK(xuiLayout(context)); OK(xuiUpdate(context, 0.1f));
-    OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, bounds.right, bounds.bottom}));
-    REQUIRE(SetWindowPos(window, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW | SWP_NOACTIVATE));
-    REQUIRE(GetWindowRect(window, &bounds) && bounds.left >= x && GetForegroundWindow() != window);
+    native_button = CreateWindowW(L"BUTTON", L"Native focus sink", WS_CHILD | WS_VISIBLE,
+        240, 8, 160, 28, window, NULL, wc.hInstance, NULL);
+    REQUIRE(native_button);
+    if (!late_bind)
+        OK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, bounds.right, bounds.bottom}));
+    ShowWindow(window, SW_SHOW);
+    SetActiveWindow(window);
+    SetFocus(late_bind ? window : native_button);
+    REQUIRE(GetFocus() == (late_bind ? window : native_button));
     DWORD length = GetModuleFileNameW(NULL, executable, COUNT(executable));
     REQUIRE(length && length < COUNT(executable));
-    REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" --client %llu", executable, (unsigned long long)(UINT_PTR)window) > 0);
-    STARTUPINFOW startup = {.cb = sizeof(startup)};
+    REQUIRE(swprintf(command, COUNT(command), L"\"%ls\" %ls %llu", executable,
+        late_bind ? L"--startup-client" : L"--client", (unsigned long long)(UINT_PTR)window) > 0);
+    STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
     PROCESS_INFORMATION child;
     REQUIRE(CreateProcessW(executable, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
     CloseHandle(child.hThread);
@@ -289,12 +364,14 @@ int main(int argc, char** argv)
     }
     REQUIRE(GetExitCodeProcess(child.hProcess, &result));
     CloseHandle(child.hProcess);
-    REQUIRE(GetForegroundWindow() != window);
+    REQUIRE(GetFocus() == window);
     OK(xuiDestroyChecked(context));
     xuiDocumentRelease(other); xuiDocumentRelease(document);
     proxy.tProxy.fontDestroy(&proxy.tProxy, font);
     DestroyWindow(window);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     CoUninitialize();
+    REQUIRE(SetThreadDesktop(original));
+    CloseDesktop(desktop);
     return (int)result;
 }

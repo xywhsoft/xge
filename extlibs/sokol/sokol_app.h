@@ -11,6 +11,7 @@
     WM_CHAR. Win32 keyboard events also retain their message scan code.
     Win32 wheel events use the cursor coordinates and Shift/Ctrl state
     attached to each wheel message.
+    SOKOL_WIN32_DEFER_SHOW lets XGE attach its UIA provider on frame one.
     Keep these extensions when synchronizing with upstream sokol_app.h.
 
     Project URL: https://github.com/floooh/sokol
@@ -9887,7 +9888,7 @@ _SOKOL_PRIVATE LRESULT CALLBACK _sapp_win32_wndproc(HWND hWnd, UINT uMsg, WPARAM
     return DefWindowProcW(hWnd, uMsg, wParam, lParam);
 }
 
-_SOKOL_PRIVATE void _sapp_win32_create_window(void) {
+_SOKOL_PRIVATE void _sapp_win32_create_window(bool defer_show) {
     _SAPP_STRUCT(WNDCLASSW, wndclassw);
     wndclassw.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
     wndclassw.lpfnWndProc = (WNDPROC) _sapp_win32_wndproc;
@@ -9941,7 +9942,9 @@ _SOKOL_PRIVATE void _sapp_win32_create_window(void) {
         _sapp_win32_set_fullscreen(_sapp.fullscreen, SWP_HIDEWINDOW);
         _sapp_win32_update_dimensions();
     }
-    ShowWindow(_sapp.win32.hwnd, SW_SHOW);
+    if (!defer_show) {
+        ShowWindow(_sapp.win32.hwnd, SW_SHOW);
+    }
     DragAcceptFiles(_sapp.win32.hwnd, 1);
 }
 
@@ -10249,7 +10252,11 @@ _SOKOL_PRIVATE void _sapp_win32_run(const sapp_desc* desc) {
     _sapp_win32_utf8_to_wide(_sapp.window_title, _sapp.window_title_wide, sizeof(_sapp.window_title_wide));
     _sapp_win32_init_dpi();
     _sapp_win32_init_cursors();
-    _sapp_win32_create_window();
+    bool defer_show = false;
+    #if defined(SOKOL_WIN32_DEFER_SHOW)
+        defer_show = SOKOL_WIN32_DEFER_SHOW();
+    #endif
+    _sapp_win32_create_window(defer_show);
     sapp_set_icon(&desc->icon);
     #if defined(SOKOL_D3D11)
         _sapp_d3d11_create_device_and_swapchain();
@@ -10284,6 +10291,12 @@ _SOKOL_PRIVATE void _sapp_win32_run(const sapp_desc* desc) {
             }
         }
         _sapp_win32_frame(false);
+        if (defer_show && !_sapp.quit_ordered && !done) {
+            defer_show = false;
+            if (!IsWindowVisible(_sapp.win32.hwnd)) {
+                ShowWindow(_sapp.win32.hwnd, SW_SHOW);
+            }
+        }
         // check for window resized, this cannot happen in WM_SIZE as it explodes memory usage
         // NOTE: when Vulkan is active, _sapp_win32_update_dimensions() will never return true,
         // instead the resize-event is fixed by the swapchain management code
