@@ -777,32 +777,86 @@ typedef struct xge_backend_info_t {
  * Describe borrows its const result until the last real reference is released. */
 typedef struct xge_platform_backend_ref_t* xge_platform_backend_ref;
 typedef struct xge_graphics_backend_ref_t* xge_graphics_backend_ref;
+/* Copy a platform descriptor and its name, holding the optional payload/code
+ * owner once. Does not install or initialize the backend. On failure, a
+ * non-NULL output is a retained cleanup obligation. */
 XGE_API int xgePlatformBackendCreateOwned(xge_platform_backend_ref* output,const xge_platform_backend_t* descriptor,const xge_callback_owner_t* owner);
+/* On the creator thread, share the same platform snapshot without another
+ * callback-owner hold. Clears output on failure. */
 XGE_API int xgePlatformBackendShareOwned(xge_platform_backend_ref backend,xge_platform_backend_ref* output);
+/* On the creator thread, borrow the immutable platform descriptor while an
+ * owned reference keeps the snapshot alive. Clears output on failure. */
 XGE_API int xgePlatformBackendDescribe(xge_platform_backend_ref backend,const xge_platform_backend_t** output);
+/* Release one platform snapshot reference. The final release drops its
+ * callback owner on the creator thread. Retry only when consumed is false;
+ * a failing owner drop can still consume the reference. */
 XGE_API int xgePlatformBackendReleaseOwnerChecked(xge_platform_backend_ref backend,bool* consumed);
+/* Release a platform snapshot without reporting consumption separately. Use
+ * xgePlatformBackendReleaseOwnerChecked when deciding whether to retry. */
 XGE_API int xgePlatformBackendReleaseChecked(xge_platform_backend_ref backend);
+/* Borrow the platform snapshot's ownership-graph identity without retaining
+ * it. NULL backend yields an empty reference. */
 XGE_API xrtownershipref xgePlatformBackendOwnership(xge_platform_backend_ref backend);
+/* Get the platform snapshot's static XRT hold/drop and collection adapter, or
+ * NULL for a reference outside this family. */
 XGE_API const xrtownershipadapterv1* xgePlatformBackendOwnershipAdapterV1(xrtownershipref ref);
+/* Get the static platform snapshot readiness and claim-preparation hooks, or
+ * NULL for a reference outside this family. */
 XGE_API const xrtownershippreparationv1* xgePlatformBackendOwnershipPreparationV1(xrtownershipref ref);
+/* Get the static platform snapshot busy-state probe for collection, or NULL
+ * for a reference outside this family. */
 XGE_API const xrtownershipquiescencev1* xgePlatformBackendOwnershipQuiescenceV1(xrtownershipref ref);
+/* Get the static platform snapshot finish and checked-drop hooks, or NULL for
+ * a reference outside this family. */
 XGE_API const xrtownershipfinishv2* xgePlatformBackendOwnershipCompletionV2(xrtownershipref ref);
+/* Get the static platform snapshot finalization hooks with an explicit
+ * completion flag, or NULL for a reference outside this family. */
 XGE_API const xrtownershipfinalizationv1* xgePlatformBackendOwnershipFinalizationV1(xrtownershipref ref);
+/* Test whether ref is a platform snapshot that admits reads on this thread.
+ * A foreign thread or a claimed or retiring snapshot is not ready. */
 XGE_API bool xgePlatformBackendOwnershipReadReady(xrtownershipref ref);
+/* Copy a graphics descriptor and its name, holding the optional payload/code
+ * owner once. Does not install or initialize the backend. On failure, a
+ * non-NULL output is a retained cleanup obligation. */
 XGE_API int xgeGraphicsBackendCreateOwned(xge_graphics_backend_ref* output,const xge_graphics_backend_t* descriptor,const xge_callback_owner_t* owner);
+/* On the creator thread, share the same graphics snapshot without another
+ * callback-owner hold. Clears output on failure. */
 XGE_API int xgeGraphicsBackendShareOwned(xge_graphics_backend_ref backend,xge_graphics_backend_ref* output);
+/* On the creator thread, borrow the immutable graphics descriptor while an
+ * owned reference keeps the snapshot alive. Clears output on failure. */
 XGE_API int xgeGraphicsBackendDescribe(xge_graphics_backend_ref backend,const xge_graphics_backend_t** output);
 /* The name borrows the corresponding immutable reference. */
 XGE_API int xgePlatformBackendInfoGet(xge_platform_backend_ref backend,xge_backend_info_t* output);
+/* On the creator thread, write the backend type and mask of supplied callbacks
+ * (init/unit/begin/end), with a name borrowed from the snapshot. */
 XGE_API int xgeGraphicsBackendInfoGet(xge_graphics_backend_ref backend,xge_backend_info_t* output);
+/* Release one graphics snapshot reference. The final release drops its
+ * callback owner on the creator thread. Retry only when consumed is false;
+ * a failing owner drop can still consume the reference. */
 XGE_API int xgeGraphicsBackendReleaseOwnerChecked(xge_graphics_backend_ref backend,bool* consumed);
+/* Release a graphics snapshot without reporting consumption separately. Use
+ * xgeGraphicsBackendReleaseOwnerChecked when deciding whether to retry. */
 XGE_API int xgeGraphicsBackendReleaseChecked(xge_graphics_backend_ref backend);
+/* Borrow the graphics snapshot's ownership-graph identity without retaining
+ * it. NULL backend yields an empty reference. */
 XGE_API xrtownershipref xgeGraphicsBackendOwnership(xge_graphics_backend_ref backend);
+/* Get the graphics snapshot's static XRT hold/drop and collection adapter, or
+ * NULL for a reference outside this family. */
 XGE_API const xrtownershipadapterv1* xgeGraphicsBackendOwnershipAdapterV1(xrtownershipref ref);
+/* Get the static graphics snapshot readiness and claim-preparation hooks, or
+ * NULL for a reference outside this family. */
 XGE_API const xrtownershippreparationv1* xgeGraphicsBackendOwnershipPreparationV1(xrtownershipref ref);
+/* Get the static graphics snapshot busy-state probe for collection, or NULL
+ * for a reference outside this family. */
 XGE_API const xrtownershipquiescencev1* xgeGraphicsBackendOwnershipQuiescenceV1(xrtownershipref ref);
+/* Get the static graphics snapshot finish and checked-drop hooks, or NULL for
+ * a reference outside this family. */
 XGE_API const xrtownershipfinishv2* xgeGraphicsBackendOwnershipCompletionV2(xrtownershipref ref);
+/* Get the static graphics snapshot finalization hooks with an explicit
+ * completion flag, or NULL for a reference outside this family. */
 XGE_API const xrtownershipfinalizationv1* xgeGraphicsBackendOwnershipFinalizationV1(xrtownershipref ref);
+/* Test whether ref is a graphics snapshot that admits reads on this thread.
+ * A foreign thread or a claimed or retiring snapshot is not ready. */
 XGE_API bool xgeGraphicsBackendOwnershipReadReady(xrtownershipref ref);
 
 typedef struct xge_gpu_caps_t {
@@ -2157,8 +2211,14 @@ XGE_API xge_graphics_backend_t xgeGraphicsBackendGet(void);
 /* Default names are static. Current names borrow the current descriptor on
  * the engine creator thread. With no initialized engine, return defaults. */
 XGE_API int xgePlatformBackendDefaultInfo(xge_backend_info_t* output);
+/* Write the built-in graphics backend type, static name and callback mask.
+ * Does not require or initialize an engine. */
 XGE_API int xgeGraphicsBackendDefaultInfo(xge_backend_info_t* output);
+/* Read the current platform backend type and callback mask on the engine
+ * creator thread, borrowing its name. Before engine init, return defaults. */
 XGE_API int xgePlatformBackendCurrentInfo(xge_backend_info_t* output);
+/* Read the current graphics backend type and callback mask on the engine
+ * creator thread, borrowing its name. Before engine init, return defaults. */
 XGE_API int xgeGraphicsBackendCurrentInfo(xge_backend_info_t* output);
 /* 输出 GPU 能力（后端/版本/上限）。 */
 XGE_API int xgeGpuCapsGet(xge_gpu_caps_t* pCaps);
@@ -2476,6 +2536,8 @@ XGE_API int xgeGraphicsContextCreateEglOwned(xge_graphics_context* out,int width
  * and observes the same failed-creation cleanup contract as the EGL factory. */
 XGE_API int xgeGraphicsContextCreateOffscreenOwned(xge_graphics_context* out,int width,int height,
     const xge_callback_owner_t* codeOwner);
+/* On the creator thread, share an attached, non-closing context without
+ * creating another native context. Clears out on failure. */
 XGE_API int xgeGraphicsContextShareOwned(xge_graphics_context context,xge_graphics_context* out);
 /* Last release logically retires the renderer, cancelling its private queues.
  * Existing children remain usable with the retained context; new graphics
@@ -2484,15 +2546,37 @@ XGE_API int xgeGraphicsContextShareOwned(xge_graphics_context context,xge_graphi
  * epoch requires engine Unit/Init before another context, as with Sokol Run.
  * An active callback/pass or a wrong thread cannot physically destroy it. */
 XGE_API int xgeGraphicsContextReleaseOwnerChecked(xge_graphics_context context,bool* consumed);
+/* Release a context without reporting consumption separately. Use
+ * xgeGraphicsContextReleaseOwnerChecked when deciding whether to retry. */
 XGE_API int xgeGraphicsContextReleaseChecked(xge_graphics_context context);
+/* On the creator thread, query an attached, non-closing context. Set out->size
+ * to sizeof(*out) first. Reports native currentness and the number of other
+ * graphics resource owners. Does not bind the context. */
 XGE_API int xgeGraphicsContextInfoGet(xge_graphics_context context,xge_graphics_context_info_t* out);
+/* Bind the attached native context on its creator thread. XGE marks graphics
+ * ready only if the bind succeeds and the native context is current. */
 XGE_API int xgeGraphicsContextMakeCurrent(xge_graphics_context context);
+/* Borrow the context's ownership-graph identity without retaining it. NULL
+ * context yields an empty reference. */
 XGE_API xrtownershipref xgeGraphicsContextOwnership(xge_graphics_context context);
+/* Get the graphics context's static XRT hold/drop and collection adapter, or
+ * NULL for a reference outside this family. */
 XGE_API const xrtownershipadapterv1* xgeGraphicsContextOwnershipAdapterV1(xrtownershipref ref);
+/* Get the static graphics context readiness and claim-preparation hooks, or
+ * NULL for a reference outside this family. */
 XGE_API const xrtownershippreparationv1* xgeGraphicsContextOwnershipPreparationV1(xrtownershipref ref);
+/* Get the static graphics context busy-state probe for collection, or NULL for
+ * a reference outside this family. */
 XGE_API const xrtownershipquiescencev1* xgeGraphicsContextOwnershipQuiescenceV1(xrtownershipref ref);
+/* Get the static graphics context finish and checked-drop hooks, or NULL for
+ * a reference outside this family. */
 XGE_API const xrtownershipfinishv2* xgeGraphicsContextOwnershipCompletionV2(xrtownershipref ref);
+/* Get the static graphics context finalization hooks with an explicit
+ * completion flag, or NULL for a reference outside this family. */
 XGE_API const xrtownershipfinalizationv1* xgeGraphicsContextOwnershipFinalizationV1(xrtownershipref ref);
+/* Test whether ref belongs to a graphics context that is not finalizing,
+ * finalized, cleared, finishing or finished. Does not check whether the
+ * context is attached or current, or whether the thread may use it. */
 XGE_API bool xgeGraphicsContextOwnershipReadReady(xrtownershipref ref);
 /* A manual renderer over immutable backend snapshots. init/begin/end return
  * OK or a negative error; poll preserves all nonnegative native results.
@@ -2502,28 +2586,69 @@ XGE_API bool xgeGraphicsContextOwnershipReadReady(xrtownershipref ref);
 XGE_API int xgeHostSessionCreateOwned(xge_host_session* out,const xge_host_session_desc_t* desc,
     xge_platform_backend_ref platform,xge_graphics_backend_ref graphics,
     const xge_host_context_hooks_t* hooks,const xge_callback_owner_t* hooksOwner);
+/* On the creator thread, acquire another owned reference to the same attached,
+ * non-closing host session. Clears out on failure. */
 XGE_API int xgeHostSessionShareOwned(xge_host_session host,xge_host_session* out);
 /* Open frames/passes/callbacks defer without consuming. Last release otherwise
  * retires the renderer; retained GPU children delay physical context cleanup.
  * Successful individual cleanup steps are never repeated. */
 XGE_API int xgeHostSessionReleaseOwnerChecked(xge_host_session host,bool* consumed);
+/* Release a host session without reporting consumption separately. Use
+ * xgeHostSessionReleaseOwnerChecked when deciding whether to retry. */
 XGE_API int xgeHostSessionReleaseChecked(xge_host_session host);
+/* Read applied dimensions and cached graphics/frame/lifecycle state on the
+ * creator thread, without calling the host hooks. Set out->size to
+ * sizeof(*out) first. Queued resize dimensions are not reported yet. */
 XGE_API int xgeHostSessionInfoGet(xge_host_session host,xge_host_session_info_t* out);
+/* Query the native current-context hook on the creator thread without binding
+ * the context. Updates XGE's cached graphics-ready state. */
 XGE_API int xgeHostSessionIsCurrent(xge_host_session host,bool* current);
+/* On the creator thread, bind through the host hook if not already current,
+ * then verify currentness before marking XGE graphics ready. */
 XGE_API int xgeHostSessionMakeCurrent(xge_host_session host);
 /* CPU-only queued resize; safe inside poll. Applied/validated by next begin. */
 XGE_API int xgeHostSessionResize(xge_host_session host,int width,int height,float dpiScale,uint32_t framebuffer);
+/* Poll platform events on the creator thread while idle. Return the poll
+ * callback's nonnegative result unchanged, zero with no poll callback, or a
+ * negative error. The callback may queue a resize. */
 XGE_API int xgeHostSessionPoll(xge_host_session host);
+/* Begin an explicit frame on the creator thread while idle. Ensure the
+ * context is current, validate any queued resize and bind the framebuffer.
+ * A failed begin balances any accepted backend begin without leaving a frame
+ * open. Does not dispatch registered frame or scene callbacks. */
 XGE_API int xgeHostSessionBegin(xge_host_session host);
+/* End the open frame on the creator thread; all passes must be closed first.
+ * Once end runs, the frame is closed even on callback failure. Only success
+ * leaves a pending presentation. */
 XGE_API int xgeHostSessionEnd(xge_host_session host);
+/* On the creator thread, make the context current if needed and consume the
+ * pending frame through the optional platform present callback. Once consumed,
+ * per-frame input resets even if the callback reports an error. */
 XGE_API int xgeHostSessionPresent(xge_host_session host);
+/* On the creator thread, consume a pending presentation without calling the
+ * platform present callback. Reset per-frame input and return to idle. */
 XGE_API int xgeHostSessionDiscardFrame(xge_host_session host);
+/* Borrow the host session's ownership-graph identity without retaining it.
+ * The graph traces retained backends and the hooks owner. NULL yields an
+ * empty reference. */
 XGE_API xrtownershipref xgeHostSessionOwnership(xge_host_session host);
+/* Get the host session's static XRT hold/drop and collection adapter, or NULL
+ * for a reference outside this family. */
 XGE_API const xrtownershipadapterv1* xgeHostSessionOwnershipAdapterV1(xrtownershipref ref);
+/* Get the static host session readiness and claim-preparation hooks, or NULL
+ * for a reference outside this family. */
 XGE_API const xrtownershippreparationv1* xgeHostSessionOwnershipPreparationV1(xrtownershipref ref);
+/* Get the static host session busy-state probe for collection, or NULL for a
+ * reference outside this family. */
 XGE_API const xrtownershipquiescencev1* xgeHostSessionOwnershipQuiescenceV1(xrtownershipref ref);
+/* Get the static host session finish and checked-drop hooks, or NULL for a
+ * reference outside this family. */
 XGE_API const xrtownershipfinishv2* xgeHostSessionOwnershipCompletionV2(xrtownershipref ref);
+/* Get the static host session finalization hooks with an explicit completion
+ * flag, or NULL for a reference outside this family. */
 XGE_API const xrtownershipfinalizationv1* xgeHostSessionOwnershipFinalizationV1(xrtownershipref ref);
+/* Test whether ref is a host session that admits reads on this thread. A
+ * foreign thread or a claimed or closing session is not ready. */
 XGE_API bool xgeHostSessionOwnershipReadReady(xrtownershipref ref);
 /* 初始化离屏渲染上下文（自带目标尺寸）。 */
 XGE_API int xgeOffscreenInit(xge_offscreen pOffscreen, int iWidth, int iHeight);
