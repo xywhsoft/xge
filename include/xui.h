@@ -9129,8 +9129,14 @@ XUI_API int xuiCodeEditSetTokenStyleResolver(xui_widget pWidget, xui_code_token_
  * into this context return Busy during invocation; the borrowed document
  * supports read-only inspection and the style id is writable for this call. */
 XUI_API int xuiCodeEditSetTokenStyleResolverOwned(xui_widget pWidget, xui_code_token_style_proc onStyle, void* pUser, const xui_callback_owner_t* pOwner);
+/* True if a resolver is installed; false for an invalid editor. */
 XUI_API bool xuiCodeEditHasTokenStyleResolver(xui_widget pWidget);
+/* Read the borrowed callback and user pointer without retaining the owner.
+ * At least one output is required; no resolver yields NULL outputs. */
 XUI_API int xuiCodeEditGetTokenStyleResolver(xui_widget pWidget, xui_code_token_style_proc* pStyle, void** pUser);
+/* Capture a resolver with a retained owner; release the result with
+ * xuiWidgetCallbackSnapshotRelease. No resolver yields XUI_OK and NULL;
+ * an installed resolver without an owner yields XUI_ERROR_UNSUPPORTED. */
 XUI_API int xuiCodeEditCaptureTokenStyleResolver(xui_widget widget, xui_widget_callback_snapshot_t** output);
 /* 取折叠状态（展开/折叠记录，编辑器持有）。修改会刷新编辑器布局。 */
 XUI_API xui_code_fold_state xuiCodeEditGetFoldState(xui_widget pWidget);
@@ -9139,6 +9145,9 @@ XUI_API xui_code_annotation_store xuiCodeEditGetAnnotations(xui_widget pWidget);
 /* Mark matches in this editor's own document and store. */
 XUI_API int xuiCodeEditMarkAllPlain(xui_widget widget, const char* pattern,
     uint32_t flags, int indicator, int* matches);
+/* Replace the chosen indicator's marks with nonempty regex matches in the
+ * editor's document. Count and bounded error text outputs are optional.
+ * Failure can leave marks cleared or partial; disabled regex is unsupported. */
 XUI_API int xuiCodeEditMarkAllRegex(xui_widget widget, const char* pattern,
     uint32_t flags, int indicator, int* matches, char* error, int errorCapacity);
 /* 命中测试偏移处诊断。 */
@@ -9146,20 +9155,32 @@ XUI_API int xuiCodeEditHitTestDiagnostic(xui_widget pWidget, float fX, float fY,
 /* Publish a complete diagnostic set for the given document version. A stale
  * version or failed allocation leaves the previous set intact. */
 XUI_API int xuiCodeEditApplyDiagnostics(xui_widget widget, uint32_t documentVersion, const xui_code_diagnostic_t* diagnostics, int count);
+/* Write the current document version for use with versioned results.
+ * The version output is required. */
 XUI_API int xuiCodeEditGetDocumentVersion(xui_widget widget, uint32_t* version);
+/* Return the number of stored diagnostics, or a negative status on error. */
 XUI_API int xuiCodeEditGetDiagnosticCount(xui_widget widget);
+/* Copy the diagnostic at a zero-based index into caller storage. Its strings
+ * are borrowed until the diagnostics change or the editor is destroyed. */
 XUI_API int xuiCodeEditGetDiagnostic(xui_widget widget, int index, xui_code_diagnostic_t* diagnostic);
 /* Hit-test context coordinates. A miss succeeds with iIndex == -1.
  * Diagnostic strings are borrowed until the next diagnostic mutation. */
 XUI_API int xuiCodeEditFindDiagnostic(xui_widget widget, float x, float y, xui_code_diagnostic_hit_t* hit);
-/* 注册诊断悬停提示回调。 */
-/* The hit and its text remain valid through the invocation; NULL means leave.
- * Replacement publishes the new handler before notifying the old handler. */
+/* Install the editor's completion reply provider, holding the supplied owner
+ * until replacement or teardown. Pass NULL callback and owner to clear it. */
 XUI_API int xuiCodeEditSetCompletionProviderOwned(xui_widget pWidget, xui_code_completion_reply_proc callback, void* user, const xui_callback_owner_t* owner);
+/* Install the editor's owned hover reply provider, or clear with NULL callback
+ * and owner. Success cancels current pointer-hover tracking. */
 XUI_API int xuiCodeEditSetHoverProviderOwned(xui_widget pWidget, xui_code_hover_reply_proc callback, void* user, const xui_callback_owner_t* owner);
+/* Install the editor's signature-help reply provider, holding the supplied
+ * owner until replacement or teardown. NULL callback and owner clear it. */
 XUI_API int xuiCodeEditSetSignatureProviderOwned(xui_widget pWidget, xui_code_signature_reply_proc callback, void* user, const xui_callback_owner_t* owner);
 /* 设置诊断悬停提示回调；onHover 为 NULL 时取消注册。 */
 XUI_API int xuiCodeEditSetDiagnosticHover(xui_widget pWidget, xui_code_diagnostic_hover_proc onHover, void* pUser);
+/* Hold the supplied diagnostic-hover owner until replacement or teardown.
+ * The hit and its text are valid for the call; NULL hit means leave. If a
+ * diagnostic was hovered, publish the replacement before notifying the old
+ * handler of leave. NULL callback and owner clear the registration. */
 XUI_API int xuiCodeEditSetDiagnosticHoverOwned(xui_widget pWidget, xui_code_diagnostic_hover_proc onHover, void* pUser, const xui_callback_owner_t* pOwner);
 /* 取 token 缓冲（词法缓存，编辑器持有）。 */
 XUI_API xui_code_token_buffer xuiCodeEditGetTokenBuffer(xui_widget pWidget);
@@ -9169,6 +9190,8 @@ XUI_API xui_code_provider_set xuiCodeEditGetProviders(xui_widget pWidget);
 XUI_API xui_code_margin_model xuiCodeEditGetMargins(xui_widget pWidget);
 /* The callbacks are installed on the editor's margin model. */
 XUI_API int xuiCodeEditSetMarginRenderCallbackOwned(xui_widget pWidget, int iId, xui_code_margin_render_proc onRender, void* pUser, const xui_callback_owner_t* pOwner);
+/* Hold the event callback owner on the named margin until replacement or
+ * removal. The margin ID must exist; NULL callback and owner clear the slot. */
 XUI_API int xuiCodeEditSetMarginEventCallbackOwned(xui_widget pWidget, int iId, xui_code_margin_event_proc onEvent, void* pUser, const xui_callback_owner_t* pOwner);
 /* 取键位映射表（编辑器持有）。 */
 /* These callbacks use the command ID only. Legacy C providers retain their
@@ -9176,8 +9199,12 @@ XUI_API int xuiCodeEditSetMarginEventCallbackOwned(xui_widget pWidget, int iId, 
  * A false decision prevents editor dispatch from running the command. */
 XUI_API int xuiCodeEditSetCommandProviderOwned(xui_widget widget,
     xui_code_editor_command_proc callback, void* user, const xui_callback_owner_t* owner);
+/* Install an owned guard keyed by command ID. It can disable dispatch or
+ * defer to the native default. NULL callback and owner clear the guard. */
 XUI_API int xuiCodeEditSetCommandEnabledProviderOwned(xui_widget widget,
     xui_code_editor_command_proc callback, void* user, const xui_callback_owner_t* owner);
+/* Query the provider for a positive command ID; both outputs are required.
+ * No decision succeeds with both false, without evaluating the native default. */
 XUI_API int xuiCodeEditQueryCommandEnabled(xui_widget widget, int command, bool* hasDecision, bool* enabled);
 /* False means disabled or unhandled. Native failures are returned separately. */
 XUI_API int xuiCodeEditExecuteCommand(xui_widget widget, int command, bool* handled);
@@ -9275,6 +9302,8 @@ XUI_API int xuiCodeEditIsSignatureHelpOpen(xui_widget pWidget);
 XUI_API int xuiCodeEditRequestHoverHint(xui_widget pWidget, int offset);
 /* Optional mouse dwell in seconds. Disabled by default. Zero fires on the next update. */
 XUI_API int xuiCodeEditSetHoverOptions(xui_widget pWidget, bool enabled, float delay);
+/* Read whether pointer hover is enabled and its dwell delay in seconds.
+ * Both outputs are required. */
 XUI_API int xuiCodeEditGetHoverOptions(xui_widget pWidget, bool* enabled, float* delay);
 /* 在提示描述指定的文本偏移处显示浮层。 */
 XUI_API int xuiCodeEditShowHint(xui_widget pWidget, const xui_code_hover_t* pHint);
@@ -9783,6 +9812,9 @@ XUI_API xui_widget_type xuiTextEditGetType(xui_context pContext);
 XUI_API int xuiTextEditCreate(xui_context pContext, xui_widget* ppWidget, const xui_text_edit_desc_t* pDesc);
 /* 注册内容变更回调。 */
 XUI_API int xuiTextEditSetChange(xui_widget pWidget, xui_text_edit_change_proc onChange, void* pUser);
+/* Hold the change callback owner until replacement or widget teardown. Text
+ * passed to the callback is borrowed; SetText does not notify it. NULL callback
+ * and owner clear the registration. Old-owner cleanup can fail after publication. */
 XUI_API int xuiTextEditSetChangeOwned(xui_widget pWidget, xui_text_edit_change_proc onChange, void* pUser, const xui_callback_owner_t* pOwner);
 /* 整体替换并复制文本；NULL 视为空串。成功后清空撤销/重做历史，且不触发变更回调。 */
 XUI_API int xuiTextEditSetText(xui_widget pWidget, const char* sText);
@@ -12654,32 +12686,79 @@ XUI_API int xuiTableViewSetRows(xui_widget pWidget, const xui_table_view_row_t* 
  * transfer callback owners to another creator. Frozen ownership Count/Trace
  * remains readable from other threads. Init queries the native thread ID once. */
 XUI_API void xuiTableViewCellOutputInit(xui_table_view_cell_output_t* pCell);
+/* Allocate an empty heap cell with one owned reference. The required output
+ * is written only on success. Release the owner on the creating thread. */
 XUI_API int xuiTableViewCellOutputCreate(xui_table_view_cell_output_t** ppCell);
+/* Acquire one more owner of a live, unclaimed heap cell on its creator
+ * thread. Caller-storage cells cannot be retained this way. */
 XUI_API int xuiTableViewCellOutputAddRef(xui_table_view_cell_output_t* pCell);
 /* Shares the heap cell on its creator thread. The new owner closes independently. */
 XUI_API int xuiTableViewCellOutputShareOwned(xui_table_view_cell_output_t* pCell, xui_table_view_cell_output_t** ppCell);
+/* Release one heap owner on the creator thread. Final cleanup can fail after
+ * consuming it; use ReleaseOwnerChecked when deciding whether to retry. */
 XUI_API int xuiTableViewCellOutputReleaseChecked(xui_table_view_cell_output_t* pCell);
 /* pConsumed is independent caller storage; true means one owner was consumed,
  * including final cleanup failure without a diagnostic. False is retryable. */
 XUI_API int xuiTableViewCellOutputReleaseOwnerChecked(xui_table_view_cell_output_t* pCell, bool* pConsumed);
+/* Dispose caller storage on its creator thread, not a heap cell. Live pins
+ * or calls return XUI_ERROR_BUSY. Once admitted, disposal clears the record
+ * even if cleanup fails; NULL or an already cleared record is a no-op. */
 XUI_API int xuiTableViewCellOutputDisposeChecked(xui_table_view_cell_output_t* pCell);
+/* Clear the payload, release any cache pin, and restore default scalars.
+ * A pinned cell is busy; old-payload cleanup can fail after reset commits. */
 XUI_API int xuiTableViewCellOutputReset(xui_table_view_cell_output_t* pCell);
+/* Copy the cached cell's scalar fields and pin its backing heap payload
+ * without copying it. Both cells must share a creator thread. The pin lasts
+ * until replacement, reset, or disposal; cleanup can fail after replacement. */
 XUI_API int xuiTableViewCellOutputUse(xui_table_view_cell_output_t* pCell, xui_table_view_cell_output_t* pCached);
+/* Copy counted text, rejecting embedded NULs. Empty input clears the text.
+ * A pinned or delegating cell returns XUI_ERROR_BUSY. */
 XUI_API int xuiTableViewCellOutputSetText(xui_table_view_cell_output_t* pCell, xstrview tText);
+/* Borrow the stored text, including a cached source, until cell mutation or
+ * retirement. Unset text or an invalid or claimed cell yields an empty view. */
 XUI_API xstrview xuiTableViewCellOutputGetText(const xui_table_view_cell_output_t* pCell);
+/* Copy counted tooltip text, rejecting embedded NULs. Empty input clears it.
+ * A pinned or delegating cell returns XUI_ERROR_BUSY. */
 XUI_API int xuiTableViewCellOutputSetTooltip(xui_table_view_cell_output_t* pCell, xstrview tText);
+/* Borrow the tooltip, including a cached source, until cell mutation or
+ * retirement. No tooltip or an invalid or claimed cell yields an empty view. */
 XUI_API xstrview xuiTableViewCellOutputGetTooltip(const xui_table_view_cell_output_t* pCell);
+/* Clone the value into the cell, or pass NULL to clear it. Old-value cleanup
+ * can fail after replacement. A pinned or delegating cell is busy. */
 XUI_API int xuiTableViewCellOutputSetValue(xui_table_view_cell_output_t* pCell, const xvalue* pValue);
+/* Borrow the value, including a cached source, until cell mutation or
+ * retirement. No value or an invalid or claimed cell yields NULL. */
 XUI_API const xvalue* xuiTableViewCellOutputGetValue(const xui_table_view_cell_output_t* pCell);
+/* Hold a formatter owner for use when no nonempty text is stored. NULL
+ * callback and owner clear it. Old-owner cleanup can fail after replacement. */
 XUI_API int xuiTableViewCellOutputSetFormatterOwned(xui_table_view_cell_output_t* pCell, xui_table_view_cell_text_owned_proc onText, void* pUser, const xui_callback_owner_t* pOwner);
+/* Hold the cell's renderer owner until replacement, reset, or retirement.
+ * NULL callback and owner clear it. Old-owner cleanup can fail after replacement. */
 XUI_API int xuiTableViewCellOutputSetRendererOwned(xui_table_view_cell_output_t* pCell, xui_table_view_cell_render_owned_proc onRender, void* pUser, const xui_callback_owner_t* pOwner);
+/* Borrow the ownership-graph identity of a live heap cell without retaining
+ * it. Invalid or caller-storage cells yield an empty reference. */
 XUI_API xrtownershipref xuiTableViewCellOutputOwnership(const xui_table_view_cell_output_t* pCell);
+/* Return the static collector adapter (hold/drop and claim/clear/finish)
+ * for a heap cell identity, or NULL. Keep the referenced cell alive. */
 XUI_API const xrtownershipadapterv1* xuiTableViewCellOutputOwnershipAdapterV1(xrtownershipref tReference);
+/* Return the collector's readiness and claim-preparation hooks for a live
+ * heap cell identity, or NULL for a mismatched reference. */
 XUI_API const xrtownershippreparationv1* xuiTableViewCellOutputOwnershipPreparationV1(xrtownershipref tReference);
+/* Return creator-thread finish and checked-drop hooks for a heap cell
+ * identity, or NULL. Checked drop consumes the hold in place of Adapter.Drop. */
 XUI_API const xrtownershipfinishv2* xuiTableViewCellOutputOwnershipCompletionV2(xrtownershipref tReference);
+/* Return the collector's busy-query hooks for a heap cell identity,
+ * or NULL for a mismatched reference. */
 XUI_API const xrtownershipquiescencev1* xuiTableViewCellOutputOwnershipQuiescenceV1(xrtownershipref tReference);
+/* True for an invalid cell, active call scope, or active payload read.
+ * Cache pins alone do not count as busy for this query. */
 XUI_API bool xuiTableViewCellOutputBusy(const xui_table_view_cell_output_t* pCell);
+/* Test whether a live heap cell has no call scopes, payload reads, or
+ * collector claim. This neither acquires a claim nor releases references. */
 XUI_API bool xuiTableViewCellOutputCanRetire(const xui_table_view_cell_output_t* pCell);
+/* Watch a live, unclaimed heap cell without retaining it. Keep the cleared
+ * caller-owned link at a stable address until it is detached before final
+ * invalidation, or remove it early with xuiLifetimeUnwatch. */
 XUI_API int xuiTableViewCellOutputLifetimeWatch(xui_table_view_cell_output_t* pCell, xui_lifetime_link_t* pLink, xui_lifetime_invalidate_proc onInvalidate, void* pUser);
 typedef struct xui_table_cell_reference_t xui_table_cell_reference_t;
 /* Observe a heap cell without retaining it. The observer is creator-thread
@@ -12704,7 +12783,12 @@ typedef struct xui_table_cell_scope_t {
     int bEnding;
     xerror* _pFirstError;
 } xui_table_cell_scope_t;
+/* Pin a live, unclaimed cell on its creator thread using a zero-initialized
+ * scope token. Pair each successful begin with an end on that thread. */
 XUI_API int xuiTableViewCellOutputCallScopeBegin(xui_table_view_cell_output_t* pCell, xui_table_cell_scope_t* pScope);
+/* End the scope, release its pin, and clear the token even if cleanup fails.
+ * Return the first recorded failure, ahead of any later cleanup failure.
+ * An already zeroed token is a successful no-op. */
 XUI_API int xuiTableViewCellOutputCallScopeEnd(xui_table_cell_scope_t* pScope);
 
 /* Owned registration is committed before refresh/old-owner cleanup. A failed
@@ -12722,21 +12806,34 @@ XUI_API int xuiTableViewSetAdapter(xui_widget pWidget, xui_table_view_count_proc
 XUI_API int xuiTableViewRefreshAdapter(xui_widget pWidget);
 /* 注册排序回调（同一表头按下并抬起时触发；回调可销毁控件或上下文）。 */
 XUI_API int xuiTableViewSetSort(xui_widget pWidget, xui_table_view_sort_proc onSort, void* pUser);
+/* Hold the owner of the header-sort callback, which receives the column and
+ * new direction. NULL callback and owner clear the registration. */
 XUI_API int xuiTableViewSetSortOwned(xui_widget pWidget, xui_table_view_sort_proc onSort, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册选择回调；回调可销毁控件或上下文。 */
 XUI_API int xuiTableViewSetSelect(xui_widget pWidget, xui_table_view_select_proc onSelect, void* pUser);
+/* Hold the owner of the selection callback, which receives row, column,
+ * and selection mode. NULL callback and owner clear the registration. */
 XUI_API int xuiTableViewSetSelectOwned(xui_widget pWidget, xui_table_view_select_proc onSelect, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册列宽调整回调（拖拽边界；回调可销毁控件或上下文）。 */
 XUI_API int xuiTableViewSetColumnResize(xui_widget pWidget, xui_table_view_column_resize_proc onResize, void* pUser);
+/* Hold the owner of the drag-resize callback, which receives the committed
+ * column width. NULL callback and owner clear the registration. */
 XUI_API int xuiTableViewSetColumnResizeOwned(xui_widget pWidget, xui_table_view_column_resize_proc onResize, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册悬停回调。 */
 XUI_API int xuiTableViewSetHover(xui_widget pWidget, xui_table_view_hover_proc onHover, void* pUser);
+/* Hold the owner of the hover-change callback, which also reports leaving
+ * the cell area. NULL callback and owner clear the registration. */
 XUI_API int xuiTableViewSetHoverOwned(xui_widget pWidget, xui_table_view_hover_proc onHover, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册右键回调；回调可销毁控件或上下文。 */
 XUI_API int xuiTableViewSetContextMenu(xui_widget pWidget, xui_table_view_context_proc onContext, void* pUser);
+/* Hold the owner of the context-menu callback, which receives the hit part,
+ * indices, and coordinates. NULL callback and owner clear the registration. */
 XUI_API int xuiTableViewSetContextMenuOwned(xui_widget pWidget, xui_table_view_context_proc onContext, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册单元格合并判定回调；同步调用，允许重入修改/销毁并中止当前外层读取。 */
 XUI_API int xuiTableViewSetMergeProvider(xui_widget pWidget, xui_table_view_merge_proc onMerge, void* pUser);
+/* Hold the owner of the synchronous merge provider. Explicit merge spans
+ * take precedence. NULL callback and owner clear the provider. Replacement
+ * invalidates cached merges before old-owner cleanup. */
 XUI_API int xuiTableViewSetMergeProviderOwned(xui_widget pWidget, xui_table_view_merge_proc onMerge, void* pUser, const xui_callback_owner_t* pOwner);
 /* Copy the complete merge topology, including an empty list for no merges.
  * While set, adapter spans and the merge callback are ignored. Anchors must
