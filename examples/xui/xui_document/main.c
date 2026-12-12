@@ -12,6 +12,9 @@
 #define W 1280
 #define H 780
 #define DEMO_BUTTON_COUNT 12
+#define SR_W 622
+#define SR_H 258
+#define SR_CROP 400
 typedef struct demo demo;
 typedef struct action { demo* app; int command; } action;
 struct demo {
@@ -23,6 +26,7 @@ struct demo {
     xui_widget file_editor; int file_save;
     int close_requested, close_saving;
     int width, height, verify, frames, result;
+    int sr_rtl, sr_clipped; xui_widget sr_clip;
     uint64_t source_pixels;
     uint64_t async_revision, async_source_pixels, async_preview_pixels, async_pending_pixels;
 };
@@ -36,11 +40,16 @@ static const char* md_text =
     "```c\n// A code fence\nxuiDocumentUndo(document, NULL);\n```\n";
 static const char* md_image_test_text =
     "# Missing image\n\n![Preview alt text](missing.surface)\n";
+/* Match the Win32 --rtl-rendered probe's content, ending at SourceRow for Ctrl+End. */
+static const char sr_rtl_markdown[] =
+    "## **\xd7\x90\xd7\x91&#x5B7;\xd7\x92** ID42&fjlig; \xd7\x93\xd7\x94\r\n"
+    "## SourceRow";
+static const xui_rect_t sr_viewport = {20,76,574,142};
 static int root_draw(xui_widget w, xui_draw_context draw, uint32_t state, void* user)
 {
     demo* d = user; int i, result; (void)w; (void)state;
     result = d->proxy.drawRectFill(&d->proxy, draw, (xui_rect_t){0,0,d->width,d->height}, XUI_COLOR_RGBA(239,242,247,255));
-    for (i = 0; i < 3 && result == XUI_OK; i++) result = d->proxy.drawRectFill(&d->proxy, draw, d->panels[i], XUI_COLOR_WHITE);
+    for (i = 0; !d->sr_rtl && i < 3 && result == XUI_OK; i++) result = d->proxy.drawRectFill(&d->proxy, draw, d->panels[i], XUI_COLOR_WHITE);
     return result;
 }
 static void show_error(xui_widget editor, int error, void* user)
@@ -269,6 +278,19 @@ static int open_format(demo* d,xui_widget button,xui_widget editor)
 static void click(xui_widget button, void* user)
 {
     action* a = user; demo* d = a->app; xui_widget editor = xuiGetFocusWidget(d->context); int result;
+    if (a->command == SR_CROP) {
+        xui_rect_t clip = sr_viewport;
+        if (!d->sr_clipped) { clip.fW = 80; clip.fH = 18; }
+        /* Resize only the clipping ancestor, not the editor or its ranges. */
+        result = xuiWidgetSetRect(d->sr_clip, clip);
+        if (result == XUI_OK) {
+            d->sr_clipped = !d->sr_clipped;
+            result = xuiButtonSetText(button, d->sr_clipped ? "Restore viewport" : "Clip viewport");
+        }
+        if (result != XUI_OK) show_error(d->markdown, result, d);
+        restore_editor_focus(d, d->markdown);
+        return;
+    }
     if (editor != d->rich && editor != d->markdown) editor = d->active_editor ? d->active_editor : d->markdown;
     if (a->command == 300) result = open_format(d,button,editor);
     else if (a->command >= 250) result = a->command == 250 ? xuiDocumentEditorOpenFind(editor) : xuiDocumentEditorOpenReplace(editor);
@@ -277,6 +299,7 @@ static void click(xui_widget button, void* user)
         a->command == 100 ? XUI_DOC_SOURCE_TEXT : a->command == 101 ? XUI_DOC_VISUAL : XUI_DOC_LIVE_MARKDOWN); }
     else result = xuiDocumentEditorExecute(editor, (uint32_t)a->command);
     if (result != XUI_OK) show_error(editor, result, d);
+    else if (d->sr_rtl) xuiLabelSetText(d->status, a->command == 100 ? "Source" : a->command == 101 ? "Visual" : "Live Markdown");
     else xuiLabelSetText(d->status, "Ctrl+Z undo | Ctrl+B/I format | Ctrl+wheel zoom | Source and preview share one document.");
     d->active_editor = editor;
     if (a->command < 200 || result != XUI_OK) xuiSetFocusWidget(d->context, editor);
@@ -297,6 +320,7 @@ static int arrange(demo* d, int width, int height)
 #define SET(widget,...) do { result=xuiWidgetSetRect(widget,(xui_rect_t){__VA_ARGS__}); if(result!=XUI_OK) return result; } while(0)
     result = xuiInputViewport(d->context,width,height); if (result != XUI_OK) return result;
     SET(d->root,0,0,width,height);
+    if (d->sr_rtl) { d->width=width; d->height=height; return XUI_OK; }
     SET(d->caption,18,8,width>36?width-36:1,28);
     for (i=0; i<DEMO_BUTTON_COUNT; i++) SET(d->buttons[i],20+(i%columns)*96,37+(i/columns)*34,88,26);
     for (i=0; i<3; i++) {
@@ -334,6 +358,49 @@ static int resize_target(demo* d, int width, int height)
     if (result!=XUI_OK) { d->proxy.surfaceDestroy(&d->proxy,candidate); return result; }
     d->proxy.surfaceDestroy(&d->proxy,d->target); d->target=candidate;
     return XUI_OK;
+}
+static int setup_sr_rtl(demo* d)
+{
+    xui_doc_desc_t md = {.iSize = sizeof(md), .iProfile = XUI_DOCUMENT_MARKDOWN};
+    xui_doc_editor_desc_t editor = {0};
+    const char* labels[] = {"Live Markdown", "Source", "Visual", "Clip viewport"};
+    const int commands[] = {102, 100, 101, SR_CROP};
+    int row = (int)(sizeof(sr_rtl_markdown) - sizeof("SourceRow")), result;
+#define OK(expr) do { result = (expr); if (result != XUI_OK) { fprintf(stderr, "line %d: %s returned %d\n", __LINE__, #expr, result); return result; } } while (0)
+    OK(xuiWidgetCreate(d->context, &d->root)); OK(xuiSetRootWidget(d->context, d->root));
+    OK(xuiWidgetSetCacheRenderCallback(d->root, root_draw, d));
+    OK(label(d, "Live Markdown", (xui_rect_t){20,222,574,26}, &d->status));
+    OK(xuiDocumentCreate(&md, &d->md_doc));
+    OK(xuiDocumentLoadMarkdown(d->md_doc, sr_rtl_markdown, sizeof(sr_rtl_markdown) - 1));
+    OK(xuiWidgetCreate(d->context, &d->sr_clip));
+    OK(xuiWidgetSetLayoutType(d->sr_clip, XUI_LAYOUT_MANUAL));
+    OK(xuiWidgetSetOverflow(d->sr_clip, XUI_OVERFLOW_CLIP));
+    OK(xuiWidgetSetRect(d->sr_clip, sr_viewport));
+    OK(xuiWidgetAddChild(d->root, d->sr_clip));
+    editor.iSize = sizeof(editor); editor.iMode = XUI_DOC_LIVE_MARKDOWN;
+    editor.tView.iSize = sizeof(editor.tView); editor.tView.pDocument = d->md_doc;
+    editor.tView.iBackgroundColor = XUI_COLOR_WHITE;
+    editor.tView.tRenderer.iSize = sizeof(editor.tView.tRenderer);
+    editor.tView.tRenderer.tFonts = (xui_doc_font_set_t){d->font,d->bold,d->italic,d->bold,d->mono};
+    editor.onError = show_error; editor.pUser = d;
+    OK(xuiDocumentEditorCreate(d->context, &editor, &d->markdown));
+    OK(xuiWidgetSetAccessibleName(d->markdown, "RTL Markdown editor"));
+    OK(xuiWidgetSetRect(d->markdown, (xui_rect_t){0,0,sr_viewport.fW,sr_viewport.fH}));
+    OK(xuiWidgetAddChild(d->sr_clip, d->markdown));
+    for (int i = 0; i < 4; ++i) {
+        xui_button_desc_t desc = {.iSize = sizeof(desc), .sText = labels[i], .pFont = d->font};
+        OK(xuiButtonCreate(d->context, &d->buttons[i], &desc));
+        d->actions[i] = (action){d, commands[i]};
+        OK(xuiButtonSetClick(d->buttons[i], click, &d->actions[i]));
+        OK(xuiWidgetSetRect(d->buttons[i], (xui_rect_t){20+i*146,26,136,32}));
+        OK(xuiWidgetAddChild(d->root, d->buttons[i]));
+    }
+    OK(arrange(d, SR_W, SR_H));
+    OK(xuiEditSetSelection(d->markdown, row, row));
+    OK(xuiSetFocusWidget(d->context, d->markdown));
+    d->active_editor = d->markdown;
+    return XUI_OK;
+#undef OK
 }
 static int setup(demo* d)
 {
@@ -423,10 +490,12 @@ static int resources(demo* d)
     d->proxy.fontLoadFile(&d->proxy, &d->italic, italic, 16, XUI_FONT_FORMAT_TTF);
     d->proxy.fontLoadFile(&d->proxy, &d->mono, mono, 15, XUI_FONT_FORMAT_TTF);
     xuiSetDefaultFont(d->context, d->font); xuiInputViewport(d->context, W, H);
-    surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8; surface.iWidth = W; surface.iHeight = H;
+    surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
+    surface.iWidth = d->sr_rtl ? SR_W : W; surface.iHeight = d->sr_rtl ? SR_H : H;
     surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
     r = d->proxy.surfaceCreate(&d->proxy, &d->target, &surface);
     if (r != XUI_OK) return r;
+    if (d->sr_rtl) return setup_sr_rtl(d);
     surface.iWidth = 96; surface.iHeight = 56;
     r = d->proxy.surfaceCreate(&d->proxy, &image, &surface);
     if (r != XUI_OK) return r;
@@ -674,7 +743,10 @@ int main(int argc, char** argv)
     if (argc > 1 && !strcmp(argv[1], "--verify-async")) d.verify = 2;
     if (argc > 1 && !strcmp(argv[1], "--verify-image-placeholder")) d.verify = 3;
     if (argc > 1 && !strcmp(argv[1], "--verify-files")) d.verify = 4;
-    desc.iWidth = W; desc.iHeight = H; desc.sTitle = "XUI Unified Document"; desc.iFlags = d.verify ? XGE_INIT_OFFSCREEN : XGE_INIT_VSYNC;
+    d.sr_rtl = argc > 1 && !strcmp(argv[1], "--sr-rtl");
+    desc.iWidth = d.sr_rtl ? SR_W : W; desc.iHeight = d.sr_rtl ? SR_H : H;
+    desc.sTitle = d.sr_rtl ? "XUI DocumentEditor RTL acceptance" : "XUI Unified Document";
+    desc.iFlags = d.verify ? XGE_INIT_OFFSCREEN : XGE_INIT_VSYNC;
     desc.iRunMode = XGE_RUN_GAME_LOOP; desc.iTargetFPS = 60;
     if (xgeInit(&desc) != XGE_OK) return 1;
     r = xgeRun(frame, &d); if (r == XUI_OK) r = d.result;

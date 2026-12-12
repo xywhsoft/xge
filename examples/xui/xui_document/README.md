@@ -18,6 +18,10 @@ call examples\xui\xui_document\build.bat
 build\xui_document.exe
 ```
 
+For the Win32 complex RTL screen-reader fixture, see the
+[Narrator/NVDA acceptance runbook](../../../tests/xui/DOCUMENT_EDITOR_WIN32_SCREEN_READER.md).
+The `--sr-rtl` mode is opt-in and does not run any assistive technology.
+
 A standalone Windows folder/ZIP is available through
 [the first-version package entry](../../docs/guide/XUI_DOCUMENT_RUN_PACKAGE.md).
 Its root `Open Document.cmd` selects the correct working directory; the example
