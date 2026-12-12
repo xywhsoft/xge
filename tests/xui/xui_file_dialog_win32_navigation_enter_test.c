@@ -1068,6 +1068,43 @@ cleanup:
 	if (moved) CHECK(MoveFileA(MOVED, CHILD));
 }
 
+static void deep_breadcrumb_navigation(const fixture_t* f)
+{
+	char path[MAX_PATH] = CHILD;
+	int created = 0;
+	result_t log = {0};
+	xui_file_dialog dialog = NULL;
+	const xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = path, .bModal = 1,
+		.onResult = on_result, .pResultUser = &log};
+	size_t end = strlen(path);
+	for (; created < XUI_BREADCRUMB_MAX_ITEMS; ++created) {
+		int n = snprintf(path + end, sizeof(path) - end, "\\d%02d", created);
+		REQUIRE(n > 0 && (size_t)n < sizeof(path) - end && CreateDirectoryA(path, NULL));
+		end += (size_t)n;
+	}
+	REQUIRE(OK(xuiOpenFileDialog(f->context, &dialog, &desc)) && OK(xuiLayout(f->context)));
+	xui_widget crumb = xuiFileDialogGetPathBreadcrumbWidget(dialog);
+	for (int up = 0; up <= 1; ++up) {
+		int index = xuiBreadcrumbGetItemCount(crumb) - 1 - up;
+		REQUIRE(index >= 0 && xuiBreadcrumbGetItemClickable(crumb, index));
+		xui_rect_t item = xuiBreadcrumbGetItemRect(crumb, index);
+		xui_rect_t bar = xuiWidgetGetWorldRect(crumb);
+		int x = (int)(bar.fX + item.fX + item.fW / 2), y = (int)(bar.fY + item.fY + item.fH / 2);
+		REQUIRE(xuiHitTest(f->context, x, y, 0) == crumb);
+		REQUIRE(OK(invoke_navigation(f, MAKELPARAM(x, y), 0)) && OK(xuiLayout(f->context)));
+		size_t expected = up ? (size_t)(strrchr(path, '\\') - path) : end;
+		const char* current = xuiFileDialogGetDirectory(dialog);
+		CHECK(pending(dialog, &log) && strlen(current) == expected && !memcmp(current, path, expected));
+	}
+cleanup:
+	if (dialog) xuiFileDialogDestroy(dialog);
+	path[end] = 0;
+	while (created-- > 0) {
+		CHECK(RemoveDirectoryA(path));
+		*strrchr(path, '\\') = 0;
+	}
+}
+
 static int frame(void* user)
 {
 	(void)user;
@@ -1121,6 +1158,7 @@ static int frame(void* user)
 		reopen_name(&f, XUI_FILE_DIALOG_MODE_OPEN_FILE);
 		reopen_name(&f, XUI_FILE_DIALOG_MODE_SAVE_FILE);
 		reopen_filtered_directory(&f);
+		deep_breadcrumb_navigation(&f);
 	}
 	CHECK(xgeInputEventPendingCount() == 0);
 cleanup:

@@ -1859,61 +1859,57 @@ static int __xuiFileDialogShowFolderError(xui_file_dialog pDialog)
 	return XUI_OK;
 }
 
-static int __xuiFileDialogUpdateBreadcrumb(xui_file_dialog pDialog)
+static int __xuiFileDialogSetBreadcrumb(xui_file_dialog pDialog, const char* sPath)
 {
-	const char* sPath;
-	char sLabel[512];
-	size_t iLen;
-	size_t iStart;
-	size_t iEnd;
-	int iRootLen;
-	int iRet;
+	xui_breadcrumb_item_t arrItems[XUI_BREADCRUMB_MAX_ITEMS];
+	int iFirst = XUI_BREADCRUMB_MAX_ITEMS;
+	char sLocal[512];
 
-	if ( !__xuiFileDialogValid(pDialog) || pDialog->pPathBreadcrumb == NULL ) {
+	if ( !__xuiFileDialogValid(pDialog) || pDialog->pPathBreadcrumb == NULL || sPath == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	iRet = xuiBreadcrumbClearItems(pDialog->pPathBreadcrumb);
-	if ( iRet != XUI_OK ) return iRet;
-	sPath = pDialog->sCurrentDir != NULL ? pDialog->sCurrentDir : "";
 	if ( sPath[0] == 0 ) {
-		return xuiBreadcrumbAddItem(pDialog->pPathBreadcrumb, "Root", 1, 0);
+		const xui_breadcrumb_item_t tRoot = {"Root", 1, 0};
+		return xuiBreadcrumbSetItems(pDialog->pPathBreadcrumb, &tRoot, 1);
 	}
-	iLen = strlen(sPath);
-	iRootLen = __xuiFileDialogPathRootLen(sPath);
-	if ( iRootLen > 0 ) {
-		size_t iCopy = (size_t)iRootLen;
-		if ( iCopy >= sizeof(sLabel) ) iCopy = sizeof(sLabel) - 1u;
-		memcpy(sLabel, sPath, iCopy);
-		sLabel[iCopy] = 0;
-		iRet = xuiBreadcrumbAddItem(pDialog->pPathBreadcrumb, sLabel, 1, iRootLen);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	iStart = (size_t)iRootLen;
-	while ( iStart < iLen && __xuiFileDialogIsSlash(sPath[iStart]) ) {
-		iStart++;
-	}
-	while ( iStart < iLen && xuiBreadcrumbGetItemCount(pDialog->pPathBreadcrumb) < XUI_BREADCRUMB_MAX_ITEMS ) {
+	size_t iLen = strlen(sPath);
+	if ( iLen > INT_MAX ) return XUI_ERROR_LIMIT_EXCEEDED;
+	size_t iRoot = (size_t)__xuiFileDialogPathRootLen(sPath);
+	/* The root includes its separator, so it needs one extra terminator. */
+	char* sLabels = iLen + 2u <= sizeof(sLocal) ? sLocal : (char*)xrtMalloc(iLen + 2u);
+	if ( sLabels == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+	memcpy(sLabels, sPath, iRoot);
+	sLabels[iRoot] = 0;
+	memcpy(sLabels + iRoot + 1u, sPath + iRoot, iLen - iRoot + 1u);
+
+	/* Work backwards so a deep path can never lose its leaf. Clicks use
+	 * byte offsets into the original path, not the abbreviated labels. */
+	size_t iEnd = iLen;
+	while ( iEnd > iRoot ) {
+		while ( iEnd > iRoot && __xuiFileDialogIsSlash(sPath[iEnd - 1u]) ) iEnd--;
+		if ( iEnd == iRoot ) break;
+		if ( iFirst == (iRoot ? 1 : 0) ) {
+			/* Capacity exceeded: show root / ... / parent / current. */
+			iFirst = XUI_BREADCRUMB_MAX_ITEMS - 2;
+			arrItems[--iFirst] = (xui_breadcrumb_item_t){"...", 0, -1};
+			break;
+		}
+		size_t iStart = iEnd;
+		while ( iStart > iRoot && !__xuiFileDialogIsSlash(sPath[iStart - 1u]) ) iStart--;
+		sLabels[iEnd + 1u] = 0;
+		arrItems[--iFirst] = (xui_breadcrumb_item_t){sLabels + iStart + 1u, 1, (int)iEnd};
 		iEnd = iStart;
-		while ( iEnd < iLen && !__xuiFileDialogIsSlash(sPath[iEnd]) ) {
-			iEnd++;
-		}
-		if ( iEnd > iStart ) {
-			size_t iCopy = iEnd - iStart;
-			if ( iCopy >= sizeof(sLabel) ) iCopy = sizeof(sLabel) - 1u;
-			memcpy(sLabel, sPath + iStart, iCopy);
-			sLabel[iCopy] = 0;
-			iRet = xuiBreadcrumbAddItem(pDialog->pPathBreadcrumb, sLabel, 1, (int)iEnd);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-		iStart = iEnd;
-		while ( iStart < iLen && __xuiFileDialogIsSlash(sPath[iStart]) ) {
-			iStart++;
-		}
 	}
-	if ( xuiBreadcrumbGetItemCount(pDialog->pPathBreadcrumb) == 0 ) {
-		return xuiBreadcrumbAddItem(pDialog->pPathBreadcrumb, sPath, 1, (int)iLen);
-	}
-	return XUI_OK;
+	if ( iRoot ) arrItems[--iFirst] = (xui_breadcrumb_item_t){sLabels, 1, (int)iRoot};
+	int iRet = xuiBreadcrumbSetItems(pDialog->pPathBreadcrumb, arrItems + iFirst,
+		XUI_BREADCRUMB_MAX_ITEMS - iFirst);
+	if ( sLabels != sLocal ) xrtFree(sLabels);
+	return iRet;
+}
+
+static int __xuiFileDialogUpdateBreadcrumb(xui_file_dialog pDialog)
+{
+	return __xuiFileDialogSetBreadcrumb(pDialog, pDialog->sCurrentDir != NULL ? pDialog->sCurrentDir : "");
 }
 
 static int __xuiFileDialogBuildCurrentPath(xui_file_dialog pDialog, const char* sNameOrPath, char** psPath)
@@ -3523,6 +3519,11 @@ XUI_API int xuiFileDialogShow(xui_context pContext, xui_file_dialog* ppDialog,
 }
 
 #if defined(XUI_FILE_DIALOG_TEST)
+XUI_API int xuiFileDialogTestSetBreadcrumb(xui_file_dialog pDialog, const char* sPath)
+{
+	return __xuiFileDialogSetBreadcrumb(pDialog, sPath);
+}
+
 XUI_API int xuiFileDialogTestPathRootLen(const char* sPath)
 {
 	return __xuiFileDialogPathRootLen(sPath);

@@ -7,6 +7,7 @@
 
 int xuiFileDialogTestPathRootLen(const char* sPath);
 int xuiFileDialogTestParentDir(const char* sPath, char* sBuffer, size_t iCapacity);
+int xuiFileDialogTestSetBreadcrumb(xui_file_dialog pDialog, const char* sPath);
 int xuiFileDialogTestPathTipOpen(xui_file_dialog pDialog);
 
 #define XUI_TEST_CHECK(expr, msg) \
@@ -156,6 +157,55 @@ static int __xuiFileDialogPathHelpersValid(void)
 		     sizeof(sParent)) != XUI_OK || strcmp(sParent, arrParents[i].sParent) != 0 ) return 0;
 	}
 	return 1;
+}
+
+static int __xuiFileDialogDeepBreadcrumbsValid(xui_file_dialog pDialog, int iExtra)
+{
+	static const char* const arrRoots[] = { "C:\\", "\\\\server\\share\\", "\\\\?\\UNC\\server\\share\\" };
+	static const char sParent[] = "\xE7\x88\xB6\xE7\xBA\xA7";
+	static const char sLeaf[] = "\xE5\xAD\x90\xE7\x9B\xAE\xE5\xBD\x95";
+	xui_widget pBreadcrumb = xuiFileDialogGetPathBreadcrumbWidget(pDialog);
+	char sDirs[512] = "";
+	char sPath[640];
+	size_t iUsed = 0u;
+	size_t i;
+	int iFailed = 0;
+
+	/* Reserve one item for the root and two for the UTF-8 parent and leaf. */
+	for ( int j = 1; j <= XUI_BREADCRUMB_MAX_ITEMS - 3 + iExtra; ++j ) {
+		int n = snprintf(sDirs + iUsed, sizeof(sDirs) - iUsed, "d%02d\\", j);
+		if ( n < 0 || (size_t)n >= sizeof(sDirs) - iUsed ) return 0;
+		iUsed += (size_t)n;
+	}
+	for ( i = 0u; i < sizeof(arrRoots) / sizeof(arrRoots[0]); ++i ) {
+		const char* sRoot = arrRoots[i];
+		int iParentEnd = (int)(strlen(sRoot) + iUsed + strlen(sParent));
+		int n = snprintf(sPath, sizeof(sPath), "%s%s%s\\%s", sRoot, sDirs, sParent, sLeaf);
+		XUI_TEST_CHECK(n > 0 && (size_t)n < sizeof(sPath), "deep breadcrumb path fits");
+		XUI_TEST_CHECK(xuiFileDialogTestSetBreadcrumb(pDialog, sPath) == XUI_OK &&
+			strcmp(xuiFileDialogGetDirectory(pDialog), ".") == 0, "breadcrumb update without navigation");
+		int iCount = xuiBreadcrumbGetItemCount(pBreadcrumb);
+		XUI_TEST_CHECK(iCount >= 4 && iCount <= XUI_BREADCRUMB_MAX_ITEMS, "bounded breadcrumb count");
+		XUI_TEST_CHECK(xuiBreadcrumbGetItemClickable(pBreadcrumb, 0) &&
+			strcmp(xuiBreadcrumbGetItemText(pBreadcrumb, 0), sRoot) == 0 &&
+			xuiBreadcrumbGetItemValue(pBreadcrumb, 0) == (int)strlen(sRoot), "intact clickable root");
+		if ( iExtra == 0 ) {
+			XUI_TEST_CHECK(iCount == XUI_BREADCRUMB_MAX_ITEMS && xuiBreadcrumbGetItemClickable(pBreadcrumb, 1) &&
+				strcmp(xuiBreadcrumbGetItemText(pBreadcrumb, 1), "d01") == 0, "no folding at exact capacity");
+		} else {
+			XUI_TEST_CHECK(!xuiBreadcrumbGetItemClickable(pBreadcrumb, 1) &&
+				strcmp(xuiBreadcrumbGetItemText(pBreadcrumb, 1), "...") == 0, "non-clickable fold after root");
+		}
+		XUI_TEST_CHECK(xuiBreadcrumbGetItemClickable(pBreadcrumb, iCount - 2) &&
+			strcmp(xuiBreadcrumbGetItemText(pBreadcrumb, iCount - 2), sParent) == 0 &&
+			xuiBreadcrumbGetItemValue(pBreadcrumb, iCount - 2) == iParentEnd, "parent label and full byte offset");
+		XUI_TEST_CHECK(xuiBreadcrumbGetItemClickable(pBreadcrumb, iCount - 1) &&
+			strcmp(xuiBreadcrumbGetItemText(pBreadcrumb, iCount - 1), sLeaf) == 0 &&
+			xuiBreadcrumbGetItemValue(pBreadcrumb, iCount - 1) == (int)strlen(sPath), "leaf label and full byte offset");
+	}
+cleanup:
+	if ( iFailed ) printf("breadcrumb root=%s extra=%d\n", arrRoots[i], iExtra);
+	return !iFailed;
 }
 
 static int __xuiFileDialogClick(xui_context pContext, float fX, float fY)
@@ -445,6 +495,19 @@ int main(void)
 	tRect = xuiWidgetGetRect(xuiFileDialogGetWindowWidget(pDialog));
 	XUI_TEST_CHECK(tRect.fW >= 560.0f && tRect.fH >= 430.0f,
 		"initial dialog size respects window minimum");
+	XUI_TEST_CHECK(__xuiFileDialogDeepBreadcrumbsValid(pDialog, 0), "absolute breadcrumbs at capacity");
+	XUI_TEST_CHECK(__xuiFileDialogDeepBreadcrumbsValid(pDialog, 1), "absolute breadcrumbs one level over capacity");
+	XUI_TEST_CHECK(__xuiFileDialogDeepBreadcrumbsValid(pDialog, 4), "absolute breadcrumbs four levels over capacity");
+	{
+		/* One legal NTFS component can exceed 512 bytes in UTF-8. */
+		char path[3 + 180 * 3 + 1] = "C:\\";
+		for ( size_t i = 3; i < sizeof(path) - 1; i += 3 ) memcpy(path + i, "\xE7\x9B\xAE", 3);
+		pBreadcrumb = xuiFileDialogGetPathBreadcrumbWidget(pDialog);
+		XUI_TEST_CHECK(xuiFileDialogTestSetBreadcrumb(pDialog, path) == XUI_OK &&
+			xuiBreadcrumbGetItemCount(pBreadcrumb) == 2 &&
+			strcmp(xuiBreadcrumbGetItemText(pBreadcrumb, 1), path + 3) == 0 &&
+			xuiBreadcrumbGetItemValue(pBreadcrumb, 1) == (int)strlen(path), "complete long UTF-8 label and offset");
+	}
 	xuiFileDialogDestroy(pDialog);
 	pDialog = NULL;
 
