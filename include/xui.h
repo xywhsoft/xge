@@ -6733,6 +6733,10 @@ XUI_API int xuiCallScopeBegin(xui_context pContext, xui_call_scope_t* pScope);
  * it may claim the callback's single lifetime scope; other scoped operations
  * into that Context are refused until the callback returns. */
 XUI_API int xuiCallScopeBeginManaged(xui_context pContext, xui_call_scope_t* pScope);
+/* End the UI-thread scope and clear its token. Leaving the outermost
+ * operation can run deferred destruction; do not assume the Context
+ * survives. Return the first recorded failure and restore its diagnostic.
+ * A zeroed token is a successful no-op. */
 XUI_API int xuiCallScopeEnd(xui_call_scope_t* pScope);
 /* 注册错误回调（全部框架错误的统一出口）。 */
 XUI_API int xuiSetErrorCallback(xui_context pContext, xui_error_proc onError, void* pUser);
@@ -10915,15 +10919,24 @@ XUI_API int xuiTerminalGetRows(xui_widget pWidget);
 XUI_API int xuiTerminalGetCursor(xui_widget pWidget, int* pColumn, int* pRow);
 /* 注册输入回调（用户按键/粘贴回传会话）。 */
 XUI_API int xuiTerminalSetInputCallback(xui_widget pWidget, xui_terminal_data_proc onData, void* pUser);
+/* Retain the supplied owner for the input observer. It receives borrowed
+ * bytes before they are sent to an attached session. NULL callback and
+ * owner clear the slot; old-owner cleanup can fail after publication. */
 XUI_API int xuiTerminalSetInputCallbackOwned(xui_widget pWidget, xui_terminal_data_proc onData, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册尺寸变更回调。 */
 XUI_API int xuiTerminalSetResizeCallback(xui_widget pWidget, xui_terminal_resize_proc onResize, void* pUser);
+/* Retain the supplied owner for widget grid resize notifications in columns
+ * and rows. NULL callback and owner clear the slot. */
 XUI_API int xuiTerminalSetResizeCallbackOwned(xui_widget pWidget, xui_terminal_resize_proc onResize, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册标题回调（OSC 0/2）。 */
 XUI_API int xuiTerminalSetTitleCallback(xui_widget pWidget, xui_terminal_title_proc onTitle, void* pUser);
+/* Retain the supplied owner for OSC title notifications. The title text is
+ * borrowed for the call. NULL callback and owner clear the slot. */
 XUI_API int xuiTerminalSetTitleCallbackOwned(xui_widget pWidget, xui_terminal_title_proc onTitle, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册超链接回调（OSC 8）。 */
 XUI_API int xuiTerminalSetLinkCallback(xui_widget pWidget, xui_terminal_link_proc onLink, void* pUser);
+/* Retain the supplied owner for link activation, not link parsing. The URL
+ * is borrowed for the call. NULL callback and owner clear the slot. */
 XUI_API int xuiTerminalSetLinkCallbackOwned(xui_widget pWidget, xui_terminal_link_proc onLink, void* pUser, const xui_callback_owner_t* pOwner);
 #endif
 /* Receives Sixel and iTerm2 inline image commands while processing output.
@@ -10932,6 +10945,9 @@ XUI_API int xuiTerminalSetLinkCallbackOwned(xui_widget pWidget, xui_terminal_lin
  * The widget leaves decoding, placement and drawing to the callback. */
 #if XUI_ENABLE_TERMINAL
 XUI_API int xuiTerminalSetImageCallback(xui_widget pWidget, xui_terminal_image_proc onImage, void* pUser);
+/* Retain the supplied owner for inline image commands with call-scoped
+ * image data. Updating the slot discards a partial multipart image.
+ * NULL callback and owner clear the slot. */
 XUI_API int xuiTerminalSetImageCallbackOwned(xui_widget pWidget, xui_terminal_image_proc onImage,
 	void* pUser, const xui_callback_owner_t* pOwner);
 #endif
@@ -11011,15 +11027,37 @@ XUI_API xui_terminal_session_t* xuiTerminalCreateProcessSession(const xui_termin
  * the caller keeps its owned session alive and either side may end the link.
  * Owned factories reject raw callback fields. Register callbacks separately. */
 XUI_API int xuiTerminalCreateFakeSessionOwned(xui_terminal_session_t** ppSession, const xui_terminal_session_desc_t* pDesc);
+/* Start a managed process session with one owned reference. Use a full
+ * descriptor with both resize fields NULL. The required output is NULL on
+ * failure. Supported on Windows only. */
 XUI_API int xuiTerminalCreateProcessSessionOwned(xui_terminal_session_t** ppSession, const xui_terminal_process_desc_t* pDesc);
+/* Acquire another owner of the same live, unclaimed managed session on its
+ * creator thread. The required output is NULL on failure. */
 XUI_API int xuiTerminalSessionShareOwned(xui_terminal_session_t* pSession, xui_terminal_session_t** ppSession);
+/* Release one managed owner. Final teardown runs on the creator thread and
+ * can fail after consuming the owner. Check the required pConsumed output
+ * before retrying; XUI_STATUS_DEFERRED leaves the owner unconsumed. */
 XUI_API int xuiTerminalSessionReleaseOwnerChecked(xui_terminal_session_t* pSession, bool* pConsumed);
+/* Borrow the ownership-graph identity without retaining the session.
+ * NULL or an unmanaged session yields an empty reference. */
 XUI_API xrtownershipref xuiTerminalSessionOwnership(xui_terminal_session_t* pSession);
+/* Return the static collector adapter for a managed session reference, or
+ * NULL on mismatch. Its hooks hold, drop, claim, restore and retire owners. */
 XUI_API const xrtownershipadapterv1* xuiTerminalSessionOwnershipAdapterV1(xrtownershipref tRef);
+/* Return the collector hooks that check readiness and prepare a claimed
+ * managed session for retirement, or NULL for a mismatched reference. */
 XUI_API const xrtownershippreparationv1* xuiTerminalSessionOwnershipPreparationV1(xrtownershipref tRef);
+/* Return the collector busy-query hook for a managed session reference, or
+ * NULL on mismatch. An active operation blocks retirement. */
 XUI_API const xrtownershipquiescencev1* xuiTerminalSessionOwnershipQuiescenceV1(xrtownershipref tRef);
+/* Return the collector's finish and checked-drop hooks for a managed
+ * session reference, or NULL on mismatch. Checked drop replaces Adapter.Drop. */
 XUI_API const xrtownershipfinishv2* xuiTerminalSessionOwnershipCompletionV2(xrtownershipref tRef);
+/* Return the collector hooks for checking and running finalization of a
+ * claimed managed session, or NULL for a mismatched reference. */
 XUI_API const xrtownershipfinalizationv1* xuiTerminalSessionOwnershipFinalizationV1(xrtownershipref tRef);
+/* Test whether a managed session reference is outside finalization, clear
+ * and finish states. This does not retain it or admit a session operation. */
 XUI_API bool xuiTerminalSessionOwnershipReadReady(xrtownershipref tRef);
 #endif
 /* 按 SSH 描述拼装命令行。返回所需字节数（不含 NUL）；缓冲不足时仍返回所需长度，并保证非空缓冲以 NUL 结尾。 */
@@ -11027,6 +11065,9 @@ XUI_API bool xuiTerminalSessionOwnershipReadReady(xrtownershipref tRef);
 XUI_API int xuiTerminalBuildSshCommand(const xui_terminal_ssh_desc_t* pDesc, char* sBuffer, int iCapacity);
 /* 创建 SSH 远程会话（经 ssh 命令管道）。 */
 XUI_API xui_terminal_session_t* xuiTerminalCreateSshSession(const xui_terminal_ssh_desc_t* pDesc);
+/* Launch the SSH command as a managed process session with one owner.
+ * Use a full descriptor with both resize fields NULL. The required output
+ * is NULL on failure. Supported on Windows only. */
 XUI_API int xuiTerminalCreateSshSessionOwned(xui_terminal_session_t** ppSession, const xui_terminal_ssh_desc_t* pDesc);
 #endif
 /* 销毁会话（终止进程/管道）。 */
@@ -11046,6 +11087,11 @@ XUI_API int xuiTerminalSessionTerminate(xui_terminal_session_t* pSession);
 XUI_API int xuiTerminalSessionResize(xui_terminal_session_t* pSession, int iColumns, int iRows);
 /* 注册会话尺寸回调。 */
 XUI_API int xuiTerminalSessionSetResizeCallback(xui_terminal_session_t* pSession, xui_terminal_session_resize_proc onResize, void* pUser);
+/* Register a managed session's resize callback on its creator thread with
+ * a required owner. Pass NULL for callback, user and owner to clear.
+ * Registration can immediately report the attached grid size. Reentrant
+ * updates during resize return XUI_ERROR_BUSY; cleanup or initial resize
+ * can fail after the new callback is installed. */
 XUI_API int xuiTerminalSessionSetResizeCallbackOwned(xui_terminal_session_t* pSession,
 	xui_terminal_session_resize_proc onResize, void* pUser, const xui_callback_owner_t* pOwner);
 /* 读取变更计数（测试用）。 */
@@ -11741,9 +11787,19 @@ XUI_API int xuiFileDialogCreate(xui_context pContext, xui_file_dialog* ppDialog,
 XUI_API int xuiFileDialogShow(xui_context pContext, xui_file_dialog* ppDialog, const xui_file_dialog_desc_t* pDesc);
 /* 释放文件对话框。 */
 XUI_API void xuiFileDialogDestroy(xui_file_dialog pDialog);
+/* Close on the creator thread, invalidating lifetime watches immediately.
+ * The required pConsumed output is true once this call accepts the close,
+ * even if deferred cleanup later fails. An already-pending close is a no-op. */
 XUI_API int xuiFileDialogDestroyOwnerChecked(xui_file_dialog pDialog, bool* pConsumed);
+/* Close and report status without an owner receipt. Use DestroyOwnerChecked
+ * when deciding whether a failure left an owner to release. */
 XUI_API int xuiFileDialogDestroyChecked(xui_file_dialog pDialog);
+/* Borrow the live dialog's Context on its creator thread. Return NULL if
+ * the dialog is unavailable or the caller is on another thread. */
 XUI_API xui_context xuiFileDialogGetContext(xui_file_dialog pDialog);
+/* Watch logical close without retaining the dialog. Register a zeroed
+ * caller-owned link on the creator thread and keep its address stable until
+ * invalidation or xuiLifetimeUnwatch. */
 XUI_API int xuiFileDialogLifetimeWatch(xui_file_dialog pDialog, xui_lifetime_link_t* pLink, xui_lifetime_invalidate_proc onInvalidate, void* pUser);
 /* 一步打开文件选择对话框（模态；结果经 GetResultPath 读取）。 */
 XUI_API int xuiOpenFileDialog(xui_context pContext, xui_file_dialog* ppDialog, const xui_file_dialog_desc_t* pDesc);
@@ -11761,9 +11817,15 @@ XUI_API int xuiFileDialogSetModal(xui_file_dialog pDialog, int bModal);
 XUI_API int xuiFileDialogIsModal(xui_file_dialog pDialog);
 /* 注册结果回调。 */
 XUI_API int xuiFileDialogSetResult(xui_file_dialog pDialog, xui_file_dialog_result_proc onResult, void* pUser);
+/* Retain the supplied owner for result notifications. The path snapshot
+ * lasts for the call. NULL callback and owner clear the slot; old-owner
+ * cleanup can fail after publication. */
 XUI_API int xuiFileDialogSetResultOwned(xui_file_dialog pDialog, xui_file_dialog_result_proc onResult, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册列表右键回调。 */
 XUI_API int xuiFileDialogSetContextMenu(xui_file_dialog pDialog, xui_file_dialog_context_proc onContext, void* pUser);
+/* Retain the supplied owner for file-list and root context-menu callbacks.
+ * The path snapshot lasts for the call; a negative callback result reports
+ * failure. NULL callback and owner clear the slot. */
 XUI_API int xuiFileDialogSetContextMenuOwned(xui_file_dialog pDialog, xui_file_dialog_context_proc onContext, void* pUser, const xui_callback_owner_t* pOwner);
 /* 设置过滤器（显示名 + 通配模式，分号分隔）。 */
 XUI_API int xuiFileDialogSetFilter(xui_file_dialog pDialog, const char* sFilter);
@@ -12397,6 +12459,9 @@ XUI_API xui_widget_type xuiMessageListGetType(xui_context pContext);
 XUI_API int xuiMessageListCreate(xui_context pContext, xui_widget* ppWidget, const xui_message_list_desc_t* pDesc);
 /* 注册消息事件回调（点击/链接/选择）。 */
 XUI_API int xuiMessageListSetEvent(xui_widget pWidget, xui_message_list_event_proc onEvent, void* pUser);
+/* Retain the supplied owner for message events until replacement or widget
+ * teardown. The event and any node view are borrowed for the call. NULL
+ * callback and owner clear the slot; old-owner cleanup can fail after publication. */
 XUI_API int xuiMessageListSetEventOwned(xui_widget pWidget, xui_message_list_event_proc onEvent, void* pUser, const xui_callback_owner_t* pOwner);
 /* 注册气泡自绘回调（覆盖默认绘制）。 */
 XUI_API int xuiMessageListSetNodeRenderer(xui_widget pWidget, xui_message_list_node_renderer_proc onRender, void* pUser);
