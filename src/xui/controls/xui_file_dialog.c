@@ -157,7 +157,8 @@ struct xui_file_dialog_t {
 static int __xuiFileDialogRefreshInternal(xui_file_dialog pDialog, int bRefreshRoots, int* piPathFailure);
 static int __xuiFileDialogSyncRootTree(xui_file_dialog pDialog,const xui_file_dialog_root_t* roots,int count);
 static int __xuiFileDialogSetDirectory(xui_file_dialog pDialog, const char* sDir, int* piPathFailure);
-static int __xuiFileDialogSetFilter(xui_file_dialog pDialog, const char* sFilter);
+static int __xuiFileDialogApplyDirectory(xui_file_dialog pDialog, const char* sDir, int* piPathFailure);
+static int __xuiFileDialogSetFilter(xui_file_dialog pDialog, const char* sFilter, const char* sInitialDir);
 static int __xuiFileDialogGoUp(xui_file_dialog pDialog, int bInteractive);
 
 static int __xuiFileDialogValid(xui_file_dialog pDialog)
@@ -3484,17 +3485,15 @@ XUI_API int xuiFileDialogShow(xui_context pContext, xui_file_dialog* ppDialog,
 		iRet = __xuiFileDialogShowState(pDialog, 0, xuiWindowSetTitle(pDialog->pWindow, pDesc->sTitle));
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(iRet);
 	}
-	if ( pDesc->sFilter != NULL ) {
-		iRet = __xuiFileDialogShowState(pDialog, 0, __xuiFileDialogSetFilter(pDialog, pDesc->sFilter));
-		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_STATUS_RETURN(__xuiFileDialogListingResult(iRet));
-	}
 	sNewFileName = NULL;
 	if ( pDesc->sFileName != NULL && iMode != XUI_FILE_DIALOG_MODE_SELECT_FOLDER ) {
 		sNewFileName = xrtStrDup(pDesc->sFileName);
 		if ( sNewFileName == NULL ) XUI_FILE_DIALOG_STATUS_RETURN(XUI_ERROR_OUT_OF_MEMORY);
 	}
 	/* A directory change clears the old open-file name. Install the new name after it. */
-	if ( pDesc->sInitialDir != NULL )
+	if ( pDesc->sFilter != NULL )
+		iRet = __xuiFileDialogShowState(pDialog, 0, __xuiFileDialogSetFilter(pDialog, pDesc->sFilter, pDesc->sInitialDir));
+	else if ( pDesc->sInitialDir != NULL )
 		iRet = __xuiFileDialogShowState(pDialog, 0, __xuiFileDialogSetDirectory(pDialog, pDesc->sInitialDir, NULL));
 	if ( iRet == XUI_OK && sNewFileName != NULL ) {
 		iRet = __xuiFileDialogShowState(pDialog, 0, __xuiFileDialogSetNameText(pDialog, sNewFileName));
@@ -3724,7 +3723,7 @@ XUI_API int xuiFileDialogSetContextMenuOwned(xui_file_dialog dialog,xui_file_dia
 XUI_API int xuiFileDialogSetContextMenu(xui_file_dialog dialog,xui_file_dialog_context_proc callback,void* user)
 {return xuiFileDialogSetContextMenuOwned(dialog,callback,user,NULL);}
 
-static int __xuiFileDialogApplyFilter(xui_file_dialog pDialog, const char* sFilter)
+static int __xuiFileDialogApplyFilter(xui_file_dialog pDialog, const char* sFilter, const char* sInitialDir)
 {
 	xui_file_dialog_t tOldFilters;
 	int iRestore;
@@ -3754,7 +3753,12 @@ static int __xuiFileDialogApplyFilter(xui_file_dialog pDialog, const char* sFilt
 			iRet = xuiComboBoxSetSelected(pDialog->pFilterCombo, pDialog->iSelectedFilter);
 		}
 	}
-	if ( iRet == XUI_OK ) iRet = __xuiFileDialogRefreshInternal(pDialog, 0, NULL);
+	/* Reopening with a new location must not enumerate the previous one.
+	 * Keep the old filters until the requested listing succeeds. */
+	if ( iRet == XUI_OK ) {
+		iRet = sInitialDir != NULL ? __xuiFileDialogApplyDirectory(pDialog, sInitialDir, NULL) :
+			__xuiFileDialogRefreshInternal(pDialog, 0, NULL);
+	}
 	if ( iRet == XUI_OK || iRet == XUI_FILE_DIALOG_LIST_SUPERSEDED ) {
 		__xuiFileDialogFreeFilters(&tOldFilters);
 		if ( tOldFilters.sFilter != NULL ) xrtFree(tOldFilters.sFilter);
@@ -3778,17 +3782,17 @@ static int __xuiFileDialogApplyFilter(xui_file_dialog pDialog, const char* sFilt
 	return iRet;
 }
 
-static int __xuiFileDialogSetFilter(xui_file_dialog pDialog, const char* sFilter)
+static int __xuiFileDialogSetFilter(xui_file_dialog pDialog, const char* sFilter, const char* sInitialDir)
 {
     xui_manager_scope_t managerCall={0};
     int admission=pDialog ? xuiInternalManagerScopeBegin(&pDialog->tOwned,&managerCall):XUI_ERROR_INVALID_ARGUMENT;
     if(admission!=XUI_OK)return admission;
-	return __xuiFileDialogEndListingScope(&managerCall, __xuiFileDialogApplyFilter(pDialog, sFilter));
+	return __xuiFileDialogEndListingScope(&managerCall, __xuiFileDialogApplyFilter(pDialog, sFilter, sInitialDir));
 }
 
 XUI_API int xuiFileDialogSetFilter(xui_file_dialog pDialog, const char* sFilter)
 {
-	return __xuiFileDialogListingResult(__xuiFileDialogSetFilter(pDialog, sFilter));
+	return __xuiFileDialogListingResult(__xuiFileDialogSetFilter(pDialog, sFilter, NULL));
 }
 
 XUI_API const char* xuiFileDialogGetFilter(xui_file_dialog pDialog)

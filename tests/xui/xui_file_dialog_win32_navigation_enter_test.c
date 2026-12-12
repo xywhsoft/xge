@@ -1030,6 +1030,44 @@ cleanup:
 	if (dialog) xuiFileDialogDestroy(dialog);
 }
 
+static void reopen_filtered_directory(const fixture_t* f)
+{
+	xui_file_dialog dialog = NULL;
+	result_t log = {0};
+	int moved = 0;
+	xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .iMode = XUI_FILE_DIALOG_MODE_OPEN_FILE,
+		.sInitialDir = CHILD, .sFilter = "All|*.*", .bModal = 1, .onResult = on_result, .pResultUser = &log};
+	REQUIRE(OK(xuiFileDialogShow(f->context, &dialog, &desc)) && OK(xuiLayout(f->context)));
+	xui_widget window = xuiFileDialogGetWindowWidget(dialog);
+	xui_widget list = xuiFileDialogGetFileListWidget(dialog);
+	xui_widget name = xuiFileDialogGetNameInputWidget(dialog);
+	REQUIRE(OK(xuiFileDialogSelectIndex(dialog, 0)) && OK(xuiFileDialogSetOpen(dialog, 0)));
+	desc.sInitialDir = MISSING;
+	desc.sFilter = "Binary|*.bin";
+	CHECK(xuiFileDialogShow(f->context, &dialog, &desc) == XUI_ERROR_FILE_NOT_FOUND);
+	CHECK(!xuiFileDialogIsOpen(dialog) && log.count == 0 && !strcmp(xuiFileDialogGetDirectory(dialog), CHILD) &&
+		!strcmp(xuiFileDialogGetFilter(dialog), "*.*") && xuiFileDialogGetEntryCount(dialog) == 2 &&
+		xuiListViewGetSelected(list) == 0 && !strcmp(xuiInputGetText(name), OLD_NAME));
+
+	/* The previous location may no longer exist when a new session starts. */
+	REQUIRE((moved = !!MoveFileA(CHILD, MOVED)));
+	desc.sInitialDir = MOVED;
+	desc.sFileName = DRAFT;
+	int status = xuiFileDialogShow(f->context, &dialog, &desc);
+	printf("reopen filtered after rename: status=%d entries=%d\n", status, xuiFileDialogGetEntryCount(dialog));
+	if (!CHECK(OK(status))) goto cleanup;
+	REQUIRE(OK(xuiLayout(f->context)));
+	CHECK(pending(dialog, &log) && xuiFileDialogGetWindowWidget(dialog) == window &&
+		!strcmp(xuiFileDialogGetDirectory(dialog), MOVED) && !strcmp(xuiFileDialogGetFilter(dialog), "*.bin") &&
+		xuiFileDialogGetEntryCount(dialog) == 0 && xuiListViewGetSelected(list) == -1 &&
+		!strcmp(xuiInputGetText(name), DRAFT) && xuiGetFocusWidget(f->context) == list);
+	CHECK(OK(xuiFileDialogSetFilter(dialog, "Text|*.txt")) && xuiFileDialogGetEntryCount(dialog) == 2 &&
+		!strcmp(xuiFileDialogGetEntryName(dialog, 0), OLD_NAME));
+cleanup:
+	if (dialog) xuiFileDialogDestroy(dialog);
+	if (moved) CHECK(MoveFileA(MOVED, CHILD));
+}
+
 static int frame(void* user)
 {
 	(void)user;
@@ -1082,6 +1120,7 @@ static int frame(void* user)
 		REQUIRE((owns_replacement = create_empty_file(CHILD "\\" REPLACEMENT)));
 		reopen_name(&f, XUI_FILE_DIALOG_MODE_OPEN_FILE);
 		reopen_name(&f, XUI_FILE_DIALOG_MODE_SAVE_FILE);
+		reopen_filtered_directory(&f);
 	}
 	CHECK(xgeInputEventPendingCount() == 0);
 cleanup:
