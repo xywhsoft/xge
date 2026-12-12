@@ -213,6 +213,22 @@ static int move_window(HWND window, int dx, int dy)
         rect.left + dx, rect.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+static int start_position_fixture(HWND parent)
+{
+    REQUIRE(parent && fixture());
+    REQUIRE(xuiWebViewInitializeAsync(view) == XUI_OK && step(1, NULL) == 1 && update());
+    HWND host = FindWindowExW(parent, NULL, L"Static", NULL);
+    REQUIRE(host);
+    if (!IsWindowVisible(parent)) {
+        check("hidden first frame keeps the native child hidden",
+            (GetWindowLongPtrW(host, GWL_STYLE) & WS_VISIBLE) != 0, 0);
+        check("hidden first frame does not publish a screen position", step(6, NULL), 0);
+        check("hidden first frame cannot move focus into the browser",
+            xuiWebViewFocus(view), XUI_ERROR_INVALID_STATE);
+    }
+    return 0;
+}
+
 static int position_cases(void)
 {
     HWND parent = (HWND)xgePlatformNativeHandle();
@@ -220,10 +236,11 @@ static int position_cases(void)
     xui_web_request request = NULL;
     xui_accessible_node_t node = {.iSize = sizeof(node)};
     int positions, bounds_writes;
-    REQUIRE(parent && fixture());
-    REQUIRE(xuiWebViewInitializeAsync(view) == XUI_OK && step(1, NULL) == 1 && update());
+    REQUIRE(parent && IsWindowVisible(parent));
+    if (!context) REQUIRE(start_position_fixture(parent) == 0);
+    else REQUIRE(update());
     HWND host = FindWindowExW(parent, NULL, L"Static", NULL);
-    REQUIRE(host && GetWindowRect(host, &original));
+    REQUIRE(host && IsWindowVisible(host) && GetWindowRect(host, &original));
     check("first sync notifies the new controller of its screen position", step(6, NULL), 1);
     REQUIRE(xuiWidgetSetAccessibleName(view, "Offline Web content") == XUI_OK);
     REQUIRE(tab_from_before() && GetFocus() == host);
@@ -574,12 +591,24 @@ static int parent_destroy_cases(void)
 typedef struct native_run_t {
     int (*cases)(void);
     int result;
+    int deferred;
 } native_run_t;
 
 static int native_frame(void* result)
 {
     native_run_t* run = result;
-    run->result = run->cases();
+    HWND parent = (HWND)xgePlatformNativeHandle();
+    /* A pre-existing UIA client delays ShowWindow until the first frame
+     * returns. Exercise controller creation while hidden in the position
+     * scenario, then require a visible host on the very next frame. */
+    if (parent && !IsWindowVisible(parent) && !run->deferred) {
+        run->deferred = 1;
+        if (run->cases != position_cases || start_position_fixture(parent) == 0) return XGE_OK;
+    } else if (parent && IsWindowVisible(parent)) {
+        run->result = run->cases();
+    } else {
+        fprintf(stderr, "WebView host not visible after startup\n");
+    }
     xgeQuit();
     return XGE_OK;
 }
@@ -608,7 +637,7 @@ static int native_main(int argc, char** argv)
         REQUIRE(focus_request);
         cases = boundary_cases;
     }
-    native_run_t run = {cases, 2};
+    native_run_t run = {.cases = cases, .result = 2};
     xgeRun(native_frame, &run);
     xgeUnit();
     printf("WebView audit: %d passed, %d failed\n", checks - failures, failures);
