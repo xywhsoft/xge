@@ -462,6 +462,54 @@ static void translated_space(fixture_t* p, unsigned iSpaceScan)
 	key(p, VK_SPACE, iSpaceScan, KEY_RELEASE);
 }
 
+static void return_to_input(xui_widget button, void* user)
+{
+	fixture_t* p = user;
+	(void)button;
+	CHECK(xuiSetFocusWidget(p->pContext, p->pOutside) == XUI_OK);
+}
+
+/* Unlike menu selection, a push button transfers focus on Space release.
+ * TranslateMessage can place both the first and repeated CHAR after that release. */
+static void check_release_focus(fixture_t* p, xui_widget root)
+{
+	const xui_button_desc_t desc = {.iSize=sizeof(desc), .sText="Return"};
+	const unsigned scan = 0x39u;
+	xui_widget button = NULL;
+	CHECK(xuiButtonCreate(p->pContext, &button, &desc) == XUI_OK);
+	if (!button) return;
+	CHECK(xuiWidgetSetRect(button, (xui_rect_t){210, 144, 80, 30}) == XUI_OK);
+	CHECK(xuiWidgetAddChild(root, button) == XUI_OK && xuiLayout(p->pContext) == XUI_OK);
+	CHECK(xuiButtonSetClick(button, return_to_input, p) == XUI_OK);
+	for (int delayed = 0; delayed <= 1; ++delayed) {
+		CHECK(xuiInputSetText(p->pOutside, "Outside") == XUI_OK);
+		CHECK(xuiInputSetSelection(p->pOutside, 0, 7) == XUI_OK);
+		CHECK(xuiSetFocusWidget(p->pContext, button) == XUI_OK);
+		if (delayed) {
+			SendMessageW(p->pWindow, WM_KEYDOWN, VK_SPACE, (LPARAM)((scan << 16) | KEY_FIRST));
+			SendMessageW(p->pWindow, WM_KEYDOWN, VK_SPACE, (LPARAM)((scan << 16) | KEY_REPEAT));
+		} else {
+			key(p, VK_SPACE, scan, KEY_FIRST);
+			key(p, VK_SPACE, scan, KEY_REPEAT);
+		}
+		key(p, VK_SPACE, scan, KEY_RELEASE);
+		CHECK(xuiGetFocusWidget(p->pContext) == p->pOutside);
+		if (delayed) {
+			SendMessageW(p->pWindow, WM_CHAR, ' ', (LPARAM)((scan << 16) | KEY_FIRST));
+			SendMessageW(p->pWindow, WM_CHAR, ' ', (LPARAM)((scan << 16) | KEY_REPEAT));
+			CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+		}
+		int start = -1, end = -1;
+		CHECK(!strcmp(xuiInputGetText(p->pOutside), "Outside"));
+		CHECK(xuiInputGetSelection(p->pOutside, &start, &end) == XUI_OK && start == 0 && end == 7);
+		key(p, VK_SPACE, scan, KEY_FIRST);
+		key(p, VK_SPACE, scan, KEY_REPEAT);
+		key(p, VK_SPACE, scan, KEY_RELEASE);
+		CHECK(!strcmp(xuiInputGetText(p->pOutside), "  "));
+	}
+	xuiWidgetDestroy(button);
+}
+
 static void check_external_focus(fixture_t* p, xui_widget pRoot)
 {
 	const xui_input_desc_t tDesc = {.iSize=sizeof(tDesc), .sText="Outside"};
@@ -515,6 +563,7 @@ static void check_external_focus(fixture_t* p, xui_widget pRoot)
 	translated_space(p, iSpaceScan);
 	CHECK(p->iSelections == 1 && xuiGetFocusWidget(p->pContext) == p->pOutside &&
 		strcmp(xuiInputGetText(p->pOutside), "Outside") == 0);
+	check_release_focus(p, pRoot);
 	xuiWidgetDestroy(p->pOutside);
 	p->pOutside = NULL;
 	p->bFocusOutsideOnSelect = 0;

@@ -112,9 +112,12 @@ static void check_events(HWND window, int late)
     }
 }
 
+static const wchar_t markdown[] = L"## **\x05d0\x05d1&#x5B7;\x05d2** ID42&fjlig; \x05d3\x05d4\r\n## SourceRow";
+/* The full Markdown plain-text projection includes a final block separator. */
+static const wchar_t rendered[] = L"\x05d0\x05d1\x05b7\x05d2 ID42fj \x05d3\x05d4\nSourceRow\n";
+
 static void check_text(IUIAutomationElement* editor)
 {
-    static const wchar_t expected[] = L"## **\x05d0\x05d1&#x5B7;\x05d2** ID42&fjlig; \x05d3\x05d4\r\n## SourceRow";
     IUIAutomationTextPattern* pattern = NULL;
     IUIAutomationTextRange* range = NULL;
     BSTR text = NULL;
@@ -122,13 +125,112 @@ static void check_text(IUIAutomationElement* editor)
         &IID_IUIAutomationTextPattern, (void**)&pattern);
     if (SUCCEEDED(hr) && pattern) hr = IUIAutomationTextPattern_get_DocumentRange(pattern, &range);
     if (SUCCEEDED(hr) && range) hr = IUIAutomationTextRange_GetText(range, -1, &text);
-    int ok = SUCCEEDED(hr) && text && SysStringLen(text) == COUNT(expected) - 1 && !wcscmp(text, expected);
+    int ok = SUCCEEDED(hr) && text && SysStringLen(text) == COUNT(markdown) - 1 && !wcscmp(text, markdown);
     if (!ok) printf("  TextPattern hr=%08lx UTF-16 length=%u expected=%u\n",
-        (unsigned long)hr, SysStringLen(text), (unsigned)COUNT(expected) - 1);
+        (unsigned long)hr, SysStringLen(text), (unsigned)COUNT(markdown) - 1);
     check("TextPattern.DocumentRange", EDITOR, ok);
     SysFreeString(text);
     if (range) IUIAutomationTextRange_Release(range);
     if (pattern) IUIAutomationTextPattern_Release(pattern);
+}
+
+static void select_document(IUIAutomationTextPattern* pattern)
+{
+    IUIAutomationTextRange* whole = NULL;
+    HR(IUIAutomationTextPattern_get_DocumentRange(pattern, &whole));
+    REQUIRE(whole);
+    HR(IUIAutomationTextRange_Select(whole));
+    IUIAutomationTextRange_Release(whole);
+}
+
+static void check_projection(IUIAutomationTextPattern* pattern, int mode, int clipped)
+{
+    IUIAutomationTextRangeArray *selection = NULL, *visible = NULL;
+    int count = 0, row = 0, syntax = 0, nonempty = 0;
+    const wchar_t* expected = mode == VISUAL ? rendered : markdown;
+    HR(IUIAutomationTextPattern_GetSelection(pattern, &selection));
+    REQUIRE(selection);
+    HR(IUIAutomationTextRangeArray_get_Length(selection, &count));
+    BSTR text = NULL;
+    if (count == 1) {
+        IUIAutomationTextRange* range = NULL;
+        HR(IUIAutomationTextRangeArray_GetElement(selection, 0, &range));
+        HR(IUIAutomationTextRange_GetText(range, -1, &text));
+        IUIAutomationTextRange_Release(range);
+    }
+    int same = text && SysStringLen(text) == wcslen(expected) && !wcscmp(text, expected);
+    if (!same) printf("  selections=%d UTF-16 length=%u expected=%zu\n", count, SysStringLen(text), wcslen(expected));
+    check(clipped ? "clipped selection" : "selection", mode, same);
+    SysFreeString(text);
+    IUIAutomationTextRangeArray_Release(selection);
+
+    /* GetSelection is logical; only GetVisibleRanges follows the crop. */
+    HR(IUIAutomationTextPattern_GetVisibleRanges(pattern, &visible));
+    REQUIRE(visible);
+    HR(IUIAutomationTextRangeArray_get_Length(visible, &count));
+    for (int i = 0; i < count; ++i) {
+        IUIAutomationTextRange* range = NULL;
+        HR(IUIAutomationTextRangeArray_GetElement(visible, i, &range));
+        text = NULL;
+        HR(IUIAutomationTextRange_GetText(range, -1, &text));
+        if (text && *text) {
+            nonempty = 1;
+            if (wcsstr(text, L"SourceRow")) ++row;
+            if (wcsstr(text, L"**")) syntax = 1;
+        }
+        SysFreeString(text);
+        IUIAutomationTextRange_Release(range);
+    }
+    IUIAutomationTextRangeArray_Release(visible);
+    check(clipped ? "clipped ranges" : "visible ranges", mode,
+        nonempty && row == !clipped && (clipped || syntax == (mode == SOURCE)));
+}
+
+static void await_focus(IUIAutomationElement* element)
+{
+    ULONGLONG end = GetTickCount64() + 1600;
+    BOOL focused = FALSE;
+    do {
+        HR(IUIAutomationElement_get_CurrentHasKeyboardFocus(element, &focused));
+        if (focused) return;
+        Sleep(10);
+    } while (GetTickCount64() < end);
+    REQUIRE(focused);
+}
+
+static void check_legacy_focus(HWND window, int expected);
+
+static void activate(HWND window, IUIAutomationElement** controls, int target)
+{
+    for (int i = LIVE; i <= target; ++i) tab(window);
+    await_focus(controls[target]);
+    REQUIRE(PostMessageW(window, WM_KEYDOWN, VK_SPACE, 0x00390001));
+    REQUIRE(PostMessageW(window, WM_KEYUP, VK_SPACE, 0xc0390001));
+    await_focus(controls[EDITOR]);
+    check_legacy_focus(window, EDITOR);
+}
+
+static void projection_cycle(HWND window, IUIAutomationElement** controls)
+{
+    IUIAutomationTextPattern* pattern = NULL;
+    HR(IUIAutomationElement_GetCurrentPatternAs(controls[EDITOR], UIA_TextPatternId,
+        &IID_IUIAutomationTextPattern, (void**)&pattern));
+    REQUIRE(pattern);
+    select_document(pattern);
+    for (int mode = LIVE; mode <= SOURCE; ++mode) {
+        if (mode == SOURCE) activate(window, controls, SOURCE);
+        check_projection(pattern, mode, 0);
+        activate(window, controls, CLIP);
+        check_projection(pattern, mode, 1);
+        activate(window, controls, CLIP);
+        check_projection(pattern, mode, 0);
+    }
+    activate(window, controls, LIVE);
+    check_projection(pattern, LIVE, 0);
+    activate(window, controls, VISUAL);
+    select_document(pattern);
+    check_projection(pattern, VISUAL, 0);
+    IUIAutomationTextPattern_Release(pattern);
 }
 
 /* Narrator can use the MSAA route even when a modern UIA client sees the tree. */
@@ -153,7 +255,7 @@ static void check_legacy_focus(HWND window, int expected)
     if (root) IAccessible_Release(root);
 }
 
-static void inspect(IUIAutomation* client, HWND window)
+static void inspect(IUIAutomation* client, HWND window, int projections)
 {
     IUIAutomationElement *root = NULL, *controls[TARGETS] = {0};
     IUIAutomationCondition* all = NULL;
@@ -218,6 +320,7 @@ static void inspect(IUIAutomation* client, HWND window)
         check("HasKeyboardFocus", target, ok);
         check_legacy_focus(window, target);
     }
+    if (complete && projections) projection_cycle(window, controls);
     for (int i = 0; i < TARGETS; ++i)
         if (controls[i]) IUIAutomationElement_Release(controls[i]);
     IUIAutomationElementArray_Release(elements);
@@ -274,7 +377,7 @@ static int listen_and_run(const wchar_t* app, int late)
         while ((!IsWindowVisible(window) || !UiaHasServerSideProvider(window)) &&
             GetTickCount64() < end) Sleep(20);
         REQUIRE(IsWindowVisible(window) && UiaHasServerSideProvider(window));
-        inspect(client, window);
+        inspect(client, window, 0);
         /* There is no global foreground window on a private desktop. Model
          * switching back to the app after starting the reader elsewhere. */
         ShowWindowAsync(window, SW_MINIMIZE);
@@ -290,7 +393,7 @@ static int listen_and_run(const wchar_t* app, int late)
         fprintf(stderr, "Unexpected pane or unfocused sender: %ld events\n", bad_focus);
         ++failures;
     }
-    if (!late) inspect(client, window);
+    if (!late) inspect(client, window, 1);
     IUIAutomation_Release(client);
     CoUninitialize();
     window_thread(window);
