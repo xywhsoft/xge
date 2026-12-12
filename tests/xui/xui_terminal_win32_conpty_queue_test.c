@@ -29,6 +29,7 @@ typedef struct resize_case_t {
 	int pressure;
 	int cancel;
 	int split_line;
+	int close_after_resize;
 } resize_case_t;
 
 /* Exercise the existing queue without moving the child application's cursor. */
@@ -370,6 +371,8 @@ static int await_output(xui_context context, xui_widget terminal, const char* ma
 	return 0;
 }
 
+static int check_conpty_close(xui_context context, xui_widget terminal, xui_terminal_session_t** handle, int terminate);
+
 static int check_input_cancel(xui_context context, xui_widget terminal, xui_terminal_session_t** handle, int mode)
 {
 	xui_terminal_session_t* session = *handle;
@@ -388,20 +391,21 @@ static int check_input_cancel(xui_context context, xui_widget terminal, xui_term
 	REQUIRE(full == XUI_ERROR_BUSY && submit < PASTE_DISPATCH_LIMIT_MS);
 	REQUIRE(await_output(context, terminal, "R161:PENDING") && xuiTerminalSessionIsRunning(session) == 1);
 
-	start = GetTickCount64();
-	if (mode == 1) {
-		REQUIRE(OK(xuiTerminalSessionTerminate(session)) && xuiTerminalSessionIsRunning(session) == 0);
-		REQUIRE(xuiTerminalSessionWrite(session, "x", 1) == XUI_ERROR_BACKEND_FAILED);
-	} else {
-		xuiTerminalSessionDestroy(session);
-		*handle = NULL;
-		REQUIRE(OK(xuiTerminalDetachSession(terminal)) && OK(xuiUpdate(context, 0)));
+	if (mode == 3) {
+		/* Trigger a native repaint while the previously enqueued input is unread. */
+		xui_terminal_stats_t stats;
+		REQUIRE(OK(xuiTerminalResize(terminal, COLS + 3, ROWS + 1)));
+		const ULONGLONG limit = GetTickCount64() + TIMEOUT_MS;
+		do {
+			REQUIRE(OK(xuiUpdate(context, 0)) && OK(xuiTerminalGetStats(terminal, &stats)));
+			if (stats.iColumns == COLS + 3 && stats.iRows == ROWS + 1) break;
+			Sleep(1);
+		} while (GetTickCount64() < limit);
+		REQUIRE(stats.iColumns == COLS + 3 && stats.iRows == ROWS + 1);
 	}
-	ULONGLONG close = GetTickCount64() - start;
-	printf("ConPTY input capacity: oversized=%d, full=%d, submit=%llu ms, %s=%llu ms\n",
-		oversized, full, (unsigned long long)submit, mode == 1 ? "terminate" : "destroy", (unsigned long long)close);
-	REQUIRE(close < PASTE_DISPATCH_LIMIT_MS);
-	status = 0;
+	printf("ConPTY input capacity: oversized=%d, full=%d, submit=%llu ms, resized=%s\n",
+		oversized, full, (unsigned long long)submit, mode == 3 ? "yes" : "no");
+	status = check_conpty_close(context, terminal, handle, mode != 2);
 done:
 	free(data);
 	return status;
@@ -442,6 +446,48 @@ static int check_split_line(xui_context context, xui_widget terminal, xui_termin
 	return 0;
 done:
 	return 1;
+}
+
+static DWORD WINAPI close_deadline(void* signal)
+{
+	if (WaitForSingleObject(signal, TIMEOUT_MS) == WAIT_TIMEOUT) {
+		fputs("FAIL: closing ConPTY did not return before the test deadline.\n", stderr);
+		fflush(stderr);
+		ExitProcess(124);
+	}
+	return 0;
+}
+
+static int check_conpty_close(xui_context context, xui_widget terminal, xui_terminal_session_t** handle, int terminate)
+{
+	xui_terminal_session_t* session = *handle;
+	if (xuiTerminalSessionIsRunning(session) != 1) return 1;
+	HANDLE finished = CreateEventW(NULL, TRUE, FALSE, NULL);
+	if (!finished) return 1;
+	HANDLE guard = CreateThread(NULL, 0, close_deadline, finished, 0, NULL);
+	if (!guard) {
+		CloseHandle(finished);
+		return 1;
+	}
+	const ULONGLONG start = GetTickCount64();
+	printf("Closing live ConPTY (%s).\n", terminate ? "terminate" : "destroy");
+	fflush(stdout);
+	int status = XUI_OK;
+	if (terminate) status = xuiTerminalSessionTerminate(session);
+	else {
+		xuiTerminalSessionDestroy(session);
+		*handle = NULL;
+	}
+	const ULONGLONG elapsed = GetTickCount64() - start;
+	SetEvent(finished);
+	WaitForSingleObject(guard, INFINITE);
+	CloseHandle(guard);
+	CloseHandle(finished);
+	printf("ConPTY close: returned after %llu ms, status=%d\n", (unsigned long long)elapsed, status);
+	if (!OK(status) || elapsed >= PASTE_DISPATCH_LIMIT_MS) return 1;
+	if (terminate && (xuiTerminalSessionIsRunning(session) != 0 ||
+	    xuiTerminalSessionWrite(session, "x", 1) != XUI_ERROR_BACKEND_FAILED)) return 1;
+	return !OK(xuiTerminalDetachSession(terminal)) || !OK(xuiUpdate(context, 0));
 }
 
 static int check_resize(xui_context context, xui_widget terminal, xui_terminal_session_t* session,
@@ -700,8 +746,11 @@ static int frame(void* user)
 		OK(xuiTerminalAttachSession(terminal, session)));
 	if (resize->split_line) {
 		result = check_split_line(context, terminal, session);
-		/* This tests line ordering, not forced process termination. Leave
-		 * native shutdown to a normally exiting child after both resizes. */
+		if (resize->close_after_resize && result == 0) {
+			result = check_conpty_close(context, terminal, &session, resize->close_after_resize == 2);
+			goto done;
+		}
+		/* Keep the line-order-only path independent of live teardown. */
 		REQUIRE(SetEvent(paste_event));
 		deadline = GetTickCount64() + TIMEOUT_MS;
 		while (xuiTerminalSessionIsRunning(session) == 1 && GetTickCount64() < deadline) {
@@ -833,6 +882,11 @@ int main(int argc, char** argv)
 	if (argc == 3 && strcmp(argv[1], "--compound-child") == 0) return resize_child(SCROLL_RESIZE_ROWS, argv[2], 1);
 	resize_case_t resize = {0};
 	if (argc == 2 && strcmp(argv[1], "--resize-split-line") == 0) resize.split_line = 1;
+	if (argc == 2 && strcmp(argv[1], "--resize-close") == 0)
+		resize = (resize_case_t){.split_line = 1, .close_after_resize = 1};
+	if (argc == 2 && strcmp(argv[1], "--resize-terminate") == 0)
+		resize = (resize_case_t){.split_line = 1, .close_after_resize = 2};
+	if (argc == 2 && strcmp(argv[1], "--resize-close-paste") == 0) resize.cancel = 3;
 	if (argc == 2 && strcmp(argv[1], "--input-terminate") == 0) resize.cancel = 1;
 	if (argc == 2 && strcmp(argv[1], "--input-destroy") == 0) resize.cancel = 2;
 	if (argc == 2 && strcmp(argv[1], "--resize") == 0) resize.rows_per_burst = RESIZE_ROWS;

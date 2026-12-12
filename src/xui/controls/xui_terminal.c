@@ -8678,6 +8678,15 @@ static int __xuiTerminalProcessQueueInput(xui_terminal_session_t* session, const
 	return status;
 }
 
+static void __xuiTerminalProcessJoinIo(HANDLE thread)
+{
+	/* Cancellation can race the worker between its stop check and pipe I/O. */
+	do {
+		(void)CancelSynchronousIo(thread);
+	} while ( WaitForSingleObject(thread, 10) == WAIT_TIMEOUT );
+	CloseHandle(thread);
+}
+
 static void __xuiTerminalProcessStopInput(xui_terminal_session_t* session)
 {
 	if ( !session->hInputThread ) return;
@@ -8685,11 +8694,7 @@ static void __xuiTerminalProcessStopInput(xui_terminal_session_t* session)
 	atomic_store(&session->bInputStop, true);
 	WakeConditionVariable(&session->tInputReady);
 	ReleaseSRWLockExclusive(&session->tInputLock);
-	/* Cancellation can race the worker between its stop check and WriteFile. */
-	do {
-		(void)CancelSynchronousIo(session->hInputThread);
-	} while ( WaitForSingleObject(session->hInputThread, 10) == WAIT_TIMEOUT );
-	CloseHandle(session->hInputThread);
+	__xuiTerminalProcessJoinIo(session->hInputThread);
 	session->hInputThread = NULL;
 	__xuiTerminalProcessFreeInput(session->pInputFirst);
 	session->pInputFirst = session->pInputLast = NULL;
@@ -8710,22 +8715,51 @@ static void __xuiTerminalProcessClosePipes(xui_terminal_session_t* pSession)
 		pSession->hOutputRead = NULL;
 	}
 }
+
+typedef struct {
+	HANDLE output;
+	atomic_bool stop;
+} xui_terminal_close_drain_t;
+
+static DWORD WINAPI __xuiTerminalProcessDrainOnClose(void* raw)
+{
+	xui_terminal_close_drain_t* drain = raw;
+	char bytes[4096];
+	while ( !atomic_load(&drain->stop) ) {
+		DWORD read = 0;
+		if ( !ReadFile(drain->output, bytes, sizeof(bytes), &read, NULL) || !read ) break;
+	}
+	return 0;
+}
+
+static void __xuiTerminalProcessCloseConpty(xui_terminal_session_t* pSession)
+{
+	if ( pSession->hPseudoConsole == NULL ) return;
+	xui_terminal_conpty_api_t api;
+	if ( __xuiTerminalConptyGetApi(&api) ) {
+		/* Win10 can still be writing a final resize repaint during close.
+		 * Stop the input worker and drain output without widgets or callbacks. */
+		__xuiTerminalProcessStopInput(pSession);
+		xui_terminal_close_drain_t drain = {.output = pSession->hOutputRead};
+		atomic_init(&drain.stop, false);
+		HANDLE reader = drain.output ? CreateThread(NULL, 0, __xuiTerminalProcessDrainOnClose, &drain, 0, NULL) : NULL;
+		if ( !reader ) __xuiTerminalProcessClosePipes(pSession);
+		api.closePseudoConsole(pSession->hPseudoConsole);
+		if ( reader ) {
+			atomic_store(&drain.stop, true);
+			__xuiTerminalProcessJoinIo(reader);
+		}
+	}
+	pSession->hPseudoConsole = NULL;
+}
 #endif
 
 static void __xuiTerminalProcessCloseHandles(xui_terminal_session_t* pSession)
 {
 #if defined(_WIN32) || defined(_WIN64)
-	xui_terminal_conpty_api_t tApi;
-
 	if ( pSession == NULL ) return;
+	__xuiTerminalProcessCloseConpty(pSession);
 	__xuiTerminalProcessClosePipes(pSession);
-	/* Older ConPTY implementations can wait for undrained output on close. */
-	if ( pSession->hPseudoConsole != NULL ) {
-		if ( __xuiTerminalConptyGetApi(&tApi) ) {
-			tApi.closePseudoConsole(pSession->hPseudoConsole);
-		}
-		pSession->hPseudoConsole = NULL;
-	}
 	if ( pSession->hProcess != NULL ) {
 		CloseHandle(pSession->hProcess);
 		pSession->hProcess = NULL;
@@ -8783,10 +8817,10 @@ static int __xuiTerminalProcessTerminate(xui_terminal_session_t* pSession)
 
 	if ( pSession == NULL || pSession->iKind != XUI_TERMINAL_SESSION_PROCESS ) return XUI_OK;
 	iRet = XUI_OK;
-	if ( pSession->hPseudoConsole ) __xuiTerminalProcessClosePipes(pSession);
+	__xuiTerminalProcessCloseConpty(pSession);
 	if ( pSession->hProcess != NULL && __xuiTerminalProcessRefreshRunning(pSession) ) {
 		if ( !TerminateProcess(pSession->hProcess, 1u) ) {
-			iRet = XUI_ERROR_BACKEND_FAILED;
+			if ( __xuiTerminalProcessRefreshRunning(pSession) ) iRet = XUI_ERROR_BACKEND_FAILED;
 		} else {
 			(void)WaitForSingleObject(pSession->hProcess, 1000);
 			pSession->bRunning = 0;
