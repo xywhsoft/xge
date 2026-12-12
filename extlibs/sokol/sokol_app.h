@@ -9496,13 +9496,24 @@ _SOKOL_PRIVATE void _sapp_win32_scroll_event(float x, float y, WPARAM wParam, LP
     }
 }
 
-_SOKOL_PRIVATE void _sapp_win32_key_event(sapp_event_type type, int vk, bool repeat) {
-    if (_sapp_events_enabled() && (vk < SAPP_MAX_KEYCODES)) {
+_SOKOL_PRIVATE void _sapp_win32_key_event(sapp_event_type type, UINT vk, uint32_t scan, bool repeat) {
+    if (_sapp_events_enabled() && (scan < SAPP_MAX_KEYCODES)) {
+        // Virtual keyboards may omit the scan code. Recover only the key
+        // identity; keep the original scan for pairing with WM_CHAR.
+        uint32_t index = scan;
+        if (!(scan & 0xFF) && vk != VK_PACKET && vk != VK_PROCESSKEY) {
+            const UINT mapped = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
+            // Some layouts return the keypad scan without the E0 prefix for
+            // navigation keys. VK_NUMPAD0..9 are a separate set of VKs.
+            const bool navigation = (vk >= VK_PRIOR && vk <= VK_DOWN) || vk == VK_INSERT || vk == VK_DELETE;
+            const bool extended = navigation || (mapped & 0xFF00) == 0xE000 || (scan & 0x100) != 0;
+            index = (mapped & 0xFF) | (extended ? 0x100 : 0);
+        }
         _sapp_init_event(type);
         _sapp.event.modifiers = _sapp_win32_mods();
-        _sapp.event.key_code = _sapp.keycodes[vk];
+        _sapp.event.key_code = _sapp.keycodes[index];
         _sapp.event.key_repeat = repeat;
-        _sapp.event.key_scan_code = (uint32_t)vk;
+        _sapp.event.key_scan_code = scan;
         _sapp_call_event(&_sapp.event);
         /* check if a CLIPBOARD_PASTED event must be sent too */
         if (_sapp.clipboard.enabled &&
@@ -9823,11 +9834,11 @@ _SOKOL_PRIVATE LRESULT CALLBACK _sapp_win32_wndproc(HWND hWnd, UINT uMsg, WPARAM
                 break;
             case WM_KEYDOWN:
             case WM_SYSKEYDOWN:
-                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_DOWN, (int)(HIWORD(lParam)&0x1FF), !!(lParam&0x40000000));
+                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_DOWN, (UINT)wParam, HIWORD(lParam)&0x1FF, !!(lParam&0x40000000));
                 break;
             case WM_KEYUP:
             case WM_SYSKEYUP:
-                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_UP, (int)(HIWORD(lParam)&0x1FF), false);
+                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_UP, (UINT)wParam, HIWORD(lParam)&0x1FF, false);
                 break;
             case WM_ENTERSIZEMOVE:
                 SetTimer(_sapp.win32.hwnd, 1, USER_TIMER_MINIMUM, NULL);

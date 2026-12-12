@@ -39,20 +39,25 @@ static int pump(const fixture_t* f)
 		OK(xuiDispatchPendingEvents(f->context));
 }
 
-static int key(const fixture_t* f, UINT vk, unsigned modifiers)
+static int send_key(const fixture_t* f, UINT vk, unsigned modifiers, UINT scan)
 {
 	BYTE saved[256], keys[256] = {0};
-	UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
-	if (!scan || !GetKeyboardState(saved)) return 0;
+	if (!GetKeyboardState(saved)) return 0;
 	/* Sent key messages do not update the window thread's modifier state. */
 	keys[VK_SHIFT] = keys[VK_LSHIFT] = (modifiers & XUI_MOD_SHIFT) ? 0x80 : 0;
 	keys[VK_CONTROL] = keys[VK_LCONTROL] = (modifiers & XUI_MOD_CTRL) ? 0x80 : 0;
 	if (!SetKeyboardState(keys)) return 0;
-	SendMessageW(f->window, WM_KEYDOWN, vk, (LPARAM)(0x01000001u | (scan << 16)));
+	SendMessageW(f->window, WM_KEYDOWN, vk, (LPARAM)(1u | (scan << 16)));
 	int ok = pump(f);
-	SendMessageW(f->window, WM_KEYUP, vk, (LPARAM)(0xc1000001u | (scan << 16)));
+	SendMessageW(f->window, WM_KEYUP, vk, (LPARAM)(0xc0000001u | (scan << 16)));
 	ok = pump(f) && ok;
 	return SetKeyboardState(saved) && ok;
+}
+
+static int key(const fixture_t* f, UINT vk, unsigned modifiers)
+{
+	UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+	return scan && send_key(f, vk, modifiers, scan | 0x100u);
 }
 
 static int place(const fixture_t* f, int offset)
@@ -253,6 +258,20 @@ static int frame(void* user)
 		second.fX == third.fX && first_col.fX > first.fX);
 	glyph_width = first_col.fX - first.fX;
 
+	/* Virtual keyboards can provide the VK without any hardware scan code. */
+	REQUIRE(send_key(&f, VK_DOWN, XUI_MOD_SHIFT, 0));
+	expect(&f, "Scanless Shift+Down extends to short continuation", 6, 14);
+	REQUIRE(place(&f, 6) && send_key(&f, VK_RIGHT, 0, 0x100u));
+	expect(&f, "Extended flag alone is not a scan code", 7, 7);
+	REQUIRE(place(&f, 6) && send_key(&f, VK_RIGHT, 0, 0x14bu));
+	expect(&f, "Physical scan code retains precedence", 5, 5);
+	REQUIRE(place(&f, 6) && send_key(&f, VK_PACKET, 0, 0));
+	expect(&f, "Unicode packet does not move the caret", 6, 6);
+	UINT select_all = MapVirtualKeyW(0x1eu, MAPVK_VSC_TO_VK);
+	REQUIRE(select_all && send_key(&f, select_all, XUI_MOD_CTRL, 0));
+	expect(&f, "Scanless Ctrl+A selects all", 0, (int)sizeof(text) - 1);
+	REQUIRE(place(&f, 6));
+
 	REQUIRE(key(&f, VK_DOWN, 0));
 	expect(&f, "Down clamps on short continuation", 14, 14);
 	expect_short_row_edge(&f, glyph_width, 1);
@@ -382,7 +401,7 @@ static DWORD WINAPI run_on_desktop(LPVOID desktop)
 	}
 	printf("CodeEdit Win32 wrap keys: cases=%d checks=%d failures=%d setup_failures=%d status=%d\n",
 		cases, checks, failures, setup_failures, status);
-	return status != XGE_OK || setup_failures || cases != 40 ? 2 : failures != 0;
+	return status != XGE_OK || setup_failures || cases != 45 ? 2 : failures != 0;
 }
 
 int main(void)
