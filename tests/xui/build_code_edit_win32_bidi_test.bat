@@ -27,4 +27,6 @@ if errorlevel 1 exit /b 1
 "%TEST%" --wrap-bounds
 if errorlevel 1 exit /b 1
 "%TEST%" --virtual
+if errorlevel 1 exit /b 1
+"%TEST%" --virtual-long
 exit /b %errorlevel%
