@@ -6828,7 +6828,12 @@ typedef bool (*xui_proxy_payload_ready_proc)(const void* pPayload);
 /* Explicit provider promise: every resource/payload/backend-owner finalizer
  * can run on any thread. This does not make ordinary UI calls thread-safe. */
 #define XUI_PROXY_OWNED_ANYTHREAD_FINALIZE UINT32_C(1)
+/* Snapshot an unowned, current-version table and retain its backend owner
+ * before publication. Only the flag above is accepted; with zero flags,
+ * finalization is creator-thread-bound. Failure leaves *ppProxy unchanged. */
 XUI_API int xuiProxyCreateOwnedEx(const xui_proxy_t* pSource, const xui_callback_owner_t* pBackendOwner, uint32_t iFlags, xui_proxy* ppProxy);
+/* CreateOwnedEx with zero flags. A real retainable backend owner is
+ * required; pSource->pUser alone does not keep provider state alive. */
 XUI_API int xuiProxyCreateOwned(const xui_proxy_t* pSource, const xui_callback_owner_t* pBackendOwner, xui_proxy* ppProxy);
 /* The three destruction slots in pSource are semantic hooks for this
  * Proxy's value-owned resources. The published table's corresponding slots
@@ -6842,32 +6847,59 @@ typedef struct xui_surface_read_extent_t {
 	int iWidth;
 	int iHeight;
 } xui_surface_read_extent_t;
+/* Query the fixed RGBA extent of a matching custom value-owned Surface on
+ * its creator thread. The first query may call surfaceGetDesc; reentrant
+ * first queries are busy. Failure leaves *pExtent unchanged. */
 XUI_API int xuiProxyGetSurfaceReadExtent(xui_proxy pProxy, xui_surface pSurface, xui_surface_read_extent_t* pExtent);
+/* Create one owned default XGE capability and pin XGE graphics lifetime
+ * until its storage is freed. *ppProxy is NULL on failure. */
 XUI_API int xuiProxyXgeCreate(xui_proxy* ppProxy);
+/* Acquire one additional owner of the same capability; a claimed or
+ * retiring capability does not admit new owners. */
 XUI_API int xuiProxyAddRef(xui_proxy pProxy);
 /* Share APIs transfer one independent owner on the resource's creator
  * thread. The output is NULL on failure. */
 XUI_API int xuiProxyShareOwned(xui_proxy pProxy, xui_proxy* ppShared);
+/* Release one owner. Required *pConsumed reports whether that reference was
+ * consumed, independently of cleanup status. A wrong-thread final release
+ * can refuse without consumption; never retry a consumed reference. */
 XUI_API int xuiProxyReleaseOwnerChecked(xui_proxy pProxy, bool* pConsumed);
+/* Borrow the capability's XRT ownership identity without retaining it.
+ * Returns an empty reference for an unowned table. */
 XUI_API xrtownershipref xuiProxyOwnership(xui_proxy pProxy);
+/* Test for an owned capability on a valid live table. This neither retains
+ * the Proxy nor checks readiness or thread admission. */
 XUI_API bool xuiProxyIsOwned(const xui_proxy_t* pProxy);
 /* Existing xuiSetProxy/by-value xuiProxyXge remain explicit caller-managed C. */
 XUI_API int xuiSetProxyOwned(xui_context pContext, xui_proxy pProxy);
 /* One allocation: common header + zeroed backend payload. Finalize runs
  * outside graph freeze, never frees the common header, never repeats on failure. */
 XUI_API int xuiFontCreateOwned(xui_proxy pProxy, size_t iPayloadSize, xui_proxy_payload_finalize_proc onFinalize, xui_font* ppFont, void** ppPayload);
+/* Retain the Proxy and allocate a Surface with zeroed inline payload.
+ * onFinalize is required and consumes the payload once, even on failure.
+ * Both outputs are written only on success; do not free the payload separately. */
 XUI_API int xuiSurfaceCreateOwned(xui_proxy pProxy, size_t iPayloadSize, xui_proxy_payload_finalize_proc onFinalize, xui_surface* ppSurface, void** ppPayload);
 /* A session owns its proxy/target. End semantically consumes its drawing
  * payload at most once; the RC carrier can remain alive for checked cleanup. */
 typedef struct xui_draw_scope_t {const void* _pSelf; xui_draw_context _pDraw;} xui_draw_scope_t;
+/* CreateOwnedEx without a payload readiness probe. Retains the Proxy and
+ * any non-NULL target from that same capability. */
 XUI_API int xuiDrawCreateOwned(xui_proxy pProxy, xui_surface pTarget, size_t iPayloadSize, xui_proxy_payload_finalize_proc onEnd, xui_draw_context* ppDraw, void** ppPayload);
+/* Allocate a session and zeroed inline payload; write outputs only on
+ * success. onEnd is required and runs at most once. Optional onCanEnd is
+ * a pure, nonblocking, non-reentrant probe; false defers retirement. */
 XUI_API int xuiDrawCreateOwnedEx(xui_proxy pProxy, xui_surface pTarget, size_t iPayloadSize, xui_proxy_payload_finalize_proc onEnd, xui_proxy_payload_ready_proc onCanEnd, xui_draw_context* ppDraw, void** ppPayload);
 /* Custom providers can store one retained XRT value in the same resource
  * allocation. The value is a real ownership edge and is released on semantic
  * retirement. These resources confine value access and retirement to the
  * creating thread. Get transfers an independent reference, possibly NULL. */
 XUI_API int xuiSurfaceCreateWithValueOwned(xui_proxy pProxy, const xvalue* pValue, xui_surface* ppSurface);
+/* On the Proxy's creator thread, create one Font owner and retain pValue
+ * by identity. NULL or XVALUE_NULL means no value. *ppFont is NULL on failure. */
 XUI_API int xuiFontCreateWithValueOwned(xui_proxy pProxy, const xvalue* pValue, xui_font* ppFont);
+/* Create one Draw owner on the Proxy's creator thread. Retains a nonempty
+ * pValue by identity and any target from the same capability. *ppDraw is
+ * NULL on failure. */
 XUI_API int xuiDrawCreateWithValueOwned(xui_proxy pProxy, const xvalue* pValue, xui_surface pTarget, xui_draw_context* ppDraw);
 /* These setters initialize an empty callback output slot. On successful
  * publication the caller takes the usual owner. Before publication, Rollback
@@ -6875,47 +6907,132 @@ XUI_API int xuiDrawCreateWithValueOwned(xui_proxy pProxy, const xvalue* pValue, 
  * Drain retries one pending batch on a live, independently owned Proxy.
  * A C owner must drain before releasing its last external Proxy reference. */
 XUI_API int xuiSurfaceStageCallbackOutput(xui_surface* ppSurface, xui_proxy pProxy, const xvalue* pValue);
+/* Stage one value-owned Font in an empty callback slot on the creator
+ * thread. May retry prior rollbacks; discard an unpublished result with
+ * xuiFontRollbackCallbackOutput. */
 XUI_API int xuiFontStageCallbackOutput(xui_font* ppFont, xui_proxy pProxy, const xvalue* pValue);
+/* Stage one value-owned Draw in an empty callback slot on the creator
+ * thread. A non-NULL target must use the same Proxy. Roll back the staged
+ * Draw if the callback output is not published. */
 XUI_API int xuiDrawStageCallbackOutput(xui_draw_context* ppDraw, xui_proxy pProxy, const xvalue* pValue, xui_surface pTarget);
+/* Discard an unpublished staged Surface on its creator thread. Transfers
+ * its owner to the Proxy queue if immediate retirement cannot consume it. */
 XUI_API void xuiSurfaceRollbackCallbackOutput(xui_surface pSurface);
+/* Discard an unpublished staged Font on its creator thread. The Proxy
+ * takes the reference for retry if immediate cleanup refuses it. */
 XUI_API void xuiFontRollbackCallbackOutput(xui_font pFont);
+/* Discard an unpublished staged Draw on its creator thread. If cleanup
+ * cannot consume the reference, including a busy target, the Proxy queues it. */
 XUI_API void xuiDrawRollbackCallbackOutput(xui_draw_context pDraw);
+/* Drain one batch on the creator thread while holding an independent Proxy
+ * owner. A batch that cannot finish returns BUSY unless cleanup supplied
+ * a failure. Work queued during callbacks is left for a later drain. */
 XUI_API int xuiProxyDrainCallbackRollbacks(xui_proxy pProxy);
+/* Retain the Surface's backend value on the creator thread, including during
+ * its custom retirement hook. *ppValue is NULL for no value or failure;
+ * a raw payload Surface is unsupported. Release any returned value. */
 XUI_API int xuiSurfaceGetValueOwned(xui_surface pSurface, xvalue** ppValue);
+/* Retain the Font's backend value on the creator thread, including during
+ * its custom retirement hook. Release any returned value; *ppValue is
+ * NULL on failure or when the value slot is empty. */
 XUI_API int xuiFontGetValueOwned(xui_font pFont, xvalue** ppValue);
+/* Retain the Draw's backend value on the creator thread. Allowed during
+ * its custom End hook, not after retirement. *ppValue is NULL on failure
+ * or when empty; release any value returned. */
 XUI_API int xuiDrawGetValueOwned(xui_draw_context pDraw, xvalue** ppValue);
+/* Request semantic End without releasing the caller's owner. A successful
+ * request can defer End until the last call scope exits. End runs at most
+ * once, before releasing the target and Proxy, even if cleanup needs a retry. */
 XUI_API int xuiDrawEndChecked(xui_draw_context pDraw);
+/* Acquire one owner of the same session, not a separate draw. A session
+ * with End requested does not admit new owners. */
 XUI_API int xuiDrawAddRef(xui_draw_context pDraw);
 /* A shared view is the same session; End affects every view. */
 XUI_API int xuiDrawShareOwned(xui_draw_context pDraw, xui_draw_context* ppShared);
+/* Release one owner, requesting End on the last owner. Required *pConsumed
+ * is independent of status. A refused dependency release can leave the owner
+ * intact even after the End hook ran; retry only if not consumed. */
 XUI_API int xuiDrawReleaseOwnerChecked(xui_draw_context pDraw, bool* pConsumed);
+/* Release a Draw owner without reporting whether it was consumed. Use
+ * xuiDrawReleaseOwnerChecked when handling retries or cleanup errors. */
 XUI_API int xuiDrawReleaseChecked(xui_draw_context pDraw);
+/* Pin the session on its creator thread. Begin takes a zeroed, caller-owned
+ * token; do not copy or move an active token. End every successful Begin. */
 XUI_API int xuiDrawCallScopeBegin(xui_draw_context pDraw, xui_draw_scope_t* pScope);
+/* End a live token on the entering thread. Clears the token before callbacks;
+ * the last scope can run pending End, report cleanup failure and free Draw. */
 XUI_API int xuiDrawCallScopeEnd(xui_draw_scope_t* pScope);
+/* Report whether semantic finalization has begun, not whether a request is
+ * pending or all dependent releases have completed. */
 XUI_API bool xuiDrawEnded(xui_draw_context pDraw);
+/* Borrow the held Proxy without adding a reference. Once End detaches the
+ * owning edges it returns NULL; a deferred End request alone need not. */
 XUI_API xui_proxy xuiDrawGetProxy(xui_draw_context pDraw); /* borrowed; NULL after End */
+/* Borrow the target without adding a reference. NULL for targetless sessions
+ * or after End detaches the target. */
 XUI_API xui_surface xuiDrawGetTarget(xui_draw_context pDraw); /* borrowed; NULL after End */
+/* Borrow the Draw's XRT ownership identity. An ended session can still have
+ * a live carrier; the reference adds neither an owner nor a call pin. */
 XUI_API xrtownershipref xuiDrawOwnership(xui_draw_context pDraw);
+/* Acquire one additional owner of the managed Font. Does not copy its
+ * backend data or admit an owner once retirement has begun. */
 XUI_API int xuiFontAddRef(xui_font pFont);
+/* On the Font's creator thread, return the same Font with one independent
+ * owner. *ppShared is NULL on failure. */
 XUI_API int xuiFontShareOwned(xui_font pFont, xui_font* ppShared);
+/* Release one owner. Required *pConsumed distinguishes a refused release
+ * from a cleanup failure after consumption; retry only if it is false. */
 XUI_API int xuiFontReleaseOwnerChecked(xui_font pFont, bool* pConsumed);
+/* Borrow the exact owning capability without retaining it. Returns NULL
+ * for an unmanaged Font or after its Proxy edge is cleared. */
 XUI_API xui_proxy xuiFontGetProxy(xui_font pFont); /* borrowed, exact capability */
+/* Borrow the Font's XRT ownership identity without retaining it; unmanaged
+ * Fonts yield an empty reference. */
 XUI_API xrtownershipref xuiFontOwnership(xui_font pFont);
+/* Acquire one additional owner of a managed Surface, not a pixel copy.
+ * A claimed or retiring Surface does not admit a new owner. */
 XUI_API int xuiSurfaceAddRef(xui_surface pSurface);
+/* On the Surface's creator thread, return the same Surface with one
+ * independent owner. *ppShared is NULL on failure. */
 XUI_API int xuiSurfaceShareOwned(xui_surface pSurface, xui_surface* ppShared);
+/* Release one owner. Required *pConsumed is independent of cleanup status;
+ * a busy value can leave the owner intact. Retry only if not consumed. */
 XUI_API int xuiSurfaceReleaseOwnerChecked(xui_surface pSurface, bool* pConsumed);
+/* Borrow the exact owning capability without retaining it. Returns NULL
+ * for an unmanaged Surface or after its Proxy edge is cleared. */
 XUI_API xui_proxy xuiSurfaceGetProxy(xui_surface pSurface);
+/* Borrow the Surface's XRT ownership identity without retaining it;
+ * unmanaged Surfaces yield an empty reference. */
 XUI_API xrtownershipref xuiSurfaceOwnership(xui_surface pSurface);
 /* Exact no-hook/no-allocation NativeOps admission, including busy participants. */
 XUI_API const xrtownershipadapterv1* xuiProxyResourceOwnershipAdapterV1(xrtownershipref ref);
+/* Resolve the static preparation descriptor for an exact resource reference,
+ * otherwise NULL. Its Prepare can End a claimed Draw before dependency
+ * finalization; run Prepare outside ownership freeze. */
 XUI_API const xrtownershippreparationv1* xuiProxyResourceOwnershipPreparationV1(xrtownershipref ref);
+/* Resolve the static V1 descriptor for an exact resource reference, otherwise
+ * NULL. Step runs outside freeze after Clear and can report incomplete cleanup. */
 XUI_API const xrtownershipfinishv1* xuiProxyResourceOwnershipCompletionV1(xrtownershipref ref);
+/* Resolve the static V2 descriptor for an exact resource reference, otherwise
+ * NULL. Adds DropReady preflight and DropChecked, which reports a failed
+ * snapshot drop even without a diagnostic. Do not also call V1's void Drop. */
 XUI_API const xrtownershipfinishv2* xuiProxyResourceOwnershipCompletionV2(xrtownershipref ref);
+/* Resolve the static quiescence descriptor for an exact resource reference,
+ * otherwise NULL. Use its Busy hook under XRT ownership freeze. */
 XUI_API const xrtownershipquiescencev1* xuiProxyResourceOwnershipQuiescenceV1(xrtownershipref ref);
+/* Probe quiescence under ownership freeze. Unknown references, active pins,
+ * pending rollbacks or blocked retirement are busy; false is not ownership
+ * graph admission by itself. */
 XUI_API bool xuiProxyResourceOwnershipBusy(xrtownershipref ref);
 
+/* Release a Proxy owner without reporting consumption. Use
+ * xuiProxyReleaseOwnerChecked when a failure may require retry. */
 XUI_API int xuiProxyReleaseChecked(xui_proxy pProxy);
+/* Release a Font owner without reporting consumption. Use
+ * xuiFontReleaseOwnerChecked to tell whether the reference remains yours. */
 XUI_API int xuiFontReleaseChecked(xui_font pFont);
+/* Release a Surface owner without reporting consumption. Use
+ * xuiSurfaceReleaseOwnerChecked to distinguish refusal from cleanup failure. */
 XUI_API int xuiSurfaceReleaseChecked(xui_surface pSurface);
 
 /* 输出当前渲染代理函数表。 */
