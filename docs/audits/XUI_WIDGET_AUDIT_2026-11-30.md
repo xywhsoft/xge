@@ -2610,3 +2610,20 @@ API 注释门禁补齐 **95 项**：XGE 3D 资源所有权 52 项（`39b10859`�
 - Full 最终版：CodeEdit 在含 Tab 的 64 KiB 混排段落偏移 210 输入 nihao，预编辑跨软折行，提交“你好”到 216，Ctrl+Z 撤掉两个字后光标仍在 216；候选列表亦有位置滞后。两类现象仍待修复及实机复测。
 
 最终 SDK 的 IME 替换范围 41 项、折行命中 110 项、超长单行及 CodeDocument 白盒均通过；6,670 个导出名称和序号不变。累计 **62/66**，DocumentEditor 读屏及 FileDialog 真实卷条件未变。
+
+## 第一百六十九批：候选窗与撤销光标实机验收
+
+使用同一 Windows 10 19045 SDK。以下实机输入通过桌面按键驱动系统中文拼音，观察[范例](../../examples/xui/xui_ime_common/README.md)画面和标题中的 UTF-8 偏移、预编辑字节数、正文变更次数；未注入组合事件。未核定具体输入法版本。Native、Composition、Full 三个模式均通过 8 帧启动检查，交互复测使用后两种。
+
+**候选窗（`b08d20a9`）**：TSF 可能先给候选列表、后给预编辑。原来只在列表通知时定位，且重复缓存局部矩形。改用当前上下文的矩形，输入队列处理结束时只校正同一焦点控件仍打开的弹层，不重建列表或重新打开。独立桌面的 [TextEdit 选区回归](../../tests/xui/build_text_edit_win32_selection_test.bat) 用合成事件确定性地复现此顺序，`--bidi-paragraphs` **39/43 → 43/43**，全套 **226/226**。该组与以下实机观察分别记录。
+
+- TextEdit：Full 从第二行 Shift+Down，Composition 从第三行 Shift+Up，均选中混排正文 [32,51]。首个 n 的候选窗直接出现在第二行下方，Full 左上角约 (119,223)，不再滞留在第三行。两种模式输入 ni、Esc 均保留原选区及正文，Full 另测退格。重输后提交“你”到 35，Ctrl+Z 恢复原文及 [32,51]。
+- CodeEdit：勾选 Word wrap，追加含 Tab、希伯来文的 64 KiB 长行。在偏移 210 输入 nihao，预编辑跨软折行，正文未变。Full 的候选窗向上翻转、Composition 向下展开，两者均对准下一视觉行 hao 末尾（约 x=99）。Full 另测 Tab 两侧 130、131，候选窗分别在 x=178、218，取消后偏移和正文均不变。
+
+**CodeEdit 撤销（`fae998ef`）**：撤销原来只改文档。现在和重做共用命令入口，校验选区归属，在通知前将光标移到本次回放最后恢复的文本末尾；不在历史记录中保存选区对象。直接调用无选区的文档 API 保持原行为。上述两种实机模式提交“你好”均从 210 到 216，撤销回到 210（旧版仍为 216），Full 重做回到 216。[选区回归](../../tests/xui/xui_code_edit_selection_reentry_test.c) **5/5**，命令分组撤销、跨文档拒绝和回调重入检查通过。
+
+- 同一 DLL 上，CodeEdit 混排、补全与字距 **602/602**，IME 范围 **41/41**，折行命中 **110/110**，折行键盘 **153/153**，超长单行、编辑、选区、CodeDocument 白盒均通过。API 注释 **5,965/5,965**，6,670 个命名导出及序号不变。
+- 复跑 MessageList 进程外正文、Terminal 真实 ConPTY 缩放组合及 TableView 身份套件均通过。901,120 字节粘贴派发计时 0 ms（不是传输总时长）；2 万行晚锚点冷查，兼容回调 59,985 次读取、稀疏清单 3 次，暖查均 2 次。
+- DocumentEditor 进程外保留范围套件通过，其中渲染 RTL **38/38**；FileDialog 本地导航 **87/87**、枚举回调重入 **122/122**、活动枚举改名和同路径替换 **106/106**。
+
+结合前批覆盖，TextEdit 和 CodeEdit 本轮验收，累计 **64/66**。两项外部验收仍为 **NOT RUN**：已构建 [DocumentEditor 读屏样本](../../tests/xui/DOCUMENT_EDITOR_WIN32_SCREEN_READER.md)，待操作员记录 Narrator／NVDA 实际朗读；[FileDialog 真实卷探针](../../tests/xui/file_dialog_win32_real_volume.md) 仅执行 `-BuildOnly`，本机均为固定盘，无已映射共享或指定的远程测试目录，待真实 SMB 目录改名和移动盘安全拔插。不用 UIA 或本地目录测试替代。
