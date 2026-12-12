@@ -4,7 +4,6 @@
 #include "xui_accessibility_text_internal.h"
 #include "xui_internal.h"
 #if defined(_WIN32)
-#include "xge.h"
 #if XUI_ENABLE_MENU
 #include "../controls/xui_menu_win32_internal.h"
 #endif
@@ -2124,8 +2123,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
     }
     /* UIA also maps MSAA event object IDs back to the originating provider.
      * Forward both parameters unchanged, not just UiaRootObjectId requests. */
-    if (message == WM_GETOBJECT && b->context)
-        return uia_return(window, wp, lp, &b->host->simple);
+    if (message == WM_GETOBJECT && b->context) {
+        LRESULT result = uia_return(window, wp, lp, &b->host->simple);
+        /* Leave application-defined object IDs to the original window. */
+        if (result) return result;
+    }
     if (message == WM_TIMER && b->retired_event_timer && wp == b->retired_event_timer) {
         expire_event_senders(b, false);
         return 0;
@@ -2135,11 +2137,16 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 }
 XUI_API int xuiInternalNativeAccessibilityBind(xui_context context, void* native, xui_rect_t rect)
 {
+    return xuiInternalNativeAccessibilityBindHost(context, native, rect, false);
+}
+int xuiInternalNativeAccessibilityBindHost(xui_context context, void* native, xui_rect_t rect, bool follows_hwnd_focus)
+{
     native_bridge* b; HRESULT hr; HWND window = (HWND)native;
     if (!xuiInternalContextIsValid(context) || !window || !IsWindow(window) ||
         GetWindowThreadProcessId(window, NULL) != GetCurrentThreadId()) return XUI_ERROR_INVALID_ARGUMENT;
     if (owner_thread && owner_thread != GetCurrentThreadId()) return XUI_ERROR_UNSUPPORTED;
     for (b = bridges; b; b = b->next) if (b->context == context && b->window == window) {
+        if (follows_hwnd_focus) b->follows_hwnd_focus = true;
 #if XUI_ENABLE_MENU
         if (b->menu_geometry && (b->window_rect.fX != rect.fX || b->window_rect.fY != rect.fY ||
             b->window_rect.fW != rect.fW || b->window_rect.fH != rect.fH)) b->menu_geometry_dirty = true;
@@ -2179,7 +2186,7 @@ XUI_API int xuiInternalNativeAccessibilityBind(xui_context context, void* native
         free(b); CoUninitialize(); return XUI_ERROR_OUT_OF_MEMORY;
     }
     b->refs = 1; b->thread = GetCurrentThreadId(); b->window = window; b->context = context; b->window_rect = rect;
-    b->follows_hwnd_focus = GetFocus() == window || xgePlatformNativeHandle() == window;
+    b->follows_hwnd_focus = follows_hwnd_focus || GetFocus() == window;
     b->host = provider(b, NULL, 0, 1);
     if (!b->host || !subclass_set(window, window_proc, (UINT_PTR)b, (DWORD_PTR)b)) {
         if (b->host) native_release(b->host);

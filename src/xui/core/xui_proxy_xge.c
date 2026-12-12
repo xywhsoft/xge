@@ -3515,7 +3515,7 @@ XUI_API int xuiProxyXgePumpInputRect(xui_context context,xui_rect_t window)
     HWND hwnd=(HWND)xgePlatformNativeHandle();
     if(hwnd){
         static _Thread_local int lastBindStatus;
-        int bound=xuiInternalNativeAccessibilityBind(context,hwnd,window);
+        int bound=xuiInternalNativeAccessibilityBindHost(context,hwnd,window,true);
         if(bound!=XUI_OK && bound!=lastBindStatus){
             char message[128];
             snprintf(message,sizeof(message),"XUI: UI Automation bind failed (HWND=%p, thread=%lu, status=%d)\n",

@@ -216,7 +216,7 @@ static void inspect(IUIAutomation* client, HWND window)
         int ok = info.hwndFocus == window && mask == (1u << target);
         if (!ok) printf("  hwnd=%p focus=%p mask=%x expected=%x\n", window, info.hwndFocus, mask, 1u << target);
         check("HasKeyboardFocus", target, ok);
-        if (step < 2) check_legacy_focus(window, target);
+        check_legacy_focus(window, target);
     }
     for (int i = 0; i < TARGETS; ++i)
         if (controls[i]) IUIAutomationElement_Release(controls[i]);

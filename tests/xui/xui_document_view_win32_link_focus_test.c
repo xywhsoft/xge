@@ -47,6 +47,8 @@ static void activate(xui_widget widget, xui_doc_node_id id, const char* destinat
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
+    /* An application-owned object unrelated to the XUI fragment root. */
+    if (message == WM_GETOBJECT && lp == 424242) return 12345;
     switch (message) {
     case BIND_FOCUSED: {
         RECT bounds;
@@ -201,6 +203,8 @@ static int run_client(HWND window, int startup)
     }
     HR(IUIAutomation_ElementFromHandle(client, window, &host));
     REQUIRE(host);
+    check("unhandled WM_GETOBJECT reaches the original host",
+        SendMessageW(window, WM_GETOBJECT, 0, 424242) == 12345);
     button = find(client, host, CONTROL);
     doc = find(client, host, VIEW);
     alpha = find(client, doc, ALPHA);
