@@ -2466,6 +2466,10 @@ XGE_API int xgeResourceProviderAddOwned(const char* sScheme,
  * Capture the pack in the callback owner; no borrowed pack userdata is needed. */
 XGE_API int xgeResourceXPackProviderAddOwned(const char* sRoot,
     xge_resource_read_owned_proc proc,void* pUser,const xge_callback_owner_t* pOwner);
+/* Replace the provider callback's output with a copy of iSize bytes (at most
+ * INT32_MAX). Zero clears it; NULL data is allowed only for zero bytes.
+ * Invalid input or allocation failure leaves the previous bytes intact and
+ * latches the error for subsequent sets and for an otherwise successful read. */
 XGE_API int xgeResourceOutputSet(xge_resource_output_t* pOutput,const void* pData,size_t iSize);
 /* 移除全部自定义 provider。 */
 XGE_API void xgeResourceProviderClear(void);
@@ -3173,6 +3177,10 @@ XGE_API int xgeImageGetPixelView(const xge_image_t* pImage, xbytesview* pView);
  * storage through raw C APIs until the visitor returns. Nested reads are
  * allowed. The visitor's status is returned unchanged. */
 typedef int (*xge_image_pixel_visit_proc)(const xbytesview* pView, void* pUser);
+/* Invoke a non-NULL visitor synchronously with the checked RGBA8/A8 view from
+ * xgeImageGetPixelView. Invalid images are rejected before the visitor runs.
+ * On this thread, xgeImagePremultiplyManaged returns BUSY for the same image
+ * during the visit; this guard does not protect raw APIs or other threads. */
 XGE_API int xgeImageVisitPixels(const xge_image_t* pImage,
 	xge_image_pixel_visit_proc pVisit, void* pUser);
 /* Read one byte from a live span. On failure the output is unchanged. */
@@ -3252,6 +3260,11 @@ XGE_API int xgeTextureUpdateRGBA(xge_texture pTexture, int iX, int iY, int iWidt
 XGE_API int xgeTextureUpdateRGBASized(xge_texture texture,int x,int y,int width,int height,const void* pixels,size_t bytes,int stride);
 /* 更新 YUV420P 三平面（各自独立行距）。 */
 XGE_API int xgeTextureUpdateYUV420P(xge_texture pTexture, const void* pY, int iStrideY, const void* pU, int iStrideU, const void* pV, int iStrideV);
+/* Replace all three YUV420P planes from separate byte spans. U and V have
+ * half the luma dimensions rounded up. Each nonpositive stride means tight
+ * rows, and the final row needs no padding. A bad layout returns
+ * INVALID_ARGUMENT before any write. A GPU failure can follow CPU copies
+ * and partial upload; the update is not transactional. */
 XGE_API int xgeTextureUpdateYUV420PSized(xge_texture texture,const void* y,size_t bytesY,int strideY,const void* u,size_t bytesU,int strideU,const void* v,size_t bytesV,int strideV);
 /* 重置采样参数为默认（线性过滤/夹持寻址）。 */
 XGE_API xge_sampler_t xgeSamplerDefault(void);
@@ -3279,6 +3292,11 @@ XGE_API xge_texture_uv_transform_t xgeTextureUVTransform(const xge_texture_t* pT
 XGE_API xge_vec2_t xgeTextureMapUV(const xge_texture_t* pTexture, xge_vec2_t tUV);
 /* 读回 top-down CPU 影子副本；GPU 渲染目标须用 xgeRenderTargetReadPixels。 */
 XGE_API int xgeTextureReadPixels(xge_texture pTexture, void* pPixels, int iStride);
+/* Copy top-down RGBA8 rows from the CPU shadow without alpha conversion.
+ * Nonpositive stride means width*4; capacity must reach the last row's
+ * pixels, not its trailing padding. Bad destination layout returns
+ * INVALID_ARGUMENT. Render-target textures return INVALID_STATE; read
+ * through xgeRenderTargetReadPixelsSized instead. */
 XGE_API int xgeTextureReadPixelsSized(xge_texture texture,void* pixels,size_t bytes,int stride);
 /* 纹理引用计数减一，归零时释放。 */
 XGE_API void xgeTextureFree(xge_texture pTexture);
@@ -3302,11 +3320,23 @@ XGE_API int xgeRenderTargetReadPixels(xge_render_target pTarget, void* pPixels, 
 XGE_API xge_texture xgeRenderTargetTexture(xge_render_target pTarget);
 /* 释放渲染目标。 */
 XGE_API void xgeRenderTargetFree(xge_render_target pTarget);
+/* Increment the native owned target's non-atomic reference count on the
+ * graphics thread. Returns the new count, or 0 for NULL, a non-owned target,
+ * or a saturated count. Balance each success with one release. */
 XGE_API int xgeRenderTargetAddRef(xge_render_target target);
 /* Share a native owned target on its creator thread. Release the reference
  * with xgeRenderTargetReleaseOwnerChecked. */
 XGE_API int xgeRenderTargetShareOwned(xge_render_target pTarget, xge_render_target* ppShared);
+/* Release one native owner on the graphics thread. The last release returns
+ * BUSY without consuming it while passes are active or the target texture
+ * is retained. The required consumed output is authoritative even on error:
+ * final disposal sets it before releasing the graphics lifetime reservation. */
 XGE_API int xgeRenderTargetReleaseOwnerChecked(xge_render_target target,bool* consumed);
+/* Read top-down straight RGBA8 into caller storage. Nonpositive stride means
+ * width*4; capacity must cover (height-1)*stride + width*4 using the effective
+ * stride. Bad destination layout returns INVALID_ARGUMENT before readback.
+ * Use with running graphics; a render-target texture's CPU shadow is not a
+ * substitute for GPU readback. */
 XGE_API int xgeRenderTargetReadPixelsSized(xge_render_target target,void* pixels,size_t capacity,int stride);
 /* Top-first, tightly packed straight RGBA. Release the returned data with
  * xrtFree. Both outputs are cleared on failure when provided. */
@@ -3327,6 +3357,9 @@ XGE_API int xgePassBegin(xge_pass pPass);
 XGE_API int xgePassEnd(xge_pass pPass);
 /* Pure nonblocking metadata queries. Busy admission preserves diagnostics. */
 XGE_API bool xgePassIsIdle(void);
+/* Nonblocking: true only for the fully active top pass on this thread.
+ * NULL, a covered or transitioning pass, and lock contention return false
+ * without changing diagnostics. */
 XGE_API bool xgePassIsCurrent(const xge_pass_t* pPass);
 /* Native owned factories publish only on success. Their graphics admission is
  * held before allocation/native work and until final release. Creation is on
@@ -3334,26 +3367,81 @@ XGE_API bool xgePassIsCurrent(const xge_pass_t* pPass);
  * Do not copy an
  * owned record or pass it back to a caller-storage initializer. */
 XGE_API int xgeTextureCreateRGBAOwned(xge_texture* out,int width,int height,const void* pixels,size_t bytes);
+/* Copy tightly packed RGBA8 using XGE_TEXTURE_COMPRESS_* flags. For positive
+ * dimensions with width*height*4 <= INT32_MAX, a non-NULL source needs at
+ * least that many bytes; NULL with zero bytes creates zeroed pixels. Clears
+ * *out on failure; release the texture with xgeTextureFree. */
 XGE_API int xgeTextureCreateRGBAExOwned(xge_texture* out,int width,int height,const void* pixels,size_t bytes,uint32_t flags);
+/* Decode the memory span synchronously with premultiplied alpha by default.
+ * Fallback and output ownership are as in xgeTextureLoadMemoryExOwned. */
 XGE_API int xgeTextureLoadMemoryOwned(xge_texture* out,const void* data,int bytes);
+/* Decode the encoded byte span synchronously; the input is not retained.
+ * Flags select image alpha and texture compression. A decode or creation
+ * failure may instead return a texture marked XGE_TEXTURE_FALLBACK. Clears
+ * *out on failure; release either result with xgeTextureFree. */
 XGE_API int xgeTextureLoadMemoryExOwned(xge_texture* out,const void* data,int bytes,uint32_t flags);
+/* Load an image resource synchronously with premultiplied alpha by default.
+ * Fallback and output ownership are as in xgeTextureLoadExOwned. */
 XGE_API int xgeTextureLoadOwned(xge_texture* out,const char* path);
+/* Resolve path through xgeResourceLoad, then decode and create a texture with
+ * the requested image alpha and compression flags. Load or creation errors
+ * may instead yield a texture marked XGE_TEXTURE_FALLBACK. Clears *out on
+ * failure; release either result with xgeTextureFree. */
 XGE_API int xgeTextureLoadExOwned(xge_texture* out,const char* path,uint32_t flags);
+/* Copy an image's tightly packed RGBA8 pixels. The source is not retained;
+ * stride, format and alpha metadata are not consulted, so supply packed
+ * RGBA8 in the desired alpha representation. Flags select compression.
+ * Clears *out on failure; release with xgeTextureFree. */
 XGE_API int xgeTextureCreateFromImageOwned(xge_texture* out,const xge_image_t* image,uint32_t flags);
+/* Allocate YUV420P with luma initialized to 0 and chroma to 128. Odd sizes
+ * round each chroma dimension up. Clears *out on failure; update with
+ * xgeTextureUpdateYUV420PSized and release with xgeTextureFree. */
 XGE_API int xgeTextureCreateYUV420POwned(xge_texture* out,int width,int height);
+/* Create an independent copy of the configured fallback, not an alias.
+ * With no usable fallback returns RESOURCE_FAILED. Clears *out on failure;
+ * release the copy with xgeTextureFree. */
 XGE_API int xgeTextureFallbackGetOwned(xge_texture* out);
+/* Allocate a buffer with a positive byte size, copying data or zero-filling
+ * if NULL. Vertex/index data upload at creation when graphics is running;
+ * uniform storage is CPU-only (upload returns UNSUPPORTED). Clears *out on
+ * failure; release with xgeBufferFree. */
 XGE_API int xgeBufferCreateOwned(xge_buffer* out,int kind,int usage,const void* data,int bytes);
 #if XGE_ENABLE_2D
+/* Copy nonempty vertex and uint16_t index arrays into an owned 2D mesh. Each
+ * index must be below vertex_count. Creation does not upload the mesh.
+ * Clears *out on failure; release with xgeMeshFree. */
 XGE_API int xgeMeshCreateOwned(xge_mesh* out,const xge_vertex_t* vertices,int vertex_count,const uint16_t* indices,int index_count,uint32_t flags);
 #endif
+/* Compile and link NUL-terminated vertex and fragment sources synchronously
+ * with running graphics. The sources are not retained. Clears *out on
+ * failure; release the linked shader with xgeShaderFree. */
 XGE_API int xgeShaderCreateOwned(xge_shader* out,const char* vertex,const char* fragment);
+/* Retain the cached shader for key, compiling on a miss. Define names and
+ * count are validated even on a hit, but valid defines affect only the first
+ * compilation for that key. Clears *out on failure. Release the reference
+ * with xgeShaderFree; it remains valid after xgeShaderVariantSetFree. */
 XGE_API int xgeShaderVariantGetOwned(xge_shader_variant_set set,uint32_t key,const xge_shader_define_t* defines,int count,xge_shader* out);
+/* Create an owned texture-backed target of positive dimensions. Its
+ * framebuffer is prepared immediately when graphics is running and lazily
+ * otherwise. Clears *out on failure; release with
+ * xgeRenderTargetReleaseOwnerChecked. */
 XGE_API int xgeRenderTargetCreateOwned(xge_render_target* out,int width,int height);
+/* Create an owned descriptor of the window framebuffer at its current size.
+ * Requires an initialized engine; does not create or own the window or a
+ * color texture. Clears *out on failure; release with
+ * xgeRenderTargetReleaseOwnerChecked. */
 XGE_API int xgeRenderTargetWindowOwned(xge_render_target* out);
+/* Allocate an inactive pass on the graphics thread and retain one reference
+ * to a native owned target until pass release. NULL, non-owned or saturated
+ * targets return INVALID_STATE. Clears *out on failure. Call xgePassBegin
+ * to activate the pass and apply the requested clear. */
 XGE_API int xgePassCreateOwned(xge_pass* out,xge_render_target target,uint32_t clear_flags,uint32_t clear_color);
 /* Non-LIFO active releases return BUSY without consumption; a current pass is
  * ended before release. A failing End can consume the owner: check consumed. */
 XGE_API int xgePassReleaseOwnerChecked(xge_pass pass,bool* consumed);
+/* Void release of an owned pass; NULL is a no-op. On failure supplies
+ * XERR_STATE if no diagnostic is set. Use xgePassReleaseOwnerChecked when
+ * the caller needs to know whether the handle was consumed. */
 XGE_API void xgePassFree(xge_pass pass);
 #if XGE_ENABLE_TEXT
 /* Owned font factories run on the graphics owner thread, clear *out on
@@ -3786,24 +3874,57 @@ typedef struct xge_shape_gradient_info_t {
 	xge_shape_ex_matrix_t tTransform;
 } xge_shape_gradient_info_t;
 
+/* Copy the shape's command and point streams into an independent snapshot
+ * with one reference, even for an empty path. Clears *ppOut on failure. */
 XGE_API int xgeShapeExCapturePath(xge_shape_ex pShape, xge_shape_path_snapshot** ppOut);
+/* Retain on the capturing thread; wrong thread or saturation returns
+ * INVALID_STATE without incrementing. */
 XGE_API int xgeShapePathSnapshotAddRef(xge_shape_path_snapshot* pSnapshot);
+/* Drop one reference on the capturing thread and free on final release.
+ * Wrong-thread release returns INVALID_STATE without consuming it. */
 XGE_API int xgeShapePathSnapshotReleaseChecked(xge_shape_path_snapshot* pSnapshot);
+/* Borrow immutable command bytes on the capturing thread while holding a
+ * reference. Both outputs are required; empty or failed reads give NULL/0
+ * when both outputs are present. */
 XGE_API int xgeShapePathSnapshotCommands(const xge_shape_path_snapshot* pSnapshot, const uint8_t** ppData, size_t* pCount);
+/* Borrow immutable path points on the capturing thread while holding a
+ * reference. Both outputs are required; empty or failed reads give NULL/0
+ * when both outputs are present. */
 XGE_API int xgeShapePathSnapshotPoints(const xge_shape_path_snapshot* pSnapshot, const xge_vec2_t** ppData, size_t* pCount);
 /* Return NOT_FOUND for solid paint. Stops retain the original source order
  * and offsets. For radial paint (fX1,fY1) is the center. */
 XGE_API int xgeShapeExCaptureFillGradient(xge_shape_ex pShape, xge_shape_gradient_snapshot** ppOut);
+/* Copy stroke gradient geometry, transform and original stops into a
+ * snapshot with one reference. Solid paint returns NOT_FOUND. Clears
+ * *ppOut on failure. */
 XGE_API int xgeShapeExCaptureStrokeGradient(xge_shape_ex pShape, xge_shape_gradient_snapshot** ppOut);
+/* Retain on the capturing thread; wrong thread or saturation returns
+ * INVALID_STATE without incrementing. */
 XGE_API int xgeShapeGradientSnapshotAddRef(xge_shape_gradient_snapshot* pSnapshot);
+/* Drop one reference on the capturing thread and free on final release.
+ * Wrong-thread release returns INVALID_STATE without consuming it. */
 XGE_API int xgeShapeGradientSnapshotReleaseChecked(xge_shape_gradient_snapshot* pSnapshot);
+/* Copy gradient metadata, not stops, on the capturing thread. Linear paint
+ * has zero radial/focal fields. Leaves *pInfo unchanged on failure. */
 XGE_API int xgeShapeGradientSnapshotInfo(const xge_shape_gradient_snapshot* pSnapshot, xge_shape_gradient_info_t* pInfo);
+/* Borrow immutable stops in source order with original offsets on the
+ * capturing thread while holding a reference. Both outputs are required;
+ * empty or failed reads give NULL/0 when both outputs are present. */
 XGE_API int xgeShapeGradientSnapshotStops(const xge_shape_gradient_snapshot* pSnapshot, const xge_shape_ex_color_stop_t** ppData, size_t* pCount);
 /* A shape without a dash pattern yields an empty snapshot. */
 XGE_API int xgeShapeExCaptureStrokeDash(xge_shape_ex pShape, xge_shape_dash_snapshot** ppOut);
+/* Retain on the capturing thread; wrong thread or saturation returns
+ * INVALID_STATE without incrementing. */
 XGE_API int xgeShapeDashSnapshotAddRef(xge_shape_dash_snapshot* pSnapshot);
+/* Drop one reference on the capturing thread and free on final release.
+ * Wrong-thread release returns INVALID_STATE without consuming it. */
 XGE_API int xgeShapeDashSnapshotReleaseChecked(xge_shape_dash_snapshot* pSnapshot);
+/* Copy the captured dash offset on the capturing thread, or zero if the
+ * source had no stroke state. Leaves *pOffset unchanged on failure. */
 XGE_API int xgeShapeDashSnapshotOffset(const xge_shape_dash_snapshot* pSnapshot, float* pOffset);
+/* Borrow immutable dash lengths on the capturing thread while holding a
+ * reference. Both outputs are required; empty or failed reads give NULL/0
+ * when both outputs are present. */
 XGE_API int xgeShapeDashSnapshotPattern(const xge_shape_dash_snapshot* pSnapshot, const float** ppData, size_t* pCount);
 /* 设置路径裁剪区间 [fBegin,fEnd]（路径动画）；bSimultaneous 双向同步。 */
 XGE_API int xgeShapeExTrimPath(xge_shape_ex pShape, float fBegin, float fEnd, int bSimultaneous);
@@ -4096,9 +4217,19 @@ XGE_API void xgeSvgCacheClear(void);
  * Resource/invalidation callbacks may release the external cache owner. Active
  * operations pin it through return and reject recursive Load/Remove/Reset. */
 XGE_API int xgeSvgCacheCreate(xge_svg_cache* ppCache);
+/* Release the external cache owner once; NULL is a no-op. If called during
+ * a cache operation, final cleanup waits for its internal reference. Caller
+ * document references remain valid after the cache is destroyed. */
 XGE_API void xgeSvgCacheDestroy(xge_svg_cache pCache);
+/* Look up the exact URI string, loading on a miss. Returns a reference to
+ * the same mutable document on a hit; release it with xgeSvgDestroy. Leaves
+ * *ppSvg unchanged on failure, including BUSY on recursive access. */
 XGE_API int xgeSvgCacheLoad(xge_svg_cache pCache, const char* sURI, xge_svg* ppSvg);
+/* Drop the cache's reference for the exact URI string. Returns NOT_FOUND
+ * for a missing key or BUSY during another operation on this cache. */
 XGE_API int xgeSvgCacheRemove(xge_svg_cache pCache, const char* sURI);
+/* Drop all cached references without destroying the cache, including when
+ * already empty. Returns BUSY during another operation on this cache. */
 XGE_API int xgeSvgCacheReset(xge_svg_cache pCache);
 /* 覆盖文档渲染尺寸（用户单位）。 */
 XGE_API int xgeSvgSetSize(xge_svg pSvg, float fWidth, float fHeight);
@@ -4223,6 +4354,9 @@ XGE_API int xgeSvgTextureLoadMemoryEx(xge_texture pTexture, const void* pData, i
 /* Owned initialization counterparts. Output is NULL on failure; the native
  * record retains its engine obligation through final Texture release. */
 XGE_API int xgeSvgTextureLoadExOwned(xge_texture* ppTexture, const char* sURI, int iWidth, int iHeight, uint32_t iFlags);
+/* Rasterize a nonempty SVG byte span synchronously at positive dimensions
+ * with XGE_TEXTURE_COMPRESS_* flags. The input is not retained. Clears
+ * *ppTexture on failure; release the result with xgeTextureFree. */
 XGE_API int xgeSvgTextureLoadMemoryExOwned(xge_texture* ppTexture, const void* pData, int iSize, int iWidth, int iHeight, uint32_t iFlags);
 #endif
 /* 创建形状批容器并预分配三角形容量。 */
@@ -4682,7 +4816,13 @@ XGE_API int xgeParticleRendererCreate(xge_particle_renderer* ppRenderer, uint32_
 /* Creator-thread renderer. Holds a graphics lifetime reservation and only binds
  * textures and shaders with refcounted storage. The material is snapshotted. */
 XGE_API int xgeParticleRendererCreateOwned(xge_particle_renderer* ppRenderer, uint32_t iCapacity, uint32_t iBatchCapacity);
+/* Destroy either renderer kind; an owned renderer must be released on its
+ * creating thread. Wrong-thread or BUSY failures leave the required
+ * *pConsumed false. NULL is a successful no-op with true. Once storage is
+ * freed, *pConsumed is true even if graphics lifetime release fails. */
 XGE_API int xgeParticleRendererReleaseOwnerChecked(xge_particle_renderer pRenderer, bool* pConsumed);
+/* Return teardown status without the consumption flag. Use
+ * xgeParticleRendererReleaseOwnerChecked if deciding whether to retry. */
 XGE_API int xgeParticleRendererFreeChecked(xge_particle_renderer pRenderer);
 /* 释放粒子渲染器。 */
 XGE_API void xgeParticleRendererFree(xge_particle_renderer pRenderer);
