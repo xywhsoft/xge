@@ -2154,11 +2154,15 @@ XGE_API void xgeQuit(void);
 typedef int (*xge_quit_request_proc)(void* pUser);
 /* 注册退出请求回调：返回 0 阻止退出，返回非 0 允许退出。xgeQuit 不经过此回调。 */
 XGE_API void xgeSetQuitRequestCallback(xge_quit_request_proc proc, void* pUser);
+/* Replace the quit-request handler, holding the optional owner for the
+ * registration and separately for each dispatch. Clear with all NULLs. */
 XGE_API int xgeSetQuitRequestCallbackOwned(xge_quit_request_proc proc, void* pUser,
 	const xge_callback_owner_t* pOwner);
 /* Evaluate a native close request without stopping the engine. Output is
  * written only on success; reentrant dispatch vetoes with a successful zero. */
 XGE_API int xgeQuitRequestDispatch(int* pAllowed);
+/* Request quit on an initialized engine. Call xgeQuit only if allowed.
+ * A veto succeeds with *pAllowed = 0; failure leaves *pAllowed unchanged. */
 XGE_API int xgeRequestQuitChecked(int* pAllowed);
 /* 请求退出主循环（触发退出请求回调）。 */
 XGE_API int xgeRequestQuit(void);
@@ -2192,6 +2196,9 @@ XGE_API int xgeLogWrite(int iLevel, const char* sTag, const char* sMessage);
 XGE_API int xgeLogFlush(void);
 /* 注册错误回调（带重入保护）。 */
 XGE_API int xgeSetErrorCallback(xge_error_proc onError, void* pUser);
+/* Replace the error handler or clear it with all NULLs. Each report
+ * holds its own owner snapshot. Failure dropping the previous owner does
+ * not roll back the replacement. */
 XGE_API int xgeSetErrorCallbackOwned(xge_error_proc onError, void* pUser,
 	const xge_callback_owner_t* pOwner);
 /* 主动上报一条错误（走错误回调链）。 */
@@ -2254,20 +2261,52 @@ XGE_API int xgeDataObjectSetProvider(xge_data_object pData,
  * Capture owner Drop is checked and consumes one acquired reference on every
  * result, including false with no diagnostic. No second cleanup closure. */
 XGE_API int xgeDataObjectCreateOwned(xge_data_object* pOutput);
+/* Acquire another reference to the same Owned object on its creator
+ * thread. Raw objects are rejected; failure clears *pOutput. */
 XGE_API int xgeDataObjectShareOwned(xge_data_object source,xge_data_object* pOutput);
+/* Test whether data was created as Owned, regardless of its current
+ * formats. NULL and raw objects return false. */
 XGE_API bool xgeDataObjectIsOwned(xge_data_object data);
+/* Release one Owned reference. Check *pConsumed even on failure: final
+ * cleanup can consume the reference despite a provider Drop error. */
 XGE_API int xgeDataObjectReleaseOwnerChecked(xge_data_object data,bool* pConsumed);
+/* Release one Owned reference. An error need not mean it is still held;
+ * use xgeDataObjectReleaseOwnerChecked instead if retries are needed. */
 XGE_API int xgeDataObjectReleaseChecked(xge_data_object data);
+/* Install a lazy reader for a nonempty format on an Owned object. A
+ * valid owner is required and held separately for each read. Return zero
+ * from proc on success. Old provider cleanup failure does not undo the swap. */
 XGE_API int xgeDataObjectSetProviderOwned(xge_data_object data,const char* sFormat,
     xge_data_provider_owned_proc proc,void* pUser,const xge_callback_owner_t* pOwner);
+/* Replace the provider's required size and copy from data only if the
+ * whole value fits. Size queries and short buffers return XGE_OK here;
+ * the enclosing read reports any final capacity shortfall. */
 XGE_API int xgeDataOutputSet(xge_data_output_t* output,const void* data,size_t size);
+/* Extend the required byte count to max(iRequired, offset + size).
+ * A fitting write zero-fills any gap. A short buffer skips this write
+ * without error or rollback; offset overflow is invalid. */
 XGE_API int xgeDataOutputWrite(xge_data_output_t* output,size_t offset,const void* data,size_t size);
+/* Borrow the object's XRT reference without retaining it. Its trace
+ * visits the current payload generations. NULL and raw objects yield zero. */
 XGE_API xrtownershipref xgeDataObjectOwnership(xge_data_object data);
+/* Get the static XRT hold/drop and collection adapter for an Owned
+ * object or payload generation, or NULL for a foreign reference. */
 XGE_API const xrtownershipadapterv1* xgeDataObjectOwnershipAdapterV1(xrtownershipref ref);
+/* Get the static readiness and claim-preparation hooks for the data
+ * object and generation family, or NULL for a foreign reference. */
 XGE_API const xrtownershippreparationv1* xgeDataObjectOwnershipPreparationV1(xrtownershipref ref);
+/* Get the static collection busy probe for a data object or generation,
+ * or NULL for a foreign reference. Active reads prevent collection. */
 XGE_API const xrtownershipquiescencev1* xgeDataObjectOwnershipQuiescenceV1(xrtownershipref ref);
+/* Get the static finish and checked-drop hooks for a data object or
+ * generation, or NULL for a foreign reference. Finishing an owned provider
+ * generation drops its owner. */
 XGE_API const xrtownershipfinishv2* xgeDataObjectOwnershipCompletionV2(xrtownershipref ref);
+/* Get the static finalization hooks for a data object or generation,
+ * or NULL for a foreign reference. Check completion separately from status. */
 XGE_API const xrtownershipfinalizationv1* xgeDataObjectOwnershipFinalizationV1(xrtownershipref ref);
+/* Test for a data object or generation reference not yet in finalization
+ * or later cleanup. This does not check the creator thread or retain data. */
 XGE_API bool xgeDataObjectOwnershipReadReady(xrtownershipref ref);
 
 /* 读取格式数量。 */
@@ -2284,8 +2323,12 @@ XGE_API int xgeDataObjectGet(xge_data_object pData, const char* sFormat,
 	void* pOutput, size_t iCapacity, size_t* pOutputSize);
 /* 注册拖放事件回调（进入/悬停/放下/离开）。 */
 XGE_API int xgeDragEventCallbackSet(xge_drag_event_proc onEvent, void* pUser);
+/* Replace either drag handler with one returning a single allowed effect
+ * or NONE. Each dispatch holds its own owner snapshot. Clear with all NULLs. */
 XGE_API int xgeDragEventCallbackSetOwned(xge_drag_event_proc onEvent, void* pUser,
 	const xge_callback_owner_t* pOwner);
+/* Replace either drag handler with one returning status separately from
+ * the effect. Dispatch publishes the effect only after successful cleanup. */
 XGE_API int xgeDragEventCallbackSetCheckedOwned(xge_drag_event_checked_proc onEvent,
     void* pUser,const xge_callback_owner_t* pOwner);
 /* Status and negotiated effect are independent; output is unchanged on
@@ -2297,6 +2340,9 @@ XGE_API uint32_t xgeDragEventDispatch(const xge_drag_event_t* pEvent);
 /* 发起拖出会话（完整 OLE 拖出仅 Windows；其他平台仅内部会话）。 */
 XGE_API int xgeDragBegin(xge_data_object pData, uint32_t iAllowedEffects,
 	uint32_t iSuggestedEffect);
+/* Start a drag with an Owned data object and valid V1 transfer services.
+ * The session retains data. Suggest zero or one allowed effect; Windows
+ * wraps the native data object and drop source before DoDragDrop. */
 XGE_API int xgeDragBeginWithTransfer(xge_data_object data,uint32_t allowedEffects,
     uint32_t suggestedEffect,const xn_transfer_services_v1* services);
 /* 取消当前拖放会话。 */
@@ -2343,30 +2389,78 @@ XGE_API int xgeSceneCreateOwned(xge_scene_owned* output);
  * callbacks. Its hooks must be resident or otherwise cover their own native
  * return tails. NULL keeps the explicit C-host code-residency contract. */
 XGE_API int xgeSceneCreateOwnedWithCode(xge_scene_owned* output,const xge_callback_owner_t* codeOwner);
+/* Acquire another reference to the same scene on its creator thread.
+ * On failure, *output is cleared. */
 XGE_API int xgeSceneShareOwned(xge_scene_owned scene,xge_scene_owned* output);
+/* Release one reference. Check *consumed even on error: final cleanup
+ * requires the creator thread and a failed owner Drop can consume the ref. */
 XGE_API int xgeSceneReleaseOwnerChecked(xge_scene_owned scene,bool* consumed);
+/* Release one reference. Cleanup can fail after consumption; use
+ * xgeSceneReleaseOwnerChecked instead if retries are needed. */
 XGE_API int xgeSceneReleaseChecked(xge_scene_owned scene);
+/* Set scene as the sole entry, retaining a stack reference. Setting the
+ * sole entry again is a no-op. NULL clears the stack. A failed Enter does
+ * not restore the previous stack. */
 XGE_API int xgeSceneSetOwned(xge_scene_owned scene);
+/* Pause the top and enter a scene not already on the stack. If Enter
+ * fails, drop the stack's new reference and attempt to resume the old top. */
 XGE_API int xgeScenePushOwned(xge_scene_owned scene);
+/* Replace the top, pushing on an empty stack. Replacing the top with
+ * itself is a no-op. A failed Enter does not restore the removed scene. */
 XGE_API int xgeSceneReplaceOwned(xge_scene_owned scene);
 /* Empty stack succeeds with NULL; a caller-owned raw top is UNSUPPORTED. */
 XGE_API int xgeSceneCurrentOwned(xge_scene_owned* output);
+/* Read the entered flag, which remains set while paused and after a
+ * failed Leave. Write *output only on success. */
 XGE_API int xgeSceneEnteredGet(xge_scene_owned scene,bool* output);
+/* Read the paused flag on the creator thread. A failed Resume leaves it
+ * set; a failed query leaves *output unchanged. */
 XGE_API int xgeScenePausedGet(xge_scene_owned scene,bool* output);
+/* Set the callback run before the entered flag is set. Failure removes
+ * the new entry without calling Leave or Free. For all scene slots, clear
+ * with NULL callback/user/owner. Each call holds its own owner snapshot. */
 XGE_API int xgeSceneEnterCallbackSetOwned(xge_scene_owned scene,xge_scene_proc callback,void* user,const xge_callback_owner_t* owner);
+/* Set the callback run before removal. A failed Leave keeps the scene
+ * on the stack and skips Free. */
 XGE_API int xgeSceneLeaveCallbackSetOwned(xge_scene_owned scene,xge_scene_proc callback,void* user,const xge_callback_owner_t* owner);
+/* Set the callback run before a push covers this scene. Failure aborts
+ * the push without setting the paused flag. */
 XGE_API int xgeScenePauseCallbackSetOwned(xge_scene_owned scene,xge_scene_proc callback,void* user,const xge_callback_owner_t* owner);
+/* Set the callback run when a paused scene is uncovered. Failure does
+ * not undo a completed pop. */
 XGE_API int xgeSceneResumeCallbackSetOwned(xge_scene_owned scene,xge_scene_proc callback,void* user,const xge_callback_owner_t* owner);
+/* Set the draw callback run after updates when this scene is on top.
+ * As with other slots, an old owner Drop error does not undo the swap. */
 XGE_API int xgeSceneDrawCallbackSetOwned(xge_scene_owned scene,xge_scene_proc callback,void* user,const xge_callback_owner_t* owner);
+/* Set the callback run after stack removal, not at final reference
+ * release. Failure does not put the scene back on the stack. */
 XGE_API int xgeSceneFreeCallbackSetOwned(xge_scene_owned scene,xge_scene_proc callback,void* user,const xge_callback_owner_t* owner);
+/* Set the top scene's synchronous input handler. The event is borrowed
+ * for the call; return XGE_OK on success, not a handled flag. */
 XGE_API int xgeSceneEventCallbackSetOwned(xge_scene_owned scene,xge_scene_owned_event_proc callback,void* user,const xge_callback_owner_t* owner);
+/* Set the update callback receiving the frame or fixed step in seconds.
+ * Changing a top-scene callback during update stops further steps and draw. */
 XGE_API int xgeSceneUpdateCallbackSetOwned(xge_scene_owned scene,xge_scene_owned_update_proc callback,void* user,const xge_callback_owner_t* owner);
+/* Borrow the scene's XRT reference without retaining it. Its trace
+ * visits the code owner and registered callback owners. NULL yields zero. */
 XGE_API xrtownershipref xgeSceneOwnership(xge_scene_owned scene);
+/* Get the static scene hold/drop and collection adapter, or NULL for a
+ * reference outside this family. */
 XGE_API const xrtownershipadapterv1* xgeSceneOwnershipAdapterV1(xrtownershipref ref);
+/* Get the static scene readiness and claim-preparation hooks, or NULL
+ * for a non-scene reference. */
 XGE_API const xrtownershippreparationv1* xgeSceneOwnershipPreparationV1(xrtownershipref ref);
+/* Get the static scene busy probe for collection, or NULL for a non-scene
+ * reference. Active callback invocations keep the scene busy. */
 XGE_API const xrtownershipquiescencev1* xgeSceneOwnershipQuiescenceV1(xrtownershipref ref);
+/* Get the static scene finish and checked-drop hooks, or NULL for a
+ * non-scene reference. Finish releases the code owner. */
 XGE_API const xrtownershipfinishv2* xgeSceneOwnershipCompletionV2(xrtownershipref ref);
+/* Get the static scene finalization hooks, or NULL for a non-scene
+ * reference. Completion is separate from callback-owner cleanup status. */
 XGE_API const xrtownershipfinalizationv1* xgeSceneOwnershipFinalizationV1(xrtownershipref ref);
+/* Test for a scene reference not yet in finalization or later cleanup.
+ * This does not check the creator thread or grant scene access. */
 XGE_API bool xgeSceneOwnershipReadReady(xrtownershipref ref);
 
 /* 读取窗口客户区宽度（像素）。 */
@@ -2493,6 +2587,9 @@ XGE_API int xgeMiniProgramInit(const xge_miniprogram_desc_t* pDesc);
 XGE_API int xgeMiniProgramInitSimple(int iWidth, int iHeight, float fDevicePixelRatio);
 /* 释放小程序后端。 */
 XGE_API void xgeMiniProgramUnit(void);
+/* Clear the bridge, its res:// provider and frame timing. Concurrent
+ * configuration returns XGE_ERROR_BUSY. Cleanup errors after removal do
+ * not restore the bridge. */
 XGE_API int xgeMiniProgramUnitChecked(void);
 /* 注册宿主 JS 桥回调（request_frame/load_resource/audio 等）。 */
 XGE_API int xgeMiniProgramSetBridge(const xge_miniprogram_bridge_t* pBridge);
@@ -2804,6 +2901,9 @@ XGE_API int xgeAudioInit(void);
  * backends return BUSY without side effects; release resources and retry.
  * Legacy void entry preserves the engine and reports the checked error. */
 XGE_API void xgeAudioUnit(void);
+/* Shut down audio on the engine creator thread. Live voices or group
+ * backends return XGE_ERROR_BUSY and leave audio running. Closing an
+ * uninitialized audio engine succeeds. */
 XGE_API int xgeAudioUnitChecked(void);
 /* 音频引擎是否已初始化。 */
 XGE_API int xgeAudioIsReady(void);
@@ -2843,6 +2943,9 @@ XGE_API xge_audio_listener_t xgeAudioListenerGet(void);
 XGE_API int xgeAudioGroupInit(xge_audio_group pGroup);
 /* 释放音频组。 */
 XGE_API void xgeAudioGroupFree(xge_audio_group pGroup);
+/* Release the group's mixer reference and zero the caller's record.
+ * Existing voices retain the mixer. A thread or admission error leaves
+ * the record intact. */
 XGE_API int xgeAudioGroupFreeChecked(xge_audio_group pGroup);
 /* 设置音频组音量。 */
 XGE_API void xgeAudioGroupSetVolume(xge_audio_group pGroup, float fVolume);
@@ -2885,14 +2988,25 @@ XGE_API int xgeSoundFreeChecked(xge_sound pSound);
 XGE_API int xgeSoundCreateOwned(xge_sound* out,const char* path,xge_audio_group group);
 /* Independent stable Sound from one retained fallback-path snapshot. */
 XGE_API int xgeSoundFallbackCreateOwned(xge_sound* out);
+/* Create an owning sound that retains the clip and optional group backend.
+ * A zero frame_count plays from first_frame to the end. Failure clears
+ * *out; release with xgeSoundFree. */
 XGE_API int xgeSoundCreateFromClipOwned(xge_sound* out,const xge_sound_clip_desc_t* desc);
+/* Open nonspatial streaming music with an optional initialized group.
+ * Failure clears *out; release the owning record with xgeMusicFree. */
 XGE_API int xgeMusicCreateOwned(xge_music* out,const char* path,xge_audio_group group);
+/* Open a positionable audio stream with an optional initialized group.
+ * Failure clears *out; release the owning record with xgeStreamClose. */
 XGE_API int xgeStreamCreateOwned(xge_stream* out,const char* path,xge_audio_group group);
 /* Acquire another owning reference to the same playback state on the engine
  * creator thread. Only stable owning records are accepted. Release with the
  * matching Sound/Music/Stream release. On failure, *out is cleared. */
 XGE_API int xgeSoundShareOwned(xge_sound sound,xge_sound* out);
+/* On the creator thread, retain the same owning music record and playback
+ * state. Failure clears *out. Release each reference with xgeMusicFree. */
 XGE_API int xgeMusicShareOwned(xge_music music,xge_music* out);
+/* On the creator thread, retain the same owning stream and playback
+ * position. Failure clears *out. Release each reference with xgeStreamClose. */
 XGE_API int xgeStreamShareOwned(xge_stream stream,xge_stream* out);
 /* 设置循环播放。 */
 XGE_API void xgeSoundSetLoop(xge_sound pSound, int bLoop);
@@ -4415,6 +4529,9 @@ typedef struct xge_clipboard_item_t {
  * Windows also provides CF_DIBV5 for a supported PNG representation.
  * Raw C entry points keep their explicit caller-managed code lifetime. */
 XGE_API int xgeClipboardSetItems(const xge_clipboard_item_t* pItems, int iItemCount);
+/* Publish 1..64 distinct formats using explicit, required V1 transfer
+ * services. Windows wraps the data object before OleSetClipboard; a later
+ * flush failure cannot guarantee rollback. */
 XGE_API int xgeClipboardSetItemsWithTransfer(const xge_clipboard_item_t* items,
     int count,const xn_transfer_services_v1* services);
 /* A cold Windows STA call initializes/balances OLE and flushes the prepared
@@ -4734,8 +4851,13 @@ XGE_API int xgeParticleWorldCreate(xge_particle_world* ppWorld, const xge_partic
  * native defaults. Code owner Hold/Drop obey xge_callback_owner_t, including
  * the complete native return tail. The raw Create/Free contract is unchanged. */
 XGE_API int xgeParticleWorldCreateOwned(xge_particle_world* ppWorld, const xge_particle_world_desc_t* pDesc);
+/* Snapshot the descriptor before holding the optional code owner. The
+ * world retains that owner through finalization. Borrowed collision hooks
+ * and user data are rejected; failure clears *ppWorld. */
 XGE_API int xgeParticleWorldCreateOwnedWithCode(xge_particle_world* ppWorld,
 	const xge_particle_world_desc_t* pDesc, const xge_callback_owner_t* pCodeOwner);
+/* Acquire a creator-thread reference to the same managed simulation,
+ * not a copy. Raw worlds are rejected; failure clears *ppWorld. */
 XGE_API int xgeParticleWorldShareOwned(xge_particle_world pWorld, xge_particle_world* ppWorld);
 /* Creator-thread registration on a managed world; rejected while simulating,
  * visiting or replacing a callback. Publication owns one owner reference and
@@ -4751,13 +4873,30 @@ XGE_API int xgeParticleWorldSetCollisionOwned(xge_particle_world pWorld,
 /* consumed is authoritative even if cleanup returns a checked failure. Active
  * calls own independent references, so owner release cannot free their body. */
 XGE_API int xgeParticleWorldReleaseOwnerChecked(xge_particle_world pWorld, bool* pConsumed);
+/* Free an idle raw world or release one managed reference. NULL succeeds.
+ * An error can follow consumption; use xgeParticleWorldReleaseOwnerChecked
+ * instead if retries are needed. */
 XGE_API int xgeParticleWorldFreeChecked(xge_particle_world pWorld);
+/* Borrow the world's XRT reference without retaining it. Its trace visits
+ * the code and collision owners. NULL and raw worlds yield zero. */
 XGE_API xrtownershipref xgeParticleWorldOwnership(xge_particle_world pWorld);
+/* Get the static managed-world hold/drop and collection adapter, or NULL
+ * for a reference outside this family. */
 XGE_API const xrtownershipadapterv1* xgeParticleWorldOwnershipAdapterV1(xrtownershipref ref);
+/* Get the static world readiness and claim-preparation hooks, or NULL
+ * for a non-world reference. */
 XGE_API const xrtownershippreparationv1* xgeParticleWorldOwnershipPreparationV1(xrtownershipref ref);
+/* Get the static world busy probe for collection, or NULL for a non-world
+ * reference. Active simulation and callback visits keep the world busy. */
 XGE_API const xrtownershipquiescencev1* xgeParticleWorldOwnershipQuiescenceV1(xrtownershipref ref);
+/* Get the static world finish and checked-drop hooks, or NULL for a
+ * non-world reference. Finish releases the code owner. */
 XGE_API const xrtownershipfinishv2* xgeParticleWorldOwnershipCompletionV2(xrtownershipref ref);
+/* Get the static world finalization hooks, or NULL for a non-world
+ * reference. Cleanup can complete despite a collision owner Drop error. */
 XGE_API const xrtownershipfinalizationv1* xgeParticleWorldOwnershipFinalizationV1(xrtownershipref ref);
+/* Test for a world reference not yet in finalization or later cleanup.
+ * This neither checks the creator thread nor rules out an active simulation. */
 XGE_API bool xgeParticleWorldOwnershipReadReady(xrtownershipref ref);
 /* 释放世界（不影响定义）。 */
 XGE_API void xgeParticleWorldFree(xge_particle_world pWorld);
@@ -4807,6 +4946,9 @@ XGE_API int xgeParticleCollideRect(xge_vec2_t tFrom, xge_vec2_t tTo, float fRadi
 /* Checked sweeps distinguish invalid arguments from a miss. A miss only sets pHit to false. */
 XGE_API int xgeParticleSweepPlane(xge_vec2_t tFrom, xge_vec2_t tTo, float fRadius,
 	xge_vec2_t tNormal, float fOffset, bool* pHit, xge_particle_hit_t* pContact);
+/* Sweep against a positive-size rectangle expanded by a nonnegative
+ * radius. Both outputs are required. A miss returns XGE_OK and sets only
+ * *pHit to false; invalid arguments leave both outputs unchanged. */
 XGE_API int xgeParticleSweepRect(xge_vec2_t tFrom, xge_vec2_t tTo, float fRadius,
 	xge_rect_t tRect, bool* pHit, xge_particle_hit_t* pContact);
 
@@ -4853,22 +4995,36 @@ typedef struct xge_action_state_t { float value;int down,pressed,released; } xge
 typedef float (*xge_action_read_proc)(const xge_action_binding_t *binding,void *user);
 /* Fixed capacities; actions are application-defined indices. CPU-only. */
 XGE_API int xgeActionsCreate(uint32_t action_count,uint32_t binding_capacity,xge_actions **out);
+/* Destroy the action map and its bindings. NULL or an update in progress
+ * is a no-op; use xgeActionsFreeChecked to detect a busy map. */
 XGE_API void xgeActionsFree(xge_actions *actions);
 /* Serialized by the caller. A read callback may query state, but mutation,
  * nested update and destruction return BUSY until that update completes.
  * Legacy void Free/Reset leave the object unchanged when busy. */
 XGE_API int xgeActionsFreeChecked(xge_actions *actions);
+/* Append a copy of binding with finite scale in [-16,16]. Return
+ * XGE_ERROR_BUFFER_TOO_SMALL when the map's shared binding capacity is full. */
 XGE_API int xgeActionsBind(xge_actions *actions,uint32_t action,const xge_action_binding_t *binding);
+/* Remove all bindings for this action and zero its state immediately.
+ * Keep its deadzone and enabled setting. */
 XGE_API int xgeActionsClearBindings(xge_actions *actions,uint32_t action);
+/* Set a finite threshold in [0,1) for subsequent updates. Magnitudes at
+ * or below it become zero; the remaining range is rescaled to [0,1]. */
 XGE_API int xgeActionsSetDeadzone(xge_actions *actions,uint32_t action,float deadzone);
+/* Accept only 0 or 1. Disabling keeps bindings but immediately clears
+ * state without a release edge and skips sampling until re-enabled. */
 XGE_API int xgeActionsSetEnabled(xge_actions *actions,uint32_t action,int enabled);
 /* Once per input frame, before querying. NULL read polls XGE and honors consumed
  * keys. Custom read returns finite [-1,1]; invalid input preserves all states.
  * Opposing bindings sum, clamp, then apply a rescaled deadzone. No allocations. */
 XGE_API int xgeActionsUpdate(xge_actions *actions,xge_action_read_proc read,void *user);
+/* Copy the action state without consuming its edges. During a read
+ * callback this returns the state from before the current update. */
 XGE_API int xgeActionsGet(const xge_actions *actions,uint32_t action,xge_action_state_t *out);
 /* Focus loss: clears values/edges without generating synthetic release events. */
 XGE_API void xgeActionsReset(xge_actions *actions);
+/* Clear all action states without release edges, preserving bindings and
+ * settings. Return XGE_ERROR_BUSY without changes during an update. */
 XGE_API int xgeActionsResetChecked(xge_actions *actions);
 #endif
 
@@ -5028,6 +5184,7 @@ XGE_API int xge3dNodeSetLight(xge3d_scene *scene, xge3d_node_t node, const xge3d
 /* Per mesh node, not inherited; defaults to CAST|RECEIVE. Shadow layers still
  * filter casting. Receiving does not affect unlit materials or indirect light. */
 XGE_API int xge3dNodeSetShadowFlags(xge3d_scene *scene, xge3d_node_t node, uint32_t flags);
+/* Read the node's own CAST/RECEIVE bits before shadow layer filtering. */
 XGE_API int xge3dNodeGetShadowFlags(xge3d_scene *scene, xge3d_node_t node, uint32_t *out);
 #define XGE3D_MAX_CASCADES 4
 #define XGE3D_MAX_SHADOW_SPOTS 2
@@ -5105,17 +5262,41 @@ XGE_API int xge3dSceneCreate(xge3d_scene **out);
  * AccessEnd can consume the final reference: do not read scene afterwards.
  * Raw Node user_data is borrowed and is never traced or released. */
 XGE_API int xge3dSceneCreateOwned(xge3d_scene **out);
+/* On the creator thread, retain the same owned scene in *out. Legacy
+ * scenes cannot be shared; failure leaves *out NULL. */
 XGE_API int xge3dSceneShareOwned(xge3d_scene *scene,xge3d_scene **out);
+/* Release one owned scene reference. Discard it iff *consumed is true;
+ * a final release refused off the creator thread leaves it with the caller. */
 XGE_API int xge3dSceneReleaseOwnerChecked(xge3d_scene *scene,bool *consumed);
+/* Release one owned scene reference without reporting consumption. Use
+ * SceneReleaseOwnerChecked if an error may require a retry. */
 XGE_API int xge3dSceneReleaseChecked(xge3d_scene *scene);
+/* Pin an owned scene on its creator thread. Calls may nest; match each
+ * success with AccessEnd after the last use of borrowed results. */
 XGE_API int xge3dSceneAccessBegin(xge3d_scene *scene);
+/* End one creator-thread access. Without an active pin this returns
+ * XGE_ERROR_INVALID_STATE. Dropping the last pin can destroy the scene. */
 XGE_API int xge3dSceneAccessEnd(xge3d_scene *scene);
+/* Borrow the scene's XRT ownership root without retaining it. NULL and
+ * legacy scenes return an empty reference. */
 XGE_API xrtownershipref xge3dSceneOwnership(xge3d_scene *scene);
+/* Return the static hold/drop and claim/restore adapter for a scene
+ * ownership reference, or NULL for an unrecognized reference. */
 XGE_API const xrtownershipadapterv1* xge3dSceneOwnershipAdapterV1(xrtownershipref ref);
+/* Return the scene preparation hooks or NULL for a non-scene reference.
+ * Prepare requires the matching claim token and reports busy if not ready. */
 XGE_API const xrtownershippreparationv1* xge3dSceneOwnershipPreparationV1(xrtownershipref ref);
+/* Return the scene quiescence hooks or NULL for a non-scene reference.
+ * Busy includes outstanding AccessBegin pins. */
 XGE_API const xrtownershipquiescencev1* xge3dSceneOwnershipQuiescenceV1(xrtownershipref ref);
+/* Return the scene finish and checked-drop hooks or NULL for a non-scene
+ * reference. The finish step requires a cleared scene and its claim token. */
 XGE_API const xrtownershipfinishv2* xge3dSceneOwnershipCompletionV2(xrtownershipref ref);
+/* Return the scene finalization hooks or NULL for a non-scene reference.
+ * With the matching claim token, check both Step's result and *complete. */
 XGE_API const xrtownershipfinalizationv1* xge3dSceneOwnershipFinalizationV1(xrtownershipref ref);
+/* Test creator-thread read eligibility without pinning the scene. A claim
+ * blocks reads; a true result does not replace AccessBegin. */
 XGE_API bool xge3dSceneOwnershipReadReady(xrtownershipref ref);
 /* 销毁场景及其节点，附加资源仍按各自引用计数管理。 */
 XGE_API void xge3dSceneFree(xge3d_scene *scene);
@@ -5451,7 +5632,11 @@ XGE_API int xge3dEnvironmentClearIBL(xge3d_environment *environment);
 XGE_API int xge3dRendererCreate(xge3d_renderer **out);
 /* Managed renderer that keeps the creator's graphics context alive. */
 XGE_API int xge3dRendererCreateOwned(xge3d_renderer **out);
+/* Release a managed renderer on its creator thread. Once *consumed is
+ * true the renderer is gone, even if graphics owner cleanup fails. */
 XGE_API int xge3dRendererReleaseOwnerChecked(xge3d_renderer *renderer,bool *consumed);
+/* Release a managed renderer without reporting consumption. Use
+ * RendererReleaseOwnerChecked to distinguish refusal from cleanup failure. */
 XGE_API int xge3dRendererReleaseChecked(xge3d_renderer *renderer);
 /* 释放 3D 渲染器及其内部 GPU 资源。 */
 XGE_API void xge3dRendererFree(xge3d_renderer *renderer);
@@ -5460,8 +5645,14 @@ XGE_API int xge3dTargetCreate(int width, int height, xge3d_target **out);
 /* Managed target keeps the graphics context alive through its final native
  * reference, including any texture view published from it. */
 XGE_API int xge3dTargetCreateOwned(int width,int height,xge3d_target **out);
+/* Release one managed target reference on its creator thread. Discard it
+ * iff *consumed. Live texture views keep the target alive independently. */
 XGE_API int xge3dTargetReleaseOwnerChecked(xge3d_target *target,bool *consumed);
+/* Release a managed target reference without reporting consumption. Use
+ * TargetReleaseOwnerChecked if recovery depends on retaining the reference. */
 XGE_API int xge3dTargetReleaseChecked(xge3d_target *target);
+/* Write both current pixel dimensions. Managed targets require the
+ * creator thread; neither output may be NULL. */
 XGE_API int xge3dTargetSize(const xge3d_target *target,int *width,int *height);
 /* With dynamic 3D textures enabled, a sampled color view pins the same
  * managed target and follows resize. Otherwise returns XGE_ERROR_UNSUPPORTED. */
@@ -5478,7 +5669,12 @@ XGE_API int xge3dTargetReadPixels(xge3d_target *target, void *rgba, size_t size,
 /* 使用给定相机、目标和环境描述渲染场景并可返回统计。 */
 XGE_API int xge3dRender(xge3d_renderer *renderer, xge3d_scene *scene,
     const xge3d_render_desc_t *desc, xge3d_render_stats_t *stats);
+/* Return options that clear color to transparent black and clear depth.
+ * Effective exposure is 1; shadows, fog and IBL are disabled. */
 XGE_API xge3d_frame_options_t xge3dFrameOptionsDefault(void);
+/* Render with required options to target or, if NULL, the current viewport.
+ * Positive IBL intensity requires an environment with IBL data. Requesting
+ * a compiled-out shadow, fog or IBL feature returns XGE_ERROR_UNSUPPORTED. */
 XGE_API int xge3dRenderFrameConfigured(xge3d_renderer *renderer,xge3d_scene *scene,
     const xge3d_camera_t *camera,const xge3d_frame_options_t *options,
     xge3d_target *target,xge3d_environment *environment,xge3d_render_stats_t *stats);
@@ -5487,6 +5683,8 @@ XGE_API int xge3dRenderFrameConfigured(xge3d_renderer *renderer,xge3d_scene *sce
 XGE_API int xge3dRenderFrame(xge3d_renderer *renderer,xge3d_scene *scene,
     const xge3d_camera_t *camera,const float clear_color[4],uint32_t clear_flags,
     float exposure,xge3d_render_stats_t *stats);
+/* Render to a required offscreen target. NULL clear_color selects zero
+ * RGBA; a NULL target is invalid and zeroes stats if supplied. */
 XGE_API int xge3dRenderFrameTo(xge3d_renderer *renderer,xge3d_scene *scene,
     const xge3d_camera_t *camera,xge3d_target *target,const float clear_color[4],
     uint32_t clear_flags,float exposure,xge3d_render_stats_t *stats);
@@ -5529,12 +5727,16 @@ typedef struct xge3d_bloom_info_t {
     uint32_t size, levels, passes; /* Allocated levels; passes in the last Render attempt. */
     uint64_t storage_bytes; /* RGBA16F textures only; excludes driver/program overhead. */
 } xge3d_bloom_info_t;
+/* Return an opt-in four-level bloom preset (strength .08, threshold 1,
+ * knee .5). A new renderer has bloom disabled. */
 XGE_API xge3d_bloom_settings_t xge3dBloomDefault(void);
 /* Copies settings. Default off; textures and shader are lazy. NULL/strength=0
  * skips bloom passes and immediately releases its textures (program is cached).
  * Bloom is added before grading/tone mapping; transparent glow extends alpha
  * coverage while preserving the display-premultiplied public output contract. */
 XGE_API int xge3dRendererSetBloom(xge3d_renderer *renderer,const xge3d_bloom_settings_t *settings);
+/* Set out->size to sizeof(*out) before querying allocated bloom levels,
+ * texture bytes and pass count for the last render attempt. */
 XGE_API int xge3dRendererBloomInfo(const xge3d_renderer *renderer,xge3d_bloom_info_t *out);
 #endif
 #if XGE3D_ENABLE_HEIGHT_FOG
@@ -5544,6 +5746,8 @@ typedef struct xge3d_height_fog_settings_t {
     double height; /* Global Y in metres, independent of SceneSetOrigin. */
     float density, falloff, max_opacity; /* [0,1000] per metre, [0,1000], [0,1]. */
 } xge3d_height_fog_settings_t;
+/* Return a height fog preset at global Y = 0 with density .02 per metre,
+ * falloff .2 and maximum opacity .95. */
 XGE_API xge3d_height_fog_settings_t xge3dHeightFogDefault(void);
 /* Copies settings; NULL/density=0/max_opacity=0 disables. Integrates exponential
  * height density along the view ray without ray marching or auxiliary buffers.
@@ -5588,15 +5792,23 @@ XGE_API int xge3dModelRetireStep(xge3d_model_retirement *token,const xge3d_relea
 XGE_API int xge3dModelRetireInfo(const xge3d_model_retirement *token,xge3d_retirement_info_t *out);
 /* 释放回收令牌；未完成令牌会同步完成剩余清理。 */
 XGE_API int xge3dModelRetireFree(xge3d_model_retirement *token);
+/* Release a managed retirement token and its model reference on the model's
+ * creator thread, even after completion. Discard the token iff *consumed. */
 XGE_API int xge3dModelRetireReleaseOwnerChecked(xge3d_model_retirement *token,bool *consumed);
 /* 返回模型的节点、图元、材质、动画与蒙皮信息。 */
 XGE_API xge3d_model_info_t xge3dModelInfo(const xge3d_model *model);
+/* Copy the model counts to *out. A retiring model or a managed model
+ * accessed off its creator thread returns XGE_ERROR_INVALID_STATE. */
 XGE_API int xge3dModelInfoChecked(const xge3d_model *model,xge3d_model_info_t *out);
 /* Borrowed material; valid while the model or its instance remains alive. */
 XGE_API const xge3d_material *xge3dModelMaterial(const xge3d_model *model, size_t index);
+/* Retain a material from a managed model on its creator thread. An index
+ * outside the source material array returns XGE_OK with *out NULL. */
 XGE_API int xge3dModelMaterialOwned(const xge3d_model *model,size_t index,xge3d_material **out);
 /* 借用指定源节点的 UTF-8 名称。 */
 XGE_API const char *xge3dModelNodeName(const xge3d_model *model, size_t index);
+/* Borrow the UTF-8 name from a live, non-retiring model. An unnamed or
+ * out-of-range source node returns XGE_OK with *out NULL. */
 XGE_API int xge3dModelNodeNameChecked(const xge3d_model *model,size_t index,const char **out);
 #if XGE3D_ENABLE_ANIMATION
 /* SIZE_MAX for invalid indices; result is a source node index. */
@@ -5656,6 +5868,8 @@ XGE_API int xge3dLoaderFree(xge3d_loader *loader);
  * different thread or with a different active GPU context leaves the loader
  * intact for retry. Provider reads must still be safe on the worker. */
 XGE_API int xge3dLoaderCreateOwned(const xge3d_loader_desc_t *desc,xge3d_loader **out);
+/* Cancel requests and join the managed loader's worker on the owner thread.
+ * Discard the loader iff *consumed, even if graphics owner cleanup fails. */
 XGE_API int xge3dLoaderReleaseOwnerChecked(xge3d_loader *loader,bool *consumed);
 /* 提交异步 3D 模型加载请求并返回请求句柄。 */
 XGE_API int xge3dLoaderRequest(xge3d_loader *loader,const char *uri,xge3d_request_t *out_request);
@@ -5711,10 +5925,20 @@ XGE_API xge3d_clip_info_t xge3dClipInfo(const xge3d_clip *clip);
 XGE_API const char *xge3dClipNodeName(const xge3d_clip *clip, size_t source_node);
 /* Managed clips retain a managed model and use its creating thread. */
 XGE_API int xge3dClipFromModelOwned(xge3d_model *model,size_t animation,xge3d_clip **out);
+/* Retain the same managed clip on its creator thread. Release the new
+ * reference independently; failure leaves *out NULL. */
 XGE_API int xge3dClipShareOwned(xge3d_clip *clip,xge3d_clip **out);
+/* Release one managed clip reference. A wrong-thread call leaves *consumed
+ * false; the final release also drops the clip's model reference. */
 XGE_API int xge3dClipReleaseOwnerChecked(xge3d_clip *clip,bool *consumed);
+/* Release one managed clip reference on its creator thread without
+ * reporting consumption. Layer references keep the clip alive. */
 XGE_API int xge3dClipReleaseChecked(xge3d_clip *clip);
+/* Read duration, track and source node counts and a name borrowed from
+ * the clip's model. Failure zeroes a supplied output. */
 XGE_API int xge3dClipInfoChecked(const xge3d_clip *clip,xge3d_clip_info_t *out);
+/* Borrow a source node name from the clip's model. Unnamed and out-of-range
+ * nodes both return XGE_OK with *out NULL. */
 XGE_API int xge3dClipNodeNameChecked(const xge3d_clip *clip,size_t source_node,const char **out);
 /* 为场景中的模型根节点创建动画器。 */
 XGE_API int xge3dAnimatorCreate(xge3d_scene *scene, xge3d_node_t model_root, xge3d_animator **out);
@@ -5723,7 +5947,11 @@ XGE_API void xge3dAnimatorFree(xge3d_animator *animator);
 /* Managed animators retain the scene, its model and all clips used by layers
  * and transitions. The model-root handle remains generation checked. */
 XGE_API int xge3dAnimatorCreateOwned(xge3d_scene *scene,xge3d_node_t model_root,xge3d_animator **out);
+/* Close a managed animator on its creator thread. If the scene reference
+ * cannot be released, *consumed stays false and the animator is retained. */
 XGE_API int xge3dAnimatorReleaseOwnerChecked(xge3d_animator *animator,bool *consumed);
+/* Release a managed animator and its layer and transition references. Use
+ * AnimatorReleaseOwnerChecked to check consumption on error. */
 XGE_API int xge3dAnimatorReleaseChecked(xge3d_animator *animator);
 /* 返回动画层的默认播放和混合设置。 */
 XGE_API xge3d_animation_layer_t xge3dAnimationLayerDefault(void);
@@ -5747,6 +5975,8 @@ typedef struct xge3d_playback_info_t {
 XGE_API int xge3dAnimatorPlay(xge3d_animator *animator,int layer,xge3d_clip *clip,
     const xge3d_animation_layer_t *desc,float fade_seconds);
 typedef struct xge3d_animation_options_t { float time,speed,weight;int loop; } xge3d_animation_options_t;
+/* Write looping playback from time zero at unit speed and weight. NULL
+ * is a no-op. */
 XGE_API void xge3dAnimationOptionsDefaultInto(xge3d_animation_options_t *out);
 /* Independently sized, synchronous mask and retargeting inputs. */
 XGE_API int xge3dAnimatorPlayArrays(xge3d_animator *animator,int layer,xge3d_clip *clip,
@@ -5760,7 +5990,11 @@ XGE_API int xge3dAnimatorPlayConfigured(xge3d_animator *animator,int layer,xge3d
 /* Fade gain without changing the clip. Zero weight still advances/emits events,
  * as SetLayerWeight does; use Play(NULL) to stop/release after a fade. */
 XGE_API int xge3dAnimatorFadeLayer(xge3d_animator *animator,int layer,float weight,float seconds);
+/* Set global pause (1) or resume (0) for playback and fades. Per-layer
+ * pause flags are preserved. */
 XGE_API int xge3dAnimatorSetPaused(xge3d_animator *animator,int paused);
+/* Pause (1) or resume (0) one layer's playback and fades. Resuming a
+ * layer does not override global pause. */
 XGE_API int xge3dAnimatorSetLayerPaused(xge3d_animator *animator,int layer,int paused);
 /* Initialize size. Finished means a non-looping clip reached its endpoint;
  * it holds that pose until replaced/stopped. Empty layers are not finished.
@@ -5940,10 +6174,19 @@ typedef struct xge3d_asset_memory_t {
  * Loaded assets are creator-thread resources. Scene nodes retain their assets
  * independently, including when moved outside the original instance root. */
 XGE_API int xge3dModelLoadOwned(const char *uri,xge3d_decode_budget *budget,xge3d_model **out);
+/* Decode a copy of 1..INT_MAX bytes into a managed model. base_uri is
+ * used for external assets. The decode budget is optional; failure leaves
+ * *out NULL. */
 XGE_API int xge3dModelLoadMemoryOwned(const void *data,size_t size,const char *base_uri,
     xge3d_decode_budget *budget,xge3d_model **out);
+/* Retain the same managed model on its creator thread. Retirement blocks
+ * new references; failure leaves *out NULL. */
 XGE_API int xge3dModelShareOwned(xge3d_model *model,xge3d_model **out);
+/* Release one managed model reference on its creator thread. Discard it
+ * iff *consumed, even if final graphics owner cleanup fails. */
 XGE_API int xge3dModelReleaseOwnerChecked(xge3d_model *model,bool *consumed);
+/* Release one managed model reference without reporting consumption. Use
+ * ModelReleaseOwnerChecked when deciding whether to retry. */
 XGE_API int xge3dModelReleaseChecked(xge3d_model *model);
 /* 在共享解码配额约束下从 URI 加载模型。 */
 XGE_API int xge3dModelLoadBudget(const char *uri,xge3d_decode_budget *budget,xge3d_model **out);
@@ -5985,7 +6228,11 @@ XGE_API int xge3dModelInstanceBegin(xge3d_scene *scene, xge3d_model *model,
  * creator-thread Step, Take and release. Free cancels synchronously. */
 XGE_API int xge3dModelInstanceBeginOwned(xge3d_scene *scene, xge3d_model *model,
     xge3d_node_t parent, xge3d_instance_builder **out);
+/* Close the managed builder on its creator thread, destroying any untaken
+ * instance. Retry cleanup only if *consumed is false. */
 XGE_API int xge3dModelInstanceReleaseOwnerChecked(xge3d_instance_builder *builder,bool *consumed);
+/* Release a managed builder without reporting consumption. A root already
+ * published by ModelInstanceTake remains in the scene. */
 XGE_API int xge3dModelInstanceReleaseChecked(xge3d_instance_builder *builder);
 /* 按节点数和软时间预算推进模型实例构建。 */
 XGE_API int xge3dModelInstanceStep(xge3d_instance_builder *builder,
@@ -6008,17 +6255,28 @@ typedef struct xge3d_skin_binding_t {
  * validates all joints/weights; failure preserves the old skin. NULL unbinds.
  * Multiple meshes may use the SAME joint nodes without extra animators. */
 XGE_API int xge3dNodeBindSkin(xge3d_scene *scene, xge3d_node_t node, const xge3d_skin_binding_t *binding);
+/* Copy a nonempty joint array in mesh index order. Supply one inverse bind
+ * matrix per joint or NULL and zero for identity matrices. Use NodeBindSkin
+ * with NULL to unbind. */
 XGE_API int xge3dNodeBindSkinArrays(xge3d_scene *scene,xge3d_node_t node,
     const xge3d_node_t *joints,size_t count,const xge3d_mat4_t *inverse_bind,size_t inverse_count);
 /* Owned snapshot of consecutive native matrices, allocated by xrtMalloc. */
 XGE_API int xge3dNodeSkinPaletteBytes(xge3d_scene *scene,xge3d_node_t node,uint8_t **out,uint64_t *size);
+/* Copy one current mesh-local skin matrix by zero-based joint index.
+ * An unskinned node or out-of-range joint returns XGE_ERROR_NOT_FOUND. */
 XGE_API int xge3dNodeSkinMatrixAt(xge3d_scene *scene,xge3d_node_t node,size_t joint,xge3d_mat4_t *out);
 /* Copies the current mesh-local matrices once. Requires an owned scene.
  * The result has no scene/GPU references and stays valid across pose changes,
  * node deletion and engine shutdown. Use and retire it on its creator thread. */
 typedef struct xge3d_skin_palette xge3d_skin_palette;
+/* Pin an owned scene for the copy and return one independent reference to
+ * the current palette. An unskinned node returns XGE_ERROR_NOT_FOUND. */
 XGE_API int xge3dNodeAcquireSkinPalette(xge3d_scene *scene,xge3d_node_t node,xge3d_skin_palette **out);
+/* Retain the same immutable palette on its creator thread. A wrong thread
+ * or reference count overflow returns XGE_ERROR_INVALID_STATE. */
 XGE_API int xge3dSkinPaletteAddRef(xge3d_skin_palette *palette);
+/* Release one palette reference on its creator thread. The last release
+ * invalidates all borrowed matrix pointers. */
 XGE_API int xge3dSkinPaletteReleaseChecked(xge3d_skin_palette *palette);
 /* Borrowed immutable array. Keep a palette reference while accessing it. */
 XGE_API int xge3dSkinPaletteMatrices(const xge3d_skin_palette *palette,const xge3d_mat4_t **data,size_t *count);
@@ -6050,6 +6308,8 @@ typedef struct xge3d_cache_stats_t {
     uint64_t cpu_storage_bytes,gpu_required_bytes,hits,misses,coalesced,evictions,shared_textures;
     int over_budget; /* Live client references/requests are never forcibly evicted. */
 } xge3d_cache_stats_t;
+/* Return a soft target of 64 models and a limit of 256 request handles,
+ * with no byte limits, decode budget or provider flag. */
 XGE_API xge3d_cache_desc_t xge3dCacheDefault(void);
 /* Explicit owner-thread object; no hidden global cache and no cross-context
  * GPU reuse. Local file keys are absolute lexical paths (not symlink identity).
@@ -6059,7 +6319,11 @@ XGE_API int xge3dCacheCreate(const xge3d_cache_desc_t *desc,xge3d_cache **out);
 /* Managed cache and models keep independent graphics owners. Shared assets
  * published by this cache reject in-place mutation. */
 XGE_API int xge3dCacheCreateOwned(const xge3d_cache_desc_t *desc,xge3d_cache **out);
+/* Close on the owner thread, joining the loader if present and releasing
+ * all requests and cache references. Client model references remain valid. */
 XGE_API int xge3dCacheFree(xge3d_cache *cache);
+/* Close a managed cache and report whether it was consumed. Retry close
+ * only if *consumed is false; the loader may already have shut down. */
 XGE_API int xge3dCacheReleaseOwnerChecked(xge3d_cache *cache,bool *consumed);
 /* Returns an owned model reference. Shared models/materials/textures are treated
  * as immutable; instance node colors/material overrides remain independent. */
@@ -6067,7 +6331,11 @@ XGE_API int xge3dCacheLoad(xge3d_cache *cache,const char *uri,xge3d_model **out)
 /* Remove unused entries to meet soft targets. Clear removes all UNUSED entries.
  * Budgets exclude decode peaks, instances, allocator and driver overhead. */
 XGE_API int xge3dCacheTrim(xge3d_cache *cache);
+/* Evict unused entries even below the soft targets. Outstanding request
+ * handles and external model references prevent eviction. */
 XGE_API int xge3dCacheClear(xge3d_cache *cache);
+/* Set out->size to sizeof(*out). Read storage and counters without resetting
+ * them. The requests field counts handles; pending counts loader jobs. */
 XGE_API int xge3dCacheStats(xge3d_cache *cache,xge3d_cache_stats_t *out);
 #if XGE3D_ENABLE_ASYNC
 typedef struct xge3d_cache_request_t {uint64_t slot,cache;} xge3d_cache_request_t;
@@ -6075,10 +6343,21 @@ typedef struct xge3d_cache_request_t {uint64_t slot,cache;} xge3d_cache_request_
  * cancellation/lifetime. Last-subscriber cancellation cancels underlying work.
  * Failed keys may be requested again; earlier failed requests remain terminal. */
 XGE_API int xge3dCacheRequest(xge3d_cache *cache,const char *uri,xge3d_cache_request_t *out);
+/* Poll one request without consuming it. XGE_OK means the query succeeded;
+ * inspect state, result and pending_cleanup for the job outcome. */
 XGE_API int xge3dCacheStatus(xge3d_cache *cache,xge3d_cache_request_t request,xge3d_request_info_t *out);
+/* Cancel this subscription only. The last active subscriber cancels the
+ * job. The handle remains queryable and still needs CacheRelease. */
 XGE_API int xge3dCacheCancel(xge3d_cache *cache,xge3d_cache_request_t request);
+/* Invalidate the request handle, cancelling its subscription if still
+ * active. Other subscribers retain their own handles. */
 XGE_API int xge3dCacheRelease(xge3d_cache *cache,xge3d_cache_request_t request);
+/* Retain the ready model for the caller and release this request on
+ * success. Cancelled or unready requests return XGE_ERROR_INVALID_STATE. */
 XGE_API int xge3dCacheTake(xge3d_cache *cache,xge3d_cache_request_t request,xge3d_model **out);
+/* Advance loader work under the required upload budget, publish ready
+ * models and trim the cache. Stats are optional; check each request for
+ * individual failures. */
 XGE_API int xge3dCachePump(xge3d_cache *cache,const xge3d_upload_budget_t *budget,xge3d_upload_stats_t *out);
 #endif
 #endif
@@ -6109,31 +6388,64 @@ typedef struct xge3d_collision_stats_t { size_t colliders, triangle_bvh_bytes;ui
 typedef struct xge3d_shape_settings_t {
     int type;xge3d_vec3_t center,half_extents;float radius,half_height;
 } xge3d_shape_settings_t;
+/* Return settings centered at the origin with radius, half-height and
+ * all half-extents set to .5. Pass a mesh separately for mesh colliders. */
 XGE_API xge3d_shape_settings_t xge3dShapeSettingsDefault(int type);
+/* Select all query layers and exclude no subtree. Render visibility does
+ * not filter explicit colliders. */
 XGE_API xge3d_collision_filter_t xge3dCollisionFilterDefault(void);
+/* Copy the required settings. XGE3D_SHAPE_MESH requires and retains a mesh;
+ * other types require NULL. To clear, pass NULL as the shape to NodeSetCollider. */
 XGE_API int xge3dNodeSetColliderSettings(xge3d_scene *scene,xge3d_node_t node,
     const xge3d_shape_settings_t *shape,xge3d_mesh *mesh);
+/* Copy the collider parameters without its mesh. No collider returns
+ * XGE_ERROR_NOT_FOUND and zeroes *out. */
 XGE_API int xge3dNodeColliderSettings(xge3d_scene *scene,xge3d_node_t node,xge3d_shape_settings_t *out);
+/* Retain the collider mesh independently of the node. A valid node with
+ * no collider or a primitive collider returns XGE_OK with *out NULL. */
 XGE_API int xge3dNodeColliderMeshOwned(xge3d_scene *scene,xge3d_node_t node,xge3d_mesh **out);
 /* Reusable bounded result storage. With zero capacity, queries only count. */
 typedef struct xge3d_query_results xge3d_query_results;
 typedef struct xge3d_query_results_info_t {size_t capacity,written,required;} xge3d_query_results_info_t;
+/* Create reusable node-handle storage for AABB and overlap queries.
+ * Use and release it on the creating thread; zero capacity only counts. */
 XGE_API int xge3dNodeResultsCreate(size_t capacity,xge3d_query_results **out);
+/* Resize node or contact storage on its creator thread. Success resets
+ * both written and required, even if capacity is unchanged. */
 XGE_API int xge3dQueryResultsResize(xge3d_query_results *results,size_t capacity);
+/* Read capacity, the stored prefix length (written) and the full match
+ * count (required), including after XGE_ERROR_BUFFER_TOO_SMALL. */
 XGE_API int xge3dQueryResultsInfo(const xge3d_query_results *results,xge3d_query_results_info_t *out);
+/* Copy the node handle at a zero-based index. Contact results are invalid
+ * here; an index at or beyond written returns XGE_ERROR_NOT_FOUND. */
 XGE_API int xge3dQueryResultsNodeAt(const xge3d_query_results *results,size_t index,xge3d_node_t *out);
+/* Free node or contact results on their creator thread. Wrong-thread
+ * release returns XGE_ERROR_INVALID_STATE with *consumed false. */
 XGE_API int xge3dQueryResultsRelease(xge3d_query_results *results,bool *consumed);
+/* Free either result type on its creator thread without a consumed flag.
+ * On failure the caller still owns the storage. */
 XGE_API int xge3dQueryResultsReleaseChecked(xge3d_query_results *results);
+/* Select all query layers but skip nodes hidden directly or by an ancestor. */
 XGE_API xge3d_query_filter_t xge3dQueryFilterDefault(void);
+/* Collect nodes whose spatial bounds intersect box. Zero capacity counts;
+ * short nonzero storage keeps a prefix and returns XGE_ERROR_BUFFER_TOO_SMALL. */
 XGE_API int xge3dSceneQueryAabbInto(xge3d_scene *scene,const xge3d_aabb_t *box,
     const xge3d_query_filter_t *filter,xge3d_query_results *results);
+/* Collect colliders overlapping a sphere, box or capsule under a nonsingular
+ * affine transform. Use node results; a short buffer retains the prefix
+ * and the full required count. */
 XGE_API int xge3dSceneOverlapInto(xge3d_scene *scene,const xge3d_shape_settings_t *shape,
     const xge3d_mat4_t *world,const xge3d_collision_filter_t *filter,xge3d_query_results *results);
+/* Translate a sphere, box or capsule by motion and return the earliest
+ * collider hit. Initial overlap has fraction zero; a miss returns
+ * XGE_ERROR_NOT_FOUND. */
 XGE_API int xge3dSceneSweepSettings(xge3d_scene *scene,const xge3d_shape_settings_t *shape,const xge3d_mat4_t *world,
     xge3d_vec3_t motion,const xge3d_collision_filter_t *filter,xge3d_collision_hit_t *out);
 /* Default sphere radius .5. Explicit colliders ignore render visibility and use
  * NodeSetLayers' query layers. Affine transforms apply to the complete shape. */
 XGE_API xge3d_shape_t xge3dShapeDefault(int type);
+/* Copy the shape and retain its mesh, or pass NULL to remove the collider.
+ * A failed replacement leaves the existing collider intact. */
 XGE_API int xge3dNodeSetCollider(xge3d_scene *scene,xge3d_node_t node,const xge3d_shape_t *shape);
 /* Borrowed mesh in the returned shape; NULL binding is reported NOT_FOUND. */
 XGE_API int xge3dNodeGetCollider(xge3d_scene *scene,xge3d_node_t node,xge3d_shape_t *out);
@@ -6146,8 +6458,12 @@ XGE_API int xge3dSceneOverlapShape(xge3d_scene *scene,const xge3d_shape_t *shape
  * penetration solution. Near-touch tolerance is 1e-5 m. No rigid-body solver. */
 XGE_API int xge3dSceneSweepShape(xge3d_scene *scene,const xge3d_shape_t *shape,const xge3d_mat4_t *world,
     xge3d_vec3_t motion,const xge3d_collision_filter_t *filter,xge3d_collision_hit_t *out);
+/* Cast against explicit colliders, normalizing the direction. max_distance
+ * must be positive and finite. Return XGE_ERROR_NOT_FOUND on a miss. */
 XGE_API int xge3dSceneCollisionRaycast(xge3d_scene *scene,const xge3d_ray_t *ray,float max_distance,
     const xge3d_collision_filter_t *filter,xge3d_collision_hit_t *out);
+/* Count all live colliders, but count triangle BVH storage only once per
+ * mesh. Reading the cumulative triangle test count does not reset it. */
 XGE_API int xge3dSceneCollisionStats(xge3d_scene *scene,xge3d_collision_stats_t *out);
 #endif
 #if XGE3D_ENABLE_SCENE
@@ -6155,16 +6471,27 @@ XGE_API int xge3dSceneCollisionStats(xge3d_scene *scene,xge3d_collision_stats_t 
 /* Matrix getters preserve exact affine transforms. TRS getter rejects singular
  * or sheared matrices with UNSUPPORTED and leaves output unchanged. */
 XGE_API int xge3dNodeGetTransform(xge3d_scene *scene,xge3d_node_t node,xge3d_transform_t *out);
+/* Write the parent handle. A scene root returns XGE_OK with a zero handle;
+ * an invalid node returns XGE_ERROR_INVALID_ARGUMENT. */
 XGE_API int xge3dNodeGetParent(xge3d_scene *scene,xge3d_node_t node,xge3d_node_t *out);
 /* Zero parent enumerates scene roots. Order is unspecified; stale handles fail. */
 XGE_API size_t xge3dNodeChildCount(xge3d_scene *scene,xge3d_node_t parent);
+/* Return a child by zero-based index, or a scene root for a zero parent.
+ * An invalid parent or out-of-range index returns a zero handle. */
 XGE_API xge3d_node_t xge3dNodeChildAt(xge3d_scene *scene,xge3d_node_t parent,size_t index);
+/* Copy the name (at most 1 MiB including the terminator). NULL or an
+ * empty string clears it. Failure preserves the previous name. */
 XGE_API int xge3dNodeSetName(xge3d_scene *scene,xge3d_node_t node,const char *name);
 /* Borrowed until rename/delete. NULL means unnamed or invalid. UTF-8 byte match. */
 XGE_API const char *xge3dNodeName(xge3d_scene *scene,xge3d_node_t node);
+/* Find the first exact byte match in the subtree including root, or the
+ * whole scene for a zero root. A miss returns XGE_ERROR_NOT_FOUND and
+ * a zero handle. */
 XGE_API int xge3dNodeFind(xge3d_scene *scene,xge3d_node_t root,const char *name,xge3d_node_t *out);
 /* Borrowed application pointer, never freed by XGE. Clone clears it by default. */
 XGE_API int xge3dNodeSetUserData(xge3d_scene *scene,xge3d_node_t node,void *data);
+/* Borrow the application pointer without retaining it. NULL means an
+ * invalid node or no pointer set. */
 XGE_API void *xge3dNodeUserData(xge3d_scene *scene,xge3d_node_t node);
 /* Store an independent snapshot of plain XRT data and release it with the
  * node. NULL clears the attachment. Pointer values, handles, nominal objects
@@ -6206,9 +6533,16 @@ typedef struct xge3d_scene_node_defaults_t {
     xge3d_transform_t transform;
     uint32_t flags;
 } xge3d_scene_node_defaults_t;
+/* Return an unnamed node descriptor with no assets, identity transform,
+ * zero flags and the loaded hierarchy's root as parent. */
 XGE_API xge3d_scene_node_desc_t xge3dSceneNodeDefault(void);
+/* Return the pointer-free defaults: SIZE_MAX parent, identity transform
+ * and zero flags. */
 XGE_API xge3d_scene_node_defaults_t xge3dSceneNodeDefaultsGet(void);
+/* Return the SIZE_MAX parent index that attaches a descriptor directly
+ * to the root created by scene loading. */
 XGE_API size_t xge3dSceneRootParent(void);
+/* Write the identity transform (unit scale). NULL is a no-op. */
 XGE_API void xge3dSceneNodeTransformDefault(xge3d_transform_t *out);
 /* Declarative C data, not a new file format. Parent indices must precede child;
  * supports existing glTF through a resolver (e.g. CacheLoad). Host parses its
@@ -6228,6 +6562,9 @@ XGE_API int xge3dSceneLoadOwned(xge3d_scene *scene,xge3d_node_t parent,
  * requires a model. A failed callback or Set discards its retained output. */
 typedef struct xge3d_scene_model_output_t xge3d_scene_model_output_t;
 typedef int (*xge3d_scene_model_resolver_proc)(const xstrview *uri,xge3d_scene_model_output_t *output,void *user);
+/* Retain a managed model for this resolver call without consuming the
+ * caller's reference. A second call after success marks the output
+ * XGE_ERROR_INVALID_STATE. */
 XGE_API int xge3dSceneModelOutputSet(xge3d_scene_model_output_t *output,xge3d_model *model);
 /* Same staging and model ownership as SceneLoadOwned, with caller resolution
  * for URI rows. A nested managed load on this scene returns XGE_ERROR_BUSY. */
@@ -6255,15 +6592,27 @@ XGE_API int xge3dTextureFromTarget(xge3d_target *target,xge3d_texture **out);
  * Colors are straight linear RGBA, geometry is relative to the scene origin.
  * Lazy GPU allocation; drawn before postprocessing, no depth writes. */
 XGE_API void xge3dDebugClear(xge3d_renderer *renderer);
+/* Queue a persistent line with straight linear RGB in [0,64] and alpha
+ * in [0,1]. depth_test must be 0 or 1. Clear with DebugClear. */
 XGE_API int xge3dDebugLine(xge3d_renderer *renderer,xge3d_vec3_t a,xge3d_vec3_t b,const float color[4],int depth_test);
+/* Queue the 12 edges of box after applying world to its corners. Failure
+ * leaves the previous debug queue intact. */
 XGE_API int xge3dDebugBox(xge3d_renderer *renderer,const xge3d_aabb_t *box,const xge3d_mat4_t *world,const float color[4],int depth_test);
+/* Queue red X, green Y and blue Z axes from the transformed origin.
+ * The nonnegative length is measured before applying world. */
 XGE_API int xge3dDebugAxes(xge3d_renderer *renderer,const xge3d_mat4_t *world,float length,int depth_test);
 #if XGE3D_ENABLE_COLLISION
+/* Queue a transformed wireframe of the shape, using triangle edges for
+ * meshes. Failure rolls back lines added by this call. */
 XGE_API int xge3dDebugShape(xge3d_renderer *renderer,const xge3d_shape_t *shape,const xge3d_mat4_t *world,const float color[4],int depth_test);
+/* Queue a wireframe from value settings. Supply a mesh exactly for
+ * XGE3D_SHAPE_MESH; only the generated lines are retained. */
 XGE_API int xge3dDebugShapeSettings(xge3d_renderer *renderer,const xge3d_shape_settings_t *shape,xge3d_mesh *mesh,
     const xge3d_mat4_t *world,const float color[4],int depth_test);
 #endif
 #if XGE3D_ENABLE_ANIMATION
+/* Queue a line to the nearest ancestor in the same skin for each joint
+ * that has one. Rebuild the lines to reflect pose changes. */
 XGE_API int xge3dDebugSkeleton(xge3d_renderer *renderer,xge3d_scene *scene,xge3d_node_t skinned_node,const float color[4],int depth_test);
 #endif
 #endif
@@ -6285,7 +6634,10 @@ typedef struct xge3d_motion_result_t {
  * Zero-volume query shapes may report UNSUPPORTED for penetration resolution. */
 XGE_API int xge3dSceneContactShape(xge3d_scene *scene,const xge3d_shape_t *shape,const xge3d_mat4_t *world,
     const xge3d_collision_filter_t *filter,xge3d_contact_t *contacts,size_t capacity,size_t *count);
+/* Return size-initialized settings with 8 iterations per phase, a .001 m
+ * margin and at most 1 m of overlap recovery. */
 XGE_API xge3d_motion_settings_t xge3dMotionDefault(void);
+/* Write MotionDefault settings, including the size field. NULL is a no-op. */
 XGE_API void xge3dMotionDefaultInto(xge3d_motion_settings_t *out);
 /* Pure query: never moves a node. Recovers overlaps then sweeps/slides a convex
  * shape, with finite iteration/distance limits. LIMITED exposes unresolved work.
@@ -6293,10 +6645,20 @@ XGE_API void xge3dMotionDefaultInto(xge3d_motion_settings_t *out);
 XGE_API int xge3dSceneMoveShape(xge3d_scene *scene,const xge3d_shape_t *shape,const xge3d_mat4_t *world,
     xge3d_vec3_t movement,const xge3d_collision_filter_t *filter,const xge3d_motion_settings_t *settings,
     xge3d_motion_result_t *out);
+/* Create creator-thread storage for SceneContactInto, distinct from node
+ * results. Zero capacity counts contacts without storing them. */
 XGE_API int xge3dContactResultsCreate(size_t capacity,xge3d_query_results **out);
+/* Copy a contact by zero-based index. Node results are invalid here; an
+ * index at or beyond written returns XGE_ERROR_NOT_FOUND. */
 XGE_API int xge3dQueryResultsContactAt(const xge3d_query_results *results,size_t index,xge3d_contact_t *out);
+/* Store the deepest contact per overlapping collider in contact results.
+ * Zero capacity counts; short nonzero storage returns XGE_ERROR_BUFFER_TOO_SMALL
+ * with a readable prefix. */
 XGE_API int xge3dSceneContactInto(xge3d_scene *scene,const xge3d_shape_settings_t *shape,
     const xge3d_mat4_t *world,const xge3d_collision_filter_t *filter,xge3d_query_results *results);
+/* Compute convex motion without moving a node. Set out->size to sizeof(*out);
+ * NULL settings use MotionDefault. Displacement includes overlap recovery;
+ * check XGE3D_MOTION_LIMITED for unresolved work. */
 XGE_API int xge3dSceneMoveSettings(xge3d_scene *scene,const xge3d_shape_settings_t *shape,const xge3d_mat4_t *world,
     xge3d_vec3_t movement,const xge3d_collision_filter_t *filter,const xge3d_motion_settings_t *settings,
     xge3d_motion_result_t *out);
@@ -6346,6 +6708,8 @@ typedef struct xge3d_billboard_t {
 /* Persistent queue, sorted back-to-front with automatic adjacent batching.
  * Camera-facing quads, straight linear color; no depth writes or shadow casting. */
 XGE_API xge3d_billboard_t xge3dBillboardDefault(void);
+/* Replace the persistent queue, copying up to 65,536 items and retaining
+ * their textures. Zero count clears the queue; failure preserves it. */
 XGE_API int xge3dBillboardsSet(xge3d_renderer *renderer,const xge3d_billboard_t *items,size_t count);
 
 typedef struct xge3d_billboard_color_t { float r,g,b,a; } xge3d_billboard_color_t;
@@ -6357,6 +6721,8 @@ typedef struct xge3d_billboard_geometry_t {
     xge3d_billboard_uv_t uv;
     int blend,depth_test;
 } xge3d_billboard_geometry_t;
+/* Return a white unit quad at the origin with full UVs, zero rotation,
+ * alpha blending and depth testing enabled. */
 XGE_API xge3d_billboard_geometry_t xge3dBillboardGeometryDefault(void);
 /* Same persistent queue and validation as BillboardsSet. Each element uses
  * the selected texture, retained by the renderer on successful submission. */
@@ -6371,12 +6737,21 @@ typedef struct xge3d_billboard_batch xge3d_billboard_batch;
  * rows, the renderer's submission limit. Zero rows creates an empty batch. */
 XGE_API int xge3dBillboardBatchCreate(const xge3d_billboard_geometry_t *items,
     size_t count,xge3d_billboard_batch **out);
+/* Retain the immutable batch without copying rows. Pair each successful
+ * retain with BillboardBatchFree. */
 XGE_API int xge3dBillboardBatchAddRef(xge3d_billboard_batch *batch);
 /* Returns an independent reference to the same immutable geometry. */
 XGE_API int xge3dBillboardBatchShareOwned(xge3d_billboard_batch *batch,xge3d_billboard_batch **out);
+/* Drop one batch reference. The final release frees its geometry. NULL
+ * is a no-op. */
 XGE_API void xge3dBillboardBatchFree(xge3d_billboard_batch *batch);
+/* Borrow the immutable rows while holding a batch reference. Both outputs
+ * are required; an empty batch returns NULL and zero. */
 XGE_API int xge3dBillboardBatchGetGeometry(const xge3d_billboard_batch *batch,
     const xge3d_billboard_geometry_t **items,size_t *count);
+/* Copy batch rows to the renderer queue using one texture (NULL for white).
+ * The renderer retains the texture for submitted rows, not the batch.
+ * An empty batch clears the queue. */
 XGE_API int xge3dBillboardsSetBatch(xge3d_renderer *renderer,
     const xge3d_billboard_batch *batch,xge3d_texture *texture);
 /* The texture count must equal the batch row count. NULL entries use white.
@@ -6395,14 +6770,24 @@ typedef struct xge3d_particle_desc_t {
     int columns,rows;float fps; /* Grid sequence; 1x1 disables animation. */
 } xge3d_particle_desc_t;
 typedef struct xge3d_particle_info_t { uint32_t size,alive;uint64_t emitted,dropped; } xge3d_particle_info_t;
+/* Return a size-initialized emitter with capacity 256, seed 1, a rate of
+ * 30 particles per second and lifetimes from .5 to 1.5 seconds. */
 XGE_API xge3d_particle_desc_t xge3dParticlesDefault(void);
 /* CPU-only bounded storage. Deterministic for the same seed and update steps. */
 XGE_API int xge3dParticlesCreate(const xge3d_particle_desc_t *desc,xge3d_particles **out);
+/* Free the emitter and its live particle storage. Independent billboard
+ * snapshots remain valid. NULL is a no-op. */
 XGE_API void xge3dParticlesFree(xge3d_particles *particles);
+/* Move the emitter for future particles only. Coordinates must be finite
+ * and at most 1e12 in magnitude. */
 XGE_API int xge3dParticlesSetPosition(xge3d_particles *particles,xge3d_vec3_t position);
+/* Emit a burst immediately up to the remaining capacity. Excess particles
+ * increase the dropped count without making the call fail. */
 XGE_API int xge3dParticlesEmit(xge3d_particles *particles,uint32_t count);
 /* emit=0 drains existing particles. dt in [0,1]; integration substeps <=1/60 s. */
 XGE_API int xge3dParticlesUpdate(xge3d_particles *particles,float dt,int emit);
+/* Set out->size to sizeof(*out). Read the live count and cumulative emitted
+ * and dropped totals without resetting them. */
 XGE_API int xge3dParticlesInfo(const xge3d_particles *particles,xge3d_particle_info_t *out);
 /* Writes caller-owned billboard descriptions, borrowing texture. Short capacity
  * returns required count and BUFFER_TOO_SMALL. Submit to BillboardsSet to retain. */
