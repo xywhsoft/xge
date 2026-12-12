@@ -63,14 +63,6 @@ typedef struct xui_code_edit_wrap_bidi_row_t {
 	uint32_t iUseStamp;
 } xui_code_edit_wrap_bidi_row_t;
 
-typedef struct {
-	xui_visual_bidi_line* shape;
-	int rowStart, rowEnd, first, last, size;
-	float width;
-	bool fits;
-	char text[]; /* Projected row followed by the unmodified preview cache key. */
-} xui_code_edit_long_preview_t;
-
 typedef struct xui_code_edit_line_layout_t {
     int bValid; /* only a complete geometry payload may be reused */
 	uint32_t iDocumentVersion;
@@ -98,7 +90,6 @@ typedef struct xui_code_edit_line_layout_t {
 	xui_text_bidi pWrapParagraph;
 	char* sWrapPaintText;
 	xui_code_edit_wrap_bidi_row_t* pWrapBidi;
-	xui_code_edit_long_preview_t* pWrapPreview;
 	int iWrapBidiCount;
 	bool bLongWrapBidi;
 	bool bWrapParagraphResolved;
@@ -154,7 +145,6 @@ typedef struct xui_code_edit_data_t {
     int iCacheActivity; /* 1 native mutation, 2 whole native consumer */
     int bProducingLineLayout; /* uses the previous pointer-alignment padding */
 	bool bPaintingLongWrapRow;
-	bool bPaintingLongWrapPreview;
 	bool bPaintingWrapProjection;
 	xui_context pContext;
 	xui_widget pOwner;
@@ -360,6 +350,7 @@ static int __xuiCodeEditAlive(xui_context pContext, xui_widget pWidget,
 #define XUI_CODE_EDIT_BRACKET_SCAN_BYTES 65536
 #define XUI_CODE_EDIT_LINE_LAYOUT_CACHE_CAPACITY 96
 #define XUI_CODE_EDIT_LONG_WRAP_ROW_CACHE_CAPACITY 128
+#define XUI_CODE_EDIT_PROJECTION_ASCII_CONTEXT 48
 #define XUI_CODE_EDIT_ASSIST_NONE 0
 #define XUI_CODE_EDIT_ASSIST_SIGNATURE 1
 #define XUI_CODE_EDIT_ASSIST_HINT 2
@@ -471,7 +462,7 @@ static int __xuiCodeEditWrapVisualRowLine(xui_code_edit_data_t* pData,
 	int iVisualRow, int* pSegmentRow);
 static int __xuiCodeEditWrapMeasureViewport(xui_widget pWidget,
 	xui_code_edit_data_t* pData, float fWrapWidth, float fLineHeight,
-	float fViewportHeight);
+	float fViewportHeight, bool* pProbeOverflow);
 static int __xuiCodeEditGetOffsetRect(xui_widget pWidget, int iOffset,
 	const xui_code_selection_t* pCaret, xui_rect_t* pRect);
 
@@ -1045,8 +1036,11 @@ static xui_code_edit_wrap_projection_t* __xuiCodeEditWrapProjection(xui_code_edi
 	if ( !data || !data->bWordWrap || !data->pWrapTree ) return NULL;
 	xui_code_edit_wrap_projection_t* view = &data->tWrapProjection;
 	return view->active && view->layout.bValid && view->layout.iWrapOffsetCount > 1 &&
+		view->index >= 0 && view->index < data->iWrapIndexCount &&
 		view->version == xuiCodeDocumentGetVersion(data->pDocument) &&
 		view->foldRevision == data->iFoldRevision &&
+		view->layout.iDpiGeneration == data->pContext->iDpiGeneration &&
+		view->layout.pFont == data->pWrapLayoutFont && view->layout.iTabColumns == data->iTabColumns &&
 		view->layout.fWrapWidth == data->fWrapLayoutWidth &&
 		(view->ime ? data->bImeComposing : __xuiCodeEditInlineCompletionValid(data)) ? view : NULL;
 }
@@ -1484,23 +1478,10 @@ static float __xuiCodeEditMeasureTextRange(xui_proxy pProxy, xui_font pFont, con
 	return tSize.fX;
 }
 
-static void __xuiCodeEditLongWrapPreviewClear(xui_context context, xui_code_edit_line_layout_t* layout,
-	xui_cleanup_receipt_t* receipt)
-{
-	xui_code_edit_long_preview_t* preview = layout->pWrapPreview;
-	if ( !preview ) return;
-	xuiVisualBidiCleanup(context, &preview->shape, receipt, true);
-	if ( !preview->shape ) {
-		xrtFree(preview);
-		layout->pWrapPreview = NULL;
-	}
-}
-
 static bool __xuiCodeEditWrapBidiClear(xui_context context, xui_code_edit_line_layout_t* layout,
 	xui_cleanup_receipt_t* receipt)
 {
-	__xuiCodeEditLongWrapPreviewClear(context, layout, receipt);
-	bool complete = !layout->pWrapPreview;
+	bool complete = true;
 	for ( int i = 0; i < layout->iWrapBidiCount; ++i ) {
 		xuiVisualBidiCleanup(context, &layout->pWrapBidi[i].pShape, receipt, true);
 		if ( layout->pWrapBidi[i].pShape ) complete = false;
@@ -1613,6 +1594,10 @@ static int __xuiCodeEditWrapVisualSegment(xui_widget pWidget,
 		xui_code_edit_wrap_projection_t* view = __xuiCodeEditWrapProjection(pData);
 		if ( view && view->line == iLine ) {
 			pLayout = &view->layout;
+			if ( ppLayout ) {
+				iRet = __xuiCodeEditEnsureWrapBidiRow(pData, pLayout, iSegment);
+				if ( iRet != XUI_OK ) return iRet;
+			}
 			if ( pLine ) *pLine = iLine;
 			if ( pSegment ) *pSegment = iSegment;
 			if ( pStart ) *pStart = __xuiCodeEditProjectionToSource(view, pLayout->pWrapOffsets[iSegment]);
@@ -1743,13 +1728,18 @@ static float __xuiCodeEditWrapRowCaretX(const xui_code_edit_line_layout_t* layou
 		__xuiCodeEditLineLayoutOffsetX(layout, offset) - __xuiCodeEditLineLayoutOffsetX(layout, start);
 }
 
-static void __xuiCodeEditProjectionCaret(xui_code_edit_data_t* data,
-	const xui_code_edit_wrap_projection_t* view, int* row, float* x)
+static int __xuiCodeEditProjectionCaret(xui_code_edit_data_t* data,
+	xui_code_edit_wrap_projection_t* view, int* row, float* x)
 {
 	const int offset = view->first - view->start + (view->ime ? data->iImeCursor : 0);
 	const int segment = __xuiCodeEditWrapSegmentForOffset(&view->layout, offset, false);
 	*row = __xuiCodeEditLineToVisibleRow(data, view->line) + segment;
-	if ( x ) *x = __xuiCodeEditWrapRowCaretX(&view->layout, segment, offset, false);
+	if ( x ) {
+		int status = __xuiCodeEditEnsureWrapBidiRow(data, &view->layout, segment);
+		if ( status != XUI_OK ) return status;
+		*x = __xuiCodeEditWrapRowCaretX(&view->layout, segment, offset, false);
+	}
+	return XUI_OK;
 }
 
 static bool __xuiCodeEditWrapRowHit(const xui_code_edit_line_layout_t* layout, int row,
@@ -1812,6 +1802,10 @@ static int __xuiCodeEditWrapOffsetGeometry(xui_widget pWidget,
 		pLayout = &view->layout;
 		iRelative = __xuiCodeEditSourceToProjection(view, iOffset);
 		iSegment = __xuiCodeEditWrapSegmentForOffset(pLayout, iRelative, (iAffinity & XUI_LIVE_TEXT_AFFINITY_WRAP) != 0);
+		if ( pOffsetX ) {
+			iRet = __xuiCodeEditEnsureWrapBidiRow(pData, pLayout, iSegment);
+			if ( iRet != XUI_OK ) return iRet;
+		}
 		if ( pVisualRow ) *pVisualRow = __xuiCodeEditLineToVisibleRow(pData, iLine) + iSegment;
 		if ( pSegmentStart ) *pSegmentStart = __xuiCodeEditProjectionToSource(view, pLayout->pWrapOffsets[iSegment]);
 		if ( pSegmentEnd ) *pSegmentEnd = __xuiCodeEditProjectionToSource(view, pLayout->pWrapOffsets[iSegment + 1]);
@@ -2147,8 +2141,88 @@ static float __xuiCodeEditShapedTextOffsetX(xui_proxy proxy,xui_font font,
     return layout ? __xuiCodeEditLineLayoutOffsetX(layout,offset):fallback;
 }
 
+typedef struct {
+	int start, first, last;
+} xui_code_edit_projection_edit_t;
+
+static int __xuiCodeEditAppendCluster(xui_code_edit_line_layout_t* layout, int start,
+	const xui_text_cluster_t* cluster, float* x)
+{
+	int status = __xuiCodeEditLineLayoutAddStop(layout, start + cluster->iTextStart, *x);
+	*x += cluster->fAdvance;
+	if ( status == XUI_OK ) status = __xuiCodeEditLineLayoutAddStop(layout, start + cluster->iTextEnd, *x);
+	return status;
+}
+
+/* Long wrapped lines use logical cluster advances for breaking. Keep the edit
+ * and its shaping context local; visual direction is still resolved against
+ * the complete projected paragraph when the first row is requested. */
+static const xui_code_edit_line_layout_t* __xuiCodeEditProjectionSource(
+	const xui_code_edit_data_t* data, const xui_code_edit_projection_edit_t* edit,
+	const xui_code_edit_line_layout_t* layout, int* begin, int* end)
+{
+	for ( int i = 0; i < data->iLineLayoutCount; ++i ) {
+		const xui_code_edit_line_layout_t* source = &data->pLineLayouts[i];
+		if ( !source->bValid || source->iLineStart != edit->start ||
+		     source->iDocumentVersion != layout->iDocumentVersion ||
+		     source->iTextSize < XUI_INTERNAL_TEXT_CHUNK_THRESHOLD || source->bChunked ||
+		     source->pFont != layout->pFont || source->iTabColumns != layout->iTabColumns ||
+		     source->iDpiGeneration != layout->iDpiGeneration ) continue;
+		/* Split only at measured cluster boundaries. Keep joining scripts
+		 * together and include neighboring clusters even for ASCII edits. */
+		const unsigned char* text = (const unsigned char*)source->sText;
+		const int bytes = source->iTextSize;
+		for ( int j = 1; j < source->iStopCount - 1; ++j ) {
+			const int at = source->pStops[j].iOffset;
+			if ( at <= 0 || at >= bytes ) continue;
+			const bool space = text[at - 1] == ' ' || text[at - 1] == '\t';
+			const bool ascii = text[at - 1] < 128 && text[at] < 128;
+			if ( at < edit->first && (space || (ascii && edit->first - at >= XUI_CODE_EDIT_PROJECTION_ASCII_CONTEXT)) )
+				*begin = at;
+			if ( at > edit->last && (space || (ascii && at - edit->last >= XUI_CODE_EDIT_PROJECTION_ASCII_CONTEXT)) ) {
+				*end = layout->iTextSize - (bytes - at);
+				break;
+			}
+		}
+		return source;
+	}
+	return NULL;
+}
+
+static int __xuiCodeEditProjectionSuffix(xui_code_edit_line_layout_t* layout,
+	const xui_code_edit_line_layout_t* source, int end, float tab, float* x)
+{
+	/* Replay the actual advances instead of subtracting distant float Xs.
+	 * A tab after the edit must snap to the new grid, not shift by a delta. */
+	const int shift = layout->iTextSize - source->iTextSize;
+	int at = end - shift;
+	for ( int i = 0; i < source->iSegmentCount; ++i ) {
+		const xui_code_edit_text_segment_t* segment = &source->pSegments[i];
+		if ( segment->iEnd <= at ) continue;
+		while ( at < segment->iStart ) {
+			*x = (floorf(*x / tab) + 1.0f) * tab;
+			int status = __xuiCodeEditLineLayoutAddStop(layout, ++at + shift, *x);
+			if ( status != XUI_OK ) return status;
+		}
+		for ( int j = 0; j < segment->tShape.iClusterCount; ++j ) {
+			const xui_text_cluster_t* cluster = &segment->tShape.pClusters[j];
+			if ( segment->iStart + cluster->iTextStart < at ) continue;
+			int status = __xuiCodeEditAppendCluster(layout, segment->iStart + shift, cluster, x);
+			if ( status != XUI_OK ) return status;
+		}
+		at = segment->iEnd;
+	}
+	while ( at < source->iTextSize ) {
+		*x = (floorf(*x / tab) + 1.0f) * tab;
+		int status = __xuiCodeEditLineLayoutAddStop(layout, ++at + shift, *x);
+		if ( status != XUI_OK ) return status;
+	}
+	return XUI_OK;
+}
+
 static xui_code_edit_line_layout_t* __xuiCodeEditLineLayoutEnsureImpl(xui_proxy pProxy, xui_font pFont,
-	xui_code_edit_data_t* pData, const char* sText, int iTextSize, float fColumnWidth, bool projected)
+	xui_code_edit_data_t* pData, const char* sText, int iTextSize, float fColumnWidth,
+	const xui_code_edit_projection_edit_t* projected)
 {
 	xui_code_edit_line_layout_t* pLayout;
 	uint32_t iVersion;
@@ -2278,7 +2352,21 @@ build:
 		}
 		xuiInternalTextBidiFree(bidi);
 	}
-	for ( i = 0; i < iTextSize; ) {
+	int begin = 0, end = iTextSize;
+	const xui_code_edit_line_layout_t* source = projected && pLayout->bLongWrapBidi ?
+		__xuiCodeEditProjectionSource(pData, projected, pLayout, &begin, &end) : NULL;
+	if ( source && begin ) {
+		int count = 1;
+		while ( count < source->iStopCount && source->pStops[count].iOffset <= begin ) ++count;
+		if ( __xuiCodeEditLineLayoutReserveStops(pLayout, count) != XUI_OK ) {
+			__xuiCodeEditDiscardLine(pData,pLayout);
+			return NULL;
+		}
+		memcpy(pLayout->pStops, source->pStops, (size_t)count * sizeof(*pLayout->pStops));
+		pLayout->iStopCount = count;
+		fX = pLayout->pStops[count - 1].fX;
+	}
+	for ( i = begin; i < end; ) {
 		if ( pLayout->sText[i] == '\t' ) {
 			fX = (floorf(fX / fTabWidth) + 1.0f) * fTabWidth;
 			iRet = __xuiCodeEditLineLayoutAddStop(pLayout, i + 1, fX);
@@ -2287,7 +2375,7 @@ build:
 			continue;
 		}
 		iStart = i;
-		while ( i < iTextSize && pLayout->sText[i] != '\t' ) i++;
+		while ( i < end && pLayout->sText[i] != '\t' ) i++;
 		iRet = __xuiCodeEditLineLayoutReserveSegments(pLayout, pLayout->iSegmentCount + 1);
 		if ( iRet != XUI_OK ) { __xuiCodeEditDiscardLine(pData,pLayout); return NULL; }
         int segmentIndex=pLayout->iSegmentCount++;
@@ -2356,14 +2444,16 @@ build:
 		if ( iRet != XUI_OK ) { __xuiCodeEditDiscardLine(pData,pLayout); return NULL; }
 		for ( iStart = 0; iStart < pLayout->pSegments[segmentIndex].tShape.iClusterCount; iStart++ ) {
 			xui_text_cluster_t* pCluster = &pLayout->pSegments[segmentIndex].tShape.pClusters[iStart];
-			float fEnd = fX + pCluster->fAdvance;
-			iRet = __xuiCodeEditLineLayoutAddStop(pLayout, pLayout->pSegments[segmentIndex].iStart + pCluster->iTextStart, fX);
-			if ( iRet == XUI_OK ) iRet = __xuiCodeEditLineLayoutAddStop(pLayout, pLayout->pSegments[segmentIndex].iStart + pCluster->iTextEnd, fEnd);
+			iRet = __xuiCodeEditAppendCluster(pLayout, segment->iStart, pCluster, &fX);
 			if ( iRet != XUI_OK ) { __xuiCodeEditDiscardLine(pData,pLayout); return NULL; }
-			fX = fEnd;
 		}
 		pLayout->pSegments[segmentIndex].fWidth =
 			fX - pLayout->pSegments[segmentIndex].fX;
+	}
+	if ( source && end < iTextSize &&
+	     __xuiCodeEditProjectionSuffix(pLayout, source, end, fTabWidth, &fX) != XUI_OK ) {
+		__xuiCodeEditDiscardLine(pData,pLayout);
+		return NULL;
 	}
 measured:
 	pLayout->fWidth = fX;
@@ -2372,7 +2462,7 @@ measured:
 	return pLayout;
 }
 static xui_code_edit_line_layout_t* __xuiCodeEditLineLayoutEnsureKind(xui_proxy proxy,xui_font font,
-    xui_code_edit_data_t* data,const char* text,int bytes,float column,bool projected)
+    xui_code_edit_data_t* data,const char* text,int bytes,float column,const xui_code_edit_projection_edit_t* projected)
 {
     if(!data || data->iCacheActivity==1 || data->bProducingLineLayout)return NULL;
     int previous=data->iCacheActivity;data->iCacheActivity=2;data->bProducingLineLayout=1;
@@ -2385,7 +2475,7 @@ static xui_code_edit_line_layout_t* __xuiCodeEditLineLayoutEnsureKind(xui_proxy 
 static xui_code_edit_line_layout_t* __xuiCodeEditLineLayoutEnsure(xui_proxy proxy,xui_font font,
     xui_code_edit_data_t* data,const char* text,int bytes,float column)
 {
-    return __xuiCodeEditLineLayoutEnsureKind(proxy,font,data,text,bytes,column,false);
+    return __xuiCodeEditLineLayoutEnsureKind(proxy,font,data,text,bytes,column,NULL);
 }
 
 
@@ -3097,7 +3187,8 @@ static int __xuiCodeEditWrapEnsureLine(xui_widget pWidget,
 	return XUI_OK;
 }
 
-static void __xuiCodeEditWrapProjectionPrepare(xui_widget widget, xui_code_edit_data_t* data, float width)
+static void __xuiCodeEditWrapProjectionPrepare(xui_widget widget, xui_code_edit_data_t* data,
+	float width, float lineHeight, float viewportHeight, bool* probeOverflow)
 {
 	if ( data->bPaintingWrapProjection || data->bProducingLineLayout || data->iCacheActivity == 1 ) return;
 	xui_code_edit_wrap_projection_t* view = &data->tWrapProjection;
@@ -3109,13 +3200,13 @@ static void __xuiCodeEditWrapProjectionPrepare(xui_widget widget, xui_code_edit_
 	const char* preview = ime ? data->sImeComposition : data->sInlineCompletion;
 	if ( !preview || !*preview ) return;
 	const size_t head = strcspn(preview, "\r\n");
-	if ( head == 0 || head >= XUI_INTERNAL_TEXT_CHUNK_THRESHOLD || (ime && preview[head]) ) return;
+	if ( head == 0 || (ime && preview[head]) ) return;
 	int line, start, end;
 	if ( xuiCodeDocumentOffsetToLineColumn(data->pDocument, first, &line, NULL) != XUI_OK ||
 	     !__xuiCodeEditLineVisible(data, line) ||
 	     xuiCodeDocumentGetLineRange(data->pDocument, line, &start, &end) != XUI_OK ||
-	     first < start || last < first || last > end || end - start >= XUI_INTERNAL_TEXT_CHUNK_THRESHOLD ||
-	     head >= (size_t)(XUI_INTERNAL_TEXT_CHUNK_THRESHOLD - (end - start - (last - first))) ) return;
+	     first < start || last < first || last > end ||
+	     head > (size_t)(INT_MAX - (end - start - (last - first))) ) return;
 	const int index = __xuiCodeEditLineToDocumentVisibleRow(data, line);
 	if ( index < 0 || index >= data->iWrapIndexCount ) return;
 	const xui_code_document document = data->pDocument;
@@ -3124,13 +3215,25 @@ static void __xuiCodeEditWrapProjectionPrepare(xui_widget widget, xui_code_edit_
 	xui_font font = data->pWrapLayoutFont;
 	if ( view->layout.bValid && view->layout.iWrapOffsetCount > 1 && view->version == version &&
 	     view->foldRevision == data->iFoldRevision && view->ime == ime && view->line == line &&
+	     view->start == start && view->index == index &&
 	     view->first == first && view->last == last && view->bytes == size &&
-	     view->layout.pFont == font && view->layout.fWrapWidth == width &&
+	     view->layout.pFont == font && view->layout.iTextSize == end - start - (last - first) + size &&
 	     view->layout.iDpiGeneration == data->pContext->iDpiGeneration &&
 	     view->layout.iTabColumns == data->iTabColumns &&
 	     !memcmp(view->layout.sText + (first - start), preview, head) ) {
-		view->active = true;
-		return;
+		if ( view->layout.fWrapWidth == width ) {
+			view->active = true;
+			return;
+		}
+		/* A no-scrollbar probe must not evict all shaped rows at the final width. */
+		if ( probeOverflow ) {
+			int rows;
+			if ( __xuiCodeEditWrapCountRows(&view->layout, width, &rows) == XUI_OK &&
+			     8.0f + (float)rows * lineHeight > viewportHeight + 0.01f ) {
+				*probeOverflow = true;
+				return;
+			}
+		}
 	}
 	xui_proxy proxy = xuiInternalContextGetProxy(data->pContext);
 	const char* text;
@@ -3149,9 +3252,13 @@ static void __xuiCodeEditWrapProjectionPrepare(xui_widget widget, xui_code_edit_
 	memcpy(composed + (first - start) + size, text + (last - start), (size_t)(end - last));
 	composed[bytes] = '\0';
 	xui_code_edit_line_layout_t* layout = NULL;
+	/* Invalidate the previous key before a new shape can replace its text.
+	 * A callback may change the composition and prevent publication. */
+	view->line = -1;
 	if ( data->pWrapMeasured[index] || __xuiCodeEditWrapEnsureLine(widget, data, line, width, NULL) == XUI_OK )
 		layout = __xuiCodeEditLineLayoutEnsureKind(proxy, font, data,
-			composed, bytes, __xuiCodeEditColumnWidth(widget, data), true);
+			composed, bytes, __xuiCodeEditColumnWidth(widget, data),
+			&(xui_code_edit_projection_edit_t){start, first - start, last - start});
 	if ( composed != small ) xrtFree(composed);
 	if ( !layout || __xuiCodeEditWrapBuildVisualRows(widget, data, layout, width) != XUI_OK ||
 	     layout->iWrapOffsetCount < 2 ) return;
@@ -3163,7 +3270,7 @@ static void __xuiCodeEditWrapProjectionPrepare(xui_widget widget, xui_code_edit_
 	     (ime ? (!data->bImeComposing || first != data->iImeAnchorStart || last != data->iImeAnchorEnd)
 	          : (data->bImeComposing || !__xuiCodeEditInlineCompletionValid(data) ||
 	             first != data->iInlineCompletionOffset)) ||
-	     !preview || strcspn(preview, "\r\n") != head ||
+	     !preview || strcspn(preview, "\r\n") != head || (ime && preview[head]) ||
 	     memcmp(layout->sText + (first - start), preview, head) ) return;
 	view->line = line;
 	view->index = index;
@@ -3266,7 +3373,7 @@ static int __xuiCodeEditWrapVisualRowLine(xui_code_edit_data_t* pData,
 
 static int __xuiCodeEditWrapMeasureViewport(xui_widget pWidget,
 	xui_code_edit_data_t* pData, float fWrapWidth, float fLineHeight,
-	float fViewportHeight)
+	float fViewportHeight, bool* pProbeOverflow)
 {
 	int iFirstRow;
 	int iRowCount;
@@ -3279,8 +3386,21 @@ static int __xuiCodeEditWrapMeasureViewport(xui_widget pWidget,
 	if ( pData == NULL || !pData->bWordWrap ) return XUI_OK;
 	iRet = __xuiCodeEditWrapPrepare(pWidget, pData, fWrapWidth);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiCodeEditWrapProjectionPrepare(pWidget, pData, fWrapWidth);
 	if ( fLineHeight <= 0.0f ) fLineHeight = 1.0f;
+	/* A scrollbar width probe resets unmeasured lines to one row each.
+	 * A distant viewport may then start beyond that estimate. When the
+	 * physical lines fit on one page, measure them by index, not by scroll. */
+	const bool onePage = (float)pData->iWrapIndexCount * fLineHeight <= fViewportHeight;
+	if ( onePage ) {
+		for ( int index = 0; index < pData->iWrapIndexCount; ++index ) {
+			if ( pData->pWrapMeasured[index] ) continue;
+			iLine = __xuiCodeEditDocumentVisibleRowToLine(pData, index);
+			iRet = __xuiCodeEditWrapEnsureLine(pWidget, pData, iLine, fWrapWidth, NULL);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+	}
+	__xuiCodeEditWrapProjectionPrepare(pWidget, pData, fWrapWidth, fLineHeight, fViewportHeight, pProbeOverflow);
+	if ( onePage ) return XUI_OK;
 	iFirstRow = (int)(pData->fScrollY / fLineHeight) - 2;
 	if ( iFirstRow < 0 ) iFirstRow = 0;
 	iRowCount = (int)(fViewportHeight / fLineHeight) + 6;
@@ -4372,13 +4492,14 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 	bShowV = pData->bWordWrap && fMinimapWidth <= 0.0f &&
 		8.0f + (float)__xuiCodeEditDocumentVisibleLineCount(pData) * fLineHeight > tRect.fH + 0.01f;
 	for ( i = 0; i < 4; i++ ) {
+		bool probeOverflow = false;
 		tViewport = __xuiCodeEditViewportRect(tRect, fMinimapWidth + (bShowV ? fBarSize : 0.0f),
 			bShowH ? fBarSize : 0.0f);
 		if ( pData->bWordWrap ) {
 			iRet = __xuiCodeEditWrapMeasureViewport(pWidget, pData,
 				__xuiCodeEditMaxFloat(1.0f,
 					tViewport.fW - fMarginWidth - 8.0f),
-				fLineHeight, tViewport.fH);
+				fLineHeight, tViewport.fH, !bShowV && fMinimapWidth <= 0.0f ? &probeOverflow : NULL);
 			if ( iRet != XUI_OK ) return iRet;
 			fContentWidth = tViewport.fW;
 			fContentHeight = 8.0f +
@@ -4387,7 +4508,7 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 		}
 		bNextH = pData->bWordWrap ? 0 :
 			(fContentWidth > (tViewport.fW + 0.01f));
-		bNextV = fContentHeight > (tViewport.fH + 0.01f);
+		bNextV = probeOverflow || fContentHeight > (tViewport.fH + 0.01f);
 		if ( fMinimapWidth > 0.0f ) bNextV = 0;
 		if ( bNextH == bShowH && bNextV == bShowV ) break;
 		bShowH = bNextH;
@@ -4411,7 +4532,7 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 		pData->bRestoreImeScroll = false;
 	if ( pData->bRevealImeProjection ) {
 		pData->bRevealImeProjection = false;
-		const xui_code_edit_wrap_projection_t* view = __xuiCodeEditWrapProjection(pData);
+		xui_code_edit_wrap_projection_t* view = __xuiCodeEditWrapProjection(pData);
 		if ( view && view->ime && tViewport.fH >= fLineHeight ) {
 			int row;
 			__xuiCodeEditProjectionCaret(pData, view, &row, NULL);
@@ -5460,109 +5581,15 @@ typedef struct {
 	bool linearWrap;
 } xui_code_edit_virtual_row_t;
 
-static float __xuiCodeEditVirtualCaretX(const xui_code_edit_virtual_row_t* row, int offset)
-{
-	return row->split ? __xuiCodeEditLineCaretX(row->split, offset, false) :
-		(float)xuiVisualBidiCaretX(row->bidi, offset, false);
-}
-
-static bool __xuiCodeEditProjectLongWrapRow(xui_proxy proxy, xui_code_edit_data_t* data,
-	xui_code_edit_line_layout_t* layout, int rowStart, int rowEnd, int first, int last,
+static bool __xuiCodeEditProjectUnwrappedRow(xui_proxy proxy, xui_font font, xui_code_edit_data_t* data,
+	const char* text, int bytes, int first, int last,
 	const char* preview, int size, float column, xui_code_edit_virtual_row_t* row)
 {
-	const int bytes = layout->iTextSize, projectedBytes = bytes - (last - first) + size;
-	const int projectedEnd = rowEnd - (last - first) + size, rowBytes = projectedEnd - rowStart;
-	xui_code_edit_long_preview_t* cached = layout->pWrapPreview;
-	if ( cached && cached->shape && cached->shape->valid &&
-	     cached->rowStart == rowStart && cached->rowEnd == rowEnd && cached->first == first &&
-	     cached->last == last && cached->size == size && cached->width == layout->fWrapWidth &&
-	     !memcmp(cached->text + rowBytes + 1, preview, (size_t)size) ) {
-		if ( !cached->fits ) return false;
-		*row = (xui_code_edit_virtual_row_t){.text = cached->text, .bidi = cached->shape,
-			.rowStart = rowStart, .rowEnd = projectedEnd};
-		return true;
-	}
-	if ( data->bProducingLineLayout || data->bPaintingLongWrapPreview || data->iCacheActivity == 1 ||
-	     rowBytes >= XUI_INTERNAL_TEXT_CHUNK_THRESHOLD ||
-	     (!layout->bLongWrapBidi && !__xuiCodeEditCanBidi(proxy, data->pContext, preview, size)) ) return false;
-
-	xui_context context = data->pContext;
-	const int previous = data->iCacheActivity;
-	data->iCacheActivity = 2;
-	data->bProducingLineLayout = 1;
-	xui_cleanup_receipt_t receipt = {0};
-	xuiInternalCleanupStart(&receipt, XUI_OK);
-	__xuiCodeEditLongWrapPreviewClear(context, layout, &receipt);
-	int status = xuiInternalCleanupEnd(NULL, &receipt);
-	char* projected = NULL;
-	xui_text_bidi paragraph = NULL;
-	if ( status != XUI_OK || layout->pWrapPreview || context->bCloseRequested || context->bDestroyPending ) goto done;
-	projected = xrtMalloc((size_t)projectedBytes + 1);
-	if ( !projected ) goto done;
-	memcpy(projected, layout->sText, (size_t)first);
-	memcpy(projected + first, preview, (size_t)size);
-	memcpy(projected + first + size, layout->sText + last, (size_t)(bytes - last));
-	projected[projectedBytes] = '\0';
-	if ( xuiInternalTextBidiCreate(projected, (size_t)projectedBytes, XUI_BIDI_AUTO_LTR, &paragraph) != XUI_OK ||
-	     xuiInternalTextBidiParagraphCount(paragraph) != 1 ) goto done;
-
-	/* Resolve direction in paragraph context, but retain glyphs only for the
-	 * projected visual row. The committed soft breaks and scroll range stay put. */
-	cached = xrtCalloc(1, sizeof(*cached) + (size_t)rowBytes + 1 + (size_t)size);
-	if ( !cached ) goto done;
-	layout->pWrapPreview = cached;
-	cached->rowStart = rowStart;
-	cached->rowEnd = rowEnd;
-	cached->first = first;
-	cached->last = last;
-	cached->size = size;
-	cached->width = layout->fWrapWidth;
-	memcpy(cached->text + rowBytes + 1, preview, (size_t)size);
-	for ( int i = 0; i < rowBytes; ++i )
-		cached->text[i] = projected[rowStart + i] == '\t' ? ' ' : projected[rowStart + i];
-	if ( memchr(projected + rowStart, '\t', (size_t)rowBytes) ) {
-		xui_code_edit_line_layout_t slice = {.pFont = layout->pFont, .sText = projected, .pWrapParagraph = paragraph};
-		float tab = (float)__xuiCodeEditTabColumns(data) * column;
-		if ( tab <= 0 ) tab = column > 0 ? column : 8.0f;
-		const float origin = __xuiCodeEditLineLayoutOffsetX(layout, rowStart);
-		status = __xuiCodeEditBuildTabbedBidi(data->pOwner, &slice, rowStart, projectedEnd,
-			tab, origin, &cached->shape);
-	} else {
-		status = xuiVisualBidiBuild(data->pOwner, layout->pFont, projected, paragraph,
-			(size_t)rowStart, (size_t)projectedEnd, &cached->shape);
-	}
-	if ( status != XUI_OK || context->bCloseRequested || context->bDestroyPending ) {
-		xuiInternalCleanupStart(&receipt, status);
-		__xuiCodeEditLongWrapPreviewClear(context, layout, &receipt);
-		(void)xuiInternalCleanupEnd(NULL, &receipt);
-		goto done;
-	}
-	cached->fits = cached->shape->width <= layout->fWrapWidth + 0.01f;
-done:
-	xuiInternalTextBidiFree(paragraph);
-	xrtFree(projected);
-	data->bProducingLineLayout = 0;
-	data->iCacheActivity = previous;
-	cached = layout->pWrapPreview;
-	if ( !cached || !cached->shape || !cached->shape->valid || !cached->fits ||
-	     context->bCloseRequested || context->bDestroyPending ) return false;
-	*row = (xui_code_edit_virtual_row_t){.text = cached->text, .bidi = cached->shape,
-		.rowStart = rowStart, .rowEnd = projectedEnd};
-	return true;
-}
-
-static bool __xuiCodeEditProjectVirtualRow(xui_proxy proxy, xui_font font, xui_code_edit_data_t* data,
-	xui_code_edit_line_layout_t* wrapLayout, const char* text, int bytes, int rowStart, int rowEnd, int first, int last,
-	const char* preview, int size, float column, xui_code_edit_virtual_row_t* row)
-{
-	if ( !proxy || !proxy->drawTextSpans || rowStart < 0 || first < rowStart || first > last || last > rowEnd || rowEnd > bytes ||
-	     size <= 0 || size >= XUI_INTERNAL_TEXT_CHUNK_THRESHOLD || size > INT_MAX - (bytes - (last - first)) ||
+	if ( !proxy || !proxy->drawTextSpans || first < 0 || first > last || last > bytes ||
+	     bytes >= XUI_INTERNAL_TEXT_CHUNK_THRESHOLD || size <= 0 || size >= XUI_INTERNAL_TEXT_CHUNK_THRESHOLD ||
 	     (first < bytes && __xuiCodeEditUtf8Continuation((unsigned char)text[first])) ||
 	     (last < bytes && __xuiCodeEditUtf8Continuation((unsigned char)text[last])) ||
 	     memchr(preview, '\r', (size_t)size) || memchr(preview, '\n', (size_t)size) ) return false;
-	if ( bytes >= XUI_INTERNAL_TEXT_CHUNK_THRESHOLD )
-		return wrapLayout && __xuiCodeEditProjectLongWrapRow(proxy, data, wrapLayout,
-			rowStart, rowEnd, first, last, preview, size, column, row);
 	if ( size >= XUI_INTERNAL_TEXT_CHUNK_THRESHOLD - (bytes - (last - first)) ||
 	     (!xuiVisualBidiCandidate(preview, size) && !xuiVisualBidiCandidate(text, bytes)) ) return false;
 	const int projectedBytes = bytes - (last - first) + size;
@@ -5578,25 +5605,8 @@ static bool __xuiCodeEditProjectVirtualRow(xui_proxy proxy, xui_font font, xui_c
 	if ( projected != small ) xrtFree(projected);
 	if ( !layout ) return false;
 
-	const int projectedEnd = rowEnd - (last - first) + size;
-	const xui_visual_bidi_line* bidi = NULL;
-	const xui_code_edit_line_layout_t* split = NULL;
-	if ( data->bWordWrap ) {
-		if ( !layout->pWrapParagraph || __xuiCodeEditWrapBuildVisualRows(data->pOwner,
-		     data, layout, data->fWrapLayoutWidth) != XUI_OK ) return false;
-		int segment = __xuiCodeEditWrapSegmentForOffset(layout, rowStart, false);
-		/* Do not introduce a transient soft break or cover the next row. */
-		if ( layout->pWrapOffsets[segment] != rowStart ||
-		     layout->pWrapOffsets[segment + 1] != projectedEnd ) return false;
-		bidi = __xuiCodeEditWrapBidi(layout, segment);
-	} else {
-		/* Keep exactly the tab grid and independent bidi runs used after commit. */
-		split = layout;
-	}
-	if ( !bidi && !split ) return false;
-	*row = (xui_code_edit_virtual_row_t){
-		.text = (layout->sWrapPaintText ? layout->sWrapPaintText : layout->sText) + rowStart,
-		.bidi = bidi, .split = split, .rowStart = rowStart, .rowEnd = projectedEnd};
+	/* Use the tab grid and independent bidi runs used after commit. */
+	*row = (xui_code_edit_virtual_row_t){.text = layout->sText, .split = layout, .rowEnd = projectedBytes};
 	return true;
 }
 
@@ -5634,11 +5644,11 @@ static xui_rect_t __xuiCodeEditImeCandidateRect(xui_widget pWidget, void* pUser)
 	pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(pContext);
 	fColumnWidth = __xuiCodeEditColumnWidth(pWidget, pData);
 	if ( pData->bImeComposing && pData->sImeComposition != NULL ) {
-		const xui_code_edit_wrap_projection_t* view = __xuiCodeEditWrapProjection(pData);
+		xui_code_edit_wrap_projection_t* view = __xuiCodeEditWrapProjection(pData);
 		if ( view && view->ime ) {
 			int visualRow;
 			float width;
-			__xuiCodeEditProjectionCaret(pData, view, &visualRow, &width);
+			if ( __xuiCodeEditProjectionCaret(pData, view, &visualRow, &width) != XUI_OK ) return tWorld;
 			const xui_rect_t viewport = __xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect);
 			const float height = __xuiCodeEditLineHeight(pWidget, pData);
 			float margins = 0;
@@ -5646,26 +5656,22 @@ static xui_rect_t __xuiCodeEditImeCandidateRect(xui_widget pWidget, void* pUser)
 			return xuiInternalRectFromFloatNearest(viewport.fX + margins + 4.0f + width - pData->fScrollX,
 				__xuiCodeEditTextRowY(viewport.fY, pData->fScrollY, height, visualRow), 2.0f, height);
 		}
-		int line, start, end, rowStart, rowEnd;
+		int line, start, end;
 		const char* text;
 		const int bytes = (int)strlen(pData->sImeComposition);
-		xui_code_edit_line_layout_t* wrapLayout = NULL;
 		xui_code_edit_virtual_row_t row;
-		if ( bytes > 0 && xuiCodeDocumentOffsetToLineColumn(pData->pDocument, iOffset, &line, NULL) == XUI_OK &&
+		if ( !pData->bWordWrap && bytes > 0 && xuiCodeDocumentOffsetToLineColumn(pData->pDocument, iOffset, &line, NULL) == XUI_OK &&
 		     xuiCodeDocumentGetLineRange(pData->pDocument, line, &start, &end) == XUI_OK &&
-		     __xuiCodeEditWrapOffsetGeometry(pWidget, pData, iOffset, 0, NULL, &rowStart, &rowEnd, NULL) == XUI_OK &&
-		     (end - start < XUI_INTERNAL_TEXT_CHUNK_THRESHOLD ||
-		      (pData->bWordWrap && __xuiCodeEditWrapEnsureLine(pWidget, pData, line,
-				pData->fWrapLayoutWidth, &wrapLayout) == XUI_OK)) &&
+		     end - start < XUI_INTERNAL_TEXT_CHUNK_THRESHOLD &&
 		     __xuiCodeEditReadRange(pData, start, end, &text) == XUI_OK &&
-		     __xuiCodeEditProjectVirtualRow(pProxy, pFont, pData, wrapLayout, text, end - start, rowStart - start, rowEnd - start,
+		     __xuiCodeEditProjectUnwrappedRow(pProxy, pFont, pData, text, end - start,
 			iOffset - start, pData->iImeAnchorEnd - start, pData->sImeComposition, bytes, fColumnWidth, &row) ) {
 			float margins = 0;
 			(void)xuiCodeMarginModelGetTotalWidth(pData->pMargins, &margins);
 			const float origin = __xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect).fX +
 				margins + 4.0f - pData->fScrollX;
-			tWorld.fX = xuiInternalRectFromFloatNearest(origin + __xuiCodeEditVirtualCaretX(&row,
-				iOffset - start - row.rowStart + pData->iImeCursor), 0, 0, 0).fX;
+			tWorld.fX = xuiInternalRectFromFloatNearest(origin + __xuiCodeEditLineCaretX(row.split,
+				iOffset - start + pData->iImeCursor, false), 0, 0, 0).fX;
 			return tWorld;
 		}
 		tWorld.fX += __xuiCodeEditShapedTextOffsetX(pProxy, pFont, pData, pData->sImeComposition,
@@ -9223,12 +9229,10 @@ static int __xuiCodeEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 	iVisibleCount = __xuiCodeEditVisibleLineCount(pData);
 	int iVirtualAnchor = -1, iProjectedRow = -1;
 	float fProjectedCaretX = 0;
-	unsigned iVirtualAffinity = 0;
 	if ( pData->bImeComposing ) {
 		iVirtualAnchor = pData->iImeAnchorStart;
 	} else if ( __xuiCodeEditInlineCompletionValid(pData) ) {
 		iVirtualAnchor = pData->iInlineCompletionOffset;
-		iVirtualAffinity = __xuiCodeEditWrapCaretAffinity(pData, &tSelection);
 	}
 	for ( iVisibleRow = iFirstVisibleRow; iVisibleRow < iVisibleCount; iVisibleRow++ ) {
 		xui_code_edit_line_layout_t* wrapLayout = NULL;
@@ -9325,35 +9329,30 @@ static int __xuiCodeEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 					iTextColor, view->ime ? iImeColor : iInlineCompletionColor, iSelectionColor,
 					pData->iImeAttribute == XUI_IME_ATTRIBUTE_INPUT_ERROR ? iImeErrorColor : iImeColor, pResolver);
 				pData->bPaintingWrapProjection = false;
+				pData->bPaintingLongWrapRow = false;
 				iClipRet = __xuiCodeEditBodyClipEnd(pProxy, pDraw, tOldClip, bHadOldClip, bClipActive);
 				if ( iRet != XUI_OK ) return iRet;
 				if ( iClipRet != XUI_OK ) return iClipRet;
 				continue;
 			}
-			const bool upstream = (iVirtualAffinity & XUI_LIVE_TEXT_AFFINITY_WRAP) != 0;
-			const bool anchorOnRow = (iVirtualAnchor >= iPaintStart && iVirtualAnchor < iPaintEnd &&
-				(!upstream || iVirtualAnchor != iPaintStart || iPaintStart == iStart)) ||
-				(iVirtualAnchor == iPaintEnd && (upstream || iPaintEnd == iEnd));
-			if ( iRet == XUI_OK && anchorOnRow ) {
+			if ( iRet == XUI_OK && !pData->bWordWrap && iVirtualAnchor >= iStart && iVirtualAnchor <= iEnd ) {
 				const bool ime = pData->bImeComposing != 0;
 				const char* preview = ime ? pData->sImeComposition : pData->sInlineCompletion;
 				const int count = preview ? (int)strcspn(preview, "\r\n") : 0;
 				const int first = iVirtualAnchor - iStart, last = ime ? pData->iImeAnchorEnd - iStart : first;
 				xui_code_edit_virtual_row_t row;
 				if ( count > 0 && (!ime || !preview[count]) &&
-				     __xuiCodeEditProjectVirtualRow(pProxy, pFont, pData, wrapLayout, sText, iEnd - iStart,
-					iPaintStart - iStart, iPaintEnd - iStart, first, last, preview, count, fColumnWidth, &row) ) {
+				     __xuiCodeEditProjectUnwrappedRow(pProxy, pFont, pData, sText, iEnd - iStart,
+					first, last, preview, count, fColumnWidth, &row) ) {
 					const float origin = tTextContent.fX + 4.0f - pData->fScrollX;
 					iProjectedRow = iVisibleRow;
-					fProjectedCaretX = origin + __xuiCodeEditVirtualCaretX(&row,
-						first - row.rowStart + (ime ? pData->iImeCursor : 0));
-					pData->bPaintingLongWrapPreview = iEnd - iStart >= XUI_INTERNAL_TEXT_CHUNK_THRESHOLD;
+					fProjectedCaretX = origin + __xuiCodeEditLineCaretX(row.split,
+						first + (ime ? pData->iImeCursor : 0), false);
 					iRet = __xuiCodeEditRenderVirtualRow(pWidget, pProxy, pDraw, pFont, pData, &row,
 						arrTokens, iTokenCount, iStart, first, last, count, tTextContent, origin, fY,
 						fTextOffsetY, fLineHeight, iTextColor, ime ? iImeColor : iInlineCompletionColor,
 						iSelectionColor, pData->iImeAttribute == XUI_IME_ATTRIBUTE_INPUT_ERROR ?
 						iImeErrorColor : iImeColor, pResolver);
-					pData->bPaintingLongWrapPreview = false;
 					iClipRet = __xuiCodeEditBodyClipEnd(pProxy, pDraw, tOldClip, bHadOldClip, bClipActive);
 					pData->bPaintingLongWrapRow = false;
 					if ( iRet != XUI_OK ) return iRet;
@@ -9443,10 +9442,11 @@ static int __xuiCodeEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 					&iCaretVisualRow, NULL, NULL, &fCaretWrapX);
 				if ( iRet != XUI_OK ) return iRet;
 			}
-			const xui_code_edit_wrap_projection_t* view = __xuiCodeEditWrapProjection(pData);
+			xui_code_edit_wrap_projection_t* view = __xuiCodeEditWrapProjection(pData);
 			if ( view && view->line == iCaretLine && iSelectionIndex == XUI_CODE_SELECTION_PRIMARY ) {
 				float x;
-				__xuiCodeEditProjectionCaret(pData, view, &iCaretVisualRow, &x);
+				iRet = __xuiCodeEditProjectionCaret(pData, view, &iCaretVisualRow, &x);
+				if ( iRet != XUI_OK ) return iRet;
 				iProjectedRow = iCaretVisualRow;
 				fProjectedCaretX = tTextContent.fX + 4.0f - pData->fScrollX + x;
 			}
@@ -9706,10 +9706,6 @@ static int __xuiCodeEditDestroyReady(xui_widget widget,const void* raw)
 			status = xuiVisualBidiReady(line->pWrapBidi[j].pShape, managed);
 			if ( status != XUI_OK ) return status;
 		}
-		if ( line->pWrapPreview ) {
-			status = xuiVisualBidiReady(line->pWrapPreview->shape, managed);
-			if ( status != XUI_OK ) return status;
-		}
     }
     return XUI_OK;
 }
@@ -9729,7 +9725,6 @@ static bool __xuiCodeEditTraceOwnership(xui_widget widget,const void* raw,xrtown
                 !xuiVisualBidiTraceOwnership(line->pSegments[j].pBidi,visit,user))return false;
 		for ( int j = 0; j < line->iWrapBidiCount; ++j )
 			if ( !xuiVisualBidiTraceOwnership(line->pWrapBidi[j].pShape, visit, user) ) return false;
-		if ( line->pWrapPreview && !xuiVisualBidiTraceOwnership(line->pWrapPreview->shape, visit, user) ) return false;
     }
     return true;
 }

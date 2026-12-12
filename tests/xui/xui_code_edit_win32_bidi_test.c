@@ -15,7 +15,7 @@
 
 enum { WIDTH = 320, HEIGHT = 168 };
 enum { TEST_UNWRAPPED, TEST_TAB, TEST_WRAP, TEST_UIA_WRAP, TEST_WRAP_BOUNDS, TEST_VIRTUAL, TEST_VIRTUAL_LONG,
-	TEST_VIRTUAL_TABS, TEST_REFLOW };
+	TEST_VIRTUAL_TABS, TEST_REFLOW, TEST_REFLOW_LONG };
 enum { WRAP_LATIN_FIRST, WRAP_HEBREW_IN_LTR, WRAP_HEBREW_IN_RTL, WRAP_HEBREW_AFTER_RTL_TAB, WRAP_HEBREW_THEN_TAB };
 static unsigned char pixels[HEIGHT][WIDTH][4];
 static int checks, failures, ran;
@@ -580,14 +580,20 @@ done:
 }
 
 static void reflow_virtual_case(xui_context context, xui_widget editor, xui_proxy proxy,
-	xui_surface image, int ime, bool shrink, bool tab)
+	xui_surface image, int ime, bool shrink, bool tab, int bytes, int prefix)
 {
 	const char* short_line = tab ? "AB " HEBREW "\tCD" : "AB " HEBREW " CD";
 	static const char words[] = "\xd7\x93" " xy abc def xyz " "\xd7\x94" " ghi";
+	const int header = prefix ? 5 : 0;
+	prefix += header;
+	bytes += header;
 	const char* inserted = shrink ? "x" : words;
-	const int size = (int)strlen(inserted), first = 5;
+	const int size = (int)strlen(inserted), first = prefix + 5;
 	const int last = first + (shrink ? (int)sizeof(words) - 1 : 0);
-	char source[128], committed[128];
+	const size_t capacity = (size_t)bytes + 128;
+	char* source = malloc(capacity);
+	char* committed = malloc(capacity);
+	float scroll = 0;
 	xui_rect_t before, during, after, expected, suffix, candidate = {0};
 	const xui_code_token_t projected = {.iStartOffset = first, .iEndOffset = first + size,
 		.iKind = ime ? XUI_CODE_TOKEN_KEYWORD : XUI_CODE_TOKEN_COMMENT,
@@ -596,16 +602,47 @@ static void reflow_virtual_case(xui_context context, xui_widget editor, xui_prox
 	unsigned char preview[HEIGHT][WIDTH];
 	bool underlined[HEIGHT] = {false};
 	int painted = 0, differ = 0;
-	if (shrink) {
-		snprintf(source, sizeof(source), "%.*s%s%s\nFOLLOW", first, short_line, words, short_line + first);
-	} else {
-		snprintf(source, sizeof(source), "%s\nFOLLOW", short_line);
+	NEED(source && committed);
+	if (prefix) {
+		memset(source, 'W', (size_t)prefix);
+		memcpy(source, "HEAD\n", 5);
+		source[prefix - 1] = ' ';
 	}
-	snprintf(committed, sizeof(committed), "%.*s%s%s", first, source, inserted, source + last);
-	const int tail = (int)(strchr(source, '\n') - source) + 1;
+	int n = prefix + snprintf(source + prefix, capacity - prefix, "%.5s%s%s",
+		short_line, shrink ? words : "", short_line + 5);
+	const int suffixAt = n - 1;
+	if (bytes) {
+		NEED(n < bytes);
+		source[n++] = ' ';
+		memset(source + n, 'W', (size_t)(bytes - n));
+		if (tab) {
+			memcpy(source + n + 2, "\t\t", 2);
+			source[bytes - 1] = '\t';
+		}
+		n = bytes;
+	}
+	memcpy(source + n, "\nFOLLOW", sizeof("\nFOLLOW"));
+	snprintf(committed, capacity, "%.*s%s%s", first, source, inserted, source + last);
+	const int tail = n + 1;
 	NEED(OK(xuiCodeEditSetWordWrap(editor, 1)) && OK(xuiCodeEditSetText(editor, source)) &&
 		OK(xuiLayout(context)) && OK(xuiSetFocusWidget(context, editor)) && OK(xuiEditSetSelection(editor, first, first)) &&
+		OK(xuiCodeEditSetScroll(editor, 0, 0)));
+	if (prefix) {
+		xui_rect_t anchor;
+		NEED(OK(xuiCodeEditGetOffsetRect(editor, first, &anchor)));
+		scroll = anchor.fY - 23;
+		NEED(scroll > 0 && OK(xuiCodeEditSetScroll(editor, 0, scroll)));
+	}
+	NEED(render_pixels(context, proxy, image) &&
 		OK(xuiCodeEditGetOffsetRect(editor, tail, &before)));
+	if (prefix) {
+		float actual = 0;
+		xui_rect_t visible;
+		NEED(OK(xuiCodeEditGetScroll(editor, NULL, &actual)) && OK(xuiCodeEditGetOffsetRect(editor, first, &visible)));
+		CHECK(actual == scroll && abs(visible.fY - 23) <= 1,
+			"measuring scrollbar widths keeps a late row visible before composition");
+	}
+	memset(&shape_work, 0, sizeof(shape_work));
 	xui_code_document doc = xuiCodeEditGetDocument(editor);
 	const uint32_t version = xuiCodeDocumentGetVersion(doc);
 	if (ime) {
@@ -620,12 +657,22 @@ static void reflow_virtual_case(xui_context context, xui_widget editor, xui_prox
 		NEED(OK(xuiCodeEditSetInlineCompletion(editor, first, inserted)));
 	}
 	NEED(OK(xuiLayout(context)) && OK(xuiCodeEditGetOffsetRect(editor, tail, &during)) &&
-		OK(xuiCodeEditGetOffsetRect(editor, tail - 2, &suffix)) &&
+		OK(xuiCodeEditGetOffsetRect(editor, suffixAt, &suffix)) &&
 		render_pixels(context, proxy, image));
 	xui_code_edit_text_hit_t hit = {.iSize = sizeof(hit)};
 	NEED(OK(xuiCodeEditHitTestText(editor, suffix.fX + 1, suffix.fY + 8, &hit)));
-	CHECK(hit.iClusterStart == tail - 2 && hit.iClusterEnd == tail - 1 && hit.tCharacterRect.fY == suffix.fY,
+	CHECK(hit.iClusterStart == suffixAt && hit.iClusterEnd == suffixAt + 1 && hit.tCharacterRect.fY == suffix.fY,
 		"visible suffix hit maps back to committed byte offsets");
+	if (bytes) {
+		printf("  source=%d anchor=%d shape=%d retained=%d\n", bytes - header, first, shape_work.bytes, shape_work.retained_bytes);
+		CHECK(shape_work.bytes < 512 && shape_work.retained_bytes < 256,
+			"reflow shapes only the edit neighborhood and demanded rows");
+		memset(&shape_work, 0, sizeof(shape_work));
+		xui_rect_t repeat;
+		NEED(OK(xuiCodeEditGetOffsetRect(editor, suffixAt, &repeat)));
+		CHECK(!shape_work.calls && repeat.fY == suffix.fY && repeat.fX == suffix.fX,
+			"repeated projected hit geometry reuses shape caches");
+	}
 	xui_code_selection_t selection;
 	CHECK(!strcmp(xuiCodeEditGetText(editor), source) && xuiCodeDocumentGetVersion(doc) == version &&
 		!xuiCodeDocumentCanUndo(doc) && OK(xuiCodeSelectionGetState(xuiCodeEditGetSelection(editor), &selection)) &&
@@ -644,6 +691,21 @@ static void reflow_virtual_case(xui_context context, xui_widget editor, xui_prox
 		}
 		CHECK(shrink ? underlinedRows == 1 : underlinedRows > 1,
 			"IME decoration covers each projected composition row");
+		if (bytes && !shrink) {
+			const xui_ime_composition_t clause = {.iSize = sizeof(clause), .sText = inserted,
+				.iTextSize = size, .bActive = 1, .iCursor = size, .iSelectionStart = 0,
+				.iSelectionEnd = size, .bReplacementRange = 1, .iReplacementStart = first,
+				.iReplacementEnd = last, .iAttribute = XUI_IME_ATTRIBUTE_INPUT_ERROR};
+			memset(&shape_work, 0, sizeof(shape_work));
+			NEED(OK(xuiInputImeCompositionEx(context, &clause)) && OK(xuiDispatchPendingEvents(context)) &&
+				render_pixels(context, proxy, image));
+			int highlighted = 0;
+			for (int y = 0; y < HEIGHT; ++y)
+				if (underlined[y] && color_ink(0, y, WIDTH, 1, 0, 248, 255) +
+					(y > 2 ? color_ink(0, y - 2, WIDTH, 1, 0, 248, 255) : 0) > 3) ++highlighted;
+			CHECK(highlighted > 1 && highlighted == underlinedRows && !shape_work.retained_bytes,
+				"changing the clause highlights every composition row without reshaping");
+		}
 	}
 	if (ime) {
 		const xui_ime_composition_t cancel = {.iSize = sizeof(cancel), .sText = ""};
@@ -654,6 +716,7 @@ static void reflow_virtual_case(xui_context context, xui_widget editor, xui_prox
 	NEED(OK(xuiLayout(context)) && OK(xuiCodeEditGetOffsetRect(editor, tail, &after)));
 	CHECK(after.fY == before.fY && !strcmp(xuiCodeEditGetText(editor), source), "cancel restores following row and source");
 	NEED(OK(xuiCodeEditSetText(editor, committed)) && OK(xuiLayout(context)) &&
+		OK(xuiCodeEditSetScroll(editor, 0, scroll)) &&
 		OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), &projected, 1,
 			xuiCodeDocumentGetVersion(doc), 0, (int)strlen(committed))) &&
 		OK(xuiCodeEditGetOffsetRect(editor, first + size, &expected)) &&
@@ -677,6 +740,8 @@ static void reflow_virtual_case(xui_context context, xui_widget editor, xui_prox
 		"candidate tracks the composition cursor on its projected row");
 	++ran;
 done:
+	free(committed);
+	free(source);
 	return;
 }
 
@@ -980,7 +1045,7 @@ static int frame(void* user)
 	xui_font font = NULL;
 	xui_widget root, clipper, editor;
 	xui_proxy_t proxy = xuiProxyXge();
-	if (mode == TEST_WRAP_BOUNDS || mode == TEST_VIRTUAL_LONG) {
+	if (mode == TEST_WRAP_BOUNDS || mode == TEST_VIRTUAL_LONG || mode == TEST_REFLOW_LONG) {
 		native_shape = proxy.textShape;
 		proxy.textShape = count_shape;
 	}
@@ -1027,7 +1092,7 @@ static int frame(void* user)
 		OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 260, 105})) &&
 		OK(xuiStyleSetDefault(context, style,
 			(mode == TEST_VIRTUAL || mode == TEST_VIRTUAL_LONG || mode == TEST_VIRTUAL_TABS ||
-			 mode == TEST_REFLOW) ? sizeof(style) / sizeof(*style) :
+			 mode == TEST_REFLOW || mode == TEST_REFLOW_LONG) ? sizeof(style) / sizeof(*style) :
 			(mode == TEST_WRAP || mode == TEST_WRAP_BOUNDS) ? 5 : 2)) &&
 		OK(xuiLayout(context)));
 	if (mode == TEST_VIRTUAL) {
@@ -1047,13 +1112,22 @@ static int frame(void* user)
 		}
 		goto done;
 	}
-	if (mode == TEST_REFLOW) {
+	if (mode == TEST_REFLOW || mode == TEST_REFLOW_LONG) {
 		NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 198, 140})) &&
 			OK(xuiCodeEditSetDefaultMargins(editor, 1, 0, 0, 0)));
-		reflow_virtual_case(context, editor, &proxy, image, 0, false, false);
-		reflow_virtual_case(context, editor, &proxy, image, 1, false, false);
-		reflow_virtual_case(context, editor, &proxy, image, 1, true, false);
-		reflow_virtual_case(context, editor, &proxy, image, 1, false, true);
+		if (mode == TEST_REFLOW_LONG) {
+			for (int bytes = 16384; bytes <= 65536; bytes *= 4) {
+				reflow_virtual_case(context, editor, &proxy, image, 0, false, false, bytes, 0);
+				reflow_virtual_case(context, editor, &proxy, image, 1, false, true, bytes, 0);
+				reflow_virtual_case(context, editor, &proxy, image, 1, false, true, bytes, bytes - 128);
+				reflow_virtual_case(context, editor, &proxy, image, 1, true, false, bytes + 64, bytes - 128);
+			}
+			goto done;
+		}
+		reflow_virtual_case(context, editor, &proxy, image, 0, false, false, 0, 0);
+		reflow_virtual_case(context, editor, &proxy, image, 1, false, false, 0, 0);
+		reflow_virtual_case(context, editor, &proxy, image, 1, true, false, 0, 0);
+		reflow_virtual_case(context, editor, &proxy, image, 1, false, true, 0, 0);
 		reflow_candidate_scroll(context, editor);
 		goto done;
 	}
@@ -1205,6 +1279,7 @@ int main(int argc, char** argv)
 		else if (!strcmp(argv[1], "--virtual-long")) mode = TEST_VIRTUAL_LONG;
 		else if (!strcmp(argv[1], "--virtual-tabs")) mode = TEST_VIRTUAL_TABS;
 		else if (!strcmp(argv[1], "--virtual-reflow")) mode = TEST_REFLOW;
+		else if (!strcmp(argv[1], "--reflow-long")) mode = TEST_REFLOW_LONG;
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -1223,6 +1298,6 @@ int main(int argc, char** argv)
 	SetThreadDesktop(original);
 	CloseDesktop(desktop);
 	printf("CodeEdit bidi: %d checks, %d failures, ran=%d, XGE=%d\n", checks, failures, ran, status);
-	return status != XGE_OK || ran != (mode == TEST_VIRTUAL ? 12 : mode == TEST_VIRTUAL_LONG ? 8 : mode == TEST_REFLOW ? 5 :
+	return status != XGE_OK || ran != (mode == TEST_VIRTUAL ? 12 : (mode == TEST_VIRTUAL_LONG || mode == TEST_REFLOW_LONG) ? 8 : mode == TEST_REFLOW ? 5 :
 		(mode == TEST_WRAP || mode == TEST_VIRTUAL_TABS) ? 6 : 1) ? 2 : failures != 0;
 }

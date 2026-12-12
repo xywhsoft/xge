@@ -33,4 +33,6 @@ if errorlevel 1 exit /b 1
 "%TEST%" --virtual-tabs
 if errorlevel 1 exit /b 1
 "%TEST%" --virtual-reflow
+if errorlevel 1 exit /b 1
+"%TEST%" --reflow-long
 exit /b %errorlevel%
