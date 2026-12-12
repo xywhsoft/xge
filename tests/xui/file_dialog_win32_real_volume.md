@@ -51,14 +51,19 @@ reconnect the same device at the same letter, rename `child\before.txt` to
 before exercising the error, and verifies the volume serial after reconnect.
 
 Both modes verify the exact listing and down/up navigation, then refresh after
-independent Win32 checks confirm the changed fixture. The SMB mode retries the
-changed listing up to 12 times at one-second intervals for client caching.
-The dialog must retain its
-path and pending result, replace the old row, clear its selection, and commit
-only the newly selected path through one result callback. The removable mode
-also asserts that refresh while absent fails and preserves the open dialog's
-path, listing, selection, focus, filter, and pending result. This is a change
-between FileDialog operations, not a timing or re-entry test during enumeration.
+independent Win32 checks confirm the changed fixture. The SMB mode retries
+the initial and changed marker listings up to 12 times at one-second intervals
+for client caching, including a reset between runs. The dialog must retain
+its path and pending result, replace the old row, clear its selection, and
+commit only the newly selected path through one result callback.
+
+The removable mode requires `XUI_ERROR_FILE_NOT_FOUND` while absent. A
+generic backend failure can originate from Places before the directory is
+checked, so it is not sufficient. The open dialog's path, listing, selection,
+focus, filter, and pending result must survive. For a drive-letter fixture the
+probe checks the Places entry against the Windows logical drive mask on open
+and after each refresh. An empty reader can retain its drive letter. This is
+a change between operations, not a timing or re-entry test during enumeration.
 
 | Exit | Meaning |
 | --- | --- |

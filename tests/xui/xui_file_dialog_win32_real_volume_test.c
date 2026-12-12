@@ -176,14 +176,14 @@ static int only_entry(const WCHAR* dir, const WCHAR* name, int directory)
 	return ok;
 }
 
-static int changed_fixture(const fixture_t* f)
+static int expected_fixture(const fixture_t* f, const WCHAR* marker)
 {
 	if (!verify_root(f) || !only_entry(f->root, L"child", 1)) return 0;
-	/* A server-side SMB rename may not be visible immediately in the client directory cache. */
+	/* Both the server-side rename and a reset between runs may be cached. */
 	int attempts = f->removable ? 1 : 13;
 	for (int i = 0; i < attempts; ++i) {
 		if (i) Sleep(1000);
-		if (only_entry(f->child, L"after.txt", 0)) return 1;
+		if (only_entry(f->child, marker, 0)) return 1;
 	}
 	return 0;
 }
@@ -220,6 +220,25 @@ static void on_result(xui_file_dialog dialog, int code, const char* path, void* 
 static int path_is(const char* actual, const char* expected)
 {
 	return actual && !_stricmp(actual, expected);
+}
+
+static int places_match_drive(xui_file_dialog dialog, const fixture_t* f)
+{
+	/* An empty reader can keep its drive letter even when the media is gone. */
+	if (!f->drive[0]) return 1;
+	DWORD drives = GetLogicalDrives();
+	if (!drives) return system_error("read logical drive mask", GetLastError());
+	const char label[] = {(char)f->drive[0], ':', '\\', 0};
+	int expected = !!(drives & (1u << (f->drive[0] - L'A')));
+	xui_widget places = xuiFileDialogGetRootListWidget(dialog);
+	if (!places || xuiTreeViewGetNodeCount(places) <= 0) return 0;
+	int matches = 0;
+	for (int i = 0; i < xuiTreeViewGetNodeCount(places); ++i) {
+		const xui_tree_view_node_t* node = xuiTreeViewGetNode(places, i);
+		if (node && path_is(node->sText, label)) ++matches;
+	}
+	printf("Places %s: expected=%d actual=%d\n", label, expected, matches);
+	return matches == expected;
 }
 
 static int pending(xui_file_dialog dialog, const result_t* log, const char* path)
@@ -260,6 +279,7 @@ static int exercise(const fixture_t* f)
 		OK(xuiSetRootWidget(context, root)));
 	status = FAIL;
 	REQUIRE(OK(xuiOpenFileDialog(context, &dialog, &desc)) && OK(xuiLayout(context)));
+	REQUIRE(places_match_drive(dialog, f));
 	REQUIRE(pending(dialog, &log, parent) && row_is(dialog, "child", child, 1));
 	REQUIRE(OK(xuiFileDialogSetDirectory(dialog, child)) && pending(dialog, &log, child) && row_is(dialog, "before.txt", before, 0));
 	REQUIRE(OK(xuiFileDialogGoUp(dialog)) && pending(dialog, &log, parent) && row_is(dialog, "child", child, 1));
@@ -281,7 +301,9 @@ static int exercise(const fixture_t* f)
 		int refresh = xuiFileDialogRefresh(dialog);
 		printf("Removed-media refresh: XUI status=%d\n", refresh);
 		xrtClearError();
-		REQUIRE(refresh == XUI_ERROR_FILE_NOT_FOUND || refresh == XUI_ERROR_BACKEND_FAILED);
+		/* A generic backend error can come from rebuilding Places before
+		 * the dialog even tries to stat the missing directory. */
+		REQUIRE(refresh == XUI_ERROR_FILE_NOT_FOUND && places_match_drive(dialog, f));
 		REQUIRE(pending(dialog, &log, child) && row_is(dialog, "before.txt", before, 0) &&
 			xuiListViewGetSelected(list) == 0 && path_is(xuiInputGetText(input), name) &&
 			xuiComboBoxGetSelected(filter) == selected_filter && xuiGetFocusWidget(context) == list);
@@ -293,14 +315,15 @@ static int exercise(const fixture_t* f)
 		"Rename only child\\before.txt to child\\after.txt on the live SMB fixture (preferably from the server side).";
 	DWORD serial = 0;
 	if (!checkpoint(change) || (f->removable && (!removable_volume(f, &serial) || serial != f->serial)) ||
-		!changed_fixture(f)) {
+		!expected_fixture(f, L"after.txt")) {
 		status = skip("operator checkpoint aborted, original volume unavailable, or exact changed fixture not visible");
 		goto cleanup;
 	}
 	REQUIRE(pending(dialog, &log, child) && row_is(dialog, "before.txt", before, 0) && xuiListViewGetSelected(list) == 0);
 	int refresh = xuiFileDialogRefresh(dialog);
 	printf("Changed-fixture refresh: XUI status=%d\n", refresh);
-	REQUIRE(OK(refresh) && OK(xuiLayout(context)) && pending(dialog, &log, child) && row_is(dialog, "after.txt", after, 0) &&
+	REQUIRE(OK(refresh) && OK(xuiLayout(context)) && places_match_drive(dialog, f) &&
+		pending(dialog, &log, child) && row_is(dialog, "after.txt", after, 0) &&
 		xuiListViewGetSelected(list) == -1 && xuiComboBoxGetSelected(filter) == selected_filter);
 	REQUIRE(OK(xuiFileDialogSelectIndex(dialog, 0)) && OK(xuiFileDialogCommit(dialog)) && !xuiFileDialogIsOpen(dialog) &&
 		log.count == 1 && log.code == XUI_FILE_DIALOG_RESULT_OK && path_is(log.path, after) &&
@@ -347,11 +370,9 @@ int main(void)
 	if (!GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &console_mode) || !(console_mode & ENABLE_LINE_INPUT))
 		return skip("live runs require interactive Windows console input");
 	if (f.removable && !removable_volume(&f, &f.serial)) return skip("no verified USB/SD/MMC removable media at the fixture drive");
-	if (!verify_root(&f)) return skip(f.removable ? "fixture root unavailable or not a plain directory" :
-		"fixture root unavailable or not on live non-loopback SMB");
 	swprintf(f.child, MAX_PATH, L"%ls\\child", f.root);
-	if (!only_entry(f.root, L"child", 1) || !only_entry(f.child, L"before.txt", 0))
-		return skip("initial fixture must contain only child\\before.txt (empty file, no reparse points)");
+	if (!expected_fixture(&f, L"before.txt"))
+		return skip("unverified volume or missing exact initial fixture (only child\\before.txt, empty file, no reparse points)");
 	printf("Starting %ls with verified fixture %ls\n", mode, f.root);
 	return exercise(&f);
 }
