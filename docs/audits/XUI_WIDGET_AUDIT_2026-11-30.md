@@ -2549,3 +2549,15 @@ FileDialog 本机盘符均为固定盘，未见映射共享；未将本地盘用
 接口注释门禁独立补齐 **101 项**：XGE 后端及宿主会话 56 项（`a4e81fef`），XUI 的 CodeEdit、TextEdit、TableView 45 项（`8c93b2e0`）。声明、门禁和基线未改；全库欠注释 **896 → 795**，门禁仍失败。Windows 默认 SDK 构建、CodeDocument 保存状态白盒和 CodeEdit 的 `UI_MIN` 语法检查通过。SDK 的 6,670 个导出名称和序号不变；构建脚本把公开头文件全文计入指纹，注释修改也会改变指纹，启用精确指纹校验的项目需使用同一 SDK 的 DLL 和配置头。
 
 MessageList 正文 TextPattern、DocumentEditor 复杂 RTL 的进程外范围、FileDialog 本地目录变更及 Terminal 真实 ConPTY 缩放、粘贴背压均复测通过。本机仍未发现已映射 SMB 盘、非管理 SMB 共享或可移动盘。本轮未运行实体 IME 或读屏，也未覆盖 Windows 10 ConPTY 缩放后强制关闭。累计控件级验收 **61/66**。
+
+## 第一百六十四批：未折行 Tab 预览与实机入口
+
+| 控件 | 本轮结果 | 仍需验收 |
+| --- | --- | --- |
+| CodeEdit | 未折行的预编辑和补全沿用提交后的 Tab 网格和各段双向排版。预览前后文字、语法颜色、候选窗和预编辑选区使用同一布局。可见尾段参与像素对照，[Win32 用例](../../tests/xui/build_code_edit_win32_bidi_test.bat) `--virtual-tabs` 同一 EXE **26/52 → 52/52**；已有长混排行、折行命中和键盘用例通过。 `7a657536` | 仍需补齐跨软折行边界重排，并用实际 IME 复核。 |
+| TextEdit、CodeEdit | 修复 [Win32 IME 范例](../../examples/xui/xui_ime_common/README.md) 共享源码的非法 C 转义；三个原生模式均编译通过。添加可供实体输入法检查的双向正文、跨段选择、未折行 Tab、折行和 64 KiB 尾段。 `94a30994` | Windows 已配置简体中文输入法；本轮只构建范例，没有输入或改变系统设置。 |
+| FileDialog | 新增 [真实卷验收探针](../../tests/xui/file_dialog_win32_real_volume.md)：要求显式一次性夹具，并实际确认 SMB 协议或移动存储设备类型。探针只读，操作员执行改名、拔插。编译及无夹具／固定盘替代的 `SKIP (77)` 路径通过。 `79caec02` | 尚无合格 SMB 夹具或物理移动盘；两条 live 路径都未验收。 |
+
+接口注释再补齐 **62 项**：XGE 字体请求及字形所有权 37 项（`d73b71ad`），XUI 终端、文件对话框、消息列表及共享调用域 25 项（`298bfb81`）。门禁欠注释 **795 → 733**，未改声明、门禁或基线；公开头语法检查通过。完整 Windows SDK 的 6,670 个导出名称和序号不变；公开头注释仍会改变精确 ABI 指纹。最终 DLL 复跑 CodeEdit 八组双向用例及 CodeDocument 保存状态白盒均通过。
+
+DocumentEditor 实际读屏及 Win10 ConPTY 缩放后强制关闭未测。累计控件级验收 **61/66**。
