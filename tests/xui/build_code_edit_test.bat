@@ -58,4 +58,11 @@ gcc %FLAGS% %INC% -o %ACCESSIBLE_TEXT% tests\xui\xui_code_edit_accessible_text_t
 %ACCESSIBLE_TEXT% --line-units || exit /b 1
 %ACCESSIBLE_TEXT% --cold-line || exit /b 1
 %ACCESSIBLE_TEXT% --bounded || exit /b 1
+set VIEWPORT=%OUT_DIR%\xui_code_edit_viewport_test.exe
+gcc %FLAGS% -DXUI_DLL %INC% -o %VIEWPORT% tests\xui\xui_code_edit_viewport_test.c tests\xui\xui_test_proxy.c %LIBS% || exit /b 1
+%VIEWPORT% || exit /b 1
+
+set INLAY=%OUT_DIR%\xui_code_edit_inlay_test.exe
+gcc %FLAGS% -DXUI_DLL %INC% -o %INLAY% tests\xui\xui_code_edit_inlay_test.c tests\xui\xui_test_proxy.c %LIBS% || exit /b 1
+%INLAY% || exit /b 1
 endlocal

@@ -2188,6 +2188,7 @@ typedef struct xui_code_indicator_t xui_code_indicator_t;
 typedef struct xui_code_diagnostic_t xui_code_diagnostic_t;
 typedef struct xui_code_diagnostic_hit_t xui_code_diagnostic_hit_t;
 typedef struct xui_code_virtual_text_t xui_code_virtual_text_t;
+typedef struct xui_code_inlay_hint_t xui_code_inlay_hint_t;
 typedef struct xui_code_language_t xui_code_language_t;
 typedef struct xui_code_style_t xui_code_style_t;
 typedef struct xui_code_key_binding_t xui_code_key_binding_t;
@@ -2819,6 +2820,12 @@ struct xui_code_virtual_text_t {
 	const char* sText;
 	uint32_t iFlags;
 	uintptr_t iUserData;
+};
+
+struct xui_code_inlay_hint_t {
+	uint32_t iSize;
+	int iOffset;
+	const char* sLabel;
 };
 
 typedef int (*xui_code_lexer_proc)(xui_code_document_t* pDocument, int iStartLine, int iEndLine, xui_code_token_t* pTokens, int iTokenCapacity, int* pTokenCount, void* pUser);
@@ -9459,6 +9466,12 @@ XUI_API int xuiCodeEditHitTestDiagnostic(xui_widget pWidget, float fX, float fY,
 /* Publish a complete diagnostic set for the given document version. A stale
  * version or failed allocation leaves the previous set intact. */
 XUI_API int xuiCodeEditApplyDiagnostics(xui_widget widget, uint32_t documentVersion, const xui_code_diagnostic_t* diagnostics, int count);
+/* Replace all inline hints for this version. Offsets are UTF-8 byte positions
+ * at grapheme boundaries in ascending order. Equal offsets retain input order. Labels are
+ * copied and must be nonempty single-line UTF-8. Use count 0 to clear. Hints
+ * disappear on edit. A stale version or invalid input leaves the set intact. */
+XUI_API int xuiCodeEditApplyInlayHints(xui_widget widget, uint32_t documentVersion,
+	const xui_code_inlay_hint_t* hints, int count);
 /* Write the current document version for use with versioned results.
  * The version output is required. */
 XUI_API int xuiCodeEditGetDocumentVersion(xui_widget widget, uint32_t* version);
@@ -9695,6 +9708,16 @@ XUI_API int xuiCodeEditClearLineChanges(xui_widget pWidget);
 XUI_API xui_scroll_model_t* xuiCodeEditGetScrollModel(xui_widget pWidget);
 /* 输出当前布局的滚动模型值；失败时保留输出参数。 */
 XUI_API int xuiCodeEditGetScrollSnapshot(xui_widget pWidget, xui_scroll_model_t* pSnapshot);
+
+/* Source lines with a visual row in the text viewport, including partially
+ * visible rows. The sorted, disjoint ranges are zero-based and half-open.
+ * Wrapped rows contribute their source line once. Folded lines and virtual
+ * completion rows are omitted. Hidden editors return zero ranges.
+ * iRangeCapacity may be zero with pRanges == NULL. On success pRangeCount
+ * receives the total and pRanges receives up to iRangeCapacity ranges.
+ * pDocumentVersion is optional and refers to the source used for all ranges. */
+XUI_API int xuiCodeEditGetVisibleLineRanges(xui_widget pWidget,
+	xui_code_range_t* pRanges, int iRangeCapacity, int* pRangeCount, uint32_t* pDocumentVersion);
 /* 取水平滚动条控件；不可见返回 NULL。 */
 XUI_API xui_widget xuiCodeEditGetHScrollBarWidget(xui_widget pWidget);
 /* 取垂直滚动条控件；不可见返回 NULL。 */
