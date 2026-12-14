@@ -40,8 +40,7 @@ XRT_EXTERN_C_BEGIN
 XRT_API void xrtTlsClientAuthConfigInitV1(xtlsclientauthconfigv1* pConfig);
 
 /* Full TLS 1.2/1.3 certificate handshakes. The old client config ABI is unchanged.
- * This first auth contract rejects Resume/ResumeOnly and disables ticket
- * retention until local-identity binding of resumed credentials is available.
+ * V1 rejects Resume/ResumeOnly and disables ticket retention.
  * Signers run synchronously on the session owner and must not reenter/destroy
  * that session. A NULL session config has the existing client defaults. */
 XRT_API xtlssession* xrtTlsClientCreateAuthV1(
@@ -49,6 +48,26 @@ XRT_API xtlssession* xrtTlsClientCreateAuthV1(
 	const xtlsclientauthconfigv1* pAuth,
 	xnetbufpool* pPool
 );
+
+#define XTLS_CLIENT_AUTH_RESUME 0x01u
+#define XTLS_CLIENT_AUTH_POST_HANDSHAKE 0x02u
+#define XTLS_CLIENT_AUTH_POST_MAX 16u
+
+/* V2 with zero flags is equivalent to V1. RESUME requires tls_client_resume.
+ * Only a ticket obtained with the same retained Identity object can be used.
+ * A resumed handshake can satisfy RequireCertificate without a new signature.
+ * Tickets never retain the signer. Keep Identity alive across connections.
+ * POST_HANDSHAKE advertises TLS 1.3 post-handshake authentication. Set
+ * RequireCertificate=false if the first request may arrive after READY. */
+XRT_API xtlssession* xrtTlsClientCreateAuthV2(
+	const xtlsclientconfig* pSession,
+	const xtlsclientauthconfigv1* pAuth,
+	uint32 iFlags,
+	xnetbufpool* pPool
+);
+
+/* Number of queued post-handshake responses, including empty certificates. */
+XRT_API size_t xrtTlsClientPostAuthCountV2(const xtlssession* pSession);
 
 /* True after a nonempty local Certificate/proof flight is queued. This is not
  * transport delivery or proof of the server's authentication decision. */

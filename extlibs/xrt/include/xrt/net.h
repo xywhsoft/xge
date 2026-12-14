@@ -1787,6 +1787,13 @@ XRT_API xnetretireresult xrtNetEngineTryDestroy(xnetengine* pEngine);
 
 
 
+/* Kernel socket buffer defaults for future TCP connects and listeners.
+ * Zero leaves the OS default for that direction. Existing listeners keep
+ * their original settings for all accepted connections. */
+XRT_API bool xrtNetEngineSetTcpSocketBuffersV1(
+    xnetengine* pEngine, uint32 iSendBytes, uint32 iReceiveBytes
+);
+
 /* 建立全部 Worker、端口和线程；已经运行时幂等成功。 */
 XRT_API bool xrtNetEngineStart(xnetengine* pEngine);
 
@@ -1909,7 +1916,7 @@ XRT_API uint64 __xrtNetEngineSchedule(xnetengine* pEngine,
 	xnettimerproc pProc, ptr pData);
 #endif
 
-/* 按单调时钟截止时间调度 Timer；成功返回非零 ID。 */
+/* 按相对毫秒数调度一次定时器，与 xrtNetEngineAfter 等价。成功返回非零 ID。 */
 XRT_API uint64 xrtNetEngineSchedule(xnetengine* pEngine,
 	uint64 iAffinity, int64 iTimeout,
 	xnettimerproc pProc, ptr pData);
