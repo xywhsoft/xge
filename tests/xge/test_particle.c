@@ -578,6 +578,12 @@ static void test_io(void)
 	xgeParticleDefinitionFree(a);
 	text = "{\"version\":2,\"emitters\":[{}]}";
 	CHECK(xgeParticleDefinitionParse(&a, text, strlen(text), 0, error, sizeof(error)) != XGE_OK && !a);
+	text = "{\"version\":1,\"emitters\":[{}],\"extra\":1}";
+	CHECK(xgeParticleDefinitionParse(&a, text, strlen(text), 0, error, sizeof(error)) != XGE_OK && !a);
+	text = "{\"version\":1,\"emitters\":[{\"sizeOverLife\":{\"keys\":[],\"extra\":1}}]}";
+	CHECK(xgeParticleDefinitionParse(&a, text, strlen(text), 0, error, sizeof(error)) != XGE_OK && !a);
+	text = "{\"version\":1,\"emitters\":[{\"subEmitters\":{\"birth\":{\"extra\":1}}}]}";
+	CHECK(xgeParticleDefinitionParse(&a, text, strlen(text), 0, error, sizeof(error)) != XGE_OK && !a);
 	text = "{\"version\":1,\"emitters\":[{\"rtae\":2}]}";
 	CHECK(xgeParticleDefinitionParse(&a, text, strlen(text), 0, error, sizeof(error)) != XGE_OK);
 	CHECK(strstr(error, "rtae") != NULL);
@@ -595,6 +601,7 @@ static void test_memory(void)
 	xge_particle_world w;
 	xge_particle_effect h;
 	xmemdebugsnapshot before, after;
+	enum { PARSE_JSON, CREATE_WORLD, PLAY, WRITE_JSON, PARSE_XLON, WRITE_XLON, PHASE_COUNT };
 	int i, phase, success;
 	xgeParticleEmitterInit(&e);
 	e.fRate = 64;
@@ -610,40 +617,42 @@ static void test_memory(void)
 	OK(xgeParticleRelease(w, h));
 	xgeParticleWorldFree(w);
 	xgeParticleDefinitionFree(d);
-	for (phase = 0; phase < 4; phase++)
+	for (phase = 0; phase < PHASE_COUNT; phase++)
 	{
+		const int xlon = phase == PARSE_XLON || phase == WRITE_XLON;
+		const int needs_definition = phase == PLAY || phase == WRITE_JSON || phase == WRITE_XLON;
 		success = 0;
 		for (i = 0; i < 4096; i++)
 		{
-			const char *json = "{\"version\":1,\"emitters\":[{\"rate\":18}]}";
+			const char *input = "{\"version\":1,\"emitters\":[{\"rate\":18}]}";
 			int result;
 			bool fired;
 			char *output = NULL;
 			d = NULL;
 			w = NULL;
-			if (phase == 2 || phase == 3)
+			if (needs_definition)
 				d = definition(&e, 1);
 			xrtClearError();
 			xrtMemDebugSnapshot(&before);
 			CHECK(xrtMemDebugFailAfter((uint64)i));
-			if (phase == 0)
-				result = xgeParticleDefinitionParse(&d, json, strlen(json), 0, NULL, 0);
-			else if (phase == 1)
+			if (phase == PARSE_JSON || phase == PARSE_XLON)
+				result = xgeParticleDefinitionParse(&d, input, strlen(input), xlon, NULL, 0);
+			else if (phase == CREATE_WORLD)
 				result = xgeParticleWorldCreate(&w, NULL);
-			else if (phase == 2)
+			else if (phase == PLAY)
 			{
 				result = xgeParticleWorldCreate(&w, NULL);
 				if (result == XGE_OK)
 					result = xgeParticlePlay(w, d, NULL, &h);
 			}
 			else
-				result = xgeParticleDefinitionStringify(d, 0, &output, NULL);
+				result = xgeParticleDefinitionStringify(d, xlon, &output, NULL);
 			fired = xrtMemDebugFailTriggered();
 			xrtMemDebugFailClear();
 			xrtFree(output);
 			xgeParticleWorldFree(w);
 			xrtClearError();
-			if (phase < 2)
+			if (!needs_definition)
 			{
 				xgeParticleDefinitionFree(d);
 				d = NULL;

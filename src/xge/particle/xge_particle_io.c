@@ -206,27 +206,22 @@ static int xp_io_read_field(const xvalue *value, void *destination, const xp_io_
 }
 static int xp_read_curve(const xvalue *object, xge_particle_curve_t *curve)
 {
-	xvalue *keys;
+	xvalue *keys, *interpolation;
 	size_t i, j;
 	double n;
-	xstrview name;
 	if (!object || xrtValueType(object) != XVALUE_OBJECT)
 		return 0;
-	for (i = 0; i < xrtValueCount(object); i++)
+	keys = xp_get(object, "keys");
+	interpolation = xp_get(object, "interpolation");
+	if (!keys || xrtValueType(keys) != XVALUE_ARRAY || xrtValueCount(keys) > XGE_PARTICLE_MAX_KEYS ||
+	    xrtValueCount(object) != (interpolation ? 2u : 1u))
+		return 0;
+	if (interpolation)
 	{
-		xrtValueObjectAt(object, i, &name);
-		if (!xp_key_equal(name, "interpolation") && !xp_key_equal(name, "keys"))
-			return 0;
-	}
-	if (xp_get(object, "interpolation"))
-	{
-		if (!xp_number(xp_get(object, "interpolation"), &n) || floor(n) != n || n < 0 || n > 2)
+		if (!xp_number(interpolation, &n) || floor(n) != n || n < 0 || n > 2)
 			return 0;
 		curve->iInterpolation = (int)n;
 	}
-	keys = xp_get(object, "keys");
-	if (!keys || xrtValueType(keys) != XVALUE_ARRAY || xrtValueCount(keys) > XGE_PARTICLE_MAX_KEYS)
-		return 0;
 	curve->iCount = (int)xrtValueCount(keys);
 	for (i = 0; i < (size_t)curve->iCount; i++)
 	{
@@ -284,17 +279,19 @@ static int xp_read_links(const xvalue *object, xge_particle_emitter_t *e)
 	static const char *names[] = {"birth", "death", "collision"};
 	size_t i, j;
 	double n;
-	xstrview key, subkey;
+	xstrview key = {0}, subkey = {0};
 	if (!object || xrtValueType(object) != XVALUE_OBJECT)
 		return 0;
 	for (i = 0; i < xrtValueCount(object); i++)
 	{
 		xvalue *link = xrtValueObjectAt(object, i, &key);
 		int index;
+		if (!link || xrtValueType(link) != XVALUE_OBJECT)
+			return 0;
 		for (index = 0; index < 3; index++)
 			if (xp_key_equal(key, names[index]))
 				break;
-		if (index == 3 || xrtValueType(link) != XVALUE_OBJECT)
+		if (index == 3)
 			return 0;
 		for (j = 0; j < xrtValueCount(link); j++)
 		{
@@ -328,15 +325,23 @@ static int xp_read_links(const xvalue *object, xge_particle_emitter_t *e)
 static int xp_read_emitter(const xvalue *object, xge_particle_emitter_t *e, char *error, size_t capacity,
                            int index)
 {
-	size_t i, j;
-	xstrview key = {0};
+	xvalueviewv1 view = {0};
+	xvalueviewobjectiterv1 iter = {0};
+	xvalueiterresult state;
+	const xvalue *value;
+	xstrview key;
+	size_t j;
 	int ok;
-	if (!object || xrtValueType(object) != XVALUE_OBJECT)
+	if (!object || xrtValueType(object) != XVALUE_OBJECT || !xrtValueViewBeginV1(object, &view))
 		return 0;
-	xgeParticleEmitterInit(e);
-	for (i = 0; i < xrtValueCount(object); i++)
+	if (!xrtValueViewObjectIterBeginV1(&view, &iter))
 	{
-		xvalue *value = xrtValueObjectAt(object, i, &key);
+		xrtValueViewEndV1(&view);
+		return 0;
+	}
+	xgeParticleEmitterInit(e);
+	while ((state = xrtValueViewObjectIterNextV1(&iter, &value, &key)) == XVALUE_ITER_ITEM)
+	{
 		ok = 0;
 		for (j = 0; j < sizeof(xp_fields) / sizeof(xp_fields[0]); j++)
 			if (xp_key_equal(key, xp_fields[j].name))
@@ -364,10 +369,10 @@ static int xp_read_emitter(const xvalue *object, xge_particle_emitter_t *e, char
 			if (error && capacity)
 				snprintf(error, capacity, "emitters[%d].%.*s: unknown field or invalid value", index,
 				         (int)fmin(key.Size, 80), key.Data);
-			return 0;
+			break;
 		}
 	}
-	return 1;
+	return xrtValueViewEndV1(&view) && state == XVALUE_ITER_END;
 }
 int xgeParticleDefinitionParse(xge_particle_definition *out, const char *text, size_t size, int xson,
                                char *error, size_t capacity)
@@ -392,15 +397,8 @@ int xgeParticleDefinitionParse(xge_particle_definition *out, const char *text, s
 			         xson ? "XSON" : "JSON");
 		return XGE_ERROR_RESOURCE_FAILED;
 	}
-	if (xrtValueType(root) != XVALUE_OBJECT)
+	if (xrtValueType(root) != XVALUE_OBJECT || xrtValueCount(root) != 2)
 		goto done;
-	for (i = 0; i < xrtValueCount(root); i++)
-	{
-		xstrview key;
-		xrtValueObjectAt(root, i, &key);
-		if (!xp_key_equal(key, "version") && !xp_key_equal(key, "emitters"))
-			goto done;
-	}
 	if (!xp_number(xp_get(root, "version"), &version) || version != 1)
 		goto done;
 	array = xp_get(root, "emitters");
