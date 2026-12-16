@@ -40,8 +40,11 @@ def main():
     generated = out/'generated'
     metadata = host_xrt.generate(root/'extlibs/xrt/xrt.h', generated)
     report['headerSha256'] = metadata['headerSha256']
+    # The two-module probe exercises base widget lifetime, not the optional
+    # controls referenced by the full Win32 accessibility provider.
     common = ['-std=c11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
         '-Wno-unused-function', '-Wno-cast-function-type', '-DXGE_DEBUGMODE=0',
+        '-DXGE_BUILD_PROFILE=XGE_PROFILE_UI_MIN',
         '-DXRT_MODULE_MEMORY_DEBUG', '-DXGE_XRT_HOST=1', '@config/includes.rsp', '-I'+generated.as_posix()]
     if os.name != 'nt': common += ['-fPIC']
     if args.sanitize: common += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']

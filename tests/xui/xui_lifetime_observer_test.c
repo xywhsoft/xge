@@ -87,12 +87,17 @@ static void pending_scope(void)
     assert(xuiWidgetLifetimeWatch(orphan, &c.link, invalidated, &c) == XUI_OK);
     xuiInternalOperationEnter(context);
     xuiDestroy(context); xuiDestroy(context);
-    assert(!owner.value && !a.value && !b.value && !c.value);
-    assert(owner.calls == 1 && a.calls == 1 && b.calls == 1 && c.calls == 1);
-    assert(context->bDestroyPending && context->pAllWidgets);
+    /* Void close stops new work immediately, but the active operation
+     * keeps the Context and its weak links alive until its cleanup tail. */
+    assert(context->bCloseRequested && context->pAllWidgets);
+    assert(owner.value == context && a.value == parent && b.value == child && c.value == orphan);
+    xui_widget rejected = NULL;
+    assert(xuiWidgetCreate(context, &rejected) == XUI_ERROR_INVALID_STATE && !rejected);
     assert(xuiWidgetLifetimeWatch(orphan, &c.link, invalidated, &c) == XUI_ERROR_INVALID_STATE);
     assert(xuiContextLifetimeWatch(context, &owner.link, invalidated, &owner) == XUI_ERROR_INVALID_STATE);
     xuiInternalOperationLeave(context);
+    assert(!owner.value && !a.value && !b.value && !c.value);
+    assert(owner.calls == 1 && a.calls == 1 && b.calls == 1 && c.calls == 1);
     xuiLifetimeUnwatch(&owner.link); xuiLifetimeUnwatch(&c.link);
 }
 
@@ -114,7 +119,7 @@ static void public_call_scopes(void)
     assert(xrtMemDebugFailAfter(0));
     assert(xuiCallScopeBegin(context, &outer) == XUI_OK);
     assert(xuiCallScopeEnd(&outer) == XUI_OK);
-    assert(xrtMemDebugFailAfter(-1)); xrtMemDebugSnapshot(&after);
+    assert(!xrtMemDebugFailTriggered()); xrtMemDebugFailClear(); xrtMemDebugSnapshot(&after);
     assert(before.AllocCount == after.AllocCount && before.FreeCount == after.FreeCount && before.ReallocCount == after.ReallocCount);
     xui_widget_type_desc_t description = {0};
     description.iSize = sizeof(description); description.sName = "test.call-scope";
@@ -131,10 +136,12 @@ static void public_call_scopes(void)
     assert(xuiCallScopeEnd(&copied) == XUI_ERROR_INVALID_STATE);
     unsigned before_destroy = destructors;
     xuiDestroy(context);
-    assert(!watched.value && watched.calls == 1 && destructors == before_destroy);
+    assert(watched.value == a && !watched.calls && destructors == before_destroy);
     assert(xuiCallScopeBegin(context, &rejected) == XUI_ERROR_INVALID_STATE);
     assert(xuiCallScopeEnd(&outer) == XUI_OK && destructors == before_destroy);
+    assert(watched.value == a && !watched.calls);
     assert(xuiCallScopeEnd(&inner) == XUI_OK && destructors == before_destroy+2);
+    assert(!watched.value && watched.calls == 1);
     assert(!outer.pContext && !outer.pSelf && !inner.pContext && !inner.pSelf);
     assert(xuiCallScopeEnd(&inner) == XUI_OK);
     xuiLifetimeUnwatch(&watched.link);
@@ -184,7 +191,7 @@ static int watched_init(xui_widget widget, void* data, const void* create, void*
     state->widget = watch_widget(state->context.context, widget);
     assert(xuiWidgetLifetimeWatch(widget, &state->widget.link, invalidated, &state->widget) == XUI_OK);
     xuiDestroy(state->context.context);
-    assert(!state->widget.value && !state->context.value);
+    assert(state->widget.value == widget && state->context.value == state->context.context);
     return state->fail ? XUI_ERROR : XUI_OK;
 }
 static void watched_destroy(xui_widget widget, void* data, void* user)
