@@ -27,6 +27,21 @@ int main(void)
 {
     xge3d_cache *cache=NULL;CHECK(!xge3dCacheCreate(NULL,&cache));xge3d_model *a=NULL,*same=NULL,*b=NULL;
     CHECK(xge3dCacheLoad(cache,"unknown://asset",&a)==XGE_ERROR_UNSUPPORTED&&!a);
+    /* An exact-size memory copy and external buffers avoid file and Base64
+     * terminators. The retained bytes should include the entire texture map. */
+    const char *path="artifacts/xge-3d/fixtures/external.gltf";
+    xge_resource_t source={0};
+    xge3d_decode_budget *budget=NULL;
+    xge3d_decode_budget_info_t live={.size=sizeof(live)};
+    xge3d_asset_memory_t memory={.size=sizeof(memory)};
+    CHECK(!xgeResourceLoad(path,&source)&&!xge3dDecodeBudgetCreate(8*1024*1024,&budget));
+    CHECK(!xge3dModelLoadMemoryBudget(source.pData,(size_t)source.iSize,path,budget,&a));
+    xgeResourceFree(&source);
+    CHECK(!xge3dModelMemoryInfo(a,&memory)&&!xge3dDecodeBudgetInfo(budget,&live));
+    CHECK(memory.cpu_storage_bytes==live.live_bytes);
+    xge3dModelFree(a);
+    CHECK(!xge3dDecodeBudgetInfo(budget,&live)&&!live.live_bytes&&!live.live_allocations);
+    xge3dDecodeBudgetFree(budget);
     CHECK(!xge3dCacheLoad(cache,"artifacts/xge-3d/fixtures/embedded.gltf",&a));
     CHECK(!xge3dCacheLoad(cache,"artifacts/xge-3d/fixtures/../fixtures/embedded.gltf",&same)&&a==same);xge3dModelFree(same);
     CHECK(!xge3dCacheLoad(cache,"artifacts/xge-3d/fixtures/external.gltf",&b)&&a!=b);

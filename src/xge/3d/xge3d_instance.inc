@@ -37,10 +37,12 @@ int xge3dModelMemoryInfo(const xge3d_model *m,xge3d_asset_memory_t *out)
     info.cpu_storage_bytes=sizeof(*m)+info.source_bytes+info.parser_bytes+
         d3_array_storage(&m->primitives)+d3_array_storage(&m->ranges)+d3_array_storage(&m->images)+
         d3_array_storage(&m->materials)+d3_array_storage(&m->textures);
-    /* KeyOffset includes the entry header and value storage. Every key is a
-     * uint64_t texture/role pair. Heap alignment padding remains excluded. */
-    info.cpu_storage_bytes+=(uint64_t)m->texture_cache.BucketCount*sizeof(void*)+
-        (uint64_t)m->texture_cache.Count*(m->texture_cache.KeyOffset+sizeof(uint64_t));
+    /* XRT 2.1 pointer maps append two address bounds and a cached address to
+     * the bucket array. Even binary keys have a trailing zero after the key. */
+    const xmap *cache=&m->texture_cache;
+    if(cache->BucketCount)
+        info.cpu_storage_bytes+=(uint64_t)cache->BucketCount*sizeof(*cache->Buckets)+3*sizeof(uintptr_t)+
+            (uint64_t)cache->Count*(cache->KeyOffset+sizeof(uint64_t)+1);
     for(size_t i=0;i<m->primitives.Count;++i){const xge3d_mesh *mesh=((const d3_primitive*)xrtArrayConstGet(&m->primitives,i))->mesh;
         info.cpu_storage_bytes+=sizeof(*mesh)+d3_array_storage(&mesh->vertices)+d3_array_storage(&mesh->indices);
 #if XGE3D_ENABLE_ANIMATION
