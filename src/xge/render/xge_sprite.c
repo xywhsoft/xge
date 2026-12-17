@@ -99,6 +99,10 @@ int xgeSpriteBatchAdd(xge_sprite_batch pBatch, const xge_draw_t* pDraw)
 		return XGE_ERROR_OUT_OF_MEMORY;
 	}
 	if ( pDraw->pTexture != pBatch->pTexture ) {
+		if (!xrtGetError()) {
+			xrtSetErrorInfo(XERR_ARGUMENT, "xge.sprite", XGE_ERROR_INVALID_ARGUMENT,
+				"xgeSpriteBatchAdd failed with status -2: texture differs from the batch texture. Flush pending sprites before setTexture().");
+		}
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
 	pTexture = pBatch->pTexture;
@@ -155,6 +159,12 @@ int xgeSpriteBatchFlush(xge_sprite_batch pBatch)
 		return XGE_OK;
 	}
 	if ( (g_xge.bGraphicsRunning == 0) || (pBatch->pTexture->iBackendId == 0) ) {
+		if (!xrtGetError()) {
+			xrtSetErrorInfo(XERR_STATE, "xge.sprite", XGE_ERROR_NOT_INITIALIZED,
+				!g_xge.bGraphicsRunning
+				? "xgeSpriteBatchFlush failed with status -3: graphics backend is not running. Flush in the xge.run frame callback."
+				: "xgeSpriteBatchFlush failed with status -3: the texture has no GPU resource.");
+		}
 		return XGE_ERROR_NOT_INITIALIZED;
 	}
 	if ( __xgeQuad3DRendererInit() != XGE_OK ) {
