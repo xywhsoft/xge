@@ -1,3 +1,6 @@
+#ifdef _WIN32
+#include <objbase.h>
+#endif
 static int __xgeSceneFrame(void);
 static int __xgeSceneClear(void);
 static bool g_xgeSceneStepping;
