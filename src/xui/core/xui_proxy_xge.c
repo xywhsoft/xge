@@ -3718,7 +3718,15 @@ int xuiContextXgeDrawSurface(xui_context context,xui_surface surface,xui_rect_t 
     xui_rect_t destination,uint32_t color,uint32_t flags)
 {
     xui_proxy proxy=__xuiContextXgeProxy(context);
-    if(!proxy || xuiSurfaceGetProxy(surface)!=proxy)return XUI_ERROR_INVALID_ARGUMENT;
+    if(!proxy || xuiSurfaceGetProxy(surface)!=proxy){
+        if(context && !xrtGetError()){
+            xrtSetErrorInfo(XERR_ARGUMENT,"xui.surface",XUI_ERROR_INVALID_ARGUMENT,
+                !proxy
+                ? "xuiContextXgeDrawSurface failed with status -2: Context.drawSurface requires xui.create(). For xui.create(proxy), use proxy.drawSurface()."
+                : "xuiContextXgeDrawSurface failed with status -2: the surface must belong to this context's default XGE proxy.");
+        }
+        return XUI_ERROR_INVALID_ARGUMENT;
+    }
     return __xuiProxyXgeSurfaceDraw(proxy,surface,source,destination,color,flags);
 }
 
