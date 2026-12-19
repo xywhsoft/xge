@@ -92,7 +92,9 @@ def generate(header, output):
 #include <wchar.h>
 #if defined(_WIN64) && defined(__x86_64__)
 #define XGE_HOST_XRT_TARGET 1u
-#elif defined(__linux__) && defined(__x86_64__)
+#elif defined(__ANDROID__) && defined(__aarch64__)
+#define XGE_HOST_XRT_TARGET 3u
+#elif defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
 #define XGE_HOST_XRT_TARGET 2u
 #else
 #error "XGE hosted XRT has not been validated for this target ABI"

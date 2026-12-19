@@ -6,10 +6,13 @@ add_library(xge_android SHARED
 	xge_android_main.c
 )
 
-target_include_directories(xge_android PRIVATE
-	../..
-	../../include
-)
+# Share the source tree include paths with desktop and static builds.
+set(XGE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+file(STRINGS "${XGE_ROOT}/config/includes.rsp" XGE_INCLUDES REGEX "^-I")
+foreach(flag IN LISTS XGE_INCLUDES)
+    string(SUBSTRING "${flag}" 2 -1 relative)
+    target_include_directories(xge_android PRIVATE "${XGE_ROOT}/${relative}")
+endforeach()
 
 target_compile_definitions(xge_android PRIVATE
 	SOKOL_GLES3

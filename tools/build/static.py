@@ -40,7 +40,17 @@ def main():
     p.add_argument('--define',action='append',default=[])
     p.add_argument('--debug-api',action='store_true')
     p.add_argument('--runtime-notice',type=Path,action='append',default=[],help='Additional exact compiler runtime license texts to preserve')
+    p.add_argument('--clang-target',choices=('win_x64','linux_x64','android_arm64'))
+    p.add_argument('--sysroot',type=Path)
+    p.add_argument('--llvm-bin',type=Path,help='LLVM tool directory with clang, llvm-ar, llvm-objdump and llvm-nm')
+    p.add_argument('--android-api',type=int,default=24)
     a=p.parse_args();root,out=a.root.resolve(),a.out.resolve();windows=os.name=='nt'
+    target=a.clang_target
+    if target:
+        if not (a.sysroot and a.sysroot.is_dir() and a.llvm_bin and a.llvm_bin.is_dir()):
+            p.error('--clang-target requires --sysroot and --llvm-bin')
+        if not 21<=a.android_api<=35:p.error('Unsupported Android API level')
+        windows=target=='win_x64'
     if out==root or out.is_relative_to(root/'include') or out.is_relative_to(root/'src'):
         p.error('Keep generated static materials outside source/include directories')
     profiles=json.loads((root/'config/profiles.json').read_text(encoding='utf-8'))['profiles']
@@ -50,6 +60,13 @@ def main():
             p.error('Feature overrides must be exact NAME=0/1 feature switches: '+value)
     if len({v.split('=')[0] for v in a.define})!=len(a.define):p.error('Duplicate feature override')
     cc=shutil.which(os.environ.get('CC','gcc'));ar=shutil.which(os.environ.get('AR','ar'));nm=shutil.which(os.environ.get('NM','nm'))
+    objdump=shutil.which('objdump')
+    if target:
+        def llvm(name):
+            tool=a.llvm_bin.resolve()/(name+('.exe' if os.name=='nt' else ''))
+            if not tool.is_file():p.error('Missing LLVM tool '+str(tool))
+            return str(tool)
+        cc,ar,nm,objdump=map(llvm,('clang','llvm-ar','llvm-nm','llvm-objdump'))
     if not all((cc,ar,nm)):p.error('GCC, ar and nm are required')
     out.mkdir(parents=True,exist_ok=True);objects=out/'obj';objects.mkdir(exist_ok=True)
     started=time.monotonic();inputs={};commands=[];compiled=[];reused=[];rows=[]
@@ -81,6 +98,13 @@ def main():
         '-Wno-cast-function-type','-ffunction-sections','-fdata-sections','-DXGE_XRT_HOST=1',
         '-DXGE_STATIC_BUILD=1','-DXGE_IMAGE_ALPHA_SEPARATE_TU=1','-DXGE_IMAGE_PIXELS_SEPARATE_TU=1',f'-DXGE_DEBUGMODE={int(a.debug_api)}',f'-DXGE_BUILD_PROFILE={profiles[a.profile]["id"]}',
         *includes,*['-D'+v for v in a.define]]
+    if target:
+        triple=dict(win_x64='x86_64-w64-windows-gnu',linux_x64='x86_64-linux-gnu',
+                    android_arm64='aarch64-linux-android'+str(a.android_api))[target]
+        flags+=['--target='+triple,'--sysroot='+a.sysroot.resolve().as_posix()]
+        if not any(v.startswith('XGE_ENABLE_HARFBUZZ=') for v in a.define):
+            flags+=['-DXGE_ENABLE_HARFBUZZ=0']
+        if target=='android_arm64':flags+=['-DSOKOL_GLES3']
     if not windows:flags+=['-fPIC','-D_GNU_SOURCE']
     if a.profile=='ide':
         flags+=['-DXGE_XRT_PROFILE_IDE','-include','extlibs/xrt/xrt_config.h','-Iextlibs/xrt','-Iextlibs/xrt/include']
@@ -92,10 +116,12 @@ def main():
         result=run('features-'+suffix,[cc,*flags,'-E','-P','-x','c','-'],input=text.encode())
         return sorted(set(re.findall(r'^XGE_SELECTED_(\w+)$',result,re.M)))
     features=probe('initial')
-    if 'XGE_ENABLE_TEXT'in features and not any(v.startswith('XGE_ENABLE_HARFBUZZ=')for v in a.define):
+    if not target and 'XGE_ENABLE_TEXT'in features and not any(v.startswith('XGE_ENABLE_HARFBUZZ=')for v in a.define):
         flags+=['-DXGE_ENABLE_HARFBUZZ=1'];features=probe('text')
     unknown={v.split('=')[0]for v in a.define}-set(names)-{'XUI_ENABLE_WEBVIEW2'}
     if unknown:raise RuntimeError('Unknown feature switches: '+str(sorted(unknown)))
+    if target and ('XGE_ENABLE_HARFBUZZ' in features or 'XGE_ENABLE_EGL' in features):
+        p.error('Cross archives use built-in text rendering and the platform graphics backend')
     egl_sdk=egl.configure(features,windows,cc);flags+=egl_sdk['cflags']
     if egl_sdk['metadata']:inputs.update(egl_sdk['metadata']['inputs'])
     external_links=[];runtime_dependencies=[]
@@ -128,6 +154,7 @@ def main():
     if a.debug_api:config+='#define XGE_DEBUGMODE 1\n'
     if webview2:config+='#define XUI_ENABLE_WEBVIEW2 1\n'
     public=sorted((root/'include').glob('*.h'));abi_inputs='XGE_PUBLIC_ABI_V2\n'+''.join(path.relative_to(root).as_posix()+'\0'+path.read_text(encoding='utf-8')+'\0'for path in [*public,root/'extlibs/xrt/xrt.h'])
+    if target:abi_inputs+=triple+'\n'
     fingerprint=hashlib.sha256((config+abi_inputs+version+str(int(a.debug_api))).encode()).hexdigest()[:16]
     config+=f'#define XGE_BUILD_ABI_FINGERPRINT UINT64_C(0x{fingerprint})\n#endif\n'
     (out/'xge_build_config.h').write_text(config,encoding='utf-8',newline='\n')
@@ -141,7 +168,9 @@ struct XgeStaticScalarAlignment {char c;void*p;double d;};
 struct XgeStaticViewAlignment {char c;xstrview v;};
 #if defined(_WIN64) && defined(__x86_64__)
 #define XGE_STATIC_XRT_TARGET 1u
-#elif defined(__linux__) && defined(__x86_64__)
+#elif defined(__ANDROID__) && defined(__aarch64__)
+#define XGE_STATIC_XRT_TARGET 3u
+#elif defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
 #define XGE_STATIC_XRT_TARGET 2u
 #else
 #error "Static XGE target ABI has not been qualified"
@@ -160,6 +189,7 @@ extern const xge_host_xrt_contract_t xgeStaticXrtContractV1;
     (out/'xge_static_xrt_contract.h').write_text(contract,encoding='utf-8',newline='\n')
     meta=out/'xge_static_contract.c';meta.write_text('#include "xge.h"\n#include "xge_static_xrt_contract.h"\nconst xge_host_xrt_contract_t xgeStaticXrtContractV1=XGE_STATIC_XRT_LOCAL_CONTRACT_INIT;\n',encoding='utf-8',newline='\n')
     cpp=None;link_objects=[]
+    compiler_hash=sha(cc)
     def compile_one(source,compiler,options,label=None):
         source=Path(source);name=label or source.as_posix().replace('/','_').replace(':','_')
         obj=objects/(name+'.o');dep=obj.with_suffix('.d');record=obj.with_suffix('.json')
@@ -174,14 +204,14 @@ extern const xge_host_xrt_contract_t xgeStaticXrtContractV1;
             rebound=reuse_dependencies(prior_cache['dependencies'],parent['source_root'],root)
             if rebound is not None and prior_cache['compilerSha256']==sha(compiler)and sha(prior['object'])==prior['sha256']:
                 shutil.copy2(prior['object'],obj);cache=dict(prior_cache,key=key,sourceRoot=str(root),dependencies=rebound);record.write_text(json.dumps(cache,indent=2)+'\n')
-        if cache and obj.exists()and cache['key']==key and cache['compilerSha256']==sha(compiler)and all(Path(v).is_file()and sha(v)==h for v,h in cache['dependencies'].items()):
+        if cache and obj.exists()and cache['key']==key and cache['compilerSha256']==(compiler_hash if compiler==cc else sha(compiler))and all(Path(v).is_file()and sha(v)==h for v,h in cache['dependencies'].items()):
             reused.append(str(source))
         else:
             record.unlink(missing_ok=True);print('[compile] '+str(source),flush=True);run('compile-'+str(len(link_objects)),command)
             text=dep.read_text().replace('\\\n',' ');text=re.split(r':\s',text,maxsplit=1)[1]
             deps=[re.sub(r'\\([ #\\])',r'\1',v)for v in re.findall(r'(?:\\.|[^\s])+',text)]
             paths=[Path(v)if Path(v).is_absolute()else root/v for v in deps]
-            record.write_text(json.dumps(dict(key=key,sourceRoot=str(root),compilerSha256=sha(compiler),dependencies={str(v):sha(v)for v in paths}),indent=2)+'\n')
+            record.write_text(json.dumps(dict(key=key,sourceRoot=str(root),compilerSha256=compiler_hash if compiler==cc else sha(compiler),dependencies={str(v):sha(v)for v in paths}),indent=2)+'\n')
             compiled.append(str(source))
         link_objects.append(obj);rows.append(dict(source=str(source),object=str(obj),sha256=sha(obj),compiler=str(compiler),flags=options,dependencyRecord=str(record)))
     for source in sources:compile_one(source,cc,flags)
@@ -203,24 +233,28 @@ extern const xge_host_xrt_contract_t xgeStaticXrtContractV1;
     temporary.replace(archive)
     symbols=sorted(set(re.findall(r'\b(?:__imp_)?((?:__)?xrt[A-Z]\w*)\s*$',undefined,re.M)))
     libraries=(['kernel32','advapi32','ws2_32','iphlpapi','gdi32','user32','shell32','ole32','oleaut32','uuid','imm32','winmm','avrt','dwrite']if windows else['m','X11','Xi','Xcursor','GL','dl','pthread'])
+    if target=='android_arm64':libraries=['GLESv3','EGL','android','log','m','dl','OpenSLES']
     libraries+=egl_sdk['libraries']
     global_definitions=set(re.findall(r'^\S*\s+[A-Za-z]\s+(\S+)\s*$',defined,re.M))
     cpp_runtime=sorted({v for v in re.findall(r'^\s+U\s+(\S+)\s*$',undefined,re.M)
         if v.startswith(('_Z','__cxa','__gxx')) and v not in global_definitions})
     if cpp_runtime:libraries+=['stdc++']
-    support=windows_support(cc,ar,out,run,inputs,a.runtime_notice,libraries)if windows else linux_support(cc,out,run,inputs,a.runtime_notice)
+    if target:
+        support=dict(provider='clang-sysroot',artifacts=[],notices=[])
+    else:
+        support=windows_support(cc,ar,out,run,inputs,a.runtime_notice,libraries)if windows else linux_support(cc,out,run,inputs,a.runtime_notice)
     resource=None
-    if windows:
+    if windows and not target:
         windres=shutil.which('windres')
         if not windres:raise RuntimeError('windres required for the existing Windows icon/version resources')
         resource=out/'xge_static_res.o';run('resource',[windres,'-O','coff','-i','platform/windows/xge.rc','-o',resource])
-    sections=run('object-sections',['objdump','-h',link_objects[0]])
+    sections=run('object-sections',[objdump,'-h',link_objects[0]])
     section_count=len(re.findall(r'^\s*\d+\s+\.(?:text|data|bss|rdata)(?:\$|\.)',sections,re.M))
     if section_count<2:raise RuntimeError('Compiler did not emit independent function/data sections')
     unchanged=all(sha(path)==digest for path,digest in inputs.items())
     report.update(complete=True,passed=unchanged,sourceUnchanged=unchanged,api_major=api,compiler=[cc,sha(cc),version],
         flags=flags,features=features,egl_sdk=egl_sdk['metadata'],sources=sources,objects=rows,compiled=compiled,reused=reused,
-        linkage='static-archive',platform='win_x64'if windows else'linux_x64',archive=archive.name,
+        linkage='static-archive',platform=target or ('win_x64'if windows else'linux_x64'),android_api=a.android_api if target=='android_arm64' else None,archive=archive.name,
         archive_sha256=sha(archive),archive_bytes=archive.stat().st_size,xrt_header_sha256=xrt_sha,
         xrt_undefined_symbols=symbols,system_libraries=libraries,resource=resource.name if resource else None,
         resource_sha256=sha(resource)if resource else None,resource_role='Optional DLL-shell icon; not an engine functional resource'if resource else None,compiler_support=support,section_count_aggregate=section_count,
