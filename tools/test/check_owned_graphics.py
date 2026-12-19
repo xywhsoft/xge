@@ -26,7 +26,7 @@ def main():
            ('system-font',tests/'tests/xge/xge_system_font_owned_test.c',[]),
            ('owned-graphics',tests/'tests/xge/xge_owned_graphics_test.c',[]),
            ('storage',tests/'tests/xge/xge_storage_adoption_test.c',[font]),
-           ('proxy',tests/'tests/xui/xui_proxy_xge_owned_test.c',[font]),
+           ('xui',tests/'tests/xui/xui_xge_owned_test.c',[font]),
            ('global-callbacks',tests/'tests/xge/xge_owned_global_test.c',[])]
     if a.graphics:
         cases.append(('graphics-device',tests/'tests/xge/xge_owned_graphics_gpu_test.c',[]))

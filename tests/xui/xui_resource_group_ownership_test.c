@@ -1,6 +1,6 @@
 /* Component-level native unit. Default XGE backend integration is a separate
  * matched-engine gate; this test initializes no device/window/backend. */
-#include "include/xui.h"
+#include "xui_internal.h"
 #include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
@@ -289,8 +289,25 @@ static void resourceGroup(void)
     assert(xuiFontReleaseChecked(a)==XUI_OK && xuiSurfaceReleaseChecked(b)==XUI_OK);
     assert(calls==3 && owner.refs==1 && owner.drops==1);
 }
+static unsigned fakeFinalized;
+static int fakeFinalize(xui_resource_group group,void* payload)
+{(void)group;(void)payload;++fakeFinalized;return XUI_OK;}
+static void truncatedPayloads(void)
+{
+    xui_context context=NULL;assert(xuiCreate(&context)==XUI_OK);
+    /* Only the private test constructor can produce a truncated payload. */
+    xui_font fakeFont=NULL;xui_surface fakeSurface=NULL;void* payload=NULL;
+    assert(xuiFontCreateOwned(xuiInternalContextGroup(context),1,fakeFinalize,&fakeFont,&payload)==XUI_OK);
+    xui_font_metrics_t metrics={0};assert(xuiFontGetMetrics(fakeFont, &metrics)!=XUI_OK);
+    assert(xuiFontReleaseChecked(fakeFont)==XUI_OK);
+    assert(xuiSurfaceCreateOwned(xuiInternalContextGroup(context),1,fakeFinalize,&fakeSurface,&payload)==XUI_OK);
+    xui_surface_desc_t desc={0};assert(xuiSurfaceGetDesc(fakeSurface, &desc)!=XUI_OK);
+    assert(xuiSurfaceReleaseChecked(fakeSurface)==XUI_OK && fakeFinalized==2);
+    assert(xuiDestroyChecked(context)==XUI_OK);
+}
 int main(void)
 {
+    truncatedPayloads();
     resourceGroup();releaseOrder();failures();lifecycle();oom();failedFinalizeAbort();checkedSnapshotDrop();concurrentReferences();concurrentFinalization();creatorAffinity(false);creatorAffinity(true);finalizedHeaderAffinity();
     printf("native storage bytes: header=%zu group=%zu owner=%zu\n",sizeof(xui_owned_resource_t),sizeof(struct xui_resource_group_t),sizeof(xui_callback_owner_t));
     puts("native group/resource storage: shared owners, NULL first failure, at-most-once Finalize, freeze-only Clear, physical pins and OOM: PASS");return 0;

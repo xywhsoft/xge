@@ -1,4 +1,4 @@
-"""Matched default XGE proxy/resource backend CPU acceptance.
+"""Matched default XGE resource CPU acceptance.
 
 Only CPU RGBA pack/read rows, font decoding, metrics, retained glyph shaping,
 native RC and checked cleanup are executed. No engine/window/device/GPU/network is initialized.
@@ -15,10 +15,11 @@ def main():
     sha=lambda v:hashlib.sha256(Path(v).read_bytes()).hexdigest()
     assert metadata['xrt_host_header_sha256']==hashlib.sha256(header.read_bytes().replace(b'\r\n',b'\n')).hexdigest()
     cc=shutil.which('gcc');assert cc
-    binary=engine/('xge.dll' if os.name=='nt' else 'libxge.so');library=engine/('xge.lib' if os.name=='nt' else 'libxge.so')
-    source=root/'tests/xui/xui_proxy_xge_owned_test.c'
+    binary=engine/metadata['runtime_image']
+    library=engine/metadata['import_library'] if os.name=='nt' else binary
+    source=root/'tests/xui/xui_xge_owned_test.c'
     files=[Path(__file__).resolve(),Path(cc),source,runtime,header,font,binary,library,engine/'build-report.json',engine/'xge_build_config.h',
-        *[root/name for name in ('src/xui/core/xui_proxy_resource.c','src/xui/core/xui_proxy_resource.h','src/xui/core/xui_proxy_xge.c','src/xui/core/xui_proxy_xge_shape_paint.inl','src/xui/core/xui_text.c','src/xge/text/xge_texture.c','src/xge/render/xge_render_target.c','extlibs/xrt/xrt.h','extlibs/xrt/xrt_config.h','config/modules.json')],
+        *[root/name for name in ('src/xui/core/xui_resource_group.c','src/xui/core/xui_resource_group.h','src/xui/core/xui_xge.c','src/xui/core/xui_xge_shape_paint.inl','src/xui/core/xui_text.c','src/xge/text/xge_texture.c','src/xge/render/xge_render_target.c','extlibs/xrt/xrt.h','extlibs/xrt/xrt_config.h','config/modules.json')],
         *[v for v in (engine/'host-xrt').iterdir() if v.is_file()],*(root/'include').glob('*.h')]
     inputs={str(v):sha(v) for v in files};out.mkdir(parents=True,exist_ok=False)
     env=dict(os.environ)
