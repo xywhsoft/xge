@@ -1,13 +1,12 @@
 # Checked native XUI lifecycle
 
-This contract describes the owned-Proxy path. Legacy raw backend handles do
-not acquire an ownership protocol by being cast to an owned resource.
+All public XUI 3 handles are created by XGE. See [resource ownership](xui-resource-ownership.md).
 
 ## Context and resources
 
-`xuiCreateOwned(proxy, &context)` binds and retains one canonical owned Proxy
-before publishing the Context. The backend is immutable. A Font or Surface
-stored in that Context must belong to the same backend. Retention completes
+`xuiCreate` starts a resource group. `xuiCreateShared` creates a new
+Context in the source Context's group. Fonts and surfaces stored in that
+Context must belong to the same group. Retention completes
 before a slot is published; replacement publishes the complete new state
 before releasing old owners. A failed hold leaves the previous state intact.
 
@@ -42,7 +41,7 @@ the void API has no consumption result or independent scheduling guarantee.
 
 The caller owns a zero-initialized, address-stable `xui_call_scope_t`. Begin
 and End allocate no storage. Owned Context admission and exit require the
-Proxy creator thread. Failed admission does not change the token, the
+resource group's creator thread. Failed admission does not change the token, the
 operation depth, or the caller's existing diagnostic.
 
 The receipt is 48 bytes on the accepted 64-bit targets. Its state distinguishes:
@@ -66,19 +65,3 @@ inherited ambient owner to the remaining inner receipt; it does not create a
 new failure. Tokens remain linked through the physical cleanup tail, so an
 outer checked boundary observes deferred destructor failures before its
 storage is zeroed. A live token must never be copied or moved.
-
-## Qualification and cost
-
-The development acceptance uses real production native objects with CPU
-fake backends on Windows and Linux, at O0 and O2. It includes callback Hold
-reentry, logical close, transaction rejection, resource graphs, failed outputs,
-partial cleanup, NULL errors, forced allocation failure, mixed widget/native
-ownership, arbitrary balanced receipt order and wrong-thread admission.
-This does not certify GPU/device behavior or a separately shipped SDK.
-
-No forwarding C wrapper is required by these contracts. They still perform
-real ownership work: reference holds/releases, slot validation, scope entry
-and exit, graph visits, and preallocated language result carriers. Nested
-receipts retain diagnostics without allocating; resource publication and
-language result carriers can allocate. These costs must be reported against
-an equivalent handwritten C workload before claiming zero total overhead.

@@ -43,11 +43,11 @@ if (xuiCreateEx(&desc, &context) != XUI_OK) {
 
 | 策略 | 行为 | 适用场景 |
 | --- | --- | --- |
-| `XUI_SYSTEM_FONT_AUTO` | Proxy 绑定后仍不加载；首次调用 `xuiGetDefaultFont()` 或 `xuiEnsureDefaultFont()` 时加载。 | 普通桌面工具，默认推荐。 |
+| `XUI_SYSTEM_FONT_AUTO` | 创建上下文时不加载。首次调用 `xuiGetDefaultFont()` 或 `xuiEnsureDefaultFont()` 时加载。 | 普通桌面工具，默认推荐。 |
 | `XUI_SYSTEM_FONT_DISABLED` | 永不请求系统字体；`xuiEnsureDefaultFont()` 返回 `XUI_ERROR_UNSUPPORTED`。 | 游戏、品牌字体、严格内存预算。 |
-| `XUI_SYSTEM_FONT_EAGER` | Proxy 绑定时立即加载；失败会使绑定失败并回滚。 | 启动阶段需要尽早发现字体环境错误的应用。 |
+| `XUI_SYSTEM_FONT_EAGER` | 创建上下文时加载。如果加载失败，创建操作会回滚。 | 启动阶段需要尽早发现字体环境错误的应用。 |
 
-`AUTO` 的关键内存语义是：如果应用在第一次文字使用前调用 `xuiSetDefaultFont()`，系统字体不会被加载。自动加载成功后，字体由 context 持有；应用随后替换默认字体不会造成泄漏，context 销毁时会释放自动字体。应用自己交给非 Owned context 的字体仍由应用释放。
+`AUTO` 的关键内存语义是：如果应用在第一次文字使用前调用 `xuiSetDefaultFont()`，系统字体不会被加载。自动加载成功后，字体由 context 持有；应用随后替换默认字体不会造成泄漏，context 销毁时会释放自动字体。传入默认字体成功后，上下文持有一份引用。应用仍需释放自己的引用。
 
 Label、Button、Hyperlink、Checkbox、Toggle、Panel 标题、Breadcrumb、Toolbar、StatusBar、StepBar、TagInput、DockPanel、TimelineView、Menu、MenuBar、Input、MessageList、TextEdit、CodeEdit 和 Terminal 未指定控件字体时会继承 Context。运行时通过 `xuiSetDefaultFont()` 或 `xuiSetTheme()` 更换默认字体后，这些控件会重新测量和绘制。显式的控件字体不会随 Context 变更，即使它恰好等于当前默认字体；将控件字体设为 `NULL` 可恢复继承。支持 `font.name` 的控件保留原有覆盖规则。
 
@@ -63,16 +63,19 @@ DocumentEditor 的独立查找窗口使用 Context 的界面字体，不改变�
 /* AUTO，但是在任何控件读取默认字体之前设置应用字体。 */
 xui_context context = NULL;
 xui_font appFont = NULL;
-xui_proxy_t proxy = xuiProxyXge();
-
-xuiCreate(&context);
-xuiSetProxy(context, &proxy);
-proxy.fontLoadFile(&proxy, &appFont, "res://fonts/ui.ttf", 16.0f,
-                   XUI_FONT_FORMAT_TTF);
-xuiSetDefaultFont(context, appFont);
+int status = xuiCreate(&context);
+if (status == XUI_OK) {
+    status = xuiContextXgeLoadFont(context, &appFont, "res://fonts/ui.ttf",
+                                   16.0f, XUI_FONT_FORMAT_TTF);
+}
+if (status == XUI_OK) {
+    status = xuiSetDefaultFont(context, appFont);
+    xuiFontReleaseChecked(appFont);
+}
+/* 使用完 context 后调用 xuiDestroyChecked(context)。 */
 ```
 
-自定义 Proxy 可以不实现 `fontLoadSystem`。此时 `AUTO` 首次解析返回空字体，显式 `xuiEnsureDefaultFont()` 返回 `XUI_ERROR_UNSUPPORTED`；`DISABLED` 不会调用该回调。`fontLoadSystem` 是追加的可选 Proxy 字段，旧 Proxy 结构前缀仍可绑定。
+使用 `xuiFontLoadSystem` 加载指定系统字体，用 `xuiFontGetMetrics` 查询逻辑度量。按物理像素绘制时可调用 `xuiFontGetPixelMetrics`。
 
 ## 平台实现
 

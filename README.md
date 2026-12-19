@@ -4,6 +4,9 @@ XGE 是一个 C 语言图形与应用界面库。它提供窗口与渲染循环�
 
 当前公开版本为 **3.0.0**。[`include/xge.h`](include/xge.h) 和 [`include/xui.h`](include/xui.h) 是公开 API 权威；本文档和范例说明如何使用这些 API，不承诺未在头文件中声明的内部实现细节。
 
+使用 XUI 3 时，请阅读 [控件外形与使用指南](docs/guide/XUI.md) 和 [XGE 直连迁移说明](docs/guide/XUI3_MIGRATION.md)。旧版应用和语言绑定需要重新编译。
+
+
 图片方向与升级指南： [XGE 3 coordinate contract](docs/guide/TEXTURE_COORDINATES.md).
 ## 快速入口
 

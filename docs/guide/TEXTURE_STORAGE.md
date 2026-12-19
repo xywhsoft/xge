@@ -71,17 +71,17 @@ if (xgeTextureGetStorageInfo(&texture, &info) == XGE_OK) {
 
 ## XUI 用法
 
-XUI 不扩展强制代理回调，不修改代理版本 / 结构布局。通过现有创建或加载 flags 传递 `XUI_SURFACE_COMPRESS_LOSSLESS`、`XUI_SURFACE_COMPRESS_LOSSY` 或 `XUI_SURFACE_COMPRESS_NONE`：
+通过现有创建或加载 flags 传递 `XUI_SURFACE_COMPRESS_LOSSLESS`、`XUI_SURFACE_COMPRESS_LOSSY` 或 `XUI_SURFACE_COMPRESS_NONE`：
 
 ```c
-xui_proxy_t proxy = xuiProxyXge();
+/* ui 是已创建的 xui_context。 */
 xui_surface surface = NULL;
-int result = proxy.surfaceCreateRGBA(&proxy, &surface,
+int result = xuiContextXgeCreateSurfaceRGBA(ui, &surface,
     width, height, rgba, width * 4,
     XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_COMPRESS_LOSSLESS);
 ```
 
-`surfaceCreate` 使用 `xui_surface_desc_t.iFlags`；普通图片和 SVG 的文件 / 内存加载回调也支持同一组标志。现有不传标志的代码默认无损。XGE 代理负责实际优化，其他代理可以继续保留 RGBA8。
+`xuiSurfaceCreate` 使用 `xui_surface_desc_t.iFlags`；普通图片和 SVG 的文件 / 内存加载函数也支持同一组标志。现有不传标志的代码默认无损。由 XGE 决定实际存储格式。用完后调用 `xuiSurfaceReleaseChecked(surface)`。
 
 ## 更新、兼容性与边界
 

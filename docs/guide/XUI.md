@@ -10,7 +10,7 @@ XUI 是 XGE 附带的保留式 UI 库。它提供 context、控件树、布局�
 4. 每帧调用一次 `xuiPumpInput(ui)`，随后调用 `xuiUpdate` 和 `xuiRender`。只占用窗口一部分时改用 `xuiPumpInputRect(ui, rect)`。
 5. 停止事件和绘制请求，释放应用持有的 Surface、上下文和字体，最后退出 XGE。具体顺序见 [Button 示例](../../examples/xui/xui_button/main.c)。
 
-使用 `xuiContextXgeCreateSurfaceRGBA` 创建绘制目标，使用 `xuiContextXgeReadSurfaceRGBA` 回读像素。行跨度以字节为单位。应用持有的 Surface 使用 `xuiSurfaceReleaseChecked` 释放。旧的 proxy 接口暂时保留，以上流程无需应用创建或访问函数表。
+使用 `xuiContextXgeCreateSurfaceRGBA` 创建绘制目标，使用 `xuiContextXgeReadSurfaceRGBA` 回读像素。行跨度以字节为单位。应用持有的 Surface 使用 `xuiSurfaceReleaseChecked` 释放。XUI 3 已移除代理接口。旧程序须按 [迁移说明](XUI3_MIGRATION.md) 更新并重新编译。
 
 默认字体采用按需加载的 `AUTO` 策略。自带字体的应用可设置 `desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED`，详见 [系统字体与字体加载策略](FONTS.md)。
 
@@ -49,7 +49,7 @@ xuiToggleSetTrackRadius(compactSwitch, 0.0f);
 
 Getter 返回实例设置的半径。样式覆盖绘制值，移除样式后恢复实例值。只改半径会刷新绘制缓存，布局、矩形命中区和子控件裁剪保持不变。重复设置同一值会直接返回。进度和滑轨填充沿外轮廓裁切，内部进度端保持平直。托管自绘回调可以使用 `xuiDrawBox(draw, rect, radius, fill, borderWidth, borderColor)`。
 
-`ui-min` 默认关闭 ShapeEx、SVG 和 Emoji。默认完整构建仍保留这些模块。基础控件及七个内置矢量图标在两种配置下共用同一实现。关闭 ShapeEx 时，通用路径绘制和 SVG 路径绘制返回 `XUI_ERROR_UNSUPPORTED`。需要这些路径的图表效果应保留 ShapeEx。
+`ui-min` 默认关闭 ShapeEx、SVG 和 Emoji。默认完整构建仍保留这些模块。基础控件及七个内置矢量图标在两种配置下共用同一实现。关闭 ShapeEx 时，通用路径绘制和 SVG 路径绘制返回 `XUI_ERROR_UNSUPPORTED`。内置图表的面积填充、曲线和虚线以及工作流连线使用基础绘制。
 
 在 Windows 下可从仓库根目录构建带 Toggle 的精简版并运行离屏回归。运行 `tests\xui\build_radius_test.bat` 不带参数时会构建并测试默认版。
 
@@ -82,11 +82,11 @@ Terminal 的缓冲区、VT/TUI 输入、ConPTY、查找和性能约定见 [XUI T
 - `MessageList` 的消息总高度属于内部虚拟内容范围，不参与父布局测量；追加、折叠或清空消息不会改变 MessageList 的外部申请尺寸。
 - 事件通过 context 分发，并遵守焦点、捕获、弹出层与模态层的规则。输入控件需使用 XUI 的文本、剪贴板和 IME 入口，而非绕过控件状态直接修改内部文本。
 - Window、Popup、Menu、Toast 等需要浮层语义的组件应通过其专用创建 API 使用，而不是作为普通 child 模拟。
-- 自绘、proxy 和 surface 接口适合接入现有图形资源；调用者仍负责遵守 `xui.h` 中的资源所有权约定。
+- 接入现有图形资源前请核对 [资源组与句柄生命周期](../xui-resource-ownership.md)。
 
 ### 测量缓存与交互失效
 
-Label 在控件内保留最近四组约束的尺寸结果，避免父布局和实际排版宽度交替时重复整形。缓存只保存尺寸，不持有额外的文本布局或绘制表面；文本、字体、换行、行段间距、DPI 或显式测量失效都会重新测量，失败结果不会进入缓存。颜色变化只需要重绘。若自定义字体后端在句柄不变时修改字体度量，应调用 `xuiWidgetInvalidate(label, XUI_WIDGET_DIRTY_LAYOUT)`。
+Label 在控件内保留最近四组约束的尺寸结果，避免父布局和实际排版宽度交替时重复整形。缓存只保存尺寸，不持有额外的文本布局或绘制表面；文本、字体、换行、行段间距、DPI 或显式测量失效都会重新测量，失败结果不会进入缓存。颜色变化只需要重绘。
 
 CodeEdit 的光标和选择更新刷新绘制及 IME 锚点；文本编辑和实际几何变化仍通过原有路径触发布局。拥有布局回调的容器平移等尺寸子控件时，不把排版位置重新当作测量输入，滚动仍更新世界坐标、命中测试和损伤区域。
 
