@@ -3712,7 +3712,9 @@ static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDr
 						XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 					if ( iRet == XUI_ERROR_UNSUPPORTED ) pPaintEntry = NULL;
 				} else {
-					iRet = XUI_ERROR_UNSUPPORTED;
+					/* A valid layout may only carry advances. Keep it for hit
+					 * testing and paint the original text through XGE. */
+					pPaintEntry = NULL;
 				}
 				if ( pPaintEntry == NULL ) {
 					iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=sLineText, .iTextSize=iDisplaySize, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLine, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
