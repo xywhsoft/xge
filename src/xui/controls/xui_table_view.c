@@ -4,6 +4,9 @@
 #include "xui_callback_hold_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_table_view_paint.h"
+#if XUI_ENABLE_TREE_GRID
+#include "xui_table_view_outline.h"
+#endif
 
 #include <ctype.h>
 #include <limits.h>
@@ -267,6 +270,9 @@ typedef struct xui_table_view_data_t {
 	int bPaintStylePrepared;
 	char sAccessibleName[256];
 	xui_table_view_paint_adapter_t tPaintAdapter;
+#if XUI_ENABLE_TREE_GRID
+	xui_table_view_outline_t outline;
+#endif
 } xui_table_view_data_t;
 
 /* The enclosing operation keeps storage alive; generations reject stale callback results. */
@@ -685,6 +691,26 @@ int xuiInternalTableViewSetPaintAdapter(xui_widget pWidget, const xui_table_view
 	return __xuiTableViewInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
+#if XUI_ENABLE_TREE_GRID
+int xuiInternalTableViewSetOutline(xui_widget view, const xui_table_view_outline_t* outline)
+{
+	xui_table_view_data_t* data = __xuiTableViewGetData(view);
+	if (!data || !outline) return XUI_ERROR_INVALID_ARGUMENT;
+	data->outline = *outline;
+	return XUI_OK;
+}
+
+int xuiInternalTableViewSetSortIndicator(xui_widget view, int column, int descending)
+{
+	xui_table_view_data_t* data = __xuiTableViewGetData(view);
+	if (!data || column < -1 || column >= data->iColumnCount) return XUI_ERROR_INVALID_ARGUMENT;
+	if (data->iSortColumn == column && data->bSortDescending == descending) return XUI_OK;
+	data->iSortColumn = column;
+	data->bSortDescending = descending;
+	return __xuiTableViewInvalidate(view, data, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+#endif
+
 static int __xuiTableViewInvalidateViewportRect(xui_table_view_data_t* pData, xui_rect_t tRect)
 {
 	xui_rect_t tViewport;
@@ -864,7 +890,13 @@ static int __xuiTableViewBeginRowRetirement(xui_table_view_data_t* pData, int iC
 {
 	/* Row positions have no model key. Preserve IDs when appending, but never
 	 * reissue a positional ID after a shrink lets that position be reused. */
-	if ( iCount >= pData->iRowCount || pData->iColumnCount == 0 ) return XUI_OK;
+	if ( pData->iColumnCount == 0 || iCount == pData->iRowCount ) return XUI_OK;
+	/* Opening a branch can insert rows anywhere, invalidating positional IDs. */
+#if XUI_ENABLE_TREE_GRID
+	if ( !pData->outline.state && iCount > pData->iRowCount ) return XUI_OK;
+#else
+	if ( iCount > pData->iRowCount ) return XUI_OK;
+#endif
 	if ( pData->iIssuedAccessibleCellEpoch == UINT32_MAX ) return XUI_ERROR_INVALID_STATE;
 	__xuiTableViewAdvanceCellEpoch(pData, pChange);
 	return XUI_OK;
@@ -999,6 +1031,9 @@ static float __xuiTableViewRowHeight(const xui_table_view_data_t* pData, int iRo
 
 static int __xuiTableViewRowDisabled(const xui_table_view_data_t* pData, int iRow)
 {
+#if XUI_ENABLE_TREE_GRID
+	if (pData && pData->outline.disabled) return pData->outline.disabled(pData->outline.user, iRow);
+#endif
 	if ( (pData != NULL) && (pData->arrRows != NULL) && (iRow >= 0) && (iRow < pData->iRowStateCount) ) {
 		return pData->arrRows[iRow].bDisabled != 0;
 	}
@@ -1962,6 +1997,12 @@ static int __xuiTableViewDrawCellContent(xui_widget pWidget, xui_table_view_data
 	sText = __xuiTableViewCellText(pWidget, pData, iRow, iColumn, pCell, pLease, sBuffer, (int)sizeof(sBuffer));
 	if ( sText == NULL ) return pLease && pLease->failure!=XUI_OK ? pLease->failure:XUI_ERROR_INVALID_STATE;
 	tText = (xui_rect_t){tCell.fX + 8.0f, tCell.fY + 1.0f, __xuiTableViewMaxFloat(1.0f, tCell.fW - 16.0f), __xuiTableViewMaxFloat(1.0f, tCell.fH - 2.0f)};
+#if XUI_ENABLE_TREE_GRID
+	if (pData->outline.draw && iColumn == pData->outline.column) {
+		iRet = pData->outline.draw(pData->outline.user, iRow, pDraw, tCell, iText, &tText);
+		if (iRet != XUI_OK) return iRet;
+	}
+#endif
 	if ( pCell->iType == XUI_TABLE_CELL_TYPE_BOOL ) {
 		tBox = xuiInternalSnapRect((xui_rect_t){tCell.fX + 8.0f, tCell.fY + (tCell.fH - 12.0f) * 0.5f, 12.0f, 12.0f});
 		iRet = __xuiTableViewDrawCheck(pDraw, tBox, __xuiTableViewBoolFromText(sText), (iState & XUI_TABLE_CELL_DISABLED) != 0, pResolved->iSelectedColor, pResolved->iDisabledTextColor, pResolved);
@@ -3918,6 +3959,16 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SET_SELECTION) |
 		XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_ACTIVATE);
 	if ( bDisabled || bHidden ) pNode->iActions = 0;
+#if XUI_ENABLE_TREE_GRID
+	if (pData->outline.state && iColumn == pData->outline.column) {
+		int state = pData->outline.state(pData->outline.user, iRow);
+		if (state >= 0) {
+			pNode->iState |= state ? XUI_ACCESSIBLE_STATE_EXPANDED : XUI_ACCESSIBLE_STATE_COLLAPSED;
+			if (pNode->iActions) pNode->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_EXPAND) |
+				XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_COLLAPSE);
+		}
+	}
+#endif
 	return XUI_OK;
 }
 static int __xuiTableViewAccessibleGet(xui_widget pWidget,int iIndex,xui_accessible_node_t* pNode,void* pUser)
@@ -4081,6 +4132,11 @@ static int __xuiTableViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	if ( !__xuiTableViewWidgetAlive(pWidget, pData) ||
 	     __xuiTableViewAccessibleIndexFromId(pData, iNodeId) != iIndex ) return XUI_ERROR_NOT_FOUND;
 	if ( iRet || !__xuiTableViewNavigationCurrent(pWidget, pData, &tNavigation) ) return XUI_ERROR_INVALID_STATE;
+#if XUI_ENABLE_TREE_GRID
+	if (pData->outline.expand && iColumn == pData->outline.column &&
+		(iAction == XUI_ACCESSIBLE_ACTION_EXPAND || iAction == XUI_ACCESSIBLE_ACTION_COLLAPSE))
+		return pData->outline.expand(pData->outline.user, iRow, iAction == XUI_ACCESSIBLE_ACTION_EXPAND);
+#endif
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW ) {
 		iRet = __xuiTableViewEnsureVisibleInternal(pWidget, pData, iRow, iColumn, &tNavigation);
 		return iRet == XUI_EVENT_DISPATCH_STOP ? XUI_ERROR_INVALID_STATE : iRet;
