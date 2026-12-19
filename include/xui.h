@@ -7934,6 +7934,61 @@ XUI_API int xuiLoadingSetThickness(xui_widget widget, float value);
 XUI_API float xuiLoadingGetThickness(xui_widget widget);
 #endif
 
+#if XUI_ENABLE_HOTKEY_INPUT
+/* 单个逻辑主键和 XUI_MOD_*，{0,0} 表示未绑定。控件不注册或解除命令。
+ * 校验回调返回非零接受，拒绝时可写入以 NUL 结束的 UTF-8 原因。
+ * 只有用户操作会触发校验和变更回调。显示文本和错误文本由控件持有。 */
+#define XUI_HOTKEY_INPUT_TEXT 0
+#define XUI_HOTKEY_INPUT_KEYCAPS 1
+
+typedef struct xui_hotkey_value_t {
+	int iKey;
+	uint32_t iModifiers;
+} xui_hotkey_value_t;
+
+typedef int (*xui_hotkey_input_validator_proc)(xui_widget widget, xui_hotkey_value_t oldValue,
+	xui_hotkey_value_t candidate, char* reason, size_t capacity, void* user);
+typedef void (*xui_hotkey_input_change_proc)(xui_widget widget, xui_hotkey_value_t value, void* user);
+
+typedef struct xui_hotkey_input_desc_t {
+	uint32_t iSize;
+	xui_hotkey_value_t tValue;
+	xui_font pFont;
+	int iDisplayMode, bReadOnly, bDisallowClear, bRequireModifier;
+	float fRadius;
+	uint32_t iBackgroundColor, iTextColor, iBorderColor, iFocusColor, iErrorColor;
+} xui_hotkey_input_desc_t;
+
+XUI_API int xuiHotKeyInputBeginCapture(xui_widget w);
+XUI_API int xuiHotKeyInputCancelCapture(xui_widget w);
+XUI_API int xuiHotKeyInputIsCapturing(xui_widget w);
+XUI_API xui_widget_type xuiHotKeyInputGetType(xui_context ctx);
+XUI_API int xuiHotKeyInputCreate(xui_context ctx, xui_widget* out, const xui_hotkey_input_desc_t* desc);
+XUI_API int xuiHotKeyInputSetValue(xui_widget w, xui_hotkey_value_t value);
+XUI_API xui_hotkey_value_t xuiHotKeyInputGetValue(xui_widget w);
+XUI_API int xuiHotKeyInputClear(xui_widget w);
+XUI_API const char* xuiHotKeyInputGetDisplayText(xui_widget w);
+XUI_API const char* xuiHotKeyInputGetError(xui_widget w);
+XUI_API int xuiHotKeyInputSetFont(xui_widget w, xui_font font);
+XUI_API xui_font xuiHotKeyInputGetFont(xui_widget w);
+XUI_API int xuiHotKeyInputSetDisplayMode(xui_widget widget, int value);
+XUI_API int xuiHotKeyInputGetDisplayMode(xui_widget widget);
+XUI_API int xuiHotKeyInputSetRadius(xui_widget widget, float value);
+XUI_API float xuiHotKeyInputGetRadius(xui_widget widget);
+XUI_API int xuiHotKeyInputSetAllowClear(xui_widget widget, int value);
+XUI_API int xuiHotKeyInputGetAllowClear(xui_widget widget);
+XUI_API int xuiHotKeyInputSetRequireModifier(xui_widget widget, int value);
+XUI_API int xuiHotKeyInputGetRequireModifier(xui_widget widget);
+XUI_API int xuiHotKeyInputSetReadOnly(xui_widget widget, int value);
+XUI_API int xuiHotKeyInputGetReadOnly(xui_widget widget);
+XUI_API int xuiHotKeyInputSetValidatorOwned(xui_widget w, xui_hotkey_input_validator_proc callback,
+	void* user, const xui_callback_owner_t* owner);
+XUI_API int xuiHotKeyInputSetValidator(xui_widget w, xui_hotkey_input_validator_proc callback, void* user);
+XUI_API int xuiHotKeyInputSetOnChangedOwned(xui_widget w, xui_hotkey_input_change_proc callback,
+	void* user, const xui_callback_owner_t* owner);
+XUI_API int xuiHotKeyInputSetOnChanged(xui_widget w, xui_hotkey_input_change_proc callback, void* user);
+#endif
+
 /* 取进度条控件类型。 */
 #if XUI_ENABLE_PROGRESS
 XUI_API xui_widget_type xuiProgressGetType(xui_context pContext);
