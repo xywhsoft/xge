@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XGE_ENABLE_XUI
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_proxy_resource.h"
 #include "xui_xge_features.h"
 #include "xui_native_accessibility_internal.h"
@@ -791,10 +792,12 @@ static int __xuiProxyXgeGetCaps(xui_proxy pProxy, xui_proxy_caps_t* pCaps)
 	               XUI_PROXY_CAP_DRAW_CONTEXT |
 	               XUI_PROXY_CAP_SHAPE |
 	               XUI_PROXY_CAP_MESH_TRIANGLES |
+#if XGE_ENABLE_SHAPE_EX
 	               XUI_PROXY_CAP_PATH_FILL |
 	               XUI_PROXY_CAP_PATH_STROKE |
 	               XUI_PROXY_CAP_PATH_DASH |
 	               XUI_PROXY_CAP_PATH_AA |
+#endif
 	               XUI_PROXY_CAP_FONT_TTF |
 	               XUI_PROXY_CAP_FONT_XRF |
 	               XUI_PROXY_CAP_TEXT | XUI_PROXY_CAP_TEXT_RANGE;
@@ -1929,7 +1932,7 @@ static int __xuiProxyXgeDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, xu
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
 	iRet = __xuiProxyXgeSurfaceDraw(pProxy, pSurface, tSrc, tDst, iColor, iFlags | XUI_SURFACE_DRAW_SCREEN_SPACE);
-	if ( iRet == XGE_OK ) {
+	if ( iRet == XGE_OK && tDst.fW > 0 && tDst.fH > 0 && XGE_COLOR_GET_A(iColor) != 0 ) {
 		__xuiProxyXgeDrawMarkDirty(pDraw);
 	}
 	return iRet;
@@ -2211,6 +2214,119 @@ static int __xuiProxyXgeDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw,
 	}
 	__xuiProxyXgeDrawMarkDirty(pDraw);
 	return XGE_OK;
+}
+
+/* The seven standard glyphs use the same 24-unit design grid in all profiles. */
+int xuiInternalXgeDrawBuiltinIcon(xui_proxy pProxy, xui_draw_context pDraw,
+	const char* sName, xui_rect_t tRect, uint32_t iColor)
+{
+	if ( !pProxy || pProxy->drawBegin != __xuiProxyXgeManualDrawBegin ) return XUI_ERROR_UNSUPPORTED;
+	if ( !__xuiProxyXgeDrawValid(pDraw) ) return XUI_ERROR_INVALID_ARGUMENT;
+	const float s = (tRect.fW < tRect.fH ? tRect.fW : tRect.fH) / 24.0f;
+	const float x = tRect.fX + tRect.fW * 0.5f, y = tRect.fY + tRect.fH * 0.5f;
+	const float w = s < 0.5f ? 1.0f : 2.0f * s;
+	const float pi = 3.14159265f;
+	if ( strcmp(sName, "check") == 0 ) {
+		xgeShapeLinePx(x-8*s, y, x-3*s, y+5*s, w, iColor);
+		xgeShapeLinePx(x-3*s, y+5*s, x+8*s, y-6*s, w, iColor);
+	} else if ( strcmp(sName, "close") == 0 ) {
+		xgeShapeLinePx(x-6*s, y-6*s, x+6*s, y+6*s, w, iColor);
+		xgeShapeLinePx(x-6*s, y+6*s, x+6*s, y-6*s, w, iColor);
+	} else if ( strcmp(sName, "chevron_down") == 0 ) {
+		xgeShapeLinePx(x-6*s, y-3*s, x, y+3*s, w, iColor);
+		xgeShapeLinePx(x, y+3*s, x+6*s, y-3*s, w, iColor);
+	} else if ( strcmp(sName, "search") == 0 ) {
+		xgeShapeCircleStrokePx(x-2*s, y-2*s, 8*s, w, iColor);
+		xgeShapeLinePx(x+4*s, y+4*s, x+10*s, y+10*s, w, iColor);
+	} else if ( strcmp(sName, "user") == 0 ) {
+		xgeShapeCircleStrokePx(x, y-4*s, 4*s, w, iColor);
+		xgeShapeArcPx(x, y+11*s, 8*s, pi+0.25f, 2*pi-0.25f, w, iColor);
+	} else if ( strcmp(sName, "lock") == 0 ) {
+		xgeShapeArcPx(x, y-4*s, 5*s, pi, 2*pi, w, iColor);
+		xgeShapeLinePx(x-5*s, y-4*s, x-5*s, y-s, w, iColor);
+		xgeShapeLinePx(x+5*s, y-4*s, x+5*s, y-s, w, iColor);
+		xgeShapeRoundRectStrokePx((xge_rect_t){x-7*s, y-2*s, 14*s, 12*s}, 2*s, w, iColor);
+	} else if ( strcmp(sName, "eye") == 0 ) {
+		xgeShapeEllipseStrokePx(x, y, 10*s, 7*s, w, iColor);
+		xgeShapeCircleStrokePx(x, y, 3*s, w, iColor);
+	} else {
+		return XUI_ERROR_UNSUPPORTED;
+	}
+	__xuiProxyXgeDrawMarkDirty(pDraw);
+	return XUI_OK;
+}
+
+/* Native controls share this path for backgrounds, borders and focus rings.
+ * Only legacy Draw handles need the old rectangular callbacks. */
+int xuiInternalDrawBox(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect,
+	float fRadius, uint32_t iFill, float fWidth, uint32_t iBorder)
+{
+	if ( !pProxy || !pDraw ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( tRect.fW <= 0 || tRect.fH <= 0 ) return XUI_OK;
+	int bFill = XGE_COLOR_GET_A(iFill) != 0;
+	int bBorder = fWidth > 0.0f && XGE_COLOR_GET_A(iBorder) != 0;
+	if ( !bFill && !bBorder ) return XUI_OK;
+	if ( pProxy->drawBegin != __xuiProxyXgeManualDrawBegin ) {
+		int iRet = bFill ? pProxy->drawRectFill(pProxy, pDraw, tRect, iFill) : XUI_OK;
+		if ( iRet != XUI_OK || !bBorder ) return iRet;
+		return pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iBorder);
+	}
+	if ( !__xuiProxyXgeDrawValid(pDraw) ) return XUI_ERROR_INVALID_ARGUMENT;
+	int iWidth = bBorder ? xuiInternalSnapSize(fWidth) : 0;
+	if ( fRadius == 0.0f ) {
+		xge_rect_i_t tPixels = __xuiProxyXgePixelRect(tRect);
+		if ( bFill ) xgeShapeRectFillPixels(tPixels, iFill);
+		if ( bBorder ) xgeShapeRectBorderPixels(tPixels,
+			(xge_edges_i_t){iWidth, iWidth, iWidth, iWidth}, iBorder);
+	} else {
+		xgeShapeRoundRectDrawPx(__xuiProxyXgeRect(tRect), xuiInternalBoxRadius(tRect, fRadius),
+			iFill, (float)iWidth, iBorder);
+	}
+	__xuiProxyXgeDrawMarkDirty(pDraw);
+	return XUI_OK;
+}
+
+XUI_API int xuiDrawBox(xui_draw_context pDraw, xui_rect_t tRect, float fRadius,
+	uint32_t iFillColor, float fBorderWidth, uint32_t iBorderColor)
+{
+	if ( !xuiInternalRadiusValid(fRadius) || !isfinite(fBorderWidth) || fBorderWidth < 0.0f ||
+	     fBorderWidth > XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_draw_scope_t tScope = {0};
+	int iRet = xuiDrawCallScopeBegin(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	xui_proxy pProxy = xuiDrawGetProxy(pDraw);
+	if ( !pProxy || pProxy->drawBegin != __xuiProxyXgeManualDrawBegin ) {
+		iRet = XUI_ERROR_UNSUPPORTED;
+	} else {
+		iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, iFillColor, fBorderWidth, iBorderColor);
+	}
+	int iEnd = xuiDrawCallScopeEnd(&tScope);
+	return iRet == XUI_OK ? iEnd : iRet;
+}
+
+/* Reveal a portion of the outer silhouette without allocating a mask.
+ * Keep a straight internal edge even for a one-pixel progress value. */
+int xuiInternalFillBoxPart(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tBox,
+	xui_rect_t tPart, float fRadius, uint32_t iFill)
+{
+	if ( !pProxy || !pDraw ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( fRadius == 0.0f || pProxy->drawBegin != __xuiProxyXgeManualDrawBegin )
+		return xuiInternalDrawBox(pProxy, pDraw, tPart, 0.0f, iFill, 0, 0);
+	if ( !__xuiProxyXgeDrawValid(pDraw) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !XGE_COLOR_GET_A(iFill) ) return XUI_OK;
+	xge_rect_i_t tOld = xgeClipGetPixels();
+	int bClipped = tOld.iW > 0 && tOld.iH > 0;
+	xui_rect_t tClip = xuiInternalRectIntersect(tBox, tPart);
+	if ( bClipped ) {
+		tClip = xuiInternalRectIntersect(tClip, (xui_rect_t){tOld.iX, tOld.iY, tOld.iW, tOld.iH});
+	}
+	if ( tClip.fW <= 0 || tClip.fH <= 0 ) return XUI_OK;
+	xgeClipSetPixels(__xuiProxyXgePixelRect(tClip));
+	xgeShapeRoundRectFillPx(__xuiProxyXgeRect(tBox), xuiInternalBoxRadius(tBox, fRadius), iFill);
+	if ( bClipped ) xgeClipSetPixels(tOld);
+	else xgeClipClear();
+	__xuiProxyXgeDrawMarkDirty(pDraw);
+	return XUI_OK;
 }
 
 static int __xuiProxyXgeDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
@@ -3515,12 +3631,12 @@ static int __xuiProxyXgePumpQueuedInput(xui_context pContext,
 	return XUI_OK;
 }
 
-XUI_API int xuiProxyXgePumpKeyboard(xui_context pContext)
+XUI_API int xuiPumpKeyboard(xui_context pContext)
 {
-	return xuiProxyXgePumpInput(pContext);
+	return xuiPumpInput(pContext);
 }
 
-XUI_API int xuiProxyXgePumpInputRect(xui_context context,xui_rect_t window)
+XUI_API int xuiPumpInputRect(xui_context context,xui_rect_t window)
 {
     if(window.fW<=0 || window.fH<=0)return XUI_ERROR_INVALID_ARGUMENT;
     xui_call_scope_t scope={0};int status=xuiCallScopeBegin(context,&scope);if(status!=XUI_OK)return status;
@@ -3563,7 +3679,7 @@ finish:
     return status;
 }
 
-XUI_API int xuiProxyXgePumpInput(xui_context pContext)
+XUI_API int xuiPumpInput(xui_context pContext)
 {
 	int iFramebufferWidth;
 	int iFramebufferHeight;
@@ -3572,8 +3688,24 @@ XUI_API int xuiProxyXgePumpInput(xui_context pContext)
 	iFramebufferWidth = xgeGetWidth();
 	iFramebufferHeight = xgeGetHeight();
 	if ( iFramebufferWidth <= 0 || iFramebufferHeight <= 0 ) return XUI_ERROR_NOT_INITIALIZED;
-	return xuiProxyXgePumpInputRect(pContext,
+	return xuiPumpInputRect(pContext,
 		(xui_rect_t){0.0f, 0.0f, (float)iFramebufferWidth, (float)iFramebufferHeight});
+}
+
+/* Compatibility entry points for existing C applications. */
+XUI_API int xuiProxyXgePumpKeyboard(xui_context pContext)
+{
+	return xuiPumpKeyboard(pContext);
+}
+
+XUI_API int xuiProxyXgePumpInputRect(xui_context pContext, xui_rect_t tWindowRect)
+{
+	return xuiPumpInputRect(pContext, tWindowRect);
+}
+
+XUI_API int xuiProxyXgePumpInput(xui_context pContext)
+{
+	return xuiPumpInput(pContext);
 }
 
 static xui_proxy_t __xuiProxyXgeCore(void)
@@ -3632,8 +3764,6 @@ static xui_proxy_t __xuiProxyXgeCore(void)
 	tProxy.drawMeshTriangles = __xuiProxyXgeDrawMeshTriangles;
 #if XGE_ENABLE_SHAPE_EX
 	tProxy.drawPath = __xuiProxyXgeDrawPath;
-#endif
-#if XGE_ENABLE_SHAPE_EX
 	tProxy.drawSvgPath = __xuiProxyXgeDrawSvgPath;
 #endif
 	tProxy.drawPoint = __xuiProxyXgeDrawPoint;
@@ -3698,6 +3828,11 @@ int xuiProxyXgeCreate(xui_proxy* output)
 
 int xuiCreateXge(xui_context* output)
 {
+    return xuiCreateXgeEx(NULL,output);
+}
+
+int xuiCreateXgeEx(const xui_context_desc_t* desc,xui_context* output)
+{
     if(!output)return XUI_ERROR_INVALID_ARGUMENT;
     *output=NULL;
 #if defined(XGE_STATIC_BUILD)
@@ -3708,7 +3843,7 @@ int xuiCreateXge(xui_context* output)
     xui_proxy proxy=NULL;
     int result=__xuiProxyXgeCreateOwned(&source,&proxy);
     if(result!=XUI_OK)return result;
-    result=xuiInternalCreateXgeContext(proxy,output);
+    result=xuiInternalCreateXgeContext(proxy,desc,output);
     (void)xuiProxyReleaseChecked(proxy);
     return result;
 }
@@ -3732,6 +3867,13 @@ int xuiContextXgeCreateSurfaceRGBA(xui_context context,xui_surface* output,int w
     if(!output)return XUI_ERROR_INVALID_ARGUMENT;
     *output=NULL;
     return __xuiProxyXgeSurfaceCreateRGBA(__xuiContextXgeProxy(context),output,width,height,pixels,stride,flags);
+}
+
+int xuiContextXgeReadSurfaceRGBA(xui_context context,xui_surface surface,void* pixels,int stride)
+{
+    xui_proxy proxy=__xuiContextXgeProxy(context);
+    if(!proxy || !surface || xuiSurfaceGetProxy(surface)!=proxy)return XUI_ERROR_INVALID_ARGUMENT;
+    return __xuiProxyXgeSurfaceReadRGBA(proxy,surface,pixels,stride);
 }
 
 int xuiContextXgeClearSurface(xui_context context,xui_surface target,uint32_t color)

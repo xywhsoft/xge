@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XGE_ENABLE_XUI
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_proxy_resource.h"
 #include "xui_xge_features.h"
@@ -21,11 +22,7 @@
 	 XUI_PROXY_CAP_SHAPE | \
 	 XUI_PROXY_CAP_FONT_TTF | \
 	 XUI_PROXY_CAP_FONT_XRF | \
-	 XUI_PROXY_CAP_TEXT | \
-	 XUI_PROXY_CAP_PATH_FILL | \
-	 XUI_PROXY_CAP_PATH_STROKE | \
-	 XUI_PROXY_CAP_PATH_DASH | \
-	 XUI_PROXY_CAP_PATH_AA)
+	 XUI_PROXY_CAP_TEXT)
 
 struct xui_resource_t {
 	uint32_t iMagic;
@@ -1753,8 +1750,6 @@ static int __xuiProxyRequiredCallbacks(const xui_proxy_t* pProxy,bool xgeDefault
 	       (pProxy->drawClearRect != NULL) &&
 	       (pProxy->drawSurface != NULL) &&
 	       (pProxy->drawSurfaceQuad != NULL) &&
-	       (pProxy->drawPath != NULL) &&
-	       (pProxy->drawSvgPath != NULL) &&
 	       (pProxy->drawPoint != NULL) &&
 	       (pProxy->drawLine != NULL) &&
 	       (pProxy->drawTriangleFill != NULL) &&
@@ -1794,6 +1789,12 @@ static int __xuiContextValidateProxy(const xui_proxy_t* pProxy, xui_proxy_caps_t
 	if ( pProxy->textShape == NULL ) {
 		pCaps->iCaps &= ~(XUI_PROXY_CAP_TEXT_CONTEXT | XUI_PROXY_CAP_TEXT_SCRIPT |
 			XUI_PROXY_CAP_TEXT_LANGUAGE | XUI_PROXY_CAP_TEXT_RTL);
+	}
+	/* A basic 2D build has no path renderer. Reject inconsistent declarations. */
+	if ( (pCaps->iCaps & (XUI_PROXY_CAP_PATH_FILL | XUI_PROXY_CAP_PATH_STROKE |
+	                     XUI_PROXY_CAP_PATH_DASH | XUI_PROXY_CAP_PATH_AA)) &&
+	     (!pProxy->drawPath || !pProxy->drawSvgPath) ) {
+		return XUI_ERROR_UNSUPPORTED;
 	}
 	if ( (pCaps->iCaps & XUI_CONTEXT_REQUIRED_CAPS) != XUI_CONTEXT_REQUIRED_CAPS ) {
 		return XUI_ERROR_UNSUPPORTED;
@@ -2062,8 +2063,8 @@ static int __xuiCreateOwnedEx(xui_proxy pProxy,const xui_context_desc_t* pDesc,x
 XUI_API int xuiCreateOwnedEx(xui_proxy pProxy,const xui_context_desc_t* pDesc,xui_context* ppContext)
 {return __xuiCreateOwnedEx(pProxy,pDesc,ppContext,false);}
 
-int xuiInternalCreateXgeContext(xui_proxy proxy,xui_context* output)
-{return __xuiCreateOwnedEx(proxy,NULL,output,true);}
+int xuiInternalCreateXgeContext(xui_proxy proxy,const xui_context_desc_t* desc,xui_context* output)
+{return __xuiCreateOwnedEx(proxy,desc,output,true);}
 
 XUI_API xui_proxy xuiGetProxyOwned(xui_context pContext)
 {return __xuiContextValid(pContext) && !pContext->bCloseRequested && !pContext->bDestroyPending && !pContext->bDestroying ? pContext->pOwnedProxy:NULL;}
@@ -3454,6 +3455,7 @@ int xuiInternalDrawPath(xui_proxy pProxy, xui_draw_context pDraw, xui_path pPath
 	      (((pStyle->iStrokeColor & 0xffu) == 0u) || (pStyle->fStrokeWidth <= 0.0f))) ) {
 		return XUI_OK;
 	}
+	if ( !pProxy->drawPath ) return XUI_ERROR_UNSUPPORTED;
 	return pProxy->drawPath(pProxy, pDraw, pPath->pCommands, pPath->iCommandCount, pStyle, fTolerance);
 }
 
@@ -3514,7 +3516,9 @@ XUI_API int xuiPainterDrawSvgPath(xui_painter pPainter, const char* sPath, xui_r
 		return XUI_OK;
 	}
 	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
-	return (pProxy != NULL) ? pProxy->drawSvgPath(pProxy, pPainter->pDraw, sPath, tViewBox, tTarget, pStyle, fTolerance) : XUI_ERROR_NOT_INITIALIZED;
+	if ( !pProxy ) return XUI_ERROR_NOT_INITIALIZED;
+	if ( !pProxy->drawSvgPath ) return XUI_ERROR_UNSUPPORTED;
+	return pProxy->drawSvgPath(pProxy, pPainter->pDraw, sPath, tViewBox, tTarget, pStyle, fTolerance);
 }
 
 XUI_API int xuiPainterFillRect(xui_painter pPainter, xui_rect_t tRect, uint32_t iColor)
@@ -3529,7 +3533,7 @@ XUI_API int xuiPainterFillRect(xui_painter pPainter, xui_rect_t tRect, uint32_t 
 	}
 	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
 	tRect = xuiInternalSnapRect(tRect);
-	return (pProxy != NULL) ? pProxy->drawRectFill(pProxy, pPainter->pDraw, tRect, iColor) : XUI_ERROR_NOT_INITIALIZED;
+	return pProxy ? xuiInternalDrawBox(pProxy, pPainter->pDraw, tRect, 0, iColor, 0, 0) : XUI_ERROR_NOT_INITIALIZED;
 }
 
 XUI_API int xuiPainterStrokeRect(xui_painter pPainter, xui_rect_t tRect, float fWidth, uint32_t iColor)
@@ -3545,7 +3549,7 @@ XUI_API int xuiPainterStrokeRect(xui_painter pPainter, xui_rect_t tRect, float f
 	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
 	tRect = xuiInternalSnapRect(tRect);
 	fWidth = xuiInternalSnapSize(fWidth);
-	return (pProxy != NULL) ? pProxy->drawRectStroke(pProxy, pPainter->pDraw, tRect, fWidth, iColor) : XUI_ERROR_NOT_INITIALIZED;
+	return pProxy ? xuiInternalDrawBox(pProxy, pPainter->pDraw, tRect, 0, 0, fWidth, iColor) : XUI_ERROR_NOT_INITIALIZED;
 }
 
 XUI_API int xuiVectorIconGetCount(void)
@@ -3591,6 +3595,10 @@ XUI_API int xuiPainterDrawVectorIcon(xui_painter pPainter, const char* sName, xu
 	if ( (iColor & 0xffu) == 0u ) {
 		return XUI_OK;
 	}
+	int iRet = xuiInternalXgeDrawBuiltinIcon(xuiInternalContextGetProxy(pPainter->pContext),
+		pPainter->pDraw, sName, tRect, iColor);
+	if ( iRet != XUI_ERROR_UNSUPPORTED ) return iRet;
+	/* Existing external Draw handles still consume the catalog's path data. */
 	memset(&tStyle, 0, sizeof(tStyle));
 	tStyle.iSize = sizeof(tStyle);
 	tStyle.iStrokeColor = iColor;

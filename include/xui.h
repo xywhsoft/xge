@@ -773,6 +773,9 @@ typedef struct xui_language_text_view_t {
 #define XUI_NUMERIC_INPUT_BUTTON_UP	1
 #define XUI_NUMERIC_INPUT_BUTTON_DOWN	2
 
+/* 控件底板半径。0 为直角，正数为像素半径，胶囊形自动取绘制短边的一半。 */
+#define XUI_RADIUS_CAPSULE		(-1.0f)
+
 #define XUI_BUTTON_SEMANTIC_DEFAULT	0
 #define XUI_BUTTON_SEMANTIC_PRIMARY	1
 #define XUI_BUTTON_SEMANTIC_DANGER	2
@@ -6674,6 +6677,14 @@ XUI_API int xuiCreateEx(const xui_context_desc_t* pDesc, xui_context* ppContext)
 XUI_API int xuiCreateOwned(xui_proxy pProxy, xui_context* ppContext);
 /* Default XGE Context. SVG document loading is selected by the icon factory. */
 XUI_API int xuiCreateXge(xui_context* ppContext);
+/* 使用指定字体策略创建直接使用 XGE 的托管上下文。 */
+XUI_API int xuiCreateXgeEx(const xui_context_desc_t* pDesc, xui_context* ppContext);
+/* 将 XGE 窗口输入映射到 UI 视口。每帧选择一个入口调用。 */
+XUI_API int xuiPumpInput(xui_context pContext);
+XUI_API int xuiPumpInputRect(xui_context pContext, xui_rect_t tWindowRect);
+XUI_API int xuiPumpKeyboard(xui_context pContext);
+/* 读取当前上下文的 RGBA 图像，行跨度以字节计。 */
+XUI_API int xuiContextXgeReadSurfaceRGBA(xui_context pContext, xui_surface pSurface, void* pPixels, int iStride);
 /* Loads a font file through the context's default XGE proxy. Clears *ppFont on failure. */
 XUI_API int xuiContextXgeLoadFont(xui_context pContext, xui_font* ppFont, const char* sPath, float fSize, uint32_t iFlags);
 /* Creates a surface owned by the default XGE proxy, optionally uploading RGBA pixels with a byte stride. */
@@ -7486,6 +7497,9 @@ XUI_API int xuiPainterEnd(xui_painter pPainter);
 typedef int (*xui_painter_visit_proc)(xui_painter pPainter, void* pUser);
 /* 用与上下文同一代理的绘制上下文同步调用 onPaint；画笔仅在回调中有效，pDraw 仍归调用方。 */
 XUI_API int xuiPainterVisit(xui_context pContext, xui_draw_context pDraw, xui_painter_visit_proc onPaint, void* pUser);
+/* 在 xuiCreateXge 系列上下文的绘制回调中绘制底板。透明色可省略填充或描边。 */
+XUI_API int xuiDrawBox(xui_draw_context pDraw, xui_rect_t tRect, float fRadius,
+	uint32_t iFillColor, float fBorderWidth, uint32_t iBorderColor);
 /* 取绘制上下文（命令式绘图入口）。 */
 XUI_API xui_draw_context xuiPainterGetDrawContext(xui_painter pPainter);
 /* 以颜色清除矩形区域。 */

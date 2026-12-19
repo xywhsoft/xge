@@ -15,7 +15,10 @@ int xuiInternalComposeSurface(xui_composition_t* pComposition, xui_surface pSour
 	xui_rect_t tSrc, xui_rect_t tDst);
 int xuiInternalComposeEnd(xui_composition_t* pComposition);
 
-int xuiInternalCreateXgeContext(xui_proxy proxy,xui_context* output);
+int xuiInternalXgeDrawBuiltinIcon(xui_proxy pProxy, xui_draw_context pDraw,
+	const char* sName, xui_rect_t tRect, uint32_t iColor);
+
+int xuiInternalCreateXgeContext(xui_proxy proxy,const xui_context_desc_t* desc,xui_context* output);
 int xuiInternalXgeZstdDecompress(xui_proxy proxy,void* output,int capacity,
     const void* input,int size,int* outputSize);
 

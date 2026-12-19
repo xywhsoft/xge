@@ -3,9 +3,9 @@ setlocal
 
 set OUT_DIR=build
 set OUT=%OUT_DIR%\xui_proxy_xge_test.exe
-set SRC=tests\xui\xui_proxy_xge_test.c src\xui\core\xui_proxy_xge.c
+set SRC=tests\xui\xui_proxy_xge_test.c
 set INC=@config/includes.rsp
-set FLAGS=-O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXGE_DEBUGMODE=0
+set FLAGS=-O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 -include %OUT_DIR%\xge_build_config.h
 set XGE_LIB=%OUT_DIR%\xge.lib
 set LIBS=%XGE_LIB% -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -lwinmm -lavrt
 

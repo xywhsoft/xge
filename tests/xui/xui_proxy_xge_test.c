@@ -4,28 +4,6 @@
 #include <stdio.h>
 #include <string.h>
 
-void xgeInternalImeSetFocusOwner(uint64_t owner) { (void)owner; }
-void xgeInternalImeSetSnapshotOwner(uint64_t owner) { (void)owner; }
-uint64_t xgeInternalInputImeOwner(void) { return 0; }
-
-int xuiInternalContextIsValid(xui_context context) { return context != NULL; }
-void xuiInternalOperationEnter(xui_context context) { (void)context; }
-void xuiInternalOperationLeave(xui_context context) { (void)context; }
-int xuiInternalContextDestroyPending(xui_context context) { (void)context; return 0; }
-void xuiInternalInputInvalidateImeOwner(xui_context context) { (void)context; }
-int xuiInternalInputImeEditTextComposition(xui_context context,
-	const xui_ime_composition_t* composition)
-{
-	(void)context; (void)composition;
-	return XUI_ERROR_UNSUPPORTED;
-}
-int xuiInternalDocumentImeText(xui_widget widget, const char** text,
-	int* length, int* start, int* end, uint64_t* revision)
-{
-	(void)widget; (void)text; (void)length; (void)start; (void)end; (void)revision;
-	return XUI_ERROR_UNSUPPORTED;
-}
-
 static int __xuiTestStatusAllowed(int iRet)
 {
 	return (iRet == XGE_OK) || (iRet == XGE_ERROR_NOT_INITIALIZED) || (iRet == XGE_ERROR_UNSUPPORTED);
@@ -247,9 +225,8 @@ static int __xuiTestMeshVertexScratch(xui_proxy pProxy, xui_surface pTarget)
 	return 0;
 }
 
-static int __xuiTestSurface(xui_proxy pProxy)
+static int __xuiTestSurfaceWithDevice(xui_proxy pProxy)
 {
-	xge_desc_t tXgeDesc;
 	xge_resource_t tFontResource;
 	xge_font_t tRawFont;
 	xge_vec2_t tRawTextSize;
@@ -301,8 +278,9 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	     (pProxy->textMeasure == NULL) || (pProxy->textDraw == NULL) ||
 	     (pProxy->drawBegin == NULL) || (pProxy->drawEnd == NULL) ||
 	     (pProxy->drawClearRect == NULL) || (pProxy->drawSurface == NULL) ||
-	     (pProxy->drawSurfaceQuad == NULL) || (pProxy->drawMeshTriangles == NULL) || (pProxy->drawPath == NULL) ||
-	     (pProxy->drawSvgPath == NULL) || (pProxy->drawRectFill == NULL) ||
+	     (pProxy->drawSurfaceQuad == NULL) || (pProxy->drawMeshTriangles == NULL) ||
+	     ((pProxy->drawPath != NULL) != XGE_ENABLE_SHAPE_EX) ||
+	     ((pProxy->drawSvgPath != NULL) != XGE_ENABLE_SHAPE_EX) || (pProxy->drawRectFill == NULL) ||
 	     (pProxy->drawRectStroke == NULL) ||
 	     (pProxy->drawRectFill == NULL) || (pProxy->drawRectStroke == NULL) ||
 	     (pProxy->drawText == NULL) ) {
@@ -311,29 +289,19 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	}
 	memset(&tCaps, 0, sizeof(tCaps));
 	iRet = pProxy->getCaps(pProxy, &tCaps);
+	const unsigned required = XUI_PROXY_CAP_SURFACE_TARGET | XUI_PROXY_CAP_DRAW_CONTEXT |
+		XUI_PROXY_CAP_SURFACE_CLEAR_RECT | XUI_PROXY_CAP_TEXT;
+	const unsigned paths = XUI_PROXY_CAP_PATH_FILL | XUI_PROXY_CAP_PATH_STROKE |
+		XUI_PROXY_CAP_PATH_DASH | XUI_PROXY_CAP_PATH_AA;
 	if ( (iRet != XGE_OK) || (tCaps.iSurfaceFormat != XUI_SURFACE_FORMAT_RGBA8) ||
 	     (tCaps.iInternalAlpha != XUI_SURFACE_ALPHA_PREMULTIPLIED) ||
-	     ((tCaps.iCaps & (XUI_PROXY_CAP_SURFACE_TARGET | XUI_PROXY_CAP_DRAW_CONTEXT | XUI_PROXY_CAP_SURFACE_CLEAR_RECT | XUI_PROXY_CAP_TEXT |
-	                       XUI_PROXY_CAP_PATH_FILL | XUI_PROXY_CAP_PATH_STROKE | XUI_PROXY_CAP_PATH_DASH | XUI_PROXY_CAP_PATH_AA)) !=
-	      (XUI_PROXY_CAP_SURFACE_TARGET | XUI_PROXY_CAP_DRAW_CONTEXT | XUI_PROXY_CAP_SURFACE_CLEAR_RECT | XUI_PROXY_CAP_TEXT |
-	       XUI_PROXY_CAP_PATH_FILL | XUI_PROXY_CAP_PATH_STROKE | XUI_PROXY_CAP_PATH_DASH | XUI_PROXY_CAP_PATH_AA)) ) {
+	     (tCaps.iCaps & required) != required ||
+	     (tCaps.iCaps & paths) != (XGE_ENABLE_SHAPE_EX ? paths : 0) ) {
 		printf("xui_proxy_xge_test failed: caps ret=%d caps=%u\n", iRet, (unsigned)tCaps.iCaps);
 		return 1;
 	}
 
-	memset(&tXgeDesc, 0, sizeof(tXgeDesc));
-	tXgeDesc.iWidth = 64;
-	tXgeDesc.iHeight = 64;
-	tXgeDesc.sTitle = "xui proxy surface test";
-	tXgeDesc.iFlags = XGE_INIT_OFFSCREEN;
-	tXgeDesc.iRunMode = XGE_RUN_MANUAL;
 	memset(&tRawFont, 0, sizeof(tRawFont));
-	iRet = xgeInit(&tXgeDesc);
-	if ( iRet != XGE_OK ) {
-		printf("xui_proxy_xge_test failed: xge init ret=%d\n", iRet);
-		return 1;
-	}
-
 	memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
 	tSurfaceDesc.iKind = XUI_SURFACE_KIND_TEXTURE;
 	tSurfaceDesc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
@@ -344,7 +312,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	iRet = pProxy->surfaceCreate(pProxy, &pSurface, &tSurfaceDesc);
 	if ( (iRet != XGE_OK) || (pSurface == NULL) ) {
 		printf("xui_proxy_xge_test failed: surface create ret=%d\n", iRet);
-		xgeUnit();
 		return 1;
 	}
 	iRet = pProxy->surfaceGetDesc(pProxy, pSurface, &tCreatedDesc);
@@ -352,14 +319,12 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	     (tCreatedDesc.iKind != XUI_SURFACE_KIND_TEXTURE) || (tCreatedDesc.iFormat != XUI_SURFACE_FORMAT_RGBA8) ) {
 		printf("xui_proxy_xge_test failed: surface desc ret=%d width=%d height=%d\n", iRet, tCreatedDesc.iWidth, tCreatedDesc.iHeight);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	iRet = pProxy->surfaceGetGeneration(pProxy, pSurface, &iGeneration0);
 	if ( (iRet != XGE_OK) || (iGeneration0 == 0) ) {
 		printf("xui_proxy_xge_test failed: surface generation ret=%d generation=%u\n", iRet, (unsigned)iGeneration0);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	memset(&tSampler, 0, sizeof(tSampler));
@@ -369,7 +334,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	     (tSampler.iWrapT != XUI_SURFACE_WRAP_CLAMP) ) {
 		printf("xui_proxy_xge_test failed: surface default sampler ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	tSampler.iMinFilter = XUI_SURFACE_FILTER_NEAREST;
@@ -380,14 +344,12 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	if ( iRet != XGE_OK ) {
 		printf("xui_proxy_xge_test failed: surface set sampler ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	iRet = pProxy->surfaceGetGeneration(pProxy, pSurface, &iGeneration1);
 	if ( (iRet != XGE_OK) || (iGeneration1 == iGeneration0) ) {
 		printf("xui_proxy_xge_test failed: surface sampler generation ret=%d before=%u after=%u\n", iRet, (unsigned)iGeneration0, (unsigned)iGeneration1);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	pProxy->surfaceDestroy(pProxy, pSurface);
@@ -397,14 +359,12 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	iRet = pProxy->surfaceCreate(pProxy, &pSurface, &tSurfaceDesc);
 	if ( (iRet != XGE_OK) || (pSurface == NULL) ) {
 		printf("xui_proxy_xge_test failed: target surface create ret=%d\n", iRet);
-		xgeUnit();
 		return 1;
 	}
 	iRet = pProxy->surfaceReadRGBA(pProxy, pSurface, arrReadback, 4 * 4);
 	if ( iRet != XGE_OK ) {
 		printf("xui_proxy_xge_test failed: target surface read ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	tDst = (xui_rect_t){0.0f, 0.0f, 0.0f, 4.0f};
@@ -413,7 +373,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	     pProxy->shapeRectFill(pProxy, NULL, tDst, XUI_COLOR_WHITE) != XGE_ERROR_INVALID_ARGUMENT ) {
 		printf("xui_proxy_xge_test failed: empty geometry contract\n");
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	tDst.fW = -1.0f;
@@ -421,14 +380,12 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	     pProxy->shapeCircleFill(pProxy, pSurface, 0.0f, 0.0f, -1.0f, XUI_COLOR_WHITE) != XGE_OK ) {
 		printf("xui_proxy_xge_test failed: negative geometry no-op contract\n");
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	iRet = pProxy->surfaceClear(pProxy, pSurface, XUI_COLOR_RGBA(0, 0, 0, 0));
 	if ( __xuiTestStatusAllowed(iRet) == 0 ) {
 		printf("xui_proxy_xge_test failed: target surface clear ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	tSrc.fX = 0.0f;
@@ -439,21 +396,18 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	if ( __xuiTestStatusAllowed(iRet) == 0 ) {
 		printf("xui_proxy_xge_test failed: shape rect fill ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	iRet = pProxy->shapeRectFill(pProxy, pSurface, tSrc, XUI_COLOR_RGBA(0, 128, 255, 255));
 	if ( __xuiTestStatusAllowed(iRet) == 0 ) {
 		printf("xui_proxy_xge_test failed: shape round rect fill ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	iRet = pProxy->shapeRectStroke(pProxy, pSurface, tSrc, 1.0f, XUI_COLOR_RGBA(255, 255, 255, 255));
 	if ( __xuiTestStatusAllowed(iRet) == 0 ) {
 		printf("xui_proxy_xge_test failed: shape round rect stroke ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	sFontPath = __xuiTestFontPath();
@@ -463,7 +417,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 		if ( (iRet != XGE_OK) || (pFont == NULL) ) {
 			printf("xui_proxy_xge_test failed: font load ret=%d\n", iRet);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 		iRet = pProxy->fontGetMetrics(pProxy, pFont, &tMetrics);
@@ -471,7 +424,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 			printf("xui_proxy_xge_test failed: font metrics ret=%d lineHeight=%f\n", iRet, tMetrics.fLineHeight);
 			pProxy->fontDestroy(pProxy, pFont);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 		iRet = pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText="xui", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tTextSize);
@@ -479,7 +431,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 			printf("xui_proxy_xge_test failed: text measure ret=%d size=%f,%f\n", iRet, tTextSize.fX, tTextSize.fY);
 			pProxy->fontDestroy(pProxy, pFont);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 		sCjkFontPath = __xuiTestCjkFontPath();
@@ -494,7 +445,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 					xgeFontFree(&tRawFont);
 					pProxy->fontDestroy(pProxy, pFont);
 					pProxy->surfaceDestroy(pProxy, pSurface);
-					xgeUnit();
 					return 1;
 				}
 				xgeFontFree(&tRawFont);
@@ -505,13 +455,11 @@ static int __xuiTestSurface(xui_proxy pProxy)
 			printf("xui_proxy_xge_test failed: text draw ret=%d\n", iRet);
 			pProxy->fontDestroy(pProxy, pFont);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 		if ( __xuiTestTextSpansClip(pProxy, pFont) != 0 ) {
 			pProxy->fontDestroy(pProxy, pFont);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 		memset(&tFontResource, 0, sizeof(tFontResource));
@@ -520,7 +468,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 			printf("xui_proxy_xge_test failed: font resource load ret=%d\n", iRet);
 			pProxy->fontDestroy(pProxy, pFont);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 		pMemoryFont = NULL;
@@ -530,7 +477,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 			printf("xui_proxy_xge_test failed: font memory load ret=%d\n", iRet);
 			pProxy->fontDestroy(pProxy, pFont);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 		pProxy->fontDestroy(pProxy, pMemoryFont);
@@ -543,14 +489,12 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	iRet = pProxy->surfaceCreate(pProxy, &pSurface, &tSurfaceDesc);
 	if ( (iRet != XGE_OK) || (pSurface == NULL) ) {
 		printf("xui_proxy_xge_test failed: source target create ret=%d\n", iRet);
-		xgeUnit();
 		return 1;
 	}
 	iRet = pProxy->surfaceCreate(pProxy, &pCopySurface, &tSurfaceDesc);
 	if ( (iRet != XGE_OK) || (pCopySurface == NULL) ) {
 		printf("xui_proxy_xge_test failed: copy target create ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	tTopRect.fX = 0.0f;
@@ -588,14 +532,12 @@ static int __xuiTestSurface(xui_proxy pProxy)
 				(unsigned)arrReadback[((3 * 4) + 0) * 4 + 2], (unsigned)arrReadback[((3 * 4) + 0) * 4 + 3]);
 			pProxy->surfaceDestroy(pProxy, pCopySurface);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 	} else if ( __xuiTestStatusAllowed(iRet) == 0 ) {
 		printf("xui_proxy_xge_test failed: target source orientation ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pCopySurface);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	iRet = pProxy->surfaceClear(pProxy, pCopySurface, XUI_COLOR_RGBA(0, 0, 0, 255));
@@ -613,20 +555,17 @@ static int __xuiTestSurface(xui_proxy pProxy)
 			printf("xui_proxy_xge_test failed: clear rect readback\n");
 			pProxy->surfaceDestroy(pProxy, pCopySurface);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 	} else if ( __xuiTestStatusAllowed(iRet) == 0 ) {
 		printf("xui_proxy_xge_test failed: clear rect ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pCopySurface);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	if ( __xuiTestMeshVertexScratch(pProxy, pCopySurface) != 0 ) {
 		pProxy->surfaceDestroy(pProxy, pCopySurface);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	iRet = pProxy->surfaceGetGeneration(pProxy, pCopySurface, &iGeneration0);
@@ -644,14 +583,12 @@ static int __xuiTestSurface(xui_proxy pProxy)
 			printf("xui_proxy_xge_test failed: transparent target draw dirtied generation %u -> %u\n", (unsigned)iGeneration0, (unsigned)iGeneration1);
 			pProxy->surfaceDestroy(pProxy, pCopySurface);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 	} else if ( __xuiTestStatusAllowed(iRet) == 0 ) {
 		printf("xui_proxy_xge_test failed: transparent target draw ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pCopySurface);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	iRet = pProxy->surfaceGetGeneration(pProxy, pCopySurface, &iGeneration0);
@@ -659,7 +596,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 		printf("xui_proxy_xge_test failed: draw generation before ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pCopySurface);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	pDraw = NULL;
@@ -695,14 +631,12 @@ static int __xuiTestSurface(xui_proxy pProxy)
 			printf("xui_proxy_xge_test failed: draw context readback generation %u -> %u\n", (unsigned)iGeneration0, (unsigned)iGeneration1);
 			pProxy->surfaceDestroy(pProxy, pCopySurface);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 	} else if ( __xuiTestStatusAllowed(iRet) == 0 ) {
 		printf("xui_proxy_xge_test failed: draw context ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pCopySurface);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	iGeneration0 = iGeneration1;
@@ -726,14 +660,12 @@ static int __xuiTestSurface(xui_proxy pProxy)
 			printf("xui_proxy_xge_test failed: transparent draw context dirtied generation %u -> %u\n", (unsigned)iGeneration0, (unsigned)iGeneration1);
 			pProxy->surfaceDestroy(pProxy, pCopySurface);
 			pProxy->surfaceDestroy(pProxy, pSurface);
-			xgeUnit();
 			return 1;
 		}
 	} else if ( __xuiTestStatusAllowed(iRet) == 0 ) {
 		printf("xui_proxy_xge_test failed: transparent draw context ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pCopySurface);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	pProxy->surfaceDestroy(pProxy, pCopySurface);
@@ -744,7 +676,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	iRet = pProxy->surfaceCreateRGBA(pProxy, &pSurface, 4, 4, arrPixels, 4 * 4, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 	if ( (iRet != XGE_OK) || (pSurface == NULL) ) {
 		printf("xui_proxy_xge_test failed: surface create rgba ret=%d\n", iRet);
-		xgeUnit();
 		return 1;
 	}
 	memset(arrReadback, 0, sizeof(arrReadback));
@@ -752,7 +683,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	if ( (iRet != XGE_OK) || (memcmp(arrReadback, arrPixels, sizeof(arrPixels)) != 0) ) {
 		printf("xui_proxy_xge_test failed: surface readback ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 
@@ -770,7 +700,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	if ( iRet != XGE_OK ) {
 		printf("xui_proxy_xge_test failed: surface update ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	memset(arrReadback, 0, sizeof(arrReadback));
@@ -780,7 +709,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	     (arrReadback[iPixel + 2] != 48) || (arrReadback[iPixel + 3] != 255) ) {
 		printf("xui_proxy_xge_test failed: surface update readback ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 
@@ -799,7 +727,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	if ( iRet != XGE_OK ) {
 		printf("xui_proxy_xge_test failed: surface draw ret=%d\n", iRet);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 
@@ -813,7 +740,6 @@ static int __xuiTestSurface(xui_proxy pProxy)
 	iRet = pProxy->surfaceCreateRGBA(pProxy, &pSurface, 1, 1, arrPixels, 4, XUI_SURFACE_ALPHA_STRAIGHT);
 	if ( (iRet != XGE_OK) || (pSurface == NULL) ) {
 		printf("xui_proxy_xge_test failed: straight alpha surface create ret=%d\n", iRet);
-		xgeUnit();
 		return 1;
 	}
 	memset(arrReadback, 0, sizeof(arrReadback));
@@ -823,12 +749,24 @@ static int __xuiTestSurface(xui_proxy pProxy)
 		printf("xui_proxy_xge_test failed: straight alpha premultiply ret=%d pixel=%u,%u,%u,%u\n", iRet,
 			(unsigned)arrReadback[0], (unsigned)arrReadback[1], (unsigned)arrReadback[2], (unsigned)arrReadback[3]);
 		pProxy->surfaceDestroy(pProxy, pSurface);
-		xgeUnit();
 		return 1;
 	}
 	pProxy->surfaceDestroy(pProxy, pSurface);
-	xgeUnit();
 	return 0;
+}
+
+static int __xuiTestSurface(xui_proxy pProxy)
+{
+	xge_desc_t tDesc = {.iWidth = 64, .iHeight = 64, .iRunMode = XGE_RUN_MANUAL, .iFlags = XGE_INIT_OFFSCREEN};
+	xge_graphics_context pGraphics = NULL;
+	if ( xgeInit(&tDesc) != XGE_OK ) return 1;
+	int iRet = xgeGraphicsContextCreateOffscreenOwned(&pGraphics, 64, 64, NULL);
+	if ( iRet == XGE_OK ) {
+		iRet = __xuiTestSurfaceWithDevice(pProxy);
+		if ( xgeGraphicsContextReleaseChecked(pGraphics) != XGE_OK ) iRet = 1;
+	}
+	if ( xgeUnitChecked() != XGE_OK ) iRet = 1;
+	return iRet;
 }
 
 int main(void)
@@ -866,8 +804,9 @@ int main(void)
 	     (tProxy.fontGetMetrics == NULL) || (tProxy.fontDestroy == NULL) ||
 	     (tProxy.textMeasure == NULL) || (tProxy.textDraw == NULL) ||
 	     (tProxy.drawBegin == NULL) || (tProxy.drawEnd == NULL) ||
-	     (tProxy.drawClearRect == NULL) || (tProxy.drawMeshTriangles == NULL) || (tProxy.drawPath == NULL) ||
-	     (tProxy.drawSvgPath == NULL) || (tProxy.drawRectFill == NULL) ||
+	     (tProxy.drawClearRect == NULL) || (tProxy.drawMeshTriangles == NULL) ||
+	     ((tProxy.drawPath != NULL) != XGE_ENABLE_SHAPE_EX) ||
+	     ((tProxy.drawSvgPath != NULL) != XGE_ENABLE_SHAPE_EX) || (tProxy.drawRectFill == NULL) ||
 	     (tProxy.drawText == NULL) ) {
 		printf("xui_proxy_xge_test failed: missing callbacks\n");
 		return 1;
