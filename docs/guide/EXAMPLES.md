@@ -29,6 +29,7 @@
 
 - 输入与编辑：`xui_input`、`xui_numericinput`、`xui_textedit`、`xui_codeedit`；
 - 布局与容器：`xui_layout`、`xui_scrollview`、`xui_split_layout`、`xui_window`、`xui_dockpanel`；
+- [xui_choices_diff](../../examples/xui/xui_choices_diff/main.c) 通过 Transfer、MultiSelect 和 TreeSelect 编辑构建选项，DiffView 实时显示配置变化。
 - 数据控件包括 `xui_listview`、`xui_treeview`、[xui_treegrid](../../examples/xui/xui_treegrid/main.c)、`xui_tableview`、`xui_tablegrid`、`xui_propertygrid` 和 `xui_chart`。
 - 弹出与反馈：`xui_popup`、`xui_menu`、`xui_combobox`、`xui_msgbox`、`xui_toast`；
 - 专用功能：`xui_flowgraph`、`xui_workflow_editor`、`xui_terminal`、`xui_qrcode`。

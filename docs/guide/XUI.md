@@ -123,6 +123,49 @@ python tools/build/build.py default build/xui-lite --define XGE_ENABLE_SHAPE_EX=
 ./tests/xui/run_extended_radius.ps1 -Sdk build/xui-lite -Dpi 100
 ```
 
+## Transfer、MultiSelect、TreeSelect 与 DiffView
+
+[构建配置示例](../../examples/xui/xui_choices_diff/main.c) 将平台、配置和模块的选择写入预览文本，底部实时对照上次构建的内容。运行 `examples\xui\xui_choices_diff\build.bat` 后打开 `build\xui_choices_diff.exe`，附加 `dark` 参数切换为深色。 按 F6 在左右对照和统一视图之间切换。
+
+### 选择控件
+
+Transfer 和 MultiSelect 共用 `xui_choice_item_t`。每项使用唯一的非负 ID，控件复制传入的文字，过滤和移动不改变 ID。替换整组数据时，以新数组的 `bSelected` 为准。禁用项保留传入状态，清空和批量移动都会跳过它们。
+
+```c
+xui_choice_item_t os[] = {{10,"Windows",0,1}, {20,"Linux",0,0}, {30,"macOS",0,0}};
+xui_multi_select_desc_t desc = {
+    .iSize = sizeof(desc), .arrItems = os, .iItemCount = 3,
+    .iMaxSelected = 2, .bSearchable = XUI_ENABLE_INPUT, .sPlaceholder = "选择平台"
+};
+xui_widget platforms;
+int rc = xuiMultiSelectCreate(ui, &platforms, &desc);
+```
+
+- **Transfer** 左边为候选项，右边为目标项。勾选仅作标记，`xuiTransferMove(w, 1, 0)` 将左侧匹配筛选条件的已勾选项移入右侧，最后一个参数为 1 时移动所有匹配项。第二个参数为 0 时反向移动。双击单项也可移动。`xuiTransferCopyTargetIds` 和 `xuiMultiSelectCopySelectedIds` 按原始顺序写入最多指定容量个 ID，返回总数。传入 `NULL, 0` 可先查询容量。
+- **MultiSelect** 连续点击或用方向键配合空格勾选。可点击标签上的叉号移除，放不下的选项显示为 `+N`。`iMaxSelected` 为 0 时不限数量。关闭弹层不会撤销已确认的勾选。
+- **TreeSelect** 使用 TreeView 的节点描述，根节点的 `iParent` 为 -1，父节点排在子节点前，允许选择的节点设置 `bEnabled = 1`。这是单选控件，`bLeafOnly` 限定叶节点，`bShowPath` 显示完整路径。方向键移动预选，回车确认，Esc 放弃预选。筛选保留祖先，清空筛选恢复展开状态。`SetNodes` 在相同 ID 仍可选时保留选择，`GetSelected` 无选择时返回 -1。
+
+三个控件的 `SetFilter` 均可独立使用，按子串匹配，ASCII 字母忽略大小写。设置 `bSearchable` 需要启用 Input，可通过 `GetSearchInput` 配合 `xuiInputSetPlaceholder` 设置搜索提示。默认使用矩形，`fRadius` 或 `SetRadius` 控制外观。列表行保持矩形。内部列表、树、输入框和弹层由外层控件管理，应用通过外层接口修改数据和选择。
+
+### DiffView 文本对照
+
+`xuiDiffViewCreate` 复制 UTF-8 文本，`xuiDiffViewSetTexts` 整体更新左右内容。只读视图默认左右对齐，`xuiDiffViewSetMode(w, XUI_DIFF_UNIFIED)` 将修改区显示为先删除、后插入。两栏共用一份虚拟行列表。聚焦列表后用 F7 和 Shift+F7 循环定位后一处或前一处差异，左右方向键同步平移两栏，Home 恢复水平起点。
+
+- CRLF、LF 和 CR 都表示换行，末尾换行产生末尾空行。空文本为零行。启用 `SetIgnoreWhitespace` 时比较忽略空格和制表符，显示保留原文。
+- `GetRow` 和 `GetHunk` 的索引从 0 起。原文行号从 1 起，空侧为 0 和 NULL。相同行的 `iHunk` 为 -1。左右并排时，替换行去除公共前后缀，标出 UTF-8 字节区间 `[start, end)`。返回的字符串借用至下次重建或控件销毁。
+- 匹配先排除相同前后缀，再用 Myers 算法。中间两侧都有内容且插入与删除合计超过 1536 行时，保留公共前后缀，中间合为一块，`xuiDiffViewIsCoarse` 返回 1。单侧纯增删无需搜索。
+
+四个控件的 `SetOnChange` 回调仅在用户改变值或对照行选择时触发。程序主动设置不回调。支持带所有权的 `SetOnChangeOwned`。
+
+### 构建和验证
+
+默认配置启用这四个控件，均无需 ShapeEx。Transfer 依赖 ListView 和 Button，MultiSelect 依赖 ListView 和 Popup，TreeSelect 依赖 TreeView 和 Popup，DiffView 只依赖 ListView。以下命令在精简配置下测试四个控件，并生成明暗主题、弹层和统一视图截图。
+
+```powershell
+python tools/build/build.py ui-min build/choice-min --define XGE_ENABLE_SHAPE_EX=0 --define XGE_ENABLE_SVG=0 --define XGE_ENABLE_EMOJI=0 --define XUI_ENABLE_SCROLLBAR=1 --define XUI_ENABLE_SCROLL_FRAME=1 --define XUI_ENABLE_SCROLL_VIEW=1 --define XUI_ENABLE_POPUP=1 --define XUI_ENABLE_LIST_VIEW=1 --define XUI_ENABLE_TREE_VIEW=1 --define XUI_ENABLE_TRANSFER=1 --define XUI_ENABLE_MULTI_SELECT=1 --define XUI_ENABLE_TREE_SELECT=1 --define XUI_ENABLE_DIFF_VIEW=1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/xui/run_choices_diff.ps1 -Sdk build/choice-min
+```
+
 ## TreeGrid 树形表格
 
 [场景层级示例](../../examples/xui/xui_treegrid/main.c) 用一列显示父子关系，其余列显示类型、三角面数、材质和渲染层。运行 `examples\xui\xui_treegrid\build.bat` 后打开 `build\xui_treegrid.exe`，附加 `dark` 参数可查看深色主题。
