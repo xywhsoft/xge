@@ -71,7 +71,7 @@ static int frame(void* user)
 	xge_font_t font = {0};
 	xge_font_cache_stats_t font_stats;
 	xge_pass_t pass;
-	xui_proxy_t proxy = xuiProxyXge();
+	xui_context ui = NULL;
 	xui_surface surface = NULL;
 	xui_surface_desc_t desc = {0};
 	unsigned char pixels[81*4], cpu[81*4], expected[32*32*4], actual[32*32*4];
@@ -123,25 +123,26 @@ static int frame(void* user)
 		xgeTextureFree(&original);
 	}
 	xgeTextureFree(&compact);
-	/* XUI keeps its existing surface ABI and RGBA read/update contract. */
+	/* XUI uses the same RGBA read/update contract for each storage mode. */
+	SUCCESS(xuiCreate(&ui));
 	fill(pixels, 0);
 	for ( k = 0; k < 3; k++ ) {
 		uint32_t flags = k == 1 ? XUI_SURFACE_COMPRESS_NONE : k == 2 ? XUI_SURFACE_COMPRESS_LOSSY : XUI_SURFACE_COMPRESS_LOSSLESS;
-		SUCCESS(proxy.surfaceCreateRGBA(&proxy, &surface, 9, 9, pixels, 36, flags));
-		SUCCESS(proxy.surfaceGetDesc(&proxy, surface, &desc));
+		SUCCESS(xuiContextXgeCreateSurfaceRGBA(ui, &surface, 9, 9, pixels, 36, flags));
+		SUCCESS(xuiSurfaceGetDesc(surface, &desc));
 		VERIFY((desc.iFlags & XUI_SURFACE_COMPRESS_MASK) == flags);
-		SUCCESS(proxy.surfaceReadRGBA(&proxy, surface, cpu, 36)); VERIFY(memcmp(cpu, pixels, sizeof(cpu)) == 0);
+		SUCCESS(xuiSurfaceReadRGBA(surface, cpu, 36)); VERIFY(memcmp(cpu, pixels, sizeof(cpu)) == 0);
 		if ( k == 0 ) {
 			SUCCESS(xgeTextureCreateRGBAEx(&original, 9, 9, pixels, XGE_TEXTURE_COMPRESS_NONE));
 			SUCCESS(render(&target, &original, NULL, XGE_FILTER_LINEAR, XGE_BLEND_ALPHA, expected));
 			xgePassInit(&pass, &target, XGE_PASS_CLEAR_COLOR, 0x293747ffu);
 			SUCCESS(xgePassBegin(&pass)); xgeBlendSet(XGE_BLEND_ALPHA);
-			SUCCESS(proxy.surfaceDraw(&proxy, surface, (xui_rect_t){0,0,9,9}, (xui_rect_t){2,3,27,25}, 0xffffffffu, XUI_SURFACE_DRAW_SCREEN_SPACE));
+			SUCCESS(xuiContextXgeDrawSurface(ui, surface, (xui_rect_t){0,0,9,9}, (xui_rect_t){2,3,27,25}, 0xffffffffu, XUI_SURFACE_DRAW_SCREEN_SPACE));
 			SUCCESS(xgePassEnd(&pass)); SUCCESS(xgeRenderTargetReadPixels(&target, actual, 128));
 			VERIFY(memcmp(actual, expected, sizeof(actual)) == 0);
 			xgeTextureFree(&original);
 		}
-		proxy.surfaceDestroy(&proxy, surface); surface = NULL;
+		xuiSurfaceReleaseChecked(surface); surface = NULL;
 	}
 	/* SVGs and writable XUI targets obey creation flags too. */
 	{
@@ -150,15 +151,15 @@ static int frame(void* user)
 		VERIFY(storage(&compact).iStorage == XGE_TEXTURE_STORAGE_RGBA8); xgeTextureFree(&compact);
 		SUCCESS(xgeSvgTextureLoadMemory(&compact, svg, (int)strlen(svg), 9, 9));
 		VERIFY(storage(&compact).iStorage == (native ? XGE_TEXTURE_STORAGE_R8 : XGE_TEXTURE_STORAGE_RGBA8)); xgeTextureFree(&compact);
-		SUCCESS(proxy.surfaceLoadSvgMemory(&proxy, &surface, svg, (int)strlen(svg), 9, 9, XUI_SURFACE_COMPRESS_NONE));
-		SUCCESS(proxy.surfaceGetDesc(&proxy, surface, &desc)); VERIFY((desc.iFlags & XUI_SURFACE_COMPRESS_MASK) == XUI_SURFACE_COMPRESS_NONE);
-		proxy.surfaceDestroy(&proxy, surface); surface = NULL;
+		SUCCESS(xuiSurfaceLoadSvgMemory(ui, &surface, svg, (int)strlen(svg), 9, 9, XUI_SURFACE_COMPRESS_NONE));
+		SUCCESS(xuiSurfaceGetDesc(surface, &desc)); VERIFY((desc.iFlags & XUI_SURFACE_COMPRESS_MASK) == XUI_SURFACE_COMPRESS_NONE);
+		xuiSurfaceReleaseChecked(surface); surface = NULL;
 		memset(&desc, 0, sizeof(desc)); desc.iWidth = desc.iHeight = 9; desc.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_COMPRESS_LOSSY;
-		SUCCESS(proxy.surfaceCreate(&proxy, &surface, &desc));
-		SUCCESS(proxy.surfaceClear(&proxy, surface, 0x1b3d5fffu));
-		SUCCESS(proxy.surfaceReadRGBA(&proxy, surface, cpu, 36));
+		SUCCESS(xuiSurfaceCreate(ui, &surface, &desc));
+		SUCCESS(xuiSurfaceClear(surface, 0x1b3d5fffu));
+		SUCCESS(xuiSurfaceReadRGBA(surface, cpu, 36));
 		VERIFY(cpu[0] == 27 && cpu[1] == 61 && cpu[2] == 95 && cpu[3] == 255);
-		proxy.surfaceDestroy(&proxy, surface); surface = NULL;
+		xuiSurfaceReleaseChecked(surface); surface = NULL;
 	}
 	/* Font atlas stays R8 while newly encountered glyphs update dirty regions. */
 	if ( font_path() != NULL ) {
@@ -177,7 +178,8 @@ static int frame(void* user)
 		printf("Font atlas: %llu GPU bytes, %llu atlas CPU bytes\n", (unsigned long long)font_stats.iAtlasGpuBytes, (unsigned long long)font_stats.iAtlasCpuBytes);
 	} else puts("SKIP font atlas: no test font available");
 cleanup:
-	if ( surface ) proxy.surfaceDestroy(&proxy, surface);
+	if ( surface ) xuiSurfaceReleaseChecked(surface);
+	if ( ui ) xuiDestroy(ui);
 	xgeFontFree(&font); xgeMaterialFree(&material); xgeShaderFree(&shader);
 	xgeTextureFree(&compact); xgeTextureFree(&original); xgeRenderTargetFree(&target);
 	if ( begun ) (void)xgeEnd();

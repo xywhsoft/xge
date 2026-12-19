@@ -12,13 +12,14 @@
 #define HEBREW "\xd7\x90\xd7\x91\xd7\x92"
 enum { W=128,H=100 };
 #ifdef TEST_IGNORE_RTL_PAINT
-static xui_draw_text_spans_proc real_spans;
-static int ignore_direction(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int ignore_direction(xui_draw_context draw, const xui_text_item_t* item,
+    xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
-    xui_font font = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
-    const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
-    int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
- return real_spans(proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=text, .iTextSize=bytes, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((flags&~XUI_TEXT_RTL) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0), .sContext=pTextItem->sContext, .iContextSize=pTextItem->iContextSize, .iContextOffset=pTextItem->iContextOffset, .iScript=pTextItem->iScript, .sLanguage=pTextItem->sLanguage}, rect, color, flags&~XUI_TEXT_RTL, spans, count); }
+    xui_text_item_t ltr=*item;
+    ltr.iFlags&=~XUI_TEXT_SHAPE_RTL;
+    return xuiDrawTextSpans(draw,&ltr,rect,color,flags&~XUI_TEXT_RTL,spans,count);
+}
+#define xuiDrawTextSpans ignore_direction
 #endif
 static void near(float a,float b) { if(fabsf(a-b)>.001f)fprintf(stderr,"got %f expected %f\n",a,b); CHECK(fabsf(a-b)<.001f); }
 static xge_glyph_run_t shape(xge_font font,const char* text)
@@ -108,31 +109,23 @@ static void geometry(float size)
 }
 static int frame(void* user)
 {
-    float size=*(float*)user; xui_proxy_t proxy=xuiProxyXge(); xui_context context; xui_font font;
+    float size=*(float*)user; xui_context context; xui_font font;
     xui_surface surface[3]; unsigned char pixels[3][W*H*4]; xui_text_shape_t projected={0};
     const uint32_t colors[]={XUI_COLOR_RGBA(20,40,200,255),XUI_COLOR_RGBA(200,20,40,255),XUI_COLOR_RGBA(20,200,40,255)};
     xui_text_paint_span_t spans[3]={{0}};
     unsigned colored[3]={0}; unsigned v,k;
     for(k=0;k<3;k++) { spans[k].iSize=sizeof(spans[k]); spans[k].iStart=k*2; spans[k].iEnd=k*2+2; spans[k].iColor=colors[k]; }
-    CHECK(proxy.fontLoadFile(&proxy,&font,XGE_TEST_OPENTYPE_FIXTURE,size,0)==XUI_OK && xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy)==XUI_OK);
-    {
-        xui_proxy_t without_shape=proxy; xui_context fallback; without_shape.textShape=NULL;
-        CHECK(xuiCreate(&fallback)==XUI_OK && xuiSetProxy(fallback,&without_shape)==XUI_OK && xuiTextShape(fallback, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=HEBREW, .iTextSize=6, .iFlags=XUI_TEXT_SHAPE_RTL}, &projected)==XUI_ERROR_UNSUPPORTED && !projected.pClusters && !projected.iClusterCount);
-        xuiTextShapeFree(&projected); xuiDestroy(fallback);
-    }
-#ifdef TEST_IGNORE_RTL_PAINT
-    real_spans=proxy.drawTextSpans; proxy.drawTextSpans=ignore_direction;
-#endif
+    CHECK(xuiCreate(&context)==XUI_OK && xuiContextXgeLoadFont(context,&font,XGE_TEST_OPENTYPE_FIXTURE,size,0)==XUI_OK);
     CHECK(xuiTextShape(context, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=HEBREW, .iTextSize=6, .iFlags=XUI_TEXT_SHAPE_DEFAULT|XUI_TEXT_SHAPE_RTL}, &projected)==XUI_OK);
     CHECK(projected.iClusterCount==1 && projected.iCaretCount==2 && projected.pCarets[0].iTextOffset==2 && projected.pCarets[1].iTextOffset==4);
     near(projected.pCarets[0].fAdvance,size*.2f); near(projected.pCarets[1].fAdvance,size*.75f); xuiTextShapeFree(&projected);
     for(v=0;v<3;v++) {
         xui_surface_desc_t target={0}; xui_draw_context draw;
         target.iKind=XUI_SURFACE_KIND_TEXTURE; target.iFormat=XUI_SURFACE_FORMAT_RGBA8; target.iWidth=W; target.iHeight=H; target.iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED;
-        CHECK(proxy.surfaceCreate(&proxy,&surface[v],&target)==XUI_OK && proxy.surfaceClear(&proxy,surface[v],0)==XUI_OK && proxy.drawBegin(&proxy,&draw,surface[v])==XUI_OK);
-        if(v<2)CHECK(proxy.drawTextSpans(&proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=HEBREW, .iTextSize=6, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0,0,W,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP, v?spans:NULL, v?3:0)==XUI_OK);
-        else CHECK(proxy.drawText(&proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=HEBREW, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0,0,W,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP)==XUI_OK);
-        CHECK(proxy.drawEnd(&proxy,draw)==XUI_OK && proxy.surfaceReadRGBA(&proxy,surface[v],pixels[v],W*4)==XUI_OK);
+        CHECK(xuiSurfaceCreate(context, &surface[v], &target)==XUI_OK && xuiSurfaceClear(surface[v], 0)==XUI_OK && xuiDrawBegin(surface[v], &draw)==XUI_OK);
+        if(v<2)CHECK(xuiDrawTextSpans(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=HEBREW, .iTextSize=6, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0,0,W,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP, v?spans:NULL, v?3:0)==XUI_OK);
+        else CHECK(xuiDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=HEBREW, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0,0,W,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP)==XUI_OK);
+        CHECK(xuiDrawReleaseChecked(draw)==XUI_OK && xuiSurfaceReadRGBA(surface[v], pixels[v], W*4)==XUI_OK);
     }
     CHECK(!memcmp(pixels[0],pixels[2],sizeof(pixels[0])));
     for(k=0;k<W*H;k++) {
@@ -142,16 +135,16 @@ static int frame(void* user)
         CHECK((zone==0 && p[2]>p[0]+80 && p[2]>p[1]+80) || (zone==1 && p[0]>p[1]+80 && p[0]>p[2]+80) || (zone==2 && p[1]>p[0]+80 && p[1]>p[2]+80)); colored[zone]++;
     }
     CHECK(colored[0]>10 && colored[1]>10 && colored[2]>10);
-    CHECK(proxy.surfaceClear(&proxy,surface[2],0)==XUI_OK && proxy.textDraw(&proxy, surface[2], &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=HEBREW, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0,0,W,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP)==XUI_OK &&
-          proxy.surfaceReadRGBA(&proxy,surface[2],pixels[2],W*4)==XUI_OK && !memcmp(pixels[0],pixels[2],sizeof(pixels[0])));
+    CHECK(xuiSurfaceClear(surface[2], 0)==XUI_OK && xuiSurfaceDrawText(surface[2], &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=HEBREW, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0,0,W,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP)==XUI_OK &&
+          xuiSurfaceReadRGBA(surface[2], pixels[2], W*4)==XUI_OK && !memcmp(pixels[0],pixels[2],sizeof(pixels[0])));
     {
         xui_draw_context draw; int shift=80-(int)size; xui_rect_t saved,before; int enabled;
-        CHECK(proxy.surfaceClear(&proxy,surface[2],0)==XUI_OK && proxy.drawBegin(&proxy,&draw,surface[2])==XUI_OK &&
-              proxy.drawClipSet(&proxy,draw,(xui_rect_t){shift+size*.3f,0,size*.4f,H})==XUI_OK &&
-              proxy.drawClipGet(&proxy,draw,&before,&enabled)==XUI_OK && enabled &&
-              proxy.drawTextSpans(&proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=HEBREW, .iTextSize=6, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP|XUI_TEXT_ALIGN_RIGHT) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){10,0,70,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP|XUI_TEXT_ALIGN_RIGHT, NULL, 0)==XUI_OK &&
-              proxy.drawClipGet(&proxy,draw,&saved,&enabled)==XUI_OK && enabled && saved.fX==before.fX && saved.fY==before.fY && saved.fW==before.fW && saved.fH==before.fH &&
-              proxy.drawEnd(&proxy,draw)==XUI_OK && proxy.surfaceReadRGBA(&proxy,surface[2],pixels[2],W*4)==XUI_OK);
+        CHECK(xuiSurfaceClear(surface[2], 0)==XUI_OK && xuiDrawBegin(surface[2], &draw)==XUI_OK &&
+              xuiDrawClipSet(draw, (xui_rect_t){shift+size*.3f,0,size*.4f,H})==XUI_OK &&
+              xuiDrawClipGet(draw, &before, &enabled)==XUI_OK && enabled &&
+              xuiDrawTextSpans(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=HEBREW, .iTextSize=6, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP|XUI_TEXT_ALIGN_RIGHT) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){10,0,70,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP|XUI_TEXT_ALIGN_RIGHT, NULL, 0)==XUI_OK &&
+              xuiDrawClipGet(draw, &saved, &enabled)==XUI_OK && enabled && saved.fX==before.fX && saved.fY==before.fY && saved.fW==before.fW && saved.fH==before.fH &&
+              xuiDrawReleaseChecked(draw)==XUI_OK && xuiSurfaceReadRGBA(surface[2], pixels[2], W*4)==XUI_OK);
         for(k=0;k<W*H;k++) {
             unsigned x=k%W,y=k/W;
             if(x+.5f<shift+size*.3f-1 || x+.5f>shift+size*.7f+1)CHECK(!pixels[2][k*4+3]);
@@ -160,30 +153,30 @@ static int frame(void* user)
     }
     {
         const char* separated="\xd7\x90 \xd7\x91"; xui_draw_context draw;
-        CHECK(proxy.surfaceClear(&proxy,surface[1],0)==XUI_OK && proxy.surfaceClear(&proxy,surface[2],0)==XUI_OK &&
-              proxy.drawBegin(&proxy,&draw,surface[1])==XUI_OK && proxy.drawText(&proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=separated, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0,0,W,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP)==XUI_OK &&
-              proxy.drawEnd(&proxy,draw)==XUI_OK && proxy.textDraw(&proxy, surface[2], &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=separated, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0,0,W,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP)==XUI_OK &&
-              proxy.surfaceReadRGBA(&proxy,surface[1],pixels[1],W*4)==XUI_OK && proxy.surfaceReadRGBA(&proxy,surface[2],pixels[2],W*4)==XUI_OK &&
+        CHECK(xuiSurfaceClear(surface[1], 0)==XUI_OK && xuiSurfaceClear(surface[2], 0)==XUI_OK &&
+              xuiDrawBegin(surface[1], &draw)==XUI_OK && xuiDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=separated, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0,0,W,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP)==XUI_OK &&
+              xuiDrawReleaseChecked(draw)==XUI_OK && xuiSurfaceDrawText(surface[2], &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=separated, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_RTL|XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0,0,W,H}, colors[0], XUI_TEXT_RTL|XUI_TEXT_CLIP)==XUI_OK &&
+              xuiSurfaceReadRGBA(surface[1], pixels[1], W*4)==XUI_OK && xuiSurfaceReadRGBA(surface[2], pixels[2], W*4)==XUI_OK &&
               !memcmp(pixels[1],pixels[2],sizeof(pixels[1])));
     }
     {
         xge_font_t raw={0}; xge_glyph_run_t run; xge_text_decoration_t d={0}; xui_draw_context draw; int left=W,right=-1; unsigned count=0;
         CHECK(xgeFontLoad(&raw,XGE_TEST_OPENTYPE_FIXTURE,size)==XGE_OK); run=shape(&raw,HEBREW);
         d.iSize=sizeof(d); d.iType=XGE_TEXT_DECORATION_UNDERLINE; d.iColor=colors[1]; d.iFlags=XGE_TEXT_DECORATION_RANGE|XGE_TEXT_DECORATION_SCREEN_SPACE; d.iStart=2; d.iEnd=4; d.fThickness=2;
-        CHECK(proxy.surfaceClear(&proxy,surface[0],0)==XUI_OK && proxy.drawBegin(&proxy,&draw,surface[0])==XUI_OK);
+        CHECK(xuiSurfaceClear(surface[0], 0)==XUI_OK && xuiDrawBegin(surface[0], &draw)==XUI_OK);
         xgeGlyphRunDrawDecorated(&run,0,0,colors[0],XGE_DRAW_SCREEN_SPACE,&d,1);
-        CHECK(proxy.drawEnd(&proxy,draw)==XUI_OK && proxy.surfaceReadRGBA(&proxy,surface[0],pixels[0],W*4)==XUI_OK);
+        CHECK(xuiDrawReleaseChecked(draw)==XUI_OK && xuiSurfaceReadRGBA(surface[0], pixels[0], W*4)==XUI_OK);
         for(k=0;k<W*H;k++) { unsigned char* p=pixels[0]+k*4; int x=(int)(k%W); if(p[3]<128 || p[0]<=p[2]+80)continue; if(x<left)left=x; if(x>right)right=x; count++; }
         CHECK(count>10 && abs(left-(int)floor(size*.25))<=1 && abs(right-(int)ceil(size*.8)+1)<=1);
         xgeGlyphRunFree(&run); xgeFontFree(&raw);
     }
-    for(v=0;v<3;v++)proxy.surfaceDestroy(&proxy,surface[v]);
-    xuiDestroy(context); proxy.fontDestroy(&proxy,font); xgeQuit(); return XGE_OK;
+    for(v=0;v<3;v++)xuiSurfaceReleaseChecked(surface[v]);
+    xuiDestroy(context); xuiFontReleaseChecked(font); xgeQuit(); return XGE_OK;
 }
 int main(void)
 {
     float sizes[]={40,37}; xge_desc_t engine={0}; unsigned i;
     engine.iWidth=W; engine.iHeight=H; engine.sTitle="RTL native fixture"; engine.iFlags=XGE_INIT_OFFSCREEN; engine.iRunMode=XGE_RUN_GAME_LOOP;
     for(i=0;i<sizeof(sizes)/sizeof(*sizes);i++) { geometry(sizes[i]); CHECK(xgeInit(&engine)==XGE_OK && xgeRun(frame,&sizes[i])==XGE_OK); xgeUnit(); }
-    puts("Native RTL: logical clusters, upstream glyph/position oracle, Hebrew GSUB/GDEF/GPOS, Arabic joining, bracket mirroring, hit tests, CRLF, proxy carets, GPU color bands and partial underline passed"); return 0;
+    puts("Native RTL: logical clusters, upstream glyph/position oracle, Hebrew GSUB/GDEF/GPOS, Arabic joining, bracket mirroring, hit tests, CRLF, XUI carets, GPU color bands and partial underline passed"); return 0;
 }
