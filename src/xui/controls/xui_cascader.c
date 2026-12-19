@@ -1900,13 +1900,13 @@ static void __xuiCascaderPopupChanged(xui_widget pPopup, int bOpen, void* pUser)
 static int __xuiCascaderDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, uint32_t iColor)
 {
 	if ( __xuiCascaderAlpha(iColor) == 0 ) return XUI_OK;
-	return (pProxy->drawRectFill != NULL) ? pProxy->drawRectFill(pProxy, pDraw, r, iColor) : XUI_OK;
+	return xuiInternalDrawRectFill(pProxy, pDraw, r, iColor);
 }
 
 static int __xuiCascaderDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, float fWidth, uint32_t iColor)
 {
 	if ( (fWidth <= 0.0f) || (__xuiCascaderAlpha(iColor) == 0) ) return XUI_OK;
-	return (pProxy->drawRectStroke != NULL) ? pProxy->drawRectStroke(pProxy, pDraw, r, fWidth, iColor) : XUI_OK;
+	return xuiInternalDrawRectStroke(pProxy, pDraw, r, fWidth, iColor);
 }
 
 static int __xuiCascaderDrawChevron(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, int iDirection, uint32_t iColor)
@@ -1915,23 +1915,23 @@ static int __xuiCascaderDrawChevron(xui_proxy pProxy, xui_draw_context pDraw, xu
 	float cy;
 	int iRet;
 
-	if ( pProxy->drawLine == NULL || __xuiCascaderAlpha(iColor) == 0 ||
+	if ( __xuiCascaderAlpha(iColor) == 0 ||
 	     r.fW < 8.0f || r.fH < 8.0f ) return XUI_OK;
 	cx = r.fX + r.fW * 0.5f;
 	cy = r.fY + r.fH * 0.5f;
 	if ( iDirection > 0 ) {
-		iRet = pProxy->drawLine(pProxy, pDraw, cx - 2.5f, cy - 4.0f, cx + 2.5f, cy, 1.6f, iColor);
+		iRet = xuiInternalDrawLine(pProxy, pDraw, cx - 2.5f, cy - 4.0f, cx + 2.5f, cy, 1.6f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
-		return pProxy->drawLine(pProxy, pDraw, cx + 2.5f, cy, cx - 2.5f, cy + 4.0f, 1.6f, iColor);
+		return xuiInternalDrawLine(pProxy, pDraw, cx + 2.5f, cy, cx - 2.5f, cy + 4.0f, 1.6f, iColor);
 	}
 	if ( iDirection < 0 ) {
-		iRet = pProxy->drawLine(pProxy, pDraw, cx - 4.0f, cy + 2.0f, cx, cy - 2.0f, 1.6f, iColor);
+		iRet = xuiInternalDrawLine(pProxy, pDraw, cx - 4.0f, cy + 2.0f, cx, cy - 2.0f, 1.6f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
-		return pProxy->drawLine(pProxy, pDraw, cx, cy - 2.0f, cx + 4.0f, cy + 2.0f, 1.6f, iColor);
+		return xuiInternalDrawLine(pProxy, pDraw, cx, cy - 2.0f, cx + 4.0f, cy + 2.0f, 1.6f, iColor);
 	}
-	iRet = pProxy->drawLine(pProxy, pDraw, cx - 4.0f, cy - 2.0f, cx, cy + 2.0f, 1.6f, iColor);
+	iRet = xuiInternalDrawLine(pProxy, pDraw, cx - 4.0f, cy - 2.0f, cx, cy + 2.0f, 1.6f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return pProxy->drawLine(pProxy, pDraw, cx, cy + 2.0f, cx + 4.0f, cy - 2.0f, 1.6f, iColor);
+	return xuiInternalDrawLine(pProxy, pDraw, cx, cy + 2.0f, cx + 4.0f, cy - 2.0f, 1.6f, iColor);
 }
 
 static int __xuiCascaderDrawClear(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, uint32_t iColor)
@@ -1939,15 +1939,15 @@ static int __xuiCascaderDrawClear(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	float cx;
 	float cy;
 
-	if ( pProxy->drawLine == NULL || __xuiCascaderAlpha(iColor) == 0 ||
+	if ( __xuiCascaderAlpha(iColor) == 0 ||
 	     r.fW < 10.0f || r.fH < 10.0f ) return XUI_OK;
 	cx = r.fX + r.fW * 0.5f;
 	cy = r.fY + r.fH * 0.5f;
 	{
-		int iRet = pProxy->drawLine(pProxy, pDraw, cx - 4.0f, cy - 4.0f, cx + 4.0f, cy + 4.0f, 1.5f, iColor);
+		int iRet = xuiInternalDrawLine(pProxy, pDraw, cx - 4.0f, cy - 4.0f, cx + 4.0f, cy + 4.0f, 1.5f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	return pProxy->drawLine(pProxy, pDraw, cx + 4.0f, cy - 4.0f, cx - 4.0f, cy + 4.0f, 1.5f, iColor);
+	return xuiInternalDrawLine(pProxy, pDraw, cx + 4.0f, cy - 4.0f, cx - 4.0f, cy + 4.0f, 1.5f, iColor);
 }
 
 static int __xuiCascaderSyncStyle(xui_widget pWidget)
@@ -2036,10 +2036,8 @@ static int __xuiCascaderOwnerRender(xui_widget pWidget, xui_draw_context pDraw, 
 		sText = tResolved.sPlaceholder;
 		if ( (state & XUI_WIDGET_STATE_DISABLED) == 0u ) text = tResolved.iPlaceholderColor;
 	}
-	if ( pProxy->drawText != NULL ) {
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, text, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, text, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->tClearRect.fW > 0.0f ) {
 		iRet = __xuiCascaderDrawClear(pProxy, pDraw, pData->tClearRect, __xuiCascaderColorWithAlpha(tResolved.iArrowColor, 185));
 		if ( iRet != XUI_OK ) return iRet;
@@ -2088,16 +2086,14 @@ static int __xuiCascaderPanelRender(xui_widget pPanel, xui_draw_context pDraw, u
 	__xuiCascaderClampScrolls(pData);
 	columns = __xuiCascaderColumnCount(pData);
 	visible = __xuiCascaderVisibleRows(pData);
-	if ( pProxy->drawRectFill != NULL ) {
-		iRet = pProxy->drawRectFill(pProxy, pDraw, (xui_rect_t){0.0f, 0.0f, pData->fResolvedPopupWidth, pData->fResolvedPopupHeight}, tResolved.iPopupPanelColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, (xui_rect_t){0.0f, 0.0f, pData->fResolvedPopupWidth, pData->fResolvedPopupHeight}, tResolved.iPopupPanelColor);
+	if ( iRet != XUI_OK ) return iRet;
 	for ( column = 0; column < columns; column++ ) {
 		parent = __xuiCascaderColumnParent(pData, column);
 		count = __xuiCascaderChildCount(pData, parent);
-		if ( column > 0 && __xuiCascaderAlpha(tResolved.iPopupSeparatorColor) != 0 && pProxy->drawLine != NULL ) {
+		if ( column > 0 && __xuiCascaderAlpha(tResolved.iPopupSeparatorColor) != 0 ) {
 			float fSeparatorX = __xuiCascaderLayoutClamp(pData->fColumnWidth * (float)column);
-			iRet = pProxy->drawLine(pProxy, pDraw, fSeparatorX, 0.0f, fSeparatorX,
+			iRet = xuiInternalDrawLine(pProxy, pDraw, fSeparatorX, 0.0f, fSeparatorX,
 				pData->fResolvedPopupHeight, 1.0f, tResolved.iPopupSeparatorColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
@@ -2126,17 +2122,15 @@ static int __xuiCascaderPanelRender(xui_widget pPanel, xui_draw_context pDraw, u
 			} else if ( hover ) {
 				fill = tResolved.iPopupHoverColor;
 			}
-			if ( __xuiCascaderAlpha(fill) != 0 && pProxy->drawRectFill != NULL ) {
-				iRet = pProxy->drawRectFill(pProxy, pDraw, r, fill);
+			if ( __xuiCascaderAlpha(fill) != 0 ) {
+				iRet = xuiInternalDrawRectFill(pProxy, pDraw, r, fill);
 				if ( iRet != XUI_OK ) return iRet;
 			}
-			if ( pProxy->drawText != NULL ) {
-				textRect = r;
-				textRect.fX += 14.0f;
-				textRect.fW = __xuiCascaderMax(0.0f, textRect.fW - 34.0f);
-				iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiCascaderText(pData->arrItems[item].sText), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, textRect, text, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-				if ( iRet != XUI_OK ) return iRet;
-			}
+			textRect = r;
+			textRect.fX += 14.0f;
+			textRect.fW = __xuiCascaderMax(0.0f, textRect.fW - 34.0f);
+			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiCascaderText(pData->arrItems[item].sText), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, textRect, text, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			if ( iRet != XUI_OK ) return iRet;
 			if ( hasChildren ) {
 				arrowRect = r;
 				arrowRect.fX = r.fX + r.fW - 24.0f;
@@ -2145,13 +2139,13 @@ static int __xuiCascaderPanelRender(xui_widget pPanel, xui_draw_context pDraw, u
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
-		if ( count > visible && pProxy->drawRectFill != NULL ) {
+		if ( count > visible ) {
 			thumb.fW = 4.0f;
 			thumb.fX = __xuiCascaderLayoutClamp(pData->fColumnWidth * (float)(column + 1)) - 7.0f;
 			thumb.fH = __xuiCascaderMin(pData->fResolvedPopupHeight,
 				__xuiCascaderMax(18.0f, pData->fResolvedPopupHeight * ((float)visible / (float)count)));
 			thumb.fY = (pData->fResolvedPopupHeight - thumb.fH) * ((float)pData->arrColumnScroll[column] / (float)(count - visible));
-			iRet = pProxy->drawRectFill(pProxy, pDraw, thumb, __xuiCascaderColorWithAlpha(tResolved.iPopupMutedTextColor, 95));
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw, thumb, __xuiCascaderColorWithAlpha(tResolved.iPopupMutedTextColor, 95));
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}

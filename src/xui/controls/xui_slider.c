@@ -748,7 +748,7 @@ static int __xuiSliderDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiSliderColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
 static int __xuiSliderDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
@@ -756,7 +756,7 @@ static int __xuiSliderDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, x
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || (__xuiSliderColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiSliderDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
@@ -767,9 +767,7 @@ static int __xuiSliderDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw, x
 		return XUI_OK;
 	}
 	fRadius = __xuiSliderMinFloat(tRect.fW, tRect.fH) * 0.5f;
-	if ( pProxy->drawCircleFill != NULL ) {
-		return pProxy->drawCircleFill(pProxy, pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius, iColor);
-	}
+	return xuiInternalDrawCircleFill(pProxy, pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius, iColor);
 	return __xuiSliderDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
@@ -784,9 +782,7 @@ static int __xuiSliderDrawCircleStroke(xui_proxy pProxy, xui_draw_context pDraw,
 	if ( fRadius <= 0.0f ) {
 		return XUI_OK;
 	}
-	if ( pProxy->drawCircleStroke != NULL ) {
-		return pProxy->drawCircleStroke(pProxy, pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius, fWidth, iColor);
-	}
+	return xuiInternalDrawCircleStroke(pProxy, pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius, fWidth, iColor);
 	return __xuiSliderDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 

@@ -834,7 +834,7 @@ static int __xuiPageDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_r
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiPageColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
 static int __xuiPageDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
@@ -842,7 +842,7 @@ static int __xuiPageDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || (__xuiPageColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiPageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -869,11 +869,11 @@ static int __xuiPageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 		iRet = __xuiPageDrawRectFill(pProxy, pDraw, pData->arrItems[i].tRect,
 			__xuiPageItemBackground(pData, &tResolved, i, iStateId));
 		if ( iRet != XUI_OK ) return iRet;
-		if ( (tResolved.pFont != NULL) && (pData->arrItems[i].sText[0] != 0) && (pProxy->drawText != NULL) ) {
+		if ( (tResolved.pFont != NULL) && (pData->arrItems[i].sText[0] != 0) ) {
 			uint32_t iTextColor;
 			iTextColor = __xuiPageItemTextColor(pData, &tResolved, i, iStateId);
 			if ( __xuiPageColorAlpha(iTextColor) != 0 ) {
-				iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, pData->arrItems[i].tRect, iTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, pData->arrItems[i].tRect, iTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}

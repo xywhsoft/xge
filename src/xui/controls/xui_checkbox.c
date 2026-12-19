@@ -522,7 +522,7 @@ static int __xuiCheckBoxDrawSurfaceIndicator(xui_widget pWidget, xui_draw_contex
 	if ( pSurface == NULL ) {
 		return XUI_ERROR_FILE_NOT_FOUND;
 	}
-	return pProxy->drawSurface(pProxy, pDraw, pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
+	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
 }
 
 static int __xuiCheckBoxDrawDefaultIndicator(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, xui_checkbox_data_t* pResolved, int iVisual, int iCheckState)
@@ -541,7 +541,7 @@ static int __xuiCheckBoxDrawDefaultIndicator(xui_proxy pProxy, xui_draw_context 
 	iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, pResolved->fRadius, tVisual.iFillColor,
 		tVisual.fBorderWidth, tVisual.iBorderColor);
 	if ( (iRet == XUI_OK) && iCheckState == XUI_CHECKBOX_CHECK_STATE_CHECKED &&
-	     (__xuiCheckBoxColorAlpha(tVisual.iCheckColor) != 0) && (pProxy->drawLine != NULL) ) {
+	     (__xuiCheckBoxColorAlpha(tVisual.iCheckColor) != 0) ) {
 		fStroke = (tRect.fW >= 18.0f) ? 2.4f : 2.0f;
 		fX0 = tRect.fX + tRect.fW * 0.26f;
 		fY0 = tRect.fY + tRect.fH * 0.54f;
@@ -549,14 +549,14 @@ static int __xuiCheckBoxDrawDefaultIndicator(xui_proxy pProxy, xui_draw_context 
 		fY1 = tRect.fY + tRect.fH * 0.70f;
 		fX2 = tRect.fX + tRect.fW * 0.76f;
 		fY2 = tRect.fY + tRect.fH * 0.34f;
-		iRet = pProxy->drawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fStroke, tVisual.iCheckColor);
+		iRet = xuiInternalDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fStroke, tVisual.iCheckColor);
 		if ( iRet == XUI_OK ) {
-			iRet = pProxy->drawLine(pProxy, pDraw, fX1, fY1, fX2, fY2, fStroke, tVisual.iCheckColor);
+			iRet = xuiInternalDrawLine(pProxy, pDraw, fX1, fY1, fX2, fY2, fStroke, tVisual.iCheckColor);
 		}
 	} else if ( (iRet == XUI_OK) && iCheckState == XUI_CHECKBOX_CHECK_STATE_MIXED &&
-	            (__xuiCheckBoxColorAlpha(tVisual.iCheckColor) != 0) && (pProxy->drawLine != NULL) ) {
+	            (__xuiCheckBoxColorAlpha(tVisual.iCheckColor) != 0) ) {
 		fStroke = (tRect.fH >= 18.0f) ? 2.4f : 2.0f;
-		iRet = pProxy->drawLine(pProxy, pDraw, tRect.fX + tRect.fW * 0.25f,
+		iRet = xuiInternalDrawLine(pProxy, pDraw, tRect.fX + tRect.fW * 0.25f,
 			tRect.fY + tRect.fH * 0.5f, tRect.fX + tRect.fW * 0.75f,
 			tRect.fY + tRect.fH * 0.5f, fStroke, tVisual.iCheckColor);
 	}
@@ -630,7 +630,7 @@ static int __xuiCheckBoxCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	}
 	tVisual = __xuiCheckBoxVisual(&tResolved, iVisual);
 	if ( (tResolved.pFont != NULL) && (pData->sText != NULL) && (pData->sText[0] != '\0') && (pData->tTextRect.fW > 0.0f) && (__xuiCheckBoxColorAlpha(tVisual.iTextColor) != 0) ) {
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, tVisual.iTextColor, tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, tVisual.iTextColor, tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return iRet;
 }

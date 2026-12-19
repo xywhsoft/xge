@@ -392,7 +392,7 @@ static int __xuiImageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 		return XUI_OK;
 	}
 	pProxy = __xuiImageProxy(pWidget);
-	if ( (pProxy == NULL) || (pProxy->drawSurface == NULL) ) {
+	if ( (pProxy == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	__xuiImageResolve(pWidget, pData, &tResolved);
@@ -403,7 +403,7 @@ static int __xuiImageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	if ( (tDst.fW <= 0) || (tDst.fH <= 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawSurface(pProxy, pDraw, tResolved.pSurface, tSrc, tDst, tResolved.iColor, 0);
+	return xuiInternalDrawSurface(pProxy, pDraw, tResolved.pSurface, tSrc, tDst, tResolved.iColor, 0);
 }
 
 static int __xuiImageInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser)

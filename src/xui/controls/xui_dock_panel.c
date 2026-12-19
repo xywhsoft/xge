@@ -746,8 +746,8 @@ static void __xuiDockApplyDesc(xui_dock_panel_data_t* pData, const xui_dock_pane
 static int __xuiDockDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, uint32_t c)
 {
 	if ( (__xuiDockAlpha(c) == 0) || !__xuiDockRectRenderable(r) ) return XUI_OK;
-	if ( (pProxy != NULL) && (pProxy->drawRectFill != NULL) ) {
-		return pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(r), c);
+	if ( (pProxy != NULL) ) {
+		return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(r), c);
 	}
 	return XUI_OK;
 }
@@ -755,8 +755,8 @@ static int __xuiDockDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_
 static int __xuiDockDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, float w, uint32_t c)
 {
 	if ( (w <= 0.0f) || (__xuiDockAlpha(c) == 0) || !__xuiDockRectRenderable(r) ) return XUI_OK;
-	if ( (pProxy != NULL) && (pProxy->drawRectStroke != NULL) ) {
-		return pProxy->drawRectStroke(pProxy, pDraw, xuiInternalSnapRect(r), w, c);
+	if ( (pProxy != NULL) ) {
+		return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(r), w, c);
 	}
 	return XUI_OK;
 }
@@ -764,8 +764,8 @@ static int __xuiDockDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rec
 static int __xuiDockDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, uint32_t c)
 {
 	if ( (__xuiDockAlpha(c) == 0) || !__xuiDockRectRenderable(r) ) return XUI_OK;
-	if ( (pProxy != NULL) && (pProxy->drawRectFill != NULL) ) {
-		return pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(r), c);
+	if ( (pProxy != NULL) ) {
+		return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(r), c);
 	}
 	return __xuiDockDrawFill(pProxy, pDraw, r, c);
 }
@@ -773,16 +773,16 @@ static int __xuiDockDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_r
 static int __xuiDockDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, float w, uint32_t c)
 {
 	if ( (w <= 0.0f) || (__xuiDockAlpha(c) == 0) || !__xuiDockRectRenderable(r) ) return XUI_OK;
-	if ( (pProxy != NULL) && (pProxy->drawRectStroke != NULL) ) {
-		return pProxy->drawRectStroke(pProxy, pDraw, xuiInternalSnapRect(r), w, c);
+	if ( (pProxy != NULL) ) {
+		return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(r), w, c);
 	}
 	return __xuiDockDrawStroke(pProxy, pDraw, r, w, c);
 }
 
 static int __xuiDockDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float x0, float y0, float x1, float y1, float w, uint32_t c)
 {
-	if ( (pProxy != NULL) && (pProxy->drawLine != NULL) && (__xuiDockAlpha(c) != 0) ) {
-		return pProxy->drawLine(pProxy, pDraw, x0, y0, x1, y1, w, c);
+	if ( (pProxy != NULL) && (__xuiDockAlpha(c) != 0) ) {
+		return xuiInternalDrawLine(pProxy, pDraw, x0, y0, x1, y1, w, c);
 	}
 	return XUI_OK;
 }
@@ -815,8 +815,8 @@ static int __xuiDockDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	if ( (pProxy != NULL) && (pProxy->drawText != NULL) && (pFont != NULL) && (text != NULL) && (__xuiDockAlpha(c) != 0) && __xuiDockRectRenderable(r) ) {
-		return pProxy->drawText(pProxy, pDraw, pTextItem, xuiInternalSnapRect(r), c, flags);
+	if ( (pProxy != NULL) && (pFont != NULL) && (text != NULL) && (__xuiDockAlpha(c) != 0) && __xuiDockRectRenderable(r) ) {
+		return xuiInternalDrawText(pProxy, pDraw, pTextItem, xuiInternalSnapRect(r), c, flags);
 	}
 	return XUI_OK;
 }
@@ -826,7 +826,7 @@ static int __xuiDockDrawBuiltinAsset(xui_widget pWidget, xui_proxy pProxy, xui_d
 	xui_surface pSurface;
 	xui_rect_t tSrc;
 	int iRet;
-	if ( (pWidget == NULL) || (pProxy == NULL) || (pProxy->drawSurface == NULL) || (sName == NULL) || !__xuiDockRectRenderable(tDst) || (__xuiDockAlpha(iColor) == 0) ) {
+	if ( (pWidget == NULL) || (pProxy == NULL) || (sName == NULL) || !__xuiDockRectRenderable(tDst) || (__xuiDockAlpha(iColor) == 0) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pSurface = NULL;
@@ -834,7 +834,7 @@ static int __xuiDockDrawBuiltinAsset(xui_widget pWidget, xui_proxy pProxy, xui_d
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiBuiltinAssetGetRect(sName, &tSrc);
 	if ( iRet != XUI_OK ) return iRet;
-	return pProxy->drawSurface(pProxy, pDraw, pSurface, tSrc, xuiInternalSnapRect(tDst), iColor, 0);
+	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, xuiInternalSnapRect(tDst), iColor, 0);
 }
 
 static int __xuiDockReleaseAutoHideLabel(xui_proxy pProxy, xui_dock_window_slot_t* pWin)
@@ -937,7 +937,7 @@ static int __xuiDockDrawAutoHideSideTitle(xui_proxy pProxy, xui_draw_context pDr
 	xui_surface_vertex_t v[4];
 	xui_rect_t r;
 	int i;
-	if ( pProxy == NULL || pProxy->drawSurfaceQuad == NULL || pDraw == NULL || pWin == NULL ||
+	if ( pProxy == NULL || pDraw == NULL || pWin == NULL ||
 	     pWin->pAutoHideLabelSurface == NULL ) return XUI_OK;
 	r = __xuiDockRect(pWin->tAutoHideRect.fX + 3.0f,
 		pWin->tAutoHideRect.fY + ((iRegion == XUI_DOCK_PANEL_REGION_RIGHT) ? 22.0f : 4.0f),
@@ -965,7 +965,7 @@ static int __xuiDockDrawAutoHideSideTitle(xui_proxy pProxy, xui_draw_context pDr
 		v[2].fU = 0.0f; v[2].fV = 0.0f;
 		v[3].fU = 0.0f; v[3].fV = 1.0f;
 	}
-	return pProxy->drawSurfaceQuad(pProxy, pDraw, pWin->pAutoHideLabelSurface, v, 0);
+	return xuiInternalDrawSurfaceQuad(pProxy, pDraw, pWin->pAutoHideLabelSurface, v, 0);
 }
 
 static int __xuiDockDrawCloseGlyph(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, uint32_t c)
@@ -1023,11 +1023,11 @@ static int __xuiDockDrawOptionGlyph(xui_proxy pProxy, xui_draw_context pDraw, xu
 	float y = r.fY + r.fH * 0.5f + 2.0f;
 	float cx = r.fX + r.fW * 0.5f;
 	if ( !__xuiDockRectRenderable(r) || (__xuiDockAlpha(c) == 0) ) return XUI_OK;
-	if ( (pProxy != NULL) && (pProxy->drawTriangleFill != NULL) ) {
+	if ( (pProxy != NULL) ) {
 		xui_vec2_t a = {cx - 4.0f, y - 4.0f};
 		xui_vec2_t b = {cx + 4.0f, y - 4.0f};
 		xui_vec2_t d = {cx, y};
-		return pProxy->drawTriangleFill(pProxy, pDraw, a, b, d, c);
+		return xuiInternalDrawTriangleFill(pProxy, pDraw, a, b, d, c);
 	}
 	return __xuiDockDrawLine(pProxy, pDraw, cx - 4.0f, y - 3.0f, cx, y, 1.0f, c);
 }
@@ -6408,12 +6408,12 @@ static int __xuiDockHostRender(xui_widget pHost, xui_draw_context pDraw, uint32_
 		if ( button.fX < textRight ) textRight = button.fX - 6.0f;
 	}
 	text.fW = __xuiDockMax(0.0f, textRight - text.fX);
-	if ( w->bHasIcon && w->pIconSurface != NULL && pProxy->drawSurface != NULL ) {
+	if ( w->bHasIcon && w->pIconSurface != NULL ) {
 		icon.fW = __xuiDockMin(16.0f, __xuiDockMax(0.0f, title.fH - 6.0f));
 		icon.fH = icon.fW;
 		icon = __xuiDockRect(title.fX + 8.0f,
 			title.fY + (title.fH - icon.fH) * 0.5f, icon.fW, icon.fH);
-		ret = pProxy->drawSurface(pProxy, pDraw, w->pIconSurface, w->tIconSrc,
+		ret = xuiInternalDrawSurface(pProxy, pDraw, w->pIconSurface, w->tIconSrc,
 			xuiInternalSnapRect(icon), XUI_COLOR_RGBA(255, 255, 255, 255), 0);
 		if ( ret != XUI_OK ) return ret;
 		text.fX = icon.fX + icon.fW + 6.0f;

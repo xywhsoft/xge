@@ -910,20 +910,12 @@ static int __xuiVirtualJoystickDrawCircleFallback(xui_proxy pProxy, xui_draw_con
 		return XUI_OK;
 	}
 	if ( bStroke ) {
-		if ( pProxy->drawCircleStroke != NULL ) {
-			if ( fRadius <= 1.0f ) return XUI_OK;
-			return pProxy->drawCircleStroke(pProxy, pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius - 1.0f, 2.0f, iColor);
-		}
-		if ( pProxy->drawRectStroke != NULL ) {
-			return pProxy->drawRectStroke(pProxy, pDraw, tRect, 2.0f, iColor);
-		}
+		if ( fRadius <= 1.0f ) return XUI_OK;
+		return xuiInternalDrawCircleStroke(pProxy, pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius - 1.0f, 2.0f, iColor);
+		return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, 2.0f, iColor);
 	} else {
-		if ( pProxy->drawCircleFill != NULL ) {
-			return pProxy->drawCircleFill(pProxy, pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius, iColor);
-		}
-		if ( pProxy->drawRectFill != NULL ) {
-			return pProxy->drawRectFill(pProxy, pDraw, tRect, iColor);
-		}
+		return xuiInternalDrawCircleFill(pProxy, pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius, iColor);
+		return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 	}
 	return XUI_OK;
 }
@@ -979,9 +971,8 @@ static int __xuiVirtualJoystickDrawAsset(
 		iRet = __xuiVirtualJoystickResolveSurfaceSource(pProxy, pSurface,
 			tSrc, &tAssetSrc);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( pProxy->drawSurface == NULL ) return XUI_ERROR_UNSUPPORTED;
 		if ( pDrawAttempted != NULL ) *pDrawAttempted = 1;
-		return pProxy->drawSurface(pProxy, pDraw, pSurface, tAssetSrc, tDst, iColor, 0);
+		return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tAssetSrc, tDst, iColor, 0);
 	}
 	if ( sBuiltinName == NULL ) {
 		return XUI_ERROR_FILE_NOT_FOUND;
@@ -994,9 +985,8 @@ static int __xuiVirtualJoystickDrawAsset(
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	if ( pProxy->drawSurface == NULL ) return XUI_ERROR_UNSUPPORTED;
 	if ( pDrawAttempted != NULL ) *pDrawAttempted = 1;
-	return pProxy->drawSurface(pProxy, pDraw, pAtlas, tAssetSrc, tDst, iColor, 0);
+	return xuiInternalDrawSurface(pProxy, pDraw, pAtlas, tAssetSrc, tDst, iColor, 0);
 }
 
 static int __xuiVirtualJoystickCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -1120,10 +1110,9 @@ static int __xuiVirtualJoystickCacheRender(xui_widget pWidget, xui_draw_context 
 			tResolved.iKnobBorderColor, 1);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && !bDisabled && (pProxy->drawRectStroke != NULL) &&
-	     (__xuiVirtualJoystickAlpha(tResolved.iFocusColor) != 0u) ) {
+	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && !bDisabled && (__xuiVirtualJoystickAlpha(tResolved.iFocusColor) != 0u) ) {
 		tFocus = xuiInternalInsetRect(tContent, 1.0f);
-		iRet = pProxy->drawRectStroke(pProxy, pDraw, tFocus, 1.5f, tResolved.iFocusColor);
+		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tFocus, 1.5f, tResolved.iFocusColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;

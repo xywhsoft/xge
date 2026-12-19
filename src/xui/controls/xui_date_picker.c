@@ -1359,7 +1359,7 @@ static void __xuiDatePickerUpdatePanelRects(xui_date_picker_data_t* pData)
 static int __xuiDatePickerDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiDatePickerAlpha(iColor) == 0 ) return XUI_OK;
-	return (pProxy->drawRectFill != NULL) ? pProxy->drawRectFill(pProxy, pDraw, tRect, iColor) : XUI_OK;
+	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
 static int __xuiDatePickerDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
@@ -1368,7 +1368,7 @@ static int __xuiDatePickerDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, x
 	fWidth = xuiInternalSnapSize(fWidth);
 	tRect = xuiInternalStrokeCenterRectInside(tRect, fWidth, NULL);
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) return XUI_OK;
-	return (pProxy->drawRectStroke != NULL) ? pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor) : XUI_OK;
+	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiDatePickerDrawChevron(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int bOpen, uint32_t iColor)
@@ -1379,19 +1379,19 @@ static int __xuiDatePickerDrawChevron(xui_proxy pProxy, xui_draw_context pDraw, 
 	float fRight;
 	int iRet;
 
-	if ( pProxy->drawLine == NULL || tRect.fW < 12.0f || tRect.fH < 8.0f ) return XUI_OK;
+	if ( tRect.fW < 12.0f || tRect.fH < 8.0f ) return XUI_OK;
 	fCx = tRect.fX + tRect.fW * 0.5f;
 	fY = tRect.fY + tRect.fH * 0.5f;
 	fLeft = fCx - 5.0f;
 	fRight = fCx + 5.0f;
 	if ( bOpen ) {
-		iRet = pProxy->drawLine(pProxy, pDraw, fLeft, fY + 3.0f, fCx, fY - 3.0f, 1.6f, iColor);
+		iRet = xuiInternalDrawLine(pProxy, pDraw, fLeft, fY + 3.0f, fCx, fY - 3.0f, 1.6f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
-		return pProxy->drawLine(pProxy, pDraw, fCx, fY - 3.0f, fRight, fY + 3.0f, 1.6f, iColor);
+		return xuiInternalDrawLine(pProxy, pDraw, fCx, fY - 3.0f, fRight, fY + 3.0f, 1.6f, iColor);
 	}
-	iRet = pProxy->drawLine(pProxy, pDraw, fLeft, fY - 3.0f, fCx, fY + 3.0f, 1.6f, iColor);
+	iRet = xuiInternalDrawLine(pProxy, pDraw, fLeft, fY - 3.0f, fCx, fY + 3.0f, 1.6f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return pProxy->drawLine(pProxy, pDraw, fCx, fY + 3.0f, fRight, fY - 3.0f, 1.6f, iColor);
+	return xuiInternalDrawLine(pProxy, pDraw, fCx, fY + 3.0f, fRight, fY - 3.0f, 1.6f, iColor);
 }
 
 static int __xuiDatePickerDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int iDir, uint32_t iColor)
@@ -1400,17 +1400,16 @@ static int __xuiDatePickerDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, xu
 	float fCy;
 	int iRet;
 
-	if ( pProxy->drawLine == NULL ) return XUI_OK;
 	fCx = tRect.fX + tRect.fW * 0.5f;
 	fCy = tRect.fY + tRect.fH * 0.5f;
 	if ( iDir < 0 ) {
-		iRet = pProxy->drawLine(pProxy, pDraw, fCx + 4.0f, fCy - 6.0f, fCx - 4.0f, fCy, 1.6f, iColor);
+		iRet = xuiInternalDrawLine(pProxy, pDraw, fCx + 4.0f, fCy - 6.0f, fCx - 4.0f, fCy, 1.6f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
-		return pProxy->drawLine(pProxy, pDraw, fCx - 4.0f, fCy, fCx + 4.0f, fCy + 6.0f, 1.6f, iColor);
+		return xuiInternalDrawLine(pProxy, pDraw, fCx - 4.0f, fCy, fCx + 4.0f, fCy + 6.0f, 1.6f, iColor);
 	}
-	iRet = pProxy->drawLine(pProxy, pDraw, fCx - 4.0f, fCy - 6.0f, fCx + 4.0f, fCy, 1.6f, iColor);
+	iRet = xuiInternalDrawLine(pProxy, pDraw, fCx - 4.0f, fCy - 6.0f, fCx + 4.0f, fCy, 1.6f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return pProxy->drawLine(pProxy, pDraw, fCx + 4.0f, fCy, fCx - 4.0f, fCy + 6.0f, 1.6f, iColor);
+	return xuiInternalDrawLine(pProxy, pDraw, fCx + 4.0f, fCy, fCx - 4.0f, fCy + 6.0f, 1.6f, iColor);
 }
 
 static int __xuiDatePickerSyncStyle(xui_widget pWidget)
@@ -1492,8 +1491,8 @@ static int __xuiDatePickerCacheRender(xui_widget pWidget, xui_draw_context pDraw
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiDatePickerDrawFill(pProxy, pDraw, pData->tButtonRect, iButton);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( (pProxy->drawText != NULL) && (tResolved.pFont != NULL) && (__xuiDatePickerAlpha(iText) != 0) ) {
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( (tResolved.pFont != NULL) && (__xuiDatePickerAlpha(iText) != 0) ) {
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __xuiDatePickerDrawChevron(pProxy, pDraw, pData->tButtonRect, (iState & XUI_DATE_PICKER_STATE_OPEN) != 0u, iArrow);
@@ -1510,8 +1509,8 @@ static int __xuiDatePickerDrawButton(xui_proxy pProxy, xui_draw_context pDraw, x
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiDatePickerDrawStroke(pProxy, pDraw, tRect, bAccent ? 1.5f : 1.0f, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( (pProxy->drawText != NULL) && (pFont != NULL) && (sText != NULL) ) {
-		return pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iText, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( (pFont != NULL) && (sText != NULL) ) {
+		return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iText, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return XUI_OK;
 }
@@ -1600,8 +1599,8 @@ static int __xuiDatePickerDrawComboField(xui_date_picker_data_t* pData, const xu
 		iRet = __xuiDatePickerDrawFill(pProxy, pDraw, tSelect, pResolved->iSelectionColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( pProxy->drawText != NULL && pResolved->pFont != NULL ) {
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, pResolved->iPopupTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( pResolved->pFont != NULL ) {
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, pResolved->iPopupTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return __xuiDatePickerDrawChevron(pProxy, pDraw, tArrow, bOpen, pResolved->iPopupMutedTextColor);
@@ -1669,8 +1668,8 @@ static int __xuiDatePickerDrawCalendar(xui_widget pOwner, xui_date_picker_data_t
 		tRect = pData->arrDayRect[iPanel][i];
 		tRect.fY = pData->tCalendarRect[iPanel].fY + 34;
 		tRect.fH = 20;
-		if ( pProxy->drawText != NULL && pResolved->pFont != NULL ) {
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=arrWeek[(i + pData->iFirstDayOfWeek) % 7], .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, pResolved->iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		if ( pResolved->pFont != NULL ) {
+			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=arrWeek[(i + pData->iFirstDayOfWeek) % 7], .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, pResolved->iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -1712,9 +1711,9 @@ static int __xuiDatePickerDrawCalendar(xui_widget pOwner, xui_date_picker_data_t
 			iRet = __xuiDatePickerDrawStroke(pProxy, pDraw, tRect, 1.0f, iBorder);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		if ( pProxy->drawText != NULL && pResolved->pFont != NULL ) {
+		if ( pResolved->pFont != NULL ) {
 			snprintf(sText, sizeof(sText), "%d", iDay);
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iText, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iText, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -1756,9 +1755,9 @@ static int __xuiDatePickerDrawTimePanel(xui_date_picker_data_t* pData, const xui
 	iRet = __xuiDatePickerDrawStroke(pProxy, pDraw, tRect, 1.0f, pResolved->iSeparatorColor);
 	if ( iRet != XUI_OK ) return iRet;
 	fTitleY = tRect.fY + 7.0f;
-	if ( pProxy->drawText != NULL && pResolved->pFont != NULL ) {
+	if ( pResolved->pFont != NULL ) {
 		snprintf(sText, sizeof(sText), "%s time", (__xuiDatePickerIsRange(pData->iMode) ? ((iPanel == 0) ? "Start" : "End") : "Select"));
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalRectFromFloatNearest(tRect.fX + 8.0f, fTitleY, tRect.fW - 16.0f, 16.0f), pResolved->iPopupMutedTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalRectFromFloatNearest(tRect.fX + 8.0f, fTitleY, tRect.fW - 16.0f, 16.0f), pResolved->iPopupMutedTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	tValue = __xuiDatePickerDraftForPanel(pData, iPanel);
@@ -1768,8 +1767,8 @@ static int __xuiDatePickerDrawTimePanel(xui_date_picker_data_t* pData, const xui
 	arrValue[2] = iSecond;
 	for ( i = 0; i < (pData->bShowSecond ? 3 : 2); i++ ) {
 		tRect = pData->arrTimeRect[iPanel][i];
-		if ( pProxy->drawText != NULL && pResolved->pFont != NULL ) {
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=arrName[i], .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tRect.fX, tRect.fY - 18, tRect.fW, 16}, pResolved->iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		if ( pResolved->pFont != NULL ) {
+			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=arrName[i], .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tRect.fX, tRect.fY - 18, tRect.fW, 16}, pResolved->iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		iRet = __xuiDatePickerDrawButton(pProxy, pDraw, pResolved->pFont, tRect, "", pResolved->iPopupTextColor, pResolved->iFieldColor, ((pData->iActiveTimePanel == iPanel) && (pData->iActiveTimeField == i)) ? pResolved->iAccentColor : pResolved->iFieldBorderColor, (pData->iActiveTimePanel == iPanel) && (pData->iActiveTimeField == i));
@@ -1778,13 +1777,13 @@ static int __xuiDatePickerDrawTimePanel(xui_date_picker_data_t* pData, const xui
 			iRet = __xuiDatePickerDrawFill(pProxy, pDraw, __xuiDatePickerInsetRect(tRect, 4.0f), pResolved->iSelectionColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		if ( pProxy->drawText != NULL && pResolved->pFont != NULL ) {
+		if ( pResolved->pFont != NULL ) {
 			if ( pData->iEditKind == XUI_DATE_PICKER_EDIT_TIME && pData->iEditPanel == iPanel && pData->iEditField == i ) {
 				snprintf(sText, sizeof(sText), "%s", pData->sEdit);
 			} else {
 				snprintf(sText, sizeof(sText), "%02d", arrValue[i]);
 			}
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, pResolved->iPopupTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, pResolved->iPopupTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -1828,9 +1827,9 @@ static int __xuiDatePickerDrawComboPopup(xui_date_picker_data_t* pData, const xu
 				iRet = __xuiDatePickerDrawFill(pProxy, pDraw, tItem, iFill);
 				if ( iRet != XUI_OK ) return iRet;
 			}
-			if ( pProxy->drawText != NULL && pResolved->pFont != NULL ) {
+			if ( pResolved->pFont != NULL ) {
 				snprintf(sText, sizeof(sText), "%04lld", (long long)iValue);
-				iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tItem, iText, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tItem, iText, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
@@ -1844,9 +1843,9 @@ static int __xuiDatePickerDrawComboPopup(xui_date_picker_data_t* pData, const xu
 				iRet = __xuiDatePickerDrawFill(pProxy, pDraw, tItem, iFill);
 				if ( iRet != XUI_OK ) return iRet;
 			}
-			if ( pProxy->drawText != NULL && pResolved->pFont != NULL ) {
+			if ( pResolved->pFont != NULL ) {
 				snprintf(sText, sizeof(sText), "%02d", i + 1);
-				iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tItem, iText, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tItem, iText, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
@@ -1878,10 +1877,8 @@ static int __xuiDatePickerPanelRender(xui_widget pPanel, xui_draw_context pDraw,
 		iRet = __xuiDatePickerDrawTimePanel(pData, &tResolved, pProxy, pDraw, i);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( pProxy->drawRectFill != NULL ) {
-		iRet = pProxy->drawRectFill(pProxy, pDraw, xuiInternalRectFromFloatNearest(XUI_DATE_PICKER_PAD, pData->fPopupHeight - 48.0f, pData->fPopupWidth - XUI_DATE_PICKER_PAD * 2.0f, 1.0f), tResolved.iSeparatorColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalRectFromFloatNearest(XUI_DATE_PICKER_PAD, pData->fPopupHeight - 48.0f, pData->fPopupWidth - XUI_DATE_PICKER_PAD * 2.0f, 1.0f), tResolved.iSeparatorColor);
+	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiDatePickerDrawButton(pProxy, pDraw, tResolved.pFont, pData->arrFooterRect[XUI_DATE_PICKER_FOOTER_TODAY], __xuiDatePickerTodayLabel(pData), tResolved.iPopupTextColor, tResolved.iFieldColor, tResolved.iFieldBorderColor, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->bNullable ) {

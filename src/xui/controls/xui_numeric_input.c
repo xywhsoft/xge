@@ -358,10 +358,10 @@ static void __xuiNumericInputResolve(xui_widget pWidget, const xui_numeric_input
 
 static int __xuiNumericInputDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, uint32_t iColor)
 {
-	if ( (__xuiNumericInputAlpha(iColor) == 0) || (pProxy->drawLine == NULL) ) {
+	if ( (__xuiNumericInputAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawLine(pProxy, pDraw,
+	return xuiInternalDrawLine(pProxy, pDraw,
 		xuiInternalSnapPixel(fX0), xuiInternalSnapPixel(fY0),
 		xuiInternalSnapPixel(fX1), xuiInternalSnapPixel(fY1),
 		1.0f, iColor);
@@ -379,8 +379,7 @@ static int __xuiNumericInputDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, 
 	int iBottom;
 	int iCenter;
 
-	if ( (__xuiNumericInputAlpha(iColor) == 0) || (pProxy->drawTriangleFill == NULL) ||
-	     (tRect.fW < 3) || (tRect.fH < 2) ) {
+	if ( (__xuiNumericInputAlpha(iColor) == 0) || (tRect.fW < 3) || (tRect.fH < 2) ) {
 		return XUI_OK;
 	}
 	fCX = tRect.fX + tRect.fW * 0.5f;
@@ -399,7 +398,7 @@ static int __xuiNumericInputDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, 
 	if ( iTop < tRect.fY ) iTop = tRect.fY;
 	if ( iBottom >= tRect.fY + tRect.fH ) iBottom = tRect.fY + tRect.fH - 1;
 	int iBase = iUp ? iBottom : iTop;
-	return pProxy->drawTriangleFill(pProxy, pDraw, (xui_vec2_t){iLeft, iBase},
+	return xuiInternalDrawTriangleFill(pProxy, pDraw, (xui_vec2_t){iLeft, iBase},
 		(xui_vec2_t){iRight, iBase}, (xui_vec2_t){iCenter, iUp ? iTop : iBottom}, iColor);
 }
 

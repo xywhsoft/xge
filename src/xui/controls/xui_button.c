@@ -685,7 +685,7 @@ static int __xuiButtonDrawSurfacePiece(xui_proxy pProxy, xui_draw_context pDraw,
 	     (__xuiButtonColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawSurface(pProxy, pDraw, pSurface, tSrc, tDst, iColor, 0);
+	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst, iColor, 0);
 }
 
 static int __xuiButtonDrawTilePiece(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor)
@@ -1047,7 +1047,7 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 					XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_ALIGN_BOTTOM);
 				iTextFlags |= XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP;
 			}
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){
+			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){
 				.iSize = sizeof(xui_text_item_t), .pFont = tResolved.tMetrics.pFont,
 				.sText = pData->sText, .iTextSize = -1,
 				.iFlags = XUI_TEXT_SHAPE_DEFAULT |
@@ -1067,16 +1067,16 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 			if ( iRet != XUI_OK ) {
 				return iRet;
 			}
-		} else if ( (pProxy->drawCircleFill != NULL) && (pProxy->drawCircleStroke != NULL) ) {
+		} else {
 			iRet = XUI_OK;
 			if ( __xuiButtonColorAlpha(tResolved.iBadgeColor) != 0 ) {
-				iRet = pProxy->drawCircleFill(pProxy, pDraw, tBadge.fX + tBadge.fW * 0.5f, tBadge.fY + tBadge.fH * 0.5f, tBadge.fW * 0.5f, tResolved.iBadgeColor);
+				iRet = xuiInternalDrawCircleFill(pProxy, pDraw, tBadge.fX + tBadge.fW * 0.5f, tBadge.fY + tBadge.fH * 0.5f, tBadge.fW * 0.5f, tResolved.iBadgeColor);
 			}
 			if ( iRet != XUI_OK ) {
 				return iRet;
 			}
 			if ( __xuiButtonColorAlpha(tResolved.iBadgeBorderColor) != 0 ) {
-				iRet = pProxy->drawCircleStroke(pProxy, pDraw, tBadge.fX + tBadge.fW * 0.5f, tBadge.fY + tBadge.fH * 0.5f, tBadge.fW * 0.5f, 1.0f, tResolved.iBadgeBorderColor);
+				iRet = xuiInternalDrawCircleStroke(pProxy, pDraw, tBadge.fX + tBadge.fW * 0.5f, tBadge.fY + tBadge.fH * 0.5f, tBadge.fW * 0.5f, 1.0f, tResolved.iBadgeBorderColor);
 			}
 			if ( iRet != XUI_OK ) {
 				return iRet;

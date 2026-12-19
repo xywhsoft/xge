@@ -387,8 +387,8 @@ static int __xuiPanelDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	if ( tRect.fW <= 0 || tRect.fH <= 0 || (iColor & 0xffu) == 0u ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pProxy->drawRectFill != NULL) ) {
-		return pProxy->drawRectFill(pProxy, pDraw, tRect, iColor);
+	if ( (pProxy != NULL) ) {
+		return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
@@ -398,8 +398,8 @@ static int __xuiPanelDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xu
 	if ( (fWidth <= 0.0f) || ((iColor & 0xffu) == 0u) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pProxy->drawRectStroke != NULL) ) {
-		return pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	if ( (pProxy != NULL) ) {
+		return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }

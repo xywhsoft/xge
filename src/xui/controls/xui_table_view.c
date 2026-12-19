@@ -1829,31 +1829,17 @@ static int __xuiTableViewDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	if ( __xuiTableViewAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
 }
 
 /* Grid edges are integral coverage, with no antialias fringe. Keep the same
  * vertex-color blend path as shape lines, including translucent grid colors. */
-static int __xuiTableViewDrawGridFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
-{
-	static const uint32_t indices[6] = {0, 1, 2, 2, 1, 3};
-	xui_mesh_vertex_t vertices[4];
-	tRect = xuiInternalSnapRect(tRect);
-	if ( tRect.fW <= 0 || tRect.fH <= 0 || __xuiTableViewAlpha(iColor) == 0 ) return XUI_OK;
-	if ( pProxy->drawMeshTriangles == NULL ) return __xuiTableViewDrawFill(pProxy, pDraw, tRect, iColor);
-	vertices[0] = (xui_mesh_vertex_t){tRect.fX, tRect.fY, iColor};
-	vertices[1] = (xui_mesh_vertex_t){tRect.fX + tRect.fW, tRect.fY, iColor};
-	vertices[2] = (xui_mesh_vertex_t){tRect.fX, tRect.fY + tRect.fH, iColor};
-	vertices[3] = (xui_mesh_vertex_t){tRect.fX + tRect.fW, tRect.fY + tRect.fH, iColor};
-	return pProxy->drawMeshTriangles(pProxy, pDraw, vertices, 4, indices, 6, 0);
-}
-
 static int __xuiTableViewDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (fWidth <= 0.0f) || (__xuiTableViewAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), fWidth, iColor);
+	return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), fWidth, iColor);
 }
 
 static int __xuiTableViewDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
@@ -1883,7 +1869,7 @@ static int __xuiTableViewDrawChecker(xui_proxy pProxy, xui_draw_context pDraw, x
 	int ix;
 	int iy;
 
-	if ( (pProxy == NULL) || (pProxy->drawRectFill == NULL) ) {
+	if ( (pProxy == NULL) ) {
 		return XUI_OK;
 	}
 	iA = pResolved->iCheckerPrimaryColor;
@@ -1894,7 +1880,7 @@ static int __xuiTableViewDrawChecker(xui_proxy pProxy, xui_draw_context pDraw, x
 		ix = 0;
 		for ( x = tRect.fX; x < tRect.fX + tRect.fW; x += fSize, ix++ ) {
 			tCell = (xui_rect_t){x, y, __xuiTableViewMinFloat(fSize, tRect.fX + tRect.fW - x), __xuiTableViewMinFloat(fSize, tRect.fY + tRect.fH - y)};
-			(void)pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tCell), (((ix + iy) & 1) != 0) ? iA : iB);
+			(void)xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tCell), (((ix + iy) & 1) != 0) ? iA : iB);
 		}
 	}
 	return XUI_OK;
@@ -1912,10 +1898,10 @@ static int __xuiTableViewDrawCheck(xui_proxy pProxy, xui_draw_context pDraw, xui
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiTableViewDrawRectStroke(pProxy, pDraw, tRect, 1.0f, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( bChecked && (pProxy->drawLine != NULL) ) {
-		iRet = pProxy->drawLine(pProxy, pDraw, tRect.fX + 3.0f, tRect.fY + 6.0f, tRect.fX + 5.2f, tRect.fY + 8.2f, 1.7f, pResolved->iCheckMarkColor);
+	if ( bChecked ) {
+		iRet = xuiInternalDrawLine(pProxy, pDraw, tRect.fX + 3.0f, tRect.fY + 6.0f, tRect.fX + 5.2f, tRect.fY + 8.2f, 1.7f, pResolved->iCheckMarkColor);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = pProxy->drawLine(pProxy, pDraw, tRect.fX + 5.0f, tRect.fY + 8.1f, tRect.fX + 9.3f, tRect.fY + 3.8f, 1.7f, pResolved->iCheckMarkColor);
+		iRet = xuiInternalDrawLine(pProxy, pDraw, tRect.fX + 5.0f, tRect.fY + 8.1f, tRect.fX + 9.3f, tRect.fY + 3.8f, 1.7f, pResolved->iCheckMarkColor);
 	}
 	return iRet;
 }
@@ -1928,7 +1914,7 @@ static int __xuiTableViewDrawSortMark(xui_proxy pProxy, xui_draw_context pDraw, 
 	float fCX;
 	float fCY;
 
-	if ( (pProxy->drawTriangleFill == NULL) || (__xuiTableViewAlpha(iColor) == 0) ) {
+	if ( (__xuiTableViewAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
 	fCX = tRect.fX + tRect.fW - 11.0f;
@@ -1942,7 +1928,7 @@ static int __xuiTableViewDrawSortMark(xui_proxy pProxy, xui_draw_context pDraw, 
 		tB = (xui_vec2_t){fCX + 4.0f, fCY + 2.5f};
 		tC = (xui_vec2_t){fCX, fCY - 3.5f};
 	}
-	return pProxy->drawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
+	return xuiInternalDrawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
 }
 
 static int __xuiTableViewDrawCellContent(xui_widget pWidget, xui_table_view_data_t* pData, const xui_table_view_data_t* pResolved, xui_proxy pProxy, xui_draw_context pDraw, int iRow, int iColumn, const xui_table_view_cell_t* pCell, xui_table_view_cell_lease_t* pLease, xui_rect_t tCell, int iState)
@@ -2010,12 +1996,12 @@ static int __xuiTableViewDrawCellContent(xui_widget pWidget, xui_table_view_data
 		iRet = __xuiTableViewDrawRectStroke(pProxy, pDraw, tButton, 1.0f, pResolved->iPickerBorderColor);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( (pResolved->pFont != NULL) && (__xuiTableViewAlpha(iText) != 0) ) {
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText="...", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tButton, iText, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText="...", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tButton, iText, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
 	if ( (pResolved->pFont != NULL) && (__xuiTableViewAlpha(iText) != 0) && (tText.fW > 0.0f) ) {
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=__xuiTableViewText(sText), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), iText, iFlags);
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=__xuiTableViewText(sText), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), iText, iFlags);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -3392,15 +3378,14 @@ static int __xuiTableViewCacheRenderOperation(xui_widget pWidget, xui_draw_conte
 				if ( iRet != XUI_OK ) return iRet;
 			}
 			int iDivider = __xuiTableViewHeaderDividerX(tCell);
-			if ( iDivider >= tVisible.fX && iDivider < tVisible.fX + tVisible.fW &&
-			     (pProxy->drawMeshTriangles != NULL || pProxy->drawRectFill != NULL) ) {
+			if ( iDivider >= tVisible.fX && iDivider < tVisible.fX + tVisible.fW ) {
 				/* Grid dividers are pixel edges, not antialiased shape strokes. */
-				iRet = __xuiTableViewDrawGridFill(pProxy, pDraw, (xui_rect_t){iDivider, tHeader.fY + 4, 1, __xuiTableViewMaxFloat(0, tHeader.fH - 8)}, __xuiTableViewColorWithAlpha(tResolved.iGridColor, 210));
+				iRet = __xuiTableViewDrawFill(pProxy, pDraw, (xui_rect_t){iDivider, tHeader.fY + 4, 1, __xuiTableViewMaxFloat(0, tHeader.fH - 8)}, __xuiTableViewColorWithAlpha(tResolved.iGridColor, 210));
 				if ( iRet != XUI_OK ) return iRet;
 			}
 			if ( tResolved.pFont != NULL ) {
 				tText = (xui_rect_t){tVisible.fX + 8.0f, tVisible.fY, __xuiTableViewMaxFloat(1.0f, tVisible.fW - 18.0f), tVisible.fH};
-				iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiTableViewText(pData->arrColumns[i].sTitle), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), tResolved.iHeaderTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiTableViewText(pData->arrColumns[i].sTitle), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), tResolved.iHeaderTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 			if ( i == pData->iSortColumn ) {
@@ -3408,10 +3393,8 @@ static int __xuiTableViewCacheRenderOperation(xui_widget pWidget, xui_draw_conte
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
-		if ( (pProxy->drawMeshTriangles != NULL || pProxy->drawRectFill != NULL) ) {
-			iRet = __xuiTableViewDrawGridFill(pProxy, pDraw, (xui_rect_t){tHeader.fX, tHeader.fY + tHeader.fH - 1, tHeader.fW, 1}, tResolved.iGridColor);
-			if ( iRet != XUI_OK ) return iRet;
-		}
+		iRet = __xuiTableViewDrawFill(pProxy, pDraw, (xui_rect_t){tHeader.fX, tHeader.fY + tHeader.fH - 1, tHeader.fW, 1}, tResolved.iGridColor);
+		if ( iRet != XUI_OK ) return iRet;
 	}
 	iBorder = ((xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) && xuiWidgetGetEffectiveEnabled(pWidget)) ? tResolved.iFocusRingColor : tResolved.iGridColor;
 	return __xuiTableViewDrawStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, iBorder);
@@ -3533,13 +3516,11 @@ static int __xuiTableViewPaintCellBody(xui_widget pWidget,xui_table_view_data_t*
 	if ( pLease->failure != XUI_OK ) return pLease->failure;
 	if ( !__xuiTableViewCallbackCurrent(pWidget, pData, iCallbackGeneration) ) return pLease->owned ? XUI_ERROR_INVALID_STATE:XUI_OK;
 	if ( iRet != XUI_OK ) return iRet;
-	if ( (pProxy->drawMeshTriangles != NULL || pProxy->drawRectFill != NULL) ) {
-		iRet = __xuiTableViewDrawGridFill(pProxy, pDraw, (xui_rect_t){tCell.fX, tCell.fY + tCell.fH - 1, tCell.fW, 1}, iGrid);
-		if ( iRet != XUI_OK ) return iRet;
-		/* The bottom edge owns the corner: translucent grids blend once. */
-		iRet = __xuiTableViewDrawGridFill(pProxy, pDraw, (xui_rect_t){tCell.fX + tCell.fW - 1, tCell.fY, 1, __xuiTableViewMaxFloat(0, tCell.fH - 1)}, iGrid);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = __xuiTableViewDrawFill(pProxy, pDraw, (xui_rect_t){tCell.fX, tCell.fY + tCell.fH - 1, tCell.fW, 1}, iGrid);
+	if ( iRet != XUI_OK ) return iRet;
+	/* The bottom edge owns the corner: translucent grids blend once. */
+	iRet = __xuiTableViewDrawFill(pProxy, pDraw, (xui_rect_t){tCell.fX + tCell.fW - 1, tCell.fY, 1, __xuiTableViewMaxFloat(0, tCell.fH - 1)}, iGrid);
+	if ( iRet != XUI_OK ) return iRet;
 	iHandled = 0;
 	if ( pResolved->tPaintAdapter.onCellDecorations != NULL ) {
 		iHandled = pResolved->tPaintAdapter.onCellDecorations(pWidget, i, j, &tCellData, pDraw, tCell, iState, pResolved->tPaintAdapter.pUser);
@@ -3550,8 +3531,8 @@ static int __xuiTableViewPaintCellBody(xui_widget pWidget,xui_table_view_data_t*
 		iRet = __xuiTableViewDrawFill(pProxy, pDraw, (xui_rect_t){tCell.fX, tCell.fY, 3.0f, tCell.fH}, pResolved->iInvalidColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( !iHandled && (iState & XUI_TABLE_CELL_DIRTY) != 0 && pProxy->drawTriangleFill != NULL ) {
-		(void)pProxy->drawTriangleFill(pProxy, pDraw,
+	if ( !iHandled && (iState & XUI_TABLE_CELL_DIRTY) != 0 ) {
+		(void)xuiInternalDrawTriangleFill(pProxy, pDraw,
 			(xui_vec2_t){tCell.fX + tCell.fW - 8.0f, tCell.fY},
 			(xui_vec2_t){tCell.fX + tCell.fW, tCell.fY},
 			(xui_vec2_t){tCell.fX + tCell.fW, tCell.fY + 8.0f},

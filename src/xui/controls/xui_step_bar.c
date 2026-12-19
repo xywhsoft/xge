@@ -503,41 +503,38 @@ static int __xuiStepBarDrawText(xui_proxy pProxy, xui_draw_context pDraw, const 
 	xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
 	const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pProxy->drawText == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') ||
+	if ( (pProxy == NULL) || (pDraw == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') ||
 	     (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || ((iColor & 0xffu) == 0u) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawText(pProxy, pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags);
+	return xuiInternalDrawText(pProxy, pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags);
 }
 
 static int __xuiStepBarDrawLine(xui_proxy pProxy, xui_draw_context pDraw,
 	float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pProxy->drawLine == NULL) ||
-	     (fWidth <= 0.0f) || (__xuiStepBarAlpha(iColor) == 0) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) || (fWidth <= 0.0f) || (__xuiStepBarAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
+	return xuiInternalDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
 }
 
 static int __xuiStepBarDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw,
 	float fX, float fY, float fRadius, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pProxy->drawCircleFill == NULL) ||
-	     (fRadius <= 0.0f) || (__xuiStepBarAlpha(iColor) == 0) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) || (fRadius <= 0.0f) || (__xuiStepBarAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawCircleFill(pProxy, pDraw, fX, fY, fRadius, iColor);
+	return xuiInternalDrawCircleFill(pProxy, pDraw, fX, fY, fRadius, iColor);
 }
 
 static int __xuiStepBarDrawCircleStroke(xui_proxy pProxy, xui_draw_context pDraw,
 	float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pProxy->drawCircleStroke == NULL) ||
-	     (fRadius <= 0.0f) || (fWidth <= 0.0f) || (__xuiStepBarAlpha(iColor) == 0) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) || (fRadius <= 0.0f) || (fWidth <= 0.0f) || (__xuiStepBarAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawCircleStroke(pProxy, pDraw, fX, fY, fRadius, fWidth, iColor);
+	return xuiInternalDrawCircleStroke(pProxy, pDraw, fX, fY, fRadius, fWidth, iColor);
 }
 
 static int __xuiStepBarDrawCheck(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
@@ -572,22 +569,20 @@ static int __xuiStepBarDrawArrow(xui_rect_t tContent, xui_proxy pProxy, xui_draw
 		__xuiStepBarGeometry(tContent, pResolved, i, &tStep, NULL);
 		fArrowW = (tStep.fW < 28.0f) ? tStep.fW * 0.35f : 16.0f;
 		iColor = __xuiStepBarStatusColor(pResolved, i);
-		if ( (__xuiStepBarAlpha(iColor) != 0) && (pProxy->drawRectFill != NULL) &&
-		     (tStep.fW > 0.0f) && (tStep.fH > 0.0f) ) {
+		if ( (__xuiStepBarAlpha(iColor) != 0) && (tStep.fW > 0.0f) && (tStep.fH > 0.0f) ) {
 			tRect = tStep;
 			if ( i < pResolved->iStepCount - 1 ) {
 				tRect.fW -= fArrowW;
 			}
-			iRet = pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( i < pResolved->iStepCount - 1 && tStep.fW > 0 && tStep.fH > 0 &&
-		     fArrowW > 0.0f && (__xuiStepBarAlpha(iColor) != 0) &&
-		     pProxy->drawTriangleFill != NULL ) {
+		     fArrowW > 0.0f && (__xuiStepBarAlpha(iColor) != 0) ) {
 			tA = (xui_vec2_t){tStep.fX + tStep.fW - fArrowW, tStep.fY};
 			tB = (xui_vec2_t){tStep.fX + tStep.fW, tStep.fY + tStep.fH * 0.5f};
 			tC = (xui_vec2_t){tStep.fX + tStep.fW - fArrowW, tStep.fY + tStep.fH};
-			iRet = pProxy->drawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
+			iRet = xuiInternalDrawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
 			if ( iRet != XUI_OK ) return iRet;
 			iRet = __xuiStepBarDrawLine(pProxy, pDraw, tA.fX, tA.fY,
 				tB.fX, tB.fY, 1.0f, pResolved->iBackgroundColor);
@@ -800,8 +795,8 @@ static int __xuiStepBarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 	tContent = xuiWidgetGetContentRect(pWidget);
 	if ( tContent.fW <= 0 || tContent.fH <= 0 ) return XUI_OK;
 	__xuiStepBarResolve(pWidget, pData, &tResolved);
-	if ( (tResolved.iBackgroundColor & 0xffu) != 0 && pProxy->drawRectFill != NULL ) {
-		iRet = pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tContent), tResolved.iBackgroundColor);
+	if ( (tResolved.iBackgroundColor & 0xffu) != 0 ) {
+		iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tContent), tResolved.iBackgroundColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( tResolved.iStepCount <= 0 ) {

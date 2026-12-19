@@ -1030,14 +1030,14 @@ static int __xuiQrCodeCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy == NULL) || (pProxy->drawRectFill == NULL) ) {
+	if ( (pProxy == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	__xuiQrCodeResolve(pWidget, pData, &tResolved);
 	tContent = xuiWidgetGetContentRect(pWidget);
 	tContent = xuiInternalSnapRect(tContent);
 	if ( __xuiQrCodeAlpha(tResolved.iBackgroundColor) != 0 ) {
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tContent, tResolved.iBackgroundColor);
+		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tContent, tResolved.iBackgroundColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( tResolved.iModuleCount <= 0 || __xuiQrCodeAlpha(tResolved.iForegroundColor) == 0 ) {
@@ -1059,20 +1059,19 @@ static int __xuiQrCodeCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 					tField.fY + (float)iY * fModuleSize,
 					(float)(iX - iRunStart) * fModuleSize,
 					fModuleSize});
-				iRet = pProxy->drawRectFill(pProxy, pDraw, tModule, tResolved.iForegroundColor);
+				iRet = xuiInternalDrawRectFill(pProxy, pDraw, tModule, tResolved.iForegroundColor);
 				if ( iRet != XUI_OK ) return iRet;
 				iRunStart = -1;
 			}
 		}
 	}
-	if ( tResolved.pIconSurface != NULL && pProxy->drawSurface != NULL &&
-	     __xuiQrCodeLayoutIcon(&tResolved, tField, (int)fModuleSize, &tIcon, &tIconPlate) &&
+	if ( tResolved.pIconSurface != NULL && __xuiQrCodeLayoutIcon(&tResolved, tField, (int)fModuleSize, &tIcon, &tIconPlate) &&
 	     __xuiQrCodeSurfaceSource(pWidget, tResolved.pIconSurface, tResolved.tIconSrc, &tIconSrc) == XUI_OK ) {
 		if ( __xuiQrCodeAlpha(tResolved.iBackgroundColor) != 0 ) {
-			iRet = pProxy->drawRectFill(pProxy, pDraw, tIconPlate, tResolved.iBackgroundColor);
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tIconPlate, tResolved.iBackgroundColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		return pProxy->drawSurface(pProxy, pDraw, tResolved.pIconSurface, tIconSrc, tIcon, XUI_COLOR_WHITE, 0);
+		return xuiInternalDrawSurface(pProxy, pDraw, tResolved.pIconSurface, tIconSrc, tIcon, XUI_COLOR_WHITE, 0);
 	}
 	return XUI_OK;
 }

@@ -896,13 +896,13 @@ static int __xuiStatusBarSelect(xui_widget pWidget, xui_statusbar_data_t* pData,
 static int __xuiStatusBarDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiStatusBarAlpha(iColor) == 0 ) return XUI_OK;
-	return pProxy->drawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
 static int __xuiStatusBarDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (fWidth <= 0.0f) || (__xuiStatusBarAlpha(iColor) == 0) ) return XUI_OK;
-	return pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiStatusBarDrawProgress(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, const xui_statusbar_item_t* pItem, const xui_statusbar_resolved_t* pResolved)
@@ -1018,7 +1018,7 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		if ( pData->arrItems[i].iType == XUI_STATUSBAR_ITEM_PROGRESS ) {
 			iRet = __xuiStatusBarDrawProgress(pProxy, pDraw, pData->arrItems[i].tRect, &pData->arrItems[i], &tResolved);
 			if ( iRet != XUI_OK ) return iRet;
-		} else if ( (pProxy->drawText != NULL) && (tResolved.pFont != NULL) &&
+		} else if ( (tResolved.pFont != NULL) &&
 		            (pData->arrItems[i].sText != NULL) && (pData->arrItems[i].sText[0] != '\0') ) {
 			tText = __xuiStatusBarInsetRect(pData->arrItems[i].tRect, tResolved.tMetrics.fItemPaddingX, 0.0f, tResolved.tMetrics.fItemPaddingX, 0.0f);
 			if ( bPressed && tText.fH > 0 ) {
@@ -1026,7 +1026,7 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 				tText.fH--;
 			}
 			if ( tText.fW > 0 && tText.fH > 0 ) {
-				iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}

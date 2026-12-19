@@ -1554,7 +1554,7 @@ static int __xuiListViewDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, x
 	if ( __xuiListViewAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
 static int __xuiListViewDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
@@ -1562,7 +1562,7 @@ static int __xuiListViewDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw,
 	if ( (fWidth <= 0.0f) || (__xuiListViewAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiListViewPreparePaint(xui_widget pWidget)
@@ -1660,7 +1660,7 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	tRect = xuiInternalSnapRect(tRect);
-	iRet = pProxy->drawRectFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (pData->iItemCount <= 0) || (tResolved.fItemHeight <= 0.0f) || fViewportW <= 0 || fViewportH <= 0 ) {
 		return XUI_OK;
@@ -1713,7 +1713,7 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 			iRet = __xuiListViewDrawRectFill(pProxy, pDraw, tFill, tResolved.iHoverColor);
 			if ( iRet != XUI_OK ) return iRet;
 		} else if ( __xuiListViewAlpha(tResolved.iRowColor) != 0 ) {
-			iRet = pProxy->drawRectFill(pProxy, pDraw, tRow, tResolved.iRowColor);
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRow, tResolved.iRowColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( ((iState & XUI_LIST_ITEM_FOCUS) != 0) &&
@@ -1744,7 +1744,7 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 				tResolved.pFont = __xuiListViewResolveFont(pWidget, pData);
 			}
 			if ( tResolved.pFont != NULL )
-				iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiListViewText(tLabel.sText), .iTextSize=tLabel.iSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiListViewText(tLabel.sText), .iTextSize=tLabel.iSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			__xuiListViewTextRelease(&tLabel);
 			if ( iRet != XUI_OK ) return iRet;
 		}

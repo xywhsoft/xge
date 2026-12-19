@@ -1141,7 +1141,7 @@ static int __xuiPropertyGridCountProc(xui_widget pWidget, void* pUser)
 
 static void __xuiPropertyGridDrawCategoryArrow(xui_property_grid_data_t* pData, xui_draw_context pDraw, xui_rect_t tRect, int bExpanded)
 {
-	xui_proxy_t tProxy;
+	xui_proxy pProxy;
 	xui_vec2_t tA;
 	xui_vec2_t tB;
 	xui_vec2_t tC;
@@ -1149,8 +1149,7 @@ static void __xuiPropertyGridDrawCategoryArrow(xui_property_grid_data_t* pData, 
 	float fCY;
 	float fS;
 
-	if ( (pData == NULL) || (pDraw == NULL) || (xuiGetProxy(xuiWidgetGetContext(pData->pWidget), &tProxy) != XUI_OK) ||
-	     (tProxy.drawTriangleFill == NULL) ) {
+	if ( (pData == NULL) || (pDraw == NULL) || ((pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pData->pWidget))) == NULL) ) {
 		return;
 	}
 	fCX = tRect.fX + 12.0f;
@@ -1165,14 +1164,14 @@ static void __xuiPropertyGridDrawCategoryArrow(xui_property_grid_data_t* pData, 
 		tB = (xui_vec2_t){fCX - 2.0f, fCY + fS};
 		tC = (xui_vec2_t){fCX + 4.0f, fCY};
 	}
-	(void)tProxy.drawTriangleFill(&tProxy, pDraw, tA, tB, tC, __xuiPropertyGridColors(pData)->iCategoryIconColor);
+	(void)xuiInternalDrawTriangleFill(pProxy, pDraw, tA, tB, tC, __xuiPropertyGridColors(pData)->iCategoryIconColor);
 }
 
 static int __xuiPropertyGridCellBackground(xui_widget pWidget, int iRow, int iColumn, const xui_table_view_cell_t* pCell, xui_draw_context_t* pDraw, xui_rect_t tRect, int iState, void* pUser)
 {
 	xui_property_grid_data_t* pData = (xui_property_grid_data_t*)pUser;
 	const xui_property_grid_style_t* pColors = __xuiPropertyGridColors(pData);
-	xui_proxy_t tProxy;
+	xui_proxy pProxy;
 	uint32_t iColor;
 	int iRet;
 	(void)pWidget;
@@ -1184,11 +1183,9 @@ static int __xuiPropertyGridCellBackground(xui_widget pWidget, int iRow, int iCo
 		else if ( iState & XUI_TABLE_CELL_HOVER ) iColor = pColors->iNameHoverColor;
 		else iColor = (pCell != NULL && pCell->bHasStyle) ? pCell->iBackgroundColor : pColors->iValueBackgroundColor;
 	} else return 0;
-	if ( xuiGetProxy(xuiWidgetGetContext(pData->pWidget), &tProxy) != XUI_OK ) return 0;
-	if ( tProxy.drawRectFill != NULL ) {
-		iRet = tProxy.drawRectFill(&tProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	if ( (pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pData->pWidget))) == NULL ) return 0;
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	if ( iRet != XUI_OK ) return iRet;
 	return 1;
 }
 
@@ -1196,19 +1193,19 @@ static int __xuiPropertyGridCellDecorations(xui_widget pWidget, int iRow, int iC
 {
 	xui_property_grid_data_t* pData = (xui_property_grid_data_t*)pUser;
 	const xui_property_grid_style_t* pColors = __xuiPropertyGridColors(pData);
-	xui_proxy_t tProxy;
+	xui_proxy pProxy;
 	int iRet;
 	(void)pWidget;
 	(void)iRow;
 	(void)iColumn;
 	(void)pCell;
-	if ( xuiGetProxy(xuiWidgetGetContext(pData->pWidget), &tProxy) != XUI_OK ) return 0;
-	if ( (iState & XUI_TABLE_CELL_INVALID) && tProxy.drawRectFill != NULL ) {
-		iRet = tProxy.drawRectFill(&tProxy, pDraw, xuiInternalSnapRect((xui_rect_t){tRect.fX, tRect.fY, 3.0f, tRect.fH}), pColors->iInvalidColor);
+	if ( (pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pData->pWidget))) == NULL ) return 0;
+	if ( (iState & XUI_TABLE_CELL_INVALID) ) {
+		iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect((xui_rect_t){tRect.fX, tRect.fY, 3.0f, tRect.fH}), pColors->iInvalidColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( (iState & XUI_TABLE_CELL_DIRTY) && tProxy.drawTriangleFill != NULL ) {
-		iRet = tProxy.drawTriangleFill(&tProxy, pDraw,
+	if ( (iState & XUI_TABLE_CELL_DIRTY) ) {
+		iRet = xuiInternalDrawTriangleFill(pProxy, pDraw,
 			(xui_vec2_t){tRect.fX + tRect.fW - 8.0f, tRect.fY},
 			(xui_vec2_t){tRect.fX + tRect.fW, tRect.fY},
 			(xui_vec2_t){tRect.fX + tRect.fW, tRect.fY + 8.0f}, pColors->iDirtyColor);
@@ -1221,7 +1218,7 @@ static int __xuiPropertyGridCategoryRenderer(xui_widget pWidget, int iRow, int i
 {
 	xui_property_grid_data_t* pData;
 	xui_property_grid_category_t* pCategory;
-	xui_proxy_t tProxy;
+	xui_proxy pProxy;
 	xui_rect_t tText;
 	int iCategory;
 	int iRet;
@@ -1235,7 +1232,7 @@ static int __xuiPropertyGridCategoryRenderer(xui_widget pWidget, int iRow, int i
 	if ( !__xuiPropertyGridValidCategory(pData, iCategory) ) {
 		return 0;
 	}
-	if ( xuiGetProxy(xuiWidgetGetContext(pData->pWidget), &tProxy) != XUI_OK ) {
+	if ( (pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pData->pWidget))) == NULL ) {
 		return 0;
 	}
 	pCategory = &pData->arrCategories[iCategory];
@@ -1244,14 +1241,12 @@ static int __xuiPropertyGridCategoryRenderer(xui_widget pWidget, int iRow, int i
 	tText.fX += 24.0f;
 	tText.fW = __xuiPropertyGridMax(1.0f, tText.fW - 28.0f);
 	xui_font pFont = __xuiPropertyGridPaintFont(pData);
-	if ( (tProxy.drawText != NULL) && (pFont != NULL) ) {
-		iRet = tProxy.drawText(&tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pCategory->sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), __xuiPropertyGridColors(pData)->iCategoryTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( (pFont != NULL) ) {
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pCategory->sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), __xuiPropertyGridColors(pData)->iCategoryTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( tProxy.drawLine != NULL ) {
-		iRet = tProxy.drawLine(&tProxy, pDraw, tRect.fX, tRect.fY + tRect.fH - 0.5f, tRect.fX + tRect.fW, tRect.fY + tRect.fH - 0.5f, 1.0f, __xuiPropertyGridColors(pData)->iGridColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = xuiInternalDrawLine(pProxy, pDraw, tRect.fX, tRect.fY + tRect.fH - 0.5f, tRect.fX + tRect.fW, tRect.fY + tRect.fH - 0.5f, 1.0f, __xuiPropertyGridColors(pData)->iGridColor);
+	if ( iRet != XUI_OK ) return iRet;
 	return 1;
 }
 
@@ -1259,7 +1254,7 @@ static int __xuiPropertyGridNameRenderer(xui_widget pWidget, int iRow, int iColu
 {
 	xui_property_grid_data_t* pData;
 	xui_property_grid_property_t* pProp;
-	xui_proxy_t tProxy;
+	xui_proxy pProxy;
 	xui_rect_t tText;
 	uint32_t iText;
 	int iProperty;
@@ -1274,7 +1269,7 @@ static int __xuiPropertyGridNameRenderer(xui_widget pWidget, int iRow, int iColu
 	if ( !__xuiPropertyGridValidProperty(pData, iProperty) ) {
 		return 0;
 	}
-	if ( xuiGetProxy(xuiWidgetGetContext(pData->pWidget), &tProxy) != XUI_OK ) {
+	if ( (pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pData->pWidget))) == NULL ) {
 		return 0;
 	}
 	pProp = &pData->arrProperties[iProperty];
@@ -1283,16 +1278,14 @@ static int __xuiPropertyGridNameRenderer(xui_widget pWidget, int iRow, int iColu
 	tText.fX += 8.0f;
 	tText.fW = __xuiPropertyGridMax(1.0f, tText.fW - 12.0f);
 	xui_font pFont = __xuiPropertyGridPaintFont(pData);
-	if ( (tProxy.drawText != NULL) && (pFont != NULL) ) {
-		iRet = tProxy.drawText(&tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pProp->sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( (pFont != NULL) ) {
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pProp->sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( tProxy.drawLine != NULL ) {
-		iRet = tProxy.drawLine(&tProxy, pDraw, tRect.fX, tRect.fY + tRect.fH - 0.5f, tRect.fX + tRect.fW, tRect.fY + tRect.fH - 0.5f, 1.0f, __xuiPropertyGridColors(pData)->iGridColor);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = tProxy.drawLine(&tProxy, pDraw, tRect.fX + tRect.fW - 0.5f, tRect.fY, tRect.fX + tRect.fW - 0.5f, tRect.fY + tRect.fH, 1.0f, __xuiPropertyGridColors(pData)->iGridColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = xuiInternalDrawLine(pProxy, pDraw, tRect.fX, tRect.fY + tRect.fH - 0.5f, tRect.fX + tRect.fW, tRect.fY + tRect.fH - 0.5f, 1.0f, __xuiPropertyGridColors(pData)->iGridColor);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawLine(pProxy, pDraw, tRect.fX + tRect.fW - 0.5f, tRect.fY, tRect.fX + tRect.fW - 0.5f, tRect.fY + tRect.fH, 1.0f, __xuiPropertyGridColors(pData)->iGridColor);
+	if ( iRet != XUI_OK ) return iRet;
 	return 1;
 }
 
@@ -1303,7 +1296,7 @@ static int __xuiPropertyGridValueRenderer(xui_widget pWidget, int iRow, int iCol
 	xui_property_grid_render_proc onRender;
 	void* pRenderUser;
 	xui_widget pOwner;
-	xui_proxy_t tProxy;
+	xui_proxy pProxy;
 	xui_rect_t tText;
 	const char* sText;
 	uint32_t iText;
@@ -1341,7 +1334,7 @@ static int __xuiPropertyGridValueRenderer(xui_widget pWidget, int iRow, int iCol
 	if ( pProp->iType != XUI_TABLE_CELL_TYPE_ENUM || pProp->bHasEditorConfig == 0 ) {
 		return 0;
 	}
-	if ( xuiGetProxy(xuiWidgetGetContext(pData->pWidget), &tProxy) != XUI_OK ) {
+	if ( (pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pData->pWidget))) == NULL ) {
 		return 0;
 	}
 	sText = pProp->sValue;
@@ -1385,16 +1378,14 @@ static int __xuiPropertyGridValueRenderer(xui_widget pWidget, int iRow, int iCol
 	iText = (pCell != NULL && pCell->bHasStyle) ? pCell->iTextColor : __xuiPropertyGridColors(pData)->iValueTextColor;
 	tText = (xui_rect_t){tRect.fX + 8.0f, tRect.fY + 1.0f, __xuiPropertyGridMax(1.0f, tRect.fW - 16.0f), __xuiPropertyGridMax(1.0f, tRect.fH - 2.0f)};
 	xui_font pFont = __xuiPropertyGridPaintFont(pData);
-	if ( (tProxy.drawText != NULL) && (pFont != NULL) && (__xuiPropertyGridAlpha(iText) != 0) ) {
-		iRet = tProxy.drawText(&tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( (pFont != NULL) && (__xuiPropertyGridAlpha(iText) != 0) ) {
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( tProxy.drawLine != NULL ) {
-		iRet = tProxy.drawLine(&tProxy, pDraw, tRect.fX, tRect.fY + tRect.fH - 0.5f, tRect.fX + tRect.fW, tRect.fY + tRect.fH - 0.5f, 1.0f, (pCell != NULL) ? pCell->iGridColor : __xuiPropertyGridColors(pData)->iGridColor);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = tProxy.drawLine(&tProxy, pDraw, tRect.fX + tRect.fW - 0.5f, tRect.fY, tRect.fX + tRect.fW - 0.5f, tRect.fY + tRect.fH, 1.0f, (pCell != NULL) ? pCell->iGridColor : __xuiPropertyGridColors(pData)->iGridColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = xuiInternalDrawLine(pProxy, pDraw, tRect.fX, tRect.fY + tRect.fH - 0.5f, tRect.fX + tRect.fW, tRect.fY + tRect.fH - 0.5f, 1.0f, (pCell != NULL) ? pCell->iGridColor : __xuiPropertyGridColors(pData)->iGridColor);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawLine(pProxy, pDraw, tRect.fX + tRect.fW - 0.5f, tRect.fY, tRect.fX + tRect.fW - 0.5f, tRect.fY + tRect.fH, 1.0f, (pCell != NULL) ? pCell->iGridColor : __xuiPropertyGridColors(pData)->iGridColor);
+	if ( iRet != XUI_OK ) return iRet;
 	return __xuiPropertyGridCellDecorations(pWidget, iRow, iColumn, pCell, pDraw, tRect, iState, pUser);
 }
 
@@ -1974,7 +1965,7 @@ static int __xuiPropertyGridRender(xui_widget pWidget, xui_draw_context pDraw, u
 {
 	xui_property_grid_data_t* pData;
 	xui_property_grid_property_t* pProp;
-	xui_proxy_t tProxy;
+	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tText;
 	const char* sText;
@@ -1983,14 +1974,12 @@ static int __xuiPropertyGridRender(xui_widget pWidget, xui_draw_context pDraw, u
 	(void)iStateId;
 	(void)pUser;
 	pData = __xuiPropertyGridGetData(pWidget);
-	if ( (pData == NULL) || (pDraw == NULL) || (xuiGetProxy(xuiWidgetGetContext(pWidget), &tProxy) != XUI_OK) ) {
+	if ( (pData == NULL) || (pDraw == NULL) || ((pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget))) == NULL) ) {
 		return XUI_OK;
 	}
 	tRect = xuiWidgetGetContentRect(pWidget);
-	if ( tProxy.drawRectFill != NULL ) {
-		iRet = tProxy.drawRectFill(&tProxy, pDraw, xuiInternalSnapRect(tRect), __xuiPropertyGridColors(pData)->iBackgroundColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), __xuiPropertyGridColors(pData)->iBackgroundColor);
+	if ( iRet != XUI_OK ) return iRet;
 	if ( ((pData->iDescriptionMode != XUI_PROPERTY_GRID_DESCRIPTION_PANEL) && (pData->iDescriptionMode != XUI_PROPERTY_GRID_DESCRIPTION_BOTH)) ||
 	     (pData->fDescriptionPanelHeight <= 0.0f) ||
 	     (pData->tDescriptionRect.fW <= 0.0f) ||
@@ -1998,15 +1987,11 @@ static int __xuiPropertyGridRender(xui_widget pWidget, xui_draw_context pDraw, u
 		return XUI_OK;
 	}
 	tRect = pData->tDescriptionRect;
-	if ( tProxy.drawRectFill != NULL ) {
-		iRet = tProxy.drawRectFill(&tProxy, pDraw, xuiInternalSnapRect(tRect), __xuiPropertyGridColors(pData)->iNameBackgroundColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	if ( tProxy.drawLine != NULL ) {
-		iRet = tProxy.drawLine(&tProxy, pDraw, tRect.fX, tRect.fY + 0.5f, tRect.fX + tRect.fW, tRect.fY + 0.5f, 1.0f, __xuiPropertyGridColors(pData)->iGridColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	if ( !__xuiPropertyGridValidProperty(pData, pData->iSelectedProperty) || (tProxy.drawText == NULL) ) {
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), __xuiPropertyGridColors(pData)->iNameBackgroundColor);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawLine(pProxy, pDraw, tRect.fX, tRect.fY + 0.5f, tRect.fX + tRect.fW, tRect.fY + 0.5f, 1.0f, __xuiPropertyGridColors(pData)->iGridColor);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( !__xuiPropertyGridValidProperty(pData, pData->iSelectedProperty) ) {
 		return XUI_OK;
 	}
 	xui_font pFont = __xuiPropertyGridPaintFont(pData);
@@ -2014,7 +1999,7 @@ static int __xuiPropertyGridRender(xui_widget pWidget, xui_draw_context pDraw, u
 	pProp = &pData->arrProperties[pData->iSelectedProperty];
 	sText = (pProp->sDescription[0] != '\0') ? pProp->sDescription : pProp->sName;
 	tText = (xui_rect_t){tRect.fX + 8.0f, tRect.fY + 4.0f, __xuiPropertyGridMax(1.0f, tRect.fW - 16.0f), __xuiPropertyGridMax(1.0f, tRect.fH - 8.0f)};
-	return tProxy.drawText(&tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), __xuiPropertyGridColors(pData)->iNameTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+	return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), __xuiPropertyGridColors(pData)->iNameTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 }
 
 static int __xuiPropertyGridPrepare(xui_widget pWidget, void* pUser)

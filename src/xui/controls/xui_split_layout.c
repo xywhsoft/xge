@@ -394,10 +394,10 @@ static int __xuiSplitLayoutDrawRect(xui_proxy pProxy, xui_draw_context pDraw, xu
 	if ( (__xuiSplitLayoutAlpha(iColor) == 0) || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pProxy->drawRectFill == NULL) ) {
+	if ( (pProxy == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
-	return pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
 }
 
 static int __xuiSplitLayoutDividerRender(xui_widget pDivider, xui_draw_context pDraw, uint32_t iStateId, void* pUser)

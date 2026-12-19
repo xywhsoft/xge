@@ -277,7 +277,7 @@ static int __xuiSeparatorDrawSegment(xui_proxy pProxy, xui_draw_context pDraw,
 	if ( (tPart.fW <= 0) || (tPart.fH <= 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectFill(pProxy, pDraw, tPart, iColor);
+	return xuiInternalDrawRectFill(pProxy, pDraw, tPart, iColor);
 }
 
 static int __xuiSeparatorDrawPattern(xui_proxy pProxy, xui_draw_context pDraw, const xui_separator_data_t* pData, xui_rect_t tLine)
@@ -296,7 +296,7 @@ static int __xuiSeparatorDrawPattern(xui_proxy pProxy, xui_draw_context pDraw, c
 	bVertical = (pData->iOrientation == XUI_SEPARATOR_VERTICAL);
 	iMain = bVertical ? tLine.fH : tLine.fW;
 	if ( pData->iLineStyle == XUI_SEPARATOR_SOLID ) {
-		return pProxy->drawRectFill(pProxy, pDraw, tLine, pData->iColor);
+		return xuiInternalDrawRectFill(pProxy, pDraw, tLine, pData->iColor);
 	}
 	iThickness = bVertical ? tLine.fW : tLine.fH;
 	iDot = iThickness;
@@ -313,7 +313,7 @@ static int __xuiSeparatorDrawPattern(xui_proxy pProxy, xui_draw_context pDraw, c
 		iSegmentCount = ((iMain + iPatternSpan - 1) / iPatternSpan) * 2;
 	}
 	if ( iSegmentCount > XUI_SEPARATOR_MAX_PATTERN_SEGMENTS ) {
-		return pProxy->drawRectFill(pProxy, pDraw, tLine, pData->iColor);
+		return xuiInternalDrawRectFill(pProxy, pDraw, tLine, pData->iColor);
 	}
 	iCursor = 0;
 	while ( iCursor < iMain ) {
@@ -383,7 +383,7 @@ static int __xuiSeparatorCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		return XUI_OK;
 	}
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy == NULL) || (pProxy->drawRectFill == NULL) ) {
+	if ( (pProxy == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	tLine = __xuiSeparatorLineRectFromData(pWidget, &tResolved);

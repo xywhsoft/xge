@@ -1695,7 +1695,7 @@ static int __xuiComboBoxDrawChevron(xui_proxy pProxy, xui_draw_context pDraw, xu
 	float fBottom;
 	int iRet;
 
-	if ( (pProxy->drawLine == NULL) || (tRect.fW < 8.0f) || (tRect.fH < 4.0f) ||
+	if ( (tRect.fW < 8.0f) || (tRect.fH < 4.0f) ||
 	     (__xuiComboBoxAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
@@ -1706,13 +1706,13 @@ static int __xuiComboBoxDrawChevron(xui_proxy pProxy, xui_draw_context pDraw, xu
 	fTop = fCy - 2.0f;
 	fBottom = fCy + 2.0f;
 	if ( bOpen ) {
-		iRet = pProxy->drawLine(pProxy, pDraw, fLeft, fBottom, fCx, fTop, 1.7f, iColor);
+		iRet = xuiInternalDrawLine(pProxy, pDraw, fLeft, fBottom, fCx, fTop, 1.7f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
-		return pProxy->drawLine(pProxy, pDraw, fCx, fTop, fRight, fBottom, 1.7f, iColor);
+		return xuiInternalDrawLine(pProxy, pDraw, fCx, fTop, fRight, fBottom, 1.7f, iColor);
 	}
-	iRet = pProxy->drawLine(pProxy, pDraw, fLeft, fTop, fCx, fBottom, 1.7f, iColor);
+	iRet = xuiInternalDrawLine(pProxy, pDraw, fLeft, fTop, fCx, fBottom, 1.7f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return pProxy->drawLine(pProxy, pDraw, fCx, fBottom, fRight, fTop, 1.7f, iColor);
+	return xuiInternalDrawLine(pProxy, pDraw, fCx, fBottom, fRight, fTop, 1.7f, iColor);
 }
 
 static int __xuiComboBoxCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -1787,9 +1787,9 @@ static int __xuiComboBoxCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	} else {
 		sText = "";
 	}
-	if ( pProxy->drawText != NULL && tResolved.pFont != NULL && sText[0] != '\0' &&
+	if ( tResolved.pFont != NULL && sText[0] != '\0' &&
 	     __xuiComboBoxAlpha(iText) != 0 ) {
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __xuiComboBoxDrawChevron(pProxy, pDraw, tButton, (iState & XUI_COMBOBOX_STATE_OPEN) != 0, iArrow);

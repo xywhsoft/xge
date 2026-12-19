@@ -538,7 +538,7 @@ static int __xuiRadioDrawSurfaceIndicator(xui_widget pWidget, xui_draw_context p
 	if ( pSurface == NULL ) {
 		return XUI_ERROR_FILE_NOT_FOUND;
 	}
-	return pProxy->drawSurface(pProxy, pDraw, pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
+	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
 }
 
 static int __xuiRadioDrawDefaultIndicator(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, xui_radio_data_t* pResolved, int iVisual, int bChecked)
@@ -558,16 +558,16 @@ static int __xuiRadioDrawDefaultIndicator(xui_proxy pProxy, xui_draw_context pDr
 	if ( fRadius <= 0.0f ) return XUI_OK;
 	iRet = XUI_OK;
 	if ( __xuiRadioColorAlpha(tVisual.iFillColor) != 0 ) {
-		iRet = pProxy->drawCircleFill(pProxy, pDraw, fCX, fCY, fRadius, tVisual.iFillColor);
+		iRet = xuiInternalDrawCircleFill(pProxy, pDraw, fCX, fCY, fRadius, tVisual.iFillColor);
 	}
 	if ( (iRet == XUI_OK) && (tVisual.fBorderWidth > 0.0f) && (__xuiRadioColorAlpha(tVisual.iBorderColor) != 0) ) {
-		iRet = pProxy->drawCircleStroke(pProxy, pDraw, fCX, fCY, fRadius, tVisual.fBorderWidth, tVisual.iBorderColor);
+		iRet = xuiInternalDrawCircleStroke(pProxy, pDraw, fCX, fCY, fRadius, tVisual.fBorderWidth, tVisual.iBorderColor);
 	}
 	if ( (iRet == XUI_OK) && bChecked && pResolved->fDotScale > 0.0f &&
 	     (__xuiRadioColorAlpha(tVisual.iDotColor) != 0) ) {
 		fDotRadius = fRadius * pResolved->fDotScale;
 		if ( fDotRadius > 0.0f ) {
-			iRet = pProxy->drawCircleFill(pProxy, pDraw, fCX, fCY, fDotRadius, tVisual.iDotColor);
+			iRet = xuiInternalDrawCircleFill(pProxy, pDraw, fCX, fCY, fDotRadius, tVisual.iDotColor);
 		}
 	}
 	return iRet;
@@ -634,7 +634,7 @@ static int __xuiRadioCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 			tIndicator.fW : tIndicator.fH) * 0.5f + 2.0f;
 		fFocusWidth = tResolved.fFocusWidth;
 		if ( fFocusWidth > fFocusRadius ) fFocusWidth = fFocusRadius;
-		iRet = pProxy->drawCircleStroke(
+		iRet = xuiInternalDrawCircleStroke(
 			pProxy,
 			pDraw,
 			tIndicator.fX + tIndicator.fW * 0.5f,
@@ -648,7 +648,7 @@ static int __xuiRadioCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	}
 	tVisual = __xuiRadioVisual(&tResolved, iVisual);
 	if ( (tResolved.pFont != NULL) && (pData->sText != NULL) && (pData->sText[0] != '\0') && (pData->tTextRect.fW > 0.0f) && (__xuiRadioColorAlpha(tVisual.iTextColor) != 0) ) {
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, tVisual.iTextColor, tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, tVisual.iTextColor, tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return iRet;
 }

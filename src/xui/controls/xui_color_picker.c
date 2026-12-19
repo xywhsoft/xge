@@ -1126,7 +1126,7 @@ static int __xuiColorPickerDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xu
 	if ( __xuiColorPickerAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return (pProxy->drawRectFill != NULL) ? pProxy->drawRectFill(pProxy, pDraw, tRect, iColor) : XUI_OK;
+	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
 static int __xuiColorPickerDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
@@ -1134,7 +1134,7 @@ static int __xuiColorPickerDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, 
 	if ( (fWidth <= 0.0f) || (__xuiColorPickerAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return (pProxy->drawRectStroke != NULL) ? pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor) : XUI_OK;
+	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiColorPickerDrawChecker(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iOverlay, const xui_color_picker_data_t* pResolved)
@@ -1150,9 +1150,6 @@ static int __xuiColorPickerDrawChecker(xui_proxy pProxy, xui_draw_context pDraw,
 	uint32_t iA;
 	uint32_t iB;
 
-	if ( pProxy->drawRectFill == NULL ) {
-		return XUI_OK;
-	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
@@ -1204,9 +1201,6 @@ static int __xuiColorPickerDrawChevron(xui_proxy pProxy, xui_draw_context pDraw,
 	float fBottom;
 	int iRet;
 
-	if ( pProxy->drawLine == NULL ) {
-		return XUI_OK;
-	}
 	fCx = tRect.fX + tRect.fW * 0.5f;
 	fCy = tRect.fY + tRect.fH * 0.5f;
 	fLeft = fCx - 4.0f;
@@ -1214,13 +1208,13 @@ static int __xuiColorPickerDrawChevron(xui_proxy pProxy, xui_draw_context pDraw,
 	fTop = fCy - 2.0f;
 	fBottom = fCy + 2.0f;
 	if ( bOpen ) {
-		iRet = pProxy->drawLine(pProxy, pDraw, fLeft, fBottom, fCx, fTop, 1.7f, iColor);
+		iRet = xuiInternalDrawLine(pProxy, pDraw, fLeft, fBottom, fCx, fTop, 1.7f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
-		return pProxy->drawLine(pProxy, pDraw, fCx, fTop, fRight, fBottom, 1.7f, iColor);
+		return xuiInternalDrawLine(pProxy, pDraw, fCx, fTop, fRight, fBottom, 1.7f, iColor);
 	}
-	iRet = pProxy->drawLine(pProxy, pDraw, fLeft, fTop, fCx, fBottom, 1.7f, iColor);
+	iRet = xuiInternalDrawLine(pProxy, pDraw, fLeft, fTop, fCx, fBottom, 1.7f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return pProxy->drawLine(pProxy, pDraw, fCx, fBottom, fRight, fTop, 1.7f, iColor);
+	return xuiInternalDrawLine(pProxy, pDraw, fCx, fBottom, fRight, fTop, 1.7f, iColor);
 }
 
 static int __xuiColorPickerDrawGradientQuad(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect,
@@ -1229,15 +1223,14 @@ static int __xuiColorPickerDrawGradientQuad(xui_proxy pProxy, xui_draw_context p
 	static const uint32_t arrIndices[6] = {0u, 1u, 2u, 0u, 2u, 3u};
 	xui_mesh_vertex_t arrVertices[4];
 
-	if ( (pProxy == NULL) || (pProxy->drawMeshTriangles == NULL) ||
-	     (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
+	if ( (pProxy == NULL) || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
 	arrVertices[0] = (xui_mesh_vertex_t){tRect.fX, tRect.fY, iTopLeft};
 	arrVertices[1] = (xui_mesh_vertex_t){tRect.fX + tRect.fW, tRect.fY, iTopRight};
 	arrVertices[2] = (xui_mesh_vertex_t){tRect.fX + tRect.fW, tRect.fY + tRect.fH, iBottomRight};
 	arrVertices[3] = (xui_mesh_vertex_t){tRect.fX, tRect.fY + tRect.fH, iBottomLeft};
-	return pProxy->drawMeshTriangles(pProxy, pDraw, arrVertices, 4, arrIndices, 6, 0);
+	return xuiInternalDrawMeshTriangles(pProxy, pDraw, arrVertices, 4, arrIndices, 6, 0);
 }
 
 static int __xuiColorPickerDrawHue(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect)
@@ -1248,7 +1241,7 @@ static int __xuiColorPickerDrawHue(xui_proxy pProxy, xui_draw_context pDraw, xui
 	uint32_t iColor;
 	int i;
 
-	if ( (pProxy == NULL) || (pProxy->drawMeshTriangles == NULL) ) {
+	if ( (pProxy == NULL) ) {
 		return XUI_OK;
 	}
 	tRect.fX += 1.0f;
@@ -1274,7 +1267,7 @@ static int __xuiColorPickerDrawHue(xui_proxy pProxy, xui_draw_context pDraw, xui
 			arrIndices[iIndex + 5] = (uint32_t)(iVertex + 2);
 		}
 	}
-	return pProxy->drawMeshTriangles(pProxy, pDraw, arrVertices, 14, arrIndices, 36, 0);
+	return xuiInternalDrawMeshTriangles(pProxy, pDraw, arrVertices, 14, arrIndices, 36, 0);
 }
 
 static int __xuiColorPickerDrawSv(xui_proxy pProxy, xui_draw_context pDraw, xui_color_picker_data_t* pData)
@@ -1283,7 +1276,7 @@ static int __xuiColorPickerDrawSv(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	uint32_t iHue;
 	int iRet;
 
-	if ( (pProxy == NULL) || (pProxy->drawMeshTriangles == NULL) || (pData == NULL) ) {
+	if ( (pProxy == NULL) || (pData == NULL) ) {
 		return XUI_OK;
 	}
 	tRect = pData->tSvRect;
@@ -1317,13 +1310,9 @@ static int __xuiColorPickerDrawTrack(xui_proxy pProxy, xui_draw_context pDraw, x
 	iRet = __xuiColorPickerDrawFill(pProxy, pDraw, tFill, pResolved->iAccentColor);
 	if ( iRet != XUI_OK ) return iRet;
 	fKnobX = tTrack.fX + tTrack.fW * fRate;
-	if ( pProxy->drawCircleFill != NULL ) {
-		iRet = pProxy->drawCircleFill(pProxy, pDraw, fKnobX, tTrack.fY + tTrack.fH * 0.5f, 5.5f, pResolved->iKnobColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	if ( pProxy->drawCircleStroke != NULL ) {
-		return pProxy->drawCircleStroke(pProxy, pDraw, fKnobX, tTrack.fY + tTrack.fH * 0.5f, 5.5f, 1.0f, pResolved->iFieldBorderColor);
-	}
+	iRet = xuiInternalDrawCircleFill(pProxy, pDraw, fKnobX, tTrack.fY + tTrack.fH * 0.5f, 5.5f, pResolved->iKnobColor);
+	if ( iRet != XUI_OK ) return iRet;
+	return xuiInternalDrawCircleStroke(pProxy, pDraw, fKnobX, tTrack.fY + tTrack.fH * 0.5f, 5.5f, 1.0f, pResolved->iFieldBorderColor);
 	return XUI_OK;
 }
 
@@ -1418,8 +1407,8 @@ static int __xuiColorPickerCacheRender(xui_widget pWidget, xui_draw_context pDra
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiColorPickerDrawSwatch(pProxy, pDraw, pData->tSwatchRect, pData->iColor, __xuiColorPickerColorWithAlpha(iBorder, 190), &tResolved);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( (pProxy->drawText != NULL) && (__xuiColorPickerAlpha(iText) != 0) ) {
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sHex, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( (__xuiColorPickerAlpha(iText) != 0) ) {
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sHex, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __xuiColorPickerDrawChevron(pProxy, pDraw, pData->tButtonRect, (iState & XUI_COLOR_PICKER_STATE_OPEN) != 0u, iArrow);
@@ -1475,12 +1464,10 @@ static int __xuiColorPickerPanelRender(xui_widget pPanel, xui_draw_context pDraw
 	if ( iRet != XUI_OK ) return iRet;
 	fX = pData->tSvRect.fX + pData->tSvRect.fW * pData->fSaturation;
 	fY = pData->tSvRect.fY + pData->tSvRect.fH * (1.0f - pData->fValue);
-	if ( pProxy->drawCircleStroke != NULL ) {
-		iRet = pProxy->drawCircleStroke(pProxy, pDraw, fX, fY, 7.0f, 2.0f, tResolved.iMarkerColor);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = pProxy->drawCircleStroke(pProxy, pDraw, fX, fY, 8.0f, 1.0f, tResolved.iMarkerBorderColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = xuiInternalDrawCircleStroke(pProxy, pDraw, fX, fY, 7.0f, 2.0f, tResolved.iMarkerColor);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawCircleStroke(pProxy, pDraw, fX, fY, 8.0f, 1.0f, tResolved.iMarkerBorderColor);
+	if ( iRet != XUI_OK ) return iRet;
 
 	iRet = __xuiColorPickerDrawHue(pProxy, pDraw, pData->tHueRect);
 	if ( iRet != XUI_OK ) return iRet;
@@ -1489,27 +1476,21 @@ static int __xuiColorPickerPanelRender(xui_widget pPanel, xui_draw_context pDraw
 		(bKeyboardFocus && pData->iKeyboardPart == XUI_COLOR_PICKER_PART_HUE) ? tResolved.iAccentColor : tResolved.iFieldBorderColor);
 	if ( iRet != XUI_OK ) return iRet;
 	fY = pData->tHueRect.fY + pData->tHueRect.fH * pData->fHue;
-	if ( pProxy->drawTriangleFill != NULL ) {
-		tA = (xui_vec2_t){pData->tHueRect.fX - 7.0f, fY - 5.0f};
-		tB = (xui_vec2_t){pData->tHueRect.fX - 1.0f, fY};
-		tC = (xui_vec2_t){pData->tHueRect.fX - 7.0f, fY + 5.0f};
-		iRet = pProxy->drawTriangleFill(pProxy, pDraw, tA, tB, tC, tResolved.iMarkerColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	if ( pProxy->drawRectFill != NULL ) {
-		tLine = (xui_rect_t){pData->tHueRect.fX - 1.0f, fY - 1.0f, pData->tHueRect.fW + 8.0f, 2.0f};
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tLine, tResolved.iMarkerColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	tA = (xui_vec2_t){pData->tHueRect.fX - 7.0f, fY - 5.0f};
+	tB = (xui_vec2_t){pData->tHueRect.fX - 1.0f, fY};
+	tC = (xui_vec2_t){pData->tHueRect.fX - 7.0f, fY + 5.0f};
+	iRet = xuiInternalDrawTriangleFill(pProxy, pDraw, tA, tB, tC, tResolved.iMarkerColor);
+	if ( iRet != XUI_OK ) return iRet;
+	tLine = (xui_rect_t){pData->tHueRect.fX - 1.0f, fY - 1.0f, pData->tHueRect.fW + 8.0f, 2.0f};
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tLine, tResolved.iMarkerColor);
+	if ( iRet != XUI_OK ) return iRet;
 
-	if ( pProxy->drawText != NULL ) {
-		tLabel = (xui_rect_t){pData->tOldRect.fX, pData->tOldRect.fY - 16.0f, pData->tOldRect.fW, 14.0f};
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText="Old", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLabel, tResolved.iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-		if ( iRet != XUI_OK ) return iRet;
-		tLabel.fX = pData->tNewRect.fX;
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText="New", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLabel, tResolved.iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	tLabel = (xui_rect_t){pData->tOldRect.fX, pData->tOldRect.fY - 16.0f, pData->tOldRect.fW, 14.0f};
+	iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText="Old", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLabel, tResolved.iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( iRet != XUI_OK ) return iRet;
+	tLabel.fX = pData->tNewRect.fX;
+	iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText="New", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLabel, tResolved.iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiColorPickerDrawSwatch(pProxy, pDraw, pData->tOldRect, pData->iOldColor,
 		(bKeyboardFocus && pData->iKeyboardPart == XUI_COLOR_PICKER_PART_OLD) ? tResolved.iAccentColor : tResolved.iFieldBorderColor,
 		&tResolved);
@@ -1527,22 +1508,20 @@ static int __xuiColorPickerPanelRender(xui_widget pPanel, xui_draw_context pDraw
 	arrValue[3] = __xuiColorPickerA(pData->iColor);
 	iCount = pData->bAlphaEnabled ? 4 : 3;
 	for ( i = 0; i < iCount; i++ ) {
-		if ( pProxy->drawText != NULL ) {
-			tLabel = pData->arrFieldRect[i];
-			tLabel.fX -= 22.0f;
-			tLabel.fW = 18.0f;
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=arrName[i], .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLabel, tResolved.iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-			if ( iRet != XUI_OK ) return iRet;
-		}
+		tLabel = pData->arrFieldRect[i];
+		tLabel.fX -= 22.0f;
+		tLabel.fW = 18.0f;
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=arrName[i], .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLabel, tResolved.iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		if ( iRet != XUI_OK ) return iRet;
 		iRet = __xuiColorPickerDrawFill(pProxy, pDraw, pData->arrFieldRect[i], tResolved.iFieldColor);
 		if ( iRet != XUI_OK ) return iRet;
-		if ( pData->iEditingChannel == i && pData->bEditSelectAll && pProxy->drawRectFill != NULL ) {
+		if ( pData->iEditingChannel == i && pData->bEditSelectAll ) {
 			tLine = pData->arrFieldRect[i];
 			tLine.fX += 3.0f;
 			tLine.fY += 3.0f;
 			tLine.fW -= 6.0f;
 			tLine.fH -= 6.0f;
-			iRet = pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tLine), tResolved.iSelectionColor);
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tLine), tResolved.iSelectionColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		iRet = __xuiColorPickerDrawStroke(pProxy, pDraw, pData->arrFieldRect[i], 1.0f,
@@ -1551,37 +1530,33 @@ static int __xuiColorPickerPanelRender(xui_widget pPanel, xui_draw_context pDraw
 			  (bKeyboardFocus && pData->iKeyboardPart == __xuiColorPickerChannelPart(i))) ?
 			 tResolved.iAccentColor : tResolved.iFieldBorderColor));
 		if ( iRet != XUI_OK ) return iRet;
-		if ( pProxy->drawText != NULL ) {
-			if ( pData->iEditingChannel == i ) {
-				snprintf(sText, sizeof(sText), "%s", pData->sEdit);
-			} else {
-				snprintf(sText, sizeof(sText), "%d", arrValue[i]);
-			}
-			sText[sizeof(sText) - 1] = '\0';
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->arrFieldRect[i], (pData->iEditingChannel == i && pData->bEditSelectAll) ? tResolved.iSelectionTextColor : tResolved.iPopupTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-			if ( iRet != XUI_OK ) return iRet;
+		if ( pData->iEditingChannel == i ) {
+			snprintf(sText, sizeof(sText), "%s", pData->sEdit);
+		} else {
+			snprintf(sText, sizeof(sText), "%d", arrValue[i]);
 		}
+		sText[sizeof(sText) - 1] = '\0';
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->arrFieldRect[i], (pData->iEditingChannel == i && pData->bEditSelectAll) ? tResolved.iSelectionTextColor : tResolved.iPopupTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		if ( iRet != XUI_OK ) return iRet;
 		fRate = (float)arrValue[i] / 255.0f;
 		iRet = __xuiColorPickerDrawTrack(pProxy, pDraw, pData->arrSliderRect[i], fRate, &tResolved);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 
-	if ( pProxy->drawText != NULL ) {
-		tLabel = pData->tHexRect;
-		tLabel.fX -= 22.0f;
-		tLabel.fW = 18.0f;
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText="#", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLabel, tResolved.iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	tLabel = pData->tHexRect;
+	tLabel.fX -= 22.0f;
+	tLabel.fW = 18.0f;
+	iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText="#", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLabel, tResolved.iPopupMutedTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiColorPickerDrawFill(pProxy, pDraw, pData->tHexRect, tResolved.iFieldColor);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( pData->bEditingHex && pData->bEditSelectAll && pProxy->drawRectFill != NULL ) {
+	if ( pData->bEditingHex && pData->bEditSelectAll ) {
 		tLine = pData->tHexRect;
 		tLine.fX += 3.0f;
 		tLine.fY += 3.0f;
 		tLine.fW -= 6.0f;
 		tLine.fH -= 6.0f;
-		iRet = pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tLine), tResolved.iSelectionColor);
+		iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tLine), tResolved.iSelectionColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __xuiColorPickerDrawStroke(pProxy, pDraw, pData->tHexRect, 1.0f,
@@ -1589,14 +1564,12 @@ static int __xuiColorPickerPanelRender(xui_widget pPanel, xui_draw_context pDraw
 		((pData->bEditingHex || (bKeyboardFocus && pData->iKeyboardPart == XUI_COLOR_PICKER_PART_HEX)) ?
 		 tResolved.iAccentColor : tResolved.iFieldBorderColor));
 	if ( iRet != XUI_OK ) return iRet;
-	if ( pProxy->drawText != NULL ) {
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->bEditingHex ? pData->sEdit : (pData->sHex + 1), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tHexRect, (pData->bEditingHex && pData->bEditSelectAll) ? tResolved.iSelectionTextColor : tResolved.iPopupTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->bEditingHex ? pData->sEdit : (pData->sHex + 1), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tHexRect, (pData->bEditingHex && pData->bEditSelectAll) ? tResolved.iSelectionTextColor : tResolved.iPopupTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( iRet != XUI_OK ) return iRet;
 
-	if ( pProxy->drawRectFill != NULL && pData->iPaletteCount > 0 ) {
+	if ( pData->iPaletteCount > 0 ) {
 		tLine = (xui_rect_t){XUI_COLOR_PICKER_PANEL_PAD, pData->arrPaletteRect[0].fY - 14.0f, xuiWidgetGetRect(pPanel).fW - XUI_COLOR_PICKER_PANEL_PAD * 2.0f, 1.0f};
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tLine, tResolved.iSeparatorColor);
+		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tLine, tResolved.iSeparatorColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	for ( i = 0; i < pData->iPaletteCount; i++ ) {

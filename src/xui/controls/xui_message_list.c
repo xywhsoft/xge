@@ -825,10 +825,10 @@ static int __xuiMessageAlpha(uint32_t iColor)
 
 static int __xuiMessageDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pProxy->drawRectFill == NULL) || (__xuiMessageAlpha(iColor) == 0) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) || (__xuiMessageAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
 static int __xuiMessageDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
@@ -844,10 +844,10 @@ static int __xuiMessageDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, 
 	if ( (fWidth <= 0.0f) || (__xuiMessageAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pProxy->drawRectStroke == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiMessageDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
@@ -855,11 +855,11 @@ static int __xuiMessageDrawText(xui_proxy pProxy, xui_draw_context pDraw, const 
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pFont == NULL) || (pProxy->drawText == NULL) || (sText == NULL) || (sText[0] == 0) ||
+	if ( (pProxy == NULL) || (pDraw == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == 0) ||
 	     (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiMessageAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawText(pProxy, pDraw, pTextItem, tRect, iColor, iFlags);
+	return xuiInternalDrawText(pProxy, pDraw, pTextItem, tRect, iColor, iFlags);
 }
 
 static float __xuiMessageClamp(float fValue, float fMin, float fMax)
@@ -4941,11 +4941,7 @@ static int __xuiMessageCacheRenderImpl(xui_widget pWidget, xui_draw_context pDra
 		tAvatar.fX = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? (tContent.fX + tContent.fW - pData->tMetrics.fPaddingX - pData->tMetrics.fAvatarSize) : (tContent.fX + pData->tMetrics.fPaddingX);
 		iAvatarColor = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? tPaint.tColors.iAvatarSelfColor : tPaint.tColors.iAvatarOtherColor;
 		if ( __xuiMessageAlpha(iAvatarColor) != 0 ) {
-			if ( pProxy->drawCircleFill != NULL ) {
-				(void)pProxy->drawCircleFill(pProxy, pDraw, tAvatar.fX + tAvatar.fW * 0.5f, tAvatar.fY + tAvatar.fH * 0.5f, pData->tMetrics.fAvatarSize * 0.5f, iAvatarColor);
-			} else {
-				(void)__xuiMessageDrawRectFill(pProxy, pDraw, tAvatar, iAvatarColor);
-			}
+			(void)xuiInternalDrawCircleFill(pProxy, pDraw, tAvatar.fX + tAvatar.fW * 0.5f, tAvatar.fY + tAvatar.fH * 0.5f, pData->tMetrics.fAvatarSize * 0.5f, iAvatarColor);
 		}
 		tMeta.fY = tNode.fY;
 		tMeta.fH = pData->tMetrics.fMetaHeight;
@@ -4975,16 +4971,15 @@ static int __xuiMessageCacheRenderClipped(xui_widget pWidget, xui_draw_context p
 	xui_proxy pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	xui_rect_t tClip = xuiWidgetGetContentRect(pWidget), tOldClip;
 	int bHadClip, iRet, iRestore;
-	if ( pProxy == NULL || pProxy->drawClipGet == NULL || pProxy->drawClipSet == NULL ||
-	     pProxy->drawClipClear == NULL ) return __xuiMessageCacheRenderImpl(pWidget, pDraw, iStateId, pUser);
-	iRet = pProxy->drawClipGet(pProxy, pDraw, &tOldClip, &bHadClip);
+	if ( pProxy == NULL ) return __xuiMessageCacheRenderImpl(pWidget, pDraw, iStateId, pUser);
+	iRet = xuiInternalDrawClipGet(pProxy, pDraw, &tOldClip, &bHadClip);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bHadClip ) tClip = xuiInternalRectIntersect(tClip, tOldClip);
 	if ( tClip.fW <= 0 || tClip.fH <= 0 ) return XUI_OK;
-	iRet = pProxy->drawClipSet(pProxy, pDraw, xuiInternalSnapRect(tClip));
+	iRet = xuiInternalDrawClipSet(pProxy, pDraw, xuiInternalSnapRect(tClip));
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiMessageCacheRenderImpl(pWidget, pDraw, iStateId, pUser);
-	iRestore = bHadClip ? pProxy->drawClipSet(pProxy, pDraw, tOldClip) : pProxy->drawClipClear(pProxy, pDraw);
+	iRestore = bHadClip ? xuiInternalDrawClipSet(pProxy, pDraw, tOldClip) : xuiInternalDrawClipClear(pProxy, pDraw);
 	return iRet != XUI_OK ? iRet : iRestore;
 }
 

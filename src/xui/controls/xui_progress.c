@@ -837,7 +837,7 @@ static int __xuiProgressDrawSurfacePiece(xui_proxy pProxy, xui_draw_context pDra
 	     (__xuiProgressColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawSurface(pProxy, pDraw, pSurface, tSrc, tDst, iColor, 0);
+	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst, iColor, 0);
 }
 
 static int __xuiProgressDrawTilePiece(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor)
@@ -1245,7 +1245,7 @@ static int __xuiProgressDrawUnclippedFillText(xui_widget pWidget, xui_progress_d
 	}
 	if ( __xuiProgressFallbackPaintCurrent(pWidget, pData, pContext, iWidgetGeneration, iDpiGeneration, iFont, sText) ) {
 		if ( __xuiProgressRectContains(tFill, __xuiProgressTextVisualRect(tSize, tContent, pResolved->iTextFlags)) ) {
-			iRet = pProxy->drawText(pProxy, pDraw, &tItem, tContent, pResolved->iFillTextColor, pResolved->iTextFlags);
+			iRet = xuiInternalDrawText(pProxy, pDraw, &tItem, tContent, pResolved->iFillTextColor, pResolved->iTextFlags);
 		}
 		if ( iRet == XUI_OK && __xuiProgressFallbackPaintCurrent(pWidget, pData, pContext, iWidgetGeneration, iDpiGeneration, iFont, sText) ) {
 			pData->tFallbackTextSize = tSize;
@@ -1285,20 +1285,20 @@ static int __xuiProgressDrawFillText(xui_proxy pProxy, xui_draw_context pDraw,
 
 	memset(&tOldClip, 0, sizeof(tOldClip));
 	bHadOldClip = 0;
-	iRet = pProxy->drawClipGet(pProxy, pDraw, &tOldClip, &bHadOldClip);
+	iRet = xuiInternalDrawClipGet(pProxy, pDraw, &tOldClip, &bHadOldClip);
 	if ( iRet != XUI_OK ) return iRet;
 	tClip = bHadOldClip ? __xuiProgressIntersectRect(tFill, tOldClip) : tFill;
 	if ( (tClip.fW <= 0.0f) || (tClip.fH <= 0.0f) ) return XUI_OK;
-	iRet = pProxy->drawClipSet(pProxy, pDraw, xuiInternalSnapRect(tClip));
+	iRet = xuiInternalDrawClipSet(pProxy, pDraw, xuiInternalSnapRect(tClip));
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pProxy->drawText(pProxy, pDraw,
+	iRet = xuiInternalDrawText(pProxy, pDraw,
 		&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont,
 		.sText=sText, .iTextSize=-1,
 		.iFlags=XUI_TEXT_SHAPE_DEFAULT |
 			((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)},
 		tContent, iColor, iTextFlags);
-	iRestore = bHadOldClip ? pProxy->drawClipSet(pProxy, pDraw, tOldClip) :
-		pProxy->drawClipClear(pProxy, pDraw);
+	iRestore = bHadOldClip ? xuiInternalDrawClipSet(pProxy, pDraw, tOldClip) :
+		xuiInternalDrawClipClear(pProxy, pDraw);
 	return (iRet != XUI_OK) ? iRet : iRestore;
 }
 
@@ -1390,16 +1390,14 @@ static int __xuiProgressCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	if ( (tResolved.pFont != NULL) && (pProxy->drawText != NULL) &&
-	     (pData->sDisplayText != NULL) && (pData->sDisplayText[0] != '\0') &&
+	if ( (tResolved.pFont != NULL) && (pData->sDisplayText != NULL) && (pData->sDisplayText[0] != '\0') &&
 	     (__xuiProgressColorAlpha(tResolved.iTextColor) != 0) ) {
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sDisplayText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tContent, tResolved.iTextColor, tResolved.iTextFlags);
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sDisplayText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tContent, tResolved.iTextColor, tResolved.iTextFlags);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}
 	}
-	if ( (tResolved.pFont != NULL) && (pProxy->drawText != NULL) &&
-	     (pData->sDisplayText != NULL) && (pData->sDisplayText[0] != '\0') &&
+	if ( (tResolved.pFont != NULL) && (pData->sDisplayText != NULL) && (pData->sDisplayText[0] != '\0') &&
 	     bFillVisible && (__xuiProgressColorAlpha(tResolved.iFillTextColor) != 0) &&
 	     (pData->bHasFillPatch || (__xuiProgressColorAlpha(tResolved.iFillColor) != 0)) ) {
 		if ( !__xuiProgressCanClipText(pProxy) ) {
@@ -1505,7 +1503,7 @@ static const char* __xuiProgressAccessibleText(xui_widget pWidget,
 	if ( pDirection != NULL ) *pDirection = __xuiProgressResolveDirection(pWidget, pData->iFillDirection);
 	if ( pData->sDisplayText == NULL || pData->sDisplayText[0] == '\0' ) return NULL;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL || pProxy->drawText == NULL ) return NULL;
+	if ( pProxy == NULL ) return NULL;
 	pFont = __xuiProgressResolveFont(pWidget, pData->pFont, 1);
 	if ( pFont == NULL ) return NULL;
 	if ( __xuiProgressColorAlpha(__xuiProgressResolveTextColor(pWidget, pData->iTextColor)) != 0 ) return pData->sDisplayText;

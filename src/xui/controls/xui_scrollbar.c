@@ -1233,7 +1233,7 @@ static int __xuiScrollBarDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, 
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiScrollBarColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
 static int __xuiScrollBarDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
@@ -1246,7 +1246,7 @@ static int __xuiScrollBarDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiScrollBarDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, const xui_scrollbar_data_t* pData, xui_rect_t tRect, int bEnd, uint32_t iColor)
@@ -1286,7 +1286,7 @@ static int __xuiScrollBarDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, con
 		tB = (xui_vec2_t){fCX - fSize, fCY + fSize * 0.45f};
 		tC = (xui_vec2_t){fCX + fSize, fCY + fSize * 0.45f};
 	}
-	return pProxy->drawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
+	return xuiInternalDrawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
 }
 
 static uint32_t __xuiScrollBarPartFillColor(const xui_scrollbar_data_t* pData, uint32_t iStateId, int iPart)

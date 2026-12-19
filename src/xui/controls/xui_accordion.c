@@ -245,13 +245,13 @@ static void __xuiAccordionResolve(xui_widget pWidget, const xui_accordion_data_t
 
 static int __xuiAccordionDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pProxy->drawRectFill == NULL) || (pDraw == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiAccordionAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
 }
 
 static int __xuiAccordionDrawRectLines(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor);
@@ -268,13 +268,13 @@ static int __xuiAccordionDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw
 
 static int __xuiAccordionDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pProxy->drawLine == NULL) || (pDraw == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( __xuiAccordionAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return pProxy->drawLine(pProxy, pDraw,
+	return xuiInternalDrawLine(pProxy, pDraw,
 		xuiInternalSnapPixel(fX0), xuiInternalSnapPixel(fY0),
 		xuiInternalSnapPixel(fX1), xuiInternalSnapPixel(fY1),
 		1.0f, iColor);
@@ -348,8 +348,8 @@ static int __xuiAccordionDrawTriangle(xui_proxy pProxy, xui_draw_context pDraw, 
 	if ( __xuiAccordionAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pProxy->drawTriangleFill != NULL) && (pDraw != NULL) ) {
-		return pProxy->drawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
+	if ( (pProxy != NULL) && (pDraw != NULL) ) {
+		return xuiInternalDrawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
 	}
 	iRet = __xuiAccordionDrawLine(pProxy, pDraw, tA.fX, tA.fY, tB.fX, tB.fY, iColor);
 	if ( iRet == XUI_OK ) iRet = __xuiAccordionDrawLine(pProxy, pDraw, tB.fX, tB.fY, tC.fX, tC.fY, iColor);
@@ -362,13 +362,13 @@ static int __xuiAccordionDrawText(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	if ( (sText == NULL) || (*sText == 0) || (pFont == NULL) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pProxy->drawText == NULL) || (pDraw == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiAccordionAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tRect), iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tRect), iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 }
 
 static void __xuiAccordionDefaultCachePolicy(xui_cache_policy_t* pPolicy)

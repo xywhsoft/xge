@@ -436,7 +436,7 @@ static int __xuiHyperlinkCacheRenderImpl(xui_widget pWidget, xui_draw_context pD
 		return XUI_OK;
 	}
 	__xuiHyperlinkResolve(pWidget, pData, iStateId, &tDesc, &iTextColor);
-	if ( tDesc.pFont != NULL && pProxy->drawText != NULL && (iTextColor & 0xffu) != 0u &&
+	if ( tDesc.pFont != NULL && (iTextColor & 0xffu) != 0u &&
 	     tDesc.iTextSize > 0 ) {
 		uint32_t iPaintFlags = tDesc.iFlags & XUI_TEXT_UNDERLINE;
 		uint32_t iGeneration = pContext->tRenderStats.iGeneration;
@@ -454,8 +454,7 @@ static int __xuiHyperlinkCacheRenderImpl(xui_widget pWidget, xui_draw_context pD
 		iRet = xuiInternalTextLayoutDrawContext(pData->pLayout, pDraw, tContent, iTextColor, iPaintFlags);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( (iStateId & XUI_WIDGET_STATE_FOCUS) != 0 &&
-	     pProxy->drawRectStroke != NULL ) {
+	if ( (iStateId & XUI_WIDGET_STATE_FOCUS) != 0 ) {
 		iFocusColor = pData->iFocusColor;
 		fFocusWidth = pData->fFocusWidth;
 		(void)__xuiHyperlinkStyleColor(pWidget, "hyperlink.focus.color", &iFocusColor);
@@ -464,7 +463,7 @@ static int __xuiHyperlinkCacheRenderImpl(xui_widget pWidget, xui_draw_context pD
 			if ( tContent.fW > fFocusWidth && tContent.fH > fFocusWidth ) {
 				tFocusRect = xuiInternalStrokeCenterRectInside(tContent,
 					fFocusWidth, NULL);
-				return pProxy->drawRectStroke(pProxy, pDraw, tFocusRect,
+				return xuiInternalDrawRectStroke(pProxy, pDraw, tFocusRect,
 					fFocusWidth, iFocusColor);
 			}
 		}

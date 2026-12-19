@@ -1385,7 +1385,7 @@ static int __xuiToastDrawAtlas(xui_toast_model_t* pToast, xui_draw_context pDraw
 	}
 	if ( tDst.fW <= 0 || tDst.fH <= 0 ) return XUI_OK;
 	pProxy = xuiInternalContextGetProxy(pToast->pContext);
-	if ( (pProxy == NULL) || (pProxy->drawSurface == NULL) ) {
+	if ( (pProxy == NULL) ) {
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	pAtlas = NULL;
@@ -1394,7 +1394,7 @@ static int __xuiToastDrawAtlas(xui_toast_model_t* pToast, xui_draw_context pDraw
 		iRet = xuiBuiltinAssetGetRect(sName, &tSrc);
 	}
 	if ( (iRet == XUI_OK) && (pAtlas != NULL) ) {
-		return pProxy->drawSurface(pProxy, pDraw, pAtlas, tSrc, xuiInternalSnapRect(tDst), iColor, 0);
+		return xuiInternalDrawSurface(pProxy, pDraw, pAtlas, tSrc, xuiInternalSnapRect(tDst), iColor, 0);
 	}
 	return iRet;
 }
@@ -1437,29 +1437,25 @@ static int __xuiToastRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t
 	if ( tRect.fW <= 0 || tRect.fH <= 0 ) XUI_TOAST_NATIVE_RETURN(XUI_OK);
 	__xuiToastResolveColors(pWidget, pToast, &tColors);
 	iTypeColor = __xuiToastTypeColor(&tColors, pItem->iType);
-	if ( (__xuiToastAlpha(tColors.iShadowColor) != 0) && (pProxy->drawRectFill != NULL) ) {
+	if ( (__xuiToastAlpha(tColors.iShadowColor) != 0) ) {
 		tShadow = tRect;
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tShadow, tColors.iShadowColor);
+		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tShadow, tColors.iShadowColor);
 		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 		tRect.fW = __xuiToastMax(1.0f, tRect.fW - 2.0f);
 		tRect.fH = __xuiToastMax(1.0f, tRect.fH - 2.0f);
 	}
-	if ( pProxy->drawRectFill != NULL ) {
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tRect, tColors.iBackgroundColor);
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, tColors.iBackgroundColor);
+	if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
+	if ( (__xuiToastAlpha(tColors.iBorderColor) != 0) ) {
+		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tRect, 1.0f, tColors.iBorderColor);
 		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 	}
-	if ( (__xuiToastAlpha(tColors.iBorderColor) != 0) && (pProxy->drawRectStroke != NULL) ) {
-		iRet = pProxy->drawRectStroke(pProxy, pDraw, tRect, 1.0f, tColors.iBorderColor);
-		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
-	}
-	if ( pProxy->drawRectFill != NULL ) {
-		tBand = (xui_rect_t){0, 0, (tRect.fW < 4) ? tRect.fW : 4, tRect.fH};
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tBand, iTypeColor);
-		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
-	}
+	tBand = (xui_rect_t){0, 0, (tRect.fW < 4) ? tRect.fW : 4, tRect.fH};
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tBand, iTypeColor);
+	if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 	tIconBg = xuiInternalSnapRect(pItem->tIconRect);
-	if ( tIconBg.fW > 0 && tIconBg.fH > 0 && pProxy->drawRectFill != NULL ) {
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tIconBg, __xuiToastStyleColor(pWidget, "toast.icon.background.color", __xuiToastColorWithAlpha(iTypeColor, 32)));
+	if ( tIconBg.fW > 0 && tIconBg.fH > 0 ) {
+		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tIconBg, __xuiToastStyleColor(pWidget, "toast.icon.background.color", __xuiToastColorWithAlpha(iTypeColor, 32)));
 		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 	}
 	fIconInset = __xuiToastMin(3.0f,
@@ -1468,46 +1464,41 @@ static int __xuiToastRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t
 	iRet = __xuiToastDrawAtlas(pToast, pDraw,
 		__xuiToastIconName(pItem->iType), tIcon, iTypeColor);
 	if ( iRet != XUI_OK && pItem->tIconRect.fW > 0 && pItem->tIconRect.fH > 0 ) {
-		if ( pProxy->drawCircleFill != NULL ) {
-			iRet = pProxy->drawCircleFill(pProxy, pDraw, pItem->tIconRect.fX + pItem->tIconRect.fW * 0.5f, pItem->tIconRect.fY + pItem->tIconRect.fH * 0.5f, pItem->tIconRect.fW * 0.28f, iTypeColor);
-			if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
-		}
-	}
-	if ( pProxy->drawText != NULL ) {
-		if ( (pItem->sTitle != NULL) && (pItem->sTitle[0] != 0) ) {
-			iRet = __xuiToastDrawTextLayout(pToast, pDraw, pItem->sTitle, pItem->tTitleRect,
-				tColors.iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-			if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
-		}
-		iRet = __xuiToastDrawTextLayout(pToast, pDraw, pItem->sMessage, pItem->tMessageRect,
-			tColors.iMutedTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+		iRet = xuiInternalDrawCircleFill(pProxy, pDraw, pItem->tIconRect.fX + pItem->tIconRect.fW * 0.5f, pItem->tIconRect.fY + pItem->tIconRect.fH * 0.5f, pItem->tIconRect.fW * 0.28f, iTypeColor);
 		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 	}
+	if ( (pItem->sTitle != NULL) && (pItem->sTitle[0] != 0) ) {
+		iRet = __xuiToastDrawTextLayout(pToast, pDraw, pItem->sTitle, pItem->tTitleRect,
+			tColors.iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
+	}
+	iRet = __xuiToastDrawTextLayout(pToast, pDraw, pItem->sMessage, pItem->tMessageRect,
+		tColors.iMutedTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+	if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 	iCloseColor = (!pItem->bClosing && (pToast->iHoverCloseMask & (1u << pView->iSlot))) ?
 		tColors.iCloseHoverColor : tColors.iCloseColor;
 	tClose = xuiInternalInsetRect(pItem->tCloseRect,
 		__xuiToastMax(0.0f, ((float)pItem->tCloseRect.fW - 10.0f) * 0.5f));
 	iRet = __xuiToastDrawAtlas(pToast, pDraw, "clear_10", tClose, iCloseColor);
-	if ( iRet != XUI_OK && tClose.fW > 0 && tClose.fH > 0 &&
-	     pProxy->drawLine != NULL ) {
-		iRet = pProxy->drawLine(pProxy, pDraw, tClose.fX, tClose.fY, tClose.fX + tClose.fW, tClose.fY + tClose.fH, 1.0f, iCloseColor);
-		if ( iRet == XUI_OK ) iRet = pProxy->drawLine(pProxy, pDraw, tClose.fX + tClose.fW, tClose.fY, tClose.fX, tClose.fY + tClose.fH, 1.0f, iCloseColor);
+	if ( iRet != XUI_OK && tClose.fW > 0 && tClose.fH > 0 ) {
+		iRet = xuiInternalDrawLine(pProxy, pDraw, tClose.fX, tClose.fY, tClose.fX + tClose.fW, tClose.fY + tClose.fH, 1.0f, iCloseColor);
+		if ( iRet == XUI_OK ) iRet = xuiInternalDrawLine(pProxy, pDraw, tClose.fX + tClose.fW, tClose.fY, tClose.fX, tClose.fY + tClose.fH, 1.0f, iCloseColor);
 		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 	}
 	iProgressWidth = __xuiToastProgressWidth(tRect.fW, pItem->fDuration, pItem->fElapsed);
-	if ( pProxy->drawRectFill != NULL && iProgressWidth > 0 && pToast->tMetrics.fProgressHeight > 0.0f ) {
+	if ( iProgressWidth > 0 && pToast->tMetrics.fProgressHeight > 0.0f ) {
 		float fProgressHeight = __xuiToastMin(pToast->tMetrics.fProgressHeight, tRect.fH);
 		tProgress = xuiInternalRectFromFloatNearest(4.0f, tRect.fH - fProgressHeight, (float)iProgressWidth, fProgressHeight);
 		if ( tProgress.fH > 0 ) {
-			iRet = pProxy->drawRectFill(pProxy, pDraw, tProgress,
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tProgress,
 				__xuiToastStyleColor(pWidget, "toast.progress.color",
 					__xuiToastColorWithAlpha(iTypeColor, 96)));
 			if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 		}
 	}
-	if ( pProxy->drawRectStroke != NULL && tRect.fW > 4 && tRect.fH > 4 &&
+	if ( tRect.fW > 4 && tRect.fH > 4 &&
 	     xuiGetFocusWidget(pToast->pContext) == pWidget ) {
-		iRet = pProxy->drawRectStroke(pProxy, pDraw, xuiInternalInsetRect(tRect, 2), 2,
+		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalInsetRect(tRect, 2), 2,
 			tColors.iTextColor);
 		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 	}

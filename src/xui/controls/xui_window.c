@@ -445,8 +445,8 @@ static int __xuiWindowDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui
 	if ( __xuiWindowAlpha(iColor) == 0u ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pProxy->drawRectFill != NULL) ) {
-		return pProxy->drawRectFill(pProxy, pDraw, tRect, iColor);
+	if ( (pProxy != NULL) ) {
+		return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
@@ -456,8 +456,8 @@ static int __xuiWindowDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, x
 	if ( (fWidth <= 0.0f) || (__xuiWindowAlpha(iColor) == 0u) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pProxy->drawRectStroke != NULL) ) {
-		return pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	if ( (pProxy != NULL) ) {
+		return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
@@ -467,15 +467,15 @@ static int __xuiWindowDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float f
 	if ( __xuiWindowAlpha(iColor) == 0u ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pProxy->drawLine != NULL) ) {
-		return pProxy->drawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
+	if ( (pProxy != NULL) ) {
+		return xuiInternalDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
 	}
-	if ( (pProxy != NULL) && (pProxy->drawRectFill != NULL) ) {
+	if ( (pProxy != NULL) ) {
 		float fX = __xuiWindowMin(fX0, fX1);
 		float fY = __xuiWindowMin(fY0, fY1);
 		float fW = __xuiWindowMax(1.0f, __xuiWindowMax(fX0, fX1) - fX + fWidth);
 		float fH = __xuiWindowMax(1.0f, __xuiWindowMax(fY0, fY1) - fY + fWidth);
-		return pProxy->drawRectFill(pProxy, pDraw, xuiInternalRectFromFloatNearest(fX, fY, fW, fH), iColor);
+		return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalRectFromFloatNearest(fX, fY, fW, fH), iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
@@ -1298,18 +1298,18 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 		if ( pData->tMaximizeButtonRect.fW > 0 && xuiWidgetGetVisible(pData->pMaximizeButton) && pData->tMaximizeButtonRect.fX < iTextRight ) iTextRight = pData->tMaximizeButtonRect.fX - 6;
 		if ( pData->tCollapseButtonRect.fW > 0 && xuiWidgetGetVisible(pData->pCollapseButton) && pData->tCollapseButtonRect.fX < iTextRight ) iTextRight = pData->tCollapseButtonRect.fX - 6;
 		fIconSize = __xuiWindowMin(tResolved.fIconSize, __xuiWindowMin(tTitle.fH, iTextRight - tText.fX));
-		if ( fIconSize > 0.0f && pData->bHasIcon && pData->pIconSurface != NULL && pProxy->drawSurface != NULL ) {
+		if ( fIconSize > 0.0f && pData->bHasIcon && pData->pIconSurface != NULL ) {
 			tIcon = xuiInternalRectFromFloatNearest(tTitle.fX + 8.0f,
 				tTitle.fY + (tTitle.fH - fIconSize) * 0.5f, fIconSize, fIconSize);
-			iRet = pProxy->drawSurface(pProxy, pDraw, pData->pIconSurface, pData->tIconSrc, xuiInternalSnapRect(tIcon), XUI_COLOR_RGBA(255, 255, 255, 255), 0);
+			iRet = xuiInternalDrawSurface(pProxy, pDraw, pData->pIconSurface, pData->tIconSrc, xuiInternalSnapRect(tIcon), XUI_COLOR_RGBA(255, 255, 255, 255), 0);
 			if ( iRet != XUI_OK ) return iRet;
 			tText.fX = tIcon.fX + tIcon.fW + 8.0f;
 		}
 		tText.fW = iTextRight - tText.fX;
-		if ( tText.fW > 0 && pProxy->drawText != NULL && pData->sTitle[0] != '\0' ) {
+		if ( tText.fW > 0 && pData->sTitle[0] != '\0' ) {
 			xui_font pFont = __xuiWindowTitleFont(pWidget, pData);
 			if ( pFont != NULL ) {
-				iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){
+				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){
 					.iSize = sizeof(xui_text_item_t), .pFont = pFont, .sText = pData->sTitle,
 					.iTextSize = -1, .iFlags = XUI_TEXT_SHAPE_DEFAULT},
 					tText, iTitleText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);

@@ -374,24 +374,24 @@ static void __xuiTabsResolveColors(xui_widget pWidget, const xui_tabs_data_t* pD
 
 static int __xuiTabsDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pProxy->drawRectFill == NULL) || (pDraw == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiTabsAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
 }
 
 static int __xuiTabsDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pProxy->drawRectStroke == NULL) || (pDraw == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiTabsAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), 1.0f, iColor);
+	return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), 1.0f, iColor);
 }
 
 static int __xuiTabsDrawEdgeRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor, int bLeft, int bTop, int bRight, int bBottom)
@@ -423,13 +423,13 @@ static int __xuiTabsDrawEdgeRect(xui_proxy pProxy, xui_draw_context pDraw, xui_r
 
 static int __xuiTabsDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pProxy->drawLine == NULL) || (pDraw == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( __xuiTabsAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return pProxy->drawLine(pProxy, pDraw,
+	return xuiInternalDrawLine(pProxy, pDraw,
 		xuiInternalSnapPixel(fX0), xuiInternalSnapPixel(fY0),
 		xuiInternalSnapPixel(fX1), xuiInternalSnapPixel(fY1),
 		1.0f, iColor);
@@ -440,8 +440,8 @@ static int __xuiTabsDrawCircle(xui_proxy pProxy, xui_draw_context pDraw, float f
 	if ( (fRadius <= 0.0f) || (__xuiTabsAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pProxy->drawCircleFill != NULL) && (pDraw != NULL) ) {
-		return pProxy->drawCircleFill(pProxy, pDraw, fX, fY, fRadius, iColor);
+	if ( (pProxy != NULL) && (pDraw != NULL) ) {
+		return xuiInternalDrawCircleFill(pProxy, pDraw, fX, fY, fRadius, iColor);
 	}
 	return __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){fX - fRadius, fY - fRadius, fRadius * 2.0f, fRadius * 2.0f}, iColor);
 }
@@ -454,13 +454,13 @@ static int __xuiTabsDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui
 	if ( (sText == NULL) || (*sText == 0) || (pFont == NULL) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pProxy->drawText == NULL) || (pDraw == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiTabsAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawText(pProxy, pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags | XUI_TEXT_CLIP);
+	return xuiInternalDrawText(pProxy, pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags | XUI_TEXT_CLIP);
 }
 
 static int __xuiTabsButtonIndex(const xui_tabs_data_t* pData, xui_widget pButton)
@@ -1896,13 +1896,13 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 	}
 	if ( iRet != XUI_OK ) return iRet;
 	pFont = __xuiTabsResolveFont(pTabs, pData);
-	if ( pPage->pIcon != NULL && pProxy->drawSurface != NULL ) {
+	if ( pPage->pIcon != NULL ) {
 		tIcon = pPage->tIconRect;
 		tIcon.fX -= pPage->tTabRect.fX;
 		tIcon.fY -= pPage->tTabRect.fY;
 		if ( (tIcon.fW > 0.0f) && (tIcon.fH > 0.0f) &&
 		     (pPage->tIconSrc.fW > 0.0f) && (pPage->tIconSrc.fH > 0.0f) ) {
-			iRet = pProxy->drawSurface(pProxy, pDraw, pPage->pIcon, pPage->tIconSrc,
+			iRet = xuiInternalDrawSurface(pProxy, pDraw, pPage->pIcon, pPage->tIconSrc,
 				tIcon, XUI_COLOR_RGBA(255, 255, 255, 255), 0);
 			if ( iRet != XUI_OK ) return iRet;
 		}

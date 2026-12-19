@@ -371,8 +371,8 @@ static int __xuiCarouselDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_r
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiCarouselAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pProxy->drawRectFill != NULL) && (pDraw != NULL) ) {
-		return pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	if ( (pProxy != NULL) && (pDraw != NULL) ) {
+		return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
@@ -383,9 +383,7 @@ static int __xuiCarouselDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui
 		return XUI_OK;
 	}
 	if ( (pProxy != NULL) && (pDraw != NULL) ) {
-		if ( pProxy->drawRectStroke != NULL ) {
-			return pProxy->drawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), fWidth, iColor);
-		}
+		return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), fWidth, iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
@@ -395,8 +393,8 @@ static int __xuiCarouselDrawCircle(xui_proxy pProxy, xui_draw_context pDraw, flo
 	if ( (fRadius <= 0.0f) || (__xuiCarouselAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pProxy->drawCircleFill != NULL) && (pDraw != NULL) ) {
-		return pProxy->drawCircleFill(pProxy, pDraw, xuiInternalSnapPixel(fX), xuiInternalSnapPixel(fY), fRadius, iColor);
+	if ( (pProxy != NULL) && (pDraw != NULL) ) {
+		return xuiInternalDrawCircleFill(pProxy, pDraw, xuiInternalSnapPixel(fX), xuiInternalSnapPixel(fY), fRadius, iColor);
 	}
 	return __xuiCarouselDrawFill(pProxy, pDraw,
 		(xui_rect_t){fX - fRadius, fY - fRadius, fRadius * 2.0f, fRadius * 2.0f},
@@ -408,8 +406,8 @@ static int __xuiCarouselDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float
 	if ( __xuiCarouselAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pProxy->drawLine != NULL) && (pDraw != NULL) ) {
-		return pProxy->drawLine(pProxy, pDraw,
+	if ( (pProxy != NULL) && (pDraw != NULL) ) {
+		return xuiInternalDrawLine(pProxy, pDraw,
 			xuiInternalSnapPixel(fX0), xuiInternalSnapPixel(fY0),
 			xuiInternalSnapPixel(fX1), xuiInternalSnapPixel(fY1),
 			fWidth, iColor);

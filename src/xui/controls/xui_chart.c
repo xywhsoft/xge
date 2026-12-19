@@ -540,19 +540,16 @@ static int __xuiChartPlotClipBegin(xui_proxy pProxy, xui_draw_context pDraw, xui
 	     (pHadOldClip == NULL) || (pActive == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( (pProxy->drawClipGet == NULL) || (pProxy->drawClipSet == NULL) || (pProxy->drawClipClear == NULL) ) {
-		return XUI_OK;
-	}
 	memset(&tOldClip, 0, sizeof(tOldClip));
 	bHadOldClip = 0;
-	iRet = pProxy->drawClipGet(pProxy, pDraw, &tOldClip, &bHadOldClip);
+	iRet = xuiInternalDrawClipGet(pProxy, pDraw, &tOldClip, &bHadOldClip);
 	if ( iRet != XUI_OK ) return iRet;
 	*pOldClip = tOldClip;
 	*pHadOldClip = bHadOldClip ? 1 : 0;
 	if ( bHadOldClip ) {
 		tClip = __xuiChartIntersectRect(tClip, tOldClip);
 	}
-	iRet = pProxy->drawClipSet(pProxy, pDraw, xuiInternalSnapRect(tClip));
+	iRet = xuiInternalDrawClipSet(pProxy, pDraw, xuiInternalSnapRect(tClip));
 	if ( iRet != XUI_OK ) return iRet;
 	*pActive = 1;
 	return XUI_OK;
@@ -562,10 +559,10 @@ static int __xuiChartPlotClipEnd(xui_proxy pProxy, xui_draw_context pDraw, xui_r
 	int bHadOldClip, int bActive)
 {
 	if ( !bActive ) return XUI_OK;
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pProxy->drawClipSet == NULL) || (pProxy->drawClipClear == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	return bHadOldClip ? pProxy->drawClipSet(pProxy, pDraw, tOldClip) : pProxy->drawClipClear(pProxy, pDraw);
+	return bHadOldClip ? xuiInternalDrawClipSet(pProxy, pDraw, tOldClip) : xuiInternalDrawClipClear(pProxy, pDraw);
 }
 
 static double __xuiChartSeriesPointX(const xui_chart_data_t* pData, const xui_chart_series_t* pSeries, int iPoint)
@@ -1162,14 +1159,14 @@ static int __xuiChartDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xu
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	if ( (pProxy == NULL) || (pProxy->drawText == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == 0) || ((iColor & 0xffu) == 0u) ) {
+	if ( (pProxy == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == 0) || ((iColor & 0xffu) == 0u) ) {
 		return XUI_OK;
 	}
 	tRect = xuiInternalSnapRect(tRect);
 	if ( (tRect.fW <= 0) || (tRect.fH <= 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawText(pProxy, pDraw, pTextItem, tRect, iColor, iFlags);
+	return xuiInternalDrawText(pProxy, pDraw, pTextItem, tRect, iColor, iFlags);
 }
 
 static int __xuiChartDrawablePoint(float fX, float fY)
@@ -1193,18 +1190,18 @@ static int __xuiChartDrawSymbol(xui_proxy pProxy, xui_draw_context pDraw, float 
 	}
 	r = fSize * 0.5f;
 	if ( iSymbol == XUI_CHART_SYMBOL_RECT ) {
-		return pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect((xui_rect_t){fX - r, fY - r, fSize, fSize}), iColor);
+		return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect((xui_rect_t){fX - r, fY - r, fSize, fSize}), iColor);
 	}
 	if ( iSymbol == XUI_CHART_SYMBOL_TRIANGLE ) {
-		return pProxy->drawTriangleFill(pProxy, pDraw, (xui_vec2_t){fX, fY - r}, (xui_vec2_t){fX + r, fY + r}, (xui_vec2_t){fX - r, fY + r}, iColor);
+		return xuiInternalDrawTriangleFill(pProxy, pDraw, (xui_vec2_t){fX, fY - r}, (xui_vec2_t){fX + r, fY + r}, (xui_vec2_t){fX - r, fY + r}, iColor);
 	}
 	if ( iSymbol == XUI_CHART_SYMBOL_DIAMOND ) {
 		int iRet;
-		iRet = pProxy->drawTriangleFill(pProxy, pDraw, (xui_vec2_t){fX, fY - r}, (xui_vec2_t){fX + r, fY}, (xui_vec2_t){fX, fY + r}, iColor);
-		if ( iRet == XUI_OK ) iRet = pProxy->drawTriangleFill(pProxy, pDraw, (xui_vec2_t){fX, fY - r}, (xui_vec2_t){fX, fY + r}, (xui_vec2_t){fX - r, fY}, iColor);
+		iRet = xuiInternalDrawTriangleFill(pProxy, pDraw, (xui_vec2_t){fX, fY - r}, (xui_vec2_t){fX + r, fY}, (xui_vec2_t){fX, fY + r}, iColor);
+		if ( iRet == XUI_OK ) iRet = xuiInternalDrawTriangleFill(pProxy, pDraw, (xui_vec2_t){fX, fY - r}, (xui_vec2_t){fX, fY + r}, (xui_vec2_t){fX - r, fY}, iColor);
 		return iRet;
 	}
-	return pProxy->drawCircleFill(pProxy, pDraw, fX, fY, r, iColor);
+	return xuiInternalDrawCircleFill(pProxy, pDraw, fX, fY, r, iColor);
 }
 
 static int __xuiChartSeriesValueRange(const xui_chart_series_t* pSeries, double* pMinValue, double* pMaxValue)
@@ -1250,15 +1247,15 @@ static int __xuiChartDrawAxes(xui_proxy pProxy, xui_draw_context pDraw, xui_char
 			break;
 		}
 	}
-	iRet = pProxy->drawRectFill(pProxy, pDraw, tPlot, pData->iPlotColor);
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tPlot, pData->iPlotColor);
 	if ( iRet != XUI_OK ) return iRet;
 	for ( i = 0; i <= 4; i++ ) {
 		float x = tPlot.fX + tPlot.fW * (float)i / 4.0f;
 		float y = tPlot.fY + tPlot.fH * (float)i / 4.0f;
 		char sText[48];
-		iRet = pProxy->drawLine(pProxy, pDraw, x, tPlot.fY, x, tPlot.fY + tPlot.fH, 1.0f, pData->iGridColor);
+		iRet = xuiInternalDrawLine(pProxy, pDraw, x, tPlot.fY, x, tPlot.fY + tPlot.fH, 1.0f, pData->iGridColor);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = pProxy->drawLine(pProxy, pDraw, tPlot.fX, y, tPlot.fX + tPlot.fW, y, 1.0f, pData->iGridColor);
+		iRet = xuiInternalDrawLine(pProxy, pDraw, tPlot.fX, y, tPlot.fX + tPlot.fW, y, 1.0f, pData->iGridColor);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( pData->pFont != NULL ) {
 			if ( __xuiChartHasVisibleBar(pData, XUI_CHART_BAR_HORIZONTAL) && (iLabelSeries >= 0) ) {
@@ -1304,9 +1301,9 @@ static int __xuiChartDrawAxes(xui_proxy pProxy, xui_draw_context pDraw, xui_char
 			}
 		}
 	}
-	iRet = pProxy->drawLine(pProxy, pDraw, tPlot.fX, tPlot.fY + tPlot.fH, tPlot.fX + tPlot.fW, tPlot.fY + tPlot.fH, 1.0f, pData->iAxisColor);
+	iRet = xuiInternalDrawLine(pProxy, pDraw, tPlot.fX, tPlot.fY + tPlot.fH, tPlot.fX + tPlot.fW, tPlot.fY + tPlot.fH, 1.0f, pData->iAxisColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return pProxy->drawLine(pProxy, pDraw, tPlot.fX, tPlot.fY, tPlot.fX, tPlot.fY + tPlot.fH, 1.0f, pData->iAxisColor);
+	return xuiInternalDrawLine(pProxy, pDraw, tPlot.fX, tPlot.fY, tPlot.fX, tPlot.fY + tPlot.fH, 1.0f, pData->iAxisColor);
 }
 
 /* Only keep the four samples needed by the current Catmull-Rom span.
@@ -1333,9 +1330,9 @@ static int __xuiChartAreaSpan(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2
 		/* Split at zero so translucent triangles never overlap across the baseline. */
 		float x = a.fX + (b.fX - a.fX) * ((y - a.fY) / (b.fY - a.fY));
 		vertices[4] = (xui_mesh_vertex_t){x, y, color};
-		return pProxy->drawMeshTriangles(pProxy, pDraw, vertices, 5, split, 6, 0);
+		return xuiInternalDrawMeshTriangles(pProxy, pDraw, vertices, 5, split, 6, 0);
 	}
-	return pProxy->drawMeshTriangles(pProxy, pDraw, vertices, 4, span, 6, 0);
+	return xuiInternalDrawMeshTriangles(pProxy, pDraw, vertices, 4, span, 6, 0);
 }
 
 typedef struct xui_chart_dash_t {
@@ -1382,7 +1379,7 @@ static int __xuiChartDashSpan(xui_proxy pProxy, xui_draw_context pDraw, xui_rect
 	for ( double pos = 0; pos < distance; index++ ) {
 		double end = fmin(distance, pos + (dash->lengths[index % dash->count] - phase));
 		if ( !(index & 1u) ) {
-			int ret = pProxy->drawLine(pProxy, pDraw, (float)(x + pos * dx), (float)(y + pos * dy),
+			int ret = xuiInternalDrawLine(pProxy, pDraw, (float)(x + pos * dx), (float)(y + pos * dy),
 				(float)(x + end * dx), (float)(y + end * dy), 2.0f, color);
 			if ( ret != XUI_OK ) return ret;
 		}
@@ -1398,7 +1395,6 @@ static int __xuiChartDrawLineSeries(xui_proxy pProxy, xui_draw_context pDraw, xu
 	int count = __xuiChartSeriesSampleCount(pSeries);
 	if ( pSeries->iLodStride > pData->iLastLodStride ) pData->iLastLodStride = pSeries->iLodStride;
 	if ( count < 1 ) return XUI_OK;
-	if ( pSeries->bAreaFill && !pProxy->drawMeshTriangles ) return XUI_ERROR_UNSUPPORTED;
 	uint32_t stroke = __xuiChartAnimatedColor(pData, pSeries->iColor);
 	uint32_t fill = __xuiChartAnimatedColor(pData, pSeries->iAreaColor);
 	float baseline = __xuiChartMapY(pData, 0.0);
@@ -1437,7 +1433,7 @@ static int __xuiChartDrawLineSeries(xui_proxy pProxy, xui_draw_context pDraw, xu
 				int ret;
 				if ( area ) ret = __xuiChartAreaSpan(pProxy, pDraw, start, end, baseline, fill);
 				else if ( dash.count ) ret = __xuiChartDashSpan(pProxy, pDraw, pData->tPlotRect, &dash, start, end, stroke);
-				else ret = pProxy->drawLine(pProxy, pDraw, start.fX, start.fY, end.fX, end.fY, 2.0f, stroke);
+				else ret = xuiInternalDrawLine(pProxy, pDraw, start.fX, start.fY, end.fX, end.fY, 2.0f, stroke);
 				if ( ret != XUI_OK ) return ret;
 				start = end;
 			}
@@ -1590,7 +1586,7 @@ static int __xuiChartDrawBarSeries(xui_proxy pProxy, xui_draw_context pDraw, xui
 		xui_rect_t tBar = __xuiChartVisibleBarRect(pData, iSeries, i, tLayout, NULL);
 		if ( tBar.fW > 0.0f && tBar.fH > 0.0f ) {
 			uint32_t iColor = pSeries->pPoints[i].color != 0 ? pSeries->pPoints[i].color : pSeries->iColor;
-			int iRet = pProxy->drawRectFill(pProxy, pDraw, tBar,
+			int iRet = xuiInternalDrawRectFill(pProxy, pDraw, tBar,
 				bAnimate ? __xuiChartAnimatedColor(pData, iColor) : iColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
@@ -1779,7 +1775,7 @@ static int __xuiChartDrawPieSliceMesh(xui_proxy pProxy, xui_draw_context pDraw, 
 	int s;
 	int iRet;
 
-	if ( (pProxy == NULL) || (pProxy->drawMeshTriangles == NULL) ) {
+	if ( (pProxy == NULL) ) {
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	if ( iSteps < 2 ) {
@@ -1823,7 +1819,7 @@ static int __xuiChartDrawPieSliceMesh(xui_proxy pProxy, xui_draw_context pDraw, 
 			arrIndices[iIndex + 5] = (uint32_t)(iBase + 1);
 		}
 	}
-	iRet = pProxy->drawMeshTriangles(pProxy, pDraw, arrVertices, iVertexCount, arrIndices, iIndexCount, 0);
+	iRet = xuiInternalDrawMeshTriangles(pProxy, pDraw, arrVertices, iVertexCount, arrIndices, iIndexCount, 0);
 	return iRet;
 }
 
@@ -1853,12 +1849,12 @@ static int __xuiChartDrawPieSeries(xui_proxy pProxy, xui_draw_context pDraw, xui
 				xui_vec2_t tInner0 = {fCx + (float)cos(a0) * fInnerRadius, fCy + (float)sin(a0) * fInnerRadius};
 				xui_vec2_t tInner1 = {fCx + (float)cos(a1) * fInnerRadius, fCy + (float)sin(a1) * fInnerRadius};
 				if ( fInnerRadius <= 0.0f ) {
-					iRet = pProxy->drawTriangleFill(pProxy, pDraw, (xui_vec2_t){fCx, fCy}, tOuter0, tOuter1, iColor);
+					iRet = xuiInternalDrawTriangleFill(pProxy, pDraw, (xui_vec2_t){fCx, fCy}, tOuter0, tOuter1, iColor);
 					if ( iRet != XUI_OK ) return iRet;
 				} else {
-					iRet = pProxy->drawTriangleFill(pProxy, pDraw, tOuter0, tOuter1, tInner1, iColor);
+					iRet = xuiInternalDrawTriangleFill(pProxy, pDraw, tOuter0, tOuter1, tInner1, iColor);
 					if ( iRet != XUI_OK ) return iRet;
-					iRet = pProxy->drawTriangleFill(pProxy, pDraw, tOuter0, tInner1, tInner0, iColor);
+					iRet = xuiInternalDrawTriangleFill(pProxy, pDraw, tOuter0, tInner1, tInner0, iColor);
 					if ( iRet != XUI_OK ) return iRet;
 				}
 			}
@@ -1887,7 +1883,7 @@ static int __xuiChartDrawLegend(xui_widget pWidget, xui_proxy pProxy, xui_draw_c
 		xui_rect_t tSwatch = {fX, fY + (float)i * 20.0f + 4.0f, 10.0f, 10.0f};
 		xui_rect_t tText = {fX + 16.0f, fY + (float)i * 20.0f, 90.0f, 18.0f};
 		uint32_t iColor = pData->arrSeries[i].bVisible ? pData->arrSeries[i].iColor : iHiddenColor;
-		int iRet = pProxy->drawRectFill(pProxy, pDraw, tSwatch, iColor);
+		int iRet = xuiInternalDrawRectFill(pProxy, pDraw, tSwatch, iColor);
 		if ( iRet != XUI_OK ) return iRet;
 		iRet = __xuiChartDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=pData->arrSeries[i].sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, pData->iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
@@ -2152,12 +2148,10 @@ static int __xuiChartDrawSelection(xui_widget pWidget, xui_proxy pProxy, xui_dra
 	if ( bDrawOverlay && pData->bBrushRange && !__xuiChartHasVisiblePie(pData) ) {
 		tBrush = __xuiChartRangeToRect(pData, pData->fBrushMinX, pData->fBrushMaxX, pData->fBrushMinY, pData->fBrushMaxY);
 		if ( (tBrush.fW > 0.0f) && (tBrush.fH > 0.0f) ) {
-			iRet = pProxy->drawRectFill(pProxy, pDraw, tBrush, iBrushColor);
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tBrush, iBrushColor);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( pProxy->drawRectStroke != NULL ) {
-				iRet = pProxy->drawRectStroke(pProxy, pDraw, tBrush, 1.0f, iBrushBorderColor);
-				if ( iRet != XUI_OK ) return iRet;
-			}
+			iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tBrush, 1.0f, iBrushBorderColor);
+			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
 	pHit = (pData->tSelected.iPart != XUI_CHART_HIT_NONE) ? &pData->tSelected : &pData->tHover;
@@ -2169,7 +2163,7 @@ static int __xuiChartDrawSelection(xui_widget pWidget, xui_proxy pProxy, xui_dra
 		return XUI_OK;
 	}
 	if ( bDrawOverlay ) {
-		iRet = pProxy->drawCircleStroke(pProxy, pDraw, pHit->fX, pHit->fY, 7.0f, 2.0f, iSelectionColor);
+		iRet = xuiInternalDrawCircleStroke(pProxy, pDraw, pHit->fX, pHit->fY, 7.0f, 2.0f, iSelectionColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( bDrawTooltip && pData->bTooltipVisible && (pData->pFont != NULL) &&
@@ -2200,7 +2194,7 @@ static int __xuiChartDrawSelection(xui_widget pWidget, xui_proxy pProxy, xui_dra
 			memcpy(sText, sDefault, strlen(sDefault) + 1u);
 		}
 		xuiInternalUtf8TrimIncomplete(sText);
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tTip, iTooltipColor);
+		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tTip, iTooltipColor);
 		if ( iRet != XUI_OK ) return iRet;
 		iRet = __xuiChartDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTip, iTooltipTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
@@ -2242,8 +2236,7 @@ static int __xuiChartCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	tRenderData = *pOwnerData;
 	pData = &tRenderData;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy == NULL) || (pProxy->drawRectFill == NULL) || (pProxy->drawLine == NULL) ||
-	     (pProxy->drawCircleFill == NULL) || (pProxy->drawTriangleFill == NULL) || (pProxy->drawText == NULL) ) {
+	if ( (pProxy == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	__xuiChartApplyStyleColors(pWidget, pData);
@@ -2255,7 +2248,7 @@ static int __xuiChartCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	memset(&tOldClip, 0, sizeof(tOldClip));
 	bHadOldClip = 0;
 	bClipActive = 0;
-	iRet = pProxy->drawRectFill(pProxy, pDraw, tContent, pData->iBackgroundColor);
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tContent, pData->iBackgroundColor);
 	if ( iRet != XUI_OK ) goto cleanup;
 	iRet = __xuiChartDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=pData->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tContent.fX + 8.0f, tContent.fY + 4.0f, tContent.fW - 16.0f, 24.0f}, pData->iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	if ( iRet != XUI_OK ) goto cleanup;
@@ -2270,7 +2263,7 @@ static int __xuiChartCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 		iRet = __xuiChartDrawAxes(pProxy, pDraw, pData);
 		if ( iRet != XUI_OK ) goto cleanup;
 	} else {
-		iRet = pProxy->drawRectFill(pProxy, pDraw, pData->tPlotRect, pData->iPlotColor);
+		iRet = xuiInternalDrawRectFill(pProxy, pDraw, pData->tPlotRect, pData->iPlotColor);
 		if ( iRet != XUI_OK ) goto cleanup;
 	}
 	iRet = __xuiChartPlotClipBegin(pProxy, pDraw, pData->tPlotRect, &tOldClip, &bHadOldClip, &bClipActive);
@@ -2299,12 +2292,12 @@ static int __xuiChartCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	iRet = __xuiChartDrawLegend(pWidget, pProxy, pDraw, pData, tContent);
 	if ( iRet != XUI_OK ) goto cleanup;
 	if ( xuiWidgetGetEffectiveEnabled(pWidget) &&
-		xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget && pProxy->drawRectStroke != NULL ) {
+		xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
 		xui_rect_t tFocus = {tContent.fX + 1, tContent.fY + 1, tContent.fW - 2, tContent.fH - 2};
-		iRet = pProxy->drawRectStroke(pProxy, pDraw, tFocus, 1.0f, pData->iAxisColor);
+		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tFocus, 1.0f, pData->iAxisColor);
 		if ( iRet != XUI_OK ) goto cleanup;
 		if ( pData->tSelected.iPart == XUI_CHART_HIT_LEGEND ) {
-			iRet = pProxy->drawRectStroke(pProxy, pDraw, pData->tSelected.tRect, 1.0f, pData->iTextColor);
+			iRet = xuiInternalDrawRectStroke(pProxy, pDraw, pData->tSelected.tRect, 1.0f, pData->iTextColor);
 			if ( iRet != XUI_OK ) goto cleanup;
 		}
 	}

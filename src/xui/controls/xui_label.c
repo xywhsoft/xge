@@ -382,7 +382,7 @@ static int __xuiLabelCacheRenderImpl(xui_widget pWidget, xui_draw_context pDraw,
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	__xuiLabelResolve(pWidget, pData, &tDesc, &iTextColor);
-	if ( (tDesc.pFont == NULL) || (pProxy->drawText == NULL) || ((iTextColor & 0xffu) == 0u) ||
+	if ( (tDesc.pFont == NULL) || ((iTextColor & 0xffu) == 0u) ||
 	     (tDesc.sText == NULL) || (tDesc.sText[0] == '\0') ) {
 		return XUI_OK;
 	}

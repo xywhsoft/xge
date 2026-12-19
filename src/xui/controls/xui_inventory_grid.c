@@ -1590,8 +1590,8 @@ static int __xuiInventoryDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiInventoryAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pProxy->drawRectFill != NULL) && (pDraw != NULL) ) {
-		return pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	if ( (pProxy != NULL) && (pDraw != NULL) ) {
+		return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
@@ -1610,9 +1610,7 @@ static int __xuiInventoryDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xu
 		return XUI_OK;
 	}
 	if ( (pProxy != NULL) && (pDraw != NULL) ) {
-		if ( pProxy->drawRectStroke != NULL ) {
-			return pProxy->drawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), fWidth, iColor);
-		}
+		return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), fWidth, iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
@@ -1625,10 +1623,10 @@ static int __xuiInventoryDrawText(xui_proxy pProxy, xui_draw_context pDraw, cons
 	if ( (sText == NULL) || (sText[0] == '\0') || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiInventoryAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pProxy->drawText == NULL) || (pDraw == NULL) || (pFont == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) || (pFont == NULL) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawText(pProxy, pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags | XUI_TEXT_CLIP);
+	return xuiInternalDrawText(pProxy, pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags | XUI_TEXT_CLIP);
 }
 
 static xui_vec2_t __xuiInventoryMeasureText(xui_proxy pProxy, xui_font pFont, const char* sText)
@@ -1801,7 +1799,7 @@ static int __xuiInventoryTooltipPaint(xui_context pContext, xui_widget pOwner, x
 	iRet = __xuiInventoryDrawStroke(pProxy, pDraw, tIcon, 1.0f, iQuality);
 	if ( iRet != XUI_OK ) return iRet;
 	tIconInner = xuiInternalInsetRect(tIcon, 6.0f);
-	if ( (pSlot->pIcon != NULL) && (pProxy->drawSurface != NULL) ) {
+	if ( (pSlot->pIcon != NULL) ) {
 		memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
 		if ( pProxy->surfaceGetDesc != NULL ) {
 			(void)pProxy->surfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
@@ -1813,7 +1811,7 @@ static int __xuiInventoryTooltipPaint(xui_context pContext, xui_widget pOwner, x
 			tSrc.fW = (tSurfaceDesc.iWidth > 0) ? (float)tSurfaceDesc.iWidth : tResolved.tLayout.fSlotSize;
 			tSrc.fH = (tSurfaceDesc.iHeight > 0) ? (float)tSurfaceDesc.iHeight : tResolved.tLayout.fSlotSize;
 		}
-		iRet = pProxy->drawSurface(pProxy, pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIconInner), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
+		iRet = xuiInternalDrawSurface(pProxy, pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIconInner), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	} else {
 		iRet = __xuiInventoryDrawRectFill(pProxy, pDraw, tIconInner, iQuality);
@@ -1912,7 +1910,7 @@ static int __xuiInventoryDrawCooldownRadial(xui_proxy pProxy, xui_draw_context p
 	if ( (fRate <= 0.0f) || (tSlot.fW <= 0.0f) || (tSlot.fH <= 0.0f) || (__xuiInventoryAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pProxy->drawMeshTriangles == NULL) || (pDraw == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	fCenterX = tSlot.fX + tSlot.fW * 0.5f;
@@ -1943,7 +1941,7 @@ static int __xuiInventoryDrawCooldownRadial(xui_proxy pProxy, xui_draw_context p
 		arrIndices[i * 3 + 1] = (uint32_t)(i + 1);
 		arrIndices[i * 3 + 2] = (uint32_t)(i + 2);
 	}
-	return pProxy->drawMeshTriangles(pProxy, pDraw, arrVertices, iSegments + 2, arrIndices, iSegments * 3, 0);
+	return xuiInternalDrawMeshTriangles(pProxy, pDraw, arrVertices, iSegments + 2, arrIndices, iSegments * 3, 0);
 }
 
 static size_t __xuiInventoryPainterPosition(const xui_inventory_grid_data_t* pData, int iSlot)
@@ -2090,7 +2088,7 @@ static int __xuiInventoryDrawSlot(xui_widget pWidget, xui_proxy pProxy, xui_draw
 	}
 	iRet = __xuiInventoryDrawStroke(pProxy, pDraw, tSlot, pResolved->tLayout.fBorderWidth, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( (pSlot->pIcon != NULL) && (pProxy->drawSurface != NULL) ) {
+	if ( (pSlot->pIcon != NULL) ) {
 		memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
 		if ( pProxy->surfaceGetDesc != NULL ) {
 			(void)pProxy->surfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
@@ -2103,7 +2101,7 @@ static int __xuiInventoryDrawSlot(xui_widget pWidget, xui_proxy pProxy, xui_draw
 			tSrc.fH = (tSurfaceDesc.iHeight > 0) ? (float)tSurfaceDesc.iHeight : pResolved->tLayout.fSlotSize;
 		}
 		tIcon = xuiInternalInsetRect(tSlot, pResolved->tLayout.fIconPadding);
-		iRet = pProxy->drawSurface(pProxy, pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIcon), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
+		iRet = xuiInternalDrawSurface(pProxy, pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIcon), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	} else if ( pSlot->sText[0] != '\0' ) {
 		tText = xuiInternalInsetRect(tSlot, 5.0f);
@@ -2242,7 +2240,7 @@ static int __xuiInventoryDrawDragPreview(xui_proxy pProxy, xui_draw_context pDra
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiInventoryDrawStroke(pProxy, pDraw, tSlot, 1.0f, (pSlot->iQualityColor != 0u) ? pSlot->iQualityColor : pResolved->tColors.iFocusColor);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( (pSlot->pIcon != NULL) && (pProxy != NULL) && (pProxy->drawSurface != NULL) ) {
+	if ( (pSlot->pIcon != NULL) && (pProxy != NULL) ) {
 		memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
 		if ( pProxy->surfaceGetDesc != NULL ) {
 			(void)pProxy->surfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
@@ -2255,7 +2253,7 @@ static int __xuiInventoryDrawDragPreview(xui_proxy pProxy, xui_draw_context pDra
 			tSrc.fH = (tSurfaceDesc.iHeight > 0) ? (float)tSurfaceDesc.iHeight : pResolved->tLayout.fSlotSize;
 		}
 		tIcon = xuiInternalInsetRect(tSlot, pResolved->tLayout.fIconPadding);
-		iRet = pProxy->drawSurface(pProxy, pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIcon), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
+		iRet = xuiInternalDrawSurface(pProxy, pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIcon), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	} else if ( pSlot->sText[0] != '\0' ) {
 		tText = xuiInternalInsetRect(tSlot, 5.0f);
@@ -2315,15 +2313,13 @@ static int __xuiInventoryCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		pData->tLastPaintRange = tRange;
 		if ( !pData->bDragging || tViewport.fW <= 0.0f || tViewport.fH <= 0.0f ) return XUI_OK;
 	}
-	if ( pProxy->drawClipGet != NULL && pProxy->drawClipSet != NULL && pProxy->drawClipClear != NULL ) {
-		iRet = pProxy->drawClipGet(pProxy, pDraw, &tOldClip, &bHadClip);
-		if ( iRet != XUI_OK ) return iRet;
-		xui_rect_t tClip = bHadClip ? __xuiInventoryIntersectRect(tViewport, tOldClip) : tViewport;
-		if ( tClip.fW <= 0.0f || tClip.fH <= 0.0f ) return XUI_OK;
-		iRet = pProxy->drawClipSet(pProxy, pDraw, tClip);
-		if ( iRet != XUI_OK ) return iRet;
-		bRestoreClip = true;
-	}
+	iRet = xuiInternalDrawClipGet(pProxy, pDraw, &tOldClip, &bHadClip);
+	if ( iRet != XUI_OK ) return iRet;
+	xui_rect_t tClip = bHadClip ? __xuiInventoryIntersectRect(tViewport, tOldClip) : tViewport;
+	if ( tClip.fW <= 0.0f || tClip.fH <= 0.0f ) return XUI_OK;
+	iRet = xuiInternalDrawClipSet(pProxy, pDraw, tClip);
+	if ( iRet != XUI_OK ) return iRet;
+	bRestoreClip = true;
 	iPainted = 0;
 	bool bInterrupted = false;
 	for ( iRow = tRange.iFirstRow; iRow >= 0 && iRow <= tRange.iLastRow; iRow++ ) {
@@ -2349,7 +2345,7 @@ static int __xuiInventoryCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	iRet = __xuiInventoryDrawDragPreview(pProxy, pDraw, pData, &tResolved);
 restore:
 	if ( bRestoreClip ) {
-		int iClipRet = bHadClip ? pProxy->drawClipSet(pProxy, pDraw, tOldClip) : pProxy->drawClipClear(pProxy, pDraw);
+		int iClipRet = bHadClip ? xuiInternalDrawClipSet(pProxy, pDraw, tOldClip) : xuiInternalDrawClipClear(pProxy, pDraw);
 		if ( iRet == XUI_OK ) iRet = iClipRet;
 	}
 	return iRet;

@@ -837,7 +837,7 @@ static int __xuiTagInputDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_r
 	if ( __xuiTagInputAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return (pProxy->drawRectFill != NULL) ? pProxy->drawRectFill(pProxy, pDraw, tRect, iColor) : XUI_OK;
+	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
 }
 
 static int __xuiTagInputDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
@@ -846,7 +846,7 @@ static int __xuiTagInputDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui
 		return XUI_OK;
 	}
 	tRect = xuiInternalStrokeCenterRectInside(tRect, fWidth, NULL);
-	return (pProxy->drawRectStroke != NULL) ? pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor) : XUI_OK;
+	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiTagInputDrawClose(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
@@ -857,7 +857,7 @@ static int __xuiTagInputDrawClose(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	float fY1;
 	int iRet;
 
-	if ( pProxy->drawLine == NULL || __xuiTagInputAlpha(iColor) == 0 ||
+	if ( __xuiTagInputAlpha(iColor) == 0 ||
 	     tRect.fW <= 0.0f || tRect.fH <= 0.0f ) {
 		return XUI_OK;
 	}
@@ -865,11 +865,11 @@ static int __xuiTagInputDrawClose(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	fY0 = tRect.fY + tRect.fH * 0.25f;
 	fX1 = tRect.fX + tRect.fW * 0.75f;
 	fY1 = tRect.fY + tRect.fH * 0.75f;
-	iRet = pProxy->drawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, 1.25f, iColor);
+	iRet = xuiInternalDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, 1.25f, iColor);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	return pProxy->drawLine(pProxy, pDraw, fX0, fY1, fX1, fY0, 1.25f, iColor);
+	return xuiInternalDrawLine(pProxy, pDraw, fX0, fY1, fX1, fY0, 1.25f, iColor);
 }
 
 static int __xuiTagInputContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
@@ -981,8 +981,8 @@ static int __xuiTagInputCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 		tText = tTag;
 		tText.fX += tResolved.fTagPaddingX;
 		tText.fW -= tResolved.fTagPaddingX * 2.0f + 18.0f;
-		if ( tText.fW > 0.0f && tResolved.pFont != NULL && pProxy->drawText != NULL ) {
-			iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=tResolved.arrTags[i], .iTextSize=(int)strlen(tResolved.arrTags[i]), .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, tResolved.iTagTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		if ( tText.fW > 0.0f && tResolved.pFont != NULL ) {
+			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=tResolved.arrTags[i], .iTextSize=(int)strlen(tResolved.arrTags[i]), .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, tResolved.iTagTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		iCloseColor = (i == pData->iHoverClose || i == pData->iActiveClose) ? tResolved.iTagCloseHoverColor : tResolved.iTagCloseColor;

@@ -6591,13 +6591,13 @@ static int __xuiTerminalDrawText(xui_proxy pProxy, xui_draw_context pDraw, const
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	if ( (pProxy == NULL) || (pProxy->drawText == NULL) || (pDraw == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') ) {
 		return XUI_OK;
 	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiTerminalAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return pProxy->drawText(pProxy, pDraw, pTextItem, xuiInternalRectFromFloatNearest(tRect.fX, tRect.fY, tRect.fW, tRect.fH), iColor, iFlags | XUI_TEXT_CLIP);
+	return xuiInternalDrawText(pProxy, pDraw, pTextItem, xuiInternalRectFromFloatNearest(tRect.fX, tRect.fY, tRect.fW, tRect.fH), iColor, iFlags | XUI_TEXT_CLIP);
 }
 
 static int __xuiTerminalRenderSearchHighlightLine(xui_proxy pProxy, xui_draw_context pDraw, xui_terminal_data_t* pData, int iLogicalLine, float fX, float fY, float fWidth)
@@ -6606,7 +6606,7 @@ static int __xuiTerminalRenderSearchHighlightLine(xui_proxy pProxy, xui_draw_con
 	int iStart;
 	int iEnd;
 
-	if ( pProxy == NULL || pDraw == NULL || pData == NULL || pProxy->drawRectFill == NULL ) return XUI_OK;
+	if ( pProxy == NULL || pDraw == NULL || pData == NULL ) return XUI_OK;
 	if ( __xuiTerminalAlpha(pData->iSearchHighlightColor) == 0 ) return XUI_OK;
 	if ( pData->iSearchLine != iLogicalLine || pData->iSearchLength <= 0 || pData->iSearchColumn < 0 ) return XUI_OK;
 	iStart = __xuiTerminalClampColumn(pData, pData->iSearchColumn);
@@ -6618,7 +6618,7 @@ static int __xuiTerminalRenderSearchHighlightLine(xui_proxy pProxy, xui_draw_con
 	tMatch.fH = pData->fCellHeight;
 	if ( tMatch.fW > fWidth - (tMatch.fX - fX) ) tMatch.fW = fWidth - (tMatch.fX - fX);
 	if ( tMatch.fW <= 0.0f ) return XUI_OK;
-	return pProxy->drawRectFill(pProxy, pDraw,
+	return xuiInternalDrawRectFill(pProxy, pDraw,
 		xuiInternalRectFromFloatNearest(tMatch.fX, tMatch.fY, tMatch.fW, tMatch.fH),
 		pData->iSearchHighlightColor);
 }
@@ -6666,7 +6666,7 @@ static int __xuiTerminalRenderSelectionLine(xui_proxy pProxy, xui_draw_context p
 	int iStart;
 	int iEnd;
 
-	if ( pProxy == NULL || pDraw == NULL || pData == NULL || pProxy->drawRectFill == NULL ) return XUI_OK;
+	if ( pProxy == NULL || pDraw == NULL || pData == NULL ) return XUI_OK;
 	if ( __xuiTerminalAlpha(pData->iSelectionColor) == 0 ) return XUI_OK;
 	if ( !__xuiTerminalSelectionColumns(pData, iLogicalLine, &iStart, &iEnd) ) return XUI_OK;
 	tSel.fX = fX + (float)iStart * pData->fCellWidth;
@@ -6675,7 +6675,7 @@ static int __xuiTerminalRenderSelectionLine(xui_proxy pProxy, xui_draw_context p
 	tSel.fH = pData->fCellHeight;
 	if ( tSel.fW > fWidth - (tSel.fX - fX) ) tSel.fW = fWidth - (tSel.fX - fX);
 	if ( tSel.fW <= 0.0f ) return XUI_OK;
-	return pProxy->drawRectFill(pProxy, pDraw,
+	return xuiInternalDrawRectFill(pProxy, pDraw,
 		xuiInternalRectFromFloatNearest(tSel.fX, tSel.fY, tSel.fW, tSel.fH),
 		pData->iSelectionColor);
 }
@@ -6686,13 +6686,13 @@ static int __xuiTerminalRenderHoverLinkLine(xui_proxy pProxy, xui_draw_context p
 	float fX1;
 	float fLineY;
 
-	if ( pProxy == NULL || pProxy->drawLine == NULL || pData == NULL ) return XUI_OK;
+	if ( pProxy == NULL || pData == NULL ) return XUI_OK;
 	if ( __xuiTerminalAlpha(pData->iLinkHoverColor) == 0 ) return XUI_OK;
 	if ( pData->sHoverLink == NULL || pData->iHoverLinkLine != iLogicalLine || pData->iHoverLinkLength <= 0 ) return XUI_OK;
 	fX0 = fX + (float)pData->iHoverLinkColumn * pData->fCellWidth;
 	fX1 = fX + (float)(pData->iHoverLinkColumn + pData->iHoverLinkLength) * pData->fCellWidth;
 	fLineY = fY + pData->fCellHeight - 2.0f;
-	return pProxy->drawLine(pProxy, pDraw, fX0, fLineY, fX1, fLineY, 1.0f, pData->iLinkHoverColor);
+	return xuiInternalDrawLine(pProxy, pDraw, fX0, fLineY, fX1, fLineY, 1.0f, pData->iLinkHoverColor);
 }
 
 static int __xuiTerminalCellUtf8(const xui_terminal_cell_t* pCell, char* sText, int iCapacity)
@@ -6721,9 +6721,9 @@ static int __xuiTerminalRenderStrike(xui_proxy pProxy, xui_draw_context pDraw,
 	xui_rect_t tTextRect, uint32_t iColor)
 {
 	float fY;
-	if ( pProxy == NULL || pProxy->drawLine == NULL ) return XUI_OK;
+	if ( pProxy == NULL ) return XUI_OK;
 	fY = tTextRect.fY + tTextRect.fH * 0.55f;
-	return pProxy->drawLine(pProxy, pDraw, tTextRect.fX, fY,
+	return xuiInternalDrawLine(pProxy, pDraw, tTextRect.fX, fY,
 		tTextRect.fX + tTextRect.fW, fY, 1.0f, iColor);
 }
 
@@ -6758,12 +6758,12 @@ static int __xuiTerminalRenderCellRow(xui_proxy pProxy, xui_draw_context pDraw,
 		if ( (pCells[x].iFlags & XUI_TERMINAL_CELL_INVERSE) != 0u ) {
 			iBg = __xuiTerminalResolveColor(pData, pCells[x].iFgColor, 1);
 		}
-		if ( iBg != pData->iBackgroundColor && __xuiTerminalAlpha(iBg) != 0 && pProxy != NULL && pProxy->drawRectFill != NULL ) {
+		if ( iBg != pData->iBackgroundColor && __xuiTerminalAlpha(iBg) != 0 && pProxy != NULL ) {
 			tCellRect.fX = fX + (float)x * pData->fCellWidth;
 			tCellRect.fY = fY;
 			tCellRect.fW = pData->fCellWidth;
 			tCellRect.fH = pData->fCellHeight;
-			iRet = pProxy->drawRectFill(pProxy, pDraw,
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw,
 				xuiInternalRectFromFloatNearest(tCellRect.fX, tCellRect.fY, tCellRect.fW, tCellRect.fH), iBg);
 			if ( iRet != XUI_OK ) return iRet;
 		}
@@ -6925,11 +6925,10 @@ static int __xuiTerminalClipBegin(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	if ( pProxy == NULL || pDraw == NULL || pOldClip == NULL || pHadOldClip == NULL || pActive == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( pProxy->drawClipGet == NULL || pProxy->drawClipSet == NULL || pProxy->drawClipClear == NULL ) return XUI_OK;
-	iRet = pProxy->drawClipGet(pProxy, pDraw, pOldClip, pHadOldClip);
+	iRet = xuiInternalDrawClipGet(pProxy, pDraw, pOldClip, pHadOldClip);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( *pHadOldClip ) tClip = __xuiTerminalIntersectRect(tClip, *pOldClip);
-	iRet = pProxy->drawClipSet(pProxy, pDraw,
+	iRet = xuiInternalDrawClipSet(pProxy, pDraw,
 		xuiInternalRectFromFloatNearest(tClip.fX, tClip.fY, tClip.fW, tClip.fH));
 	if ( iRet != XUI_OK ) return iRet;
 	*pActive = 1;
@@ -6940,10 +6939,10 @@ static int __xuiTerminalClipEnd(xui_proxy pProxy, xui_draw_context pDraw,
 	xui_rect_t tOldClip, int bHadOldClip, int bActive)
 {
 	if ( !bActive ) return XUI_OK;
-	if ( pProxy == NULL || pDraw == NULL || pProxy->drawClipSet == NULL || pProxy->drawClipClear == NULL ) {
+	if ( pProxy == NULL || pDraw == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	return bHadOldClip ? pProxy->drawClipSet(pProxy, pDraw, tOldClip) : pProxy->drawClipClear(pProxy, pDraw);
+	return bHadOldClip ? xuiInternalDrawClipSet(pProxy, pDraw, tOldClip) : xuiInternalDrawClipClear(pProxy, pDraw);
 }
 
 static int __xuiTerminalCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -7008,8 +7007,8 @@ static int __xuiTerminalCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 		return XUI_OK;
 	}
 	pData->bLastCaretBlinkVisible = bCaretBlinkVisible;
-	if ( bFullRender && pProxy->drawRectFill != NULL && __xuiTerminalAlpha(pData->iBackgroundColor) != 0 ) {
-		iRet = pProxy->drawRectFill(pProxy, pDraw,
+	if ( bFullRender && __xuiTerminalAlpha(pData->iBackgroundColor) != 0 ) {
+		iRet = xuiInternalDrawRectFill(pProxy, pDraw,
 			xuiInternalRectFromFloatNearest(tRect.fX, tRect.fY, tRect.fW, tRect.fH),
 			pData->iBackgroundColor);
 		if ( iRet != XUI_OK ) return iRet;
@@ -7031,8 +7030,8 @@ static int __xuiTerminalCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 			if ( iScreenLine < 0 || iScreenLine >= pData->iRows || pData->pDirtyRows == NULL || pData->pDirtyRows[iScreenLine] == 0u ) {
 				continue;
 			}
-			if ( pProxy->drawRectFill != NULL && __xuiTerminalAlpha(pData->iBackgroundColor) != 0 ) {
-				iRet = pProxy->drawRectFill(pProxy, pDraw,
+			if ( __xuiTerminalAlpha(pData->iBackgroundColor) != 0 ) {
+				iRet = xuiInternalDrawRectFill(pProxy, pDraw,
 					xuiInternalRectFromFloatNearest(tLineRect.fX, tLineRect.fY, tLineRect.fW, tLineRect.fH),
 					pData->iBackgroundColor);
 				if ( iRet != XUI_OK ) goto render_done;
@@ -7069,15 +7068,13 @@ static int __xuiTerminalCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 		if ( tIme.fW > 0.0f ) {
 			iRet = __xuiTerminalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText=pData->sImeText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tIme, pData->iForegroundColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP);
 			if ( iRet != XUI_OK ) goto render_done;
-			if ( pProxy->drawRectFill != NULL ) {
-				xui_rect_t tUnderline = {tIme.fX, tIme.fY + tIme.fH - 1.0f,
-					tIme.fW, 1.0f};
-				iRet = pProxy->drawRectFill(pProxy, pDraw,
-					xuiInternalRectFromFloatNearest(tUnderline.fX, tUnderline.fY, tUnderline.fW, tUnderline.fH),
-					pData->iImeAttribute == XUI_IME_ATTRIBUTE_INPUT_ERROR ?
-					XUI_COLOR_RGBA(220, 38, 38, 255) : pData->iCursorColor);
-				if ( iRet != XUI_OK ) goto render_done;
-			}
+			xui_rect_t tUnderline = {tIme.fX, tIme.fY + tIme.fH - 1.0f,
+				tIme.fW, 1.0f};
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw,
+				xuiInternalRectFromFloatNearest(tUnderline.fX, tUnderline.fY, tUnderline.fW, tUnderline.fH),
+				pData->iImeAttribute == XUI_IME_ATTRIBUTE_INPUT_ERROR ?
+				XUI_COLOR_RGBA(220, 38, 38, 255) : pData->iCursorColor);
+			if ( iRet != XUI_OK ) goto render_done;
 		}
 	}
 	bCursorBlink = pData->iCursorStyle == 0 || pData->iCursorStyle == 1 ||
@@ -7093,25 +7090,25 @@ static int __xuiTerminalCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 		if ( pData->iCursorStyle == 3 || pData->iCursorStyle == 4 ) {
 			tCursor.fY += tCursor.fH - 2.0f;
 			tCursor.fH = 2.0f;
-			iRet = pProxy->drawRectFill != NULL ? pProxy->drawRectFill(pProxy, pDraw,
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw,
 				xuiInternalRectFromFloatNearest(tCursor.fX, tCursor.fY, tCursor.fW, tCursor.fH),
-				pData->iCursorColor) : XUI_OK;
+				pData->iCursorColor);
 		} else if ( pData->iCursorStyle == 5 || pData->iCursorStyle == 6 ) {
 			tCursor.fW = 2.0f;
-			iRet = pProxy->drawRectFill != NULL ? pProxy->drawRectFill(pProxy, pDraw,
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw,
 				xuiInternalRectFromFloatNearest(tCursor.fX, tCursor.fY, tCursor.fW, tCursor.fH),
-				pData->iCursorColor) : XUI_OK;
+				pData->iCursorColor);
 		} else {
-			iRet = pProxy->drawRectStroke != NULL ? pProxy->drawRectStroke(pProxy, pDraw,
+			iRet = xuiInternalDrawRectStroke(pProxy, pDraw,
 				xuiInternalRectFromFloatNearest(tCursor.fX, tCursor.fY, tCursor.fW, tCursor.fH),
-				1.0f, pData->iCursorColor) : XUI_OK;
+				1.0f, pData->iCursorColor);
 		}
 		if ( iRet != XUI_OK ) goto render_done;
 	}
-	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget && pProxy->drawRectStroke != NULL ) {
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
 		iFocusColor = xuiWidgetGetEffectiveEnabled(pWidget) ? pData->iFocusColor : pData->iDisabledFocusColor;
 		if ( __xuiTerminalAlpha(iFocusColor) != 0 ) {
-			iRet = pProxy->drawRectStroke(pProxy, pDraw,
+			iRet = xuiInternalDrawRectStroke(pProxy, pDraw,
 				xuiInternalInsetRect(xuiInternalRectFromFloatNearest(tRect.fX, tRect.fY, tRect.fW, tRect.fH), 0.5f),
 				1.0f, iFocusColor);
 			if ( iRet != XUI_OK ) goto render_done;

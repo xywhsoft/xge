@@ -1163,8 +1163,8 @@ static int __xuiMsgBoxClientRender(xui_widget pWidget, xui_draw_context pDraw, u
 	(void)xuiWindowGetColors(pBox->pWindow, NULL, &iColor, NULL, NULL, NULL, NULL, NULL, NULL);
 	iColor = __xuiMsgBoxColor(pBox, "window.client.color", iColor);
 	iColor = __xuiMsgBoxColor(pBox, "msgbox.client.color", iColor);
-	if ( (iColor & 0xffu) == 0u || pProxy == NULL || pProxy->drawRectFill == NULL ) return XUI_OK;
-	return pProxy->drawRectFill(pProxy, pDraw, xuiWidgetGetContentRect(pWidget), iColor);
+	if ( (iColor & 0xffu) == 0u || pProxy == NULL ) return XUI_OK;
+	return xuiInternalDrawRectFill(pProxy, pDraw, xuiWidgetGetContentRect(pWidget), iColor);
 }
 
 static int __xuiMsgBoxWindowUpdate(xui_widget pWidget, float fDelta, void* pUser)
@@ -1183,7 +1183,7 @@ static int __xuiMsgBoxDrawTextLayout(xui_msgbox pBox, xui_draw_context pDraw)
 
 	pProxy = xuiInternalContextGetProxy(pBox->pContext);
 	pFont = __xuiMsgBoxFont(pBox);
-	if ( (pProxy == NULL) || (pProxy->drawText == NULL) || (pDraw == NULL) || (pFont == NULL) ) {
+	if ( (pProxy == NULL) || (pDraw == NULL) || (pFont == NULL) ) {
 		return XUI_OK;
 	}
 	iRet = __xuiMsgBoxEnsureParagraph(pBox, pFont, pBox->tMessageRect.fW,
@@ -1210,18 +1210,10 @@ static int __xuiMsgBoxDrawIconFallback(xui_msgbox pBox, xui_draw_context pDraw, 
 	}
 	tIcon = xuiInternalSnapRect(pBox->tIconRect);
 	iColor = __xuiMsgBoxColor(pBox, "msgbox.icon.color", pBox->tColors.iIconColor);
-	if ( pProxy->drawCircleFill != NULL ) {
-		iRet = pProxy->drawCircleFill(pProxy, pDraw, tIcon.fX + tIcon.fW * 0.5f, tIcon.fY + tIcon.fH * 0.5f, tIcon.fW * 0.5f, iColor);
-	} else if ( pProxy->drawRectFill != NULL ) {
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tIcon, iColor);
-	} else {
-		iRet = XUI_OK;
-	}
+	iRet = xuiInternalDrawCircleFill(pProxy, pDraw, tIcon.fX + tIcon.fW * 0.5f, tIcon.fY + tIcon.fH * 0.5f, tIcon.fW * 0.5f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( pProxy->drawText != NULL ) {
-		tText = tIcon;
-		return pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=__xuiMsgBoxFont(pBox), .sText=__xuiMsgBoxIconFallbackText(pBox->iType), .iTextSize=1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, __xuiMsgBoxColor(pBox, "msgbox.icon.text.color", XUI_COLOR_WHITE), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-	}
+	tText = tIcon;
+	return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=__xuiMsgBoxFont(pBox), .sText=__xuiMsgBoxIconFallbackText(pBox->iType), .iTextSize=1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, __xuiMsgBoxColor(pBox, "msgbox.icon.text.color", XUI_COLOR_WHITE), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	return XUI_OK;
 }
 
@@ -1235,7 +1227,7 @@ static int __xuiMsgBoxDrawIcon(xui_msgbox pBox, xui_draw_context pDraw, xui_prox
 	if ( !__xuiMsgBoxHasIcon(pBox) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pProxy->drawSurface == NULL) ) {
+	if ( (pProxy == NULL) ) {
 		return __xuiMsgBoxDrawIconFallback(pBox, pDraw, pProxy);
 	}
 	pSurface = NULL;
@@ -1258,7 +1250,7 @@ static int __xuiMsgBoxDrawIcon(xui_msgbox pBox, xui_draw_context pDraw, xui_prox
 	if ( pSurface == NULL ) {
 		return __xuiMsgBoxDrawIconFallback(pBox, pDraw, pProxy);
 	}
-	return pProxy->drawSurface(pProxy, pDraw, pSurface, tSrc, xuiInternalSnapRect(pBox->tIconRect), pBox->bCustomIcon ? XUI_COLOR_WHITE :
+	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, xuiInternalSnapRect(pBox->tIconRect), pBox->bCustomIcon ? XUI_COLOR_WHITE :
 		__xuiMsgBoxColor(pBox, "msgbox.icon.color", pBox->tColors.iIconColor), 0);
 }
 
@@ -1316,13 +1308,13 @@ static int __xuiMsgBoxBackdropRender(xui_widget pWidget, xui_draw_context pDraw,
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pProxy = xuiInternalContextGetProxy(pBox->pContext);
-	if ( (pProxy == NULL) || (pProxy->drawRectFill == NULL) ) {
+	if ( (pProxy == NULL) ) {
 		return XUI_OK;
 	}
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	return pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), __xuiMsgBoxColor(pBox, "msgbox.backdrop.color", pBox->tColors.iBackdropColor));
+	return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), __xuiMsgBoxColor(pBox, "msgbox.backdrop.color", pBox->tColors.iBackdropColor));
 }
 
 static int __xuiMsgBoxBackdropEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
