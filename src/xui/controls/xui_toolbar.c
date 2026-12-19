@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_TOOLBAR
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 
@@ -53,6 +54,7 @@ typedef struct xui_toolbar_data_t {
 	int iOverflowSelectCount;
 	int iChangeCount;
 	xui_surface_dependency_t arrIconDependencies[XUI_TOOLBAR_ITEM_CAPACITY];
+	float fItemRadius;
 } xui_toolbar_data_t;
 
 /* Typed native snapshot, retained through the callback's physical return.
@@ -1307,6 +1309,7 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	bVertical = (tResolved.tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL);
+	float fItemRadius = xuiInternalStyleRadius(pWidget, "toolbar.item.radius", pData->fItemRadius);
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		if ( (pData->arrItems[i].tRect.fW <= 0.0f) || (pData->arrItems[i].tRect.fH <= 0.0f) ) continue;
 		if ( pData->arrItems[i].iType == XUI_TOOLBAR_ITEM_SEPARATOR ) {
@@ -1341,9 +1344,8 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 			__xuiToolbarInsetRect(pData->arrItems[i].tRect, 3.0f, 2.0f, 3.0f, 2.0f) :
 			__xuiToolbarInsetRect(pData->arrItems[i].tRect, 2.0f, 3.0f, 2.0f, 3.0f);
 		if ( bPressed ) tDraw.fY += 1.0f;
-		iRet = __xuiToolbarDrawRectFill(pDraw, xuiInternalSnapRect(tDraw), iFill);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiToolbarDrawRectStroke(pDraw, xuiInternalSnapRect(tDraw), tResolved.tMetrics.fBorderWidth, iBorder);
+		iRet = xuiInternalDrawBox(pDraw, xuiInternalSnapRect(tDraw), fItemRadius,
+			iFill, tResolved.tMetrics.fBorderWidth, iBorder);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( i == iKeyboardTarget ) {
 			tFocus = tDraw;
@@ -1352,7 +1354,7 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 			tFocus.fW -= 10.0f;
 			tFocus.fH = 2.0f;
 			if ( tFocus.fW > 0.0f ) {
-				iRet = __xuiToolbarDrawRectFill(pDraw, xuiInternalSnapRect(tFocus), tResolved.tColors.iFocusColor);
+				iRet = xuiInternalFillBoxPart(pDraw, xuiInternalSnapRect(tDraw), xuiInternalSnapRect(tFocus), fItemRadius, tResolved.tColors.iFocusColor);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
@@ -1379,9 +1381,8 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 			iFill = tResolved.tColors.iHoverColor;
 			iBorder = __xuiToolbarColorAlpha(tResolved.tColors.iFocusColor, 160);
 		}
-		iRet = __xuiToolbarDrawRectFill(pDraw, xuiInternalSnapRect(tDraw), iFill);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiToolbarDrawRectStroke(pDraw, xuiInternalSnapRect(tDraw), tResolved.tMetrics.fBorderWidth, iBorder);
+		iRet = xuiInternalDrawBox(pDraw, xuiInternalSnapRect(tDraw), fItemRadius,
+			iFill, tResolved.tMetrics.fBorderWidth, iBorder);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( iKeyboardTarget == XUI_TOOLBAR_TARGET_OVERFLOW ) {
 			tFocus = tDraw;
@@ -1390,7 +1391,7 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 			tFocus.fW -= 10.0f;
 			tFocus.fH = 2.0f;
 			if ( tFocus.fW > 0.0f ) {
-				iRet = __xuiToolbarDrawRectFill(pDraw, xuiInternalSnapRect(tFocus), tResolved.tColors.iFocusColor);
+				iRet = xuiInternalFillBoxPart(pDraw, xuiInternalSnapRect(tDraw), xuiInternalSnapRect(tFocus), fItemRadius, tResolved.tColors.iFocusColor);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
@@ -2074,6 +2075,7 @@ static void __xuiToolbarRegisterStyleProperty(xui_context pContext, xui_widget_t
 
 static void __xuiToolbarRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "toolbar.item.radius");
 	uint32_t iPaintDirty;
 	uint32_t iLayoutDirty;
 
@@ -2184,6 +2186,18 @@ XUI_API int xuiToolbarCreate(xui_context pContext, xui_widget* ppWidget, const x
 	pType = xuiToolbarGetType(pContext);
 	if ( pType == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	return xuiWidgetCreateTyped(pContext, pType, ppWidget, pDesc);
+}
+
+XUI_API int xuiToolbarSetItemRadius(xui_widget pWidget, float fRadius)
+{
+	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fItemRadius : NULL, fRadius);
+}
+
+XUI_API float xuiToolbarGetItemRadius(xui_widget pWidget)
+{
+	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
+	return pData ? pData->fItemRadius : 0.0f;
 }
 
 XUI_API int xuiToolbarSetSelectOwned(xui_widget pWidget, xui_toolbar_select_proc onSelect, void* pUser, const xui_callback_owner_t* pOwner)

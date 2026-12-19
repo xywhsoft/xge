@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_STATUSBAR
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_pointer_press_internal.h"
 
 #include <limits.h>
@@ -52,6 +53,7 @@ typedef struct xui_statusbar_data_t {
 	xui_pointer_owner_t tPointerOwner;
 	int iSelectCount;
 	int iChangeCount;
+	float fItemRadius;
 } xui_statusbar_data_t;
 
 /* Typed native snapshot, retained through the callback's physical return.
@@ -977,6 +979,7 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
+	float fItemRadius = xuiInternalStyleRadius(pWidget, "statusbar.item.radius", pData->fItemRadius);
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		if ( (pData->arrItems[i].tRect.fW <= 0.0f) || (pData->arrItems[i].tRect.fH <= 0.0f) ||
 		     (pData->arrItems[i].iType == XUI_STATUSBAR_ITEM_SPACER) ) {
@@ -1005,9 +1008,8 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 				tCell.fH--;
 			}
 			if ( (tCell.fW > 0.0f) && (tCell.fH > 0.0f) ) {
-				iRet = __xuiStatusBarDrawRectFill(pDraw, xuiInternalSnapRect(tCell), iFill);
-				if ( iRet != XUI_OK ) return iRet;
-				iRet = __xuiStatusBarDrawRectStroke(pDraw, xuiInternalSnapRect(tCell), tResolved.tMetrics.fBorderWidth, iBorder);
+				iRet = xuiInternalDrawBox(pDraw, xuiInternalSnapRect(tCell), fItemRadius,
+					iFill, tResolved.tMetrics.fBorderWidth, iBorder);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
@@ -1559,6 +1561,7 @@ static void __xuiStatusBarRegisterStyleProperty(xui_context pContext, xui_widget
 
 static void __xuiStatusBarRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "statusbar.item.radius");
 	uint32_t iPaintDirty;
 	uint32_t iLayoutDirty;
 
@@ -1628,6 +1631,18 @@ XUI_API int xuiStatusBarCreate(xui_context pContext, xui_widget* ppWidget, const
 	pType = xuiStatusBarGetType(pContext);
 	if ( pType == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	return xuiWidgetCreateTyped(pContext, pType, ppWidget, pDesc);
+}
+
+XUI_API int xuiStatusBarSetItemRadius(xui_widget pWidget, float fRadius)
+{
+	xui_statusbar_data_t* pData = __xuiStatusBarGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fItemRadius : NULL, fRadius);
+}
+
+XUI_API float xuiStatusBarGetItemRadius(xui_widget pWidget)
+{
+	xui_statusbar_data_t* pData = __xuiStatusBarGetData(pWidget);
+	return pData ? pData->fItemRadius : 0.0f;
 }
 
 XUI_API int xuiStatusBarSetSelectOwned(xui_widget pWidget, xui_statusbar_select_proc onSelect, void* pUser, const xui_callback_owner_t* pOwner)

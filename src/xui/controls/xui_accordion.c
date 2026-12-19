@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_ACCORDION
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 
@@ -56,6 +57,8 @@ typedef struct xui_accordion_data_t {
 	uint32_t iTextColor;
 	uint32_t iActiveTextColor;
 	uint32_t iDisabledTextColor;
+	float fRadius;
+	float fHeaderRadius;
 } xui_accordion_data_t;
 
 typedef struct xui_accordion_resolved_t {
@@ -1152,7 +1155,15 @@ static int __xuiAccordionHeaderRender(xui_widget pHeader, xui_draw_context pDraw
 	} else if ( pData->iHoverIndex == iIndex ) {
 		iFill = tResolved.iHoverColor;
 	}
-	if ( pSection->bExpanded ) {
+	float fRadius = xuiInternalStyleRadius(pAccordion, "accordion.header.radius", pData->fHeaderRadius);
+	/* The expanded header and client share a straight seam. Extend the
+	 * lower arc past the header cache and the upper arc past the client. */
+	xui_rect_t tHeader = tRect;
+	if ( fRadius != 0 ) {
+		fRadius = xuiInternalBoxRadius(tRect, fRadius);
+		if ( pSection->bExpanded ) tHeader.fH += fRadius;
+		iRet = xuiInternalDrawBox(pDraw, tHeader, fRadius, iFill, 1, tResolved.iBorderColor);
+	} else if ( pSection->bExpanded ) {
 		iRet = __xuiAccordionDrawExpandedHeader(pDraw, tRect, iFill, tResolved.iBorderColor);
 	} else {
 		iRet = __xuiAccordionDrawRectFill(pDraw, tRect, iFill);
@@ -1160,15 +1171,15 @@ static int __xuiAccordionHeaderRender(xui_widget pHeader, xui_draw_context pDraw
 	}
 	if ( (iRet == XUI_OK) && bEnabled && pSection->bExpanded ) {
 		iIndicator = tResolved.iIndicatorColor;
-		iRet = __xuiAccordionDrawExpandedIndicator(pDraw, tRect, iIndicator);
+		iRet = fRadius == 0 ? __xuiAccordionDrawExpandedIndicator(pDraw, tRect, iIndicator) :
+			xuiInternalFillBoxPart(pDraw, tHeader, (xui_rect_t){0, 0, 3, tRect.fH}, fRadius, iIndicator);
 	}
 	if ( iRet == XUI_OK && bEnabled && pData->iSelected == iIndex &&
 	     xuiGetFocusWidget(xuiWidgetGetContext(pAccordion)) == pAccordion &&
 	     tRect.fW > 4.0f && tRect.fH > 4.0f ) {
-		iRet = __xuiAccordionDrawRectStroke(pDraw,
-			(xui_rect_t){tRect.fX + 2.0f, tRect.fY + 2.0f,
-				tRect.fW - 4.0f, tRect.fH - 4.0f},
-			tResolved.iIndicatorColor);
+		xui_rect_t tFocus = xuiInternalInsetRect(tRect, 2);
+		iRet = fRadius == 0 ? __xuiAccordionDrawRectStroke(pDraw, tFocus, tResolved.iIndicatorColor) :
+			xuiInternalDrawBox(pDraw, tFocus, xuiInternalInsetRadius(tRect, fRadius, 2), 0, 1, tResolved.iIndicatorColor);
 	}
 	if ( iRet != XUI_OK ) return iRet;
 	tArrow = (xui_rect_t){8.0f, (tRect.fH - 12.0f) * 0.5f, 12.0f, 12.0f};
@@ -1217,6 +1228,15 @@ static int __xuiAccordionClientRender(xui_widget pClient, xui_draw_context pDraw
 	tRect = xuiWidgetGetRect(pClient);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
+	float fRadius = xuiInternalStyleRadius(pAccordion, "accordion.radius", pData->fRadius);
+	if ( fRadius != 0 ) {
+		fRadius = xuiInternalBoxRadius(tRect, fRadius);
+		tRect.fY -= fRadius;
+		tRect.fH += fRadius;
+		iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, tResolved.iContentColor, 1, tResolved.iBorderColor);
+		if ( iRet != XUI_OK ) return iRet;
+		return __xuiAccordionDrawFill(pDraw, (xui_rect_t){0, 0, tRect.fW, 1}, tResolved.iBorderColor);
+	}
 	iRet = __xuiAccordionDrawFill(pDraw, tRect, tResolved.iContentColor);
 	if ( iRet == XUI_OK ) iRet = __xuiAccordionDrawRectLines(pDraw, tRect, tResolved.iBorderColor);
 	return iRet;
@@ -1238,7 +1258,8 @@ static int __xuiAccordionCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	return __xuiAccordionDrawFill(pDraw, tRect, tResolved.iBackgroundColor);
+	float fRadius = xuiInternalStyleRadius(pWidget, "accordion.radius", pData->fRadius);
+	return xuiInternalDrawBox(pDraw, tRect, fRadius, tResolved.iBackgroundColor, 0, 0);
 }
 
 static int __xuiAccordionUpdateClientPadding(xui_accordion_data_t* pData, float fContentPadding)
@@ -1748,6 +1769,8 @@ static int __xuiAccordionPreparePaint(xui_widget pWidget)
 
 static void __xuiAccordionRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "accordion.radius");
+	xuiInternalRegisterRadius(pContext, pType, "accordion.header.radius");
 	uint32_t iPaintDirty;
 	uint32_t iLayoutDirty;
 
@@ -1825,6 +1848,38 @@ XUI_API int xuiAccordionCreate(xui_context pContext, xui_widget* ppWidget, const
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	return xuiWidgetCreateTyped(pContext, pType, ppWidget, pDesc);
+}
+
+XUI_API int xuiAccordionSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_accordion_data_t* pData = __xuiAccordionGetData(pWidget);
+	if ( !pData || !xuiInternalRadiusValid(fRadius) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->fRadius == fRadius ) return XUI_OK;
+	int iRet = __xuiAccordionInvalidateVisuals(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK ) pData->fRadius = fRadius;
+	return iRet;
+}
+
+XUI_API float xuiAccordionGetRadius(xui_widget pWidget)
+{
+	xui_accordion_data_t* pData = __xuiAccordionGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
+}
+
+XUI_API int xuiAccordionSetHeaderRadius(xui_widget pWidget, float fRadius)
+{
+	xui_accordion_data_t* pData = __xuiAccordionGetData(pWidget);
+	if ( !pData || !xuiInternalRadiusValid(fRadius) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->fHeaderRadius == fRadius ) return XUI_OK;
+	int iRet = __xuiAccordionInvalidateVisuals(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK ) pData->fHeaderRadius = fRadius;
+	return iRet;
+}
+
+XUI_API float xuiAccordionGetHeaderRadius(xui_widget pWidget)
+{
+	xui_accordion_data_t* pData = __xuiAccordionGetData(pWidget);
+	return pData ? pData->fHeaderRadius : 0.0f;
 }
 
 XUI_API int xuiAccordionSetSelectOwned(xui_widget pWidget, xui_accordion_select_proc onSelect, void* pUser, const xui_callback_owner_t* pOwner)

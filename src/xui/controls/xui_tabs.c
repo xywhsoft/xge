@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_TABS
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_pointer_press_internal.h"
 #include "../core/xui_tab_strip_internal.h"
 
@@ -91,6 +92,7 @@ typedef struct xui_tabs_data_t {
 	uint32_t iCloseHoverBackgroundColor;
 	uint32_t iCloseActiveBackgroundColor;
 	uint32_t iChromeStyleVersion;
+	float fTabRadius;
 } xui_tabs_data_t;
 
 /* Typed native snapshot, retained through the callback's physical return.
@@ -1865,19 +1867,23 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 		iFill = tColors.iHoverColor;
 	}
 	tRect = (xui_rect_t){0.0f, 0.0f, pPage->tTabRect.fW, pPage->tTabRect.fH};
-	iRet = __xuiTabsDrawFill(pDraw, tRect, iFill);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTabsDrawTabBorder(pDraw, tRect, pData->iPlacement, tColors.iBorderColor);
+	float fRadius = xuiInternalStyleRadius(pTabs, "tabs.tab.radius", pData->fTabRadius);
+	if ( fRadius == 0 ) {
+		iRet = __xuiTabsDrawFill(pDraw, tRect, iFill);
+		if ( iRet == XUI_OK ) iRet = __xuiTabsDrawTabBorder(pDraw, tRect, pData->iPlacement, tColors.iBorderColor);
+	} else {
+		iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iFill, 1, tColors.iBorderColor);
+	}
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bSelected ) {
 		if ( pData->iPlacement == XUI_TABS_PLACEMENT_BOTTOM ) {
-			iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){1.0f, tRect.fH - 3.0f, __xuiTabsMaxFloat(0.0f, tRect.fW - 2.0f), 2.0f}, tColors.iActiveColor);
+			iRet = xuiInternalFillBoxPart(pDraw, tRect, (xui_rect_t){1.0f, tRect.fH - 3.0f, __xuiTabsMaxFloat(0.0f, tRect.fW - 2.0f), 2.0f}, fRadius, tColors.iActiveColor);
 		} else if ( pData->iPlacement == XUI_TABS_PLACEMENT_LEFT ) {
-			iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){1.0f, 1.0f, 2.0f, __xuiTabsMaxFloat(0.0f, tRect.fH - 2.0f)}, tColors.iActiveColor);
+			iRet = xuiInternalFillBoxPart(pDraw, tRect, (xui_rect_t){1.0f, 1.0f, 2.0f, __xuiTabsMaxFloat(0.0f, tRect.fH - 2.0f)}, fRadius, tColors.iActiveColor);
 		} else if ( pData->iPlacement == XUI_TABS_PLACEMENT_RIGHT ) {
-			iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){tRect.fW - 3.0f, 1.0f, 2.0f, __xuiTabsMaxFloat(0.0f, tRect.fH - 2.0f)}, tColors.iActiveColor);
+			iRet = xuiInternalFillBoxPart(pDraw, tRect, (xui_rect_t){tRect.fW - 3.0f, 1.0f, 2.0f, __xuiTabsMaxFloat(0.0f, tRect.fH - 2.0f)}, fRadius, tColors.iActiveColor);
 		} else {
-			iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){1.0f, 1.0f, __xuiTabsMaxFloat(0.0f, tRect.fW - 2.0f), 2.0f}, tColors.iActiveColor);
+			iRet = xuiInternalFillBoxPart(pDraw, tRect, (xui_rect_t){1.0f, 1.0f, __xuiTabsMaxFloat(0.0f, tRect.fW - 2.0f), 2.0f}, fRadius, tColors.iActiveColor);
 		}
 	}
 	if ( iRet != XUI_OK ) return iRet;
@@ -1930,8 +1936,8 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 	}
 	if ( iRet == XUI_OK && bSelected && bEnabled && tRect.fW > 4.0f && tRect.fH > 4.0f &&
 	     xuiGetFocusWidget(xuiWidgetGetContext(pTabs)) == pTabs ) {
-		iRet = __xuiTabsDrawStroke(pDraw,
-			(xui_rect_t){2.0f, 2.0f, tRect.fW - 4.0f, tRect.fH - 4.0f}, tColors.iFocusColor);
+		iRet = xuiInternalDrawBox(pDraw, xuiInternalInsetRect(tRect, 2),
+			xuiInternalInsetRadius(tRect, fRadius, 2), 0, 1, tColors.iFocusColor);
 	}
 	return iRet;
 }
@@ -2637,6 +2643,7 @@ static int __xuiTabsPreparePaint(xui_widget pWidget)
 
 static void __xuiTabsRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "tabs.tab.radius");
 	uint32_t iPaintDirty;
 	uint32_t iLayoutDirty;
 
@@ -2729,6 +2736,22 @@ XUI_API int xuiTabsCreate(xui_context pContext, xui_widget* ppWidget, const xui_
 		return iRet;
 	}
 	return XUI_OK;
+}
+
+XUI_API int xuiTabsSetTabRadius(xui_widget pWidget, float fRadius)
+{
+	xui_tabs_data_t* pData = __xuiTabsGetData(pWidget);
+	if ( !pData || !xuiInternalRadiusValid(fRadius) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->fTabRadius == fRadius ) return XUI_OK;
+	int iRet = __xuiTabsInvalidateAll(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK ) pData->fTabRadius = fRadius;
+	return iRet;
+}
+
+XUI_API float xuiTabsGetTabRadius(xui_widget pWidget)
+{
+	xui_tabs_data_t* pData = __xuiTabsGetData(pWidget);
+	return pData ? pData->fTabRadius : 0.0f;
 }
 
 XUI_API int xuiTabsSetSelectOwned(xui_widget pWidget, xui_tabs_select_proc onSelect, void* pUser, const xui_callback_owner_t* pOwner)

@@ -11327,6 +11327,9 @@ XUI_API xui_widget_type xuiTabsGetType(xui_context pContext);
 /* 创建选项卡（页签条 + 页面容器）。页签自身聚焦时方向键/Home/End 切换，
  * Ctrl+Tab/Ctrl+Shift+Tab 也可从当前页面的子控件切换。 */
 XUI_API int xuiTabsCreate(xui_context pContext, xui_widget* ppWidget, const xui_tabs_desc_t* pDesc);
+/* 页签圆角（tabs.tab.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiTabsSetTabRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiTabsGetTabRadius(xui_widget pWidget);
 /* 注册页签切换回调。 */
 XUI_API int xuiTabsSetSelect(xui_widget pWidget, xui_tabs_select_proc onSelect, void* pUser);
 /* 注册带所有者的页签切换回调，页面同步后传入新索引；xuiTabsSetSelected 不触发通知。 */
@@ -11457,6 +11460,12 @@ XUI_API int xuiTabsGetCloseCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiAccordionGetType(xui_context pContext);
 /* 创建手风琴（可折叠分区容器）。 */
 XUI_API int xuiAccordionCreate(xui_context pContext, xui_widget* ppWidget, const xui_accordion_desc_t* pDesc);
+/* 外框圆角（accordion.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiAccordionSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiAccordionGetRadius(xui_widget pWidget);
+/* 标题栏圆角（accordion.header.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiAccordionSetHeaderRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiAccordionGetHeaderRadius(xui_widget pWidget);
 /* 注册分区展开/收起回调。 */
 XUI_API int xuiAccordionSetSelect(xui_widget pWidget, xui_accordion_select_proc onSelect, void* pUser);
 /* 注册带所有者的分区展开或收起回调；传入分区索引和 iId，不传入展开状态。 */
@@ -13980,6 +13989,9 @@ XUI_API int xuiMenuBarGetChangeCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiToolbarGetType(xui_context pContext);
 /* 创建工具栏（按钮组 + 分隔线 + 溢出菜单）。 */
 XUI_API int xuiToolbarCreate(xui_context pContext, xui_widget* ppWidget, const xui_toolbar_desc_t* pDesc);
+/* 项目圆角（toolbar.item.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiToolbarSetItemRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiToolbarGetItemRadius(xui_widget pWidget);
 /* 注册按钮选择回调；回调可销毁 Toolbar 或其 Context。 */
 XUI_API int xuiToolbarSetSelect(xui_widget pWidget, xui_toolbar_select_proc onSelect, void* pUser);
 /* 注册带所有者的工具栏按钮选择回调，传入按钮索引和 iValue；切换型按钮先更新勾选态再通知。 */
@@ -14078,6 +14090,9 @@ XUI_API int xuiToolbarGetChangeCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiStatusBarGetType(xui_context pContext);
 /* 创建状态栏（分区条目容器）。 */
 XUI_API int xuiStatusBarCreate(xui_context pContext, xui_widget* ppWidget, const xui_statusbar_desc_t* pDesc);
+/* 项目圆角（statusbar.item.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiStatusBarSetItemRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiStatusBarGetItemRadius(xui_widget pWidget);
 /* 注册条目点击回调。 */
 XUI_API int xuiStatusBarSetSelect(xui_widget pWidget, xui_statusbar_select_proc onSelect, void* pUser);
 /* 注册带所有者的状态栏激活回调，传入可交互条目的索引和 iValue；pUser 来自本次注册而非条目。 */
@@ -15599,6 +15614,9 @@ XUI_API int xuiFlowGraphGetEdgeDiagnosticCount(xui_flow_graph pGraph, const char
 XUI_API xui_widget_type xuiFlowGraphGetType(xui_context pContext);
 /* 创建流程图画布控件（渲染 + 交互）。 */
 XUI_API int xuiFlowGraphWidgetCreate(xui_context pContext, xui_widget* ppWidget, const xui_flow_graph_desc_t* pDesc);
+/* 节点圆角（flowgraph.node.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiFlowGraphWidgetSetNodeRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiFlowGraphWidgetGetNodeRadius(xui_widget pWidget);
 /* The canvas retains pGraph; NULL creates an owned model. bOwnGraph must be 0. */
 XUI_API int xuiFlowGraphWidgetCreateShared(xui_context pContext, xui_widget* ppWidget, const xui_flow_graph_desc_t* pDesc);
 /* 取绑定的流程图模型。 */

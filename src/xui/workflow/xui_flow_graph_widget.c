@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_FLOW_GRAPH
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_pointer_press_internal.h"
 #include "xui_flow_graph_widget_internal.h"
 
@@ -200,6 +201,7 @@ typedef struct xui_flow_graph_widget_data_t {
 	xui_rect_t tEdgeLayerContent;
 	int iEdgeLayerHoverType;
 	int iEdgeLayerHoverEdge;
+	float fNodeRadius;
 } xui_flow_graph_widget_data_t;
 
 /* Typed native snapshot, retained through the callback's physical return.
@@ -1451,6 +1453,7 @@ static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_draw_context pD
 	int iPortCount;
 	int iRet;
 
+	float fNodeRadius = xuiInternalStyleRadius(pWidget, "flowgraph.node.radius", pData->fNodeRadius);
 	pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	bEnabled = xuiWidgetGetEnabled(pWidget);
 	iPort = bEnabled ? pData->iPortColor : pData->arrExtraColors[XUI_FLOW_COLOR_PORT_DISABLED];
@@ -1471,9 +1474,7 @@ static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_draw_context pD
 		     (tNodeRect.fX > tContent.fX + tContent.fW) || (tNodeRect.fY > tContent.fY + tContent.fH) ) {
 			continue;
 		}
-		iRet = xuiInternalDrawRectFill(pDraw, tNodeRect, pState->iFill);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = xuiInternalDrawRectStroke(pDraw, tNodeRect, 1.0f, pState->iBorder);
+		iRet = xuiInternalDrawBox(pDraw, tNodeRect, fNodeRadius, pState->iFill, 1.0f, pState->iBorder);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( pState->iDiagCount > 0 ) {
 			tBadgeRect.fX = tNodeRect.fX + tNodeRect.fW - 30.0f;
@@ -2284,6 +2285,7 @@ static void __xuiFlowGraphWidgetRegisterStyleProperty(xui_context pContext, xui_
 
 static void __xuiFlowGraphWidgetRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "flowgraph.node.radius");
 	int i;
 	uint32_t iPaintDirty;
 
@@ -2349,6 +2351,18 @@ XUI_API int xuiFlowGraphWidgetCreate(xui_context pContext, xui_widget* ppWidget,
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	return xuiWidgetCreateTyped(pContext, pType, ppWidget, pDesc);
+}
+
+XUI_API int xuiFlowGraphWidgetSetNodeRadius(xui_widget pWidget, float fRadius)
+{
+	xui_flow_graph_widget_data_t* pData = __xuiFlowGraphWidgetGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fNodeRadius : NULL, fRadius);
+}
+
+XUI_API float xuiFlowGraphWidgetGetNodeRadius(xui_widget pWidget)
+{
+	xui_flow_graph_widget_data_t* pData = __xuiFlowGraphWidgetGetData(pWidget);
+	return pData ? pData->fNodeRadius : 0.0f;
 }
 
 XUI_API int xuiFlowGraphWidgetCreateShared(xui_context context,xui_widget* output,const xui_flow_graph_desc_t* desc)
