@@ -13552,6 +13552,175 @@ XUI_API int xuiTreeGridBeginEdit(xui_widget pWidget, int iNodeId, int iColumn);
 XUI_API int xuiTreeGridEndEdit(xui_widget pWidget, int bCommit);
 #endif
 
+/* Selection controls copy all strings. IDs are non-negative, unique and
+ * independent of filtered positions. Disabled entries keep their initial state. */
+typedef struct xui_choice_item_t {
+	int iId;
+	const char* sText;
+	int bDisabled, bSelected;
+} xui_choice_item_t;
+
+typedef struct xui_choice_colors_t {
+	uint32_t iBackground, iText, iMuted, iBorder, iAccent, iHover, iSelected;
+} xui_choice_colors_t;
+
+/* Fires only for user changes. Query the current IDs inside the callback. */
+typedef void (*xui_choice_change_proc)(xui_widget pWidget, void* pUser);
+
+typedef struct xui_transfer_desc_t {
+	uint32_t iSize;
+	const xui_choice_item_t* arrItems;
+	int iItemCount;
+	const char* sSourceTitle;
+	const char* sTargetTitle;
+	xui_font pFont;
+	float fItemHeight, fRadius;
+	int bSearchable;
+	xui_choice_colors_t tColors;
+} xui_transfer_desc_t;
+
+typedef struct xui_multi_select_desc_t {
+	uint32_t iSize;
+	const xui_choice_item_t* arrItems;
+	int iItemCount;
+	int iMaxSelected; /* 0 = unlimited */
+	const char* sPlaceholder;
+	xui_font pFont;
+	float fItemHeight, fPopupHeight, fRadius;
+	int bSearchable;
+	xui_choice_colors_t tColors;
+} xui_multi_select_desc_t;
+
+typedef struct xui_tree_select_desc_t {
+	uint32_t iSize;
+	const xui_tree_node_desc_t* arrNodes; /* TreeView order, parents before children. */
+	int iNodeCount;
+	int bLeafOnly, bShowPath;
+	const char* sPlaceholder;
+	xui_font pFont;
+	float fItemHeight, fPopupHeight, fRadius;
+	int bSearchable;
+	xui_choice_colors_t tColors;
+} xui_tree_select_desc_t;
+
+#define XUI_DIFF_SIDE_BY_SIDE 0
+#define XUI_DIFF_UNIFIED 1
+#define XUI_DIFF_EQUAL 0
+#define XUI_DIFF_DELETE 1
+#define XUI_DIFF_INSERT 2
+#define XUI_DIFF_REPLACE 3
+
+typedef struct xui_diff_view_desc_t {
+	uint32_t iSize;
+	const char *sLeft, *sRight, *sLeftTitle, *sRightTitle;
+	xui_font pFont;
+	int iMode, bIgnoreWhitespace;
+	float fLineHeight;
+	xui_choice_colors_t tColors;
+	uint32_t iDeleteBackground, iInsertBackground, iDeleteText, iInsertText;
+} xui_diff_view_desc_t;
+
+/* Logical line numbers are 1-based. Zero and NULL indicate a missing side.
+ * Columns are UTF-8 byte offsets [start,end). Borrowed until the next rebuild. */
+typedef struct xui_diff_row_t {
+	int iKind, iLeftLine, iRightLine, iHunk;
+	const char *sLeft, *sRight;
+	int iLeftStart, iLeftEnd, iRightStart, iRightEnd;
+} xui_diff_row_t;
+
+typedef struct xui_diff_hunk_t {
+	int iFirstRow, iRowCount; /* indexed in the current mode */
+	int iLeftStart, iLeftCount, iRightStart, iRightCount;
+} xui_diff_hunk_t;
+
+/* Copy...Ids returns the total count, writing up to iCapacity in source order.
+ * Child handles are borrowed. Preserve their data sources and internal callbacks. */
+#if XUI_ENABLE_TRANSFER
+XUI_API xui_widget_type xuiTransferGetType(xui_context pContext);
+XUI_API int xuiTransferCreate(xui_context pContext, xui_widget* ppWidget, const xui_transfer_desc_t* pDesc);
+XUI_API xui_widget xuiTransferGetListView(xui_widget pWidget, int bTarget);
+XUI_API xui_widget xuiTransferGetSearchInput(xui_widget pWidget, int bTarget);
+XUI_API int xuiTransferSetFilter(xui_widget pWidget, int bTarget, const char* sFilter);
+XUI_API int xuiTransferSetMarked(xui_widget pWidget, int iId, int bMarked);
+XUI_API int xuiTransferIsMarked(xui_widget pWidget, int iId);
+XUI_API int xuiTransferMove(xui_widget pWidget, int bToTarget, int bAllVisible);
+XUI_API int xuiTransferSetTarget(xui_widget pWidget, int iId, int bTarget);
+XUI_API int xuiTransferIsTarget(xui_widget pWidget, int iId);
+XUI_API int xuiTransferGetTargetCount(xui_widget pWidget);
+XUI_API int xuiTransferCopyTargetIds(xui_widget pWidget, int* arrIds, int iCapacity);
+XUI_API int xuiTransferSetItems(xui_widget pWidget, const xui_choice_item_t* arrItems, int iCount);
+XUI_API int xuiTransferSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiTransferGetRadius(xui_widget pWidget);
+XUI_API int xuiTransferSetOnChange(xui_widget pWidget, xui_choice_change_proc onChange, void* pUser);
+XUI_API int xuiTransferSetOnChangeOwned(xui_widget pWidget, xui_choice_change_proc onChange, void* pUser, const xui_callback_owner_t* pOwner);
+#endif
+
+#if XUI_ENABLE_MULTI_SELECT
+XUI_API xui_widget_type xuiMultiSelectGetType(xui_context pContext);
+XUI_API int xuiMultiSelectCreate(xui_context pContext, xui_widget* ppWidget, const xui_multi_select_desc_t* pDesc);
+XUI_API xui_widget xuiMultiSelectGetListView(xui_widget pWidget);
+XUI_API int xuiMultiSelectSetSelected(xui_widget pWidget, int iId, int bSelected);
+XUI_API int xuiMultiSelectIsSelected(xui_widget pWidget, int iId);
+XUI_API int xuiMultiSelectGetSelectedCount(xui_widget pWidget);
+XUI_API int xuiMultiSelectCopySelectedIds(xui_widget pWidget, int* arrIds, int iCapacity);
+XUI_API int xuiMultiSelectSelectAllVisible(xui_widget pWidget, int bSelected);
+XUI_API int xuiMultiSelectClear(xui_widget pWidget);
+XUI_API int xuiMultiSelectSetItems(xui_widget pWidget, const xui_choice_item_t* arrItems, int iCount);
+XUI_API xui_widget xuiMultiSelectGetPopupWidget(xui_widget pWidget);
+XUI_API xui_widget xuiMultiSelectGetSearchInput(xui_widget pWidget);
+XUI_API int xuiMultiSelectSetFilter(xui_widget pWidget, const char* sFilter);
+XUI_API int xuiMultiSelectSetOpen(xui_widget pWidget, int bOpen);
+XUI_API int xuiMultiSelectIsOpen(xui_widget pWidget);
+XUI_API int xuiMultiSelectSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiMultiSelectGetRadius(xui_widget pWidget);
+XUI_API int xuiMultiSelectSetOnChange(xui_widget pWidget, xui_choice_change_proc onChange, void* pUser);
+XUI_API int xuiMultiSelectSetOnChangeOwned(xui_widget pWidget, xui_choice_change_proc onChange, void* pUser, const xui_callback_owner_t* pOwner);
+#endif
+
+#if XUI_ENABLE_TREE_SELECT
+XUI_API xui_widget_type xuiTreeSelectGetType(xui_context pContext);
+XUI_API int xuiTreeSelectCreate(xui_context pContext, xui_widget* ppWidget, const xui_tree_select_desc_t* pDesc);
+XUI_API xui_widget xuiTreeSelectGetTreeView(xui_widget pWidget);
+XUI_API int xuiTreeSelectSetNodes(xui_widget pWidget, const xui_tree_node_desc_t* arrNodes, int iCount);
+XUI_API int xuiTreeSelectSetSelected(xui_widget pWidget, int iId);
+XUI_API int xuiTreeSelectGetSelected(xui_widget pWidget);
+XUI_API const char* xuiTreeSelectGetDisplayText(xui_widget pWidget);
+XUI_API int xuiTreeSelectClear(xui_widget pWidget);
+XUI_API xui_widget xuiTreeSelectGetPopupWidget(xui_widget pWidget);
+XUI_API xui_widget xuiTreeSelectGetSearchInput(xui_widget pWidget);
+XUI_API int xuiTreeSelectSetFilter(xui_widget pWidget, const char* sFilter);
+XUI_API int xuiTreeSelectSetOpen(xui_widget pWidget, int bOpen);
+XUI_API int xuiTreeSelectIsOpen(xui_widget pWidget);
+XUI_API int xuiTreeSelectSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiTreeSelectGetRadius(xui_widget pWidget);
+XUI_API int xuiTreeSelectSetOnChange(xui_widget pWidget, xui_choice_change_proc onChange, void* pUser);
+XUI_API int xuiTreeSelectSetOnChangeOwned(xui_widget pWidget, xui_choice_change_proc onChange, void* pUser, const xui_callback_owner_t* pOwner);
+#endif
+
+#if XUI_ENABLE_DIFF_VIEW
+XUI_API xui_widget_type xuiDiffViewGetType(xui_context pContext);
+XUI_API int xuiDiffViewCreate(xui_context pContext, xui_widget* ppWidget, const xui_diff_view_desc_t* pDesc);
+XUI_API xui_widget xuiDiffViewGetListView(xui_widget pWidget);
+XUI_API int xuiDiffViewSetTexts(xui_widget pWidget, const char* sLeft, const char* sRight);
+XUI_API int xuiDiffViewSetMode(xui_widget pWidget, int iMode);
+XUI_API int xuiDiffViewGetMode(xui_widget pWidget);
+XUI_API int xuiDiffViewSetIgnoreWhitespace(xui_widget pWidget, int bIgnore);
+XUI_API int xuiDiffViewGetIgnoreWhitespace(xui_widget pWidget);
+XUI_API int xuiDiffViewGetRowCount(xui_widget pWidget);
+XUI_API int xuiDiffViewGetRow(xui_widget pWidget, int iRow, xui_diff_row_t* pRow);
+XUI_API int xuiDiffViewGetHunkCount(xui_widget pWidget);
+XUI_API int xuiDiffViewGetHunk(xui_widget pWidget, int iIndex, xui_diff_hunk_t* pHunk);
+XUI_API int xuiDiffViewGetCurrentHunk(xui_widget pWidget);
+XUI_API int xuiDiffViewGoToHunk(xui_widget pWidget, int iIndex);
+XUI_API int xuiDiffViewNextHunk(xui_widget pWidget, int bPrevious);
+XUI_API int xuiDiffViewGetSelectedRow(xui_widget pWidget);
+XUI_API int xuiDiffViewSetHorizontalOffset(xui_widget pWidget, float fOffset);
+XUI_API float xuiDiffViewGetHorizontalOffset(xui_widget pWidget);
+XUI_API int xuiDiffViewIsCoarse(xui_widget pWidget);
+XUI_API int xuiDiffViewSetOnChange(xui_widget pWidget, xui_choice_change_proc onChange, void* pUser);
+XUI_API int xuiDiffViewSetOnChangeOwned(xui_widget pWidget, xui_choice_change_proc onChange, void* pUser, const xui_callback_owner_t* pOwner);
+#endif
+
 /* 取数据网格控件类型。 */
 #if XUI_ENABLE_TABLE_GRID
 XUI_API xui_widget_type xuiTableGridGetType(xui_context pContext);

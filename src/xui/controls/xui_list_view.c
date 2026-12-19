@@ -67,6 +67,9 @@ typedef struct xui_list_view_data_t {
 	int iChangeCount;
 	int iSelectCount;
 	int bNotifyRepeatSelect;
+#if XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TRANSFER
+	bool bCheckList;
+#endif
 	float fBaseItemHeight;
 	float fBasePadding;
 	float fBaseBorderWidth;
@@ -1169,7 +1172,11 @@ static int __xuiListViewPointerDown(xui_widget pWidget, xui_list_view_data_t* pD
 	iRet = __xuiListViewSetHover(pWidget, pData, iIndex);
 	if ( iRet == XUI_OK && !__xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) )
 		return XUI_EVENT_DISPATCH_STOP;
-	if ( iRet == XUI_OK ) iRet = __xuiListViewSelectIndex(pWidget, pData, iIndex, pEvent->iModifiers, 1);
+	uint32_t modifiers = pEvent->iModifiers;
+#if XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TRANSFER
+	if (pData->bCheckList) modifiers |= XUI_MOD_CTRL;
+#endif
+	if ( iRet == XUI_OK ) iRet = __xuiListViewSelectIndex(pWidget, pData, iIndex, modifiers, 1);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pEvent->iClickCount == 2 && __xuiListViewSourceCurrent(pWidget, pData, iSourceVersion) &&
 	     pData->iPointerRevision == iPointerRevision ) {
@@ -1283,6 +1290,9 @@ static int __xuiListViewContextMenu(xui_widget pWidget, xui_list_view_data_t* pD
 
 static int __xuiListViewMoveKeyboard(xui_widget pWidget, xui_list_view_data_t* pData, int iTarget, uint32_t iModifiers)
 {
+#if XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TRANSFER
+	if (pData->bCheckList) iModifiers |= XUI_MOD_CTRL;
+#endif
 	if ( !__xuiListViewItemEnabledData(pData, iTarget) ) {
 		return XUI_OK;
 	}
@@ -1383,6 +1393,13 @@ static int __xuiListViewKeyDown(xui_widget pWidget, xui_list_view_data_t* pData,
 	case XUI_KEY_SPACE:
 		iTarget = __xuiListViewItemEnabledData(pData, pData->iFocus) ?
 			pData->iFocus : pData->iSelected;
+#if XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TRANSFER
+		if (pData->bCheckList && __xuiListViewItemEnabledData(pData, iTarget)) {
+			if (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) return XUI_EVENT_DISPATCH_STOP;
+			iRet = __xuiListViewSelectIndex(pWidget, pData, iTarget, XUI_MOD_CTRL, 1);
+			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+		}
+#endif
 		if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 &&
 		     pData->iSelectionMode != XUI_SELECTION_SINGLE &&
 		     __xuiListViewItemEnabledData(pData, iTarget) ) {
@@ -3155,6 +3172,26 @@ XUI_API int xuiListViewIsItemSelected(xui_widget pWidget, int iIndex)
 	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
 	return __xuiListViewItemSelectedData(pData, iIndex);
 }
+
+#if XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TRANSFER
+/* An embedded checkbox list has independent checkmarks and keyboard focus.
+ * Bulk restore must not reveal each selected row or emit user events. */
+int xuiInternalListViewApplyChecks(xui_widget view, const int* flags, int count)
+{
+	xui_list_view_data_t* data = __xuiListViewGetData(view);
+	if (!data || data->iSelectionMode == XUI_SELECTION_SINGLE || count != data->iItemCount ||
+		(count && !flags)) return XUI_ERROR_INVALID_ARGUMENT;
+	data->bCheckList = true;
+	data->iSelected = -1;
+	for (int i = 0; i < count; ++i) {
+		__xuiListViewSetSelectionFlag(data, i, flags[i]);
+		if (flags[i] && data->iSelected < 0 && __xuiListViewItemEnabledData(data, i)) data->iSelected = i;
+	}
+	__xuiListViewIncrement(&data->iChangeCount);
+	xuiInternalAccessibilityQueue(view, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	return __xuiListViewInvalidateRows(view, data);
+}
+#endif
 
 XUI_API int xuiListViewSetNotifyRepeatSelect(xui_widget pWidget, int bNotify)
 {
