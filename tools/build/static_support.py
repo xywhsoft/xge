@@ -20,22 +20,37 @@ def members(path):
         if '/'in name or '\\'in name or name in ('.','..'):raise RuntimeError('Unsafe member name')
         yield name,body
 
-def sections(body):
-    if body[:4]==b'\0\0\xff\xff':raise RuntimeError('Short import records require explicit importer support')
-    machine,count,_,_,_,optional,_=struct.unpack_from('<HHLLLHH',body)
+def coff_layout(body):
+    # MinGW can emit bigobj for every member, including the CRT. Its first
+    # four bytes also occur in short imports. Only accept the bigobj class ID.
+    if body[:4]==b'\0\0\xff\xff':
+        if len(body)<56 or body[4:6]!=b'\x02\0' or body[12:28]!=bytes.fromhex('c7a1bad1eebaa94baf20faf66aa4dcb8'):
+            raise RuntimeError('Short import records require explicit importer support')
+        machine,=struct.unpack_from('<H',body,6)
+        count,offset,symbols=struct.unpack_from('<LLL',body,44)
+        header,stride,fields=56,20,'<LlHBB'
+    else:
+        machine,count,_,offset,symbols,optional,_=struct.unpack_from('<HHLLLHH',body)
+        header,stride,fields=20+optional,18,'<LhHBB'
     if machine!=0x8664:raise RuntimeError('Expected x64 COFF')
+    if header+40*count>len(body) or offset+stride*symbols>len(body):
+        raise RuntimeError('Truncated COFF section or symbol table')
+    return header,count,offset,symbols,stride,fields
+
+def sections(body):
+    header,count,_,_,_,_=coff_layout(body)
     result=[]
     for i in range(count):
-        row=struct.unpack_from('<8sLLLLLLHHL',body,20+optional+40*i)
+        row=struct.unpack_from('<8sLLLLLLHHL',body,header+40*i)
         name=row[0].rstrip(b'\0').decode('ascii');size,offset=row[3:5]
         result.append((name,body[offset:offset+size]))
     return result
 
 def externals(body):
-    _,_,_,offset,count,_,_=struct.unpack_from('<HHLLLHH',body)
-    strings=offset+18*count;index=0;result=[]
+    _,_,offset,count,stride,fields=coff_layout(body)
+    strings=offset+stride*count;index=0;result=[]
     while index<count:
-        at=offset+18*index;raw=body[at:at+8];_,section,kind,storage,aux=struct.unpack_from('<LhHBB',body,at+8)
+        at=offset+stride*index;raw=body[at:at+8];_,section,kind,storage,aux=struct.unpack_from(fields,body,at+8)
         if raw[:4]==b'\0'*4:
             start=strings+int.from_bytes(raw[4:],'little');end=body.find(b'\0',start)
             if end<0:raise RuntimeError('Unterminated COFF symbol name')
@@ -48,10 +63,10 @@ def externals(body):
 
 def import_thunk(body):
     """Prove an AMD64 executable jmp-through-IAT relocation, not a name guess."""
-    _,count,_,symbols,symbol_count,optional,_=struct.unpack_from('<HHLLLHH',body)
-    strings=symbols+18*symbol_count
+    start_section,count,symbols,symbol_count,stride,fields=coff_layout(body)
+    strings=symbols+stride*symbol_count
     for i in range(count):
-        header=20+optional+40*i
+        header=start_section+40*i
         row=struct.unpack_from('<8sLLLLLLHHL',body,header)
         raw=body[row[4]:row[4]+row[3]]
         if not row[-1]&0x20000000:continue
@@ -60,10 +75,10 @@ def import_thunk(body):
         for j in range(row[7]):
             offset,index,kind=struct.unpack_from('<LLH',body,row[5]+10*j)
             if offset!=begin+2 or kind!=4 or index>=symbol_count:continue
-            at=symbols+18*index
-            value,section,_,storage,_=struct.unpack_from('<LhHBB',body,at+8)
+            at=symbols+stride*index
+            value,section,_,storage,_=struct.unpack_from(fields,body,at+8)
             if storage!=2 or not 0<section<=count:continue
-            if body[20+optional+40*(section-1):][:8].rstrip(b'\0')!=b'.idata$5':continue
+            if body[start_section+40*(section-1):][:8].rstrip(b'\0')!=b'.idata$5':continue
             name=body[at:at+8]
             if name[:4]==b'\0'*4:
                 start=strings+int.from_bytes(name[4:],'little');end=body.find(b'\0',start)
