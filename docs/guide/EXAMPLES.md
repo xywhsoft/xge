@@ -25,7 +25,7 @@
 
 ## XUI
 
-`examples/xui/xui_proxy_surface`、`examples/xui/xui_proxy_shape` 与 `examples/xui/xui_proxy_font` 演示 XGE/XUI 的接入层。其余 `examples/xui/xui_*` 按控件命名，例如：
+`examples/xui/xui_surface`、`examples/xui/xui_shape` 与 `examples/xui/xui_font` 演示 XUI 资源共享、离屏绘制、XGE 图形和字体加载。其余 `examples/xui/xui_*` 按控件命名，例如：
 
 - 输入与编辑：`xui_input`、`xui_numericinput`、`xui_textedit`、`xui_codeedit`；
 - 布局与容器：`xui_layout`、`xui_scrollview`、`xui_split_layout`、`xui_window`、`xui_dockpanel`；
