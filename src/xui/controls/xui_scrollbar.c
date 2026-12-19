@@ -70,6 +70,8 @@ typedef struct xui_scrollbar_data_t {
 	xui_rect_t tIncreaseRect;
 	float fTrackRadius;
 	float fThumbRadius;
+	float fButtonRadius;
+	int iArrowStyle;
 } xui_scrollbar_data_t;
 
 /* The enclosing native input/accessibility operation protects all control
@@ -119,6 +121,11 @@ static int __xuiScrollBarOrientationValid(int iOrientation)
 static int __xuiScrollBarModeValid(int iMode)
 {
 	return (iMode == XUI_SCROLLBAR_MODE_FULL) || (iMode == XUI_SCROLLBAR_MODE_COMPACT);
+}
+
+static int __xuiScrollBarArrowStyleValid(int iStyle)
+{
+	return iStyle == XUI_SCROLLBAR_ARROW_TRIANGLE || iStyle == XUI_SCROLLBAR_ARROW_CHEVRON;
 }
 
 static int __xuiScrollBarButtonModeValid(int iButtonMode)
@@ -294,6 +301,15 @@ static void __xuiScrollBarResolve(xui_widget pWidget, const xui_scrollbar_data_t
 		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.disabled.color", &pResolved->iDisabledColor);
 		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.button.color", &pResolved->iButtonColor);
 		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.button.icon_color", &pResolved->iButtonIconColor);
+		if ( pData->iMode == XUI_SCROLLBAR_MODE_FULL && pData->iButtonMode != XUI_SCROLLBAR_BUTTONS_OFF &&
+		     pWidget->iResolvedStyleCount != 0 ) {
+			xui_style_property_t tStyle = {.iSize = sizeof(tStyle)};
+			pResolved->fButtonRadius = xuiInternalStyleRadius(pWidget, "scrollbar.button.radius", pData->fButtonRadius);
+			if ( xuiWidgetGetResolvedStyleProperty(pWidget, "scrollbar.arrow.style", &tStyle) == XUI_OK &&
+			     tStyle.tValue.iType == XUI_STYLE_VALUE_INT && __xuiScrollBarArrowStyleValid(tStyle.tValue.iInt) ) {
+				pResolved->iArrowStyle = tStyle.tValue.iInt;
+			}
+		}
 	}
 	(void)__xuiScrollBarStyleFloat(pWidget, "scrollbar.thickness", &pResolved->fThickness);
 	(void)__xuiScrollBarStyleFloat(pWidget, "scrollbar.min_thumb_size", &pResolved->fMinThumbSize);
@@ -1231,14 +1247,6 @@ static int __xuiScrollBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	return XUI_OK;
 }
 
-static int __xuiScrollBarDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
-{
-	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiScrollBarColorAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
-}
-
 static int __xuiScrollBarDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || (__xuiScrollBarColorAlpha(iColor) == 0) ) {
@@ -1266,10 +1274,31 @@ static int __xuiScrollBarDrawArrow(xui_draw_context pDraw, const xui_scrollbar_d
 	}
 	fCX = tRect.fX + tRect.fW * 0.5f;
 	fCY = tRect.fY + tRect.fH * 0.5f;
-	fSize = __xuiScrollBarMinFloat(tRect.fW, tRect.fH) * 0.26f;
-	if ( fSize < 3.0f ) {
-		fSize = 3.0f;
+	float fSide = __xuiScrollBarMinFloat(tRect.fW, tRect.fH);
+	/* A solid triangle stays legible when two strokes would merge. */
+	if ( pData->iArrowStyle == XUI_SCROLLBAR_ARROW_CHEVRON && fSide >= 12.0f ) {
+		float fHalf = fmaxf(2.5f, roundf(fSide * 0.19f));
+		float fWidth = fSide >= 18.0f ? 1.8f : 1.45f;
+		float fDirection = bEnd ? 1.0f : -1.0f;
+		/* Extend each 45-degree stroke by half a pen width at the join. */
+		float fJoin = fWidth * 0.35355339f;
+		float fBase = -fHalf * 0.5f * fDirection;
+		float fTip = (fHalf * 0.5f + fJoin) * fDirection;
+		for ( int sign = -1; sign <= 1; sign += 2 ) {
+			if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
+				tA = (xui_vec2_t){fCX + fBase, fCY + sign * fHalf};
+				tB = (xui_vec2_t){fCX + fTip, fCY - sign * fJoin};
+			} else {
+				tA = (xui_vec2_t){fCX + sign * fHalf, fCY + fBase};
+				tB = (xui_vec2_t){fCX - sign * fJoin, fCY + fTip};
+			}
+			int iRet = xuiInternalDrawLine(pDraw, tA.fX, tA.fY, tB.fX, tB.fY, fWidth, iColor);
+			if ( iRet != XUI_OK ) return iRet;
+		}
+		return XUI_OK;
 	}
+	fSize = fSide * 0.26f;
+	if ( fSize < 3.0f ) fSize = __xuiScrollBarMinFloat(3.0f, fSide * 0.5f);
 	if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
 		if ( bEnd ) {
 			tA = (xui_vec2_t){fCX + fSize * 0.55f, fCY};
@@ -1290,6 +1319,48 @@ static int __xuiScrollBarDrawArrow(xui_draw_context pDraw, const xui_scrollbar_d
 		tC = (xui_vec2_t){fCX + fSize, fCY + fSize * 0.45f};
 	}
 	return xuiInternalDrawTriangleFill(pDraw, tA, tB, tC, iColor);
+}
+
+/* Tint the existing face, including buttons which only appear on hover. */
+static uint32_t __xuiScrollBarHoverFill(uint32_t iFace, uint32_t iHover)
+{
+	if ( !__xuiScrollBarColorAlpha(iHover) ) return iFace;
+	if ( !__xuiScrollBarColorAlpha(iFace) ) iFace = 0xffffffffu;
+	uint32_t iColor = iFace & 0xffu;
+	for ( int i = 8; i <= 24; i += 8 ) {
+		uint32_t channel = (7 * ((iFace >> i) & 255u) + ((iHover >> i) & 255u)) / 8;
+		iColor |= channel << i;
+	}
+	return iColor;
+}
+
+static int __xuiScrollBarDrawButton(xui_draw_context pDraw, const xui_scrollbar_data_t* pData,
+	xui_rect_t tButton, int iPart, uint32_t iStateId)
+{
+	if ( tButton.fW <= 0 || tButton.fH <= 0 ) return XUI_OK;
+	xui_rect_t tVisual = __xuiScrollBarButtonVisualRect(tButton);
+	uint32_t iFill = pData->iButtonColor;
+	uint32_t iIcon = pData->iButtonIconColor;
+	uint32_t iAlpha = __xuiScrollBarColorAlpha(iIcon);
+	if ( (iStateId & XUI_WIDGET_STATE_DISABLED) != 0 ) {
+		iFill = __xuiScrollBarColorWithAlpha(iFill, __xuiScrollBarColorAlpha(iFill) * 120 / 255);
+		iIcon = __xuiScrollBarColorWithAlpha(iIcon, iAlpha * 100 / 255);
+	} else if ( __xuiScrollBarStateActivePart(iStateId) == iPart ) {
+		iFill = pData->iActiveColor;
+		if ( __xuiScrollBarColorAlpha(iFill) ) {
+			/* Keep a contrasting arrow on custom light and dark accent colors. */
+			uint32_t luma = 299 * (iFill >> 24) + 587 * ((iFill >> 16) & 255u) + 114 * ((iFill >> 8) & 255u);
+			iIcon = (luma >= 150000 ? 0u : 0xffffff00u) | iAlpha;
+		}
+	} else if ( __xuiScrollBarStateHoverPart(iStateId) == iPart ) {
+		iFill = __xuiScrollBarHoverFill(iFill, pData->iHoverColor);
+		if ( __xuiScrollBarColorAlpha(pData->iHoverColor) ) {
+			iIcon = __xuiScrollBarColorWithAlpha(pData->iHoverColor, iAlpha);
+		}
+	}
+	int iRet = xuiInternalDrawBox(pDraw, tVisual, pData->fButtonRadius, iFill, 0, 0);
+	if ( iRet != XUI_OK ) return iRet;
+	return __xuiScrollBarDrawArrow(pDraw, pData, tVisual, iPart == XUI_SCROLLBAR_PART_INCREASE, iIcon);
 }
 
 static uint32_t __xuiScrollBarPartFillColor(const xui_scrollbar_data_t* pData, uint32_t iStateId, int iPart)
@@ -1318,10 +1389,8 @@ static int __xuiScrollBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	xui_rect_t tContent;
 	xui_rect_t tTrackVisual;
 	xui_rect_t tFocus;
-	xui_rect_t tButtonVisual;
 	uint32_t iTrackColor;
 	uint32_t iThumbColor;
-	uint32_t iButtonColor;
 	int iRet;
 
 	(void)pUser;
@@ -1336,35 +1405,15 @@ static int __xuiScrollBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	iTrackColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiScrollBarColorWithAlpha(tResolved.iDisabledColor, 88) : tResolved.iTrackColor;
 	iThumbColor = __xuiScrollBarPartFillColor(&tResolved, iStateId, XUI_SCROLLBAR_PART_THUMB);
 	if ( tResolved.iMode == XUI_SCROLLBAR_MODE_FULL ) {
-		iButtonColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiScrollBarColorWithAlpha(tResolved.iButtonColor, 120) : tResolved.iButtonColor;
-		if ( __xuiScrollBarStateActivePart(iStateId) == XUI_SCROLLBAR_PART_DECREASE ) {
-			iButtonColor = __xuiScrollBarColorWithAlpha(tResolved.iActiveColor, 120);
-		} else if ( __xuiScrollBarStateHoverPart(iStateId) == XUI_SCROLLBAR_PART_DECREASE ) {
-			iButtonColor = __xuiScrollBarColorWithAlpha(tResolved.iHoverColor, 100);
-		}
-		tButtonVisual = __xuiScrollBarButtonVisualRect(pData->tDecreaseRect);
-		iRet = __xuiScrollBarDrawRectFill(pDraw, tButtonVisual, iButtonColor);
+		iRet = __xuiScrollBarDrawButton(pDraw, &tResolved, pData->tDecreaseRect, XUI_SCROLLBAR_PART_DECREASE, iStateId);
 		if ( iRet != XUI_OK ) return iRet;
-		iButtonColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiScrollBarColorWithAlpha(tResolved.iButtonColor, 120) : tResolved.iButtonColor;
-		if ( __xuiScrollBarStateActivePart(iStateId) == XUI_SCROLLBAR_PART_INCREASE ) {
-			iButtonColor = __xuiScrollBarColorWithAlpha(tResolved.iActiveColor, 120);
-		} else if ( __xuiScrollBarStateHoverPart(iStateId) == XUI_SCROLLBAR_PART_INCREASE ) {
-			iButtonColor = __xuiScrollBarColorWithAlpha(tResolved.iHoverColor, 100);
-		}
-		tButtonVisual = __xuiScrollBarButtonVisualRect(pData->tIncreaseRect);
-		iRet = __xuiScrollBarDrawRectFill(pDraw, tButtonVisual, iButtonColor);
+		iRet = __xuiScrollBarDrawButton(pDraw, &tResolved, pData->tIncreaseRect, XUI_SCROLLBAR_PART_INCREASE, iStateId);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	float fTrackRadius = xuiInternalStyleRadius(pWidget, "scrollbar.track.radius", pData->fTrackRadius);
 	float fThumbRadius = xuiInternalStyleRadius(pWidget, "scrollbar.thumb.radius", pData->fThumbRadius);
 	iRet = xuiInternalDrawBox(pDraw, tTrackVisual, fTrackRadius, iTrackColor, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( tResolved.iMode == XUI_SCROLLBAR_MODE_FULL && __xuiScrollBarColorAlpha(tResolved.iButtonIconColor) != 0 ) {
-		iRet = __xuiScrollBarDrawArrow(pDraw, &tResolved, __xuiScrollBarButtonVisualRect(pData->tDecreaseRect), 0, ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiScrollBarColorWithAlpha(tResolved.iButtonIconColor, 100) : tResolved.iButtonIconColor);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiScrollBarDrawArrow(pDraw, &tResolved, __xuiScrollBarButtonVisualRect(pData->tIncreaseRect), 1, ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiScrollBarColorWithAlpha(tResolved.iButtonIconColor, 100) : tResolved.iButtonIconColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
 	iRet = xuiInternalDrawBox(pDraw, pData->tThumbRect, fThumbRadius, iThumbColor, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (iStateId & XUI_WIDGET_STATE_FOCUS) != 0 ) {
@@ -1582,6 +1631,7 @@ static void __xuiScrollBarRegisterStyleProperties(xui_context pContext, xui_widg
 {
 	xuiInternalRegisterRadius(pContext, pType, "scrollbar.track.radius");
 	xuiInternalRegisterRadius(pContext, pType, "scrollbar.thumb.radius");
+	xuiInternalRegisterRadius(pContext, pType, "scrollbar.button.radius");
 	uint32_t iPaintDirty;
 	uint32_t iLayoutDirty;
 
@@ -1594,6 +1644,7 @@ static void __xuiScrollBarRegisterStyleProperties(xui_context pContext, xui_widg
 	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
 	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.disabled.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
 	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.button.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
+	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.arrow.style", XUI_STYLE_VALUE_INT, iPaintDirty, 0);
 	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.button.icon_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
 	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.thickness", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
 	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.min_thumb_size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
@@ -1748,6 +1799,34 @@ XUI_API float xuiScrollBarGetThumbRadius(xui_widget pWidget)
 {
 	xui_scrollbar_data_t* pData = __xuiScrollBarGetData(pWidget);
 	return pData ? pData->fThumbRadius : 0.0f;
+}
+
+XUI_API int xuiScrollBarSetButtonRadius(xui_widget pWidget, float fRadius)
+{
+	xui_scrollbar_data_t* pData = __xuiScrollBarGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fButtonRadius : NULL, fRadius);
+}
+
+XUI_API float xuiScrollBarGetButtonRadius(xui_widget pWidget)
+{
+	xui_scrollbar_data_t* pData = __xuiScrollBarGetData(pWidget);
+	return pData ? pData->fButtonRadius : 0.0f;
+}
+
+XUI_API int xuiScrollBarSetArrowStyle(xui_widget pWidget, int iArrowStyle)
+{
+	xui_scrollbar_data_t* pData = __xuiScrollBarGetData(pWidget);
+	if ( !pData || !__xuiScrollBarArrowStyleValid(iArrowStyle) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->iArrowStyle == iArrowStyle ) return XUI_OK;
+	int iRet = xuiInternalWidgetInvalidatePaintIfNeeded(pWidget);
+	if ( iRet == XUI_OK ) pData->iArrowStyle = iArrowStyle;
+	return iRet;
+}
+
+XUI_API int xuiScrollBarGetArrowStyle(xui_widget pWidget)
+{
+	xui_scrollbar_data_t* pData = __xuiScrollBarGetData(pWidget);
+	return pData ? pData->iArrowStyle : XUI_SCROLLBAR_ARROW_TRIANGLE;
 }
 
 

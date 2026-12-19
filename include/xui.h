@@ -1006,6 +1006,8 @@ typedef struct xui_language_text_view_t {
 #define XUI_SCROLLBAR_BUTTONS_AUTO	0
 #define XUI_SCROLLBAR_BUTTONS_ON	1
 #define XUI_SCROLLBAR_BUTTONS_OFF	2
+#define XUI_SCROLLBAR_ARROW_TRIANGLE	0
+#define XUI_SCROLLBAR_ARROW_CHEVRON	1
 #define XUI_SCROLLBAR_POLICY_AUTO	0
 #define XUI_SCROLLBAR_POLICY_ALWAYS	1
 #define XUI_SCROLLBAR_POLICY_HIDDEN	2
@@ -10439,6 +10441,12 @@ XUI_API float xuiScrollBarGetTrackRadius(xui_widget pWidget);
 /* 滑块圆角（scrollbar.thumb.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
 XUI_API int xuiScrollBarSetThumbRadius(xui_widget pWidget, float fRadius);
 XUI_API float xuiScrollBarGetThumbRadius(xui_widget pWidget);
+/* 完整模式下两端按钮共用的圆角（scrollbar.button.radius）。默认 0，XUI_RADIUS_CAPSULE 绘制圆形。 */
+XUI_API int xuiScrollBarSetButtonRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiScrollBarGetButtonRadius(xui_widget pWidget);
+/* 两端箭头（scrollbar.arrow.style）。默认 TRIANGLE。CHEVRON 在按钮过小时回退为三角形。 */
+XUI_API int xuiScrollBarSetArrowStyle(xui_widget pWidget, int iArrowStyle);
+XUI_API int xuiScrollBarGetArrowStyle(xui_widget pWidget);
 /* 注册值变更回调；回调可销毁控件或上下文，返回后不得继续使用原控件。 */
 XUI_API int xuiScrollBarSetChange(xui_widget pWidget, xui_scrollbar_change_proc onChange, void* pUser);
 /* 注册带所有者的滚动条变更回调，传入钳制后的新值；xuiScrollBarSetValue 静默设置，不触发回调。 */
