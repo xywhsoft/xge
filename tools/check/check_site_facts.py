@@ -59,8 +59,8 @@ def main():
     doc_api_count = sum(1 for l in doch_only.splitlines() if l.startswith("XUI_API "))
     headers_all = xgeh + "\n" + xuih + "\n" + doch
 
-    m = re.search(r"#define XUI_PROXY_VERSION\s+(\d+)", xuih)
-    proxy_ver = m.group(1) if m else "?"
+    m = re.search(r"#define XUI_VERSION_MAJOR\s+(\d+)", xuih)
+    xui_major = m.group(1) if m else "?"
     ver = ["%d" % int(x) for x in re.findall(
         r"#define XGE_VERSION_(?:MAJOR|MINOR|PATCH)\s+(\d+)", xgeh)]
 
@@ -104,8 +104,8 @@ def main():
                       "tools/build/build_dll.sh", "tools/test/build_test.sh", "tools/build/ensure_xge_dll.bat"]
 
     print("== measured truth ==")
-    print("  proxy=%s ver=%s total_lines=%d (%dK) svg=%d (%dK) shape_ex=%d (claim %d)"
-          % (proxy_ver, ".".join(ver), total_lines, total_k, svg_lines, svg_k,
+    print("  XUI major=%s ver=%s total_lines=%d (%dK) svg=%d (%dK) shape_ex=%d (claim %d)"
+          % (xui_major, ".".join(ver), total_lines, total_k, svg_lines, svg_k,
              shape_ex_lines, shape_ex_claim))
     print("  widgets(create)=%d examples=%d test_xui_c=%d apis3d=%d doc_apis=%d chapters=%d"
           % (len(widget_creates), len(example_dirs), len(test_files),
@@ -151,8 +151,8 @@ def main():
     check("index examples count", ("%d" % len(example_dirs)) in idx,
           "expect %d" % len(example_dirs))
 
-    check("download proxy version",
-          ("XUI_PROXY_VERSION %s" % proxy_ver) in dl, "expect %s" % proxy_ver)
+    check("download XUI major version",
+          ("XUI_VERSION_MAJOR %s" % xui_major) in dl, "expect %s" % xui_major)
 
     check("github clone url kept", "https://github.com/xywhsoft/xge" in dl)
     check("gitee mirror url", "https://gitee.com/xywhsoft/xge" in dl)
