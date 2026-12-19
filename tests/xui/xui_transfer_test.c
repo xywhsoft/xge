@@ -22,7 +22,13 @@ int main(void)
 	key(XUI_KEY_DOWN,0);
 	key(XUI_KEY_SPACE,0);
 	CHECK(xuiTransferIsMarked(w,1) && xuiTransferIsMarked(w,8) && !changed);
+#if XUI_ENABLE_INPUT
+	xui_widget input=xuiTransferGetSearchInput(w,0);
+	OK(xuiSetFocusWidget(ui,input));
+	typeQuery(input,"PH");
+#else
 	OK(xuiTransferSetFilter(w,0,"PH"));
+#endif
 	CHECK(xuiListViewGetItemCount(left)==1);
 	draw(0);
 	click(160,42);

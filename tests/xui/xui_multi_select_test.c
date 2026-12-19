@@ -16,6 +16,13 @@ int main(void)
 	draw(0);
 	xui_widget view=xuiMultiSelectGetListView(w);
 	CHECK(xuiMultiSelectIsOpen(w) && xuiWidgetGetEffectiveVisible(view));
+#if XUI_ENABLE_INPUT
+	typeQuery(xuiMultiSelectGetSearchInput(w),"gam");
+	CHECK(xuiListViewGetItemCount(view)==1 && !strcmp(xuiListViewGetItemText(view,0),"Gamma"));
+	OK(xuiMultiSelectSetFilter(w,NULL));
+	CHECK(!*xuiInputGetText(xuiMultiSelectGetSearchInput(w)));
+	draw(0);
+#endif
 	clickList(view,0);
 	CHECK(xuiMultiSelectIsOpen(w) && xuiMultiSelectIsSelected(w,0) && changed==1);
 	key(XUI_KEY_DOWN,0);

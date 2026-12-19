@@ -31,7 +31,11 @@ int main(void)
 	CHECK(xuiTreeSelectSetSelected(w,8)==XUI_ERROR_NOT_FOUND);
 	draw(0);
 	OK(xuiTreeSelectSetOpen(w,1));
+#if XUI_ENABLE_INPUT
+	typeQuery(xuiTreeSelectGetSearchInput(w),"sHap");
+#else
 	OK(xuiTreeSelectSetFilter(w,"sHap"));
+#endif
 	draw(0);
 	CHECK(xuiTreeViewGetVisibleCount(tree)==3);
 	clickNode(tree,2);
