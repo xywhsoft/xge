@@ -3,12 +3,12 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 typedef struct owned_state {
-    xui_test_proxy_state_t backend;
+    xui_test_recorder_t backend;
     xui_context context;xui_widget picker;xui_icon_category category;xui_icon icon;
     xui_font font;xui_surface target;xui_lifetime_link_t contextLink;
     unsigned refs,calls,legacyCalls,drops,gone;int mode;
@@ -39,7 +39,7 @@ static const xrtownershipops operations={count,trace};
 static xui_callback_owner_t owner(owned_state* s)
 {return (xui_callback_owner_t){{s,&operations},hold,drop};}
 static void gone(void* raw){++((owned_state*)raw)->gone;}
-static int captureText(xui_proxy proxy,xui_draw_context draw,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
+static int captureText(xui_test_hooks proxy,xui_draw_context draw,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
 {
     owned_state* s=(owned_state*)proxy->pUser;
     size_t size=item->iTextSize<0 ? strlen(item->sText):(size_t)item->iTextSize;
@@ -69,10 +69,10 @@ static xstrview text(xui_widget w,xui_icon icon,void* raw)
 }
 static void create(owned_state* s)
 {
-    assert(!xrtGetError());s->refs=1;xuiTestProxyInit(&s->backend);
-    s->originalText=s->backend.tProxy.drawText;s->backend.tProxy.drawText=captureText;
-    assert(xuiCreate(&s->context)==XUI_OK && xuiSetProxy(s->context,&s->backend.tProxy)==XUI_OK);
-    assert(s->backend.tProxy.fontLoadMemory(&s->backend.tProxy,&s->font,"font",4,14,XUI_FONT_FORMAT_TTF)==XUI_OK);
+    assert(!xrtGetError());s->refs=1;xuiTestRecorderInit(&s->backend);
+    s->originalText=s->backend.hooks.drawText;s->backend.hooks.drawText=captureText;
+    assert(xuiTestCreate(&s->backend.hooks, NULL, &s->context)==XUI_OK);
+    assert(s->backend.hooks.fontLoadMemory(&s->backend.hooks,&s->font,"font",4,14,XUI_FONT_FORMAT_TTF)==XUI_OK);
     assert(xuiSetDefaultFont(s->context,s->font)==XUI_OK && xuiInputViewport(s->context,640,480)==XUI_OK);
     xui_widget root=NULL;assert(xuiWidgetCreate(s->context,&root)==XUI_OK);
     assert(xuiWidgetSetRect(root,(xui_rect_t){0,0,640,480})==XUI_OK && xuiSetRootWidget(s->context,root)==XUI_OK);
@@ -99,8 +99,8 @@ static void finish(owned_state* s)
     s->failDrop=false;
     if(!s->gone)xuiDestroy(s->context);
     assert(s->gone==1 && s->refs==1);
-    s->backend.tProxy.surfaceDestroy(&s->backend.tProxy,s->target);
-    s->backend.tProxy.fontDestroy(&s->backend.tProxy,s->font);
+    s->backend.hooks.surfaceDestroy(&s->backend.hooks,s->target);
+    s->backend.hooks.fontDestroy(&s->backend.hooks,s->font);
     xrtClearError();xrtErrorFree(s->expected);
 }
 static const char* preview(owned_state* s)

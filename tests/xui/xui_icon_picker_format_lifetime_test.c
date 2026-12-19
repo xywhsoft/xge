@@ -3,7 +3,7 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,10 +50,10 @@ static int format(xui_widget widget,xui_icon icon,char* output,int capacity,void
 static void check(int action,int alias,int ambientPresent,int writeError)
 {
     format_state s={0};s.action=action;s.writeError=writeError;
-    xui_test_proxy_state_t backend;xuiTestProxyInit(&backend);
+    xui_test_recorder_t backend;xuiTestRecorderInit(&backend);
     assert(xrtGetError()==NULL && xuiCreate(&s.context)==XUI_OK);
-    assert(xuiSetProxy(s.context,&backend.tProxy)==XUI_OK);
-    xui_font font=NULL;assert(backend.tProxy.fontLoadMemory(&backend.tProxy,&font,"font",4,14,XUI_FONT_FORMAT_TTF)==XUI_OK);
+    assert(xuiTestRecord(s.context,&backend.hooks)==XUI_OK);
+    xui_font font=NULL;assert(backend.hooks.fontLoadMemory(&backend.hooks,&font,"font",4,14,XUI_FONT_FORMAT_TTF)==XUI_OK);
     assert(xuiSetDefaultFont(s.context,font)==XUI_OK && xuiInputViewport(s.context,640,480)==XUI_OK);
     xui_widget root=NULL;assert(xuiWidgetCreate(s.context,&root)==XUI_OK);
     assert(xuiWidgetSetRect(root,(xui_rect_t){0,0,640,480})==XUI_OK && xuiSetRootWidget(s.context,root)==XUI_OK);
@@ -106,8 +106,8 @@ static void check(int action,int alias,int ambientPresent,int writeError)
     if(action<3)assert(s.iconGone==1);
     if(!s.contextGone)xuiDestroy(s.context);
     assert(s.iconGone==1 && s.contextGone==1 && s.widgetGone==1 && s.destroyed==1);
-    backend.tProxy.surfaceDestroy(&backend.tProxy,target);
-    backend.tProxy.fontDestroy(&backend.tProxy,font);
+    backend.hooks.surfaceDestroy(&backend.hooks,target);
+    backend.hooks.fontDestroy(&backend.hooks,font);
     xrtClearError();
 }
 int main(void)

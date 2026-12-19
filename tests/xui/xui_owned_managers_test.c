@@ -18,7 +18,7 @@ static xge_host_xrt_proc resolve(void* user,const char* name)
 {(void)user;size_t first=0,last=sizeof(entries)/sizeof(*entries);while(first<last){size_t middle=first+(last-first)/2;int order=strcmp(name,entries[middle].name);if(order<0)last=middle;else if(order>0)first=middle+1;else return entries[middle].address;}return NULL;}
 
 
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "src/xui/core/xui_internal.h"
 
 typedef struct State {
@@ -70,13 +70,13 @@ static void click(xui_context context,xui_toast toast)
     assert(xuiInputPointerUp(context,x,y,XUI_POINTER_BUTTON_LEFT,0)==XUI_OK && xuiDispatchPendingEvents(context)==XUI_OK);
     assert(xuiUpdate(context,0.0f)==XUI_OK);
 }
-typedef struct Fixture {xui_test_proxy_state_t provider;xui_context context;xui_font font;xui_toast toast;} Fixture;
+typedef struct Fixture {xui_test_recorder_t provider;xui_context context;xui_font font;xui_toast toast;} Fixture;
 static void setup(Fixture* f)
 {
-    memset(f,0,sizeof(*f));xuiTestProxyInit(&f->provider);
-    assert(xuiCreate(&f->context)==XUI_OK && xuiSetProxy(f->context,&f->provider.tProxy)==XUI_OK);
+    memset(f,0,sizeof(*f));xuiTestRecorderInit(&f->provider);
+    assert(xuiTestCreate(&f->provider.hooks, NULL, &f->context)==XUI_OK);
     assert(xuiInputViewport(f->context,640,420)==XUI_OK);
-    assert(f->provider.tProxy.fontLoadMemory(&f->provider.tProxy,&f->font,"body",4,14,XUI_FONT_FORMAT_TTF)==XUI_OK);
+    assert(f->provider.hooks.fontLoadMemory(&f->provider.hooks,&f->font,"body",4,14,XUI_FONT_FORMAT_TTF)==XUI_OK);
     assert(xuiSetDefaultFont(f->context,f->font)==XUI_OK);
     xui_toast_desc_t desc={0};desc.iSize=sizeof(desc);desc.pFont=f->font;desc.iPlacement=XUI_TOAST_PLACEMENT_TOP_RIGHT;
     assert(xuiToastCreate(f->context,&f->toast,&desc)==XUI_OK);
@@ -85,7 +85,7 @@ static void teardown(Fixture* f)
 {
     if(f->toast)assert(xuiToastDestroyChecked(f->toast)==XUI_OK);
     assert(xuiDestroyChecked(f->context)==XUI_OK);
-    f->provider.tProxy.fontDestroy(&f->provider.tProxy,f->font);
+    f->provider.hooks.fontDestroy(&f->provider.hooks,f->font);
     xrtClearError();
 }
 static void snapshot_and_reentry(void)
@@ -135,7 +135,7 @@ static void primary_window_and_context(void)
     assert(xuiToastLifetimeWatch(f.toast,&watch,invalidated,&invalid)==XUI_OK);
     assert(xuiToastShowOwned(f.toast,XUI_TOAST_TYPE_INFO,"B","context destroy",3,clicked,&user,&owner,&id)==XUI_OK);
     f.toast=NULL;assert(xuiDestroyChecked(f.context)==XUI_OK && invalid==1 && state.refs==1);
-    f.provider.tProxy.fontDestroy(&f.provider.tProxy,f.font);xrtClearError();
+    f.provider.hooks.fontDestroy(&f.provider.hooks,f.font);xrtClearError();
 }
 static void raw_requested_does_not_publish(void)
 {

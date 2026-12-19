@@ -3,11 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-xui_widget xuiInternalPopupPointerPassthroughOwner(xui_context c,xui_widget w,float x,float y)
-{(void)c;(void)x;(void)y;return w;}
-int xuiInternalPopupPrepareOwnerPress(xui_context c,xui_widget w,float x,float y)
-{(void)c;(void)w;(void)x;(void)y;return XUI_OK;}
-
 enum { READ, REMOVE_PRIMARY, REMOVE_HANDLER, NEST, CLOSE, CLEANUP_CLOSE };
 typedef struct Owner {
     unsigned refs,calls,drops,released;

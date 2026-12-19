@@ -1,6 +1,6 @@
 #define XRT_MODULE_ALL
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -34,7 +34,7 @@ int __wrap_xuiWorkflowReleaseOwnerChecked(xui_workflow workflow,bool* consumed)
     return __real_xuiWorkflowReleaseOwnerChecked(workflow,consumed);
 }
 
-static xui_test_proxy_state_t proxy;
+static xui_test_recorder_t proxy;
 static size_t references(xui_workflow workflow)
 {
     xrtownershipref ref=xuiWorkflowOwnership(workflow);size_t count=0;xrtownershipscope freeze={0};
@@ -43,8 +43,7 @@ static size_t references(xui_workflow workflow)
 }
 static xui_context context(void)
 {
-    xui_context ctx=NULL;assert(xuiCreate(&ctx)==XUI_OK);
-    assert(xuiSetProxy(ctx,&proxy.tProxy)==XUI_OK);return ctx;
+    xui_context ctx=NULL;assert(xuiTestCreate(&proxy.hooks, NULL, &ctx)==XUI_OK);return ctx;
 }
 static xui_widget canvas(xui_context ctx)
 {xui_widget widget=NULL;assert(xuiWorkflowWidgetCreate(ctx,&widget,NULL)==XUI_OK);return widget;}
@@ -160,7 +159,8 @@ static void drop(void* raw,void* user)
     xui_workflow output=(xui_workflow)(uintptr_t)1;
     assert(xuiWorkflowWidgetGetWorkflowOwned(test->widget,&output)==XUI_ERROR_BUSY && output==(xui_workflow)(uintptr_t)1);
     assert(xuiWorkflowWidgetSetWorkflowShared(test->widget,test->source)==XUI_ERROR_BUSY);
-    assert(xuiWorkflowGetNodeCount(test->old)==XUI_ERROR_INVALID_STATE);
+    /* The flow graph is still inside its value-release callback. */
+    assert(xuiWorkflowGetNodeCount(test->old)==XUI_ERROR_BUSY);
     if(test->closeWidget)assert(xuiWidgetDestroyChecked(test->widget)==XUI_OK);
     xrtSetErrorInfo(XERR_STATE,"workflow.widget.test",701,"old model Drop failed");xrtFree(value);
 }
@@ -245,7 +245,7 @@ static void current_release_retry(void)
 }
 int main(void)
 {
-    assert(xrtMemDebugEnable(true));xuiTestProxyInit(&proxy);
+    assert(xrtMemDebugEnable(true));xuiTestRecorderInit(&proxy);
     xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);
     aliases_and_edges();promotion_failures();handoff_failure_prefixes();borrowed_slots();consuming_failure(0,0);consuming_failure(1,0);
     consuming_failure(0,1);retirement_after_graph_publication();unconsumed_failure(0);unconsumed_failure(1);current_release_retry();

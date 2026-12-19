@@ -107,10 +107,9 @@ static int wrong_thread(void* raw)
 int main(void)
 {
     assert(xrtMemDebugEnable(true));
-    xui_proxy proxy = NULL;
     xui_context context = NULL;
     const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-    assert(xuiProxyXgeCreate(&proxy) == XUI_OK && xuiCreateOwnedEx(proxy, &desc, &context) == XUI_OK);
+    assert(xuiCreateEx(&desc, &context) == XUI_OK);
     xui_widget from = NULL, to = NULL, editor = NULL, secondEditor = NULL;
     assert(xuiWidgetCreate(context, &from) == XUI_OK && xuiWidgetCreate(context, &to) == XUI_OK);
     assert(xuiCodeEditCreate(context, &editor, NULL) == XUI_OK);
@@ -172,7 +171,6 @@ int main(void)
     assert(xuiWidgetMeasureContent(to, (xui_vec2_t){100, 100}, &size) == XUI_OK);
     assert(size.fX == 12 && size.fY == 8);
     assert(xuiDestroyChecked(context) == XUI_OK && state.references == 1);
-    assert(xuiProxyReleaseChecked(proxy) == XUI_OK);
     puts("XUI_WIDGET_CALLBACK_SNAPSHOT_NATIVE_OK");
     return 0;
 }

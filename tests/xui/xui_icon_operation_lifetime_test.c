@@ -4,7 +4,7 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,9 +62,9 @@ static void check(int operation,int action,int alias,int ambientPresent,int writ
     if(alias)assert(xuiIconAddAlias(s.category,"alias",s.icon,NULL,&root)==XUI_OK);
     xerror* ambient=NULL;
     if(ambientPresent){xrtSetErrorKind(XERR_RANGE);ambient=xrtErrorRef(xrtGetError());assert(ambient);}
-    xui_test_proxy_state_t backend;xui_surface target=NULL;xui_painter painter=NULL;xui_call_scope_t drawing={0};
+    xui_test_recorder_t backend;xui_surface target=NULL;xui_painter painter=NULL;xui_call_scope_t drawing={0};
     if(operation==2){
-        xuiTestProxyInit(&backend);assert(xuiSetProxy(s.context,&backend.tProxy)==XUI_OK);
+        xuiTestRecorderInit(&backend);assert(xuiTestRecord(s.context,&backend.hooks)==XUI_OK);
         assert(xuiTestSurfaceCreate(&backend,&target,32,32,0)==XUI_OK);
         /* Raw Painter clients explicitly hold their Context for the session.
          * Its public Begin/End do not promise a managed lifetime lease. */
@@ -86,7 +86,7 @@ static void check(int operation,int action,int alias,int ambientPresent,int writ
         /* The operation's returned diagnostic was handled above. It must not
          * poison the surrounding painter session's ordinary return boundary. */
         assert(ending==XUI_OK && tail==ambient);xrtErrorFree(tail);
-        backend.tProxy.surfaceDestroy(&backend.tProxy,target);
+        backend.hooks.surfaceDestroy(&backend.hooks,target);
     }
     if(!s.contextGone)xuiDestroy(s.context);
     assert(s.iconGone==1 && s.contextGone==1 && s.destroyed==1);
@@ -96,8 +96,8 @@ static void check(int operation,int action,int alias,int ambientPresent,int writ
 static void checkHeap(void)
 {
     operation_state s={0};s.operation=-1;
-    xui_test_proxy_state_t backend;xuiTestProxyInit(&backend);
-    assert(xuiCreate(&s.context)==XUI_OK && xuiSetProxy(s.context,&backend.tProxy)==XUI_OK);
+    xui_test_recorder_t backend;xuiTestRecorderInit(&backend);
+    assert(xuiTestCreate(&backend.hooks, NULL, &s.context)==XUI_OK);
     assert(xuiIconCategoryCreate(s.context,"category",NULL,&s.category)==XUI_OK);
     xui_icon_custom_desc_t desc={0};desc.iSize=sizeof(desc);desc.onMeasure=measure;desc.onPrepare=prepare;desc.onDraw=draw;desc.onDestroy=destroy;desc.pUser=&s;
     assert(xuiIconAddCustom(s.category,"custom",&desc,NULL,&s.icon)==XUI_OK);
@@ -114,7 +114,7 @@ static void checkHeap(void)
     }
     xrtMemDebugSnapshot(&after);
     assert(before.AllocCount==after.AllocCount && before.FreeCount==after.FreeCount && before.ReallocCount==after.ReallocCount);
-    assert(xuiPainterEnd(painter)==XUI_OK);backend.tProxy.surfaceDestroy(&backend.tProxy,target);
+    assert(xuiPainterEnd(painter)==XUI_OK);backend.hooks.surfaceDestroy(&backend.hooks,target);
     xuiDestroy(s.context);assert(s.destroyed==1 && !s.entered && xrtGetError()==NULL);
 }
 int main(int argc,char** argv)

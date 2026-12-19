@@ -78,10 +78,9 @@ int main(void)
     assert(xrtMemDebugEnable(true));
     xmemdebugsnapshot before, after;
     xrtMemDebugSnapshot(&before);
-    xui_proxy proxy = NULL;
     xui_context context = NULL;
     const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-    assert(xuiProxyXgeCreate(&proxy) == XUI_OK && xuiCreateOwnedEx(proxy, &desc, &context) == XUI_OK);
+    assert(xuiCreateEx(&desc, &context) == XUI_OK);
     xui_icon_category category = NULL;
     assert(xuiIconCategoryCreate(context, "first", NULL, &category) == XUI_OK);
     int native_user = 1;
@@ -180,7 +179,6 @@ int main(void)
     assert(xrtValueWeakRefExpired(weak));
     xrtValueRelease(weak);
     xrtValueRelease(scalar);
-    assert(xuiProxyReleaseChecked(proxy) == XUI_OK);
 
     xrtMemDebugSnapshot(&after);
     assert(before.LiveCount == after.LiveCount && before.LiveBytes == after.LiveBytes);

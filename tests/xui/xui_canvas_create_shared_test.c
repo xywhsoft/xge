@@ -2,7 +2,7 @@
 #define XRT_MODULE_ALL
 #endif
 #include <xui.h>
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -66,10 +66,10 @@ static int wrong_thread(void* raw)
 int main(void)
 {
     assert(xrtMemDebugEnable(true));
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
     xui_context context=NULL;
-    assert(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
+    assert(xuiCreate(&context)==XUI_OK && xuiTestRecord(context,&proxy.hooks)==XUI_OK);
     xui_flow_graph graph=NULL;
     xui_workflow model=NULL;
     assert(xuiFlowGraphCreateOwned(&graph)==XUI_OK && xuiWorkflowCreateOwned(&model)==XUI_OK);
@@ -105,14 +105,13 @@ int main(void)
     assert(xuiWorkflowIsOwned(xuiWorkflowWidgetGetWorkflow(widget)) && xuiWidgetDestroyChecked(widget)==XUI_OK);
     assert(xuiDestroyChecked(context)==XUI_OK);
 
-    xui_proxy owned=NULL;
     xui_context_desc_t desc={.iSize=sizeof(desc),.iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED};
-    assert(xuiProxyXgeCreate(&owned)==XUI_OK && xuiCreateOwnedEx(owned,&desc,&context)==XUI_OK);
+    assert(xuiCreateEx(&desc,&context)==XUI_OK);
     const thread_inputs inputs={context,&flow,&workflow};
     xthread* worker=xrtThreadCreate(wrong_thread,(void*)&inputs,0);
     assert(worker && xrtThreadWaitFor(worker,5000)==XWAIT_OK);
     xrtThreadDestroy(worker);
-    assert(xuiDestroyChecked(context)==XUI_OK && xuiProxyReleaseChecked(owned)==XUI_OK);
+    assert(xuiDestroyChecked(context)==XUI_OK);
     assert(xuiFlowGraphReleaseChecked(graph)==XUI_OK && xuiWorkflowReleaseChecked(model)==XUI_OK);
     puts("xui_canvas_create_shared_test passed");
     return 0;

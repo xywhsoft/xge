@@ -19,7 +19,7 @@ static xge_host_xrt_proc resolve(void* user,const char* name)
 
 
 
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "../../src/xui/core/xui_internal.h"
 static xui_context context;
 static xui_widget root,target;
@@ -120,8 +120,8 @@ int main(void)
     const xge_host_xrt_contract_t contract=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;
     assert(xgeHostXrtBind(&contract,resolve,NULL,NULL)==XGE_HOST_XRT_OK && xrtMemDebugEnable(true));
     xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);
-    xui_test_proxy_state_t proxy;xuiTestProxyInit(&proxy);
-    assert(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
+    xui_test_recorder_t proxy;xuiTestRecorderInit(&proxy);
+    assert(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK);
     assert(xuiInputViewport(context,640,480)==XUI_OK);
     assert(xuiWidgetCreate(context,&root)==XUI_OK && xuiSetRootWidget(context,root)==XUI_OK);
     assert(xuiWidgetCreate(context,&target)==XUI_OK && xuiWidgetAddChild(root,target)==XUI_OK);

@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 /* Select only the existing image groups. The original renderer main contains
  * GPU tests and is never invoked. The test-only release adapter waits at UI
  * checked boundaries because the old group assumes the former blocking
@@ -34,8 +35,8 @@ int main(void)
 {
     const xge_host_xrt_contract_t contract=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;
     assert(xgeHostXrtBind(&contract,resolve,NULL,NULL)==XGE_HOST_XRT_OK);
-    xui_test_proxy_state_t proxy;xuiTestProxyInit(&proxy);xui_context context=NULL;
-    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
+    xui_test_recorder_t proxy;xuiTestRecorderInit(&proxy);xui_context context=NULL;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK);
     image_resource_load(context,&proxy);image_resource_async(context);
     CHECK(xuiDestroyChecked(context)==XUI_OK);xrtClearError();
     puts("Original synchronous/async image assertions preserved; only blocking-release timing is awaited by the test harness");return 0;

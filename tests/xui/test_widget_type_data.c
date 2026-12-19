@@ -43,11 +43,9 @@ int main(void)
     xmemdebugsnapshot before, after;
     xrtMemDebugSnapshot(&before);
 
-    xui_proxy proxy = NULL;
     xui_context context = NULL;
     const xui_context_desc_t options = {.iSize = sizeof(options), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-    assert(xuiProxyXgeCreate(&proxy) == XUI_OK);
-    assert(xuiCreateOwnedEx(proxy, &options, &context) == XUI_OK);
+    assert(xuiCreateEx(&options, &context) == XUI_OK);
     xui_widget_type base = xuiWidgetGetBaseType();
     xvalue* output = xrtValueNull();
     assert(xuiWidgetTypeGetUserValue(base, &output) == XUI_OK && !output);
@@ -128,7 +126,6 @@ int main(void)
     assert(xrtValueWeakRefExpired(weak));
     xrtValueRelease(weak);
     xrtValueRelease(scalar);
-    assert(xuiProxyReleaseChecked(proxy) == XUI_OK);
     xrtMemDebugSnapshot(&after);
     assert(before.LiveCount == after.LiveCount && before.LiveBytes == after.LiveBytes);
     puts("XUI_WIDGET_TYPE_DATA_NATIVE_OK");

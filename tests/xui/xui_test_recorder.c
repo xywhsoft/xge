@@ -146,6 +146,11 @@ static int finishSurface(xui_resource_group group, void* data)
 	(void)group;
 	xui_test_recorder_t* state = *(xui_test_recorder_t**)data;
 	if ( state ) state->iSurfaceDestroyCount++;
+	xui_test_hooks hooks = xuiTestGroupHooks(group);
+	if ( hooks && hooks->onFinalizeSurface ) {
+		xui_surface surface = (xui_surface)((xui_owned_resource_t*)data - 1);
+		hooks->onFinalizeSurface(hooks, surface);
+	}
 	return XUI_OK;
 }
 

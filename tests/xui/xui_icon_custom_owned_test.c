@@ -3,7 +3,7 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,7 +11,7 @@ typedef struct custom_state custom_state;
 typedef struct custom_owner {custom_state* state;unsigned refs,slot;int holdMode,dropMode;} custom_owner;
 typedef struct custom_user {custom_state* state;unsigned slot;} custom_user;
 struct custom_state {
-    xui_test_proxy_state_t backend;
+    xui_test_recorder_t backend;
     xui_context context;xui_icon_category category;xui_icon icon;
     xui_widget stateWidget;
     xui_lifetime_link_t contextLink,iconLink;
@@ -109,7 +109,7 @@ static void check(int operation,int action,int failure,int ambientPresent,int al
     xui_icon root=s.icon;if(alias)assert(xuiIconAddAlias(s.category,"alias",s.icon,NULL,&root)==XUI_OK);
     xui_surface target=NULL;xui_painter painter=NULL;xui_call_scope_t drawing={0};
     if(operation==2){
-        xuiTestProxyInit(&s.backend);assert(xuiSetProxy(s.context,&s.backend.tProxy)==XUI_OK);
+        xuiTestRecorderInit(&s.backend);assert(xuiTestRecord(s.context,&s.backend.hooks)==XUI_OK);
         assert(xuiTestSurfaceCreate(&s.backend,&target,32,32,0)==XUI_OK);
         assert(xuiCallScopeBegin(s.context,&drawing)==XUI_OK && xuiPainterBegin(s.context,target,&painter)==XUI_OK);
     }
@@ -128,7 +128,7 @@ static void check(int operation,int action,int failure,int ambientPresent,int al
         assert(xuiPainterEnd(painter)==XUI_OK);
         assert(xuiCallScopeEnd(&drawing)==(ambientPresent?XUI_ERROR_CALLBACK_FAILED:XUI_OK));
         xerror* restored=xrtTakeError();assert(restored==ambient);xrtErrorFree(restored);
-        s.backend.tProxy.surfaceDestroy(&s.backend.tProxy,target);
+        s.backend.hooks.surfaceDestroy(&s.backend.hooks,target);
     }
     s.operation=-1;s.failure=0;s.action=0;
     finish(&s);assert(s.calls[3]==1);
@@ -171,14 +171,14 @@ static void dropFailures(void)
 }
 static void heap(void)
 {
-    custom_state s={0};setup(&s);assert(create(&s)==XUI_OK);xuiTestProxyInit(&s.backend);
-    assert(xuiSetProxy(s.context,&s.backend.tProxy)==XUI_OK);xui_surface target=NULL;xui_painter painter=NULL;xui_call_scope_t scope={0};
+    custom_state s={0};setup(&s);assert(create(&s)==XUI_OK);xuiTestRecorderInit(&s.backend);
+    assert(xuiTestRecord(s.context,&s.backend.hooks)==XUI_OK);xui_surface target=NULL;xui_painter painter=NULL;xui_call_scope_t scope={0};
     assert(xuiTestSurfaceCreate(&s.backend,&target,32,32,0)==XUI_OK);
     assert(xuiCallScopeBegin(s.context,&scope)==XUI_OK && xuiPainterBegin(s.context,target,&painter)==XUI_OK);
     xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);assert(xrtMemDebugFailAfter(0));
     for(int i=0;i<1000;++i){xui_vec2_t size={0};assert(xuiIconGetIntrinsicSize(s.icon,&size)==XUI_OK && xuiIconPrepare(s.icon,16,16)==XUI_OK);assert(xuiIconCategoryPreload(s.category,16,16)==XUI_OK && xuiIconDraw(painter,s.icon,(xui_rect_t){0,0,16,16},NULL)==XUI_OK);}
     xrtMemDebugFailClear();xrtMemDebugSnapshot(&after);assert(before.AllocCount==after.AllocCount && before.FreeCount==after.FreeCount && before.ReallocCount==after.ReallocCount);
-    assert(xuiPainterEnd(painter)==XUI_OK && xuiCallScopeEnd(&scope)==XUI_OK);finish(&s);s.backend.tProxy.surfaceDestroy(&s.backend.tProxy,target);
+    assert(xuiPainterEnd(painter)==XUI_OK && xuiCallScopeEnd(&scope)==XUI_OK);finish(&s);s.backend.hooks.surfaceDestroy(&s.backend.hooks,target);
 }
 int main(void)
 {

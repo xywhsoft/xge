@@ -3,16 +3,15 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 typedef struct cache_clear_state {
-    xui_test_proxy_state_t backend;
+    xui_test_recorder_t backend;
     xui_context context;xui_icon_category category;xui_icon icon;
     xui_lifetime_link_t contextLink,categoryLink,iconLink;
-    xui_surface_destroy_proc originalDestroy;
     xui_surface activeSurface;
     int source,action,armed,entered,activeDestroy,contextGone,categoryGone,iconGone,writeError;
     xerror* expected;
@@ -20,7 +19,7 @@ typedef struct cache_clear_state {
 static void contextGone(void* raw){++((cache_clear_state*)raw)->contextGone;}
 static void categoryGone(void* raw){++((cache_clear_state*)raw)->categoryGone;}
 static void iconGone(void* raw){++((cache_clear_state*)raw)->iconGone;}
-static void destroy(xui_proxy proxy,xui_surface surface)
+static void destroy(xui_test_hooks proxy,xui_surface surface)
 {
     cache_clear_state* s=proxy->pUser;
     if(s->activeDestroy && surface==s->activeSurface){
@@ -43,13 +42,12 @@ static void destroy(xui_proxy proxy,xui_surface surface)
         if(s->writeError){xrtSetErrorKind(XERR_TYPE);s->expected=xrtErrorRef(xrtGetError());assert(s->expected);}
         s->activeDestroy=0;s->activeSurface=NULL;
     }
-    s->originalDestroy(proxy,surface);
 }
 static void check(int source,int action,int ambientPresent,int writeError)
 {
     cache_clear_state s={0};s.source=source;s.action=action;s.writeError=writeError;
-    xuiTestProxyInit(&s.backend);s.originalDestroy=s.backend.tProxy.surfaceDestroy;s.backend.tProxy.surfaceDestroy=destroy;
-    assert(xuiCreate(&s.context)==XUI_OK && xuiSetProxy(s.context,&s.backend.tProxy)==XUI_OK);
+    xuiTestRecorderInit(&s.backend);s.backend.hooks.onFinalizeSurface=destroy;
+    assert(xuiTestCreate(&s.backend.hooks, NULL, &s.context)==XUI_OK);
     assert(xuiIconCategoryCreate(s.context,"icons",NULL,&s.category)==XUI_OK);
     const char* data="<svg width=\"16\" height=\"16\"></svg>";
     if(source==1)assert(xuiIconAddRasterMemory(s.category,"image",data,(int)strlen(data),NULL,&s.icon)==XUI_OK);

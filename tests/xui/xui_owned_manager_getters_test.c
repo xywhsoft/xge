@@ -18,7 +18,7 @@ static xge_host_xrt_proc resolve(void* user,const char* name)
 {(void)user;size_t first=0,last=sizeof(entries)/sizeof(*entries);while(first<last){size_t middle=first+(last-first)/2;int order=strcmp(name,entries[middle].name);if(order<0)last=middle;else if(order>0)first=middle+1;else return entries[middle].address;}return NULL;}
 
 
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "src/xui/core/xui_internal.h"
 
 
@@ -63,9 +63,9 @@ static int wrongThread(void* raw)
 }
 static void borrowedGetterDoesNotDrain(int kind)
 {
-    xui_test_proxy_state_t provider;xuiTestProxyInit(&provider);xui_context context=NULL;xui_font font=NULL;
-    assert(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&provider.tProxy)==XUI_OK && xuiInputViewport(context,800,520)==XUI_OK);
-    assert(provider.tProxy.fontLoadMemory(&provider.tProxy,&font,"font",4,14,XUI_FONT_FORMAT_TTF)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
+    xui_test_recorder_t provider;xuiTestRecorderInit(&provider);xui_context context=NULL;xui_font font=NULL;
+    assert(xuiTestCreate(&provider.hooks, NULL, &context)==XUI_OK && xuiInputViewport(context,800,520)==XUI_OK);
+    assert(provider.hooks.fontLoadMemory(&provider.hooks,&font,"font",4,14,XUI_FONT_FORMAT_TTF)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
     Peer peer={.refs=1,.kind=kind};xui_lifetime_link_t watch={0};unsigned invalid=0;char* directory=NULL;
     if(kind==0){xui_msgbox_desc_t d={0};d.iSize=sizeof(d);d.sTitle="borrowed title";d.sMessage="borrowed message";d.pFont=font;assert(xuiMsgBoxCreate(context,&peer.box,&d)==XUI_OK && xuiMsgBoxLifetimeWatch(peer.box,&watch,invalidated,&invalid)==XUI_OK);}
     if(kind==1){xui_toast_desc_t d={0};d.iSize=sizeof(d);d.pFont=font;assert(xuiToastCreate(context,&peer.toast,&d)==XUI_OK && xuiToastLifetimeWatch(peer.toast,&watch,invalidated,&invalid)==XUI_OK);}
@@ -85,7 +85,7 @@ static void borrowedGetterDoesNotDrain(int kind)
     assert(!peer.drops && !invalid); /* No query executed user Drop. */
     operation=(xui_call_scope_t){0};assert(xuiCallScopeBegin(context,&operation)==XUI_OK && xuiCallScopeEnd(&operation)==XUI_OK);
     assert(peer.drops==1 && peer.refs==1 && invalid==1 && !peer.node.registered);
-    assert(xuiDestroyChecked(context)==XUI_OK);provider.tProxy.fontDestroy(&provider.tProxy,font);
+    assert(xuiDestroyChecked(context)==XUI_OK);provider.hooks.fontDestroy(&provider.hooks,font);
     if(directory){assert(xrtDirRemoveAll(directory));xrtFree(directory);}xrtClearError();
 }
 int main(void)

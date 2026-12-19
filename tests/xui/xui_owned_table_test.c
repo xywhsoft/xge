@@ -18,12 +18,12 @@ static xge_host_xrt_proc resolve(void* user,const char* name)
 {(void)user;size_t first=0,last=sizeof(entries)/sizeof(*entries);while(first<last){size_t middle=first+(last-first)/2;int order=strcmp(name,entries[middle].name);if(order<0)last=middle;else if(order>0)first=middle+1;else return entries[middle].address;}return NULL;}
 
 
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 typedef struct TableState TableState;
 typedef struct TableOwner {size_t refs,holds,drops,calls;bool failHold,failDrop;int kind;TableState* state;} TableOwner;
 typedef struct TableUser {unsigned marker;TableOwner* owner;} TableUser;
 struct TableState {
-    xui_context context;xui_widget root,table;xui_test_proxy_state_t proxy;xui_surface target;xui_font font;
+    xui_context context;xui_widget root,table;xui_test_recorder_t proxy;xui_surface target;xui_font font;
     xui_draw_text_proc originalDraw;
     xui_table_view_cell_output_t* cache;
     TableOwner owners[4];TableUser users[4];
@@ -95,7 +95,7 @@ static int renderer(xui_widget widget,int row,int col,const xui_table_view_cell_
     if(s->armed && !s->inHold && s->phase==3)change(s);
     return 0;
 }
-static int draw_text(xui_proxy proxy,xui_draw_context draw,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
+static int draw_text(xui_test_hooks proxy,xui_draw_context draw,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
 {
     TableState* s=drawing;assert(s);
     if(item->sText==s->returnedText){assert(live(s->returnedText) && s->owners[2].refs>1);++s->draws;}
@@ -103,10 +103,10 @@ static int draw_text(xui_proxy proxy,xui_draw_context draw,const xui_text_item_t
 }
 static void make_table(TableState* s,bool cached,bool display)
 {
-    memset(s,0,sizeof(*s));s->cached=cached;xuiTestProxyInit(&s->proxy);
-    s->originalDraw=s->proxy.tProxy.drawText;s->proxy.tProxy.drawText=draw_text;
-    assert(xuiCreate(&s->context)==XUI_OK && xuiSetProxy(s->context,&s->proxy.tProxy)==XUI_OK && xuiInputViewport(s->context,400,240)==XUI_OK);
-    if(display){assert(s->proxy.tProxy.fontLoadFile(&s->proxy.tProxy,&s->font,"test-font",12,0)==XUI_OK);assert(xuiSetDefaultFont(s->context,s->font)==XUI_OK);}
+    memset(s,0,sizeof(*s));s->cached=cached;xuiTestRecorderInit(&s->proxy);
+    s->originalDraw=s->proxy.hooks.drawText;s->proxy.hooks.drawText=draw_text;
+    assert(xuiTestCreate(&s->proxy.hooks, NULL, &s->context)==XUI_OK && xuiInputViewport(s->context,400,240)==XUI_OK);
+    if(display){assert(s->proxy.hooks.fontLoadFile(&s->proxy.hooks,&s->font,"test-font",12,0)==XUI_OK);assert(xuiSetDefaultFont(s->context,s->font)==XUI_OK);}
     assert(xuiWidgetCreate(s->context,&s->root)==XUI_OK && xuiSetRootWidget(s->context,s->root)==XUI_OK && xuiWidgetSetRect(s->root,(xui_rect_t){0,0,400,240})==XUI_OK);
     assert(xuiTableViewCreate(s->context,&s->table,NULL)==XUI_OK && xuiWidgetAddChild(s->root,s->table)==XUI_OK && xuiWidgetSetRect(s->table,(xui_rect_t){10,10,300,200})==XUI_OK);
     xui_table_view_column_t columns[2]={{.fWidth=80},{.fWidth=80}};
@@ -125,8 +125,8 @@ static void drop_table(TableState* s)
     if(!s->closed)xuiDestroy(s->context);
     assert(xuiTableViewCellOutputReleaseChecked(s->cache)==XUI_OK);
     for(int i=0;i<4;++i){assert(s->owners[i].refs==1);assert(owner_drop(&s->owners[i]));}
-    if(s->target)s->proxy.tProxy.surfaceDestroy(&s->proxy.tProxy,s->target);
-    if(s->font)s->proxy.tProxy.fontDestroy(&s->proxy.tProxy,s->font);
+    if(s->target)s->proxy.hooks.surfaceDestroy(&s->proxy.hooks,s->target);
+    if(s->font)s->proxy.hooks.fontDestroy(&s->proxy.hooks,s->font);
 }
 static int paint(TableState* s)
 {
@@ -134,10 +134,10 @@ static int paint(TableState* s)
     if(!s->target)assert(xuiTestSurfaceCreate(&s->proxy,&s->target,400,240,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
     xui_widget_cache_render_proc callback=NULL;void* user=NULL;xui_widget viewport=xuiTableViewGetViewportWidget(s->table);
     assert(xuiWidgetGetCacheRenderCallback(viewport,&callback,&user)==XUI_OK && callback);
-    xui_draw_context draw=NULL;assert(s->proxy.tProxy.drawBegin(&s->proxy.tProxy,&draw,s->target)==XUI_OK);
+    xui_draw_context draw=NULL;assert(s->proxy.hooks.drawBegin(&s->proxy.hooks,&draw,s->target)==XUI_OK);
     drawing=s;
     int result=callback(viewport,draw,0,user);
-    drawing=NULL;(void)s->proxy.tProxy.drawEnd(&s->proxy.tProxy,draw);
+    drawing=NULL;(void)s->proxy.hooks.drawEnd(&s->proxy.hooks,draw);
     return result;
 }
 typedef struct RetiredRaw {bool retired;unsigned calls;} RetiredRaw;

@@ -19,10 +19,10 @@ static xge_host_xrt_proc resolve(void* user,const char* name)
 
 
 
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 typedef struct Grid Grid;
 typedef struct Owner {Grid* grid;int kind;size_t refs,holds,drops,calls;bool failHold,failDrop,dropError;} Owner;
-struct Grid {xui_context context;xui_widget root,widget,table;xui_test_proxy_state_t proxy;xui_table_view_cell_output_t* cache;Owner owners[6];bool armed,inHold,changed,closed,voidError;const xerror* primaryDiagnostic;int phase,action,validateResult,configResult;unsigned writes,rawConfigCalls;};
+struct Grid {xui_context context;xui_widget root,widget,table;xui_test_recorder_t proxy;xui_table_view_cell_output_t* cache;Owner owners[6];bool armed,inHold,changed,closed,voidError;const xerror* primaryDiagnostic;int phase,action,validateResult,configResult;unsigned writes,rawConfigCalls;};
 static bool count_ref(const void* raw,size_t* n){*n=((const Owner*)raw)->refs;return *n!=0;}
 static bool trace_ref(const void* raw,xrtownershipvisitor visit,void* user){(void)raw;(void)visit;(void)user;return true;}
 static int raw_config(xui_widget,int,int,int,xui_table_grid_editor_config_t*,void*);
@@ -66,8 +66,8 @@ static int raw_config(xui_widget widget,int row,int col,int type,xui_table_grid_
 {(void)widget;(void)row;(void)col;(void)type;config->pUser=(void*)1;++((Grid*)user)->rawConfigCalls;return 0;}
 static void make_grid(Grid* s)
 {
- memset(s,0,sizeof(*s));s->validateResult=1;xuiTestProxyInit(&s->proxy);
- assert(xuiCreate(&s->context)==XUI_OK && xuiSetProxy(s->context,&s->proxy.tProxy)==XUI_OK && xuiInputViewport(s->context,400,240)==XUI_OK);
+ memset(s,0,sizeof(*s));s->validateResult=1;xuiTestRecorderInit(&s->proxy);
+ assert(xuiTestCreate(&s->proxy.hooks, NULL, &s->context)==XUI_OK && xuiInputViewport(s->context,400,240)==XUI_OK);
  assert(xuiWidgetCreate(s->context,&s->root)==XUI_OK && xuiSetRootWidget(s->context,s->root)==XUI_OK && xuiWidgetSetRect(s->root,(xui_rect_t){0,0,400,240})==XUI_OK);
  assert(xuiTableGridCreate(s->context,&s->widget,NULL)==XUI_OK && xuiWidgetAddChild(s->root,s->widget)==XUI_OK && xuiWidgetSetRect(s->widget,(xui_rect_t){0,0,320,200})==XUI_OK);s->table=xuiTableGridGetTableView(s->widget);
  xui_table_view_column_t column={.fWidth=100,.iType=XUI_TABLE_CELL_TYPE_BOOL};assert(xuiTableGridSetColumns(s->widget,&column,1)==XUI_OK && xuiTableGridSetRows(s->widget,NULL,2)==XUI_OK);

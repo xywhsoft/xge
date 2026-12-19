@@ -14,11 +14,21 @@ static const HostEntry entries[]={
 #include <xge_host_xrt_slots.inc>
 #undef XGE_HOST_XRT_SLOT
 };
+/* File existence checks can allocate before either of the two path
+ * copies. Fail only the notification snapshot after the committed result. */
+static const char* result_path;
+static unsigned path_copies;
+static char* duplicate(const char* text)
+{
+    if(result_path && text && !strcmp(result_path,text) && ++path_copies==2) return NULL;
+    return xrtStrDup(text);
+}
 static xge_host_xrt_proc resolve(void* user,const char* name)
-{(void)user;size_t first=0,last=sizeof(entries)/sizeof(*entries);while(first<last){size_t middle=first+(last-first)/2;int order=strcmp(name,entries[middle].name);if(order<0)last=middle;else if(order>0)first=middle+1;else return entries[middle].address;}return NULL;}
+{if(!strcmp(name,"xrtStrDup"))return (xge_host_xrt_proc)duplicate;
+ (void)user;size_t first=0,last=sizeof(entries)/sizeof(*entries);while(first<last){size_t middle=first+(last-first)/2;int order=strcmp(name,entries[middle].name);if(order<0)last=middle;else if(order>0)first=middle+1;else return entries[middle].address;}return NULL;}
 
 
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 typedef struct State {size_t refs,holds,drops;int action,calls;bool failDrop; xui_file_dialog dialog;const char* directory;const char* expected;} State;
 typedef struct User {unsigned magic;State* state;} User;
@@ -50,21 +60,21 @@ static int context(xui_file_dialog dialog,int index,const char* path,int isDirec
     assert(!strcmp(path,s->expected));return XUI_EVENT_DISPATCH_STOP;
 }
 static void invalidated(void* raw){++*(unsigned*)raw;}
-typedef struct Fixture {xui_test_proxy_state_t provider;xui_context context;xui_font font;xui_file_dialog dialog;char* dir;char* path;} Fixture;
+typedef struct Fixture {xui_test_recorder_t provider;xui_context context;xui_font font;xui_file_dialog dialog;char* dir;char* path;} Fixture;
 static void setup(Fixture* f)
 {
-    memset(f,0,sizeof(*f));xuiTestProxyInit(&f->provider);
+    memset(f,0,sizeof(*f));xuiTestRecorderInit(&f->provider);
     f->dir=xrtDirTemp(NULL,"xui-fd-owned-","");assert(f->dir && strstr(f->dir,"xui-fd-owned-"));
     f->path=xrtPathJoin(f->dir,"owned.txt");assert(f->path && xrtFileWriteAll(f->path,(xbytesview){(const unsigned char*)"body",4}));
-    assert(xuiCreate(&f->context)==XUI_OK && xuiSetProxy(f->context,&f->provider.tProxy)==XUI_OK && xuiInputViewport(f->context,800,520)==XUI_OK);
-    assert(f->provider.tProxy.fontLoadMemory(&f->provider.tProxy,&f->font,"body",4,14,XUI_FONT_FORMAT_TTF)==XUI_OK && xuiSetDefaultFont(f->context,f->font)==XUI_OK);
+    assert(xuiTestCreate(&f->provider.hooks, NULL, &f->context)==XUI_OK && xuiInputViewport(f->context,800,520)==XUI_OK);
+    assert(f->provider.hooks.fontLoadMemory(&f->provider.hooks,&f->font,"body",4,14,XUI_FONT_FORMAT_TTF)==XUI_OK && xuiSetDefaultFont(f->context,f->font)==XUI_OK);
     xui_file_dialog_desc_t d={0};d.iSize=sizeof(d);d.pFont=f->font;d.sInitialDir=f->dir;d.iMode=XUI_FILE_DIALOG_MODE_OPEN_FILE;
     assert(xuiFileDialogCreate(f->context,&f->dialog,&d)==XUI_OK && xuiFileDialogSetOpen(f->dialog,1)==XUI_OK);
 }
 static void teardown(Fixture* f)
 {
     if(f->dialog)assert(xuiFileDialogDestroyChecked(f->dialog)==XUI_OK);
-    assert(xuiDestroyChecked(f->context)==XUI_OK);f->provider.tProxy.fontDestroy(&f->provider.tProxy,f->font);
+    assert(xuiDestroyChecked(f->context)==XUI_OK);f->provider.hooks.fontDestroy(&f->provider.hooks,f->font);
     assert(strstr(f->dir,"xui-fd-owned-") && xrtDirRemoveAll(f->dir));xrtFree(f->path);xrtFree(f->dir);xrtClearError();
 }
 static int find(Fixture* f)
@@ -92,7 +102,7 @@ static void failed_notification_copy(void)
 {
     Fixture f;setup(&f);State s={.refs=1,.dialog=f.dialog,.directory=f.dir,.expected=f.path};User u={0xCE55U,&s};xui_callback_owner_t owner=ownerRef(&s);
     assert(xuiFileDialogSetResultOwned(f.dialog,result,&u,&owner)==XUI_OK);int index=find(&f);assert(index>=0 && xuiFileDialogSelectIndex(f.dialog,index)==XUI_OK);
-    size_t held=s.holds;assert(xrtMemDebugFailAfter(1));int status=xuiFileDialogCommit(f.dialog);assert(xrtMemDebugFailAfter(-1));
+    size_t held=s.holds;result_path=f.path;int status=xuiFileDialogCommit(f.dialog);result_path=NULL;assert(path_copies==2);
     assert(status==XUI_ERROR_OUT_OF_MEMORY && s.calls==0 && s.holds==held && s.refs==2);
     xrtClearError();assert(xuiFileDialogGetResult(f.dialog)==XUI_FILE_DIALOG_RESULT_OK && !xuiFileDialogIsOpen(f.dialog));teardown(&f);assert(s.refs==1);
 }
@@ -105,7 +115,7 @@ static void lifetime_and_closed_hold(void)
     setup(&f);watch=(xui_lifetime_link_t){0};invalid=0;assert(xuiFileDialogLifetimeWatch(f.dialog,&watch,invalidated,&invalid)==XUI_OK);
     xui_widget window=xuiFileDialogGetWindowWidget(f.dialog);assert(window && xuiWidgetDestroyChecked(window)==XUI_OK && invalid==1);f.dialog=NULL;teardown(&f);
     setup(&f);watch=(xui_lifetime_link_t){0};invalid=0;assert(xuiFileDialogLifetimeWatch(f.dialog,&watch,invalidated,&invalid)==XUI_OK);
-    f.dialog=NULL;assert(xuiDestroyChecked(f.context)==XUI_OK && invalid==1);f.provider.tProxy.fontDestroy(&f.provider.tProxy,f.font);assert(xrtDirRemoveAll(f.dir));xrtFree(f.path);xrtFree(f.dir);xrtClearError();
+    f.dialog=NULL;assert(xuiDestroyChecked(f.context)==XUI_OK && invalid==1);f.provider.hooks.fontDestroy(&f.provider.hooks,f.font);assert(xrtDirRemoveAll(f.dir));xrtFree(f.path);xrtFree(f.dir);xrtClearError();
 }
 int main(void)
 {

@@ -120,6 +120,7 @@ struct xui_test_hooks_t {
 	xui_surface_set_sampler_proc surfaceSetSampler;
 	xui_surface_get_generation_proc surfaceGetGeneration;
 	xui_surface_destroy_proc surfaceDestroy;
+	xui_surface_destroy_proc onFinalizeSurface;
 	xui_shape_point_proc shapePoint;
 	xui_shape_line_proc shapeLine;
 	xui_shape_triangle_fill_proc shapeTriangleFill;

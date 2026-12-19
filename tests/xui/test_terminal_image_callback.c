@@ -64,10 +64,8 @@ int main(void)
     xrtMemDebugSnapshot(&before);
 
     xui_context context = NULL;
-    xui_proxy proxy = NULL;
     const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-    assert(xuiProxyXgeCreate(&proxy) == XUI_OK);
-    assert(xuiCreateOwnedEx(proxy, &desc, &context) == XUI_OK);
+    assert(xuiCreateEx(&desc, &context) == XUI_OK);
     xui_widget terminal = NULL;
     assert(xuiTerminalCreate(context, &terminal, NULL) == XUI_OK);
     image_capture capture = {.terminal = terminal, .refs = 1};
@@ -131,7 +129,6 @@ int main(void)
     xrtClearError();
     assert(capture.calls == 6);
     assert(xuiDestroyChecked(context) == XUI_OK);
-    assert(xuiProxyReleaseChecked(proxy) == XUI_OK);
 
     xrtMemDebugSnapshot(&after);
     assert(before.LiveCount == after.LiveCount && before.LiveBytes == after.LiveBytes);

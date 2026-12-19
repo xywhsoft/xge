@@ -2,7 +2,7 @@
 #define main xui_owned_event_regression_main
 #include "xui_owned_callback_test.c"
 #undef main
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 enum { BASE_KEEP=200,BASE_CLEAR,BASE_CLOSE,BASE_NEST };
 typedef struct User {unsigned marker;Owner* owner;int slot;} User;
@@ -156,9 +156,9 @@ static void public_frame_failures(void)
         User user={0xCE11U,&owner,paint ? 4:5},peerUser={0xCE11U,&peer,paint ? 4:5};
         xui_callback_owner_t ref=descriptor(&owner),peerRef=descriptor(&peer);
         FrameError observed={w,paint ? XUI_ERROR_STAGE_CACHE:XUI_ERROR_STAGE_UPDATE,0};
-        xui_test_proxy_state_t proxy;
+        xui_test_recorder_t proxy;
         if(paint){
-            xuiTestProxyInit(&proxy);assert(xuiSetProxy(c,&proxy.tProxy)==XUI_OK);
+            xuiTestRecorderInit(&proxy);assert(xuiTestRecord(c,&proxy.hooks)==XUI_OK);
             xui_cache_policy_t policy={.iSize=sizeof(policy),.iPolicy=XUI_CACHE_POLICY_SELF};
             assert(xuiWidgetSetCachePolicy(w,&policy)==XUI_OK && xuiWidgetSetCachePolicy(child,&policy)==XUI_OK);
             assert(xuiWidgetSetCacheRenderCallbackOwned(w,frame_render,&user,&ref)==XUI_OK);
@@ -177,13 +177,24 @@ static void public_frame_failures(void)
         xuiDestroy(c);assert(drop(&owner) && drop(&peer));
     }
 }
+typedef struct { xrtownershipref group; unsigned groupEdges, callbacks; } owner_edges;
+static bool trace_widget_owner(xrtownershipref ref, void* user)
+{
+    owner_edges* edges=user;
+    if(ref.Ops==edges->group.Ops && ref.Data==edges->group.Data) {
+        ++edges->groupEdges;
+        return true;
+    }
+    return visit(ref,&edges->callbacks);
+}
 static void graph_and_warm(void)
 {
     xui_context c=NULL;xui_widget w=NULL;create(&c,&w);
     Owner owner={.refs=1,.context=c,.action=BASE_KEEP};User users[6];xui_callback_owner_t ref=descriptor(&owner);
     for(int slot=0;slot<6;++slot){users[slot]=(User){0xCE11U,&owner,slot};assert(install(w,slot,&users[slot],&ref)==XUI_OK);}
-    xrtownershipscope freeze={0};unsigned edges=0;assert(xrtOwnershipFreezeTryBegin(&freeze));
-    assert(xuiContextTraceOwnership(c,visit,&edges) && edges==6);assert(xrtOwnershipScopeEnd(&freeze));
+    xrtownershipscope freeze={0};owner_edges edges={.group=xuiInternalGroupOwnership(xuiInternalContextGroup(c))};
+    assert(xrtOwnershipFreezeTryBegin(&freeze));
+    assert(xuiContextTraceOwnership(c,trace_widget_owner,&edges) && edges.callbacks==6 && edges.groupEdges==1);assert(xrtOwnershipScopeEnd(&freeze));
     xmemdebugsnapshot a,b;xrtMemDebugSnapshot(&a);
     for(unsigned i=0;i<200;++i)for(int slot=0;slot<6;++slot)fire(c,w,slot);
     xrtMemDebugSnapshot(&b);assert(a.AllocCount==b.AllocCount && a.FreeCount==b.FreeCount && a.ReallocCount==b.ReallocCount);

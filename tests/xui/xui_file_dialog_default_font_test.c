@@ -1,5 +1,6 @@
+#include "xui_internal.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -24,7 +25,7 @@ static int checks, failures;
 #define CHECK(e) (++checks, (e) ? 1 : (++failures, fprintf(stderr, "%d: %s\n", __LINE__, #e), 0))
 #define REQUIRE(e) do { if (!CHECK(e)) goto cleanup; } while (0)
 
-static int observe(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int observe(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if (item && item->sText) {
@@ -150,7 +151,7 @@ cleanup:
 	if (dialog) CHECK(xuiFileDialogDestroyChecked(dialog) == XUI_OK);
 }
 
-static int font_drop(xui_proxy proxy, void* payload)
+static int font_drop(xui_resource_group proxy, void* payload)
 {
 	(void)proxy;
 	++**(int**)payload;
@@ -159,7 +160,6 @@ static int font_drop(xui_proxy proxy, void* payload)
 
 static void ownership(int pinned)
 {
-	xui_proxy proxy = NULL;
 	xui_context context = NULL;
 	xui_font font = NULL;
 	xui_file_dialog dialog = NULL;
@@ -168,9 +168,8 @@ static void ownership(int pinned)
 	const xui_context_desc_t context_desc = {.iSize = sizeof(context_desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = SUB};
 
-	REQUIRE(xuiProxyXgeCreate(&proxy) == XUI_OK && proxy && xuiProxyIsOwned(proxy));
-	REQUIRE(xuiCreateOwnedEx(proxy, &context_desc, &context) == XUI_OK && context);
-	REQUIRE(xuiFontCreateOwned(proxy, sizeof(int*), font_drop, &font, &payload) == XUI_OK && font);
+	REQUIRE(xuiCreateEx(&context_desc, &context) == XUI_OK && context);
+	REQUIRE(xuiFontCreateOwned(xuiInternalContextGroup(context), sizeof(int*), font_drop, &font, &payload) == XUI_OK && font);
 	*(int**)payload = &drops;
 	REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK);
 	desc.pFont = pinned ? font : NULL;
@@ -183,7 +182,6 @@ cleanup:
 	if (dialog) CHECK(xuiFileDialogDestroyChecked(dialog) == XUI_OK);
 	if (font) CHECK(xuiFontReleaseChecked(font) == XUI_OK);
 	if (context) CHECK(xuiDestroyChecked(context) == XUI_OK);
-	if (proxy) CHECK(xuiProxyReleaseChecked(proxy) == XUI_OK);
 	CHECK(drops == 1);
 }
 
@@ -195,7 +193,7 @@ static int touch(const char* path)
 
 int main(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root = NULL;
 	xui_surface target = NULL;
@@ -203,18 +201,18 @@ int main(void)
 	xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	int owned_fixture = 0;
 
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	REQUIRE((owned_fixture = CreateDirectoryA(FIXTURE, NULL) != 0));
 	REQUIRE(CreateDirectoryA(SUB, NULL) && touch(SUB "\\" FILE_A) && touch(SUB "\\" FILE_B));
 	REQUIRE(xuiCreateEx(&desc, &context) == XUI_OK);
-	base_draw = proxy.tProxy.drawText;
-	proxy.tProxy.drawText = observe;
-	REQUIRE(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	base_draw = proxy.hooks.drawText;
+	proxy.hooks.drawText = observe;
+	REQUIRE(xuiTestRecord(context, &proxy.hooks) == XUI_OK);
 	REQUIRE(xuiSetViewportSize(context, 960, 700) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	REQUIRE(xuiTestSurfaceCreate(&proxy, &target, 960, 700, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
 	for (int i = 0; i < 3; ++i)
-		REQUIRE(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &fonts[i], "font", 4,
+		REQUIRE(proxy.hooks.fontLoadMemory(&proxy.hooks, &fonts[i], "font", 4,
 			i == 0 ? 12 : 18, XUI_FONT_FORMAT_TTF) == XUI_OK && fonts[i]);
 	texts[ROW] = FILE_B;
 	texts[PLACE] = xuiTranslate(context, XUI_TR_FILE_THIS_PC);
@@ -227,10 +225,10 @@ int main(void)
 	ownership(0);
 	ownership(1);
 cleanup:
-	if (target) proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+	if (target) proxy.hooks.surfaceDestroy(&proxy.hooks, target);
 	if (context) CHECK(xuiDestroyChecked(context) == XUI_OK);
 	for (int i = 0; i < 3; ++i)
-		if (fonts[i]) proxy.tProxy.fontDestroy(&proxy.tProxy, fonts[i]);
+		if (fonts[i]) proxy.hooks.fontDestroy(&proxy.hooks, fonts[i]);
 	if (owned_fixture) {
 		DeleteFileA(SUB "\\" FILE_A);
 		DeleteFileA(SUB "\\" FILE_B);
