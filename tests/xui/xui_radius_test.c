@@ -96,7 +96,7 @@ static void checkRebuilt(xui_widget toggle)
 }
 
 /* Compose cached controls into two damage regions under a host pass. */
-static void compose(void)
+static void compose(xui_widget button)
 {
 	xge_render_target_t host = {0};
 	xge_pass_t pass = {0};
@@ -112,7 +112,13 @@ static void compose(void)
 	xgeViewportSetPixels((xge_rect_i_t){3, 4, 55, 50});
 	xgeClipSetPixels((xge_rect_i_t){8, 9, 25, 26});
 	xui_rect_i_t damage[] = {{0, 0, 70, H}, {70, 0, W - 70, H}};
+	xui_draw_context manual = NULL;
+	REQUIRE(xuiDrawBegin(target, &manual) == XUI_ERROR_BUSY && !manual);
+	OK(xuiWidgetInvalidate(button, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER));
 	OK(xuiRender(ui, target, damage, 2));
+	xui_render_stats_t stats = {.iSize = sizeof(stats)};
+	OK(xuiGetRenderStats(ui, &stats));
+	REQUIRE(stats.iUpdatedCaches > 0 && !stats.iRecoveredErrors);
 	REQUIRE(xgePassIsCurrent(&pass));
 	xge_rect_i_t viewport = xgeViewportGetPixels(), clip = xgeClipGetPixels();
 	REQUIRE(viewport.iX == 3 && viewport.iY == 4 && viewport.iW == 55 && viewport.iH == 50);
@@ -351,7 +357,7 @@ int main(void)
 	REQUIRE(render() == 0 && !memcmp(reference, pixels, sizeof(pixels)));
 	OK(xuiGetCacheStats(ui, &final));
 	REQUIRE(initial.iSurfaceCount == final.iSurfaceCount && initial.iUsedBytes == final.iUsedBytes);
-	compose();
+	compose(button);
 	checkStateCache(button);
 #if XUI_ENABLE_CHART
 	checkChart();

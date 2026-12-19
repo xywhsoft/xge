@@ -22,6 +22,11 @@ int xuiInternalFillBoxPart(xui_proxy proxy, xui_draw_context draw, xui_rect_t bo
 	return xuiInternalDrawBox(proxy, draw, part, radius, fill, 0, 0);
 }
 
+int xuiInternalBeginCacheDraw(xui_proxy owner, xui_draw_context* draw, xui_surface target)
+{
+	return owner->drawBegin(owner, draw, target);
+}
+
 int xuiInternalComposeSurface(xui_composition_t* composition, xui_surface source,
 	xui_rect_t src, xui_rect_t dst)
 {

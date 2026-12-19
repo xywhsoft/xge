@@ -5,6 +5,7 @@
 #include "xui_choice_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_proxy_resource.h"
+#include "xui_xge_features.h"
 
 #include <limits.h>
 #include <math.h>
@@ -9272,7 +9273,7 @@ static int __xuiWidgetUpdateBeginOperation(xui_widget pWidget, uint32_t iStateId
 		pWidget->pContext->bHasTransientCaches = true;
 	}
     pWidget->bCacheMutationActive=1;
-    iRet=pProxy->drawBegin(pProxy,&pWidget->pActiveUpdateDraw,pSlot->pSurface);
+    iRet=xuiInternalBeginCacheDraw(pProxy,&pWidget->pActiveUpdateDraw,pSlot->pSurface);
     pWidget->bCacheMutationActive=0;
     pWidget->pActiveUpdateSlot=pSlot;
     if(iRet==XUI_OK && (!__xuiWidgetValid(pWidget) || pWidget->pContext->bCloseRequested))iRet=XUI_ERROR_INVALID_STATE;

@@ -1891,12 +1891,10 @@ static int __xuiProxyXgeDrawPayloadFinalize(xui_proxy proxy,void* payload)
 	}
 	draw->iMagic=0;return status;
 }
-static int __xuiProxyXgeManualDrawBegin(xui_proxy proxy,xui_draw_context* output,xui_surface target)
+static int __xuiXgeOwnedDrawBegin(xui_proxy proxy,xui_draw_context* output,xui_surface target)
 {
-	if(!xuiProxyIsOwned(proxy))return __xuiProxyXgeDrawBegin(proxy,output,target);
 	if(!output || !__xuiProxyXgeSurfaceTargetValid(target) ||
 	   !xuiInternalProxyResourceReady(target,XUI_OWNED_SURFACE) || xuiSurfaceGetProxy(target)!=proxy)return XUI_ERROR_INVALID_ARGUMENT;
-	if(!xgePassIsIdle())return XUI_ERROR_BUSY;
 	xui_draw_context draw=NULL;void* payload=NULL;
 	int status=xuiDrawCreateOwnedEx(proxy,target,sizeof(*draw)-sizeof(draw->tOwned),__xuiProxyXgeDrawPayloadFinalize,__xuiProxyXgeDrawPayloadReady,&draw,&payload);
 	if(status!=XUI_OK)return status;
@@ -1906,6 +1904,20 @@ static int __xuiProxyXgeManualDrawBegin(xui_proxy proxy,xui_draw_context* output
 		xerror* first=xrtTakeError();(void)xuiDrawReleaseChecked(draw);xrtClearError();xrtSetErrorTake(first);return status;
 	}
 	*output=draw;return XUI_OK;
+}
+
+static int __xuiProxyXgeManualDrawBegin(xui_proxy proxy,xui_draw_context* output,xui_surface target)
+{
+	if(!xuiProxyIsOwned(proxy))return __xuiProxyXgeDrawBegin(proxy,output,target);
+	if(!xgePassIsIdle())return XUI_ERROR_BUSY;
+	return __xuiXgeOwnedDrawBegin(proxy,output,target);
+}
+
+int xuiInternalBeginCacheDraw(xui_proxy owner, xui_draw_context* draw, xui_surface target)
+{
+	if ( owner->drawBegin != __xuiProxyXgeManualDrawBegin || !xuiProxyIsOwned(owner) )
+		return owner->drawBegin(owner, draw, target);
+	return __xuiXgeOwnedDrawBegin(owner, draw, target);
 }
 
 int xuiInternalDrawClearRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)

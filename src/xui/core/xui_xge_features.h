@@ -11,6 +11,8 @@ typedef struct xui_composition_t {
 	xge_pass_t tPass;
 } xui_composition_t;
 
+/* May nest in a host pass. Only the caller that started the cache owns its end. */
+int xuiInternalBeginCacheDraw(xui_proxy owner, xui_draw_context* draw, xui_surface target);
 int xuiInternalComposeSurface(xui_composition_t* pComposition, xui_surface pSource,
 	xui_rect_t tSrc, xui_rect_t tDst);
 int xuiInternalComposeEnd(xui_composition_t* pComposition);
