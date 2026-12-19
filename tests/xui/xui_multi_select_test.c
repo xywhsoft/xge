@@ -1,0 +1,55 @@
+#include "xui_choice_fixture.h"
+
+int main(void)
+{
+	start();
+	xui_choice_item_t items[] = {{0,"Alpha",0,0},{6,"Beta",0,0},{9,"Gamma",0,0},{2,"Fixed",1,1}};
+	xui_multi_select_desc_t desc = {.iSize=sizeof(desc),.arrItems=items,.iItemCount=4,
+		.iMaxSelected=3,.fPopupHeight=128,.fItemHeight=22,.bSearchable=XUI_ENABLE_INPUT};
+	OK(xuiMultiSelectCreate(ui,&w,&desc));
+	attach(8,6,280,32);
+	OK(xuiMultiSelectSetOnChange(w,onChange,&changed));
+	OK(xuiMultiSelectSetRadius(w,5));
+	CHECK(xuiMultiSelectGetRadius(w)==5);
+	draw(0);
+	click(276,20);
+	draw(0);
+	xui_widget view=xuiMultiSelectGetListView(w);
+	CHECK(xuiMultiSelectIsOpen(w) && xuiWidgetGetEffectiveVisible(view));
+	clickList(view,0);
+	CHECK(xuiMultiSelectIsOpen(w) && xuiMultiSelectIsSelected(w,0) && changed==1);
+	key(XUI_KEY_DOWN,0);
+	CHECK(!xuiMultiSelectIsSelected(w,6));
+	key(XUI_KEY_SPACE,0);
+	CHECK(xuiMultiSelectIsSelected(w,6) && changed==2);
+	CHECK(xuiMultiSelectSetSelected(w,9,1)==XUI_ERROR_LIMIT_EXCEEDED);
+	clickList(view,2);
+	CHECK(!xuiMultiSelectIsSelected(w,9) && changed==2);
+	OK(xuiMultiSelectSetFilter(w,"BeT"));
+	CHECK(xuiListViewGetItemCount(view)==1 && xuiListViewIsItemSelected(view,0));
+	OK(xuiMultiSelectSelectAllVisible(w,0));
+	CHECK(xuiMultiSelectGetSelectedCount(w)==2 && xuiMultiSelectIsSelected(w,0));
+	OK(xuiMultiSelectSetFilter(w,NULL));
+	key(XUI_KEY_ESCAPE,0);
+	CHECK(!xuiMultiSelectIsOpen(w));
+	OK(xuiSetFocusWidget(ui,w));
+	key(XUI_KEY_BACKSPACE,0);
+	CHECK(xuiMultiSelectGetSelectedCount(w)==1 && xuiMultiSelectIsSelected(w,2));
+	OK(xuiMultiSelectSelectAllVisible(w,1));
+	int ids[4];
+	CHECK(xuiMultiSelectCopySelectedIds(w,ids,4)==3 && ids[0]==0 && ids[1]==6 && ids[2]==2);
+	OK(xuiMultiSelectClear(w));
+	CHECK(xuiMultiSelectIsSelected(w,2));
+	items[1].iId=0;
+	CHECK(xuiMultiSelectSetItems(w,items,4)==XUI_ERROR_INVALID_ARGUMENT);
+	OK(xuiMultiSelectSetOpen(w,1));
+	draw(0);
+	click(310,180);
+	CHECK(!xuiMultiSelectIsOpen(w));
+	OK(xuiMultiSelectSetItems(w,NULL,0));
+	draw(0);
+	CHECK(!xuiMultiSelectGetSelectedCount(w));
+	finish();
+	puts("MultiSelect passed");
+	return 0;
+}
