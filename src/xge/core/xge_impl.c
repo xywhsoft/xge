@@ -1132,23 +1132,20 @@ static int __xgeShapeRendererInit(void)
 		"	vec2 q = abs(p) - halfSize + vec2(r);\n"
 		"	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
 		"}\n"
-		"vec4 xgeOver(vec4 src, vec4 dst) {\n"
-		"	float a = src.a + dst.a * (1.0 - src.a);\n"
-		"	vec3 rgb = src.rgb + dst.rgb * (1.0 - src.a);\n"
-		"	return vec4(rgb, a);\n"
-		"}\n"
 		"void main() {\n"
 		"	vec2 halfSize = max(uRect.zw * 0.5, vec2(0.0));\n"
 		"	vec2 center = uRect.xy + halfSize;\n"
 		"	float d = xgeRoundRectSdf(vPos - center, halfSize, uRadii);\n"
-		"	float aa = max(fwidth(d), 0.75);\n"
+		"	float aa = 0.5 * max(fwidth(d), 1.0);\n"
 		"	float outer = 1.0 - smoothstep(-aa, aa, d);\n"
 		"	float inner = (uStrokeWidth > 0.0) ? (1.0 - smoothstep((-uStrokeWidth) - aa, (-uStrokeWidth) + aa, d)) : outer;\n"
 		"	float strokeMask = (uStrokeWidth > 0.0) ? clamp(outer - inner, 0.0, 1.0) : 0.0;\n"
 		"	float fillMask = (uStrokeWidth > 0.0) ? inner : outer;\n"
 		"	vec4 fill = vec4(uFillColor.rgb * uFillColor.a * fillMask, uFillColor.a * fillMask);\n"
 		"	vec4 stroke = vec4(uStrokeColor.rgb * uStrokeColor.a * strokeMask, uStrokeColor.a * strokeMask);\n"
-		"	FragColor = xgeOver(stroke, fill);\n"
+		/* The fill and border cover disjoint parts of the same pixel.
+		 * Source-over would attenuate the fill twice at their shared edge. */
+		"	FragColor = fill + stroke;\n"
 		"}\n",
 		sHeader);
 
