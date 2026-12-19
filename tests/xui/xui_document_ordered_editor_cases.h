@@ -172,7 +172,16 @@ static void ordered_editor_cases(void)
     observer.allocator = &a; observer.editor = editor; observer.mode = 1;
     CHECK(xuiDocumentSubscribe(d, ordered_changed, &observer, &token) == XUI_OK);
     atomic_store(&a.resume, 1); ordered_wait_ready(editor);
-    CHECK(xuiDocumentEditorFlush(editor) == XUI_ERROR_OUT_OF_MEMORY && observer.calls == 1);
+    {
+        int result = xuiDocumentEditorFlush(editor);
+        /* The frame budget may expire after Undo, before replaying "R". */
+        if (result == XUI_DOC_ERROR_BUSY) {
+            work = ordered_work(editor);
+            CHECK(observer.calls == 1 && !work.bHasInput && work.iQueuedEvents == 1);
+            result = xuiDocumentEditorFlush(editor);
+        }
+        CHECK(result == XUI_ERROR_OUT_OF_MEMORY && observer.calls == 1);
+    }
     work = ordered_work(editor); CHECK(!work.bHasInput && work.iQueuedEvents == 1 && work.iResult == XUI_ERROR_OUT_OF_MEMORY);
     CHECK(!xuiDocumentHasPrepare(d) && xuiDocumentSaveFile(d, "build/document/ordered.md", XUI_DOC_FILE_MARKDOWN) == XUI_DOC_ERROR_BUSY);
     CHECK(xuiDocumentEditorInsertText(other, "other", 5) == XUI_DOC_ERROR_BUSY);
