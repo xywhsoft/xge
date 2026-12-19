@@ -6,6 +6,7 @@ The actual native private helpers link directly from production objects; this
 runner adds no exports, wrapper implementations or ABI substitutions.
 """
 from pathlib import Path
+from xui_test_link import host_recording, recorder_inputs
 import argparse
 import hashlib
 import json
@@ -55,7 +56,7 @@ def main():
     fixture_bundle = fixture_root.parent.parent
     pin += [path for path in (fixture_bundle / "src").rglob("*") if path.is_file() and path.suffix in (".c", ".h", ".inl")]
     pin += [Path(__file__).resolve(), fixture_bundle / "manifest.json"]
-    pin += [source / "tests/xui/xui_test_proxy.c", source / "tests/xui/xui_test_proxy.h"]
+    pin += recorder_inputs(source)
     pin += sorted((engine / "host-xrt").glob("*"))
     inputs = {str(path): digest(path) for path in pin if path.is_file()}
     report = {"complete": False, "passed": False, "scope": "Offline CPU-only actual native checked cache fixtures, matched complete production object graph; no full UI/GPU qualification.", "inputs": inputs, "rows": []}
@@ -79,7 +80,7 @@ def main():
 
     flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-Wno-unused-parameter", "-Wno-cast-function-type", "-DXGE_XRT_HOST=1", "-include", engine / "xge_build_config.h"]
     flags += ["-I" + str(path) for path in (source, source / "include", source / "tests/xui", source / "tests", source / "src/xui/core", source / "src/xui/accessibility", source / "src/xui/code", source / "src/xui/document", source / "src/xge/text", source / "src/xge/core", source / "extlibs/xrt", engine / "host-xrt")]
-    libraries = ["-lm"] + (["-lws2_32", "-liphlpapi", "-lgdi32", "-luser32", "-lshell32", "-lole32", "-loleaut32", "-luuid", "-limm32", "-lwinmm", "-lavrt"] if windows else ["-lX11", "-lXi", "-lXcursor", "-lGL", "-ldl", "-lpthread", "-Wl,-rpath," + str(runtime.parent)])
+    libraries = ["-lm"] + (["-lws2_32", "-liphlpapi", "-lgdi32", "-luser32", "-lshell32", "-lole32", "-loleaut32", "-luuid", "-limm32", "-lwinmm", "-lavrt", "-ldwrite"] if windows else ["-lX11", "-lXi", "-lXcursor", "-lGL", "-ldl", "-lpthread", "-Wl,-rpath," + str(runtime.parent)])
     env = dict(os.environ)
     if windows:
         shutil.copy2(runtime, out / runtime.name)
@@ -113,7 +114,7 @@ def main():
             (source / "build/document").mkdir(parents=True, exist_ok=True)
         for opt in args.opt or ("O0", "O2"):
             executable = out / (case + "-" + opt + (".exe" if windows else ""))
-            command = [build["compiler"][0], *flags, "-" + opt, test, source / "tests/xui/xui_test_proxy.c", *case_objects, runtime, *libraries, "-o", executable]
+            command = [build["compiler"][0], *flags, "-" + opt, test, *host_recording(source), *case_objects, runtime, *libraries, "-o", executable]
             if case=="document_model_fault":
                 command.insert(1,"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
             if run(case + "-" + opt + "-build", command):

@@ -5,6 +5,7 @@ exporting private hooks. Client callbacks run at O0 and O2. This is CPU coverage
 not GPU, sanitizer or whole-runtime heap qualification.
 """
 from pathlib import Path
+from xui_test_link import recorder_flags, recorder_inputs
 import argparse,hashlib,json,os,shutil,subprocess
 
 def main():
@@ -22,8 +23,8 @@ def main():
     out.mkdir(parents=True,exist_ok=False);(out/'source').mkdir();(out/'tmp').mkdir()
     runDir=a.run_dir.resolve()if a.run_dir else out;assert runDir.is_dir()
     sha=lambda f:hashlib.sha256(Path(f).read_bytes()).hexdigest()
-    pins=[Path(__file__).resolve(),Path(cc),engine/'build-report.json',*objects]
-    for name in('xui_creation_error_test.c','xui_test_proxy.c','xui_test_proxy.h'):
+    pins=[Path(__file__).resolve(),Path(cc),engine/'build-report.json',*recorder_inputs(root),*objects]
+    for name in('xui_creation_error_test.c','xui_test_recorder.h'):
         original=root/'tests/xui'/name;target=out/'source'/name;shutil.copy2(original,target);pins.extend((original,target))
     # These declarations must match the actual producer build. Include closure
     # stamps are checked as well as hashing the objects used by the linker.
@@ -44,7 +45,7 @@ def main():
         for opt in('O0','O2'):
             flags=[f for f in report['flags']if f not in('-O0','-O1','-O2','-O3','-Os')]
             exe=out/('creation-'+opt+('.exe'if os.name=='nt'else''))
-            command=[cc,*flags,'-'+opt,'-Werror','-I'+str(out/'source'),str(out/'source/xui_creation_error_test.c'),str(out/'source/xui_test_proxy.c'),*map(str,objects),*systems,'-o',str(exe)]
+            command=[cc,*flags,'-'+opt,'-Werror','-I'+str(out/'source'),str(out/'source/xui_creation_error_test.c'),*recorder_flags(root),*map(str,objects),*systems,'-o',str(exe)]
             build=subprocess.run(command,cwd=source,env=env,capture_output=True,timeout=180);(out/(opt+'-build.log')).write_bytes(build.stdout+build.stderr);assert not build.returncode,out/(opt+'-build.log')
             target=runDir/('.xui-creation-errors-'+str(os.getpid())+'-'+opt+exe.suffix);assert not target.exists();shutil.copy2(exe,target)
             try:

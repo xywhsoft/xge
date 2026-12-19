@@ -32,7 +32,7 @@ def host_wrapper(case, out):
     if "xgeHostXrtBind(" in text:
         return case
     wrapper = out / (case.stem + "-host.c")
-    invoke = "test_entry(0,NULL)" if re.search(r"\bmain\s*\(\s*int\b", text) else "test_entry()"
+    invoke = "test_entry(argc,argv)" if re.search(r"\bmain\s*\(\s*int\b", text) else "test_entry()"
     wrapper.write_text('''#ifndef XRT_MODULE_ALL
 #define XRT_MODULE_ALL
 #endif
@@ -52,8 +52,9 @@ static xge_host_xrt_proc testResolve(void* user, const char* name)
 #define main test_entry
 #include "''' + case.as_posix() + '''"
 #undef main
-int main(void)
+int main(int argc,char** argv)
 {
+    (void)argc;(void)argv;
     const xge_host_xrt_contract_t contract = XGE_HOST_XRT_LOCAL_CONTRACT_INIT;
     assert(xgeHostXrtBind(&contract,testResolve,NULL,NULL)==XGE_HOST_XRT_OK);
     return ''' + invoke + ''';
@@ -79,7 +80,7 @@ def _objects(response):
 
 def host_objects(root, engine, out):
     """Use the same XRT host contract and SDK objects as the selected library."""
-    objects = _objects(engine / "link.rsp")
+    objects = [str(root / v) if v.endswith(".o") else v for v in _objects(engine / "link.rsp")]
     response = out / (engine.name + "-recorded.rsp")
     response.write_text("".join('"' + name.replace("\\", "/") + '"\n' for name in objects),
                         encoding="utf-8")
@@ -87,7 +88,9 @@ def host_objects(root, engine, out):
 
 
 def host_recording(root):
+    includes = ["-I" + str(root / v[2:]) for v in
+                (root / "config/includes.rsp").read_text().splitlines() if v.startswith("-I")]
     return ["-UXGE_DLL", "-UXUI_DLL", "-DXRT_MODULE_ALL=", "-Wno-unused-parameter",
-            "-Wno-unused-function", "-Wno-cast-function-type", "@config/includes.rsp",
+            "-Wno-unused-function", "-Wno-cast-function-type", *includes,
             *(["-DXRT_USE_SHARED=", "-lcomctl32", "-lopengl32"] if os.name=="nt" else []),
             *recorder_flags(root)]

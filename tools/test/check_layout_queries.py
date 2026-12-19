@@ -4,6 +4,7 @@ CPU backend owns real native Font/paint references. Uses one matched host engine
 and the full compiler's sole XRT; no window, graphics or network/security test.
 """
 from pathlib import Path
+from xui_test_link import host_objects, object_inputs
 import argparse,hashlib,json,os,shutil,subprocess
 
 
@@ -15,11 +16,11 @@ def main():
     win=os.name=='nt';meta=json.loads((engine/'build-report.json').read_text(encoding='utf-8'))
     assert meta['xrt_mode']=='host'and Path(meta['source_root']).resolve()==root
     cc=Path(shutil.which('gcc')).resolve();image=engine/meta['runtime_image'];library=engine/meta['import_library']if win else image
-    source=tests/'tests/xui/xui_text_layout_queries_test.c';proxy=root/'tests/xui/xui_test_proxy.c'
+    source=tests/'tests/xui/xui_text_layout_queries_test.c'
     sha=lambda v:hashlib.sha256(Path(v).read_bytes()).hexdigest()
-    files=[Path(__file__).resolve(),cc,source,proxy,runtime,image,library,engine/'build-report.json',
+    files=[Path(__file__).resolve(),cc,source,*object_inputs(root,engine),runtime,image,library,engine/'build-report.json',
         root/'src/xui/core/xui_text.c',root/'include/xui.h',
-        *[source.parent/n for n in('xui_owned_layout_test.c','xui_owned_fonts_test.c','xui_test_proxy.h')],
+        *[source.parent/n for n in('xui_owned_layout_test.c','xui_owned_fonts_test.c','xui_test_recorder.h')],
         *sorted((engine/'host-xrt').glob('*'))]
     if not a.legacy:files.append(root/'src/xui/core/xui_text_queries.inl')
     inputs={str(v):sha(v)for v in files if v.is_file()};out.mkdir(parents=True,exist_ok=False)
@@ -40,9 +41,10 @@ def main():
             *['-I'+str(v)for v in(root,root/'include',root/'extlibs/xrt',engine,engine/'host-xrt')]]
         if not a.legacy:flags+=['-DXUI_TEST_LAYOUT_QUERIES_FIXED=1']
         systems=['-l'+v for v in (['ws2_32','iphlpapi','shell32','ole32','advapi32','user32']if win else['m','dl','pthread'])]
+        link=host_objects(root,engine,out)
         for level in('O0','O2'):
             binary=out/(level+('.exe'if win else''))
-            run(level+'-build',[cc,*flags,'-'+level,source,proxy,library,runtime,*systems,*([]if win else['-Wl,-rpath,'+str(engine),'-Wl,-rpath,'+str(runtime.parent)]),'-o',binary])
+            run(level+'-build',[cc,*flags,'-'+level,source,*link,runtime,*systems,*([]if win else['-Wl,-rpath,'+str(engine),'-Wl,-rpath,'+str(runtime.parent)]),'-o',binary])
             output=run(level+'-run',[binary]);assert (b'Legacy layout limits reproduced:'if a.legacy else b'Layout queries: sized NUL/empty source, checked state/expired Context')in output
         report.update(complete=True,inputsUnchanged=all(sha(v)==h for v,h in inputs.items()));report['passed']=report['inputsUnchanged'];assert report['passed']
     except Exception as e:report.update(complete=True,passed=False,error=str(e));raise

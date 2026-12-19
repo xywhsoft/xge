@@ -4,6 +4,7 @@ GCC O0/O2 clients link the same O2 native engine. This does not certify GPU,
 shipping xlang bindings, or sanitizer coverage of the engine/runtime.
 """
 from pathlib import Path
+from xui_test_link import host_objects, host_recording, host_wrapper, object_inputs, uses_recorder
 import argparse,hashlib,json,os,shutil,subprocess,time
 
 def main():
@@ -19,7 +20,7 @@ def main():
     source=root/('tests/xui/xui_owned_'+a.case+'_test.c')
     regression_names={'tree':('xui_tree_view_test.c','xui_tree_adapter_lifetime_test.c'),'table':('xui_table_view_test.c','xui_table_provider_lifetime_test.c'),'grid':('xui_table_grid_test.c',),'parts':tuple('xui_'+name+'_test.c' for name in ('widget','widget_type','panel','popup','menu','scroll_frame','scroll_view','tabs','split_layout','carousel','accordion','table_grid','window','combobox','numeric_input'))}
     regressions=[root/'tests/xui'/name for name in regression_names.get(a.case,())]
-    library=engine/('xge.lib' if os.name=='nt' else 'libxge.so');native=engine/('xge.dll' if os.name=='nt' else 'libxge.so')
+    native=engine/metadata['runtime_image'];library=engine/metadata['import_library'] if os.name=='nt' else native
     # The Surface transaction rollback fixture exercises private slots. Link
     # the exact production native objects instead of exporting test hooks in
     # the DLL or recompiling a different implementation into the client.
@@ -33,7 +34,7 @@ def main():
     pins={Path(__file__).resolve(),Path(cc),source,header,library,native,runtime,engine/'build-report.json',engine/'xge_build_config.h',root/'include/xge.h',root/'include/xui.h',root/'include/xge_host_xrt.h',root/'extlibs/xrt/xrt.h'}
     pins.update(regressions);pins.update(nativeObjects)
     if a.case=='receipt':pins.add(root/'tests/xui/xui_owned_fonts_test.c')
-    if regressions or a.case in ('table','parts','grid','fonts','receipt','surfaces'):pins.update(root/'tests/xui'/name for name in ('xui_test_proxy.h','xui_test_proxy.c'))
+    pins.update(object_inputs(root,engine))
     pins.update(root/x for x in metadata['sources']);pins.add(root/'src/xui/core/xui_internal.h');pins.add(root/'src/xui/core/xui_xrt_port.h');pins.add(root/'include/xui_config.h');pins.update(x for x in (engine/'host-xrt').iterdir() if x.is_file());inputs={str(x):sha(x) for x in pins}
     out.mkdir(parents=True,exist_ok=False);(out/'tmp').mkdir()
     env=dict(os.environ,TEMP=str(out/'tmp'),TMP=str(out/'tmp'),TMPDIR=str(out/'tmp'))
@@ -49,26 +50,20 @@ def main():
     if os.name=='nt' and not staticNative:flags+=['-DXGE_DLL','-DXUI_DLL']
     systems=['-Wl,-rpath,'+str(runtime.parent),'-Wl,-rpath,'+str(engine),'-pthread','-ldl','-lm'] if os.name!='nt' else []
     if staticNative:
-        systems+=['-lm','-lws2_32','-liphlpapi','-lgdi32','-luser32','-lshell32','-lole32','-loleaut32','-luuid','-limm32','-lwinmm','-lavrt'] if os.name=='nt' else ['-lX11','-lXi','-lXcursor','-lGL']
-    nativeLink=nativeObjects if staticNative else [library]
+        systems+=['-lm','-lws2_32','-liphlpapi','-lgdi32','-luser32','-lshell32','-lole32','-loleaut32','-luuid','-limm32','-lwinmm','-lavrt','-ldwrite'] if os.name=='nt' else ['-lX11','-lXi','-lXcursor','-lGL']
+    recorded=host_objects(root,engine,out)
+    nativeLink=[*host_recording(root),*nativeObjects] if staticNative else recorded if uses_recorder(root,source) else [library]
     for opt in ('O0','O2'):
         exe=out/('owned-'+opt+('.exe' if os.name=='nt' else ''))
-        test_extra=['-I'+str(root/'tests/xui'),root/'tests/xui/xui_test_proxy.c'] if a.case in ('table','parts','grid','fonts','receipt','surfaces') else []
+        test_extra=['-I'+str(root/'tests/xui')]
         if a.case in ('parts','fonts','receipt','surfaces'):test_extra+=['-Wno-unused-function']
         run(opt+'-build',[cc,*flags,'-'+opt,source,*test_extra,*nativeLink,runtime,*systems,'-o',exe]);run(opt+'-run',[exe])
     if regressions:
-        prefix=source.read_text(encoding='utf8').split('typedef struct TreeState' if a.case=='tree' else '#include "xui_test_proxy.h"')[0]
         for regression in regressions:
-            wrapper=out/(regression.stem+'-host.c')
-            original=regression.read_text(encoding='utf8')
-            old_main='int main(void)' if 'int main(void)' in original else 'int main(int argc, char** argv)'
-            new_main='int xui_legacy_main(void)' if old_main=='int main(void)' else 'int xui_legacy_main(int argc, char** argv)'
-            invocation='xui_legacy_main()' if old_main=='int main(void)' else 'xui_legacy_main(0,NULL)'
-            assert original.count(old_main)==1
-            wrapper.write_text(prefix+'\n'+original.replace(old_main,new_main,1)+'\nint main(void){const xge_host_xrt_contract_t contract=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;assert(xgeHostXrtBind(&contract,resolve,NULL,NULL)==XGE_HOST_XRT_OK);return '+invocation+';}\n',encoding='utf8')
+            wrapper=host_wrapper(regression,out)
             for opt in ('O0','O2'):
                 name=regression.stem+'-'+opt
                 exe=out/(name+('.exe' if os.name=='nt' else ''))
-                run(name+'-build',[cc,*flags,'-I'+str(root/'tests/xui'),'-I'+str(root/'tests'),'-Wno-unused-function','-'+opt,wrapper,root/'tests/xui/xui_test_proxy.c',library,runtime,*systems,'-o',exe]);run(name+'-run',[exe])
+                run(name+'-build',[cc,*flags,'-I'+str(root/'tests/xui'),'-I'+str(root/'tests'),'-Wno-unused-function','-'+opt,wrapper,*recorded,runtime,*systems,'-o',exe]);run(name+'-run',[exe])
     report['inputsUnchanged']=all(sha(k)==v for k,v in inputs.items());assert report['inputsUnchanged'];report.update(complete=True,passed=True);save()
 if __name__=='__main__':main()

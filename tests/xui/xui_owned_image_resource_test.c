@@ -92,10 +92,10 @@ static void imageSetup(ImageTest* test)
     xui_callback_owner_t owner=ownerRef(&test->owner);
     assert(xuiTestGroupCreate(&test->state.hooks,&owner,&test->group)==XUI_OK && xuiTestGroupContext(test->group,NULL,&test->context)==XUI_OK);
 }
-static void imageProxyFinish(ImageTest* test)
+static void imageGroupFinish(ImageTest* test)
 {assert(xuiInternalGroupReleaseChecked(test->group)==XUI_OK && drop(&test->owner));}
 static void imageFinish(ImageTest* test)
-{assert(xuiDestroyChecked(test->context)==XUI_OK && test->created==test->dropped);imageProxyFinish(test);}
+{assert(xuiDestroyChecked(test->context)==XUI_OK && test->created==test->dropped);imageGroupFinish(test);}
 static int imageDecodeGate(xge_image image,const void* encoded,int bytes,uint32_t flags)
 {
     xui_doc_image_request job=(void*)((unsigned char*)image - offsetof(struct xui_doc_image_request_t,image));
@@ -154,7 +154,7 @@ static void syncReentrantContextClose(bool fromFile)
     int status=fromFile ? xuiDocumentImageResourceLoadFile(test.context,"image",imagePath,NULL,&resource):
         xuiDocumentImageResourceLoadMemory(test.context,"image",pngData,pngBytes,NULL,&resource);
     assert(status==XUI_ERROR_INVALID_STATE && !resource);
-    assert(gone==1 && !watch.ppPrevious && test.created==1 && test.dropped==1);imageProxyFinish(&test);
+    assert(gone==1 && !watch.ppPrevious && test.created==1 && test.dropped==1);imageGroupFinish(&test);
 }
 static xui_doc_image_request newRequest(ImageTest* test,const char* name)
 {
@@ -234,7 +234,7 @@ static void asyncBlockedContextClose(void)
     assert(atomic_load(&job->cancelled) && job->worker && xrtThreadState(job->worker)==XTHREAD_RUNNING && !test.created);
     atomic_store_explicit(&test.allow,1,memory_order_release);waitRequest(job);assert(!gone);
     assert(xuiDestroyOwnerChecked(test.context,&consumed)==XUI_OK && consumed && gone==1 && !test.created);
-    imageProxyFinish(&test);indexEmpty();
+    imageGroupFinish(&test);indexEmpty();
 }
 static void asyncFailureClassification(bool failedCleanup)
 {
@@ -309,26 +309,41 @@ static void asyncConstructorOom(void)
         imageFinish(&test);indexEmpty();
     }
 }
-typedef struct CreatorWork {atomic_int* ready;atomic_int* go;unsigned completed;} CreatorWork;
-static int32 parallelCreator(ptr raw)
+/* XGE has one creator while any graphics owner is live. Exercise the
+ * rejected cross-thread create and transfer ownership after the final drop.
+ * Both workers remain alive for all forty request/cancellation cycles. */
+typedef struct CreatorWork {atomic_int* stage;int index;unsigned completed;} CreatorWork;
+static int32 imageCreator(ptr raw)
 {
-    CreatorWork* work=raw;atomic_fetch_add_explicit(work->ready,1,memory_order_release);
-    while(!atomic_load_explicit(work->go,memory_order_acquire))xrtSleep(1);
-    for(unsigned i=0;i<20;++i){
-        ImageTest test;imageSetup(&test);xui_doc_image_request job=newRequest(&test,"image");
-        assert(xuiDocumentImageResourceCancel(job)==XUI_OK);waitRequest(job);
-        assert(xuiDocumentImageResourcePoll(job,NULL)==XUI_DOC_ERROR_CANCELLED && xuiDocumentImageResourceReleaseChecked(job)==XUI_OK);
-        xrtClearError();imageFinish(&test);++work->completed;
+    CreatorWork* work=raw;
+    for(int round=0;round<40;++round){
+        int first=round*3;
+        if((round&1)==work->index){
+            while(atomic_load_explicit(work->stage,memory_order_acquire)!=first)xrtSleep(1);
+            ImageTest test;imageSetup(&test);
+            xui_doc_image_request job=newRequest(&test,"image");
+            atomic_store_explicit(work->stage,first+1,memory_order_release);
+            while(atomic_load_explicit(work->stage,memory_order_acquire)!=first+2)xrtSleep(1);
+            assert(xuiDocumentImageResourceCancel(job)==XUI_OK);waitRequest(job);
+            assert(xuiDocumentImageResourcePoll(job,NULL)==XUI_DOC_ERROR_CANCELLED);
+            assert(xuiDocumentImageResourceReleaseChecked(job)==XUI_OK);
+            xrtClearError();imageFinish(&test);++work->completed;
+            atomic_store_explicit(work->stage,first+3,memory_order_release);
+        }else{
+            while(atomic_load_explicit(work->stage,memory_order_acquire)!=first+1)xrtSleep(1);
+            xui_context denied=(void*)(uintptr_t)1;
+            assert(xuiCreate(&denied)==XUI_ERROR_INVALID_STATE && !denied);
+            xrtClearError();
+            atomic_store_explicit(work->stage,first+2,memory_order_release);
+        }
     }
     return 0;
 }
-static void independentCreators(void)
+static void creatorHandoff(void)
 {
-    atomic_int ready=0,go=0;CreatorWork work[2]={{&ready,&go,0},{&ready,&go,0}};xthread* threads[2];
-    for(unsigned i=0;i<2;++i){threads[i]=xrtThreadCreate(parallelCreator,&work[i],0);assert(threads[i]);}
-    while(atomic_load_explicit(&ready,memory_order_acquire)!=2)xrtSleep(1);
-    atomic_store_explicit(&go,1,memory_order_release);
-    for(unsigned i=0;i<2;++i){assert(xrtThreadWaitFor(threads[i],10000)==XWAIT_OK && xrtThreadExitCode(threads[i])==0 && work[i].completed==20);xrtThreadDestroy(threads[i]);}
+    atomic_int stage=0;CreatorWork work[2]={{&stage,0,0},{&stage,1,0}};xthread* threads[2];
+    for(unsigned i=0;i<2;++i){threads[i]=xrtThreadCreate(imageCreator,&work[i],0);assert(threads[i]);}
+    for(unsigned i=0;i<2;++i){assert(xrtThreadWaitFor(threads[i],20000)==XWAIT_OK && xrtThreadExitCode(threads[i])==0 && work[i].completed==20);xrtThreadDestroy(threads[i]);}
     indexEmpty();
 }
 int main(void)
@@ -343,8 +358,8 @@ int main(void)
     syncLoadCleanupTail(false,true);syncLoadCleanupTail(true,true);syncLoadCleanupTail(false,false);syncLoadCleanupTail(true,false);
     asyncRoundTrip(false);asyncRoundTrip(true);asyncPollCurrentGeneration();asyncPollCleanupTail();
     asyncFailureClassification(false);asyncFailureClassification(true);asyncPeerFailureLocal();asyncPeerDiagnosticLocal();
-    asyncBlockedContextClose();asyncQueuedCancellation();asyncPeerClose();asyncConstructorOom();independentCreators();
+    asyncBlockedContextClose();asyncQueuedCancellation();asyncPeerClose();asyncConstructorOom();creatorHandoff();
     assert(xrtFileDelete(imagePath));xrtFree(imagePath);
     xrtFree(pngData);xrtClearError();xrtMemDebugSnapshot(&after);assert(before.LiveCount==after.LiveCount && before.LiveBytes==after.LiveBytes);
-    puts("Document images: actual Surface register/read pin + checked first NULL; native worker cancel/context retirement/reentry and two independent creator indexes balanced");return 0;
+    puts("Document images: actual Surface register/read pin + checked first NULL; native worker cancel/context retirement/reentry and 40 creator handoffs balanced");return 0;
 }

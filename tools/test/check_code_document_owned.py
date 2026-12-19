@@ -4,6 +4,7 @@ One full compiler XRT and an exact O2 host engine. No window or network tests.
 Static mode also runs the earlier unique-document observer/history/close kernel.
 """
 from pathlib import Path
+from xui_test_link import host_objects, object_inputs, host_recording
 import argparse,hashlib,json,os,shutil,subprocess
 
 
@@ -21,12 +22,12 @@ def main():
         static_meta=json.loads((static/'build-report.json').read_text(encoding='utf-8'))
         assert static_meta['xrt_mode']=='direct-external'and Path(static_meta['source_root']).resolve()==root
         library=static/static_meta['archive']
-    source=(a.test_root.resolve()if a.test_root else root)/'tests/xui/xui_code_document_owned_callback_test.c';proxy=root/'tests/xui/xui_test_proxy.c'
+    source=(a.test_root.resolve()if a.test_root else root)/'tests/xui/xui_code_document_owned_callback_test.c'
     sha=lambda v:hashlib.sha256(Path(v).read_bytes()).hexdigest()
-    files=[Path(__file__).resolve(),cc,source,proxy,runtime,image,library,engine/'build-report.json',
+    files=[Path(__file__).resolve(),cc,source,*object_inputs(root,engine),runtime,image,library,engine/'build-report.json',
         root/'src/xui/code/xui_code_document.c',root/'src/xui/code/xui_code_document_owned.inl',
         root/'src/xui/code/xui_code_edit.c',root/'include/xui.h',
-        *[source.parent/n for n in('xui_owned_code_document_test.c','xui_owned_fonts_test.c','xui_test_proxy.h')],
+        *[source.parent/n for n in('xui_owned_code_document_test.c','xui_owned_fonts_test.c','xui_test_recorder.h')],
         *sorted((engine/'host-xrt').glob('*'))]
     inputs={str(v):sha(v)for v in files if v.is_file()};out.mkdir(parents=True,exist_ok=False)
     if static:inputs.update({str(v):sha(v)for v in(library,static/'build-report.json')})
@@ -47,9 +48,10 @@ def main():
             *['-I'+str(v)for v in(root,root/'include',root/'src/xui/core',root/'extlibs/xrt',engine,engine/'host-xrt')]]
         systems=['-l'+v for v in (['ws2_32','iphlpapi','shell32','ole32','advapi32','user32']if win else['m','dl','pthread'])]
         if static:systems=['-Wl,--gc-sections',*['-l'+v for v in static_meta['system_libraries']]]
+        link=[*host_recording(root),library] if static else host_objects(root,engine,out)
         for level in('O0','O2'):
             binary=out/(level+('.exe'if win else''))
-            run(level+'-build',[cc,*flags,'-'+level,source,proxy,library,runtime,*systems,*([]if win else['-Wl,-rpath,'+str(engine),'-Wl,-rpath,'+str(runtime.parent)]),'-o',binary])
+            run(level+'-build',[cc,*flags,'-'+level,source,*link,runtime,*systems,*([]if win else['-Wl,-rpath,'+str(engine),'-Wl,-rpath,'+str(runtime.parent)]),'-o',binary])
             assert b'CodeDocument owned callbacks: graph'in run(level+'-run',[binary])
         report.update(complete=True,inputsUnchanged=all(sha(v)==h for v,h in inputs.items()));report['passed']=report['inputsUnchanged'];assert report['passed']
     except Exception as e:report.update(complete=True,passed=False,error=str(e));raise
