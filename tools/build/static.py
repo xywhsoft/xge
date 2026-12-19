@@ -136,6 +136,7 @@ def main():
         flags+=['-isystem',include.as_posix()];external_links.append(loader);runtime_dependencies.append(runtime)
         for path in [loader,runtime,*include.rglob('*.h')]:inputs[str(path.resolve())]=sha(path)
     modules=json.loads((root/'config/modules.json').read_text(encoding='utf-8'));sources=['single/xge.c','src/xge/text/xge_image_alpha.c','src/xge/text/xge_image_pixels.c']
+    if target=='android_arm64':sources.append('platform/android/xge_android_host.c')
     for group,header,prefix in [('xui_sources','xui_config.h','XGE_ENABLE_XUI && '),('3d_sources','xge_config.h','')]:
         choices=list(modules.get(group,{}).items())
         text='#include "'+header+'"\n'+''.join(f'#if {prefix}({guard})\nXGE_SOURCE_{i}\n#endif\n'for i,(_,guard)in enumerate(choices))

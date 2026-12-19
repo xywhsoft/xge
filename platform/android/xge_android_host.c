@@ -1,0 +1,65 @@
+/* Optional NativeActivity host for static clients. A client with its own
+ * sokol_main can still supply it before the archive. All client callbacks
+ * run on Sokol's rendering thread, including shutdown with a current GL context. */
+#include <android/native_activity.h>
+#include <android/log.h>
+#include "../../extlibs/sokol/sokol_app.h"
+#include "xge.h"
+
+extern sapp_desc __xgeMakeSokolDesc(void);
+extern int xgeAndroidStartV1(ANativeActivity*) __attribute__((weak));
+extern void xgeAndroidStopV1(void) __attribute__((weak));
+extern void xgeAndroidFinalizeV1(void) __attribute__((weak));
+
+static sapp_desc engine;
+static int started, ready;
+
+static void start(void)
+{
+	ANativeActivity* activity = (ANativeActivity*)sapp_android_get_native_activity();
+	started = xgeAndroidStartV1 != NULL;
+	if (!started || xgeAndroidStartV1(activity) != 0) {
+		__android_log_write(ANDROID_LOG_ERROR, "XGE", "Android application startup failed");
+		ANativeActivity_finish(activity);
+		return;
+	}
+	engine.init_cb();
+	ready = 1;
+}
+
+static void frame(void)
+{
+	if (ready) engine.frame_cb();
+}
+
+static void event(const sapp_event* e)
+{
+	if (ready) engine.event_cb(e);
+}
+
+static void stop(void)
+{
+	if (started && xgeAndroidStopV1) xgeAndroidStopV1();
+	if (ready) engine.cleanup_cb();
+	if (started) {
+		xgeUnit();
+		if (xgeAndroidFinalizeV1) xgeAndroidFinalizeV1();
+	}
+	started = ready = 0;
+}
+
+sapp_desc sokol_main(int argc, char** argv)
+{
+	(void)argc;
+	(void)argv;
+	engine = __xgeMakeSokolDesc();
+	sapp_desc desc = engine;
+	desc.init_cb = start;
+	desc.frame_cb = frame;
+	desc.event_cb = event;
+	desc.cleanup_cb = stop;
+	desc.high_dpi = true;
+	desc.swap_interval = 1;
+	desc.enable_dragndrop = false;
+	return desc;
+}
