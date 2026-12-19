@@ -1,9 +1,10 @@
 @echo off
 setlocal
+cd /d "%~dp0\..\.."
 
 set OUT_DIR=build
-set OUT=%OUT_DIR%\xui_proxy_xge_test.exe
-set SRC=tests\xui\xui_proxy_xge_test.c
+set OUT=%OUT_DIR%\xui_xge_render_test.exe
+set SRC=tests\xui\xui_xge_render_test.c
 set INC=@config/includes.rsp
 set FLAGS=-O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 -include %OUT_DIR%\xge_build_config.h
 set XGE_LIB=%OUT_DIR%\xge.lib
@@ -24,7 +25,7 @@ if not exist %XGE_LIB% (
 	if %errorlevel% neq 0 exit /b %errorlevel%
 )
 
-echo [XUI] Building xui_proxy_xge_test...
+echo [XUI] Building xui_xge_render_test...
 gcc %FLAGS% %INC% -o %OUT% %SRC% %LIBS%
 if %errorlevel% neq 0 (
 	echo [XUI] Build failed
