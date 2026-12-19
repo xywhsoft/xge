@@ -44,6 +44,8 @@ xuiToggleSetTrackRadius(compactSwitch, 0.0f);
 | ComboBox | `xuiComboBoxSetRadius` | `combobox.radius` |
 | Toggle | `xuiToggleSetTrackRadius` | `toggle.track.radius` |
 | Progress | `xuiProgressSetTrackRadius` | `progress.track.radius` |
+| HotKeyInput | `xuiHotKeyInputSetRadius` | `hotkey.input.radius` |
+| CurveEditor | `xuiCurveEditorSetRadius` | `curve.editor.radius` |
 | Slider | `xuiSliderSetMetrics` 的最后一个参数 | `slider.track.radius` |
 | RangeSlider | `xuiRangeSliderSetTrackRadius` | `rangeslider.track.radius` |
 | Panel | `xuiPanelSetRadius` | `panel.radius` |
@@ -121,12 +123,85 @@ python tools/build/build.py default build/xui-lite --define XGE_ENABLE_SHAPE_EX=
 ./tests/xui/run_extended_radius.ps1 -Sdk build/xui-lite -Dpi 100
 ```
 
+## 快捷键、曲线和进度指示器
+
+[四控件示例](../../examples/xui/xui_editors_indicators/main.c) 可直接录入快捷键、编辑粒子透明度、切换插值。示例将同一个采样值传给三个进度控件。Windows 下运行 `examples\xui\xui_editors_indicators\build.bat`，然后打开 `build\xui_editors_indicators.exe`。传入 `dark` 可查看深色主题。
+
+| 控件 | 构建开关 | 默认外形 |
+| --- | --- | --- |
+| HotKeyInput | `XUI_ENABLE_HOTKEY_INPUT` | 184 × 30，文本，直角 |
+| CurveEditor | `XUI_ENABLE_CURVE_EDITOR` | 320 × 180，线性插值，直角 |
+| Loading | `XUI_ENABLE_LOADING` | 24 × 24，旋转圆弧 |
+| CircularProgress | `XUI_ENABLE_CIRCULAR_PROGRESS` | 64 × 64，平头环形，范围 0～100 |
+
+四个开关在 `ui-min` 中默认关闭，可以单独开启。它们只用基础 Shape、网格和文字，不需要 ShapeEx 或 SVG。可用以下命令构建四个控件并运行原生回归和截图。
+
+```powershell
+python tools/build/build.py ui-min build/four-min --define XGE_ENABLE_SHAPE_EX=0 --define XGE_ENABLE_SVG=0 --define XUI_ENABLE_HOTKEY_INPUT=1 --define XUI_ENABLE_CURVE_EDITOR=1 --define XUI_ENABLE_LOADING=1 --define XUI_ENABLE_CIRCULAR_PROGRESS=1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/xui/run_editors_indicators.ps1 -Sdk build/four-min
+```
+
+### HotKeyInput
+
+```c
+xui_widget input;
+xui_hotkey_input_desc_t desc = {
+    .iSize = sizeof(desc), .iDisplayMode = XUI_HOTKEY_INPUT_KEYCAPS,
+    .tValue = {'P', XUI_MOD_CTRL | XUI_MOD_SHIFT}
+};
+xuiHotKeyInputCreate(ui, &input, &desc);
+xuiHotKeyInputSetRadius(input, 6);
+```
+
+点击输入区或聚焦后按 Enter 开始录制。单按修饰键只预览，主键按下时锁定组合。Esc 取消，Backspace 或清除按钮提交空绑定，Tab 和 Shift + Tab 保留焦点导航。只读、禁用、隐藏和失焦会停止录制。逻辑键范围与 XUI 键盘事件一致，包含可打印 ASCII、导航键和 F1～F25。系统拦截且未送达应用的组合键无法录制。
+
+`SetValidator` 可根据宿主命令作用域拒绝候选，并写入错误原因。冲突时 `GetValue` 仍返回旧值，`GetDisplayText` 显示候选，`GetError` 返回原因。通过校验且值有变化时调用 `SetOnChanged` 注册的回调。宿主按需使用 `xuiHotKeyRegisterCommand` 或 `xuiCodeCommandMapBind` 应用绑定。程序调用 `SetValue` 和 `Clear` 不触发校验和变更回调。设置页可先保留草稿。录制期间控件会消费按键，应用自己的游戏输入也应尊重 XUI 的消费结果。
+
+### CurveEditor
+
+```c
+xui_curve_key_t keys[] = {
+    {1, 0.0f, 0.0f, 0, 2}, {2, 0.4f, 1.0f, 0, 0}, {3, 1.0f, 0.0f, -2, 0}
+};
+xui_curve_editor_desc_t desc = {
+    .iSize = sizeof(desc), .iPreset = XUI_CURVE_PRESET_PARTICLE,
+    .iInterpolation = XUI_CURVE_HERMITE, .pKeys = keys, .iCount = 3
+};
+xui_widget editor;
+xuiCurveEditorCreate(ui, &editor, &desc);
+xuiCurveEditorSetSnap(editor, 0.01f, 0.05f);
+xuiCurveEditorSetSelectedKey(editor, 2);
+float value = xuiCurveEditorEvaluate(editor, 0.5f, 0.0f);
+```
+
+- 关键点按时间严格递增。导入会复制数组，非零 ID 必须唯一，零 ID 自动分配。用 `CopyKeys` 读取当前数组，用 ID 修改或删除。批量导入失败时原数据保持不变。
+- 支持 `XUI_CURVE_STEP`、`XUI_CURVE_LINEAR` 和 `XUI_CURVE_HERMITE`。在阶梯跳变处取新值，曲线外保持端点值，空曲线返回传入的默认值。Hermite 切线是值随时间的变化率。粒子预设限制 8 点、时间 0～1，不链接粒子模块。应用导出时逐字段复制时间、值和两个斜率，编辑器 ID 不进入运行时关键点。
+- 默认视口为 0～1。通用模式用 `SetLimits` 限制编辑范围，`SetView` 只变更显示区域。吸附步长设为 0 可关闭。双击空白添加点，Delete 删除，Page Up/Down 切换选中点，方向键移动，Shift 加速。拖动橙色手柄调节斜率，`SetLinkedTangents(editor, 0)` 允许两侧独立调整。
+- 滚轮以指针为中心缩放，中键拖动平移，Home 适应整条曲线。外部时间轴可用 `SetCursorTime` 同步游标。时间单位由应用决定，动画帧和秒需要在应用侧换算。
+- `SetOnEdit` 接收用户编辑快照。拖动发出 BEGIN、PREVIEW，最后发出 COMMIT 或 CANCEL。Esc 和捕获丢失会回滚。新增、删除和键盘微调直接发送 COMMIT，宿主可在 COMMIT 阶段记一条撤销记录。回调内要保留数据请复制快照。拖动期间修改关键点或视口会返回 `XUI_ERROR_BUSY`。
+
+### Loading 和 CircularProgress
+
+```c
+xui_widget busy, meter;
+xuiLoadingCreate(ui, &busy, NULL);
+xuiLoadingSetMode(busy, XUI_LOADING_DOTS);
+xuiCircularProgressCreate(ui, &meter, NULL);
+xuiCircularProgressSetValue(meter, 68);
+xuiCircularProgressSetTextTemplate(meter, "%.0f%%");
+xuiCircularProgressSetCap(meter, XUI_CIRCULAR_PROGRESS_CAP_ROUND);
+```
+
+Loading 默认 0.95 秒一圈。圆弧按 30 Hz 推进，点阵按 8 个相位更新。暂停用 `SetRunning(busy, 0)`，停止时保留画面，隐藏时不主动请求帧。两种指示器默认不拦截指针，遮罩、任务状态和取消操作由应用管理。
+
+CircularProgress 与 Progress 共用范围归一化、限幅和模板格式。0 弧度在十二点，正角度顺时针，`SetClockwise` 控制填充方向。设置 `XUI_CIRCULAR_PROGRESS_PIE` 可显示扇形，适合叠在技能图标上。中心文字放不下时自动隐藏，无障碍节点仍提供数值。可以用 `SetColors` 传入透明轨道。样式名为 `circular.progress.track.color`、`circular.progress.fill.color`、`loading.track.color` 和 `loading.fill.color`。点阵只使用填充色。
+
 ## 控件选择
 
 | 类别 | 代表控件 |
 | --- | --- |
-| 基础内容 | Label、Button、Image、Hyperlink、Separator、Progress。 |
-| 输入和编辑 | Input、NumericInput、TextEdit、CodeEdit、TagInput、ColorPicker、DatePicker。 |
+| 基础内容 | Label、Button、Image、Hyperlink、Separator、Progress、CircularProgress、Loading。 |
+| 输入和编辑 | Input、NumericInput、TextEdit、CodeEdit、TagInput、ColorPicker、DatePicker、HotKeyInput、CurveEditor。 |
 | 容器和布局 | Panel、Page、Canvas、ScrollView、SplitLayout、Tabs、Accordion、Window、DockPanel。 |
 | 数据展示 | ListView、TreeView、TableView、TableGrid、PropertyGrid、Chart、TimelineView。 |
 | 弹出与反馈 | Popup、Menu、MenuBar、ComboBox、Cascader、MsgBox、MsgTip、Toast、FileDialog。 |
