@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <float.h>
 #include <math.h>
@@ -195,15 +195,15 @@ static int __xuiMessageCheckHiddenScroll(void)
 		{.iSize=sizeof(xui_message_node_t), .iType=XUI_MESSAGE_NODE_OTHER,
 		 .sId="five", .sSender="Dev", .sText="Fifth message"}
 	};
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL, pHost = NULL, pMessages = NULL;
 	xui_font pFont = NULL;
 	int iFailed = 0;
 	const xui_message_list_desc_t tDesc = {.iSize=sizeof(tDesc)};
-	xuiTestProxyInit(&tState);
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
-		tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, "messages.ttf", 14.0f, 0) == XUI_OK &&
+	xuiTestRecorderInit(&tState);
+	XUI_TEST_CHECK(xuiTestCreate(&tState.hooks, NULL, &pContext) == XUI_OK &&
+		tState.hooks.fontLoadFile(&tState.hooks, &pFont, "messages.ttf", 14.0f, 0) == XUI_OK &&
 		xuiSetDefaultFont(pContext, pFont) == XUI_OK && xuiInputViewport(pContext, 920, 700) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pHost) == XUI_OK && xuiWidgetAddChild(pRoot, pHost) == XUI_OK &&
@@ -243,7 +243,7 @@ static int __xuiMessageCheckHiddenScroll(void)
 		xuiMessageListGetScroll(pMessages) == 0.0f, "explicit zero overrides auto-follow at first reveal");
 cleanup:
 	if ( pContext ) xuiDestroy(pContext);
-	if ( pFont ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	if ( pFont ) tState.hooks.fontDestroy(&tState.hooks, pFont);
 	return iFailed;
 }
 
@@ -253,7 +253,7 @@ int main(int argc, char** argv)
 	if ( argc != 1 ) return 2;
 	if ( __xuiMessageCheckHiddenScroll() ) return 1;
 	xui_message_node_t arrNodes[5];
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pDialog;
@@ -303,7 +303,7 @@ int main(int argc, char** argv)
 	memset(arrEvents, 0, sizeof(arrEvents));
 	memset(arrNodes, 0, sizeof(arrNodes));
 	memset(&tDestroy, 0, sizeof(tDestroy));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	arrNodes[0].iSize = sizeof(arrNodes[0]);
 	arrNodes[0].iType = XUI_MESSAGE_NODE_OTHER;
@@ -325,7 +325,7 @@ int main(int argc, char** argv)
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	XUI_TEST_CHECK(strcmp(xuiTranslate(pContext, XUI_TR_MESSAGE_COPY), "Copy") == 0 &&
 		strcmp(xuiTranslate(pContext, XUI_TR_MESSAGE_TOOL), "Tool") == 0 &&
@@ -336,7 +336,7 @@ int main(int argc, char** argv)
 		strcmp(xuiTranslate(pContext, XUI_TR_MESSAGE_THINKING), "\xE6\x80\x9D\xE8\x80\x83") == 0,
 		"Chinese message translations");
 	XUI_TEST_CHECK(xuiSetLanguage(pContext, XUI_LANGUAGE_EN) == XUI_OK, "restore English language");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, NULL, 0, 16.0f, 0);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, NULL, 0, 16.0f, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "test font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "set default font");
@@ -480,7 +480,7 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(iRet == XUI_OK, "selection up dispatch");
 	XUI_TEST_CHECK(xuiMessageListGetSelectedText(pDialog, NULL, 0) > 1, "selected text");
 	iRet = xuiMessageListCopySelection(pDialog);
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestProxyGetClipboardText(&tState)[0] != 0, "copy selected text");
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestRecorderGetClipboardText(&tState)[0] != 0, "copy selected text");
 	{
 		xui_message_node_t tExpected = arrNodes[0];
 		xui_message_list_copy_state_t tCopy = {&tExpected, 0, 0};
@@ -796,15 +796,15 @@ int main(int argc, char** argv)
 
 cleanup:
 	remove(sRoundTripPath);
-	if ( pFont != NULL && tState.tProxy.fontDestroy != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	if ( pFont != NULL && tState.hooks.fontDestroy != NULL ) {
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 		pFont = NULL;
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
-	if ( pTarget != NULL && tState.tProxy.surfaceDestroy != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pTarget != NULL && tState.hooks.surfaceDestroy != NULL ) {
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 		pTarget = NULL;
 	}
 	if ( iFailed ) {

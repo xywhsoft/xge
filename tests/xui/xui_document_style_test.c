@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,9 +14,9 @@ static xui_rect_t last_image_source;
 static uint32_t image_alt_flags;
 static xui_draw_text_proc base_text;
 static xui_draw_text_spans_proc base_spans;
-static int (*base_fill)(xui_proxy, xui_draw_context, xui_rect_t, uint32_t);
-static int (*base_stroke)(xui_proxy, xui_draw_context, xui_rect_t, float, uint32_t);
-static int (*base_surface)(xui_proxy, xui_draw_context, xui_surface, xui_rect_t, xui_rect_t, uint32_t, uint32_t);
+static int (*base_fill)(xui_test_hooks, xui_draw_context, xui_rect_t, uint32_t);
+static int (*base_stroke)(xui_test_hooks, xui_draw_context, xui_rect_t, float, uint32_t);
+static int (*base_surface)(xui_test_hooks, xui_draw_context, xui_surface, xui_rect_t, xui_rect_t, uint32_t, uint32_t);
 static void record(uint32_t color) { if (seen_count < sizeof(seen) / sizeof(seen[0])) seen[seen_count++] = color; }
 static int has(uint32_t color)
 {
@@ -29,7 +29,7 @@ static size_t count_color(uint32_t color)
     for (i = 0; i < seen_count; i++) count += seen[i] == color;
     return count;
 }
-static int text_draw(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
+static int text_draw(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
 {
     const char* s = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
@@ -37,7 +37,7 @@ static int text_draw(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTe
     if (!strcmp(s, "missing")) image_alt_flags = flags;
     return base_text(p, d, pTextItem, r, c, flags);
 }
-static int spans_draw(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int spans_draw(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
 
     int i;
@@ -45,11 +45,11 @@ static int spans_draw(xui_proxy p, xui_draw_context d, const xui_text_item_t* pT
     for (i = 0; i < count; i++) record(spans[i].iColor);
     return base_spans(p, d, pTextItem, r, c, flags, spans, count);
 }
-static int fill_draw(xui_proxy p, xui_draw_context d, xui_rect_t r, uint32_t c)
+static int fill_draw(xui_test_hooks p, xui_draw_context d, xui_rect_t r, uint32_t c)
 { record(c); return base_fill(p, d, r, c); }
-static int stroke_draw(xui_proxy p, xui_draw_context d, xui_rect_t r, float w, uint32_t c)
+static int stroke_draw(xui_test_hooks p, xui_draw_context d, xui_rect_t r, float w, uint32_t c)
 { record(c); return base_stroke(p, d, r, w, c); }
-static int surface_draw(xui_proxy p, xui_draw_context d, xui_surface surface,
+static int surface_draw(xui_test_hooks p, xui_draw_context d, xui_surface surface,
     xui_rect_t source, xui_rect_t destination, uint32_t color, uint32_t flags)
 {
     if (surface == expected_image_surface) { image_draw_count++; last_image_source = source; }
@@ -57,8 +57,8 @@ static int surface_draw(xui_proxy p, xui_draw_context d, xui_surface surface,
 }
 static void image_destroy(xui_context context, void* handle, void* user)
 {
-    xui_test_proxy_state_t* proxy = user; (void)context;
-    proxy->tProxy.surfaceDestroy(&proxy->tProxy, (xui_surface)handle);
+    xui_test_recorder_t* proxy = user; (void)context;
+    proxy->hooks.surfaceDestroy(&proxy->hooks, (xui_surface)handle);
 }
 static xui_style_property_t color_property(const char* name, uint32_t color)
 {
@@ -105,7 +105,7 @@ int main(void)
         IMAGE_PLACEHOLDER, IMAGE_BORDER, IMAGE_TEXT };
     const uint32_t explicit_color = 0xc91347ffu, base_color = 0x293547ffu;
     const uint32_t base_background = 0xf3f5f7ffu;
-    xui_test_proxy_state_t proxy; xui_context ctx; xui_font font; xui_surface target;
+    xui_test_recorder_t proxy; xui_context ctx; xui_font font; xui_surface target;
     xui_resource image_resource = NULL; xui_surface image_surface = NULL;
     xui_document d, md, other; xui_document_transaction t; xui_widget editor, view;
     xui_doc_desc_t md_desc = {0};
@@ -116,14 +116,14 @@ int main(void)
     xui_doc_renderer_stats_t shape_before = {0}, shape_after = {0};
     xui_style_desc_t type_style = {0}; uint64_t paragraph, body, image_id, version;
     int exact_before, exact_after, active; size_t i;
-    xuiTestProxyInit(&proxy);
-    base_text = proxy.tProxy.drawText; proxy.tProxy.drawText = text_draw;
-    base_spans = proxy.tProxy.drawTextSpans; proxy.tProxy.drawTextSpans = spans_draw;
-    base_fill = proxy.tProxy.drawRectFill; proxy.tProxy.drawRectFill = fill_draw;
-    base_stroke = proxy.tProxy.drawRectStroke; proxy.tProxy.drawRectStroke = stroke_draw;
-    base_surface = proxy.tProxy.drawSurface; proxy.tProxy.drawSurface = surface_draw;
-    CHECK(xuiCreate(&ctx) == XUI_OK && xuiSetProxy(ctx, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    base_text = proxy.hooks.drawText; proxy.hooks.drawText = text_draw;
+    base_spans = proxy.hooks.drawTextSpans; proxy.hooks.drawTextSpans = spans_draw;
+    base_fill = proxy.hooks.drawRectFill; proxy.hooks.drawRectFill = fill_draw;
+    base_stroke = proxy.hooks.drawRectStroke; proxy.hooks.drawRectStroke = stroke_draw;
+    base_surface = proxy.hooks.drawSurface; proxy.hooks.drawSurface = surface_draw;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &ctx) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(ctx, font) == XUI_OK && xuiInputViewport(ctx, 640, 480) == XUI_OK);
     CHECK(xuiTestSurfaceCreate(&proxy, &target, 640, 480, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK && xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
@@ -193,8 +193,9 @@ int main(void)
         CHECK(xuiTestSurfaceCreate(&proxy, &image_surface, 80, 30, 0) == XUI_OK);
         resource_desc.iSize = sizeof(resource_desc); resource_desc.sName = "missing.png";
         resource_desc.iKind = XUI_RESOURCE_SURFACE; resource_desc.pHandle = image_surface;
-        resource_desc.pUser = &proxy; resource_desc.onDestroy = image_destroy;
+
         CHECK(xuiResourceSet(ctx, &image_resource, &resource_desc) == XUI_OK);
+        CHECK(xuiSurfaceReleaseChecked(image_surface) == XUI_OK);
         expected_image_surface = image_surface;
         CHECK(xuiUpdate(ctx, .016f) == XUI_OK);
         render(ctx, target);
@@ -218,8 +219,9 @@ int main(void)
             has(properties[SELECTION].tValue.iColor));
         CHECK(xuiTestSurfaceCreate(&proxy, &image_surface, 120, 60, 0) == XUI_OK);
         resource_desc.iKind = XUI_RESOURCE_SURFACE;
-        resource_desc.pHandle = image_surface; resource_desc.onDestroy = image_destroy;
+        resource_desc.pHandle = image_surface;
         CHECK(xuiResourceSet(ctx, &image_resource, &resource_desc) == XUI_OK);
+        CHECK(xuiSurfaceReleaseChecked(image_surface) == XUI_OK);
         expected_image_surface = image_surface;
         CHECK(xuiUpdate(ctx, .016f) == XUI_OK);
         render(ctx, target);
@@ -340,8 +342,8 @@ int main(void)
     CHECK(xuiDocumentGetRevision(md) == version);
     CHECK(xuiStyleClearDefault(ctx) == XUI_OK);
     xuiDocumentRelease(md); xuiDocumentRelease(d); xuiDestroy(ctx);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Unified Document stylesheet and find highlights: rich/editor and Markdown/view palettes, all/active results, revision/mode refresh, stable geometry passed");
     return 0;
 }

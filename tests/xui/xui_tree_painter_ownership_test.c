@@ -5,7 +5,7 @@
 #endif
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -110,14 +110,14 @@ static void verify(enum action action, int items, int icons)
 {
 	const xui_rect_i_t dirty = {0, 0, 400, 200};
 	const xui_rect_t bounds = {0, 0, 400, 200};
-	xui_test_proxy_state_t mock;
+	xui_test_recorder_t mock;
 	xui_context context = NULL;
 	xui_surface target = NULL;
 	painter_state state = {.references = 1};
 	const xui_callback_owner_t owner = {{&state, &operations}, hold, drop};
-	xuiTestProxyInit(&mock);
+	xuiTestRecorderInit(&mock);
 	assert(xuiTestSurfaceCreate(&mock, &target, dirty.iW, dirty.iH, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
-	assert(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &mock.tProxy) == XUI_OK);
+	assert(xuiTestCreate(&mock.hooks, NULL, &context) == XUI_OK);
 	assert(xuiInputViewport(context, dirty.iW, dirty.iH) == XUI_OK);
 	assert(xuiTreeViewCreate(context, &state.tree, NULL) == XUI_OK);
 	assert(xuiSetRootWidget(context, state.tree) == XUI_OK);
@@ -135,7 +135,7 @@ static void verify(enum action action, int items, int icons)
 	if ( action == UNBIND_ICON ) assert(state.references == 2);
 	xuiDestroy(context);
 	assert(state.references == 1);
-	mock.tProxy.surfaceDestroy(&mock.tProxy, target);
+	mock.hooks.surfaceDestroy(&mock.hooks, target);
 }
 
 int main(void)

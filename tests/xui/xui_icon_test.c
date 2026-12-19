@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -25,12 +25,12 @@ static xui_surface_load_svg_memory_proc g_xuiIconLoadSvgMemory;
 static int g_xuiIconFailMemoryCount;
 static int g_xuiIconFailSvgMemoryCount;
 
-static int __xuiIconFailLoadedMemory(xui_proxy pProxy,
+static int __xuiIconFailLoadedMemory(xui_test_hooks hooks,
 	xui_surface* ppSurface, const void* pData, int iSize, uint32_t iFlags)
 {
 	int iRet;
 
-	iRet = g_xuiIconLoadMemory(pProxy, ppSurface, pData, iSize, iFlags);
+	iRet = g_xuiIconLoadMemory(hooks, ppSurface, pData, iSize, iFlags);
 	if ( iRet == XUI_OK && g_xuiIconFailMemoryCount > 0 ) {
 		g_xuiIconFailMemoryCount--;
 		return XUI_ERROR_BACKEND_FAILED;
@@ -38,13 +38,13 @@ static int __xuiIconFailLoadedMemory(xui_proxy pProxy,
 	return iRet;
 }
 
-static int __xuiIconFailLoadedSvgMemory(xui_proxy pProxy,
+static int __xuiIconFailLoadedSvgMemory(xui_test_hooks hooks,
 	xui_surface* ppSurface, const void* pData, int iSize,
 	int iWidth, int iHeight, uint32_t iFlags)
 {
 	int iRet;
 
-	iRet = g_xuiIconLoadSvgMemory(pProxy, ppSurface, pData, iSize,
+	iRet = g_xuiIconLoadSvgMemory(hooks, ppSurface, pData, iSize,
 		iWidth, iHeight, iFlags);
 	if ( iRet == XUI_OK && g_xuiIconFailSvgMemoryCount > 0 ) {
 		g_xuiIconFailSvgMemoryCount--;
@@ -100,21 +100,10 @@ static void __xuiIconCustomDestroy(xui_icon pIcon, void* pUser)
 	pTest->iDestroyCount++;
 }
 
-static void __xuiIconResourceDestroy(xui_context pContext, void* pHandle, void* pUser)
-{
-	xui_test_proxy_state_t* pState;
-
-	(void)pContext;
-	pState = (xui_test_proxy_state_t*)pUser;
-	if ( (pState != NULL) && (pHandle != NULL) ) {
-		pState->tProxy.surfaceDestroy(&pState->tProxy, (xui_surface)pHandle);
-	}
-}
-
 static int __xuiIconTestRegistry(void)
 {
 	static const unsigned char arrRaster[] = {1, 2, 3, 4};
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_icon_category pCategory;
 	xui_icon_category pRetainedCategory;
@@ -141,13 +130,13 @@ static int __xuiIconTestRegistry(void)
 	pThird = NULL;
 	pAlias = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 	xuiIconCategoryDescDefault(&tCategoryDesc);
 	xuiIconDescDefault(&tIconDesc);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "registry context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "registry proxy set");
 	tInvalidCategoryDesc = tCategoryDesc;
 	tInvalidCategoryDesc.iSizeMode = XUI_ICON_SIZE_UNRESTRICTED;
@@ -255,7 +244,7 @@ static int __xuiIconTestBackendFailures(void)
 	static const unsigned char arrRaster[] = {1, 2, 3, 4};
 	static const char sSvg[] =
 		"<svg viewBox=\"0 0 24 24\"><path d=\"M2 2h20v20H2z\"/></svg>";
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_icon_category pCategory;
 	xui_icon_category_desc_t tCategoryDesc;
@@ -270,17 +259,17 @@ static int __xuiIconTestBackendFailures(void)
 	pRaster = NULL;
 	pSvg = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
-	g_xuiIconLoadMemory = tState.tProxy.surfaceLoadMemory;
-	g_xuiIconLoadSvgMemory = tState.tProxy.surfaceLoadSvgMemory;
+	xuiTestRecorderInit(&tState);
+	g_xuiIconLoadMemory = tState.hooks.surfaceLoadMemory;
+	g_xuiIconLoadSvgMemory = tState.hooks.surfaceLoadSvgMemory;
 	g_xuiIconFailMemoryCount = 1;
 	g_xuiIconFailSvgMemoryCount = 1;
-	tState.tProxy.surfaceLoadMemory = __xuiIconFailLoadedMemory;
-	tState.tProxy.surfaceLoadSvgMemory = __xuiIconFailLoadedSvgMemory;
+	tState.hooks.surfaceLoadMemory = __xuiIconFailLoadedMemory;
+	tState.hooks.surfaceLoadSvgMemory = __xuiIconFailLoadedSvgMemory;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "backend context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "backend proxy set");
 	xuiIconCategoryDescDefault(&tCategoryDesc);
 	tCategoryDesc.iSizeMode = XUI_ICON_SIZE_UNRESTRICTED;
@@ -294,18 +283,18 @@ static int __xuiIconTestBackendFailures(void)
 	XUI_TEST_CHECK(xuiIconAddSvgMemory(pCategory, "svg", sSvg,
 		(int)sizeof(sSvg), NULL, &pSvg) == XUI_OK, "backend svg add");
 
-	iDestroyBefore = xuiTestProxyGetSurfaceDestroyCount(&tState);
+	iDestroyBefore = xuiTestRecorderGetSurfaceDestroyCount(&tState);
 	XUI_TEST_CHECK(xuiIconPrepare(pRaster, 18.0f, 18.0f) ==
 		XUI_ERROR_BACKEND_FAILED &&
-		xuiTestProxyGetSurfaceDestroyCount(&tState) == iDestroyBefore + 1,
+		xuiTestRecorderGetSurfaceDestroyCount(&tState) == iDestroyBefore + 1,
 		"failed raster loader output is destroyed");
 	XUI_TEST_CHECK(xuiIconPrepare(pRaster, 18.0f, 18.0f) == XUI_OK,
 		"raster retries after backend failure");
 
-	iDestroyBefore = xuiTestProxyGetSurfaceDestroyCount(&tState);
+	iDestroyBefore = xuiTestRecorderGetSurfaceDestroyCount(&tState);
 	XUI_TEST_CHECK(xuiIconPrepare(pSvg, 18.0f, 18.0f) ==
 		XUI_ERROR_BACKEND_FAILED &&
-		xuiTestProxyGetSurfaceDestroyCount(&tState) == iDestroyBefore + 1,
+		xuiTestRecorderGetSurfaceDestroyCount(&tState) == iDestroyBefore + 1,
 		"failed svg loader output is destroyed");
 	XUI_TEST_CHECK(xuiIconPrepare(pSvg, 18.0f, 18.0f) == XUI_OK,
 		"svg retries after backend failure");
@@ -319,7 +308,7 @@ static int __xuiIconTestRenderAndOwnership(void)
 {
 	static const char sSvg[] = "<svg viewBox=\"0 0 24 24\"><path d=\"M2 2h20v20H2z\"/></svg>";
 	static const unsigned char arrRaster[] = {9, 8, 7, 6};
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_icon_custom_test_t tCustomState;
 	xui_icon_category_desc_t tCategoryDesc;
 	xui_icon_draw_desc_t tDrawDesc;
@@ -365,11 +354,11 @@ static int __xuiIconTestRenderAndOwnership(void)
 	pTarget = NULL;
 	pPainter = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render proxy set");
 	XUI_TEST_CHECK(xuiTestSurfaceCreate(&tState, &pTarget, 256, 256, XUI_SURFACE_USAGE_TARGET) == XUI_OK, "target create");
 
@@ -413,9 +402,9 @@ static int __xuiIconTestRenderAndOwnership(void)
 	tResourceDesc.sName = "managed_surface";
 	tResourceDesc.iKind = XUI_RESOURCE_SURFACE;
 	tResourceDesc.pHandle = pResourceSurface;
-	tResourceDesc.pUser = &tState;
-	tResourceDesc.onDestroy = __xuiIconResourceDestroy;
+
 	XUI_TEST_CHECK(xuiResourceSet(pContext, &pResource, &tResourceDesc) == XUI_OK, "surface resource set");
+	XUI_TEST_CHECK(xuiSurfaceReleaseChecked(pResourceSurface) == XUI_OK, "release registered surface");
 	pResourceSurface = NULL;
 	XUI_TEST_CHECK(xuiIconAddResource(
 		pFlexible,
@@ -455,17 +444,17 @@ static int __xuiIconTestRenderAndOwnership(void)
 	XUI_TEST_CHECK(xuiTestSurfaceGetLastColor(pTarget) == tDrawDesc.iColor, "path tint");
 
 	XUI_TEST_CHECK(xuiIconDraw(pPainter, pSvg, (xui_rect_t){0.0f, 0.0f, 32.0f, 20.0f}, NULL) == XUI_OK, "svg first draw");
-	XUI_TEST_CHECK(xuiTestProxyGetSvgSurfaceLoadCount(&tState) == 1, "svg first cache load");
+	XUI_TEST_CHECK(xuiTestRecorderGetSvgSurfaceLoadCount(&tState) == 1, "svg first cache load");
 	XUI_TEST_CHECK(xuiIconDraw(pPainter, pSvg, (xui_rect_t){0.0f, 0.0f, 32.0f, 20.0f}, NULL) == XUI_OK, "svg cached draw");
-	XUI_TEST_CHECK(xuiTestProxyGetSvgSurfaceLoadCount(&tState) == 1, "svg cache hit");
+	XUI_TEST_CHECK(xuiTestRecorderGetSvgSurfaceLoadCount(&tState) == 1, "svg cache hit");
 	XUI_TEST_CHECK(xuiIconDraw(pPainter, pSvg, (xui_rect_t){0.0f, 0.0f, 64.0f, 40.0f}, NULL) == XUI_OK, "svg second size");
 	XUI_TEST_CHECK(xuiIconDraw(pPainter, pSvg, (xui_rect_t){0.0f, 0.0f, 96.0f, 60.0f}, NULL) == XUI_OK, "svg third size");
-	XUI_TEST_CHECK(xuiTestProxyGetSvgSurfaceLoadCount(&tState) == 3, "svg size variants");
-	XUI_TEST_CHECK(xuiTestProxyGetSurfaceDestroyCount(&tState) >= 1, "svg lru eviction");
+	XUI_TEST_CHECK(xuiTestRecorderGetSvgSurfaceLoadCount(&tState) == 3, "svg size variants");
+	XUI_TEST_CHECK(xuiTestRecorderGetSurfaceDestroyCount(&tState) >= 1, "svg lru eviction");
 
 	XUI_TEST_CHECK(xuiIconDraw(pPainter, pRaster, (xui_rect_t){0.0f, 0.0f, 24.0f, 24.0f}, NULL) == XUI_OK, "raster first draw");
 	XUI_TEST_CHECK(xuiIconDraw(pPainter, pRaster, (xui_rect_t){0.0f, 0.0f, 48.0f, 48.0f}, NULL) == XUI_OK, "raster second draw");
-	XUI_TEST_CHECK(xuiTestProxyGetSurfaceLoadCount(&tState) == 1, "raster loads once");
+	XUI_TEST_CHECK(xuiTestRecorderGetSurfaceLoadCount(&tState) == 1, "raster loads once");
 	XUI_TEST_CHECK(xuiIconDraw(pPainter, pResourceIcon, (xui_rect_t){0.0f, 0.0f, 36.0f, 24.0f}, NULL) == XUI_OK, "resource icon draw");
 	XUI_TEST_CHECK(xuiResourceRemove(pResource) == XUI_OK, "resource remove");
 	pResource = NULL;
@@ -473,6 +462,7 @@ static int __xuiIconTestRenderAndOwnership(void)
 	XUI_TEST_CHECK(xuiTestSurfaceCreate(&tState, &pResourceSurface, 24, 16, 0) == XUI_OK, "replacement resource surface create");
 	tResourceDesc.pHandle = pResourceSurface;
 	XUI_TEST_CHECK(xuiResourceSet(pContext, &pResource, &tResourceDesc) == XUI_OK, "replacement resource set");
+	XUI_TEST_CHECK(xuiSurfaceReleaseChecked(pResourceSurface) == XUI_OK, "release registered surface");
 	pResourceSurface = NULL;
 	XUI_TEST_CHECK(xuiIconDraw(pPainter, pResourceIcon, (xui_rect_t){0.0f, 0.0f, 48.0f, 32.0f}, NULL) == XUI_OK, "replacement resource resolved");
 
@@ -484,12 +474,12 @@ static int __xuiIconTestRenderAndOwnership(void)
 	XUI_TEST_CHECK(xuiPainterEnd(pPainter) == XUI_OK, "painter end");
 	pPainter = NULL;
 
-	iDestroyBefore = xuiTestProxyGetSurfaceDestroyCount(&tState);
+	iDestroyBefore = xuiTestRecorderGetSurfaceDestroyCount(&tState);
 	XUI_TEST_CHECK(xuiIconTouch(pSvg) == XUI_OK, "svg touch");
-	XUI_TEST_CHECK(xuiTestProxyGetSurfaceDestroyCount(&tState) == iDestroyBefore + 2, "touch clears svg cache");
-	iDestroyBefore = xuiTestProxyGetSvgSurfaceLoadCount(&tState);
+	XUI_TEST_CHECK(xuiTestRecorderGetSurfaceDestroyCount(&tState) == iDestroyBefore + 2, "touch clears svg cache");
+	iDestroyBefore = xuiTestRecorderGetSvgSurfaceLoadCount(&tState);
 	XUI_TEST_CHECK(xuiIconPrepare(pSvgFile, 22.0f, 18.0f) == XUI_OK, "svg file prepare");
-	XUI_TEST_CHECK(xuiTestProxyGetSvgSurfaceLoadCount(&tState) == iDestroyBefore + 1, "svg file loader used");
+	XUI_TEST_CHECK(xuiTestRecorderGetSvgSurfaceLoadCount(&tState) == iDestroyBefore + 1, "svg file loader used");
 	{
 		const float arrDpi[] = {1.25f, 1.5f, 2.0f, 1.0f};
 		xui_vec2_t tIntrinsic;
@@ -498,18 +488,18 @@ static int __xuiIconTestRenderAndOwnership(void)
 			XUI_TEST_CHECK(xuiSetVirtualDpi(pContext, arrDpi[i]) == XUI_OK, "icon dpi set");
 			XUI_TEST_CHECK(xuiIconGetIntrinsicSize(pSvgFile, &tIntrinsic) == XUI_OK &&
 				tIntrinsic.fX == 22.0f && tIntrinsic.fY == 18.0f, "dpi changed svg intrinsic size");
-			iDestroyBefore = xuiTestProxyGetSvgSurfaceLoadCount(&tState);
+			iDestroyBefore = xuiTestRecorderGetSvgSurfaceLoadCount(&tState);
 			XUI_TEST_CHECK(xuiIconPrepare(pSvgFile, 0.0f, 0.0f) == XUI_OK &&
-				xuiTestProxyGetSvgSurfaceLoadCount(&tState) == iDestroyBefore + 1, "svg cache did not refresh for dpi");
+				xuiTestRecorderGetSvgSurfaceLoadCount(&tState) == iDestroyBefore + 1, "svg cache did not refresh for dpi");
 			XUI_TEST_CHECK(xuiIconGetIntrinsicSize(pSvgFile, &tIntrinsic) == XUI_OK &&
 				tIntrinsic.fX == 22.0f && tIntrinsic.fY == 18.0f, "svg raster rounding changed logical size");
 			XUI_TEST_CHECK(xuiIconPrepare(pSvgFile, 0.0f, 0.0f) == XUI_OK &&
-				xuiTestProxyGetSvgSurfaceLoadCount(&tState) == iDestroyBefore + 1, "stable dpi missed svg cache");
+				xuiTestRecorderGetSvgSurfaceLoadCount(&tState) == iDestroyBefore + 1, "stable dpi missed svg cache");
 		}
 	}
-	iDestroyBefore = xuiTestProxyGetSurfaceLoadCount(&tState);
+	iDestroyBefore = xuiTestRecorderGetSurfaceLoadCount(&tState);
 	XUI_TEST_CHECK(xuiIconPrepare(pRasterFile, 22.0f, 18.0f) == XUI_OK, "raster file prepare");
-	XUI_TEST_CHECK(xuiTestProxyGetSurfaceLoadCount(&tState) == iDestroyBefore + 1, "raster file loader used");
+	XUI_TEST_CHECK(xuiTestRecorderGetSurfaceLoadCount(&tState) == iDestroyBefore + 1, "raster file loader used");
 
 	XUI_TEST_CHECK(xuiTestSurfaceCreate(&tState, &pOwnedSurface, 12, 12, 0) == XUI_OK, "owned surface create");
 	XUI_TEST_CHECK(xuiIconAddSurface(
@@ -521,10 +511,10 @@ static int __xuiIconTestRenderAndOwnership(void)
 		NULL,
 		&pOwned) == XUI_OK, "owned surface add");
 	pOwnedSurface = NULL;
-	iDestroyBefore = xuiTestProxyGetSurfaceDestroyCount(&tState);
+	iDestroyBefore = xuiTestRecorderGetSurfaceDestroyCount(&tState);
 	XUI_TEST_CHECK(xuiIconRemove(pFlexible, "owned") == XUI_OK, "owned surface remove");
 	pOwned = NULL;
-	XUI_TEST_CHECK(xuiTestProxyGetSurfaceDestroyCount(&tState) == iDestroyBefore + 1, "owned surface destroyed");
+	XUI_TEST_CHECK(xuiTestRecorderGetSurfaceDestroyCount(&tState) == iDestroyBefore + 1, "owned surface destroyed");
 
 	XUI_TEST_CHECK(xuiIconRemove(pFlexible, "custom") == XUI_OK, "custom remove");
 	pCustom = NULL;
@@ -535,13 +525,13 @@ cleanup:
 		(void)xuiPainterEnd(pPainter);
 	}
 	if ( pOwnedSurface != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pOwnedSurface);
+		tState.hooks.surfaceDestroy(&tState.hooks, pOwnedSurface);
 	}
 	if ( pResourceSurface != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pResourceSurface);
+		tState.hooks.surfaceDestroy(&tState.hooks, pResourceSurface);
 	}
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

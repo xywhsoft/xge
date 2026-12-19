@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +27,7 @@ int xgeImageEncodePNGEx(int width, int height, const void* pixels,
 
 static xui_text_shape_proc message_base_shape;
 static uint64_t message_shaped_bytes;
-static int message_count_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int message_count_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
 
@@ -88,7 +88,7 @@ static void test_message_document_font_invalidation(void)
 {
     static const char source[] =
         "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n";
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_document document = NULL;
     xui_widget list = NULL;
@@ -101,12 +101,11 @@ static void test_message_document_font_invalidation(void)
     xui_rect_t before, stale, after;
     float tail_before, tail_after;
     int changes;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &normal,
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &normal,
         NULL, 0, 14, 0) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &alternate,
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &alternate,
         NULL, 0, 24, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, normal) == XUI_OK);
     CHECK(xuiInputViewport(context, 480, 400) == XUI_OK);
@@ -145,8 +144,8 @@ static void test_message_document_font_invalidation(void)
     CHECK(xuiMessageListInvalidateNodeDocumentFonts(list, "answer") == XUI_ERROR_NOT_FOUND);
     xuiDestroy(context);
     xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, alternate);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, normal);
+    proxy.hooks.fontDestroy(&proxy.hooks, alternate);
+    proxy.hooks.fontDestroy(&proxy.hooks, normal);
     puts("MessageList bound Document font invalidation updates row and successor geometry");
 }
 
@@ -161,14 +160,7 @@ static void drag_selection(xui_context context, int from_x, int from_y, int to_x
     dispatch(context);
 }
 
-static void message_image_surface_destroy(xui_context context, void* handle, void* user)
-{
-    xui_test_proxy_state_t* proxy = (xui_test_proxy_state_t*)user;
-    (void)context;
-    proxy->tProxy.surfaceDestroy(&proxy->tProxy, (xui_surface)handle);
-}
-
-static void message_image_resource_set(xui_context context, xui_test_proxy_state_t* proxy,
+static void message_image_resource_set(xui_context context, xui_test_recorder_t* proxy,
     int width, int height, xui_resource* resource)
 {
     xui_surface surface = NULL;
@@ -178,14 +170,14 @@ static void message_image_resource_set(xui_context context, xui_test_proxy_state
     desc.sName = "doc.message.image";
     desc.iKind = XUI_RESOURCE_SURFACE;
     desc.pHandle = surface;
-    desc.pUser = proxy;
-    desc.onDestroy = message_image_surface_destroy;
+
     CHECK(xuiResourceSet(context, resource, &desc) == XUI_OK);
+    CHECK(xuiSurfaceReleaseChecked(surface) == XUI_OK);
 }
 
 static void test_message_image_registry_update(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_font font = NULL;
@@ -199,10 +191,9 @@ static void test_message_image_registry_update(void)
     float tail_before, tail_loaded, tail_replaced;
     uint64_t revision;
     const char* source = "![alt](doc.message.image)\n";
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 16.0f, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 16.0f, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiInputViewport(context, 480, 320) == XUI_OK);
     doc_desc.iSize = sizeof(doc_desc);
@@ -244,14 +235,14 @@ static void test_message_image_registry_update(void)
     CHECK(xuiDocumentGetRevision(document) == revision);
     xuiDestroy(context);
     xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("MessageList named image: registry add/replace/remove updates height and following rows");
 }
 
 static void test_cross_message_selection(void)
 {
     static const char first_source[] = "[Alpha first line.](https://example.tests/xge/rich)\n";
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_surface surface = NULL, cache = NULL;
@@ -270,10 +261,9 @@ static void test_cross_message_selection(void)
     xui_rect_i_t damage = {0, 0, 480, 600};
     uint32_t first_selection_color = XUI_COLOR_RGBA(201, 81, 43, 117);
     uint32_t last_selection_color = XUI_COLOR_RGBA(63, 171, 89, 119);
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 16.0f, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 16.0f, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiInputViewport(context, 480, 600) == XUI_OK);
     doc_desc.iSize = sizeof(doc_desc);
@@ -336,7 +326,7 @@ static void test_cross_message_selection(void)
     CHECK(xuiTestSurfaceGetRectFillColorCount(cache, first_selection_color) > 0);
     CHECK(xuiTestSurfaceGetRectFillColorCount(cache, last_selection_color) > 0);
     CHECK(xuiMessageListCopySelection(list) == XUI_OK);
-    CHECK(!strcmp(xuiTestProxyGetClipboardText(&proxy), forward));
+    CHECK(!strcmp(xuiTestRecorderGetClipboardText(&proxy), forward));
 	{
 		xui_doc_position_t hit;
 		xui_document_transaction transaction = NULL;
@@ -444,7 +434,7 @@ static void test_cross_message_selection(void)
         if (bytes <= 1 || strcmp(forward, selected) != 0) release_failures++;
         else {
             CHECK(xuiMessageListCopySelection(list) == XUI_OK &&
-                !strcmp(xuiTestProxyGetClipboardText(&proxy), forward));
+                !strcmp(xuiTestRecorderGetClipboardText(&proxy), forward));
         }
 
         CHECK(xuiInputPointerDown(context, from_x, from_y,
@@ -465,11 +455,11 @@ static void test_cross_message_selection(void)
     drag_selection(context, body_x[0] + 2, body_y[0], body_x[3] + 90, body_y[3]);
     CHECK(xuiMessageListSetNodeDocument(list, "first", NULL) == XUI_OK);
     CHECK(xuiMessageListGetSelectedText(list, selected, sizeof(selected)) == 0);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, surface);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, surface);
     xuiDocumentRelease(first);
     xuiDocumentRelease(last);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 static int same_message_position(const xui_doc_position_t* a, const xui_doc_position_t* b)
@@ -498,7 +488,7 @@ static void test_cross_row_drag_reflow(int with_plain)
     };
     static const uint32_t colors[] = {0xffad2671, 0xff368a49};
     enum { wide = 480, narrow = 344, height = 560 };
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_font font = NULL;
@@ -511,10 +501,9 @@ static void test_cross_row_drag_reflow(int with_plain)
     const int rows[] = {0, 1 + with_plain};
     int activations = 0;
 
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 16, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 16, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiInputViewport(context, wide, height) == XUI_OK);
     for (int i = 0; i <= rows[1]; ++i) {
@@ -635,7 +624,7 @@ static void test_cross_row_drag_reflow(int with_plain)
         bytes = xuiMessageListGetSelectedText(list, selected, sizeof(selected));
         CHECK(bytes == length + 1 && !strcmp(selected, expected));
         CHECK(xuiMessageListCopySelection(list) == XUI_OK);
-        CHECK(!strcmp(xuiTestProxyGetClipboardText(&proxy), expected));
+        CHECK(!strcmp(xuiTestRecorderGetClipboardText(&proxy), expected));
         CHECK(xuiUpdate(context, .016f) == XUI_OK);
         CHECK(xuiRender(context, surface, &damage, 1) == XUI_OK);
         cache = xuiWidgetGetCacheSurface(list, xuiWidgetGetStateId(list));
@@ -648,10 +637,10 @@ static void test_cross_row_drag_reflow(int with_plain)
         printf("MessageList cross-row release: %d bytes, scroll zero, capture clear, both rows highlighted\n", bytes - 1);
         CHECK(xuiMessageListClearTextSelection(list) == XUI_OK);
     }
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, surface);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, surface);
     xuiDestroy(context);
     for (int i = 0; i < 2; ++i) xuiDocumentRelease(documents[i]);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 static const uint32_t reflow_selection_color = 0xffa62d91;
@@ -759,7 +748,7 @@ static void test_message_long_paragraph_continuation(int inline_image)
     static const char pattern[] = "Alpha beta gamma. ";
     const size_t unit = sizeof(pattern) - 1, bytes = unit * 5000;
     char* text = malloc(bytes + 1);
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_font font = NULL, larger_font = NULL;
@@ -785,13 +774,12 @@ static void test_message_long_paragraph_continuation(int inline_image)
     CHECK(text != NULL);
     for (i = 0; i < bytes; i += unit) memcpy(text + i, pattern, unit);
     text[bytes] = 0;
-    xuiTestProxyInit(&proxy);
-    message_base_shape = proxy.tProxy.textShape;
-    proxy.tProxy.textShape = message_count_shape;
+    xuiTestRecorderInit(&proxy);
+    message_base_shape = proxy.hooks.textShape;
+    proxy.hooks.textShape = message_count_shape;
     message_shaped_bytes = 0;
-    CHECK(xuiCreate(&context) == XUI_OK &&
-        xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 16, 0) == XUI_OK);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 16, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiInputViewport(context, 480, 190) == XUI_OK);
     if (inline_image)
@@ -886,7 +874,7 @@ static void test_message_long_paragraph_continuation(int inline_image)
     CHECK(xuiTestSurfaceGetTextDrawCount(cache) > 0);
     CHECK(xuiMessageListHitNodeDocument(list, "long", body_x + 43, 20,
         &reading) == XUI_OK && reading.iNodeId == text_id);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &larger_font,
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &larger_font,
         NULL, 0, 21, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, larger_font) == XUI_OK);
     CHECK(xuiMessageListGetNodeRect(list, 0).fH > 0);
@@ -1018,13 +1006,13 @@ static void test_message_long_paragraph_continuation(int inline_image)
             (unsigned long long)callback_after.iOffset);
     }
     test_long_message_drag_reflow(context, list, target, text, text_id, body_x, &metrics, inline_image);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target);
     CHECK(xuiMessageListSetNodeDocument(list, "long", NULL) == XUI_OK);
     CHECK(xuiMessageListGetNodeDocumentRenderStats(list, "long", &first_stats) == XUI_ERROR_NOT_FOUND);
     xuiDestroy(context);
     xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, larger_font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, larger_font);
     free(text);
     printf("MessageList long paragraph: initial=%llu first_extend=%llu second_extend=%llu, hit advances within one message\n",
         (unsigned long long)first_shape,
@@ -1112,7 +1100,7 @@ static void test_message_structured_accessibility(void)
         "| A | B |\n| --- | --- |\n| c | 你 |\n\n![alt](/img)\n";
     static const char changed_markdown[] =
         "| A | B |\n| --- | --- |\n| c | 我 |\n\n![alt](/img)\n";
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_document document = NULL;
     xui_widget list = NULL, view = NULL;
@@ -1132,10 +1120,9 @@ static void test_message_structured_accessibility(void)
     uint32_t selection_color = XUI_COLOR_RGBA(31, 95, 163, 140);
     char selected[32] = {0};
     uint64_t revision;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiInputViewport(context, 300, 140) == XUI_OK);
     doc_desc.iSize = sizeof(doc_desc);
@@ -1214,14 +1201,14 @@ static void test_message_structured_accessibility(void)
     CHECK(xuiMessageListGetSelectedText(list, selected, sizeof(selected)) == 4 &&
         !strcmp(selected, "你"));
     CHECK(xuiMessageListCopySelection(list) == XUI_OK &&
-        !strcmp(xuiTestProxyGetClipboardText(&proxy), "你"));
+        !strcmp(xuiTestRecorderGetClipboardText(&proxy), "你"));
     rectangle.iRow = rectangle.iColumn = 0;
     rectangle.iRows = rectangle.iColumns = 2;
     CHECK(xuiMessageListSetNodeDocumentTableSelection(list, "table", &rectangle) == XUI_OK);
     CHECK(xuiMessageListGetSelectedText(list, selected, sizeof(selected)) == 10 &&
         !strcmp(selected, "A\tB\nc\t你"));
     CHECK(xuiMessageListCopySelection(list) == XUI_OK &&
-        !strcmp(xuiTestProxyGetClipboardText(&proxy), "A\tB\nc\t你"));
+        !strcmp(xuiTestRecorderGetClipboardText(&proxy), "A\tB\nc\t你"));
     {
         xui_doc_range_t text_range = {0};
         CHECK(xuiMessageListGetNodeDocumentSelection(list, "table", &text_range) ==
@@ -1361,17 +1348,17 @@ static void test_message_structured_accessibility(void)
     CHECK(xuiDocumentGetRevision(document) > revision);
     CHECK(xuiMessageListGetNodeDocumentTableSelection(list, "table", &rectangle) ==
         XUI_ERROR_NOT_FOUND);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, surface);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, surface);
     xuiWidgetDestroy(view);
     xuiDestroy(context);
     xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("MessageList structured accessibility: table rectangles, rendering, TSV copy and reset passed");
 }
 
 static void test_message_merged_table_selection(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_document document = NULL;
     xui_document_transaction txn = NULL;
@@ -1387,10 +1374,9 @@ static void test_message_merged_table_selection(void)
     char selected[16] = {0};
     uint64_t revision;
     int i, count, found = 0;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiInputViewport(context, 320, 180) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
@@ -1496,13 +1482,13 @@ static void test_message_merged_table_selection(void)
     CHECK(xuiDocumentGetRevision(document) == revision);
     xuiDestroy(context);
     xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("MessageList merged table selection: partial grid, accessibility and Alt click passed");
 }
 
 static void test_message_accessibility(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL; xui_widget list = NULL;
     xui_font font = NULL; xui_document document = NULL;
     xui_doc_desc_t doc_desc = {0}; xui_message_document_desc_t binding = {0};
@@ -1516,10 +1502,9 @@ static void test_message_accessibility(void)
     xui_rect_t bubble, world, content;
     int before, before_bounds;
     uint64_t first_id, second_id, auxiliary_id, document_root_id;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiInputViewport(context, 240, 76) == XUI_OK);
     messages[0].iSize = sizeof(messages[0]); messages[0].iType = XUI_MESSAGE_NODE_SELF;
@@ -1767,7 +1752,7 @@ static void test_message_accessibility(void)
         XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
     dispatch(context);
     xuiDestroy(context); xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("MessageList accessibility: values, UTF-8 ranges, stable ids, expansion, scroll and semantic events passed");
 }
 
@@ -1819,7 +1804,7 @@ static void message_task_source(xui_document document, const char* expected)
 static void test_message_task_toggle(void)
 {
     static const char initial[] = "- [ ] first\n- [x] second\n";
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_document document = NULL;
@@ -1833,10 +1818,9 @@ static void test_message_task_toggle(void)
     message_task_toggle_state state = {0};
     uint64_t first_id, second_id, revision;
     int marker_x, marker_y;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiInputViewport(context, 320, 180) == XUI_OK);
     doc_desc.iSize = sizeof(doc_desc);
@@ -1990,7 +1974,7 @@ static void test_message_task_toggle(void)
     xuiDestroy(context);
     xuiDocumentRelease(document);
     xuiDocumentRelease(rich);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("MessageList task checkbox: Rich/Markdown host transaction, pointer cancel and accessibility passed");
 }
 
@@ -2014,7 +1998,7 @@ int main(int argc, char** argv)
     test_message_merged_table_selection();
     test_message_image_registry_update();
     test_message_document_font_invalidation();
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_surface surface = NULL;
@@ -2047,10 +2031,9 @@ int main(int argc, char** argv)
     test_message_long_paragraph_continuation(0);
     test_message_long_paragraph_continuation(1);
 
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 16.0f, 0) == XUI_OK && font != NULL);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 16.0f, 0) == XUI_OK && font != NULL);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiInputViewport(context, 480, 190) == XUI_OK);
     document_desc.iSize = sizeof(document_desc);
@@ -2123,7 +2106,7 @@ int main(int argc, char** argv)
     CHECK(xuiMessageListGetSelectedText(list, selected, sizeof(selected)) > 1);
     CHECK(strstr(selected, "Hello") != NULL);
     CHECK(xuiMessageListCopySelection(list) == XUI_OK);
-    CHECK(!strcmp(xuiTestProxyGetClipboardText(&proxy), selected));
+    CHECK(!strcmp(xuiTestRecorderGetClipboardText(&proxy), selected));
 
     CHECK(xuiMessageListSetScroll(list, 18.0f) == XUI_OK);
     scroll = xuiMessageListGetScroll(list);
@@ -2239,7 +2222,7 @@ int main(int argc, char** argv)
             CHECK(found_link && found_image && clicked_link && clicked_image && activations == 4);
         }
     }
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &larger_font, NULL, 0, 20.0f, 0) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &larger_font, NULL, 0, 20.0f, 0) == XUI_OK);
     CHECK(xuiMessageListSetFont(list, larger_font) == XUI_OK);
     CHECK(xuiMessageListGetNodeRect(list, 0).fH > 0);
     CHECK(xuiMessageListGetColors(list, &colors) == XUI_OK);
@@ -2279,12 +2262,11 @@ int main(int argc, char** argv)
     CHECK(xuiMessageListSetNodes(list, nodes, 2) == XUI_OK);
     CHECK(xuiMessageListGetNodeDocument(list, "answer") == NULL);
     {
-        xui_test_proxy_state_t other_proxy;
+        xui_test_recorder_t other_proxy;
         xui_context other_context = NULL;
         xui_widget other_list = NULL;
-        xuiTestProxyInit(&other_proxy);
-        CHECK(xuiCreate(&other_context) == XUI_OK);
-        CHECK(xuiSetProxy(other_context, &other_proxy.tProxy) == XUI_OK);
+        xuiTestRecorderInit(&other_proxy);
+        CHECK(xuiTestCreate(&other_proxy.hooks, NULL, &other_context) == XUI_OK);
         CHECK(xuiMessageListCreate(other_context, &other_list, &list_desc) == XUI_OK);
         CHECK(xuiSetRootWidget(other_context, other_list) == XUI_OK);
         CHECK(xuiWidgetSetRect(other_list, (xui_rect_t){0, 0, 480, 190}) == XUI_OK);
@@ -2299,13 +2281,13 @@ int main(int argc, char** argv)
         xuiDocumentSnapshotRelease(shared_snapshot);
     }
 
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, surface);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, surface);
     xuiDocumentRelease(document);
     xuiDocumentRelease(rich);
     xuiDocumentRelease(formula_document);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, larger_font);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, larger_font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("MessageList Document: height, rendering, hit, scroll, selection, copy, update and lifetime passed");
     return 0;
 }

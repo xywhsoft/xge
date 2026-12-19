@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -14,10 +14,10 @@ static int icon(xui_widget widget,int id,xui_draw_context draw,xui_rect_t rect,i
 #define CHECK(e) do{if(!(e)){fprintf(stderr,"xui_tree_icon_test:%d %s\n",__LINE__,#e);failed=1;goto cleanup;}}while(0)
 int main(void)
 {
-    xui_test_proxy_state_t proxy;xuiTestProxyInit(&proxy);xui_context context=NULL;
+    xui_test_recorder_t proxy;xuiTestRecorderInit(&proxy);xui_context context=NULL;
     xui_widget root=NULL,tree=NULL;xui_surface target=NULL;int failed=0;icon_state state={0};
     CHECK(xuiTestSurfaceCreate(&proxy,&target,400,200,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
-    CHECK(xuiCreate(&context)==XUI_OK&&xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK);
     CHECK(xuiInputViewport(context,400,200)==XUI_OK&&xuiWidgetCreate(context,&root)==XUI_OK);
     CHECK(xuiSetRootWidget(context,root)==XUI_OK&&xuiWidgetSetRect(root,(xui_rect_t){0,0,400,200})==XUI_OK);
     xui_tree_view_node_t nodes[]={{.iId=1,.iParent=-1,.sText="Root",.bExpanded=1,.bEnabled=1,.bHasChildren=1,.bIconReserved=1},{.iId=2,.iParent=1,.sText="Child",.bEnabled=1,.bIconReserved=1}};
@@ -29,5 +29,5 @@ int main(void)
     xui_rect_t before=xuiTreeViewGetItemRect(tree,1);CHECK(xuiTreeViewSetIconRenderer(tree,NULL,NULL)==XUI_OK&&xuiLayout(context)==XUI_OK);xui_rect_t after=xuiTreeViewGetItemRect(tree,1);CHECK(!memcmp(&before,&after,sizeof(before))&&xuiTreeViewGetVisibleNodeId(tree,1)==2);
     state.mode=2;state.calls=0;CHECK(xuiTreeViewSetIconRenderer(tree,icon,&state)==XUI_OK&&xuiRender(context,target,&dirty,1)==XUI_OK&&state.calls==1);
     state.mode=1;state.calls=0;CHECK(xuiTreeViewSetIconRenderer(tree,icon,&state)==XUI_OK&&xuiRender(context,target,&dirty,1)==XUI_OK&&state.calls==1);tree=NULL;
-cleanup:if(context)xuiDestroy(context);if(target)proxy.tProxy.surfaceDestroy(&proxy.tProxy,target);if(!failed)puts("xui_tree_icon_test passed: native row geometry retained, icon callback, unbind fallback, reentrant replacement and destruction");return failed;
+cleanup:if(context)xuiDestroy(context);if(target)proxy.hooks.surfaceDestroy(&proxy.hooks,target);if(!failed)puts("xui_tree_icon_test passed: native row geometry retained, icon callback, unbind fallback, reentrant replacement and destruction");return failed;
 }

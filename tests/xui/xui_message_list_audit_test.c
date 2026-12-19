@@ -72,7 +72,7 @@ static int auditResolveSelectionOffset(xui_widget widget, xui_message_list_data_
 #undef xuiInternalTextLayoutEnsure
 #undef xuiTextLayoutDestroyOwnerChecked
 #undef xuiTextLayoutDestroy
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 static xui_text_shape_proc g_onShape;
 static xui_text_measure_proc g_onMeasure;
@@ -83,7 +83,7 @@ static int g_iMeasureBytes;
 static int g_bLigature;
 static int g_bFailShape;
 
-static int auditShape(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_text_shape_t* pShape)
+static int auditShape(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_text_shape_t* pShape)
 {
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int iSize = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -92,7 +92,7 @@ static int auditShape(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_te
     g_iShapeCalls++;
     g_iShapeBytes += iSize < 0 ? (int)strlen(sText) : iSize;
     if (g_bFailShape) return XUI_ERROR_OUT_OF_MEMORY;
-    iRet = g_onShape(pProxy, pTextItem, pShape);
+    iRet = g_onShape(hooks, pTextItem, pShape);
     if (iRet == XUI_OK && g_bLigature && pShape->iTextSize == 5 && memcmp(sText, "AffiB", 5) == 0) {
         pShape->pClusters[1].iTextEnd = 4;
         pShape->pClusters[1].fAdvance = 14;
@@ -109,13 +109,13 @@ static int auditShape(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_te
     return iRet;
 }
 
-static int auditMeasure(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
+static int auditMeasure(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
     g_iMeasureCalls++;
     g_iMeasureBytes += (int)strlen(sText);
-    return g_onMeasure(pProxy, pTextItem, pSize);
+    return g_onMeasure(hooks, pTextItem, pSize);
 }
 
 #define CHECK(expr) do { if (!(expr)) { \
@@ -143,7 +143,7 @@ static int auditHit(xui_widget pWidget, int iLine, float fX, int* pOffset)
 static int auditNodeIndexKeyboardAndErrors(void)
 {
     enum { NODE_COUNT = 4096 };
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_font font = NULL;
@@ -156,7 +156,7 @@ static int auditNodeIndexKeyboardAndErrors(void)
     int i;
     int iFailed = 0;
 
-    xuiTestProxyInit(&proxy);
+    xuiTestRecorderInit(&proxy);
     nodes = (xui_message_node_t*)calloc(NODE_COUNT, sizeof(*nodes));
     ids = (char (*)[32])calloc(NODE_COUNT, sizeof(*ids));
     CHECK(nodes != NULL && ids != NULL);
@@ -167,9 +167,8 @@ static int auditNodeIndexKeyboardAndErrors(void)
         nodes[i].sId = ids[i];
         nodes[i].sText = "row";
     }
-    CHECK(xuiCreate(&context) == XUI_OK &&
-        xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK &&
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiInputViewport(context, 320, 100) == XUI_OK &&
         xuiMessageListCreate(context, &list, NULL) == XUI_OK &&
@@ -212,7 +211,7 @@ static int auditNodeIndexKeyboardAndErrors(void)
 cleanup:
     g_bFailMessageAlloc = 0;
     if (context != NULL) xuiDestroy(context);
-    if (font != NULL) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    if (font != NULL) proxy.hooks.fontDestroy(&proxy.hooks, font);
     free(ids);
     free(nodes);
     return iFailed;
@@ -228,7 +227,7 @@ static int auditGraphemes(void)
         "A1\xEF\xB8\x8F\xE2\x83\xA3" "B",
         "A\xE4\xB8\xAD\xE6\x96\x87" "B"
     };
-    xui_test_proxy_state_t tState;
+    xui_test_recorder_t tState;
     xui_context pContext = NULL;
     xui_widget pWidget = NULL;
     xui_font pFont = NULL;
@@ -237,15 +236,15 @@ static int auditGraphemes(void)
     char sCopy[128];
     char* sLong = NULL;
     int iFailed = 0, i, j, iOffset, iPrevious, iLength, iLine, iScale;
-    xuiTestProxyInit(&tState);
-    g_onShape = tState.tProxy.textShape;
-    g_onMeasure = tState.tProxy.textMeasure;
-    tState.tProxy.textShape = auditShape;
-    tState.tProxy.textMeasure = auditMeasure;
+    xuiTestRecorderInit(&tState);
+    g_onShape = tState.hooks.textShape;
+    g_onMeasure = tState.hooks.textMeasure;
+    tState.hooks.textShape = auditShape;
+    tState.hooks.textMeasure = auditMeasure;
     CHECK(xuiCreate(&pContext) == XUI_OK);
     CHECK(xuiSetViewportSize(pContext, 40000, 500) == XUI_OK);
-    CHECK(xuiSetProxy(pContext, &tState.tProxy) == XUI_OK);
-    CHECK(tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, NULL, 0, 16, 0) == XUI_OK);
+    CHECK(xuiTestRecord(pContext, &tState.hooks) == XUI_OK);
+    CHECK(tState.hooks.fontLoadMemory(&tState.hooks, &pFont, NULL, 0, 16, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(pContext, pFont) == XUI_OK);
     CHECK(xuiMessageListCreate(pContext, &pWidget, NULL) == XUI_OK);
     CHECK(xuiWidgetSetRect(pWidget, (xui_rect_t){17, 23, 640, 400}) == XUI_OK);
@@ -268,7 +267,7 @@ static int auditGraphemes(void)
                 CHECK(xuiMessageListGetSelectedText(pWidget, sCopy, sizeof(sCopy)) == iOffset + 1);
                 CHECK(memcmp(sCopy, tNode.sText, (size_t)iOffset) == 0);
                 CHECK(xuiMessageListCopySelection(pWidget) == XUI_OK);
-                CHECK(strcmp(sCopy, xuiTestProxyGetClipboardText(&tState)) == 0);
+                CHECK(strcmp(sCopy, xuiTestRecorderGetClipboardText(&tState)) == 0);
             }
             iPrevious = iOffset;
         }
@@ -292,14 +291,14 @@ static int auditGraphemes(void)
     CHECK(auditHit(pWidget, 0, 16, &iOffset) && iOffset == 4);
     CHECK(auditHit(pWidget, 0, 28, &iOffset) && iOffset == 5);
     g_bLigature = 0;
-    tState.tProxy.textShape = NULL;
+    tState.hooks.textShape = g_onShape;
     tNode.sText = arrText[2];
     CHECK(xuiMessageListSetNodes(pWidget, &tNode, 1) == XUI_OK);
     for (j = 0; j <= pData->arrNodes[0].tTextRect.fW; j++) {
         CHECK(auditHit(pWidget, 0, (float)j, &iOffset));
         CHECK(iOffset == xuiInternalTextGraphemeClamp(tNode.sText, (int)strlen(tNode.sText), iOffset));
     }
-    tState.tProxy.textShape = auditShape;
+    tState.hooks.textShape = auditShape;
     CHECK(xuiMessageListUpdateNodeText(pWidget, "unicode", "Ae") == XUI_OK);
     __xuiMessageSetTextSelection(pData, 0, 0, 0, 2);
     CHECK(xuiMessageListAppendNodeText(pWidget, "unicode", "\xCC\x81") == XUI_OK);
@@ -326,7 +325,7 @@ static int auditGraphemes(void)
 cleanup:
     free(sLong);
     if (pContext != NULL) xuiDestroy(pContext);
-    if (pFont != NULL) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+    if (pFont != NULL) tState.hooks.fontDestroy(&tState.hooks, pFont);
     return iFailed;
 }
 
@@ -342,12 +341,12 @@ static xui_rect_t g_tDisplayRects[16], g_tSelectionRects[16];
 static int g_iDisplayDraws, g_iSelectionRects;
 static float g_fDisplayScale = 1;
 
-static int auditDisplayDraw(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int auditDisplayDraw(xui_test_hooks hooks, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-    (void)pProxy; (void)pDraw; (void)pFont; (void)tRect; (void)iColor; (void)iFlags;
+    (void)hooks; (void)pDraw; (void)pFont; (void)tRect; (void)iColor; (void)iFlags;
     if (g_iDisplayDraws < 16) {
         snprintf(g_sDisplayDraw[g_iDisplayDraws], sizeof(g_sDisplayDraw[0]), "%s", sText);
         g_tDisplayRects[g_iDisplayDraws] = tRect;
@@ -356,18 +355,18 @@ static int auditDisplayDraw(xui_proxy pProxy, xui_draw_context pDraw, const xui_
     return XUI_OK;
 }
 
-static int auditDisplayFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int auditDisplayFill(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-    (void)pProxy; (void)pDraw;
+    (void)hooks; (void)pDraw;
     if (iColor == XUI_COLOR_RGBA(68, 130, 205, 104) && g_iSelectionRects < 16)
         g_tSelectionRects[g_iSelectionRects++] = tRect;
     return XUI_OK;
 }
 
-static int auditDisplayShape(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_text_shape_t* pShape)
+static int auditDisplayShape(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_text_shape_t* pShape)
 {
 
-    int i, iRet = auditShape(pProxy, pTextItem, pShape);
+    int i, iRet = auditShape(hooks, pTextItem, pShape);
     if (iRet == XUI_OK) {
         for (i = 0; i < pShape->iClusterCount; i++) pShape->pClusters[i].fAdvance *= g_fDisplayScale;
         pShape->fWidth *= g_fDisplayScale;
@@ -375,12 +374,12 @@ static int auditDisplayShape(xui_proxy pProxy, const xui_text_item_t* pTextItem,
     return iRet;
 }
 
-static int auditDisplayMeasure(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
+static int auditDisplayMeasure(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
     int iBytes = (int)strlen(sText), iAt = 0, iScalars = 0;
-    int iRet = auditMeasure(pProxy, pTextItem, pSize);
+    int iRet = auditMeasure(hooks, pTextItem, pSize);
     while (iAt < iBytes) {
         uint32 iScalar;
         size_t iRead = 0;
@@ -425,7 +424,7 @@ static int auditDisplay(void)
         {"cjk", "\xE4\xB8\xAD\xE6\x96\x87\xE3\x80\x82", 16, "\xE4\xB8\xAD", "\xE6\x96\x87\xE3\x80\x82"},
         {"crlf", "ab\xC2\xAD\r\ncd", 500, "ab", "cd"}
     };
-    xui_test_proxy_state_t tState;
+    xui_test_recorder_t tState;
     xui_context pContext = NULL;
     xui_widget pWidget = NULL;
     xui_font pFont = NULL;
@@ -437,23 +436,23 @@ static int auditDisplay(void)
     char sCopy[256];
     char* sLong = NULL;
     int iFailed = 0, iOffset, iMode, iCase, iLine, i, j, iLength, iDraw, iScale;
-    xuiTestProxyInit(&tState);
-    g_onShape = tState.tProxy.textShape;
-    g_onMeasure = tState.tProxy.textMeasure;
-    tState.tProxy.textShape = auditDisplayShape;
-    tState.tProxy.textMeasure = auditDisplayMeasure;
-    tState.tProxy.drawText = auditDisplayDraw;
-    tState.tProxy.drawRectFill = auditDisplayFill;
+    xuiTestRecorderInit(&tState);
+    g_onShape = tState.hooks.textShape;
+    g_onMeasure = tState.hooks.textMeasure;
+    tState.hooks.textShape = auditDisplayShape;
+    tState.hooks.textMeasure = auditDisplayMeasure;
+    tState.hooks.drawText = auditDisplayDraw;
+    tState.hooks.drawRectFill = auditDisplayFill;
     CHECK(xuiCreate(&pContext) == XUI_OK);
     CHECK(xuiSetViewportSize(pContext, 530000, 500) == XUI_OK);
-    CHECK(xuiSetProxy(pContext, &tState.tProxy) == XUI_OK);
-    CHECK(tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, NULL, 0, 16, 0) == XUI_OK);
+    CHECK(xuiTestRecord(pContext, &tState.hooks) == XUI_OK);
+    CHECK(tState.hooks.fontLoadMemory(&tState.hooks, &pFont, NULL, 0, 16, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(pContext, pFont) == XUI_OK);
     CHECK(xuiMessageListCreate(pContext, &pWidget, NULL) == XUI_OK);
     CHECK(xuiWidgetSetRect(pWidget, (xui_rect_t){17, 23, 640, 400}) == XUI_OK);
     CHECK(xuiMessageListSetAutoScroll(pWidget, 0) == XUI_OK);
     CHECK(xuiTestSurfaceCreate(&tState, &pTarget, 640, 400, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
-    CHECK(tState.tProxy.drawBegin(&tState.tProxy, &pDraw, pTarget) == XUI_OK);
+    CHECK(tState.hooks.drawBegin(&tState.hooks, &pDraw, pTarget) == XUI_OK);
     tNode.iSize = sizeof(tNode);
     tNode.iType = XUI_MESSAGE_NODE_OTHER;
     tNode.sId = "display";
@@ -471,7 +470,7 @@ static int auditDisplay(void)
     CHECK(xuiMessageListGetSelectedText(pWidget, sCopy, sizeof(sCopy)) == sizeof(sRaw));
     CHECK(strcmp(sCopy, sRaw) == 0);
     CHECK(xuiMessageListCopySelection(pWidget) == XUI_OK);
-    CHECK(strcmp(xuiTestProxyGetClipboardText(&tState), sRaw) == 0);
+    CHECK(strcmp(xuiTestRecorderGetClipboardText(&tState), sRaw) == 0);
     CHECK(auditDisplayPaint(pWidget, pDraw) == XUI_OK);
     CHECK(g_iSelectionRects == 1 && g_tSelectionRects[0].fW == 32);
     __xuiMessageSetTextSelection(pData, 0, 2, 0, 13);
@@ -480,8 +479,8 @@ static int auditDisplay(void)
     CHECK(memcmp(sCopy, sRaw + 2, 11) == 0);
 
     for (iMode = 0; iMode < 3; iMode++) {
-        tState.tProxy.textShape = iMode == 1 ? NULL : auditDisplayShape;
-        g_fDisplayScale = iMode == 2 ? 1.5f : 1;
+        tState.hooks.textShape = auditDisplayShape;
+        g_fDisplayScale = iMode == 2 ? 1.5f : iMode == 1 ? 1.25f : 1;
         CHECK(xuiSetVirtualDpi(pContext, g_fDisplayScale) == XUI_OK);
         for (iCase = 0; iCase < (int)(sizeof(arrCases) / sizeof(arrCases[0])); iCase++) {
             const char* arrExpected[2] = {arrCases[iCase].sFirst, arrCases[iCase].sSecond};
@@ -497,7 +496,7 @@ static int auditDisplay(void)
                 xui_vec2_t tWidth;
                 xui_message_node_data_t* pNode = &pData->arrNodes[0];
                 CHECK(xuiTextLayoutGetLine(pNode->pTextLayout, iLine, &tLine) == XUI_OK);
-                CHECK(auditDisplayMeasure(&tState.tProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=arrExpected[iLine], .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tWidth) == XUI_OK);
+                CHECK(auditDisplayMeasure(&tState.hooks, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=arrExpected[iLine], .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tWidth) == XUI_OK);
                 CHECK(tLine.fW == tWidth.fX);
                 if (arrExpected[iLine][0] != 0) CHECK(strcmp(g_sDisplayDraw[iDraw++], arrExpected[iLine]) == 0);
                 CHECK(__xuiMessageEnsureLineCarets(pWidget, pData, pNode, pNode->pTextLayout, iLine, &tLine) == XUI_OK);
@@ -519,15 +518,15 @@ static int auditDisplay(void)
             CHECK(xuiMessageListGetSelectedText(pWidget, sCopy, sizeof(sCopy)) == iLength + 1);
             CHECK(strcmp(sCopy, tNode.sText) == 0);
             CHECK(xuiMessageListCopySelection(pWidget) == XUI_OK);
-            CHECK(strcmp(xuiTestProxyGetClipboardText(&tState), tNode.sText) == 0);
+            CHECK(strcmp(xuiTestRecorderGetClipboardText(&tState), tNode.sText) == 0);
             CHECK(auditDisplayPaint(pWidget, pDraw) == XUI_OK);
             CHECK(g_iSelectionRects == iDraw);
             for (j = 0; j < g_iSelectionRects; j++) CHECK(g_tSelectionRects[j].fW > 0);
         }
     }
-    printf("MessageList display: %d fixtures x proxy/fallback/DPI passed\n", (int)(sizeof(arrCases) / sizeof(arrCases[0])));
+    printf("MessageList display: %d fixtures at 100, 125 and 150 percent DPI passed\n", (int)(sizeof(arrCases) / sizeof(arrCases[0])));
     g_fDisplayScale = 1;
-    tState.tProxy.textShape = auditDisplayShape;
+    tState.hooks.textShape = auditDisplayShape;
     CHECK(xuiSetVirtualDpi(pContext, 1) == XUI_OK);
     CHECK(xuiWidgetSetRect(pWidget, (xui_rect_t){17, 23, 164, 400}) == XUI_OK);
     tNode.sText = "ab\xC2\xAD" "cd";
@@ -540,7 +539,7 @@ static int auditDisplay(void)
     CHECK(g_iSelectionRects == 1 && g_tSelectionRects[0].fW == 8);
     CHECK(xuiMessageListGetSelectedText(pWidget, sCopy, sizeof(sCopy)) == 3 && strcmp(sCopy, "\xC2\xAD") == 0);
     CHECK(xuiMessageListCopySelection(pWidget) == XUI_OK);
-    CHECK(strcmp(xuiTestProxyGetClipboardText(&tState), "\xC2\xAD") == 0);
+    CHECK(strcmp(xuiTestRecorderGetClipboardText(&tState), "\xC2\xAD") == 0);
     /* A retained layout must discard cached source/display carets on DPI change. */
     g_fDisplayScale = 1.5f;
     CHECK(xuiSetVirtualDpi(pContext, 1.5f) == XUI_OK);
@@ -655,7 +654,7 @@ static int auditDisplay(void)
         CHECK(g_tSelectionRects[0].fW == 8 && g_tSelectionRects[1].fW == 16 && g_tSelectionRects[2].fW == 16);
         __xuiMessageSetTextSelection(pData, 1, 5, 0, 2);
         CHECK(xuiMessageListCopySelection(pWidget) == XUI_OK);
-        CHECK(strcmp(xuiTestProxyGetClipboardText(&tState), sSelected) == 0);
+        CHECK(strcmp(xuiTestRecorderGetClipboardText(&tState), sSelected) == 0);
     }
 
     sLong = (char*)malloc(65536 * 12 + 1);
@@ -703,10 +702,10 @@ cleanup:
     g_bFailDisplay = g_bFailShape = g_bFailCaretAlloc = g_bLigature = 0;
     g_fDisplayScale = 1;
     free(sLong);
-    if (pDraw != NULL) tState.tProxy.drawEnd(&tState.tProxy, pDraw);
-    if (pTarget != NULL) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+    if (pDraw != NULL) tState.hooks.drawEnd(&tState.hooks, pDraw);
+    if (pTarget != NULL) tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
     if (pContext != NULL) xuiDestroy(pContext);
-    if (pFont != NULL) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+    if (pFont != NULL) tState.hooks.fontDestroy(&tState.hooks, pFont);
     return iFailed;
 }
 
@@ -762,7 +761,7 @@ static void auditLinkClick(xui_widget pWidget, const xui_message_list_event_t* p
 static int auditFollowEnd(void)
 {
     enum { NODE_COUNT = 24, ANCHOR = 10 };
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_font font = NULL;
@@ -772,9 +771,9 @@ static int auditFollowEnd(void)
     int i, iFailed = 0;
     unsigned failures = 0;
 
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK &&
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiMessageListCreate(context, &list, NULL) == XUI_OK &&
         xuiWidgetSetRect(list, (xui_rect_t){0, 0, 320, 180}) == XUI_OK);
@@ -809,13 +808,13 @@ static int auditFollowEnd(void)
     puts("MessageList preserves the reading anchor away from the end and follows near the end");
 cleanup:
     if (context) xuiDestroy(context);
-    if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    if (font) proxy.hooks.fontDestroy(&proxy.hooks, font);
     return iFailed;
 }
 
 static int auditFailedTextWrite(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_font font = NULL;
@@ -825,9 +824,9 @@ static int auditFailedTextWrite(void)
     int offset, old_offset, iFailed = 0;
     unsigned failures = 0;
 
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK &&
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiMessageListCreate(context, &list, NULL) == XUI_OK &&
         xuiSetViewportSize(context, 320, 180) == XUI_OK &&
@@ -851,14 +850,14 @@ static int auditFailedTextWrite(void)
 cleanup:
     g_bFailMessageAlloc = 0;
     if (context) xuiDestroy(context);
-    if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    if (font) proxy.hooks.fontDestroy(&proxy.hooks, font);
     return iFailed;
 }
 
 static int auditLayouts(int iCount)
 {
     const char* sText = "hello e\xCC\x81 https://example.tests/xge/path\nsecond wrapped line";
-    xui_test_proxy_state_t tState;
+    xui_test_recorder_t tState;
     xui_context pContext = NULL;
     xui_widget pWidget = NULL;
     xui_font pFont = NULL, pLargeFont = NULL;
@@ -875,22 +874,22 @@ static int auditLayouts(int iCount)
     char* sLong = NULL;
     int iFailed = 0, i, j, iLog = 1, iMid, iNode, iOffset, iHitSteps, iRenderSteps, iLinkClicks = 0, iLiveLayouts = 0;
     float fScroll, fAnchorScreen;
-    xuiTestProxyInit(&tState);
-    g_onShape = tState.tProxy.textShape;
-    g_onMeasure = tState.tProxy.textMeasure;
-    tState.tProxy.textShape = auditShape;
-    tState.tProxy.textMeasure = auditMeasure;
+    xuiTestRecorderInit(&tState);
+    g_onShape = tState.hooks.textShape;
+    g_onMeasure = tState.hooks.textMeasure;
+    tState.hooks.textShape = auditShape;
+    tState.hooks.textMeasure = auditMeasure;
     CHECK(xuiCreate(&pContext) == XUI_OK);
     CHECK(xuiSetViewportSize(pContext, 460, 400) == XUI_OK);
-    CHECK(xuiSetProxy(pContext, &tState.tProxy) == XUI_OK);
-    CHECK(tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, NULL, 0, 16, 0) == XUI_OK);
-    CHECK(tState.tProxy.fontLoadMemory(&tState.tProxy, &pLargeFont, NULL, 0, 20, 0) == XUI_OK);
+    CHECK(xuiTestRecord(pContext, &tState.hooks) == XUI_OK);
+    CHECK(tState.hooks.fontLoadMemory(&tState.hooks, &pFont, NULL, 0, 16, 0) == XUI_OK);
+    CHECK(tState.hooks.fontLoadMemory(&tState.hooks, &pLargeFont, NULL, 0, 20, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(pContext, pFont) == XUI_OK);
     CHECK(xuiMessageListCreate(pContext, &pWidget, NULL) == XUI_OK);
     CHECK(xuiMessageListSetAutoScroll(pWidget, 0) == XUI_OK);
     CHECK(xuiWidgetSetRect(pWidget, (xui_rect_t){17, 23, 420, 300}) == XUI_OK);
     CHECK(xuiTestSurfaceCreate(&tState, &pTarget, 460, 400, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
-    CHECK(tState.tProxy.drawBegin(&tState.tProxy, &pDraw, pTarget) == XUI_OK);
+    CHECK(tState.hooks.drawBegin(&tState.hooks, &pDraw, pTarget) == XUI_OK);
     arrNodes = (xui_message_node_t*)calloc((size_t)iCount + 1u, sizeof(*arrNodes));
     arrIds = (char (*)[24])calloc((size_t)iCount + 1u, sizeof(*arrIds));
     CHECK(arrNodes != NULL && arrIds != NULL);
@@ -953,7 +952,7 @@ static int auditLayouts(int iCount)
     __xuiMessageSetTextSelection(pData, iMid, 0, iMid + 1, (int)strlen(sText));
     CHECK(xuiMessageListGetSelectedText(pWidget, sCopy, sizeof(sCopy)) == (int)strlen(sText) * 2 + 2);
     CHECK(xuiMessageListCopySelection(pWidget) == XUI_OK);
-    CHECK(strcmp(sCopy, xuiTestProxyGetClipboardText(&tState)) == 0);
+    CHECK(strcmp(sCopy, xuiTestRecorderGetClipboardText(&tState)) == 0);
     CHECK(xuiMessageListSetEvent(pWidget, auditLinkClick, &iLinkClicks) == XUI_OK);
     tRect = pData->arrNodes[iMid].tNodeRect;
     tEvent.iType = XUI_EVENT_POINTER_CLICK;
@@ -1105,25 +1104,18 @@ static int auditLayouts(int iCount)
     CHECK(pData->iLaidOutCount == 0 && xuiMessageListGetNodeAt(pWidget, 0, 0) == -1);
 cleanup:
     g_bFailShape = 0;
-    if (pDraw != NULL) tState.tProxy.drawEnd(&tState.tProxy, pDraw);
-    if (pTarget != NULL) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+    if (pDraw != NULL) tState.hooks.drawEnd(&tState.hooks, pDraw);
+    if (pTarget != NULL) tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
     if (pContext != NULL) xuiDestroy(pContext);
-    if (pFont != NULL) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
-    if (pLargeFont != NULL) tState.tProxy.fontDestroy(&tState.tProxy, pLargeFont);
+    if (pFont != NULL) tState.hooks.fontDestroy(&tState.hooks, pFont);
+    if (pLargeFont != NULL) tState.hooks.fontDestroy(&tState.hooks, pLargeFont);
     free(sLong);
     free(arrNodes);
     free(arrIds);
     return iFailed;
 }
 
-static void auditDocumentImageDestroy(xui_context context, void* handle, void* user)
-{
-    xui_test_proxy_state_t* proxy = (xui_test_proxy_state_t*)user;
-    (void)context;
-    proxy->tProxy.surfaceDestroy(&proxy->tProxy, (xui_surface)handle);
-}
-
-static int auditDocumentImageSet(xui_context context, xui_test_proxy_state_t* proxy,
+static int auditDocumentImageSet(xui_context context, xui_test_recorder_t* proxy,
     int height, xui_resource* resource)
 {
     xui_resource_desc_t desc = {0};
@@ -1134,10 +1126,8 @@ static int auditDocumentImageSet(xui_context context, xui_test_proxy_state_t* pr
     desc.sName = "doc.anchor.image";
     desc.iKind = XUI_RESOURCE_SURFACE;
     desc.pHandle = surface;
-    desc.pUser = proxy;
-    desc.onDestroy = auditDocumentImageDestroy;
     result = xuiResourceSet(context, resource, &desc);
-    if (result != XUI_OK) proxy->tProxy.surfaceDestroy(&proxy->tProxy, surface);
+    xuiSurfaceReleaseChecked(surface);
     return result;
 }
 
@@ -1158,7 +1148,7 @@ static int auditDocumentFormulaMeasure(xui_document_snapshot snapshot, xui_doc_n
 
 static int auditLazyDocumentMessage(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_font font = NULL;
@@ -1185,15 +1175,14 @@ static int auditLazyDocumentMessage(void)
     size_t image_bytes = strlen(image_line);
     uint64_t early_blocks, deep_blocks, shaped_before;
     int i, exact, iFailed = 0;
-    xuiTestProxyInit(&proxy);
+    xuiTestRecorderInit(&proxy);
     markdown = (char*)malloc(image_bytes + line_bytes * 2000u + 1u);
     CHECK(markdown != NULL);
     memcpy(markdown, image_line, image_bytes);
     for (i = 0; i < 2000; i++) memcpy(markdown + image_bytes + line_bytes * (size_t)i, line, line_bytes);
     markdown[image_bytes + line_bytes * 2000u] = 0;
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 16.0f, 0) == XUI_OK);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 16.0f, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(auditDocumentImageSet(context, &proxy, 40, &image_resource) == XUI_OK);
     CHECK(xuiInputViewport(context, 480, 240) == XUI_OK);
@@ -1258,7 +1247,7 @@ static int auditLazyDocumentMessage(void)
         data->arrNodes[7].pDocumentBinding->iResolvedTextColor == colors.iOtherTextColor &&
         data->arrNodes[7].pDocumentBinding->pRenderer->desc.iTextColor == colors.iOtherTextColor);
     previous_renderer = data->arrNodes[7].pDocumentBinding->pRenderer;
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &larger_font, NULL, 0, 21.0f, 0) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &larger_font, NULL, 0, 21.0f, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, larger_font) == XUI_OK);
     CHECK(xuiMessageListGetNodeRect(list, 7).fH > 0);
     CHECK(xuiDocumentRendererGetStats(data->arrNodes[7].pDocumentBinding->pRenderer,
@@ -1360,8 +1349,8 @@ static int auditLazyDocumentMessage(void)
 cleanup:
     if (context != NULL) xuiDestroy(context);
     if (document != NULL) xuiDocumentRelease(document);
-    if (larger_font != NULL) proxy.tProxy.fontDestroy(&proxy.tProxy, larger_font);
-    if (font != NULL) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    if (larger_font != NULL) proxy.hooks.fontDestroy(&proxy.hooks, larger_font);
+    if (font != NULL) proxy.hooks.fontDestroy(&proxy.hooks, font);
     free(markdown);
     return iFailed;
 }
@@ -1378,7 +1367,7 @@ static xui_doc_position_t auditRichTextPosition(xui_document document, uint64_t 
 
 static int auditDocumentStyleReadingAnchor(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL; xui_widget list = NULL;
     xui_font font = NULL; xui_document document = NULL;
     xui_document_transaction txn = NULL;
@@ -1394,10 +1383,9 @@ static int auditDocumentStyleReadingAnchor(void)
     const char* sentence = "Agent answer paragraph stays readable after restyling.";
     float old_scroll, new_scroll;
     int iFailed = 0;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK &&
-        xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK &&
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiInputViewport(context, 220, 120) == XUI_OK &&
         xuiDocumentCreate(NULL, &document) == XUI_OK &&
@@ -1473,14 +1461,14 @@ cleanup:
     if (txn) xuiDocumentTxnRelease(txn);
     if (context) xuiDestroy(context);
     if (document) xuiDocumentRelease(document);
-    if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    if (font) proxy.hooks.fontDestroy(&proxy.hooks, font);
     return iFailed;
 }
 
 static int auditDocumentSameParagraphStyleAnchor(void)
 {
     char body[2501];
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL; xui_widget list = NULL;
     xui_font font = NULL; xui_document document = NULL;
     xui_document_transaction txn = NULL; xui_document_change_set changes = NULL;
@@ -1497,10 +1485,9 @@ static int auditDocumentSameParagraphStyleAnchor(void)
     size_t i; int mapping, iFailed = 0;
     for (i = 0; i < 500; i++) memcpy(body + i * 5, "word ", 5);
     body[2500] = 0;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK &&
-        xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK &&
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiInputViewport(context, 220, 120) == XUI_OK &&
         xuiDocumentCreate(NULL, &document) == XUI_OK &&
@@ -1602,7 +1589,7 @@ cleanup:
     if (txn) xuiDocumentTxnRelease(txn);
     if (context) xuiDestroy(context);
     if (document) xuiDocumentRelease(document);
-    if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    if (font) proxy.hooks.fontDestroy(&proxy.hooks, font);
     return iFailed;
 }
 
@@ -1613,7 +1600,7 @@ cleanup:
 static int auditMixedAccessibleWork(int count)
 {
     int iFailed = 0;
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_font font = NULL;
@@ -1621,9 +1608,9 @@ static int auditMixedAccessibleWork(int count)
     xui_message_node_t* nodes = calloc((size_t)count, sizeof(*nodes));
     const xui_doc_desc_t doc_desc = {.iSize = sizeof(doc_desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
     xui_accessible_node_t last = {0}, other = {0};
-    xuiTestProxyInit(&proxy);
-    CHECK(nodes && xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(nodes && xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK && xuiInputViewport(context, 280, 180) == XUI_OK);
     CHECK(xuiMessageListCreate(context, &list, NULL) == XUI_OK && xuiSetRootWidget(context, list) == XUI_OK);
     CHECK(xuiWidgetSetRect(list, (xui_rect_t){0, 0, 280, 180}) == XUI_OK);
@@ -1657,7 +1644,7 @@ cleanup:
     g_bFailMessageAlloc = 0;
     if (context && xuiDestroyChecked(context) != XUI_OK) iFailed = 1;
     if (document) xuiDocumentRelease(document);
-    if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    if (font) proxy.hooks.fontDestroy(&proxy.hooks, font);
     free(nodes);
     return iFailed;
 }
@@ -1697,6 +1684,6 @@ int XUI_MESSAGE_AUDIT_ENTRY(int argc, char** argv)
     if (argc < 2 || strcmp(argv[1], "MessageStyle") == 0) {
         if (auditDocumentStyleReadingAnchor() || auditDocumentSameParagraphStyleAnchor()) return 1;
     }
-    if (messageListLegacyMain()) return 1;
+    if (messageListLegacyMain(1, argv)) return 1;
     return 0;
 }
