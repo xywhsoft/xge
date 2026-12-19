@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -28,7 +28,7 @@ static xui_style_property_t color_property(const char* name, uint32_t color)
 
 int main(void)
 {
-	xui_test_proxy_state_t state;
+	xui_test_recorder_t state;
 	xui_context context = NULL;
 	xui_widget root = NULL;
 	xui_widget input = NULL;
@@ -48,10 +48,9 @@ int main(void)
 	const uint32_t textEditSelectionColor = XUI_COLOR_RGBA(73, 139, 223, 197);
 	int failed = 0;
 
-	xuiTestProxyInit(&state);
-	CHECK(xuiCreate(&context) == XUI_OK);
-	CHECK(xuiSetProxy(context, &state.tProxy) == XUI_OK);
-	CHECK(state.tProxy.fontLoadFile(&state.tProxy, &font,
+	xuiTestRecorderInit(&state);
+	CHECK(xuiTestCreate(&state.hooks, NULL, &context) == XUI_OK);
+	CHECK(state.hooks.fontLoadFile(&state.hooks, &font,
 		"text-pixel.ttf", 13.0f, 0) == XUI_OK && font != NULL);
 	CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
 	CHECK(xuiInputViewport(context, 400.0f, 200.0f) == XUI_OK);
@@ -110,9 +109,9 @@ int main(void)
 	CHECK(textEditSelection.fX == textEditCursor.fX);
 
 cleanup:
-	if ( target != NULL ) state.tProxy.surfaceDestroy(&state.tProxy, target);
+	if ( target != NULL ) state.hooks.surfaceDestroy(&state.hooks, target);
 	if ( context != NULL ) xuiDestroy(context);
-	if ( font != NULL ) state.tProxy.fontDestroy(&state.tProxy, font);
+	if ( font != NULL ) state.hooks.fontDestroy(&state.hooks, font);
 	if ( failed ) return 1;
 	puts("xui_text_pixel_geometry_test passed");
 	return 0;

@@ -42,6 +42,7 @@ def link(sdk, compiler, args, recorder):
     # A few suites exercise private allocation or static helpers by compiling
     # one production unit with the test. Exclude just that unit from the SDK.
     overrides = {
+        "xui_file_dialog_test.c": ("src/xui/controls/xui_file_dialog.c", "XUI_FILE_DIALOG_TEST"),
         "xui_document_bidi_portability_test.c": ("src/xui/core/xui_text_bidi.c", "XUI_BIDI_TEST_ALLOCATOR"),
         "xui_text_bidi_test.c": ("src/xui/core/xui_text_bidi.c", "XUI_BIDI_TEST_ALLOCATOR"),
     }
@@ -53,7 +54,7 @@ def link(sdk, compiler, args, recorder):
         for source in re.findall(r'(?m)^\s*#\s*include\s+"(?:\.\./)*((?:single|src)/[^"]+\.c)"', code):
             obj = source.replace("/", "_") + ".o"
             lines = [line for line in lines if not line.endswith(obj + '"')]
-        for symbol in re.findall(r'\b__wrap_(xge\w+)\(', code):
+        for symbol in re.findall(r'\b__wrap_(x\w+)\(', code):
             lines.append('"-Wl,--wrap=' + symbol + '"')
     for name in names & overrides.keys():
         source, define = overrides[name]
@@ -62,7 +63,7 @@ def link(sdk, compiler, args, recorder):
         extra.extend(["-D" + define, source])
     if recorder:
         draw = HERE / "xui_test_draw.c"
-        extra.extend([HERE / "xui_test_recorder.c", draw, "-lcomctl32"])
+        extra.extend(["-Wno-unused-function", HERE / "xui_test_recorder.c", draw, "-lcomctl32"])
         symbols = sorted(set(re.findall(r"\b__wrap_(xui\w+)\(", draw.read_text(encoding="utf-8"))))
         lines.extend('"-Wl,--wrap=' + name + '"' for name in symbols)
     with tempfile.TemporaryDirectory(prefix="xui-test-") as tmp:

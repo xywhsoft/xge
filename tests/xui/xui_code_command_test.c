@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -88,7 +88,7 @@ int main(void)
 	xui_code_selection_t tState;
 	xui_code_fold_range_t tFoldRange;
 	xui_code_key_binding_t tBinding;
-	static xui_test_proxy_state_t state;
+	static xui_test_recorder_t state;
 	xui_context ui = NULL;
 	int iCommand;
 	int iHandled;
@@ -105,7 +105,7 @@ int main(void)
 	pSelection = NULL;
 	pFoldState = NULL;
 	pProviders = NULL;
-	xuiTestProxyInit(&state);
+	xuiTestRecorderInit(&state);
 	iProviderSeen = 0;
 	iProviderData = 91;
 	iFailed = 0;
@@ -281,7 +281,7 @@ int main(void)
 	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_COPY, &iHandled);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_UNSUPPORTED && iHandled == 0, "copy unsupported without widget clipboard");
 	XUI_TEST_CHECK(xuiCreate(&ui) == XUI_OK, "clipboard context");
-	XUI_TEST_CHECK(xuiSetProxy(ui, &state.tProxy) == XUI_OK, "test clipboard");
+	XUI_TEST_CHECK(xuiTestRecord(ui, &state.hooks) == XUI_OK, "test clipboard");
 	tContext.pContext = ui;
 	iRet = xuiCodeDocumentSetText(pDocument, "copy cut\npaste\n");
 	XUI_TEST_CHECK(iRet == XUI_OK, "clipboard document text");
@@ -293,7 +293,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "select cut range");
 	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_CUT, &iHandled);
 	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(state.sClipboard, "cut") == 0 && strcmp(xuiCodeDocumentGetText(pDocument), "copy \npaste\n") == 0, "cut command");
-	iRet = xuiTestProxySetClipboardText(&state, "X\r\nY");
+	iRet = xuiTestRecorderSetClipboardText(&state, "X\r\nY");
 	XUI_TEST_CHECK(iRet == XUI_OK, "set paste clipboard");
 	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_PASTE, &iHandled);
 	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(xuiCodeDocumentGetText(pDocument), "copy X\nY\npaste\n") == 0, "paste command");

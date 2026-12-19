@@ -1,11 +1,11 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget edit;
 	xui_font font;
@@ -21,7 +21,7 @@ typedef struct fixture_t {
 	if ( !(expr) ) { fprintf(stderr, "%s: %s\n", name, message); goto cleanup; } \
 } while (0)
 
-static int set_platform_ime(xui_proxy proxy, int enabled)
+static int set_platform_ime(xui_test_hooks proxy, int enabled)
 {
 	fixture_t* f = proxy->pUser;
 	f->platform_ime = enabled;
@@ -31,11 +31,11 @@ static int set_platform_ime(xui_proxy proxy, int enabled)
 static int init(fixture_t* f, const char* text, int readonly)
 {
 	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = text, .bReadonly = readonly};
-	xuiTestProxyInit(&f->proxy);
+	xuiTestRecorderInit(&f->proxy);
 	f->platform_ime = -1;
-	f->proxy.tProxy.imeSetEnabled = set_platform_ime;
-	if ( xuiCreate(&f->context) != XUI_OK || xuiSetProxy(f->context, &f->proxy.tProxy) != XUI_OK ||
-	     f->proxy.tProxy.fontLoadFile(&f->proxy.tProxy, &f->font, "test.ttf", 14.0f, 0) != XUI_OK ) return 0;
+	f->proxy.hooks.imeSetEnabled = set_platform_ime;
+	if ( xuiTestCreate(&f->proxy.hooks, NULL, &f->context) != XUI_OK ||
+	     f->proxy.hooks.fontLoadFile(&f->proxy.hooks, &f->font, "test.ttf", 14.0f, 0) != XUI_OK ) return 0;
 	desc.pFont = f->font;
 	return xuiTextEditCreate(f->context, &f->edit, &desc) == XUI_OK &&
 		xuiSetRootWidget(f->context, f->edit) == XUI_OK &&
@@ -48,7 +48,7 @@ static int init(fixture_t* f, const char* text, int readonly)
 static void finish(fixture_t* f)
 {
 	if ( f->context != NULL ) xuiDestroy(f->context);
-	if ( f->font != NULL ) f->proxy.tProxy.fontDestroy(&f->proxy.tProxy, f->font);
+	if ( f->font != NULL ) f->proxy.hooks.fontDestroy(&f->proxy.hooks, f->font);
 }
 
 static xui_rect_t caret(fixture_t* f, int offset)

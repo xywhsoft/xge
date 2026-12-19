@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -35,21 +35,21 @@ static void record(const xui_text_item_t* item, xui_rect_t rect, uint32_t color)
 	}
 }
 
-static int draw(xui_proxy proxy, xui_draw_context target, const xui_text_item_t* item,
+static int draw(xui_test_hooks proxy, xui_draw_context target, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	record(item, rect, color);
 	return base_draw(proxy, target, item, rect, color, flags);
 }
 
-static int spans(xui_proxy proxy, xui_draw_context target, const xui_text_item_t* item,
+static int spans(xui_test_hooks proxy, xui_draw_context target, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* paint, int count)
 {
 	record(item, rect, color);
 	return base_spans(proxy, target, item, rect, color, flags, paint, count);
 }
 
-static int shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* result)
+static int shape(xui_test_hooks proxy, const xui_text_item_t* item, xui_text_shape_t* result)
 {
 	int status = base_shape(proxy, item, result);
 	/* W is unusually wide in A, while measured M remains the normal width. */
@@ -111,7 +111,7 @@ int main(void)
 {
 	const xui_context_desc_t desc = {.iSize = sizeof(desc),
 		.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context ctx = NULL;
 	xui_widget root = NULL, body = NULL, pinned = NULL, range = NULL;
 	xui_font a = NULL, b = NULL;
@@ -119,18 +119,18 @@ int main(void)
 	const uint32_t color = XUI_COLOR_RGBA(20, 70, 90, 255);
 	const xui_style_property_t style = {.iSize = sizeof(style), .sName = "codeedit.text.color",
 		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_COLOR, .iColor = color}};
-	xuiTestProxyInit(&proxy);
-	base_draw = proxy.tProxy.drawText;
-	base_spans = proxy.tProxy.drawTextSpans;
-	base_shape = proxy.tProxy.textShape;
-	proxy.tProxy.drawText = draw;
-	proxy.tProxy.drawTextSpans = spans;
-	proxy.tProxy.textShape = shape;
+	xuiTestRecorderInit(&proxy);
+	base_draw = proxy.hooks.drawText;
+	base_spans = proxy.hooks.drawTextSpans;
+	base_shape = proxy.hooks.textShape;
+	proxy.hooks.drawText = draw;
+	proxy.hooks.drawTextSpans = spans;
+	proxy.hooks.textShape = shape;
 	phase = "warm editors at default A and pin the second editor to A";
-	REQUIRE(xuiCreateEx(&desc, &ctx) == XUI_OK && xuiSetProxy(ctx, &proxy.tProxy) == XUI_OK &&
+	REQUIRE(xuiTestCreate(&proxy.hooks, &desc, &ctx) == XUI_OK &&
 		xuiInputViewport(ctx, 640, 320) == XUI_OK &&
-		proxy.tProxy.fontLoadFile(&proxy.tProxy, &a, "A.ttf", 16, 0) == XUI_OK &&
-		proxy.tProxy.fontLoadFile(&proxy.tProxy, &b, "B.ttf", 32, 0) == XUI_OK);
+		proxy.hooks.fontLoadFile(&proxy.hooks, &a, "A.ttf", 16, 0) == XUI_OK &&
+		proxy.hooks.fontLoadFile(&proxy.hooks, &b, "B.ttf", 32, 0) == XUI_OK);
 	wide_font = a;
 	REQUIRE(xuiSetDefaultFont(ctx, a) == XUI_OK &&
 		xuiWidgetCreate(ctx, &root) == XUI_OK &&
@@ -225,7 +225,7 @@ int main(void)
 done:
 	phase = "cleanup";
 	if (ctx) CHECK(xuiDestroyChecked(ctx) == XUI_OK);
-	if (a) proxy.tProxy.fontDestroy(&proxy.tProxy, a);
-	if (b) proxy.tProxy.fontDestroy(&proxy.tProxy, b);
+	if (a) proxy.hooks.fontDestroy(&proxy.hooks, a);
+	if (b) proxy.hooks.fontDestroy(&proxy.hooks, b);
 	return failures != 0;
 }

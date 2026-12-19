@@ -5,7 +5,7 @@
 #endif
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -408,13 +408,13 @@ int main(void)
 {
     int failed=0,checks=0,destroyed=0;
     xui_context context=NULL,other=NULL;xui_code_find_scope scope=NULL,next=NULL;
-    xui_widget root=NULL,a=NULL,b=NULL,c=NULL; xui_font font=NULL;xui_test_proxy_state_t state;
+    xui_widget root=NULL,a=NULL,b=NULL,c=NULL; xui_font font=NULL;xui_test_recorder_t state;
     xui_widget borrowed=NULL;
     activate_owner active={.refs=1},denied={.refs=1,.deny=true};
     xui_callback_owner_t owner={{&active,&activateOps},holdActivate,dropActivate};
     xui_callback_owner_t rejected={{&denied,&activateOps},holdActivate,dropActivate};
     xui_lifetime_link_t watch={0};
-    xuiTestProxyInit(&state);
+    xuiTestRecorderInit(&state);
 #if defined(XGE_XRT_HOST) && !defined(XGE_STATIC_BUILD)
     const xge_host_xrt_contract_t contract=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;
     CHECK(xgeHostXrtBind(&contract,resolve,NULL,NULL)==XGE_HOST_XRT_OK);
@@ -422,9 +422,9 @@ int main(void)
     xui_context_desc_t config;
     xuiContextDescDefault(&config);
     config.iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED;
-    CHECK(xuiCreateEx(&config,&context)==XUI_OK && xuiSetProxy(context,&state.tProxy)==XUI_OK);
+    CHECK(xuiTestCreate(&state.hooks, &config, &context)==XUI_OK);
     CHECK(xuiCreateEx(&config,&other)==XUI_OK);
-    CHECK(state.tProxy.fontLoadFile(&state.tProxy,&font,"find.ttf",14,0)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
+    CHECK(state.hooks.fontLoadFile(&state.hooks,&font,"find.ttf",14,0)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
     CHECK(xuiInputViewport(context,800,600)==XUI_OK && xuiWidgetCreate(context,&root)==XUI_OK && xuiSetRootWidget(context,root)==XUI_OK);
     CHECK(xuiWidgetSetRect(root,(xui_rect_t){0,0,800,600})==XUI_OK && editor(context,root,"alpha\n",&a)==XUI_OK && editor(context,root,"alpha alpha\n",&b)==XUI_OK);
     int navigation=checkConfiguredFind(context,root);
@@ -550,7 +550,7 @@ cleanup:
     if(scope)xuiCodeFindScopeDestroy(scope);
     if(context)xuiDestroy(context);
     if(other)xuiDestroy(other);
-    if(font)state.tProxy.fontDestroy(&state.tProxy,font);
+    if(font)state.hooks.fontDestroy(&state.hooks,font);
     if(!failed)printf("code_find_session passed: %d native checks; shared identity, target/focus, scoped navigation, current replacement/undo, stale offsets, editor-first/context-first cleanup and reentrant scope destruction\n",checks);
     return failed;
 }

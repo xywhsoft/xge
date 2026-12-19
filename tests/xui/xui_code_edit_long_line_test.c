@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -44,7 +44,7 @@ static double __nowMs(void)
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_code_edit_desc_t tDesc;
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL;
@@ -86,15 +86,15 @@ int main(void)
 	int iFailed = 0;
 
 	memset(&tState, 0, sizeof(tState));
-	xuiTestProxyInit(&tState);
-	xuiTestProxyEnableRetainedText(&tState);
+	xuiTestRecorderInit(&tState);
+	xuiTestRecorderEnableRetainedText(&tState);
 	sText = __buildLongLine();
 	CHECK(sText != NULL, "allocate long line");
 	iRet = xuiCreate(&pContext);
 	CHECK(iRet == XUI_OK && pContext != NULL, "create context");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	CHECK(iRet == XUI_OK, "set proxy");
-	iRet = tState.tProxy.fontLoadFile(&tState.tProxy, &pFont,
+	iRet = tState.hooks.fontLoadFile(&tState.hooks, &pFont,
 		"codeedit_long_line.ttf", 14.0f, 0);
 	CHECK(iRet == XUI_OK && pFont != NULL, "load font");
 	CHECK(xuiSetDefaultFont(pContext, pFont) == XUI_OK, "set default font");
@@ -120,13 +120,13 @@ int main(void)
 	CHECK(xuiLayout(pContext) == XUI_OK, "initial layout");
 	CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK, "initial update");
 	CHECK(xuiRender(pContext, pTarget, NULL, 0) == XUI_OK, "initial render");
-	iInitialShapeBytes = xuiTestProxyGetTextShapeBytes(&tState);
+	iInitialShapeBytes = xuiTestRecorderGetTextShapeBytes(&tState);
 	CHECK(iInitialShapeBytes >= LONG_LINE_BYTES,
 		"initial render must build the complete chunk cache");
-	CHECK(xuiTestProxyGetTextShapeRangeDrawCount(&tState) > 0,
+	CHECK(xuiTestRecorderGetTextShapeRangeDrawCount(&tState) > 0,
 		"initial render must draw retained chunk ranges");
 
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	CHECK(xuiCodeEditSetScroll(pCodeEdit, 500000.0f, 0.0f) == XUI_OK,
 		"set distant horizontal scroll");
 	CHECK(xuiCodeEditGetScroll(pCodeEdit, &fScrollX, NULL) == XUI_OK,
@@ -134,7 +134,7 @@ int main(void)
 	CHECK(fScrollX > 100000.0f, "long line must expose its full scroll width");
 	CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK, "scroll update");
 	CHECK(xuiRender(pContext, pTarget, NULL, 0) == XUI_OK, "scroll render");
-	CHECK(xuiTestProxyGetTextShapeBytes(&tState) < 4096u,
+	CHECK(xuiTestRecorderGetTextShapeBytes(&tState) < 4096u,
 		"scrolling an unchanged line must not reshape it");
 	pDocument = xuiCodeEditGetDocument(pCodeEdit);
 	pSelection = xuiCodeEditGetSelection(pCodeEdit);
@@ -142,7 +142,7 @@ int main(void)
 	CHECK(xuiCodeSelectionGotoOffset(pSelection, pDocument, iInsertOffset, 0) == XUI_OK,
 		"move caret into long line");
 	CHECK(xuiSetFocusWidget(pContext, pCodeEdit) == XUI_OK, "focus code edit");
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	iPaintFreedBefore = tState.iRetainedPaintFreed;
 	fStartMs = __nowMs();
 	iRet = xuiInputText(pContext, (uint32_t)'Z');
@@ -163,10 +163,10 @@ int main(void)
 	CHECK(xuiUpdate(pContext, 0.016f) == XUI_OK, "edit update");
 	CHECK(xuiRender(pContext, pTarget, NULL, 0) == XUI_OK, "edit render");
 	fRenderMs = __nowMs() - fStartMs;
-	iPatchShapeBytes = xuiTestProxyGetTextShapeBytes(&tState);
+	iPatchShapeBytes = xuiTestRecorderGetTextShapeBytes(&tState);
 	CHECK(iPatchShapeBytes > 0u && iPatchShapeBytes < PATCH_SHAPE_LIMIT,
 		"editing one location must reshape only neighbouring chunks");
-	CHECK(xuiTestProxyGetTextShapeRangeDrawCount(&tState) > 0,
+	CHECK(xuiTestRecorderGetTextShapeRangeDrawCount(&tState) > 0,
 		"edit render must draw retained chunk ranges");
 	fStartMs = __nowMs();
 	CHECK(xuiCodeDocumentInsert(pDocument, iInsertOffset + 1, "Q") == XUI_OK,
@@ -276,8 +276,8 @@ int main(void)
 cleanup:
 	if ( sScrollRepro != NULL ) xrtFree(sScrollRepro);
 	if ( sText != NULL ) xrtFree(sText);
-	if ( pTarget != NULL && tState.tProxy.surfaceDestroy != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pTarget != NULL && tState.hooks.surfaceDestroy != NULL ) {
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		iRet = xuiDestroyChecked(pContext);

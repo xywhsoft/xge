@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -22,7 +22,7 @@ static int saw_glyphs, glyph_clipped;
 #define OK(c) ((c) == XUI_OK)
 
 typedef struct margin_probe_t {
-	xui_proxy proxy;
+	xui_test_hooks proxy;
 	xui_rect_t paint[2], clip, event;
 	int paint_count[2], clipped, event_count, line;
 } margin_probe_t;
@@ -42,7 +42,7 @@ static void rect(const char* name, xui_rect_t got, xui_rect_t expected)
 	}
 }
 
-static int draw_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int draw_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t box, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
 	if (!saw_glyphs && item && item->sText && item->iTextSize >= 4 && !memcmp(item->sText, line, 4)) {
@@ -95,8 +95,8 @@ static void click(xui_context context, int x, int y, xui_widget capture)
 
 int main(void)
 {
-	xui_test_proxy_state_t proxy;
-	margin_probe_t probe = {.proxy = &proxy.tProxy};
+	xui_test_recorder_t proxy;
+	margin_probe_t probe = {.proxy = &proxy.hooks};
 	xui_context context;
 	xui_widget root, parent, editor, hbar, vbar;
 	xui_font font;
@@ -123,11 +123,11 @@ int main(void)
 		styles[i].tValue = (xui_style_value_t){.iSize = sizeof(xui_style_value_t),
 			.iType = XUI_STYLE_VALUE_COLOR, .iColor = colors[i]};
 	}
-	xuiTestProxyInit(&proxy);
-	base_spans = proxy.tProxy.drawTextSpans;
-	proxy.tProxy.drawTextSpans = draw_spans;
-	REQUIRE(OK(xuiCreate(&context)) && OK(xuiSetProxy(context, &proxy.tProxy)) && OK(xuiInputViewport(context, 500, 420)));
-	REQUIRE(OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "Padding.ttf", 16, 0)));
+	xuiTestRecorderInit(&proxy);
+	base_spans = proxy.hooks.drawTextSpans;
+	proxy.hooks.drawTextSpans = draw_spans;
+	REQUIRE(OK(xuiCreate(&context)) && OK(xuiTestRecord(context, &proxy.hooks)) && OK(xuiInputViewport(context, 500, 420)));
+	REQUIRE(OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "Padding.ttf", 16, 0)));
 	desc.pFont = font;
 	REQUIRE(OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiWidgetCreate(context, &parent)) &&
@@ -237,7 +237,7 @@ int main(void)
 		if (i == 0 && failures) return 1;
 	}
 	xuiDestroy(context);
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	printf("CodeEdit padding: %d mismatches\n", failures);
 	return failures ? 2 : 0;
 }

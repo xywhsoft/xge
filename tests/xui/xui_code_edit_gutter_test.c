@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,14 +78,14 @@ int main(void)
 	xui_context context;
 	xui_widget root, editor;
 	xui_font font;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context_desc_t context_desc = {.iSize = sizeof(context_desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = text};
 	xui_code_margin_desc_t custom = {.iSize = sizeof(custom), .iId = 99, .iKind = XUI_CODE_MARGIN_CUSTOM,
 		.fWidth = 14, .iFlags = XUI_CODE_MARGIN_VISIBLE | XUI_CODE_MARGIN_CLICKABLE, .onEvent = margin_event};
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreateEx(&context_desc, &context)) && OK(xuiSetProxy(context, &proxy.tProxy)));
-	REQUIRE(OK(xuiInputViewport(context, 420, 340)) && OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "Gutter.ttf", 16, 0)));
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&context_desc, &context)) && OK(xuiTestRecord(context, &proxy.hooks)));
+	REQUIRE(OK(xuiInputViewport(context, 420, 340)) && OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "Gutter.ttf", 16, 0)));
 	REQUIRE(OK(xuiWidgetCreate(context, &root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiSetRootWidget(context, root)));
 	desc.pFont = font;
 	REQUIRE(OK(xuiCodeEditCreate(context, &editor, &desc)) && OK(xuiWidgetAddChild(root, editor)));
@@ -146,7 +146,7 @@ int main(void)
 	REQUIRE(OK(xuiCodeFoldStateGetRange(folds, 0, &fold)) && !(fold.iFlags & XUI_CODE_FOLD_COLLAPSED));
 
 	xuiDestroy(context);
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	printf("CodeEdit gutter: %d checks, %d failures; real rows, drag and fold controls passed\n", checks, failures);
 	return failures ? 2 : 0;
 }

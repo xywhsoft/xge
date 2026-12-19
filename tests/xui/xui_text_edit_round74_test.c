@@ -1,12 +1,12 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget edit;
 	xui_font font;
@@ -78,9 +78,9 @@ int main(void)
 	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = text, .bWordWrap = 1};
 	xui_text_layout_desc_t wrap = {.iSize = sizeof(wrap), .sText = text, .iTextSize = -1,
 		.fMaxHeight = XUI_LAYOUT_UNBOUNDED, .iWrapMode = XUI_TEXT_WRAP_WORD};
-	xuiTestProxyInit(&f.proxy);
-	REQUIRE(OK(xuiCreateEx(&context, &f.context)) && OK(xuiSetProxy(f.context, &f.proxy.tProxy)) &&
-		OK(f.proxy.tProxy.fontLoadFile(&f.proxy.tProxy, &f.font, "test.ttf", 14.0f, 0)));
+	xuiTestRecorderInit(&f.proxy);
+	REQUIRE(OK(xuiCreateEx(&context, &f.context)) && OK(xuiTestRecord(f.context, &f.proxy.hooks)) &&
+		OK(f.proxy.hooks.fontLoadFile(&f.proxy.hooks, &f.font, "test.ttf", 14.0f, 0)));
 	desc.pFont = wrap.pFont = f.font;
 	REQUIRE(OK(xuiWidgetCreate(f.context, &root)) && OK(xuiSetRootWidget(f.context, root)) &&
 		OK(xuiInputViewport(f.context, 340, 220)) && OK(xuiWidgetSetRect(root, (xui_rect_t){0, 0, 340, 220})) &&
@@ -152,7 +152,7 @@ int main(void)
 cleanup:
 	if (layout) xuiTextLayoutDestroy(layout);
 	if (f.context) xuiDestroy(f.context);
-	if (f.font) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, f.font);
+	if (f.font) f.proxy.hooks.fontDestroy(&f.proxy.hooks, f.font);
 	printf("TextEdit Round 74: %d failures, setup=%s\n", failures, setup_failed ? "failed" : "ok");
 	return setup_failed ? 1 : failures ? 2 : 0;
 }

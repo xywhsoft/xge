@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -22,10 +22,10 @@ static int send_find_key(xui_context context, HWND window, int backward)
 	keys[VK_SHIFT] = keys[VK_LSHIFT] = backward ? 0x80 : 0;
 	if (!SetKeyboardState(keys)) return 0;
 	SendMessageW(window, WM_KEYDOWN, VK_F3, 0x003d0001L);
-	int ok = OK(xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	int ok = OK(xuiPumpInputRect(context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(context));
 	SendMessageW(window, WM_KEYUP, VK_F3, 0xc03d0001L);
-	ok = OK(xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	ok = OK(xuiPumpInputRect(context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(context)) && ok;
 	return SetKeyboardState(saved) && ok;
 }
@@ -54,7 +54,7 @@ static int frame(void* user)
 	xui_context context = NULL;
 	xui_widget editor = NULL;
 	xui_font font = NULL;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = "xx needle yy"};
 	xui_find_options_t options = {.iSize = sizeof(options), .sPattern = "needle",
 		.iFlags = XUI_FIND_WRAP};
@@ -62,9 +62,9 @@ static int frame(void* user)
 
 	REQUIRE(window && IsWindow(window));
 	ShowWindow(window, SW_HIDE);
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreate(&context)) && OK(xuiSetProxy(context, &proxy.tProxy)) &&
-		OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16.0f, 0)));
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreate(&context)) && OK(xuiTestRecord(context, &proxy.hooks)) &&
+		OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16.0f, 0)));
 	desc.pFont = font;
 	REQUIRE(OK(xuiSetViewportSize(context, WIDTH, HEIGHT)) &&
 		OK(xuiCodeEditCreate(context, &editor, &desc)) && OK(xuiSetRootWidget(context, editor)) &&
@@ -119,7 +119,7 @@ cleanup:
 		fprintf(stderr, "SETUP: CodeEdit context cleanup failed\n");
 		++setup_failures;
 	}
-	if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	if (font) proxy.hooks.fontDestroy(&proxy.hooks, font);
 	xgeQuit();
 	return XGE_OK;
 }

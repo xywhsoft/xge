@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -43,15 +43,15 @@ int main(void)
 	static const char text[] =
 		"row 0\nrow 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\n"
 		"row 8\nrow 9\nrow 10\nrow 11\nrow 12\nrow 13\nrow 14\nrow 15\n";
-	xui_test_proxy_state_t proxy;
-	xuiTestProxyInit(&proxy);
+	xui_test_recorder_t proxy;
+	xuiTestRecorderInit(&proxy);
 	xui_context context = NULL;
 	xui_widget root = NULL, editor = NULL;
 	xui_font font = NULL;
 	CHECK(OK(xuiCreate(&context)));
-	CHECK(OK(xuiSetProxy(context, &proxy.tProxy)));
+	CHECK(OK(xuiTestRecord(context, &proxy.hooks)));
 	CHECK(OK(xuiInputViewport(context, 640, 480)));
-	CHECK(OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "Viewport.ttf", 16, 0)));
+	CHECK(OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "Viewport.ttf", 16, 0)));
 	CHECK(OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)));
 	CHECK(OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = text, .pFont = font};
@@ -149,7 +149,7 @@ int main(void)
 	const char* normalized = xuiCodeEditGetText(editor);
 	CHECK(normalized && !memcmp(normalized, wrapped, size) && !strcmp(normalized + size, "\nnext\nlast"));
 	xuiDestroy(context);
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	puts("CodeEdit viewport passed: partial rows, scroll, folds, wrap, ghost rows, gutter, paint reentry, hidden editor and version.");
 	return 0;
 }

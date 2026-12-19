@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,7 +53,7 @@ static int __xuiPerfDispatch(xui_context pContext)
 
 int main(int argc, char** argv)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pTextEdit;
@@ -100,8 +100,8 @@ int main(int argc, char** argv)
 	sInputText = NULL;
 	iFailed = 0;
 	memset(&tState, 0, sizeof(tState));
-	xuiTestProxyInit(&tState);
-	xuiTestProxyEnableRetainedText(&tState);
+	xuiTestRecorderInit(&tState);
+	xuiTestRecorderEnableRetainedText(&tState);
 
 	sText = __xuiPerfBuildText(iTextBytes, 80);
 	XUI_PERF_CHECK(sText != NULL, "allocate multiline text");
@@ -109,9 +109,9 @@ int main(int argc, char** argv)
 	XUI_PERF_CHECK(sInputText != NULL, "allocate input text");
 	iRet = xuiCreate(&pContext);
 	XUI_PERF_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_PERF_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, "text_input_perf.ttf", 14.0f, 0);
+	iRet = tState.hooks.fontLoadFile(&tState.hooks, &pFont, "text_input_perf.ttf", 14.0f, 0);
 	XUI_PERF_CHECK(iRet == XUI_OK && pFont != NULL, "font load");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_PERF_CHECK(iRet == XUI_OK, "default font");
@@ -171,7 +171,7 @@ int main(int argc, char** argv)
 	XUI_PERF_CHECK(iRet == XUI_OK, "text drag begin dispatch");
 	iRet = xuiRender(pContext, pTarget, NULL, 0);
 	XUI_PERF_CHECK(iRet == XUI_OK, "text drag begin render");
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	fStartMs = __xuiPerfNowMs();
 	for ( i = 0; i < iMoves; i++ ) {
 		float fX = 48.0f + (float)((i * 37) % 820);
@@ -191,17 +191,17 @@ int main(int argc, char** argv)
 	iRet = xuiTextEditGetSelection(pTextEdit, &iStart, &iEnd);
 	XUI_PERF_CHECK(iRet == XUI_OK && iEnd > iStart, "text drag selection");
 	printf("TextEdit counters: measure=%d shape=%d retained_draw=%d\n",
-		xuiTestProxyGetTextMeasureCount(&tState), xuiTestProxyGetTextShapeCount(&tState),
-		xuiTestProxyGetTextShapeRangeDrawCount(&tState));
-	XUI_PERF_CHECK(xuiTestProxyGetTextMeasureCount(&tState) == 0,
+		xuiTestRecorderGetTextMeasureCount(&tState), xuiTestRecorderGetTextShapeCount(&tState),
+		xuiTestRecorderGetTextShapeRangeDrawCount(&tState));
+	XUI_PERF_CHECK(xuiTestRecorderGetTextMeasureCount(&tState) == 0,
 		"text drag must not remeasure prefixes");
-	XUI_PERF_CHECK(xuiTestProxyGetTextShapeCount(&tState) == 0,
+	XUI_PERF_CHECK(xuiTestRecorderGetTextShapeCount(&tState) == 0,
 		"text drag must reuse visible line shapes");
-	XUI_PERF_CHECK(xuiTestProxyGetTextShapeRangeDrawCount(&tState) > 0,
+	XUI_PERF_CHECK(xuiTestRecorderGetTextShapeRangeDrawCount(&tState) > 0,
 		"text drag must use retained shape painting");
 	iRet = xuiTextEditSetSelection(pTextEdit, 0, 0);
 	XUI_PERF_CHECK(iRet == XUI_OK, "text typing cursor");
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	fStartMs = __xuiPerfNowMs();
 	for ( i = 0; i < iTypingCount; i++ ) {
 		iRet = xuiInputText(pContext, (uint32_t)('a' + i));
@@ -213,10 +213,10 @@ int main(int argc, char** argv)
 	}
 	fTextTypingMs = __xuiPerfNowMs() - fStartMs;
 	printf("TextEdit typing counters: measure=%d shape=%d shape_bytes=%zu retained_draw=%d\n",
-		xuiTestProxyGetTextMeasureCount(&tState), xuiTestProxyGetTextShapeCount(&tState),
-		xuiTestProxyGetTextShapeBytes(&tState),
-		xuiTestProxyGetTextShapeRangeDrawCount(&tState));
-	XUI_PERF_CHECK(xuiTestProxyGetTextShapeBytes(&tState) < (size_t)iTextBytes,
+		xuiTestRecorderGetTextMeasureCount(&tState), xuiTestRecorderGetTextShapeCount(&tState),
+		xuiTestRecorderGetTextShapeBytes(&tState),
+		xuiTestRecorderGetTextShapeRangeDrawCount(&tState));
+	XUI_PERF_CHECK(xuiTestRecorderGetTextShapeBytes(&tState) < (size_t)iTextBytes,
 		"text typing must not reshape the full document");
 	XUI_PERF_CHECK(strncmp(xuiTextEditGetText(pTextEdit), "abcdefgh", 8) == 0,
 		"text typing content");
@@ -242,7 +242,7 @@ int main(int argc, char** argv)
 	XUI_PERF_CHECK(iRet == XUI_OK, "input drag begin dispatch");
 	iRet = xuiRender(pContext, pTarget, NULL, 0);
 	XUI_PERF_CHECK(iRet == XUI_OK, "input drag begin render");
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	fStartMs = __xuiPerfNowMs();
 	for ( i = 0; i < iMoves; i++ ) {
 		float fX = 24.0f + (float)((i * 41) % 900);
@@ -259,19 +259,19 @@ int main(int argc, char** argv)
 	iRet = __xuiPerfDispatch(pContext);
 	XUI_PERF_CHECK(iRet == XUI_OK, "input drag end dispatch");
 	printf("Input counters: measure=%d shape=%d retained_draw=%d\n",
-		xuiTestProxyGetTextMeasureCount(&tState), xuiTestProxyGetTextShapeCount(&tState),
-		xuiTestProxyGetTextShapeRangeDrawCount(&tState));
-	XUI_PERF_CHECK(xuiTestProxyGetTextMeasureCount(&tState) == 0,
+		xuiTestRecorderGetTextMeasureCount(&tState), xuiTestRecorderGetTextShapeCount(&tState),
+		xuiTestRecorderGetTextShapeRangeDrawCount(&tState));
+	XUI_PERF_CHECK(xuiTestRecorderGetTextMeasureCount(&tState) == 0,
 		"input drag must not remeasure prefixes");
-	XUI_PERF_CHECK(xuiTestProxyGetTextShapeCount(&tState) == 0,
+	XUI_PERF_CHECK(xuiTestRecorderGetTextShapeCount(&tState) == 0,
 		"input drag must reuse the full text shape");
-	XUI_PERF_CHECK(xuiTestProxyGetTextShapeRangeDrawCount(&tState) > 0,
+	XUI_PERF_CHECK(xuiTestRecorderGetTextShapeRangeDrawCount(&tState) > 0,
 		"input drag must use retained shape painting");
 
 	iInputOriginalLength = (int)strlen(xuiInputGetText(pInput));
 	iRet = xuiInputSetSelection(pInput, 0, 0);
 	XUI_PERF_CHECK(iRet == XUI_OK, "input typing cursor");
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	fStartMs = __xuiPerfNowMs();
 	for ( i = 0; i < iTypingCount; i++ ) {
 		iRet = xuiInputText(pContext, (uint32_t)('a' + i));
@@ -283,16 +283,16 @@ int main(int argc, char** argv)
 	}
 	fInputTypingMs = __xuiPerfNowMs() - fStartMs;
 	printf("Input typing counters: measure=%d shape=%d shape_bytes=%zu retained_draw=%d\n",
-		xuiTestProxyGetTextMeasureCount(&tState), xuiTestProxyGetTextShapeCount(&tState),
-		xuiTestProxyGetTextShapeBytes(&tState),
-		xuiTestProxyGetTextShapeRangeDrawCount(&tState));
-	XUI_PERF_CHECK(xuiTestProxyGetTextMeasureCount(&tState) == 0,
+		xuiTestRecorderGetTextMeasureCount(&tState), xuiTestRecorderGetTextShapeCount(&tState),
+		xuiTestRecorderGetTextShapeBytes(&tState),
+		xuiTestRecorderGetTextShapeRangeDrawCount(&tState));
+	XUI_PERF_CHECK(xuiTestRecorderGetTextMeasureCount(&tState) == 0,
 		"input typing must not measure prefixes");
-	XUI_PERF_CHECK(xuiTestProxyGetTextShapeBytes(&tState) < (size_t)iInputBytes,
+	XUI_PERF_CHECK(xuiTestRecorderGetTextShapeBytes(&tState) < (size_t)iInputBytes,
 		"input typing must reshape bounded chunks");
 	XUI_PERF_CHECK(strncmp(xuiInputGetText(pInput), "abcdefghabcdefgh", 16) == 0,
 		"input typing content");
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	iRet = xuiInputUndo(pInput);
 	XUI_PERF_CHECK(iRet == XUI_OK && (int)strlen(xuiInputGetText(pInput)) == iInputOriginalLength,
 		"input typing undo");
@@ -304,7 +304,7 @@ int main(int argc, char** argv)
 		"input typing redo");
 	iRet = xuiRender(pContext, pTarget, NULL, 0);
 	XUI_PERF_CHECK(iRet == XUI_OK, "input redo render");
-	XUI_PERF_CHECK(xuiTestProxyGetTextShapeBytes(&tState) < (size_t)iInputBytes,
+	XUI_PERF_CHECK(xuiTestRecorderGetTextShapeBytes(&tState) < (size_t)iInputBytes,
 		"input undo and redo must reshape bounded chunks");
 
 	sText = __xuiPerfBuildText(iInputBytes, iInputBytes + 1);
@@ -317,7 +317,7 @@ int main(int argc, char** argv)
 	XUI_PERF_CHECK(iRet == XUI_OK, "single-line text focus");
 	iRet = xuiRender(pContext, pTarget, NULL, 0);
 	XUI_PERF_CHECK(iRet == XUI_OK, "single-line warm render");
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	fStartMs = __xuiPerfNowMs();
 	for ( i = 0; i < 3; i++ ) {
 		int iPosition = (i == 0) ? 0 : ((i == 1) ? iInputBytes / 2 : iInputBytes);
@@ -332,16 +332,16 @@ int main(int argc, char** argv)
 	}
 	fSingleLineTypingMs = __xuiPerfNowMs() - fStartMs;
 	printf("TextEdit single-line counters: measure=%d shape=%d shape_bytes=%zu retained_draw=%d\n",
-		xuiTestProxyGetTextMeasureCount(&tState), xuiTestProxyGetTextShapeCount(&tState),
-		xuiTestProxyGetTextShapeBytes(&tState),
-		xuiTestProxyGetTextShapeRangeDrawCount(&tState));
-	XUI_PERF_CHECK(xuiTestProxyGetTextMeasureCount(&tState) == 0,
+		xuiTestRecorderGetTextMeasureCount(&tState), xuiTestRecorderGetTextShapeCount(&tState),
+		xuiTestRecorderGetTextShapeBytes(&tState),
+		xuiTestRecorderGetTextShapeRangeDrawCount(&tState));
+	XUI_PERF_CHECK(xuiTestRecorderGetTextMeasureCount(&tState) == 0,
 		"single-line editing must not measure prefixes");
 	printf("TextEdit %d-byte single line: 3 edit frames %.3f ms (%.3f ms/frame)\n",
 		iInputBytes, fSingleLineTypingMs, fSingleLineTypingMs / 3.0);
-	XUI_PERF_CHECK(xuiTestProxyGetTextShapeBytes(&tState) < (size_t)iInputBytes,
+	XUI_PERF_CHECK(xuiTestRecorderGetTextShapeBytes(&tState) < (size_t)iInputBytes,
 		"single-line editing must reshape bounded chunks");
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	iRet = xuiTextEditUndo(pTextEdit);
 	XUI_PERF_CHECK(iRet == XUI_OK, "single-line edit undo");
 	iRet = xuiRender(pContext, pTarget, NULL, 0);
@@ -350,7 +350,7 @@ int main(int argc, char** argv)
 	XUI_PERF_CHECK(iRet == XUI_OK, "single-line edit redo");
 	iRet = xuiRender(pContext, pTarget, NULL, 0);
 	XUI_PERF_CHECK(iRet == XUI_OK, "single-line redo render");
-	XUI_PERF_CHECK(xuiTestProxyGetTextShapeBytes(&tState) < (size_t)iInputBytes,
+	XUI_PERF_CHECK(xuiTestRecorderGetTextShapeBytes(&tState) < (size_t)iInputBytes,
 		"single-line undo and redo must reshape bounded chunks");
 
 	printf("TextEdit %d bytes (%s): %d drag frames %.3f ms (%.3f ms/frame)\n",
@@ -367,9 +367,9 @@ cleanup:
 	if ( sInputText != NULL ) xrtFree(sInputText);
 	if ( sText != NULL ) xrtFree(sText);
 	if ( pContext != NULL ) xuiDestroy(pContext);
-	if ( pTarget != NULL && tState.tProxy.surfaceDestroy != NULL )
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
-	if ( pFont != NULL && tState.tProxy.fontDestroy != NULL )
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	if ( pTarget != NULL && tState.hooks.surfaceDestroy != NULL )
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
+	if ( pFont != NULL && tState.hooks.fontDestroy != NULL )
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	return iFailed ? 1 : 0;
 }

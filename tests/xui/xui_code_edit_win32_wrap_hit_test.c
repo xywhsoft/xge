@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -14,7 +14,7 @@ typedef struct fixture_t {
 	xui_context context;
 	xui_widget editor;
 	xui_font font;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 } fixture_t;
 
 static int checks, failures, setup_failures, ran;
@@ -32,7 +32,7 @@ static const char* const ghost_fragments[] = {"ghostHead", "ghost\xd7\x90\xd7\x9
 static int mouse(const fixture_t* f, UINT msg, WPARAM buttons, POINT point)
 {
 	SendMessageW(f->window, msg, buttons, MAKELPARAM(point.x, point.y));
-	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->context));
 }
 
@@ -40,14 +40,14 @@ static int key(const fixture_t* f, UINT vk)
 {
 	UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
 	SendMessageW(f->window, WM_KEYDOWN, vk, (LPARAM)(0x01000001u | (scan << 16)));
-	int ok = OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	int ok = OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->context));
 	SendMessageW(f->window, WM_KEYUP, vk, (LPARAM)(0xc1000001u | (scan << 16)));
-	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->context)) && ok;
 }
 
-static int draw_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int draw_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if (color == XUI_COLOR_RGBA(100, 116, 139, 170)) {
@@ -294,11 +294,11 @@ static void run(HWND window)
 	float scroll_y;
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc),
 		.sText = "ab-cdefghijklmnopqrstuvwxyz0123456789\nsecond logical line", .bWordWrap = 1};
-	xuiTestProxyInit(&f.proxy);
-	original_draw_text = f.proxy.tProxy.drawText;
-	f.proxy.tProxy.drawText = draw_text;
-	REQUIRE(OK(xuiCreate(&f.context)) && OK(xuiSetProxy(f.context, &f.proxy.tProxy)) &&
-		OK(f.proxy.tProxy.fontLoadFile(&f.proxy.tProxy, &f.font, "test.ttf", 16.0f, 0)));
+	xuiTestRecorderInit(&f.proxy);
+	original_draw_text = f.proxy.hooks.drawText;
+	f.proxy.hooks.drawText = draw_text;
+	REQUIRE(OK(xuiCreate(&f.context)) && OK(xuiTestRecord(f.context, &f.proxy.hooks)) &&
+		OK(f.proxy.hooks.fontLoadFile(&f.proxy.hooks, &f.font, "test.ttf", 16.0f, 0)));
 	desc.pFont = f.font;
 	REQUIRE(OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) &&
 		OK(xuiWidgetCreate(f.context, &root)) && OK(xuiSetRootWidget(f.context, root)) &&
@@ -376,7 +376,7 @@ static void run(HWND window)
 
 cleanup:
 	if (f.context) CHECK(OK(xuiDestroyChecked(f.context)));
-	if (f.font) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, f.font);
+	if (f.font) f.proxy.hooks.fontDestroy(&f.proxy.hooks, f.font);
 }
 
 static int frame(void* user)

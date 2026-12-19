@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -74,17 +74,17 @@ int main(void)
 {
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	const xui_text_edit_desc_t text = {.iSize = sizeof(text), .sText = "x\xc3\xa9"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context ctx = NULL;
 	xui_font font = NULL;
 	xui_widget root = NULL, editor = NULL, window, query, replace, regex, scoped, prev, next, current, all;
 
 	phase = "setup";
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	REQUIRE(xuiCreateEx(&desc, &ctx) == XUI_OK);
-	REQUIRE(xuiSetProxy(ctx, &proxy.tProxy) == XUI_OK);
+	REQUIRE(xuiTestRecord(ctx, &proxy.hooks) == XUI_OK);
 	REQUIRE(xuiSetLanguage(ctx, XUI_LANGUAGE_EN) == XUI_OK);
-	REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "find.ttf", 16, 0) == XUI_OK);
+	REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "find.ttf", 16, 0) == XUI_OK);
 	REQUIRE(xuiSetDefaultFont(ctx, font) == XUI_OK);
 	REQUIRE(xuiInputViewport(ctx, 920, 680) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(ctx, &root) == XUI_OK && xuiSetRootWidget(ctx, root) == XUI_OK);
@@ -221,7 +221,7 @@ int main(void)
 
 done:
 	if ( ctx && xuiDestroyChecked(ctx) != XUI_OK ) ++guard_failures;
-	if ( font ) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	if ( font ) proxy.hooks.fontDestroy(&proxy.hooks, font);
 	printf("TextEdit Find input: %d checks, %d regressions, %d guard failures\n",
 		checks, regressions, guard_failures);
 	return guard_failures ? 2 : regressions ? 1 : 0;

@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -439,7 +439,7 @@ static int test_interrupted_ime(void)
 	const xui_rect_i_t full = {0, 0, 520, 320};
 	xui_context_desc_t context = {.iSize = sizeof(context), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context ctx = NULL;
 	xui_widget root = NULL, edit = NULL;
 	xui_surface target = NULL;
@@ -451,10 +451,10 @@ static int test_interrupted_ime(void)
 	char oversized[2048];
 	memset(oversized, 'w', sizeof(oversized) - 1);
 	oversized[sizeof(oversized) - 1] = '\0';
-	xuiTestProxyInit(&proxy);
-	xuiTestProxyEnableFrameClock(&proxy, 0);
-	XUI_TEST_CHECK(xuiCreateEx(&context, &ctx) == XUI_OK && xuiSetProxy(ctx, &proxy.tProxy) == XUI_OK &&
-		proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK &&
+	xuiTestRecorderInit(&proxy);
+	xuiTestRecorderEnableFrameClock(&proxy, 0);
+	XUI_TEST_CHECK(xuiTestCreate(&proxy.hooks, &context, &ctx) == XUI_OK &&
+		proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK &&
 		xuiSetDefaultFont(ctx, font) == XUI_OK &&
 		xuiWidgetCreate(ctx, &root) == XUI_OK && xuiSetRootWidget(ctx, root) == XUI_OK &&
 		xuiWidgetSetRect(root, (xui_rect_t){0, 0, 520, 320}) == XUI_OK &&
@@ -547,9 +547,9 @@ static int test_interrupted_ime(void)
 cleanup:
 	if ( in_budget ) (void)xrtAllocationBudgetLeave(&scope);
 	if ( budget ) xrtAllocationBudgetFree(budget);
-	if ( target ) proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+	if ( target ) proxy.hooks.surfaceDestroy(&proxy.hooks, target);
 	if ( ctx ) xuiDestroy(ctx);
-	if ( font ) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	if ( font ) proxy.hooks.fontDestroy(&proxy.hooks, font);
 	printf("CodeEdit interrupted IME: %d/%d checks passed; setup=%s\n",
 		checks - failed, checks, iFailed ? "failed" : "ok");
 	return iFailed ? 2 : failed ? 1 : 0;
@@ -557,7 +557,7 @@ cleanup:
 
 static int __xuiCodeEditCheckHiddenScroll(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL, pHost = NULL, pEdit = NULL;
 	xui_font pFont = NULL;
@@ -569,9 +569,9 @@ static int __xuiCodeEditCheckHiddenScroll(void)
 			"Line 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8\n"
 			"Line 9\nLine 10\nLine 11\nLine 12\nLine 13\nLine 14\nLine 15\n"
 	};
-	xuiTestProxyInit(&tState);
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
-		tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, "codeedit.ttf", 14.0f, 0) == XUI_OK &&
+	xuiTestRecorderInit(&tState);
+	XUI_TEST_CHECK(xuiTestCreate(&tState.hooks, NULL, &pContext) == XUI_OK &&
+		tState.hooks.fontLoadFile(&tState.hooks, &pFont, "codeedit.ttf", 14.0f, 0) == XUI_OK &&
 		xuiSetDefaultFont(pContext, pFont) == XUI_OK && xuiInputViewport(pContext, 900, 600) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pHost) == XUI_OK && xuiWidgetAddChild(pRoot, pHost) == XUI_OK &&
@@ -603,7 +603,7 @@ static int __xuiCodeEditCheckHiddenScroll(void)
 		fScrollX == 0.0f && fScrollY == 0.0f, "reset cancels hidden offset");
 cleanup:
 	if ( pContext ) xuiDestroy(pContext);
-	if ( pFont ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	if ( pFont ) tState.hooks.fontDestroy(&tState.hooks, pFont);
 	return iFailed;
 }
 
@@ -614,7 +614,7 @@ int main(int argc, char** argv)
 	if ( argc != 1 ) return 2;
 	if ( __xuiCodeEditCheckHiddenScroll() ) return 1;
 
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_code_edit_find_activate_t tFindActivate;
 	xui_code_edit_diagnostic_hover_t tDiagnosticHover;
 	xui_context pContext;
@@ -789,15 +789,15 @@ int main(int argc, char** argv)
 	iBracketBorderColor = XUI_COLOR_RGBA(18, 94, 181, 233);
 	iBracketUnmatchedColor = XUI_COLOR_RGBA(215, 38, 61, 249);
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
-	xuiTestProxyEnableFrameClock(&tState, 1.0);
+	xuiTestRecorderInit(&tState);
+	xuiTestRecorderEnableFrameClock(&tState, 1.0);
 	fPointerCharWidth = 14.0f * 0.5f;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, "codeedit.ttf", 14.0f, 0);
+	iRet = tState.hooks.fontLoadFile(&tState.hooks, &pFont, "codeedit.ttf", 14.0f, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -1283,7 +1283,7 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(iRet == XUI_OK, "unicode render");
 	XUI_TEST_CHECK(tState.iFrameRequestCount > 0 && tState.fLastFrameDelay > 0.40f &&
 		tState.fLastFrameDelay <= 0.53f, "focused caret schedules on-demand frame");
-	xuiTestProxySetClockSeconds(&tState, 1.54);
+	xuiTestRecorderSetClockSeconds(&tState, 1.54);
 	iRet = xuiUpdate(pContext, 0.016f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "caret monotonic clock update");
 	tState.iFrameRequestCount = 0;
@@ -2610,7 +2610,7 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiCodeEditGetText(pToyEdit), "obj.") == 0 &&
 		tInputState.iPreviewCalls == 2 && tInputState.iCommittedCalls == 1,
 		"preview input action consumes comma without a committed event");
-	iRet = xuiTestProxySetClipboardText(&tState, "paste");
+	iRet = xuiTestRecorderSetClipboardText(&tState, "paste");
 	XUI_TEST_CHECK(iRet == XUI_OK, "automation paste clipboard");
 	iRet = __xuiCodeEditDispatchKey(pContext, 'V', XUI_MOD_CTRL);
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiCodeEditGetText(pToyEdit), "obj.paste") == 0 &&
@@ -2931,10 +2931,10 @@ cleanup:
 	if ( pFindScope != NULL ) xuiCodeFindScopeDestroy(pFindScope);
 	if ( pBracketEdit != NULL ) { xuiWidgetDestroy(pBracketEdit); pBracketEdit = NULL; }
 	if ( pTabIndentEdit != NULL ) { xuiWidgetDestroy(pTabIndentEdit); pTabIndentEdit = NULL; }
-	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pTarget != NULL ) tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	xuiDestroy(pContext);
 	xuiCodeThemeDestroy(pOverrideTheme);
-	if ( pFont != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	if ( pFont != NULL ) tState.hooks.fontDestroy(&tState.hooks, pFont);
 	if ( iFailed ) return 1;
 	printf("xui_code_edit_test passed\n");
 	return 0;

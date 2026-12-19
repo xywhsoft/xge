@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +13,7 @@ static const char header[] = UTF8_RUN UTF8_RUN UTF8_RUN UTF8_RUN UTF8_RUN UTF8_R
 	UTF8_RUN UTF8_RUN UTF8_RUN UTF8_RUN UTF8_RUN UTF8_RUN;
 static const char tail[] = "\nfolded \xe4\xb8\xad\nvisible";
 
-static int check_copy(xui_context context, xui_widget editor, xui_test_proxy_state_t* proxy,
+static int check_copy(xui_context context, xui_widget editor, xui_test_recorder_t* proxy,
 	const char* text, int wrap)
 {
 	xui_code_document document = xuiCodeEditGetDocument(editor);
@@ -50,13 +50,13 @@ static int check_copy(xui_context context, xui_widget editor, xui_test_proxy_sta
 		REQUIRE(anchor_rect.fX >= bounds.fX && anchor_rect.fX < bounds.fX + bounds.fW);
 	}
 
-	REQUIRE(OK(xuiTestProxySetClipboardText(proxy, "untouched")));
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(proxy, "untouched")));
 	REQUIRE(OK(xuiInputKeyDown(context, 'C', XUI_MOD_CTRL)) && OK(xuiDispatchPendingEvents(context)));
 	REQUIRE(OK(xuiInputKeyUp(context, 'C', XUI_MOD_CTRL)) && OK(xuiDispatchPendingEvents(context)));
 	REQUIRE(OK(xuiCodeEditGetScroll(editor, &x_after, &y_after)) &&
 		OK(xuiCodeSelectionGetState(model, &selection)) &&
 		OK(xuiCodeFoldStateIsLineVisible(folds, 1, &line_visible)));
-	const char* clipboard = xuiTestProxyGetClipboardText(proxy);
+	const char* clipboard = xuiTestRecorderGetClipboardText(proxy);
 	size_t bytes = strlen(clipboard);
 	int exact = bytes == expected_bytes && memcmp(clipboard, text + caret, bytes) == 0;
 	int unchanged = selection.iAnchorOffset == anchor && selection.iCaretOffset == caret &&
@@ -71,7 +71,7 @@ static int check_copy(xui_context context, xui_widget editor, xui_test_proxy_sta
 int main(void)
 {
 	char text[sizeof(header) + sizeof(tail) - 1];
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget root, editor;
 	xui_font font;
@@ -82,10 +82,10 @@ int main(void)
 
 	memcpy(text, header, sizeof(header) - 1);
 	memcpy(text + sizeof(header) - 1, tail, sizeof(tail));
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreateEx(&context_desc, &context)) && OK(xuiSetProxy(context, &proxy.tProxy)));
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&context_desc, &context)) && OK(xuiTestRecord(context, &proxy.hooks)));
 	REQUIRE(OK(xuiInputViewport(context, 320, 240)) &&
-		OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "CopyScroll.ttf", 16, 0)));
+		OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "CopyScroll.ttf", 16, 0)));
 	desc.pFont = font;
 	REQUIRE(OK(xuiWidgetCreate(context, &root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiSetRootWidget(context, root)) && OK(xuiCodeEditCreate(context, &editor, &desc)) &&
@@ -96,7 +96,7 @@ int main(void)
 	failures += check_copy(context, editor, &proxy, text, 0);
 
 	xuiDestroy(context);
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	printf("CodeEdit copy scroll: cases=2 failures=%d\n", failures);
 	return failures ? 2 : 0;
 }

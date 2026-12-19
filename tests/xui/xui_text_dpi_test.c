@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -9,7 +9,7 @@
 	iFailed = 1; goto cleanup; } } while ( 0 )
 
 static xui_context g_pContext;
-static xui_proxy_t g_tBase;
+static xui_test_hooks_t g_tBase;
 static int g_iMetrics, g_iShapes, g_iFailure;
 static xui_text_layout g_pReentry;
 static xui_text_layout_desc_t g_tDesc;
@@ -21,7 +21,7 @@ static float textLineHeight(void)
 	return 10.0f + 4.0f * (xuiGetVirtualDpi(g_pContext) - 1.0f);
 }
 
-static int textMetrics(xui_proxy pProxy, xui_font pFont, xui_font_metrics_t* pMetrics)
+static int textMetrics(xui_test_hooks hooks, xui_font pFont, xui_font_metrics_t* pMetrics)
 {
 	int iRet;
 	g_iMetrics++;
@@ -32,7 +32,7 @@ static int textMetrics(xui_proxy pProxy, xui_font pFont, xui_font_metrics_t* pMe
 		g_iNestedResult = xuiTextLayoutReset(g_pReentry, &g_tDesc);
 		g_pReentry = NULL;
 	}
-	iRet = g_tBase.fontGetMetrics(pProxy, pFont, pMetrics);
+	iRet = g_tBase.fontGetMetrics(hooks, pFont, pMetrics);
 	if ( iRet != XUI_OK ) return iRet;
 	/* A DPI-sensitive proxy may change hinting metrics, but font pixels stay four. */
 	if ( pMetrics->fSize != 4.0f ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -42,12 +42,12 @@ static int textMetrics(xui_proxy pProxy, xui_font pFont, xui_font_metrics_t* pMe
 	return XUI_OK;
 }
 
-static int textShape(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_text_shape_t* pShape)
+static int textShape(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_text_shape_t* pShape)
 {
 
 	int i, iRet;
 	g_iShapes++;
-	iRet = g_tBase.textShape(pProxy, pTextItem, pShape);
+	iRet = g_tBase.textShape(hooks, pTextItem, pShape);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( g_iFailure == 2 ) return XUI_ERROR_BACKEND_FAILED;
 	pShape->fWidth = 0;
@@ -66,11 +66,11 @@ static int textShape(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_tex
 	return XUI_OK;
 }
 
-static int textMeasure(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
+static int textMeasure(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	int iRet = g_tBase.textMeasure(pProxy, pTextItem, pSize);
+	int iRet = g_tBase.textMeasure(hooks, pTextItem, pSize);
 	if ( iRet == XUI_OK ) pSize->fX += (float)strlen(sText) * 4 * (xuiGetVirtualDpi(g_pContext) - 1);
 	return iRet;
 }
@@ -78,7 +78,7 @@ static int textMeasure(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_v
 int main(void)
 {
 	const float arrDpi[] = {1.25f, 1.5f, 2.0f, 1.0f, 1.0f, 2.0f};
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_text_layout arrLayouts[6] = {0};
 	const char* arrText[6] = {0};
 	xui_font pFont = NULL;
@@ -90,13 +90,12 @@ int main(void)
 	float fPreviousDpi = 1;
 	int i, j, k, iMetrics, iShapes, iDraws, iLines;
 	int iFailed = 0;
-	xuiTestProxyInit(&tState);
-	g_tBase = tState.tProxy;
-	tState.tProxy.fontGetMetrics = textMetrics;
-	tState.tProxy.textShape = textShape;
-	CHECK(xuiCreate(&g_pContext) == XUI_OK);
-	CHECK(xuiSetProxy(g_pContext, &tState.tProxy) == XUI_OK);
-	CHECK(tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, NULL, 4.0f, 0) == XUI_OK);
+	xuiTestRecorderInit(&tState);
+	g_tBase = tState.hooks;
+	tState.hooks.fontGetMetrics = textMetrics;
+	tState.hooks.textShape = textShape;
+	CHECK(xuiTestCreate(&tState.hooks, NULL, &g_pContext) == XUI_OK);
+	CHECK(tState.hooks.fontLoadFile(&tState.hooks, &pFont, NULL, 4.0f, 0) == XUI_OK);
 	CHECK(xuiTestSurfaceCreate(&tState, &pTarget, 32, 256, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
 	memset(&g_tDesc, 0, sizeof(g_tDesc));
 	g_tDesc.iSize = sizeof(g_tDesc);
@@ -192,10 +191,9 @@ int main(void)
 	}
 	xuiDestroy(g_pContext);
 	g_pContext = NULL;
-	tState.tProxy.textShape = NULL;
-	tState.tProxy.textMeasure = textMeasure;
-	CHECK(xuiCreate(&g_pContext) == XUI_OK);
-	CHECK(xuiSetProxy(g_pContext, &tState.tProxy) == XUI_OK);
+	tState.bGraphemeClusters = 1;
+	tState.hooks.textMeasure = textMeasure;
+	CHECK(xuiTestCreate(&tState.hooks, NULL, &g_pContext) == XUI_OK);
 	g_tDesc.sText = "ab";
 	g_tDesc.fMaxHeight = 0;
 	CHECK(xuiTextLayoutCreate(g_pContext, &arrLayouts[0], &g_tDesc) == XUI_OK);
@@ -204,17 +202,19 @@ int main(void)
 	CHECK(xuiSetVirtualDpi(g_pContext, 2) == XUI_OK);
 	tSize = xuiTextLayoutGetSize(arrLayouts[0]);
 	CHECK(tSize.fX == 12 && tSize.fY == 14);
-	CHECK(g_iMetrics == iMetrics + 2 && g_iShapes == iShapes);
+	CHECK(g_iMetrics == iMetrics + 1 && g_iShapes == iShapes + 1);
 	CHECK(xuiTextLayoutDraw(arrLayouts[0], pTarget, tRect, XUI_COLOR_WHITE, 0) == XUI_OK);
-	CHECK(g_iMetrics == iMetrics + 2);
+	CHECK(g_iMetrics == iMetrics + 1);
 	xuiTextLayoutDestroy(arrLayouts[0]);
 	arrLayouts[0] = NULL;
 	xuiDestroy(g_pContext);
 	g_pContext = NULL;
 
-	/* DPI-independent proxy pixels must not acquire a second scale factor. */
-	CHECK(xuiCreate(&g_pContext) == XUI_OK);
-	CHECK(xuiSetProxy(g_pContext, &g_tBase) == XUI_OK);
+	/* DPI-independent logical pixels must not acquire a second scale factor. */
+	tState.hooks.fontGetMetrics = g_tBase.fontGetMetrics;
+	tState.hooks.textShape = g_tBase.textShape;
+	tState.hooks.textMeasure = g_tBase.textMeasure;
+	CHECK(xuiTestCreate(&tState.hooks, NULL, &g_pContext) == XUI_OK);
 	CHECK(xuiTextLayoutCreate(g_pContext, &arrLayouts[0], &g_tDesc) == XUI_OK);
 	CHECK(xuiSetVirtualDpi(g_pContext, 2) == XUI_OK);
 	tSize = xuiTextLayoutGetSize(arrLayouts[0]);
@@ -222,8 +222,8 @@ int main(void)
 
 cleanup:
 	for ( j = 0; j < 6; j++ ) if ( arrLayouts[j] != NULL ) xuiTextLayoutDestroy(arrLayouts[j]);
-	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
-	if ( pFont != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	if ( pTarget != NULL ) tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
+	if ( pFont != NULL ) tState.hooks.fontDestroy(&tState.hooks, pFont);
 	if ( g_pContext != NULL ) xuiDestroy(g_pContext);
 	if ( !iFailed ) printf("xui_text_dpi_test passed: metrics=%d shapes=%d\n", g_iMetrics, g_iShapes);
 	return iFailed;

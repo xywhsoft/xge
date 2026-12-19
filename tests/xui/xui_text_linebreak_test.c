@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -72,7 +72,7 @@ static const break_case_t g_tCases[] = {
 static const break_case_t* g_pCase;
 static int g_iDraw, g_iDrawFailed;
 
-static int breakMeasure(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
+static int breakMeasure(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
@@ -83,7 +83,7 @@ static int breakMeasure(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_
 	return XUI_OK;
 }
 
-static int breakDraw(xui_proxy pProxy, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int breakDraw(xui_test_hooks hooks, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
@@ -94,24 +94,26 @@ static int breakDraw(xui_proxy pProxy, xui_surface pTarget, const xui_text_item_
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext = NULL;
 	xui_font pFont = NULL;
 	xui_text_layout pLayout = NULL;
 	xui_text_layout_desc_t tDesc;
 	xui_rect_t tRect = {0, 0, 100, 100};
 	int i, j, iBackend, iFailed = 0, iCases = 0;
-	xuiTestProxyInit(&tState);
-	tState.tProxy.textDraw = breakDraw;
-	tState.tProxy.textMeasure = breakMeasure;
-	if ( tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, NULL, 2, 0) != XUI_OK ) return 1;
+	xuiTestRecorderInit(&tState);
+	tState.hooks.textDraw = breakDraw;
+	tState.hooks.textMeasure = breakMeasure;
+	if ( tState.hooks.fontLoadFile(&tState.hooks, &pFont, NULL, 2, 0) != XUI_OK ) return 1;
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.pFont = pFont;
 	tDesc.iTextSize = -1;
+	xui_surface target = NULL;
+	if ( xuiTestSurfaceCreate(&tState, &target, 256, 128, XUI_SURFACE_USAGE_TARGET) != XUI_OK ) return 1;
 	for ( iBackend = 0; iBackend < 2; iBackend++ ) {
-		if ( iBackend ) tState.tProxy.textShape = NULL;
-		if ( xuiCreate(&pContext) != XUI_OK || xuiSetProxy(pContext, &tState.tProxy) != XUI_OK ) return 1;
+		tState.bGraphemeClusters = iBackend;
+		if ( xuiTestCreate(&tState.hooks, NULL, &pContext) != XUI_OK ) return 1;
 		for ( i = 0; i < (int)(sizeof(g_tCases) / sizeof(g_tCases[0])); i++ ) {
 			int iOk = 1, iAt = 0;
 			const char* sOwned;
@@ -132,19 +134,19 @@ int main(void)
 				if ( !sExpected || xuiTextLayoutGetLine(pLayout, j, &tLine) != XUI_OK ||
 				     tLine.iTextOffset != (int)(sExpected - tDesc.sText) || tLine.iTextSize != iLen ||
 				     memcmp(xuiTextLayoutGetText(pLayout) + tLine.iTextOffset, g_pCase->sLines[j], (size_t)iLen) != 0 ) iOk = 0;
-				breakMeasure(&tState.tProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=g_pCase->sDraw[j], .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tExpectedSize);
+				breakMeasure(&tState.hooks, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=g_pCase->sDraw[j], .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tExpectedSize);
 				if ( xuiTextLayoutGetLine(pLayout, j, &tLine) == XUI_OK && tLine.fW != tExpectedSize.fX ) iOk = 0;
 				if ( sExpected ) iAt = (int)(sExpected - tDesc.sText) + iLen;
 			}
 			g_iDraw = g_iDrawFailed = 0;
-			if ( xuiTextLayoutDraw(pLayout, (xui_surface)&tState, tRect, 0, 0) != XUI_OK ||
+			if ( xuiTextLayoutDraw(pLayout, target, tRect, 0, 0) != XUI_OK ||
 			     g_iDraw != g_pCase->iCount || g_iDrawFailed ) iOk = 0;
 			if ( xuiSetVirtualDpi(pContext, i % 2 ? 1.25f : 1.75f) != XUI_OK ) return 1;
 			tAfter = xuiTextLayoutGetSize(pLayout);
 			if ( xuiTextLayoutGetText(pLayout) != sOwned || tAfter.fX != tBefore.fX || tAfter.fY != tBefore.fY ||
 			     xuiTextLayoutGetLineCount(pLayout) != g_pCase->iCount ) iOk = 0;
 			g_iDraw = g_iDrawFailed = 0;
-			if ( xuiTextLayoutDraw(pLayout, (xui_surface)&tState, tRect, 0, 0) != XUI_OK ||
+			if ( xuiTextLayoutDraw(pLayout, target, tRect, 0, 0) != XUI_OK ||
 			     g_iDraw != g_pCase->iCount || g_iDrawFailed ) iOk = 0;
 			if ( !iOk ) { printf("FAIL backend=%d %s lines=%d expected=%d\n", iBackend, g_pCase->sName, xuiTextLayoutGetLineCount(pLayout), g_pCase->iCount); iFailed++; }
 			iCases++;
@@ -154,7 +156,8 @@ int main(void)
 		xuiDestroy(pContext);
 		pContext = NULL;
 	}
-	tState.tProxy.fontDestroy(&tState.tProxy, pFont);
-	printf("text linebreak: %d/%d cases passed (scalar proxy, grapheme fallback, DPI refresh)\n", iCases - iFailed, iCases);
+	xuiSurfaceReleaseChecked(target);
+	tState.hooks.fontDestroy(&tState.hooks, pFont);
+	printf("text linebreak: %d/%d cases passed (scalar and grapheme clusters, DPI refresh)\n", iCases - iFailed, iCases);
 	return iFailed != 0;
 }

@@ -1,6 +1,6 @@
 #include "xui.h"
 #include "xui_accessibility_text_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,21 +57,21 @@ static void ends(xui_internal_accessible_text_range* range, uint64_t expected_a,
 
 int main(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget root, edit;
 	xui_font font;
 	xui_surface surface;
 	xui_rect_t boxes[10];
-	xui_test_proxy_state_t* p = &proxy;
+	xui_test_recorder_t* p = &proxy;
 	xui_internal_accessible_text_range *whole, *copy, *accent, *marker, *last, *selection, *point, *visible;
 	xui_internal_accessible_text_request whole_request = {XUI_INTERNAL_TEXT_DOCUMENT, 0, 0, 0};
 	xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_text_edit_desc_t editor = {.iSize = sizeof(editor), .sText = document};
-	xuiTestProxyInit(p);
+	xuiTestRecorderInit(p);
 	OK(xuiCreateEx(&desc, &context));
-	OK(xuiSetProxy(context, &p->tProxy));
-	OK(p->tProxy.fontLoadMemory(&p->tProxy, &font, "fixture", 7, 16, XUI_FONT_FORMAT_TTF));
+	OK(xuiTestRecord(context, &p->hooks));
+	OK(p->hooks.fontLoadMemory(&p->hooks, &font, "fixture", 7, 16, XUI_FONT_FORMAT_TTF));
 	OK(xuiSetDefaultFont(context, font));
 	OK(xuiSetViewportSize(context, 320, 160));
 	OK(xuiTestSurfaceCreate(p, &surface, 320, 160, XUI_SURFACE_USAGE_TARGET));
@@ -86,8 +86,8 @@ int main(void)
 	if ( status != XUI_OK ) {
 		fprintf(stderr, "TextEdit document range unavailable: %d\n", status);
 		xuiDestroy(context);
-		p->tProxy.surfaceDestroy(&p->tProxy, surface);
-		p->tProxy.fontDestroy(&p->tProxy, font);
+		p->hooks.surfaceDestroy(&p->hooks, surface);
+		p->hooks.fontDestroy(&p->hooks, font);
 		return 2;
 	}
 	CHECK(whole != NULL);
@@ -220,8 +220,8 @@ int main(void)
 	accent->ops->release(accent);
 	marker->ops->release(marker);
 	last->ops->release(last);
-	p->tProxy.surfaceDestroy(&p->tProxy, surface);
-	p->tProxy.fontDestroy(&p->tProxy, font);
+	p->hooks.surfaceDestroy(&p->hooks, surface);
+	p->hooks.fontDestroy(&p->hooks, font);
 	printf("TextEdit accessible ranges: %d checks, 0 failures\n", checks);
 	return 0;
 }

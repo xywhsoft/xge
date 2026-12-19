@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -222,7 +222,7 @@ static const char* text_edit_cache_text(xui_widget widget)
 static int test_rejected_ime_commit(void)
 {
 	static const char initial[] = "top\nabc";
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	text_edit_ime_observer_t watch = {0};
 	xui_context pContext = NULL;
 	xui_widget root = NULL, edit = NULL;
@@ -236,11 +236,10 @@ static int test_rejected_ime_commit(void)
 	char large_commit[2048];
 	memset(large_commit, 'x', sizeof(large_commit) - 1);
 	large_commit[sizeof(large_commit) - 1] = '\0';
-	xuiTestProxyInit(&proxy);
-	xuiTestProxyEnableFrameClock(&proxy, 0.0);
-	XUI_TEST_CHECK(xuiCreateEx(&context, &pContext) == XUI_OK &&
-		xuiSetProxy(pContext, &proxy.tProxy) == XUI_OK &&
-		proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14.0f, 0) == XUI_OK &&
+	xuiTestRecorderInit(&proxy);
+	xuiTestRecorderEnableFrameClock(&proxy, 0.0);
+	XUI_TEST_CHECK(xuiTestCreate(&proxy.hooks, &context, &pContext) == XUI_OK &&
+		proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14.0f, 0) == XUI_OK &&
 		xuiWidgetCreate(pContext, &root) == XUI_OK && xuiSetRootWidget(pContext, root) == XUI_OK &&
 		xuiInputViewport(pContext, 520, 320) == XUI_OK &&
 		xuiWidgetSetRect(root, (xui_rect_t){0, 0, 520, 320}) == XUI_OK &&
@@ -334,9 +333,9 @@ static int test_rejected_ime_commit(void)
 cleanup:
 	if ( in_budget ) (void)xrtAllocationBudgetLeave(&scope);
 	if ( budget ) xrtAllocationBudgetFree(budget);
-	if ( target ) proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+	if ( target ) proxy.hooks.surfaceDestroy(&proxy.hooks, target);
 	if ( pContext ) xuiDestroy(pContext);
-	if ( font ) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	if ( font ) proxy.hooks.fontDestroy(&proxy.hooks, font);
 	printf("TextEdit rejected IME commit: %d/%d checks passed; setup=%s\n",
 		checks - fails, checks, iFailed ? "failed" : "ok");
 	return iFailed ? 2 : fails ? 1 : 0;
@@ -344,7 +343,7 @@ cleanup:
 
 static int __xuiTextEditCheckHiddenScroll(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context ui=NULL;
 	xui_widget root=NULL,host=NULL,editor=NULL;
 	xui_font font=NULL;
@@ -354,9 +353,9 @@ static int __xuiTextEditCheckHiddenScroll(void)
 		.sText="012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\n"
 			"line 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n"
 			"line 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\n"};
-	xuiTestProxyInit(&proxy);
-	XUI_TEST_CHECK(xuiCreate(&ui)==XUI_OK && xuiSetProxy(ui,&proxy.tProxy)==XUI_OK &&
-		proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"textedit.ttf",14.0f,0)==XUI_OK &&
+	xuiTestRecorderInit(&proxy);
+	XUI_TEST_CHECK(xuiTestCreate(&proxy.hooks, NULL, &ui)==XUI_OK &&
+		proxy.hooks.fontLoadFile(&proxy.hooks,&font,"textedit.ttf",14.0f,0)==XUI_OK &&
 		xuiSetDefaultFont(ui,font)==XUI_OK && xuiInputViewport(ui,900,600)==XUI_OK &&
 		xuiWidgetCreate(ui,&root)==XUI_OK && xuiSetRootWidget(ui,root)==XUI_OK &&
 		xuiWidgetCreate(ui,&host)==XUI_OK && xuiWidgetAddChild(root,host)==XUI_OK &&
@@ -383,13 +382,13 @@ static int __xuiTextEditCheckHiddenScroll(void)
 		xuiTextEditGetScroll(editor,&x,&y)==XUI_OK && x==0 && y==0,"explicit zero replaces a pending offset");
 cleanup:
 	if ( ui ) xuiDestroy(ui);
-	if ( font ) proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+	if ( font ) proxy.hooks.fontDestroy(&proxy.hooks,font);
 	return iFailed;
 }
 
 int main(int argc, char** argv)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_text_edit_change_t tChange;
 	xui_context pContext;
 	xui_widget pRoot;
@@ -469,13 +468,13 @@ int main(int argc, char** argv)
 		"\xF0\x9F\x91\xA6"
 		"B";
 	memset(&tChange, 0, sizeof(tChange));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, "test.ttf", 14.0f, 0);
+	iRet = tState.hooks.fontLoadFile(&tState.hooks, &pFont, "test.ttf", 14.0f, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -722,7 +721,7 @@ int main(int argc, char** argv)
 	iRet = __xuiTextEditTestRender(pContext, pTarget);
 	XUI_TEST_CHECK(iRet == XUI_OK, "wrapped reflow render");
 	iWrapInitialLines = xuiTextEditGetLineCount(pTextEdit);
-	iRet = xuiTestProxySetClipboardText(&tState,
+	iRet = xuiTestRecorderSetClipboardText(&tState,
 		"aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa ");
 	XUI_TEST_CHECK(iRet == XUI_OK, "wrapped reflow clipboard text");
 	iRet = xuiTextEditPaste(pTextEdit);
@@ -861,7 +860,7 @@ int main(int argc, char** argv)
 	iRet = xuiTextEditSelectAll(pTextEdit);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTextEditHasSelection(pTextEdit), "select all");
 	iRet = xuiTextEditCopy(pTextEdit);
-	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTestProxyGetClipboardText(&tState), "one\ntwo!\nA") == 0, "copy");
+	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTestRecorderGetClipboardText(&tState), "one\ntwo!\nA") == 0, "copy");
 	iRet = xuiTextEditCut(pTextEdit);
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTextEditGetText(pTextEdit), "") == 0, "cut");
 	XUI_TEST_CHECK(xuiTextEditCanUndo(pTextEdit), "can undo cut");
@@ -929,7 +928,7 @@ int main(int argc, char** argv)
 	iRet = xuiTextEditSetText(pTextEdit, "");
 	XUI_TEST_CHECK(iRet == XUI_OK, "clear IME replacement text");
 
-	iRet = xuiTestProxySetClipboardText(&tState, "x\r\ny");
+	iRet = xuiTestRecorderSetClipboardText(&tState, "x\r\ny");
 	XUI_TEST_CHECK(iRet == XUI_OK, "set clipboard");
 	iRet = xuiTextEditPaste(pTextEdit);
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTextEditGetText(pTextEdit), "x\ny") == 0, "paste multiline");
@@ -939,7 +938,7 @@ int main(int argc, char** argv)
 	sLongPaste[sizeof(sLongPaste) - 1u] = '\0';
 	iRet = xuiTextEditSetMaxLength(pTextEdit, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "remove text edit max length before long paste");
-	iRet = xuiTestProxySetClipboardText(&tState, sLongPaste);
+	iRet = xuiTestRecorderSetClipboardText(&tState, sLongPaste);
 	XUI_TEST_CHECK(iRet == XUI_OK, "set long multiline clipboard");
 	iRet = xuiTextEditSelectAll(pTextEdit);
 	XUI_TEST_CHECK(iRet == XUI_OK, "select all before long multiline paste");
@@ -1496,13 +1495,13 @@ int main(int argc, char** argv)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed == 0 ) {
 		printf("xui_text_edit_test passed\n");

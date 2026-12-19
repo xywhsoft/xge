@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -9,7 +9,7 @@ typedef struct test_t {
 	xui_widget root;
 	xui_widget edit;
 	xui_font font;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	const char* name;
 	int failures;
 	int callbacks;
@@ -112,10 +112,10 @@ static int run_case(const char* name)
 	memset(&s, 0, sizeof(s));
 	s.name = name;
 	watching = 0;
-	xuiTestProxyInit(&s.proxy);
+	xuiTestRecorderInit(&s.proxy);
 	if (xuiCreate(&s.context) != XUI_OK) return 1;
-	CHECK(&s, xuiSetProxy(s.context, &s.proxy.tProxy) == XUI_OK, "set proxy");
-	CHECK(&s, s.proxy.tProxy.fontLoadFile(&s.proxy.tProxy, &s.font, "test.ttf", 14, 0) == XUI_OK,
+	CHECK(&s, xuiTestRecord(s.context, &s.proxy.hooks) == XUI_OK, "set proxy");
+	CHECK(&s, s.proxy.hooks.fontLoadFile(&s.proxy.hooks, &s.font, "test.ttf", 14, 0) == XUI_OK,
 		"create test font");
 	CHECK(&s, xuiSetDefaultFont(s.context, s.font) == XUI_OK, "set test font");
 	CHECK(&s, xuiSetViewportSize(s.context, 360, 240) == XUI_OK, "set viewport");
@@ -199,7 +199,7 @@ static int run_case(const char* name)
 cleanup:
 	watching = 0;
 	if (!s.contextDestroyed) xuiDestroy(s.context);
-	if (s.font != NULL) s.proxy.tProxy.fontDestroy(&s.proxy.tProxy, s.font);
+	if (s.font != NULL) s.proxy.hooks.fontDestroy(&s.proxy.hooks, s.font);
 	if (s.failures == 0) printf("PASS %s\n", name);
 	return s.failures != 0;
 }

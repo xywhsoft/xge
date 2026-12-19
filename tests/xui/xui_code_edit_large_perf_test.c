@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -85,7 +85,7 @@ static int __xuiPerfWriteTempFile(const char* sText, int iLength, char* sPath, i
 
 int main(int argc, char** argv)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pCodeEdit;
@@ -149,15 +149,15 @@ int main(int argc, char** argv)
 	fLoadMs = 0.0;
 	iFailed = 0;
 	memset(&tState, 0, sizeof(tState));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	sText = __xuiPerfBuildCodeText(iMegabytes, iLineBytes, &iLength);
 	XUI_PERF_CHECK(sText != NULL, "allocate text");
 	iRet = xuiCreate(&pContext);
 	XUI_PERF_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_PERF_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, "codeedit_perf.ttf", 14.0f, 0);
+	iRet = tState.hooks.fontLoadFile(&tState.hooks, &pFont, "codeedit_perf.ttf", 14.0f, 0);
 	XUI_PERF_CHECK(iRet == XUI_OK && pFont != NULL, "font load");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_PERF_CHECK(iRet == XUI_OK, "default font");
@@ -348,7 +348,7 @@ cleanup:
 	if ( pFoldRanges != NULL ) xrtFree(pFoldRanges);
 	if ( sText != NULL ) xrtFree(sText);
 	if ( sTempPath[0] != '\0' ) DeleteFileA(sTempPath);
-	if ( pTarget != NULL && tState.tProxy.surfaceDestroy != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pTarget != NULL && tState.hooks.surfaceDestroy != NULL ) tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	if ( pContext != NULL ) xuiDestroy(pContext);
 	return iFailed ? 1 : 0;
 }

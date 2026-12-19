@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -36,21 +36,21 @@ static void capture(const xui_text_item_t* item, xui_rect_t box)
 	}
 }
 
-static int measureText(xui_proxy proxy, const xui_text_item_t* item, xui_vec2_t* size)
+static int measureText(xui_test_hooks proxy, const xui_text_item_t* item, xui_vec2_t* size)
 {
 	int index = targetLabel(item);
 	if (index >= 0) measured[index]++;
 	return baseMeasure(proxy, item, size);
 }
 
-static int drawText(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int drawText(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t box, uint32_t color, uint32_t flags)
 {
 	capture(item, box);
 	return baseDraw(proxy, draw, item, box, color, flags);
 }
 
-static int drawSpans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int drawSpans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t box, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
 	capture(item, box);
@@ -75,20 +75,20 @@ static int checkHit(xui_widget editor, xui_rect_t label, int offset)
 int main(void)
 {
 	static const char text[] = "abxyz\n\xe6\x95\xb0\tvalu\ndata\n";
-	xui_test_proxy_state_t state;
-	xuiTestProxyInit(&state);
-	baseDraw = state.tProxy.drawText;
-	baseSpans = state.tProxy.drawTextSpans;
-	baseMeasure = state.tProxy.textMeasure;
-	state.tProxy.drawText = drawText;
-	state.tProxy.drawTextSpans = drawSpans;
-	state.tProxy.textMeasure = measureText;
+	xui_test_recorder_t state;
+	xuiTestRecorderInit(&state);
+	baseDraw = state.hooks.drawText;
+	baseSpans = state.hooks.drawTextSpans;
+	baseMeasure = state.hooks.textMeasure;
+	state.hooks.drawText = drawText;
+	state.hooks.drawTextSpans = drawSpans;
+	state.hooks.textMeasure = measureText;
 	xui_context context = NULL;
 	xui_widget root = NULL, editor = NULL;
 	xui_font font = NULL;
-	CHECK(OK(xuiCreate(&context)) && OK(xuiSetProxy(context, &state.tProxy)));
+	CHECK(OK(xuiCreate(&context)) && OK(xuiTestRecord(context, &state.hooks)));
 	CHECK(OK(xuiInputViewport(context, 500, 360)));
-	CHECK(OK(state.tProxy.fontLoadFile(&state.tProxy, &font, "Inlay.ttf", 16, 0)));
+	CHECK(OK(state.hooks.fontLoadFile(&state.hooks, &font, "Inlay.ttf", 16, 0)));
 	CHECK(OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)));
 	CHECK(OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = text, .pFont = font};
@@ -175,7 +175,7 @@ int main(void)
 	CHECK(OK(paint(context, editor)) && !painted[FIRST]);
 
 	xuiDestroy(context);
-	state.tProxy.fontDestroy(&state.tProxy, font);
+	state.hooks.fontDestroy(&state.hooks, font);
 	puts("CodeEdit inlay geometry, cache reuse, hint lifetime, folding, wrapping and scrolling passed");
 	return 0;
 }

@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -74,7 +74,7 @@ static void cut_check(int pass, const char* widget, const char* scenario, const 
 	fprintf(stderr, "FAIL: %s / %s / %s\n", widget, scenario, check);
 }
 
-static int cut_write(xui_proxy proxy, const char* text)
+static int cut_write(xui_test_hooks proxy, const char* text)
 {
 	(void)proxy;
 	++cut_writes;
@@ -103,13 +103,13 @@ static int check_cut_contract(void)
 		const char* name = kind ? "TextEdit" : "Input";
 		for (int mode = CUT_BUSY; mode <= CUT_LARGE; ++mode) {
 			if (kind && mode == CUT_PASSWORD) continue;
-			xui_test_proxy_state_t proxy;
+			xui_test_recorder_t proxy;
 			xui_context context = NULL;
 			xui_widget root = NULL;
 			xui_edit_contract_state_t events = {0};
-			xuiTestProxyInit(&proxy);
-			proxy.tProxy.clipboardSetText = cut_write;
-			if (xuiCreate(&context) != XUI_OK || xuiSetProxy(context, &proxy.tProxy) != XUI_OK ||
+			xuiTestRecorderInit(&proxy);
+			proxy.hooks.clipboardSetText = cut_write;
+			if (xuiTestCreate(&proxy.hooks, NULL, &context) != XUI_OK ||
 				xuiWidgetCreate(context, &root) != XUI_OK || xuiSetRootWidget(context, root) != XUI_OK) return 2;
 			const char* original = mode == CUT_LARGE ? large : "ABCdefXYZ";
 			const xui_input_desc_t input = {.iSize = sizeof(input), .sText = original, .bPassword = mode == CUT_PASSWORD};
@@ -171,7 +171,7 @@ static int check_cut_contract(void)
 
 int main(int argc, char** argv)
 {
-	xui_test_proxy_state_t tProxyState;
+	xui_test_recorder_t tProxyState;
 	xui_edit_contract_state_t tEventState;
 	xui_context pContext = NULL;
 	xui_font pFont = NULL;
@@ -205,12 +205,12 @@ int main(int argc, char** argv)
 	if (argc != 1) return 2;
 
 	memset(&tEventState, 0, sizeof(tEventState));
-	xuiTestProxyInit(&tProxyState);
+	xuiTestRecorderInit(&tProxyState);
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tProxyState.tProxy);
+	iRet = xuiTestRecord(pContext, &tProxyState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tProxyState.tProxy.fontLoadFile(&tProxyState.tProxy, &pFont, "test.ttf", 14.0f, 0);
+	iRet = tProxyState.hooks.fontLoadFile(&tProxyState.hooks, &pFont, "test.ttf", 14.0f, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	XUI_TEST_CHECK(xuiSetDefaultFont(pContext, pFont) == XUI_OK, "default font");
 
@@ -403,8 +403,8 @@ cleanup:
 	if ( pSnapshot != NULL ) xuiDocumentSnapshotRelease(pSnapshot);
 	if ( pDocument != NULL ) xuiDocumentRelease(pDocument);
 	if ( pContext != NULL ) xuiDestroy(pContext);
-	if ( pFont != NULL && tProxyState.tProxy.fontDestroy != NULL ) {
-		tProxyState.tProxy.fontDestroy(&tProxyState.tProxy, pFont);
+	if ( pFont != NULL && tProxyState.hooks.fontDestroy != NULL ) {
+		tProxyState.hooks.fontDestroy(&tProxyState.hooks, pFont);
 	}
 	if ( !iFailed ) printf("xui_edit_contract_test passed\n");
 	return iFailed ? 1 : 0;

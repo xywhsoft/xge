@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -14,7 +14,7 @@
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL;
 	xui_widget pEditor = NULL;
@@ -33,11 +33,11 @@ int main(void)
 	int iUtf8Offset;
 	int iEmojiOffset;
 
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 	iRet = xuiCreate(&pContext);
 	CHECK(iRet == XUI_OK, "context create");
-	CHECK(xuiSetProxy(pContext, &tState.tProxy) == XUI_OK, "proxy set");
-	CHECK(tState.tProxy.fontLoadFile(&tState.tProxy, &pFont,
+	CHECK(xuiTestRecord(pContext, &tState.hooks) == XUI_OK, "proxy set");
+	CHECK(tState.hooks.fontLoadFile(&tState.hooks, &pFont,
 		"code-wrap.ttf", 14.0f, 0) == XUI_OK, "font create");
 	CHECK(xuiSetDefaultFont(pContext, pFont) == XUI_OK, "default font");
 	CHECK(xuiInputViewport(pContext, 360.0f, 240.0f) == XUI_OK, "viewport");
@@ -110,7 +110,7 @@ int main(void)
 
 cleanup:
 	xuiDestroy(pContext);
-	if ( pFont != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	if ( pFont != NULL ) tState.hooks.fontDestroy(&tState.hooks, pFont);
 	if ( iFailed ) return 1;
 	printf("xui_code_word_wrap_test passed\n");
 	return 0;

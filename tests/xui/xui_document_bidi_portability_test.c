@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "../src/xui/document/xui_document_layout_internal.h"
 #include "../src/xui/core/xui_text_internal.h"
 #include <math.h>
@@ -167,11 +167,11 @@ static void continuation(xui_context ctx)
 int main(void)
 {
     const char* text="f \xd7\x90\xd7\x91\xd7\x92 i";
-    xui_test_proxy_state_t proxy;xui_context ctx;xui_font font;xui_document d;
+    xui_test_recorder_t proxy;xui_context ctx;xui_font font;xui_document d;
     xui_document_transaction t;xui_document_snapshot s;xui_document_renderer r;
     xui_doc_node_desc_t n={0};uint64_t paragraph,id;size_t baseline,point,recovered=0;
-    xuiTestProxyInit(&proxy);CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,NULL,16,0)==XUI_OK);
-    CHECK(xuiCreate(&ctx)==XUI_OK && xuiSetProxy(ctx,&proxy.tProxy)==XUI_OK && xuiSetDefaultFont(ctx,font)==XUI_OK);
+    xuiTestRecorderInit(&proxy);CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,NULL,16,0)==XUI_OK);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &ctx)==XUI_OK && xuiSetDefaultFont(ctx,font)==XUI_OK);
     CHECK(xuiDocumentCreate(NULL,&d)==XUI_OK && xuiDocumentBeginTransaction(d,NULL,&t)==XUI_OK);
     n.iSize=sizeof(n);n.iKind=XUI_DOC_PARAGRAPH;CHECK(xuiDocumentTxnInsertNode(t,1,XUI_DOCUMENT_APPEND,&n,&paragraph)==XUI_OK);
     n.iKind=XUI_DOC_TEXT;n.sText=text;n.iTextBytes=strlen(text);
@@ -196,7 +196,7 @@ int main(void)
         }
         xuiDocumentRendererRelease(r);CHECK(!live);
     }
-    xuiDocumentSnapshotRelease(s);xuiDocumentRelease(d);table(ctx);object(ctx);formats();continuation(ctx);xuiDestroy(ctx);proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+    xuiDocumentSnapshotRelease(s);xuiDocumentRelease(d);table(ctx);object(ctx);formats();continuation(ctx);xuiDestroy(ctx);proxy.hooks.fontDestroy(&proxy.hooks,font);
     printf("Document Bidi allocation rollback: %zu analysis/line allocations, recovered=%zu; retry/reflow/ranges preserve logical text and release all owners\n",baseline,recovered);
     return 0;
 }

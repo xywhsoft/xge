@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -58,7 +58,7 @@ int main(void)
 {
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	const xui_text_edit_desc_t text = {.iSize = sizeof(text), .sText = "alpha beta alpha"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context ctx = NULL;
 	xui_widget root = NULL, editor = NULL, window, query, replace, scroll, button, last;
 	xui_widget checks_part[5];
@@ -67,12 +67,12 @@ int main(void)
 	xui_scroll_model_t snapshot;
 
 	phase = "create";
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	REQUIRE(xuiCreateEx(&desc, &ctx) == XUI_OK);
-	REQUIRE(xuiSetProxy(ctx, &proxy.tProxy) == XUI_OK);
+	REQUIRE(xuiTestRecord(ctx, &proxy.hooks) == XUI_OK);
 	REQUIRE(xuiSetLanguage(ctx, XUI_LANGUAGE_EN) == XUI_OK);
-	REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &small, "small.ttf", 14, 0) == XUI_OK);
-	REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &large, "large.ttf", 40, 0) == XUI_OK);
+	REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &small, "small.ttf", 14, 0) == XUI_OK);
+	REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &large, "large.ttf", 40, 0) == XUI_OK);
 	REQUIRE(xuiSetDefaultFont(ctx, small) == XUI_OK);
 	REQUIRE(viewport(ctx, 920, 680));
 	REQUIRE(xuiWidgetCreate(ctx, &root) == XUI_OK && xuiSetRootWidget(ctx, root) == XUI_OK);
@@ -151,16 +151,16 @@ int main(void)
 	REQUIRE(xuiSetDefaultFont(ctx, small) == XUI_OK && xuiTextEditOpenReplace(editor) == XUI_OK && frame(ctx));
 	CHECK(xuiTextEditGetFindWindow(editor) == window && xuiWidgetGetRect(query).fH == small_query.fH);
 	CHECK(xuiWidgetGetVisible(replace) && xuiGetFocusWidget(ctx) == query);
-	int measures = xuiTestProxyGetTextMeasureCount(&proxy);
+	int measures = xuiTestRecorderGetTextMeasureCount(&proxy);
 	REQUIRE(frame(ctx) && frame(ctx));
-	CHECK(xuiTestProxyGetTextMeasureCount(&proxy) == measures);
+	CHECK(xuiTestRecorderGetTextMeasureCount(&proxy) == measures);
 	printf("Find query height %d -> %d px, replacement height %d -> %d px\n",
 		small_query.fH, large_query.fH, small_height, large_height);
 
 done:
 	if ( ctx ) CHECK(xuiDestroyChecked(ctx) == XUI_OK);
-	if ( small ) proxy.tProxy.fontDestroy(&proxy.tProxy, small);
-	if ( large ) proxy.tProxy.fontDestroy(&proxy.tProxy, large);
+	if ( small ) proxy.hooks.fontDestroy(&proxy.hooks, small);
+	if ( large ) proxy.hooks.fontDestroy(&proxy.hooks, large);
 	printf("TextEdit Find layout: %d checks, %d failures\n", checks, failures);
 	return failures ? 1 : 0;
 }

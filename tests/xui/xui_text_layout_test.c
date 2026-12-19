@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -27,12 +27,17 @@ static int textLineEquals(xui_text_layout pLayout, int iLine, const char* sExpec
 }
 
 static int g_bFailMeasure;
+static xui_text_shape_proc g_onShape;
+static int textShapeMaybeFail(xui_test_hooks hooks, const xui_text_item_t* item, xui_text_shape_t* shape)
+{
+	return g_bFailMeasure ? XUI_ERROR_BACKEND_FAILED : g_onShape(hooks, item, shape);
+}
 static xui_text_measure_proc g_onMeasure;
 
-static int textMeasureMaybeFail(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
+static int textMeasureMaybeFail(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
 
-	return g_bFailMeasure ? XUI_ERROR_BACKEND_FAILED : g_onMeasure(pProxy, pTextItem, pSize);
+	return g_bFailMeasure ? XUI_ERROR_BACKEND_FAILED : g_onMeasure(hooks, pTextItem, pSize);
 }
 
 int main(void)
@@ -58,7 +63,7 @@ int main(void)
 		"\xf0\x9f\x87\xa8\xf0\x9f\x87\xb3", "\xd7\x90\xd6\xb0", "\xd7\x91",
 		"\xd8\xa8\xd9\x8e", "\xd8\xaa"
 	};
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext = NULL;
 	xui_font pFont = NULL;
 	xui_text_layout pLayout = NULL;
@@ -70,11 +75,10 @@ int main(void)
 	char sMixed[256];
 	int i, j, iOffset, iMode;
 	int iFailed = 0;
-	xuiTestProxyInit(&tState);
-	/* Exercise the shared grapheme fallback as well as the proxy's scalar shaping. */
-	CHECK(xuiCreate(&pContext) == XUI_OK);
-	CHECK(xuiSetProxy(pContext, &tState.tProxy) == XUI_OK);
-	CHECK(tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, NULL, 2.0f, 0) == XUI_OK);
+	xuiTestRecorderInit(&tState);
+	/* Exercise grapheme and scalar shaping. */
+	CHECK(xuiTestCreate(&tState.hooks, NULL, &pContext) == XUI_OK);
+	CHECK(tState.hooks.fontLoadFile(&tState.hooks, &pFont, NULL, 2.0f, 0) == XUI_OK);
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.pFont = pFont;
@@ -90,7 +94,7 @@ int main(void)
 	tDesc.fMaxHeight = XUI_LAYOUT_UNBOUNDED;
 	tDesc.iWrapMode = XUI_TEXT_WRAP_NONE;
 	tDesc.iFlags = XUI_TEXT_RTL | XUI_TEXT_CLIP;
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	CHECK(xuiTextLayoutReset(pLayout, &tDesc) == XUI_OK);
 	CHECK((tState.iLastTextShapeFlags & XUI_TEXT_SHAPE_RTL) != 0);
 	CHECK(xuiTestSurfaceCreate(&tState, &pTarget, 64, 32, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
@@ -108,7 +112,7 @@ int main(void)
 	tDrawRect = xuiTestSurfaceGetLastTextRect(pTarget);
 	CHECK(tDrawRect.fY == 1 && tDrawRect.fH == 3);
 	CHECK(tState.iLastTextDrawSize == 1);
-	tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	pTarget = NULL;
 	for ( iMode = 0; iMode < 2; iMode++ ) {
 		if ( iMode == 1 ) {
@@ -116,11 +120,12 @@ int main(void)
 			pLayout = NULL;
 			xuiDestroy(pContext);
 			pContext = NULL;
-			tState.tProxy.textShape = NULL;
-			g_onMeasure = tState.tProxy.textMeasure;
-			tState.tProxy.textMeasure = textMeasureMaybeFail;
-			CHECK(xuiCreate(&pContext) == XUI_OK);
-			CHECK(xuiSetProxy(pContext, &tState.tProxy) == XUI_OK);
+			tState.bGraphemeClusters = 1;
+			g_onShape = tState.hooks.textShape;
+			tState.hooks.textShape = textShapeMaybeFail;
+			g_onMeasure = tState.hooks.textMeasure;
+			tState.hooks.textMeasure = textMeasureMaybeFail;
+			CHECK(xuiTestCreate(&tState.hooks, NULL, &pContext) == XUI_OK);
 			CHECK(xuiTextLayoutCreate(pContext, &pLayout, &tDesc) == XUI_OK);
 		}
 		for ( i = 0; i < (int)(sizeof(arrCases) / sizeof(arrCases[0])); i++ ) {
@@ -213,9 +218,9 @@ int main(void)
 	CHECK(tSize.fX == 1 && tSize.fY == 5);
 
 cleanup:
-	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pTarget != NULL ) tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	if ( pLayout != NULL ) xuiTextLayoutDestroy(pLayout);
-	if ( pFont != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	if ( pFont != NULL ) tState.hooks.fontDestroy(&tState.hooks, pFont);
 	if ( pContext != NULL ) xuiDestroy(pContext);
 	if ( !iFailed ) printf("xui_text_layout_test passed\n");
 	return iFailed;

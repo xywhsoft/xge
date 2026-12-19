@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -10,14 +10,14 @@
 static xui_text_shape_proc original_shape;
 static xui_context callback_context;
 static xui_widget callback_label;
-static int shape_action;
+static int shape_action, edit_status;
 
-static int controlled_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+static int controlled_shape(xui_test_hooks proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
 {
 	int action = shape_action;
 	shape_action = 0;
 	if (action == 1) return XUI_ERROR_OUT_OF_MEMORY;
-	if (action == 2) (void)xuiLabelSetText(callback_label, "replacement text with a different size");
+	if (action == 2) edit_status = xuiLabelSetText(callback_label, "replacement text with a different size");
 	if (action == 3) (void)xuiSetVirtualDpi(callback_context, 1.5f);
 	if (action == 4) { (void)xuiWidgetDestroy(callback_label); callback_label = NULL; }
 	return original_shape(proxy, item, shape);
@@ -25,7 +25,7 @@ static int controlled_shape(xui_proxy proxy, const xui_text_item_t* item, xui_te
 
 static int cache_test(void)
 {
-	xui_test_proxy_state_t state;
+	xui_test_recorder_t state;
 	xui_context context = NULL;
 	xui_widget label = NULL;
 	xui_font font = NULL, other_font = NULL;
@@ -34,12 +34,12 @@ static int cache_test(void)
 	const xui_vec2_t constraints[4] = {{1448, XUI_LAYOUT_UNBOUNDED},
 		{1896, XUI_LAYOUT_UNBOUNDED}, {64, 32}, {0, 0}};
 	int failed = 0, i, j, before;
-	xuiTestProxyInit(&state);
-	original_shape = state.tProxy.textShape;
-	state.tProxy.textShape = controlled_shape;
-	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &state.tProxy) == XUI_OK);
-	CHECK(state.tProxy.fontLoadFile(&state.tProxy, &font, NULL, 16, 0) == XUI_OK);
-	CHECK(state.tProxy.fontLoadFile(&state.tProxy, &other_font, NULL, 20, 0) == XUI_OK);
+	xuiTestRecorderInit(&state);
+	original_shape = state.hooks.textShape;
+	state.hooks.textShape = controlled_shape;
+	CHECK(xuiTestCreate(&state.hooks, NULL, &context) == XUI_OK);
+	CHECK(state.hooks.fontLoadFile(&state.hooks, &font, NULL, 16, 0) == XUI_OK);
+	CHECK(state.hooks.fontLoadFile(&state.hooks, &other_font, NULL, 20, 0) == XUI_OK);
 	desc.iSize = sizeof(desc); desc.pFont = font;
 	desc.sText = "A long paragraph with UTF-8: \xe4\xb8\xad\xe6\x96\x87, e\xcc\x81 and words that wrap.";
 	desc.iWrapMode = XUI_TEXT_WRAP_WORD;
@@ -47,49 +47,50 @@ static int cache_test(void)
 	callback_context = context; callback_label = label;
 	for (i = 0; i < 4; ++i) CHECK(xuiWidgetMeasureContent(label, constraints[i], &sizes[i]) == XUI_OK);
 	CHECK(sizes[0].fX > 0 && sizes[0].fY > 0 && sizes[3].fX == 0 && sizes[3].fY == 0);
-	xuiTestProxyResetTextCounters(&state);
+	xuiTestRecorderResetTextCounters(&state);
 	for (j = 0; j < 100; ++j) for (i = 0; i < 4; ++i) {
 		CHECK(xuiWidgetMeasureContent(label, constraints[i], &size) == XUI_OK);
 		CHECK(size.fX == sizes[i].fX && size.fY == sizes[i].fY);
 	}
-	CHECK(xuiTestProxyGetTextShapeCount(&state) == 0 && xuiTestProxyGetTextMeasureCount(&state) == 0);
+	CHECK(xuiTestRecorderGetTextShapeCount(&state) == 0 && xuiTestRecorderGetTextMeasureCount(&state) == 0);
 	CHECK(xuiLabelSetTextColor(label, XUI_COLOR_RGBA(1, 2, 3, 255)) == XUI_OK);
 	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_OK);
-	CHECK(xuiTestProxyGetTextShapeCount(&state) == 0);
+	CHECK(xuiTestRecorderGetTextShapeCount(&state) == 0);
 	/* An explicit content invalidation covers mutable proxy/font metrics too. */
 	CHECK(xuiWidgetInvalidate(label, XUI_WIDGET_DIRTY_LAYOUT) == XUI_OK);
 	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_OK);
-	CHECK(xuiTestProxyGetTextShapeCount(&state) > 0);
+	CHECK(xuiTestRecorderGetTextShapeCount(&state) > 0);
 	CHECK(xuiLabelSetFont(label, other_font) == XUI_OK);
-	xuiTestProxyResetTextCounters(&state);
+	xuiTestRecorderResetTextCounters(&state);
 	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_OK && state.iTextShapeCount > 0);
 	CHECK(xuiLabelSetLineGap(label, 2) == XUI_OK && xuiLabelSetWrapMode(label, XUI_TEXT_WRAP_CHAR) == XUI_OK);
-	xuiTestProxyResetTextCounters(&state);
+	xuiTestRecorderResetTextCounters(&state);
 	CHECK(xuiWidgetMeasureContent(label, constraints[2], &size) == XUI_OK && state.iTextShapeCount > 0);
 	CHECK(xuiSetVirtualDpi(context, 2) == XUI_OK);
-	xuiTestProxyResetTextCounters(&state);
+	xuiTestRecorderResetTextCounters(&state);
 	CHECK(xuiWidgetMeasureContent(label, constraints[2], &size) == XUI_OK && state.iTextShapeCount > 0);
 	/* A failed measurement must not turn into a cached zero-size success. */
 	CHECK(xuiLabelSetText(label, "new contents after a failure") == XUI_OK);
 	shape_action = 1;
-	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_OK && size.fX == 0 && size.fY == 0);
-	xuiTestProxyResetTextCounters(&state);
+	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_ERROR_OUT_OF_MEMORY);
+	xuiTestRecorderResetTextCounters(&state);
 	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_OK && size.fX > 0 && state.iTextShapeCount > 0);
 	/* Reentrant text/DPI mutations cannot publish an entry for old inputs. */
 	CHECK(xuiLabelSetText(label, "before reentrant edit") == XUI_OK);
 	shape_action = 2;
 	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_OK);
+	CHECK(edit_status == XUI_ERROR_BUSY && !strcmp(xuiLabelGetText(label), "before reentrant edit"));
+	CHECK(xuiLabelSetText(label, "replacement text with a different size") == XUI_OK);
 	before = state.iTextShapeCount;
 	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_OK && state.iTextShapeCount > before);
-	CHECK(strstr(xuiLabelGetText(label), "replacement") != NULL);
 	CHECK(xuiLabelSetText(label, "before reentrant DPI") == XUI_OK);
 	shape_action = 3;
-	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_OK);
+	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_ERROR_INVALID_STATE);
 	before = state.iTextShapeCount;
 	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_OK && size.fX > 0 && state.iTextShapeCount > before);
 	CHECK(xuiLabelSetText(label, "retire while measuring") == XUI_OK);
 	shape_action = 4;
-	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_OK && callback_label == NULL);
+	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_ERROR_INVALID_STATE && callback_label == NULL);
 	label = NULL;
 	CHECK(xuiLabelCreate(context, &label, &desc) == XUI_OK);
 	CHECK(xuiWidgetMeasureContent(label, constraints[0], &size) == XUI_OK && size.fX > 0);
@@ -97,14 +98,14 @@ static int cache_test(void)
 cleanup:
 	shape_action = 0; callback_label = NULL; callback_context = NULL;
 	if (context) xuiDestroy(context);
-	if (font) state.tProxy.fontDestroy(&state.tProxy, font);
-	if (other_font) state.tProxy.fontDestroy(&state.tProxy, other_font);
+	if (font) state.hooks.fontDestroy(&state.hooks, font);
+	if (other_font) state.hooks.fontDestroy(&state.hooks, other_font);
 	return failed;
 }
 
 static int interaction_test(void)
 {
-	xui_test_proxy_state_t state;
+	xui_test_recorder_t state;
 	xui_context context = NULL;
 	xui_widget root = NULL, view = NULL, content = NULL, code = NULL, label = NULL;
 	xui_font font = NULL;
@@ -114,9 +115,9 @@ static int interaction_test(void)
 	xui_layout_stats_t before = {0}, after = {0};
 	xui_rect_t initial_code, moved_code, initial_ime, next_ime;
 	int failed = 0, i;
-	xuiTestProxyInit(&state);
-	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &state.tProxy) == XUI_OK);
-	CHECK(state.tProxy.fontLoadFile(&state.tProxy, &font, NULL, 16, 0) == XUI_OK);
+	xuiTestRecorderInit(&state);
+	CHECK(xuiTestCreate(&state.hooks, NULL, &context) == XUI_OK);
+	CHECK(state.hooks.fontLoadFile(&state.hooks, &font, NULL, 16, 0) == XUI_OK);
 	CHECK(xuiSetDefaultFont(context, font) == XUI_OK && xuiSetViewportSize(context, 640, 480) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	scroll.iSize = sizeof(scroll); scroll.fContentWidth = 400; scroll.fContentHeight = 5000;
@@ -143,7 +144,7 @@ static int interaction_test(void)
 	CHECK(xuiScrollViewSetOffset(view, 0, 10) == XUI_OK && xuiLayout(context) == XUI_OK);
 	moved_code = xuiWidgetGetWorldRect(code);
 	CHECK(moved_code.fY == initial_code.fY - 10 && moved_code.fW == initial_code.fW);
-	xuiTestProxyResetTextCounters(&state);
+	xuiTestRecorderResetTextCounters(&state);
 	for (i = 0; i < 100; ++i) CHECK(xuiScrollViewSetOffset(view, 0, 10 + i) == XUI_OK && xuiLayout(context) == XUI_OK);
 	CHECK(state.iTextShapeCount == 0 && state.iTextMeasureCount == 0);
 	CHECK(xuiScrollViewSetOffset(view, 0, 0) == XUI_OK && xuiLayout(context) == XUI_OK);
@@ -166,7 +167,7 @@ static int interaction_test(void)
 	printf("help interaction: 128 paragraphs, 100 scrolls with zero shaping, 100 caret moves without layout, IME and width reflow passed\n");
 cleanup:
 	if (context) xuiDestroy(context);
-	if (font) state.tProxy.fontDestroy(&state.tProxy, font);
+	if (font) state.hooks.fontDestroy(&state.hooks, font);
 	return failed;
 }
 

@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -35,7 +35,7 @@ static int failures, setup_failures, cases, checks;
 
 static int pump(const fixture_t* f)
 {
-	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->context));
 }
 
@@ -220,7 +220,7 @@ static int frame(void* user)
 	fixture_t f = {.window = (HWND)xgePlatformNativeHandle()};
 	xui_widget root = NULL;
 	xui_font font = NULL;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_rect_t first, second, third, before_third, first_col;
 	xui_code_fold_range_t fold = {.iSize = sizeof(fold), .iStartLine = 0, .iEndLine = 1,
 		.iFlags = XUI_CODE_FOLD_COLLAPSED};
@@ -232,9 +232,9 @@ static int frame(void* user)
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = text, .bWordWrap = 1};
 	REQUIRE(f.window && IsWindow(f.window));
 	ShowWindow(f.window, SW_HIDE);
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreate(&f.context)) && OK(xuiSetProxy(f.context, &proxy.tProxy)) &&
-		OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16.0f, 0)));
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreate(&f.context)) && OK(xuiTestRecord(f.context, &proxy.hooks)) &&
+		OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16.0f, 0)));
 	desc.pFont = font;
 	REQUIRE(OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) &&
 		OK(xuiWidgetCreate(f.context, &root)) && OK(xuiSetRootWidget(f.context, root)) &&
@@ -381,7 +381,7 @@ static int frame(void* user)
 
 cleanup:
 	if (f.context && !OK(xuiDestroyChecked(f.context))) ++setup_failures;
-	if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	if (font) proxy.hooks.fontDestroy(&proxy.hooks, font);
 	xgeQuit();
 	return XGE_OK;
 }

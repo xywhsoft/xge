@@ -1,6 +1,6 @@
 #include "xui.h"
 #include "xui_accessibility_text_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,7 +83,7 @@ static xui_widget watched_editor;
 static xui_text_shape_proc original_shape;
 static int observed_shape, attempted_wrap, attempted_tabs, attempted_close;
 
-static int watch_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+static int watch_shape(xui_test_hooks proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
 {
 	if ( watched_editor && item->iTextSize >= 12 && memcmp(item->sText, "unique-cold-", 12) == 0 ) {
 		xui_widget editor = watched_editor;
@@ -96,7 +96,7 @@ static int watch_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_sh
 	return original_shape(proxy, item, shape);
 }
 
-static void check_line_units(xui_context context, xui_widget editor, xui_test_proxy_state_t* proxy,
+static void check_line_units(xui_context context, xui_widget editor, xui_test_recorder_t* proxy,
 	bool cold_only)
 {
 	OK(xuiCodeEditSetWordWrap(editor, 1));
@@ -133,13 +133,13 @@ static void check_line_units(xui_context context, xui_widget editor, xui_test_pr
 		OK(hidden->ops->expand(hidden, XUI_INTERNAL_TEXT_LINE));
 		text(hidden, "hidden secret\n");
 		hidden->ops->release(hidden);
-		int before = xuiTestProxyGetTextShapeCount(proxy);
+		int before = xuiTestRecorderGetTextShapeCount(proxy);
 		for ( int i = 0; i < 8; ++i ) {
 			OK(line->ops->expand(line, XUI_INTERNAL_TEXT_LINE));
 			OK(line->ops->move(line, XUI_INTERNAL_TEXT_LINE, 1, &moved));
 			OK(line->ops->move(line, XUI_INTERNAL_TEXT_LINE, -1, &moved));
 		}
-		CHECK(xuiTestProxyGetTextShapeCount(proxy) == before);
+		CHECK(xuiTestRecorderGetTextShapeCount(proxy) == before);
 		OK(xuiWidgetSetRect(editor, (xui_rect_t){6, 5, 280, 72}));
 		OK(xuiLayout(context));
 		CHECK(visual_rows(editor, first, next - 1, wider, 32) >= 2 && wider[1] > rows[1]);
@@ -238,23 +238,23 @@ static void check_bounded_read(xui_context context, xui_widget editor)
 
 int main(int argc, char** argv)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget root, clip, editor;
 	xui_font font;
 	xui_rect_t box[12];
 	xui_context_desc_t host = {.iSize = sizeof(host), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial, .bShowLineNumbers = 1};
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	bool cold_only = argc == 2 && !strcmp(argv[1], "--cold-line");
 	bool bounded = argc == 2 && !strcmp(argv[1], "--bounded");
 	if ( cold_only ) {
-		original_shape = proxy.tProxy.textShape;
-		proxy.tProxy.textShape = watch_shape;
+		original_shape = proxy.hooks.textShape;
+		proxy.hooks.textShape = watch_shape;
 	}
 	OK(xuiCreateEx(&host, &context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
-	OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "code-probe.ttf", 16, 0));
+	OK(xuiTestRecord(context, &proxy.hooks));
+	OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "code-probe.ttf", 16, 0));
 	desc.pFont = font;
 	OK(xuiSetViewportSize(context, 360, 180));
 	OK(xuiWidgetCreate(context, &root));
@@ -279,7 +279,7 @@ int main(int argc, char** argv)
 		if ( bounded ) check_bounded_read(context, editor);
 		else check_line_units(context, editor, &proxy, cold_only);
 		(void)xuiDestroy(context);
-		proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+		proxy.hooks.fontDestroy(&proxy.hooks, font);
 		printf("CodeEdit %s: %d checks passed\n", argv[1], checks);
 		return 0;
 	}
@@ -371,7 +371,7 @@ int main(int argc, char** argv)
 	whole->ops->release(whole);
 	secret->ops->release(secret);
 	final->ops->release(final);
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	printf("CodeEdit accessible text: %d checks passed\n", checks);
 	return 0;
 }

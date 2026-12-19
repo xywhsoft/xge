@@ -1,6 +1,6 @@
 #include "src/xui/core/xui_internal.h"
 #include "src/xui/core/xui_text_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -121,7 +121,7 @@ static const test_case_t cases[] = {
 };
 static struct { char text[128]; xui_rect_t rect; uint32_t color, flags; } draws[128];
 static int drawCount, injectedDrawError, drawFail = -1;
-static int capture(xui_proxy p, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int capture(xui_test_hooks p, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     xui_font font = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
@@ -362,26 +362,25 @@ static void scale_case(xui_context c, xui_draw_context draw, xui_font font, int 
 }
 int main(void)
 {
-    xui_test_proxy_state_t p;
+    xui_test_recorder_t p;
     xui_context c = NULL;
     xui_font font = NULL;
     xui_surface target = NULL;
     xui_draw_context draw = NULL;
-    int backend, consumer;
-    for (backend = 0; backend < 2; ++backend) {
-        xuiTestProxyInit(&p); p.tProxy.drawText = capture;
-        if (backend) p.tProxy.textShape = NULL;
-        CHECK(xuiCreate(&c) == XUI_OK && xuiSetProxy(c, &p.tProxy) == XUI_OK);
-        CHECK(p.tProxy.fontLoadMemory(&p.tProxy, &font, "body", 4, 20, XUI_FONT_FORMAT_TTF) == XUI_OK);
+    int consumer;
+    {
+        xuiTestRecorderInit(&p); p.hooks.drawText = capture;
+        CHECK(xuiTestCreate(&p.hooks, NULL, &c) == XUI_OK);
+        CHECK(p.hooks.fontLoadMemory(&p.hooks, &font, "body", 4, 20, XUI_FONT_FORMAT_TTF) == XUI_OK);
         CHECK(xuiTestSurfaceCreate(&p, &target, 256, 256, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
-        CHECK(p.tProxy.drawBegin(&p.tProxy, &draw, target) == XUI_OK);
+        CHECK(p.hooks.drawBegin(&p.hooks, &draw, target) == XUI_OK);
         widget_cases(c, draw, font, 0); widget_cases(c, draw, font, 1);
         for (consumer = 0; consumer < 4; ++consumer) message_cases(c, draw, font, consumer);
         for (consumer = 0; consumer < 6; ++consumer) scale_case(c, draw, font, consumer);
-        CHECK(p.tProxy.drawEnd(&p.tProxy, draw) == XUI_OK);
-        xuiDestroy(c); p.tProxy.surfaceDestroy(&p.tProxy, target); p.tProxy.fontDestroy(&p.tProxy, font);
+        CHECK(p.hooks.drawEnd(&p.hooks, draw) == XUI_OK);
+        xuiDestroy(c); p.hooks.surfaceDestroy(&p.hooks, target); p.hooks.fontDestroy(&p.hooks, font);
     }
-    printf("xui_text_consumer_display_test: %d checks, %d failures; both proxy shaping paths\n", checks, failures);
+    printf("xui_text_consumer_display_test: %d checks, %d failures with XGE text shaping\n", checks, failures);
     printf("64-line runs: %d, consumer-owned drawing allocations: %d\n", scaleRuns, scaleAllocations);
     return failures != 0;
 }

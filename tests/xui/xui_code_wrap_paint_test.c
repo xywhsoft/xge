@@ -1,6 +1,6 @@
 /* Verify submitted glyph ranges, not just hit-test geometry. CPU-only. */
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,7 +8,7 @@
 
 #define CHECK(e) do { ++checks; if (!(e)) { fprintf(stderr,"line %d: %s\n",__LINE__,#e); exit(1); } } while (0)
 static int checks;
-static xui_proxy_t native;
+static xui_test_hooks_t native;
 static char painted[65536];
 static size_t paintedSize;
 static struct { const void* key; char* text; } shapes[512];
@@ -19,15 +19,15 @@ static void record(const char* s,int n)
     CHECK(paintedSize+(size_t)n<sizeof(painted));
     memcpy(painted+paintedSize,s,(size_t)n);paintedSize+=(size_t)n;painted[paintedSize]=0;
 }
-static int draw(xui_proxy p,xui_draw_context d,const xui_text_item_t* t,xui_rect_t r,uint32_t c,uint32_t f)
+static int draw(xui_test_hooks p,xui_draw_context d,const xui_text_item_t* t,xui_rect_t r,uint32_t c,uint32_t f)
 {record(t->sText,t->iTextSize);return native.drawText(p,d,t,r,c,f);}
-static int spans(xui_proxy p,xui_draw_context d,const xui_text_item_t* t,xui_rect_t r,uint32_t c,uint32_t f,const xui_text_paint_span_t* s,int n)
+static int spans(xui_test_hooks p,xui_draw_context d,const xui_text_item_t* t,xui_rect_t r,uint32_t c,uint32_t f,const xui_text_paint_span_t* s,int n)
 {
     int bytes=t->iTextSize<0?(int)strlen(t->sText):t->iTextSize;
     for(int i=0;i<n;++i)CHECK(s[i].iStart>=0 && s[i].iEnd<=bytes);
     record(t->sText,bytes);return native.drawTextSpans(p,d,t,r,c,f,s,n);
 }
-static int shape(xui_proxy p,const xui_text_item_t* t,xui_text_shape_t* s)
+static int shape(xui_test_hooks p,const xui_text_item_t* t,xui_text_shape_t* s)
 {
     int status=native.textShape(p,t,s);if(status!=XUI_OK)return status;
     int i;for(i=0;i<shapeCount && shapes[i].key!=s->pClusters;++i){}
@@ -41,9 +41,9 @@ static void recordShape(const xui_text_shape_t* s,int a,int b)
     int i;for(i=0;i<shapeCount && shapes[i].key!=s->pClusters;++i){}
     CHECK(i<shapeCount);CHECK(a>=0 && b>=a && b<=(int)strlen(shapes[i].text));record(shapes[i].text+a,b-a);
 }
-static int range(xui_proxy p,xui_draw_context d,const xui_text_shape_t* s,int a,int b,xui_rect_t r,uint32_t c,uint32_t f)
+static int range(xui_test_hooks p,xui_draw_context d,const xui_text_shape_t* s,int a,int b,xui_rect_t r,uint32_t c,uint32_t f)
 {recordShape(s,a,b);return native.drawTextShapeRange(p,d,s,a,b,r,c,f);}
-static int rangeSpans(xui_proxy p,xui_draw_context d,const xui_text_shape_t* s,int a,int b,xui_rect_t r,uint32_t c,uint32_t f,float x,const xui_text_paint_span_t* v,int n)
+static int rangeSpans(xui_test_hooks p,xui_draw_context d,const xui_text_shape_t* s,int a,int b,xui_rect_t r,uint32_t c,uint32_t f,float x,const xui_text_paint_span_t* v,int n)
 {recordShape(s,a,b);return native.drawTextShapeRangeSpans(p,d,s,a,b,r,c,f,x,v,n);}
 static int lex(xui_code_document document,int first,int last,xui_code_token_t* tokens,int capacity,int* count,void* user)
 {
@@ -59,21 +59,21 @@ static int lex(xui_code_document document,int first,int last,xui_code_token_t* t
 
 static void runCase(int path,const char* text,float width)
 {
-    xui_test_proxy_state_t state;xuiTestProxyInit(&state);
-    if(path==2)xuiTestProxyEnableRetainedText(&state);
-    native=state.tProxy;
-    state.tProxy.drawText=draw;state.tProxy.drawTextSpans=path==0?NULL:spans;
-    state.tProxy.textShape=shape;
-    if(path==2){state.tProxy.drawTextShapeRange=range;state.tProxy.drawTextShapeRangeSpans=rangeSpans;}
+    xui_test_recorder_t state;xuiTestRecorderInit(&state);
+    if(path==2)xuiTestRecorderEnableRetainedText(&state);
+    native=state.hooks;
+    state.hooks.drawText=draw;state.hooks.drawTextSpans=spans;
+    state.hooks.textShape=shape;
+    if(path==2){state.hooks.drawTextShapeRange=range;state.hooks.drawTextShapeRangeSpans=rangeSpans;}
     xui_context context=NULL;xui_widget editor=NULL;xui_font font=NULL;xui_surface target=NULL;
-    CHECK(xuiCreate(&context)==XUI_OK);CHECK(xuiSetProxy(context,&state.tProxy)==XUI_OK);
-    CHECK(state.tProxy.fontLoadFile(&state.tProxy,&font,"wrap.ttf",14,0)==XUI_OK);
+    CHECK(xuiTestCreate(&state.hooks, NULL, &context)==XUI_OK);
+    CHECK(state.hooks.fontLoadFile(&state.hooks,&font,"wrap.ttf",14,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(context,font)==XUI_OK);CHECK(xuiInputViewport(context,width,12000)==XUI_OK);
     xui_code_edit_desc_t desc={.iSize=sizeof(desc),.pFont=font,.sText=text,.bReadonly=1,.bWordWrap=1,.iTabColumns=4};
     CHECK(xuiCodeEditCreate(context,&editor,&desc)==XUI_OK);CHECK(xuiSetRootWidget(context,editor)==XUI_OK);
     xui_code_language_t language={.iSize=sizeof(language),.sId="paint-test",.sName="Paint test",.onLex=lex};
     CHECK(xuiCodeLanguageRegistryRegister(xuiCodeEditGetLanguageRegistry(editor),&language)==XUI_OK);
-    CHECK(xuiCodeEditSetLanguage(editor,"paint-test")==XUI_OK);
+    if(path!=0)CHECK(xuiCodeEditSetLanguage(editor,"paint-test")==XUI_OK);
     CHECK(xuiWidgetSetRect(editor,(xui_rect_t){0,0,width,12000})==XUI_OK);
     CHECK(xuiLayout(context)==XUI_OK);CHECK(xuiUpdate(context,.016f)==XUI_OK);
     CHECK(xuiTestSurfaceCreate(&state,&target,(int)width,12000,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
@@ -95,7 +95,7 @@ static void runCase(int path,const char* text,float width)
         paintedSize=0;painted[0]=0;CHECK(xuiRender(context,target,NULL,0)==XUI_OK);CHECK(!strcmp(painted,expected));
     }
     CHECK(!strcmp(xuiCodeEditGetText(editor),text));
-    state.tProxy.surfaceDestroy(&state.tProxy,target);xuiDestroy(context);state.tProxy.fontDestroy(&state.tProxy,font);
+    state.hooks.surfaceDestroy(&state.hooks,target);xuiDestroy(context);state.hooks.fontDestroy(&state.hooks,font);
     for(int i=0;i<shapeCount;++i)free(shapes[i].text);
     shapeCount=0;
 }

@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,16 +87,16 @@ static void check_history(xui_widget editor)
 static int run_case(int mode)
 {
 	const char* names[] = {"Edit API", "selection model", "text callback", "close in selection callback"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget root, editor;
 	xui_context_desc_t options = {.iSize = sizeof(options), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = "0123456789\nsecond row"};
 	probe p = {.mode = mode, .destroy_status = XUI_ERROR_INVALID_STATE};
 
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	OK(xuiCreateEx(&options, &context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(xuiTestRecord(context, &proxy.hooks));
 	OK(xuiInputViewport(context, 320, 240));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));
