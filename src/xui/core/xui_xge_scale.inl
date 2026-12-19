@@ -58,15 +58,26 @@ static int __xuiScaledTargetPrepare(xui_surface surface)
 	return xgeTextureSetSampler(&surface->tTarget.tTexture, &sampler);
 }
 
-static void __xuiScalePixels(unsigned char* dst, int dw, int dh, int ds,
-	const unsigned char* src, int sw, int sh, int ss)
+/* Use the same rounded edges for full uploads and partial updates. A local
+ * width ratio loses the fractional phase when the update starts mid-row. */
+static void __xuiExpandPixels(unsigned char* dst, xui_rect_t rect, float scale,
+	const unsigned char* src, xui_rect_i_t area, int stride)
 {
-	for ( int y = 0; y < dh; ++y ) {
-		const unsigned char* row = src + (size_t)((int64_t)y * sh / dh) * ss;
-		for ( int x = 0; x < dw; ++x ) {
-			size_t sx = (size_t)((int64_t)x * sw / dw);
-			memcpy(dst + (size_t)y * ds + x * 4, row + sx * 4, 4);
+	int top = 0;
+	for ( int y = 0; y < area.iH; ++y ) {
+		int bottom = __xuiScaleEdge(area.iY + y + 1, scale) - rect.fY;
+		if ( bottom == top ) continue;
+		unsigned char* row = dst + (size_t)top * rect.fW * 4;
+		const unsigned char* input = src + (size_t)y * stride;
+		int left = 0;
+		for ( int x = 0; x < area.iW; ++x ) {
+			int right = __xuiScaleEdge(area.iX + x + 1, scale) - rect.fX;
+			while ( left < right ) {
+				memcpy(row + left * 4, input + x * 4, 4);
+				++left;
+			}
 		}
+		while ( ++top < bottom ) memcpy(dst + (size_t)top * rect.fW * 4, row, rect.fW * 4);
 	}
 }
 
@@ -85,7 +96,7 @@ static int __xuiScaledUpdate(xui_surface surface, xui_rect_i_t area, const void*
 	if ( rect.fW != area.iW || rect.fH != area.iH ) {
 		scaled = xrtMalloc((size_t)rect.fW * rect.fH * 4);
 		if ( !scaled ) return XUI_ERROR_OUT_OF_MEMORY;
-		__xuiScalePixels(scaled, rect.fW, rect.fH, rect.fW * 4, pixels, area.iW, area.iH, stride);
+		__xuiExpandPixels(scaled, rect, surface->fScale, pixels, area, stride);
 		pixels = scaled;
 		stride = rect.fW * 4;
 	}
@@ -105,7 +116,19 @@ static int __xuiReadLogical(xui_surface surface, void* pixels, int stride)
 	unsigned char* physical = xrtMalloc((size_t)pw * ph * 4);
 	if ( !physical ) return XUI_ERROR_OUT_OF_MEMORY;
 	int result = xgeRenderTargetReadPixels(&surface->tTarget, physical, pw * 4);
-	if ( result == XGE_OK ) __xuiScalePixels(pixels, width, height, stride, physical, pw, ph, pw * 4);
+	if ( result == XGE_OK ) {
+		/* Sample the center of each logical pixel, including the last
+		 * subpixel when the target is smaller than its logical extent. */
+		for ( int y = 0; y < height; ++y ) {
+			int sy = (int)((y + 0.5) * surface->fScale);
+			const unsigned char* row = physical + (size_t)(sy < ph ? sy : ph - 1) * pw * 4;
+			unsigned char* output = (unsigned char*)pixels + (size_t)y * stride;
+			for ( int x = 0; x < width; ++x ) {
+				int sx = (int)((x + 0.5) * surface->fScale);
+				memcpy(output + x * 4, row + (sx < pw ? sx : pw - 1) * 4, 4);
+			}
+		}
+	}
 	xrtFree(physical);
 	return result;
 }

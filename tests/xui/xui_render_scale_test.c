@@ -21,6 +21,37 @@ static xui_surface target(xui_context ui, int width, int height)
 	return result;
 }
 
+static void checkUpload(xui_context ui, float scale)
+{
+	unsigned char data[5][32], restored[5][32];
+	for (int y = 0; y < 5; ++y) {
+		for (int x = 0; x < 8; ++x) {
+			unsigned char* pixel = &data[y][x*4];
+			pixel[0] = x * 23; pixel[1] = y * 45; pixel[2] = x + y; pixel[3] = 255;
+		}
+	}
+	OK(xuiSetRenderScale(ui, scale));
+	xui_surface surface;
+	OK(xuiContextXgeCreateSurfaceRGBA(ui, &surface, 7, 5, data, 32,
+		XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED));
+	memset(restored, 0, sizeof(restored));
+	OK(xuiSurfaceReadRGBA(surface, restored, 32));
+	for (int y = 0; y < 5; ++y) {
+		if (scale >= 1) CHECK(!memcmp(data[y], restored[y], 28));
+		CHECK(restored[y][28] == 0);
+	}
+	xui_surface_read_extent_t extent;
+	OK(xuiSurfaceReadPixels(surface, reference, W * 8, &extent));
+	OK(xuiSurfaceClear(surface, 0));
+	for (int y = 0; y < 5; ++y)
+		for (int x = 0; x < 7; ++x)
+			OK(xuiSurfaceUpdateRGBA(surface, (xui_rect_i_t){x,y,1,1}, &data[y][4*x], 4));
+	OK(xuiSurfaceReadPixels(surface, physical, W * 8, &extent));
+	for (int y = 0; y < extent.iHeight; ++y)
+		CHECK(!memcmp(physical[y], reference[y], extent.iWidth * 4));
+	OK(xuiSurfaceReleaseChecked(surface));
+}
+
 static void compareText(xui_context ui, xui_context native, xui_surface dst, const char* path)
 {
 	xui_surface expected = target(native, W * 2, H * 2);
@@ -121,6 +152,10 @@ int main(int argc, char** argv)
 	OK(xuiSurfaceUpdateRGBA(dst, (xui_rect_i_t){32, 4, 1, 1}, white, 4));
 	OK(xuiSurfaceReadRGBA(dst, logical, W * 4));
 	CHECK(logical[4][32][3] == 255 && !logical[4][33][3]);
+	checkUpload(ui, 0.75f);
+	checkUpload(ui, 1.25f);
+	checkUpload(ui, 1.5f);
+	checkUpload(ui, 1.75f);
 	OK(xuiDestroyChecked(ui));
 	if (argc > 1) compareText(shared, native, dst, argv[1]);
 	OK(xuiSetRenderScale(shared, 1));
