@@ -126,9 +126,15 @@ static void group_editor_cases(void)
             memset(text, 'a', 1026); text[3] = ' '; strcpy(text + 1026, "e\xcc\x81xy end");
             CHECK(xuiEditSetText(editor, text) == XUI_OK && xuiEditSetSelection(editor, 4, 1029) == XUI_OK);
             CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_BOLD) == XUI_OK);
+            CHECK(xuiEditSetSelection(editor, 1, 2) == XUI_OK && xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_ITALIC) == XUI_OK);
             CHECK(xuiEditSetSelection(editor, 1026, 1026) == XUI_OK);
             ordered_key(context, editor, XUI_KEY_RIGHT, 0); group_selection(editor, 1029, 1029);
             ordered_key(context, editor, XUI_KEY_LEFT, 0); group_selection(editor, 1026, 1026);
+            /* Inserting into the bold run shifts later byte ranges while keeping five text nodes. */
+            CHECK(xuiEditSetSelection(editor, 5, 5) == XUI_OK && xuiDocumentEditorInsertText(editor, "b", 1) == XUI_OK);
+            CHECK(xuiEditSetSelection(editor, 1027, 1027) == XUI_OK);
+            ordered_key(context, editor, XUI_KEY_RIGHT, 0); group_selection(editor, 1030, 1030);
+            CHECK(xuiEditUndo(editor) == XUI_OK && xuiEditSetSelection(editor, 1026, 1026) == XUI_OK);
             ordered_key(context, editor, XUI_KEY_RIGHT, XUI_MOD_CTRL); group_selection(editor, 1032, 1032);
             ordered_key(context, editor, XUI_KEY_BACKSPACE, XUI_MOD_CTRL); async_editor_flush(context, editor);
             group_content(d, "aaa end"); CHECK(xuiEditUndo(editor) == XUI_OK); group_selection(editor, 1032, 1032);

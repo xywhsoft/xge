@@ -33,6 +33,7 @@ typedef struct doc_editor_data {
     char* menu_text[16];
     doc_find_ui* find_ui;
     uint64_t origin;
+    struct doc_edit_map* navigation;
     doc_editor_bookmark* bookmarks;
     unsigned bookmark_count;
     uint32_t pending_set, pending_clear;
@@ -358,6 +359,7 @@ static void doc_editor_changed(xui_document d, xui_document_change_set c, void* 
 {
     doc_editor_data* e = user; doc_editor_bookmark* b;
     const doc_editor_bookmark* table_bookmark = NULL;
+    free(e->navigation); e->navigation = NULL;
     e->vertical_goal_active = 0;
     if (!e->committing) e->stream_open = 0;
     if (!e->committing) doc_editor_clear_events(e);
@@ -1886,23 +1888,54 @@ XUI_API xui_widget xuiDocumentEditorGetFindWindow(xui_widget w)
 }
 XUI_API int xuiDocumentEditorGetReadOnly(xui_widget w) { doc_editor_data* e = doc_editor_get(w); return !e || e->desc.bReadOnly; }
 
-/* Nodes and sequences are borrowed from the current snapshot for one navigation or IME query. */
-typedef struct doc_edit_span { doc_node* node; int start, end; } doc_edit_span;
+/* Only IDs and byte ranges survive a query. The snapshot owns the nodes and text. */
+typedef struct doc_edit_span { uint64_t id; int start, end; } doc_edit_span;
+typedef struct doc_edit_map {
+    uint64_t document, revision, block;
+    doc_edit_span spans[];
+} doc_edit_map;
 typedef struct doc_edit_projection {
     doc_sequence* source;
+    doc_index* index;
     doc_edit_span *spans, local[4];
     size_t count;
     int length, offset;
     uint64_t block;
 } doc_edit_projection;
 
-static void doc_editor_projection_free(doc_edit_projection* p)
+static int doc_editor_map_spans(doc_editor_data* e, doc_node* n, doc_edit_projection* out)
 {
-    if (p->spans != p->local) free(p->spans);
+    uint64_t i, count = doc_text_kind(n->kind) ? 1 : doc_seq_size(n->children);
+    doc_edit_map* map = NULL;
+    out->block = n->id;
+    if (count > (SIZE_MAX - sizeof(doc_edit_map)) / sizeof(*out->spans)) return XUI_DOC_ERROR_LIMIT;
+    out->count = (size_t)count;
+    if (count > sizeof(out->local) / sizeof(*out->local)) {
+        xui_document_snapshot snapshot = e->view.renderer->snapshot;
+        map = e->navigation;
+        if (map && map->block == n->id && map->revision == snapshot->revision && map->document == snapshot->identity) {
+            out->spans = map->spans; out->length = out->spans[count - 1].end;
+            return XUI_OK;
+        }
+        free(map); e->navigation = NULL;
+        map = malloc(sizeof(*map) + out->count * sizeof(*out->spans));
+        if (!map) return XUI_ERROR_OUT_OF_MEMORY;
+        map->document = snapshot->identity; map->revision = snapshot->revision; map->block = n->id;
+        out->spans = map->spans;
+    }
+    for (i = 0; i < count; i++) {
+        doc_node* child = doc_text_kind(n->kind) ? n : doc_index_get(out->index, doc_seq_get_id(n->children, i));
+        uint64_t length = doc_selectable_object_kind(child->kind) ? 3 : doc_text_kind(child->kind) ? doc_seq_size(child->text) : 1;
+        if (length > (uint64_t)(INT_MAX - out->length)) { free(map); return XUI_DOC_ERROR_LIMIT; }
+        out->spans[i] = (doc_edit_span){child->id, out->length, out->length + (int)length};
+        out->length += (int)length;
+    }
+    if (map) e->navigation = map;
+    return XUI_OK;
 }
 static int doc_editor_project(doc_editor_data* e, const xui_doc_position_t* p, doc_edit_projection* out)
 {
-    doc_state* s; doc_node* n; uint64_t i, count;
+    doc_node *n, *caret; uint64_t i, count; int result;
     memset(out, 0, sizeof(*out)); out->spans = out->local;
     if (p->iKind == XUI_DOC_POSITION_SOURCE) {
         out->source = doc_render_source(e->view.renderer);
@@ -1911,30 +1944,19 @@ static int doc_editor_project(doc_editor_data* e, const xui_doc_position_t* p, d
         if (p->iOffset > count) return XUI_ERROR_INVALID_ARGUMENT;
         out->length = (int)count; out->offset = (int)p->iOffset; return XUI_OK;
     }
-    s = e->view.renderer->snapshot->state;
-    n = doc_index_get(s->index, p->iNodeId);
+    out->index = e->view.renderer->snapshot->state->index;
+    caret = n = doc_index_get(out->index, p->iNodeId);
     if (!n) return XUI_ERROR_NOT_FOUND;
     if (n->kind == XUI_DOC_TEXT || doc_selectable_object_kind(n->kind))
-        n = doc_index_get(s->index, n->parent);
+        n = doc_index_get(out->index, n->parent);
     if (!n) return XUI_DOC_ERROR_SCHEMA;
-    out->block = n->id; count = doc_text_kind(n->kind) ? 1 : doc_seq_size(n->children);
-    if (count > SIZE_MAX / sizeof(*out->spans)) return XUI_DOC_ERROR_LIMIT;
-    out->count = (size_t)count;
-    if (count > sizeof(out->local) / sizeof(*out->local)) {
-        out->spans = malloc(out->count * sizeof(*out->spans));
-        if (!out->spans) return XUI_ERROR_OUT_OF_MEMORY;
-    }
-    for (i = 0; i < count; i++) {
-        doc_node* child = doc_text_kind(n->kind) ? n : doc_index_get(s->index, doc_seq_get_id(n->children, i));
-        int object = doc_selectable_object_kind(child->kind);
-        uint64_t length = object ? 3 : doc_text_kind(child->kind) ? doc_seq_size(child->text) : 1;
-        if (length > (uint64_t)(INT_MAX - out->length)) { doc_editor_projection_free(out); return XUI_DOC_ERROR_LIMIT; }
-        if (p->iKind == XUI_DOC_POSITION_TEXT && child->id == p->iNodeId)
-            out->offset = out->length + (object ? (p->iOffset ? 3 : 0) : (int)p->iOffset);
-        out->spans[i] = (doc_edit_span){child, out->length, out->length + (int)length};
-        out->length += (int)length;
-    }
+    result = doc_editor_map_spans(e, n, out); if (result != XUI_OK) return result;
+    count = out->count;
     if (p->iKind == XUI_DOC_POSITION_GAP) out->offset = p->iOffset < count ? out->spans[p->iOffset].start : out->length;
+    else for (i = 0; i < count; i++) if (out->spans[i].id == p->iNodeId) {
+        out->offset = out->spans[i].start + (doc_selectable_object_kind(caret->kind) ? (p->iOffset ? 3 : 0) : (int)p->iOffset);
+        break;
+    }
     return XUI_OK;
 }
 /* At a shared boundary, choose the requested side even across empty text nodes. */
@@ -1956,8 +1978,9 @@ static xui_doc_position_t doc_editor_unproject(const doc_edit_projection* projec
     if (projection->count) {
         size_t i = doc_editor_span_index(projection, offset, after);
         const doc_edit_span* span = &projection->spans[i];
-        if (doc_text_kind(span->node->kind) && !doc_selectable_object_kind(span->node->kind)) {
-            p.iNodeId = span->node->id; p.iKind = XUI_DOC_POSITION_TEXT; p.iOffset = (uint64_t)(offset - span->start);
+        unsigned kind = doc_index_get(projection->index, span->id)->kind;
+        if (doc_text_kind(kind) && !doc_selectable_object_kind(kind)) {
+            p.iNodeId = span->id; p.iKind = XUI_DOC_POSITION_TEXT; p.iOffset = (uint64_t)(offset - span->start);
         } else p.iOffset = i + (offset >= span->end || (after && offset > span->start));
     }
     return p;
@@ -1980,10 +2003,11 @@ static int doc_editor_read(void* user, int64_t index, unsigned char* byte)
         offset = (int)index;
         if (p->count) {
             const doc_edit_span* span = &p->spans[doc_editor_span_index(p, offset, 1)];
-            unsigned kind = span->node->kind;
+            doc_node* node = doc_index_get(p->index, span->id);
+            unsigned kind = node->kind;
             if (doc_selectable_object_kind(kind)) { *byte = (unsigned char)"\xef\xbf\xbc"[offset - span->start]; return 1; }
             if (!doc_text_kind(kind)) { *byte = kind == XUI_DOC_SOFT_BREAK || kind == XUI_DOC_HARD_BREAK ? '\n' : ' '; return 1; }
-            text = span->node->text; start = span->start; end = span->end;
+            text = node->text; start = span->start; end = span->end;
         }
         reader->start = offset - (offset - start) % (int)sizeof(reader->bytes);
         reader->size = end - reader->start;
@@ -2075,16 +2099,17 @@ XUI_API int xuiDocumentEditorInsertTable(xui_widget w, uint32_t rows, uint32_t c
 static int doc_editor_horizontal(doc_editor_data* e, xui_doc_position_t p, int right, int word, xui_doc_position_t* out)
 {
     doc_edit_projection projection;
-    doc_edit_reader reader = { .projection = &projection };
+    doc_edit_reader reader;
     int offset, result = doc_editor_project(e, &p, &projection);
     if (result != XUI_OK) return result;
+    reader.projection = &projection; reader.start = reader.size = reader.error = 0;
     if (word)
         offset = (int)(right ? xuiInternalTextWordNext64Read : xuiInternalTextWordPrev64Read)(
             doc_editor_read, &reader, projection.length, projection.offset, XUI_INTERNAL_WORD_NATURAL);
     else
         offset = (int)(right ? xuiInternalTextGraphemeNext64Read : xuiInternalTextGraphemePrev64Read)(
             doc_editor_read, &reader, projection.length, projection.offset);
-    if (reader.error != XUI_OK) { doc_editor_projection_free(&projection); return reader.error; }
+    if (reader.error != XUI_OK) return reader.error;
     *out = doc_editor_unproject(&projection, p, offset, right);
     if (offset == projection.offset && p.iKind != XUI_DOC_POSITION_SOURCE) {
         doc_state* s = e->view.renderer->snapshot->state; doc_node* n = doc_index_get(s->index, projection.block);
@@ -2096,7 +2121,7 @@ static int doc_editor_horizontal(doc_editor_data* e, xui_doc_position_t p, int r
             n = parent;
         }
     }
-    doc_editor_projection_free(&projection); return XUI_OK;
+    return XUI_OK;
 }
 static int doc_editor_clipboard_result(doc_editor_data* e, xui_widget w, uint64_t epoch, int result)
 {
@@ -3269,11 +3294,10 @@ static int doc_editor_composition(doc_editor_data* e, const xui_event_t* event)
             doc_edit_projection projection;
             result = doc_editor_project(e, &e->view.selection.tCaret, &projection); if (result != XUI_OK) return result;
             if (event->iCompositionReplacementStart < 0 || event->iCompositionReplacementEnd < event->iCompositionReplacementStart || event->iCompositionReplacementEnd > projection.length) {
-                doc_editor_projection_free(&projection); return XUI_ERROR_INVALID_ARGUMENT;
+                return XUI_ERROR_INVALID_ARGUMENT;
             }
             e->composition_range.tAnchor = doc_editor_unproject(&projection, e->view.selection.tCaret, event->iCompositionReplacementStart, 1);
             e->composition_range.tCaret = doc_editor_unproject(&projection, e->view.selection.tCaret, event->iCompositionReplacementEnd, 0);
-            doc_editor_projection_free(&projection);
         }
     }
     if (!event->bCompositionActive) {
@@ -3468,9 +3492,12 @@ static int doc_editor_key(doc_editor_data* e, const xui_event_t* event)
             }
         } else {
             int logical_right = key == XUI_KEY_RIGHT;
-            result = doc_view_layout(&e->view); if (result != XUI_OK) return result;
-            if (!ctrl) result = doc_render_visual_move(e->view.renderer, &p, logical_right, &p, &logical_right);
-            else result = XUI_ERROR_NOT_FOUND;
+            /* Logical movement only needs the layout at the destination. */
+            int visual = !ctrl && (p.iKind != XUI_DOC_POSITION_TEXT || doc_render_position_may_bidi(e->view.renderer, &p));
+            if (visual || e->view.renderer->mode == XUI_DOC_LIVE_MARKDOWN) {
+                result = doc_view_layout(&e->view); if (result != XUI_OK) return result;
+            }
+            result = visual ? doc_render_visual_move(e->view.renderer, &p, logical_right, &p, &logical_right) : XUI_ERROR_NOT_FOUND;
             if (result == XUI_ERROR_NOT_FOUND) {
                 result = doc_editor_horizontal(e, p, logical_right, ctrl, &p);
                 p.iAffinity = XUI_DOC_AFTER;
@@ -4005,6 +4032,7 @@ static void doc_editor_destroy(xui_widget w, void* data, void* user)
      * before transferring the final candidate reference to the worker. */
     xuiDocumentPrepareRelease(e->view.renderer->input); e->view.renderer->input = NULL;
     doc_editor_forget_input(e); doc_input_worker_destroy(e->worker); doc_editor_clear_bookmarks(e);
+    free(e->navigation);
 }
 static int doc_editor_destroy_prepare(xui_widget widget,void* raw,bool* complete)
 {
