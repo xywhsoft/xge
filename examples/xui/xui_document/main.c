@@ -1,5 +1,6 @@
 #include "xui_document_ui.h"
 #include "xge.h"
+#include "extlibs/xrt/xrt.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +19,7 @@
 typedef struct demo demo;
 typedef struct action { demo* app; int command; } action;
 struct demo {
-    xui_context context; xui_proxy_t proxy; xui_surface target;
+    xui_context context; xui_surface target;
     xui_font font, bold, italic, mono; xui_widget root, rich, markdown, preview, status, active_editor;
     xui_widget caption, headings[3], buttons[DEMO_BUTTON_COUNT], format_menu, format_editor; xui_rect_t panels[3];
     xui_document rich_doc, md_doc, pending_open; action actions[DEMO_BUTTON_COUNT];
@@ -48,8 +49,8 @@ static const xui_rect_t sr_viewport = {20,76,574,142};
 static int root_draw(xui_widget w, xui_draw_context draw, uint32_t state, void* user)
 {
     demo* d = user; int i, result; (void)w; (void)state;
-    result = d->proxy.drawRectFill(&d->proxy, draw, (xui_rect_t){0,0,d->width,d->height}, XUI_COLOR_RGBA(239,242,247,255));
-    for (i = 0; !d->sr_rtl && i < 3 && result == XUI_OK; i++) result = d->proxy.drawRectFill(&d->proxy, draw, d->panels[i], XUI_COLOR_WHITE);
+    result = xuiDrawBox(draw, (xui_rect_t){0,0,d->width,d->height}, 0, XUI_COLOR_RGBA(239,242,247,255), 0, 0);
+    for (i = 0; !d->sr_rtl && i < 3 && result == XUI_OK; i++) result = xuiDrawBox(draw, d->panels[i], 0, XUI_COLOR_WHITE, 0, 0);
     return result;
 }
 static void show_error(xui_widget editor, int error, void* user)
@@ -57,11 +58,6 @@ static void show_error(xui_widget editor, int error, void* user)
     demo* d = user; char text[140]; (void)editor;
     snprintf(text, sizeof(text), "Operation returned %d. The document was not partially committed.", error);
     xuiLabelSetText(d->status, text);
-}
-static void image_destroy(xui_context context, void* handle, void* user)
-{
-    demo* d = user; (void)context;
-    d->proxy.surfaceDestroy(&d->proxy, (xui_surface)handle);
 }
 /* Prepare the replacement preview before changing the editor. A failed open
  * keeps both old bindings and the old document available. */
@@ -352,11 +348,11 @@ static int resize_target(demo* d, int width, int height)
     surface.iKind=XUI_SURFACE_KIND_TEXTURE; surface.iFormat=XUI_SURFACE_FORMAT_RGBA8;
     surface.iWidth=width; surface.iHeight=height;
     surface.iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    result=d->proxy.surfaceCreate(&d->proxy,&candidate,&surface);
+    result=xuiSurfaceCreate(d->context, &candidate, &surface);
     if (result!=XUI_OK) return result;
     result=arrange(d,width,height);
-    if (result!=XUI_OK) { d->proxy.surfaceDestroy(&d->proxy,candidate); return result; }
-    d->proxy.surfaceDestroy(&d->proxy,d->target); d->target=candidate;
+    if (result!=XUI_OK) { xuiSurfaceReleaseChecked(candidate); return result; }
+    xuiSurfaceReleaseChecked(d->target); d->target=candidate;
     return XUI_OK;
 }
 static int setup_sr_rtl(demo* d)
@@ -460,7 +456,7 @@ static const char* demo_font_path(const char* variable, const char* fallback)
 }
 static int resources(demo* d)
 {
-    xui_surface_desc_t surface = {0}; xui_resource_desc_t image_resource = {0};
+    xui_surface_desc_t surface = {0};
     xui_surface image = NULL; xui_resource decoded = NULL; int r;
     const char* primary; const char* bold; const char* italic; const char* mono;
     const char* fallback = getenv("XUI_DOCUMENT_CJK_FONT");
@@ -469,7 +465,7 @@ static int resources(demo* d)
         if (r != XGE_OK) { fprintf(stderr, "Cannot load configured fallback font: %s (%d)\n", fallback, r); return r; }
     }
 #ifdef _WIN32
-    /* Each proxy font retains its own sized copy of this fallback. */
+    /* Each font retains its own sized copy of this fallback. */
     if ((!fallback || !*fallback) && xgeFontFallbackSet("C:\\Windows\\Fonts\\msyh.ttc", 16) != XGE_OK &&
         xgeFontFallbackSet("C:\\Windows\\Fonts\\simsun.ttc", 16) != XGE_OK)
         fprintf(stderr, "No Chinese fallback font found; provide one through xgeFontFallbackSet.\n");
@@ -483,33 +479,32 @@ static int resources(demo* d)
     italic = demo_font_path("XUI_DOCUMENT_FONT_ITALIC", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf");
     mono = demo_font_path("XUI_DOCUMENT_FONT_MONO", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf");
 #endif
-    d->proxy = xuiProxyXge(); if (xuiCreate(&d->context) != XUI_OK || xuiSetProxy(d->context, &d->proxy) != XUI_OK) return XUI_ERROR;
-    r = d->proxy.fontLoadFile(&d->proxy, &d->font, primary, 16, XUI_FONT_FORMAT_TTF);
+    if (xuiCreateXge(&d->context) != XUI_OK) return XUI_ERROR;
+    r = xuiContextXgeLoadFont(d->context, &d->font, primary, 16, XUI_FONT_FORMAT_TTF);
     if (r != XUI_OK) { fprintf(stderr, "Cannot load document font: %s (%d); set XUI_DOCUMENT_FONT.\n", primary, r); return r; }
-    d->proxy.fontLoadFile(&d->proxy, &d->bold, bold, 16, XUI_FONT_FORMAT_TTF);
-    d->proxy.fontLoadFile(&d->proxy, &d->italic, italic, 16, XUI_FONT_FORMAT_TTF);
-    d->proxy.fontLoadFile(&d->proxy, &d->mono, mono, 15, XUI_FONT_FORMAT_TTF);
+    xuiContextXgeLoadFont(d->context, &d->bold, bold, 16, XUI_FONT_FORMAT_TTF);
+    xuiContextXgeLoadFont(d->context, &d->italic, italic, 16, XUI_FONT_FORMAT_TTF);
+    xuiContextXgeLoadFont(d->context, &d->mono, mono, 15, XUI_FONT_FORMAT_TTF);
     xuiSetDefaultFont(d->context, d->font); xuiInputViewport(d->context, W, H);
     surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
     surface.iWidth = d->sr_rtl ? SR_W : W; surface.iHeight = d->sr_rtl ? SR_H : H;
     surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    r = d->proxy.surfaceCreate(&d->proxy, &d->target, &surface);
+    r = xuiSurfaceCreate(d->context, &d->target, &surface);
     if (r != XUI_OK) return r;
     if (d->sr_rtl) return setup_sr_rtl(d);
     surface.iWidth = 96; surface.iHeight = 56;
-    r = d->proxy.surfaceCreate(&d->proxy, &image, &surface);
+    r = xuiSurfaceCreate(d->context, &image, &surface);
     if (r != XUI_OK) return r;
-    r = d->proxy.surfaceClear(&d->proxy, image, XUI_COLOR_RGBA(42,190,126,255));
-    if (r != XUI_OK) { d->proxy.surfaceDestroy(&d->proxy, image); return r; }
-    image_resource.iSize = sizeof(image_resource); image_resource.sName = "demo.surface";
-    image_resource.iKind = XUI_RESOURCE_SURFACE; image_resource.pHandle = image;
-    image_resource.pUser = d; image_resource.onDestroy = image_destroy;
-    r = xuiResourceSet(d->context, NULL, &image_resource);
-    if (r != XUI_OK) { d->proxy.surfaceDestroy(&d->proxy, image); return r; }
+    r = xuiSurfaceClear(image, XUI_COLOR_RGBA(42,190,126,255));
+    if (r != XUI_OK) { xuiSurfaceReleaseChecked(image); return r; }
+    r = xuiResourceSetSurface(d->context, "demo.surface", image);
+    int release = xuiSurfaceReleaseChecked(image);
+    if (r != XUI_OK) return r;
+    if (release != XUI_OK) return release;
     if (d->verify) {
         r = xuiDocumentImageResourceLoadFile(d->context, "demo.decoded.probe", "res/xui/assets/msgbox_info.png", NULL, &decoded);
         if (r != XUI_OK) return r;
-        r = d->proxy.surfaceGetDesc(&d->proxy, (xui_surface)xuiResourceGetHandle(decoded), &surface);
+        r = xuiSurfaceGetDesc(xuiResourceGetSurface(decoded), &surface);
         if (r != XUI_OK || surface.iWidth <= 0 || surface.iHeight <= 0) return XUI_ERROR_BACKEND_FAILED;
         r = xuiResourceRemove(decoded);
         if (r != XUI_OK) return r;
@@ -523,7 +518,7 @@ static int resources(demo* d)
                 xgeSleep(1);
             }
             if (r == XUI_OK && decoded) {
-                r = d->proxy.surfaceGetDesc(&d->proxy, (xui_surface)xuiResourceGetHandle(decoded), &surface);
+                r = xuiSurfaceGetDesc(xuiResourceGetSurface(decoded), &surface);
                 if (r == XUI_OK && surface.iWidth > 0 && surface.iHeight > 0)
                     r = xuiResourceRemove(decoded);
                 else r = XUI_ERROR_BACKEND_FAILED;
@@ -539,7 +534,7 @@ static int capture_async(demo* d, const char* path, uint64_t* source, uint64_t* 
     unsigned char* pixels = malloc((size_t)W * H * 4); int x, y, result;
     if (!pixels) return XUI_ERROR_OUT_OF_MEMORY;
     *source = *preview = UINT64_C(14695981039346656037);
-    result = d->proxy.surfaceReadRGBA(&d->proxy, d->target, pixels, W * 4);
+    result = xuiSurfaceReadRGBA(d->target, pixels, W * 4);
     if (result == XUI_OK) for (y = 110; y < H - 80; y++) for (x = 424; x < W - 30; x++) {
         uint64_t* hash = x < 814 ? source : x >= 846 ? preview : NULL;
         if (hash) { *hash ^= pixels[((size_t)y * W + x) * 4]; *hash *= UINT64_C(1099511628211); }
@@ -599,6 +594,8 @@ static int verify_files(demo* d)
             int failure = xuiDocumentOpenFile("artifacts/xui-document-rebuild/nonexistent-folder/no-file", format, NULL, 0, &invalid);
             if (failure != XUI_DOC_ERROR_IO || invalid || xuiDocumentViewGetDocument(editor) != reopened ||
                 (i && xuiDocumentViewGetDocument(d->preview) != reopened)) result = XUI_ERROR_INVALID_STATE;
+            /* Consume only the expected missing-file diagnostic before returning to XGE. */
+            if (failure == XUI_DOC_ERROR_IO) xrtClearError();
             xuiDocumentRelease(invalid);
         }
         xuiDocumentRelease(before); xuiDocumentRelease(opened); xuiDocumentRelease(reopened);
@@ -659,7 +656,7 @@ static int frame(void* user)
     if (!d->verify) {
         xui_widget focused = xuiGetFocusWidget(d->context);
         if (focused == d->rich || focused == d->markdown) d->active_editor = focused;
-        xuiProxyXgePumpInputRect(d->context, (xui_rect_t){0,0,d->width,d->height}); xuiDispatchPendingEvents(d->context);
+        xuiPumpInputRect(d->context, (xui_rect_t){0,0,d->width,d->height}); xuiDispatchPendingEvents(d->context);
     }
     r = xuiLayout(d->context); if (r != XUI_OK) goto failed;
     r = xuiUpdate(d->context, .016f); if (r != XUI_OK) goto failed;
@@ -667,9 +664,9 @@ static int frame(void* user)
         r = service_close(d);
         if (r != XUI_OK) { show_error(d->active_editor, r, d); r = XUI_OK; }
     }
-    d->proxy.surfaceClear(&d->proxy, d->target, XUI_COLOR_WHITE);
+    xuiSurfaceClear(d->target, XUI_COLOR_WHITE);
     r = xuiRender(d->context, d->target, &damage, 1); if (r != XUI_OK) goto failed;
-    if (!d->verify) { xgeClear(XUI_COLOR_WHITE); d->proxy.surfaceDraw(&d->proxy, d->target, (xui_rect_t){0,0,d->width,d->height}, (xui_rect_t){0,0,d->width,d->height}, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE); }
+    if (!d->verify) { xgeClear(XUI_COLOR_WHITE); xuiContextXgeDrawSurface(d->context, d->target, (xui_rect_t){0,0,d->width,d->height}, (xui_rect_t){0,0,d->width,d->height}, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE); }
     r = xgeEnd();
     if (r != XGE_OK) goto failed;
     d->frames++;
@@ -688,7 +685,7 @@ static int frame(void* user)
         unsigned background = 0, border = 0; int x, y;
         if (!pixels) r = XUI_ERROR_OUT_OF_MEMORY;
         else {
-            r = d->proxy.surfaceReadRGBA(&d->proxy, d->target, pixels, W * 4);
+            r = xuiSurfaceReadRGBA(d->target, pixels, W * 4);
             if (r == XUI_OK) {
                 for (y = 110; y < H - 80; y++) for (x = 846; x < W - 30; x++) {
                     const unsigned char* p = pixels + ((size_t)y * W + x) * 4;
@@ -712,7 +709,7 @@ static int frame(void* user)
         unsigned char* pixels = malloc((size_t)W*H*4); unsigned counts[3] = {0}, image_pixels = 0; int x, y; uint64_t hash = UINT64_C(14695981039346656037);
         if (!pixels) r = XUI_ERROR_OUT_OF_MEMORY;
         else {
-            if (r == XUI_OK) r = d->proxy.surfaceReadRGBA(&d->proxy, d->target, pixels, W*4);
+            if (r == XUI_OK) r = xuiSurfaceReadRGBA(d->target, pixels, W*4);
             if (r == XUI_OK) {
                 for (y = 110; y < H-80; y++) for (x = 24; x < W-30; x++) {
                     unsigned char* p = pixels + ((size_t)y*W+x)*4;
@@ -756,8 +753,11 @@ int main(int argc, char** argv)
     if (d.close_box) xuiMsgBoxDestroy(d.close_box);
     xuiDocumentRelease(d.pending_open);
     xuiDestroy(d.context); xuiDocumentRelease(d.rich_doc); xuiDocumentRelease(d.md_doc);
-    if (d.proxy.surfaceDestroy) d.proxy.surfaceDestroy(&d.proxy, d.target);
-    if (d.proxy.fontDestroy) { d.proxy.fontDestroy(&d.proxy, d.mono); d.proxy.fontDestroy(&d.proxy, d.italic); d.proxy.fontDestroy(&d.proxy, d.bold); d.proxy.fontDestroy(&d.proxy, d.font); }
+    if (d.target) xuiSurfaceReleaseChecked(d.target);
+    if (d.mono) xuiFontReleaseChecked(d.mono);
+    if (d.italic) xuiFontReleaseChecked(d.italic);
+    if (d.bold) xuiFontReleaseChecked(d.bold);
+    if (d.font) xuiFontReleaseChecked(d.font);
     xgeFontFallbackClear();
     xgeUnit();
     if (r != XUI_OK) fprintf(stderr, "Document demo failed: %d\n", r);
