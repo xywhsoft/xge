@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #if defined(_WIN32)
 #include "xge.h"
@@ -69,7 +69,7 @@ static xui_style_property_t __xuiSeparatorStyleProp(const char* sName, xui_style
 
 static int __xuiSeparatorExisting(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pSeparator;
@@ -90,11 +90,11 @@ static int __xuiSeparatorExisting(void)
 	pSeparator = NULL;
 	pInvalidSeparator = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 240.0f, 160.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
@@ -354,10 +354,10 @@ static int __xuiSeparatorExisting(void)
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && pInvalidSeparator == NULL,
 		"out-of-range descriptor clears output");
 
-	iDestroyBefore = xuiTestProxyGetSurfaceDestroyCount(&tState);
+	iDestroyBefore = xuiTestRecorderGetSurfaceDestroyCount(&tState);
 	iRet = xuiWidgetDestroyChecked(pSeparator);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiWidgetGetFirstChild(pRoot) == NULL &&
-		xuiTestProxyGetSurfaceDestroyCount(&tState) > iDestroyBefore,
+		xuiTestRecorderGetSurfaceDestroyCount(&tState) > iDestroyBefore,
 		"destroy removes the separator and its cached drawing from the parent");
 
 cleanup:
@@ -384,7 +384,7 @@ static int __xuiSeparatorAudit(void)
 		{XUI_SEPARATOR_DASH, 3, 12, 3},
 		{XUI_SEPARATOR_DASH_DOT, 3, 9, 4}
 	};
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL, pBehind = NULL, pSeparator = NULL;
 	xui_surface pCache;
@@ -398,9 +398,9 @@ static int __xuiSeparatorAudit(void)
 	if ( !(expr) ) { printf("xui_separator_test audit: %s\n", (msg)); ++iFailures; } \
 } while ( 0 )
 
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK &&
-		xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
+		xuiTestRecord(pContext, &tState.hooks) == XUI_OK &&
 		xuiInputViewport(pContext, 64, 64) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
 		xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
@@ -521,19 +521,19 @@ cleanup:
 }
 
 #if defined(_WIN32)
-static int __xuiSeparatorNativeRead(xui_context pContext, xui_widget pSeparator, xui_proxy pProxy,
+static int __xuiSeparatorNativeRead(xui_context pContext, xui_widget pSeparator,
 	unsigned char* pPixels)
 {
 	xui_surface pCache;
 	int iRet = xuiRenderPrepare(pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	pCache = xuiWidgetGetCacheSurface(pSeparator, xuiWidgetGetStateId(pSeparator));
-	return pCache != NULL ? pProxy->surfaceReadRGBA(pProxy, pCache, pPixels, 16 * 4) : XUI_ERROR_INVALID_STATE;
+	return pCache != NULL ? xuiSurfaceReadRGBA(pCache, pPixels, 16 * 4) : XUI_ERROR_INVALID_STATE;
 }
 
 static int __xuiSeparatorNativeFrame(void* pUser)
 {
-	xui_proxy_t tProxy = xuiProxyXge();
+
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL, pSeparator = NULL;
 	xui_style_property_t tTransparent = __xuiSeparatorStyleProp("separator.color", __xuiSeparatorStyleColor(0));
@@ -544,7 +544,7 @@ static int __xuiSeparatorNativeFrame(void* pUser)
 	XUI_TEST_CHECK(xgeBegin() == XGE_OK, "begin native frame");
 	iFrame = 1;
 	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK &&
-		xuiSetProxy(pContext, &tProxy) == XUI_OK &&
+
 		xuiInputViewport(pContext, 64, 64) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
 		xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
@@ -562,7 +562,7 @@ static int __xuiSeparatorNativeFrame(void* pUser)
 		} else if ( iPass == 2 ) {
 			XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pSeparator, &tTransparent, 1) == XUI_OK, "native transparent style");
 		}
-		XUI_TEST_CHECK(__xuiSeparatorNativeRead(pContext, pSeparator, &tProxy, arrPixels) == XUI_OK, "read native cache");
+		XUI_TEST_CHECK(__xuiSeparatorNativeRead(pContext, pSeparator, arrPixels) == XUI_OK, "read native cache");
 		for ( int y = 0; y < 4; ++y ) {
 			for ( int x = 0; x < 16; ++x ) {
 				int bPainted = iPass == 0 ? (y >= 1 && x % 6 < 3) :

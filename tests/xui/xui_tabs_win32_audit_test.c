@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -9,7 +9,7 @@
 enum { WIDTH = 640, HEIGHT = 360 };
 static HWND window;
 static int checks, failures, ran;
-static xui_test_proxy_state_t proxy;
+static xui_test_recorder_t proxy;
 static xui_context ctx;
 static xui_widget root, tabs, outside;
 static int calls, callback_result, context_calls, input_errors, wheel_bubbles;
@@ -22,7 +22,7 @@ static WPARAM buttons;
 
 static int pump(void)
 {
-	int ret = xuiProxyXgePumpInput(ctx);
+	int ret = xuiPumpInput(ctx);
 	return ret == XUI_OK ? xuiDispatchPendingEvents(ctx) : ret;
 }
 
@@ -405,7 +405,7 @@ static void focus_pixels(void)
 	xui_context context = NULL;
 	xui_widget widget = NULL;
 	xui_surface target = NULL;
-	xui_proxy_t renderer = xuiProxyXge();
+
 	const char* titles[] = {"First", "Second"};
 	xui_tabs_desc_t desc = {.iSize = sizeof(desc), .arrItems = titles, .iItemCount = 2,
 		.iFocusColor = XUI_COLOR_RGBA(255, 0, 255, 255)};
@@ -418,18 +418,18 @@ static void focus_pixels(void)
 	CHECK(pixels && begin == XGE_OK);
 	if (!pixels || begin != XGE_OK) goto done;
 	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &renderer));
+
 	OK(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	OK(xuiTabsCreate(context, &widget, &desc));
 	OK(xuiSetRootWidget(context, widget));
 	OK(xuiWidgetSetRect(widget, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
-	OK(renderer.surfaceCreate(&renderer, &target, &surface));
+	OK(xuiSurfaceCreate(context, &target, &surface));
 	for (int pass = 0; pass < 3; ++pass) {
 		OK(xuiSetFocusWidget(context, pass == 1 ? widget : NULL));
 		OK(xuiDispatchPendingEvents(context));
 		OK(xuiLayout(context));
 		OK(xuiRender(context, target, &full, 1));
-		if (renderer.surfaceReadRGBA(&renderer, target, pixels, WIDTH * 4) != XUI_OK) {
+		if (xuiSurfaceReadRGBA(target, pixels, WIDTH * 4) != XUI_OK) {
 			CHECK(0);
 			break;
 		}
@@ -441,7 +441,7 @@ static void focus_pixels(void)
 	CHECK(counts[0] == 0 && counts[1] > 0 && counts[2] == 0);
 done:
 	if (context) xuiDestroy(context);
-	if (target) renderer.surfaceDestroy(&renderer, target);
+	if (target) xuiSurfaceReleaseChecked(target);
 	if (begin == XGE_OK) CHECK(xgeEnd() == XGE_OK);
 	free(pixels);
 }
@@ -480,9 +480,9 @@ static int frame(void* user)
 	if (!window || !IsWindow(window)) { CHECK(0); goto done; }
 	ShowWindow(window, SW_HIDE);
 	CHECK(!IsWindowVisible(window));
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	OK(xuiCreate(&ctx));
-	OK(xuiSetProxy(ctx, &proxy.tProxy));
+	OK(xuiTestRecord(ctx, &proxy.hooks));
 	OK(xuiSetErrorCallback(ctx, on_error, NULL));
 	OK(xuiSetViewportSize(ctx, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(ctx, &root));

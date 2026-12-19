@@ -3,7 +3,7 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -35,8 +35,8 @@ int main(void)
     assert(before.AllocCount==after.AllocCount && before.FreeCount==after.FreeCount && before.ReallocCount==after.ReallocCount);
     assert(xuiCodeDocumentDestroyChecked(document)==XUI_OK);
 
-    xui_test_proxy_state_t backend;xuiTestProxyInit(&backend);xui_context context=NULL;
-    assert(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&backend.tProxy)==XUI_OK);
+    xui_test_recorder_t backend;xuiTestRecorderInit(&backend);xui_context context=NULL;
+    assert(xuiTestCreate(&backend.hooks, NULL, &context)==XUI_OK);
     xui_widget editor=NULL,input=NULL,ordinary=NULL;
     assert(xuiCodeEditCreate(context,&editor,NULL)==XUI_OK);
     assert(xuiCodeEditSetTextLength(editor,text,sizeof(text))==XUI_OK);

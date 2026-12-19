@@ -2,7 +2,7 @@
 #define XRT_MODULE_ALL
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -112,27 +112,29 @@ static void check_columns(xui_widget table, int expected)
 
 static void check_format(xui_widget table, const char* name)
 {
-    xui_accessible_node_t node;
+    xui_accessible_node_t node = {.iSize = sizeof(node)};
     assert(xuiWidgetGetAccessibleNode(table, 1, &node) == XUI_OK);
     assert(node.sName && !strcmp(node.sName, name));
 }
 
 int main(void)
 {
-    xui_test_proxy_state_t backend;
-    xuiTestProxyInit(&backend);
+    xui_test_recorder_t backend;
+    xuiTestRecorderInit(&backend);
     xui_context_desc_t desc;
     xuiContextDescDefault(&desc);
     desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
     xui_context context = NULL;
     assert(xuiCreateEx(&desc, &context) == XUI_OK);
-    assert(xuiSetProxy(context, &backend.tProxy) == XUI_OK);
+    assert(xuiTestRecord(context, &backend.hooks) == XUI_OK);
     xui_widget table = NULL;
     assert(xuiTableViewCreate(context, &table, NULL) == XUI_OK);
     xui_table_column_desc_t column = {.tSettings = {.iId = 1, .fWidth = 100}, .sTitle = "Initial"};
     assert(xuiTableViewSetColumnDescriptors(table, &column, 1) == XUI_OK);
     xui_table_view_row_t row = {.fHeight = 20};
     assert(xuiTableViewSetRows(table, &row, 1) == XUI_OK);
+    assert(xuiSetRootWidget(context, table) == XUI_OK);
+    assert(xuiInputViewport(context, 320, 200) == XUI_OK && xuiLayout(context) == XUI_OK);
 
     column_owner_t old = {.refs = 1, .widget = table};
     column_owner_t formatter = {.refs = 1};

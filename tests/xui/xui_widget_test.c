@@ -1,6 +1,6 @@
 #include "xui.h"
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -51,8 +51,8 @@ int main(void)
 	xge_desc_t tXgeDesc;
 	xui_context pContext;
 	xui_context pCacheContext;
-	xui_proxy_t tProxy;
-	xui_test_proxy_state_t tCacheState;
+
+	xui_test_recorder_t tCacheState;
 	xui_widget pRoot;
 	xui_widget pChildA;
 	xui_widget pChildB;
@@ -85,13 +85,9 @@ int main(void)
 	iXgeReady = 0;
 	iCacheRenderCount = 0;
 	iCacheRenderBefore = 0;
-	xuiTestProxyInit(&tCacheState);
+	xuiTestRecorderInit(&tCacheState);
 
-	tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pContext);
-	XUI_TEST_CHECK((iRet == XUI_OK) && (pContext != NULL), "xuiCreate failed");
-	iRet = xuiSetProxy(pContext, &tProxy);
-	XUI_TEST_CHECK(iRet == XUI_OK, "xuiSetProxy failed");
+	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && pContext, "xuiCreate failed");
 	iRet = xuiSetViewportSize(pContext, 64.0f, 64.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "xuiSetViewportSize failed");
 	xuiClearDamage(pContext);
@@ -166,7 +162,7 @@ int main(void)
 	tSurfaceDesc.iWidth = 64;
 	tSurfaceDesc.iHeight = 64;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = tProxy.surfaceCreate(&tProxy, &pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pContext, &pTarget, &tSurfaceDesc);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (pTarget != NULL), "target create failed");
 
 	iRet = xuiWidgetSetRect(pRoot, (xui_rect_t){0.0f, 0.0f, 16.0f, 16.0f});
@@ -189,12 +185,12 @@ int main(void)
 		XUI_TEST_CHECK(xuiWidgetGetCacheSurface(pRoot, 0) != NULL, "cache surface not created");
 		iRet = xuiWidgetSetStateId(pRoot, 0);
 		XUI_TEST_CHECK(iRet == XUI_OK, "set state id failed");
-		iRet = tProxy.surfaceClear(&tProxy, pTarget, XUI_COLOR_RGBA(0, 0, 0, 0));
+		iRet = xuiSurfaceClear(pTarget, XUI_COLOR_RGBA(0, 0, 0, 0));
 		XUI_TEST_CHECK(iRet == XUI_OK, "target clear failed");
 		iRet = xuiRender(pContext, pTarget, NULL, 0);
 		if ( iRet == XUI_OK ) {
 			memset(arrReadback, 0, sizeof(arrReadback));
-			iRet = tProxy.surfaceReadRGBA(&tProxy, pTarget, arrReadback, 64 * 4);
+			iRet = xuiSurfaceReadRGBA(pTarget, arrReadback, 64 * 4);
 			XUI_TEST_CHECK(iRet == XUI_OK, "target readback failed");
 			XUI_TEST_CHECK((arrReadback[0] == 255) && (arrReadback[1] == 0) &&
 			               (arrReadback[2] == 0) && (arrReadback[3] == 255), "rendered cache pixel mismatch");
@@ -208,7 +204,7 @@ int main(void)
 
 	iRet = xuiCreate(&pCacheContext);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (pCacheContext != NULL), "cache resize context create failed");
-	iRet = xuiSetProxy(pCacheContext, &tCacheState.tProxy);
+	iRet = xuiTestRecord(pCacheContext, &tCacheState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "cache resize proxy set failed");
 	iRet = xuiSetViewportSize(pCacheContext, 64.0f, 64.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "cache resize viewport failed");
@@ -261,10 +257,10 @@ cleanup:
 		(void)xuiWidgetUpdateEnd(pRoot, 0, pDraw);
 	}
 	if ( pTarget != NULL ) {
-		tProxy.surfaceDestroy(&tProxy, pTarget);
+		xuiSurfaceReleaseChecked(pTarget);
 	}
 	if ( pCacheTarget != NULL ) {
-		tCacheState.tProxy.surfaceDestroy(&tCacheState.tProxy, pCacheTarget);
+		tCacheState.hooks.surfaceDestroy(&tCacheState.hooks, pCacheTarget);
 	}
 	if ( pCacheContext != NULL ) {
 		xuiDestroy(pCacheContext);

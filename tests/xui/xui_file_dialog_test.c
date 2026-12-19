@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -400,7 +400,7 @@ static int __xuiFileDialogRefreshOomPreserves(xui_file_dialog pDialog,
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext = NULL;
 	xui_font pFont = NULL;
 	xui_widget pRoot = NULL;
@@ -444,16 +444,16 @@ int main(void)
 	char sBulkName[64];
 	str sBulkPath;
 
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 	XUI_TEST_CHECK(__xuiFileDialogPathHelpersValid(),
 		"drive, UNC, and extended path roots preserve parent boundaries");
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy");
 	iRet = xuiInputViewport(pContext, 800.0f, 520.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "body", 4, 18.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "body", 4, 18.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -1150,7 +1150,7 @@ cleanup:
 	if ( sSave != NULL ) xrtFree(sSave);
 	if ( sMissingDir != NULL ) xrtFree(sMissingDir);
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

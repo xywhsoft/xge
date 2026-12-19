@@ -1,7 +1,7 @@
 #include "xge.h"
 #include "xui.h"
 #include "src/xui/core/xui_xrt_port.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -98,9 +98,9 @@ static bool __xuiInventoryVisitIcon(xrtownershipref value, void* user)
 	return true;
 }
 
-static int __xuiInventoryIconFinalize(xui_proxy proxy, void* payload)
+static int __xuiInventoryIconFinalize(xui_resource_group group, void* payload)
 {
-	(void)proxy;
+	(void)group;
 	inventory_icon_probe* probe = *(inventory_icon_probe**)payload;
 	probe->releases++;
 	if ( probe->verifyClear ) {
@@ -114,10 +114,10 @@ static int __xuiInventoryIconFinalize(xui_proxy proxy, void* payload)
 	return XUI_OK;
 }
 
-static int __xuiInventoryNewTestIcon(xui_proxy proxy, inventory_icon_probe* probe, xui_surface* output)
+static int __xuiInventoryNewTestIcon(xui_resource_group group, inventory_icon_probe* probe, xui_surface* output)
 {
 	void* payload = NULL;
-	int status = xuiSurfaceCreateOwned(proxy, sizeof(probe), __xuiInventoryIconFinalize, output, &payload);
+	int status = xuiSurfaceCreateOwned(group, sizeof(probe), __xuiInventoryIconFinalize, output, &payload);
 	if ( status == XUI_OK ) *(inventory_icon_probe**)payload = probe;
 	return status;
 }
@@ -127,19 +127,21 @@ static int __xuiInventoryCheckOwnedIcons(void)
 	static const xrtownershipops ops = {__xuiInventoryGridTestCallbackCount, __xuiInventoryGridTestCallbackTrace};
 	xui_inventory_grid_test_state_t state = {.iCallbackRefs = 1};
 	const xui_callback_owner_t owner = {{&state, &ops}, __xuiInventoryGridTestCallbackHold, __xuiInventoryGridTestCallbackDrop};
-	xui_test_proxy_state_t backend;
-	xuiTestProxyInit(&backend);
-	xui_proxy proxy = NULL;
-	xui_proxy otherProxy = NULL;
+	xui_test_recorder_t backend;
+	xuiTestRecorderInit(&backend);
+	xui_resource_group group = NULL;
+	xui_test_recorder_t other;
+	xuiTestRecorderInit(&other);
+	xui_resource_group otherGroup = NULL;
 	xui_context ui = NULL;
 	xui_surface first = NULL, second = NULL;
 	inventory_icon_probe probe = {0};
 	int iFailed = 0;
-	XUI_TEST_CHECK(xuiProxyCreateOwned(&backend.tProxy, &owner, &proxy) == XUI_OK, "create icon owner proxy");
+	XUI_TEST_CHECK(xuiTestGroupCreate(&backend.hooks, &owner, &group) == XUI_OK, "create icon owner group");
 	xui_context_desc_t config = {.iSize=sizeof(config), .iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED};
-	XUI_TEST_CHECK(xuiCreateOwnedEx(proxy, &config, &ui) == XUI_OK, "create owned icon context");
-	XUI_TEST_CHECK(__xuiInventoryNewTestIcon(proxy, &probe, &first) == XUI_OK &&
-		__xuiInventoryNewTestIcon(proxy, &probe, &second) == XUI_OK, "create independently owned icons");
+	XUI_TEST_CHECK(xuiTestGroupContext(group, &config, &ui) == XUI_OK, "create owned icon context");
+	XUI_TEST_CHECK(__xuiInventoryNewTestIcon(group, &probe, &first) == XUI_OK &&
+		__xuiInventoryNewTestIcon(group, &probe, &second) == XUI_OK, "create independently owned icons");
 	xui_inventory_slot_t slots[2] = {{.iSize=sizeof(slots[0]),.pIcon=first},
 		{.iSize=sizeof(slots[0]),.pIcon=second}};
 	xui_inventory_grid_desc_t desc = {.iSize=sizeof(desc),.iSlotCount=2,.arrSlots=slots};
@@ -165,10 +167,10 @@ static int __xuiInventoryCheckOwnedIcons(void)
 	probe.verifyClear = true;
 	XUI_TEST_CHECK(xuiInventoryGridClearAll(probe.grid) == XUI_OK && probe.releases == 2 &&
 		xuiInventoryGridGetSlotCount(probe.grid) == 1, "icon finalizer observes committed clear and can resize");
-	XUI_TEST_CHECK(xuiProxyCreateOwned(&backend.tProxy, &owner, &otherProxy) == XUI_OK &&
-		__xuiInventoryNewTestIcon(otherProxy, &probe, &second) == XUI_OK, "create mismatched proxy icon");
+	XUI_TEST_CHECK(xuiTestGroupCreate(&other.hooks, &owner, &otherGroup) == XUI_OK &&
+		__xuiInventoryNewTestIcon(otherGroup, &probe, &second) == XUI_OK, "create mismatched group icon");
 	XUI_TEST_CHECK(xuiInventoryGridSetSlotIcon(probe.grid, 0, second, (xui_rect_t){0}, 0) == XUI_ERROR_INVALID_ARGUMENT,
-		"reject an icon from another owned proxy");
+		"reject an icon from another owned group");
 	xui_animation_object_t* animation = (xui_animation_object_t*)0x1234;
 	XUI_TEST_CHECK(xuiInventoryGridSetSlotAnimation(probe.grid, 0, animation, 11, 1.5f, 0) == XUI_OK,
 		"set a caller-supplied native animation");
@@ -202,7 +204,7 @@ static int __xuiInventoryCheckOwnedIcons(void)
 	XUI_TEST_CHECK(xuiSurfaceReleaseChecked(second) == XUI_OK && probe.releases == 3, "foreign icon was not retained");
 	second = NULL;
 	XUI_TEST_CHECK(xuiInventoryGridSetSlotCount(probe.grid, 100000) == XUI_OK, "large grid grows without owner recursion");
-	XUI_TEST_CHECK(__xuiInventoryNewTestIcon(proxy, &probe, &first) == XUI_OK,
+	XUI_TEST_CHECK(__xuiInventoryNewTestIcon(group, &probe, &first) == XUI_OK,
 		"create the last icon in the large grid");
 	slot.pIcon = first;
 	slot.fAnimationScale = 1.0f;
@@ -216,8 +218,8 @@ cleanup:
 	if ( first != NULL ) (void)xuiSurfaceReleaseChecked(first);
 	if ( second != NULL ) (void)xuiSurfaceReleaseChecked(second);
 	if ( ui != NULL ) (void)xuiDestroyChecked(ui);
-	if ( proxy != NULL ) (void)xuiProxyReleaseChecked(proxy);
-	if ( otherProxy != NULL ) (void)xuiProxyReleaseChecked(otherProxy);
+	if ( group != NULL ) (void)xuiInternalGroupReleaseChecked(group);
+	if ( otherGroup != NULL ) (void)xuiInternalGroupReleaseChecked(otherGroup);
 	return !iFailed && state.iCallbackRefs == 1;
 }
 
@@ -284,8 +286,8 @@ static int __xuiInventoryCheckSlotPainters(void)
 	inventory_painter_probe_t probe = {.references=1};
 	static const xrtownershipops ops = {__xuiInventoryPainterCount,__xuiInventoryGridTestCallbackTrace};
 	probe.owner = (xui_callback_owner_t){{&probe,&ops},__xuiInventoryPainterHold,__xuiInventoryPainterDrop};
-	xui_test_proxy_state_t backend;
-	xuiTestProxyInit(&backend);
+	xui_test_recorder_t backend;
+	xuiTestRecorderInit(&backend);
 	xui_context context = NULL;
 	xui_surface target = NULL;
 	xui_context_desc_t config = {.iSize=sizeof(config),.iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED};
@@ -294,7 +296,7 @@ static int __xuiInventoryCheckSlotPainters(void)
 	uint32_t flags = 0;
 	float scale = 0;
 	XUI_TEST_CHECK(xuiCreateEx(&config,&context) == XUI_OK &&
-		xuiSetProxy(context,&backend.tProxy) == XUI_OK &&
+		xuiTestRecord(context,&backend.hooks) == XUI_OK &&
 		xuiInventoryGridCreate(context,&probe.grid,NULL) == XUI_OK &&
 		xuiInventoryGridSetSlotCount(probe.grid,8) == XUI_OK, "create slot animation test grid");
 #if defined(XRT_FEATURE_MEMORY_DEBUG)
@@ -344,7 +346,7 @@ static int __xuiInventoryCheckSlotPainters(void)
 	XUI_TEST_CHECK(xuiWidgetSetRect(probe.grid,(xui_rect_t){0,0,160,100}) == XUI_OK &&
 		xuiSetRootWidget(context,probe.grid) == XUI_OK && xuiSetViewportSize(context,160,100) == XUI_OK &&
 		xuiLayout(context) == XUI_OK &&
-		backend.tProxy.surfaceCreateRGBA(&backend.tProxy,&target,160,100,NULL,0,XUI_SURFACE_USAGE_TARGET) == XUI_OK,
+		backend.hooks.surfaceCreateRGBA(&backend.hooks,&target,160,100,NULL,0,XUI_SURFACE_USAGE_TARGET) == XUI_OK,
 		"configure CPU render of a retained slot painter");
 	int holds = probe.holds;
 	probe.detachOnDraw = true;
@@ -363,7 +365,7 @@ static int __xuiInventoryCheckSlotPainters(void)
 		xuiWidgetDestroyChecked(probe.grid) == XUI_OK && probe.references == 1, "widget releases last painter");
 
 cleanup:
-	if (target != NULL) backend.tProxy.surfaceDestroy(&backend.tProxy,target);
+	if (target != NULL) backend.hooks.surfaceDestroy(&backend.hooks,target);
 	if (context != NULL) (void)xuiDestroyChecked(context);
 	return !iFailed && probe.references == 1;
 }
@@ -704,11 +706,11 @@ static void __xuiInventoryGridTestSlot(xui_inventory_slot_t* pSlot, int iSlotId,
 }
 
 static int __xuiInventoryAuditCreate(xui_context* context, xui_widget* grid, int count,
-	float width, float height, int columns, const xui_proxy_t* proxy)
+	float width, float height, int columns, const xui_test_hooks_t* group)
 {
 	xui_inventory_grid_desc_t desc = {.iSize = sizeof(desc), .iSlotCount = count};
 	xui_inventory_grid_layout_t layout;
-	if (xuiCreate(context) != XUI_OK || (proxy != NULL && xuiSetProxy(*context, proxy) != XUI_OK) ||
+	if (xuiCreate(context) != XUI_OK || (group != NULL && xuiTestRecord(*context, group) != XUI_OK) ||
 		xuiInventoryGridCreate(*context, grid, &desc) != XUI_OK ||
 		xuiInventoryGridGetLayout(*grid, &layout) != XUI_OK) return 0;
 	layout.iColumns = columns;
@@ -777,7 +779,7 @@ cleanup:
 }
 
 typedef struct inventory_clip_probe_t {
-	xui_proxy proxy;
+	xui_test_hooks group;
 	xui_rect_t expected;
 	int calls;
 	int badClips;
@@ -786,13 +788,13 @@ typedef struct inventory_clip_probe_t {
 static xui_draw_begin_proc g_inventoryAuditDrawBegin;
 static xui_rect_t g_inventoryAuditInitialClip;
 
-static int __xuiInventoryAuditDrawBegin(xui_proxy proxy, xui_draw_context* draw, xui_surface target)
+static int __xuiInventoryAuditDrawBegin(xui_test_hooks group, xui_draw_context* draw, xui_surface target)
 {
-	int status = g_inventoryAuditDrawBegin(proxy, draw, target);
+	int status = g_inventoryAuditDrawBegin(group, draw, target);
 	if (status == XUI_OK && g_inventoryAuditInitialClip.fW > 0) {
-		status = proxy->drawClipSet(proxy, *draw, g_inventoryAuditInitialClip);
+		status = group->drawClipSet(group, *draw, g_inventoryAuditInitialClip);
 		if (status != XUI_OK) {
-			(void)proxy->drawEnd(proxy, *draw);
+			(void)group->drawEnd(group, *draw);
 			*draw = NULL;
 		}
 	}
@@ -806,7 +808,7 @@ static int __xuiInventoryAuditPaint(xui_widget grid, int slot, const xui_invento
 	xui_rect_t clip;
 	int active = 0;
 	probe->calls++;
-	if (probe->proxy->drawClipGet(probe->proxy, draw, &clip, &active) != XUI_OK || !active ||
+	if (probe->group->drawClipGet(probe->group, draw, &clip, &active) != XUI_OK || !active ||
 		clip.fX != probe->expected.fX || clip.fY != probe->expected.fY ||
 		clip.fW != probe->expected.fW || clip.fH != probe->expected.fH) probe->badClips++;
 	return XUI_OK;
@@ -816,15 +818,15 @@ static int __xuiInventoryAuditClip(void)
 {
 	xui_context context = NULL;
 	xui_widget grid = NULL;
-	xui_test_proxy_state_t proxy;
-	xuiTestProxyInit(&proxy);
-	g_inventoryAuditDrawBegin = proxy.tProxy.drawBegin;
-	proxy.tProxy.drawBegin = __xuiInventoryAuditDrawBegin;
-	inventory_clip_probe_t probe = {.proxy = &proxy.tProxy};
+	xui_test_recorder_t group;
+	xuiTestRecorderInit(&group);
+	g_inventoryAuditDrawBegin = group.hooks.drawBegin;
+	group.hooks.drawBegin = __xuiInventoryAuditDrawBegin;
+	inventory_clip_probe_t probe = {.group = &group.hooks};
 	int iFailed = 0;
 	int callbacks = 0;
 	const float scales[] = {1, 1.25f, 2};
-	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 10000, 90, 55, 4, &proxy.tProxy) &&
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 10000, 90, 55, 4, &group.hooks) &&
 		xuiWidgetSetPadding(grid, (xui_thickness_t){7, 5, 11, 8}) == XUI_OK &&
 		xuiInventoryGridSetRenderCallback(grid, __xuiInventoryAuditPaint, &probe) == XUI_OK,
 		"set up audit paint clip");
@@ -833,10 +835,10 @@ static int __xuiInventoryAuditClip(void)
 			xuiInventoryGridSetScrollOffset(grid, 5.25f, 11.5f + i) == XUI_OK, "arrange fractional scroll and scale");
 		probe.expected = xuiWidgetGetContentRect(grid);
 		probe.calls = probe.badClips = 0;
-		const int before = proxy.iDrawClipClearCount;
+		const int before = group.iDrawClipClearCount;
 		XUI_TEST_CHECK(xuiRenderPrepare(context) == XUI_OK &&
 			probe.calls > 0 && probe.calls <= 12 && probe.badClips == 0 &&
-			proxy.iDrawClipClearCount > before, "partial slots use and restore the content clip at each DPI");
+			group.iDrawClipClearCount > before, "partial slots use and restore the content clip at each DPI");
 		xui_inventory_hit_t hit;
 		XUI_TEST_CHECK(xuiInventoryGridHitTest(grid, probe.expected.fX + 1, probe.expected.fY + 1, &hit) == XUI_OK &&
 			hit.iSlot == 0 && xuiInventoryGridHitTest(grid, probe.expected.fX - 1, probe.expected.fY + 1, &hit) == XUI_OK &&
@@ -855,8 +857,8 @@ static int __xuiInventoryAuditClip(void)
 	probe.calls = probe.badClips = 0;
 	XUI_TEST_CHECK(xuiInventoryGridSetScrollOffset(grid, 5.25f, 13) == XUI_OK &&
 		xuiRenderPrepare(context) == XUI_OK && probe.calls > 0 && probe.badClips == 0 &&
-		proxy.bLastDrawClipActive && proxy.tLastDrawClip.fX == 10 && proxy.tLastDrawClip.fY == 0 &&
-		proxy.tLastDrawClip.fW == 40 && proxy.tLastDrawClip.fH == 26, "intersect and restore an existing draw clip");
+		group.bLastDrawClipActive && group.tLastDrawClip.fX == 10 && group.tLastDrawClip.fY == 0 &&
+		group.tLastDrawClip.fW == 40 && group.tLastDrawClip.fH == 26, "intersect and restore an existing draw clip");
 cleanup:
 	g_inventoryAuditInitialClip = (xui_rect_t){0};
 	if (context != NULL) (void)xuiDestroyChecked(context);
@@ -1122,7 +1124,7 @@ static int __xuiInventoryAuditReadPixels(void)
 	xui_context context = NULL;
 	xui_widget grid = NULL;
 	xui_surface surface = NULL;
-	xui_proxy_t proxy = xuiProxyXge();
+
 	int iFailed = 0;
 	const float scales[] = {1.0f, 1.25f, 2.0f};
 	const unsigned char color[] = {32, 184, 92, 255};
@@ -1132,17 +1134,17 @@ static int __xuiInventoryAuditReadPixels(void)
 		INVENTORY_PIXEL_W, INVENTORY_PIXEL_H, XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	xui_rect_i_t clip = {0, 0, INVENTORY_PIXEL_W, INVENTORY_PIXEL_H};
 	unsigned char pixels[INVENTORY_PIXEL_H][INVENTORY_PIXEL_W][4];
-	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 20, INVENTORY_PIXEL_W, INVENTORY_PIXEL_H, 5, &proxy) &&
+	XUI_TEST_CHECK(__xuiInventoryAuditCreate(&context, &grid, 20, INVENTORY_PIXEL_W, INVENTORY_PIXEL_H, 5, NULL) &&
 		xuiWidgetSetPadding(grid, (xui_thickness_t){7, 5, 11, 8}) == XUI_OK &&
 		xuiInventoryGridSetMetrics(grid, 20.1f, 4.3f, 0.1f, 2, 0) == XUI_OK &&
 		xuiInventoryGridSetColors(grid, &colors) == XUI_OK &&
-		proxy.surfaceCreate(&proxy, &surface, &desc) == XUI_OK, "set up native inventory readback");
+		xuiSurfaceCreate(context, &surface, &desc) == XUI_OK, "set up native inventory readback");
 	for (int i = 0; i < 3; ++i) {
 		XUI_TEST_CHECK(xuiSetVirtualDpi(context, scales[i]) == XUI_OK && xuiLayout(context) == XUI_OK &&
 			xuiInventoryGridSetScrollOffset(grid, 5.25f, 10.5f + i) == XUI_OK &&
-			proxy.surfaceClear(&proxy, surface, 0) == XUI_OK &&
+			xuiSurfaceClear(surface, 0) == XUI_OK &&
 			xuiRender(context, surface, &clip, 1) == XUI_OK &&
-			proxy.surfaceReadRGBA(&proxy, surface, pixels, INVENTORY_PIXEL_W * 4) == XUI_OK,
+			xuiSurfaceReadRGBA(surface, pixels, INVENTORY_PIXEL_W * 4) == XUI_OK,
 			"read native grid pixels after fractional scrolling");
 		xui_rect_t rects[20];
 		for (int k = 0; k < 20; ++k) {
@@ -1178,7 +1180,7 @@ static int __xuiInventoryAuditReadPixels(void)
 	}
 cleanup:
 	if (context != NULL) (void)xuiDestroyChecked(context);
-	if (surface != NULL) proxy.surfaceDestroy(&proxy, surface);
+	if (surface != NULL) xuiSurfaceReleaseChecked(surface);
 	return !iFailed;
 }
 
@@ -1279,7 +1281,7 @@ int main(int argc, char** argv)
 		if (strcmp(argv[1], "native-pixels") == 0) return __xuiInventoryAuditNativePixels();
 		return 2;
 	}
-	xui_test_proxy_state_t tProxyState;
+	xui_test_recorder_t tProxyState;
 	xui_inventory_grid_test_state_t tState;
 	xui_context pContext;
 	xui_context pTempContext;
@@ -1368,15 +1370,15 @@ int main(int argc, char** argv)
 	iFailed = 0;
 	memset(&tState, 0, sizeof(tState));
 	tState.iDropAccept = 1;
-	xuiTestProxyInit(&tProxyState);
+	xuiTestRecorderInit(&tProxyState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tProxyState.tProxy);
-	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tProxyState.tProxy.fontLoadMemory(&tProxyState.tProxy, &pFont, "inventorygrid", 13, 13.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiTestRecord(pContext, &tProxyState.hooks);
+	XUI_TEST_CHECK(iRet == XUI_OK, "group set");
+	iRet = tProxyState.hooks.fontLoadMemory(&tProxyState.hooks, &pFont, "inventorygrid", 13, 13.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
-	iRet = tProxyState.tProxy.fontLoadMemory(&tProxyState.tProxy, &pAltFont,
+	iRet = tProxyState.hooks.fontLoadMemory(&tProxyState.hooks, &pAltFont,
 		"inventorygrid-alt", 17, 15.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pAltFont != NULL, "alternate font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
@@ -2285,7 +2287,7 @@ int main(int argc, char** argv)
 	pTempGrid = NULL;
 	XUI_TEST_CHECK(iRet == XUI_OK && iCallbackCalls == 1, "split callback may destroy grid safely");
 
-	XUI_TEST_CHECK(xuiCreate(&pTempContext) == XUI_OK && pTempContext != NULL, "create context destroy query context");
+	XUI_TEST_CHECK(xuiCreateShared(pContext, NULL, &pTempContext) == XUI_OK && pTempContext != NULL, "create context destroy query context");
 	XUI_TEST_CHECK(xuiInventoryGridCreate(pTempContext, &pTempGrid, &tDesc) == XUI_OK && pTempGrid != NULL, "create context destroy query grid");
 	memset(&tQuery, 0, sizeof(tQuery));
 	tQuery.iSize = sizeof(tQuery);
@@ -2308,7 +2310,7 @@ int main(int argc, char** argv)
 	iRet = xuiWidgetSetInlineStyle(pGrid, arrStyle, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render inline color");
 	tFullRect = (xui_rect_i_t){0, 0, 360, 240};
-	iMeshDrawBefore = xuiTestProxyGetMeshDrawCount(&tProxyState);
+	iMeshDrawBefore = xuiTestRecorderGetMeshDrawCount(&tProxyState);
 	tState.iAnimationRenders = 0;
 	iRet = xuiRender(pContext, pTarget, &tFullRect, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render");
@@ -2319,14 +2321,14 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(xuiTestSurfaceGetRectFillCount(pCache) > 0, "cache drew shapes");
 	XUI_TEST_CHECK(xuiTestSurfaceGetRectFillColorCount(pCache, XUI_COLOR_RGBA(12, 34, 56, 255)) > 0, "style color rendered");
 	XUI_TEST_CHECK(xuiTestSurfaceGetTextDrawCount(pCache) > 0, "cache drew text");
-	XUI_TEST_CHECK(xuiTestProxyGetMeshDrawCount(&tProxyState) > iMeshDrawBefore, "radial cooldown mesh rendered");
-	XUI_TEST_CHECK(xuiTestProxyGetLastMeshVertexCount(&tProxyState) >= 4, "radial cooldown mesh vertices");
-	XUI_TEST_CHECK(xuiTestProxyGetLastMeshIndexCount(&tProxyState) >= 6, "radial cooldown mesh indices");
+	XUI_TEST_CHECK(xuiTestRecorderGetMeshDrawCount(&tProxyState) > iMeshDrawBefore, "radial cooldown mesh rendered");
+	XUI_TEST_CHECK(xuiTestRecorderGetLastMeshVertexCount(&tProxyState) >= 4, "radial cooldown mesh vertices");
+	XUI_TEST_CHECK(xuiTestRecorderGetLastMeshIndexCount(&tProxyState) >= 6, "radial cooldown mesh indices");
 	xuiTestSurfaceReset(pCache);
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pCache) == 0,
 		"unchanged borrowed slot icon reuses cache");
-	iRet = tProxyState.tProxy.surfaceUpdateRGBA(&tProxyState.tProxy, pIcon,
+	iRet = tProxyState.hooks.surfaceUpdateRGBA(&tProxyState.hooks, pIcon,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	pCache = xuiWidgetGetCacheSurface(pGrid, 0);
@@ -2397,19 +2399,19 @@ cleanup:
 		remove(sXsonPath);
 	}
 	if ( pTarget != NULL ) {
-		tProxyState.tProxy.surfaceDestroy(&tProxyState.tProxy, pTarget);
+		tProxyState.hooks.surfaceDestroy(&tProxyState.hooks, pTarget);
 	}
 	if ( pIcon != NULL ) {
-		tProxyState.tProxy.surfaceDestroy(&tProxyState.tProxy, pIcon);
+		tProxyState.hooks.surfaceDestroy(&tProxyState.hooks, pIcon);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tProxyState.tProxy.fontDestroy(&tProxyState.tProxy, pFont);
+		tProxyState.hooks.fontDestroy(&tProxyState.hooks, pFont);
 	}
 	if ( pAltFont != NULL ) {
-		tProxyState.tProxy.fontDestroy(&tProxyState.tProxy, pAltFont);
+		tProxyState.hooks.fontDestroy(&tProxyState.hooks, pAltFont);
 	}
 	if ( iFailed || tState.iCallbackRefs != 1 ) {
 		if ( !iFailed ) printf("xui_inventory_grid_test failed: callback registration left after context destruction\n");

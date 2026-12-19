@@ -2,7 +2,7 @@
 #define XRT_MODULE_ALL
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -76,14 +76,14 @@ static bool trace_empty(const xvalue* value, xrtownershipvisitor visit, void* us
 
 int main(void)
 {
-    xui_test_proxy_state_t backend;
-    xuiTestProxyInit(&backend);
+    xui_test_recorder_t backend;
+    xuiTestRecorderInit(&backend);
     xui_context_desc_t desc;
     xuiContextDescDefault(&desc);
     desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
     xui_context context = NULL;
     assert(xuiCreateEx(&desc, &context) == XUI_OK);
-    assert(xuiSetProxy(context, &backend.tProxy) == XUI_OK);
+    assert(xuiTestRecord(context, &backend.hooks) == XUI_OK);
     xui_widget tree = NULL;
     assert(xuiTreeViewCreate(context, &tree, NULL) == XUI_OK);
     xui_tree_view_node_t legacy = {.iId = 10, .iParent = -1, .sText = "legacy", .bEnabled = 1, .pUser = &backend};

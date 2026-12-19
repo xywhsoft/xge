@@ -2,7 +2,7 @@
 #define XRT_MODULE_ALL
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -74,14 +74,14 @@ static void refuse_busy_value(void* data, void* user)
 
 int main(void)
 {
-    xui_test_proxy_state_t backend;
-    xuiTestProxyInit(&backend);
+    xui_test_recorder_t backend;
+    xuiTestRecorderInit(&backend);
     xui_context_desc_t desc;
     xuiContextDescDefault(&desc);
     desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
     xui_context context = NULL;
     assert(xuiCreateEx(&desc, &context) == XUI_OK);
-    assert(xuiSetProxy(context, &backend.tProxy) == XUI_OK);
+    assert(xuiTestRecord(context, &backend.hooks) == XUI_OK);
     xui_widget root = NULL;
     xui_widget child = NULL;
     assert(xuiWidgetCreate(context, &root) == XUI_OK);

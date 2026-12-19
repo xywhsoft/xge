@@ -1,10 +1,7 @@
 #define XRT_MODULE_ALL
-#if defined(_WIN32)
-#define XRT_USE_SHARED
-#endif
 #include "xui.h"
 #include "xrt.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #undef NDEBUG
 #include <assert.h>
@@ -126,12 +123,11 @@ static void check_descriptors(xui_widget tree)
 int main(void)
 {
     assert(xrtMemDebugEnabled() || xrtMemDebugEnable(true));
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
     xui_context context = NULL;
     xui_widget tree = NULL;
-    assert(xuiCreate(&context) == XUI_OK);
-    assert(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    assert(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
     assert(xuiTreeViewCreate(context, &tree, NULL) == XUI_OK);
 #ifndef XUI_TREE_ADAPTER_BASELINE
     check_descriptors(tree);

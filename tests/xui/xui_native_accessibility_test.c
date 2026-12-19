@@ -8,7 +8,7 @@
 #include "xge.h"
 #include "xui_document_ui.h"
 #include "../src/xui/accessibility/xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2843,7 +2843,7 @@ static void native_bar_changed(xui_widget widget,float value,void* user)
 static void native_bar_read_state(native_bar_probe* p,native_bar_state* state,int pump)
 {
     if(pump) {
-        CHECK(xuiProxyXgePumpInput(p->context)==XUI_OK);
+        CHECK(xuiPumpInput(p->context)==XUI_OK);
         CHECK(xuiDispatchPendingEvents(p->context)==XUI_OK);
         CHECK(xuiUpdate(p->context,0)==XUI_OK);
     }
@@ -3059,7 +3059,7 @@ static int native_bar_frame(void* user)
         CHECK(xuiWidgetCreate(p->context,&p->holder)==XUI_OK && xuiWidgetAddChild(root,p->holder)==XUI_OK);
         CHECK(xuiWidgetSetLayoutType(p->holder,XUI_LAYOUT_MANUAL)==XUI_OK);
         CHECK(xuiWidgetSetRect(p->holder,(xui_rect_t){40,40,250,250})==XUI_OK);
-        CHECK(xuiProxyXgePumpInput(p->context)==XUI_OK);
+        CHECK(xuiPumpInput(p->context)==XUI_OK);
         p->worker=CreateThread(NULL,0,native_bar_client,p,0,NULL);CHECK(p->worker);
     } else if(WaitForSingleObject(p->worker,0)==WAIT_OBJECT_0) {
         xuiDestroy(p->context);DestroyWindow(p->server);xgeQuit();
@@ -3098,7 +3098,7 @@ static int native_bar_main(void)
 
 int main(int argc,char** argv)
 {
-    probe_data data={0}; xui_test_proxy_state_t proxy; xui_font font=NULL; xui_doc_desc_t desc={0};
+    probe_data data={0}; xui_test_recorder_t proxy; xui_font font=NULL; xui_doc_desc_t desc={0};
     WNDCLASSW type={0}; HANDLE thread; DWORD started=GetTickCount(),result=1; MSG message;
     if(argc==2) {
         if(!strcmp(argv[1],"--scrollbar-drag"))return native_bar_main();
@@ -3115,9 +3115,8 @@ int main(int argc,char** argv)
     type.lpfnWndProc=window_proc; type.hInstance=GetModuleHandleW(NULL); type.lpszClassName=L"XUI.NativeAccessibility.Probe";
     CHECK(RegisterClassW(&type)); data.window=CreateWindowW(type.lpszClassName,L"XUI Document UIA probe",WS_OVERLAPPEDWINDOW,0,0,800,600,NULL,NULL,type.hInstance,NULL); CHECK(data.window);
     SetWindowLongPtrW(data.window,GWLP_USERDATA,(LONG_PTR)&data);
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&data.context)==XUI_OK);
-    CHECK(xuiSetProxy(data.context,&proxy.tProxy)==XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &data.context)==XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(data.context,font)==XUI_OK);
     CHECK(xuiSetViewportSize(data.context,640,480)==XUI_OK); desc.iSize=sizeof(desc); desc.iProfile=XUI_DOCUMENT_MARKDOWN;desc.iMarkdownDialect=XUI_MD_GFM;
     if(data.only!=PROBE_ALL) {
@@ -3139,13 +3138,14 @@ int main(int argc,char** argv)
     }
     CHECK(GetExitCodeThread(thread,&result));CloseHandle(thread);
     CHECK(result==0);
+    /* Retire the final XGE group before moving UI ownership to the worker. */
+    if(data.context)xuiDestroy(data.context);
+    if(data.document)xuiDocumentRelease(data.document);
+    proxy.hooks.fontDestroy(&proxy.hooks,font);DestroyWindow(data.window);
     thread=CreateThread(NULL,0,rebind_thread,NULL,0,NULL);CHECK(thread);
     CHECK(WaitForSingleObject(thread,10000)==WAIT_OBJECT_0);
     CHECK(GetExitCodeThread(thread,&result));CloseHandle(thread);CHECK(result==0);
     puts("Native UIA bridge can rebind on a different UI thread after final detach.");
-    if(data.context)xuiDestroy(data.context);
-    if(data.document)xuiDocumentRelease(data.document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy,font);DestroyWindow(data.window);
     UnregisterClassW(type.lpszClassName,type.hInstance);CoUninitialize();
     if(data.only==PROBE_ALL) puts("Native UIA bridge integration including TextPattern passed; physical screen-reader acceptance remains incomplete.");
     return 0;

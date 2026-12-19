@@ -1,10 +1,7 @@
 #define XRT_MODULE_ALL
-#if defined(_WIN32)
-#define XRT_USE_SHARED
-#endif
 #include "xui.h"
 #include "xrt.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #undef NDEBUG
 #include <assert.h>
@@ -63,11 +60,10 @@ static void check_columns(xui_widget widget, column_setter set, column_getter ge
 int main(void)
 {
     assert(xrtMemDebugEnabled() || xrtMemDebugEnable(true));
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
     xui_context context = NULL;
-    assert(xuiCreate(&context) == XUI_OK);
-    assert(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    assert(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
     xui_widget table = NULL;
     xui_widget grid = NULL;
     assert(xuiTableViewCreate(context, &table, NULL) == XUI_OK);

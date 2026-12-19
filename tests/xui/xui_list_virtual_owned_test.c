@@ -3,7 +3,7 @@
 #define XRT_USE_SHARED
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -98,17 +98,17 @@ static const char* read_raw(xui_widget widget, int index, void* user)
 static void verify(enum action action)
 {
 	const xui_rect_i_t viewport = {0, 0, 400, 200};
-	xui_test_proxy_state_t mock;
+	xui_test_recorder_t mock;
 	xui_context context = NULL;
 	xui_widget list = NULL;
 	xui_surface surface = NULL;
 	xui_font font = NULL;
 	provider_state state = {.references=1, .max_index=-1};
 	const xui_callback_owner_t owner = {{&state, &operations}, hold, drop};
-	xuiTestProxyInit(&mock);
-	assert(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &mock.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&mock);
+	assert(xuiTestCreate(&mock.hooks, NULL, &context) == XUI_OK);
 	assert(xuiInputViewport(context, viewport.iW, viewport.iH) == XUI_OK);
-	assert(mock.tProxy.fontLoadFile(&mock.tProxy, &font, "test-font", 16, 0) == XUI_OK);
+	assert(mock.hooks.fontLoadFile(&mock.hooks, &font, "test-font", 16, 0) == XUI_OK);
 	xui_list_view_desc_t desc = {.iSize=sizeof(desc), .pFont=font, .iSelected=-1};
 	assert(xuiListViewCreate(context, &list, &desc) == XUI_OK);
 	assert(xuiSetRootWidget(context, list) == XUI_OK);
@@ -167,8 +167,8 @@ static void verify(enum action action)
 	state.action = NORMAL;
 	xuiDestroy(context);
 	assert(state.references == 1);
-	mock.tProxy.fontDestroy(&mock.tProxy, font);
-	mock.tProxy.surfaceDestroy(&mock.tProxy, surface);
+	mock.hooks.fontDestroy(&mock.hooks, font);
+	mock.hooks.surfaceDestroy(&mock.hooks, surface);
 }
 
 static int replace_source(xui_widget list, int virtual_source, provider_state* state,
@@ -185,15 +185,15 @@ static void verify_source_allocation(int virtual_source)
 	int faults = 0;
 	int unfaulted = -1;
 	for ( int fail_after = 0; fail_after < 32; ++fail_after ) {
-		xui_test_proxy_state_t mock;
+		xui_test_recorder_t mock;
 		xui_context context = NULL;
 		xui_widget list = NULL;
 		provider_state state = {.references=1};
 		const xui_callback_owner_t owner = {{&state, &operations}, hold, drop};
 		xui_list_view_desc_t desc = {.iSize=sizeof(desc), .iSelected=-1, .fItemHeight=20};
 		xui_accessible_node_t node = {.iSize=sizeof(node)};
-		xuiTestProxyInit(&mock);
-		assert(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &mock.tProxy) == XUI_OK);
+		xuiTestRecorderInit(&mock);
+		assert(xuiTestCreate(&mock.hooks, NULL, &context) == XUI_OK);
 		assert(xuiInputViewport(context, 240, 100) == XUI_OK);
 		assert(xuiListViewCreate(context, &list, &desc) == XUI_OK);
 		assert(xuiSetRootWidget(context, list) == XUI_OK);

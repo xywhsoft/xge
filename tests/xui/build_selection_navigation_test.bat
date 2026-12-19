@@ -8,7 +8,7 @@ if not defined SDK_DIR (
     set "SDK_DIR=build"
 )
 if not exist "%SDK_DIR%\xge.dll" goto no_sdk
-if not exist "%SDK_DIR%\xge.lib" goto no_sdk
+if not exist "%SDK_DIR%\link.rsp" goto no_sdk
 
 for %%T in (
     xui_icon_picker_audit_test
@@ -16,7 +16,7 @@ for %%T in (
     xui_inventory_grid_round35_keyboard_reveal_test
     xui_timeline_round35_playhead_clamp_test
 ) do (
-    gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%SDK_DIR%\%%T.exe" tests\xui\%%T.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -lm -luser32 -lole32
+    python tests\xui\run_internal.py --sdk "%SDK_DIR%" --link gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -o "%SDK_DIR%\%%T.exe" tests\xui\%%T.c -lm -luser32 -lole32
     if errorlevel 1 exit /b 1
     "%SDK_DIR%\%%T.exe"
     if errorlevel 1 exit /b 1
@@ -24,5 +24,5 @@ for %%T in (
 exit /b 0
 
 :no_sdk
-echo [ERROR] xge.lib and xge.dll are required in "%SDK_DIR%"
+echo [ERROR] link.rsp and xge.dll are required in "%SDK_DIR%"
 exit /b 1

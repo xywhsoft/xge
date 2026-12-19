@@ -5,7 +5,7 @@
 #define XRT_MODULE_ALL
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -52,10 +52,10 @@ int main(void)
     settings.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
     xui_context context = NULL;
     xui_widget grid = NULL;
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
     assert(xuiCreateEx(&settings, &context) == XUI_OK);
-    assert(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    assert(xuiTestRecord(context, &proxy.hooks) == XUI_OK);
     assert(xuiPropertyGridCreate(context, &grid, NULL) == XUI_OK);
     populate_and_clear(grid, false);
     xmemdebugsnapshot before, after;

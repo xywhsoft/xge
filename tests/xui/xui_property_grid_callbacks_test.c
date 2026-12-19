@@ -5,7 +5,7 @@
 #define XRT_MODULE_ALL
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -172,13 +172,13 @@ static void member_callbacks(void)
                              .replacement={.references=1}, .fallback={.references=1}};
     fixture.action.data = &fixture;
     fixture.renderer.data = &fixture;
-    xui_test_proxy_state_t backend;
-    xuiTestProxyInit(&backend);
+    xui_test_recorder_t backend;
+    xuiTestRecorderInit(&backend);
     xui_context_desc_t desc;
     xuiContextDescDefault(&desc);
     desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
     assert(xuiCreateEx(&desc, &fixture.context) == XUI_OK);
-    assert(xuiSetProxy(fixture.context, &backend.tProxy) == XUI_OK);
+    assert(xuiTestRecord(fixture.context, &backend.hooks) == XUI_OK);
     assert(xuiInputViewport(fixture.context, 480, 320) == XUI_OK);
     assert(xuiPropertyGridCreate(fixture.context, &fixture.grid, NULL) == XUI_OK);
     assert(xuiWidgetSetRect(fixture.grid, (xui_rect_t){0, 0, 480, 320}) == XUI_OK);
@@ -236,7 +236,7 @@ static void member_callbacks(void)
 
     assert(xuiDestroyChecked(fixture.context) == XUI_OK);
     assert(fixture.action.references == 1 && fixture.fallback.references == 1);
-    backend.tProxy.surfaceDestroy(&backend.tProxy, target);
+    backend.hooks.surfaceDestroy(&backend.hooks, target);
     puts("property_grid_member_callbacks: passed");
 }
 
@@ -246,8 +246,8 @@ int main(void)
     const xge_host_xrt_contract_t contract = XGE_HOST_XRT_LOCAL_CONTRACT_INIT;
     assert(xgeHostXrtBind(&contract, resolve, NULL, NULL) == XGE_HOST_XRT_OK);
 #endif
-    xui_test_proxy_state_t backend;
-    xuiTestProxyInit(&backend);
+    xui_test_recorder_t backend;
+    xuiTestRecorderInit(&backend);
     xui_context_desc_t desc;
     xuiContextDescDefault(&desc);
     desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
@@ -255,7 +255,7 @@ int main(void)
     xui_widget grid = NULL;
     xui_surface target = NULL;
     assert(xuiCreateEx(&desc, &context) == XUI_OK);
-    assert(xuiSetProxy(context, &backend.tProxy) == XUI_OK);
+    assert(xuiTestRecord(context, &backend.hooks) == XUI_OK);
     assert(xuiInputViewport(context, 480, 320) == XUI_OK);
     assert(xuiPropertyGridCreate(context, &grid, NULL) == XUI_OK);
     assert(xuiWidgetSetRect(grid, (xui_rect_t){0, 0, 480, 320}) == XUI_OK);
@@ -316,7 +316,7 @@ int main(void)
     assert(xuiPropertyGridClear(grid) == XUI_OK && renderer.references == 2 && validator.references == 2);
     assert(xuiDestroyChecked(context) == XUI_OK);
     assert(validator.references == 1 && renderer.references == 1);
-    backend.tProxy.surfaceDestroy(&backend.tProxy, target);
+    backend.hooks.surfaceDestroy(&backend.hooks, target);
     puts("property_grid_callbacks: owned validation, action and rendering passed");
     member_callbacks();
     return 0;
